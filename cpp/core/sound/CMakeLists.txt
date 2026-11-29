@@ -18,26 +18,26 @@ set(SOUND_SOURCE_FILES
     ${SOUND_PATH}/WaveSegmentQueue.cpp
 #    ${SOUND_PATH}/xmmlib.cpp
 
-    ${SOUND_PATH}/win32/CDDAImpl.cpp
-    ${SOUND_PATH}/win32/MIDIImpl.cpp
-    ${SOUND_PATH}/win32/SoundBufferBaseImpl.cpp
-#    ${SOUND_PATH}/win32/tvpsnd.c
-    ${SOUND_PATH}/win32/tvpsnd.cpp
-#    ${SOUND_PATH}/win32/tvpsnd.idl
-    ${SOUND_PATH}/win32/WaveImpl.cpp
-    ${SOUND_PATH}/win32/WaveMixer.cpp
-    ${SOUND_PATH}/win32/WaveMixerConverter.cpp
+    ${SOUND_PATH}/backend/CDDAImpl.cpp
+    ${SOUND_PATH}/backend/MIDIImpl.cpp
+    ${SOUND_PATH}/backend/SoundBufferBaseImpl.cpp
+#    ${SOUND_PATH}/backend/tvpsnd.c
+    ${SOUND_PATH}/backend/tvpsnd.cpp
+#    ${SOUND_PATH}/backend/tvpsnd.idl
+    ${SOUND_PATH}/backend/WaveImpl.cpp
+    ${SOUND_PATH}/backend/WaveMixer.cpp
+    ${SOUND_PATH}/backend/WaveMixerConverter.cpp
 )
 
 set(SOUND_HEADERS_DIR
     ${SOUND_PATH}/
-    ${SOUND_PATH}/win32
+    ${SOUND_PATH}/backend
 )
 
 if(ANDROID)
     find_path(OBOE_INCLUDE_DIR NAMES oboe/Oboe.h REQUIRED)
     find_library(OBOE_LIBRARY NAMES oboe REQUIRED)
-    list(APPEND SOUND_SOURCE_FILES ${SOUND_PATH}/win32/WaveMixerMiniaudio.cpp)
+    list(APPEND SOUND_SOURCE_FILES ${SOUND_PATH}/backend/WaveMixerMiniaudio.cpp)
 endif()
 
 add_library(${PROJECT_NAME} STATIC ${SOUND_SOURCE_FILES})
@@ -60,7 +60,7 @@ if(ANDROID)
     target_include_directories(${PROJECT_NAME} PRIVATE ${MINIAUDIO_INCLUDE_DIR} ${OBOE_INCLUDE_DIR})
 
     set_source_files_properties(
-        ${SOUND_PATH}/win32/WaveMixerMiniaudio.cpp
+        ${SOUND_PATH}/backend/WaveMixerMiniaudio.cpp
         PROPERTIES
         COMPILE_DEFINITIONS
         "MINIAUDIO_IMPLEMENTATION;MA_NO_DECODING;MA_NO_ENCODING;MA_NO_RESOURCE_MANAGER;MA_NO_NODE_GRAPH"

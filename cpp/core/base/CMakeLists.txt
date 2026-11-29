@@ -28,14 +28,13 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${CORE_ROOT}/visual/impl
     ${CORE_ROOT}/visual/ogl
     ${CORE_ROOT}/sound
-    ${CORE_ROOT}/sound/win32
+    ${CORE_ROOT}/sound/backend
     ${CORE_ROOT}/utils
     ${CORE_ROOT}/utils/impl
     ${CORE_ROOT}/plugin
     ${CORE_ROOT}/extension
     ${CORE_ROOT}/environ
     ${CORE_ROOT}/environ/impl
-    ${CORE_ROOT}/environ/ui
     ${CORE_ROOT}/environ/ConfigManager
     ${CORE_ROOT}/storage
     ${CORE_ROOT}/storage/impl

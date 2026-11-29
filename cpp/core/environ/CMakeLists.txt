@@ -25,26 +25,26 @@ add_library(${PROJECT_NAME} STATIC
 
 if(ANDROID)
     target_sources(${PROJECT_NAME} PRIVATE
-        platform/android/Platform.cpp
+        platform/Platform_android.cpp
         sdl3/android/NativeHost.cpp
     )
     target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/platforms/android/cpp)
 elseif(WIN32)
     target_sources(${PROJECT_NAME} PRIVATE
-        platform/windows/Platform.cpp
+        platform/Platform_windows.cpp
         sdl3/windows/HostServices.cpp
         sdl3/windows/NativeHost.cpp
     )
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(${PROJECT_NAME} PRIVATE
-        platform/linux/Platform.cpp
+        platform/Platform_linux.cpp
         sdl3/linux/HostServices.cpp
         sdl3/linux/NativeDialogs.cpp
         sdl3/linux/NativeHost.cpp
     )
 elseif(APPLE)
     target_sources(${PROJECT_NAME} PRIVATE
-        platform/macos/Platform.mm
+        platform/Platform_macos.mm
         sdl3/macos/HostServices.mm
         sdl3/macos/NativeHost.mm
     )

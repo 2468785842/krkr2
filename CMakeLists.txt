@@ -76,6 +76,7 @@ if(NOT KRKR2_TEST_SCOPE MATCHES "^(full|strings|archives|imageops|launch|platfor
     message(FATAL_ERROR "KRKR2_TEST_SCOPE must be full, strings, archives, imageops, launch, platform or config")
 endif()
 option(KRKR2_ENABLE_PSD "Build the PSD plugin" ON)
+option(KRKR2_ENABLE_PCH "Use the shared tjsCommHead precompiled header" ON)
 
 
 # Full engine tests also compile the native host, even without an application.
@@ -138,6 +139,8 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 set(KRKR2CORE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cpp/core)
 set(KRKR2PLUGIN_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cpp/plugins)
+
+include(cmake/Krkr2Pch.cmake)
 
 if(MSVC)
     add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/EHsc>" "/MP" "/utf-8")
@@ -219,14 +222,14 @@ if(KRKR2_BUILD_APP)
             MACOSX_BUNDLE_GUI_IDENTIFIER "org.krkr2.runtime"
             MACOSX_BUNDLE_BUNDLE_NAME "KrKr2")
     elseif(LINUX)
-        add_executable(${PROJECT_NAME} platforms/linux/sdl_main.cpp)
+        add_executable(${PROJECT_NAME} platforms/linux/main.cpp)
     else()
         add_executable(${PROJECT_NAME} platforms/windows/main.cpp platforms/windows/game.rc)
     endif()
 endif()
 
-# external lib
-add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/cpp/external)
+# third-party libraries compiled into the engine
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/cpp/third_party)
 
 # build library
 add_subdirectory(${KRKR2CORE_PATH})

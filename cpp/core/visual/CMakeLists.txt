@@ -53,17 +53,13 @@ set(VISUAL_SOURCE_FILES
     ${VISUAL_PATH}/impl/BitmapInfomation.cpp
     ${VISUAL_PATH}/impl/DInputMgn.cpp
     ${VISUAL_PATH}/impl/DrawDevice.cpp
-#    ${VISUAL_PATH}/impl/GDIFontRasterizer.cpp
     ${VISUAL_PATH}/impl/GraphicsLoaderImpl.cpp
     ${VISUAL_PATH}/impl/LayerBitmapImpl.cpp
     ${VISUAL_PATH}/impl/LayerImpl.cpp
     ${VISUAL_PATH}/impl/MenuItemImpl.cpp
-#    ${VISUAL_PATH}/impl/NativeFreeTypeFace.cpp
     ${VISUAL_PATH}/impl/PassThroughDrawDevice.cpp
     ${VISUAL_PATH}/impl/TVPScreen.cpp
-#    ${VISUAL_PATH}/impl/TVPSysFont.cpp
     ${VISUAL_PATH}/impl/VideoOvlImpl.cpp
-#    ${VISUAL_PATH}/impl/VSyncTimingThread.cpp
     ${VISUAL_PATH}/impl/WindowImpl.cpp
 )
 

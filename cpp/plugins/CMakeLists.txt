@@ -30,7 +30,6 @@ target_include_directories(${PROJECT_NAME} PUBLIC
     ${KRKR2CORE_PATH}/
     ${KRKR2CORE_PATH}/base
     ${KRKR2CORE_PATH}/base/impl
-    ${KRKR2CORE_PATH}/base/win32
     ${KRKR2CORE_PATH}/event
     ${KRKR2CORE_PATH}/event/impl
     ${KRKR2CORE_PATH}/sysinit
@@ -38,17 +37,12 @@ target_include_directories(${PROJECT_NAME} PUBLIC
     ${KRKR2CORE_PATH}/kag
     ${KRKR2CORE_PATH}/environ
     ${KRKR2CORE_PATH}/msg
-    ${KRKR2CORE_PATH}/msg/win32
     ${KRKR2CORE_PATH}/extension
     ${KRKR2CORE_PATH}/sound
-    ${KRKR2CORE_PATH}/sound/win32
+    ${KRKR2CORE_PATH}/sound/backend
     ${KRKR2CORE_PATH}/tjs2
     ${KRKR2CORE_PATH}/utils
-    ${KRKR2CORE_PATH}/utils/win32
     ${KRKR2CORE_PATH}/visual
-    ${KRKR2CORE_PATH}/visual/ARM
-    ${KRKR2CORE_PATH}/visual/win32
-    ${KRKR2CORE_PATH}/visual/RenderScript/rs
 )
 
 add_definitions(-D__STDC_CONSTANT_MACROS -DTJS_TEXT_OUT_CRLF)
@@ -81,3 +75,12 @@ target_link_libraries(krkr2plugin INTERFACE "$<LINK_LIBRARY:WHOLE_ARCHIVE,krkr2p
 
 find_package(fmt CONFIG REQUIRED)
 target_link_libraries(${PROJECT_NAME} PRIVATE fmt::fmt)
+
+# The built-in plugin target and large plugin libraries all include the same
+# stable TJS headers, so they share the PCH helper. psdfile is optional.
+foreach(target IN ITEMS ${PROJECT_NAME} motionplayer psbfile)
+    krkr2_target_use_pch(${target})
+endforeach()
+if(TARGET psdfile)
+    krkr2_target_use_pch(psdfile)
+endif()

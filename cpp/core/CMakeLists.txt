@@ -27,6 +27,26 @@ add_subdirectory(imageops)
 add_subdirectory(visual)
 add_subdirectory(utils)
 
+# Shared PCH: only C++-only targets that can see tjsCommHead.h. Mixed C/C++
+# (core_utils_module) and Objective-C++ (core_environ_module) targets are
+# intentionally excluded until their per-language PCH path is validated.
+foreach(target IN ITEMS
+    tjs2
+    core_base_module
+    core_event
+    core_msg
+    core_storage_archive
+    core_storage
+    core_io
+    core_sysinit
+    core_plugin_module
+    core_visual_module
+    core_sound_module
+    core_movie_module
+)
+    krkr2_target_use_pch(${target})
+endforeach()
+
 # environ 为组合根：PUBLIC 链齐 foundation + base + domain
 # 核心 domain 静态库互相引用（依赖检查容许的既有 domain 环）。GNU ld 对
 # 静态归档只做单遍扫描，互相拉取的成员会在最终链接留下未解析符号

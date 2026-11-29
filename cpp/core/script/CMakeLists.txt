@@ -6,7 +6,7 @@ set(BASE_PATH ${CMAKE_SOURCE_DIR}/cpp/core/base)
 set(CORE_ROOT ${CMAKE_SOURCE_DIR}/cpp/core)
 
 set(CORE_SCRIPT_SOURCE_FILES
-    ${BASE_PATH}/ScriptMgnIntf.cpp
+    ${SCRIPT_PATH}/ScriptMgnIntf.cpp
 )
 
 add_library(${PROJECT_NAME} STATIC ${CORE_SCRIPT_SOURCE_FILES})
@@ -16,14 +16,13 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${CORE_ROOT}/visual/impl
     ${CORE_ROOT}/visual/ogl
     ${CORE_ROOT}/sound
-    ${CORE_ROOT}/sound/win32
+    ${CORE_ROOT}/sound/backend
     ${CORE_ROOT}/utils
     ${CORE_ROOT}/utils/impl
     ${CORE_ROOT}/plugin
     ${CORE_ROOT}/extension
     ${CORE_ROOT}/environ
     ${CORE_ROOT}/environ/impl
-    ${CORE_ROOT}/environ/ui
     ${CORE_ROOT}/environ/ConfigManager
 )
 target_link_libraries(${PROJECT_NAME} PUBLIC

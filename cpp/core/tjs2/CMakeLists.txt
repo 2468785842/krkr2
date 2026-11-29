@@ -145,9 +145,10 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
 
 if(KRKR2_SCRIPT_BACKEND STREQUAL "ciallang")
     # Ciallang is built from the git submodule in external/Ciallang (see
-    # .gitmodules). The vcpkg port in vcpkg/ports/ciallang pins the same upstream
-    # for external consumers; this build path keeps the runtime editable, so a
-    # compatibility fix is a submodule commit rather than a port patch.
+    # .gitmodules). The submodule is the editable source of truth for this
+    # build path: compatibility fixes are submodule commits, not port patches.
+    # vcpkg/ports/ciallang is an optional fixed-SDK path for external consumers;
+    # it is not selected by the default manifest and may pin a different commit.
     if(NOT TARGET Ciallang)
         set(CIAL_BUILD_TESTS OFF CACHE BOOL "" FORCE)
         set(CIAL_BUILD_CLI OFF CACHE BOOL "" FORCE)
