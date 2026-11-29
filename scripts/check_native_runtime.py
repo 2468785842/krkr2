@@ -52,8 +52,8 @@ def inspect(build):
             if not dependency.startswith(("/usr/lib/", "/System/Library/", "@executable_path/", "@loader_path/", "@rpath/")):
                 raise ValueError("Unbundled macOS runtime dependency: " + dependency)
     resources = (engine.parent.parent if macos else engine.parent) / "Resources"
-    if any((resources / name).exists() for name in ("img", "out_ui")):
-        raise ValueError("Cocos management UI assets remain in native packaging")
+    if any((resources / name).exists() for name in ("img", "out_ui", "Default")):
+        raise ValueError("Removed management UI assets remain in native packaging")
     if not (resources / "locale/en_us.json").is_file():
         raise ValueError("Missing native locale resources")
     if not (resources / "licenses/PVRTCDecoder.txt").is_file():

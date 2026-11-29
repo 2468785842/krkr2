@@ -1,3 +1,12 @@
+Default/AppIcon/Icon_72.png
+Default/Button_Disable.png
+Default/Button_Normal.png
+Default/Button_Press.png
+Default/SliderNode_Disable.png
+Default/SliderNode_Normal.png
+Default/SliderNode_Press.png
+Default/Slider_Back.png
+Default/Slider_PressBar.png
 img/Cancel_Normal.png
 img/Cancel_Press.png
 img/CheckBoxNode_Normal.png
