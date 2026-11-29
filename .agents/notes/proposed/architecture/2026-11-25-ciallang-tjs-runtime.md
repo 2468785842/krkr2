@@ -782,3 +782,39 @@ locals...（已用改动前 stash 基线确认同样 3/4 失败，非本批改�
      成员查找是否与 TJS2 语义一致（重放证明源码语义本身没问题）。
 - 复现资产：out/game-smoke/ciallang-resume-047/line-probe.txt、-049/llbody-probe.txt、
   out/inspect/run-047.log、run-049.log（日志/副本均在被忽略的 out/ 下）。
+
+## 2026-11-29 续：GdiPlusFontApp.drawText 的根因与两处语义修复
+
+按“问题永远在 Ciallang 侧（语言特性/API 行为不一致）”继续排查，定位并修复：
+
+1. **局部变量赋值表达式返回局部槽寄存器（语言/编译器语义错误）**
+   - 现象：GdiPlusFontApp.drawText 的 x - sx 报
+     unsupported operand types for '-' : Object(typeId=3) - 8；CIAL_TRACE_DISPATCH
+     的 sub-fail 显示 r%2=Object(typeId=3) - r%25=8，局部变量快照为
+     x=Object fw=27 fh=27 sx=8。
+   - 根因：IRGenerator::generate(AssignExprNode) 对局部变量赋值先把 src 写入
+     局部槽、随即 freeRegister(src)，却把 variable->reg（局部变量槽）作为表达式
+     值返回。ForStmt 的 step 表达式（i++, x += fw）对表达式值调用
+     freeRegister(stepReg)，于是把 x 的局部槽放回临时寄存器池；循环结束后的
+     临时/宿主对象写入该槽，x 变成 HostObject。
+   - 修复：局部赋值分支在调用方需要值时返回 src（临时寄存器，归调用方持有），
+     语句上下文才释放 src；绝不释放局部槽。
+   - 回归：tests/tjs/statement/assign-expression-register.tjs。
+   - 效果：消息窗口首段正文 キス [kiss] 正常绘制，点击后剧情推进到
+     １.ks:103（此前固定死在 １.ks:24 [ch]）。
+
+2. **e! 即时求值只按表达式编译（语言语义不一致）**
+   - 现象：１.ks:25 [p] 报 cannot evaluate expression: [with (this) .clipleft=0,...;]。
+   - 根因：TJS2 VM_EVAL 在结果被丢弃（result==NULL）时按语句模式编译；Ciallang
+     EvalStr 一律 parseExpression，with 语句无法解析。
+   - 修复：先按表达式编译（需要值时保留 Ret 返回值）；失败后按 program/语句编译，
+     在同一 eval 帧执行，结果 void。错误消息带上表达式原文，便于定位。
+   - 回归：tests/tjs/native-function/eval/06.tjs（with 语句、需要值时 "1+2"!）。
+   - 效果：[p] 通过，剧情从 １.ks:24 推进到 103 并显示日期「4/8(月)」。
+
+3. **验证**
+   - TJS 247/247 文件、13577 断言通过；SDK 4311/4312（1 个既有 decompile 失败，
+     stash 基线同样失败）；宿主 ctest 26/26。
+   - 实机副本 050：START → 消息窗口 → 首段文字 → 点击推进到 １.ks:103。
+   - 新阻塞：１.ks:104 标签 佐奈 报 call target is not callable: void，
+     待按同一“语言/API 行为不一致”方向继续排查。
