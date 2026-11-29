@@ -14,12 +14,12 @@ Windows、macOS、Android 的新改动仍需对应 CI；此前通过的商业游
 | 依赖 | 实际消费者与处理 |
 |---|---|
 | Boost.Locale、fmt、spdlog、Oniguruma | `core/tjs2` 字符编码/正则及 `core/log`；当前基础依赖，独立工具也使用 |
-| FFmpeg | `core/movie/ffmpeg` 的解复用、解码、过滤、采样转换，以及 `external/libbpg`；不能只留下视频解码器 |
+| FFmpeg | `core/movie/ffmpeg` 的解复用、解码、过滤、采样转换，以及 `cpp/third_party/libbpg`；不能只留下视频解码器 |
 | FreeType | `core/visual/FreeTypeFontRasterizer.cpp`；默认压缩字体、内嵌 PNG 字形能力保留 |
 | JPEG、PNG、WebP、JXR、libbpg | `core/visual/Load*` 与 `GraphicsLoaderIntf.cpp`；任意游戏素材都可能使用，保留格式支持 |
 | xxHash、LZ4 | `RenderManager.cpp` 的纹理/像素缓存；xxHash 虽为 inline 调用，头文件依赖仍然有效 |
 | Vorbis、OpusFile、Opus、Ogg | `sound/VorbisWaveDecoder.cpp` 同时实现 Vorbis/Opus 解码；保留解码，移除未使用的 Vorbis 编码链接 |
-| OpenAL | `sound/win32/WaveMixer.cpp` 的音频设备；Android 还有 Oboe/miniaudio 路径，不能把这些视为无人使用的重复库 |
+| OpenAL | `sound/backend/WaveMixer.cpp` 的音频设备；Android 还有 Oboe/miniaudio 路径，不能把这些视为无人使用的重复库 |
 | 7zip | 7z 归档读取和 `environ/XP3ArchiveRepack.cpp` 的重打包；不能因有 libarchive 就直接删除 |
 | libarchive、unrar | `base/UtilStreams.cpp`，实际编译目标是 `core_storage`；保留格式与解包接口，依赖归属已收回实际消费者 |
 | XML、zlib、bzip2、liblzma、LZ4、zstd | libarchive 导入目标自身的传递依赖；不再靠 `base` 或配置模块偶然链接 |

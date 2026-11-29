@@ -1,3 +1,6 @@
+# Optional fixed-SDK path for external consumers. The main engine build uses the
+# external/Ciallang git submodule (see cpp/core/tjs2/CMakeLists.txt); keep this
+# pin reviewed independently when updating either checkout.
 vcpkg_check_linkage(ONLY_STATIC_LIBRARY)
 
 vcpkg_from_github(

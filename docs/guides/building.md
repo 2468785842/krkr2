@@ -30,6 +30,8 @@ Linux Release 构建使用 `Linux Release Config/Build`，详见
 根开关为 `KRKR2_BUILD_APP`、`ENABLE_TESTS`、`BUILD_TOOLS`，默认均开启。CMake 在 `project()` 前按开关选择 vcpkg 的 foundation/engine/tests/tools/imageops 等 features；关闭测试不会再因根直接依赖而安装 Catch2。默认 full 测试仍依赖完整引擎；strings 范围可独立构建。
 选择目标可用 `cmake --build --preset "Windows Debug Build" --target xp3`；仅选择目标不会缩小根配置范围。
 
+`KRKR2_ENABLE_PCH` 默认 ON，为能包含 `tjsCommHead.h` 的 C++ core/plugin 目标启用共享预编译头；混合 C/C++ 和 Objective-C++ 目标暂不启用。若某平台编译器对 PCH 有兼容问题，可用 `-DKRKR2_ENABLE_PCH=OFF` 回退。
+
 `KRKR2_TEST_SCOPE=config` 可单独构建配置管理器/存储、JSON/XML 迁移、语言回退和本地资源读取的 26 项测试，
 只选择 nlohmann-json/pugixml/Catch2 依赖，不查找 Cocos 或 TJS。完整命令见
 [宿主资源与 JSON 配置](../subsystems/host-resources.md#独立验证)。

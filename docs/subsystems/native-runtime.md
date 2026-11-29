@@ -24,7 +24,7 @@ CI 显式设置 `BUILD_TOOLS=OFF`、`KRKR2_ENABLE_SCRIPT_SMOKE=ON` 运行普通�
 
 ## 宿主实现与边界
 
-- 启动入口 `platforms/linux/sdl_main.cpp` 经`sdl3/linux/HostServices.cpp` 工厂，在归档校验之前安装本地资源和配置服务，
+- 启动入口 `platforms/linux/main.cpp` 经`sdl3/linux/HostServices.cpp` 工厂，在归档校验之前安装本地资源和配置服务，
   SDL3 宿主驱动生产帧循环、窗口、键盘、鼠标、文本输入和视频呈现。
 - Layer 使用软件渲染，经 SDL3 呈现。已有 `renderer=opengl` 设置回退到软件工厂；
   未知工厂名称继续报错。原 OpenGL 渲染器属于旧宿主，不在独立构建中注册。
@@ -82,7 +82,7 @@ CI 在 Ubuntu 24.04 和 Windows 2022 构建两份 Release 包，商业游戏素�
 ## 平台实现布局
 
 `cpp/core/environ/Platform.h` 保留统一系统接口，系统实现位于
-`platform/windows/Platform.cpp`、`platform/linux/Platform.cpp` 和 `platform/macos/Platform.mm`（均相对 `cpp/core/environ/`）。
+`platform/Platform_windows.cpp`、`platform/Platform_linux.cpp` 和 `platform/Platform_macos.mm`（均相对 `cpp/core/environ/`）。
 SDL 公共窗口、输入和呈现逻辑保留在 `sdl3/SdlHost.cpp`，公共接线保留在
 `sdl3/NativeServices.cpp`；平台目录 `sdl3/windows/`、`sdl3/linux/` 分别实现
 `HostServices.cpp`（可执行文件路径、可写配置目录和平台日志初始化）与 `NativeHost.cpp`（菜单和文件对话框）。

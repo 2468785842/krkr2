@@ -33,7 +33,7 @@ FFmpeg overlay 在 macOS 禁止 XCB 自动探测，防止偶然链接 Homebrew �
 ## 平台接线
 
 - `platforms/macos/main.cpp` 使用 SDL main 接线进入通用 DesktopLaunch 和 SDL3 帧循环。
-- `cpp/core/environ/platform/macos/Platform.mm` 提供文件时间、Mach 内存统计、语言和平台接口，
+- `cpp/core/environ/platform/Platform_macos.mm` 提供文件时间、Mach 内存统计、语言和平台接口，
   从 Git 基线 `c494ea0` 的同仓库 macOS 实现迁移并修正目录创建和内存统计。
 - `cpp/core/environ/sdl3/macos/HostServices.mm` 从 `.app/Contents/Resources` 读取资源；
   全局配置写到用户 `Library/Application Support/krkr2`，游戏存档仍由游戏路径规则决定。

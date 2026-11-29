@@ -16,18 +16,24 @@ Windows/Linux/macOS/Android 入口 → SDL3 宿主 / 原生平台服务
           io 文件后端 / storage / archive
 ```
 
-`platforms/windows/main.cpp`、`platforms/linux/sdl_main.cpp` 和 `platforms/macos/main.cpp` 经
+`platforms/windows/main.cpp`、`platforms/linux/main.cpp` 和 `platforms/macos/main.cpp` 经
 `environ/launch/DesktopLaunch.cpp` 解析命令行，在归档校验前通过
 `environ/sdl3/<平台>/HostServices.cpp`（macOS 为 `.mm`） 安装本地资源与配置服务，再进入 `SdlHost.cpp`。
 无目标时显示错误；`--help` 和 `--list-settings` 不创建游戏窗口。
 Android 的 Material 启动器使用同一参数和配置接口，游戏在独立 SDL3 进程内运行。
 详见 [Android SDL3 宿主](subsystems/android-sdl3.md)。
 
+## 目录职责
+
+- `cpp/core/`：可复用引擎库；`cpp/plugins/`：内建插件；`cpp/third_party/`：随仓库编译的第三方源码（当前为 libbpg）。
+- `external/`：上游 Git 子模块；当前为 `external/Ciallang`，只在 `KRKR2_SCRIPT_BACKEND=ciallang` 时由 `tjs2` 的 CMake 直接构建。
+- `platforms/`：各平台应用入口、打包资源和 Android 工程；不属于 `cpp/` 库源码。
+
 ## 模块与依赖
 
 - 根 CMake 使用 C++17；`cpp/core/CMakeLists.txt` 的 `krkr2core` 是 INTERFACE 聚合目标，
   domain 静态库仍有互依赖，不表示已经完成单向分层。
-- `tjs2/` 提供编译与执行；`base/ScriptMgnIntf.*` 处理源码、表达式、字节码及存储加载。
+- `tjs2/` 提供编译与执行；`script/ScriptMgnIntf.cpp` 处理源码、表达式、字节码及存储加载，公共头 `base/ScriptMgnIntf.h` 暂时保留在 base 供现有调用方包含。
 - `input/` 保存共享虚拟键、修饰键、坐标和文本状态；OS 输入、IME 与事件排队由 SDL3 宿主负责。
 - `visual/WindowLayer.h` 是窗口接口；`environ/sdl3/SdlHost.cpp` 实现生产窗口、输入、帧循环和视频呈现。
 - `visual/RenderManager.cpp` 只注册软件渲染器；`visual/TexturePresentation.h` 描述借用的像素和行布局。

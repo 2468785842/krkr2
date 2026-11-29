@@ -9,15 +9,17 @@ KrKr2 是 C++17 的跨平台吉里吉里运行环境。先读 [README_CN.md](REA
 | 位置 | 职责 |
 |---|---|
 | `cpp/core/tjs2/` | TJS2 编译、字节码、值、对象、原生绑定与执行 |
-| `cpp/core/base/` | 脚本入口、事件、KAG、系统启动；部分存储实现仍在此目录 |
+| `cpp/core/base/` | 脚本公共头/实现入口、事件、KAG、系统启动；部分存储实现仍在此目录 |
+| `cpp/core/script/` | 脚本管理器实现；公共头 `base/ScriptMgnIntf.h` 暂留 base |
 | `cpp/core/io/` · `storage/` · `archive/` | 文件后端、存储、XP3/ZIP/7z/TAR 与工具专用存储 |
 | `cpp/core/input/` | 无图形后端依赖的共享虚拟按键状态 |
 | `cpp/core/imageops/` | 独立 CPU 图像算法、变换求解与标准线程调度，无 OpenCV 生产依赖 |
 | `cpp/core/visual/` | Layer/Bitmap、字体、渲染、混合、转场、窗口接口 |
-| `cpp/core/environ/` | 平台实现、cocos 应用壳、输入、窗口及模拟器 UI |
+| `cpp/core/environ/` | SDL3 宿主、平台实现、启动/配置/资源与窗口生命周期 |
 | `cpp/core/sound/` · `movie/` | 音频、视频、FFmpeg 集成 |
 | `cpp/core/plugin/` · `cpp/plugins/` | 插件协议、ncbind、内建插件与 motionplayer |
 | `platforms/` | Windows/Linux/macOS/Android 启动与打包 |
+| `cpp/third_party/` | 随仓库编译的第三方源码（当前为 libbpg） |
 | `vcpkg/` · `cmake/` | overlay ports、平台依赖与构建辅助 |
 | `tests/` · `tools/` | Catch2/语料、XP3 等工具 |
 
@@ -65,9 +67,9 @@ python scripts/check_core_module_deps.py
 | 改动 | 入口及约束 |
 |---|---|
 | TJS/字节码/绑定 | `tjs2/tjsInterface.h`、`tjsVariant.h`、`tjsNative.h`；保持 dispatch flags、objthis、错误码及 AddRef/Release 契约 |
-| 脚本加载 | `base/ScriptMgnIntf.*`、`base/impl/ScriptMgnImpl.*`；检查源码/表达式/字节码、文件名行号、上下文与异常 |
+| 脚本加载 | `script/ScriptMgnIntf.cpp`、`base/ScriptMgnIntf.h`、`base/impl/ScriptMgnImpl.*`；检查源码/表达式/字节码、文件名行号、上下文与异常 |
 | 文件/归档 | `io/IFileBackend.*`、`io/FileBackendRegistry.*`、`storage/impl/`；保持路径规范化、查找顺序、流所有权及移动端资源访问 |
-| 窗口/输入 | `environ/impl/TVPWindow.*`、`visual/impl/WindowImpl.*`、`base/EventIntf.*`；坐标、DPI、IME、事件顺序及销毁期回调 |
+| 窗口/输入 | `visual/impl/WindowImpl.*`、`event/EventIntf.*`、`environ/sdl3/SdlHost.*`；坐标、DPI、IME、事件顺序及销毁期回调 |
 | 图像/渲染 | `visual/RenderManager.*`、`visual/ogl/RenderManager_ogl.cpp`、`LayerBitmap*`；pitch、裁剪、alpha、混合/插值、纹理寿命及读回 |
 | 视频/音频 | `movie/ffmpeg/`、`sound/`；时间基、线程、暂停恢复、设备及资源释放 |
 | 插件 | `core/plugin/ncbind.*`、`plugins/tp_stub.h` 及插件注册；保持导出接口和原生实例身份 |
