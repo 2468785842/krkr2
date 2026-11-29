@@ -733,3 +733,52 @@ octet 等不可转换值不输出。回归 `tests/tjs/native-function/string/spr
 资源存在性两后端一致（`諸注意.png`、`yuzu.png` 均为 1，探针日志
 `out/inspect/open-probe-{ciallang,tjs2}.txt`），下一步从 KAG `[ev]/[syscover]/[begintrans]`
 图层提升与前景更新回调查，而不是继续改存储路径。未把标题可点击当作完整启动/剧情验收。
+
+## 2026-11-29 诊断补齐、两个语言/API 修复与游戏新阻塞
+
+按用户要求先补齐运行期诊断，再回到游戏：
+
+1. **super.<原生祖先类>(...) 未初始化派生实例的原生基类**（本次修复）
+   - 现象：historyopt/HistoryLayer 加载时 SliderLayer 实例完全没有原生成员
+     （visible/update/setPos 均 undefined），报 call target is not callable: void。
+   - 根因：Ciallang 只对“直接原生基类”的裸名构造做就地初始化；SliderLayer 构造器
+     写的是 super.Layer(...)（Layer 是间接祖先），宿主桥接因此 CreateNew 了一个
+     新原生对象，派生实例仍无 native base。
+   - 修复：新增 MarkSuperCall TAC/VM 指令，IR 对 super.<Name>(...) 调用前发射；
+     宿主桥接在标记调用且原生类是实例类祖先时，对当前实例 initializeNative。
+     新增指令同步 Instruction.hpp/Bytecode.hpp/Instruction.cpp/Bytecode.cpp/VMState.cpp。
+   - 验证：隔离副本 037 探针 slider typeof update=Object visible=Integer setPos=Object；
+     038 点击 START 已越过 historyopt 进入 １.ks。
+
+2. **! 即时求值（EvalStr）不继承调用者 this**（本次修复）
+   - 现象：window.func 的 eval,pre,exp,this.partremove=... 报 dprop obj is not object。
+   - 根因：EvalStr 新建 tmp/eval 帧时没有把调用帧的 thisObj/thisData 绑定到 eval 帧。
+   - 修复：src/vm/VMState.cpp 的 EvalStr 在压 eval 帧后 inheritThisObj(callerThis, callerThisData)。
+   - 回归：tests/tjs/native-function/eval/05.tjs（直接 incontextof、嵌套成员、数组方法）。
+
+3. **运行期诊断补齐**（2026-11-29）
+   - Debug 默认 CIAL_RET_DIAGNOSTICS=1；二元运算错误带左右操作数实际类型/值；
+   - Exception 统一 message/trace/cause/file/line，trace 含调用链、出错行文本、列号 caret；
+   - CIAL_TRACE_DISPATCH=1 可选 dispatch/回调追踪（调用与 caught 异常栈）；
+   - 宿主桥接保留 message、追加 [stack]、补齐 trace/file/line；
+   - krkr2 事件分发宏统一 TVPAddLog + Debug stderr 记录事件名/message/trace，不静默吞；
+   - 回归：tests/tjs/exceptions/exception-diagnostics.tjs。
+
+**验证（实际执行）**：TJS 246/246 文件、13575 断言通过；宿主 ctest 26/26 通过；
+SDK 全量 4312 断言中 4311 通过，唯一失败为既有 decompile M2 - function body recovers
+locals...（已用改动前 stash 基线确认同样 3/4 失败，非本批改动引入）。
+
+**当前游戏阻塞（按用户指示只从 Ciallang 语言/API 行为查）：**
+- START 已进入 １.ks:23，消息窗口与按钮绘制成功；第 24 行 [ch] 首段正文绘制报
+  unsupported operand types for '-' : Object(typeId=3) - 8（MessageLayer.tjs:2427
+  GdiPlusFontApp.drawText 的 lay.update(...) 参数路径）。
+- 确定性复现：副本 047 中 new global.MessageLayer.GdiPlusFontApp().drawText(msg, ll, 10,10,"A",0)
+  必现；同样语句在探针里按源码重放可成功（副本 044/049），说明是编译后执行路径/成员解析差异。
+- 已确认 lay.font（ll = MessageLayer.lineLayer 的原生 Layer 属性）返回的是
+  NativeFacet（typeId=3）而不是 Font 宿主对象；ll.font.height 得到 Integer(27)，
+  但 ll.font - 8 直接以对象参与运算。下一步按“API 行为不一致”方向核对：
+  1) 原生属性 getter 返回宿主对象时应包装成 HostObject/Font，而不是 native facet 本体；
+  2) 检查 GdiPlusFontApp.drawText 编译后的 bare 字段 padding 解析与 super/this
+     成员查找是否与 TJS2 语义一致（重放证明源码语义本身没问题）。
+- 复现资产：out/game-smoke/ciallang-resume-047/line-probe.txt、-049/llbody-probe.txt、
+  out/inspect/run-047.log、run-049.log（日志/副本均在被忽略的 out/ 下）。

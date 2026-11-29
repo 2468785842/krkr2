@@ -1158,6 +1158,24 @@ void TVPBeforeProcessUnhandledException() { TVPDumpHWException(); }
 extern ttstr TVPGetErrorDialogTitle();
 
 //---------------------------------------------------------------------------
+// 事件/回调分发层捕获异常的统一日志：无论是否交给
+// System.exceptionHandler 处理，都至少记录一次事件名、消息和 TJS 栈；
+// Debug 下同时直出 stderr（不弹模态框的行为由 TVPShowScriptException 保持）。
+void TVPLogScriptExceptionTrace(const ttstr &origin, const ttstr &message,
+                                const ttstr &trace) {
+    ttstr line(ttstr(TJS_W("[event] ")) + origin + TJS_W(": ") + message);
+    TVPAddLog(line);
+    if(trace.GetLen() != 0)
+        TVPAddLog(ttstr(TJS_W("trace : ")) + trace);
+#ifndef NDEBUG
+    std::fprintf(stderr, "%s\n", line.AsStdString().c_str());
+    if(trace.GetLen() != 0)
+        std::fprintf(stderr, "trace : %s\n", trace.AsStdString().c_str());
+    std::fflush(stderr);
+#endif
+}
+
+//---------------------------------------------------------------------------
 void TVPShowScriptException(eTJS &e) {
     TVPSetSystemEventDisabledState(true);
     TVPOnError();

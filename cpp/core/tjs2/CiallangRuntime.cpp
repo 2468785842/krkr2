@@ -24,6 +24,34 @@ namespace TJS {
         class ScriptObject;
         class HostObject;
 
+        // 故障所在源码行文本：Ret/VM 异常消息里补"哪一行、哪一列、写了什么"，
+        // 否则只有 file:line 无法判断具体表达式。
+        template <typename Fault>
+        std::string faultSourceText(const Fault &fault) {
+            if(fault.snapshot == nullptr)
+                return {};
+            const auto &bytes = fault.snapshot->buffer();
+            const std::string_view text{
+                reinterpret_cast<const char *>(bytes.data()), bytes.size()
+            };
+            size_t lineStart = 0;
+            for(std::uint32_t line = 0; line < fault.line; ++line) {
+                const auto nl = text.find('\n', lineStart);
+                if(nl == std::string_view::npos)
+                    return {};
+                lineStart = nl + 1;
+            }
+            auto lineEnd = text.find('\n', lineStart);
+            if(lineEnd == std::string_view::npos)
+                lineEnd = text.size();
+            while(lineEnd > lineStart &&
+                  (text[lineEnd - 1] == '\r' || text[lineEnd - 1] == ' '))
+                --lineEnd;
+            std::string lineText{ text.substr(lineStart, lineEnd - lineStart) };
+            return fmt::format("{}:{}:{}", fault.source, fault.line + 1,
+                               lineText);
+        }
+
         std::string utf8(const ttstr &text) {
             return cial::Common::fromUtf16(
                 std::u16string_view(text.c_str(), text.GetLen()));
@@ -402,23 +430,53 @@ namespace TJS {
                 // instance and its members on that object. Creating a new
                 // object instead would leave the derived instance without a
                 // native base and fail the derived-constructor base check.
-                // Ciallang lowers `new X(...)` and `X(...)` to the same call
+                // Ciallang lowers new X(...) and X(...) to the same call
                 // opcode, so the VM cannot tell them apart. Narrow to the one
                 // case the language needs: the callee is a direct native base
-                // of the constructor's own class. `new Layer(win, this)` must
-                // not take this path — Layer is only an indirect ancestor
-                // there, and joining a layer to itself throws.
+                // of the constructor's own class. new Layer(win, this) must not
+                // take this path — Layer is only an indirect ancestor there,
+                // and joining a layer to itself throws.
                 auto *nativeClass = dynamic_cast<tTJSNativeClass *>(object());
-                if(nativeClass && vm.curFrame()->thisData &&
-                   vm.curFrame()->funcMeta) {
-                    auto *instance = vm.curFrame()->thisData;
+                auto *frame = vm.curFrame();
+                auto *instance = frame ? frame->thisData : nullptr;
+                if(nativeClass && instance && frame->funcMeta) {
                     const auto nativeName =
                         state.atom(nativeClass->getClassName().c_str());
-                    const auto *owner = vm.curFrame()->funcMeta->ownerClass;
+                    const auto *owner = frame->funcMeta->ownerClass;
                     const bool directBase = owner &&
                         std::ranges::find(owner->extends, nativeName) !=
                             owner->extends.end();
-                    if(directBase) {
+                    // super.<native ancestor>(...)：TJS2 在派生实例上就地初始化
+                    // 原生基类。VM 不能从 callee 区分 new，故由 IR 在 super
+                    // 调用前 发射
+                    // MarkSuperCall；这里只对标记调用走祖先就地初始化。
+                    bool nativeAncestor = false;
+                    if(vm.isSuperCtorCall()) {
+                        auto walk = [&](auto &&self,
+                                        const cial::ClassObject *klass,
+                                        int depth) -> void {
+                            if(!klass || !klass->meta || depth > 16 ||
+                               nativeAncestor)
+                                return;
+                            for(const cial::Atom parent :
+                                klass->meta->extends) {
+                                if(parent == nativeName) {
+                                    nativeAncestor = true;
+                                    return;
+                                }
+                                const cial::Value base =
+                                    vm.resolveGlobalBase(parent, vm.getPC());
+                                if(!base.isObject() || base.isNull())
+                                    continue;
+                                if(auto *parentClass =
+                                       dynamic_cast<cial::ClassObject *>(
+                                           base.requireObject()))
+                                    self(self, parentClass, depth + 1);
+                            }
+                        };
+                        walk(walk, instance->klass(), 0);
+                    }
+                    if(directBase || nativeAncestor) {
                         vm.regRef(static_cast<cial::u16>(result)) =
                             state.initializeNative(closure, instance, count,
                                                    source);
@@ -1062,22 +1120,52 @@ namespace TJS {
             // 异常对象自身的文本常常只说明「不可调用」，脚本位置也可能退化到
             // 顶层。把 VM 保存的调用链快照附在消息后，宿主的 ShowException 与
             // 日志才能指出真正出错的脚本帧。
+            std::string stackText;
             if(!fault.frames.empty()) {
-                std::string trace(utf8(message));
-                trace += "\n[stack]";
                 for(const auto &frame : fault.frames) {
-                    trace += "\n  ";
-                    trace +=
+                    stackText += "\n  ";
+                    stackText +=
                         frame.function.empty() ? "<anonymous>" : frame.function;
                     if(!frame.source.empty()) {
-                        trace += " @ " + frame.source;
+                        stackText += " @ " + frame.source;
                         if(frame.hasLocation && frame.line > 0)
-                            trace += ":" + std::to_string(frame.line);
+                            stackText += ":" + std::to_string(frame.line);
                     }
                 }
                 if(fault.truncated)
-                    trace += "\n  ... (truncated)";
-                message = utf16(trace);
+                    stackText += "\n  ... (truncated)";
+                message = utf16(utf8(message) + "\n[stack]" + stackText);
+            }
+            if(const auto lineText = faultSourceText(fault); !lineText.empty())
+                message = utf16(utf8(message) + "\n  source: " + lineText);
+            // 统一挂 TJS2 Exception 的 message/trace/cause/file/line：
+            // trace/file/line 只在脚本未显式赋值时补齐，绝不覆盖脚本自己的值。
+            if(thrown.Type() == tvtObject) {
+                if(auto *object = thrown.AsObjectNoAddRef()) {
+                    auto *self = thrown.AsObjectThisNoAddRef();
+                    auto setIfEmpty = [&](const tjs_char *name,
+                                          const tTJSVariant &value) {
+                        tTJSVariant existing;
+                        if(TJS_SUCCEEDED(object->PropGet(0, name, nullptr,
+                                                         &existing, self)) &&
+                           existing.Type() != tvtVoid)
+                            return;
+                        object->PropSet(TJS_MEMBERENSURE, name, nullptr,
+                                        const_cast<tTJSVariant *>(&value),
+                                        self);
+                    };
+                    tTJSVariant traceValue(utf16(stackText));
+                    setIfEmpty(TJS_W("trace"), traceValue);
+                    if(!fault.source.empty()) {
+                        tTJSVariant fileValue(utf16(fault.source));
+                        setIfEmpty(TJS_W("file"), fileValue);
+                    }
+                    if(fault.valid && fault.line > 0) {
+                        tTJSVariant lineValue(
+                            static_cast<tjs_int>(fault.line + 1));
+                        setIfEmpty(TJS_W("line"), lineValue);
+                    }
+                }
             }
             throw eTJSScriptException(message, block.get(), position, thrown);
         }
@@ -1406,6 +1494,9 @@ namespace TJS {
                         if(fault.truncated)
                             message += "\n  ... (truncated)";
                     }
+                    if(const auto lineText = faultSourceText(fault);
+                       !lineText.empty())
+                        message += "\n  source: " + lineText;
                     TJS_eTJSError(utf16(message));
                 }
             }

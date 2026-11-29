@@ -119,23 +119,35 @@ extern bool TVPCheckProcessLog();
 //---------------------------------------------------------------------------
 
 //---------------------------------------------------------------------------
+// 事件/回调分发层捕获到脚本异常时的统一日志（至少记录一次，禁止静默吞）。
+// trace 为空时也记录事件名与消息；Debug 下同时写 stderr。
+//---------------------------------------------------------------------------
+void TVPLogScriptExceptionTrace(const ttstr &origin, const ttstr &message,
+                                const ttstr &trace);
+
+//---------------------------------------------------------------------------
 // unhandled exception handler related macros
 //---------------------------------------------------------------------------
 #define TVP_CATCH_AND_SHOW_SCRIPT_EXCEPTION(origin)                            \
     catch(eTJSScriptException & e) {                                           \
         TVPBeforeProcessUnhandledException();                                  \
         e.AddTrace(ttstr(origin));                                             \
+        TVPLogScriptExceptionTrace(ttstr(origin), e.getMessage(),              \
+                                   e.GetTrace());                              \
         if(!TVPProcessUnhandledException(e))                                   \
             TVPShowScriptException(e);                                         \
     }                                                                          \
     catch(eTJSScriptError & e) {                                               \
         TVPBeforeProcessUnhandledException();                                  \
         e.AddTrace(ttstr(origin));                                             \
+        TVPLogScriptExceptionTrace(ttstr(origin), e.getMessage(),              \
+                                   e.GetTrace());                              \
         if(!TVPProcessUnhandledException(e))                                   \
             TVPShowScriptException(e);                                         \
     }                                                                          \
     catch(eTJS & e) {                                                          \
         TVPBeforeProcessUnhandledException();                                  \
+        TVPLogScriptExceptionTrace(ttstr(origin), e.getMessage(), ttstr());    \
         if(!TVPProcessUnhandledException(e))                                   \
             TVPShowScriptException(e);                                         \
     }                                                                          \
