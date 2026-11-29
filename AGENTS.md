@@ -1,7 +1,8 @@
 # 开发约定与项目导航
 
 KrKr2 是 C++17 的跨平台吉里吉里运行环境。先读 [README_CN.md](README_CN.md)、
-[文档索引](docs/README.md) 和 [当前架构](docs/architecture.md)。
+[引擎核心概念](docs/engine-concepts.md)、[文档索引](docs/README.md) 和
+[当前架构](docs/architecture.md)。
 本文适用于人工和 AI 协作；用户本次任务的明确指令优先。以本地代码、CMake 和实际验证为准，外部教程及旧规划不能替代实现事实。
 
 ## 代码地图

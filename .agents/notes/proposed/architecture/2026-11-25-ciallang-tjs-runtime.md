@@ -818,3 +818,64 @@ locals...（已用改动前 stash 基线确认同样 3/4 失败，非本批改�
    - 实机副本 050：START → 消息窗口 → 首段文字 → 点击推进到 １.ks:103。
    - 新阻塞：１.ks:104 标签 佐奈 报 call target is not callable: void，
      待按同一“语言/API 行为不一致”方向继续排查。
+
+## 2026-11-29 续：真实游戏 1.ks 首段阻塞与四处 Ciallang 语义差异
+
+在 `out/game-smoke/ciallang-unpacked-0x` 解包目录上用“同一套脚本插装 + 两个后端各跑一次、
+对比日志”的差分方式定位（TJS2 基线用 `out/macos/tjs2-current/bin/krkr2`，Ciallang 用
+`out/macos/ciallang/bin/krkr2`；两侧共用同一解包目录，脚本里的插装点完全一致）。
+解包目录与热补丁做法已写入 [游戏与交互测试](../../../../docs/guides/game-testing.md)。
+
+按首错顺序修复的差异（均在 Ciallang 子模块与宿主桥接内，未改游戏资源）：
+
+1. **宿主桥接缺少 `ScriptObject::IsValid`。** 原生插件用 `iTJSDispatch2::IsValid`
+   探测脚本对象成员；脚本对象的成员在 Ciallang 身份对象里，宿主侧 tTJSCustomObject
+   默认实现只查自身 _props，导致 `CSVParser::parse` 静默跳过 `doLine` 回调，
+   `allStandInfoMap` 为空、立绘 `chstandinfo`/`pose` 全为 void。
+   在 [CiallangRuntime.cpp](../../../../cpp/core/tjs2/CiallangRuntime.cpp) 为 ScriptObject
+   增加 IsValid/IsValidByNum（成员存在性走 findMember，数组按元素边界）。
+   证据：`out/inspect/run-cial-078.log`（修复前 1.ks:104 pose void）、`run-056` CSV 探针
+   （修复后 charinit 解析出 13 个角色、29 行）。
+
+2. **隐式 void 返回漏补。** `patchVoidRet` 只检查“最后一条指令是 Ret”，
+   函数体最后一个 if/else 分支里的 `return x` 会让检查误判，条件不成立落到 chunk
+   末尾时没有 Ret 回写，调用者目标寄存器保留池内陈旧值。真实语料表现为
+   `psdlayer.getPropInfo` 缺名返回 void、`setPropName` 的 `info` 读到 Integer 1，
+   随后 `info[propname]` 报 “value is not indexable”。
+   修复：`src/gen/IRGenerator.cpp` 两个函数体结尾无条件补 void Ret。
+   回归：`tests/tjs/statement/implicit-void-return.tjs`。
+
+3. **类静态成员未沿基类链解析。** KAG 在 KAGEnvImage 类对象上挂
+   `SHOW/CLEAR/BOTH` 等常量；派生类方法里的裸名（`disp = SHOW`）在 TJS2 按基类
+   静态成员解析，Ciallang 只查实例所属类对象本身，读到 void。日志差分显示：
+   Ciallang 的 disp setter 收到 `v=void`、getter 返回 void；TJS2 为 4/5。
+   修复：`src/vm/VMState.cpp` 新增 classStaticInBases（沿 meta->extends 解析类对象），
+   在 getThis 裸名回退与 propGetMember 的 Class 分支使用。
+   回归：`tests/tjs/class-extends/static-members-inherited.tjs`。
+
+4. **`delete dict[expr]` 动态成员名未转字符串。** `DelProp` 直接 asString，
+   KAG 的 `delete allActions[target]` 用图层对象作键，抛 “Invalid type get as String”。
+   修复：DelProp 与 GetIndex/SetIndex 一样先 toString 再 intern。
+   回归：`tests/tjs/statement/delete-dynamic-member.tjs`。
+
+同时增加定向诊断（默认关闭，仅环境变量开启，不影响正常运行）：
+`CIAL_TRACE_MEMBER=a,b` / `CIAL_TRACE_CALL=a,b` 按名打印成员读写与调用参数、
+`CIAL_DUMP_FUNC_SOURCE=xxx.tjs` 打印首次执行函数字节码与局部变量寄存器映射、
+原生异常时打印调用栈各帧局部变量。脚本侧热补丁同样生效（`out/game-smoke` 副本内
+用 `global.dm`，注意 KAGEnvImage 自身有同名 dm 方法，类内裸 `dm` 会被其静默拦截）。
+
+**验证（实际执行）**：Ciallang TJS 语料 251/251 文件、13594 断言通过；
+SDK CiallangTests `[sdk]` 73 用例/300 断言通过；宿主 `ctest -R '^Ciallang'` 26/26 通过。
+真实游戏：xp3 运行模式 `ciallang-resume-092` 自动从标题进入并推进到 1.ks:403；
+解包目录模式 `ciallang-unpacked-02`（带成员/调用打点）推进到 1.ks:700。
+两者此前分别阻塞在 1.ks:104/1.ks:20，现已无致命错误。
+
+**当前下一阻塞（尚未定位）**：解包目录模式在自动点击推进中报
+`TJS dispatch failed: -1006`（TJS_E_INVALIDOBJECT）。`out/inspect/run-cial-094.log`
+的 `[cial-error]` 栈显示异常发生在 `MainWindow.handleCloseByScript` →
+`conductor.trigger('not_closed')` 路径（`close()` 之后的窗口关闭/失效流程），
+而不是普通剧情标签；多数情况下 xp3 模式未出现，但推进到 1.ks:403 后不再前进
+（自动点击只处理 mWait，疑似长转场/选项等待）。下一步先确认该路径为什么在
+自动推进时被触发（窗口关闭请求来源、`isvalid` 运算符语义、关闭触发器生命周期），
+再判断是宿主失效时序还是桥接包装生命周期问题；不能据此认为完整剧情通过。
+

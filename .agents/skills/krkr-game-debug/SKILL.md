@@ -15,6 +15,39 @@ Windows SDL3 独立宿主可运行 `tools/game-smoke/sdl_windows_repro.py`，
 通过 SendInput、原生窗口/菜单/对话框及实际截图验证交互，不启用组件驱动。
 用法和限制见 [Windows SDL3](../../../docs/subsystems/windows-sdl3.md)。
 
+## 解包目录与热补丁
+
+反复插装脚本时优先把游戏解包成目录再运行，不必重打包 XP3：引擎运行期存储就是普通文件，
+用 `--game <目录>/` 直接启动，改完脚本重启即可验证。解包工具是 `tools/xp3`，
+构建命令见 [构建与验证](../../../docs/guides/building.md#仅构建-xp3-解包工具)；
+macOS Debug 产物为 `tools/bin/mac/dbg/xp3`，`xp3 -o <输出根> a.xp3` 写到
+`<输出根>/a/`，需要按 auto path 搬运：
+
+- `data.xp3` 内容放游戏根（`startup.tjs`、`AppConfig.tjs`、`system/`、`sysscn/` 等）；
+- 其余 XP3 放与归档同名的子目录（`video/`、`sound/`、`bgm/`、`fgimage/`、`bgimage/`、
+  `scenario/`、`voice/`、`main/`、`evimage/`），`patch.xp3` 内容放游戏根；
+- 游戏自己的 `system/Storages.tjs` 会再注册 `fgimage/角色名/`、`voice/缩写/` 等子目录，
+  立绘 `*_info.txt` 在这些目录里；
+- 脚本是 UTF-16LE 或 CP932，按原编码保存；已有 `startup.tjs` 的目录可用
+  `--target directory`。/ 详见 [游戏与交互测试](../../../docs/guides/game-testing.md#解包目录运行与热补丁)。
+
+## 双后端差分
+
+出现“TJS2 正常、Ciallang 异常”时，用同一份解包目录、同一套 `global.dm` 插装，
+分别跑 `out/macos/ciallang/bin/krkr2` 和 `out/macos/tjs2-current/bin/krkr2`，
+按 `POS` 行对齐日志后 diff；Ciallang 侧可开 `CIAL_TRACE_MEMBER` /
+`CIAL_TRACE_CALL` / `CIAL_DUMP_FUNC_SOURCE` 打印成员读写、调用参数和异常帧局部变量。
+流程和限制见 [游戏与交互测试](../../../docs/guides/game-testing.md#双后端差分定位-ciallangtjs2-语义差异)。
+
+## 插件实现定位
+
+脚本里 `Plugins.link("xxx.dll")` 的字符串是模块名。内建插件在 `cpp/plugins/` 用
+`NCB_MODULE_NAME TJS_W("xxx.dll")` 注册（启动时 `ncbAutoRegister::AllRegist()`），
+按该 DLL 名搜 `cpp/plugins/` 就能找到原生实现；模块名与文件名可能不同
+（`perspective.dll`→`layerExPerspective.cpp`、`ScriptsEx.dll`→`scriptsEx.cpp`），
+部分在子目录（`motionplayer/`、`psbfile/`、`psdfile/`、`layerex_draw/` 等）。
+未内建插件 `Plugins.link` 失败只记日志并继续，不能把日志的 "Success/Failed" 当作脚本行为已生效。
+
 ## 匹配操作与证据
 
 确认实际 exe/hash、场景/hash、UI/驱动开关及报告对应关系。

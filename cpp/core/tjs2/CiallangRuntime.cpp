@@ -781,6 +781,33 @@ namespace TJS {
                 return tTJSCustomObject::PropGetByNum(flags, number, result,
                                                       self);
             }
+            // 原生插件用 iTJSDispatch2::IsValid 探测脚本对象的成员
+            // （CSVParser::parse 先确认 doLine 存在再逐行回调）。脚本对象的
+            // 成员由 Ciallang 身份对象持有，宿主侧 tTJSCustomObject 的默认实现
+            // 只查自身 _props，会把所有脚本方法误判为缺失，回调被静默跳过。
+            tjs_error IsValid(tjs_uint32, const tjs_char *name, tjs_uint32 *,
+                              iTJSDispatch2 *) override {
+                if(!active())
+                    return TJS_E_INVALIDOBJECT;
+                if(!name)
+                    return TJS_S_TRUE;
+                if(findMember(name))
+                    return TJS_S_TRUE;
+                return TJS_E_MEMBERNOTFOUND;
+            }
+            tjs_error IsValidByNum(tjs_uint32 flags, tjs_int number,
+                                   iTJSDispatch2 *self) override {
+                if(!active())
+                    return TJS_E_INVALIDOBJECT;
+                if(auto *array = dynamic_cast<cial::Array *>(identity)) {
+                    const auto size =
+                        static_cast<tjs_int64>(array->elements.size());
+                    const auto index = number < 0 ? size + number : number;
+                    return index >= 0 && index < size ? TJS_S_TRUE
+                                                      : TJS_E_MEMBERNOTFOUND;
+                }
+                return tTJSCustomObject::IsValidByNum(flags, number, self);
+            }
             tjs_error PropSetByNum(tjs_uint32 flags, tjs_int number,
                                    const tTJSVariant *input,
                                    iTJSDispatch2 *self) override {

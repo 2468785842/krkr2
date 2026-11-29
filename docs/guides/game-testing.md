@@ -57,6 +57,67 @@ xvfb-run -a -s '-screen 0 1280x800x24' python3 tools/game-smoke/sdl_dialog_repro
 KAG 存读档、生成音视频与原生窗口验收命令见[桌面运行时](../subsystems/native-runtime.md)
 及 `.github/workflows/native-desktop.yml`，不使用商业素材作为公共 CI 输入。
 
+## 解包目录运行与热补丁
+
+引擎运行期的存储就是普通文件或 XP3。把游戏的全部 XP3 解包到一个目录后可以直接用
+`--game <目录>/` 运行，不需要重新打包；修改脚本后重启进程即可验证，适合反复插装定位。
+`game_smoke.py prepare` 只复制 XP3，不适用于已经解包的目录。
+
+先构建解包工具，命令见[仅构建 XP3 解包工具](building.md#仅构建-xp3-解包工具)。
+macOS Debug 产物为 `tools/bin/mac/dbg/xp3`，`xp3 -o <输出根> a.xp3` 会写到
+`<输出根>/a/`，需要按下面的布局搬运。
+
+目录布局要还原 `data.xp3` 中 `system/Initialize.tjs` 的 auto path 注册
+（`Storages.addAutoPath`，后加入者优先）：
+
+- `data.xp3` 内容放游戏根：宿主把 data 归档根当作存储根，`system/`、`sysscn/`、
+  `image/`、`startup.tjs`、`AppConfig.tjs` 都在这一层；
+- `video.xp3`→`video/`、`sound/`→`sound/`、`bgm/`→`bgm/`、`fgimage/`→`fgimage/`、
+  `bgimage/`→`bgimage/`、`scenario/`→`scenario/`、`voice/`→`voice/`、`main/`→`main/`、
+  `evimage/`→`evimage/`，对应 `useArchiveIfExists` 的归档前缀；
+- 游戏自己的 `Storages.tjs` 会继续给 `fgimage/角色名/`、`voice/缩写/` 等子目录加
+  auto path，立绘定义 `*_info.txt` 就在这些子目录里；
+- `patch.xp3` 内容放游戏根（它覆盖同名脚本和场景），原目录的 `patch.tjs` 也保留；
+- 不在 `Initialize.tjs` 的 `useArchiveIfExists` 列表里的 XP3 不会被挂载，是否解包以
+  实际启动日志的挂载列表为准。
+
+脚本通常是 UTF-16LE（带 BOM）或 CP932，热补丁要按原编码保存。游戏根路径优先级最低，
+`system/` 等子目录路径在其后加入；目录模式没有 `patch.xp3` 的自动前缀，覆盖文件放
+游戏根或对应子目录。已有 `startup.tjs` 的解包目录可用 `--target directory` 显式指定。
+
+插装只改 `out/` 下的一次性副本；先用 `dm()`/`Debug.message` 小范围打点，定位后移除，
+不要把商业素材或临时插装提交。
+
+## 双后端差分定位 Ciallang/TJS2 语义差异
+
+真实游戏出现“TJS2 正常、Ciallang 报错/显示异常”时，不要先改游戏脚本；用**同一份解包
+目录 + 同一套插装 + 两个后端各跑一次**，对比同一剧情位置的运行数据，能最快锁定是语言/
+标准库/宿主桥接的哪一处语义不同。用于 Ciallang 后端排查；TJS2 参考宿主可执行文件在
+`out/macos/tjs2-current/bin/krkr2`，Ciallang 在 `out/macos/ciallang/bin/krkr2`。
+
+1. 按上一节解包游戏目录（只改 `out/` 下的副本，不写原始游戏）。
+2. 在副本的 `AfterStartup.tjs` 里加 Timer 自动化，避免人工点击误差：
+   标题阶段调 `kag.process("custom.ks", "*tsel_game")` 进入 START 流程；剧情中
+   `kag.conductor.status == kag.conductor.mWait` 时 `trigger("click")` 自动推进，
+   并用 `global.dm("POS " + curStorage + ":" + curLine)` 记录进度。
+3. 在两个后端都会执行的脚本位置加同样的 `global.dm(...)` 打点，打印函数名、入参和
+   关键成员的类型+值（例如 `typeof _disp + ":" + _disp`）。注意 `KAGEnvImage` 自带
+   同名 `dm()` 方法，类内裸 `dm(...)` 会被它拦截且默认静默，插装必须写 `global.dm(...)`。
+4. Ciallang 侧可叠加诊断环境变量（见 `external/Ciallang/doc/faq.md`）：
+   `CIAL_TRACE_MEMBER=名字列表`、`CIAL_TRACE_CALL=函数名`、
+   `CIAL_DUMP_FUNC_SOURCE=xxx.tjs`；开启后原生异常会打印调用栈各帧局部变量，
+   可直接看出“哪个变量是 void / 哪个成员读空”。
+5. 让两个后端跑到同一剧情位置（用 `POS` 行对齐，不要按时间对齐），对同一段日志做
+   `diff <(grep '关键字' a.log) <(grep '关键字' b.log)`；第一处数值/类型分叉就是候选差异。
+6. 把分叉收敛成 `tests/tjs/` 下的最小自检用例（先确认 TJS2 语义），修 Ciallang 语言/
+   标准库/桥接实现并补回归；不要用“游戏特例”或改游戏资源绕过。
+   若两侧数据一致但 Ciallang 仍异常，再转向宿主事件、对象生命周期或图层时序。
+
+本轮实例：同一 `[佐奈 ...]` 标签在 TJS2 日志为 `_disp=Integer:1`、setter 收到
+`v=Integer:4/5`，Ciallang 为 `_disp=void`、setter 收到 `v=void`，由此收敛出
+“类静态成员未沿基类链解析”；另一处 `getPropInfo` 缺名返回 void 被读成 Integer 1，
+收敛出“隐式 void 返回漏补”。两处都先写成 `tests/tjs/` 用例再修实现。
+
 ## 截图与像素
 
 宿主截图应来自实际窗口或 SDL3 宿主截图接口；KAG `snapshotLayer` 只覆盖游戏合成层，
