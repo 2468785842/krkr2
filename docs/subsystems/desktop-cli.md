@@ -38,7 +38,7 @@ SDL3 固定使用软件渲染，命令行显式指定其他渲染器会被拒绝
 部分旧宿主的显示/GL 偏好键保留用于配置兼容，不表示 SDL3 已实现对应旧 UI 或 GPU 后端。
 
 优先级为命令行、游戏 `Kirikiroid2Preference.json`、全局 `GlobalPreference.json`、内建默认值。
-命令行覆盖只在当前进程生效。JSON 不存在时只读迁移旧 XML，保留原文件。
+命令行覆盖只在当前进程生效。配置只读 JSON，文件不存在时使用内建默认值，不回退旧 XML。
 布尔设置使用 `0` / `1`。路径和格式见[宿主资源与 JSON 配置](host-resources.md)。
 
 ## Linux SDL3 游戏宿主

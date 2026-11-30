@@ -22,7 +22,7 @@ description: 为 KrKr2 的 C++、CMake 或后端改动选择并执行构建与�
 - Android 构建和设备验收分别记录，命令见 [Android SDL3 宿主](../../../docs/subsystems/android-sdl3.md)。iOS 暂停构建。
 - 文档或技能调整只做相应路径、元数据与 diff 检查；新脚本验证实际行为。
 - 基础模块依赖改动执行 `python scripts/check_core_module_deps.py`，其成功范围以工具输出为准。
-- 配置管理器/JSON/旧 XML 迁移/宿主资源可选独立 `config` 范围，预期 26 项，只需 nlohmann-json、pugixml、Catch2 和系统线程库。
+- 配置管理器/JSON/宿主资源可选独立 `config` 范围，预期 22 项，只需 nlohmann-json、Catch2 和系统线程库。
   旧 Cocos/tinyxml2 资源对照已删除，命令与边界见 `docs/subsystems/host-resources.md`。
 - 改渲染器注册、管理界面裁剪或静态链接，须用 `KRKR2_ENABLE_UI_TEST_DRIVER=OFF` 的普通应用
   验证软件自制场景，并核对实际注册工厂和普通构建的编译/链接清单。

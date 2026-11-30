@@ -19,10 +19,10 @@ SDL3 入口直接安装本地提供器，结束后恢复原提供器；服务构
 未初始化提供器属于宿主接线错误，入口抛出 logic_error，不返回伪造的空资源。
 通用资源库可以独立链接，完整应用由 SDL3 组合根安装本地提供器。
 
-## JSON 配置与旧文件迁移
+## JSON 配置
 
-`ConfigManager/ConfigFormat.*` 的 `core_config_format` 使用 nlohmann-json 读写 JSON，
-使用 pugixml 只读迁移旧 XML；不依赖 LibXml2、Cocos、TJS、窗口或平台设置路径。
+`ConfigManager/ConfigFormat.*` 的 `core_config_format` 只使用 nlohmann-json 读写 JSON；
+不依赖 pugixml、LibXml2、Cocos、TJS、窗口或平台设置路径。
 `core_config` 包含真实的全局、游戏和语言配置管理器，以及 `PreferenceStorage` 接口；
 它只链接格式库、资源和系统线程库。
 
@@ -42,17 +42,16 @@ SDL3 入口直接安装本地提供器，结束后恢复原提供器；服务构
 按键映射为整数二元数组，重复键取第一项并忽略零键/零值。无效 JSON 或字段类型不载入部分设置。
 写入格式化 UTF-8 JSON，特殊字符、制表符、换行和长文本均可往返，不使用固定长度缓冲区。
 
-只有 JSON 路径不存在时，管理器才读取同名 `.xml`。成功读取后立即写入 JSON，原 XML 保留不变。
-JSON 存在但为空、损坏或不可读取时，不回退旧 XML，避免恢复过时设置。
-游戏设置的存在检查与移动端历史入口同时识别新旧文件。切换游戏时清空旧参数和按键映射。
-旧 XML 的直接子节点、重复键、空值、属性实体和空白处理规则由迁移读取器保留；
-pugixml 不加载外部 DTD 或网络资源。迁移写入失败仍保留当前内存设置和原 XML，
-通过宿主报告写入失败；普通保存失败后清除 dirty 标记的既有策略未变。
+JSON 是唯一格式：文件不存在、为空、损坏或不可读取时都不载入部分设置，直接使用内建默认值，
+不会回退或转换任何旧文件。旧的 `GlobalPreference.xml` 与 `Kirikiroid2Preference.xml`
+不再被读取，运行时也不创建或回写 XML；桌面、Android 设置页和游戏进程使用同一规则。
+游戏设置的存在检查只认 JSON，切换游戏时清空旧参数和按键映射。
+写入失败仍保留当前内存设置，通过宿主报告写入失败；保存失败后清除 dirty 标记的既有策略未变。
 
-语言资源改为 `assets/locale/<语言>.json` 的字符串字典。英文、中文由旧文件逐项转换，
-原文件保存在 `tests/data/locales/legacy/` 作为迁移对照，不再打包。
+语言资源为 `assets/locale/<语言>.json` 的字符串字典；`config` 范围的用例检查
+英文与中文拥有相同的键集。
 语言选择继续为用户设置优先、系统语言其次，缺文件时只尝试一次英文，缺少文本返回键名。
-新增或修改语言文件时使用 JSON，不再加载语言 XML。
+新增或修改语言文件时使用 JSON。
 
 宿主安装存储提供器后才能初始化配置；未安装时抛出 logic_error。
 `ScopedPreferenceStorage` 按宿主线程作用域恢复原提供器，shared_ptr 保持提供器存活。
@@ -85,9 +84,9 @@ ctest --test-dir out/config-tests -N
 ctest --test-dir out/config-tests --output-on-failure --no-tests=error
 ```
 
-该范围选择 vcpkg 的 config/tests features，只配置 nlohmann-json、pugixml、Catch2 及构建辅助依赖，
-不配置 LibXml2、TJS、Cocos、SDL、图像或媒体模块。实际登记 26 项测试，编译 12 个源文件。
-覆盖 JSON 往返/格式校验、旧 XML 迁移与新文件优先级、两种语言逐项对照、真实管理器和资源/存储服务。
+该范围选择 vcpkg 的 config/tests features，只配置 nlohmann-json、Catch2 及构建辅助依赖，
+不配置 LibXml2、TJS、Cocos、SDL、图像或媒体模块。实际登记 22 项测试，编译 12 个源文件。
+覆盖 JSON 往返/格式校验、损坏与空文件不回灌、两种语言键集一致、真实管理器和资源/存储服务。
 `.github/workflows/headless-tests.yml` 的 config job 在三平台检查注册数量、源码清单及安装闭包。
 
-Cocos 专属资源和 tinyxml2 对照测试已经删除；旧 XML 迁移与 JSON 配置测试继续保留。
+Cocos 专属资源、tinyxml2 与旧 XML 迁移测试均已删除，配置测试只覆盖 JSON。

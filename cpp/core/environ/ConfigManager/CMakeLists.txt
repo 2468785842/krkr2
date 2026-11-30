@@ -2,12 +2,10 @@ cmake_minimum_required(VERSION 3.19)
 project(core_config_format LANGUAGES CXX)
 
 find_package(nlohmann_json CONFIG REQUIRED)
-find_package(pugixml CONFIG REQUIRED)
 add_library(${PROJECT_NAME} STATIC ConfigFormat.cpp)
 target_include_directories(${PROJECT_NAME} PUBLIC ${CMAKE_CURRENT_LIST_DIR})
 target_link_libraries(${PROJECT_NAME} PRIVATE
     nlohmann_json::nlohmann_json
-    pugixml::pugixml
 )
 
 add_library(core_config STATIC

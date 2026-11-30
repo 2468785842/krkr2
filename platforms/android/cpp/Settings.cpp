@@ -14,18 +14,15 @@ namespace {
 
     krkr::config::Preferences
     readPreferences(const krkr::config::PreferenceStorage &storage,
-                    const std::string &path, const std::string &legacyPath) {
-        const bool json = storage.Exists(path);
-        const auto &file = json ? path : legacyPath;
-        if(!json && !storage.Exists(file))
+                    const std::string &path) {
+        if(!storage.Exists(path))
             return {};
         std::string bytes;
-        if(!storage.Read(file, bytes))
-            throw std::runtime_error("Cannot read " + file);
-        auto preferences = json ? krkr::config::ReadPreferences(bytes)
-                                : krkr::config::ReadLegacyPreferences(bytes);
+        if(!storage.Read(path, bytes))
+            throw std::runtime_error("Cannot read " + path);
+        auto preferences = krkr::config::ReadPreferences(bytes);
         if(!preferences)
-            throw std::runtime_error("Invalid preferences in " + file);
+            throw std::runtime_error("Invalid preferences in " + path);
         return std::move(*preferences);
     }
 
@@ -65,8 +62,7 @@ Java_org_github_krkr2_EngineSettings_read(JNIEnv *env, jclass, jstring root) {
         const krkr::config::LocalPreferenceStorage storage(FromJava(env, root),
                                                            [] {});
         const auto &folder = storage.PreferenceDirectory();
-        auto saved = readPreferences(storage, folder + "GlobalPreference.json",
-                                     folder + "GlobalPreference.xml");
+        auto saved = readPreferences(storage, folder + "GlobalPreference.json");
         const auto fallback = defaults();
         std::istringstream list(krkr::launch::ListDesktopSettings());
         std::vector<std::string> rows;
@@ -107,8 +103,7 @@ extern "C" JNIEXPORT void JNICALL Java_org_github_krkr2_EngineSettings_save(
                                                            [] {});
         const auto &folder = storage.PreferenceDirectory();
         const auto path = folder + "GlobalPreference.json";
-        auto saved =
-            readPreferences(storage, path, folder + "GlobalPreference.xml");
+        auto saved = readPreferences(storage, path);
         for(const auto &[key, value] : settings)
             saved.values[key] = value;
         // Copy and publish in the same directory so the game process sees a

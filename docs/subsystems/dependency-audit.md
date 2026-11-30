@@ -24,7 +24,7 @@ Windows、macOS、Android 的新改动仍需对应 CI；此前通过的商业游
 | libarchive、unrar | `base/UtilStreams.cpp`，实际编译目标是 `core_storage`；保留格式与解包接口，依赖归属已收回实际消费者 |
 | XML、zlib、bzip2、liblzma、LZ4、zstd | libarchive 导入目标自身的传递依赖；不再靠 `base` 或配置模块偶然链接 |
 | uchardet | `base/TextStream.cpp` 的文本编码识别 |
-| nlohmann-json、pugixml | JSON 配置/语言及旧 XML 迁移，见[宿主资源与配置](host-resources.md) |
+| nlohmann-json | JSON 配置与语言资源，见[宿主资源与配置](host-resources.md) |
 | Blend2D/AsmJit | 非 Windows 的 `plugins/layerex_draw`；Windows 使用 GDI+ 实现。是插件能力，不是遗留的 Cocos 依赖 |
 | GLEW/OpenGL | 旧渲染路径和 motionplayer 的私有 GL 路径仍引用；SDL3 软件呈现不表示整个引擎已无 GL 代码 |
 | SDL3 | 独立桌面窗口、输入、手柄及宿主服务 |

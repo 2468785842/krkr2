@@ -16,8 +16,10 @@
 namespace {
     struct MemoryStorage final : krkr::config::PreferenceStorage {
         std::string directory = "test/";
-        mutable std::string xml;
-        bool Exists(const std::string &) const override { return !xml.empty(); }
+        mutable std::string bytes;
+        bool Exists(const std::string &) const override {
+            return !bytes.empty();
+        }
         mutable std::string lastPath;
         mutable int writes = 0;
         mutable int failures = 0;
@@ -27,8 +29,8 @@ namespace {
             return directory;
         }
         bool Read(const std::string &, std::string &data) const override {
-            data = xml;
-            return !xml.empty();
+            data = bytes;
+            return !bytes.empty();
         }
         bool Write(const std::string &path,
                    std::string_view data) const override {
@@ -36,7 +38,7 @@ namespace {
             lastPath = path;
             if(!writable)
                 return false;
-            xml = data;
+            bytes = data;
             return true;
         }
         void ReportWriteFailure() const override { ++failures; }
@@ -187,7 +189,7 @@ TEST_CASE("config local storage creates UTF-8 paths and reads exact bytes") {
 
 TEST_CASE_METHOD(ConfigFixture,
                  "config manager roundtrip excludes launch overrides") {
-    memory->xml =
+    memory->bytes =
         krkr::config::WritePreferences({ { { "volume", "20" } },
                                          { { "a", "1" }, { "a", "2" } },
                                          { { 65, 66 } } });
@@ -201,7 +203,7 @@ TEST_CASE_METHOD(ConfigFixture,
     manager.SetValue("language", "中文 & English");
     manager.SaveToFile();
     REQUIRE(memory->writes == 1);
-    const auto preferences = krkr::config::ReadPreferences(memory->xml);
+    const auto preferences = krkr::config::ReadPreferences(memory->bytes);
     REQUIRE(preferences);
     REQUIRE(preferences->values.at("volume") == "20");
     REQUIRE(preferences->values.at("language") == "中文 & English");
@@ -223,7 +225,7 @@ TEST_CASE_METHOD(ConfigFixture,
     REQUIRE(global->GetValue<int>("volume", 0) == 7);
     individual->SaveToFile();
     REQUIRE(memory->lastPath == "game/Kirikiroid2Preference.json");
-    REQUIRE(krkr::config::ReadPreferences(memory->xml)->values.at("volume") ==
+    REQUIRE(krkr::config::ReadPreferences(memory->bytes)->values.at("volume") ==
             "8");
 }
 
@@ -244,9 +246,9 @@ TEST_CASE_METHOD(
     REQUIRE(memory->failures == 2);
 }
 
-TEST_CASE("config migrates legacy XML once and gives JSON precedence") {
+TEST_CASE("config reads JSON only and keeps damaged files inert") {
     const auto root = std::filesystem::temp_directory_path() /
-        ("krkr-json-migration-" +
+        ("krkr-json-preferences-" +
          std::to_string(
              std::chrono::steady_clock::now().time_since_epoch().count()));
     std::filesystem::create_directory(root);
@@ -258,91 +260,73 @@ TEST_CASE("config migrates legacy XML once and gives JSON precedence") {
         root.u8string(), [] {});
     krkr::config::ScopedPreferenceStorage storage(local);
     const auto json = (root / "preferences.json").u8string();
-    const auto xml = (root / "preferences.xml").u8string();
-    const std::string old =
-        "<GlobalPreference><Item key='name' value='中文 &amp; old'/><Custom "
-        "key='a' value='1'/><Custom key='a' value='2'/><KeyMap key='65' "
-        "value='66'/></GlobalPreference>";
-    REQUIRE(local->Write(xml, old));
     struct LocalManager : iSysConfigManager {
         std::string path;
         explicit LocalManager(std::string path) : path(std::move(path)) {
             Initialize();
         }
         std::string GetFilePath() override { return path; }
-    } migrated(json);
-    REQUIRE(migrated.GetValue<std::string>("name", "") == "中文 & old");
-    REQUIRE(migrated.GetCustomArguments().size() == 2);
-    REQUIRE(migrated.GetKeyMap().at(65) == 66);
-    std::string actual;
-    REQUIRE(local->Read(json, actual));
-    REQUIRE(krkr::config::ReadPreferences(actual));
-    REQUIRE(local->Read(xml, actual));
-    REQUIRE(actual == old);
-    REQUIRE(local->Write(xml,
-                         "<GlobalPreference><Item key='name' "
-                         "value='stale'/></GlobalPreference>"));
-    LocalManager reloaded(json);
-    REQUIRE(reloaded.GetValue<std::string>("name", "") == "中文 & old");
+    };
+
+    REQUIRE_FALSE(local->Exists(json));
+    LocalManager missing(json);
+    REQUIRE_FALSE(missing.IsValueExist("name"));
+
+    REQUIRE(local->Write(json, R"({"version":1,"values":{"name":"中文 & ok"},
+        "arguments":[["a","1"],["a","2"]],"keyMap":[[65,66]]})"));
+    LocalManager loaded(json);
+    REQUIRE(loaded.GetValue<std::string>("name", "") == "中文 & ok");
+    REQUIRE(loaded.GetCustomArguments().size() == 2);
+    REQUIRE(loaded.GetKeyMap().at(65) == 66);
+
+    // Damaged or empty JSON keeps the old bytes and never restores settings.
     REQUIRE(local->Write(json, "broken JSON"));
     LocalManager malformed(json);
     REQUIRE_FALSE(malformed.IsValueExist("name"));
+    std::string actual;
     REQUIRE(local->Read(json, actual));
     REQUIRE(actual == "broken JSON");
     REQUIRE(local->Write(json, ""));
     LocalManager empty(json);
     REQUIRE_FALSE(empty.IsValueExist("name"));
 
+    // A legacy XML beside the JSON path is ignored, never migrated.
+    const auto legacyRoot = (root / "legacy").u8string();
+    std::filesystem::create_directory(std::filesystem::u8path(legacyRoot));
+    const auto legacyJson = legacyRoot + "/preferences.json";
+    REQUIRE(local->Write(legacyRoot + "/preferences.xml",
+                         "<GlobalPreference><Item key='name' "
+                         "value='old'/></GlobalPreference>"));
+    LocalManager legacyOnly(legacyJson);
+    REQUIRE_FALSE(legacyOnly.IsValueExist("name"));
+    REQUIRE_FALSE(local->Exists(legacyJson));
+
+    // Per-game preferences are JSON only; a legacy XML file is not detected.
     krkr::assets::ScopedReader assets(
         std::make_shared<krkr::assets::LocalAssetReader>(
             std::vector<std::filesystem::path>{ root }));
     const auto game = (root / "game").u8string();
+    const auto legacyGame = (root / "legacy-game").u8string();
     std::filesystem::create_directory(std::filesystem::u8path(game));
-    REQUIRE(local->Write(game + "/Kirikiroid2Preference.xml", old));
-    REQUIRE(IndividualConfigManager::CheckExistAt(game));
+    std::filesystem::create_directory(std::filesystem::u8path(legacyGame));
+    REQUIRE(local->Write(legacyGame + "/Kirikiroid2Preference.xml",
+                         "<GlobalPreference><Item key='name' "
+                         "value='old'/></GlobalPreference>"));
+    REQUIRE_FALSE(IndividualConfigManager::CheckExistAt(legacyGame));
     auto *individual = IndividualConfigManager::GetInstance();
+    REQUIRE_FALSE(individual->UsePreferenceAt(legacyGame));
+
+    REQUIRE(local->Write(game + "/Kirikiroid2Preference.json",
+                         R"({"version":1,"values":{"name":"游戏"},
+        "keyMap":[[65,66]]})"));
+    REQUIRE(IndividualConfigManager::CheckExistAt(game));
     REQUIRE(individual->UsePreferenceAt(game));
-    REQUIRE(individual->GetValue<std::string>("name", "") == "中文 & old");
-    REQUIRE(local->Exists(game + "/Kirikiroid2Preference.json"));
+    REQUIRE(individual->GetValue<std::string>("name", "") == "游戏");
     REQUIRE(individual->GetKeyMap().at(65) == 66);
     REQUIRE_FALSE(
         individual->UsePreferenceAt((root / "missing-game").u8string()));
     REQUIRE(individual->GetKeyMap().empty());
     REQUIRE(individual->GetCustomArguments().empty());
-    std::filesystem::remove(
-        std::filesystem::u8path(game + "/Kirikiroid2Preference.xml"));
-    REQUIRE(IndividualConfigManager::CheckExistAt(game));
-    REQUIRE(individual->UsePreferenceAt(game));
-    REQUIRE(individual->GetKeyMap().at(65) == 66);
     REQUIRE(individual->CreatePreferenceAt((root / "new-game").u8string()));
     REQUIRE(individual->GetKeyMap().empty());
-
-    REQUIRE(local->Write((root / "invalid.xml").u8string(), "<broken>"));
-    LocalManager invalid((root / "invalid.json").u8string());
-    REQUIRE_FALSE(local->Exists((root / "invalid.json").u8string()));
-
-    struct FailingStorage : krkr::config::PreferenceStorage {
-        std::string legacy;
-        mutable int failures = 0;
-        std::string WritableDirectory() const override { return {}; }
-        const std::string &PreferenceDirectory() const override {
-            return legacy;
-        }
-        bool Exists(const std::string &) const override { return false; }
-        bool Read(const std::string &, std::string &data) const override {
-            data = legacy;
-            return true;
-        }
-        bool Write(const std::string &, std::string_view) const override {
-            return false;
-        }
-        void ReportWriteFailure() const override { ++failures; }
-    };
-    auto failing = std::make_shared<FailingStorage>();
-    failing->legacy = old;
-    krkr::config::ScopedPreferenceStorage failedStorage(failing);
-    LocalManager failed("unwritable.json");
-    REQUIRE(failing->failures == 1);
-    REQUIRE(failing->legacy == old);
-    REQUIRE(failed.GetValue<std::string>("name", "") == "中文 & old");
 }

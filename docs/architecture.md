@@ -41,7 +41,7 @@ Android 的 Material 启动器使用同一参数和配置接口，游戏在独�
   motionplayer 的私有 GL 消费者仍在，不能据此删除全部 OpenGL/GLEW 依赖。
 - `imageops/` 使用独立 CPU 图像算法与标准 C++17 行任务，生产依赖不含 OpenCV。
 - `event/FrameStep.*` 与 `MainThreadMessageQueue.*` 处理共享帧推进和消息；队列由宿主持有并驱动。
-- `environ/resources/` 提供本地资源读取；`ConfigManager/` 使用 JSON，保留 pugixml 旧 XML 只读迁移。
+- `environ/resources/` 提供本地资源读取；`ConfigManager/` 只使用 JSON，不读取或迁移旧 XML。
 - Windows 使用 Win32 原生菜单/文件对话框与 SDL3 消息框，Linux 使用 GTK3，macOS 使用 AppKit；没有旧游戏管理器 UI。
 - `sound/` 和 `movie/ffmpeg/` 保留正式音视频实现；`plugin/`、`cpp/plugins/` 保留原生插件注册与行为。
 - `io/`、`storage/` 和 `archive/` 保持文件后端、存储介质和归档职责；XP3 工具只配置必要基础层。

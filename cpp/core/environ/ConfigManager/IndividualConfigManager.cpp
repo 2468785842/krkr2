@@ -2,7 +2,6 @@
 #include "PackagedAsset.h"
 
 #define FILENAME "Kirikiroid2Preference.json"
-#define LEGACY_FILENAME "Kirikiroid2Preference.xml"
 
 IndividualConfigManager *IndividualConfigManager::GetInstance() {
     static IndividualConfigManager instance;
@@ -20,9 +19,7 @@ void IndividualConfigManager::Clear() {
 }
 
 bool IndividualConfigManager::CheckExistAt(const std::string &folder) {
-    std::string fullpath = folder + "/" FILENAME;
-    return TVPHostFileExists(fullpath) ||
-        TVPHostFileExists(folder + "/" LEGACY_FILENAME);
+    return TVPHostFileExists(folder + "/" FILENAME);
 }
 
 bool IndividualConfigManager::CreatePreferenceAt(const std::string &folder) {

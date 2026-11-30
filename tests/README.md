@@ -11,7 +11,7 @@ tests/
 ├── test_scopes.cmake             # 唯一的 scope→测试目录表
 ├── cmake/Krkr2TestHelpers.cmake  # krkr2_add_catch2_tests()
 ├── support/                      # 所有测试共用的入口与配置头
-├── data/                         # 静态语料（locales、emote 等）
+├── data/                         # 静态语料（emote 等）
 ├── tools/                        # 非测试程序（golden 生成、微基准）
 ├── unit-tests/                   # 单元测试；目录镜像 cpp/ 源码模块
 └── android-input/                # 独立 Gradle 工程，见 docs/subsystems/android-input.md
@@ -59,7 +59,7 @@ krkr2_add_catch2_tests(config_manager_tests
 |---|---|---|
 | `full`（默认） | 全部目录 + `archive/libarchive`（仅应用构建） | 143 |
 | `platform` | `core/event`、`core/input`、`core/visual`（应用构建另加 `core/environ/launch`） | 52 |
-| `config` | `core/environ/config_manager`、`core/environ/resources` | 26 |
+| `config` | `core/environ/config_manager`、`core/environ/resources` | 22 |
 | `launch` | `core/environ/launch` | 11 |
 | `imageops` | `core/imageops` | 7（加 `KRKR2_IMAGEOPS_OPENCV_REFERENCE` 后另 16 项） |
 | `archives` | `core/archive` | 9（构建 `xp3` 时含 `xp3_tool_smoke`） |

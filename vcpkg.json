@@ -37,7 +37,6 @@
         "jxrlib",
         "libarchive",
         "nlohmann-json",
-        "pugixml",
         "libjpeg-turbo",
         "libpng",
         "libvorbis",
@@ -130,10 +129,9 @@
       ]
     },
     "config": {
-      "description": "JSON configuration, legacy XML migration and native host resources without the game runtime",
+      "description": "JSON configuration and native host resources without the game runtime",
       "dependencies": [
-        "nlohmann-json",
-        "pugixml"
+        "nlohmann-json"
       ]
     },
     "imageops": {

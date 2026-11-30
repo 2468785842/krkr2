@@ -32,8 +32,8 @@ Linux Release 构建使用 `Linux Release Config/Build`，详见
 
 `KRKR2_ENABLE_PCH` 默认 ON，为能包含 `tjsCommHead.h` 的 C++ core/plugin 目标启用共享预编译头；混合 C/C++ 和 Objective-C++ 目标暂不启用。若某平台编译器对 PCH 有兼容问题，可用 `-DKRKR2_ENABLE_PCH=OFF` 回退。
 
-`KRKR2_TEST_SCOPE=config` 可单独构建配置管理器/存储、JSON/XML 迁移、语言回退和本地资源读取的 26 项测试，
-只选择 nlohmann-json/pugixml/Catch2 依赖，不查找 Cocos 或 TJS。完整命令见
+`KRKR2_TEST_SCOPE=config` 可单独构建配置管理器/存储、JSON 配置、语言回退和本地资源读取的 22 项测试，
+只选择 nlohmann-json/Catch2 依赖，不查找 Cocos 或 TJS。完整命令见
 [宿主资源与 JSON 配置](../subsystems/host-resources.md#独立验证)。
 
 Windows 应用使用 `Windows Debug Config/Build` 或 `Windows Release Config/Build`；
@@ -43,7 +43,7 @@ Windows 应用使用 `Windows Debug Config/Build` 或 `Windows Release Config/Bu
 标准预设显式设置 `VCPKG_MANIFEST_INSTALL=ON`，覆盖旧构建目录里缓存的 `OFF`。
 因此直接重新运行 `cmake --preset "Windows Debug Config"` 即会按当前 manifest 补齐新增依赖。
 显式传入 `-DVCPKG_MANIFEST_INSTALL=OFF` 仍可用于已准备好 SDK 的特殊验证，
-此时新增的 nlohmann-json、pugixml 等不会自动安装，缺包不能靠设置查找路径代替安装。
+此时新增的 nlohmann-json 等不会自动安装，缺包不能靠设置查找路径代替安装。
 
 复用旧输出目录时，资源同步会按 `cmake/retired-runtime-assets.txt` 清理已删除的管理 UI 文件，
 并移除空目录；清单外的自定义文件保留。发布包名称统一为 `krkr2-<平台>-<架构>`。
