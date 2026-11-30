@@ -69,6 +69,8 @@ namespace {
 
     struct CounterInstance final : tTJSNativeInstance {
         tjs_int value = 41;
+        static inline int invalidations = 0;
+        void Invalidate() override { ++invalidations; }
         static CounterInstance *get(iTJSDispatch2 *self) {
             iTJSNativeInstance *instance = nullptr;
             const auto id = TJSFindNativeClassID(TJS_W("BridgeCounter"));
@@ -437,6 +439,53 @@ TEST_CASE("Ciallang script inheritance preserves the actual native instance") {
     REQUIRE(tjs_int(result) == 1);
 }
 
+TEST_CASE("Ciallang invalidates a bridged native instance") {
+    Engine engine(new tTJS());
+    auto *nativeClass = new NativeCounter();
+    tTJSVariant type(nativeClass);
+    nativeClass->Release();
+    auto *global = engine->GetGlobalNoAddRef();
+    REQUIRE(global->PropSet(TJS_MEMBERENSURE, TJS_W("BridgeCounter"), nullptr,
+                            &type, global) == TJS_S_OK);
+    engine->ExecScript(TJS_W("var counter = new BridgeCounter();"));
+    tTJSVariant counter;
+    engine->EvalExpression(TJS_W("counter"), &counter);
+    REQUIRE(CounterInstance::get(counter.AsObjectNoAddRef()) != nullptr);
+
+    CounterInstance::invalidations = 0;
+    tTJSVariant result;
+    engine->EvalExpression(TJS_W("invalidate counter"), &result);
+    REQUIRE(tjs_int(result) == 1);
+    REQUIRE(CounterInstance::invalidations == 1);
+    engine->EvalExpression(TJS_W("isvalid counter"), &result);
+    REQUIRE(tjs_int(result) == 0);
+}
+
+TEST_CASE("Ciallang invalidates the native base of a script subclass") {
+    Engine engine(new tTJS());
+    auto *nativeClass = new NativeCounter();
+    tTJSVariant type(nativeClass);
+    nativeClass->Release();
+    auto *global = engine->GetGlobalNoAddRef();
+    REQUIRE(global->PropSet(TJS_MEMBERENSURE, TJS_W("BridgeCounter"), nullptr,
+                            &type, global) == TJS_S_OK);
+    // KAG's EnvGraphicLayer/KAGLayer follow this shape: the script instance is
+    // a DataObject whose native Layer lives on the bridge proxy.
+    engine->ExecScript(TJS_W("class Child extends BridgeCounter {"
+                             " function Child() { super.BridgeCounter(); }"
+                             "} var child = new Child();"));
+    tTJSVariant child;
+    engine->EvalExpression(TJS_W("child"), &child);
+    REQUIRE(CounterInstance::get(child.AsObjectNoAddRef()) != nullptr);
+
+    CounterInstance::invalidations = 0;
+    tTJSVariant result;
+    engine->EvalExpression(TJS_W("invalidate child"), &result);
+    REQUIRE(tjs_int(result) == 1);
+    REQUIRE(CounterInstance::invalidations == 1);
+    engine->EvalExpression(TJS_W("isvalid child"), &result);
+    REQUIRE(tjs_int(result) == 0);
+}
 
 TEST_CASE(
     "Ciallang native class overrides preserve original method receivers") {

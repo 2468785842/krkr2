@@ -927,3 +927,240 @@ SDK CiallangTests `[sdk]` 73 用例/300 断言通过；宿主 `ctest -R '^Cialla
 `show` 命令引发的 transition（beginTransActionShow/getTrans/setTrans）与图层 update 时序，
 而不是动作参数。
 
+## 2026-11-30 续：启动 → 标题的双后端差分（干净副本）
+
+按用户要求对“开始游戏 → 游戏主页标题”做受控差分：同一份解包资源、同一份
+`AfterStartup.tjs`、同一 `--game` 参数，跑到 `sysscn/title.ks:33`（`status=0`、
+`mWait=2`）稳定 3 秒后抓状态与画面。两侧可执行文件为
+`out/macos/ciallang/bin/krkr2`（SHA256 `cdba9c4e...`）与
+`out/macos/tjs2-current/bin/krkr2`（`a0e29eab...`），macOS Debug、13:51 产物。
+副本为 `out/game-smoke/diff-title-{cial,tjs2}-01`，均由同一
+`out/game-smoke/tjs2-trace-09` 克隆，干净首跑前删除 `savedata/`；插装
+SHA256 `01c7c06e...`，两侧逐字节相同。完整报告在
+`out/inspect/diff-title-report.md`。
+
+**一致的事实（干净首跑）：** 19 行标题状态逐行相同（`fore.base` 1280x960
+vis=1；`fore.messages[0]` 1280x720 vis=1；`env.layers/characters` 均为 0）。
+`fore.base`、`back.base`、`fore.messages[0/1]`、`back.messages[0]` 五张
+无损 BMP 逐字节相同（`fore.messages[0]` SHA256 `f5982001...`）；
+`snapshotLayer` 仅 max=1 的舍入差（mean 0.13），按既有说明不作为画面差异。
+真实窗口标题/bounds 相同（`天神乱漫 LUCKY or UNLUCKY!?`，1280x724 @ (0,29)），
+窗口截图只有 webp 编码噪声（mean 0.19、max 20）。启动日志除下述 5 行外逐行一致，
+插件 `6 Success / 7 Failed` 相同。截图：
+`out/inspect/diff-title-clean-{cial,tjs2}-window.webp`。
+
+**差异 1（确定，语言语义）：`class X extends Base` 的基类表达式求值时机。**
+Ciallang 在类定义时求值 `Base` 并触发全局 getter，TJS2 延迟到 `new`；Ciallang
+在 `new` 时还会重复求值。真实游戏表现为 Ciallang 在 `DialogLayer.tjs` 加载期间
+嵌套加载 `CheckBoxLayer/EditLayer/SliderLayer`，并把 `Plugin.tjs` 提前到
+`world.tjs` 之前；TJS2 只在实例化时加载（`Plugin.tjs` 出现在 `Startup script
+ended` 之后）。最小复现 `out/game-smoke/lazy-extends-probe/startup.tjs`（带
+`getter` 的 `LazyBase` + `class Derived extends LazyBase`）实测：
+Ciallang `LAZY-DEF hits=1`、`LAZY-NEW hits=3`；TJS2 `0`、`1`。
+建议按 TJS2 的 0 → 1 语义补 `tests/tjs/class-extends/lazy-base-getter.tjs`，
+修类定义/构造路径并缓存基类，回归后重跑本差分。本作标题画面暂未见可见差异，
+但带副作用的 `KAGLoadScript` getter 提前且多次执行，初始化顺序已与参考不同。
+
+**差异 2（非端口差异）：`savestruct.dll` 依赖 savedata 状态。** 无 savedata 的
+干净首跑两侧都加载；复用已有 `savedata/` 的后续运行两侧都不加载。差分测试必须
+删除 savedata 或每轮用新副本，不能把它记成 Ciallang/TJS2 差异。
+
+**差异 3（工具缺口）：启动窗口轨迹暂不可对拍。**
+`CIAL_TRACE_EXEC=1 CIAL_TRACE_EXEC_ALWAYS=1 CIAL_TRACE_EXEC_SOURCE=initialize.tjs`
+得到 296 个事件（B165/C61/R58/N12），TJS2 同源过滤 1070 个（C454/R454/B162）。
+首处分叉是 Ciallang 未记录 `System.getArgument` 宿主桥接调用；仅比 B 事件仍为
+165 vs 162，Ciallang 把函数内分支记成 `initialize.tjs:1`、`cond=void`，TJS2 为
+`:125`、`Integer(0)`。这是轨迹覆盖/行号/条件值口径问题，不足以判定语义；
+需先补宿主桥接 C/N、修正分支位置与条件值。既有 AfterStartup 8 事件窗口结论不变。
+
+**启动耗时（干净首跑、无 trace、Debug）：** Ciallang vs TJS2：Startup script
+ended 1.89s vs 1.15s；脚本加载 1350ms vs 672ms；KAGMainWindow 构造 206ms vs
+158ms；到 title.ks:33 12.91s vs 11.93s；加载行数 64 vs 61。Ciallang 启动约慢
+0.7-1.0s，主要来自脚本加载；开场固定等待一致。单机单次样本，不作性能结论。
+
+证据：`out/inspect/cial-clean.log`、`tjs2-clean.log`、
+`out/inspect/diff-title-{cial,tjs2}-run1-{run,trace}.log`、
+`out/game-smoke/lazy-extends-probe/{cial2,tjs2b}.log`。未验证：点击 START 后的
+正文、存读档、音视频、正常退出，以及非 macOS 平台。
+
+## 2026-11-30 续：修复 extends 基类求值时机（差异 1）
+
+Status: 工作区已修复并验证，未提交。
+
+**改动**
+
+- `external/Ciallang/src/gen/IRGenerator.cpp`：删除类定义期发射的
+  `GGlobal(parentName)`。TJS2 只在实例化时求值 `extends` 表达式，定义期读取会
+  提前触发 KAG 惰性 property getter/KAGLoadScript，是上一节日志差异的根因。
+- `external/Ciallang/src/types/Class.cpp`：构造开始时对每个 `extends` 只求值一次，
+  把结果同时用于基类字段初始化、super 链登记和 `super.<Ctor>()` 识别；
+  `super` 构造分支优先复用已登记的基类，避免同一 getter 再执行一次。
+  与 TJS2 的计数对齐：定义 0 次、每次 new 1 次、显式 super 构造再 1 次、
+  `super` 成员访问再 1 次。
+- 回归 `external/Ciallang/tests/tjs/class-extends/lazy-base-getter.tjs`（6 断言）：
+  定义 `hits=0`；两次 new 分别为 1/2；带 `super.RealBase()` 的 new +2；
+  带 `super` 方法的 new +1、方法内访问再 +1。
+- 文档 `external/Ciallang/doc/syntax.md` 类与属性小节记录求值时机。
+
+**验证（最终构建，clang-format 20.1.0 后重建）**
+
+- 新用例：`__TJS_TEST_PASS__:6`，退出码 0。
+- 全量 TJS：`252/252 files passed, 13600 assertions`（新增 1 文件 / 6 断言）。
+- SDK `CiallangTests '[sdk]'`：73 cases / 300 assertions 通过。
+- 宿主 `ctest -R '^Ciallang'`：26/26 通过。
+- `clang-format --dry-run -Werror` 与 `git diff --check` 通过。
+- 实机干净首跑差分（同一解包副本、同一插装、删除 savedata）：
+  - 启动日志归一化后 **0 行差异**（159 vs 159 行）；Ciallang 不再提前加载
+    `CheckBoxLayer/EditLayer/SliderLayer`，`Plugin.tjs` 位置与 TJS2 一致；
+    `savestruct.dll` 两侧在干净首跑都加载。
+  - `title.ks:33` 状态 22 行 **0 行差异**；`fore.base`、`back.base`、
+    `fore.messages[0/1]`、`back.messages[0]` 无损 BMP **逐字节相同**；
+    `snapshotLayer` 仍为 max=1 的舍入差；真实窗口截图 mean 0.19、max 20
+    （仅 webp 编码噪声）。
+  - Ciallang 到标题用时与基线同量级（el≈14.3s vs 14.0s，含固定开场等待）。
+- 构建身份：Ciallang 宿主
+  `out/macos/ciallang/bin/krkr2/krkr2.app/Contents/MacOS/krkr2`
+  SHA256 `50472b0697c9cc6f2d49d4793db609a28388e444ff9461faa798d3f4e847ec2a`；
+  CLI `out/macos/ciallang-sdk/cial` SHA256 `fceb04b42e...`。
+
+证据：`out/inspect/cial-fixed-pair.log`、`tjs2-fixed-pair.log`、
+`out/inspect/diff-title-fixed-{cial,tjs2}-window.webp`、
+`out/game-smoke/diff-title-{cial,tjs2}-01/probe-title-*.bmp`。
+最小探针 `out/game-smoke/lazy-extends-probe/` 的最新技术计数与 TJS2 一致。
+
+**剩余**：启动窗口执行轨迹的工具缺口（宿主桥接 C/N 事件、函数内分支行号与
+`cond=void`）未修，不影响本次语言语义修复；若要继续收敛，先补
+`CiallangRuntime.cpp` HostObject 调用轨迹与分支位置/条件值记录，再重跑
+`diff_exec_trace.py`。未验证点击 START 后的正文、存读档、音视频、正常退出及非
+macOS 平台。
+
+## 2026-11-30 续：KAG 场景切换/背景差分——native Layer invalidate 不生效
+
+用户报告 Ciallang 在 KAG 场景切换与场景背景上异常。用同一份解包副本、同一
+`AfterStartup.tjs`、同一原始 `system/MainWindow.tjs`，从标题自动进入 START，
+在 `１.ks` 的 24/103/105/120/125/135/147/151 行稳定 1.2s 后 dump KAG 状态、
+transition/camera、`env.layers`、`kag.fore.base`/`back.base` 的 native Layer 树，
+并保存 `snapshotLayer`。完整报告在 `out/inspect/scene-bg-diff-report.md`。
+
+**脚本可见数据完全一致**：`curStorage/curLine/status`、`env.trans`/`transMode`、
+camera、`env.layers` 的 key 与 pairs 数、`env.characters`、base/messages 状态在 8 个
+目标行逐行相同。问题不在 KAG 状态或 transition 参数。
+
+**宿主 Layer 树不一致**（fore/back 的 children 数）：
+
+| 1.ks 行 | Ciallang | TJS2 |
+|---|---|---|
+| 24 | 17 / 23 | 9 / 10 |
+| 103 | 29 / 21 | 13 / 8 |
+| 135 | 30 / 28 | 12 / 10 |
+| 151 | 31 / 30 | 13 / 8 |
+
+Ciallang 的 child 数随每次 `begintrans/endtrans`、`newlay/dellay`、`effect` 增长；
+TJS2 转场后回稳。多出的 child 是仍挂在 base 下、多数 visible=1 的旧 native Layer
+（1.ks:24 的 `abs=699900/700300/800300/1001001..5` 等标题/UI 层；1.ks:151 出现大量
+重复 `abs=100/300/699900` 层）。因此 `snapshotLayer` 从 1.ks:24 起就分叉
+（mean 50.89 / max 254），Ciallang 画面保留标题 logo/立绘/按钮，TJS2 为正常黑屏+文本
+或街角背景+佐奈。
+
+**最小复现**：在标题画面取 `kag.fore.base.children` 最后一个 child 执行 `invalidate`：
+
+```
+Ciallang: INVAPI before=16 after=16 isvalid-after=1
+TJS2:     INVAPI before=10 after=9  isvalid-after=0
+```
+
+Ciallang 对 native Layer 的 `invalidate` 是 no-op。
+
+**根因**：`system/KAGEnvImage.tjs:1829` 的 `_update` 用
+`layer.assign(targetLayer); invalidate targetLayer;` 回收旧层，
+`MainWindow.tjs:7688` 的 `clearLayers` 也依赖 native 层释放。Ciallang 的
+`invalidate` 指令（`external/Ciallang/src/vm/VMState.cpp:1273-1290`）只处理
+`DataObject`；native Layer 在桥接里是 `HostObject`/`NativeFacet`
+（`cpp/core/tjs2/CiallangRuntime.cpp:205/925`），从未收到宿主的
+`iTJSDispatch2::Invalidate`，旧层因此不会被摘除/销毁。TJS2 会立即摘除并置
+`isvalid=0`。
+
+**修复方向（未实施）**：为 Ciallang `Object` 增加通用失效入口，`VMState` 的 `Inv`
+对非 `DataObject` 也调用；桥接的 `HostObject`/`NativeFacet` 转发到宿主
+`Invalidate` 并让 `isvalid` 反映宿主状态，注意现有 GC/所有权约定。补 native 对象
+invalidate 测试，再用本 scene 差分验证 child 数与 snapshot 像素一致。
+
+证据：`out/inspect/scene-{cial,tjs2}.log`、
+`out/inspect/scene-{cial,tjs2}-L151-window.webp`、
+`out/inspect/scene/L{24,151}-{cial,tjs2}-snap.png`、
+`out/inspect/inv-{cial,tjs2}.log`。未验证：1.ks:151 之后剧情、存读档、音视频、正常
+退出及非 macOS 平台。
+
+## 2026-11-30 续：native Layer invalidate 生命周期修复
+
+Status: 已实施并验证，未提交。
+
+**先核实生命周期前提。** Ciallang 的脚本对象是纯 mark-sweep（`Object : MarkSweepHeader`），
+`Value` 析构只释放 String/Octet payload，脚本对象没有引用计数；宿主引用只存在于
+`HostObject::closure`（`tTJSVariant`）和 `NativeFacet`/`ScriptObject` 的 AddRef。
+`ScriptObject::root` 是 `vm::VM::Handle`（GC 根），`NativeFacet` 持有 proxy 的 AddRef，
+`DataObject::markChildren` 又标记 `nativeBase`，因此脚本派生 native 实例形成
+`DataObject → NativeFacet → proxy(Handle 根) → DataObject` 的环，**mark-sweep 不会回收
+它们**，不只是延迟回收。TJS2 则靠 `iTJSDispatch2` 引用计数：最后一个脚本引用释放 →
+`Release` → `BeforeDestruction` → `_Finalize` → native Layer Invalidate/Part。该结论
+解释了“KAG 丢掉引用、Ciallang 旧层仍在”的另一条链路；完整引用计数 + 循环收集是独立
+大改，本次未做。
+
+**本次修复（显式 invalidate 路径，KAG 实际使用的主路径）**
+
+- `external/Ciallang/src/types/Object.hpp`：新增 `invalidate()`、`invalidateNative()`、
+  `isValid()` 通用入口，默认不跟踪失效。
+- `external/Ciallang/src/types/Class.hpp`：`DataObject::invalidate` 标记失效并按基类链
+  找真实 `finalize`（编译器补的空 finalize 只是占位）；`invalidateNative` 在脚本
+  finalize 之后失效 `_nativeBase`；`isValid` 同时反映 native 基类状态。
+- `external/Ciallang/src/vm/VMState.cpp`、`CallFrame.hpp`、`VMState.hpp`：`Inv` 对任意
+  对象调用 `invalidate()`；若压入 finalize 帧，native 失效挂到
+  `CallFrame::pendingNativeInvalidation`，由 `freeCallFrame` 在帧退出后执行。不能同步
+  失效：KAG 的 `GraphicLayerEx.finalize` 在 finalize 里仍读 `window.stopAction(this)`，
+  提前失效会得到 `TJS_E_INVALIDOBJECT`。
+- `external/Ciallang/src/types/Class.cpp`：`findClassMethod` 优先返回基类真实方法，只有
+  找不到时才回退编译器合成的空 finalize；类对象成员访问快路径同步处理。
+- `cpp/core/tjs2/CiallangRuntime.cpp`：`HostObject::invalidate/isValid` 转发宿主
+  `Invalidate/IsValid`；`NativeFacet::invalidate/isValid` 转发到 proxy（脚本类继承 native
+  类的路径）；`NativeFacet` 成员 dispatch 错误补充成员名与 proxy 地址。工作区外部加入的
+  `parent=void` 兜底已按用户要求回退；native `Invalidate` 自身已能摘除（INV4 探针
+  13→12→11，重复 invalidate 返回 0）。
+- 回归：宿主 `tests/unit-tests/core/tjs2/ciallang_runtime_test.cpp` 新增“直接 native
+  实例”和“脚本派生类的 native 基类”两条 invalidate 用例；
+  `external/Ciallang/tests/tjs/class-extends/inherited-finalize.tjs` 覆盖继承 finalize
+  与 `global.Base.finalize()` 的调用点 this。
+
+**验证**
+
+- 宿主 `ctest -R '^Ciallang'`：28/28 通过。
+- Ciallang 全量：542 tests / 253 个 TJS 文件全部通过。此前 HEAD 基线的 5 个失败已修：
+  - 尾递归：`numericSelfRecursion` 把函数末尾隐式 `load self *0` 当成 self 寄存器
+    重定义而整函数拒绝；常量/数值/void 写入不再触发该拒绝（`VMState.cpp`）。
+  - decompile M2：短路 `&&`/`||` 跨块折叠、入口块声明不再提升（`ExprBuilder.cpp`）。
+  - CiallangCli：void 成员读按 KAG 兼容语义返回 void（`option.tjs:273` 在 kag 创建前
+    读取）；测试改用 void 成员写验证异常 message 纯净（`tests/cli/test_cli.py`）。
+  - CiallangDecompile：`MarkSuperCall` 作为无值标记放行、短路逻辑折叠、顶层跨调用
+    临时值物化为唯一 `var vN`。
+- 最小探针：脚本派生 `KAGLayer` 14→13、直接 native `Layer` 13→12，重复 invalidate
+  返回 0（`out/inspect/inv3-deferred2.log`）。
+- scene 差分（同一解包副本、同一探针、干净首跑）child 数：
+  L24 9/10、L103 13/8、L105 14/8、L120 14/8、L125 14/8、L147 13/8、L151 13/8 与 TJS2
+  逐行相同；L135 为 13/11 vs 12/10，仍多一个转场源层。
+  `snapshotLayer` L24 mean 0.06（615 px，max 135），标题 logo/立绘残留已消失。
+- L24 画面与 TJS2 基本一致；`yuzu`/`yuzu_soft` 标题层已由 `[dellay]` →
+  `invalidate` → 继承 finalize 正确摘除（`out/inspect/envfin-{cial,tjs2}.log`）。
+
+**剩余问题（本次未修）**
+
+- L103 起 `snapshotLayer` 仍有 mean≈91–96 的差异：Ciallang 的 `abs=300` 背景层
+  `w/h=0x0`，TJS2 为 749x720。旧日志（改动前）同样是 0x0，属独立的 `assign`/图像
+  路径问题，不是本次生命周期修复引入。
+- L135 多一个 `abs=1001010`/`4000012` 转场源层，需继续查转场层回收时序。
+- 仅靠“丢引用”释放的层仍依赖 mark-sweep；上述 Handle 根环使它们不会在运行期被回收。
+  若游戏依赖 TJS2 的即时 Release 语义，需要引用计数或桥接侧宿主包装的引用计数句柄，
+  属独立排期。
+- 未验证：1.ks:151 之后剧情、存读档、音视频、正常退出及非 macOS 平台。
+
+证据：`out/inspect/inv3-deferred2.log`、`out/inspect/scene-cial-fixed2.log`、
+`out/inspect/scene-tjs2-ref.log`、`out/inspect/envfin-{cial,tjs2}.log`、
+`out/game-smoke/scene-{cial,tjs2}-01/scene-L{24,103,135,151}-snap.bmp`。

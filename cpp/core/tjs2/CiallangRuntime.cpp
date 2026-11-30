@@ -229,6 +229,38 @@ namespace TJS {
                 auto *self = closure.AsObjectThisNoAddRef();
                 return self ? self : object();
             }
+            // invalidate obj / obj isvalid 的宿主转发。native Layer 在 TJS2
+            // 里由 iTJSDispatch2::Invalidate 从父层摘除并置为无效；Ciallang
+            // 的宿主包装 不是 DataObject，必须显式转发，否则 KAG 的
+            // _update/clearLayers 回收 旧层时完全 no-op，旧层会继续留在
+            // kag.fore.base/back.base 下参与合成。
+            bool invalidate() override {
+                // 直接以宿主对象自身作为 objthis：closure 的 ObjThis 可能来自
+                // 容器/成员读取（children[i] 等），用它会让 Invalidate 作用到
+                // 容器而不是元素，元素本身仍挂在父层并继续参与合成。
+                auto *target = object();
+                if(!target)
+                    return false;
+                try {
+                    return target->Invalidate(0, nullptr, nullptr, target) ==
+                        TJS_S_TRUE;
+                } catch(...) {
+                    return false;
+                }
+            }
+            [[nodiscard]] bool isValid() const noexcept override {
+                auto *target = object();
+                if(!target)
+                    return false;
+                try {
+                    return TJSIsObjectValid(
+                        target->IsValid(0, nullptr, nullptr,
+                                        const_cast<iTJSDispatch2 *>(target)));
+                } catch(...) {
+                    // 未实现 IsValid 的宿主对象按旧行为视为有效。
+                    return true;
+                }
+            }
             // Native members read through a class object (`super.fullScreen`,
             // `super.enabled`) target the *instance*: native property getters
             // do NativeInstanceSupport(GETINSTANCE) on objthis and return
@@ -935,15 +967,29 @@ namespace TJS {
             Value getProp(cial::Atom key) override {
                 const auto name = state.name(key);
                 tTJSVariant result;
-                check(proxy->tTJSCustomObject::PropGet(0, name.c_str(), nullptr,
-                                                       &result, proxy));
+                const auto status = proxy->tTJSCustomObject::PropGet(
+                    0, name.c_str(), nullptr, &result, proxy);
+                if(TJS_FAILED(status)) {
+                    std::string context = "NativeFacet::getProp ";
+                    context += utf8(name);
+                    context += " proxy=" +
+                        std::to_string(reinterpret_cast<std::uintptr_t>(proxy));
+                    check(status, context.c_str());
+                }
                 return state.fromHost(result);
             }
             void setProp(cial::Atom key, const Value &value) override {
                 const auto name = state.name(key);
                 auto input = state.toHost(value);
-                check(proxy->tTJSCustomObject::PropSet(0, name.c_str(), nullptr,
-                                                       &input, proxy));
+                const auto status = proxy->tTJSCustomObject::PropSet(
+                    0, name.c_str(), nullptr, &input, proxy);
+                if(TJS_FAILED(status)) {
+                    std::string context = "NativeFacet::setProp ";
+                    context += utf8(name);
+                    context += " proxy=" +
+                        std::to_string(reinterpret_cast<std::uintptr_t>(proxy));
+                    check(status, context.c_str());
+                }
             }
             bool hasProp(cial::Atom key) const override {
                 const auto name = state.name(key);
@@ -952,7 +998,13 @@ namespace TJS {
                     TJS_IGNOREPROP, name.c_str(), nullptr, &ignored, proxy);
                 if(status == TJS_E_MEMBERNOTFOUND)
                     return false;
-                check(status);
+                if(TJS_FAILED(status)) {
+                    std::string context = "NativeFacet::hasProp ";
+                    context += utf8(name);
+                    context += " proxy=" +
+                        std::to_string(reinterpret_cast<std::uintptr_t>(proxy));
+                    check(status, context.c_str());
+                }
                 return true;
             }
             bool delProp(cial::Atom key) override {
@@ -961,7 +1013,13 @@ namespace TJS {
                     0, name.c_str(), nullptr, proxy);
                 if(status == TJS_E_MEMBERNOTFOUND)
                     return false;
-                check(status);
+                if(TJS_FAILED(status)) {
+                    std::string context = "NativeFacet::delProp ";
+                    context += utf8(name);
+                    context += " proxy=" +
+                        std::to_string(reinterpret_cast<std::uintptr_t>(proxy));
+                    check(status, context.c_str());
+                }
                 return true;
             }
             bool instanceOf(cial::Atom key) override {
@@ -973,6 +1031,26 @@ namespace TJS {
             void call(cial::vm::VMState &, cial::u32, size_t) override {
                 throw std::runtime_error(
                     "A native instance member facet is not callable");
+            }
+            // 脚本类继承 native 类时（KAG 的 EnvGraphicLayer/KAGLayer 等），
+            // 原生实例挂在 proxy 上而不是 DataObject 上。DataObject::invalidate
+            // 在脚本 finalize 后调用这里，转发到宿主 Invalidate 才能让 native
+            // Layer 从父层摘除；isvalid 也以宿主对象状态为准。
+            bool invalidate() override {
+                try {
+                    return proxy->Invalidate(0, nullptr, nullptr, proxy) ==
+                        TJS_S_TRUE;
+                } catch(...) {
+                    return false;
+                }
+            }
+            [[nodiscard]] bool isValid() const noexcept override {
+                try {
+                    return TJSIsObjectValid(
+                        proxy->IsValid(0, nullptr, nullptr, proxy));
+                } catch(...) {
+                    return true;
+                }
             }
         };
 
