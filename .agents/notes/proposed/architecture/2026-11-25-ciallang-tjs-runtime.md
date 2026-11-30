@@ -910,4 +910,20 @@ SDK CiallangTests `[sdk]` 73 用例/300 断言通过；宿主 `ctest -R '^Cialla
 首个真实参数差异（1.ks 约 129 行 `env.layers[effect]` 的 visible/left）仍待按此轨迹追到
 `show_lef` action 的具体调用参数。
 
+## 2026-11-30 续：执行轨迹窗口与 [effect show show_lef] 调用序列
+
+给两个引擎加脚本窗口开关：Ciallang 读 `global.__traceExecActive`（`CIAL_TRACE_EXEC_ALWAYS`
+可跳过），TJS2 默认全量、实验性 `TJS_TRACE_EXEC_GATE` 会读同一个全局——但直接经
+`iTJSDispatch2::PropGet` 读全局会破坏 TJS2 执行状态（真实游戏在 1.ks:117 报
+“Cannot convert (int)1 to Object”），因此 TJS2 端脚本窗口暂不可用，正式对拍用
+`TJS_TRACE_EXEC_SOURCE`/LIMIT 或全量+归一化。
+
+在 1.ks 118–152 窗口对 Ciallang 抓取 `[effect show show_lef sync]` 的完整调用序列：
+`env.tagfunc` 拆成逐条 `doCommand` → `show`（kagenvimage.tjs:1381 设 disp=SHOW，随后
+`updateSkip`/`beginTransActionShow`）→ `sync` → `show_lef`（doCommand 返回 0：
+`env.actions["show_lef"]` 在 Ciallang 与 TJS2 探针里都为 undefined，落入 `setTrans` 的
+空转场回退）→ `tagname`。因此 show_lef 不是动作表项，之前把 1.ks:129 的
+`env.layers[effect]` 状态差异直接归因于 show_lef 动作是错误的假设；下一步应比较
+`show` 命令引发的 transition（beginTransActionShow/getTrans/setTrans）与图层 update 时序，
+而不是动作参数。
 

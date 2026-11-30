@@ -178,6 +178,12 @@ TJS_TRACE_EXEC=1 TJS_TRACE_EXEC_SOURCE=afterstartup ./krkr2 ... --game <dir> 2> 
 python3 tools/game-smoke/diff_exec_trace.py cial.log tjs.log
 ```
 
+窗口开关：两个引擎都把 `global.__traceExecActive` 当作总开关——脚本在前后的剧情位置
+`global.__traceExecActive = true/false`（或 `[eval exp="..."]`，注意 KAG 的 eval 标签返回值
+在 TJS2 下可能报类型错），只在窗口内记录，避免启动/定时器噪声。Ciallang 另有
+`CIAL_TRACE_EXEC_ALWAYS=1` 跳过脚本开关；TJS2 默认不读脚本开关（实验性
+`TJS_TRACE_EXEC_GATE=1` 会读，但当前经 global PropGet 读取会破坏执行状态，勿用于正式对拍）。
+
 当前覆盖范围与已知缺口：Ciallang 记录脚本函数（含方法/构造器）的 C/R、核心 VM 路径的
 内置调用 N、`Test`/`CompareTest`/比较指令 + 条件跳转的 B；TJS2 记录经 `CallFunction*`
 的调用与 `VM_JF/VM_JNF` 分支，原生函数在 TJS2 侧与脚本调用同样记为 C。尚未记录：

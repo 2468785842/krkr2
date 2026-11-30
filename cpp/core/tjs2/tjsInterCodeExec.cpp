@@ -47,13 +47,36 @@ namespace TJS {
             }();
             return limit;
         }
-        bool tjsExecTraceEnabled() {
+        bool tjsExecTraceEnabled(tTJS *tjs) {
             static const bool enabled = [] {
                 const char *value = std::getenv("TJS_TRACE_EXEC");
                 return value != nullptr && *value != '\0' &&
                     std::strcmp(value, "0") != 0;
             }();
-            return enabled && tjsExecTraceSeq < tjsExecTraceLimit();
+            if(!enabled || tjsExecTraceSeq >= tjsExecTraceLimit())
+                return false;
+            // 脚本窗口开关默认关闭：TJS_TRACE_EXEC_ALWAYS / 未设置 GATE 时
+            // 全量记录。脚本 gate 只在显式 TJS_TRACE_EXEC_GATE 时尝试。
+            static const bool gateByScript =
+                std::getenv("TJS_TRACE_EXEC_GATE") != nullptr;
+            if(!gateByScript || std::getenv("TJS_TRACE_EXEC_ALWAYS") != nullptr)
+                return true;
+            // 与 Ciallang 对齐：脚本用 global.__traceExecActive 圈定窗口，两端
+            // 在完全相同的剧情区间内记录事件。
+            iTJSDispatch2 *global = tjs->GetGlobalNoAddRef();
+            if(global == nullptr)
+                return false;
+            tTJSVariant active;
+            try {
+                // objthis 必须传 global 自身：传 nullptr 时全局对象的 PropGet
+                // 可能走隐式 this 转换并抛异常，污染正常执行。
+                if(TJS_FAILED(global->PropGet(0, TJS_W("__traceExecActive"),
+                                              nullptr, &active, global)))
+                    return false;
+            } catch(...) {
+                return false;
+            }
+            return static_cast<bool>(active);
         }
         unsigned long long tjsExecTraceNextSeq() { return ++tjsExecTraceSeq; }
         std::string tjsExecTraceVariant(const tTJSVariant &value) {
@@ -1030,7 +1053,7 @@ namespace TJS {
                         break;
 
                     case VM_JF:
-                        if(tjsExecTraceEnabled() &&
+                        if(tjsExecTraceEnabled(Block->GetTJS()) &&
                            tjsExecTraceSourceAllowed(Block->GetName())) {
                             const tjs_int line =
                                 Block->SrcPosToLine(CodePosToSrcPos(
@@ -1051,7 +1074,7 @@ namespace TJS {
                         break;
 
                     case VM_JNF:
-                        if(tjsExecTraceEnabled() &&
+                        if(tjsExecTraceEnabled(Block->GetTJS()) &&
                            tjsExecTraceSourceAllowed(Block->GetName())) {
                             const tjs_int line =
                                 Block->SrcPosToLine(CodePosToSrcPos(
@@ -2216,7 +2239,7 @@ namespace TJS {
 
         tTJSVariantClosure clo = TJS_GET_VM_REG(ra, code[2]).AsObjectClosure();
         unsigned long long traceSeq = 0;
-        if(tjsExecTraceEnabled() &&
+        if(tjsExecTraceEnabled(Block->GetTJS()) &&
            tjsExecTraceSourceAllowed(Block->GetName())) {
             traceSeq = tjsExecTraceNextSeq();
             std::string argText;
@@ -2290,7 +2313,7 @@ namespace TJS {
         tTJSVariantType type = TJS_GET_VM_REG(ra, code[2]).Type();
         tTJSVariant *name = TJS_GET_VM_REG_ADDR(DataArea, code[3]);
         unsigned long long traceSeq = 0;
-        if(tjsExecTraceEnabled() &&
+        if(tjsExecTraceEnabled(Block->GetTJS()) &&
            tjsExecTraceSourceAllowed(Block->GetName())) {
             traceSeq = tjsExecTraceNextSeq();
             std::string argText;
@@ -2366,7 +2389,7 @@ namespace TJS {
         TJS_BEGIN_FUNC_CALL_ARGS(code + 4)
 
         unsigned long long traceSeq = 0;
-        if(tjsExecTraceEnabled() &&
+        if(tjsExecTraceEnabled(Block->GetTJS()) &&
            tjsExecTraceSourceAllowed(Block->GetName())) {
             traceSeq = tjsExecTraceNextSeq();
             std::string argText;
