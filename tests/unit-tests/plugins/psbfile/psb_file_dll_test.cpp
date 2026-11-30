@@ -214,8 +214,8 @@ TEST_CASE("read psbfile e-mote3.0 psb") {
     constexpr int key = 742877301;
     PSB::PSBFile f;
     f.setSeed(key);
-    REQUIRE(
-        f.loadPSBFile(KRKR2_TEST_DATA_DIR "/emote/e-mote3.0バニラパジャマa.psb"));
+    REQUIRE(f.loadPSBFile(KRKR2_TEST_DATA_DIR
+                          "/emote/e-mote3.0バニラパジャマa.psb"));
     REQUIRE(f.getType() == PSB::PSBType::Motion);
     auto objs = f.getObjects();
     REQUIRE(objs != nullptr);
