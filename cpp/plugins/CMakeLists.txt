@@ -60,7 +60,7 @@ if(KRKR2_ENABLE_PSD)
     target_link_libraries(${PROJECT_NAME} PUBLIC "$<LINK_LIBRARY:WHOLE_ARCHIVE,psdfile>")
 endif()
 add_subdirectory(psbfile)
-add_subdirectory(layerex_draw)
+add_subdirectory(layerExDraw)
 add_subdirectory(motionplayer)
 
 #add_subdirectory(json)

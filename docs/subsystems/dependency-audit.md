@@ -25,7 +25,7 @@ Windows、macOS、Android 的新改动仍需对应 CI；此前通过的商业游
 | XML、zlib、bzip2、liblzma、LZ4、zstd | libarchive 导入目标自身的传递依赖；不再靠 `base` 或配置模块偶然链接 |
 | uchardet | `base/TextStream.cpp` 的文本编码识别 |
 | nlohmann-json | JSON 配置与语言资源，见[宿主资源与配置](host-resources.md) |
-| Blend2D/AsmJit | 非 Windows 的 `plugins/layerex_draw`；Windows 使用 GDI+ 实现。是插件能力，不是遗留的 Cocos 依赖 |
+| Blend2D/AsmJit | 非 Windows 的 `plugins/layerExDraw`；Windows 使用 GDI+ 实现。是插件能力，不是遗留的 Cocos 依赖 |
 | GLEW/OpenGL | 旧渲染路径和 motionplayer 的私有 GL 路径仍引用；SDL3 软件呈现不表示整个引擎已无 GL 代码 |
 | SDL3 | 独立桌面窗口、输入、手柄及宿主服务 |
 | GTK3 及其传递依赖 | Linux SDL3 的原生菜单、模态窗口与文件对话框；Windows 使用系统服务，不安装 GTK |

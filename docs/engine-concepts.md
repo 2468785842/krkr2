@@ -180,7 +180,7 @@ UTF-16LE 或旧编码，不要用只按 UTF-8 解码的脚本去改工程文件�
   `TVPLoadInternalPlugins` 调 `ncbAutoRegister::AllRegist()` 统一注册
   （[PluginImpl.cpp](../cpp/core/plugin/PluginImpl.cpp)）。要定位 `Plugins.link` 字符串
   对应的原生实现，按该 DLL 名在 `cpp/plugins/` 搜 `NCB_MODULE_NAME`；部分插件在子目录
-  （`motionplayer/`、`psbfile/`、`psdfile/`、`layerex_draw/`、`json/`、`KAGParser/` 等），
+  （`motionplayer/`、`psbfile/`、`psdfile/`、`layerExDraw/`、`json/`、`KAGParser/` 等），
   模块名与文件名不必一致（如 `perspective.dll` 在 `layerExPerspective.cpp`、
   `ScriptsEx.dll` 在 `scriptsEx.cpp`）。未内建或未找到的插件名在 `Plugins.link` 时只
   记录加载失败并继续，脚本行为要用日志和实际效果核对。
