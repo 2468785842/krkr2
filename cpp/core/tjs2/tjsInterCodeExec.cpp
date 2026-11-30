@@ -31,6 +31,86 @@
 #include "TVPLog.h"
 
 namespace TJS {
+    namespace {
+        // TJS_TRACE_EXEC：与 Ciallang 的 CIAL_TRACE_EXEC
+        // 对应的行为轨迹（函数调用/ 返回、条件分支）。输出单行 [tjs-exec]
+        // 事件，供双后端按执行序 diff。 原生调用在 TJS2 侧与脚本调用同走
+        // FuncCall，暂不单独区分（Ciallang 侧有 N 事件）。
+        unsigned long long tjsExecTraceSeq = 0;
+        unsigned long long tjsExecTraceLimit() {
+            static const unsigned long long limit = [] {
+                const char *value = std::getenv("TJS_TRACE_EXEC_LIMIT");
+                return value != nullptr && *value != '\0'
+                    ? static_cast<unsigned long long>(
+                          std::strtoull(value, nullptr, 10))
+                    : 20000ULL;
+            }();
+            return limit;
+        }
+        bool tjsExecTraceEnabled() {
+            static const bool enabled = [] {
+                const char *value = std::getenv("TJS_TRACE_EXEC");
+                return value != nullptr && *value != '\0' &&
+                    std::strcmp(value, "0") != 0;
+            }();
+            return enabled && tjsExecTraceSeq < tjsExecTraceLimit();
+        }
+        unsigned long long tjsExecTraceNextSeq() { return ++tjsExecTraceSeq; }
+        std::string tjsExecTraceVariant(const tTJSVariant &value) {
+            try {
+                switch(value.Type()) {
+                    case tvtVoid:
+                        return "void";
+                    case tvtInteger:
+                        return fmt::format(
+                            "Integer({})",
+                            static_cast<tjs_int64>(value.AsInteger()));
+                    case tvtReal:
+                        return fmt::format("Real({})", value.AsReal());
+                    case tvtString: {
+                        ttstr text(value);
+                        std::string narrow = text.AsNarrowStdString();
+                        if(narrow.size() > 48)
+                            narrow = narrow.substr(0, 45) + "...";
+                        return "String(\"" + narrow + "\")";
+                    }
+                    case tvtOctet:
+                        return "Octet";
+                    case tvtObject:
+                        return "Object";
+                    default:
+                        return "?";
+                }
+            } catch(...) {
+                return "<unprintable>";
+            }
+        }
+        bool tjsExecTraceSourceAllowed(const tjs_char *blockName) {
+            static const std::string filter = [] {
+                const char *value = std::getenv("TJS_TRACE_EXEC_SOURCE");
+                return value != nullptr ? std::string(value) : std::string();
+            }();
+            if(filter.empty())
+                return true;
+            if(blockName == nullptr)
+                return false;
+            return ttstr(blockName).AsNarrowStdString().find(filter) !=
+                std::string::npos;
+        }
+        std::string tjsExecTraceLocation(tTJSScriptBlock *block,
+                                         const tjs_int line) {
+            std::string name;
+            if(block != nullptr) {
+                const tjs_char *blockName = block->GetName();
+                if(blockName != nullptr)
+                    name = ttstr(blockName).AsNarrowStdString();
+            }
+            if(name.empty())
+                name = "?";
+            return fmt::format("{}:{}", name, line);
+        }
+    } // namespace
+
     //---------------------------------------------------------------------------
     // utility functions
     //---------------------------------------------------------------------------
@@ -950,6 +1030,20 @@ namespace TJS {
                         break;
 
                     case VM_JF:
+                        if(tjsExecTraceEnabled() &&
+                           tjsExecTraceSourceAllowed(Block->GetName())) {
+                            const tjs_int line =
+                                Block->SrcPosToLine(CodePosToSrcPos(
+                                    static_cast<tjs_int>(code - CodeArea))) +
+                                1;
+                            std::fprintf(
+                                stderr,
+                                "[tjs-exec] B %llu %s taken=%d "
+                                "cond=Integer(%d)\n",
+                                tjsExecTraceNextSeq(),
+                                tjsExecTraceLocation(Block, line).c_str(),
+                                flag ? 1 : 0, flag ? 1 : 0);
+                        }
                         if(flag)
                             TJS_ADD_VM_CODE_ADDR(code, code[1]);
                         else
@@ -957,6 +1051,20 @@ namespace TJS {
                         break;
 
                     case VM_JNF:
+                        if(tjsExecTraceEnabled() &&
+                           tjsExecTraceSourceAllowed(Block->GetName())) {
+                            const tjs_int line =
+                                Block->SrcPosToLine(CodePosToSrcPos(
+                                    static_cast<tjs_int>(code - CodeArea))) +
+                                1;
+                            std::fprintf(
+                                stderr,
+                                "[tjs-exec] B %llu %s taken=%d "
+                                "cond=Integer(%d)\n",
+                                tjsExecTraceNextSeq(),
+                                tjsExecTraceLocation(Block, line).c_str(),
+                                flag ? 0 : 1, flag ? 1 : 0);
+                        }
                         if(!flag)
                             TJS_ADD_VM_CODE_ADDR(code, code[1]);
                         else
@@ -2107,6 +2215,24 @@ namespace TJS {
         TJS_BEGIN_FUNC_CALL_ARGS(code + 3)
 
         tTJSVariantClosure clo = TJS_GET_VM_REG(ra, code[2]).AsObjectClosure();
+        unsigned long long traceSeq = 0;
+        if(tjsExecTraceEnabled() &&
+           tjsExecTraceSourceAllowed(Block->GetName())) {
+            traceSeq = tjsExecTraceNextSeq();
+            std::string argText;
+            for(tjs_int i = 0; i < pass_args_count; ++i) {
+                if(i != 0)
+                    argText += ", ";
+                argText += tjsExecTraceVariant(*pass_args[i]);
+            }
+            const tjs_int line = Block->SrcPosToLine(CodePosToSrcPos(
+                                     static_cast<tjs_int>(code - CodeArea))) +
+                1;
+            std::fprintf(
+                stderr, "[tjs-exec] C %llu %s n=? argc=%lld args=[%s]\n",
+                traceSeq, tjsExecTraceLocation(Block, line).c_str(),
+                static_cast<long long>(pass_args_count), argText.c_str());
+        }
         try {
             if(code[0] == VM_CALL) {
                 hr = clo.FuncCall(
@@ -2133,6 +2259,14 @@ namespace TJS {
         }
         clo.Release();
         // TODO: nullptr Check
+        if(traceSeq != 0 && TJS_SUCCEEDED(hr)) {
+            std::string retText = "void";
+            if(code[1] != 0)
+                retText =
+                    tjsExecTraceVariant(*TJS_GET_VM_REG_ADDR(ra, code[1]));
+            std::fprintf(stderr, "[tjs-exec] R %llu n=? v=%s\n", traceSeq,
+                         retText.c_str());
+        }
 
         TJS_END_FUNC_CALL_ARGS
 
@@ -2155,6 +2289,25 @@ namespace TJS {
 
         tTJSVariantType type = TJS_GET_VM_REG(ra, code[2]).Type();
         tTJSVariant *name = TJS_GET_VM_REG_ADDR(DataArea, code[3]);
+        unsigned long long traceSeq = 0;
+        if(tjsExecTraceEnabled() &&
+           tjsExecTraceSourceAllowed(Block->GetName())) {
+            traceSeq = tjsExecTraceNextSeq();
+            std::string argText;
+            for(tjs_int i = 0; i < pass_args_count; ++i) {
+                if(i != 0)
+                    argText += ", ";
+                argText += tjsExecTraceVariant(*pass_args[i]);
+            }
+            const tjs_int line = Block->SrcPosToLine(CodePosToSrcPos(
+                                     static_cast<tjs_int>(code - CodeArea))) +
+                1;
+            std::fprintf(
+                stderr, "[tjs-exec] C %llu %s n=%s argc=%lld args=[%s]\n",
+                traceSeq, tjsExecTraceLocation(Block, line).c_str(),
+                tjsExecTraceVariant(*name).c_str(),
+                static_cast<long long>(pass_args_count), argText.c_str());
+        }
         if(type == tvtString) {
             ProcessStringFunction(
                 name->GetString(), TJS_GET_VM_REG(ra, code[2]), pass_args,
@@ -2183,6 +2336,14 @@ namespace TJS {
             }
             clo.Release();
         }
+        if(traceSeq != 0 && TJS_SUCCEEDED(hr)) {
+            std::string retText = "void";
+            if(code[1] != 0)
+                retText =
+                    tjsExecTraceVariant(*TJS_GET_VM_REG_ADDR(ra, code[1]));
+            std::fprintf(stderr, "[tjs-exec] R %llu n=%s v=%s\n", traceSeq,
+                         tjsExecTraceVariant(*name).c_str(), retText.c_str());
+        }
 
         TJS_END_FUNC_CALL_ARGS
 
@@ -2204,6 +2365,26 @@ namespace TJS {
 
         TJS_BEGIN_FUNC_CALL_ARGS(code + 4)
 
+        unsigned long long traceSeq = 0;
+        if(tjsExecTraceEnabled() &&
+           tjsExecTraceSourceAllowed(Block->GetName())) {
+            traceSeq = tjsExecTraceNextSeq();
+            std::string argText;
+            for(tjs_int i = 0; i < pass_args_count; ++i) {
+                if(i != 0)
+                    argText += ", ";
+                argText += tjsExecTraceVariant(*pass_args[i]);
+            }
+            const tjs_int line = Block->SrcPosToLine(CodePosToSrcPos(
+                                     static_cast<tjs_int>(code - CodeArea))) +
+                1;
+            std::fprintf(
+                stderr,
+                "[tjs-exec] C %llu %s n=String(\"%s\") argc=%lld args=[%s]\n",
+                traceSeq, tjsExecTraceLocation(Block, line).c_str(),
+                name.AsNarrowStdString().c_str(),
+                static_cast<long long>(pass_args_count), argText.c_str());
+        }
         tTJSVariantType type = TJS_GET_VM_REG(ra, code[2]).Type();
         if(type == tvtString) {
             ProcessStringFunction(name.c_str(), TJS_GET_VM_REG(ra, code[2]),
@@ -2231,6 +2412,15 @@ namespace TJS {
                 throw;
             }
             clo.Release();
+        }
+        if(traceSeq != 0 && TJS_SUCCEEDED(hr)) {
+            std::string retText = "void";
+            if(code[1] != 0)
+                retText =
+                    tjsExecTraceVariant(*TJS_GET_VM_REG_ADDR(ra, code[1]));
+            std::fprintf(stderr, "[tjs-exec] R %llu n=String(\"%s\") v=%s\n",
+                         traceSeq, name.AsNarrowStdString().c_str(),
+                         retText.c_str());
         }
 
         TJS_END_FUNC_CALL_ARGS

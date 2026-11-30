@@ -118,6 +118,73 @@ macOS Debug 产物为 `tools/bin/mac/dbg/xp3`，`xp3 -o <输出根> a.xp3` 会�
 “类静态成员未沿基类链解析”；另一处 `getPropInfo` 缺名返回 void 被读成 Integer 1，
 收敛出“隐式 void 返回漏补”。两处都先写成 `tests/tjs/` 用例再修实现。
 
+
+### 不指定脚本/函数的最小差分抓取
+
+不想逐函数插装时，只在 `AfterStartup.tjs` 里写一个通用 Timer 即可得到“按剧情行对齐”的
+运行数据：每次 `kag.conductor.status == kag.conductor.mWait` 时先把
+`kag.conductor.curStorage + ":" + curLine`、`kag.fore`/`kag.back` 的
+`base/layers/messages` 参数，以及 `global.world_object.env` 的 `layers`/`characters`
+（`disp/pose/dress/face/xpos/ypos/level`、`targetLayer.visible/opacity/left/top`）逐行
+`global.dm("DUMP " + ...)` 到日志，然后才 `trigger("click")`；每隔若干行再用
+`kag.lockSnapshot(); kag.snapshotLayer.saveLayerImage(path, "bmp"); kag.unlockSnapshot();`
+保存一帧。两个后端跑同一份目录后，按 `DUMPLINE` 分组 diff 文本、按 `snap-l<行>.bmp`
+做像素 diff，第一处不同就是候选差异，不需要知道任何函数名。
+
+注意：`kag.snapshotLayer` 是转场用的快照层，可能保存的是转场开始时的画面而不是最终
+合成画面（本轮曾在 Ciallang 侧长期看到标题层残留、TJS2 正常，而脚本可见的
+`layers/messages/characters` 参数逐行完全一致）。出现这种“文本状态一致、快照图片差异大”
+时，必须再用真实窗口截图（CUA / 宿主截图接口）或把当前 `fore.base` 复制到可保存图层后
+复核，不能直接把 snapshotLayer 的差异当成最终画面差异。当前 macOS 桌面处于锁屏时
+无法做真实窗口截图，这类复核要等解锁后再做。
+
+## 执行轨迹差分（函数入口/返回、内置调用、条件分支）
+
+状态/截图差分只能看到“结果不同”；要定位到“哪个函数第几次调用、参数值/返回值的类型和值、
+哪个条件分支走向不同”，打开执行轨迹对拍：
+
+- Ciallang：`CIAL_TRACE_EXEC=1`（`CIAL_TRACE_EXEC_LIMIT=N` 默认 20000 条事件，
+  `CIAL_TRACE_EXEC_SOURCE=<源码名子串>` 只记录调用方在该源码里的事件）；
+- TJS2：`TJS_TRACE_EXEC=1`（`TJS_TRACE_EXEC_LIMIT`、`TJS_TRACE_EXEC_SOURCE` 同名含义）。
+
+两个后端都会把事件写到 stderr，单行格式：
+
+```
+[cial-exec] C <seq> <文件:行> n=<函数名> argc=<n> this=<接收者> args=[<类型(值)>, ...]
+[cial-exec] R <seq> n=<函数名> v=<类型(值)>
+[cial-exec] N <seq> <文件:行> argc=<n> args=[...]        # 内置/宿主函数调用前
+[cial-exec] N <seq> r=<类型(值)>                         # 内置/宿主函数返回
+[cial-exec] B <seq> <文件:行> taken=<0|1> cond=<判定值>
+[tjs-exec] C/R/B ...                                      # 字段同上，TJS2 不区分 N（原生调用也记 C）
+```
+
+用统一工具对拍（会忽略函数名/接收者等引擎特有字段，把 Ciallang 的 N 事件归并成
+C/R 以与 TJS2 对齐）：
+
+```sh
+python3 tools/game-smoke/diff_exec_trace.py cial.log tjs2.log          # 默认比较
+python3 tools/game-smoke/diff_exec_trace.py --keep-names cial.log tjs2.log
+```
+
+输出前若干处分叉（事件序号、双方事件、上下文），退出码 0 表示归一化后一致、1 表示分叉、
+2 表示输入没有轨迹事件。轨迹的“第几次调用”按事件序对齐，不需要人工指定脚本或函数。
+
+为了可重复，建议用 `*_TRACE_EXEC_SOURCE` 把轨迹限制在一段确定性的脚本窗口内，例如
+`out/game-smoke` 副本里 `AfterStartup.tjs` 末尾放一组纯函数/类调用，两个后端各跑一次：
+
+```sh
+CIAL_TRACE_EXEC=1 CIAL_TRACE_EXEC_SOURCE=afterstartup ./krkr2 ... --game <dir> 2> cial.log
+TJS_TRACE_EXEC=1 TJS_TRACE_EXEC_SOURCE=afterstartup ./krkr2 ... --game <dir> 2> tjs.log
+python3 tools/game-smoke/diff_exec_trace.py cial.log tjs.log
+```
+
+当前覆盖范围与已知缺口：Ciallang 记录脚本函数（含方法/构造器）的 C/R、核心 VM 路径的
+内置调用 N、`Test`/`CompareTest`/比较指令 + 条件跳转的 B；TJS2 记录经 `CallFunction*`
+的调用与 `VM_JF/VM_JNF` 分支，原生函数在 TJS2 侧与脚本调用同样记为 C。尚未记录：
+Ciallang 通过“类对象/`new` 回落路径”与宿主桥接（`CiallangRuntime.cpp` 的 HostObject）
+的调用，因此首次对拍通常在构造器或宿主内置函数处出现“Ciallang 少一条事件”的分叉——
+这是覆盖缺口而不是脚本语义差异，补上对应路径后再看第一条参数/参数类型分叉。
+
 ## 截图与像素
 
 宿主截图应来自实际窗口或 SDL3 宿主截图接口；KAG `snapshotLayer` 只覆盖游戏合成层，

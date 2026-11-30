@@ -879,3 +879,35 @@ SDK CiallangTests `[sdk]` 73 用例/300 断言通过；宿主 `ctest -R '^Cialla
 自动推进时被触发（窗口关闭请求来源、`isvalid` 运算符语义、关闭触发器生命周期），
 再判断是宿主失效时序还是桥接包装生命周期问题；不能据此认为完整剧情通过。
 
+
+## 2026-11-30 执行轨迹差分（函数入口/返回、内置调用、条件分支）
+
+状态/截图差分只能发现“结果不同”。为定位“第几次调用、参数/返回值的类型与值、条件分支走向”，
+两个后端都增加了开关式执行轨迹（默认关闭），并用统一工具按事件序对拍：
+
+- Ciallang：`CIAL_TRACE_EXEC`（`CIAL_TRACE_EXEC_LIMIT` 默认 20000、
+  `CIAL_TRACE_EXEC_SOURCE=<源码名子串>` 窗口过滤）。事件：
+  `C <seq> <文件:行> n=<函数名> argc= this= args=[类型(值)...]`、
+  `R <seq> v=...`、`N <seq> <文件:行> argc= args=[...]` + `N <seq> r=...`（native 前后）、
+  `B <seq> <文件:行> taken= cond=`。实现于 `external/Ciallang/src/vm/VMState.cpp`
+  （invokeCallV 脚本/native 路径、Function::call、Test/CompareTest/比较指令 + JmpE/JmpNE），
+  CallFrame 增加 traceSeq 关联入口与返回。
+- TJS2：`TJS_TRACE_EXEC`（同名 LIMIT/SOURCE）。`CallFunction/CallFunctionDirect/
+  CallFunctionIndirect` 入口+返回、`VM_JF/VM_JNF` 分支，实现在
+  `cpp/core/tjs2/tjsInterCodeExec.cpp`；TJS2 的原生调用也走 FuncCall，因此记为 C。
+- 对比工具 `tools/game-smoke/diff_exec_trace.py`：归一化函数名/接收者，把 Ciallang 的
+  N 事件并成 C/R 与 TJS2 对齐，输出前若干处分叉与上下文；退出码 0/1/2 分别表示一致/
+  分叉/无事件。
+
+验证：Ciallang TJS 语料 251/251（13594 断言）、SDK `[sdk]` 73 用例/300 断言、宿主
+`ctest -R '^Ciallang'` 26/26、两边 clang-format 检查通过；TJS2 目标构建通过并对真实游戏
+产出 C/R/B 事件。确定性子窗口（AfterStartup.tjs 内纯函数/类调用，SOURCE=afterstartup）
+对拍显示两侧都产出 C/B/R，首处分叉是 Ciallang 未记录 `new TrBox(5)`（类对象回落路径）
+与 `print`（宿主桥接 HostObject 调用），与已知覆盖缺口一致，不是脚本语义差异。
+
+已知缺口/下一步：补 Ciallang 类对象/`new` 回落路径与宿主桥接 HostObject 调用的 C/N 事件；
+游戏级轨迹受定时器/宿主回调时序影响，需用 `*_TRACE_EXEC_SOURCE` 或全局开关限定窗口；
+首个真实参数差异（1.ks 约 129 行 `env.layers[effect]` 的 visible/left）仍待按此轨迹追到
+`show_lef` action 的具体调用参数。
+
+
