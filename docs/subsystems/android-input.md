@@ -66,14 +66,15 @@ bash platforms/android/gradlew -p tests/android-input --no-daemon connectedDebug
 ```sh
 bash platforms/android/gradlew -p platforms/android --no-daemon -Pkrkr2.androidAbis=x86_64 :app:assembleDebug
 # ARM64 改为 -Pkrkr2.androidAbis=arm64-v8a；逗号分隔可同时指定两个 ABI。
-gh workflow run build-android.yml --ref dev -f runtime_contracts=true -f abi=x86_64
+gh workflow run android-runtime.yml --ref dev
 ```
 
 ABI 由拆包规则统一选择，不与 ndk.abiFilters 重复配置。单 ABI 不额外生成通用 APK；
 默认双 ABI 保留两份拆包和通用 APK。Android 本身不构建桌面 Catch2/命令行工具，
 CMake 显式关闭对应开关；PSD 和其余默认运行时功能保持开启。
 
-该模式调用独立 android-runtime-tests 工作流，先配置完整原生依赖，再组装 Debug APK。
+该模式调用独立 `android-runtime.yml` 工作流（由 `ci.yml` 调用，也可手动运行），
+先配置完整原生依赖，再按 ABI 矩阵组装 Debug APK。
 使用既有 SDK、NDK 28 和 vcpkg 基线，以文件缓存保存已完成的依赖，不要求 NuGet 或临时发布签名。
 每轮缓存另存运行身份，以免一次失败保存的空缓存永久挡住后续更新。
 原有 Release 构建入口保持独立；此模式产出的是 Debug 验证包。

@@ -46,4 +46,11 @@ jobs:
   native-desktop:
     needs: format-check
     uses: ./.github/workflows/native-desktop.yml
+    with:
+      platform: all
+    secrets: inherit
+
+  android:
+    needs: format-check
+    uses: ./.github/workflows/android-runtime.yml
     secrets: inherit

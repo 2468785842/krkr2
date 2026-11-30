@@ -164,15 +164,15 @@ ctest --test-dir out/platform-tests --output-on-failure --no-tests=error
 Linux CI 另用 Xvfb/X11 创建窗口，分别验证键盘/鼠标的 `SDL_PushEvent` 队列与像素，以及
 X server 切焦、XTest 虚拟键盘/鼠标、窗口外拖动、调整大小和两次 OS 关闭。
 后者按回调与视口确认推进，验证第一次关闭否决仍有效；
-两者都不能替代物理设备、IME 或现有 Cocos 的窗口交互验收。
+两者都不能替代物理设备、IME 或现有 SDL3 宿主的窗口交互验收。
 
-正式 Linux 游戏入口另有 `KRKR2_ENABLE_SDL3_HOST`。Build Linux 工作流的
-`sdl3_host_contract=true` 选项构建完整应用，用 Xvfb、XTest 和 X11 窗口像素检查游戏入口。
-`sdl3_desktop_contract=true` 还会运行 Openbox、Weston 2× 输出、Fcitx5 中文候选窗和 KAG 存读档验收。
-构建命令和验收范围见[Linux SDL3 游戏宿主](../subsystems/desktop-cli.md#linux-sdl3-游戏宿主)。
-
-Windows 完整构建工作流开启 full 测试配置，但定向构建 `krkr2 cocos_window_tests`，
-检查并执行 2 项节点排序、3 项指针变换、4 项焦点订阅、2 项文本兼容、4 项 context 订阅与 2 项视频节点解绑契约（共 17 项）。其他 full 测试目标不会因此自动构建或通过。
+桌面 CI 只有 `ci.yml` 一个入口：先跑格式检查，再调用 `native-desktop.yml`（Linux/Windows/macOS）
+和 `android-runtime.yml`。`build-linux.yml`、`build-windows.yml`、`build-macos.yml`
+按平台复用同一份 `native-desktop.yml`，供手动分发。
+Linux job 构建 Release 应用，用 Xvfb/X11 检查原生窗口、对话框、软件图像以及 KAG 存读档和音视频；
+Windows job 检查原生窗口交互；macOS job 只做构建、CTest、运行时闭包审计和打包，
+窗口与 AppKit 对话框验收仍需本机执行，范围见 [macOS 桌面宿主](../subsystems/macos-sdl3.md)。
+`headless-tests.yml` 单独保留自己的触发条件，覆盖三平台无窗口范围，见下文各独立范围。
 
 ## 编译提速的基线
 
@@ -191,7 +191,4 @@ TJS 的 Bison、日期词表以及消息头统一在构建期生成；日期词�
 
 桌面构建需要通过命令行提供游戏目标，使用 `krkr2 --list-settings` 查看设置项和可接受的值。
 Android 启动器从同一份设置清单生成 Material 界面，详见 [Android SDL3 宿主](../subsystems/android-sdl3.md)。
-[桌面命令行](../subsystems/desktop-cli.md) · [管理界面资源边界](../subsystems/management-ui.md)
-
-Linux 的 `imageops_contracts=true` 测试构建也构建并执行上述 17 项 Cocos 契约，然后运行双后端自制场景及 [视频覆盖层像素探针](../subsystems/render-presentation.md#视频覆盖层)。
-context用例检查真实Cocos EventDispatcher订阅的通知、优先级和寿命，不创建或销毁GPU context。
+[桌面命令行](../subsystems/desktop-cli.md) · [管理界面资源边界](../subsystems/management-ui.md) · [视频覆盖层像素探针](../subsystems/render-presentation.md#视频覆盖层)

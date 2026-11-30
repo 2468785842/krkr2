@@ -1,19 +1,8 @@
 name: Android runtime
 
 on:
+  workflow_call:
   workflow_dispatch:
-  push:
-    branches: [codex/remove-cocos-desktop-only]
-  pull_request:
-    paths:
-      - 'platforms/android/**'
-      - 'cpp/core/environ/**'
-      - 'cpp/core/sound/**'
-      - 'cmake/AndroidToolchain.cmake'
-      - 'vcpkg/**'
-      - 'vcpkg*.json'
-      - 'CMakeLists.txt'
-      - '.github/workflows/android-runtime.yml'
 
 permissions:
   contents: read
