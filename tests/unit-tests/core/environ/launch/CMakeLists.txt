@@ -1,7 +1,6 @@
-set(SOURCES LaunchOptionsTest.cpp PreferenceDefaultsTest.cpp)
-add_executable(launch_tests ${SOURCES})
-target_link_libraries(launch_tests PRIVATE core_launch Catch2::Catch2WithMain)
-catch_discover_tests(launch_tests)
+krkr2_add_catch2_tests(launch_tests
+    SOURCES launch_options_test.cpp preference_defaults_test.cpp
+    LIBRARIES core_launch)
 
 if(TARGET krkr2)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)

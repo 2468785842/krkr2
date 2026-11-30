@@ -61,7 +61,7 @@ Warp 返回独立持有紧密像素的可移动、不可复制缓冲区，零边
 
 ```sh
 cmake -S . -B out/imageops -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DKRKR2_BUILD_APP=OFF -DBUILD_TOOLS=OFF -DENABLE_TESTS=ON -DKRKR2_TEST_SCOPE=imageops -DCMAKE_DISABLE_FIND_PACKAGE_OpenCV=ON
-cmake --build out/imageops --target imageops_tests
+cmake --build out/imageops --target image_ops_tests
 ctest --test-dir out/imageops -N
 ctest --test-dir out/imageops --output-on-failure --no-tests=error
 python scripts/check_no_opencv.py out/imageops
@@ -74,7 +74,7 @@ python scripts/check_core_module_deps.py
 另有手算像素、alpha、ROI/前后哨兵、原位/恒等、输出所有权、参数拒绝、线程异常与并发调用检查。
 固定摘要只描述有效像素；保护区与源缓冲区单独断言。
 
-项目只编译 `ImageOps.cpp`、`ImageOps_native.cpp` 和 `ImageOpsTest.cpp`。
+项目只编译 `ImageOps.cpp`、`ImageOps_native.cpp` 和 `image_ops_test.cpp`。
 闭包检查拒绝实际安装的 opencv ports、编译参数和生成链接元数据中的 OpenCV；
 它不代替目标平台完整应用构建或包内动态依赖检查。
 
@@ -89,11 +89,11 @@ ctest --test-dir out/imageops-reference -N
 ctest --test-dir out/imageops-reference --output-on-failure --no-tests=error
 ```
 
-额外注册 `ImageOpsReferenceTest.cpp` 中原有 16 项逐字节对照，默认 7 项仍全部运行。
-`imageops_generate_golden` 只链接 OpenCV，不链接 ImageOps；其 stdout 经 clang-format 20 格式化后
-对应 `ImageOpsGolden.h`。勿使用新实现生成自己的期望结果。
+额外注册 `image_ops_reference_test.cpp` 中原有 16 项逐字节对照，默认 7 项仍全部运行。
+`image_ops_generate_golden` 只链接 OpenCV，不链接 ImageOps；其 stdout 经 clang-format 20 格式化后
+对应 `image_ops_golden.h`。源码在 `tests/tools/imageops/`，与 `tests/unit-tests/core/imageops/` 共用用例头。勿使用新实现生成自己的期望结果。
 
-`imageops_benchmark 1` / `imageops_benchmark 3` 同进程交替比较原 OpenCV 调用和 ImageOps，
+`image_ops_benchmark 1` / `image_ops_benchmark 3` 同进程交替比较原 OpenCV 调用和 ImageOps，
 预热后每项三轮、每轮 100 次，输出原始 JSON；包括分配和矩阵求解，并非整帧性能。
 历史报告保留原配置，新报告见[移除测量](../../.agents/reports/imageops-removal-2026-11-20.json)。
 独立实现部分操作仍慢于 OpenCV，不能把依赖移除解释为游戏帧率提升；38 组前后配对测量见[性能收敛报告](../../.agents/reports/imageops-native-performance-2026-11-20.json)。

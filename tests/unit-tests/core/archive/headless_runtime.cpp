@@ -1,6 +1,6 @@
 #include <catch2/catch_session.hpp>
 
-#include "HeadlessRuntime.h"
+#include "headless_runtime.h"
 #include "io/LocalFileStream.h"
 #include "log/TVPInitLog.h"
 #include "msg/MsgIntf.h"

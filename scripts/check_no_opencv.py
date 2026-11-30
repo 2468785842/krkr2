@@ -15,7 +15,7 @@ def inspect(root):
         raise ValueError("No compilation commands")
     for command in commands:
         if (OPENCV.search(json.dumps(command)) or
-                Path(command["file"]).name in {"ImageOps_opencv.cpp", "ImageOpsReferenceTest.cpp", "GenerateImageOpsGolden.cpp", "ImageOpsBenchmark.cpp"}):
+                Path(command["file"]).name in {"ImageOps_opencv.cpp", "image_ops_reference_test.cpp", "generate_golden.cpp", "benchmark.cpp"}):
             raise ValueError(f"Unexpected reference dependency: {command['file']}")
     status_path = root / "vcpkg_installed/vcpkg/status"
     ports = set()

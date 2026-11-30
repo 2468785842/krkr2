@@ -175,7 +175,7 @@
       "name": "Windows Strings Build",
       "configurePreset": "Windows Strings Config",
       "targets": [
-        "tjsString"
+        "tjs_string_tests"
       ]
     },
     {

@@ -10,16 +10,17 @@ add_custom_command(
 )
 add_custom_target(archive_fixtures DEPENDS ${ARCHIVE_FIXTURES}/ready.stamp)
 
-add_executable(archive_tests ArchiveTest.cpp HeadlessRuntime.cpp)
+krkr2_add_catch2_tests(archive_tests
+    SOURCES archive_test.cpp headless_runtime.cpp
+    LIBRARIES archive_zip archive_tar
+    INCLUDES ${KRKR2CORE_PATH}
+    DEFINITIONS KRKR2_ARCHIVE_TEST_DATA="${ARCHIVE_FIXTURES}")
 add_dependencies(archive_tests archive_fixtures)
-target_link_libraries(archive_tests PRIVATE Catch2::Catch2 archive_zip archive_tar)
+
 if(TARGET archive_xp3)
     target_link_libraries(archive_tests PRIVATE archive_xp3)
     target_compile_definitions(archive_tests PRIVATE KRKR2_ARCHIVE_TEST_XP3)
 endif()
-target_include_directories(archive_tests PRIVATE ${KRKR2CORE_PATH})
-target_compile_definitions(archive_tests PRIVATE KRKR2_ARCHIVE_TEST_DATA="${ARCHIVE_FIXTURES}")
-catch_discover_tests(archive_tests)
 if(TARGET xp3)
     add_test(NAME xp3_tool_smoke COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_SOURCE_DIR}/tools/xp3/smoke_test.py $<TARGET_FILE:xp3>)

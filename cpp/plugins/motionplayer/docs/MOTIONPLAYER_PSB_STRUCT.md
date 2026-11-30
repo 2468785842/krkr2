@@ -4,7 +4,7 @@
 > **位姿实现：** [`MOTIONPLAYER_TEXTURE_WORLD_COORDS.md`](MOTIONPLAYER_TEXTURE_WORLD_COORDS.md)  
 > **架构概览：** [`MOTIONPLAYER_ARCHITECTURE.md`](MOTIONPLAYER_ARCHITECTURE.md) §5
 
-> 文件：`tests/test_files/emote/e-mote3.0バニラパジャマa.json`  
+> 文件：`tests/data/emote/e-mote3.0バニラパジャマa.json`  
 > 依据：
 > - JSON 实例本身（该文件）
 > - 当前解析实现：`cpp/plugins/motionplayer/EmoteFileCore.cpp`、`EmoteMetadata.cpp`、`EmoteMotion.cpp`、`EmoteNode.cpp`、`EmoteFrame.cpp`、`EmoteTimeline.cpp`、`EmotePhysics.cpp`

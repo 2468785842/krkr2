@@ -1,6 +1,6 @@
 # MotionPlayer 头部 / 头发 / 五官渐进修复指南
 
-> **黄金样本：** [`tests/test_files/emote/e-mote3.0バニラパジャマa.json`](../../../../tests/test_files/emote/e-mote3.0バニラパジャマa.json)（同名 `.psb`）  
+> **黄金样本：** [`tests/data/emote/e-mote3.0バニラパジャマa.json`](../../../../tests/data/emote/e-mote3.0バニラパジャマa.json)（同名 `.psb`）  
 > **索引：** [README.md](README.md)  
 > **相关：** [MOTIONPLAYER_PSB_STRUCT.md](MOTIONPLAYER_PSB_STRUCT.md)、[MOTIONPLAYER_PROGRESS.md](MOTIONPLAYER_PROGRESS.md)、[MOTIONPLAYER_DRAW_VISIBILITY.md](MOTIONPLAYER_DRAW_VISIBILITY.md)
 

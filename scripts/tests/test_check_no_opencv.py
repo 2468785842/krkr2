@@ -15,7 +15,7 @@ class NoOpenCVTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         (self.root / "compile_commands.json").write_text(json.dumps([{"file": "ImageOps_native.cpp", "command": "c++ -c ImageOps_native.cpp"}]))
-        (self.root / "build.ninja").write_text("build imageops_tests: CXX_LINK libcore_imageops.a\n")
+        (self.root / "build.ninja").write_text("build image_ops_tests: CXX_LINK libcore_imageops.a\n")
 
     def test_standard_build_and_unrelated_ports(self):
         self.assertFalse(module.inspect(self.root)["opencv"])
@@ -38,7 +38,7 @@ class NoOpenCVTest(unittest.TestCase):
 
     def test_checkout_name_does_not_count_as_a_dependency(self):
         (self.root / "compile_commands.json").write_text(json.dumps([{"file": "/work/remove-opencv/ImageOps.cpp", "command": "c++ -I/work/remove-opencv/cpp -c /work/remove-opencv/ImageOps.cpp"}]))
-        (self.root / "build.ninja").write_text("build /work/remove-opencv/imageops_tests: CXX_LINK libcore_imageops.a")
+        (self.root / "build.ninja").write_text("build /work/remove-opencv/image_ops_tests: CXX_LINK libcore_imageops.a")
         self.assertFalse(module.inspect(self.root)["opencv"])
 
     def test_packaged_copyright_notices_are_not_libraries(self):

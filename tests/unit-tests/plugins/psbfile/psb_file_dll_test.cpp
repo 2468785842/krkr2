@@ -16,7 +16,7 @@
 
 TEST_CASE("read psbfile ezsave.pimg") {
     PSB::PSBFile f;
-    REQUIRE(f.loadPSBFile(TEST_FILES_PATH "/emote/ezsave.pimg"));
+    REQUIRE(f.loadPSBFile(KRKR2_TEST_DATA_DIR "/emote/ezsave.pimg"));
     const PSB::PSBHeader &header = f.getPSBHeader();
     REQUIRE(f.getType() == PSB::PSBType::Pimg);
     CAPTURE(header.version, f.getType());
@@ -215,7 +215,7 @@ TEST_CASE("read psbfile e-mote3.0 psb") {
     PSB::PSBFile f;
     f.setSeed(key);
     REQUIRE(
-        f.loadPSBFile(TEST_FILES_PATH "/emote/e-mote3.0バニラパジャマa.psb"));
+        f.loadPSBFile(KRKR2_TEST_DATA_DIR "/emote/e-mote3.0バニラパジャマa.psb"));
     REQUIRE(f.getType() == PSB::PSBType::Motion);
     auto objs = f.getObjects();
     REQUIRE(objs != nullptr);

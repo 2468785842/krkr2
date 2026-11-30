@@ -5,51 +5,10 @@ find_package(Catch2 3 REQUIRED)
 
 include(CTest)
 include(Catch)
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/Krkr2TestHelpers.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/test_scopes.cmake)
 
 set(TEST_CONFIG_DIR "${CMAKE_CURRENT_BINARY_DIR}")
-if(KRKR2_BUILD_APP AND KRKR2_TEST_SCOPE MATCHES "^(full|platform|archives)$")
-    add_subdirectory(unit-tests/core/libarchive)
-endif()
+configure_file(support/test_config.h.in test_config.h)
 
-if(KRKR2_TEST_SCOPE STREQUAL "config")
-    add_subdirectory(unit-tests/core/config)
-    return()
-endif()
-
-if(KRKR2_TEST_SCOPE STREQUAL "platform")
-    if(KRKR2_BUILD_APP)
-        add_subdirectory(unit-tests/core/launch)
-    endif()
-    add_subdirectory(unit-tests/core/environ)
-    return()
-endif()
-
-if(KRKR2_TEST_SCOPE STREQUAL "launch")
-    add_subdirectory(unit-tests/core/launch)
-    return()
-endif()
-
-if(KRKR2_TEST_SCOPE STREQUAL "full")
-    add_subdirectory(unit-tests/core/config)
-    add_subdirectory(unit-tests/core/environ)
-    add_subdirectory(unit-tests/core/launch)
-endif()
-
-if(KRKR2_TEST_SCOPE STREQUAL "imageops")
-    add_subdirectory(unit-tests/core/visual)
-    return()
-endif()
-
-add_subdirectory(unit-tests/core/archive)
-if(KRKR2_TEST_SCOPE STREQUAL "archives")
-    return()
-endif()
-
-add_subdirectory(unit-tests/core/movie)
-add_subdirectory(unit-tests/core/visual)
-add_subdirectory(unit-tests/core/tjs2)
-
-add_subdirectory(unit-tests/plugins)
-
-set(TEST_FILES_PATH ${CMAKE_CURRENT_SOURCE_DIR}/test_files)
-configure_file(test_config.h.in test_config.h)
+krkr2_add_test_directories(${KRKR2_TEST_SCOPE})

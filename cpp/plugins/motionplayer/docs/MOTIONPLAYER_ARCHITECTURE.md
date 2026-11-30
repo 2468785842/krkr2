@@ -3,7 +3,7 @@
 > **文档索引：** [`README.md`](README.md)  
 > **文档版本：** 2026-06-08  
 > **代码路径：** `cpp/plugins/motionplayer/`  
-> **样本数据：** [`tests/test_files/emote/e-mote3.0バニラパジャマa.json`](../../../../tests/test_files/emote/e-mote3.0バニラパジャマa.json)（由同名 `.psb` 经 `psbfile` 导出，**非运行时格式**）  
+> **样本数据：** [`tests/data/emote/e-mote3.0バニラパジャマa.json`](../../../../tests/data/emote/e-mote3.0バニラパジャマa.json)（由同名 `.psb` 经 `psbfile` 导出，**非运行时格式**）  
 > **API 与脚本用法：** [`MOTIONPLAYER_API_GUIDE.md`](MOTIONPLAYER_API_GUIDE.md)  
 > **PSB 字段字典：** [`MOTIONPLAYER_PSB_STRUCT.md`](MOTIONPLAYER_PSB_STRUCT.md)  
 > **渲染调试：** [`MOTIONPLAYER_RENDER_TEST.md`](MOTIONPLAYER_RENDER_TEST.md)
@@ -264,8 +264,8 @@ Motion.ResourceManager.setEmotePSBDecryptFunc(func);
 |------|------|
 | **立绘不可见 / 离屏无像素** | [`MOTIONPLAYER_DRAW_VISIBILITY.md`](MOTIONPLAYER_DRAW_VISIBILITY.md)（`EmoteDrawDbg` 日志说明） |
 | **矩阵 / TVP 坐标 / 位置偏差** | [`MOTIONPLAYER_TVP_COORDINATES.md`](MOTIONPLAYER_TVP_COORDINATES.md)、[`MOTIONPLAYER_MATRIX_PIPELINE.md`](MOTIONPLAYER_MATRIX_PIPELINE.md) |
-| JSON 结构对照 | `tests/test_files/emote/e-mote3.0バニラパジャマa.json` |
-| 渲染脚本 | `tests/test_files/emote/motionplayer_render.tjs` |
+| JSON 结构对照 | `tests/data/emote/e-mote3.0バニラパジャマa.json` |
+| 渲染脚本 | `tests/data/emote/motionplayer_render.tjs` |
 | 单元测试 | `tests/unit-tests/plugins/motionplayer-dll.cpp` |
 | PSB → JSON | `psbfile` 插件 / `tools/psb-export` |
 

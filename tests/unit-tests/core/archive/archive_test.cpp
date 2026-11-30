@@ -1,6 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
-#include "HeadlessRuntime.h"
+#include "headless_runtime.h"
 #if defined(KRKR2_ARCHIVE_TEST_XP3)
 #include "archive/xp3/XP3Archive.h"
 #endif

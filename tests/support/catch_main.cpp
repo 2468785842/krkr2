@@ -1,22 +1,19 @@
-//
-// Created by lidong on 25-6-21.
-//
-
 #include <catch2/catch_session.hpp>
 
 #include "log/TVPInitLog.h"
 
-#if defined(_WIN32)
-#include <cstdlib>
-#include <crtdbg.h>
-#endif
-
-#if defined(KRKR2_TEST_STANDALONE_TJS)
+#if defined(KRKR2_TEST_STANDALONE_TJS) || defined(KRKR2_TEST_STUB_LOCALE)
 #include "tjsString.h"
-// Standalone TJS tests have no engine locale manager.
+
+// These initialization-only hosts have no engine locale manager.
 TJS::ttstr TVPGetMessageByLocale(const std::string &key) {
     return TJS::ttstr(key);
 }
+#endif
+
+#if defined(_WIN32)
+#include <cstdlib>
+#include <crtdbg.h>
 #endif
 
 int main(int argc, char *argv[]) {
@@ -34,7 +31,5 @@ int main(int argc, char *argv[]) {
 #endif
     TVPInitLogging();
 
-    int result = Catch::Session().run(argc, argv);
-
-    return result;
+    return Catch::Session().run(argc, argv);
 }

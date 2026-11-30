@@ -121,9 +121,9 @@ TEST_CASE("config JSON preserves duplicate arguments and first key mapping") {
 TEST_CASE("config shipped JSON locales preserve all legacy translations") {
     std::size_t count = 0;
     for(const auto &file :
-        std::filesystem::directory_iterator(KRKR_LEGACY_LOCALE_DIR)) {
+        std::filesystem::directory_iterator(KRKR2_LEGACY_LOCALE_DIR)) {
         std::ifstream old(file.path(), std::ios::binary);
-        std::ifstream current(std::filesystem::path(KRKR_ASSET_DIR) / "locale" /
+        std::ifstream current(std::filesystem::path(KRKR2_ASSET_DIR) / "locale" /
                                   (file.path().stem().string() + ".json"),
                               std::ios::binary);
         REQUIRE(old.good());

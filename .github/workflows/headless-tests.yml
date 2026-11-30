@@ -61,9 +61,9 @@ jobs:
           commands = json.loads((root / 'compile_commands.json').read_text(encoding='utf-8'))
           assert sorted(pathlib.Path(c['file']).name for c in commands) == sorted([
               'InputState.cpp', 'InputModifiers.cpp', 'PointerCoordinates.cpp', 'InputCancellation.cpp', 'TextInput.cpp',
-              'InputStateTest.cpp', 'InputModifiersTest.cpp', 'PointerCoordinatesTest.cpp', 'InputCancellationTest.cpp', 'PostUpdateEvent.cpp',
-              'PostUpdateTest.cpp', 'PostUpdateRegistration.cpp', 'FrameStep.cpp', 'TouchButtonTest.cpp', 'TouchButtonPeer.cpp', 'TextInputTest.cpp', 'TexturePresentationTest.cpp', 'RenderSettingsTest.cpp',
-              'MainThreadMessageQueue.cpp', 'MainThreadMessageQueueTest.cpp', 'NativeEventQueue.cpp'])
+              'input_state_test.cpp', 'input_modifiers_test.cpp', 'pointer_coordinates_test.cpp', 'input_cancellation_test.cpp', 'PostUpdateEvent.cpp',
+              'post_update_test.cpp', 'post_update_registration.cpp', 'FrameStep.cpp', 'touch_button_test.cpp', 'touch_button_peer.cpp', 'text_input_test.cpp', 'texture_presentation_test.cpp', 'render_settings_test.cpp',
+              'MainThreadMessageQueue.cpp', 'main_thread_message_queue_test.cpp', 'NativeEventQueue.cpp'])
           tests = json.loads(subprocess.check_output([
               'ctest', '--test-dir', str(root), '--show-only=json-v1']))
           assert len(tests['tests']) == 52, tests['tests']
@@ -277,7 +277,7 @@ jobs:
       - name: Build and test image operations
         shell: bash
         run: |
-          cmake --build out/imageops --target imageops_tests --parallel 4
+          cmake --build out/imageops --target image_ops_tests --parallel 4
           ctest --test-dir out/imageops -N
           ctest --test-dir out/imageops --output-on-failure --no-tests=error
       - name: Verify isolated dependency closure
@@ -291,7 +291,7 @@ jobs:
           assert not any(p.startswith('boost-') for p in ports), ports
           assert not ports.intersection({'opencv4', 'cocos2dx', 'ffmpeg', 'fmt', 'spdlog', 'oniguruma', 'libarchive', 'unrar', 'argparse'}), ports
           commands = json.loads((root / 'compile_commands.json').read_text(encoding='utf-8'))
-          assert {pathlib.Path(c['file']).name for c in commands} == {'ImageOps.cpp', 'ImageOps_native.cpp', 'ImageOpsTest.cpp'}
+          assert {pathlib.Path(c['file']).name for c in commands} == {'ImageOps.cpp', 'ImageOps_native.cpp', 'image_ops_test.cpp'}
           print('ImageOps closure verified:', sorted(ports))
           PY
           python -m unittest discover -s scripts/tests -v
@@ -356,7 +356,7 @@ jobs:
           assert not ports.intersection({'cocos2dx', 'opencv4', 'ffmpeg', 'fmt', 'spdlog', 'oniguruma', 'libarchive', 'unrar', 'argparse'}), ports
           commands = json.loads((root / 'compile_commands.json').read_text(encoding='utf-8'))
           assert {pathlib.Path(c['file']).name for c in commands} == {
-              'LaunchOptions.cpp', 'DesktopSettings.cpp', 'LaunchOptionsTest.cpp', 'PreferenceDefaultsTest.cpp'
+              'LaunchOptions.cpp', 'DesktopSettings.cpp', 'launch_options_test.cpp', 'preference_defaults_test.cpp'
           }
           print('Launch parser closure verified:', sorted(ports))
           PY
@@ -414,10 +414,10 @@ jobs:
           assert not ports.intersection({'cocos2dx', 'opencv4', 'ffmpeg', 'sdl3', 'fmt', 'spdlog', 'oniguruma'}), ports
           commands = json.loads((root / 'compile_commands.json').read_text(encoding='utf-8'))
           assert sorted(pathlib.Path(c['file']).name for c in commands) == sorted([
-              'ConfigFormat.cpp', 'LocalAssetReader.cpp', 'HostAssets.cpp', 'ConfigFormatTest.cpp',
-              'LocalAssetReaderTest.cpp', 'LocaleConfigTest.cpp', 'LocaleConfigManager.cpp',
+              'ConfigFormat.cpp', 'LocalAssetReader.cpp', 'HostAssets.cpp', 'config_format_test.cpp',
+              'local_asset_reader_test.cpp', 'locale_config_test.cpp', 'LocaleConfigManager.cpp',
               'PreferenceStorage.cpp', 'GlobalConfigManager.cpp', 'IndividualConfigManager.cpp',
-              'ConfigManagerTest.cpp', 'LocalHostServices.cpp'])
+              'config_manager_test.cpp', 'LocalHostServices.cpp'])
           tests = json.loads(subprocess.check_output(['ctest', '--test-dir', str(root), '--show-only=json-v1']))
           assert len(tests['tests']) == 26, tests['tests']
           print('Configuration contracts: 26 tests; closure verified:', sorted(ports))

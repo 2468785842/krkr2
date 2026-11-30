@@ -80,7 +80,7 @@ Windows 还提供 `Windows XP3 Config/Build`、`Windows Strings Config/Build`、
 
 ```sh
 cmake -S . -B out/windows/strings -G Ninja -DWINDOWS=ON -DVCPKG_TARGET_TRIPLET=x64-windows-static-md -DCMAKE_BUILD_TYPE=Debug -DKRKR2_BUILD_APP=OFF -DBUILD_TOOLS=OFF -DENABLE_TESTS=ON -DKRKR2_TEST_SCOPE=strings
-cmake --build out/windows/strings --target tjsString
+cmake --build out/windows/strings --target tjs_string_tests
 ctest --test-dir out/windows/strings --output-on-failure --no-tests=error
 ```
 
@@ -115,7 +115,7 @@ vcpkg 选择 foundation/tests/archives features；基础依赖仍含 Boost.Local
 
 ## 独立图像测试
 
-使用新目录及 `-DKRKR2_BUILD_APP=OFF -DBUILD_TOOLS=OFF -DENABLE_TESTS=ON -DKRKR2_TEST_SCOPE=imageops`，构建 `imageops_tests` 后运行 CTest。该范围仅需 Catch2 和系统线程库，不查找或链接 OpenCV，也不配置 TJS、日志、存储或 cocos。完整命令、像素对照和可选微基准见 [ImageOps](../subsystems/imageops.md)。
+使用新目录及 `-DKRKR2_BUILD_APP=OFF -DBUILD_TOOLS=OFF -DENABLE_TESTS=ON -DKRKR2_TEST_SCOPE=imageops`，构建 `image_ops_tests` 后运行 CTest。该范围仅需 Catch2 和系统线程库，不查找或链接 OpenCV，也不配置 TJS、日志、存储或 cocos。完整命令、像素对照和可选微基准见 [ImageOps](../subsystems/imageops.md)。
 
 ## 按改动选择验证
 
@@ -132,13 +132,13 @@ Desktop 启动层另有 `KRKR2_TEST_SCOPE=launch`，只构建 C++17 参数/路�
 | 平台/渲染 | 目标平台窗口、DPI、输入、IME、缩放、全屏、暂停恢复及关闭；截图和事件序列对照 |
 | 音视频 | 播放/暂停/seek/结束、音画同步、异常文件、线程及资源释放 |
 
-新增测试要在对应子目录 CMake 的 SOURCES 中登记。先 `ctest -N` 确认注册，再运行；visual 已登记 `ImageOpsTest.cpp` 的像素对照用例。CI 部分构建关闭测试，构建徽章不代表全量测试通过。
+新增测试要在对应子目录 CMakeLists 中用 `krkr2_add_catch2_tests` 登记，目录与 scope 的对应关系见 [tests/README.md](../../tests/README.md)。先 `ctest -N` 确认注册，再运行；`core/imageops` 已登记 `image_ops_test.cpp` 的像素对照用例。CI 部分构建关闭测试，构建徽章不代表全量测试通过。
 
 full 范围的 `ffmpeg` 目标测试真实 FFmpeg 初始化、codec/demuxer/filter 注册及重复调用，
 不创建窗口或播放媒体。先构建目标，再检查和运行用例：
 
 ```sh
-cmake --build out/windows/debug --target ffmpeg
+cmake --build out/windows/debug --target movie_ffmpeg_tests
 ctest --test-dir out/windows/debug -N -R "^init ffmpeg$"
 ctest --test-dir out/windows/debug -R "^init ffmpeg$" --output-on-failure --no-tests=error
 ```

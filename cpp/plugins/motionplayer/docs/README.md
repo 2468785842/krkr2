@@ -1,7 +1,7 @@
 # MotionPlayer 文档索引
 
 > **代码路径：** `cpp/plugins/motionplayer/`  
-> **样本资产：** [`tests/test_files/emote/e-mote3.0バニラパジャマa.json`](../../../../tests/test_files/emote/e-mote3.0バニラパジャマa.json)（同名 `.psb` 的运行时格式）  
+> **样本资产：** [`tests/data/emote/e-mote3.0バニラパジャマa.json`](../../../../tests/data/emote/e-mote3.0バニラパジャマa.json)（同名 `.psb` 的运行时格式）  
 > **官方 API 伪代码：** [`../manual.tjs`](../manual.tjs)  
 > **生产脚本：** `data/system/AffineSourceMotion.tjs`（游戏侧示例，未随仓库分发）
 

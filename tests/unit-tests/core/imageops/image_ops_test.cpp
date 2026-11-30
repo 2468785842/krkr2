@@ -1,4 +1,4 @@
-#include "ImageOpsGolden.h"
+#include "image_ops_golden.h"
 #include "imageops/ImageOps_internal.h"
 #include <catch2/catch_test_macros.hpp>
 #include <algorithm>

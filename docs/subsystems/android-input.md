@@ -49,8 +49,9 @@ bash platforms/android/gradlew -p platforms/android --no-daemon :app:compileDebu
 bash platforms/android/gradlew -p tests/android-input --no-daemon connectedDebugAndroidTest
 ```
 
-`.github/workflows/android-input-tests.yml` 使用 API 34 模拟器，并检查实际 XML 中发现的 14 项测试，
-拒绝缺失报告、零测试、失败或跳过。报告与测试 APK 上传到 android-input-contracts artifact。
+该工程历史上由 `android-input-tests.yml` 运行；该工作流已随 Android/Apple 构建暂停一并删除，
+当前没有 CI 作业执行它，需按上面的 gradle 命令手动运行并在实际 XML 报告中核对发现项，
+拒绝缺失报告、零测试、失败或跳过。
 覆盖一次提交、Unicode、NUL、预编辑到提交、键码与文本分工、普通/码点退格、死键及 JNI 存储生命周期。
 
 这是独立测试 APK 的输入桥契约；Java 全量编译不等于生产游戏 APK 的 NDK 链接通过。

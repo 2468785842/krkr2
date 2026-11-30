@@ -1,29 +1,18 @@
-set(SOURCES ImageOpsTest.cpp)
-add_executable(imageops_tests ${SOURCES})
-target_link_libraries(imageops_tests PRIVATE Catch2::Catch2WithMain core_imageops)
-catch_discover_tests(imageops_tests)
+krkr2_add_catch2_tests(texture_presentation_tests
+    SOURCES texture_presentation_test.cpp render_settings_test.cpp
+    INCLUDES ${CMAKE_SOURCE_DIR}/cpp/core/visual)
 
+if(KRKR2_BUILD_APP)
+    krkr2_add_catch2_tests(pvrtc_decoder_tests
+        SOURCES pvrtc_decoder_test.cpp ${CMAKE_SOURCE_DIR}/cpp/core/visual/PVRTCDecoder.cpp
+        INCLUDES ${CMAKE_SOURCE_DIR}/cpp/core/visual)
+endif()
 
-# Validation tools only. OpenCV never enters the runtime or default test closure.
-option(KRKR2_IMAGEOPS_OPENCV_REFERENCE "Build optional live OpenCV comparison and fixture generator" OFF)
-option(KRKR2_BUILD_IMAGEOPS_BENCHMARK "Build the direct-OpenCV/ImageOps comparison" OFF)
-if(KRKR2_IMAGEOPS_OPENCV_REFERENCE OR KRKR2_BUILD_IMAGEOPS_BENCHMARK)
-    find_package(OpenCV 4.7 REQUIRED COMPONENTS core imgproc)
-    if(NOT OpenCV_VERSION VERSION_EQUAL "4.7.0")
-        message(FATAL_ERROR "ImageOps reference requires OpenCV 4.7.0")
-    endif()
-endif()
-if(KRKR2_IMAGEOPS_OPENCV_REFERENCE)
-    add_executable(imageops_reference_tests ImageOpsReferenceTest.cpp)
-    target_link_libraries(imageops_reference_tests PRIVATE Catch2::Catch2WithMain core_imageops opencv_core opencv_imgproc)
-    target_include_directories(imageops_reference_tests PRIVATE ${OpenCV_INCLUDE_DIRS})
-    catch_discover_tests(imageops_reference_tests TEST_PREFIX "reference: ")
-    add_executable(imageops_generate_golden GenerateImageOpsGolden.cpp)
-    target_include_directories(imageops_generate_golden PRIVATE ${OpenCV_INCLUDE_DIRS} ${PROJECT_SOURCE_DIR}/cpp/core)
-    target_link_libraries(imageops_generate_golden PRIVATE opencv_core opencv_imgproc)
-endif()
-if(KRKR2_BUILD_IMAGEOPS_BENCHMARK)
-    add_executable(imageops_benchmark ImageOpsBenchmark.cpp)
-    target_include_directories(imageops_benchmark PRIVATE ${OpenCV_INCLUDE_DIRS})
-    target_link_libraries(imageops_benchmark PRIVATE core_imageops opencv_core opencv_imgproc)
+if(TARGET krkr2)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME windowex-lifetime-runtime
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/game-smoke/windowex_lifetime_repro.py
+            --engine $<TARGET_FILE:krkr2>
+            --output-dir ${CMAKE_BINARY_DIR}/windowex-lifetime)
+    set_tests_properties(windowex-lifetime-runtime PROPERTIES TIMEOUT 35 LABELS "integration;plugin")
 endif()

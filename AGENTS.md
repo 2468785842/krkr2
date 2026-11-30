@@ -59,7 +59,7 @@ python scripts/check_core_module_deps.py
 ```
 
 - C++ 使用仓库 `.clang-format`，仅格式化修改文件，CI 使用 clang-format 20。
-- 测试源文件在各 `tests/unit-tests/**/CMakeLists.txt` 的 SOURCES 中登记，Catch2 经 `catch_discover_tests` 注册；放入目录不会自动成为测试。
+- 测试源文件在各 `tests/unit-tests/**/CMakeLists.txt` 用 `krkr2_add_catch2_tests` 登记，Catch2 经 `catch_discover_tests` 注册；放入目录不会自动成为测试。命名、目录与 scope 规则见 [tests/README.md](tests/README.md)。
 - 改基础模块依赖运行依赖检查。该工具容许既有 domain 环，退出成功不代表整个依赖图无环。
 - 环境阻塞应给出实际命令和错误，不自行修改全局工具链或下载无关依赖。只修改文档可做链接、路径与 diff 检查，无需触发完整依赖构建。
 

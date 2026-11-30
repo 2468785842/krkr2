@@ -2,7 +2,7 @@
 
 > **文档索引：** [`README.md`](README.md)  
 > **版本：** 2026-06-08  
-> **夹具：** `tests/test_files/emote/e-mote3.0バニラパジャマa.psb`（decrypt seed `742877301`）  
+> **夹具：** `tests/data/emote/e-mote3.0バニラパジャマa.psb`（decrypt seed `742877301`）  
 > **一键脚本：** [`tests/test_files/render/run.sh`](../../../../tests/test_files/render/run.sh)  
 > **可见性日志字段：** [`MOTIONPLAYER_DRAW_VISIBILITY.md`](MOTIONPLAYER_DRAW_VISIBILITY.md)  
 > **矩阵 / lim：** [`MOTIONPLAYER_MATRIX_PIPELINE.md`](MOTIONPLAYER_MATRIX_PIPELINE.md)、[`MOTIONPLAYER_TVP_COORDINATES.md`](MOTIONPLAYER_TVP_COORDINATES.md)
@@ -18,7 +18,7 @@
 | `tests/test_files/render/startup.tjs` | 最小 Emote 可见性调试（1280×720 窗口，单帧 `progress`+`draw`） |
 | `tests/test_files/render/run.sh` | 编译 / 启动 / 单测封装 |
 | `tests/test_files/render/krkr_render.log` | 默认重定向的 KrKr2 标准输出（含 SDL_Log） |
-| `tests/test_files/emote/*.psb` | PSB 夹具 |
+| `tests/data/emote/*.psb` | PSB 夹具 |
 | `tests/unit-tests/plugins/motionplayer-dll` | C++ 离屏 `drawToBitmap` 回归 |
 
 **首次使用前：**
@@ -140,7 +140,7 @@ out/macos/debug/tests/unit-tests/plugins/motionplayer-dll \
 |------|------|
 | `motionplayer drawToBitmap alpha bbox regression` | PSB `screenSize` 800×1080 离屏，统计非透明像素与 bbox |
 | `motionplayer drawToBitmap produces visible pixels` | 仅 INFO `visiblePixels` |
-| `motionplayer minimal chain via TJS script` | 执行 `tests/test_files/emote/motionplayer_render.tjs` |
+| `motionplayer minimal chain via TJS script` | 执行 `tests/data/emote/motionplayer_render.tjs` |
 
 **SKIP：** `visiblePixels=0` 表示矩阵/tess 路径仍无输出；修好后用 `-s` 看 `bbox=`，必要时更新用例内 `kMinVisiblePixels` 等常量。
 

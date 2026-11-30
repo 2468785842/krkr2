@@ -52,11 +52,8 @@
 
 `vcpkg/ports/cocos2dx/patch/fix-node-order.patch` 直接比较 localZOrder 与 orderOfArrival，避免打包排序键的字节序依赖；更新 port 后需要重建依赖。
 共享 UI 按实际分配的行高限制文件名、标题与底栏字号，嵌入节点使用父级局部原点。
-`tests/unit-tests/core/environ/NodeOrderTest.cpp` 在 full 范围验证层级与同层顺序，不创建 GL 窗口。
-`CocosPointerCoordinatesTest.cpp` 另验证真实节点变换下的主图层坐标、越界位置及光标父节点坐标。
-两者共 5 项，由完整 Windows 工作流实际注册、运行。
-焦点订阅另有 4 项 EventDispatcher 用例，提交文本有 2 项真实 Cocos 转换对照。
-另有 4 项 context 订阅寿命、2 项视频节点解绑与回调注销用例。17 项均无需创建 OS/GL 窗口。
+节点排序与指针坐标的 Cocos 对照用例已随 Cocos port 删除，见[桌面运行时](native-runtime.md)；
+当前 full 范围不再登记这些用例，也不以它们证明窗口坐标或层级顺序。
 
 `tools/game-smoke/pointer_windows_repro.py` 通过显式测试驱动创建真实双 Window，
 检查切窗、隐藏和失效后的输入归属及局部坐标。正常切窗与隐藏回退会恢复目标 Cocos 节点的原点；

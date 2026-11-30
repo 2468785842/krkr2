@@ -134,13 +134,11 @@ Cocos 的 IME delegate 由游戏窗口共享。非活动窗口的模式变化只
 
 Cocos 仍承担键码转换、OS/窗口坐标与 DPI、IME、触摸判定及 TJS 事件排队；
 共享模块处理虚拟状态、修饰位和图层局部坐标规则，尚未完成全部输入后端替换。
-`tests/unit-tests/core/environ/InputStateTest.cpp` 的十项测试在 full/platform 范围登记，
+`tests/unit-tests/core/input/input_state_test.cpp` 的十项测试在 full/platform 范围登记，
 覆盖标记消费、释放、重复、鼠标短点、键码边界和失焦时的批量释放。
-`InputModifiersTest.cpp` 另覆盖全部 64 种键盘/鼠标组合、快照不消耗标记以及批量释放后的快照。
-`InputCancellationTest.cpp` 的 3 项检查键/鼠标分类、模拟映射及 32 种物理/模拟按钮组合。
-`TouchButtonTest.cpp` 另有 4 项，跨两个编译单元验证按钮实例隔离、手指数变化、冻结和取消。
-`CocosInputFocusTest.cpp` 的 4 项经真实 EventDispatcher 检查释放顺序、重复/恢复、
-无按下状态的手势取消及订阅销毁；不创建 OS/GL 窗口，不等于设备输入或真实 Window 回调验收。
+`input_modifiers_test.cpp` 另覆盖全部 64 种键盘/鼠标组合、快照不消耗标记以及批量释放后的快照。
+`input_cancellation_test.cpp` 的 3 项检查键/鼠标分类、模拟映射及 32 种物理/模拟按钮组合。
+`touch_button_test.cpp` 另有 4 项，跨两个编译单元验证按钮实例隔离、手指数变化、冻结和取消。
 独立构建命令见[构建指南](../guides/building.md#独立平台契约与-sdl3-原型)。
 
 交互工具的 `--keyboard-probe` 在 Cocos EventDispatcher 投递分开的 A 键按下和抬起，
