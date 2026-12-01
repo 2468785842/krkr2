@@ -26,6 +26,7 @@
 #include <sstream>
 #include <string.h>
 #include <unordered_set>
+#include <vector>
 
 class iTVPAudioRenderer;
 
@@ -725,7 +726,79 @@ void tTVPSoundBufferAL::checkerr(const char *funcname) {
 #endif
 }
 
+// A renderer with no device: buffers are pulled in whole frames on request and
+// thrown away. Playback position therefore follows the host's clock, which is
+// what makes script-visible sound timing repeatable.
+class tTVPAudioRendererNull : public iTVPAudioRenderer {
+    std::vector<uint8_t> scratch;
+    bool specLocked = false;
+
+public:
+    bool Init() override {
+        SetupMixer();
+        return true;
+    }
+
+    tTVPSoundBuffer *CreateStream(tTVPWaveFormat &fmt, int bufcount) override {
+        (void)bufcount;
+        const auto sourceFormat = waveFormatToSampleFormat(fmt);
+        // Nothing is mixed, so the device format only has to agree with the
+        // first stream: that keeps playback position exact instead of rounding
+        // through a resampler. Later formats are converted like a real device.
+        if(!specLocked && sourceFormat != TVPAudioSampleFormat::Unknown &&
+           fmt.Channels >= 1 && fmt.Channels <= 8) {
+            _spec.freq = fmt.SamplesPerSec;
+            _spec.channels = static_cast<uint16_t>(fmt.Channels);
+            _spec.format = sourceFormat;
+            _spec.frame_size =
+                TVPAudioSpec::calcFrameSize(_spec.format, _spec.channels);
+            _frame_size = _spec.frame_size;
+            SetupMixer();
+            specLocked = true;
+        }
+
+        ITVPAudioConverter *cvt = nullptr;
+        if(sourceFormat != TVPAudioSampleFormat::Unknown &&
+           (fmt.SamplesPerSec != _spec.freq || fmt.Channels != _spec.channels ||
+            sourceFormat != _spec.format)) {
+            cvt = CreateTVPAudioConverter(sourceFormat, fmt.Channels,
+                                          fmt.SamplesPerSec, _spec.format,
+                                          _spec.channels, _spec.freq);
+        }
+        // A missing converter must not drop the stream: there is no device
+        // waiting for correctly formatted audio, only a playback position the
+        // game polls.
+        auto *stream =
+            new tTVPSoundBuffer(fmt.BytesPerSample * fmt.Channels, cvt);
+        std::lock_guard<std::mutex> lk(_streams_mtx);
+        _streams.emplace(stream);
+        return stream;
+    }
+
+    void Advance(unsigned int milliseconds) {
+        const auto samples =
+            static_cast<uint64_t>(_spec.freq) * milliseconds / 1000u;
+        if(samples == 0)
+            return;
+        const auto bytes =
+            static_cast<size_t>(samples) * static_cast<size_t>(_frame_size);
+        if(bytes > 1u << 22) // 4 MiB: a single step must not allocate wildly
+            return;
+        scratch.assign(bytes, 0);
+        FillBuffer(scratch.data(), static_cast<int>(bytes));
+    }
+};
+
+static bool UseNullRenderer = false;
+static tTVPAudioRendererNull *NullRenderer = nullptr;
+
 static iTVPAudioRenderer *CreateAudioRenderer() {
+    if(UseNullRenderer) {
+        auto *silent = new tTVPAudioRendererNull();
+        silent->Init();
+        NullRenderer = silent;
+        return silent;
+    }
     iTVPAudioRenderer *renderer = nullptr;
 #ifdef __ANDROID__
     renderer = new tTVPAudioRendererOboe;
@@ -748,6 +821,18 @@ void TVPInitDirectSound(int freq) {
 
 void TVPUninitDirectSound() {
     // nothing to do
+}
+
+void TVPUseNullAudioRenderer() {
+    // Only meaningful before the first buffer asks for a renderer; an already
+    // created device renderer keeps running.
+    if(!TVPAudioRenderer)
+        UseNullRenderer = true;
+}
+
+void TVPAdvanceNullAudio(unsigned int milliseconds) {
+    if(NullRenderer)
+        NullRenderer->Advance(milliseconds);
 }
 
 iTVPSoundBuffer *TVPCreateSoundBuffer(tTVPWaveFormat &fmt, int bufcount) {

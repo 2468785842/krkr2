@@ -13,6 +13,7 @@
 #include "UtilStreams.h"
 #include "BitmapBitsAlloc.h"
 #include "LayerIntf.h"
+#include "Determinism.h"
 
 tTVPTmpBitmapImage::tTVPTmpBitmapImage() : MetaInfo(nullptr) {}
 tTVPTmpBitmapImage::~tTVPTmpBitmapImage() {
@@ -236,7 +237,32 @@ void tTVPAsyncImageLoader::LoadRequest(iTJSDispatch2 *owner, tTJSNI_Bitmap *bmp,
                                  name);
     }
 
+    if(krkr::determinism::Enabled()) {
+        LoadSynchronously(owner, bmp, nname);
+        return;
+    }
     PushLoadQueue(owner, bmp, nname);
+}
+
+void tTVPAsyncImageLoader::LoadSynchronously(iTJSDispatch2 *owner,
+                                             tTJSNI_Bitmap *bmp,
+                                             const ttstr &nname) {
+    // Same decode and completion path as the loader thread, run inline so the
+    // frame that requested the load is the frame that observes it.
+    auto *cmd = new tTVPImageLoadCommand();
+    cmd->owner_ = owner;
+    if(owner)
+        owner->AddRef();
+    cmd->bmp_ = bmp;
+    cmd->path_ = nname;
+    cmd->dest_ = new tTVPTmpBitmapImage();
+    cmd->result_.Clear();
+    LoadImageFromCommand(cmd);
+    {
+        tTJSCriticalSectionHolder cs(ImageQueueCS);
+        LoadedQueue.push(cmd);
+    }
+    HandleLoadedImage();
 }
 
 // tTJSCriticalSectionHolder cs_holder(TVPCreateStreamCS);

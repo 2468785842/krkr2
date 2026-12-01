@@ -10,6 +10,7 @@
 //---------------------------------------------------------------------------
 #include "tjsCommHead.h"
 
+#include "Determinism.h"
 #include "Random.h"
 #include "md5.h"
 #include "tjsUtils.h"
@@ -24,6 +25,11 @@ tjs_int TVPRandomSeedPoolPos = 0;
 tjs_uint8 TVPRandomSeedAtom; // need not to initialize
 //---------------------------------------------------------------------------
 void TVPPushEnvironNoise(const void *buf, tjs_int bufsize) {
+    // A deterministic run must not absorb wall time, thread identity, memory
+    // size or file access timing; leaving the pool untouched keeps
+    // TVPGetRandomBits128 repeatable across processes.
+    if(krkr::determinism::Enabled())
+        return;
     const auto *p = (const tjs_uint8 *)buf;
     for(int i = 0; i < bufsize; i++) {
         TVPRandomSeedPool[TVPRandomSeedPoolPos++] ^=

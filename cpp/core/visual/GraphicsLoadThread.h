@@ -101,6 +101,15 @@ public:
      */
     void LoadRequest(iTJSDispatch2 *owner, tTJSNI_Bitmap *bmp,
                      const ttstr &name);
+
+    /**
+     * 読込みを同期実行する（決定的モード用）
+     * Queues the decoded image and runs the completion handler on this thread
+     * instead of the loader thread, so a load finishes inside the call that
+     * requested it.
+     */
+    void LoadSynchronously(iTJSDispatch2 *owner, tTJSNI_Bitmap *bmp,
+                           const ttstr &nname);
 };
 
 #endif // __GRAPHICS_LOAD_THREAD_H__

@@ -12,6 +12,16 @@ void TVPInitDirectSound(int freq = 48000);
 
 void TVPUninitDirectSound();
 
+// Route every sound buffer into a silent renderer that has no device and
+// advances with the host's clock instead of hardware playback. Call before the
+// first sound buffer is created.
+void TVPUseNullAudioRenderer();
+
+// Consume the given amount of audio within the null renderer. The host calls
+// this once per frame; without it, nothing is ever played and buffers never
+// drain.
+void TVPAdvanceNullAudio(unsigned int milliseconds);
+
 class iTVPSoundBuffer {
 public:
     virtual ~iTVPSoundBuffer() = default;

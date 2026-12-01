@@ -30,3 +30,8 @@ void TVPRegisterDefaultLogSinks();
 
 // Logger setup + default sinks (typical entry-point call).
 void TVPInitLogging(const TVPLoggingOptions &options = {});
+
+// Move every logger off stdout. Required before a host takes over stdout for a
+// protocol stream, otherwise log lines corrupt it. Safe to call more than once
+// and before or after TVPInitLogging.
+void TVPRedirectLogsToStderr();

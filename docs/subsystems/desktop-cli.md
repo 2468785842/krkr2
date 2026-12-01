@@ -12,6 +12,9 @@ krkr2 --xp3 /games/example/data.xp3
 krkr2 /games/example/data.xp3
 krkr2 --game /games/example -- -debug=yes -contfreq=60
 krkr2 --game /games/example --set renderer=software --set fps_limit=60
+krkr2 --game /games/example --headless --frames 600
+krkr2 --game /games/example --headless --frames 600 --seed 7
+krkr2 --game /games/example --rpc=stdio
 krkr2 --list-settings
 krkr2 --help
 ```
@@ -20,6 +23,11 @@ krkr2 --help
 `--game=PATH`、`--xp3=PATH` 也可使用，只允许一个目标。
 目录优先使用散装 `startup.tjs`，否则使用 `data.xp3`；显式归档沿用原读取器检查根启动脚本。
 patch 搜索顺序和存档路径继续由引擎处理，不解包合并游戏。
+
+`--headless` 不创建窗口；`--frames N` 跑满 N 帧后退出；`--seed N` 指定确定性种子
+（默认 0）；`--rpc=stdio` 在 stdio 上提供 JSON-RPC 控制通道并隐含 `--headless`，
+此模式下 stdout 只承载协议、日志改走 stderr。无头模式仍需 `renderer=software`。
+协议、状态字段与确定性行为见[无头宿主与控制协议](headless-host.md)。
 
 参数或目标无效时返回 2，写 stderr，并在创建游戏窗口前结束。
 `--help` 和 `--list-settings` 返回 0，不安装宿主配置服务或创建窗口。

@@ -167,3 +167,40 @@ TEST_CASE(
         Parse({ "--host=sdl3", "--host=cocos" }, DesktopHost::SDL3),
         std::invalid_argument);
 }
+
+TEST_CASE("desktop launch parses headless and control modes", "[launch]") {
+    REQUIRE_FALSE(Parse({ "demo" }).headless);
+    REQUIRE_FALSE(Parse({ "demo" }).control);
+    REQUIRE(Parse({ "demo" }).frames == -1);
+
+    const auto headless = Parse({ "demo", "--headless" });
+    REQUIRE(headless.headless);
+    REQUIRE_FALSE(headless.control);
+    REQUIRE(headless.frames == -1);
+
+    const auto control = Parse({ "demo", "--rpc=stdio" });
+    REQUIRE(control.headless);
+    REQUIRE(control.control);
+
+    const auto budget = Parse({ "demo", "--frames", "120" });
+    REQUIRE(budget.headless);
+    REQUIRE(budget.frames == 120);
+    REQUIRE(Parse({ "demo", "--frames=0" }).frames == 0);
+
+    const auto seeded = Parse({ "demo", "--seed=7" });
+    REQUIRE(seeded.headless);
+    REQUIRE(seeded.seed == 7);
+    REQUIRE(Parse({ "demo", "--seed", "42" }).seed == 42);
+    REQUIRE(Parse({ "demo", "--headless" }).seed == 0);
+
+    // Headless still runs the software renderer, so a GPU request is refused.
+    REQUIRE_THROWS_AS(
+        Parse({ "demo", "--headless", "--set", "renderer=opengl" }),
+        std::invalid_argument);
+
+    for(const char *invalid :
+        { "--rpc=http", "--rpc=", "--frames=", "--frames=-1", "--frames=abc",
+          "--frames", "--seed=", "--seed=-1", "--seed=abc", "--seed=4294967296",
+          "--seed" })
+        REQUIRE_THROWS_AS(Parse({ "demo", invalid }), std::invalid_argument);
+}

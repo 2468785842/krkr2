@@ -24,6 +24,7 @@
 #include "StorageImpl.h"
 #include "EventIntf.h"
 #include "Platform.h"
+#include "VirtualClock.h"
 #include "NativeDialogs.h"
 #include <sstream>
 
@@ -325,6 +326,8 @@ int TVPShowSimpleInputBox(ttstr &text, const ttstr &caption,
 }
 
 tjs_uint32 TVPGetRoughTickCount32() {
+    if(krkr::virtualclock::Enabled())
+        return krkr::virtualclock::Now();
     tjs_uint32 uptime = 0;
     timespec on{};
     if(clock_gettime(CLOCK_MONOTONIC, &on) == 0)

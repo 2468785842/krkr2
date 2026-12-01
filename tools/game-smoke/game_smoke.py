@@ -1,4 +1,9 @@
-"""Stage a private game copy and observe the real graphical engine, no GUI mocking."""
+"""Windowed game smoke: stage a private copy and watch the real graphical engine.
+
+This path opens a real window and waits in real time, so it also covers platform
+behaviour. For fast, repeatable regression use headless_game_smoke.py instead,
+which drives the same kinds of checks through the engine control protocol.
+"""
 import argparse
 import hashlib
 import json

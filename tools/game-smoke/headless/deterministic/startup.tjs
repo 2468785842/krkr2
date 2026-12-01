@@ -1,0 +1,46 @@
+// Self-authored fixture for deterministic runs. Everything that would normally
+// vary between processes is exercised here: Math.random (seeded from wall time
+// by default), Math.RandomGenerator (seeded from the environment noise pool),
+// and a Timer (driven by the wall clock by default).
+
+class DeterministicWindow extends Window {
+    function DeterministicWindow() {
+        super.Window();
+        caption = "krkr2 deterministic fixture";
+        setSize(320, 240);
+    }
+}
+
+global.win = new DeterministicWindow();
+win.visible = true;
+
+global.root = new Layer(win, null);
+root.name = "root";
+root.setSize(320, 240);
+root.setImageSize(320, 240);
+root.type = ltOpaque;
+root.colorRect(0, 0, 320, 240, 0x101820, 255);
+root.visible = true;
+
+global.patch = new Layer(win, root);
+patch.name = "patch";
+patch.setSize(48, 48);
+patch.setImageSize(48, 48);
+patch.type = ltOpaque;
+patch.colorRect(0, 0, 48, 48, 0xe0a020, 255);
+patch.visible = true;
+
+global.generator = new Math.RandomGenerator();
+global.moves = 0;
+
+global.move = function() {
+    patch.left = Math.floor(16 + Math.random() * 240);
+    patch.top = Math.floor(16 + generator.random() * 176);
+    ++moves;
+};
+
+global.clock = new Timer(function() {
+    move();
+}, "");
+clock.interval = 50;
+clock.enabled = true;

@@ -1,0 +1,27 @@
+// Self-authored fixture for headless audio. The host installs a silent renderer
+// and advances it with the virtual clock, so playback position must move in
+// game time and the buffer must drain without any audio device.
+
+class AudioWindow extends Window {
+    function AudioWindow() {
+        super.Window();
+        caption = "krkr2 headless audio fixture";
+        setSize(320, 240);
+    }
+}
+
+global.win = new AudioWindow();
+win.visible = true;
+
+global.root = new Layer(win, null);
+root.name = "root";
+root.setSize(320, 240);
+root.setImageSize(320, 240);
+root.type = ltOpaque;
+root.colorRect(0, 0, 320, 240, 0x203040, 255);
+root.visible = true;
+
+global.sound = new WaveSoundBuffer(global);
+sound.open(System.exePath + "tone.wav");
+sound.looping = false;
+sound.play();

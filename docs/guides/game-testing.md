@@ -3,7 +3,137 @@
 工具位于 `tools/game-smoke/`，需要 Python 3.11 或更新版本。
 真实游戏验证使用独立副本；公共 CI 使用可分发的自制场景，不提交商业素材、脚本或存档。
 
+## 无头快速回归
+
+日常回归先用[无头宿主与控制协议](../subsystems/headless-host.md)：它不建窗口、不等真实时间，
+用虚拟时钟推进帧并直接读图层树与帧哈希，比按秒等待窗口验收快一到两个数量级。
+无头模式默认确定性：固定种子、同步图像加载、定时器与音频都按虚拟时间推进。
+
+```sh
+krkr2 --game out/game-smoke/run-01 --headless --frames 600
+krkr2 --game out/game-smoke/run-01 --headless --frames 600 --seed 7
+python tools/game-smoke/headless_probe.py --engine <krkr2> --output-dir out/headless-probe
+python tools/game-smoke/headless_determinism.py --engine <krkr2> --output-dir out/determinism
+```
+
+### 真实游戏冒烟
+
+`headless_game_smoke.py` 是 `game_smoke.py` 的无头对应物：同样先准备隔离副本，但不要钩子、
+不按秒等待，而是用协议推进固定帧数并回报剧情位置与帧哈希。
+
+```sh
+python tools/game-smoke/headless_game_smoke.py prepare D:/games/example out/game-smoke/run-01
+python tools/game-smoke/headless_game_smoke.py run <krkr2> out/game-smoke/run-01 --seconds 25 \
+    --engine-arg=-smoke-cli=测试=a=b --probe-engine-args \
+    --record out/game-smoke/run-01-recording.json
+```
+
+`prepare` 复制 XP3 与兼容 patch（不含 savedata），逐个记录 SHA256 并写入
+`smoke-manifest.json`，拒绝复用已有目录，也不安装 `AfterStartup.tjs`。
+`run` 按 60 帧/秒把 `--seconds` 换算成帧数，按 `--chunk` 采样剧情位置与帧哈希，
+报告写到 `<game>/headless-smoke-report.json`：命令、引擎 SHA256、manifest SHA256、
+执行/呈现帧数、帧率、不同帧哈希数、位置序列、退出码、脚本错误、stderr 尾部与 `passed`。
+
+通过表示：进程干净退出、至少呈现过一帧、没有脚本错误、并且（除非
+`--no-require-kag`）游戏暴露过剧情位置。它不证明窗口、菜单、对话框、IME、视频或音频输出。
+
+`--probe-engine-args` 用 `eval System.getArgument(...)` 直接核对命令行传入的
+`-name=value`，不需要落盘；`--record` 写出的命令序列可以直接喂给
+`headless_diff.py` 复跑对拍。
+
+无头模式不覆盖窗口边框、原生菜单、对话框、IME、视频画面与声音结束事件，
+这些仍需下面的有头验收。
+
+### 已用真实游戏验证
+
+『天神乱漫 LUCKY or UNLUCKY!?』（KAG3，1280×720）从隔离副本跑通：声明页 → 标题 →
+点 START → 进入对话，`storage:line` 从 `custom.ks:53` 走到 `１.ks:28`，截图与真实窗口画面一致。
+录下 24 步交互后让两个独立进程按同一脚本同步推进，逐帧哈希完全一致。
+
+同一轮也暴露了两处只有真实游戏才会触发的问题，均已修复：启动期归档校验的日志曾泄漏到
+stdout 污染协议流；客户端不排空 stderr 时，游戏刷日志会把引擎阻塞在写管道上。
+
+该游戏的 KAG 变体不提供标准对白字段，`text` 只给出 `storage`/`line`、正文为 `null`。
+`text` 属于"有则更好"：判断进度应优先用 `storage`/`line`、图层树和帧哈希。
+
+### 与有头验收的分工
+
+| 范围 | 无头回归 | 有头验收 |
+|---|---|---|
+| 启动到某个剧情位置、脚本不报错 | 是，确定性可复现 | 是 |
+| 图层树、命中区域、帧哈希、截图 | 是 | 是（真实窗口截图） |
+| 窗口边框、原生菜单、文件对话框、IME | 否 | 是 |
+| 切焦、最小化恢复、关闭否决 | 否 | 是 |
+| 视频画面、声音输出与播完事件 | 否 | 是 |
+
+日常回归走无头；平台与外设相关的能力仍以有头探针为准。
+
+### 实用提示
+
+- 真实游戏启动日志可达数十 KB，运行加 `--loglevel=warn` 能明显减少噪声并加快启动。
+- `--rpc=stdio` 下引擎日志全部走 stderr，从命令行解析后即生效（含归档校验）。
+  客户端必须持续排空 stderr，否则管道写满会让引擎卡在写日志上；
+  `krkr2_headless.HeadlessClient` 已用后台线程处理。
+- 无头运行同样要在隔离副本里进行：`System.exePath` 指向项目目录，存档与游戏自写的
+  绝对路径都会落在那里。
+
+### 测试库
+
+`tools/game-smoke/krkr2_headless/` 是协议的 Python 封装，不依赖引擎头文件或显示服务器：
+
+```python
+from krkr2_headless import HeadlessClient
+
+with HeadlessClient(exe, game, seed=0) as client:
+    client.wait_for_layer("title")
+    client.click_layer("start")
+    client.step(30)
+    client.wait_text("……")
+    assert client.frame_hash() == expected
+```
+
+提供 `step`/`state`/`text`/`hit`/`click`/`key`/`screenshot`/`eval`/`wait_text`/
+`wait_stable`/`quit`，以及在图层树上工作的 `find_layer`（累加父级偏移得到窗口坐标）、
+`layer_names`、`wait_for_layer`、`click_layer`。`Recording` 把命令序列连同每步的帧哈希
+存成 JSON，`replay` 重放并在第一处不一致时报出步骤。
+命令单元测试：`python -m unittest tools/game-smoke/test_headless_client.py`。
+
+### MCP 服务
+
+`tools/game-smoke/krkr2_mcp.py` 是 stdio 上的 MCP 服务，把工具调用翻译成引擎协议。
+它自己启动引擎子进程，只走本机管道，不额外依赖任何包：
+
+```sh
+python tools/game-smoke/krkr2_mcp.py --engine <krkr2> [--game PATH] [--seed N]
+```
+
+工具为 `krkr2_start`/`step`/`state`/`layers`/`hit`/`click`/`key`/`wait_text`/
+`wait_stable`/`screenshot`/`eval`/`quit`。`krkr2_state` 默认不返回图层树，
+`krkr2_layers` 返回扁平的名字与绝对坐标，截图需显式请求并可降采样——默认返回量小，
+避免把调用方上下文撑爆。`krkr2_eval` 执行任意 TJS，只应在开发与测试环境启用。
+
+### 双后端逐帧对拍
+
+`tools/game-smoke/headless_diff.py` 让两个引擎跑同一命令序列，每步等画面静止后比较帧哈希，
+在第一处不一致时给出双方的哈希、剧情文本与图层几何：
+
+```sh
+python tools/game-smoke/headless_diff.py \
+    --left out/macos/tjs2-current/bin/krkr2 \
+    --right out/macos/ciallang/bin/krkr2 \
+    --game out/game-smoke/run-01 --frames 300
+```
+
+退出码 0 表示全程一致，1 表示分叉，2 表示一侧启动失败。
+这只是"外部可观察状态"的对拍，不比执行轨迹；需要定位到具体函数调用时用前面的
+`diff_exec_trace.py`。
+
 ## 游戏副本与心跳
+
+这一节是**有头**启动检查：它按真实时间等待、靠钩子写文件回报状态。
+无头回归用[真实游戏冒烟](#真实游戏冒烟)——协议直接读 KAG 位置、图层树与帧哈希，
+不需要安装钩子，也不需要按秒等待。两者共用"隔离副本"这一前提，但准备方式不同：
+无头用 `headless_game_smoke.py prepare`（不装钩子），有头用 `game_smoke.py prepare`（装钩子）。
 
 在已有完整游戏目录之外准备全新目录：
 
@@ -196,6 +326,8 @@ Ciallang 通过“类对象/`new` 回落路径”与宿主桥接（`CiallangRunt
 宿主截图应来自实际窗口或 SDL3 宿主截图接口；KAG `snapshotLayer` 只覆盖游戏合成层，
 不能证明窗口边框、原生菜单/对话框或独立视频视口正常。
 采集失败要保留失败记录，不能用旧图或模拟回调代替。
+无头宿主的 `screenshot` 直接写引擎软件帧（BMP，可整数降采样），只证明合成画面，
+同样不能替代窗口截图。
 
 软件 ImageOps 自制场景使用正式 Layer 与插件：
 

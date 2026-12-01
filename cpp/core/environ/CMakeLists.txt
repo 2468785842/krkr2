@@ -18,6 +18,9 @@ add_library(${PROJECT_NAME} STATIC
     HostPaths.cpp
     impl/SystemControl.cpp
     launch/DesktopLaunch.cpp
+    headless/HeadlessControl.cpp
+    headless/HeadlessHost.cpp
+    headless/HeadlessState.cpp
     sdl3/NativeServices.cpp
     sdl3/SdlHost.cpp
     sdl3/SdlGamepads.cpp
@@ -69,6 +72,7 @@ target_include_directories(${PROJECT_NAME}
     PUBLIC
         ${ENVIRON_PATH}
         ${ENVIRON_PATH}/impl
+        ${ENVIRON_PATH}/headless
     PRIVATE
         ${ENVIRON_PATH}/sdl3
 )
@@ -78,6 +82,9 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     core_config
     core_launch
 )
+
+find_package(nlohmann_json CONFIG REQUIRED)
+target_link_libraries(${PROJECT_NAME} PRIVATE nlohmann_json::nlohmann_json)
 krkr2_target_link_foundation(${PROJECT_NAME} PUBLIC)
 target_link_libraries(${PROJECT_NAME} PUBLIC
     core_base_module

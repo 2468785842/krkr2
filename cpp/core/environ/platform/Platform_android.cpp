@@ -3,6 +3,7 @@
 #include "EventIntf.h"
 #include "NativeDialogs.h"
 #include "Platform.h"
+#include "VirtualClock.h"
 #include "TVPLog.h"
 
 #include <SDL3/SDL.h>
@@ -198,6 +199,8 @@ bool TVPCheckStartupPath(const std::string &path) {
 }
 
 tjs_uint32 TVPGetRoughTickCount32() {
+    if(krkr::virtualclock::Enabled())
+        return krkr::virtualclock::Now();
     return static_cast<tjs_uint32>(SDL_GetTicks());
 }
 

@@ -24,6 +24,7 @@
 #include "NativeEventQueue.h"
 #include "UserEvent.h"
 #include "impl/ThreadImpl.h"
+#include "VirtualClock.h"
 
 //---------------------------------------------------------------------------
 // TVPInvokeEvents
@@ -224,7 +225,11 @@ void TVPBeginContinuousEvent() {
     }
     //	if(!TVPIsWaitVSync())
     {
-        if(TVPContinousHandlerLimitFrequency == 0) {
+        // The rate limiter sleeps against the wall clock. With a virtual clock
+        // that sleep never coincides with host time, so continuous events run
+        // unrestricted and the host's frame step becomes the limit.
+        if(TVPContinousHandlerLimitFrequency == 0 ||
+           krkr::virtualclock::Enabled()) {
             // no limit
             // this notifies continuous calling of
             // TVPDeliverAllEvents.

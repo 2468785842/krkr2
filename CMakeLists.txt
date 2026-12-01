@@ -287,6 +287,35 @@ if(KRKR2_ENABLE_PSBFILE_SMOKE)
     set_tests_properties(layer-alpha-runtime PROPERTIES TIMEOUT 75 LABELS "integration;graphics;plugin")
 endif()
 
+# Opt-in application test for the headless host and its control channel.
+# Needs no display server, audio device or window, so it runs anywhere the
+# desktop application builds.
+option(KRKR2_ENABLE_HEADLESS_SMOKE "Register the headless host protocol test" OFF)
+if(KRKR2_ENABLE_HEADLESS_SMOKE)
+    if(NOT TARGET krkr2 OR ANDROID OR IOS)
+        message(FATAL_ERROR "Headless smoke requires the desktop krkr2 application")
+    endif()
+    enable_testing()
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME headless-protocol-runtime
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-smoke/headless_probe.py"
+                --engine "$<TARGET_FILE:krkr2>"
+                --output-dir "${CMAKE_CURRENT_BINARY_DIR}/script-smoke/headless")
+    add_test(NAME headless-determinism-runtime
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-smoke/headless_determinism.py"
+                --engine "$<TARGET_FILE:krkr2>"
+                --output-dir "${CMAKE_CURRENT_BINARY_DIR}/script-smoke/headless-determinism")
+    add_test(NAME headless-mcp-runtime
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-smoke/headless_mcp_probe.py"
+                --engine "$<TARGET_FILE:krkr2>"
+                --output-dir "${CMAKE_CURRENT_BINARY_DIR}/script-smoke/headless-mcp")
+    add_test(NAME headless-client-unit
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-smoke/test_headless_client.py")
+    set_tests_properties(headless-protocol-runtime headless-determinism-runtime
+                         headless-mcp-runtime headless-client-unit
+        PROPERTIES TIMEOUT 120 LABELS "integration;headless")
+endif()
+
 option(KRKR2_ENABLE_X11_INPUT_SMOKE "Register X11 keyboard integration test" OFF)
 if(KRKR2_ENABLE_X11_INPUT_SMOKE)
     if(NOT TARGET krkr2 OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR ANDROID)

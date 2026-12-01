@@ -77,6 +77,17 @@ namespace TJS {
     tjs_uint32 tTJSXorshift::seeds[4] = { 123456789, 362436069, 521288629,
                                           88675123 };
 
+    namespace {
+        // Set by TJSSetRandomSeed before the script engine builds Math.
+        bool seedOverride = false;
+        tjs_uint32 seedOverrideValue = 0;
+    } // namespace
+
+    void TJSSetRandomSeed(tjs_uint32 seed) {
+        seedOverride = true;
+        seedOverrideValue = seed;
+    }
+
     //---------------------------------------------------------------------------
     // tTJSNC_Math : TJS Native Class : Math
     //---------------------------------------------------------------------------
@@ -86,7 +97,8 @@ namespace TJS {
         // constructor
         time_t time_num;
         time(&time_num);
-        tTJSXorshift::init((tjs_uint32)time_num);
+        tTJSXorshift::init(seedOverride ? seedOverrideValue
+                                        : static_cast<tjs_uint32>(time_num));
 
         /*
             TJS2 cannot promise that the sequence of generated random

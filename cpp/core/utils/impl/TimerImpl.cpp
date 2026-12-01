@@ -20,6 +20,7 @@
 
 #include "NativeEventQueue.h"
 #include "UserEvent.h"
+#include "VirtualClock.h"
 
 //---------------------------------------------------------------------------
 
@@ -73,6 +74,11 @@ public:
     void SetInterval(tTJSNI_Timer *item,
                      tjs_uint64 interval); // managed by this class
 
+    // Fires every timer that is due at the current (virtual) tick on the
+    // calling thread. Only used when the wall clock is replaced: the parked
+    // timer thread never runs, and the host drives this once per frame.
+    void PollVirtual();
+
 public:
     static void Init();
 
@@ -94,7 +100,11 @@ tTVPTimerThread::tTVPTimerThread() :
     PendingEventsAvailable = false;
     SetPriority(TVPLimitTimerCapacity ? ttpNormal : ttpHighest);
     EventQueue.Allocate();
-    Resume();
+    // With a virtual clock the sleep loop would compare against a time that
+    // only this thread's host moves; keep the thread parked and let
+    // TVPAdvanceVirtualTimers drive the same scan instead.
+    if(!krkr::virtualclock::Enabled())
+        Resume();
 }
 
 //---------------------------------------------------------------------------
@@ -194,6 +204,40 @@ void tTVPTimerThread::Execute() {
         Event.WaitFor(sleeptime); // wait until sleeptime is elapsed
                                   // or Event->SetEvent() is executed.
     }
+}
+
+//---------------------------------------------------------------------------
+void tTVPTimerThread::PollVirtual() {
+    const tjs_uint64 curtick = TVPGetTickCount() << TVP_SUBMILLI_FRAC_BITS;
+    std::vector<tTJSNI_Timer *> due;
+    {
+        tTJSCriticalSectionHolder holder(TVPTimerCS);
+        for(tTJSNI_Timer *item : List) {
+            if(!item->GetEnabled() || item->GetInterval() == 0)
+                continue;
+            if(item->GetNextTick() >= curtick)
+                continue;
+            tjs_uint n = static_cast<tjs_uint>((curtick - item->GetNextTick()) /
+                                               item->GetInterval());
+            n++;
+            if(n > 40) {
+                // Same overflow guard as the threaded path.
+                item->Trigger(1);
+                item->SetNextTick(curtick + item->GetInterval());
+            } else {
+                item->Trigger(n);
+                item->SetNextTick(item->GetNextTick() +
+                                  n * item->GetInterval());
+            }
+            due.push_back(item);
+        }
+        // Trigger() registered each due timer in Pending; they are fired below
+        // on this thread instead of through the notification message.
+        Pending.clear();
+        PendingEventsAvailable = false;
+    }
+    for(tTJSNI_Timer *item : due)
+        item->FirePendingEventsAndClear();
 }
 
 //---------------------------------------------------------------------------
@@ -352,6 +396,12 @@ void tTVPTimerThread::RegisterToPending(tTJSNI_Timer *item) {
     if(TVPTimerThread) {
         TVPTimerThread->RegisterToPendingItem(item);
     }
+}
+
+//---------------------------------------------------------------------------
+void TVPAdvanceVirtualTimers() {
+    if(TVPTimerThread)
+        TVPTimerThread->PollVirtual();
 }
 //---------------------------------------------------------------------------
 

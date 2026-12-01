@@ -11,6 +11,7 @@
 #if defined(ANDROID)
 #include <spdlog/sinks/android_sink.h>
 #else
+// Provides both stdout_color_mt and stderr_color_sink_mt.
 #include <spdlog/sinks/stdout_color_sinks.h>
 #endif
 
@@ -18,6 +19,10 @@ namespace {
 
     constexpr auto kDefaultLogPattern =
         "%Y-%m-%dT%H:%M:%S.%e%z %^%-5L%$ %t --- [%n] : %v";
+
+    // Set once a host takes over stdout. Loggers created afterwards must not be
+    // born on stdout, or a single lazy category corrupts the protocol stream.
+    bool stderrSinksOnly = false;
 
     spdlog::level::level_enum toSpdlogInitLevel(const TVPLogInitLevel level) {
         switch(level) {
@@ -59,7 +64,10 @@ void TVPEnsureSpdlogLogger(const char *name) {
 #if defined(ANDROID)
     spdlog::android_logger_mt(name, makeAndroidLogTag(name));
 #else
-    spdlog::stdout_color_mt(name);
+    if(stderrSinksOnly)
+        spdlog::stderr_color_mt(name);
+    else
+        spdlog::stdout_color_mt(name);
 #endif
     TVPApplySpdlogLoggerLevel(name);
 }
@@ -132,4 +140,23 @@ void TVPInitLogging(const TVPLoggingOptions &options) {
         TVPApplyLogLevelSpec(options.log_level,
                              initLevelToLogLevel(options.level));
     TVPRegisterDefaultLogSinks();
+}
+
+void TVPRedirectLogsToStderr() {
+#if defined(ANDROID)
+    // Logcat is the only sink on Android; stdout is never a protocol stream.
+    return;
+#else
+    stderrSinksOnly = true;
+
+    for(const char *name :
+        { "core", "tjs2", "plugin", "engine", "exception" }) {
+        auto logger = spdlog::get(name);
+        if(!logger)
+            continue;
+        logger->sinks().clear();
+        logger->sinks().push_back(
+            std::make_shared<spdlog::sinks::stderr_color_sink_mt>());
+    }
+#endif
 }

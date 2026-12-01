@@ -23,6 +23,36 @@ namespace krkr::launch {
                      equal == std::string::npos ? "yes"
                                                 : argument.substr(equal + 1) };
         }
+
+        long long parseFrames(const std::string &value) {
+            if(value.empty())
+                throw std::invalid_argument("Empty frame count");
+            long long frames = 0;
+            for(const char digit : value) {
+                if(digit < '0' || digit > '9')
+                    throw std::invalid_argument(
+                        "Frame count must be a non-negative integer: " + value);
+                frames = frames * 10 + (digit - '0');
+                if(frames > 100000000)
+                    throw std::invalid_argument("Frame count is too large");
+            }
+            return frames;
+        }
+
+        unsigned long long parseSeed(const std::string &value) {
+            if(value.empty())
+                throw std::invalid_argument("Empty seed");
+            unsigned long long seed = 0;
+            for(const char digit : value) {
+                if(digit < '0' || digit > '9')
+                    throw std::invalid_argument(
+                        "Seed must be a non-negative integer: " + value);
+                seed = seed * 10 + static_cast<unsigned>(digit - '0');
+                if(seed > 0xFFFFFFFFull)
+                    throw std::invalid_argument("Seed must fit in 32 bits");
+            }
+            return seed;
+        }
     } // namespace
 
     LaunchOptions Parse(const std::vector<std::string> &arguments,
@@ -47,6 +77,30 @@ namespace krkr::launch {
                 AddDesktopSetting(options.settings, arguments[++i]);
             } else if(arg.rfind("--set=", 0) == 0) {
                 AddDesktopSetting(options.settings, arg.substr(6));
+            } else if(arg == "--headless") {
+                options.headless = true;
+            } else if(arg == "--rpc=stdio") {
+                options.headless = true;
+                options.control = true;
+            } else if(arg.rfind("--rpc=", 0) == 0) {
+                throw std::invalid_argument(
+                    "Only --rpc=stdio is supported, got: " + arg.substr(6));
+            } else if(arg.rfind("--frames=", 0) == 0) {
+                options.headless = true;
+                options.frames = parseFrames(arg.substr(9));
+            } else if(arg == "--frames") {
+                if(i + 1 == arguments.size())
+                    throw std::invalid_argument("Expected --frames N");
+                options.headless = true;
+                options.frames = parseFrames(arguments[++i]);
+            } else if(arg.rfind("--seed=", 0) == 0) {
+                options.headless = true;
+                options.seed = parseSeed(arg.substr(7));
+            } else if(arg == "--seed") {
+                if(i + 1 == arguments.size())
+                    throw std::invalid_argument("Expected --seed N");
+                options.headless = true;
+                options.seed = parseSeed(arguments[++i]);
             } else if(arg.rfind("--host=", 0) == 0) {
                 if(hostSpecified)
                     throw std::invalid_argument("Specify at most one host");
@@ -117,6 +171,14 @@ namespace krkr::launch {
                "PATH: game directory (startup.tjs or data.xp3), or a supported "
                "archive.\n"
                "  --host=NAME    Select sdl3 (the default host)\n"
+               "  --headless     Run without a window, display or audio "
+               "device\n"
+               "  --rpc=stdio    Serve the JSON-RPC control channel on stdio "
+               "(implies --headless)\n"
+               "  --frames N     Stop after N headless frames (implies "
+               "--headless)\n"
+               "  --seed N       Seed the deterministic headless clock "
+               "(implies --headless)\n"
                "  --set KEY=VALUE  Override a setting for this run "
                "(repeatable)\n"
                "  --list-settings  List desktop setting keys and values\n"

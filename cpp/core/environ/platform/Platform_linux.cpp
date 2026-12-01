@@ -6,6 +6,7 @@
 #include <sys/time.h>
 #include "EventIntf.h"
 #include "Platform.h"
+#include "VirtualClock.h"
 #include <boost/locale/encoding_utf.hpp>
 
 void TVPGetMemoryInfo(TVPMemoryInfo &m) {
@@ -289,6 +290,8 @@ bool TVP_stat(const tjs_char *name, tTVP_stat &s) {
 }
 
 tjs_uint32 TVPGetRoughTickCount32() {
+    if(krkr::virtualclock::Enabled())
+        return krkr::virtualclock::Now();
     tjs_uint32 uptime = 0;
     struct timespec on;
     if(clock_gettime(CLOCK_MONOTONIC, &on) == 0)

@@ -1,0 +1,54 @@
+// Self-authored fixture for the headless host. Uses only regular native
+// classes: a window, a named layer tree, and solid colors so frame hashes are
+// stable and comparable across runs.
+
+class HeadlessWindow extends Window {
+    function HeadlessWindow() {
+        super.Window();
+        caption = "krkr2 headless fixture";
+        setSize(320, 240);
+    }
+    function onClick(x, y) {
+        global.clicks.add(x + ":" + y);
+        global.clicks.save(System.exePath + "headless-clicks.txt");
+    }
+}
+
+global.clicks = [];
+
+global.win = new HeadlessWindow();
+win.visible = true;
+
+// A null parent makes this the window's primary layer.
+global.root = new Layer(win, null);
+root.name = "root";
+root.setSize(320, 240);
+root.setImageSize(320, 240);
+root.type = ltOpaque;
+root.colorRect(0, 0, 320, 240, 0x102030, 255);
+root.visible = true;
+
+global.panel = new Layer(win, root);
+panel.name = "panel";
+panel.left = 40;
+panel.top = 30;
+panel.setSize(160, 120);
+panel.setImageSize(160, 120);
+panel.type = ltOpaque;
+// A new layer defaults to hitThreshold 16, and an opaque fill leaves the main
+// image alpha clear, so it would never hit. A game's clickable region sets 0.
+panel.hitThreshold = 0;
+panel.colorRect(0, 0, 160, 120, 0x30c050, 255);
+panel.visible = true;
+
+global.hidden = new Layer(win, root);
+hidden.name = "hidden";
+hidden.left = 200;
+hidden.top = 150;
+hidden.setSize(60, 40);
+hidden.setImageSize(60, 40);
+hidden.type = ltOpaque;
+hidden.colorRect(0, 0, 60, 40, 0xd03020, 255);
+hidden.visible = false;
+
+global.marker = 0;

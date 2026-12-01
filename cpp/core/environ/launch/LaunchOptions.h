@@ -20,6 +20,14 @@ namespace krkr::launch {
         std::vector<EngineOption> engineOptions;
         std::map<std::string, std::string> settings;
         DesktopHost host = DefaultDesktopHost;
+        // Run without a window, display server or audio device.
+        bool headless = false;
+        // Serve the JSON-RPC control channel on stdin/stdout; implies headless.
+        bool control = false;
+        // Headless frame budget; negative runs until the game exits.
+        long long frames = -1;
+        // Seed for the deterministic headless run.
+        unsigned long long seed = 0;
         bool help = false;
         bool listSettings = false;
     };

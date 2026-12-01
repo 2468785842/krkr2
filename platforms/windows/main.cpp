@@ -12,6 +12,7 @@
 #endif
 
 #include "tjsString.h"
+#include "environ/headless/HeadlessHost.h"
 #include "environ/sdl3/SdlHost.h"
 #include "log/TVPInitLog.h"
 
@@ -64,5 +65,13 @@ int main() {
     if(launch >= 0)
         return launch;
 
+    const auto &headless = krkr::launch::DesktopHeadless();
+    if(headless.headless) {
+        krkr::headless::Options options;
+        options.control = headless.control;
+        options.frames = headless.frames;
+        options.seed = static_cast<std::uint32_t>(headless.seed);
+        return krkr::headless::Run(krkr::launch::DesktopTarget(), options);
+    }
     return krkr::sdl::Run(krkr::launch::DesktopTarget());
 }

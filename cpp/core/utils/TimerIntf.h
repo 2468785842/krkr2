@@ -98,6 +98,12 @@ extern tTJSNativeClass *TVPCreateNativeClass_Timer();
     this must return a proper instance of tTJSNI_Timer.
     usually simple returns: new tTJSNC_Timer();
 */
+
+//---------------------------------------------------------------------------
+// Fires every TJS Timer that is due at the current tick, on the calling
+// thread. The host calls this once per frame when it replaced the wall clock;
+// the timer thread stays parked, so nothing else advances these timers.
+extern void TVPAdvanceVirtualTimers();
 //---------------------------------------------------------------------------
 
 //---------------------------------------------------------------------------
