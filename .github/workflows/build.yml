@@ -77,14 +77,14 @@ jobs:
           NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
         run: |
           echo "VCPKG_BINARY_SOURCES=clear;nuget,https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json,readwrite" >> "$GITHUB_ENV"
-          mono "$VCPKG_ROOT/vcpkg" fetch nuget | tail -n 1 > .nuget-path
-          mono "$(cat .nuget-path)" sources add \
+          nuget=$("$VCPKG_ROOT/vcpkg" fetch nuget | tail -n 1)
+          mono "$nuget" sources add \
             -Source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" \
             -StorePasswordInClearText \
             -Name GitHubPackages \
             -UserName "${{ github.actor }}" \
             -Password "$NUGET_API_KEY"
-          mono "$(cat .nuget-path)" setapikey "$NUGET_API_KEY" \
+          mono "$nuget" setapikey "$NUGET_API_KEY" \
             -Source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json"
       - name: Prefetch GNU tools from stable HTTPS mirror
         run: |
@@ -222,14 +222,14 @@ jobs:
           NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
         run: |
           echo "VCPKG_BINARY_SOURCES=clear;nuget,https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json,readwrite" >> "$GITHUB_ENV"
-          mono "$VCPKG_ROOT/vcpkg" fetch nuget | tail -n 1 > .nuget-path
-          mono "$(cat .nuget-path)" sources add \
+          nuget=$("$VCPKG_ROOT/vcpkg" fetch nuget | tail -n 1)
+          mono "$nuget" sources add \
             -Source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" \
             -StorePasswordInClearText \
             -Name GitHubPackages \
             -UserName "${{ github.actor }}" \
             -Password "$NUGET_API_KEY"
-          mono "$(cat .nuget-path)" setapikey "$NUGET_API_KEY" \
+          mono "$nuget" setapikey "$NUGET_API_KEY" \
             -Source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json"
       - name: Configure from an empty SDK and build ordinary application
         run: |
@@ -295,14 +295,14 @@ jobs:
           NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
         run: |
           echo "VCPKG_BINARY_SOURCES=clear;nuget,https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json,readwrite" >> "$GITHUB_ENV"
-          mono "$VCPKG_ROOT/vcpkg" fetch nuget | tail -n 1 > .nuget-path
-          mono "$(cat .nuget-path)" sources add \
+          nuget=$("$VCPKG_ROOT/vcpkg" fetch nuget | tail -n 1)
+          mono "$nuget" sources add \
             -Source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" \
             -StorePasswordInClearText \
             -Name GitHubPackages \
             -UserName "${{ github.actor }}" \
             -Password "$NUGET_API_KEY"
-          mono "$(cat .nuget-path)" setapikey "$NUGET_API_KEY" \
+          mono "$nuget" setapikey "$NUGET_API_KEY" \
             -Source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json"
       - name: Build and check APK
         env:
