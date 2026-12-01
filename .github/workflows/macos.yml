@@ -1,0 +1,61 @@
+name: macOS
+
+on:
+  push:
+    branches: [main, dev]
+    paths:
+      - 'cmake/**'
+      - 'cpp/**'
+      - 'platforms/**'
+      - 'assets/**'
+      - 'scripts/**'
+      - 'tests/**'
+      - 'tools/**'
+      - 'vcpkg/**'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - 'vcpkg.json'
+      - 'vcpkg-configuration.json'
+      - '.github/workflows/**'
+  pull_request:
+    branches: [main, dev]
+    paths:
+      - 'cmake/**'
+      - 'cpp/**'
+      - 'platforms/**'
+      - 'assets/**'
+      - 'scripts/**'
+      - 'tests/**'
+      - 'tools/**'
+      - 'vcpkg/**'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - 'vcpkg.json'
+      - 'vcpkg-configuration.json'
+      - '.github/workflows/**'
+  workflow_dispatch:
+
+concurrency:
+  group: macos-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  format-check:
+    uses: ./.github/workflows/code-format-check.yml
+
+  test:
+    needs: format-check
+    uses: ./.github/workflows/tests.yml
+    with:
+      platform: macos
+    secrets: inherit
+
+  build:
+    needs: test
+    uses: ./.github/workflows/build.yml
+    with:
+      platform: macos
+    secrets: inherit

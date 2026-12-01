@@ -1,10 +1,7 @@
-name: CI
+name: Windows
 
-# Commit pipeline: format check -> platform tests -> build the release binaries.
-# Test and build work live in their own reusable workflows so a failing test
-# never produces release artifacts and the build workflow stays build-only.
 on:
-  pull_request:
+  push:
     branches: [main, dev]
     paths:
       - 'cmake/**'
@@ -20,7 +17,7 @@ on:
       - 'vcpkg.json'
       - 'vcpkg-configuration.json'
       - '.github/workflows/**'
-  push:
+  pull_request:
     branches: [main, dev]
     paths:
       - 'cmake/**'
@@ -39,23 +36,26 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: windows-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   format-check:
     uses: ./.github/workflows/code-format-check.yml
 
-  tests:
+  test:
     needs: format-check
     uses: ./.github/workflows/tests.yml
     with:
-      platform: all
+      platform: windows
     secrets: inherit
 
   build:
-    needs: tests
+    needs: test
     uses: ./.github/workflows/build.yml
     with:
-      platform: all
+      platform: windows
     secrets: inherit

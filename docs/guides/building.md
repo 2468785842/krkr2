@@ -53,7 +53,7 @@ Windows 应用使用 `Windows Debug Config/Build` 或 `Windows Release Config/Bu
 CMake 只查找依赖，不会根据本仓库清单自动安装。仅安装 `ffmpeg` 命令行程序也不能提供所需开发包。
 本项目使用 `vcpkg/ports/ffmpeg` 中的 FFmpeg 3.3.9 与配套补丁/查找模块，应按清单构建，
 不要直接替换为系统最新版的头文件和库。Linux 还需要 Yasm、Bison、Autoconf/Automake、
-Libtool 和窗口系统开发文件；系统依赖清单以 `.github/workflows/build.yml` 为准。
+Libtool 和窗口系统开发文件；系统依赖清单以 `.github/workflows/build.yml` 与 `tests.yml` 为准。
 
 macOS 的 `.app` 资源布局、Metal 呈现和 AppKit 接线见 [macOS 桌面宿主](../subsystems/macos-sdl3.md)。
 
@@ -166,11 +166,14 @@ X server 切焦、XTest 虚拟键盘/鼠标、窗口外拖动、调整大小和�
 后者按回调与视口确认推进，验证第一次关闭否决仍有效；
 两者都不能替代物理设备、IME 或现有 SDL3 宿主的窗口交互验收。
 
-桌面 CI 只有 `ci.yml` 一个入口，按提交顺序执行三段：`format-check` 通过后调用
-`tests.yml`（Linux/Windows/macOS 运行 CTest、原生窗口与脚本验收），全部通过后才调用
-`build.yml` 产出发布二进制（Linux/Windows/macOS/Android 四个 job，只构建和打包，不跑测试）。
-两个工作流都支持手动分发单平台，例如 `gh workflow run tests.yml --ref dev -f platform=linux`
-或 `gh workflow run build.yml --ref dev -f platform=android`。
+桌面 CI 按平台拆成四个入口：`linux.yml`、`windows.yml`、`macos.yml`、`android.yml`，
+每个都在自己的提交里按顺序执行 `format-check` → `test` → `build`，徽章因此能反映单平台状态
+（GitHub 与 shields 都不支持只引用某个 job 的徽章，`workflow_call` 调用也不会产生独立 run，
+所以平台必须各自触发）。测试与构建步骤分别复用在 `tests.yml` 和 `build.yml` 里：
+Linux/Windows/macOS 的 `test` 跑 CTest、原生窗口与脚本验收，`build` 只构建和打包、
+不跑任何测试；Android 只有 `format-check` → `build`。
+整套流程可手动触发，例如 `gh workflow run macos.yml --ref dev`；只想跑某一阶段时用
+`gh workflow run tests.yml --ref dev -f platform=linux`。
 Linux job 用 Xvfb/X11 检查原生窗口、对话框、软件图像以及 KAG 存读档和音视频；
 Windows job 检查原生窗口交互；macOS job 只做构建、CTest、运行时闭包审计，
 窗口与 AppKit 对话框验收仍需本机执行，范围见 [macOS 桌面宿主](../subsystems/macos-sdl3.md)。
