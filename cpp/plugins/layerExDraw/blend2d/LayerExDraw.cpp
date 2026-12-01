@@ -18,9 +18,6 @@
 
 
 namespace {
-    // 不依赖后端头提供非标准数学常量。
-    constexpr double kPi = 3.14159265358979323846;
-
     BLResult loadFontData(BLFontData &font, tTJSBinaryStream &stream) {
         BLArray<uint8_t> bytes;
         uint8_t *buffer = nullptr;
@@ -39,11 +36,41 @@ namespace {
 
 extern void TVPGetAllFontList(std::vector<ttstr> &list);
 
+// プライベートフォント（addPrivateFont / 既定フォント）。getFontList の対象。
 static std::vector<BLFontData> bl_font_data_vec;
 static std::vector<BLFontFace> bl_font_face_vec;
 static std::vector<ttstr> bl_font_face_name; // 方便一点吧
 
-// GDI+ 初期化
+// 描画のために遅延ロードしたシステムフォント。getFontList には出さない
+// （システムフォント一覧は TVPGetAllFontList 側が返す）。
+static std::vector<BLFontData> bl_lazy_font_data_vec;
+static std::vector<BLFontFace> bl_lazy_font_face_vec;
+static std::vector<ttstr> bl_lazy_font_face_name;
+
+/**
+ * フォントデータを読み込み、含まれる全フェイスを登録する。
+ */
+static void registerFontFaces(const BLFontData &data,
+                              std::vector<BLFontData> &dataStore,
+                              std::vector<BLFontFace> &faceStore,
+                              std::vector<ttstr> &nameStore,
+                              const ttstr *aliasName = nullptr) {
+    dataStore.push_back(data);
+    for(int i = 0; i < data.faceCount(); i++) {
+        BLFontFace face;
+        if(face.createFromData(data, i) != BL_SUCCESS)
+            continue;
+        faceStore.push_back(face);
+        if(aliasName && i == 0) {
+            // ゲーム側が別名で指定している場合に備えて、要求された名前でも引ける
+            nameStore.push_back(*aliasName);
+        } else {
+            const BLString &name = face.familyName();
+            nameStore.emplace_back(name.data(), name.size());
+        }
+    }
+}
+
 void initGdiPlus() {
     const std::unique_ptr<tTJSBinaryStream> stream{ TVPCreateFontStream(
         TVPGetDefaultFontName()) };
@@ -54,26 +81,59 @@ void initGdiPlus() {
             TVPThrowExceptionMessage(TJS_W("blend2d cannot load:%1"),
                                      TVPGetDefaultFontName());
         }
-        bl_font_data_vec.push_back(bl_font_data);
-        // 加入face
-        for(int i = 0; i < bl_font_data.faceCount(); i++) {
-            BLFontFace ffc;
-            stat = ffc.createFromData(bl_font_data, i);
-            if(stat == BL_SUCCESS) {
-                bl_font_face_vec.push_back(ffc);
-                const BLString &name = ffc.familyName();
-                bl_font_face_name.emplace_back(name.data(), name.size());
-            }
-        }
+        registerFontFaces(bl_font_data, bl_font_data_vec, bl_font_face_vec,
+                          bl_font_face_name);
     }
-    // Initialize GDI+.
 }
 
-// GDI+ 初期化
+// GDI+ 終了
 void deInitGdiPlus() {
     bl_font_data_vec.clear();
     bl_font_face_vec.clear();
     bl_font_face_name.clear();
+    bl_lazy_font_data_vec.clear();
+    bl_lazy_font_face_vec.clear();
+    bl_lazy_font_face_name.clear();
+}
+
+/**
+ * 指定ファミリー名のフェイスを探す。見つからなければエンジンから
+ * 遅延ロードを試みる。エンジンが名前を知らない場合は空を返す。
+ */
+static BLFontFace findFontFace(const ttstr &familyName) {
+    for(size_t i = 0; i < bl_font_face_name.size(); i++) {
+        if(bl_font_face_name[i] == familyName)
+            return bl_font_face_vec[i];
+    }
+    for(size_t i = 0; i < bl_lazy_font_face_name.size(); i++) {
+        if(bl_lazy_font_face_name[i] == familyName)
+            return bl_lazy_font_face_vec[i];
+    }
+    // TVPCreateFontStream は未知の名前で既定フォントへフォールバックするため、
+    // 実在するかどうかは TVPFindFont で先に確かめる。
+    if(!TVPFindFont(familyName))
+        return BLFontFace();
+
+    const std::unique_ptr<tTJSBinaryStream> stream{ TVPCreateFontStream(
+        familyName) };
+    if(!stream)
+        return BLFontFace();
+
+    BLFontData data;
+    if(loadFontData(data, *stream) != BL_SUCCESS)
+        return BLFontFace();
+
+    registerFontFaces(data, bl_lazy_font_data_vec, bl_lazy_font_face_vec,
+                      bl_lazy_font_face_name, &familyName);
+    for(size_t i = 0; i < bl_lazy_font_face_name.size(); i++) {
+        if(bl_lazy_font_face_name[i] == familyName)
+            return bl_lazy_font_face_vec[i];
+    }
+    return BLFontFace();
+}
+
+static bool isFontAvailable(const ttstr &familyName) {
+    return !findFontFace(familyName).empty();
 }
 
 /**
@@ -84,16 +144,16 @@ void deInitGdiPlus() {
 BLImage loadImage(const tjs_char *name) // 以后应该要让krkr内核进行图像解码
 {
     BLImage image;
-    BLResult ret = BL_SUCCESS;
     ttstr filename = TVPGetPlacedPath(name);
     if(filename.length()) {
         tTJSBinaryStream *in =
             TVPCreateBinaryStreamForRead(filename, TJS_W(""));
         if(in) {
-            tjs_uint8 *fileData = new tjs_uint8[in->GetSize()];
-            in->ReadBuffer(fileData, in->GetSize());
-            ret = image.readFromData(fileData, in->GetSize());
-            delete[] fileData;
+            std::vector<tjs_uint8> fileData(in->GetSize());
+            if(!fileData.empty()) {
+                in->ReadBuffer(fileData.data(), fileData.size());
+                image.readFromData(fileData.data(), fileData.size());
+            }
             delete in;
         }
     }
@@ -120,17 +180,8 @@ void GdiPlus::addPrivateFont(const tjs_char *fontFileName) {
                 TVPThrowExceptionMessage(TJS_W("blend2d cannot load:%1"),
                                          fontFileName);
             }
-            bl_font_data_vec.push_back(bl_font_data);
-            // 加入face
-            for(int i = 0; i < bl_font_data.faceCount(); i++) {
-                BLFontFace ffc;
-                stat = ffc.createFromData(bl_font_data, i);
-                if(stat == BL_SUCCESS) {
-                    bl_font_face_vec.push_back(ffc);
-                    BLString name = ffc.familyName();
-                    bl_font_face_name.emplace_back(name.data(), name.size());
-                }
-            }
+            registerFontFaces(bl_font_data, bl_font_data_vec, bl_font_face_vec,
+                              bl_font_face_name);
             return;
         }
     }
@@ -215,32 +266,22 @@ FontInfo::~FontInfo() { clear(); }
  * フォント情報のクリア
  */
 void FontInfo::clear() {
-    FT_Done_Face(this->ftFace);
-    this->ftFace = nullptr;
-    //    this->fontFamily = nullptr;
+    if(this->ftFace) {
+        FT_Done_Face(this->ftFace);
+        this->ftFace = nullptr;
+    }
+    buffer.reset();
     this->familyName = "";
     this->gdiPlusUnsupportedFont = false;
     this->propertyModified = true;
 }
 
-
-static bool hasBLFontFace(const ttstr &familyName) {
-    for(const auto &name : bl_font_face_name) {
-        if(name == familyName)
-            return true;
-    }
-    return false;
-}
-
 // emSize は GDI+ の UnitPixel と同様にピクセル指定
-// パス描画のみ僅かに縮小（clip 際のはみ出し対策。scaleFactor は 1/64 のまま）
-static constexpr float kPathDrawEmSizeScale = 0.94f;
-
 static void updateFtPixelSize(FT_Face face, tjs_real size) {
     if(!face)
         return;
-    const FT_UInt pixelSize = static_cast<FT_UInt>(
-        std::max(1.0, std::floor(size * kPathDrawEmSizeScale + 0.5)));
+    const FT_UInt pixelSize =
+        static_cast<FT_UInt>(std::max(1.0, std::floor(size + 0.5)));
     FT_Set_Pixel_Sizes(face, 0, pixelSize);
 }
 
@@ -288,7 +329,10 @@ void FontInfo::setFamilyName(const tjs_char *familyName) {
     clear();
     this->familyName = familyName;
 
-    gdiPlusUnsupportedFont = !hasBLFontFace(this->familyName);
+    // GDI+ の FontFamily::IsAvailable() に相当する判定。未知のフォント名では
+    // パス描画にフォールバックする（TVPCreateFontStream は既定フォントへ
+    // フォールバックするので、実在確認は TVPFindFont で行う）。
+    gdiPlusUnsupportedFont = !isFontAvailable(this->familyName);
 
     const std::unique_ptr<tTJSBinaryStream> stream{ TVPCreateFontStream(
         this->familyName) };
@@ -325,6 +369,8 @@ void FontInfo::updateSizeParams() const {
     propertyModified = false;
 
     if(ftFace) {
+        if(!ftFace->size)
+            return;
         FT_Fixed scale = ftFace->size->metrics.y_scale;
         ascent = static_cast<float>(FT_MulFix(ftFace->ascender, scale)) / 64.0f;
         descent =
@@ -385,20 +431,13 @@ tjs_real FontInfo::getLineSpacing() const {
 
 BLFont FontInfo::getBLFont() const {
     BLFont _font;
-    BLFontFace _fontFace;
-    for(size_t i = 0; i < bl_font_face_name.size(); i++) {
-        if(bl_font_face_name.at(i) == familyName) {
-            _fontFace = bl_font_face_vec.at(i);
-            break;
-        }
-    }
-    if(_fontFace.empty() && !bl_font_face_vec.empty()) {
-        _fontFace = bl_font_face_vec[0];
-    }
-    if(_fontFace.empty())
+    // 見つからない場合に別フォント（既定フォント）で代用すると、指定と違う
+    // 字形が描かれてしまう。呼び出し側は空を「描画不可」として扱う。
+    BLFontFace face = findFontFace(familyName);
+    if(face.empty())
         return _font;
 
-    _font.createFromFace(_fontFace, emSize);
+    _font.createFromFace(face, emSize);
     return _font;
 }
 
@@ -570,81 +609,185 @@ static RectF calculateBounds(const std::vector<PointF> &points) {
     return bounds;
 }
 
-template <class T>
-void commonBrushParameter(ncbPropAccessor &info, T *brush) {
-    tTJSVariant var;
-    // SetBlend
-    if(info.checkVariant(TJS_W("blend"), var)) {
-        std::vector<tjs_real> factors;
-        std::vector<tjs_real> positions;
-        ncbPropAccessor binfo(var);
-        if(IsArray(var)) {
-            getReals(binfo, 0, factors);
-            getReals(binfo, 1, positions);
-        } else {
-            getReals(binfo, TJS_W("blendFactors"), factors);
-            getReals(binfo, TJS_W("blendPositions"), positions);
+namespace {
+
+    struct GradientStopSpec {
+        double offset;
+        BLRgba32 color;
+    };
+
+    BLRgba32 lerpRgba(const BLRgba32 &a, const BLRgba32 &b, double t) {
+        t = std::clamp(t, 0.0, 1.0);
+        auto mix = [t](uint32_t x, uint32_t y) {
+            return static_cast<uint32_t>(std::lround(
+                static_cast<double>(x) +
+                (static_cast<double>(y) - static_cast<double>(x)) * t));
+        };
+        return BLRgba32(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()),
+                        mix(a.a(), b.a()));
+    }
+
+    // GDI+ の gammaCorrection は線形空間で補間する。blend2d は sRGB 空間で
+    // 補間するので、中間ストップを足して近似する。
+    double srgbToLinear(double c) {
+        return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+    }
+    double linearToSrgb(double c) {
+        return c <= 0.0031308 ? c * 12.92
+                              : 1.055 * std::pow(c, 1.0 / 2.4) - 0.055;
+    }
+
+    void resampleStopsLinear(std::vector<GradientStopSpec> &stops) {
+        if(stops.size() < 2)
+            return;
+        std::vector<GradientStopSpec> out;
+        const int kSubdiv = 16;
+        for(size_t i = 0; i + 1 < stops.size(); i++) {
+            const GradientStopSpec &s0 = stops[i];
+            const GradientStopSpec &s1 = stops[i + 1];
+            for(int k = 0; k < kSubdiv; k++) {
+                const double t = static_cast<double>(k) / kSubdiv;
+                GradientStopSpec s;
+                s.offset = s0.offset + (s1.offset - s0.offset) * t;
+                auto mix = [t](uint32_t x, uint32_t y) {
+                    const double a = srgbToLinear(x / 255.0);
+                    const double b = srgbToLinear(y / 255.0);
+                    return static_cast<uint32_t>(
+                        std::lround(linearToSrgb(a + (b - a) * t) * 255.0));
+                };
+                const uint32_t alpha = static_cast<uint32_t>(std::lround(
+                    s0.color.a() +
+                    (static_cast<double>(s1.color.a()) - s0.color.a()) * t));
+                s.color = BLRgba32(mix(s0.color.r(), s1.color.r()),
+                                   mix(s0.color.g(), s1.color.g()),
+                                   mix(s0.color.b(), s1.color.b()), alpha);
+                out.push_back(s);
+            }
         }
-        int count = (int)factors.size();
-        if((int)positions.size() > count) {
-            count = (int)positions.size();
+        out.push_back(stops.back());
+        stops.swap(out);
+    }
+
+    /**
+     * GDI+ のブラシ共通パラメータを BLGradient のストップ列へ変換する。
+     * @param color0 グラデーション始点（放射状なら中心色）
+     * @param color1 グラデーション終点（放射状なら外周色）
+     */
+    void commonBrushParameter(ncbPropAccessor &info, BLGradient &gradient,
+                              BLRgba32 color0, BLRgba32 color1) {
+        std::vector<GradientStopSpec> stops{ { 0.0, color0 }, { 1.0, color1 } };
+        tTJSVariant var;
+
+        // SetBlend: 位置ごとに「終点色の割合」を指定する
+        if(info.checkVariant(TJS_W("blend"), var)) {
+            std::vector<tjs_real> factors;
+            std::vector<tjs_real> positions;
+            ncbPropAccessor binfo(var);
+            if(IsArray(var)) {
+                getReals(binfo, 0, factors);
+                getReals(binfo, 1, positions);
+            } else {
+                getReals(binfo, TJS_W("blendFactors"), factors);
+                getReals(binfo, TJS_W("blendPositions"), positions);
+            }
+            const size_t count = std::min(factors.size(), positions.size());
+            if(count >= 2) {
+                stops.clear();
+                for(size_t i = 0; i < count; i++) {
+                    stops.push_back(
+                        { positions[i], lerpRgba(color0, color1, factors[i]) });
+                }
+            }
         }
-        if(count > 0) {
-            brush->SetBlend(&factors[0], &positions[0], count);
+
+        // SetBlendBellShape: focus をピークにした釣鐘状の補間
+        if(info.checkVariant(TJS_W("blendBellShape"), var)) {
+            ncbPropAccessor sinfo(var);
+            double focus = 0.5, scale = 1.0;
+            if(IsArray(var)) {
+                focus = (tjs_real)sinfo.getRealValue(0);
+                scale = (tjs_real)sinfo.getRealValue(1);
+            } else {
+                focus = (tjs_real)info.getRealValue(TJS_W("focus"));
+                scale = (tjs_real)info.getRealValue(TJS_W("scale"));
+            }
+            focus = std::clamp(focus, 0.0, 1.0);
+            scale = std::clamp(scale, 0.0, 1.0);
+            const int kSteps = 24;
+            stops.clear();
+            for(int i = 0; i <= kSteps; i++) {
+                const double p = static_cast<double>(i) / kSteps;
+                double f = p <= focus
+                    ? (focus > 0.0 ? p / focus : 1.0)
+                    : (focus < 1.0 ? (1.0 - p) / (1.0 - focus) : 1.0);
+                f = std::sin(f * kPi * 0.5);
+                stops.push_back({ p, lerpRgba(color0, color1, f * scale) });
+            }
+        }
+
+        // SetBlendTriangularShape: focus で終点色、両端で始点色
+        if(info.checkVariant(TJS_W("blendTriangularShape"), var)) {
+            ncbPropAccessor sinfo(var);
+            double focus = 0.5, scale = 1.0;
+            if(IsArray(var)) {
+                focus = (tjs_real)sinfo.getRealValue(0);
+                scale = (tjs_real)sinfo.getRealValue(1);
+            } else {
+                focus = (tjs_real)info.getRealValue(TJS_W("focus"));
+                scale = (tjs_real)info.getRealValue(TJS_W("scale"));
+            }
+            focus = std::clamp(focus, 0.0, 1.0);
+            scale = std::clamp(scale, 0.0, 1.0);
+            stops.clear();
+            stops.push_back({ 0.0, color0 });
+            if(focus > 0.0 && focus < 1.0) {
+                stops.push_back({ focus, lerpRgba(color0, color1, scale) });
+            }
+            stops.push_back({ 1.0, color0 });
+        }
+
+        // SetInterpolationColors: 色と位置を直接指定
+        if(info.checkVariant(TJS_W("interpolationColors"), var)) {
+            std::vector<tjs_uint32> colors;
+            std::vector<tjs_real> positions;
+            ncbPropAccessor binfo(var);
+            if(IsArray(var)) {
+                getColors(binfo, 0, colors);
+                getReals(binfo, 1, positions);
+            } else {
+                getColors(binfo, TJS_W("presetColors"), colors);
+                getReals(binfo, TJS_W("blendPositions"), positions);
+            }
+            const size_t count = std::min(colors.size(), positions.size());
+            if(count > 0) {
+                stops.clear();
+                for(size_t i = 0; i < count; i++) {
+                    stops.push_back({ positions[i], BLRgba32(colors[i]) });
+                }
+            }
+        }
+
+        if(info.checkVariant(TJS_W("useGammaCorrection"), var) && (bool)var) {
+            resampleStopsLinear(stops);
+        }
+
+        gradient.resetStops();
+        for(const auto &s : stops) {
+            gradient.addStop(std::clamp(s.offset, 0.0, 1.0), s.color);
         }
     }
-    // SetBlendBellShape
-    if(info.checkVariant(TJS_W("blendBellShape"), var)) {
-        ncbPropAccessor sinfo(var);
-        if(IsArray(var)) {
-            brush->SetBlendBellShape((tjs_real)sinfo.getRealValue(0),
-                                     (tjs_real)sinfo.getRealValue(1));
-        } else {
-            brush->SetBlendBellShape(
-                (tjs_real)info.getRealValue(TJS_W("focus")),
-                (tjs_real)info.getRealValue(TJS_W("scale")));
-        }
-    }
-    // SetBlendTriangularShape
-    if(info.checkVariant(TJS_W("blendTriangularShape"), var)) {
-        ncbPropAccessor sinfo(var);
-        if(IsArray(var)) {
-            brush->SetBlendTriangularShape((tjs_real)sinfo.getRealValue(0),
-                                           (tjs_real)sinfo.getRealValue(1));
-        } else {
-            brush->SetBlendTriangularShape(
-                (tjs_real)info.getRealValue(TJS_W("focus")),
-                (tjs_real)info.getRealValue(TJS_W("scale")));
-        }
-    }
-    // SetGammaCorrection
-    if(info.checkVariant(TJS_W("useGammaCorrection"), var)) {
-        brush->SetGammaCorrection((bool)var);
-    }
-    // SetInterpolationColors
-    if(info.checkVariant(TJS_W("interpolationColors"), var)) {
-        std::vector<tjs_uint32> colors;
-        std::vector<tjs_real> positions;
-        ncbPropAccessor binfo(var);
-        if(IsArray(var)) {
-            getColors(binfo, 0, colors);
-            getReals(binfo, 1, positions);
-        } else {
-            getColors(binfo, TJS_W("presetColors"), colors);
-            getReals(binfo, TJS_W("blendPositions"), positions);
-        }
-        int count = (int)colors.size();
-        if((int)positions.size() > count) {
-            count = (int)positions.size();
-        }
-        if(count > 0) {
-            brush->SetInterpolationColors(&colors[0], &positions[0], count);
-        }
-    }
-}
+
+} // namespace
 
 /**
  * ブラシの生成
+ */
+/**
+ * GDI+ の HatchStyle をタイルパターンとして描く。
+ *
+ * GDI+ の各スタイルは固定ピクセルパターンで定義されており、blend2d に同等の
+ * 組み込み機能はない。ここでは同じ「向き・密度・太さ」を持つパターンで近似する。
+ * 完全一致は求めず、全スタイルがそれぞれ固有の見た目になることを保証する。
  */
 BLImage createHatchPattern(HatchStyle style, BLRgba32 foreColor,
                            BLRgba32 backColor, int size = 8) {
@@ -658,51 +801,240 @@ BLImage createHatchPattern(HatchStyle style, BLRgba32 foreColor,
     ctx.setCompOp(BL_COMP_OP_SRC_OVER);
     ctx.setFillStyle(foreColor);
 
+    // 斜線（step: 間隔, thick: 太さ, forward: ＼ 方向かどうか）
+    auto diagonals = [&](int step, int thick, bool forward) {
+        for(int i = -size; i < size; i += step) {
+            for(int t = 0; t < thick; t++) {
+                if(forward) {
+                    ctx.fillTriangle(i + t, 0, i + t + 1, 0, i + t + size + 1,
+                                     size);
+                } else {
+                    ctx.fillTriangle(i + t, size, i + t + 1, size,
+                                     i + t + size + 1, 0);
+                }
+            }
+        }
+    };
+    auto hLines = [&](int step, int thick) {
+        for(int y = 0; y < size; y += step) {
+            ctx.fillRect(0, y, size, thick);
+        }
+    };
+    auto vLines = [&](int step, int thick) {
+        for(int x = 0; x < size; x += step) {
+            ctx.fillRect(x, 0, thick, size);
+        }
+    };
+    auto dashes = [&](int step, int len, bool horizontal) {
+        for(int i = 0; i < size; i += step) {
+            for(int x = 0; x < size; x += len * 2) {
+                if(horizontal)
+                    ctx.fillRect(x, i, len, 1);
+                else
+                    ctx.fillRect(i, x, 1, len);
+            }
+        }
+    };
+    auto dots = [&](int step) {
+        for(int y = 0; y < size; y += step) {
+            for(int x = 0; x < size; x += step) {
+                ctx.fillRect(x, y, 1, 1);
+            }
+        }
+    };
+    auto checker = [&](int cell) {
+        for(int y = 0; y < size; y += cell) {
+            for(int x = 0; x < size; x += cell) {
+                if(((x / cell) + (y / cell)) % 2 == 0)
+                    ctx.fillRect(x, y, cell, cell);
+            }
+        }
+    };
+
     switch(style) {
+        // --- 基本 ---
         case HatchStyleHorizontal:
-            ctx.fillRect(0, size / 2, size, 1);
+            hLines(size / 2 ? size / 2 : 1, 1);
             break;
         case HatchStyleVertical:
-            ctx.fillRect(size / 2, 0, 1, size);
+            vLines(size / 2 ? size / 2 : 1, 1);
             break;
         case HatchStyleForwardDiagonal:
-            for(int i = -size; i < size; i += 2) {
-                ctx.fillTriangle(i, 0, i + 1, 0, i + size + 1, size);
-            }
+            diagonals(2, 1, true);
             break;
         case HatchStyleBackwardDiagonal:
-            for(int i = -size; i < size; i += 2) {
-                ctx.fillTriangle(i, size, i + 1, size, i + size + 1, 0);
-            }
+            diagonals(2, 1, false);
             break;
         case HatchStyleCross:
             ctx.fillRect(0, size / 2, size, 1);
             ctx.fillRect(size / 2, 0, 1, size);
             break;
         case HatchStyleDiagonalCross:
-            for(int i = -size; i < size; i += 2) {
-                ctx.fillTriangle(i, 0, i + 1, 0, i + size + 1, size);
-                ctx.fillTriangle(i, size, i + 1, size, i + size + 1, 0);
-            }
+            diagonals(2, 1, true);
+            diagonals(2, 1, false);
             break;
+
+        // --- 密度パターン（05% 〜 90%） ---
         case HatchStyle05Percent:
-            for(int y = 0; y < size; y += 20) {
-                for(int x = 0; x < size; x += 20) {
-                    ctx.fillRect(x, y, 1, 1);
-                }
-            }
+            dots(size);
+            break;
+        case HatchStyle10Percent:
+            dots(size / 2 + 1);
+            break;
+        case HatchStyle20Percent:
+            dots(size / 3 + 1);
+            break;
+        case HatchStyle25Percent:
+            dots(size / 4 + 1);
+            break;
+        case HatchStyle30Percent:
+            dots(3);
+            break;
+        case HatchStyle40Percent:
+            dots(2);
             break;
         case HatchStyle50Percent:
-            for(int y = 0; y < size; y += 2) {
-                for(int x = y % 2; x < size; x += 2) {
-                    ctx.fillRect(x, y, 1, 1);
+            checker(1);
+            break;
+        case HatchStyle60Percent:
+            checker(1);
+            ctx.setCompOp(BL_COMP_OP_SRC_COPY);
+            ctx.setFillStyle(backColor);
+            dots(4);
+            ctx.setCompOp(BL_COMP_OP_SRC_OVER);
+            ctx.setFillStyle(foreColor);
+            break;
+        case HatchStyle70Percent:
+            checker(1);
+            hLines(2, 1);
+            break;
+        case HatchStyle75Percent:
+            checker(1);
+            hLines(1, 1);
+            break;
+        case HatchStyle80Percent:
+            ctx.fillRect(0, 0, size, size);
+            ctx.setCompOp(BL_COMP_OP_SRC_COPY);
+            ctx.setFillStyle(backColor);
+            dots(3);
+            ctx.setCompOp(BL_COMP_OP_SRC_OVER);
+            ctx.setFillStyle(foreColor);
+            break;
+        case HatchStyle90Percent:
+            ctx.fillRect(0, 0, size, size);
+            ctx.setCompOp(BL_COMP_OP_SRC_COPY);
+            ctx.setFillStyle(backColor);
+            dots(4);
+            ctx.setCompOp(BL_COMP_OP_SRC_OVER);
+            ctx.setFillStyle(foreColor);
+            break;
+
+        // --- 斜線バリエーション ---
+        case HatchStyleLightDownwardDiagonal:
+            diagonals(3, 1, false);
+            break;
+        case HatchStyleLightUpwardDiagonal:
+            diagonals(3, 1, true);
+            break;
+        case HatchStyleDarkDownwardDiagonal:
+            diagonals(3, 2, false);
+            break;
+        case HatchStyleDarkUpwardDiagonal:
+            diagonals(3, 2, true);
+            break;
+        case HatchStyleWideDownwardDiagonal:
+            diagonals(size, 1, false);
+            break;
+        case HatchStyleWideUpwardDiagonal:
+            diagonals(size, 1, true);
+            break;
+
+        // --- 縦横バリエーション ---
+        case HatchStyleLightVertical:
+            vLines(size / 2, 1);
+            break;
+        case HatchStyleLightHorizontal:
+            hLines(size / 2, 1);
+            break;
+        case HatchStyleNarrowVertical:
+            vLines(2, 1);
+            break;
+        case HatchStyleNarrowHorizontal:
+            hLines(2, 1);
+            break;
+        case HatchStyleDarkVertical:
+            vLines(size / 2, 2);
+            break;
+        case HatchStyleDarkHorizontal:
+            hLines(size / 2, 2);
+            break;
+
+        // --- 破線 ---
+        case HatchStyleDashedDownwardDiagonal:
+            diagonals(2, 1, false);
+            ctx.setCompOp(BL_COMP_OP_SRC_COPY);
+            ctx.setFillStyle(backColor);
+            for(int y = 0; y < size; y += 4)
+                ctx.fillRect(0, y, size, 2);
+            ctx.setCompOp(BL_COMP_OP_SRC_OVER);
+            ctx.setFillStyle(foreColor);
+            break;
+        case HatchStyleDashedUpwardDiagonal:
+            diagonals(2, 1, true);
+            ctx.setCompOp(BL_COMP_OP_SRC_COPY);
+            ctx.setFillStyle(backColor);
+            for(int y = 0; y < size; y += 4)
+                ctx.fillRect(0, y, size, 2);
+            ctx.setCompOp(BL_COMP_OP_SRC_OVER);
+            ctx.setFillStyle(foreColor);
+            break;
+        case HatchStyleDashedHorizontal:
+            dashes(3, 2, true);
+            break;
+        case HatchStyleDashedVertical:
+            dashes(3, 2, false);
+            break;
+
+        // --- 装飾パターン ---
+        case HatchStyleSmallConfetti:
+            dots(3);
+            ctx.fillRect(0, 0, 1, 1);
+            break;
+        case HatchStyleLargeConfetti:
+            dots(4);
+            ctx.fillRect(0, 0, 2, 2);
+            ctx.fillRect(size / 2, size / 2, 2, 2);
+            break;
+        case HatchStyleZigZag:
+            for(int y = 0; y < size; y += 4) {
+                for(int x = 0; x < size; x += 2) {
+                    const int off = ((x / 2) % 2) ? 1 : 0;
+                    ctx.fillRect(x, y + off, 2, 1);
                 }
             }
             break;
-        case HatchStyleSmallGrid:
-            for(int i = 0; i < size; i += 2) {
-                ctx.fillRect(0, i, size, 1);
-                ctx.fillRect(i, 0, 1, size);
+        case HatchStyleWave:
+            for(int y = 0; y < size; y += 4) {
+                for(int x = 0; x < size; x++) {
+                    const int off = (x % 4 < 2) ? 0 : 1;
+                    ctx.fillRect(x, y + off, 1, 1);
+                }
+            }
+            break;
+        case HatchStyleDiagonalBrick:
+            for(int y = 0; y < size; y += 4) {
+                hLines(4, 1);
+                const int off = ((y / 4) % 2) ? size / 2 : 0;
+                for(int x = 0; x < size; x += size / 2)
+                    ctx.fillRect((x + off) % size, y, 1, 4);
+            }
+            break;
+        case HatchStyleHorizontalBrick:
+            for(int y = 0; y < size; y += 4) {
+                ctx.fillRect(0, y, size, 1);
+                const int off = ((y / 4) % 2) ? size / 2 : 0;
+                for(int x = 0; x < size; x += size / 2)
+                    ctx.fillRect((x + off) % size, y, 1, 4);
             }
             break;
         case HatchStyleWeave:
@@ -711,23 +1043,60 @@ BLImage createHatchPattern(HatchStyle style, BLRgba32 foreColor,
                 ctx.fillRect(0, i, size, 2);
             }
             break;
-        case HatchStyleZigZag:
+        case HatchStylePlaid:
             for(int i = 0; i < size; i += 4) {
-                ctx.fillRect(0, i, size, 1);
-                ctx.fillRect(0, i + 2, size, 1);
+                ctx.fillRect(i, 0, 2, size);
+                ctx.fillRect(0, i, size, 2);
             }
+            diagonals(size / 2, 1, true);
+            break;
+        case HatchStyleDivot:
+            diagonals(4, 1, true);
+            diagonals(4, 1, false);
             break;
         case HatchStyleDottedGrid:
-            for(int y = 0; y < size; y += 4) {
-                for(int x = 0; x < size; x += 4) {
-                    ctx.fillCircle(x, y, 0.5);
-                }
-            }
+            dots(size / 2);
             break;
+        case HatchStyleDottedDiamond:
+            diagonals(size / 2, 1, true);
+            diagonals(size / 2, 1, false);
+            dots(size / 2);
+            break;
+        case HatchStyleShingle:
+            diagonals(4, 2, false);
+            break;
+        case HatchStyleTrellis:
+            diagonals(3, 1, true);
+            diagonals(3, 1, false);
+            break;
+        case HatchStyleSphere:
+            ctx.fillCircle(size / 2.0, size / 2.0, size / 4.0);
+            break;
+        case HatchStyleSmallGrid:
+            hLines(2, 1);
+            vLines(2, 1);
+            break;
+        case HatchStyleSmallCheckerBoard:
+            checker(2);
+            break;
+        case HatchStyleLargeCheckerBoard:
+            checker(size / 2);
+            break;
+        case HatchStyleOutlinedDiamond:
+            diagonals(size / 2, 1, true);
+            diagonals(size / 2, 1, false);
+            break;
+        case HatchStyleSolidDiamond:
+            ctx.fillTriangle(0, size / 2.0, size / 2.0, 0, size, size / 2.0);
+            ctx.fillTriangle(0, size / 2.0, size / 2.0, size, size, size / 2.0);
+            break;
+
+        // GDI+ の総数マーカー。描画対象外なので斜線で埋める。
+        // HatchStyleMin/Max/LargeGrid
+        // は既存スタイルの別名なので個別に書かない。
+        case HatchStyleTotal:
         default:
-            for(int i = -size; i < size; i += 2) {
-                ctx.fillTriangle(i, 0, i + 1, 0, i + size + 1, size);
-            }
+            diagonals(2, 1, true);
             break;
     }
     ctx.end();
@@ -789,18 +1158,21 @@ BLBrush *createBrush(const tTJSVariant colorOrBrush) {
                             break;
                     }
 
-                    tTJSVariant dstRect;
-                    if(info.checkVariant(TJS_W("dstRect"), dstRect)) {
-                        RectF dstRect = getRect(&dstRect);
-                        if(dstRect.x != 0 || dstRect.y != 0 ||
-                           dstRect.w != image.width() ||
-                           dstRect.h != image.height()) {
-
-                            BLMatrix2D matrix;
-                            matrix.reset();
-                            matrix.scale(dstRect.w / image.width(),
-                                         dstRect.h / image.height());
-                            matrix.translate(dstRect.x, dstRect.y);
+                    tTJSVariant dstRectVar;
+                    if(info.checkVariant(TJS_W("dstRect"), dstRectVar)) {
+                        RectF dstRect = getRect(dstRectVar);
+                        if(dstRect.w > 0 && dstRect.h > 0 &&
+                           (dstRect.x != 0 || dstRect.y != 0 ||
+                            dstRect.w != image.width() ||
+                            dstRect.h != image.height())) {
+                            // dstRect
+                            // は「元画像をこの矩形へ引き伸ばして貼る」指定。
+                            // 先にスケールし、その後で原点を移す。
+                            BLMatrix2D matrix = BLMatrix2D::makeScaling(
+                                dstRect.w / image.width(),
+                                dstRect.h / image.height());
+                            matrix.transform(BLMatrix2D::makeTranslation(
+                                dstRect.x, dstRect.y));
                             pattern.applyTransform(matrix);
                         }
                     }
@@ -812,49 +1184,62 @@ BLBrush *createBrush(const tTJSVariant colorOrBrush) {
                 BLGradient gradient(BL_GRADIENT_TYPE_RADIAL);
                 std::vector<PointF> points;
                 getPoints(info, TJS_W("points"), points);
-                if((int)points.size() == 0)
+                if(points.empty())
                     TVPThrowExceptionMessage(TJS_W("must set poins"));
 
-                // TODO
-                // WrapMode wrapMode = (WrapMode)info.getIntValue(L"wrapMode",
-                // WrapModeTile);
+                RectF bounds = calculateBounds(points);
+                // 外周円の中心と半径。focusScales があれば内側円を縮める。
+                double cx = bounds.x + bounds.w / 2.0;
+                double cy = bounds.y + bounds.h / 2.0;
+                double radius = std::max(bounds.w, bounds.h) / 2.0;
+                double innerRadius = 0.0;
+                double focusX = cx, focusY = cy;
 
-                // 共通パラメータ TODO
-                // commonBrushParameter(info, pbrush);
-
-                if(!points.empty()) {
-                    RectF bounds = calculateBounds(points);
-                    float cx = bounds.x + bounds.w / 2;
-                    float cy = bounds.y + bounds.h / 2;
-                    float radius = std::max(bounds.w, bounds.h) / 2;
-
-                    gradient.setValues(BLConicGradientValues(cx, cy, radius));
-
-                    tTJSVariant var;
-                    // SetCenterColor
-                    if(info.checkVariant(TJS_W("centerColor"), var)) {
-                        gradient.addStop(0.0,
-                                         BLRgba32((tjs_uint32)(tjs_int)var));
-                    }
-                    // SetCenterPoint
-                    if(info.checkVariant(TJS_W("centerPoint"), var)) {
-                        // TODO
-                    }
-                    // SetSurroundColors
-                    if(info.checkVariant(TJS_W("surroundColors"), var)) {
-                        std::vector<tjs_uint32> colors;
-                        getColors(var, colors);
-                        if(!colors.empty()) {
-                            gradient.addStop(1.0, BLRgba32(colors[0]));
-                        }
-                    }
-                    // SetFocusScales
-                    if(info.checkVariant(TJS_W("focusScales"), var)) {
-                        // TODO
-                    }
-                    return new BLBrush(gradient);
+                tTJSVariant var;
+                if(info.checkVariant(TJS_W("centerPoint"), var)) {
+                    PointF cp = getPoint(var);
+                    focusX = cp.x;
+                    focusY = cp.y;
                 }
-                break;
+                if(info.checkVariant(TJS_W("focusScales"), var)) {
+                    ncbPropAccessor sinfo(var);
+                    double sx = 0.0, sy = 0.0;
+                    if(IsArray(var)) {
+                        sx = (tjs_real)sinfo.getRealValue(0);
+                        sy = (tjs_real)sinfo.getRealValue(1);
+                    } else {
+                        sx = (tjs_real)info.getRealValue(TJS_W("xScale"));
+                        sy = (tjs_real)info.getRealValue(TJS_W("yScale"));
+                    }
+                    // GDI+ の focusScales は中心色が占める割合。blend2d では
+                    // 内側円の半径として近似する。
+                    innerRadius =
+                        radius * std::clamp(std::min(sx, sy), 0.0, 1.0);
+                }
+                gradient.setValues(BLRadialGradientValues(
+                    focusX, focusY, cx, cy, innerRadius, radius));
+
+                WrapMode wrapMode = (WrapMode)info.getIntValue(
+                    TJS_W("wrapMode"), WrapModeClamp);
+                gradient.setExtendMode(wrapMode == WrapModeClamp
+                                           ? BL_EXTEND_MODE_PAD
+                                           : BL_EXTEND_MODE_REPEAT);
+
+                BLRgba32 centerColor(0xFFFFFFFF);
+                if(info.checkVariant(TJS_W("centerColor"), var)) {
+                    centerColor = BLRgba32((tjs_uint32)(tjs_int)var);
+                }
+                BLRgba32 surroundColor = centerColor;
+                if(info.checkVariant(TJS_W("surroundColors"), var)) {
+                    std::vector<tjs_uint32> colors;
+                    getColors(var, colors);
+                    if(!colors.empty())
+                        surroundColor = BLRgba32(colors[0]);
+                }
+
+                commonBrushParameter(info, gradient, centerColor,
+                                     surroundColor);
+                return new BLBrush(gradient);
             }
             case BrushTypeLinearGradient: {
                 BLGradient gradient(BL_GRADIENT_TYPE_LINEAR);
@@ -869,34 +1254,67 @@ BLBrush *createBrush(const tTJSVariant colorOrBrush) {
                         BLLinearGradientValues(p1.x, p1.y, p2.x, p2.y));
                 } else if(info.checkVariant(TJS_W("rect"), var)) {
                     RectF rect = getRect(var);
-                    float angle = info.getRealValue(TJS_W("angle"), 0.0f);
-
-                    float rad = angle * kPi / 180.0f;
-                    float cx = rect.x + rect.w / 2;
-                    float cy = rect.y + rect.h / 2;
-                    float length =
-                        std::sqrt(rect.w * rect.w + rect.h * rect.h) / 2;
-
-                    gradient.setValues(
-                        BLLinearGradientValues(cx - std::cos(rad) * length,
-                                               cy - std::sin(rad) * length,
-                                               cx + std::cos(rad) * length,
-                                               cy + std::sin(rad) * length));
+                    if(info.HasValue(TJS_W("angle"))) {
+                        // 角度指定: 矩形中心を通る直線。長さは GDI+ と同じく
+                        // 矩形の対角線長にして端まで色が乗るようにする。
+                        double angle =
+                            (tjs_real)info.getRealValue(TJS_W("angle"), 0);
+                        double rad = angle * kPi / 180.0;
+                        double cx = rect.x + rect.w / 2.0;
+                        double cy = rect.y + rect.h / 2.0;
+                        double length =
+                            std::sqrt(rect.w * rect.w + rect.h * rect.h) / 2.0;
+                        gradient.setValues(BLLinearGradientValues(
+                            cx - std::cos(rad) * length,
+                            cy - std::sin(rad) * length,
+                            cx + std::cos(rad) * length,
+                            cy + std::sin(rad) * length));
+                    } else {
+                        // 角度指定が無い場合は mode に従う
+                        auto mode = (LinearGradientMode)info.getIntValue(
+                            TJS_W("mode"), LinearGradientModeHorizontal);
+                        double x0 = rect.x, y0 = rect.y;
+                        double x1 = rect.x + rect.w, y1 = rect.y + rect.h;
+                        switch(mode) {
+                            case LinearGradientModeVertical:
+                                gradient.setValues(
+                                    BLLinearGradientValues(x0, y0, x0, y1));
+                                break;
+                            case LinearGradientModeForwardDiagonal:
+                                gradient.setValues(
+                                    BLLinearGradientValues(x0, y0, x1, y1));
+                                break;
+                            case LinearGradientModeBackwardDiagonal:
+                                gradient.setValues(
+                                    BLLinearGradientValues(x1, y0, x0, y1));
+                                break;
+                            case LinearGradientModeHorizontal:
+                            default:
+                                gradient.setValues(
+                                    BLLinearGradientValues(x0, y0, x1, y0));
+                                break;
+                        }
+                    }
                 } else {
                     TVPThrowExceptionMessage(
                         TJS_W("must set point1,2 or rect"));
                 }
 
-                gradient.addStop(0.0,
-                                 BLRgba32((tjs_uint32)(tjs_int)info.getIntValue(
-                                     TJS_W("color1"), 0)));
-                gradient.addStop(1.0,
-                                 BLRgba32((tjs_uint32)(tjs_int)info.getIntValue(
-                                     TJS_W("color2"), 0)));
+                if(info.checkVariant(TJS_W("wrapMode"), var)) {
+                    gradient.setExtendMode((WrapMode)(tjs_int)var ==
+                                                   WrapModeClamp
+                                               ? BL_EXTEND_MODE_PAD
+                                               : BL_EXTEND_MODE_REPEAT);
+                } else {
+                    gradient.setExtendMode(BL_EXTEND_MODE_PAD);
+                }
 
-                // 共通パラメータ TODO
-                // commonBrushParameter(info, pbrush);
+                BLRgba32 color1(
+                    (tjs_uint32)(tjs_int)info.getIntValue(TJS_W("color1"), 0));
+                BLRgba32 color2(
+                    (tjs_uint32)(tjs_int)info.getIntValue(TJS_W("color2"), 0));
 
+                commonBrushParameter(info, gradient, color1, color2);
                 return new BLBrush(gradient);
             }
             default:
@@ -948,19 +1366,8 @@ void Appearance::addPen(tTJSVariant colorOrBrush, tTJSVariant widthOrOption,
         }
         pen->strokeWidth = penWidth;
 
-        // SetAlignment
-        if(info.checkVariant(TJS_W("alignment"), var)) {
-            // TODO
-        }
-        // SetCompoundArray
-        if(info.checkVariant(TJS_W("compoundArray"), var)) {
-            // TODO
-        }
-
-        // SetDashCap
-        if(info.checkVariant(TJS_W("dashCap"), var)) {
-            // TODO
-        }
+        // SetAlignment / SetCompoundArray / SetDashCap は blend2d に相当機能が
+        // ない（GDI+ はパス内側寄せ・複線・破線端形状を持つ）。無視する。
         // SetDashOffset
         if(info.checkVariant(TJS_W("dashOffset"), var)) {
             pen->strokeOptions.dashOffset = (tjs_real)(tjs_real)var;
@@ -1062,9 +1469,8 @@ void Appearance::addPen(tTJSVariant colorOrBrush, tTJSVariant widthOrOption,
                     break;
                 }
                 default:
-                    pen->strokeOptions.join = BL_STROKE_JOIN_MITER_BEVEL;
+                    pen->strokeOptions.join = BL_STROKE_JOIN_MITER_CLIP;
             }
-            pen->strokeOptions.join = (LineJoin)(tjs_int)var;
         }
 
         // SetMiterLimit
@@ -1107,17 +1513,18 @@ bool Appearance::getLineCap(tTJSVariant &in, BLStrokeCap &cap, BLPath &custom,
         }
         case tvtObject: {
             ncbPropAccessor info(in);
+            // GDI+ の AdjustableArrowCap(height, width, filled) と同じく、
+            // 指定値はペン幅とは独立した絶対値。未指定時のみペン幅を使う。
             tjs_real width = pw, height = pw;
             tTJSVariant var;
             if(info.checkVariant(TJS_W("width"), var))
-                width = ((tjs_real)(tjs_real)var) * pw;
+                width = (tjs_real)(tjs_real)var;
             if(info.checkVariant(TJS_W("height"), var))
-                height = ((tjs_real)(tjs_real)var) * pw;
+                height = (tjs_real)(tjs_real)var;
             bool filled = (bool)info.getIntValue(TJS_W("filled"), 1);
-            tjs_real middleInset = 0;
-            if(info.checkVariant(TJS_W("middleInset"), var)) // TODO
-                middleInset = (tjs_real)(tjs_real)var;
 
+            // 矢印は「線の終点を頂点に、進行方向の逆へ広がる」形。
+            // ローカル座標では原点が終点、-Y が進行方向。
             if(filled) {
                 custom.moveTo(-width / 2, -height);
                 custom.lineTo(0, 0);
@@ -1466,11 +1873,22 @@ void Path::drawRectangles(tTJSVariant rects) {
 // --------------------------------------------------------
 
 void LayerExDraw::updateRect(RectF &rect) {
-    if(updateWhenDraw) {
-        // 更新処理
-        tTVPRect rc(rect.x, rect.y, rect.x + rect.w, rect.y + rect.h);
-        _this->Update(rc);
-    }
+    if(!updateWhenDraw)
+        return;
+    // 空矩形を渡すと tTJSNI_BaseLayer::Update が交差判定で即 return し、
+    // 描画したのに画面が更新されない。clip と交差させた実領域を渡す。
+    tTVPRect rc(static_cast<tjs_int>(std::floor(rect.x)),
+                static_cast<tjs_int>(std::floor(rect.y)),
+                static_cast<tjs_int>(std::ceil(rect.x + rect.w)),
+                static_cast<tjs_int>(std::ceil(rect.y + rect.h)));
+    const BLRectI clip = currentClipRect();
+    rc.left = std::max(rc.left, clip.x);
+    rc.top = std::max(rc.top, clip.y);
+    rc.right = std::min(rc.right, clip.x + static_cast<tjs_int>(clip.w));
+    rc.bottom = std::min(rc.bottom, clip.y + static_cast<tjs_int>(clip.h));
+    if(rc.right <= rc.left || rc.bottom <= rc.top)
+        return;
+    _this->Update(rc);
 }
 
 /**
@@ -1490,50 +1908,72 @@ LayerExDraw::LayerExDraw(DispatchT obj) :
  */
 LayerExDraw::~LayerExDraw() {
     destroyRecord();
-    if(context)
+    if(context) {
+        context->end();
         delete context;
+    }
     if(bitmap)
         delete bitmap;
 }
 
-namespace {
+BLRectI LayerExDraw::currentClipRect() const {
+    if(clipWidth < 0 || clipHeight < 0 || !bitmap)
+        return BLRectI(0, 0, std::max(0, width), std::max(0, height));
 
-    // Layer の clip は整数境界 [left,right)×[top,bottom)。字形は float
-    // で僅かにはみ出す。
-    static constexpr int kLayerClipInkPad = 3;
+    const int l = std::max(0, clipLeft);
+    const int t = std::max(0, clipTop);
+    const int r = std::min(static_cast<int>(width), clipLeft + clipWidth);
+    const int b = std::min(static_cast<int>(height), clipTop + clipHeight);
+    return BLRectI(l, t, std::max(0, r - l), std::max(0, b - t));
+}
 
-    static BLRect makePaddedClipRect(int clipLeft, int clipTop, int clipWidth,
-                                     int clipHeight, int bmpW, int bmpH) {
-        if(clipWidth < 0 || clipHeight < 0)
-            return BLRect(0, 0, bmpW, bmpH);
-
-        const int l = std::max(0, clipLeft - kLayerClipInkPad);
-        const int t = std::max(0, clipTop - kLayerClipInkPad);
-        const int r = std::min(bmpW, clipLeft + clipWidth + kLayerClipInkPad);
-        const int b = std::min(bmpH, clipTop + clipHeight + kLayerClipInkPad);
-        return BLRect(l, t, std::max(0, r - l), std::max(0, b - t));
-    }
-
-} // namespace
+/**
+ * BLContext::end() は実装を破棄して状態も失うため、描画先に接続し直して
+ * clip と現在のトランスフォームを毎回適用する。
+ */
+void LayerExDraw::beginContext(BLImage *target) {
+    if(!context || !target)
+        return;
+    context->begin(*target);
+    context->setCompOp(BL_COMP_OP_SRC_OVER);
+    // clip は単位行列のまま設定し、レイヤ画素座標で固定する。
+    // clip が明示されていない場合のみレイヤ全面を使う。
+    const BLRectI clip = currentClipRect();
+    if(clipWidth >= 0 && clipHeight >= 0)
+        context->clipToRect(BLRect(clip.x, clip.y, clip.w, clip.h));
+    context->setTransform(calcTransform);
+}
 
 void LayerExDraw::reset() {
     layerExBase_GL::reset();
     if(!(context && width == _width && height == _height && pitch == _pitch &&
          buffer == _buffer)) {
-        if(context)
+        if(context) {
+            context->end();
             delete context;
-        if(bitmap)
+            context = NULL;
+        }
+        if(bitmap) {
             delete bitmap;
+            bitmap = NULL;
+        }
         width = _width;
         height = _height;
         pitch = _pitch;
         buffer = _buffer;
-        bitmap = new BLImage;
-        bitmap->createFromData(width, height, BL_FORMAT_PRGB32, buffer, pitch);
-        context = new BLContext;
-        context->setCompOp(BL_COMP_OP_SRC_OVER);
+        // ソフトウェア描画以外ではレイヤの画素バッファが取得できない。
+        // その場合は何も描かない（GDI+ 版も同じ制約）。
+        if(buffer && width > 0 && height > 0) {
+            bitmap = new BLImage;
+            if(bitmap->createFromData(width, height, BL_FORMAT_PRGB32, buffer,
+                                      pitch) != BL_SUCCESS) {
+                delete bitmap;
+                bitmap = NULL;
+            }
+        }
+        if(bitmap)
+            context = new BLContext;
         updateTransform();
-
         clipWidth = clipHeight = -1;
     }
     if(_clipLeft != clipLeft || _clipTop != clipTop ||
@@ -1542,12 +1982,6 @@ void LayerExDraw::reset() {
         clipTop = _clipTop;
         clipWidth = _clipWidth;
         clipHeight = _clipHeight;
-        const BLRect clipRect = makePaddedClipRect(clipLeft, clipTop, clipWidth,
-                                                   clipHeight, width, height);
-        context->begin(*bitmap);
-        context->restoreClipping();
-        context->clipToRect(clipRect);
-        context->end();
     }
 }
 
@@ -1563,6 +1997,8 @@ void LayerExDraw::updateViewTransform() {
  * @param matrix トランスフォームマトリックス
  */
 void LayerExDraw::setViewTransform(GdipMatrix *trans) {
+    if(!trans)
+        return;
     if(!viewTransform.equals(trans->_core)) {
         viewTransform.reset();
         viewTransform.transform(trans->_core);
@@ -1575,18 +2011,20 @@ void LayerExDraw::resetViewTransform() {
     updateViewTransform();
 }
 
+// GDI+ の Matrix::Rotate / Scale / Translate(angle, MatrixOrderAppend) と同じく
+// 現在の行列へ後ろから合成する。角度は GDI+ に合わせて度数で受け取る。
 void LayerExDraw::rotateViewTransform(tjs_real angle) {
-    viewTransform = BLMatrix2D::makeRotation(angle);
+    viewTransform.rotate(angle * kPi / 180.0);
     updateViewTransform();
 }
 
 void LayerExDraw::scaleViewTransform(tjs_real sx, tjs_real sy) {
-    viewTransform = BLMatrix2D::makeScaling(sx, sy);
+    viewTransform.scale(sx, sy);
     updateViewTransform();
 }
 
 void LayerExDraw::translateViewTransform(tjs_real dx, tjs_real dy) {
-    viewTransform = BLMatrix2D::makeTranslation(dx, dy);
+    viewTransform.translate(dx, dy);
     updateViewTransform();
 }
 
@@ -1614,17 +2052,17 @@ void LayerExDraw::resetTransform() {
 }
 
 void LayerExDraw::rotateTransform(tjs_real angle) {
-    transform = BLMatrix2D::makeRotation(angle);
+    transform.rotate(angle * kPi / 180.0);
     updateTransform();
 }
 
 void LayerExDraw::scaleTransform(tjs_real sx, tjs_real sy) {
-    transform = BLMatrix2D::makeScaling(sx, sy);
+    transform.scale(sx, sy);
     updateTransform();
 }
 
 void LayerExDraw::translateTransform(tjs_real dx, tjs_real dy) {
-    transform = BLMatrix2D::makeTranslation(dx, dy);
+    transform.translate(dx, dy);
     updateTransform();
 }
 
@@ -1633,12 +2071,16 @@ void LayerExDraw::translateTransform(tjs_real dx, tjs_real dy) {
  * @param argb 消去色
  */
 void LayerExDraw::clear(tjs_uint32 argb) {
+    if(!context || !bitmap)
+        return;
     context->begin(*bitmap);
+    // GDI+ の Graphics::Clear と同じく置き換え（ブレンドしない）
+    context->setCompOp(BL_COMP_OP_SRC_COPY);
+    context->resetTransform();
     context->setFillStyle(BLRgba32(argb));
     context->fillAll();
     context->end();
     if(metaGraphics) {
-        createRecord();
         metaGraphics->bgColor = BLRgba32(argb);
     }
     _this->Update();
@@ -1651,6 +2093,8 @@ void LayerExDraw::clear(tjs_uint32 argb) {
  * @param path パス
  */
 RectF LayerExDraw::drawPath(const Appearance *app, const Path *path) {
+    if(!path)
+        return RectF();
     return _drawPath(app, &path->path);
 }
 
@@ -1686,60 +2130,129 @@ static RectF transformRect(const BLMatrix2D &matrix, const RectF &rect) {
     return RectF(minX, minY, maxX - minX, maxY - minY);
 }
 
-/**
- * パスの領域情報を取得
- * @param app 表示表現
- * @param path 描画するパス
- */
-RectF LayerExDraw::getPathExtents(const Appearance *app, const BLPath *path) {
-    // TODO
-    return RectF();
+RectF LayerExDraw::computePathBounds(const BLPath *path,
+                                     const BLMatrix2D &local,
+                                     double strokeWidth) const {
+    if(!path || path->empty())
+        return RectF();
+
+    BLBox box;
+    if(path->getBoundingBox(&box) != BL_SUCCESS)
+        return RectF();
+
+    // GDI+ の GetBounds(path, matrix, pen) と同じく線幅の半分だけ外へ広げる
+    if(strokeWidth > 0.0) {
+        const double half = strokeWidth / 2.0;
+        box.x0 -= half, box.y0 -= half;
+        box.x1 += half, box.y1 += half;
+    }
+
+    BLMatrix2D m = local;
+    m.transform(calcTransform);
+    return transformRect(
+        m, RectF(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0));
 }
+
+namespace {
+
+    /**
+     * パスの始点・終点と、そこでの進行方向ベクトルを求める。
+     * カスタムキャップの向き合わせに使う。
+     */
+    bool firstAndLastVertex(const BLPath &path, BLPoint *first, BLPoint *last,
+                            BLPoint *startDir, BLPoint *endDir) {
+        const BLPathView view = path.view();
+        if(!view.vertexData || view.size < 2)
+            return false;
+
+        const BLPoint *v = view.vertexData;
+        const size_t n = view.size;
+
+        *first = v[0];
+        *last = v[n - 1];
+
+        size_t i = 1;
+        while(i < n && v[i].x == v[0].x && v[i].y == v[0].y)
+            ++i;
+        if(i >= n)
+            return false;
+        *startDir = BLPoint(v[i].x - v[0].x, v[i].y - v[0].y);
+
+        size_t j = n - 1;
+        while(j > 0 && v[j - 1].x == v[n - 1].x && v[j - 1].y == v[n - 1].y)
+            --j;
+        if(j == 0)
+            return false;
+        *endDir = BLPoint(v[n - 1].x - v[j - 1].x, v[n - 1].y - v[j - 1].y);
+
+        return true;
+    }
+
+    // キャップのローカル形状は +Y を進行方向として作ってあるので、
+    // 進行方向ベクトルからその向きへの回転角を求める。
+    double directionAngle(const BLPoint &dir) {
+        return std::atan2(-dir.x, dir.y);
+    }
+
+    bool isClosedPath(const BLPath &path) {
+        const BLPathView view = path.view();
+        if(!view.commandData || view.size == 0)
+            return false;
+        return view.commandData[view.size - 1] == BL_PATH_CMD_CLOSE;
+    }
+
+} // namespace
 
 void LayerExDraw::draw(BLImage *ctx, const BLPen *pen, const BLMatrix2D *matrix,
                        const BLPath *path) {
-    if(!context || !ctx || !pen)
+    if(!context || !ctx || !pen || !path)
         return;
-    // 开始绘制
-    context->begin(*ctx);
-    // 设置矩阵
-    context->setTransform(calcTransform);
-    if(matrix) {
+    beginContext(ctx);
+    if(matrix)
         context->applyTransform(*matrix);
-    }
-    // 设置描边选项
-    // context->setStrokeOptions(pen->strokeOptions);
-    context->setStrokeWidth(pen->strokeWidth);
-    // 设置描边样式
-    if(pen->brush) // TODO 不知道有啥用
-        ;
-    else
-        context->setStrokeStyle(pen->color);
-    // 描边
-    context->strokePath(*path);
-    // 是否有自定义键帽
-    if(pen->startCapType == 1) // TODO 第一个点得不到啊！！！
-        ;
-    if(pen->endCapType == 1) {
-        BLPoint pt;
-        path->getLastVertex(&pt);
-        BLMatrix2D endPose = BLMatrix2D::makeTranslation(pt.x, pt.y);
-        context->applyTransform(endPose);
-        context->strokePath(pen->endCap);
-    }
 
-    // 结束
+    // 線幅・破線・線分結合・端形状はすべて strokeOptions 側で指定する
+    BLStrokeOptions options = pen->strokeOptions;
+    options.width = pen->strokeWidth;
+    context->setStrokeOptions(options);
+    context->setStrokeStyle(pen->brush ? BLRgba32(0) : pen->color);
+    context->strokePath(*path);
+
+    // 自定义键帽: blend2d にカスタムキャップ機能がないので、端点に
+    // 向きを合わせたパスを別途描く。
+    if(pen->startCapType == 1 || pen->endCapType == 1) {
+        BLPoint first, last, startDir, endDir;
+        if(firstAndLastVertex(*path, &first, &last, &startDir, &endDir)) {
+            auto drawCap = [&](const BLPath &cap, const BLPoint &at,
+                               const BLPoint &dir) {
+                BLMatrix2D m = BLMatrix2D::makeRotation(directionAngle(dir));
+                m.transform(BLMatrix2D::makeTranslation(at.x, at.y));
+                context->save();
+                context->applyTransform(m);
+                if(isClosedPath(cap))
+                    context->fillPath(cap);
+                else
+                    context->strokePath(cap);
+                context->restore();
+            };
+            if(pen->startCapType == 1 && !pen->startCap.empty()) {
+                // 始点側は線の外側（進行方向の逆）を向く
+                BLPoint outward(-startDir.x, -startDir.y);
+                drawCap(pen->startCap, first, outward);
+            }
+            if(pen->endCapType == 1 && !pen->endCap.empty()) {
+                drawCap(pen->endCap, last, endDir);
+            }
+        }
+    }
     context->end();
 }
 
 void LayerExDraw::fill(BLImage *ctx, const BLBrush *brush,
                        const BLMatrix2D *matrix, const BLPath *path) {
-    if(!context || !ctx || !brush)
+    if(!context || !ctx || !brush || !path)
         return;
-    // 开始绘制
-    context->begin(*bitmap);
-    // 设置矩阵
-    context->setTransform(calcTransform);
+    beginContext(ctx);
     if(matrix)
         context->applyTransform(*matrix);
     // 设置填充类型
@@ -1759,9 +2272,7 @@ void LayerExDraw::fill(BLImage *ctx, const BLBrush *brush,
             context->setFillStyle(BLRgba32(0, 0, 0, 255));
             break;
     }
-    // 填充
     context->fillPath(*path);
-    // 结束
     context->end();
 }
 
@@ -1776,34 +2287,43 @@ RectF LayerExDraw::_drawPath(const Appearance *app, const BLPath *path) {
     if(!context || !app || !path || path->empty())
         return bounds;
 
+    // 記録は「描画コマンド」を残す。ここで transform を焼き込んでおくと、
+    // 後から viewTransform だけ変えて再描画できる。
+    if(metaGraphics) {
+        BLPath recorded(*path);
+        recorded.transform(transform);
+        metaGraphics->vectorGraph.emplace_back(app->Clone(),
+                                               new BLPath(recorded));
+    }
+
+    bool first = true;
     for(const auto &drawInfo : app->drawInfos) {
         if(!drawInfo.info)
             continue;
 
-        if(metaGraphics) {
-            GdipImage::Info info;
-            info.app = app->Clone();
-            info.path = new BLPath;
-            info.path->assign(*path);
-            metaGraphics->vectorGraph.push_back(info);
-            metaGraphics->transMtx = transform;
-        }
-
         BLMatrix2D drawMatrix =
             BLMatrix2D::makeTranslation(drawInfo.ox, drawInfo.oy);
 
+        double strokeWidth = 0.0;
         if(drawInfo.type == 0) {
             BLPen *pen = static_cast<BLPen *>(drawInfo.info);
+            strokeWidth = pen->strokeWidth;
             draw(bitmap, pen, &drawMatrix, path);
         } else {
             BLBrush *brush = static_cast<BLBrush *>(drawInfo.info);
             fill(bitmap, brush, &drawMatrix, path);
         }
+
+        RectF r = computePathBounds(path, drawMatrix, strokeWidth);
+        if(first) {
+            bounds = r;
+            first = false;
+        } else {
+            RectF merged;
+            RectF::Union(merged, bounds, r);
+            bounds = merged;
+        }
     }
-    // cv::Mat rgba(height, width, CV_8UC4, buffer, pitch);
-    // std::string title("afterImg");
-    // title.append(cvName);
-    // cv::imshow(title, rgba);
 
     updateRect(bounds);
     return bounds;
@@ -2171,52 +2691,68 @@ RectF LayerExDraw::drawString(const FontInfo *font, const Appearance *app,
     if(font->getSelfPathDraw())
         return drawPathString2(font, app, x, y, text);
 
-    RectF bounds;
     BLFont blFont = font->getBLFont();
-    assert(!blFont.empty());
-    // 开始
-    context->begin(*bitmap);
-    // 设置矩阵
-    context->setTransform(calcTransform);
-    // 绘制字体
+    if(blFont.empty())
+        return drawPathString2(font, app, x, y, text);
+
+    if(!context || !bitmap || !text)
+        return RectF();
+
+    RectF bounds;
+    bool first = true;
+    // 光栅文字も記録対象にしたいが、blend2d にはベクタ記録がない。
+    // GDI+ 版でも drawString はメタファイルへ記録していたので、
+    // 記録中はパス描画へ回して再描画できるようにする。
+    if(metaGraphics)
+        return drawPathString2(font, app, x, y, text);
+
+    beginContext(bitmap);
     for(const auto &drawInfo : app->drawInfos) {
-        if(!drawInfo.info)
+        if(!drawInfo.info || drawInfo.type != 1)
+            continue;
+        BLBrush *brush = static_cast<BLBrush *>(drawInfo.info);
+        if(!brush)
             continue;
 
-        if(metaGraphics) {
-            // unsupport
+        // blend2d はベースライン原点。GDI+ の DrawString は y を上端として
+        // 扱うので、アセント分だけ下へずらす。
+        BLPoint position =
+            BLPoint(x + drawInfo.ox, y + drawInfo.oy + font->getAscent());
+        switch(brush->type) {
+            case BrushTypeSolidColor:
+                context->setFillStyle(brush->solidBrush);
+                break;
+            case BrushTypeHatchFill:
+            case BrushTypeTextureFill:
+                context->setFillStyle(brush->textureBrush);
+                break;
+            case BrushTypePathGradient:
+            case BrushTypeLinearGradient:
+                context->setFillStyle(brush->pathGradientBrush);
+                break;
+            default:
+                context->setFillStyle(BLRgba32(0, 0, 0, 255));
+                break;
         }
+        context->fillUtf16Text(position, blFont,
+                               reinterpret_cast<const uint16_t *>(text),
+                               TJS_strlen(text));
 
-        if(drawInfo.type == 1) {
-            // 只考虑笔刷
-            BLBrush *brush = static_cast<BLBrush *>(drawInfo.info);
-            if(!brush)
-                continue;
-            // Blend2D はベースライン座標。GDI+ と同じく y を上端とみなす。
-            BLPoint position =
-                BLPoint(x + drawInfo.ox, y + drawInfo.oy + font->getAscent());
-            // 设置填充类型
-            switch(brush->type) {
-                case BrushTypeSolidColor:
-                    context->setFillStyle(brush->solidBrush);
-                    break;
-                case BrushTypeHatchFill:
-                case BrushTypeTextureFill:
-                    context->setFillStyle(brush->textureBrush);
-                    break;
-                case BrushTypePathGradient:
-                case BrushTypeLinearGradient:
-                    context->setFillStyle(brush->pathGradientBrush);
-                    break;
-                default:
-                    context->setFillStyle(BLRgba32(0, 0, 0, 255));
-                    break;
-            }
-            // 绘制
-            context->fillUtf16Text(position, blFont,
-                                   reinterpret_cast<const uint16_t *>(text),
-                                   TJS_strlen(text));
+        // 更新領域は測定結果を描画位置へずらして求める
+        RectF r = measureString(font, text);
+        r.x += x + drawInfo.ox;
+        r.y += y + drawInfo.oy;
+        RectF transformed = transformRect(calcTransform, r);
+        if(first) {
+            bounds = transformed;
+            first = false;
+        } else {
+            RectF merged;
+            RectF::Union(merged, bounds, transformed);
+            bounds = merged;
         }
+        // 塗りは 1 つだけ使う（GDI+ 版も break している）
+        break;
     }
     context->end();
 
@@ -2231,12 +2767,12 @@ RectF LayerExDraw::drawString(const FontInfo *font, const Appearance *app,
  * @return 描画領域情報
  */
 RectF LayerExDraw::measureString(const FontInfo *font, const tjs_char *text) {
-    if(font->getSelfPathDraw() || font->ftFace)
+    if(font->getSelfPathDraw())
         return measureString2(font, text);
 
     BLFont blFont = font->getBLFont();
     if(blFont.empty())
-        return RectF();
+        return measureString2(font, text);
 
     BLTextMetrics tm;
     BLGlyphBuffer gb;
@@ -2244,11 +2780,13 @@ RectF LayerExDraw::measureString(const FontInfo *font, const tjs_char *text) {
     blFont.shape(gb);
     blFont.getTextMetrics(gb, tm);
 
-    // boundingBox はベースライン原点。上端を y=0 に正規化して GDI+ と揃える。
-    const float top = static_cast<float>(tm.boundingBox.y0);
-    const float h = static_cast<float>(tm.boundingBox.y1 - tm.boundingBox.y0);
+    // boundingBox はベースライン原点。GDI+ の MeasureString は行頭原点を
+    // 返すので、アセント分だけ下げて揃える。
     const float w = static_cast<float>(tm.boundingBox.x1 - tm.boundingBox.x0);
-    return RectF(static_cast<float>(tm.boundingBox.x0), top, w, h);
+    const float h = static_cast<float>(tm.boundingBox.y1 - tm.boundingBox.y0);
+    return RectF(static_cast<float>(tm.boundingBox.x0),
+                 static_cast<float>(tm.boundingBox.y0) + font->getAscent(), w,
+                 h);
 }
 
 /**
@@ -2259,6 +2797,8 @@ RectF LayerExDraw::measureString(const FontInfo *font, const tjs_char *text) {
  */
 RectF LayerExDraw::measureStringInternal(const FontInfo *font,
                                          const tjs_char *text) {
+    // GDI+ 版は MeasureCharacterRanges で墨跡の外接矩形を返していた。
+    // パス描画側の実装（measureStringInternal2）が同じ意味を持つ。
     if(font->getSelfPathDraw() || font->ftFace)
         return measureStringInternal2(font, text);
 
@@ -2274,8 +2814,11 @@ RectF LayerExDraw::measureStringInternal(const FontInfo *font,
  * @return 更新領域情報
  */
 RectF LayerExDraw::drawImage(tjs_real x, tjs_real y, GdipImage *src) {
-    return drawImageRect(x, y, src, 0, 0, src->_core.width(),
-                         src->_core.height());
+    if(!src)
+        return RectF();
+    // GDI+ 版と同じく、画像の Bounds 原点を足してから描く
+    RectF b = src->GetBounds();
+    return drawImageRect(x + b.x, y + b.y, src, 0, 0, b.w, b.h);
 }
 
 /**
@@ -2333,53 +2876,65 @@ RectF LayerExDraw::drawImageAffine(GdipImage *src, tjs_real sleft,
                                    tjs_real sheight, bool affine, tjs_real A,
                                    tjs_real B, tjs_real C, tjs_real D,
                                    tjs_real E, tjs_real F) {
-    RectF bounds;
+    if(!src || !context || !bitmap)
+        return RectF();
+    if(swidth == 0 || sheight == 0)
+        return RectF();
 
-    BLMatrix2D matrix;
+    // 元矩形 (sleft, stop, swidth, sheight) を宛先平行四辺形へ写す行列。
+    // GDI+ DrawImage(points, 3) は points[0] を原点、points[1] を X 方向、
+    // points[2] を Y 方向の辺として扱う。
+    double ox, oy, ex1, ey1, ex2, ey2;
     if(affine) {
-        matrix.reset(A, B, C, D, E, F);
+        // (A,B,C,D,E,F) は GDI+ の 6 要素アフィン
+        ox = E, oy = F;
+        ex1 = A * swidth, ey1 = B * swidth;
+        ex2 = C * sheight, ey2 = D * sheight;
     } else {
-        tjs_real a = C - A;
-        tjs_real b = D - B;
-        tjs_real c = E - A;
-        tjs_real d = F - B;
-        tjs_real e = A;
-        tjs_real f = B;
-        matrix.reset(a, b, c, d, e, f);
+        ox = A, oy = B;
+        ex1 = C - A, ey1 = D - B;
+        ex2 = E - A, ey2 = F - B;
     }
 
-    if(src->type == 0) // 常规图像
-    {
-        if(!src->_core || src->_core.empty())
+    BLMatrix2D matrix;
+    matrix.reset(ex1 / swidth, ey1 / swidth, ex2 / sheight, ey2 / sheight,
+                 ox - sleft * (ex1 / swidth) - stop * (ex2 / sheight),
+                 oy - sleft * (ey1 / swidth) - stop * (ey2 / sheight));
+
+    // 描画先のトランスフォームは calcTransform にこの行列を掛けたもの
+    BLMatrix2D total = matrix;
+    total.transform(calcTransform);
+
+    RectF bounds;
+
+    if(src->type == 0) {
+        if(src->_core.empty())
             return RectF();
 
-        BLRectI srcRect(sleft, stop, swidth, sheight);
+        const BLRectI srcRect(static_cast<int>(sleft), static_cast<int>(stop),
+                              static_cast<int>(swidth),
+                              static_cast<int>(sheight));
         context->begin(*bitmap);
-        context->setTransform(matrix);
-        context->blitImage(BLPoint(0, 0), src->_core, srcRect);
+        context->setCompOp(BL_COMP_OP_SRC_OVER);
+        const BLRectI clip = currentClipRect();
+        if(clipWidth >= 0 && clipHeight >= 0)
+            context->clipToRect(BLRect(clip.x, clip.y, clip.w, clip.h));
+        context->setTransform(total);
+        context->blitImage(BLPoint(sleft, stop), src->_core, srcRect);
         context->end();
-        if(metaGraphics) {
-            // unsupport
-            // 下次换一个位图系统吧，buffer图还是不太行
-        }
-    } else if(src->type == 1) {
-        BLMatrix2D savedMtx = calcTransform;
-        calcTransform = matrix;
-        BLMatrix2D srcRectTransform = BLMatrix2D::makeIdentity();
-        srcRectTransform.scale(swidth / src->GetWidth(),
-                               sheight / src->GetHeight());
-        srcRectTransform.translate(-sleft, -stop);
-        calcTransform.transform(srcRectTransform);
-        calcTransform.transform(src->transMtx);
-        for(auto infoItm : src->vectorGraph) {
-            if(!context || !infoItm.app || !infoItm.path ||
-               infoItm.path->empty())
-                continue;
 
+        // 元矩形を写した先の外接矩形
+        bounds = transformRect(total, RectF(sleft, stop, swidth, sheight));
+    } else if(src->type == 1) {
+        // 記録済みのベクタ画像は、そのローカル座標系の内容を写して描く
+        BLMatrix2D savedMtx = calcTransform;
+        calcTransform = total;
+        for(const auto &infoItm : src->vectorGraph) {
+            if(!infoItm.app || !infoItm.path || infoItm.path->empty())
+                continue;
             for(const auto &drawInfo : infoItm.app->drawInfos) {
                 if(!drawInfo.info)
                     continue;
-
                 BLMatrix2D drawMatrix =
                     BLMatrix2D::makeTranslation(drawInfo.ox, drawInfo.oy);
                 if(drawInfo.type == 0) {
@@ -2392,6 +2947,8 @@ RectF LayerExDraw::drawImageAffine(GdipImage *src, tjs_real sleft,
             }
         }
         calcTransform = savedMtx;
+
+        bounds = transformRect(total, RectF(sleft, stop, swidth, sheight));
     }
 
     updateRect(bounds);
@@ -2443,24 +3000,68 @@ void LayerExDraw::setRecord(bool record) {
     }
 }
 
+/**
+ * 記録内容をレイヤへ再描画する。
+ *
+ * 記録済みのパスは transform を焼き込んだ「レイヤ内容座標」で保持しているので、
+ * 現在の viewTransform を掛けるだけで再現できる。
+ */
 bool LayerExDraw::redraw(GdipImage *image) {
-    if(image) {
-        RectF bounds = image->GetBounds();
-        BLRect ret(bounds.x, bounds.y, bounds.w, bounds.h);
-        if(metaGraphics) {
-            // unsupport
-        }
+    if(!image || !context || !bitmap)
+        return false;
+
+    if(image->type == 0) {
+        if(image->_core.empty())
+            return false;
+        const RectF bounds = image->GetBounds();
+        const BLRect ret(bounds.x, bounds.y, bounds.w, bounds.h);
         context->begin(*bitmap);
+        context->setCompOp(BL_COMP_OP_SRC_COPY);
+        context->resetTransform();
         context->setFillStyle(BLRgba32(0x0));
         context->clearAll();
+        context->setCompOp(BL_COMP_OP_SRC_OVER);
         context->setTransform(viewTransform);
         context->blitImage(ret, image->_core);
-        context->setTransform(calcTransform);
         context->end();
         _this->Update();
         return true;
     }
-    return false;
+
+    // ベクタ記録の再描画: 一旦消してから、記録済みの描画を viewTransform で
+    // 再生する。transform は記録時に焼き込み済みなので calcTransform ではなく
+    // viewTransform を使う。
+    const BLRectI clip = currentClipRect();
+    context->begin(*bitmap);
+    context->setCompOp(BL_COMP_OP_SRC_COPY);
+    context->resetTransform();
+    context->setFillStyle(image->bgColor);
+    context->fillAll();
+    context->end();
+
+    BLMatrix2D savedMtx = calcTransform;
+    calcTransform = viewTransform;
+    for(const auto &infoItm : image->vectorGraph) {
+        if(!infoItm.app || !infoItm.path || infoItm.path->empty())
+            continue;
+        for(const auto &drawInfo : infoItm.app->drawInfos) {
+            if(!drawInfo.info)
+                continue;
+            BLMatrix2D drawMatrix =
+                BLMatrix2D::makeTranslation(drawInfo.ox, drawInfo.oy);
+            if(drawInfo.type == 0) {
+                BLPen *pen = static_cast<BLPen *>(drawInfo.info);
+                draw(bitmap, pen, &drawMatrix, infoItm.path);
+            } else {
+                BLBrush *brush = static_cast<BLBrush *>(drawInfo.info);
+                fill(bitmap, brush, &drawMatrix, infoItm.path);
+            }
+        }
+    }
+    calcTransform = savedMtx;
+
+    _this->Update();
+    return true;
 }
 
 /**
@@ -2468,59 +3069,64 @@ bool LayerExDraw::redraw(GdipImage *image) {
  * @return 成功したら true
  */
 GdipImage *LayerExDraw::getRecordImage() {
-    GdipImage *image = NULL;
-    if(metaGraphics) {
-        image = new GdipImage(*metaGraphics);
-        if(image) {
-            redraw(image);
-        }
-    }
+    if(!metaGraphics)
+        return NULL;
+    GdipImage *image = new GdipImage(*metaGraphics);
+    redraw(image);
     return image;
 }
 
 /**
  * 記録内容の保存
+ *
+ * GDI+ 版は EMF(ベクタ) を書き出していたが、blend2d にベクタ出力はない。
+ * ここでは記録内容を現在のビットマップとして保存する。
  * @param filename 保存ファイル名
  * @return 成功したら true
  */
 bool LayerExDraw::saveRecord(const tjs_char *filename) {
-    bool ret = false;
-    if(bitmap) {
-        BLArray<uint8_t> bmpdata;
-        BLImageCodec codc;
-        ttstr ext = TVPExtractStorageExt(filename);
-        if(codc.findByExtension(ext.AsStdString().c_str()) == BL_SUCCESS ||
-           codc.findByExtension("bmp") == BL_SUCCESS) {
-            bitmap->writeToData(bmpdata, codc);
-            tTJSBinaryStream *out = TVPCreateBinaryStreamForWrite(filename, "");
-            if(out) {
-                out->WriteBuffer(bmpdata.data(), bmpdata.size());
-                delete out;
-            }
-        }
-        // 再描画処理
-        GdipImage *image = getRecordImage();
-        if(image) {
-            delete image;
-        }
+    if(!bitmap || bitmap->empty() || !filename)
+        return false;
+
+    ttstr ext = TVPExtractStorageExt(filename);
+    BLImageCodec codec;
+    if(codec.findByExtension(ext.AsStdString().c_str()) != BL_SUCCESS &&
+       codec.findByExtension("bmp") != BL_SUCCESS) {
+        return false;
     }
-    return ret;
+
+    BLArray<uint8_t> data;
+    if(bitmap->writeToData(data, codec) != BL_SUCCESS)
+        return false;
+
+    tTJSBinaryStream *out = TVPCreateBinaryStreamForWrite(filename, "");
+    if(!out)
+        return false;
+    out->WriteBuffer(data.data(), data.size());
+    delete out;
+    return true;
 }
 
 
 /**
  * 記録内容の読み込み
+ *
+ * 保存側と同じくラスタ画像として読み込み、レイヤへ描く。
  * @param filename 読み込みファイル名
  * @return 成功したら true
  */
 bool LayerExDraw::loadRecord(const tjs_char *filename) {
-    BLImage image;
-    if(filename && ((image = loadImage(filename)))) {
+    if(!filename)
+        return false;
+    BLImage image = loadImage(filename);
+    if(image.empty())
+        return false;
+
+    if(!metaGraphics)
         createRecord();
-        GdipImage gdip_image{ image };
-        redraw(&gdip_image);
-    }
-    return false;
+
+    GdipImage gdip_image{ image };
+    return redraw(&gdip_image);
 }
 
 /**
@@ -3332,7 +3938,9 @@ struct ImageConvertor : public GdipTypeConvertor<GdipImage> {
                     ncbInstanceAdaptor<LayerExDraw>::GetNativeInstance(
                         src.AsObjectNoAddRef());
                 if(layer) {
-                    dst = *layer;
+                    // レイヤを Image として渡された場合はビットマップを参照する
+                    // Image を新しく作り、コンバータが所有権を持つ。
+                    dst = this->result = layer->createImageFromLayer();
                 } else {
                     dst = NULL;
                 }

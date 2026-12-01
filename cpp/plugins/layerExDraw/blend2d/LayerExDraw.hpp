@@ -3,12 +3,20 @@
 
 #include "FreeTypeFace.h"
 
-
 #include <blend2d.h>
 
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <memory>
+#include <string>
 #include <vector>
 
 #include "layerExBase.hpp"
+
+// MSVC 的 <cmath> 只在定义 _USE_MATH_DEFINES 时提供 M_PI，这里自备常量，
+// 避免依赖包含顺序。
+static constexpr double kPi = 3.14159265358979323846;
 
 // gdiplus enum
 #define PixelFormatIndexed 0x00010000 // Indexes into a palette
@@ -498,7 +506,7 @@ public:
     }
 
     void Rotate(tjs_real angle, MatrixOrder order = MatrixOrderPrepend) {
-        float rad = angle * M_PI / 180.0f;
+        float rad = angle * kPi / 180.0f;
         rotation += rad;
 
         if(order == MatrixOrderPrepend) {
@@ -514,7 +522,7 @@ public:
 
     void RotateAt(tjs_real angle, const PointF &center,
                   MatrixOrder order = MatrixOrderPrepend) {
-        float rad = angle * M_PI / 180.0f;
+        float rad = angle * kPi / 180.0f;
 
         if(order == MatrixOrderPrepend) {
             _core.translate(-center.x, -center.y);
@@ -630,40 +638,50 @@ class Appearance;
 class GdipImage {
 public:
     int type = 0; // 0:位图 1:矢量图
-    BLMatrix2D transMtx;
     tjs_int width = 0, height = 0;
     // 位图数据
     BLImage _core;
-    // 矢量图数据
+    // 矢量图数据。记录时已经把当时的 Layer transform 烘焙进 path，
+    // 因此所有条目都在同一坐标系里，可以直接整体变换或重放。
     struct Info {
-        Appearance *app;
-        BLPath *path;
+        Appearance *app = nullptr;
+        BLPath *path = nullptr;
+
+        Info() = default;
+        Info(Appearance *a, BLPath *p) : app(a), path(p) {}
+        Info(const Info &orig);
+        Info &operator=(const Info &orig);
+        ~Info() {
+            delete app;
+            delete path;
+        }
     };
     BLRgba32 bgColor;
     std::vector<Info> vectorGraph;
 
-    GdipImage(tjs_int w, tjs_int h) : width(w), height(h) {
-        type = 1;
-        transMtx.reset();
-    }
+    GdipImage(tjs_int w, tjs_int h) : width(w), height(h) { type = 1; }
     GdipImage(BLImage _i) : _core(_i) {
         type = 0;
         width = _i.width();
         height = _i.height();
     }
-
-    GdipImage *Clone() {
-        GdipImage *cloned = nullptr;
-        if(type == 0) {
-            cloned = new GdipImage(_core);
-        } else if(type == 1) {
-            cloned = new GdipImage(width, height);
-            // 深拷贝？
-            cloned->vectorGraph = vectorGraph;
-            cloned->transMtx = transMtx;
+    GdipImage(const GdipImage &orig) :
+        type(orig.type), width(orig.width), height(orig.height),
+        _core(orig._core), bgColor(orig.bgColor),
+        vectorGraph(orig.vectorGraph) {}
+    GdipImage &operator=(const GdipImage &orig) {
+        if(this != &orig) {
+            type = orig.type;
+            width = orig.width;
+            height = orig.height;
+            _core = orig._core;
+            bgColor = orig.bgColor;
+            vectorGraph = orig.vectorGraph;
         }
-        return cloned;
+        return *this;
     }
+
+    GdipImage *Clone() { return new GdipImage(*this); }
 
     RectF GetBounds() {
         if(type == 0) {
@@ -671,17 +689,25 @@ public:
                 return RectF(0, 0, 0, 0);
             return RectF(0, 0, static_cast<tjs_real>(_core.width()),
                          static_cast<tjs_real>(_core.height()));
-        } else if(type == 1) {
+        }
+        if(type == 1) {
             RectF last(0, 0, 0, 0);
-            for(auto itm : vectorGraph) {
-                if(itm.path) {
-                    BLBox bounding(0, 0, 0, 0);
-                    itm.path->getBoundingBox(&bounding);
-                    RectF org = last;
-                    RectF::Union(last, org,
-                                 RectF(bounding.x0, bounding.y0,
-                                       bounding.x1 - bounding.x0,
-                                       bounding.y1 - bounding.y0));
+            bool first = true;
+            for(const auto &itm : vectorGraph) {
+                if(!itm.path || itm.path->empty())
+                    continue;
+                BLBox bounding;
+                if(itm.path->getBoundingBox(&bounding) != BL_SUCCESS)
+                    continue;
+                RectF cur(bounding.x0, bounding.y0, bounding.x1 - bounding.x0,
+                          bounding.y1 - bounding.y0);
+                if(first) {
+                    last = cur;
+                    first = false;
+                } else {
+                    RectF merged;
+                    RectF::Union(merged, last, cur);
+                    last = merged;
                 }
             }
             return last;
@@ -708,9 +734,15 @@ public:
         return 96.0f;
     }
 
-    Status GetLastStatus() { return _core.empty() ? GenericError : Ok; }
+    Status GetLastStatus() {
+        if(type == 1)
+            return Ok;
+        return _core.empty() ? GenericError : Ok;
+    }
 
     tjs_int GetPixelFormat() {
+        if(type == 1)
+            return PixelFormat32bppARGB;
         switch(_core.format()) {
             case BL_FORMAT_PRGB32:
                 return PixelFormat32bppARGB;
@@ -733,38 +765,64 @@ public:
 
     tjs_real GetVerticalResolution() { return 96.0f; }
 
-    Status RotateFlip(RotateFlipType type) {
-        switch(type) {
-            case RotateNoneFlipNone:
-                return Ok;
-            case Rotate90FlipNone: {
-                transMtx = BLMatrix2D::makeRotation(M_PI * 0.5);
+    /**
+     * GDI+ 的 RotateFlipType 只有 0..7 八个不同取值，其余名字都是别名。
+     * 旋转按顺时针、随后再做水平/垂直翻转。
+     */
+    Status RotateFlip(RotateFlipType rft) {
+        if(rft == RotateNoneFlipNone)
+            return Ok;
+        if(rft < RotateNoneFlipNone || rft > Rotate270FlipX)
+            return NotImplemented;
+
+        const int rotation = (int)rft & 3;
+        const bool flipX = ((int)rft & 4) != 0;
+
+        const double sw = static_cast<double>(width);
+        const double sh = static_cast<double>(height);
+
+        BLMatrix2D m;
+        double rw = sw, rh = sh;
+        switch(rotation) {
+            case 0:
+                m.reset(1, 0, 0, 1, 0, 0);
                 break;
-            }
-            case Rotate180FlipNone: {
-                transMtx = BLMatrix2D::makeRotation(M_PI);
+            case 1: // 90°
+                m.reset(0, 1, -1, 0, sh, 0);
+                rw = sh, rh = sw;
                 break;
-            }
-            case Rotate270FlipNone: {
-                transMtx = BLMatrix2D::makeRotation(M_PI * 1.5);
+            case 2: // 180°
+                m.reset(-1, 0, 0, -1, sw, sh);
                 break;
-            }
-            case RotateNoneFlipX: {
-                transMtx = BLMatrix2D::makeScaling(-1, 1);
+            default: // 270°
+                m.reset(0, -1, 1, 0, 0, sw);
+                rw = sh, rh = sw;
                 break;
-            }
-            case Rotate90FlipX: {
-                transMtx = BLMatrix2D::makeRotation(M_PI * 0.5);
-                transMtx.transform(BLMatrix2D::makeScaling(-1, 1));
-                break;
-            }
-            case RotateNoneFlipY: {
-                transMtx = BLMatrix2D::makeScaling(1, -1);
-                break;
-            }
-            default:
-                return NotImplemented;
         }
+        if(flipX) {
+            BLMatrix2D flip(-1, 0, 0, 1, rw, 0);
+            m.transform(flip);
+        }
+
+        if(type == 0) {
+            if(_core.empty())
+                return GenericError;
+            BLImage dst(static_cast<int>(rw), static_cast<int>(rh),
+                        BL_FORMAT_PRGB32);
+            BLContext ctx(dst);
+            ctx.setCompOp(BL_COMP_OP_SRC_COPY);
+            ctx.setTransform(m);
+            ctx.blitImage(BLPoint(0, 0), _core);
+            ctx.end();
+            _core = dst;
+        } else {
+            for(auto &itm : vectorGraph) {
+                if(itm.path)
+                    itm.path->transform(m);
+            }
+        }
+        width = static_cast<tjs_int>(rw);
+        height = static_cast<tjs_int>(rh);
         return Ok;
     }
 };
@@ -938,6 +996,21 @@ protected:
                     tjs_real pw);
 };
 
+// Appearance の完全な型が必要なので、定義はここで行う。
+inline GdipImage::Info::Info(const Info &orig) :
+    app(orig.app ? orig.app->Clone() : nullptr),
+    path(orig.path ? new BLPath(*orig.path) : nullptr) {}
+
+inline GdipImage::Info &GdipImage::Info::operator=(const Info &orig) {
+    if(this != &orig) {
+        delete app;
+        delete path;
+        app = orig.app ? orig.app->Clone() : nullptr;
+        path = orig.path ? new BLPath(*orig.path) : nullptr;
+    }
+    return *this;
+}
+
 /**
  * 描画外観情報
  */
@@ -1028,12 +1101,9 @@ public:
     }
     int getUpdateWhenDraw() { return updateWhenDraw ? 1 : 0; }
 
-    inline operator GdipImage *() const { return new GdipImage(*bitmap); }
-    // inline operator Bitmap*() const { return bitmap; }
-    // inline operator Graphics*() const { return graphics; }
-    inline operator const GdipImage *() const { return new GdipImage(*bitmap); }
-    // inline operator const Bitmap*() const { return bitmap; }
-    // inline operator const Graphics*() const { return graphics; }
+    // GDI+ では Image への暗黙変換が「レイヤのビットマップを参照する Image」を
+    // 返していた。所有権が曖昧になりリークするので、明示的な生成関数にする。
+    GdipImage *createImageFromLayer() const { return new GdipImage(*bitmap); }
 
     template <class T>
     struct BridgeFunctor {
@@ -1079,14 +1149,6 @@ public:
 
 protected:
     /**
-     * パスの更新領域情報を取得
-     * @param app 表示表現
-     * @param path 描画するパス
-     * @return 更新領域情報
-     */
-    RectF getPathExtents(const Appearance *app, const BLPath *path);
-
-    /**
      * パスの描画用下請け処理
      * @param graphics 描画先
      * @param pen 描画用ペン
@@ -1113,6 +1175,26 @@ protected:
      * @return 更新領域情報
      */
     RectF _drawPath(const Appearance *app, const BLPath *path);
+
+    /**
+     * 描画対象へ接続し、clip と現在のトランスフォームを適用する。
+     * BLContext::end() は状態を破棄するため、begin() のたびに呼び直す。
+     */
+    void beginContext(BLImage *target);
+
+    /**
+     * 指定トランスフォームでパスを描画した場合の更新領域を求める。
+     * @param path 対象パス
+     * @param local ローカル変換（描画オフセット）
+     * @param strokeWidth 線幅（塗りは 0）
+     */
+    RectF computePathBounds(const BLPath *path, const BLMatrix2D &local,
+                            double strokeWidth) const;
+
+    /**
+     * 現在の clip 矩形（レイヤ座標）。clip 未設定なら全体。
+     */
+    BLRectI currentClipRect() const;
 
     /**
      * グリフアウトラインの取得

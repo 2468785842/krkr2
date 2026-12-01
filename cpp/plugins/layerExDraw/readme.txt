@@ -3,9 +3,12 @@ Author: わたなべごう
 
 ●これはなに？
 
-Layer クラスに GDI+ による描画機能拡張を行うプラグインです。
+Layer クラスに描画機能拡張を行うプラグインです。
 
 ※LayreExText は本プラグインに統合されました
+
+描画バックエンドは Blend2D（全プラットフォーム共通）です。
+スクリプト側の API 名（GdiPlus.*）と引数の意味は GDI+ 版との互換を保っています。
 
  == 特徴 ==
 
@@ -21,8 +24,17 @@ Layer クラスに GDI+ による描画機能拡張を行うプラグインで�
 ●使い方
 
 manual.tjs 参照
-Windows2000 環境では GDI+ をインストールする必要が
-ある場合があります。
+
+●GDI+ 版との既知の差異
+
+・Pen の alignment / compoundArray / dashCap は未対応（Blend2D に対応機能がない）
+
+・HatchStyle は全 53 種を個別のパターンで近似。GDI+ の固定ピクセルパターンとは
+  一致しない
+
+・record の saveRecord/loadRecord はベクタ(EMF)ではなくラスタ画像として保存・読込
+
+・drawImage で記録済みベクタ画像を描く場合、記録の再現は近似
 
 ●ライセンス
 

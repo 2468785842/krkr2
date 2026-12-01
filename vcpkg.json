@@ -24,10 +24,7 @@
       "description": "Complete runtime and bundled plugins",
       "dependencies": [
         "7zip",
-        {
-          "name": "blend2d",
-          "platform": "!windows"
-        },
+        "blend2d",
         "ffmpeg",
         "freetype",
         {
