@@ -446,8 +446,11 @@ namespace motion::internal::render_detail {
         bool clearEnabled) {
         const unsigned lowNibble =
             static_cast<unsigned>(item.blendMode) & 0x0Fu;
+        // blend mode 6 means "do not draw" in the original renderer; it must be
+        // rejected here as well, otherwise it falls into the direct path and is
+        // composited with the default operation.
         return !clearEnabled && item.visibleAncestorIndex < 0 &&
-            (lowNibble == 0u || lowNibble > 5u);
+            lowNibble != 6u && (lowNibble == 0u || lowNibble > 5u);
     }
 
     std::array<tTVPPointD, 3>

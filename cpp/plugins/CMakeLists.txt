@@ -13,6 +13,8 @@ target_sources(${PROJECT_NAME} PRIVATE
     csvParser.cpp
     layerExMovie.cpp
     layerExBTOA.cpp
+    LayerExRaster.cpp
+    LayerExAreaAverage.cpp
     varfile.cpp
     saveStruct.cpp
     getabout.cpp
@@ -24,6 +26,8 @@ target_sources(${PROJECT_NAME} PRIVATE
     fftgraph.cpp
     LayerExBase.cpp
     xp3filter.cpp
+    util_generic.cpp
+    lzfs.cpp
 )
 
 target_include_directories(${PROJECT_NAME} PUBLIC
@@ -63,18 +67,22 @@ add_subdirectory(psbfile)
 add_subdirectory(layerExDraw)
 add_subdirectory(motionplayer)
 
-#add_subdirectory(json)
+add_subdirectory(json)
 add_subdirectory(fstat)
 #add_subdirectory(steam)
 #add_subdirectory(DrawDeviceForSteam)
 target_link_libraries(${PROJECT_NAME} PUBLIC
-    "$<LINK_LIBRARY:WHOLE_ARCHIVE,psbfile,layerExDraw,motionplayer,fstat>"
+    "$<LINK_LIBRARY:WHOLE_ARCHIVE,psbfile,layerExDraw,motionplayer,json,fstat>"
 )
 add_library(krkr2plugin INTERFACE)
 target_link_libraries(krkr2plugin INTERFACE "$<LINK_LIBRARY:WHOLE_ARCHIVE,krkr2plugin_impl>")
 
 find_package(fmt CONFIG REQUIRED)
 target_link_libraries(${PROJECT_NAME} PRIVATE fmt::fmt)
+
+# lzfs decodes LZ4 frames while reading; lz4 is already a manifest dependency.
+find_package(lz4 CONFIG REQUIRED)
+target_link_libraries(${PROJECT_NAME} PUBLIC lz4::lz4)
 
 # The built-in plugin target and large plugin libraries all include the same
 # stable TJS headers, so they share the PCH helper. psdfile is optional.

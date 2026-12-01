@@ -39,7 +39,7 @@
 | layerExMovie.dll       | https://github.com/krkrz/krkrz/tree/last_hodgepodge_repository/src/plugins/win32/layerExMovie           |
 | layerExRaster.dll      | https://github.com/wtnbgo/layerExRaster                                                                 |
 | layerExShimmer.dll     | http://keepcreating.g2.xrea.com/krkrplugins/ShimmerPlugin/layerExShimmer.zip                            |
-| lzfs.dll               | nan                                                                                                     |
+| lzfs.dll               | 参考 https://github.com/krkrsdl3/krkrsdl3/blob/main/plugins/lzfs.cpp（原 DLL 无公开源码）                  |
 | minizip.dll            | https://github.com/wtnbgo/minizip                                                                       |
 | motionplayer.dll       | nan                                                                                                     |
 | multiimage.dll         | nan                                                                                                     |
@@ -48,7 +48,7 @@
 | scriptsEx.dll          | https://github.com/wtnbgo/scriptsEx                                                                     |
 | shrinkCopy.dll         | https://github.com/wtnbgo/shrinkCopy                                                                    |
 | sqlite3.dll            | https://github.com/krkrz/krkrz/tree/last_hodgepodge_repository/src/plugins/win32/sqlite3                |
-| util_generic.dll       | nan                                                                                                     |
+| util_generic.dll       | 参考 https://github.com/krkrsdl3/krkrsdl3/blob/main/plugins/util_generic.cpp（原 DLL 无公开源码）          |
 | util_graph.dll         | nan                                                                                                     |
 | util_system.dll        | nan                                                                                                     |
 | varfile.dll            | https://github.com/wtnbgo/varfile                                                                       |

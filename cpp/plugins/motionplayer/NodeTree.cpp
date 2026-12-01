@@ -172,21 +172,36 @@ namespace motion::detail {
             if(auto v = nodeTreePsbNumber(psbNode, "groundCorrection"))
                 node.groundCorrection = (*v != 0.0);
 
-            // "transformOrder" → 4 ints (node+84..96, default [0,1,2,3])
-            if(auto toList = nodeTreePsbList(psbNode, "transformOrder")) {
-                for(int i = 0; i < 4 && i < static_cast<int>(toList->size());
-                    ++i) {
-                    if(auto v = std::dynamic_pointer_cast<PSB::PSBNumber>(
-                           (*toList)[i])) {
-                        switch(v->numberType) {
-                            case PSB::PSBNumberType::Int:
-                                node.transformOrder[i] = v->getValue<int>();
-                                break;
-                            default:
-                                node.transformOrder[i] =
-                                    static_cast<int>(v->getValue<tjs_int64>());
-                                break;
-                        }
+            // "transformOrder" → 4 ints (node+84..96, default [0,1,2,3]).
+            // Only a 4-element list is authoritative, and out-of-range entries
+            // keep the default so a bad export cannot scramble the matrix
+            // composition order.
+            if(auto toList = nodeTreePsbList(psbNode, "transformOrder");
+               toList && toList->size() == 4) {
+                for(int i = 0; i < 4; ++i) {
+                    const auto v = std::dynamic_pointer_cast<PSB::PSBNumber>(
+                        (*toList)[i]);
+                    if(!v) {
+                        continue;
+                    }
+                    double numericValue = 0.0;
+                    switch(v->numberType) {
+                        case PSB::PSBNumberType::Int:
+                            numericValue = v->getValue<int>();
+                            break;
+                        case PSB::PSBNumberType::Long:
+                            numericValue = v->getValue<tjs_int64>();
+                            break;
+                        case PSB::PSBNumberType::Float:
+                            numericValue = v->getValue<float>();
+                            break;
+                        case PSB::PSBNumberType::Double:
+                            numericValue = v->getValue<double>();
+                            break;
+                    }
+                    const int order = static_cast<int>(numericValue);
+                    if(order >= 0 && order <= 3) {
+                        node.transformOrder[i] = order;
                     }
                 }
             }

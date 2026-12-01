@@ -17,16 +17,26 @@
 
 | 状态 | 数量 | 模块 |
 |---|---|---|
-| 等价 | 5 | getSample、wutcwf、getabout、EmotePlayer（装载壳，功能已内建）、LayerExBase（基类，当前无人使用） |
-| 部分等价 | 12 | KAGParserEx、saveStruct、varfile、layerExMovie、layerExPerspective、layerExBTOA、csvParser、addFont、scriptsEx、xp3filter、dirlist、fstat |
+| 等价 | 6 | getSample、wutcwf、getabout、EmotePlayer（装载壳，功能已内建）、layerExBTOA（8/8 方法，代码级等价）、LayerExBase（基类，当前无人使用） |
+| 部分等价 | 11 | KAGParserEx、saveStruct、varfile、layerExMovie、layerExPerspective、csvParser、addFont、scriptsEx、xp3filter、dirlist、fstat |
 | 大面积降级 | 3 | windowEx、psdfile（`psd://` 子功能损坏）、TextRender（本地新增，能力受限） |
-| 桩实现 | 4 | json、steam、fftgraph、win32dialog |
+| 桩实现 | 3 | steam、fftgraph、win32dialog |
 | 未编译 | 1 | DrawDeviceForSteam |
+
+2026-12-01 补齐的条目（原表为“本地缺失”，见 [krkrsdl3 对照](#krkrsdl3-对照本地缺失与可参考的实现)）：
+
+| 新增模块 | 来源 | 状态 |
+|---|---|---|
+| json（`evalJSON`/`evalJSONStorage`/`saveJSON`/`toJSONString`） | 重写，语义对照 wamsoft/json 与 krkrsdl3/json.cpp | 已编译，纯函数层单测通过；TJS 绑定层未实跑 |
+| util_generic（`Digest.sha256`、`tpdm*`） | krkrsdl3/util_generic.cpp | 已编译，单测覆盖 SHA-256 向量；字符串按 UTF-16LE 字节哈希以与旧 DLL 一致 |
+| lzfs（LZ4 frame 存储媒体） | krkrsdl3/lzfs.cpp（改用 `LZ4F_decompress`） | 已编译，单测覆盖往返/截断/非 LZ4 |
+| LayerExRaster（`Layer.copyRaster`） | krkrsdl3/LayerExRaster.cpp | 已编译，仅软件渲染后端可用（GPU 后端无 `_buffer` 时抛异常） |
+| LayerExAreaAverage（`Layer.stretchCopyAA`） | krkrsdl3/LayerExAreaAverage.cpp | 已编译，定点算法照搬上游 |
 
 最需要优先处理的问题：
 
-1. **`json`、`steam`、`fftgraph`、`win32dialog` 是桩**：`json` 的四个函数把入参原样返回，
-   `steam` 返回假数据（`getDLCCount()==2` 之类会让游戏误判 DLC），`fftgraph` 只定义一个空函数，
+1. **`steam`、`fftgraph`、`win32dialog` 仍是桩**：`steam` 返回假数据
+   （`getDLCCount()==2` 之类会让游戏误判 DLC），`fftgraph` 只定义一个空函数，
    `win32dialog` 只剩一个签名和返回值都改过的 `messageBox`。
 2. **`windowEx` 名称齐全但行为基本为空**：`minimize`/`maximize`/`showRestore` 直接
    `return TJS_S_OK`，`maximized` 恒 true、`minimized` 恒 false、`getDoubleClickTime` 恒 -1，
@@ -80,16 +90,19 @@
 
 ### 不可用或桩实现
 
-#### json（未编译）
+#### json（已实现，2026-12-01）
 
-上游 API 面就是 `evalJSON`、`evalJSONStorage`、`saveJSON`、`toJSONString` 四个函数
-（`out/upstream/json/Main.cpp:989-992`），本地同名注册（`cpp/plugins/json/jsonPlugin.cpp:98-103`）
-但实现是占位：`evalJSON` 把字符串原样返回，`saveJSON`/`toJSONString` 用 `AsStringNoAddRef()`
-代替序列化，`newline` 参数读出后丢弃。上游的 `\uXXXX` 转义、注释/单引号/无引号键、
-整数与浮点区分、缩进与 CRLF 选择全部缺失。
+原实现的四个函数把入参原样返回且引用了不存在的 `TVPLoadText`，无法编译。
+现已重写：`cpp/plugins/json/jsonFormat.{h,cpp}` 是不依赖引擎的解析/序列化层
+（`nlohmann::ordered_json`，保留成员顺序），`cpp/plugins/json/jsonPlugin.cpp` 只做
+TJS 值转换与 `TVPCreateStream`/`TVPCreateTextStreamForRead` 读写，并已在
+`cpp/plugins/CMakeLists.txt:70` 重新启用。
 
-即使打开 `add_subdirectory(json)` 也编译不过：`jsonPlugin.cpp:42`、`:70` 调用的
-`TVPLoadText`/`TVPSaveText` 在本地引擎中不存在（全仓仅这两处引用）。结论：**桩 + 不可编译**。
+语义对齐上游 `out/upstream/json/Main.cpp`：`\uXXXX`/`\xNN`、`#`/`//`/`/* */` 注释、
+单引号与无引号键（限 `true/false/null/void`）、`:`/`=`/`=>`、`,`/`;` 分隔、空列与尾逗号、
+整数与浮点区分、Real 去前导 `+`、1 空格缩进与 CRLF/LF。已知与上游的文本级差异：
+`{}`/`[]` 不再输出空行、Real 用最短往返表示而非 `%.15g`、`1e5` 仍按上游怪癖解析成整数 1。
+纯函数层有 8 个 Catch2 用例；TJS 绑定层只有编译与链接证据，未实跑脚本。
 
 #### steam（未编译）
 
@@ -202,15 +215,19 @@ getSlices/getGuides/getBlend/getLayerComp/clearStorageCache。缺失：保存与
 
 #### layerExBTOA
 
-上游 8 个方法，本地只实现 `clipAlphaRect`（`cpp/plugins/layerExBTOA.cpp:139` 唯一注册）。
-缺失：`copyRightBlueToLeftAlpha`、`copyBottomBlueToTopAlpha`、`fillAlpha`、`copyAlphaToProvince`、
-`overwrapRect`、`fillByProvince`、`fillToProvince`。影响：`readme.txt` 与 `Movie.patch` 的
-alpha 视频方案（右/下半区蓝通道作 α）完全不可用，province 图像流程调用时 TJS 抛 member not found。
+2026-12-01 已补齐上游全部 8 个方法（`cpp/plugins/layerExBTOA.cpp:574-581` 注册）：
+`copyRightBlueToLeftAlpha`、`copyBottomBlueToTopAlpha`、`fillAlpha`、`copyAlphaToProvince`、
+`clipAlphaRect`、`overwrapRect`、`fillByProvince`、`fillToProvince`。
+移植来源为 `out/upstream/layerExBTOA/Main.cpp:139-693`，算法（含定点透明度运算、
+province 匹配规则、`fillToProvince` 返回 `[minx,miny,w,h]`）逐段照搬。
 
-`clipAlphaRect` 内部也有分歧：裁剪区为空时本地静默返回 `TJS_S_OK`（`:59-60`）而上游抛
-`"dest must be Layer."`；本地先快照源 mask 再写（`:74-93`）以兼容 `assignImages` 共享存储与 GPU 读回，
-上游就地读写；`update` 矩形本地加上了 `imageLeft/Top` 偏移（`:130-134`），上游用裁剪相对坐标。
-这些是有意的安全化处理，已在 [插件来源](plugins.md) 记为当前契约。
+与上游的有意差异：裁剪区一律钳到图像边界（上游会越界读写）、空裁剪区返回
+`TJS_S_OK` 空操作（上游抛异常）、坐标差用 `tjs_int64` 避免极端坐标溢出、
+`overwrapRect` 与上游一样不调用 `update`。`clipAlphaRect` 的既有实现未改动，
+其契约仍见 [插件来源](plugins.md)。
+
+GPU 后端：`layerExBase_GL` 只在软件渲染时提供 `_buffer`，新增方法在 buffer 为空时抛异常
+而不是解引用空指针。
 
 #### fstat
 
@@ -361,6 +378,71 @@ wamsoft 无对应仓库，参照只有示例 `xp3dec`/`xp3enc`。本地是上游
   真正在用的是 `cpp/plugins/layerExBase.hpp`：`layerExBase`（属性反射版）与 `layerExBase_GL`
   （原生实例版，**仅在软件渲染时提供 buffer/pitch**，`layerExBase.hpp:167-170`）。
 
+## krkrsdl3 对照：本地缺失与可参考的实现
+
+[krkrsdl3/krkrsdl3](https://github.com/krkrsdl3/krkrsdl3) `c774f5e`（2026-11-24）是另一个
+SDL3 跨平台移植，`plugins/` 下的代码已去掉大量 Win32/DirectX 依赖，**参考价值高于原始 Windows 插件**：
+同为目标平台，移植手法（渲染、归档、存储、音频接缝）可以直接比对。
+
+### 本仓库完全没有的模块
+
+下表路径相对 `out/upstream/krkrsdl3/`（浅克隆，只取了 `plugins/`）。
+
+| 模块 | 实际作用（据源码） | 参考文件 | 依赖 | 优先级 |
+|---|---|---|---|---|
+| extrans | 5 种转场 wave/mosaic/turn/rotate/ripple，用 `transhandler.h` + provider 注册 | `plugins/extrans/`（16 文件 533KB） | 无（本地已有 `TVPAddTransHandlerProvider`，`cpp/core/visual/TransIntf.cpp:289`） | 高 |
+| extNagano | 12 种转场：3duniversal/blurfade/scanline/zoomfade/rgbfade/spin/flutter/book/imagewipe/honeyturn/morphing/multiripple；已去 tp_stub | `plugins/extNagano/`（26 文件 199KB） | 同上 | 高 |
+| AlphaMovie | `.amv` 带 alpha 视频：自解 JPEG（内建 IJG 表）+ zlib，逐帧写 Layer；API 为 `open/play/stop/isPlaying/clear/showNextImage/setPosition/setNextMovieFile` + `frame/loop/numOfFrame/…` | `plugins/AlphaMovie.cpp`（2089 行） | zlib（已有） | 高 |
+| util_generic | `Digest.sha256` 等小工具；krkrsdl3 注释称部分游戏的 `patch.tjs` 会用它算资源键 | `plugins/util_generic.cpp`（94 行） | sha256 实现 | **已实现（2026-12-01）** |
+| lzfs | 注册存储媒体，读取时透明识别并解 LZ4 frame | `plugins/lzfs.cpp`（393 行） | lz4（已有） | **已实现（2026-12-01）** |
+| LayerExImage | `lut/light/colorize/modulate/noise/generateWhiteNoise` | `plugins/LayerExImage.cpp`（475 行） | 无（内嵌 CxImage 算法） | 中高 |
+| LayerExRaster | `copyRaster`（波纹折射式拷贝） | `plugins/LayerExRaster.cpp`（117 行） | 无 | **已实现（2026-12-01）** |
+| LayerExAreaAverage | `stretchCopyAA`（定点面积平均缩放） | `plugins/LayerExAreaAverage.cpp`（231 行） | 无 | **已实现（2026-12-01）** |
+| shrinkCopy | `Layer.shrinkCopy` / `shrinkCopyFast` | `plugins/shrinkCopy.cpp`（580 行） | 无 | 中 |
+| sqlite3 | `sqlite3` 类 + `xp3_vfs`（直接以 XP3 为 VFS 开库） | `plugins/sqlite3/`（7 文件，含 4.7MB `sqlite3.c`） | sqlite3 合并源码 | 中 |
+| Kirikiroid2 | 兼容层：`_str_ord`、`Storages.setTextEncoding`、TAR/ZIP/7Z 归档、JPEG/PNG/WebP/BPG 加载器 | `plugins/Kirikiroid2/`（123 文件 1.4MB） | 归档与图像格式本地均已内建 | 中（只差两个符号） |
+| LayerExSave | 上游保存图层为图像；**krkrsdl3 里是 0 字节空文件** | — | — | 低（改用 wamsoft/layerExSave） |
+| expat | XML 解析；krkrsdl3 只是空模块，真实现在 wamsoft/expat | `plugins/expat.cpp`（15 行） | — | 低 |
+| gfxEffect / gfxFire | 火焰等特效；krkrsdl3 是 12 行桩（只定义空 `gfxFire` 类） | `plugins/gfxEffect.cpp` | — | 低 |
+| ExtKAGParser | 另一套 KAG 解析器（138KB），会替换全局 `KAGParser` | `plugins/ExtKAGParser/` | — | 低（仅当游戏显式链接） |
+| KAGParserExb | 同上，KAGParserEx 的变体（105KB） | `plugins/KAGParserExb/` | — | 低 |
+| PackinOne | 把多个插件打包进一个 DLL 的发行工具 | `plugins/PackinOne.cpp` | — | 不需要 |
+| autotest | 测试宿主脚本接口（`AutoTest.capture/pump/click/tapKey…`） | `plugins/autotest.cpp` | — | 不需要（本仓库有 `tests/` 与 game-smoke） |
+| DrawDeviceD2D / DrawDeviceD3D | Direct2D / D3D 绘制设备 + D3DEmotePlayer | `plugins/DrawDeviceD2D/`、`DrawDeviceD3D/` | Windows 专属 | 不需要 |
+| wuvorbis / wuopus / wuffmpeg | Vorbis / Opus / FFmpeg 音频解码插件 | `plugins/wu*.cpp` | — | 不需要（引擎已内建同级实现） |
+
+关于 `wu*`：本地 `cpp/core/sound/VorbisWaveDecoder.cpp:316` 直接定义 `OpusWaveDecoder`，
+`FFWaveDecoder.cpp` 覆盖 FFmpeg，`TVPCreateWaveDecoder` 从注册表尾部反向查找
+（`cpp/core/sound/WaveIntf.cpp:750-766`），三者能力已与插件等价。
+
+### 本仓库有、但 krkrsdl3 的实现更完整
+
+行数对照（含空行，未逐项核对完整性，仅用于定位参考实现）：
+
+| 模块 | 本地 | krkrsdl3 | 说明 |
+|---|---|---|---|
+| json | 103 行桩，未编译 | `json.cpp` 1380 行 | **已重写（2026-12-01）**：`jsonFormat.cpp` + TJS 绑定层，nlohmann 后端 |
+| win32dialog | 12 行 messageBox | `win32dialog.cpp` 2305 行 | 模板对话框与控件实现 |
+| TextRender | 1118 行（缺竖排/ruby） | `textrender.cpp` 2705 行 | |
+| LayerExBTOA | 139 行，1/8 方法 | `LayerExBTOA.cpp` 470 行 | 已核实注册 6 个方法，仍缺 `overwrapRect`、`fillToProvince` |
+| windowEx | 1591 行，大面积空实现 | `windowEx.cpp` 1309 行 | 同样有未实现项，可对照其 SDL 映射写法 |
+| saveStruct / fstat / LayerExMovie | 398 / 1025 / 342 行 | 450 / 1052 / 353 行 | |
+
+### 建议顺序
+
+1. `util_generic`（`Digest.sha256`）、`lzfs`、Kirikiroid2 的两个兼容符号（`_str_ord`、`Storages.setTextEncoding`）：
+   成本最低，且能直接消除 `Plugins.link` 后的“函数不存在”类报错。
+2. `extrans` + `extNagano`：游戏里 `trans` 指定未注册的转场名会直接失败，覆盖面最大，引擎侧 API 已就绪。
+3. `AlphaMovie`：既补一种真实格式，也是 `layerExMovie` 左右分割 α 失效的替代路径。
+4. `LayerExImage`/`LayerExRaster`/`LayerExAreaAverage`/`shrinkCopy`：纯 CPU 图层操作，可复用 `layerExBase.hpp` 与 `LayerIntf.h`。
+5. 用 krkrsdl3 的 `json`、`win32dialog`、`textrender` 替换本地桩/残缺实现。
+6. `sqlite3` + `xp3_vfs` 视游戏样本需要再评估。
+
+引入前必须逐文件核对许可：仓库根 `LICENSE` 是吉里吉里许可（BSD 风格，保留版权声明即可再分发），
+但部分文件带独立来源——`AlphaMovie.cpp` 含 IJG JPEG/CxImage 代码、`LayerExImage.cpp` 源自
+CxImage 5.99c、`extNagano` 是 Ghidra 重建的双许可（吉里吉里 + GPL）。按本仓库
+[外部参考](upstream.md) 的约定，引用时记录来源提交、文件与原许可。
+
 ## 跨插件共性问题
 
 1. **“失败即成功”**：`fstat.truncateFile`、`json.saveJSON`、`steam.*`、`windowEx.getDoubleClickTime`
@@ -433,17 +515,28 @@ SDL3 + GTK3 已覆盖对话框，增加依赖与收益不匹配。
 1. **先修正确性 bug**（不涉及新能力）：`psdfile` 的 `psd://` 返回错误流与存储键解析、
    `varfile` 写回、`saveStruct` 的 `nullptr`/UTF-16/缓冲区越界、`fstat.moveFile` 可能删源、
    `xp3filter` 的加锁与 `add` 派发。
-2. **再做“静默假成功”清理**：`fstat` 的桩方法、`json`（要么实现要么不注册）、
-   `steam` 的假 DLC 数据（会误导游戏分支）。
+2. **再做“静默假成功”清理**：`fstat` 的桩方法、`steam` 的假 DLC 数据（会误导游戏分支）。
 3. **引擎能力建设**：窗口控制面 + 事件通道，收益覆盖 windowEx、Pad、覆盖层多个插件。
-4. **再谈补齐**：layerExBTOA 其余 7 个方法（纯 C 算法，成本低）、KAGParserEx 的 4 个扩展、
-   scriptsEx 的 bitap、fftgraph 的 FFT。
+4. **再谈补齐**：KAGParserEx 的 4 个扩展、scriptsEx 的 bitap、fftgraph 的 FFT。
 5. **最后评估**：psdfile 重建到新 psdparse、TextRender 的 shaping/竖排、win32dialog 的通用对话框。
+
+已完成于 2026-12-01 的条目：`json` 重写、`layerExBTOA` 补齐 8 个方法、
+`util_generic`/`lzfs`/`LayerExRaster`/`LayerExAreaAverage` 首次实现；
+motionplayer 的 PSB 元数据层级、`transformOrder`、timeline `lastTime`、
+`blendMode==6` 过滤与若干 API 缺口，见
+[motionplayer 对照修复](../../.agents/notes/implemented/bug-fix/2026-12-01-motionplayer-krkrsdl3-alignment.md)。
 
 ## 验证缺口
 
-本页全部结论来自静态阅读，**没有编译、没有运行时测试**。以下条目必须实测才能定论：
+本页结论来自静态阅读与构建；2026-12-01 补齐的模块只做了纯函数层单测与整体构建，
+**没有脚本级或游戏级实跑**。以下条目仍须实测才能定论：
 
+- 新增 `json`/`util_generic`/`lzfs`/`LayerExRaster`/`LayerExAreaAverage` 的 TJS 注册与调用
+  （单测只覆盖不依赖引擎的纯函数层）。
+- `layerExBTOA` 其余 7 个方法在真实图层上的像素结果（尤其 province 与 `overwrapRect`）。
+- motionplayer 修复后的 emote 路径（变量/时间线/五官）需要能解析的 E-mote PSB；
+  仓库自带的 `tests/data/emote/e-mote3.0バニラパジャマa.psb` 目前 `psbfile` 解析失败，
+  原因未定位。
 - windowEx 的空实现是否被某些游戏实际调用（缺窗口事件时游戏可能根本不走这些 API）。
 - `psd://` 图层流在真实 PSD 上的表现，以及 16bit PSD 的字节序分支。
 - layerExMovie 的 `alpha=true` 是否在所有样本上都退化为不透明（结论依赖 `CopyColor` 语义与 shader 行为）。

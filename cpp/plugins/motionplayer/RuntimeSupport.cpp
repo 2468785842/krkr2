@@ -552,6 +552,7 @@ namespace motion::detail {
                              *label);
                 TimelineControlBinding binding;
                 binding.label = *label;
+                double derivedLastTime = -1.0;
                 binding.loopBegin =
                     dictionaryNumber(dic, { "loopBegin" }).value_or(-1.0);
                 binding.loopEnd =
@@ -620,11 +621,20 @@ namespace motion::detail {
                         }
 
                         if(!track.frames.empty()) {
-                            binding.lastTime = std::max(
-                                binding.lastTime, track.frames.back().time);
+                            derivedLastTime =
+                                std::max(derivedLastTime,
+                                         std::ceil(track.frames.back().time) -
+                                             1.0);
                             binding.tracks.push_back(std::move(track));
                         }
                     }
+                }
+
+                // An explicit lastTime wins. Only derive one from the frame
+                // times when the PSB omits it and there is no loop range.
+                if(binding.lastTime < 0 &&
+                   !(binding.loopBegin >= 0 && binding.loopEnd > binding.loopBegin)) {
+                    binding.lastTime = derivedLastTime;
                 }
 
                 snapshot.timelineControlByLabel[*label] = std::move(binding);
@@ -823,44 +833,53 @@ namespace motion::detail {
                       });
         }
 
+        // e-mote 3 writes every controller list directly under "metadata"
+        // (only chara/motion live in "metadata/base"); older exports keep the
+        // whole block under "metadata/base". Pick whichever level carries the
+        // lists, and fall back to "metadata" so a PSB with none stays a no-op.
+        // Defined below the anonymous namespace so tests can pin the policy.
+
         void collectControlMetadata(MotionSnapshot &snapshot) {
+            const auto metadata =
+                navigateDictionaryPath(snapshot.root, "metadata");
             const auto base =
                 navigateDictionaryPath(snapshot.root, "metadata/base");
-            if(!base) {
+            const auto source = resolveControlMetadataSource(metadata, base);
+            if(!source) {
                 return;
             }
 
-            collectVariableListMetadata(base, snapshot);
+            collectVariableListMetadata(source, snapshot);
             collectControlBindings(
-                base, "bustControl", 0,
+                source, "bustControl", 0,
                 { { "var_lr", "var_lr" }, { "var_ud", "var_ud" } }, snapshot);
-            collectControlBindings(base, "hairControl", 1,
+            collectControlBindings(source, "hairControl", 1,
                                    { { "var_lr", "var_lr" },
                                      { "var_lrm", "var_lrm" },
                                      { "var_ud", "var_ud" } },
                                    snapshot);
-            collectControlBindings(base, "partsControl", 2,
+            collectControlBindings(source, "partsControl", 2,
                                    { { "var_lr", "var_lr" },
                                      { "var_lrm", "var_lrm" },
                                      { "var_ud", "var_ud" } },
                                    snapshot);
-            collectControlBindings(base, "loopControl", 3,
+            collectControlBindings(source, "loopControl", 3,
                                    { { "var_loop", "var_loop" } }, snapshot);
-            collectControlBindings(base, "eyeControl", 4,
+            collectControlBindings(source, "eyeControl", 4,
                                    { { "label", "label" } }, snapshot);
-            collectControlBindings(base, "eyebrowControl", 5,
+            collectControlBindings(source, "eyebrowControl", 5,
                                    { { "label", "label" } }, snapshot);
             collectControlBindings(
-                base, "mouthControl", 6,
+                source, "mouthControl", 6,
                 { { "label", "label" }, { "talkLabel", "talkLabel" } },
                 snapshot);
-            collectControlBindings(base, "transitionControl", 7,
+            collectControlBindings(source, "transitionControl", 7,
                                    { { "label", "label" } }, snapshot);
-            collectSelectorControlMetadata(base, snapshot);
-            collectClampControlMetadata(base, snapshot);
-            collectMirrorControlMetadata(base, snapshot);
-            collectInstantVariableList(base, snapshot);
-            collectTimelineControlMetadata(base, snapshot);
+            collectSelectorControlMetadata(source, snapshot);
+            collectClampControlMetadata(source, snapshot);
+            collectMirrorControlMetadata(source, snapshot);
+            collectInstantVariableList(source, snapshot);
+            collectTimelineControlMetadata(source, snapshot);
             buildFixedControllerOutputOrder(snapshot);
         }
 
@@ -1276,6 +1295,29 @@ namespace motion::detail {
         }
 
     } // namespace
+
+    std::shared_ptr<const PSB::PSBDictionary>
+    resolveControlMetadataSource(
+        const std::shared_ptr<const PSB::PSBDictionary> &metadata,
+        const std::shared_ptr<const PSB::PSBDictionary> &base) {
+        if(!metadata) {
+            return nullptr;
+        }
+
+        static const char *const controlKeys[] = {
+            "variableList",    "instantVariableList", "timelineControl",
+            "selectorControl", "clampControl",        "mirrorControl",
+            "bustControl",     "hairControl",         "partsControl",
+            "loopControl",     "eyeControl",          "eyebrowControl",
+            "mouthControl",    "transitionControl",
+        };
+        for(const char *key : controlKeys) {
+            if((*metadata)[key] != nullptr) {
+                return metadata;
+            }
+        }
+        return base ? base : metadata;
+    }
 
     void ensureRootNodeLike_0x6CED30(PlayerRuntime &runtime) {
         if(!runtime.nodes.empty()) {

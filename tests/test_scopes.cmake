@@ -32,7 +32,10 @@ set(KRKR2_TEST_DIRS_full
     core/movie
     core/tjs2
     core/visual
+    plugins/json
+    plugins/motionplayer
     plugins/psbfile
+    plugins/util_generic
 )
 
 function(krkr2_add_test_directories scope)

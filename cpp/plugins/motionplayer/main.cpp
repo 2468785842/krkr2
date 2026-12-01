@@ -298,6 +298,13 @@ NCB_REGISTER_CLASS(Player) {
 NCB_REGISTER_SUBCLASS_DELAY(EmotePlayer) {
     NCB_CONSTRUCTOR((ResourceManager));
 
+    // Timeline play flags are class constants on the player classes in the
+    // original plugin, not only on the D3D module.
+    Variant(TJS_W("TimelinePlayFlagParallel"),
+            (tjs_int)TimelinePlayFlagParallel);
+    Variant(TJS_W("TimelinePlayFlagDifference"),
+            (tjs_int)TimelinePlayFlagSequential);
+
     // Properties
     NCB_PROPERTY_RO(module, getModule);
     NCB_PROPERTY(completionType, getCompletionType, setCompletionType);
@@ -316,6 +323,7 @@ NCB_REGISTER_SUBCLASS_DELAY(EmotePlayer) {
     NCB_PROPERTY(smoothing, getSmoothing, setSmoothing);
     NCB_PROPERTY(meshDivisionRatio, getMeshDivisionRatio, setMeshDivisionRatio);
     NCB_PROPERTY(queing, getQueuing, setQueuing); // original typo preserved
+    NCB_PROPERTY(queuing, getQueuing, setQueuing); // alias used by scripts
     NCB_PROPERTY(hairScale, getHairScale, setHairScale);
     NCB_PROPERTY(partsScale, getPartsScale, setPartsScale);
     NCB_PROPERTY(bustScale, getBustScale, setBustScale);
@@ -405,6 +413,7 @@ NCB_REGISTER_SUBCLASS(ResourceManager) {
     NCB_METHOD(load);
     NCB_METHOD(loadSource);
     NCB_METHOD(unload);
+    NCB_METHOD(unloadAll);
     NCB_METHOD(clearCache);
     NCB_METHOD(findSource);
     NCB_METHOD(requireLayerId);
@@ -421,9 +430,49 @@ NCB_REGISTER_SUBCLASS(ResourceManager) {
 // Motion top-level class with constants and subclasses
 // ============================================================
 
-class Motion {};
+class Motion {
+public:
+    // Scripts probe D3D availability before choosing a drawing path
+    // (`if(Motion.getD3DAvailable()) ...`). This build always reports the
+    // software/GL path, so availability is constant true and the enable flag is
+    // only a script-visible switch.
+    static tjs_error getD3DAvailableStatic(tTJSVariant *result, tjs_int,
+                                           tTJSVariant **,
+                                           iTJSDispatch2 *) {
+        if(result) {
+            *result = true;
+        }
+        return TJS_S_OK;
+    }
+
+    static tjs_error getEnableD3DStatic(tTJSVariant *result, tjs_int,
+                                        tTJSVariant **, iTJSDispatch2 *) {
+        if(result) {
+            *result = _enableD3D;
+        }
+        return TJS_S_OK;
+    }
+
+    static tjs_error setEnableD3DStatic(tTJSVariant *, tjs_int numparams,
+                                        tTJSVariant **param,
+                                        iTJSDispatch2 *) {
+        if(numparams < 1) {
+            return TJS_E_BADPARAMCOUNT;
+        }
+        _enableD3D = static_cast<tjs_int>(*param[0]) != 0;
+        return TJS_S_OK;
+    }
+
+private:
+    inline static bool _enableD3D = false;
+};
 
 NCB_REGISTER_CLASS(Motion) {
+    RawCallback(TJS_W("getD3DAvailable"), &Motion::getD3DAvailableStatic,
+                TJS_STATICMEMBER);
+    RawCallback(TJS_W("enableD3D"), &Motion::getEnableD3DStatic,
+                &Motion::setEnableD3DStatic, TJS_STATICMEMBER);
+
     // Subclasses (Player registered as top-level class, aliased in
     // PostRegistCallback)
     NCB_SUBCLASS(ResourceManager, ResourceManager);
@@ -567,6 +616,10 @@ NCB_REGISTER_CLASS(D3DEmoteModule) {
     Variant(TJS_W("TimelinePlayFlagParallel"),
             (tjs_int)TimelinePlayFlagParallel);
     Variant(TJS_W("TimelinePlayFlagSequential"),
+            (tjs_int)TimelinePlayFlagSequential);
+    // The original plugin names the value 2 flag "Difference"; keep both names
+    // because scripts and manual.tjs use either spelling.
+    Variant(TJS_W("TimelinePlayFlagDifference"),
             (tjs_int)TimelinePlayFlagSequential);
 
     // Properties

@@ -20,6 +20,8 @@ namespace motion {
         tTJSVariant loadSource(ttstr path) const;
         void unload(ttstr path) const;
         void clearCache() const;
+        // Original plugin name for a full cache release.
+        void unloadAll() const { clearCache(); }
         tTJSVariant getLastLoadedModule() const;
         tTJSVariant findLoaded(ttstr path) const;
         // 参考 sdl3/ GetPlayerByName（不编译）: placed/raw/lzf 路径

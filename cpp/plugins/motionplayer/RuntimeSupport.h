@@ -483,6 +483,13 @@ namespace motion::detail {
     void mergeAttachedSnapshotResources(MotionSnapshot &primary,
                                         const MotionSnapshot &attached);
 
+    // Picks the dictionary that carries the control lists: e-mote 3 puts them
+    // under "metadata", older exports keep them under "metadata/base".
+    std::shared_ptr<const PSB::PSBDictionary>
+    resolveControlMetadataSource(
+        const std::shared_ptr<const PSB::PSBDictionary> &metadata,
+        const std::shared_ptr<const PSB::PSBDictionary> &base);
+
     std::shared_ptr<MotionSnapshot> loadMotionSnapshot(const ttstr &path,
                                                        tjs_int decryptSeed);
     tTJSVariant loadPSBVariant(const ttstr &path, tjs_int decryptSeed);
