@@ -96,7 +96,7 @@ B 的旧触点不会产生回调或释放 A 的新拖动，最后检查新点击
 
 ```powershell
 python tools/game-smoke/pointer_windows_repro.py out/windows/engine-config-check/bin/krkr2/krkr2.exe out/ui-game-smoke/pointer-windows-01
-gh workflow run build-windows.yml --ref dev -f pointer_contracts=true
+gh workflow run build.yml --ref dev -f platform=windows
 ```
 
 可手动开启 Windows CI 的 `pointer_contracts` 输入；默认关闭。

@@ -53,7 +53,7 @@ Windows 应用使用 `Windows Debug Config/Build` 或 `Windows Release Config/Bu
 CMake 只查找依赖，不会根据本仓库清单自动安装。仅安装 `ffmpeg` 命令行程序也不能提供所需开发包。
 本项目使用 `vcpkg/ports/ffmpeg` 中的 FFmpeg 3.3.9 与配套补丁/查找模块，应按清单构建，
 不要直接替换为系统最新版的头文件和库。Linux 还需要 Yasm、Bison、Autoconf/Automake、
-Libtool 和窗口系统开发文件；系统依赖清单以 `.github/workflows/native-desktop.yml` 为准。
+Libtool 和窗口系统开发文件；系统依赖清单以 `.github/workflows/build.yml` 为准。
 
 macOS 的 `.app` 资源布局、Metal 呈现和 AppKit 接线见 [macOS 桌面宿主](../subsystems/macos-sdl3.md)。
 
@@ -166,9 +166,9 @@ X server 切焦、XTest 虚拟键盘/鼠标、窗口外拖动、调整大小和�
 后者按回调与视口确认推进，验证第一次关闭否决仍有效；
 两者都不能替代物理设备、IME 或现有 SDL3 宿主的窗口交互验收。
 
-桌面 CI 只有 `ci.yml` 一个入口：先跑格式检查，再调用 `native-desktop.yml`（Linux/Windows/macOS）
-和 `android-runtime.yml`。`build-linux.yml`、`build-windows.yml`、`build-macos.yml`
-按平台复用同一份 `native-desktop.yml`，供手动分发。
+桌面 CI 只有 `ci.yml` 一个入口：先跑格式检查，再调用 `build.yml`，由后者按平台执行
+`linux`、`windows`、`macos`、`android` 四个 job。`build.yml` 也支持手动分发单平台，
+例如 `gh workflow run build.yml --ref dev -f platform=android`。
 Linux job 构建 Release 应用，用 Xvfb/X11 检查原生窗口、对话框、软件图像以及 KAG 存读档和音视频；
 Windows job 检查原生窗口交互；macOS job 只做构建、CTest、运行时闭包审计和打包，
 窗口与 AppKit 对话框验收仍需本机执行，范围见 [macOS 桌面宿主](../subsystems/macos-sdl3.md)。

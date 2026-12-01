@@ -55,7 +55,7 @@ xvfb-run -a -s '-screen 0 1280x800x24' python3 tools/game-smoke/sdl_dialog_repro
 ```
 
 KAG 存读档、生成音视频与原生窗口验收命令见[桌面运行时](../subsystems/native-runtime.md)
-及 `.github/workflows/native-desktop.yml`，不使用商业素材作为公共 CI 输入。
+及 `.github/workflows/build.yml`，不使用商业素材作为公共 CI 输入。
 
 ## 解包目录运行与热补丁
 

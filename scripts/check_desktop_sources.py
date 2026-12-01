@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 
 def check(root):
@@ -44,6 +45,10 @@ def check(root):
 
 
 if __name__ == "__main__":
+    # 中文输出在 Windows 上会以 cp1252 编码失败，与 check_core_module_deps 保持一致。
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     errors = check(Path(__file__).resolve().parents[1])
     if errors:
         raise SystemExit("\n".join(errors))

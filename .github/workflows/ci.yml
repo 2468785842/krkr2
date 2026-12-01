@@ -43,14 +43,9 @@ jobs:
   format-check:
     uses: ./.github/workflows/code-format-check.yml
 
-  native-desktop:
+  build:
     needs: format-check
-    uses: ./.github/workflows/native-desktop.yml
+    uses: ./.github/workflows/build.yml
     with:
       platform: all
-    secrets: inherit
-
-  android:
-    needs: format-check
-    uses: ./.github/workflows/android-runtime.yml
     secrets: inherit

@@ -19,6 +19,7 @@ import tempfile
 
 PREFIX = "STARTUP_FALLBACK_REPRO|"
 FIRST_EXCEPTION = "STARTUP_FALLBACK_REPRO_FIRST_EXCEPTION"
+ORIGINAL_ERROR_MARKER = "Startup script failed before Initialize fallback:"
 
 STARTUP = r'''global.initializeAttempts = 0;
 global.startupPartialEffect = "startup-entered";
@@ -106,7 +107,6 @@ def run(engine, parent, timeout):
         "fallback_initialize": f"{PREFIX}INITIALIZE|2",
         "after_startup": f"{PREFIX}AFTER|2|pass",
         "startup_completed": "Startup script ended.",
-        "original_error_logged": f"Startup script failed before Initialize fallback: {FIRST_EXCEPTION}",
     }
     failures = []
     if report["exit_code"] != 0 or report["forced_stop"]:
@@ -116,6 +116,15 @@ def run(engine, parent, timeout):
         if count != 1:
             failures.append(f"Expected exactly one {name} marker, got {count}: {marker}")
     report["events"] = {name: output.count(marker) for name, marker in expected.items()}
+    # 首错文本由脚本后端决定：TJS2 VM 报 "script exception"，Ciallang 桥接透传
+    # 抛出的字符串。这里只要求宿主记录该失败并带上非空细节。
+    original_errors = [line for line in output.splitlines() if ORIGINAL_ERROR_MARKER in line]
+    report["events"]["original_error_logged"] = len(original_errors)
+    if len(original_errors) != 1:
+        failures.append(
+            f"Expected exactly one original_error_logged marker, got {len(original_errors)}: {ORIGINAL_ERROR_MARKER}")
+    elif not original_errors[0].split(ORIGINAL_ERROR_MARKER, 1)[1].strip():
+        failures.append(f"Original error was logged without detail: {original_errors[0]}")
     report["failures"] = failures
     report["passed"] = not failures
     (root / "report.json").write_text(

@@ -44,10 +44,10 @@ FFmpeg overlay 在 macOS 禁止 XCB 自动探测，防止偶然链接 Homebrew �
 
 ## 验证范围
 
-CI 覆盖范围：`native-desktop.yml` 的 `macos` job（`macos-15`，arm64）配置 `MacOS Release Config`
+CI 覆盖范围：`build.yml` 的 `macos` job（`macos-15`，arm64）配置 `MacOS Release Config`
 构建普通应用，运行 CTest、`check_native_runtime.py`、`audit_dependencies.py`、
 `cli_smoke.py`，并用 `package_native_runtime.py` 打包 ZIP 上传。
-`build-macos.yml` 供按平台手动分发，`ci.yml` 是唯一触发入口。
+该 job 由 `ci.yml` 调用，也可用 `gh workflow run build.yml -f platform=macos` 手动分发。
 该 job 不创建窗口、不跑 X11 探针，AppKit 对话框、菜单和真实游戏验收仍需本机执行。
 
 本机证据见 [macOS 恢复记录](../../.agents/notes/implemented/simplification/2026-11-27-macos-sdl3-runtime.md)。

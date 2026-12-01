@@ -66,14 +66,14 @@ bash platforms/android/gradlew -p tests/android-input --no-daemon connectedDebug
 ```sh
 bash platforms/android/gradlew -p platforms/android --no-daemon -Pkrkr2.androidAbis=x86_64 :app:assembleDebug
 # ARM64 改为 -Pkrkr2.androidAbis=arm64-v8a；逗号分隔可同时指定两个 ABI。
-gh workflow run android-runtime.yml --ref dev
+gh workflow run build.yml --ref dev -f platform=android
 ```
 
 ABI 由拆包规则统一选择，不与 ndk.abiFilters 重复配置。单 ABI 不额外生成通用 APK；
 默认双 ABI 保留两份拆包和通用 APK。Android 本身不构建桌面 Catch2/命令行工具，
 CMake 显式关闭对应开关；PSD 和其余默认运行时功能保持开启。
 
-该模式调用独立 `android-runtime.yml` 工作流（由 `ci.yml` 调用，也可手动运行），
+该模式由 `build.yml` 的 `android` job 执行（由 `ci.yml` 调用，也可按上面的命令手动运行），
 先配置完整原生依赖，再按 ABI 矩阵组装 Debug APK。
 使用既有 SDK、NDK 28 和 vcpkg 基线，以文件缓存保存已完成的依赖，不要求 NuGet 或临时发布签名。
 每轮缓存另存运行身份，以免一次失败保存的空缓存永久挡住后续更新。
@@ -81,6 +81,6 @@ CMake 显式关闭对应开关；PSD 和其余默认运行时功能保持开启�
 
 `scripts/check_android_runtime_apk.py` 核对实际 CMake 身份、JNI/编解码/两种渲染器编译源、
 完整依赖及单 ABI APK；逐个检查 ELF 架构与 DT_NEEDED，要求依赖来自 APK 或 Android API 29 系统库。
-APK、日志、CMakeCache、编译清单、安装闭包与 build-manifest.json 随 android-runtime-ABI artifact 保存。
+APK、日志、CMakeCache、编译清单、安装闭包与 build-manifest.json 随 `krkr2-android-<abi>` artifact 保存。
 构建、链接和打包通过仍不代表游戏内 TJS 回调或设备兼容通过；
 两种 ABI 的成功产物、构建身份及限制见[完整运行时验证记录](../../.agents/notes/implemented/testing/2026-11-05-android-runtime-build.md)。

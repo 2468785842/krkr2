@@ -1,4 +1,4 @@
-name: Desktop runtimes
+name: Build
 
 on:
   workflow_call:
@@ -9,16 +9,19 @@ on:
   workflow_dispatch:
     inputs:
       platform:
-        description: Desktop platform to build
+        description: Platform to build
         type: choice
         default: all
-        options: [all, linux, windows, macos]
+        options: [all, linux, windows, macos, android]
+
+permissions:
+  contents: read
 
 env:
   VCPKG_BASELINE: aa40adda5352e87655b8583cfb2451d5e9e276fd
 
 jobs:
-  native:
+  linux:
     if: inputs.platform == 'all' || inputs.platform == 'linux'
     runs-on: ubuntu-24.04
     env:
@@ -240,3 +243,51 @@ jobs:
             out/native-packages/**
             out/native-evidence/**
             out/macos/release/Testing/Temporary/**
+
+  android:
+    if: inputs.platform == 'all' || inputs.platform == 'android'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, x86_64]
+    env:
+      VCPKG_MAX_CONCURRENCY: 4
+      CMAKE_BUILD_PARALLEL_LEVEL: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install build tools
+        env:
+          VCPKG_ROOT: ${{ runner.temp }}/krkr2-vcpkg
+        run: |
+          echo "VCPKG_ROOT=$VCPKG_ROOT" >> "$GITHUB_ENV"
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.0.13004108' 'cmake;3.31.1'
+          sudo apt-get update
+          sudo apt-get install -y bison yasm nasm autoconf automake libtool pkg-config
+          git clone --filter=blob:none https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT"
+          git -C "$VCPKG_ROOT" checkout "${{ env.VCPKG_BASELINE }}"
+          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+      - name: Build and check APK
+        env:
+          KRKR2_ABI: ${{ matrix.abi }}
+        run: |
+          bash platforms/android/gradlew -p platforms/android --no-daemon --max-workers=4 \
+            "-Pkrkr2.androidAbis=$KRKR2_ABI" :app:assembleDebug
+          apk=platforms/android/app/build/outputs/apk/debug/app-debug.apk
+          ndk_bin="$ANDROID_HOME/ndk/28.0.13004108/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          python scripts/check_android_runtime_apk.py "$apk" "$KRKR2_ABI" "$ndk_bin/llvm-readelf"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: krkr2-android-${{ matrix.abi }}
+          path: platforms/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

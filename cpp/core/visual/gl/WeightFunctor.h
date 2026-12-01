@@ -12,6 +12,13 @@
 #ifndef __WEIGHT_FUNCTOR_H__
 #define __WEIGHT_FUNCTOR_H__
 
+#include <cfloat>
+#include <cmath>
+
+// M_PI 需要在使用 <cmath> 之前定义 _USE_MATH_DEFINES，而包含本头文件的翻译
+// 单元会先包含预编译头，因此这里自带常量。
+constexpr float kWeightPi = 3.14159265358979323846f;
+
 /**
  * バイリニア
  */
@@ -69,9 +76,9 @@ struct LanczosWeight {
             return 1.0f;
         if(x >= (float)TTap)
             return 0.0f;
-        return std::sin((float)M_PI * distance) *
-            std::sin((float)M_PI * distance / TTap) /
-            ((float)M_PI * (float)M_PI * distance * distance / TTap);
+        return std::sin(kWeightPi * distance) *
+            std::sin(kWeightPi * distance / TTap) /
+            (kWeightPi * kWeightPi * distance * distance / TTap);
     }
 };
 template <int TTap>
@@ -122,7 +129,7 @@ struct Spline36Weight {
 struct GaussianWeight {
     static const float RANGE;
     float sq2pi;
-    GaussianWeight() : sq2pi(std::sqrt(2.0f / (float)M_PI)) {}
+    GaussianWeight() : sq2pi(std::sqrt(2.0f / kWeightPi)) {}
     inline float operator()(float distance) const {
         float x = distance;
         return std::exp((float)(-2.0f * x * x)) * sq2pi;
@@ -143,9 +150,9 @@ struct BlackmanSincWeight {
         if(x < FLT_EPSILON) {
             return 1.0f;
         } else {
-            return (0.42f + 0.5f * std::cos((float)M_PI * x * coeff) +
-                    0.08f * std::cos(2.0f * (float)M_PI * x * coeff)) *
-                (std::sin((float)M_PI * x) / ((float)M_PI * x));
+            return (0.42f + 0.5f * std::cos(kWeightPi * x * coeff) +
+                    0.08f * std::cos(2.0f * kWeightPi * x * coeff)) *
+                (std::sin(kWeightPi * x) / (kWeightPi * x));
         }
     }
 };

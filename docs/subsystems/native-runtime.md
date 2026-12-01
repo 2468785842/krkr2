@@ -8,7 +8,7 @@ Windows 使用相同宿主，见[Windows 桌面宿主](windows-sdl3.md)；macOS 
 
 先安装 CMake 3.28 以上、Ninja、C++17 编译器、Python、Bison、Yasm、Autotools、
 pkg-config，以及 Linux X11/Wayland、GTK3 的系统开发依赖。可执行的 Ubuntu 安装清单见
-[独立构建工作流](../../.github/workflows/native-desktop.yml)。设置 `VCPKG_ROOT`，
+[独立构建工作流](../../.github/workflows/build.yml)。设置 `VCPKG_ROOT`，
 保持 manifest 安装开启，由仓库 overlay 构建 FFmpeg 开发库等依赖。
 
 ```sh

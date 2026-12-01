@@ -51,7 +51,7 @@ out/linux/release/bin/krkr2/krkr2 --game /path/to/game
 
 宿主运行正式 TJS、Window/Layer、存储、插件和音视频模块；平台服务在归档校验前安装。
 原生构建和实际窗口、对话框、软件图像、KAG 存读档与音视频探针见[桌面运行时](native-runtime.md)。
-工作流 `.github/workflows/native-desktop.yml` 构建 Windows/Linux 普通应用并执行原生验收。
+工作流 `.github/workflows/build.yml` 构建 Windows/Linux 普通应用并执行原生验收。
 旧 `sdl3_host_contract` / `sdl3_desktop_contract` 工作流开关已删除。
 
 ## 自动验证
