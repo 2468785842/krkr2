@@ -166,13 +166,18 @@ X server 切焦、XTest 虚拟键盘/鼠标、窗口外拖动、调整大小和�
 后者按回调与视口确认推进，验证第一次关闭否决仍有效；
 两者都不能替代物理设备、IME 或现有 SDL3 宿主的窗口交互验收。
 
-桌面 CI 只有 `ci.yml` 一个入口：先跑格式检查，再调用 `build.yml`，由后者按平台执行
-`linux`、`windows`、`macos`、`android` 四个 job。`build.yml` 也支持手动分发单平台，
-例如 `gh workflow run build.yml --ref dev -f platform=android`。
-Linux job 构建 Release 应用，用 Xvfb/X11 检查原生窗口、对话框、软件图像以及 KAG 存读档和音视频；
-Windows job 检查原生窗口交互；macOS job 只做构建、CTest、运行时闭包审计和打包，
+桌面 CI 只有 `ci.yml` 一个入口，按提交顺序执行三段：`format-check` 通过后调用
+`tests.yml`（Linux/Windows/macOS 运行 CTest、原生窗口与脚本验收），全部通过后才调用
+`build.yml` 产出发布二进制（Linux/Windows/macOS/Android 四个 job，只构建和打包，不跑测试）。
+两个工作流都支持手动分发单平台，例如 `gh workflow run tests.yml --ref dev -f platform=linux`
+或 `gh workflow run build.yml --ref dev -f platform=android`。
+Linux job 用 Xvfb/X11 检查原生窗口、对话框、软件图像以及 KAG 存读档和音视频；
+Windows job 检查原生窗口交互；macOS job 只做构建、CTest、运行时闭包审计，
 窗口与 AppKit 对话框验收仍需本机执行，范围见 [macOS 桌面宿主](../subsystems/macos-sdl3.md)。
-`headless-tests.yml` 单独保留自己的触发条件，覆盖三平台无窗口范围，见下文各独立范围。
+`sdl3-prototype` 等隔离范围仍由 `headless-tests.yml` 单独触发，见下文各独立范围。
+构建与测试 job 用 vcpkg 自带的 NuGet 二进制缓存（`VCPKG_BINARY_SOURCES` 指向
+GitHub Packages 的 `nuget.pkg.github.com` 源）复用已编译依赖；仓库未配置
+`NUGET_API_KEY` 时整段缓存配置被跳过，直接按源码构建。
 
 ## 编译提速的基线
 

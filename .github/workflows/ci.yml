@@ -1,5 +1,8 @@
 name: CI
 
+# Commit pipeline: format check -> platform tests -> build the release binaries.
+# Test and build work live in their own reusable workflows so a failing test
+# never produces release artifacts and the build workflow stays build-only.
 on:
   pull_request:
     branches: [main, dev]
@@ -18,7 +21,7 @@ on:
       - 'vcpkg-configuration.json'
       - '.github/workflows/**'
   push:
-    branches: [main]
+    branches: [main, dev]
     paths:
       - 'cmake/**'
       - 'cpp/**'
@@ -43,8 +46,15 @@ jobs:
   format-check:
     uses: ./.github/workflows/code-format-check.yml
 
-  build:
+  tests:
     needs: format-check
+    uses: ./.github/workflows/tests.yml
+    with:
+      platform: all
+    secrets: inherit
+
+  build:
+    needs: tests
     uses: ./.github/workflows/build.yml
     with:
       platform: all

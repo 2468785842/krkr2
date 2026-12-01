@@ -19,6 +19,9 @@ permissions:
 
 env:
   VCPKG_BASELINE: aa40adda5352e87655b8583cfb2451d5e9e276fd
+  # vcpkg 二进制缓存走 GitHub Packages 的 NuGet 源。没有配置 NUGET_API_KEY 的
+  # 仓库/fork 整段缓存配置会被跳过（不设置 VCPKG_BINARY_SOURCES），按源码构建。
+  NUGET_CACHE_ENABLED: ${{ secrets.NUGET_API_KEY != '' }}
 
 jobs:
   linux:
@@ -26,11 +29,9 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       VCPKG_ROOT: ${{ github.workspace }}/out/vcpkg-tool
-      LIBGL_ALWAYS_SOFTWARE: '1'
-      ALSOFT_DRIVERS: 'null'
     steps:
       - uses: actions/checkout@v4
-      - name: Install build and desktop dependencies
+      - name: Install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ninja-build gcc g++ python3 python3-pil \
@@ -39,7 +40,20 @@ jobs:
             libxcursor-dev libxfixes-dev libxrender-dev libxss-dev libxrandr-dev libxkbcommon-dev \
             libdbus-1-dev libibus-1.0-dev libwayland-dev wayland-protocols libdecor-0-dev \
             libegl1-mesa-dev libglu1-mesa-dev libgtk-3-dev libfontconfig1-dev libltdl-dev \
-            xvfb xauth openbox wmctrl xdotool ffmpeg curl zip unzip
+            ffmpeg curl zip unzip
+      - name: Install Mono
+        if: env.NUGET_CACHE_ENABLED == 'true'
+        run: |
+          sudo apt install ca-certificates gnupg
+          # Newer gpg creates a keybox-format file for custom --keyring paths,
+          # which apt's gpgv cannot read ("unsupported filetype"). Import into
+          # a temporary keyring, then export the traditional binary keyring
+          # format that apt accepts on every supported runner image.
+          sudo gpg --homedir /tmp --no-default-keyring --keyring /tmp/mono-official-import.gpg --keyserver hkp://keyserver.ubuntu.com:80 --recv-keys 3FA7E0328081BFF6A14DA29AA6A19B38D3D831EF
+          sudo gpg --homedir /tmp --no-default-keyring --keyring /tmp/mono-official-import.gpg --export 3FA7E0328081BFF6A14DA29AA6A19B38D3D831EF | sudo tee /usr/share/keyrings/mono-official-archive-keyring.gpg > /dev/null
+          echo "deb [signed-by=/usr/share/keyrings/mono-official-archive-keyring.gpg] https://download.mono-project.com/repo/ubuntu stable-focal main" | sudo tee /etc/apt/sources.list.d/mono-official-stable.list
+          sudo apt update
+          sudo apt install -y mono-complete
       - uses: lukka/get-cmake@latest
         with:
           cmakeVersion: 3.31.1
@@ -56,6 +70,22 @@ jobs:
         with:
           path: out/vcpkg-tool/downloads
           key: native-sources-${{ runner.os }}-${{ env.VCPKG_BASELINE }}-${{ hashFiles('vcpkg/ports/**') }}
+      - name: Configure vcpkg NuGet binary cache
+        if: env.NUGET_CACHE_ENABLED == 'true'
+        shell: bash
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+        run: |
+          echo "VCPKG_BINARY_SOURCES=clear;nuget,https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json,readwrite" >> "$GITHUB_ENV"
+          mono "$VCPKG_ROOT/vcpkg" fetch nuget | tail -n 1 > .nuget-path
+          mono "$(cat .nuget-path)" sources add \
+            -Source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" \
+            -StorePasswordInClearText \
+            -Name GitHubPackages \
+            -UserName "${{ github.actor }}" \
+            -Password "$NUGET_API_KEY"
+          mono "$(cat .nuget-path)" setapikey "$NUGET_API_KEY" \
+            -Source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json"
       - name: Prefetch GNU tools from stable HTTPS mirror
         run: |
           mkdir -p "$VCPKG_ROOT/downloads"
@@ -68,48 +98,18 @@ jobs:
           echo 'd8b22d7fba10052a2045f477f0a5b684d932513bdb3b295c22fbd9dfc2a9d8fccd9aefd90692136c62897149aa2f7d1145ce6618aa1f0be787cb88eba5bc09be  gettext-0.22.5.tar.gz' | sha512sum -c -
       - name: Configure from an empty SDK and build ordinary application
         run: |
-          cmake --preset 'Linux Release Config' -DBUILD_TOOLS=OFF -DKRKR2_ENABLE_SCRIPT_SMOKE=ON \
+          cmake --preset 'Linux Release Config' -DBUILD_TOOLS=OFF \
             -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
             -DVCPKG_INSTALLED_DIR="$PWD/out/native-sdk" \
             -DVCPKG_OVERLAY_TRIPLETS="$PWD/out/triplets" \
             -DVCPKG_INSTALL_OPTIONS=--clean-after-build
           cmake --build --preset 'Linux Release Build' --parallel 2
-      - name: Verify dependency closure, unit and script contracts
-        run: |
-          python3 scripts/check_native_runtime.py out/linux/release
-          python3 scripts/audit_dependencies.py out/linux/release out/native-evidence/dependency-audit.json
-          ctest --test-dir out/linux/release -N
-          xvfb-run -a ctest --test-dir out/linux/release --output-on-failure --no-tests=error
-          python3 tools/game-smoke/cli_smoke.py out/linux/release/bin/krkr2/krkr2 --host=sdl3
-      - name: Verify native windows, dialogs and software rendering
-        run: |
-          engine=out/linux/release/bin/krkr2/krkr2
-          xvfb-run -a python3 tools/game-smoke/sdl_host_repro.py "$engine" out/native-evidence/host
-          xvfb-run -a -s '-screen 0 1280x800x24' python3 tools/game-smoke/sdl_dialog_repro.py "$engine" out/native-evidence/dialogs
-          xvfb-run -a python3 tools/game-smoke/imageops_repro.py "$engine" out/native-evidence/imageops --renderer software
       - name: Package audited Release runtime
         run: python3 scripts/package_native_runtime.py out/linux/release out/native-packages
       - uses: actions/upload-artifact@v4
         with:
           name: linux-release
           path: out/native-packages/**
-      - name: Verify KAG save/load and audio/video
-        run: |
-          mkdir -p out/kag3
-          curl --fail --silent --show-error --location --retry 3 \
-            https://codeload.github.com/krkrz/kag3/tar.gz/1f3ab309106d210e3169bbbe0fb4e066ae463b42 \
-            | tar -xz -C out/kag3 --strip-components=1
-          engine=out/linux/release/bin/krkr2/krkr2
-          xvfb-run -a -s '-screen 0 1600x1050x24' python3 tools/game-smoke/sdl_desktop_repro.py kag "$engine" out/native-evidence/kag --kag-framework out/kag3
-          xvfb-run -a -s '-screen 0 1600x1050x24' python3 tools/game-smoke/sdl_media_repro.py "$engine" out/native-evidence/media out/kag3
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: native-linux-evidence
-          path: |
-            out/native-evidence/**
-            out/linux/release/Testing/Temporary/**
-            out/linux/release/script-smoke/**
 
   windows:
     if: inputs.platform == 'all' || inputs.platform == 'windows'
@@ -129,7 +129,7 @@ jobs:
       - uses: lukka/get-cmake@latest
         with:
           cmakeVersion: 3.31.1
-      - name: Install build and probe dependencies
+      - name: Install build dependencies
         shell: pwsh
         run: |
           Invoke-WebRequest https://github.com/lexxmark/winflexbison/releases/download/v2.5.25/win_flex_bison-2.5.25.zip -OutFile "$env:TEMP/winflexbison.zip"
@@ -149,32 +149,24 @@ jobs:
           New-Item -ItemType Directory -Force out/triplets | Out-Null
           Copy-Item "$env:VCPKG_ROOT/triplets/x64-windows-static-md.cmake" out/triplets/
           Add-Content out/triplets/x64-windows-static-md.cmake 'set(VCPKG_BUILD_TYPE release)'
+      - name: Configure vcpkg NuGet binary cache
+        if: env.NUGET_CACHE_ENABLED == 'true'
+        shell: pwsh
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+        run: |
+          "VCPKG_BINARY_SOURCES=clear;nuget,https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json,readwrite" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          $nuget = (& "$env:VCPKG_ROOT/vcpkg" fetch nuget | Select-Object -Last 1)
+          & $nuget sources add -Source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" -StorePasswordInClearText -Name GitHubPackages -UserName "${{ github.actor }}" -Password "$env:NUGET_API_KEY"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $nuget setapikey "$env:NUGET_API_KEY" -Source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Configure and build independent Release application
         shell: pwsh
         run: |
-          cmake --preset 'Windows Release Config' -DBUILD_TOOLS=OFF -DKRKR2_ENABLE_SCRIPT_SMOKE=ON "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_OVERLAY_TRIPLETS=$env:GITHUB_WORKSPACE/out/triplets" -DVCPKG_INSTALL_OPTIONS=--clean-after-build
+          cmake --preset 'Windows Release Config' -DBUILD_TOOLS=OFF "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_OVERLAY_TRIPLETS=$env:GITHUB_WORKSPACE/out/triplets" -DVCPKG_INSTALL_OPTIONS=--clean-after-build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build --preset 'Windows Release Build' --parallel 4
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Verify dependency closure and contracts
-        shell: pwsh
-        run: |
-          python scripts/check_native_runtime.py out/windows/release
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python scripts/audit_dependencies.py out/windows/release out/native-evidence/dependency-audit.json
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ctest --test-dir out/windows/release -N
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ctest --test-dir out/windows/release --output-on-failure --no-tests=error
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/game-smoke/cli_smoke.py out/windows/release/bin/krkr2/krkr2.exe --host=sdl3
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Verify native Windows interaction
-        shell: pwsh
-        run: |
-          python -m unittest discover -s tools/game-smoke -p test_sdl_windows_repro.py -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/game-smoke/sdl_windows_repro.py out/windows/release/bin/krkr2/krkr2.exe out/native-evidence/windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Package audited Release runtime
         shell: pwsh
@@ -182,13 +174,9 @@ jobs:
           python scripts/package_native_runtime.py out/windows/release out/native-packages
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
           name: windows-release
-          path: |
-            out/native-packages/**
-            out/native-evidence/**
-            out/windows/release/Testing/Temporary/**
+          path: out/native-packages/**
 
   macos:
     if: inputs.platform == 'all' || inputs.platform == 'macos'
@@ -200,10 +188,20 @@ jobs:
       - uses: lukka/get-cmake@latest
         with:
           cmakeVersion: 3.31.1
-      - name: Install Bison
+      - name: Install build dependencies
         run: |
           brew list bison >/dev/null 2>&1 || brew install bison
           echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
+          if [ "$NUGET_CACHE_ENABLED" = "true" ]; then brew install mono; fi
+      - name: Drop the image CMake that breaks vcpkg ports
+        # vcpkg reuses a system CMake that satisfies its pinned requirement.
+        # The image's Homebrew CMake 4.4 rejects the source_group(TREE) call in
+        # boost 1.91's locale CMakeLists, while the 4.3.2 that vcpkg downloads
+        # on Linux and Windows accepts it.
+        run: |
+          brew uninstall --ignore-dependencies --force cmake || true
+          command -v cmake
+          cmake --version | head -n 1
       - name: Prepare fixed vcpkg and release triplet
         run: |
           git clone https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT"
@@ -217,32 +215,37 @@ jobs:
         with:
           path: out/vcpkg-tool/downloads
           key: native-sources-${{ runner.os }}-${{ env.VCPKG_BASELINE }}-${{ hashFiles('vcpkg/ports/**') }}
+      - name: Configure vcpkg NuGet binary cache
+        if: env.NUGET_CACHE_ENABLED == 'true'
+        shell: bash
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+        run: |
+          echo "VCPKG_BINARY_SOURCES=clear;nuget,https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json,readwrite" >> "$GITHUB_ENV"
+          mono "$VCPKG_ROOT/vcpkg" fetch nuget | tail -n 1 > .nuget-path
+          mono "$(cat .nuget-path)" sources add \
+            -Source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" \
+            -StorePasswordInClearText \
+            -Name GitHubPackages \
+            -UserName "${{ github.actor }}" \
+            -Password "$NUGET_API_KEY"
+          mono "$(cat .nuget-path)" setapikey "$NUGET_API_KEY" \
+            -Source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json"
       - name: Configure from an empty SDK and build ordinary application
         run: |
-          cmake --preset 'MacOS Release Config' -DBUILD_TOOLS=OFF -DKRKR2_ENABLE_SCRIPT_SMOKE=ON \
+          cmake --preset 'MacOS Release Config' -DBUILD_TOOLS=OFF \
             -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
             -DVCPKG_TARGET_TRIPLET=arm64-osx \
             -DVCPKG_INSTALLED_DIR="$PWD/out/native-sdk" \
             -DVCPKG_OVERLAY_TRIPLETS="$PWD/out/triplets" \
             -DVCPKG_INSTALL_OPTIONS=--clean-after-build
           cmake --build --preset 'MacOS Release Build' --parallel 2
-      - name: Verify dependency closure, unit and script contracts
-        run: |
-          python3 scripts/check_native_runtime.py out/macos/release
-          python3 scripts/audit_dependencies.py out/macos/release out/native-evidence/dependency-audit.json
-          ctest --test-dir out/macos/release -N
-          ctest --test-dir out/macos/release --output-on-failure --no-tests=error
-          python3 tools/game-smoke/cli_smoke.py out/macos/release/bin/krkr2/krkr2.app/Contents/MacOS/krkr2 --host=sdl3
       - name: Package audited Release runtime
         run: python3 scripts/package_native_runtime.py out/macos/release out/native-packages
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
           name: macos-release
-          path: |
-            out/native-packages/**
-            out/native-evidence/**
-            out/macos/release/Testing/Temporary/**
+          path: out/native-packages/**
 
   android:
     if: inputs.platform == 'all' || inputs.platform == 'android'
@@ -276,6 +279,31 @@ jobs:
           git clone --filter=blob:none https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT"
           git -C "$VCPKG_ROOT" checkout "${{ env.VCPKG_BASELINE }}"
           "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+      - name: Install Mono
+        if: env.NUGET_CACHE_ENABLED == 'true'
+        run: |
+          sudo apt install ca-certificates gnupg
+          sudo gpg --homedir /tmp --no-default-keyring --keyring /tmp/mono-official-import.gpg --keyserver hkp://keyserver.ubuntu.com:80 --recv-keys 3FA7E0328081BFF6A14DA29AA6A19B38D3D831EF
+          sudo gpg --homedir /tmp --no-default-keyring --keyring /tmp/mono-official-import.gpg --export 3FA7E0328081BFF6A14DA29AA6A19B38D3D831EF | sudo tee /usr/share/keyrings/mono-official-archive-keyring.gpg > /dev/null
+          echo "deb [signed-by=/usr/share/keyrings/mono-official-archive-keyring.gpg] https://download.mono-project.com/repo/ubuntu stable-focal main" | sudo tee /etc/apt/sources.list.d/mono-official-stable.list
+          sudo apt update
+          sudo apt install -y mono-complete
+      - name: Configure vcpkg NuGet binary cache
+        if: env.NUGET_CACHE_ENABLED == 'true'
+        shell: bash
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+        run: |
+          echo "VCPKG_BINARY_SOURCES=clear;nuget,https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json,readwrite" >> "$GITHUB_ENV"
+          mono "$VCPKG_ROOT/vcpkg" fetch nuget | tail -n 1 > .nuget-path
+          mono "$(cat .nuget-path)" sources add \
+            -Source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" \
+            -StorePasswordInClearText \
+            -Name GitHubPackages \
+            -UserName "${{ github.actor }}" \
+            -Password "$NUGET_API_KEY"
+          mono "$(cat .nuget-path)" setapikey "$NUGET_API_KEY" \
+            -Source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json"
       - name: Build and check APK
         env:
           KRKR2_ABI: ${{ matrix.abi }}

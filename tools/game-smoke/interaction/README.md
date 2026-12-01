@@ -96,10 +96,10 @@ B 的旧触点不会产生回调或释放 A 的新拖动，最后检查新点击
 
 ```powershell
 python tools/game-smoke/pointer_windows_repro.py out/windows/engine-config-check/bin/krkr2/krkr2.exe out/ui-game-smoke/pointer-windows-01
-gh workflow run build.yml --ref dev -f platform=windows
+gh workflow run tests.yml --ref dev -f platform=windows -f native_interaction=true
 ```
 
-可手动开启 Windows CI 的 `pointer_contracts` 输入；默认关闭。
+可手动开启 Windows CI 的 `native_interaction` 输入；默认关闭，因为该探针需要可交互桌面会话。
 该模式构建显式测试驱动，在独立运行目录放置固定版本并校验 SHA256 的 Mesa 软件 OpenGL，
 执行单窗口、双窗口和下述 Windows 原生焦点、最小化及提交文本探针。测试二进制使用独立 artifact 名称，不安装系统显卡驱动，
 不修改系统 OpenGL。报告、真实脚本轨迹与截图在 `windows-pointer-contracts` artifact；
@@ -125,7 +125,7 @@ A 键走 Windows `SendInput` → 原生窗口/GLFW → 引擎路径；触摸走�
 再分别验证新 A 键与新拖动。普通切焦也不得产生 System 前后台通知。
 这些是系统输入注入与组件触摸证据，不等同于物理键盘、触摸屏或原生鼠标捕获验收。
 
-Windows CI 的 `pointer_contracts=true` 同时运行此探针；报告目录为 `native-focus`，
+Windows 手动 `native_interaction=true` 同时运行此探针；报告目录为 `native-focus`，
 与两个指针探针一起上传到完整/轻量 artifact。原生前台窗口变化记录在 `repro-trace.json`，
 exe/PDB 哈希、回调、正常退出及未强停要求沿用原控制器。
 默认模式只验证普通切焦。最小化/恢复使用另一个全新目录：
@@ -169,7 +169,7 @@ UTF-16 首单元（TJS 的 `#key`），不把 Unicode 字符当成物理键码�
 
 测试驱动新增 `text-hex HEX`，接收 1..64 字节的十六进制 UTF-8 提交，经实际 IMEDispatcher
 到 MainScene 适配器；格式错误会失败，不直接调用脚本回调。
-Windows 手动 `pointer_contracts=true` 同时运行本探针，证据目录为 `native-text`。
+Windows 手动 `native_interaction=true` 同时运行本探针，证据目录为 `native-text`。
 VK_PACKET 是系统提交文本注入，不能证明中文/日文 IME 的预编辑、候选窗或真实设备交互。
 当前后端只验证提交入口的开关；语言转换、IME 组合状态及候选窗仍需独立验收。
 
@@ -182,7 +182,7 @@ python tools/game-smoke/interaction_repro.py out/windows/debug/bin/krkr2/krkr2.e
 ```
 
 原生消息框弹出后仍需实际确认；工具等待其真实返回，超时失败。
-Windows CI 的 `pointer_contracts=true` 使用 `--skip-native-dialog` 跳过人工确认环节，运行一轮同步 Cocos 文件选择、菜单和关闭交互。
+Windows 手动 `native_interaction=true` 使用 `--skip-native-dialog` 跳过人工确认环节，运行一轮同步 Cocos 文件选择、菜单和关闭交互。
 选择取消、确认返回的文件名、关闭否决及正常退出仍由实际脚本事件验证。
 每轮以事件计数和唯一请求序号确认新结果，不接受上一轮的同名事件；截图也等待保存确认。
 第二次菜单点击后通过实际返回按钮关闭该菜单，再进入下一轮，避免累积同名可见控件。
