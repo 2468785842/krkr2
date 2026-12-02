@@ -313,6 +313,7 @@ tTJSNI_KAGParser::tTJSNI_KAGParser() {
     Lines = nullptr;
     CurLineStr = nullptr;
     ProcessSpecialTags = true;
+    MultiLineTagEnabled = false;
     IgnoreCR = false;
     DicClear = nullptr;
     DicAssign = nullptr;
@@ -330,6 +331,8 @@ tTJSNI_KAGParser::tTJSNI_KAGParser() {
     iTJSDispatch2 *dictclass;
     DicObj = TJSCreateDictionaryObject(&dictclass);
     Macros = TJSCreateDictionaryObject();
+    ParamMacros = TJSCreateDictionaryObject();
+    PendingParamMacro = nullptr;
     TagList = TJSCreateArrayObject();
     try {
         // retrieve clear method from dictclass
@@ -358,6 +361,7 @@ tTJSNI_KAGParser::tTJSNI_KAGParser() {
         dictclass->Release();
         DicObj->Release();
         Macros->Release();
+        ParamMacros->Release();
         TagList->Release();
         if(DicClear)
             DicClear->Release();
@@ -396,6 +400,10 @@ void tTJSNI_KAGParser::Invalidate() {
         DicObj->Release();
     if(Macros)
         Macros->Release();
+    if(ParamMacros)
+        ParamMacros->Release();
+    if(PendingParamMacro)
+        PendingParamMacro->Release();
     if(TagListPush)
         TagListPush->Release();
     if(TagList)
@@ -1387,6 +1395,13 @@ void tTJSNI_KAGParser::SetDicMember(const ttstr &name,
                                     const tTJSVariant &value) {
     DicObj->PropSetByVS(TJS_MEMBERENSURE, name.AsVariantStringNoAddRef(),
                         &value, DicObj);
+    if(PendingParamMacro && name != TJS_W("name") && name != TJS_W("tagname")) {
+        tTJSVariant key(name);
+        tTJSVariant copy(value);
+        tTJSVariant *pair[2] = { &key, &copy };
+        TagListPush->FuncCall(0, nullptr, nullptr, nullptr, 2, pair,
+                              PendingParamMacro);
+    }
     tTJSVariant pushed(name);
     tTJSVariant *args[1] = { &pushed };
     TagListPush->FuncCall(0, nullptr, nullptr, nullptr, 1, args, TagList);
@@ -1590,6 +1605,8 @@ parse_start:
             tag_endmacro,
             tag_macropop,
             tag_erasemacro,
+            tag_pmacro,
+            tag_erasepmacro,
             tag_jump,
             tag_call,
             tag_return
@@ -1613,6 +1630,9 @@ parse_start:
                                   (tjs_int)tag_macropop);
             special_tags_hash.Add(ttstr(TJS_W("erasemacro")),
                                   (tjs_int)tag_erasemacro);
+            special_tags_hash.Add(ttstr(TJS_W("pmacro")), (tjs_int)tag_pmacro);
+            special_tags_hash.Add(ttstr(TJS_W("erasepmacro")),
+                                  (tjs_int)tag_erasepmacro);
             special_tags_hash.Add(ttstr(TJS_W("jump")), (tjs_int)tag_jump);
             special_tags_hash.Add(ttstr(TJS_W("call")), (tjs_int)tag_call);
             special_tags_hash.Add(ttstr(TJS_W("return")), (tjs_int)tag_return);
@@ -1627,8 +1647,20 @@ parse_start:
         if(tagkind == tag_macro)
             RecordingMacroName.Clear();
 
+        if(tagkind == tag_pmacro) {
+            if(PendingParamMacro)
+                PendingParamMacro->Release();
+            PendingParamMacro = TJSCreateArrayObject();
+        }
+
+        tjs_int multiLine = CurLine;
+
 #define TVP_KAG_STEP_NEXT                                                      \
-    if(ldelim == 0) {                                                          \
+    if(multiLine > CurLine) {                                                  \
+        CurLine = multiLine + 1;                                               \
+        CurPos = 0;                                                            \
+        LineBufferUsing = false;                                               \
+    } else if(ldelim == 0) {                                                   \
         CurLine++;                                                             \
         CurPos = 0;                                                            \
         LineBufferUsing = false;                                               \
@@ -2037,12 +2069,58 @@ parse_start:
                                    0, macroname.c_str(), 0, Macros)))
                                 TVPThrowExceptionMessage(TVPUnknownMacroName,
                                                          macroname);
+                        } else if(tagkind == tag_pmacro) {
+                            tTJSVariant val;
+                            DicObj->PropGet(0, TJS_W("name"), 0, &val, DicObj);
+                            ttstr macroname = val;
+                            if(macroname.IsEmpty() || !PendingParamMacro)
+                                TVPThrowExceptionMessage(TVPKAGSyntaxError);
+                            tTJSVariant store(PendingParamMacro,
+                                              PendingParamMacro);
+                            ParamMacros->PropSet(TJS_MEMBERENSURE,
+                                                 macroname.c_str(), nullptr,
+                                                 &store, ParamMacros);
+                        } else if(tagkind == tag_erasepmacro) {
+                            tTJSVariant val;
+                            DicObj->PropGet(0, TJS_W("name"), 0, &val, DicObj);
+                            ttstr macroname = val;
+                            if(TJS_FAILED(ParamMacros->DeleteMember(
+                                   0, macroname.c_str(), 0, ParamMacros)))
+                                TVPThrowExceptionMessage(TVPUnknownMacroName,
+                                                         macroname);
                         }
                     }
                 }
 
                 TVP_KAG_STEP_NEXT;
                 break;
+            }
+
+            // KAGParserEx: a tag may continue on the following lines. The
+            // current line must end with a lone backslash and the next line
+            // must start with ';' (which keeps older parsers treating it as a
+            // comment). The joined buffer replaces the line buffer.
+            if(MultiLineTagEnabled && CurLineStr[CurPos] == TJS_W('\\') &&
+               CurLineStr[CurPos + 1] == 0) {
+                if(++multiLine >= LineCount)
+                    TVPThrowExceptionMessage(TVPKAGSyntaxError);
+
+                const tjs_int curlen =
+                    static_cast<tjs_int>(TJS_strlen(CurLineStr)) - 1;
+                const tjs_int nextlen = Lines[multiLine].Length - 1;
+                const tjs_char *next = Lines[multiLine].Start;
+                if(next[0] != TJS_W(';'))
+                    TVPThrowExceptionMessage(TVPKAGSyntaxError);
+
+                ttstr newbuf;
+                tjs_char *d = newbuf.AllocBuffer(curlen + nextlen + 1);
+                TJS_strncpy(d, CurLineStr, curlen);
+                d += curlen;
+                TJS_strcpy(d, next + 1);
+                newbuf.FixLen();
+                LineBuffer = newbuf;
+                CurLineStr = LineBuffer.c_str();
+                LineBufferUsing = true;
             }
 
             if(CurLineStr[CurPos] == 0)
@@ -2211,8 +2289,28 @@ parse_start:
             }
 
             // store value into the dictionary object
-            if(store)
-                SetDicMember(attribname, ValueVariant);
+            if(store) {
+                tTJSVariant pmacro;
+                if(TJS_SUCCEEDED(ParamMacros->PropGet(
+                       0, attribname.c_str(), nullptr, &pmacro, ParamMacros)) &&
+                   pmacro.Type() == tvtObject) {
+                    iTJSDispatch2 *list = pmacro.AsObjectNoAddRef();
+                    tTJSVariant countvar;
+                    list->PropGet(0, TJS_W("count"), nullptr, &countvar, list);
+                    const tjs_int count = countvar;
+                    for(tjs_int i = 0; i + 1 < count; i += 2) {
+                        tTJSVariant key;
+                        tTJSVariant value;
+                        if(TJS_SUCCEEDED(list->PropGetByNum(TJS_IGNOREPROP, i,
+                                                            &key, list)) &&
+                           TJS_SUCCEEDED(list->PropGetByNum(
+                               TJS_IGNOREPROP, i + 1, &value, list)))
+                            SetDicMember(ttstr(key), value);
+                    }
+                } else {
+                    SetDicMember(attribname, ValueVariant);
+                }
+            }
         }
     }
 
@@ -2466,6 +2564,24 @@ TJS_BEGIN_NATIVE_PROP_SETTER {
 TJS_END_NATIVE_PROP_SETTER
 }
 TJS_END_NATIVE_PROP_DECL(processSpecialTags)
+//----------------------------------------------------------------------
+TJS_BEGIN_NATIVE_PROP_DECL(multiLineTagEnabled){ TJS_BEGIN_NATIVE_PROP_GETTER{
+    TJS_GET_NATIVE_INSTANCE(/*var. name*/ _this,
+                            /*var. type*/ tTJSNI_KAGParser);
+*result = (tjs_int)_this->GetMultiLineTagEnabled();
+return TJS_S_OK;
+}
+TJS_END_NATIVE_PROP_GETTER
+
+TJS_BEGIN_NATIVE_PROP_SETTER {
+    TJS_GET_NATIVE_INSTANCE(/*var. name*/ _this,
+                            /*var. type*/ tTJSNI_KAGParser);
+    _this->SetMultiLineTagEnabled(param->operator bool());
+    return TJS_S_OK;
+}
+TJS_END_NATIVE_PROP_SETTER
+}
+TJS_END_NATIVE_PROP_DECL(multiLineTagEnabled)
 //----------------------------------------------------------------------
 TJS_BEGIN_NATIVE_PROP_DECL(ignoreCR){ TJS_BEGIN_NATIVE_PROP_GETTER{
     TJS_GET_NATIVE_INSTANCE(/*var. name*/ _this,

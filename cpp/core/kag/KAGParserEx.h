@@ -178,6 +178,10 @@ private:
     void AttachTagList();
 
     iTJSDispatch2 *Macros; // Macro Dictionary Object
+    // KAGParserEx parameter macros: name -> array of alternating
+    // parameter name / value pairs that get spliced into a tag.
+    iTJSDispatch2 *ParamMacros;
+    iTJSDispatch2 *PendingParamMacro; // array being collected for @pmacro
 
     std::vector<iTJSDispatch2 *> MacroArgs; // Macro arguments
     tjs_uint MacroArgStackDepth;
@@ -235,6 +239,10 @@ private:
 
     tTVPKAGDebugLevel DebugLevel; // debugging log level
     bool ProcessSpecialTags; // whether to process special tags
+    // KAGParserEx extension: allow a tag to continue on the next lines.
+    // A line ending in a lone backslash continues at the next line, which
+    // must start with ';'.
+    bool MultiLineTagEnabled;
     bool IgnoreCR; // CR is not interpreted as [r] tag when this is
                    // true
     bool RecordingMacro; // recording a macro
@@ -331,6 +339,10 @@ public:
     void SetProcessSpecialTags(bool b) { ProcessSpecialTags = b; }
 
     bool GetProcessSpecialTags() const { return ProcessSpecialTags; }
+
+    void SetMultiLineTagEnabled(bool b) { MultiLineTagEnabled = b; }
+
+    bool GetMultiLineTagEnabled() const { return MultiLineTagEnabled; }
 
     void SetIgnoreCR(bool b) { IgnoreCR = b; }
 

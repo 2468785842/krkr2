@@ -572,3 +572,25 @@ frame 1000  title.ks:35   distinct=8958  ← 标题画面
   （`emb` 的 `escape` 我们已有，见 `KAGParserEx.cpp:1825-1860`）。
 - 内建插件在存储层的可见性（去掉对零售 `plugin/` 目录的依赖）。
 - 与正版逐场景像素比对。
+
+
+### KAGEx 特性移植：multiLineTagEnabled 与 paramMacros（2026-12-03 00:40）
+
+来源：wamsoft/KAGParserEx `KAGParser.cpp`（`multiLineTagEnabled` 在 2368-2396、
+`TVP_KAG_STEP_NEXT` 在 1883-1903；`pmacro`/`erasepmacro` 在 2326-2359）。
+
+`cpp/core/kag/KAGParserEx.{cpp,h}` 新增：
+
+- `MultiLineTagEnabled`（默认关）+ TJS 属性 `multiLineTagEnabled`。属性循环里若行末是
+  单独的反斜杠且下一行以 `;` 开头，就把两行拼成新的 `LineBuffer` 继续解析；
+  `TVP_KAG_STEP_NEXT` 增加 `multiLine > CurLine` 分支，标签结束后跳到续行的下一行。
+- `ParamMacros` 字典 + 特殊标签 `pmacro` / `erasepmacro`。`pmacro` 期间由
+  `SetDicMember` 顺带收集 name/value 对（跳过 `name`/`tagname`），存入字典；
+  之后属性名命中也注册项时，把整组参数展开写入。
+
+验证程度（如实）：两处均**编译通过**，且整机回归通过
+（`out/scripts/probe_long.py` 帧 1000/1500/2200 仍是 `title.ks:35 distinct=8958`，
+与移植前一致）。**未做功能级自测**：RPC 的 `eval` 只执行表达式，
+`Scripts.eval` / `Scripts.evalStorage` 都拿不到语句上下文，写不出构造 parser 并
+逐 tag 断言的探针；要真正验证需要仓内的 Catch2 用例（目前 `tests/unit-tests` 下
+没有 kag 目录）。
