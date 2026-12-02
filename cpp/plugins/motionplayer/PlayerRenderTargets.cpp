@@ -192,8 +192,7 @@ namespace motion {
         bool shouldRenderAccurateSlaItemLike_0x6C9CA8(
             const PreparedRenderItem &item) {
             return (item.blendMode & 0xF) != 6 && !item.skipFlag0 &&
-                !item.rawFlag16 && item.opacity != 0 &&
-                !item.sourceKey.empty();
+                !item.rawFlag16 && item.opacity != 0 && !item.sourceKey.empty();
         }
 
         bool computeAccurateSlaClipLike_0x6C9CA8(const PreparedRenderItem &item,

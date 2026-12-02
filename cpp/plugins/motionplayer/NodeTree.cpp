@@ -179,8 +179,8 @@ namespace motion::detail {
             if(auto toList = nodeTreePsbList(psbNode, "transformOrder");
                toList && toList->size() == 4) {
                 for(int i = 0; i < 4; ++i) {
-                    const auto v = std::dynamic_pointer_cast<PSB::PSBNumber>(
-                        (*toList)[i]);
+                    const auto v =
+                        std::dynamic_pointer_cast<PSB::PSBNumber>((*toList)[i]);
                     if(!v) {
                         continue;
                     }
