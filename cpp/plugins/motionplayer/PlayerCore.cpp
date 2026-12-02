@@ -1337,9 +1337,25 @@ namespace motion {
     // oscillation. Full spring simulation not yet implemented for web port —
     // store params only.
     void Player::initPhysics(tTJSVariant metadata) {
-        // 参考 sdl3/emoteplayerclass.cpp initPhysics()（不编译）；libkrkr2.so
-        // 弹簧参数待补全 player+1128 = physics object (not created)
-        // player+1136..1152 = min, max, amplitude, freq1, freq2
+        // Reference (emoteplayerclass.cpp initPhysics): a non-object argument
+        // rebuilds the integrators from the motion file; an object carries
+        // script-supplied rules. Only the file branch is implemented — a rule
+        // object is ignored rather than misread.
+        (void)metadata;
+        ensureMotionLoaded();
+        const auto *activeMotion =
+            _runtime ? _runtime->activeMotion.get() : nullptr;
+        if(!activeMotion) {
+            return;
+        }
+        _physics.reset(activeMotion->bustRules, activeMotion->hairRules,
+                       activeMotion->partsRules);
+        _physicsMotion = activeMotion;
+        _bustOuterForce = {};
+        _hairOuterForce = {};
+        _partsOuterForce = {};
+        _physics.stopWind();
+        _emoteDirty = true;
     }
     tTJSVariant Player::serialize() {
         ensureMotionLoaded();
@@ -1549,6 +1565,107 @@ namespace motion {
         _emoteDirty = true;
     }
 
+    tjs_error Player::setOuterForceCompat(tTJSVariant *, tjs_int numparams,
+                                          tTJSVariant **param,
+                                          iTJSDispatch2 *objthis) {
+        auto *self =
+            ncbInstanceAdaptor<Player>::GetNativeInstance(objthis, true);
+        if(!self) {
+            return TJS_E_INVALIDOBJECT;
+        }
+        if(numparams < 3 || !param[0] || !param[1] || !param[2]) {
+            return TJS_E_BADPARAMCOUNT;
+        }
+        const double transition =
+            (numparams >= 4 && param[3]) ? param[3]->AsReal() : 0.0;
+        const double ease =
+            (numparams >= 5 && param[4]) ? param[4]->AsReal() : 0.0;
+        self->setOuterForce(ttstr(*param[0]), param[1]->AsReal(),
+                            param[2]->AsReal(), transition, ease);
+        return TJS_S_OK;
+    }
+
+    tjs_error Player::startWindCompat(tTJSVariant *, tjs_int numparams,
+                                      tTJSVariant **param,
+                                      iTJSDispatch2 *objthis) {
+        auto *self =
+            ncbInstanceAdaptor<Player>::GetNativeInstance(objthis, true);
+        if(!self) {
+            return TJS_E_INVALIDOBJECT;
+        }
+        if(numparams < 5) {
+            return TJS_E_BADPARAMCOUNT;
+        }
+        self->startWind(param[0]->AsReal(), param[1]->AsReal(),
+                        param[2]->AsReal(), param[3]->AsReal(),
+                        param[4]->AsReal());
+        return TJS_S_OK;
+    }
+
+    tjs_error Player::stopWindCompat(tTJSVariant *, tjs_int, tTJSVariant **,
+                                     iTJSDispatch2 *objthis) {
+        auto *self =
+            ncbInstanceAdaptor<Player>::GetNativeInstance(objthis, true);
+        if(!self) {
+            return TJS_E_INVALIDOBJECT;
+        }
+        self->stopWind();
+        return TJS_S_OK;
+    }
+
+    tjs_error Player::containsCompat(tTJSVariant *result, tjs_int numparams,
+                                     tTJSVariant **param,
+                                     iTJSDispatch2 *objthis) {
+        return hitTestCompat(result, numparams, param, objthis);
+    }
+
+    tjs_error Player::clearCompat(tTJSVariant *, tjs_int numparams,
+                                  tTJSVariant **param, iTJSDispatch2 *) {
+        if(numparams < 1 || !param[0]) {
+            return TJS_E_BADPARAMCOUNT;
+        }
+        iTJSDispatch2 *layerObject = param[0]->AsObjectNoAddRef();
+        if(!layerObject) {
+            return TJS_S_OK;
+        }
+        const tjs_uint32 neutralColor = (numparams >= 2 && param[1])
+            ? static_cast<tjs_uint32>(param[1]->AsInteger())
+            : 0;
+        clearLayerObject(layerObject, neutralColor);
+        return TJS_S_OK;
+    }
+
+    void Player::clearLayerObject(iTJSDispatch2 *layerObject,
+                                  tjs_uint32 neutralColor) {
+        if(!layerObject) {
+            return;
+        }
+        tTJSNI_BaseLayer *layer = nullptr;
+        if(TJS_FAILED(layerObject->NativeInstanceSupport(
+               TJS_NIS_GETINSTANCE, tTJSNC_Layer::ClassID,
+               reinterpret_cast<iTJSNativeInstance **>(&layer))) ||
+           !layer) {
+            return;
+        }
+        layer->SetNeutralColor(neutralColor);
+        tTVPRect rect;
+        rect.left = 0;
+        rect.top = 0;
+        rect.right = static_cast<tjs_int>(layer->GetWidth());
+        rect.bottom = static_cast<tjs_int>(layer->GetHeight());
+        layer->FillRect(rect, neutralColor);
+    }
+
+    tjs_error Player::passCompat(tTJSVariant *, tjs_int, tTJSVariant **,
+                                 iTJSDispatch2 *) {
+        return TJS_S_OK;
+    }
+
+    tjs_error Player::assignCompat(tTJSVariant *, tjs_int, tTJSVariant **,
+                                   iTJSDispatch2 *) {
+        return TJS_S_OK;
+    }
+
     // Aligned to libkrkr2.so D3DEmotePlayer_setColor (0x530314):
     // unpack AARRGGBB into four float byte values and forward them to the
     // Player color animator sink together with transition/ease.
@@ -1566,6 +1683,68 @@ namespace motion {
         _emoteColorState.transition = transition;
         _emoteColorState.ease = ease;
         _emoteDirty = true;
+    }
+
+    // Script glue for the MTN facade: the reference registers setCoord /
+    // setScale / setColor on both classes and dispatches the optional
+    // transition arguments explicitly (emoteplayer.cpp:20-47, 151-164).
+    tjs_error Player::setCoordCompat(tTJSVariant *, tjs_int numparams,
+                                     tTJSVariant **param,
+                                     iTJSDispatch2 *objthis) {
+        auto *self =
+            ncbInstanceAdaptor<Player>::GetNativeInstance(objthis, true);
+        if(!self) {
+            return TJS_E_INVALIDOBJECT;
+        }
+        if(numparams < 2 || !param[0] || !param[1]) {
+            return TJS_E_BADPARAMCOUNT;
+        }
+        const double transition =
+            (numparams >= 3 && param[2]) ? param[2]->AsReal() : 0.0;
+        const double ease =
+            (numparams >= 4 && param[3]) ? param[3]->AsReal() : 0.0;
+        self->setEmoteCoord(param[0]->AsReal(), param[1]->AsReal(), transition,
+                            ease);
+        return TJS_S_OK;
+    }
+
+    tjs_error Player::setScaleCompat(tTJSVariant *, tjs_int numparams,
+                                     tTJSVariant **param,
+                                     iTJSDispatch2 *objthis) {
+        auto *self =
+            ncbInstanceAdaptor<Player>::GetNativeInstance(objthis, true);
+        if(!self) {
+            return TJS_E_INVALIDOBJECT;
+        }
+        if(numparams < 1 || !param[0]) {
+            return TJS_E_BADPARAMCOUNT;
+        }
+        const double transition =
+            (numparams >= 2 && param[1]) ? param[1]->AsReal() : 0.0;
+        const double ease =
+            (numparams >= 3 && param[2]) ? param[2]->AsReal() : 0.0;
+        self->setEmoteScale(param[0]->AsReal(), transition, ease);
+        return TJS_S_OK;
+    }
+
+    tjs_error Player::setColorCompat(tTJSVariant *, tjs_int numparams,
+                                     tTJSVariant **param,
+                                     iTJSDispatch2 *objthis) {
+        auto *self =
+            ncbInstanceAdaptor<Player>::GetNativeInstance(objthis, true);
+        if(!self) {
+            return TJS_E_INVALIDOBJECT;
+        }
+        if(numparams < 1 || !param[0]) {
+            return TJS_E_BADPARAMCOUNT;
+        }
+        const double transition =
+            (numparams >= 2 && param[1]) ? param[1]->AsReal() : 0.0;
+        const double ease =
+            (numparams >= 3 && param[2]) ? param[2]->AsReal() : 0.0;
+        self->setEmoteColor(static_cast<tjs_uint32>(param[0]->AsInteger()),
+                            transition, ease);
+        return TJS_S_OK;
     }
 
     void Player::setMirror(bool mirror) {
@@ -1629,12 +1808,17 @@ namespace motion {
             _emoteMeshDivisionRatio != 0.0 ? _emoteMeshDivisionRatio : 1.0;
         _windState.scaledAmplitude = direction * (absAmplitude / ratio);
         _windState.counter = 0;
+        // The reference forwards the same five arguments straight into the
+        // physics engine (emoteplayerclass.cpp startWind).
+        _physics.startWind(normalizedMin, normalizedMax, absAmplitude, freqX,
+                           freqY);
         _emoteDirty = true;
     }
 
     // Aligned to sub_681A38: delete wind simulator and clear player+1128.
     void Player::stopWind() {
         _windState = {};
+        _physics.stopWind();
         _emoteDirty = true;
     }
 

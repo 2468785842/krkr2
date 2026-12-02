@@ -804,6 +804,121 @@ namespace motion {
         }
     }
 
+    void Player::applyEyeBlink() {
+        const auto *activeMotion = _runtime->activeMotion.get();
+        if(!activeMotion || activeMotion->eyeBlinkControls.empty()) {
+            return;
+        }
+        if(_eyeBlinkStates.size() != activeMotion->eyeBlinkControls.size()) {
+            _eyeBlinkStates.assign(activeMotion->eyeBlinkControls.size(), {});
+        }
+
+        for(size_t i = 0; i < activeMotion->eyeBlinkControls.size(); ++i) {
+            const auto &binding = activeMotion->eyeBlinkControls[i];
+            double value = 0.0;
+            if(const auto it = _variableValues.find(binding.label);
+               it != _variableValues.end()) {
+                value = it->second;
+            } else {
+                value = getVariable(detail::widen(binding.label));
+            }
+
+            const double unit = random();
+            if(!detail::advanceEyeBlink(binding.blink, _eyeBlinkStates[i],
+                                        _frameTickCount, unit, value)) {
+                continue;
+            }
+            _variableValues[binding.label] = value;
+            writeEvalResultValueLike_0x6C4668(binding.label, value);
+            _emoteDirty = true;
+        }
+    }
+
+    void Player::updateSwingPhysics(double frames) {
+        const auto *activeMotion =
+            _runtime ? _runtime->activeMotion.get() : nullptr;
+        if(!activeMotion) {
+            return;
+        }
+        if(activeMotion != _physicsMotion) {
+            _physics.reset(activeMotion->bustRules, activeMotion->hairRules,
+                           activeMotion->partsRules);
+            _physicsMotion = activeMotion;
+        }
+        if(_physics.empty()) {
+            return;
+        }
+        if(_runtime->nodes.empty() || _physicsDisabled) {
+            return;
+        }
+
+        // Reference feeds the per-part scales, the root rotation and the outer
+        // forces into the integrators before stepping (emoteplayerclass.cpp:
+        // 845-870). accumulated.angle is radians here, as the layer getters
+        // report it, so no conversion is needed.
+        _physics.bustScale = _bustScale;
+        _physics.hairScale = _hairScale;
+        _physics.partsScale = _partsScale;
+        _physics.rotation = _rotateAngle;
+        _physics.bustForce = { _bustOuterForce.active ? _bustOuterForce.x : 0.0,
+                               _bustOuterForce.active ? _bustOuterForce.y : 0.0,
+                               0.0 };
+        _physics.hairForce = { _hairOuterForce.active ? _hairOuterForce.x : 0.0,
+                               _hairOuterForce.active ? _hairOuterForce.y : 0.0,
+                               0.0 };
+        _physics.partsForce = {
+            _partsOuterForce.active ? _partsOuterForce.x : 0.0,
+            _partsOuterForce.active ? _partsOuterForce.y : 0.0, 0.0
+        };
+
+        // Physics reads the layer the anchored controller hangs from; the
+        // accumulated transform is the one the render pass just produced.
+        _physics.beginAnchors();
+        for(const auto &[label, index] : _runtime->nodeLabelMap) {
+            if(!_physics.needsAnchor(label)) {
+                continue;
+            }
+            if(index < 0 ||
+               static_cast<size_t>(index) >= _runtime->nodes.size()) {
+                continue;
+            }
+            const auto &node = _runtime->nodes[static_cast<size_t>(index)];
+            _physics.setAnchor(
+                label, { node.accumulated.posX, node.accumulated.posY, 0.0 });
+        }
+
+        _physics.update(frames, [this](const std::string &label, double value) {
+            if(label.empty()) {
+                return;
+            }
+            _variableValues[label] = value;
+            writeEvalResultValueLike_0x6C4668(label, value);
+            _emoteDirty = true;
+        });
+    }
+
+    void Player::skip() {
+        // Reference: coordX/coordY/rotation/scale durations and every force
+        // tween are zeroed, then the controls skip to their end. Zeroing the
+        // queued keyframe durations is the same statement for our animators.
+        const auto collapse = [](auto &bucket) {
+            for(auto &entry : bucket) {
+                auto &state = entry.second;
+                for(auto &keyframe : state.queue) {
+                    keyframe.duration = 0.0f;
+                }
+                state.duration = 0.0f;
+            }
+        };
+        collapse(_variableAnimators);
+        collapse(_type4ControllerAnimators);
+        collapse(_type5ControllerAnimators);
+        collapse(_type6ControllerAnimators);
+        collapse(_type7ControllerAnimators);
+        collapse(_type8ControllerAnimators);
+        _emoteDirty = true;
+    }
+
     void Player::frameProgress(double dt) {
         // Aligned to libkrkr2.so Player_progress_inner (0x6C106C):
         // _speed is a bool flag (play/pause). When false, skip progress
@@ -861,6 +976,10 @@ namespace motion {
         }
 
         applyEvalResultPostProcessLike_0x67CC9C();
+
+        // Reference order: controllers advance first, then updateEyeControl
+        // rewrites the eye variables the layers read later in this frame.
+        applyEyeBlink();
 
         // Camera velocity/friction moved to updateLayers pre-loop
         // (0x6BB360..0x6BB42C)
@@ -947,6 +1066,9 @@ namespace motion {
         _clampedEvalTime = 0.0;
         if(!_runtime->nodes.empty()) {
             updateLayersEmoteLike_sdl3();
+            // Swing variables feed the next layer evaluation, so integrate
+            // right after this frame's transforms are known.
+            updateSwingPhysics(dtFrames);
         }
         calcBounds();
         dispatchPendingMotionEvents(objthis);

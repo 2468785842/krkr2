@@ -18,6 +18,8 @@
 
 #include "tjs.h"
 #include "psbfile/PSBFile.h"
+#include "BlinkControl.h"
+#include "PhysicsControl.h"
 #include "MotionNode.h"
 
 namespace motion {
@@ -37,6 +39,19 @@ namespace motion::detail {
         std::string source;
         std::string role;
     };
+
+    // One eye controller that blinks on its own; see BlinkControl.h.
+    struct EyeBlinkBinding {
+        std::string label;
+        double openFrame = 0.0;
+        BlinkConfig blink;
+    };
+
+    // Unlabeled hit test: does (x, y) fall inside the rect scaled by the root
+    // node? Same inclusive bounds the EmotePlayer facade uses for contains();
+    // non-positive extents yield an empty range and return false.
+    bool pointInsideScaledRect(double x, double y, double left, double top,
+                               double width, double height);
 
     struct SelectorControlOption {
         std::string label;
@@ -182,6 +197,11 @@ namespace motion::detail {
             variableFrames;
         std::unordered_map<std::string, VariableControllerBinding>
             controllerBindings;
+        std::vector<EyeBlinkBinding> eyeBlinkControls;
+        // Swing rules, in PSB order; EmotePhysics copies and integrates them.
+        std::vector<BustRule> bustRules;
+        std::vector<ChainRule> hairRules;
+        std::vector<ChainRule> partsRules;
         std::unordered_set<std::string> instantVariableLabels;
         std::unordered_map<std::string, SelectorControlBinding>
             selectorControls;
@@ -485,10 +505,27 @@ namespace motion::detail {
 
     // Picks the dictionary that carries the control lists: e-mote 3 puts them
     // under "metadata", older exports keep them under "metadata/base".
-    std::shared_ptr<const PSB::PSBDictionary>
-    resolveControlMetadataSource(
+    std::shared_ptr<const PSB::PSBDictionary> resolveControlMetadataSource(
         const std::shared_ptr<const PSB::PSBDictionary> &metadata,
         const std::shared_ptr<const PSB::PSBDictionary> &base);
+
+    // Fills snapshot.eyeBlinkControls from the "eyeControl" metadata list;
+    // exposed so the selection policy can be tested without a full PSB file.
+    void collectEyeBlinkMetadata(
+        const std::shared_ptr<const PSB::PSBDictionary> &source,
+        MotionSnapshot &snapshot);
+
+    // Fills the swing rules from bustControl / hairControl / partsControl.
+    void collectPhysicsMetadata(
+        const std::shared_ptr<const PSB::PSBDictionary> &source,
+        MotionSnapshot &snapshot);
+
+    // Reads a layer's "mesh"/"bp" control net: 16 control points × 2 floats,
+    // row-major. Returns false when the layer carries no usable net, which is
+    // the common case for plain (non meshTransform) layers.
+    bool
+    readMeshControlNet(const std::shared_ptr<const PSB::PSBDictionary> &layer,
+                       std::array<float, 32> &out);
 
     std::shared_ptr<MotionSnapshot> loadMotionSnapshot(const ttstr &path,
                                                        tjs_int decryptSeed);

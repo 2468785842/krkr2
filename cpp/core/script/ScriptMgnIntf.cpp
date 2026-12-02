@@ -30,7 +30,7 @@
 #include "MenuItemIntf.h"
 #include "ClipboardIntf.h"
 #include "MsgIntf.h"
-#include "KAGParser.h"
+#include "KAGParserEx.h"
 #include "VideoOvlIntf.h"
 #include "PadIntf.h"
 #include "TextStream.h"
@@ -508,7 +508,11 @@ void TVPInitScriptEngine() {
                    TVPCreateNativeClass_BitmapLayerTreeOwner());
 
     /* KAG special support */
-    registerObject(TJS_W("KAGParser"), TVPCreateNativeClass_KAGParser());
+    // KAGParserEx.dll replaces KAGParser with an extended parser; this engine
+    // builds those extensions in, so both names resolve to the same class.
+    iTJSDispatch2 *kagparserclass = TVPCreateNativeClass_KAGParser();
+    registerObject(TJS_W("KAGParser"), kagparserclass);
+    registerObject(TJS_W("KAGParserEx"), kagparserclass);
 
     /* WaveSoundBuffer and its filters */
     iTJSDispatch2 *waveclass = nullptr;

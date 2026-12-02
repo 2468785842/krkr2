@@ -466,6 +466,12 @@ namespace motion {
 
     tjs_int EmotePlayer::countVariables() { return _player.countVariables(); }
 
+    // Emote mode reads the correctly spelled member; the motion branch of
+    // system/MotionAffineSourceLayer.tjs uses the plugin's misspelled alias.
+    tTJSVariant EmotePlayer::getVariableKeys() {
+        return _player.getVariableKeys();
+    }
+
     ttstr EmotePlayer::getVariableLabelAt(tjs_int idx) {
         return _player.getVariableLabelAt(idx);
     }
@@ -505,6 +511,34 @@ namespace motion {
         self->startWind(param[0]->AsReal(), param[1]->AsReal(),
                         param[2]->AsReal(), param[3]->AsReal(),
                         param[4]->AsReal());
+        return TJS_S_OK;
+    }
+
+    void EmotePlayer::setCameraOffset(tTJSVariant offset) {
+        _player.setCameraOffset(offset);
+        _modified = true;
+    }
+
+    tjs_error EmotePlayer::hitTestCompat(tTJSVariant *result, tjs_int numparams,
+                                         tTJSVariant **param,
+                                         iTJSDispatch2 *objthis) {
+        return containsCompat(result, numparams, param, objthis);
+    }
+
+    tjs_error EmotePlayer::assignCompat(tTJSVariant *, tjs_int, tTJSVariant **,
+                                        iTJSDispatch2 *) {
+        return TJS_S_OK;
+    }
+
+    tjs_error EmotePlayer::clearCompat(tTJSVariant *, tjs_int numparams,
+                                       tTJSVariant **param, iTJSDispatch2 *) {
+        if(numparams < 1 || !param[0]) {
+            return TJS_E_BADPARAMCOUNT;
+        }
+        const tjs_uint32 neutralColor = (numparams >= 2 && param[1])
+            ? static_cast<tjs_uint32>(param[1]->AsInteger())
+            : 0;
+        Player::clearLayerObject(param[0]->AsObjectNoAddRef(), neutralColor);
         return TJS_S_OK;
     }
 
@@ -881,8 +915,31 @@ namespace motion {
         return TJS_S_OK;
     }
 
-    tTJSVariant EmotePlayer::getOuterForce() {
-        return _player.getOuterForce(TJS_W("bust"));
+    tTJSVariant EmotePlayer::getOuterForce(ttstr label) {
+        if(label.IsEmpty()) {
+            label = TJS_W("bust");
+        }
+        return _player.getOuterForce(label);
+    }
+
+    tjs_error EmotePlayer::getOuterForceCompat(tTJSVariant *result,
+                                               tjs_int numparams,
+                                               tTJSVariant **param,
+                                               iTJSDispatch2 *objthis) {
+        auto *self =
+            ncbInstanceAdaptor<EmotePlayer>::GetNativeInstance(objthis, true);
+        if(!self) {
+            return TJS_E_INVALIDOBJECT;
+        }
+        if(!result) {
+            return TJS_E_INVALIDPARAM;
+        }
+        ttstr label;
+        if(numparams >= 1 && param[0] && param[0]->Type() != tvtVoid) {
+            label = *param[0];
+        }
+        *result = self->getOuterForce(label);
+        return TJS_S_OK;
     }
 
     bool EmotePlayer::contains(double x, double y) {

@@ -166,6 +166,7 @@ namespace motion {
         tjs_int getColor();
 
         tjs_int countVariables();
+        tTJSVariant getVariableKeys();
         ttstr getVariableLabelAt(tjs_int idx);
         tjs_int countVariableFrameAt(tjs_int idx);
         ttstr getVariableFrameLabelAt(tjs_int idx, tjs_int frameIdx);
@@ -238,7 +239,27 @@ namespace motion {
                                              tjs_int numparams,
                                              tTJSVariant **param,
                                              iTJSDispatch2 *objthis);
-        tTJSVariant getOuterForce();
+        tTJSVariant getOuterForce(ttstr label);
+        // The reference registers setCameraOffset on both facades; forward to
+        // the inner player that owns the camera state.
+        void setCameraOffset(tTJSVariant offset);
+        // Script entry point: getOuterForce() defaults to "bust", mirroring the
+        // label dispatch the inner Player uses.
+        static tjs_error getOuterForceCompat(tTJSVariant *result,
+                                             tjs_int numparams,
+                                             tTJSVariant **param,
+                                             iTJSDispatch2 *objthis);
+        // The reference also registers hitTest and assign on this class
+        // (emoteplayer.cpp:93-110); assign is a logging stub there.
+        static tjs_error hitTestCompat(tTJSVariant *result, tjs_int numparams,
+                                       tTJSVariant **param,
+                                       iTJSDispatch2 *objthis);
+        static tjs_error assignCompat(tTJSVariant *, tjs_int, tTJSVariant **,
+                                      iTJSDispatch2 *);
+        // clear(layer, neutralColor) — same layer fill as the Player facade.
+        static tjs_error clearCompat(tTJSVariant *result, tjs_int numparams,
+                                     tTJSVariant **param,
+                                     iTJSDispatch2 *objthis);
         bool contains(double x, double y);
         bool contains(ttstr label, double x, double y);
         static tjs_error containsCompat(tTJSVariant *result, tjs_int numparams,

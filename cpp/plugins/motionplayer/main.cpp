@@ -154,6 +154,11 @@ NCB_REGISTER_CLASS(Player) {
     NCB_PROPERTY(directEdit, getDirectEdit, setDirectEdit);
     NCB_PROPERTY(selectorEnabled, getSelectorEnabled, setSelectorEnabled);
     NCB_PROPERTY(variableKeys, getVariableKeys, setVariableKeys);
+    // The retail motionplayer exposes this misspelled alias and Sabbat of the
+    // Witch reads it for the non-emote branch
+    // (system/MotionAffineSourceLayer.tjs:808, marked "XXX typo on the plugin
+    // side" there). Keep it spelled as shipped.
+    NCB_PROPERTY_RO(varibleKeys, getVariableKeys);
     NCB_PROPERTY_RO(allplaying, getAllplaying);
     NCB_PROPERTY(syncWaiting, getSyncWaiting, setSyncWaiting);
     NCB_PROPERTY(syncActive, getSyncActive, setSyncActive);
@@ -247,6 +252,23 @@ NCB_REGISTER_CLASS(Player) {
     NCB_METHOD(getLayerGetterList);
     NCB_METHOD(skipToSync);
     NCB_METHOD(setStereovisionCameraPosition);
+
+    // Script transforms and hit test. The reference registers the same four
+    // members on Player and EmotePlayer (emoteplayer.cpp:151-164).
+    NCB_METHOD_RAW_CALLBACK(setCoord, &Player::setCoordCompat, 0);
+    NCB_METHOD_RAW_CALLBACK(setScale, &Player::setScaleCompat, 0);
+    NCB_METHOD_RAW_CALLBACK(setColor, &Player::setColorCompat, 0);
+    NCB_METHOD_RAW_CALLBACK(hitTest, &Player::hitTestCompat, 0);
+    // The reference registers these additional members on this class too
+    // (emoteplayer.cpp:151-164).
+    NCB_METHOD_RAW_CALLBACK(contains, &Player::containsCompat, 0);
+    NCB_METHOD_RAW_CALLBACK(setOuterForce, &Player::setOuterForceCompat, 0);
+    NCB_METHOD_RAW_CALLBACK(startWind, &Player::startWindCompat, 0);
+    NCB_METHOD_RAW_CALLBACK(stopWind, &Player::stopWindCompat, 0);
+    NCB_METHOD_RAW_CALLBACK(pass, &Player::passCompat, 0);
+    NCB_METHOD_RAW_CALLBACK(assign, &Player::assignCompat, 0);
+    NCB_METHOD(skip);
+    NCB_METHOD_RAW_CALLBACK(clear, &Player::clearCompat, 0);
 
     // Timeline/variable queries
     NCB_METHOD_RAW_CALLBACK(setVariable, &Player::setVariableCompatMethod, 0);
@@ -357,6 +379,9 @@ NCB_REGISTER_SUBCLASS_DELAY(EmotePlayer) {
     NCB_METHOD_RAW_CALLBACK(setColor, &EmotePlayer::setColorCompat, 0);
     NCB_METHOD(getColor);
     NCB_METHOD(countVariables);
+    NCB_PROPERTY_RO(variableKeys, getVariableKeys);
+    // Misspelled alias expected by system/MotionAffineSourceLayer.tjs:808.
+    NCB_PROPERTY_RO(varibleKeys, getVariableKeys);
     NCB_METHOD(getVariableLabelAt);
     NCB_METHOD(countVariableFrameAt);
     NCB_METHOD(getVariableFrameLabelAt);
@@ -400,7 +425,12 @@ NCB_REGISTER_SUBCLASS_DELAY(EmotePlayer) {
                             0);
     NCB_METHOD_RAW_CALLBACK(setOuterForce, &EmotePlayer::setOuterForceCompat,
                             0);
-    NCB_METHOD(getOuterForce);
+    NCB_METHOD_RAW_CALLBACK(getOuterForce, &EmotePlayer::getOuterForceCompat,
+                            0);
+    NCB_METHOD(setCameraOffset);
+    NCB_METHOD_RAW_CALLBACK(hitTest, &EmotePlayer::hitTestCompat, 0);
+    NCB_METHOD_RAW_CALLBACK(assign, &EmotePlayer::assignCompat, 0);
+    NCB_METHOD_RAW_CALLBACK(clear, &EmotePlayer::clearCompat, 0);
     NCB_METHOD_RAW_CALLBACK(contains, &EmotePlayer::containsCompat, 0);
 }
 
@@ -437,8 +467,7 @@ public:
     // software/GL path, so availability is constant true and the enable flag is
     // only a script-visible switch.
     static tjs_error getD3DAvailableStatic(tTJSVariant *result, tjs_int,
-                                           tTJSVariant **,
-                                           iTJSDispatch2 *) {
+                                           tTJSVariant **, iTJSDispatch2 *) {
         if(result) {
             *result = true;
         }
@@ -454,8 +483,7 @@ public:
     }
 
     static tjs_error setEnableD3DStatic(tTJSVariant *, tjs_int numparams,
-                                        tTJSVariant **param,
-                                        iTJSDispatch2 *) {
+                                        tTJSVariant **param, iTJSDispatch2 *) {
         if(numparams < 1) {
             return TJS_E_BADPARAMCOUNT;
         }
@@ -692,6 +720,9 @@ NCB_REGISTER_CLASS(D3DEmotePlayer) {
     NCB_METHOD_RAW_CALLBACK(setColor, &EmotePlayer::setColorCompat, 0);
     NCB_METHOD(getColor);
     NCB_METHOD(countVariables);
+    NCB_PROPERTY_RO(variableKeys, getVariableKeys);
+    // Misspelled alias expected by system/MotionAffineSourceLayer.tjs:808.
+    NCB_PROPERTY_RO(varibleKeys, getVariableKeys);
     NCB_METHOD(getVariableLabelAt);
     NCB_METHOD(countVariableFrameAt);
     NCB_METHOD(getVariableFrameLabelAt);
@@ -734,6 +765,11 @@ NCB_REGISTER_CLASS(D3DEmotePlayer) {
                             0);
     NCB_METHOD_RAW_CALLBACK(setOuterForce, &EmotePlayer::setOuterForceCompat,
                             0);
-    NCB_METHOD(getOuterForce);
+    NCB_METHOD_RAW_CALLBACK(getOuterForce, &EmotePlayer::getOuterForceCompat,
+                            0);
+    NCB_METHOD(setCameraOffset);
+    NCB_METHOD_RAW_CALLBACK(hitTest, &EmotePlayer::hitTestCompat, 0);
+    NCB_METHOD_RAW_CALLBACK(assign, &EmotePlayer::assignCompat, 0);
+    NCB_METHOD_RAW_CALLBACK(clear, &EmotePlayer::clearCompat, 0);
     NCB_METHOD_RAW_CALLBACK(contains, &EmotePlayer::containsCompat, 0);
 }

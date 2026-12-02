@@ -167,6 +167,16 @@ private:
     iTJSDispatch2 *DicAssign; // Dictionary
     iTJSDispatch2 *DicObj; // DictionaryObject
 
+    // Ordered names stored into DicObj for the current element (tag name plus
+    // each attribute name). KAG scripts read this as "taglist"; the KAGEx
+    // environment decides whether to materialise a layer object by checking
+    // taglist.count > 1, so a tag element without it is silently dropped.
+    iTJSDispatch2 *TagList;
+    iTJSDispatch2 *TagListPush; // Array.push method pointer
+
+    void SetDicMember(const ttstr &name, const tTJSVariant &value);
+    void AttachTagList();
+
     iTJSDispatch2 *Macros; // Macro Dictionary Object
 
     std::vector<iTJSDispatch2 *> MacroArgs; // Macro arguments

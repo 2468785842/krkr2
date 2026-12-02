@@ -323,6 +323,71 @@ namespace motion {
         void draw();
         void frameProgress(double dt);
 
+        // Drives automatic blinking for eye controllers flagged blinkEnabled in
+        // the motion metadata (see BlinkControl.h).
+        void applyEyeBlink();
+
+        // Collapses every queued animator so its tweens finish immediately,
+        // mirroring the reference skip() (emoteplayerclass.cpp:1134-1143) which
+        // zeroes all tween durations and skips the controls.
+        void skip();
+
+        // Advances the bust/hair/parts swing integrators one frame and writes
+        // their variables (see PhysicsControl.h).
+        void updateSwingPhysics(double frames);
+
+        // Script-side hit test. The reference (emoteplayerclass.h:28-40,
+        // dispatchEmoteHitTest) accepts hitTest(x, y) and hitTest(label, x, y).
+        bool hitTest(ttstr label, double x, double y);
+        bool hitTest(double x, double y);
+        static tjs_error hitTestCompat(tTJSVariant *result, tjs_int numparams,
+                                       tTJSVariant **param,
+                                       iTJSDispatch2 *objthis);
+        // Script transforms with optional transition/easing. The reference
+        // dispatches them explicitly because ncbind cannot express default
+        // arguments (emoteplayer.cpp:20-47).
+        static tjs_error setCoordCompat(tTJSVariant *result, tjs_int numparams,
+                                        tTJSVariant **param,
+                                        iTJSDispatch2 *objthis);
+        static tjs_error setScaleCompat(tTJSVariant *result, tjs_int numparams,
+                                        tTJSVariant **param,
+                                        iTJSDispatch2 *objthis);
+        static tjs_error setColorCompat(tTJSVariant *result, tjs_int numparams,
+                                        tTJSVariant **param,
+                                        iTJSDispatch2 *objthis);
+        // Members the reference also registers on this class
+        // (emoteplayer.cpp:151-164). The wrappers exist because ncbind cannot
+        // express the optional trailing arguments these calls take.
+        static tjs_error setOuterForceCompat(tTJSVariant *result,
+                                             tjs_int numparams,
+                                             tTJSVariant **param,
+                                             iTJSDispatch2 *objthis);
+        static tjs_error startWindCompat(tTJSVariant *result, tjs_int numparams,
+                                         tTJSVariant **param,
+                                         iTJSDispatch2 *objthis);
+        static tjs_error stopWindCompat(tTJSVariant *, tjs_int, tTJSVariant **,
+                                        iTJSDispatch2 *);
+        static tjs_error containsCompat(tTJSVariant *result, tjs_int numparams,
+                                        tTJSVariant **param,
+                                        iTJSDispatch2 *objthis);
+        // clear(layer, neutralColor): the reference clears the layer's render
+        // target; the native layer equivalent here is filling the layer's clip
+        // rect with the given neutral colour (LayerIntf NeutralColor idiom).
+        static tjs_error clearCompat(tTJSVariant *result, tjs_int numparams,
+                                     tTJSVariant **param,
+                                     iTJSDispatch2 *objthis);
+        // Fills a TJS Layer object with neutralColor; shared by both facades
+        // because the operation does not depend on player state.
+        static void clearLayerObject(iTJSDispatch2 *layerObject,
+                                     tjs_uint32 neutralColor);
+        // The reference leaves pass()/assign() as logging stubs
+        // (emoteplayerclass.cpp:1037-1040, 1152-1155); keep the API surface
+        // without inventing behaviour.
+        static tjs_error passCompat(tTJSVariant *, tjs_int, tTJSVariant **,
+                                    iTJSDispatch2 *);
+        static tjs_error assignCompat(tTJSVariant *, tjs_int, tTJSVariant **,
+                                      iTJSDispatch2 *);
+
         // Viewport/display
         void setFlip(bool v);
         void setOpacity(double v);
@@ -700,6 +765,12 @@ namespace motion {
             _type7ControllerAnimators;
         std::unordered_map<std::string, VariableAnimatorState>
             _type8ControllerAnimators;
+        // One blink state per MotionSnapshot::eyeBlinkControls entry, in the
+        // same order the metadata was read.
+        std::vector<detail::BlinkState> _eyeBlinkStates;
+        detail::EmotePhysics _physics;
+        // Motion the integrators were built for; reset when it changes.
+        const detail::MotionSnapshot *_physicsMotion = nullptr;
         std::unordered_map<std::string, VariableAnimatorState> *
         controllerAnimatorBucketLike_0x671228(int type);
         const std::unordered_map<std::string, VariableAnimatorState> *

@@ -30,6 +30,9 @@ target_sources(${PROJECT_NAME}
         ResourceManager.cpp
         SourceCache.cpp
         RuntimeSupport.cpp
+        BlinkControl.cpp
+        PhysicsControl.cpp
+        BezierPatch.cpp
         NodeTree.cpp
         MotionNodeBridge.cpp
         MotionTraceWeb.cpp
