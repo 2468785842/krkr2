@@ -7,7 +7,7 @@ Status: implemented
 接续 `2f41757` 的隐藏窗口取消抬起修复；该提交的 Windows 本机单窗口证据见
 [触摸按钮记录](2026-11-04-touch-button-ownership.md)。
 
-`tools/game-smoke/pointer_windows_repro.py` 通过现有 opt-in GLView 驱动，
+`tools/game-smoke/repros/pointer_windows_repro.py` 通过现有 opt-in GLView 驱动，
 创建真实 TJS Window A/B 并按窗口名记录回调。检查：
 
 - A 拖动期间 `B.bringToFront()`，取消抬起到达 A。
@@ -36,7 +36,7 @@ URL 固定，压缩包 SHA256
 
 ```sh
 python -m unittest discover -s tools/game-smoke -p 'test_*.py' -v
-python -m py_compile tools/game-smoke/pointer_windows_repro.py tools/game-smoke/test_pointer_windows_repro.py
+python -m py_compile tools/game-smoke/repros/pointer_windows_repro.py tools/game-smoke/test_pointer_windows_repro.py
 /tmp/krkr-dev-tools/bin/actionlint -shellcheck= .github/workflows/build-windows.yml
 python scripts/check_core_module_deps.py
 git diff --check

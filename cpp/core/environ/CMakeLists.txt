@@ -60,8 +60,8 @@ endif()
 
 if(KRKR2_ENABLE_UI_TEST_DRIVER)
     target_sources(${PROJECT_NAME} PRIVATE
-        ${CMAKE_SOURCE_DIR}/tools/game-smoke/SdlGamepadContractDriver.cpp
-        ${CMAKE_SOURCE_DIR}/tools/game-smoke/SdlTouchContractDriver.cpp
+        ${CMAKE_SOURCE_DIR}/tools/game-smoke/drivers/SdlGamepadContractDriver.cpp
+        ${CMAKE_SOURCE_DIR}/tools/game-smoke/drivers/SdlTouchContractDriver.cpp
     )
     set_property(SOURCE sdl3/SdlHost.cpp APPEND PROPERTY
         COMPILE_DEFINITIONS KRKR2_ENABLE_UI_TEST_DRIVER=1

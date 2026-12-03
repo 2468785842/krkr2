@@ -74,6 +74,6 @@ sleft, stop, swidth, sheight, clear=void)`，只覆盖这个方法，不宣称�
 快照流程，保留其整数透明度运算规则，没有引入 AGPL 项目代码。
 
 启用 `KRKR2_ENABLE_PSBFILE_SMOKE=ON` 时同时注册 `layer-alpha-runtime`，
-运行 `tools/game-smoke/layer_alpha.py` 的合成像素测试（需要显示服务）。
+运行 `tools/game-smoke/repros/layer_alpha.py` 的合成像素测试（需要显示服务）。
 覆盖透明度端点、部分透明、clip、clear、负坐标、源边界、极值坐标、重叠/共享、
 预乘颜色、错误参数与修改标志。真实游戏验收另记于活动 note。

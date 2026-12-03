@@ -1,5 +1,24 @@
 # 仓库工具
 
-- [XP3 工具](xp3/README.md)：归档检查与提取。
-- [SDL3 / TJS 原型](sdl3-prototype/README.md)：独立桌面壳实验，默认关闭，不是游戏运行器。
-- [窗口交互场景](game-smoke/interaction/README.md)：隔离测试、组件操作与 CDB 取证。
+每个工具都按"基准来源"归类，公共部分只在 `game-smoke/core/` 保留一份。
+头部四行含义：**Role** 做什么，**Lifecycle** 何时该删/何时维护，**Platform** 在哪能跑，**Needs** 需要什么。
+
+## 总表
+
+| 工具 | Role | Lifecycle | Platform | Needs |
+|---|---|---|---|---|
+| [game-smoke](game-smoke/README.md) | 对自身黄金输出的回归：生成脚本、真实游戏副本、原生窗口探针 | 长期 | 桌面 + Android 独立构建 | `krkr2`、Python 3.11+；真实游戏另需 `KRKR_GAMES_DIR` |
+| [migration](migration/README.md) | 新旧脚本后端对照（TJS2 ↔ Ciallang） | 临时，随 `KRKR_LEGACY_TJS` 删除 | 桌面 | 两个后端的引擎二进制 + 隔离副本 |
+| [reference-exe](reference-exe/README.md) | 用原版 exe 观察真实行为，给自制运行时对照 | 长期（每次对照任务复用） | 仅 Windows | 虚拟机 + x32dbg/x64dbg + Ghidra + 桌面控制 MCP |
+| [xp3](xp3/README.md) | XP3 归档检查与解包 | 长期 | 全平台 | CMake/Ninja 或现成二进制 |
+| [sdl3-prototype](sdl3-prototype/README.md) | SDL3/TJS 壳实验与指针/输入取证 | 实验性；结论定型后删除 | 桌面 | SDL3 + 显式开关构建 |
+
+## 归类依据
+
+| 基准来源 | 目录 | 判定 |
+|---|---|---|
+| 新旧后端对比 | `migration/` | 结论依赖两个后端同时存在，故设删除条件 |
+| 原版 exe 对照 | `reference-exe/` | 需要商业 exe 与主机级输入注入，只在虚拟机内用 |
+| 自身黄金输出回归 | `game-smoke/` | 不依赖外部实现，可用生成脚本复现 |
+
+跨类工具（如一致性测试集）先登记在 `.agents/notes/proposed/` 再决定归属，不直接塞进某个目录。

@@ -1,0 +1,17 @@
+{
+  "id": "tslm",
+  "start": { "timeout_frames": 600 },
+  "steps": [
+    { "action": "wait_layer", "name": "start", "frames": 900 },
+    { "action": "screenshot", "name": "title" },
+    { "action": "click_layer", "name": "start" },
+    { "action": "step", "frames": 30 },
+    { "action": "expect_position", "storage": "custom.ks", "min_line": 50 },
+    { "action": "checkpoint", "name": "opening", "region": [0.05, 0.05, 0.30, 0.20], "hash": null },
+    { "action": "key", "code": "return", "times": 6, "frames": 30 },
+    { "action": "expect_position", "storage": "１.ks", "min_line": 1 },
+    { "action": "checkpoint", "name": "dialog", "region": [0.10, 0.60, 0.80, 0.30], "hash": null },
+    { "action": "screenshot", "name": "dialog" },
+    { "action": "quit" }
+  ]
+}

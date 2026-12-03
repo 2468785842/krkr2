@@ -18,7 +18,7 @@ Windows 错误记录为 2026-11-03 19:08:47，模块 krkr2.exe，偏移 `0x475ab
 
 ## 建议与下一步
 
-已有正式复现工具 `tools/game-smoke/interaction_repro.py`，用法见
+已有正式复现工具 `tools/game-smoke/repros/interaction_repro.py`，用法见
 [交互场景说明](../../../../tools/game-smoke/interaction/README.md#连续复现与取证)。
 继续用当前带符号应用分别执行直接运行和 CDB 附加的连续操作序列，实际观察每轮截图。
 每次等驱动完成与脚本回调，再提交下一动作，分别记录附加调试器与直接运行的结果。

@@ -8,10 +8,10 @@ description: 在 KrKr2 中用隔离游戏副本、TJS 插装、实际截图和 C
 从 [游戏与交互测试](../../../docs/guides/game-testing.md) 和
 [Windows SDL3](../../../docs/subsystems/windows-sdl3.md) 选择最小复现。
 当前支持 Windows/Linux/macOS/Android SDL3。下列桌面探针不适用于 Android Activity。
-脚本菜单或窗口契约优先用自制场景；真实 KAG 兼容使用 `tools/game-smoke/game_smoke.py`
+脚本菜单或窗口契约优先用自制场景；真实 KAG 兼容使用 `tools/game-smoke/core/game_smoke.py`
 准备的独立副本。保留已有游戏钩子，使用新输出目录，不写原始 `D:/krkr/tslm`。
 
-Windows SDL3 独立宿主可运行 `tools/game-smoke/sdl_windows_repro.py`，
+Windows SDL3 独立宿主可运行 `tools/game-smoke/repros/sdl_windows_repro.py`，
 通过 SendInput、原生窗口/菜单/对话框及实际截图验证交互，不启用组件驱动。
 用法和限制见 [Windows SDL3](../../../docs/subsystems/windows-sdl3.md)。
 
@@ -35,7 +35,7 @@ macOS Debug 产物为 `tools/bin/mac/dbg/xp3`，`xp3 -o <输出根> a.xp3` 写�
 
 需要看函数调用参数/返回值、内置函数前后参数、条件分支判定值时，用
 `CIAL_TRACE_EXEC=1`（Ciallang）与 `TJS_TRACE_EXEC=1`（TJS2）各跑一次同一份副本，
-再用 `python3 tools/game-smoke/diff_exec_trace.py cial.log tjs2.log` 按事件序对拍；
+再用 `python3 tools/game-smoke/core/diff_exec_trace.py cial.log tjs2.log` 按事件序对拍；
 `*_TRACE_EXEC_SOURCE=<源码名>` 可把轨迹限制到确定性窗口。格式、覆盖范围与已知缺口见
 [游戏与交互测试](../../../docs/guides/game-testing.md#执行轨迹差分函数入口返回内置调用条件分支)。
 

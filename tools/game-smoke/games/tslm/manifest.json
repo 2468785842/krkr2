@@ -1,0 +1,15 @@
+{
+  "id": "tslm",
+  "title": "天神乱漫 LUCKY or UNLUCKY!?",
+  "engine": "KAG3",
+  "resolution": [1280, 720],
+  "game_dir": "tslm",
+  "archives": [
+    {
+      "path": "data.xp3",
+      "sha256": "6791e688118c95924281a51e9e182f6e4bc512c6ef29447f994a803364f93282"
+    }
+  ],
+  "verified_on": "2026-12-01",
+  "note": "完整 13 个 XP3 与 patch.tjs 的哈希在 .agents/notes/implemented/testing/2026-11-24-windows-sdl3-independent.md 与本表的首个验证记录里；这里只登记识别版本所需的 data.xp3。"
+}

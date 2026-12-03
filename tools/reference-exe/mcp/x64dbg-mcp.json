@@ -1,0 +1,8 @@
+{
+  "_comment": "x64dbg MCP 插件配置模板。复制到虚拟机内，替换占位符；不要把真实令牌提交进仓库。",
+  "transport": "http",
+  "bindAddress": "127.0.0.1",
+  "port": 0,
+  "authToken": "<TOKEN>",
+  "allowRemote": false
+}

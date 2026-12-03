@@ -1,0 +1,12 @@
+{
+  "_comment": "Windows 桌面控制 MCP 配置模板。仅绑定回环地址；截图与点击只作用于虚拟机内的游戏窗口。",
+  "transport": "stdio",
+  "bindAddress": "127.0.0.1",
+  "port": 0,
+  "authToken": "<TOKEN>",
+  "capture": {
+    "mode": "window",
+    "_comment_mode": "窗口模式截图；全屏独占可能返回黑图",
+    "excludeTitleBar": true
+  }
+}

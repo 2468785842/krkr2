@@ -120,13 +120,13 @@ jobs:
           python3 scripts/audit_dependencies.py out/linux/release out/native-evidence/dependency-audit.json
           ctest --test-dir out/linux/release -N
           xvfb-run -a ctest --test-dir out/linux/release --output-on-failure --no-tests=error
-          python3 tools/game-smoke/cli_smoke.py out/linux/release/bin/krkr2/krkr2 --host=sdl3
+          python3 tools/game-smoke/core/cli_smoke.py out/linux/release/bin/krkr2/krkr2 --host=sdl3
       - name: Verify native windows, dialogs and software rendering
         run: |
           engine=out/linux/release/bin/krkr2/krkr2
-          xvfb-run -a python3 tools/game-smoke/sdl_host_repro.py "$engine" out/native-evidence/host
-          xvfb-run -a -s '-screen 0 1280x800x24' python3 tools/game-smoke/sdl_dialog_repro.py "$engine" out/native-evidence/dialogs
-          xvfb-run -a python3 tools/game-smoke/imageops_repro.py "$engine" out/native-evidence/imageops --renderer software
+          xvfb-run -a python3 tools/game-smoke/repros/sdl_host_repro.py "$engine" out/native-evidence/host
+          xvfb-run -a -s '-screen 0 1280x800x24' python3 tools/game-smoke/repros/sdl_dialog_repro.py "$engine" out/native-evidence/dialogs
+          xvfb-run -a python3 tools/game-smoke/repros/imageops_repro.py "$engine" out/native-evidence/imageops --renderer software
       - name: Verify KAG save/load and audio/video
         run: |
           mkdir -p out/kag3
@@ -134,8 +134,8 @@ jobs:
             https://codeload.github.com/krkrz/kag3/tar.gz/1f3ab309106d210e3169bbbe0fb4e066ae463b42 \
             | tar -xz -C out/kag3 --strip-components=1
           engine=out/linux/release/bin/krkr2/krkr2
-          xvfb-run -a -s '-screen 0 1600x1050x24' python3 tools/game-smoke/sdl_desktop_repro.py kag "$engine" out/native-evidence/kag --kag-framework out/kag3
-          xvfb-run -a -s '-screen 0 1600x1050x24' python3 tools/game-smoke/sdl_media_repro.py "$engine" out/native-evidence/media out/kag3
+          xvfb-run -a -s '-screen 0 1600x1050x24' python3 tools/game-smoke/repros/sdl_desktop_repro.py kag "$engine" out/native-evidence/kag --kag-framework out/kag3
+          xvfb-run -a -s '-screen 0 1600x1050x24' python3 tools/game-smoke/repros/sdl_media_repro.py "$engine" out/native-evidence/media out/kag3
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -213,7 +213,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --test-dir out/windows/release --output-on-failure --no-tests=error
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/game-smoke/cli_smoke.py out/windows/release/bin/krkr2/krkr2.exe --host=sdl3
+          python tools/game-smoke/core/cli_smoke.py out/windows/release/bin/krkr2/krkr2.exe --host=sdl3
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify native Windows interaction evidence
         shell: pwsh
@@ -226,7 +226,7 @@ jobs:
         if: inputs.native_interaction
         shell: pwsh
         run: |
-          python tools/game-smoke/sdl_windows_repro.py out/windows/release/bin/krkr2/krkr2.exe out/native-evidence/windows
+          python tools/game-smoke/repros/sdl_windows_repro.py out/windows/release/bin/krkr2/krkr2.exe out/native-evidence/windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()
@@ -304,7 +304,7 @@ jobs:
           python3 scripts/audit_dependencies.py out/macos/release out/native-evidence/dependency-audit.json
           ctest --test-dir out/macos/release -N
           ctest --test-dir out/macos/release --output-on-failure --no-tests=error
-          python3 tools/game-smoke/cli_smoke.py out/macos/release/bin/krkr2/krkr2.app/Contents/MacOS/krkr2 --host=sdl3
+          python3 tools/game-smoke/core/cli_smoke.py out/macos/release/bin/krkr2/krkr2.app/Contents/MacOS/krkr2 --host=sdl3
       - uses: actions/upload-artifact@v4
         if: always()
         with:

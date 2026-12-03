@@ -5,7 +5,7 @@ Status: implemented
 ## 范围与实现
 
 基于 `e763c05`，本轮 dirty 仅修改探针、测试、工作流与文档，没有修改生产 C++。
-`tools/game-smoke/focus_repro.py --minimize` 使用独立场景，不创建普通切焦用的辅助窗口。
+`tools/game-smoke/repros/focus_repro.py --minimize` 使用独立场景，不创建普通切焦用的辅助窗口。
 `win32_input.py` 通过 ShowWindowAsync 请求 OS 最小化/恢复，并等待 IsIconic 状态变化；
 标题栏操作前临时置顶自有引擎窗口（NOACTIVATE），仍要求实际命中与 SendInput 后的前台 HWND 确认。
 
@@ -35,9 +35,9 @@ app=ON、tests=ON、scope=full、管理 UI=ON、测试驱动=ON，源目录匹�
 
 ```powershell
 cmake --build out/windows/engine-config-check --target krkr2
-python tools/game-smoke/focus_repro.py out/windows/engine-config-check/bin/krkr2/krkr2.exe out/ui-game-smoke/native-minimize-08 --minimize --us-keyboard-layout
+python tools/game-smoke/repros/focus_repro.py out/windows/engine-config-check/bin/krkr2/krkr2.exe out/ui-game-smoke/native-minimize-08 --minimize --us-keyboard-layout
 python -m unittest discover -s tools/game-smoke -p 'test_*.py' -v
-python -m py_compile tools/game-smoke/focus_repro.py tools/game-smoke/win32_input.py tools/game-smoke/frame_pixels.py
+python -m py_compile tools/game-smoke/repros/focus_repro.py tools/game-smoke/drivers/win32/win32_input.py tools/game-smoke/core/frame_pixels.py
 python scripts/check_core_module_deps.py
 git diff --check
 ```

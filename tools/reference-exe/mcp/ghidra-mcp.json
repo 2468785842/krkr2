@@ -1,0 +1,9 @@
+{
+  "_comment": "Ghidra MCP 桥配置模板。Ghidra 本体用 GHIDRA_INSTALL_DIR 指定；这里只放桥接进程的参数。",
+  "ghidraInstallDir": "<GHIDRA_INSTALL_DIR>",
+  "projectDir": "<VM_PATH>/ghidra-projects",
+  "projectName": "<PROJECT_NAME>",
+  "bindAddress": "127.0.0.1",
+  "port": 0,
+  "authToken": "<TOKEN>"
+}

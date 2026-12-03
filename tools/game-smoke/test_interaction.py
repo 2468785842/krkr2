@@ -1,4 +1,13 @@
 """Evidence checks do not replace real UI interactions."""
+
+# Path bootstrap: this file lives in a subdirectory of tools/game-smoke.
+import sys as _sys
+import pathlib as _pathlib
+_ROOT = _pathlib.Path(__file__).resolve().parents[0]
+for _sub in ("core", "repros", "drivers/win32", "drivers/x11"):
+    _p = str(_ROOT / _sub)
+    if _p not in _sys.path:
+        _sys.path.insert(0, _p)
 from pathlib import Path
 from collections import Counter
 import json

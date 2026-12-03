@@ -282,7 +282,7 @@ if(KRKR2_ENABLE_PSBFILE_SMOKE)
                 --engine "$<TARGET_FILE:krkr2>")
     set_tests_properties(psbfile-runtime PROPERTIES TIMEOUT 75 LABELS "integration;psbfile")
     add_test(NAME layer-alpha-runtime
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-smoke/layer_alpha.py"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-smoke/repros/layer_alpha.py"
                 --engine "$<TARGET_FILE:krkr2>")
     set_tests_properties(layer-alpha-runtime PROPERTIES TIMEOUT 75 LABELS "integration;graphics;plugin")
 endif()
@@ -298,15 +298,15 @@ if(KRKR2_ENABLE_HEADLESS_SMOKE)
     enable_testing()
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_test(NAME headless-protocol-runtime
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-smoke/headless_probe.py"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-smoke/core/headless_probe.py"
                 --engine "$<TARGET_FILE:krkr2>"
                 --output-dir "${CMAKE_CURRENT_BINARY_DIR}/script-smoke/headless")
     add_test(NAME headless-determinism-runtime
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-smoke/headless_determinism.py"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-smoke/core/headless_determinism.py"
                 --engine "$<TARGET_FILE:krkr2>"
                 --output-dir "${CMAKE_CURRENT_BINARY_DIR}/script-smoke/headless-determinism")
     add_test(NAME headless-mcp-runtime
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-smoke/headless_mcp_probe.py"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-smoke/core/headless_mcp_probe.py"
                 --engine "$<TARGET_FILE:krkr2>"
                 --output-dir "${CMAKE_CURRENT_BINARY_DIR}/script-smoke/headless-mcp")
     add_test(NAME headless-client-unit
@@ -325,11 +325,11 @@ if(KRKR2_ENABLE_X11_INPUT_SMOKE)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     find_program(KRKR2_XDOTOOL xdotool REQUIRED)
     add_test(NAME x11-keyboard-runtime
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-smoke/keyboard_x11.py"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-smoke/drivers/x11/keyboard_x11.py"
                 --engine "$<TARGET_FILE:krkr2>" --xdotool "${KRKR2_XDOTOOL}")
     set_tests_properties(x11-keyboard-runtime PROPERTIES TIMEOUT 75 LABELS "integration;input;x11")
     add_test(NAME x11-controller-focus-runtime
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-smoke/controller_focus_x11.py"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-smoke/drivers/x11/controller_focus_x11.py"
                 --engine "$<TARGET_FILE:krkr2>" --xdotool "${KRKR2_XDOTOOL}")
     set_tests_properties(x11-controller-focus-runtime PROPERTIES TIMEOUT 75 LABELS "integration;input;x11")
 endif()
@@ -343,34 +343,34 @@ if(KRKR2_ENABLE_SCRIPT_SMOKE)
     enable_testing()
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_test(NAME textstream-runtime
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-smoke/textstream_repro.py"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-smoke/repros/textstream_repro.py"
                 --engine "$<TARGET_FILE:krkr2>"
                 --output-dir "${CMAKE_CURRENT_BINARY_DIR}/script-smoke/textstream")
     add_test(NAME parser-error-runtime
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-smoke/parser_error_repro.py"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-smoke/repros/parser_error_repro.py"
                 --engine "$<TARGET_FILE:krkr2>"
                 --output-dir "${CMAKE_CURRENT_BINARY_DIR}/script-smoke/parser-error")
     add_test(NAME renderer-error-runtime
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-smoke/renderer_error_repro.py"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-smoke/repros/renderer_error_repro.py"
                 --engine "$<TARGET_FILE:krkr2>"
                 --output-dir "${CMAKE_CURRENT_BINARY_DIR}/script-smoke/renderer-error")
     add_test(NAME startup-fallback-runtime
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-smoke/startup_fallback_repro.py"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-smoke/repros/startup_fallback_repro.py"
                 --engine "$<TARGET_FILE:krkr2>"
                 --output-dir "${CMAKE_CURRENT_BINARY_DIR}/script-smoke/startup-fallback")
     set_tests_properties(textstream-runtime parser-error-runtime renderer-error-runtime startup-fallback-runtime
         PROPERTIES TIMEOUT 120 LABELS "integration;script")
     if(LINUX)
         find_package(Threads REQUIRED)
-        add_library(audio_worker_delay SHARED tools/game-smoke/delay_worker_threads.c)
+        add_library(audio_worker_delay SHARED tools/game-smoke/core/delay_worker_threads.c)
         target_link_libraries(audio_worker_delay PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
         add_test(NAME audio-first-buffer-runtime
-            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/game-smoke/audio_startup_repro.py
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/game-smoke/repros/audio_startup_repro.py
                 --engine $<TARGET_FILE:krkr2> --delay-library $<TARGET_FILE:audio_worker_delay>
                 --output-dir ${CMAKE_BINARY_DIR}/script-smoke/audio-first-buffer)
         set_tests_properties(audio-first-buffer-runtime PROPERTIES TIMEOUT 35 LABELS "integration;audio")
         add_test(NAME image-audio-codec-runtime
-            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/game-smoke/audio_startup_repro.py
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/game-smoke/repros/audio_startup_repro.py
                 --engine $<TARGET_FILE:krkr2> --delay-library $<TARGET_FILE:audio_worker_delay>
                 --output-dir ${CMAKE_BINARY_DIR}/script-smoke/image-audio-codec
                 --codec vorbis --webp)

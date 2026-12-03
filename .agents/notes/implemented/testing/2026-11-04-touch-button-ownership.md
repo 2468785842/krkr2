@@ -85,7 +85,7 @@ Windows ImageOps 仍在配置依赖，尚无失败结论，不把整条工作流
 
 ### Windows 真实组件回调补验（2026-11-04）
 
-基于 `73cb801` 的本地 dirty 改动，新增 `tools/game-smoke/pointer_repro.py` 和
+基于 `73cb801` 的本地 dirty 改动，新增 `tools/game-smoke/repros/pointer_repro.py` 和
 GLView 跨帧触摸驱动，真实 TJS Window 记录 down/up/click，不直接调用脚本回调。
 独立报告的通过范围是回调契约，不能替代文件/菜单完整回归或物理设备验证。
 
@@ -109,7 +109,7 @@ exe SHA256 `1bf355b3e918dd9defe3c022ced2ef013d358d76d756976b5e30116a4f76af1c`。
 `pointer-probe-local-build.log`、`pointer-fix-final-build.log`。
 
 ```powershell
-python tools/game-smoke/pointer_repro.py out/windows/engine-config-check/bin/krkr2/krkr2.exe out/ui-game-smoke/pointer-contract-03
+python tools/game-smoke/repros/pointer_repro.py out/windows/engine-config-check/bin/krkr2/krkr2.exe out/ui-game-smoke/pointer-contract-03
 python -m unittest discover -s tools/game-smoke
 ctest --test-dir out/windows/engine-config-check -N -R '^cocos (window|pointer|focus)'
 ctest --test-dir out/windows/engine-config-check --output-on-failure --no-tests=error -R '^cocos (window|pointer|focus)'

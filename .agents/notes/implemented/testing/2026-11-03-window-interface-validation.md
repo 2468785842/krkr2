@@ -81,7 +81,7 @@ Python 共 10 项通过。`tslm-b2-off` 私有副本运行 25 秒通过，36 个
 ```sh
 cmake -S . -B out/windows/debug -DKRKR2_ENABLE_UI_TEST_DRIVER=OFF
 cmake --build out/windows/debug --target krkr2
-python tools/game-smoke/game_smoke.py run out/windows/debug/bin/krkr2/krkr2.exe out/ui-game-smoke/tslm-b2-on --seconds 25 --launch-style game --probe-engine-args
+python tools/game-smoke/core/game_smoke.py run out/windows/debug/bin/krkr2/krkr2.exe out/ui-game-smoke/tslm-b2-on --seconds 25 --launch-style game --probe-engine-args
 ```
 
 以上命令使用已准备的本地私有副本和本机 MSVC 开发环境；报告目录不可直接复用于下一次运行。

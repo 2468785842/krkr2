@@ -16,7 +16,7 @@ full 范围另新增 2 项真实 Cocos 对照：旧转换函数生成全部合�
 旧实现依据为仓库 pin 的 cocos2d-x 3.17.2 `cocos/base/ccUTF8.cpp` 的
 UTF8ToUTF16 / utfConvert，调用 ConvertUTF 的 strictConversion；生产算法为本仓库独立实现，未复制外部源码。
 
-`tools/game-smoke/text_repro.py` 使用独立 TJS fixture：Layer 的 imOpen 和逻辑焦点启用文本输入，
+`tools/game-smoke/repros/text_repro.py` 使用独立 TJS fixture：Layer 的 imOpen 和逻辑焦点启用文本输入，
 以 TJS `#key` 记录 UTF-16 单元。Win32 VK_PACKET 提交 ASCII、中日文、重音、组合字符与 emoji；
 新增测试驱动 `text-hex` 经真实 Cocos IMEDispatcher 进入适配器，检查 NUL、错误编码、截断及无前缀泄漏。
 真实原生辅助窗口切焦后提交应忽略，恢复后的新文本正常，最终要求完整回调、检查点、退出 0、未强停及填充层像素。

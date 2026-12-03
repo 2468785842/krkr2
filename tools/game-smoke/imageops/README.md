@@ -4,7 +4,7 @@
 软件/OpenGL 两个管理器运行四种 stretchCopy、doBoxBlur、affineCopy 与 perspectiveCopy。
 
 ```sh
-python tools/game-smoke/imageops_repro.py /path/to/krkr2 out/imageops-runtime --capture
+python tools/game-smoke/repros/imageops_repro.py /path/to/krkr2 out/imageops-runtime --capture
 ```
 
 `--capture` 要求使用 `KRKR2_ENABLE_UI_TEST_DRIVER=ON` 的显式测试构建。

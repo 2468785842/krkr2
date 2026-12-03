@@ -9,7 +9,7 @@ Status: implemented
 
 ## 决定
 
-- 用 `tools/game-smoke/game_smoke.py` 在源游戏之外建全新副本：复制 XP3 与兼容 patch、不复制 savedata、
+- 用 `tools/game-smoke/core/game_smoke.py` 在源游戏之外建全新副本：复制 XP3 与兼容 patch、不复制 savedata、
   逐个记录 SHA256，拒绝复用已有目录。
 - 不改引擎：副本内安装自编 `AfterStartup.tjs` 钩子，记录启动返回、KAG 对象、脚本位置与定时心跳，
   不覆写原 startup、不改变 patch 优先级；源目录已有同名钩子时拒绝。

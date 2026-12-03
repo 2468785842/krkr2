@@ -19,7 +19,7 @@ Windows 普通 Debug/full 构建，`KRKR2_ENABLE_UI_TEST_DRIVER=OFF`：
 - `ctest --test-dir out/windows/debug --output-on-failure --no-tests=error`：119/119 通过，退出 0。
 - `python scripts/check_core_module_deps.py`：11 个 foundation 目标约束检查通过，不证明 domain 无环。
 - `python scripts/check_native_runtime.py out/windows/debug`：退出 0，375 个编译单元、109 个 SDK ports。
-- `python tools/game-smoke/imageops_repro.py out/windows/debug/bin/krkr2/krkr2.exe out/game-smoke/environ-refactor-imageops-01 --renderer software`：
+- `python tools/game-smoke/repros/imageops_repro.py out/windows/debug/bin/krkr2/krkr2.exe out/game-smoke/environ-refactor-imageops-01 --renderer software`：
   退出 0，四项缩放、模糊、仿射、透视通过，正常退出。
 
 exe SHA256：`dbc7018360042396159de62b455a76c35882d23b32b200b69a93204641773b68`。
@@ -29,7 +29,7 @@ Linux 系统源码去掉构建已确定的平台宏；Windows 系统、Linux 菜
 
 ## 未完成的原生交互验证
 
-两次运行 `tools/game-smoke/sdl_windows_repro.py`，分别使用全新目录
+两次运行 `tools/game-smoke/repros/sdl_windows_repro.py`，分别使用全新目录
 `out/game-smoke/environ-refactor-windows-01`、`environ-refactor-windows-02`，均退出 1。
 窗口创建、初始键盘输入和切焦释放已有事件；焦点辅助窗口切回主窗口时，等待
 `foreground ownership` 超时，`forced_stop=true`、`passed=false`。
@@ -39,7 +39,7 @@ Linux 系统源码去掉构建已确定的平台宏；Windows 系统、Linux 菜
 ## 下一步与完成条件
 
 在可稳定取得前台焦点的 Windows 桌面重跑全新目录，检查
-`tools/game-smoke/sdl_windows_repro.py` 中辅助窗口后的 `foreground(main)`。
+`tools/game-smoke/repros/sdl_windows_repro.py` 中辅助窗口后的 `foreground(main)`。
 若继续复现，对照同机基线区分宿主行为与输入控制器问题；不要修改通过条件或绕过焦点检查。
 要求菜单、消息框、文件选择、关闭否决和接受全部完成，退出 0、`forced_stop=false`，并查看截图。
 Linux 另需编译及 GTK 对话框轮询/关闭验收。本记录在这些条件满足前保持 proposed。

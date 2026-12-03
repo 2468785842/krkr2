@@ -69,7 +69,7 @@ cmake -S . -B out/launch-tests -G Ninja -DCMAKE_BUILD_TYPE=Debug -DKRKR2_BUILD_A
 cmake --build out/launch-tests --target launch_tests
 ctest --test-dir out/launch-tests -N
 ctest --test-dir out/launch-tests --output-on-failure --no-tests=error
-python tools/game-smoke/cli_smoke.py /path/to/krkr2
+python tools/game-smoke/core/cli_smoke.py /path/to/krkr2
 ```
 
 launch-only 只配置 `core_launch` 和 Catch2，不安装引擎基础层或媒体库。

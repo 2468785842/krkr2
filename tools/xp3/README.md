@@ -1,5 +1,10 @@
 ## xp3viewer工具
 
+Role: XP3 归档检查与解包（本地只读归档，不依赖引擎存储层）。
+Lifecycle: 长期。
+Platform: 全平台。
+Needs: 构建产物或 CMake/Ninja；smoke 需要 Python 3。
+
 ### 解包`xp3`文件
 
 ```

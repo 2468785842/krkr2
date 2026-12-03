@@ -11,7 +11,7 @@ endif()
 if(TARGET krkr2)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_test(NAME windowex-lifetime-runtime
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/game-smoke/windowex_lifetime_repro.py
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/game-smoke/repros/windowex_lifetime_repro.py
             --engine $<TARGET_FILE:krkr2>
             --output-dir ${CMAKE_BINARY_DIR}/windowex-lifetime)
     set_tests_properties(windowex-lifetime-runtime PROPERTIES TIMEOUT 35 LABELS "integration;plugin")

@@ -21,7 +21,7 @@ RGBA 帧和 SDL3 原生窗口表面。Cocos 仍是默认宿主，并提供部分
 CI 启用 `sdl3_host_contract=true` 和 `imageops_contracts=true`，用 Linux Release 运行以下探针。
 
 ```sh
-xvfb-run -a -s '-screen 0 1024x768x24' python tools/game-smoke/sdl_host_repro.py \
+xvfb-run -a -s '-screen 0 1024x768x24' python tools/game-smoke/repros/sdl_host_repro.py \
   out/linux/release/bin/krkr2/krkr2 out/linux/sdl-host-runtime
 ```
 

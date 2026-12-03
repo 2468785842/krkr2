@@ -112,7 +112,7 @@ alpha 通道，所以自绘的实心可点区域要显式设 `hitThreshold = 0` 
 ## 验证
 
 ```sh
-python tools/game-smoke/headless_probe.py --engine <krkr2> --output-dir out/headless-probe
+python tools/game-smoke/core/headless_probe.py --engine <krkr2> --output-dir out/headless-probe
 ```
 
 探针复制自编场景 `tools/game-smoke/headless/startup.tjs` 到独立目录，检查窗口、
@@ -132,7 +132,7 @@ IME、真实窗口截图与视频画面。
 录下 24 步交互后由两个独立进程同步推进，逐帧哈希完全一致。该游戏的 KAG 变体不提供
 标准对白字段，所以 `text` 只返回 `storage`/`line`。
 
-对真实游戏做例行冒烟用 `tools/game-smoke/headless_game_smoke.py`：`prepare` 建隔离副本
+对真实游戏做例行冒烟用 `tools/game-smoke/core/headless_game_smoke.py`：`prepare` 建隔离副本
 并记录归档 SHA256，`run` 按帧推进并回报剧情位置、帧哈希、退出码与脚本错误，详见
 [游戏与交互测试](../guides/game-testing.md#真实游戏冒烟)。
 

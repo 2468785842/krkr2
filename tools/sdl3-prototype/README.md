@@ -1,5 +1,10 @@
 # SDL3 / TJS 平台壳实验
 
+Role: SDL3/TJS 壳实验与指针、输入取证；不是游戏运行器。
+Lifecycle: 实验性；结论定型后删除。
+Platform: 桌面（Linux 用 Xvfb/X11）。
+Needs: SDL3 与 `KRKR2_BUILD_SDL3_PROTOTYPE=ON` 构建。
+
 这是独立桌面原型，默认关闭。正式 Linux 游戏入口见 [SDL3 游戏宿主](../../docs/subsystems/desktop-cli.md#linux-sdl3-游戏宿主)。
 实际链接仓库 TJS2、`core_input` 和 SDL3，使用真实 SDL 窗口、事件队列及渲染读回。
 脚本决定窗口/画布尺寸、标题、背景和矩形，键盘与鼠标回调修改图形，关闭回调第一次否决、第二次接受。

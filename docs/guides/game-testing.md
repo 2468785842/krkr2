@@ -12,8 +12,8 @@
 ```sh
 krkr2 --game out/game-smoke/run-01 --headless --frames 600
 krkr2 --game out/game-smoke/run-01 --headless --frames 600 --seed 7
-python tools/game-smoke/headless_probe.py --engine <krkr2> --output-dir out/headless-probe
-python tools/game-smoke/headless_determinism.py --engine <krkr2> --output-dir out/determinism
+python tools/game-smoke/core/headless_probe.py --engine <krkr2> --output-dir out/headless-probe
+python tools/game-smoke/core/headless_determinism.py --engine <krkr2> --output-dir out/determinism
 ```
 
 ### 真实游戏冒烟
@@ -22,8 +22,8 @@ python tools/game-smoke/headless_determinism.py --engine <krkr2> --output-dir ou
 不按秒等待，而是用协议推进固定帧数并回报剧情位置与帧哈希。
 
 ```sh
-python tools/game-smoke/headless_game_smoke.py prepare D:/games/example out/game-smoke/run-01
-python tools/game-smoke/headless_game_smoke.py run <krkr2> out/game-smoke/run-01 --seconds 25 \
+python tools/game-smoke/core/headless_game_smoke.py prepare D:/games/example out/game-smoke/run-01
+python tools/game-smoke/core/headless_game_smoke.py run <krkr2> out/game-smoke/run-01 --seconds 25 \
     --engine-arg=-smoke-cli=测试=a=b --probe-engine-args \
     --record out/game-smoke/run-01-recording.json
 ```
@@ -100,11 +100,11 @@ with HeadlessClient(exe, game, seed=0) as client:
 
 ### MCP 服务
 
-`tools/game-smoke/krkr2_mcp.py` 是 stdio 上的 MCP 服务，把工具调用翻译成引擎协议。
+`tools/game-smoke/core/krkr2_mcp.py` 是 stdio 上的 MCP 服务，把工具调用翻译成引擎协议。
 它自己启动引擎子进程，只走本机管道，不额外依赖任何包：
 
 ```sh
-python tools/game-smoke/krkr2_mcp.py --engine <krkr2> [--game PATH] [--seed N]
+python tools/game-smoke/core/krkr2_mcp.py --engine <krkr2> [--game PATH] [--seed N]
 ```
 
 工具为 `krkr2_start`/`step`/`state`/`layers`/`hit`/`click`/`key`/`wait_text`/
@@ -114,11 +114,11 @@ python tools/game-smoke/krkr2_mcp.py --engine <krkr2> [--game PATH] [--seed N]
 
 ### 双后端逐帧对拍
 
-`tools/game-smoke/headless_diff.py` 让两个引擎跑同一命令序列，每步等画面静止后比较帧哈希，
+`tools/game-smoke/core/headless_diff.py` 让两个引擎跑同一命令序列，每步等画面静止后比较帧哈希，
 在第一处不一致时给出双方的哈希、剧情文本与图层几何：
 
 ```sh
-python tools/game-smoke/headless_diff.py \
+python tools/game-smoke/core/headless_diff.py \
     --left out/macos/tjs2-current/bin/krkr2 \
     --right out/macos/ciallang/bin/krkr2 \
     --game out/game-smoke/run-01 --frames 300
@@ -138,8 +138,8 @@ python tools/game-smoke/headless_diff.py \
 在已有完整游戏目录之外准备全新目录：
 
 ```powershell
-python tools/game-smoke/game_smoke.py prepare D:/games/example out/game-smoke/run-01
-python tools/game-smoke/game_smoke.py run out/windows/debug/bin/krkr2/krkr2.exe out/game-smoke/run-01 --seconds 25 --launch-style game --probe-engine-args
+python tools/game-smoke/core/game_smoke.py prepare D:/games/example out/game-smoke/run-01
+python tools/game-smoke/core/game_smoke.py run out/windows/debug/bin/krkr2/krkr2.exe out/game-smoke/run-01 --seconds 25 --launch-style game --probe-engine-args
 ```
 
 `prepare` 复制 XP3 和兼容 patch，不复制 savedata，记录 SHA256，安装自编 `AfterStartup.tjs`。
@@ -169,7 +169,7 @@ python tools/game-smoke/game_smoke.py run out/windows/debug/bin/krkr2/krkr2.exe 
 Windows 使用系统输入、菜单、文件对话框和真实窗口截图：
 
 ```powershell
-python tools/game-smoke/sdl_windows_repro.py out/windows/debug/bin/krkr2/krkr2.exe out/game-smoke/native-windows-01
+python tools/game-smoke/repros/sdl_windows_repro.py out/windows/debug/bin/krkr2/krkr2.exe out/game-smoke/native-windows-01
 ```
 
 该工具使用自制场景和 Win32 SendInput，验证切焦、最小化恢复、菜单、消息框、文件选择、
@@ -180,8 +180,8 @@ python tools/game-smoke/sdl_windows_repro.py out/windows/debug/bin/krkr2/krkr2.e
 Linux 使用 X server/XTest 的真实系统输入：
 
 ```sh
-xvfb-run -a python3 tools/game-smoke/sdl_host_repro.py out/linux/release/bin/krkr2/krkr2 out/game-smoke/native-host-01
-xvfb-run -a -s '-screen 0 1280x800x24' python3 tools/game-smoke/sdl_dialog_repro.py out/linux/release/bin/krkr2/krkr2 out/game-smoke/native-dialogs-01
+xvfb-run -a python3 tools/game-smoke/repros/sdl_host_repro.py out/linux/release/bin/krkr2/krkr2 out/game-smoke/native-host-01
+xvfb-run -a -s '-screen 0 1280x800x24' python3 tools/game-smoke/repros/sdl_dialog_repro.py out/linux/release/bin/krkr2/krkr2 out/game-smoke/native-dialogs-01
 ```
 
 KAG 存读档、生成音视频与原生窗口验收命令见[桌面运行时](../subsystems/native-runtime.md)
@@ -292,8 +292,8 @@ macOS Debug 产物为 `tools/bin/mac/dbg/xp3`，`xp3 -o <输出根> a.xp3` 会�
 C/R 以与 TJS2 对齐）：
 
 ```sh
-python3 tools/game-smoke/diff_exec_trace.py cial.log tjs2.log          # 默认比较
-python3 tools/game-smoke/diff_exec_trace.py --keep-names cial.log tjs2.log
+python3 tools/game-smoke/core/diff_exec_trace.py cial.log tjs2.log          # 默认比较
+python3 tools/game-smoke/core/diff_exec_trace.py --keep-names cial.log tjs2.log
 ```
 
 输出前若干处分叉（事件序号、双方事件、上下文），退出码 0 表示归一化后一致、1 表示分叉、
@@ -305,7 +305,7 @@ python3 tools/game-smoke/diff_exec_trace.py --keep-names cial.log tjs2.log
 ```sh
 CIAL_TRACE_EXEC=1 CIAL_TRACE_EXEC_SOURCE=afterstartup ./krkr2 ... --game <dir> 2> cial.log
 TJS_TRACE_EXEC=1 TJS_TRACE_EXEC_SOURCE=afterstartup ./krkr2 ... --game <dir> 2> tjs.log
-python3 tools/game-smoke/diff_exec_trace.py cial.log tjs.log
+python3 tools/game-smoke/core/diff_exec_trace.py cial.log tjs.log
 ```
 
 窗口开关：两个引擎都把 `global.__traceExecActive` 当作总开关——脚本在前后的剧情位置
@@ -332,7 +332,7 @@ Ciallang 通过“类对象/`new` 回落路径”与宿主桥接（`CiallangRunt
 软件 ImageOps 自制场景使用正式 Layer 与插件：
 
 ```sh
-python tools/game-smoke/imageops_repro.py /path/to/krkr2 out/game-smoke/imageops-01 --renderer software
+python tools/game-smoke/repros/imageops_repro.py /path/to/krkr2 out/game-smoke/imageops-01 --renderer software
 ```
 
 检查缩放、模糊、仿射和透视结果、导出的图层及正常退出。

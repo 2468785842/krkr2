@@ -37,7 +37,7 @@ cmake --build --preset "Windows SDL3 Debug Build" -j 12
 ctest --test-dir out/windows/sdl3-debug -N
 ctest --test-dir out/windows/sdl3-debug --output-on-failure --no-tests=error
 python scripts/check_core_module_deps.py
-python tools/game-smoke/sdl_windows_repro.py out/windows/sdl3-debug/bin/krkr2/krkr2.exe out/windows-sdl3/native-final
+python tools/game-smoke/repros/sdl_windows_repro.py out/windows/sdl3-debug/bin/krkr2/krkr2.exe out/windows-sdl3/native-final
 ```
 
 最终构建退出 0；CTest 实际注册并运行 **67 项，全部通过**，其中 WindowEx 回归启动真实引擎。

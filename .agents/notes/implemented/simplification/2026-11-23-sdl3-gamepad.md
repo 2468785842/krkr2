@@ -16,7 +16,7 @@ Linux SDL3 宿主通过 SDL Gamepad API 接收设备添加、移除、按钮和�
 
 ```sh
 xvfb-run -a -s '-screen 0 1600x1050x24' dbus-run-session -- /usr/bin/python3 \
-  tools/game-smoke/sdl_gamepad_repro.py out/linux/release/bin/krkr2/krkr2 \
+  tools/game-smoke/repros/sdl_gamepad_repro.py out/linux/release/bin/krkr2/krkr2 \
   out/linux/sdl-desktop-runtime/gamepad
 ```
 

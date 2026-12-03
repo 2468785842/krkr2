@@ -4,8 +4,8 @@
 测试目标为菜单 checked 切换、System.inform 返回、文件选择确认/取消、close veto/accept 回调。
 
 ```powershell
-python tools/game-smoke/interaction_smoke.py prepare out/ui-game-smoke/interaction-01
-python tools/game-smoke/interaction_smoke.py run out/windows/debug/bin/krkr2/krkr2.exe out/ui-game-smoke/interaction-01 --seconds 300
+python tools/game-smoke/repros/interaction_smoke.py prepare out/ui-game-smoke/interaction-01
+python tools/game-smoke/repros/interaction_smoke.py run out/windows/debug/bin/krkr2/krkr2.exe out/ui-game-smoke/interaction-01 --seconds 300
 ```
 
 在另一个终端向副本的 `interaction-command.txt` 写入以下单行请求，每次等待事件日志确认再继续：
@@ -38,7 +38,7 @@ Windows 截图/坐标自动化不可用时，可为本地测试构建增加：
 ```sh
 cmake -S . -B out/windows/debug -DKRKR2_ENABLE_UI_TEST_DRIVER=ON
 cmake --build out/windows/debug --target krkr2
-python tools/game-smoke/interaction_smoke.py run out/windows/debug/bin/krkr2/krkr2.exe out/ui-game-smoke/interaction-01 --component-input
+python tools/game-smoke/repros/interaction_smoke.py run out/windows/debug/bin/krkr2/krkr2.exe out/ui-game-smoke/interaction-01 --component-input
 ```
 
 该选项默认关闭；不支持移动端。驱动仅在显式传入 `-ui-contract-driver=yes` 且直启目录包含
@@ -70,7 +70,7 @@ python tools/game-smoke/interaction_smoke.py run out/windows/debug/bin/krkr2/krk
 在开启测试驱动的应用上使用全新目录：
 
 ```powershell
-python tools/game-smoke/pointer_repro.py out/windows/engine-config-check/bin/krkr2/krkr2.exe out/ui-game-smoke/pointer-01
+python tools/game-smoke/repros/pointer_repro.py out/windows/engine-config-check/bin/krkr2/krkr2.exe out/ui-game-smoke/pointer-01
 ```
 
 探针通过 GLView 的 begin/move/end/cancel 路径输入，等待真实 TJS Window 的鼠标回调，
@@ -95,7 +95,7 @@ B 的旧触点不会产生回调或释放 A 的新拖动，最后检查新点击
 本场景的 640×480 范围内，防止接收者虽已切换、节点仍留在屏幕外。
 
 ```powershell
-python tools/game-smoke/pointer_windows_repro.py out/windows/engine-config-check/bin/krkr2/krkr2.exe out/ui-game-smoke/pointer-windows-01
+python tools/game-smoke/repros/pointer_windows_repro.py out/windows/engine-config-check/bin/krkr2/krkr2.exe out/ui-game-smoke/pointer-windows-01
 gh workflow run tests.yml --ref dev -f platform=windows -f native_interaction=true
 ```
 
@@ -110,7 +110,7 @@ gh workflow run tests.yml --ref dev -f platform=windows -f native_interaction=tr
 ## Windows 原生焦点探针
 
 ```powershell
-python tools/game-smoke/focus_repro.py out/windows/debug/bin/krkr2/krkr2.exe out/ui-game-smoke/native-focus-01
+python tools/game-smoke/repros/focus_repro.py out/windows/debug/bin/krkr2/krkr2.exe out/ui-game-smoke/native-focus-01
 ```
 
 需要 Windows 桌面和显式测试驱动构建。探针复制独立的 `tools/game-smoke/focus/startup.tjs`，
@@ -131,7 +131,7 @@ exe/PDB 哈希、回调、正常退出及未强停要求沿用原控制器。
 默认模式只验证普通切焦。最小化/恢复使用另一个全新目录：
 
 ```powershell
-python tools/game-smoke/focus_repro.py out/windows/debug/bin/krkr2/krkr2.exe out/ui-game-smoke/native-minimize-01 --minimize
+python tools/game-smoke/repros/focus_repro.py out/windows/debug/bin/krkr2/krkr2.exe out/ui-game-smoke/native-minimize-01 --minimize
 ```
 
 该模式用 `ShowWindowAsync` 请求 OS 最小化/恢复并等待 `IsIconic` 状态确认。
@@ -153,7 +153,7 @@ CI 同时执行该模式，独立报告目录 `native-minimize` 随完整/轻量
 ## Windows 提交文本探针
 
 ```powershell
-python tools/game-smoke/text_repro.py out/windows/debug/bin/krkr2/krkr2.exe out/ui-game-smoke/native-text-01
+python tools/game-smoke/repros/text_repro.py out/windows/debug/bin/krkr2/krkr2.exe out/ui-game-smoke/native-text-01
 ```
 
 需要开启测试驱动。独立 `text/startup.tjs` 先核对窗口默认 `imeMode` 属性与 Layer 焦点优先级，
@@ -178,7 +178,7 @@ VK_PACKET 是系统提交文本注入，不能证明中文/日文 IME 的预编�
 测试驱动构建可用下列命令自动准备新场景、执行三轮文件/菜单操作，再测试关闭否决与接受：
 
 ```powershell
-python tools/game-smoke/interaction_repro.py out/windows/debug/bin/krkr2/krkr2.exe out/game-smoke/repro-01 --rounds 3 --seconds 300
+python tools/game-smoke/repros/interaction_repro.py out/windows/debug/bin/krkr2/krkr2.exe out/game-smoke/repro-01 --rounds 3 --seconds 300
 ```
 
 原生消息框弹出后仍需实际确认；工具等待其真实返回，超时失败。
@@ -192,7 +192,7 @@ Windows 手动 `native_interaction=true` 使用 `--skip-native-dialog` 跳过人
 若本机已有 CDB，可附加到控制器启动的进程：
 
 ```powershell
-python tools/game-smoke/interaction_repro.py out/windows/debug/bin/krkr2/krkr2.exe out/game-smoke/repro-debug-01 --cdb "D:/Windows Kits/10/Debuggers/x64/cdb.exe"
+python tools/game-smoke/repros/interaction_repro.py out/windows/debug/bin/krkr2/krkr2.exe out/game-smoke/repro-debug-01 --cdb "D:/Windows Kits/10/Debuggers/x64/cdb.exe"
 ```
 
 `evidence/` 保留启动时的 exe 和可用 PDB 副本及 SHA256，CDB 模式要求 PDB 存在；

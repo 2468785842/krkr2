@@ -70,7 +70,7 @@ A 键也通过 SendInput；触摸 begin/move/end 仍经 GLView，而不是物理
 
 ```sh
 python -m unittest discover -s tools/game-smoke -p 'test_*.py' -v
-python -m py_compile tools/game-smoke/focus_repro.py tools/game-smoke/win32_input.py
+python -m py_compile tools/game-smoke/repros/focus_repro.py tools/game-smoke/drivers/win32/win32_input.py
 /tmp/krkr-dev-tools/bin/actionlint -shellcheck= .github/workflows/build-windows.yml
 git diff --check
 ```

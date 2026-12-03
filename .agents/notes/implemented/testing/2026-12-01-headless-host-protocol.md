@@ -33,7 +33,7 @@ Status: implemented
 | `cpp/core/log/TVPInitLog.*` | `TVPRedirectLogsToStderr()`，避免日志污染协议流 |
 | `platforms/{windows,linux,macos}/main.cpp` | 按解析结果选择无头或 SDL3 运行 |
 | `tools/game-smoke/headless/startup.tjs` | 自编场景：命名图层、嵌套、隐藏图层、点击记录 |
-| `tools/game-smoke/headless_probe.py` | 16 项协议与状态检查 |
+| `tools/game-smoke/core/headless_probe.py` | 16 项协议与状态检查 |
 
 关键实现事实：
 
@@ -71,7 +71,7 @@ python scripts/check_core_module_deps.py
 协议探针：
 
 ```sh
-python tools/game-smoke/headless_probe.py \
+python tools/game-smoke/core/headless_probe.py \
   --engine out/windows/debug/bin/krkr2/krkr2.exe --output-dir out/headless-test/probe-04
 ```
 

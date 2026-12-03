@@ -55,7 +55,7 @@
 节点排序与指针坐标的 Cocos 对照用例已随 Cocos port 删除，见[桌面运行时](native-runtime.md)；
 当前 full 范围不再登记这些用例，也不以它们证明窗口坐标或层级顺序。
 
-`tools/game-smoke/pointer_windows_repro.py` 通过显式测试驱动创建真实双 Window，
+`tools/game-smoke/repros/pointer_windows_repro.py` 通过显式测试驱动创建真实双 Window，
 检查切窗、隐藏和失效后的输入归属及局部坐标。正常切窗与隐藏回退会恢复目标 Cocos 节点的原点；
 管理 overlay 的动画仍使用原入口。运行方法和软件 OpenGL 边界见[交互场景](../../tools/game-smoke/interaction/README.md#跨帧触摸回调探针)。
 

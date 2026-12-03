@@ -5,7 +5,7 @@ Status: implemented
 ## 问题与证据
 
 在 `1fddb56` 加资源/XML 拆分的 dirty 工作区，用 Windows Debug 普通构建运行
-`tools/game-smoke/imageops_repro.py`。`KRKR2_ENABLE_UI_TEST_DRIVER=OFF`；
+`tools/game-smoke/repros/imageops_repro.py`。`KRKR2_ENABLE_UI_TEST_DRIVER=OFF`；
 桌面实际编译定义 `KRKR2_USE_COCOS_UI=0`（旧 cache 的 ON 条目不代表当前目录变量和编译命令）。
 
 软件场景正常退出，OpenGL 场景在 ready 前以 `0xC0000005` 退出。

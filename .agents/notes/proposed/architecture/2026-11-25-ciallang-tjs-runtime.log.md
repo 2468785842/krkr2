@@ -73,7 +73,7 @@ Windows TJS 测试入口把 CRT 报告转到 stderr，并保留断言、abort �
 创建 Window/Layer、Timer 回调触发、`System.exit()` 后进程退出码 0。日志
 `out/ciallang-host-bootstrap-03.log`。这只证明最小原生宿主路径，不含 KAG。
 
-用 `tools/game-smoke/game_smoke.py` 准备隔离副本 `out/game-smoke/ciallang-tslm-*`，
+用 `tools/game-smoke/core/game_smoke.py` 准备隔离副本 `out/game-smoke/ciallang-tslm-*`，
 原始 `D:/krkr/tslm` 未改。逐轮把 Ciallang 后端推进到 `initialize.tjs` 更深位置，
 每次失败点都换成上游回归用例并通过正式 vcpkg 包复核。上游本地提交（未推送）：
 
@@ -191,9 +191,9 @@ SDK 用例 `SDK instantiates a nested class by its bare name` 以 `[!mayfail]`
   遮蔽原始异常。宿主 `CiallangRuntime.cpp` 的两类异常出口增加宏控制的 stderr
   缓冲区输出，重建后改用 fresh 副本 `ciallang-assert-21`。
 - 两轮均从原始 `D:/krkr/tslm` 经
-  `python tools/game-smoke/game_smoke.py prepare D:/krkr/tslm out/game-smoke/ciallang-assert-<20或21>`
+  `python tools/game-smoke/core/game_smoke.py prepare D:/krkr/tslm out/game-smoke/ciallang-assert-<20或21>`
   建立，不修改原始游戏；运行
-  `python tools/game-smoke/game_smoke.py run out/windows/debug/bin/krkr2/krkr2.exe out/game-smoke/ciallang-assert-<20或21> --seconds 150 --launch-style game`。
+  `python tools/game-smoke/core/game_smoke.py run out/windows/debug/bin/krkr2/krkr2.exe out/game-smoke/ciallang-assert-<20或21> --seconds 150 --launch-style game`。
 
 实际第一个诊断（21 的 smoke-process.log）：
 
@@ -442,8 +442,8 @@ Python 使用 `/opt/homebrew/bin/python3.13`（系统 python3 缺 `hashlib.file_
 #22–24 为临时 VM 轨迹版，只用于定位；#25 已删除全部临时轨迹，用最终 Debug app：
 
 ```sh
-/opt/homebrew/bin/python3.13 tools/game-smoke/game_smoke.py prepare /Users/lidong/Documents/tslm out/game-smoke/macos-ciallang-25
-/opt/homebrew/bin/python3.13 tools/game-smoke/game_smoke.py run out/macos/ciallang/bin/krkr2/krkr2.app/Contents/MacOS/krkr2 out/game-smoke/macos-ciallang-25 --seconds 30 --launch-style game
+/opt/homebrew/bin/python3.13 tools/game-smoke/core/game_smoke.py prepare /Users/lidong/Documents/tslm out/game-smoke/macos-ciallang-25
+/opt/homebrew/bin/python3.13 tools/game-smoke/core/game_smoke.py run out/macos/ciallang/bin/krkr2/krkr2.app/Contents/MacOS/krkr2 out/game-smoke/macos-ciallang-25 --seconds 30 --launch-style game
 ```
 
 各轮 exe 均为 `out/macos/ciallang/bin/krkr2/krkr2.app/Contents/MacOS/krkr2`；
@@ -794,7 +794,7 @@ SDK CiallangTests `[sdk]` 73 用例/300 断言通过；宿主 `ctest -R '^Cialla
 - TJS2：`TJS_TRACE_EXEC`（同名 LIMIT/SOURCE）。`CallFunction/CallFunctionDirect/
   CallFunctionIndirect` 入口+返回、`VM_JF/VM_JNF` 分支，实现在
   `cpp/core/tjs2/tjsInterCodeExec.cpp`；TJS2 的原生调用也走 FuncCall，因此记为 C。
-- 对比工具 `tools/game-smoke/diff_exec_trace.py`：归一化函数名/接收者，把 Ciallang 的
+- 对比工具 `tools/game-smoke/core/diff_exec_trace.py`：归一化函数名/接收者，把 Ciallang 的
   N 事件并成 C/R 与 TJS2 对齐，输出前若干处分叉与上下文；退出码 0/1/2 分别表示一致/
   分叉/无事件。
 

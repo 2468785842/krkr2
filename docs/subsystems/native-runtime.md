@@ -44,13 +44,13 @@ CI 显式设置 `BUILD_TOOLS=OFF`、`KRKR2_ENABLE_SCRIPT_SMOKE=ON` 运行普通�
 python3 scripts/check_native_runtime.py out/linux/release
 ctest --test-dir out/linux/release -N
 xvfb-run -a ctest --test-dir out/linux/release --output-on-failure --no-tests=error
-python3 tools/game-smoke/cli_smoke.py out/linux/release/bin/krkr2/krkr2 --host=sdl3
-xvfb-run -a python3 tools/game-smoke/sdl_host_repro.py \
+python3 tools/game-smoke/core/cli_smoke.py out/linux/release/bin/krkr2/krkr2 --host=sdl3
+xvfb-run -a python3 tools/game-smoke/repros/sdl_host_repro.py \
   out/linux/release/bin/krkr2/krkr2 out/native-evidence/host
-xvfb-run -a -s '-screen 0 1280x800x24' python3 tools/game-smoke/sdl_dialog_repro.py \
+xvfb-run -a -s '-screen 0 1280x800x24' python3 tools/game-smoke/repros/sdl_dialog_repro.py \
   out/linux/release/bin/krkr2/krkr2 out/native-evidence/dialogs
 LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null xvfb-run -a \
-  python3 tools/game-smoke/imageops_repro.py out/linux/release/bin/krkr2/krkr2 \
+  python3 tools/game-smoke/repros/imageops_repro.py out/linux/release/bin/krkr2/krkr2 \
   out/native-evidence/imageops --renderer software
 ```
 

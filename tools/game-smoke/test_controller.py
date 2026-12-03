@@ -1,4 +1,13 @@
 """Controller tests use Python as a fake child; they do not emulate the game engine."""
+
+# Path bootstrap: this file lives in a subdirectory of tools/game-smoke.
+import sys as _sys
+import pathlib as _pathlib
+_ROOT = _pathlib.Path(__file__).resolve().parents[0]
+for _sub in ("core", "repros", "drivers/win32", "drivers/x11"):
+    _p = str(_ROOT / _sub)
+    if _p not in _sys.path:
+        _sys.path.insert(0, _p)
 import contextlib
 import io
 import json

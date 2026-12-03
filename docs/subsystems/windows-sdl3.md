@@ -47,7 +47,7 @@ PSBFile 清除了未使用的 Cocos RapidJSON 头文件引用。
 需要交互式 Windows 桌面及 Python Pillow；测试会操作自己启动的窗口。
 
 ```powershell
-python tools/game-smoke/sdl_windows_repro.py out/windows/debug/bin/krkr2/krkr2.exe out/game-smoke/sdl-windows-01
+python tools/game-smoke/repros/sdl_windows_repro.py out/windows/debug/bin/krkr2/krkr2.exe out/game-smoke/sdl-windows-01
 ```
 
 工具使用全新自制场景，验证 SendInput 键盘、原生切焦后的按键释放、最小化恢复、
