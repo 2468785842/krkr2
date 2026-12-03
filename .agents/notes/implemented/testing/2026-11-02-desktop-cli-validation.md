@@ -35,5 +35,5 @@ Status: implemented
 避免调试符号链接阻塞；不把它用于体积或耗时收益比较，也不替代带符号的调试构建验证。
 
 clang-format 20、模块依赖检查和 diff 检查通过。新增无窗口 CI launch job 覆盖三桌面平台，
-已检查 YAML 与本地构建，但未在本轮触发远程 CI；Linux/macOS 的应用入口及 Android/iOS 的
+已检查 YAML 与本地构建，但未在本轮触发远程 CI；Linux/macOS 的应用入口及 Android 的
 共享初始化改动尚未实机验证。存档恢复、音视频、正常退出和完整游戏兼容不在本轮通过清单中。
