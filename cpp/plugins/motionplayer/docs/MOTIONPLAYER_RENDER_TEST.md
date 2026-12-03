@@ -3,7 +3,7 @@
 > **文档索引：** [`README.md`](README.md)  
 > **版本：** 2026-06-08  
 > **夹具：** `tests/data/emote/e-mote3.0バニラパジャマa.psb`（decrypt seed `742877301`）  
-> **一键脚本：** [`tests/test_files/render/run.sh`](../../../../tests/test_files/render/run.sh)  
+> **一键脚本：** `tests/test_files/render/run.sh`（该脚本不在仓库中，仅历史记录）\
 > **可见性日志字段：** [`MOTIONPLAYER_DRAW_VISIBILITY.md`](MOTIONPLAYER_DRAW_VISIBILITY.md)  
 > **矩阵 / lim：** [`MOTIONPLAYER_MATRIX_PIPELINE.md`](MOTIONPLAYER_MATRIX_PIPELINE.md)、[`MOTIONPLAYER_TVP_COORDINATES.md`](MOTIONPLAYER_TVP_COORDINATES.md)
 

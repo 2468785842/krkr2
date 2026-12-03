@@ -1,32 +1,21 @@
 # 构建、验证与测量
 
-依赖准备见根 README，实际预设见 `CMakePresets.json`，CI 命令见 `.github/workflows/`。
+本页补充依赖约束、独立测试范围与排错；最短可执行命令、环境变量和格式化要求见
+[CONTRIBUTING.md](../../CONTRIBUTING.md)。实际预设见 `CMakePresets.json`，CI 命令见 `.github/workflows/`。
 本页命令用于仓库根目录，不依赖个人绝对路径。
 
 ## 桌面构建
 
 当前支持 Windows/Linux/macOS，正式应用统一使用 SDL3 软件呈现；旧 Cocos 配置和依赖已移除。
 
-需要 CMake/Ninja、C++ 工具链、Python、Bison 和 `VCPKG_ROOT`；Windows 在 MSVC x64 开发环境运行，并把 win_bison 加入 PATH。vcpkg 基线与 overlay 已记录在配置文件中，不为修复局部问题随意升级全仓依赖。
+工具链清单见 [CONTRIBUTING.md 的前置条件](../../CONTRIBUTING.md#prerequisites)，环境变量见
+[同一文档的环境变量表](../../CONTRIBUTING.md#environment-variables)。
+vcpkg 基线与 overlay 已记录在配置文件中，不为修复局部问题随意升级全仓依赖。
 
-| 平台 | 配置预设 | 构建预设 | 测试目录 |
-|---|---|---|---|
-| Windows | `Windows Debug Config` | `Windows Debug Build` | `out/windows/debug` |
-| Linux | `Linux Debug Config` | `Linux Debug Build` | `out/linux/debug` |
-| macOS | `MacOS Debug Config` | `MacOS Debug Build` | `out/macos/debug` |
-
-
-```sh
-cmake --list-presets
-cmake --preset "Windows Debug Config" -DENABLE_TESTS=ON -DBUILD_TOOLS=ON
-cmake --build --preset "Windows Debug Build"
-ctest --test-dir out/windows/debug -N
-ctest --test-dir out/windows/debug --output-on-failure --no-tests=error
-```
-
-其他桌面平台替换表中的名字和目录。Release 预设将 Debug 替换为 Release。
-Linux Release 构建使用 `Linux Release Config/Build`，详见
-[无 Cocos 运行时](../subsystems/native-runtime.md)，其中包含系统依赖、FFmpeg 安装和实际运行验收。
+桌面配置/构建/ctest 命令表见 [CONTRIBUTING.md](../../CONTRIBUTING.md#build-and-test)，本页不重复。
+`cmake --list-presets` 列出全部预设；Release 预设将 Debug 替换为 Release。
+Linux Release 构建的系统依赖、FFmpeg 安装和实际运行验收见
+[无 Cocos 运行时](../subsystems/native-runtime.md)。
 根开关为 `KRKR2_BUILD_APP`、`ENABLE_TESTS`、`BUILD_TOOLS`，默认均开启。CMake 在 `project()` 前按开关选择 vcpkg 的 foundation/engine/tests/tools/imageops 等 features；关闭测试不会再因根直接依赖而安装 Catch2。默认 full 测试仍依赖完整引擎；strings 范围可独立构建。
 选择目标可用 `cmake --build --preset "Windows Debug Build" --target xp3`；仅选择目标不会缩小根配置范围。
 
@@ -72,7 +61,7 @@ python tools/xp3/smoke_test.py tools/bin/win/dbg/xp3.exe
 
 首批本机测试与当时的配置问题见 [XP3 验证记录](../../.agents/notes/implemented/testing/2026-11-01-xp3-build-validation.md)。
 
-Android 的 Gradle、SDK 与 ABI 命令见 [Android SDL3 宿主](../subsystems/android-sdl3.md#构建-apk)。iOS 仍暂停构建。
+Android 的 Gradle、SDK 与 ABI 命令见 [Android SDL3 宿主](../subsystems/android-sdl3.md#构建-apk)。
 
 ## 独立字符串测试与可选能力
 

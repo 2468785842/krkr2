@@ -194,7 +194,7 @@ UTF-16LE 或旧编码，不要用只按 UTF-8 解码的脚本去改工程文件�
   `environ/sdl3/<平台>/` 的 HostServices 提供（菜单、文件对话框、剪贴板、IME、资源根、配置路径）。
 - 桌面渲染固定软件；`--set renderer=...` 指定非 software 会被拒绝（见[桌面命令行](subsystems/desktop-cli.md)）。
 - Android 的 Material 启动器是独立进程，游戏在另一个 SDL3 进程里运行；不要假设启动器和游戏共享
-  TJS 状态。iOS 暂停构建。
+  TJS 状态。
 - 设置与资源路径见[宿主资源与 JSON 配置](subsystems/host-resources.md)；
   旧的 Cocos 宿主、管理 UI 和平台入口已经删除，恢复其他平台要接新宿主，不能照搬旧实现。
 

@@ -19,8 +19,5 @@ java_pid*.hprof
 .DS_Store
 *.pdb
 
-# Disabled Apple platform: preserve local build caches.
-/platforms/apple/
-
 # 外部依赖由 .gitmodules 管理；不要整体忽略 external/，
 # 否则新增的第三方说明、补丁或本地文件会被静默隐藏。

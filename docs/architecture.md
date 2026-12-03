@@ -1,6 +1,6 @@
 # 当前架构与代码导航
 
-核对日期：2026-11-27。当前支持 Windows/Linux/macOS/Android；iOS 暂停构建。
+核对日期：2026-11-27。当前支持 Windows/Linux/macOS/Android。
 Cocos port、宿主、管理 UI、平台入口及打包资源已经移除，恢复其他平台需接入新的宿主实现。
 历史实现可查 Git 基线 `c494ea0`，不能作为当前构建说明。
 
