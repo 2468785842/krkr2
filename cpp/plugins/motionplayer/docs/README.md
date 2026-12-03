@@ -114,8 +114,8 @@ flowchart TB
 
 | 文档 | 说明 |
 |------|------|
-| [Rust 迁移方案](../../../../.agents/notes/proposed/architecture/2026-11-03-rust-overview.md) | Rust 层架构、FFI 选型、迁移索引 |
-| [psbfile 迁移提案](../../../../.agents/notes/proposed/architecture/2026-11-03-rust-psbfile.md) | psbfile Rust 迁移提案 |
+| [Rust 迁移方案](../../../../.agents/notes/archived/architecture/2026-11-03-rust-overview.md) | Rust 层架构、FFI 选型、迁移索引 |
+| [psbfile 迁移提案](../../../../.agents/notes/archived/architecture/2026-11-03-rust-psbfile.md) | psbfile Rust 迁移提案 |
 
 ## 外部资源
 

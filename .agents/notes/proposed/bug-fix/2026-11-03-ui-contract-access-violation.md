@@ -34,7 +34,7 @@ Windows 错误记录为 2026-11-03 19:08:47，模块 krkr2.exe，偏移 `0x475ab
 
 使用自编原生空指针故障样本实测 CDB，已验证初始化就绪标记、首次及二次异常处理、
 带空格的 dump 路径、符号化 main 栈，以及原始 `0xc0000005` 退出码。
-报告在 `out/ui-repro-diagnostic/dump with spaces 03/selftest-report.json`，两份 dump 已写出。
+自测报告与两份 dump 已写出（同一证据目录）。
 最初只设置首次异常命令时，二次异常停在调试提示符并导致调试器退出，退出码变成 `0xc0000354`；
 现已同时设置首次和二次异常的命令，并等待明确就绪标记再发起交互。
 该故障样本只验证取证机制，不是原游戏崩溃的复现或修复。
@@ -49,7 +49,7 @@ CDB 轮的调试器退出 0、没有访问冲突标记或 dump，模块信息确
 应用 SHA256 为 `f37b492cc220aecbff789b09684bd357d5de4a7a80c9bd1463001d4f4aa29b4d`，
 PDB SHA256 为 `6c066f8dfd702ea0e222be8a73e17211e4b558f6f2be20e7a5d70432cea0232d`，
 两轮均保存了副本与哈希。各自 `repro-trace.json` 包含请求、完成确认、截图名及时间。
-目录均在 `out/ui-game-smoke/`，启动日志在 `out/windows/ffmpeg-link-closure/repro-direct.log`、`repro-cdb.log`。
+两轮目录与启动日志都在同一证据目录。
 本轮增强了复现和取证能力，仍没有原故障的根因，问题保持 proposed。
 
 ## 完成条件

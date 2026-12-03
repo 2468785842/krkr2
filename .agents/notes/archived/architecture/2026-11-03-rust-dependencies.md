@@ -1,6 +1,8 @@
 # 原生依赖策略（vcpkg 与 krkr-sys）
 
-Status: proposed
+Status: archived
+
+> 归档说明：方案未实施。仓库没有 `rust/`、`bridge/` 或 Cargo workspace，psbfile 等仍为 C++；背景保留，不作为当前实现依据。
 
 方案材料：本页包含待实施的接口或目录设计，不能作为当前构建与可用功能说明；事实以源码及 docs 为准。
 

@@ -22,7 +22,7 @@ Status: implemented
 6 个输入与 3 个帧钩子用例全部通过。独立安装树只有 Catch2 和两个 vcpkg CMake 辅助包。
 此前 full 配置同样实际注册并运行了 9 项用例。
 最终 full 配置复核还构建应用与 FFmpeg 初始化测试，10 项定向 CTest 全部通过，
-成功日志为 `out/windows/ffmpeg-link-closure/final-contracts-cold.log`。
+成功日志在同批构建目录内。
 本轮首次增量重链接长时间低 CPU 等待，保存线程栈后终止，保留 ILK 并重新冷链接成功；
 没有从缺少链接器私有符号的栈推断工具链根因。
 临时 batch 的 `if errorlevel 1` 曾漏判终止产生的负退出码，继续运行了旧 exe 的 CTest；
@@ -34,14 +34,14 @@ FFmpeg 测试 SHA256 为 `09a4cc21801b88e9f6bac312310ce421fd11525e74f1d759ac2c20
 输入迁移前后分别保存在 `input-state-baseline-01`、`input-frame-migrated-01`：
 同一 TJS 场景的 A-key down/up 查询序列一致；后者附加 CDB，三轮完整交互通过，退出 0、未强停。
 `lifecycle-migrated-01` 检查真实 System 停用、激活回调，再完成一轮交互与正常退出。
-以上目录位于 `out/ui-game-smoke/`，包含 exe/PDB 副本、哈希、请求轨迹与截图。
+以上目录包含 exe/PDB 副本、哈希、请求轨迹与截图。
 自动控制器的 Python 测试 13 项通过，包括拒绝旧事件确认与驱动异常假通过。
 
 真实游戏副本 `input-frame-game-01`、`input-frame-game-image-01` 各观测约 25 秒，
 KAG/心跳及 `title.ks:33` 条件通过，到期均强停，不能证明正常退出。
 第二轮实际查看 `smoke-frame.bmp`：为启动警告图层；这是 KAG snapshot，不是 OS 窗口或宿主 UI。
 
-SDL3 使用仓库 pin baseline 的 3.4.8#1，独立安装和构建目录在 `out/sdl3-prototype/`。
+SDL3 使用仓库 pin baseline 的 3.4.8#1，独立安装与构建在独立目录完成。
 安装树未包含 Cocos、OpenCV、FFmpeg。GitHub archive 下载停滞时，
 从官方 codeload 获取同一 tag，SHA512 与 port 中的固定值完全一致后放入下载缓存，
 终止本次停滞的下载子进程，再由 vcpkg 使用缓存完成安装；未修改工具链或依赖源码。

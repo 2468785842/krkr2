@@ -15,7 +15,7 @@ c++ -std=c++17 -Icpp/core/visual -Icpp/core/tjs2 out/linux/touch-button-baseline
 
 编译退出 0，实验程序退出 1，输出 `expected=1, observed=0`（TJS 枚举右键=1、左键=0）。
 原头文件 SHA256 为 `11d70fa9e09a071ebb46a661e597e79606bcb60c3643f651ca955dc34ac0f749`。
-声明、构建命令、日志及哈希保存在 `out/linux/touch-button-baseline-01/`。
+声明、构建命令、日志及哈希保存在同一证据目录。
 这是对原声明的双单元实验，不是已执行的真实双指或 TJS Window 场景。
 
 ## 实现
@@ -41,7 +41,7 @@ c++ -std=c++17 -Icpp/core/visual -Icpp/core/tjs2 out/linux/touch-button-baseline
 
 ## 本地验证
 
-Linux GCC Debug，`out/linux/platform-focus`：app=OFF、tests=ON、scope=platform。
+Linux GCC Debug，platform 范围独立目录：app=OFF、tests=ON、scope=platform。
 
 ```sh
 cmake --build out/linux/platform-focus --target input_state_tests frame_hook_tests -j 4
@@ -105,7 +105,7 @@ exe SHA256 `1bf355b3e918dd9defe3c022ced2ef013d358d76d756976b5e30116a4f76af1c`。
 本机 CLion 同时在配置 debug，首次构建在重新配置阶段等待；停止的仅是本次自己的构建进程。
 后续对 engine-config-check 使用 `-DVCPKG_MANIFEST_INSTALL=OFF` 复用已安装依赖；
 配置及最终应用构建均退出 0，没有更改全局工具链。
-命令及日志为 `out/windows/ffmpeg-link-closure/build-pointer.cmd`、
+命令及日志为同批构建目录中的 `build-pointer.cmd`、
 `pointer-probe-local-build.log`、`pointer-fix-final-build.log`。
 
 ```powershell

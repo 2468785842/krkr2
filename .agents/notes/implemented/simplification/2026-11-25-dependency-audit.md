@@ -33,7 +33,7 @@ Status: implemented
 源码与配置证据表明：该平台 OpenSSL=OFF，缺少 XAR 必需的 MD5/SHA1 后端；XML 头可用不等于 XAR 可用。
 测试因此核对平台的实际支持状态：Windows/Apple 要求支持并读取 XAR；其他平台支持时读取，不支持时核对明确错误。
 XAR 样本另经带哈希后端的系统 libarchive 实际解包核对有效；没有把 SDK 中不支持的格式伪装成读取成功。
-早期失败日志位于 `out/dependency-audit/base-build.log`、`xar-test.log`，最终结果单独记录如下。
+早期失败日志与最终结果都在同一证据目录，结果单独记录如下。
 
 ## 本机证据
 
@@ -62,7 +62,7 @@ XAR 样本另经带哈希后端的系统 libarchive 实际解包核对有效；�
 单库构建微基准：同一 libarchive 3.7.7 源码与 SDK，Release/Ninja/3 并发、四个新构建目录，
 CLI ON/OFF/OFF/ON；不计配置时间，四次 build 分别 22.093/21.081/20.084/20.505 秒。
 样本区间重叠，不据此宣称稳定提速或整仓冷构建收益。配置/构建参数和原始日志为
-`out/dependency-audit/build-times.json` 与 `bench-*.log`。
+同目录的 `build-times.json` 与 `bench-*.log`。
 
 ## 剩余边界
 

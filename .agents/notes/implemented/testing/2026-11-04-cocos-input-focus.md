@@ -83,7 +83,7 @@ Windows 手动验收首次两次 dispatch 返回 502；确认没有运行后，�
 未收到取消；不能计为原生切焦或恢复通过，也不足以判断生产焦点订阅有缺陷。
 轻量 artifact `13314360583`，SHA256
 `20a9cc894d399e4c33e6517dfcfef58a9ecc6fda93c71cebb34d3fe15e7f4889`，
-已下载到 `out/windows-ci/41813851043/` 并核对报告、轨迹和进程日志。
+已下载该轮 CI 产物，并核对报告、轨迹和进程日志。
 失败轮 exe SHA256 `253f32b366cd82d86333665c45ac48da1ee7956f4aeaf9e9e289760073e87748`，
 PDB `5995fd4eec1c9d4d928b008266096628a6f109356a3bfde9fb9242bc4c191177`，
 fixture `21ebba88583564de9926218dda51582ba07b9e37bea6a272fca3460797a6f960`。
@@ -105,7 +105,7 @@ fixture `21ebba88583564de9926218dda51582ba07b9e37bea6a272fca3460797a6f960`。
 `[48,89,1024,768]` 内。这次不能再以遮挡解释失败，进一步改掉 STATIC 控件的激活语义。
 轻量 artifact `13314800588` SHA256
 `de9aa1a40674a17bed607f97ca569c6181c7407726d49f305bb234268d76ca7d`，
-已下载核对到 `out/windows-ci/41815105064/`。
+已下载并核对同一轮产物。
 exe `1739801a1205fe0c5e8bec46c61000939b6a185732021cdb0674791d9e77c8bb`，
 PDB `b5556b2add26669638bf38a1b176f001b379025ee29abe1769e91e12603ac635`，fixture 与首轮相同。
 其 Headless `41815063265` 13/13 job 已通过。
@@ -132,7 +132,7 @@ PDB `1b8b4d1e696efc2bf4e91226028acf272a16d2c7881a5ceb92a9f78fe8d632c5`，
 focus fixture `21ebba88583564de9926218dda51582ba07b9e37bea6a272fca3460797a6f960`。
 轻量 artifact `13315196483` SHA256
 `ad9af0b602d2a0ccf28d84ae7b1230ce6ae6f4b86db4a178e7db38c33ddd383e`，
-已下载核对至 `out/windows-ci/41816119830/`，实际查看 ready/recovered 两张截图，
+已下载并核对另一轮产物，实际查看 ready/recovered 两张截图，
 自制蓝灰层中心 `(480,320)` 都为 RGB `(48,64,80)`；只说明该填充层，不作为完整画面回归。
 截图来自 Cocos 帧缓冲，不含外部 helper，原生切焦证据来自 HWND/命中点/SendInput 轨迹与真实回调。
 同提交 [Headless 运行](https://github.com/2468785842/krkr2/actions/runs/41816118316)

@@ -38,18 +38,18 @@ UI 先加入但应在游戏之上、负 z、同层顺序及重新排序，不创
 无底栏时，主体使用头栏之外的剩余空间；避免菜单底部透出游戏。
 测试驱动拒绝窗口外的点击，避免隐藏按钮也能产生成功回调的假阳性。
 
-排序修正前后截图保存在 `out/windows/b2-cocos-order/file-dialog-before.png` 与
+排序修正前后截图保存在同一证据目录，
 `file-dialog-after-sort.png`；后者证明覆盖问题修复，也暴露了本批继续处理的底栏文字溢出。
 最终截图和交互结果另按最终构建记录，不能将这些中间截图当作最终 UI 验收。
 
 ## Windows 本地运行记录（2026-11-03）
 
-`out/windows/engine-config-check` 使用实际 port-version 11 的 Cocos 库，
+独立构建目录使用实际 port-version 11 的 Cocos 库，
 `KRKR2_USE_COCOS_UI=OFF`、`KRKR2_ENABLE_UI_TEST_DRIVER=ON`。
 应用 SHA256 为 `56fbec6a3110e6a1cb87f9f7ff2e8366f53a0c73bf237f70c2c44140831a1a2f`，
 场景 SHA256 为 `17077d2aadb45d3df6dcb8d72414a159667ef04716c0336bfaa939064eea1391`。
 
-两个全新场景 `out/ui-game-smoke/b2-acceptance-off-01`、`b2-acceptance-off-02`
+两个全新场景（`b2-acceptance-off-01`、`b2-acceptance-off-02`）
 均由 `interaction_smoke.py run ... --component-input` 生成通过报告，
 退出码 0、未强停、无脚本或驱动错误。第一轮附加 CDB，第二轮不带调试器。
 实际事件覆盖原生消息框确认、文件取消/确认与规范化文件名、菜单 checked 的 1→0、

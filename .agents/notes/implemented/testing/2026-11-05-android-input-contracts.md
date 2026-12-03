@@ -48,7 +48,7 @@ Java 打印键、硬件监听、空格、多字符提交、退格统一走 Input
 
 轻量 artifact `13377302965`（71,939 字节），ZIP SHA256
 `97921680530d791d1911ee895b6165f48e0974601b51ed7603bfe4ee126e94b1`，
-已下载到 `out/windows-ci/41943996172/`，五份报告均 passed=true、exit_code=0、forced_stop=false、failures=[]。
+已下载该轮产物，五份报告均 passed=true、exit_code=0、forced_stop=false、failures=[]。
 五份报告的 exe/PDB 哈希相同：
 exe `69a9827edbd21aaa219dd9aaaf836bb0d1c82d5c0a51865727ab3a46512da49a`，
 PDB `165e5dca59745d2c3a6f2fbb66964fd431a7589c06d47733749fae418f62fc2b`；
@@ -72,7 +72,7 @@ Ctrl/Meta 不提交字母、死键/重复重音/退格取消、非法 UTF-16/nul
 
 artifact `13378104101`，2,034,912 字节，ZIP SHA256
 `0f05576e9f5a869f6385b8ee2afa2f844b8faca535c7e9b19dec11228f3dbc3d`，
-已下载并核对到 `out/android-ci/41945414442/`。运行 APK 身份：
+已下载并核对 APK 产物。运行 APK 身份：
 
 - 目标测试宿主 APK：1,333,355 字节，SHA256
   `2ffd7bef1f95dbf32e40ca3161d5d6f4a6aa7d57690f68b3abd7b5cda9d4dd9b`。

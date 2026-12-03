@@ -32,7 +32,7 @@ GL 翻译单元只通过内部静态注册对象注册工厂；普通桌面裁�
 缺少有效链接引用。测试驱动的 `TVPCheckGLExtension` 以及移动管理页的 GL 查询能隐式保留该对象。
 未对引入提交做二分定位，不据此指定最早引入版本。
 
-失败 exe/PDB 保存在 `out/config-native-validation/opengl-cdb/failing-runtime/`，
+失败 exe/PDB 与 CDB 日志保存在同一证据目录，
 PDB SHA-256 为 `8a8dabe4f3bccfc00f3c1227ab729894e1dd7740e535d9684b9fafcd7bedb4d6`。
 首个 CDB 日志为 `opengl-cdb/debugger.log`；调试器在取栈后退出，不作为正常退出证据。
 另一次基于函数通配符的断点尝试没有匹配到代码符号，该尝试不构成“没有 GL 符号”的证明。
@@ -55,8 +55,8 @@ PDB SHA-256 为 `8a8dabe4f3bccfc00f3c1227ab729894e1dd7740e535d9684b9fafcd7bedb4d
 仍为 Debug、测试驱动关闭、实际管理 UI 编译定义为 0；没有通过启用测试驱动绕过注册问题。
 
 - `cmake --build --preset "Windows Debug Build" --target krkr2 ...` 构建通过。
-  完整命令在 `out/config-native-validation/app.cmd`，成功链接见 `app-exit-final.log`。
-- `imageops_repro.py ... out/config-native-validation/runtime-complete` 的软件/OpenGL 两场景均通过
+  完整命令与成功链接日志在同一证据目录。
+- `imageops_repro.py` 的软件/OpenGL 两场景均通过
   七项算法像素检查、ready/finished、退出码 0，forced_stop=false。
   场景 SHA-256：`646b99f2f46d3c7bddf18b4ac130c5c5951058a6220b5f18ded3678edc9e561e`。
   软件 BMP 为 `395f5bb131813c513681734ed29859ea0682c6640e0fe80bebfc47e1375d711d`，

@@ -52,7 +52,7 @@ Windows `41931835667` / job `126930393835` 应用编译、11 项 Cocos CPU（含
 exe SHA256 `8b46aaaf62c4c5e60eede9ea179abcd94a03eca5ef960cac53da8e6822963620`，
 PDB `4fff3c19c3fecb2271f0b70151ea3fc1745b127302959fe7240b2ff785404137`，
 fixture `5b9dc7e29861335e1013378e19341b4ae36debae448c41e3d47069202b874d96`。
-已下载轻量 artifact `13372447188` 并核对到 `out/windows-ci/41931835667/`，
+已下载轻量 artifact `13372447188` 并核对，
 ZIP SHA256 `30b5ebe5adfdc16bd51b45b6835e3f03b77f8a5eea95968e45047002e1694c09`。
 
 源码确认 Window.imeMode setter 调用的 SetDefaultImeMode 为空，初版场景没有真正启用文本输入。
@@ -69,7 +69,7 @@ PDB `904904c847fea852e5b123c796374838fd2f7acd86801948f6e41382ce016857`，
 fixture `f9f0b83fc84de680dd04fa2d03979f16168edf610322046957bb7a716fe659a6`。
 轻量 artifact `13373022337` SHA256
 `36e0adc8d5d282c9308268199e86e3b3e6f9f4bf2ae341a291361982479ba068`，
-已下载到 `out/windows-ci/41932936280/` 并核对原始回调。
+已下载另一轮产物并核对原始回调。
 该轮完整共享二进制包为 127,073,619 字节，较前一轮 635,648,867 字节减少约 80%；
 这是 artifact 优化数据，不作为失败场景通过的证据。
 
@@ -103,7 +103,7 @@ exe `2bffc615c2daeb544928c6935115046e156ffd2e4b56be169678359930140e7a`，
 PDB `c324dc606ecadbbea5aedcce7c4d2ae3fc296f4366d0df90299e2d2abed9ba2a`，fixture 与 b284d43 相同。
 轻量 artifact `13372788929` SHA256
 `895aabc5b8dc2582711ad69992e295a6928f4cc895b02daf9ab1e7b96a5260b3`，
-已下载核对到 `out/windows-ci/41934504722/`；完整包降至 126,968,474 字节。
+已下载并核对；完整包降至 126,968,474 字节。
 ## 最终远端验收
 
 源提交 `01f0e1b8142c543b8c415bcbada2250877c66120`：
@@ -129,7 +129,7 @@ PDB `c324dc606ecadbbea5aedcce7c4d2ae3fc296f4366d0df90299e2d2abed9ba2a`，fixture
 
 已下载轻量 artifact `13372694895`（52,022 字节），ZIP SHA256
 `34734a7e3fb4ae135fa4dc4bc08a99da79a589d8bf3683016700bfdd7c4631e0`，
-解包在 `out/windows-ci/41936130860/`。文本恢复前后截图均为 960×640，
+解包后核对，文本恢复前后截图均为 960×640，
 中心 (480,320) RGB 为 (48,64,80)，人工检查为填充层的蓝灰画面；本场景不检查字体字形渲染。
 `native-focus-ready.png` SHA256
 `d894929698b87a8d75cd9c3b1fa547c1997148e1770569a433e207934be988e1`；

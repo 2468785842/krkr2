@@ -90,11 +90,11 @@ Blend2D（`blend2d/`）。两套实现的脚本 API 相同但能力差距很大�
     → `passed: true`，KAG 到 `１.ks` 第 45 行，`heartbeat_age_seconds: 0.25`。
   - 逐帧截图（`PrintWindow`，窗口被浏览器遮挡时仍可抓）+ KAG `snapshotLayer`：
     splash → 标题 → 消息窗口 → CG 全流程正常，
-    `out/game-smoke/final-01/`。
+    最终副本同批建立。
 - 与 GDI+ 参考版对拍：临时 `git checkout --` 恢复旧 `CMakeLists.txt` 编出
-  `out/game-smoke/krkr2-gdiplus.exe`，同一副本同一场景截图后还原。
+  临时 GDI+ 引擎副本，同一副本同一场景截图后还原。
   - 同一句台词的整帧差异：平均绝对误差约 1/255，差异集中在字形抗锯齿边缘，
-    字形位置/字号/描边一致（`out/game-smoke/cmp-blend2d-text.png` 与
+    字形位置/字号/描边一致（同批对比图与
     `cmp-gdiplus-text.png`、`cmp-diff.png`）。
   - CG + 消息窗口帧：整帧平均误差 2.5/2.05/2.2，消息窗口区域 10.8/8.9/9.5，
     肉眼无差异；余量来自樱花粒子动画相位与抗锯齿。

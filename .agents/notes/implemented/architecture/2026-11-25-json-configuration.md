@@ -18,21 +18,21 @@ Status: implemented
 
 ## 验证证据
 
-- 全新 `out/json-config-tests`，Release、app/tools OFF、scope=config：
+- 全新配置目录，Release、app/tools OFF、scope=config：
   配置、构建、CTest 26/26 通过，12 个编译源；独立 SDK 仅含 nlohmann-json、pugixml、Catch2、
   vcpkg-cmake、vcpkg-cmake-config，没有 LibXml2/Cocos/FFmpeg/SDL。
   覆盖格式拒绝、中文/空值/特殊字符/长文本、重复参数、整数边界、按键映射、语言逐项对照、
   迁移失败、损坏新文件优先、游戏旧文件识别/新文件生成及切换后状态清理。
-- `out/native-independent`，Release、SDL3_ONLY ON、UI_TEST_DRIVER OFF：
+- 独立 SDL3 构建目录，Release、SDL3_ONLY ON、UI_TEST_DRIVER OFF：
   完整应用构建成功，Xvfb 下全量 CTest 119/119 通过。
   `check_core_module_deps.py` 通过；`check_native_runtime.py` 验证 368 个编译单元、164 个 SDK ports，无 Cocos。
-- 复用旧混合 SDK 的 `out/native-host-validation/app-verified`，显式指定新依赖的 CMake 包路径，
+- 复用旧混合 SDK 的已验证应用目录，显式指定新依赖的 CMake 包路径，
   构建 `config_format_legacy_tests`；原 tinyxml2 对照、旧设置到 JSON、实际资源字节三项全部通过。
   首次配置失败是旧 SDK 缺新包/Catch2，补充真实包路径后通过；没有用旧二进制代替新构建。
 - CLI 15 项帮助/错误退出码通过。`imageops_repro.py --renderer software` 的 JSON 配置场景在 Xvfb 下通过，
   图片 SHA256 为 `395f5bb131813c513681734ed29859ea0682c6640e0fe80bebfc47e1375d711d`。
   首次未提供 DISPLAY，SDL 返回无可用视频设备；提供 Xvfb 后通过。
-- `out/json-runtime-migration` 隔离 XDG 和游戏目录，真实应用启动同时迁移 GlobalPreference.xml 与
+- 独立运行时目录隔离 XDG 和游戏目录，真实应用启动同时迁移 GlobalPreference.xml 与
   Kirikiroid2Preference.xml。验证中文/实体、重复参数、按键映射、新 JSON 和保留原 XML；
   自制图像场景通过控制文件正常退出，没有强停。应用 SHA256：
   `34a5554dcaf7423cffd432bc79df55e12ad1894ea4f3518c667d1a0850696622`。

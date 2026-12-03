@@ -8,7 +8,7 @@ Status: proposed
 视频通过专用适配器借用 Cocos 节点。当前 dirty 实现和已验证范围见
 [窗口接口](../../../../docs/subsystems/window-interface.md)。
 这只完成 B2 的窗口接口子批次，输入、主循环及生命周期仍与现有宿主相关。
-SDL3 已选作后续平台壳，尚未完成迁移，见[选型](2026-11-03-ui-platform-shell.md)。
+SDL3 已选作后续平台壳，尚未完成迁移，见[选型](../../implemented/architecture/2026-11-03-sdl3-platform-shell.md)。
 
 ## 建议与下一步
 
