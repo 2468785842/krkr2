@@ -204,3 +204,24 @@ TEST_CASE("desktop launch parses headless and control modes", "[launch]") {
           "--seed" })
         REQUIRE_THROWS_AS(Parse({ "demo", invalid }), std::invalid_argument);
 }
+
+TEST_CASE("desktop launch forwards the script backend choice", "[launch]") {
+    const auto ciallang =
+        Parse({ "demo", "--script-backend=ciallang", "--", "-debug" });
+    REQUIRE(ciallang.engineOptions.size() == 2);
+    REQUIRE(ciallang.engineOptions[0].name == "-scriptbackend");
+    REQUIRE(ciallang.engineOptions[0].value == "ciallang");
+    REQUIRE(ciallang.engineOptions[1].name == "-debug");
+
+    const auto tjs2 = Parse({ "--script-backend", "tjs2", "demo" });
+    REQUIRE(tjs2.engineOptions.size() == 1);
+    REQUIRE(tjs2.engineOptions[0].value == "tjs2");
+
+    // The default stays TJS2 by leaving the engine option unset.
+    REQUIRE(Parse({ "demo" }).engineOptions.empty());
+
+    for(const char *invalid :
+        { "--script-backend", "--script-backend=", "--script-backend=java",
+          "--script-backend=Ciallang" })
+        REQUIRE_THROWS_AS(Parse({ "demo", invalid }), std::invalid_argument);
+}

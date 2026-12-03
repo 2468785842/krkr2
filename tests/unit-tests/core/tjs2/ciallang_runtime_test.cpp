@@ -150,7 +150,7 @@ namespace {
 } // namespace
 
 TEST_CASE("Ciallang executes expressions and persistent script globals") {
-    Engine engine(new tTJS());
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
     engine->ExecScript(
         TJS_W("var answer = 40; function plus(v) { return v + answer; }"));
     tTJSVariant result;
@@ -163,7 +163,7 @@ TEST_CASE("Ciallang executes expressions and persistent script globals") {
 }
 
 TEST_CASE("Ciallang preserves the receiver of a registered host closure") {
-    Engine engine(new tTJS());
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
     auto *host = new HostCounter();
     auto *global = engine->GetGlobalNoAddRef();
     tTJSVariant callback(host, host);
@@ -177,7 +177,7 @@ TEST_CASE("Ciallang preserves the receiver of a registered host closure") {
 }
 
 TEST_CASE("Ciallang assigns a script function to a host object member") {
-    Engine engine(new tTJS());
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
     auto *host = new tTJSCustomObject();
     auto *global = engine->GetGlobalNoAddRef();
     tTJSVariant hostValue(host, host);
@@ -193,7 +193,7 @@ TEST_CASE("Ciallang assigns a script function to a host object member") {
 }
 
 TEST_CASE("Ciallang replaces a script callback on a host native class") {
-    Engine engine(new tTJS());
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
     auto *host = new NativeCounter();
     auto *global = engine->GetGlobalNoAddRef();
     tTJSVariant hostValue(host, host);
@@ -230,7 +230,7 @@ TEST_CASE("Ciallang replaces a script callback on a host native class") {
 }
 
 TEST_CASE("Ciallang assigns native properties from a derived constructor") {
-    Engine engine(new tTJS());
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
     auto *nativeClass = new NativeCounter();
     tTJSVariant type(nativeClass);
     nativeClass->Release();
@@ -258,7 +258,7 @@ TEST_CASE("Ciallang assigns native properties from a derived constructor") {
 }
 
 TEST_CASE("Ciallang exposes Array class members to the host") {
-    Engine engine(new tTJS());
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
     // csvParser's InitPlugin does TVPExecuteExpression("Array") then
     // PropGet("clear").
     tTJSVariant arrayClass;
@@ -299,7 +299,7 @@ TEST_CASE("Ciallang exposes Array class members to the host") {
 }
 
 TEST_CASE("Ciallang resolves native members on bridged instances") {
-    Engine engine(new tTJS());
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
     tTJSVariant array, result;
     engine->EvalExpression(TJS_W("[1, 2]"), &array);
     auto *dispatch = array.AsObjectNoAddRef();
@@ -329,7 +329,7 @@ TEST_CASE("Ciallang resolves native members on bridged instances") {
 }
 
 TEST_CASE("Ciallang probes a missing host member as undefined") {
-    Engine engine(new tTJS());
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
     auto *host = new HostCounter();
     auto *global = engine->GetGlobalNoAddRef();
     tTJSVariant hostValue(host, host);
@@ -343,7 +343,7 @@ TEST_CASE("Ciallang probes a missing host member as undefined") {
 }
 
 TEST_CASE("Ciallang keeps exported callbacks alive across collection") {
-    Engine engine(new tTJS());
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
     tTJSVariant callback;
     engine->EvalExpression(TJS_W("function(v) { return v * 2; }"), &callback);
     engine->DoGarbageCollection();
@@ -356,7 +356,7 @@ TEST_CASE("Ciallang keeps exported callbacks alive across collection") {
 }
 
 TEST_CASE("Ciallang invalidates retained callbacks at runtime shutdown") {
-    Engine engine(new tTJS());
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
     tTJSVariant callback;
     engine->EvalExpression(TJS_W("function() { return 42; }"), &callback);
     engine.reset();
@@ -367,7 +367,7 @@ TEST_CASE("Ciallang invalidates retained callbacks at runtime shutdown") {
 }
 
 TEST_CASE("Ciallang proxy release preserves a live script object") {
-    Engine engine(new tTJS());
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
     engine->ExecScript(TJS_W("var finalized = 0;"
                              "class C { function C() {} function finalize() { "
                              "global.finalized += 1; } }"
@@ -383,7 +383,7 @@ TEST_CASE("Ciallang proxy release preserves a live script object") {
 
 
 TEST_CASE("Ciallang initializes script fields on a native base instance") {
-    Engine engine(new tTJS());
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
     auto *nativeClass = new NativeCounter();
     tTJSVariant type(nativeClass);
     nativeClass->Release();
@@ -408,7 +408,7 @@ TEST_CASE("Ciallang initializes script fields on a native base instance") {
 }
 
 TEST_CASE("Ciallang script inheritance preserves the actual native instance") {
-    Engine engine(new tTJS());
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
     auto *nativeClass = new NativeCounter();
     tTJSVariant type(nativeClass);
     nativeClass->Release();
@@ -440,7 +440,7 @@ TEST_CASE("Ciallang script inheritance preserves the actual native instance") {
 }
 
 TEST_CASE("Ciallang invalidates a bridged native instance") {
-    Engine engine(new tTJS());
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
     auto *nativeClass = new NativeCounter();
     tTJSVariant type(nativeClass);
     nativeClass->Release();
@@ -462,7 +462,7 @@ TEST_CASE("Ciallang invalidates a bridged native instance") {
 }
 
 TEST_CASE("Ciallang invalidates the native base of a script subclass") {
-    Engine engine(new tTJS());
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
     auto *nativeClass = new NativeCounter();
     tTJSVariant type(nativeClass);
     nativeClass->Release();
@@ -489,7 +489,7 @@ TEST_CASE("Ciallang invalidates the native base of a script subclass") {
 
 TEST_CASE(
     "Ciallang native class overrides preserve original method receivers") {
-    Engine engine(new tTJS());
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
     auto *nativeClass = new NativeCounter();
     tTJSVariant type(nativeClass);
     nativeClass->Release();
@@ -518,7 +518,7 @@ TEST_CASE(
 
 TEST_CASE(
     "Ciallang exceptions own valid source metadata across the host boundary") {
-    Engine engine(new tTJS());
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
     try {
         engine->ExecScript(TJS_W("throw 123;"), nullptr, nullptr,
                            TJS_W("xp3://scripts/throw.tjs"), 7);
@@ -536,7 +536,7 @@ TEST_CASE(
 
 TEST_CASE(
     "Ciallang preserves missing member probes and nested class construction") {
-    Engine engine(new tTJS());
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
     engine->ExecScript(TJS_W(
         "class Registry {"
         " var map = %[];"
@@ -613,7 +613,7 @@ TEST_CASE("Ciallang arrays use host text storage paths modes and encoding") {
         active->mode = mode;
         return new Writer();
     };
-    Engine engine(new tTJS());
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
     engine->ExecScript(
         TJS_W("var lines = [\"中文\", 7, 1.25, void, %[]];"
               "var saved = lines.save(\"file://./virtual/log\", \"z1\");"));
@@ -672,7 +672,7 @@ TEST_CASE("Ciallang arrays use host text storage paths modes and encoding") {
 
 TEST_CASE(
     "Ciallang default constructor arguments preserve caller local values") {
-    Engine engine(new tTJS());
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
     engine->ExecScript(
         TJS_W("class Defaulted { function Defaulted(a=1,b=2,c=3,d=4) {} }"
               "function constructTwice() { var kept = \"sentinel\";"
@@ -684,7 +684,7 @@ TEST_CASE(
 
 TEST_CASE(
     "Ciallang exposes inherited script methods with their lexical superclass") {
-    Engine engine(new tTJS());
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
     engine->ExecScript(TJS_W(
         "class Root { var n = 0; function Root() { n = 3; }"
         "function set(v) { n = v; } function read() { return n; } }"
@@ -712,7 +712,7 @@ TEST_CASE(
 
 TEST_CASE(
     "Ciallang exposes ancestor names before dynamic native construction") {
-    Engine engine(new tTJS());
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
     auto *nativeClass = new NativeCounter();
     tTJSVariant type(nativeClass, nativeClass);
     nativeClass->Release();
@@ -762,7 +762,7 @@ TEST_CASE(
 }
 
 TEST_CASE("Ciallang assigns host dictionary members without losing aliases") {
-    Engine engine(new tTJS());
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
     auto *object = TJSCreateDictionaryObject();
     tTJSVariant source(object, object);
     object->Release();
@@ -824,7 +824,7 @@ TEST_CASE("Ciallang class attachment retains its exported dispatch") {
     for(const bool array : { false, true }) {
         DYNAMIC_SECTION((array ? "Array" : "Dictionary")) {
             Attachment attachment;
-            Engine engine(new tTJS());
+            Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
             attachment.lookup(engine->GetGlobalNoAddRef(),
                               array ? TJS_W("Array") : TJS_W("Dictionary"));
             // GetGlobalObject's temporary Variant has been destroyed.
@@ -848,7 +848,7 @@ TEST_CASE("Ciallang class attachment retains its exported dispatch") {
 
 TEST_CASE(
     "Ciallang rebinds an exported native method to distinct script instances") {
-    Engine engine(new tTJS());
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
     auto *nativeClass = new NativeCounter();
     tTJSVariant type(nativeClass, nativeClass);
     nativeClass->Release();
@@ -875,7 +875,7 @@ TEST_CASE(
 
 TEST_CASE(
     "Ciallang exposes raw Array count properties and numeric host access") {
-    Engine engine(new tTJS());
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
     tTJSVariant klass, property, array, result;
     engine->EvalExpression(TJS_W("Array"), &klass);
     auto *classObject = klass.AsObjectNoAddRef();
@@ -898,7 +898,7 @@ TEST_CASE(
 }
 
 TEST_CASE("Ciallang preserves the host receiver for forwarded script methods") {
-    Engine engine(new tTJS());
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
     auto *nativeClass = new NativeCounter();
     tTJSVariant type(nativeClass, nativeClass);
     nativeClass->Release();
@@ -932,7 +932,7 @@ TEST_CASE("Ciallang attaches native methods to Array instances") {
             _tjs2ClassObj = GetGlobalObject(TJS_W("Array"), global);
         }
     } attachment;
-    Engine engine(new tTJS());
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
     attachment.lookup(engine->GetGlobalNoAddRef());
     auto *method = TJSCreateNativeClassMethod(
         [](tTJSVariant *result, tjs_int, tTJSVariant **,
@@ -950,4 +950,23 @@ TEST_CASE("Ciallang attaches native methods to Array instances") {
     engine->DoGarbageCollection();
     engine->EvalExpression(TJS_W("[73].hostFirst()"), &result);
     REQUIRE(tjs_int(result) == 73);
+}
+
+TEST_CASE("both script backends run from one binary by the caller's choice") {
+    {
+        Engine native(new tTJS(tTJSScriptBackend::TJS2));
+        native->ExecScript(TJS_W("var answer = 40; function plus(v) { return "
+                                 "v + answer; }"));
+        tTJSVariant result;
+        native->EvalExpression(TJS_W("plus(2)"), &result);
+        REQUIRE(tjs_int(result) == 42);
+    }
+    {
+        Engine ciallang(new tTJS(tTJSScriptBackend::Ciallang));
+        ciallang->ExecScript(TJS_W("var answer = 40; function plus(v) { return "
+                                   "v + answer; }"));
+        tTJSVariant result;
+        ciallang->EvalExpression(TJS_W("plus(2)"), &result);
+        REQUIRE(tjs_int(result) == 42);
+    }
 }

@@ -1,4 +1,4 @@
-#if KRKR2_ENABLE_CIALLANG
+#if KRKR2_HAS_CIALLLANG
 #include "CiallangRuntime.h"
 #endif
 //---------------------------------------------------------------------------
@@ -98,8 +98,13 @@ namespace TJS {
     //---------------------------------------------------------------------------
     // tTJS
     //---------------------------------------------------------------------------
-    tTJS::tTJS() {
+    tTJS::tTJS(tTJSScriptBackend backend) {
         // tTJS constructor
+        if(backend == tTJSScriptBackend::Ciallang &&
+           !TJSCiallangBackendCompiled)
+            TJS_eTJSError(
+                TJS_W("Ciallang script backend is not built into this "
+                      "binary"));
         RefCount = 1;
         ConsoleOutput = nullptr;
         PPValues = nullptr;
@@ -191,11 +196,13 @@ namespace TJS {
             dsp->Release();
             Global->PropSet(TJS_MEMBERENSURE, TJS_W("RegExp"), nullptr, &val,
                             Global);
-#if KRKR2_ENABLE_CIALLANG
-            auto *runtime = AttachCiallangRuntime(this, Global);
-            auto *global = runtime->Global();
-            Global->Release();
-            Global = global;
+#if KRKR2_HAS_CIALLLANG
+            if(backend == tTJSScriptBackend::Ciallang) {
+                auto *runtime = AttachCiallangRuntime(this, Global);
+                auto *global = runtime->Global();
+                Global->Release();
+                Global = global;
+            }
 #endif
         } catch(...) {
             Cleanup();
@@ -212,7 +219,7 @@ namespace TJS {
 
     //---------------------------------------------------------------------------
     void tTJS::Cleanup() {
-#if KRKR2_ENABLE_CIALLANG
+#if KRKR2_HAS_CIALLLANG
         ReleaseCiallangRuntime(this);
 #endif
         TJSVariantArrayStackCompactNow();
@@ -252,7 +259,7 @@ namespace TJS {
 
     //---------------------------------------------------------------------------
     void tTJS::Shutdown() {
-#if KRKR2_ENABLE_CIALLANG
+#if KRKR2_HAS_CIALLLANG
         if(auto *runtime = FindCiallangRuntime(this))
             runtime->Shutdown();
 #endif
@@ -462,7 +469,7 @@ namespace TJS {
     void tTJS::ExecScript(const tjs_char *script, tTJSVariant *result,
                           iTJSDispatch2 *context, const tjs_char *name,
                           tjs_int lineofs) {
-#if KRKR2_ENABLE_CIALLANG
+#if KRKR2_HAS_CIALLLANG
         if(auto *runtime = FindCiallangRuntime(this)) {
             runtime->Execute(ttstr(script), result, context,
                              name ? ttstr(name) : ttstr(), lineofs, false);
@@ -478,7 +485,7 @@ namespace TJS {
     void tTJS::ExecScript(const ttstr &script, tTJSVariant *result,
                           iTJSDispatch2 *context, const ttstr *name,
                           tjs_int lineofs) {
-#if KRKR2_ENABLE_CIALLANG
+#if KRKR2_HAS_CIALLLANG
         if(auto *runtime = FindCiallangRuntime(this)) {
             runtime->Execute(ttstr(script), result, context,
                              name ? *name : ttstr(), lineofs, false);
@@ -494,7 +501,7 @@ namespace TJS {
     void tTJS::EvalExpression(const tjs_char *expression, tTJSVariant *result,
                               iTJSDispatch2 *context, const tjs_char *name,
                               tjs_int lineofs) {
-#if KRKR2_ENABLE_CIALLANG
+#if KRKR2_HAS_CIALLLANG
         if(auto *runtime = FindCiallangRuntime(this)) {
             runtime->Execute(ttstr(expression), result, context,
                              name ? ttstr(name) : ttstr(), lineofs, true);
@@ -510,7 +517,7 @@ namespace TJS {
     void tTJS::EvalExpression(const ttstr &expression, tTJSVariant *result,
                               iTJSDispatch2 *context, const ttstr *name,
                               tjs_int lineofs) {
-#if KRKR2_ENABLE_CIALLANG
+#if KRKR2_HAS_CIALLLANG
         if(auto *runtime = FindCiallangRuntime(this)) {
             runtime->Execute(ttstr(expression), result, context,
                              name ? *name : ttstr(), lineofs, true);
@@ -524,7 +531,7 @@ namespace TJS {
 
     //---------------------------------------------------------------------------
     void tTJS::SetPPValue(const tjs_char *name, tjs_int32 value) {
-#if KRKR2_ENABLE_CIALLANG
+#if KRKR2_HAS_CIALLLANG
         if(auto *runtime = FindCiallangRuntime(this))
             runtime->SetPPValue(name, value);
 #endif
@@ -541,7 +548,7 @@ namespace TJS {
 
     //---------------------------------------------------------------------------
     void tTJS::DoGarbageCollection() {
-#if KRKR2_ENABLE_CIALLANG
+#if KRKR2_HAS_CIALLLANG
         if(auto *runtime = FindCiallangRuntime(this))
             runtime->Collect();
 #endif
@@ -555,7 +562,7 @@ namespace TJS {
     void tTJS::LoadByteCode(const tjs_uint8 *buff, size_t len,
                             tTJSVariant *result, iTJSDispatch2 *context,
                             const tjs_char *name) {
-#if KRKR2_ENABLE_CIALLANG
+#if KRKR2_HAS_CIALLLANG
         if(FindCiallangRuntime(this))
             TJS_eTJSError(
                 TJS_W("Ciallang bytecode adapter is not implemented"));

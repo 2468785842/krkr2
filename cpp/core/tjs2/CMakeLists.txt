@@ -143,7 +143,15 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
     oniguruma::onig
 )
 
-if(KRKR2_SCRIPT_BACKEND STREQUAL "ciallang")
+if(KRKR2_ENABLE_CIALLLANG AND
+   NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../external/Ciallang/CMakeLists.txt")
+    message(WARNING
+        "external/Ciallang is not checked out; building without the Ciallang "
+        "script backend. Run: git submodule update --init external/Ciallang")
+    set(KRKR2_ENABLE_CIALLLANG OFF)
+endif()
+
+if(KRKR2_ENABLE_CIALLLANG)
     # Ciallang is built from the git submodule in external/Ciallang (see
     # .gitmodules). The submodule is the editable source of truth for this
     # build path: compatibility fixes are submodule commits, not port patches.
@@ -177,6 +185,6 @@ if(KRKR2_SCRIPT_BACKEND STREQUAL "ciallang")
     if(MSVC)
         target_compile_options(core_ciallang_bridge PRIVATE /EHsc /utf-8)
     endif()
-    target_compile_definitions(tjs2 PRIVATE KRKR2_ENABLE_CIALLANG=1)
+    target_compile_definitions(tjs2 PUBLIC KRKR2_HAS_CIALLLANG=1)
     target_link_libraries(tjs2 PRIVATE core_ciallang_bridge)
 endif()

@@ -33,11 +33,17 @@ if(KRKR2_ENABLE_UI_TEST_DRIVER AND ANDROID)
 endif()
 
 option(KRKR2_BUILD_APP "Build the game runtime and bundled plugins" ON)
-set(KRKR2_SCRIPT_BACKEND "tjs2" CACHE STRING "Script runtime: tjs2 or ciallang")
-set_property(CACHE KRKR2_SCRIPT_BACKEND PROPERTY STRINGS tjs2 ciallang)
-if(NOT KRKR2_SCRIPT_BACKEND MATCHES "^(tjs2|ciallang)$")
-    message(FATAL_ERROR "KRKR2_SCRIPT_BACKEND must be tjs2 or ciallang")
+# Both script backends are linked into one binary; the process picks one at
+# runtime with --script-backend=ciallang. This switch only decides whether the
+# Ciallang backend exists in the build at all.
+if(ANDROID)
+    set(KRKR2_CIALLLANG_DEFAULT OFF) # backend not validated on Android yet
+else()
+    set(KRKR2_CIALLLANG_DEFAULT ON)
 endif()
+option(KRKR2_ENABLE_CIALLLANG
+       "Build the Ciallang script backend alongside TJS2"
+       ${KRKR2_CIALLLANG_DEFAULT})
 
 if(CMAKE_SYSTEM_NAME)
     set(KRKR2_TARGET_SYSTEM "${CMAKE_SYSTEM_NAME}")

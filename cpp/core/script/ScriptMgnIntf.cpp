@@ -447,8 +447,29 @@ void TVPInitScriptEngine() {
     }
 #endif
 
+    // Pick the script backend for this process. Both are linked in, so one
+    // build can run either; the choice must be made before the engine exists.
+    tTJSScriptBackend backend = tTJSScriptBackend::TJS2;
+    if(TVPGetCommandLine(TJS_W("-scriptbackend"), &val)) {
+        const ttstr name(val);
+        if(name == TJS_W("ciallang")) {
+            if(!TJSCiallangBackendCompiled)
+                TVPThrowExceptionMessage(
+                    TJS_W("Ciallang script backend is not built into this "
+                          "binary; check out external/Ciallang and rebuild"));
+            backend = tTJSScriptBackend::Ciallang;
+        } else if(name != TJS_W("tjs2")) {
+            TVPThrowExceptionMessage(TJS_W(
+                "Unknown -scriptbackend value; expected tjs2 or ciallang"));
+        }
+    }
+
     // create script engine object
-    TVPScriptEngine = new tTJS();
+    TVPScriptEngine = new tTJS(backend);
+    TVPAddImportantLog(ttstr(TJS_W("Script backend: ")) +
+                       (backend == tTJSScriptBackend::Ciallang
+                            ? TJS_W("ciallang")
+                            : TJS_W("tjs2")));
 
     // add kirikiriz
     //	TVPScriptEngine->SetPPValue( TJS_W("kirikiriz"), 1 );
