@@ -208,20 +208,25 @@ class HeadlessClient:
 
 
 class RecordingStep:
-    def __init__(self, method, params, frame_hash, serial):
+    def __init__(self, method, params, frame_hash, serial, position=None):
         self.method = method
         self.params = params
         self.frame_hash = frame_hash
         self.serial = serial
+        # Scenario position observed after the command, when the caller knows
+        # how to read it. Replay compares it before the pixel hash, so a story
+        # divergence is reported as such instead of as a rendering difference.
+        self.position = position
 
     def as_json(self):
         return {"method": self.method, "params": self.params,
-                "frame_hash": self.frame_hash, "serial": self.serial}
+                "frame_hash": self.frame_hash, "serial": self.serial,
+                "position": self.position}
 
     @classmethod
     def from_json(cls, data):
         return cls(data["method"], data["params"], data["frame_hash"],
-                   data["serial"])
+                   data["serial"], data.get("position"))
 
 
 class Recording:

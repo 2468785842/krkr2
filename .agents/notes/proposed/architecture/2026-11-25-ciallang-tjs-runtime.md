@@ -2,92 +2,123 @@
 
 Status: proposed
 
-## 状态
+## 任务与边界
 
-Ciallang 后端在 macOS 上已跑通真实商业游戏到标题与 `１.ks` 剧情中段，启动/标题的双后端差分
-收敛到 0 行脚本状态差异；仍不属于替换验收（见完成条件）。Windows/Linux 未验证。
+用 Ciallang 执行既有 TJS 游戏脚本，保持 TJS 原生接口、游戏与插件可观察行为；TJS2 保留为差分基线。
+第一阶段只做“脚本后端可替换 + 真实游戏可运行”，不删除 TJS 类型、绑定层或旧插件 ABI。
+平台替换（Cocos/OpenCV 精简）与本任务分开验收。
 
-## 任务边界
+目标游戏『天神乱漫』（`~/Documents/tslm`）。素材只读：所有运行都在 `out/game-smoke/`
+的隔离副本上做，游戏插装、解包目录与截图也只写 `out/`。
 
-- 由 Ciallang 执行游戏脚本，保留既有 TJS 原生接口、游戏与插件可观察行为；原 TJS2 后端保留作差分基线。
-- 对侧实现在 `external/Ciallang` 子模块，宿主桥接在 `cpp/core/tjs2/CiallangRuntime.cpp`。
-- 不修改游戏资源与原始游戏目录；只用 `tools/game-smoke` 的隔离副本与自制探针。
-- 游戏侧问题只在 Ciallang 语言/API/桥接内修，不用游戏特例或改存档绕过。
-- 完全删除 TJS 类型、绑定层或旧插件 ABI 不在本任务范围。
+## 当前状态（2026-12-02）
 
-## 已知结构约束
-
-- `cpp/core/base/ScriptMgnIntf.*` 直接初始化 tTJS，`TVPGetScriptEngine()` 返回具体 tTJS 指针，不能只替换一个 eval 调用。
-- `base/impl/SystemImpl.cpp`、`plugins/dirlist.cpp` 等直接持有 `tTJSArrayNI` 等具体类型，普通 Dispatch 代理不能冒充其布局；数组/字典逐次复制会破坏身份、别名与共享修改语义。
-- 文本扫描（排除 `tjs2`、`external`）约 170 个源文件直接用 `tTJSVariant`、165 个用 `iTJSDispatch2`、64 个用 `tTJSNativeClass/Instance`；只能作规模参考，不等于当前平台实际编译量。
+- TJS2 与 Ciallang 编入同一二进制，运行时用 `--script-backend=tjs2|ciallang` 选择，
+  不再需要为换后端重新配置或重建（见 `cpp/core/tjs2/CMakeLists.txt`、`cpp/core/script/ScriptMgnIntf.cpp`）。
+- 真实游戏可从标题进入第 1 章：skip 快进下 Ciallang 已推进到 `１.ks:1568`（此前
+  `１.ks:1285` 因 GC 池耗尽直接崩溃），画面差异从“97% 像素不同”收敛到“局部残差”
+  （1.ks:103 平均差 0.79、15% 像素，差值集中在文字抗锯齿与一枚加法混合效果层）。
+- 仍未完成：整局推进（第 1 章之后）、存读档、音视频、正常退出、非 macOS 平台、
+  点击等待记号的图像尺寸、`src_*` 转场源层尺寸，以及下面的 GC 池/根环问题。
 
 ## 已定决定
 
-- 接入方式改为 `.gitmodules` 子模块 + `add_subdirectory`，不再走 vcpkg port 或本地补丁源目录。
-- 按进程选择后端（`KRKR2_SCRIPT_BACKEND=ciallang`），默认 TJS2；执行失败后不混切两套对象与全局状态。
-- 宿主保持 C++17，适配层用 C++20；保留 `tTJSVariant`/`iTJSDispatch2`/ncbind 兼容表面。
-- JIT 默认关闭；诊断开关（`CIAL_TRACE_*`、`CIAL_RET_DIAGNOSTICS`）默认关闭或仅 Debug 开启。
-- 桥接分派逐项处理 flags、数字成员、getter/setter、一次 Operation、枚举、原生实例与 `Invalidate`；不伪造 `tTJSArrayNI` 类型身份。
-- 容器策略（可插拔兼容容器或迁移直接原生实例消费者）先用最小原型定；存储读写一律接 TVP/XP3 文本与二进制流，`TextStorageReader` 不替代全部容器文件 API。
+- 两个脚本后端编入同一二进制，运行时用 `--script-backend=tjs2|ciallang` 选择；`KRKR2_ENABLE_CIALLLANG` 只决定“构建里有没有 Ciallang”（桌面默认 ON、Android 默认 OFF）。
+- 子模块未检出时 CMake 告警并退化为 TJS2-only；不用空实现冒充可用后端。
+- GC 池默认 524288 节点（`CIAL_GC_NODES` 可按进程覆盖），低水位回收只在宿主执行脚本的安全点调用；不能放进分配路径（会打断跨分配持有裸指针的代码段）。
+- 回归用游戏自己的书签存档做检查点（`headless_checkpoint.py save/load`），把单轮迭代从十分钟级压到秒级。
+- 差异只在 Ciallang 语言/API/桥接内修，不用游戏特例或改存档；游戏素材只读，运行都在 `out/game-smoke/` 副本。
 
-## 当前阻塞点
+## 差异与修复索引
 
-1. `１.ks:103` 起的背景层在 Ciallang 侧为 `w/h=0x0`（TJS2 为 749×720），`snapshotLayer` 仍有 mean≈91–96 差异；倾向 `assign`/图像路径，不是生命周期修复引入。
-2. `１.ks:135` 多一个转场源层（child 13/11 对 12/10）。
-3. 依赖"丢引用即释放"的图层仍靠 mark-sweep：脚本派生 native 实例形成 `DataObject → NativeFacet → proxy(Handle 根) → DataObject` 环，运行期不回收；需要引用计数或宿主句柄，属独立排期。
-4. `１.ks:151` 之后的剧情、存读档、音视频、正常退出与非 macOS 平台均未验证。
+下表是 2026-11-25 到 11-29 的历史结论压缩版；每条都已在真实游戏或语料上验证过，
+详细日志在 `out/`（不入库）。行列含义：症状 → 根因 → 修复位置。
 
-## 已解决的缺陷（按主题合并，逐轮细节见日志）
-
-| 现象 | 根因 | 修复 |
-|---|---|---|
-| 桥接测试 3/4，导出回调释放触发 CRT abort | 宿主临时引用释放时执行了第二套脚本 finalize | 代理构造时清空终结入口（`TJS_CII_SET_FINALIZE`），终结权留给 VM |
-| 空 `tTJSScriptBlock` 崩溃 | 异常桥用空源码块构造 `eTJSScriptException` | 诊断构造持有源码、文件名与行表，不改对象布局 |
-| 属性探测报 `-1003` | `NativeFacet::hasProp` 给 `PropGet` 传空输出指针 | 改用临时 Variant，保留 `TJS_IGNOREPROP` |
-| 25 个 KAG 脚本解析失败 | 类体只接受 var/function/property、调用目标白名单、下标 `++/--`、限定名 `extends`、`default` 后 `case` | 逐项补语法与代码生成，收敛到最后一处嵌套类问题 |
-| 方法内裸名实例化嵌套类报 TypeError | 定义期寄存器编号被写进另一个 chunk 的实例初始化器 | 初始化器用自己的寄存器与常量表取 nestedMeta |
-| `typeof` 判错导致数组未初始化 | 缺失成员与 void 槽混为一谈，对象返回类名 | 新增 `TypeOfMember`：缺失=undefined、void=void、对象=Object |
-| 宿主看不到脚本成员，CSV 回调静默跳过 | `ScriptObject` 缺 `IsValid/IsValidByNum` | 存在性走 `findMember`，数组按元素边界 |
-| 隐式 void 返回读到陈旧寄存器 | `patchVoidRet` 只看"最后一条是 Ret" | 函数体结尾无条件补 void Ret |
-| 类静态常量读到 void | 静态成员只查实例所属类对象 | 新增 `classStaticInBases`，用于裸名回退与 Class 分支 |
-| `delete dict[obj]` 抛 Invalid type as String | `DelProp` 直接 `asString` | 先 `toString` 再 intern，与 GetIndex/SetIndex 一致 |
-| 标题按钮点击无响应 | `String.escape` 把非 ASCII 按 UTF-8 字节转义 | 按 UTF-16 码元只转义控制字符/引号/反斜线，保留 hexflag |
-| 普通告警升级为致命错误 | `sprintf` 的 `%s` 只接受 String | 复制参数后 `toString()`，不可转换值不输出 |
-| 正文报 `unsupported operand types for '-'` | 局部赋值表达式返回局部槽并提前 `freeRegister`，槽被复用 | 需要值时返回临时寄存器，语句上下文才释放，绝不释放局部槽 |
-| `[p]` 的 `with` 语句无法求值 | `EvalStr` 一律按表达式编译 | 需要值时先按表达式，失败再按语句在同一 eval 帧执行 |
-| `e!` 取不到调用者 this | EvalStr 新建帧未继承 thisObj/thisData | 压帧后 `inheritThisObj(callerThis, callerThisData)` |
-| 间接祖先 `super.Layer(...)` 未初始化原生基类 | 只对直接原生基类做就地初始化，其余 `CreateNew` 新对象 | 新增 `MarkSuperCall` 指令，桥接对祖先原生类 `initializeNative` |
-| 宿主字典/数组赋值失败 | 宿主 TJS 容器不能被 Ciallang `assign` 复制 | 增宿主枚举/赋值挂钩，逐项转换并保留嵌套对象身份 |
-| ncbind 挂接时 SIGSEGV | 只持有临时 Variant 的 `AsObjectNoAddRef` 代理 | 用 Variant 持有整批类代理，End 时释放 |
-| 裸属性字符串判假，标题黑屏 | `Value::asBool` 走严格整数转换 | 字符串真值复用 `stringToNumber` 再取整数真值 |
-| 构造后局部值被清空 | 构造路径在寄存器已回收后又 `pop(cnt)`，重复扣缺省参数槽 | 移除两处多余 pop，补调用方寄存器保留回归 |
-| `extends` 基类 getter 提前且多次执行 | 类定义期求值基类表达式，`new` 时重复求值 | 定义期不求值；构造时每个 `extends` 只求值一次并缓存 |
-| native Layer `invalidate` 无效、旧层堆积 | `Inv` 只处理 `DataObject`，桥接待理未转发宿主 `Invalidate` | 增通用失效入口并在 finalize 帧退出后执行，`isvalid` 反映宿主 |
-
-## 尚未解决
-
-- 背景层 `w/h=0x0` 与 `１.ks:135` 多余转场源层：场景差分报告 `out/inspect/scene-bg-diff-report.md`、`out/inspect/scene-cial-fixed2.log`。
-- 执行轨迹工具缺口：Ciallang 未记录类对象/`new` 回落与宿主桥接 HostObject 调用，分支行号与条件值口径与 TJS2 不同。
-- TJS2 侧脚本窗口开关（`TJS_TRACE_EXEC_GATE`）经全局 PropGet 读取会破坏执行状态，正式对拍只能用 `*_TRACE_EXEC_SOURCE`。
-- 开场 logo/ATTENTION 动画与 TJS2 基线仍未对齐；资源存在性两侧一致，问题在图层提升与前景更新回调。
-- 启动窗口执行轨迹的宿主调用事件缺失，分支数 165 对 162 属覆盖口径问题，未修。
+| 阶段 | 症状 | 根因 | 修复 |
+|---|---|---|---|
+| 接入 | 桥接测试导出回调释放触发 CRT 报错 | 代理终结协议重复执行脚本 finalize | 代理构造时 `TJS_CII_SET_FINALIZE` 清空终结入口，终结权归 VM |
+| 接入 | 原生继承用例访问空 `tTJSScriptBlock` 崩溃 | 异常桥用空指针构造 `eTJSScriptException` | `CreateDiagnostic` 持有源码/文件名/行表 |
+| 接入 | 原生属性存在性检查 `TJS_E_INVALIDPARAM` | `PropGet` 传空输出指针 | 改用临时 Variant，保留 `TJS_IGNOREPROP` |
+| 解析 | 73 个系统脚本中 25 个解析失败 | 类体语句、调用目标白名单、下标 `++/--`、限定名 `extends`、`default` 后 `case` | 逐项补齐，KAG 系统脚本加载数 48 → 50 → 56 |
+| 语义 | `new I()` 实例化嵌套类失败 | 嵌套类寄存器写进了另一 chunk 的编号空间 | 初始化器分配自己的寄存器并自行加载 nestedMeta |
+| 语义 | `isDefined` 误判导致数组未初始化 | 缺失成员与 void 槽被混为一谈，对象 `typeof` 返回类名 | 新增 TypeOfMember 指令，对齐 TJS2 的 undefined/void/Object |
+| 语义 | 默认构造参数栈损坏（`FastRegisterPool` 断言） | `run/freeCallFrame` 回收参数后又 `pop(cnt)` | 去掉重复扣除，补构造回归 |
+| 语义 | `super.setPos` 报 “Not found property” | 类成员查找没有回退原生 facet | `Super`/类成员查找增加 native facet 回退，接收者取实例 facet |
+| 语义 | `bgm.tjs` 裸名调用原生基类构造器失败 | 构造器直接对应原生基类时未就地初始化 | `HostObject::call` 支持构造时就地初始化原生基类 |
+| 语义 | `super.<间接祖先>(...)` 未初始化派生实例的原生基类 | 只识别“直接原生基类” | 新增 `MarkSuperCall` 指令 + 桥接对祖先原生类 `initializeNative` |
+| 语义 | `e!`/`!` 即时求值不继承调用者 this | EvalStr 新建帧未绑定 thisObj | `VMState::EvalStr` 继承 thisObj/thisData |
+| 语义 | `[p]` 的 with 语句求值失败 | EvalStr 一律按表达式编译 | 先按表达式、失败再按语句编译，同一 eval 帧执行 |
+| 语义 | 循环后局部变量变成宿主对象 | 赋值表达式返回局部槽寄存器并被循环 step 释放 | 局部赋值返回临时寄存器，绝不释放局部槽 |
+| 语义 | `ll.font - 8` 对对象做算术 | 同上（寄存器被复用）+ 原生属性 getter 返回 facet | 同上；原生属性读改用实例代理作 objthis |
+| 语义 | `%s` 只接受 String，普通告警升级为致命错误 | `formatString` 对 `%s` 直接 `asString` | `%s/%c` 复制参数后 `toString()` |
+| 语义 | `String.escape()` 把非 ASCII 按 UTF-8 转义 | `escapeBackSlash` 按字节遍历 | 按 UTF-16 码元遍历，只转义控制字符/引号/反斜线 |
+| 语义 | 点击标题按钮后 `Scripts.eval` 抛 `Invalid type get as String` | `escape()` 破坏日文 SE 名（同一根因） | 同上 |
+| 语义 | 字面量 `"true"` 作条件为假（标题黑屏） | 字符串真值走严格整数解析 | 字符串真值复用 `stringToNumber` |
+| 语义 | `Array.erase` 清空命令队列 | 与 TJS2 的 erase/splice 语义不一致 | 按 `tjsArray.cpp` 对齐 |
+| 语义 | 隐式 void 返回补不上 | `patchVoidRet` 只看最后一条指令 | 函数体结尾无条件补 void Ret |
+| 语义 | 类静态成员不沿基类链解析 | 只查实例所属类对象 | `classStaticInBases` 沿 `meta->extends` 解析 |
+| 语义 | `delete dict[obj]` 抛类型错误 | DelProp 直接 `asString` | 与 GetIndex/SetIndex 一致先 `toString` 再 intern |
+| 语义 | 原生插件用 `IsValid` 探测脚本成员恒失败 | 桥接缺少 `ScriptObject::IsValid` | 桥接按 `findMember`/数组边界实现 |
+| 语义 | ncbind 挂接阶段访问悬垂代理 | 全局槽只持有临时 dispatch proxy | 批次用 Variant 持有类代理，End 时释放 |
+| 语义 | `extends` 基类求值时机与 TJS2 不同 | 定义期就求值，重复求值 | 只在构造时求值一次并缓存 |
+| 生命周期 | native Layer `invalidate` 无效，旧层越积越多 | 桥接从未向宿主转发 `Invalidate` | 通用 `invalidate/isValid` 入口 + finalize 帧退出后失效 |
+| 生命周期 | 只靠“丢引用”的层不回收 | Ciallang 是 mark-sweep，且 `DataObject→NativeFacet→proxy` 构成 Handle 根环 | 未修，属引用计数/循环收集的独立范围 |
 
 ## 下一步
 
-1. 定位 `１.ks:103` 背景层 `w/h=0x0` 的来源，确认是否为 `KAGEnvImage._update` 的 `assign` 分支。
-2. 查 `１.ks:135` 转场源层回收时序，把 8 行 child 数差分收敛到 TJS2。
-3. 补 Ciallang 类对象/`new` 回落与 HostObject 调用的 C/N 轨迹事件，再重跑 `diff_exec_trace.py`。
-4. 越过 `１.ks:151` 继续推进，直到存读档、音视频与正常退出各自有独立证据。
+1. `１.ks:1569` 目前的错误是 `Cannot convert the variable type (() to Object`
+   （`layerex.tjs:197` 的 `global.Layer.operateRect(...)`，栈里有 `<native boundary>`
+   → `conductor.tjs`）。已确认：
+   - 读档后在 1568 直接对 `kag.fore.messages[0]` / 新建原生 `Layer` 调
+     `fillOperateRect(...)` 都成功（两侧都正常）；
+   - 调用链是 `BitmapAffineSourceLayer.fillOperateRect` → `_image.fillOperateRect`
+     → 游戏给原生类对象加的 `Layer.fillOperateRect` → `global.Layer.operateRect(...)`；
+   - `CIAL_TRACE_HOSTCALL=1` 显示失败前最后一批宿主调用都是 `argc=1`、接收者正常、
+     `status=0`，说明这次不再是从 `HostObject::call` 返回错误码，而是 TJS 侧在
+     PropGet/参数转换时抛出——优先怀疑 `memberReceiver` 新回退分支拿到的
+     objthis 是一个「只有 ObjThis、没有 Object」的闭包，被 TJS 拒绝转换。
+   A/B 实测（`KRKR2_NO_CLASS_RECEIVER` 临时开关，已移除）：关掉回退分支时回到
+   `-1008/objthis=<none>`，打开时变成上面的类型转换错误——说明回退确实把接收者带上了，
+   但 TJS 在把它转成 Object 时拒绝（很可能拿到的是「只有 ObjThis、没有 Object」的闭包）。
+   下一步：在该分支里按 `frame->thisData`（DataObject → 宿主代理）优先、`thisObj` 次之
+   重新取值，并优先复用 `DataObject::getProp` 的 facet 路径绑定，而不是直接 toHost。
+2. 继续用 `headless_checkpoint.py` 给第 2 章及之后的关键位置建检查点，
+   把每次回归从十分钟级压到秒级。
+2. 清理 Ciallang 累积的同名 `src_*` 转场源层（不可见但持续增长）。
+2. 修 `AnimationLayer.loadImages` 的尺寸回写，让点击等待记号与转场源层尺寸与 TJS2 一致。
+3. 用 `headless_playthrough.py play/replay` 跑通整局（skip 快进 + 选择层点击），
+   按“剧情位置 → 图层 → 像素”的顺序定位并修下一处差异。
+4. 修好后重新对齐 1.ks:103/151 的像素残差（目标：diffmask 只剩抗锯齿噪声）。
 
-## 完成条件
+## 构建与验证基线
 
-- 同一游戏资源与脚本在新后端达到既定兼容门槛：标题、剧情推进、存读档、正常退出、音视频均有独立证据。
-- 原 TJS2 后端仍可作差分基线，差分工具能在同一输入下给出逐帧/逐行一致结论。
+```sh
+cmake --build out/macos/ciallang --target krkr2 ciallang_runtime_tests --parallel 8
+ctest --test-dir out/macos/ciallang -R '^Ciallang' --output-on-failure --no-tests=error
+cmake --build out/macos/ciallang-sdk --target CiallangTests cial --parallel 8
+out/macos/ciallang-sdk/tests/CiallangTests '[sdk]'
+python3.13 external/Ciallang/tests/run_tjs_tests.py --engine out/macos/ciallang-sdk/cial external/Ciallang/tests/tjs
+```
 
-## 证据入口与哈希
+- 宿主构建目录 `out/macos/ciallang`：Debug、full scope、`ENABLE_TESTS=ON`、
+  `KRKR2_ENABLE_CIALLLANG=ON`。SDK 构建目录 `out/macos/ciallang-sdk` 带 CLI 与测试。
+- 无头对拍：`headless_playthrough.py play/replay`、`headless_compare.py`、
+  `tools/game-smoke/core/headless_game_smoke.py prepare/run`。
+- 真实游戏副本一律由 `prepare` 生成；原始 `~/Documents/tslm` 不改。
 
-- 宿主 Ciallang 应用 SHA256 `50472b0697c9cc6f2d49d4793db609a28388e444ff9461faa798d3f4e847ec2a`；SDK CLI `fceb04b42e…`。
-- 首次无窗口 heartbeat 的 exe SHA256 `143c11a8bf09bd70133c8ad2279e34bdc6448ef4560cdfaa6d2fd93343d1c056`（期限强停，不代表正常退出）。
-- 关键错误：`-1006 TJS_E_INVALIDOBJECT`（`MainWindow.handleCloseByScript` → `conductor.trigger('not_closed')`）、`unsupported operand types for '-'`。
 
-逐日过程、每轮命令与日志在 [同目录日志](2026-11-25-ciallang-tjs-runtime.log.md)，默认不加载，仅追溯时读取。
+## 未验证与风险
+
+- 主风险仍是 GC 与引用计数跨堆循环、原生数组/字典实例假设、Object/ObjThis、
+  UTF-16/WTF-8 转换，以及存档/第三方插件兼容；性能须测真实帧率与 GC 停顿。
+- CI 的 `actions/checkout` 未取子模块，因此 CI 构建是 TJS2-only（配置期会有 WARNING），
+  Ciallang 路径只在本地构建验证；要让 CI 覆盖需在应用构建作业加 `submodules: true`。
+- Android 默认不构建 Ciallang，未验证。
+
+## 证据入口
+
+- 像素/图层差分与检查点报告：`out/cap-03`、`out/game-smoke/headless-backend-*`。
+- 构建身份：宿主 `out/macos/ciallang`、SDK `out/macos/ciallang-sdk`。
+- 与正版 DLL、Sabbat 相关的对照记录见[游戏兼容表](../../../../docs/reference/game-compatibility.md)与 game-compat 下的 note。
+
+逐日过程、每轮测量与失败记录在[同目录日志](2026-11-25-ciallang-tjs-runtime.log.md)，默认不加载。

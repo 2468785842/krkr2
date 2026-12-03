@@ -8,7 +8,7 @@ Both backends can emit single-line execution events for the same script run:
 
 Use the same game/script and the same starting point on both backends, then:
 
-  python3 tools/game-smoke/diff_exec_trace.py cial.log tjs2.log
+  python3 tools/trace/diff_exec_trace.py cial.log tjs2.log
 
 The tool normalizes engine-specific labels (function names, this=..., native
 calls logged as N on Ciallang but as C on TJS2), compares events in execution

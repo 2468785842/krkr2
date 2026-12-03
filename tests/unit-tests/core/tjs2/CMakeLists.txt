@@ -11,7 +11,7 @@ krkr2_add_catch2_tests(tjs_string_tests ENGINE_MAIN
     INCLUDES "${TEST_CONFIG_DIR}" "${KRKR2CORE_PATH}"
     DEFINITIONS ${TJS_TEST_DEFINITIONS})
 
-if(KRKR2_SCRIPT_BACKEND STREQUAL "ciallang")
+if(TARGET core_ciallang_bridge)
     krkr2_add_catch2_tests(ciallang_runtime_tests ENGINE_MAIN
         SOURCES ciallang_runtime_test.cpp
         LIBRARIES ${TJS_TEST_LIBRARY}

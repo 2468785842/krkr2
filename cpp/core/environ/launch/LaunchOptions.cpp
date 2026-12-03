@@ -24,6 +24,15 @@ namespace krkr::launch {
                                                 : argument.substr(equal + 1) };
         }
 
+        // Both backends are linked into one binary; this is the per-run choice.
+        void addScriptBackend(LaunchOptions &options,
+                              const std::string &value) {
+            if(value != "tjs2" && value != "ciallang")
+                throw std::invalid_argument(
+                    "Script backend must be tjs2 or ciallang: " + value);
+            options.engineOptions.push_back({ "-scriptbackend", value });
+        }
+
         long long parseFrames(const std::string &value) {
             if(value.empty())
                 throw std::invalid_argument("Empty frame count");
@@ -77,6 +86,13 @@ namespace krkr::launch {
                 AddDesktopSetting(options.settings, arguments[++i]);
             } else if(arg.rfind("--set=", 0) == 0) {
                 AddDesktopSetting(options.settings, arg.substr(6));
+            } else if(arg == "--script-backend") {
+                if(i + 1 == arguments.size())
+                    throw std::invalid_argument(
+                        "Expected --script-backend NAME");
+                addScriptBackend(options, arguments[++i]);
+            } else if(arg.rfind("--script-backend=", 0) == 0) {
+                addScriptBackend(options, arg.substr(17));
             } else if(arg == "--headless") {
                 options.headless = true;
             } else if(arg == "--rpc=stdio") {
@@ -171,6 +187,8 @@ namespace krkr::launch {
                "PATH: game directory (startup.tjs or data.xp3), or a supported "
                "archive.\n"
                "  --host=NAME    Select sdl3 (the default host)\n"
+               "  --script-backend=NAME  Run scripts on tjs2 (default) or "
+               "ciallang\n"
                "  --headless     Run without a window, display or audio "
                "device\n"
                "  --rpc=stdio    Serve the JSON-RPC control channel on stdio "

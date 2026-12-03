@@ -12,6 +12,7 @@ krkr2 --xp3 /games/example/data.xp3
 krkr2 /games/example/data.xp3
 krkr2 --game /games/example -- -debug=yes -contfreq=60
 krkr2 --game /games/example --set renderer=software --set fps_limit=60
+krkr2 --game /games/example --script-backend=ciallang
 krkr2 --game /games/example --headless --frames 600
 krkr2 --game /games/example --headless --frames 600 --seed 7
 krkr2 --game /games/example --rpc=stdio
@@ -23,6 +24,13 @@ krkr2 --help
 `--game=PATH`、`--xp3=PATH` 也可使用，只允许一个目标。
 目录优先使用散装 `startup.tjs`，否则使用 `data.xp3`；显式归档沿用原读取器检查根启动脚本。
 patch 搜索顺序和存档路径继续由引擎处理，不解包合并游戏。
+
+`--script-backend=NAME` 选择本次进程使用的脚本后端：`tjs2`（默认）或 `ciallang`。
+TJS2 与 Ciallang 在同一构建中链入同一二进制，因此可用同一份资源和存档在两个后端之间
+直接差分；选择在创建脚本引擎前生效，不写入偏好文件，也不影响下次运行。
+名称无效时返回 2；构建中未包含 Ciallang（未检出 `external/Ciallang` 或
+`KRKR2_ENABLE_CIALLLANG=OFF`）时启动报错而不是静默回退。
+等价的引擎参数写法为 `-- -scriptbackend=ciallang`，启动日志会记录实际使用的后端。
 
 `--headless` 不创建窗口；`--frames N` 跑满 N 帧后退出；`--seed N` 指定确定性种子
 （默认 0）；`--rpc=stdio` 在 stdio 上提供 JSON-RPC 控制通道并隐含 `--headless`，

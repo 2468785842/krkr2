@@ -79,7 +79,7 @@ stdout 污染协议流；客户端不排空 stderr 时，游戏刷日志会把�
 
 ### 测试库
 
-`tools/game-smoke/krkr2_headless/` 是协议的 Python 封装，不依赖引擎头文件或显示服务器：
+`tools/game-smoke/core/krkr2_headless/` 是协议的 Python 封装，不依赖引擎头文件或显示服务器：
 
 ```python
 from krkr2_headless import HeadlessClient

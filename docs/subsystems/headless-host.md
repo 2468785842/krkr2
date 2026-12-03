@@ -9,7 +9,11 @@
 krkr2 --game /games/example --headless --frames 600
 krkr2 --game /games/example --rpc=stdio
 krkr2 --game /games/example --headless --frames 600 --seed 7
+krkr2 --game /games/example --headless --frames 600 --script-backend=ciallang
 ```
+
+`--script-backend=NAME` 与桌面模式一致，两个后端在同一二进制内，因此可以只换这个参数
+用同一份素材、同一帧数和种子分别跑一遍无头记录，再比对剧情位置与帧哈希。
 
 `--headless` 表示不创建窗口；`--frames N` 表示跑满 N 帧后退出（`N` 为 0 时只做启动）；
 `--seed N` 指定确定性种子（默认 0）；`--rpc=stdio` 隐含 `--headless`，改为按命令推进。

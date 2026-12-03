@@ -2,8 +2,9 @@
 
 This port is **not** the default build path of the main repository.
 
-- The main build selects Ciallang only when `KRKR2_SCRIPT_BACKEND=ciallang`
-  and then builds the git submodule at `external/Ciallang` directly
+- The main build compiles the git submodule at `external/Ciallang` directly
+  whenever it is checked out (`KRKR2_ENABLE_CIALLLANG`, default ON for desktop),
+  and the process picks the backend at runtime with `--script-backend=ciallang`
   (see `cpp/core/tjs2/CMakeLists.txt`). That path keeps the runtime editable,
   so compatibility fixes are submodule commits.
 - This port exists for external consumers or standalone SDK validation. It pins

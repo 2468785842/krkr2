@@ -75,6 +75,19 @@ namespace TJS {
     // for gaining old compatibility.
 
     //---------------------------------------------------------------------------
+    // script backend
+    //---------------------------------------------------------------------------
+    enum class tTJSScriptBackend {
+        TJS2, // native TJS2 interpreter
+        Ciallang, // Ciallang VM behind the same tTJS API
+    };
+#ifdef KRKR2_HAS_CIALLLANG
+    inline constexpr bool TJSCiallangBackendCompiled = true;
+#else
+    inline constexpr bool TJSCiallangBackendCompiled = false;
+#endif
+
+    //---------------------------------------------------------------------------
     // tTJS class - "tTJS" TJS API Class
     //---------------------------------------------------------------------------
     class tTJSScriptBlock;
@@ -92,7 +105,7 @@ namespace TJS {
         tjs_uint RefCount; // reference count
 
     public:
-        tTJS();
+        explicit tTJS(tTJSScriptBackend backend = tTJSScriptBackend::TJS2);
 
     protected:
         virtual ~tTJS();

@@ -12,6 +12,7 @@
 #include <types/Property.hpp>
 #include <common/UTF16.hpp>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <memory>
 #include <optional>
@@ -137,8 +138,21 @@ namespace TJS {
         // Own the SDK components explicitly so native inheritance adapters can
         // access the active receiver without exposing VM types to C++17
         // callers.
+        // GC 池是固定大小的节点链（512 B/节点），耗尽时 VM 只能抛错。
+        // 真实游戏在快进时会短时间内创建大量短命对象，32 MB 会在第 1
+        // 章中途耗尽。 默认 256 MiB，并允许用 CIAL_GC_NODES
+        // 按进程调整（调试/估算用）。
+        size_t GCPoolNodes() {
+            if(const char *value = std::getenv("CIAL_GC_NODES")) {
+                const long long parsed = std::strtoll(value, nullptr, 10);
+                if(parsed > 4096 && parsed < (1LL << 26))
+                    return static_cast<size_t>(parsed);
+            }
+            return 524288; // 256 MiB
+        }
+
         struct VMOwner {
-            cial::Runtime runtime_{ 65536 };
+            cial::Runtime runtime_{ static_cast<cial::u32>(GCPoolNodes()) };
             cial::Context context_{ runtime_ };
             cial::vm::VMState state_{ context_ };
             cial::VM vm_{ &state_ };
@@ -304,6 +318,23 @@ namespace TJS {
                             return proxy;
                         }
                     }
+                    // 调用点的 this 是宿主包装（脚本从 TJS 回调进入时 this 不是
+                    // DataObject）也要落到该 this：KAG 的 LayerEx.tjs
+                    // 在图层方法里 用
+                    // `global.Layer.operateRect(...)`，接收者缺失时原生方法
+                    // 直接 -1008。只接受能转成真实 Object 的接收者：只有
+                    // ObjThis 的闭包会被 TJS 拒绝转换成 Object。
+                    if(frame && frame->thisObj.isObject() &&
+                       !frame->thisObj.isNull()) {
+                        auto value =
+                            const_cast<State &>(state).toHost(frame->thisObj);
+                        if(auto *proxy = value.AsObjectNoAddRef();
+                           proxy && proxy != object()) {
+                            proxy->AddRef();
+                            owned = true;
+                            return proxy;
+                        }
+                    }
                 }
                 return object();
             }
@@ -337,6 +368,24 @@ namespace TJS {
                 tTJSVariant result;
                 bool owned = false;
                 auto *target = memberReceiver(owned);
+                // TJS2 的类上下文语义：在**类对象**上读成员（`global.Layer.
+                // operateRect`）时，闭包的 ObjThis 是调用点的 this，而不是类
+                // 对象本身。KAG 的 LayerEx.tjs 依赖它把原生方法作用到当前图层；
+                // 丢掉接收者会让原生方法里的 TJS_GET_NATIVE_INSTANCE 返回
+                // -1008。
+                tTJSVariant contextReceiver;
+                if(target && dynamic_cast<tTJSNativeClass *>(target) &&
+                   !owned) {
+                    auto *frame = state.engine->state_.curFrame();
+                    if(frame && frame->thisObj.isObject() &&
+                       !frame->thisObj.isNull()) {
+                        contextReceiver = state.toHost(frame->thisObj);
+                        if(auto *receiver =
+                               contextReceiver.AsObjectNoAddRef()) {
+                            target = receiver;
+                        }
+                    }
+                }
                 // Hold the temporary proxy for the whole body: the closure
                 // returned below may be rebound to it, and a Release before
                 // that binding (or a second Release after it) is a
@@ -519,10 +568,26 @@ namespace TJS {
                 tjs_error status;
                 bool ownedReceiver = false;
                 auto *callReceiver = memberReceiver(ownedReceiver);
+                // 裸调一个从图象层取出的原生方法（KAG 的
+                // `cp = layer.stretchCopy; cp(...)`、`(global.Layer.stretchCopy
+                // incontextof target)(...)` 之外的形态）没有闭包 ObjThis：
+                // TJS2 用调用点当前的 this 作接收者，否则 native 方法里的
+                // TJS_GET_NATIVE_INSTANCE 拿不到图层实例，直接 -1008。
+                tTJSVariant fallbackReceiver;
+                if(!callReceiver) {
+                    auto *frame = vm.curFrame();
+                    if(frame && frame->thisObj.isObject() &&
+                       !frame->thisObj.isNull()) {
+                        fallbackReceiver = state.toHost(frame->thisObj);
+                        callReceiver = fallbackReceiver.AsObjectNoAddRef();
+                    }
+                }
                 const ReceiverGuard receiverGuard{ callReceiver,
                                                    ownedReceiver };
-                if(object()->IsInstanceOf(0, nullptr, nullptr, TJS_W("Class"),
-                                          callReceiver) == TJS_S_TRUE) {
+                const bool constructing =
+                    object()->IsInstanceOf(0, nullptr, nullptr, TJS_W("Class"),
+                                           callReceiver) == TJS_S_TRUE;
+                if(constructing) {
                     iTJSDispatch2 *instance = nullptr;
                     status = object()->CreateNew(0, nullptr, nullptr, &instance,
                                                  static_cast<tjs_int>(count),
@@ -536,7 +601,72 @@ namespace TJS {
                                                 static_cast<tjs_int>(count),
                                                 pointers.data(), callReceiver);
                 }
-                check(status, "HostObject::call");
+                if(TJS_FAILED(status)) {
+                    // 失败消息带上调用形态、实参个数与被调/接收者身份：
+                    // 真实游戏里只有 "HostObject::call"
+                    // 无法定位是哪个原生方法失败。
+                    std::string context = "HostObject::call";
+                    context += constructing ? " CreateNew" : " FuncCall";
+                    context += " argc=" + std::to_string(count);
+                    const auto describe = [&context](const char *role,
+                                                     iTJSDispatch2 *target) {
+                        if(!target) {
+                            context += std::string(" ") + role + "=<none>";
+                            return;
+                        }
+                        context += std::string(" ") + role + "=" +
+                            std::to_string(reinterpret_cast<std::uintptr_t>(
+                                static_cast<void *>(target)));
+                        static const tjs_char *kProbeClasses[] = {
+                            TJS_W("Layer"),       TJS_W("Bitmap"),
+                            TJS_W("Font"),        TJS_W("Window"),
+                            TJS_W("Function"),    TJS_W("Class"),
+                            TJS_W("LayerExDraw"), TJS_W("MotionPlayer")
+                        };
+                        for(const auto *probe : kProbeClasses) {
+                            if(target->IsInstanceOf(0, nullptr, nullptr, probe,
+                                                    target) == TJS_S_TRUE)
+                                context +=
+                                    std::string("/") + utf8(ttstr(probe));
+                        }
+                        tTJSVariant className;
+                        if(TJS_SUCCEEDED(target->ClassInstanceInfo(
+                               TJS_CII_GET, 0, &className)) &&
+                           className.Type() == tvtString)
+                            context += " class=" + utf8(ttstr(className));
+                    };
+                    describe("obj", object());
+                    describe("self", callReceiver);
+                    describe("objthis", closure.AsObjectThisNoAddRef());
+                    // 脚本侧调用栈：没有它只能看到 TJS 侧被调者，无法定位是
+                    // 哪一行脚本用错接收者调了原生方法。
+                    {
+                        int depth = 0;
+                        for(auto *frame = vm.curFrame(); frame && depth < 12;
+                            frame = frame->closure) {
+                            context += "\n    frame";
+                            context += std::to_string(depth++);
+                            if(frame->funcMeta &&
+                               frame->funcMeta->name != cial::ATOM_INVALID)
+                                context += " " +
+                                    utf8(state.name(frame->funcMeta->name));
+                            else
+                                context += " <top>";
+                            if(frame->chunk) {
+                                if(!frame->chunk->sourceName().empty())
+                                    context +=
+                                        " @" + frame->chunk->sourceName();
+                                const auto line =
+                                    frame->chunk->lineAtBc(frame->pc);
+                                if(line)
+                                    context += ":" +
+                                        std::to_string((*line).start().line +
+                                                       1);
+                            }
+                        }
+                    }
+                    check(status, context.c_str());
+                }
                 vm.regRef(static_cast<cial::u16>(result)) =
                     state.fromHost(returned);
             }
@@ -969,6 +1099,13 @@ namespace TJS {
                 tTJSVariant result;
                 const auto status = proxy->tTJSCustomObject::PropGet(
                     0, name.c_str(), nullptr, &result, proxy);
+                // 类对象上定义的成员（KAG 的 `Layer.fillOperateRect =
+                // function...`） 从实例读取时，TJS2 会把闭包的 ObjThis
+                // 绑到该实例；基类的 PropGet 只在 objthis
+                // 已给定时才绑定，这里补上，否则调用时 没有接收者，原生方法里的
+                // TJS_GET_NATIVE_INSTANCE 直接 -1008。
+                if(result.Type() == tvtObject && !result.AsObjectThisNoAddRef())
+                    result.ChangeClosureObjThis(proxy);
                 if(TJS_FAILED(status)) {
                     std::string context = "NativeFacet::getProp ";
                     context += utf8(name);

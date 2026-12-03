@@ -26,7 +26,8 @@ Android 的 Material 启动器使用同一参数和配置接口，游戏在独�
 ## 目录职责
 
 - `cpp/core/`：可复用引擎库；`cpp/plugins/`：内建插件；`cpp/third_party/`：随仓库编译的第三方源码（当前为 libbpg）。
-- `external/`：上游 Git 子模块；当前为 `external/Ciallang`，只在 `KRKR2_SCRIPT_BACKEND=ciallang` 时由 `tjs2` 的 CMake 直接构建。
+- `external/`：上游 Git 子模块；当前为 `external/Ciallang`，检出后由 `tjs2` 的 CMake 直接构建，
+  与 TJS2 一起链入同一二进制，运行时用 `--script-backend=ciallang` 选择（见 [桌面命令行](subsystems/desktop-cli.md)）。
 - `platforms/`：各平台应用入口、打包资源和 Android 工程；不属于 `cpp/` 库源码。
 
 ## 模块与依赖
