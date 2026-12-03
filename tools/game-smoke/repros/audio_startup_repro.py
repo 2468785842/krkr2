@@ -65,7 +65,7 @@ def run(engine, delay_library, parent, codec="wav", webp=False):
     root = Path(tempfile.mkdtemp(prefix="first-buffer-", dir=parent))
     script = SCRIPT
     if webp:
-        for image in (Path(__file__).resolve().parents[1] / "codecs").glob("*.webp"):
+        for image in (Path(__file__).resolve().parent / "fixtures" / "codecs").glob("*.webp"):
             shutil.copy2(image, root / image.name)
         script = script.replace("window.visible = true;", "window.visible = true;\n" + CODEC_CHECK)
     if codec == "vorbis":
@@ -76,7 +76,7 @@ def run(engine, delay_library, parent, codec="wav", webp=False):
         pcm = array("h", (int(4000 * math.sin(2 * math.pi * 440 * i / 48000)) for i in range(96000)))
         tone.writeframes(pcm.tobytes())
     if codec == "vorbis":
-        shutil.copy2(Path(__file__).resolve().parents[1] / "codecs/tone.ogg", root / "tone.ogg")
+        shutil.copy2(Path(__file__).resolve().parent / "fixtures" / "codecs/tone.ogg", root / "tone.ogg")
     recording = root / "audio.wav"
     config = root / "alsoft.conf"
     config.write_text(f"channels=mono\nfrequency=48000\nsample-type=int16\n[wave]\nfile={recording}\n", encoding="utf-8")

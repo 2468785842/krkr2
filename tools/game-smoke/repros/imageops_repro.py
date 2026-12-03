@@ -165,7 +165,7 @@ def run(engine, destination, seconds=60, capture=False, profiles=False, renderer
     for profile,renderer,settings,expected_storage in configurations:
         root = (destination / profile).resolve()
         root.mkdir()
-        source = Path(__file__).resolve().parents[1] / "imageops/startup.tjs"
+        source = Path(__file__).resolve().parent / "fixtures" / "imageops/startup.tjs"
         shutil.copy2(source, root / "startup.tjs")
         preferences = {"renderer":renderer, **settings}
         cli_settings = {}

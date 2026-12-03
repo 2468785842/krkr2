@@ -50,7 +50,7 @@ def run(engine, output):
     game = output / "game"
     game.mkdir()
     fixture = game / "startup.tjs"
-    shutil.copy2(Path(__file__).resolve().parents[1] / "sdl-host" / "startup.tjs", fixture)
+    shutil.copy2(Path(__file__).resolve().parent / "fixtures" / "sdl-host" / "startup.tjs", fixture)
     compose = output / "Compose"
     compose.write_text('<F12> <c> <n> : "中文𠀀"\n', encoding="utf-8")
     invalid = subprocess.run([str(engine), "--host=sdl3"], cwd=engine.parent,

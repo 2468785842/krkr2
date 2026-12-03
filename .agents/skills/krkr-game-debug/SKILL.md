@@ -35,7 +35,7 @@ macOS Debug 产物为 `tools/bin/mac/dbg/xp3`，`xp3 -o <输出根> a.xp3` 写�
 
 需要看函数调用参数/返回值、内置函数前后参数、条件分支判定值时，用
 `CIAL_TRACE_EXEC=1`（Ciallang）与 `TJS_TRACE_EXEC=1`（TJS2）各跑一次同一份副本，
-再用 `python3 tools/game-smoke/core/diff_exec_trace.py cial.log tjs2.log` 按事件序对拍；
+再用 `python3 tools/trace/diff_exec_trace.py cial.log tjs2.log` 按事件序对拍；
 `*_TRACE_EXEC_SOURCE=<源码名>` 可把轨迹限制到确定性窗口。格式、覆盖范围与已知缺口见
 [游戏与交互测试](../../../docs/guides/game-testing.md#执行轨迹差分函数入口返回内置调用条件分支)。
 

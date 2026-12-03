@@ -52,7 +52,7 @@ def near(pixel, color):
 
 def run(engine, root):
     root.mkdir(parents=True)
-    shutil.copy2(Path(__file__).resolve().parents[1] / "video" / "startup.tjs", root / "startup.tjs")
+    shutil.copy2(Path(__file__).resolve().parent / "fixtures" / "video" / "startup.tjs", root / "startup.tjs")
     (root / "interaction-fixture.json").write_text('{"fixture":"video"}', encoding="utf-8")
     subprocess.run([
         "ffmpeg", "-hide_banner", "-loglevel", "error",

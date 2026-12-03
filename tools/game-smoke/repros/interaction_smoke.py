@@ -46,7 +46,7 @@ def failures(events, *, require_native_dialog=True):
 
 def prepare(destination):
     destination.mkdir(parents=True, exist_ok=False)
-    shutil.copy2(Path(__file__).resolve().parents[1] / "interaction" / "startup.tjs", destination / "startup.tjs")
+    shutil.copy2(Path(__file__).resolve().parent / "fixtures" / "interaction" / "startup.tjs", destination / "startup.tjs")
     (destination / "fixture.txt").write_text("KrKr2 UI contract fixture\n", encoding="utf-8")
     (destination / "interaction-fixture.json").write_text('{"version":1}', encoding="utf-8")
 

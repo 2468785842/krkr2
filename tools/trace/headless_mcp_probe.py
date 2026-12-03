@@ -3,7 +3,7 @@
 # Path bootstrap: this file lives in a subdirectory of tools/game-smoke.
 import sys as _sys
 import pathlib as _pathlib
-_ROOT = _pathlib.Path(__file__).resolve().parents[1]
+_ROOT = _pathlib.Path(__file__).resolve().parents[1] / "game-smoke"
 for _sub in ("core", "repros", "drivers/win32", "drivers/x11"):
     _p = str(_ROOT / _sub)
     if _p not in _sys.path:
@@ -15,8 +15,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-FIXTURE = Path(__file__).resolve().parents[1] / 'headless' / 'startup.tjs'
-MCP = Path(__file__).resolve().parent / 'krkr2_mcp.py'
+FIXTURE = Path(__file__).resolve().parents[1] / 'game-smoke' / 'core' / 'fixtures' / 'headless' / 'startup.tjs'
+MCP = Path(__file__).resolve().parents[1] / 'game-smoke' / 'core' / 'krkr2_mcp.py'
 
 
 def main():

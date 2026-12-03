@@ -21,7 +21,7 @@ Needs: Python 3.11+、按平台构建出的 `krkr2`；原生窗口/对话框探�
 ## 常用入口
 
 ```sh
-python tools/game-smoke/core/headless_probe.py --engine <krkr2> --output-dir out/headless
+python tools/trace/headless_probe.py --engine <krkr2> --output-dir out/headless
 python tools/game-smoke/core/run_steps.py tslm --engine <krkr2>
 python tools/game-smoke/repros/imageops_repro.py <krkr2> out/imageops-01 --renderer software
 ```

@@ -112,10 +112,10 @@ alpha 通道，所以自绘的实心可点区域要显式设 `hitThreshold = 0` 
 ## 验证
 
 ```sh
-python tools/game-smoke/core/headless_probe.py --engine <krkr2> --output-dir out/headless-probe
+python tools/trace/headless_probe.py --engine <krkr2> --output-dir out/headless-probe
 ```
 
-探针复制自编场景 `tools/game-smoke/headless/startup.tjs` 到独立目录，检查窗口、
+探针复制自编场景 `tools/game-smoke/core/fixtures/headless/startup.tjs` 到独立目录，检查窗口、
 嵌套图层树、可见性、帧呈现、命中测试、图层改动影响画面、截图、点击到达脚本、
 场景静止、表达式求值、文本查询与正常退出。
 

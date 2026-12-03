@@ -48,7 +48,7 @@ Cocos 实现在 `environ/cocos2d/CocosFrameCapture.cpp`，沿用后端原有帧�
 
 独立 `platform` 测试范围新增 `texture_presentation_tests`，覆盖带 padding/负 pitch 的行访问、
 压缩行回调、先保留替换源后释放原源、相同源复用与析构释放。与输入、帧推进、帧钩子、主线程消息及渲染配置共 52 项，仅依赖 Catch2 和系统线程库。
-真实 Window/Layer 验证使用[自制图像场景](../../tools/game-smoke/imageops/README.md)，
+真实 Window/Layer 验证使用[自制图像场景](../../tools/game-smoke/repros/fixtures/imageops/README.md)，
 同时检查算法图与五轮换图的实际管理器、像素、窗口截图及正常退出。
 
 `scripts/check_core_module_deps.py` 检查通用呈现接口和 `visual` 源码的直接 Cocos 引用，

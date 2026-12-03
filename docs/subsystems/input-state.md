@@ -68,7 +68,7 @@ Windows 原生切焦探针已通过真实前台窗口切换与 A 键 SendInput �
 一秒脚本请求暂停、迟到抬起隔离和新输入检查，恢复前后的填充层中心 RGB 均为 `(48,64,80)`。
 该场景使用已安装的英文布局，不代表 IME、音视频恢复或移动端 surface 验收。
 多游戏窗口与系统切焦组合、其他平台焦点及最小化仍需分别验收，
-用法见[原生焦点探针](../../tools/game-smoke/interaction/README.md#windows-原生焦点探针)。
+用法见[原生焦点探针](../../tools/game-smoke/drivers/win32/README.md#交互场景用法)。
 
 ## 修饰键快照
 
@@ -111,7 +111,7 @@ OS 高 DPI、多显示器及物理设备仍需单独验收。
 平台范围有 5 项 UTF-8 解码与 3 项 UTF-16 编码测试；full 范围另用真实 Cocos 的旧转换函数对照所有合法标量与
 10,000 组任意字节输入，不将纯解码测试计为 IME 或设备输入验收。
 Windows 的 `text_repro.py` 通过原生 VK_PACKET 和组件 UTF-8 分发核对真实 TJS 回调，
-用法见[提交文本探针](../../tools/game-smoke/interaction/README.md#windows-提交文本探针)。
+用法见[提交文本探针](../../tools/game-smoke/drivers/win32/README.md#交互场景用法)。
 共享编解码器不定义 IME preedit、候选窗或按键路由；Android 的接线见[输入桥](android-input.md)。
 
 Cocos 桌面字符回调的 GLFW 参数是 32 位码点；overlay port #12 修复了旧强转为 char16_t
@@ -143,7 +143,7 @@ Cocos 仍承担键码转换、OS/窗口坐标与 DPI、IME、触摸判定及 TJS
 
 交互工具的 `--keyboard-probe` 在 Cocos EventDispatcher 投递分开的 A 键按下和抬起，
 等待真实 Window 回调记录查询值；它不等同于操作系统键盘设备测试。
-用法见[交互场景](../../tools/game-smoke/interaction/README.md)。
+用法见[交互场景](../../tools/game-smoke/repros/fixtures/interaction/README.md)。
 独立的 `pointer_repro.py` 经 GLView 分帧触摸操作核对真实 TJS Window 回调，
 覆盖拖动取消、双指右键短点及隐藏/显示后的旧触点隔离；它不替代 OS 或物理设备验收。
 `pointer_windows_repro.py` 另以两个真实 TJS Window 标记回调来源，检查切窗取消、
@@ -151,4 +151,4 @@ Cocos 仍承担键码转换、OS/窗口坐标与 DPI、IME、触摸判定及 TJS
 `BringToFront` 和隐藏后的回退会将目标节点恢复到原点，避免窗口仍停在屏幕外。
 Windows 手动工作流的
 `native_interaction=true` 可在显式驱动构建上运行这两个探针，说明及证据边界见
-[交互场景](../../tools/game-smoke/interaction/README.md#跨帧触摸回调探针)。
+[交互场景](../../tools/game-smoke/drivers/win32/README.md#交互场景用法)。

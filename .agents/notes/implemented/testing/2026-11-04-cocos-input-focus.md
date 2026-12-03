@@ -53,7 +53,7 @@ job `126387751412` 已成功。Release、ENABLE_TESTS=ON、BUILD_TOOLS=OFF，
 
 ## Windows 原生焦点探针补验
 
-接续 `69d0c37`；`4e0c432` 增加独立的 `tools/game-smoke/focus/startup.tjs`、
+接续 `69d0c37`；`4e0c432` 增加独立的 `tools/game-smoke/repros/fixtures/focus/startup.tjs`、
 `focus_repro.py` 与 `win32_input.py`，不修改生产 C++。
 Windows UI 测试驱动仍默认关闭，手动 `pointer_contracts=true` 模式同时运行第三个场景。
 

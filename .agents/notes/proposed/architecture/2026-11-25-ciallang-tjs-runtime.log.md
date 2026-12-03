@@ -794,7 +794,7 @@ SDK CiallangTests `[sdk]` 73 用例/300 断言通过；宿主 `ctest -R '^Cialla
 - TJS2：`TJS_TRACE_EXEC`（同名 LIMIT/SOURCE）。`CallFunction/CallFunctionDirect/
   CallFunctionIndirect` 入口+返回、`VM_JF/VM_JNF` 分支，实现在
   `cpp/core/tjs2/tjsInterCodeExec.cpp`；TJS2 的原生调用也走 FuncCall，因此记为 C。
-- 对比工具 `tools/game-smoke/core/diff_exec_trace.py`：归一化函数名/接收者，把 Ciallang 的
+- 对比工具 `tools/trace/diff_exec_trace.py`：归一化函数名/接收者，把 Ciallang 的
   N 事件并成 C/R 与 TJS2 对齐，输出前若干处分叉与上下文；退出码 0/1/2 分别表示一致/
   分叉/无事件。
 

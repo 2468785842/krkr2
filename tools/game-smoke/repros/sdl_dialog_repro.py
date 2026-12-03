@@ -30,7 +30,7 @@ def run(engine, output):
     output.mkdir(parents=True)
     game = output / "game"
     game.mkdir()
-    fixture = Path(__file__).resolve().parents[1] / "native-dialogs" / "startup.tjs"
+    fixture = Path(__file__).resolve().parent / "fixtures" / "native-dialogs" / "startup.tjs"
     shutil.copy2(fixture, game / "startup.tjs")
     (game / "fixture.txt").write_text("native file selector\n", encoding="utf-8")
     original = bytes(range(256)) * 8 + b"\0native\xff"

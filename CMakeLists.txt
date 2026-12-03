@@ -298,15 +298,15 @@ if(KRKR2_ENABLE_HEADLESS_SMOKE)
     enable_testing()
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_test(NAME headless-protocol-runtime
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-smoke/core/headless_probe.py"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/trace/headless_probe.py"
                 --engine "$<TARGET_FILE:krkr2>"
                 --output-dir "${CMAKE_CURRENT_BINARY_DIR}/script-smoke/headless")
     add_test(NAME headless-determinism-runtime
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-smoke/core/headless_determinism.py"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/trace/headless_determinism.py"
                 --engine "$<TARGET_FILE:krkr2>"
                 --output-dir "${CMAKE_CURRENT_BINARY_DIR}/script-smoke/headless-determinism")
     add_test(NAME headless-mcp-runtime
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-smoke/core/headless_mcp_probe.py"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/trace/headless_mcp_probe.py"
                 --engine "$<TARGET_FILE:krkr2>"
                 --output-dir "${CMAKE_CURRENT_BINARY_DIR}/script-smoke/headless-mcp")
     add_test(NAME headless-client-unit

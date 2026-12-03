@@ -55,6 +55,6 @@ Status: implemented
 
 - `headless-tests.yml` 仍自带 `push`/`pull_request` 触发器，未并入 `ci.yml`；
   其 `archives` job 的 `Select Bison (macOS)` 步骤在只有 ubuntu/windows 的矩阵下是死代码。
-- `tools/game-smoke/interaction/README.md` 仍描述已删除的 Windows `pointer_contracts` 输入。
+- `tools/game-smoke/repros/fixtures/interaction/README.md` 仍描述已删除的 Windows `pointer_contracts` 输入。
 - vcpkg 基线在 `native-desktop.yml` 与 `vcpkg-configuration.json` 各存一份
   （`android-runtime.yml` 读后者），改基线要同步两处。

@@ -38,7 +38,7 @@ Needs: 见下方前置条件表；宿主机必须是可回滚的虚拟机。
    部分引擎在被调试启动时会走不同的初始化路径）。
 4. `hooks/` 里的脚本按场景下断点、记录入参/出参；`capture/` 只保存窗口像素与结构化事件。
 5. 产出 JSONL，字段见 [schema.md](schema.md)，与本仓库 `TJS_TRACE_EXEC` 的事件字段尽量一致，
-   便于直接用 `tools/game-smoke/core/diff_exec_trace.py` 对拍。
+   便于直接用 `tools/trace/diff_exec_trace.py` 对拍。
 
 ## 输出
 

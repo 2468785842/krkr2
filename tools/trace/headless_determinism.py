@@ -11,7 +11,7 @@ Any one of them leaking real time shows up as a frame-hash difference here.
 # Path bootstrap: this file lives in a subdirectory of tools/game-smoke.
 import sys as _sys
 import pathlib as _pathlib
-_ROOT = _pathlib.Path(__file__).resolve().parents[1]
+_ROOT = _pathlib.Path(__file__).resolve().parents[1] / "game-smoke"
 for _sub in ("core", "repros", "drivers/win32", "drivers/x11"):
     _p = str(_ROOT / _sub)
     if _p not in _sys.path:
@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from krkr2_headless import HeadlessClient  # noqa: E402
 
-FIXTURE = (Path(__file__).resolve().parents[1] / "headless" / "deterministic" /
+FIXTURE = (Path(__file__).resolve().parents[1] / "game-smoke" / "core" / "fixtures" / "headless" / "deterministic" /
            "startup.tjs")
 
 # Stepping in small increments with a 50 ms timer makes the timer fire on

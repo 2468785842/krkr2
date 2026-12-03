@@ -12,8 +12,8 @@
 ```sh
 krkr2 --game out/game-smoke/run-01 --headless --frames 600
 krkr2 --game out/game-smoke/run-01 --headless --frames 600 --seed 7
-python tools/game-smoke/core/headless_probe.py --engine <krkr2> --output-dir out/headless-probe
-python tools/game-smoke/core/headless_determinism.py --engine <krkr2> --output-dir out/determinism
+python tools/trace/headless_probe.py --engine <krkr2> --output-dir out/headless-probe
+python tools/trace/headless_determinism.py --engine <krkr2> --output-dir out/determinism
 ```
 
 ### 真实游戏冒烟
@@ -114,11 +114,11 @@ python tools/game-smoke/core/krkr2_mcp.py --engine <krkr2> [--game PATH] [--seed
 
 ### 双后端逐帧对拍
 
-`tools/game-smoke/core/headless_diff.py` 让两个引擎跑同一命令序列，每步等画面静止后比较帧哈希，
+`tools/trace/headless_diff.py` 让两个引擎跑同一命令序列，每步等画面静止后比较帧哈希，
 在第一处不一致时给出双方的哈希、剧情文本与图层几何：
 
 ```sh
-python tools/game-smoke/core/headless_diff.py \
+python tools/trace/headless_diff.py \
     --left out/macos/tjs2-current/bin/krkr2 \
     --right out/macos/ciallang/bin/krkr2 \
     --game out/game-smoke/run-01 --frames 300
@@ -292,8 +292,8 @@ macOS Debug 产物为 `tools/bin/mac/dbg/xp3`，`xp3 -o <输出根> a.xp3` 会�
 C/R 以与 TJS2 对齐）：
 
 ```sh
-python3 tools/game-smoke/core/diff_exec_trace.py cial.log tjs2.log          # 默认比较
-python3 tools/game-smoke/core/diff_exec_trace.py --keep-names cial.log tjs2.log
+python3 tools/trace/diff_exec_trace.py cial.log tjs2.log          # 默认比较
+python3 tools/trace/diff_exec_trace.py --keep-names cial.log tjs2.log
 ```
 
 输出前若干处分叉（事件序号、双方事件、上下文），退出码 0 表示归一化后一致、1 表示分叉、
@@ -305,7 +305,7 @@ python3 tools/game-smoke/core/diff_exec_trace.py --keep-names cial.log tjs2.log
 ```sh
 CIAL_TRACE_EXEC=1 CIAL_TRACE_EXEC_SOURCE=afterstartup ./krkr2 ... --game <dir> 2> cial.log
 TJS_TRACE_EXEC=1 TJS_TRACE_EXEC_SOURCE=afterstartup ./krkr2 ... --game <dir> 2> tjs.log
-python3 tools/game-smoke/core/diff_exec_trace.py cial.log tjs.log
+python3 tools/trace/diff_exec_trace.py cial.log tjs.log
 ```
 
 窗口开关：两个引擎都把 `global.__traceExecActive` 当作总开关——脚本在前后的剧情位置

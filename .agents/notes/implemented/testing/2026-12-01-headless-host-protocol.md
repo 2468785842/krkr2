@@ -32,8 +32,8 @@ Status: implemented
 | `cpp/core/environ/launch/LaunchOptions.*`、`DesktopLaunch.*` | `--headless`、`--rpc=stdio`、`--frames N` |
 | `cpp/core/log/TVPInitLog.*` | `TVPRedirectLogsToStderr()`，避免日志污染协议流 |
 | `platforms/{windows,linux,macos}/main.cpp` | 按解析结果选择无头或 SDL3 运行 |
-| `tools/game-smoke/headless/startup.tjs` | 自编场景：命名图层、嵌套、隐藏图层、点击记录 |
-| `tools/game-smoke/core/headless_probe.py` | 16 项协议与状态检查 |
+| `tools/game-smoke/core/fixtures/headless/startup.tjs` | 自编场景：命名图层、嵌套、隐藏图层、点击记录 |
+| `tools/trace/headless_probe.py` | 16 项协议与状态检查 |
 
 关键实现事实：
 
@@ -71,7 +71,7 @@ python scripts/check_core_module_deps.py
 协议探针：
 
 ```sh
-python tools/game-smoke/core/headless_probe.py \
+python tools/trace/headless_probe.py \
   --engine out/windows/debug/bin/krkr2/krkr2.exe --output-dir out/headless-test/probe-04
 ```
 
@@ -90,7 +90,7 @@ run B: [9761233516774706051 × 5]
 吞吐：同一场景 1000 帧 0.16–0.22 秒（约 4600–6400 fps）；SDL 宿主循环因每帧最多等
 16 ms，上限约 62 fps。
 
-无回归：用 `tools/game-smoke/sdl-host/startup.tjs` 启动 SDL3 宿主，窗口正常创建，
+无回归：用 `tools/game-smoke/repros/fixtures/sdl-host/startup.tjs` 启动 SDL3 宿主，窗口正常创建，
 场景记录到 `ready` 与 `resize:320:240` 后由测试脚本主动终止。
 不建窗口的脚本两条路径都以 0 退出且不打印错误（`Application->IsTarminate()` 已置位）。
 

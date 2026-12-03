@@ -1,7 +1,7 @@
 # reference-exe 事件格式（JSONL）
 
 一行一个事件，UTF-8，不写 BOM。字段尽量与引擎自身的执行轨迹一致，
-使 `tools/game-smoke/core/diff_exec_trace.py` 能直接消费。
+使 `tools/trace/diff_exec_trace.py` 能直接消费。
 
 ## 公共字段
 

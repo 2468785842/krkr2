@@ -41,7 +41,7 @@
 
 ## 验证方法
 
-真实交互使用自制 [窗口场景](../../tools/game-smoke/interaction/README.md)，
+真实交互使用自制 [窗口场景](../../tools/game-smoke/repros/fixtures/interaction/README.md)，
 通过原脚本入口、原游戏菜单/文件选择与消息框、原关闭事件运行。
 脚本请求文件仅负责打开对话框和发起 close；不能伪造用户点击或成功返回值。
 控制器要求实际菜单事件、确认/取消返回值、选中文件名及关闭回调，空运行不能通过。
@@ -57,7 +57,7 @@
 
 `tools/game-smoke/repros/pointer_windows_repro.py` 通过显式测试驱动创建真实双 Window，
 检查切窗、隐藏和失效后的输入归属及局部坐标。正常切窗与隐藏回退会恢复目标 Cocos 节点的原点；
-管理 overlay 的动画仍使用原入口。运行方法和软件 OpenGL 边界见[交互场景](../../tools/game-smoke/interaction/README.md#跨帧触摸回调探针)。
+管理 overlay 的动画仍使用原入口。运行方法和软件 OpenGL 边界见[交互场景](../../tools/game-smoke/drivers/win32/README.md#交互场景用法)。
 
 ## 后续已拆分的边界
 

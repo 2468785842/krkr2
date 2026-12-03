@@ -146,7 +146,7 @@ def main():
         parser.error("Native text input requires Windows")
     engine = args.engine.resolve(strict=True)
     interaction_smoke.prepare(args.directory)
-    shutil.copy2(Path(__file__).resolve().parents[1] / "text" / "startup.tjs", args.directory / "startup.tjs")
+    shutil.copy2(Path(__file__).resolve().parent / "fixtures" / "text" / "startup.tjs", args.directory / "startup.tjs")
     return interaction_smoke.run(engine, args.directory, 180, component_input=True,
                                  automation=TextProbe(engine, 1),
                                  evaluate=lambda events: failures(events) + focus_frame_failures(args.directory))

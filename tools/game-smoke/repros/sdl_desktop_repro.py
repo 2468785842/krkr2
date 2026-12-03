@@ -31,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "sdl3-prototype"))
 from verify_x11 import X11, WindowAttributes
 
 
-FIXTURES = Path(__file__).resolve().parents[1] / "sdl-desktop"
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "sdl-desktop"
 BLUE = (32, 64, 96)
 GREEN = (48, 192, 80)
 F6, F11, ESCAPE, ALT, TAB = 0xffc3, 0xffc8, 0xff1b, 0xffe9, 0xff09

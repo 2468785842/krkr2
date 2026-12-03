@@ -215,7 +215,7 @@ def main():
         parser.error("Native focus input requires Windows")
     engine = args.engine.resolve(strict=True)
     interaction_smoke.prepare(args.directory)
-    shutil.copy2(Path(__file__).resolve().parents[1] / "focus" / "startup.tjs", args.directory / "startup.tjs")
+    shutil.copy2(Path(__file__).resolve().parent / "fixtures" / "focus" / "startup.tjs", args.directory / "startup.tjs")
     return interaction_smoke.run(engine, args.directory, 180, component_input=True,
                                  automation=FocusProbe(engine, 1, args.minimize, args.us_keyboard_layout),
                                  evaluate=lambda events: failures(events, args.minimize) +

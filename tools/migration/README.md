@@ -16,7 +16,7 @@ Needs: 带 `KRKR_LEGACY_TJS=ON` 构建出的两个引擎二进制 + 一份隔离
 | `core/diff_exec_trace.py` | 执行轨迹对拍（函数入口/返回、原生调用、条件分支） |
 
 ```sh
-python tools/game-smoke/core/headless_diff.py \
+python tools/trace/headless_diff.py \
   --left  out/windows/debug/bin/krkr2/krkr2.exe \
   --right out/windows/legacy/bin/krkr2/krkr2.exe \
   --game  "$KRKR_GAMES_DIR/tslm" --frames 300
