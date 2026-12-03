@@ -33,7 +33,7 @@ KrKr2 是 C++17 的跨平台吉里吉里运行环境。先读 [README_CN.md](REA
 
 ## AI 工作记录与技能
 
-组织方式与实施顺序见 [AI 协作方案](.agents/README.md)。接续任务先按主题查找
+组织方式与接续流程见 [AI 协作方案](.agents/README.md)。接续任务先按主题查找
 [活动 notes](.agents/notes/README.md)，读取相关记录中的证据和下一步；无需加载全部笔记。
 问题调查更新原 note，完成后同步专题文档和生命周期；未复现不能作为修复结论。
 
@@ -43,6 +43,7 @@ KrKr2 是 C++17 的跨平台吉里吉里运行环境。先读 [README_CN.md](REA
 - [krkr-game-debug](.agents/skills/krkr-game-debug/SKILL.md)：隔离游戏插装、截图交互、异常栈和兼容边界。
 
 技能正文保存在仓库；是否自动发现由当前宿主决定，未发现时直接按上述路径读取。
+对照原版 exe 的任务才读 `tools/reference-exe/README.md`；该目录工具需在虚拟机内使用，默认不要运行。
 日志、截图、dump、临时脚本放在忽略的 `out/`，notes 保留必要摘要和定位信息。
 
 ## 构建与验证
@@ -81,7 +82,7 @@ python scripts/check_core_module_deps.py
 ## 后端精简约束
 
 目标是隔离并逐步替换 cocos2d/OpenCV，减小依赖及编译范围，见 [后端精简路线](.agents/notes/proposed/architecture/2026-11-03-backend-modernization.md)。
-当前支持 Windows/Linux/macOS/Android SDL3；iOS 暂停构建。
+当前支持 Windows/Linux/macOS/Android SDL3。
 Cocos port、宿主、管理 UI、旧平台入口与构建配置已删除，见[桌面运行时](docs/subsystems/native-runtime.md)。
 其他平台恢复必须接入新宿主，旧实现可查 Git 基线 `c494ea0`；不要恢复旧依赖作为快捷回退。
 平台替换与 Ciallang/TJS2 替换分开验收。保持现有 TJS、Layer、存储及插件行为；移除依赖须同时处理 CMake、vcpkg、资源/平台打包与消费者，不用空实现静默吞掉游戏功能。

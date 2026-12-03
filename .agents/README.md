@@ -1,21 +1,17 @@
 # AI 协作
 
-先读根 [AGENTS.md](../AGENTS.md)，再按当前任务选择相关资料。
-当前实现与操作指南以 [docs](../docs/README.md)、源码和 CMake 为准。
+先读根 [AGENTS.md](../AGENTS.md)，再按当前任务选择相关资料；当前实现与操作指南以
+[docs](../docs/README.md)、源码和 CMake 为准。
 
 ## 组织边界
 
 | 位置 | 内容 |
 |---|---|
-| 根 `AGENTS.md` | 项目约束与任务路由 |
-| [notes](notes/README.md) | 问题调查、设计提案、决策依据与历史验证 |
-| [krkr-verify](skills/krkr-verify/SKILL.md) | 构建、测试范围、注册与结果证据 |
-| [krkr-game-debug](skills/krkr-game-debug/SKILL.md) | 隔离游戏、截图交互及异常定位 |
-| `reports/` | 入库的小型测量报告，保留环境和样本数据 |
-| 仓库 `out/` | Git 忽略的原始日志、截图、dump、临时调试脚本 |
+| [notes](notes/README.md) | 生命周期、写法与证据要求 |
+| [krkr-verify](skills/krkr-verify/SKILL.md) · [krkr-game-debug](skills/krkr-game-debug/SKILL.md) | 构建与测试证据；隔离游戏与异常定位 |
+| `reports/` · `out/` | 入库的小型测量报告；Git 忽略的原始日志、截图与 dump |
 
-这里维护的是项目工作方法和任务记忆，执行仍使用现有终端、IDE、调试器和测试工具。
-技能已经被当前宿主发现；其他宿主可通过 AGENTS 中的路径直接读取，不要求安装全局技能副本。
+这里维护项目工作方法和任务记忆，执行仍使用现有终端、IDE、调试器和测试工具。
 
 ## 接续工作
 
@@ -24,22 +20,20 @@
 3. 定义要保持的可观察行为，执行最小修改与相关验证。
 4. 将新证据、仍缺的证据和具体下一步更新到原 note；实现事实同步到 docs。
 
-用户只说“继续”时延续当前主题，不把所有活动 notes 自动扩展为本轮任务。
-验证结论应注明范围，未复现不关闭问题；通过条件以对应记录和真实行为为准。
-可重复的方法逐步提炼进技能，可执行逻辑放 tools/scripts，避免在技能中复制整套工具实现。
+用户只说“继续”时延续当前主题，不把活动 notes 扩展为本轮任务。
+验证结论注明范围，未复现不关闭问题；可重复的方法进技能，可执行逻辑放 tools/scripts。
 
-## 当前后端工作的顺序
+## 进行中
 
-- [Windows SDL3 独立宿主](notes/implemented/testing/2026-11-24-windows-sdl3-independent.md)：无 Cocos 依赖构建、原生交互及真实游戏存读档/退出；WindowEx 生命周期崩溃已通过最小场景定位并修正。
+- **进行中** [Ciallang 后端](notes/proposed/architecture/2026-11-25-ciallang-tjs-runtime.md)：背景层 0x0 与转场源层残留；存读档、音视频、正常退出未验证。
+- **受阻** [正版 Sabbat 宿主](notes/proposed/game-compat/2026-12-02-sabbat-retail-host-forensics.md)：两条路线待选，需先打出 `data.xp3`。
+- **进行中** [Sabbat 归档格式](notes/proposed/game-compat/2026-12-01-sabbat-xmoe-xp3-format.md)：单字节 XOR 与 256 次 adler 试探尚未动态证实。
+- **进行中** [motionplayer 接口面](notes/proposed/game-compat/2026-12-01-motionplayer-api-diff.md)：缺带 mesh 素材的运行轨迹，控制网填充顺序未定。
+- **待调查** [文件交互后访问冲突](notes/proposed/bug-fix/2026-11-03-ui-contract-access-violation.md)：缺该构建的异常栈与 dump，根因未知。
+- **待调查** [散装资源查找](notes/proposed/bug-fix/2026-11-03-loose-game-resource-lookup.md)：根因未知，需自制最小用例。
+- **待验收** [PSBFile 与 Linux 启动](notes/proposed/bug-fix/2026-11-06-psbfile-linux-launch.md)：游戏正常退出与完整剧情未验收。
+- **待验证** [environ 平台拆分](notes/proposed/testing/2026-11-26-environ-platform-validation.md)：Windows 前台焦点超时，Linux 交互未跑。
+- **待验证** [Android 提交文本](notes/proposed/bug-fix/2026-11-04-android-text-encoding.md)：最小 TJS 场景与真机回调未记录。
+- **待决策** [OpenMP 目标归属](notes/proposed/architecture/2026-11-25-openmp-target-scope.md)：契约测试后再选迁移方案。
 
-- [FFmpeg 测试链接闭包](notes/implemented/testing/2026-11-03-ffmpeg-test-link-closure.md)：已恢复初始化测试的真实链接边界，1 个用例、6 个断言通过；播放集成仍单独验收。
-- [文件交互访问冲突](notes/proposed/bug-fix/2026-11-03-ui-contract-access-violation.md)：连续复现与 CDB 取证工具已验证，原故障根因仍待调查。
-- [B2 后续契约](notes/proposed/architecture/2026-11-03-platform-contracts.md)：已提取输入状态、共享帧钩子与宿主通知；DPI/IME、失焦及完整暂停恢复仍待验证。
-- [子批次与 SDL3 实验结果](notes/implemented/testing/2026-11-03-platform-contracts-and-sdl3-probe.md)：独立 9 项测试与脚本/像素验证通过；实验尚未接入生产 Window/Layer 或 KAG。
-- [SDL3 失焦释放](notes/implemented/testing/2026-11-03-sdl3-focus-validation.md)：三平台各 12 项契约、Linux X11 系统输入/关闭否决、七帧及反向像素检查通过，13 个 CI job 全绿；现有 Cocos 真实失焦迁移仍待验收。
-- [共享修饰键](notes/implemented/testing/2026-11-03-shared-input-modifiers.md)：引擎快照实现移出 Cocos 壳，三平台各 15 项契约、SDL 组合键及 Windows 完整应用构建通过。
-- [指针坐标](notes/implemented/testing/2026-11-04-pointer-coordinates.md)：鼠标/触摸转换收敛，修复光标缓存坐标空间；三平台各 18 项契约、Windows 完整应用及 5 项真实 Cocos 节点用例通过。
-- [Windows 最小化恢复](notes/implemented/testing/2026-11-04-windows-minimize-recovery.md)：原生最小化/恢复、一秒脚本请求暂停、取消与新输入、填充层像素已验证；IME、音视频与移动端生命周期仍未验收。
-
-其他方案按需浏览 `notes/proposed/architecture/`，不因为文件已存在就视为已实现。
-历史测量与验证放 `notes/implemented/`，早期失效分析放 `notes/archived/`。
+其余提案按需浏览 `notes/proposed/architecture/`，文件已存在不等于已实现。
