@@ -1,48 +1,23 @@
 # 游戏验证范围
 
-本仓库尚无覆盖完整剧情、音视频、输入和存读档的游戏兼容清单。
-此前列出的本地样本为：天神乱漫 LUCKY or UNLUCKY!?（2009-05-29）。
+本页是游戏兼容性的**唯一表格**：只改单元格，不新增日期章节。证据细节在对应 note，
+测试方法见[游戏与交互测试](../guides/game-testing.md)。商业游戏的文件、截图与对白不入库。
 
-该样本早期调查的证据如下，后续验证见本页日期章节：
+能力标记：`✓` 已验证，`—` 未验证，`✗` 验证失败。某格通过只代表该能力在该平台的那次运行，
+不代表整部游戏兼容。
 
-| 范围 | 已有证据与限制 |
-|---|---|
-| 归档入口与 KAG 标题 | 管理界面 ON/OFF 的私有副本各运行 25 秒，到达 `title.ks:33`；心跳及启动参数探针通过 |
-| 标题图层 | 已导出 KAG snapshotLayer 快照；不包含宿主 UI 和独立视频视口 |
-| 剧情交互 | 曾在 CLion 验证运行中新游戏进入剧情并有后续资源加载，未完成整段剧情对照 |
-| 正常退出 | 上述定时 smoke 由控制器结束，不能证明游戏正常退出；自制窗口场景另有关闭回调验证 |
-| 完整散装资源 | 曾在标题合成图片查找/加载处失败，问题待调查 |
-| 音视频、存读档、多平台 | 无完整验收结论 |
+| 游戏 | 能力（标题 / 剧情推进 / 存读档 / 退出 / 音视频） | 最后验证的版本与归档哈希 | 结果 | 限制 |
+|---|---|---|---|---|
+| 天神乱漫 LUCKY or UNLUCKY!?（Yuzusoft 2009，KAG3 1280×720，13 个 XP3 + `patch.tjs`，约 662 MB）· Windows SDL3 普通应用 | ✓ / ✓ / ✓ / ✓ / — | 删除 Cocos 后的 Debug 完整应用 exe SHA256 `fc3a45e69f57f6bdcbb9640462ead40ecbe248a87e61639c76d9b44239e21058`；`data.xp3` SHA256 `6791e688118c95924281a51e9e182f6e4bc512c6ef29447f994a803364f93282` | 标题 → 新游戏短剧情 → 新建 File01 → 同进程读档 → 两个新进程读档并从 `１.ks:24` 推进到 `１.ks:38`；三轮均经游戏确认框退出 0、未强停；13 个资源文件哈希未变 | 只覆盖短流程；完整剧情、音视频同步、物理 DPI/IME/手柄未验证。见[桌面收敛记录](../../.agents/notes/implemented/architecture/2026-11-25-desktop-only-cocos-removal.md) |
+| 天神乱漫 · macOS Apple Silicon（SDL3 + Cocoa/Metal） | ✓ / ✓ / — / ✓ / — | Debug 二进制 SHA256 `5435baef0fe7985de171b697a8829c1d86b465a42844d23cd2b332ec37dccaba`；同一归档 | 标题 → CUA 点击 START 进剧情 → Return 推进文本；系统关闭先选 NO 仍存活、再选 YES 退出 0、未强停 | 未验证存读档、音视频、IME 组合输入、Intel Mac 与签名分发。见[macOS 运行时记录](../../.agents/notes/implemented/simplification/2026-11-27-macos-sdl3-runtime.md) |
+| 天神乱漫 · Windows 无头（`--headless`，无窗口） | ✓ / ✓ / — / ✓ / — | 无头宿主（基线 `76ea288` 加确定性改动）；600 帧运行 | 声明页 → 标题 → 点击 START → `storage:line` 从 `custom.ks:53` 到 `１.ks:28`；录制 24 步后两进程重放帧哈希一致；600 帧退出 0 | 不覆盖窗口、原生菜单/对话框、IME、视频画面与声音结束事件。见[无头确定性与工具](../../.agents/notes/implemented/testing/2026-12-01-headless-determinism-and-tools.md) |
+| 魔女的夜宴（X'moe 汉化，XP3 变体） | ✓ / — / — / — / — | 正版 `SabbatOfTheWitch.exe` 5,640,192 字节（Wamsoft 定制 krkrz，TJS2/2.4.28）+ 自制工程；我们的引擎侧为 `title_bg.psb` 的 E-mote 场景 | 我们的引擎能正常渲染标题（菜单、五人立绘、logo）；正版 exe 打上 `forcedataxp3=0` 后加载自制 `data.xp3` 并推进到 `title.ks:35` | 归档是变体格式，本仓库 XP3 读取器不支持，需先解包；剧情、存读档、退出、音视频均未验证。见[正版 exe 取证](../../.agents/notes/proposed/game-compat/2026-12-02-sabbat-retail-host-forensics.md) |
 
-细节见[游戏插装记录](../../.agents/notes/implemented/testing/2026-11-02-game-smoke-investigation.md)、
-[窗口验证](../../.agents/notes/implemented/testing/2026-11-03-window-interface-validation.md)及
-[散装资源问题](../../.agents/notes/proposed/bug-fix/2026-11-03-loose-game-resource-lookup.md)。
-测试方法见[游戏与交互测试](../guides/game-testing.md)。本地商业样本及素材不随仓库分发。
+## 未覆盖的部分
 
-## 2026-11-24 Windows SDL3 独立宿主
-
-在私有归档副本验证《天神乱漫》的 `title.ks:33` 标题、SendInput 鼠标开始游戏、
-Enter 推进 `１.ks`、存档槽写入和同进程读档；正常确认退出后，将该私有副本的 savedata
-复制到另一份全新副本，新进程从标题读取保存槽并继续推进剧情。两轮结束均退出 0、未强停。
-原始截图、归档哈希、二进制身份与失败/修复过程见
-[实施记录](../../.agents/notes/implemented/testing/2026-11-24-windows-sdl3-independent.md)。
-
-本次发现并修复 WindowEx 未初始化覆盖位图指针导致的窗口销毁崩溃。旧 Cocos 基线和修复前
-SDL3 游戏退出都曾为 `0xc0000005`；只有 SDL3 失败保存了匹配符号栈，不能据相同退出码
-推断所有历史访问冲突都已修复。未验证完整剧情、音视频同步和 Windows 物理 DPI/IME/手柄。
-
-## 2026-11-25 删除 Cocos 后的 Windows 验收
-
-在全新私有副本使用删除后的普通 SDL3 Debug/full 应用，完成标题、新游戏短剧情、File01 新建存档、
-同进程读档及两个新进程读档。三轮均从保存位置 `１.ks:24` 恢复并继续推进，最后一轮到 `１.ks:38`，
-截图可见 CG、文字和按钮。三轮均通过游戏确认框正常退出 0，未强停；原始 13 个资源文件哈希未变。
-
-本轮 exe 身份、控制器早期失败、最终截图及存档证据见
-[删除与验收记录](../../.agents/notes/implemented/architecture/2026-11-25-desktop-only-cocos-removal.md)。
-这是 Windows 单样本短流程验证，不扩展为完整剧情、音视频同步或其他平台的兼容结论。
-
-## macOS SDL3
-
-2026-11-27 在 Apple Silicon 上用 `Documents/tslm` 的隔离副本验证标题、开始点击、
-键盘文本推进、关闭取消与确认后退出 0。未覆盖完整剧情、存读档、IME 或实际音视频。
-具体构建身份、定时强停与正常退出两轮证据见 [macOS 验证记录](../../.agents/notes/implemented/simplification/2026-11-27-macos-sdl3-runtime.md)。
+- Linux 与 Android 目前只有自制 TJS/KAG 场景与原生交互探针，没有真实商业游戏运行。
+- 完整剧情、音视频同步、存读档跨平台迁移、物理高 DPI、IME 候选窗、手柄、移动端生命周期
+  都需各自专项验收；某一格 `✓` 不能外推到其他游戏或平台。
+- 完整散装资源（解包后的目录）运行仍有标题合成资源查找失败的问题，见
+  [散装资源查找](../../.agents/notes/proposed/bug-fix/2026-11-03-loose-game-resource-lookup.md)。
+- 编译通过、单元测试通过、原生交互通过与本表的能力通过是不同结论，分别记录。
