@@ -87,6 +87,12 @@ def main():
     parser.add_argument("--frames", type=int, default=120,
                         help="Steps when no script is given")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--right-game", type=Path,
+                        help="Separate game copy for the right engine")
+    parser.add_argument("--left-arg", action="append", default=[],
+                        help="Extra launch option for the left engine (repeatable)")
+    parser.add_argument("--right-arg", action="append", default=[],
+                        help="Extra launch option for the right engine (repeatable)")
     parser.add_argument("--left-seed", type=int,
                         help="Override the left seed (defaults to --seed)")
     parser.add_argument("--right-seed", type=int,
@@ -110,13 +116,16 @@ def main():
     stable = not args.no_stable
     left_seed = args.seed if args.left_seed is None else args.left_seed
     right_seed = args.seed if args.right_seed is None else args.right_seed
+    right_game = args.right_game or args.game
     try:
-        left = HeadlessClient(args.left, args.game, seed=left_seed)
+        left = HeadlessClient(args.left, args.game, seed=left_seed,
+                              engine_args=args.left_arg)
     except OSError as error:
         print(f"cannot start left engine: {error}", file=sys.stderr)
         return 2
     try:
-        right = HeadlessClient(args.right, args.game, seed=right_seed)
+        right = HeadlessClient(args.right, right_game, seed=right_seed,
+                               engine_args=args.right_arg)
     except OSError as error:
         left.close()
         print(f"cannot start right engine: {error}", file=sys.stderr)
