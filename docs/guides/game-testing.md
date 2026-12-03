@@ -96,7 +96,7 @@ with HeadlessClient(exe, game, seed=0) as client:
 `wait_stable`/`quit`，以及在图层树上工作的 `find_layer`（累加父级偏移得到窗口坐标）、
 `layer_names`、`wait_for_layer`、`click_layer`。`Recording` 把命令序列连同每步的帧哈希
 存成 JSON，`replay` 重放并在第一处不一致时报出步骤。
-命令单元测试：`python -m unittest tools/game-smoke/test_headless_client.py`。
+命令单元测试：`python -m unittest tests/python/game-smoke/test_headless_client.py`。
 
 ### MCP 服务
 

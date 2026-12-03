@@ -13,6 +13,7 @@ tests/
 ├── support/                      # 所有测试共用的入口与配置头
 ├── data/                         # 静态语料（emote 等）
 ├── tools/                        # 非测试程序（golden 生成、微基准）
+├── python/                       # Python 单元测试（tools 的测试），unittest discover 注册
 ├── unit-tests/                   # 单元测试；目录镜像 cpp/ 源码模块
 └── android-input/                # 独立 Gradle 工程，见 docs/subsystems/android-input.md
 ```

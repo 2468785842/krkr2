@@ -36,7 +36,7 @@ app=ON、tests=ON、scope=full、管理 UI=ON、测试驱动=ON，源目录匹�
 ```powershell
 cmake --build out/windows/engine-config-check --target krkr2
 python tools/game-smoke/repros/focus_repro.py out/windows/engine-config-check/bin/krkr2/krkr2.exe out/ui-game-smoke/native-minimize-08 --minimize --us-keyboard-layout
-python -m unittest discover -s tools/game-smoke -p 'test_*.py' -v
+python -m unittest discover -s tests/python/game-smoke -p 'test_*.py' -v
 python -m py_compile tools/game-smoke/repros/focus_repro.py tools/game-smoke/drivers/win32/win32_input.py tools/game-smoke/core/frame_pixels.py
 python scripts/check_core_module_deps.py
 git diff --check

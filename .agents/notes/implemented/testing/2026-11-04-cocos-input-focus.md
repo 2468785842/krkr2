@@ -69,7 +69,7 @@ A 键也通过 SendInput；触摸 begin/move/end 仍经 GLView，而不是物理
 先验证完整回调与新确认，最后要求正常退出、未强停；截图只来自 Cocos 帧缓冲。
 
 ```sh
-python -m unittest discover -s tools/game-smoke -p 'test_*.py' -v
+python -m unittest discover -s tests/python/game-smoke -p 'test_*.py' -v
 python -m py_compile tools/game-smoke/repros/focus_repro.py tools/game-smoke/drivers/win32/win32_input.py
 /tmp/krkr-dev-tools/bin/actionlint -shellcheck= .github/workflows/build-windows.yml
 git diff --check

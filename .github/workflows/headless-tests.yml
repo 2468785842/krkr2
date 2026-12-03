@@ -343,7 +343,7 @@ jobs:
           cmake --build out/launch --target launch_tests --parallel 4
           ctest --test-dir out/launch -N
           ctest --test-dir out/launch --output-on-failure --no-tests=error
-          python -m unittest discover -s tools/game-smoke -p "test_*.py" -v
+          python -m unittest discover -s tests/python/game-smoke -p "test_*.py" -v
       - name: Verify isolated launch dependency closure
         shell: bash
         run: |

@@ -35,8 +35,8 @@ URL 固定，压缩包 SHA256
 ## 本机验证
 
 ```sh
-python -m unittest discover -s tools/game-smoke -p 'test_*.py' -v
-python -m py_compile tools/game-smoke/repros/pointer_windows_repro.py tools/game-smoke/test_pointer_windows_repro.py
+python -m unittest discover -s tests/python/game-smoke -p 'test_*.py' -v
+python -m py_compile tools/game-smoke/repros/pointer_windows_repro.py tests/python/game-smoke/test_pointer_windows_repro.py
 /tmp/krkr-dev-tools/bin/actionlint -shellcheck= .github/workflows/build-windows.yml
 python scripts/check_core_module_deps.py
 git diff --check

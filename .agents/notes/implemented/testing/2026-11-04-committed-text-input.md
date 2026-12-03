@@ -34,7 +34,7 @@ cmake -S . -B out/linux/text-input -G Ninja -DCMAKE_PREFIX_PATH=/tmp/krkr-native
 cmake --build out/linux/text-input --parallel 4
 ctest --test-dir out/linux/text-input -N
 ctest --test-dir out/linux/text-input --output-on-failure --no-tests=error
-python -m unittest discover -s tools/game-smoke -p 'test_*.py' -v
+python -m unittest discover -s tests/python/game-smoke -p 'test_*.py' -v
 python scripts/check_core_module_deps.py
 ```
 

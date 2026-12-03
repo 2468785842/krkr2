@@ -310,7 +310,7 @@ if(KRKR2_ENABLE_HEADLESS_SMOKE)
                 --engine "$<TARGET_FILE:krkr2>"
                 --output-dir "${CMAKE_CURRENT_BINARY_DIR}/script-smoke/headless-mcp")
     add_test(NAME headless-client-unit
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/game-smoke/test_headless_client.py")
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/python/game-smoke/test_headless_client.py")
     set_tests_properties(headless-protocol-runtime headless-determinism-runtime
                          headless-mcp-runtime headless-client-unit
         PROPERTIES TIMEOUT 120 LABELS "integration;headless")

@@ -110,7 +110,7 @@ exe SHA256 `1bf355b3e918dd9defe3c022ced2ef013d358d76d756976b5e30116a4f76af1c`。
 
 ```powershell
 python tools/game-smoke/repros/pointer_repro.py out/windows/engine-config-check/bin/krkr2/krkr2.exe out/ui-game-smoke/pointer-contract-03
-python -m unittest discover -s tools/game-smoke
+python -m unittest discover -s tests/python/game-smoke
 ctest --test-dir out/windows/engine-config-check -N -R '^cocos (window|pointer|focus)'
 ctest --test-dir out/windows/engine-config-check --output-on-failure --no-tests=error -R '^cocos (window|pointer|focus)'
 python scripts/check_core_module_deps.py

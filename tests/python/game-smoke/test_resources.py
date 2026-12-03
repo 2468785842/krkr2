@@ -3,7 +3,7 @@
 # Path bootstrap: this file lives in a subdirectory of tools/game-smoke.
 import sys as _sys
 import pathlib as _pathlib
-_ROOT = _pathlib.Path(__file__).resolve().parents[0]
+_ROOT = _pathlib.Path(__file__).resolve().parents[3] / "tools" / "game-smoke"
 for _sub in ("core", "repros", "drivers/win32", "drivers/x11"):
     _p = str(_ROOT / _sub)
     if _p not in _sys.path:
@@ -17,7 +17,7 @@ import tempfile
 import unittest
 
 sys.dont_write_bytecode = True
-spec = importlib.util.spec_from_file_location("runtime_assets", Path(__file__).parents[2] / "cmake/scripts/sync_runtime_assets.py")
+spec = importlib.util.spec_from_file_location("runtime_assets", Path(__file__).parents[3] / "cmake/scripts/sync_runtime_assets.py")
 assets = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(assets)
 

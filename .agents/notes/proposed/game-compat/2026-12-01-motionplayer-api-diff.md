@@ -4,8 +4,9 @@ Status: proposed
 
 ## 问题
 
-真实游戏用的是正版 `plugin/motionplayer.dll`，本仓库是重写实现。需要知道差在哪、哪些已补、
-哪些差异真正影响画面。
+真实游戏用的是正版 plugin/motionplayer.dll，本仓库是重写实现。需要知道差在哪、哪些已补、
+哪些差异真正影响画面。本页只记与正版 DLL 的差异；实现与契约以
+[motionplayer 文档索引](../../../../cpp/plugins/motionplayer/docs/README.md)为准。
 
 对照对象：正版 `motionplayer.dll` 1,154,560 字节，只导出 `V2Link`/`V2Unlink`；
 本仓库 `cpp/plugins/motionplayer`（ncbind，15 个类 / 约 210 个方法）。

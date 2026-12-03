@@ -61,7 +61,7 @@ close veto 保留窗口及随后接受关闭。原生消息框通过 Windows 输
 
 ```sh
 ctest --test-dir out/windows/engine-config-check -R "cocos window|desktop|runtime|Adreno|launch_cli_smoke" --output-on-failure --no-tests=error
-python -m unittest discover -s tools/game-smoke -p "test_*.py"
+python -m unittest discover -s tests/python/game-smoke -p "test_*.py"
 python scripts/check_core_module_deps.py
 ```
 

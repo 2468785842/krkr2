@@ -218,7 +218,7 @@ jobs:
       - name: Verify native Windows interaction evidence
         shell: pwsh
         run: |
-          python -m unittest discover -s tools/game-smoke -p test_sdl_windows_repro.py -v
+          python -m unittest discover -s tests/python/game-smoke -p test_sdl_windows_repro.py -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # 真实窗口、菜单和文件对话框探针需要可交互桌面会话；托管 runner 上
       # UI Automation 无法稳定抓到模态框，因此保持显式开启。
