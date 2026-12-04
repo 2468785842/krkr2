@@ -71,6 +71,7 @@ bool TVP_utime(const char *name, time_t modtime) {
 #include <fstream>
 #include <Defer.h>
 #include <sys/stat.h>
+#include <cstdio>
 #include <unistd.h>
 #include "TVPLog.h"
 #include "StorageImpl.h"
@@ -141,6 +142,14 @@ std::string TVPGetCurrentLanguage() {
 
 int TVPShowSimpleMessageBox(const ttstr &text, const ttstr &caption,
                             const std::vector<ttstr> &vecButtons) {
+    // stderr 不是终端时没有交互读者（无头宿主、smoke 脚本、CI）；模态框会让
+    // 进程永久挂起。与 Windows 的实现同口径：落日志并直接返回默认按钮。
+    if(!isatty(STDERR_FILENO)) {
+        std::fprintf(stderr, "[%s] %s\n", caption.AsStdString().c_str(),
+                     text.AsStdString().c_str());
+        std::fflush(stderr);
+        return 0;
+    }
     if(krkr::sdl::Active()) {
         std::vector<std::string> buttons;
         for(const auto &button : vecButtons)

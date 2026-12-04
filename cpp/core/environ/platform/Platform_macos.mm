@@ -1,6 +1,7 @@
 //
 // Created by LiDong on 2025/8/24.
 //
+#include <cstdio>
 #include <string>
 #include <filesystem>
 #include <vector>
@@ -366,6 +367,14 @@ tjs_int TVPGetSystemFreeMemory() {
 
 int TVPShowSimpleMessageBox(const ttstr &text, const ttstr &caption,
                             const std::vector<ttstr> &vecButtons) {
+    // stderr 不是终端时没有交互读者（无头宿主、smoke 脚本、CI）；原生模态框会
+    // 让进程永久挂起。与 Windows 的实现同口径：落日志并直接返回默认按钮。
+    if(!isatty(STDERR_FILENO)) {
+        std::fprintf(stderr, "[%s] %s\n", caption.AsStdString().c_str(),
+                     text.AsStdString().c_str());
+        std::fflush(stderr);
+        return 0;
+    }
     std::vector<std::string> buttons;
     for(const auto &button : vecButtons)
         buttons.push_back(button.AsStdString());
