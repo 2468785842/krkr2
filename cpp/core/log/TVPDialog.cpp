@@ -3,6 +3,7 @@
 namespace {
 
     ITVDialogBackend *g_dialogBackend = nullptr;
+    bool g_modalDialogsSuppressed = false;
 
 } // namespace
 
@@ -11,6 +12,12 @@ void TVPSetDialogBackend(ITVDialogBackend *backend) {
 }
 
 ITVDialogBackend *TVPGetDialogBackend() { return g_dialogBackend; }
+
+void TVPSetModalDialogsSuppressed(bool suppressed) {
+    g_modalDialogsSuppressed = suppressed;
+}
+
+bool TVPModalDialogsSuppressed() { return g_modalDialogsSuppressed; }
 
 int TVPShowDialogMessage(const std::string &text, const std::string &caption,
                          const std::vector<std::string> &buttons) {

@@ -6,6 +6,7 @@
 #include <sys/time.h>
 #include "EventIntf.h"
 #include "Platform.h"
+#include "TVPDialog.h"
 #include "VirtualClock.h"
 #include <boost/locale/encoding_utf.hpp>
 
@@ -142,9 +143,9 @@ std::string TVPGetCurrentLanguage() {
 
 int TVPShowSimpleMessageBox(const ttstr &text, const ttstr &caption,
                             const std::vector<ttstr> &vecButtons) {
-    // stderr 不是终端时没有交互读者（无头宿主、smoke 脚本、CI）；模态框会让
-    // 进程永久挂起。与 Windows 的实现同口径：落日志并直接返回默认按钮。
-    if(!isatty(STDERR_FILENO)) {
+    // 无头宿主没有人能关掉模态框：落日志并直接返回默认按钮。窗口宿主即使
+    // stdout/stderr 被重定向（smoke 脚本、CI）也要照常弹窗。
+    if(TVPModalDialogsSuppressed()) {
         std::fprintf(stderr, "[%s] %s\n", caption.AsStdString().c_str(),
                      text.AsStdString().c_str());
         std::fflush(stderr);

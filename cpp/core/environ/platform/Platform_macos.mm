@@ -27,6 +27,7 @@
 #include "Platform.h"
 #include "VirtualClock.h"
 #include "NativeDialogs.h"
+#include "TVPDialog.h"
 #include <sstream>
 
 bool TVPDeleteFile(const std::string &filename) {
@@ -367,9 +368,10 @@ tjs_int TVPGetSystemFreeMemory() {
 
 int TVPShowSimpleMessageBox(const ttstr &text, const ttstr &caption,
                             const std::vector<ttstr> &vecButtons) {
-    // stderr 不是终端时没有交互读者（无头宿主、smoke 脚本、CI）；原生模态框会
-    // 让进程永久挂起。与 Windows 的实现同口径：落日志并直接返回默认按钮。
-    if(!isatty(STDERR_FILENO)) {
+    // 无头宿主没有人能关掉原生模态框：落日志并直接返回默认按钮。窗口宿主即使
+    // stdout/stderr 被重定向（smoke 脚本、CI）也要照常弹窗，否则对话框回归用例
+    // 会看不到窗口。
+    if(TVPModalDialogsSuppressed()) {
         std::fprintf(stderr, "[%s] %s\n", caption.AsStdString().c_str(),
                      text.AsStdString().c_str());
         std::fflush(stderr);
