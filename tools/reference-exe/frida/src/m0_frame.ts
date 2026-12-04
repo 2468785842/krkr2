@@ -94,7 +94,10 @@ function grabBackBuffer(device: NativePointer): void {
   send({ t: 'frame', kind: 'frame', width: width, height: height }, buffer.readByteArray(rowBytes * height));
 }
 
+const hookedExports = new Set<string>();
+
 function hookOne(exportName: string): boolean {
+  if (hookedExports.has(exportName)) return true;
   let create: NativePointer | null = null;
   for (const m of ['d3d9.dll']) {
     try {
@@ -104,12 +107,18 @@ function hookOne(exportName: string): boolean {
     }
   }
   if (create === null || create.isNull()) return false;
+  emit({ t: 'creator_hooked', exportName: exportName, addr: create.toString() });
+  hookedExports.add(exportName);
   Interceptor.attach(create, {
+    onEnter() {
+      emit({ t: 'creator_called', exportName: exportName });
+    },
     onLeave(retval) {
       const id3d9 = retval;
+      emit({ t: 'creator_ret', ret: id3d9.toString() });
       if (id3d9.isNull()) return;
       const vtbl = id3d9.readPointer();
-      const createDevice = vtbl.add(3 * ps).readPointer();
+      const createDevice = vtbl.add(16 * ps).readPointer(); // IDirect3D9::CreateDevice
       emit({ t: 'factory_hooked', id3d9: id3d9.toString() });
       Interceptor.attach(createDevice, {
         onEnter(args) {
@@ -142,3 +151,32 @@ if (!hookFactory()) {
     }
   }, 200);
 }
+
+// d3d9.dll 通常在引擎初始化早期被 LoadLibrary 载入，紧接着就调用
+// Direct3DCreate9；只在“模块已加载”时轮询会晚一步，所以在加载器返回处立刻挂钩。
+function hookLoaders(): void {
+  for (const name of ['LoadLibraryExW', 'LoadLibraryW', 'LoadLibraryExA', 'LoadLibraryA']) {
+    for (const mod of ['kernelbase.dll', 'kernel32.dll']) {
+      let addr: NativePointer | null = null;
+      try {
+        addr = Process.getModuleByName(mod).getExportByName(name);
+      } catch {
+        continue;
+      }
+      if (addr === null || addr.isNull()) continue;
+      Interceptor.attach(addr, {
+        onLeave() {
+          if (devicePtr !== null) return;
+          try {
+            Process.getModuleByName('d3d9.dll');
+          } catch {
+            return;
+          }
+          if (hookFactory()) emit({ t: 'd3d9_hooked_at_load' });
+        }
+      });
+      break;
+    }
+  }
+}
+hookLoaders();
