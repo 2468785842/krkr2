@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import queue
+import struct
 import sys
 import shutil
 import threading
@@ -261,6 +262,9 @@ class Runner:
             if kind == "log":
                 self.log(f"[js] {payload.get('msg')}")
                 return
+            if kind == "frame" and data is not None:
+                self.save_frame(int(payload.get("width") or 0), int(payload.get("height") or 0), data)
+                return
             if kind == "dump_text":
                 self.save_text_dump(payload.get("name") or "dump.txt", payload.get("text") or "")
                 return
@@ -273,6 +277,24 @@ class Runner:
             self.log(f"[js-error] {message.get('description')}\n{message.get('stack')}")
             return
         self.log(f"[msg] {message}")
+
+    def save_frame(self, width: int, height: int, data) -> None:
+        """Write the engine's raw BGRA backbuffer as a top-down 32-bit BMP."""
+        if width <= 0 or height <= 0 or len(data) < width * height * 4:
+            self.log(f"[frame] bad payload {width}x{height} bytes={len(data)}")
+            return
+        out = REPO / "out" / "original_frame.bmp"
+        row = width * 4
+        header = struct.pack("<2sIHHI", b"BM", 14 + 40 + row * height, 0, 0, 54)
+        info = struct.pack(
+            "<IiiHHIIiiII", 40, width, -height, 1, 32, 0, row * height, 2835, 2835, 0, 0
+        )
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with open(out, "wb") as f:
+            f.write(header)
+            f.write(info)
+            f.write(bytes(data[: row * height]))
+        self.log(f"[frame] {width}x{height} -> {out}")
 
     def save_text_dump(self, name: str, text: str) -> None:
         safe = name.replace(":", "_").replace("\\\\", "_").replace("/", "_").replace(">", "_")
