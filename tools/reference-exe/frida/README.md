@@ -1,0 +1,444 @@
+Role: baseline=original-exe
+Lifecycle: permanent
+Platform: windows
+Needs: Python、frida、Locale Emulator、游戏副本
+
+# 原版 exe 的 Frida 探针
+
+用 Frida 在原版商业 exe 上记录存储访问、并为后续里程碑提供按名覆盖能力。
+基准永远是原版 exe（`SabbatOfTheWitch.exe`，KiriKiri Z core 1.2.0.3，32 位），
+不是本仓库的 krkr2；krkr2 的行为只在对照时使用。
+
+`Needs` 里的 Locale Emulator 只作为原始调查背景保留：本机实测（见「实测结论」）
+这套整合版不需要转区即可运行，探针也不依赖 LE。
+
+## 前置条件
+
+| 项目 | 要求 | 说明 |
+|---|---|---|
+| Python | 3.10+，带 `frida`、`frida-tools` | `pip install frida frida-tools`（实测 17.30.2） |
+| Node.js | 20+ | 只用于把 `src/*.ts` 编译成 `out/*.js` |
+| 游戏副本 | `out/game-copy/`，含 `savedata/` | 原版目录只读；副本由 `robocopy /E` 复制 |
+| 启动入口 | `サノバウィッチ.exe`（原版入口） | 见下方「入口」一节，不能直接 spawn 引擎 |
+| 平台 | Windows，32 位目标 | Frida 会自动注入 ia32 agent |
+
+## 目录
+
+```
+tools/reference-exe/frida/
+  README.md           本文（日志格式只在这里定义一次）
+  run.py              启动器：spawn 启动器 + 子进程门控 + JSONL 落盘 + 哈希比对
+  shot.py             窗口截图（PrintWindow，无第三方依赖）
+  package.json        TS 工具链（@types/frida-gum、esbuild、typescript）
+  build.mjs           esbuild 打包 src/*.ts -> out/*.js
+  src/lib.ts          导出解析、hook 注册、日志辅助
+  src/krkr.ts         导出器捕获、ttstr 读写、存储名解析
+  src/m0_locale.ts    M0a/M0L：区域、时区、字符转换
+  src/m0_open.ts      M0b：CreateFileW/A/2 日志
+  src/m1_storage.ts   M1：存储层日志
+  src/m2_overlay.ts   M2：按名覆盖 + zz_ 通道
+  src/eval_bridge.ts  E1–E5 的 eval 桥（RPC 路径，当前不稳定）
+  src/probe_eval.ts   可用的求值入口：按 __CFG__.evalList 一次性跑完
+  out/                构建产物 m0_locale.js / m0_open.js / ...（整个 out/ 不入库）
+  overlay/            覆盖文件目录（内容不入库，目前只有 .gitignore）
+```
+
+`run.py --script` 的名字会先按 `frida/`、再按 `frida/out/` 解析，所以直接写
+`--script probe_eval.js` 即可。
+
+改 `src/*.ts` 后必须重新构建，否则 `run.py` 加载的还是 `out/` 里的旧产物：
+
+```sh
+cd tools/reference-exe/frida
+npm install          # 首次
+npx tsc --noEmit     # 类型检查，@types/frida-gum 会挡住 API 变更
+node build.mjs       # 产出 m0_locale.js / m0_open.js
+```
+
+## 入口
+
+`サノバウィッチ.exe`（154 KB，.NET）是原版入口：它带起引擎 `SabbatOfTheWitch.exe`
+并把补丁所需的东西准备好。直接 spawn 引擎会失败——引擎日志里是
+`Script exception raised / Cannot convert given narrow string to wide string`，
+因为此时 `startup.tjs` 的字节不是 CP932（`TVPSJISToUnicode` 是纯查表转换，
+与系统区域无关）。所以一律用 `--exe out/game-copy/サノバウィッチ.exe --child-gating`。
+
+## 步骤
+
+```sh
+# M0a/M0b：带启动器 + 子进程门控，记录文件打开（不改行为）
+python tools/reference-exe/frida/run.py \
+  --exe out/game-copy/サノバウィッチ.exe \
+  --child-gating --gate SabbatOfTheWitch \
+  --script m0_locale.js --script m0_open.js \
+  --cfg '{"fake":false}' \
+  --out out/m0_open.jsonl --duration 24
+
+# 运行中截图（游戏窗口建出来后）
+python tools/reference-exe/frida/shot.py --pid <engine-pid> --class TVPMainWindow --out out/title.png
+```
+
+`run.py` 会：hash 副本 → spawn 启动器 → 门控住 `SabbatOfTheWitch.exe` 子进程并在
+resume 前装载脚本 → 轮询窗口 → 结束后再 hash 并比对（`savedata/` 下的变化是引擎
+正常写入，其他路径的变化会报警）。
+
+常用参数：`--no-hash`（跳过 4.4 GiB 哈希，迭代时用）、`--no-kill`（结束后保留进程）、`--wait-for <文本>`（事件流出现该文本即停，配合 `--duration` 当上限）、
+`--cfg '{"fake":true}'`（打开区域伪造）、`--attach <pid|name>`（B 方案：附加已运行进程）。
+
+## 日志格式（JSONL）
+
+UTF-8，一行一个事件，首字段是自增序号：
+
+```json
+{"n": 1, "t": "file_open", "name": "data.xp3", "raw_hex": "6400610074006100..."}
+```
+
+| 字段 | 含义 |
+|---|---|
+| `n` | 序号，由 `run.py` 统一分配，跨脚本连续 |
+| `t` | 事件类型 |
+| `name` | 存储名/路径（能解出文本时） |
+| `raw_hex` | 原始字节的十六进制；UTF-16 路径是逐字符小端拼接，便于还原乱码 |
+| 其他 | 各类型自己的字段，见下 |
+
+事件类型：
+
+| `t` | 来源 | 附加字段 |
+|---|---|---|
+| `file_open` | `m0_open.js` | `api`、`ok`、`access`、`share`、`display`、`handle`、`from` |
+| `storage_open` | M1 | `api`、`from` |
+| `overlay_hit` / `overlay_miss` | M2 | `local`、`orig` |
+| `locale` | `m0_locale.js` | `api`、`call`、`ret`、`forced`、`from` |
+| `window` | `run.py` | `pid`、`hwnd`、`class`、`title`、`visible` |
+| `message_box` / `debug_string` / `exit_process` | `m0_locale.js` | `text`、`caption`、`code` |
+
+## 运行卫生（R0）
+
+每次运行前把 `out/snapshot/savedata/` 镜像回游戏副本的 `savedata/`，退出时先给
+`TVPMainWindow` 发 `WM_CLOSE` 并等待，超时才 `device.kill`；`Kirikiri*.dmp`、
+`hwexcept.log` 不参与哈希比对。干净状态下连跑 5 次，
+`first.ks → version.ks → macro.ks → custom.ks` **5/5 全部稳定出现** ——
+此前"有时不请求自定义脚本"的随机性来自 `savedata/` 里的 `datasc.ksd`/`datasu.ksd`/
+`savecheck` 状态，不是注入本身。
+
+```sh
+python tools/reference-exe/frida/run.py --exe out/game-copy/サノバウィッチ.exe \
+  --child-gating --gate SabbatOfTheWitch --script m2_overlay.js \
+  --overlay out/overlay-empty --snapshot out/snapshot/savedata \
+  --close-graceful 8 --out out/run.jsonl --duration 25
+```
+
+## eval 桥（E0–E1）
+
+E0：导出表里与执行相关的键（`base/win32/FuncStubs.cpp` 解压后共 653 条）：
+
+| 键 | tp_stub 依据 |
+|---|---|
+| `void ::TVPExecuteExpression(const ttstr &,tTJSVariant *)` | `tp_stub.h` 同名同签名的内联函数，实参 `(const ttstr &content, tTJSVariant *result = NULL)` |
+| `void ::TVPExecuteExpression(const ttstr &,iTJSDispatch2 *,tTJSVariant *)` | 同上带 context 的重载 |
+| `void ::TVPExecuteExpression(const ttstr &,const ttstr &,tjs_int,tTJSVariant *)` | 带名字/行号的重载 |
+| `void ::TVPExecuteScript(...)`（4 个重载）、`void ::TVPExecuteStorage(...)`、`void ::TVPExecuteBytecode(...)` | 同上；`TVPExecuteStorage` 用于执行整个存储 |
+
+`tTJSVariant_S` 布局（`tjs2/tjsVariant.h`）：
+`union { tTJSVariantClosure_S Object; tTVInteger Integer; tTVReal Real; tTJSVariantString *String; tTJSVariantOctet *Octet; }`（8 字节）
++ `tTJSVariantType vt` → x86 上 `vt` 位于 offset 8。枚举顺序
+`tvtVoid, tvtObject, tvtString, tvtOctet, tvtInteger, tvtReal`（0–5）。
+`ttstr` = `tTJSString_S { tTJSVariantString *Ptr; }`，一个指针；
+`tTJSVariantString` = `{ tjs_int RefCount; tjs_char *LongString; tjs_char ShortString[22]; }`。
+
+E1 现状（**已解阻**）：根因是此前手工构造的 `tTJSVariantString` 少填了字段。
+
+`tjs2/tjsVariantString.h` 的完整布局（`#pragma pack(push, 4)`，x86）：
+
+| 偏移 | 大小 | 字段 | 说明 |
+|---|---|---|---|
+| 0 | 4 | `tjs_int RefCount` | 注释为 "reference count - 1" |
+| 4 | 4 | `tjs_char *LongString` | 长度 > 21 时指向堆缓冲，否则为 NULL |
+| 8 | 44 | `tjs_char ShortString[22]` | `TJS_VS_SHORT_LEN = 21`，+1 为终止符 |
+| 52 | 4 | `tjs_int Length` | **字符串长度** |
+| 56 | 4 | `tjs_uint32 HeapFlag` | 堆/缓冲标志 |
+| 60 | 4 | `tjs_uint32 Hint` | 哈希提示 |
+| — | 64 | 总大小 | |
+
+与 E0 里写的三字段版本（`RefCount` / `LongString` / `ShortString[22]`）相比，
+**少了 `Length`(52)、`HeapFlag`(56)、`Hint`(60)**，总大小也从“32 字节手填”变成 64 字节。
+缺 `Length` 时引擎把字符串当作空串 —— 这就是之前 `TVPIsExistentStorage` 恒为 0、
+`TVPExecuteExpression` 抛 `system error` 的原因。
+
+导出表里有字符串分配器，不必手填布局：
+
+| 键 | 用途 |
+|---|---|
+| `tTJSVariantString * ::TJSAllocVariantString(const tjs_char *)` | 由 UTF-16 缓冲构造（E1 采用） |
+| `tTJSVariantString * ::TJSAllocVariantStringBuffer(tjs_uint)` | 预留缓冲 |
+| `void ::TJSDeallocVariantOctet(...)` / `::TJSVS_malloc` / `::TJSVS_realloc` | 分配相关 |
+| `tjs_char * tTJSString::AllocBuffer(tjs_uint)`、`::AppendBuffer` | tTJSString 层缓冲 |
+
+E1 验收结果（`out/e1.jsonl`，主线程 pump 内调用，字符串全部由
+`TJSAllocVariantString` 构造）：
+
+| 验收 | 输入 | 结果 |
+|---|---|---|
+| A1 | `TVPIsExistentStorage("first.ks")` | **1** |
+| A1b | `TVPIsExistentStorage("custom.ks")` | **1** |
+| A1c | `TVPIsExistentStorage("sabbat.xmoe")` | 0（它不在存储命名空间里，符合预期） |
+| A2 | `TVPIsExistentStorage("no_such_zzz_file")` | **0** |
+| B1 | `TVPNormalizeStorageName("first.ks")` | `archive://data.xp3/first.ks` |
+| B2 | `TVPNormalizeStorageName("archive://data.xp3/first.ks")` | `archive://data.xp3/first.ks`（幂等） |
+| C1 | `TVPExecuteExpression("1")` | `vt=integer value=1` |
+| C2 | `TVPExecuteExpression("'abc'")` | `vt=string value=abc` |
+| C3 | `TVPExecuteExpression("1+1")` | `vt=integer value=2` |
+| C4 | try/catch 包住的抛错表达式 | **仍抛 `system error`**（留给 E2） |
+
+E2 现状（**两种包装方案都失败，已按规则停下**）：
+
+- 写法 1：`(function(){ try { return (EXPR); } catch(e) { return 'ERR:' + e.message; } })()`
+  → 连 `1+1` 都返回 `vt=0`（void），说明这套 TJS 里"函数表达式立即调用"不产生返回值；
+  一旦出现真正抛错的表达式，后续所有调用都变成 `system error`。
+- 写法 2：语句模式 `try { global.__zz_eval_result = (EXPR); } catch(e) { global.__zz_eval_result = 'ERR:' + e.message; }`
+  经 `TVPExecuteScript` 执行、再用 `TVPExecuteExpression("global.__zz_eval_result")` 读回
+  → 第一个表达式就 `system error`，随后出现 `access violation accessing 0x1 / 0xffffffff`，
+  引擎状态被破坏。
+- 第三次对照（纯 `expr` 模式、不触发错误）：RPC 直接卡死 —— python 阻塞、游戏进程仍存活，
+  说明 **eval 调用没有超时保护**，一旦引擎卡住会把主线程和桥一起挂住。
+
+推断：异常穿过 Frida 的 native 调用边界会破坏引擎状态（或至少破坏后续调用），
+IIFE 在这套 TJS 中不能用来取值。继续之前需要"一个表达式一个干净进程"或带看门狗的设计。
+
+调试器调查（x32dbg，本轮未得出结论）：
+
+- x32dbg 可执行文件在 `D:\cpp_tool\x64dbg\release\x32\x32dbg.exe`，MCP 插件
+  （`x64dbg-MCP-Server.dp32`，127.0.0.1:9095）随 GUI 启动；未启动时 MCP 报 `fetch failed`。
+- 附加到原版引擎后确认 `TVPExecuteExpression` 位于 `模块基址 + 0x1DE60`
+  （该次基址 0xA50000 → 0xA6DE60，字节 `55 8B EC FF 75 0C 8B 4D 08 33 D2 E8 20 A3 FE FF`
+  与 Frida 侧 `bytes_execexpr` 完全一致）。
+- 用 `AllocateMemory` + 手工填 `tTJSVariantString`（按上面 6 字段布局）构造 ttstr 后手工调用：
+  第一次因指针字节写错（把 `0x08F90080` 写成 `0x8F900080`）在 `0xC1578C` 触发
+  `mov eax,[ecx]` 访问违例；修正指针后，调试器反复停在
+  `uiautomationcore/igc32/inputhost/windowmanagementapi` 的 TLS 回调断点上，
+  手工调用的结果未能观察到，会话状态也乱了，已 `StopDebug` 结束。
+- 结论：**"抛异常后 TJS 上下文能否恢复"这个问题尚未回答**。要继续需要在新的会话里
+  先禁用这些 TLS 回调断点、并只在主线程（线程 #0，`user32` 消息泵）上做手工调用。
+
+调试器手工调用（第二轮，x32dbg 直接调用 `TVPExecuteExpression`）：
+
+- 做法：`AllocateMemory` 256 字节，按六字段布局手写两个 `tTJSVariantString`
+  （`"1"`、`"null.foo"`）、两个 ttstr、一个 64 字节 variant 缓冲；把
+  `[返回地址][arg1=ttstr][arg2=variant]` 压到当前线程栈上，改 ESP/EIP 调用。
+- **成功的一次**：`"1"` → variant 为 `01 00 00 00 00 00 00 00`，`vt=4`（tvtInteger），
+  且 `RefCount` 由 `0x10000000` 变成 `0x10000001` —— 引擎确实 AddRef 了我们的字符串，
+  说明手工布局被接受。
+- 失败模式：返回地址指向自己分配的 scratch 页时，会一直执行到页尾触发
+  `0xC0000005 @ 0x1991000`；改成"返回到线程原 EIP"后栈是平衡的，但同一会话里
+  再调一次会在 TJS 内部 `0xC15F18 mov [ecx+20],eax` 访问违例。
+- 另一个障碍：x32dbg 每次 `run` 都会被其它线程的 DLL/TLS 回调**系统断点**抢先停下
+  （`ListBreakpoints` 里看不到这些），注入到非当前线程（如主线程 #0）的 EIP
+  迟迟得不到调度；`SwitchThread` 也不影响 `StepInto` 的目标。
+- 因此实践结论（推断）：**一次会话一次 eval 是可靠的，连续多次不安全**；
+  这支持"每个表达式一个干净进程"的做法，而不是在同一个进程里跑完整套用例。
+
+
+
+使用约束（写进契约）：
+
+- **不要 eval 可能不返回的表达式**（死循环、阻塞等待）；`run.py` 的 `--eval*` 没有超时，
+  卡住只能杀进程。
+- `run.py --eval-max-len`（默认 2000）限制单条表达式长度，超长直接判错、不送进引擎。
+- 求值只在主线程 pump 内进行（`GetMessageW`/`PeekMessageW` 钩子），RPC 只负责入队。
+
+
+
+## E3：真实数据读取
+
+**可用的执行方式**：`probe_eval.js` 那种"agent 内一次性跑完整个列表、不经 RPC"的模式是
+唯一稳定的；`eval_bridge.js` 的入队/RPC 路径会在第二条表达式上挂死或抛 `system error`
+（同样表达式在 probe 里完全正常，两边代码路径几乎一致，尚未定位差异）。
+表达式列表通过 `run.py --eval ...` 写进 `__CFG__.evalList`，从 7 秒后首次消息泵入口执行。
+
+读到的值（干净存档、标题画面，`out/e3_sf.jsonl` / `out/e3_layers.jsonl`）：
+
+| 表达式 | 结果 |
+|---|---|
+| `typeof sf` | string `Object` |
+| `sf.showdate` | integer 1 |
+| `sf.escapeMode` | integer 0 |
+| `sf.first_initialized` | integer 1 |
+| `sf.frameanimation` | void |
+| `kag.current.visible` | integer 0 |
+| `kag.current.left` / `top` | integer 256 / 520 |
+| `kag.current.width` / `height` | integer 768 / 168 |
+| `kag.fore.layers.count` | **失败**（`system error`） |
+| `kag.current.storage` | **失败**（`system error`） |
+
+等价 JSON（把失败项标注为 null）：
+
+```json
+{"sf":{"showdate":1,"escapeMode":0,"first_initialized":1,"frameanimation":null},
+ "current":{"visible":0,"left":256,"top":520,"width":768,"height":168},
+ "unavailable":["kag.fore.layers.count","kag.current.storage"]}
+```
+
+`kag.fore.layers` 与 `kag.current.storage` 在标题画面不可用（前者是消息层内部的图层数组，
+后者是当前层的存储名），两者都会让求值抛异常——由于异常会破坏后续调用，读它们必须放在
+列表最后，或者单独起一次进程。
+
+## L1 差分（原版 vs 自制运行时）
+
+目标：把原版引擎的**存储访问序**当作 oracle，与自制运行时的同一层轨迹比对。
+只比 `storage_open`，不比像素/时序，所以不需要点击、不需要固定随机种子。
+
+- 用例规则：[cases/l1_startup.json](cases/l1_startup.json)（事件名、前缀剥离、去重、顺序要求）
+- 差分脚本：[diff.py](diff.py)（`--original` / `--candidate` / `--case` / `--out`，
+  退出码 0=一致、1=有差异、2=输入不可用）
+- 原版侧取数：`--script m1_storage.js`（`TVPCreateIStream` / `TVPCreateTextStreamForRead`）
+- 自制运行时侧：按同一 schema 输出 `{"t":"storage_open","name":"..."}` 即可，不需要改本目录代码
+
+```sh
+# 1) 取原版轨迹（干净存档）
+python tools/reference-exe/frida/run.py --exe out/game-copy/サノバウィッチ.exe \
+  --child-gating --gate SabbatOfTheWitch --script m1_storage.js \
+  --overlay out/overlay-empty --snapshot out/snapshot/savedata \
+  --close-graceful 6 --out out/l1_original.jsonl --duration 22
+
+# 2) 自制运行时跑同一段，输出同 schema 的 JSONL，然后比
+python tools/reference-exe/frida/diff.py \
+  --case tools/reference-exe/frida/cases/l1_startup.json \
+  --original out/l1_original.jsonl --candidate out/l1_candidate.jsonl \
+  --out out/l1_diff.json
+```
+
+归一化：剥掉游戏目录前缀（原版输出 `file://./d/.../game-copy/` 形式）、小写、
+连续重复折叠（原版每个打开会经插件壳和实现各记一次）。
+
+**实测（本轮）**：
+
+- 两次独立运行原版 → 归一化后各 **251 条、逐条一致**（`out/l1_diff_runs.json`）；
+  说明启动阶段的存储序本身是确定性的，噪声不在这里。
+- 把候选里一处 `custom.ks` 改成 `custom2.ks` → diff 精确报出
+  `#243 original='custom.ks' candidate='custom2.ks'`，退出码 1。
+
+## 已知限制
+
+- 子进程门控只对 `--gate` 匹配的子进程装载脚本；启动器自身也会被装载一次（无害）。
+- `device.attach()` 不能在 Frida 的 `child-added` 回调线程里调用（会死锁），
+  `run.py` 用独立工作线程做 attach + resume。
+- `m0_locale.js` 的 CRT 钩子（`mbstowcs`/`wcstombs`）用 `Interceptor.replace` 接管；
+  仅在 `fake:true` 时需要，`fake:false` 时只记录。
+- Windows「Beta: UTF-8」开启时系统 ACP 是 65001；伪造 932 会让这套整合版无法启动，
+  因此 M0a/M0b 默认 `fake:false`。
+- 全量哈希 4.4 GiB 约 100 秒，迭代时用 `--no-hash`。
+- **只覆盖得到走导出函数的打开**。`TVPCreateStream`（引擎内部函数，不在导出表里）
+  抓不到，所以引擎自己加载的 `startup.tjs`、`patch.tjs` 以及部分内部资源不在
+  日志里；目前可见的是插件（`KAGParserEx.dll` 等）经 `TVPCreateIStream` /
+  `TVPCreateTextStreamForRead` 发出的请求。**不做启动脚本层覆盖**（要覆盖
+  `startup.tjs` 必须先定位内部 `TVPCreateStream`，本轮放弃）。
+- **不做 `IStream::Read` 内容读取**：两次尝试（COM `IStream::Read`、
+  `iTJSTextReadStream::Read`）都拿不到字节，原脚本内容改为从已解包的工程
+  `out/sabbat-extract-1/` 取，探针本身不再提供 dump 能力。
+- **M3 走 OS 层通道（最新一轮）**：脚本用项目自己的存档写法
+  `(Array.saveStruct incontextof arr)(System.exePath + 'savedata/<name>')`
+  写 `zz_probe_alive.txt` 与 `zz_out_<seq>_<hex>.txt`；`m2_overlay.js` 的
+  `CreateFileW` 钩子识别 `zz_probe_`（`script_probe` 事件）与 `zz_out_`
+  （解码成 `script_out`，落盘 `<out>.script_out.txt`）。名字总长限制 100 字符。
+  两个注入位置的实测（每个位置 3 次，`--wait-for` 上限 40 s）：
+
+  | 位置 | overlay_hit | script_probe | script_out | 对话框 |
+  |---|---|---|---|---|
+  | `first.ks`（`@call storage="custom.ks"` 之后，`@eval exp="…"`） | 0/3 | 0 | 0 | 无 |
+  | `custom.ks`（首行 `*` 之后，`[eval exp="…"]`） | 1/3 | 0 | 0 | 无 |
+
+  未命中的那几次连 `.ks` 打开都没有（`storage_open` 里没有任何 `.ks`），说明
+  游戏直接停在标题画面、根本没走到 `first.ks`——`savedata/` 里已有的
+  `datasc.ksd`/`datasu.ksd`/`savecheck` 会让它跳过首次启动流程。所以
+  "0 次探针"这一轮不能区分"脚本没执行"与"根本没加载脚本"。
+- 哈希规则：`savedata/` 下的变化算预期（引擎自己写 log/ksd/cfu，以及我们探针要写的
+  `zz_*` 文件），`savedata/` 之外任何变化都会报警；`run.py` 的 summary 里
+  `zz_files` 单独列出 `zz_` 前缀文件。
+
+  - 历史轮次（存储名通道，已被上面的 OS 层通道取代，结论保留作参考）：
+    解包工程确认 `data/sysscn/first.ks:15` 有 `@call storage="custom.ks"`，紧跟
+    `@call storage="macro.ks"`；`first.ks` 自己就用 `@eval exp="…"`，
+    `data/sysscn/end.ks` 用 `[eval exp='…']`（单引号）。项目里**没有** `[iscript]`
+    的用例；引擎侧 `data/system/MainWindow.tjs` 的 `onConductorScript` 实现了
+    iscript 标签，所以 `[iscript] … [endscript]` 语法是合法的。
+  - `Storages.isExistentStorage` 在原版里存在，项目自己的 TJS 就在用
+    （`data/sysscn/embFontLoader.tjs:21`、`gamecont.tjs:58`、`helptextman.tjs:187`）。
+  - 连续 5 次运行（等到 `custom.ks` 或被请求为止，上限 60 s）：**4/5 次**到达
+    `custom.ks` 并产生 `overlay_hit ok:true`，全程**无对话框**；1 次整轮没请求到
+    任何 `.ks` 覆盖目标（事件 1142 条，`wait_for_hit=false`）。
+  - 插入方式逐个试过，均**不产生** `zz_probe_alive` / `zz_out_` 调用：
+    `@iscript … @endscript`、`[iscript] … [endscript]`、
+    `[eval exp='(function(){try{Storages.isExistentStorage("zz_probe_alive");}catch(e){}})()']`、
+    `@eval exp="…"`，分别插在 `custom.ks` 首行 `*` 之后和 `first.ks` 的
+    `@call storage="custom.ks"` 之后。
+  - 后两种（`@iscript`、`[eval]` 用双引号）在 `custom.ks` 里会触发
+    `#32770` 对话框，标题 `Information`，正文：
+    `致命的なエラーが発生しました。\nファイル :    行 : 12\nタグ : 不明 ( ← エラーの発生した前後のタグを示している場合もあります )\nCannot convert the variable type ((void) to Object)`。
+    用 `[iscript]` 和 `@eval exp="…"` 时**没有**对话框。
+  - **导出桩只看得到插件发起的调用**：`TVPCreateIStream`、`TVPCreateTextStreamForRead`
+    这些导出能被插件（KAGParserEx 等）调用到，但引擎与 KAG 内部解析存储名时走的是
+    自己的实现，不经过这些导出。
+  - 上一轮"四次运行里没有任何 zz 调用"的结论要降级：**通道有盲区，不能说明脚本未执行**。
+    要区分"没执行"和"执行了但看不见"，需要调试器。
+  - **关键观察**：对 `TVPIsExistentStorage` / `TVPGetPlacedPath` /
+    `TVPCheckExistentLocalFile` / `TVPCheckExistentLocalFolder` 四个导出
+    （都在导出表里、都成功挂上，`check_hook` 共 28 条）在全部运行中**一次调用都没收到**
+    （`check_call=0`）。说明 KAG 与引擎内部解析存储名时走的是自己的内部实现，
+    这四个导出只是给插件用的外壳 —— 因此靠"存储名探测"这条路既发不出信号，
+    也无法被判为存在。
+- `zz_out_<seq>_<hex>` 通道本身已实现并自测可解码：`m2_overlay.js` 解析该前缀 →
+  `script_out` 事件（`assembled` 按 seq 拼接，`run.py` 写 `<out>.script_out.txt`），
+  名字限制 100 字符、超长可分片；这类名字还会被重定向到 `overlay/m3_sink.ks`。
+  缺的只是一次真实的 `zz_out_` 请求。
+- 结果通道：`TVPAddLog`（`void ::TVPAddLog(const ttstr &)`）在导出表里，已钩上并
+  验证能读到引擎日志行（例如 `extNagano 1.2.4 ...`）；但它是插件的
+  `__stdcall` 桩，TJS 侧够不到，所以标记不能由脚本直接写进它。窗口标题作为
+  备用通道没有用到（引擎没有可设标题的 TJS 属性）。
+
+
+## 实测结论
+
+**M0a（启动确认）**：`サノバウィッチ.exe` 直接运行即到标题画面，日文渲染正常，
+不需要 Locale Emulator，也不需要改系统区域/时区。证据：`TVPMainWindow` 类窗口标题
+为 `サノバウィッチ`，截图里 ATTENTION 与标题菜单均为正确日文。
+在 Frida 下（启动器 spawn + 子进程门控 + 装载脚本）同样能到同一画面，
+只是启动更慢（约 +11 s 才建出主窗口），所以 `--duration` 要给到 20 s 以上。
+
+**M0b（文件打开日志）**：`out/m0_open.jsonl` 中能看到按顺序打开
+`SabbatOfTheWitch.cf` → `savedata/SabbatOfTheWitch.cfu` → `data.xp3` →
+`video.xp3`/`bgm.xp3`/`fgimage.xp3`/`bgimage.xp3`/`scn.xp3` 等；
+路径按 UTF-16 原样解出，日文路径无乱码。哈希比对显示只有 `savedata/` 下的
+文件被引擎写入，游戏目录其余部分不变。
+
+**M0L（区域接口留痕）**：引擎、启动器与全部插件都调用 `GetACP`，返回值是
+**65001**（系统开了 UTF-8 beta），这正是这套整合版不转区也能跑的原因。
+脚本文本转换不走 `MultiByteToWideChar`，而走引擎自带的
+`SJISToUnicodeString`（`utils/cp932_uni.cpp`，纯 CP932 查表，与系统区域无关）。
+其余区域流量主要来自字体枚举：`LCMapStringW`/`CompareStringW`/`GetThreadLocale`
+的调用者多是 `gdi32full.dll`、`SETUPAPI.DLL`、`DEVOBJ.dll`，不是引擎本身。
+
+**M1（存储层日志）**：`out/m1_storage.jsonl`。定位依据：
+
+1. 这个 exe **没有导出表**（`enumerateExports()` 返回 0 条），所以拿不到
+   `TVPGetFunctionExporter` 的地址。
+2. 引擎把函数导出器通过 `V2Link(exporter)` 交给每个插件（`PluginImpl.cpp:315`）。
+   但引擎解析 `V2Link` 的过程不经过我们能看到的那条 `GetProcAddress` 路径，
+   因此改成在 `LoadLibraryW` 返回后扫新模块导出表取 `V2Link`，在它被调用时
+   截获 exporter 指针。
+3. 导出表的键是函数**声明字符串**（`base/win32/FuncStubs.cpp` 里 653 条，
+   md5 只是 DLL 内的符号名）。用
+   `IStream * ::TVPCreateIStream(const ttstr &,tjs_uint32)` 查询即可取到地址；
+   调用约定是 `TJS_INTF_METHOD = __cdecl`，`this` 作为第一个栈参数。
+4. `ttstr` 读法：`ttstr` 指向 `tTJSVariantString`，后者是
+   `{ tjs_int RefCount; tjs_char *LongString; tjs_char ShortString[22]; }`
+   （`tjs2/tjsVariantString.h`，`TJS_VS_SHORT_LEN = 21`）。
+
+已观察到按启动顺序出现的存储名：`first.ks`、`version.ks`、`macro.ks`、`custom.ks`、
+`archive://data.xp3/sysscn/*.ttf|*.otf`、`quickmenu.csv/.func`、`chapter.csv/.func`、
+`progress.csv/.func`、`touchuibar.csv/.func` 等。
+
+**M2（按名覆盖）**：`overlay/` 下的文件按"相对路径"和"文件名"两种键映射，
+命中时把入参 `ttstr` 就地改写成 `file://./d/...` 的本地存储名，调用原函数后
+再还原调用者的 `ttstr`（`RefCount` 故意设得很大，避免引擎 `Release` 掉我们的内存）。
+实测 `overlay/custom.ks` 命中：`overlay_hit ok:true`，且游戏仍然到达标题窗口。
+

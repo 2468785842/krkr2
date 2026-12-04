@@ -1,0 +1,26 @@
+{
+  "name": "l1_startup",
+  "description": "原版引擎从启动到标题画面期间请求的存储名顺序。用于与自制运行时的存储层轨迹做差分。",
+  "event": "storage_open",
+  "source": {
+    "original": "tools/reference-exe/frida/out/m1_storage.js（Frida，TVPCreateIStream/TVPCreateTextStreamForRead）",
+    "candidate": "自制运行时需按同一 JSONL schema 输出：{\"t\":\"storage_open\",\"name\":\"...\"}"
+  },
+  "comparison": {
+    "order": "strict",
+    "normalize": {
+      "strip_prefixes": [
+        "file://./d/users/lidon/vscodeprojects/krkr2/.agents/worktrees/dsh-1e942347-3332/out/game-copy/",
+        "d:\\users\\lidon\\vscodeprojects\\krkr2\\.agents\\worktrees\\dsh-1e942347-3332\\out\\game-copy\\"
+      ],
+      "lowercase": true,
+      "dedupe_consecutive": true
+    }
+  },
+  "known_expected_prefix": [
+    "first.ks",
+    "version.ks",
+    "macro.ks",
+    "custom.ks"
+  ]
+}
