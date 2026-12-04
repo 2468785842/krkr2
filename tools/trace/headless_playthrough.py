@@ -134,18 +134,30 @@ def play(engine, game, backend, seed, max_frames, chunk, stuck_limit, targets,
                 continue
             stalls = 0
             # Nothing moves: advance. A choice entry wins over a menu button,
-            # because the story cannot continue before one is picked.
+            # because the story cannot continue before one is picked. After a
+            # choice the title's start button is the only other named click
+            # worth making: a running story advances by clicking the message
+            # area, while a titled menu button such as the window's close stays
+            # visible and would swallow every click without moving the story.
             layers = visible_layers(client)
             target = next((name for name in choices if name in layers), None)
-            if target is None:
-                target = next((name for name in targets if name in layers),
-                              None)
+            if target is None and "start" in layers:
+                target = "start"
             if target is not None:
                 x, y = layers[target]
                 clicked[target] = clicked.get(target, 0) + 1
             else:
                 x, y = ADVANCE_POINT
-            if clicked.get(target or "advance", 0) > max_stalls:
+                clicked["advance"] = clicked.get("advance", 0) + 1
+                # A dialog that covers the message area needs its own button.
+                if clicked["advance"] % max_stalls == 0:
+                    fallback = next(
+                        (name for name in targets
+                         if name in layers and name != "start"), None)
+                    if fallback is not None:
+                        x, y = layers[fallback]
+                        clicked[fallback] = clicked.get(fallback, 0) + 1
+            if max(clicked.values()) > max_stalls:
                 break
             record_step(client, recording, "click", {"x": x, "y": y})
             frames += 1
