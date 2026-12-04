@@ -356,18 +356,22 @@ krkr2 在 headless 下正常启动到标题（exit 0，`out/krkr2_loose2.out`）
 小写、连续重复折叠，丢弃 `*.xp3>`（归档索引枚举）与 `.tjs`（引擎内部脚本加载，
 原版侧探针看不到，属观察盲区）。
 
-第一次结果（`out/l1_diff_first.json`）：原版 24 条、候选 39 条，逐条不同。这不是
-"引擎坏了"，而是三件具体的事：
+第一次结果（`out/l1_diff_extract.json`，候选用 `out/sabbat-extract-1`）：原版 24 条、
+候选 39 条。按"共同域"拆开看更清楚：
 
-1. **顺序不同**：原版先开字体（`sysscn/*.ttf|*.otf`）再开 `quickmenu.csv/.func`、
-   `chapter.csv`、`progress.csv`；krkr2 先开一批 `.ini/.txt/.csv` 再进场景文件。
-2. **候选多出文件**：`systrans.ini`、`sysse.ini`、`mtl_notice.txt`、各
-   `*.license.txt`、`imagedressmap.txt`、`imagenamemap.csv`、`imagediffmap.csv`、
-   `base.stage`、`charlist.csv` 等——它们在 loose 工程里确实存在，原版侧要么没请求，
-   要么请求走了探针看不到的路径。
-3. **候选自身有重复形态**：同一次启动里既有 `savedata//savecheck`、
-   `savedata//datasc.ksd`（双斜杠），又有 `savedata/datasc.ksd`——这是候选侧
-   路径归一化的真实问题，值得单独修。
+- **共同域 14 条，顺序与原版完全一致**：`quickmenu.csv/.func` → `main/autoskipmark.asd`
+  → `chapter.csv/.func` → `progress.csv/.func` → 再次 `chapter.csv/.func` → `first.ks`
+  → `version.ks` → `macro.ks` → `custom.ks` → `select.csv`。
+- **只有原版有（10 条）**：8 个内嵌字体 `sysscn/*.ttf|*.otf`，以及
+  `touchuibar.csv/.func`——krkr2 在这个边界上没有请求它们（要么走了别的加载路径，
+  要么没有加载）。
+- **只有候选有（20+ 条）**：`systrans.ini`、`sysse.ini`、`mtl_notice.txt`、
+  `*.license.txt`、`imagedressmap.txt`、`imagenamemap.csv`、`imagediffmap.csv`、
+  `facezoom.csv`、`charlist.csv`、`charvoice.csv`、`title.ks/.csv/.func`、
+  `main/currev.ini`、`bgimage/base.stage`、以及 `savedata/*`。
+- **候选自身缺陷**：同一次启动里同时出现 `savedata//savecheck`、`savedata//datasc.ksd`
+  （双斜杠）和 `savedata/datasc.ksd`——路径归一化不一致，可直接修。
+
 
 
 
