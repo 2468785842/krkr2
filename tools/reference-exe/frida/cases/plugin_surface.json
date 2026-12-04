@@ -1,0 +1,26 @@
+{
+  "name": "plugin_surface",
+  "description": "插件在 TJS 全局面上的可见性。方法级调用大多需要实例对象，先用类型/存在性建可对比基线。",
+  "expressions": [
+    "typeof Plugins",
+    "typeof layerExDraw",
+    "typeof windowEx",
+    "typeof motionplayer",
+    "typeof drawdeviceD3D",
+    "typeof KAGParserEx",
+    "typeof AlphaMovie",
+    "typeof psbfile",
+    "typeof getSample",
+    "typeof k2compat",
+    "typeof yuzuex",
+    "typeof textrender",
+    "typeof wuopus",
+    "typeof wuvorbis",
+    "typeof extrans",
+    "typeof extNagano",
+    "typeof menu",
+    "typeof PackinOne",
+    "typeof win32dialog",
+    "typeof shellExecute"
+  ]
+}

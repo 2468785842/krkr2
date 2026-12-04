@@ -282,6 +282,39 @@ IIFE 在这套 TJS 中不能用来取值。继续之前需要"一个表达式一
 后者是当前层的存储名），两者都会让求值抛异常——由于异常会破坏后续调用，读它们必须放在
 列表最后，或者单独起一次进程。
 
+## 插件 I/O 差分
+
+插件 DLL 只导出 `V2Link` / `V2Unlink`（别名 `_V2Link@4` / `_V2Unlink@0`），方法级调用
+走插件内部的 ncbind 分派，没有可按名钩的导出。第一版因此先比**加载面**：
+
+- 原版：`m1_storage.js` 的 `v2link_hook` 事件（每个插件加载时 `V2Link` 被调用）
+- 候选：krkr2 日志里的 `Loading Plugin: <name> Success|Failed`
+
+```sh
+python tools/reference-exe/frida/plugindiff.py \
+  --original out/l1_original.jsonl --candidate-log out/rpc-engine.err \
+  --out out/plugin_diff.json
+```
+
+结果（当前口径）：
+
+```
+loaded_both=14  only_original=2  only_candidate=8
+only original : k2compat.dll, menu.dll
+only candidate: addfont.dll, csvparser.dll, fstat.dll, kztouch.dll,
+                layerexbtoa.dll, layereximage.dll, layerexraster.dll, scriptsex.dll
+REGRESSION（候选加载失败、原版正常）:
+  alphamovie.dll, extnagano.dll, extrans.dll, packinone.dll, wuopus.dll, wuvorbis.dll
+```
+
+`only_candidate` 里多数是 krkr2 的内建插件（编译进 exe），不算差异；真正的缺口是
+6 个 REGRESSION：视频（AlphaMovie）、文字渲染扩展（extrans/extNagano）、
+音频解码（wuopus/wuvorbis）、归档打包（PackinOne）——其中 PackinOne 与音频解码
+直接影响游戏内容能否读出来/播出来。
+
+方法级参数对比的前提：两侧都能在 ncbind 分派处取到 `tTJSVariant` 参数。候选侧在
+仓库内（`cpp/core/plugin`）可直接加钩子；原版侧需要按特征码在插件 DLL 内定位
+ncbind 的 `FuncCall`，或改从 TJS 侧驱动同一方法并比较返回值（无需 C++ ABI）。
 ## TJS 函数 I/O 差分
 
 同一个表达式语料在两侧求值：原版用 `probe_eval.js`（主线程 `TVPExecuteExpression`，
