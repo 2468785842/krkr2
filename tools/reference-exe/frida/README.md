@@ -317,6 +317,60 @@ python tools/reference-exe/frida/diff.py \
 - 把候选里一处 `custom.ks` 改成 `custom2.ks` → diff 精确报出
   `#243 original='custom.ks' candidate='custom2.ks'`，退出码 1。
 
+**候选侧（krkr2）首次实跑**：
+
+构建（Windows Debug，Ninja）：
+
+```sh
+cmake --preset "Windows Debug Config"        # 19.7 分钟（vcpkg 现编 ffmpeg）
+cmake --build out/windows/debug --target krkr2
+```
+
+运行：
+
+```sh
+KRKR2_TRACE_STORAGE=<abs>/out/l1_candidate.jsonl \
+  out/windows/debug/bin/krkr2/krkr2.exe --game out/game-copy --headless --frames 600 --seed 1
+```
+
+结果：轨迹开关本身**工作正常**（写出 6 行，含 `data.xp3`、`data.xp3>startup.tjs`），
+但引擎在读完 `startup.tjs` 后以 `startup failed: corrupted execution file` 退出
+（exit 0xC0000005）。原因是这款商业作品把归档里的**第一个文件（startup.tjs）做了
+私有加密**（文件首行标记 `//!XP3FIRSTFILE!`，原版靠 exe 内置逻辑解密），krkr2 的
+XP3 归档层没有这套处理，于是把密文当脚本编译 → 失败。
+
+结论：L1 的取数、归一化、比对链路在**原版侧**已完整验证；候选侧要参与同一份
+差分，前提是 krkr2 能解这条 `//!XP3FIRSTFILE!`，或者换一款没有首文件加密的作品
+做基准。这不是 trace 的问题，而是引擎兼容性缺口。
+
+### 改用 loose 工程后的第一次真差分
+
+候选侧改跑已解包的 `games-local/sabbat-loose`（无 `//!XP3FIRSTFILE!` 加密），
+krkr2 在 headless 下正常启动到标题（exit 0，`out/krkr2_loose2.out`）。
+
+观察边界对齐：原版探针钩的是 `TVPCreateIStream` / `TVPCreateTextStreamForRead`
+的**导出壳**，只能看到插件发起的打开；因此把 krkr2 的打点也从 `TVPCreateStream`
+挪到这两个入口（`cpp/core/base/impl/StorageImpl.cpp`、`cpp/core/base/TextStream.cpp`）。
+
+归一化（`cases/l1_startup.json`）：剥 `archive://data.xp3/`、两边各自的项目目录前缀，
+小写、连续重复折叠，丢弃 `*.xp3>`（归档索引枚举）与 `.tjs`（引擎内部脚本加载，
+原版侧探针看不到，属观察盲区）。
+
+第一次结果（`out/l1_diff_first.json`）：原版 24 条、候选 39 条，逐条不同。这不是
+"引擎坏了"，而是三件具体的事：
+
+1. **顺序不同**：原版先开字体（`sysscn/*.ttf|*.otf`）再开 `quickmenu.csv/.func`、
+   `chapter.csv`、`progress.csv`；krkr2 先开一批 `.ini/.txt/.csv` 再进场景文件。
+2. **候选多出文件**：`systrans.ini`、`sysse.ini`、`mtl_notice.txt`、各
+   `*.license.txt`、`imagedressmap.txt`、`imagenamemap.csv`、`imagediffmap.csv`、
+   `base.stage`、`charlist.csv` 等——它们在 loose 工程里确实存在，原版侧要么没请求，
+   要么请求走了探针看不到的路径。
+3. **候选自身有重复形态**：同一次启动里既有 `savedata//savecheck`、
+   `savedata//datasc.ksd`（双斜杠），又有 `savedata/datasc.ksd`——这是候选侧
+   路径归一化的真实问题，值得单独修。
+
+
+
 ## 已知限制
 
 - 子进程门控只对 `--gate` 匹配的子进程装载脚本；启动器自身也会被装载一次（无害）。
