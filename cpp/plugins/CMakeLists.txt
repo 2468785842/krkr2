@@ -11,6 +11,7 @@ target_sources(${PROJECT_NAME} PRIVATE
     win32dialog.cpp
     dirlist.cpp
     csvParser.cpp
+    packinone.cpp
     layerExMovie.cpp
     layerExBTOA.cpp
     LayerExRaster.cpp
