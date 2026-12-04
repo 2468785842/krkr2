@@ -135,6 +135,67 @@ namespace TJS {
             }
         };
 
+        // 宿主调用参数缓冲：脚本→原生调用每次都会把参数转成 tTJSVariant
+        // 再取指针， 逐次 new 两个 vector
+        // 在真实游戏里是稳定的分配热点。这里按嵌套深度复用
+        // 线程局部缓冲（宿主调用可以重入：宿主→脚本→宿主）。
+        class ArgBuffers {
+        public:
+            ArgBuffers() {
+                auto &slots = stack();
+                if(depth() == slots.size())
+                    slots.emplace_back();
+                index = depth();
+                ++depth();
+            }
+            ~ArgBuffers() { --depth(); }
+
+            ArgBuffers(const ArgBuffers &) = delete;
+            ArgBuffers &operator=(const ArgBuffers &) = delete;
+
+            void reserve(size_t count) {
+                auto &s = slot();
+                // 复用槽：不清理会把上一次调用的参数留在前面，实参整体错位。
+                s.values.clear();
+                s.pointers.clear();
+                s.values.reserve(count);
+                s.pointers.reserve(count);
+            }
+            void pushBack(tTJSVariant value) {
+                auto &s = slot();
+                s.values.push_back(std::move(value));
+            }
+            void seal() {
+                auto &s = slot();
+                s.pointers.clear();
+                s.pointers.reserve(s.values.size());
+                for(auto &value : s.values)
+                    s.pointers.push_back(&value);
+            }
+            [[nodiscard]] tTJSVariant **data() {
+                return slot().pointers.data();
+            }
+
+        private:
+            struct Slot {
+                std::vector<tTJSVariant> values;
+                std::vector<tTJSVariant *> pointers;
+            };
+            static std::vector<Slot> &stack() {
+                static thread_local std::vector<Slot> slots;
+                return slots;
+            }
+            static size_t &depth() {
+                static thread_local size_t level = 0;
+                return level;
+            }
+
+            // 用下标而不是指针：嵌套调用时 stack() 可能扩容，指针会失效。
+            Slot &slot() { return stack()[index]; }
+
+            size_t index{};
+        };
+
         // Own the SDK components explicitly so native inheritance adapters can
         // access the active receiver without exposing VM types to C++17
         // callers.
@@ -495,15 +556,12 @@ namespace TJS {
             }
             void call(cial::vm::VMState &vm, cial::u32 result,
                       size_t count) override {
-                std::vector<tTJSVariant> args;
-                std::vector<tTJSVariant *> pointers;
+                ArgBuffers buffers;
                 auto *source = vm.curFrame()->getArgs(count);
-                args.reserve(count);
-                pointers.reserve(count);
+                buffers.reserve(count);
                 for(size_t i = 0; i < count; ++i)
-                    args.push_back(state.toHost(source[i]));
-                for(auto &arg : args)
-                    pointers.push_back(&arg);
+                    buffers.pushBack(state.toHost(source[i]));
+                buffers.seal();
                 // A script constructor may invoke a native base by bare name
                 // (`WaveSoundBuffer(owner)` in BGM.tjs) instead of
                 // `super.WaveSoundBuffer()`. TJS2 runs that as FuncCall with
@@ -591,7 +649,7 @@ namespace TJS {
                     iTJSDispatch2 *instance = nullptr;
                     status = object()->CreateNew(0, nullptr, nullptr, &instance,
                                                  static_cast<tjs_int>(count),
-                                                 pointers.data(), callReceiver);
+                                                 buffers.data(), callReceiver);
                     if(TJS_SUCCEEDED(status) && instance) {
                         returned = tTJSVariant(instance, instance);
                         instance->Release();
@@ -599,7 +657,7 @@ namespace TJS {
                 } else {
                     status = object()->FuncCall(0, nullptr, nullptr, &returned,
                                                 static_cast<tjs_int>(count),
-                                                pointers.data(), callReceiver);
+                                                buffers.data(), callReceiver);
                 }
                 if(TJS_FAILED(status)) {
                     // 失败消息带上调用形态、实参个数与被调/接收者身份：
@@ -1642,7 +1700,19 @@ namespace TJS {
                 global->AddRef();
                 return global;
             }
-            void Shutdown() override { state->shutdown(); }
+            void Shutdown() override {
+                // CIAL_GC_DUMP：关停前按脚本类名统计仍存活的实例（定位长跑里
+                // 哪些对象在滞留），与 CIAL_GC_STATS 的分配期统计互补。
+                if(const char *path = std::getenv("CIAL_GC_DUMP");
+                   path != nullptr && *path != '\0') {
+                    if(FILE *file = std::fopen(path, "a")) {
+                        state->engine->context().rt().debugDumpLiveClasses(
+                            file);
+                        std::fclose(file);
+                    }
+                }
+                state->shutdown();
+            }
             void SetPPValue(const tjs_char *name, tjs_int32 value) override {
                 state->engine->context().pp().setVar(
                     cial::String(utf8(ttstr(name))), value);
