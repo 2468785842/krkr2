@@ -282,6 +282,51 @@ IIFE 在这套 TJS 中不能用来取值。继续之前需要"一个表达式一
 后者是当前层的存储名），两者都会让求值抛异常——由于异常会破坏后续调用，读它们必须放在
 列表最后，或者单独起一次进程。
 
+### 插件方法级 I/O（注册面 + 调用面）
+
+特征码扫描没有做：导出表里有更可靠的锚点，插件注册原生类必须经过引擎的三个导出：
+
+| 导出 | 提供的信息 |
+|---|---|
+| `TJSCreateNativeClassForPlugin(const ttstr&, tTJSCreateNativeInstance)` | 类名、实例工厂 |
+| `TJSCreateNativeClassMethod(tTJSNativeClassMethodCallback)` | 方法回调地址（即插件侧 C++ 函数） |
+| `TJSNativeClassRegisterNCM(cls, member, method, class, type, flags)` | 方法名、所属类名、成员类型 |
+
+回调签名（`TJS_INTF_METHOD` = `__cdecl`）：
+`tjs_error (tTJSVariant *result, tjs_int numparams, tTJSVariant **param, iTJSDispatch2 *objthis)`——
+参数个数与每个参数的变体类型（`vt`）都能直接读到，不需要猜 C++ ABI。
+
+`m3_plugin.js` 的实测（原版，25 秒启动到标题）：
+
+```
+plugin_class   40 个类
+plugin_method 691 个方法
+plugin_call   495 次调用（另有 495 条返回码）
+```
+
+注册面（方法数前 12 的类）：
+
+| 类 | 方法数 |
+|---|---|
+| Player | 94 |
+| WIN32Dialog | 81 |
+| EmotePlayer | 71 |
+| TextRenderBase | 51 |
+| MenuItem | 46 |
+| LayerGetter | 31 |
+| KAGParser | 28 |
+| LayerSetter | 21 |
+| AlphaMovie | 21 |
+| RectF / Path / Matrix | 20 / 19 / 17 |
+
+调用面（参数个数分布）：1 参 364 次、0 参 78、2 参 35、3 参 11、4 参 6、5 参 1。
+参数类型组合以 `object`(vt=1) 为主（319 次），其次 `object,int`（9）、`string,int`（8）。
+
+**已知缺口**：调用事件里的方法名还没接上。`TJSCreateNativeClassMethod` 返回的方法对象与
+`TJSNativeClassRegisterNCM` 收到的方法对象不是同一个指针（按 `methodObj` 关联失败），
+所以现在只能给出"调用序 + 参数个数 + 参数类型"，还不能给出"哪个方法"。
+下一步要接名字，得在方法对象的 FuncCall 槽位上下钩（vtable 索引待确认），
+或者改为在注册期记录 (方法对象,vtable) 与调用期 (对象,vtable) 对齐。
 ## 插件 I/O 差分
 
 插件 DLL 只导出 `V2Link` / `V2Unlink`（别名 `_V2Link@4` / `_V2Unlink@0`），方法级调用
