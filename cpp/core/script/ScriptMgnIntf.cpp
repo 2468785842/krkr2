@@ -447,6 +447,11 @@ void TVPInitScriptEngine() {
     }
 #endif
 
+    // Kirikiri Z's -readencoding=: scripts and text data of a game are written
+    // in this encoding and mostly ASCII, so detection alone misreads them.
+    if(TVPGetCommandLine(TJS_W("-readencoding"), &val))
+        TVPForceReadEncoding(val);
+
     // Pick the script backend for this process. Both are linked in, so one
     // build can run either; the choice must be made before the engine exists.
     tTJSScriptBackend backend = tTJSScriptBackend::TJS2;

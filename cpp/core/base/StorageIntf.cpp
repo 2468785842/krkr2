@@ -11,7 +11,9 @@
 #include "tjsCommHead.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <stdexcept>
+#include <system_error>
 #include <memory>
 #include "StorageIntf.h"
 #include "StorageEngineAccess.h"
@@ -814,6 +816,47 @@ void TVPRemoveAutoPath(const ttstr &name) {
 }
 
 //---------------------------------------------------------------------------
+// Files below a registered folder are reachable by their bare name, not only
+// the ones sitting directly in it: games keep character material in
+// per-character subfolders ("８－秀明/秀明a_info.txt") and open it as
+// "秀明a_info.txt", which only the table resolves.
+static tjs_uint TVPAddNestedAutoPathEntries(const ttstr &path) {
+    ttstr local = path;
+    try {
+        TVPGetLocalName(local);
+    } catch(...) {
+        return 0; // not a local folder
+    }
+    std::error_code ec;
+    const auto root = std::filesystem::u8path(local.AsStdString());
+    if(!std::filesystem::is_directory(root, ec))
+        return 0;
+
+    tjs_uint count = 0;
+    const std::string base = path.AsStdString();
+    for(auto it = std::filesystem::recursive_directory_iterator(root, ec);
+        !ec && it != std::filesystem::recursive_directory_iterator();
+        it.increment(ec)) {
+        if(!it->is_regular_file(ec))
+            continue;
+        std::string name = it->path().filename().u8string();
+        for(char &ch : name) {
+            if(ch >= 'A' && ch <= 'Z')
+                ch += 'a' - 'A';
+        }
+        const std::string folder = it->path().parent_path()
+                                       .lexically_relative(root)
+                                       .generic_u8string();
+        std::string uri = base;
+        if(!folder.empty())
+            uri += folder + "/";
+        TVPAutoPathTable.Add(ttstr(name.c_str()), ttstr(uri.c_str()));
+        count++;
+    }
+    return count;
+}
+
+//---------------------------------------------------------------------------
 static tjs_uint TVPRebuildAutoPathTable() {
     // rebuild auto path table
     if(AutoPathTableInit)
@@ -889,6 +932,7 @@ static tjs_uint TVPRebuildAutoPathTable() {
                 TVPAutoPathTable.Add(i, path);
                 count++;
             }
+            count += TVPAddNestedAutoPathEntries(path);
         }
 
         //		TVPAddLog(ttstr(TJS_W("(info) Path ")) + path +

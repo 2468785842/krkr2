@@ -1,8 +1,14 @@
 #include "tjsCommHead.h"
 
-#include <dirent.h>
 #include <functional>
 #include <sys/stat.h>
+
+#ifdef WIN32
+#include <filesystem>
+#include <system_error>
+#else
+#include <dirent.h>
+#endif
 
 #include "IFileBackend.h"
 #include "MsgIntf.h"
@@ -121,13 +127,67 @@ tTJSBinaryStream *tTVPFileMedia::Open(const ttstr &name, tjs_uint32 flags) {
 }
 
 //---------------------------------------------------------------------------
+#ifdef WIN32
+// The ANSI dirent shim the build ships converts paths and entry names through
+// the C locale, so every non-ASCII character becomes '?' unless a UTF-8 locale
+// is installed. Character material in Japanese games lives in folders such as
+// "８－秀明", and the auto path table is built by listing those folders, so go
+// through the wide API instead.
+struct tTVPLocalDirEntry {
+    std::string Name; // UTF-8
+    unsigned short Mode;
+    tjs_uint64 Size;
+};
+
+static std::vector<tTVPLocalDirEntry>
+TVPListLocalDirEntries(const std::string &utf8folder) {
+    std::vector<tTVPLocalDirEntry> entries;
+    std::error_code ec;
+    const auto folder = std::filesystem::u8path(utf8folder);
+    for(const auto &entry : std::filesystem::directory_iterator(folder, ec)) {
+        const auto status = entry.status();
+        if(!std::filesystem::exists(status))
+            continue;
+        tTVPLocalDirEntry item;
+        item.Name = entry.path().filename().u8string();
+        item.Mode = std::filesystem::is_directory(status)     ? S_IFDIR
+                    : std::filesystem::is_regular_file(status) ? S_IFREG
+                                                               : 0;
+        item.Size =
+            std::filesystem::is_regular_file(status) ? entry.file_size(ec) : 0;
+        entries.push_back(std::move(item));
+    }
+    return entries;
+}
+#endif
+
+//---------------------------------------------------------------------------
 void TVPGetLocalFileListAt(
     const ttstr &name,
     const std::function<void(const ttstr &, tTVPLocalFileInfo *)> &cb) {
+    std::string folder(name.AsStdString());
+#ifdef WIN32
+    for(auto &entry : TVPListLocalDirEntries(folder)) {
+        if(entry.Name.size() <= 2 &&
+           (entry.Name == "." || entry.Name == ".."))
+            continue;
+        if(!(entry.Mode & S_IFREG))
+            continue;
+        std::string lowered(entry.Name);
+        for(char &ch : lowered) {
+            if(ch >= 'A' && ch <= 'Z')
+                ch += 'a' - 'A';
+        }
+        tTVPLocalFileInfo info{};
+        info.NativeName = entry.Name.c_str();
+        info.Mode = entry.Mode;
+        info.Size = entry.Size;
+        cb(ttstr(lowered.c_str()), &info);
+    }
+#else
     DIR *dirp;
     dirent *direntp;
     tTVP_stat stat_buf;
-    std::string folder(name.AsStdString());
     if((dirp = opendir(folder.c_str()))) {
         while((direntp = readdir(dirp)) != nullptr) {
             std::string fullpath = folder + "/" + direntp->d_name;
@@ -156,6 +216,7 @@ void TVPGetLocalFileListAt(
         }
         closedir(dirp);
     }
+#endif
 }
 
 //---------------------------------------------------------------------------

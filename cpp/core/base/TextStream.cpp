@@ -18,6 +18,7 @@
 #include "BinaryStream.h"
 
 static std::string G_DefaultReadEncoding = "UTF-8";
+static bool G_ReadEncodingForced = false;
 
 std::string checkTextEncoding(const void *buf, size_t size,
                               std::uint8_t &bomSize) {
@@ -159,8 +160,10 @@ public:
         if(size == 0)
             return;
 
-        if(encoding.empty())
-            encoding = G_DefaultReadEncoding; // 默认回退
+        // A byte-order mark is an explicit statement by the file itself and
+        // outranks both -readencoding and the fallback default.
+        if(encoding.empty() || (G_ReadEncodingForced && bomSize == 0))
+            encoding = G_DefaultReadEncoding; // 默认回退 / -readencoding 指定
 
         if(encoding == "ASCII") {
             _buffer.assign(raw.data(), raw.data() + size);
@@ -448,6 +451,12 @@ void TVPSetDefaultReadEncoding(const ttstr &encoding) {
     } else {
         G_DefaultReadEncoding = encoding.AsStdString();
     }
+}
+
+//---------------------------------------------------------------------------
+void TVPForceReadEncoding(const ttstr &encoding) {
+    TVPSetDefaultReadEncoding(encoding);
+    G_ReadEncodingForced = true;
 }
 
 //---------------------------------------------------------------------------

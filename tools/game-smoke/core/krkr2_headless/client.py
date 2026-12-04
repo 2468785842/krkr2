@@ -24,7 +24,8 @@ class HeadlessClient:
     engine events, so a click or key takes effect on the next step().
     """
 
-    def __init__(self, engine, game, *, seed=None, engine_args=()):
+    def __init__(self, engine, game, *, seed=None, engine_args=(),
+                 stderr_path=None):
         self.engine = Path(engine)
         self.game = Path(game)
         arguments = [str(self.engine), "--game", str(self.game), "--rpc=stdio"]
@@ -36,6 +37,11 @@ class HeadlessClient:
             stderr=subprocess.PIPE, text=True, encoding="utf-8", bufsize=1)
         self._next_id = 0
         self._stderr_lines = collections.deque(maxlen=STDERR_TAIL_LINES)
+        # A full transcript next to the bounded tail: startup noise of a retail
+        # game exceeds the deque, and the first error is usually the interesting
+        # one.
+        self._stderr_file = (open(stderr_path, "w", encoding="utf-8", newline="")
+                             if stderr_path else None)
         self._stderr_thread = threading.Thread(
             target=self._drain_stderr, name="krkr2-stderr", daemon=True)
         self._stderr_thread.start()
@@ -44,6 +50,8 @@ class HeadlessClient:
         try:
             for line in self._process.stderr:
                 self._stderr_lines.append(line)
+                if self._stderr_file is not None:
+                    self._stderr_file.write(line)
         except (ValueError, OSError):
             pass
 
@@ -79,6 +87,9 @@ class HeadlessClient:
             code = process.wait()
         # The reader thread ends with the pipe; give it a moment to finish.
         self._stderr_thread.join(timeout=5)
+        if self._stderr_file is not None:
+            self._stderr_file.close()
+            self._stderr_file = None
         return code, self._stderr_text()
 
     # -- transport ---------------------------------------------------------

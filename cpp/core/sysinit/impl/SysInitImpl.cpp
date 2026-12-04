@@ -171,6 +171,11 @@ void TVPBeforeSystemInit() {
         TVPProjectDir += TJS_W("/");
     }
     TVPSetCurrentDirectory(TVPProjectDir);
+    // The project folder is searched like an auto path as well: games open
+    // material by bare name even when it sits in a subfolder
+    // ("８－秀明/秀明a_info.txt" is opened as "秀明a_info.txt").
+    if(TVPCheckExistentLocalFolder(TVPNativeProjectDir))
+        TVPAddAutoPath(TVPProjectDir);
     // randomize
     TVPInitRandomGenerator();
 
