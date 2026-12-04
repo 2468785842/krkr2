@@ -369,8 +369,12 @@ krkr2 在 headless 下正常启动到标题（exit 0，`out/krkr2_loose2.out`）
   `*.license.txt`、`imagedressmap.txt`、`imagenamemap.csv`、`imagediffmap.csv`、
   `facezoom.csv`、`charlist.csv`、`charvoice.csv`、`title.ks/.csv/.func`、
   `main/currev.ini`、`bgimage/base.stage`、以及 `savedata/*`。
-- **候选自身缺陷**：同一次启动里同时出现 `savedata//savecheck`、`savedata//datasc.ksd`
-  （双斜杠）和 `savedata/datasc.ksd`——路径归一化不一致，可直接修。
+- **`savedata//` 不是候选的 bug**：`data/system/MainWindow.tjs:534` 写的是
+  `dummy.save(kag.tmpDataLocation + "/" + "savecheck")`，而 `datapath` 本身以 `/` 结尾
+  （原版日志里就是 `.../savedata/`），所以双斜杠是**游戏自己拼出来的**，两个引擎都会得到
+  同一个字符串。`savedata/*` 只出现在候选侧，是因为存档是写操作（`save()`），原版的
+  写路径走引擎内部、探针看不到；krkr2 侧经 `TVPCreateIStream`（带写标志）被记录了下来。
+  也就是说这一层差异属于观察边界，不是行为差异。
 
 
 
