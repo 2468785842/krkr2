@@ -11,15 +11,23 @@ Status: proposed
 目标游戏『天神乱漫』（`~/Documents/tslm`）。素材只读：所有运行都在 `out/game-smoke/`
 的隔离副本上做，游戏插装、解包目录与截图也只写 `out/`。
 
-## 当前状态（2026-12-02）
+## 当前状态（2026-12-04）
 
 - TJS2 与 Ciallang 编入同一二进制，运行时用 `--script-backend=tjs2|ciallang` 选择，
   不再需要为换后端重新配置或重建（见 `cpp/core/tjs2/CMakeLists.txt`、`cpp/core/script/ScriptMgnIntf.cpp`）。
-- 真实游戏可从标题进入第 1 章：skip 快进下 Ciallang 已推进到 `１.ks:1568`（此前
-  `１.ks:1285` 因 GC 池耗尽直接崩溃），画面差异从“97% 像素不同”收敛到“局部残差”
-  （1.ks:103 平均差 0.79、15% 像素，差值集中在文字抗锯齿与一枚加法混合效果层）。
-- 仍未完成：整局推进（第 1 章之后）、存读档、音视频、正常退出、非 macOS 平台、
-  点击等待记号的图像尺寸、`src_*` 转场源层尺寸，以及下面的 GC 池/根环问题。
+- 从标题起跑的通路已经打通：修掉本页“2026-12-04 四处阻塞”后，两个后端在 Release 构建下
+  驱动同一套命令，结果逐项一致——4 千帧（`１.ks:105`）、4 万帧（`１.ks:238`，415 事件 /
+  85 位置 / 同一末帧哈希）、20 万帧（`１.ks:1206`，404 位置）都相同，无脚本错误。
+- 迭代用 Release 构建（`out/macos/release`，标题→第 1 章约 4 秒），符号定位再用 Debug
+  （`out/macos/ciallang`，同样流程分钟级）。
+- GC 性能：空闲链改 O(1) 链表、节点池改整块 arena、池可扩容，加上绑定闭包缓存与桥接
+  参数复用后，读档 6000 帧 45.6 s → 0.73 s，20 万帧“45 分钟没跑完” → 102 s（TJS2 99 s），
+  位置序列与 TJS2 逐项一致；回收单次停顿上限 77.7 ms → 22.3 ms（终结对象改走注册表）。
+  增量清扫实测会释放解释器裸指针持有的对象，已回退：需要写屏障才能做，见逐日日志。
+- 仍未完成：整局通关（第 1 章之后）、存读档、音视频、正常退出、非 macOS 平台、
+  点击等待记号的图像尺寸、`src_*` 转场源层尺寸；Ciallang 侧 `cial::Property` 每轮回收仍
+  净增约 3000 个（层/原生实例不被回收的既有根环问题，现在由池扩容兜住而不是拖慢进程）；
+  长跑内存随剧情增长（正常留存，非泄漏），由池扩容兜住，上限 `CIAL_GC_MAX_NODES`。
 
 ## 已定决定
 
@@ -63,6 +71,17 @@ Status: proposed
 | 语义 | `extends` 基类求值时机与 TJS2 不同 | 定义期就求值，重复求值 | 只在构造时求值一次并缓存 |
 | 生命周期 | native Layer `invalidate` 无效，旧层越积越多 | 桥接从未向宿主转发 `Invalidate` | 通用 `invalidate/isValid` 入口 + finalize 帧退出后失效 |
 | 生命周期 | 只靠“丢引用”的层不回收 | Ciallang 是 mark-sweep，且 `DataObject→NativeFacet→proxy` 构成 Handle 根环 | 未修，属引用计数/循环收集的独立范围 |
+
+## 2026-12-04 四处阻塞（已修）
+
+| 症状 | 根因 | 修复 |
+|---|---|---|
+| Ciallang 启动即 SIGSEGV（`waveclass->PropSet` 取到垃圾 vtable） | `KAGParser`/`KAGParserEx` 共用类对象，`registerObject()` 第二次又 Release 一次，引用计数归零后内存被复用 | 注册别名前 `AddRef()`（`ScriptMgnIntf.cpp`） |
+| Ciallang 在 `first.ks` 首个标签 fatal：`Array receiver required` | `KAGParserEx` 用 `TVPExecuteExpression("Array")` 取 `push`，拿到脚本侧实现，拒绝宿主数组 | 改为取引擎原生 Array 类（`TJSCreateArrayObject` 的 classout） |
+| 两个后端都在 `１.ks:8` 报 `Cannot convert the variable type (() to Object)` | 新加的 `taglist` 作为可见成员进入标签字典，打乱按“名称/值成对”遍历属性的脚本 | `taglist` 以 `TJS_HIDDENMEMBER` 加入 |
+| TJS2 无头进程永久阻塞（采样停在 `-[NSAlert runModal]`） | 未捕获异常 → `System.inform` → 平台模态框 | stderr 非终端时落日志并返回默认按钮（与 Windows 同口径） |
+
+细节和复现命令见本目录逐日日志的 2026-12-04 小节。
 
 ## 下一步
 

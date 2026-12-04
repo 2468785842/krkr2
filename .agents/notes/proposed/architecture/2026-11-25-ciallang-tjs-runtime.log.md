@@ -1332,3 +1332,118 @@ global.Layer.operateRect(x2, y, fillLayer, 0, 0, tw, th, mode, opacity);
 `１.ks:2655`），Ciallang 则直接变成致命错误。下一步要解决的是“宿主原生调用返回错误码时
 如何升级成脚本可捕获异常”的通道，而不是这个具体方法。
 
+
+## 2026-12-04 续：从标题跑到第 1 章的四处阻塞
+
+同机 Debug 构建下 Ciallang 从标题起就崩（SIGSEGV），定位到四处问题，按发现顺序记录。
+Release 构建跑同样的流程快两个数量级（标题→`１.ks:105` 约 4 秒 vs 分钟级），长跑统一用
+`out/macos/release`，符号定位再用 Debug。
+
+1. **KAGParser 别名多释放一次**：`registerObject()` 会 `Release()` 传入的引用，而
+   `KAGParser`/`KAGParserEx` 共用同一个类对象，第二次注册把类对象释放到 0，全局表里
+   留下已析构的类。Ciallang 的宿主包装持有该引用，于是下一步 `new` 复用同一地址、
+   `waveclass->PropSet` 取到垃圾 vtable 崩溃（TJS2 侧只是引用计数与槽位数不符，不立即崩）。
+   修复：注册别名前 `AddRef()`（`cpp/core/script/ScriptMgnIntf.cpp`）。
+
+2. **`Array.push` 取自脚本**：`KAGParserEx` 构造时用 `TVPExecuteExpression("Array")` 取
+   `push`，Ciallang 下拿到的是脚本侧 Array 实现，它只认自己的数组实例；传进来的 `TagList`
+   是宿主数组，`asArray` 直接抛 `Array receiver required`，游戏在 `first.ks` 第一个标签
+   就 fatal。修复：改用引擎原生 Array 类（`TJSCreateArrayObject` 拿 classout），两个后端
+   都作用在宿主数组上。
+
+3. **`taglist` 可见成员打乱属性遍历**：`KAGParserEx` 给每个标签字典加了 `taglist`。
+   天神乱漫的 `KAGEnvCharacter`/`exstand.tjs` 按“名称/值成对”遍历标签属性
+   （`Array.assign(elm)`、`Dictionary.assign`），多出一项后错位，`１.ks:8`
+   `[お天気お姉さん voice=1]` 走到 `pose.replace(...)` 时 `pose` 是 void，两个后端
+   都报 `Cannot convert the variable type (() to Object)`。修复：`taglist` 以
+   `TJS_HIDDENMEMBER` 加入，属性访问仍可用、枚举看不见。
+
+4. **无头下的原生模态框**：TJS2 的未捕获异常走 KAG 的 `System.exceptionHandler` →
+   `System.inform` → 平台 `TVPShowSimpleMessageBox` → macOS `NSAlert runModal`，无头进程
+   永久阻塞（采样栈停在 `-[NSAlert runModal]`）。修复：stderr 不是终端时（无头宿主、
+   smoke、CI）落日志并直接返回默认按钮，与 Windows 实现同口径。
+
+另外 `tools/trace/headless_playthrough.py` 的点击优先级改成“选项 > title 的 start >
+消息区”，原因：标题栏常驻的 `close` 等按钮会吞掉每次点击，故事位置原地不动。
+
+改完后两个后端在 Release 下从标题跑到 `１.ks:105` 完全一致：同一个 `frames_executed`
+（16966）、同样 164 个事件、36 个位置序列，末帧哈希都是 `2388876544995713643`，
+无脚本错误。
+
+遗留：Ciallang 长跑时 GC 池会被大量临时 `cial::Function`（属性读发生的绑定闭包）填满，
+池满后每次分配都触发整池标记清扫，进程 100% CPU 空转；池回收后存活约 1.8 万节点、
+其中 4 千多个 `vm::Chunk`/`FuncMeta` 常驻。下一步要么降低该路径的分配量，要么把回收做成
+增量/分代。
+
+## 2026-12-04 续：Ciallang 慢的根因是 GC 空闲链扫描
+
+现象：同一段剧情（`ckpt-cial` 读档后 6000 帧）Ciallang 越跑越慢，6000 帧内单块耗时从
+0.8 s 涨到 45 s；把 `CIAL_GC_NODES` 从 52 万提到 104 万立刻回到 1.1 s。采样显示主线程
+约 79% 落在 `cial::DataObject::getProp → cial::MarkSweep::findIdleNode`。
+
+根因不在"回收太频繁"（那段只回收了 1 次，存活 2.3 万节点），而在**分配路径要扫描整块池**：
+池的遍历链和"找空闲节点"共用一条 `_next` 链，`find()` 从 `_head` 线性扫描到第一个空闲
+节点。池里一旦出现"已分配/空闲"交错（回收后必然如此），每次分配都要扫 O(存活数) 个节点，
+于是越跑越慢；池子开大一倍时半满，扫描立刻消失，所以看起来像"池大小问题"。
+
+修复（`external/Ciallang`）：
+
+- `MarkSweep` 增加真正的空闲链 `_freeList`：空闲节点的"下一个空闲节点"指针存在**载荷首
+  字节**（对象已析构，载荷没人用；不占成员、不会顶到 `NODE_SIZE` 上限）。分配 O(1)，
+  `find()` 整个删掉。
+- 池改成**整块 arena**（一次 malloc）而不是每节点一次 `malloc(512)`：51 万次 malloc 变成
+  1 次，分配/清扫的访存也连续了。
+- 池可**按需扩容**（每次 +容量/2，上限默认 4 倍，`CIAL_GC_MAX_NODES` 可覆盖）：存活对象
+  接近容量时不再退化成"每次分配整池回收"。
+
+实测（Release、同机、同命令）：
+
+| 场景 | 修前 | 修后 |
+|---|---|---|
+| 读档后 6000 帧（`１.ks:1568`） | 45.6 s | 1.79 s |
+| 4 万帧通关片段（`１.ks:238`，与 TJS2 同参） | ≈20 min | 42.9 s（TJS2 23.6 s） |
+| 20 万帧（`１.ks:1206`） | >45 min 未跑完 | 472 s |
+
+结果一致性：4 万帧两侧 415 事件 / 85 位置 / 末帧哈希 `3390949628625617099` 完全相同；
+20 万帧与 TJS2 基线 404 个位置逐项相同（`１.ks:1206`），无脚本错误。回归：宿主
+`ctest -R Ciallang` 28/28、SDK `[sdk]` 300 断言/73 用例、TJS 语料 253/253 文件 13602 断言全绿。
+
+仍未做（下一档优化，按收益排序）：`DataObject::getProp` 每次读到类方法都新建一个绑定
+`Function`/`NativeFunction`，浅层剧情里 Ciallang 仍比 TJS2 慢约 1.8 倍，这是剩余分配量的
+主源；可选按 (实例, 名字) 缓存绑定闭包（用 `_slotRevision` 失效），代价是闭包身份与
+`delete`/覆写语义要单独对齐。
+
+## 2026-12-04 续：四项性能/回收优化的结果
+
+按“方案 1..4”逐项实施并实测（Release、同机；深浅两个基准：从标题跑 4 万帧到 `１.ks:238`、
+读档后 6000 帧停在 `１.ks:1568`）。
+
+1. **绑定闭包缓存（已做）**：`DataObject::getProp` 每次读到类方法都新建一个绑定
+   `Function`/`NativeFunction`，是最大的分配源。现在按实例缓存（`_boundMethods`），
+   类对象被写时用 `Runtime::classRevision` 整体失效。4 万帧 41.7 s → 26.3 s，
+   深层 1.78 s → 0.73 s。
+2. **桥接参数缓冲（已做）**：宿主调用原来每次 new 两个 `std::vector` 转参数，改成按嵌套
+   深度复用的线程局部缓冲（`ArgBuffers`）。4 万帧 26.3 s → 25.8 s（桥接只占整体约一成，
+   收益有限但无风险）。
+3. **增量回收（部分做、全量放弃）**：先把“找不可达且需终结对象”的整池扫描换成终结对象
+   注册表，单次停顿上限 77.7 ms → 22.3 ms、23 次回收总耗时 817 ms → 390 ms。剩下的
+   “分片清扫”实测**崩溃**：解释器在两次分配之间用裸指针持有对象（项目约定里也写明
+   “回收不能放进分配路径”），清扫在分配路径上推进就会把这些对象释放掉。全量增量标记
+   需要写屏障 + “跨分配不持裸指针”的审计，本轮不做，已回退并在代码注释里留结论。
+4. **泄漏核查（结论：无无界泄漏）**：新增 `CIAL_GC_DUMP`，关停前按脚本类名统计存活实例。
+   同一剧情点连跑 6 万帧，存活实例数完全不变（`BitmapAffineSourceLayer` 56、
+   `AnimationConductor` 56、`KAGMenuItem` 152 …），说明回收是收敛的；之前看到的
+   “每轮 +3000 个 Property”是剧情推进带来的正常留存（历史记录/新场景层），不是泄漏。
+   长跑内存仍会随剧情增长，靠池扩容兜住（上限 `CIAL_GC_MAX_NODES`）。
+
+最终对比（Release，同一套驱动命令、同一份素材副本）：
+
+| 项目 | TJS2 | Ciallang |
+|---|---|---|
+| 20 万帧总耗时 | 99.3 s | **102.3 s**（优化前 >45 min 未跑完） |
+| 帧执行数 / 事件数 | 225975 / 2012 | 225966 / 2012 |
+| 位置序列 | 404 个，止于 `１.ks:1206` | 404 个，逐项相同 |
+| 脚本错误 | 0 | 0 |
+
+回归：`ctest -R Ciallang` 28/28、SDK `[sdk]` 300 断言/73 用例、TJS 语料 253/253 文件
+13602 断言全绿；两后端 4 万帧末帧哈希仍同为 `3390949628625617099`。
