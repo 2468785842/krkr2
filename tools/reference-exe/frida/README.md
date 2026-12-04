@@ -322,11 +322,32 @@ plugin_call   495 次调用（另有 495 条返回码）
 调用面（参数个数分布）：1 参 364 次、0 参 78、2 参 35、3 参 11、4 参 6、5 参 1。
 参数类型组合以 `object`(vt=1) 为主（319 次），其次 `object,int`（9）、`string,int`（8）。
 
-**已知缺口**：调用事件里的方法名还没接上。`TJSCreateNativeClassMethod` 返回的方法对象与
-`TJSNativeClassRegisterNCM` 收到的方法对象不是同一个指针（按 `methodObj` 关联失败），
-所以现在只能给出"调用序 + 参数个数 + 参数类型"，还不能给出"哪个方法"。
-下一步要接名字，得在方法对象的 FuncCall 槽位上下钩（vtable 索引待确认），
-或者改为在注册期记录 (方法对象,vtable) 与调用期 (对象,vtable) 对齐。
+**方法名已接上**：`iTJSDispatch2` 的 vtable 是 `[0]AddRef [1]Release [2]FuncCall`，
+在类对象与方法对象的 `FuncCall`（vtable[2]）下钩即可拿到
+`FuncCall(flag, membername, hint, result, numparams, param, objthis)` 里的成员名与参数。
+注意 `this` 占 args[0]，所以成员名是 `args[2]`、`numparams` 是 `args[5]`、
+参数数组是 `args[6]`、`objthis` 是 `args[7]`（踩过两次：先挂成 vtable[0]，
+再按少算一位读参数，都会得到乱码）。
+
+实测（原版启动到标题）：`dispatch_call` 3985 次，其中 1201 次带成员名：
+
+| 成员 | 次数 |
+|---|---|
+| Dictionary | 434 |
+| Array | 428 |
+| getTickCount | 180 |
+| execStorage | 111 |
+| isExistentStorage | 18 |
+| link | 15 |
+| getPlacedPath | 5 |
+
+样例：`link(params=1, vts=[2])`、`isExistentStorage(params=1, vts=[2])`、
+`getTickCount(params=0)`、`execStorage(params=1, vts=[2])`。
+
+**剩余缺口**：候选侧还没有同名探针。krkr2 的 `iTJSDispatch2` 实现、ncbind 分派都在
+仓库内（`cpp/core/plugin`、`cpp/core/tjs2`），加一个同样的 `KRKR2_TRACE_DISPATCH`
+即可产出可比 JSONL，然后用与 `tjsdiff.py` 相同的思路比对
+（成员名 + 参数个数 + 参数 vt 序列）。
 ## 插件 I/O 差分
 
 插件 DLL 只导出 `V2Link` / `V2Unlink`（别名 `_V2Link@4` / `_V2Unlink@0`），方法级调用

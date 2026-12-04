@@ -95,6 +95,7 @@ onExporterReady((exporter) => {
           createInstance: (ctx.create as NativePointer).toString(),
           obj: retval.toString()
         });
+        hookDispatch(retval, 'class:' + String(ctx.name));
       }
     });
   }
@@ -129,6 +130,7 @@ onExporterReady((exporter) => {
         const flags = args[5].toInt32();
         if (memberName !== null && methodObj !== null && !methodObj.isNull()) {
           methodNameByObj.set(methodObj.toString(), memberName);
+          hookDispatch(methodObj, 'method:' + String(className) + '.' + String(memberName));
           const cb = callbackByObj.get(methodObj.toString());
           if (cb !== undefined) nameByCallback.set(cb, memberName);
         }
@@ -145,4 +147,44 @@ onExporterReady((exporter) => {
   }
 });
 
+
+// iTJSDispatch2::FuncCall 是 vtable[0]：
+//   tjs_error FuncCall(flag, membername, hint, result, numparams, param, objthis)
+// 挂类对象的分派可以直接拿到成员名与参数。
+const hookedDispatch = new Set<string>();
+
+function hookDispatch(obj: NativePointer, label: string): void {
+  if (obj.isNull()) return;
+  try {
+    const vtbl = obj.readPointer();
+    // iTJSDispatch2: [0]AddRef [1]Release [2]FuncCall
+    const fc = vtbl.add(2 * Process.pointerSize).readPointer();
+    const key = fc.toString();
+    if (hookedDispatch.has(key)) return;
+    hookedDispatch.add(key);
+    emit({ t: 'dispatch_hooked', label: label, obj: obj.toString(), funcCall: key });
+    Interceptor.attach(fc, {
+      onEnter(args) {
+        if (callCount >= CALL_LOG_LIMIT) return;
+        callCount++;
+        const member = args[2].isNull() ? null : args[2].readUtf16String();
+        const numparams = args[5].toInt32();
+        const params = args[6];
+        const vts: number[] = [];
+        const limit = numparams > 0 && numparams < 32 ? numparams : 0;
+        for (let i = 0; i < limit; i++) {
+          try {
+            const variant = params.add(i * Process.pointerSize).readPointer();
+            vts.push(variant.isNull() ? -1 : variant.add(8).readS32());
+          } catch {
+            vts.push(-2);
+          }
+        }
+        emit({ t: 'dispatch_call', member: member, numparams: numparams, vts: vts, objthis: args[7].toString() });
+      }
+    });
+  } catch (e) {
+    emit({ t: 'plugin_error', where: 'hookDispatch', error: String(e) });
+  }
+}
 installExporterCapture(['LoadLibraryW', 'LoadLibraryExW', 'LoadLibraryA', 'LoadLibraryExA']);
