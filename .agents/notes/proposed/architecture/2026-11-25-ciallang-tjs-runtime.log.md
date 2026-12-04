@@ -1447,3 +1447,263 @@ Release 构建跑同样的流程快两个数量级（标题→`１.ks:105` 约 4
 
 回归：`ctest -R Ciallang` 28/28、SDK `[sdk]` 300 断言/73 用例、TJS 语料 253/253 文件
 13602 断言全绿；两后端 4 万帧末帧哈希仍同为 `3390949628625617099`。
+
+## 2026-12-04 续：读档通路（`Scripts.evalStorage` 的读取模式）
+
+**症状**：`kag.loadBookMark(n)` 在 Ciallang 里必然失败，报
+`null object access`（`conductor.tjs:581`，`dic` 为空）。TJS2 存的书签也一样。
+
+**根因**：书的存档文件是“BMP 缩略图 + 结构体文本”，读的时候走
+`Scripts.evalStorage(fn, "o" + size)` 跳过缩略图。Ciallang 的 `Scripts` 命名空间
+（`external/Ciallang/src/stdlib/ScriptsLib.cpp`）在 `registerScriptsLib` 没给
+`TextStorageReader` 时只读明文文件，**非空 mode 直接抛
+`storage mode requires a host TextStorageReader`**；异常被 `readBookMarkFromFile` 的
+`catch` 吞掉 → 返回空字典 → debug 模式按“强制读其他数据”继续 → `pcflags.mainConductor`
+为空 → restore 崩掉。
+
+**修复**（`cpp/core/tjs2/CiallangRuntime.cpp`）：桥接实现 `HostTextStorageReader`，用
+`TJSCreateTextStreamForRead`（＝ `TVPCreateTextStreamForRead`，含 XP3/放置路径搜索、
+`"o<偏移>"` 等模式与 BOM/UTF-16 解码）读文本，`registerScriptsLib` 时注入。和
+`Array.load/save` 已有的宿主流路径同口径。
+
+**验证**（`out/game-smoke/ck-fresh`，全新副本）：
+
+| 操作 | TJS2 | Ciallang |
+|---|---|---|
+| TJS2 在 `１.ks:103` 存书签 100，读回 | `１.ks:102`（0.9 s） | `１.ks:102`（2.1 s） |
+| `ck-save2` 里 `１.ks:1555` 书签 300 读回 | — | 直接落在 `１.ks:1568` |
+
+## 2026-12-04 续：写档差异（未修）
+
+同样用 `kag.saveBookMark` 存（`１.ks:120`，书签 200）后，**两个后端都读不回来**
+（TJS2 报 `Accessing to nullptr object`，Ciallang 报 `null object access`）。结构体文本里：
+
+```
+"mainConductor" => null /* (object) "<object>" */,     ← Ciallang 写的
+"mainConductor" => (const) %[ ... ],                   ← TJS2 写的
+```
+
+`kag.mainConductor.store()` 是原生 `KAGParserEx::store`，返回宿主 `tTJSDictionaryObject`；
+Ciallang 这边它是 `HostObject`，而 `Dictionary.saveStruct` 用的是 **Ciallang stdlib 的实现**
+（`SerializeLib.cpp`），只认 `cial::Dictionary`/`cial::Array`，其他对象一律写 `null`。
+定界：`(Dictionary.saveStruct incontextof kag.mainConductor.store())` 直接报
+`Dictionary.saveStruct expects a dictionary`；把 `store()` 的结果先用 `Dictionary.assign`
+拷到脚本字典再存就正常（内容一致）。修法：序列化器接一个宿主钩子（按 TJS2 的结构体文本
+写出宿主字典/数组），不要给每个宿主字典做快照转换（会丢对象身份）。
+
+## 2026-12-04 续：`１.ks:1568` 停住的判定
+
+新增 `headless_playthrough.py play --resume <书签>`：先等标题稳定、`kag.loadBookMark(n)`，
+再按原来的“step + 点消息区/选项”驱动。配合 TJS2 存的检查点，停住点从“每次几分钟”变成
+约 1 分钟复现（`ck-save2`，书签 300）。
+
+判定结果：
+
+- 停住时 `kag.conductor.status == 0`（mStop）、`lastTagName == "begintrans"`、
+  `curLine == 1568`；宿主侧 `GetNextTag` 之后仍能取到 `godbox`（打了临时 `[tag]` 日志），
+  所以不是“剧本读完”（`_GetNextTag` 的两个 `return nullptr` 分支都没命中）。
+- 自设 `System.exceptionHandler = function(e){ global.__exc = e.message; }` 后整局跑到停住，
+  `global.__exc` 一直是 `none`——**脚本异常没有浮现到宿主**，`Conductor` 的 catch 之后
+  异常就消失了（stderr 里也没有 `System.inform` 的落日志）。
+- 停住状态下调 `kag.unknownHandler('godbox', %[tagname=>'godbox'])` 会抛
+  `Cannot convert the variable type (() to Object)`（`TJSThrowVariantConvertError`，
+  `tjsVariant.cpp:149`，说明有 void 被当 Object 用），但**同一状态再调一次又成功**；
+  `佐奈`/`newlay` 两个 tag 始终正常。
+- 层树里 `godbox` 存在（1280x960、visible）；TJS2 在同一书签下继续推进到 `１.ks:2655`。
+
+关于“异常消失”：`HostObject::call` 直接调宿主闭包、不接 `eTJS`，这类异常会穿过 Ciallang
+的 VM（`VM::run` 的 `catch(...)` 只清理状态后重抛）落到宿主边界；按 TJS2 语义它应当是可被
+脚本 catch 的异常，并由 `System.exceptionHandler` 兜底。下一步先把这条通道补上（桥接里把
+`eTJS`/`eTJSScriptError` 转成脚本异常），再定位 godbox 分发里那个 void。
+
+## 2026-12-04 续：回归
+
+- 宿主 `ctest -R '^Ciallang'` 28/28（含“arrays use host text storage paths modes and encoding”）；
+- `CiallangTests`：282 用例 / 4312 断言全过；
+- TJS 语料：253/253 文件、13602 断言全过。
+
+## 2026-12-04 续：结构体序列化对齐 TJS2（写档）
+
+上节的“写档”差异按“改 Ciallang stdlib”落地，没有在宿主加序列化钩子。
+
+改动（`external/Ciallang/src/stdlib/SerializeLib.cpp`）：写出器新增 `StructWriter`
+（持 `VM`），判定对象类别改用 TJS2 的同一判据——`instanceOf(Runtime::ATOM_DICTIONARY /
+ATOM_ARRAY)`。桥接的宿主包装没有 cial::Dictionary/Array 类型，但 `instanceOf` 会转发到
+宿主对象（`TJSCreateDictionaryObject`/`TJSCreateArrayObject` 创建时会登记类名），所以原生
+返回的宿主字典/数组也按结构体写出：
+
+- 成员经 `Runtime::hostEnumMembersHook` 枚举（与 `Dictionary.assign` 同一条通路）；
+- 数组经 `Runtime::hostArrayAssignHook` 复制进临时 `cial::Array`（`rt.create<Array>(&rt)`，
+  句柄保根）；
+- 文本与二进制两条路径都改；二进制地图要先写成员数，先数一遍再写一遍，避免把宿主值
+  留在容器里跨分配持有；
+- 其它对象仍然写 `null /* (object) ... */`（与 `tjsArray.cpp` 的原版一致）。
+
+验证：
+
+- `１.ks:120` 用 Ciallang 存书签 200，结构体里 `"mainConductor" => (const) %[...]`（原来
+  是 `null /* (object) "<object>" */`），两个后端都能读回；`１.ks:130` 再存一次书签 201，
+  两个后端都回到 `１.ks:129`。
+- 回归用例 `Ciallang struct writer emits host dictionaries and arrays like TJS2`：宿主字典
+  （含嵌套字典与数组）经 `Dictionary.saveStruct` 写出后，文本里是结构体、没有 `null /*`。
+
+## 2026-12-04 续：宿主异常 → 脚本异常
+
+`HostObject::call/getProp/setProp` 现在捕获宿主抛出的 `eTJS` 系列异常（`tjsVariant.cpp`
+的 `TJSThrowVariantConvertError`、原生代码的 `TVPThrowExceptionMessage` 等），用
+`State::hostException()` 造一个 TJS `Exception` 实例（全局 `Exception` 类 `CreateNew`，
+带 `message`），再以 `cial::vm::ScriptExceptionCarrier` 抛回 VM。这样脚本的 `try/catch`
+能接住，未捕获时也会按 TJS2 语义走 `System.exceptionHandler`，而不是静默消失。
+
+回归用例 `Ciallang turns host TJS exceptions into catchable script errors`（宿主 `FuncCall`
+里 `TJS_eTJSVariantError("host boom")`，脚本 `catch(e)` 拿到 `e.message == "host boom"`）。
+
+注意：这条通道**没有**改变 `１.ks:1568` 的停住——说明那处不是宿主抛出的 `eTJS`。另外发现
+`Conductor.onTag` 对未知标签（`godbox` 不在 `handlers` 里）不更新 `lastTagName`，所以
+`lastTagName == "begintrans"` 并不排除“`env.unknown` 返回 -1 使 `processTag` 走
+`case -1` → `onStop`”这条路径。下一轮先在一次真实推进里记录 `env.unknown("godbox", …)` 的
+返回值再继续。
+
+## 2026-12-04 续：回归（本轮）
+
+- 宿主 `ctest -R '^Ciallang'`：30/30（新增 2 个用例）；
+- `CiallangTests`：282 用例 / 4312 断言；TJS 语料 253/253 文件、13602 断言；
+- 两后端从标题跑 4000 帧：`frames_executed` 4754、41 事件、10 个位置、末帧哈希
+  `13850066888457636378` 完全相同。
+
+## 2026-12-04 续：`１.ks:1569` 的报错定位到脚本侧（`LayerEx.tjs` 的裸 `window`）
+
+用 `--loglevel=debug` 跑停住点，KAG 自己在 `Conductor` 的 catch 里打出了完整信息（默认
+`--loglevel=warn` 时它只是 info，之前的报告看不到）：
+
+```text
+[engine] [info] 致命的なエラーが発生しました。
+ ファイル : １.ks   行 : 1569
+ タグ : godbox ( ← エラーの発生した前後のタグを示している場合もあります )
+ Cannot convert the variable type (() to Object)
+```
+
+最小对照（title 下用 eval 直接调，两个后端都跑）：
+
+| 调用 | Ciallang | TJS2 |
+|---|---|---|
+| `new Layer(void, kag.fore)` | `Cannot convert the variable type (() to Object)` | 同左 |
+| `kag.fore.messages[0].fillOperateRect(0,0,8,8,1,1)` | ok | ok |
+| `kag.fore.fillOperateRect(...)`（没有这个方法） | `call target is not callable: void` | `Member ... does not exist` |
+
+根因：`system/LayerEx.tjs` 的 `Layer.fillOperateRect` 里 `var fillLayer = new
+global.Layer(window, this);` 用的是**裸 `window`**。KAG 里 `window` 是“漏写 var 的全局”，
+只有 `standview.tjs:134` 会赋值；KAG 的消息层恰好有 `window` 成员（`this.window`），所以
+消息层上同样的调用两边都成功；而 affine source 的 `_image` 是原生 Layer（没有 `window`
+成员），裸名解析落到未定义的全局 → `new Layer(void, this)` → 类型转换失败。
+
+TJS2 没有走这条路径：同一书签下 TJS2 的 debug 日志里没有这条致命错误，一路推进到
+`２.ks:1525`。也就是说差异在 `KAGEnvImage.tagfunc` 的分支选择（`env.transMode` /
+`isSkip()` / `trans.time` / `kag.skipNoDisp`），而不是 void→Object 转换本身。
+`--no-skip`（不按 ctrl）也停在同一位置，可以排除跳过键。
+
+顺带发现：`env` 对象在 eval 里拿不到（`kag.env` 是 undefined），只能经
+`kag.unknownHandler` 间接碰到；下一步要给 `KAGEnvironment` 暴露一个只读的调试入口，
+或在 `tagfunc` 的分支上加一次性日志，才能确认两个后端各走了哪条分支。
+
+## 2026-12-04 续：宿主发起的脚本调用也会把异常交还宿主
+
+`ScriptObject::FuncCall`（宿主经 `iTJSDispatch2::FuncCall` 调脚本回调的入口，比如定时器、
+事件）原来让 `ScriptExceptionCarrier` 直接穿过引擎的
+`TVP_CATCH_AND_SHOW_SCRIPT_EXCEPTION`（它只认 `eTJS` 系），既进不了
+`System.exceptionHandler` 也不写日志。现在在这里把它转成
+`eTJSScriptException`（`State::raise`，带脚本栈与源码行），宿主那一层就能照常记录/处理；
+宿主抛出的 `eTJS` 也走 `throwHostException` 转成脚本异常。
+
+效果与回归：`１.ks:1568` 的停住现象不变（说明 `Conductor` 的 `ConductorException` 不是从
+这条入口出去的，下一步继续查定时器/事件的实际派发点）；两后端 4000 帧仍逐项一致
+（哈希 `13850066888457636378`）；宿主 `ctest -R '^Ciallang'` 30/30。
+
+工具：`headless_playthrough.py` 的 `ERROR_PATTERNS` 增加 `致命的なエラーが発生しました` 与
+`Cannot convert the variable type`（KAG 的 `dm` 是 info 级，要配合 `--loglevel=info` 才会
+出现在报告里）。
+
+## 2026-12-05 续：`fillOperateRect` 的函数体没问题，坏在“原始函数的自由名绑定”
+
+把 `Layer.fillOperateRect` 用**同一份函数体**替换后（先经 eval、再改成从 `.tjs` 文件
+`Scripts.execStorage` 加载），两个后端都能通过 `１.ks:1569`：
+
+| 方式 | Ciallang | TJS2 |
+|---|---|---|
+| 原版（`system/LayerEx.tjs` 里定义的函数） | 抛 `Cannot convert the variable type (() to Object)`，停在 1568 | 正常推进 |
+| 同一函数体、从磁盘 `.tjs` 加载后赋给 `Layer.fillOperateRect` | **推进到 `１.ks:2085`**（`fillOperateRect` 调用 2 次，无错误） | 正常 |
+
+诊断过程里排除的假设（都在两个后端上对拍过，结论一致）：
+
+- `new Layer(void, kag.fore)` 两边都报同样的转换错误；`new Layer(null, kag.fore)` 两边都报
+  `Please specify layerTreeOwnerInterface object` — 不是宿主构造器的差异；
+- `kag.fore.messages[0].fillOperateRect(...)` 两边都成功（消息层有 `window` 成员）；
+- 在 `fillOperateRect` 里打点（`typeof window` / `typeof this` / 每句 step 标记）显示两边
+  `this.window` 都是 Object，`new global.Layer(window, this)`、`fillLayer.fillRect(...)`、
+  `global.Layer.operateRect(...)` 逐句都成功；
+- `typeof Layer.window/face/holdAlpha/isPrimary/parent` 两边都报错（类对象上读实例属性
+  → `-1008` / `Invalid object context`），不是“绑到类对象”；
+- 用 eval 定义同名同体函数替换 → 两个后端都正常；改成从 `.tjs` 文件加载 → 也正常。
+
+所以差异在 **Ciallang 编译 `system/LayerEx.tjs` 里那个函数时对自由名（`window`、`face`、
+`holdAlpha`、`isPrimary`、`dfOpaque`）的绑定/解析**，与函数体本身无关。下一步：把这两份
+编译结果（shipped 文件 vs 单独文件）做对照——最直接的是给 Ciallang 前端加一个“转储
+chunk/名字解析结果”的调试开关，看 `window` 被编成了 `GProp`（动态 this）还是固定槽位。
+
+## 2026-12-05 续：`kag.kagPlugins[i].env` 是读 `KAGEnvironment` 的入口
+
+`kag.env` 不存在，但 `kag.kagPlugins` 里有 `world_object`（`KAGWorldPlugin`），它的 `env`
+成员就是 `KAGEnvironment`。停住处读到的状态：
+
+- Ciallang：`env.transMode == 1`、`env.envinfo.nosynctrans == 1`、`kag.conductor.status == 0`；
+- TJS2：同一书签加载后一路推进到 `２.ks:1525`，`env.transMode == 0`（`[endtrans]` 之后）。
+
+`transMode` 只是障眼法：手工把 `transMode` 置 0 或 1 再调 `unknownHandler('godbox', …)`，
+两个后端都正常返回 0，说明停住与 `transMode` 无直接关系——真正相关的是**原始函数对象**。
+
+## 2026-12-05 续：`global.window = kag` 不能绕过
+
+试图用 `global.window = kag` 让裸 `window` 有值再推进：仍然停在 1568，说明该名字在
+Ciallang 里既不是 `this.window`，也不是 `global.window`（否则赋值后会生效）。这一条与
+“自由名绑定”结论互补，缩小了下一步的检查范围。
+
+带这个“同体替换”绕过再长跑（120 万帧上限、`--loglevel=info`）：Ciallang 从书签 300 出发
+推进到 `１.ks:2085` 后再次停下（`kag.conductor.status == 0`、`lastTagName == "msgoff"`），
+比 1568 多走约 500 行；说明 1569 这一处确实只是 `LayerEx.tjs` 里那个函数的编译差异，
+后面的停住是另一件事，等前者修好再继续定位。
+
+## 2026-12-05 续：`fillOperateRect` 的触发条件缩到“函数体首条语句”
+
+用同一份 shipped 函数体做二分（都在 `ck-save2` 里 `Scripts.execStorage` 后跑书签 300）：
+
+| 变体 | 结果 |
+|---|---|
+| shipped 函数体原样 | 停在 1568 |
+| 去掉注释 / tab 换空格 / 简化 else 分支 | 仍停 |
+| 包在 `if (true) { }` 或 `(function(){ })()` 里 | 仍停 |
+| **函数体首行加 `global.__probeFill = global.__probeFill + 1;`** | **通过（到 1692）** |
+| 去掉函数体内那行计数（外层 init 保留） | 停 |
+| 去掉外层 `global.__probeFill = 0;`（内层计数保留） | 通过 |
+
+也就是说：函数体里**有没有一条全局写语句**决定了成败，和注释、缩进、else 形式、外层的
+包裹都无关。
+
+进一步用 `CIAL_TRACE_MEMBER=window` 观察（引擎侧把 stderr 尾部上限调到 40 万行）：
+
+- 全程有 4547 条 `get this.window`（`this` 都是 `BaseLayer`/`MessageLayer` 等 KAG 脚本层，
+  全部成功），**没有一条** `get global.window`，也没有 `-> void`，更没有 `this` 是
+  `HostObject`（原生 Layer 包装）的记录；
+- 也给 `GThis` 的“快速路径（`this` 为空/global → 直接读全局）”临时加了 trace，同样没有命中。
+
+结论：出错那次 `window` 的读**既不是 `GThis` 也不是 `GGlobal`**（两者都会打印），说明它在
+编译期就被处理成了别的形态（常量/void 折叠或走了另一条发射路径），而这取决于函数体里是否
+存在全局写——这是 Ciallang 前端/优化器里一个可复现的编译差异，不是运行时绑定。
+
+下一步（已缩小到编译器内部）：
+1. 用 `--dump-tac` 的“每 chunk”输出（现在只打印顶层）或给 `IRGenerator::generate(
+   IdentifierExprNode)` 加一次性 trace，确认该 `window` 具体被编成了哪条指令；
+2. 对照“有/无全局写”两种编译，找出 `isTopScope()`/`_scriptContext`/优化器里的分支。
+
+另外给宿主异常补了脚本栈：`State::hostException` 现在把 VM 的 fault 帧与出错行挂到
+`Exception.trace` 上，KAG 的 `dm(msg)` + `e.trace` 就能带出调用链（这条消息在本轮还没被
+命中——见上，说明这次的异常不是走 `hostException` 那条路）。
