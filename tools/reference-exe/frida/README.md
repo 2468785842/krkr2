@@ -282,6 +282,44 @@ IIFE 在这套 TJS 中不能用来取值。继续之前需要"一个表达式一
 后者是当前层的存储名），两者都会让求值抛异常——由于异常会破坏后续调用，读它们必须放在
 列表最后，或者单独起一次进程。
 
+## TJS 函数 I/O 差分
+
+同一个表达式语料在两侧求值：原版用 `probe_eval.js`（主线程 `TVPExecuteExpression`，
+结果按 `tTJSVariant` 的 `vt` 解码），候选用 krkr2 headless RPC 的 `eval` 方法。
+
+```sh
+# 候选：一次会话跑完整份语料
+python tools/reference-exe/frida/rpc.py --game out/sabbat-extract-1 \
+  --eval-file tools/reference-exe/frida/cases/tjs_expr_core.json \
+  --eval-out out/tjs_candidate.jsonl --frames 120
+
+# 原版：probe_eval 一次性跑完（--eval 逐条传）
+python tools/reference-exe/frida/run.py --exe out/game-copy/サノバウィッチ.exe \
+  --child-gating --gate SabbatOfTheWitch --script probe_eval.js \
+  --overlay out/overlay-empty --snapshot out/snapshot/savedata \
+  --out out/tjs_original.jsonl --duration 20 --no-hash \
+  --eval "1+1" --eval "'abc'" ...
+
+# 比对
+python tools/reference-exe/frida/tjsdiff.py --original out/tjs_original.jsonl \
+  --candidate out/tjs_candidate.jsonl --out out/tjs_diff.json
+```
+
+语料见 [cases/tjs_expr_core.json](cases/tjs_expr_core.json)：30 条，覆盖类型转换、
+void 运算与比较、数组/字符串越界、比较运算符的类型提升。
+
+结果：**compared=30, differences=0, transport_only=2**。
+两条 transport-only 是 `1/0` 和 `0/0`——JSON 传不了 `Inf`/`NaN`（原版侧 Frida 的
+`send` 把它变成 null，krkr2 侧 JSON 也一样）。用字符串形式复核过，两边语义一致：
+
+| 表达式 | 原版 | krkr2 |
+|---|---|---|
+| `'' + (1/0)` | `+Infinity` | `+Infinity` |
+| `'' + (0/0)` | `NaN` | `NaN` |
+| `(1/0) > 0` | 1 | 1 |
+| `(0/0) == (0/0)` | 0 | 0 |
+
+结论：TJS 层语义在这 30 条上完全一致；要覆盖非有限数需要把通道改成字符串或原始位模式。
 ## 画面差分（原版 D3D9 后备缓冲 vs krkr2 headless 帧）
 
 原版不能用屏幕截图：窗口被 Windows 按 120% DPI 放大到 1536×864，且 DWM 会重采样。

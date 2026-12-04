@@ -49,6 +49,8 @@ def main() -> int:
     ap.add_argument("--frames", type=int, default=0, help="step this many frames first")
     ap.add_argument("--screenshot", default=None, help="write a BMP here")
     ap.add_argument("--eval", default=None, help="TJS expression to evaluate")
+    ap.add_argument("--eval-file", default=None, help="JSON case file with an expressions array")
+    ap.add_argument("--eval-out", default=None, help="write per-expression rows as JSONL here")
     ap.add_argument("--text", action="store_true", help="dump script text")
     ap.add_argument("--state", action="store_true", help="dump window/layer state")
     ap.add_argument("--out", default=None, help="write all responses as JSON")
@@ -83,6 +85,23 @@ def main() -> int:
             results.append(send(proc, "screenshot", path=str(Path(args.screenshot).resolve())))
         if args.eval:
             results.append(send(proc, "eval", script=args.eval))
+
+        if args.eval_file:
+            import json as _json
+            case = _json.loads(Path(args.eval_file).read_text(encoding="utf-8"))
+            out_path = Path(args.eval_out) if args.eval_out else None
+            rows = []
+            for expr in case.get("expressions", []):
+                r = send(proc, "eval", script=expr)
+                row = {"expr": expr, "response": r}
+                rows.append(row)
+                print(_json.dumps(row, ensure_ascii=False), flush=True)
+            results.append({"eval_file": str(args.eval_file), "count": len(rows)})
+            if out_path:
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                with out_path.open("w", encoding="utf-8", newline="\n") as f:
+                    for row in rows:
+                        f.write(_json.dumps(row, ensure_ascii=False) + "\n")
         if args.text:
             results.append(send(proc, "text"))
         if args.state:
