@@ -282,6 +282,34 @@ IIFE 在这套 TJS 中不能用来取值。继续之前需要"一个表达式一
 后者是当前层的存储名），两者都会让求值抛异常——由于异常会破坏后续调用，读它们必须放在
 列表最后，或者单独起一次进程。
 
+## 画面差分（原版 D3D9 后备缓冲 vs krkr2 headless 帧）
+
+原版不能用屏幕截图：窗口被 Windows 按 120% DPI 放大到 1536×864，且 DWM 会重采样。
+改为在进程内直接读引擎的后备缓冲：
+
+1. `LoadLibrary` 返回时立刻钩 `d3d9!Direct3DCreate9/9Ex`（设备创建早于轮询）；
+2. `IDirect3D9::CreateDevice`（vtable 16）拿设备；`CreateDeviceEx`（20）也挂上；
+3. `IDirect3DDevice9::Present`（17）计数；静态画面下引擎不再 Present，所以**改用定时器**
+   直接在 `grabAfterMs` 之后读一次后备缓冲；
+4. 默认后备缓冲不可锁 → `CreateOffscreenPlainSurface`(SYSTEMMEM, 用后备缓冲的实际 Format)
+   → `GetRenderTargetData` → `LockRect(D3DLOCK_READONLY)`，把 BGRA 交给宿主写成 BMP。
+
+krkr2 侧用 headless RPC（`--rpc=stdio`）：`step N` → `screenshot path=...` 得到 1280×720 帧。
+
+对比（`imgdiff.py`，原版 1920×1080 用 box 均值缩到 1280×720）：
+
+| 容差 | 差异像素 | 最大通道差 |
+|---|---|---|
+| 0 | 96.36% | 99 |
+| 8 | 4.28% | 99 |
+| 16 | 3.21% | 99 |
+| 32 | **1.62%** | 99 |
+
+热力图（`out/imgdiff_box32.png`）显示差异**全部落在文字的笔画边缘**，背景与布局完全一致——
+这是字体栅格化差异，不是布局或渲染错误。
+
+结论：图像差分链路成立。严格到"容差 0 全等"需要两侧同分辨率、同字体栅格化，
+当前口径（1.6% 边缘差异）已经能区分"布局/资源错"和"字体差异"。
 ## L1 差分（原版 vs 自制运行时）
 
 目标：把原版引擎的**存储访问序**当作 oracle，与自制运行时的同一层轨迹比对。

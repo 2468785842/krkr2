@@ -156,14 +156,27 @@ def main() -> int:
         rw, rh = (int(v) for v in args.resize.lower().split("x"))
 
         def scale(w: int, h: int, rgb: bytes) -> bytes:
+            """Box filter: average every source block that maps to one pixel."""
             out = bytearray(rw * rh * 3)
             for y in range(rh):
-                sy = min(h - 1, y * h // rh)
+                y0 = y * h // rh
+                y1 = max(y0 + 1, (y + 1) * h // rh)
                 for x in range(rw):
-                    sx = min(w - 1, x * w // rw)
-                    s = (sy * w + sx) * 3
+                    x0 = x * w // rw
+                    x1 = max(x0 + 1, (x + 1) * w // rw)
+                    r = g = b = 0
+                    n = (y1 - y0) * (x1 - x0)
+                    for sy in range(y0, y1):
+                        row = sy * w * 3
+                        for sx in range(x0, x1):
+                            s = row + sx * 3
+                            r += rgb[s]
+                            g += rgb[s + 1]
+                            b += rgb[s + 2]
                     d = (y * rw + x) * 3
-                    out[d : d + 3] = rgb[s : s + 3]
+                    out[d] = r // n
+                    out[d + 1] = g // n
+                    out[d + 2] = b // n
             return bytes(out)
 
         if (ow, oh) != (rw, rh):
