@@ -171,7 +171,7 @@ namespace {
     ttstr resolveMotionSourcePathLike_0x6948E8(
         const motion::detail::MotionSnapshot &snapshot,
         const std::string &source) {
-        if(source.empty() || motion::internal::isMotionCrossReference(source)) {
+        if(source.empty() || motion::internal::isStructuralSource(source)) {
             return {};
         }
 
@@ -223,14 +223,20 @@ namespace {
                 continue;
             }
             if(candidateKey.rfind("psb://", 0) == 0) {
-                if(TVPIsExistentStorage(candidate)) {
-                    return candidate;
+                try {
+                    if(TVPIsExistentStorage(candidate)) {
+                        return candidate;
+                    }
+                } catch(...) {
                 }
                 continue;
             }
-            if(const auto placed = TVPGetPlacedPath(candidate);
-               !placed.IsEmpty()) {
-                return placed;
+            try {
+                if(const auto placed = TVPGetPlacedPath(candidate);
+                   !placed.IsEmpty()) {
+                    return placed;
+                }
+            } catch(...) {
             }
         }
         return {};

@@ -814,8 +814,26 @@ namespace motion {
             }
         }
 
+        // A node's `parameterize` index addresses the parameter list of the
+        // motion clip it belongs to, so the table has to come from the clip
+        // that is actually playing. Preferring 頭部変形基礎 (15 entries) over
+        // the active 全体構造 (9 entries) left every
+        // motion/face_parts/... node out of range, and they all fell back to
+        // the default entry (head_UD) — the face then followed the head
+        // displacement parameter and drifted off the layer.
         const detail::MotionClip *clip = selectActiveClip();
-        if(preferred) {
+        const auto clipParamCount =
+            [](const detail::MotionClip *motionClip) -> size_t {
+            if(!motionClip || !motionClip->motionObject) {
+                return 0;
+            }
+            const auto list = std::dynamic_pointer_cast<PSB::PSBList>(
+                (*motionClip->motionObject)["parameter"]);
+            return list ? list->size() : 0;
+        };
+        if(clipParamCount(clip) > 0) {
+            loadFromObject(clip->motionObject);
+        } else if(preferred) {
             loadFromObject(preferred->motionObject);
         } else if(largest) {
             loadFromObject(largest->motionObject);

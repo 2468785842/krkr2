@@ -182,7 +182,7 @@ namespace motion::internal::render_detail {
     ttstr
     resolveMotionSourcePath(const motion::detail::MotionSnapshot &snapshot,
                             const std::string &source) {
-        if(source.empty() || isMotionCrossReference(source)) {
+        if(source.empty() || isStructuralSource(source)) {
             return {};
         }
 
@@ -234,14 +234,23 @@ namespace motion::internal::render_detail {
                 continue;
             }
             if(candidateKey.rfind("psb://", 0) == 0) {
-                if(TVPIsExistentStorage(candidate)) {
-                    return candidate;
+                // Probing must never abort the frame: "psb://" is only a
+                // registered media while psbfile is linked, and any other
+                // scheme-shaped name raises "Not supported media type".
+                try {
+                    if(TVPIsExistentStorage(candidate)) {
+                        return candidate;
+                    }
+                } catch(...) {
                 }
                 continue;
             }
-            if(const auto placed = TVPGetPlacedPath(candidate);
-               !placed.IsEmpty()) {
-                return placed;
+            try {
+                if(const auto placed = TVPGetPlacedPath(candidate);
+                   !placed.IsEmpty()) {
+                    return placed;
+                }
+            } catch(...) {
             }
         }
         return {};

@@ -48,6 +48,27 @@ namespace motion {
             return src.rfind("motion/", 0) == 0;
         }
 
+        // Frames carry structural sources next to real ones: "layout" and
+        // "blank/w:h:ox:oy" describe a coordinate area (the sample PSB has 479
+        // of them, mostly stencil and deformation drivers), "shape/..." is a
+        // hit region, and "motion/..." is a cross-reference. None of them names
+        // a storage entry, and the colon in the blank parameters makes the
+        // storage layer read "blank/32" as an unknown media name and throw,
+        // which used to abort the whole frame.
+        // The "src/" spelling is the one emote builds for shape frames
+        // (out/upstream/krkrsdl3/plugins/emoteplayer/emotefile.cpp:250-253).
+        inline bool isStructuralSource(const std::string &src) {
+            if(isMotionCrossReference(src)) {
+                return true;
+            }
+            std::string_view rest(src);
+            if(rest.rfind("src/", 0) == 0) {
+                rest.remove_prefix(4);
+            }
+            return rest == "layout" || rest.rfind("layout/", 0) == 0 ||
+                rest.rfind("blank/", 0) == 0 || rest.rfind("shape/", 0) == 0;
+        }
+
         // PSB RL decompression: each RGBA channel is separately RL-compressed.
         // Format per channel: stream of [marker] entries where
         //   marker & 0x80 → repeat (marker & 0x7F + 1) copies of next byte
@@ -313,6 +334,9 @@ namespace motion {
                               const ttstr &name) {
             std::vector<ttstr> candidates;
             if(name.IsEmpty()) {
+                return candidates;
+            }
+            if(isStructuralSource(detail::narrow(name))) {
                 return candidates;
             }
 
@@ -1635,7 +1659,7 @@ namespace motion {
             if(outDecodedIsBgra) {
                 *outDecodedIsBgra = false;
             }
-            if(source.empty() || isMotionCrossReference(source)) {
+            if(source.empty() || isStructuralSource(source)) {
                 return nullptr;
             }
 

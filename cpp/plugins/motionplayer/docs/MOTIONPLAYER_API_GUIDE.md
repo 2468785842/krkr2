@@ -131,10 +131,13 @@ MultiCache（如 `a.psb:b.psb`）由 `splitStorage` 解析，C++ 侧 `EmotePlaye
 | **运行时 PSB** | 同目录同名 `.psb` |
 | **字段字典** | [`MOTIONPLAYER_PSB_STRUCT.md`](MOTIONPLAYER_PSB_STRUCT.md) |
 | **贴图世界坐标** | [`MOTIONPLAYER_TEXTURE_WORLD_COORDS.md`](MOTIONPLAYER_TEXTURE_WORLD_COORDS.md) |
-| **C++ 入口** | `ResourceManager::load` → `emotefile::load` → `EmoteFileCore.cpp` |
+| **C++ 入口** | `ResourceManager::load` → `loadPSBVariant` → `loadPSBFile`（`RuntimeSupport.cpp:1302-1312`） |
 | **单测** | `tests/unit-tests/plugins/motionplayer-dll.cpp` |
 
-**临时调试：** `emoteplayerclass.cpp` 中 `kEmoteDebugDrawRedSquare == true` 时，每帧在 adaptor 子 layer 中央绘制红色方块，用于确认 `draw()` → `MainImage` → 屏幕合成链路；验证通过后改为 `false` 或删除。
+**临时调试：** `emoteplayerclass.cpp` 中 `kEmoteDebugDrawRedSquare` 的做法属于上游 sdl3
+参考实现。本仓库的对应手段是环境变量 `KRKR2_MOTION_DEBUG_RECT=1`，它会在目标 Layer
+主图像中央画一块 240×240 红块（`PlayerRenderTargets.cpp:34-68`），用于确认
+`draw()` → Layer → 屏幕合成链路；**验证后必须关闭该变量**，否则红块会留在画面上。
 
 ---
 
@@ -233,7 +236,13 @@ var mgr = new MotionResourceManager(kag);  // 包装 Motion.ResourceManager
 | `setRot` / `setRotate` | `(rad, time=0, easing=0)` | 旋转（弧度） |
 | `setColor` | `(color, time=0, easing=0)` | Diffuse `0xAARRGGBB` |
 | `setMirror` | `(bool)` | 镜像（相对 baseline 增量 flip） |
-| `setDrawAffineTranslateMatrix` | `(a, b, c, d, tx, ty)` | 与 Layer 仿射链合成 |
+| `setDrawAffineTranslateMatrix` | `(a, b, c, d, tx, ty)` | 存入 `drawAffineMatrix`（2×2 线性部分取逆、平移保留），逐顶点应用；见 [MATRIX_PIPELINE §4.2](MOTIONPLAYER_MATRIX_PIPELINE.md) |
+
+> ⚠️ **`setDrawAffineTranslateMatrix` 不是「与 Layer 仿射链合成」。** 本仓库在
+> `PlayerDrawDispatch.cpp:61-77` 只对 2×2 线性部分求逆（平移分量保持原值，它已是屏幕锚点），
+> 结果存 `_runtime->drawAffineMatrix`，再由 `PlayerRenderItems.cpp:408-413` 逐顶点应用。
+> 早期「原样保存 `_affineTrans` 并在合成阶段相乘」的描述对应上游 sdl3，本仓库没有
+> `_affineTrans` 与 `compositeBitmapToLayer`。
 
 > ⚠️ **歧义 — getter 返回值：** `getRot()` / `getScale()` / `getColor()` 在 KrKr2 实现中 **对齐原版硬编码**，分别常返回 `0` / `1.0` / `0`，**不代表**当前动画中间值。请以 setter 侧缓存或视觉效果为准。
 
@@ -514,7 +523,7 @@ Player::draw → renderToLayer / renderToSeparateLayerAdaptor / renderToD3DAdapt
     → PrivateMotionGLL + cpp/core/visual/ogl
 ```
 
-**不使用** `sdl3/` 目录内 SDL 自建 GL 上下文（只读参考）。
+**不使用** 上游 sdl3 参考实现的 SDL 自建 GL 上下文（`out/upstream/krkrsdl3/plugins/emoteplayer/`，本地检出，只读参考）。
 
 ### 5.6 ncbind 注册
 

@@ -7,7 +7,7 @@
 > **可见性日志字段：** [`MOTIONPLAYER_DRAW_VISIBILITY.md`](MOTIONPLAYER_DRAW_VISIBILITY.md)  
 > **矩阵 / lim：** [`MOTIONPLAYER_MATRIX_PIPELINE.md`](MOTIONPLAYER_MATRIX_PIPELINE.md)、[`MOTIONPLAYER_TVP_COORDINATES.md`](MOTIONPLAYER_TVP_COORDINATES.md)
 
-本文说明如何在 **macOS Debug** 下编译 motionplayer、用最小 `startup.tjs` 启动 KrKr2 窗口、读 `EmoteDrawDbg` 日志，以及跑 Catch2 离屏回归。
+本文说明如何在 **macOS Debug** 下编译 motionplayer、用最小 `startup.tjs` 启动 KrKr2 窗口、读 `G_PluginLog` 渲染日志，以及跑 Catch2 离屏回归。
 
 ---
 
@@ -43,22 +43,28 @@ cmake --build out/macos/debug --target krkr2 motionplayer-dll
 - 可执行：`out/macos/debug/bin/krkr2/krkr2.app/Contents/MacOS/krkr2`
 - 单测：`out/macos/debug/tests/unit-tests/plugins/motionplayer-dll`
 
-**调试宏（CMake，可选）：**
+**调试开关（运行时环境变量，无需重编）：**
+
+本仓库 `cpp/plugins/motionplayer/` 只识别三个环境变量开关，**没有** `EMOTE_DRAW_DEBUG*`
+系列编译宏，也没有 `EmoteDrawDebug.h`：
+
+| 变量 | 含义 |
+|---|---|
+| `KRKR2_MOTION_DEBUG_RECT=1` | 详细路由/渲染项/裁剪日志，**并往 Layer 主图像写 240×240 红块**（会污染截图） |
+| `KRKR2_MOTION_DISABLE_CHILD_MERGE=1` | 关闭 `nodeType` 3/4 子 motion 合并，用于 A/B 复现旧行为 |
+| `KRKR2_MOTION_DUMP_PARAMS=1` | 转储参数表条目 |
+
+用法：
 
 ```bash
-# 屏幕中心网格贴 icon，忽略人物矩阵（验证贴图/合成）
-cmake --preset="MacOS Debug Config" \
-  -DEMOTE_DRAW_DEBUG_CENTER=1
-cmake --build out/macos/debug --target krkr2
+KRKR2_MOTION_DEBUG_RECT=1 ./out/macos/debug/bin/krkr2/krkr2.app/Contents/MacOS/krkr2
 ```
 
-| 宏 | 默认 | 含义 |
-|----|------|------|
-| `EMOTE_DRAW_DEBUG` | `1`（`EmoteDrawDebug.h`） | 每帧 `EmoteDrawDbg summary` / `sampleIcon` / `HINT` |
-| `EMOTE_DRAW_DEBUG_CENTER` | `0` | 居中网格贴片，跳过离屏 composite |
-| `EMOTE_DRAW_DEBUG_SOLID` | `0` | CENTER 模式下用 `Fill` 色块代替贴图 |
+日志经 `G_PluginLog` 输出。字段与判读见
+[`MOTIONPLAYER_DRAW_VISIBILITY.md`](MOTIONPLAYER_DRAW_VISIBILITY.md) §3。
 
-关闭日志：在 `motionplayer/CMakeLists.txt` 或本地 cache 中对 `motionplayer` 增加 `EMOTE_DRAW_DEBUG=0`。
+> 旧版本文要求用 `-DEMOTE_DRAW_DEBUG_CENTER=1` 等 CMake 选项开启居中贴片探针，
+> 该功能对应上游 sdl3 参考实现，本仓库未移植，不要据此改 CMake。
 
 ---
 
@@ -72,7 +78,7 @@ cd /path/to/krkr2
 ./tests/test_files/render/run.sh run      # 前台跑窗口，日志 → krkr_render.log
 ./tests/test_files/render/run.sh run-bg   # 后台 8s 后 kill（CI/快速采样）
 ./tests/test_files/render/run.sh test     # motionplayer-dll 离屏回归
-./tests/test_files/render/run.sh center   # 以 EMOTE_DRAW_DEBUG_CENTER=1 重配并 run
+./tests/test_files/render/run.sh test    # 离屏回归；调试时另设 KRKR2_MOTION_DEBUG_RECT=1
 ```
 
 环境变量（可选）：
@@ -101,23 +107,20 @@ cd tests/test_files/render && /path/to/krkr2.app/Contents/MacOS/krkr2 \
 
 ### 3.3 日志里看什么
 
-首帧或每 60 帧会打印（`EmoteDrawDebug.cpp`）：
-
-```
-EmoteDrawDbg summary: offscreen=... layer=... drawLim=... progressLimMax=... limMismatch=... alphaSamples~=... iconTry=... iconDrawn=...
-EmoteDrawDbg sampleIcon[...]: surf=... tri=(...)(...)(...) scale=... dataAlpha~=... texAlpha~=...
-EmoteDrawDbg HINT: ...
-```
+开启 `KRKR2_MOTION_DEBUG_RECT=1` 后，`PlayerRenderItems.cpp` / `PlayerRenderTargets.cpp` /
+`PlayerDrawDispatch.cpp` 会经 `G_PluginLog` 输出渲染项数量、画布尺寸、裁剪拒绝原因与源缺失键。
+**注意同一开关还会向 Layer 主图像画 240×240 红块**，截图对比前必须关闭。
 
 | 现象 | 建议 |
 |------|------|
-| `alphaSamples~=0` 且 `iconDrawn>0` | 三角形在 `drawLim` 外，或 `AffineBlt`/`hda`、composite 问题 → §4 |
-| `limMismatch=1` | `progress` 见过 blank 大 lim（如 1830×1800），绘制用 Layer 1280×720 → 矩阵文档 |
-| `tri` 负坐标或远大于 `drawLim` | `patchTransforms` 顺序 / `evaluatePatchPosition` / 未 `rebuildMotionRenderMethod` |
-| `EMOTE_DRAW_DEBUG_CENTER=1` 后 `alphaSamples~>0` | 贴图与 Layer 合成 OK，问题在 tess 矩阵链 |
-| `CENTER` 红条不见 | Layer 未合成到屏幕，与 Emote 无关 |
+| 渲染项为 0 | 子 motion 合并是否被关掉（`KRKR2_MOTION_DISABLE_CHILD_MERGE`）→ §2.7.2 |
+| paintBox 全为 `[1,1,-1,-1]` | 逐项判空导致无子层 → 同上 |
+| 三角形远大于画布 | `drawAffineMatrix` 取逆方式、`patchTransforms` 顺序 → 矩阵文档 |
+| 画布尺寸与预期不符 | 先查 `queryLayerCanvasSize`，取不到才回退 `activeMotion` 尺寸 |
+| 透明底什么都看不见 | `AffineBlt` 的 `hda`；`Fill(0)` 后须 `hda=false` |
+| 画面出现红色方块 | 这是 `KRKR2_MOTION_DEBUG_RECT` 本身的效果，不是渲染错误 |
 
-更全字段表见 [`MOTIONPLAYER_DRAW_VISIBILITY.md` §3](MOTIONPLAYER_DRAW_VISIBILITY.md)。
+更全说明见 [`MOTIONPLAYER_DRAW_VISIBILITY.md` §3](MOTIONPLAYER_DRAW_VISIBILITY.md)。
 
 ### 3.4 与正式游戏脚本的差异
 
@@ -125,7 +128,7 @@ EmoteDrawDbg HINT: ...
 
 1. `player.progress(dt)`
 2. `player.setDrawAffineTranslateMatrix(1,0,0,1,0,0)`（或脚本实际仿射）
-3. `player.draw(adaptor)` — C++ 内会在 `draw` 里 `rebuildMotionRenderMethod()`（见 `emoteplayerclass.cpp`）
+3. `player.draw(adaptor)` — C++ 内 `PlayerDrawDispatch` 会重建渲染项并应用 `drawAffineMatrix`
 
 ---
 
@@ -155,19 +158,19 @@ out/macos/debug/tests/unit-tests/plugins/motionplayer-dll \
 
 ```mermaid
 flowchart TD
-    A[编译 Debug + EMOTE_DRAW_DEBUG=1] --> B{run.sh test 通过?}
-    B -->|是| C[run.sh run 看窗口]
-    B -->|否| D[读 sampleIcon tri / scale]
-    D --> E{CENTER=1 有 alpha?}
-    E -->|是| F[查 patchTransforms / evaluatePatchPosition / composite]
-    E -->|否| G[查 upload BGRA / AffineBlt triClip / hda]
-    C --> H{alphaSamples>0?}
+    A[编译 Debug] --> B{run.sh test 通过?}
+    B -->|是| C[run.sh run 看窗口 + KRKR2_MOTION_DEBUG_RECT=1]
+    B -->|否| D[查渲染项数量与 paintBox]
+    D --> E{渲染项为 0 或被裁空?}
+    E -->|是| F[查子 motion 合并 / buildSourceCandidates]
+    E -->|否| G[查 drawAffineMatrix 取逆 / AffineBlt hda]
+    C --> H{画面有东西?}
     H -->|否| D
 ```
 
 1. **单测** — 固定 800×1080、无 Layer 仿射，最快回归 tess。  
-2. **CENTER 模式** — 隔离矩阵。  
-3. **render 窗口** — 1280×720、`EmotePlayer` 离屏 + identity composite。  
+2. **离屏 + 红块** — 用 `KRKR2_MOTION_DEBUG_RECT=1` 区分「离屏没画」与「画了没合成」。
+3. **render 窗口** — 1280×720、`EmotePlayer` 离屏绘制。  
 4. **游戏 Affine 链** — `MOTIONPLAYER_MATRIX_PIPELINE.md` § AffineSourceMotion。
 
 ---
@@ -183,7 +186,7 @@ flowchart TD
 
 ## 7. 相关文档
 
-完整索引见 **[`README.md`](README.md)**。常用：`MOTIONPLAYER_DRAW_VISIBILITY.md`、`MOTIONPLAYER_MATRIX_PIPELINE.md`、`sdl3/` 参考实现。
+完整索引见 **[`README.md`](README.md)**。常用：`MOTIONPLAYER_DRAW_VISIBILITY.md`、`MOTIONPLAYER_MATRIX_PIPELINE.md`；上游参考源码在 `out/upstream/krkrsdl3/plugins/emoteplayer/`（本地检出，不入库）。
 
 ---
 
@@ -195,14 +198,14 @@ A: 修改 `startup.tjs` 的 `kPsbPath` 为本地绝对路径。
 **Q: 窗口一闪就关 / 只一帧**  
 A: 启用 `Timer`（`startup.tjs` 底部注释块）并保留 `global.__emoteTestWin` 等防 GC。
 
-**Q: 日志没有 `EmoteDrawDbg`**  
-A: 确认链接的是刚编译的 `motionplayer`，且 `EMOTE_DRAW_DEBUG` 非 0。
+**Q: 开了 `KRKR2_MOTION_DEBUG_RECT=1` 却没看到日志**  
+A: 确认链接的是刚编译的 `motionplayer`，且该变量在启动进程的环境里确实存在（Windows 用 `$env:KRKR2_MOTION_DEBUG_RECT=1`）。
 
 **Q: `create motionWorkLayer failed`**  
 A: 无 `Motion.Player` 工作层时可能出现，最小 Emote 测试通常可忽略。
 
 **Q: 单测与窗口结论不一致**  
-A: 单测直接 `drawToBitmap`，`lim` = PSB `screenSize`（800×1080），不经 `compositeBitmapToLayer`。窗口路径：tess 在 screenSize 离屏（`model` 根栈），Layer 1280×720 由 `_affineTrans` 在 composite 阶段映射。
+A: 单测直接 `drawToBitmap`，`lim` = PSB `screenSize`（800×1080）；窗口路径的画布取自目标 Layer（`queryLayerCanvasSize`，取不到才回退 `activeMotion` 尺寸），仿射在逐顶点阶段应用。
 
 ---
 

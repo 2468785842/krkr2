@@ -1,15 +1,25 @@
 # MotionPlayer 矩阵与坐标变换管线（TVP 实现）
 
 > **文档索引：** [`README.md`](README.md)  
-> 权威对照：`docs/sdl3/emotefile.cpp`（GPU tessellation）、`docs/sdl3/emoteplayerclass.cpp`（Player / FBO）  
-> TVP 实现：`emoteplayerclass.cpp`、`EmoteNode.cpp`、`EmoteInternal.cpp`、`EmoteTVPRenderer.cpp`  
+> 上游对照源码（不在本仓库，位于工作区 `out/upstream/krkrsdl3/plugins/emoteplayer/`）：`emotefile.cpp`（GPU tessellation）、`emoteplayerclass.cpp`（Player / FBO）  
+> **本仓库实现**：`PlayerDrawDispatch.cpp`、`PlayerRenderItems.cpp`、`PlayerRenderTargets.cpp`、`RuntimeSupport.*`、`PrivateMotionGLL.cpp`  
 > 脚本入口：`data/system/AffineSourceMotion.tjs` → `drawAffine`  
 > **TVP 坐标系 / 仿射防踩坑：** [`MOTIONPLAYER_TVP_COORDINATES.md`](MOTIONPLAYER_TVP_COORDINATES.md)  
 > **贴图在世界坐标中的定位（PSB 字段 + progress 实现）：** [`MOTIONPLAYER_TEXTURE_WORLD_COORDS.md`](MOTIONPLAYER_TEXTURE_WORLD_COORDS.md)
+>
+> **阅读约定：** 本文 §3–§5 中带 `emoteplayerclass.cpp` / `emotenode` / `EmoteDrawDbg` 等
+> 名字的段落描述的是**上游 sdl3 参考实现的内部结构**，用于对照算法，不对应本仓库的类名
+> 或可调用函数。本仓库对应的落点见上文「本仓库实现」一行。
 
-**路线 A（2026-06-08）：** TVP 与 SDL3 对齐 — `_limitArea` = Layer 尺寸、tess 根 `_affineTrans * model`、离屏 = Layer、`compositeBitmapToLayer` identity 1:1。下文 §1–§2 已按此更新；§4 旧「PSB 双阶段」描述若冲突，以路线 A 为准。
+**路线 A（2026-06-08）——已部分作废：** 原描述为「TVP 与 SDL3 对齐：`_limitArea` = Layer 尺寸、
+tess 根 `_affineTrans * model`、离屏 = Layer、`compositeBitmapToLayer` identity 1:1」。
+其中 **「`_limitArea` = Layer 尺寸」在本仓库仍然成立**（`PlayerRenderTargets.cpp:1290-1297`
+从 Layer 取画布、失败才回退 `activeMotion` 尺寸），但 `_affineTrans` 与
+`compositeBitmapToLayer` 在本仓库**并不存在**——本仓库走的是「仅逆 2×2 线性部分 →
+`drawAffineMatrix` → 逐顶点应用」（§4.2）。阅读 §4 时以上述现状为准，不要按路线 A
+去实现一个不存在的合成阶段。
 
-本文说明 **每一层坐标空间**、**每个函数的职责**、**矩阵如何叠乘**、**完整调用链**，以及如何用 `EmoteDrawDbg sampleIcon` 的 `tri` 判断问题落在哪一段。
+本文说明 **每一层坐标空间**、**每个函数的职责**、**矩阵如何叠乘**、**完整调用链**，以及如何用调试日志判断问题落在哪一段。
 
 ---
 
@@ -122,7 +132,11 @@ struct emoteRender {
 - `renderMethod[0]`：`EmotePlayer` 压入的根（`type=3`，`matTrans=model`）  
 - `renderMethod.back()`：最接近叶子，常含 `projection * … * model(icon)`
 
-### 3.3 `EmotePlayer` 侧矩阵
+### 3.3 上游 `EmotePlayer` 侧矩阵（sdl3 参考实现）
+
+> 下表描述**上游 sdl3** 的成员。本仓库没有 `_affineTrans` / `_limitArea` /
+> `compositeBitmapToLayer` 这些成员或函数（`cpp/` 中 0 命中）；本仓库对应的是
+> `_runtime->drawAffineMatrix` 与 §4.2 描述的逐顶点应用。
 
 | 成员 | 含义 |
 |------|------|
@@ -158,20 +172,40 @@ void EmotePlayer::updateTransMat() {
 
 ### 4.2 `setDrawAffineTranslateMatrix(a,b,c,d,tx,ty)`
 
-**功能**：保存 Kirikiri Layer 对单位正方形的仿射（见脚本 `transformArea(1,1)` 逆算的 6 参数）。矩阵语义与 TVP `t2DAffineMatrix` 一致，详见 [`MOTIONPLAYER_TVP_COORDINATES.md`](MOTIONPLAYER_TVP_COORDINATES.md) §4。
+**功能**：接收 Kirikiri Layer 对单位正方形的仿射（脚本 `drawAffine` 由 `transformAreaX/Y`
+逆算出的 6 参数）。
 
-脚本调用为 `setDrawAffineTranslateMatrix(a, c, b, d, tx, ty)`，故 C++ 形参 `(a,b,c,d)` 实际对应 `(m11, m21, m12, m22)`。
+> **本仓库实际行为与上游 sdl3 不同，以此为准。** 本仓库**不保存原样矩阵**，而是在
+> `PlayerDrawDispatch.cpp:61-77` 先把 2×2 线性部分**取逆**，平移 `m14/m24` **不逆**，
+> 结果存入 `_runtime->drawAffineMatrix`，再由 `PlayerRenderItems.cpp:408-413` 逐顶点应用。
+>
+> ```cpp
+> // PlayerDrawDispatch.cpp:68-77
+> const double det = matrix[0]*matrix[3] - matrix[1]*matrix[2];
+> if(std::fabs(det) > 1e-9) {
+>     const double a = matrix[0], b = matrix[1], c = matrix[2], d = matrix[3];
+>     matrix[0] =  d/det;  matrix[1] = -b/det;
+>     matrix[2] = -c/det;  matrix[3] =  a/det;
+> }
+> // matrix[4]/matrix[5]（平移）保持原值——它已经是屏幕锚点
+> nativeInstance->_runtime->drawAffineMatrix = matrix;
+> ```
 
-```cpp
-// TVP 像素：x' = a*x + c*y + tx,  y' = b*x + d*y + ty  （勿用 -b/-c OpenGL 写法）
-_affineTrans = glm::mat4(a, b, 0, 0,
-                         c, d, 0, 0,
-                         0, 0, 1, 0,
-                         tx, ty, 0, 1);
-// updateTransMat() 只刷新 model，不把 _affineTrans 写入 _renderMethod
-```
+**为什么只逆线性部分：** 渲染项生活在 **layer 空间**，而脚本交来的是
+**layer→screen** 的映射，插件必须把它撤掉。平移分量本身就是屏幕上的锚点位置，
+再逆一次会把立绘挪出 layer。早期把整个矩阵原样或整体取逆当作 model 使用时，
+stand zoom 表现为 **1.8×** 过大、头部跑出 layer；取逆线性部分后约回归
+`0.55 ≈ 1/1.8` 的正常比例（成因注释见 `PlayerDrawDispatch.cpp:61-67`）。
 
-**TVP 与 SDL3 差异**：SDL 在 GPU 根矩阵用 `_affineTrans * model`；TVP 须在离屏用 **仅 `model`** 走 tess/ortho，再在 `compositeBitmapToLayer` 对整张贴图做 Layer 仿射。TVP 底层虽为 OpenGL，但 `AffineBlt` 对外仍是 **左上原点、Y 向下** 的像素坐标（Y↔NDC 在 `RenderManager_ogl::OperateTriangles` 内完成）。
+**与参考脚本的已知差异（未定论）：** `AffineSourceMotion.tjs` 的 `revmtx` 是
+**连平移一起逆算**的（`revmtx.tx = (b*ty - tx*d)/det`、`revmtx.ty = (tx*c - a*ty)/det`）。
+本仓库只逆线性部分，两者在平移非零时并不等价，且 `tests/` 对
+`drawAffineMatrix` / `setDrawAffineTranslateMatrix` **无任何覆盖**。当前以
+「平移视为屏幕锚点」为准；若后续在非零 layer 原点 + 旋转场景发现错位，
+应以参考脚本的完整逆为对照重核此处。
+
+**注意术语：** 文档旧版引用的 `_affineTrans` 与 `compositeBitmapToLayer`
+在本仓库 `cpp/` 中**没有定义**，它们只存在于上游 sdl3 参考实现。
 
 ---
 
@@ -190,15 +224,33 @@ _currmotion->progress(tick, empty, _limitArea);
 
 ---
 
-### 4.4 `ResetDrawArea(layerW, layerH)`
+### 4.4 `ResetDrawArea(layerW, layerH)`（上游 sdl3）
 
-**功能**：记录 Layer 尺寸；`_limitArea` 与离屏 **保持 PSB `screenSize`**（与 SDL3 不同，见 [`MOTIONPLAYER_TVP_COORDINATES.md`](MOTIONPLAYER_TVP_COORDINATES.md) §7）。
+**功能**：记录 Layer 尺寸；`_limitArea` 与离屏 **保持 PSB `screenSize`**。
 
 ```cpp
 _layerWidth = layerW; _layerHeight = layerH;
 ensureLimitAreaFromFile();  // _limitArea / _width / _height ← screenSize
 updateTransMat();
 ```
+
+**本仓库的画布取自 Layer，不是 PSB screenSize。** `PlayerRenderTargets.cpp:1290-1297`
+先 `queryLayerCanvasSize()` 向目标 Layer 要尺寸，**取不到才**回退
+`activeMotion->width/height`：
+
+```cpp
+int canvasWidth = 0, canvasHeight = 0;
+if(!queryLayerCanvasSize(resolvedLayerObject, canvasWidth, canvasHeight) &&
+   _runtime->activeMotion) {
+    canvasWidth  = static_cast<int>(_runtime->activeMotion->width);
+    canvasHeight = static_cast<int>(_runtime->activeMotion->height);
+}
+```
+
+内部离屏沿用同一组 `canvasWidth/Height` 去 `SetSize`
+（`PrivateMotionGLL.cpp:947`；该处调试日志在 `:948`，`SetSize` 在 `:947`）。
+因此上文 §1 表格中「Draw 视口 `drawLim` = Layer 尺寸」对本仓库成立，
+「= PSB screenSize」只适用于上游 sdl3 与旧版路线 A 描述。
 
 ---
 
@@ -215,7 +267,9 @@ _currmotion->progress(0 or clockPassed, empty, _limitArea);
 
 ---
 
-### 4.6 `draw()` → `drawWithTVP()`
+### 4.6 `draw()` → `drawWithTVP()`（上游 sdl3）
+
+> 本仓库的绘制入口是 `PlayerDrawDispatch.cpp:125-339`，不走 `drawWithTVP`。
 
 ```cpp
 void EmotePlayer::draw(...) {
@@ -233,7 +287,11 @@ void EmotePlayer::drawWithTVP(layer) {
 
 ---
 
-### 4.7 `compositeBitmapToLayer(..., layerAffine)`
+### 4.7 `compositeBitmapToLayer(..., layerAffine)`（上游 sdl3）
+
+> **本仓库没有此函数**（`cpp/` 中 0 命中），也没有对应的「离屏整体 `AffineBlt` 到 Layer」阶段。
+> 本仓库把仿射在**逐顶点**阶段应用（`PlayerRenderItems.cpp:408-413`），因此
+> 下面的 `_affineTrans` 贴图合成模型请只作为 sdl3 的对照理解。
 
 **功能**：离屏整张贴到 Layer；用 `_affineTrans` 把离屏矩形 `(0,0)-(w,h)` 映射到 Layer 像素。
 
@@ -340,8 +398,8 @@ clipPoint = M[0] * M[1] * ... * M[n-1] * bezierPath(uv)
 
 ## 7. `evaluatePatchPosition` — CPU 版 tessEval
 
-**文件**：`EmoteInternal.cpp`  
-**对照**：`docs/sdl3/emotefile.cpp` tessEvaluationShader `main()`
+**本仓库落点**：`PlayerRenderItems.cpp` 的逐顶点变换（§4.2 末段）+ `PlayerRenderExecute.cpp`  
+**上游对照**：`out/upstream/krkrsdl3/plugins/emoteplayer/emotefile.cpp` tessEvaluationShader `main()`
 
 ### 7.1 算法（每层 surface）
 
@@ -463,15 +521,19 @@ inOffscreen=1  alphaSamples~ > 0
 | 文件 | 职责 |
 |------|------|
 | `data/system/AffineSourceMotion.tjs` | `drawAffine` 脚本顺序 |
-| `emoteplayerclass.cpp` | Player、离屏、合成、`rebuildMotionRenderMethod` |
-| `EmoteNode.cpp` | `progress` 建树、`drawPatchCommon` |
-| `EmoteInternal.cpp` | `evaluatePatchPosition` |
-| `EmoteTVPRenderer.cpp` | `clipToLayerPoint`、`affineTargetTriangle`、`AffineBlt` |
-| `EmoteDrawDebug.cpp` | `sampleIcon` / `tri` / `inOffscreen` 统计 |
-| `docs/sdl3/emotefile.cpp` | tessEval + draw uniform |
+| `PlayerDrawDispatch.cpp` | **本仓库**绘制入口、`drawAffineMatrix` 取逆（§4.2） |
+| `PlayerRenderItems.cpp` | **本仓库** `prepareRenderItems`、子 motion 合并、逐顶点应用仿射 |
+| `PlayerRenderTargets.cpp` | **本仓库**画布尺寸、SLA 子层、调试红块 |
+| `PlayerInternal.h` / `MotionNode.h` | **本仓库**节点模型、结构源判定 |
+| `RuntimeSupport.cpp` | **本仓库**通用运行时支撑与日志 |
+| `out/upstream/krkrsdl3/plugins/emoteplayer/emoteplayerclass.cpp` | 上游：Player、离屏、合成、`rebuildMotionRenderMethod`（本地检出，不入库） |
+| `out/upstream/krkrsdl3/plugins/emoteplayer/emotefile.cpp` | 上游：`progress` 建树、tessEval + draw uniform、`emotemotion::drawPatchCommon` |
 | [`MOTIONPLAYER_DRAW_VISIBILITY.md`](MOTIONPLAYER_DRAW_VISIBILITY.md) | 可见性、`hda`、离屏问题 |
 | [`MOTIONPLAYER_TVP_COORDINATES.md`](MOTIONPLAYER_TVP_COORDINATES.md) | TVP vs OpenGL 坐标、`t2DAffineMatrix`、常见矩阵错误 |
 | [`README.md`](README.md) | 文档索引 |
+
+> 旧版本文在此表列出的 `EmoteNode.cpp`、`EmoteInternal.cpp`、`EmoteTVPRenderer.cpp`、
+> `EmoteDrawDebug.cpp` **在本仓库中不存在**，已按实际文件替换。
 
 ---
 

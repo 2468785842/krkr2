@@ -287,7 +287,7 @@ namespace motion {
         auto &entries = _runtime->preparedRenderItems;
         const auto &nodes = _runtime->nodes;
         const auto motionPath = _runtime->activeMotion->path;
-        const bool emoteLikePrepare = detail::isEmoteLikeMotion(*_runtime);
+        bool emoteLikePrepare = detail::isEmoteLikeMotion(*_runtime);
         // 与 updateLayersPhase3_Visibility 一致：emote 须含 nodeType
         // 11（icon/口型）。
         const int bitmask = emoteLikePrepare ? 6153 : 6145;
@@ -329,8 +329,9 @@ namespace motion {
             }
         };
 
-        auto appendChildEntriesAtCurrentNode = [&](Player *child,
-                                                   bool nodePriorDraw) {
+        auto appendChildEntriesAtCurrentNode =
+            [&](Player *child, bool nodePriorDraw,
+                const detail::MotionNode &parentNode) {
             if(!child || !child->_runtime) {
                 return;
             }
@@ -346,6 +347,11 @@ namespace motion {
             child->_renderItemInheritedFlag18 =
                 _renderItemInheritedFlag18 || nodePriorDraw;
             const auto savedChildDrawAffine = child->_runtime->drawAffineMatrix;
+            // Child items are built in the child motion's own space. Composing
+            // the "motion/..." node's accumulated transform here was tried and
+            // pushed the head group further out (it is already folded into the
+            // child root), so the screen affine stays as-is until the child
+            // root transform is calibrated against the reference.
             child->_runtime->drawAffineMatrix = dam;
             child->_runtime->preparedRenderItems.clear();
             child->appendPreparedRenderItems();
@@ -361,6 +367,33 @@ namespace motion {
                 "appendPreparedRenderItems: merged {} child render items "
                 "(foreign nodeIndex space; 参考 sdl3 子 motion 独立渲染上下文)",
                 childEntries.size());
+            if(std::getenv("KRKR2_MOTION_DEBUG_RECT")) {
+                static int mergeLogged = 0;
+                if(mergeLogged < 40) {
+                    ++mergeLogged;
+                    const auto &childAcc =
+                        child->_runtime->nodes.empty()
+                        ? detail::MotionNode::AccumulatedState{}
+                        : child->_runtime->nodes[0].accumulated;
+                    const auto &first = childEntries.front();
+                    G_PluginLog.warn(
+                        "motion debug: merge nodeSrc={} nodePos=({:.1f},{:.1f}) "
+                        "nodeM=[{:.3f},{:.3f},{:.3f},{:.3f}] nodeScale=({:.3f},"
+                        "{:.3f}) childRootPos=({:.1f},{:.1f}) "
+                        "childRootM=[{:.3f},{:.3f},{:.3f},{:.3f}] n={} "
+                        "firstBox=[{:.1f},{:.1f},{:.1f},{:.1f}] firstSrc={}",
+                        parentNode.interpolatedCache.src.substr(0, 40),
+                        parentNode.accumulated.posX, parentNode.accumulated.posY,
+                        parentNode.accumulated.m11, parentNode.accumulated.m12,
+                        parentNode.accumulated.m21, parentNode.accumulated.m22,
+                        parentNode.accumulated.scaleX,
+                        parentNode.accumulated.scaleY, childAcc.posX,
+                        childAcc.posY, childAcc.m11, childAcc.m12, childAcc.m21,
+                        childAcc.m22, static_cast<int>(childEntries.size()),
+                        first.paintBox[0], first.paintBox[1], first.paintBox[2],
+                        first.paintBox[3], first.sourceKey.substr(0, 40));
+                }
+            }
             detail::logoChainTraceLogf(motionPath, "prepare.childMerge",
                                        "0x6C2334/0x6D4F00", _clampedEvalTime,
                                        "childMotionPath={} appendedAtNode={} "
@@ -505,18 +538,27 @@ namespace motion {
             if(!node.accumulated.active)
                 continue;
             if(!_preview) {
-                // sdl3: e-mote 单棵树 walk；不 libkrkr2 式 nodeType=3 子 Player
-                // prepare 合并（NEKOPARA 頭部変形基礎 会触发数百次子
-                // prepare）。
-                if(!emoteLikePrepare) {
+                // E-mote PSBs keep their image leaves in child motions:
+                // "motion/body_parts/..." is a nodeType 3 node whose child
+                // Player holds the icons. Skipping the merge (the earlier
+                // "single tree walk" reading of the sdl3 reference) left the
+                // list with structure nodes only, whose paint boxes are empty,
+                // so every item was clipped away and nothing drew.
+                // KRKR2_MOTION_DISABLE_CHILD_MERGE keeps the old behaviour for
+                // A/B runs.
+                static const bool mergeChildMotions =
+                    std::getenv("KRKR2_MOTION_DISABLE_CHILD_MERGE") == nullptr;
+                if(mergeChildMotions) {
                     if(node.nodeType == 3) {
                         appendChildEntriesAtCurrentNode(node.getChildPlayer(),
-                                                        node.priorDraw != 0);
+                                                        node.priorDraw != 0,
+                                                        node);
                     } else if(node.nodeType == 4) {
                         const int particleCount = node.getParticleCount();
                         for(int pi = 0; pi < particleCount; ++pi) {
                             appendChildEntriesAtCurrentNode(
-                                node.getParticleChild(pi), node.priorDraw != 0);
+                                node.getParticleChild(pi), node.priorDraw != 0,
+                                node);
                         }
                     }
                 }

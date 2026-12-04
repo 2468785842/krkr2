@@ -1,13 +1,25 @@
 # MotionPlayer 立绘不可见问题排查
 
-> **关联代码：** `EmoteDrawDebug.h` / `EmoteDrawDebug.cpp`  
+> **关联代码：** `PlayerRenderItems.cpp`（渲染项收集）、`PlayerRenderTargets.cpp`（画布与调试红块）、`PlayerDrawDispatch.cpp`（绘制入口）  
 > **架构说明：** [`MOTIONPLAYER_ARCHITECTURE.md`](MOTIONPLAYER_ARCHITECTURE.md)  
 > **文档索引：** [`README.md`](README.md)  
 > **API：** [`MOTIONPLAYER_API_GUIDE.md`](MOTIONPLAYER_API_GUIDE.md)  
 > **位置/仿射偏差（TVP vs OpenGL）：** [`MOTIONPLAYER_TVP_COORDINATES.md`](MOTIONPLAYER_TVP_COORDINATES.md)  
 > **编译 / 启动 / 日志 / 单测：** [`MOTIONPLAYER_RENDER_TEST.md`](MOTIONPLAYER_RENDER_TEST.md)
 
-**状态（2026-06-08）：** TVP **路线 A** — `_limitArea`=Layer 尺寸、tess 根 `_affineTrans*model`、离屏=Layer、`compositeBitmapToLayer` identity 1:1（对齐 SDL3 FBO 路径）。`EMOTE_DRAW_DEBUG_CENTER=1` 直绘 Layer 跳过 composite。
+**调试开关现状：全部是环境变量，不是编译宏。** 本仓库 `cpp/plugins/motionplayer/`
+只识别三个 `getenv` 开关（无 `EMOTE_DRAW_DEBUG` 之类编译期宏）：
+
+| 变量 | 作用 |
+|---|---|
+| `KRKR2_MOTION_DEBUG_RECT=1` | 详细日志 + **向 Layer 主图像写红块**（见 §2.7.2 警告） |
+| `KRKR2_MOTION_DISABLE_CHILD_MERGE=1` | 关闭子 motion 合并，复现 2026-12-04 之前的旧行为 |
+| `KRKR2_MOTION_DUMP_PARAMS=1` | 转储参数表 |
+
+旧版本本文描述的 `EMOTE_DRAW_DEBUG` / `EMOTE_DRAW_DEBUG_CENTER` /
+`EMOTE_DRAW_DEBUG_SOLID` 编译宏，以及 `EmoteDrawDebug.h`、`EmoteDrawDbg` 日志标签，
+**在本仓库中都不存在**（`cpp/` 与 `tests/` 均 0 命中）。它们属于上游 sdl3 参考实现
+（工作区 `out/upstream/krkrsdl3/plugins/emoteplayer/`），不要按本文旧版去改 CMake。
 
 ---
 
@@ -22,10 +34,11 @@
 绘制路径：
 
 ```
-progress()  →  emotenode 构建 renderMethod（矩阵 + opa）
-draw()      →  offscreen Fill(0)
-            →  drawToBitmap(offscreen, _limitArea)   // 固定 screenSize
-            →  compositeBitmapToLayer(layer)
+frameProgress / progress  →  节点树求值，构建渲染项（矩阵 + opa）
+draw()                    →  解析目标 Layer 画布尺寸（queryLayerCanvasSize，
+                              取不到才回退 activeMotion 尺寸）
+                          →  收集 preparedRenderItems（含子 motion 合并）
+                          →  逐顶点应用 drawAffineMatrix 后提交绘制
 ```
 
 红块若画在 **Layer 上**（绕过离屏），则会出现「有红块、无人」。
@@ -39,32 +52,32 @@ draw()      →  offscreen Fill(0)
 | 阶段 | `lim` 来源 |
 |------|------------|
 | `progress` | 沿树传递；`blank/1830:1800:…` 等可使子节点 `lim` 远大于 `screenSize` |
-| `drawToBitmap` | 始终使用 `_limitArea`（PSB `screenSize`，如 800×1080） |
+| 绘制 | 目标 Layer 尺寸（`queryLayerCanvasSize`），失败才回退 `activeMotion` 尺寸 |
 
-建树时 `glm::ortho` 可能按 **大 lim** 写入 `renderMethod.matTrans`；绘制时 `clipToLayerPoint` 按 **drawLim** 映射像素。三角形可能落在离屏外，`EmoteTVPRenderer` 中 `triClip` 为空时 **直接 return，不打日志**。
+建树时 `glm::ortho` 可能按 **大 lim** 写入 `renderMethod.matTrans`；绘制时 `clipToLayerPoint` 按 **画布尺寸** 映射像素。三角形可能落在离屏外，剪裁为空时直接 return。
 
-**调试日志：** `EmoteDrawDbg summary` 中 `limMismatch=1`、`progressLimMax` > `drawLim`。
+**调试：** 开 `KRKR2_MOTION_DEBUG_RECT=1` 后日志会打印画布尺寸与裁剪拒绝原因。
 
 ### 2.2 贴片被 clip / 非有限坐标跳过
 
-`EmoteTVPRenderer::drawPatchToBitmap` 在以下情况 return（开启调试后会记入 `patchSkip` 并可能打一条 `patch clip empty`）：
+`PlayerRenderExecute.cpp` / `PlayerRenderItems.cpp` 的绘制路径在以下情况跳过：
 
-- `opa <= 0` → `patchSkip[opa]`
-- 三角形非有限 → `patchSkip[nonFinite]`
-- 与 `targetClip` 无交 → `patchSkip[emptyClip]`
-- `renderMethod.size() > 64` → `patchSkip[surf]` + 原有 `render failed` 日志
+- `opa <= 0`
+- 三角形非有限（NaN/Inf）
+- 与目标 clip 无交
+- `renderMethod` 层数超限 → 原有 `render failed` 日志
 
-### 2.3 `renderMethod` 为空（未 progress 或 checkDrawStatus 失败）
+### 2.3 `renderMethod` 为空（未 progress 或类型判定失败）
 
-`drawToBitmap` 要求 `renderMethod.size() >= 1`。若本帧未 `progress`，或节点 `isNeedDraw == false`，记入 `skip[noMethod]` / `skip[needDraw]`。
+绘制要求 `renderMethod.size() >= 1`。若本帧未 `progress`，或节点 `isNeedDraw == false`，该节点不产生渲染项。
 
 ### 2.4 父层 `type == 2` 的 demux 分支无 projection
 
-`EmoteNode.cpp` 在上一栈项为 `type == 2` 时使用 `demuxMat * model`，**不**再乘 `projection`。与 `lim` 不匹配时矩阵可能错误，三角形飞出视口（仍可能无 error 日志）。
+矩阵栈在上一项为 `type == 2` 时使用 `demuxMat * model`，**不**再乘 `projection`。与 `lim` 不匹配时矩阵可能错误，三角形飞出视口（仍可能无 error 日志）。
 
 ### 2.5 透明度连乘为 0
 
-`drawPatchCommon` 中 `totalOpa` 为整条 `renderMethod` 的 `opa` 连乘。任一层接近 0 则 `patchSkip[opa]`。
+`totalOpa` 为整条 `renderMethod` 的 `opa` 连乘。任一层接近 0 则该贴片被跳过。
 
 ### 2.6 脚本仿射 / 缩放
 
@@ -75,90 +88,95 @@ draw()      →  offscreen Fill(0)
 
 **调试日志：** `playerScale`、`affineDet2x2`；`HINT` 在 det/scale 异常时打印。
 
-**位置「差很多」：** 优先查 [`MOTIONPLAYER_TVP_COORDINATES.md`](MOTIONPLAYER_TVP_COORDINATES.md) — TVP 上常见为 **`_affineTrans` 误乘入 `_renderMethod`**（Layer 坐标与 screenSize ortho 混用，`tri` 飞出数千像素），或 composite 误用 SDL3 负号矩阵。修复后：tess 仅 `model`，composite 用 t2DAffine 形式 `_affineTrans`。
+**位置「差很多」：** 优先查 [`MOTIONPLAYER_TVP_COORDINATES.md`](MOTIONPLAYER_TVP_COORDINATES.md) 与
+[MATRIX_PIPELINE §4.2](MOTIONPLAYER_MATRIX_PIPELINE.md) — 本仓库的典型成因是
+`drawAffineMatrix` 的取逆方式（只逆 2×2 线性部分、平移保留），或把 Layer 仿射
+重复乘进顶点变换，导致 `tri` 飞出数千像素。
 
 ### 2.7 仅 layout / motion 节点入栈，无 icon 绘制
 
 `drawToBitmap` 只绘制 `isIcon == true` 的叶子；`motion/…` 引用走子 `emotemotion`。若子树未展开到 icon，计数上 `iconTry=0`。
 
+### 2.7.1 `draw()` 直接抛异常（结构源被当文件）
+`blank/32:32:16:16` 这类结构源带参数冒号，若被交给 `TVPGetPlacedPath`，引擎会把
+`blank/32` 当介质名并抛 `Not supported media type`，异常从 `player.draw()` 冒到脚本，
+本轮渲染整帧中断——镜头、日志里只有一条 `affinesourcemotion.tjs` 脚本异常，
+看不出是“没画”还是“画了但透明”。2026-12-03 修复后结构源不再进入存储解析，
+判定见 `PlayerInternal.h` 的 `isStructuralSource()`，细节与复现见
+[`MOTIONPLAYER_TEXTURE_WORLD_COORDS.md`](MOTIONPLAYER_TEXTURE_WORLD_COORDS.md) §3.3。
+
+### 2.7.2 E-mote 子 motion 未合并 → 全部渲染项被裁剪
+
+`全体構造` 这类父 motion 只有结构节点，图标都在 `motion/body_parts/…`、
+`motion/head_parts/…` 引用的子 Player 里。`PlayerRenderItems.cpp` 曾对
+`isEmoteLikeMotion()` 为真的 PSB 跳过 `nodeType == 3` **与 `nodeType == 4`（粒子）**
+子项的合并，结果是渲染列表里 0 个图标项、所有 paintBox 都是 `[1,1,-1,-1]`，
+`computeAccurateSlaClipLike_0x6C9CA8` 逐项判空，一条子层都不创建。2026-12-04 起
+合并改为**默认执行**（仅 `_preview` 跳过），可用 `KRKR2_MOTION_DISABLE_CHILD_MERGE`
+复现旧行为。细节见
+[`.agents/notes/implemented/bug-fix/2026-12-04-motionplayer-child-motion-merge.md`](../../../../.agents/notes/implemented/bug-fix/2026-12-04-motionplayer-child-motion-merge.md)。
+
+> ⚠️ **`KRKR2_MOTION_DEBUG_RECT` 不只是日志。** 除打印路由、渲染项统计、裁剪拒绝原因
+> 和源缺失键之外，它还会**向目标 Layer 的主图像写入一块不透明红色方块**：
+> `PlayerRenderTargets.cpp:34-68` 的 `paintDebugRectIfRequested` 取
+> `GetMainImagePixelBufferForWrite()`，按 4 字节 BGRA 写
+> `min(240,w) × min(240,h)` 个像素并 `Update(false)`；调用点在 `:1340`、`:1627`。
+> 用于截图对比或 A/B 时必须关闭，否则红块本身会污染画面，也会掩盖「是否真的画了东西」。
+> 该函数按 `row[x*4 + 0..3]` 写死 4 字节像素布局，非 BGRA 后端未经验证。
+
 ### 2.8 其它（解析层已排除后）
 
 - `transformOrder` 未实现 → 姿态错误，不一定出屏  
 - `zcc`/`ccc` 曲线未参与插值 → 变形错误，少见整人消失  
-- Stencil 依赖 `maskLayer`，当前 `drawWithTVP` 传 `nullptr`，个别资源可能异常  
+- Stencil 依赖 `maskLayer`，当前实现常传 `nullptr`，个别资源可能异常  
 
 ---
 
-## 3. 调试日志用法
+## 3. 调试手段（本仓库实际可用的）
 
 ### 3.1 开关
 
-默认 **开启**（`EmoteDrawDebug.h`）：
+**全部是运行时环境变量，无需重新编译。** 本仓库只有三个：
 
-```cpp
-#ifndef EMOTE_DRAW_DEBUG
-#define EMOTE_DRAW_DEBUG 1
-#endif
-```
+| 变量 | 作用 | 落点 |
+|---|---|---|
+| `KRKR2_MOTION_DEBUG_RECT=1` | 详细路由/渲染项/裁剪日志，**并在 Layer 主图像上画 240×240 红块** | `PlayerRenderTargets.cpp:34-68` |
+| `KRKR2_MOTION_DISABLE_CHILD_MERGE=1` | 关闭 `nodeType` 3/4 子 motion 合并，用于复现旧行为 A/B | `PlayerRenderItems.cpp:549-564` |
+| `KRKR2_MOTION_DUMP_PARAMS=1` | 转储参数表条目 | 参数加载路径 |
 
-编译前改为 `EMOTE_DRAW_DEBUG=0` 可关闭。或在 CMake 中加：
+日志走 `G_PluginLog`（spdlog），统一带 `motion=` 前缀或动作标记（如
+`draw.renderToCanvas`、`setDrawAffine`、`0x6D4F14` 这类上游地址标记），
+用 `0x` 地址串可快速定位到对应函数。
 
-```cmake
-target_compile_definitions(motionplayer PRIVATE EMOTE_DRAW_DEBUG=0)
-```
+> ⚠️ 开 `KRKR2_MOTION_DEBUG_RECT` 做截图或 A/B 前务必关闭：红块会污染画面，
+> 也会掩盖「是否真的画了东西」的判断（详见 §2.7.2）。
 
-**居中贴片（矩阵隔离，默认关）：** `EMOTE_DRAW_DEBUG_CENTER=1`（须同时 `EMOTE_DRAW_DEBUG=1`）。开启后 `drawWithTVP` **直绘 Layer `MainImage`**（跳过离屏 + composite），在 Layer 中心网格排 icon（与人物矩阵无关）；顶部红条探针仍绘制。**须对 `AffineBlt` 使用 `triClip`**。仅排查用。开启：
+### 3.2 该看什么
 
-```cmake
-target_compile_definitions(motionplayer PRIVATE EMOTE_DRAW_DEBUG_CENTER=0)
-```
+| 现象 | 先查 |
+|---|---|
+| 完全没画出来 | `PlayerRenderItems.cpp` 的渲染项数量；`preparedRenderItems` 是否为空 → 见 §2.7.2 子 motion 合并 |
+| 渲染项有但被裁光 | paintBox 是否为 `[1,1,-1,-1]`；`computeAccurateSlaClipLike_0x6C9CA8` 的逐项判空 |
+| 立绘过大/过小、头部出框 | `drawAffineMatrix` 的取逆方式（`PlayerDrawDispatch.cpp:61-77`），见 [MATRIX_PIPELINE §4.2](MOTIONPLAYER_MATRIX_PIPELINE.md) |
+| 五官缺失 | 参数表来源 clip（[HEAD_FACE_FIX §2.4](MOTIONPLAYER_HEAD_FACE_FIX.md)）、`motion/face_parts/*` 子节点 `parameterize` 越界 |
+| 五官/身体整体漂移 | 参数表是否误取 `頭部変形基礎`（15 条）而非 active clip（9 条） |
+| 透明底上什么都不显示 | `AffineBlt` 的 `hda` 参数；`Fill(0)` 后须 `hda=false` |
+| 脚本侧静默异常 | `AffineSourceMotion.drawAffine` 日志；结构源被当文件名 → 见 §2.7 与 [TEXTURE_WORLD_COORDS §3.3](MOTIONPLAYER_TEXTURE_WORLD_COORDS.md) |
 
-**顶部红条探针：** CENTER 模式下在屏幕顶部中央画不透明 `Fill(0xFFFF0000)` 矩形。若红条可见、icon 不可见 → 贴图或 `readIconTobuffer`；若红条也不可见 → Layer 未参与屏幕合成。
+### 3.3 上游 `EmoteDrawDbg` 日志（仅作对照）
 
-**目标 alpha（2026-06-01）：** 离屏/MainImage 先 `Fill(0)` 全透明后，`AffineBlt` 须 **`hda=false`**（与 `tTJSNI_BaseLayer::AffineCopy` 在 `dfAlpha` 下一致）。`hda=true` 且 `opa=255` 走 `TVPCopyColor`，**保留目标 alpha**，透明底上贴图后仍全透明。日志 `iconDrawn>0`、`texAlpha~>0` 但 `alphaSamples~` 很少时优先查此项。
-
-**纯色块（无贴图）：** `EMOTE_DRAW_DEBUG_SOLID=1` 时用 `Fill` 画彩色方块代替 `AffineBlt`，验证 blit 以外路径。
-
-### 3.2 每帧输出（`Emote draw` 一次）
-
-标签 **`EmoteDrawDbg summary`**，字段含义：
-
-| 字段 | 含义 |
-|------|------|
-| `offscreen` / `layer` | 离屏与 Layer 尺寸 |
-| `drawLim` | `drawToBitmap` 使用的 `_limitArea` |
-| `progressLimMax` | 本帧 `progress` 见到的最大 lim |
-| `drawViewport` / `drawVpActive` | 本帧记录的 drawLim（≈ screenSize）；**仅** `clipToLayerPoint` 参考；icon `ortho` 用 progress `lim` |
-| `limMismatch` | progress lim 大于 draw lim |
-| `sampleIcon` `src` / `triBBox` / `scale` | 源 icon 像素 vs 目标三角包围盒；`scale` 远小于 1 为矩阵缩放塌缩 |
-| `worstScaleIcon` | 本帧 `min(scaleX,scaleY)` 最小的 icon |
-| `alphaSamples~` | 离屏上非透明采样数（`iTVPBaseBitmap::GetScanLine` 步进扫描，近似） |
-| `playerScale` | `currZx` / `currZy` |
-| `affineDet2x2` | 脚本仿射 2×2 行列式 |
-| `iconTry` / `iconDrawn` | 尝试贴片次数 / 实际进入 blit 次数 |
-| `skip[...]` | 节点级跳过统计 |
-| `patchSkip[...]` | 贴片级跳过统计 |
-
-**`EmoteDrawDbg sampleIcon[...]`**：本帧 **`texAlpha~` 最大** 的 icon 样本（非遍历顺序第一个）的 `totalOpa`、三角形顶点、`dataAlpha~` / `texAlpha~`、`colorType`、`inOffscreen`。
-
-**`EmoteDrawDbg HINT`**：根据统计给出的简短结论。
-
-### 3.3 如何读结果
-
-| 观察 | 可能结论 |
-|------|----------|
-| `alphaSamples~=0` 且 `iconTry>0` | 三角在屏外、opa=0、lim 不一致，或 **`hda=true` 保留透明底 alpha**（§8） |
-| `texAlpha~>0` 且 `alphaSamples~` 很少 | **优先查 `AffineBlt` 的 `hda=false`**（§8） |
-| `limMismatch=1` | 优先查 §2.1 |
-| `patchSkip[clip]` 很高 | 坐标/矩阵问题 |
-| `patchSkip[opa]` 很高 | 检查帧 opa 与 renderMethod 连乘 |
-| `skip[noMethod]` 很高 | 未调 `progress` 或顺序错误 |
-| `iconTry=0` | 树未走到 icon（play/chara/motion 或子 motion 路径） |
-| `affineDet2x2≈0` 或 `playerScale` 极小 | 查脚本 AffineSourceMotion |
-
+上游 sdl3 参考实现（工作区 `out/upstream/krkrsdl3/plugins/emoteplayer/`）有一套
+`EmoteDrawDbg summary` / `sampleIcon` / `HINT` 日志与若干 `EMOTE_DRAW_DEBUG*` 编译宏。
+**这些在本仓库不存在**，无法照搬其字段名去 grep 日志。若需要同等观测，请在
+`PlayerRenderItems.cpp` / `PlayerRenderTargets.cpp` 现有 `G_PluginLog` 调用处临时增补，
+或在 `KRKR2_MOTION_DEBUG_RECT` 分支里扩展输出。
 ---
 
-## 4. 实机日志样例（2026-06-01）
+## 4. 历史日志样例（上游 sdl3，2026-06-01）
+
+> ⚠️ **本节的 `EmoteDrawDbg` 输出来自上游 sdl3 参考实现的调试构建，本仓库不会产生这些
+> 日志标签**（见 §3.3）。保留它是为了说明「矩阵重复叠乘会把顶点甩出离屏区域」这一
+> 历史诊断结论；在当前仓库复现同类问题时，请用 §3.1 的环境变量与 `G_PluginLog` 观测。
 
 典型「有人尝试画、离屏仍空」（**2026-06-08 前**：Layer 仿射误入 tess）：
 
@@ -176,17 +194,17 @@ EmoteDrawDbg sampleIcon[■後髪]: surf=8 totalOpa=1.0
 | `totalOpa=1` 仍 `alphaSamples~=0` | 多半在离屏外被 clip；或 GPU 离屏 `GetScanLine` 读不到 |
 | `progressLimMax=0`（旧版） | `draw` 开始时 `reset()` 抹掉同帧 `progress` 统计；已改为跨 `progress`→`draw` 保留 |
 
-**与 `docs/sdl3/emotefile.cpp` 对齐的修复：**
+**与上游 `out/upstream/krkrsdl3/plugins/emoteplayer/emotefile.cpp` 对齐的修复：**
 
 1. **progress**：`glm::ortho(-lim.originX, lim.width - lim.originX, …)`，用当前 progress 的 `lim`，**不要** `limToScreen` / `screenLim` 乘到矩阵上。  
 2. **demux（父 type==2）**：`emt.matTrans = demuxMat * model`，**不加** `projection`（SDL3 第 1696 行）。  
 3. **draw**：全栈 `surfaceCount` + `evaluatePatchPosition` 层间 UV 交换，**不要**折叠成 `surf=1`。  
-4. **clipToLayerPoint**：`lim` = 离屏视口 `_limitArea`（800×1080），对应 SDL3 `glViewport(0,0,lim.width,lim.height)`。  
-5. **drawPatchCommon 矩阵顺序**（TVP，2026-06-01 修正）：`patchTransforms[i]=renderMethod[surfaceCount-1-i]`，与 SDL3 逆序一致。
+4. **clipToLayerPoint**：`lim` = 目标 Layer 的画布尺寸（`queryLayerCanvasSize`，取不到才回退 `activeMotion` 尺寸），对应上游 `glViewport(0,0,lim.width,lim.height)`。
+5. **矩阵顺序**（2026-06-01 修正）：`patchTransforms[i] = renderMethod[surfaceCount-1-i]`，与上游 SDL3 逆序一致。
 
-6. **projection**（2026-06-08）：icon 须 `ortho(progress lim)`，**勿** `projectionLimForDraw` 强制 `ortho(screenSize)`；clip 仍用 `_limitArea`。后者会使 layout 世界坐标与投影尺子不一致，`triBBox << src` 且 `tri` 飞出 ±5000。
+6. **projection**（2026-06-08）：icon 须 `ortho(progress lim)`，**勿**强制 `ortho(screenSize)`；clip 用画布尺寸。后者会使 layout 世界坐标与投影尺子不一致，包围盒远小于源图且 `tri` 飞出 ±5000。
 
-`limMismatch=1` 在 SDL3 下也正常；NDC 与 `clipToLayerPoint(drawLim)` 独立，与 progress `lim` 可不同。
+`limMismatch` 属正常现象；NDC 与 `clipToLayerPoint(画布)` 独立，与 progress `lim` 可不同。
 
 **错误尝试（已回退）：** `limToScreen` 叠在矩阵上；`projectionLimForDraw` 强制 drawViewport 作 ortho。
 
@@ -197,8 +215,8 @@ EmoteDrawDbg sampleIcon[■後髪]: surf=8 totalOpa=1.0
 ## 5. 建议修复方向（其它仍不可见场景）
 
 1. **脚本隔离：** `setScale(1)`、固定 `setCoord`、暂时禁用 `setDrawAffineTranslateMatrix`。  
-2. **矩阵 / lim：** §2.1、`drawPatchCommon` 正序、`progress` ortho 与 SDL3 一致（§4）。  
-3. **合成路径：** `alphaSamples~>0` 后查 `compositeBitmapToLayer`、Layer 透明度。  
+2. **矩阵 / lim：** §2.1、矩阵栈顺序、`progress` 的 ortho 与上游一致（§4）。  
+3. **合成路径：** 确认有非透明像素后，查 Layer 透明度与 `AffineBlt` 的 `hda`。  
 4. **TODO API：** `setTimelineBlendRatio` / `startWind` 未实现，影响表情/风，一般不是整人消失主因。
 
 ---
@@ -207,18 +225,22 @@ EmoteDrawDbg sampleIcon[■後髪]: surf=8 totalOpa=1.0
 
 | 文件 | 作用 |
 |------|------|
-| `emoteplayerclass.cpp` | `drawWithTVP`、离屏、`compositeBitmapToLayer`、调试帧首尾 |
-| `EmoteNode.cpp` | `progress` / `drawPatchCommon` / 节点 skip 统计 |
-| `EmoteTVPRenderer.cpp` | 三角形 clip、opa、sampleIcon |
-| `EmoteDrawDebug.cpp` | 汇总日志与 HINT |
+| `PlayerDrawDispatch.cpp` | 绘制入口、`drawAffineMatrix` 取逆、日志 |
+| `PlayerRenderItems.cpp` | `prepareRenderItems`、子 motion 合并、逐顶点应用仿射 |
+| `PlayerRenderTargets.cpp` | 画布尺寸、SLA 子层、**调试红块**（`KRKR2_MOTION_DEBUG_RECT`） |
+| `PlayerRenderExecute.cpp` | 实际提交绘制 |
+| `PrivateMotionGLL.cpp` | SLA 私有 Layer、`SetSize` |
 | `data/system/AffineSourceMotion.tjs` | `setScale` / 仿射 / `progress`+`draw` 调用顺序 |
+
+> 旧版本文在此表列出的 `emoteplayerclass.cpp`、`EmoteNode.cpp`、`EmoteTVPRenderer.cpp`、
+> `EmoteDrawDebug.cpp` 属上游 sdl3 参考实现，本仓库不存在。
 
 ---
 
 ## 7. 维护
 
 - 问题类型或日志字段变化时，同步更新本文与 `MOTIONPLAYER_ARCHITECTURE.md` §8。  
-- 生产构建建议：`EMOTE_DRAW_DEBUG=0`、`EMOTE_DRAW_DEBUG_CENTER=0`。
+- 本仓库无编译期调试宏；排查结束记得清除 `KRKR2_MOTION_DEBUG_RECT` 等环境变量。
 
 ---
 
@@ -226,7 +248,7 @@ EmoteDrawDbg sampleIcon[■後髪]: surf=8 totalOpa=1.0
 
 ### 8.1 最终根因（一行代码语义）
 
-`EmoteTVPRenderer` / `compositeBitmapToLayer` 在透明底（`Fill(0)`）上调用 `AffineBlt` 时使用了 **`hda=true`**。
+绘制路径在透明底（`Fill(0)`）上调用 `AffineBlt` 时若使用 **`hda=true`**，就会出现这个现象。
 
 TVP 中 `hda` = **hold destination alpha**（保留目标 alpha）。`bmCopy` + `opa=255` + `hda=true` 走 `TVPCopyColor`，只拷贝 RGB，**不覆盖目标 alpha**（`cpp/core/visual/gl/blend_functor_c.h` 的 `color_copy_functor`：`d & 0xff000000` + `s & 0x00ffffff`）。
 
@@ -283,16 +305,15 @@ summary: iconTry=26 iconDrawn=26 alphaSamples~=40
 
 根因本质是 **未对照 `LayerIntf.cpp` 的 `AffineCopy(dfAlpha)`**，而不是 PSB 或矩阵 alone。调试框架的价值在于把问题收敛到「贴图有、屏上无」；最后一跳应对照 TVP 文档/引擎既有 Layer 路径。
 
-### 8.5 验证通过后的开关
+### 8.5 验证通过后
 
-```cmake
-target_compile_definitions(motionplayer PRIVATE
-    EMOTE_DRAW_DEBUG=0
-    EMOTE_DRAW_DEBUG_CENTER=0
-)
+本仓库没有编译期调试宏，验证完把环境变量去掉即可：
+
+```bash
+unset KRKR2_MOTION_DEBUG_RECT      # 否则红块会留在画面上
 ```
 
-恢复 **`drawWithTVP` 离屏 + `compositeBitmapToLayer`** 正常人物坐标；若位置仍偏，再查 §2.1 lim / 脚本仿射，与本次透明底 bug 无关。
+若位置仍偏，再查 §2.1 的 lim 与脚本仿射，与本次透明底 bug 无关。
 
 ### 8.6 Bezier 网格与 TVP 软件渲染（卡死 / OpenCV）
 
@@ -303,7 +324,7 @@ target_compile_definitions(motionplayer PRIVATE
 - SDL3 用 **GPU tessellation** 一次绘制；TVP 路径对每个 mesh cell 做 **2 次** `AffineBlt`，非轴对齐四边形走 **OpenCV 透视**。一帧数十 icon × 每 icon 数十 cell → **数千次 warp**，macOS 上表现为卡死或 NEON 内崩溃。
 - 与 §8.6 旧述 `triClip`/`destrect` 不一致、退化三角等问题叠加时更易崩。
 
-**当前策略（`EmoteTVPRenderer.cpp`）：**
+**当前策略（`PlayerRenderExecute.cpp` / `PlayerRenderItems.cpp`）：**
 
 - 默认 **`kEnableCpuBezierMesh = false`**：有 `controlPts` 的变形仍经 **`evaluatePatchPosition` 全栈** 算三角顶点，但只打 **1 次** `affineTargetTriangle` 仿射（与无 mesh 的 icon 相同次数级）。
 - 内部细分网格代码保留，仅当显式改 `kEnableCpuBezierMesh` 为 `true` 时启用（调试用，生产勿开）。

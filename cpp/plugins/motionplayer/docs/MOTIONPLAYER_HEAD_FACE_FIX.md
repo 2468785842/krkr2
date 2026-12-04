@@ -99,7 +99,22 @@ flowchart TB
 
 ### 2.4 参数表加载优先级
 
-`loadMotionParameterTableLike_sdl3` 优先从 **`全体構造` 或 `頭部変形基礎`** 的 `parameter[]` 加载（参数条目最多或名称匹配）。五官子 motion（如 `face_parts/口_基礎`）另有独立 `parameter[].id = face_talk`，需在子 Player `play` 后绑定到父变量。
+`loadMotionParameterTableLike_sdl3` 的取值顺序是「**active clip 优先**，preferred /
+largest 仅兜底」，见 `PlayerCore.cpp:824-842`：
+
+1. `selectActiveClip()` 的 `parameter[]` 非空 → 用它；
+2. 否则 `頭部変形基礎` / `全体構造` 中有 `parameter[]` 的 clip；
+3. 否则条目数最多的 clip；
+4. 否则 `motion.root`、再退到 `root.content`。
+
+**不能反过来。** 节点的 `parameterize` 索引寻址的是**它所属 motion clip** 的参数表。
+若优先 `頭部変形基礎`（15 条）而实际播放的是 `全体構造`（9 条），
+`motion/face_parts/*` 的节点索引全部越界，统一回落到默认条目 `head_UD` ——
+五官于是跟着头部位移参数漂移、移出 layer。该成因写在
+`PlayerCore.cpp:817-823` 的注释里。
+
+五官子 motion（如 `face_parts/口_基礎`）另有独立 `parameter[].id = face_talk`，
+需在子 Player `play` 后绑定到父变量。
 
 ### 2.5 黄金 JSON 摘录（バニラパジャマa，已核对）
 
@@ -199,42 +214,46 @@ runChildStep = !emoteLike || (flags & 0x01) || child._queuing || child._noUpdate
 
 ### 3.2 draw 链（五官不显示的核心）
 
-`prepareRenderItems` 在 `isEmoteLikeMotion` 时 **故意不** 调用 `appendChildEntriesAtCurrentNode`（注释：避免 NEKOPARA `頭部変形基礎` 子 prepare 风暴）：
-
-```538:551:cpp/plugins/motionplayer/PlayerRenderItems.cpp
-                // sdl3: e-mote 单棵树 walk；不 libkrkr2 式 nodeType=3 子 Player
-                // prepare 合并（NEKOPARA 頭部変形基礎 会触发数百次子
-                // prepare）。
-                if(!emoteLikePrepare) {
-                    if(node.nodeType == 3) {
-                        appendChildEntriesAtCurrentNode(node.getChildPlayer(),
-                                                        node.priorDraw != 0);
-```
-
-因此 `■目L` 等 **仅存在于子 Player 树** 的贴片，不会进入父级 `preparedRenderItems`，表现为五官缺失或只剩 `head_parts` 里直接挂的 `■輪郭` / `■前髪`。
-
-**修复方向（Phase 2）：** 在保持「不全量 merge」前提下，对 `motion/face_parts/*` 与 `motion/head_parts/頭部変形基礎` 做 **有界合并**（按 label 白名单或深度限制），或改为 sdl3 式单树展开（长期）。
-
-**建议白名单（首版 merge，避免 NEKOPARA 风暴）：**
-
-| 父节点 `label` / `src` 匹配 | 合并深度 | 说明 |
-|-----------------------------|----------|------|
-| `■目L` / `■目R` / `■眉L` / `■眉R` / `■口` | 子 Player 全树 | 仅 5 个 type=3 容器 |
-| `■頭部セット` | 不直接 merge；由其子节点触发 | JSON 容器 type=2 |
-| `頭部変形基礎` | **不**全量 merge | 数百节点；只让步进 + 父树已有 `■輪郭`/`■前髪` |
-
-**伪代码（`PlayerRenderItems.cpp`）：**
+**现状（2026-12-04 起）：子 motion 合并默认执行。** `prepareRenderItems` 对
+`nodeType == 3`（子 Player）与 `nodeType == 4`（粒子）都会调用
+`appendChildEntriesAtCurrentNode`，仅 `_preview`（预览播放）跳过，可用
+`KRKR2_MOTION_DISABLE_CHILD_MERGE` 复现旧的跳过行为：
 
 ```cpp
-const bool boundedFaceMerge =
-    emoteLikePrepare &&
-    node.nodeType == 3 &&
-    (node.interpolatedCache.src.find("motion/face_parts/") != npos ||
-     isFaceContainerLabel(node.layerName)); // ■目L 等
-if (boundedFaceMerge || !emoteLikePrepare) {
-    appendChildEntriesAtCurrentNode(node.getChildPlayer(), node.priorDraw != 0);
+// cpp/plugins/motionplayer/PlayerRenderItems.cpp:540-565
+if(!_preview) {
+    static const bool mergeChildMotions =
+        std::getenv("KRKR2_MOTION_DISABLE_CHILD_MERGE") == nullptr;
+    if(mergeChildMotions) {
+        if(node.nodeType == 3) {
+            appendChildEntriesAtCurrentNode(node.getChildPlayer(),
+                                            node.priorDraw != 0, node);
+        } else if(node.nodeType == 4) {
+            const int particleCount = node.getParticleCount();
+            for(int pi = 0; pi < particleCount; ++pi) {
+                appendChildEntriesAtCurrentNode(
+                    node.getParticleChild(pi), node.priorDraw != 0, node);
+            }
+        }
+    }
 }
 ```
+
+`emoteLikePrepare`（`PlayerRenderItems.cpp:290`）现在只用于选择可见性
+bitmask（emote 6153 / 其它 6145），**不再**控制是否合并。
+
+**历史成因（已修复）。** 旧代码对 `isEmoteLikeMotion` 为真的 PSB 跳过
+`nodeType == 3` 与 `nodeType == 4` 的合并，理由是避免 NEKOPARA
+`頭部変形基礎` 触发数百次子 `prepare`。代价是 `■目L` 等**仅存在于子
+Player 树**的贴片不进入父级 `preparedRenderItems`，所有 paintBox 都是
+`[1,1,-1,-1]`，逐项判空后一条子层都不创建 → 五官缺失，或只剩
+`head_parts` 里直接挂的 `■輪郭` / `■前髪`。2026-12-04 已改为默认合并；
+取舍与回归风险见
+[`2026-12-04-motionplayer-child-motion-merge.md`](../../../../.agents/notes/implemented/bug-fix/2026-12-04-motionplayer-child-motion-merge.md)。
+
+**遗留风险。** 旧门控原本规避的子 `prepare` 风暴已无保护，默认合并下
+单帧 `prepareRenderItems` 的子 prepare 次数与耗时**尚未测量**；用
+`KRKR2_MOTION_DISABLE_CHILD_MERGE=1` 做 A/B 是当前唯一的对照手段。
 
 ### 3.3 可见性掩码
 
@@ -299,7 +318,7 @@ e-mote `prepare` / `visibility` 使用 bitmask **6153**（含 nodeType 0、3、1
 **验收：**
 
 - `emote first eval` 的 `face=` 含 `目影L`、`瞳L`、`口` 等且 `draw=y`  
-- 离屏图眼部、口部区域 `alphaSamples > 0`（`EMOTE_DRAW_DEBUG=1`）  
+- 离屏图眼部、口部区域有非透明像素（用 `KRKR2_MOTION_DEBUG_RECT=1` 观察；注意它会额外画红块）  
 - 仍允许帧内容错误（Phase 3 再修）
 
 **风险：** 全量 merge `頭部変形基礎` 可能重现性能问题 → 用 **深度≤2** 或 **label 白名单** 限制。
@@ -421,7 +440,7 @@ flowchart LR
 | 帧时间 / parameterize | `PlayerUpdateLayerEval.cpp` — `frameSelectionTimeLike_0x6B7E44` |
 | 渲染项 | `PlayerRenderItems.cpp` — `prepareRenderItems` |
 | 控制器元数据 | `RuntimeSupport.cpp` — `collectControlMetadata` |
-| 眨眼 / 眉（待实现） | 参考 `sdl3/emoteplayerclass.cpp` — `updateEyeControl`（文档见 `MOTIONPLAYER_PROGRESS.md` §4） |
+| 眨眼 / 眉（待实现） | 参考 `out/upstream/krkrsdl3/plugins/emoteplayer/emoteplayerclass.cpp` — `updateEyeControl`（文档见 `MOTIONPLAYER_PROGRESS.md` §4） |
 | 物理（待实现） | `PlayerCore.cpp` — `initPhysics` |
 | 诊断 | `PlayerCore.cpp` — `logEmoteInitDiagnosticsOnce`、`logEmoteFirstEvalDiagnosticsOnce` |
 

@@ -58,6 +58,22 @@ namespace motion {
             return TJS_E_BADPARAMCOUNT;
         }
 
+        // The game hands over the layer's layer->screen mapping
+        // (AffineSourceMotion.drawAffine builds it from mtx.transformAreaX/Y).
+        // Render items live in layer space, so the plugin has to undo that
+        // mapping: only the linear part is inverted, because the translation
+        // is already the on-screen anchor. Applying it as-is drew the figure
+        // 1.8x too large with the head outside the layer (stand zoom shows up
+        // as 1.8, while the on-screen figure needs ~0.55 = 1/1.8).
+        const double det = matrix[0] * matrix[3] - matrix[1] * matrix[2];
+        if(std::fabs(det) > 1e-9) {
+            const double a = matrix[0], b = matrix[1], c = matrix[2];
+            const double d = matrix[3];
+            matrix[0] = d / det;
+            matrix[1] = -b / det;
+            matrix[2] = -c / det;
+            matrix[3] = a / det;
+        }
         nativeInstance->_runtime->drawAffineMatrix = matrix;
         const auto motionPath =
             nativeInstance->_runtime && nativeInstance->_runtime->activeMotion
@@ -193,6 +209,22 @@ namespace motion {
                 renderTrace.recordTargetCheckSLA(true);
                 renderTrace.setRoute("separate_layer_adaptor");
 #endif
+                if(std::getenv("KRKR2_MOTION_DEBUG_RECT")) {
+                    auto *native =
+                        motion::internal::render_detail::resolveNativeLayer(
+                            paramObj);
+                    G_PluginLog.warn(
+                        "motion debug: route=sla target={} type={} size={}x{} "
+                        "internalAssign={} items={}",
+                        static_cast<const void *>(native),
+                        native ? static_cast<int>(native->GetType()) : -1,
+                        native ? static_cast<int>(native->GetWidth()) : -1,
+                        native ? static_cast<int>(native->GetHeight()) : -1,
+                        _needsInternalAssignImages ? 1 : 0,
+                        _runtime ? static_cast<int>(
+                                       _runtime->preparedRenderItems.size())
+                                 : -1);
+                }
                 detail::logoChainTraceCheck(
                     motionPath, "drawCompat.dispatch", "0x6D5FB8",
                     _clampedEvalTime, "SeparateLayerAdaptor -> Player_DrawSLA",
@@ -263,6 +295,19 @@ namespace motion {
 #if defined(KRKR2_WASMTIME_HEADLESS)
         renderTrace.recordApplyTranslateOffset();
 #endif
+        if(std::getenv("KRKR2_MOTION_DEBUG_RECT")) {
+            auto *native = motion::internal::render_detail::resolveNativeLayer(
+                paramObj);
+            G_PluginLog.warn(
+                "motion debug: route=ordinary target={} type={} size={}x{} "
+                "internalAssign={} items={}",
+                static_cast<const void *>(native),
+                native ? static_cast<int>(native->GetType()) : -1,
+                native ? static_cast<int>(native->GetWidth()) : -1,
+                native ? static_cast<int>(native->GetHeight()) : -1,
+                _needsInternalAssignImages ? 1 : 0,
+                static_cast<int>(_runtime->preparedRenderItems.size()));
+        }
         tTJSVariant targetCopy;
         targetCopy = *arg;
         const bool rendered = renderToCanvasLike_0x6C7440(&targetCopy, true);

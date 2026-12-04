@@ -28,6 +28,45 @@ namespace motion {
     namespace {
         using PreparedRenderItem = detail::PlayerRuntime::PreparedRenderItem;
 
+        // Temporary diagnostic (KRKR2_MOTION_DEBUG_RECT): paint a red square
+        // into a layer's main image so a run can tell "composite broken" from
+        // "render items empty".
+        void paintDebugRectIfRequested(iTJSDispatch2 *layerObject) {
+            const char *enabled = std::getenv("KRKR2_MOTION_DEBUG_RECT");
+            if(!enabled || !*enabled) {
+                return;
+            }
+            auto *layer = render_detail::resolveNativeLayer(layerObject);
+            if(!layer) {
+                G_PluginLog.warn("motion debug rect: no native layer");
+                return;
+            }
+            void *pixels = layer->GetMainImagePixelBufferForWrite();
+            if(!pixels) {
+                G_PluginLog.warn("motion debug rect: no pixel buffer size={}x{}",
+                                 layer->GetWidth(), layer->GetHeight());
+                return;
+            }
+            const auto pitch = layer->GetMainImagePixelBufferPitch();
+            const int w = std::min<tjs_int>(240, layer->GetWidth());
+            const int h = std::min<tjs_int>(240, layer->GetHeight());
+            for(int y = 0; y < h; ++y) {
+                auto *row = static_cast<unsigned char *>(pixels) +
+                    static_cast<size_t>(y) * pitch;
+                for(int x = 0; x < w; ++x) {
+                    row[x * 4 + 0] = 0;
+                    row[x * 4 + 1] = 0;
+                    row[x * 4 + 2] = 255;
+                    row[x * 4 + 3] = 255;
+                }
+            }
+            layer->Update(false);
+            G_PluginLog.warn(
+                "motion debug rect: layer={} size={}x{} pitch={}",
+                static_cast<const void *>(layer), layer->GetWidth(),
+                layer->GetHeight(), pitch);
+        }
+
         std::array<tTVPPointD, 6> makeTextureQuad(double w, double h) {
             return { {
                 { 0.0, 0.0 },
@@ -220,6 +259,17 @@ namespace motion {
             }
 
             if(!(clipLeft < clipRight && clipTop < clipBottom)) {
+                if(std::getenv("KRKR2_MOTION_DEBUG_RECT")) {
+                    G_PluginLog.warn(
+                        "motion debug: clip reject paintBox=[{:.2f},{:.2f},"
+                        "{:.2f},{:.2f}] viewport={} [{:.2f},{:.2f},{:.2f},"
+                        "{:.2f}] canvas={}x{} source={}",
+                        item.paintBox[0], item.paintBox[1], item.paintBox[2],
+                        item.paintBox[3], item.hasViewport ? 1 : 0,
+                        item.viewport[0], item.viewport[1], item.viewport[2],
+                        item.viewport[3], canvasWidth, canvasHeight,
+                        item.sourceKey);
+                }
                 return false;
             }
 
@@ -818,18 +868,130 @@ namespace motion {
             return { layerObject, createdOrChanged };
         };
 
+        if(std::getenv("KRKR2_MOTION_DEBUG_RECT")) {
+            int withBox = 0, withSrc = 0, withIcon = 0;
+            std::string firstIcon;
+            for(const auto &item : _runtime->preparedRenderItems) {
+                if(item.paintBox[2] > item.paintBox[0] &&
+                   item.paintBox[3] > item.paintBox[1]) {
+                    ++withBox;
+                }
+                if(!item.sourceKey.empty()) {
+                    ++withSrc;
+                }
+                if(item.sourceKey.rfind("src/", 0) == 0) {
+                    ++withIcon;
+                    if(firstIcon.empty()) {
+                        firstIcon = item.sourceKey;
+                    }
+                }
+            }
+            G_PluginLog.warn(
+                "motion debug: dam=[{:.4f},{:.4f},{:.4f},{:.4f},{:.2f},{:.2f}]",
+                _runtime->drawAffineMatrix[0], _runtime->drawAffineMatrix[1],
+                _runtime->drawAffineMatrix[2], _runtime->drawAffineMatrix[3],
+                _runtime->drawAffineMatrix[4], _runtime->drawAffineMatrix[5]);
+            G_PluginLog.warn(
+                "motion debug: scaleState={} rootPos=({:.1f},{:.1f}) "
+                "rootScale=({:.3f},{:.3f}) rootM=[{:.3f},{:.3f},{:.3f},{:.3f}]",
+                _emoteScaleState.value,
+                _runtime->nodes.empty() ? 0.0
+                                        : _runtime->nodes[0].accumulated.posX,
+                _runtime->nodes.empty() ? 0.0
+                                        : _runtime->nodes[0].accumulated.posY,
+                _runtime->nodes.empty() ? 0.0
+                                        : _runtime->nodes[0].accumulated.scaleX,
+                _runtime->nodes.empty() ? 0.0
+                                        : _runtime->nodes[0].accumulated.scaleY,
+                _runtime->nodes.empty() ? 0.0
+                                        : _runtime->nodes[0].accumulated.m11,
+                _runtime->nodes.empty() ? 0.0
+                                        : _runtime->nodes[0].accumulated.m12,
+                _runtime->nodes.empty() ? 0.0
+                                        : _runtime->nodes[0].accumulated.m21,
+                _runtime->nodes.empty() ? 0.0
+                                        : _runtime->nodes[0].accumulated.m22);
+            G_PluginLog.warn(
+                "motion debug: prepare path={} items={} withBox={} withSrc={} "
+                "icons={} firstIcon={}",
+                _runtime->activeMotion ? _runtime->activeMotion->path : "?",
+                static_cast<int>(_runtime->preparedRenderItems.size()), withBox,
+                withSrc, withIcon, firstIcon.substr(0, 48));
+            static bool dumpedOnce = false;
+            if(!dumpedOnce) {
+                dumpedOnce = true;
+                int index = 0;
+                for(const auto &item : _runtime->preparedRenderItems) {
+                    G_PluginLog.warn(
+                        "motion debug: item[{}] src={} opacity={} blend={} "
+                        "skip0={} flag16={} paintBox=[{:.1f},{:.1f},{:.1f},"
+                        "{:.1f}] viewport={} [{:.1f},{:.1f},{:.1f},{:.1f}] "
+                        "renderable={}",
+                        index++, item.sourceKey.substr(0, 48),
+                        static_cast<int>(item.opacity),
+                        static_cast<int>(item.blendMode & 0xF),
+                        item.skipFlag0 ? 1 : 0, item.rawFlag16 ? 1 : 0,
+                        item.paintBox[0], item.paintBox[1], item.paintBox[2],
+                        item.paintBox[3], item.hasViewport ? 1 : 0,
+                        item.viewport[0], item.viewport[1], item.viewport[2],
+                        item.viewport[3],
+                        shouldRenderAccurateSlaItemLike_0x6C9CA8(item) ? 1
+                                                                     : 0);
+                }
+            }
+            int structural = 0, image = 0;
+            for(const auto &item : _runtime->preparedRenderItems) {
+                const bool structuralItem =
+                    item.sourceKey.rfind("blank/", 0) == 0 ||
+                    item.sourceKey.rfind("motion/", 0) == 0 ||
+                    item.sourceKey.rfind("src/blank/", 0) == 0 ||
+                    item.sourceKey.rfind("layout", 0) == 0;
+                if(structuralItem) {
+                    ++structural;
+                } else {
+                    ++image;
+                }
+            }
+            G_PluginLog.warn(
+                "motion debug: prepared total={} structural={} image={} "
+                "topLevel={}",
+                static_cast<int>(_runtime->preparedRenderItems.size()),
+                structural, image,
+                static_cast<int>(_runtime->preparedRenderItemsTopLevel.size()));
+        }
         int renderedItems = 0;
+        int debugItems = 0, debugSkipClip = 0, debugSkipNoLayer = 0,
+            debugSkipNoSource = 0, debugSkipCopy = 0;
         for(auto *itemPtr : _runtime->preparedRenderItemsTopLevel) {
-            if(!itemPtr ||
-               !shouldRenderAccurateSlaItemLike_0x6C9CA8(*itemPtr)) {
+            if(!itemPtr) {
+                continue;
+            }
+            if(!shouldRenderAccurateSlaItemLike_0x6C9CA8(*itemPtr)) {
+                if(std::getenv("KRKR2_MOTION_DEBUG_RECT") &&
+                   itemPtr->sourceKey.rfind("src/face", 0) == 0) {
+                    static int rejectLogged = 0;
+                    if(rejectLogged < 8) {
+                        ++rejectLogged;
+                        G_PluginLog.warn(
+                            "motion debug: reject src={} opacity={} skip0={} "
+                            "flag16={} blend={}",
+                            itemPtr->sourceKey.substr(0, 48),
+                            static_cast<int>(itemPtr->opacity),
+                            itemPtr->skipFlag0 ? 1 : 0,
+                            itemPtr->rawFlag16 ? 1 : 0,
+                            static_cast<int>(itemPtr->blendMode & 0xF));
+                    }
+                }
                 continue;
             }
             auto &item = *itemPtr;
+            ++debugItems;
 
             RenderClipRect clip;
             if(!computeAccurateSlaClipLike_0x6C9CA8(
                    item, static_cast<int>(canvasWidth),
                    static_cast<int>(canvasHeight), clip)) {
+                ++debugSkipClip;
                 continue;
             }
 
@@ -842,6 +1004,7 @@ namespace motion {
             auto *itemLayerObject = itemLayerResult.object;
             auto *itemLayer = resolveNativeLayer(itemLayerObject);
             if(!itemLayerObject || !itemLayer) {
+                ++debugSkipNoLayer;
                 continue;
             }
 
@@ -853,6 +1016,16 @@ namespace motion {
                         targetLayerObject);
                 if(sourceObject.Type() != tvtObject ||
                    !sourceObject.AsObjectNoAddRef()) {
+                    ++debugSkipNoSource;
+                    if(std::getenv("KRKR2_MOTION_DEBUG_RECT")) {
+                        static int logged = 0;
+                        if(logged < 4000) {
+                            ++logged;
+                            G_PluginLog.warn(
+                                "motion debug: source miss key={} layerId={}",
+                                item.sourceKey.substr(0, 64), item.layerId);
+                        }
+                    }
                     continue;
                 }
                 auto *sourceLayerObject = sourceObject.AsObjectNoAddRef();
@@ -863,6 +1036,7 @@ namespace motion {
                    sourceImage->GetHeight() <= 0 ||
                    !setLayerSizeLike_0x6CE19C(itemLayerObject, clipWidth,
                                               clipHeight)) {
+                    ++debugSkipNoSource;
                     continue;
                 }
 
@@ -896,10 +1070,21 @@ namespace motion {
                     copied = true;
                 }
                 if(!copied) {
+                    ++debugSkipCopy;
                     continue;
                 }
             }
 
+            if(std::getenv("KRKR2_MOTION_DEBUG_RECT")) {
+                static int renderedLogged = 0;
+                if(renderedLogged < 40) {
+                    ++renderedLogged;
+                    G_PluginLog.warn(
+                        "motion debug: rendered key={} clip=[{},{},{},{}]",
+                        item.sourceKey.substr(0, 56), clip.left, clip.top,
+                        clip.right, clip.bottom);
+                }
+            }
             itemLayer->SetPosition(clip.left, clip.top);
             itemLayer->SetType(layerType);
             itemLayer->SetVisible(true);
@@ -920,6 +1105,17 @@ namespace motion {
                 item.opacity, item.sourceKey);
         }
 
+        if(std::getenv("KRKR2_MOTION_DEBUG_RECT")) {
+            auto *targetNative = resolveNativeLayer(targetLayerObject);
+            G_PluginLog.warn(
+                "motion debug: accurate items={} rendered={} skipClip={} "
+                "skipNoLayer={} skipNoSource={} skipCopy={} "
+                "targetChildren={} hasImage={}",
+                debugItems, renderedItems, debugSkipClip, debugSkipNoLayer,
+                debugSkipNoSource, debugSkipCopy,
+                targetNative ? static_cast<int>(targetNative->GetCount()) : -1,
+                targetNative && targetNative->GetHasImage() ? 1 : 0);
+        }
         detail::logoChainTraceLogf(
             motionPath, "sla.accurate.rendered", "0x6C9CA8", _clampedEvalTime,
             "targetLayer={} canvas={}x{} renderedItems={}",
@@ -1137,6 +1333,11 @@ namespace motion {
         if(!executeLayerRenderCommands(renderLayerObject, true)) {
             return false;
         }
+
+        // Temporary diagnostic: paint a red square straight into the render
+        // layer's main image. Visible on screen => the composite path works and
+        // the missing pixels come from the render items themselves.
+        paintDebugRectIfRequested(renderLayerObject);
 
         _runtime->lastCanvas =
             tTJSVariant(resolvedLayerObject, resolvedLayerObject);
@@ -1411,6 +1612,47 @@ namespace motion {
 
         iTJSDispatch2 *lastCanvasObject =
             ownerLayer ? ownerLayer : renderTarget;
+        if(std::getenv("KRKR2_MOTION_DEBUG_RECT")) {
+            G_PluginLog.warn(
+                "motion debug: sla enter accurate={} target={} canvas={}x{} "
+                "renderTarget={} hasImage={}",
+                accurateSla ? 1 : 0,
+                static_cast<const void *>(targetLayerObject), canvasWidth,
+                canvasHeight, static_cast<const void *>(renderTarget),
+                resolveNativeLayer(targetLayerObject)
+                    ? (resolveNativeLayer(targetLayerObject)->GetHasImage() ? 1
+                                                                           : 0)
+                    : -1);
+        }
+        paintDebugRectIfRequested(renderTarget);
+        if(std::getenv("KRKR2_MOTION_DEBUG_RECT")) {
+            auto *targetNative = resolveNativeLayer(targetLayerObject);
+            auto *privateNative = render_detail::resolveNativeLayer(
+                sla->getPrivateRenderTargetObject());
+            int childCount = targetNative
+                ? static_cast<int>(targetNative->GetCount())
+                : -1;
+            std::string childList;
+            for(int i = 0; i < childCount; ++i) {
+                auto *child = targetNative->GetChildren(i);
+                childList += " ";
+                childList += fmt::format("{}", static_cast<const void *>(child));
+            }
+            G_PluginLog.warn(
+                "motion debug: sla targetObj={} targetNative={} "
+                "privateObj={} privateNative={} privateParent={} "
+                "privateSize={}x{} targetChildren={}{}",
+                static_cast<const void *>(targetLayerObject),
+                static_cast<const void *>(targetNative),
+                static_cast<const void *>(sla->getPrivateRenderTargetObject()),
+                static_cast<const void *>(privateNative),
+                privateNative
+                    ? static_cast<const void *>(privateNative->GetParent())
+                    : nullptr,
+                privateNative ? static_cast<int>(privateNative->GetWidth()) : -1,
+                privateNative ? static_cast<int>(privateNative->GetHeight()) : -1,
+                childCount, childList);
+        }
         _runtime->lastCanvas = tTJSVariant(lastCanvasObject, lastCanvasObject);
         detail::logoChainTraceSummary(
             motionPath, "renderToSeparateLayerAdaptor", _clampedEvalTime,

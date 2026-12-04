@@ -1703,10 +1703,16 @@ namespace motion::detail {
     bool resolveExistingPath(const std::vector<ttstr> &candidates,
                              ttstr &resolved) {
         for(const auto &candidate : candidates) {
-            if(const auto placed = TVPGetPlacedPath(candidate);
-               !placed.IsEmpty()) {
-                resolved = placed;
-                return true;
+            try {
+                if(const auto placed = TVPGetPlacedPath(candidate);
+                   !placed.IsEmpty()) {
+                    resolved = placed;
+                    return true;
+                }
+            } catch(...) {
+                // A scheme-shaped name ("blank/32:32:16:16") raises
+                // "Not supported media type"; a probe only answers whether a
+                // file is there.
             }
         }
         return false;

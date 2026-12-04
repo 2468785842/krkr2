@@ -43,12 +43,12 @@ flowchart TB
     end
 
     subgraph core [C++ 核心]
-        EF[emotefile + PSBFile]
-        META[emotemetadata]
-        OBJ[emoteobject / emotemotion]
-        NODE[emotenode / emoteframe]
-        TL[emotetimeline / 物理]
-        REN[EmoteTVPRenderer]
+        EF[PlayerMotionLoad + PSBFile]
+        META[PlayerTimeline / metadata]
+        OBJ[NodeTree / MotionNode]
+        NODE[MotionNode / PlayerInternal]
+        TL[PlayerTimeline / PhysicsControl]
+        REN[PlayerRenderItems + PlayerRenderExecute]
     end
 
     subgraph engine [KrKr2 引擎]
@@ -79,10 +79,10 @@ flowchart TB
 | 层级 | 职责 |
 |------|------|
 | **脚本** | 插件加载、资源引用计数、仿射合成、KAG 标签到 `setVariable` / `playTimeline` 的映射 |
-| **EmotePlayer** | TJS 属性/方法壳；持有 `emotefile*`、当前 `emotemotion*`、时钟 `clockPassed` |
-| **emotefile** | PSB 解析、动画树构建、变量/Timeline/物理/眨眼更新 |
-| **emotenode** | 节点树遍历、`progress` 求值、`drawToLayer` / 离屏位图 |
-| **EmoteTVPRenderer** | Bezier 网格细分、`AffineBlt` 三角形贴片 |
+| **EmotePlayer** | TJS 属性/方法壳；持有运行时状态、当前 motion、时钟 `clockPassed` |
+| **PlayerRuntime** | PSB 解析、节点树构建、变量/Timeline/物理/眨眼更新（`PlayerCore.cpp`、`NodeTree.cpp`） |
+| **PlayerRenderItems** | 节点树遍历、`progress` 求值、渲染项收集、子 motion 合并 |
+| **PlayerRenderExecute** | Bezier 网格细分、`AffineBlt` 三角形贴片 |
 | **psbfile** | `PSBFile` 二进制读表、`readAllObjs` 导出 JSON（调试用） |
 
 > **说明：** 注释中「EmotePlayer 和 Player 是一个玩意」指 KrKr2 当前实现里 **立绘逻辑集中在 `EmotePlayer` + `emotefile`**；原版 Windows 的 `Motion.Player` 是更重的 MTN/子 Player 树实现，本仓库 `Player` 类与 `EmotePlayer` 并列注册，MTN 路径仍在演进中。
@@ -91,24 +91,67 @@ flowchart TB
 
 ## 3. 源码模块图
 
+> **2026-12-04 校正：** 本节旧版列出的 `emoteplayerclass.*`、`emotefile.h`、
+> `EmoteFileCore.cpp`、`EmoteMetadata.cpp`、`EmoteMotion.cpp`、`EmoteNode.cpp`、
+> `EmoteTimeline.cpp`、`EmotePhysics.cpp`、`EmoteFrame.cpp`、`EmoteInternal.cpp`、
+> `EmoteTVPRenderer.cpp` **在本仓库中均不存在**——那是上游 sdl3 参考实现
+> （工作区 `out/upstream/krkrsdl3/plugins/emoteplayer/`）的文件名。下述模块图已按
+> `cpp/plugins/motionplayer/` 实际 51 个源文件重写。
+
 ```
-cpp/plugins/motionplayer/
-├── main.cpp                 # ncbind：motionplayer.dll / emoteplayer.dll 双模块名注册
-├── emoteplayerclass.h/.cpp  # ResourceManager、EmotePlayer、SeparateLayerAdaptor
-├── emotefile.h              # 数据模型总览（节点/帧/元数据/物理）
-├── EmoteFileCore.cpp        # load → GenerateAniTree()，根对象解析
-├── EmoteMetadata.cpp        # metadata：base、timeline、variable、eye/hair/bust…
-├── EmoteMotion.cpp          # emoteobject、emotemotion
-├── EmoteNode.cpp            # emotenode、emoteframe、progress/draw
-├── EmoteTimeline.cpp        # emotetimeline、emoteTimeVar
-├── EmotePhysics.cpp         # 风、发丝、胸揺れ模拟器
-├── EmoteFrame.cpp           # 帧 content 解析
-├── EmoteInternal.cpp        # Bezier 网格求点
-├── EmoteTVPRenderer.cpp     # TVP 仿射网格绘制
-└── docs/                    # 本文档、API 指南、progress 对照
+cpp/plugins/motionplayer/            (51 个 .cpp/.h，约 2.4 万行)
+├── main.cpp                 722    # ncbind：motionplayer.dll / emoteplayer.dll 双模块名注册
+├── Player.h                 796    # Player 类声明
+├── PlayerInternal.h        1766    # 内部数据结构：MotionNode 树、结构源判定、缓存布局
+├── MotionNode.h             464    # 节点/帧数据模型（nodeType、paintBox、parameterize）
+├── NodeTree.h/.cpp       25/391    # 节点树构建与遍历
+│
+├── 加载与资源
+│   ├── PlayerMotionLoad.cpp      302   # PSB/MTN 装载、motion/clip 列表
+│   ├── PlayerResource.cpp         92   # 资源注册
+│   ├── ResourceManager.h/.cpp  58/289  # NCB loadSource 入口；含未防护的 TVPGetPlacedPath
+│   ├── SourceCache.h/.cpp    231/685   # 贴图源缓存与候选生成调用
+│   └── RuntimeSupport.h/.cpp 540/2081  # 通用运行时支撑：路径、日志、仿射、边界
+│
+├── 更新与求值
+│   ├── PlayerCore.cpp           1757   # 主循环、参数表加载（§2.4 的优先级在此）
+│   ├── PlayerFrameProgress.cpp  1063   # frameProgress 全量路径
+│   ├── PlayerUpdateLayers.cpp    200   # updateLayers + 可见性（bitmask）
+│   ├── PlayerUpdateLayersInternal.h 486
+│   ├── PlayerUpdateLayerEval.cpp 1004  # 逐层 eval
+│   ├── PlayerUpdateGeometry.cpp  943   # 变形/网格顶点
+│   ├── PlayerUpdateParticles.cpp 922   # 粒子（nodeType 4）
+│   ├── PlayerUpdateChildMotion.cpp 637 # 子 motion 递进
+│   ├── PlayerUpdateAnchor.cpp    159   # 锚点
+│   └── PlayerVariable.cpp        628   # setVariable/getVariable 与 clamp/eval 后处理
+│
+├── 绘制
+│   ├── PlayerDrawDispatch.cpp    322   # 绘制入口；drawAffineMatrix 取逆（§4.2）
+│   ├── PlayerRenderItems.cpp    1264   # prepareRenderItems、子 motion 合并、逐顶点应用仿射
+│   ├── PlayerRenderTargets.cpp  1688   # 画布尺寸、SLA 子层创建、调试红块
+│   ├── PlayerRenderExecute.cpp  1109   # 实际提交绘制
+│   ├── PlayerRenderInternal.h/.cpp 88/977 # 渲染内部：源解析、探测
+│   ├── PlayerRender.cpp           67   # 渲染薄封装
+│   └── PrivateMotionGLL.h/.cpp  40/908 # SLA 私有 Layer、SetSize、GLL 适配
+│
+├── 适配与周边
+│   ├── EmotePlayer.h/.cpp    269/868   # E-mote 对外播放接口
+│   ├── SeparateLayerAdaptor.h/.cpp 129/407 # SeparateLayerAdaptor
+│   ├── D3DAdaptor.h/.cpp      84/191   # D3D 适配
+│   ├── D3DEmoteModule.h           39
+│   ├── PlayerLayerQuery.cpp      348   # Layer 尺寸/变体查询
+│   ├── PlayerTimeline.cpp        600   # metadata 时间轴
+│   ├── HitTestInternal.h          86
+│   ├── BezierPatch.h/.cpp     58/134   # Bezier 网格求点
+│   ├── BlinkControl.h/.cpp    34/56    # 眨眼控制
+│   ├── PhysicsControl.h/.cpp 349/105   # 物理控制（无仿真）
+│   ├── MotionNodeBridge.cpp       96
+│   ├── MotionTraceWeb.h/.cpp 111/236   # 追踪网
+│   └── docs/                           # 本文档、API 指南、progress 对照
 ```
 
 依赖：`psbfile`（`PSB::PSBFile`）、`krkr2plugin`、OpenCV（贴图解码）、glm（矩阵）。
+`cpp/third_party/` 不参与本插件。
 
 ---
 
@@ -145,23 +188,22 @@ AffineSourceMotion.drawAffine
   → _player.draw(SeparateLayerAdaptor | Layer)
 ```
 
-`EmotePlayer::progress` 核心分支（`emoteplayerclass.cpp`）：
+`EmotePlayer::progress` 核心分支（`PlayerFrameProgress.cpp`）：
 
 | 条件 | 行为 |
 |------|------|
-| `_metadata->_varList` 非空（E-mote 立绘） | `updateEyeControl` + `updateTimelineControl`；`emotemotion::progress(0, …)`（时间轴驱动变量，节点 tick 传 0） |
+| 变量表非空（E-mote 立绘） | 更新眼/眉/时间轴控制；motion `progress(0, …)`（时间轴驱动变量，节点 tick 传 0） |
 | 否则（偏 MTN / 无变量表） | `clockPassed` 推进；`progress(clockPassed, …)`；到 `lastTime` 或 `syncTime` 停止 |
 
 ### 4.3 绘制
 
 ```
 EmotePlayer::draw(layer)
-  → drawWithTVP
-      ├─ clearLayerMainImage（可选）
-      ├─ 离屏 tTVPBaseTexture(_width, _height)
-      ├─ emotemotion::drawToBitmap / drawToLayer
-      │     └─ emotenode 递归：网格变形 + EmoteTVPRenderer::drawPatch
-      └─ MainImage.AffineBlt 合成到目标 Layer
+  → PlayerDrawDispatch::draw
+      ├─ queryLayerCanvasSize（失败回退 activeMotion 尺寸）
+      ├─ PlayerRenderItems::prepareRenderItems（含子 motion 合并）
+      ├─ PlayerRenderExecute：Bezier 网格 + AffineBlt 三角形贴片
+      └─ 逐顶点应用 drawAffineMatrix 后提交到目标 Layer
 ```
 
 `SeparateLayerAdaptor` 在 `AffineLayer` 上提供独立子 Layer，避免污染父层像素（`entryOwner` 时引用计数创建）。
@@ -262,14 +304,17 @@ Motion.ResourceManager.setEmotePSBDecryptFunc(func);
 
 | 手段 | 路径 |
 |------|------|
-| **立绘不可见 / 离屏无像素** | [`MOTIONPLAYER_DRAW_VISIBILITY.md`](MOTIONPLAYER_DRAW_VISIBILITY.md)（`EmoteDrawDbg` 日志说明） |
+| **立绘不可见 / 离屏无像素** | [`MOTIONPLAYER_DRAW_VISIBILITY.md`](MOTIONPLAYER_DRAW_VISIBILITY.md)（环境变量调试开关说明） |
 | **矩阵 / TVP 坐标 / 位置偏差** | [`MOTIONPLAYER_TVP_COORDINATES.md`](MOTIONPLAYER_TVP_COORDINATES.md)、[`MOTIONPLAYER_MATRIX_PIPELINE.md`](MOTIONPLAYER_MATRIX_PIPELINE.md) |
 | JSON 结构对照 | `tests/data/emote/e-mote3.0バニラパジャマa.json` |
 | 渲染脚本 | `tests/data/emote/motionplayer_render.tjs` |
 | 单元测试 | `tests/unit-tests/plugins/motionplayer-dll.cpp` |
 | PSB → JSON | `psbfile` 插件 / `tools/psb-export` |
 
-**绘制调试日志（默认开）：** 编译宏 `EMOTE_DRAW_DEBUG`（见 `EmoteDrawDebug.h`）。每帧 `draw` 输出 `EmoteDrawDbg summary` 与可选 `HINT`。
+**绘制调试开关（运行时环境变量，默认全关）：** 本仓库没有 `EMOTE_DRAW_DEBUG` 这类编译宏，
+也没有 `EmoteDrawDebug.h`。可用开关为 `KRKR2_MOTION_DEBUG_RECT`、
+`KRKR2_MOTION_DISABLE_CHILD_MERGE`、`KRKR2_MOTION_DUMP_PARAMS`，说明与副作用见
+[`MOTIONPLAYER_DRAW_VISIBILITY.md`](MOTIONPLAYER_DRAW_VISIBILITY.md) §3。
 
 ---
 
@@ -292,5 +337,5 @@ Motion.ResourceManager.setEmotePSBDecryptFunc(func);
 
 ## 11. 维护说明
 
-- **结构真源：** `emotefile.h` + `EmoteFileCore.cpp` > 导出 JSON > [`MOTIONPLAYER_PSB_STRUCT.md`](MOTIONPLAYER_PSB_STRUCT.md) > 本文档 §5–§6。
+- **结构真源：** `PlayerMotionLoad.cpp` + `MotionNode.h` / `PlayerInternal.h` > 导出 JSON > [`MOTIONPLAYER_PSB_STRUCT.md`](MOTIONPLAYER_PSB_STRUCT.md) > 本文档 §5–§6。上游 sdl3 的 `emotefile.h` 只作对照。
 - API 行为以 [`MOTIONPLAYER_API_GUIDE.md`](MOTIONPLAYER_API_GUIDE.md) 为准；架构变更请同步更新本文档 §2–§5。

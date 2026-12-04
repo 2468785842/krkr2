@@ -105,7 +105,7 @@ KrKr2 的 `isEmoteLikeMotion` **近似** sdl3 的「有 variableList」这一 **
 
 ## 3. 三套实现对照
 
-### 3.1 sdl3（只读，`emoteplayerclass.cpp` + `emotefile.cpp`）
+### 3.1 sdl3（只读，`out/upstream/krkrsdl3/plugins/emoteplayer/` 下的 `emoteplayerclass.cpp` + `emotefile.cpp`）
 
 - **架构：** `emotefile` / `emotemotion` / `emotenode` 单树递归。
 - **progress：** 一个函数；墙钟 `clockPassed += mstime/speedRatio`；有 varList 时树 tick=**0**。
@@ -187,13 +187,16 @@ else → Phase1/2 + 全量 Phase3（Vertex/Particle/Shape/…）
 
 | 角色 | 路径 |
 |------|------|
-| sdl3 参考 progress | `sdl3/emoteplayerclass.cpp` — `EmotePlayer::progress` |
-| sdl3 树 | `sdl3/emotefile.cpp` — `emotemotion::progress` |
+| sdl3 参考 progress | `out/upstream/krkrsdl3/plugins/emoteplayer/emoteplayerclass.cpp` — `EmotePlayer::progress` |
+| sdl3 树 | `out/upstream/krkrsdl3/plugins/emoteplayer/emotefile.cpp` — `emotemotion::progress` |
 | Emote 生产 progress | `EmotePlayer.cpp` → `PlayerFrameProgress.cpp` — `progressMsLike_0x6D2A54` |
 | Player progress | `PlayerFrameProgress.cpp` — `progressCompatMethod` / `progressEmoteLike_sdl3` / `frameProgress` |
 | updateLayers | `PlayerUpdateLayers.cpp` |
 | 启发式 | `RuntimeSupport.h` — `isEmoteLikeMotion` |
 | 脚本 | `data/system/AffineSourceMotion.tjs` |
+
+> 上行两条 `out/upstream/...` 是**本地检出的上游参考源码**（`out/` 已被 `.gitignore`
+> 忽略），不属于本仓库编译单元。
 
 ---
 

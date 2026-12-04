@@ -1,7 +1,7 @@
 # MotionPlayer：TVP 与 SDL3 对照
 
-> **SDL3 真源：** `docs/sdl3/emoteplayerclass.cpp`  
-> **TVP：** `emoteplayerclass.cpp`
+> **SDL3 真源（本地检出，不入库）：** `out/upstream/krkrsdl3/plugins/emoteplayer/emoteplayerclass.cpp`  
+> **本仓库实现：** `PlayerDrawDispatch.cpp`（`drawAffineMatrix` 取逆）、`PlayerRenderItems.cpp`（逐顶点应用）
 
 ---
 

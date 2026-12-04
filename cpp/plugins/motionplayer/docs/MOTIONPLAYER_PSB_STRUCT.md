@@ -7,7 +7,10 @@
 > 文件：`tests/data/emote/e-mote3.0バニラパジャマa.json`  
 > 依据：
 > - JSON 实例本身（该文件）
-> - 当前解析实现：`cpp/plugins/motionplayer/EmoteFileCore.cpp`、`EmoteMetadata.cpp`、`EmoteMotion.cpp`、`EmoteNode.cpp`、`EmoteFrame.cpp`、`EmoteTimeline.cpp`、`EmotePhysics.cpp`
+> - 当前解析实现：`cpp/plugins/motionplayer/` 下的 `PlayerMotionLoad.cpp`（装载）、
+>   `PlayerTimeline.cpp`（metadata 时间轴）、`MotionNode.h` / `PlayerInternal.h`（节点与帧模型）、
+>   `PhysicsControl.h/.cpp`（物理控制）、`RuntimeSupport.cpp`（PSB 读取支撑）。
+>   旧版本文列出的 `EmoteFileCore.cpp` 等 `Emote*` 文件名属上游 sdl3 参考实现，本仓库不存在。
 >
 > 说明规则：
 > - `✅`：代码中明确读取/使用，含义较确定

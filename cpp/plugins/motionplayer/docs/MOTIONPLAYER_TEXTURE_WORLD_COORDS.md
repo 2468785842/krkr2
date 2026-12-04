@@ -6,7 +6,8 @@
 > - [`MOTIONPLAYER_PSB_STRUCT.md`](MOTIONPLAYER_PSB_STRUCT.md) — PSB/JSON 字段字典  
 > - [`MOTIONPLAYER_MATRIX_PIPELINE.md`](MOTIONPLAYER_MATRIX_PIPELINE.md) — 矩阵叠乘与 draw 调用链  
 > - [`MOTIONPLAYER_TVP_COORDINATES.md`](MOTIONPLAYER_TVP_COORDINATES.md) — TVP 像素坐标与仿射防踩坑  
-> **核心代码：** `EmoteNode.cpp`、`EmoteFrame.cpp`、`EmoteFileCore.cpp`、`emoteplayerclass.cpp`、`EmoteTVPRenderer.cpp`
+> **核心代码（本仓库）：** `PlayerMotionLoad.cpp`（装载）、`PlayerTimeline.cpp`、`MotionNode.h` / `PlayerInternal.h`（节点与帧模型）、`PlayerRenderItems.cpp`（矩阵与逐顶点）、`RuntimeSupport.cpp`  
+> **上游对照（本地检出，不入库）：** `out/upstream/krkrsdl3/plugins/emoteplayer/`
 
 本文说明：**每个贴图在 Emote 逻辑世界坐标系中最终落在何处**，由 PSB 里哪些字段决定，以及 KrKr2 `motionplayer` 如何在 `progress` / `draw` 阶段把这些字段变成变换矩阵。
 
@@ -70,9 +71,9 @@
 }
 ```
 
-- 解析：`EmoteFileCore.cpp` → `emotefile::_screenSize`
-- 运行：作为初始 `emotelimit` 传入根 `emotemotion::progress`；`orthoForLim` 用 `{originX, originY, width, height, zMax}` 构造正交投影
-- **注意：** TVP 路径下 `_limitArea` / 离屏 = **PSB `screenSize`**；Layer 尺寸仅用于 composite。progress 子树 blank 可大于 screenSize（`limMismatch` 属正常）
+- 解析：`PlayerMotionLoad.cpp` 读取 `screenSize` 到 `PlayerRuntime`
+- 运行：作为初始 `emotelimit` 传入根 motion 的 `progress`；正交投影按 `{originX, originY, width, height, zMax}` 构造
+- **注意：** 本仓库的画布取自目标 Layer（`PlayerRenderTargets.cpp:1290-1297` 的 `queryLayerCanvasSize`，取不到才回退 `activeMotion->width/height`），**不是** PSB `screenSize`。progress 子树 blank 可大于画布（lim 不一致属正常）
 
 ### 3.2 `object` → `motion` → `layer[]` — 场景图
 
@@ -99,7 +100,7 @@ object.all_parts.motion.全体構造
 
 ### 3.3 `frameList[].content` — 单帧变换与资源引用
 
-`EmoteFrame.cpp` 解析 `content` 中的数值字段；`EmoteNode::checkDrawStatus` 根据 `src` 决定节点类型。
+`PlayerMotionLoad.cpp` / `MotionNode.h` 解析 `content` 中的数值字段；节点类型由 `src` 决定（判定在 `PlayerInternal.h` 的 `isStructuralSource` / 图标判定）。
 
 **变换字段（插值来源）：**
 
@@ -120,14 +121,58 @@ object.all_parts.motion.全体構造
 - `Inf` → 替换为 `lim.width - originX` 或 `lim.height - originY`  
   用于「贴边」类关键帧，由父级 `lim` 决定实际像素。
 
-**`src` 的四种解析路径（`checkDrawStatus`）：**
+**`src` 的解析路径：**
 
 | `src` 形式 | 节点类型 | 行为 |
 |------------|----------|------|
 | `src/<组名>/<图标名>` | `isIcon = true` | 查 `source.<组>.icon.<名>`，设 `width/height/originX/originY`，解码像素 |
+| `shape/<组名>/<名>` | 结构源（不查存储） | 形状类条目，同样不参与存储探测 |
 | `layout` / `clip` | `isLayout = true` | 继承父 `lim` 的宽高与原点，不绘制，只传递/合并矩阵 |
-| `motion/<路径>` | 引用 `emotemotion` | 子树时间轴；`progress(tick + timeOffset, ...)` |
+| `motion/<路径>` | 引用子 motion | 子树时间轴；`progress(tick + timeOffset, ...)` |
 | `blank/w:h:ox:oy` | layout 类 | 自定义子坐标区域：`width×height`，原点 `(ox,oy)` |
+
+结构源判定会**先剥掉 `src/` 前缀再比较**，见 `PlayerInternal.h:60-70`：
+
+```cpp
+inline bool isStructuralSource(const std::string &src) {
+    if(isMotionCrossReference(src)) return true;
+    std::string_view rest(src);
+    if(rest.rfind("src/", 0) == 0) rest.remove_prefix(4);   // 剥前缀
+    return rest == "layout" || rest.rfind("layout/", 0) == 0 ||
+        rest.rfind("blank/", 0) == 0 || rest.rfind("shape/", 0) == 0;
+}
+```
+
+因此 `src/body_parts/下半身00` **不是**结构源（会去解码像素），
+而 `src/shape/...`、`shape/...`、`blank/...`、`motion/...`、`layout` 是。
+
+**结构源不参与存储解析（2026-12-03）：** `layout`、`blank/...`、`motion/...`、`shape/...`
+都不是文件名。`blank/32:32:16:16` 里的参数冒号会让 `TVPGetPlacedPath` 把 `blank/32`
+当成介质名并抛 `Not supported media type "blank/32"`
+（`cpp/core/base/StorageIntf.cpp:167`）；一旦从 `player.draw()` 里抛出去，整帧渲染中断，
+游戏侧只在 `AffineSourceMotion.drawAffine` 留下一条脚本异常日志，立绘静默消失。
+
+覆盖范围要按实际调用点理解，**不是三个文件都判结构源**：
+
+| 位置 | 是否判结构源 |
+|---|---|
+| `PlayerInternal.h:60`（定义）、`:339`、`:1662` | 判定本身与调用 |
+| `PlayerRenderInternal.cpp:185` | 是 |
+| `SourceCache.cpp:174` | 是 |
+| `RuntimeSupport.cpp:1703-1719`（`resolveExistingPath`） | **否**，只有 try/catch |
+| `PlayerInternal.h:333-341`（`buildSourceCandidates`） | 上游即过滤，下游多数调用看不到结构源 |
+
+`buildSourceCandidates` 全仓仅两处引用（`PlayerInternal.h:339` 定义、
+`SourceCache.cpp:758` 调用）。
+
+**仍未防护的路径：** `ResourceManager.cpp:48` 无保护地调用 `TVPGetPlacedPath`，
+而 `ResourceManager::load` 是 NCB 公开方法（注册处 `main.cpp:443`），
+经 `loadPSBVariant` → `loadPSBFile`（`RuntimeSupport.cpp:1302-1312`，无 try/catch）。
+所以脚本侧 `loadSource("blank/32:32:16:16")` 这类调用**仍可能抛异常**；
+「不再打断补帧」只对 `draw` 内的补帧探测成立。
+
+样本 `e-mote3.0バニラパジャマa` 有 479 处 `blank/...`，主要挂在 `stencil`、`eye_pos`
+与 `QLR`/`UD` 这类变形驱动节点上。
 
 **贴图引用路径示例：**
 
@@ -135,7 +180,7 @@ object.all_parts.motion.全体構造
 "src": "src/body_parts/下半身00"
 ```
 
-解析：`findsourceByName` 按 `/` 分段 → `source["body_parts"].icon["下半身00"]`（`EmoteFileCore.cpp`）。
+解析：`findsourceByName` 按 `/` 分段 → `source["body_parts"].icon["下半身00"]`（`RuntimeSupport.cpp` / `SourceCache.cpp`）。
 
 ### 3.4 `source` — 贴图资源与局部锚点
 
@@ -202,7 +247,7 @@ flowchart TD
     M --> N[子 motion progress tick+timeOffset]
 ```
 
-入口（`emoteplayerclass.cpp`）：
+入口（`PlayerFrameProgress.cpp`）：
 
 ```cpp
 std::vector<emoteRender> empty;
@@ -219,8 +264,8 @@ _currmotion->progress(tick, empty, _limitArea);
 3. 参数化节点（`isParameterize`）先把 `tick` 换成 `getTickByIdx(parameterIdx)`：
 
 ```cpp
-// EmoteMotion.cpp
-float emotemotion::getTickByIdx(int32_t parameterIdx) {
+// PlayerTimeline.cpp / PlayerCore.cpp
+float getTickByIdx(int32_t parameterIdx) {
     // 从 variableList 读当前变量值 → transToTick()
     // tick = division * ((currVal - rangeBegin) / (rangeEnd - rangeBegin))
 }
@@ -230,7 +275,7 @@ float emotemotion::getTickByIdx(int32_t parameterIdx) {
 
 ### 4.3 单节点 `model` 矩阵构造
 
-`EmoteNode.cpp` 中复合顺序（注释写明与 GLM 调用顺序相反，即右乘语义）：
+节点 `model` 的复合顺序（注释写明与 GLM 调用顺序相反，即右乘语义）：
 
 ```text
 model = T(coordX, coordY, 0)
@@ -332,7 +377,7 @@ for (auto ch : children)
 3. **`parameterize: 6`** — 绑定 `body_LR` 等变量，驱动不同 `tick` 的 `coord`/`angle`
 4. 更上层 **`layout` + `coord`** — 例如全身 `move_UD`/`move_LR` 的整体平移
 
-查法：在 JSON 中自 `■下半身` **向上**搜索父 `frameList`，累加各层 `coord` 与 `mesh` 效果（精确值需跑 `progress` 或开 `EmoteDrawDbg sampleIcon`）。
+查法：在 JSON 中自 `■下半身` **向上**搜索父 `frameList`，累加各层 `coord` 与 `mesh` 效果（精确值需跑 `progress`，或开 `KRKR2_MOTION_DEBUG_RECT=1` 看渲染项与画布信息）。
 
 ---
 
@@ -366,7 +411,7 @@ _player.draw(target);
 | 手段 | 用途 |
 |------|------|
 | [`e-mote3.0バニラパジャマa.json`](../../../../tests/data/emote/e-mote3.0バニラパジャマa.json) | 对照 PSB 字段与树结构 |
-| `EmoteDrawDbg sampleIcon <label>` | 查看某 `label` 节点 tess 后三角面顶点（判断矩阵段错误） |
+| `KRKR2_MOTION_DEBUG_RECT=1` | 查看渲染项数量、画布尺寸与裁剪拒绝原因（注意会额外画红块） |
 | `motionplayer-dll` 单测 | 加载 PSB 回归 |
 | `tests/test_files/render/motionplayer_render.tjs` | 端到端渲染 |
 
@@ -400,10 +445,14 @@ _player.draw(target);
 
 | 文件 | 职责 |
 |------|------|
-| `EmoteFileCore.cpp` | 加载 `screenSize`、`source`、`object` |
-| `EmoteMotion.cpp` | 构建 `layer` 树、`parameter`、`getTickByIdx` |
-| `EmoteNode.cpp` | `checkDrawStatus`、`progress` 矩阵栈、`drawPatchCommon` |
-| `EmoteFrame.cpp` | 解析 `frameList.content` 数值字段 |
-| `EmoteTimeline.cpp` / `EmotePhysics.cpp` | 时间线与物理写回变量 |
-| `emoteplayerclass.cpp` | 根 `model`、`_limitArea`、`draw` 编排 |
-| `EmoteTVPRenderer.cpp` | tessellation、`evaluatePatchPosition`、`clipToLayerPoint` |
+| `PlayerMotionLoad.cpp` | 加载 `screenSize`、`source`、`object` |
+| `NodeTree.cpp` / `MotionNode.h` | 构建节点树、`parameter`、tick 换索引 |
+| `PlayerRenderItems.cpp` | 渲染项收集、矩阵栈、子 motion 合并、逐顶点变换 |
+| `PlayerTimeline.cpp` | 解析 `frameList.content` 与 metadata 时间轴 |
+| `PhysicsControl.h/.cpp` | 物理控制写回变量（无仿真） |
+| `PlayerDrawDispatch.cpp` | 根 `model`、`drawAffineMatrix`、`draw` 编排 |
+| `PlayerRenderExecute.cpp` | tessellation 提交、`AffineBlt` 三角形贴片 |
+
+> 旧版本文在此表列出的 `EmoteFileCore.cpp`、`EmoteMotion.cpp`、`EmoteNode.cpp`、
+> `EmoteFrame.cpp`、`EmoteTimeline.cpp`、`EmotePhysics.cpp`、`emoteplayerclass.cpp`、
+> `EmoteTVPRenderer.cpp` 属上游 sdl3 参考实现，本仓库不存在。
