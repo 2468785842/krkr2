@@ -753,7 +753,10 @@ IStream *TVPCreateIStream(tTJSBinaryStream *s) {
 //---------------------------------------------------------------------------
 // IStream creator
 //---------------------------------------------------------------------------
+void TVPTraceStorageOpen(const ttstr &name);
+
 IStream *TVPCreateIStream(const ttstr &name, tjs_uint32 flags) {
+    TVPTraceStorageOpen(name);
     // convert tTJSBinaryStream to IStream thru TStream
 
     tTJSBinaryStream *stream0 = nullptr;

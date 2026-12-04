@@ -39,9 +39,11 @@ def load_events(path: Path) -> list[dict]:
 
 def collect(events: list[dict], event_name: str, rule: dict) -> list[str]:
     """Names in order, truncated at the configured stop event."""
-    strip = [p.lower() for p in rule.get("strip_prefixes", [])]
-    lower = rule.get("lowercase", True)
-    dedupe = rule.get("dedupe_consecutive", True)
+    norm = rule.get("normalize") or {}
+    strip = [p.lower() for p in norm.get("strip_prefixes", rule.get("strip_prefixes", []))]
+    drops = [p.lower() for p in norm.get("drop_patterns", rule.get("drop_patterns", []))]
+    lower = norm.get("lowercase", rule.get("lowercase", True))
+    dedupe = norm.get("dedupe_consecutive", rule.get("dedupe_consecutive", True))
 
     stop_at = rule.get("stop_at") or {}
     names: list[str] = []
@@ -54,6 +56,8 @@ def collect(events: list[dict], event_name: str, rule: dict) -> list[str]:
         if not isinstance(raw, str):
             continue
         name = raw.lower() if lower else raw
+        if any(d in name for d in drops):
+            continue
         for prefix in strip:
             if name.startswith(prefix):
                 name = name[len(prefix):]

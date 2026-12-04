@@ -90,6 +90,10 @@ tTVPStorageTrace &storageTrace() {
 }
 } // namespace
 
+void TVPTraceStorageOpen(const ttstr &name) {
+    storageTrace().log(name);
+}
+
 //---------------------------------------------------------------------------
 // 引擎版 TVPCreateStream（归档 + 存储介质）
 //---------------------------------------------------------------------------
@@ -151,7 +155,6 @@ static tTJSBinaryStream *_TVPCreateStream(const ttstr &_name,
 }
 
 tTJSBinaryStream *TVPCreateStream(const ttstr &_name, tjs_uint32 flags) {
-    storageTrace().log(_name);
     try {
         return _TVPCreateStream(_name, flags);
     } catch(eTJSScriptException &e) {
