@@ -369,7 +369,11 @@ krkr2 在 headless 下正常启动到标题（exit 0，`out/krkr2_loose2.out`）
   `*.license.txt`、`imagedressmap.txt`、`imagenamemap.csv`、`imagediffmap.csv`、
   `facezoom.csv`、`charlist.csv`、`charvoice.csv`、`title.ks/.csv/.func`、
   `main/currev.ini`、`bgimage/base.stage`、以及 `savedata/*`。
-- **`savedata//` 不是候选的 bug**：`data/system/MainWindow.tjs:534` 写的是
+- **读写分流也没能消掉剩下的差异**：轨迹现在带 `"write"` 标志（`TJS_BS_READ=0`），
+  用例只要读打开。原版 24 条 vs 候选 37 条，`savedata/*` 仍在候选侧——因为它们是
+  **读**（存档存在性检查、读档），而原版执行同一批操作走的是引擎内部路径（TJS 的
+  `Storage` 类直接调内部 `TVPCreateStream`），探针看不到。这一层差异是观察边界的
+  上限，不是行为差异。- **`savedata//` 不是候选的 bug**：`data/system/MainWindow.tjs:534` 写的是
   `dummy.save(kag.tmpDataLocation + "/" + "savecheck")`，而 `datapath` 本身以 `/` 结尾
   （原版日志里就是 `.../savedata/`），所以双斜杠是**游戏自己拼出来的**，两个引擎都会得到
   同一个字符串。`savedata/*` 只出现在候选侧，是因为存档是写操作（`save()`），原版的

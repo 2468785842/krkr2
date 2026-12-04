@@ -45,9 +45,12 @@ def collect(events: list[dict], event_name: str, rule: dict) -> list[str]:
     lower = norm.get("lowercase", rule.get("lowercase", True))
     dedupe = norm.get("dedupe_consecutive", rule.get("dedupe_consecutive", True))
 
+    write_filter = rule.get("write")
     stop_at = rule.get("stop_at") or {}
     names: list[str] = []
     for rec in events:
+        if write_filter is not None and "write" in rec and bool(rec.get("write")) != bool(write_filter):
+            continue
         if rec.get("t") != event_name:
             if stop_at and rec.get("t") == stop_at.get("event") and rec.get("class") == stop_at.get("class"):
                 break

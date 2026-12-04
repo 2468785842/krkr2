@@ -153,7 +153,7 @@ function onExporter(exporter: NativePointer): void {
     const addr = ptr(isAddr);
     Interceptor.attach(addr, {
       onEnter(args) {
-        reportStorage('TVPCreateIStream', ttstrName(args[0]), (this as { returnAddress?: NativePointer }).returnAddress ?? null);
+        reportStorage('TVPCreateIStream', ttstrName(args[0]), (this as { returnAddress?: NativePointer }).returnAddress ?? null, { write: (args[1].toInt32() & 0x0f) !== 0 });
       }
     });
     probeCallsFrom(addr, 40);
@@ -166,7 +166,7 @@ function onExporter(exporter: NativePointer): void {
     const label = q.split('::')[1].split('(')[0];
     Interceptor.attach(ptr(a), {
       onEnter(args) {
-        reportStorage(label, ttstrName(args[0]), (this as { returnAddress?: NativePointer }).returnAddress ?? null);
+        reportStorage(label, ttstrName(args[0]), (this as { returnAddress?: NativePointer }).returnAddress ?? null, { write: label.indexOf('ForWrite') !== -1 });
       }
     });
   }

@@ -22,7 +22,8 @@
         ".xp3>",
         ".tjs"
       ]
-    }
+    },
+    "write": false
   },
   "known_expected_prefix": [
     "startup.tjs",

@@ -33,7 +33,7 @@ public:
             std::fclose(fp_);
     }
 
-    void log(const ttstr &name) {
+    void log(const ttstr &name, bool write) {
         if(!enabled_)
             return;
         std::lock_guard<std::mutex> lock(mutex_);
@@ -42,7 +42,7 @@ public:
         ++seq_;
         std::fputs("{\"t\":\"storage_open\",\"name\":\"", fp_);
         writeEscaped(toUtf8(name));
-        std::fputs("\"}\n", fp_);
+        std::fputs(write ? "\",\"write\":true}\n" : "\",\"write\":false}\n", fp_);
         std::fflush(fp_);
     }
 
@@ -90,8 +90,8 @@ tTVPStorageTrace &storageTrace() {
 }
 } // namespace
 
-void TVPTraceStorageOpen(const ttstr &name) {
-    storageTrace().log(name);
+void TVPTraceStorageOpen(const ttstr &name, bool write) {
+    storageTrace().log(name, write);
 }
 
 //---------------------------------------------------------------------------

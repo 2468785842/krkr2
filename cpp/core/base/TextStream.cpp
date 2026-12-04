@@ -427,11 +427,11 @@ public:
 };
 
 // 定义在 cpp/core/storage/impl/CreateStream.cpp（L1 轨迹）
-void TVPTraceStorageOpen(const ttstr &name);
+void TVPTraceStorageOpen(const ttstr &name, bool write);
 
 iTJSTextReadStream *TVPCreateTextStreamForRead(const ttstr &name,
                                                const ttstr &mode) {
-    TVPTraceStorageOpen(name);
+    TVPTraceStorageOpen(name, false);
     return new tTVPTextReadStream(name, mode);
 }
 
