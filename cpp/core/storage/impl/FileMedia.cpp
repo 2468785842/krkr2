@@ -150,9 +150,9 @@ TVPListLocalDirEntries(const std::string &utf8folder) {
             continue;
         tTVPLocalDirEntry item;
         item.Name = entry.path().filename().u8string();
-        item.Mode = std::filesystem::is_directory(status)     ? S_IFDIR
-                    : std::filesystem::is_regular_file(status) ? S_IFREG
-                                                               : 0;
+        item.Mode = std::filesystem::is_directory(status) ? S_IFDIR
+            : std::filesystem::is_regular_file(status)    ? S_IFREG
+                                                          : 0;
         item.Size =
             std::filesystem::is_regular_file(status) ? entry.file_size(ec) : 0;
         entries.push_back(std::move(item));
@@ -168,8 +168,7 @@ void TVPGetLocalFileListAt(
     std::string folder(name.AsStdString());
 #ifdef WIN32
     for(auto &entry : TVPListLocalDirEntries(folder)) {
-        if(entry.Name.size() <= 2 &&
-           (entry.Name == "." || entry.Name == ".."))
+        if(entry.Name.size() <= 2 && (entry.Name == "." || entry.Name == ".."))
             continue;
         if(!(entry.Mode & S_IFREG))
             continue;

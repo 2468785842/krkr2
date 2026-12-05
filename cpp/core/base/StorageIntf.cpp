@@ -844,7 +844,8 @@ static tjs_uint TVPAddNestedAutoPathEntries(const ttstr &path) {
             if(ch >= 'A' && ch <= 'Z')
                 ch += 'a' - 'A';
         }
-        const std::string folder = it->path().parent_path()
+        const std::string folder = it->path()
+                                       .parent_path()
                                        .lexically_relative(root)
                                        .generic_u8string();
         std::string uri = base;

@@ -296,8 +296,8 @@ namespace motion {
         renderTrace.recordApplyTranslateOffset();
 #endif
         if(std::getenv("KRKR2_MOTION_DEBUG_RECT")) {
-            auto *native = motion::internal::render_detail::resolveNativeLayer(
-                paramObj);
+            auto *native =
+                motion::internal::render_detail::resolveNativeLayer(paramObj);
             G_PluginLog.warn(
                 "motion debug: route=ordinary target={} type={} size={}x{} "
                 "internalAssign={} items={}",
