@@ -11,15 +11,40 @@ Status: proposed
 目标游戏『天神乱漫』（`~/Documents/tslm`）。素材只读：所有运行都在 `out/game-smoke/`
 的隔离副本上做，游戏插装、解包目录与截图也只写 `out/`。
 
-## 当前状态（2026-12-02）
+## 当前状态（2026-12-04）
 
 - TJS2 与 Ciallang 编入同一二进制，运行时用 `--script-backend=tjs2|ciallang` 选择，
   不再需要为换后端重新配置或重建（见 `cpp/core/tjs2/CMakeLists.txt`、`cpp/core/script/ScriptMgnIntf.cpp`）。
-- 真实游戏可从标题进入第 1 章：skip 快进下 Ciallang 已推进到 `１.ks:1568`（此前
-  `１.ks:1285` 因 GC 池耗尽直接崩溃），画面差异从“97% 像素不同”收敛到“局部残差”
-  （1.ks:103 平均差 0.79、15% 像素，差值集中在文字抗锯齿与一枚加法混合效果层）。
-- 仍未完成：整局推进（第 1 章之后）、存读档、音视频、正常退出、非 macOS 平台、
-  点击等待记号的图像尺寸、`src_*` 转场源层尺寸，以及下面的 GC 池/根环问题。
+- 从标题起跑的通路已经打通：修掉本页“2026-12-04 四处阻塞”后，两个后端在 Release 构建下
+  驱动同一套命令，结果逐项一致——4 千帧（`１.ks:105`）、4 万帧（`１.ks:238`，415 事件 /
+  85 位置 / 同一末帧哈希）、20 万帧（`１.ks:1206`，404 位置）都相同，无脚本错误。
+- 迭代用 Release 构建（`out/macos/release`，标题→第 1 章约 4 秒），符号定位再用 Debug
+  （`out/macos/ciallang`，同样流程分钟级）。
+- GC 性能：空闲链改 O(1) 链表、节点池改整块 arena、池可扩容，加上绑定闭包缓存与桥接
+  参数复用后，读档 6000 帧 45.6 s → 0.73 s，20 万帧“45 分钟没跑完” → 102 s（TJS2 99 s），
+  位置序列与 TJS2 逐项一致；回收单次停顿上限 77.7 ms → 22.3 ms（终结对象改走注册表）。
+  增量清扫实测会释放解释器裸指针持有的对象，已回退：需要写屏障才能做，见逐日日志。
+- **读档已通**（2026-12-04）：Ciallang 的 `Scripts.execStorage/evalStorage` 原来没有
+  storage reader，带读取模式（存档栞用 `"o<偏移>"` 跳过缩略图）时直接抛错，读档在
+  `Conductor.restore` 之前就失败。桥接补 `HostTextStorageReader`（走宿主文本流，保留模式与
+  BOM 解码）后，TJS2 写的书签在 Ciallang 里 1–2 秒回到同一位置（`１.ks:102`、`１.ks:1568`
+  实测逐项一致），游戏自己的存读档与 `headless_checkpoint.py` 检查点都可用。
+- **写档已通**（2026-12-04）：Ciallang 的结构体序列化器
+  （`external/Ciallang/src/stdlib/SerializeLib.cpp`）原来只认 `cial::Dictionary`/`cial::Array`，
+  宿主字典（例如 `kag.mainConductor.store()` 返回的 `tTJSDictionaryObject`）被写成 `null`。
+  现在按 TJS2 的判据走：`instanceOf("Dictionary"/"Array")`（宿主包装会转发到宿主对象），
+  成员/元素经 `Runtime::hostEnumMembersHook`/`hostArrayAssignHook` 取得，文本与二进制两条
+  路径都改。Ciallang 存的书签现已能被两个后端读回（实测同位置 `１.ks:129`）；
+  有回归用例 `Ciallang struct writer emits host dictionaries and arrays like TJS2`。
+- **宿主异常通道**（2026-12-04）：宿主原生代码抛出的 `eTJS` 系列异常（类型转换失败、
+  `TVPThrowExceptionMessage` 等）现在在桥接里转成 Ciallang 的脚本异常
+  （`HostObject::call/getProp/setProp` 捕获后抛 `ScriptExceptionCarrier`），对齐 TJS2 里
+  “原生异常可被脚本 catch”的语义；未捕获时也会走到 `System.exceptionHandler`。回归用例
+  `Ciallang turns host TJS exceptions into catchable script errors`。
+- 仍未完成：整局通关（第 1 章之后）、音视频、正常退出、非 macOS 平台、
+  点击等待记号的图像尺寸、`src_*` 转场源层尺寸；Ciallang 侧 `cial::Property` 每轮回收仍
+  净增约 3000 个（层/原生实例不被回收的既有根环问题，现在由池扩容兜住而不是拖慢进程）；
+  长跑内存随剧情增长（正常留存，非泄漏），由池扩容兜住，上限 `CIAL_GC_MAX_NODES`。
 
 ## 已定决定
 
@@ -64,31 +89,43 @@ Status: proposed
 | 生命周期 | native Layer `invalidate` 无效，旧层越积越多 | 桥接从未向宿主转发 `Invalidate` | 通用 `invalidate/isValid` 入口 + finalize 帧退出后失效 |
 | 生命周期 | 只靠“丢引用”的层不回收 | Ciallang 是 mark-sweep，且 `DataObject→NativeFacet→proxy` 构成 Handle 根环 | 未修，属引用计数/循环收集的独立范围 |
 
+## 2026-12-04 四处阻塞（已修）
+
+| 症状 | 根因 | 修复 |
+|---|---|---|
+| Ciallang 启动即 SIGSEGV（`waveclass->PropSet` 取到垃圾 vtable） | `KAGParser`/`KAGParserEx` 共用类对象，`registerObject()` 第二次又 Release 一次，引用计数归零后内存被复用 | 注册别名前 `AddRef()`（`ScriptMgnIntf.cpp`） |
+| Ciallang 在 `first.ks` 首个标签 fatal：`Array receiver required` | `KAGParserEx` 用 `TVPExecuteExpression("Array")` 取 `push`，拿到脚本侧实现，拒绝宿主数组 | 改为取引擎原生 Array 类（`TJSCreateArrayObject` 的 classout） |
+| 两个后端都在 `１.ks:8` 报 `Cannot convert the variable type (() to Object)` | 新加的 `taglist` 作为可见成员进入标签字典，打乱按“名称/值成对”遍历属性的脚本 | `taglist` 以 `TJS_HIDDENMEMBER` 加入 |
+| TJS2 无头进程永久阻塞（采样停在 `-[NSAlert runModal]`） | 未捕获异常 → `System.inform` → 平台模态框 | stderr 非终端时落日志并返回默认按钮（与 Windows 同口径） |
+
+细节和复现命令见本目录逐日日志的 2026-12-04 小节。
+
 ## 下一步
 
-1. `１.ks:1569` 目前的错误是 `Cannot convert the variable type (() to Object`
-   （`layerex.tjs:197` 的 `global.Layer.operateRect(...)`，栈里有 `<native boundary>`
-   → `conductor.tjs`）。已确认：
-   - 读档后在 1568 直接对 `kag.fore.messages[0]` / 新建原生 `Layer` 调
-     `fillOperateRect(...)` 都成功（两侧都正常）；
-   - 调用链是 `BitmapAffineSourceLayer.fillOperateRect` → `_image.fillOperateRect`
-     → 游戏给原生类对象加的 `Layer.fillOperateRect` → `global.Layer.operateRect(...)`；
-   - `CIAL_TRACE_HOSTCALL=1` 显示失败前最后一批宿主调用都是 `argc=1`、接收者正常、
-     `status=0`，说明这次不再是从 `HostObject::call` 返回错误码，而是 TJS 侧在
-     PropGet/参数转换时抛出——优先怀疑 `memberReceiver` 新回退分支拿到的
-     objthis 是一个「只有 ObjThis、没有 Object」的闭包，被 TJS 拒绝转换。
-   A/B 实测（`KRKR2_NO_CLASS_RECEIVER` 临时开关，已移除）：关掉回退分支时回到
-   `-1008/objthis=<none>`，打开时变成上面的类型转换错误——说明回退确实把接收者带上了，
-   但 TJS 在把它转成 Object 时拒绝（很可能拿到的是「只有 ObjThis、没有 Object」的闭包）。
-   下一步：在该分支里按 `frame->thisData`（DataObject → 宿主代理）优先、`thisObj` 次之
-   重新取值，并优先复用 `DataObject::getProp` 的 facet 路径绑定，而不是直接 toHost。
-2. 继续用 `headless_checkpoint.py` 给第 2 章及之后的关键位置建检查点，
-   把每次回归从十分钟级压到秒级。
-2. 清理 Ciallang 累积的同名 `src_*` 转场源层（不可见但持续增长）。
-2. 修 `AnimationLayer.loadImages` 的尺寸回写，让点击等待记号与转场源层尺寸与 TJS2 一致。
-3. 用 `headless_playthrough.py play/replay` 跑通整局（skip 快进 + 选择层点击），
-   按“剧情位置 → 图层 → 像素”的顺序定位并修下一处差异。
-4. 修好后重新对齐 1.ks:103/151 的像素残差（目标：diffmask 只剩抗锯齿噪声）。
+1. `１.ks:1568/1569` 停住（当前第一阻塞）。已定位到**函数编译**层面：
+   - `--loglevel=debug` 下 KAG 自己打出 `致命的なエラー`：`１.ks:1569` 的 `godbox` 抛
+     `Cannot convert the variable type (() to Object)`，来源是 `system/LayerEx.tjs` 的
+     `Layer.fillOperateRect`（体里 `new global.Layer(window, this)` 用裸 `window`）；
+   - 但**同一份函数体**替换进去（先 eval、后从磁盘 `.tjs` 加载）就能通过，Ciallang 一路推进到
+     `１.ks:2085`（`fillOperateRect` 2 次调用、无错误）；TJS2 原版也正常；
+   - 已排除：`new Layer(void/null, …)` 的构造差异、消息层 vs 原生层的 `this.window`、
+     `transMode` 取值、`Layer.<成员>` 的类对象读取、`global.window = kag` 兜底。
+   结论：差异在 Ciallang 的**前端**——同一函数体，只要在体首加一条全局写
+   （`global.x = global.x + 1`）就能通过；注释/缩进/else 写法/外层包裹都不影响。
+   `CIAL_TRACE_MEMBER=window` 显示出错那次 `window` 的读既不是 `GThis` 也不是 `GGlobal`
+   （两者都会打印，且没有 `HostObject` 接收者记录），说明它在编译期被折成了别的形态。
+   下一步 A：给每个 chunk 转储 TAC（现在只打印顶层）或给
+   `IRGenerator::generate(IdentifierExprNode)` 加一次性 trace，确认该 `window` 被编成哪条
+   指令，再对照“有/无全局写”两条编译路径修前端；
+   下一步 B：`Conductor` 抛出的 `ConductorException` 仍然没有进宿主日志或
+   `System.exceptionHandler`（`ScriptObject::FuncCall` 已接，说明不走这条入口），继续找派发点。
+2. 用 `headless_playthrough.py play --resume <书签>` 做秒级回归，继续给第 2 章及之后建检查点。
+3. 1569 修好后继续定位 `１.ks:2085` 的停住（那里没有致命错误，`lastTagName == "msgoff"`，
+   更像等待/选项，先确认是不是驱动没点对）。
+4. 清理 Ciallang 累积的同名 `src_*` 转场源层（不可见但持续增长）。
+5. 修 `AnimationLayer.loadImages` 的尺寸回写，让点击等待记号与转场源层尺寸与 TJS2 一致。
+6. 跑通整局（skip 快进 + 选择层点击），按“剧情位置 → 图层 → 像素”的顺序定位下一处差异；
+   修好后重新对齐 1.ks:103/151 的像素残差（目标：diffmask 只剩抗锯齿噪声）。
 
 ## 构建与验证基线
 

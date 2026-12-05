@@ -349,9 +349,13 @@ tTJSNI_KAGParser::tTJSNI_KAGParser() {
             TVPThrowInternalError;
         DicAssign = val.AsObject();
 
-        tTJSVariant arrayvar;
-        TVPExecuteExpression(TJS_W("Array"), &arrayvar);
-        iTJSDispatch2 *arrayclass = arrayvar.AsObjectNoAddRef();
+        // Array 类取引擎内置的原生类，而不是在脚本里求值 "Array"：脚本后端的
+        // Array 方法是脚本侧实现，只认自己的数组实例，收到这里传进去的宿主数组
+        // （TagList 由 TJSCreateArrayObject
+        // 创建）会直接报类型错。原生类方法两个 后端都能作用在宿主数组上。
+        iTJSDispatch2 *arrayclass = nullptr;
+        iTJSDispatch2 *arrayprobe = TJSCreateArrayObject(&arrayclass);
+        arrayprobe->Release();
         er = arrayclass->PropGet(0, TJS_W("push"), nullptr, &val, arrayclass);
         if(TJS_FAILED(er))
             TVPThrowInternalError;
@@ -1411,9 +1415,11 @@ void tTJSNI_KAGParser::AttachTagList() {
     // KAG scripts inspect elm.taglist to tell an element that carries
     // parameters from a bare tag name; without it the KAGEx environment
     // refuses to create its layer objects.
+    // 隐藏成员：脚本枚举标签属性（for-in、Dictionary.assign、Array.assign）
+    // 时不该看见它，否则属性列表里多出一项，按"名称/值成对"遍历的脚本会错位。
     static ttstr taglist_name(TJSMapGlobalStringMap(TJS_W("taglist")));
     tTJSVariant value(TagList, TagList);
-    DicObj->PropSetByVS(TJS_MEMBERENSURE,
+    DicObj->PropSetByVS(TJS_MEMBERENSURE | TJS_HIDDENMEMBER,
                         taglist_name.AsVariantStringNoAddRef(), &value, DicObj);
 }
 //---------------------------------------------------------------------------

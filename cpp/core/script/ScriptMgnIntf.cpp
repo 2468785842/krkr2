@@ -536,8 +536,11 @@ void TVPInitScriptEngine() {
     /* KAG special support */
     // KAGParserEx.dll replaces KAGParser with an extended parser; this engine
     // builds those extensions in, so both names resolve to the same class.
+    // registerObject() 释放传入的那一个引用，所以别名要自带一个：共用同一个引用
+    // 会把类对象多释放一次，全局表里留下一个已析构的类（Ciallang 下启动即崩）。
     iTJSDispatch2 *kagparserclass = TVPCreateNativeClass_KAGParser();
     registerObject(TJS_W("KAGParser"), kagparserclass);
+    kagparserclass->AddRef();
     registerObject(TJS_W("KAGParserEx"), kagparserclass);
 
     /* WaveSoundBuffer and its filters */

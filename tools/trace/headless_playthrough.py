@@ -45,6 +45,10 @@ ERROR_PATTERNS = (
     "[exception]",
     "Script Error",
     "TVPInvokeEvents",
+    # KAG reports an unrecoverable tag failure through dm() before throwing;
+    # without this the conductor just stops and the run looks like a stall.
+    "致命的なエラーが発生しました",
+    "Cannot convert the variable type",
 )
 # Message-window area used to advance dialogue when no named layer is available.
 ADVANCE_POINT = (640, 600)
@@ -98,9 +102,18 @@ def record_step(client, recording, method, params):
 SKIP_HOLD_KEY = 17  # VK_CONTROL: KAG fast-forwards text until the next stop.
 
 
+def load_bookmark(client, bookmark):
+    """Resume from a KAG bookmark saved by the game itself (or by TJS2)."""
+    for _ in range(40):
+        client.step(30)
+        if "start" in visible_layers(client):
+            break
+    return client.evaluate(f"kag.loadBookMark({bookmark})")
+
+
 def play(engine, game, backend, seed, max_frames, chunk, stuck_limit, targets,
          stop_at, record_path, report_path, loglevel, max_stalls, skip,
-         choices):
+         choices, resume=0):
     recording = Recording(seed=seed)
     samples = []
     stalls = 0
@@ -113,6 +126,10 @@ def play(engine, game, backend, seed, max_frames, chunk, stuck_limit, targets,
                             engine_args=[f"--loglevel={loglevel}",
                                          f"--script-backend={backend}"])
     try:
+        resumed = None
+        if resume:
+            resumed = load_bookmark(client, resume)
+            client.step(2)
         if skip:
             client.key(SKIP_HOLD_KEY, True)
         while frames < max_frames and live:
@@ -134,18 +151,30 @@ def play(engine, game, backend, seed, max_frames, chunk, stuck_limit, targets,
                 continue
             stalls = 0
             # Nothing moves: advance. A choice entry wins over a menu button,
-            # because the story cannot continue before one is picked.
+            # because the story cannot continue before one is picked. After a
+            # choice the title's start button is the only other named click
+            # worth making: a running story advances by clicking the message
+            # area, while a titled menu button such as the window's close stays
+            # visible and would swallow every click without moving the story.
             layers = visible_layers(client)
             target = next((name for name in choices if name in layers), None)
-            if target is None:
-                target = next((name for name in targets if name in layers),
-                              None)
+            if target is None and "start" in layers:
+                target = "start"
             if target is not None:
                 x, y = layers[target]
                 clicked[target] = clicked.get(target, 0) + 1
             else:
                 x, y = ADVANCE_POINT
-            if clicked.get(target or "advance", 0) > max_stalls:
+                clicked["advance"] = clicked.get("advance", 0) + 1
+                # A dialog that covers the message area needs its own button.
+                if clicked["advance"] % max_stalls == 0:
+                    fallback = next(
+                        (name for name in targets
+                         if name in layers and name != "start"), None)
+                    if fallback is not None:
+                        x, y = layers[fallback]
+                        clicked[fallback] = clicked.get(fallback, 0) + 1
+            if max(clicked.values()) > max_stalls:
                 break
             record_step(client, recording, "click", {"x": x, "y": y})
             frames += 1
@@ -169,6 +198,8 @@ def play(engine, game, backend, seed, max_frames, chunk, stuck_limit, targets,
         "game": str(game),
         "script_backend": backend,
         "seed": seed,
+        "resumed_from": resume,
+        "resume_result": resumed,
         "frames": frames,
         "frames_executed": final_state["frames"],
         "alive_at_end": live,
@@ -298,6 +329,8 @@ def main():
             sub.add_argument("--record", type=Path)
             sub.add_argument("--no-skip", dest="skip", action="store_false",
                              help="do not fast-forward with the skip key")
+            sub.add_argument("--resume", type=int, default=0, metavar="BOOKMARK",
+                             help="load this KAG bookmark before playing")
             sub.add_argument("--choice", action="append", default=[],
                              help="layer name to click at a choice (repeatable)")
         else:
@@ -310,7 +343,8 @@ def main():
         return play(args.engine, args.game, args.script_backend, args.seed,
                     args.max_frames, args.chunk, args.stuck, targets,
                     args.stop_at, args.record, args.report, args.loglevel,
-                    args.max_stalls, args.skip, tuple(args.choice))
+                    args.max_stalls, args.skip, tuple(args.choice),
+                    args.resume)
     return replay(args.engine, args.game, args.script_backend, args.seed,
                   args.script, args.report, args.loglevel, args.detail)
 

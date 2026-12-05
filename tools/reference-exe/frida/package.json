@@ -1,0 +1,16 @@
+{
+  "name": "krkr2-reference-exe-frida",
+  "private": true,
+  "type": "module",
+  "description": "Frida agents for the original KiriKiri exe (reference baseline)",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node build.mjs",
+    "all": "npm run typecheck && npm run build"
+  },
+  "devDependencies": {
+    "@types/frida-gum": "^19.12.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.0"
+  }
+}

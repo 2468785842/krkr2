@@ -6,6 +6,7 @@
 #include <sys/time.h>
 #include "EventIntf.h"
 #include "Platform.h"
+#include "TVPDialog.h"
 #include "VirtualClock.h"
 #include <boost/locale/encoding_utf.hpp>
 
@@ -71,6 +72,7 @@ bool TVP_utime(const char *name, time_t modtime) {
 #include <fstream>
 #include <Defer.h>
 #include <sys/stat.h>
+#include <cstdio>
 #include <unistd.h>
 #include "TVPLog.h"
 #include "StorageImpl.h"
@@ -141,6 +143,14 @@ std::string TVPGetCurrentLanguage() {
 
 int TVPShowSimpleMessageBox(const ttstr &text, const ttstr &caption,
                             const std::vector<ttstr> &vecButtons) {
+    // 无头宿主没有人能关掉模态框：落日志并直接返回默认按钮。窗口宿主即使
+    // stdout/stderr 被重定向（smoke 脚本、CI）也要照常弹窗。
+    if(TVPModalDialogsSuppressed()) {
+        std::fprintf(stderr, "[%s] %s\n", caption.AsStdString().c_str(),
+                     text.AsStdString().c_str());
+        std::fflush(stderr);
+        return 0;
+    }
     if(krkr::sdl::Active()) {
         std::vector<std::string> buttons;
         for(const auto &button : vecButtons)

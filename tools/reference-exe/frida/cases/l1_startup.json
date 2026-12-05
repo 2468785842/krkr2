@@ -1,0 +1,35 @@
+{
+  "name": "l1_startup",
+  "description": "启动阶段的资源/脚本打开序。.tjs 被排除：原版侧探针看不到引擎内部的脚本加载（走 TJS 函数指针，不经导出壳），krkr2 侧能看到，属观察边界差异。",
+  "event": "storage_open",
+  "source": {
+    "original": "tools/reference-exe/frida/out/m1_storage.js（Frida，钩 TVPCreateIStream/TVPCreateTextStreamForRead 导出）",
+    "candidate": "krkr2 --headless + KRKR2_TRACE_STORAGE（同一组入口函数）"
+  },
+  "comparison": {
+    "order": "strict",
+    "normalize": {
+      "strip_prefixes": [
+        "file://./d/users/lidon/vscodeprojects/krkr2/.agents/worktrees/dsh-1e942347-3332/out/game-copy/",
+        "d:\\users\\lidon\\vscodeprojects\\krkr2\\.agents\\worktrees\\dsh-1e942347-3332\\out\\game-copy\\",
+        "file://./d/users/lidon/vscodeprojects/krkr2/games-local/sabbat-loose/",
+        "file://./d/users/lidon/vscodeprojects/krkr2/out/sabbat-extract-1/",
+        "archive://data.xp3/"
+      ],
+      "lowercase": true,
+      "dedupe_consecutive": true,
+      "drop_patterns": [
+        ".xp3>",
+        ".tjs"
+      ]
+    },
+    "write": false
+  },
+  "known_expected_prefix": [
+    "startup.tjs",
+    "first.ks",
+    "version.ks",
+    "macro.ks",
+    "custom.ks"
+  ]
+}

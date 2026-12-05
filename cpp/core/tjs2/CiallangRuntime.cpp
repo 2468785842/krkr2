@@ -6,6 +6,7 @@
 #include "tjsScriptBlock.h"
 
 #include <cial/Engine.hpp>
+#include <cial/Storage.hpp>
 #include <types/Array.hpp>
 #include <types/Class.hpp>
 #include <types/Dictionary.hpp>
@@ -135,6 +136,98 @@ namespace TJS {
             }
         };
 
+        // Scripts.execStorage/evalStorage 的文本读取：走宿主文本流，保留存储
+        // 搜索路径与读取模式（存档栞用 "o<偏移>" 跳过缩略图），BOM/UTF-16 由
+        // 流解码。没有 reader 时 Ciallang 只认明文文件、非空 mode 直接抛错，
+        // 读档因此在 restore 前就失败。
+        class HostTextStorageReader final : public cial::TextStorageReader {
+            struct CloseText {
+                void operator()(iTJSTextReadStream *stream) const {
+                    if(stream)
+                        stream->Destruct();
+                }
+            };
+
+        public:
+            cial::TextStorage read(std::string_view name, std::string_view mode,
+                                   std::string_view /*from*/) override {
+                if(!TJSCreateTextStreamForRead)
+                    throw std::runtime_error(
+                        "Text storage reader is not installed");
+                const std::string storage(name);
+                std::unique_ptr<iTJSTextReadStream, CloseText> stream(
+                    TJSCreateTextStreamForRead(utf16(storage),
+                                               utf16(std::string(mode))));
+                if(!stream)
+                    throw std::runtime_error("Cannot open text storage: " +
+                                             storage);
+                ttstr text;
+                stream->Read(text, 0);
+                return { storage, utf8(text) };
+            }
+        };
+
+        // 宿主调用参数缓冲：脚本→原生调用每次都会把参数转成 tTJSVariant
+        // 再取指针， 逐次 new 两个 vector
+        // 在真实游戏里是稳定的分配热点。这里按嵌套深度复用
+        // 线程局部缓冲（宿主调用可以重入：宿主→脚本→宿主）。
+        class ArgBuffers {
+        public:
+            ArgBuffers() {
+                auto &slots = stack();
+                if(depth() == slots.size())
+                    slots.emplace_back();
+                index = depth();
+                ++depth();
+            }
+            ~ArgBuffers() { --depth(); }
+
+            ArgBuffers(const ArgBuffers &) = delete;
+            ArgBuffers &operator=(const ArgBuffers &) = delete;
+
+            void reserve(size_t count) {
+                auto &s = slot();
+                // 复用槽：不清理会把上一次调用的参数留在前面，实参整体错位。
+                s.values.clear();
+                s.pointers.clear();
+                s.values.reserve(count);
+                s.pointers.reserve(count);
+            }
+            void pushBack(tTJSVariant value) {
+                auto &s = slot();
+                s.values.push_back(std::move(value));
+            }
+            void seal() {
+                auto &s = slot();
+                s.pointers.clear();
+                s.pointers.reserve(s.values.size());
+                for(auto &value : s.values)
+                    s.pointers.push_back(&value);
+            }
+            [[nodiscard]] tTJSVariant **data() {
+                return slot().pointers.data();
+            }
+
+        private:
+            struct Slot {
+                std::vector<tTJSVariant> values;
+                std::vector<tTJSVariant *> pointers;
+            };
+            static std::vector<Slot> &stack() {
+                static thread_local std::vector<Slot> slots;
+                return slots;
+            }
+            static size_t &depth() {
+                static thread_local size_t level = 0;
+                return level;
+            }
+
+            // 用下标而不是指针：嵌套调用时 stack() 可能扩容，指针会失效。
+            Slot &slot() { return stack()[index]; }
+
+            size_t index{};
+        };
+
         // Own the SDK components explicitly so native inheritance adapters can
         // access the active receiver without exposing VM types to C++17
         // callers.
@@ -160,7 +253,9 @@ namespace TJS {
                 context_.setSerializationStorage(
                     std::make_shared<HostSerializationStorage>());
                 cial::stdlib::registerStandardLibrary(context_);
-                cial::stdlib::registerScriptsLib(context_, &state_);
+                cial::stdlib::registerScriptsLib(
+                    context_, &state_, {},
+                    std::make_shared<HostTextStorageReader>());
             }
             cial::Runtime &runtime() { return runtime_; }
             cial::Context &context() { return context_; }
@@ -193,6 +288,8 @@ namespace TJS {
             }
             Value fromHost(const tTJSVariant &value);
             tTJSVariant toHost(const Value &value);
+            // 宿主异常 → 脚本可 catch 的 Exception 实例（保留 message）。
+            Value hostException(const ttstr &message);
             void shutdown();
             [[noreturn]] void raise(const Value &value,
                                     const ttstr &fallbackName,
@@ -212,6 +309,15 @@ namespace TJS {
                 }
                 throw std::runtime_error(message);
             }
+        }
+
+        // 宿主原生代码抛出的 TJS 异常（类型转换失败、TVPThrowExceptionMessage
+        // 等）在 TJS2 里是可被脚本 catch 的异常。这里转成 Ciallang 的脚本异常，
+        // 否则它会穿过 VM 直接落到宿主边界：脚本的 catch 与
+        // System.exceptionHandler 都看不到，真实游戏里表现为剧情静默停住。
+        [[noreturn]] void throwHostException(State &state, const eTJS &error) {
+            throw cial::vm::ScriptExceptionCarrier{ state.hostException(
+                error.getMessage()) };
         }
 
         // A GC-owned wrapper retains the complete TJS closure, including
@@ -391,8 +497,13 @@ namespace TJS {
                 // that binding (or a second Release after it) is a
                 // use-after-free.
                 const ReceiverGuard receiverGuard{ target, owned };
-                const auto status = object()->PropGet(0, member.c_str(),
-                                                      nullptr, &result, target);
+                tjs_error status;
+                try {
+                    status = object()->PropGet(0, member.c_str(), nullptr,
+                                               &result, target);
+                } catch(eTJS &error) {
+                    throwHostException(state, error);
+                }
                 // TJS2 属性读取未命中返回 void；KAG 用
                 // typeof global.Layer.copyRaster == "undefined"
                 // 探测原生类成员， 这里抛异常会中断整段脚本。
@@ -449,9 +560,13 @@ namespace TJS {
                 bool owned = false;
                 auto *target = memberReceiver(owned);
                 const ReceiverGuard receiverGuard{ target, owned };
-                const auto status =
-                    object()->PropSet(TJS_MEMBERENSURE, member.c_str(), nullptr,
-                                      &converted, target);
+                tjs_error status;
+                try {
+                    status = object()->PropSet(TJS_MEMBERENSURE, member.c_str(),
+                                               nullptr, &converted, target);
+                } catch(eTJS &error) {
+                    throwHostException(state, error);
+                }
                 if(TJS_FAILED(status)) {
                     std::string context = "HostObject::setProp ";
                     context += utf8(member);
@@ -495,15 +610,12 @@ namespace TJS {
             }
             void call(cial::vm::VMState &vm, cial::u32 result,
                       size_t count) override {
-                std::vector<tTJSVariant> args;
-                std::vector<tTJSVariant *> pointers;
+                ArgBuffers buffers;
                 auto *source = vm.curFrame()->getArgs(count);
-                args.reserve(count);
-                pointers.reserve(count);
+                buffers.reserve(count);
                 for(size_t i = 0; i < count; ++i)
-                    args.push_back(state.toHost(source[i]));
-                for(auto &arg : args)
-                    pointers.push_back(&arg);
+                    buffers.pushBack(state.toHost(source[i]));
+                buffers.seal();
                 // A script constructor may invoke a native base by bare name
                 // (`WaveSoundBuffer(owner)` in BGM.tjs) instead of
                 // `super.WaveSoundBuffer()`. TJS2 runs that as FuncCall with
@@ -584,22 +696,29 @@ namespace TJS {
                 }
                 const ReceiverGuard receiverGuard{ callReceiver,
                                                    ownedReceiver };
-                const bool constructing =
-                    object()->IsInstanceOf(0, nullptr, nullptr, TJS_W("Class"),
-                                           callReceiver) == TJS_S_TRUE;
-                if(constructing) {
-                    iTJSDispatch2 *instance = nullptr;
-                    status = object()->CreateNew(0, nullptr, nullptr, &instance,
-                                                 static_cast<tjs_int>(count),
-                                                 pointers.data(), callReceiver);
-                    if(TJS_SUCCEEDED(status) && instance) {
-                        returned = tTJSVariant(instance, instance);
-                        instance->Release();
-                    }
-                } else {
-                    status = object()->FuncCall(0, nullptr, nullptr, &returned,
+                bool constructing = false;
+                try {
+                    constructing = object()->IsInstanceOf(
+                                       0, nullptr, nullptr, TJS_W("Class"),
+                                       callReceiver) == TJS_S_TRUE;
+                    if(constructing) {
+                        iTJSDispatch2 *instance = nullptr;
+                        status =
+                            object()->CreateNew(0, nullptr, nullptr, &instance,
                                                 static_cast<tjs_int>(count),
-                                                pointers.data(), callReceiver);
+                                                buffers.data(), callReceiver);
+                        if(TJS_SUCCEEDED(status) && instance) {
+                            returned = tTJSVariant(instance, instance);
+                            instance->Release();
+                        }
+                    } else {
+                        status =
+                            object()->FuncCall(0, nullptr, nullptr, &returned,
+                                               static_cast<tjs_int>(count),
+                                               buffers.data(), callReceiver);
+                    }
+                } catch(eTJS &error) {
+                    throwHostException(state, error);
                 }
                 if(TJS_FAILED(status)) {
                     // 失败消息带上调用形态、实参个数与被调/接收者身份：
@@ -1015,9 +1134,13 @@ namespace TJS {
                 if(callable->isObject() && !callable->isNull()) {
                     if(auto *host = dynamic_cast<HostObject *>(
                            callable->requireObject())) {
-                        return host->closure.AsObjectClosureNoAddRef().FuncCall(
-                            0, nullptr, nullptr, result, count, args,
-                            self ? self : host->receiver());
+                        try {
+                            return host->closure.AsObjectClosureNoAddRef()
+                                .FuncCall(0, nullptr, nullptr, result, count,
+                                          args, self ? self : host->receiver());
+                        } catch(eTJS &error) {
+                            throwHostException(*state, error);
+                        }
                     }
                 }
                 std::vector<Handle> roots;
@@ -1052,10 +1175,27 @@ namespace TJS {
                         callable = Handle(&state->rt(), Value(method.get()));
                     }
                 }
-                Handle returned(
-                    &state->rt(),
-                    state->engine->vm().callValue(*callable, values.size(),
-                                                  values.data(), receiver));
+                // 宿主发起的脚本调用（定时器、事件回调）没有外层
+                // Runtime::Execute：脚本异常必须以 eTJSScriptException 的形式
+                // 交还宿主，否则 ScriptExceptionCarrier 会穿过引擎的
+                // TVP_CATCH_AND_SHOW_SCRIPT_EXCEPTION，既不进
+                // System.exceptionHandler 也不写日志，游戏表现为静默停住。
+                Handle returned(&state->rt(), Value{});
+                try {
+                    returned = Handle(
+                        &state->rt(),
+                        state->engine->vm().callValue(*callable, values.size(),
+                                                      values.data(), receiver));
+                } catch(const cial::vm::ScriptExceptionCarrier &error) {
+                    const auto *frame = state->engine->state_.curFrame();
+                    state->raise(error.value,
+                                 frame && frame->chunk
+                                     ? utf16(frame->chunk->sourceName())
+                                     : ttstr(),
+                                 std::string{});
+                } catch(eTJS &error) {
+                    throwHostException(*state, error);
+                }
                 if(result)
                     *result = state->toHost(*returned);
                 return TJS_S_OK;
@@ -1292,6 +1432,58 @@ namespace TJS {
                 }
             }
             throw std::runtime_error("Unsupported host value");
+        }
+
+        Value State::hostException(const ttstr &message) {
+            iTJSDispatch2 *global =
+                owner ? owner->GetGlobalNoAddRef() : nullptr;
+            tTJSVariant klass;
+            if(global &&
+               TJS_SUCCEEDED(global->PropGet(0, TJS_W("Exception"), nullptr,
+                                             &klass, global))) {
+                if(auto *klassObject = klass.AsObjectNoAddRef()) {
+                    tTJSVariant text(message);
+                    tTJSVariant *args[] = { &text };
+                    iTJSDispatch2 *instance = nullptr;
+                    if(TJS_SUCCEEDED(klassObject->CreateNew(
+                           0, nullptr, nullptr, &instance, 1, args,
+                           klass.AsObjectThisNoAddRef())) &&
+                       instance) {
+                        tTJSVariant variant(instance, instance);
+                        instance->Release();
+                        // 宿主异常不带脚本位置；把 VM 记录的调用链与出错行挂到
+                        // trace 上，KAG 的报错信息（dm +
+                        // e.trace）才能定位到行。
+                        const auto fault = engine->state_.fault();
+                        std::string traceText;
+                        for(const auto &frame : fault.frames) {
+                            traceText += "\n  ";
+                            traceText += frame.function.empty()
+                                ? "<anonymous>"
+                                : frame.function;
+                            if(!frame.source.empty()) {
+                                traceText += " @ " + frame.source;
+                                if(frame.hasLocation && frame.line > 0)
+                                    traceText +=
+                                        ":" + std::to_string(frame.line);
+                            }
+                        }
+                        if(fault.truncated)
+                            traceText += "\n  ... (truncated)";
+                        if(const auto lineText = faultSourceText(fault);
+                           !lineText.empty())
+                            traceText += "\n  source: " + lineText;
+                        if(!traceText.empty()) {
+                            tTJSVariant traceValue(utf16(traceText));
+                            instance->PropSet(TJS_MEMBERENSURE, TJS_W("trace"),
+                                              nullptr, &traceValue, instance);
+                        }
+                        return fromHost(variant);
+                    }
+                }
+            }
+            // 没有 Exception 类时退化成字符串：仍可 catch，只是没有 message。
+            return Value(cial::String(utf8(message)));
         }
 
         tTJSVariant State::toHost(const Value &value) {
@@ -1642,7 +1834,19 @@ namespace TJS {
                 global->AddRef();
                 return global;
             }
-            void Shutdown() override { state->shutdown(); }
+            void Shutdown() override {
+                // CIAL_GC_DUMP：关停前按脚本类名统计仍存活的实例（定位长跑里
+                // 哪些对象在滞留），与 CIAL_GC_STATS 的分配期统计互补。
+                if(const char *path = std::getenv("CIAL_GC_DUMP");
+                   path != nullptr && *path != '\0') {
+                    if(FILE *file = std::fopen(path, "a")) {
+                        state->engine->context().rt().debugDumpLiveClasses(
+                            file);
+                        std::fclose(file);
+                    }
+                }
+                state->shutdown();
+            }
             void SetPPValue(const tjs_char *name, tjs_int32 value) override {
                 state->engine->context().pp().setVar(
                     cial::String(utf8(ttstr(name))), value);

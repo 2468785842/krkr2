@@ -67,6 +67,19 @@ namespace {
         }
     };
 
+    // 宿主原生代码抛出的 TJS 异常（类型转换失败等）在 TJS2 里是可被脚本 catch
+    // 的异常；桥接要把它转成 Ciallang 的脚本异常，而不是穿过 VM 落到宿主边界。
+    class HostThrower final : public tTJSDispatch {
+    public:
+        tjs_error FuncCall(tjs_uint32, const tjs_char *name, tjs_uint32 *,
+                           tTJSVariant *, tjs_int, tTJSVariant **,
+                           iTJSDispatch2 *) override {
+            if(name)
+                return TJS_E_MEMBERNOTFOUND;
+            TJS_eTJSVariantError(TJS_W("host boom"));
+        }
+    };
+
     struct CounterInstance final : tTJSNativeInstance {
         tjs_int value = 41;
         static inline int invalidations = 0;
@@ -668,6 +681,96 @@ TEST_CASE("Ciallang arrays use host text storage paths modes and encoding") {
     engine->EvalExpression(TJS_W("writeCaught"), &result);
     REQUIRE(tjs_int(result) == 1);
     REQUIRE(streams.closed == beforeFailure + 1);
+}
+
+TEST_CASE("Ciallang turns host TJS exceptions into catchable script errors") {
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
+    auto thrower = new HostThrower();
+    tTJSVariant hostValue(thrower, thrower);
+    thrower->Release();
+    auto *global = engine->GetGlobalNoAddRef();
+    REQUIRE(global->PropSet(TJS_MEMBERENSURE, TJS_W("hostThrower"), nullptr,
+                            &hostValue, global) == TJS_S_OK);
+    engine->ExecScript(TJS_W(
+        "var caughtMessage = \"\";"
+        "var uncaught = false;"
+        "try { hostThrower(); } catch(e) { caughtMessage = e.message; }"));
+    tTJSVariant result;
+    engine->EvalExpression(TJS_W("caughtMessage"), &result);
+    REQUIRE(ttstr(result) == ttstr(TJS_W("host boom")));
+}
+
+TEST_CASE(
+    "Ciallang struct writer emits host dictionaries and arrays like TJS2") {
+    struct Streams {
+        ttstr output, name, mode;
+        int closed = 0;
+    } streams;
+    static Streams *active;
+    active = &streams;
+    struct Writer : iTJSTextWriteStream {
+        void Write(const ttstr &value) override { active->output += value; }
+        void Destruct() override {
+            ++active->closed;
+            delete this;
+        }
+    };
+    const auto oldWrite = TJSCreateTextStreamForWrite;
+    struct Restore {
+        decltype(oldWrite) write;
+        ~Restore() { TJSCreateTextStreamForWrite = write; }
+    } restore{ oldWrite };
+    TJSCreateTextStreamForWrite =
+        [](const ttstr &name, const ttstr &mode) -> iTJSTextWriteStream * {
+        active->name = name;
+        active->mode = mode;
+        return new Writer();
+    };
+
+    Engine engine(new tTJS(tTJSScriptBackend::Ciallang));
+
+    // A dictionary built by native code (KAGParser.store returns exactly this
+    // shape): scalars, a nested dictionary and an array.
+    iTJSDispatch2 *host = TJSCreateDictionaryObject();
+    tTJSVariant hostValue(host, host);
+    host->Release();
+    tTJSVariant runLine(42);
+    REQUIRE(host->PropSet(TJS_MEMBERENSURE, TJS_W("runLine"), nullptr, &runLine,
+                          host) == TJS_S_OK);
+    iTJSDispatch2 *nested = TJSCreateDictionaryObject();
+    tTJSVariant nestedValue(nested, nested);
+    nested->Release();
+    tTJSVariant text(TJS_W("v"));
+    REQUIRE(nested->PropSet(TJS_MEMBERENSURE, TJS_W("key"), nullptr, &text,
+                            nested) == TJS_S_OK);
+    REQUIRE(host->PropSet(TJS_MEMBERENSURE, TJS_W("nested"), nullptr,
+                          &nestedValue, host) == TJS_S_OK);
+    iTJSDispatch2 *list = TJSCreateArrayObject();
+    tTJSVariant listValue(list, list);
+    list->Release();
+    tTJSVariant one(1);
+    REQUIRE(list->PropSetByNum(TJS_MEMBERENSURE, 0, &one, list) == TJS_S_OK);
+    REQUIRE(host->PropSet(TJS_MEMBERENSURE, TJS_W("list"), nullptr, &listValue,
+                          host) == TJS_S_OK);
+
+    auto *global = engine->GetGlobalNoAddRef();
+    REQUIRE(global->PropSet(TJS_MEMBERENSURE, TJS_W("hostDict"), nullptr,
+                            &hostValue, global) == TJS_S_OK);
+    engine->ExecScript(TJS_W(
+        "var outer = %[]; outer.host = hostDict; outer.plain = %[ 'x' => 1 ];"
+        "(Dictionary.saveStruct incontextof outer)(\"file://./virtual/host\", "
+        "\"\");"));
+    REQUIRE(streams.name == ttstr(TJS_W("file://./virtual/host")));
+    REQUIRE(streams.closed == 1);
+    const auto written = streams.output.AsStdString();
+    // TJS2 writes a native dictionary as a struct, an array as an array and
+    // leaves nothing behind as null.
+    REQUIRE(written.find("\"host\" => (const) %[") != std::string::npos);
+    REQUIRE(written.find("\"runLine\" => 42") != std::string::npos);
+    REQUIRE(written.find("\"nested\" => (const) %[") != std::string::npos);
+    REQUIRE(written.find("\"key\" => \"v\"") != std::string::npos);
+    REQUIRE(written.find("\"list\" => (const) [") != std::string::npos);
+    REQUIRE(written.find("null /*") == std::string::npos);
 }
 
 TEST_CASE(

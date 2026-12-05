@@ -17,7 +17,116 @@
 #include "tjsGlobalStringMap.h"
 #include "tjsDebug.h"
 
+#include <cstdio>
+#include <cstdlib>
+#include <mutex>
+#include <string>
+
 namespace TJS {
+
+    void TVPTraceDispatchCall(const tjs_char *member, tjs_int numparams,
+                              tTJSVariant **param);
+
+    namespace {
+        // 与 tools/reference-exe/frida
+        // 的插件分派探针对齐：KRKR2_TRACE_DISPATCH=<文件> 时逐行记录
+        // {"t":"dispatch_call","member":...,"numparams":N,"vts":[...]}。
+        class tTVPDispatchTrace {
+        public:
+            tTVPDispatchTrace() {
+                const char *path = std::getenv("KRKR2_TRACE_DISPATCH");
+                if(path == nullptr || *path == '\0')
+                    return;
+                fp_ = std::fopen(path, "wb");
+                enabled_ = fp_ != nullptr;
+            }
+            ~tTVPDispatchTrace() {
+                if(fp_)
+                    std::fclose(fp_);
+            }
+            void log(const tjs_char *member, tjs_int numparams,
+                     tTJSVariant **param) {
+                if(!enabled_)
+                    return;
+                std::lock_guard<std::mutex> lock(mutex_);
+                std::fputs("{\"t\":\"dispatch_call\",\"member\":\"", fp_);
+                writeEscaped(toUtf8(member));
+                std::fprintf(fp_, "\",\"numparams\":%d,\"vts\":[",
+                             (int)numparams);
+                const tjs_int limit =
+                    numparams > 0 && numparams < 32 ? numparams : 0;
+                for(tjs_int i = 0; i < limit; i++) {
+                    const int vt =
+                        param && param[i] ? (int)param[i]->Type() : -1;
+                    std::fprintf(fp_, "%s%d", i ? "," : "", vt);
+                }
+                std::fputs("]}\n", fp_);
+                std::fflush(fp_);
+            }
+
+        private:
+            static std::string toUtf8(const tjs_char *s) {
+                std::string out;
+                if(s == nullptr)
+                    return out;
+                while(*s) {
+                    const unsigned int cp = (unsigned int)*s;
+                    if(cp < 0x80) {
+                        out.push_back((char)cp);
+                    } else if(cp < 0x800) {
+                        out.push_back((char)(0xC0 | (cp >> 6)));
+                        out.push_back((char)(0x80 | (cp & 0x3F)));
+                    } else {
+                        out.push_back((char)(0xE0 | (cp >> 12)));
+                        out.push_back((char)(0x80 | ((cp >> 6) & 0x3F)));
+                        out.push_back((char)(0x80 | (cp & 0x3F)));
+                    }
+                    s++;
+                }
+                return out;
+            }
+            void writeEscaped(const std::string &text) {
+                for(unsigned char ch : text) {
+                    switch(ch) {
+                        case '"':
+                            std::fputs("\\\"", fp_);
+                            break;
+                        case '\\':
+                            std::fputs("\\\\", fp_);
+                            break;
+                        case '\n':
+                            std::fputs("\\n", fp_);
+                            break;
+                        case '\r':
+                            std::fputs("\\r", fp_);
+                            break;
+                        case '\t':
+                            std::fputs("\\t", fp_);
+                            break;
+                        default:
+                            if(ch < 0x20)
+                                std::fprintf(fp_, "\\u%04x", ch);
+                            else
+                                std::fputc(ch, fp_);
+                    }
+                }
+            }
+            std::mutex mutex_;
+            FILE *fp_ = nullptr;
+            bool enabled_ = false;
+        };
+
+        tTVPDispatchTrace &dispatchTrace() {
+            static tTVPDispatchTrace instance;
+            return instance;
+        }
+    } // namespace
+
+    void TVPTraceDispatchCall(const tjs_char *member, tjs_int numparams,
+                              tTJSVariant **param) {
+        dispatchTrace().log(member, numparams, param);
+    }
+
 
     //---------------------------------------------------------------------------
     // utility functions
@@ -1210,6 +1319,8 @@ namespace TJS {
             // but this object is not a function.
             return TJS_E_INVALIDTYPE; // so returns TJS_E_INVALIDTYPE
         }
+
+        TVPTraceDispatchCall(membername, numparams, param);
 
         tTJSSymbolData *data = Find(membername, hint);
 

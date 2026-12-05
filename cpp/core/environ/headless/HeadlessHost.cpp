@@ -28,6 +28,7 @@
 #include "InputModifiers.h"
 #include "InputState.h"
 #include "MsgIntf.h"
+#include "TVPDialog.h"
 #include "RenderManager.h"
 #include "StorageIntf.h"
 #include "TexturePresentation.h"
@@ -660,6 +661,9 @@ namespace krkr::headless {
 
     int Run(const std::string &game, const Options &options) {
         int result = 1;
+        // 无头运行没有人能点掉原生模态框（脚本未捕获异常会经 System.inform 打开
+        // 它），提前改成"只记日志"。
+        TVPSetModalDialogsSuppressed(true);
         // stdout carries the protocol in control mode; move logs first so no
         // startup line can corrupt the stream.
         if(options.control)
