@@ -105,6 +105,43 @@ def close_window(pid: int) -> bool:
     return False
 
 
+def press_key(pids: list[int], vk: int) -> bool:
+    """Post a key press to the game's main window so it advances without a user."""
+    for pid in list(pids):
+        for hwnd, cls, _title, _visible in windows_of(pid):
+            if cls == "TVPMainWindow":
+                user32.PostMessageW(hwnd, 0x0100, vk, 0)  # WM_KEYDOWN
+                time.sleep(0.03)
+                user32.PostMessageW(hwnd, 0x0101, vk, 0)  # WM_KEYUP
+                return True
+    return False
+
+
+def start_key_schedule(runner, spec: str, t0: float) -> threading.Thread | None:
+    """spec: "12:13,16:13" = at 12s and 16s after start, post VK 13 (Enter)."""
+    if not spec:
+        return None
+    events: list[tuple[float, int]] = []
+    for part in spec.split(","):
+        if not part.strip():
+            continue
+        sec, _, vk = part.partition(":")
+        events.append((t0 + float(sec), int(vk, 0)))
+
+    def run() -> None:
+        for when, vk in events:
+            while time.time() < when and not runner.stop.is_set():
+                time.sleep(0.05)
+            if runner.stop.is_set():
+                return
+            ok = press_key(runner.sessions, vk)
+            runner.log(f"[keys] vk={vk:#x} -> {'sent' if ok else 'no window'}")
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    return thread
+
+
 # --- hashing -----------------------------------------------------------------
 
 
@@ -411,6 +448,7 @@ def main() -> int:
     ap.add_argument("--wait-for", default="", help="stop once this text shows up in the event stream")
     ap.add_argument("--snapshot", default=None, help="mirror this savedata snapshot into the copy before the run")
     ap.add_argument("--close-graceful", type=float, default=0.0, help="post WM_CLOSE and wait N seconds before killing")
+    ap.add_argument("--keys", default="", help='auto key presses "12:13,16:13" (seconds:VK)')
     ap.add_argument("--eval", action="append", default=[], help="TJS expression to evaluate on the main thread")
     ap.add_argument("--eval-delay", type=float, default=8.0, help="seconds to wait before evaluating")
     ap.add_argument("--eval-mode", default="expr", choices=["expr", "script", "wrapped", "safe"])
@@ -531,6 +569,7 @@ def main() -> int:
                 sink.write({"t": "eval", "expr": expr, "pid": target_pid, "mode": args.eval_mode,
                             "result": {"error": "timeout"}})
     deadline = time.time() + args.duration
+    start_key_schedule(runner, args.keys, time.time())
     while time.time() < deadline and not runner.stop.is_set() and not sink.wait_for_hit:
         time.sleep(0.2)
 

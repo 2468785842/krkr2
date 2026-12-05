@@ -389,9 +389,23 @@ plugin_call   495 次调用（另有 495 条返回码）
 | 4 次回车/空格 | 660 | 20 | 2 | 0 |
 
 候选确实在推进（画面从 ATTENTION 变成 YuzuSoft logo），也能调到 `loadScenario`、
-`goToLabel`，但始终没有 `callLabel`。所以这不是"卡在 ATTENTION"，而是**两次运行停在
-不同流程位置**——原版那次已经进入场景执行。要判定是否真为差异，需要把两侧驱动到
-同一画面（例如标题）再比一次。
+`goToLabel`，但始终没有 `callLabel`。
+
+**两侧驱动到同一画面后重比**（`run.py --keys "12:13,16:13,20:13,24:13,28:13"`
+与 `rpc.py` 的 `key`/`step` 用同一节奏按回车）：
+
+| | 带名插件调用 | 覆盖方法数 | callLabel |
+|---|---|---|---|
+| 原版（40s，按 5 次回车） | 1506 | 13 | 1 |
+| krkr2（780 帧，按 5 次回车） | 26811 | 44 | **0** |
+
+两侧都已推进到标题附近，候选甚至覆盖了更多方法（`storeAutoLabel`、`onConductorLabel`、
+`checkSkipToLabel` 等），**仍然没有 `callLabel`**。方法本身在候选里是存在的
+（`cpp/core/kag/KAGParserEx.cpp`），所以这不是"没实现"，而是这条流程没有被走到。
+
+定位线索：原版的调用点是 `data/system/MainWindow.tjs:5874` 的
+`conductor.callLabel(label); // 実行開始`，即"开始执行场景"。下一步应查该函数在
+两侧的触发条件差异（按钮/快捷键路径）。
 
 ```sh
 python tools/reference-exe/frida/dispatchdiff.py \
