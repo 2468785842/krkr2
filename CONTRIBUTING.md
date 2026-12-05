@@ -16,7 +16,7 @@ Swap `Linux` for `Windows` or `MacOS` (see [Build and test](#build-and-test)).
 |---|---|
 | CMake 3.28+, Ninja, Python 3, Bison 3.8+, a C++17 compiler, [vcpkg](https://learn.microsoft.com/en-us/vcpkg/get_started/get-started) | all desktop |
 | Visual Studio 2022 with the MSVC x64 developer shell, [winflexbison](https://github.com/lexxmark/winflexbison) `win_bison` | Windows |
-| GCC or Clang, pkg-config, plus the window/dialog development packages installed in `.github/workflows/tests.yml` | Linux |
+| GCC or Clang, pkg-config, plus the window/dialog development packages installed in `.github/actions/setup-toolchain/action.yml` | Linux |
 | Xcode or the command line tools | macOS |
 | JDK 17, Android SDK, Android NDK, the Gradle wrapper | Android |
 
@@ -40,7 +40,6 @@ Use `/` or `\\` instead of a single `\` in CMake paths on Windows.
 | macOS | `cmake --preset "MacOS Debug Config" -DENABLE_TESTS=ON` · `cmake --build --preset "MacOS Debug Build"` | `ctest --test-dir out/macos/debug ...` | `out/macos/debug/bin/krkr2/krkr2.app` |
 
 Release builds use the same presets and paths with `Release` instead of `Debug`, writing to `out/<platform>/release/`.
-`scripts/build-windows.bat` and `scripts/build-linux.sh` wrap the default Debug configure and build.
 `ctest -N` first if you need the registered test list. Scope-limited builds, dependency features and troubleshooting are in the [build guide](docs/guides/building.md) (Chinese).
 
 ## Android

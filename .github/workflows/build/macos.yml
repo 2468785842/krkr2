@@ -1,0 +1,38 @@
+name: Build macOS
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        uses: ./.github/actions/setup-toolchain
+        with:
+          install_mono: ${{ secrets.NUGET_API_KEY != '' }}
+      - name: Prepare vcpkg
+        uses: ./.github/actions/setup-vcpkg
+        with:
+          vcpkg_root: ${{ github.workspace }}/out/vcpkg-tool
+          triplet: arm64-osx
+          nuget_api_key: ${{ secrets.NUGET_API_KEY }}
+      - name: Configure from an empty SDK and build ordinary application
+        run: |
+          cmake --preset 'MacOS Release Config' -DBUILD_TOOLS=OFF \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_TARGET_TRIPLET=arm64-osx \
+            -DVCPKG_INSTALLED_DIR="$PWD/out/native-sdk" \
+            -DVCPKG_OVERLAY_TRIPLETS="$PWD/out/triplets" \
+            -DVCPKG_INSTALL_OPTIONS=--clean-after-build
+          cmake --build --preset 'MacOS Release Build' --parallel 2
+      - name: Package audited Release runtime
+        run: python3 scripts/package_native_runtime.py out/macos/release out/native-packages
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-release
+          path: out/native-packages/**

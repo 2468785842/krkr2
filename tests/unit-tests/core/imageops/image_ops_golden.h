@@ -1,7 +1,7 @@
 // 本文件的数值由 OpenCV 4.7.0 参考实现一次性生成，之后手工维护，不要手改数值。
 // 生成方式：用同一组输入（见 image_ops_cases.h）分别跑 OpenCV 4.7.0 的对应函数，
-// 把结果按下面格式写成 C++ 字面量。生成器与 OpenCV 依赖已从仓库移除（见
-// scripts/check_no_opencv.py），需要新增用例时临时在仓库外复刻。
+// 把结果按下面格式写成 C++ 字面量。生成器与 OpenCV 依赖已从仓库移除，
+// 需要新增用例时临时在仓库外复刻。
 // Do not edit the numbers by hand.
 #pragma once
 #include "image_ops_cases.h"

@@ -23,7 +23,7 @@ SDL3 已选作后续平台壳，尚未完成迁移，见[选型](../../implement
 
 每个接口在现有 Cocos 适配器上保持脚本可观察行为，有对应最小场景和验证证据，
 通用头不引入新的 Cocos 类型。记录 Windows 实测及其他平台缺口。
-基线建立后再按[后端路线](2026-11-03-backend-modernization.md)推进 SDL3 原型。
+基线建立后再按[后端路线](../../archived/architecture/2026-11-03-backend-modernization.md)推进 SDL3 原型。
 
 ## 取舍与风险
 

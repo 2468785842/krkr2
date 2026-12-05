@@ -20,7 +20,7 @@ Cocos 最后一个触摸取消时释放实际按下的对应鼠标键，再采�
 每次查询都会消耗待查询标记，包括 `current=true`；此时返回当前按下状态。
 `current=false` 返回本次查询前是否有待查询的按下。
 修饰键组合使用不消耗标记的 `isDown()`。
-这些行为保持原 `TVPWindowLayer::_scancode` 的实现，未改成独立的边沿查询。
+这些行为沿用原 `TVPWindowLayer`（已删除）的 `_scancode` 实现，未改成独立的边沿查询。
 
 `releaseAll()` 先释放所有当前按下的键，再按虚拟键码升序返回这些键，
 供宿主发送对应的抬起事件。与单键释放相同，保留尚未查询的按下标记和已释放的鼠标短点；
@@ -51,11 +51,11 @@ Cocos 的常规按下/抬起也使用该映射，修正了旧右键模拟误发�
 延后的节点析构仅丢弃状态，不回调脚本，也不会重新选中已失效窗口。
 虚拟光标保持最多两指的移动规则，直接触摸支持三指选中键；这里只定义按钮生命周期，不提供完整多设备仲裁。
 
-## Cocos 桌面焦点
+## Cocos 桌面焦点（历史）
 
-`environ/cocos2d/CocosInputFocus.h` 订阅 GLView 的 focused/unfocused 事件，
+历史的 `environ/cocos2d/CocosInputFocus.h`（已随宿主删除）订阅 GLView 的 focused/unfocused 事件，
 在场景销毁时移除自己的监听器。首次失焦先禁止游戏输入、释放全部共享 VK，
-再由当前 `TVPWindowLayer::CancelInput` 清理手势、模拟按键与速度，并排队鼠标/键盘抬起。
+再由当时的 `TVPWindowLayer::CancelInput`（已删除）清理手势、模拟按键与速度，并排队鼠标/键盘抬起。
 这条取消路径不调用会产生点击的常规模拟键抬起，也不消费未读按下标记。
 重复失焦不重复抬起；失焦期间忽略游戏键盘、鼠标、触摸、手柄与文本事件，恢复不自动按回旧键。
 旧手势的迟到结束/取消与无对应按下的鼠标抬起被忽略，虚拟光标的长按任务会取消。
@@ -88,14 +88,14 @@ Windows 原生切焦探针已通过真实前台窗口切换与 A 键 SendInput �
 非有限值或超出 int32 范围时抛出 `std::out_of_range`，避免未定义的浮点转整数。
 此处不执行裁剪、DPI 或 viewport 缩放。
 
-Cocos 的 `environ/cocos2d/CocosPointerCoordinates.h` 先使用原 Node 世界到局部变换，
-再调用共享规则；鼠标、滚轮、触摸及取消事件复用它，事件排队与坐标采样点不变。
+历史 Cocos 版的 `environ/cocos2d/CocosPointerCoordinates.h`（已删除）先使用原 Node 世界到局部变换，
+再调用共享规则；当时鼠标、滚轮、触摸及取消事件复用它，事件排队与坐标采样点不变。
 脚本设置光标时，缓存保存主图层左上角坐标，光标节点位置单独换算到其父节点；
 修复了旧 setter 把显示父节点坐标写入缓存、导致读回错位的问题。
 
-平台独立契约现为 34 项，另有 3 项真实 Cocos 节点测试覆盖缩放/旋转/锚点、
-负坐标捕获与不同父节点下的光标放置；后者随 Windows 完整应用构建定向运行。
-独立 SDL3 原型另已验证鼠标事件、X11 窗口外拖动与调整大小，见[原型工具](../../tools/sdl3-prototype/README.md#鼠标与视口)。
+平台独立契约当时为 34 项，另有 3 项真实 Cocos 节点测试覆盖缩放/旋转/锚点、
+负坐标捕获与不同父节点下的光标放置；后者已随 Cocos port 删除。
+独立 SDL3 原型当时验证过鼠标事件、X11 窗口外拖动与调整大小（该原型工具已移除）。
 OS 高 DPI、多显示器及物理设备仍需单独验收。
 
 ## 提交文本
@@ -114,9 +114,8 @@ Windows 的 `text_repro.py` 通过原生 VK_PACKET 和组件 UTF-8 分发核对�
 用法见[提交文本探针](../../tools/game-smoke/drivers/win32/README.md#交互场景用法)。
 共享编解码器不定义 IME preedit、候选窗或按键路由；Android 的接线见[输入桥](android-input.md)。
 
-Cocos 桌面字符回调的 GLFW 参数是 32 位码点；overlay port #12 修复了旧强转为 char16_t
-导致补充平面字符截断的问题，改为 UTF-32 → UTF-8 后进入上述提交路径。
-采用修复时需重建 Cocos 依赖；只重建应用并继续链接旧 port #11 不会获得该修复。
+历史 Cocos 桌面的字符回调使用 32 位码点；overlay port #12 曾修复旧强转为 char16_t
+导致补充平面字符截断的问题，改为 UTF-32 → UTF-8 后进入上述提交路径；该 port 已随 Cocos 删除。
 
 ## 默认输入模式与 Layer 焦点
 

@@ -130,8 +130,8 @@ UTF-16LE 或旧编码，不要用只按 UTF-8 解码的脚本去改工程文件�
 ## KAG 系统
 
 - **KAG3 是游戏侧的 TJS 应用，不在本仓库 C++ 里**。仓库不保存 KAG3 框架；
-  CI 从 `krkrz/kag3` 固定提交 `1f3ab30` 取框架，再复制 `system/` 和 `startup.tjs`
-  到游戏目录（`.github/workflows/tests.yml`）。
+  本地验收可从 `krkrz/kag3` 固定提交 `1f3ab30` 取框架，再复制 `system/` 和 `startup.tjs`
+  到游戏目录（使用它的 CI 步骤已移除）。
 - 引擎给 KAG 提供的是底层积木：`KAGParser` 原生类（解析 `.ks` 标签、
   `loadScenario` / `goToLabel` / `callLabel` / `getNextTag` / `store` / `restore`、
   `curLine` / `curStorage` / `curLabel`）、`Window` / `Layer` / `Bitmap`、

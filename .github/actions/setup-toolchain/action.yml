@@ -1,0 +1,101 @@
+name: Setup toolchain
+description: 安装平台构建工具链（系统依赖、Bison、MSVC 环境、CMake）
+
+inputs:
+  cmake_version:
+    description: lukka/get-cmake 安装的版本；留空则使用运行器或 SDK 自带的 CMake
+    default: '3.31.1'
+  install_mono:
+    description: 安装 Mono；vcpkg 的 NuGet 二进制缓存需要它
+    default: 'false'
+  desktop_probes:
+    description: Linux 追加 Xvfb、xauth、openbox、wmctrl、xdotool
+    default: 'false'
+  apt_packages:
+    description: 替换默认桌面依赖清单的 apt 包（单行，空格分隔）；默认清单含 Ninja、GCC、Bison、Yasm、Autotools 与 X11/Wayland/GTK3 开发文件
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Enable MSVC environment (Windows)
+      if: runner.os == 'Windows'
+      uses: ilammy/msvc-dev-cmd@v1
+      with:
+        arch: amd64
+
+    - name: Install build dependencies (Linux, desktop list)
+      if: runner.os == 'Linux' && inputs.apt_packages == ''
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends ninja-build gcc g++ python3 python3-pil \
+          perl bison yasm autoconf autoconf-archive automake libtool pkg-config gettext gperf \
+          libx11-dev libxext-dev libxft-dev libxmu-dev libxi-dev libxxf86vm-dev libxtst-dev \
+          libxcursor-dev libxfixes-dev libxrender-dev libxss-dev libxrandr-dev libxkbcommon-dev \
+          libdbus-1-dev libibus-1.0-dev libwayland-dev wayland-protocols libdecor-0-dev \
+          libegl1-mesa-dev libglu1-mesa-dev libgtk-3-dev libfontconfig1-dev libltdl-dev \
+          ffmpeg curl zip unzip \
+          ${{ inputs.desktop_probes == 'true' && 'xvfb xauth openbox wmctrl xdotool' || '' }}
+
+    - name: Install build dependencies (Linux, custom list)
+      if: runner.os == 'Linux' && inputs.apt_packages != ''
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ${{ inputs.apt_packages }}
+
+    - name: Install Mono (Linux)
+      if: runner.os == 'Linux' && inputs.install_mono == 'true'
+      shell: bash
+      run: |
+        sudo apt install ca-certificates gnupg
+        # Newer gpg creates a keybox-format file for custom --keyring paths,
+        # which apt's gpgv cannot read ("unsupported filetype"). Import into
+        # a temporary keyring, then export the traditional binary keyring
+        # format that apt accepts on every supported runner image.
+        sudo gpg --homedir /tmp --no-default-keyring --keyring /tmp/mono-official-import.gpg --keyserver hkp://keyserver.ubuntu.com:80 --recv-keys 3FA7E0328081BFF6A14DA29AA6A19B38D3D831EF
+        sudo gpg --homedir /tmp --no-default-keyring --keyring /tmp/mono-official-import.gpg --export 3FA7E0328081BFF6A14DA29AA6A19B38D3D831EF | sudo tee /usr/share/keyrings/mono-official-archive-keyring.gpg > /dev/null
+        echo "deb [signed-by=/usr/share/keyrings/mono-official-archive-keyring.gpg] https://download.mono-project.com/repo/ubuntu stable-focal main" | sudo tee /etc/apt/sources.list.d/mono-official-stable.list
+        sudo apt update
+        sudo apt install -y mono-complete
+
+    - name: Install Bison (macOS)
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        brew list bison >/dev/null 2>&1 || brew install bison
+        echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
+
+    - name: Install Mono (macOS)
+      if: runner.os == 'macOS' && inputs.install_mono == 'true'
+      shell: bash
+      run: brew install mono
+
+    - name: Install CMake
+      if: inputs.cmake_version != ''
+      uses: lukka/get-cmake@latest
+      with:
+        cmakeVersion: ${{ inputs.cmake_version }}
+
+    - name: Drop the image CMake that breaks vcpkg ports (macOS)
+      if: runner.os == 'macOS'
+      shell: bash
+      # vcpkg reuses a system CMake that satisfies its pinned requirement.
+      # The image's Homebrew CMake 4.4 rejects the source_group(TREE) call in
+      # boost 1.91's locale CMakeLists, while the 4.3.2 that vcpkg downloads
+      # on Linux and Windows accepts it.
+      run: |
+        brew uninstall --ignore-dependencies --force cmake || true
+        command -v cmake
+        cmake --version | head -n 1
+
+    - name: Install build dependencies (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        Invoke-WebRequest https://github.com/lexxmark/winflexbison/releases/download/v2.5.25/win_flex_bison-2.5.25.zip -OutFile "$env:TEMP/winflexbison.zip"
+        Expand-Archive "$env:TEMP/winflexbison.zip" "$env:TEMP/winflexbison"
+        "$env:TEMP/winflexbison" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+        python -m pip install pillow
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

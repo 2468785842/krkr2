@@ -1,8 +1,11 @@
 # 后端精简与 AI 可执行任务
 
-Status: proposed
+Status: archived — Cocos/OpenCV 移除已完成，正文为迁移期方案与记录。
 
-方案材料：本页包含待实施的接口或目录设计，不能作为当前构建与可用功能说明；事实以源码及 docs 为准。
+归档说明：Cocos 集成于 2026-11-25 删除，OpenCV 生产依赖于 2026-11-20 剔除；本文中"cocos 过渡适配"、
+"SDL3/Cocos 双宿主"等前提已不成立，不能作为当前路线。现状见[桌面运行时](../../../../docs/subsystems/native-runtime.md)。
+
+方案材料：本页包含迁移期的接口或目录设计，不能作为当前构建与可用功能说明；事实以源码及 docs 为准。
 
 状态：迁移提案。目标是降低 cocos2d/OpenCV 等依赖和构建范围，保持吉里吉里脚本、图层、存储及插件行为。
 Windows 已有 SDL3 独立构建，Linux 有可选 SDL3/Cocos 双宿主；其他平台继续使用 Cocos。平台壳选型及早期现状见
@@ -13,7 +16,7 @@ Windows 已有 SDL3 独立构建，Linux 有可选 SDL3/Cocos 双宿主；其他
 2026-11-20：OpenCV 生产依赖已剔除，B4 算法/线程与默认独立测试已迁移；跨平台完整消费者和游戏验收仍按范围单独核实，见[移除记录](../../implemented/simplification/2026-11-20-opencv-removal.md)。
 2026-11-20：纹理呈现首批已隔离公共画面描述、CPU上传与宿主截图，保留Cocos后端；GL状态/context边界仍待拆分，见[实施记录](../../implemented/simplification/2026-11-20-render-presentation-boundary.md)。
 此轮优先精简平台/图形后端，TJS2 与 Ciallang 替换另设任务、另行验收。
-独立待办、最小验证批次与当前状态见 [Ciallang 接入任务](2026-11-25-ciallang-tjs-runtime.md)。
+独立待办、最小验证批次与当前状态见 [Ciallang 接入任务](../../proposed/architecture/2026-11-25-ciallang-tjs-runtime.md)。
 
 2026-11-25 后续：本次分支暂停 Android/Apple，仅保留 Windows/Linux SDL3，删除 Cocos port、宿主、管理 UI 与旧构建路径。
 本次改动和验证见[桌面收敛记录](../../implemented/architecture/2026-11-25-desktop-only-cocos-removal.md)；下文 Cocos 过渡方案与旧平台顺序属于历史背景。

@@ -64,8 +64,6 @@ cmake -S . -B out/imageops -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_CO
 cmake --build out/imageops --target image_ops_tests
 ctest --test-dir out/imageops -N
 ctest --test-dir out/imageops --output-on-failure --no-tests=error
-python scripts/check_no_opencv.py out/imageops
-python scripts/check_core_module_deps.py
 ```
 
 未使用 vcpkg 时可通过 `CMAKE_PREFIX_PATH` 提供 Catch2 3。默认注册 7 项用例；

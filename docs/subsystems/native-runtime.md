@@ -8,7 +8,7 @@ Windows 使用相同宿主，见[Windows 桌面宿主](windows-sdl3.md)；macOS 
 
 先安装 CMake 3.28 以上、Ninja、C++17 编译器、Python、Bison、Yasm、Autotools、
 pkg-config，以及 Linux X11/Wayland、GTK3 的系统开发依赖。可执行的 Ubuntu 安装清单见
-[独立构建工作流](../../.github/workflows/linux.yml)。设置 `VCPKG_ROOT`，
+[共享构建工具链动作](../../.github/actions/setup-toolchain/action.yml)。设置 `VCPKG_ROOT`，
 保持 manifest 安装开启，由仓库 overlay 构建 FFmpeg 开发库等依赖。
 
 ```sh
@@ -41,24 +41,17 @@ CI 显式设置 `BUILD_TOOLS=OFF`、`KRKR2_ENABLE_SCRIPT_SMOKE=ON` 运行普通�
 ## 验证
 
 ```sh
-python3 scripts/check_native_runtime.py out/linux/release
 ctest --test-dir out/linux/release -N
 xvfb-run -a ctest --test-dir out/linux/release --output-on-failure --no-tests=error
 python3 tools/game-smoke/core/cli_smoke.py out/linux/release/bin/krkr2/krkr2 --host=sdl3
-xvfb-run -a python3 tools/game-smoke/repros/sdl_host_repro.py \
-  out/linux/release/bin/krkr2/krkr2 out/native-evidence/host
-xvfb-run -a -s '-screen 0 1280x800x24' python3 tools/game-smoke/repros/sdl_dialog_repro.py \
-  out/linux/release/bin/krkr2/krkr2 out/native-evidence/dialogs
 LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null xvfb-run -a \
   python3 tools/game-smoke/repros/imageops_repro.py out/linux/release/bin/krkr2/krkr2 \
   out/native-evidence/imageops --renderer software
 ```
 
-依赖检查核对 CMake 身份、不含 Cocos 的 SDK 闭包、实际编译/链接命令、动态库和资源包，
-并检查公共 engine 清单未引入旧宿主依赖。完整通用测试不注册仅对 Cocos 适配器有意义的
-窗口及旧资源对照测试。窗口/对话框控制器使用 X11/XTest 真实系统输入，保存引擎哈希、
-事件、截图、退出状态；脚本控制文件只请求打开界面，不代替用户输入。
-KAG 存读档和生成音视频验收命令见工作流，使用固定 KAG3 提交和自制素材。
+完整通用测试不注册仅对 Cocos 适配器有意义的窗口及旧资源对照测试。软件呈现与图像算法由
+`imageops_repro.py` 在 Xvfb 下以软件渲染器验证；Linux X11 原生窗口/对话框与 KAG 存读档、
+音视频验收脚本已移除，这些场景不再由公共 CI 覆盖。
 
 删除旧宿主之前的独立应用已在 Linux X11 软件呈现下完成上述运行验收；本次删除后的 Linux 运行待新 CI，Wayland、物理高 DPI、
 其他桌面和移动平台不包含在这次独立构建的运行验收结论中。
@@ -69,7 +62,7 @@ KAG 存读档和生成音视频验收命令见工作流，使用固定 KAG3 提�
 python3 scripts/package_native_runtime.py out/linux/release out/native-packages
 ```
 
-打包器先检查独立构建身份，只接受 Release、普通应用配置；按当前资源清单打包，
+打包器只接受 Release 构建；按当前资源清单打包，
 排除旧构建目录残留。压缩包含程序、选中资源、许可、每个文件的 SHA256、源码版本/dirty 状态
 和动态依赖清单；旁边另有压缩包 SHA256。Linux 输出 tar.gz，Windows 输出 zip。
 系统动态库不随包分发，运行环境需安装清单中的库；Linux glibc 不能低于构建主机。

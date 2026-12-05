@@ -254,15 +254,9 @@ python tools/game-smoke/repros/sdl_windows_repro.py out/windows/debug/bin/krkr2/
 报告须要求所有事件与路径正确、`forced_stop=false`、退出码 0，并实际查看截图。
 命令和范围见[Windows SDL3](../subsystems/windows-sdl3.md)。
 
-Linux 使用 X server/XTest 的真实系统输入：
-
-```sh
-xvfb-run -a python3 tools/game-smoke/repros/sdl_host_repro.py out/linux/release/bin/krkr2/krkr2 out/game-smoke/native-host-01
-xvfb-run -a -s '-screen 0 1280x800x24' python3 tools/game-smoke/repros/sdl_dialog_repro.py out/linux/release/bin/krkr2/krkr2 out/game-smoke/native-dialogs-01
-```
-
-KAG 存读档、生成音视频与原生窗口验收命令见[桌面运行时](../subsystems/native-runtime.md)
-及 `.github/workflows/tests.yml`，不使用商业素材作为公共 CI 输入。
+Linux 的原生窗口/对话框 X11 验收脚本与 KAG 存读档、音视频探针已移除；Linux CI 只运行 CTest、
+`cli_smoke.py` 与软件渲染的图像算法探针，不使用商业素材作为公共 CI 输入。
+相关背景见[桌面运行时](../subsystems/native-runtime.md)及 `.github/workflows/tests.yml`。
 
 ## 解包目录运行与热补丁
 

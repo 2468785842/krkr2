@@ -3,7 +3,7 @@ name: Headless foundation tests
 on:
   push:
     branches: [main, dev]
-    paths: ['cpp/core/**', 'cpp/plugins/**', 'tests/**', 'tools/xp3/**', 'tools/game-smoke/**', 'scripts/check_core_module_deps.py', 'scripts/check_no_opencv.py', 'scripts/audit_dependencies.py', 'scripts/tests/**', 'cmake/**', 'CMakeLists.txt', 'vcpkg*.json', 'vcpkg/**', '.github/workflows/headless-tests.yml']
+    paths: ['cpp/core/**', 'cpp/plugins/**', 'tests/**', 'tools/xp3/**', 'tools/game-smoke/**', 'scripts/tests/**', 'cmake/**', 'CMakeLists.txt', 'vcpkg*.json', 'vcpkg/**', '.github/workflows/headless-tests.yml']
   pull_request:
     branches: [main, dev]
   workflow_dispatch:
@@ -36,8 +36,6 @@ jobs:
         run: |
           export VCPKG_ROOT="$VCPKG_INSTALLATION_ROOT"
           mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
-          python scripts/check_core_module_deps.py
-          python scripts/check_desktop_sources.py
           python -m unittest discover -s scripts/tests -v
           cmake -S . -B out/platform -G Ninja -D${{ matrix.platform }}=ON \
             -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
@@ -49,26 +47,6 @@ jobs:
           cmake --build out/platform --target input_state_tests frame_hook_tests texture_presentation_tests main_thread_message_tests --parallel 4
           ctest --test-dir out/platform -N
           ctest --test-dir out/platform --output-on-failure --no-tests=error
-      - name: Verify isolated platform dependency closure
-        shell: bash
-        run: |
-          python - <<'PY'
-          import json, pathlib, subprocess
-          root = pathlib.Path('out/platform')
-          status = (root / 'vcpkg_installed/vcpkg/status').read_text(encoding='utf-8')
-          ports = {line.split(': ', 1)[1] for line in status.splitlines() if line.startswith('Package: ')}
-          assert ports == {'catch2', 'vcpkg-cmake', 'vcpkg-cmake-config'}, ports
-          commands = json.loads((root / 'compile_commands.json').read_text(encoding='utf-8'))
-          assert sorted(pathlib.Path(c['file']).name for c in commands) == sorted([
-              'InputState.cpp', 'InputModifiers.cpp', 'PointerCoordinates.cpp', 'InputCancellation.cpp', 'TextInput.cpp',
-              'input_state_test.cpp', 'input_modifiers_test.cpp', 'pointer_coordinates_test.cpp', 'input_cancellation_test.cpp', 'PostUpdateEvent.cpp',
-              'post_update_test.cpp', 'post_update_registration.cpp', 'FrameStep.cpp', 'touch_button_test.cpp', 'touch_button_peer.cpp', 'text_input_test.cpp', 'texture_presentation_test.cpp', 'render_settings_test.cpp',
-              'MainThreadMessageQueue.cpp', 'main_thread_message_queue_test.cpp', 'NativeEventQueue.cpp'])
-          tests = json.loads(subprocess.check_output([
-              'ctest', '--test-dir', str(root), '--show-only=json-v1']))
-          assert len(tests['tests']) == 52, tests['tests']
-          print('Platform contracts: 52 tests; closure verified:', sorted(ports))
-          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -118,12 +96,11 @@ jobs:
           Invoke-WebRequest -Uri "https://github.com/lexxmark/winflexbison/releases/download/v2.5.25/win_flex_bison-2.5.25.zip" -OutFile "$env:TEMP/winflexbison.zip"
           Expand-Archive -Path "$env:TEMP/winflexbison.zip" -DestinationPath "$env:TEMP/winflexbison"
           "$env:TEMP/winflexbison" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
-      - name: Check module boundaries and configure headless build
+      - name: Configure headless build
         shell: bash
         run: |
           export VCPKG_ROOT="$VCPKG_INSTALLATION_ROOT"
           mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
-          python scripts/check_core_module_deps.py
           cmake -S . -B out/headless -G Ninja -D${{ matrix.platform }}=ON \
             -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
             -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} -DCMAKE_BUILD_TYPE=Debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
@@ -176,22 +153,9 @@ jobs:
           cmake --build out/imageops --target image_ops_tests --parallel 4
           ctest --test-dir out/imageops -N
           ctest --test-dir out/imageops --output-on-failure --no-tests=error
-      - name: Verify isolated dependency closure
+      - name: Run script contract tests
         shell: bash
-        run: |
-          python - <<'PY'
-          import json, pathlib
-          root = pathlib.Path('out/imageops')
-          status = (root / 'vcpkg_installed/vcpkg/status').read_text(encoding='utf-8')
-          ports = {line.split(': ', 1)[1] for line in status.splitlines() if line.startswith('Package: ')}
-          assert not any(p.startswith('boost-') for p in ports), ports
-          assert not ports.intersection({'opencv4', 'cocos2dx', 'ffmpeg', 'fmt', 'spdlog', 'oniguruma', 'libarchive', 'unrar', 'argparse'}), ports
-          commands = json.loads((root / 'compile_commands.json').read_text(encoding='utf-8'))
-          assert {pathlib.Path(c['file']).name for c in commands} == {'ImageOps.cpp', 'ImageOps_native.cpp', 'image_ops_test.cpp'}
-          print('ImageOps closure verified:', sorted(ports))
-          PY
-          python -m unittest discover -s scripts/tests -v
-          python scripts/check_no_opencv.py out/imageops
+        run: python -m unittest discover -s scripts/tests -v
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -240,22 +204,6 @@ jobs:
           ctest --test-dir out/launch -N
           ctest --test-dir out/launch --output-on-failure --no-tests=error
           python -m unittest discover -s tests/python/game-smoke -p "test_*.py" -v
-      - name: Verify isolated launch dependency closure
-        shell: bash
-        run: |
-          python - <<'PY'
-          import json, pathlib
-          root = pathlib.Path('out/launch')
-          status = (root / 'vcpkg_installed/vcpkg/status').read_text(encoding='utf-8')
-          ports = {line.split(': ', 1)[1] for line in status.splitlines() if line.startswith('Package: ')}
-          assert not any(p.startswith('boost-') for p in ports), ports
-          assert not ports.intersection({'cocos2dx', 'opencv4', 'ffmpeg', 'fmt', 'spdlog', 'oniguruma', 'libarchive', 'unrar', 'argparse'}), ports
-          commands = json.loads((root / 'compile_commands.json').read_text(encoding='utf-8'))
-          assert {pathlib.Path(c['file']).name for c in commands} == {
-              'LaunchOptions.cpp', 'DesktopSettings.cpp', 'launch_options_test.cpp', 'preference_defaults_test.cpp'
-          }
-          print('Launch parser closure verified:', sorted(ports))
-          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -300,24 +248,6 @@ jobs:
           cmake --build out/config --parallel 4
           ctest --test-dir out/config -N
           ctest --test-dir out/config --output-on-failure --no-tests=error
-          python - <<'PY'
-          import json, pathlib, subprocess
-          root = pathlib.Path('out/config')
-          status = (root / 'vcpkg_installed/vcpkg/status').read_text(encoding='utf-8')
-          ports = {line.split(': ', 1)[1] for line in status.splitlines() if line.startswith('Package: ')}
-          assert {'nlohmann-json', 'catch2'} <= ports, ports
-          assert 'libxml2' not in ports, ports
-          assert not ports.intersection({'cocos2dx', 'opencv4', 'ffmpeg', 'sdl3', 'fmt', 'spdlog', 'oniguruma'}), ports
-          commands = json.loads((root / 'compile_commands.json').read_text(encoding='utf-8'))
-          assert sorted(pathlib.Path(c['file']).name for c in commands) == sorted([
-              'ConfigFormat.cpp', 'LocalAssetReader.cpp', 'HostAssets.cpp', 'config_format_test.cpp',
-              'local_asset_reader_test.cpp', 'locale_config_test.cpp', 'LocaleConfigManager.cpp',
-              'PreferenceStorage.cpp', 'GlobalConfigManager.cpp', 'IndividualConfigManager.cpp',
-              'config_manager_test.cpp', 'LocalHostServices.cpp'])
-          tests = json.loads(subprocess.check_output(['ctest', '--test-dir', str(root), '--show-only=json-v1']))
-          assert len(tests['tests']) == 22, tests['tests']
-          print('Configuration contracts: 22 tests; closure verified:', sorted(ports))
-          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:

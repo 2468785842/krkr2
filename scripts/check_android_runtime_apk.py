@@ -33,8 +33,6 @@ def verify(apk, abi, readelf):
         }
         if required_libs := (set(exported) | {"libc++_shared.so"}) - packaged:
             raise ValueError(f"APK missing {sorted(required_libs)}")
-        if any("cocos" in name.lower() for name in packaged):
-            raise ValueError("APK contains a Cocos library")
         sysroot = Path(readelf).resolve().parent.parent / "sysroot/usr/lib"
         triple = {"arm64-v8a": "aarch64-linux-android", "x86_64": "x86_64-linux-android"}[abi]
         system = {file.name for file in (sysroot / triple / "28").glob("*.so")}

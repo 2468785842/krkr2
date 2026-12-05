@@ -40,7 +40,7 @@ Windows 应用使用 `Windows Debug Config/Build` 或 `Windows Release Config/Bu
 显式传入 `-DVCPKG_MANIFEST_INSTALL=OFF` 仍可用于已准备好 SDK 的特殊验证，
 此时新增的 nlohmann-json 等不会自动安装，缺包不能靠设置查找路径代替安装。
 
-复用旧输出目录时，资源同步会按 `cmake/retired-runtime-assets.txt` 清理已删除的管理 UI 文件，
+复用旧输出目录时，资源同步按当前资源清单清理不在清单内的文件，
 并移除空目录；清单外的自定义文件保留。发布包名称统一为 `krkr2-<平台>-<架构>`。
 
 若全新环境报 `find_package(FFMPEG)` 找不到包，先检查是否设置了 `VCPKG_ROOT` 或显式指定
@@ -48,7 +48,8 @@ Windows 应用使用 `Windows Debug Config/Build` 或 `Windows Release Config/Bu
 CMake 只查找依赖，不会根据本仓库清单自动安装。仅安装 `ffmpeg` 命令行程序也不能提供所需开发包。
 本项目使用 `vcpkg/ports/ffmpeg` 中的 FFmpeg 3.3.9 与配套补丁/查找模块，应按清单构建，
 不要直接替换为系统最新版的头文件和库。Linux 还需要 Yasm、Bison、Autoconf/Automake、
-Libtool 和窗口系统开发文件；系统依赖清单以 `.github/workflows/build.yml` 与 `tests.yml` 为准。
+Libtool 和窗口系统开发文件；系统依赖清单写在 `.github/actions/setup-toolchain/action.yml`，
+由 `.github/workflows/build/` 与 `.github/workflows/tests.yml` 共用。
 
 macOS 的 `.app` 资源布局、Metal 呈现和 AppKit 接线见 [macOS 桌面宿主](../subsystems/macos-sdl3.md)。
 
@@ -91,7 +92,6 @@ cmake -S . -B out/archive-tests -G Ninja -DCMAKE_BUILD_TYPE=Debug -DKRKR2_BUILD_
 cmake --build out/archive-tests --target archive_tests
 ctest --test-dir out/archive-tests -N
 ctest --test-dir out/archive-tests --output-on-failure --no-tests=error
-python scripts/check_core_module_deps.py
 ```
 
 该模式配置日志、TJS2、消息、IO、共享归档、ZIP/TAR 和 Catch2，不添加 XP3、完整存储、插件或图像/媒体目标。
@@ -121,7 +121,7 @@ Desktop 启动层另有 `KRKR2_TEST_SCOPE=launch`，只构建 C++17 参数/路�
 | 改动 | 最低相关验证 |
 |---|---|
 | 文档 | 本地链接/路径、代码块中的预设与开关、`git diff --check` |
-| 基础库/工具 | 受影响目标构建，相关 Catch2；改依赖再运行 `python scripts/check_core_module_deps.py` |
+| 基础库/工具 | 受影响目标构建，相关 Catch2 |
 | TJS/插件 | 相关测试、最小脚本及宿主回调；记录异常与对象释放行为 |
 | 图像算法 | 合成像素用例、旧实现对照、裁剪/非紧密 pitch/alpha/边界；约定精确或容差比较 |
 | 平台/渲染 | 目标平台窗口、DPI、输入、IME、缩放、全屏、暂停恢复及关闭；截图和事件序列对照 |
@@ -153,26 +153,23 @@ ctest --test-dir out/platform-tests -N
 ctest --test-dir out/platform-tests --output-on-failure --no-tests=error
 ```
 
-预期 10 个输入状态、3 个修饰键快照、3 个指针坐标、3 个取消分类、4 个触摸按钮、8 个提交文本、3 个帧钩子、5 个帧推进与模态节流、5 个主线程消息、4 个呈现行布局/引用寿命和 4 个渲染配置用例（共 52 项），三平台无窗口 CI 检查实际数量、编译源和依赖闭包；
+预期 10 个输入状态、3 个修饰键快照、3 个指针坐标、3 个取消分类、4 个触摸按钮、8 个提交文本、3 个帧钩子、5 个帧推进与模态节流、5 个主线程消息、4 个呈现行布局/引用寿命和 4 个渲染配置用例（共 52 项），三平台无窗口 CI 只运行这些用例，不再核对实际数量、编译源或依赖闭包；
 不能替代窗口、IME 或设备交互验收。
-独立 SDL3/TJS 壳实验使用另一显式开关，构建和验证见[原型工具](../../tools/sdl3-prototype/README.md)。
-Linux CI 另用 Xvfb/X11 创建窗口，分别验证键盘/鼠标的 `SDL_PushEvent` 队列与像素，以及
-X server 切焦、XTest 虚拟键盘/鼠标、窗口外拖动、调整大小和两次 OS 关闭。
-后者按回调与视口确认推进，验证第一次关闭否决仍有效；
-两者都不能替代物理设备、IME 或现有 SDL3 宿主的窗口交互验收。
+Linux CI 的原生窗口/对话框 X11 验收脚本（切焦、XTest 虚拟键鼠、窗口外拖动、关闭否决）已移除；
+这些场景不再由公共 CI 覆盖，也不能用 CTest 结果替代物理设备、IME 或窗口交互验收。
 
 桌面 CI 按平台拆成四个入口：`linux.yml`、`windows.yml`、`macos.yml`、`android.yml`，
 每个都在自己的提交里按顺序执行 `format-check` → `test` → `build`，徽章因此能反映单平台状态
 （GitHub 与 shields 都不支持只引用某个 job 的徽章，`workflow_call` 调用也不会产生独立 run，
 所以平台必须各自触发）。测试与构建步骤分别复用在 `tests.yml` 和 `build.yml` 里：
-Linux/Windows/macOS 的 `test` 跑 CTest、原生窗口与脚本验收，`build` 只构建和打包、
+Linux/Windows/macOS 的 `test` 跑 CTest 与脚本验收（Windows 另含原生窗口探针），`build` 只构建和打包、
 不跑任何测试；Android 只有 `format-check` → `build`。
 整套流程可手动触发，例如 `gh workflow run macos.yml --ref dev`；只想跑某一阶段时用
 `gh workflow run tests.yml --ref dev -f platform=linux`。
-Linux job 用 Xvfb/X11 检查原生窗口、对话框、软件图像以及 KAG 存读档和音视频；
-Windows job 检查原生窗口交互；macOS job 只做构建、CTest、运行时闭包审计，
+Linux job 用 Xvfb 运行 CTest 与软件渲染的图像算法探针；
+Windows job 检查原生窗口交互；macOS job 只做构建、CTest 与 CLI 校验，
 窗口与 AppKit 对话框验收仍需本机执行，范围见 [macOS 桌面宿主](../subsystems/macos-sdl3.md)。
-`sdl3-prototype` 等隔离范围仍由 `headless-tests.yml` 单独触发，见下文各独立范围。
+`platform`、`config`、`imageops`、`launch`、`archives` 等隔离范围仍由 `headless-tests.yml` 单独触发，见下文各独立范围。
 构建与测试 job 用 vcpkg 自带的 NuGet 二进制缓存（`VCPKG_BINARY_SOURCES` 指向
 GitHub Packages 的 `nuget.pkg.github.com` 源）复用已编译依赖；仓库未配置
 `NUGET_API_KEY` 时整段缓存配置被跳过，直接按源码构建。

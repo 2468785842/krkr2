@@ -5,15 +5,15 @@
 
 `visual/RenderManager.h` 的 `iTVPTexture2D::GetPresentationFrame()` 返回
 `visual/TexturePresentation.h` 中不依赖 Cocos/TJS 的画面描述。
-CPU 渲染器不再创建 Cocos 纹理；宿主通过 `environ/cocos2d/CocosTexturePresentation.*`
-消费描述，窗口和图层调试 UI 使用同一入口。
+CPU 渲染器不创建 Cocos 纹理；历史的 Cocos 宿主曾通过 `environ/cocos2d/CocosTexturePresentation.*`
+消费该描述（该目录已随 Cocos 删除）。
 
 ## 画面描述与所有权
 
 - `RGBAFrame` 借用 RGBA 字节、物理宽高与带符号行距；可提供行读取回调，供半高去重行直接上传。
   数据只在同步上传期间有效，不允许保留行指针。连续布局整块上传，非连续布局逐行上传。
 - `OpenGLFrame` 借用当前共享 context 中的 GL 名字与物理宽高，禁止宿主删除该 GL 名字。
-  Cocos 包装器持有源 `iTVPTexture2D` 引用，同尺寸换源时先保留新源，再释放旧源；
+  当时的 Cocos 包装器持有源 `iTVPTexture2D` 引用，同尺寸换源时先保留新源，再释放旧源；
   销毁包装器先清空其 GL 名字，随后释放源引用，实际 GL 删除继续由渲染器承担。
 - CPU 上传纹理与借用 GL 纹理用不同类型识别，不能把借用的 GL 名字当作 CPU 上传目标。
   CPU 纹理按实际上传尺寸复用，避免原先比较逻辑宽度、分配 pitch/4 宽度导致的反复分配。
@@ -40,9 +40,9 @@ CPU 渲染器不再创建 Cocos 纹理；宿主通过 `environ/cocos2d/CocosText
 ## 最终窗口截图
 
 `environ/FrameCapture.h` 提供 `TVPCaptureHostFrame(path, completion)`，头文件仅使用标准 C++。
-Cocos 实现在 `environ/cocos2d/CocosFrameCapture.cpp`，沿用后端原有帧边界和异步保存完成通知。
+历史实现中，Cocos 宿主在 `environ/cocos2d/CocosFrameCapture.cpp` 沿用后端原有帧边界和异步保存完成通知（该目录已删除）。
 自制场景驱动必须等待本轮唯一序号的保存回执，截图包含窗口/UI，不能以 Layer BMP 代替。
-模态呈现由 `environ/cocos2d/CocosModalFrame.cpp` 接入 Cocos，帧钩子、绘制和交换缓冲的次序由 `event/FrameStep.cpp` 驱动。
+模态呈现当时由 `environ/cocos2d/CocosModalFrame.cpp` 接入 Cocos，帧钩子、绘制和交换缓冲的次序由 `event/FrameStep.cpp` 驱动。
 
 ## 验证与剩余边界
 
@@ -51,15 +51,14 @@ Cocos 实现在 `environ/cocos2d/CocosFrameCapture.cpp`，沿用后端原有帧�
 真实 Window/Layer 验证使用[自制图像场景](../../tools/game-smoke/repros/fixtures/imageops/README.md)，
 同时检查算法图与五轮换图的实际管理器、像素、窗口截图及正常退出。
 
-`scripts/check_core_module_deps.py` 检查通用呈现接口和 `visual` 源码的直接 Cocos 引用，
-也检查 `core_visual_module` 的 CMake 声明。完整引擎仍通过宿主实现窗口、呈现和资源读取。
+通用呈现接口和 `visual` 源码不直接引用 Cocos，完整引擎仍通过宿主实现窗口、呈现和资源读取。
 OpenGL 后端通过 `visual/GLHost.h` 访问宿主状态缓存、视口和 context 重建订阅；
-具体 Cocos 调用集中在 `environ/cocos2d/CocosGLHost.cpp`，公共头仅使用标准 C++。
+历史的 Cocos 调用集中在 `environ/cocos2d/CocosGLHost.cpp`（已删除），公共头仅使用标准 C++。
 28处缓存调用的顺序不变；GL错误检查同样经宿主，保留Debug查询/消费错误、Release不查询的既有行为。绘制后恢复仍为 unpack 行长 → blend cache → framebuffer → viewport。
-manager 以 unique_ptr 持有重建订阅；Cocos 订阅同时保留 dispatcher 与 listener，析构只注销自己的监听，
+manager 以 unique_ptr 持有重建订阅；当时的 Cocos 订阅同时保留 dispatcher 与 listener，析构只注销自己的监听，
 宿主主动清理该事件后也可安全销毁。重建回调继续只清 shader 缓存并 Rebuild，未新增纹理/FBO 恢复。
-视频、窗口节点、输入和管理 UI 也仍使用 Cocos。
-本轮不删除 Cocos port、不切换 SDL3、不宣称包体或编译速度改善；后续需先定义真正 context 丢失时的资源恢复顺序。
+当时视频、窗口节点、输入和管理 UI 也仍使用 Cocos。
+Cocos port 与 SDL3 切换已于 2026-11 完成；真正 context 丢失时的资源恢复顺序仍待定义。
 
 纹理呈现首批的三平台独立测试、Windows/Linux完整应用与双后端自制场景、Android ARM64完整APK均通过。
 测量、早期失败/对照与具体范围见[实施记录](../../.agents/notes/implemented/simplification/2026-11-20-render-presentation-boundary.md)

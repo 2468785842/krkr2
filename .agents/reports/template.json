@@ -1,0 +1,21 @@
+{
+  "date": "YYYY-MM-DD",
+  "source_commit": "<被测代码的 40 位提交；工作区有未提交改动时填基线提交>",
+  "state": "clean | dirty working tree",
+  "reference_commit": "<对照实现或基线的提交；无对照时删除本字段>",
+  "scope": "<这次测量证明什么、不证明什么>",
+  "environment": {
+    "os": "",
+    "cpu": "",
+    "compiler": "",
+    "cmake": "",
+    "build": ""
+  },
+  "commands": [
+    "<复现本报告的完整命令>"
+  ],
+  "results": {
+    "<指标>": "<测量值>"
+  },
+  "limits": "<未覆盖的平台、场景与已知失败>"
+}

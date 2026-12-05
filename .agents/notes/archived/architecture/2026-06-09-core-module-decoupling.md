@@ -45,7 +45,7 @@ Status: archived
 - 模块分层与布局见[当前架构](../../../../docs/architecture.md)；`cpp/core/base/` 仍保留部分存储实现。
 - XP3 工具的独立构建与依赖闭包见[仅构建 XP3 解包工具](../../../../docs/guides/building.md#仅构建-xp3-解包工具)。
 - 依赖审计、SDK 清单与精简结果见[依赖审计](../../../../docs/subsystems/dependency-audit.md)。
-- 后端与平台层的后续路线见[后端精简路线](../../proposed/architecture/2026-11-03-backend-modernization.md)。
+- 后端与平台层的迁移路线见[后端精简路线](2026-11-03-backend-modernization.md)（已完成，归档）。
 
 ## 完成条件（当时定义）
 

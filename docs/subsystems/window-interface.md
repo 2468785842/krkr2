@@ -28,16 +28,14 @@
 - `cpp/core/visual/WindowLayer.h` 承载 `iWindowLayer`、修饰键别名和方向常量，
   包含已有 `WindowIntf.h`，不包含 Cocos 或控制台 UI。
   消息接收器注册枚举移至 `WindowIntf.h`，枚举值保持不变。
-- `environ/impl/TVPWindow.h` 保留 `TVPWindowLayer`、Cocos ScrollView、输入适配及窗口管理实现。
-  `visual/impl/WindowImpl.cpp` 和 `BasicDrawDevice.cpp` 改为包含通用接口。
-- `movie/VideoPresentation.h` 声明窗口视频呈现工厂。Cocos 实现位于
-  `TVPWindow.cpp`，由宿主把视频节点挂到主图层区域并注册帧回调。
-  工厂需要 Cocos 窗口，传入其他后端的窗口会抛出 `std::bad_cast`。
+- 历史实现中 `environ/impl/TVPWindow.h` 保留 `TVPWindowLayer`、Cocos ScrollView、输入适配及窗口管理实现（该目录已删除）；
+  `visual/impl/WindowImpl.cpp` 和 `BasicDrawDevice.cpp` 改为包含通用接口，窗口层现由 SDL3 宿主实现。
+- `movie/VideoPresentation.h` 声明窗口视频呈现工厂。历史 Cocos 版本位于 `TVPWindow.cpp`（已删除），
+  由宿主把视频节点挂到主图层区域并注册帧回调；工厂当时要求 Cocos 窗口，传入其他后端的窗口会抛出 `std::bad_cast`。
 - 原接口中的空实现及既有限制原样迁移；本批不宣称补齐全屏、位置、触摸查询等功能。
   当前接口仍依赖 TJS/WindowIntf，并非完全独立的宿主 API。
 
-`scripts/check_core_module_deps.py` 额外拒绝上述消费者重新包含 `TVPWindow.h`，
-并检查通用头不直接暴露 Cocos 类型；该静态检查不能代替传递包含检查或全模块无环证明。
+`TVPWindow.h` 已随 Cocos 删除；通用头不直接暴露 Cocos 类型。
 
 ## 验证方法
 
@@ -50,7 +48,7 @@
 
 ## Cocos UI 约束
 
-`vcpkg/ports/cocos2dx/patch/fix-node-order.patch` 直接比较 localZOrder 与 orderOfArrival，避免打包排序键的字节序依赖；更新 port 后需要重建依赖。
+历史的 `vcpkg/ports/cocos2dx/patch/fix-node-order.patch` 曾直接比较 localZOrder 与 orderOfArrival，避免打包排序键的字节序依赖；该 port 已随 Cocos 删除。
 共享 UI 按实际分配的行高限制文件名、标题与底栏字号，嵌入节点使用父级局部原点。
 节点排序与指针坐标的 Cocos 对照用例已随 Cocos port 删除，见[桌面运行时](native-runtime.md)；
 当前 full 范围不再登记这些用例，也不以它们证明窗口坐标或层级顺序。
@@ -73,7 +71,7 @@ Cocos AppDelegate 先通知引擎，再启停动画；引擎的音量、混音�
 连续激活事件沿用原队列合并与分发时状态核对，不保证快速切换的每一边沿都通知脚本。
 此接口不拥有平台事件泵、GL context 或窗口销毁，不改变旧 `OnExit` 的接线与退出次序。
 
-Cocos 桌面已订阅独立焦点事件并取消游戏输入，见[输入状态](input-state.md#cocos-桌面焦点)。
+历史实现中，Cocos 桌面曾订阅独立焦点事件并取消游戏输入，见[输入状态](input-state.md#cocos-桌面焦点历史)（历史小节）。
 这些子批次未完成 DPI、IME、真实切焦交互、移动端挂起恢复或完整生命周期迁移。
 具体证据与剩余工作见[B2 后续记录](../../.agents/notes/proposed/architecture/2026-11-03-platform-contracts.md)。
 

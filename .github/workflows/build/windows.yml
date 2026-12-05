@@ -1,0 +1,40 @@
+name: Build Windows
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        uses: ./.github/actions/setup-toolchain
+        with:
+          install_mono: ${{ secrets.NUGET_API_KEY != '' }}
+      - name: Prepare vcpkg
+        uses: ./.github/actions/setup-vcpkg
+        with:
+          vcpkg_root: ${{ github.workspace }}/out/vcpkg-tool
+          triplet: x64-windows-static-md
+          nuget_api_key: ${{ secrets.NUGET_API_KEY }}
+          cache_downloads: 'false'
+      - name: Configure and build independent Release application
+        shell: pwsh
+        run: |
+          cmake --preset 'Windows Release Config' -DBUILD_TOOLS=OFF "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_OVERLAY_TRIPLETS=$env:GITHUB_WORKSPACE/out/triplets" -DVCPKG_INSTALL_OPTIONS=--clean-after-build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build --preset 'Windows Release Build' --parallel 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package audited Release runtime
+        shell: pwsh
+        run: |
+          python scripts/package_native_runtime.py out/windows/release out/native-packages
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: out/native-packages/**

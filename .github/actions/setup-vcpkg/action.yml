@@ -1,0 +1,124 @@
+name: Setup vcpkg
+description: 按固定基线准备 vcpkg、release 覆盖 triplet，并配置源码下载缓存与 NuGet 二进制缓存
+
+inputs:
+  vcpkg_root:
+    description: 仓库外或 out/ 下的 vcpkg 检出目录，同时写入 VCPKG_ROOT
+    required: true
+  baseline:
+    description: vcpkg 基线提交；须与 vcpkg-configuration.json 的 default-registry.baseline 一致
+    default: 'aa40adda5352e87655b8583cfb2451d5e9e276fd'
+  triplet:
+    description: 复制到 out/triplets 并追加 VCPKG_BUILD_TYPE release 的 triplet 名；留空表示不使用覆盖 triplet
+    default: ''
+  clone_filter:
+    description: git clone 的附加过滤参数
+    default: ''
+  nuget_api_key:
+    description: GitHub Packages 的 NuGet 源密钥；为空时跳过全部二进制缓存配置，按源码构建
+    default: ''
+  cache_downloads:
+    description: 缓存 vcpkg 已验证源码下载目录
+    default: 'true'
+  prefetch_gnu_tools:
+    description: 从 kernel.org 镜像预取带 sha512 校验的 gperf 与 gettext 源码包
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Export VCPKG_ROOT
+      if: runner.os != 'Windows'
+      shell: bash
+      run: echo "VCPKG_ROOT=${{ inputs.vcpkg_root }}" >> "$GITHUB_ENV"
+
+    - name: Export VCPKG_ROOT (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        "VCPKG_ROOT=$("${{ inputs.vcpkg_root }}" -replace '\\', '/')" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+    - name: Prepare fixed vcpkg
+      if: runner.os != 'Windows'
+      shell: bash
+      run: |
+        git clone ${{ inputs.clone_filter }} https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT"
+        git -C "$VCPKG_ROOT" checkout ${{ inputs.baseline }}
+        "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+
+    - name: Prepare fixed vcpkg (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        git clone ${{ inputs.clone_filter }} https://github.com/microsoft/vcpkg.git "$env:VCPKG_ROOT"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        git -C "$env:VCPKG_ROOT" checkout ${{ inputs.baseline }}
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & "$env:VCPKG_ROOT/bootstrap-vcpkg.bat" -disableMetrics
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    - name: Prepare release triplet
+      if: inputs.triplet != '' && runner.os != 'Windows'
+      shell: bash
+      run: |
+        mkdir -p out/triplets
+        cp "$VCPKG_ROOT/triplets/${{ inputs.triplet }}.cmake" out/triplets/
+        echo 'set(VCPKG_BUILD_TYPE release)' >> out/triplets/${{ inputs.triplet }}.cmake
+
+    - name: Prepare release triplet (Windows)
+      if: inputs.triplet != '' && runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force out/triplets | Out-Null
+        Copy-Item "$env:VCPKG_ROOT/triplets/${{ inputs.triplet }}.cmake" out/triplets/
+        Add-Content out/triplets/${{ inputs.triplet }}.cmake 'set(VCPKG_BUILD_TYPE release)'
+
+    - name: Restore verified source downloads
+      if: inputs.cache_downloads == 'true'
+      uses: actions/cache@v4
+      with:
+        path: ${{ inputs.vcpkg_root }}/downloads
+        key: native-sources-${{ runner.os }}-${{ inputs.baseline }}-${{ hashFiles('vcpkg/ports/**') }}
+
+    - name: Configure vcpkg NuGet binary cache
+      if: inputs.nuget_api_key != '' && runner.os != 'Windows'
+      shell: bash
+      env:
+        NUGET_API_KEY: ${{ inputs.nuget_api_key }}
+      run: |
+        echo "VCPKG_BINARY_SOURCES=clear;nuget,https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json,readwrite" >> "$GITHUB_ENV"
+        nuget=$("$VCPKG_ROOT/vcpkg" fetch nuget | tail -n 1)
+        mono "$nuget" sources add \
+          -Source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" \
+          -StorePasswordInClearText \
+          -Name GitHubPackages \
+          -UserName "${{ github.actor }}" \
+          -Password "$NUGET_API_KEY"
+        mono "$nuget" setapikey "$NUGET_API_KEY" \
+          -Source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json"
+
+    - name: Configure vcpkg NuGet binary cache (Windows)
+      if: inputs.nuget_api_key != '' && runner.os == 'Windows'
+      shell: pwsh
+      env:
+        NUGET_API_KEY: ${{ inputs.nuget_api_key }}
+      run: |
+        "VCPKG_BINARY_SOURCES=clear;nuget,https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json,readwrite" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+        $nuget = (& "$env:VCPKG_ROOT/vcpkg" fetch nuget | Select-Object -Last 1)
+        & $nuget sources add -Source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" -StorePasswordInClearText -Name GitHubPackages -UserName "${{ github.actor }}" -Password "$env:NUGET_API_KEY"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & $nuget setapikey "$env:NUGET_API_KEY" -Source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    - name: Prefetch GNU tools from stable HTTPS mirror
+      if: inputs.prefetch_gnu_tools == 'true' && runner.os == 'Linux'
+      shell: bash
+      run: |
+        mkdir -p "$VCPKG_ROOT/downloads"
+        curl --fail --silent --show-error --location --retry 3 --connect-timeout 15 --max-time 180 \
+          https://mirrors.kernel.org/gnu/gperf/gperf-3.3.tar.gz -o "$VCPKG_ROOT/downloads/gperf-3.3.tar.gz"
+        curl --fail --silent --show-error --location --retry 3 --connect-timeout 15 --max-time 180 \
+          https://mirrors.kernel.org/gnu/gettext/gettext-0.22.5.tar.gz -o "$VCPKG_ROOT/downloads/gettext-0.22.5.tar.gz"
+        cd "$VCPKG_ROOT/downloads"
+        echo '246b75b8ce7d77d6a8725cd15f1cf2e68da404812573af1d5bf32dbe6ad4228f48757baefc77bcb1f5597c2397043c04d31d8a04ab507bfa7a80f85e1ab6045f  gperf-3.3.tar.gz' | sha512sum -c -
+        echo 'd8b22d7fba10052a2045f477f0a5b684d932513bdb3b295c22fbd9dfc2a9d8fccd9aefd90692136c62897149aa2f7d1145ce6618aa1f0be787cb88eba5bc09be  gettext-0.22.5.tar.gz' | sha512sum -c -

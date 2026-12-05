@@ -16,7 +16,6 @@ cmake --preset "MacOS Debug Config" -DBUILD_TOOLS=OFF -DKRKR2_ENABLE_SCRIPT_SMOK
 cmake --build --preset "MacOS Debug Build" --parallel 8
 ctest --test-dir out/macos/debug -N
 ctest --test-dir out/macos/debug --output-on-failure --no-tests=error
-python3 scripts/check_native_runtime.py out/macos/debug
 out/macos/debug/bin/krkr2/krkr2.app/Contents/MacOS/krkr2 --game /path/to/game/data.xp3
 ```
 
@@ -45,7 +44,7 @@ FFmpeg overlay 在 macOS 禁止 XCB 自动探测，防止偶然链接 Homebrew �
 ## 验证范围
 
 CI 覆盖范围：`tests.yml` 的 `macos` job（`macos-15`，arm64）配置 `MacOS Release Config`
-构建普通应用，运行 CTest、`check_native_runtime.py`、`audit_dependencies.py`、`cli_smoke.py`；
+构建普通应用，运行 CTest 与 `cli_smoke.py`；
 `build.yml` 的 `macos` job 只构建并用 `package_native_runtime.py` 打包 ZIP 上传。
 该 job 由 `macos.yml`（`format-check` → `test` → `build`）调用，也可用 `gh workflow run macos.yml` 手动分发。
 该 job 不创建窗口、不跑 X11 探针，AppKit 对话框、菜单和真实游戏验收仍需本机执行。

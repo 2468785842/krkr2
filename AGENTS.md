@@ -1,8 +1,7 @@
 # 开发约定与项目导航
 
-KrKr2 是 C++17 的跨平台吉里吉里运行环境。先读 [README_CN.md](README_CN.md)、
-[引擎核心概念](docs/engine-concepts.md)、[文档索引](docs/README.md) 和
-[当前架构](docs/architecture.md)。
+KrKr2 是 C++17 的跨平台吉里吉里运行环境。项目概览见[中文 README](README_CN.md)，
+文档索引见[docs/README.md](docs/README.md)（核心概念与当前架构都在其中）。
 本文适用于人工和 AI 协作；用户本次任务的明确指令优先。以本地代码、CMake 和实际验证为准，外部教程及旧规划不能替代实现事实。
 
 ## 代码地图
@@ -22,7 +21,9 @@ KrKr2 是 C++17 的跨平台吉里吉里运行环境。先读 [README_CN.md](REA
 | `platforms/` | Windows/Linux/macOS/Android 启动与打包 |
 | `cpp/third_party/` | 随仓库编译的第三方源码（当前为 libbpg） |
 | `vcpkg/` · `cmake/` | overlay ports、平台依赖与构建辅助 |
-| `tests/` · `tools/` | Catch2/语料、XP3 等工具 |
+| `tests/` · `tools/` | Catch2/语料与验证工具；目录分工和用法入口见 [tools/README.md](tools/README.md) |
+
+目录与模块依赖的细节见[当前架构](docs/architecture.md)。
 
 ## 工作流程
 
@@ -58,12 +59,10 @@ cmake --preset "Windows Debug Config" -DENABLE_TESTS=ON
 cmake --build --preset "Windows Debug Build"
 ctest --test-dir out/windows/debug -N
 ctest --test-dir out/windows/debug --output-on-failure --no-tests=error
-python scripts/check_core_module_deps.py
 ```
 
 - C++ 使用仓库 `.clang-format`，仅格式化修改文件，CI 使用 clang-format 20。
 - 测试源文件在各 `tests/unit-tests/**/CMakeLists.txt` 用 `krkr2_add_catch2_tests` 登记，Catch2 经 `catch_discover_tests` 注册；放入目录不会自动成为测试。命名、目录与 scope 规则见 [tests/README.md](tests/README.md)。
-- 改基础模块依赖运行依赖检查。该工具容许既有 domain 环，退出成功不代表整个依赖图无环。
 - 环境阻塞应给出实际命令和错误，不自行修改全局工具链或下载无关依赖。只修改文档可做链接、路径与 diff 检查，无需触发完整依赖构建。
 
 ## 修改前先读
@@ -78,15 +77,16 @@ python scripts/check_core_module_deps.py
 | 视频/音频 | `movie/ffmpeg/`、`sound/`；时间基、线程、暂停恢复、设备及资源释放 |
 | 插件 | `core/plugin/ncbind.*`、`plugins/tp_stub.h` 及插件注册；保持导出接口和原生实例身份 |
 | 构建/依赖 | 根及模块 CMake、vcpkg 清单/配置/overlay；区分目标依赖与配置期依赖，不把 PRIVATE 当作静态库依赖隔离保证 |
+| 工具/脚本用法 | 先看 [tools/README.md](tools/README.md) 与各目录 README 的 Role/Lifecycle/Platform/Needs 四行，再读对应命令表；真实游戏运行与 `steps.json` 见[游戏与交互测试](docs/guides/game-testing.md)，不要按记忆猜路径 |
 
 路径表中的 `base/` 等均相对 `cpp/core/`。现有子模块文档优先补充局部细节，不重复维护整份项目说明。
 
 ## 后端精简约束
 
-目标是隔离并逐步替换 cocos2d/OpenCV，减小依赖及编译范围，见 [后端精简路线](.agents/notes/proposed/architecture/2026-11-03-backend-modernization.md)。
-当前支持 Windows/Linux/macOS/Android SDL3。
-Cocos port、宿主、管理 UI、旧平台入口与构建配置已删除，见[桌面运行时](docs/subsystems/native-runtime.md)。
-其他平台恢复必须接入新宿主，旧实现可查 Git 基线 `c494ea0`；不要恢复旧依赖作为快捷回退。
+不再引入 Cocos/OpenCV 等旧的宿主与图像后端依赖。Cocos port、宿主、管理 UI 与旧平台入口已于 2026-11-25 删除，
+OpenCV 生产依赖已剔除；当前构建为 Windows/Linux/macOS/Android SDL3，现状见[桌面运行时](docs/subsystems/native-runtime.md)
+与[管理界面](docs/subsystems/management-ui.md)。
+其他平台恢复必须接入新宿主，历史实现可查 Git 基线 `c494ea0`；不要恢复旧依赖作为快捷回退。
 平台替换与 Ciallang/TJS2 替换分开验收。保持现有 TJS、Layer、存储及插件行为；移除依赖须同时处理 CMake、vcpkg、资源/平台打包与消费者，不用空实现静默吞掉游戏功能。
 
 外部实现的借鉴范围和已发现差异见 [参考资料](docs/reference/upstream.md)。引用代码时记录来源提交、具体文件及原许可/版权；外部 README 的能力声明不等于本仓库已验证能力。

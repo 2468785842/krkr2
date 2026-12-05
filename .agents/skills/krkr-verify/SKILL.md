@@ -21,12 +21,11 @@ description: 为 KrKr2 的 C++、CMake 或后端改动选择并执行构建与�
   OS 探针应等待窗口已映射及本轮回调确认，PID 属性出现或固定延迟不等于窗口就绪。
 - Android 构建和设备验收分别记录，命令见 [Android SDL3 宿主](../../../docs/subsystems/android-sdl3.md)。
 - 文档或技能调整只做相应路径、元数据与 diff 检查；新脚本验证实际行为。
-- 基础模块依赖改动执行 `python scripts/check_core_module_deps.py`，其成功范围以工具输出为准。
 - 配置管理器/JSON/宿主资源可选独立 `config` 范围，预期 22 项，只需 nlohmann-json、Catch2 和系统线程库。
 - 改渲染器注册、管理界面裁剪或静态链接，须用 `KRKR2_ENABLE_UI_TEST_DRIVER=OFF` 的普通应用
   验证软件自制场景，并核对实际注册工厂和普通构建的编译/链接清单。
   Windows/Linux/macOS SDL3 目标仅注册软件渲染器，使用 `imageops_repro.py --renderer software`；
-  不把旧 OpenGL 偏好回退当作 OpenGL 验收。另运行 `scripts/check_native_runtime.py` 检查完整依赖闭包，
+  不把旧 OpenGL 偏好回退当作 OpenGL 验收。
   无头 Linux 的脚本窗口测试需经 `xvfb-run`。
 
 Windows 应用统一使用 `Windows Debug Config/Build`，不再使用宿主专用预设。

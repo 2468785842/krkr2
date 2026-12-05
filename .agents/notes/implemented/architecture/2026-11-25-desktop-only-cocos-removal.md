@@ -9,7 +9,8 @@ Cocos2d-x 同时承担外壳 UI 与游戏视口，`cpp/core/environ` 与 vcpkg �
 
 ## 决定
 
-- 根 CMake 在 `project()`/vcpkg 安装前拒绝 Android、macOS 及对应 triplet/toolchain；正式应用唯一宿主为 SDL3。
+- 根 CMake 在 `project()`/vcpkg 安装前拒绝已暂停的平台及对应 triplet/toolchain；正式应用唯一宿主为 SDL3。
+  macOS 与 Android 在后续批次按 SDL3 宿主恢复（见 [macOS 记录](../simplification/2026-11-27-macos-sdl3-runtime.md)），当前仅拒绝 iOS。
 - 删除 Cocos overlay port、`cocos`/`crash-upload` feature、Cocos CMake helpers、窗口/管理 UI、
   移动文件后端、网络上报、旧平台入口与旧 minizip 写入器。
 - 保留独立 PVRTC 解码与许可、软件 Layer、存储、插件及音视频消费者；旧 GL 工厂不编译不注册，
@@ -46,3 +47,9 @@ Cocos2d-x 同时承担外壳 UI 与游戏视口，`cpp/core/environ` 与 vcpkg �
 删除后 Windows 应用构建、通用测试、原生交互、真实游戏存读档与正常退出均有独立证据，
 且 `check_desktop_sources.py`、`check_native_runtime.py` 与平台拒绝回归通过。商业游戏完整剧情、
 物理 DPI/IME/手柄与移动端生命周期不在本轮范围。
+
+## 2026-12-05 后续事实
+
+- 依赖与旧包回归检查脚本（`scripts/check_desktop_sources.py`、`scripts/check_native_runtime.py` 等）
+  与 `cmake/retired-runtime-assets.txt` 清理逻辑均已移除，上文相关行属当时记录。
+- 当前仅拒绝 iOS；macOS 与 Android 已按 SDL3 宿主恢复。

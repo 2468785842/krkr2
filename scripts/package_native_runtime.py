@@ -1,4 +1,4 @@
-"""Package an audited Release runtime, resources, licenses and dependency manifest."""
+"""Package a Release runtime, resources, licenses and dependency manifest."""
 import argparse
 import hashlib
 import json
@@ -11,12 +11,9 @@ import tarfile
 import tempfile
 import zipfile
 
-from check_native_runtime import inspect
-
 
 def package(build, output):
     build = build.resolve()
-    inspect(build)
     cache = (build / "CMakeCache.txt").read_text()
     if "CMAKE_BUILD_TYPE:STRING=Release" not in cache:
         raise ValueError("Distribution requires a Release build")

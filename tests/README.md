@@ -72,5 +72,5 @@ krkr2_add_catch2_tests(config_manager_tests
 
 - `tests/data/` 只放静态资产；归档语料由 `core/archive/make_fixtures.py` 在构建期生成，不提交。
   `KRKR2_IMAGEOPS_OPENCV_REFERENCE` / `KRKR2_BUILD_IMAGEOPS_BENCHMARK` 打开；
-  OpenCV 不得进入运行时或默认测试闭包，由 `scripts/check_no_opencv.py` 检查。
+  OpenCV 不得进入运行时或默认测试闭包。
 - 临时日志、截图和构建产物放忽略的 `out/`，不要提交。

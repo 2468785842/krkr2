@@ -79,24 +79,18 @@ GTK3 的安装依赖闭包为 69 个包、约 726.39 MiB，含与其他功能共
 
 ## 复查方法
 
+依赖审计与闭包检查脚本已于 2026-12-05 移除，下列测量数据是当时的基线记录，不再由仓库工具复现。
+运行时验证改为构建、CTest 与真实运行探针：
+
 ```sh
-python scripts/audit_dependencies.py out/native-independent out/dependency-audit/report.json
-python -m unittest discover -s scripts/tests -v
-python scripts/check_core_module_deps.py
-python scripts/check_native_runtime.py out/native-independent
 LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null xvfb-run -a \
   ctest --test-dir out/native-independent --output-on-failure --no-tests=error
 ```
 
-审计脚本读取实际 CMakeCache、compile_commands、vcpkg status 与每包的 `.list`。
-它报告版本、feature、直接/反向包依赖、各目录字节、缺失文件和实际收到 OpenMP 选项的源文件。
-它不会把头文件搜索命中当成使用证明，也不会自动猜测 manifest 条件依赖是否在当前平台启用。
-复用的 SDK 可能含旧包，应同时检查安装计划、应用链接和源码调用；脚本会拒绝空安装状态/编译数据库。
-
 本轮 Linux 完整构建与 **121 项 CTest** 通过。新增编码探针通过真实 Layer 检查 WebP 有损、无损和 alpha，
 通过真实 OpenAL PCM 的 440 Hz 分量验证 Ogg/Vorbis 播放；默认 WAV 首缓冲探针保持原样。
-格式样本均为自制，见 `tools/game-smoke/repros/fixtures/codecs/`。静态归档消费者和审计脚本分别加入应用测试及现有 Python CI。
-原生 CI 同时保存 SDK 审计 JSON，供不同平台复查实际安装闭包。
+格式样本均为自制，见 `tools/game-smoke/repros/fixtures/codecs/`。静态归档消费者加入应用测试，依赖审计脚本当时加入 Python CI。
+当时的原生 CI 同时保存 SDK 审计 JSON，供不同平台复查实际安装闭包。
 
 ## 下一批优先级
 

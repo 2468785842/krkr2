@@ -9,9 +9,21 @@
 |---|---|
 | [notes](notes/README.md) | 生命周期、写法与证据要求 |
 | [krkr-verify](skills/krkr-verify/SKILL.md) · [krkr-game-debug](skills/krkr-game-debug/SKILL.md) | 构建与测试证据；隔离游戏与异常定位 |
-| `reports/` · `out/` | 入库的小型测量报告；Git 忽略的原始日志、截图与 dump |
+| `reports/` · `out/` | 入库的小型测量报告（约定见下文）；Git 忽略的原始日志、截图与 dump |
 
 这里维护项目工作方法和任务记忆，执行仍使用现有终端、IDE、调试器和测试工具。
+
+## 测量报告
+
+`reports/` 收的是原始测量数据，骨架见 [template.json](reports/template.json)：`source_commit`
+与 `state`（`clean` 或 `dirty working tree`）必填，换后端、改渲染或比性能还要写 `reference_commit`；
+环境、复现命令与结果数字随数据一起入库，`limits` 说明未覆盖的平台与场景。
+
+- 报告只放数据，结论和取舍写 note；note 用链接引用报告，不复制数字。
+- 数据超出 note 篇幅、跨机器或跨 CI 环境、需要留存产物身份时才建报告；单次本地测量的几个
+  数字写在 note 正文即可，不必建档。
+- 历史报告的字段名（`base_commit`、`implementation_commit` 等）保持原样不改写，新报告统一用
+  `source_commit` + `state`。
 
 ## 接续工作
 

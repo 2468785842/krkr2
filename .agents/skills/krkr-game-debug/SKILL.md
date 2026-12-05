@@ -1,6 +1,6 @@
 ---
 name: krkr-game-debug
-description: 运行时调试一律走无头宿主 + JSON-RPC（tools/game-smoke 一条命令），不要截桌面或点坐标；用于在隔离副本上复现窗口、菜单、对话框、崩溃与渲染/兼容问题，并用引擎软件帧与帧哈希取证。
+description: 在隔离副本上以无头宿主 + JSON-RPC 推进真实游戏与自制脚本，复现窗口、菜单、对话框、崩溃与渲染/兼容问题，并用引擎软件帧、图层树与帧哈希取证；需要运行真实游戏、判断脚本行为或做运行时对比时使用。
 ---
 
 # KrKr2 运行时调试
@@ -72,7 +72,7 @@ python tools/game-smoke/core/run_game.py <game-id> --source <游戏安装目录>
 
 - 崩溃：用已授权的 CLion debugger 或本机 CDB，保留匹配构建的 PDB/dSYM、异常码、
   栈、dump 与失败前操作序列；旧构建 RVA 不能套新符号；没复现就保留未解决状态。
-- 承载真实窗口/对话框的验收用 `repros/` 的原生路径（Windows `sdl_windows_repro.py`、
-  Linux `sdl_dialog_repro.py`），目录必须全新；`drivers/macos/` 目前为空。
+- 承载真实窗口/对话框的验收用 `repros/` 的原生路径（Windows `sdl_windows_repro.py`），目录必须全新；
+  Linux X11 原生窗口探针已移除；`drivers/macos/` 目前为空。
 - 判定口径：`run_game.py`/`run_steps.py` 的 `passed` 只覆盖报告里的步骤；
   `game_smoke.py` 的定时观测允许到期终止，不能据此声称正常退出、音视频或完整剧情通过。

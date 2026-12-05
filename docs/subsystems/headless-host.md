@@ -124,9 +124,8 @@ python tools/trace/headless_probe.py --engine <krkr2> --output-dir out/headless-
 嵌套图层树、可见性、帧呈现、命中测试、图层改动影响画面、截图、点击到达脚本、
 场景静止、表达式求值、文本查询与正常退出。
 
-需要显示服务器与交互式桌面的场景验收（`sdl_host_repro.py`、
-`sdl_windows_repro.py`）仍然保留：无头模式不覆盖窗口边框、原生菜单、对话框、
-IME、真实窗口截图与视频画面。
+需要显示服务器与交互式桌面的场景验收只保留 Windows `sdl_windows_repro.py`：无头模式不覆盖窗口边框、
+原生菜单、对话框、IME、真实窗口截图与视频画面。Linux X11 原生窗口/对话框探针已移除。
 
 以 CMake 选项 `KRKR2_ENABLE_HEADLESS_SMOKE=ON` 可把上述探针注册为
 `headless-protocol-runtime`、`headless-determinism-runtime`、`headless-mcp-runtime`
