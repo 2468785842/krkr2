@@ -133,7 +133,8 @@ namespace {
         double srcOY = 0.0;
         std::vector<std::uint8_t> decomp;
         findPSBResourceBySourceName(*snapshot, sourceName, srcW, srcH, decomp,
-                                    srcOX, srcOY);
+                                    srcOX, srcOY, nullptr,
+                                    /*needPixels=*/false);
         node.clipW = srcW;
         node.clipH = srcH;
         node.originX = srcOX;

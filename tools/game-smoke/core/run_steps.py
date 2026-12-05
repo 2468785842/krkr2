@@ -3,6 +3,10 @@
 
 游戏本体不入库：目录由 KRKR_GAMES_DIR 指向，版本由 manifest.json 里的归档哈希识别。
 游戏不存在或哈希不符时打印 skipped 并以 0 退出（换版本不是失败）。
+
+游戏目录用 `--game-root` 指定（也可给 `--games-dir`，此时取 `<games-dir>/<manifest.game_dir>`）；
+`KRKR_GAMES_DIR` 只作兜底。路径给错按用法错误退 2，版本哈希不符才按 skipped 退 0。
+只接受 `smoke-manifest.json` 标记过的独立副本，`--allow-original-game` 显式放行。
 """
 
 # Path bootstrap: this file lives in a subdirectory of tools/game-smoke.
@@ -24,6 +28,7 @@ for _sub in ("core", "repros", "drivers/win32", "drivers/x11"):
         _sys.path.insert(0, _p)
 
 from krkr2_headless import HeadlessClient, HeadlessError  # noqa: E402
+from private_copy import check_private_copy  # noqa: E402
 
 DATA = Path(__file__).resolve().parents[1] / "games"
 KEY_CODES = {"return": 0x0D, "enter": 0x0D, "space": 0x20, "escape": 0x1B}
@@ -63,13 +68,22 @@ def bmp_region_hash(path, region):
     return digest.hexdigest()
 
 
-def resolve_game(entry):
-    games_dir = os.environ.get("KRKR_GAMES_DIR")
-    if not games_dir:
-        return None, "KRKR_GAMES_DIR 未设置"
-    root = Path(games_dir) / entry.get("game_dir", entry["id"])
+def resolve_game(entry, game_root=None, games_dir=None):
+    """解析游戏目录：--game-root > --games-dir/<game_dir> > $KRKR_GAMES_DIR/<game_dir>。"""
+    game_dir_name = entry.get("game_dir", entry["id"])
+    if game_root:
+        root = Path(game_root)
+        source = "--game-root"
+    else:
+        parent = games_dir or os.environ.get("KRKR_GAMES_DIR")
+        if not parent:
+            return None, ("缺少游戏目录：用 --game-root <目录> 或 --games-dir <含 "
+                          f"{game_dir_name} 的父目录>")
+        root = Path(parent) / game_dir_name
+        source = "--games-dir" if games_dir else "KRKR_GAMES_DIR"
     if not root.is_dir():
-        return None, f"游戏目录不存在：{root}"
+        return None, (f"{source} 指向的游戏目录不存在：{root}。"
+                      f"--games-dir 要指向含 {game_dir_name} 的父目录")
     return root, None
 
 
@@ -99,7 +113,11 @@ def run_steps(engine, root, steps, output_dir):
                 elif action == "click_layer":
                     client.click_layer(step["name"])
                 elif action == "click":
-                    client.click(step["x"], step["y"])
+                    # times/frames 让"点消息区推进剧情"能写成一步，避免几十条重复。
+                    for _ in range(step.get("times", 1)):
+                        client.click(step["x"], step["y"])
+                        if step.get("frames"):
+                            client.step(step["frames"])
                 elif action == "key":
                     code = KEY_CODES.get(step["code"].lower(), step.get("vk"))
                     if code is None:
@@ -107,18 +125,31 @@ def run_steps(engine, root, steps, output_dir):
                     for _ in range(step.get("times", 1)):
                         client.keypress(code)
                         client.step(step.get("frames", 1))
+                elif action == "eval":
+                    value = client.evaluate(step["script"])
+                    record["value"] = value
+                elif action == "text":
+                    current = client.text() or {}
+                    record.update({"storage": current.get("storage"),
+                                   "line": current.get("line"),
+                                   "text": current.get("text")})
                 elif action == "expect_position":
                     text = client.text() or {}
                     storage, line = text.get("storage"), text.get("line")
+                    try:
+                        line_no = int(line)
+                    except (TypeError, ValueError):
+                        line_no = 0
                     record.update({"storage": storage, "line": line})
-                    if storage != step["storage"] or (line or 0) < step.get("min_line", 0):
+                    if storage != step["storage"] or line_no < step.get("min_line", 0):
                         raise HeadlessError(
                             f"剧情位置不符：期望 {step['storage']}:>={step.get('min_line', 0)}，实际 {storage}:{line}")
                 elif action == "checkpoint":
                     image = output_dir / f"checkpoint-{index}-{step['name']}.bmp"
                     client.screenshot(str(image))
                     actual = bmp_region_hash(image, step["region"])
-                    record.update({"region": step["region"], "hash": actual, "image": image.name,
+                    record.update({"name": step.get("name"), "region": step["region"],
+                                   "hash": actual, "image": image.name,
                                    "asserted": step.get("hash") is not None})
                     if step.get("hash") and step["hash"] != actual:
                         raise HeadlessError(f"区域哈希不符：期望 {step['hash']}，实际 {actual}")
@@ -127,10 +158,13 @@ def run_steps(engine, root, steps, output_dir):
                     client.screenshot(str(image))
                     record["image"] = image.name
                 elif action == "quit":
-                    client.quit()
+                    # 取哈希要在 quit 之前：引擎收到 quit 后可能立刻关闭通道。
                     record["frame_hash"] = client.frame_hash()
+                    client.quit()
                 else:
                     raise ValueError(f"未知动作：{action}")
+                if action != "quit":
+                    record["frame"] = client.frame_hash()
                 record["ok"] = True
             except (HeadlessError, ValueError, KeyError) as exc:
                 record.update({"ok": False, "error": str(exc)})
@@ -145,6 +179,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("game", help="games/<id> 里的 id")
     parser.add_argument("--engine", required=True, help="krkr2 可执行文件")
+    parser.add_argument("--game-root", default=None,
+                        help="游戏根目录（独立副本）；优先于 --games-dir")
+    parser.add_argument("--games-dir", default=None,
+                        help="含 <game_dir> 的父目录")
+    parser.add_argument("--allow-original-game", action="store_true",
+                        help="允许对原始安装运行（会写入 savedata）")
     parser.add_argument("--output-dir", default=None)
     args = parser.parse_args()
 
@@ -152,14 +192,18 @@ def main():
     manifest = load_json(entry_dir / "manifest.json")
     steps = load_json(entry_dir / "steps.json")
 
-    root, problem = resolve_game(manifest)
+    root, problem = resolve_game(manifest, args.game_root, args.games_dir)
     if root is None:
-        print(f"skipped: {problem}")
-        return 0
+        print(f"usage: {problem}")
+        return 2
     problem = verify_archives(root, manifest)
     if problem:
         print(f"skipped: {problem}")
         return 0
+    problem = check_private_copy(root, args.allow_original_game)
+    if problem:
+        print(f"refused: {problem}")
+        return 2
 
     output_dir = Path(args.output_dir) if args.output_dir else Path("out/game-steps") / args.game
     results, failures = run_steps(args.engine, root, steps, output_dir)

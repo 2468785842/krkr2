@@ -28,8 +28,6 @@ cmake --build out/linux/platform-focus --target input_state_tests frame_hook_tes
 ctest --test-dir out/linux/platform-focus -N
 ctest --test-dir out/linux/platform-focus --output-on-failure --no-tests=error
 cmake --build out/linux/sdl3-focus --target krkr2_sdl3_prototype --parallel 4
-xvfb-run -a python tools/sdl3-prototype/verify.py out/linux/sdl3-focus/tools/sdl3-prototype/krkr2_sdl3_prototype out/linux/sdl3-modifiers-queue-01
-xvfb-run -a python tools/sdl3-prototype/verify_x11.py out/linux/sdl3-focus/tools/sdl3-prototype/krkr2_sdl3_prototype out/linux/sdl3-modifiers-os-01
 ```
 
 以上均退出 0。实际注册并通过 15 项平台用例：9 项状态、3 项修饰键、3 项帧钩子。

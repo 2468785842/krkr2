@@ -41,6 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from game_smoke import digest  # noqa: E402
 from krkr2_headless import HeadlessClient, HeadlessError, Recording, RecordingStep  # noqa: E402
+from private_copy import check_private_copy  # noqa: E402
 
 MANIFEST_NAME = "smoke-manifest.json"
 REPORT_NAME = "headless-smoke-report.json"
@@ -244,6 +245,8 @@ def main():
     run_parser.add_argument("--report", type=Path,
                             help=f"report path (default <game>/{REPORT_NAME})")
     run_parser.add_argument("--loglevel", default="warn")
+    run_parser.add_argument("--allow-original-game", action="store_true",
+                            help="允许对原始安装运行（会写入 savedata）")
     run_parser.add_argument("--chunk", type=int, default=DEFAULT_CHUNK,
                             help="frames per sample")
     run_parser.add_argument("--no-require-kag", dest="require_kag",
@@ -265,6 +268,10 @@ def main():
                            * 60))
     if frames <= 0:
         print("error: frame budget must be positive", file=sys.stderr)
+        return 2
+    problem = check_private_copy(args.game, args.allow_original_game)
+    if problem:
+        print(f"refused: {problem}")
         return 2
     return run(args.engine, args.game, frames, args.seed, args.engine_arg,
                args.probe_engine_args, args.record, args.report, args.loglevel,

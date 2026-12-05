@@ -945,20 +945,24 @@ namespace motion {
         // The native reuse path always applies Layer_SetSize_thunk after the
         // PrivateMotionGLL native instance is fetched from SLA+40.
         privateLayer->SetSize(canvasWidth, canvasHeight);
-        if(std::getenv("KRKR2_MOTION_DEBUG_RECT")) {
+        if(auto *agg = detail::motionDebugAggregate()) {
             auto *targetNative = resolveTargetLayerNativeOrNullLike_0x800438(
                 targetLayerVariant, targetLayerObject);
-            G_PluginLog.warn(
-                "motion debug: gll created={} native={} parent={} target={} "
-                "targetChildren={} visible={} size={}x{}",
-                static_cast<const void *>(layerObject),
-                static_cast<const void *>(privateLayer),
-                static_cast<const void *>(privateLayer->GetParent()),
-                static_cast<const void *>(targetNative),
-                targetNative ? static_cast<int>(targetNative->GetCount()) : -1,
-                privateLayer->GetVisible() ? 1 : 0,
-                static_cast<int>(privateLayer->GetWidth()),
-                static_cast<int>(privateLayer->GetHeight()));
+            agg->note("gll",
+                      fmt::format(
+                          "created={} native={} parent={} target={} "
+                          "targetChildren={} "
+                          "visible={} size={}x{}",
+                          static_cast<const void *>(layerObject),
+                          static_cast<const void *>(privateLayer),
+                          static_cast<const void *>(privateLayer->GetParent()),
+                          static_cast<const void *>(targetNative),
+                          targetNative
+                              ? static_cast<int>(targetNative->GetCount())
+                              : -1,
+                          privateLayer->GetVisible() ? 1 : 0,
+                          static_cast<int>(privateLayer->GetWidth()),
+                          static_cast<int>(privateLayer->GetHeight())));
         }
         return layerObject;
     }

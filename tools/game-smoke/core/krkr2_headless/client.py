@@ -163,11 +163,15 @@ class HeadlessClient:
     def layer_tree(self, window=0):
         return self.state(layers=True)["windows"][window]["layers"]
 
-    def find_layer(self, name, window=0):
+    def find_layer(self, name, window=0, visible_only=False):
         """First layer named `name`, with absolute window coordinates.
 
         A layer's recorded position is relative to its parent, so the walk
         accumulates offsets; the result adds `absLeft`/`absTop`.
+
+        `visible_only` skips hidden layers. 游戏常在建树时就创建好标题按钮，
+        但到标题演出结束前一直是隐藏的；按名字匹配隐藏图层会让"等按钮出现"提前
+        命中，随后的点击落在动画上、什么也不发生。
         """
         root = self.layer_tree(window)
         if not root:
@@ -177,7 +181,8 @@ class HeadlessClient:
             node, offset_x, offset_y = stack.pop()
             left = offset_x + node.get("left", 0)
             top = offset_y + node.get("top", 0)
-            if node.get("name") == name:
+            if node.get("name") == name and (not visible_only or
+                                             node.get("visible")):
                 match = dict(node)
                 match["absLeft"] = left
                 match["absTop"] = top
@@ -197,22 +202,22 @@ class HeadlessClient:
             stack.extend(node.get("children", ()))
         return names
 
-    def wait_for_layer(self, name, frames=DEFAULT_WAIT_FRAMES):
-        """Step until the layer appears; returns it, or None on timeout."""
+    def wait_for_layer(self, name, frames=DEFAULT_WAIT_FRAMES, visible_only=True):
+        """Step until the layer appears (visible by default); None on timeout."""
         for _ in range(max(1, frames)):
-            layer = self.find_layer(name)
+            layer = self.find_layer(name, visible_only=visible_only)
             if layer is not None:
                 return layer
             self.step(1)
             if not self.state(layers=False)["live"]:
                 return None
-        return self.find_layer(name)
+        return self.find_layer(name, visible_only=visible_only)
 
     def click_layer(self, name, button="left", window=0):
-        """Click the centre of a layer, in window coordinates."""
-        layer = self.find_layer(name, window)
+        """Click the centre of a visible layer, in window coordinates."""
+        layer = self.find_layer(name, window, visible_only=True)
         if layer is None:
-            raise HeadlessError(f"no layer named {name!r}")
+            raise HeadlessError(f"no visible layer named {name!r}")
         x = layer["absLeft"] + layer.get("width", 0) // 2
         y = layer["absTop"] + layer.get("height", 0) // 2
         return self.click(x, y, button=button)

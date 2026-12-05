@@ -69,9 +69,11 @@ def run(engine, directory, seconds, launch_style="game", component_input=False, 
         if launch_style == "game":
             command.append("--game")
         command.append(directory.as_posix() + "/")
-        if component_input:
-            command.extend(["--", "-ui-contract-driver=yes"])
         report["component_input"] = component_input
+        if component_input:
+            report["warnings"] = report.get("warnings", []) + [
+                "引擎已删除 -ui-contract-driver（UIContractDriver.cpp），"
+                "本探针无法再注入组件输入；改用 drivers/ 的原生输入路径。"]
         report["command"] = command
         process = subprocess.Popen(command, cwd=engine.parent, stdout=log, stderr=subprocess.STDOUT)
         report["pid"] = process.pid

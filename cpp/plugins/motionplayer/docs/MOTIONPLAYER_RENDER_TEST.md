@@ -63,6 +63,12 @@ KRKR2_MOTION_DEBUG_RECT=1 ./out/macos/debug/bin/krkr2/krkr2.app/Contents/MacOS/k
 日志经 `G_PluginLog` 输出。字段与判读见
 [`MOTIONPLAYER_DRAW_VISIBILITY.md`](MOTIONPLAYER_DRAW_VISIBILITY.md) §3。
 
+循环里的诊断不再逐帧逐项各写一行：它们进入 `detail::MotionDebugAggregate`，按 key 累加
+`count/first/last`，在动作切换、`Player` 析构或累计 4096 条后以
+`motion debug summary: …` 的形式各打一行。渲染项清单（含 `node`/`label`）仍是每个 player
+打一次；节点树（含 `clip/origin/slot(ox,oy,w,h)`）改为每个 player 每条 motion 打一次。
+同一 360 帧场景的 `motion debug` 行数从 47220 降到 798。
+
 > 旧版本文要求用 `-DEMOTE_DRAW_DEBUG_CENTER=1` 等 CMake 选项开启居中贴片探针，
 > 该功能对应上游 sdl3 参考实现，本仓库未移植，不要据此改 CMake。
 

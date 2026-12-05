@@ -37,6 +37,7 @@ for _sub in ("core", "repros", "drivers/win32", "drivers/x11"):
 from game_smoke import digest  # noqa: E402
 from krkr2_headless import (HeadlessClient, HeadlessError, Recording,
                             RecordingStep)  # noqa: E402
+from private_copy import check_private_copy  # noqa: E402
 
 REPORT_NAME = "playthrough-report.json"
 ERROR_PATTERNS = (
@@ -313,6 +314,8 @@ def main():
         sub = stage.add_parser(name)
         sub.add_argument("engine", type=Path)
         sub.add_argument("game", type=Path)
+        sub.add_argument("--allow-original-game", action="store_true",
+                         help="允许对原始安装运行（会写入 savedata）")
         sub.add_argument("--script-backend", default="tjs2",
                          choices=("tjs2", "ciallang"))
         sub.add_argument("--seed", type=int, default=0)
@@ -338,6 +341,10 @@ def main():
             sub.add_argument("--detail", type=int, default=10)
     args = parser.parse_args()
 
+    problem = check_private_copy(args.game, args.allow_original_game)
+    if problem:
+        print(f"refused: {problem}")
+        return 2
     if args.stage == "play":
         targets = tuple(args.click_target) or DEFAULT_TARGETS
         return play(args.engine, args.game, args.script_backend, args.seed,

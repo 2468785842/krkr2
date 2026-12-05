@@ -2063,6 +2063,57 @@ namespace motion::detail {
         return enabled;
     }
 
+    void MotionDebugAggregate::note(const std::string &key, std::string detail,
+                                    const std::string &motionPath) {
+        auto &entry = _entries[key];
+        ++entry.count;
+        ++_total;
+        if(entry.first.empty()) {
+            entry.first = detail;
+        }
+        if(entry.last != detail) {
+            entry.last = std::move(detail);
+        }
+        if(_total >= kVolumeCap) {
+            flush("volume-cap", motionPath);
+        }
+    }
+
+    void MotionDebugAggregate::flush(const char *reason,
+                                     const std::string &motionPath) {
+        if(_entries.empty()) {
+            return;
+        }
+        G_PluginLog.warn(
+            "motion debug summary: reason={} motion={} keys={}", reason,
+            motionPath.empty() ? std::string("<none>") : motionPath,
+            static_cast<int>(_entries.size()));
+        for(const auto &[key, entry] : _entries) {
+            if(entry.first == entry.last) {
+                G_PluginLog.warn("motion debug summary: {} count={} value=[{}]",
+                                 key, entry.count, entry.first);
+            } else {
+                G_PluginLog.warn(
+                    "motion debug summary: {} count={} first=[{}] last=[{}]",
+                    key, entry.count, entry.first, entry.last);
+            }
+        }
+        _entries.clear();
+        _total = 0;
+    }
+
+    MotionDebugAggregate *motionDebugAggregate() {
+        static const bool enabled = [] {
+            const char *value = std::getenv("KRKR2_MOTION_DEBUG_RECT");
+            return value && *value;
+        }();
+        if(!enabled) {
+            return nullptr;
+        }
+        static MotionDebugAggregate aggregate;
+        return &aggregate;
+    }
+
     bool logoSnapshotMarkEnabled() {
         static const bool enabled = logoSnapshotQueryEnabled();
         return enabled;

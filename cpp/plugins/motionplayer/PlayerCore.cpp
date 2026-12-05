@@ -206,7 +206,14 @@ namespace motion {
         }
     }
 
-    Player::~Player() = default;
+    Player::~Player() {
+        if(auto *agg = detail::motionDebugAggregate()) {
+            agg->flush("player-release",
+                       _runtime && _runtime->activeMotion
+                           ? _runtime->activeMotion->path
+                           : "");
+        }
+    }
 
     bool Player::getPlaying() const {
         // Player_getPlaying @ 0x6D9794: return byte player+1099.

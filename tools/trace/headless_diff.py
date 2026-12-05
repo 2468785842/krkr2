@@ -30,6 +30,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from krkr2_headless import HeadlessClient, HeadlessError  # noqa: E402
+from private_copy import check_private_copy  # noqa: E402
 
 
 def observed_snapshot(client):
@@ -106,6 +107,8 @@ def main():
                         help="Override the left seed (defaults to --seed)")
     parser.add_argument("--right-seed", type=int,
                         help="Override the right seed (defaults to --seed)")
+    parser.add_argument("--allow-original-game", action="store_true",
+                        help="允许对原始安装运行（会写入 savedata）")
     parser.add_argument("--no-stable", action="store_true",
                         help="Compare without settling each step")
     args = parser.parse_args()
@@ -113,6 +116,11 @@ def main():
     for side in (args.left, args.right):
         if not side.is_file():
             print(f"missing engine: {side}", file=sys.stderr)
+            return 2
+    for game in (args.game, args.right_game or args.game):
+        problem = check_private_copy(game, args.allow_original_game)
+        if problem:
+            print(f"refused: {problem}")
             return 2
 
     if args.script:

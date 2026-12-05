@@ -6,7 +6,7 @@
 
 ## 桌面构建
 
-当前支持 Windows/Linux/macOS，正式应用统一使用 SDL3 软件呈现；旧 Cocos 配置和依赖已移除。
+当前支持 Windows/Linux/macOS，正式应用统一使用 SDL3 软件呈现。
 
 工具链清单见 [CONTRIBUTING.md 的前置条件](../../CONTRIBUTING.md#prerequisites)，环境变量见
 [同一文档的环境变量表](../../CONTRIBUTING.md#environment-variables)。
@@ -15,7 +15,7 @@ vcpkg 基线与 overlay 已记录在配置文件中，不为修复局部问题�
 桌面配置/构建/ctest 命令表见 [CONTRIBUTING.md](../../CONTRIBUTING.md#build-and-test)，本页不重复。
 `cmake --list-presets` 列出全部预设；Release 预设将 Debug 替换为 Release。
 Linux Release 构建的系统依赖、FFmpeg 安装和实际运行验收见
-[无 Cocos 运行时](../subsystems/native-runtime.md)。
+[桌面运行时](../subsystems/native-runtime.md)。
 根开关为 `KRKR2_BUILD_APP`、`ENABLE_TESTS`、`BUILD_TOOLS`，默认均开启。CMake 在 `project()` 前按开关选择 vcpkg 的 foundation/engine/tests/tools/imageops 等 features；关闭测试不会再因根直接依赖而安装 Catch2。默认 full 测试仍依赖完整引擎；strings 范围可独立构建。
 选择目标可用 `cmake --build --preset "Windows Debug Build" --target xp3`；仅选择目标不会缩小根配置范围。
 
@@ -28,7 +28,7 @@ Linux Release 构建的系统依赖、FFmpeg 安装和实际运行验收见
 `KRKR2_ENABLE_PCH` 默认 ON，为能包含 `tjsCommHead.h` 的 C++ core/plugin 目标启用共享预编译头；混合 C/C++ 和 Objective-C++ 目标暂不启用。若某平台编译器对 PCH 有兼容问题，可用 `-DKRKR2_ENABLE_PCH=OFF` 回退。
 
 `KRKR2_TEST_SCOPE=config` 可单独构建配置管理器/存储、JSON 配置、语言回退和本地资源读取的 22 项测试，
-只选择 nlohmann-json/Catch2 依赖，不查找 Cocos 或 TJS。完整命令见
+只选择 nlohmann-json/Catch2 依赖。完整命令见
 [宿主资源与 JSON 配置](../subsystems/host-resources.md#独立验证)。
 
 Windows 应用使用 `Windows Debug Config/Build` 或 `Windows Release Config/Build`；
@@ -62,7 +62,7 @@ cmake --build out/windows/xp3 --target xp3
 python tools/xp3/smoke_test.py tools/bin/win/dbg/xp3.exe
 ```
 
-使用新的构建目录可核实独立依赖安装；不要复用全量引擎的安装目录来证明最小闭包。此模式只添加日志、TJS2、消息、IO、XP3 和共享归档基础层，不配置 cocos/OpenCV/FFmpeg，也不需要 libarchive/unrar。Boost.Locale、fmt、spdlog、Oniguruma、zlib 和 argparse 等依赖仍存在。直接使用 vcpkg 命令时默认安装 foundation；完整引擎还需选择 `--x-feature=engine` 等能力。若同时指定 `--x-no-default-features`，则必须显式加入所需的 foundation。CMake 会自动按构建开关选择。
+使用新的构建目录可核实独立依赖安装；不要复用全量引擎的安装目录来证明最小闭包。此模式只添加日志、TJS2、消息、IO、XP3 和共享归档基础层，不配置 OpenCV/FFmpeg，也不需要 libarchive/unrar。Boost.Locale、fmt、spdlog、Oniguruma、zlib 和 argparse 等依赖仍存在。直接使用 vcpkg 命令时默认安装 foundation；完整引擎还需选择 `--x-feature=engine` 等能力。若同时指定 `--x-no-default-features`，则必须显式加入所需的 foundation。CMake 会自动按构建开关选择。
 工具仅解包本地 XP3；工具专用 `TVPCreateStream` 通过文件后端重开只读归档句柄，不支持引擎存储介质、嵌套归档或写入，错误会抛出异常。共享引擎存储实现未改变。smoke 脚本生成原始及 zlib 索引/数据段，验证解包内容并检查无效签名行为；不等于全游戏兼容测试。
 
 首批本机测试与当时的配置问题见 [XP3 验证记录](../../.agents/notes/implemented/testing/2026-11-01-xp3-build-validation.md)。
@@ -82,7 +82,7 @@ ctest --test-dir out/windows/strings --output-on-failure --no-tests=error
 此范围仅配置日志、TJS2 和 Catch2 测试，不配置存储、图像、音视频及插件。测试宿主提供键名回退的 locale 回调，不代表游戏本地化系统。默认 `KRKR2_TEST_SCOPE=full` 保留原测试范围。
 `KRKR2_ENABLE_PSD=OFF` 可排除 PSD 插件及 Boost.Spirit/Phoenix/Iostreams（Boost.Locale 仍存在）。
 `KRKR2_ENABLE_CRASH_UPLOAD` 默认 OFF，保留本地崩溃文件；开启时同时选择 crash-upload manifest feature 并编译上报代码。其开关不控制 Android 的本地 Breakpad 捕获。
-CocoStudio reader 残留已移除；管理 UI 继续使用现有 C++ 工厂和 cocos UI。插件实现只编译在自己的静态库中，krkr2plugin 接口通过 WHOLE_ARCHIVE 保留静态注册对象，不能用普通静态链接替代而丢失注册。
+管理 UI 使用现有 C++ 工厂。插件实现只编译在自己的静态库中，krkr2plugin 接口通过 WHOLE_ARCHIVE 保留静态注册对象，不能用普通静态链接替代而丢失注册。
 
 ## 独立归档测试
 

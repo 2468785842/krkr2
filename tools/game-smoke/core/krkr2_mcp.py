@@ -27,6 +27,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from private_copy import check_private_copy  # noqa: E402
+
 from krkr2_headless import HeadlessClient, HeadlessError  # noqa: E402
 
 PROTOCOL_VERSION = "2024-11-05"
@@ -280,9 +282,16 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--engine", type=Path, required=True)
     parser.add_argument("--game", type=Path)
+    parser.add_argument("--allow-original-game", action="store_true",
+                        help="允许对原始安装运行（会写入 savedata）")
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
 
+    if args.game is not None:
+        problem = check_private_copy(args.game, args.allow_original_game)
+        if problem:
+            print(f"refused: {problem}", file=sys.stderr)
+            return 2
     server = Server(args.engine, args.game, args.seed)
 
     for line in sys.stdin:

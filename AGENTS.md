@@ -45,6 +45,8 @@ KrKr2 是 C++17 的跨平台吉里吉里运行环境。先读 [README_CN.md](REA
 技能正文保存在仓库；是否自动发现由当前宿主决定，未发现时直接按上述路径读取。
 对照原版 exe 的任务才读 `tools/reference-exe/README.md`；该目录工具需在虚拟机内使用，默认不要运行。
 日志、截图、dump、临时脚本放在忽略的 `out/`，notes 保留必要摘要和定位信息。
+真实游戏调试走无头协议：`python tools/game-smoke/core/run_game.py <game-id> --source <安装目录>`，
+不要对原始安装目录启动，也不要截桌面点坐标。
 
 ## 构建与验证
 

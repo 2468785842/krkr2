@@ -1,7 +1,68 @@
 # 游戏与交互测试
 
 工具位于 `tools/game-smoke/`，需要 Python 3.11 或更新版本。
-真实游戏验证使用独立副本；公共 CI 使用可分发的自制场景，不提交商业素材、脚本或存档。
+真实游戏验证使用独立副本（引擎会把 `savedata/` 写进游戏目录）；公共 CI 使用可分发的自制场景，
+不提交商业素材、脚本或存档。本文是流程与命令的唯一权威：协议细节见
+[无头宿主与控制协议](../subsystems/headless-host.md)，数据集格式见
+[tools/game-smoke/games](../../tools/game-smoke/games/README.md)。
+
+## 三条入口
+
+```sh
+# 1) 真实游戏：准备独立副本 → 跑 steps → PNG + 剧情位置 + 帧哈希
+python tools/game-smoke/core/run_game.py <game-id> --source <游戏安装目录>
+
+# 2) 同一份 steps 在另一个引擎上重跑并逐步对拍（第一处不同即停，退 1）
+python tools/game-smoke/core/run_game.py <game-id> --source <安装目录> --diff <另一个 krkr2>
+
+# 3) 已有副本只跑步骤 / 协议冒烟
+python tools/game-smoke/core/run_steps.py <game-id> --engine <krkr2> \
+    --game-root out/game-smoke/<game-id>/games/<game_dir>
+python tools/trace/headless_probe.py --engine <krkr2> --output-dir out/headless
+```
+
+参数口径：工具参数一律命令行（`--source`/`--game-root`/`--games-dir`/`--allow-original-game`），
+环境变量只用于引擎侧跨进程诊断开关；`KRKR_GAMES_DIR` 仅作 `--games-dir` 的兜底。
+
+退出码：`0` 通过或 `skipped`（归档哈希不符，换版本不算失败）、`1` 步骤失败或对拍分歧、
+`2` 用法错误、缺副本、引擎缺失。缺 `smoke-manifest.json` 的目录一律 `refused` 退 2，
+`--allow-original-game` 才放行——它会让引擎写原始安装的 `savedata/`。
+
+## steps.json 动作
+
+`run_steps.py` 按 `games/<id>/steps.json` 执行，支持：
+
+| 动作 | 参数 | 说明 |
+|---|---|---|
+| `step` | `frames` | 推进帧 |
+| `wait_layer` | `name`、`frames` | 等某个图层出现 |
+| `click_layer` | `name` | 点图层中心 |
+| `click` | `x`、`y`、`times`、`frames` | 点窗口坐标 |
+| `key` | `code`、`times`、`frames` | 按键（`return`/`space`/`escape`） |
+| `text` | — | 记录当前 `storage`/`line`/`text`，供报告与 `--diff` 使用 |
+| `expect_position` | `storage`、`min_line` | 断言剧情位置，不符即失败 |
+| `checkpoint` | `name`、`region`、`hash` | 区域哈希；`hash: null` 只记录 |
+| `screenshot` | `name` | 存无头帧（BMP，`run_game.py` 另转 PNG） |
+| `eval` | `script` | 执行 TJS 表达式，返回值进报告 |
+| `quit` | — | 退出并记录帧哈希 |
+
+每个动作都会记录当前帧哈希，`--diff` 就是逐步比它加上 `text`/`checkpoint` 的结果。
+
+两条实测判据：`wait_layer`/`click_layer` 只认**可见**图层（游戏常在建树时就创建标题按钮，
+但转场结束前一直隐藏）；KAG 在 `[trans]` 期间**忽略点击**，所以 `wait_layer` 之后通常要加一个
+settle 步骤（`{"action":"step","frames":90}`），否则第一次点击会被吞掉、点击目标停在标题。
+
+没有可点图层时用 `eval` 起步：编译剧本型游戏（`KAGEnvPlayer`）的标题页是自绘面板，
+无头下没有可命中图层，而 `scn/*.ks.scn` 只有从 XP3 归档启动才解析。已验证模板见
+[games/nekopara-vol0](../../tools/game-smoke/games/nekopara-vol0/README.md)：
+
+```json
+{ "action": "step", "frames": 240 },
+{ "action": "eval", "script": "world_object.playerExecMode=1" },
+{ "action": "eval", "script": "kag.process(\"start.ks\",\"*start\")" },
+{ "action": "step", "frames": 480 },
+{ "action": "text" }
+```
 
 ## 无头快速回归
 
@@ -17,6 +78,12 @@ python tools/trace/headless_determinism.py --engine <krkr2> --output-dir out/det
 ```
 
 ### 真实游戏冒烟
+
+运行时调试的默认入口是
+`python tools/game-smoke/core/run_game.py <game-id> --source <安装目录>`：它准备独立副本、
+按 `games/<id>/steps.json` 驱动无头宿主、把引擎软件帧转成 PNG 并打印剧情位置与帧哈希。
+`run_steps.py` 只接受带 `smoke-manifest.json` 的副本，避免引擎把 `savedata/` 写进原始安装；
+`--allow-original-game` 显式放行。
 
 `headless_game_smoke.py` 是 `game_smoke.py` 的无头对应物：同样先准备隔离副本，但不要钩子、
 不按秒等待，而是用协议推进固定帧数并回报剧情位置与帧哈希。
@@ -55,6 +122,13 @@ stdout 污染协议流；客户端不排空 stderr 时，游戏刷日志会把�
 
 该游戏的 KAG 变体不提供标准对白字段，`text` 只给出 `storage`/`line`、正文为 `null`。
 `text` 属于"有则更好"：判断进度应优先用 `storage`/`line`、图层树和帧哈希。
+
+『ネコぱら Vol.0』（KAG EX 3.27 + KAGEnvPlayer，1280×720）记录在
+[`games/nekopara-vol0`](../../tools/game-smoke/games/nekopara-vol0/README.md)：剧本是编译过的
+`scn/*.ks.scn`，只有从 XP3 归档启动（`inXP3archivePacked=1`）才走 `KAGEnvPlayer`；
+`steps.json` 用两个 `eval` 把 `world_object.playerExecMode` 补成 1 并调用
+`kag.process("start.ks","*start")`，正篇首场景渲染立绘后以区域哈希做检查点。这组步骤只覆盖
+「进入正篇首场景」，不覆盖标题按钮、语言页、存读档与音频。
 
 ### 与有头验收的分工
 
@@ -110,7 +184,8 @@ python tools/game-smoke/core/krkr2_mcp.py --engine <krkr2> [--game PATH] [--seed
 工具为 `krkr2_start`/`step`/`state`/`layers`/`hit`/`click`/`key`/`wait_text`/
 `wait_stable`/`screenshot`/`eval`/`quit`。`krkr2_state` 默认不返回图层树，
 `krkr2_layers` 返回扁平的名字与绝对坐标，截图需显式请求并可降采样——默认返回量小，
-避免把调用方上下文撑爆。`krkr2_eval` 执行任意 TJS，只应在开发与测试环境启用。
+避免把调用方上下文撑爆。`krkr2_eval` 执行任意 TJS。引擎侧没有开关或门控，所谓"只在测试环境启用"只是部署约定，
+不要把无头协议暴露给不可信的调用方。
 
 ### 双后端逐帧对拍
 
@@ -162,7 +237,9 @@ python tools/game-smoke/core/game_smoke.py run out/windows/debug/bin/krkr2/krkr2
 
 ## 当前桌面宿主验收
 
-桌面探针用于 Windows/Linux/macOS SDL3；Android 的 APK 与设备验证见 [Android SDL3 宿主](../subsystems/android-sdl3.md)。
+桌面探针覆盖 Windows（`sdl_windows_repro.py`）与 Linux（X11/Wayland 的 `sdl_*_repro.py`）；
+macOS 目前没有原生输入/窗口驱动（见 [drivers/macos](../../tools/game-smoke/drivers/macos/README.md)），
+有头验收需人工操作，或改用无头协议的范围。Android 见 [Android SDL3 宿主](../subsystems/android-sdl3.md)。
 使用全新输出目录，记录实际 exe 和场景 SHA256、构建 scope、UI 驱动开关及退出状态。
 游戏副本心跳只证明相应脚本阶段仍运行，不证明完整剧情或正常退出。
 
@@ -336,7 +413,7 @@ python tools/game-smoke/repros/imageops_repro.py /path/to/krkr2 out/game-smoke/i
 ```
 
 检查缩放、模糊、仿射和透视结果、导出的图层及正常退出。
-当前应用不注册旧 OpenGL 工厂。旧 Cocos 的 `--capture` / `--profiles` 组件探针和
+当前应用不注册旧 OpenGL 工厂。`--capture` / `--profiles` 组件探针和
 `pointer_repro.py`、`text_repro.py`、`interaction_repro.py` 等旧宿主工具不用于当前验收；
 历史代码和证据只用于追溯，不表示当前宿主仍支持旧测试协议。
 

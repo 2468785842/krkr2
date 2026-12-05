@@ -1,4 +1,4 @@
-"""Read RGB samples from the non-interlaced 8-bit PNGs saved by Cocos."""
+"""Read RGB samples from the non-interlaced 8-bit PNGs written by the frame writer."""
 
 # Path bootstrap: this file lives in a subdirectory of tools/game-smoke.
 import sys as _sys
@@ -36,7 +36,7 @@ def rgb_rows(path):
     width, height, depth, color, compression, filtering, interlace = header
     if (not 0 < width <= 16384 or not 0 < height <= 16384 or depth != 8 or
             color not in (2, 6) or (compression, filtering, interlace) != (0, 0, 0)):
-        raise ValueError(f"Unsupported Cocos PNG format: {header}")
+        raise ValueError(f"Unsupported PNG format: {header}")
     channels = 3 if color == 2 else 4
     stride = width * channels
     raw = zlib.decompress(compressed)

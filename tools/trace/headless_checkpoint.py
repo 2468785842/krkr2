@@ -34,6 +34,7 @@ for _sub in ("core", "repros", "drivers/win32", "drivers/x11"):
 
 from game_smoke import digest  # noqa: E402
 from krkr2_headless import HeadlessClient, HeadlessError  # noqa: E402
+from private_copy import check_private_copy  # noqa: E402
 
 TITLE_BUTTONS = ("start",)
 ADVANCE_POINT = (640, 600)
@@ -215,6 +216,8 @@ def main():
         sub = stage.add_parser(name)
         sub.add_argument("engine", type=Path)
         sub.add_argument("game", type=Path)
+        sub.add_argument("--allow-original-game", action="store_true",
+                         help="允许对原始安装运行（会写入 savedata）")
         sub.add_argument("--bookmark", type=int, default=100)
         sub.add_argument("--seed", type=int, default=0)
         sub.add_argument("--loglevel", default="warn")
@@ -230,6 +233,10 @@ def main():
             sub.add_argument("--settle", type=int, default=5,
                              help="frames stepped after loading")
     args = parser.parse_args()
+    problem = check_private_copy(args.game, args.allow_original_game)
+    if problem:
+        print(f"refused: {problem}")
+        return 2
     args.backend = "ciallang" if any(
         a.endswith("ciallang") for a in args.engine_arg) else "tjs2"
     return save(args) if args.stage == "save" else load(args)

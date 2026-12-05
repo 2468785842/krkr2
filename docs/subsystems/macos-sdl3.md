@@ -3,7 +3,7 @@
 macOS 接入正式 SDL3 宿主，使用 TJS2、生产 Window/Layer、存储和内建插件。
 引擎使用软件渲染器，SDL Cocoa 驱动通过 Metal 上传和呈现 CPU RGBA 帧。
 Cocoa 不提供原生软件窗口表面，因此不能沿用 X11 的 `software` 呈现驱动。
-没有恢复 Cocos 依赖。当前本机验收架构为 Apple Silicon arm64。
+当前本机验收架构为 Apple Silicon arm64。
 
 ## 构建和启动
 
@@ -28,7 +28,7 @@ Release 使用 `MacOS Release Config/Build`，产物位于 `out/macos/release/bi
 
 FFmpeg overlay 在 macOS 禁止 XCB 自动探测，防止偶然链接 Homebrew 的 Linux 窗口库。
 若复用曾启用 XCB 的旧构建缓存，可重新配置时加 `-U 'FFMPEG*'` 清除其库查找结果；
-无 Cocos 依赖检查会拒绝 bundle 外的非系统绝对动态库路径。
+依赖检查会拒绝 bundle 外的非系统绝对动态库路径。
 
 ## 平台接线
 

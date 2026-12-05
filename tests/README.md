@@ -30,7 +30,6 @@ tests/
 | 测试源文件 | `<被测主语>_test.cpp`，全小写 snake_case | `config_manager_test.cpp` |
 | 辅助源文件 | 带角色后缀，与测试区分 | `touch_button_peer.cpp`、`post_update_registration.cpp`、`headless_runtime.*` |
 | 测试目标 | `<主语>_tests`；聚合多文件时用主题名 | `launch_tests`、`input_state_tests` |
-| 非测试程序 | 不带 `test`，放在 `tests/tools/` | `image_ops_generate_golden`、`image_ops_benchmark` |
 | 语料 | 保留原始资产名，目录按用途 | `data/emote/e-mote3.0バニラパジャマa.psb` |
 
 一个源文件一个可执行目标最易定位失败；只有同一主题、同一范围的用例才聚合到一个目标
@@ -72,7 +71,6 @@ krkr2_add_catch2_tests(config_manager_tests
 ## 语料与工具
 
 - `tests/data/` 只放静态资产；归档语料由 `core/archive/make_fixtures.py` 在构建期生成，不提交。
-- `tests/tools/imageops/` 存放 OpenCV 参考实现生成器和微基准，默认不构建，只通过
   `KRKR2_IMAGEOPS_OPENCV_REFERENCE` / `KRKR2_BUILD_IMAGEOPS_BENCHMARK` 打开；
   OpenCV 不得进入运行时或默认测试闭包，由 `scripts/check_no_opencv.py` 检查。
 - 临时日志、截图和构建产物放忽略的 `out/`，不要提交。

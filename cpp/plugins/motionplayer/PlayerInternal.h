@@ -227,6 +227,12 @@ namespace motion {
         activateMotion(detail::PlayerRuntime &runtime,
                        const std::shared_ptr<detail::MotionSnapshot> &snapshot,
                        ResourceManager *resourceManager = nullptr) {
+            if(auto *agg = detail::motionDebugAggregate(); agg &&
+               runtime.activeMotion &&
+               runtime.activeMotion->path !=
+                   (snapshot ? snapshot->path : std::string())) {
+                agg->flush("motion-switch", runtime.activeMotion->path);
+            }
             runtime.activeMotion = snapshot;
             runtime.timelines.clear();
             // Reset persistent node tree so it gets rebuilt for new motion
@@ -1649,11 +1655,16 @@ namespace motion {
         // (originX, originY)). If the resource is RL-compressed or palettized,
         // decodes into decompressedOut. Palettized output matches libkrkr2.so's
         // BGRA path.
+        // `needPixels=false` skips decompressing the texture into
+        // `decompressedOut` and returns the same resource pointer, so callers
+        // that only want width/height/origin do not pay for a full RL decode
+        // every frame.
         inline const PSB::PSBResource *findPSBResourceBySourceName(
             const detail::MotionSnapshot &snapshot, const std::string &source,
             int &outWidth, int &outHeight,
             std::vector<std::uint8_t> &decompressedOut, double &outOriginX,
-            double &outOriginY, bool *outDecodedIsBgra = nullptr) {
+            double &outOriginY, bool *outDecodedIsBgra = nullptr,
+            bool needPixels = true) {
             outWidth = 0;
             outHeight = 0;
             outOriginX = 0.0;
@@ -1742,6 +1753,9 @@ namespace motion {
                                iconLeft >= 0 && iconTop >= 0 &&
                                iconLeft + outWidth <= textureWidth &&
                                iconTop + outHeight <= textureHeight) {
+                                if(!needPixels) {
+                                    return textureResIt->second.get();
+                                }
                                 bool texturePixelsAreBgra = false;
                                 std::vector<std::uint8_t> texturePixels;
                                 const auto textureCompress =
@@ -1798,10 +1812,12 @@ namespace motion {
                            outHeight > 0) {
                             auto compressStr =
                                 psbDictionaryString(iconNode, "compress");
-                            decodePsbPixelResource(
-                                snapshot, iconPath, *resIt->second, outWidth,
-                                outHeight, compressStr == "RL", decompressedOut,
-                                outDecodedIsBgra);
+                            if(needPixels) {
+                                decodePsbPixelResource(
+                                    snapshot, iconPath, *resIt->second,
+                                    outWidth, outHeight, compressStr == "RL",
+                                    decompressedOut, outDecodedIsBgra);
+                            }
                             return resIt->second.get();
                         }
                     }
@@ -1842,7 +1858,7 @@ namespace motion {
                             }
                             auto compressStr =
                                 psbDictionaryString(node, "compress");
-                            if(outWidth > 0 && outHeight > 0) {
+                            if(needPixels && outWidth > 0 && outHeight > 0) {
                                 decodePsbPixelResource(
                                     snapshot, parentPath, *resource, outWidth,
                                     outHeight, compressStr == "RL",

@@ -1,0 +1,19 @@
+{
+  "id": "nekopara-vol0",
+  "title": "ネコぱら Vol.0 姉妹のいる生活",
+  "engine": "KAG EX 3.27 (KAGEnvPlayer)",
+  "resolution": [1280, 720],
+  "game_dir": "NEKOPARA-Vol.0",
+  "archives": [
+    {
+      "path": "data.xp3",
+      "sha256": "382fd335da2da806bcd53e9641ca54185d85e053502cd79da90661dedf38617a"
+    },
+    {
+      "path": "patch.xp3",
+      "sha256": "da6950f573a45fe8731ca0208ea0cf3549861d6b1c13ad4ffc919d35f50ae30f"
+    }
+  ],
+  "verified_on": "2026-12-05",
+  "note": "必须以归档目录启动（--game 指向含 data.xp3 的目录）。剧本是编译过的 scn/*.ks.scn，只有 inXP3archivePacked=1 时 main/Config.tjs 才打开 envPlayerConvertEnabled；解包成目录运行会走 [next storage=00_01.ks] 开发路径并报 Cannot open storage 00_01.ks。emote.xp3/emotewin*.xp3/voice.xp3/evimage.xp3 本次未登记哈希，缺失时立绘/语音不完整但仍可识别版本。"
+}

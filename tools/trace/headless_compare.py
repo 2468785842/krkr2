@@ -32,6 +32,7 @@ for _sub in ("core", "repros", "drivers/win32", "drivers/x11"):
         sys.path.insert(0, _p)
 
 from krkr2_headless import HeadlessClient, HeadlessError  # noqa: E402
+from private_copy import check_private_copy  # noqa: E402
 
 ADVANCE_POINT = (640, 600)
 TITLE_BUTTONS = ("start",)
@@ -274,6 +275,8 @@ def main():
     parser.add_argument("--frames", type=int, default=20000,
                         help="frame budget for reaching one checkpoint")
     parser.add_argument("--chunk", type=int, default=30)
+    parser.add_argument("--allow-original-game", action="store_true",
+                        help="允许对原始安装运行（会写入 savedata）")
     parser.add_argument("--stable", type=int, default=3,
                         help="identical frame hashes required at a checkpoint")
     parser.add_argument("--loglevel", default="warn")
@@ -281,12 +284,18 @@ def main():
 
     if not args.at:
         parser.error("at least one --at STORAGE:LINE is required")
+    for game in (args.left_game, args.right_game):
+        problem = check_private_copy(game, args.allow_original_game)
+        if problem:
+            print(f"refused: {problem}")
+            return 2
     args.out.mkdir(parents=True, exist_ok=True)
 
     left = capture(args, "tjs2", args.left, args.left_game)
     right = capture(args, "ciallang", args.right, args.right_game)
 
     report = {"checkpoints": [], "matched": True}
+    unreachable = False
     for tag, left_entry in left.items():
         right_entry = right.get(tag, {})
         entry = {"checkpoint": left_entry["checkpoint"], "tag": tag,
@@ -294,6 +303,7 @@ def main():
         if not (left_entry.get("reached") and right_entry.get("reached")):
             entry["status"] = "unreachable"
             report["matched"] = False
+            unreachable = True
             report["checkpoints"].append(entry)
             print(f"{entry['checkpoint']}: unreachable")
             continue
@@ -327,7 +337,9 @@ def main():
     (args.out / "compare-report.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"report: {args.out / 'compare-report.json'}")
-    return 0 if report["matched"] else 1
+    if not report["matched"]:
+        return 2 if unreachable else 1
+    return 0
 
 
 if __name__ == "__main__":

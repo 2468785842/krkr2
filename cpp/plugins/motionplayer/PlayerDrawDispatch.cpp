@@ -209,21 +209,23 @@ namespace motion {
                 renderTrace.recordTargetCheckSLA(true);
                 renderTrace.setRoute("separate_layer_adaptor");
 #endif
-                if(std::getenv("KRKR2_MOTION_DEBUG_RECT")) {
+                if(auto *agg = detail::motionDebugAggregate()) {
                     auto *native =
                         motion::internal::render_detail::resolveNativeLayer(
                             paramObj);
-                    G_PluginLog.warn(
-                        "motion debug: route=sla target={} type={} size={}x{} "
-                        "internalAssign={} items={}",
-                        static_cast<const void *>(native),
-                        native ? static_cast<int>(native->GetType()) : -1,
-                        native ? static_cast<int>(native->GetWidth()) : -1,
-                        native ? static_cast<int>(native->GetHeight()) : -1,
-                        _needsInternalAssignImages ? 1 : 0,
-                        _runtime ? static_cast<int>(
-                                       _runtime->preparedRenderItems.size())
-                                 : -1);
+                    agg->note(
+                        "route=sla",
+                        fmt::format(
+                            "target={} type={} size={}x{} internalAssign={} "
+                            "items={}",
+                            static_cast<const void *>(native),
+                            native ? static_cast<int>(native->GetType()) : -1,
+                            native ? static_cast<int>(native->GetWidth()) : -1,
+                            native ? static_cast<int>(native->GetHeight()) : -1,
+                            _needsInternalAssignImages ? 1 : 0,
+                            _runtime ? static_cast<int>(
+                                           _runtime->preparedRenderItems.size())
+                                     : -1));
                 }
                 detail::logoChainTraceCheck(
                     motionPath, "drawCompat.dispatch", "0x6D5FB8",
@@ -295,18 +297,19 @@ namespace motion {
 #if defined(KRKR2_WASMTIME_HEADLESS)
         renderTrace.recordApplyTranslateOffset();
 #endif
-        if(std::getenv("KRKR2_MOTION_DEBUG_RECT")) {
+        if(auto *agg = detail::motionDebugAggregate()) {
             auto *native =
                 motion::internal::render_detail::resolveNativeLayer(paramObj);
-            G_PluginLog.warn(
-                "motion debug: route=ordinary target={} type={} size={}x{} "
-                "internalAssign={} items={}",
-                static_cast<const void *>(native),
-                native ? static_cast<int>(native->GetType()) : -1,
-                native ? static_cast<int>(native->GetWidth()) : -1,
-                native ? static_cast<int>(native->GetHeight()) : -1,
-                _needsInternalAssignImages ? 1 : 0,
-                static_cast<int>(_runtime->preparedRenderItems.size()));
+            agg->note(
+                "route=ordinary",
+                fmt::format(
+                    "target={} type={} size={}x{} internalAssign={} items={}",
+                    static_cast<const void *>(native),
+                    native ? static_cast<int>(native->GetType()) : -1,
+                    native ? static_cast<int>(native->GetWidth()) : -1,
+                    native ? static_cast<int>(native->GetHeight()) : -1,
+                    _needsInternalAssignImages ? 1 : 0,
+                    static_cast<int>(_runtime->preparedRenderItems.size())));
         }
         tTJSVariant targetCopy;
         targetCopy = *arg;

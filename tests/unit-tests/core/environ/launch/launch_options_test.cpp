@@ -81,14 +81,15 @@ TEST_CASE("desktop engine options preserve values and order", "[launch]") {
 
 TEST_CASE("desktop launch selects SDL3 explicitly", "[launch]") {
     REQUIRE(Parse({ "--game", "demo" }).host == DesktopHost::SDL3);
-    REQUIRE_THROWS_AS(Parse({ "--host=cocos", "demo" }), std::invalid_argument);
+    REQUIRE_THROWS_AS(Parse({ "--host=notahost", "demo" }),
+                      std::invalid_argument);
     const auto sdl = Parse({ "--game", "demo", "--host=sdl3" });
     REQUIRE(sdl.host == DesktopHost::SDL3);
     REQUIRE(sdl.game->u8string() == "demo");
     REQUIRE(sdl.engineOptions.empty());
     REQUIRE_THROWS_AS(Parse({ "--host=unknown", "demo" }),
                       std::invalid_argument);
-    REQUIRE_THROWS_AS(Parse({ "--host=cocos", "--host=sdl3", "demo" }),
+    REQUIRE_THROWS_AS(Parse({ "--host=notahost", "--host=sdl3", "demo" }),
                       std::invalid_argument);
     REQUIRE_THROWS_AS(Parse({ "demo", "--", "--host=sdl3" }),
                       std::invalid_argument);
@@ -159,12 +160,12 @@ TEST_CASE(
     REQUIRE(Parse({}, DesktopHost::SDL3).host == DesktopHost::SDL3);
     REQUIRE(Parse({ "--host=sdl3" }, DesktopHost::SDL3).host ==
             DesktopHost::SDL3);
-    REQUIRE_THROWS_AS(Parse({ "--host=cocos" }), std::invalid_argument);
+    REQUIRE_THROWS_AS(Parse({ "--host=notahost" }), std::invalid_argument);
     REQUIRE_THROWS_AS(Parse({ "--set", "renderer=opengl" }, DesktopHost::SDL3),
                       std::invalid_argument);
     REQUIRE_NOTHROW(Parse({ "--set", "renderer=software" }, DesktopHost::SDL3));
     REQUIRE_THROWS_AS(
-        Parse({ "--host=sdl3", "--host=cocos" }, DesktopHost::SDL3),
+        Parse({ "--host=sdl3", "--host=notahost" }, DesktopHost::SDL3),
         std::invalid_argument);
 }
 

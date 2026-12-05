@@ -89,4 +89,4 @@ ctest --test-dir out/config-tests --output-on-failure --no-tests=error
 覆盖 JSON 往返/格式校验、损坏与空文件不回灌、两种语言键集一致、真实管理器和资源/存储服务。
 `.github/workflows/headless-tests.yml` 的 config job 在三平台检查注册数量、源码清单及安装闭包。
 
-Cocos 专属资源、tinyxml2 与旧 XML 迁移测试均已删除，配置测试只覆盖 JSON。
+配置测试只覆盖 JSON。

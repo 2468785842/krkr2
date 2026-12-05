@@ -424,6 +424,7 @@ namespace motion::detail {
         bool emoteDiagLogged = false;
         bool emoteFirstEvalDiagLogged = false;
         std::string emoteDiagMotionPath;
+        std::string debugNodesMotionPath;
         std::string cachedParameterMotionPath;
     };
 
@@ -556,6 +557,38 @@ namespace motion::detail {
     bool logoChainTraceEnabled(const std::shared_ptr<MotionSnapshot> &snapshot);
     bool logoSnapshotMarkEnabled();
     bool logoSnapshotMarkEnabledForPath(const std::string &motionPath);
+
+    // Collapses per-frame/per-item diagnostics into one line per key, emitted
+    // when the motion ends or the player goes away. Per-frame logging under
+    // KRKR2_MOTION_DEBUG_RECT produced thousands of interleaved lines that
+    // were neither readable nor cheap.
+    class MotionDebugAggregate {
+    public:
+        struct Entry {
+            long long count = 0;
+            std::string first;
+            std::string last;
+        };
+
+        // Flushes automatically once a session has swallowed this many
+        // notes, so a long-running scene still emits a summary.
+        static constexpr long long kVolumeCap = 4096;
+
+        void note(const std::string &key, std::string detail,
+                  const std::string &motionPath = {});
+        void flush(const char *reason, const std::string &motionPath);
+        [[nodiscard]] size_t size() const { return _entries.size(); }
+        void clear() { _entries.clear(); }
+
+    private:
+        std::map<std::string, Entry> _entries;
+        long long _total = 0;
+    };
+
+    // Null unless KRKR2_MOTION_DEBUG_RECT is set, so call sites stay one line
+    // and build no strings when the switch is off.
+    MotionDebugAggregate *motionDebugAggregate();
+
     void resetLogoChainTraceSession(const std::string &motionPath);
     void logoChainTraceLog(const std::string &motionPath, const char *stage,
                            const char *func, double frameTime,

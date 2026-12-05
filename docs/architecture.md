@@ -1,7 +1,7 @@
 # 当前架构与代码导航
 
 核对日期：2026-11-27。当前支持 Windows/Linux/macOS/Android。
-Cocos port、宿主、管理 UI、平台入口及打包资源已经移除，恢复其他平台需接入新的宿主实现。
+恢复其他平台需接入新的宿主实现，见[桌面运行时](subsystems/native-runtime.md)。
 历史实现可查 Git 基线 `c494ea0`，不能作为当前构建说明。
 
 ## 运行链路
@@ -50,7 +50,7 @@ Android 的 Material 启动器使用同一参数和配置接口，游戏在独�
 ## 构建与验证边界
 
 Windows/Linux/macOS 应用统一使用 Debug/Release 预设，不再区分宿主专用预设。
-不再存在 `KRKR2_SDL3_ONLY`、`KRKR2_COCOS_FREE`、`cocos` 或 `crash-upload` feature。
+构建 feature 只覆盖当前依赖；不存在的旧 feature 不要写回。
 基础模块检查只覆盖显式依赖和指定源码约束，不证明 domain 无环。
 构建、脚本与游戏验收分别报告，见[构建指南](guides/building.md)、
 [桌面运行时](subsystems/native-runtime.md)和[Windows 宿主](subsystems/windows-sdl3.md)。

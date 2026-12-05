@@ -94,7 +94,9 @@ TEST_CASE(
     REQUIRE(TestLiveArchiveStreams() == 0);
 }
 
-TEST_CASE("ZIP64 local headers remain supported without cocos", "[archive]") {
+TEST_CASE(
+    "ZIP64 local headers remain supported without a third-party zip helper",
+    "[archive]") {
     Registry registry;
     auto archive = open("zip64.zip");
     REQUIRE(archive);

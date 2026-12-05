@@ -36,43 +36,43 @@ namespace motion {
         updateLayersPhase3_ShapeGeometry();
         updateLayersPhase3_MotionSubNode(currentTime);
         logEmoteFirstEvalDiagnosticsOnce();
-        // KRKR2_MOTION_DEBUG_RECT: dump the accumulated transform of the face
-        // and head nodes so the blank/layout chain can be compared frame by
-        // frame (the face parts are positioned by that chain, not by their own
-        // frames).
-        if(std::getenv("KRKR2_MOTION_DEBUG_RECT")) {
-            static int dumpTick = 0;
-            if(++dumpTick % 20 == 0) {
-                int logged = 0;
-                for(size_t ni = 0; ni < nodes.size() && logged < 10; ++ni) {
+        // KRKR2_MOTION_DEBUG_RECT: dump the whole node tree once per motion
+        // instead of ten nodes every twenty frames. The per-frame variant was
+        // unreadable and dominated the log.
+        if(auto *agg = detail::motionDebugAggregate()) {
+            const auto motionPath =
+                _runtime->activeMotion ? _runtime->activeMotion->path : "";
+            if(_runtime->debugNodesMotionPath != motionPath) {
+                _runtime->debugNodesMotionPath = motionPath;
+                const bool verbose =
+                    std::getenv("KRKR2_MOTION_DUMP_PARAMS") != nullptr;
+                G_PluginLog.warn(
+                    "motion debug nodes: path={} nodes={} verbose={}",
+                    motionPath, static_cast<int>(nodes.size()),
+                    verbose ? 1 : 0);
+                for(size_t ni = 0; ni < nodes.size(); ++ni) {
                     const auto &n = nodes[ni];
                     const auto &src = n.interpolatedCache.src;
-                    if(std::getenv("KRKR2_MOTION_DUMP_PARAMS")) {
-                        G_PluginLog.warn(
-                            "motion debug: node[{}] label={} type={} "
-                            "paramIdx={} tableSize={} tick={} src={} parent={}",
-                            ni, n.layerName, n.nodeType, n.parameterizeIndex,
-                            static_cast<int>(_runtime->parameterEntries.size()),
-                            n.parameterEntry ? n.parameterEntry->value : -1.0,
-                            src.substr(0, 30), n.parentIndex);
-                        ++logged;
+                    if(!verbose && src.empty() && n.layerName.empty()) {
                         continue;
                     }
-                    if(src.rfind("motion/face_parts", 0) != 0 &&
-                       src.rfind("motion/head_parts", 0) != 0) {
-                        continue;
-                    }
-                    ++logged;
+                    const auto &slot = n.activeSlot();
                     G_PluginLog.warn(
-                        "motion debug: node[{}] label={} src={} parent={} "
-                        "pos=({:.2f},{:.2f}) m=[{:.3f},{:.3f},{:.3f},{:.3f}] "
-                        "active={} tick={}",
-                        ni, n.layerName, src.substr(0, 34), n.parentIndex,
-                        n.accumulated.posX, n.accumulated.posY,
-                        n.accumulated.m11, n.accumulated.m12, n.accumulated.m21,
-                        n.accumulated.m22, n.accumulated.active ? 1 : 0,
-                        n.parameterEntry ? n.parameterEntry->value : -1.0);
+                        "motion debug node[{}] label={} type={} paramIdx={} "
+                        "tick={} src={} parent={} pos=({:.2f},{:.2f}) "
+                        "m=[{:.3f},{:.3f},{:.3f},{:.3f}] "
+                        "clip={}x{} origin=({:.2f},{:.2f}) "
+                        "slot=({:.2f},{:.2f},{},{}) active={}",
+                        ni, n.layerName, n.nodeType, n.parameterizeIndex,
+                        n.parameterEntry ? n.parameterEntry->value : -1.0,
+                        src.substr(0, 40), n.parentIndex, n.accumulated.posX,
+                        n.accumulated.posY, n.accumulated.m11,
+                        n.accumulated.m12, n.accumulated.m21, n.accumulated.m22,
+                        n.clipW, n.clipH, n.originX, n.originY, slot.ox,
+                        slot.oy, slot.width, slot.height,
+                        n.accumulated.active ? 1 : 0);
                 }
+                agg->note("nodesDumped", motionPath);
             }
         }
 

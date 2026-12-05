@@ -115,7 +115,7 @@ def capture_policy(log, sequence):
 
 
 def capture_frame(root, renderer, sequence, deadline, process, palette, file_name, alpha_composed=True):
-    # The Cocos frame includes the software compositor's existing alpha/256
+    # The engine frame includes the software compositor's existing alpha/256
     # conversion. Keep exact colors rather than a pixel tolerance.
     if renderer == "software" and alpha_composed:
         palette = [tuple(c*255//256 for c in color) for color in palette]
@@ -133,14 +133,14 @@ def capture_frame(root, renderer, sequence, deadline, process, palette, file_nam
             shutil.copy2(root / "ui-frame.png", frame)
             counts = color_counts(frame, palette)
             if min(counts.values()) < 16:
-                raise RuntimeError("Cocos frame does not contain the rendered fixture palette: " + str(counts))
+                raise RuntimeError("frame does not contain the rendered fixture palette: " + str(counts))
             return {**policy, "frame_file":file_name,
                     "frame_color_counts":{str(color):count for color,count in counts.items()},
                     "frame_sha256":digest(frame)}
         if process.poll() is not None:
             raise RuntimeError("Engine exited before capture")
         time.sleep(.1)
-    raise TimeoutError("No completed Cocos frame capture")
+    raise TimeoutError("No completed frame capture")
 
 
 def run(engine, destination, seconds=60, capture=False, profiles=False, renderer_filter=None):
@@ -176,12 +176,10 @@ def run(engine, destination, seconds=60, capture=False, profiles=False, renderer
         preference_path.write_text(json.dumps({"version": 1, "values": preferences}), encoding="utf-8")
         if capture:
             (root / "interaction-fixture.json").write_text('{"fixture":"imageops"}')
-        command = [str(engine), "--game=" + str(root), "-imageops-renderer=" + renderer]
+        # renderer 走 Kirikiroid2Preference.json 与 --set；引擎没有
+        # -imageops-renderer / -render-storage-probe / -ui-contract-driver 这些开关。
+        command = [str(engine), "--game=" + str(root)]
         command.extend(f"--set={key}={value}" for key, value in cli_settings.items())
-        if profiles:
-            command.append("-render-storage-probe=yes")
-        if capture:
-            command.append("-ui-contract-driver=yes")
         report = {"engine": str(engine), "engine_sha256": digest(engine), "script_sha256": digest(root / "startup.tjs"),
                   "controller_sha256": digest(Path(__file__)),
                   "preferences_sha256": digest(preference_path), "cli_settings": cli_settings,
@@ -292,7 +290,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("engine", type=Path)
     parser.add_argument("destination", type=Path)
-    parser.add_argument("--capture", action="store_true", help="Require the opt-in Cocos UI test driver")
+    parser.add_argument("--capture", action="store_true", help="Require the opt-in UI test driver")
     parser.add_argument("--profiles", action="store_true", help="Verify eight renderer storage/configuration profiles")
     parser.add_argument("--renderer", choices=("software", "opengl"), help="Run only the selected renderer")
     args = parser.parse_args()

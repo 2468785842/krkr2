@@ -1,0 +1,53 @@
+{
+  "id": "nekopara-vol0",
+  "start": {
+    "timeout_frames": 900
+  },
+  "steps": [
+    {
+      "action": "step",
+      "frames": 240
+    },
+    {
+      "action": "eval",
+      "script": "world_object.playerExecMode=1"
+    },
+    {
+      "action": "eval",
+      "script": "kag.process(\"start.ks\",\"*start\")"
+    },
+    {
+      "action": "step",
+      "frames": 480
+    },
+    {
+      "action": "screenshot",
+      "name": "opening"
+    },
+    {
+      "action": "text"
+    },
+    {
+      "action": "checkpoint",
+      "name": "opening-room",
+      "region": [
+        0.02,
+        0.45,
+        0.26,
+        0.45
+      ],
+      "hash": "962d847801b9a3fc7b048929bc3fe2fbc9317a2db299121eb372378a73c62a6b"
+    },
+    {
+      "action": "step",
+      "frames": 120
+    },
+    {
+      "action": "screenshot",
+      "name": "opening-late"
+    },
+    {
+      "action": "quit"
+    }
+  ]
+}

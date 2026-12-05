@@ -61,7 +61,7 @@ def run(engine, root):
         "-c:v", "mpeg4", "-pix_fmt", "yuv420p", str(root / "colors.mp4"),
     ], check=True, timeout=30)
 
-    command = [str(engine), f"--game={root}", "-ui-contract-driver=yes"]
+    command = [str(engine), f"--game={root}"]
     events = root / "video-events.txt"
     driver = root / "ui-driver-events.txt"
     capture = root / "ui-frame.png"

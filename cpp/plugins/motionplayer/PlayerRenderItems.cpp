@@ -368,33 +368,26 @@ namespace motion {
                 "appendPreparedRenderItems: merged {} child render items "
                 "(foreign nodeIndex space; 参考 sdl3 子 motion 独立渲染上下文)",
                 childEntries.size());
-            if(std::getenv("KRKR2_MOTION_DEBUG_RECT")) {
-                static int mergeLogged = 0;
-                if(mergeLogged < 40) {
-                    ++mergeLogged;
-                    const auto &childAcc = child->_runtime->nodes.empty()
-                        ? detail::MotionNode::AccumulatedState{}
-                        : child->_runtime->nodes[0].accumulated;
-                    const auto &first = childEntries.front();
-                    G_PluginLog.warn(
-                        "motion debug: merge nodeSrc={} "
+            if(auto *agg = detail::motionDebugAggregate()) {
+                const auto &childAcc = child->_runtime->nodes.empty()
+                    ? detail::MotionNode::AccumulatedState{}
+                    : child->_runtime->nodes[0].accumulated;
+                const auto &first = childEntries.front();
+                agg->note(
+                    "merge " + parentNode.interpolatedCache.src.substr(0, 40),
+                    fmt::format(
                         "nodePos=({:.1f},{:.1f}) "
-                        "nodeM=[{:.3f},{:.3f},{:.3f},{:.3f}] nodeScale=({:.3f},"
-                        "{:.3f}) childRootPos=({:.1f},{:.1f}) "
-                        "childRootM=[{:.3f},{:.3f},{:.3f},{:.3f}] n={} "
-                        "firstBox=[{:.1f},{:.1f},{:.1f},{:.1f}] firstSrc={}",
-                        parentNode.interpolatedCache.src.substr(0, 40),
+                        "nodeM=[{:.3f},{:.3f},{:.3f},{:.3f}] "
+                        "childRootPos=({:.1f},{:.1f}) n={} "
+                        "firstBox=[{:.1f},{:.1f},{:.1f},{:.1f}] "
+                        "firstSrc={}",
                         parentNode.accumulated.posX,
                         parentNode.accumulated.posY, parentNode.accumulated.m11,
                         parentNode.accumulated.m12, parentNode.accumulated.m21,
-                        parentNode.accumulated.m22,
-                        parentNode.accumulated.scaleX,
-                        parentNode.accumulated.scaleY, childAcc.posX,
-                        childAcc.posY, childAcc.m11, childAcc.m12, childAcc.m21,
-                        childAcc.m22, static_cast<int>(childEntries.size()),
+                        parentNode.accumulated.m22, childAcc.posX,
+                        childAcc.posY, static_cast<int>(childEntries.size()),
                         first.paintBox[0], first.paintBox[1], first.paintBox[2],
-                        first.paintBox[3], first.sourceKey.substr(0, 40));
-                }
+                        first.paintBox[3], first.sourceKey.substr(0, 40)));
             }
             detail::logoChainTraceLogf(motionPath, "prepare.childMerge",
                                        "0x6C2334/0x6D4F00", _clampedEvalTime,
