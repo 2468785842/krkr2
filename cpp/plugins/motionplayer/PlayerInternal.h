@@ -321,7 +321,10 @@ namespace motion {
                     node.parameterizeIndex)];
             }
             if(node.parameterizeIndex >= 0) {
-                throw std::out_of_range("parameter id out of range.");
+                // 参考 sdl3
+                // emotemotion::getTickByIdx（emotefile.cpp:1946-1948） 返回 -1
+                // 而不是中止；调用方据此隐藏节点 （emotefile.cpp:1264-1271）。
+                return nullptr;
             }
             if(runtime.defaultParameterEntryPtr != nullptr) {
                 return runtime.defaultParameterEntryPtr;

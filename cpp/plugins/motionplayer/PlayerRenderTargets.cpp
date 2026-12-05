@@ -43,8 +43,9 @@ namespace motion {
             }
             void *pixels = layer->GetMainImagePixelBufferForWrite();
             if(!pixels) {
-                G_PluginLog.warn("motion debug rect: no pixel buffer size={}x{}",
-                                 layer->GetWidth(), layer->GetHeight());
+                G_PluginLog.warn(
+                    "motion debug rect: no pixel buffer size={}x{}",
+                    layer->GetWidth(), layer->GetHeight());
                 return;
             }
             const auto pitch = layer->GetMainImagePixelBufferPitch();
@@ -61,10 +62,9 @@ namespace motion {
                 }
             }
             layer->Update(false);
-            G_PluginLog.warn(
-                "motion debug rect: layer={} size={}x{} pitch={}",
-                static_cast<const void *>(layer), layer->GetWidth(),
-                layer->GetHeight(), pitch);
+            G_PluginLog.warn("motion debug rect: layer={} size={}x{} pitch={}",
+                             static_cast<const void *>(layer),
+                             layer->GetWidth(), layer->GetHeight(), pitch);
         }
 
         std::array<tTVPPointD, 6> makeTextureQuad(double w, double h) {
@@ -935,8 +935,7 @@ namespace motion {
                         item.paintBox[3], item.hasViewport ? 1 : 0,
                         item.viewport[0], item.viewport[1], item.viewport[2],
                         item.viewport[3],
-                        shouldRenderAccurateSlaItemLike_0x6C9CA8(item) ? 1
-                                                                     : 0);
+                        shouldRenderAccurateSlaItemLike_0x6C9CA8(item) ? 1 : 0);
                 }
             }
             int structural = 0, image = 0;
@@ -1071,6 +1070,20 @@ namespace motion {
                 }
                 if(!copied) {
                     ++debugSkipCopy;
+                    if(std::getenv("KRKR2_MOTION_DEBUG_RECT")) {
+                        static int skipCopyLogged = 0;
+                        if(skipCopyLogged < 20) {
+                            ++skipCopyLogged;
+                            G_PluginLog.warn(
+                                "motion debug: skipCopy key={} meshType={} "
+                                "meshDiv=({},{}) meshPoints={} "
+                                "clip=[{},{},{},{}]",
+                                item.sourceKey.substr(0, 48), item.meshType,
+                                item.meshDivX, item.meshDivY,
+                                static_cast<int>(item.meshPoints.size()),
+                                clip.left, clip.top, clip.right, clip.bottom);
+                        }
+                    }
                     continue;
                 }
             }
@@ -1621,7 +1634,7 @@ namespace motion {
                 canvasHeight, static_cast<const void *>(renderTarget),
                 resolveNativeLayer(targetLayerObject)
                     ? (resolveNativeLayer(targetLayerObject)->GetHasImage() ? 1
-                                                                           : 0)
+                                                                            : 0)
                     : -1);
         }
         paintDebugRectIfRequested(renderTarget);
@@ -1629,14 +1642,14 @@ namespace motion {
             auto *targetNative = resolveNativeLayer(targetLayerObject);
             auto *privateNative = render_detail::resolveNativeLayer(
                 sla->getPrivateRenderTargetObject());
-            int childCount = targetNative
-                ? static_cast<int>(targetNative->GetCount())
-                : -1;
+            int childCount =
+                targetNative ? static_cast<int>(targetNative->GetCount()) : -1;
             std::string childList;
             for(int i = 0; i < childCount; ++i) {
                 auto *child = targetNative->GetChildren(i);
                 childList += " ";
-                childList += fmt::format("{}", static_cast<const void *>(child));
+                childList +=
+                    fmt::format("{}", static_cast<const void *>(child));
             }
             G_PluginLog.warn(
                 "motion debug: sla targetObj={} targetNative={} "
@@ -1649,8 +1662,10 @@ namespace motion {
                 privateNative
                     ? static_cast<const void *>(privateNative->GetParent())
                     : nullptr,
-                privateNative ? static_cast<int>(privateNative->GetWidth()) : -1,
-                privateNative ? static_cast<int>(privateNative->GetHeight()) : -1,
+                privateNative ? static_cast<int>(privateNative->GetWidth())
+                              : -1,
+                privateNative ? static_cast<int>(privateNative->GetHeight())
+                              : -1,
                 childCount, childList);
         }
         _runtime->lastCanvas = tTJSVariant(lastCanvasObject, lastCanvasObject);

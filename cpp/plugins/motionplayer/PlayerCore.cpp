@@ -690,8 +690,18 @@ namespace motion {
         }
 
         buildNodeTree();
-        if(_runtime->defaultParameterEntryIndex >= 0) {
-            const int defaultIndex = _runtime->defaultParameterEntryIndex;
+        // 参考 sdl3 emotemotion 构造（emotefile.cpp:1896-1916）：只有 clip 级
+        // `parameterize` 存在时，才把它传播给本 clip 内所有未标注节点；
+        // 没有 clip 级 `parameterize` 的 clip 里，未标注节点保持
+        // parameterizeIndex = -1，按时间轴取帧（emotefile.cpp:1276-1280）。
+        //
+        // 之前这里无条件使用 defaultParameterEntryIndex，而
+        // loadMotionParameterTableLike_sdl3 在该情形下擅自把索引设成 0，
+        // 于是 layout/stencil/type=3 容器全被绑到参数表首项（head_UD），
+        // 容器帧时间跟随头部位移参数，2 帧占位节点被插值到终止帧的变换上，
+        // face_mouth/face_eyebrow 等五官容器因此在后续帧漂出层框被裁剪。
+        const int defaultIndex = clipLevelParameterizeIndex(clip).value_or(-1);
+        if(defaultIndex >= 0) {
             for(size_t i = 1; i < _runtime->nodes.size(); ++i) {
                 auto &node = _runtime->nodes[i];
                 if(node.parameterizeIndex >= 0) {
@@ -725,6 +735,32 @@ namespace motion {
                 "{} — check clip.layer[] index resolution (C-1)",
                 _runtime->activeMotion->path);
         }
+    }
+
+    std::optional<int>
+    Player::clipLevelParameterizeIndex(const detail::MotionClip *clip) const {
+        if(clip == nullptr || !clip->motionObject) {
+            return std::nullopt;
+        }
+        const auto value = (*clip->motionObject)["parameterize"];
+        if(auto numeric = std::dynamic_pointer_cast<PSB::PSBNumber>(value)) {
+            switch(numeric->numberType) {
+                case PSB::PSBNumberType::Float:
+                    return static_cast<int>(numeric->getValue<float>());
+                case PSB::PSBNumberType::Double:
+                    return static_cast<int>(numeric->getValue<double>());
+                case PSB::PSBNumberType::Int:
+                    return numeric->getValue<int>();
+                case PSB::PSBNumberType::Long:
+                default:
+                    return static_cast<int>(numeric->getValue<tjs_int64>());
+            }
+        }
+        // 字典形态的 `parameterize` 表示“整张表由本对象自带”，等价于索引 0。
+        if(std::dynamic_pointer_cast<PSB::PSBDictionary>(value)) {
+            return 0;
+        }
+        return std::nullopt;
     }
 
     void Player::loadMotionParameterTableLike_sdl3() {
@@ -782,72 +818,42 @@ namespace motion {
                     _runtime->defaultParameterEntryPtr =
                         &_runtime->parameterEntries[static_cast<size_t>(index)];
                 }
-            } else if(!_runtime->parameterEntries.empty()) {
-                _runtime->defaultParameterEntryIndex = 0;
-                _runtime->defaultParameterEntryPtr =
-                    &_runtime->parameterEntries.front();
             }
+            // 参考 sdl3 emotemotion 构造（emotefile.cpp:1896-1916）：
+            // 没有 clip 级 `parameterize` 时不得给默认项补 0。sdl3 只在
+            // `_rootData["parameterize"]` 存在时才把它传播给未标注节点，
+            // 否则这些节点用时间轴取帧（emotefile.cpp:1276-1280）。
+            // 补 0 会把 layout/stencil/type=3 容器绑到参数表首项
+            // （head_UD 之类），帧时间跟着头部位移参数走，五官容器因此在
+            // 后续帧漂出层框被裁剪。
             return true;
         };
 
         auto &motion = *_runtime->activeMotion;
-        const detail::MotionClip *preferred = nullptr;
-        const detail::MotionClip *largest = nullptr;
-        size_t largestCount = 0;
-
-        for(const auto &motionClip : motion.clipList) {
-            if(!motionClip.motionObject) {
-                continue;
-            }
-            const auto paramList = std::dynamic_pointer_cast<PSB::PSBList>(
-                (*motionClip.motionObject)["parameter"]);
-            const size_t count = paramList ? paramList->size() : 0;
-            if(count > largestCount) {
-                largestCount = count;
-                largest = &motionClip;
-            }
-            if(motionClip.label == "頭部変形基礎" ||
-               motionClip.label == "全体構造") {
-                if(count > 0) {
-                    preferred = &motionClip;
-                }
-            }
-        }
 
         // A node's `parameterize` index addresses the parameter list of the
         // motion clip it belongs to, so the table has to come from the clip
-        // that is actually playing. Preferring 頭部変形基礎 (15 entries) over
-        // the active 全体構造 (9 entries) left every
-        // motion/face_parts/... node out of range, and they all fell back to
-        // the default entry (head_UD) — the face then followed the head
-        // displacement parameter and drifted off the layer.
+        // that is actually playing. Borrowing another clip's table (previous
+        // code preferred 頭部変形基礎/全体構造, then the largest `parameter`
+        // array) can only mismatch those indices: 頭部変形基礎 has 15 entries
+        // while 全体構造 has 9, and a face_parts clip has 1–3.
+        //
+        // 参考 sdl3 emotemotion (emotefile.cpp:1879-1892)：每个 clip 只解析
+        // 自己的 `_rootData["parameter"]`，没有任何跨 clip 兜底。
         const detail::MotionClip *clip = selectActiveClip();
-        const auto clipParamCount =
-            [](const detail::MotionClip *motionClip) -> size_t {
-            if(!motionClip || !motionClip->motionObject) {
-                return 0;
-            }
-            const auto list = std::dynamic_pointer_cast<PSB::PSBList>(
-                (*motionClip->motionObject)["parameter"]);
-            return list ? list->size() : 0;
-        };
-        if(clipParamCount(clip) > 0) {
-            loadFromObject(clip->motionObject);
-        } else if(preferred) {
-            loadFromObject(preferred->motionObject);
-        } else if(largest) {
-            loadFromObject(largest->motionObject);
-        } else if(clip && clip->motionObject) {
-            loadFromObject(clip->motionObject);
+        bool loaded = false;
+        if(clip && clip->motionObject) {
+            loaded = loadFromObject(clip->motionObject);
+        }
+        if(!loaded && motion.root) {
+            loadFromObject(motion.root);
         }
 
-        if(_runtime->parameterEntries.empty()) {
-            if(!loadFromObject(motion.root) && motion.root) {
-                const auto content =
-                    std::dynamic_pointer_cast<const PSB::PSBDictionary>(
-                        (*motion.root)["content"]);
-                loadFromObject(content);
-            }
+        if(_runtime->parameterEntries.empty() && motion.root) {
+            const auto content =
+                std::dynamic_pointer_cast<const PSB::PSBDictionary>(
+                    (*motion.root)["content"]);
+            loadFromObject(content);
         }
     }
 
@@ -896,6 +902,7 @@ namespace motion {
         int sourcedCount = 0;
         int stencilZeroCount = 0;
         int paramNodeEmptySrc = 0;
+        int paramNodeOutOfRange = 0;
         std::string paramNodeSample;
         for(size_t i = 1; i < _runtime->nodes.size(); ++i) {
             const auto &node = _runtime->nodes[i];
@@ -912,10 +919,12 @@ namespace motion {
             if(node.hasSource && node.interpolatedCache.src.empty()) {
                 ++paramNodeEmptySrc;
             }
-            if(node.parameterizeIndex >= 0 &&
-               static_cast<size_t>(node.parameterizeIndex) >=
-                   _runtime->parameterEntries.size()) {
-                ++paramNodeEmptySrc;
+            const bool outOfRange = node.parameterEntryMissing ||
+                (node.parameterizeIndex >= 0 &&
+                 static_cast<size_t>(node.parameterizeIndex) >=
+                     _runtime->parameterEntries.size());
+            if(outOfRange) {
+                ++paramNodeOutOfRange;
             }
             if(paramNodeSample.size() < 240) {
                 if(!paramNodeSample.empty()) {
@@ -926,10 +935,10 @@ namespace motion {
                     tick = node.parameterEntry->value;
                 }
                 paramNodeSample += fmt::format(
-                    "{}[p{} tick={:.2f} src={} stencil={}]",
+                    "{}[p{} tick={:.2f} src={}{} stencil={}]",
                     node.layerName.empty() ? "<none>" : node.layerName,
                     node.parameterizeIndex, tick, node.hasSource ? "y" : "n",
-                    node.stencilType);
+                    outOfRange ? " oor" : "", node.stencilType);
             }
         }
 
@@ -948,13 +957,13 @@ namespace motion {
             "emote init diag: emoteMode={} path={} clip={} nodes={} "
             "layerList={} "
             "params={} paramNodes={} sourced={} stencil0={} "
-            "paramOOR={} paramTable=[{}] paramNodesSample=[{}]",
+            "paramOOR={} emptySrc={} paramTable=[{}] paramNodesSample=[{}]",
             _runtime->isEmoteMode ? 1 : 0, _runtime->activeMotion->path,
             clip ? clip->label : std::string("<none>"), _runtime->nodes.size(),
             _runtime->activeMotion->layerList.size(),
             _runtime->parameterEntries.size(), paramNodeCount, sourcedCount,
-            stencilZeroCount, paramNodeEmptySrc, paramTableSample,
-            paramNodeSample);
+            stencilZeroCount, paramNodeOutOfRange, paramNodeEmptySrc,
+            paramTableSample, paramNodeSample);
         if(_runtime->parameterEntries.empty()) {
             G_PluginLog.warn(
                 "emote init diag: parameter table empty for {} — check "

@@ -12,7 +12,6 @@
 #include "psbfile/PSBFile.h"
 
 #include "log/TVPLog.h"
-#include <stdexcept>
 
 namespace motion::detail {
 
@@ -100,7 +99,7 @@ namespace motion::detail {
 
         MotionParameterEntry *
         resolveParameterEntryForNodeInit(PlayerRuntime &runtime,
-                                         const MotionNode &node) {
+                                         MotionNode &node) {
             if(node.parameterizeIndex >= 0 &&
                static_cast<size_t>(node.parameterizeIndex) <
                    runtime.parameterEntries.size()) {
@@ -108,7 +107,13 @@ namespace motion::detail {
                     node.parameterizeIndex)];
             }
             if(node.parameterizeIndex >= 0) {
-                throw std::out_of_range("parameter id out of range.");
+                // 参考 sdl3
+                // emotemotion::getTickByIdx（emotefile.cpp:1946-1948） 与
+                // emotenode::progress（emotefile.cpp:1264-1271）：索引越界 返回
+                // -1，节点 isNeedDraw=false 隐藏，不抛异常。这里保留同
+                // 语义——不中止整个 Player 初始化，只标记该节点不可绘制。
+                node.parameterEntryMissing = true;
+                return nullptr;
             }
             if(runtime.defaultParameterEntryPtr != nullptr) {
                 return runtime.defaultParameterEntryPtr;

@@ -757,7 +757,13 @@ namespace motion {
             //     if (forceVisible || (bitmask & (1<<nodeType))) v9 =
             //     hasSource; } } }
             //   drawFlag = v9;
-            if(node.activeSlot().done) {
+            //
+            // 参考 sdl3 emotenode::progress（emotefile.cpp:1264-1271）：参数
+            // 节点取不到 tick（索引越界）时 isNeedDraw=false，即使 stencilType
+            // 非零也不画，避免用时间轴 tick 画出错误帧。
+            if(node.parameterEntryMissing) {
+                node.drawFlag = false;
+            } else if(node.activeSlot().done) {
                 node.drawFlag = false;
             } else if(node.stencilType == 0) {
                 const bool emoteDrawableStencilZero = _runtime->activeMotion &&

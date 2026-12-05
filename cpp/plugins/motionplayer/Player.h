@@ -9,6 +9,7 @@
 #include <deque>
 #include <list>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -533,6 +534,11 @@ namespace motion {
         void logEmoteInitDiagnosticsOnce();
         void logEmoteFirstEvalDiagnosticsOnce();
         void loadMotionParameterTableLike_sdl3();
+        // 参考 sdl3 emotemotion 构造（emotefile.cpp:1896-1916）：clip 级
+        // `parameterize` 的数值是“把该索引传播给本 clip 未标注节点”的开关。
+        // 没有它时未标注节点按时间轴取帧。
+        std::optional<int>
+        clipLevelParameterizeIndex(const detail::MotionClip *clip) const;
         // Aligned to libkrkr2.so Player_buildNodeTree (0x6B51F0). Called
         // eagerly from play/onFindMotion paths; the binary has no lazy gate.
         void buildNodeTree();

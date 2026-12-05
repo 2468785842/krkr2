@@ -72,6 +72,11 @@ namespace motion::detail {
         // parameter table using the PSB "parameterize" index.
         int parameterizeIndex = -1;
         MotionParameterEntry *parameterEntry = nullptr;
+        // 参考 sdl3 emotenode::progress（emotefile.cpp:1264-1271）：
+        // getTickByIdx 返回 -1（索引越界）时该节点 isNeedDraw=false。
+        // 移植里没有可用的参数项就等价于“参数取不到 tick”，节点必须隐藏，
+        // 否则会拿时间轴 tick 画出错误帧。
+        bool parameterEntryMissing = false;
         // Mesh inverse matrix for sub_69AE74 child deformation
         // (node+2096..2132)
         double meshInvM11 = 0, meshInvM12 = 0; // node+2096, node+2104

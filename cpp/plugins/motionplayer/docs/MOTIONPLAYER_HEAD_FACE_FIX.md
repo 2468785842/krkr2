@@ -22,7 +22,7 @@
 
 **当前 KrKr2 典型组合：** Phase 2 + Phase 1 同时存在（只见 `■輪郭`/`■前髪`，无 `瞳L`/`目影L`；头块整体 y 偏移未完全进 `accumulated`）。
 
-**Phase 0 一键基线（2026-06-08 快照）：**
+**Phase 0 一键基线：**
 
 ```bash
 # 见 MOTIONPLAYER_RENDER_TEST.md
@@ -99,22 +99,38 @@ flowchart TB
 
 ### 2.4 参数表加载优先级
 
-`loadMotionParameterTableLike_sdl3` 的取值顺序是「**active clip 优先**，preferred /
-largest 仅兜底」，见 `PlayerCore.cpp:824-842`：
+`loadMotionParameterTableLike_sdl3` 现在**只解析当前 clip 自己的 `parameter[]`**，
+不存在任何跨 clip 兜底（对照 sdl3 `emotefile.cpp:1879-1892`：每个 clip 仅解析自己的
+`_rootData["parameter"]`）。取值顺序是：
 
-1. `selectActiveClip()` 的 `parameter[]` 非空 → 用它；
-2. 否则 `頭部変形基礎` / `全体構造` 中有 `parameter[]` 的 clip；
-3. 否则条目数最多的 clip；
-4. 否则 `motion.root`、再退到 `root.content`。
+1. `selectActiveClip()` 的 `motionObject` 有 `parameter[]`（或 `parameterize` 字典）→ 用它；
+2. 否则 `motion.root`；
+3. 否则 `root.content`。
 
-**不能反过来。** 节点的 `parameterize` 索引寻址的是**它所属 motion clip** 的参数表。
-若优先 `頭部変形基礎`（15 条）而实际播放的是 `全体構造`（9 条），
-`motion/face_parts/*` 的节点索引全部越界，统一回落到默认条目 `head_UD` ——
-五官于是跟着头部位移参数漂移、移出 layer。该成因写在
-`PlayerCore.cpp:817-823` 的注释里。
+**为什么删掉了 `頭部変形基礎` / `largest` 兜底。** 节点的 `parameterize` 索引寻址的是
+**它所属 motion clip** 的参数表。`頭部変形基礎` 有 15 条、`全体構造` 有 9 条、
+`face_parts/*` 只有 1~3 条；借别的 clip 的表只能让索引错配。历史实现优先
+`頭部変形基礎` 时，`全体構造` 的节点索引全部越界并回落到 `head_UD`，五官跟着头部位移
+参数取帧。
+
+**另一个坑：不要给「没有 clip 级 `parameterize`」的 clip 编造默认索引。** sdl3
+（`emotefile.cpp:1896-1916`）只在 clip 级 `parameterize` 存在时才把它传播给本 clip 内
+未标注节点；否则这些节点走时间轴（`emotefile.cpp:1276-1280`）。曾把
+`defaultParameterEntryIndex` 强行设 0，于是 layout / stencil / type=3 容器全部被绑到
+`head_UD` 的 tick。现由 `Player::clipLevelParameterizeIndex` 直接读 clip 的
+`parameterize` 决定是否传播。
+
+**越界处理与 sdl3 一致：不抛异常、隐藏节点。** `emotefile.cpp:1946-1948` 的
+`getTickByIdx` 越界返回 -1，`emotefile.cpp:1264-1271` 据此 `isNeedDraw=false`。本移植
+在 `NodeTree.cpp` / `PlayerInternal.h` 返回 `nullptr` 并置 `MotionNode::parameterEntryMissing`，
+由 `updateLayersPhase3_Visibility` 置 `drawFlag=false`。
 
 五官子 motion（如 `face_parts/口_基礎`）另有独立 `parameter[].id = face_talk`，
 需在子 Player `play` 后绑定到父变量。
+
+> 诊断字段提醒：`emote init diag` 曾经把 emptySrc 与越界累加进同一个 `paramOOR`，
+> 所以旧日志里的 `paramOOR=25` 不代表 25 个节点全部越界。现已拆成
+> `paramOOR={}` 与 `emptySrc={}` 两个字段。
 
 ### 2.5 黄金 JSON 摘录（バニラパジャマa，已核对）
 
@@ -220,7 +236,7 @@ runChildStep = !emoteLike || (flags & 0x01) || child._queuing || child._noUpdate
 `KRKR2_MOTION_DISABLE_CHILD_MERGE` 复现旧的跳过行为：
 
 ```cpp
-// cpp/plugins/motionplayer/PlayerRenderItems.cpp:540-565
+// cpp/plugins/motionplayer/PlayerRenderItems.cpp:549-564
 if(!_preview) {
     static const bool mergeChildMotions =
         std::getenv("KRKR2_MOTION_DISABLE_CHILD_MERGE") == nullptr;
@@ -258,6 +274,56 @@ Player 树**的贴片不进入父级 `preparedRenderItems`，所有 paintBox 都
 ### 3.3 可见性掩码
 
 e-mote `prepare` / `visibility` 使用 bitmask **6153**（含 nodeType 0、3、11、12）。若五官层 nodeType 正确但仍不绘制，先查 `stencilType`、`drawFlag`、`accumulated.active`（日志 `emote first eval`）。
+
+### 3.4 draw 阶段拷贝失败（五官「可见但空白」的真因）
+
+item 已 prepare、框在画布内、`renderable=1`，图层也 `SetVisible(true)`，但位图是空的（屏幕
+上是纯肤色）。原因是 `PlayerRenderTargets.cpp:1043-1076` 的三个拷贝分支全不满足
+→ `copied=false` → `skipCopy` 掉。
+
+**判据是「当前帧有没有贝塞尔控制点」，不是 PSB 的 `meshTransform`。** 参考 sdl3
+（`emotefile.cpp:1359-1414`、`1526-1568`）用 `frame->hasbp` → `isNeedBp`：有 bp 才走
+type=1 贝塞尔，否则画仿射四边形（type=2）。本移植曾把 PSB 的 `meshTransform=1` 当成
+无条件网格，而实际被选中帧的 `mesh.bp` 为空，于是 `meshDiv=(0,0)`、`meshPoints=0`，
+三个分支全部落空。
+
+典型受害项：`face_mouth`、`face_nose`、`face_eyebrow_l/r`、`face_eye_mabuta_l/r`。
+
+**修复（`PlayerRenderItems.cpp`）：**
+
+- `:647-664` 网格几何不可用（`meshControlPoints` 空 或 `meshDivX<2` 或 `meshDivY<2`）时把
+  `entry.meshType` 降级为 0。在 prepare 阶段统一处理，一次覆盖全部 4 个拷贝调用点。
+- `:700-710` `bounds` 回退分支同时填 `entry.corners`。`AffineCopy` 只消费 `corners`，
+  原来只填 `paintBox`，`corners` 留全 0 等于用退化四点绘制。
+
+`KRKR2_MOTION_DEBUG_RECT=1` 下新增 `motion debug: skipCopy key=... meshType=... meshDiv=...
+meshPoints=... clip=...` 打印，可直接确认受害项。
+
+> ⚠️ `KRKR2_MOTION_DEBUG_RECT` **不只是日志**：它会向目标 Layer 的主图像写入一块不透明红块
+> （见 `MOTIONPLAYER_DRAW_VISIBILITY.md`）。做像素级 A/B 时最好关闭，否则红块污染画面，
+> 也会掩盖「是否真的画了东西」。若无法关闭（需要同时看 `skipCopy` 判据），务必先确认红块
+> **不覆盖待比较区域**并且**两版位置/尺寸完全一致**——实测红块落在 `(330,397)×(668,689)`，
+> 与面部区域（`x∈[85,155]`、`y∈[561,592]`）不重叠，两版红块像素数与包围盒逐值相同，
+> 因此差异仍只归因于构建。
+
+### 3.5 不要误修「画布外 clip reject」
+
+开场（或场景切换）时 `face_mouth` 会出现在 `[1255,727,1289,750]` 这类画布外坐标的
+`clip reject`。**这不是缺陷。** 它是 dam（游戏每帧经 `setDrawAffineTranslateMatrix`
+传入的 层→屏幕 仿射，日志 `motion debug: dam=[0.5556,0,0,0.5556,tx,ty]`，
+`0.5556 = 1/1.8`）作用在正确的子 Player 局部四边形上的正确结果：
+
+- 反解嘴局部四边形左上角为 `(-30.6,-149.4)`；
+- `dam=(1270,810)` → 预测 `(1253,727)`，实测 `[1255,727,1289,750]`；
+- `dam=(10,774)` → 预测 `(-7,691)`，实测 `[-7,691,28,714]`。
+
+开场 dam 平移被动画化（左 190,594→10,774；右 1090,630→1270,810），嘴是脸上最低的元素，
+先越过下/右边界，而眼睛与腮红仍在画布内——这就是「只见眼睛+腮红」的观感来源。
+
+「-3px/帧」也不是矩阵累加：`accurate items` 恒定，框步长恰等于 dam 平移步长 2.88，同一
+dam 下重算稳定；子 root 的 `delta` 是赋值语义，Phase2 每帧重建 `accumulated`。
+
+若需要用户可见性判据，应以「开场 dam 动画结束后的稳定帧」为准，而不是逐帧 reject 计数。
 
 ---
 
@@ -305,7 +371,8 @@ e-mote `prepare` / `visibility` 使用 bitmask **6153**（含 nodeType 0、3、1
 
 ### Phase 2 — 五官可见（子 motion 合并）（3–5 天）
 
-**状态：** 首版已落地（2026-06-08），待离屏截图验收。
+**状态：** 已完成（子 motion 合并默认开启；draw 拷贝失败已修，见 §3.4）。离屏像素级 A/B
+已确认嘴角/鼻影等暗色笔画在修复后出现，非面部对照图层逐像素不变。
 
 **目标：** `■目L/R`、`■眉L/R`、`■口` 进入渲染列表。
 
@@ -435,10 +502,11 @@ flowchart LR
 
 | 主题 | 路径 |
 |------|------|
-| 参数表 / 变量种子 | `PlayerCore.cpp` — `loadMotionParameterTableLike_sdl3`、`seedEmoteVariableDefaultsLike_sdl3` |
+| 参数表 / 变量种子 | `PlayerCore.cpp` — `loadMotionParameterTableLike_sdl3`、`clipLevelParameterizeIndex`、`seedEmoteVariableDefaultsLike_sdl3` |
 | 子 motion | `PlayerUpdateChildMotion.cpp` — `updateLayersPhase3_MotionSubNode` |
 | 帧时间 / parameterize | `PlayerUpdateLayerEval.cpp` — `frameSelectionTimeLike_0x6B7E44` |
-| 渲染项 | `PlayerRenderItems.cpp` — `prepareRenderItems` |
+| 渲染项 | `PlayerRenderItems.cpp` — `appendPreparedRenderItems`（mesh→仿射回退 `:647-664`、`corners` 回填 `:700-710`） |
+| draw 拷贝 / skipCopy | `PlayerRenderTargets.cpp` — `renderAccurateSla_0x6C9CA8` 拷贝分支 `:1043-1076` |
 | 控制器元数据 | `RuntimeSupport.cpp` — `collectControlMetadata` |
 | 眨眼 / 眉（待实现） | 参考 `out/upstream/krkrsdl3/plugins/emoteplayer/emoteplayerclass.cpp` — `updateEyeControl`（文档见 `MOTIONPLAYER_PROGRESS.md` §4） |
 | 物理（待实现） | `PlayerCore.cpp` — `initPhysics` |
@@ -454,3 +522,22 @@ flowchart LR
 | 2026-06-08 | 增补 §0 快速诊断、§2.5 JSON 摘录、§2.6 根因图、Phase 2 白名单伪代码 |
 | 2026-06-08 | **Phase 2 首版实现：** `RuntimeSupport.h::shouldBoundedMergeEmoteChildPrepare`；`PlayerRenderItems.cpp` 有界 merge；`PlayerUpdateChildMotion.cpp` 子 Player 步进 |
 | 2026-06-08 | **根因补丁：** `updateLayersEmoteLike_sdl3` 补全 VertexComputation/Shape 等 Phase3（此前 prepare 无有效 corners，merge 不可见） |
+| 2026-12-04 | 子 motion 合并改为默认开启；`setDrawAffineTranslateMatrix` 只对 2×2 线性部分取逆 |
+| 2026-12-04 | 参数表只取当前 clip（删 preferred/largest 兜底）；不再给无 clip 级 `parameterize` 的 clip 编造默认索引；越界改为隐藏节点而非抛异常（§2.4） |
+| 2026-12-05 | **五官不显示真因修复：** draw 阶段网格几何不可用时回退仿射、`bounds` 回退补填 `corners`（§3.4）；新增 §3.5 说明「画布外 clip reject」属 dam 动画期正确结果 |
+
+---
+
+## 9. 验收命令与已知坑
+
+- 单测直接跑二进制：`out/windows/debug/tests/unit-tests/plugins/motionplayer/motionplayer_blink_tests.exe`
+  （**37 用例 / 413 断言**）。
+- `ctest -R motionplayer` **匹配不到用例**：测试按 Catch2 逐用例名注册，二进制名不是用例名；
+  默认只打印 `No tests were found!!!`（加 `--no-tests=error` 才 exit 8）。按序号用
+  `ctest -I 155,191`（blink，37 个）/ `ctest -I 151,154`（snapshot，4 个）。
+- 构建须先进 MSVC 环境（`vcvars64.bat`），否则 `C1083: 'cstring'`；并行构建偶发
+  `LNK1236: corrupt or invalid COFF sections`，删对应 `.obj` 重建即可。
+
+**未证实：** 与 `krkrsdl3` 同机同帧对照未做；`face_eyebrow_l` / `face_nose` 的 `clipped`
+计数在本段对白未复现（未触发，非已修）；子 Player `motion.timeOffset` 未参与时间推进，
+属保真度缺口但与本问题无关。

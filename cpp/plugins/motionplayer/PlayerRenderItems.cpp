@@ -329,9 +329,10 @@ namespace motion {
             }
         };
 
-        auto appendChildEntriesAtCurrentNode =
-            [&](Player *child, bool nodePriorDraw,
-                const detail::MotionNode &parentNode) {
+        auto appendChildEntriesAtCurrentNode = [&](Player *child,
+                                                   bool nodePriorDraw,
+                                                   const detail::MotionNode
+                                                       &parentNode) {
             if(!child || !child->_runtime) {
                 return;
             }
@@ -371,21 +372,22 @@ namespace motion {
                 static int mergeLogged = 0;
                 if(mergeLogged < 40) {
                     ++mergeLogged;
-                    const auto &childAcc =
-                        child->_runtime->nodes.empty()
+                    const auto &childAcc = child->_runtime->nodes.empty()
                         ? detail::MotionNode::AccumulatedState{}
                         : child->_runtime->nodes[0].accumulated;
                     const auto &first = childEntries.front();
                     G_PluginLog.warn(
-                        "motion debug: merge nodeSrc={} nodePos=({:.1f},{:.1f}) "
+                        "motion debug: merge nodeSrc={} "
+                        "nodePos=({:.1f},{:.1f}) "
                         "nodeM=[{:.3f},{:.3f},{:.3f},{:.3f}] nodeScale=({:.3f},"
                         "{:.3f}) childRootPos=({:.1f},{:.1f}) "
                         "childRootM=[{:.3f},{:.3f},{:.3f},{:.3f}] n={} "
                         "firstBox=[{:.1f},{:.1f},{:.1f},{:.1f}] firstSrc={}",
                         parentNode.interpolatedCache.src.substr(0, 40),
-                        parentNode.accumulated.posX, parentNode.accumulated.posY,
-                        parentNode.accumulated.m11, parentNode.accumulated.m12,
-                        parentNode.accumulated.m21, parentNode.accumulated.m22,
+                        parentNode.accumulated.posX,
+                        parentNode.accumulated.posY, parentNode.accumulated.m11,
+                        parentNode.accumulated.m12, parentNode.accumulated.m21,
+                        parentNode.accumulated.m22,
                         parentNode.accumulated.scaleX,
                         parentNode.accumulated.scaleY, childAcc.posX,
                         childAcc.posY, childAcc.m11, childAcc.m12, childAcc.m21,
@@ -550,9 +552,8 @@ namespace motion {
                     std::getenv("KRKR2_MOTION_DISABLE_CHILD_MERGE") == nullptr;
                 if(mergeChildMotions) {
                     if(node.nodeType == 3) {
-                        appendChildEntriesAtCurrentNode(node.getChildPlayer(),
-                                                        node.priorDraw != 0,
-                                                        node);
+                        appendChildEntriesAtCurrentNode(
+                            node.getChildPlayer(), node.priorDraw != 0, node);
                     } else if(node.nodeType == 4) {
                         const int particleCount = node.getParticleCount();
                         for(int pi = 0; pi < particleCount; ++pi) {
@@ -647,6 +648,21 @@ namespace motion {
                 entry.meshType = node.meshType;
                 entry.meshDivX = node.meshDivX;
                 entry.meshDivY = node.meshDivY;
+                // 参考 sdl3 emotenode::progress（emotefile.cpp:1359-1414、
+                // 1526-1568）：到底是网格变形还是仿射四边形，由当前帧有没有
+                // 贝塞尔控制点（`mesh.bp`，sdl3 的 frame->hasbp → isNeedBp）
+                // 决定，PSB 的 `meshTransform` 只是能力上限。本移植在网格几何
+                // 不可用（无控制点 / 网格未细分）时仍保留 meshType=1|2，三个
+                // 拷贝分支便全不满足、copied=false、item 被 skipCopy 掉：图层
+                // SetVisible(true) 但位图为空。这正是 face_mouth、
+                // face_eyebrow_l/r、face_nose、face_eye_mabuta_l/r 在框正确、
+                // renderable=1 的情况下仍不显示的原因。回退成仿射四边形
+                // （corners 已按顶点/包围盒填好）与该帧的 sdl3 行为一致。
+                if(entry.meshType != 0 &&
+                   (node.meshControlPoints.empty() || entry.meshDivX < 2 ||
+                    entry.meshDivY < 2)) {
+                    entry.meshType = 0;
+                }
             }
 
             bool havePaintBox = false;
@@ -682,6 +698,15 @@ namespace motion {
                 const auto p1 = transformPoint(node.bounds[2], node.bounds[1]);
                 const auto p2 = transformPoint(node.bounds[2], node.bounds[3]);
                 const auto p3 = transformPoint(node.bounds[0], node.bounds[3]);
+                // AffineCopy 只消费 corners，所以包围盒回退必须同时填
+                // corners；否则四点退化为全 0，图层 SetVisible(true) 但位图
+                // 留空。
+                entry.corners = {
+                    static_cast<float>(p0.x), static_cast<float>(p0.y),
+                    static_cast<float>(p1.x), static_cast<float>(p1.y),
+                    static_cast<float>(p2.x), static_cast<float>(p2.y),
+                    static_cast<float>(p3.x), static_cast<float>(p3.y)
+                };
                 entry.paintBox = {
                     static_cast<float>(std::floor(
                         std::min(std::min(p0.x, p1.x), std::min(p2.x, p3.x)))),
