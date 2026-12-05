@@ -24,11 +24,13 @@
 
 namespace TJS {
 
-    void TVPTraceDispatchCall(const tjs_char *member, tjs_int numparams, tTJSVariant **param);
+    void TVPTraceDispatchCall(const tjs_char *member, tjs_int numparams,
+                              tTJSVariant **param);
 
     namespace {
-        // 与 tools/reference-exe/frida 的插件分派探针对齐：KRKR2_TRACE_DISPATCH=<文件>
-        // 时逐行记录 {"t":"dispatch_call","member":...,"numparams":N,"vts":[...]}。
+        // 与 tools/reference-exe/frida
+        // 的插件分派探针对齐：KRKR2_TRACE_DISPATCH=<文件> 时逐行记录
+        // {"t":"dispatch_call","member":...,"numparams":N,"vts":[...]}。
         class tTVPDispatchTrace {
         public:
             tTVPDispatchTrace() {
@@ -49,11 +51,13 @@ namespace TJS {
                 std::lock_guard<std::mutex> lock(mutex_);
                 std::fputs("{\"t\":\"dispatch_call\",\"member\":\"", fp_);
                 writeEscaped(toUtf8(member));
-                std::fprintf(fp_, "\",\"numparams\":%d,\"vts\":[", (int)numparams);
+                std::fprintf(fp_, "\",\"numparams\":%d,\"vts\":[",
+                             (int)numparams);
                 const tjs_int limit =
                     numparams > 0 && numparams < 32 ? numparams : 0;
                 for(tjs_int i = 0; i < limit; i++) {
-                    const int vt = param && param[i] ? (int)param[i]->Type() : -1;
+                    const int vt =
+                        param && param[i] ? (int)param[i]->Type() : -1;
                     std::fprintf(fp_, "%s%d", i ? "," : "", vt);
                 }
                 std::fputs("]}\n", fp_);
@@ -84,11 +88,21 @@ namespace TJS {
             void writeEscaped(const std::string &text) {
                 for(unsigned char ch : text) {
                     switch(ch) {
-                        case '"': std::fputs("\\\"", fp_); break;
-                        case '\\': std::fputs("\\\\", fp_); break;
-                        case '\n': std::fputs("\\n", fp_); break;
-                        case '\r': std::fputs("\\r", fp_); break;
-                        case '\t': std::fputs("\\t", fp_); break;
+                        case '"':
+                            std::fputs("\\\"", fp_);
+                            break;
+                        case '\\':
+                            std::fputs("\\\\", fp_);
+                            break;
+                        case '\n':
+                            std::fputs("\\n", fp_);
+                            break;
+                        case '\r':
+                            std::fputs("\\r", fp_);
+                            break;
+                        case '\t':
+                            std::fputs("\\t", fp_);
+                            break;
                         default:
                             if(ch < 0x20)
                                 std::fprintf(fp_, "\\u%04x", ch);
