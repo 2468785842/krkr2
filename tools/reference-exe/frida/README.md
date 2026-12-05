@@ -348,6 +348,33 @@ plugin_call   495 次调用（另有 495 条返回码）
 仓库内（`cpp/core/plugin`、`cpp/core/tjs2`），加一个同样的 `KRKR2_TRACE_DISPATCH`
 即可产出可比 JSONL，然后用与 `tjsdiff.py` 相同的思路比对
 （成员名 + 参数个数 + 参数 vt 序列）。
+### 分派调用对比（当前口径）
+
+候选侧探针：`KRKR2_TRACE_DISPATCH=<文件>` 时，在 `tTJSCustomObject::FuncCall`
+（`cpp/core/tjs2/tjsObject.cpp`，成员名非空的路径）写出
+`{"t":"dispatch_call","member":...,"numparams":N,"vts":[...]}`。
+
+同一份游戏（sabbat-extract-1，headless 120 帧）两侧实测：
+
+| | 不同成员数 | 带名调用数 |
+|---|---|---|
+| 原版（钩已知类/方法对象的 FuncCall） | 14 | 1201 |
+| krkr2（钩核心 custom-object 分派） | 905 | 46214 |
+
+- **原版的 14 个成员全部出现在候选侧**（交集 14，只缺 0）：
+  `Dictionary`、`Array`、`getTickCount`、`execStorage`、`isExistentStorage`、
+  `link`、`getPlacedPath`、`getArgument`、`AsyncTrigger`、`createAppLock`、
+  `evalStorage`、`RegExp`、`setDefaultAheads`、`Timer`。
+- 候选侧多出 891 个成员，是因为探针埋点位置不同：krkr2 挂在核心对象分派上，
+  能看到全部成员调用；原版只挂了我们已知的类对象/方法对象，覆盖面窄得多。
+
+**所以这个口径只能证明"原版用到的成员候选都有"，还不能反向证明"候选多的就对"。**
+要对齐，二选一：
+1. 原版也挂核心 `tTJSCustomObject::FuncCall` 的等价位置（引擎里 custom object 的
+   实现地址需要先定位）；
+2. 候选侧把探针收窄到插件类的方法（按注册面得到的类/方法名过滤）。
+
+在收窄之前，"多出来的成员"只能作为线索，不能判定为差异。
 ## 插件 I/O 差分
 
 插件 DLL 只导出 `V2Link` / `V2Unlink`（别名 `_V2Link@4` / `_V2Unlink@0`），方法级调用
