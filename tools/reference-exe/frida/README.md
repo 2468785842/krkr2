@@ -378,6 +378,21 @@ plugin_call   495 次调用（另有 495 条返回码）
   4722 次（32 个方法）。
 - **缺口只有一个**：`callLabel`——原版调用过 1 次，候选侧从未调用。
 
+`callLabel` 的追查（暂未定性为缺陷）：它是 KAG conductor 的方法
+（`data/system/MainWindow.tjs:5874` 的 `conductor.callLabel(label)`，原版出现在
+`loadScenario` 之后）。候选侧用 RPC 推进到更远处再抓：
+
+| 候选推进方式 | 帧数 | loadScenario | goToLabel | callLabel |
+|---|---|---|---|---|
+| 只 step | 120 | 有 | 无 | 0 |
+| 3 次点击 | 540 | 有 | 无 | 0 |
+| 4 次回车/空格 | 660 | 20 | 2 | 0 |
+
+候选确实在推进（画面从 ATTENTION 变成 YuzuSoft logo），也能调到 `loadScenario`、
+`goToLabel`，但始终没有 `callLabel`。所以这不是"卡在 ATTENTION"，而是**两次运行停在
+不同流程位置**——原版那次已经进入场景执行。要判定是否真为差异，需要把两侧驱动到
+同一画面（例如标题）再比一次。
+
 ```sh
 python tools/reference-exe/frida/dispatchdiff.py \
   --original out/plugin_io_orig.jsonl --candidate out/dispatch_cand.jsonl \
