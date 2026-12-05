@@ -43,7 +43,9 @@ try {
             var expected = colors[i];
             // Existing software PerspectiveAlphaBlend_a converts straight RGB
             // with alpha/256 before blending: even alpha=255 truncates a byte.
-            if(name == "perspective" && System.getArgument("-imageops-renderer") == "software")
+            // The repro marks the renderer in a file; the engine has no
+            // -imageops-renderer switch.
+            if(name == "perspective" && Storages.isExistentStorage(System.exePath + "imageops-renderer-software.txt"))
                 expected = ((((expected >> 16) * 255 >> 8) << 16) |
                     (((((expected >> 8) & 255) * 255) >> 8) << 8) |
                     (((expected & 255) * 255) >> 8));

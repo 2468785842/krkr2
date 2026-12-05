@@ -177,7 +177,9 @@ def run(engine, destination, seconds=60, capture=False, profiles=False, renderer
         if capture:
             (root / "interaction-fixture.json").write_text('{"fixture":"imageops"}')
         # renderer 走 Kirikiroid2Preference.json 与 --set；引擎没有
-        # -imageops-renderer / -render-storage-probe / -ui-contract-driver 这些开关。
+        # -imageops-renderer / -render-storage-probe / -ui-contract-driver 这些开关，
+        # fixture 只能靠标记文件得知本次用的是哪个渲染器。
+        (root / f"imageops-renderer-{renderer}.txt").write_text(renderer + "\n", encoding="utf-8")
         command = [str(engine), "--game=" + str(root)]
         command.extend(f"--set={key}={value}" for key, value in cli_settings.items())
         report = {"engine": str(engine), "engine_sha256": digest(engine), "script_sha256": digest(root / "startup.tjs"),
