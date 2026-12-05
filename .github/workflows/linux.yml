@@ -55,5 +55,5 @@ jobs:
 
   build:
     needs: test
-    uses: ./.github/workflows/build/linux.yml
+    uses: ./.github/workflows/build-linux.yml
     secrets: inherit

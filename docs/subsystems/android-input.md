@@ -73,7 +73,7 @@ ABI 由拆包规则统一选择，不与 ndk.abiFilters 重复配置。单 ABI �
 默认双 ABI 保留两份拆包和通用 APK。Android 本身不构建桌面 Catch2/命令行工具，
 CMake 显式关闭对应开关；PSD 和其余默认运行时功能保持开启。
 
-该模式由 `build.yml` 的 `android` job 执行（由 `android.yml` 的 `format-check` → `build` 调用，也可按上面的命令手动运行），
+该模式由 `build-android.yml` 的 `android` job 执行（由 `android.yml` 的 `format-check` → `build` 调用，也可按上面的命令手动运行），
 先配置完整原生依赖，再按 ABI 矩阵组装 Debug APK。
 使用既有 SDK、NDK 28 和 vcpkg 基线，以文件缓存保存已完成的依赖，不要求 NuGet 或临时发布签名。
 每轮缓存另存运行身份，以免一次失败保存的空缓存永久挡住后续更新。

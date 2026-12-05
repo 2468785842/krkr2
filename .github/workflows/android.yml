@@ -48,5 +48,5 @@ jobs:
 
   build:
     needs: format-check
-    uses: ./.github/workflows/build/android.yml
+    uses: ./.github/workflows/build-android.yml
     secrets: inherit

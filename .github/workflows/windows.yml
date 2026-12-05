@@ -55,5 +55,5 @@ jobs:
 
   build:
     needs: test
-    uses: ./.github/workflows/build/windows.yml
+    uses: ./.github/workflows/build-windows.yml
     secrets: inherit

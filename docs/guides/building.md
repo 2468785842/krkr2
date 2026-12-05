@@ -40,8 +40,8 @@ Windows 应用使用 `Windows Debug Config/Build` 或 `Windows Release Config/Bu
 显式传入 `-DVCPKG_MANIFEST_INSTALL=OFF` 仍可用于已准备好 SDK 的特殊验证，
 此时新增的 nlohmann-json 等不会自动安装，缺包不能靠设置查找路径代替安装。
 
-复用旧输出目录时，资源同步按当前资源清单清理不在清单内的文件，
-并移除空目录；清单外的自定义文件保留。发布包名称统一为 `krkr2-<平台>-<架构>`。
+复用旧输出目录时，资源同步只按当前资源清单清理不在清单内的文件，
+清单外的自定义文件与空目录均保留。发布包名称统一为 `krkr2-<平台>-<架构>`。
 
 若全新环境报 `find_package(FFMPEG)` 找不到包，先检查是否设置了 `VCPKG_ROOT` 或显式指定
 `CMAKE_TOOLCHAIN_FILE`，并保持 `VCPKG_MANIFEST_INSTALL=ON`（默认）。未接入 vcpkg 时，
@@ -49,7 +49,7 @@ CMake 只查找依赖，不会根据本仓库清单自动安装。仅安装 `ffm
 本项目使用 `vcpkg/ports/ffmpeg` 中的 FFmpeg 3.3.9 与配套补丁/查找模块，应按清单构建，
 不要直接替换为系统最新版的头文件和库。Linux 还需要 Yasm、Bison、Autoconf/Automake、
 Libtool 和窗口系统开发文件；系统依赖清单写在 `.github/actions/setup-toolchain/action.yml`，
-由 `.github/workflows/build/` 与 `.github/workflows/tests.yml` 共用。
+由 `.github/workflows/build-<平台>.yml` 与 `.github/workflows/tests.yml` 共用。
 
 macOS 的 `.app` 资源布局、Metal 呈现和 AppKit 接线见 [macOS 桌面宿主](../subsystems/macos-sdl3.md)。
 
@@ -161,7 +161,8 @@ Linux CI 的原生窗口/对话框 X11 验收脚本（切焦、XTest 虚拟键�
 桌面 CI 按平台拆成四个入口：`linux.yml`、`windows.yml`、`macos.yml`、`android.yml`，
 每个都在自己的提交里按顺序执行 `format-check` → `test` → `build`，徽章因此能反映单平台状态
 （GitHub 与 shields 都不支持只引用某个 job 的徽章，`workflow_call` 调用也不会产生独立 run，
-所以平台必须各自触发）。测试与构建步骤分别复用在 `tests.yml` 和 `build.yml` 里：
+所以平台必须各自触发）。测试与构建步骤分别复用在 `tests.yml` 和 `build-<平台>.yml` 里
+（四个平台构建各占一个顶层文件，GitHub 不支持子目录里的可复用工作流）：
 Linux/Windows/macOS 的 `test` 跑 CTest 与脚本验收（Windows 另含原生窗口探针），`build` 只构建和打包、
 不跑任何测试；Android 只有 `format-check` → `build`。
 整套流程可手动触发，例如 `gh workflow run macos.yml --ref dev`；只想跑某一阶段时用

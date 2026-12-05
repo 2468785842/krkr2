@@ -55,5 +55,5 @@ jobs:
 
   build:
     needs: test
-    uses: ./.github/workflows/build/macos.yml
+    uses: ./.github/workflows/build-macos.yml
     secrets: inherit
