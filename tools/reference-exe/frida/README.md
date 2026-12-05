@@ -368,13 +368,21 @@ plugin_call   495 次调用（另有 495 条返回码）
 - 候选侧多出 891 个成员，是因为探针埋点位置不同：krkr2 挂在核心对象分派上，
   能看到全部成员调用；原版只挂了我们已知的类对象/方法对象，覆盖面窄得多。
 
-**所以这个口径只能证明"原版用到的成员候选都有"，还不能反向证明"候选多的就对"。**
-要对齐，二选一：
-1. 原版也挂核心 `tTJSCustomObject::FuncCall` 的等价位置（引擎里 custom object 的
-   实现地址需要先定位）；
-2. 候选侧把探针收窄到插件类的方法（按注册面得到的类/方法名过滤）。
+**已按"注册面方法名"收窄（`dispatchdiff.py`）**：
 
-在收窄之前，"多出来的成员"只能作为线索，不能判定为差异。
+- 顺手修了两个问题：方法对象里回调指针在 **+12**（`vtable(0) + ?(4) + 计数(8) + Proc(12)`，
+  用 `CSVParser.finalize=0x745be100`、`init=0x745b6ce0` 两个样本核对）；
+  `plugin_call` 与 `dispatch_call` 原来共用一个计数器，3985 次分派把配额吃光，
+  导致插件调用只剩 15 条——拆成两个计数器后恢复。
+- 实测：注册面 486 个方法；原版 304 次带名调用（11 个方法）；候选命中插件方法名
+  4722 次（32 个方法）。
+- **缺口只有一个**：`callLabel`——原版调用过 1 次，候选侧从未调用。
+
+```sh
+python tools/reference-exe/frida/dispatchdiff.py \
+  --original out/plugin_io_orig.jsonl --candidate out/dispatch_cand.jsonl \
+  --out out/dispatch_diff.json
+```
 ## 插件 I/O 差分
 
 插件 DLL 只导出 `V2Link` / `V2Unlink`（别名 `_V2Link@4` / `_V2Unlink@0`），方法级调用

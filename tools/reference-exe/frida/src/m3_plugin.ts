@@ -23,7 +23,9 @@ const callbackByObj = new Map<string, string>();
 const nameByCallback = new Map<string, string>();
 const attachedCallbacks = new Set<string>();
 let callCount = 0;
+let dispatchCount = 0;
 const CALL_LOG_LIMIT = 4000;
+const DISPATCH_LOG_LIMIT = 20000;
 
 function wstr(p: NativePointer | null): string | null {
   if (p === null || p.isNull()) return null;
@@ -134,13 +136,23 @@ onExporterReady((exporter) => {
           const cb = callbackByObj.get(methodObj.toString());
           if (cb !== undefined) nameByCallback.set(cb, memberName);
         }
+        let head = '';
+        try {
+          const buf = methodObj.readByteArray(16);
+          if (buf !== null) {
+            head = Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join(' ');
+          }
+        } catch {
+          head = '';
+        }
         emit({
           t: 'plugin_method',
           className: className,
           method: memberName,
           type: type,
           flags: flags,
-          methodObj: methodObj.toString()
+          methodObj: methodObj.toString(),
+          head: head
         });
       }
     });
@@ -165,8 +177,8 @@ function hookDispatch(obj: NativePointer, label: string): void {
     emit({ t: 'dispatch_hooked', label: label, obj: obj.toString(), funcCall: key });
     Interceptor.attach(fc, {
       onEnter(args) {
-        if (callCount >= CALL_LOG_LIMIT) return;
-        callCount++;
+        if (dispatchCount >= DISPATCH_LOG_LIMIT) return;
+        dispatchCount++;
         const member = args[2].isNull() ? null : args[2].readUtf16String();
         const numparams = args[5].toInt32();
         const params = args[6];
