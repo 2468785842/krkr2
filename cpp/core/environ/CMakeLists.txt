@@ -13,6 +13,7 @@ add_library(${PROJECT_NAME} STATIC
     Application.cpp
     EnvironFileBackendInit.cpp
     DialogBackend.cpp
+    ClipboardBackend.cpp
     DetectCPU.cpp
     XP3ArchiveRepack.cpp
     HostPaths.cpp

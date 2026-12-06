@@ -13,6 +13,7 @@
 #include "ConfigManager/PreferenceDefaults.h"
 #include "ConfigManager/PreferenceStorage.h"
 #include "DialogBackend.h"
+#include "ClipboardBackend.h"
 #include "EventIntf.h"
 #include "HostFrame.h"
 #include "FrameStep.h"
@@ -1937,6 +1938,7 @@ namespace krkr::sdl {
             try {
                 TVPMainThreadID = std::this_thread::get_id();
                 TVPInitNativeDialogBackend();
+                TVPInitNativeClipboardBackend();
                 LocaleConfigManager::GetInstance()->Initialize(
                     TVPGetCurrentLanguage());
                 TVPApplyRuntimePreferenceDefaults(
