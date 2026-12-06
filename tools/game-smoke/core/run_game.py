@@ -57,11 +57,17 @@ def declared_archives(manifest):
     return [archive["path"] for archive in manifest.get("archives", [])]
 
 
-def prepare_copy(source, destination, archives=()):
+def declared_copy_dirs(manifest):
+    return list(manifest.get("copy_dirs", []))
+
+
+def prepare_copy(source, destination, archives=(), copy_dirs=()):
     """复制成独立副本；已有目录不复用。
 
-    顶层有 XP3 的安装目录只复制归档与 patch.tjs；解包目录（没有 XP3）整树复制并
-    排除 savedata/，因为引擎会把存档写进 --game 指向的目录。
+    顶层有 XP3 的安装目录只复制归档、patch.tjs 与 manifest 声明的子目录；解包目录
+    （没有 XP3）整树复制并排除 savedata/，因为引擎会把存档写进 --game 指向的目录。
+    `copy_dirs` 用于必须随副本携带的插件目录（KAG 的 CanLoadPlugin 按文件是否
+    存在决定是否加载 motion.tjs，缺 plugin/ 时 E-mote 立绘会走图片路径而消失）。
     """
     source = source.resolve()
     destination = destination.resolve()
@@ -78,7 +84,13 @@ def prepare_copy(source, destination, archives=()):
                 shutil.copy2(path, target)
                 files.append({"name": path.name, "size": target.stat().st_size,
                               "sha256": sha256(target)})
-        payload.update({"mode": "archives", "files": files})
+        for name in copy_dirs:
+            path = source / name
+            if not path.is_dir():
+                raise SystemExit(f"manifest copy_dirs 指向的目录不存在：{path}")
+            shutil.copytree(path, destination / name)
+        payload.update({"mode": "archives", "files": files,
+                        "copy_dirs": list(copy_dirs)})
         count = len(files)
     else:
         if not any(source.iterdir()):
@@ -138,7 +150,8 @@ def run_diff(args, manifest, steps, source, output_dir, left_results, left_engin
     right_root = diff_dir / "games" / manifest.get("game_dir", args.game)
     if right_root.exists():
         shutil.rmtree(right_root)
-    right_root, count = prepare_copy(source, right_root, declared_archives(manifest))
+    right_root, count = prepare_copy(source, right_root, declared_archives(manifest),
+                                     declared_copy_dirs(manifest))
     print(f"diff: prepared {count} file(s) in {right_root}")
     archives, proceed = check_archives(right_root, manifest, args.unstrict_archives)
     if not proceed:
@@ -218,7 +231,8 @@ def main():
             return 2
         shutil.rmtree(root)
     if not root.is_dir():
-        root, count = prepare_copy(source, root, declared_archives(manifest))
+        root, count = prepare_copy(source, root, declared_archives(manifest),
+                               declared_copy_dirs(manifest))
         print(f"prepared {count} file(s) in {root}")
     elif not is_private_copy(root):
         print(f"refused: {root} 已存在但不是副本（缺 {PRIVATE_COPY_MARKER}）；"

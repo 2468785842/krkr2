@@ -1,5 +1,6 @@
 #include "TVPLogLevelConfig.h"
 
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -116,10 +117,8 @@ namespace {
         return config.defaultMin;
     }
 
-    void applySpdlogLoggerLevel(const char *name) {
-        auto logger = spdlog::get(name);
-        if(!logger)
-            return;
+    void applyLevelToLogger(const std::shared_ptr<spdlog::logger> &logger) {
+        const char *name = logger->name().c_str();
         if(isCategoryDisabled(name)) {
             logger->set_level(spdlog::level::off);
             return;
@@ -127,12 +126,18 @@ namespace {
         logger->set_level(toSpdlogLevel(minLevelForCategory(name)));
     }
 
+    void applySpdlogLoggerLevel(const char *name) {
+        auto logger = spdlog::get(name);
+        if(!logger)
+            return;
+        applyLevelToLogger(logger);
+    }
+
     void applySpdlogLevels() {
-        static const char *kKnownLoggers[] = {
-            "core", "tjs2", "plugin", "engine", "exception", "xp3",
-        };
-        for(const char *name : kKnownLoggers)
-            applySpdlogLoggerLevel(name);
+        // apply_all 持有 spdlog 注册表锁，回调里不能再调 spdlog::get。
+        spdlog::apply_all([](const std::shared_ptr<spdlog::logger> &logger) {
+            applyLevelToLogger(logger);
+        });
         const auto &config = filterConfig();
         for(const auto &entry : config.categoryLevels)
             applySpdlogLoggerLevel(entry.first.c_str());

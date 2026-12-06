@@ -1,7 +1,6 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
-#include <uchardet.h>
 #include <zlib.h>
 #include <optional>
 
@@ -16,53 +15,7 @@
 #include "tjsError.h"
 #include "CharacterSet.h"
 #include "BinaryStream.h"
-
-static std::string G_DefaultReadEncoding = "UTF-8";
-static bool G_ReadEncodingForced = false;
-
-std::string checkTextEncoding(const void *buf, size_t size,
-                              std::uint8_t &bomSize) {
-    auto raw = static_cast<const unsigned char *>(buf);
-    std::string encoding;
-    // --- 检查 BOM ---
-    if(size >= 2 && raw[0] == 0xFF && raw[1] == 0xFE) {
-        // UTF-16LE BOM
-        bomSize = 2;
-        encoding = "UTF-16LE";
-    } else if(size >= 2 && raw[0] == 0xFE && raw[1] == 0xFF) {
-        // UTF-16BE BOM
-        bomSize = 2;
-        encoding = "UTF-16BE";
-    } else if(size >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF) {
-        // UTF-8 BOM
-        bomSize = 3;
-        encoding = "UTF-8";
-    } else if(size >= 4 && raw[0] == 0xFF && raw[1] == 0xFE && raw[2] == 0x00 &&
-              raw[3] == 0x00) {
-        // UTF-32LE BOM
-        bomSize = 4;
-        encoding = "UTF-32LE";
-    } else if(size >= 4 && raw[0] == 0x00 && raw[1] == 0x00 && raw[2] == 0xFE &&
-              raw[3] == 0xFF) {
-        // UTF-32BE BOM
-        bomSize = 4;
-        encoding = "UTF-32BE";
-    } else {
-        // ---------- 普通文本：用 uchardet 检测编码 ----------
-        uchardet_t ud = uchardet_new();
-        uchardet_handle_data(ud, reinterpret_cast<const char *>(raw), size);
-        uchardet_data_end(ud);
-        encoding = uchardet_get_charset(ud);
-        uchardet_delete(ud);
-        if(encoding == "SHIFT_JIS") {
-            encoding = "cp932";
-        } else if(encoding == "WINDOWS-1252") {
-            encoding = "ASCII";
-        }
-    }
-
-    return encoding;
-}
+#include "TextEncoding.h"
 
 /*
  *  note: encryption of mode 0 or 1 ( simple crypt ) does never
@@ -153,22 +106,20 @@ public:
             }
             TVPThrowExceptionMessage(TVPUnsupportedCipherMode, name);
         }
-        std::uint8_t bomSize = 0;
-        std::string encoding = checkTextEncoding(raw.data(), size, bomSize);
+        const TVPTextEncodingResult detected =
+            TVPDetectTextEncoding(raw.data(), size);
+        const std::uint8_t bomSize = detected.bomSize;
+        const std::string &encoding = detected.charset;
+        if(detected.confident)
+            G_CoreLog.debug("text encoding {} for {}", encoding,
+                            name.AsStdString());
+        else
+            G_CoreLog.warn("text encoding guessed as {} for {} ({} bytes)",
+                           encoding, name.AsStdString(), size);
         raw.erase(raw.begin(), raw.begin() + bomSize);
         size = raw.size();
         if(size == 0)
             return;
-
-        // A byte-order mark is an explicit statement by the file itself and
-        // outranks both -readencoding and the fallback default.
-        if(encoding.empty() || (G_ReadEncodingForced && bomSize == 0))
-            encoding = G_DefaultReadEncoding; // 默认回退 / -readencoding 指定
-
-        if(encoding == "ASCII") {
-            _buffer.assign(raw.data(), raw.data() + size);
-            return;
-        }
 
         if(encoding == "UTF-8") {
             _buffer = boost::locale::conv::utf_to_utf<char16_t>(
@@ -449,21 +400,24 @@ void TVPSetDefaultReadEncoding(const ttstr &encoding) {
     codestr.ToLowerCase();
     if(codestr == TJS_W("sjis") || codestr == TJS_W("shiftjis") ||
        codestr == TJS_W("shift_jis") || codestr == TJS_W("shift-jis")) {
-        G_DefaultReadEncoding = "cp932";
+        TVPSetDefaultTextEncoding("cp932");
     } else if(codestr == TJS_W("utf8") || codestr == TJS_W("utf-8")) {
-        G_DefaultReadEncoding = "UTF-8";
+        TVPSetDefaultTextEncoding("UTF-8");
     } else {
-        G_DefaultReadEncoding = encoding.AsStdString();
+        TVPSetDefaultTextEncoding(encoding.AsStdString());
     }
 }
 
 //---------------------------------------------------------------------------
 void TVPForceReadEncoding(const ttstr &encoding) {
     TVPSetDefaultReadEncoding(encoding);
-    G_ReadEncodingForced = true;
+    TVPSetForcedTextEncoding(TVPDefaultTextEncoding());
 }
 
 //---------------------------------------------------------------------------
 const tjs_char *TVPGetDefaultReadEncoding() {
-    return ttstr{ G_DefaultReadEncoding }.c_str();
+    // 脚本属性 getter 直接拿返回的指针，不能指向临时对象。
+    static ttstr cached;
+    cached = ttstr{ TVPDefaultTextEncoding() };
+    return cached.c_str();
 }

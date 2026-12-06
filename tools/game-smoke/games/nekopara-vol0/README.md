@@ -2,8 +2,13 @@
 
 只放数据，不放游戏文件、截图或对白：
 
-- `manifest.json`：识别版本用的归档哈希（`data.xp3`、`patch.xp3`）与预期引擎/分辨率。
+- `manifest.json`：识别版本用的归档哈希（`data.xp3`、`patch.xp3`）、预期引擎/分辨率，
+  以及 `copy_dirs: ["plugin"]`。
 - `steps.json`：启动后进入正篇首场景的输入序列与一个区域哈希检查点。
+
+`plugin/` 必须随副本复制：KAG 的 `CanLoadPlugin("emoteplayer.dll")` 按文件是否存在判定，
+缺该目录时 `motion.tjs` 不加载，`.psb` 会被当成普通图片读取并失败，立绘层为空。
+`run_game.py` 依据 manifest 的 `copy_dirs` 复制它。
 
 运行（Python 3.11+；`prepare` 需要 `hashlib.file_digest`）。**必须先准备独立副本**：
 引擎会把 `savedata/` 写进游戏目录，不能对着原始安装跑。
@@ -42,7 +47,7 @@ python tools/game-smoke/core/run_steps.py nekopara-vol0 --engine <krkr2> \
 - `checkpoint.hash`（`opening-room`）2026-12-06 在 **Windows Debug + 软件渲染**、干净副本上重采
   （原值采自 macOS Debug，两侧字节不同：区域是纯背景，属平台/构建差异），两次独立运行一致；
   换平台、换构建或换渲染后端时先置回 `null` 重采。
-- 干净副本默认走英文（游戏内 `datasu.ksd` 里没有语言设置），首场景**只有背景/对白/快捷菜单，
-  没有立绘**；带日文设置的存档下同一场景会显示ショコラ・バニラ立绘。两者差异未定位，
-  不要用这组步骤判断立绘是否正常。
+- 带 `plugin/` 的副本在首场景就会显示ショコラ・バニラ立绘（423 层、232 个渲染项）；
+  当前立绘尺寸/位置/动画的调查记录见
+  [2026-12-06 note](../../../../.agents/notes/proposed/game-compat/2026-12-06-nekopara-motion-runtime.md)。
 - 完整的立绘需要在 `emote.xp3` 存在时才有；本 manifest 未登记它的哈希。

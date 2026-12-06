@@ -8,6 +8,7 @@ set(BASE_SOURCE_FILES
     ${BASE_PATH}/BinaryStream.cpp
     ${BASE_PATH}/CharacterSet.cpp
     ${BASE_PATH}/SystemIntf.cpp
+    ${BASE_PATH}/TextEncoding.cpp
     ${BASE_PATH}/TextStream.cpp
 
     ${BASE_PATH}/impl/FileSelector.cpp
@@ -20,7 +21,9 @@ set(BASE_SOURCE_FILES
 )
 
 add_library(${PROJECT_NAME} STATIC ${BASE_SOURCE_FILES})
-target_link_libraries(${PROJECT_NAME} PRIVATE core_input)
+target_link_libraries(${PROJECT_NAME} PRIVATE
+    core_input
+)
 target_include_directories(${PROJECT_NAME} PUBLIC ${KRKR2_CORE_API_INCLUDE_DIRS})
 # 域模块仅头文件依赖；链接在 krkr2core / environ 组合根完成（Phase 4 去环）
 target_include_directories(${PROJECT_NAME} PRIVATE
@@ -53,10 +56,4 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
     archive_tar
     core_io
     core_storage_engine
-)
-
-find_package(uchardet CONFIG REQUIRED)
-
-target_link_libraries(${PROJECT_NAME} PRIVATE
-    uchardet::libuchardet
 )

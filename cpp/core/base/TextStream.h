@@ -6,9 +6,6 @@ iTJSTextReadStream *TVPCreateTextStreamForRead(const ttstr &name,
 iTJSTextWriteStream *TVPCreateTextStreamForWrite(const ttstr &name,
                                                  const ttstr &mode);
 
-std::string checkTextEncoding(const void *buf, size_t size,
-                              std::uint8_t &bomSize);
-
 void TVPSetDefaultReadEncoding(const ttstr &encoding);
 
 // -readencoding=<name>: the encoding is part of the game's configuration, so

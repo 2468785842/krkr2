@@ -18,6 +18,9 @@ struct TVPLoggingOptions {
 // Scan argv for -loglevel / --loglevel (returns nullptr if absent).
 const char *TVPExtractLogLevelFromArgv(int argc, char **argv);
 
+// 默认日志行模式；TVPLogFormatter 在无法上色时输出与之逐字节相同的纯文本。
+const char *TVPDefaultLogPattern();
+
 // Create a named spdlog logger if it does not exist yet (also called lazily
 // from SpdlogSink on first log for custom categories).
 void TVPEnsureSpdlogLogger(const char *name);

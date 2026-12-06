@@ -364,10 +364,6 @@ namespace motion {
             entries.insert(entries.end(),
                            std::make_move_iterator(childEntries.begin()),
                            std::make_move_iterator(childEntries.end()));
-            G_PluginLog.debug(
-                "appendPreparedRenderItems: merged {} child render items "
-                "(foreign nodeIndex space; 参考 sdl3 子 motion 独立渲染上下文)",
-                childEntries.size());
             if(auto *agg = detail::motionDebugAggregate()) {
                 const auto &childAcc = child->_runtime->nodes.empty()
                     ? detail::MotionNode::AccumulatedState{}

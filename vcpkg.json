@@ -62,7 +62,6 @@
           "name": "opusfile",
           "default-features": false
         },
-        "uchardet",
         "unrar",
         {
           "name": "vcpkg-cmake",

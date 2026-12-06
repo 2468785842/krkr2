@@ -23,12 +23,14 @@ set(KRKR2_TEST_DIRS_platform
 )
 set(KRKR2_TEST_DIRS_full
     core/archive
+    core/base
     core/environ/config_manager
     core/environ/launch
     core/environ/resources
     core/event
     core/imageops
     core/input
+    core/log
     core/movie
     core/tjs2
     core/visual

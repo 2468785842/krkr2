@@ -66,10 +66,11 @@ python tools/trace/headless_probe.py --engine <krkr2> --output-dir out/headless
 { "id": "example", "seed": 0, "engine_args": ["-readencoding=Shift_JIS", "--set", "renderer=software"], "steps": [] }
 ```
 
-不写也通常没问题：脚本编码由引擎按 BOM 或 uchardet 自动识别。但自动识别不是每个素材都准——
-`sabbat` 的立绘定义文本被误判后，立绘图层照样建出来却画不出东西（`visible=true`、`hasImage=true`，
-画面里没有人物），显式传 `-readencoding=Shift_JIS` 才正常。这类比特位级别的症状要靠截图判断，
-不能只信图层树，所以怀疑编码时把该参数写进 `steps.json` 的 `engine_args` 固定下来。
+不写也通常没问题：脚本编码由引擎按 BOM 或[文本编码识别](../subsystems/text-encoding.md)
+的候选打分自动判断，判错时只记日志、不中断脚本。仍有素材被误判时再显式传
+`-readencoding=Shift_JIS` 整局固定编码。这类比特位级别的症状要靠截图判断，不能只信图层树
+（历史上 `sabbat` 的立绘定义文本被误判，图层照样建出来但画不出东西：`visible=true`、
+`hasImage=true`，画面里没有人物；换用确定性检测后不传参数也正常）。
 
 两条实测判据：`wait_layer`/`click_layer` 只认**可见**图层（游戏常在建树时就创建标题按钮，
 但转场结束前一直隐藏）；KAG 在 `[trans]` 期间**忽略点击**，所以 `wait_layer` 之后通常要加一个

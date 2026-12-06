@@ -453,7 +453,7 @@ namespace motion {
                 const auto localPts =
                     buildAffineTrianglePoints(item.localCorners, 0.0f, 0.0f);
                 targetLayer->AffineCopy(localPts.data(), srcImage, sourceRect,
-                                        stNearest, _clearEnabled);
+                                        motionStretchType(), _clearEnabled);
 #if defined(KRKR2_WASMTIME_HEADLESS)
                 recordPostDrawCandidate(
                     targetLayerObject,
@@ -469,7 +469,8 @@ namespace motion {
                 if(item.meshType == 1) {
                     targetLayer->BezierPatchCopy(
                         localMeshPoints.data(), item.meshDivX, item.meshDivY,
-                        srcImage, sourceRect, stNearest, _clearEnabled);
+                        srcImage, sourceRect, motionStretchType(),
+                        _clearEnabled);
 #if defined(KRKR2_WASMTIME_HEADLESS)
                     recordPostDrawCandidate(
                         targetLayerObject,
@@ -479,7 +480,7 @@ namespace motion {
                 } else if(item.meshType == 2) {
                     targetLayer->MeshCopy(localMeshPoints.data(), item.meshDivX,
                                           item.meshDivY, srcImage, sourceRect,
-                                          stNearest, _clearEnabled);
+                                          motionStretchType(), _clearEnabled);
 #if defined(KRKR2_WASMTIME_HEADLESS)
                     recordPostDrawCandidate(
                         targetLayerObject,
@@ -562,7 +563,8 @@ namespace motion {
                 const auto localPts =
                     buildAffineTrianglePoints(item.corners, offsetX, offsetY);
                 candidateLayer->AffineCopy(localPts.data(), source.image,
-                                           sourceRect, stNearest, true);
+                                           sourceRect, motionStretchType(),
+                                           true);
                 recordPostDrawCandidate(candidateLayerObject,
                                         "Player::executeLayerRenderCommands."
                                         "accurateSla.item.afterAffineCopy");
@@ -577,7 +579,7 @@ namespace motion {
             if(item.meshType == 1) {
                 candidateLayer->BezierPatchCopy(
                     localMeshPoints.data(), item.meshDivX, item.meshDivY,
-                    source.image, sourceRect, stNearest, true);
+                    source.image, sourceRect, motionStretchType(), true);
                 recordPostDrawCandidate(
                     candidateLayerObject,
                     "Player::executeLayerRenderCommands.accurateSla.item."
@@ -587,7 +589,7 @@ namespace motion {
             if(item.meshType == 2) {
                 candidateLayer->MeshCopy(localMeshPoints.data(), item.meshDivX,
                                          item.meshDivY, source.image,
-                                         sourceRect, stNearest, true);
+                                         sourceRect, motionStretchType(), true);
                 recordPostDrawCandidate(candidateLayerObject,
                                         "Player::executeLayerRenderCommands."
                                         "accurateSla.item.afterMeshCopy");
@@ -937,7 +939,7 @@ namespace motion {
                                 executionMethod, item, renderLayer,
                                 std::shared_ptr<tTVPBaseBitmap>{},
                                 sourceArgObject, sourceArgLayer, sourceArgClass,
-                                blendMode, opa, stNearest);
+                                blendMode, opa, motionStretchType());
                         };
 #endif
                     if(item.meshType == 0) {
@@ -974,7 +976,7 @@ namespace motion {
                             callLayerOperateAffineLike_0x6C7440(
                                 layerClassObject, renderLayerObject,
                                 worldPts.data(), source.object, sourceRect,
-                                blendMode, opa, stNearest);
+                                blendMode, opa, motionStretchType());
                         if(TJS_FAILED(operateResult)) {
                             detail::logoChainTraceCheck(
                                 motionPath, "execute.directOperateAffine",
@@ -1023,7 +1025,8 @@ namespace motion {
                             renderLayer->OperateBezierPatch(
                                 worldMeshPoints.data(), item.meshDivX,
                                 item.meshDivY, source.image, sourceRect,
-                                blendMode, opa, stNearest, _clearEnabled);
+                                blendMode, opa, motionStretchType(),
+                                _clearEnabled);
 #if defined(KRKR2_WASMTIME_HEADLESS)
                             emitDirectProbe(
                                 "Player::executeLayerRenderCommands.direct."
@@ -1041,7 +1044,8 @@ namespace motion {
                             renderLayer->OperateMesh(
                                 worldMeshPoints.data(), item.meshDivX,
                                 item.meshDivY, source.image, sourceRect,
-                                blendMode, opa, stNearest, _clearEnabled);
+                                blendMode, opa, motionStretchType(),
+                                _clearEnabled);
 #if defined(KRKR2_WASMTIME_HEADLESS)
                             emitDirectProbe(
                                 "Player::executeLayerRenderCommands.direct."

@@ -574,7 +574,7 @@ XP3 归档层没有这套处理，于是把密文当脚本编译 → 失败。
 
 ### 改用 loose 工程后的第一次真差分
 
-候选侧改跑已解包的 `games-local/sabbat-loose`（无 `//!XP3FIRSTFILE!` 加密），
+候选侧改跑已解包的 `../../../games-local/sabbat`（无 `//!XP3FIRSTFILE!` 加密），
 krkr2 在 headless 下正常启动到标题（exit 0，`out/krkr2_loose2.out`）。
 
 观察边界对齐：原版探针钩的是 `TVPCreateIStream` / `TVPCreateTextStreamForRead`

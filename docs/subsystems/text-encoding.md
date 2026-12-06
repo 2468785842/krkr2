@@ -1,0 +1,50 @@
+# 文本编码识别
+
+文本流读入后由 `cpp/core/base/TextEncoding.cpp` 决定编码，`TextStream.cpp` 只负责按结果
+解码。引擎只认实际会用到的几种：UTF-8、UTF-16、UTF-32、cp932、gb18030、big5、euc-kr、
+windows-1252；不再依赖统计式检测库（`uchardet` 已从清单移除）。
+
+## 判定顺序
+
+1. **BOM**：UTF-32LE/BE（4 字节，最长优先，`FF FE 00 00` 不会被当成 UTF-16LE）、
+   UTF-8（3 字节）、UTF-16LE/BE（2 字节）。
+2. **`-readencoding=`**（`TVPForceReadEncoding`）：非 BOM 文件强制使用该编码；BOM 仍然优先。
+3. **无 BOM 的 UTF-16**：奇/偶字节的 NUL 分布明显偏向一侧时判 UTF-16LE/BE。
+4. **纯 ASCII**：按 UTF-8 处理（两者字节一致）。
+5. **严格 UTF-8**：整段校验通过才判 UTF-8，拒绝过长编码、代理区与超出 U+10FFFF。
+6. **候选打分**：cp932、gb18030、big5、euc-kr、windows-1252。
+
+候选先按 `boost::locale::conv::stop` 严格解码，任何非法序列直接淘汰；再对解出的文字打分：
+
+| 特征 | 分值 |
+|---|---:|
+| 假名（U+3040–U+30FF） | +10/字 |
+| 谚文（U+AC00–U+D7A3） | 常用音节 +9，其余 +1 |
+| 汉字（U+4E00–U+9FFF） | 常用字 +6，其余 +2 |
+| 西欧重音字母（U+00C0–U+024F） | +3/字 |
+| 控制字符、DEL、私用区 | −40/字 |
+
+简体/繁体各有一张常用字差集表（如 这/這、个/個、说/說），命中时给对应候选再加分。
+最高分领先次高分至少 8 分才算"可信"，并把该编码记为进程默认；后续文件打分时默认编码 +4，
+避免"大段 ASCII + 少量日文"的小文件在 cp932 与 gb18030 之间摇摆。
+
+二进制内容、全部候选失败或分差不足时退回默认编码（初始 UTF-8），`TextStream.cpp` 用
+warn 记录；正常判定只在 debug 级别记录文件名与编码。
+
+## 与脚本、命令行
+
+- `Scripts.textEncoding` 的 getter/setter 读写这个默认值；`sjis` / `shift_jis` 归一成
+  `cp932`。
+- `-readencoding=Shift_JIS` 仍是强制手段：整局按该编码解非 BOM 文本，用于个别素材仍判错
+  的场合。用了它之后粘性默认不再学习。
+- 验证：`tests/unit-tests/core/base/text_encoding_test.cpp` 覆盖 BOM 优先级、ASCII/UTF-8、
+  无 BOM UTF-16、cp932（含"大段 ASCII + 少量日文"）、GBK/Big5 简体繁体区分、EUC-KR、
+  强制编码与粘性默认、二进制回退。
+
+## 已知边界
+
+- 无 BOM 且几乎不含 NUL 的 UTF-16（例如纯 CJK 的 UTF-16）识别不出来：没有 BOM 时没有可靠
+  判据，通常落到 cp932 或 gb18030。需要时用 `-readencoding=UTF-16LE`。
+- 同一局混用多种非 UTF 编码时，粘性默认只影响打分先验，不会覆盖 BOM、UTF-8、UTF-16 这类
+  硬判据。
+- 打分表用码点写死常用字，新增语种（例如泰文、俄文）需要补表，而不是改权重。

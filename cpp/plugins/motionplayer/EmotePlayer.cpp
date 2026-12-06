@@ -7,6 +7,8 @@
 //
 
 #include <algorithm>
+#include <chrono>
+#include <cstdlib>
 #include <stdexcept>
 
 #include "EmotePlayer.h"
@@ -17,6 +19,60 @@
 #include "log/TVPLog.h"
 
 namespace {
+
+    // Opt-in wall-clock split between timeline evaluation and rasterization.
+    // Debug builds are far too slow for ETW sampling here, so a plain chrono
+    // accumulator behind KRKR2_MOTION_PROFILE answers "where do the per-frame
+    // milliseconds go" without affecting normal runs.
+    struct MotionProfile {
+        double pendingProgressMs = 0.0;
+        double progressMs = 0.0;
+        double drawMs = 0.0;
+        unsigned frames = 0;
+    };
+
+    MotionProfile *motionProfile() {
+        static const bool enabled =
+            std::getenv("KRKR2_MOTION_PROFILE") != nullptr;
+        static MotionProfile profile;
+        return enabled ? &profile : nullptr;
+    }
+
+    void addProgressProfile(double progressMs) {
+        if(auto *profile = motionProfile()) {
+            profile->pendingProgressMs += progressMs;
+        }
+    }
+
+    void recordDrawProfile(double drawMs) {
+        auto *profile = motionProfile();
+        if(!profile) {
+            return;
+        }
+        profile->progressMs += profile->pendingProgressMs;
+        profile->pendingProgressMs = 0.0;
+        profile->drawMs += drawMs;
+        if(++profile->frames >= 120) {
+            G_PluginLog.warn(
+                "motion profile: frames={} progress_ms={:.2f} draw_ms={:.2f} "
+                "avg_progress={:.2f} avg_draw={:.2f}",
+                profile->frames, profile->progressMs, profile->drawMs,
+                profile->progressMs / profile->frames,
+                profile->drawMs / profile->frames);
+            profile->progressMs = 0.0;
+            profile->drawMs = 0.0;
+            profile->frames = 0;
+        }
+    }
+
+    template <typename Fn>
+    double timeMs(Fn &&fn) {
+        const auto start = std::chrono::steady_clock::now();
+        fn();
+        return std::chrono::duration<double, std::milli>(
+                   std::chrono::steady_clock::now() - start)
+            .count();
+    }
 
     enum class EmotePlayMode {
         None,
@@ -816,7 +872,11 @@ namespace motion {
     }
 
     void EmotePlayer::draw(tTJSVariant target) {
-        _player.draw(target);
+        if(motionProfile()) {
+            recordDrawProfile(timeMs([&] { _player.draw(target); }));
+        } else {
+            _player.draw(target);
+        }
         _modified = true;
     }
 
@@ -861,7 +921,12 @@ namespace motion {
             dt = 0.0;
         }
         _progress += dt;
-        _player.progressMsLike_0x6D2A54(dt);
+        if(motionProfile()) {
+            addProgressProfile(
+                timeMs([&] { _player.progressMsLike_0x6D2A54(dt); }));
+        } else {
+            _player.progressMsLike_0x6D2A54(dt);
+        }
         _modified = true;
     }
 

@@ -23,7 +23,6 @@ Windows、macOS、Android 的新改动仍需对应 CI；此前通过的商业游
 | 7zip | 7z 归档读取和 `environ/XP3ArchiveRepack.cpp` 的重打包；不能因有 libarchive 就直接删除 |
 | libarchive、unrar | `base/UtilStreams.cpp`，实际编译目标是 `core_storage`；保留格式与解包接口，依赖归属已收回实际消费者 |
 | XML、zlib、bzip2、liblzma、LZ4、zstd | libarchive 导入目标自身的传递依赖；不再靠 `base` 或配置模块偶然链接 |
-| uchardet | `base/TextStream.cpp` 的文本编码识别 |
 | nlohmann-json | JSON 配置与语言资源，见[宿主资源与配置](host-resources.md) |
 | Blend2D/AsmJit | `plugins/layerExDraw` 的唯一绘制后端（所有平台，含 Windows）；旧 GDI+ 实现已删除。是插件能力，不是遗留的 Cocos 依赖 |
 | GLEW/OpenGL | 旧渲染路径和 motionplayer 的私有 GL 路径仍引用；SDL3 软件呈现不表示整个引擎已无 GL 代码 |
@@ -52,9 +51,11 @@ Windows、macOS、Android 的新改动仍需对应 CI；此前通过的商业游
 Windows/Apple 有 CNG/CommonCrypto 时读取自制 XAR 的 XML TOC；当前 Linux SDK 关闭 OpenSSL、
 没有 XAR 必需的 MD5/SHA1 后端，因此返回“不支持”，这是原配置边界，不能仅凭装有 LibXml2 就声称支持 XAR。
 
-## 实际测量
+2026-12-06 后续：`uchardet` 已从 `vcpkg.json` 与 `core_base_module` 移除。
+`base/TextStream.cpp` 的统计检测换成 `base/TextEncoding.cpp` 的确定性检测（BOM、严格校验、
+候选打分），依赖只需已有的 Boost.Locale；规则与边界见[文本编码识别](text-encoding.md)。
 
-SDK 数值来自 vcpkg 文件所有权清单，包含静态库、头文件、工具、许可证和构建辅助文件，
+## 实际测量SDK 数值来自 vcpkg 文件所有权清单，包含静态库、头文件、工具、许可证和构建辅助文件，
 按文件逻辑大小计数，不是文件系统占用块数，也不是发布包大小。
 
 | 项目 | 修改前 | 修改后 |

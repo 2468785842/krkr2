@@ -1,7 +1,7 @@
 {
   "id": "sabbat",
   "seed": 20261206,
-  "engine_args": ["-readencoding=Shift_JIS"], 
+  "engine_args": [], 
   "steps": [
     { "action": "step", "frames": 300 },
     { "action": "click", "x": 640, "y": 360, "times": 60, "frames": 30 },

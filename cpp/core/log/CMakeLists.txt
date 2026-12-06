@@ -6,6 +6,8 @@ set(CORE_LOG_SOURCE_FILES
     ${LOG_PATH}/TVPLog.cpp
     ${LOG_PATH}/SpdlogSink.cpp
     ${LOG_PATH}/TVPInitLog.cpp
+    ${LOG_PATH}/TVPLogFormatter.cpp
+    ${LOG_PATH}/Colorizer.cpp
     ${LOG_PATH}/TVPDialog.cpp
     ${LOG_PATH}/TVPLogLevelConfig.cpp
 )

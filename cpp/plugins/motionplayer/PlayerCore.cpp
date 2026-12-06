@@ -174,7 +174,6 @@ namespace motion {
     Player::Player(ResourceManager rm, Player *parentPlayer) :
         _runtime(detail::makePlayerRuntime()),
         _resourceManagerNative(std::move(rm)), _parentPlayer(parentPlayer) {
-        G_PluginLog.debug("Motion.Player constructor called");
         using ResourceManagerAdaptor = ncbInstanceAdaptor<ResourceManager>;
         if(auto *dispatch = ResourceManagerAdaptor::CreateAdaptor(
                new ResourceManager(_resourceManagerNative))) {

@@ -8,6 +8,9 @@
 
 #include <memory>
 #include <string>
+#include <string_view>
+
+#include "Colorizer.h"
 
 enum class TVPLogLevel {
     Trace,
@@ -29,6 +32,11 @@ void TVPLog(TVPLogLevel level, const char *category,
 void TVPRegisterLogSink(std::unique_ptr<ITVPSink> sink);
 void TVPUnregisterAllLogSinks();
 
+// 类别登记：TVP_DEFINE_LOG_CATEGORY 构造时登记名字与颜色，多色日志行按类别
+// 取色。同名重复登记保留第一次的颜色，未登记的类别使用默认色。
+void TVPRegisterLogCategory(const char *name, TVPLogColor color);
+TVPLogColor TVPLogCategoryColor(std::string_view name);
+
 template <typename... Args>
 void TVPLogFmt(const TVPLogLevel level, const char *category,
                fmt::format_string<Args...> fmt, Args &&...args) {
@@ -43,7 +51,11 @@ class TVPCategoryLogger {
     }
 
 public:
-    explicit TVPCategoryLogger(const char *category) : category_(category) {}
+    explicit TVPCategoryLogger(const char *category,
+                               TVPLogColor color = TVPLogColor::Magenta) :
+        category_(category) {
+        TVPRegisterLogCategory(category, color);
+    }
 
     [[nodiscard]] const char *category() const { return category_; }
 
@@ -125,19 +137,20 @@ private:
 
 #undef TVP_LOG_HANDLE_LEVEL
 
-// Define a custom log category (spdlog logger is created on first write).
-#define TVP_DEFINE_LOG_CATEGORY(CategoryName, category_string)                 \
+// Define a custom log category (spdlog logger is created on first write). 颜色
+// 只影响多色日志行里的类别字段，不同模块用不同颜色便于扫读。
+#define TVP_DEFINE_LOG_CATEGORY(CategoryName, category_string, color_value)    \
     inline TVPCategoryLogger(&TVP##CategoryName##Log()) {                      \
-        static TVPCategoryLogger logger(category_string);                      \
+        static TVPCategoryLogger logger(category_string, color_value);         \
         return logger;                                                         \
     }                                                                          \
     inline constexpr TVPLogHandle<(&TVP##CategoryName##Log)>                   \
         G_##CategoryName##Log {}
 
-TVP_DEFINE_LOG_CATEGORY(Core, "core");
-TVP_DEFINE_LOG_CATEGORY(Tjs2, "tjs2");
-TVP_DEFINE_LOG_CATEGORY(Plugin, "plugin");
-TVP_DEFINE_LOG_CATEGORY(Engine, "engine");
-TVP_DEFINE_LOG_CATEGORY(Exception, "exception");
+TVP_DEFINE_LOG_CATEGORY(Core, "core", TVPLogColor::BrightCyan);
+TVP_DEFINE_LOG_CATEGORY(Tjs2, "tjs2", TVPLogColor::BrightBlue);
+TVP_DEFINE_LOG_CATEGORY(Plugin, "plugin", TVPLogColor::BrightMagenta);
+TVP_DEFINE_LOG_CATEGORY(Engine, "engine", TVPLogColor::BrightGreen);
+TVP_DEFINE_LOG_CATEGORY(Exception, "exception", TVPLogColor::BrightRed);
 
 #endif

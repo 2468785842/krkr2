@@ -4,7 +4,7 @@ Status: proposed
 
 ## 问题
 
-以 `D:\sabbat` 原版 exe 为 oracle，对拍引擎 `games-local/sabbat-loose`，定位并修复**人物
+以 `D:\sabbat` 原版 exe 为 oracle，对拍引擎 `../../../../games-local/sabbat`，定位并修复**人物
 （立绘）**差异：没人物、整身位置/大小不对、部件缺失/错位。字符与文字抗锯齿不参与判定。
 
 本页原先据「引擎层树 0..6 层没有任何立绘层、40 帧只 1 条 `load graphic`」把问题定性为引擎
@@ -49,13 +49,13 @@ Status: proposed
    （画面特效）。按 `.scn` 建模期望时必须剔除。
 
 期望模型可这样做：`.scn` 每条 `character` 声明的 `showmode`
-（`(prevShow?2:0)+(isShow()?1:0)`，见 `games-local/sabbat-loose/system/KAGEnvImage.tjs:1347`）
+（`(prevShow?2:0)+(isShow()?1:0)`，见 `../../../../games-local/sabbat`）
 沿行号折叠。该口径下 `*chapter11` 首个人物行是 78。
 
 ## 四、续玩路径（原记录未提）
 
 标题的 CONTINUE 条目在本 build 是 `opacity=128` 的**禁用态**，点它无效。续玩要走
-`kag.loadBookMark(0)`（`games-local/sabbat-loose/system/MainWindow.tjs:4983`）。存 0 号档用
+`kag.loadBookMark(0)`（`../../../../games-local/sabbat`）。存 0 号档用
 `kag.saveBookMark(0)`，落盘为 `savedata/data_quick_01.bmp`（`saveThumbnail` 开启时书名文件名
 带 `.bmp` 后缀，**不是 `.ksd`**）。零售自带存档锚点可让引擎落到 `*chapter11:163`
 （`秀明` `opacity=255`），但原版侧仍驱动不到同一行（见第八节）。
@@ -94,7 +94,7 @@ Status: proposed
 - **归属：资产/打包问题，不是引擎查找顺序问题。** 引擎 auto path 语义与 upstream 一致
   （后注册覆盖先注册：`cpp/core/base/StorageIntf.cpp:884-981` 的 `TVPRebuildAutoPathTable` 按
   `TVPAutoPathList` 顺序登记，`cpp/core/tjs2/tjsHashSearch.h:232-257` 同 key 覆盖）。零售按
-  `games-local/sabbat-loose/system/Initialize.tjs:159-163`（后注册优先）、`:221-223`
+  `../../../../games-local/sabbat`（后注册优先）、`:221-223`
   （`Storages.tjs` 先行）、`:225-226`（patch 在其后）命中 `archive://patch.xp3/<名>`
   （Frida 运行时实测）；loose 没有 `patch.xp3`，6 个名字全部落到
   `fgimage/２－めぐる/`、`fgimage/９－太一/` 的 base 文件。
@@ -151,7 +151,7 @@ Status: proposed
    `loadBookMark`/CONTINUE 驱动），把两侧一起落到 `*chapter11:163`。这是跨侧像素对拍的前置。
 3. **重采前固定桌面/窗口尺寸**，把 1280x720 client 写进采集约束，否则口径不可比。
 4. 6 个 patch 版 TLG 若要参与判定，先把它们解到 loose 的嵌套路径（**不能**只丢进
-   `games-local/sabbat-loose/patch/`：repo 先递归登记 project dir 的 basename，随后
+   `../../../../games-local/sabbat`：repo 先递归登记 project dir 的 basename，随后
    `fgimage/<角色>/` 会以同 key 覆盖）。
 
 ## 风险
@@ -172,7 +172,7 @@ python out/scripts/pair_informative.py        # 跨侧配对，含 MIN_STD=28 �
 窗口模式复现（第八节）：
 
 ```sh
-out/windows/debug/bin/krkr2/krkr2.exe --game games-local/sabbat-loose -readencoding=Shift_JIS
+out/windows/debug/bin/krkr2/krkr2.exe --game games-local/sabbat -readencoding=Shift_JIS
 # 注意：窗口模式日志走 stdout，headless 走 stderr；--rpc=stdio 会强制 headless
 ```
 
@@ -212,9 +212,17 @@ python tools/game-smoke/core/run_game.py sabbat --source games-local/sabbat
 | 两者都有（12-05 驱动口径） | 立绘正常 |
 
 即 `cpp/core/base/TextStream.cpp:50-63` 的 uchardet 自动识别对本作至少一个文本素材判定错误，
-图层建出来但没有像素。该参数不是「只给原版 exe」的口径：解包树无 BOM 时同样需要，现已写进
+图层建出来但没有像素。该参数不是「只给原版 exe」的口径：解包树无 BOM 时同样需要，当时写进
 `steps.json` 的 `engine_args`。待查：具体哪个文件被误判（候选 `fgimage/８－秀明/*_info.txt` 一类），
 以及误判是否影响其他立绘与贴图。
+
+2026-12-06 更新：统计检测已换成[文本编码识别](../../../../docs/subsystems/text-encoding.md)
+的确定性检测（假名与常用字打分区分 cp932 / gb18030 / big5）。`fgimage/*/*_info.txt`、
+`main/imagenamemap.csv` 等原本摇摆的素材现在全部判为 cp932；`steps.json` 去掉
+`-readencoding=Shift_JIS` 后重跑 22 步通过、退出码 0，逐帧哈希与带参数重跑一致
+（检查点 `2786980743623322070`）。误判不影响其他立绘的结论可以撤掉，改由下面的逐帧证据
+继续约束。实现与边界见
+[用确定性编码检测取代 uchardet](../implemented/bug-fix/2026-12-06-text-encoding-detection.md)。
 
 引擎身份：`out/windows/debug/bin/krkr2/krkr2.exe`，2026-12-06 14:14 构建，sha256
 `1bc77f960fcb5c6d1a94b62599743f25e3f3520efe07181dc3830f5f9cb3568a`。该构建的源码树里

@@ -58,22 +58,12 @@ namespace motion {
             return TJS_E_BADPARAMCOUNT;
         }
 
-        // The game hands over the layer's layer->screen mapping
-        // (AffineSourceMotion.drawAffine builds it from mtx.transformAreaX/Y).
-        // Render items live in layer space, so the plugin has to undo that
-        // mapping: only the linear part is inverted, because the translation
-        // is already the on-screen anchor. Applying it as-is drew the figure
-        // 1.8x too large with the head outside the layer (stand zoom shows up
-        // as 1.8, while the on-screen figure needs ~0.55 = 1/1.8).
-        const double det = matrix[0] * matrix[3] - matrix[1] * matrix[2];
-        if(std::fabs(det) > 1e-9) {
-            const double a = matrix[0], b = matrix[1], c = matrix[2];
-            const double d = matrix[3];
-            matrix[0] = d / det;
-            matrix[1] = -b / det;
-            matrix[2] = -c / det;
-            matrix[3] = a / det;
-        }
+        // The game hands over the layer->screen affine (AffineSourceMotion
+        // builds it from mtx.transformAreaX/Y).  The reference player stores it
+        // as-is and multiplies it into the root matrix
+        // (krkrsdl3 emoteplayerclass.cpp:673-686, 963-973), so the figure is
+        // drawn once at that scale.  Inverting the linear part here shrank the
+        // stand by 1/dam^2 (stand zoom 1.8 -> 0.278x instead of 0.9x).
         nativeInstance->_runtime->drawAffineMatrix = matrix;
         const auto motionPath =
             nativeInstance->_runtime && nativeInstance->_runtime->activeMotion

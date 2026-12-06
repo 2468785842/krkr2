@@ -3,7 +3,20 @@
 #include "PlayerInternal.h"
 #include "BitmapIntf.h"
 
+#include <cstdlib>
+
 namespace motion::internal::render_detail {
+
+    // E-mote sprites are drawn at ~0.9x of the PSB pixel grid, so nearest
+    // sampling drops every ~10th texel and leaves stair-stepped edges.
+    // The reference player samples textures with GL_LINEAR; this switch keeps
+    // nearest as the default until the linear path is measured on the same
+    // frames (A/B via KRKR2_MOTION_LINEAR=1).
+    inline tTVPBBStretchType motionStretchType() {
+        static const bool linear =
+            std::getenv("KRKR2_MOTION_LINEAR") != nullptr;
+        return linear ? stFastLinear : stNearest;
+    }
 
 #if defined(KRKR2_WASMTIME_HEADLESS)
     extern "C" void TVPResetSoftwareAffineDiagnosticsForWasmtime();

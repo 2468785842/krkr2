@@ -1067,7 +1067,8 @@ namespace motion {
                     const auto localPts = buildAffineTrianglePoints(
                         item.corners, offsetX, offsetY);
                     itemLayer->AffineCopy(localPts.data(), sourceImage,
-                                          sourceRect, stNearest, true);
+                                          sourceRect, motionStretchType(),
+                                          true);
                     copied = true;
                 } else if(item.meshType == 1 && item.meshDivX >= 2 &&
                           item.meshDivY >= 2 && !item.meshPoints.empty()) {
@@ -1075,7 +1076,7 @@ namespace motion {
                         buildMeshPoints(item.meshPoints, offsetX, offsetY);
                     itemLayer->BezierPatchCopy(
                         localMeshPoints.data(), item.meshDivX, item.meshDivY,
-                        sourceImage, sourceRect, stNearest, true);
+                        sourceImage, sourceRect, motionStretchType(), true);
                     copied = true;
                 } else if(item.meshType == 2 && item.meshDivX >= 2 &&
                           item.meshDivY >= 2 && !item.meshPoints.empty()) {
@@ -1083,7 +1084,7 @@ namespace motion {
                         buildMeshPoints(item.meshPoints, offsetX, offsetY);
                     itemLayer->MeshCopy(localMeshPoints.data(), item.meshDivX,
                                         item.meshDivY, sourceImage, sourceRect,
-                                        stNearest, true);
+                                        motionStretchType(), true);
                     copied = true;
                 }
                 if(!copied) {
