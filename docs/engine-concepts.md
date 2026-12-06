@@ -77,12 +77,35 @@ platforms/<平台>/main.cpp                 进程入口
 
 1. 自动路径缓存；
 2. 当前目录直接命中；
-3. 由 `Storages.addAutoPath(...)` 建立的自动路径表（按裸文件名索引，不递归）；
+3. 由 `Storages.addAutoPath(...)` 建立的自动路径表（**按裸文件名索引**，与注册路径的前缀层级无关）；
 4. 都没有则返回空；`TVPSearchPlacedPath` 此时抛 `TVPCannotFindStorage`。
 
 `Storages.addAutoPath` 的参数必须以 `/` 或 `>` 结尾：目录形如 `extra/`，
 归档形如 `patch.xp3>`。当前目录变化会清空缓存并让自动路径表重建。
-自动路径表对目录只列直接子文件，对归档只列该前缀下的直接子项，不递归展开。
+
+自动路径表的登记粒度两侧不同（`cpp/core/base/StorageIntf.cpp:861-958` 的
+`TVPRebuildAutoPathTable`）：
+
+- **归档**：只登记该前缀下的**直接子项**，不递归（`:880-921`）。
+- **本地目录**：先由存储介质列直接子文件（`:931-935`），再用
+  `TVPAddNestedAutoPathEntries` **递归**遍历子目录、把每个文件的 basename 也登记进来
+  （`:823-877`，调用点 `:936`）。
+
+递归扫描的结果按注册路径**缓存**复用：整棵树的遍历在大型游戏上要几秒，而自动路径表在应用
+失焦时会被整体清空（`OnCompact` 收到 `TVP_COMPACT_LEVEL_DEACTIVATE`，见下），不清缓存就会
+变成「每次失焦都全树重扫」。运行期目录内容不变，是该缓存可以不失效的前提；如果将来支持运行时
+增删散文件，需要同时提供失效入口。
+
+**失焦会清空自动路径缓存**：`cpp/core/environ/Application.cpp:786-805` 的 `OnDeactivate`
+派发 `TVP_COMPACT_LEVEL_DEACTIVATE`，`StorageIntf.cpp:768-775` 的清缓存回调据此丢掉
+`TVPAutoPathCache` 与 `TVPAutoPathTable` 并复位 `AutoPathTableInit`，下次查找整表重建。
+因此**重建成本直接决定窗口模式能否正常启动**——重建过慢时游戏会一直卡在启动阶段
+（实测：未缓存时单次 3.6 s、45 s 未过启动画面；缓存后 511 ms 正常进标题）。
+
+所以对目录注册一次就会让整个子树里的文件都能按裸名命中。同一 basename 被多处登记时
+**后注册的覆盖先注册的**（`cpp/core/tjs2/tjsHashSearch.h:232-257` 的同 key 覆盖）——
+脚本侧 `system/Initialize.tjs:159-163` 的「後に登録した物ほど検索の優先度が高くなります」
+就是这条语义。混合散文件与归档时实际命中哪一份，由注册顺序决定，不能只看路径嵌套深度。
 
 ### 归档
 

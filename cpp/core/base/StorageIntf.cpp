@@ -12,8 +12,11 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <map>
 #include <stdexcept>
 #include <system_error>
+#include <utility>
+#include <vector>
 #include <memory>
 #include "StorageIntf.h"
 #include "StorageEngineAccess.h"
@@ -820,6 +823,19 @@ void TVPRemoveAutoPath(const ttstr &name) {
 // the ones sitting directly in it: games keep character material in
 // per-character subfolders ("８－秀明/秀明a_info.txt") and open it as
 // "秀明a_info.txt", which only the table resolves.
+//
+// The walk covers the whole game tree (tens of thousands of files, seconds of
+// disk I/O) and the table is dropped on every application deactivate, so the
+// result is cached per folder. Folder contents do not change while the engine
+// runs, which is what makes the cache valid without invalidation.
+struct tTVPNestedAutoPathEntry {
+    std::string name;
+    std::string uri;
+};
+
+static std::map<std::string, std::vector<tTVPNestedAutoPathEntry>>
+    TVPNestedAutoPathCache;
+
 static tjs_uint TVPAddNestedAutoPathEntries(const ttstr &path) {
     ttstr local = path;
     try {
@@ -832,29 +848,36 @@ static tjs_uint TVPAddNestedAutoPathEntries(const ttstr &path) {
     if(!std::filesystem::is_directory(root, ec))
         return 0;
 
-    tjs_uint count = 0;
     const std::string base = path.AsStdString();
-    for(auto it = std::filesystem::recursive_directory_iterator(root, ec);
-        !ec && it != std::filesystem::recursive_directory_iterator();
-        it.increment(ec)) {
-        if(!it->is_regular_file(ec))
-            continue;
-        std::string name = it->path().filename().u8string();
-        for(char &ch : name) {
-            if(ch >= 'A' && ch <= 'Z')
-                ch += 'a' - 'A';
+    auto cached = TVPNestedAutoPathCache.find(base);
+    if(cached == TVPNestedAutoPathCache.end()) {
+        std::vector<tTVPNestedAutoPathEntry> entries;
+        for(auto it = std::filesystem::recursive_directory_iterator(root, ec);
+            !ec && it != std::filesystem::recursive_directory_iterator();
+            it.increment(ec)) {
+            if(!it->is_regular_file(ec))
+                continue;
+            std::string name = it->path().filename().u8string();
+            for(char &ch : name) {
+                if(ch >= 'A' && ch <= 'Z')
+                    ch += 'a' - 'A';
+            }
+            const std::string folder = it->path()
+                                           .parent_path()
+                                           .lexically_relative(root)
+                                           .generic_u8string();
+            std::string uri = base;
+            if(!folder.empty())
+                uri += folder + "/";
+            entries.push_back({ std::move(name), std::move(uri) });
         }
-        const std::string folder = it->path()
-                                       .parent_path()
-                                       .lexically_relative(root)
-                                       .generic_u8string();
-        std::string uri = base;
-        if(!folder.empty())
-            uri += folder + "/";
-        TVPAutoPathTable.Add(ttstr(name.c_str()), ttstr(uri.c_str()));
-        count++;
+        cached = TVPNestedAutoPathCache.emplace(base, std::move(entries)).first;
     }
-    return count;
+
+    for(const auto &entry : cached->second)
+        TVPAutoPathTable.Add(ttstr(entry.name.c_str()),
+                             ttstr(entry.uri.c_str()));
+    return (tjs_uint)cached->second.size();
 }
 
 //---------------------------------------------------------------------------
