@@ -31,6 +31,18 @@ windows-1252；不再依赖统计式检测库（`uchardet` 已从清单移除）
 二进制内容、全部候选失败或分差不足时退回默认编码（初始 UTF-8），`TextStream.cpp` 用
 warn 记录；正常判定只在 debug 级别记录文件名与编码。
 
+## 内部表示与转换
+
+内部字符串是 UTF-16：`tjs_char` 为 `char16_t`，TJS 字符串按码元存储、按码元索引。窄字符串
+（`AsStdString()`、`std::string` 路径、日志、SDL 调用）一律是 UTF-8，不是系统 ANSI 代码页。
+
+转换只有一份实现：`cpp/core/tjs2/tjsConfig.cpp` 的 `TJS_wcstombs`/`TJS_mbstowcs`。
+代理对编成 4 字节 UTF-8，孤立代理按 WTF-8 三字节往返（`charAt`/`substr` 能产出孤立代理），
+过长编码与超过 U+10FFFF 的序列直接拒绝而不是截断。
+`cpp/core/base/CharacterSet.cpp` 的 `TVPWideCharToUtf8String`/`TVPUtf8ToWideCharString`
+保留原签名，内部委托给这两个函数，因此交给 SDL3、剪贴板、ffmpeg 的字节可以直接按严格
+UTF-8 解码。
+
 ## 与脚本、命令行
 
 - `Scripts.textEncoding` 的 getter/setter 读写这个默认值；`sjis` / `shift_jis` 归一成
