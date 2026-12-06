@@ -282,7 +282,31 @@ TJS_EXP_FUNC_DEF(void, TVPClearStorageCaches, ());
 // clear all internal storage related caches.
 void TVPRemoveFromStorageCache(const ttstr &name);
 
+//---------------------------------------------------------------------------
+// Virtual storage entries
+//---------------------------------------------------------------------------
+// Some script-visible resources exist only inside the engine (registered
+// plug-in modules, for example) and have no file on disk. They still have to
+// answer isExistentStorage()/getPlacedPath()/directory listing the way a real
+// file would, so the storage gateways consult a virtual entry table. Entries
+// carry no contents: opening one fails, and getLocalName() reports "not
+// locally accessible" instead of inventing a path.
+void TVPRegisterVirtualStorageFile(const ttstr &name);
+// register "name" (a full storage name) as an existing but content-less file.
+
+void TVPClearVirtualStorageFiles();
+// drop every virtual entry.
+
+bool TVPIsVirtualStorageFile(const ttstr &name);
+// true if the normalized storage name "name" is a virtual entry.
+
+void TVPGetVirtualStorageFilesAt(const ttstr &dir, std::vector<ttstr> &out);
+// append the file names directly below "dir" that are virtual entries.
+// "dir" must end with a path or archive delimiter.
+
 extern tjs_uint TVPSegmentCacheLimit; // XP3 segment cache limit, in bytes.
+
+//---------------------------------------------------------------------------
 
 //---------------------------------------------------------------------------
 

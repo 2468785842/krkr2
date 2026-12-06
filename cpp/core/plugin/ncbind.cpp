@@ -27,3 +27,10 @@ bool ncbAutoRegister::LoadModule(const ttstr &_name)
 	}
 	return false;
 }
+
+void ncbAutoRegister::EnumModules(const std::function<void(const ttstr &)> &cb)
+{
+	for (const auto & entry : _internal_plugins) {
+		cb(entry.first);
+	}
+}

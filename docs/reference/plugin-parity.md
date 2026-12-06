@@ -459,6 +459,24 @@ CxImage 5.99c、`extNagano` 是 Ghidra 重建的双许可（吉里吉里 + GPL�
    解码器 creator、字体表项都无法撤销；`wutcwf` 的 creator 指针在卸载后会悬空。
 6. **隐式依赖**：`psdfile/psdparse` 依赖 zlib 但未声明；`json` 依赖不存在的 `TVPLoadText`。
    这两类问题都只能在真正编译/链接该模块时暴露，而它们恰好都不在默认构建路径上。
+7. **跨插件符号依赖**：`psbfile` 用到 `xp3filter` 里的 `CBinaryAccessor`，`core_environ`
+   回调 `xp3filter` 的 `TVPSetXP3FilterScript`。静态链接时靠归档顺序偶然成立，
+   改成分模块链接就会暴露。`TVPSetXP3FilterScript` 已改成引擎侧钩子
+   （`TVPInstallXP3FilterScriptHook`），`CBinaryAccessor` 仍是插件间未声明的共享实现。
+8. **内建插件对脚本不可见（已修复）**：插件只有静态注册表没有文件，KAG 的
+   `CanLoadPlugin` 按 `Storages.isExistentStorage("plugin/<id>")` 判定必然为假。
+   现在注册后把它们作为虚拟存储条目发布，详见
+   [插件虚拟条目](../../.agents/notes/implemented/architecture/2026-12-06-plugin-vfs-virtual-entries.md)。
+
+## 动态加载：已评估并撤回
+
+曾实现"引擎共享库 + 插件各自 SHARED + `dlopen`"的完整链路，Windows 上引擎 DLL 与
+全部插件可以成功链接。撤回原因是成本与收益不匹配：为导出 core 符号要从静态归档生成
+37000+ 行 `.def`（MSVC 的 `WINDOWS_EXPORT_ALL_SYMBOLS` 不覆盖 `WHOLE_ARCHIVE` 链入的
+静态库），并牵出第 7 条的跨插件反向依赖。
+
+若重启：先反转第 7 条的反向依赖，再处理导出表；`Plugins.unlink` 仍是空实现，
+动态加载也不会带来热重载。
 
 ## 跨平台实现：所需三方库与引擎能力
 

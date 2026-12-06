@@ -46,6 +46,52 @@
 //---------------------------------------------------------------------------
 bool TVPLoadInternalPlugin(const ttstr &_name);
 
+// Script-visible plug-in ids are always "xxx.dll" (games hard-code
+// Plugins.link("psbfile.dll")), while the physical artifact differs per
+// platform: Windows "xxx.dll", other platforms "xxx.dll.so". Reduce any of
+// those spellings to the single script-visible id so the same link call
+// behaves identically everywhere.
+//
+// Only a known set of suffixes is stripped: "foo.bar" keeps its dotted stem.
+ttstr TVPGetPluginModuleId(const ttstr &_name) {
+    ttstr name(TVPExtractStorageName(_name));
+    name.ToLowerCase();
+
+    static const tjs_char *const kSuffixes[] = {
+        TJS_W(".dll.so"),
+        TJS_W(".dll.tpm"),
+        TJS_W(".tpm"),
+        TJS_W(".dll"),
+        TJS_W(".so"),
+    };
+    for(const tjs_char *suffix : kSuffixes) {
+        const size_t suffixlen = TJS_strlen(suffix);
+        const size_t len = name.length();
+        if(len <= suffixlen)
+            continue;
+        if(name.c_str()[len - suffixlen] != suffix[0])
+            continue;
+        if(TJS_strncmp(name.c_str() + len - suffixlen, suffix, suffixlen) == 0) {
+            name = ttstr(name.c_str(), len - suffixlen);
+            break;
+        }
+    }
+
+    if(name.IsEmpty())
+        return name;
+
+    // Android/iOS ship modules with the usual "lib" prefix.
+    const tjs_char *p = name.c_str();
+    if(name.length() > 3 && p[0] == TJS_W('l') && p[1] == TJS_W('i') &&
+       p[2] == TJS_W('b'))
+        name = ttstr(p + 3);
+
+    if(name.IsEmpty())
+        return name;
+    return name + TJS_W(".dll");
+}
+
+//---------------------------------------------------------------------------
 void TVPLoadPlugin(const ttstr &name) {
     auto pluginName = name;
     if(TVPLoadInternalPlugin(pluginName)) {
@@ -88,62 +134,29 @@ static void TVPSearchPluginsAt(std::vector<tTVPFoundPlugin> &list,
     });
 }
 
+// Built-in plug-ins are registered statically and have no file on disk, but
+// KAG decides whether to load a plug-in with CanLoadPlugin(), which only asks
+// Storages.isExistentStorage(). Publish every internal module as a virtual
+// entry under "<project>plugin/<id>" so those checks succeed without shipping
+// a plugin/ directory.
+static void TVPPublishInternalPluginsToStorage() {
+    const ttstr pluginDir = TVPGetAppPath() + TJS_W("plugin/");
+    ncbAutoRegister::EnumModules([&](const ttstr &module) {
+        TVPRegisterVirtualStorageFile(pluginDir + module);
+    });
+    TVPClearStorageCaches();
+}
+
 void TVPLoadInternalPlugins() {
     ncbAutoRegister::AllRegist();
     ncbAutoRegister::LoadModule(TJS_W("xp3filter.dll"));
+    TVPPublishInternalPluginsToStorage();
 }
 
+
+//---------------------------------------------------------------------------
 bool TVPLoadInternalPlugin(const ttstr &_name) {
-    /* 1. 拿到 ttstr 的原始缓冲区 */
-    const tjs_char *src = _name.c_str();
-    size_t len = _name.length();
-
-    /* 2. 在 src 里找最后一个 '/' 或 '\\'，定位纯文件名起始 */
-    const tjs_char *fileBegin = src;
-    for(const tjs_char *p = src; *p; ++p) {
-        if(*p == TJS_W('/') || *p == TJS_W('\\'))
-            fileBegin = p + 1;
-    }
-
-    /* 3. 在 fileBegin 里找最后一个 '.' */
-    const tjs_char *dot = nullptr;
-    for(const tjs_char *p = fileBegin; *p; ++p) {
-        if(*p == TJS_W('.'))
-            dot = p; // 记录最后一个 '.'
-    }
-
-    /* 4. 检查后缀 .tpm（不区分大小写） */
-    bool needReplace = false;
-    if(dot && dot[1] && dot[2] && dot[3] && !dot[4]) // 长度正好 4：".tpm"
-    {
-        tjs_char low[5]; // 存放小写副本
-        for(int i = 0; i < 4; ++i)
-            low[i] = (tjs_char)towlower(dot[i]);
-        low[4] = 0;
-
-        if(TJS_strncmp(low, TJS_W(".tpm"), 4) == 0)
-            needReplace = true;
-    }
-
-    /* 5. 构造结果字符串 */
-    if(needReplace) {
-        /* 需要替换为 .dll，计算新长度 */
-        size_t newLen = len - 3 + 3; // 去掉 "tpm" 加上 "dll"
-        tjs_char *buf = new tjs_char[newLen + 1];
-
-        /* 拷贝前缀（含 .） */
-        TJS_strncpy(buf, src, dot - src + 1);
-        buf[dot - src + 1] = 0;
-
-        /* 追加 dll */
-        TJS_strcat(buf, TJS_W("dll"));
-
-        ttstr fixed(buf);
-        delete[] buf;
-
-        return ncbAutoRegister::LoadModule(TVPExtractStorageName(fixed));
-    }
-    return ncbAutoRegister::LoadModule(TVPExtractStorageName(_name));
+    return ncbAutoRegister::LoadModule(TVPGetPluginModuleId(_name));
 }
 
 void tvpLoadPlugins() {

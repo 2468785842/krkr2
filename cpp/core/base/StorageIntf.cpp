@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <system_error>
 #include <utility>
@@ -476,8 +477,69 @@ ttstr tTVPStorageMediaManager::GetLocallyAccessibleName(const ttstr &name) {
 }
 
 //---------------------------------------------------------------------------
+// Virtual storage entries
+//---------------------------------------------------------------------------
+// See StorageIntf.h. Keys are normalized and lowercased so a lookup does not
+// have to normalize again on the hot path.
+static std::set<ttstr> TVPVirtualStorageFiles;
+static tTJSStaticCriticalSection TVPVirtualStorageFilesCS;
+
+static ttstr TVPMakeVirtualStorageKey(const ttstr &name) {
+    ttstr key(TVPNormalizeStorageName(name));
+    key.ToLowerCase();
+    return key;
+}
+
+void TVPRegisterVirtualStorageFile(const ttstr &name) {
+    const ttstr key = TVPMakeVirtualStorageKey(name);
+    if(key.IsEmpty() || TJS_strchr(key.c_str(), TVPArchiveDelimiter)) {
+        // an in-archive name would shadow real archive contents
+        return;
+    }
+    tTJSCriticalSectionHolder cs_holder(TVPVirtualStorageFilesCS);
+    TVPVirtualStorageFiles.insert(key);
+    TVPRemoveFromStorageCache(name);
+}
+
+void TVPClearVirtualStorageFiles() {
+    tTJSCriticalSectionHolder cs_holder(TVPVirtualStorageFilesCS);
+    TVPVirtualStorageFiles.clear();
+    TVPClearStorageCaches();
+}
+
+bool TVPIsVirtualStorageFile(const ttstr &name) {
+    const ttstr key = TVPMakeVirtualStorageKey(name);
+    tTJSCriticalSectionHolder cs_holder(TVPVirtualStorageFilesCS);
+    return TVPVirtualStorageFiles.find(key) != TVPVirtualStorageFiles.end();
+}
+
+void TVPGetVirtualStorageFilesAt(const ttstr &dir, std::vector<ttstr> &out) {
+    const tjs_char lastchar = dir.GetLastChar();
+    if(lastchar != TVPArchiveDelimiter && lastchar != TJS_W('/') &&
+       lastchar != TJS_W('\\'))
+        return;
+
+    const ttstr prefix = TVPMakeVirtualStorageKey(dir);
+    tTJSCriticalSectionHolder cs_holder(TVPVirtualStorageFilesCS);
+    for(const ttstr &key : TVPVirtualStorageFiles) {
+        if(!key.StartsWith(prefix))
+            continue;
+        const ttstr rest(key.c_str() + prefix.length());
+        // only direct children belong to this listing
+        if(rest.IsEmpty() || TJS_strchr(rest.c_str(), TJS_W('/')))
+            continue;
+        out.push_back(rest);
+    }
+}
+
+//---------------------------------------------------------------------------
 void TVPGetListAt(const ttstr &name, iTVPStorageLister *lister) {
     TVPStorageMediaManager.GetListAt(name, lister);
+
+    std::vector<ttstr> virtualFiles;
+    TVPGetVirtualStorageFilesAt(name, virtualFiles);
+    for(const ttstr &file : virtualFiles)
+        lister->Add(file);
 }
 
 //---------------------------------------------------------------------------
@@ -526,6 +588,10 @@ ttstr TVPGetLocallyAccessibleName(const ttstr &name) {
         return TJS_W("");
     // in-archive storage is always not accessible from local file
     // system
+    if(TVPIsVirtualStorageFile(name))
+        // a virtual entry has no OS file behind it; reporting a path would let
+        // callers believe it can be opened or stat()ed
+        return TJS_W("");
     return TVPStorageMediaManager.GetLocallyAccessibleName(name);
 }
 //---------------------------------------------------------------------------
@@ -622,6 +688,8 @@ bool TVPIsExistentStorageNoSearchNoNormalize(const ttstr &name) {
         return ret;
     }
 
+    if(TVPIsVirtualStorageFile(name))
+        return true;
     return TVPStorageMediaManager.CheckExistentStorage(name);
 }
 

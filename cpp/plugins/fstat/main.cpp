@@ -469,12 +469,12 @@ public:
 
             if(entry.is_directory()) {
                 ttstr fullName = subdir + name + TJS_W("/");
-                setDirListFile(array, count++, fullName, entry);
+                setDirListFile(array, count++, fullName, &entry);
                 _dirtree(path + name + TJS_W("/"), fullName, array, count,
                          dironly);
             } else if(!dironly) {
                 ttstr fullName = subdir + name;
-                setDirListFile(array, count++, fullName, entry);
+                setDirListFile(array, count++, fullName, &entry);
             }
         }
     }
@@ -502,7 +502,7 @@ public:
 
     typedef bool (*DirListCallback)(
         iTJSDispatch2 *array, tjs_int count, const ttstr &file,
-        const std::filesystem::directory_entry &entry);
+        const std::filesystem::directory_entry *entry);
 
 private:
     static tTJSVariant _dirlist(ttstr dir, DirListCallback cb) {
@@ -512,21 +512,34 @@ private:
             TVPThrowExceptionMessage(TJS_W(
                 "'/' must be specified at the end of given directory name."));
         }
-        TVPGetLocalName(dir);
 
         iTJSDispatch2 *array = TJSCreateArrayObject();
         tTJSVariant result;
 
         try {
-            fs::path path(dir.c_str());
-            if(!fs::exists(path) || !fs::is_directory(path)) {
-                TVPThrowExceptionMessage(TJS_W("Directory not found."));
+            tjs_int count = 0;
+
+            // A directory holding only engine-registered virtual entries
+            // (built-in plug-ins) has no local counterpart, so the local half
+            // is optional here rather than an error.
+            const bool local = !TVPGetLocallyAccessibleName(dir).IsEmpty();
+            if(local) {
+                TVPGetLocalName(dir);
+                fs::path path(dir.c_str());
+                if(!fs::exists(path) || !fs::is_directory(path)) {
+                    TVPThrowExceptionMessage(TJS_W("Directory not found."));
+                }
+                for(auto &entry : fs::directory_iterator(path)) {
+                    ttstr file = entry.path().filename().string();
+                    if((*cb)(array, count, file, &entry))
+                        count++;
+                }
             }
 
-            tjs_int count = 0;
-            for(auto &entry : fs::directory_iterator(path)) {
-                ttstr file = entry.path().filename().string();
-                if((*cb)(array, count, file, entry))
+            std::vector<ttstr> virtualFiles;
+            TVPGetVirtualStorageFilesAt(dir, virtualFiles);
+            for(const ttstr &file : virtualFiles) {
+                if((*cb)(array, count, file, nullptr))
                     count++;
             }
 
@@ -543,7 +556,7 @@ private:
 
     static bool setDirListFile(iTJSDispatch2 *array, tjs_int count,
                                const ttstr &file,
-                               const std::filesystem::directory_entry &entry) {
+                               const std::filesystem::directory_entry *entry) {
         // [dirlist] 配列に追加する
         tTJSVariant val(file);
         array->PropSetByNum(0, count, &val, array);
@@ -552,7 +565,7 @@ private:
 
     static bool setDirListInfo(iTJSDispatch2 *array, tjs_int count,
                                const ttstr &file,
-                               const std::filesystem::directory_entry &entry) {
+                               const std::filesystem::directory_entry *entry) {
         iTJSDispatch2 *dict = TJSCreateDictionaryObject();
         if(!dict)
             return false;
@@ -563,25 +576,30 @@ private:
             dict->PropSet(TJS_MEMBERENSURE, TJS_W("name"), nullptr, &vname,
                           dict);
 
-            // 文件大小
-            int64_t size = entry.is_regular_file() ? entry.file_size() : 0;
+            // 引擎内建插件没有实体文件，只能报告大小/时刻为 0
+            int64_t size =
+                (entry && entry->is_regular_file()) ? entry->file_size() : 0;
             tTJSVariant vsize = size;
             dict->PropSet(TJS_MEMBERENSURE, TJS_W("size"), nullptr, &vsize,
                           dict);
 
             // 文件属性（权限 & 类型）
-            int32_t attrib = static_cast<int32_t>(entry.status().permissions());
+            int32_t attrib =
+                entry ? static_cast<int32_t>(entry->status().permissions()) : 0;
             tTJSVariant vattr = attrib;
             dict->PropSet(TJS_MEMBERENSURE, TJS_W("attrib"), nullptr, &vattr,
                           dict);
 
             // 文件时间
-            auto ftime = entry.last_write_time(); // mtime
-            auto sctp = std::chrono::time_point_cast<
-                std::chrono::system_clock::duration>(
-                ftime - decltype(ftime)::clock::now() +
-                std::chrono::system_clock::now());
-            int64_t mtime = std::chrono::system_clock::to_time_t(sctp);
+            int64_t mtime = 0;
+            if(entry) {
+                auto ftime = entry->last_write_time(); // mtime
+                auto sctp = std::chrono::time_point_cast<
+                    std::chrono::system_clock::duration>(
+                    ftime - decltype(ftime)::clock::now() +
+                    std::chrono::system_clock::now());
+                mtime = std::chrono::system_clock::to_time_t(sctp);
+            }
 
             tTJSVariant vmtime = mtime;
             dict->PropSet(TJS_MEMBERENSURE, TJS_W("mtime"), nullptr, &vmtime,
@@ -762,6 +780,15 @@ public:
                 "'/' must be specified at the end of given directory name."));
         }
         dir = TVPNormalizeStorageName(dir);
+
+        // A directory may exist only through engine-registered virtual
+        // entries (built-in plug-ins) and have no local counterpart.
+        if(TVPGetLocallyAccessibleName(dir).IsEmpty()) {
+            std::vector<ttstr> virtualFiles;
+            TVPGetVirtualStorageFilesAt(dir, virtualFiles);
+            return !virtualFiles.empty();
+        }
+
         TVPGetLocalName(dir);
         const std::string &p = dir.AsNarrowStdString();
         return fs::exists(p) && fs::is_directory(p);

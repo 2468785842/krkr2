@@ -207,6 +207,15 @@ UTF-16LE 或旧编码，不要用只按 UTF-8 解码的脚本去改工程文件�
   模块名与文件名不必一致（如 `perspective.dll` 在 `layerExPerspective.cpp`、
   `ScriptsEx.dll` 在 `scriptsEx.cpp`）。未内建或未找到的插件名在 `Plugins.link` 时只
   记录加载失败并继续，脚本行为要用日志和实际效果核对。
+- **模块名永远是 `xxx.dll`，物理产物按平台**：Windows 是 `xxx.dll`，其它平台是
+  `xxx.dll.so`（Android 带 `lib` 前缀）。`TVPGetPluginModuleId()` 把
+  `fstat`、`FSTAT.DLL`、`libfstat.so`、`fstat.dll.so` 都归一成同一个 id，
+  所以同一个 `Plugins.link` 调用在各平台行为一致。
+- **内建插件对脚本可见，不需要磁盘上的 `plugin/` 目录**。注册完成后
+  `TVPLoadInternalPlugins` 把每个模块名注册为 `<项目目录>plugin/<id>` 的虚拟存储条目，
+  于是 KAG 的 `CanLoadPlugin("emoteplayer.dll")`（它查的正是
+  `Storages.isExistentStorage("plugin/<id>")`）能通过。虚拟条目没有内容：
+  `Open` 失败、`getLocalName` 报告不可本地访问、`dirlist` 报 `size` 0。
 - 插件通过 `ncbind` 把 C++ 类/函数绑定进 TJS 全局；插件看到的原生对象身份、引用计数和
   注册顺序会影响游戏兼容，修改时保持导出接口和实例身份。
 - 插件加载失败通常只记录日志并继续，不能仅凭"进程没崩"判断插件已生效。

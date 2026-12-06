@@ -2,13 +2,12 @@
 
 只放数据，不放游戏文件、截图或对白：
 
-- `manifest.json`：识别版本用的归档哈希（`data.xp3`、`patch.xp3`）、预期引擎/分辨率，
-  以及 `copy_dirs: ["plugin"]`。
+- `manifest.json`：识别版本用的归档哈希（`data.xp3`、`patch.xp3`）、预期引擎/分辨率。
 - `steps.json`：启动后进入正篇首场景的输入序列与一个区域哈希检查点。
 
-`plugin/` 必须随副本复制：KAG 的 `CanLoadPlugin("emoteplayer.dll")` 按文件是否存在判定，
-缺该目录时 `motion.tjs` 不加载，`.psb` 会被当成普通图片读取并失败，立绘层为空。
-`run_game.py` 依据 manifest 的 `copy_dirs` 复制它。
+**不需要复制 `plugin/`**：内建插件（`emoteplayer.dll`、`psbfile.dll` 等）以虚拟条目注册进
+存储层，`CanLoadPlugin()` 的 `Storages.isExistentStorage("plugin/<id>")` 检查由引擎自身满足。
+磁盘上的 `plugin/` 只有跑参照实现（原版 exe）时才需要。
 
 运行（Python 3.11+；`prepare` 需要 `hashlib.file_digest`）。**必须先准备独立副本**：
 引擎会把 `savedata/` 写进游戏目录，不能对着原始安装跑。

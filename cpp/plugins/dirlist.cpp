@@ -37,12 +37,23 @@ try {
     tTJSArrayNI *ni;
     array->NativeInstanceSupport(TJS_NIS_GETINSTANCE, TJSGetArrayClassID(),
                                  (iTJSNativeInstance **)&ni);
-    TVPGetLocalName(dir);
-    TVPGetLocalFileListAt(dir, [ni](const ttstr &name, tTVPLocalFileInfo *s) {
-        if(s->Mode & (S_IFREG | S_IFDIR)) {
-            ni->Items.emplace_back(name);
-        }
-    });
+    // A directory that only holds virtual entries is not locally accessible;
+    // listing it must not throw, so the local half is skipped in that case.
+    if(!TVPGetLocallyAccessibleName(dir).IsEmpty()) {
+        TVPGetLocalName(dir);
+        TVPGetLocalFileListAt(dir,
+                              [ni](const ttstr &name, tTVPLocalFileInfo *s) {
+                                  if(s->Mode & (S_IFREG | S_IFDIR)) {
+                                      ni->Items.emplace_back(name);
+                                  }
+                              });
+    }
+    // Built-in plug-ins have no file on disk, so the local listing above
+    // cannot see them; add the engine-registered virtual entries.
+    std::vector<ttstr> virtualFiles;
+    TVPGetVirtualStorageFilesAt(dir, virtualFiles);
+    for(auto &file : virtualFiles)
+        ni->Items.emplace_back(file);
     *result = tTJSVariant(array, array);
     array->Release();
 } catch(...) {
