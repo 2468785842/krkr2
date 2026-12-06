@@ -24,12 +24,13 @@
 #endif
 #define INTMAX_MAX 0x7fffffffffffffff
 
-static int utf8_mbtowc(/*conv_t conv,*/ tjs_char *pwc, const unsigned char *s,
-                       int n) {
+// UTF-8 标量解码：返回消费的字节数（1-4），非法返回 -1。代理码点的三字节
+// 编码（WTF-8）按原值接受——charAt/substr 能产出孤立代理，需要可往返。
+static int utf8_mbtowc_scalar(tjs_uint32 *out, const unsigned char *s, int n) {
     unsigned char c = s[0];
 
     if(c < 0x80) {
-        *pwc = c;
+        *out = c;
         return 1;
     } else if(c < 0xc2) {
         return -1;
@@ -38,7 +39,7 @@ static int utf8_mbtowc(/*conv_t conv,*/ tjs_char *pwc, const unsigned char *s,
             return -1;
         if(!((s[1] ^ 0x80) < 0x40))
             return -1;
-        *pwc = ((tjs_char)(c & 0x1f) << 6) | (tjs_char)(s[1] ^ 0x80);
+        *out = ((c & 0x1f) << 6) | (s[1] ^ 0x80);
         return 2;
     } else if(c < 0xf0) {
         if(n < 3)
@@ -46,16 +47,27 @@ static int utf8_mbtowc(/*conv_t conv,*/ tjs_char *pwc, const unsigned char *s,
         if(!((s[1] ^ 0x80) < 0x40 && (s[2] ^ 0x80) < 0x40 &&
              (c >= 0xe1 || s[1] >= 0xa0)))
             return -1;
-        *pwc = ((tjs_char)(c & 0x0f) << 12) | ((tjs_char)(s[1] ^ 0x80) << 6) |
-            (tjs_char)(s[2] ^ 0x80);
+        *out = ((c & 0x0f) << 12) | ((s[1] ^ 0x80) << 6) | (s[2] ^ 0x80);
         return 3;
-    } else
-        return -1;
+    } else if(c < 0xf5) {
+        if(n < 4)
+            return -1;
+        if(!((s[1] ^ 0x80) < 0x40 && (s[2] ^ 0x80) < 0x40 &&
+             (s[3] ^ 0x80) < 0x40))
+            return -1;
+        if(c == 0xf0 && s[1] < 0x90)
+            return -1; // overlong
+        if(c == 0xf4 && s[1] >= 0x90)
+            return -1; // 超出 U+10FFFF
+        *out = ((c & 0x07) << 18) | ((s[1] ^ 0x80) << 12) |
+            ((s[2] ^ 0x80) << 6) | (s[3] ^ 0x80);
+        return 4;
+    }
+    return -1;
 }
 
-static int utf8_wctomb(/*conv_t conv,*/ unsigned char *r, tjs_char wc,
-                       int n) /* n == 0 is acceptable */
-{
+// UTF-8 标量编码：代理码点写 WTF-8 三字节，孤立代理因此可以往返。
+static int utf8_wctomb_scalar(unsigned char *r, tjs_uint32 wc, int n) {
     int count;
     if(wc < 0x80)
         count = 1;
@@ -63,21 +75,17 @@ static int utf8_wctomb(/*conv_t conv,*/ unsigned char *r, tjs_char wc,
         count = 2;
     else if(wc < 0x10000)
         count = 3;
-    // 	else if (wc < 0x200000)
-    // 		count = 4;
-    // 	else if (wc < 0x4000000)
-    // 		count = 5;
-    // 	else if (wc <= 0x7fffffff)
-    // 		count = 6;
+    else if(wc <= 0x10ffff)
+        count = 4;
     else
         return -1;
     if(n < count)
         return -2;
     switch(count) { /* note: code falls through cases! */
-            // 	case 6: r[5] = 0x80 | (wc & 0x3f); wc = wc >> 6; wc |=
-            // 0x4000000; 	case 5: r[4] = 0x80 | (wc & 0x3f); wc = wc
-            // >> 6; wc |= 0x200000; 	case 4: r[3] = 0x80 | (wc &
-            // 0x3f); wc = wc >> 6; wc |= 0x10000;
+        case 4:
+            r[3] = 0x80 | (wc & 0x3f);
+            wc = wc >> 6;
+            wc |= 0x10000;
         case 3:
             r[2] = 0x80 | (wc & 0x3f);
             wc = wc >> 6;
@@ -87,7 +95,7 @@ static int utf8_wctomb(/*conv_t conv,*/ unsigned char *r, tjs_char wc,
             wc = wc >> 6;
             wc |= 0xc0;
         case 1:
-            r[0] = wc;
+            r[0] = static_cast<unsigned char>(wc);
     }
     return count;
 }
@@ -299,30 +307,41 @@ namespace TJS {
         if(pwcs && n == 0)
             return 0;
 
-        tjs_char wc;
+        tjs_uint32 cp;
         size_t count = 0;
         int cl;
         if(!pwcs) {
             n = strlen(s);
             while(*s) {
-                cl = utf8_mbtowc(&wc, (const unsigned char *)s, n);
+                cl = utf8_mbtowc_scalar(&cp, (const unsigned char *)s, n);
                 if(cl <= 0)
                     break;
                 s += cl;
                 n -= cl;
-                ++count;
+                count += cp > 0xffff ? 2 : 1;
             }
         } else {
             tjs_char *pwcsend = pwcs + n;
             n = strlen(s);
-            while(*s && pwcs < pwcsend) {
-                cl = utf8_mbtowc(&wc, (const unsigned char *)s, n);
+            while(*s) {
+                cl = utf8_mbtowc_scalar(&cp, (const unsigned char *)s, n);
                 if(cl <= 0)
                     return -1;
                 s += cl;
                 n -= cl;
-                *pwcs++ = wc;
-                ++count;
+                if(cp > 0xffff) {
+                    if(pwcs + 2 > pwcsend)
+                        break;
+                    cp -= 0x10000;
+                    *pwcs++ = (tjs_char)(0xd800 + (cp >> 10));
+                    *pwcs++ = (tjs_char)(0xdc00 + (cp & 0x3ff));
+                    count += 2;
+                } else {
+                    if(pwcs >= pwcsend)
+                        break;
+                    *pwcs++ = (tjs_char)cp;
+                    ++count;
+                }
             }
         }
         return count;
@@ -358,22 +377,36 @@ namespace TJS {
             unsigned char tmp[6];
             size_t count = 0;
             while(*pwcs) {
-                cl = utf8_wctomb(tmp, *pwcs, 6);
+                tjs_uint32 cp = (tjs_uint32)*pwcs;
+                if(cp >= 0xd800 && cp <= 0xdbff && pwcs[1] >= 0xdc00 &&
+                   pwcs[1] <= 0xdfff) {
+                    cp = 0x10000 + ((cp - 0xd800) << 10) + (pwcs[1] - 0xdc00);
+                    pwcs += 2;
+                } else {
+                    pwcs++;
+                }
+                cl = utf8_wctomb_scalar(tmp, cp, 6);
                 if(cl <= 0)
                     return -1;
-                pwcs++;
                 count += cl;
             }
             return count;
         } else {
             tjs_nchar *d = s;
             while(*pwcs && n > 0) {
-                cl = utf8_wctomb((unsigned char *)d, *pwcs, n);
+                tjs_uint32 cp = (tjs_uint32)*pwcs;
+                if(cp >= 0xd800 && cp <= 0xdbff && pwcs[1] >= 0xdc00 &&
+                   pwcs[1] <= 0xdfff) {
+                    cp = 0x10000 + ((cp - 0xd800) << 10) + (pwcs[1] - 0xdc00);
+                    pwcs += 2;
+                } else {
+                    pwcs++;
+                }
+                cl = utf8_wctomb_scalar((unsigned char *)d, cp, (int)n);
                 if(cl <= 0)
                     return -1;
                 n -= cl;
                 d += cl;
-                pwcs++;
             }
             return d - s;
         }
@@ -418,10 +451,12 @@ namespace TJS {
                 *pwc = 0;
             return 0;
         }
-        tjs_char wc;
-        int ret = utf8_mbtowc(&wc, (const unsigned char *)s, n);
+        tjs_uint32 cp;
+        int ret = utf8_mbtowc_scalar(&cp, (const unsigned char *)s, (int)n);
         if(ret >= 0) {
-            *pwc = wc;
+            if(cp > 0xffff)
+                return -1; // 单个 tjs_char 放不下补充平面字符
+            *pwc = (tjs_char)cp;
         }
         return ret;
     }
@@ -446,8 +481,7 @@ namespace TJS {
 #endif
         if(!s)
             return 0;
-        tjs_char tmp[2] = { wc, 0 };
-        return utf8_wctomb((unsigned char *)s, wc, 2);
+        return utf8_wctomb_scalar((unsigned char *)s, (tjs_uint32)wc, 6);
     }
     //---------------------------------------------------------------------------
 
