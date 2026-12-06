@@ -20,11 +20,13 @@ import json
 import os
 import queue
 import struct
+import subprocess
 import sys
 import shutil
 import threading
 import time
 import traceback
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from ctypes import wintypes
 from pathlib import Path
@@ -37,10 +39,13 @@ except ImportError:
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 DEFAULT_EXE = REPO / "out" / "game-copy" / "SabbatOfTheWitch.exe"
+GAME_EXE_NAME = "SabbatOfTheWitch.exe"
+GAME_W, GAME_H = 1280, 720
 
 # --- window inspection -------------------------------------------------------
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
+gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
 WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
 
@@ -68,12 +73,40 @@ def windows_of(pid: int) -> list[tuple[int, str, str, bool]]:
     return found
 
 
-def device_alive(device, pid: int) -> bool:
-    try:
-        device.get_process(pid)
-        return True
-    except Exception:  # noqa: BLE001
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+STILL_ACTIVE = 259
+
+
+def process_alive(pid: int) -> bool:
+    """Win32 liveness check.
+
+    frida's Device.get_process() is not a reliable liveness test here: it could
+    raise for a perfectly healthy child, which made the teardown think nothing
+    was running, so the game stayed alive and the *next* run only got the
+    "サノバウィッチはすでに起動しています" dialog instead of the TVPMainWindow.
+    """
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
         return False
+    try:
+        code = wintypes.DWORD()
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return False
+        return code.value == STILL_ACTIVE
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def terminate_process(pid: int) -> bool:
+    PROCESS_TERMINATE = 0x0001
+    handle = kernel32.OpenProcess(PROCESS_TERMINATE, False, pid)
+    if not handle:
+        return False
+    try:
+        return bool(kernel32.TerminateProcess(handle, 1))
+    finally:
+        kernel32.CloseHandle(handle)
 
 # --- run hygiene -------------------------------------------------------------
 
@@ -117,6 +150,446 @@ def press_key(pids: list[int], vk: int) -> bool:
     return False
 
 
+def press_click_input(hwnd: int, fx: float, fy: float) -> bool:
+    """Real mouse click (SendInput via mouse_event) at a fraction of the client.
+
+    Posted (WM_LBUTTONDOWN) clicks reach the window procedure but do not activate
+    it; TVP keeps drawing only while it believes it is active, so the story
+    freezes. A real click both activates the window and delivers input.
+    """
+    cw, ch = client_size(hwnd)
+    if cw <= 0 or ch <= 0:
+        return False
+    x = int(fx * cw)
+    y = int(fy * ch)
+    pt = wintypes.POINT(x, y)
+    if not user32.ClientToScreen(hwnd, ctypes.byref(pt)):
+        return False
+    ensure_foreground(hwnd)
+    user32.SetCursorPos(pt.x, pt.y)
+    time.sleep(0.06)
+    user32.mouse_event(0x0002, 0, 0, 0, 0)  # MOUSEEVENTF_LEFTDOWN
+    time.sleep(0.06)
+    user32.mouse_event(0x0004, 0, 0, 0, 0)  # MOUSEEVENTF_LEFTUP
+    return True
+
+
+def press_click_window(pids: list[int], fx: float, fy: float, mode: str) -> bool:
+    """Click at a fraction of the game's 1280x720 space.
+
+    The window client size changes with screen mode: 1024x576 while the
+    launcher/attention screens are up, then the full desktop (1920x1080) once
+    the game is running, where the 1280x720 frame sits at the top-left. Mapping
+    by client fraction alone lands outside the frame in the second case.
+    """
+    for pid in list(pids):
+        for hwnd, cls, _title, _visible in windows_of(pid):
+            if cls != "TVPMainWindow":
+                continue
+            if mode == "input":
+                return press_click_input(hwnd, fx, fy)
+            rect = wintypes.RECT()
+            if not user32.GetClientRect(hwnd, ctypes.byref(rect)):
+                continue
+            cw = rect.right - rect.left
+            ch = rect.bottom - rect.top
+            if cw <= 0 or ch <= 0:
+                continue
+            if cw <= 1280 and ch <= 720:
+                scale = min(cw / 1280.0, ch / 720.0)
+                x = int(fx * 1280 * scale)
+                y = int(fy * 720 * scale)
+            else:
+                x = int(fx * 1280)
+                y = int(fy * 720)
+            x = max(0, min(cw - 1, x))
+            y = max(0, min(ch - 1, y))
+            lp = ((y & 0xFFFF) << 16) | (x & 0xFFFF)
+            user32.PostMessageW(hwnd, 0x0200, 0, lp)  # WM_MOUSEMOVE
+            time.sleep(0.12)
+            user32.PostMessageW(hwnd, 0x0201, 0x0001, lp)  # WM_LBUTTONDOWN
+            time.sleep(0.06)
+            user32.PostMessageW(hwnd, 0x0202, 0, lp)  # WM_LBUTTONUP
+            return True
+    return False
+
+
+def running_instances(exe_name: str) -> list[int]:
+    """PIDs of already-running game processes (thead) with the same image name."""
+    try:
+        res = subprocess.run(
+            ["tasklist", "/FI", f"IMAGENAME eq {exe_name}", "/FO", "CSV", "/NH"],
+            capture_output=True, text=True, errors="replace",
+        )
+    except OSError:
+        return []
+    pids = []
+    for line in res.stdout.splitlines():
+        parts = [p.strip('"') for p in line.split('","')]
+        if len(parts) >= 2 and parts[0].lower() == exe_name.lower():
+            try:
+                pids.append(int(parts[1]))
+            except ValueError:
+                pass
+    return [p for p in pids if process_alive(p)]
+
+
+# --- GDI capture (no injection, no D3D device lifetime) ----------------------
+#
+# The D3D back-buffer hook cannot follow this title: the game releases and
+# re-creates its IDirect3DDevice9 when the screen mode changes (~46 s in), and on
+# this d3d9 build the IDirect3D9 vtable layout does not match the documented
+# indices, so a stashed device pointer goes stale and every later grab dies with
+# `access violation accessing 0xffd9001d`.
+#
+# PrintWindow needs no injection at all. Its only catch is geometry: the game
+# opens borderless at the desktop resolution (2560x1606 here) and draws its
+# 1280x720 picture scaled 2x. Resizing the window to a 1280x720 *client* makes
+# TVP re-create the back buffer at 1280x720, so the window content becomes the
+# game picture 1:1 and the capture is native - verified by comparing the 2x
+# nearest-neighbour upscale of the resized capture with the full-screen one
+# (mae 1.78, 4.3% of pixels beyond tolerance 8).
+
+
+class BITMAPINFOHEADER(ctypes.Structure):
+    _fields_ = [
+        ("biSize", wintypes.DWORD),
+        ("biWidth", wintypes.LONG),
+        ("biHeight", wintypes.LONG),
+        ("biPlanes", wintypes.WORD),
+        ("biBitCount", wintypes.WORD),
+        ("biCompression", wintypes.DWORD),
+        ("biSizeImage", wintypes.DWORD),
+        ("biXPelsPerMeter", wintypes.LONG),
+        ("biYPelsPerMeter", wintypes.LONG),
+        ("biClrUsed", wintypes.DWORD),
+        ("biClrImportant", wintypes.DWORD),
+    ]
+
+
+class BITMAPINFO(ctypes.Structure):
+    _fields_ = [("bmiHeader", BITMAPINFOHEADER), ("bmiColors", wintypes.DWORD * 3)]
+
+
+def game_main_window(pid: int) -> int | None:
+    for hwnd, cls, _title, _visible in windows_of(pid):
+        if cls == "TVPMainWindow":
+            return hwnd
+    return None
+
+
+def client_size(hwnd: int) -> tuple[int, int]:
+    rect = wintypes.RECT()
+    if not user32.GetClientRect(hwnd, ctypes.byref(rect)):
+        return 0, 0
+    return rect.right - rect.left, rect.bottom - rect.top
+
+
+def set_client_size(hwnd: int, w: int, h: int) -> tuple[int, int]:
+    style = user32.GetWindowLongW(hwnd, -16)  # GWL_STYLE
+    rect = wintypes.RECT(0, 0, w, h)
+    user32.AdjustWindowRect(ctypes.byref(rect), style, False)
+    cw, ch = rect.right - rect.left, rect.bottom - rect.top
+    user32.SetWindowPos(hwnd, 0, 0, 0, cw, ch, 0x0002 | 0x0004)  # NOMOVE | NOZORDER
+    time.sleep(0.6)
+    return client_size(hwnd)
+
+
+def capture_window(hwnd: int, source: str = "screen") -> tuple[int, int, bytes] | None:
+    """Grab the window pixels.
+
+    `source`:
+      screen       - BitBlt the window rectangle off the desktop DC. Reads what is
+                     actually displayed, so it follows animation; needs the window
+                     on top (the game is borderless fullscreen, so it is).
+      printwindow  - PrintWindow(PW_RENDERFULLCONTENT). Works while occluded, but
+                     on this virtual display it can return the same stale surface
+                     forever (12 shots 3 s apart came back byte-identical), which
+                     silently turns a capture series into one duplicated frame.
+      auto         - printwindow, fall back to screen when it fails.
+    """
+    rect = wintypes.RECT()
+    if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+        return None
+    w = rect.right - rect.left
+    h = rect.bottom - rect.top
+    if w <= 0 or h <= 0:
+        return None
+
+    def grab(from_screen: bool):
+        if from_screen:
+            src = user32.GetDC(None)
+        else:
+            src = user32.GetWindowDC(hwnd)
+        mem = gdi32.CreateCompatibleDC(src)
+        bmp = gdi32.CreateCompatibleBitmap(src, w, h)
+        gdi32.SelectObject(mem, bmp)
+        if from_screen:
+            ok = gdi32.BitBlt(mem, 0, 0, w, h, src, rect.left, rect.top, 0x00CC0020)
+        else:
+            ok = user32.PrintWindow(hwnd, mem, 2)
+        if not ok:
+            gdi32.DeleteObject(bmp)
+            gdi32.DeleteDC(mem)
+            user32.ReleaseDC(None if from_screen else hwnd, src)
+            return None
+        bi = BITMAPINFO()
+        bi.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+        bi.bmiHeader.biWidth = w
+        bi.bmiHeader.biHeight = -h  # top-down
+        bi.bmiHeader.biPlanes = 1
+        bi.bmiHeader.biBitCount = 32
+        buf = ctypes.create_string_buffer(w * h * 4)
+        gdi32.GetDIBits(mem, bmp, 0, h, buf, ctypes.byref(bi), 0)
+        gdi32.DeleteObject(bmp)
+        gdi32.DeleteDC(mem)
+        user32.ReleaseDC(None if from_screen else hwnd, src)
+        return buf.raw
+
+    pixels = None
+    if source == "printwindow":
+        pixels = grab(False)
+    elif source == "screen":
+        pixels = grab(True)
+    else:
+        pixels = grab(False)
+        if pixels is None:
+            user32.SetForegroundWindow(hwnd)
+            time.sleep(0.3)
+            pixels = grab(True)
+    if pixels is None:
+        return None
+    return w, h, pixels
+
+
+def write_bgra_png(path: Path, w: int, h: int, bgra: bytes) -> None:
+    rows = bytearray()
+    stride = w * 4
+    for y in range(h):
+        row = bgra[y * stride : (y + 1) * stride]
+        rows.append(0)  # filter: none
+        for x in range(0, stride, 4):
+            rows += bytes((row[x + 2], row[x + 1], row[x], 255))  # BGRA -> RGB
+
+    def chunk(tag: bytes, body: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(body))
+            + tag
+            + body
+            + struct.pack(">I", zlib.crc32(tag + body) & 0xFFFFFFFF)
+        )
+
+    png = b"\x89PNG\r\n\x1a\n"
+    png += chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+    png += chunk(b"IDAT", zlib.compress(bytes(rows), 6))
+    png += chunk(b"IEND", b"")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(png)
+
+
+def pixel_stats(w: int, h: int, bgra: bytes) -> dict:
+    """Cheap content sanity: how much of the frame is not black."""
+    stride = w * 4
+    nonblack = 0
+    for y in range(0, h, 4):
+        row = bgra[y * stride : (y + 1) * stride]
+        for x in range(0, stride, 16):
+            if row[x] or row[x + 1] or row[x + 2]:
+                nonblack += 1
+    total = len(range(0, h, 4)) * len(range(0, stride, 16))
+    return {"nonblack_ratio": round(nonblack / total, 4) if total else 0.0}
+
+
+def ensure_foreground(hwnd: int) -> bool:
+    """Try to put the game in front.
+
+    TVP stops drawing while its window is inactive, which is what froze the
+    capture series (identical hashes for tens of seconds while clicks were being
+    posted). On this desktop SetForegroundWindow is refused - the game never
+    becomes the foreground window - so `--click-mode input` drives it with real
+    mouse events instead of posted messages: a real click also activates the
+    window.
+    """
+    if user32.GetForegroundWindow() == hwnd:
+        return True
+    user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+    user32.SetForegroundWindow(hwnd)
+    if user32.GetForegroundWindow() == hwnd:
+        return True
+    fg = user32.GetForegroundWindow()
+    tid_fg = user32.GetWindowThreadProcessId(fg, None) if fg else 0
+    tid_me = kernel32.GetCurrentThreadId()
+    attached = False
+    if tid_fg and tid_fg != tid_me:
+        attached = bool(user32.AttachThreadInput(tid_me, tid_fg, True))
+    try:
+        user32.BringWindowToTop(hwnd)
+        user32.SetForegroundWindow(hwnd)
+        user32.SetFocus(hwnd)
+    finally:
+        if attached:
+            user32.AttachThreadInput(tid_me, tid_fg, False)
+    return user32.GetForegroundWindow() == hwnd
+
+
+class GdiCapture:
+    def __init__(self, args):
+        self.args = args
+        self.stop = threading.Event()
+        self.sessions: list[int] = []
+        self.t0 = time.time()
+        self.proc: subprocess.Popen | None = None
+        self.hwnd: int | None = None
+        self.sink: JsonlSink | None = None
+        self.shots = 0
+
+    def log(self, text: str) -> None:
+        print(f"[+{time.time() - self.t0:6.2f}s] {text}", flush=True)
+
+    def wait_for_game(self, timeout: float = 60.0) -> int | None:
+        deadline = time.time() + timeout
+        while time.time() < deadline and not self.stop.is_set():
+            for pid in running_instances(GAME_EXE_NAME):
+                if pid != (self.proc.pid if self.proc else -1):
+                    return pid
+            time.sleep(0.5)
+        return None
+
+    def shot(self) -> None:
+        assert self.hwnd is not None
+        fg = ensure_foreground(self.hwnd)
+        cap = capture_window(self.hwnd, self.args.shot_source)
+        if cap is None:
+            self.log("[shot] capture failed")
+            return
+        w, h, pixels = cap
+        self.shots += 1
+        name = f"shot_{self.shots:02d}.png"
+        path = Path(self.args.shot_dir) / name
+        write_bgra_png(path, w, h, pixels)
+        rec = {
+            "t": "shot",
+            "n": self.shots,
+            "atMs": int((time.time() - self.t0) * 1000),
+            "window": [w, h],
+            "client": list(client_size(self.hwnd)),
+            "path": str(path),
+            "sha256": hashlib.sha256(pixels).hexdigest(),
+            "foreground": fg,
+            **pixel_stats(w, h, pixels),
+        }
+        assert self.sink is not None
+        self.sink.write(rec)
+        self.log(f"[shot] {w}x{h} -> {path} nonblack={rec['nonblack_ratio']}")
+
+    def run(self) -> int:
+        args = self.args
+        cwd = Path(args.cwd).resolve() if args.cwd else Path(args.exe).resolve().parent
+        out_path = Path(args.out) if args.out else REPO / "out" / f"run-{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
+        if not out_path.is_absolute():
+            out_path = REPO / out_path
+        self.sink = JsonlSink(out_path)
+        Path(args.shot_dir).mkdir(parents=True, exist_ok=True)
+
+        self.proc = subprocess.Popen([str(Path(args.exe).resolve())], cwd=str(cwd))
+        self.log(f"[spawn] pid={self.proc.pid} (launcher)")
+        pid = self.wait_for_game()
+        if pid is None:
+            self.log("[spawn] game process never appeared")
+            return 1
+        self.sessions.append(pid)
+        self.log(f"[spawn] game pid={pid}")
+
+        deadline = time.time() + 25.0
+        while time.time() < deadline and self.hwnd is None:
+            self.hwnd = game_main_window(pid)
+            time.sleep(0.3)
+        if self.hwnd is None:
+            self.log("[window] TVPMainWindow never appeared")
+            return 1
+        cw, ch = client_size(self.hwnd)
+        self.log(f"[window] hwnd={hex(self.hwnd)} client={cw}x{ch}")
+        self.sink.write({"t": "window", "pid": pid, "hwnd": hex(self.hwnd), "client": [cw, ch]})
+
+        # 1280x720 client => TVP re-creates the back buffer at 1280x720 and the
+        # window content is the game picture 1:1.
+        want = None if str(args.gdi_size).lower() == "keep" else tuple(
+            int(v) for v in str(args.gdi_size).lower().split("x"))
+        self.want = want
+        if want is not None and (cw, ch) != want:
+            got = set_client_size(self.hwnd, want[0], want[1])
+            self.log(f"[window] resize -> client={got[0]}x{got[1]}")
+            self.sink.write({"t": "resize", "client": list(got)})
+
+        start_key_schedule(self, args.keys, time.time())
+        start_click_schedule(self, args.clicks, time.time())
+
+        shot_after = args.shot_after
+        shot_every = max(0.2, args.shot_every)
+        shot_count = args.shot_count
+        start = time.time()
+        last_resize = 0.0
+        last_focus = 0.0
+        while not self.stop.is_set():
+            now = time.time()
+            if now - start >= args.duration:
+                break
+            elapsed = now - start
+            if elapsed >= shot_after and (shot_count <= 0 or self.shots < shot_count):
+                target_shot_no = int((elapsed - shot_after) / shot_every) + 1
+                if self.shots < target_shot_no:
+                    self.shot()
+            # TVP re-asserts the desktop size while it believes it is fullscreen;
+            # put the 1280x720 client back so every capture stays native.
+            if self.hwnd is not None and now - last_focus > 1.0:
+                # keep the game active: an inactive TVP window stops drawing
+                if user32.GetForegroundWindow() != self.hwnd:
+                    ensure_foreground(self.hwnd)
+                last_focus = time.time()
+            if self.hwnd is not None and self.want is not None and now - last_resize > 2.0:
+                cur = client_size(self.hwnd)
+                if cur != self.want:
+                    got = set_client_size(self.hwnd, self.want[0], self.want[1])
+                    last_resize = time.time()
+                    self.log(f"[window] client {cur} -> forced {got}")
+                    if self.sink is not None:
+                        self.sink.write({"t": "resize_forced", "client": list(got),
+                                         "atMs": int((time.time() - self.t0) * 1000)})
+            time.sleep(0.1)
+
+        self.stop.set()
+        alive = [p for p in self.sessions if process_alive(p)]
+        for p in alive:
+            close_window(p)
+        deadline2 = time.time() + max(1.0, args.close_graceful)
+        while time.time() < deadline2 and alive:
+            time.sleep(0.2)
+            alive = [p for p in alive if process_alive(p)]
+        for p in alive:
+            terminate_process(p)
+        if self.proc is not None:
+            try:
+                self.proc.terminate()
+            except OSError:
+                pass
+
+        summary = {
+            "mode": "gdi",
+            "exe": str(args.exe),
+            "cwd": str(cwd),
+            "game_pid": pid,
+            "duration": args.duration,
+            "shots": self.shots,
+            "shot_dir": str(args.shot_dir),
+            "alive_at_end": [p for p in self.sessions if process_alive(p)],
+        }
+        self.sink.close()
+        summary_path = out_path.with_suffix(".summary.json")
+        summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+        self.log(f"[done] shots={self.shots} jsonl={out_path} summary={summary_path}")
+        return 0
+
+
 def start_key_schedule(runner, spec: str, t0: float) -> threading.Thread | None:
     """spec: "12:13,16:13" = at 12s and 16s after start, post VK 13 (Enter)."""
     if not spec:
@@ -136,6 +609,31 @@ def start_key_schedule(runner, spec: str, t0: float) -> threading.Thread | None:
                 return
             ok = press_key(runner.sessions, vk)
             runner.log(f"[keys] vk={vk:#x} -> {'sent' if ok else 'no window'}")
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    return thread
+
+
+def start_click_schedule(runner, spec: str, t0: float) -> threading.Thread | None:
+    """spec: "10:0.5:0.93,15:0.096:0.552" = at 10s/15s click client fractions."""
+    if not spec:
+        return None
+    events: list[tuple[float, float, float]] = []
+    for part in spec.split(","):
+        if not part.strip():
+            continue
+        when, fx, fy = (float(v) for v in part.split(":"))
+        events.append((t0 + when, fx, fy))
+
+    def run() -> None:
+        for when, fx, fy in events:
+            while time.time() < when and not runner.stop.is_set():
+                time.sleep(0.05)
+            if runner.stop.is_set():
+                return
+            ok = press_click_window(runner.sessions, fx, fy, getattr(runner.args, "click_mode", "post"))
+            runner.log(f"[clicks] {fx:.3f},{fy:.3f} -> {'sent' if ok else 'no window'}")
 
     thread = threading.Thread(target=run, daemon=True)
     thread.start()
@@ -320,7 +818,8 @@ class Runner:
         if width <= 0 or height <= 0 or len(data) < width * height * 4:
             self.log(f"[frame] bad payload {width}x{height} bytes={len(data)}")
             return
-        out = REPO / "out" / "original_frame.bmp"
+        self.frame_index = getattr(self, "frame_index", 0) + 1
+        out = REPO / "out" / f"original_frame_{self.frame_index:02d}.bmp"
         row = width * 4
         header = struct.pack("<2sIHHI", b"BM", 14 + 40 + row * height, 0, 0, 54)
         info = struct.pack(
@@ -449,10 +948,25 @@ def main() -> int:
     ap.add_argument("--snapshot", default=None, help="mirror this savedata snapshot into the copy before the run")
     ap.add_argument("--close-graceful", type=float, default=0.0, help="post WM_CLOSE and wait N seconds before killing")
     ap.add_argument("--keys", default="", help='auto key presses "12:13,16:13" (seconds:VK)')
+    ap.add_argument("--clicks", default="",
+                    help='auto clicks "10:0.5:0.93" (seconds:client-x-fraction:client-y-fraction)')
+    ap.add_argument("--click-mode", default="post", choices=["post", "input"],
+                    help="post = WM_LBUTTONDOWN messages; input = real mouse events (activates the window)")
     ap.add_argument("--eval", action="append", default=[], help="TJS expression to evaluate on the main thread")
     ap.add_argument("--eval-delay", type=float, default=8.0, help="seconds to wait before evaluating")
     ap.add_argument("--eval-mode", default="expr", choices=["expr", "script", "wrapped", "safe"])
     ap.add_argument("--eval-max-len", type=int, default=2000, help="reject longer expressions")
+    ap.add_argument("--gdi", action="store_true",
+                    help="capture the game window with PrintWindow instead of hooking D3D")
+    ap.add_argument("--shot-dir", default=str(REPO / "out" / "imgdiff" / "orig_png"),
+                    help="directory for --gdi PNG frames")
+    ap.add_argument("--shot-after", type=float, default=20.0, help="--gdi: seconds before the first shot")
+    ap.add_argument("--shot-every", type=float, default=2.0, help="--gdi: seconds between shots")
+    ap.add_argument("--shot-count", type=int, default=0, help="--gdi: max shots (0 = until duration)")
+    ap.add_argument("--shot-source", default="screen", choices=["screen", "printwindow", "auto"],
+                    help="--gdi: screen BitBlt (follows animation) or PrintWindow")
+    ap.add_argument("--gdi-size", default="1280x720",
+                    help="--gdi: client size to force (native 1280x720); 'keep' leaves the window alone")
     ap.add_argument("--no-hash", action="store_true")
     ap.add_argument("--no-kill", action="store_true")
     ap.add_argument("--argv", nargs="*", default=None)
@@ -471,6 +985,22 @@ def main() -> int:
     if not exe.is_file():
         sys.exit(f"exe not found: {exe}")
     cwd = Path(args.cwd).resolve() if args.cwd else exe.parent
+
+    # A leftover instance makes the game pop a modal dialog instead of creating
+    # its main window, so every capture would be empty. Fail loudly instead.
+    leftovers = running_instances(GAME_EXE_NAME)
+    if leftovers and not args.attach:
+        sys.exit(f"game already running (pid {leftovers}); kill it before a capture run")
+
+    if args.gdi:
+        if args.snapshot:
+            restore_savedata(cwd, Path(args.snapshot).resolve())
+        cap = GdiCapture(args)
+        cap.t0 = time.time()
+        try:
+            return cap.run()
+        finally:
+            cap.stop.set()
 
     scripts = []
     for s in args.script:
@@ -570,19 +1100,16 @@ def main() -> int:
                             "result": {"error": "timeout"}})
     deadline = time.time() + args.duration
     start_key_schedule(runner, args.keys, time.time())
+    start_click_schedule(runner, args.clicks, time.time())
     while time.time() < deadline and not runner.stop.is_set() and not sink.wait_for_hit:
         time.sleep(0.2)
 
     runner.stop.set()
     poller.join(timeout=2)
 
-    alive = []
-    for pid in list(runner.sessions):
-        try:
-            runner.device.get_process(pid)
-            alive.append(pid)
-        except Exception:  # noqa: BLE001
-            pass
+    # The launcher hands off to a child and exits; both pids are tracked, and
+    # the child is what has to be torn down.
+    alive = [p for p in runner.sessions if process_alive(p)]
 
     summary = {
         "exe": str(exe),
@@ -605,15 +1132,25 @@ def main() -> int:
             deadline2 = time.time() + args.close_graceful
             while time.time() < deadline2 and alive:
                 time.sleep(0.2)
-                alive = [p for p in alive if device_alive(runner.device, p)]
+                alive = [p for p in alive if process_alive(p)]
             summary["closed_gracefully"] = not alive
         for p in alive:
+            runner.log(f"[kill] pid={p} did not close in time")
             try:
-                runner.log(f"[kill] pid={p} did not close in time")
                 runner.device.kill(p)
             except Exception as exc:  # noqa: BLE001
-                runner.log(f"[kill] {p}: {exc!r}")
+                runner.log(f"[kill] frida kill failed for {p}: {exc!r}")
+            # Whatever frida reported, make sure the pid is gone: a leftover
+            # instance blocks the next run with an "already running" dialog.
+            deadline3 = time.time() + 2.0
+            while time.time() < deadline3 and process_alive(p):
+                time.sleep(0.1)
+            if process_alive(p):
+                ok = terminate_process(p)
+                runner.log(f"[kill] TerminateProcess pid={p} -> {ok}")
+                time.sleep(0.2)
         summary["killed"] = alive
+        summary["still_alive"] = [p for p in alive if process_alive(p)]
 
     sink.close()
 
