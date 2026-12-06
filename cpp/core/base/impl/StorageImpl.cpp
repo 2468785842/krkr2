@@ -25,6 +25,7 @@
 #include "StorageImpl.h"
 #include "SysInitIntf.h"
 #include "DebugIntf.h"
+#include "Utf8File.h"
 #include "EngineArchiveInit.h"
 #include "EnvironFileBackendInit.h"
 #include "Random.h"
@@ -193,7 +194,7 @@ ttstr TVPGetTemporaryName() {
 //---------------------------------------------------------------------------
 bool TVPRemoveFile(const ttstr &name) {
     tTJSNarrowStringHolder holder(name.c_str());
-    return !remove(holder);
+    return TVPRemoveUtf8Path(holder);
 }
 //---------------------------------------------------------------------------
 
@@ -202,7 +203,7 @@ bool TVPRemoveFile(const ttstr &name) {
 //---------------------------------------------------------------------------
 bool TVPRemoveFolder(const ttstr &name) {
     tTJSNarrowStringHolder holder(name.c_str());
-    return !unlink(holder);
+    return TVPRemoveUtf8Path(holder);
 }
 //---------------------------------------------------------------------------
 
@@ -1036,11 +1037,11 @@ tTJSNativeClass *TVPCreateNativeClass_Storages() {
 
 static FILE *_fileopen(ttstr path) {
     std::string strpath = path.AsStdString();
-    FILE *fp = fopen(strpath.c_str(), "wb");
+    FILE *fp = TVPOpenUtf8File(strpath.c_str(), "wb");
     if(!fp) { // make dirs
         path = TVPExtractStoragePath(path);
         TVPCreateFolders(path);
-        fp = fopen(strpath.c_str(), "wb");
+        fp = TVPOpenUtf8File(strpath.c_str(), "wb");
     }
     return fp;
 }

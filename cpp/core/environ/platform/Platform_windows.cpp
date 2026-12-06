@@ -61,14 +61,6 @@ void TVPGetMemoryInfo(TVPMemoryInfo &m) {
 // 	return 0;
 // }
 
-void *dlopen(const char *filename, int flag) {
-    return (void *)LoadLibraryA(filename);
-}
-
-void *dlsym(void *handle, const char *funcname) {
-    return (void *)GetProcAddress((HMODULE)handle, funcname);
-}
-
 extern "C" int usleep(unsigned long us) {
     Sleep(us / 1000);
     return 0;

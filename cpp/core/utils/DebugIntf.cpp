@@ -16,6 +16,7 @@
 #include "DebugIntf.h"
 #include "TVPLog.h"
 #include "MsgIntf.h"
+#include "Utf8File.h"
 #include "TVPVersion.h"
 #include "StorageIntf.h"
 #include "SysInitIntf.h"
@@ -254,7 +255,7 @@ void tTVPLogStreamHolder::Open(const tjs_nchar *mode) {
             filename = TVPNativeLogLocation + TJS_W("/krkr.console.log");
             TVPEnsureDataPathDirectory();
             std::string _filename = filename.AsStdString();
-            Stream = fopen(_filename.c_str(), mode);
+            Stream = TVPOpenUtf8File(_filename.c_str(), mode);
             if(!Stream)
                 OpenFailed = true;
         }

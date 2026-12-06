@@ -12,6 +12,7 @@
 
 #include "UtilStreams.h"
 #include "MsgIntf.h"
+#include "Utf8File.h"
 #include "DebugIntf.h"
 #include "EventIntf.h"
 #include "StorageIntf.h"
@@ -269,11 +270,11 @@ tTVPArchive *TVPOpenLibArchive(const ttstr & name, tTJSBinaryStream *st, bool no
 
 static FILE *_fileopen(ttstr path) {
     std::string strpath = path.AsStdString();
-    FILE *fp = fopen(strpath.c_str(), "wb");
+    FILE *fp = TVPOpenUtf8File(strpath.c_str(), "wb");
     if(!fp) { // make dirs
         path = TVPExtractStoragePath(path);
         TVPCreateFolders(path);
-        fp = fopen(strpath.c_str(), "wb");
+        fp = TVPOpenUtf8File(strpath.c_str(), "wb");
     }
     return fp;
 }
@@ -334,7 +335,7 @@ public:
     }
 
     bool Open(const std::string &path) override {
-        FpIn = fopen(path.c_str(), "rb");
+        FpIn = TVPOpenUtf8File(path.c_str(), "rb");
         int file_count = 0;
         tjs_uint64 size_count = 0;
         ArcObj = archive_read_new();
@@ -702,7 +703,7 @@ public:
 int tTVPUnpackArchive::Prepare(const std::string &path,
                                const std::string &_outpath,
                                tjs_uint64 *totalSize) {
-    FILE *FpIn = fopen(path.c_str(), "rb");
+    FILE *FpIn = TVPOpenUtf8File(path.c_str(), "rb");
     if(!FpIn)
         return -1;
     char signature[4];
