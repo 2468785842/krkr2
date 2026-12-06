@@ -2,7 +2,8 @@
 """按 games/<id>/steps.json 驱动无头引擎，记录区域哈希与剧情位置。
 
 游戏本体不入库：目录由 KRKR_GAMES_DIR 指向，版本由 manifest.json 里的归档哈希识别。
-游戏不存在或哈希不符时打印 skipped 并以 0 退出（换版本不是失败）。
+哈希不符时默认打印 skipped 并退出 0（换版本不是失败），`--unstrict-archives`
+显式跳过校验并把实际哈希记进报告，供重压/重打包过的同逻辑变体运行。
 
 游戏目录用 `--game-root` 指定（也可给 `--games-dir`，此时取 `<games-dir>/<manifest.game_dir>`）；
 `KRKR_GAMES_DIR` 只作兜底。路径给错按用法错误退 2，版本哈希不符才按 skipped 退 0。
@@ -87,21 +88,58 @@ def resolve_game(entry, game_root=None, games_dir=None):
     return root, None
 
 
-def verify_archives(root, manifest):
+def inspect_archives(root, manifest):
+    """登记 manifest 声明归档的实际哈希，不做判定。缺文件时 actual 为 None。"""
+    observations = []
     for archive in manifest.get("archives", []):
         path = root / archive["path"]
-        if not path.is_file():
-            return f"缺少归档：{path}"
-        actual = sha256(path)
-        if actual != archive["sha256"]:
-            return f"归档哈希不符：{path}\n  manifest {archive['sha256']}\n  实际     {actual}"
-    return None
+        present = path.is_file()
+        actual = sha256(path) if present else None
+        observations.append({
+            "path": archive["path"],
+            "size": path.stat().st_size if present else None,
+            "expected": archive["sha256"],
+            "actual": actual,
+            "match": present and actual == archive["sha256"],
+        })
+    return observations
+
+
+def archive_problem(observations):
+    """把不符项拼成说明；全部相符返回 None。"""
+    problems = []
+    for item in observations:
+        if item["match"]:
+            continue
+        if item["actual"] is None:
+            problems.append(f"缺少归档：{item['path']}")
+        else:
+            problems.append(f"归档哈希不符：{item['path']}\n"
+                            f"  manifest {item['expected']}\n  实际     {item['actual']}")
+    return "\n".join(problems) or None
+
+
+def check_archives(root, manifest, unstrict=False):
+    """返回 (观测列表, 是否继续)。默认严格：不符即停止并指向跳过开关。"""
+    observations = inspect_archives(root, manifest)
+    problem = archive_problem(observations)
+    if problem is None:
+        return observations, True
+    if not unstrict:
+        print(f"skipped: {problem}")
+        print("（版本不同不算失败；确认是逻辑一致的变体后加 --unstrict-archives "
+              "跳过校验，实际哈希会记进报告）")
+        return observations, False
+    print(f"note: {problem}\n  --unstrict-archives：已记录实际哈希，继续运行")
+    return observations, True
 
 
 def run_steps(engine, root, steps, output_dir):
     results, failures = [], []
     output_dir.mkdir(parents=True, exist_ok=True)
-    with HeadlessClient(engine, root, seed=steps.get("seed", 0)) as client:
+    with HeadlessClient(engine, root, seed=steps.get("seed", 0),
+                        engine_args=tuple(steps.get("engine_args") or ()),
+                        stderr_path=str(output_dir / "engine.err.log")) as client:
         for index, step in enumerate(steps["steps"], 1):
             action = step["action"]
             record = {"index": index, "action": action}
@@ -109,7 +147,12 @@ def run_steps(engine, root, steps, output_dir):
                 if action == "step":
                     client.step(step.get("frames", 1))
                 elif action == "wait_layer":
-                    client.wait_for_layer(step["name"], frames=step.get("frames", 600))
+                    # wait_for_layer 超时只返回 None，不判失败会让后续步骤点空。
+                    layer = client.wait_for_layer(step["name"],
+                                                  frames=step.get("frames", 600))
+                    if layer is None:
+                        raise HeadlessError(
+                            f"图层 {step['name']!r} 在 {step.get('frames', 600)} 帧内没有可见")
                 elif action == "click_layer":
                     client.click_layer(step["name"])
                 elif action == "click":
@@ -185,6 +228,8 @@ def main():
                         help="含 <game_dir> 的父目录")
     parser.add_argument("--allow-original-game", action="store_true",
                         help="允许对原始安装运行（会写入 savedata）")
+    parser.add_argument("--unstrict-archives", action="store_true",
+                        help="归档哈希不符也继续运行，并把实际哈希记进报告")
     parser.add_argument("--output-dir", default=None)
     args = parser.parse_args()
 
@@ -196,9 +241,8 @@ def main():
     if root is None:
         print(f"usage: {problem}")
         return 2
-    problem = verify_archives(root, manifest)
-    if problem:
-        print(f"skipped: {problem}")
+    archives, proceed = check_archives(root, manifest, args.unstrict_archives)
+    if not proceed:
         return 0
     problem = check_private_copy(root, args.allow_original_game)
     if problem:
@@ -207,8 +251,8 @@ def main():
 
     output_dir = Path(args.output_dir) if args.output_dir else Path("out/game-steps") / args.game
     results, failures = run_steps(args.engine, root, steps, output_dir)
-    report = {"game": args.game, "game_root": str(root), "steps": results,
-              "passed": not failures, "failed": len(failures)}
+    report = {"game": args.game, "game_root": str(root), "archives": archives,
+              "steps": results, "passed": not failures, "failed": len(failures)}
     (output_dir / "steps-report.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({"game": args.game, "passed": report["passed"],

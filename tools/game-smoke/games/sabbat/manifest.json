@@ -1,0 +1,27 @@
+{
+  "id": "sabbat",
+  "title": "サノバウィッチ",
+  "engine": "KAG3 (YUZUSOFT 変体, 軟件描画)",
+  "resolution": [1280, 720],
+  "game_dir": "sabbat",
+  "archives": [
+    {
+      "path": "startup.tjs",
+      "sha256": "9f6f2601bc13eb571e2fd091b9dcb9624de1a030b5d7b2d5d19b4f89a9816eaa"
+    },
+    {
+      "path": "AppConfig.tjs",
+      "sha256": "5254189a13a1fcd99361d5e2ba8d18ed9302c1da8e01a7b6f8a98f864927159a"
+    },
+    {
+      "path": "system/Initialize.tjs",
+      "sha256": "9c5607a9623f6628bb76432b5b553819b1f2b71aece43afd164217c04ebe70d5"
+    },
+    {
+      "path": "scn/001.共通－オナニーマスター.ks.scn",
+      "sha256": "3c3a4c95071f8cfe1b18da42c5b13b81b8232fa04ea6c47e496e05d0cb0ea5f9"
+    }
+  ],
+  "verified_on": "2026-12-06",
+  "note": "本地目录是完整解包树（无 XP3），run_game.py 走整树复制并排除 savedata/。archives 只登记 4 个识别版本的关键文件；哈希不符默认停止，确认是逻辑一致的变体后加 --unstrict-archives。剧情位置不能用 kag.conductor.curStorage/curLine（恒为 start.ks:43），只能用 world_object.player.curStorage/curLabel/cur。"
+}

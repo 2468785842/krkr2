@@ -1,0 +1,37 @@
+{
+  "id": "<game-id>",
+  "seed": 0,
+  "engine_args": [],
+  "steps": [
+    { "action": "step", "frames": 600 },
+    { "action": "wait_layer", "name": "<可见图层名>", "frames": 600 },
+    { "action": "click_layer", "name": "<可见图层名>" },
+    { "action": "click", "x": 640, "y": 620, "times": 1, "frames": 30 },
+    { "action": "key", "code": "return", "times": 1, "frames": 1 },
+    { "action": "text" },
+    { "action": "expect_position", "storage": "<剧本名>", "min_line": 1 },
+    { "action": "eval", "script": "<TJS 表达式>" },
+    { "action": "checkpoint", "name": "<检查点>", "region": [0.0, 0.0, 1.0, 1.0], "hash": null },
+    { "action": "screenshot", "name": "<截图>" },
+    { "action": "quit" }
+  ],
+  "_doc": {
+    "用途": "复制到 games/<id>/steps.json 后按游戏改写；动作与参数以 tools/game-smoke/core/run_steps.py 为准。未知字段会被忽略，但不该出现。",
+    "id": "与 games/ 下的目录名一致。",
+    "seed": "无头随机种子；缺省 0，写出来才能说明复现条件。",
+    "engine_args": "逐项透传给引擎命令行，只在需要时写，例如 [\"-readencoding=Shift_JIS\"]；不写就交给引擎自动识别。",
+    "actions": {
+      "step": "frames：推进帧数，缺省 1。",
+      "wait_layer": "name、frames（缺省 600）：只认可见图层，超时即该步失败。",
+      "click_layer": "name：点可见图层中心；KAG 在 [trans] 期间吞点击，前面要有 settle 的 step。",
+      "click": "x/y 为窗口坐标，times×frames 把「点一次 + 步进 frames」写成一步。",
+      "key": "code 取 return/enter/space/escape，或用 vk 直接给虚拟键码；times、frames。",
+      "text": "记录 storage/line/text，供报告与 --diff 使用。",
+      "expect_position": "storage、min_line：剧情位置断言，不符即该步失败。",
+      "eval": "script：执行 TJS 表达式，返回值进报告；用于记录 KAG 之外的剧情位置。",
+      "checkpoint": "name、region [x,y,w,h]（0–1 相对窗口）、hash：null 只记录，填了就按字节断言。",
+      "screenshot": "name：存无头软件帧（BMP，run_game.py 另转 PNG）。",
+      "quit": "取完帧哈希后退出并关闭通道，必须是最后一步。"
+    }
+  }
+}

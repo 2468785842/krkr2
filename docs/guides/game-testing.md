@@ -10,7 +10,7 @@
 
 ```sh
 # 1) 真实游戏：准备独立副本 → 跑 steps → PNG + 剧情位置 + 帧哈希
-python tools/game-smoke/core/run_game.py <game-id> --source <游戏安装目录>
+python tools/game-smoke/core/run_game.py <game-id> --source <游戏安装目录或解包目录>
 
 # 2) 同一份 steps 在另一个引擎上重跑并逐步对拍（第一处不同即停，退 1）
 python tools/game-smoke/core/run_game.py <game-id> --source <安装目录> --diff <另一个 krkr2>
@@ -21,16 +21,27 @@ python tools/game-smoke/core/run_steps.py <game-id> --engine <krkr2> \
 python tools/trace/headless_probe.py --engine <krkr2> --output-dir out/headless
 ```
 
-参数口径：工具参数一律命令行（`--source`/`--game-root`/`--games-dir`/`--allow-original-game`），
-环境变量只用于引擎侧跨进程诊断开关；`KRKR_GAMES_DIR` 仅作 `--games-dir` 的兜底。
+`--source` 可以是含 XP3 的安装目录，也可以是解包后的目录：顶层没有 `*.xp3` 时
+`run_game.py` 整树复制并排除 `savedata/`（引擎会把存档写进 `--game` 指向的目录），
+`smoke-manifest.json` 记 `mode: directory` 与文件数。解包目录不必重新打包。
 
-退出码：`0` 通过或 `skipped`（归档哈希不符，换版本不算失败）、`1` 步骤失败或对拍分歧、
-`2` 用法错误、缺副本、引擎缺失。缺 `smoke-manifest.json` 的目录一律 `refused` 退 2，
-`--allow-original-game` 才放行——它会让引擎写原始安装的 `savedata/`。
+参数口径：工具参数一律命令行（`--source`/`--game-root`/`--games-dir`/`--allow-original-game`/
+`--unstrict-archives`），环境变量只用于引擎侧跨进程诊断开关；`KRKR_GAMES_DIR` 仅作
+`--games-dir` 的兜底。
+
+退出码：`0` 通过或 `skipped`（manifest 声明的归档哈希不符或文件缺失，换版本不算失败）、
+`1` 步骤失败或对拍分歧、`2` 用法错误、缺副本、引擎缺失。哈希默认严格：不符即停止，
+提示里给出 `--unstrict-archives`；加上它才继续运行，并把实际哈希写进
+`steps-report.json` 的 `archives`（重压/重打包但逻辑一致的变体用这个，不必改 manifest）。
+缺 `smoke-manifest.json` 的目录一律 `refused` 退 2，`--allow-original-game` 才放行——它会让
+引擎写原始安装的 `savedata/`。
 
 ## steps.json 动作
 
-`run_steps.py` 按 `games/<id>/steps.json` 执行，支持：
+`run_steps.py` 按 `games/<id>/steps.json` 执行；格式骨架与每个动作的参数见
+[tools/game-smoke/games/template.json](../../tools/game-smoke/games/template.json)，
+写入规则（断言优先、检查点回填、`engine_args` 固定引擎侧参数）见
+[games/README.md](../../tools/game-smoke/games/README.md)。支持：
 
 | 动作 | 参数 | 说明 |
 |---|---|---|
@@ -47,6 +58,18 @@ python tools/trace/headless_probe.py --engine <krkr2> --output-dir out/headless
 | `quit` | — | 退出并记录帧哈希 |
 
 每个动作都会记录当前帧哈希，`--diff` 就是逐步比它加上 `text`/`checkpoint` 的结果。
+
+`steps.json` 顶层的 `engine_args` 会原样透传给引擎命令行（每个元素一个参数），用于需要固定
+读取编码或渲染后端的游戏：
+
+```json
+{ "id": "example", "seed": 0, "engine_args": ["-readencoding=Shift_JIS", "--set", "renderer=software"], "steps": [] }
+```
+
+不写也通常没问题：脚本编码由引擎按 BOM 或 uchardet 自动识别。但自动识别不是每个素材都准——
+`sabbat` 的立绘定义文本被误判后，立绘图层照样建出来却画不出东西（`visible=true`、`hasImage=true`，
+画面里没有人物），显式传 `-readencoding=Shift_JIS` 才正常。这类比特位级别的症状要靠截图判断，
+不能只信图层树，所以怀疑编码时把该参数写进 `steps.json` 的 `engine_args` 固定下来。
 
 两条实测判据：`wait_layer`/`click_layer` 只认**可见**图层（游戏常在建树时就创建标题按钮，
 但转场结束前一直隐藏）；KAG 在 `[trans]` 期间**忽略点击**，所以 `wait_layer` 之后通常要加一个

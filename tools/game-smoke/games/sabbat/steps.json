@@ -1,0 +1,29 @@
+{
+  "id": "sabbat",
+  "seed": 20261206,
+  "engine_args": ["-readencoding=Shift_JIS"], 
+  "steps": [
+    { "action": "step", "frames": 300 },
+    { "action": "click", "x": 640, "y": 360, "times": 60, "frames": 30 },
+    { "action": "wait_layer", "name": "start", "frames": 900 },
+    { "action": "step", "frames": 120 },
+    { "action": "screenshot", "name": "title" },
+    { "action": "click_layer", "name": "start" },
+    { "action": "step", "frames": 150 },
+    { "action": "expect_position", "storage": "start.ks", "min_line": 43 },
+    { "action": "eval", "script": "string world_object.player.curStorage" },
+    { "action": "eval", "script": "string world_object.player.curLabel" },
+    { "action": "eval", "script": "int world_object.player.cur" },
+    { "action": "click", "x": 640, "y": 620, "times": 20, "frames": 40 },
+    { "action": "eval", "script": "int world_object.player.cur" },
+    { "action": "click", "x": 640, "y": 620, "times": 20, "frames": 40 },
+    { "action": "eval", "script": "int world_object.player.cur" },
+    { "action": "click", "x": 640, "y": 620, "times": 30, "frames": 40 },
+    { "action": "eval", "script": "int world_object.player.cur" },
+    { "action": "eval", "script": "string world_object.player.curLabel" },
+    { "action": "screenshot", "name": "scene-stand" },
+    { "action": "checkpoint", "name": "stand", "region": [0.34, 0.02, 0.53, 0.74], "hash": "f3324e5cc24295d96046ad44bc41abd3404e98b0101243e110f5bada345b10b1" },
+    { "action": "text" },
+    { "action": "quit" }
+  ]
+}

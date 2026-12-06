@@ -67,7 +67,8 @@ class HeadlessClient:
         if exc_type is None:
             try:
                 self.quit()
-            except HeadlessError:
+            except (HeadlessError, OSError, ValueError):
+                # steps 里显式 quit 之后通道已关，这里只是收尾，不能再抛。
                 pass
         self.close()
         return False

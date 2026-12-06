@@ -39,8 +39,9 @@ python tools/game-smoke/core/run_steps.py nekopara-vol0 --engine <krkr2> \
 - **必须用归档目录启动**（`--game` 指向含 `data.xp3` 的目录）。把 `data.xp3` 解包成目录运行
   会让 `inXP3archivePacked=0`，正篇起不来。
 - 标题页、语言选择页、存读档、音频都没被这组步骤覆盖；只证明「进入正篇首场景并渲染立绘」。
-- `checkpoint.hash`（`opening-room`）在 macOS Debug + 软件渲染、干净副本上采集，两次独立运行一致；
-  换构建、换平台或换渲染后端时先置回 `null` 重采。
+- `checkpoint.hash`（`opening-room`）2026-12-06 在 **Windows Debug + 软件渲染**、干净副本上重采
+  （原值采自 macOS Debug，两侧字节不同：区域是纯背景，属平台/构建差异），两次独立运行一致；
+  换平台、换构建或换渲染后端时先置回 `null` 重采。
 - 干净副本默认走英文（游戏内 `datasu.ksd` 里没有语言设置），首场景**只有背景/对白/快捷菜单，
   没有立绘**；带日文设置的存档下同一场景会显示ショコラ・バニラ立绘。两者差异未定位，
   不要用这组步骤判断立绘是否正常。

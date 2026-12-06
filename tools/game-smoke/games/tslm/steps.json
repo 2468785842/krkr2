@@ -1,74 +1,19 @@
 {
   "id": "tslm",
-  "start": {
-    "timeout_frames": 600
-  },
+  "seed": 0,
   "steps": [
-    {
-      "action": "wait_layer",
-      "name": "start",
-      "frames": 900
-    },
-    {
-      "action": "step",
-      "frames": 90
-    },
-    {
-      "action": "screenshot",
-      "name": "title"
-    },
-    {
-      "action": "click_layer",
-      "name": "start"
-    },
-    {
-      "action": "step",
-      "frames": 30
-    },
-    {
-      "action": "expect_position",
-      "storage": "custom.ks",
-      "min_line": 50
-    },
-    {
-      "action": "checkpoint",
-      "name": "opening",
-      "region": [
-        0.05,
-        0.05,
-        0.3,
-        0.2
-      ],
-      "hash": "600f7ffe4353d3b77ae8fce5303ca8b4bb727ae95886768aad51573b7fe3dfb5"
-    },
-    {
-      "action": "key",
-      "code": "return",
-      "times": 6,
-      "frames": 30
-    },
-    {
-      "action": "expect_position",
-      "storage": "１.ks",
-      "min_line": 1
-    },
-    {
-      "action": "checkpoint",
-      "name": "dialog",
-      "region": [
-        0.1,
-        0.6,
-        0.8,
-        0.3
-      ],
-      "hash": "53bcabe18ea90b72c18f9e72ab5c4e9812a937500f73c67d936a18371d714afd"
-    },
-    {
-      "action": "screenshot",
-      "name": "dialog"
-    },
-    {
-      "action": "quit"
-    }
+    { "action": "wait_layer", "name": "start", "frames": 900 },
+    { "action": "step", "frames": 90 },
+    { "action": "screenshot", "name": "title" },
+    { "action": "click_layer", "name": "start" },
+    { "action": "step", "frames": 30 },
+    { "action": "expect_position", "storage": "custom.ks", "min_line": 50 },
+    { "action": "checkpoint", "name": "opening", "region": [0.05, 0.05, 0.3, 0.2], "hash": "600f7ffe4353d3b77ae8fce5303ca8b4bb727ae95886768aad51573b7fe3dfb5" },
+    { "action": "key", "code": "return", "times": 6, "frames": 30 },
+    { "action": "expect_position", "storage": "１.ks", "min_line": 1 },
+    { "action": "step", "frames": 120 },
+    { "action": "checkpoint", "name": "dialog", "region": [0.1, 0.6, 0.8, 0.3], "hash": "a14bba9b9e15ec9adecb7c5274caeb0534d3f6a7b712d97c22abfe2bd391b4bd" },
+    { "action": "screenshot", "name": "dialog" },
+    { "action": "quit" }
   ]
 }

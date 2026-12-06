@@ -31,14 +31,14 @@ for _sub in ("core", "repros", "drivers/win32", "drivers/x11"):
 
 from bmp_image import convert_all  # noqa: E402
 from private_copy import PRIVATE_COPY_MARKER, is_private_copy  # noqa: E402
-from run_steps import DATA, load_json, run_steps, sha256, verify_archives  # noqa: E402
+from run_steps import (DATA, check_archives, load_json, run_steps, sha256)  # noqa: E402
 
 MANIFEST_NAME = "smoke-manifest.json"
 DEFAULT_ENGINES = (
     "out/macos/debug/bin/krkr2/krkr2.app/Contents/MacOS/krkr2",
     "out/macos/release/bin/krkr2/krkr2.app/Contents/MacOS/krkr2",
     "out/linux/debug/bin/krkr2",
-    "out/windows/debug/bin/krkr2.exe",
+    "out/windows/debug/bin/krkr2/krkr2.exe",
 )
 
 
@@ -53,27 +53,56 @@ def find_engine(explicit):
     return None
 
 
-def prepare_copy(source, destination):
-    """复制 XP3 与 patch.tjs 到新目录；已有目录不复用。"""
+def declared_archives(manifest):
+    return [archive["path"] for archive in manifest.get("archives", [])]
+
+
+def prepare_copy(source, destination, archives=()):
+    """复制成独立副本；已有目录不复用。
+
+    顶层有 XP3 的安装目录只复制归档与 patch.tjs；解包目录（没有 XP3）整树复制并
+    排除 savedata/，因为引擎会把存档写进 --game 指向的目录。
+    """
     source = source.resolve()
     destination = destination.resolve()
-    if not list(source.glob("*.xp3")):
-        raise SystemExit(f"{source} 里没有 XP3 归档")
     if destination.exists():
         raise SystemExit(f"{destination} 已存在；换 --output-dir 或加 --fresh")
-    destination.mkdir(parents=True)
-    files = []
-    for path in sorted(source.iterdir()):
-        if path.is_file() and (path.suffix.lower() == ".xp3" or
-                               path.name.lower() == "patch.tjs"):
-            target = destination / path.name
-            shutil.copy2(path, target)
-            files.append({"name": path.name, "size": target.stat().st_size,
-                          "sha256": sha256(target)})
+    payload = {"source": str(source), "hook": None}
+    if list(source.glob("*.xp3")):
+        destination.mkdir(parents=True)
+        files = []
+        for path in sorted(source.iterdir()):
+            if path.is_file() and (path.suffix.lower() == ".xp3" or
+                                   path.name.lower() == "patch.tjs"):
+                target = destination / path.name
+                shutil.copy2(path, target)
+                files.append({"name": path.name, "size": target.stat().st_size,
+                              "sha256": sha256(target)})
+        payload.update({"mode": "archives", "files": files})
+        count = len(files)
+    else:
+        if not any(source.iterdir()):
+            raise SystemExit(f"{source} 是空目录")
+        shutil.copytree(source, destination,
+                        ignore=shutil.ignore_patterns("savedata", MANIFEST_NAME))
+        file_count = total = 0
+        for path in destination.rglob("*"):
+            if path.is_file():
+                file_count += 1
+                total += path.stat().st_size
+        key_files = []
+        for name in archives:
+            path = destination / name
+            if path.is_file():
+                key_files.append({"name": name, "size": path.stat().st_size,
+                                  "sha256": sha256(path)})
+        payload.update({"mode": "directory", "savedata_excluded": True,
+                        "file_count": file_count, "bytes": total,
+                        "files": key_files})
+        count = file_count
     (destination / MANIFEST_NAME).write_text(
-        json.dumps({"source": str(source), "hook": None, "files": files},
-                   ensure_ascii=False, indent=2), encoding="utf-8")
-    return destination, len(files)
+        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return destination, count
 
 
 COMPARE_KEYS = ("frame", "storage", "line", "hash")
@@ -109,18 +138,17 @@ def run_diff(args, manifest, steps, source, output_dir, left_results, left_engin
     right_root = diff_dir / "games" / manifest.get("game_dir", args.game)
     if right_root.exists():
         shutil.rmtree(right_root)
-    right_root, count = prepare_copy(source, right_root)
-    problem = verify_archives(right_root, manifest)
-    if problem:
-        print(f"skipped: {problem}")
-        return 0
+    right_root, count = prepare_copy(source, right_root, declared_archives(manifest))
     print(f"diff: prepared {count} file(s) in {right_root}")
+    archives, proceed = check_archives(right_root, manifest, args.unstrict_archives)
+    if not proceed:
+        return 0
     right_results, right_failures = run_steps(right_engine, right_root, steps, diff_dir)
     convert_all(diff_dir)
     report = diff_dir / "steps-report.json"
     report.write_text(json.dumps(
         {"game": args.game, "engine": str(right_engine), "game_root": str(right_root),
-         "steps": right_results, "passed": not right_failures},
+         "archives": archives, "steps": right_results, "passed": not right_failures},
         ensure_ascii=False, indent=2), encoding="utf-8")
     print(summarize(args.game, right_root, diff_dir, right_results, right_failures,
                     report))
@@ -166,6 +194,8 @@ def main():
     parser.add_argument("--diff", default=None, metavar="OTHER_ENGINE",
                         help="再用另一个 krkr2 跑同一份 steps，逐步对拍帧哈希与剧情位置；"
                              "第一处不同即停并以 1 退出")
+    parser.add_argument("--unstrict-archives", action="store_true",
+                        help="归档哈希不符也继续运行，并把实际哈希记进报告")
     args = parser.parse_args()
 
     entry_dir = DATA / args.game
@@ -177,7 +207,7 @@ def main():
 
     source = Path(args.source)
     if not source.is_dir():
-        print(f"源目录不存在：{source}；用 --source 指到含 XP3 的安装目录")
+        print(f"源目录不存在：{source}；用 --source 指到含 XP3 的安装目录或解包目录")
         return 2
 
     output_dir = Path(args.output_dir) if args.output_dir else Path("out/game-smoke") / args.game
@@ -188,16 +218,15 @@ def main():
             return 2
         shutil.rmtree(root)
     if not root.is_dir():
-        root, count = prepare_copy(source, root)
+        root, count = prepare_copy(source, root, declared_archives(manifest))
         print(f"prepared {count} file(s) in {root}")
     elif not is_private_copy(root):
         print(f"refused: {root} 已存在但不是副本（缺 {PRIVATE_COPY_MARKER}）；"
               "换 --output-dir 或加 --fresh")
         return 2
 
-    problem = verify_archives(root, manifest)
-    if problem:
-        print(f"skipped: {problem}")
+    archives, proceed = check_archives(root, manifest, args.unstrict_archives)
+    if not proceed:
         return 0
 
     engine = find_engine(args.engine)
@@ -212,7 +241,8 @@ def main():
     report_path = output_dir / "steps-report.json"
     report_path.write_text(json.dumps(
         {"game": args.game, "game_root": str(root), "source": str(source),
-         "steps": results, "passed": not failures, "failed": len(failures)},
+         "archives": archives, "steps": results, "passed": not failures,
+         "failed": len(failures)},
         ensure_ascii=False, indent=2), encoding="utf-8")
     convert_all(output_dir)
     print(summarize(args.game, root, output_dir, results, failures, report_path))

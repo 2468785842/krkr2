@@ -181,3 +181,55 @@ out/windows/debug/bin/krkr2/krkr2.exe --game games-local/sabbat-loose -readencod
 强制、判活/杀进程修复）与 `tools/reference-exe/frida/src/m0_frame.ts`（槽位全挂+设备出参校验、
 只在 Present 抓帧、Reset/Release 记录）。逐轮过程记录见
 [同目录 .log.md](2026-12-05-sabbat-character-frame-diff.log.md)，默认不加载。
+
+## 十、2026-12-06 无头 game-smoke 回归
+
+新增 `tools/game-smoke/games/sabbat/` 数据条目（解包树形态），一条命令跑通「启动 → 标题 →
+START → `001.共通－オナニーマスター.ks` `*chapter11:107`」，22 步全过、退出码 0：
+
+```sh
+python tools/game-smoke/core/run_game.py sabbat --source games-local/sabbat
+```
+
+- 位置（`world_object.player.*`，`eval` 记进报告）：`5 → 29 → 53 → 107`，
+  `curLabel=*chapter11`、`curStorage=001.共通－オナニーマスター.ks`；`kag.conductor` 全程 `start.ks:43`。
+- 画面：`out/game-smoke/sabbat/shot-19-scene-stand.png` 与上一轮 `out/imgdiff/charframe/clean/F_071.bmp`
+  **逐字节相同**（PNG sha256 `d7497656…`），即 `*chapter11:107` 的立绘合成与 12-05 证据一致。
+- `checkpoint` 区域 `[0.34,0.02,0.53,0.74]` 哈希
+  `f3324e5cc24295d96046ad44bc41abd3404e98b0101243e110f5bada345b10b1`，两次独立运行
+  （每次清掉副本 `savedata/`）一致，已回填进 `steps.json`。
+
+### 本轮唯一的行为差异：编码参数，不是立绘链路
+
+不传 `-readencoding=Shift_JIS` 时，`秀明` 在图层树里照样是 `visible=true`、`opacity=255`、
+`hasImage=true`（`表-背景`），软件帧里却没有人物。`out/tmp/stand-probe/` 的 A/B：
+
+| 引擎参数 | `*chapter11:82` 帧 |
+|---|---|
+| 无 | 无立绘绘制（与 107 行同） |
+| 仅 `--set renderer=software` | 同上，无立绘 |
+| 仅 `-readencoding=Shift_JIS` | 立绘正常 |
+| 两者都有（12-05 驱动口径） | 立绘正常 |
+
+即 `cpp/core/base/TextStream.cpp:50-63` 的 uchardet 自动识别对本作至少一个文本素材判定错误，
+图层建出来但没有像素。该参数不是「只给原版 exe」的口径：解包树无 BOM 时同样需要，现已写进
+`steps.json` 的 `engine_args`。待查：具体哪个文件被误判（候选 `fgimage/８－秀明/*_info.txt` 一类），
+以及误判是否影响其他立绘与贴图。
+
+引擎身份：`out/windows/debug/bin/krkr2/krkr2.exe`，2026-12-06 14:14 构建，sha256
+`1bc77f960fcb5c6d1a94b62599743f25e3f3520efe07181dc3830f5f9cb3568a`。该构建的源码树里
+`cpp/plugins/motionplayer/PlayerDrawDispatch.cpp` 有他人未提交改动（非本轮产物），结果按该工作树解释。
+
+### 工具侧改动（随本轮 smoke 一起做）
+
+- 归档哈希默认严格：不符即 `skipped` 并提示 `--unstrict-archives`；加上后继续运行，实际哈希写进
+  `steps-report.json` 的 `archives`。
+- `run_game.py` 支持解包目录：顶层无 `*.xp3` 时整树复制并排除 `savedata/`，`smoke-manifest.json`
+  记 `mode: directory` 与文件数；`DEFAULT_ENGINES` 的 Windows 路径修正为
+  `out/windows/debug/bin/krkr2/krkr2.exe`（旧值少了目录，自动找引擎必然失败）。
+- `run_steps.py` 透传 `steps.json` 的 `engine_args`、落盘 `engine.err.log`；`wait_layer` 超时改判失败
+  （此前静默通过，后续点击落空才报错）。
+- `krkr2_headless.client.__exit__` 容忍显式 `quit` 之后的 `OSError`（此前会把整轮结果变成 traceback）。
+- 单测 86 项通过：`python -m unittest discover -s tests/python/game-smoke -p "test_*.py"`。
+
+仍未覆盖：存读档、标签页、音频、E-mote 与 002–008 号剧本（与第九节一致）。
