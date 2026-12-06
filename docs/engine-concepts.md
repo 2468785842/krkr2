@@ -83,13 +83,13 @@ platforms/<平台>/main.cpp                 进程入口
 `Storages.addAutoPath` 的参数必须以 `/` 或 `>` 结尾：目录形如 `extra/`，
 归档形如 `patch.xp3>`。当前目录变化会清空缓存并让自动路径表重建。
 
-自动路径表的登记粒度两侧不同（`cpp/core/base/StorageIntf.cpp:861-958` 的
+自动路径表的登记粒度两侧不同（`cpp/core/base/StorageIntf.cpp:884-981` 的
 `TVPRebuildAutoPathTable`）：
 
-- **归档**：只登记该前缀下的**直接子项**，不递归（`:880-921`）。
-- **本地目录**：先由存储介质列直接子文件（`:931-935`），再用
+- **归档**：只登记该前缀下的**直接子项**，不递归（`:906-944`）。
+- **本地目录**：先由存储介质列直接子文件（`:954-955`），再用
   `TVPAddNestedAutoPathEntries` **递归**遍历子目录、把每个文件的 basename 也登记进来
-  （`:823-877`，调用点 `:936`）。
+  （`:839-880`，调用点 `:959`）。
 
 递归扫描的结果按注册路径**缓存**复用：整棵树的遍历在大型游戏上要几秒，而自动路径表在应用
 失焦时会被整体清空（`OnCompact` 收到 `TVP_COMPACT_LEVEL_DEACTIVATE`，见下），不清缓存就会
@@ -97,7 +97,7 @@ platforms/<平台>/main.cpp                 进程入口
 增删散文件，需要同时提供失效入口。
 
 **失焦会清空自动路径缓存**：`cpp/core/environ/Application.cpp:786-805` 的 `OnDeactivate`
-派发 `TVP_COMPACT_LEVEL_DEACTIVATE`，`StorageIntf.cpp:768-775` 的清缓存回调据此丢掉
+派发 `TVP_COMPACT_LEVEL_DEACTIVATE`，`StorageIntf.cpp:770-777` 的清缓存回调据此丢掉
 `TVPAutoPathCache` 与 `TVPAutoPathTable` 并复位 `AutoPathTableInit`，下次查找整表重建。
 因此**重建成本直接决定窗口模式能否正常启动**——重建过慢时游戏会一直卡在启动阶段
 （实测：未缓存时单次 3.6 s、45 s 未过启动画面；缓存后 511 ms 正常进标题）。

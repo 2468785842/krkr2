@@ -92,7 +92,7 @@ Status: proposed
 - **例外**：`patch.xp3` 有 6 个**扁平同名但字节不同**的 TLG（めぐる `1503`/`0_1503`，
   太一 `747`/`893`/`0_747`/`0_893`），loose 树无副本；`patch2/3/4.xp3` 无 fgimage 条目。
 - **归属：资产/打包问题，不是引擎查找顺序问题。** 引擎 auto path 语义与 upstream 一致
-  （后注册覆盖先注册：`cpp/core/base/StorageIntf.cpp:861-958` 的 `TVPRebuildAutoPathTable` 按
+  （后注册覆盖先注册：`cpp/core/base/StorageIntf.cpp:884-981` 的 `TVPRebuildAutoPathTable` 按
   `TVPAutoPathList` 顺序登记，`cpp/core/tjs2/tjsHashSearch.h:232-257` 同 key 覆盖）。零售按
   `games-local/sabbat-loose/system/Initialize.tjs:159-163`（后注册优先）、`:221-223`
   （`Storages.tjs` 先行）、`:225-226`（patch 在其后）命中 `archive://patch.xp3/<名>`
@@ -111,10 +111,10 @@ Status: proposed
   183820，45 s 仍未过启动画面；headless 只重建一次且 `0ms`。
 - **机制**：应用失焦触发 `OnCompact(TVP_COMPACT_LEVEL_DEACTIVATE)`
   （`cpp/core/environ/Application.cpp:786-805`）清空自动路径表
-  （`cpp/core/base/StorageIntf.cpp:768-775`），下次查找整表重建；而裸名解析依赖的递归扫描
+  （`cpp/core/base/StorageIntf.cpp:770-777`），下次查找整表重建；而裸名解析依赖的递归扫描
   `TVPAddNestedAutoPathEntries` 每次要遍历整棵 47886 文件，单次 3.6 s。清一次扫一遍，游戏
   永远走不出启动阶段。
-- **修复**：递归扫描结果按目录缓存（`cpp/core/base/StorageIntf.cpp:821-877`）。运行期目录
+- **修复**：递归扫描结果按目录缓存（`cpp/core/base/StorageIntf.cpp:829-880`）。运行期目录
   内容不变，故缓存无需失效。单次重建降到 511 ms。
 - **验证**：窗口模式恢复 ATTENTION → 标题（五角色 E-mote）→ START → 正片；推进后日志出现
   `秀明a_1017` / `秀明a_1876` / `秀明a_1785` 与对应 `_0_` 差分图，与 headless 一致，无错误；
