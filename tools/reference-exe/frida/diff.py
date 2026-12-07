@@ -48,7 +48,10 @@ def game_root_variants(root: str) -> list[str]:
         return []
     raw = root.replace("\\", "/").rstrip("/")
     out = [raw, raw.lower()]
-    # D:/dir -> file://./d/dir and the backslash form the original prints.
+    # Backslash spelling, as the candidate logs native Windows paths.
+    out.append(raw.replace("/", "\\"))
+    out.append(raw.replace("/", "\\").lower())
+    # D:/dir -> file://./d/dir, the local-URL form the original prints.
     if len(raw) > 1 and raw[1] == ":":
         drive = raw[0].lower()
         rest = raw[2:].lstrip("/")
@@ -62,15 +65,24 @@ def game_root_variants(root: str) -> list[str]:
 
 
 def expand_prefixes(prefixes: list[str], roots: list[str]) -> list[str]:
-    """Replace `{game_root}` with every spelling of each supplied game root."""
+    """Replace `{game_root}` with every spelling of each supplied game root.
+
+    A trailing separator in the template is expanded both ways, because the
+    original joins with `/` while the candidate logs native `\\` paths.
+    """
     expanded: list[str] = []
     for prefix in prefixes:
-        if "{game_root}" in prefix:
-            for root in roots:
-                for variant in game_root_variants(root):
-                    expanded.append(prefix.replace("{game_root}", variant))
-        else:
+        if "{game_root}" not in prefix:
             expanded.append(prefix)
+            continue
+        head, tail = prefix.split("{game_root}", 1)
+        tails = [tail]
+        if tail[:1] in ("/", "\\"):
+            tails = ["/" + tail[1:], "\\" + tail[1:]]
+        for root in roots:
+            for variant in game_root_variants(root):
+                for sep_tail in tails:
+                    expanded.append(head + variant + sep_tail)
     return expanded
 
 
@@ -127,6 +139,8 @@ def main() -> int:
     ap.add_argument("--case", required=True, help="case json (comparison rules)")
     ap.add_argument("--original", required=True)
     ap.add_argument("--candidate", required=True)
+    ap.add_argument("--game-root", action="append", default=[],
+                    help="replace {game_root} in the case rules; pass once per side")
     ap.add_argument("--out", default=None, help="write the diff summary here")
     ap.add_argument("--max-report", type=int, default=20)
     args = ap.parse_args()
@@ -143,8 +157,8 @@ def main() -> int:
         if not Path(p).is_file():
             sys.exit(f"{label} trace not found: {p}")
 
-    a = collect(load_events(Path(args.original)), event_name, rule)
-    b = collect(load_events(Path(args.candidate)), event_name, rule)
+    a = collect(load_events(Path(args.original)), event_name, rule, args.game_root)
+    b = collect(load_events(Path(args.candidate)), event_name, rule, args.game_root)
 
     differences = diff(a, b)
     summary = {

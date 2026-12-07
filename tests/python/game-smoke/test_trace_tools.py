@@ -142,5 +142,32 @@ class PlaythroughTest(unittest.TestCase):
         self.assertEqual(found["kid"], (20, 30))
 
 
+class CaseRulesTest(unittest.TestCase):
+    """Cases must stay machine-independent: no absolute paths from the author."""
+
+    def setUp(self):
+        import sys
+        sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parents[3]
+                               / "tools" / "reference-exe" / "frida"))
+        import diff as reference_diff
+        self.diff_mod = reference_diff
+
+    def test_placeholder_covers_both_sides(self):
+        prefixes = self.diff_mod.expand_prefixes(["{game_root}/"], [r"D:\work\game"])
+        self.assertIn("file://./d/work/game/", prefixes)   # original's local URL
+        self.assertIn("d:\\work\\game\\", prefixes)        # candidate's native path
+
+    def test_shipped_cases_have_no_absolute_paths(self):
+        cases = _pathlib.Path(__file__).resolve().parents[3] / "tools" / "reference-exe" / "cases"
+        leaks = []
+        for case in cases.glob("*.json"):
+            text = case.read_text(encoding="utf-8")
+            for marker in ("{game_root}",):
+                text = text.replace(marker, "")
+            if "file://./" in text or ":\\\\" in text:
+                leaks.append(case.name)
+        self.assertEqual(leaks, [], f"cases embed absolute paths: {leaks}")
+
+
 if __name__ == "__main__":
     unittest.main()
