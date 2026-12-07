@@ -334,7 +334,7 @@ void TVPDumpDirect3DDriverInformation()
 					TVPAddImportantLog(log);
 
 					// driver version(actual)
-					std::wstring driverName = ttstr(D3DID.Driver).AsStdString();
+					std::wstring driverName = ttstr(D3DID.Driver).AsU8String();
 					wchar_t driverpath[1024];
 					wchar_t *driverpath_filename = nullptr;
 					bool success = 0!=SearchPath(nullptr, driverName.c_str(), nullptr, 1023, driverpath, &driverpath_filename);
@@ -1537,7 +1537,7 @@ void tTJSNI_Window::GetCaption(ttstr &v) const {
 //---------------------------------------------------------------------------
 void tTJSNI_Window::SetCaption(const ttstr &v) {
     if(_form)
-        _form->SetCaption(v.AsStdString());
+        _form->SetCaption(v.AsU8String());
 }
 //---------------------------------------------------------------------------
 void tTJSNI_Window::SetWidth(tjs_int w) {

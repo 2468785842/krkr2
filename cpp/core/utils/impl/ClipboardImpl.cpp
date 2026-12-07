@@ -19,7 +19,7 @@ bool TVPClipboardHasFormat(tTVPClipboardFormat format) {
 void TVPClipboardSetText(const ttstr &text) {
     if(!g_clipboardBackend)
         return;
-    g_clipboardBackend->setText(text.AsStdString());
+    g_clipboardBackend->setText(text.AsU8String());
 }
 
 bool TVPClipboardGetText(ttstr &text) {

@@ -515,9 +515,9 @@ namespace {
 } // namespace
 
 void tTVPApplication::ShowException(const ttstr &e) {
-    G_ExceptionLog.error(e.AsStdString());
+    G_ExceptionLog.error(e.AsU8String());
     // Always mirror fatal errors to stderr for debugger and smoke diagnostics.
-    std::fprintf(stderr, "%s\n", e.AsStdString().c_str());
+    std::fprintf(stderr, "%s\n", e.AsU8String().c_str());
     std::fflush(stderr);
 #ifndef NDEBUG
     // Debug builds should not block terminal debugging behind a modal dialog.
@@ -525,8 +525,8 @@ void tTVPApplication::ShowException(const ttstr &e) {
     // Release builds retain the interactive dialog, except when stderr is
     // redirected and there is no interactive reader.
     if(CanShowErrorDialog()) {
-        TVPShowDialogMessage(e.AsStdString(),
-                             TVPGetErrorDialogTitle().AsStdString());
+        TVPShowDialogMessage(e.AsU8String(),
+                             TVPGetErrorDialogTitle().AsU8String());
     }
 #endif
     TVPSystemUninit();

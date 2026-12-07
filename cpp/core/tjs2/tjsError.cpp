@@ -283,7 +283,7 @@ namespace TJS {
                 if(TJS_FAILED(hr)) {
                     // FIXME:
                     TJS_eTJSError(fmt::sprintf(
-                        ttstr{ TJSUnknownFailure }.AsNarrowStdString(), hr));
+                        ttstr{ TJSUnknownFailure }.AsU8String(), hr));
                 }
         }
     }

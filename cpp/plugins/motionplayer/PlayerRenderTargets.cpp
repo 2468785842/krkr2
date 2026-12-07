@@ -1510,7 +1510,7 @@ namespace motion {
             static_cast<const void *>(renderTarget), sla->getAbsolute(),
             canvasWidth, canvasHeight,
             resolveNativeLayer(targetLayerObject)
-                ? resolveNativeLayer(targetLayerObject)->GetName().AsStdString()
+                ? resolveNativeLayer(targetLayerObject)->GetName().AsU8String()
                 : std::string("<not-layer>"),
             resolveNativeLayer(targetLayerObject)
                 ? static_cast<int>(

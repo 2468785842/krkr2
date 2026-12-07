@@ -1305,7 +1305,7 @@ namespace motion::detail {
             file->setSeed(decryptSeed);
             if(!file->loadPSBFile(path)) {
                 G_PluginLog.error("motion load file: {} failed",
-                                  path.AsStdString());
+                                  path.AsU8String());
                 return nullptr;
             }
             return file;
@@ -1674,7 +1674,7 @@ namespace motion::detail {
         return runtime;
     }
 
-    std::string narrow(const ttstr &value) { return value.AsStdString(); }
+    std::string narrow(const ttstr &value) { return value.AsU8String(); }
 
     ttstr widen(const std::string &value) { return ttstr{ value }; }
 
@@ -1775,7 +1775,7 @@ namespace motion::detail {
         }
         if(file->getType() != PSB::PSBType::Motion) {
             G_PluginLog.error("this psb file is not motion file: {}",
-                              path.AsStdString());
+                              path.AsU8String());
             return nullptr;
         }
 

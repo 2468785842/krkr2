@@ -632,7 +632,7 @@ void XP3ArchiveRepackAsyncImpl::DoConv() {
 
             if(OnNewFile) {
                 OnNewFile(it.first, imgItem.OrgSize,
-                          imgItem.Name.AsStdString());
+                          imgItem.Name.AsU8String());
             }
 
             // main part
@@ -738,7 +738,7 @@ void XP3ArchiveRepackAsyncImpl::DoConv() {
 
             if(OnNewFile)
                 OnNewFile(&item - &xp3arc->ItemVector.front(), item.OrgSize,
-                          item.Name.AsStdString());
+                          item.Name.AsU8String());
 
             if(OptionUsingETC2 && item.OrgSize > 8192) {
                 // convert image > 8k

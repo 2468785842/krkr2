@@ -905,7 +905,7 @@ namespace TJS {
                             TJS_eTJSVariantError(TJSBadParamCount);
                         tTVInteger integer = (params[in++])->AsInteger();
                         // FIXME:
-                        buf = { fmt::sprintf(ttstr{ fmt }.AsNarrowStdString(),
+                        buf = { fmt::sprintf(ttstr{ fmt }.AsU8String(),
                                              integer) };
                     } else if((!width_ind && prec_ind) ||
                               (width_ind && !prec_ind)) {
@@ -920,7 +920,7 @@ namespace TJS {
                             TJS_eTJSVariantError(TJSBadParamCount);
                         tTVInteger integer = (params[in++])->AsInteger();
                         // FIXME:
-                        buf = { fmt::sprintf(ttstr{ fmt }.AsNarrowStdString(),
+                        buf = { fmt::sprintf(ttstr{ fmt }.AsU8String(),
                                              ind[0], integer) };
                     } else {
                         if(in >= numparams)
@@ -935,7 +935,7 @@ namespace TJS {
                             TJS_eTJSVariantError(TJSBadParamCount);
                         tTVInteger integer = (params[in++])->AsInteger();
                         // FIXME:
-                        buf = { fmt::sprintf(ttstr{ fmt }.AsNarrowStdString(),
+                        buf = { fmt::sprintf(ttstr{ fmt }.AsU8String(),
                                              ind[0], ind[1], integer) };
                     }
 
@@ -981,7 +981,7 @@ namespace TJS {
                             TJS_eTJSVariantError(TJSBadParamCount);
                         tTVReal real = (params[in++])->AsReal();
                         // FIXME:
-                        buf = { fmt::sprintf(ttstr{ fmt }.AsNarrowStdString(),
+                        buf = { fmt::sprintf(ttstr{ fmt }.AsU8String(),
                                              real) };
 
                     } else if((!width_ind && prec_ind) ||
@@ -997,7 +997,7 @@ namespace TJS {
                             TJS_eTJSVariantError(TJSBadParamCount);
                         tTVReal real = (params[in++])->AsReal();
                         // FIXME:
-                        buf = { fmt::sprintf(ttstr{ fmt }.AsNarrowStdString(),
+                        buf = { fmt::sprintf(ttstr{ fmt }.AsU8String(),
                                              ind[0], real) };
                     } else {
                         if(in >= numparams)
@@ -1012,7 +1012,7 @@ namespace TJS {
                             TJS_eTJSVariantError(TJSBadParamCount);
                         tTVReal real = (params[in++])->AsReal();
                         // FIXME:
-                        buf = { fmt::sprintf(ttstr{ fmt }.AsNarrowStdString(),
+                        buf = { fmt::sprintf(ttstr{ fmt }.AsU8String(),
                                              ind[0], ind[1], real) };
                     }
 

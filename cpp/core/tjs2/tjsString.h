@@ -15,6 +15,7 @@
 
 #include <string>
 #include "tjsConfig.h"
+#include "tjsEncoding.h"
 
 #include "tjsVariantString.h"
 
@@ -100,28 +101,12 @@ namespace TJS {
                              : TJSNullStrPtr;
         }
 
-        [[nodiscard]] std::string toString() const {
-            return AsNarrowStdString();
-        }
-
         [[nodiscard]] std::wstring toWString() const;
 
-        [[nodiscard]] std::string AsStdString() const {
-            if(!Ptr)
-                return "";
-            // this constant string value must match std::string in
-            // type
-            tTJSNarrowStringHolder holder(Ptr->operator const tjs_char *());
-            return { holder.operator const char *() };
-        }
-
-        [[nodiscard]] std::string AsNarrowStdString() const {
-            if(!Ptr)
-                return "";
-            // this constant string value must match std::string in
-            // type
-            tTJSNarrowStringHolder holder(Ptr->operator const tjs_char *());
-            return { holder.operator const char *() };
+        // 内部 UTF-16 -> 外部 UTF-8。外部库与文件系统都用 UTF-8，不要再用
+        // 别的名字重复实现一遍。
+        [[nodiscard]] std::string AsU8String() const {
+            return encoding::ToUtf8(c_str());
         }
 
         [[nodiscard]] tTJSVariantString *AsVariantStringNoAddRef() const {

@@ -421,7 +421,7 @@ namespace motion::internal::render_detail {
                 " | [{}] ptr={} name={} vis={} nodeVis={} opacity={} "
                 "size={}x{}",
                 i, static_cast<const void *>(child),
-                child->GetName().AsStdString(), child->GetVisible() ? 1 : 0,
+                child->GetName().AsU8String(), child->GetVisible() ? 1 : 0,
                 child->GetNodeVisible() ? 1 : 0, child->GetOpacity(),
                 child->GetWidth(), child->GetHeight());
         }

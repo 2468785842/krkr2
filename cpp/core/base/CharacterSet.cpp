@@ -12,22 +12,22 @@
 
 #include "CharacterSet.h"
 #include "tjsConfig.h"
+#include "tjsEncoding.h"
 
 #include <string>
 
-// 转换统一走 tjs2 的 TJS_wcstombs/TJS_mbstowcs：它们是 ttstr 与 AsStdString 的
-// 规范实现，代理对按 4 字节 UTF-8、孤立代理按 WTF-8 处理。这里只保留旧的导出
-// 签名，避免两份实现给出不同的字节序列。
+// 转换统一走 tjs2 的 encoding 层：代理对按 4 字节 UTF-8、孤立代理按 WTF-8
+// 处理。这里只保留旧的导出签名，避免两份实现给出不同的字节序列。
 //---------------------------------------------------------------------------
 tjs_int TVPWideCharToUtf8String(const tjs_char *in, char *out) {
     if(!in)
         return -1;
-    const size_t count = TJS::TJS_wcstombs(nullptr, in, 0);
+    const size_t count = TJS::encoding::Utf8Length(in);
     if(count == static_cast<size_t>(-1))
         return -1;
     if(!out)
         return static_cast<tjs_int>(count);
-    const size_t written = TJS::TJS_wcstombs(out, in, count + 1);
+    const size_t written = TJS::encoding::WriteUtf8(out, count + 1, in);
     return written == static_cast<size_t>(-1) ? -1
                                               : static_cast<tjs_int>(written);
 }
@@ -36,12 +36,12 @@ tjs_int TVPWideCharToUtf8String(const tjs_char *in, char *out) {
 tjs_int TVPUtf8ToWideCharString(const char *in, tjs_char *out) {
     if(!in)
         return -1;
-    const size_t count = TJS::TJS_mbstowcs(nullptr, in, 0);
+    const size_t count = TJS::encoding::Utf16Length(in);
     if(count == static_cast<size_t>(-1))
         return -1;
     if(!out)
         return static_cast<tjs_int>(count);
-    const size_t written = TJS::TJS_mbstowcs(out, in, count + 1);
+    const size_t written = TJS::encoding::WriteUtf16(out, count + 1, in);
     return written == static_cast<size_t>(-1) ? -1
                                               : static_cast<tjs_int>(written);
 }

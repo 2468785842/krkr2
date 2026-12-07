@@ -18,7 +18,7 @@ std::unique_ptr<tTJSBinaryStream> StdFileBackend::Open(const ttstr &storageName,
 
 //---------------------------------------------------------------------------
 std::unique_ptr<tTJSBinaryStream> StdFileBackend::OpenRead(const ttstr &path) {
-    const std::string native = path.AsNarrowStdString();
+    const std::string native = path.AsU8String();
     FILE *file = fopen(native.c_str(), "rb");
     if(!file)
         return nullptr;
@@ -28,5 +28,5 @@ std::unique_ptr<tTJSBinaryStream> StdFileBackend::OpenRead(const ttstr &path) {
 //---------------------------------------------------------------------------
 bool StdFileBackend::Exists(const ttstr &path) {
     std::error_code ec;
-    return fs::exists(path.AsNarrowStdString(), ec);
+    return fs::exists(path.AsU8String(), ec);
 }

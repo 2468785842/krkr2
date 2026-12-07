@@ -15,6 +15,7 @@
 #include <cassert>
 #include <boost/locale/encoding_utf.hpp>
 #include "TVPLog.h"
+#include "tjsEncoding.h"
 
 #ifdef _WIN32
 #include <float.h>
@@ -23,82 +24,6 @@
 #define isfinite std::isfinite
 #endif
 #define INTMAX_MAX 0x7fffffffffffffff
-
-// UTF-8 标量解码：返回消费的字节数（1-4），非法返回 -1。代理码点的三字节
-// 编码（WTF-8）按原值接受——charAt/substr 能产出孤立代理，需要可往返。
-static int utf8_mbtowc_scalar(tjs_uint32 *out, const unsigned char *s, int n) {
-    unsigned char c = s[0];
-
-    if(c < 0x80) {
-        *out = c;
-        return 1;
-    } else if(c < 0xc2) {
-        return -1;
-    } else if(c < 0xe0) {
-        if(n < 2)
-            return -1;
-        if(!((s[1] ^ 0x80) < 0x40))
-            return -1;
-        *out = ((c & 0x1f) << 6) | (s[1] ^ 0x80);
-        return 2;
-    } else if(c < 0xf0) {
-        if(n < 3)
-            return -1;
-        if(!((s[1] ^ 0x80) < 0x40 && (s[2] ^ 0x80) < 0x40 &&
-             (c >= 0xe1 || s[1] >= 0xa0)))
-            return -1;
-        *out = ((c & 0x0f) << 12) | ((s[1] ^ 0x80) << 6) | (s[2] ^ 0x80);
-        return 3;
-    } else if(c < 0xf5) {
-        if(n < 4)
-            return -1;
-        if(!((s[1] ^ 0x80) < 0x40 && (s[2] ^ 0x80) < 0x40 &&
-             (s[3] ^ 0x80) < 0x40))
-            return -1;
-        if(c == 0xf0 && s[1] < 0x90)
-            return -1; // overlong
-        if(c == 0xf4 && s[1] >= 0x90)
-            return -1; // 超出 U+10FFFF
-        *out = ((c & 0x07) << 18) | ((s[1] ^ 0x80) << 12) |
-            ((s[2] ^ 0x80) << 6) | (s[3] ^ 0x80);
-        return 4;
-    }
-    return -1;
-}
-
-// UTF-8 标量编码：代理码点写 WTF-8 三字节，孤立代理因此可以往返。
-static int utf8_wctomb_scalar(unsigned char *r, tjs_uint32 wc, int n) {
-    int count;
-    if(wc < 0x80)
-        count = 1;
-    else if(wc < 0x800)
-        count = 2;
-    else if(wc < 0x10000)
-        count = 3;
-    else if(wc <= 0x10ffff)
-        count = 4;
-    else
-        return -1;
-    if(n < count)
-        return -2;
-    switch(count) { /* note: code falls through cases! */
-        case 4:
-            r[3] = 0x80 | (wc & 0x3f);
-            wc = wc >> 6;
-            wc |= 0x10000;
-        case 3:
-            r[2] = 0x80 | (wc & 0x3f);
-            wc = wc >> 6;
-            wc |= 0x800;
-        case 2:
-            r[1] = 0x80 | (wc & 0x3f);
-            wc = wc >> 6;
-            wc |= 0xc0;
-        case 1:
-            r[0] = static_cast<unsigned char>(wc);
-    }
-    return count;
-}
 
 namespace TJS {
 
@@ -280,231 +205,21 @@ namespace TJS {
         return d - p;
     }
 
-//---------------------------------------------------------------------------
-#define TJS_MB_MAX_CHARLEN 2
-
-    //---------------------------------------------------------------------------
-    size_t TJS_mbstowcs(tjs_char *pwcs, const tjs_nchar *s, size_t n) {
-#if 0
-                                                                                                                                if(pwcs && n == 0) return 0;
-
-	if(pwcs)
-	{
-		size_t count = SJISToUnicodeString( s, pwcs, n );
-		if( n > count )
-		{
-			pwcs[count] = TJS_W('\0');
-		}
-		return count;
-	}
-	else
-	{	// count length
-		return SJISToUnicodeString( s, nullptr );
-	}
-#endif
-        if(!s)
-            return -1;
-        if(pwcs && n == 0)
-            return 0;
-
-        tjs_uint32 cp;
-        size_t count = 0;
-        int cl;
-        if(!pwcs) {
-            n = strlen(s);
-            while(*s) {
-                cl = utf8_mbtowc_scalar(&cp, (const unsigned char *)s, n);
-                if(cl <= 0)
-                    break;
-                s += cl;
-                n -= cl;
-                count += cp > 0xffff ? 2 : 1;
-            }
-        } else {
-            tjs_char *pwcsend = pwcs + n;
-            n = strlen(s);
-            while(*s) {
-                cl = utf8_mbtowc_scalar(&cp, (const unsigned char *)s, n);
-                if(cl <= 0)
-                    return -1;
-                s += cl;
-                n -= cl;
-                if(cp > 0xffff) {
-                    if(pwcs + 2 > pwcsend)
-                        break;
-                    cp -= 0x10000;
-                    *pwcs++ = (tjs_char)(0xd800 + (cp >> 10));
-                    *pwcs++ = (tjs_char)(0xdc00 + (cp & 0x3ff));
-                    count += 2;
-                } else {
-                    if(pwcs >= pwcsend)
-                        break;
-                    *pwcs++ = (tjs_char)cp;
-                    ++count;
-                }
-            }
-        }
-        return count;
-    }
-
-    //---------------------------------------------------------------------------
-    size_t TJS_wcstombs(tjs_nchar *s, const tjs_char *pwcs, size_t n) {
-#if 0
-                                                                                                                                if(s && !n) return 0;
-
-	if(s)
-	{
-		tjs_size count = UnicodeToSJISString( pwcs, s, n );
-		if( n > count )
-		{
-			s[count] = '\0';
-		}
-		return count;
-	}
-	else
-	{
-		// Returns the buffer size to store the result
-		return UnicodeToSJISString(pwcs,nullptr);
-	}
-#endif
-        if(!pwcs)
-            return -1;
-        if(s && !n)
-            return 0;
-
-        int cl;
-        if(!s) {
-            unsigned char tmp[6];
-            size_t count = 0;
-            while(*pwcs) {
-                tjs_uint32 cp = (tjs_uint32)*pwcs;
-                if(cp >= 0xd800 && cp <= 0xdbff && pwcs[1] >= 0xdc00 &&
-                   pwcs[1] <= 0xdfff) {
-                    cp = 0x10000 + ((cp - 0xd800) << 10) + (pwcs[1] - 0xdc00);
-                    pwcs += 2;
-                } else {
-                    pwcs++;
-                }
-                cl = utf8_wctomb_scalar(tmp, cp, 6);
-                if(cl <= 0)
-                    return -1;
-                count += cl;
-            }
-            return count;
-        } else {
-            tjs_nchar *d = s;
-            while(*pwcs && n > 0) {
-                tjs_uint32 cp = (tjs_uint32)*pwcs;
-                if(cp >= 0xd800 && cp <= 0xdbff && pwcs[1] >= 0xdc00 &&
-                   pwcs[1] <= 0xdfff) {
-                    cp = 0x10000 + ((cp - 0xd800) << 10) + (pwcs[1] - 0xdc00);
-                    pwcs += 2;
-                } else {
-                    pwcs++;
-                }
-                cl = utf8_wctomb_scalar((unsigned char *)d, cp, (int)n);
-                if(cl <= 0)
-                    return -1;
-                n -= cl;
-                d += cl;
-            }
-            return d - s;
-        }
-    }
-
-    //---------------------------------------------------------------------------
-    // gíêÄ¢È¢æ¤ÈÌÅ¢mFÓ
-    int TJS_mbtowc(tjs_char *pwc, const tjs_nchar *s, size_t n) {
-#if 0
-                                                                                                                                if(!s || !n) return 0;
-
-	if(*s == 0)
-	{
-		if(pwc) *pwc = 0;
-		return 0;
-	}
-
-	/* Borland's RTL seems to assume always MB_MAX_CHARLEN = 2. */
-	/* This may true while we use Win32 platforms ... */
-	if( IsSJISLeadByte( *s ) )
-	{
-		// multi(double) byte character
-		if((int)n < TJS_MB_MAX_CHARLEN) return -1;
-		tjs_size count = SJISToUnicodeString( s, pwc, 1 );
-		if( count <= 0 )
-		{
-			return -1;
-		}
-		return TJS_MB_MAX_CHARLEN;
-	}
-	else
-	{
-		// single byte character
-		return (int)SJISToUnicodeString( s, pwc, 1 );
-	}
-#endif
-        if(!s || !n)
-            return 0;
-
-        if(*s == 0) {
-            if(pwc)
-                *pwc = 0;
-            return 0;
-        }
-        tjs_uint32 cp;
-        int ret = utf8_mbtowc_scalar(&cp, (const unsigned char *)s, (int)n);
-        if(ret >= 0) {
-            if(cp > 0xffff)
-                return -1; // 单个 tjs_char 放不下补充平面字符
-            *pwc = (tjs_char)cp;
-        }
-        return ret;
-    }
-
-    //---------------------------------------------------------------------------
-    // gíêÄ¢È¢æ¤ÈÌÅ¢mFÓ
-    int TJS_wctomb(tjs_nchar *s, tjs_char wc) {
-#if 0
-                                                                                                                                if(!s) return 0;
-	tjs_uint c = UnicodeToSJIS(wc);
-	if( c == 0 ) return -1;
-	int size = 0;
-	if( c & 0xff00 )
-	{
-		*s = static_cast<tjs_nchar>((c>>8)&0xff);
-		s++;
-		size++;
-	}
-	*s = static_cast<tjs_nchar>( c&0xff );
-	size++;
-	return size;
-#endif
-        if(!s)
-            return 0;
-        return utf8_wctomb_scalar((unsigned char *)s, (tjs_uint32)wc, 6);
-    }
-    //---------------------------------------------------------------------------
-
-    //---------------------------------------------------------------------------
-
     //---------------------------------------------------------------------------
     // tTJSNarrowStringHolder
     //---------------------------------------------------------------------------
     tTJSNarrowStringHolder::tTJSNarrowStringHolder(const tjs_char *wide) {
-        int n;
-        if(!wide)
-            n = -1;
-        else
-            n = (int)TJS_wcstombs(nullptr, wide, 0);
-
-        if(n == -1) {
+        const size_t n =
+            wide ? encoding::Utf8Length(wide) : static_cast<size_t>(-1);
+        if(n == static_cast<size_t>(-1)) {
             Buf = nullptr;
             Allocated = false;
             return;
         }
         Buf = new tjs_nchar[n + 1];
         Allocated = true;
-        Buf[TJS_wcstombs(Buf, wide, n)] = 0;
+        encoding::WriteUtf8(Buf, n, wide);
+        Buf[n] = 0;
     }
 
     //---------------------------------------------------------------------------
@@ -895,7 +610,7 @@ namespace TJS {
         char timebuf[128];
         size_t r =
             strftime(timebuf, maxsize,
-                     ttstr{ wformat }.AsNarrowStdString().c_str(), timeptr);
+                     ttstr{ wformat }.AsU8String().c_str(), timeptr);
         ttstr r_timebuf{ timebuf };
         auto w_r_timebuf = r_timebuf.toWString();
         size_t len = (w_r_timebuf.length() + 1) * sizeof(wchar_t);
@@ -904,7 +619,8 @@ namespace TJS {
     }
 
     tTJSFuncTrace::tTJSFuncTrace(const tjs_char *p) :
-        funcname(boost::locale::conv::utf_to_utf<char>(p)) {
+        funcname(boost::locale::conv::utf_to_utf<char>(
+            p, p + TJS_strlen(p))) {
         G_Tjs2Log.debug("enter: {}", funcname);
     }
 

@@ -565,7 +565,7 @@ namespace PSB {
     }
 
     bool PSBFile::loadPSBFile(const ttstr &filePath) {
-        G_PluginLog.debug("load psb file: {}", filePath.AsStdString());
+        G_PluginLog.debug("load psb file: {}", filePath.AsU8String());
         try {
             std::unique_ptr<tTJSBinaryStream> stream(TVPCreateStream(filePath));
             return loadPSBStream(stream.get());

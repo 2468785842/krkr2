@@ -53,7 +53,7 @@ inline ttstr ExcludeTrailingBackslash(const ttstr &path) {
 extern std::string ExtractFileDir(const std::string &FileName);
 
 inline ttstr ExtractFileDir(const ttstr &path) {
-    return ExtractFileDir(path.AsStdString());
+    return ExtractFileDir(path.AsU8String());
 #if 0
     wchar_t drive[_MAX_DRIVE];
     wchar_t dir[_MAX_DIR];

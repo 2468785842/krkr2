@@ -215,7 +215,7 @@ void TVPUnpack7ZArchive(tTJSBinaryStream *st, ttstr outpath) {
             tjs_uint fileIndex = i;
             UInt64 fileSize = SzArEx_GetFileSize(&db, fileIndex);
             if (fileSize <= 0) {
-                FILE *fp = TVPOpenUtf8File(fullpath.AsStdString().c_str(), "wb");
+                FILE *fp = TVPOpenUtf8File(fullpath.AsU8String().c_str(), "wb");
                 fclose(fp);
             }
 

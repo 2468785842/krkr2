@@ -1909,7 +1909,7 @@ int TVPLoadGraphic(iTVPBaseBitmap *dest, const ttstr &name, tjs_int32 keyidx,
         }
     }
 
-    G_CoreLog.debug("load graphic: {}", nname.AsStdString());
+    G_CoreLog.debug("load graphic: {}", nname.AsU8String());
 
     // load into dest
     tTVPGraphicImageData *data = nullptr;

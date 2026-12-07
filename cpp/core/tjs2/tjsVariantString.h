@@ -11,6 +11,7 @@
 #pragma once
 
 #include "tjsConfig.h"
+#include "tjsEncoding.h"
 #include <cstdlib>
 #include <cstring>
 #include <atomic>
@@ -91,17 +92,17 @@ namespace TJS {
         void SetString(const tjs_nchar *ref) {
             if(LongString)
                 TJSVS_free(LongString), LongString = nullptr;
-            auto len = (tjs_int)TJS_narrowtowidelen(ref);
+            auto len = (tjs_int)encoding::Utf16Length(ref);
             if(len == -1)
                 TJSThrowNarrowToWideConversionError();
 
             Length = len;
             if(len > TJS_VS_SHORT_LEN) {
                 LongString = TJSVS_malloc(len + 1);
-                LongString[TJS_narrowtowide(LongString, ref, len)] = 0;
+                LongString[encoding::WriteUtf16(LongString, len, ref)] = 0;
             } else {
-                ShortString[TJS_narrowtowide(ShortString, ref,
-                                             TJS_VS_SHORT_LEN)] = 0;
+                ShortString[encoding::WriteUtf16(ShortString, TJS_VS_SHORT_LEN,
+                                                 ref)] = 0;
             }
         }
 

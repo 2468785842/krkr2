@@ -165,7 +165,7 @@ TVPListLocalDirEntries(const std::string &utf8folder) {
 void TVPGetLocalFileListAt(
     const ttstr &name,
     const std::function<void(const ttstr &, tTVPLocalFileInfo *)> &cb) {
-    std::string folder(name.AsStdString());
+    std::string folder(name.AsU8String());
 #ifdef WIN32
     for(auto &entry : TVPListLocalDirEntries(folder)) {
         if(entry.Name.size() <= 2 && (entry.Name == "." || entry.Name == ".."))

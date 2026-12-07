@@ -1328,9 +1328,9 @@ void TVPSaveAsTLG(void *formatdata, tTJSBinaryStream *dst,
                 }
                 // push items
                 ttstr value = *param[0];
-                Tags.push_back(value.AsStdString());
+                Tags.push_back(value.AsU8String());
                 value = *param[2];
-                Tags.push_back(value.AsStdString());
+                Tags.push_back(value.AsU8String());
                 if(result)
                     *result = (tjs_int)1;
                 return TJS_S_OK;

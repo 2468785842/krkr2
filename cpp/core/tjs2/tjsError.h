@@ -86,7 +86,7 @@ namespace TJS {
         eTJSError(const ttstr &Msg) : Message(Msg) {}
 
         const char *what() const noexcept override {
-            cachedStr = Message.AsStdString();
+            cachedStr = Message.AsU8String();
             return cachedStr.c_str();
         }
         const ttstr &getMessage() const override { return Message; }

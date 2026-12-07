@@ -304,7 +304,7 @@ int TVPCheckArchive(const ttstr &localname) {
             }
         }
     } catch(eTJSError e) {
-        G_CoreLog.error("Error opening archive {}", localname.toString());
+        G_CoreLog.error("Error opening archive {}", localname.AsU8String());
     }
     if(arc) {
         delete arc;
@@ -951,7 +951,7 @@ ttstr TVPSearchCD(const ttstr &name) {
     // return drive letter ( such as 'A' or 'B' )
     // return empty string if not found.
 #if 0
-    std::wstring narrow_name = name.AsStdString();
+    std::wstring narrow_name = name.AsU8String();
 
     wchar_t dr[4];
     for(dr[0]=L'A',dr[1]=L':',dr[2]=L'\\',dr[3]=0;dr[0]<=L'Z';dr[0]++)
@@ -1036,7 +1036,7 @@ tTJSNativeClass *TVPCreateNativeClass_Storages() {
 //---------------------------------------------------------------------------
 
 static FILE *_fileopen(ttstr path) {
-    std::string strpath = path.AsStdString();
+    std::string strpath = path.AsU8String();
     FILE *fp = TVPOpenUtf8File(strpath.c_str(), "wb");
     if(!fp) { // make dirs
         path = TVPExtractStoragePath(path);

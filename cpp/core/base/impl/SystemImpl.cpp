@@ -222,7 +222,7 @@ static void TVPReadRegValue(tTJSVariant &result, const ttstr &key) {
 
     // open key
     HKEY handle;
-    LONG res = RegOpenKeyEx(root, keyname.AsStdString().c_str(), 0, KEY_READ, &handle);
+    LONG res = RegOpenKeyEx(root, keyname.AsU8String().c_str(), 0, KEY_READ, &handle);
     if(res != ERROR_SUCCESS) { result.Clear(); return; }
 
     // try query value size and read key
@@ -878,7 +878,7 @@ TJS_END_NATIVE_PROP_GETTER
 
 TJS_BEGIN_NATIVE_PROP_SETTER {
     TVPAppTitle = *param;
-    Application->SetTitle(TVPAppTitle.AsStdString());
+    Application->SetTitle(TVPAppTitle.AsU8String());
     return TJS_S_OK;
 }
 TJS_END_NATIVE_PROP_SETTER

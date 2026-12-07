@@ -44,7 +44,7 @@ int TestArchiveFilenameErrors() { return filenameErrors; }
 tTJSBinaryStream *TVPCreateStream(const ttstr &name, tjs_uint32 flags) {
     if((flags & TJS_BS_ACCESS_MASK) != TJS_BS_READ)
         TVPThrowExceptionMessage(TVPCannotWriteToArchive);
-    FILE *file = std::fopen(name.AsStdString().c_str(), "rb");
+    FILE *file = std::fopen(name.AsU8String().c_str(), "rb");
     if(!file)
         TVPThrowExceptionMessage(TVPCannotOpenStorage, name);
     return new CountedFile(file);
@@ -64,7 +64,7 @@ void TVPAddAtExitHandler(tjs_int priority, void (*handler)()) {
 #if defined(KRKR2_ARCHIVE_TEST_XP3)
 void TVPAddLog(const ttstr &line, bool important) {
     TVPLog(important ? TVPLogLevel::Warn : TVPLogLevel::Info, "engine",
-           line.AsStdString());
+           line.AsU8String());
 }
 void TVPAddLog(const ttstr &line) { TVPAddLog(line, false); }
 void TVPAddImportantLog(const ttstr &line) { TVPAddLog(line, true); }

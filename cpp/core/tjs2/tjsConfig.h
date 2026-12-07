@@ -85,10 +85,6 @@ namespace TJS {
 
     TJS_EXP_FUNC_DEF(tjs_int64, TJS_atoll, (const tjs_char *s));
 
-    extern size_t TJS_mbstowcs(tjs_char *pwcs, const tjs_nchar *s, size_t n);
-
-    extern size_t TJS_wcstombs(tjs_nchar *s, const tjs_char *pwcs, size_t n);
-
 #define TJS_strncpy_s(d, dl, s, sl) TJS_strncpy(d, s, sl)
 #if defined(_MSC_VER)
 #define TJS_cdecl __cdecl
@@ -97,10 +93,6 @@ namespace TJS {
 #define TJS_cdecl
 #define TJS_timezone timezone
 #endif
-
-#define TJS_narrowtowidelen(X)                                                 \
-    TJS_mbstowcs(nullptr, (X), 0) // narrow->wide (if) converted length
-#define TJS_narrowtowide TJS_mbstowcs
 
 #ifdef TJS_DEBUG_TRACE
 #define TJS_D(x) TJS_debug_out x;

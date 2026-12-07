@@ -269,7 +269,7 @@ tTVPArchive *TVPOpenLibArchive(const ttstr & name, tTJSBinaryStream *st, bool no
 #endif
 
 static FILE *_fileopen(ttstr path) {
-    std::string strpath = path.AsStdString();
+    std::string strpath = path.AsU8String();
     FILE *fp = TVPOpenUtf8File(strpath.c_str(), "wb");
     if(!fp) { // make dirs
         path = TVPExtractStoragePath(path);
@@ -410,7 +410,7 @@ public:
             buffer.resize(4 * 1024 * 1024);
             for(int index = 0; index < file_count && !StopRequired; ++index) {
                 tjs_uint64 file_size = 0;
-                std::string filename = pTVPArc->GetName(index).AsStdString();
+                std::string filename = pTVPArc->GetName(index).AsU8String();
                 if(filename.size() > 600)
                     continue;
                 std::string fullpath = OutPath + filename;

@@ -105,7 +105,7 @@ namespace TJS // following is in the namespace
                             "*%d = %ls", TJS_FROM_VM_REG_ADDR(CodeArea[i + 2]),
                             GetValueComment(
                                 TJS_GET_VM_REG(DataArea, CodeArea[i + 2]))
-                                .AsNarrowStdString()
+                                .AsU8String()
                                 .c_str());
                     }
                     size = 3;
@@ -144,7 +144,7 @@ namespace TJS // following is in the namespace
             com.printf(                                                        \
                 "*%d = %ls", TJS_FROM_VM_REG_ADDR(CodeArea[i + 3]),            \
                 GetValueComment(TJS_GET_VM_REG(DataArea, CodeArea[i + 3]))     \
-                    .AsNarrowStdString()                                       \
+                    .AsU8String()                                       \
                     .c_str());                                                 \
         }                                                                      \
         size = 5;                                                              \
@@ -272,7 +272,7 @@ namespace TJS // following is in the namespace
             com.printf(                                                        \
                 "*%d = %ls", TJS_FROM_VM_REG_ADDR(CodeArea[i + 3]),            \
                 GetValueComment(TJS_GET_VM_REG(DataArea, CodeArea[i + 3]))     \
-                    .AsNarrowStdString()                                       \
+                    .AsU8String()                                       \
                     .c_str());                                                 \
         }                                                                      \
         size = 4;                                                              \
@@ -389,7 +389,7 @@ namespace TJS // following is in the namespace
                             "*%d = %ls", TJS_FROM_VM_REG_ADDR(CodeArea[i + 3]),
                             GetValueComment(
                                 TJS_GET_VM_REG(DataArea, CodeArea[i + 3]))
-                                .AsNarrowStdString()
+                                .AsU8String()
                                 .c_str());
                     }
 
@@ -409,7 +409,7 @@ namespace TJS // following is in the namespace
                             "*%d = %ls", TJS_FROM_VM_REG_ADDR(CodeArea[i + 3]),
                             GetValueComment(
                                 TJS_GET_VM_REG(DataArea, CodeArea[i + 3]))
-                                .AsNarrowStdString()
+                                .AsU8String()
                                 .c_str());
                     }
                     size = 4;
@@ -433,7 +433,7 @@ namespace TJS // following is in the namespace
                             "*%d = %ls", TJS_FROM_VM_REG_ADDR(CodeArea[i + 2]),
                             GetValueComment(
                                 TJS_GET_VM_REG(DataArea, CodeArea[i + 2]))
-                                .AsNarrowStdString()
+                                .AsU8String()
                                 .c_str());
                     }
 
@@ -495,7 +495,7 @@ namespace TJS // following is in the namespace
                             "*%d = %ls", TJS_FROM_VM_REG_ADDR(CodeArea[i + 3]),
                             GetValueComment(
                                 TJS_GET_VM_REG(DataArea, CodeArea[i + 3]))
-                                .AsNarrowStdString()
+                                .AsU8String()
                                 .c_str());
                     }
                     size = 4;
@@ -602,7 +602,7 @@ namespace TJS // following is in the namespace
                                             const tjs_int32 *codestart,
                                             tjs_int size, void *data) {
         ttstr buf{ fmt::format("{} {}", addr,
-                               ttstr{ msg }.AsNarrowStdString()) };
+                               ttstr{ msg }.AsU8String()) };
 
         if(comment[0]) {
             buf = TJS_W("\t// ");
@@ -621,8 +621,8 @@ namespace TJS // following is in the namespace
                                                 const tjs_char *name,
                                                 tjs_int line, void *data) {
         ttstr buf{};
-        auto c_name = ttstr{ name }.AsNarrowStdString();
-        auto c_msg = ttstr{ msg }.AsNarrowStdString();
+        auto c_name = ttstr{ name }.AsU8String();
+        auto c_msg = ttstr{ msg }.AsU8String();
         if(line >= 0)
             buf = { fmt::format("#{}({}) {}", c_name, line + 1, c_msg) };
         else

@@ -112,10 +112,10 @@ public:
         const std::string &encoding = detected.charset;
         if(detected.confident)
             G_CoreLog.debug("text encoding {} for {}", encoding,
-                            name.AsStdString());
+                            name.AsU8String());
         else
             G_CoreLog.warn("text encoding guessed as {} for {} ({} bytes)",
-                           encoding, name.AsStdString(), size);
+                           encoding, name.AsU8String(), size);
         raw.erase(raw.begin(), raw.begin() + bomSize);
         size = raw.size();
         if(size == 0)
@@ -404,7 +404,7 @@ void TVPSetDefaultReadEncoding(const ttstr &encoding) {
     } else if(codestr == TJS_W("utf8") || codestr == TJS_W("utf-8")) {
         TVPSetDefaultTextEncoding("UTF-8");
     } else {
-        TVPSetDefaultTextEncoding(encoding.AsStdString());
+        TVPSetDefaultTextEncoding(encoding.AsU8String());
     }
 }
 

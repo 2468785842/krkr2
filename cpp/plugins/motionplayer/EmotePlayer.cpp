@@ -695,7 +695,7 @@ namespace motion {
             G_PluginLog.debug(
                 "EmotePlayer::fadeInTimeline({}, {}): zero-duration "
                 "→ playTimeline",
-                label.AsStdString(), duration);
+                label.AsU8String(), duration);
             playTimeline(label, flags);
             return;
         }
@@ -710,7 +710,7 @@ namespace motion {
             G_PluginLog.debug(
                 "EmotePlayer::fadeOutTimeline({}, {}): zero-duration "
                 "→ stopTimeline",
-                label.AsStdString(), duration);
+                label.AsU8String(), duration);
             stopTimeline(label);
             return;
         }
@@ -758,8 +758,8 @@ namespace motion {
                 G_PluginLog.debug(
                     "EmotePlayer::play mode=MotionKey storageKey={} "
                     "clipLookup={} playLabel={}",
-                    _storageKey.AsStdString(), clipLookupLabel.AsStdString(),
-                    label.AsStdString());
+                    _storageKey.AsU8String(), clipLookupLabel.AsU8String(),
+                    label.AsU8String());
             }
         }
 
@@ -778,8 +778,8 @@ namespace motion {
                 G_PluginLog.debug(
                     "EmotePlayer::play mode=SingleCache key={} chara={} "
                     "clipLookup={}",
-                    entry.key, _player.getChara().AsStdString(),
-                    clipLookupLabel.AsStdString());
+                    entry.key, _player.getChara().AsU8String(),
+                    clipLookupLabel.AsU8String());
             } else if(!cached.empty()) {
                 // 参考 sdl3：multi-cache 分支 — 选主 PSB 后交叉链接其余缓存项
                 mode = EmotePlayMode::MultiCache;
@@ -807,8 +807,8 @@ namespace motion {
                         G_PluginLog.debug(
                             "EmotePlayer::play mode=MultiCache primary key={} "
                             "chara={} motion={}",
-                            entry.key, metaChara.AsStdString(),
-                            metaMotion.AsStdString());
+                            entry.key, metaChara.AsU8String(),
+                            metaMotion.AsU8String());
                     }
                 }
                 if(primarySnapshot) {
@@ -841,7 +841,7 @@ namespace motion {
             G_PluginLog.warn(
                 "EmotePlayer::play: no play mode matched; fallback to "
                 "playLabel={}",
-                label.AsStdString());
+                label.AsU8String());
         }
 
         _clipLabel = label;
@@ -858,7 +858,7 @@ namespace motion {
         if(!started && !label.IsEmpty() && clipLookupLabel != label) {
             G_PluginLog.debug(
                 "EmotePlayer::play: clipLookup={} failed; retry playLabel={}",
-                clipLookupLabel.AsStdString(), label.AsStdString());
+                clipLookupLabel.AsU8String(), label.AsU8String());
             const bool retryStarted =
                 _player.playMotionLike_0x6B2284(label, flags);
             _player.setAllplaying(true);

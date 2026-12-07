@@ -912,11 +912,11 @@ static tjs_uint TVPAddNestedAutoPathEntries(const ttstr &path) {
         return 0; // not a local folder
     }
     std::error_code ec;
-    const auto root = std::filesystem::u8path(local.AsStdString());
+    const auto root = std::filesystem::u8path(local.AsU8String());
     if(!std::filesystem::is_directory(root, ec))
         return 0;
 
-    const std::string base = path.AsStdString();
+    const std::string base = path.AsU8String();
     auto cached = TVPNestedAutoPathCache.find(base);
     if(cached == TVPNestedAutoPathCache.end()) {
         std::vector<tTVPNestedAutoPathEntry> entries;

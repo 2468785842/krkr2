@@ -254,7 +254,7 @@ void tTVPLogStreamHolder::Open(const tjs_nchar *mode) {
             // no log location specified
             filename = TVPNativeLogLocation + TJS_W("/krkr.console.log");
             TVPEnsureDataPathDirectory();
-            std::string _filename = filename.AsStdString();
+            std::string _filename = filename.AsU8String();
             Stream = TVPOpenUtf8File(_filename.c_str(), mode);
             if(!Stream)
                 OpenFailed = true;
@@ -400,9 +400,9 @@ void TVPAddLog(const ttstr &line, bool appendtoimportant) {
         TVPLogStreamHolder.Log(buf);
 
     if(appendtoimportant)
-        G_EngineLog.warn(line.AsStdString());
+        G_EngineLog.warn(line.AsU8String());
     else
-        G_EngineLog.info(line.AsStdString());
+        G_EngineLog.info(line.AsU8String());
 }
 
 //---------------------------------------------------------------------------

@@ -509,7 +509,7 @@ static void TVPApplyProgramLogLevelOption() {
         const tjs_char *p = arg.c_str();
         if(!TJS_strncmp(p, TJS_W("-loglevel="), 10)) {
             ttstr spec(p + 10);
-            TVPApplyLogLevelSpec(spec.AsStdString().c_str(), TVPLogLevel::Info);
+            TVPApplyLogLevelSpec(spec.AsU8String().c_str(), TVPLogLevel::Info);
             return;
         }
     }
@@ -553,7 +553,7 @@ static void TVPInitProgramArgumentsAndDataPath(bool stop_after_datapath_got) {
             ttstr config_datapath;
             // 			if(TVPGetCommandLine(TJS_W("-datapath"),
             // &val)) 				config_datapath =
-            // ((ttstr)val).AsStdString();
+            // ((ttstr)val).AsU8String();
             TVPNativeDataPath = ApplicationSpecialPath::GetDataPathDirectory(
                 config_datapath, ExePath());
 

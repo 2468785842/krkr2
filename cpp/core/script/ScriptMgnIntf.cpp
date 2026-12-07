@@ -920,7 +920,7 @@ void TVPExecuteStartupScript() {
     try {
 
         ttstr place(TVPSearchPlacedPath(TVPStartupScriptName));
-        G_CoreLog.info("Loading startup script: {}", place.AsStdString());
+        G_CoreLog.info("Loading startup script: {}", place.AsU8String());
         TVPStartupSuccess = false;
         try {
             iTJSTextReadStream *stream = TVPCreateTextStreamForRead(place, "");
@@ -936,22 +936,22 @@ void TVPExecuteStartupScript() {
             try {
                 throw;
             } catch(const TJS::eTJSScriptError &e) {
-                std::string detail = e.getMessage().AsStdString();
+                std::string detail = e.getMessage().AsU8String();
                 const auto *block = e.GetBlockName();
                 if(block && *block) {
                     detail +=
                         " @line(" + std::to_string(e.GetSourceLine()) + ") ";
-                    detail += ttstr(block).AsStdString();
+                    detail += ttstr(block).AsU8String();
                 }
                 if(!e.GetTrace().IsEmpty())
-                    detail += "\n" + e.GetTrace().AsStdString();
+                    detail += "\n" + e.GetTrace().AsU8String();
                 G_CoreLog.error(
                     "Startup script failed before Initialize fallback: {}",
                     detail);
             } catch(const TJS::eTJS &e) {
                 G_CoreLog.error(
                     "Startup script failed before Initialize fallback: {}",
-                    e.getMessage().AsStdString());
+                    e.getMessage().AsU8String());
             } catch(const std::exception &e) {
                 G_CoreLog.error(
                     "Startup script failed before Initialize fallback: {}",
@@ -963,7 +963,7 @@ void TVPExecuteStartupScript() {
             } catch(const tjs_char *e) {
                 G_CoreLog.error(
                     "Startup script failed before Initialize fallback: {}",
-                    e ? ttstr(e).AsStdString() : "(null)");
+                    e ? ttstr(e).AsU8String() : "(null)");
             } catch(...) {
                 G_CoreLog.error("Startup script failed before Initialize "
                                 "fallback: unknown exception");
@@ -1201,9 +1201,9 @@ void TVPLogScriptExceptionTrace(const ttstr &origin, const ttstr &message,
     if(trace.GetLen() != 0)
         TVPAddLog(ttstr(TJS_W("trace : ")) + trace);
 #ifndef NDEBUG
-    std::fprintf(stderr, "%s\n", line.AsStdString().c_str());
+    std::fprintf(stderr, "%s\n", line.AsU8String().c_str());
     if(trace.GetLen() != 0)
-        std::fprintf(stderr, "trace : %s\n", trace.AsStdString().c_str());
+        std::fprintf(stderr, "trace : %s\n", trace.AsU8String().c_str());
     std::fflush(stderr);
 #endif
 }
@@ -1219,12 +1219,12 @@ void TVPShowScriptException(eTJS &e) {
         TVPAddLog(ttstr(TVPScriptExceptionRaised) + TJS_W("\n") +
                   e.getMessage());
 #ifndef NDEBUG
-        std::fprintf(stderr, "%s\n", errstr.AsStdString().c_str());
+        std::fprintf(stderr, "%s\n", errstr.AsU8String().c_str());
         std::fflush(stderr);
 #else
         TVPShowSimpleMessageBox(errstr, TVPGetErrorDialogTitle());
 #endif
-        // Application->MessageDlg( errstr.AsStdString(),
+        // Application->MessageDlg( errstr.AsU8String(),
         // std::wstring(), mtError, mbOK );
         TVPTerminateSync(1);
     }
@@ -1243,12 +1243,12 @@ void TVPShowScriptException(eTJSScriptError &e) {
         if(e.GetTrace().GetLen() != 0)
             TVPAddLog(ttstr(TJS_W("trace : ")) + e.GetTrace());
 #ifndef NDEBUG
-        std::fprintf(stderr, "%s\n", errstr.AsStdString().c_str());
+        std::fprintf(stderr, "%s\n", errstr.AsU8String().c_str());
         std::fflush(stderr);
 #else
         TVPShowSimpleMessageBox(errstr, TVPGetErrorDialogTitle());
 #endif
-        //	Application->MessageDlg( errstr.AsStdString(),
+        //	Application->MessageDlg( errstr.AsU8String(),
         // Application->GetTitle(), mtStop, mbOK );
 
 #ifdef TVP_ENABLE_EXECUTE_AT_EXCEPTION
@@ -1263,7 +1263,7 @@ void TVPShowScriptException(eTJSScriptError &e) {
                     path = newpath;
                 }
                 TVPGetLocalName(path);
-                std::wstring scriptPath(path.AsStdString());
+                std::wstring scriptPath(path.AsU8String());
                 tjs_int lineno = 1 +
                     e.GetBlockNoAddRef()->SrcPosToLine(e.GetPosition()) -
                     e.GetBlockNoAddRef()->GetLineOffset();
@@ -1274,9 +1274,9 @@ void TVPShowScriptException(eTJSScriptError &e) {
                 // で停止する
                 if(::IsDebuggerPresent()) {
                     std::wstring debuglile(
-                        std::wstring(L"2>") + path.AsStdString() + L"(" +
+                        std::wstring(L"2>") + path.AsU8String() + L"(" +
                         std::to_wstring(lineno) + L"): error :" +
-                        errstr.AsStdString());
+                        errstr.AsU8String());
                     ::OutputDebugString(debuglile.c_str());
                     // ここで
                     // breakで停止した時、直前の出力行をダブルクリックすれば、例外箇所のスクリプトをVisual
@@ -1294,7 +1294,7 @@ void TVPShowScriptException(eTJSScriptError &e) {
                     if(TVPGetCommandLine(TJS_W("-exceptionarg"), &val)) {
                         ttstr arg(val);
                         if(!exepath.IsEmpty() && !arg.IsEmpty()) {
-                            std::wstring str(arg.AsStdString());
+                            std::wstring str(arg.AsU8String());
                             str = ApplicationSpecialPath::ReplaceStringAll(
                                 str, std::wstring(L"%filepath%"), scriptPath);
                             str = ApplicationSpecialPath::ReplaceStringAll(

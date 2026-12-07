@@ -12,7 +12,7 @@
 
 namespace krkr::headless {
     namespace {
-        std::string Narrow(const ttstr &text) { return text.AsStdString(); }
+        std::string Narrow(const ttstr &text) { return text.AsU8String(); }
 
         constexpr int kDefaultMaxDepth = 32;
         constexpr int kDefaultMaxNodes = 2000;

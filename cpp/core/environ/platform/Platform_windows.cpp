@@ -94,8 +94,8 @@ int TVPShowSimpleMessageBox(const ttstr &text, const ttstr &caption,
             ? FILE_TYPE_PIPE
             : ::GetFileType(handle);
         if(type != FILE_TYPE_CHAR) {
-            std::fprintf(stderr, "[%s] %s\n", caption.AsStdString().c_str(),
-                         text.AsStdString().c_str());
+            std::fprintf(stderr, "[%s] %s\n", caption.AsU8String().c_str(),
+                         text.AsU8String().c_str());
             std::fflush(stderr);
             return 0;
         }
@@ -103,7 +103,7 @@ int TVPShowSimpleMessageBox(const ttstr &text, const ttstr &caption,
     std::vector<std::string> labels;
     labels.reserve(vecButtons.size());
     for(const auto &button : vecButtons)
-        labels.push_back(button.AsStdString());
+        labels.push_back(button.AsU8String());
     if(labels.empty())
         labels.emplace_back("OK");
     std::vector<SDL_MessageBoxButtonData> buttons;
@@ -117,8 +117,8 @@ int TVPShowSimpleMessageBox(const ttstr &text, const ttstr &caption,
         buttons.push_back(
             { flags, static_cast<int>(index), labels[index].c_str() });
     }
-    const auto title = caption.AsStdString();
-    const auto message = text.AsStdString();
+    const auto title = caption.AsU8String();
+    const auto message = text.AsU8String();
     const SDL_MessageBoxData dialog{ SDL_MESSAGEBOX_INFORMATION,
                                      SDL_GetKeyboardFocus(),
                                      title.c_str(),

@@ -79,7 +79,7 @@ namespace krkr::sdl {
                    caption == TJS_W("+"))
                     continue;
                 labels.push_back((item->GetChecked() ? "✓ " : "") +
-                                 caption.AsStdString());
+                                 caption.AsU8String());
                 actions.push_back(item);
             }
             if(actions.empty())
@@ -87,7 +87,7 @@ namespace krkr::sdl {
             ttstr title;
             parent->GetCaption(title);
             const auto result =
-                Dialog(DialogMode::Menu, title.AsStdString(), {}, {}, labels);
+                Dialog(DialogMode::Menu, title.AsU8String(), {}, {}, labels);
             if(result.first < 0 ||
                static_cast<std::size_t>(result.first) >= actions.size())
                 return;

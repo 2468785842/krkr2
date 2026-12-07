@@ -86,7 +86,7 @@ void GDIFontRasterizer::ApplyFont(const tTVPFont &font) {
     LogFont.lfOutPrecision = OUT_DEFAULT_PRECIS;
     LogFont.lfQuality = DEFAULT_QUALITY;
     LogFont.lfPitchAndFamily = DEFAULT_PITCH | FF_DONTCARE;
-    std::wstring face = TVPFontSystem->GetBeingFont(font.Face.AsStdString());
+    std::wstring face = TVPFontSystem->GetBeingFont(font.Face.AsU8String());
     TJS_strncpy(LogFont.lfFaceName, face.c_str(), LF_FACESIZE - 1);
     LogFont.lfFaceName[LF_FACESIZE - 1] = 0;
 

@@ -31,7 +31,7 @@ namespace PSB {
                 }
                 psbMedia->NormalizePathName(resourceKey);
                 psbMedia->add((normalizedContainer + TJS_W("/") + resourceKey)
-                                  .AsStdString(),
+                                  .AsU8String(),
                               resource);
                 return;
             }

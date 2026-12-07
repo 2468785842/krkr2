@@ -42,11 +42,11 @@ namespace {
             }
         };
 
-        pushUnique(path.AsStdString());
+        pushUnique(path.AsU8String());
         const ttstr trimmed = trimMotionPath(path);
-        pushUnique(trimmed.AsStdString());
+        pushUnique(trimmed.AsU8String());
         const ttstr placed = TVPGetPlacedPath(trimmed);
-        pushUnique(placed.AsStdString());
+        pushUnique(placed.AsU8String());
         return keys;
     }
 
@@ -139,7 +139,7 @@ tjs_error motion::ResourceManager::setEmotePSBDecryptFunc(tTJSVariant *,
 }
 
 tTJSVariant motion::ResourceManager::load(ttstr path) const {
-    const auto rawPath = path.AsStdString();
+    const auto rawPath = path.AsU8String();
     const auto loweredPath = lowercase(rawPath);
     if(loweredPath.find(".mtn") != std::string::npos) {
         G_PluginLog.debug("ResourceManager::load motion: {}", rawPath);
@@ -168,7 +168,7 @@ tTJSVariant motion::ResourceManager::loadSource(ttstr path) const {
 }
 
 void motion::ResourceManager::unload(ttstr path) const {
-    G_PluginLog.debug("ResourceManager::unload({})", path.AsStdString());
+    G_PluginLog.debug("ResourceManager::unload({})", path.AsU8String());
     if(!_state) {
         return;
     }
@@ -196,7 +196,7 @@ void motion::ResourceManager::unload(ttstr path) const {
         }
     }
 
-    if(_state->lastLoadedPath == path.AsStdString()) {
+    if(_state->lastLoadedPath == path.AsU8String()) {
         _state->lastLoadedPath.clear();
         _state->lastLoadedModule.Clear();
     }
@@ -254,7 +254,7 @@ tTJSVariant motion::ResourceManager::findLoadedModule(ttstr path) const {
     }
 
     G_PluginLog.debug("ResourceManager::findLoadedModule({}): cache miss",
-                      path.AsStdString());
+                      path.AsU8String());
     return {};
 }
 
@@ -306,7 +306,7 @@ tjs_int motion::ResourceManager::requireLayerIdForName(ttstr name) {
     if(!_state) {
         return 0;
     }
-    const auto key = name.AsStdString();
+    const auto key = name.AsU8String();
     if(const auto it = _state->layerIdsByName.find(key);
        it != _state->layerIdsByName.end()) {
         return it->second;

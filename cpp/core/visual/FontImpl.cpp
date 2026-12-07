@@ -173,7 +173,7 @@ tTJSBinaryStream *TVPCreateFontStream(const ttstr &fontname) {
 
 static tTJSBinaryStream *TVPOpenPackagedFont(TVPFontNamePathInfo *info) {
     auto stream = std::make_unique<tTVPMemoryStream>();
-    TVPReadPackagedAsset(info->Path.AsStdString(),
+    TVPReadPackagedAsset(info->Path.AsU8String(),
                          [&](const unsigned char *bytes, std::size_t size) {
                              stream->WriteBuffer(bytes, size);
                          });

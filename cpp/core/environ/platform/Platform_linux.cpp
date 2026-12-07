@@ -146,16 +146,16 @@ int TVPShowSimpleMessageBox(const ttstr &text, const ttstr &caption,
     // 无头宿主没有人能关掉模态框：落日志并直接返回默认按钮。窗口宿主即使
     // stdout/stderr 被重定向（smoke 脚本、CI）也要照常弹窗。
     if(TVPModalDialogsSuppressed()) {
-        std::fprintf(stderr, "[%s] %s\n", caption.AsStdString().c_str(),
-                     text.AsStdString().c_str());
+        std::fprintf(stderr, "[%s] %s\n", caption.AsU8String().c_str(),
+                     text.AsU8String().c_str());
         std::fflush(stderr);
         return 0;
     }
     if(krkr::sdl::Active()) {
         std::vector<std::string> buttons;
         for(const auto &button : vecButtons)
-            buttons.push_back(button.AsStdString());
-        return krkr::sdl::ShowMessage(text.AsStdString(), caption.AsStdString(),
+            buttons.push_back(button.AsU8String());
+        return krkr::sdl::ShowMessage(text.AsU8String(), caption.AsU8String(),
                                       buttons);
     }
     GtkWidget *dialog = nullptr;
@@ -172,10 +172,10 @@ int TVPShowSimpleMessageBox(const ttstr &text, const ttstr &caption,
                 GTK_DIALOG_MODAL, // 模态对话框
                 GTK_MESSAGE_INFO, // 消息类型（信息）
                 GTK_BUTTONS_OK, // 按钮类型
-                "%s", text.AsStdString().c_str() // 消息内容
+                "%s", text.AsU8String().c_str() // 消息内容
             );
             gtk_window_set_title(GTK_WINDOW(dialog),
-                                 caption.AsStdString().c_str());
+                                 caption.AsU8String().c_str());
             gtk_dialog_run(GTK_DIALOG(dialog));
             return 0;
             break;
@@ -185,10 +185,10 @@ int TVPShowSimpleMessageBox(const ttstr &text, const ttstr &caption,
                 GTK_DIALOG_MODAL, // 模态对话框
                 GTK_MESSAGE_INFO, // 消息类型（信息）
                 GTK_BUTTONS_YES_NO, // 按钮类型
-                "%s", text.AsStdString().c_str() // 消息内容
+                "%s", text.AsU8String().c_str() // 消息内容
             );
             gtk_window_set_title(GTK_WINDOW(dialog),
-                                 caption.AsStdString().c_str());
+                                 caption.AsU8String().c_str());
             int result = gtk_dialog_run(GTK_DIALOG(dialog));
             switch(result) {
                 case GTK_RESPONSE_YES:
@@ -242,7 +242,7 @@ static bool _TVPCreateFolders(const ttstr &folder) {
     if(!TVPCreateFolders(parent))
         return false;
 
-    return std::filesystem::create_directory(folder.AsStdString().c_str()) ||
+    return std::filesystem::create_directory(folder.AsU8String().c_str()) ||
         TVPCheckExistentLocalFolder(folder);
 }
 
@@ -250,12 +250,12 @@ int TVPShowSimpleInputBox(ttstr &text, const ttstr &caption,
                           const ttstr &prompt,
                           const std::vector<ttstr> &vecButtons) {
     if(krkr::sdl::Active()) {
-        auto value = text.AsStdString();
+        auto value = text.AsU8String();
         std::vector<std::string> buttons;
         for(const auto &button : vecButtons)
-            buttons.push_back(button.AsStdString());
+            buttons.push_back(button.AsU8String());
         const auto result = krkr::sdl::ShowInputBox(
-            value, caption.AsStdString(), prompt.AsStdString(), buttons);
+            value, caption.AsU8String(), prompt.AsU8String(), buttons);
         if(result == 0)
             text = boost::locale::conv::utf_to_utf<tjs_char>(value);
         return result;
@@ -296,7 +296,7 @@ bool TVP_stat(const char *name, tTVP_stat &s) {
 }
 
 bool TVP_stat(const tjs_char *name, tTVP_stat &s) {
-    return TVP_stat(ttstr{ name }.AsStdString().c_str(), s);
+    return TVP_stat(ttstr{ name }.AsU8String().c_str(), s);
 }
 
 tjs_uint32 TVPGetRoughTickCount32() {
@@ -356,7 +356,7 @@ std::vector<std::string> TVPGetAppStoragePath() {
 
 bool TVPWriteDataToFile(const ttstr &filepath, const void *data,
                         unsigned int len) {
-    FILE *handle = fopen(filepath.AsStdString().c_str(), "wb");
+    FILE *handle = fopen(filepath.AsU8String().c_str(), "wb");
     if(handle) {
         bool ret = fwrite(data, 1, len, handle) == len;
         fclose(handle);

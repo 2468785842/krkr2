@@ -27,7 +27,7 @@ namespace {
         std::vector<std::string> result;
         result.reserve(buttons.size());
         for(const auto &button : buttons)
-            result.push_back(button.AsStdString());
+            result.push_back(button.AsU8String());
         return result;
     }
 } // namespace
@@ -99,7 +99,7 @@ tjs_int TVPGetSelfUsedMemory() {
 
 int TVPShowSimpleMessageBox(const ttstr &text, const ttstr &caption,
                             const std::vector<ttstr> &buttons) {
-    return krkr::sdl::ShowMessage(text.AsStdString(), caption.AsStdString(),
+    return krkr::sdl::ShowMessage(text.AsU8String(), caption.AsU8String(),
                                   dialogButtons(buttons));
 }
 
@@ -115,10 +115,10 @@ extern "C" int TVPShowSimpleMessageBox(const char *text, const char *caption,
 int TVPShowSimpleInputBox(ttstr &text, const ttstr &caption,
                           const ttstr &prompt,
                           const std::vector<ttstr> &buttons) {
-    auto value = text.AsStdString();
+    auto value = text.AsU8String();
     const auto result =
-        krkr::sdl::ShowInputBox(value, caption.AsStdString(),
-                                prompt.AsStdString(), dialogButtons(buttons));
+        krkr::sdl::ShowInputBox(value, caption.AsU8String(),
+                                prompt.AsU8String(), dialogButtons(buttons));
     if(result == 0)
         text = ttstr(value);
     return result;
@@ -137,7 +137,7 @@ bool TVP_stat(const char *name, tTVP_stat &value) {
 }
 
 bool TVP_stat(const tjs_char *name, tTVP_stat &value) {
-    return TVP_stat(ttstr(name).AsStdString().c_str(), value);
+    return TVP_stat(ttstr(name).AsU8String().c_str(), value);
 }
 
 bool TVP_utime(const char *name, time_t modification) {
@@ -148,7 +148,7 @@ bool TVP_utime(const char *name, time_t modification) {
 bool TVPCreateFolders(const ttstr &folder) {
     if(folder.IsEmpty())
         return true;
-    const auto path = std::filesystem::u8path(folder.AsStdString());
+    const auto path = std::filesystem::u8path(folder.AsU8String());
     std::error_code error;
     return std::filesystem::create_directories(path, error) ||
         std::filesystem::is_directory(path, error);
@@ -156,7 +156,7 @@ bool TVPCreateFolders(const ttstr &folder) {
 
 bool TVPWriteDataToFile(const ttstr &file, const void *data,
                         unsigned int size) {
-    std::ofstream output(std::filesystem::u8path(file.AsStdString()),
+    std::ofstream output(std::filesystem::u8path(file.AsU8String()),
                          std::ios::binary | std::ios::trunc);
     if(!output)
         return false;

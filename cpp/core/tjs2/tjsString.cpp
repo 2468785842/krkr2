@@ -14,7 +14,10 @@
 
 namespace TJS {
     std::wstring tTJSString::toWString() const {
-        return boost::locale::conv::utf_to_utf<wchar_t>(AsNarrowStdString());
+        // 直接 UTF-16 -> wchar_t；先转 UTF-8 再转 wchar_t 多一次分配。
+        const tjs_char *text = c_str();
+        return boost::locale::conv::utf_to_utf<wchar_t>(
+            text, text + TJS_strlen(text));
     }
 
     std::u16string tTJSString::ToUtf16(const std::string &text) {
@@ -36,16 +39,17 @@ namespace TJS {
     tjs_int tTJSString::GetNarrowStrLen() const {
         // note that this function will return -1 when there are
         // invalid chars in string.
-        if(!Ptr)
-            return 0;
-        return (tjs_int)TJS_wcstombs(nullptr, c_str(), 0);
+        const size_t length = encoding::Utf8Length(c_str());
+        return length == static_cast<size_t>(-1) ? -1 : static_cast<tjs_int>(length);
     }
 
     //---------------------------------------------------------------------------
     void tTJSString::ToNarrowStr(tjs_nchar *dest, tjs_int destmaxlen) const {
         // dest must be an array of char, its size must be at least
         // destmaxlen+1
-        dest[TJS_wcstombs(dest, c_str(), destmaxlen)] = 0;
+        const size_t written =
+            encoding::WriteUtf8(dest, static_cast<size_t>(destmaxlen), c_str());
+        dest[written == static_cast<size_t>(-1) ? 0 : written] = 0;
     }
 
     //---------------------------------------------------------------------------
@@ -295,20 +299,6 @@ namespace TJS {
             return -1;
         return p - Ptr->operator const tjs_char *();
     }
-
-#if 0
-    const std::string tTJSString::AsStdString() const {
-        if (!Ptr) return "";
-        // this constant string value must match std::string in type
-        const tjs_char * wide = Ptr->operator const tjs_char*();
-        int n = TJS_wcstombs(nullptr, wide, 0);
-        if (n == -1) return "";
-        std::string ret;
-        ret.resize(n);
-        TJS_wcstombs((char*)ret.c_str(), wide, n);
-        return ret;
-    }
-#endif
 
     //---------------------------------------------------------------------------
     tTJSString operator+(const tjs_char *lhs, const tTJSString &rhs) {

@@ -92,7 +92,7 @@ namespace TJS {
                         return fmt::format("Real({})", value.AsReal());
                     case tvtString: {
                         ttstr text(value);
-                        std::string narrow = text.AsNarrowStdString();
+                        std::string narrow = text.AsU8String();
                         if(narrow.size() > 48)
                             narrow = narrow.substr(0, 45) + "...";
                         return "String(\"" + narrow + "\")";
@@ -117,7 +117,7 @@ namespace TJS {
                 return true;
             if(blockName == nullptr)
                 return false;
-            return ttstr(blockName).AsNarrowStdString().find(filter) !=
+            return ttstr(blockName).AsU8String().find(filter) !=
                 std::string::npos;
         }
         std::string tjsExecTraceLocation(tTJSScriptBlock *block,
@@ -126,7 +126,7 @@ namespace TJS {
             if(block != nullptr) {
                 const tjs_char *blockName = block->GetName();
                 if(blockName != nullptr)
-                    name = ttstr(blockName).AsNarrowStdString();
+                    name = ttstr(blockName).AsU8String();
             }
             if(name.empty())
                 name = "?";
@@ -886,7 +886,7 @@ namespace TJS {
         tTJS *tjs = Block->GetTJS();
         ttstr info{ fmt::format(
             "==== An exception occurred at {}, VM ip = {} ==== ",
-            GetPositionDescriptionString(codepos).AsNarrowStdString(),
+            GetPositionDescriptionString(codepos).AsU8String(),
             codepos) };
         tjs_int info_len = info.GetLen();
 
@@ -1439,7 +1439,7 @@ namespace TJS {
             throw;
         } catch(eTJS &e) {
             if(tryCatch) {
-                G_Tjs2Log.debug(e.getMessage().AsStdString());
+                G_Tjs2Log.debug(e.getMessage().AsU8String());
             } else {
                 DisplayExceptionGeneratedCode(codesave - CodeArea, ra_org);
             }
@@ -2405,7 +2405,7 @@ namespace TJS {
                 stderr,
                 "[tjs-exec] C %llu %s n=String(\"%s\") argc=%lld args=[%s]\n",
                 traceSeq, tjsExecTraceLocation(Block, line).c_str(),
-                name.AsNarrowStdString().c_str(),
+                name.AsU8String().c_str(),
                 static_cast<long long>(pass_args_count), argText.c_str());
         }
         tTJSVariantType type = TJS_GET_VM_REG(ra, code[2]).Type();
@@ -2442,7 +2442,7 @@ namespace TJS {
                 retText =
                     tjsExecTraceVariant(*TJS_GET_VM_REG_ADDR(ra, code[1]));
             std::fprintf(stderr, "[tjs-exec] R %llu n=String(\"%s\") v=%s\n",
-                         traceSeq, name.AsNarrowStdString().c_str(),
+                         traceSeq, name.AsU8String().c_str(),
                          retText.c_str());
         }
 

@@ -49,7 +49,7 @@ static tjs_error load(tTJSVariant *r, tjs_int count, tTJSVariant **p,
     if((*p)->Type() == tvtString) {
         ttstr path{ **p };
         if(!self->loadPSBFile(path)) {
-            G_PluginLog.info("cannot load psb file : {}", path.AsStdString());
+            G_PluginLog.info("cannot load psb file : {}", path.AsU8String());
             loadSuccess = false;
         }
         if(loadSuccess)

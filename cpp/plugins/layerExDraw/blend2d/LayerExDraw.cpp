@@ -3090,7 +3090,7 @@ bool LayerExDraw::saveRecord(const tjs_char *filename) {
 
     ttstr ext = TVPExtractStorageExt(filename);
     BLImageCodec codec;
-    if(codec.findByExtension(ext.AsStdString().c_str()) != BL_SUCCESS &&
+    if(codec.findByExtension(ext.AsU8String().c_str()) != BL_SUCCESS &&
        codec.findByExtension("bmp") != BL_SUCCESS) {
         return false;
     }
@@ -3151,7 +3151,7 @@ void LayerExDraw::getGlyphOutline(const FontInfo *fontInfo, PointF &offset,
             return;
         // 不支持此字符
         G_PluginLog.error("not find Unicode >> {} << in FontFamily",
-                          ttstr{ (tjs_char)charcode }.AsNarrowStdString());
+                          ttstr{ (tjs_char)charcode }.AsU8String());
     }
 
     FT_Int32 flags = FT_LOAD_DEFAULT | FT_LOAD_NO_BITMAP;

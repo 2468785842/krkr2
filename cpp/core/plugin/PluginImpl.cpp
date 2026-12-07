@@ -92,9 +92,9 @@ ttstr TVPGetPluginModuleId(const ttstr &_name) {
 void TVPLoadPlugin(const ttstr &name) {
     auto pluginName = name;
     if(TVPLoadInternalPlugin(pluginName)) {
-        G_PluginLog.debug("Loading Plugin: {} Success", name.AsStdString());
+        G_PluginLog.debug("Loading Plugin: {} Success", name.AsU8String());
     } else {
-        G_PluginLog.error("Loading Plugin: {} Failed", name.AsStdString());
+        G_PluginLog.error("Loading Plugin: {} Failed", name.AsU8String());
     }
 }
 
@@ -169,7 +169,7 @@ void tvpLoadPlugins() {
     // (exepath)\plugin
     std::vector<tTVPFoundPlugin> list;
 
-    std::string exepath = ExtractFileDir(TVPNativeProjectDir.AsStdString());
+    std::string exepath = ExtractFileDir(TVPNativeProjectDir.AsU8String());
 
     TVPSearchPluginsAt(list, exepath);
     TVPSearchPluginsAt(list, exepath + "/system");

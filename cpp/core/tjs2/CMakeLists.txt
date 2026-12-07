@@ -116,6 +116,7 @@ target_sources(${PROJECT_NAME} PRIVATE
     tjsObjectExtendable.cpp
     tjsVariant.cpp
     tjsString.cpp
+    tjsEncoding.cpp
 )
 
 install(DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/"

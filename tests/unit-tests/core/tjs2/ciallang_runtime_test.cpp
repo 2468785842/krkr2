@@ -670,7 +670,7 @@ TEST_CASE("Ciallang arrays use host text storage paths modes and encoding") {
     REQUIRE(streams.name == ttstr(TJS_W("file://./virtual/struct")));
     REQUIRE(streams.mode == ttstr(TJS_W("z2")));
     REQUIRE(streams.closed == beforeStruct + 1);
-    REQUIRE(streams.output.AsStdString().find("中文") != std::string::npos);
+    REQUIRE(streams.output.AsU8String().find("中文") != std::string::npos);
     engine->EvalExpression(TJS_W("structured === structure"), &result);
     REQUIRE(tjs_int(result) == 1);
     const auto beforeFailure = streams.closed;
@@ -762,7 +762,7 @@ TEST_CASE(
         "\"\");"));
     REQUIRE(streams.name == ttstr(TJS_W("file://./virtual/host")));
     REQUIRE(streams.closed == 1);
-    const auto written = streams.output.AsStdString();
+    const auto written = streams.output.AsU8String();
     // TJS2 writes a native dictionary as a struct, an array as an array and
     // leaves nothing behind as null.
     REQUIRE(written.find("\"host\" => (const) %[") != std::string::npos);

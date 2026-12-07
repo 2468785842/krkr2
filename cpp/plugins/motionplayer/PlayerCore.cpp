@@ -365,7 +365,7 @@ namespace motion {
             G_PluginLog.warn(
                 "Player::bindMotionModuleKey({}): module not in "
                 "ResourceManager cache; call ResourceManager.load() first",
-                storageKey.AsStdString());
+                storageKey.AsU8String());
             return;
         }
 
@@ -374,7 +374,7 @@ namespace motion {
             loadFromSnapshot(snapshot);
             G_PluginLog.debug(
                 "Player::bindMotionModuleKey({}): bound snapshot path={}",
-                storageKey.AsStdString(), snapshot->path);
+                storageKey.AsU8String(), snapshot->path);
             return;
         }
 
@@ -385,14 +385,14 @@ namespace motion {
             syncVariableKeysFromActiveMotion();
             G_PluginLog.debug(
                 "Player::bindMotionModuleKey({}): resolved snapshot path={}",
-                storageKey.AsStdString(), snapshot->path);
+                storageKey.AsU8String(), snapshot->path);
             return;
         }
 
         G_PluginLog.error(
             "Player::bindMotionModuleKey({}): loaded object has no motion "
             "snapshot",
-            storageKey.AsStdString());
+            storageKey.AsU8String());
         throw std::runtime_error(
             "motionplayer: motionKey module has no parseable motion snapshot");
     }
@@ -1931,7 +1931,7 @@ namespace motion {
     void Player::debugPrint() {
         G_PluginLog.info(
             "motionKey={}, motions={}, sources={}, timelines={}",
-            _motionKey.AsStdString(), _runtime->motionsByKey.size(),
+            _motionKey.AsU8String(), _runtime->motionsByKey.size(),
             _runtime->sourceCacheNative ? _runtime->sourceCacheNative->size()
                                         : 0,
             _runtime->timelines.size());

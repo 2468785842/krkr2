@@ -214,7 +214,7 @@ class StoragesFstat {
         tjs_int64 m;
         const bool hasC = restoreDate(mtime, m);
         const bool r =
-            TVP_utime(filename.AsNarrowStdString().c_str(), hasC ? m : 0);
+            TVP_utime(filename.AsU8String().c_str(), hasC ? m : 0);
 
         return r ? 0 : isdir ? 2 : 1;
     }
@@ -339,7 +339,7 @@ public:
     static bool setLastModifiedFileTime(ttstr target, tjs_int64 time) {
         ttstr filename = TVPNormalizeStorageName(target);
         getLocalName(filename);
-        return TVP_utime(filename.AsNarrowStdString().c_str(), time);
+        return TVP_utime(filename.AsU8String().c_str(), time);
     }
 
     /**
@@ -385,7 +385,7 @@ public:
             return false;
         if(ttstr filename(TVPGetLocallyAccessibleName(placed));
            filename.length()) {
-            r = TVPDeleteFile(filename.AsNarrowStdString());
+            r = TVPDeleteFile(filename.AsU8String());
             if(!r) {
                 TVPAddLog(ttstr(TJS_W("deleteFile : ")) + filename +
                           TJS_W("Failed"));
@@ -421,8 +421,8 @@ public:
         const ttstr &fromFile(TVPGetLocallyAccessibleName(from));
         const ttstr &toFile(TVPGetLocallyAccessibleName(to));
         if(fromFile.length() && toFile.length()) {
-            const std::string &ff = fromFile.AsNarrowStdString();
-            r = TVPCopyFile(ff, toFile.AsNarrowStdString());
+            const std::string &ff = fromFile.AsU8String();
+            r = TVPCopyFile(ff, toFile.AsU8String());
             TVPDeleteFile(ff);
             if(!r) {
                 ttstr mes;
@@ -648,7 +648,7 @@ public:
         dir = TVPNormalizeStorageName(dir);
         TVPGetLocalName(dir);
 
-        const bool r = TVPDeleteFile(dir.AsNarrowStdString());
+        const bool r = TVPDeleteFile(dir.AsU8String());
         if(!r) {
             TVPAddLog(ttstr(TJS_W("removeDirectory : ")) + dir +
                       TJS_W(" failed."));
@@ -668,7 +668,7 @@ public:
         }
         dir = TVPNormalizeStorageName(dir);
         TVPGetLocalName(dir);
-        const bool r = fs::create_directories(dir.AsNarrowStdString());
+        const bool r = fs::create_directories(dir.AsU8String());
         if(!r) {
             TVPAddLog(ttstr(TJS_W("createDirectory : ")) + dir +
                       TJS_W(" failed."));
@@ -687,7 +687,7 @@ public:
                 "'/' must be specified at the end of given directory name."));
         }
         TVPGetLocalName(dir);
-        const bool r = fs::create_directories(dir.AsNarrowStdString());
+        const bool r = fs::create_directories(dir.AsU8String());
         if(!r) {
             TVPAddLog(ttstr(TJS_W("createDirectory : ")) + dir +
                       TJS_W(" failed."));
@@ -790,7 +790,7 @@ public:
         }
 
         TVPGetLocalName(dir);
-        const std::string &p = dir.AsNarrowStdString();
+        const std::string &p = dir.AsU8String();
         return fs::exists(p) && fs::is_directory(p);
     }
 
@@ -809,7 +809,7 @@ public:
 private:
     static bool _copyFile(const ttstr &from, const ttstr &to) {
         if(from.length() && to.length()) {
-            if(TVPCopyFile(from.AsNarrowStdString(), to.AsNarrowStdString())) {
+            if(TVPCopyFile(from.AsU8String(), to.AsU8String())) {
                 TVPClearStorageCaches();
                 return true;
             }
@@ -855,7 +855,7 @@ public:
     static ttstr getDisplayName(ttstr filename) {
         filename = TVPNormalizeStorageName(filename);
         TVPGetLocalName(filename);
-        fs::path p = filename.AsNarrowStdString();
+        fs::path p = filename.AsU8String();
         if(!fs::exists(p))
             return ""; // 文件不存在返回空
         return p.filename().string(); // 返回文件名部分
@@ -919,8 +919,8 @@ public:
         if(TJS_PARAM_EXIST(1))
             searchpath = *param[1];
         if(const std::string &tmp = helper::searchPath(
-               filename.AsNarrowStdString(),
-               searchpath.length() ? searchpath.AsNarrowStdString() : "");
+               filename.AsU8String(),
+               searchpath.length() ? searchpath.AsU8String() : "");
            tmp.length() > 0) {
             if(result)
                 *result = TVPNormalizeStorageName(tmp);
@@ -991,7 +991,7 @@ private:
         if(!filename.length())
             return false;
 
-        const std::string u8Filename = filename.AsNarrowStdString();
+        const std::string u8Filename = filename.AsU8String();
 
         if(!fs::exists(u8Filename))
             return false;

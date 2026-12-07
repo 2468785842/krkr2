@@ -48,9 +48,9 @@ void extractArchive(const std::string &file, const std::string &destDir) {
         const ttstr &destFile = ttstr{ destDir } + name;
 
 #ifdef _WIN32
-        fs::path destFilePath = fs::u8path(destFile.AsNarrowStdString());
+        fs::path destFilePath = fs::u8path(destFile.AsU8String());
 #else
-        fs::path destFilePath = fs::path(destFile.AsNarrowStdString());
+        fs::path destFilePath = fs::path(destFile.AsU8String());
 #endif
 
         fs::create_directories(destFilePath.parent_path());

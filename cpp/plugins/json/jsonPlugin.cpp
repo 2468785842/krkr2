@@ -13,7 +13,7 @@ namespace {
     using JsonValue = krkr::json::Value;
 
     std::string ToUtf8(const tTJSVariant &value) {
-        return ttstr{ value }.AsStdString();
+        return ttstr{ value }.AsU8String();
     }
 
     tTJSVariant FromUtf8(const std::string &text) {
@@ -166,7 +166,7 @@ namespace {
             };
             tTJSString text;
             stream->Read(text, 0);
-            return text.AsStdString();
+            return text.AsU8String();
         }
         std::unique_ptr<tTJSBinaryStream> stream{ TVPCreateStream(
             filename, TJS_BS_READ) };

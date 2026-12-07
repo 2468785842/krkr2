@@ -2,18 +2,19 @@
 
 #include "HostDecls.h"
 #include "MsgIntf.h"
+#include "tjsEncoding.h"
 #include <cstring>
 #include <limits>
 
 //---------------------------------------------------------------------------
 void storeFilename(ttstr &name, const char *narrowName, const ttstr &filename) {
-    // 长度查询遇到非法序列只返回前缀长度，不能用它验证 UTF-8。
+    // UTF-16 码元数不会超过 UTF-8 字节数，按字节数开缓冲足够。
     const size_t capacity = std::strlen(narrowName);
     if(capacity > std::numeric_limits<tjs_int>::max())
         TVPThrowExceptionMessage(TVPReadError);
     ttstr converted;
     tjs_char *p = converted.AllocBuffer(static_cast<tjs_uint>(capacity));
-    const size_t len = TJS_narrowtowide(p, narrowName, capacity);
+    const size_t len = TJS::encoding::WriteUtf16(p, capacity, narrowName);
     if(len == static_cast<size_t>(-1)) {
         ttstr msg("Filename is not encoded in UTF8 in archive:\n");
         TVPShowSimpleMessageBox(msg + filename, TJS_W("Error"));

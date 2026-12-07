@@ -23,11 +23,11 @@ namespace PSB {
     }
 
     bool PSBMedia::CheckExistentStorage(const ttstr &name) {
-        return _resources.find(name.AsStdString()) != _resources.end();
+        return _resources.find(name.AsU8String()) != _resources.end();
     }
 
     tTJSBinaryStream *PSBMedia::Open(const ttstr &name, tjs_uint32 flags) {
-        const auto found = _resources.find(name.AsStdString());
+        const auto found = _resources.find(name.AsU8String());
         if((flags & TJS_BS_ACCESS_MASK) != TJS_BS_READ ||
            found == _resources.end())
             TVPThrowExceptionMessage(TVPCannotOpenStorage, name);
@@ -39,7 +39,7 @@ namespace PSB {
     }
 
     void PSBMedia::GetListAt(const ttstr &name, iTVPStorageLister *lister) {
-        std::string prefix = name.AsStdString();
+        std::string prefix = name.AsU8String();
         if(!prefix.empty() && prefix.back() != '/')
             prefix += '/';
         for(const auto &[key, resource] : _resources) {
@@ -53,7 +53,7 @@ namespace PSB {
 
     void PSBMedia::GetLocallyAccessibleName(ttstr &name) {
         G_PluginLog.error("can't get GetLocallyAccessibleName from {}!",
-                          name.AsStdString());
+                          name.AsU8String());
     }
 
     void PSBMedia::add(const std::string &name,

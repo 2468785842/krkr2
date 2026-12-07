@@ -1793,7 +1793,7 @@ parse_start:
                         DicObj->PropGet(0, __exp_name.c_str(),
                                         __exp_name.GetHint(), &val, DicObj);
                         exp = val;
-                        // const std::string s = exp.AsStdString();
+                        // const std::string s = exp.AsU8String();
                         if(exp == TJS_W(""))
                             TVPThrowExceptionMessage(TVPKAGSyntaxError);
                         TVPExecuteExpression(exp, Owner, &val);

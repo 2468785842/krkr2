@@ -70,7 +70,7 @@ static bool _TVPCreateFolders(const ttstr &folder) {
     if(!TVPCreateFolders(parent))
         return false;
 
-    return std::filesystem::create_directory(folder.AsStdString().c_str()) ||
+    return std::filesystem::create_directory(folder.AsU8String().c_str()) ||
         TVPCheckExistentLocalFolder(folder);
 }
 
@@ -199,7 +199,7 @@ void TVPForceSwapBuffer() { /* pass */ }
 
 bool TVPWriteDataToFile(const ttstr &filepath, const void *data,
                         unsigned int len) {
-    FILE *handle = fopen(filepath.AsStdString().c_str(), "wb");
+    FILE *handle = fopen(filepath.AsU8String().c_str(), "wb");
     if(handle) {
         bool ret = fwrite(data, 1, len, handle) == len;
         fclose(handle);
@@ -316,12 +316,12 @@ void TVPProcessInputEvents() { /* pass */ }
 int TVPShowSimpleInputBox(ttstr &text, const ttstr &caption,
                           const ttstr &prompt,
                           const std::vector<ttstr> &vecButtons) {
-    auto value = text.AsStdString();
+    auto value = text.AsU8String();
     std::vector<std::string> buttons;
     for(const auto &button : vecButtons)
-        buttons.push_back(button.AsStdString());
-    const auto result = krkr::sdl::ShowInputBox(value, caption.AsStdString(),
-                                                prompt.AsStdString(), buttons);
+        buttons.push_back(button.AsU8String());
+    const auto result = krkr::sdl::ShowInputBox(value, caption.AsU8String(),
+                                                prompt.AsU8String(), buttons);
     if(result == 0)
         text = ttstr(value);
     return result;
@@ -372,15 +372,15 @@ int TVPShowSimpleMessageBox(const ttstr &text, const ttstr &caption,
     // stdout/stderr 被重定向（smoke 脚本、CI）也要照常弹窗，否则对话框回归用例
     // 会看不到窗口。
     if(TVPModalDialogsSuppressed()) {
-        std::fprintf(stderr, "[%s] %s\n", caption.AsStdString().c_str(),
-                     text.AsStdString().c_str());
+        std::fprintf(stderr, "[%s] %s\n", caption.AsU8String().c_str(),
+                     text.AsU8String().c_str());
         std::fflush(stderr);
         return 0;
     }
     std::vector<std::string> buttons;
     for(const auto &button : vecButtons)
-        buttons.push_back(button.AsStdString());
-    return krkr::sdl::ShowMessage(text.AsStdString(), caption.AsStdString(),
+        buttons.push_back(button.AsU8String());
+    return krkr::sdl::ShowMessage(text.AsU8String(), caption.AsU8String(),
                                   buttons);
 }
 
@@ -413,7 +413,7 @@ bool TVP_stat(const char *name, tTVP_stat &s) {
 }
 
 bool TVP_stat(const tjs_char *name, tTVP_stat &s) {
-    return TVP_stat(ttstr{ name }.AsStdString().c_str(), s);
+    return TVP_stat(ttstr{ name }.AsU8String().c_str(), s);
 }
 
 bool TVP_utime(const char *name, time_t modtime) {

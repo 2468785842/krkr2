@@ -100,7 +100,7 @@ namespace krkr::sdl {
         root->GetCaption(title);
         gtk_window_set_title(GTK_WINDOW(dialog),
                              title.IsEmpty() ? "Menu"
-                                             : title.AsStdString().c_str());
+                                             : title.AsU8String().c_str());
         gtk_window_set_default_size(GTK_WINDOW(dialog), 320, -1);
         gtk_window_set_modal(GTK_WINDOW(dialog), TRUE);
         if(!popups.empty())
@@ -130,7 +130,7 @@ namespace krkr::sdl {
                 continue;
             ttstr caption;
             item->GetCaption(caption);
-            auto label = caption.AsStdString();
+            auto label = caption.AsU8String();
             if(label.empty() || label == "+")
                 continue;
             GtkWidget *widget;

@@ -87,7 +87,7 @@ void TVPShowPopMenu(tTJSNI_MenuItem *root) {
                     owners.emplace_back(item->GetOwnerNoAddRef(),
                                         item->GetOwnerNoAddRef());
                     NSMenuItem *action = [[NSMenuItem alloc]
-                        initWithTitle:String(caption.AsStdString())
+                        initWithTitle:String(caption.AsU8String())
                                action:@selector(choose:)
                         keyEquivalent:@""];
                     action.target = target;

@@ -6,7 +6,7 @@ if(KRKR2_TEST_SCOPE STREQUAL "strings")
 endif()
 
 krkr2_add_catch2_tests(tjs_string_tests ENGINE_MAIN
-    SOURCES tjs_string_test.cpp
+    SOURCES tjs_string_test.cpp tjs_encoding_test.cpp
     LIBRARIES ${TJS_TEST_LIBRARY}
     INCLUDES "${TEST_CONFIG_DIR}" "${KRKR2CORE_PATH}"
     DEFINITIONS ${TJS_TEST_DEFINITIONS})

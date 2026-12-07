@@ -77,7 +77,7 @@ static unsigned int TVPSerializePVRv3Variable(tTJSBinaryStream *dst,
     tTVReal fltv;
     switch(v.Type()) {
         case tvtString:
-            return TVPSerializePVRv3String(dst, ttstr(v).AsStdString()) + 1;
+            return TVPSerializePVRv3String(dst, ttstr(v).AsU8String()) + 1;
         case tvtInteger:
             intv = v.AsInteger();
             dst->WriteBuffer(&intv, sizeof(intv));
@@ -99,7 +99,7 @@ static unsigned int TVPSerializePVRv3Metadata(
     dst->WriteBuffer(&count, sizeof(count));
     unsigned int totalSize = 8;
     for(const std::pair<ttstr, tTJSVariant> &it : tags) {
-        totalSize += TVPSerializePVRv3String(dst, it.first.AsStdString());
+        totalSize += TVPSerializePVRv3String(dst, it.first.AsU8String());
         totalSize += TVPSerializePVRv3Variable(dst, it.second);
     }
     return totalSize;

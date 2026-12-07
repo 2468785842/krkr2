@@ -108,7 +108,7 @@ tTVPSysFont::tTVPSysFont(const tTVPFont &font) :
     LogFont.lfOutPrecision = OUT_DEFAULT_PRECIS;
     LogFont.lfQuality = DEFAULT_QUALITY;
     LogFont.lfPitchAndFamily = DEFAULT_PITCH | FF_DONTCARE;
-    ttstr face = TVPFontSystem->GetBeingFont(font.Face.AsStdString());
+    ttstr face = TVPFontSystem->GetBeingFont(font.Face.AsU8String());
     TJS_strncpy_s(LogFont.lfFaceName, LF_FACESIZE, face.c_str(),
                   LF_FACESIZE - 1);
     LogFont.lfFaceName[LF_FACESIZE - 1] = 0;
@@ -155,7 +155,7 @@ void tTVPSysFont::Assign(const tTVPFont &font) {
     LogFont.lfOutPrecision = OUT_DEFAULT_PRECIS;
     LogFont.lfQuality = DEFAULT_QUALITY;
     LogFont.lfPitchAndFamily = DEFAULT_PITCH | FF_DONTCARE;
-    ttstr face = TVPFontSystem->GetBeingFont(font.Face.AsStdString());
+    ttstr face = TVPFontSystem->GetBeingFont(font.Face.AsU8String());
     TJS_strncpy_s(LogFont.lfFaceName, LF_FACESIZE, face.c_str(),
                   LF_FACESIZE - 1);
     LogFont.lfFaceName[LF_FACESIZE - 1] = 0;

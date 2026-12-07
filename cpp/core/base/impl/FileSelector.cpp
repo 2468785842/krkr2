@@ -136,7 +136,7 @@ bool TVPSelectFile(iTJSDispatch2 *params) {
             std::vector<std::wstring> filterlist;
             if(val.Type() != tvtObject)
             {
-                TVPPushFilterPair(filterlist, ttstr(val).AsStdString());
+                TVPPushFilterPair(filterlist, ttstr(val).AsU8String());
             }
             else
             {
@@ -154,7 +154,7 @@ bool TVPSelectFile(iTJSDispatch2 *params) {
                     if(TJS_SUCCEEDED(array->PropGetByNum(TJS_MEMBERMUSTEXIST,
                         i, &tmp, array)))
                     {
-                        TVPPushFilterPair(filterlist, ttstr(tmp).AsStdString());
+                        TVPPushFilterPair(filterlist, ttstr(tmp).AsU8String());
                     }
                 }
             }
@@ -199,7 +199,7 @@ bool TVPSelectFile(iTJSDispatch2 *params) {
             {
                 lname = TVPNormalizeStorageName(lname);
                 TVPGetLocalName(lname);
-                std::wstring name = lname.AsStdString();
+                std::wstring name = lname.AsU8String();
                 TJS_strncpy(filename, name.c_str(), MAX_PATH);
                 filename[MAX_PATH] = 0;
             }
@@ -219,7 +219,7 @@ bool TVPSelectFile(iTJSDispatch2 *params) {
             {
                 lname = TVPNormalizeStorageName(lname);
                 TVPGetLocalName(lname);
-                initialdir = lname.AsStdString();
+                initialdir = lname.AsU8String();
                 ofn.lpstrInitialDir = initialdir.c_str();
             }
         }
@@ -227,7 +227,7 @@ bool TVPSelectFile(iTJSDispatch2 *params) {
         // title
         if(TJS_SUCCEEDED(params->PropGet(TJS_MEMBERMUSTEXIST, TJS_W("title"), 0, &val, params)))
         {
-            title = ttstr(val).AsStdString();
+            title = ttstr(val).AsU8String();
             ofn.lpstrTitle = title.c_str();
         }
         else
@@ -252,7 +252,7 @@ bool TVPSelectFile(iTJSDispatch2 *params) {
         // default extension
         if(TJS_SUCCEEDED(params->PropGet(TJS_MEMBERMUSTEXIST, TJS_W("defaultExt"), 0, &val, params)))
         {
-            defaultext = ttstr(val).AsStdString();
+            defaultext = ttstr(val).AsU8String();
             ofn.lpstrDefExt = defaultext.c_str();
         }
         else
@@ -349,7 +349,7 @@ bool TVPSelectFile(iTJSDispatch2 *params) {
                 ttstr path = TVPExtractStoragePath(lname);
                 ttstr name = TVPExtractStorageName(lname);
                 lname = name;
-                initialdir = path.AsStdString();
+                initialdir = path.AsU8String();
             } else {
             }
 
