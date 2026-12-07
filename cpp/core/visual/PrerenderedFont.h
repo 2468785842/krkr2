@@ -1,6 +1,5 @@
 
-#ifndef __TVP_PRERENDERED_FONT_H__
-#define __TVP_PRERENDERED_FONT_H__
+#pragma once
 
 #include "tjsCommHead.h"
 #include "UtilStreams.h"
@@ -52,4 +51,3 @@ public:
                   tjs_int bufferpitch);
 };
 
-#endif // __TVP_PRERENDERED_FONT_H__

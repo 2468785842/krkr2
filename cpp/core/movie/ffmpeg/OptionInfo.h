@@ -2,8 +2,7 @@
 // option information for kirikiri configurator
 //---------------------------------------------------------------------------
 
-#ifndef __OptionInfoH__
-#define __OptionInfoH__
+#pragma once
 
 #include <windows.h>
 #include "tp_stub.h"
@@ -36,4 +35,3 @@ static inline const wchar_t *GetOptionInfoString() {
         L"movie_reg_rot|select,*no;No,yes;Yes,pause;Pause\n";
 }
 
-#endif

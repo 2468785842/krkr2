@@ -46,12 +46,6 @@
 #include <cstdlib>
 #include "FontImpl.h"
 
-extern void TVPSetFontRasterizer(tjs_int index);
-
-extern tjs_int TVPGetFontRasterizer();
-
-extern FontRasterizer *GetCurrentRasterizer();
-
 extern void TVPMapPrerenderedFont(const tTVPFont &font, const ttstr &storage);
 
 extern void TVPUnmapPrerenderedFont(const tTVPFont &font);
@@ -11772,8 +11766,6 @@ void tTJSNI_Font::GetFontGlyphDrawRect(const ttstr &text, tTVPRect &area) {
 }
 
 //---------------------------------------------------------------------------
-extern void TVPGetAllFontList(std::vector<ttstr> &list);
-
 void tTJSNI_Font::GetFontList(tjs_uint32 flags, std::vector<ttstr> &list) {
     if(Layer)
         Layer->GetFontList(flags, list);

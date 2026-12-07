@@ -10,7 +10,8 @@
 #include <deque>
 #include <thread>
 
-extern std::thread::id TVPMainThreadID;
+#include "HostDecls.h"
+
 NS_KRMOVIE_BEGIN
 
 DispDeviceDesc g_graphicsContext;

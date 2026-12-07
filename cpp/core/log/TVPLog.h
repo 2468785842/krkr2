@@ -1,8 +1,7 @@
 //---------------------------------------------------------------------------
 // Unified logging API (core_log)
 //---------------------------------------------------------------------------
-#ifndef TVPLogH
-#define TVPLogH
+#pragma once
 
 #include <fmt/format.h>
 
@@ -153,4 +152,3 @@ TVP_DEFINE_LOG_CATEGORY(Plugin, "plugin", TVPLogColor::BrightMagenta);
 TVP_DEFINE_LOG_CATEGORY(Engine, "engine", TVPLogColor::BrightGreen);
 TVP_DEFINE_LOG_CATEGORY(Exception, "exception", TVPLogColor::BrightRed);
 
-#endif

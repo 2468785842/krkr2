@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // TJS2 "Object" class implementation
 //---------------------------------------------------------------------------
-#ifndef tjsObjectH
-#define tjsObjectH
+#pragma once
 
 #include <vector>
 #include "tjsInterface.h"
@@ -509,4 +508,3 @@ namespace TJS {
 
 } // namespace TJS
 
-#endif

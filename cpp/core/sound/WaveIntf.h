@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // Wave Player interface
 //---------------------------------------------------------------------------
-#ifndef WaveIntfH
-#define WaveIntfH
+#pragma once
 
 #include "tjsCommHead.h"
 #include "tjsNative.h"
@@ -279,4 +278,3 @@ protected:
 iTJSDispatch2 *TVPCreateWaveFlagsObject(iTJSDispatch2 *buffer);
 //---------------------------------------------------------------------------
 
-#endif

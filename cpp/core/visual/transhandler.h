@@ -9,8 +9,7 @@
 // Transition handler interface
 //---------------------------------------------------------------------------
 
-#ifndef __TRANSHANDLER_H__
-#define __TRANSHANDLER_H__
+#pragma once
 
 #include "tjsTypes.h"
 #include "tjsErrorDefs.h"
@@ -307,4 +306,3 @@ public:
 //---------------------------------------------------------------------------
 /*]*/
 
-#endif

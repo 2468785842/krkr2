@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // safe 64bit System Tick Count
 //---------------------------------------------------------------------------
-#ifndef TickCountH
-#define TickCountH
+#pragma once
 
 #include "tjsTypes.h"
 
@@ -23,4 +22,3 @@ extern void TVPStartTickCount();
 // this function can be called more than one time.
 //---------------------------------------------------------------------------
 
-#endif

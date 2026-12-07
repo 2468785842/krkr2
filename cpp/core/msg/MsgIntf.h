@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // Definition of Messages and Message Related Utilities
 //---------------------------------------------------------------------------
-#ifndef MsgIntfH
-#define MsgIntfH
+#pragma once
 
 #include "TVPError.h"
 #include "TVPMessages.h"
@@ -18,4 +17,3 @@
 #define TVPThrowInternalError                                                  \
     TVPThrowExceptionMessage(TVPInternalError, __FILE__, __LINE__)
 
-#endif

@@ -1,6 +1,5 @@
 
-#ifndef __NATIVE_EVENT_QUEUE_H__
-#define __NATIVE_EVENT_QUEUE_H__
+#pragma once
 
 #include <cstdint>
 
@@ -83,4 +82,3 @@ public:
     T *GetOwner() { return owner_; }
 };
 
-#endif // __NATIVE_EVENT_QUEUE_H__

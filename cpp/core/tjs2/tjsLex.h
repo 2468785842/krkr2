@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // TJS2 lexical analyzer
 //---------------------------------------------------------------------------
-#ifndef tjsLexH
-#define tjsLexH
+#pragma once
 
 #include "tjsConfig.h"
 #include "tjsVariant.h"
@@ -142,4 +141,3 @@ namespace TJS {
 
 } // namespace TJS
 
-#endif

@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // Thread base class
 //---------------------------------------------------------------------------
-#ifndef ThreadImplH
-#define ThreadImplH
+#pragma once
 
 #include "tjsNative.h"
 #include "ThreadIntf.h"
@@ -78,4 +77,3 @@ void TVPAddOnThreadExitEvent(const std::function<void()> &ev);
 
 void TVPOnThreadExited();
 //---------------------------------------------------------------------------
-#endif

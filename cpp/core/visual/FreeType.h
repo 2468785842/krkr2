@@ -10,8 +10,7 @@
 //! @file
 //! @brief FreeType フォントドライバ
 //---------------------------------------------------------------------------
-#ifndef _FREETYPE_H_
-#define _FREETYPE_H_
+#pragma once
 
 #include "CharacterData.h"
 #include "FreeTypeFace.h"
@@ -28,6 +27,8 @@
 #ifdef _MSC_VER
 #pragma warning(pop)
 #endif
+
+void TVPUninitializeFreeFont();
 
 //---------------------------------------------------------------------------
 #define TVP_GET_FACE_INDEX_FROM_OPTIONS(x)                                     \
@@ -134,4 +135,3 @@ private:
 };
 //---------------------------------------------------------------------------
 
-#endif /*_FREETYPE_H_*/

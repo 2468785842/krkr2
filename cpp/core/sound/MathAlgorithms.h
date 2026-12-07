@@ -11,8 +11,7 @@
 //! @brief 数学関数群
 //---------------------------------------------------------------------------
 
-#ifndef TVP_MATHALGOLITHMS_H
-#define TVP_MATHALGOLITHMS_H
+#pragma once
 
 #define _USE_MATH_DEFINES
 
@@ -574,4 +573,3 @@ void InterleaveOverlappingWindow_sse(
 //---------------------------------------------------------------------------
 #endif
 
-#endif

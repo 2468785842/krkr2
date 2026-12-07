@@ -1,7 +1,6 @@
 
 
-#ifndef BitmapIntfH
-#define BitmapIntfH
+#pragma once
 
 #include "tjsNative.h"
 class tTVPBitmap;
@@ -76,4 +75,3 @@ protected:
 
 extern tTJSNativeClass *TVPCreateNativeClass_Bitmap();
 extern iTJSDispatch2 *TVPCreateBitmapObject();
-#endif // BitmapIntfH

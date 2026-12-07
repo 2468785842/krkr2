@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // "System" class implementation
 //---------------------------------------------------------------------------
-#ifndef SystemImplH
-#define SystemImplH
+#pragma once
 
 #include "tjsTypes.h"
 #include "tjsString.h"
@@ -27,4 +26,3 @@ extern bool TVPShellExecute(const TJS::ttstr &target, const TJS::ttstr &param);
 
 extern void TVPDoSaveSystemVariables();
 //---------------------------------------------------------------------------
-#endif

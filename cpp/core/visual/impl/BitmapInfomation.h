@@ -1,7 +1,6 @@
 
 
-#ifndef __BITMAP_INFOMATION_H__
-#define __BITMAP_INFOMATION_H__
+#pragma once
 
 struct TVPRGBQUAD {
     uint8_t rgbBlue;
@@ -66,4 +65,3 @@ public:
     }
 };
 
-#endif // __BITMAP_INFOMATION_H__

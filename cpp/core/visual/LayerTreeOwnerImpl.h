@@ -5,8 +5,7 @@
 //---------------------------------------------------------------------------
 //!@file レイヤーツリーオーナー
 //---------------------------------------------------------------------------
-#ifndef LayerTreeOwnerImple_H
-#define LayerTreeOwnerImple_H
+#pragma once
 
 #include "LayerTreeOwner.h"
 #include "tvpinputdefs.h"
@@ -140,4 +139,3 @@ public:
     void SetFocusedLayer(tTJSNI_BaseLayer *layer);
 };
 
-#endif

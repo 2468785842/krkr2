@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // "Plugins" class implementation / Service for plug-ins
 //---------------------------------------------------------------------------
-#ifndef PluginImplH
-#define PluginImplH
+#pragma once
 //---------------------------------------------------------------------------
 #include <memory.h>
 
@@ -183,4 +182,3 @@ extern bool TVPPluginUnloadedAtSystemExit;
 
 void tvpLoadPlugins();
 
-#endif

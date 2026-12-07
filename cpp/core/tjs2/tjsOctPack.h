@@ -7,8 +7,7 @@
 */
 //---------------------------------------------------------------------------
 
-#ifndef tjsOctPackH
-#define tjsOctPackH
+#pragma once
 
 namespace TJS {
     extern tjs_error TJSOctetPack(tTJSVariant **args, tjs_int numargs,
@@ -20,4 +19,3 @@ namespace TJS {
                                     tTJSVariant *result);
 } // namespace TJS
 
-#endif // tjsOctPackH

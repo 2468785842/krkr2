@@ -53,8 +53,8 @@
 #include <utility>
 #include <vector>
 
-extern std::thread::id TVPMainThreadID;
-std::string TVPGetCurrentLanguage();
+#include "HostDecls.h"
+#include "Platform.h"
 #if KRKR2_ENABLE_UI_TEST_DRIVER
 void TVPUpdateSDLGamepadContract(const std::filesystem::path &request);
 bool TVPSubmitSDLTouchContract(const std::filesystem::path &request,

@@ -1,6 +1,5 @@
 
-#ifndef BASIC_DRAW_DEVICE_H
-#define BASIC_DRAW_DEVICE_H
+#pragma once
 
 #include "DrawDevice.h"
 // #include <d3d9.h>
@@ -148,5 +147,3 @@ private:
     iTJSNativeInstance *CreateNativeInstance() override;
 };
 //---------------------------------------------------------------------------
-
-#endif // BASIC_DRAW_DEVICE_H

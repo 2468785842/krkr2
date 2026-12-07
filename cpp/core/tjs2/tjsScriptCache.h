@@ -9,8 +9,7 @@
 // Script block caching
 //---------------------------------------------------------------------------
 
-#ifndef tjsScriptCacheH
-#define tjsScriptCacheH
+#pragma once
 
 #include "tjsConfig.h"
 #include "tjsHashSearch.h"
@@ -86,4 +85,3 @@ namespace TJS {
     //---------------------------------------------------------------------------
 
 } // namespace TJS
-#endif

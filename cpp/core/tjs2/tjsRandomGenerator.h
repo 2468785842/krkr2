@@ -9,8 +9,7 @@
 // Math.RandomGenerator implementation
 //---------------------------------------------------------------------------
 
-#ifndef tjsRandomGeneratorH
-#define tjsRandomGeneratorH
+#pragma once
 
 #include <time.h>
 #include "tjsNative.h"
@@ -62,4 +61,3 @@ namespace TJS {
     //---------------------------------------------------------------------------
 } // namespace TJS
 
-#endif

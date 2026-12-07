@@ -9,8 +9,7 @@
 //---------------------------------------------------------------------------
 // CD-DA access interface
 //---------------------------------------------------------------------------
-#ifndef CDDAIntfH
-#define CDDAIntfH
+#pragma once
 
 #include "tjsNative.h"
 #include "SoundBufferBaseIntf.h"
@@ -57,4 +56,3 @@ protected:
 extern tTJSNativeClass *TVPCreateNativeClass_CDDASoundBuffer();
 //---------------------------------------------------------------------------
 
-#endif

@@ -1,7 +1,6 @@
 
 
-#ifndef __ALIGNED_ALLOCATOR_H__
-#define __ALIGNED_ALLOCATOR_H__
+#pragma once
 
 #include <cstdlib> // _aligned_malloc and _aligned_free
 #include <memory> // std::allocator
@@ -67,4 +66,3 @@ struct aligned_allocator : public std::allocator<T> {
 };
 #endif
 
-#endif // __ALIGNED_ALLOCATOR_H__

@@ -14,7 +14,7 @@ extern "C" {
 #include "WindowImpl.h"
 #include "VideoOvlImpl.h"
 
-extern std::thread::id TVPMainThreadID;
+#include "HostDecls.h"
 
 NS_KRMOVIE_BEGIN
 

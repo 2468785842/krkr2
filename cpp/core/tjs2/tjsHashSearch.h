@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // An Implementation of Hash Searching
 //---------------------------------------------------------------------------
-#ifndef HashSearchH
-#define HashSearchH
+#pragma once
 
 #ifndef KAGPARSER_EX_PLUGIN
 
@@ -624,4 +623,3 @@ namespace TJS {
 } // namespace TJS
 //---------------------------------------------------------------------------
 
-#endif

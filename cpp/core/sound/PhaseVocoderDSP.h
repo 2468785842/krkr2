@@ -10,8 +10,7 @@
 //! @file
 //! @brief Phase Vocoder の実装
 //---------------------------------------------------------------------------
-#ifndef RisaPhaseVocoderH
-#define RisaPhaseVocoderH
+#pragma once
 
 #include "RingBuffer.h"
 
@@ -198,4 +197,3 @@ public:
 };
 //---------------------------------------------------------------------------
 
-#endif

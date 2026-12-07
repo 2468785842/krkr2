@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // Name Space Processing
 //---------------------------------------------------------------------------
-#ifndef tjsNamespaceH
-#define tjsNamespaceH
+#pragma once
 
 #include "tjsVariant.h"
 #include <vector>
@@ -149,4 +148,3 @@ namespace TJS {
     //---------------------------------------------------------------------------
 
 } // namespace TJS
-#endif

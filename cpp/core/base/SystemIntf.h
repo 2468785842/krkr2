@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // "System" class interface
 //---------------------------------------------------------------------------
-#ifndef SystemIntfH
-#define SystemIntfH
+#pragma once
 
 #include "tjsNative.h"
 
@@ -44,4 +43,3 @@ extern void TVPFireOnApplicationActivateEvent(bool activate_or_deactivate);
 
 extern tjs_int TVPGetOSBits();
 //---------------------------------------------------------------------------
-#endif

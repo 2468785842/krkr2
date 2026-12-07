@@ -9,8 +9,7 @@
 // krmovie.dll ( kirikiri movie playback support DLL ) interface
 //---------------------------------------------------------------------------
 
-#ifndef __KRMOVIE_H__
-#define __KRMOVIE_H__
+#pragma once
 
 // #include "typedefine.h"
 
@@ -144,4 +143,3 @@ public:
 //---------------------------------------------------------------------------
 
 #undef __stdcall
-#endif

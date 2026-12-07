@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // Script Block Management
 //---------------------------------------------------------------------------
-#ifndef tjsScriptBlockH
-#define tjsScriptBlockH
+#pragma once
 
 #include "tjsInterface.h"
 #include "tjsInterCodeGen.h"
@@ -170,4 +169,3 @@ namespace TJS {
     //---------------------------------------------------------------------------
 } // namespace TJS
 
-#endif

@@ -9,8 +9,7 @@
 // Graphics Loader ( loads graphic format from storage )
 //---------------------------------------------------------------------------
 
-#ifndef GraphicsLoaderImplH
-#define GraphicsLoaderImplH
+#pragma once
 
 #include "GraphicsLoaderIntf.h"
 #if 0
@@ -55,5 +54,4 @@ public:
 extern void TVPLoadPictureSPI(HINSTANCE inst, tTVPBMPAlphaType alphatype = batMulAlpha);
 extern void TVPUnloadPictureSPI(HINSTANCE inst);
 //---------------------------------------------------------------------------
-#endif
 #endif

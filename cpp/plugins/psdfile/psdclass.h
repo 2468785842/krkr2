@@ -1,5 +1,4 @@
-#ifndef __PSDCLASS_H__
-#define __PSDCLASS_H__
+#pragma once
 
 #define NCB_MODULE_NAME TJS_W("psd.dll")
 
@@ -230,4 +229,3 @@ protected:
     PathMap pathMap;
 };
 
-#endif

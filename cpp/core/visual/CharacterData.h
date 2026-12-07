@@ -1,7 +1,6 @@
 
 
-#ifndef __CHARACTER_DATA_H__
-#define __CHARACTER_DATA_H__
+#pragma once
 
 #include "tjsCommHead.h"
 #include "tvpfontstruc.h"
@@ -117,4 +116,3 @@ public:
     }
 };
 
-#endif // __CHARACTER_DATA_H__

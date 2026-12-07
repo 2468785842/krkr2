@@ -9,8 +9,7 @@
 
 */
 
-#ifndef __TVP_MATH_UTIL_H__
-#define __TVP_MATH_UTIL_H__
+#pragma once
 
 /* fast_int_hypot from
  * http://demo.and.or.jp/makedemo/effect/math/hypot/fast_hypot.c */
@@ -32,4 +31,3 @@ static inline tjs_uint fast_int_hypot(tjs_int lx, tjs_int ly) {
     return length;
 }
 
-#endif //__TVP_MATH_UTIL_H__

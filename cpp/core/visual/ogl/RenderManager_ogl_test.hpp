@@ -1,3 +1,4 @@
+#pragma once
 #define TEST_SHADER_COLOR 0xAA981255
 #define TEST_SHADER_OPA 100
 #define TEST_SHADER(_method, ...)                                              \

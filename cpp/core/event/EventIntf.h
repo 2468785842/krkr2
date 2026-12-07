@@ -11,8 +11,7 @@
 //---------------------------------------------------------------------------
 
 //---------------------------------------------------------------------------
-#ifndef EventIntfH
-#define EventIntfH
+#pragma once
 
 #include "tjsNative.h"
 
@@ -375,4 +374,3 @@ protected:
 extern tTJSNativeClass *TVPCreateNativeClass_AsyncTrigger();
 //---------------------------------------------------------------------------
 
-#endif

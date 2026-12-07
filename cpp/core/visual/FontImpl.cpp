@@ -182,11 +182,6 @@ static tTJSBinaryStream *TVPOpenPackagedFont(TVPFontNamePathInfo *info) {
 }
 
 //---------------------------------------------------------------------------
-#ifdef __ANDROID__
-extern std::vector<ttstr> Android_GetExternalStoragePath();
-extern ttstr Android_GetInternalStoragePath();
-extern ttstr Android_GetApkStoragePath();
-#endif
 void TVPInitFontNames() {
     static bool TVPFontNamesInit = false;
     // enumlate all fonts

@@ -1,5 +1,4 @@
-#ifndef __TAR_H
-#define __TAR_H
+#pragma once
 
 /*
  * tar header block definition
@@ -131,4 +130,3 @@ typedef union hblock {
     }
 } TAR_HEADER;
 
-#endif /* __TAR_H */

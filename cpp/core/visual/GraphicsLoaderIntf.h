@@ -9,8 +9,7 @@
 // Graphics Loader ( loads graphic format from storage )
 //---------------------------------------------------------------------------
 
-#ifndef GraphicsLoaderIntfH
-#define GraphicsLoaderIntfH
+#pragma once
 
 #include "drawable.h"
 
@@ -477,4 +476,3 @@ extern void TVPSaveImage(const ttstr &storagename, const ttstr &mode,
 extern bool TVPGetSaveOption(const ttstr &type, iTJSDispatch2 **dic);
 //---------------------------------------------------------------------------
 
-#endif

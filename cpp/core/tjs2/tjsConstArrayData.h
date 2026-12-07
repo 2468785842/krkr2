@@ -7,8 +7,7 @@
 */
 //---------------------------------------------------------------------------
 
-#ifndef tjsConstArrayDataH
-#define tjsConstArrayDataH
+#pragma once
 
 #include "tjsTypes.h"
 #include <vector>
@@ -136,4 +135,3 @@ namespace TJS {
     };
 
 } // namespace TJS
-#endif // tjsConstArrayDataH

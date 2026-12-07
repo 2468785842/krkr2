@@ -1,5 +1,4 @@
-#ifndef __LayerExBase__
-#define __LayerExBase__
+#pragma once
 
 // #include <windows.h>
 // #include "tp_stub.h"
@@ -63,4 +62,3 @@ public:
     NI_LayerExBase();
 };
 
-#endif

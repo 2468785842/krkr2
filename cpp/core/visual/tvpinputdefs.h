@@ -9,8 +9,7 @@
 // input related definition
 //---------------------------------------------------------------------------
 
-#ifndef __TVPINPUTDEFS_H__
-#define __TVPINPUTDEFS_H__
+#pragma once
 #include "tjsTypes.h"
 /*[*/
 //---------------------------------------------------------------------------
@@ -80,4 +79,3 @@ inline bool TVPIsAnyMouseButtonPressedInShiftStateFlags(tjs_uint32 state) {
 /*]*/
 //---------------------------------------------------------------------------
 
-#endif

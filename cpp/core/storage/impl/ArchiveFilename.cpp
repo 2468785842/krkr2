@@ -1,10 +1,9 @@
 #include "ArchiveFilename.h"
 
+#include "HostDecls.h"
 #include "MsgIntf.h"
 #include <cstring>
 #include <limits>
-
-extern int TVPShowSimpleMessageBox(const ttstr &text, const ttstr &caption);
 
 //---------------------------------------------------------------------------
 void storeFilename(ttstr &name, const char *narrowName, const ttstr &filename) {

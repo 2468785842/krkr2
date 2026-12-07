@@ -3,13 +3,11 @@
 #include "tjsCommHead.h"
 
 #include "FontSystem.h"
+#include "FontImpl.h"
 #include "StringUtil.h"
 #include "MsgIntf.h"
 #include <vector>
 #include "ConfigManager/IndividualConfigManager.h"
-
-extern void TVPGetAllFontList(std::vector<ttstr> &list);
-extern const ttstr &TVPGetDefaultFontName();
 
 void FontSystem::InitFontNames() {
     // enumlate all fonts

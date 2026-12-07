@@ -1,6 +1,5 @@
 
-#ifndef __FILE_PATH_UTIL_H__
-#define __FILE_PATH_UTIL_H__
+#pragma once
 
 #include <string>
 #include <stdlib.h>
@@ -128,4 +127,3 @@ inline std::wstring ExpandUNCFileName( const std::wstring& path ) {
 #endif
 }
 #endif
-#endif // __FILE_PATH_UTIL_H__

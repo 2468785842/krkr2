@@ -9,8 +9,7 @@
 //---------------------------------------------------------------------------
 // CPU idetification / features detection routine
 //---------------------------------------------------------------------------
-#ifndef DetectCPUH
-#define DetectCPUH
+#pragma once
 
 #include "tjsTypes.h"
 
@@ -23,4 +22,3 @@ extern void TVPDetectCPU();
 TJS_EXP_FUNC_DEF(tjs_uint32, TVPGetCPUType, ());
 
 //---------------------------------------------------------------------------
-#endif

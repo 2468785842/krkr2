@@ -1,5 +1,4 @@
-#ifndef tjsMT19937ar_cok_H
-#define tjsMT19937ar_cok_H
+#pragma once
 
 /*
    A C-program for MT19937
@@ -65,4 +64,3 @@ namespace TJS {
 
 } // namespace TJS
 
-#endif

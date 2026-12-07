@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // string heap management used by tTJSVariant and tTJSString
 //---------------------------------------------------------------------------
-#ifndef tjsVariantStringH
-#define tjsVariantStringH
+#pragma once
 
 #include "tjsConfig.h"
 #include <cstdlib>
@@ -245,4 +244,3 @@ namespace TJS {
 
     //---------------------------------------------------------------------------
 } // namespace TJS
-#endif

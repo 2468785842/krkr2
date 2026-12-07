@@ -1,6 +1,5 @@
 
-#ifndef tjsObjectExtendableH
-#define tjsObjectExtendableH
+#pragma once
 
 #include "tjsObject.h"
 
@@ -80,4 +79,3 @@ namespace TJS {
                                     tTJSVariant *value) override;
     };
 } // namespace TJS
-#endif // tjsObjectExtendableH

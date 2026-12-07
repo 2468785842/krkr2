@@ -1,6 +1,5 @@
 
-#ifndef ImageFunctionH
-#define ImageFunctionH
+#pragma once
 
 #include "tjsNative.h"
 #include "LayerIntf.h"
@@ -38,4 +37,3 @@ protected:
 };
 
 extern tTJSNativeClass *TVPCreateNativeClass_ImageFunction();
-#endif // ImageFunctionH

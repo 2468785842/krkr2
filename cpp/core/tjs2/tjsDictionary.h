@@ -9,8 +9,7 @@
 // Dictionary class implementation
 //---------------------------------------------------------------------------
 
-#ifndef tjsDictionaryH
-#define tjsDictionaryH
+#pragma once
 
 #include "tjsObject.h"
 #include "tjsNative.h"
@@ -199,4 +198,3 @@ namespace TJS {
 
     //---------------------------------------------------------------------------
 } // namespace TJS
-#endif

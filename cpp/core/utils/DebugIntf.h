@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // Utilities for Debugging
 //---------------------------------------------------------------------------
-#ifndef DebugIntfH
-#define DebugIntfH
+#pragma once
 
 #include "tjsNative.h"
 #include "tjs.h"
@@ -72,4 +71,3 @@ protected:
 extern tTJSNativeClass *TVPCreateNativeClass_Debug();
 //---------------------------------------------------------------------------
 
-#endif

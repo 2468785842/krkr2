@@ -11,12 +11,10 @@
 #include <cmath>
 #endif
 #include "MsgIntf.h"
+#include "FontImpl.h"
 #include "FontSystem.h"
 #include <complex>
 
-extern void TVPUninitializeFreeFont();
-extern FontSystem *TVPFontSystem;
-extern const ttstr &TVPGetDefaultFontName();
 void FreeTypeFontRasterizer::ApplyFallbackFace() {
     if(!FaceFallback && Face &&
        Face->GetFontName() != TVPGetDefaultFontName()) {

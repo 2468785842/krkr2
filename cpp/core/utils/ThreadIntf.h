@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // Thread base class
 //---------------------------------------------------------------------------
-#ifndef ThreadIntfH
-#define ThreadIntfH
+#pragma once
 
 #include "tjsNative.h"
 #include <functional>
@@ -42,4 +41,3 @@ TJS_EXP_FUNC_DEF(tjs_int, TVPGetThreadNum, ());
 TJS_EXP_FUNC_DEF(void, TVPExecThreadTask,
                  (int numThreads, TVP_THREAD_TASK_FUNC func));
 
-#endif

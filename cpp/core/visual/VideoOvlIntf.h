@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // Video Overlay support interface
 //---------------------------------------------------------------------------
-#ifndef VideoOvlIntfH
-#define VideoOvlIntfH
+#pragma once
 
 #include "tjsNative.h"
 #include "SoundBufferBaseIntf.h"
@@ -87,4 +86,3 @@ protected:
 //---------------------------------------------------------------------------
 extern tTJSNativeClass *TVPCreateNativeClass_VideoOverlay();
 //---------------------------------------------------------------------------
-#endif

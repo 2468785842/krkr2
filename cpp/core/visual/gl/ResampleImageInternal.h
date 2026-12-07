@@ -9,8 +9,7 @@
  * @note
  *****************************************************************************/
 
-#ifndef __RESAMPLE_IMAGE_INTERNAL_H__
-#define __RESAMPLE_IMAGE_INTERNAL_H__
+#pragma once
 
 struct tTVPImageCopyFuncBase {
     virtual ~tTVPImageCopyFuncBase() = default;
@@ -170,4 +169,3 @@ void TVPNormalizeAxisAreaAvg(std::vector<int> &length, TVector &weight) {
     }
 }
 
-#endif // __RESAMPLE_IMAGE_INTERNAL_H__

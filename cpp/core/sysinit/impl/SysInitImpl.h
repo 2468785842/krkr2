@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // System Initialization and Uninitialization
 //---------------------------------------------------------------------------
-#ifndef SysInitImplH
-#define SysInitImplH
+#pragma once
 
 //---------------------------------------------------------------------------
 extern void TVPDumpHWException();
@@ -37,4 +36,3 @@ extern void TVPUpdateLicense();
 
 #include "SysInitIntf.h"
 
-#endif

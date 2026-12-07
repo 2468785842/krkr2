@@ -9,8 +9,7 @@
 // Conditional Compile Control
 //---------------------------------------------------------------------------
 
-#ifndef tjsCompileControlH
-#define tjsCompileControlH
+#pragma once
 
 #include "tjsString.h"
 #include "tjspp.tab.hpp"
@@ -47,4 +46,3 @@ namespace TJSPP {
     int yylex(parser::value_type *yylex, tTJSPPExprParser *ptr);
 } // namespace TJSPP
 
-#endif

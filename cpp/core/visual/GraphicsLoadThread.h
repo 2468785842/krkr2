@@ -1,6 +1,5 @@
 
-#ifndef __GRAPHICS_LOAD_THREAD_H__
-#define __GRAPHICS_LOAD_THREAD_H__
+#pragma once
 
 #include <queue>
 #include <vector>
@@ -112,4 +111,3 @@ public:
                            const ttstr &nname);
 };
 
-#endif // __GRAPHICS_LOAD_THREAD_H__

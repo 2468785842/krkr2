@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // Transition handler mamagement & default transition handlers
 //---------------------------------------------------------------------------
-#ifndef TransIntfH
-#define TransIntfH
+#pragma once
 //---------------------------------------------------------------------------
 
 #include "LayerBitmapIntf.h"
@@ -154,4 +153,3 @@ public:
         /*in*/ tjs_uint src2w, tjs_uint src2h); // source 2 size
 };
 
-#endif

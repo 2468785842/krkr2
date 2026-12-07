@@ -19,7 +19,7 @@ extern "C" {
 #include "KRMoviePlayer.h"
 #include "KRMovieLayer.h"
 
-extern std::thread::id TVPMainThreadID;
+#include "HostDecls.h"
 
 void GetVideoOverlayObject(tTJSNI_VideoOverlay *callbackwin, IStream *stream,
                            const tjs_char *streamname, const tjs_char *type,

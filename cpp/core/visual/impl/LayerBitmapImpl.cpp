@@ -37,6 +37,7 @@ void TVPInitWindowOptions();
 // #include "TVPSysFont.h"
 #include "CharacterData.h"
 #include "PrerenderedFont.h"
+#include "FontImpl.h"
 #include "FontSystem.h"
 #include "FreeType.h"
 #include "FreeTypeFontRasterizer.h"
@@ -738,7 +739,6 @@ void tTVPNativeBaseBitmap::SetFont(const tTVPFont &font) {
     FontChanged = true;
 }
 //---------------------------------------------------------------------------
-extern void TVPGetAllFontList(std::vector<ttstr> &list);
 void tTVPNativeBaseBitmap::GetFontList(tjs_uint32 flags,
                                        std::vector<ttstr> &list) {
     ApplyFont();

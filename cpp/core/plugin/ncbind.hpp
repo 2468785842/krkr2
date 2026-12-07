@@ -1,5 +1,4 @@
-#ifndef _ncbind_hpp_
-#define _ncbind_hpp_
+#pragma once
 
 #include "tjsCommHead.h"
 #include <set>
@@ -2394,4 +2393,3 @@ private:
 #define NCB_POST_UNREGIST_CALLBACK(cb) NCB_REGISTER_CALLBACK(PostRegist, 0, &cb, 0_ ## cb)
 
 
-#endif

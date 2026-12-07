@@ -8,8 +8,7 @@
 //!@file レイヤーツリーオーナー
 //---------------------------------------------------------------------------
 
-#ifndef BitmapLayerTreeOwner_H
-#define BitmapLayerTreeOwner_H
+#pragma once
 
 #include "LayerTreeOwnerImpl.h"
 
@@ -72,4 +71,3 @@ protected:
 };
 
 extern tTJSNativeClass *TVPCreateNativeClass_BitmapLayerTreeOwner();
-#endif

@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // Intermediate Code Context
 //---------------------------------------------------------------------------
-#ifndef tjsInterCodeGenH
-#define tjsInterCodeGenH
+#pragma once
 
 #include <functional>
 
@@ -871,4 +870,3 @@ namespace TJS {
     };
     //---------------------------------------------------------------------------
 } // namespace TJS
-#endif

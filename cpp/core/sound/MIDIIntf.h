@@ -9,8 +9,7 @@
 //---------------------------------------------------------------------------
 // MIDI sequencer interface
 //---------------------------------------------------------------------------
-#ifndef MIDIIntfH
-#define MIDIIntfH
+#pragma once
 
 #include "tjsNative.h"
 #include "SoundBufferBaseIntf.h"
@@ -58,4 +57,3 @@ extern tTJSNativeClass *TVPCreateNativeClass_MIDISoundBuffer();
 //---------------------------------------------------------------------------
 
 //---------------------------------------------------------------------------
-#endif

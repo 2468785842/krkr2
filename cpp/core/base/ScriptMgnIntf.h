@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // TJS2 Script Managing
 //---------------------------------------------------------------------------
-#ifndef ScriptMgnImtfH
-#define ScriptMgnImtfH
+#pragma once
 
 #include "tjs.h"
 
@@ -190,4 +189,3 @@ protected:
 extern tTJSNativeClass *TVPCreateNativeClass_Scripts();
 //---------------------------------------------------------------------------
 
-#endif

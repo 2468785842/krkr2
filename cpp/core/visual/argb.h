@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // Structures for manipulating ARGB expression of a pixel
 //---------------------------------------------------------------------------
-#ifndef ARGBH
-#define ARGBH
+#pragma once
 
 #include "tjsTypes.h"
 #include "tvpgl.h"
@@ -181,4 +180,3 @@ struct tTVPARGB_AA : public tTVPARGB<base_type> {
 #pragma pack(pop)
 #endif
 //---------------------------------------------------------------------------
-#endif

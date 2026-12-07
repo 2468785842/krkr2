@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 //!@file レイヤーツリーオーナー
 //---------------------------------------------------------------------------
-#ifndef LayerTreeOwner_H
-#define LayerTreeOwner_H
+#pragma once
 #include "drawable.h"
 
 class iTVPLayerTreeOwner {
@@ -55,4 +54,3 @@ public:
     // LTO からの通知は必要要件ではない
 };
 
-#endif

@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // "Window" TJS Class implementation
 //---------------------------------------------------------------------------
-#ifndef WindowIntfH
-#define WindowIntfH
+#pragma once
 
 #include "tjsNative.h"
 #include "drawable.h"
@@ -736,4 +735,3 @@ public:
     }
 };
 
-#endif

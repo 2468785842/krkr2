@@ -9,8 +9,7 @@
 // "Window" TJS Class implementation
 //---------------------------------------------------------------------------
 
-#ifndef WindowImplH
-#define WindowImplH
+#pragma once
 
 // #include <myWindows/StdAfx.h>
 #include "WindowIntf.h"
@@ -470,4 +469,3 @@ protected:
 //---------------------------------------------------------------------------
 
 //---------------------------------------------------------------------------
-#endif

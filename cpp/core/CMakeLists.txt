@@ -5,6 +5,11 @@ include(${CMAKE_SOURCE_DIR}/cmake/KrKr2Modules.cmake)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/common)
 
 add_library(${PROJECT_NAME} INTERFACE)
+# common/ holds cross-module declarations (HostDecls.h, Defer.h, TVPPlatform.h)
+# and must be visible to consumers outside cpp/core as well, e.g. plugins and
+# tools that include environ/Platform.h.
+target_include_directories(${PROJECT_NAME} INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}/common)
 
 add_subdirectory(tjs2)
 add_subdirectory(log)
@@ -27,9 +32,12 @@ add_subdirectory(imageops)
 add_subdirectory(visual)
 add_subdirectory(utils)
 
-# Shared PCH: only C++-only targets that can see tjsCommHead.h. Mixed C/C++
+# Shared PCH: every C++-only target that links tjs2 (directly or through
+# core_storage_archive) and can therefore resolve tjsCommHead.h. Mixed C/C++
 # (core_utils_module) and Objective-C++ (core_environ_module) targets are
-# intentionally excluded until their per-language PCH path is validated.
+# intentionally excluded until their per-language PCH path is validated, as are
+# the leaf targets that do not depend on the engine (core_input, core_log,
+# core_imageops) — adding the engine headers there would only slow them down.
 foreach(target IN ITEMS
     tjs2
     core_base_module
@@ -43,6 +51,13 @@ foreach(target IN ITEMS
     core_visual_module
     core_sound_module
     core_movie_module
+    core_script
+    core_kag
+    core_extension_module
+    archive_xp3
+    archive_zip
+    archive_7z
+    archive_tar
 )
     krkr2_target_use_pch(${target})
 endforeach()

@@ -9,8 +9,7 @@
  * @note
  *****************************************************************************/
 
-#ifndef __RESAMPLE_IMAGE_H__
-#define __RESAMPLE_IMAGE_H__
+#pragma once
 
 extern void TVPResampleImage(const tTVPRect &cliprect, iTVPBaseBitmap *dest,
                              const tTVPRect &destrect,
@@ -18,4 +17,3 @@ extern void TVPResampleImage(const tTVPRect &cliprect, iTVPBaseBitmap *dest,
                              tTVPBBStretchType type, tjs_real typeopt,
                              tTVPBBBltMethod method, tjs_int opa, bool hda);
 
-#endif // __RESAMPLE_IMAGE_H__

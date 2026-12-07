@@ -1,5 +1,4 @@
-#ifndef KMP_PI_H
-#define KMP_PI_H
+#pragma once
 
 /*
 
@@ -152,4 +151,3 @@ typedef struct {
 
 typedef KMPMODULE *(WINAPI *pfnGetKMPModule)();
 
-#endif

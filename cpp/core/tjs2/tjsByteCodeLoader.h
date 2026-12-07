@@ -7,8 +7,7 @@
 */
 //---------------------------------------------------------------------------
 
-#ifndef tjsByteCodeLoaderH
-#define tjsByteCodeLoaderH
+#pragma once
 
 #include "tjsTypes.h"
 #include <vector>
@@ -142,4 +141,3 @@ namespace TJS {
     };
 
 } // namespace TJS
-#endif // tjsByteCodeLoaderH

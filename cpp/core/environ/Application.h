@@ -1,6 +1,5 @@
 
-#ifndef __T_APPLICATION_H__
-#define __T_APPLICATION_H__
+#pragma once
 
 #include "tjsVariant.h"
 #include "tjsString.h"
@@ -198,4 +197,3 @@ std::vector<std::string> *LoadLinesFromFile(const ttstr &path);
 // ((HINSTANCE)GetModuleHandle(0)); }
 extern class tTVPApplication *Application;
 
-#endif // __T_APPLICATION_H__

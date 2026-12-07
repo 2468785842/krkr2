@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // Universal Storage System
 //---------------------------------------------------------------------------
-#ifndef StorageIntfH
-#define StorageIntfH
+#pragma once
 
 #include "tjsNative.h"
 #include "tjsHashSearch.h"
@@ -404,4 +403,3 @@ public:
     tjs_uint64 GetSize() override { return DataLength; }
 };
 
-#endif

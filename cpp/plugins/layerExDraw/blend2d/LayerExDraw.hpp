@@ -1,5 +1,4 @@
-#ifndef _layerExText_hpp_
-#define _layerExText_hpp_
+#pragma once
 
 #include "FreeTypeFace.h"
 
@@ -1583,4 +1582,3 @@ public:
     bool loadRecord(const tjs_char *filename);
 };
 
-#endif

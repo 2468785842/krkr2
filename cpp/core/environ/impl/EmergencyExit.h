@@ -8,11 +8,9 @@
 //---------------------------------------------------------------------------
 // Emergency Exit Hotkey Handler
 //---------------------------------------------------------------------------
-#ifndef EmergencyExitH
-#define EmergencyExitH
+#pragma once
 
 extern double TVPCPUClock;
 enum tTVPCPUClockAccuracy { ccaNotSet, ccaRough, ccaAccurate };
 extern tTVPCPUClockAccuracy TVPCPUClockAccuracy;
 //---------------------------------------------------------------------------
-#endif

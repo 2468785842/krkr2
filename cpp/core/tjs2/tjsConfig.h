@@ -10,8 +10,7 @@
 //---------------------------------------------------------------------------
 //---------------------------------------------------------------------------
 
-#ifndef tjsConfigH
-#define tjsConfigH
+#pragma once
 
 #include <string>
 #include <cwchar>
@@ -166,4 +165,3 @@ namespace TJS {
 
 } // namespace TJS
 
-#endif

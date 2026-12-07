@@ -9,8 +9,7 @@
 // Phase Vocoder Filter
 //---------------------------------------------------------------------------
 
-#ifndef PhaseVocoderFilterH
-#define PhaseVocoderFilterH
+#pragma once
 
 #include "WaveLoopManager.h"
 #include "WaveIntf.h"
@@ -109,4 +108,3 @@ private:
 };
 //---------------------------------------------------------------------------
 
-#endif

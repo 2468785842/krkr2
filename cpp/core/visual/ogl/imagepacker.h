@@ -1,5 +1,4 @@
-#ifndef IMAGEPACKER_H
-#define IMAGEPACKER_H
+#pragma once
 
 // from https://github.com/TeamHypersomnia/rectpack2D
 
@@ -110,4 +109,3 @@ namespace ImagePacker {
 
 } // namespace ImagePacker
 
-#endif // IMAGEPACKER_H

@@ -18,6 +18,7 @@ find_package(argparse CONFIG REQUIRED)
 target_include_directories(${PROJECT_NAME} PRIVATE
     ${XP3_PATH}/tool
     ${CMAKE_SOURCE_DIR}/cpp/core
+    ${CMAKE_SOURCE_DIR}/cpp/core/common
     ${CMAKE_SOURCE_DIR}/cpp/core/utils
     ${CMAKE_SOURCE_DIR}/cpp/core/archive/xp3
     ${CMAKE_SOURCE_DIR}/cpp/core/environ

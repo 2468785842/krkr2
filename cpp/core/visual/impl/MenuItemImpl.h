@@ -9,8 +9,7 @@
 //---------------------------------------------------------------------------
 // "MenuItem" class implementation
 //---------------------------------------------------------------------------
-#ifndef MenuItemImplH
-#define MenuItemImplH
+#pragma once
 
 // #include <Menus.hpp>
 #include "MenuItemIntf.h"
@@ -99,4 +98,3 @@ class WindowMenuProperty : public tTJSDispatch {
 
 void CreateShortCutKeyCodeTable();
 //---------------------------------------------------------------------------
-#endif

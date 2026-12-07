@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // Date/time string parser
 //---------------------------------------------------------------------------
-#ifndef tjsDateParserH
-#define tjsDateParserH
+#pragma once
 
 #include "tjsdate.tab.hpp"
 
@@ -83,4 +82,3 @@ namespace TJSDate {
     int yylex(parser::value_type *yylex, tTJSDateParser *ptr);
     //---------------------------------------------------------------------------
 } // namespace TJSDate
-#endif

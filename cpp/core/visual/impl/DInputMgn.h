@@ -9,8 +9,7 @@
 // DirectInput management
 //---------------------------------------------------------------------------
 
-#ifndef __DINPUTMGN_H__
-#define __DINPUTMGN_H__
+#pragma once
 
 #define DIRECTINPUT_VERSION 0x0500
 #ifdef _WIN32
@@ -184,4 +183,3 @@ public:
 // bool TVPGetJoyPadAsyncState(tjs_uint keycode, bool getcurrent);
 //---------------------------------------------------------------------------
 
-#endif

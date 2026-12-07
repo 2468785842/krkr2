@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // implementation of tTJSVariant
 //---------------------------------------------------------------------------
-#ifndef tjsVariantH
-#define tjsVariantH
+#pragma once
 
 #include "tjsInterface.h"
 #include "tjsVariantString.h"
@@ -1283,4 +1282,3 @@ namespace TJS {
     //---------------------------------------------------------------------------
 
 } // namespace TJS
-#endif

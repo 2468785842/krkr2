@@ -47,6 +47,24 @@ Android 的 Material 启动器使用同一参数和配置接口，游戏在独�
 - `sound/` 和 `movie/ffmpeg/` 保留正式音视频实现；`plugin/`、`cpp/plugins/` 保留原生插件注册与行为。
 - `io/`、`storage/` 和 `archive/` 保持文件后端、存储介质和归档职责；XP3 工具只配置必要基础层。
 
+## 头文件与声明
+
+- 一方头文件（`cpp/`、`platforms/`、`tests/`、`tools/` 下）统一用 `#pragma once`，不再写
+  `#ifndef`/`#define`/`#endif` 组合。三方源码（`cpp/third_party/`、`cpp/plugins/psdfile/psdparse/`、
+  `cpp/core/utils/iconv/`、`cpp/core/utils/md5.h`）和 C 头保持原样，含 `platforms/windows/resource.h`
+  这类资源编译器输入。
+- 共享预编译头是 `cpp/core/common/pch_core.h`，只聚合稳定、无生成头、无平台服务头的内容
+  （当前为 `tjsCommHead.h`）。不要为了省编译时间把 `MsgIntf.h`、`StorageIntf.h` 之类塞进去：
+  `_USE_MATH_DEFINES`、`NOMINMAX`、`TVPPS_USE_OVERLAY_TABLE` 依赖"定义在首个 include 之前"，
+  进入 PCH 后这些定义会静默失效。
+- PCH 适用于链接 `tjs2` 的纯 C++ target。`core_utils_module`（含 C 源）、`core_environ_module`
+  （Objective-C++）和不依赖引擎的叶子 target（`core_input`、`core_log`、`core_imageops`）不启用。
+- 函数声明放在拥有实现的模块头里，调用方 include 该头，不在 `.cpp` 里写 `extern`。
+  只有调用方无法包含实现方头（会造成模块反向依赖）时才放进 `cpp/core/common/HostDecls.h`，
+  并在该头注释里写明原因。`common/` 由 `krkr2core` 以 INTERFACE 形式导出，插件与 `tools/` 同样可见。
+- 本地重声明会掩盖签名漂移：未编译的 `visual/legacy/TVPSysFont.cpp` 里 `TVPGetDefaultFontName`
+  返回 `const tjs_char *`，与 `FontImpl.h` 的 `const ttstr &` 不一致。
+
 ## 构建与验证边界
 
 Windows/Linux/macOS 应用统一使用 Debug/Release 预设，不再区分宿主专用预设。

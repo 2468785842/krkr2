@@ -44,10 +44,9 @@
 #include "resources/LocalAssetReader.h"
 
 #include "Determinism.h"
+#include "HostDecls.h"
+#include "Platform.h"
 #include "tjsMath.h"
-
-extern std::thread::id TVPMainThreadID;
-std::string TVPGetCurrentLanguage();
 
 namespace krkr::headless {
     namespace {

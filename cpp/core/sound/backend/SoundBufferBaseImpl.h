@@ -9,8 +9,7 @@
 // Sound Buffer Base implementation
 //---------------------------------------------------------------------------
 
-#ifndef SoundBufferBaseImplH
-#define SoundBufferBaseImplH
+#pragma once
 
 #define TVP_SB_BEAT_INTERVAL 60
 
@@ -32,4 +31,3 @@ public:
 protected:
 };
 //---------------------------------------------------------------------------
-#endif

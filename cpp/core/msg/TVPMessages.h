@@ -1,8 +1,7 @@
 //---------------------------------------------------------------------------
 // TVP engine message holder declarations (generated list in TVPMessages.decl.h)
 //---------------------------------------------------------------------------
-#ifndef TVP_MESSAGES_H_
-#define TVP_MESSAGES_H_
+#pragma once
 
 #include "tjsMessage.h"
 
@@ -18,4 +17,3 @@
 
 #include "TVPMessages.decl.h"
 
-#endif

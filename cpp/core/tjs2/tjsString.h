@@ -9,8 +9,7 @@
 // tTJSVariant friendly string class implementation
 //---------------------------------------------------------------------------
 
-#ifndef tjsStringH
-#define tjsStringH
+#pragma once
 
 #include <fmt/printf.h>
 
@@ -467,4 +466,3 @@ static TJS::tTJSString operator"" _tss(const char *str, size_t len) {
     return TJS::tTJSString{ str, len };
 }
 
-#endif

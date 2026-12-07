@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // System Main Window (Controller)
 //---------------------------------------------------------------------------
-#ifndef SystemControlH
-#define SystemControlH
+#pragma once
 //---------------------------------------------------------------------------
 #include <string>
 #include "TVPTimer.h"
@@ -56,4 +55,3 @@ public:
 extern tTVPSystemControl *TVPSystemControl;
 extern bool TVPSystemControlAlive;
 
-#endif

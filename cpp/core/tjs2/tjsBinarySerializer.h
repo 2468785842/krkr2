@@ -7,8 +7,7 @@
 */
 //---------------------------------------------------------------------------
 
-#ifndef tjsBinarySerializerH
-#define tjsBinarySerializerH
+#pragma once
 
 #include "tjsTypes.h"
 #include "tjsVariant.h"
@@ -515,4 +514,3 @@ namespace TJS {
     };
 
 } // namespace TJS
-#endif // tjsBinarySerializerH

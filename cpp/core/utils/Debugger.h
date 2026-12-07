@@ -10,8 +10,7 @@
 @note
 *****************************************************************************/
 
-#ifndef __DEBUGGER_H__
-#define __DEBUGGER_H__
+#pragma once
 
 #include <map>
 #include <string>
@@ -138,4 +137,3 @@ struct Breakpoints {
     void ClearAll() { BreakPoint.clear(); }
 };
 
-#endif // __DEBUGGER_H__

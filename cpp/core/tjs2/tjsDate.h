@@ -9,8 +9,7 @@
 // Date class implementation
 //---------------------------------------------------------------------------
 
-#ifndef tjsDateH
-#define tjsDateH
+#pragma once
 
 #include <time.h>
 #include "tjsNative.h"
@@ -39,4 +38,3 @@ namespace TJS {
     //---------------------------------------------------------------------------
 } // namespace TJS
 
-#endif

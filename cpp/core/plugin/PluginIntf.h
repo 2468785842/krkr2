@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // "Plugins" class interface
 //---------------------------------------------------------------------------
-#ifndef PluginIntfH
-#define PluginIntfH
+#pragma once
 
 #include "tjsNative.h"
 
@@ -32,4 +31,3 @@ protected:
 extern tTJSNativeClass *TVPCreateNativeClass_Plugins();
 //---------------------------------------------------------------------------
 
-#endif

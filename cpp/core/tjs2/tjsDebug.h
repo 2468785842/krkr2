@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // TJS Debugging support
 //---------------------------------------------------------------------------
-#ifndef tjsDebugH
-#define tjsDebugH
+#pragma once
 
 #include "tjs.h"
 #include "tjsString.h"
@@ -158,4 +157,3 @@ namespace TJS {
 
 } // namespace TJS
 
-#endif

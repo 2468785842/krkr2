@@ -1,6 +1,5 @@
 
-#ifndef __FONT_SYSTEM_H__
-#define __FONT_SYSTEM_H__
+#pragma once
 
 #include "tjsCommHead.h"
 #include "tvpfontstruc.h"
@@ -50,4 +49,6 @@ public:
     [[nodiscard]] const tTVPFont &GetDefaultFont() const { return DefaultFont; }
 };
 
-#endif // __FONT_SYSTEM_H__
+// Shared font system instance; created and destroyed by the visual module.
+extern FontSystem *TVPFontSystem;
+

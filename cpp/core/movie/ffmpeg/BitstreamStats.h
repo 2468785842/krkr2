@@ -1,5 +1,4 @@
-#ifndef BITSTREAM_STATS__H__
-#define BITSTREAM_STATS__H__
+#pragma once
 
 #include "KRMovieDef.h"
 #include <string>
@@ -47,4 +46,3 @@ private:
     static int64_t m_tmFreq;
 };
 NS_KRMOVIE_END
-#endif

@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // iTJSDispatch2 interface definition
 //---------------------------------------------------------------------------
-#ifndef tjsInterfaceH
-#define tjsInterfaceH
+#pragma once
 
 #include "tjsConfig.h"
 #include "tjsErrorDefs.h"
@@ -341,4 +340,3 @@ namespace TJS {
 } // namespace TJS
 
 using namespace TJS;
-#endif

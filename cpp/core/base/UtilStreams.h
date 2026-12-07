@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // Stream related utilities / utility streams
 //---------------------------------------------------------------------------
-#ifndef UtilStreamsH
-#define UtilStreamsH
+#pragma once
 
 #include "StorageIntf.h"
 #include <functional>
@@ -243,4 +242,3 @@ private:
     tTVPUnpackArchiveThread *ArcThread = nullptr;
 };
 
-#endif

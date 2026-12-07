@@ -10,8 +10,7 @@
 //! @file
 // @brief Win32 GDI 経由でのFreeType Face
 //---------------------------------------------------------------------------
-#ifndef _NATIVEFREETYPEFACE_H_
-#define _NATIVEFREETYPEFACE_H_
+#pragma once
 
 #include "tvpfontstruc.h"
 #include "FreeTypeFace.h"
@@ -66,4 +65,3 @@ private:
 
 //---------------------------------------------------------------------------
 
-#endif /*_NATIVEFREETYPEFACE_H_*/

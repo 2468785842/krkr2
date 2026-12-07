@@ -1,6 +1,5 @@
 
-#ifndef __GDI_FONT_RASTERIZER_H__
-#define __GDI_FONT_RASTERIZER_H__
+#pragma once
 
 #include "tjsCommHead.h"
 #include "CharacterData.h"
@@ -42,4 +41,3 @@ public:
     void GetGlyphDrawRect(const ttstr &text, struct tTVPRect &area);
 };
 
-#endif // __GDI_FONT_RASTERIZER_H__

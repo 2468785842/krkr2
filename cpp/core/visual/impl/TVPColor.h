@@ -1,6 +1,5 @@
 
-#ifndef __TVP_COLOR_H__
-#define __TVP_COLOR_H__
+#pragma once
 
 enum {
     clScrollBar = 0x80000000,
@@ -42,4 +41,3 @@ enum {
 
 unsigned long ColorToRGB(unsigned int col);
 
-#endif

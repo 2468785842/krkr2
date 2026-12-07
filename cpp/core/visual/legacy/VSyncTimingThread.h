@@ -1,6 +1,5 @@
 
-#ifndef __VSYNC_TIMING_THREAD_H__
-#define __VSYNC_TIMING_THREAD_H__
+#pragma once
 
 #include "ThreadIntf.h"
 #include "NativeEventQueue.h"
@@ -34,4 +33,3 @@ public:
 };
 //---------------------------------------------------------------------------
 
-#endif // __VSYNC_TIMING_THREAD_H__

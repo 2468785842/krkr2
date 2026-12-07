@@ -20,8 +20,7 @@
  * 時間はms単位に変更。
  */
 
-#ifndef _LIBINPUT_VELOCITY_TRACKER_H
-#define _LIBINPUT_VELOCITY_TRACKER_H
+#pragma once
 
 /*
  * Implements a particular velocity tracker algorithm.
@@ -256,4 +255,3 @@ public:
     }
 };
 
-#endif // _LIBINPUT_VELOCITY_TRACKER_H

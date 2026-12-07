@@ -9,8 +9,7 @@
 // KAG Parser Utility Class
 //---------------------------------------------------------------------------
 
-#ifndef KAGParserH
-#define KAGParserH
+#pragma once
 //---------------------------------------------------------------------------
 
 #define TVP_KAGPARSER_EX_CLASSNAME TJS_W("KAGParser")
@@ -365,4 +364,3 @@ public:
 extern iTJSDispatch2 *TVPCreateNativeClass_KAGParser();
 
 
-#endif

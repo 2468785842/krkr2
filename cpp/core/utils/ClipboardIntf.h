@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // Clipboard Class interface
 //---------------------------------------------------------------------------
-#ifndef ClipboardIntfH
-#define ClipboardIntfH
+#pragma once
 
 #include "tjsNative.h"
 
@@ -75,4 +74,3 @@ protected:
 //---------------------------------------------------------------------------
 extern tTJSNativeClass *TVPCreateNativeClass_Clipboard();
 //---------------------------------------------------------------------------
-#endif

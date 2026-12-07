@@ -19,8 +19,7 @@
 // #include "rpc.h"
 // #include "rpcndr.h"
 
-#ifndef __tvpsnd_h__
-#define __tvpsnd_h__
+#pragma once
 
 #ifdef __cplusplus
 extern "C" {
@@ -728,4 +727,3 @@ void __RPC_STUB ITSSWaveDecoder_SetPosition_Stub(
 }
 #endif
 
-#endif

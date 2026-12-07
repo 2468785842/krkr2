@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // TJS Global String Map
 //---------------------------------------------------------------------------
-#ifndef tjsGlobalStringMapH
-#define tjsGlobalStringMapH
+#pragma once
 
 #include "tjsString.h"
 
@@ -25,4 +24,3 @@ namespace TJS {
     //---------------------------------------------------------------------------
 } // namespace TJS
 
-#endif

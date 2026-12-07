@@ -10,8 +10,7 @@
 //! @file
 //! @brief リングバッファを実現する自家製テンプレートクラス
 //---------------------------------------------------------------------------
-#ifndef RingBufferH
-#define RingBufferH
+#pragma once
 
 #include <stddef.h>
 /*
@@ -200,4 +199,3 @@ public:
     T &GetLast() { return Buffer[WritePos]; }
 };
 
-#endif

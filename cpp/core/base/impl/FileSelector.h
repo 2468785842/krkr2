@@ -8,12 +8,10 @@
 //---------------------------------------------------------------------------
 // File Selector dialog box
 //---------------------------------------------------------------------------
-#ifndef FileSelectorH
-#define FileSelectorH
+#pragma once
 //---------------------------------------------------------------------------
 
 #include "tjs.h"
 
 extern bool TVPSelectFile(iTJSDispatch2 *params);
 
-#endif

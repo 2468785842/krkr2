@@ -1,6 +1,5 @@
 
-#ifndef __TVP_TIMER_H__
-#define __TVP_TIMER_H__
+#pragma once
 
 class TVPTimerEventIntarface {
 public:
@@ -75,4 +74,3 @@ public:
     static void ProgressAllTimer();
 };
 
-#endif // __TVP_TIMER_H__

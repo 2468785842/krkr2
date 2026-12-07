@@ -2,8 +2,7 @@
 // Created by lidong on 2025/1/27.
 //
 
-#ifndef KRKR2_DEFER_H
-#define KRKR2_DEFER_H
+#pragma once
 
 #include <utility>
 
@@ -55,4 +54,3 @@ namespace clover {
 #define DEFER(code)                                                            \
     auto SCOPE_GUARD_CONCATENATE(_sg_, __LINE__) =                             \
         ::clover::make_scope_guard([=]() { code; })
-#endif // KRKR2_DEFER_H

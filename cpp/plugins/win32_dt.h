@@ -4,8 +4,7 @@
 // https://learn.microsoft.com/en-us/windows/win32/winprog/windows-data-types
 //
 
-#ifndef KRKR2_WIN32_DT_H
-#define KRKR2_WIN32_DT_H
+#pragma once
 #ifndef _WIN32
 typedef void *PVOID;
 typedef PVOID HANDLE;
@@ -24,4 +23,3 @@ typedef unsigned int UINT;
 #else
 #include <BaseTsd.h>
 #endif
-#endif // KRKR2_WIN32_DT_H

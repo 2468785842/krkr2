@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // Universal Storage System
 //---------------------------------------------------------------------------
-#ifndef StorageImplH
-#define StorageImplH
+#pragma once
 //---------------------------------------------------------------------------
 #include "StorageIntf.h"
 #include "UtilStreams.h"
@@ -190,4 +189,3 @@ void TVPListDir(const std::string &folder,
 bool TVPSaveStreamToFile(tTJSBinaryStream *st, tjs_uint64 offset,
                          tjs_uint64 size, const ttstr &outpath);
 
-#endif

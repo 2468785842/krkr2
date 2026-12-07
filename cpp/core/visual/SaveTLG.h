@@ -1,6 +1,5 @@
 
-#ifndef LoadTLGH
-#define LoadTLGH
+#pragma once
 
 #define SLIDE_N 4096
 #define SLIDE_M (18 + 255)
@@ -38,4 +37,3 @@ public:
     void Store();
     void Restore();
 };
-#endif

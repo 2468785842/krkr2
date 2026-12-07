@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // Base Layer Bitmap implementation
 //---------------------------------------------------------------------------
-#ifndef LayerBitmapIntfH
-#define LayerBitmapIntfH
+#pragma once
 
 #include "ComplexRect.h"
 #include "tvpgl.h"
@@ -272,4 +271,3 @@ public:
     void Update(const void *pixel, unsigned int pitch, int x, int y, int w,
                 int h);
 };
-#endif

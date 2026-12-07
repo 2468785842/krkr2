@@ -9,8 +9,7 @@
 // TJS Array class implementation
 //---------------------------------------------------------------------------
 
-#ifndef tjsArrayH
-#define tjsArrayH
+#pragma once
 
 #include <deque>
 #include "tjs.h"
@@ -306,4 +305,3 @@ namespace TJS {
 
 } // namespace TJS
 
-#endif

@@ -9,8 +9,7 @@
  * @note
  *****************************************************************************/
 
-#ifndef __WEIGHT_FUNCTOR_H__
-#define __WEIGHT_FUNCTOR_H__
+#pragma once
 
 #include <cfloat>
 #include <cmath>
@@ -157,4 +156,3 @@ struct BlackmanSincWeight {
     }
 };
 
-#endif // __WEIGHT_FUNCTOR_H__

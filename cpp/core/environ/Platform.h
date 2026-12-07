@@ -1,4 +1,5 @@
 #pragma once
+#include "HostDecls.h"
 #include "tjsCommHead.h"
 #include <string>
 #include <vector>
@@ -16,26 +17,20 @@ void TVPGetMemoryInfo(TVPMemoryInfo &m);
 tjs_int TVPGetSystemFreeMemory(); // in MB
 tjs_int TVPGetSelfUsedMemory(); // in MB
 
-extern "C" int TVPShowSimpleMessageBox(const char *text, const char *caption,
-                                       unsigned int nButton,
-                                       const char **btnText); // C-style
-
-int TVPShowSimpleMessageBox(const ttstr &text, const ttstr &caption,
-                            const std::vector<ttstr> &vecButtons);
-int TVPShowSimpleMessageBox(const ttstr &text, const ttstr &caption);
-int TVPShowSimpleMessageBoxYesNo(const ttstr &text, const ttstr &caption);
-
-int TVPShowSimpleInputBox(ttstr &text, const ttstr &caption,
-                          const ttstr &prompt,
-                          const std::vector<ttstr> &vecButtons);
-
 std::vector<std::string> TVPGetDriverPath();
 std::vector<std::string> TVPGetAppStoragePath();
+std::string TVPGetCurrentLanguage();
+
+#ifdef __ANDROID__
+// Android asset and storage roots; defined in Platform_android.cpp and used by
+// the font enumeration in visual/FontImpl.cpp.
+ttstr Android_GetInternalStoragePath();
+std::vector<ttstr> Android_GetExternalStoragePath();
+#endif
 bool TVPCheckStartupPath(const std::string &path);
 std::string TVPGetPackageVersionString();
 void TVPExitApplication(int code);
 void TVPCheckMemory();
-const std::string &TVPGetInternalPreferencePath();
 bool TVPDeleteFile(const std::string &filename);
 bool TVPRenameFile(const std::string &from, const std::string &to);
 bool TVPCopyFile(const std::string &from, const std::string &to);

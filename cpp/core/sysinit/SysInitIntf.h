@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // System Initialization and Uninitialization
 //---------------------------------------------------------------------------
-#ifndef SysInitIntfH
-#define SysInitIntfH
+#pragma once
 
 //---------------------------------------------------------------------------
 // System initialization and uninitialization
@@ -86,4 +85,3 @@ TJS_EXP_FUNC_DEF(void, TVPSetCommandLine,
 
 //---------------------------------------------------------------------------
 
-#endif

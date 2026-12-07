@@ -1,8 +1,7 @@
 //---------------------------------------------------------------------------
 // TVP version and about string API
 //---------------------------------------------------------------------------
-#ifndef TVP_VERSION_H_
-#define TVP_VERSION_H_
+#pragma once
 
 #include "tjs.h"
 
@@ -29,4 +28,3 @@ TJS_EXP_FUNC_DEF(void, TVPGetTJSVersion,
 using TVPAboutLogAppender = ttstr (*)();
 void TVPSetAboutLogAppender(TVPAboutLogAppender appender);
 
-#endif

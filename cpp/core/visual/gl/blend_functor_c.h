@@ -13,8 +13,7 @@
  * Additive alpha は、pre-multiplied alpha と言う表記へ
  *****************************************************************************/
 
-#ifndef __ALPHA_BLEND_C_H__
-#define __ALPHA_BLEND_C_H__
+#pragma once
 
 #include "blend_util_func.h"
 #include "blend_variation.h"
@@ -1024,4 +1023,3 @@ typedef ch_blur_mul_copy_xx_functor<255> ch_blur_mul_copy_functor;
 typedef ch_blur_add_mul_copy_xx_functor<64> ch_blur_add_mul_copy65_functor;
 typedef ch_blur_add_mul_copy_xx_functor<255> ch_blur_add_mul_copy_functor;
 //--------------------------------------------------------------------------------------------------------
-#endif // ___ALPHA_BLEND_C_H__

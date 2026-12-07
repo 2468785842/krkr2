@@ -9,8 +9,7 @@
 // "tTJS" script language API class implementation
 //---------------------------------------------------------------------------
 
-#ifndef tjsH
-#define tjsH
+#pragma once
 
 #include <vector>
 #include "tjsConfig.h"
@@ -315,4 +314,3 @@ namespace TJS {
     //---------------------------------------------------------------------------
 
 } // namespace TJS
-#endif

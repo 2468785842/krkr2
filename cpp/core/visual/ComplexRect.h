@@ -9,8 +9,7 @@
 // Complex Rectangle Class
 //---------------------------------------------------------------------------
 
-#ifndef ComplexRectUnitH
-#define ComplexRectUnitH
+#pragma once
 
 #include <stdlib.h>
 #include "tjsTypes.h"
@@ -381,4 +380,3 @@ public: // debug
 //---------------------------------------------------------------------------
 //---------------------------------------------------------------------------
 
-#endif

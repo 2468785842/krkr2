@@ -11,8 +11,7 @@
 //! @brief FreeType の Face 基底クラスの定義
 //---------------------------------------------------------------------------
 
-#ifndef FREETYPEFACE_H
-#define FREETYPEFACE_H
+#pragma once
 
 #ifdef _MSC_VER
 #pragma warning(push)
@@ -50,4 +49,3 @@ public:
 
 //---------------------------------------------------------------------------
 
-#endif

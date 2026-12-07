@@ -1,5 +1,4 @@
-#ifndef TVP_IWAVEUNPACKER_DEFINED
-#define TVP_IWAVEUNPACKER_DEFINED
+#pragma once
 
 class IWaveUnpacker {
 public:
@@ -87,5 +86,4 @@ public:
     Invoke(); // reserved
 };
 
-#endif
 //---------------------------------------------------------------------------

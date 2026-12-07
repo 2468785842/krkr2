@@ -39,8 +39,7 @@
          http://homepage3.nifty.com/blacksword/
 */
 
-#ifndef _XMMLIB_H_INCLUDED
-#define _XMMLIB_H_INCLUDED
+#pragma once
 
 #include "tjsCommHead.h"
 #include <cstdlib>
@@ -203,4 +202,3 @@ inline bool IsAlignedTo128bits(const void *p) {
 //---------------------------------------------------------------------------
 
 #endif
-#endif /* _XMMLIB_H_INCLUDED */

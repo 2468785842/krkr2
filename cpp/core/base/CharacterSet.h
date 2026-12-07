@@ -9,8 +9,7 @@
 // Character code conversion
 //---------------------------------------------------------------------------
 
-#ifndef __CharacterSet_H__
-#define __CharacterSet_H__
+#pragma once
 
 // various character conding conversion.
 // currently only utf-8 related functions are implemented.
@@ -25,4 +24,3 @@ TJS_EXP_FUNC_DEF(tjs_int, TVPUtf8ToWideCharString,
 extern tjs_int TVPUtf8ToWideCharString(const char *in, tjs_uint length,
                                        tjs_char *out);
 
-#endif

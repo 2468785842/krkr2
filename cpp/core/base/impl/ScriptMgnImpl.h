@@ -9,16 +9,8 @@
 //---------------------------------------------------------------------------
 // TJS2 Script Managing
 //---------------------------------------------------------------------------
-#ifndef ScriptMgnImplH
-#define ScriptMgnImplH
+#pragma once
 
 #include "ScriptMgnIntf.h"
 
 //---------------------------------------------------------------------------
-// TVPInitializeStartupScript
-//---------------------------------------------------------------------------
-extern void TVPInitializeStartupScript();
-// extern bool TVPCheckProcessLog(int argc, char *argv[]);
-
-//---------------------------------------------------------------------------
-#endif

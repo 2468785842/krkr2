@@ -1,5 +1,4 @@
-#ifndef __BITMAP_BITS_ALLOC_H__
-#define __BITMAP_BITS_ALLOC_H__
+#pragma once
 #include <stdint.h>
 
 //---------------------------------------------------------------------------
@@ -37,4 +36,3 @@ public:
     static void Free(void *ptr);
 };
 
-#endif // __BITMAP_BITS_ALLOC_H__

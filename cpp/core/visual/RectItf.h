@@ -1,7 +1,6 @@
 
 
-#ifndef RectIntfH
-#define RectIntfH
+#pragma once
 
 #include "tjsNative.h"
 #include "ComplexRect.h"
@@ -72,4 +71,3 @@ protected:
 extern iTJSDispatch2 *TVPCreateRectObject(tjs_int left, tjs_int top,
                                           tjs_int right, tjs_int bottom);
 extern tTJSNativeClass *TVPCreateNativeClass_Rect();
-#endif // RectIntfH

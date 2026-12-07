@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // message management
 //---------------------------------------------------------------------------
-#ifndef tjsMessageH
-#define tjsMessageH
+#pragma once
 
 #include "tjsVariant.h"
 #include "tjsString.h"
@@ -84,4 +83,3 @@ namespace TJS {
 
 extern ttstr TVPGetMessageByLocale(const std::string &key);
 
-#endif

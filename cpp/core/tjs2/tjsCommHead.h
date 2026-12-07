@@ -12,8 +12,7 @@
 /*
         Add headers that would not be frequently changed.
 */
-#ifndef tjsCommHeadH
-#define tjsCommHeadH
+#pragma once
 
 #ifdef __WIN32__
 #define _CRT_SECURE_NO_WARNINGS
@@ -51,4 +50,3 @@
 #include "tjs.h"
 
 //---------------------------------------------------------------------------
-#endif

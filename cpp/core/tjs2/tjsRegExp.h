@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // Regular Expression Support
 //---------------------------------------------------------------------------
-#ifndef tjsRegExpH
-#define tjsRegExpH
+#pragma once
 
 #ifndef TJS_NO_REGEXP
 #define ONIG_EXTERN extern
@@ -90,5 +89,4 @@ namespace TJS {
     //---------------------------------------------------------------------------
 
 } // namespace TJS
-#endif
 #endif

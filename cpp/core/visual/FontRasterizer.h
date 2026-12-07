@@ -1,6 +1,5 @@
 
-#ifndef __FONT_RASTERIZER_H__
-#define __FONT_RASTERIZER_H__
+#pragma once
 
 #include "tjsTypes.h"
 #include "tjsString.h"
@@ -23,4 +22,8 @@ public:
                                   struct tTVPRect &area) = 0;
 };
 
-#endif // __FREE_TYPE_FONT_RASTERIZER_H__
+// Rasterizer selection shared by the layer and native font bindings.
+FontRasterizer *GetCurrentRasterizer();
+void TVPSetFontRasterizer(tjs_int index);
+tjs_int TVPGetFontRasterizer();
+

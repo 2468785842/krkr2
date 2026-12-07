@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // Base Layer Bitmap implementation
 //---------------------------------------------------------------------------
-#ifndef LayerBitmapImplH
-#define LayerBitmapImplH
+#pragma once
 
 #include "tvpfontstruc.h"
 #include "ComplexRect.h"
@@ -260,4 +259,3 @@ public:
 };
 //---------------------------------------------------------------------------
 
-#endif

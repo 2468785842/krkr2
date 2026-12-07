@@ -8,8 +8,7 @@
 //---------------------------------------------------------------------------
 // Layer Management
 //---------------------------------------------------------------------------
-#ifndef LayerIntfH
-#define LayerIntfH
+#pragma once
 
 #include "tjsNative.h"
 #include "tvpfontstruc.h"
@@ -1228,4 +1227,3 @@ iTJSDispatch2 *TVPCreateFontObject(iTJSDispatch2 *layer);
 extern tTJSNativeClass *TVPCreateNativeClass_Font();
 //---------------------------------------------------------------------------
 
-#endif

@@ -1,6 +1,5 @@
 
-#ifndef __FREE_TYPE_FONT_RASTERIZER_H__
-#define __FREE_TYPE_FONT_RASTERIZER_H__
+#pragma once
 
 #include "tjsCommHead.h"
 #include "CharacterData.h"
@@ -28,4 +27,3 @@ public:
     void GetGlyphDrawRect(const ttstr &text, struct tTVPRect &area) override;
 };
 
-#endif // __FREE_TYPE_FONT_RASTERIZER_H__

@@ -9,8 +9,7 @@
 // "tTVPFont" definition
 //---------------------------------------------------------------------------
 
-#ifndef __TVPFONTSTRUC_H__
-#define __TVPFONTSTRUC_H__
+#pragma once
 
 #include "tjsCommHead.h"
 
@@ -53,4 +52,3 @@ struct tTVPFont {
 /*]*/
 
 //---------------------------------------------------------------------------
-#endif

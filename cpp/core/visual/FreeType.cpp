@@ -37,7 +37,7 @@
 #endif
 #include "FontImpl.h"
 
-extern bool TVPEncodeUTF8ToUTF16(ttstr &output, const std::string &source);
+#include "StringUtil.h"
 
 //---------------------------------------------------------------------------
 

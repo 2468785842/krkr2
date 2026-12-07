@@ -1,6 +1,5 @@
 
-#ifndef __TVP_SCREEN_H__
-#define __TVP_SCREEN_H__
+#pragma once
 class tTVPScreen {
 public:
     tTVPScreen();
@@ -13,4 +12,3 @@ public:
     static int GetDesktopHeight();
 };
 
-#endif // __TVP_SCREEN_H__

@@ -1,7 +1,6 @@
 
 
-#ifndef __USER_EVENT_H__
-#define __USER_EVENT_H__
+#pragma once
 
 #ifndef WM_APP
 #define WM_APP 0x10000
@@ -15,4 +14,3 @@
 #define TVP_EV_IMAGE_LOAD_THREAD (TVP_EV_KEEP_ALIVE + 1)
 #define TVP_EV_WINDOW_RELEASE (TVP_EV_IMAGE_LOAD_THREAD + 1)
 
-#endif // __USER_EVENT_H__

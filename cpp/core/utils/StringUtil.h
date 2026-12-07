@@ -1,11 +1,14 @@
 
-#ifndef __STRING_UTILITY_H__
-#define __STRING_UTILITY_H__
+#pragma once
 
 #include <string>
 #include <iostream>
 #include <algorithm>
 #include <locale>
+
+// Defined in MiscUtility.cpp. Rejects input that is not valid UTF-8 instead of
+// substituting replacement characters.
+bool TVPEncodeUTF8ToUTF16(ttstr &output, const std::string &source);
 
 struct equal_char_ignorecase {
     inline bool operator()(char x, char y) const {
@@ -90,4 +93,3 @@ inline ttstr Trim(const ttstr &val) {
     }
 }
 
-#endif // __STRING_UTILITY_H__
