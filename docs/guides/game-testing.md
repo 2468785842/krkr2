@@ -22,8 +22,17 @@ python tools/trace/headless_probe.py --engine <krkr2> --output-dir out/headless
 ```
 
 `--source` 可以是含 XP3 的安装目录，也可以是解包后的目录：顶层没有 `*.xp3` 时
-`run_game.py` 整树复制并排除 `savedata/`（引擎会把存档写进 `--game` 指向的目录），
+`run_game.py` 建整树副本并排除 `savedata/`（引擎会把存档写进 `--game` 指向的目录），
 `smoke-manifest.json` 记 `mode: directory` 与文件数。解包目录不必重新打包。
+
+副本只在**首次**准备时建立，之后复跑复用同一目录（`--fresh` 才删掉重做）；因此
+复用会带着上一轮的 `savedata/`，要复现"从首次启动开始"的流程得加 `--fresh` 或换
+`--output-dir`。`--diff` 每次都会重建第二份副本。
+
+素材默认**硬链接**而不是真复制：XP3、图片、音频与源目录共享数据，几 GB 的归档
+创建几乎瞬时完成。脚本与配置（`.tjs`/`.ks`/`.txt`/`.csv`/`.json`/`.ini`/`.xml`/
+`.cfg`/`.ksd`）仍然真复制——这类文件会被插装和热补丁就地改写，硬链接会让改动
+直接落到原始安装上。跨卷或其他原因链接失败时自动回落普通复制，行为不变。
 
 参数口径：工具参数一律命令行（`--source`/`--game-root`/`--games-dir`/`--allow-original-game`/
 `--unstrict-archives`），环境变量只用于引擎侧跨进程诊断开关；`KRKR_GAMES_DIR` 仅作

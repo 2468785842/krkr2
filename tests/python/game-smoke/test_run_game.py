@@ -184,5 +184,91 @@ class PrepareCopyTest(unittest.TestCase):
                              ["startup.tjs", "system/Initialize.tjs"])
 
 
+class HardLinkCopyTest(unittest.TestCase):
+    """素材默认硬链接共享数据，跨卷等失败时才回落真复制。"""
+
+    def _same_inode(self, left, right):
+        return os.path.samefile(left, right)
+
+    def test_link_or_copy_links_instead_of_duplicating(self):
+        from private_copy import link_or_copy
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "data.xp3"
+            source.write_bytes(b"xp3 payload")
+            target = Path(tmp) / "copy.xp3"
+            self.assertEqual(link_or_copy(source, target), "link")
+            self.assertTrue(self._same_inode(source, target))
+
+    def test_link_or_copy_falls_back_when_link_is_refused(self):
+        from unittest import mock
+        from private_copy import link_or_copy
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "data.xp3"
+            source.write_bytes(b"xp3 payload")
+            target = Path(tmp) / "copy.xp3"
+            with mock.patch("private_copy.os.link", side_effect=OSError("cross-device")):
+                self.assertEqual(link_or_copy(source, target), "copy")
+            self.assertEqual(target.read_bytes(), b"xp3 payload")
+            self.assertFalse(self._same_inode(source, target))
+
+    def test_archive_copy_shares_data_and_keeps_hashes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "packed"
+            source.mkdir()
+            (source / "data.xp3").write_bytes(b"xp3")
+            root, count = run_game.prepare_copy(source, Path(tmp) / "copy")
+            self.assertEqual(count, 1)
+            self.assertTrue(self._same_inode(source / "data.xp3", root / "data.xp3"))
+            manifest = json.loads((root / "smoke-manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["files"][0]["sha256"],
+                             run_steps.sha256(source / "data.xp3"))
+
+    def test_script_is_copied_not_linked(self):
+        from private_copy import stage_file
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("startup.tjs", "scenario.ks", "config.ini", "AppConfig.tjs"):
+                source = Path(tmp) / name
+                source.write_bytes(b"// script\n")
+                target = Path(tmp) / ("copy-" + name)
+                self.assertEqual(stage_file(source, target), "copy", name)
+                self.assertFalse(self._same_inode(source, target), name)
+
+            # 就地插装脚本不得写穿到原始安装。
+            patched = Path(tmp) / "AppConfig.tjs"
+            (Path(tmp) / "copy-AppConfig.tjs").write_bytes(b"// patched\n")
+            self.assertEqual(patched.read_bytes(), b"// script\n")
+
+    def test_asset_is_linked(self):
+        from private_copy import stage_file
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("data.xp3", "title.png", "voice.ogg"):
+                source = Path(tmp) / name
+                source.write_bytes(b"asset")
+                target = Path(tmp) / ("copy-" + name)
+                self.assertEqual(stage_file(source, target), "link", name)
+                self.assertTrue(self._same_inode(source, target), name)
+
+    def test_link_tree_skips_named_top_level_entries(self):
+        from private_copy import link_tree
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "tree"
+            (source / "savedata").mkdir(parents=True)
+            (source / "savedata" / "datasu.ksd").write_bytes(b"old")
+            (source / "sub").mkdir()
+            (source / "sub" / "savedata").mkdir()
+            (source / "sub" / "savedata" / "keep.txt").write_bytes(b"nested")
+            (source / "startup.tjs").write_bytes(b"// startup\n")
+            (source / "data.xp3").write_bytes(b"xp3")
+            destination = Path(tmp) / "copy"
+            counts = link_tree(source, destination, skip_top=("savedata",))
+            self.assertFalse((destination / "savedata").exists())
+            self.assertTrue((destination / "sub" / "savedata" / "keep.txt").is_file())
+            self.assertEqual(counts, {"link": 1, "copy": 2})
+            self.assertTrue(self._same_inode(source / "data.xp3",
+                                             destination / "data.xp3"))
+            self.assertFalse(self._same_inode(source / "startup.tjs",
+                                              destination / "startup.tjs"))
+
+
 if __name__ == "__main__":
     unittest.main()

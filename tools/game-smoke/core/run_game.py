@@ -30,7 +30,8 @@ for _sub in ("core", "repros", "drivers/win32", "drivers/x11"):
         _sys.path.insert(0, _p)
 
 from bmp_image import convert_all  # noqa: E402
-from private_copy import PRIVATE_COPY_MARKER, is_private_copy  # noqa: E402
+from private_copy import (PRIVATE_COPY_MARKER, is_private_copy,  # noqa: E402
+                          link_tree, stage_file)
 from run_steps import (DATA, check_archives, load_json, run_steps, sha256)  # noqa: E402
 
 MANIFEST_NAME = "smoke-manifest.json"
@@ -62,10 +63,10 @@ def declared_copy_dirs(manifest):
 
 
 def prepare_copy(source, destination, archives=(), copy_dirs=()):
-    """复制成独立副本；已有目录不复用。
+    """准备独立副本；已有目录不复用。
 
-    顶层有 XP3 的安装目录只复制归档、patch.tjs 与 manifest 声明的子目录；解包目录
-    （没有 XP3）整树复制并排除 savedata/，因为引擎会把存档写进 --game 指向的目录。
+    顶层有 XP3 的安装目录只链接归档、patch.tjs 与 manifest 声明的子目录；解包目录
+    （没有 XP3）整树链接并排除 savedata/，因为引擎会把存档写进 --game 指向的目录。
     `copy_dirs` 用于必须随副本携带的插件目录（KAG 的 CanLoadPlugin 按文件是否
     存在决定是否加载 motion.tjs，缺 plugin/ 时 E-mote 立绘会走图片路径而消失）。
     """
@@ -81,22 +82,21 @@ def prepare_copy(source, destination, archives=(), copy_dirs=()):
             if path.is_file() and (path.suffix.lower() == ".xp3" or
                                    path.name.lower() == "patch.tjs"):
                 target = destination / path.name
-                shutil.copy2(path, target)
+                stage_file(path, target)
                 files.append({"name": path.name, "size": target.stat().st_size,
                               "sha256": sha256(target)})
         for name in copy_dirs:
             path = source / name
             if not path.is_dir():
                 raise SystemExit(f"manifest copy_dirs 指向的目录不存在：{path}")
-            shutil.copytree(path, destination / name)
+            link_tree(path, destination / name)
         payload.update({"mode": "archives", "files": files,
                         "copy_dirs": list(copy_dirs)})
         count = len(files)
     else:
         if not any(source.iterdir()):
             raise SystemExit(f"{source} 是空目录")
-        shutil.copytree(source, destination,
-                        ignore=shutil.ignore_patterns("savedata", MANIFEST_NAME))
+        link_tree(source, destination, skip_top=("savedata", MANIFEST_NAME))
         file_count = total = 0
         for path in destination.rglob("*"):
             if path.is_file():

@@ -27,8 +27,9 @@ python tools/game-smoke/core/run_game.py tslm --source /path/to/tslm      # 准�
 python tools/game-smoke/repros/imageops_repro.py <krkr2> out/imageops-01 --renderer software
 ```
 
-`run_game.py` 是真实游戏调试的入口：自动把 XP3 与 `patch.tjs` 复制成独立副本、
-用 `games/<id>/steps.json` 驱动无头宿主、把 BMP 帧转成 PNG 并打印剧情位置与帧哈希。
+`run_game.py` 是真实游戏调试的入口：自动把 XP3 与 `patch.tjs` 建进独立副本
+（素材硬链接、脚本与配置真复制）、用 `games/<id>/steps.json` 驱动无头宿主、
+把 BMP 帧转成 PNG 并打印剧情位置与帧哈希。
 `run_steps.py` 只接受 `prepare` 出来的副本（缺 `smoke-manifest.json` 就 `refused`），
 因为引擎会把 `savedata/` 写进游戏目录；确实要跑原目录时设 `KRKR2_ALLOW_ORIGINAL_GAME=1`。
 

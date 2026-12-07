@@ -21,6 +21,8 @@ import shutil
 import subprocess
 import time
 
+from private_copy import stage_file
+
 
 def digest(path):
     with path.open("rb") as stream:
@@ -37,11 +39,11 @@ def prepare(source, destination):
         raise ValueError("Game has an AfterStartup hook; compose it explicitly before testing")
     destination.mkdir(parents=True)
     manifest = []
-    # Savedata is intentionally not copied. Archives and compatibility patch are.
+    # Savedata is intentionally not staged. Archives and compatibility patch are.
     for path in sorted(source.iterdir()):
         if path.is_file() and (path.suffix.lower() == ".xp3" or path.name.lower() == "patch.tjs"):
-            shutil.copy2(path, destination / path.name)
-            manifest.append({"name": path.name, "size": path.stat().st_size, "sha256": digest(path)})
+            stage_file(path, destination / path.name)
+            manifest.append({"name": path.name, "size": (destination / path.name).stat().st_size, "sha256": digest(path)})
     shutil.copy2(Path(__file__).with_name("AfterStartup.tjs"), destination / "AfterStartup.tjs")
     (destination / "smoke-manifest.json").write_text(json.dumps({"source": str(source), "files": manifest}, indent=2), encoding="utf-8")
 

@@ -41,7 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from game_smoke import digest  # noqa: E402
 from krkr2_headless import HeadlessClient, HeadlessError, Recording, RecordingStep  # noqa: E402
-from private_copy import check_private_copy  # noqa: E402
+from private_copy import check_private_copy, stage_file  # noqa: E402
 
 MANIFEST_NAME = "smoke-manifest.json"
 REPORT_NAME = "headless-smoke-report.json"
@@ -56,7 +56,7 @@ DEFAULT_CHUNK = 60
 
 
 def prepare(source, destination):
-    """Copy a game into a disposable directory, keeping no savedata or hook."""
+    """Stage a game copy without savedata or hook; assets are hard-linked."""
     source, destination = source.resolve(), destination.resolve()
     if not source.is_dir() or not list(source.glob("*.xp3")):
         raise ValueError("Source must be a game directory containing XP3 archives")
@@ -68,7 +68,7 @@ def prepare(source, destination):
         if path.is_file() and (path.suffix.lower() == ".xp3" or
                                path.name.lower() == "patch.tjs"):
             target = destination / path.name
-            shutil.copy2(path, target)
+            stage_file(path, target)
             files.append({"name": path.name, "size": target.stat().st_size,
                           "sha256": digest(target)})
     (destination / MANIFEST_NAME).write_text(
