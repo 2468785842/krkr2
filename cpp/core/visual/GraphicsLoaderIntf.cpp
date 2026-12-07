@@ -38,6 +38,8 @@
 #include <complex>
 #include <list>
 
+#include "TVPLog.h"
+
 void TVPLoadPVRv3(void *formatdata, void *callbackdata,
                   tTVPGraphicSizeCallback sizecallback,
                   tTVPGraphicScanLineCallback scanlinecallback,
@@ -1907,10 +1909,7 @@ int TVPLoadGraphic(iTVPBaseBitmap *dest, const ttstr &name, tjs_int32 keyidx,
         }
     }
 
-    // not found
-#if defined(WIN32) && defined(_DEBUG)
-    TVPAddLog(TJS_W("load graphic: ") + nname);
-#endif
+    G_CoreLog.debug("load graphic: {}", nname.AsStdString());
 
     // load into dest
     tTVPGraphicImageData *data = nullptr;
