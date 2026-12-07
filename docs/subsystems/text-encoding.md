@@ -43,6 +43,10 @@ warn 记录；正常判定只在 debug 级别记录文件名与编码。
 保留原签名，内部委托给这两个函数，因此交给 SDL3、剪贴板、ffmpeg 的字节可以直接按严格
 UTF-8 解码。
 
+字形链路另有一套按码点的表示：`cpp/core/visual/CharacterCode.h` 的 `tTVPCharCode` 是 32 位
+标量，`TVPNextCodePoint` 负责合并代理对。绘制、字宽测量与字符缓存都用它，所以补充平面
+字符按一个字处理；脚本可见的 `String.length` 与 `onKeyPress` 仍按 16 位码元。
+
 ## 与脚本、命令行
 
 - `Scripts.textEncoding` 的 getter/setter 读写这个默认值；`sjis` / `shift_jis` 归一成

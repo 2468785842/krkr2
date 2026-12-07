@@ -136,7 +136,7 @@ void FreeTypeFontRasterizer::ApplyFont(const tTVPFont &font) {
     LastBitmap = nullptr;
 }
 //---------------------------------------------------------------------------
-void FreeTypeFontRasterizer::GetTextExtent(tjs_char ch, tjs_int &w,
+void FreeTypeFontRasterizer::GetTextExtent(tTVPCharCode ch, tjs_int &w,
                                            tjs_int &h) {
     if(Face) {
         tGlyphMetrics metrics{};
@@ -231,9 +231,9 @@ void FreeTypeFontRasterizer::GetGlyphDrawRect(const ttstr &text,
     area.left = area.top = area.right = area.bottom = 0;
     tjs_int offsetx = 0;
     tjs_int offsety = 0;
-    tjs_uint len = text.length();
-    for(tjs_uint i = 0; i < len; i++) {
-        tjs_char ch = text[i];
+    tjs_uint index = 0;
+    for(const tjs_char *p = text.c_str(); *p; ++index) {
+        const tTVPCharCode ch = TVPNextCodePoint(p);
         tjs_int ax, ay;
         tTVPRect rt(0, 0, 0, 0);
         bool result = Face->GetGlyphRectFromCharcode(rt, ch, ax, ay);
@@ -245,7 +245,7 @@ void FreeTypeFontRasterizer::GetGlyphDrawRect(const ttstr &text,
                                                     ax, ay);
         if(result) {
             rt.add_offsets(offsetx, offsety);
-            if(i != 0) {
+            if(index != 0) {
                 area.do_union(rt);
             } else {
                 area = rt;

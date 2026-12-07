@@ -1334,7 +1334,7 @@ void tTVPNativeBaseBitmap::DrawTextMultiple(
     // prepare all drawn characters
     while(*p) // while input string is remaining
     {
-        font.Character = *p;
+        font.Character = TVPNextCodePoint(p);
 
         font.Blured = false;
         tTVPCharacterData *data = nullptr;
@@ -1390,8 +1390,6 @@ void tTVPNativeBaseBitmap::DrawTextMultiple(
             data->Release();
         if(shadow)
             shadow->Release();
-
-        p++;
     }
 
     // draw shadows first
@@ -1443,16 +1441,16 @@ void tTVPNativeBaseBitmap::GetTextSize(const ttstr &text) {
             tjs_uint width = 0;
             const tjs_char *buf = text.c_str();
             while(*buf) {
+                const tTVPCharCode code = TVPNextCodePoint(buf);
                 const tTVPPrerenderedCharacterItem *item =
-                    PrerenderedFont->Find(*buf);
+                    PrerenderedFont->Find(code);
                 if(item != nullptr) {
                     width += item->Inc;
                 } else {
                     tjs_int w, h;
-                    GetCurrentRasterizer()->GetTextExtent(*buf, w, h);
+                    GetCurrentRasterizer()->GetTextExtent(code, w, h);
                     width += w;
                 }
-                buf++;
             }
             TextWidth = width;
             TextHeight = std::abs(Font.Height);
@@ -1461,10 +1459,10 @@ void tTVPNativeBaseBitmap::GetTextSize(const ttstr &text) {
             const tjs_char *buf = text.c_str();
 
             while(*buf) {
+                const tTVPCharCode code = TVPNextCodePoint(buf);
                 tjs_int w, h;
-                GetCurrentRasterizer()->GetTextExtent(*buf, w, h);
+                GetCurrentRasterizer()->GetTextExtent(code, w, h);
                 width += w;
-                buf++;
             }
             TextWidth = width;
             TextHeight = std::abs(Font.Height);

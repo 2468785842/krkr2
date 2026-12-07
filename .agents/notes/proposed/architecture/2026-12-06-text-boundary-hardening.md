@@ -105,15 +105,27 @@ IME 缺失。内部全面 UTF-8 的取舍见[编码审计](2026-12-06-utf8-inter
 4 字节解码成代理对、孤立代理 WTF-8 往返、过长/越界 UTF-8 被拒绝）。
 `ctest` 224/224 通过。端到端剪贴板与中文目录启动脚本均通过。
 
-## 阶段 3 要点
+## 阶段 3（已实施并验证）
 
+字形链路原来以 `tjs_char`（16 位）传字符码，补充平面字符被拆成两个代理码元：
+`TextRender` 直接抛 `unexpected character: surrogate pair`，绘制与测量按两字计算。
 
-- 排版：`cpp/plugins/TextRender.cpp` 的 `pushCharacter` 目前直接抛
-  `unexpected character: surrogate pair`，改为合并代理对。
-- 字形：`cpp/core/visual/CharacterData.h` 的 `Character` 是 `tjs_char`，需加宽到 `char32_t`；
-  FreeType 的 `FT_Get_Char_Index` 本来就收完整码点，卡的是字段宽度。影响缓存键、
-  `GDIFontRasterizer`、`LayerExDraw` 的 `getGlyphOutline`。
-- 测量：`LayerBitmapImpl.cpp` 的 `reserve(text.GetLen())` 与逐码元宽度累加改为按码点迭代。
+- 新增 `cpp/core/visual/CharacterCode.h`：`tTVPCharCode`（32 位标量）与
+  `TVPNextCodePoint`，代理对合并、孤立代理按原值返回。
+- `tTVPFontAndCharacterData::Character` 加宽到 `tTVPCharCode`；FreeType 的
+  `GetGlyph*FromCharcode`、`GetOulineData`、`LoadGlyphSlotFromCharcode`、
+  `FontRasterizer::GetTextExtent`、`PrerenderedFont::Find` 一并加宽。SJIS 对应表
+  只覆盖 BMP，`LoadGlyphSlotFromCharcode` 对补充平面跳过映射直接查 FreeType。
+- `LayerBitmapImpl` 的 `DrawText` 与 `GetTextSize`、`FreeTypeFontRasterizer::
+  GetGlyphDrawRect`、`LayerExDraw::getTextOutline` 改为按码点迭代。
+- `TextRender` 不再抛异常：高位代理先缓存，低位到达时合成码点；孤立代理原样输出，
+  字符名用 `charCodeToTtstr` 还原成代理对。
+- 脚本可见语义不变：`String.length` 与 `onKeyPress` 仍按 16 位码元。
+
+验证：`ctest` 228/228 通过，新增 `character_code_test` 覆盖 BMP、代理对合并、
+孤立代理不越界、混合文本按码点与按码元计数不同。端到端在无头宿主里
+`drawText("😀𠀋")` 不再报错，`font.getTextWidth` 给出 emoji=32、SIP=32、あ=32、
+A=16、ああ=64，即补充平面字符按一个字计宽。
 
 ## 阶段 4b 要点
 
@@ -126,7 +138,9 @@ IME 缺失。内部全面 UTF-8 的取舍见[编码审计](2026-12-06-utf8-inter
 - 阶段 2 的写盘路径（`_fileopen` 解包落盘、7z 落盘、控制台日志文件）只有编译与 helper
   单测覆盖，没有跑过真实的"解包到中文目录"流程；`TVPSaveStreamToFile` 目前无调用者，
   `TVPRemoveFile` 只被 `UtilStreams.cpp` 的解包流程调用。
-- 阶段 3/4b 尚未开始，无任何实现或测量。
+- 阶段 4b（IME 组串）尚未开始，无实现或测量。
+- 阶段 3 的 `TextRender` 只做了代码级修改：该插件在本机构建里未注册
+  （`new TextRenderBase()` 报 member not exist），端到端只覆盖 `drawText` 与字宽测量。
 - 剪贴板只在 Windows 上验证；Linux/macOS 走 SDL3 同一实现但未实跑，Android 的 SDL 剪贴板
   依赖 Java 侧 `ClipboardManager`，未验证。
 - 转换器改动影响全仓窄↔宽路径，目前只有单测与 Windows 构建覆盖；

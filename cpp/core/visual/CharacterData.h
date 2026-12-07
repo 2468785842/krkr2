@@ -5,6 +5,7 @@
 
 #include "tjsCommHead.h"
 #include "tvpfontstruc.h"
+#include "CharacterCode.h"
 
 /**
  * １グリフのメトリックを表す構造体
@@ -89,7 +90,7 @@ public:
 struct tTVPFontAndCharacterData {
     tTVPFont Font;
     tjs_uint32 FontHash{};
-    tjs_char Character{};
+    tTVPCharCode Character{};
     tjs_int BlurLevel{};
     tjs_int BlurWidth{};
     bool Antialiased{};

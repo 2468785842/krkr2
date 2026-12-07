@@ -2,6 +2,11 @@ krkr2_add_catch2_tests(texture_presentation_tests
     SOURCES texture_presentation_test.cpp render_settings_test.cpp
     INCLUDES ${CMAKE_SOURCE_DIR}/cpp/core/visual)
 
+# 码点迭代是纯头文件逻辑，验证代理对合并与孤立代理的边界。
+krkr2_add_catch2_tests(character_code_tests
+    SOURCES character_code_test.cpp
+    INCLUDES ${CMAKE_SOURCE_DIR}/cpp/core/visual ${CMAKE_SOURCE_DIR}/cpp/core/tjs2)
+
 if(KRKR2_BUILD_APP)
     krkr2_add_catch2_tests(pvrtc_decoder_tests
         SOURCES pvrtc_decoder_test.cpp ${CMAKE_SOURCE_DIR}/cpp/core/visual/PVRTCDecoder.cpp

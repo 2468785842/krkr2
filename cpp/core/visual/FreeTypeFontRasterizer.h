@@ -21,7 +21,7 @@ public:
     void Release() override;
     void ApplyFont(class tTVPNativeBaseBitmap *bmp, bool force) override;
     void ApplyFont(const struct tTVPFont &font) override;
-    void GetTextExtent(tjs_char ch, tjs_int &w, tjs_int &h) override;
+    void GetTextExtent(tTVPCharCode ch, tjs_int &w, tjs_int &h) override;
     tjs_int GetAscentHeight() override;
     tTVPCharacterData *GetBitmap(const tTVPFontAndCharacterData &font,
                                  tjs_int aofsx, tjs_int aofsy) override;

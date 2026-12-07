@@ -417,7 +417,7 @@ void tFreeTypeFace::SetHeight(int height) {
  * @return	新規作成されたグリフビットマップオブジェクトへのポインタ
  *			nullptr の場合は変換に失敗した場合
  */
-tTVPCharacterData *tFreeTypeFace::GetGlyphFromCharcode(tjs_char code) {
+tTVPCharacterData *tFreeTypeFace::GetGlyphFromCharcode(tTVPCharCode code) {
     // グリフスロットにグリフを読み込み、寸法を取得する
     tGlyphMetrics metrics;
     if(!GetGlyphMetricsFromCharcode(code, metrics))
@@ -533,7 +533,7 @@ tTVPCharacterData *tFreeTypeFace::GetGlyphFromCharcode(tjs_char code) {
  * @return	レンダリング領域矩形へのポインタ
  *			nullptr の場合は変換に失敗した場合
  */
-bool tFreeTypeFace::GetGlyphRectFromCharcode(tTVPRect &rt, tjs_char code,
+bool tFreeTypeFace::GetGlyphRectFromCharcode(tTVPRect &rt, tTVPCharCode code,
                                              tjs_int &advancex,
                                              tjs_int &advancey) {
     advancex = advancey = 0;
@@ -594,7 +594,7 @@ bool tFreeTypeFace::GetGlyphRectFromCharcode(tTVPRect &rt, tjs_char code,
  * @param metrics	寸法
  * @return	成功の場合真、失敗の場合偽
  */
-bool tFreeTypeFace::GetGlyphMetricsFromCharcode(tjs_char code,
+bool tFreeTypeFace::GetGlyphMetricsFromCharcode(tTVPCharCode code,
                                                 tGlyphMetrics &metrics) {
     if(!LoadGlyphSlotFromCharcode(code))
         return false;
@@ -617,7 +617,7 @@ bool tFreeTypeFace::GetGlyphMetricsFromCharcode(tjs_char code,
  * @param metrics	サイズ
  * @return	成功の場合真、失敗の場合偽
  */
-bool tFreeTypeFace::GetGlyphSizeFromCharcode(tjs_char code,
+bool tFreeTypeFace::GetGlyphSizeFromCharcode(tTVPCharCode code,
                                              tGlyphMetrics &metrics) {
     if(!LoadGlyphSlotFromCharcode(code))
         return false;
@@ -637,15 +637,13 @@ bool tFreeTypeFace::GetGlyphSizeFromCharcode(tjs_char code,
  * @param code	文字コード
  * @return	成功の場合真、失敗の場合偽
  */
-bool tFreeTypeFace::LoadGlyphSlotFromCharcode(tjs_char code) {
+bool tFreeTypeFace::LoadGlyphSlotFromCharcode(tTVPCharCode code) {
     // TODO: スレッド保護
 
-    // 文字コードを得る
-    FT_ULong localcode;
-    if(UnicodeToLocalChar == nullptr)
-        localcode = code;
-    else
-        localcode = UnicodeToLocalChar(code);
+    // 文字コードを得る。SJIS 対応表は BMP のみなので補充平面は素通しする。
+    FT_ULong localcode = code;
+    if(UnicodeToLocalChar != nullptr && code <= 0xffff)
+        localcode = UnicodeToLocalChar(static_cast<tjs_char>(code));
 
     // 文字コードから index を得る
     FT_UInt glyph_index = FT_Get_Char_Index(FTFace, localcode);
@@ -688,7 +686,7 @@ float FT_fixed26p6_to_float(long fixP) {
     return (float)(abs(fixP) & fractional_mask) / fractional_base + (fixP >> 6);
 }
 
-const FT_Outline *tFreeTypeFace::GetOulineData(tjs_char code, float &w,
+const FT_Outline *tFreeTypeFace::GetOulineData(tTVPCharCode code, float &w,
                                                float &h) {
     FT_UInt glyph_index = FT_Get_Char_Index(FTFace, code);
     if(glyph_index == 0)

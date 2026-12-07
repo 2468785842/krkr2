@@ -4,6 +4,7 @@
 
 #include "tjsCommHead.h"
 #include "UtilStreams.h"
+#include "CharacterCode.h"
 
 #pragma pack(push, 1)
 struct tTVPPrerenderedCharacterItem {
@@ -45,7 +46,8 @@ public:
     void AddRef();
     void Release();
 
-    const tTVPPrerenderedCharacterItem *Find(tjs_char ch); // serch character
+    const tTVPPrerenderedCharacterItem *
+    Find(tTVPCharCode ch); // serch character
     void Retrieve(const tTVPPrerenderedCharacterItem *item, tjs_uint8 *buffer,
                   tjs_int bufferpitch);
 };

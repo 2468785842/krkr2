@@ -3318,6 +3318,15 @@ void LayerExDraw::getTextOutline(const FontInfo *fontInfo, PointF &offset,
             offset.y += lineStep;
             continue;
         }
+        if(ch >= 0xd800 && ch <= 0xdbff && i + 1 < text.GetLen() &&
+           text[i + 1] >= 0xdc00 && text[i + 1] <= 0xdfff) {
+            const tjs_uint code = 0x10000 +
+                ((static_cast<tjs_uint>(ch) - 0xd800) << 10) +
+                (text[i + 1] - 0xdc00);
+            ++i;
+            this->getGlyphOutline(fontInfo, offset, path, code);
+            continue;
+        }
         this->getGlyphOutline(fontInfo, offset, path, ch);
     }
 }

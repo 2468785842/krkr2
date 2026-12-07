@@ -120,17 +120,17 @@ public:
             thickness = 1;
         pos = FTFace->ascender * 7 * ppem / (10 * upe);
     }
-    tTVPCharacterData *GetGlyphFromCharcode(tjs_char code);
-    bool GetGlyphRectFromCharcode(struct tTVPRect &rt, tjs_char code,
+    tTVPCharacterData *GetGlyphFromCharcode(tTVPCharCode code);
+    bool GetGlyphRectFromCharcode(struct tTVPRect &rt, tTVPCharCode code,
                                   tjs_int &advancex, tjs_int &advancey);
-    bool GetGlyphMetricsFromCharcode(tjs_char code, tGlyphMetrics &metrics);
-    bool GetGlyphSizeFromCharcode(tjs_char code, tGlyphMetrics &metrics);
+    bool GetGlyphMetricsFromCharcode(tTVPCharCode code, tGlyphMetrics &metrics);
+    bool GetGlyphSizeFromCharcode(tTVPCharCode code, tGlyphMetrics &metrics);
 
-    const FT_Outline *GetOulineData(tjs_char code, float &w, float &h);
+    const FT_Outline *GetOulineData(tTVPCharCode code, float &w, float &h);
     tBaseFreeTypeFace *GetBaseFace() { return Face; }
 
 private:
-    bool LoadGlyphSlotFromCharcode(tjs_char code);
+    bool LoadGlyphSlotFromCharcode(tTVPCharCode code);
 };
 //---------------------------------------------------------------------------
 

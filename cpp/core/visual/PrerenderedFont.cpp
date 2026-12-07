@@ -92,7 +92,7 @@ void tTVPPrerenderedFont::Release() {
         RefCount--;
 }
 //---------------------------------------------------------------------------
-const tTVPPrerenderedCharacterItem *tTVPPrerenderedFont::Find(tjs_char ch) {
+const tTVPPrerenderedCharacterItem *tTVPPrerenderedFont::Find(tTVPCharCode ch) {
     // search through ChIndex
     tjs_uint s = 0;
     tjs_uint e = IndexCount;

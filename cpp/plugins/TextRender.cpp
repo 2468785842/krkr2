@@ -371,6 +371,8 @@ private:
     int m_autoIndent = 0;
     bool m_overflow = false;
     bool m_isBeginningOfLine = true;
+    // 逐码元读入时先缓存高位代理，等低位代理到达再合成一个码点。
+    tTVPCharCode m_pendingHighSurrogate = 0;
 
     bool m_vertical = false;
 
@@ -383,6 +385,8 @@ private:
     uint32_t m_mode = 0;
 
     void pushCharacter(tjs_char ch);
+    void pushCodePoint(tTVPCharCode ch);
+    void flushPendingHighSurrogate();
     void pushGraphicalCharacter(ttstr const &graph);
     void performLinebreak();
     void flush(bool force = false);
@@ -452,6 +456,7 @@ static void read_integer(tTJSString const &str, size_t &i, int &value) {
 bool TextRenderBase::render(tTJSString text, int autoIndent, int diff, int all,
                             bool same) {
 
+    m_pendingHighSurrogate = 0;
     auto const len = text.GetLen();
 
     for(size_t i = 0; i < len; ++i) {
@@ -833,6 +838,8 @@ bool TextRenderBase::render(tTJSString text, int autoIndent, int diff, int all,
         }
     }
 
+    flushPendingHighSurrogate();
+
     if(m_y > m_boxHeight) {
         m_overflow = true;
         set_renderOver(true);
@@ -855,21 +862,53 @@ void TextRenderBase::pushGraphicalCharacter(ttstr const &graph) {
     // TODO: implement graphical characters
 }
 
-static bool findchInChars(const tjs_char *chz, tjs_char ch) {
+static bool findchInChars(const tjs_char *chz, tTVPCharCode ch) {
     for(int i = 0; chz[i] != L'\0'; i++) {
-        if(chz[i] == ch) {
+        if(static_cast<tTVPCharCode>(chz[i]) == ch) {
             return true;
         }
     }
     return false;
 }
 
-void TextRenderBase::pushCharacter(tjs_char ch) {
-    if((0xD800 <= ch && ch <= 0xDBFF) /* upper surrogate-pair */
-       || (0xDC00 <= ch && ch <= 0xDFFF) /* lower surrogate-pair */) {
-        TVPThrowExceptionMessage(TJS_W("unexpected character: surrogate pair"));
-    }
+static ttstr charCodeToTtstr(tTVPCharCode ch) {
+    if(ch <= 0xffff)
+        return ttstr(static_cast<tjs_char>(ch));
+    const tjs_char pair[3] = {
+        static_cast<tjs_char>(0xd800 + ((ch - 0x10000) >> 10)),
+        static_cast<tjs_char>(0xdc00 + ((ch - 0x10000) & 0x3ff)),
+        0,
+    };
+    return ttstr(pair);
+}
 
+void TextRenderBase::flushPendingHighSurrogate() {
+    if(!m_pendingHighSurrogate)
+        return;
+    const tTVPCharCode ch = m_pendingHighSurrogate;
+    m_pendingHighSurrogate = 0;
+    pushCodePoint(ch);
+}
+
+void TextRenderBase::pushCharacter(tjs_char ch) {
+    // 读入按 16 位码元，排版与字形按码点：代理对在这里合并，补充平面字符
+    // 因此只占一个字宽、只生成一次字形。
+    if(ch >= 0xdc00 && ch <= 0xdfff && m_pendingHighSurrogate) {
+        const tTVPCharCode code =
+            0x10000 + ((m_pendingHighSurrogate - 0xd800) << 10) + (ch - 0xdc00);
+        m_pendingHighSurrogate = 0;
+        pushCodePoint(code);
+        return;
+    }
+    flushPendingHighSurrogate();
+    if(ch >= 0xd800 && ch <= 0xdbff) {
+        m_pendingHighSurrogate = ch;
+        return;
+    }
+    pushCodePoint(ch);
+}
+
+void TextRenderBase::pushCodePoint(tTVPCharCode ch) {
     auto isLeadingChar = findchInChars(m_options.leading, ch);
     auto isFollowingChar = findchInChars(m_options.following, ch);
     auto isIndent = findchInChars(m_options.begin, ch);
@@ -909,7 +948,7 @@ void TextRenderBase::pushCharacter(tjs_char ch) {
         m_state.chColor,
         (m_state.edge ? m_state.edgeColor : 0),
         (m_state.shadow ? m_state.shadowColor : 0),
-        (ttstr() + ch),
+        charCodeToTtstr(ch),
     };
 
     m_buffer.push_back(std::move(info));
