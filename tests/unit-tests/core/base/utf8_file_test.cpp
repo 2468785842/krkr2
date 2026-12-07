@@ -43,7 +43,7 @@ namespace {
 
 } // namespace
 
-TEST_CASE("UTF-8 路径可创建并读回文件") {
+TEST_CASE("UTF-8 path creates and reads back a file") {
     const Utf8TempDir dir;
     const std::string file = dir.u8() + u8"/脚本-テスト.txt";
 
@@ -60,7 +60,7 @@ TEST_CASE("UTF-8 路径可创建并读回文件") {
     REQUIRE(readAll(file) == payload);
 }
 
-TEST_CASE("UTF-8 路径可删除文件与空目录") {
+TEST_CASE("UTF-8 path removes files and empty directories") {
     const Utf8TempDir dir;
     const std::string file = dir.u8() + u8"/待删- файл.bin";
 
@@ -79,7 +79,7 @@ TEST_CASE("UTF-8 路径可删除文件与空目录") {
     REQUIRE_FALSE(std::filesystem::exists(std::filesystem::u8path(subdir)));
 }
 
-TEST_CASE("不存在的 UTF-8 路径打开失败但不崩") {
+TEST_CASE("missing UTF-8 path fails to open without crashing") {
     const Utf8TempDir dir;
     const std::string file = dir.u8() + u8"/不存在.txt";
     REQUIRE(TVPOpenUtf8File(file.c_str(), "rb") == nullptr);

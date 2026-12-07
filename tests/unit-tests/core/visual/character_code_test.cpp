@@ -15,7 +15,7 @@ namespace {
 
 } // namespace
 
-TEST_CASE("BMP 字符按单码元读取") {
+TEST_CASE("BMP characters read as a single code unit") {
     const std::u16string_view text = u"あA1";
     std::size_t offset = 0;
     REQUIRE(readOne(text, offset) == 0x3042);
@@ -24,14 +24,14 @@ TEST_CASE("BMP 字符按单码元读取") {
     REQUIRE(offset == text.size());
 }
 
-TEST_CASE("代理对合并成一个补充平面码点") {
+TEST_CASE("surrogate pair merges into one supplementary code point") {
     const std::u16string_view text = u"😀"; // U+1F600
     std::size_t offset = 0;
     REQUIRE(readOne(text, offset) == 0x1f600);
     REQUIRE(offset == 2);
 }
 
-TEST_CASE("孤立代理按原值返回且不越界读取") {
+TEST_CASE("lone surrogate returns its own value without reading past the end") {
     // C++ 字面量不能直接写代理码点，这里显式构造 UTF-16 串。
     std::u16string high(1, static_cast<char16_t>(0xd83d));
     const std::u16string_view highView(high);
@@ -56,7 +56,7 @@ TEST_CASE("孤立代理按原值返回且不越界读取") {
     REQUIRE(offset == 2);
 }
 
-TEST_CASE("混合文本按码点计数与按码元计数不同") {
+TEST_CASE("mixed text counts by code point differently from code units") {
     const std::u16string_view text = u"a😀b";
     std::vector<tTVPCharCode> codes;
     std::size_t offset = 0;
