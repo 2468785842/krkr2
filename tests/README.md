@@ -58,7 +58,7 @@ krkr2_add_catch2_tests(config_manager_tests
 | scope | 测试目录 | 用例数 |
 |---|---|---|
 | `full`（默认） | 全部目录 + `archive/libarchive`（仅应用构建） | 217 |
-| `platform` | `core/event`、`core/input`、`core/visual`（应用构建另加 `core/environ/launch`） | 52 |
+| `platform` | `core/event`、`core/input`、`core/visual`（应用构建另加 `core/environ/launch`） | 56 |
 | `config` | `core/environ/config_manager`、`core/environ/resources` | 22 |
 | `launch` | `core/environ/launch` | 11 |
 | `imageops` | `core/imageops` | 7（加 `KRKR2_IMAGEOPS_OPENCV_REFERENCE` 后另 16 项） |

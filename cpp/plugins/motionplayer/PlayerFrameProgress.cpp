@@ -825,9 +825,9 @@ namespace motion {
 
             const double unit = random();
             const bool wasBlinking = _eyeBlinkStates[i].blinking;
-            const bool changed = detail::advanceEyeBlink(
-                binding.blink, _eyeBlinkStates[i], _frameTickCount, unit,
-                value);
+            const bool changed =
+                detail::advanceEyeBlink(binding.blink, _eyeBlinkStates[i],
+                                        _frameTickCount, unit, value);
             if(!wasBlinking && _eyeBlinkStates[i].blinking) {
                 G_PluginLog.debug("eye blink: label={} tick={:.2f}",
                                   binding.label, _frameTickCount);

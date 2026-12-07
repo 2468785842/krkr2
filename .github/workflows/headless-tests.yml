@@ -44,7 +44,7 @@ jobs:
       - name: Build and test platform contracts
         shell: bash
         run: |
-          cmake --build out/platform --target input_state_tests frame_hook_tests texture_presentation_tests main_thread_message_tests --parallel 4
+          cmake --build out/platform --target input_state_tests frame_hook_tests texture_presentation_tests main_thread_message_tests character_code_tests --parallel 4
           ctest --test-dir out/platform -N
           ctest --test-dir out/platform --output-on-failure --no-tests=error
       - uses: actions/upload-artifact@v4
