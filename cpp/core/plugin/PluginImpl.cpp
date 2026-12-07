@@ -58,11 +58,8 @@ ttstr TVPGetPluginModuleId(const ttstr &_name) {
     name.ToLowerCase();
 
     static const tjs_char *const kSuffixes[] = {
-        TJS_W(".dll.so"),
-        TJS_W(".dll.tpm"),
         TJS_W(".tpm"),
         TJS_W(".dll"),
-        TJS_W(".so"),
     };
     for(const tjs_char *suffix : kSuffixes) {
         const size_t suffixlen = TJS_strlen(suffix);
