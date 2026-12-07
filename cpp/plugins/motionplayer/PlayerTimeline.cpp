@@ -31,8 +31,7 @@ namespace motion {
             syncTime = std::max(syncTime, clip->totalFrames);
         }
         G_PluginLog.debug(
-            "Player::skipToSync(): seeking timelines to syncTime={:.3f} "
-            "(参考 sdl3 getSyncTime；libkrkr2.so 可能不同)",
+            "Player::skipToSync(): seeking timelines to syncTime={:.3f} ",
             syncTime);
 
         for(auto &[_, state] : _runtime->timelines) {
@@ -219,12 +218,11 @@ namespace motion {
             return;
         }
 
-        // Aligned to libkrkr2.so Player_playTimeline (0x672F70):
-        // parallel flag first clears the playing-timeline list.
-        if((flags & 1) != 0) {
-            stopTimeline(TJS_W(""));
-        }
-
+        // flags only records how the timeline was started.  The reference
+        // player ignores it for playback (krkrsdl3 emoteplayerclass.cpp:731)
+        // and KAG passes TimelinePlayFlagParallel=1 on every call
+        // (system/AffineSourceMotion.tjs); clearing the list here stopped the
+        // previous timeline on each call and left a single one running.
         if(!label.IsEmpty()) {
             if(std::find(_runtime->playingTimelineLabels.begin(),
                          _runtime->playingTimelineLabels.end(),

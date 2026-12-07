@@ -824,8 +824,15 @@ namespace motion {
             }
 
             const double unit = random();
-            if(!detail::advanceEyeBlink(binding.blink, _eyeBlinkStates[i],
-                                        _frameTickCount, unit, value)) {
+            const bool wasBlinking = _eyeBlinkStates[i].blinking;
+            const bool changed = detail::advanceEyeBlink(
+                binding.blink, _eyeBlinkStates[i], _frameTickCount, unit,
+                value);
+            if(!wasBlinking && _eyeBlinkStates[i].blinking) {
+                G_PluginLog.debug("eye blink: label={} tick={:.2f}",
+                                  binding.label, _frameTickCount);
+            }
+            if(!changed) {
                 continue;
             }
             _variableValues[binding.label] = value;
@@ -1052,10 +1059,43 @@ namespace motion {
         if(_speed && dtFrames > 0.0) {
             _frameLoopTime += dtFrames;
             _loopTime += dtFrames;
+            _frameTickCount += dtFrames;
             preProgressPlayingTimelinesLike_0x671764(dtFrames, nullptr);
+
+            // Same bucketed controller stepping as frameProgress(): timeline
+            // controls and setVariable() transitions live in these buckets and
+            // the emote branch used to skip them, so every transition stayed on
+            // its first value.
+            double remainingControllerStep = dtFrames;
+            const auto stepControllerBucket = [this](auto &bucket,
+                                                     double controllerDt) {
+                for(auto &[label, state] : bucket) {
+                    double steppedValue = state.currentValue;
+                    const bool stillAnimating = stepQueuedAnimatorLike_0x67D01C(
+                        state, controllerDt, steppedValue);
+                    writeEvalResultValueLike_0x6C4668(label, steppedValue);
+                    if(stillAnimating) {
+                        _emoteDirty = true;
+                    }
+                }
+            };
+            while(remainingControllerStep > 0.0) {
+                const double controllerDt =
+                    std::min(remainingControllerStep, 1.1);
+                stepControllerBucket(_type4ControllerAnimators, controllerDt);
+                stepControllerBucket(_type5ControllerAnimators, controllerDt);
+                stepControllerBucket(_type6ControllerAnimators, controllerDt);
+                stepControllerBucket(_type8ControllerAnimators, controllerDt);
+                stepControllerBucket(_type7ControllerAnimators, controllerDt);
+                refreshFixedControllerEvalOutputsLike_0x67D01C();
+                remainingControllerStep -= controllerDt;
+            }
         }
         // progress(0) 也须 face_talk→talk 与 clamp；否则口型 parameter 不刷新。
         applyEvalResultPostProcessLike_0x67CC9C();
+        // Blink rewrites the eye variables, so parameters must be re-synced
+        // before the layer evaluation below.
+        applyEyeBlink();
         syncParameterEntriesFromVariablesLike_sdl3();
 
         if(_queuing) {
