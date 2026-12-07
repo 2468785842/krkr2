@@ -50,6 +50,26 @@ KrKr2 是 C++17 的跨平台吉里吉里运行环境。项目概览见[中文 RE
 真实游戏调试走无头协议：`python tools/game-smoke/core/run_game.py <game-id> --source <安装目录>`，
 不要对原始安装目录启动，也不要截桌面点坐标。
 
+## 隐私约束（提交前必检）
+
+提交进仓库的任何文件——代码、测试、用例、文档、note、报告、配置——**不得包含**下列内容：
+
+| 禁止 | 替代写法 |
+|---|---|
+| 用户名或用户主目录：`C:\Users\<名>`、`/Users/<名>`、`/home/<名>` | `<GAME_ROOT>`、`<TOOLS_ROOT>`、`<REF_ROOT>` |
+| 含用户名的项目路径：`...\Users\<名>\VSCodeProjects\...`、`CLionProjects`、`source\repos` | 相对仓库根的路径 |
+| 会话/worktree 标识：`.agents/worktrees/<id>`、`dsh-<hex>` | `out/` 已忽略，不要写进用例 |
+| 游戏安装目录与可还原的游戏名、可执行文件名 | `<GAME>`、`<SCENE>`、`<GAME_ROOT>` |
+
+规则：
+
+- 用例与脚本的机器差异一律在**运行时传参**（例：`diff.py --game-root`、`run_game.py --source`），
+  不写死本机绝对路径；JSON 用例里的 `{game_root}` 占位符由运行器展开。
+- note 与报告记录事实时可直接写路径结构，但用户名段必须替换为 `<...>` 占位符。
+- 提交前自查：`git grep -in -E '(users[\\/][^\\/]+|[a-z]:\\\\|/home/|/Users/)'`，
+  逐条确认无真实用户名；`tests/python/game-smoke/test_trace_tools.py` 的用例断言会拦住已污染的 case。
+- 已进入历史的泄露按"改写历史 + 强推"处理需单独评估影响面，不能只改工作树就当作已修复。
+
 ## 构建与验证
 
 设置 `VCPKG_ROOT`，Windows 使用 MSVC x64 开发环境和 PATH 内的 win_bison。
