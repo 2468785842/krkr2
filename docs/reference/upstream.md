@@ -14,6 +14,28 @@
 本地历史资料另见 [Core 模块解耦](../../.agents/notes/archived/architecture/2026-06-09-core-module-decoupling.md) 和 [Rust 文档](../../.agents/notes/archived/architecture/2026-11-03-rust-overview.md)。
 前者部分事实已被后续实现更新，例如 XP3 工具已使用工具专用 CreateStream 和共享归档基础层，见 [当前架构](../architecture.md)。
 
+## AetherKrkr（仅行为参考，不复制代码）
+
+[AetherKiri/AetherKrkr](https://github.com/AetherKiri/AetherKrkr) 是 AetherKiri 主仓
+拆出的 krkr2 运行时，含 `plugins/motionplayer/`（`EmotePlayer.cpp`、`PlayerCore.cpp`、
+`PlayerRender.cpp`、`PlayerUpdateLayers.cpp` 等）。
+
+- **许可：GPL-3.0-or-later**，与本仓库 KiriKiri 系 BSD 许可不兼容。**只作行为参考**：
+  读其矩阵/时间线/渲染链路的处理方式，不复制代码、不搬运文件。
+- **不可整目录替换**：该插件由 AetherKiri 主仓以 submodule 消费，依赖宿主提供的
+  `KRKR2_ENGINE_ABI_INCLUDE_DIR`、`engine_gpu_bridge.h` 等 ABI 头与 Godot 渲染桥，
+  构建目标不是独立 DLL。
+- 参考检出：`out/thirdparty/AetherKrkr`（`out/` 已忽略），提交 `3797c56`（2026-11-30）。
+
+已读并对齐的行为（结论记在本仓库实现与 note，未贴其代码）：
+
+| 主题 | 参考位置 | 结论 |
+|---|---|---|
+| `setDrawAffineTranslateMatrix` | `PlayerQuery.cpp:1864-1940` | 原样存矩阵（不取逆），矩阵变化时失效已缓存渲染项并重算顶点 |
+| 顶点变换 | `PlayerUpdateLayers.cpp:4563-4568` | 顶点统一按 `dam × p + t` 变换后写入 `paintBox` |
+| 子 Player 传矩阵 | `PlayerUpdateLayers.cpp:2143-2146, 3976-3977` | 父 Player 的 `drawAffineMatrix` 原样下发给子 Player |
+| 相机偏移 | `PlayerUpdateLayers.cpp:1924-1929` | 相机 delta 也用 `dam` 变换后取整 |
+
 ## 平台库原始资料
 
 - [SDL3 文档](https://wiki.libsdl.org/SDL3/FrontPage)：平台窗口/输入及媒体 API，查具体平台支持和生命周期约定。
