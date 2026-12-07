@@ -129,6 +129,21 @@ Cocos 的 IME delegate 由游戏窗口共享。非活动窗口的模式变化只
 当前适配器仍将 `imDisable`/`imClose` 都映射为关闭，语言模式映射为开启；
 这不等于实现了 Windows IMM 的语言转换模式或真实 IME 组合/候选界面。
 
+## 输入法（IME）与 SDL3 宿主
+
+当前构建的 IME 链路：`Window.imeMode`（默认模式）与 `Layer.imeMode`（聚焦图层）经
+`DrawDevice` 到 `SdlHost`，映射为 `SDL_StartTextInput`/`SDL_StopTextInput` 与
+`SDL_SetTextInputArea`。`imDisable`/`imClose` 关闭，其余具体模式一律开启，`imDontCare`
+不改变当前状态。SDL3 没有语言/假名转换模式的接口，`imHira`/`imKatakana` 这类细粒度值
+只能降级为开/关，不恢复 Windows IMM 的转换模式。
+
+输入框位置来自 `Layer.useAttention`/`attentionLeft`/`attentionTop`，经 `SetAttentionPoint`
+换算成窗口坐标交给 `SDL_SetTextInputArea`，IME 候选窗因此贴住光标。
+
+组串（preedit）在 Windows 由 IME 自己绘制；`SDL_EVENT_TEXT_EDITING` 目前只记录到 engine
+日志，引擎不渲染组串，所以需要宿主自绘组串的平台（如 Wayland）看不到预编辑文本，这是
+已知缺口而不是配置问题。文本输入开关状态变化同样记入 engine 日志，用于排查"输入法不出字"。
+
 ## 适配边界与验证
 
 Cocos 仍承担键码转换、OS/窗口坐标与 DPI、IME、触摸判定及 TJS 事件排队；

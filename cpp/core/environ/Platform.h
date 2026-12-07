@@ -40,9 +40,6 @@ bool TVPDeleteFile(const std::string &filename);
 bool TVPRenameFile(const std::string &from, const std::string &to);
 bool TVPCopyFile(const std::string &from, const std::string &to);
 
-void TVPShowIME(int x, int y, int w, int h);
-void TVPHideIME();
-
 void TVPRelinquishCPU();
 void TVPPrintLog(const char *str);
 

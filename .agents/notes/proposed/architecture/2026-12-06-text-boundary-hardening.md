@@ -127,18 +127,31 @@ IME 缺失。内部全面 UTF-8 的取舍见[编码审计](2026-12-06-utf8-inter
 `drawText("😀𠀋")` 不再报错，`font.getTextWidth` 给出 emoji=32、SIP=32、あ=32、
 A=16、ああ=64，即补充平面字符按一个字计宽。
 
-## 阶段 4b 要点
+## 阶段 4b（部分实施）
 
 已有：`tTVPImeMode` 管线（`WindowImpl.cpp` → `DrawDevice.cpp` → `SdlHost.cpp`）接到
-`SDL_StartTextInput`/`StopTextInput`，输入区也已接。缺的是组串：`SDL_EVENT_TEXT_EDITING`
-未处理，Linux/macOS 无可见预编辑；`TVPShowIME`/`TVPHideIME` 是空实现且无调用者。
+`SDL_StartTextInput`/`StopTextInput`，输入区经 `SetAttentionPoint` 接
+`SDL_SetTextInputArea`，脚本侧 `Window.imeMode`/`Layer.imeMode` 与 `im*` 常量都在。
+
+本次做了两件不改变行为的事：
+
+- `SdlHost` 处理 `SDL_EVENT_TEXT_EDITING`，把组串区间与文本记入 engine 日志；
+  文本输入开关状态变化也记一条（含 `imeMode` 数值）。这两条只是可观测性，
+  引擎仍然不渲染组串。
+- 删除 `TVPShowIME`/`TVPHideIME`：只有声明与 Windows 空实现，全仓无调用者，
+  与 `SetAttentionPoint` 的现行路径重复。
+
+剩余缺口（需要产品决定，不是修 bug）：组串渲染。Windows 由 IME 自绘，Wayland 一类
+平台要求宿主自绘，引擎没有对应 UI 通道；细粒度模式（`imHira` 等）在 SDL3 只能降级为开关。
 
 ## 未验证
 
 - 阶段 2 的写盘路径（`_fileopen` 解包落盘、7z 落盘、控制台日志文件）只有编译与 helper
   单测覆盖，没有跑过真实的"解包到中文目录"流程；`TVPSaveStreamToFile` 目前无调用者，
   `TVPRemoveFile` 只被 `UtilStreams.cpp` 的解包流程调用。
-- 阶段 4b（IME 组串）尚未开始，无实现或测量。
+- 阶段 4b 只加了日志与死代码清理，没有做组串渲染；IME 的运行时验收需要交互式桌面与
+  真实输入法，本次未做。窗口模式自动化也受阻：脚本自建 `Window` 后 `System.exit()` 不会
+  结束进程（去掉 IME 调用的对照脚本同样挂住），所以窗口路径只能手工验证。
 - 阶段 3 的 `TextRender` 只做了代码级修改：该插件在本机构建里未注册
   （`new TextRenderBase()` 报 member not exist），端到端只覆盖 `drawText` 与字宽测量。
 - 剪贴板只在 Windows 上验证；Linux/macOS 走 SDL3 同一实现但未实跑，Android 的 SDL 剪贴板

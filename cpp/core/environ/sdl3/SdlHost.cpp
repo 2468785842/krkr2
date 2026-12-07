@@ -1165,6 +1165,16 @@ namespace krkr::sdl {
                                     OnKeyPress(unit, 0, false, false);
                         }
                         break;
+                    case SDL_EVENT_TEXT_EDITING:
+                        // 组串在 Windows 由 IME 自绘，Wayland 需要宿主渲染。
+                        // 这里只记录状态，便于排查"输入法不出字"。
+                        if(event.edit.windowID == id && GetWindowActive()) {
+                            G_EngineLog.debug(
+                                "IME composition [{}..{}] {}", event.edit.start,
+                                event.edit.start + event.edit.length,
+                                event.edit.text ? event.edit.text : "");
+                        }
+                        break;
                     case SDL_EVENT_WINDOW_MOUSE_LEAVE:
                         if(event.window.windowID == id && !PointerHeld())
                             UpdatePointerInside(false);
@@ -1305,6 +1315,9 @@ namespace krkr::sdl {
                 if(requested != SDL_TextInputActive(window.get())) {
                     check(requested ? SDL_StartTextInput(window.get())
                                     : SDL_StopTextInput(window.get()));
+                    G_EngineLog.debug("IME text input {} (mode={})",
+                                      requested ? "on" : "off",
+                                      static_cast<int>(imeMode));
                 }
                 if(requested)
                     UpdateAttentionPoint();

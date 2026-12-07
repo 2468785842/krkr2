@@ -325,8 +325,6 @@ bool TVPRenameFile(const std::string &from, const std::string &to) {
 }
 
 void TVPProcessInputEvents() {}
-void TVPShowIME(int x, int y, int w, int h) {}
-void TVPHideIME() {}
 
 void TVPRelinquishCPU() { Sleep(0); }
 
