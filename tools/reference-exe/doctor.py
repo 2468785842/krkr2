@@ -46,7 +46,10 @@ def main() -> int:
     if missing and any(label == "Ghidra" for label, _ in missing) and ghidra_dir:
         candidate = Path(ghidra_dir) / "support" / "analyzeHeadless"
         if candidate.exists():
-            results[-1]["found"] = str(candidate)
+            for item in results:
+                if item["check"] == "Ghidra":
+                    item["found"] = str(candidate)
+                    break
             missing = [m for m in missing if m[0] != "Ghidra"]
 
     if "--json" in sys.argv:

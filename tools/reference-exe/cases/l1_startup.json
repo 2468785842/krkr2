@@ -10,10 +10,7 @@
     "order": "strict",
     "normalize": {
       "strip_prefixes": [
-        "file://./d/users/lidon/vscodeprojects/krkr2/.agents/worktrees/dsh-1e942347-3332/out/game-copy/",
-        "d:\\users\\lidon\\vscodeprojects\\krkr2\\.agents\\worktrees\\dsh-1e942347-3332\\out\\game-copy\\",
-        "file://./d/users/lidon/vscodeprojects/krkr2/games-local/sabbat-loose/",
-        "file://./d/users/lidon/vscodeprojects/krkr2/out/sabbat-extract-1/",
+        "{game_root}/",
         "archive://data.xp3/"
       ],
       "lowercase": true,

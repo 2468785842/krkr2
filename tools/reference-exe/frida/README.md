@@ -453,7 +453,7 @@ ncbind 的 `FuncCall`，或改从 TJS 侧驱动同一方法并比较返回值（
 ```sh
 # 候选：一次会话跑完整份语料
 python tools/reference-exe/frida/rpc.py --game out/sabbat-extract-1 \
-  --eval-file tools/reference-exe/frida/cases/tjs_expr_core.json \
+  --eval-file tools/reference-exe/cases/tjs_expr_core.json \
   --eval-out out/tjs_candidate.jsonl --frames 120
 
 # 原版：probe_eval 一次性跑完（--eval 逐条传）
@@ -468,7 +468,7 @@ python tools/reference-exe/frida/tjsdiff.py --original out/tjs_original.jsonl \
   --candidate out/tjs_candidate.jsonl --out out/tjs_diff.json
 ```
 
-语料见 [cases/tjs_expr_core.json](cases/tjs_expr_core.json)：30 条，覆盖类型转换、
+语料见 [tjs_expr_core.json](../cases/tjs_expr_core.json)：30 条，覆盖类型转换、
 void 运算与比较、数组/字符串越界、比较运算符的类型提升。
 
 结果：**compared=30, differences=0, transport_only=2**。
@@ -516,7 +516,7 @@ krkr2 侧用 headless RPC（`--rpc=stdio`）：`step N` → `screenshot path=...
 目标：把原版引擎的**存储访问序**当作 oracle，与自制运行时的同一层轨迹比对。
 只比 `storage_open`，不比像素/时序，所以不需要点击、不需要固定随机种子。
 
-- 用例规则：[cases/l1_startup.json](cases/l1_startup.json)（事件名、前缀剥离、去重、顺序要求）
+- 用例规则：[l1_startup.json](../cases/l1_startup.json)（事件名、前缀剥离、去重、顺序要求）
 - 差分脚本：[diff.py](diff.py)（`--original` / `--candidate` / `--case` / `--out`，
   退出码 0=一致、1=有差异、2=输入不可用）
 - 原版侧取数：`--script m1_storage.js`（`TVPCreateIStream` / `TVPCreateTextStreamForRead`）
@@ -531,7 +531,7 @@ python tools/reference-exe/frida/run.py --exe out/game-copy/サノバウィッ�
 
 # 2) 自制运行时跑同一段，输出同 schema 的 JSONL，然后比
 python tools/reference-exe/frida/diff.py \
-  --case tools/reference-exe/frida/cases/l1_startup.json \
+  --case tools/reference-exe/cases/l1_startup.json \
   --original out/l1_original.jsonl --candidate out/l1_candidate.jsonl \
   --out out/l1_diff.json
 ```

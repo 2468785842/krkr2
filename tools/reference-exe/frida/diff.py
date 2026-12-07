@@ -8,7 +8,7 @@ entries (the original emits each open twice: plugin wrapper + implementation).
 
     python tools/reference-exe/frida/diff.py \
         --original out/l1_original.jsonl --candidate out/l1_candidate.jsonl \
-        --case tools/reference-exe/frida/cases/l1_startup.json --out out/l1_diff.json
+        --case tools/reference-exe/cases/l1_startup.json --out out/l1_diff.json
 
 Exit code: 0 = identical, 1 = differences, 2 = unusable input.
 """
@@ -37,10 +37,49 @@ def load_events(path: Path) -> list[dict]:
     return events
 
 
-def collect(events: list[dict], event_name: str, rule: dict) -> list[str]:
+def game_root_variants(root: str) -> list[str]:
+    """Paths the original and candidate report for one game copy.
+
+    The original emits storage names as `file://./d/...` style local URLs while
+    the candidate uses plain paths, so a single `--game-root` has to expand into
+    every spelling either side may use.
+    """
+    if not root:
+        return []
+    raw = root.replace("\\", "/").rstrip("/")
+    out = [raw, raw.lower()]
+    # D:/dir -> file://./d/dir and the backslash form the original prints.
+    if len(raw) > 1 and raw[1] == ":":
+        drive = raw[0].lower()
+        rest = raw[2:].lstrip("/")
+        out.append(f"file://./{drive}/{rest}")
+        out.append(f"file://./{drive}/{rest}".lower())
+    seen: list[str] = []
+    for item in out:
+        if item and item not in seen:
+            seen.append(item)
+    return seen
+
+
+def expand_prefixes(prefixes: list[str], roots: list[str]) -> list[str]:
+    """Replace `{game_root}` with every spelling of each supplied game root."""
+    expanded: list[str] = []
+    for prefix in prefixes:
+        if "{game_root}" in prefix:
+            for root in roots:
+                for variant in game_root_variants(root):
+                    expanded.append(prefix.replace("{game_root}", variant))
+        else:
+            expanded.append(prefix)
+    return expanded
+
+
+def collect(events: list[dict], event_name: str, rule: dict,
+            roots: list[str] | None = None) -> list[str]:
     """Names in order, truncated at the configured stop event."""
     norm = rule.get("normalize") or {}
     strip = [p.lower() for p in norm.get("strip_prefixes", rule.get("strip_prefixes", []))]
+    strip = [p.lower() for p in expand_prefixes(strip, roots or [])]
     drops = [p.lower() for p in norm.get("drop_patterns", rule.get("drop_patterns", []))]
     lower = norm.get("lowercase", rule.get("lowercase", True))
     dedupe = norm.get("dedupe_consecutive", rule.get("dedupe_consecutive", True))

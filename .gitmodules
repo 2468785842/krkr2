@@ -1,3 +1,6 @@
 [submodule "external/Ciallang"]
 	path = external/Ciallang
 	url = https://github.com/2468785842/Ciallang.git
+[submodule "external/krkrz"]
+	path = external/krkrz
+	url = https://github.com/krkrz/krkrz.git

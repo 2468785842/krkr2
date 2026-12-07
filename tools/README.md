@@ -10,7 +10,7 @@
 | [game-smoke](game-smoke/README.md) | 对自身黄金输出的回归：生成脚本、真实游戏副本、原生窗口探针 | 长期 | 桌面 + Android 独立构建 | `krkr2`、Python 3.11+；真实游戏另需安装目录（`run_game.py --source`） |
 | [migration](migration/README.md) | 新旧脚本后端对照（TJS2 ↔ Ciallang） | 临时，随 `cpp/core/tjs2/` 删除 | 桌面 | 含 Ciallang 后端的一个构建 + 隔离副本 |
 | [psbfile](psbfile/README.md) | PSB 合成夹具生成与 TJS 接口冒烟 | 长期 | 需显示服务的桌面 | `krkr2`（内建 `psbfile`/`layerExDraw`）；`--generate` 只需 Python 3.11+ |
-| [reference-exe](reference-exe/README.md) | 用原版 exe 观察真实行为，给自制运行时对照 | 长期（每次对照任务复用） | 仅 Windows | 虚拟机 + x32dbg/x64dbg + Ghidra + 桌面控制 MCP |
+| [reference-exe](reference-exe/README.md) | 用原版 exe 观察真实行为，给自制运行时对照 | 长期（每次对照任务复用） | 仅 Windows | Frida + Python；调试器与 Ghidra 按需，见 `doctor.py` |
 | [trace](trace/README.md) | 观测与对拍：无头协议探针、确定性、双引擎帧与执行轨迹比较 | 长期 | 桌面三平台 | `krkr2`；对拍需两个后端 |
 | [xp3](xp3/README.md) | XP3 归档检查与解包 | 长期 | 全平台 | CMake/Ninja 或现成二进制 |
 
@@ -19,7 +19,7 @@
 | 基准来源 | 目录 | 判定 |
 |---|---|---|
 | 新旧后端对比 | `migration/` | 结论依赖两个后端同时存在，故设删除条件 |
-| 原版 exe 对照 | `reference-exe/` | 需要商业 exe 与主机级输入注入，只在虚拟机内用 |
+| 原版 exe 对照 | `reference-exe/` | 需要商业 exe 与主机级输入注入，不进 CI，只用游戏副本 |
 | 自身黄金输出回归 | `game-smoke/` · `psbfile/` | 不依赖外部实现，可用生成脚本复现 |
 
 跨类工具（如一致性测试集）先登记在 `.agents/notes/proposed/` 再决定归属，不直接塞进某个目录。

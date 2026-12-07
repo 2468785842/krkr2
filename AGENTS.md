@@ -44,7 +44,8 @@ KrKr2 是 C++17 的跨平台吉里吉里运行环境。项目概览见[中文 RE
 - [krkr-game-debug](.agents/skills/krkr-game-debug/SKILL.md)：隔离游戏插装、截图交互、异常栈和兼容边界。
 
 技能正文保存在仓库；是否自动发现由当前宿主决定，未发现时直接按上述路径读取。
-对照原版 exe 的任务才读 `tools/reference-exe/README.md`；该目录工具需在虚拟机内使用，默认不要运行。
+对照原版 exe 的任务才读 `tools/reference-exe/README.md`；该目录工具不参与 CI 与日常开发，
+只用游戏副本、原目录只读。布局与签名从 `external/krkrz`（git submodule）读取，不手填、不靠逆向反推。
 日志、截图、dump、临时脚本放在忽略的 `out/`，notes 保留必要摘要和定位信息。
 真实游戏调试走无头协议：`python tools/game-smoke/core/run_game.py <game-id> --source <安装目录>`，
 不要对原始安装目录启动，也不要截桌面点坐标。
