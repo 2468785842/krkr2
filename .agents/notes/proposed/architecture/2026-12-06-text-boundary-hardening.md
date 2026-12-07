@@ -144,6 +144,14 @@ A=16、ああ=64，即补充平面字符按一个字计宽。
 剩余缺口（需要产品决定，不是修 bug）：组串渲染。Windows 由 IME 自绘，Wayland 一类
 平台要求宿主自绘，引擎没有对应 UI 通道；细粒度模式（`imHira` 等）在 SDL3 只能降级为开关。
 
+## 端到端回归
+
+`python tools/game-smoke/core/run_game.py sabbat --source games-local/sabbat --fresh
+--output-dir out/smoke-utf8-sabbat`：22 步全部通过（`passed=True`，`failed=0`），
+检查点 region 哈希 `f3324e5cc24295d96046ad44bc41abd3404e98b0101243e110f5bada345b10b1`
+与 `steps.json` 期望一致，帧哈希 `2786980743623322070` 与 2026-12-06 记录相同。
+说明转换器、路径、码点与剪贴板这一批改动没有改变该游戏的可观察行为。
+
 ## 未验证
 
 - 阶段 2 的写盘路径（`_fileopen` 解包落盘、7z 落盘、控制台日志文件）只有编译与 helper
