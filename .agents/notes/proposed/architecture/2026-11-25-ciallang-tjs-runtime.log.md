@@ -438,11 +438,11 @@ C++ 本轮修改范围经 `/usr/local/bin/clang-format` **20.1.0** 格式化；
 
 Python 使用 `/opt/homebrew/bin/python3.13`（系统 python3 缺 `hashlib.file_digest`，
 #20 只留下准备失败目录，未作为运行证据）。#21–25 均由 `game_smoke.py prepare`
-从 `/Users/lidong/Documents/tslm` 准备全新副本；未改原始游戏、XP3、游戏脚本或存档。
+从 `<GAME_ROOT>/tslm` 准备全新副本；未改原始游戏、XP3、游戏脚本或存档。
 #22–24 为临时 VM 轨迹版，只用于定位；#25 已删除全部临时轨迹，用最终 Debug app：
 
 ```sh
-/opt/homebrew/bin/python3.13 tools/game-smoke/core/game_smoke.py prepare /Users/lidong/Documents/tslm out/game-smoke/macos-ciallang-25
+/opt/homebrew/bin/python3.13 tools/game-smoke/core/game_smoke.py prepare <GAME_ROOT>/tslm out/game-smoke/macos-ciallang-25
 /opt/homebrew/bin/python3.13 tools/game-smoke/core/game_smoke.py run out/macos/ciallang/bin/krkr2/krkr2.app/Contents/MacOS/krkr2 out/game-smoke/macos-ciallang-25 --seconds 30 --launch-style game
 ```
 

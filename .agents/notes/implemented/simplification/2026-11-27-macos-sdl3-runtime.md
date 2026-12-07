@@ -75,7 +75,7 @@ Release 使用 `MacOS Release Config/Build`，关闭测试和工具，复用本�
 
 ### 真实游戏与系统输入
 
-原游戏 `/Users/lidong/Documents/tslm` 保持原样，独立副本位于 `out/game-smoke/`。
+原游戏（`<GAME_ROOT>/tslm`）保持原样，独立副本位于 `out/game-smoke/`。
 `macos-tslm-02` 在聊天中断时终止，只有标题截图/心跳，未形成最终报告。
 `macos-tslm-03` 用 `game_smoke.py prepare/run --seconds 25 --launch-style game --probe-engine-args`：
 48 次状态样本、KAG 标题、持续心跳和中文/空/重复 CLI 参数均通过。

@@ -5,7 +5,7 @@
 ## 结论：本作根本不用 mesh/bp 路径（2026-12-02 21:10）
 
 用 FreeMote 的 `PsbDecompile.exe`
-（`D:\Users\LiDon\source\repos\FreeMote\FreeMote.Tools.PsbDecompile\bin\Debug\net48\`）
+（`<TOOLS_ROOT>\FreeMote\FreeMote.Tools.PsbDecompile\bin\Debug\net48\`）
 解开真实模型（游戏 PSB 未加密，直接 `PsbDecompile <file>` 即可，输出 `<name>.json`）：
 
 | 键 | 游戏 `motion/title_bg.psb` | 游戏 `motion/sd/sd101.psb` | 测试样本 `tests/data/emote/e-mote3.0バニラパジャマa.psb` |
@@ -272,7 +272,7 @@ KAG 的 UI 根（`uibase`）是 `ltBinder`，本身没有位图，靠**绘制时
 
 #### 缺的引擎特性：KAGParserEx 的 `taglist`
 
-- 正版自带 `plugin/KAGParserEx.dll`（`D:\Downloads\魔女夜宴PC~\plugin\KAGParserEx.dll`，208896 字节）。
+- 正版自带 `plugin/KAGParserEx.dll`（`<GAME_ROOT>\plugin\KAGParserEx.dll`，208896 字节）。
 - `cpp/plugins/KAGParser/readme.txt:45-48` 明确写了 KAGParserEx 给 `getNextTag()`
   的返回值加了 `taglist` 成员（"記載順に格納されたタグ名の配列"）。
 - 我们的 `cpp/core/kag/KAGParser.cpp` 里 **`taglist` 零实现**（全文无该标识符），
@@ -336,7 +336,7 @@ KAGLoadScript("motion.tjs") if (KAGConfigEnabled("motionEnabled", true) && (CanL
 
 ### 后续进展：plugin 目录与 logo 阶段（2026-12-03 00:10）
 
-把零售 `D:\Downloads\魔女夜宴PC~\plugin\`（56 个文件）拷进 `out/sabbat-loose/plugin`
+把零售 `<GAME_ROOT>\plugin\`（56 个文件）拷进 `out/sabbat-loose/plugin`
 后，`CanLoadPlugin` 的文件检查通过，`system/motion.tjs` 被加载，
 `MotionResourceManager` 可用，motion 系 env 图层开始工作：
 

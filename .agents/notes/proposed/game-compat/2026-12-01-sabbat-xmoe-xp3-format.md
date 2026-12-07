@@ -18,7 +18,7 @@ Status: proposed（进行中，交接用）
   `ghidra_12.1.4_PUBLIC` 解压到 `D:\cpp_tool\ghidra-12.1.4\ghidra_12.1.4_PUBLIC`，
   并写入用户环境变量 `GHIDRA_INSTALL_DIR`。
 - 端到端冒烟通过：
-  `rea analyze "D:\Downloads\魔女夜宴PC~\魔女的夜宴.exe" --provider ghidra --format json`
+  `rea analyze "<GAME_ROOT>\魔女的夜宴.exe" --provider ghidra --format json`
   → Ghidra 12.1.4，312 个函数、252 个字符串；证据留在
   同目录的 `rea-analyze-launcher.json`。
 - `rea providers` 中 ghidra 为 available；hopper/ida/kuna 在本机不可用。
@@ -56,7 +56,7 @@ Status: proposed（进行中，交接用）
 
 ## 归档格式（实测结论）
 
-游戏目录：`D:\Downloads\魔女夜宴PC~`，共 12 个 `.xp3`。头部有两种布局：
+游戏目录：`<GAME_ROOT>`，共 12 个 `.xp3`。头部有两种布局：
 
 | 形态 | 布局 | 归档 |
 |---|---|---|
@@ -142,8 +142,8 @@ out\windows\debug\bin\krkr2\krkr2.exe --game out\sabbat-loose --headless --frame
 
 ```powershell
 $env:GHIDRA_INSTALL_DIR='D:\cpp_tool\ghidra-12.1.4\ghidra_12.1.4_PUBLIC'
-rea analyze "D:\Downloads\魔女夜宴PC~\魔女的夜宴.exe" --provider ghidra --format json
-python out\xp3-probe\xp3x.py "D:\Downloads\魔女夜宴PC~\data.xp3" --list
+rea analyze "<GAME_ROOT>\魔女的夜宴.exe" --provider ghidra --format json
+python out\xp3-probe\xp3x.py "<GAME_ROOT>\data.xp3" --list
 python out\xp3-probe\extract_all.py
 python out\xp3-probe\patch_extract.py
 python out\xp3-probe\validate.py

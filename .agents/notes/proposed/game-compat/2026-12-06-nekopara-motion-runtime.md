@@ -7,7 +7,7 @@ Status: proposed（缩放已修并验证；位置偏移与动画未实现仍待�
 - 引擎 `out\windows\debug\bin\krkr2\krkr2.exe`，SHA256 `4614592C77CAF77E8C5D8E822F8978E33964BAA89D5C3177103A6A316B720B19`，
   Debug、`KRKR2_TEST_SCOPE=full`、Ninja + MSVC 14.44，seed 0，1280×720 软件帧。
 - 游戏 `games-local/NEKOPARA-Vol.0`，`data.xp3` SHA256 `382fd335…`（与 manifest 一致）。
-- 参照 `D:\Users\LiDon\CLionProjects\krkrsdl3-main`（Debug 构建 + 自带官方
+- 参照 `<REF_ROOT>\krkrsdl3-main`（Debug 构建 + 自带官方
   `plugin/emoteplayer.dll` 1,515,008 字节），同机同场景窗口抓帧。
 - 证据目录 `out/mp-2026-12-06/`（截图、stderr、profile、参照抓帧、A/B 裁片）。
 
