@@ -172,6 +172,17 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"
       }
+    },
+    {
+      "name": "macos-tracy",
+      "inherits": "macos-base",
+      "binaryDir": "${sourceDir}/out/macos/tracy",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "KRKR2_ENABLE_TRACY": "true",
+        "ENABLE_TESTS": "false",
+        "BUILD_TOOLS": "false"
+      }
     }
   ],
   "buildPresets": [
@@ -226,6 +237,13 @@
     {
       "name": "macos-release",
       "configurePreset": "macos-release"
+    },
+    {
+      "name": "macos-tracy",
+      "configurePreset": "macos-tracy",
+      "targets": [
+        "krkr2"
+      ]
     }
   ]
 }

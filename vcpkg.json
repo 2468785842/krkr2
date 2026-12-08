@@ -89,7 +89,10 @@
       "dependencies": [
         {
           "name": "tracy",
-          "default-features": false
+          "default-features": false,
+          "features": [
+            "cli-tools"
+          ]
         }
       ]
     },

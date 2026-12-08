@@ -189,6 +189,19 @@ TJS 的 Bison、日期词表以及消息头统一在构建期生成；日期词�
 `cpp/core/common/Krkr2Profile.h` 的 `KRKR2_ZONE` / `KRKR2_FRAME_END`，未开启时展开为空语句，
 因此插桩长期留在树里。
 
+macOS 用同名预设 `macos-tracy`（`out/macos/tracy`）。`profile` 的 tracy 依赖带
+`cli-tools`，因此 `vcpkg_installed/<triplet>/tools/tracy/` 下就有 `tracy-capture`
+与 `tracy-csvexport`，不需要额外装 GUI 或源码单目标：
+
+```sh
+T=out/macos/tracy/vcpkg_installed/arm64-osx/tools/tracy
+$T/tracy-capture -f -o out/tracy/x.tracy -s 60 &
+python tools/game-smoke/core/run_steps.py <id> --engine out/macos/tracy/bin/krkr2/krkr2.app/Contents/MacOS/krkr2 \
+    --game-root out/game-smoke/<id>/games/<dir> --engine-arg=--set=renderer=hardware
+pkill -f tracy-capture
+$T/tracy-csvexport out/tracy/x.tracy > out/tracy/x.csv
+```
+
 ```sh
 # 1) profile 构建（vcpkg manifest feature `profile` 引入 tracy 客户端）
 cmake --preset "windows-tracy"      # out/windows/tracy，RelWithDebInfo

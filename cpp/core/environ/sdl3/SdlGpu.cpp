@@ -2,6 +2,8 @@
 
 #include "GpuShaders.h"
 
+#include "Krkr2Profile.h"
+
 #include <SDL3/SDL.h>
 
 #include <algorithm>
@@ -864,8 +866,10 @@ namespace krkr::sdl::gpu {
     }
 
     void HybridTexture::EnsureCpu() {
-        if(GpuDirty)
+        if(GpuDirty) {
+            KRKR2_ZONE("render.gpu.readback");
             SyncToSoftware();
+        }
     }
 
     bool HybridTexture::SyncToSoftware() {
@@ -1093,7 +1097,9 @@ namespace krkr::sdl::gpu {
         const bool psStyle =
             op == DstBlendOp::PsAdd || op == DstBlendOp::PsMul ||
             op == DstBlendOp::PsScreen || op == DstBlendOp::PsLighten ||
-            op == DstBlendOp::PsDarken || op == DstBlendOp::PsDiff;
+            op == DstBlendOp::PsDarken || op == DstBlendOp::PsDiff ||
+            op == DstBlendOp::PsSoftLight || op == DstBlendOp::PsColorDodge ||
+            op == DstBlendOp::PsColorBurn;
         color.blend_state.enable_blend = psStyle;
         if(psStyle) {
             color.blend_state.src_color_blendfactor =
@@ -1147,6 +1153,9 @@ namespace krkr::sdl::gpu {
             case DstBlendOp::PsLighten: opValue = 5; break;
             case DstBlendOp::PsDarken: opValue = 6; break;
             case DstBlendOp::PsDiff: opValue = 7; break;
+            case DstBlendOp::PsSoftLight: opValue = 8; break;
+            case DstBlendOp::PsColorDodge: opValue = 9; break;
+            case DstBlendOp::PsColorBurn: opValue = 10; break;
         }
         SDL_PushGPUFragmentUniformData(cmd, 0, &opValue, sizeof(opValue));
 

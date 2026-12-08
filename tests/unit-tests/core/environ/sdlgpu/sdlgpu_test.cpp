@@ -1,5 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
+#include <cmath>
+
 #include <SDL3/SDL.h>
 
 #include <cstring>
@@ -336,6 +339,37 @@ TEST_CASE("destination-reading blends match the software formulas") {
         const uint8_t s3[4] = { 200, 50, 150, 128 };
         auto mid = dstBlendPixel(device, DstBlendOp::PsLighten, d2, s3);
         REQUIRE((mid[0] > 100 && mid[0] < 200));
+    }
+
+    SECTION("table-driven Ps variants follow the same formulas as software") {
+        // 期望值直接按 blend_function.cpp 里 TVPPsInitTable 的公式算：
+        // dodge: (255-s)<=d ? 255 : d*255/(255-s)
+        // burn : s<=(255-d) ? 0   : 255-(255-d)*255/s
+        // 不透明源时合成不改变结果。
+        const uint8_t d4[4] = { 80, 80, 80, 255 };
+        const int sVal = 160;
+        const uint8_t s4[4] = { 160, 160, 160, 255 };
+
+        const auto dodge =
+            dstBlendPixel(device, DstBlendOp::PsColorDodge, d4, s4);
+        const int expectDodge = (255 - sVal) <= 80
+            ? 255
+            : (80 * 255) / (255 - sVal);
+        REQUIRE(std::abs(static_cast<int>(dodge[0]) - expectDodge) <= 3);
+
+        // SoftLight：s>=128 时 pow(d/255, 128/s)*255。
+        auto softLight =
+            dstBlendPixel(device, DstBlendOp::PsSoftLight, d4,
+                          std::array<uint8_t, 4>{ 200, 200, 200, 255 }.data());
+        const int expectSoft =
+            static_cast<int>(std::pow(80.0 / 255.0, 128.0 / 200.0) * 255.0);
+        REQUIRE(std::abs(static_cast<int>(softLight[0]) - expectSoft) <= 3);
+
+        const auto burn =
+            dstBlendPixel(device, DstBlendOp::PsColorBurn, d4, s4);
+        const int expectBurn =
+            sVal <= (255 - 80) ? 0 : 255 - ((255 - 80) * 255) / sVal;
+        REQUIRE(std::abs(static_cast<int>(burn[0]) - expectBurn) <= 3);
     }
 
     SECTION("destination alpha is preserved") {

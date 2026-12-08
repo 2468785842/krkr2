@@ -2,6 +2,7 @@
 
 #include "RenderManager.h"
 
+#include "Krkr2Profile.h"
 #include "SdlGpu.h"
 
 #include <SDL3/SDL.h>
@@ -157,12 +158,17 @@ namespace krkr::sdl::gpu {
                 const int dh = rctar.bottom - rctar.top;
                 if(sw <= 0 || sh <= 0 || sw != dw || sh != dh)
                     return false; // 缩放交给软件路径
-                if(!dst->EnsureGpu() || !src->EnsureGpu())
-                    return false;
+                {
+                    KRKR2_ZONE("render.gpu.upload");
+                    if(!dst->EnsureGpu() || !src->EnsureGpu())
+                        return false;
+                }
                 if(name == "ScreenBlend" || name == "MulBlend" ||
                    name == "PsAddBlend" || name == "PsMulBlend" ||
                    name == "PsScreenBlend" || name == "PsLightenBlend" ||
-                   name == "PsDarkenBlend" || name == "PsDiffBlend") {
+                   name == "PsDarkenBlend" || name == "PsDiffBlend" ||
+                   name == "PsSoftLightBlend" || name == "PsColorDodgeBlend" ||
+                   name == "PsColorBurnBlend") {
                     // 这两种要读目标像素，走双采样路径；也只在整张同尺寸、
                     // 无翻转、无缩放时等价。
                     if(dst->GetWidth() != src->GetWidth() ||
@@ -190,15 +196,27 @@ namespace krkr::sdl::gpu {
                         op = DstBlendOp::PsDarken;
                     else if(name == "PsDiffBlend")
                         op = DstBlendOp::PsDiff;
-                    if(!gpu->BlendWithDst(*dst->Gpu(), *src->Gpu(), op))
-                        return false;
+                    else if(name == "PsSoftLightBlend")
+                        op = DstBlendOp::PsSoftLight;
+                    else if(name == "PsColorDodgeBlend")
+                        op = DstBlendOp::PsColorDodge;
+                    else if(name == "PsColorBurnBlend")
+                        op = DstBlendOp::PsColorBurn;
+                    {
+                        KRKR2_ZONE("render.gpu.blend2");
+                        if(!gpu->BlendWithDst(*dst->Gpu(), *src->Gpu(), op))
+                            return false;
+                    }
                     dst->MarkGpuModified();
                     return true;
                 }
-                if(!gpu->CopyRect(*dst->Gpu(), *src->Gpu(), sx, sy, sw, sh,
-                                  rctar.left, rctar.top, dw, dh, exactCopy,
-                                  flipX, flipY, blendMode)) {
-                    return false;
+                {
+                    KRKR2_ZONE("render.gpu.copyrect");
+                    if(!gpu->CopyRect(*dst->Gpu(), *src->Gpu(), sx, sy, sw, sh,
+                                      rctar.left, rctar.top, dw, dh, exactCopy,
+                                      flipX, flipY, blendMode)) {
+                        return false;
+                    }
                 }
                 // 只标记脏；真正回读推迟到有人访问 CPU 像素时。
                 dst->MarkGpuModified();

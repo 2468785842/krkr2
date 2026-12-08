@@ -8,8 +8,9 @@ layout(location = 0) out vec4 oColor;
 layout(set = 0, binding = 0) uniform sampler2D uSrc;
 layout(set = 0, binding = 1) uniform sampler2D uDst;
 
-// 0 Screen, 1 Multiply, 2 PsAdd, 3 PsMul, 4 PsScreen, 5 PsLighten,
-// 6 PsDarken, 7 PsDiff, 8 PsDarken? 见下方分支。
+// 0 Screen, 1 Multiply,
+// 2 PsAdd, 3 PsMul, 4 PsScreen, 5 PsLighten, 6 PsDarken, 7 PsDiff,
+// 8 PsSoftLight, 9 PsColorDodge, 10 PsColorBurn
 layout(set = 1, binding = 0) uniform Op { int op; } u;
 
 void main() {
@@ -27,9 +28,33 @@ void main() {
         case 5: r = max(s.rgb, d.rgb); break;                // PsLighten
         case 6: r = min(s.rgb, d.rgb); break;                // PsDarken
         case 7: r = abs(s.rgb - d.rgb); break;               // PsDiff
+        // SoftLight 的软件实现是一张 256x256 查表，由 pow 生成：
+        //   s>=128 时 pow(d, 128/s)，否则 pow(d, (1-s)/0.5)。
+        case 8: {
+            vec3 sd = d.rgb;
+            vec3 ss = s.rgb;
+            vec3 hi = pow(sd, 128.0 / max(ss * 255.0, vec3(1.0)));
+            vec3 lo = pow(sd, (1.0 - ss) / 0.5);
+            r = mix(lo, hi, step(vec3(128.0 / 255.0), ss));
+            break;
+        }
+        // ColorDodge：d >= 255-s 时饱和到 1，否则 d/(1-s)。
+        case 9: {
+            vec3 denom = max(1.0 - s.rgb, vec3(1e-6));
+            r = min(d.rgb / denom, vec3(1.0));
+            r = mix(r, vec3(1.0), step(1.0 - s.rgb, d.rgb));
+            break;
+        }
+        // ColorBurn：d <= 255-s 时归零，否则 1-(1-d)/s。
+        case 10: {
+            vec3 denom = max(s.rgb, vec3(1e-6));
+            r = 1.0 - min((1.0 - d.rgb) / denom, vec3(1.0));
+            r = mix(r, vec3(0.0), step(d.rgb, 1.0 - s.rgb));
+            break;
+        }
         default: r = 1.0 - (1.0 - s.rgb) * (1.0 - d.rgb); break; // Screen
     }
 
-    bool ps = u.op >= 2 && u.op <= 7;
+    bool ps = u.op >= 2 && u.op <= 10;
     oColor = ps ? vec4(r, s.a) : vec4(r, 1.0);
 }

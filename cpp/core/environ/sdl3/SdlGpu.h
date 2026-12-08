@@ -32,7 +32,10 @@ namespace krkr::sdl::gpu {
         PsScreen,
         PsLighten,
         PsDarken,
-        PsDiff
+        PsDiff,
+        PsSoftLight,
+        PsColorDodge,
+        PsColorBurn
     };
 
     class Device;
