@@ -127,33 +127,39 @@ namespace krkr::sdl::gpu {
                     return false;
                 const tTVPRect &rcsrc = textures[0].second;
                 if(rcsrc.left > rcsrc.right || rcsrc.top > rcsrc.bottom)
-                    return false;
+                    return false; // 翻转交给软件路径
                 auto *dst = AsHybrid(tar);
                 auto *src = AsHybrid(textures[0].first);
                 if(!dst || !src || dst == src)
                     return false;
-                if(dst->GetWidth() != src->GetWidth() ||
-                   dst->GetHeight() != src->GetHeight())
-                    return false;
-                if(rctar.left != 0 || rctar.top != 0 ||
-                   rctar.right != static_cast<tjs_int>(dst->GetWidth()) ||
-                   rctar.bottom != static_cast<tjs_int>(dst->GetHeight()))
-                    return false;
+                // tTVPRect 的 right/bottom 是开区间，宽度即 right - left。
+                const int sw = rcsrc.right - rcsrc.left;
+                const int sh = rcsrc.bottom - rcsrc.top;
+                const int dw = rctar.right - rctar.left;
+                const int dh = rctar.bottom - rctar.top;
+                if(sw <= 0 || sh <= 0 || sw != dw || sh != dh)
+                    return false; // 缩放交给软件路径
                 if(!dst->EnsureGpu() || !src->EnsureGpu())
                     return false;
-                const bool drawn = exactCopy
-                    ? gpu->CopyPixels(*dst->Gpu(), *src->Gpu())
-                    : gpu->CopyRgb(*dst->Gpu(), *src->Gpu());
-                if(!drawn)
+                if(!gpu->CopyRect(*dst->Gpu(), *src->Gpu(), rcsrc.left,
+                                  rcsrc.top, sw, sh, rctar.left, rctar.top, dw,
+                                  dh, exactCopy)) {
                     return false;
+                }
                 dst->MarkGpuModified();
                 const bool ok = dst->SyncToSoftware();
-                static bool announced = false;
-                if(!announced && ok) {
-                    announced = true;
+                static bool announcedFull = false;
+                static bool announcedPartial = false;
+                const bool full = rctar.left == 0 && rctar.top == 0 &&
+                    static_cast<tjs_int>(dst->GetWidth()) == dw &&
+                    static_cast<tjs_int>(dst->GetHeight()) == dh;
+                bool &flag = full ? announcedFull : announcedPartial;
+                if(!flag && ok) {
+                    flag = true;
                     std::fprintf(stderr,
-                                 "[gpu] bmCopy(%s) 在 GPU 上执行（%ux%u）\n",
-                                 name.c_str(), dst->GetWidth(), dst->GetHeight());
+                                 "[gpu] bmCopy(%s) %s %dx%d@(%d,%d) 在 GPU 上执行\n",
+                                 name.c_str(), full ? "整屏" : "局部", sw, sh,
+                                 rctar.left, rctar.top);
                 }
                 return ok;
             }

@@ -15,6 +15,7 @@ SHADERS = [
     ("gpu.vert", "vert", "kGpuVert"),
     ("gpu_solid.frag", "frag", "kGpuSolidFrag"),
     ("gpu_texture.frag", "frag", "kGpuTextureFrag"),
+    ("gpu_rect.vert", "vert", "kGpuRectVert"),
 ]
 
 

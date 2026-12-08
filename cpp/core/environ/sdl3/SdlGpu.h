@@ -171,6 +171,12 @@ namespace krkr::sdl::gpu {
         // （软件实现是 dest = (dest & 0xFF000000) | (src & 0x00FFFFFF)）。
         bool CopyRgb(Texture &dst, Texture &src);
 
+        // 部分矩形拷贝：把 src 的 (sx,sy,sw,sh) 1:1 画到 dst 的
+        // (dx,dy,dw,dh)。不做缩放，尺寸必须相等。writeAlpha 为 false 时只写
+        // RGB、保留目标 alpha（对应 CopyColor）。
+        bool CopyRect(Texture &dst, Texture &src, int sx, int sy, int sw, int sh,
+                      int dx, int dy, int dw, int dh, bool writeAlpha);
+
         void *Handle() const { return device; }
 
     private:
