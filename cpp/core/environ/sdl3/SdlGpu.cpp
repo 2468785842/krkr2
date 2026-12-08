@@ -405,6 +405,26 @@ namespace krkr::sdl::gpu {
         };
     }
 
+    bool Texture::EnsureAllocated() {
+        auto *dev = static_cast<SDL_GPUDevice *>(Owner->Handle());
+        if(!dev)
+            return false;
+        if(GpuTexture)
+            return true;
+        SDL_GPUTextureCreateInfo info{};
+        info.type = SDL_GPU_TEXTURETYPE_2D;
+        info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER |
+            SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+        info.width = static_cast<Uint32>(Width);
+        info.height = static_cast<Uint32>(Height);
+        info.layer_count_or_depth = 1;
+        info.num_levels = 1;
+        info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+        GpuTexture = SDL_CreateGPUTexture(dev, &info);
+        return GpuTexture != nullptr;
+    }
+
     bool Texture::Upload() {
         auto *dev = static_cast<SDL_GPUDevice *>(Owner->Handle());
         if(!dev)
@@ -867,6 +887,14 @@ namespace krkr::sdl::gpu {
         }
         GpuDirty = true;
         return true;
+    }
+
+    bool HybridTexture::EnsureGpuAllocated() {
+        if(!GpuTexture)
+            GpuTexture = std::make_unique<Texture>(
+                *Owner, static_cast<int>(Width), static_cast<int>(Height),
+                nullptr, static_cast<int>(Width) * 4, Software->IsOpaque());
+        return GpuTexture->EnsureAllocated();
     }
 
     void HybridTexture::EnsureCpu() {

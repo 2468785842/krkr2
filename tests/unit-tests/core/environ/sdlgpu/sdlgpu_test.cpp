@@ -519,3 +519,54 @@ TEST_CASE("FillRect honours alpha-write and constant-alpha modes") {
         REQUIRE(row[3] == 128); // 目标 alpha 不变
     }
 }
+
+TEST_CASE("GPU-side texture copy keeps pixels without an eager readback") {
+    using namespace krkr::sdl::gpu;
+
+    if(!Supported())
+        SKIP("no shader binary is available for this platform's GPU backend");
+    VideoSubsystem video;
+    if(!video.ok)
+        SKIP(std::string("SDL video subsystem unavailable: ") + SDL_GetError());
+    Device device;
+    if(!device.Create())
+        SKIP(device.LastError());
+
+    constexpr int w = 4;
+    constexpr int h = 3;
+    std::vector<uint8_t> src(static_cast<size_t>(w) * h * 4u);
+    for(int y = 0; y < h; ++y) {
+        for(int x = 0; x < w; ++x) {
+            const size_t i = (static_cast<size_t>(y) * w + x) * 4u;
+            src[i + 0] = static_cast<uint8_t>(10 + x * 20);
+            src[i + 1] = static_cast<uint8_t>(30 + y * 20);
+            src[i + 2] = 50;
+            src[i + 3] = 255;
+        }
+    }
+
+    LocalTexture softSrc(w, h, src);
+    HybridTexture source(device, &softSrc);
+    REQUIRE(source.EnsureGpu());
+
+    // 模拟 Independ()：按 GPU 侧拷贝创建独立副本（分配 + CopyPixels +
+    // 标记镜像陈旧），不经过软件管理器，避免依赖宿主偏好初始化。
+    LocalTexture softDst(w, h, std::vector<uint8_t>(src.size(), 0));
+    HybridTexture copy(device, &softDst);
+    REQUIRE(copy.EnsureGpuAllocated());
+    REQUIRE(device.CopyPixels(*copy.Gpu(), *source.Gpu()));
+    copy.MarkGpuModified(); // 镜像陈旧，直到有人读
+
+    REQUIRE(copy.SyncToSoftware());
+    for(int y = 0; y < h; ++y) {
+        const auto *row = static_cast<const uint8_t *>(copy.GetScanLineForRead(y));
+        for(int x = 0; x < w; ++x) {
+            const size_t i = static_cast<size_t>(x) * 4u;
+            const size_t si = (static_cast<size_t>(y) * w + x) * 4u;
+            REQUIRE(row[i + 0] == src[si + 0]);
+            REQUIRE(row[i + 1] == src[si + 1]);
+            REQUIRE(row[i + 2] == src[si + 2]);
+            REQUIRE(row[i + 3] == src[si + 3]);
+        }
+    }
+}

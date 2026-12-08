@@ -66,6 +66,8 @@ namespace krkr::sdl::gpu {
 
         // 把 CPU 镜像同步到 GPU；已同步时直接返回。失败返回 false。
         bool Upload();
+        // 只创建 GPU 纹理、不上传内容；内容由 GPU 侧操作填充。
+        bool EnsureAllocated();
         // 把 GPU 内容读回 CPU 镜像，使 GetScanLineForRead 拿到最新像素。
         bool Download();
         // GPU 内容已被绘制修改：CPU 镜像失效，下次读取前必须 Download。
@@ -149,6 +151,8 @@ namespace krkr::sdl::gpu {
         // 从软件副本上传到 GPU。仅支持 RGBA；其他格式返回 false，调用方
         // 应当退回软件路径。
         bool EnsureGpu();
+        // 只分配 GPU 纹理（不上传镜像），用于 GPU 侧拷贝的目标。
+        bool EnsureGpuAllocated();
         // 把 GPU 内容回写到软件副本，之后 CPU 侧读到的是绘制结果。
         bool SyncToSoftware();
         // GPU 内容已被绘制修改，软件副本失效。

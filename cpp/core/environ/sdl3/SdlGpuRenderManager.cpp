@@ -39,6 +39,27 @@ namespace krkr::sdl::gpu {
             }
             iTVPTexture2D *CreateTexture2D(unsigned int neww, unsigned int newh,
                                            iTVPTexture2D *tex) override {
+                // 写时复制：等尺寸且双方都是双驻留纹理时在 GPU 上完成拷贝，
+                // 避免把源纹理整幅拉回 CPU 再上传。镜像标记为陈旧，只有真正
+                // 需要 CPU 像素时才回读。
+                auto *src = AsHybrid(tex);
+                if(gpu && src && neww == src->GetWidth() &&
+                   newh == src->GetHeight()) {
+                    iTVPTexture2D *base = soft->CreateTexture2D(
+                        nullptr, 0, neww, newh, TVPTextureFormat::RGBA,
+                        RENDER_CREATE_TEXTURE_FLAG_ANY);
+                    if(!base)
+                        return nullptr;
+                    auto *copy =
+                        new krkr::sdl::gpu::HybridTexture(*gpu, base);
+                    base->Release();
+                    if(copy->EnsureGpuAllocated() && src->EnsureGpu() &&
+                       gpu->CopyPixels(*copy->Gpu(), *src->Gpu())) {
+                        copy->MarkGpuModified();
+                        return copy;
+                    }
+                    delete copy;
+                }
                 return Wrap(soft->CreateTexture2D(neww, newh, tex));
             }
 
