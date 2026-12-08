@@ -145,9 +145,23 @@ ffmpeg 8→9 的大版本升级。
 | `AdditiveAlphaBlend` | `src + dst*(1-srcA)`，输出 alpha 取源 | 单元测试 |
 | `DarkenBlend` / `LightenBlend` | 逐通道 MIN / MAX | 单元测试 |
 
-仍未接管：`ScreenBlend` 与 16 个 `Ps*`（需要读目标像素，要先做 copy pass 或
-ping-pong 目标）、`ConstAlphaBlend` 系列（opa<255）、`AlphaBlend_d/_a`、
-`SubBlend`、`MulBlend`、`ColorDodgeBlend`。
+| `ScreenBlend` / `MulBlend` | 双采样着色器（下条） | 单元测试 |
+
+仍未接管：16 个 `Ps*`、`ConstAlphaBlend` 系列（opa<255）、`AlphaBlend_d/_a`、
+`SubBlend`、`ColorDodgeBlend`。
+
+### 读取目标像素的基础设施
+
+`BlendWithDst` 用三个事实拼出来：不能边采样边写同一张纹理，所以先把目标拍
+成临时 `Texture`；片元着色器声明两个 sampler（binding 0 源、binding 1 目标
+快照）；运算类型由**片元** uniform 槽 0 传入。
+
+踩到的坑：SDL_GPU 没有 push constant，`layout(push_constant)` 在 SPIR-V→MSL
+后拿不到数据，且 uniform 必须推给实际使用它的阶段。最初用
+`SDL_PushGPUVertexUniformData` 推送、着色器里却是 `push_constant`，结果 op
+恒为 0，Screen 与 Multiply 输出完全一样（都是 222）；改成片元 uniform 槽 +
+`SDL_PushGPUFragmentUniformData` 后才分别得到 222 与 78。这个错误只有靠
+"两种运算结果必须不同"的用例才能抓到。
 
 游戏序列只覆盖前三种；其余靠单元测试逐模式比对期望值，因为 tslm 的 11 步
 里根本不会触发它们。

@@ -274,6 +274,60 @@ namespace {
     }
 } // namespace
 
+namespace {
+    // 用 1x1 纹理跑一次双采样混合（读取目标像素），返回结果的四字节。
+    std::vector<uint8_t> dstBlendPixel(krkr::sdl::gpu::Device &device,
+                                       krkr::sdl::gpu::DstBlendOp op,
+                                       const uint8_t dst[4],
+                                       const uint8_t src[4]) {
+        using namespace krkr::sdl::gpu;
+        LocalTexture softDst(1, 1, std::vector<uint8_t>(dst, dst + 4));
+        LocalTexture softSrc(1, 1, std::vector<uint8_t>(src, src + 4));
+        HybridTexture d(device, &softDst);
+        HybridTexture s(device, &softSrc);
+        REQUIRE(d.EnsureGpu());
+        REQUIRE(s.EnsureGpu());
+        REQUIRE(device.BlendWithDst(*d.Gpu(), *s.Gpu(), op));
+        d.MarkGpuModified();
+        REQUIRE(d.SyncToSoftware());
+        const auto *row = static_cast<const uint8_t *>(d.GetScanLineForRead(0));
+        return std::vector<uint8_t>(row, row + 4);
+    }
+} // namespace
+
+TEST_CASE("destination-reading blends match the software formulas") {
+    using namespace krkr::sdl::gpu;
+
+    if(!Supported())
+        SKIP("no shader binary is available for this platform's GPU backend");
+    VideoSubsystem video;
+    if(!video.ok)
+        SKIP(std::string("SDL video subsystem unavailable: ") + SDL_GetError());
+    Device device;
+    if(!device.Create())
+        SKIP(device.LastError());
+
+    const uint8_t dst[4] = { 100, 100, 100, 255 };
+    const uint8_t src[4] = { 200, 200, 200, 200 };
+
+    SECTION("multiply") {
+        const auto out = dstBlendPixel(device, DstBlendOp::Multiply, dst, src);
+        // 200 * 100 / 255 约 78。
+        REQUIRE(std::abs(static_cast<int>(out[0]) - 78) <= 3);
+        REQUIRE(std::abs(static_cast<int>(out[1]) - 78) <= 3);
+    }
+    SECTION("screen") {
+        const auto out = dstBlendPixel(device, DstBlendOp::Screen, dst, src);
+        // 255 - (255-200)(255-100)/255 约 222。
+        REQUIRE(std::abs(static_cast<int>(out[0]) - 222) <= 3);
+        REQUIRE(std::abs(static_cast<int>(out[1]) - 222) <= 3);
+    }
+    SECTION("destination alpha is preserved") {
+        const auto out = dstBlendPixel(device, DstBlendOp::Screen, dst, src);
+        REQUIRE(out[3] == 255);
+    }
+}
+
 TEST_CASE("fixed-function blend modes match the software formulas") {
     using namespace krkr::sdl::gpu;
 

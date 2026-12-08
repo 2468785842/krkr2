@@ -159,6 +159,26 @@ namespace krkr::sdl::gpu {
                     return false; // 缩放交给软件路径
                 if(!dst->EnsureGpu() || !src->EnsureGpu())
                     return false;
+                if(name == "ScreenBlend" || name == "MulBlend") {
+                    // 这两种要读目标像素，走双采样路径；也只在整张同尺寸、
+                    // 无翻转、无缩放时等价。
+                    if(dst->GetWidth() != src->GetWidth() ||
+                       dst->GetHeight() != src->GetHeight())
+                        return false;
+                    if(flipX || flipY)
+                        return false;
+                    if(rctar.left != 0 || rctar.top != 0 ||
+                       static_cast<tjs_int>(dst->GetWidth()) != dw ||
+                       static_cast<tjs_int>(dst->GetHeight()) != dh)
+                        return false;
+                    const auto op = name == "MulBlend"
+                        ? krkr::sdl::gpu::DstBlendOp::Multiply
+                        : krkr::sdl::gpu::DstBlendOp::Screen;
+                    if(!gpu->BlendWithDst(*dst->Gpu(), *src->Gpu(), op))
+                        return false;
+                    dst->MarkGpuModified();
+                    return true;
+                }
                 if(!gpu->CopyRect(*dst->Gpu(), *src->Gpu(), sx, sy, sw, sh,
                                   rctar.left, rctar.top, dw, dh, exactCopy,
                                   flipX, flipY, blendMode)) {

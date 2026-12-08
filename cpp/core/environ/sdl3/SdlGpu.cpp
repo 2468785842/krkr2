@@ -33,6 +33,10 @@ namespace krkr::sdl::gpu {
             return Blend(kGpuRectVertMsl, kGpuRectVertSpirv,
                          kGpuRectVertSpirvSize);
         }
+        ShaderBlob Blend2FragmentBlob() {
+            return Blend(kGpuBlend2FragMsl, kGpuBlend2FragSpirv,
+                         kGpuBlend2FragSpirvSize);
+        }
         ShaderBlob VertexBlob() {
             return Blend(kGpuVertMsl, kGpuVertSpirv, kGpuVertSpirvSize);
         }
@@ -1010,6 +1014,140 @@ namespace krkr::sdl::gpu {
         const bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
         if(!submitted)
             lastError = std::string("rect submit failed: ") + SDL_GetError();
+        SDL_ReleaseGPUSampler(dev, sampler);
+        SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+        if(submitted)
+            dst.MarkGpuModified();
+        return submitted;
+    }
+} // namespace krkr::sdl::gpu
+
+namespace krkr::sdl::gpu {
+    bool Device::BlendWithDst(Texture &dst, Texture &src, DstBlendOp op) {
+        if(!Valid()) {
+            lastError = "device is not created";
+            return false;
+        }
+        if(dst.GetWidth() != src.GetWidth() ||
+           dst.GetHeight() != src.GetHeight()) {
+            lastError = "BlendWithDst needs equal sizes";
+            return false;
+        }
+        if(!dst.Upload() || !src.Upload()) {
+            lastError = "texture upload failed";
+            return false;
+        }
+        auto *dev = static_cast<SDL_GPUDevice *>(device);
+
+        // 不能边采样边写同一张纹理，先把目标拍一份快照。
+        const int w = static_cast<int>(dst.GetWidth());
+        const int h = static_cast<int>(dst.GetHeight());
+        const size_t bytesPerRow = static_cast<size_t>(w) * 4u;
+        std::vector<uint8_t> snapshot(bytesPerRow * static_cast<size_t>(h));
+        for(int y = 0; y < h; ++y) {
+            const void *row = dst.GetScanLineForRead(y);
+            if(!row) {
+                lastError = "snapshot read failed";
+                return false;
+            }
+            std::memcpy(snapshot.data() + static_cast<size_t>(y) * bytesPerRow,
+                        row, bytesPerRow);
+        }
+        Texture dstCopy(*this, w, h, snapshot.data(), static_cast<int>(bytesPerRow),
+                        true);
+        if(!dstCopy.Upload()) {
+            lastError = "snapshot upload failed";
+            return false;
+        }
+
+        SDL_GPUShader *vs = CreateShader(dev, SDL_GPU_SHADERSTAGE_VERTEX,
+                                         VertexBlob(), 0, lastError);
+        const ShaderBlob fsBlob = Blend2FragmentBlob();
+        SDL_GPUShaderCreateInfo fsInfo{};
+        fsInfo.code_size = fsBlob.size;
+        fsInfo.code = static_cast<const Uint8 *>(fsBlob.code);
+        fsInfo.entrypoint = fsBlob.entrypoint;
+        fsInfo.format = fsBlob.format;
+        fsInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+        fsInfo.num_samplers = 2;
+        fsInfo.num_uniform_buffers = 1;
+        SDL_GPUShader *fs = SDL_CreateGPUShader(dev, &fsInfo);
+        if(!vs || !fs) {
+            if(vs)
+                SDL_ReleaseGPUShader(dev, vs);
+            if(fs)
+                SDL_ReleaseGPUShader(dev, fs);
+            return false;
+        }
+
+        SDL_GPUGraphicsPipelineCreateInfo pipe{};
+        pipe.vertex_shader = vs;
+        pipe.fragment_shader = fs;
+        pipe.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        pipe.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        pipe.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        pipe.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+        SDL_GPUColorTargetDescription color{};
+        color.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        color.blend_state.enable_blend = false;
+        // 只写 RGB，保留目标 alpha，与软件侧一致。
+        color.blend_state.enable_color_write_mask = true;
+        color.blend_state.color_write_mask = SDL_GPU_COLORCOMPONENT_R |
+            SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B;
+        pipe.target_info.color_target_descriptions = &color;
+        pipe.target_info.num_color_targets = 1;
+        SDL_GPUGraphicsPipeline *pipeline =
+            SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+        SDL_ReleaseGPUShader(dev, vs);
+        SDL_ReleaseGPUShader(dev, fs);
+        if(!pipeline) {
+            lastError = std::string("pipeline(blend2) failed: ") +
+                SDL_GetError();
+            return false;
+        }
+
+        SDL_GPUSamplerCreateInfo si{};
+        si.min_filter = SDL_GPU_FILTER_NEAREST;
+        si.mag_filter = SDL_GPU_FILTER_NEAREST;
+        si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+        si.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        si.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        SDL_GPUSampler *sampler = SDL_CreateGPUSampler(dev, &si);
+        if(!sampler) {
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            return false;
+        }
+
+        SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+        if(!cmd) {
+            SDL_ReleaseGPUSampler(dev, sampler);
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            return false;
+        }
+        const int opValue = op == DstBlendOp::Multiply ? 1 : 0;
+        SDL_PushGPUFragmentUniformData(cmd, 0, &opValue, sizeof(opValue));
+
+        SDL_GPUTextureSamplerBinding bindings[2];
+        bindings[0].texture = static_cast<SDL_GPUTexture *>(src.GpuHandle());
+        bindings[0].sampler = sampler;
+        bindings[1].texture = static_cast<SDL_GPUTexture *>(dstCopy.GpuHandle());
+        bindings[1].sampler = sampler;
+
+        SDL_GPUColorTargetInfo targetInfo{};
+        targetInfo.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
+        targetInfo.load_op = SDL_GPU_LOADOP_LOAD;
+        targetInfo.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass *pass =
+            SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
+        SDL_BindGPUGraphicsPipeline(pass, pipeline);
+        SDL_BindGPUFragmentSamplers(pass, 0, bindings, 2);
+        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        SDL_EndGPURenderPass(pass);
+
+        const bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
+        if(!submitted)
+            lastError = std::string("blend2 submit failed: ") + SDL_GetError();
         SDL_ReleaseGPUSampler(dev, sampler);
         SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
         if(submitted)

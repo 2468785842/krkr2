@@ -23,6 +23,9 @@ namespace krkr::sdl::gpu {
     // 能直接映射到固定管线混合的运算。Screen 等需要读目标像素的模式不在其中。
     enum class BlendMode { None, Alpha, Add, AddAlpha, Darken, Lighten };
 
+    // 需要读取目标像素的混合，由双采样着色器实现。
+    enum class DstBlendOp { Screen, Multiply };
+
     class Device;
 
     // GPU 纹理：CPU 镜像是权威数据，GPU 纹理按需上传。
@@ -190,6 +193,11 @@ namespace krkr::sdl::gpu {
         // 左右/上下翻转）。
         // blend 为 true 时按源 alpha 做普通混合（对应 TVPAlphaBlend）；
         // 此时 writeAlpha 通常为 false，因为软件实现不改目标 alpha。
+        // 同时采样源与目标的混合：先把 dst 拷到临时纹理，再在着色器里
+        // 逐像素组合结果写回 dst。目标 alpha 保持不变（软件侧这几种模式
+        // 也不改 alpha）。
+        bool BlendWithDst(Texture &dst, Texture &src, DstBlendOp op);
+
         bool CopyRect(Texture &dst, Texture &src, int sx, int sy, int sw, int sh,
                       int dx, int dy, int dw, int dh, bool writeAlpha,
                       bool flipX, bool flipY,
