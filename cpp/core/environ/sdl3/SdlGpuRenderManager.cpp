@@ -2,6 +2,7 @@
 
 #include "RenderManager.h"
 
+#include "EnvSwitch.h"
 #include "Krkr2Profile.h"
 #include "SdlGpu.h"
 
@@ -18,11 +19,141 @@ namespace krkr::sdl::gpu {
     namespace {
         // 转发到软件管理器。所有虚函数都必须显式转发：漏掉一个就会走
         // iTVPRenderManager 的默认实现（多数是空操作），表现为静默失效。
+        // 回退分类统计：七类（几何/缩放四类 + 颜色/透明度/翻转三类）。
+        //
+        // 只在"决定回退"的路径上记账：一次计数 + 按方法名指针去重（方法名
+        // 是 iTVPRenderMethod::Name，进程内地址稳定，用指针集合避免每次
+        // 比较/分配字符串），首次命中才格式化一行日志。热路径（成功接管）
+        // 完全不碰这里。
+        enum class FallbackKind : int {
+            Scale = 0, // 源与目标尺寸不匹配（需要缩放）
+            NotHybrid, // 目标/源纹理不是 HybridTexture
+            MissingOver, // SD 方法拿不到 over 纹理（textures.size()!=2）
+            Geometry, // MakeBlendRegion 的其他几何拒绝
+            NoColor, // 取不到 color 参数
+            NoOpacity, // 取不到 opacity 参数
+            Flip, // 倒置 rect（翻转）
+            KindCount
+        };
+        static constexpr int kFallbackKindCount =
+            static_cast<int>(FallbackKind::KindCount);
+
+        const char *FallbackKindName(FallbackKind kind) {
+            switch(kind) {
+                case FallbackKind::Scale:
+                    return "scale";
+                case FallbackKind::NotHybrid:
+                    return "notHybrid";
+                case FallbackKind::MissingOver:
+                    return "missingOver";
+                case FallbackKind::Geometry:
+                    return "geometry";
+                case FallbackKind::NoColor:
+                    return "noColor";
+                case FallbackKind::NoOpacity:
+                    return "noOpacity";
+                case FallbackKind::Flip:
+                    return "flip";
+                default:
+                    return "?";
+            }
+        }
+        const char *FallbackKindReason(FallbackKind kind) {
+            switch(kind) {
+                case FallbackKind::Scale:
+                    return "源与目标尺寸不匹配（需要缩放）";
+                case FallbackKind::NotHybrid:
+                    return "目标或源纹理不是 HybridTexture";
+                case FallbackKind::MissingOver:
+                    return "SD 方法缺 over 纹理";
+                case FallbackKind::Geometry:
+                    return "几何条件不满足";
+                case FallbackKind::NoColor:
+                    return "取不到 color 参数，按软件路径";
+                case FallbackKind::NoOpacity:
+                    return "取不到 opacity 参数，按软件路径";
+                case FallbackKind::Flip:
+                    return "翻转绘制交给软件";
+                default:
+                    return "未知原因";
+            }
+        }
+
+        struct FallbackStats {
+            long long counts[kFallbackKindCount] = {};
+            // 按方法名指针去重并计数：Name 是 iTVPRenderMethod 的成员，
+            // 地址稳定，用指针做 key 不必在回退路径上比较/分配字符串。
+            std::map<const std::string *, long long>
+                methods[kFallbackKindCount];
+        };
+        FallbackStats &Fallbacks() {
+            // 永不析构：退出汇总在 atexit 里读它。
+            static FallbackStats *stats = new FallbackStats;
+            return *stats;
+        }
+
+        void PrintFallbackSummary() {
+            FallbackStats &stats = Fallbacks();
+            long long total = 0;
+            for(int i = 0; i < kFallbackKindCount; ++i)
+                total += stats.counts[i];
+            std::fprintf(stderr, "[gpu-fallback] summary total=%lld", total);
+            for(int i = 0; i < kFallbackKindCount; ++i) {
+                const auto kind = static_cast<FallbackKind>(i);
+                if(stats.counts[i] == 0 && stats.methods[i].empty())
+                    continue;
+                std::fprintf(stderr, " %s=%lld", FallbackKindName(kind),
+                             stats.counts[i]);
+            }
+            std::fprintf(stderr, "\n");
+            for(int i = 0; i < kFallbackKindCount; ++i) {
+                const auto kind = static_cast<FallbackKind>(i);
+                if(stats.methods[i].empty())
+                    continue;
+                std::fprintf(stderr, "[gpu-fallback] %s methods:",
+                             FallbackKindName(kind));
+                for(const auto &entry : stats.methods[i])
+                    std::fprintf(stderr, " %s=%lld", entry.first->c_str(),
+                                 entry.second);
+                std::fprintf(stderr, "\n");
+            }
+        }
+
+        void ArmFallbackSummary() {
+            static bool armed = false;
+            if(armed)
+                return;
+            armed = true;
+            std::atexit(&PrintFallbackSummary);
+        }
+
+        // 记一次回退。首次命中（同类同方法）才格式化日志，其余只有计数
+        // 与一次指针比较。汇总在进程退出时由 atexit 打印。
+        void NoteFallback(FallbackKind kind, const std::string &name) {
+            FallbackStats &stats = Fallbacks();
+            ArmFallbackSummary();
+            const int i = static_cast<int>(kind);
+            ++stats.counts[i];
+            auto it = stats.methods[i].find(&name);
+            if(it == stats.methods[i].end()) {
+                stats.methods[i].emplace(&name, 1);
+                std::fprintf(stderr, "[gpu] 回退 %s：%s\n", name.c_str(),
+                             FallbackKindReason(kind));
+            } else {
+                ++it->second;
+            }
+        }
+
         class SoftwarePassthrough final : public iTVPRenderManager {
         public:
             SoftwarePassthrough() : soft(TVPGetSoftwareRenderManager()) {
-                const char *flag = std::getenv("KRKR2_GPU_COPY");
-                gpuCopy = flag && *flag && *flag != '0';
+                // 开关语义统一在 EnvSwitch.h：0/false/off/no（大小写不敏感）
+                // 关闭，空串按默认（关闭），其余非空值开启。
+                gpuCopy = krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_COPY", false);
+                // 设了 KRKR2_GPU_STATS 就无条件注册回退汇总：即使一条回退都
+                // 没有，也要打出 total=0，否则"没有输出"和"没跑到"分不清。
+                if(krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_STATS", false))
+                    ArmFallbackSummary();
             }
 
             iTVPTexture2D *CreateTexture2D(const void *pixel, int pitch,
@@ -104,6 +235,11 @@ namespace krkr::sdl::gpu {
                 }
                 if(TryGpuAlphaD(method, tar, rctar, textures))
                     return;
+                // 文字合成（ApplyColorMap 族 / RemoveOpacity）：源是 8bit
+                // 覆盖率纹理，不受 KRKR2_GPU_COPY 开关限制（和 AlphaBlend_d
+                // 一样 是一致性修正，不是可选加速）。
+                if(TryGpuColorMap(method, tar, rctar, textures))
+                    return;
                 soft->OperateRect(method, tar, reftar, rctar, textures);
             }
             void
@@ -125,14 +261,24 @@ namespace krkr::sdl::gpu {
 
         private:
             iTVPTexture2D *Wrap(iTVPTexture2D *base) {
-                if(!base || base->GetFormat() != TVPTextureFormat::RGBA)
+                // RGBA 图层会被 GPU 合成；Gray(8bpp) 是文字覆盖率纹理，
+                // 由 ApplyColorMap 族在 GPU 上采样。其他格式继续走软件。
+                if(!base ||
+                   (base->GetFormat() != TVPTextureFormat::RGBA &&
+                    base->GetFormat() != TVPTextureFormat::Gray))
                     return base;
                 if(!deviceTried) {
                     deviceTried = true;
                     if(!SDL_WasInit(SDL_INIT_VIDEO))
                         SDL_InitSubSystem(SDL_INIT_VIDEO);
-                    if(device.Create())
-                        gpu = &device;
+                    // 与窗口呈现共用同一台设备：宿主会拿这台设备的命令缓冲
+                    // 采样这里创建的纹理，跨设备采样是 SDL 未定义行为。
+                    gpu = krkr::sdl::gpu::AcquireSharedDevice();
+                    if(gpu)
+                        std::fprintf(stderr,
+                                     "[gpu] compositor uses shared device "
+                                     "handle=%p\n",
+                                     gpu->Handle());
                 }
                 if(gpu)
                     return new krkr::sdl::gpu::HybridTexture(*gpu, base);
@@ -141,6 +287,111 @@ namespace krkr::sdl::gpu {
 
             static krkr::sdl::gpu::HybridTexture *AsHybrid(iTVPTexture2D *t) {
                 return dynamic_cast<krkr::sdl::gpu::HybridTexture *>(t);
+            }
+
+            // 渲染方法名到 GPU 双采样算子的映射。名字全部取自
+            // cpp/core/visual/RenderManager.cpp 里真实注册的方法表：注册用
+            // REGISER_BLEND_4 时非 _o 路径用的是 *_HDA 那一支，因此这里对应
+            // 的算子都按"保目标 alpha"的软件语义实现。
+            static bool LookupDstBlend(const std::string &name,
+                                       krkr::sdl::gpu::DstBlendOp &op) {
+                using krkr::sdl::gpu::DstBlendOp;
+                static const struct {
+                    const char *name;
+                    DstBlendOp op;
+                } kTable[] = {
+                    { "ScreenBlend", DstBlendOp::Screen },
+                    { "MulBlend", DstBlendOp::MulBlend },
+                    { "MulBlend_HDA", DstBlendOp::MulBlendHda },
+                    { "SubBlend", DstBlendOp::SubBlend },
+                    { "ColorDodgeBlend", DstBlendOp::ColorDodgeBlend },
+                    { "PsAlphaBlend", DstBlendOp::PsAlpha },
+                    { "PsAddBlend", DstBlendOp::PsAdd },
+                    { "PsSubBlend", DstBlendOp::PsSub },
+                    { "PsMulBlend", DstBlendOp::PsMul },
+                    { "PsScreenBlend", DstBlendOp::PsScreen },
+                    { "PsLightenBlend", DstBlendOp::PsLighten },
+                    { "PsDarkenBlend", DstBlendOp::PsDarken },
+                    { "PsDiffBlend", DstBlendOp::PsDiff },
+                    { "PsSoftLightBlend", DstBlendOp::PsSoftLight },
+                    { "PsColorDodgeBlend", DstBlendOp::PsColorDodge },
+                    { "PsColorBurnBlend", DstBlendOp::PsColorBurn },
+                    { "PsOverlayBlend", DstBlendOp::PsOverlay },
+                    { "PsHardLightBlend", DstBlendOp::PsHardLight },
+                    { "PsColorDodge5Blend", DstBlendOp::PsColorDodge5 },
+                    { "PsDiff5Blend", DstBlendOp::PsDiff5 },
+                    { "PsExclusionBlend", DstBlendOp::PsExclusion },
+                    { "CopyOpaqueImage", DstBlendOp::CopyOpaque },
+                    { "CopyMask", DstBlendOp::CopyMask },
+                    // 目标 alpha 修正类（sopa 表 + 改写目标 alpha）
+                    { "ConstAlphaBlend_d", DstBlendOp::ConstAlphaBlendD },
+                    { "ConstAlphaBlend_a", DstBlendOp::ConstAlphaBlendA },
+                    { "ConstAlphaBlend_SD", DstBlendOp::ConstAlphaBlendSd },
+                    { "ConstAlphaBlend_SD_a", DstBlendOp::ConstAlphaBlendSdA },
+                    { "ConstAlphaBlend_SD_d", DstBlendOp::ConstAlphaBlendSdD },
+                    // AlphaBlend_SD：引擎里只注册、没有调用点（转场用的是
+                    // ConstAlphaBlend_SD*），GPU 侧暂不支持；着色器与枚举保留，
+                    // 将来有调用点再接线。scene_matrix 会据此把它标成未接管。
+                    { "AlphaBlend_a", DstBlendOp::AlphaBlendA },
+                    { "PerspectiveAlphaBlend_a", DstBlendOp::AlphaBlendA },
+                    { "AdditiveAlphaBlend_a", DstBlendOp::AdditiveAlphaBlendA },
+                    // bmCopy 带不透明度（opa<255）时引擎选的名字。opa==255 走
+                    // Copy/CopyColor，不会落到这里，所以不需要额外分支。
+                    { "ConstAlphaBlend", DstBlendOp::ConstAlphaBlend },
+                };
+                for(const auto &e : kTable) {
+                    if(name == e.name) {
+                        op = e.op;
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            // SD 类方法（TransBlt + ConstAlphaBlend_SD*）在软件侧拿两个纹理：
+            // textures[0]=src1、textures[1]=dst，输出只由这两个决定。
+            static bool IsSdBlend(krkr::sdl::gpu::DstBlendOp op) {
+                using krkr::sdl::gpu::DstBlendOp;
+                return op == DstBlendOp::ConstAlphaBlendSd ||
+                    op == DstBlendOp::ConstAlphaBlendSdA ||
+                    op == DstBlendOp::ConstAlphaBlendSdD;
+            }
+
+            // GPU 侧"打算接管"的方法名集合：只有这些名字的几何/参数拒绝才计入
+            // 回退统计。完全没实现的算子（RemoveConstOpacity、UnivTransBlend、
+            // FillARGB 之外的填充等）不算回退——那是"未支持"，由 scene_matrix
+            // 如实标注，混进回退统计只会掩盖真正的阻断点。
+            static bool IsSupportedName(const std::string &name) {
+                if(name == "AlphaBlend_d" || name == "FillARGB" ||
+                   name == "FillColor" || name == "ConstAlphaBlend" ||
+                   name == "FillMask" || name == "ConstColorAlphaBlend" ||
+                   name == "ConstColorAlphaBlend_d" ||
+                   name == "ConstColorAlphaBlend_a" || name == "Copy" ||
+                   name == "CopyColor" || name == "AlphaBlend" ||
+                   name == "AdditiveAlphaBlend" || name == "AddBlend" ||
+                   name == "DarkenBlend" || name == "LightenBlend" ||
+                   name == "ScreenBlend" || name == "ApplyColorMap" ||
+                   name == "ApplyColorMap_d" || name == "ApplyColorMap_a" ||
+                   name == "RemoveOpacity")
+                    return true;
+                krkr::sdl::gpu::DstBlendOp op;
+                return LookupDstBlend(name, op);
+            }
+
+            // 取渲染方法的 opacity。各方法类的参数 id 不统一，必须走
+            // EnumParameterID；取不到就返回 false，调用方回退软件并报出方法名
+            // （不能静默按 255 处理，否则 opa<255 会被画成不透明）。
+            static bool MethodOpacity(iTVPRenderMethod *method, int &opa) {
+                if(!method)
+                    return false;
+                const int id = method->EnumParameterID("opacity");
+                if(id < 0)
+                    return false;
+                return method->QueryParameterOpa(id, opa);
+            }
+
+            static void ReportOpacityFallback(const std::string &name) {
+                NoteFallback(FallbackKind::NoOpacity, name);
             }
 
             // bmCopy 在软件侧分两种实现：Copy 是裸 memcpy（含 alpha），
@@ -153,8 +404,10 @@ namespace krkr::sdl::gpu {
                               const tRenderTexRectArray &textures) {
                 if(!method || method->GetName() != "AlphaBlend_d")
                     return false;
-                if(textures.size() != 1)
+                if(textures.size() != 1) {
+                    NoteFallback(FallbackKind::Geometry, method->GetName());
                     return false;
+                }
                 const tTVPRect &rcsrc = textures[0].second;
                 if(rcsrc.left != rctar.left || rcsrc.top != rctar.top)
                     ; // 允许不同偏移，但要求尺寸一致，见下
@@ -162,23 +415,43 @@ namespace krkr::sdl::gpu {
                 const int sh = rcsrc.bottom - rcsrc.top;
                 const int dw = rctar.right - rctar.left;
                 const int dh = rctar.bottom - rctar.top;
-                if(sw <= 0 || sh <= 0 || sw != dw || sh != dh)
+                if(sw <= 0 || sh <= 0 || sw != dw || sh != dh) {
+                    NoteFallback(FallbackKind::Scale, method->GetName());
                     return false;
+                }
                 auto *dst = AsHybrid(tar);
                 auto *src = AsHybrid(textures[0].first);
-                if(!dst || !src || dst == src)
+                if(!dst || !src || dst == src) {
+                    NoteFallback(FallbackKind::NotHybrid, method->GetName());
                     return false;
-                // 目前只在整张同尺寸时接管（子区域的 uv 变换尚未接）。
-                if(rcsrc.left != 0 || rcsrc.top != 0)
+                }
+                // 这条路径要求目标整张、源矩形从 (0,0) 起（子区域的 uv 变换
+                // 尚未接），其余几何情形如实计入回退统计。
+                if(rcsrc.left != 0 || rcsrc.top != 0 ||
+                   dw != static_cast<int>(dst->GetWidth()) ||
+                   dh != static_cast<int>(dst->GetHeight())) {
+                    NoteFallback(FallbackKind::Geometry, method->GetName());
                     return false;
-                if(dw != static_cast<int>(dst->GetWidth()) ||
-                   dh != static_cast<int>(dst->GetHeight()))
-                    return false;
+                }
                 if(!dst->EnsureGpu() || !src->EnsureGpu())
                     return false;
-                if(!gpu->BlendAlphaD(*dst->Gpu(), *src->Gpu()))
+                int opa = 255;
+                if(!MethodOpacity(method, opa)) {
+                    ReportOpacityFallback("AlphaBlend_d");
                     return false;
+                }
+                {
+                    KRKR2_ZONE("render.gpu.blend2");
+                    if(!gpu->BlendAlphaD(*dst->Gpu(), *src->Gpu(), opa))
+                        return false;
+                }
                 dst->MarkGpuModified();
+                static std::set<int> announcedAlphaD;
+                if(announcedAlphaD.insert(opa).second)
+                    std::fprintf(stderr,
+                                 "[gpu] 接管 AlphaBlend_d opa=%d"
+                                 "（sopa 表 + 目标 alpha 修正）\n",
+                                 opa);
                 return true;
             }
 
@@ -193,25 +466,92 @@ namespace krkr::sdl::gpu {
                 const std::string &name = method->GetName();
                 const bool argbFill = name == "FillARGB";
                 const bool colorFill = name == "FillColor";
-                const bool constAlpha = name == "ConstAlphaBlend";
-                if(!argbFill && !colorFill && !constAlpha)
+                // FillMask：只把矩形内的目标 alpha 写成 opacity 参数值，
+                // RGB 保持不变（软件实现是 const_alpha_copy_functor）。
+                const bool maskFill = name == "FillMask";
+                // ConstColorAlphaBlend 系列：常量色 + opacity，且要读目标像素
+                // （_d/_a 还要改目标 alpha），由下面的分支用双采样着色器算。
+                // 注意守卫必须放行这三个名字，否则分支不可达（t18 实测的
+                // 死代码：日志里从来没有 ConstColorAlphaBlend* 的接管行）。
+                const bool colorBlend = name == "ConstColorAlphaBlend" ||
+                    name == "ConstColorAlphaBlend_d" ||
+                    name == "ConstColorAlphaBlend_a";
+                // 注意 "ConstAlphaBlend" 不在这里：它是 bmCopy 带不透明度时的
+                // **blt** 方法（需要读源像素），由 TryGpuCopy
+                // 的双采样路径接管； 早期把它当成填充分支，会让每次 bmCopy+opa
+                // 先记一条 "取不到 color 参数" 的假回退（t31/R8 修正）。
+                if(!argbFill && !colorFill && !maskFill && !colorBlend)
                     return false;
                 auto *dst = AsHybrid(tar);
-                if(!dst)
+                if(!dst) {
+                    NoteFallback(FallbackKind::NotHybrid, name);
                     return false;
+                }
+                if(maskFill) {
+                    int maskValue = 0;
+                    const int opaId = method->EnumParameterID("opacity");
+                    if(opaId < 0 ||
+                       !method->QueryParameterOpa(opaId, maskValue))
+                        return false;
+                    const int w = rctar.right - rctar.left;
+                    const int h = rctar.bottom - rctar.top;
+                    if(w <= 0 || h <= 0)
+                        return false;
+                    if(!dst->EnsureGpu())
+                        return false;
+                    if(!gpu->FillAlphaRect(*dst->Gpu(), rctar.left, rctar.top,
+                                           w, h, maskValue))
+                        return false;
+                    dst->MarkGpuModified();
+                    static std::set<std::string> announcedMask;
+                    if(announcedMask.insert(name).second)
+                        std::fprintf(stderr, "[gpu] 接管 %s\n", name.c_str());
+                    return true;
+                }
+                if(colorBlend) {
+                    const int colorId = method->EnumParameterID("color");
+                    const int opaId = method->EnumParameterID("opacity");
+                    if(colorId < 0 || opaId < 0)
+                        return false;
+                    unsigned int clr = 0;
+                    int opa = 255;
+                    if(!method->QueryParameterColor4B(colorId, clr) ||
+                       !method->QueryParameterOpa(opaId, opa))
+                        return false;
+                    const int w = rctar.right - rctar.left;
+                    const int h = rctar.bottom - rctar.top;
+                    if(w <= 0 || h <= 0)
+                        return false;
+                    if(!dst->EnsureGpu())
+                        return false;
+                    krkr::sdl::gpu::DstBlendOp op =
+                        krkr::sdl::gpu::DstBlendOp::ConstColorAlphaBlend;
+                    if(name == "ConstColorAlphaBlend_d")
+                        op = krkr::sdl::gpu::DstBlendOp::ConstColorAlphaBlendD;
+                    else if(name == "ConstColorAlphaBlend_a")
+                        op = krkr::sdl::gpu::DstBlendOp::ConstColorAlphaBlendA;
+                    {
+                        KRKR2_ZONE("render.gpu.blend2");
+                        if(!gpu->FillWithDstBlend(*dst->Gpu(), rctar.left,
+                                                  rctar.top, w, h, op, clr,
+                                                  opa))
+                            return false;
+                    }
+                    dst->MarkGpuModified();
+                    static std::set<std::string> announcedColor;
+                    if(announcedColor.insert(name).second)
+                        std::fprintf(stderr, "[gpu] 接管 %s\n", name.c_str());
+                    return true;
+                }
                 const int colorId = method->EnumParameterID("color");
                 if(colorId < 0)
                     return false;
                 unsigned int colour = 0;
-                if(!method->QueryParameterColor4B(colorId, colour))
+                if(!method->QueryParameterColor4B(colorId, colour)) {
+                    // 方法类没实现 QueryParameterColor4B 时取不到颜色，
+                    // 只能回退软件（t24 之前 FillColor 就是这样静默回退的）。
+                    NoteFallback(FallbackKind::NoColor, name);
                     return false;
-                int opa = 255;
-                if(constAlpha) {
-                    const int opaId = method->EnumParameterID("opacity");
-                    if(opaId < 0 || !method->QueryParameterOpa(opaId, opa))
-                        return false;
-                    if(opa <= 0 || opa >= 255)
-                        return false; // 完整或全透明交给软件路径更稳
                 }
                 const int w = rctar.right - rctar.left;
                 const int h = rctar.bottom - rctar.top;
@@ -221,7 +561,7 @@ namespace krkr::sdl::gpu {
                     return false;
                 const bool writeAlpha = argbFill;
                 if(!gpu->FillRect(*dst->Gpu(), rctar.left, rctar.top, w, h,
-                                  colour, writeAlpha, constAlpha ? opa : 0))
+                                  colour, writeAlpha, 0))
                     return false;
                 dst->MarkGpuModified();
                 static std::set<std::string> announced;
@@ -230,14 +570,228 @@ namespace krkr::sdl::gpu {
                 return true;
             }
 
-            bool TryGpuCopy(iTVPRenderMethod *method, iTVPTexture2D *tar,
-                            const tTVPRect &rctar,
-                            const tRenderTexRectArray &textures) {
+            // ConstAlphaBlend_SD/_SD_a/_SD_d：软件侧 OperateRect 收到两个纹理，
+            // 结果只由 (src1, src2) 决定，与目标原内容无关。这里要求三张纹理
+            // 同尺寸、目标整张、两个源矩形都从 (0,0) 起（部分矩形交给软件）。
+            bool TryGpuSdBlend(iTVPRenderMethod *method, iTVPTexture2D *tar,
+                               const tTVPRect &rctar,
+                               const tRenderTexRectArray &textures) {
+                krkr::sdl::gpu::DstBlendOp op;
+                if(!LookupDstBlend(method->GetName(), op) || !IsSdBlend(op))
+                    return false;
+                auto *dst = AsHybrid(tar);
+                auto *src1 = AsHybrid(textures[0].first);
+                auto *src2 = AsHybrid(textures[1].first);
+                if(!dst || !src1 || !src2 || dst == src1 || dst == src2 ||
+                   src1 == src2) {
+                    NoteFallback(FallbackKind::NotHybrid, method->GetName());
+                    return false;
+                }
+                const tTVPRect &rc1 = textures[0].second;
+                const tTVPRect &rc2 = textures[1].second;
+                const int dw = rctar.right - rctar.left;
+                const int dh = rctar.bottom - rctar.top;
+                const int w1 = rc1.right - rc1.left;
+                const int h1 = rc1.bottom - rc1.top;
+                const int w2 = rc2.right - rc2.left;
+                const int h2 = rc2.bottom - rc2.top;
+                if(dw <= 0 || dh <= 0 || w1 != dw || h1 != dh || w2 != dw ||
+                   h2 != dh) {
+                    NoteFallback(FallbackKind::Scale, method->GetName());
+                    return false;
+                }
+                if(rc1.left != 0 || rc1.top != 0 || rc2.left != 0 ||
+                   rc2.top != 0 || rctar.left != 0 || rctar.top != 0 ||
+                   static_cast<tjs_int>(dst->GetWidth()) != dw ||
+                   static_cast<tjs_int>(dst->GetHeight()) != dh ||
+                   static_cast<tjs_int>(src1->GetWidth()) != dw ||
+                   static_cast<tjs_int>(src1->GetHeight()) != dh ||
+                   static_cast<tjs_int>(src2->GetWidth()) != dw ||
+                   static_cast<tjs_int>(src2->GetHeight()) != dh) {
+                    NoteFallback(FallbackKind::Geometry, method->GetName());
+                    return false;
+                }
+                {
+                    KRKR2_ZONE("render.gpu.upload");
+                    if(!dst->EnsureGpu() || !src1->EnsureGpu() ||
+                       !src2->EnsureGpu())
+                        return false;
+                }
+                int opa = 255;
+                if(!MethodOpacity(method, opa)) {
+                    ReportOpacityFallback(method->GetName());
+                    return false;
+                }
+                {
+                    KRKR2_ZONE("render.gpu.blend2");
+                    if(!gpu->BlendWithDst(*dst->Gpu(), *src1->Gpu(), op, opa, 0,
+                                          src2->Gpu()))
+                        return false;
+                }
+                dst->MarkGpuModified();
+                static std::set<std::string> announcedSd;
+                if(announcedSd.insert(method->GetName()).second)
+                    std::fprintf(stderr, "[gpu] 接管 %s\n",
+                                 method->GetName().c_str());
+                return true;
+            }
+
+            // 文字合成：ApplyColorMap / ApplyColorMap_d / ApplyColorMap_a /
+            // RemoveOpacity。源必须是 Gray（8bpp 覆盖率），目标是 RGBA 图层；
+            // 源矩形允许带偏移（字形被裁剪时 srect.left/top 非 0），不做缩放、
+            // 不做翻转。颜色/opacity 都经 EnumParameterID 取（RemoveOpacity
+            // 没有 color 参数）。
+            bool TryGpuColorMap(iTVPRenderMethod *method, iTVPTexture2D *tar,
+                                const tTVPRect &rctar,
+                                const tRenderTexRectArray &textures) {
                 if(!method || textures.size() != 1)
                     return false;
                 const std::string &name = method->GetName();
+                krkr::sdl::gpu::ColorMapOp op;
+                bool hasColor = true;
+                if(name == "ApplyColorMap")
+                    op = krkr::sdl::gpu::ColorMapOp::ApplyColorMap;
+                else if(name == "ApplyColorMap_d")
+                    op = krkr::sdl::gpu::ColorMapOp::ApplyColorMapD;
+                else if(name == "ApplyColorMap_a")
+                    op = krkr::sdl::gpu::ColorMapOp::ApplyColorMapA;
+                else if(name == "RemoveOpacity") {
+                    op = krkr::sdl::gpu::ColorMapOp::RemoveOpacity;
+                    hasColor = false;
+                } else
+                    return false;
+                auto *dst = AsHybrid(tar);
+                auto *mask = AsHybrid(textures[0].first);
+                if(!dst || !mask || dst == mask ||
+                   mask->GetFormat() != TVPTextureFormat::Gray ||
+                   dst->GetFormat() != TVPTextureFormat::RGBA) {
+                    NoteFallback(FallbackKind::NotHybrid, name);
+                    return false;
+                }
+                const tTVPRect &rcsrc = textures[0].second;
+                // 与混合路径共用同一条契约：翻转（倒置 rect）与缩放都不接管。
+                krkr::sdl::gpu::BlendRegion region;
+                if(!krkr::sdl::gpu::MakeBlendRegion(rctar, rcsrc, region)) {
+                    if(rcsrc.right <= rcsrc.left || rcsrc.bottom <= rcsrc.top)
+                        NoteFallback(FallbackKind::Flip, name);
+                    else if(rcsrc.right - rcsrc.left !=
+                                rctar.right - rctar.left ||
+                            rcsrc.bottom - rcsrc.top !=
+                                rctar.bottom - rctar.top)
+                        NoteFallback(FallbackKind::Scale, name);
+                    else
+                        NoteFallback(FallbackKind::Geometry, name);
+                    return false;
+                }
+                int color = 0;
+                if(hasColor) {
+                    const int colorId = method->EnumParameterID("color");
+                    unsigned int clr = 0;
+                    if(colorId < 0 ||
+                       !method->QueryParameterColor4B(colorId, clr))
+                        return false;
+                    color = static_cast<int>(clr);
+                }
+                int opa = 255;
+                if(!MethodOpacity(method, opa)) {
+                    ReportOpacityFallback(name);
+                    return false;
+                }
+                if(!dst->EnsureGpu() || !mask->EnsureGpu())
+                    return false;
+                {
+                    KRKR2_ZONE("render.gpu.colormap");
+                    if(!gpu->ColorMap(*dst->Gpu(), *mask->Gpu(), op,
+                                      static_cast<uint32_t>(color), opa,
+                                      region))
+                        return false;
+                }
+                dst->MarkGpuModified();
+                static std::set<std::string> announced;
+                if(announced.insert(name).second) {
+                    if(opa != 255)
+                        std::fprintf(
+                            stderr,
+                            "[gpu] 接管 %s opa=%d（8bit 覆盖率查表合成）\n",
+                            name.c_str(), opa);
+                    else
+                        std::fprintf(stderr,
+                                     "[gpu] 接管 %s（8bit 覆盖率查表合成）\n",
+                                     name.c_str());
+                }
+                return true;
+            }
+
+            bool TryGpuCopy(iTVPRenderMethod *method, iTVPTexture2D *tar,
+                            const tTVPRect &rctar,
+                            const tRenderTexRectArray &textures) {
+                if(!method)
+                    return false;
+                // SD 类方法要两个纹理，先单独处理；其余路径都只吃一个源纹理。
+                if(textures.size() == 2)
+                    return TryGpuSdBlend(method, tar, rctar, textures);
+                if(textures.size() != 1) {
+                    // SD 方法需要两个纹理（源 + 目标操作数），数量不对时只能
+                    // 回退；其它多纹理方法同理，按缺 over 纹理记。
+                    if(IsSupportedName(method->GetName()))
+                        NoteFallback(method->GetName() == "ConstAlphaBlend_SD"
+                                         ? FallbackKind::MissingOver
+                                         : FallbackKind::Geometry,
+                                     method->GetName());
+                    return false;
+                }
+                const std::string &name = method->GetName();
                 const bool exactCopy = name == "Copy";
                 const bool rgbCopy = name == "CopyColor";
+                // 需要读目标像素的算子在下面单独处理（整张、无翻转）。
+                krkr::sdl::gpu::DstBlendOp dstOp;
+                bool dstBlend = LookupDstBlend(name, dstOp);
+                // AlphaBlend / AdditiveAlphaBlend 的取舍（与任务描述的偏差，
+                // 有实测依据）：AdditiveAlphaBlend 在 opa==255 仍走 CopyRect，
+                // 但 AlphaBlend 必须整条切到双采样——固定管线的因子是 a/255，
+                // 而软件 alpha_blend_func 恒用 >>8（等于 a/256），连"源完全
+                // 不透明"都对不上（a=255 时软件只到 d+(s-d)*255/256，不是 s）。
+                // 这条差异在 tslm dialog 步是 440 像素/max_delta=2，切到着色器
+                // 后归零；代价是每次绘制多一张 GPU 侧快照（见
+                // SnapshotTexture）。
+                const bool alphaBlendNeedsShader = name == "AlphaBlend";
+                const bool alphaFamily =
+                    name == "AlphaBlend" || name == "AdditiveAlphaBlend";
+                if(alphaFamily) {
+                    int opa = 255;
+                    if(!MethodOpacity(method, opa)) {
+                        ReportOpacityFallback(name);
+                        return false;
+                    }
+                    if(alphaBlendNeedsShader || opa != 255) {
+                        dstOp = name == "AlphaBlend"
+                            ? krkr::sdl::gpu::DstBlendOp::AlphaBlend
+                            : krkr::sdl::gpu::DstBlendOp::AdditiveAlphaBlend;
+                        dstBlend = true;
+                    }
+                }
+                // AddBlend/DarkenBlend/LightenBlend：opa==255 时软件用的是
+                // add/darken/lighten_blend_functor（纯算子 + HDA），固定管线的
+                // ADD/MIN/MAX 正好等价，继续走 CopyRect；opa<255 时软件换成
+                // *_blend_func(d, s, opa)（先把结果按 opa 从目标插值过去），
+                // 固定管线表达不了，必须切到着色器——否则会静默按满强度画。
+                if(name == "AddBlend" || name == "DarkenBlend" ||
+                   name == "LightenBlend") {
+                    int opa = 255;
+                    if(!MethodOpacity(method, opa)) {
+                        ReportOpacityFallback(name);
+                        return false;
+                    }
+                    if(opa != 255) {
+                        dstOp = name == "AddBlend"
+                            ? krkr::sdl::gpu::DstBlendOp::AddBlendOpa
+                            : (name == "DarkenBlend"
+                                   ? krkr::sdl::gpu::DstBlendOp::DarkenBlendOpa
+                                   : krkr::sdl::gpu::DstBlendOp::
+                                         LightenBlendOpa);
+                        dstBlend = true;
+                    }
+                }
                 // TVPAlphaBlend 只混合 RGB，目标 alpha 保持不变。
                 krkr::sdl::gpu::BlendMode blendMode =
                     krkr::sdl::gpu::BlendMode::None;
@@ -251,16 +805,23 @@ namespace krkr::sdl::gpu {
                     blendMode = krkr::sdl::gpu::BlendMode::Darken;
                 else if(name == "LightenBlend")
                     blendMode = krkr::sdl::gpu::BlendMode::Lighten;
-                else if(!exactCopy && !rgbCopy)
+                else if(!exactCopy && !rgbCopy && !dstBlend)
                     return false;
                 const tTVPRect &rcsrc = textures[0].second;
                 auto *dst = AsHybrid(tar);
                 auto *src = AsHybrid(textures[0].first);
-                if(!dst || !src)
+                // 这条路径按 4 字节/像素处理；Gray 等其它格式必须由各自的
+                // 专门路径（如 TryGpuColorMap）接管，绝不能落到这里。
+                if(!dst || !src || src->GetFormat() != TVPTextureFormat::RGBA ||
+                   dst->GetFormat() != TVPTextureFormat::RGBA) {
+                    if(IsSupportedName(name))
+                        NoteFallback(FallbackKind::NotHybrid, name);
                     return false;
+                }
                 // 自拷贝且源目标位置一致：软件侧只是原地 memcpy，等价于无操作。
-                // 直接跳过，避免把屏幕图层判脏而触发整幅重传。
-                if(dst == src && rcsrc.right >= rcsrc.left &&
+                // 直接跳过，避免把屏幕图层判脏而触发整幅重传。CopyOpaqueImage
+                // 会改 alpha、CopyMask 会改 alpha，都不是无操作，不能短路。
+                if(!dstBlend && dst == src && rcsrc.right >= rcsrc.left &&
                    rcsrc.bottom >= rcsrc.top && rcsrc.left == rctar.left &&
                    rcsrc.top == rctar.top)
                     return true;
@@ -273,58 +834,63 @@ namespace krkr::sdl::gpu {
                 const bool flipY = rcsrc.bottom < rcsrc.top;
                 const int dw = rctar.right - rctar.left;
                 const int dh = rctar.bottom - rctar.top;
-                if(sw <= 0 || sh <= 0 || sw != dw || sh != dh)
+                if(sw <= 0 || sh <= 0 || sw != dw || sh != dh) {
+                    if(IsSupportedName(name))
+                        NoteFallback(FallbackKind::Scale, name);
                     return false; // 缩放交给软件路径
+                }
                 {
                     KRKR2_ZONE("render.gpu.upload");
                     if(!dst->EnsureGpu() || !src->EnsureGpu())
                         return false;
                 }
-                if(name == "ScreenBlend" || name == "MulBlend" ||
-                   name == "PsAddBlend" || name == "PsMulBlend" ||
-                   name == "PsScreenBlend" || name == "PsLightenBlend" ||
-                   name == "PsDarkenBlend" || name == "PsDiffBlend" ||
-                   name == "PsSoftLightBlend" || name == "PsColorDodgeBlend" ||
-                   name == "PsColorBurnBlend") {
-                    // 这两种要读目标像素，走双采样路径；也只在整张同尺寸、
-                    // 无翻转、无缩放时等价。
-                    if(dst->GetWidth() != src->GetWidth() ||
-                       dst->GetHeight() != src->GetHeight())
+                if(dstBlend) {
+                    // 双采样路径不能采样正在绘制的纹理，自拷贝交给软件路径。
+                    if(dst == src)
                         return false;
-                    if(flipX || flipY)
+                    // 这些算子要读目标像素，走双采样路径；局部矩形用 region
+                    // 表达（viewport＋scissor＋源矩形原点），源纹理可以是小图，
+                    // 尺寸比由着色器按 textureSize 换算。翻转/缩放由
+                    // MakeBlendRegion 明确拒绝并回退软件（见其注释）。
+                    krkr::sdl::gpu::BlendRegion region;
+                    if(!krkr::sdl::gpu::MakeBlendRegion(rctar, rcsrc, region)) {
+                        if(flipX || flipY)
+                            NoteFallback(FallbackKind::Flip, name);
+                        else if(sw != dw || sh != dh)
+                            NoteFallback(FallbackKind::Scale, name);
+                        else
+                            NoteFallback(FallbackKind::Geometry, name);
                         return false;
-                    if(rctar.left != 0 || rctar.top != 0 ||
-                       static_cast<tjs_int>(dst->GetWidth()) != dw ||
-                       static_cast<tjs_int>(dst->GetHeight()) != dh)
+                    }
+                    // opacity 由 GetRenderMethod 每次写好；不同方法类的参数 id
+                    // 不一致，只能经 EnumParameterID 查。只有 CopyOpaqueImage/
+                    // CopyMask 本来就没有这个参数，其余取不到必须回退软件并
+                    // 报出来——静默按 255 会把 opa<255 画成不透明。
+                    int opa = 255;
+                    const bool hasOpacity = MethodOpacity(method, opa);
+                    if(!hasOpacity && name != "CopyOpaqueImage" &&
+                       name != "CopyMask") {
+                        ReportOpacityFallback(name);
                         return false;
-                    using krkr::sdl::gpu::DstBlendOp;
-                    DstBlendOp op = DstBlendOp::Screen;
-                    if(name == "MulBlend")
-                        op = DstBlendOp::Multiply;
-                    else if(name == "PsAddBlend")
-                        op = DstBlendOp::PsAdd;
-                    else if(name == "PsMulBlend")
-                        op = DstBlendOp::PsMul;
-                    else if(name == "PsScreenBlend")
-                        op = DstBlendOp::PsScreen;
-                    else if(name == "PsLightenBlend")
-                        op = DstBlendOp::PsLighten;
-                    else if(name == "PsDarkenBlend")
-                        op = DstBlendOp::PsDarken;
-                    else if(name == "PsDiffBlend")
-                        op = DstBlendOp::PsDiff;
-                    else if(name == "PsSoftLightBlend")
-                        op = DstBlendOp::PsSoftLight;
-                    else if(name == "PsColorDodgeBlend")
-                        op = DstBlendOp::PsColorDodge;
-                    else if(name == "PsColorBurnBlend")
-                        op = DstBlendOp::PsColorBurn;
+                    }
                     {
                         KRKR2_ZONE("render.gpu.blend2");
-                        if(!gpu->BlendWithDst(*dst->Gpu(), *src->Gpu(), op))
+                        if(!gpu->BlendWithDst(*dst->Gpu(), *src->Gpu(), dstOp,
+                                              opa, 0, nullptr, region))
                             return false;
                     }
                     dst->MarkGpuModified();
+                    static std::set<std::string> announcedBlend;
+                    if(announcedBlend.insert(name).second) {
+                        if(hasOpacity && opa != 255)
+                            std::fprintf(
+                                stderr,
+                                "[gpu] 接管 %s opa=%d（双采样整数混合）\n",
+                                name.c_str(), opa);
+                        else
+                            std::fprintf(stderr, "[gpu] 接管 %s\n",
+                                         name.c_str());
+                    }
                     return true;
                 }
                 {
@@ -361,7 +927,7 @@ namespace krkr::sdl::gpu {
             }
 
             iTVPRenderManager *soft;
-            krkr::sdl::gpu::Device device;
+            // 借用的共享设备：所有权在 SdlGpu.cpp，这里不 Reset。
             krkr::sdl::gpu::Device *gpu = nullptr;
             bool deviceTried = false;
             bool gpuCopy = false;
