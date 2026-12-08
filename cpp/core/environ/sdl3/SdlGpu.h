@@ -35,7 +35,8 @@ namespace krkr::sdl::gpu {
         PsDiff,
         PsSoftLight,
         PsColorDodge,
-        PsColorBurn
+        PsColorBurn,
+        AlphaD
     };
 
     class Device;
@@ -213,6 +214,10 @@ namespace krkr::sdl::gpu {
         // 逐像素组合结果写回 dst。目标 alpha 保持不变（软件侧这几种模式
         // 也不改 alpha）。
         bool BlendWithDst(Texture &dst, Texture &src, DstBlendOp op);
+
+        // AlphaBlend_d：按目标 alpha 修正混合强度，并写回新的目标 alpha。
+        // RGB 与 alpha 的混合因子不同，因此内部做两趟绘制。
+        bool BlendAlphaD(Texture &dst, Texture &src);
 
         // 用指定 RGBA8 颜色填充目标矩形。
         //   writeAlpha=false 保留目标 alpha（FillColor）

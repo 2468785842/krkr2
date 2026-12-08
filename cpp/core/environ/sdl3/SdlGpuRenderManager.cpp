@@ -8,6 +8,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <map>
 #include <set>
 #include <string>
 #include <cstdio>
@@ -102,6 +103,8 @@ namespace krkr::sdl::gpu {
                     if(TryGpuCopy(method, tar, rctar, textures))
                         return;
                 }
+                if(TryGpuAlphaD(method, tar, rctar, textures))
+                    return;
                 soft->OperateRect(method, tar, reftar, rctar, textures);
             }
             void OperateTriangles(iTVPRenderMethod *method, int nTriangles,
@@ -144,6 +147,42 @@ namespace krkr::sdl::gpu {
             // bmCopy 在软件侧分两种实现：Copy 是裸 memcpy（含 alpha），
             // CopyColor 只写 RGB 并保留目标 alpha。两者都只在"无翻转、
             // 整张同尺寸、源目标不同"时等价，其余交给软件路径。
+            // AlphaBlend_d 需要读目标 alpha 并把新的 alpha 写回，只有整张
+            // 同尺寸、无翻转、无缩放时才与软件等价。
+            bool TryGpuAlphaD(iTVPRenderMethod *method, iTVPTexture2D *tar,
+                              const tTVPRect &rctar,
+                              const tRenderTexRectArray &textures) {
+                if(!method || method->GetName() != "AlphaBlend_d")
+                    return false;
+                if(textures.size() != 1)
+                    return false;
+                const tTVPRect &rcsrc = textures[0].second;
+                if(rcsrc.left != rctar.left || rcsrc.top != rctar.top)
+                    ; // 允许不同偏移，但要求尺寸一致，见下
+                const int sw = rcsrc.right - rcsrc.left;
+                const int sh = rcsrc.bottom - rcsrc.top;
+                const int dw = rctar.right - rctar.left;
+                const int dh = rctar.bottom - rctar.top;
+                if(sw <= 0 || sh <= 0 || sw != dw || sh != dh)
+                    return false;
+                auto *dst = AsHybrid(tar);
+                auto *src = AsHybrid(textures[0].first);
+                if(!dst || !src || dst == src)
+                    return false;
+                // 目前只在整张同尺寸时接管（子区域的 uv 变换尚未接）。
+                if(rcsrc.left != 0 || rcsrc.top != 0)
+                    return false;
+                if(dw != static_cast<int>(dst->GetWidth()) ||
+                   dh != static_cast<int>(dst->GetHeight()))
+                    return false;
+                if(!dst->EnsureGpu() || !src->EnsureGpu())
+                    return false;
+                if(!gpu->BlendAlphaD(*dst->Gpu(), *src->Gpu()))
+                    return false;
+                dst->MarkGpuModified();
+                return true;
+            }
+
             // 纯色类算子不需要读目标像素，可以整块交给 GPU：
             //   FillARGB     写 RGB 与 alpha
             //   FillColor    只写 RGB，保留目标 alpha
@@ -218,8 +257,14 @@ namespace krkr::sdl::gpu {
                 const tTVPRect &rcsrc = textures[0].second;
                 auto *dst = AsHybrid(tar);
                 auto *src = AsHybrid(textures[0].first);
-                if(!dst || !src || dst == src)
+                if(!dst || !src)
                     return false;
+                // 自拷贝且源目标位置一致：软件侧只是原地 memcpy，等价于无操作。
+                // 直接跳过，避免把屏幕图层判脏而触发整幅重传。
+                if(dst == src && rcsrc.right >= rcsrc.left &&
+                   rcsrc.bottom >= rcsrc.top && rcsrc.left == rctar.left &&
+                   rcsrc.top == rctar.top)
+                    return true;
                 // tTVPRect 的 right/bottom 是开区间；倒置的 rect 表示翻转。
                 const int sw = std::abs(rcsrc.right - rcsrc.left);
                 const int sh = std::abs(rcsrc.bottom - rcsrc.top);

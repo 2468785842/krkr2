@@ -10,7 +10,8 @@ layout(set = 0, binding = 1) uniform sampler2D uDst;
 
 // 0 Screen, 1 Multiply,
 // 2 PsAdd, 3 PsMul, 4 PsScreen, 5 PsLighten, 6 PsDarken, 7 PsDiff,
-// 8 PsSoftLight, 9 PsColorDodge, 10 PsColorBurn
+// 8 PsSoftLight, 9 PsColorDodge, 10 PsColorBurn,
+// 11/12 AlphaBlend_d 的两趟（RGB 用 sopa、alpha 用 aOut）
 layout(set = 1, binding = 0) uniform Op { int op; } u;
 
 void main() {
@@ -55,6 +56,22 @@ void main() {
         default: r = 1.0 - (1.0 - s.rgb) * (1.0 - d.rgb); break; // Screen
     }
 
+    if(u.op == 11 || u.op == 12) {
+        // AlphaBlend_d：软件侧 sopa = 255*bt/(at+bt-at*bt)，新目标 alpha 为
+        // 255-(255-at)(255-bt)/255（与 at+bt-at*bt 等价）。RGB 与 alpha 写不
+        // 在同一趟里（两者的混合因子不同），所以分两趟绘制：
+        //   op=11 输出 (src.rgb, sopa) 配合 SRC_ALPHA 混合，只写 RGB；
+        //   op=12 只写 alpha，值为 aOut。
+        float bt = s.a;
+        float at = d.a;
+        float aOut = at + bt - at * bt;
+        float sopa = aOut > 0.0 ? bt / aOut : 0.0;
+        if(u.op == 11)
+            oColor = vec4(s.rgb, sopa);
+        else
+            oColor = vec4(0.0, 0.0, 0.0, aOut);
+        return;
+    }
     bool ps = u.op >= 2 && u.op <= 10;
     oColor = ps ? vec4(r, s.a) : vec4(r, 1.0);
 }

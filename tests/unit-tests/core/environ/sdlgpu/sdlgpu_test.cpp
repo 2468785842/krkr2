@@ -570,3 +570,43 @@ TEST_CASE("GPU-side texture copy keeps pixels without an eager readback") {
         }
     }
 }
+
+TEST_CASE("AlphaBlend_d follows the over-compositing formula") {
+    using namespace krkr::sdl::gpu;
+
+    if(!Supported())
+        SKIP("no shader binary is available for this platform's GPU backend");
+    VideoSubsystem video;
+    if(!video.ok)
+        SKIP(std::string("SDL video subsystem unavailable: ") + SDL_GetError());
+    Device device;
+    if(!device.Create())
+        SKIP(device.LastError());
+
+    constexpr int n = 1;
+    // dst: 半透明蓝 (B=100 A=128)，src: 半透明红 (R=200 A=128)。
+    const uint8_t dstPx[4] = { 100, 0, 0, 128 };
+    const uint8_t srcPx[4] = { 0, 0, 200, 128 };
+    LocalTexture softDst(n, n, std::vector<uint8_t>(dstPx, dstPx + 4));
+    LocalTexture softSrc(n, n, std::vector<uint8_t>(srcPx, srcPx + 4));
+    HybridTexture dst(device, &softDst);
+    HybridTexture src(device, &softSrc);
+    REQUIRE(dst.EnsureGpu());
+    REQUIRE(src.EnsureGpu());
+    REQUIRE(device.BlendAlphaD(*dst.Gpu(), *src.Gpu()));
+    dst.MarkGpuModified();
+    REQUIRE(dst.SyncToSoftware());
+    const auto *out = static_cast<const uint8_t *>(dst.GetScanLineForRead(0));
+
+    // 期望值按软件公式：at=bt=128/255。
+    const double at = 128.0 / 255.0;
+    const double bt = 128.0 / 255.0;
+    const double aOut = at + bt - at * bt;
+    const double sopa = bt / aOut;
+    const int expB = static_cast<int>(std::lround(100.0 * (1.0 - sopa)));
+    const int expR = static_cast<int>(std::lround(200.0 * sopa));
+    const int expA = static_cast<int>(std::lround(aOut * 255.0));
+    REQUIRE(std::abs(static_cast<int>(out[0]) - expB) <= 3);
+    REQUIRE(std::abs(static_cast<int>(out[2]) - expR) <= 3);
+    REQUIRE(std::abs(static_cast<int>(out[3]) - expA) <= 3);
+}
