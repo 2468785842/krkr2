@@ -84,4 +84,3 @@ TJS_EXP_FUNC_DEF(void, TVPSetCommandLine,
 // correctness of the value.
 
 //---------------------------------------------------------------------------
-

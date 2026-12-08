@@ -1273,10 +1273,10 @@ void TVPShowScriptException(eTJSScriptError &e) {
                 // で行ジャンプする時の指定をデバッグ出力に出して、break
                 // で停止する
                 if(::IsDebuggerPresent()) {
-                    std::wstring debuglile(
-                        std::wstring(L"2>") + path.AsU8String() + L"(" +
-                        std::to_wstring(lineno) + L"): error :" +
-                        errstr.AsU8String());
+                    std::wstring debuglile(std::wstring(L"2>") +
+                                           path.AsU8String() + L"(" +
+                                           std::to_wstring(lineno) +
+                                           L"): error :" + errstr.AsU8String());
                     ::OutputDebugString(debuglile.c_str());
                     // ここで
                     // breakで停止した時、直前の出力行をダブルクリックすれば、例外箇所のスクリプトをVisual

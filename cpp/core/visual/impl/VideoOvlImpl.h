@@ -206,4 +206,3 @@ public:
     void ClearWndProcMessages(); // clear WndProc's message queue
 };
 //---------------------------------------------------------------------------
-

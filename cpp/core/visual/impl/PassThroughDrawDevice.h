@@ -124,4 +124,3 @@ private:
     iTJSNativeInstance *CreateNativeInstance() override;
 };
 //---------------------------------------------------------------------------
-

@@ -23,4 +23,3 @@ namespace TJS {
     TJS_EXP_FUNC_DEF(ttstr, TJSMapGlobalStringMap, (const ttstr &string));
     //---------------------------------------------------------------------------
 } // namespace TJS
-

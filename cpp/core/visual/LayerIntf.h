@@ -1226,4 +1226,3 @@ protected:
 iTJSDispatch2 *TVPCreateFontObject(iTJSDispatch2 *layer);
 extern tTJSNativeClass *TVPCreateNativeClass_Font();
 //---------------------------------------------------------------------------
-

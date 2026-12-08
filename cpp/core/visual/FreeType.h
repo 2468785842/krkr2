@@ -134,4 +134,3 @@ private:
     bool LoadGlyphSlotFromCharcode(tTVPCharCode code);
 };
 //---------------------------------------------------------------------------
-

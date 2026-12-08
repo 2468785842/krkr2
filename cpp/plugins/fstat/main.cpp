@@ -213,8 +213,7 @@ class StoragesFstat {
 
         tjs_int64 m;
         const bool hasC = restoreDate(mtime, m);
-        const bool r =
-            TVP_utime(filename.AsU8String().c_str(), hasC ? m : 0);
+        const bool r = TVP_utime(filename.AsU8String().c_str(), hasC ? m : 0);
 
         return r ? 0 : isdir ? 2 : 1;
     }

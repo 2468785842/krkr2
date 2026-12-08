@@ -51,8 +51,7 @@ namespace krkr::sdl::gpu {
                         RENDER_CREATE_TEXTURE_FLAG_ANY);
                     if(!base)
                         return nullptr;
-                    auto *copy =
-                        new krkr::sdl::gpu::HybridTexture(*gpu, base);
+                    auto *copy = new krkr::sdl::gpu::HybridTexture(*gpu, base);
                     base->Release();
                     if(copy->EnsureGpuAllocated() && src->EnsureGpu() &&
                        gpu->CopyPixels(*copy->Gpu(), *src->Gpu())) {
@@ -107,19 +106,19 @@ namespace krkr::sdl::gpu {
                     return;
                 soft->OperateRect(method, tar, reftar, rctar, textures);
             }
-            void OperateTriangles(iTVPRenderMethod *method, int nTriangles,
-                                  iTVPTexture2D *target, iTVPTexture2D *reftar,
-                                  const tTVPRect &rcclip,
-                                  const tTVPPointD *pttar,
-                                  const tRenderTexQuadArray &textures) override {
+            void
+            OperateTriangles(iTVPRenderMethod *method, int nTriangles,
+                             iTVPTexture2D *target, iTVPTexture2D *reftar,
+                             const tTVPRect &rcclip, const tTVPPointD *pttar,
+                             const tRenderTexQuadArray &textures) override {
                 soft->OperateTriangles(method, nTriangles, target, reftar,
                                        rcclip, pttar, textures);
             }
-            void OperatePerspective(iTVPRenderMethod *method, int nQuads,
-                                    iTVPTexture2D *target, iTVPTexture2D *reftar,
-                                    const tTVPRect &rcclip,
-                                    const tTVPPointD *pttar,
-                                    const tRenderTexQuadArray &textures) override {
+            void
+            OperatePerspective(iTVPRenderMethod *method, int nQuads,
+                               iTVPTexture2D *target, iTVPTexture2D *reftar,
+                               const tTVPRect &rcclip, const tTVPPointD *pttar,
+                               const tRenderTexQuadArray &textures) override {
                 soft->OperatePerspective(method, nQuads, target, reftar, rcclip,
                                          pttar, textures);
             }
@@ -352,10 +351,11 @@ namespace krkr::sdl::gpu {
                 bool &flag = full ? announcedFull : announcedPartial;
                 if(!flag && ok) {
                     flag = true;
-                    std::fprintf(stderr,
-                                 "[gpu] bmCopy(%s) %s %dx%d@(%d,%d) 在 GPU 上执行\n",
-                                 name.c_str(), full ? "整屏" : "局部", sw, sh,
-                                 rctar.left, rctar.top);
+                    std::fprintf(
+                        stderr,
+                        "[gpu] bmCopy(%s) %s %dx%d@(%d,%d) 在 GPU 上执行\n",
+                        name.c_str(), full ? "整屏" : "局部", sw, sh,
+                        rctar.left, rctar.top);
                 }
                 return ok;
             }

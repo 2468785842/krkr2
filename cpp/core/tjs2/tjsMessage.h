@@ -82,4 +82,3 @@ namespace TJS {
 } // namespace TJS
 
 extern ttstr TVPGetMessageByLocale(const std::string &key);
-

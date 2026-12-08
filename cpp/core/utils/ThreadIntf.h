@@ -40,4 +40,3 @@ TJS_EXP_FUNC_DEF(tjs_int, TVPGetThreadNum, ());
 
 TJS_EXP_FUNC_DEF(void, TVPExecThreadTask,
                  (int numThreads, TVP_THREAD_TASK_FUNC func));
-

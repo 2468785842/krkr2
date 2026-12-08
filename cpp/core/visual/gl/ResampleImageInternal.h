@@ -168,4 +168,3 @@ void TVPNormalizeAxisAreaAvg(std::vector<int> &length, TVector &weight) {
         wstart = w;
     }
 }
-

@@ -54,4 +54,3 @@ public:
 };
 extern tTVPSystemControl *TVPSystemControl;
 extern bool TVPSystemControlAlive;
-

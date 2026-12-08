@@ -18,4 +18,3 @@ namespace TJS {
                                     tTJSVariant **args, tjs_int numargs,
                                     tTJSVariant *result);
 } // namespace TJS
-

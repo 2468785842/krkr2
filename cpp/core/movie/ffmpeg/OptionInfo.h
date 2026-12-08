@@ -34,4 +34,3 @@ static inline const wchar_t *GetOptionInfoString() {
         L"after the graph is built.|"
         L"movie_reg_rot|select,*no;No,yes;Yes,pause;Pause\n";
 }
-

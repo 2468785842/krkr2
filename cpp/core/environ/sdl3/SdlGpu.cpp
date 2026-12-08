@@ -116,7 +116,8 @@ namespace krkr::sdl::gpu {
             }
         }
 
-        SDL_GPUShader *CreateShader(SDL_GPUDevice *device, SDL_GPUShaderStage stage,
+        SDL_GPUShader *CreateShader(SDL_GPUDevice *device,
+                                    SDL_GPUShaderStage stage,
                                     const ShaderBlob &blob, Uint32 samplers,
                                     std::string &error) {
             SDL_GPUShaderCreateInfo info{};
@@ -155,8 +156,8 @@ namespace krkr::sdl::gpu {
         }
         device = SDL_CreateGPUDevice(DeviceShaderFormats(), false, nullptr);
         if(!device) {
-            lastError = std::string("SDL_CreateGPUDevice failed: ") +
-                SDL_GetError();
+            lastError =
+                std::string("SDL_CreateGPUDevice failed: ") + SDL_GetError();
             return false;
         }
         return true;
@@ -219,8 +220,8 @@ namespace krkr::sdl::gpu {
         SDL_GPUTextureCreateInfo texInfo{};
         texInfo.type = SDL_GPU_TEXTURETYPE_2D;
         texInfo.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-        texInfo.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET |
-            SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        texInfo.usage =
+            SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
         texInfo.width = width;
         texInfo.height = height;
         texInfo.layer_count_or_depth = 1;
@@ -228,8 +229,8 @@ namespace krkr::sdl::gpu {
         texInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
         SDL_GPUTexture *target = SDL_CreateGPUTexture(dev, &texInfo);
         if(!target) {
-            lastError = std::string("SDL_CreateGPUTexture failed: ") +
-                SDL_GetError();
+            lastError =
+                std::string("SDL_CreateGPUTexture failed: ") + SDL_GetError();
             SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
             return false;
         }
@@ -237,7 +238,8 @@ namespace krkr::sdl::gpu {
         SDL_GPUTransferBufferCreateInfo bufInfo{};
         bufInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
         bufInfo.size = bytesPerRow * height;
-        SDL_GPUTransferBuffer *readback = SDL_CreateGPUTransferBuffer(dev, &bufInfo);
+        SDL_GPUTransferBuffer *readback =
+            SDL_CreateGPUTransferBuffer(dev, &bufInfo);
         if(!readback) {
             lastError = std::string("SDL_CreateGPUTransferBuffer failed: ") +
                 SDL_GetError();
@@ -264,7 +266,8 @@ namespace krkr::sdl::gpu {
         targetInfo.clear_color.g = 0.0f;
         targetInfo.clear_color.b = 0.0f;
         targetInfo.clear_color.a = 1.0f;
-        SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
+        SDL_GPURenderPass *pass =
+            SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
         SDL_BindGPUGraphicsPipeline(pass, pipeline);
         SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
         SDL_EndGPURenderPass(pass);
@@ -282,8 +285,7 @@ namespace krkr::sdl::gpu {
         SDL_DownloadFromGPUTexture(copy, &region, &dst);
         SDL_EndGPUCopyPass(copy);
 
-        SDL_GPUFence *fence =
-            SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
         if(!fence) {
             lastError = std::string("SDL_SubmitGPUCommandBuffer failed: ") +
                 SDL_GetError();
@@ -320,9 +322,9 @@ namespace krkr::sdl::gpu {
 namespace krkr::sdl::gpu {
     Texture::Texture(Device &device, int width, int height, const void *pixels,
                      int pitch, bool opaque) :
-        iTVPTexture2D(width, height),
-        Owner(&device),
-        Pixels(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u, 0),
+        iTVPTexture2D(width, height), Owner(&device),
+        Pixels(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u,
+               0),
         Opaque(opaque) {
         if(pixels && pitch > 0) {
             const size_t rowBytes = static_cast<size_t>(width) * 4u;
@@ -340,7 +342,8 @@ namespace krkr::sdl::gpu {
         auto *dev = static_cast<SDL_GPUDevice *>(Owner->Handle());
         if(dev) {
             if(GpuTexture)
-                SDL_ReleaseGPUTexture(dev, static_cast<SDL_GPUTexture *>(GpuTexture));
+                SDL_ReleaseGPUTexture(
+                    dev, static_cast<SDL_GPUTexture *>(GpuTexture));
             if(UploadBuffer)
                 SDL_ReleaseGPUTransferBuffer(
                     dev, static_cast<SDL_GPUTransferBuffer *>(UploadBuffer));
@@ -367,7 +370,8 @@ namespace krkr::sdl::gpu {
             return 0;
         uint32_t value = 0;
         std::memcpy(&value,
-                    Pixels.data() + (static_cast<size_t>(y) * Width + x) * 4u, 4);
+                    Pixels.data() + (static_cast<size_t>(y) * Width + x) * 4u,
+                    4);
         return value;
     }
 
@@ -395,7 +399,8 @@ namespace krkr::sdl::gpu {
             const auto *src = static_cast<const uint8_t *>(pixel) +
                 static_cast<size_t>(y - top) * static_cast<size_t>(pitch) +
                 static_cast<size_t>(left) * 4u;
-            std::memcpy(Pixels.data() + (static_cast<size_t>(y) * Width + left) * 4u,
+            std::memcpy(Pixels.data() +
+                            (static_cast<size_t>(y) * Width + left) * 4u,
                         src, rowBytes);
         }
     }
@@ -416,8 +421,8 @@ namespace krkr::sdl::gpu {
         SDL_GPUTextureCreateInfo info{};
         info.type = SDL_GPU_TEXTURETYPE_2D;
         info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-        info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER |
-            SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+        info.usage =
+            SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
         info.width = static_cast<Uint32>(Width);
         info.height = static_cast<Uint32>(Height);
         info.layer_count_or_depth = 1;
@@ -540,8 +545,7 @@ namespace krkr::sdl::gpu {
 } // namespace krkr::sdl::gpu
 
 namespace krkr::sdl::gpu {
-    namespace {
-    } // namespace
+    namespace {} // namespace
 
     bool Device::RenderTexture(Texture &texture, std::vector<uint8_t> &rgba) {
         if(!Valid()) {
@@ -601,8 +605,8 @@ namespace krkr::sdl::gpu {
         si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
         SDL_GPUSampler *sampler = SDL_CreateGPUSampler(dev, &si);
         if(!sampler) {
-            lastError = std::string("SDL_CreateGPUSampler failed: ") +
-                SDL_GetError();
+            lastError =
+                std::string("SDL_CreateGPUSampler failed: ") + SDL_GetError();
             SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
             return false;
         }
@@ -682,8 +686,7 @@ namespace krkr::sdl::gpu {
         SDL_DownloadFromGPUTexture(copy, &region, &dst);
         SDL_EndGPUCopyPass(copy);
 
-        SDL_GPUFence *fence =
-            SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
         bool ok = false;
         if(fence) {
             SDL_WaitForGPUFences(dev, true, &fence, 1);
@@ -733,118 +736,123 @@ namespace krkr::sdl::gpu {
     }
 
     namespace {
-    bool DrawOverlay(Device &self, void *deviceHandle, Texture &dst,
-                     Texture &src, BlendMode blend, bool writeAlpha,
-                     std::string &lastError) {
-        auto *device = static_cast<SDL_GPUDevice *>(deviceHandle);
-        if(!device) {
-            lastError = "device is not created";
-            return false;
-        }
-        if(!dst.Upload() || !src.Upload()) {
-            lastError = "texture upload failed";
-            return false;
-        }
-        auto *dev = device;
+        bool DrawOverlay(Device &self, void *deviceHandle, Texture &dst,
+                         Texture &src, BlendMode blend, bool writeAlpha,
+                         std::string &lastError) {
+            auto *device = static_cast<SDL_GPUDevice *>(deviceHandle);
+            if(!device) {
+                lastError = "device is not created";
+                return false;
+            }
+            if(!dst.Upload() || !src.Upload()) {
+                lastError = "texture upload failed";
+                return false;
+            }
+            auto *dev = device;
 
-        SDL_GPUShader *vs = CreateShader(dev, SDL_GPU_SHADERSTAGE_VERTEX,
-                                         VertexBlob(), 0, lastError);
-        SDL_GPUShader *fs = CreateShader(dev, SDL_GPU_SHADERSTAGE_FRAGMENT,
-                                         TextureFragmentBlob(), 1, lastError);
-        if(!vs || !fs) {
-            if(vs)
-                SDL_ReleaseGPUShader(dev, vs);
-            if(fs)
-                SDL_ReleaseGPUShader(dev, fs);
-            return false;
-        }
+            SDL_GPUShader *vs = CreateShader(dev, SDL_GPU_SHADERSTAGE_VERTEX,
+                                             VertexBlob(), 0, lastError);
+            SDL_GPUShader *fs =
+                CreateShader(dev, SDL_GPU_SHADERSTAGE_FRAGMENT,
+                             TextureFragmentBlob(), 1, lastError);
+            if(!vs || !fs) {
+                if(vs)
+                    SDL_ReleaseGPUShader(dev, vs);
+                if(fs)
+                    SDL_ReleaseGPUShader(dev, fs);
+                return false;
+            }
 
-        SDL_GPUGraphicsPipelineCreateInfo pipe{};
-        pipe.vertex_shader = vs;
-        pipe.fragment_shader = fs;
-        pipe.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-        pipe.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-        pipe.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-        pipe.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+            SDL_GPUGraphicsPipelineCreateInfo pipe{};
+            pipe.vertex_shader = vs;
+            pipe.fragment_shader = fs;
+            pipe.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+            pipe.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+            pipe.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+            pipe.rasterizer_state.front_face =
+                SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
 
-        SDL_GPUColorTargetDescription color{};
-        color.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-        // 普通 alpha 混合：src*srcA + dst*(1-srcA)。
-        ApplyBlend(blend, &color.blend_state);
-        // CopyRgb 只写 RGB；不开启掩码时 SDL_GPU 会写全部通道。
-        color.blend_state.enable_color_write_mask = !writeAlpha;
-        color.blend_state.color_write_mask = SDL_GPU_COLORCOMPONENT_R |
-            SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B;
-        color.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
-        color.blend_state.dst_color_blendfactor =
-            SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-        color.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-        color.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-        color.blend_state.dst_alpha_blendfactor =
-            SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-        color.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-        pipe.target_info.color_target_descriptions = &color;
-        pipe.target_info.num_color_targets = 1;
+            SDL_GPUColorTargetDescription color{};
+            color.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+            // 普通 alpha 混合：src*srcA + dst*(1-srcA)。
+            ApplyBlend(blend, &color.blend_state);
+            // CopyRgb 只写 RGB；不开启掩码时 SDL_GPU 会写全部通道。
+            color.blend_state.enable_color_write_mask = !writeAlpha;
+            color.blend_state.color_write_mask = SDL_GPU_COLORCOMPONENT_R |
+                SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B;
+            color.blend_state.src_color_blendfactor =
+                SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+            color.blend_state.dst_color_blendfactor =
+                SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+            color.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+            color.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+            color.blend_state.dst_alpha_blendfactor =
+                SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+            color.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+            pipe.target_info.color_target_descriptions = &color;
+            pipe.target_info.num_color_targets = 1;
 
-        SDL_GPUGraphicsPipeline *pipeline =
-            SDL_CreateGPUGraphicsPipeline(dev, &pipe);
-        SDL_ReleaseGPUShader(dev, vs);
-        SDL_ReleaseGPUShader(dev, fs);
-        if(!pipeline) {
-            lastError = std::string("SDL_CreateGPUGraphicsPipeline(blit) "
-                                    "failed: ") +
-                SDL_GetError();
-            return false;
-        }
+            SDL_GPUGraphicsPipeline *pipeline =
+                SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+            SDL_ReleaseGPUShader(dev, vs);
+            SDL_ReleaseGPUShader(dev, fs);
+            if(!pipeline) {
+                lastError = std::string("SDL_CreateGPUGraphicsPipeline(blit) "
+                                        "failed: ") +
+                    SDL_GetError();
+                return false;
+            }
 
-        SDL_GPUSamplerCreateInfo si{};
-        si.min_filter = SDL_GPU_FILTER_NEAREST;
-        si.mag_filter = SDL_GPU_FILTER_NEAREST;
-        si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
-        si.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-        si.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-        si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-        SDL_GPUSampler *sampler = SDL_CreateGPUSampler(dev, &si);
-        if(!sampler) {
-            lastError = std::string("SDL_CreateGPUSampler failed: ") +
-                SDL_GetError();
-            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
-            return false;
-        }
+            SDL_GPUSamplerCreateInfo si{};
+            si.min_filter = SDL_GPU_FILTER_NEAREST;
+            si.mag_filter = SDL_GPU_FILTER_NEAREST;
+            si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+            si.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+            si.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+            si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+            SDL_GPUSampler *sampler = SDL_CreateGPUSampler(dev, &si);
+            if(!sampler) {
+                lastError = std::string("SDL_CreateGPUSampler failed: ") +
+                    SDL_GetError();
+                SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+                return false;
+            }
 
-        SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
-        if(!cmd) {
-            lastError = std::string("SDL_AcquireGPUCommandBuffer failed: ") +
-                SDL_GetError();
+            SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+            if(!cmd) {
+                lastError =
+                    std::string("SDL_AcquireGPUCommandBuffer failed: ") +
+                    SDL_GetError();
+                SDL_ReleaseGPUSampler(dev, sampler);
+                SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+                return false;
+            }
+
+            SDL_GPUTextureSamplerBinding binding{};
+            binding.texture = static_cast<SDL_GPUTexture *>(src.GpuHandle());
+            binding.sampler = sampler;
+
+            SDL_GPUColorTargetInfo targetInfo{};
+            targetInfo.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
+            targetInfo.load_op = SDL_GPU_LOADOP_LOAD;
+            targetInfo.store_op = SDL_GPU_STOREOP_STORE;
+            SDL_GPURenderPass *pass =
+                SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
+            SDL_BindGPUGraphicsPipeline(pass, pipeline);
+            SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+            SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+            SDL_EndGPURenderPass(pass);
+
+            const bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
+            if(!submitted)
+                lastError =
+                    std::string("blit submit failed: ") + SDL_GetError();
             SDL_ReleaseGPUSampler(dev, sampler);
             SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
-            return false;
+            if(submitted)
+                dst.MarkGpuModified();
+            return submitted;
         }
-
-        SDL_GPUTextureSamplerBinding binding{};
-        binding.texture = static_cast<SDL_GPUTexture *>(src.GpuHandle());
-        binding.sampler = sampler;
-
-        SDL_GPUColorTargetInfo targetInfo{};
-        targetInfo.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
-        targetInfo.load_op = SDL_GPU_LOADOP_LOAD;
-        targetInfo.store_op = SDL_GPU_STOREOP_STORE;
-        SDL_GPURenderPass *pass =
-            SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
-        SDL_BindGPUGraphicsPipeline(pass, pipeline);
-        SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
-        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
-        SDL_EndGPURenderPass(pass);
-
-        const bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
-        if(!submitted)
-            lastError = std::string("blit submit failed: ") + SDL_GetError();
-        SDL_ReleaseGPUSampler(dev, sampler);
-        SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
-        if(submitted)
-            dst.MarkGpuModified();
-        return submitted;
-    }
     } // namespace
 } // namespace krkr::sdl::gpu
 
@@ -855,8 +863,7 @@ namespace krkr::sdl::gpu {
     HybridTexture::HybridTexture(Device &device, iTVPTexture2D *software) :
         iTVPTexture2D(static_cast<tjs_int>(software->GetWidth()),
                       static_cast<tjs_int>(software->GetHeight())),
-        Owner(&device),
-        Software(software) {
+        Owner(&device), Software(software) {
         Software->AddRef();
     }
 
@@ -904,12 +911,13 @@ namespace krkr::sdl::gpu {
             if(Software->IsStatic())
                 ++staticCount;
             if(stats.full % 200 == 0)
-                std::fprintf(stderr,
-                             "[gpu-stats] uploads=%lld bytes=%lldMB static=%lld "
-                             "%ux%u\n",
-                             stats.full, stats.bytes / (1024 * 1024),
-                             staticCount, static_cast<unsigned>(width),
-                             static_cast<unsigned>(height));
+                std::fprintf(
+                    stderr,
+                    "[gpu-stats] uploads=%lld bytes=%lldMB static=%lld "
+                    "%ux%u\n",
+                    stats.full, stats.bytes / (1024 * 1024), staticCount,
+                    static_cast<unsigned>(width),
+                    static_cast<unsigned>(height));
         }
         return true;
     }
@@ -1038,10 +1046,9 @@ namespace krkr::sdl::gpu {
         const float v0 = static_cast<float>(sy) * invH;
         const float v1 = static_cast<float>(sy + sh) * invH;
         // 翻转通过负的 UV 缩放表达，最近邻采样下与逐行反向读取等价。
-        const float transform[4] = {
-            flipX ? (u0 - u1) : (u1 - u0), flipY ? (v0 - v1) : (v1 - v0),
-            flipX ? u1 : u0, flipY ? v1 : v0
-        };
+        const float transform[4] = { flipX ? (u0 - u1) : (u1 - u0),
+                                     flipY ? (v0 - v1) : (v1 - v0),
+                                     flipX ? u1 : u0, flipY ? v1 : v0 };
 
         SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
         if(!cmd) {
@@ -1061,9 +1068,12 @@ namespace krkr::sdl::gpu {
         targetInfo.store_op = SDL_GPU_STOREOP_STORE;
         SDL_GPURenderPass *pass =
             SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
-        SDL_GPUViewport viewport{ static_cast<float>(dx), static_cast<float>(dy),
+        SDL_GPUViewport viewport{ static_cast<float>(dx),
+                                  static_cast<float>(dy),
                                   static_cast<float>(dw),
-                                  static_cast<float>(dh), 0.0f, 1.0f };
+                                  static_cast<float>(dh),
+                                  0.0f,
+                                  1.0f };
         SDL_SetGPUViewport(pass, &viewport);
         SDL_Rect scissor{ dx, dy, dw, dh };
         SDL_SetGPUScissor(pass, &scissor);
@@ -1114,8 +1124,8 @@ namespace krkr::sdl::gpu {
             std::memcpy(snapshot.data() + static_cast<size_t>(y) * bytesPerRow,
                         row, bytesPerRow);
         }
-        Texture dstCopy(*this, w, h, snapshot.data(), static_cast<int>(bytesPerRow),
-                        true);
+        Texture dstCopy(*this, w, h, snapshot.data(),
+                        static_cast<int>(bytesPerRow), true);
         if(!dstCopy.Upload()) {
             lastError = "snapshot upload failed";
             return false;
@@ -1151,12 +1161,11 @@ namespace krkr::sdl::gpu {
         SDL_GPUColorTargetDescription color{};
         color.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
         // Ps* 系列先算混合色、再按源 alpha 合成；Screen/Multiply 直接写结果。
-        const bool psStyle =
-            op == DstBlendOp::PsAdd || op == DstBlendOp::PsMul ||
-            op == DstBlendOp::PsScreen || op == DstBlendOp::PsLighten ||
-            op == DstBlendOp::PsDarken || op == DstBlendOp::PsDiff ||
-            op == DstBlendOp::PsSoftLight || op == DstBlendOp::PsColorDodge ||
-            op == DstBlendOp::PsColorBurn;
+        const bool psStyle = op == DstBlendOp::PsAdd ||
+            op == DstBlendOp::PsMul || op == DstBlendOp::PsScreen ||
+            op == DstBlendOp::PsLighten || op == DstBlendOp::PsDarken ||
+            op == DstBlendOp::PsDiff || op == DstBlendOp::PsSoftLight ||
+            op == DstBlendOp::PsColorDodge || op == DstBlendOp::PsColorBurn;
         color.blend_state.enable_blend = psStyle;
         if(psStyle) {
             color.blend_state.src_color_blendfactor =
@@ -1176,8 +1185,8 @@ namespace krkr::sdl::gpu {
         SDL_ReleaseGPUShader(dev, vs);
         SDL_ReleaseGPUShader(dev, fs);
         if(!pipeline) {
-            lastError = std::string("pipeline(blend2) failed: ") +
-                SDL_GetError();
+            lastError =
+                std::string("pipeline(blend2) failed: ") + SDL_GetError();
             return false;
         }
 
@@ -1202,25 +1211,50 @@ namespace krkr::sdl::gpu {
         }
         int opValue = 0;
         switch(op) {
-            case DstBlendOp::Screen: opValue = 0; break;
-            case DstBlendOp::Multiply: opValue = 1; break;
-            case DstBlendOp::PsAdd: opValue = 2; break;
-            case DstBlendOp::PsMul: opValue = 3; break;
-            case DstBlendOp::PsScreen: opValue = 4; break;
-            case DstBlendOp::PsLighten: opValue = 5; break;
-            case DstBlendOp::PsDarken: opValue = 6; break;
-            case DstBlendOp::PsDiff: opValue = 7; break;
-            case DstBlendOp::PsSoftLight: opValue = 8; break;
-            case DstBlendOp::PsColorDodge: opValue = 9; break;
-            case DstBlendOp::PsColorBurn: opValue = 10; break;
-            case DstBlendOp::AlphaD: opValue = 11; break;
+            case DstBlendOp::Screen:
+                opValue = 0;
+                break;
+            case DstBlendOp::Multiply:
+                opValue = 1;
+                break;
+            case DstBlendOp::PsAdd:
+                opValue = 2;
+                break;
+            case DstBlendOp::PsMul:
+                opValue = 3;
+                break;
+            case DstBlendOp::PsScreen:
+                opValue = 4;
+                break;
+            case DstBlendOp::PsLighten:
+                opValue = 5;
+                break;
+            case DstBlendOp::PsDarken:
+                opValue = 6;
+                break;
+            case DstBlendOp::PsDiff:
+                opValue = 7;
+                break;
+            case DstBlendOp::PsSoftLight:
+                opValue = 8;
+                break;
+            case DstBlendOp::PsColorDodge:
+                opValue = 9;
+                break;
+            case DstBlendOp::PsColorBurn:
+                opValue = 10;
+                break;
+            case DstBlendOp::AlphaD:
+                opValue = 11;
+                break;
         }
         SDL_PushGPUFragmentUniformData(cmd, 0, &opValue, sizeof(opValue));
 
         SDL_GPUTextureSamplerBinding bindings[2];
         bindings[0].texture = static_cast<SDL_GPUTexture *>(src.GpuHandle());
         bindings[0].sampler = sampler;
-        bindings[1].texture = static_cast<SDL_GPUTexture *>(dstCopy.GpuHandle());
+        bindings[1].texture =
+            static_cast<SDL_GPUTexture *>(dstCopy.GpuHandle());
         bindings[1].sampler = sampler;
 
         SDL_GPUColorTargetInfo targetInfo{};
@@ -1340,9 +1374,12 @@ namespace krkr::sdl::gpu {
         targetInfo.store_op = SDL_GPU_STOREOP_STORE;
         SDL_GPURenderPass *pass =
             SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
-        SDL_GPUViewport viewport{ static_cast<float>(x), static_cast<float>(y),
+        SDL_GPUViewport viewport{ static_cast<float>(x),
+                                  static_cast<float>(y),
                                   static_cast<float>(w),
-                                  static_cast<float>(h), 0.0f, 1.0f };
+                                  static_cast<float>(h),
+                                  0.0f,
+                                  1.0f };
         SDL_SetGPUViewport(pass, &viewport);
         SDL_Rect scissor{ x, y, w, h };
         SDL_SetGPUScissor(pass, &scissor);
@@ -1436,9 +1473,8 @@ namespace krkr::sdl::gpu {
                 color.blend_state.dst_color_blendfactor =
                     SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
                 color.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-                color.blend_state.color_write_mask =
-                    SDL_GPU_COLORCOMPONENT_R | SDL_GPU_COLORCOMPONENT_G |
-                    SDL_GPU_COLORCOMPONENT_B;
+                color.blend_state.color_write_mask = SDL_GPU_COLORCOMPONENT_R |
+                    SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B;
             }
             pipe.target_info.color_target_descriptions = &color;
             pipe.target_info.num_color_targets = 1;
@@ -1446,16 +1482,16 @@ namespace krkr::sdl::gpu {
                 SDL_CreateGPUGraphicsPipeline(dev, &pipe);
             SDL_ReleaseGPUShader(dev, fs);
             if(!pipeline)
-                lastError = std::string("pipeline(alphaD) failed: ") +
-                    SDL_GetError();
+                lastError =
+                    std::string("pipeline(alphaD) failed: ") + SDL_GetError();
             (void)op;
             return pipeline;
         };
 
-        SDL_GPUGraphicsPipeline *rgbPipeline = makePipeline(false,
-                                                           DstBlendOp::AlphaD);
-        SDL_GPUGraphicsPipeline *alphaPipeline = makePipeline(true,
-                                                              DstBlendOp::AlphaD);
+        SDL_GPUGraphicsPipeline *rgbPipeline =
+            makePipeline(false, DstBlendOp::AlphaD);
+        SDL_GPUGraphicsPipeline *alphaPipeline =
+            makePipeline(true, DstBlendOp::AlphaD);
         if(!rgbPipeline || !alphaPipeline) {
             if(rgbPipeline)
                 SDL_ReleaseGPUGraphicsPipeline(dev, rgbPipeline);
@@ -1491,7 +1527,8 @@ namespace krkr::sdl::gpu {
         SDL_GPUTextureSamplerBinding bindings[2];
         bindings[0].texture = static_cast<SDL_GPUTexture *>(src.GpuHandle());
         bindings[0].sampler = sampler;
-        bindings[1].texture = static_cast<SDL_GPUTexture *>(dstCopy.GpuHandle());
+        bindings[1].texture =
+            static_cast<SDL_GPUTexture *>(dstCopy.GpuHandle());
         bindings[1].sampler = sampler;
         SDL_GPUColorTargetInfo targetInfo{};
         targetInfo.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
@@ -1503,8 +1540,8 @@ namespace krkr::sdl::gpu {
             SDL_PushGPUFragmentUniformData(cmd, 0, &opValue, sizeof(opValue));
             SDL_GPURenderPass *rp =
                 SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
-            SDL_BindGPUGraphicsPipeline(rp,
-                                        pass == 0 ? rgbPipeline : alphaPipeline);
+            SDL_BindGPUGraphicsPipeline(
+                rp, pass == 0 ? rgbPipeline : alphaPipeline);
             SDL_BindGPUFragmentSamplers(rp, 0, bindings, 2);
             SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
             SDL_EndGPURenderPass(rp);

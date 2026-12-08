@@ -35,4 +35,3 @@ extern void TVPUpdateLicense();
 //---------------------------------------------------------------------------
 
 #include "SysInitIntf.h"
-

@@ -450,4 +450,3 @@ namespace TJS {
 static TJS::tTJSString operator"" _tss(const char *str, size_t len) {
     return TJS::tTJSString{ str, len };
 }
-

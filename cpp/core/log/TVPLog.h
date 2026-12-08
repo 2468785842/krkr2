@@ -151,4 +151,3 @@ TVP_DEFINE_LOG_CATEGORY(Tjs2, "tjs2", TVPLogColor::BrightBlue);
 TVP_DEFINE_LOG_CATEGORY(Plugin, "plugin", TVPLogColor::BrightMagenta);
 TVP_DEFINE_LOG_CATEGORY(Engine, "engine", TVPLogColor::BrightGreen);
 TVP_DEFINE_LOG_CATEGORY(Exception, "exception", TVPLogColor::BrightRed);
-

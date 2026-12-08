@@ -40,4 +40,3 @@ public:
               tjs_int aofsy);
     void GetGlyphDrawRect(const ttstr &text, struct tTVPRect &area);
 };
-

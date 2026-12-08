@@ -13,4 +13,4 @@
 namespace krkr::sdl::gpu {
     // 幂等注册；重复调用无副作用。必须在 TVPGetRenderManager 之前执行。
     void RegisterRenderManager();
-}
+} // namespace krkr::sdl::gpu

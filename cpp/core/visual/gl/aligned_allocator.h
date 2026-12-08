@@ -65,4 +65,3 @@ struct aligned_allocator : public std::allocator<T> {
     void deallocate(T *p, std::size_t n) { free(p); }
 };
 #endif
-

@@ -35,4 +35,3 @@ public:
     static void *Alloc(tjs_uint size, tjs_uint width, tjs_uint height);
     static void Free(void *ptr);
 };
-

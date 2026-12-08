@@ -886,8 +886,7 @@ namespace TJS {
         tTJS *tjs = Block->GetTJS();
         ttstr info{ fmt::format(
             "==== An exception occurred at {}, VM ip = {} ==== ",
-            GetPositionDescriptionString(codepos).AsU8String(),
-            codepos) };
+            GetPositionDescriptionString(codepos).AsU8String(), codepos) };
         tjs_int info_len = info.GetLen();
 
         tjs->OutputToConsole(info.c_str());
@@ -2442,8 +2441,7 @@ namespace TJS {
                 retText =
                     tjsExecTraceVariant(*TJS_GET_VM_REG_ADDR(ra, code[1]));
             std::fprintf(stderr, "[tjs-exec] R %llu n=String(\"%s\") v=%s\n",
-                         traceSeq, name.AsU8String().c_str(),
-                         retText.c_str());
+                         traceSeq, name.AsU8String().c_str(), retText.c_str());
         }
 
         TJS_END_FUNC_CALL_ARGS

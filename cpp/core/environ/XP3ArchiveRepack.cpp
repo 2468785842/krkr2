@@ -631,8 +631,7 @@ void XP3ArchiveRepackAsyncImpl::DoConv() {
             } data;
 
             if(OnNewFile) {
-                OnNewFile(it.first, imgItem.OrgSize,
-                          imgItem.Name.AsU8String());
+                OnNewFile(it.first, imgItem.OrgSize, imgItem.Name.AsU8String());
             }
 
             // main part

@@ -40,7 +40,8 @@ namespace TJS {
         // note that this function will return -1 when there are
         // invalid chars in string.
         const size_t length = encoding::Utf8Length(c_str());
-        return length == static_cast<size_t>(-1) ? -1 : static_cast<tjs_int>(length);
+        return length == static_cast<size_t>(-1) ? -1
+                                                 : static_cast<tjs_int>(length);
     }
 
     //---------------------------------------------------------------------------

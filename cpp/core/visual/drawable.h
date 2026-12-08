@@ -94,4 +94,3 @@ public:
     // the bitmap containing the image, and its clip region.
 };
 //---------------------------------------------------------------------------
-

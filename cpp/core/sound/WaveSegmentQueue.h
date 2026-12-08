@@ -185,4 +185,3 @@ public:
     FilteredPositionToDecodePosition(tjs_int64 pos) const;
 };
 //---------------------------------------------------------------------------
-

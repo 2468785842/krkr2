@@ -154,8 +154,8 @@ namespace krkr::launch {
         }
         const auto renderer = options.settings.find("renderer");
         if(options.host == DesktopHost::SDL3 &&
-           renderer != options.settings.end() && renderer->second != "software" &&
-           renderer->second != "hardware")
+           renderer != options.settings.end() &&
+           renderer->second != "software" && renderer->second != "hardware")
             throw std::invalid_argument(
                 "SDL3 requires renderer=software or renderer=hardware");
         return options;

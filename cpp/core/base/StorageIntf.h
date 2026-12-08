@@ -402,4 +402,3 @@ public:
 
     tjs_uint64 GetSize() override { return DataLength; }
 };
-

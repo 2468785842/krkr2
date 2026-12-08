@@ -196,4 +196,3 @@ std::vector<std::string> *LoadLinesFromFile(const ttstr &path);
 // inline HINSTANCE GetHInstance() { return
 // ((HINSTANCE)GetModuleHandle(0)); }
 extern class tTVPApplication *Application;
-

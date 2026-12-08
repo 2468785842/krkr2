@@ -187,7 +187,8 @@ namespace krkr::sdl::gpu {
 
         // 离屏渲染自检：画一张纯色三角形并读回，覆盖设备、着色器、管线、
         // 渲染通道与读回链路。rgba 按 RGBA8 顺序、行紧密排列。
-        bool SelfTest(unsigned width, unsigned height, std::vector<uint8_t> &rgba);
+        bool SelfTest(unsigned width, unsigned height,
+                      std::vector<uint8_t> &rgba);
 
         // 把纹理整张画到同尺寸离屏目标并读回，覆盖上传、采样与读回。
         bool RenderTexture(Texture &texture, std::vector<uint8_t> &rgba);
@@ -226,8 +227,8 @@ namespace krkr::sdl::gpu {
         bool FillRect(Texture &dst, int x, int y, int w, int h, uint32_t rgba,
                       bool writeAlpha = true, int blendAlpha = 0);
 
-        bool CopyRect(Texture &dst, Texture &src, int sx, int sy, int sw, int sh,
-                      int dx, int dy, int dw, int dh, bool writeAlpha,
+        bool CopyRect(Texture &dst, Texture &src, int sx, int sy, int sw,
+                      int sh, int dx, int dy, int dw, int dh, bool writeAlpha,
                       bool flipX, bool flipY,
                       BlendMode blend = BlendMode::None);
 

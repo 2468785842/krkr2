@@ -30,4 +30,3 @@ static inline tjs_uint fast_int_hypot(tjs_int lx, tjs_int ly) {
     length = len1 - (len1 >> 5) - (len1 >> 7) + (t >> 2) + (t >> 6);
     return length;
 }
-

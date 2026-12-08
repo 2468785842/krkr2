@@ -51,4 +51,3 @@ public:
 
 // Shared font system instance; created and destroyed by the visual module.
 extern FontSystem *TVPFontSystem;
-

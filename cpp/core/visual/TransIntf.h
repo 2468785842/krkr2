@@ -152,4 +152,3 @@ public:
         /*in*/ tjs_uint src1w, tjs_uint src1h, // source 1 size
         /*in*/ tjs_uint src2w, tjs_uint src2h); // source 2 size
 };
-

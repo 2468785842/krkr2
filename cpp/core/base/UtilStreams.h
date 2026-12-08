@@ -241,4 +241,3 @@ private:
 
     tTVPUnpackArchiveThread *ArcThread = nullptr;
 };
-

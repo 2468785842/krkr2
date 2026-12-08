@@ -45,4 +45,3 @@ namespace TJSPP {
     };
     int yylex(parser::value_type *yylex, tTJSPPExprParser *ptr);
 } // namespace TJSPP
-

@@ -692,4 +692,3 @@ namespace TJS {
     TJS_EXP_FUNC_DEF(tjs_uint32, TJSGetFPClass, (tjs_real r));
     //---------------------------------------------------------------------------
 } // namespace TJS
-

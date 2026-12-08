@@ -23,4 +23,3 @@ TJS_EXP_FUNC_DEF(tjs_int, TVPUtf8ToWideCharString,
 
 extern tjs_int TVPUtf8ToWideCharString(const char *in, tjs_uint length,
                                        tjs_char *out);
-

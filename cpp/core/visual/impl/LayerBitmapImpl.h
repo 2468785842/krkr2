@@ -258,4 +258,3 @@ public:
     virtual class iTVPRenderManager *GetRenderManager() = 0;
 };
 //---------------------------------------------------------------------------
-

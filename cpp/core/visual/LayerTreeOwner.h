@@ -53,4 +53,3 @@ public:
     // LTO -> LayerManager/Layer
     // LTO からの通知は必要要件ではない
 };
-

@@ -150,4 +150,3 @@ typedef struct {
 } KMPMODULE;
 
 typedef KMPMODULE *(WINAPI *pfnGetKMPModule)();
-

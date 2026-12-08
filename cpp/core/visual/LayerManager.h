@@ -572,4 +572,3 @@ private:
     void SetTouchCapture(tjs_uint32 id, tTJSNI_BaseLayer *layer);
 };
 //---------------------------------------------------------------------------
-

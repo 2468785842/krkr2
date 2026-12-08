@@ -22,9 +22,7 @@ bool TVPGetScreenSize(tjs_int index, tjs_int &width, tjs_int &height) {
 }
 
 namespace TJS {
-    void TVPConsoleLog(const ttstr &line) {
-        G_Tjs2Log.info(line.AsU8String());
-    }
+    void TVPConsoleLog(const ttstr &line) { G_Tjs2Log.info(line.AsU8String()); }
 } // namespace TJS
 
 namespace krkr::video {

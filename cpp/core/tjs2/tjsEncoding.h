@@ -32,7 +32,8 @@ namespace TJS {
         // 最多写入 capacity 字节（不含结尾 NUL），返回写入字节数。容量不足
         // 返回 static_cast<size_t>(-1)，此时 dest 里只有完整码点的前缀，不会
         // 出现半个序列。需要完整写入时先用 Utf8Length 取长度。
-        size_t WriteUtf8(tjs_nchar *dest, size_t capacity, const tjs_char *text);
+        size_t WriteUtf8(tjs_nchar *dest, size_t capacity,
+                         const tjs_char *text);
 
         // ---- UTF-8 -> UTF-16 ----
 

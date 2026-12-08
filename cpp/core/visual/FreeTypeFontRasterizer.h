@@ -26,4 +26,3 @@ public:
                                  tjs_int aofsx, tjs_int aofsy) override;
     void GetGlyphDrawRect(const ttstr &text, struct tTVPRect &area) override;
 };
-

@@ -726,4 +726,3 @@ void __RPC_STUB ITSSWaveDecoder_SetPosition_Stub(
 #ifdef __cplusplus
 }
 #endif
-

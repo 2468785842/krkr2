@@ -138,4 +138,3 @@ public:
     tTJSNI_BaseLayer *GetFocusedLayer();
     void SetFocusedLayer(tTJSNI_BaseLayer *layer);
 };
-

@@ -40,4 +40,3 @@ enum {
 };
 
 unsigned long ColorToRGB(unsigned int col);
-

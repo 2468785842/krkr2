@@ -14,4 +14,3 @@
 #include "tjs.h"
 
 extern bool TVPSelectFile(iTJSDispatch2 *params);
-

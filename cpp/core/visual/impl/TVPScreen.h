@@ -11,4 +11,3 @@ public:
     static int GetDesktopWidth();
     static int GetDesktopHeight();
 };
-

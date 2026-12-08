@@ -475,4 +475,3 @@ extern void TVPSaveImage(const ttstr &storagename, const ttstr &mode,
                          const iTVPBaseBitmap *image, iTJSDispatch2 *meta);
 extern bool TVPGetSaveOption(const ttstr &type, iTJSDispatch2 **dic);
 //---------------------------------------------------------------------------
-

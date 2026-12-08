@@ -608,9 +608,8 @@ namespace TJS {
     size_t TJS_strftime(tjs_char *wstring, size_t maxsize,
                         const tjs_char *wformat, const tm *timeptr) {
         char timebuf[128];
-        size_t r =
-            strftime(timebuf, maxsize,
-                     ttstr{ wformat }.AsU8String().c_str(), timeptr);
+        size_t r = strftime(timebuf, maxsize,
+                            ttstr{ wformat }.AsU8String().c_str(), timeptr);
         ttstr r_timebuf{ timebuf };
         auto w_r_timebuf = r_timebuf.toWString();
         size_t len = (w_r_timebuf.length() + 1) * sizeof(wchar_t);
@@ -619,8 +618,7 @@ namespace TJS {
     }
 
     tTJSFuncTrace::tTJSFuncTrace(const tjs_char *p) :
-        funcname(boost::locale::conv::utf_to_utf<char>(
-            p, p + TJS_strlen(p))) {
+        funcname(boost::locale::conv::utf_to_utf<char>(p, p + TJS_strlen(p))) {
         G_Tjs2Log.debug("enter: {}", funcname);
     }
 

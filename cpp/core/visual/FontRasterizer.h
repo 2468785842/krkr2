@@ -26,4 +26,3 @@ public:
 FontRasterizer *GetCurrentRasterizer();
 void TVPSetFontRasterizer(tjs_int index);
 tjs_int TVPGetFontRasterizer();
-

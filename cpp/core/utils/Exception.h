@@ -14,4 +14,3 @@ class EAbort : public Exception {
 public:
     EAbort(const ttstr &mes) : Exception(mes) {}
 };
-

@@ -198,4 +198,3 @@ public:
     //!			このメソッドはバッファの書き込み位置を移動しない。
     T &GetLast() { return Buffer[WritePos]; }
 };
-

@@ -21,4 +21,3 @@ extern void TVPStartTickCount();
 // this must be called before TVPGetTickCount(), in main thread.
 // this function can be called more than one time.
 //---------------------------------------------------------------------------
-

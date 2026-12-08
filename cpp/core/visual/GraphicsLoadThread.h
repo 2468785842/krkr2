@@ -110,4 +110,3 @@ public:
     void LoadSynchronously(iTJSDispatch2 *owner, tTJSNI_Bitmap *bmp,
                            const ttstr &nname);
 };
-

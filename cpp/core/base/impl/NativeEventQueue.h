@@ -81,4 +81,3 @@ public:
 
     T *GetOwner() { return owner_; }
 };
-

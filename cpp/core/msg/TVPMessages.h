@@ -16,4 +16,3 @@
 #define TVP_MSG_DEFINE(name, msg) TVP_MSG_DECL_CONST(name, TJS_W(msg))
 
 #include "TVPMessages.decl.h"
-

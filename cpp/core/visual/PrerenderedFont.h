@@ -50,4 +50,3 @@ public:
     void Retrieve(const tTVPPrerenderedCharacterItem *item, tjs_uint8 *buffer,
                   tjs_int bufferpitch);
 };
-

@@ -92,4 +92,3 @@ inline ttstr Trim(const ttstr &val) {
         return val.SubString(pos, len);
     }
 }
-

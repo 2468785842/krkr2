@@ -1929,12 +1929,12 @@ namespace motion {
     void Player::modifyRoot(tTJSVariant data) { _project = data; }
 
     void Player::debugPrint() {
-        G_PluginLog.info(
-            "motionKey={}, motions={}, sources={}, timelines={}",
-            _motionKey.AsU8String(), _runtime->motionsByKey.size(),
-            _runtime->sourceCacheNative ? _runtime->sourceCacheNative->size()
-                                        : 0,
-            _runtime->timelines.size());
+        G_PluginLog.info("motionKey={}, motions={}, sources={}, timelines={}",
+                         _motionKey.AsU8String(), _runtime->motionsByKey.size(),
+                         _runtime->sourceCacheNative
+                             ? _runtime->sourceCacheNative->size()
+                             : 0,
+                         _runtime->timelines.size());
     }
 
 

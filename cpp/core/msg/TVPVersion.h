@@ -27,4 +27,3 @@ TJS_EXP_FUNC_DEF(void, TVPGetTJSVersion,
 
 using TVPAboutLogAppender = ttstr (*)();
 void TVPSetAboutLogAppender(TVPAboutLogAppender appender);
-

@@ -1581,4 +1581,3 @@ public:
      */
     bool loadRecord(const tjs_char *filename);
 };
-

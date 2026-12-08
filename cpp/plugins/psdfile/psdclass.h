@@ -228,4 +228,3 @@ protected:
     typedef std::map<ttstr, NameIdxMap> PathMap; //< パス別のレイヤ名一覧
     PathMap pathMap;
 };
-

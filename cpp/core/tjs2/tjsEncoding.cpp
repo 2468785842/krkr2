@@ -18,7 +18,8 @@ namespace TJS {
 
             // 解码一个 UTF-8 标量，返回消费的字节数，非法返回 -1。代理码点的
             // 三字节编码（WTF-8）按原值接受。
-            int DecodeScalar(tjs_uint32 *out, const unsigned char *s, size_t n) {
+            int DecodeScalar(tjs_uint32 *out, const unsigned char *s,
+                             size_t n) {
                 const unsigned char c = s[0];
                 if(c < 0x80) {
                     *out = c;
@@ -127,7 +128,8 @@ namespace TJS {
             return out;
         }
 
-        size_t WriteUtf8(tjs_nchar *dest, size_t capacity, const tjs_char *text) {
+        size_t WriteUtf8(tjs_nchar *dest, size_t capacity,
+                         const tjs_char *text) {
             if(!text)
                 return 0;
             if(!dest)
@@ -154,8 +156,7 @@ namespace TJS {
             const size_t total = std::strlen(utf8);
             for(size_t i = 0; i < total;) {
                 tjs_uint32 c = 0;
-                const int length =
-                    DecodeScalar(&c, s + i, total - i);
+                const int length = DecodeScalar(&c, s + i, total - i);
                 if(length < 0)
                     return static_cast<size_t>(-1);
                 i += static_cast<size_t>(length);
@@ -181,8 +182,7 @@ namespace TJS {
                     return static_cast<size_t>(-1);
                 if(units == 2) {
                     c -= 0x10000;
-                    dest[written++] =
-                        static_cast<tjs_char>(0xd800 + (c >> 10));
+                    dest[written++] = static_cast<tjs_char>(0xd800 + (c >> 10));
                     dest[written++] =
                         static_cast<tjs_char>(0xdc00 + (c & 0x3ff));
                 } else {
