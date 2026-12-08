@@ -828,7 +828,7 @@ namespace krkr::sdl::gpu {
 namespace krkr::sdl::gpu {
     bool Device::CopyRect(Texture &dst, Texture &src, int sx, int sy, int sw,
                           int sh, int dx, int dy, int dw, int dh,
-                          bool writeAlpha) {
+                          bool writeAlpha, bool flipX, bool flipY) {
         if(!Valid()) {
             lastError = "device is not created";
             return false;
@@ -908,9 +908,14 @@ namespace krkr::sdl::gpu {
 
         const float invW = 1.0f / static_cast<float>(src.GetWidth());
         const float invH = 1.0f / static_cast<float>(src.GetHeight());
+        const float u0 = static_cast<float>(sx) * invW;
+        const float u1 = static_cast<float>(sx + sw) * invW;
+        const float v0 = static_cast<float>(sy) * invH;
+        const float v1 = static_cast<float>(sy + sh) * invH;
+        // 翻转通过负的 UV 缩放表达，最近邻采样下与逐行反向读取等价。
         const float transform[4] = {
-            static_cast<float>(sw) * invW, static_cast<float>(sh) * invH,
-            static_cast<float>(sx) * invW, static_cast<float>(sy) * invH
+            flipX ? (u0 - u1) : (u1 - u0), flipY ? (v0 - v1) : (v1 - v0),
+            flipX ? u1 : u0, flipY ? v1 : v0
         };
 
         SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);

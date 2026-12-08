@@ -6,6 +6,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 
@@ -126,24 +127,26 @@ namespace krkr::sdl::gpu {
                 if(!exactCopy && !rgbCopy)
                     return false;
                 const tTVPRect &rcsrc = textures[0].second;
-                if(rcsrc.left > rcsrc.right || rcsrc.top > rcsrc.bottom)
-                    return false; // 翻转交给软件路径
                 auto *dst = AsHybrid(tar);
                 auto *src = AsHybrid(textures[0].first);
                 if(!dst || !src || dst == src)
                     return false;
-                // tTVPRect 的 right/bottom 是开区间，宽度即 right - left。
-                const int sw = rcsrc.right - rcsrc.left;
-                const int sh = rcsrc.bottom - rcsrc.top;
+                // tTVPRect 的 right/bottom 是开区间；倒置的 rect 表示翻转。
+                const int sw = std::abs(rcsrc.right - rcsrc.left);
+                const int sh = std::abs(rcsrc.bottom - rcsrc.top);
+                const int sx = std::min(rcsrc.left, rcsrc.right);
+                const int sy = std::min(rcsrc.top, rcsrc.bottom);
+                const bool flipX = rcsrc.right < rcsrc.left;
+                const bool flipY = rcsrc.bottom < rcsrc.top;
                 const int dw = rctar.right - rctar.left;
                 const int dh = rctar.bottom - rctar.top;
                 if(sw <= 0 || sh <= 0 || sw != dw || sh != dh)
                     return false; // 缩放交给软件路径
                 if(!dst->EnsureGpu() || !src->EnsureGpu())
                     return false;
-                if(!gpu->CopyRect(*dst->Gpu(), *src->Gpu(), rcsrc.left,
-                                  rcsrc.top, sw, sh, rctar.left, rctar.top, dw,
-                                  dh, exactCopy)) {
+                if(!gpu->CopyRect(*dst->Gpu(), *src->Gpu(), sx, sy, sw, sh,
+                                  rctar.left, rctar.top, dw, dh, exactCopy,
+                                  flipX, flipY)) {
                     return false;
                 }
                 dst->MarkGpuModified();

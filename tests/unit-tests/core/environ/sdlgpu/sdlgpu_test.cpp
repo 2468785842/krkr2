@@ -209,3 +209,46 @@ TEST_CASE("hybrid texture keeps software pixels authoritative across GPU draw") 
     REQUIRE(std::abs(static_cast<int>(row[0]) - 127) <= 3);
     REQUIRE(std::abs(static_cast<int>(row[2]) - 128) <= 3);
 }
+
+TEST_CASE("CopyRect mirrors on the requested axis") {
+    using namespace krkr::sdl::gpu;
+
+    if(!Supported())
+        SKIP("no shader binary is available for this platform's GPU backend");
+    VideoSubsystem video;
+    if(!video.ok)
+        SKIP(std::string("SDL video subsystem unavailable: ") + SDL_GetError());
+    Device device;
+    if(!device.Create())
+        SKIP(device.LastError());
+
+    // 2x2 四色：左上红、右上绿、左下蓝、右下白。
+    std::vector<uint8_t> srcPixels(2 * 2 * 4, 0);
+    const uint8_t colors[4][4] = {
+        { 255, 0, 0, 255 }, { 0, 255, 0, 255 },
+        { 0, 0, 255, 255 }, { 255, 255, 255, 255 }
+    };
+    for(int i = 0; i < 4; ++i)
+        std::memcpy(srcPixels.data() + i * 4, colors[i], 4);
+    std::vector<uint8_t> dstPixels(2 * 2 * 4, 0);
+
+    LocalTexture softDst(2, 2, dstPixels);
+    LocalTexture softSrc(2, 2, srcPixels);
+    HybridTexture dst(device, &softDst);
+    HybridTexture src(device, &softSrc);
+    REQUIRE(dst.EnsureGpu());
+    REQUIRE(src.EnsureGpu());
+
+    // 上下翻转：目标第一行应得到源的第二行。
+    REQUIRE(device.CopyRect(*dst.Gpu(), *src.Gpu(), 0, 0, 2, 2, 0, 0, 2, 2,
+                            true, false, true));
+    dst.MarkGpuModified();
+    REQUIRE(dst.SyncToSoftware());
+
+    const auto *row0 = static_cast<const uint8_t *>(dst.GetScanLineForRead(0));
+    const auto *row1 = static_cast<const uint8_t *>(dst.GetScanLineForRead(1));
+    REQUIRE(row0[0] == 0);   // 蓝的 R
+    REQUIRE(row0[2] == 255); // 蓝的 B
+    REQUIRE(row1[0] == 255); // 红的 R
+    REQUIRE(row1[1] == 0);
+}

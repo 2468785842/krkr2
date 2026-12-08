@@ -174,8 +174,11 @@ namespace krkr::sdl::gpu {
         // 部分矩形拷贝：把 src 的 (sx,sy,sw,sh) 1:1 画到 dst 的
         // (dx,dy,dw,dh)。不做缩放，尺寸必须相等。writeAlpha 为 false 时只写
         // RGB、保留目标 alpha（对应 CopyColor）。
+        // flipX/flipY 表示源矩形在对应轴上反向（引擎用倒置的 rect 表达
+        // 左右/上下翻转）。
         bool CopyRect(Texture &dst, Texture &src, int sx, int sy, int sw, int sh,
-                      int dx, int dy, int dw, int dh, bool writeAlpha);
+                      int dx, int dy, int dw, int dh, bool writeAlpha,
+                      bool flipX, bool flipY);
 
         void *Handle() const { return device; }
 
