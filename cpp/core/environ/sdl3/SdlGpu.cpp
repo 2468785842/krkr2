@@ -900,11 +900,15 @@ namespace krkr::sdl::gpu {
             ++stats.full;
             stats.bytes += static_cast<long long>(rowBytes) *
                 static_cast<long long>(height);
+            static long long staticCount = 0;
+            if(Software->IsStatic())
+                ++staticCount;
             if(stats.full % 200 == 0)
                 std::fprintf(stderr,
-                             "[gpu-stats] uploads=%lld bytes=%lldMB %ux%u\n",
+                             "[gpu-stats] uploads=%lld bytes=%lldMB static=%lld "
+                             "%ux%u\n",
                              stats.full, stats.bytes / (1024 * 1024),
-                             static_cast<unsigned>(width),
+                             staticCount, static_cast<unsigned>(width),
                              static_cast<unsigned>(height));
         }
         return true;
