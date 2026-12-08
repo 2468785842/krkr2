@@ -805,6 +805,11 @@ namespace krkr::sdl::gpu {
         return true;
     }
 
+    void HybridTexture::EnsureCpu() {
+        if(GpuDirty)
+            SyncToSoftware();
+    }
+
     bool HybridTexture::SyncToSoftware() {
         if(!GpuTexture || !GpuDirty)
             return true; // 没有待回写的内容

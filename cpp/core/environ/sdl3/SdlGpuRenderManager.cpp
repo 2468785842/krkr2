@@ -151,8 +151,9 @@ namespace krkr::sdl::gpu {
                                   flipX, flipY, alphaBlend)) {
                     return false;
                 }
+                // 只标记脏；真正回读推迟到有人访问 CPU 像素时。
                 dst->MarkGpuModified();
-                const bool ok = dst->SyncToSoftware();
+                const bool ok = true;
                 static bool announcedFull = false;
                 static bool announcedPartial = false;
                 const bool full = rctar.left == 0 && rctar.top == 0 &&

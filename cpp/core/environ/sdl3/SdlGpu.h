@@ -86,9 +86,11 @@ namespace krkr::sdl::gpu {
             return Software->GetFormat();
         }
         const void *GetScanLineForRead(tjs_uint l) override {
+            EnsureCpu();
             return Software->GetScanLineForRead(l);
         }
         void *GetScanLineForWrite(tjs_uint l) override {
+            EnsureCpu();
             GpuDirty = false;
             return Software->GetScanLineForWrite(l);
         }
@@ -97,19 +99,23 @@ namespace krkr::sdl::gpu {
         }
         void Update(const void *pixel, TVPTextureFormat::e format, int pitch,
                     const tTVPRect &rc) override {
+            EnsureCpu();
             GpuDirty = false;
             Software->Update(pixel, format, pitch, rc);
         }
         uint32_t GetPoint(int x, int y) override {
+            EnsureCpu();
             return Software->GetPoint(x, y);
         }
         void SetPoint(int x, int y, uint32_t clr) override {
+            EnsureCpu();
             GpuDirty = false;
             Software->SetPoint(x, y, clr);
         }
         bool IsStatic() override { return Software->IsStatic(); }
         bool IsOpaque() override { return Software->IsOpaque(); }
         krkr::render::TextureFrame GetPresentationFrame() override {
+            EnsureCpu();
             return Software->GetPresentationFrame();
         }
         bool GetScale(float &x, float &y) override {
@@ -132,6 +138,9 @@ namespace krkr::sdl::gpu {
         [[nodiscard]] Texture *Gpu() const { return GpuTexture.get(); }
 
     private:
+        // GPU 绘制后不立即回读：第一次真正访问 CPU 像素时才下载整张纹理。
+        void EnsureCpu();
+
         Device *Owner;
         iTVPTexture2D *Software;
         std::unique_ptr<Texture> GpuTexture;
