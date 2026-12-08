@@ -2,6 +2,7 @@
 // Split from PlayerRender.cpp for maintainability.
 //
 #include "PlayerRenderInternal.h"
+#include "Krkr2Profile.h"
 #include "MotionTraceWeb.h"
 #include "PrivateMotionGLL.h"
 #include "SourceCache.h"
@@ -12,6 +13,7 @@ using namespace motion::internal::render_detail;
 namespace motion {
     bool Player::buildRenderCommands(tjs_int canvasWidth,
                                      tjs_int canvasHeight) {
+        KRKR2_ZONE("render.cmd.build");
 #if defined(KRKR2_WASMTIME_HEADLESS)
         detail::motionTraceRenderBuildCommandsEnter(
             this, static_cast<int>(canvasWidth),
@@ -205,6 +207,7 @@ namespace motion {
 
     bool Player::executeLayerRenderCommands(iTJSDispatch2 *renderLayerObject,
                                             bool skipUpdate) {
+        KRKR2_ZONE("render.cmd.execute");
         if(!renderLayerObject || !_runtime || !_runtime->activeMotion) {
             return false;
         }

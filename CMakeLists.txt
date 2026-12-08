@@ -79,6 +79,10 @@ if(NOT KRKR2_TEST_SCOPE MATCHES "^(full|strings|archives|imageops|launch|platfor
 endif()
 option(KRKR2_ENABLE_PSD "Build the PSD plugin" ON)
 option(KRKR2_ENABLE_PCH "Use the shared tjsCommHead precompiled header" ON)
+option(KRKR2_ENABLE_TRACY "Build the runtime with the Tracy profiler client" OFF)
+if(KRKR2_ENABLE_TRACY AND NOT KRKR2_BUILD_APP)
+    message(FATAL_ERROR "KRKR2_ENABLE_TRACY requires KRKR2_BUILD_APP=ON")
+endif()
 
 
 # Full engine tests also compile the native host, even without an application.
@@ -110,6 +114,9 @@ endif()
 if(BUILD_TOOLS AND NOT (ANDROID OR IOS))
     list(APPEND VCPKG_MANIFEST_FEATURES tools)
 endif()
+if(KRKR2_ENABLE_TRACY AND NOT ANDROID)
+    list(APPEND VCPKG_MANIFEST_FEATURES profile)
+endif()
 list(REMOVE_DUPLICATES VCPKG_MANIFEST_FEATURES)
 if(KRKR2_ENABLE_SDL3_HOST AND LINUX)
     list(APPEND VCPKG_MANIFEST_FEATURES native-dialogs)
@@ -127,6 +134,15 @@ set(APP_NAME krkr2)
 project(${APP_NAME})
 if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Windows|Linux|Darwin|Android)$")
     message(FATAL_ERROR "Only Windows, Linux, macOS and Android are currently supported")
+endif()
+
+# Profiling-only build: the client is linked into the single runtime executable,
+# so plugin and engine translation units only need the zone macros. TRACY_ENABLE
+# comes from the imported Tracy target.
+if(KRKR2_ENABLE_TRACY)
+    find_package(Tracy CONFIG REQUIRED)
+    add_library(krkr2_profile INTERFACE)
+    target_link_libraries(krkr2_profile INTERFACE Tracy::TracyClient)
 endif()
 
 
@@ -233,6 +249,16 @@ if(KRKR2_BUILD_APP)
     endif()
     set_target_properties(${PROJECT_NAME} PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/krkr2")
+    if(KRKR2_ENABLE_TRACY)
+        target_link_libraries(${PROJECT_NAME} PRIVATE krkr2_profile)
+        if(MSVC)
+            # Tracy resolves sampling call stacks through the PDB next to the
+            # executable; Ninja puts both in the build root by default.
+            set_target_properties(${PROJECT_NAME} PROPERTIES
+                COMPILE_PDB_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/krkr2"
+                PDB_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/krkr2")
+        endif()
+    endif()
     if(ANDROID)
         add_subdirectory(platforms/android/cpp)
     else()

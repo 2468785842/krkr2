@@ -127,3 +127,7 @@ find_package(lz4 CONFIG REQUIRED)
 target_link_libraries(${PROJECT_NAME} PUBLIC
     lz4::lz4
 )
+
+if(TARGET krkr2_profile)
+    target_link_libraries(${PROJECT_NAME} PRIVATE krkr2_profile)
+endif()

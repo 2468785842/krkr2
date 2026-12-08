@@ -2,6 +2,7 @@
 // Split from PlayerUpdateLayers.cpp for maintainability.
 //
 #include "PlayerInternal.h"
+#include "Krkr2Profile.h"
 #include "MotionTraceWeb.h"
 
 using namespace motion::internal;
@@ -991,6 +992,7 @@ namespace motion {
     }
 
     bool Player::prepareRenderItems(bool inheritedFlag18) {
+        KRKR2_ZONE("render.items.prepare");
 #if defined(KRKR2_WASMTIME_HEADLESS)
         detail::motionTraceRenderPrepareEnter(this);
 #endif

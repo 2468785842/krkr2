@@ -13,6 +13,7 @@
 #include "tjsCommHead.h"
 
 #include "DebugIntf.h"
+#include "Krkr2Profile.h"
 #include "LayerBitmapIntf.h"
 #include "MsgIntf.h"
 #include "DebugIntf.h"
@@ -3963,6 +3964,7 @@ bool iTVPBaseBitmap::AffineBlt(tTVPRect destrect, const iTVPBaseBitmap *ref,
                                tTVPRect *updaterect, bool hda,
                                tTVPBBStretchType mode, bool clear,
                                tjs_uint32 clearcolor) {
+    KRKR2_ZONE("tvp.AffineBlt");
     // check source rectangle
     if(refrect.left >= refrect.right || refrect.top >= refrect.bottom)
         return false;

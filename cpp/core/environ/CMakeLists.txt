@@ -117,3 +117,7 @@ if(WIN32)
         ole32
     )
 endif()
+
+if(TARGET krkr2_profile)
+    target_link_libraries(${PROJECT_NAME} PRIVATE krkr2_profile)
+endif()

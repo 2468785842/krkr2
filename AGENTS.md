@@ -86,6 +86,24 @@ ctest --test-dir out/windows/debug --output-on-failure --no-tests=error
 - 测试源文件在各 `tests/unit-tests/**/CMakeLists.txt` 用 `krkr2_add_catch2_tests` 登记，Catch2 经 `catch_discover_tests` 注册；放入目录不会自动成为测试。命名、目录与 scope 规则见 [tests/README.md](tests/README.md)。
 - 环境阻塞应给出实际命令和错误，不自行修改全局工具链或下载无关依赖。只修改文档可做链接、路径与 diff 检查，无需触发完整依赖构建。
 
+## 性能剖析（Tracy）
+
+只在需要定位性能时开启的可选构建，默认构建与 CI 都不含 Tracy。命令与当前 zone 清单见
+[构建与验证 §性能剖析](docs/guides/building.md#性能剖析tracy-可选构建)。
+
+- **构建**：`cmake --preset "Windows Tracy Config"` + `cmake --build --preset "Windows Tracy Build"`，
+  即 RelWithDebInfo + `KRKR2_ENABLE_TRACY=ON`（vcpkg manifest feature `profile`）。它是选开配置，
+  不进默认 preset、CI 与发布；没有数据需求时不要把它当验证步骤。
+- **插桩**：`#include "Krkr2Profile.h"` 后用 `KRKR2_ZONE("层.步骤")`，帧边界由
+  `TVPUpdateEngineFrame` 的 `KRKR2_FRAME_END()` 发出。宏在非 profile 构建里展开为空语句，
+  所以插桩可以长期留在树里，不需要 `#ifdef`。
+- **命名**：`engine.*`（宿主帧）、`tvp.*`（引擎栅格化）、`motion.*` / `render.*`（插件）。
+  粒度取"每帧几十到几百次"，不要探到逐顶点、逐像素循环里。
+- **采集**：先起 `tracy-capture -f -o out/tracy/x.tracy -s 150`，再跑无头引擎（虚拟时钟不含
+  窗口等待）；导出统计用 `tracy-csvexport out/tracy/x.tracy > out/tracy/x.csv`，加 `-e` 取 self time。
+- **口径**：RelWithDebInfo + 软件渲染 + 固定 seed。不要用 Debug 采比例（无内联与检查开销会失真）。
+- **约束**：插桩不得改变渲染结果，同一场景的帧哈希必须不变；trace、CSV、PDB 只放 `out/`，不入库。
+
 ## 修改前先读
 
 | 改动 | 入口及约束 |
@@ -98,6 +116,7 @@ ctest --test-dir out/windows/debug --output-on-failure --no-tests=error
 | 视频/音频 | `movie/ffmpeg/`、`sound/`；时间基、线程、暂停恢复、设备及资源释放 |
 | 插件 | `core/plugin/ncbind.*`、`plugins/tp_stub.h` 及插件注册；保持导出接口和原生实例身份 |
 | 构建/依赖 | 根及模块 CMake、vcpkg 清单/配置/overlay；区分目标依赖与配置期依赖，不把 PRIVATE 当作静态库依赖隔离保证 |
+| 性能剖析/插桩 | `core/common/Krkr2Profile.h` 的 zone 宏、命名与开销约束；`KRKR2_ENABLE_TRACY` 只在选开构建成立，见[性能剖析](#性能剖析tracy) |
 | 工具/脚本用法 | 先看 [tools/README.md](tools/README.md) 与各目录 README 的 Role/Lifecycle/Platform/Needs 四行，再读对应命令表；真实游戏运行与 `steps.json` 见[游戏与交互测试](docs/guides/game-testing.md)，不要按记忆猜路径 |
 
 路径表中的 `base/` 等均相对 `cpp/core/`。现有子模块文档优先补充局部细节，不重复维护整份项目说明。

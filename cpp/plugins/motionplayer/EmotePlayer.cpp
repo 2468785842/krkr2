@@ -11,6 +11,7 @@
 #include <stdexcept>
 
 #include "EmotePlayer.h"
+#include "Krkr2Profile.h"
 #include "RuntimeSupport.h"
 #include "ncbind.hpp"
 #include "psbfile/PSBFile.h"
@@ -871,6 +872,7 @@ namespace motion {
     }
 
     void EmotePlayer::draw(tTJSVariant target) {
+        KRKR2_ZONE("motion.draw");
         if(motionProfile()) {
             recordDrawProfile(timeMs([&] { _player.draw(target); }));
         } else {
@@ -914,6 +916,7 @@ namespace motion {
     }
 
     void EmotePlayer::progress(double dt) {
+        KRKR2_ZONE("motion.progress");
         if(dt < 0.0 || dt > 60000.0) {
             G_PluginLog.warn(
                 "EmotePlayer::progress({}): clamping abnormal dt to 0", dt);
