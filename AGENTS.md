@@ -42,8 +42,13 @@ KrKr2 是 C++17 的跨平台吉里吉里运行环境。项目概览见[中文 RE
 
 - [krkr-verify](.agents/skills/krkr-verify/SKILL.md)：选择构建/测试范围，检查实际注册与结果证据。
 - [krkr-game-debug](.agents/skills/krkr-game-debug/SKILL.md)：隔离游戏插装、截图交互、异常栈和兼容边界。
+- [krkr-review](.agents/skills/krkr-review/SKILL.md)：未推送改动的代码 review 与 clang-format 20 格式化。
+- [krkr-docs](.agents/skills/krkr-docs/SKILL.md)：文档与 note 的核对、更新和生命周期迁移。
 
 技能正文保存在仓库；是否自动发现由当前宿主决定，未发现时直接按上述路径读取。
+review、格式化、文档与 note 收尾是交付的固定环节：动手前先加载
+[krkr-review](.agents/skills/krkr-review/SKILL.md) 或 [krkr-docs](.agents/skills/krkr-docs/SKILL.md)，
+范围取未推送改动（`@{u}`）；拉取或切换分支后重新确认基线。只读相关小节，不要求跑完整流程。
 对照原版 exe 的任务才读 `tools/reference-exe/README.md`；该目录工具不参与 CI 与日常开发，
 只用游戏副本、原目录只读。布局与签名从 `external/krkrz`（git submodule）读取，不手填、不靠逆向反推。
 日志、截图、dump、临时脚本放在忽略的 `out/`，notes 保留必要摘要和定位信息。

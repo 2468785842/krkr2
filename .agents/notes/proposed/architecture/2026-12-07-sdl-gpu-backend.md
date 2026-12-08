@@ -258,3 +258,228 @@ encounter 两个问题：区域上传把目标区域写成了 0（单元测试 `
 - 至少一个真实游戏的帧哈希与软件后端一致（容差需先定义并记录）。
 - 存档、缩略图、motionplayer、layerExDraw 功能不回退。
 - 性能对比基线记录在同一台机器上，含启动耗时与每帧耗时。
+
+## 实现陷阱（2026-12-08/09 混合算子落地时实测）
+
+四条都是"编译通过、运行不报错、结果静默变错"的类型，只能靠对比或看生成的代码抓：
+
+1. **spirv-cross 按入口函数的首次使用顺序分配 MSL 资源索引**。`uSrc`/`uDst` 两个
+   sampler 的 `[[texture(N)]]` 与 `[[sampler(N)]]` 不是按 GLSL 的 `binding` 来的：
+   谁在 `main` 里先被用到谁拿 0。C++ 侧 `SDL_BindGPUFragmentSamplers` 按
+   `bindings[0]=源、[1]=目标快照` 绑定，着色器里就得让 `uSrc` 先出现——把
+   `textureSize(uDst, 0)` 挪到前面一次就整体对调，表现为 15 条既有用例全红。
+   改完着色器务必打开构建目录的 `GpuShaders.h` 看 `main0` 签名确认。
+2. **push uniform 单槽只可靠送达 16 字节**。把 7 个 int（28 字节）塞进一个片元槽，
+   前 12 字节（op/opa/color）正常、后 16 字节全读成 0，症状是"局部矩形变成整张"。
+   需要更多参数就开第二个槽（`num_uniform_buffers = 2` + `slot_index = 1`），
+   每槽 ≤16 字节。改用顶点槽同样会撞上（顶点槽有 16 字节先例 `gpu_rect.vert`）。
+3. **uniform buffer 的槽序同样按首次使用分配**。两个块的 GLSL `binding` 号不作数：
+   `RectParams` 用了 `buffer(0)`、`Params` 变成 `buffer(1)`，与 C++ 的 push 顺序
+   相反时参数整体错位。同样靠看 `GpuShaders.h` 的签名对齐。
+4. **`flat` 插值限定符两侧必须一致**。GLSL 里给顶点输出加 `flat`，spirv-cross
+   只在片元侧生成 `[[flat]]`，顶点侧丢掉；不一致时 Metal 读回来是 0。全三角形
+   携带同一个值时干脆不要 `flat`，插值结果就是该值本身。
+
+工程侧还有一条：**共享构建目录 + 多人并行编辑会污染验收数字**。同一半小时内
+增量重建后同一场景的跨后端差值曾从 11.458% 变成 2.778%，也出现过 15 项 GPU 用例
+因陈旧对象/并行改动失败、重建即恢复的情况。做法：每人一个构建目录（如
+`out/macos/team-blend`），复用同一份 `-DVCPKG_INSTALLED_DIR`，验收前完整重建并记录
+二进制 sha256。
+
+## 混合/文字路径的取舍与代价（2026-12-09，t13/t12 实测）
+
+**AlphaBlend 全档走双采样、AdditiveAlphaBlend 只在 opa<255 走双采样。**
+软件 `alpha_blend_func` 恒用 `>>8`（等于因子 a/256），固定管线因子却是 a/255，
+连"源完全不透明"都对不上（a=255 时软件结果是 `d+(s-d)*255/256`，不是 s）。
+所以 AlphaBlend 在 opa==255 也必须走着色器；实测 tslm `dialog` 步就是这条差
+（max_delta=2、超阈 440/921600），切过去后归零。AdditiveAlphaBlend 之所以
+可以在 opa==255 继续用 CopyRect：它的软件算式是 `d*(255-sA)/256 + s`，源完全
+不透明时 sopa=0、结果就是 s，两支等价；源带 alpha 时与固定管线最多差 1 级，
+在 C1 的 max_delta≤1 内。**这不是漏做**，是为了保住最常见的整层叠加快路径。
+
+**双采样绘制现在多一次目标快照**（`SnapshotTexture` → GPU 侧 `CopyPixels`，
+不再整幅 CPU 回读）。涉及：AlphaBlend（全档）、AdditiveAlphaBlend（opa<255）、
+AlphaBlend_d（全档）、全部 Ps*/Sub/Mul/Dodge/Copy 族、ConstAlphaBlend 族、
+ConstColorAlphaBlend 族与字体的 ApplyColorMap 族。做性能基线时这些绘制的
+readback/upload 构成与 2026-12-08 的旧基线不可比，必须重新配对采集。
+
+**文字合成（t12）**：`ApplyColorMap/_d/_a` 与 `RemoveOpacity` 的源是 8bpp
+Gray 覆盖率纹理，走独立着色器 `gpu_colormap.frag`；两张 256x256 定点表
+（`TVPOpacityOnOpacityTable` / `TVPNegativeMulTable`）由 `Device` 原样上传成
+常驻 R8 纹理并查表，**不在 shader 里重算**——重算会引入浮点差，文字要求 0 差。
+`HybridTexture` 的状态位拆成 GpuValid/CpuValid 后，回读一次不再触发下一次
+整层上传：tslm 13 步全程 uploads 1529→904、bytes 4851MB→2688MB（同一构建、
+`KRKR2_GPU_STATS=1`，退出时有 `[gpu-stats] summary` 汇总行）。engine 级对拍
+用 `tools/game-smoke/repros/fixtures/text-clip`（`root.drawText` 打在 ltOpaque
+根层 → bmAlpha → ApplyColorMap）：软硬两后端导出的图层 BMP `max_delta=0`。
+`ApplyColorMap_d/_a` 与 `RemoveOpacity` 目前只有单测证据——需要"文字画在带
+alpha 的图层上 / opa==0"的夹具才能做引擎级验证。
+
+## “静默回退”的两个真实根因（2026-12-09，t21/t24）
+
+接管日志里某方法一行都没有时，先分清是“名字分支不可达”还是“参数取不到”，
+不要先怀疑纹理类型：
+
+- **t21：守卫把分支挡住了。** `TryGpuFill` 的早退守卫只放行 FillARGB/FillColor/
+  ConstAlphaBlend/FillMask，而 `ConstColorAlphaBlend*` 的分支写在守卫之后 →
+  永远不可达（着色器与单测都对，引擎调不到）。修法是把判定前移并纳入守卫。
+- **t24：方法类没实现参数查询。** `FillColor` 一直静默回退，实测（临时打点）
+  显示目标 `AsHybrid` 成功、格式是 RGBA——即“blend target 不是 HybridTexture”
+  的猜测不成立；真正原因是 `tTVPRenderMethod_FillWithColor` 没实现
+  `QueryParameterColor4B`，`TryGpuFill` 取不到颜色只能回退。补上该查询后
+  `[gpu] 接管 FillColor` 出现，blend-matrix 整张夹具逐格 max_delta≤1、超阈 0。
+  教训：给 GPU 后端补 `Query*` 查询时要确认**每个**会被接管的方法类都实现了
+  对应的查询（FillARGB/FillWithColorOpa 有，FillWithColor 之前没有）。
+
+另外：`AlphaBlend_SD` 是只注册、无调用点的死名字（转场走 `ConstAlphaBlend_SD*`），
+GPU 侧已从接管表移除并注释；注册与着色器保留，避免动脚本可观察面。
+
+## 绘制快照只覆盖绘制矩形（2026-12-09，t26）
+
+双采样算子的"目标快照"原来整层拷贝。文字路径一帧上百个字形，每个字形都拷整层，
+这是比 AlphaBlend 的 per-draw 快照大得多的开销。现在 `MakeSnapshot(Device&, src,
+region, err)` 只拷 `region.w/h`（0 时才是整张），快照纹理本身就是区域大小，
+着色器把目标 UV 改成 `(gl_FragCoord - rect.xy) / sizeDst`，越界靠采样器的
+CLAMP_TO_EDGE 夹到区域边界（所有算子都是逐像素运算，不读远处目标像素，所以
+区域外内容不会被引用）。快照源仍是绘制前的目标内容（调用发生在绘制提交之前）。
+
+实测（同一条命令、同一构建，仅切快照范围；`KRKR2_GPU_STATS=1` 的 summary 行）：
+
+| 场景 | 快照次数 | 拷贝字节 | CPU 提交耗时 |
+|---|---|---|---|
+| tslm 13 步（整层） | 1616 | 5.13GB | 17.7s |
+| tslm 13 步（裁到矩形） | 1616 | 2.25GB | 7.9s（-56%） |
+| text-clip（整层） | 8 | 3.0MB | 13.4ms |
+| text-clip（裁到矩形） | 8 | 29KB | 1.0ms（-93%） |
+
+tslm 里仍有 558 次（2.0GB）是"区域=整张"的快照——那些是整层 AlphaBlend/Ps 合成，
+本来就要读整个目标，无法裁剪；裁掉的 1058 次主要是字形与小矩形。uploads 不变
+（904 次 / 2688MB），说明这条优化没有再引发额外上传。zone 名 `render.gpu.snapshot`，
+summary 行里 `snapshots/snapshotKB/snapshotUs/fullSnapshots/fullSnapshotKB` 可直接复核。
+
+## 快照纹理复用（2026-12-09，t25）
+
+t26 之后快照只拷绘制矩形，但仍是**每次新建一张纹理**。改成跨绘制复用同一张
+"只增不减"的快照纹理（`SnapshotScratch`：按设备句柄持有，尺寸不够才扩容）：
+
+- 复用安全性：每次使用前都把矩形整块 `CopyRect` 到**左上角 (0,0)**，着色器只采样
+  `[0,rect.w)×[0,rect.h)`（`uv=(frag-rect)/size`，frag 被 scissor 限制在矩形内），
+  旧内容不会被读到；纹理比矩形大不影响 UV，因为 UV 是按 textureSize 归一化的。
+- 生命周期：池结构故意**不析构**（`static SnapshotScratch *` 永久持有）。若让静态
+  对象在退出时析构，`Texture::~Texture` 会去碰已销毁的 Device —— 实测在
+  ctest 的逐用例进程里表现为 **34 项 SIGBUS**；设备句柄变化时旧纹理只丢指针，
+  由 `SDL_DestroyGPUDevice` 回收，绝不拿旧句柄 release 新设备。
+- 量化（同一 tracy 构建、只切复用开关，tslm 13 步、1038 帧）：
+
+| zone（inclusive） | 不复用 | 复用 |
+|---|---|---|
+| engine.frame | 3051.9ms | 2664.5ms |
+| render.gpu.readback | 1258.9ms | 1093.2ms |
+| render.gpu.upload | 273.9ms | 203.8ms |
+| render.gpu.copyrect | 83.9ms | 79.2ms |
+| render.gpu.blend2 | 420.1ms | 334.6ms |
+| render.gpu.snapshot | 267.1ms | 113.6ms（-57%） |
+
+self 口径同样一致（engine.frame self 999.2→939.6ms、snapshot self 267.1→113.6ms；
+blend2 self 在该构建里噪声大，std≈2.2ms/帧，不作为结论）。更直接的是分配次数：
+`[gpu-stats] summary` 的 `snapshotAllocs` 从 **1616 → 2**，debug 构建里快照 zone 的
+CPU 提交耗时从 9337ms → 160ms（-98%），说明"每次新建 3.7MB 纹理"就是那 183µs/次
+里的大头。uploads 保持 904 次 / 2688MB 不回升。
+
+## 回退可观测性：分类统计与 `[gpu-fallback]` 汇总（2026-12-09，t29）
+
+以前只有片段式的一次性日志（color/opacity/flip 三类），几何/缩放类回退完全没有
+插桩，导致覆盖率报告只能写"不可观测"。现在统一成七类：
+
+| 类别 | 含义 |
+|---|---|
+| `scale` | 源与目标尺寸不匹配（需要缩放） |
+| `notHybrid` | 目标或源纹理不是 HybridTexture（含格式不符） |
+| `missingOver` | SD 方法没拿到 over 纹理（textures.size() 不对） |
+| `geometry` | 其它几何拒绝（目标非整张、源矩形不从 0 起等） |
+| `noColor` / `noOpacity` | 方法类没实现对应的 Query 参数 |
+| `flip` | 倒置 rect（翻转）交给软件 |
+
+**只有"我们本来打算接管"的方法名才计入**（`IsSupportedName`），完全没实现的算子
+（`RemoveConstOpacity`、`UnivTransBlend` 等）不算回退——否则会把真正的阻断点淹掉。
+
+日志与汇总：首次命中（同类同方法）打一行 `[gpu] 回退 <方法名>：<原因>`；设了
+`KRKR2_GPU_STATS=1` 时进程退出打印
+
+```
+[gpu-fallback] summary total=1142 scale=1 geometry=1141
+[gpu-fallback] scale methods: Copy=1
+[gpu-fallback] geometry methods: ConstAlphaBlend_SD=124 ConstAlphaBlend_SD_d=124 AlphaBlend_d=893
+```
+
+即：第一行按类别给条数（只列非零类），后面每类一行给"方法名=条数"。记账用
+方法名指针做 key（名字地址稳定），热路径（成功接管）完全不碰这套代码。
+
+实测（硬件后端）：tslm 13 步 total=1142（`AlphaBlend_d`=893、`ConstAlphaBlend_SD`=124、
+`ConstAlphaBlend_SD_d`=124、`Copy`=1）；blend-matrix 与 sd-transition 均 total=0；
+软件后端根本不构造 GPU 管理器，因此一行都不打印（等价于全 0）。
+
+结论：几何条件不是当前覆盖率的普遍瓶颈，但**集中**在两个地方——
+`AlphaBlend_d` 与 `ConstAlphaBlend_SD*` 都要求"目标整张 + 源矩形从 (0,0) 起"，
+把这几个算子改成走 `BlendRegion`（子矩形 + 视图/scissor）就能吃下这批。
+
+`[gpu-stats] summary` 字段说明（顺带补齐）：`uploads`/`bytes`/`static` 是全层上传
+次数/字节/静态内容次数；`snapshots`/`snapshotKB`/`snapshotUs` 是目标快照次数/
+拷贝字节/CPU 提交耗时；`fullSnapshots`/`fullSnapshotKB` 区分"区域=整张"的那部分；
+`snapshotAllocs` 是快照纹理真正被分配的（扩容）次数，复用后应远小于 `snapshots`。
+
+## 评审 R1/R4/R8 的修法与教训（2026-12-09，t31）
+
+**R1（静默错画）AddBlend/DarkenBlend/LightenBlend 忽略 opacity。** 这三个在
+opa==255 时软件用的是 `add/darken/lighten_blend_functor`（纯算子 + HDA），固定
+管线的 ADD/MIN/MAX 正好等价——但 opa<255 时软件换成 `*_blend_func(d, s, opa)`：
+**先把算子结果按 opa 从目标插值过去**，固定管线表达不了，于是以前按满强度画。
+现在按 opa 分支：255 继续走 CopyRect（快），<255 走新的着色器 op 40/41/42
+（`addBlendOpa`/`darkenBlendOpa`/`lightenBlendOpa`，逐位照抄 functor 的掩码写法）。
+blend-matrix 加了 `ltAdditive/ltDarken/ltLighten` 各一格 opa=160 做回归；
+日志可见 `接管 AddBlend opa=160` 等三行。
+
+**R4 sopa 表精度。** `gpu_blend2.frag` 原来用 float 现算 `opacityOnOpacity`，与
+tvpgl.cpp 里用 `float` 生成的表在 4/65536 格差 1。现在 blend2 也采样
+`Device::EnsureLookupTables()` 的两张常驻 R8 表（与 colormap 路径同一份数据）。
+**坑**：加了两个采样器之后，spirv-cross 生成的 MSL 顺序变成
+`uOpacityOnOpacity=0, uNegativeMul=1, uSrc=2, uDst=3`（查表 helper 在 main 之前），
+而 `SDL_BindGPUFragmentSamplers` 的计数还留着 2 → uSrc/uDst 未绑定 → 所有双采样
+算子输出 0（一次 32 项 ctest 失败）。改完必须同时看 `GpuShaders.h` 的 main0 签名
+与绑定计数。新增单测用一张 256x256 的 dst/src（alpha 分别按列/行铺满 0..255）
+一次绘制覆盖全部 65536 组 (srcA,dstA)，与表逐项比对 **0 差**。
+
+**R8 ConstAlphaBlend。** 它是 bmCopy 带不透明度时的 **blt** 方法
+（`tTVPRenderMethod_BltWithOpa<59, TVPConstAlphaBlend>`，opa==255 走 Copy/CopyColor），
+以前既不在 `LookupDstBlend` 里、又被 `TryGpuFill` 当成填充分支抢先匹配（只会记一条
+"取不到 color 参数"的假回退）。现在接进 `LookupDstBlend`（op 43
+`constAlphaBlend`，掩码照抄 functor，结果 alpha 为 0 与软件一致），并从 TryGpuFill
+的守卫里移除。
+
+**测试手法上的两个坑**（都会造成"看起来没画"）：①`LocalTexture` 是**拷贝**输入，
+回读写的是它内部的缓冲——想保留原始目标内容做期望值必须先另存一份；②绘制后
+`HybridTexture` 的 `CpuValid` 仍为真，`SyncToSoftware()` 会直接返回，读回前必须
+`MarkGpuModified()`。
+
+## 设备重建、跨设备校验与绘制混合（2026-12-09，t32 / R2R3R7）
+
+**R2 快照池悬垂。** t25 的快照池是 `Device` 成员，`Reset()` 却只释放了常驻表与
+present 缓存就去 `DestroyGPUDevice`。`Create→Reset→Create` 之后池里还留着**旧
+设备**的纹理，而 `Owner` 是同一个 `Device` 对象，现有自检看不出来；下一次双采样
+绘制会拿它去拷贝。修法：`Reset()` 里 `snapshotScratch.reset()` 并把宽高归零（与
+其它资源一起，在销毁设备之前）。单测“BlendWithDst survives a device create /
+reset / create cycle”同时钉两件事：Reset 后 `HasSnapshotScratch()` 必须为假（修复
+前这条 REQUIRE 直接失败），重建设备后同一笔 `AlphaBlend_d` 仍得到相同像素。
+
+**R3 跨设备呈现校验。** `SdlGpuFrame` 自带 `device` 却从不校验；默认路径已共享
+同一设备，所以历史上没暴露，但传了别家设备就是 SDL 未定义行为（Metal 上常常
+“能跑”）。现在宿主消费帧时比对共享设备句柄，不一致就打一条
+`[gpu] 回退 present：SdlGpuFrame 的 device 不是共享设备，改用软件帧`（只打一次）
+并退回软件帧。正常路径实测 0 次误报（tslm 两后端 headless + 窗口对拍）。
+
+**R7 DrawOverlay 的混合被覆盖。** `ApplyBlend(blend, …)` 之后又无条件按 alpha
+配方重写了一整组因子，等于把传入的 BlendMode 抹掉（当前调用者只有 Alpha/None，
+所以恰好没暴露）。现在删掉那段覆盖，混合状态全部交给 `ApplyBlend`（它与 CopyRect
+的 pipeline(rect) 路径同一套写法）。行为不变：Alpha 分支的因子原本就与那段覆盖
+逐字段相同，None 时 `enable_blend=false` 因子本就被忽略；而 Add/Darken/Lighten
+将来插入时不会再被静默改回 alpha。

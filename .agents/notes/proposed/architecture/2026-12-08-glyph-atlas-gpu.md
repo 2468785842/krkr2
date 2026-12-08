@@ -1,0 +1,145 @@
+# 文字合成上 GPU：字形图集与算子接管设计
+
+Status: proposed
+
+实现落点、接缝核对与逐像素验收工具记在 [同名过程记录](2026-12-08-glyph-atlas-gpu.log.md)。
+
+"文字上 GPU"在本仓库只指**字形覆盖率位图与颜色/透明度的合成**在 GPU 完成：FreeType 光栅化、模糊、
+下划线、预渲染字体取出仍留在 CPU（取舍见 [macOS GPU 稳定化](2026-12-09-macos-gpu-stability.md)）。
+本文先按代码与实测纠正任务描述里的两处偏差，再给出字形图集的键、淘汰、装箱、逐值一致性与回退设计。
+
+## 现状事实
+
+| 项 | 事实（位置） |
+|---|---|
+| 绘制入口 | 已经不是"CPU 逐字形写图层"：`tTVPNativeBaseBitmap::InternalBlendText` 每字形建一张 `Gray` 纹理并调 `OperateRect`（`cpp/core/visual/impl/LayerBitmapImpl.cpp:775`、`:860-870`、`:900-905`） |
+| 源纹理 | 单个静态共享 `_CharacterTexture`（Gray），每字形整张 `Update`（同文件 `:863-870`）；RGBA 变体 `_CharacterTextureRGBA` 只服务 `bmAlphaOnAlpha && opa>0` 的快速路径（`:798-844`） |
+| 算子 | `ApplyColorMap`/`_d`/`_a`、`RemoveOpacity`、`AlphaBlend_a` 全未接管，`OperateRect` 直接 `soft->OperateRect(...)`（`cpp/core/environ/sdl3/SdlGpuRenderManager.cpp:96-108`） |
+| 软件回退 | 软件 `DoRender` 逐行 `GetScanLineForWrite` 写目标图层（`cpp/core/visual/RenderManager.cpp:1004-1020`、`:3053`），目标就是该图层的混合包装 |
+| 图层缓存 | `TVPFontCache` 是 LRU：键 `tTVPFontAndCharacterData`，1300 项/100（低内存），`FindAndTouch` 前移、`ChopLast` 淘汰（`LayerBitmapImpl.cpp:224-227`、`cpp/core/tjs2/tjsHashSearch.h:576`） |
+| 字形位图 | FreeType `FT_RENDER_MODE_NORMAL`（256 级灰）或 MONO 归一到 256，`Gray=256`；定位全整数像素（`cpp/core/visual/FreeType.cpp:435`、`:469`、`:501`、`cpp/core/visual/FreeType.h:66`） |
+| 整层上传 | `HybridTexture::EnsureGpu` 只有整张上传，触发条件只有 `GpuDirty==false`，无脏矩形；回读把它清零（`cpp/core/environ/sdl3/SdlGpu.cpp` 的 `HybridTexture::EnsureGpu` / `SyncToSoftware`） |
+
+## 为什么 upload 占 23%
+
+链路：图层被 CPU 写一次 → 它的 GPU 副本作废 → 下次 GPU 使用该层时 `EnsureGpu()` **整层、按字节**重传。
+对话期文字是唯一持续每帧写窗口大小图层的路径（拷贝族、`FillARGB`、`AlphaBlend` 都已接管，日志里 `[gpu] 接管`
+只有这四条；空闲期实测无新增上传）。实测（debug 构建，`KRKR2_GPU_COPY=1 KRKR2_GPU_STATS=1`，`--set=renderer=hardware`）：
+
+| 场景 | 帧数 | `[gpu-stats]` 行数 | 结论 |
+|---|---|---|---|
+| 标题空闲（无对话） | 300（+启动装载） | 4（≥800 次） | 上传集中在启动装载，空闲期不增长 |
+| 同前 300 帧 + 对话 900 帧（4 段文本） | 1200 | 10（≥2000 次） | **+1200 次，约 1.33 次/对话帧** |
+
+日志里上报的上传尺寸恒为 `1280x720`，均值 3.26MB（6517MB/2000 次）；trace 侧同构：`out/tracy/hw.csv` 的
+`render.gpu.upload` 1055 次/738 帧、均值 478µs，`render.gpu.readback` 892 次/738 帧、均值 1020µs，
+而 `render.gpu.copyrect` 1502 次/738 帧、均值仅 81µs——量级差说明瓶颈是整层搬运，不是绘制。
+探针脚本与日志在 `out/game-steps/t5-probe/`（忽略目录）。
+
+两处需要写进验收口径的补充：
+
+1. **上传是"整层"而不是"脏矩形"**：文字改动 40×40 的区域，代价是 3.6MB 上传；这是"每字形一次小 `Update`"
+   与"每帧一次整层 `EnsureGpu`"叠加的结果。
+2. **回读是上传的孪生**：`SyncToSoftware()` 把 `GpuDirty` 置 false（`SdlGpu.cpp` 的 `SyncToSoftware` 末尾），之后任何
+   GPU 使用都要重传。对话场景里文字写已足够触发每帧上传；但呈现转正（阶段 C）之后，无头取帧
+   （`cpp/core/environ/headless/HeadlessHost.cpp:378`）与插件读像素仍会制造同样的整层上传，
+   所以 `GpuValid`/`CpuValid` 拆分（内层 `Texture` 已有这对标记）应作为前置小改动，否则性能门禁会有底噪。
+
+## 阶段划分
+
+| 阶段 | 内容 | 判据 |
+|---|---|---|
+| B0 | `HybridTexture` 把单一 `GpuDirty` 拆成 `GpuValid`/`CpuValid`；`KRKR2_GPU_STATS` 加尺寸直方图 | 回读不再引发重传 |
+| B1 | R8 源纹理的 GPU 镜像 + 接管 `ApplyColorMap`/`_d`/`_a`、`RemoveOpacity`（`AlphaBlend_a` 视等价性） | 图层不再被 CPU 写；upload ≤10%，回退表 0 |
+| B2 | 字形图集替换单张 `_CharacterTexture` | 每字形 `Update` 降为"新字形才写"，`render.gpu.text` < 2% |
+
+不做：GPU/SDF/MSDF 光栅化、整段文字离屏合成（后者丢逐字形缓存且仍每帧上传一块纹理）。
+
+## 字形缓存：键与淘汰
+
+键 = **字形身份号**：`tTVPCharacterData` 增 `tjs_uint64 Identity`，构造时从进程内单调计数器取号
+（拷贝构造也取新号）。理由：CPU 侧已按 `tTVPFontAndCharacterData`（`Face`/`Height`/`Flags`/`Angle`/
+`Antialiased`/`Blured`/`BlurLevel`/`BlurWidth`/`Hinting`/`Character`）做哈希+LRU，GPU 侧重算复合键要复制
+`ttstr Face` 且容易漏字段；裸指针又会因 LRU 淘汰后地址复用而误命中（ABA）。命中时再比
+`BlackBoxX/Y`、`Pitch`、`FullColored` 作廉价二次校验。`TVPClearFontCache()`（`LayerBitmapImpl.cpp:234`，
+字体重映射、`UnmapPrerenderedFont`、低内存、最小化都会调用）与设备 `Reset()` 时图集 generation+1 并整清。
+
+淘汰三级：①条目 LRU（按最近使用帧号，默认 4MB 预算，可被 `IndividualConfigManager` 覆盖，淘汰只把页内
+区域标空闲）；②页重打包（空闲字节多但碎片率高时按高度降序重排存活条目并重传整页，重打包前确认无在途引用）；
+③页降级（`GetTextureSizeLimit()` 不够时页降到 512/256，仍失败退回今天的"每字形一张 Gray 纹理"）。
+
+## 图集尺寸与装箱
+
+- 页格式 `R8_UNORM`（对应 `TVPTextureFormat::Gray`），默认 1024×1024（1MB/页），页数上限 4；单字形 > 512×512
+  才启用 2048×2048。1300 字形 × 40×40 ≈ 2MB，单字号 2 页够用。
+- 高度分桶的 shelf：字形按高度降序放第一个能容纳的行，行内从左往右切、行高取该行最高字形，行尾剩余放小字形，
+  放不下新开行/新页。
+- 边界：每字形四周留 1 像素 gutter，UV 取 texel 中心 `(x+0.5)/W`，nearest + clamp；
+  仅在"1 字形 = 1 像素、无缩放无旋转"的直接绘制通道使用（`Font.Angle != 0` 走 `TransBlt`，不进图集）。
+- 上传：只传新插入字形的矩形（`iTVPTexture2D::Update` 已带 `tTVPRect`），同帧多个新字形合并一次 transfer buffer。
+
+## 与 FreeType 的一致性
+
+- 位图来源不变（256 级灰、整数定位、无 LCD 亚像素、无 fractional origin），图集只做搬运：1 texel 对 1 像素、
+  nearest、无滤波，因此与软件路径位图逐字节相同。
+- 合成必须逐值复刻（`cpp/core/visual/gl/blend_functor_c.h`）：
+  - `ApplyColorMap`：`out = d + ((c - d) * s >> 8)`，逐通道、算术右移（`:805-816`）。
+  - `ApplyColorMap_d`：`sopa = TVPOpacityOnOpacityTable[s*256+da]`、`da' = TVPNegativeMulTable[s*256+da]`，
+    再走同一 lerp（`:870-884`）。两张 256×256 表由**浮点公式**生成（`cpp/core/visual/tvpgl.cpp:224-250`），
+    不是闭式整数，必须把现有表原样上传成两张常驻 R8 纹理，不在 shader 里重算。
+  - `ApplyColorMap_a`：`tmp = (s*color_lane)>>8` 的预乘色，`sopa = (s<<8) - ((s<<8)>>8)`，再走
+    `premulalpha_blend_a_ca`：`dopa = da+sopa-(da*sopa>>8); dopa -= dopa>>8;`
+    `rgb = sat_add((d*(sopa^0xff))>>8, tmp)`（`blend_functor_c.h:891-905`、`gl/blend_util_func.h:124-136`）。
+  - `RemoveOpacity`：`a' = ((da * (256 - s)) << 16) & 0xff000000`，RGB 不变（`blend_functor_c.h:922-941`）。
+  - `AlphaBlend_a`（`bmAlphaOnAlpha && opa>0`）：今天靠 CPU 预乘色 RGBA 纹理（`LayerBitmapImpl.cpp:803-844`）；
+    图集版需在 shader 复刻 `mul_color(color, s) | (color & 0xff000000)` 再混合，逐值对拍不过就退回"每字形
+    RGBA 小纹理"，不影响其余算子。
+- 精度：`R8_UNORM` 采样返回精确 0..255 浮点，`(c-d)*s ≤ 65025 < 2^24`，`floor(/256)` 在 float32 下精确，
+  浮点实现也能逐值相等；禁止 sRGB 转换与 linear 采样。文字按 C1 硬口径要求**逐像素 0 差**（不是 C3 的 ≤3），
+  做不到的算子回退软件并计数，不放宽口径。
+
+## 接缝点
+
+| 位置 | 改动 |
+|---|---|
+| `LayerBitmapImpl.cpp:775` `InternalBlendText` | 源改为 `TVPGlyphAtlasLookup(data)` 返回 `{page, rect}`，`tRenderTexRectArray` 传子矩形；保留旧单纹理分支作回退 |
+| 同文件 `:908` `InternalDrawText` | 裁剪后的 `srect` 平移到图集坐标（`rect.left + srect.left`），这是最容易错的几何换算 |
+| 同文件 `:234` `TVPClearFontCache` / `TVPMapPrerenderedFont` / `TVPUnmapPrerenderedFont` | 加图集整清钩子 |
+| `cpp/core/visual/CharacterData.h:21` | 加 `Identity`（+8 字节/字形） |
+| `SdlGpuRenderManager.cpp:96` `OperateRect` | 前插 `TryGpuApplyColorMap`，成功即 `MarkGpuModified()` 并跳过软件；失败计数 |
+| `SdlGpuRenderManager.cpp:127` `Wrap` | 只包装 `RGBA`，文字源是 `Gray`：新增惰性 `GrayTexture`（CPU 权威 + R8 镜像 + 子矩形 `Update`），只给被 GPU 算子引用的 Gray 纹理用 |
+| `cpp/core/environ/sdl3/SdlGpu.cpp` 的 `Texture::Update` | 只接受 `RGBA`，R8 需要独立上传路径与 `SDL_GPU_TEXTUREFORMAT_R8_UNORM` 纹理 |
+
+## 失败与回退
+
+| 触发 | 行为 |
+|---|---|
+| 设备/着色器不可用（`Supported()` 假、stub） | `hardware` 全转发软件：图集页本身是 `Gray` 纹理，软件方法按子矩形读 CPU 镜像，逐值等同今天 |
+| 单算子不等价 | 该算子返回 false → 软件回退 + `KRKR2_GPU_STATS` 计数（C6 的"不静默失效"） |
+| 条目/页分配失败 | 条目 LRU → 页重打包 → 页降级 → 单张 `_CharacterTexture`，不崩不卡 |
+| `FullColored` 字形（`numcolor>256`，RGBA 数据） | 图集只收 8 位灰阶，一律软件路径并计数；保持现状语义，不顺手修遗留问题 |
+| 设备 reset / 字体重映射 | 图集整清重建，generation 递增，旧 region 视为失效 |
+| 线程 | 只在渲染线程取 region（`InternalBlendText` 即取即用、`OperateRect` 同步提交）；跨线程绘制不支持 |
+
+## 风险
+
+1. 逐值是硬约束（C1 超阈 0）：公式写成浮点近似就会在抗锯齿边缘出 ±1；所有公式走整数、表一律上传原始表。
+2. 裁剪几何换算错会让字形缺角或串行，C3 需覆盖 `srect != {0,0,w,h}` 与 `drect` 越界的组合。
+3. 身份号必须唯一：`Blur`、`Resample4/8`、拷贝构造产生的派生物也要新号，否则不同内容共用条目。
+4. 内存与命中率：多字号 + 阴影（`shlevel` 另建一份）会放大占用，预算与页上限要可配。
+5. 收益依赖 B0：不做 B0，回读孪生上传会把 B1/B2 的收益吃掉一部分，验收会误判成"图集没效果"。
+
+## 验收
+
+```sh
+B=out/macos/debug/bin/krkr2/krkr2.app/Contents/MacOS/krkr2; G=out/game-smoke/tslm/games/tslm
+ctest --test-dir out/macos/debug -R 'GlyphAtlas|ApplyColorMap|RemoveOpacity|AlphaBlend_a' --output-on-failure --no-tests=error
+KRKR2_GPU_COPY=1 python3 tools/game-smoke/core/run_steps.py tslm --engine $B --game-root $G --engine-arg=--set=renderer=software --output-dir out/game-steps/t5-sw
+KRKR2_GPU_COPY=1 KRKR2_GPU_STATS=1 python3 tools/game-smoke/core/run_steps.py tslm --engine $B --game-root $G --engine-arg=--set=renderer=hardware --output-dir out/game-steps/t5-hw
+python3 tools/game-smoke/core/pixel_diff.py out/game-steps/t5-sw out/game-steps/t5-hw --threshold 1
+```
+
+## 完成条件
+
+文字区域在 C1 口径下 0 超阈；`KRKR2_GPU_STATS` 里不再出现逐帧 1280×720 上传、`text-fallback` 计数为 0；
+1300 字形 × 3 字号不超预算且无页重打包抖动；回退到软件时帧哈希与软件后端逐帧相同。

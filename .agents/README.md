@@ -9,6 +9,7 @@
 |---|---|
 | [notes](notes/README.md) | 生命周期、写法与证据要求 |
 | [krkr-verify](skills/krkr-verify/SKILL.md) · [krkr-game-debug](skills/krkr-game-debug/SKILL.md) | 构建与测试证据；隔离游戏与异常定位 |
+| [krkr-review](skills/krkr-review/SKILL.md) · [krkr-docs](skills/krkr-docs/SKILL.md) | 未推送改动的 review 与格式化；文档与 note 维护 |
 | `reports/` · `out/` | 入库的小型测量报告（约定见下文）；Git 忽略的原始日志、截图与 dump |
 
 这里维护项目工作方法和任务记忆，执行仍使用现有终端、IDE、调试器和测试工具。
