@@ -469,6 +469,8 @@ namespace krkr::sdl {
                                    SDL_GetRendererName(renderer.get()));
             }
 
+            // 供主循环的验证钩子（固定尺寸、合成输入）使用。
+            SDL_Window *Native() const { return window.get(); }
             bool Live() const { return native != nullptr; }
             bool Main() const { return Live() && native->IsMainWindow(); }
 #if KRKR2_ENABLE_UI_TEST_DRIVER
@@ -503,8 +505,15 @@ namespace krkr::sdl {
             }
             void SetCursorPos(tjs_int x, tjs_int y) override {
                 float windowX, windowY;
-                check(SDL_RenderCoordinatesToWindow(renderer.get(), x, y,
-                                                    &windowX, &windowY));
+                if(gpuMode) {
+                    const auto px = WindowPoint(static_cast<float>(x),
+                                                static_cast<float>(y));
+                    windowX = static_cast<float>(px.x);
+                    windowY = static_cast<float>(px.y);
+                } else {
+                    check(SDL_RenderCoordinatesToWindow(renderer.get(), x, y,
+                                                        &windowX, &windowY));
+                }
                 SDL_WarpMouseInWindow(window.get(), windowX, windowY);
                 mouseX = x;
                 mouseY = y;
@@ -1279,6 +1288,40 @@ namespace krkr::sdl {
                 Present(false);
                 if(gpuMode)
                     return CaptureGpu(path);
+                // 与 GPU 模式对齐：在窗口像素尺寸的离屏目标上按同样的
+                // letterbox 重绘再读回，避免两种后端读到不同分辨率的输出。
+                if(auto *tex = texture.get()) {
+                    int ww = 0, wh = 0;
+                    SDL_GetWindowSizeInPixels(window.get(), &ww, &wh);
+                    std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)>
+                        target(SDL_CreateTexture(
+                                   renderer.get(), SDL_PIXELFORMAT_RGBA32,
+                                   SDL_TEXTUREACCESS_TARGET, ww, wh),
+                               SDL_DestroyTexture);
+                    if(target &&
+                       SDL_SetRenderTarget(renderer.get(), target.get())) {
+                        check(SDL_SetRenderDrawColor(renderer.get(), 0, 0, 0,
+                                                     255));
+                        check(SDL_RenderClear(renderer.get()));
+                        const auto box = Letterbox(ww, wh);
+                        const SDL_FRect dst{ static_cast<float>(box.x),
+                                             static_cast<float>(box.y),
+                                             static_cast<float>(box.w),
+                                             static_cast<float>(box.h) };
+                        check(SDL_RenderTexture(renderer.get(), tex, nullptr,
+                                                &dst));
+                        std::unique_ptr<SDL_Surface,
+                                        decltype(&SDL_DestroySurface)>
+                            shot(SDL_RenderReadPixels(renderer.get(), nullptr),
+                                 SDL_DestroySurface);
+                        SDL_SetRenderTarget(renderer.get(), nullptr);
+                        const bool saved =
+                            shot && SDL_SaveBMP(shot.get(), path.c_str());
+                        check(SDL_RenderPresent(renderer.get()));
+                        return saved;
+                    }
+                    SDL_SetRenderTarget(renderer.get(), nullptr);
+                }
                 std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)>
                     surface(SDL_RenderReadPixels(renderer.get(), nullptr),
                             SDL_DestroySurface);
@@ -2092,11 +2135,70 @@ namespace krkr::sdl {
                         const char *v = std::getenv("KRKR2_CAPTURE_FRAMES");
                         return v ? std::atoi(v) : 30;
                     }();
+                    // 固定窗口尺寸：两种后端得到同样的像素尺寸，便于逐像素
+                    // 对比（否则重采样会引入假差异）。
+                    static bool sized = false;
+                    if(!sized) {
+                        sized = true;
+                        if(const char *sz = std::getenv("KRKR2_CAPTURE_SIZE")) {
+                            int w = 0, h = 0;
+                            if(std::sscanf(sz, "%dx%d", &w, &h) == 2 && w > 0 &&
+                               h > 0)
+                                SDL_SetWindowSize(snapshot.front()->Native(), w,
+                                                  h);
+                        }
+                    }
+                    // 合成输入：无外部交互时推进到有内容的场景。
+                    static bool advanced = false;
+                    if(!advanced && frames >= threshold / 2) {
+                        advanced = true;
+                        SDL_Window *win = snapshot.front()->Native();
+                        const SDL_WindowID id = SDL_GetWindowID(win);
+                        if(const char *key = std::getenv("KRKR2_AUTOKEY")) {
+                            SDL_Keycode code = std::strcmp(key, "return") == 0
+                                ? SDLK_RETURN
+                                : std::strcmp(key, "space") == 0 ? SDLK_SPACE
+                                                                 : SDLK_UNKNOWN;
+                            if(code != SDLK_UNKNOWN) {
+                                SDL_Event down{};
+                                down.type = SDL_EVENT_KEY_DOWN;
+                                down.key.windowID = id;
+                                down.key.key = code;
+                                down.key.scancode =
+                                    SDL_GetScancodeFromKey(code, nullptr);
+                                SDL_PushEvent(&down);
+                                SDL_Event up = down;
+                                up.type = SDL_EVENT_KEY_UP;
+                                SDL_PushEvent(&up);
+                            }
+                        }
+                        if(const char *clk = std::getenv("KRKR2_AUTOCLICK")) {
+                            float x = 0, y = 0;
+                            if(std::sscanf(clk, "%f,%f", &x, &y) == 2) {
+                                SDL_Event down{};
+                                down.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+                                down.button.windowID = id;
+                                down.button.button = SDL_BUTTON_LEFT;
+                                down.button.down = true;
+                                down.button.clicks = 1;
+                                down.button.x = x;
+                                down.button.y = y;
+                                SDL_PushEvent(&down);
+                                SDL_Event up = down;
+                                up.type = SDL_EVENT_MOUSE_BUTTON_UP;
+                                up.button.down = false;
+                                SDL_PushEvent(&up);
+                            }
+                        }
+                    }
                     if(++frames >= threshold) {
                         captured = true;
                         const bool ok = snapshot.front()->Capture(capturePath);
-                        G_CoreLog.info("capture {}: {}", capturePath,
-                                       ok ? "ok" : "failed");
+                        int cw = 0, chh = 0;
+                        SDL_GetWindowSizeInPixels(snapshot.front()->Native(),
+                                                  &cw, &chh);
+                        G_CoreLog.info("capture {}: {} ({}x{})", capturePath,
+                                       ok ? "ok" : "failed", cw, chh);
                         if(const char *refPath =
                                std::getenv("KRKR2_CAPTURE_REFERENCE")) {
                             const bool refOk =
