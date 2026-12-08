@@ -298,3 +298,6 @@ namespace TJS {
 }
 iTVPRenderManager *TVPGetRenderManager(const TJS::tTJSString &name);
 bool TVPIsSoftwareRenderManager();
+
+// 软件渲染管理器单例。GPU 后端在接管某个操作之前，用它作为回退实现。
+iTVPRenderManager *TVPGetSoftwareRenderManager();

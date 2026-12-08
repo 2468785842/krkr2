@@ -25,6 +25,7 @@ add_library(${PROJECT_NAME} STATIC
     sdl3/NativeServices.cpp
     sdl3/SdlHost.cpp
     sdl3/SdlGpu.cpp
+    sdl3/SdlGpuRenderManager.cpp
     sdl3/SdlGamepads.cpp
 )
 

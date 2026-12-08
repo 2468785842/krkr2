@@ -6,6 +6,7 @@
 #include "ConfigManager/LocaleConfigManager.h"
 #if KRKR2_ENABLE_SDL3_HOST
 #include "sdl3/SdlGpu.h"
+#include "sdl3/SdlGpuRenderManager.h"
 #include "sdl3/SdlHost.h"
 #endif
 
@@ -34,6 +35,8 @@ namespace {
 namespace krkr::renderhost {
     std::string RendererName() {
 #if KRKR2_ENABLE_SDL3_HOST
+        // 无头宿主同样按偏好选择后端，注册必须发生在任何窗口创建之前。
+        krkr::sdl::gpu::RegisterRenderManager();
         if(krkr::sdl::Active()) {
             const auto name = render::RendererName(Preferences());
             if(name == "hardware") {
@@ -52,7 +55,9 @@ namespace krkr::renderhost {
                                        probe.LastError().c_str() +
                                        "; using software compositing.");
                 }
-                return "software";
+                // 当前 hardware 把所有合成转发给软件管理器，因此设备不可用
+                // 时也能继续，只是没有硬件加速。
+                return "hardware";
             }
             // Existing OpenGL preferences remain usable with SDL's CPU
             // presentation. Preserve errors for genuinely unknown factories.

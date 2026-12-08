@@ -231,11 +231,18 @@ def main():
     parser.add_argument("--unstrict-archives", action="store_true",
                         help="归档哈希不符也继续运行，并把实际哈希记进报告")
     parser.add_argument("--output-dir", default=None)
+    parser.add_argument("--engine-arg", action="append", default=[],
+                        metavar="ARG",
+                        help="附加给引擎的参数（可重复），例如 "
+                             "--engine-arg=--set=renderer=hardware")
     args = parser.parse_args()
 
     entry_dir = DATA / args.game
     manifest = load_json(entry_dir / "manifest.json")
     steps = load_json(entry_dir / "steps.json")
+    if args.engine_arg:
+        steps["engine_args"] = [*(steps.get("engine_args") or ()),
+                                *args.engine_arg]
 
     root, problem = resolve_game(manifest, args.game_root, args.games_dir)
     if root is None:
