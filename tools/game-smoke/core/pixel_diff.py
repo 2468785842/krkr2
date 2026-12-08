@@ -92,7 +92,7 @@ def report(results, args):
         print(f"{r['file']}: max_delta={r['max_delta']} "
               f"over={r['over_threshold']}/{r['total']} "
               f"({r['ratio'] * 100:.3f}%) bbox={r['bbox']}")
-    print(f"最大单通道差 {worst}，阈值 {args.threshold}")
+    print(f"worst max_delta {worst} (threshold {args.threshold})")
     return 1 if failed else 0
 
 
@@ -144,9 +144,9 @@ def main():
     if missing_a or missing_b:
         failed = True
         if missing_a:
-            print(f"仅在 B 中: {', '.join(missing_a)}")
+            print(f"only in B: {', '.join(missing_a)}")
         if missing_b:
-            print(f"仅在 A 中: {', '.join(missing_b)}")
+            print(f"only in A: {', '.join(missing_b)}")
     if args.json:
         print(json.dumps({"threshold": args.threshold, "max_delta": worst,
                           "frames": results, "missing_in_a": missing_a,
@@ -159,7 +159,7 @@ def main():
         print(f"{r['file']}: max_delta={r['max_delta']} "
               f"over={r['over_threshold']}/{r['total']} "
               f"({r['ratio'] * 100:.3f}%) bbox={r['bbox']}")
-    print(f"最大单通道差 {worst}，阈值 {args.threshold}")
+    print(f"worst max_delta {worst} (threshold {args.threshold})")
     return 1 if failed else 0
 
 

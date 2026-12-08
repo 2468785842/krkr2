@@ -71,7 +71,7 @@ class PixelDiffTest(unittest.TestCase):
         write_bmp(self.dir / "b" / "one.bmp", 2, 2, self.base)
         result = self.run_tool(self.dir / "a", self.dir / "b")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("仅在 A 中: two.bmp", result.stdout)
+        self.assertIn("only in A: two.bmp", result.stdout)
         self.assertIn("one.bmp: max_delta=0", result.stdout)
 
     def test_size_mismatch_is_reported(self):
