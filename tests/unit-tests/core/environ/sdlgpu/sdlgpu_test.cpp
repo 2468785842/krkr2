@@ -1868,14 +1868,31 @@ TEST_CASE("MakeBlendRegion keeps 1:1 sub-rects and rejects flips and scaling") {
                                   region));
 }
 
-TEST_CASE("环境变量开关按文档语义归一化（0/false/off/no 关闭）") {
-    using namespace krkr::sdl;
 
-    const auto set = [](const char *name, const char *value) {
+namespace {
+    // 测试用环境变量读写：生产代码用 std::getenv（CRT 环境），所以这里也必须
+    // 改 CRT 那一份。POSIX 用 setenv/unsetenv；Windows 用 _putenv_s——它更新
+    // 的就是 getenv 读的 CRT 环境，而 SetEnvironmentVariable 只改进程环境块，
+    // 在 MSVC 下 getenv 可能看不到（这会让 Windows 上的用例静默测不到东西）。
+    void SetTestEnvVar(const char *name, const char *value) {
+#if defined(_WIN32)
+        // _putenv_s 声明在 <stdlib.h>（本文件已含 <cstdlib>）：value 传 ""
+        // 表示删除该变量。
+        _putenv_s(name, value ? value : "");
+#else
         if(value)
             setenv(name, value, 1);
         else
             unsetenv(name);
+#endif
+    }
+} // namespace
+
+TEST_CASE("环境变量开关按文档语义归一化（0/false/off/no 关闭）") {
+    using namespace krkr::sdl;
+
+    const auto set = [](const char *name, const char *value) {
+        SetTestEnvVar(name, value);
     };
 
     SECTION("关闭词大小写不敏感、允许首尾空白") {
