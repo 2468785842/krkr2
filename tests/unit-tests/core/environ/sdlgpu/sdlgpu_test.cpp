@@ -610,3 +610,83 @@ TEST_CASE("AlphaBlend_d follows the over-compositing formula") {
     REQUIRE(std::abs(static_cast<int>(out[2]) - expR) <= 3);
     REQUIRE(std::abs(static_cast<int>(out[3]) - expA) <= 3);
 }
+
+TEST_CASE("PresentScaled fills the target and honours the destination size") {
+    using namespace krkr::sdl::gpu;
+
+    if(!Supported())
+        SKIP("no shader binary is available for this platform's GPU backend");
+    VideoSubsystem video;
+    if(!video.ok)
+        SKIP(std::string("SDL video subsystem unavailable: ") + SDL_GetError());
+    Device device;
+    if(!device.Create())
+        SKIP(device.LastError());
+    auto *dev = static_cast<SDL_GPUDevice *>(device.Handle());
+
+    constexpr int sw = 4;
+    constexpr int sh = 4;
+    constexpr int tw = 8;
+    constexpr int th = 8;
+    std::vector<uint8_t> srcPixels(static_cast<size_t>(sw) * sh * 4u);
+    for(size_t i = 0; i < srcPixels.size(); i += 4) {
+        srcPixels[i + 2] = 255; // R
+        srcPixels[i + 3] = 255;
+    }
+    LocalTexture softSrc(sw, sh, srcPixels);
+    HybridTexture source(device, &softSrc);
+    REQUIRE(source.EnsureGpu());
+
+    SDL_GPUTextureCreateInfo ti{};
+    ti.type = SDL_GPU_TEXTURETYPE_2D;
+    ti.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+    ti.width = tw;
+    ti.height = th;
+    ti.layer_count_or_depth = 1;
+    ti.num_levels = 1;
+    ti.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    SDL_GPUTexture *target = SDL_CreateGPUTexture(dev, &ti);
+    REQUIRE(target != nullptr);
+
+    REQUIRE(device.PresentScaled(*source.Gpu(), target, 0, 0, tw, th));
+
+    SDL_GPUTransferBufferCreateInfo bi{};
+    bi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+    bi.size = tw * th * 4;
+    SDL_GPUTransferBuffer *rb = SDL_CreateGPUTransferBuffer(dev, &bi);
+    REQUIRE(rb != nullptr);
+    SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+    SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTextureRegion region{};
+    region.texture = target;
+    region.w = tw;
+    region.h = th;
+    region.d = 1;
+    SDL_GPUTextureTransferInfo dst2{};
+    dst2.transfer_buffer = rb;
+    dst2.pixels_per_row = tw;
+    dst2.rows_per_layer = th;
+    SDL_DownloadFromGPUTexture(cp, &region, &dst2);
+    SDL_EndGPUCopyPass(cp);
+    SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    REQUIRE(fence != nullptr);
+    SDL_WaitForGPUFences(dev, true, &fence, 1);
+    SDL_ReleaseGPUFence(dev, fence);
+    void *mapped = SDL_MapGPUTransferBuffer(dev, rb, false);
+    REQUIRE(mapped != nullptr);
+
+    // 引擎的纹理按 BGRA 字节序存放，红色在第 2 字节。
+    const uint8_t *out = static_cast<const uint8_t *>(mapped);
+    for(int y = 0; y < th; ++y) {
+        for(int x = 0; x < tw; ++x) {
+            const size_t i = (static_cast<size_t>(y) * tw + x) * 4u;
+            REQUIRE(out[i + 2] > 200);
+            REQUIRE(out[i + 3] > 200);
+        }
+    }
+
+    SDL_UnmapGPUTransferBuffer(dev, rb);
+    SDL_ReleaseGPUTransferBuffer(dev, rb);
+    SDL_ReleaseGPUTexture(dev, target);
+}
