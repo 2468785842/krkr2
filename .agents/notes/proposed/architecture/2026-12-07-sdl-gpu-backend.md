@@ -92,6 +92,23 @@ macOS 无 dxc），因此 Windows 上走 Vulkan 而非 D3D12 才是当前可用�
 因为更新基线的收益为零（最新 master 里 dxc 的支持范围没有变化）且会带来
 ffmpeg 8→9 的大版本升级。
 
+## bmCopy 上 GPU 的首次尝试（未成立）
+
+尝试过把"整张同尺寸拷贝"接到 GPU：`CreateTexture2D` 返回双驻留纹理，
+`OperateRect` 命中该形态时走 EnsureGpu → Blit → SyncToSoftware，其余转发软件。
+用 `KRKR2_GPU_COPY=1` 开关控制。
+
+结论是不正确，已回退：tslm 无头 11 步里前 4 步帧哈希与软件一致，第 5 步起
+偏离（5808765315596139332 → 10544772240059648372），第 7 步直接中断。
+
+已排除的前提：设备确实创建成功（无头需要先 `SDL_InitSubSystem(SDL_INIT_VIDEO)`，
+否则 `SDL_CreateGPUDevice` 报 "Video subsystem not initialized"），GPU 路径确实
+被执行（1280x720 全屏拷贝）。
+
+最可能的原因（待验证）：Blit 无条件做 alpha 混合，而 `bmCopy` 语义是覆写
+（含 alpha 通道）；以及源与目标可能是同一张纹理的自拷贝。下一步应先区分
+"覆写"与"混合"两种语义，并排除 src == dst 的情形，再重试。
+
 ## 关键决策点
 
 1. **着色器怎么来**：SDL_shadercross 运行时交叉编译（开发快，多一个不在 vcpkg 的依赖，运行时开销）
