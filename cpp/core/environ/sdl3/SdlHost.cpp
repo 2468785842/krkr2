@@ -749,21 +749,28 @@ namespace krkr::sdl {
                     return;
                 lastSourceLease.Reset(*source);
                 lastSource = source;
-                const auto presentation = source->GetPresentationFrame();
-                if(const auto *gpuFrame =
-                       std::get_if<render::SdlGpuFrame>(&presentation)) {
-                    if(!gpuMode || !gpuFrame->texture)
+                auto presentation = source->GetPresentationFrame();
+                if(std::holds_alternative<render::SdlGpuFrame>(presentation)) {
+                    const auto *gpuFrame =
+                        std::get_if<render::SdlGpuFrame>(&presentation);
+                    // 默认窗口走 SDL_Renderer，用不了 GPU 句柄：改取软件帧
+                    // （混合纹理内部会按需物化），不能就此不画。
+                    if(!gpuMode) {
+                        presentation = source->GetSoftwarePresentationFrame();
+                    } else if(!gpuFrame->texture) {
                         return;
-                    // 源纹理归引擎所有，这里只持租约；呈现时直接用它的句柄。
-                    gpuSourceLease.Reset(*source);
-                    gpuSourceTexture = gpuFrame->texture;
-                    gpuSourceWidth = gpuFrame->width;
-                    gpuSourceHeight = gpuFrame->height;
-                    texture.reset();
-                    textureWidth = 0;
-                    textureHeight = 0;
-                    dirty = true;
-                    return;
+                    } else {
+                        // 源纹理归引擎所有，只持租约；呈现时直接用它的句柄。
+                        gpuSourceLease.Reset(*source);
+                        gpuSourceTexture = gpuFrame->texture;
+                        gpuSourceWidth = gpuFrame->width;
+                        gpuSourceHeight = gpuFrame->height;
+                        texture.reset();
+                        textureWidth = 0;
+                        textureHeight = 0;
+                        dirty = true;
+                        return;
+                    }
                 }
                 gpuSourceLease.Reset();
                 gpuSourceTexture = nullptr;
