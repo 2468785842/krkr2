@@ -47,6 +47,11 @@
 #include "HostDecls.h"
 #include "Platform.h"
 #include "tjsMath.h"
+#if KRKR2_ENABLE_SDL3_HOST
+// 无头宿主也用引擎合成设备（renderer=hardware 时），退出时与窗口宿主同样
+// 显式释放那台共享 SDL_GPUDevice。
+#include "sdl3/SdlGpu.h"
+#endif
 
 namespace krkr::headless {
     namespace {
@@ -731,6 +736,12 @@ namespace krkr::headless {
             result = 1;
         }
         session = nullptr;
+#if KRKR2_ENABLE_SDL3_HOST
+        // 与 SdlHost::Run() 同一顺序：TVPSystemUninit 之后、session 清空之后
+        // 释放共享设备（内部先 WaitForGPUIdle）。software 后端从未创建过设备，
+        // 这里是空操作；headless 没有 SDL 窗口，因此没有待解绑的 claim。
+        krkr::sdl::gpu::ResetSharedDevice();
+#endif
         return result;
     }
 } // namespace krkr::headless

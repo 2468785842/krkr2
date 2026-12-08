@@ -40,23 +40,29 @@ namespace krkr::renderhost {
         if(krkr::sdl::Active()) {
             const auto name = render::RendererName(Preferences());
             if(name == "hardware") {
-                // GPU 合成后端仍未落地。这里先如实探测 SDL_GPU 设备并明确
-                // 回退，不静默改写配置。
-                krkr::sdl::gpu::Device probe;
-                if(probe.Create()) {
-                    TJS::TVPConsoleLog(ttstr("renderer=hardware: SDL_GPU "
-                                             "device \"") +
-                                       probe.DriverName() +
-                                       "\" is available, but GPU compositing "
-                                       "is not implemented yet; using software "
-                                       "compositing.");
+                // hardware 后端按渲染方法名接管合成，未接管的算子
+                // 逐次物化后回退软件；接管由 KRKR2_GPU_COPY=1 控制。
+                // macOS 上呈现默认也走 SDL_GPU swapchain，环境变量
+                // 只用于其他平台选开或强制关闭。这里如实探测设备并
+                // 记日志，不静默改写配置。
+                // 用共享设备探测，不另建一台：引擎合成与窗口呈现必须共用
+                // 同一个 SDL_GPUDevice（跨设备采样是 SDL 未定义行为）。
+                auto *probe = krkr::sdl::gpu::AcquireSharedDevice();
+                if(probe) {
+                    TJS::TVPConsoleLog(
+                        ttstr("renderer=hardware: SDL_GPU "
+                              "device \"") +
+                        probe->DriverName() +
+                        "\" ready; GPU compositing is enabled by "
+                        "KRKR2_GPU_COPY=1, unclaimed operators "
+                        "fall back to software per draw.");
                 } else {
-                    TJS::TVPConsoleLog(ttstr("renderer=hardware: ") +
-                                       probe.LastError().c_str() +
-                                       "; using software compositing.");
+                    TJS::TVPConsoleLog(
+                        ttstr("renderer=hardware: ") +
+                        krkr::sdl::gpu::SharedDeviceLastError().c_str() +
+                        "; using software compositing.");
                 }
-                // 当前 hardware 把所有合成转发给软件管理器，因此设备不可用
-                // 时也能继续，只是没有硬件加速。
+                // 设备不可用时 hardware 仍可用：合成与呈现全部由软件路径承担。
                 return "hardware";
             }
             // Existing OpenGL preferences remain usable with SDL's CPU
