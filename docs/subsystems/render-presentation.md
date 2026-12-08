@@ -15,6 +15,9 @@ CPU 渲染器不创建 Cocos 纹理；历史的 Cocos 宿主曾通过 `environ/c
 - `OpenGLFrame` 借用当前共享 context 中的 GL 名字与物理宽高，禁止宿主删除该 GL 名字。
   当时的 Cocos 包装器持有源 `iTVPTexture2D` 引用，同尺寸换源时先保留新源，再释放旧源；
   销毁包装器先清空其 GL 名字，随后释放源引用，实际 GL 删除继续由渲染器承担。
+- `SdlGpuFrame` 借用 `SDL_GPUTexture*` 与创建它的 `SDL_GPUDevice*`，宽高为物理尺寸，宿主不得释放
+  该纹理。SDL_GPU 的纹理属于创建它的设备，所以真正的零拷贝要求源纹理与宿主命令缓冲同设备；
+  现在全进程只有一台 `SDL_GPUDevice`，见[共享设备与多窗口](#共享设备与多窗口)。
 - CPU 上传纹理与借用 GL 纹理用不同类型识别，不能把借用的 GL 名字当作 CPU 上传目标。
   CPU 纹理按实际上传尺寸复用，避免原先比较逻辑宽度、分配 pitch/4 宽度导致的反复分配。
 - 描述中的宽高是物理存储范围；可见裁剪与缩放仍由 `GetWidth/GetHeight/GetInternalWidth/GetInternalHeight/GetScale`
@@ -36,6 +39,141 @@ CPU 渲染器不创建 Cocos 纹理；历史的 Cocos 宿主曾通过 `environ/c
 可选 `KRKR2_ENABLE_SCRIPT_SMOKE=ON` 注册 `renderer-error-runtime`，由自制脚本捕获未知渲染器错误，
 再从 `AfterStartup.tjs` 请求退出，要求无强停且退出码为 0。脚本启动执行期间的 `System.exit` 原本不会退出，
 因此不能将启动脚本里的即时退出当作这条清理路径的验收。
+
+## SDL_GPU 呈现转正（macOS 默认开启）
+
+行为变化：此前窗口只能用 `KRKR2_GPU_PRESENT=1` 试开 SDL_GPU 呈现，默认始终是 SDL_Renderer；
+现在 macOS（Cocoa 视频驱动）上 `renderer=hardware` 直接走 SDL_GPU swapchain，不需要环境变量，
+`renderer=software` 与其余平台仍走 SDL_Renderer：
+
+| 情况 | 呈现路径 |
+|---|---|
+| macOS + `renderer=hardware`，未设 `KRKR2_GPU_PRESENT` | SDL_GPU swapchain（默认） |
+| 任意平台设 `KRKR2_GPU_PRESENT=1` | SDL_GPU swapchain（其他平台按此选开） |
+| `KRKR2_GPU_PRESENT` 为 `0`/`false`/`off`/`no` | 退回 SDL_Renderer，与转正前一致 |
+| 设备创建或 `SDL_ClaimWindowForGPUDevice` 失败 | 记 warn 日志后退回 SDL_Renderer，配置不改写 |
+
+判定与回退在 `cpp/core/environ/sdl3/SdlHost.cpp` 的 `GpuPresentRequested()`；GPU 模式与全进程
+唯一的一台 `SDL_GPUDevice` 绑定（多窗口共用，见[共享设备与多窗口](#共享设备与多窗口)），
+同一个窗口不能同时挂 SDL_Renderer 和 swapchain。
+
+所有布尔开关共用同一套取值语义（`cpp/core/environ/sdl3/EnvSwitch.h`，单测在
+`tests/unit-tests/core/environ/sdlgpu/sdlgpu_test.cpp`）：
+
+| 取值 | 含义 |
+|---|---|
+| 未设置、空串、纯空白 | 按该开关的默认值 |
+| `0` / `false` / `off` / `no` | 关闭（大小写不敏感，允许首尾空白） |
+| 其他任何非空值（含 `1`/`true`/`on`） | 开启 |
+
+默认值：`KRKR2_GPU_COPY`、`KRKR2_GPU_DEBUG`、`KRKR2_GPU_STATS`、`KRKR2_CAPTURE_OVERLAY`
+默认关闭；`KRKR2_GPU_PRESENT` 在 macOS + `renderer=hardware` 时默认开启，其余情况默认关闭。
+`KRKR2_CAPTURE`、`KRKR2_CAPTURE_REFERENCE`（输出路径）、`KRKR2_CAPTURE_FRAMES`、
+`KRKR2_CAPTURE_SIZE`、`KRKR2_AUTOKEY`、`KRKR2_AUTOCLICK` 是**值型**变量，不做布尔归一化，
+设置了才有对应行为。
+
+合成侧另有一个开关：`KRKR2_GPU_COPY=1` 打开按渲染方法名的接管（`AlphaBlend_d` 例外，始终走 GPU
+实现），未打开时 `hardware` 是"软件合成 + GPU 呈现"，引擎软件帧与软件后端一致。两个开关互相
+独立——关呈现不影响合成接管，反之亦然。
+
+**默认值仍是关闭**：在 macOS 上 GPU 合成的端到端每帧时间是软件合成的 2.2–2.5 倍（同一会话配对
+测量，inclusive 对 inclusive；增量里 87% 是每帧整层回读与上传），没达到"端到端不明显劣于软件"
+的翻转门限。判定数据、口径与翻转触发条件见
+[GPU 合成转正判定](../../.agents/notes/proposed/architecture/2026-12-09-gpu-composite-flip-decision.md)。
+关闭语义与其他布尔开关一致（`0`/`false`/`off`/`no` 都能关），见上面的取值表。
+
+GPU 模式下 `renderer` 为空，依赖它的三处能力改为自带实现：等比留边（`Device::PresentInto`，
+缩放居中规则与 `SDL_LOGICAL_PRESENTATION_LETTERBOX` 一致）、窗口↔图层坐标换算
+（`LayerPoint`/`WindowPoint` 自行换算，不再调用 `SDL_RenderCoordinatesToWindow`）、
+视频叠加层与虚拟光标（视频帧先经 `SDL_ConvertPixelsAndColorspace` 转 RGBA 再上传，BT.601
+limited 系数与 SDL_Renderer 的 YUV 着色器相同；光标预生成带透明边缘的小 RGBA 纹理按 alpha
+叠加，几何与 `SDL_RenderLines` 一致）。引擎交来 CPU 帧（软件合成，或 `renderer=software` 却显式
+开启 GPU 呈现）时，宿主先把整幅帧上传成 GPU 纹理，`RGBAFrame` 的行读取器与负 pitch 都支持。
+
+每帧提交用 `SDL_SubmitGPUCommandBufferAndAcquireFence` 取 fence 但不当场等待，下一帧开头由
+`RetireGpuFrame()` 回收；覆盖或释放纹理、放开引擎源纹理之前必须先等它完成。窗口销毁按
+「等上一帧 fence → 释放本窗口纹理 → `SDL_ReleaseWindowFromGPUDevice` 解绑窗口」顺序回收；
+设备本身归全进程所有，不在关窗时销毁。
+
+自证与诊断：第一次拿到 swapchain 时记一行 `sdlgpu present: swapchain format=<枚举> size=WxH`；
+`KRKR2_GPU_DEBUG=1` 打开 SDL_GPU 验证层。窗口呈现对拍的判据、命令与视频叠加层例外见
+[游戏与交互测试](../guides/game-testing.md#窗口呈现对拍有头)。
+
+## 共享设备与多窗口
+
+引擎合成与宿主呈现现在共用**同一台** `SDL_GPUDevice`，跨设备采样（SDL 定义为未定义行为）只剩
+CPU 帧上传这种同一设备内的传输：
+
+| 用途 | 设备来源 | 位置 |
+|---|---|---|
+| 引擎合成（纹理、命令缓冲、混合） | `AcquireSharedDevice()` 借用的共享设备 | `cpp/core/environ/sdl3/SdlGpuRenderManager.cpp` |
+| 窗口呈现（swapchain、视频、光标） | 同一台共享设备 | `cpp/core/environ/sdl3/SdlHost.cpp` |
+| `renderer=hardware` 的启动探测 | 同一台共享设备（不再另建） | `cpp/core/environ/RenderHost.cpp` |
+
+所有权与寿命：
+
+- 设备由**首次使用者**通过 `AcquireSharedDevice()` 创建（`krkr::sdl::gpu::Device`），对象由 GPU 模块
+  持有并活到进程结束，纹理与窗口只借 `Device*`；首次创建用互斥量串行化，创建失败后不再重试。
+- SDL 句柄由 `ResetSharedDevice()` 销毁，内部先 `SDL_WaitForGPUIdle` 再释放缓存管线与设备，
+  因此调用前必须保证已没有窗口或纹理在用它。
+- 引擎退出可能直接结束进程（`System.exit()` 与关掉最后一个窗口都会走
+  `tTVPApplication::Run → TVPSystemUninit → TVPExitApplication → exit()`），宿主 `Run()` 的尾部
+  不一定执行；所以释放挂在引擎的 at-exit 链上（`TVP_ATEXIT_PRI_CLEANUP`，排在其他清理之后），
+  headless 与窗口两条路径因此对称。窗口宿主的 `Run()` 尾部与 headless 的 `Run()` 尾部也各调用
+  一次 `ResetSharedDevice()`，重复调用是空操作。退出路径的证据与 at-exit 位置的理由见
+  [宿主退出路径与共享设备销毁点](../../.agents/notes/implemented/architecture/2026-12-09-host-exit-and-shared-device.md)。
+
+多窗口行为：全进程共用一台设备，每个窗口各自 `SDL_ClaimWindowForGPUDevice` 自己的 swapchain。
+提交序列化到同一队列（SDL_GPU 设备一次只有一个队列），引擎合成与呈现都在主线程，未引入新的
+线程竞争；共享设备的首次创建由互斥量保护。双窗口夹具验证过：同一句柄、两窗口各一条
+`presenter=sdlgpu(...)` 日志、按窗口 id 抓帧分别是红/绿，`MTL_DEBUG_LAYER=1` 下无校验错误。
+
+自证手段：
+
+- `[gpu] shared SDL_GPUDevice created: driver=metal handle=0x… (count=1)` 与
+  `[gpu] shared SDL_GPUDevice destroyed (created=1)` 按创建/销毁配对；窗口日志与合成日志里的
+  `device=0x…` / `handle=0x…` 与创建那行相同，证明是同一台设备。
+- `SharedDeviceCreateCount()` 返回已创建次数（同一时刻最多一台）。
+- 三种配置的设备计数：`renderer=hardware`（合成，必要时加呈现）=1；`renderer=software`=0；
+  `renderer=hardware` + `KRKR2_GPU_PRESENT=0`=1（只有合成设备，无 presenter 行）。
+
+共享设备不改变呈现可观察行为：窗口对拍仍是超阈 198/3543040（0.006%）、引擎软件帧逐像素一致
+（判据与命令见[游戏与交互测试](../guides/game-testing.md#窗口呈现对拍有头)）。
+
+## 合成覆盖率与已知缺口
+
+回退不是静默的：`cpp/core/environ/sdl3/SdlGpuRenderManager.cpp` 在"决定回退软件"的路径上按七类记账
+（`scale`/`notHybrid`/`missingOver`/`geometry`/`noColor`/`noOpacity`/`flip`），首次命中打一行
+`[gpu] 回退 <方法>：<原因>`，`KRKR2_GPU_STATS=1` 退出时再打
+`[gpu-fallback] summary total=… scale=… geometry=…` 与逐类方法名列。未实现的算子不计入回退
+（那是"未支持"，由 `tools/trace/scene_matrix.py` 如实标注），避免掩盖真正的阻断点。
+
+macOS 上 tslm 13 步的现测（`KRKR2_GPU_COPY=1` + `renderer=hardware`）：回退合计 1142 次，
+其中几何类 1141 次 = `AlphaBlend_d` 893、`ConstAlphaBlend_SD` 124、`ConstAlphaBlend_SD_d` 124，
+缩放类 1 次（`Copy`）。三条都在局部矩形上——它们各自有专用路径，还不接受子区域：
+
+| 方法 | 现有专用路径 | 整张限制 |
+|---|---|---|
+| `AlphaBlend_d` | `TryGpuAlphaD` | 目标必须整张且源矩形从 (0,0) 起 |
+| `ConstAlphaBlend_SD` / `_SD_d` | `TryGpuCopy` 的 SD 双纹理分支 | 目标与两张源纹理都要整张、三个矩形都在原点 |
+
+一般双采样路径已经用 `MakeBlendRegion`（viewport＋scissor＋源原点）支持局部矩形，所以把这些专用
+路径改造成同一种区域表达，是吸收这 1141 次回退最直接的一刀；在此之前它们在子区域上回退软件，
+结果仍与软件一致，只是没有 GPU 收益。
+
+已知缺口（不修，但不沉默）：
+
+- **`SdlGpuFrame` 只校验了 `device`，尺寸字段没有校验**：`cpp/core/environ/sdl3/SdlHost.cpp` 消费
+  帧时只比较 `device` 与共享设备句柄，`width/height` 照抄进 `gpuSourceWidth/Height` 后**没有任何
+  读取点**（呈现的 viewport 由图层尺寸与 letterbox 算出，UV 固定 [0,1]，`gpu_texture.frag` 不读
+  尺寸）。因此尺寸与纹理实际大小不一致今天不会越界读，但也意味着"错值无人发现"；将来谁用这两个
+  字段算 UV 或裁剪，必须同时补上 SDL 侧尺寸核对，否则会静默用错值。
+- **就绪路径上的死字段**：`gpuSourceWidth`/`gpuSourceHeight` 只写不读，是历史残留，删除要连同
+  上面那条校验一起做，避免"看起来校验过尺寸"。
+
+变更说明的位置：仓库没有 CHANGELOG 一类文件，本轮（GPU 合成、呈现转正、两开关语义）的变更说明
+就落在本页与 [macOS 桌面宿主](macos-sdl3.md)；不新造独立的变更文件约定。若将来需要按版本发布
+说明，应单独决定格式与位置，不要在这里临时建一个。
 
 ## 最终窗口截图
 
@@ -124,6 +262,9 @@ YUV 纹理上传、缩放、坐标换算和显隐。播放和停止控制画面 
 
 Linux SDL3 游戏宿主在每个窗口的事件循环中推进视频帧，将 YUV420P 上传到 SDL 纹理，
 并在游戏 RGBA 画布之后按图层坐标绘制。关闭视频或窗口会移除对应纹理和帧回调。
+SDL_GPU 呈现模式下这条路径换成「CPU 转 RGBA → GPU 纹理 → PresentInto 叠加」，与主画面共用
+letterbox 变换，见 [SDL_GPU 呈现转正](#sdl_gpu-呈现转正macos-默认开启)；它的对拍阈值是例外，
+见[游戏与交互测试](../guides/game-testing.md#窗口呈现对拍有头)。
 KAG 音视频回归读取实际窗口像素，并从 OpenAL 的文件输出测量背景音乐、音效和电影声轨。
 该场景验证播放结束和点击跳过后剧情继续，以及播放后以 0 退出。
 Layer 模式继续把画面送往引擎位图。依赖守卫检查 `core_movie_module` 中的源码和构建描述。

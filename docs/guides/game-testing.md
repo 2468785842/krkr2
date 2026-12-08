@@ -53,17 +53,119 @@ python tools/trace/headless_probe.py --engine <krkr2> --output-dir out/headless
 python tools/game-smoke/core/run_steps.py tslm --engine <krkr2> \
     --game-root out/game-smoke/tslm/games/tslm \
     --output-dir out/game-steps/tslm-sw --engine-arg=--set=renderer=software
-python tools/game-smoke/core/run_steps.py tslm --engine <krkr2> \
+KRKR2_GPU_COPY=1 python tools/game-smoke/core/run_steps.py tslm --engine <krkr2> \
     --game-root out/game-smoke/tslm/games/tslm \
-    --output-dir out/game-steps/tslm-hw --engine-arg=--set=renderer=hardware
+    --output-dir out/game-steps/tslm-hw --engine-arg=--set=renderer=hardware \
+    --hash-set hash_gpu
 
 python tools/game-smoke/core/pixel_diff.py \
-    out/game-steps/tslm-sw out/game-steps/tslm-hw --threshold 2
+    out/game-steps/tslm-sw out/game-steps/tslm-hw --threshold 1
 ```
+
+`--hash-set` 选择检查点用 `steps.json` 里的哪个黄金字段断言：默认 `hash` 记的是软件合成
+路径的字节哈希，GPU 路径用 `hash_gpu`（通常为 `null`，只记录不断言）。原因是字节哈希只在
+同一合成路径内可比——GPU 的管线舍入与软件定点混合差 1~2 个灰阶，拿软件哈希断言 GPU 会把
+舍入当成失败（tslm 的 `opening` 就是这种情况：`max_delta=1`、超阈 0，哈希却必然不同）。
+跨后端结论一律用像素判据：`max_delta<=1` 且超阈（>1）像素为 0。
 
 不要用帧哈希判断混合路径：软件的混合是定点整数加查找表，GPU 是浮点，
 逐像素哈希必然不等。`pixel_diff.py` 输出最大单通道差值、超阈像素占比和差异
 包围盒——只有"拷贝类"操作（像素原样搬运）才可以用哈希相等来断言。
+
+tslm 的当前实测（2026-12-08，独立构建目录 `out/macos/team-verify`，重采时二进制 sha256
+前缀 `29e2cd3b`，重建后 `d3a3cc44` 复跑结论一致；黄金值已按软件路径重采）：两个后端都跑满 13 个动作；软件与"未开 `KRKR2_GPU_COPY`"的硬件逐字节一致
+（`max_delta=0`）；开启 GPU 拷贝后 `opening` 步 `max_delta=1`、超阈 0（符合判据），
+`dialog` 步 `max_delta=2`、超阈 440/921600（0.048%），属已知的 `AlphaBlend` 管线 `/255`
+与软件 `>>8` 舍入差（待混合算子侧修），不是夹具问题。重采流程与本轮哈希见
+[games/tslm](../../tools/game-smoke/games/tslm/README.md)。
+
+### 窗口呈现对拍（有头）
+
+无头对拍只覆盖引擎的软件帧；**窗口呈现**（swapchain、留边、缩放）要靠宿主的截帧钩子，
+`tools/trace/window_parity.py` 把手工拼的环境变量固化成一条命令：同一场景在两种后端各跑
+一次，截到帧后结束进程，再比较两组帧。
+
+```sh
+python tools/trace/window_parity.py \
+    --engine <krkr2> \
+    --game tools/game-smoke/repros/fixtures/blend-matrix \
+    --output-dir out/window-parity/blend-matrix --frames 30 --repeat 2
+```
+
+报告 `window-parity-report.json` 含两组数据，互不混用：
+
+| 组 | 来源 | 尺寸 | 判据 |
+|---|---|---|---|
+| `reference` | `KRKR2_CAPTURE_REFERENCE`：引擎软件帧，与呈现后端无关 | 图层尺寸 | `max_delta<=1` 且超阈（>1）像素数 0 |
+| `window` | `KRKR2_CAPTURE`：窗口像素帧，含留边与缩放采样 | 窗口像素尺寸 | `max_delta<=32` 且超阈（>1）占比 ≤0.1% |
+
+`window` 组允许亚像素采样边界差异，这是默认判据里唯一的放宽项；`reference` 组不允许放宽，
+否则说明合成公式本身不同。`--repeat 2` 还会比较同一后端两次运行的帧，要求 `max_delta=0`
+（确定性是跨后端数字有意义的前提）。`--json` 打印完整报告，`--env KRKR2_GPU_COPY=1`
+之类的开关会同时作用于两次运行。
+
+视频叠加层不适用上面两条默认阈值，要单独定阈值：本地探针（96x64 YV12 画面放大 3 倍）实测整窗
+`max_delta=61`、超阈 2048/344064（0.6%），差异包围盒是 8 列宽、256 行高的硬边界带。原因是两条
+路径的转换顺序不同——CPU 路径先把整帧 YUV→RGB 再缩放，SDL 路径逐 texel 转换后插值，而颜色空间
+转换是非线性的，放大后硬边一圈必然不同。真实视频没有这种极端硬边，所以这个数字不代表呈现错误；
+但含视频的场景矩阵需要独立阈值，定下来之前视频场景不计入呈现对拍结论。
+
+工具行为与边界：
+
+- 截帧钩子只有 `KRKR2_CAPTURE`、`KRKR2_CAPTURE_REFERENCE`、`KRKR2_CAPTURE_SIZE`、
+  `KRKR2_CAPTURE_FRAMES` 四个变量，外加合成输入 `KRKR2_AUTOKEY`/`KRKR2_AUTOCLICK`
+  （源码在 `cpp/core/environ/sdl3/SdlHost.cpp`）。`KRKR2_CAPTURE` 存在时宿主启用虚拟时钟，
+  动画与淡入只取决于帧号，两个后端才可比。
+- **有窗口的宿主截完帧不会退出**，所以工具等两份 BMP 大小稳定后自行结束进程；报告里每次
+  运行记 `stopped`（`tool` = 工具停止，`self` = 进程自己先退出），退出码不代表游戏正常退出。
+- `KRKR2_CAPTURE_SIZE` 只在第一次截帧前生效，场景自己 `setSize` 时会以场景为准；
+  macOS Retina 下窗口像素是逻辑尺寸的两倍。两个后端最终尺寸一致才可比，尺寸不同按失败报。
+- 需要能创建窗口的桌面会话（锁屏或纯 SSH 环境无法截帧）；无头对拍用上面的 `run_steps.py`。
+
+转场专用的 `ConstAlphaBlend_SD` 族不能放进静态场景：crossfade 只在过渡图层被再次完成时
+推进，而 TJS 的每帧钩子在虚拟时钟下不触发。它们由
+`python3 tools/game-smoke/repros/sd_transition_probe.py --engine <krkr2> --output-dir out/sd-transition`
+经 RPC 逐帧 `step` + `update()` 驱动，同时核对两端像素（`max_delta<=1`、超阈 0）与
+`[gpu] 接管 ConstAlphaBlend_SD*` 日志——只有像素一致不足以证明覆盖（两端可能都回退了软件）。
+
+**视频叠加层与虚拟光标默认不在截帧里**：`KRKR2_CAPTURE`/`KRKR2_CAPTURE_REFERENCE`
+只重绘引擎图层源纹理（软件路径在 renderer 目标纹理上重画、GPU 路径在离屏目标上重画），
+视频与光标属于宿主叠加层，必须加 `KRKR2_CAPTURE_OVERLAY=1` 才会一起合成（该开关与其他布尔
+开关同语义：`0`/`false`/`off`/`no` 与空串都算关闭，见[纹理呈现](../subsystems/render-presentation.md#sdl_gpu-呈现转正macos-默认开启)的取值表）——默认关闭，
+因为打开会改变截帧像素、动到既有对拍基线（实测 tslm 在默认关时仍是 reference 0/0、
+window 20/198，与不加该变量的历史数据一致）。
+
+视频场景用**独立阈值**，不要并进全局 0.1% 的窗口门限（成因、踩坑与交叉校验方法见
+[视频叠加层验证记录](../../.agents/notes/implemented/testing/2026-12-09-video-overlay-verification.md)）。
+两条入口：
+
+```sh
+# 1) 一条命令：生成素材（无需 ffmpeg）+ 两后端截帧 + 颜色/位置断言
+python3 tools/game-smoke/repros/video_overlay_repro.py --engine <krkr2> --output-dir out/video-overlay
+
+# 2) 走 window_parity，用视频专用门限
+python3 tools/game-smoke/core/raw_yv12_avi.py --out <game>/colors.avi   # 夹具需要 colors.avi
+python3 tools/trace/window_parity.py --engine <krkr2> --game <game> \
+    --output-dir out/video-overlay-wp --frames 60 --env KRKR2_CAPTURE_OVERLAY=1 \
+    --window-max-delta 80 --window-max-ratio 0.01
+```
+
+依据：GPU 呈现是"CPU 先转 RGB 再 Linear 采样"，软件后端是 SDL 逐 texel 转换后插值，
+两者只在颜色分界处的一条窄带里不同。2026-12-09 实测（构建 `team-verify-t28`，sha256 前缀
+`54d392a3`）：窗口帧 `max_delta=70`、超阈（>1）`2048/294912 = 0.694%`、差异包围盒
+`[380,64,388,320]` 即 **8px 宽竖带**（与 t4 记录的"整窗 0.6%、8 列平滑带、max_delta=61"
+同一现象）；同轮用真实窗口按窗口 id 抓帧的独立观测（5440 红 / 5355 绿样本、
+`hw left=(0,1,253) right=(1,255,4)`）与本截帧路径的数值一致，说明截帧的 overlay 合成
+与真实窗口呈现一致。因此判据定为：单通道差 ≤80、超阈（>80）占比 ≤1%，且差异只能落在
+宽度 ≤16px 的边界带内（`video_overlay_repro.py` 会分别打印 boundary(>1) 与 gate(>80)
+两档，并断言左右半色与背景色，证明"真的画了"而不是"都没画"）。
+
+场景选择见 `tools/trace/scene_matrix.json`（`python3 tools/trace/scene_matrix.py --check`
+校验矩阵与引擎派发表、夹具是否一致）：`blend-matrix` 是自制网格，逐格覆盖图层混合方法与
+`_d/_a/_HDA` 变体；真实游戏（`tslm` 等）能给出画面级结论，但没有逐方法覆盖。
+`python3 tools/trace/scene_matrix.py` 打印完整矩阵；当前空白集中在不由图层类型派发的路径——
+文字合成（`ApplyColorMap`/`_d`/`_a`、`RemoveOpacity`）、颜色填充（`ConstColorAlphaBlend` 族）、
+掩码（`CopyMask`/`FillMask`）与转场（`*_SD`、`AlphaBlend_SD`），它们要各自补场景。
 
 ## steps.json 动作
 

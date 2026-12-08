@@ -26,8 +26,13 @@ CI 显式设置 `BUILD_TOOLS=OFF`、`KRKR2_ENABLE_SCRIPT_SMOKE=ON` 运行普通�
 
 - 启动入口 `platforms/linux/main.cpp` 经`sdl3/linux/HostServices.cpp` 工厂，在归档校验之前安装本地资源和配置服务，
   SDL3 宿主驱动生产帧循环、窗口、键盘、鼠标、文本输入和视频呈现。
-- Layer 使用软件渲染，经 SDL3 呈现。已有 `renderer=opengl` 设置回退到软件工厂；
-  未知工厂名称继续报错。原 OpenGL 渲染器属于旧宿主，不在独立构建中注册。
+- Layer 默认软件渲染，经 SDL3 呈现。SDL3 宿主注册 `software` 与 `hardware` 两个工厂：`hardware`
+  把已实现的合成算子交给 SDL_GPU，未接管的逐次回退软件，接管由 `KRKR2_GPU_COPY=1` 打开；
+  macOS 上它的呈现默认走 SDL_GPU swapchain（`KRKR2_GPU_PRESENT=0` 关闭），其余平台仍需
+  `KRKR2_GPU_PRESENT=1` 显式选开，开关矩阵与共享设备行为见[纹理呈现](render-presentation.md)。
+  构建期缺少 glslang/spirv-cross 时着色器降级为空，`hardware` 整体退回软件。
+  已有 `renderer=opengl` 设置回退到软件工厂；未知工厂名称继续报错。
+  原 OpenGL 渲染器属于旧宿主，不在独立构建中注册。
 - GTK3 提供菜单窗口、嵌套菜单、输入框、任意按钮消息框和文件选择。
   菜单保留脚本对象，选择结果经引擎输入事件队列返回；普通按钮、勾选、可见性和禁用状态均由真实控件处理。
 - 控制台经统一日志输出（格式、级别与颜色见[日志输出](logging.md)）；Windows 另外安装原生调试器日志观察器。

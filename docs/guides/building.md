@@ -6,7 +6,8 @@
 
 ## 桌面构建
 
-当前支持 Windows/Linux/macOS，正式应用统一使用 SDL3 软件呈现。
+当前支持 Windows/Linux/macOS，正式应用统一使用 SDL3 宿主、默认软件呈现；macOS 的
+`renderer=hardware` 另有 SDL_GPU 合成与呈现路径，边界见[纹理呈现](../subsystems/render-presentation.md)。
 
 工具链清单见 [CONTRIBUTING.md 的前置条件](../../CONTRIBUTING.md#prerequisites)，环境变量见
 [同一文档的环境变量表](../../CONTRIBUTING.md#environment-variables)。
@@ -128,6 +129,16 @@ Desktop 启动层另有 `KRKR2_TEST_SCOPE=launch`，只构建 C++17 参数/路�
 | 音视频 | 播放/暂停/seek/结束、音画同步、异常文件、线程及资源释放 |
 
 新增测试要在对应子目录 CMakeLists 中用 `krkr2_add_catch2_tests` 登记，目录与 scope 的对应关系见 [tests/README.md](../../tests/README.md)。先 `ctest -N` 确认注册，再运行；`core/imageops` 已登记 `image_ops_test.cpp` 的像素对照用例。CI 部分构建关闭测试，构建徽章不代表全量测试通过。
+
+`krkr2_add_catch2_tests` 经 `catch_discover_tests` 一例一进程，进程级状态与用例之间的顺序问题会被
+掩盖。有进程级资源的目标因此另注册一条"单进程、随机顺序"的用例：目前 `sdlgpu_tests` 的
+`sdlgpu_single_process` 就是这个口径（固定 `--rng-seed`，可复现），覆盖共享 `SDL_GPUDevice`、
+快照池与静态缓存的生命周期。改渲染后端或设备生命周期后可手动换种子复跑：
+
+```sh
+ctest --test-dir out/macos/debug -R '^sdlgpu_single_process$' --output-on-failure --no-tests=error
+out/macos/debug/tests/unit-tests/core/environ/sdlgpu/sdlgpu_tests --order rand --rng-seed 7
+```
 
 full 范围的 `ffmpeg` 目标测试真实 FFmpeg 初始化、codec/demuxer/filter 注册及重复调用，
 不创建窗口或播放媒体。先构建目标，再检查和运行用例：
