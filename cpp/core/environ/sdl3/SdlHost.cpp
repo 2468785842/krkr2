@@ -7,6 +7,8 @@
 #include <SDL3/SDL.h>
 
 #include "tjsCommHead.h"
+#include "utils/VirtualClock.h"
+#include "utils/TimerIntf.h"
 #include "Application.h"
 #include "ConfigManager/GlobalConfigManager.h"
 #include "ConfigManager/IndividualConfigManager.h"
@@ -1488,9 +1490,18 @@ namespace krkr::sdl {
                             auto touch = event.tfinger;
                             tjs_int surfaceWidth, surfaceHeight;
                             GetWinSize(surfaceWidth, surfaceHeight);
-                            check(SDL_RenderCoordinatesFromWindow(
-                                renderer.get(), touch.x * surfaceWidth,
-                                touch.y * surfaceHeight, &touch.x, &touch.y));
+                            if(gpuMode) {
+                                const auto p =
+                                    LayerPoint(touch.x * surfaceWidth,
+                                               touch.y * surfaceHeight);
+                                touch.x = p.x;
+                                touch.y = p.y;
+                            } else {
+                                check(SDL_RenderCoordinatesFromWindow(
+                                    renderer.get(), touch.x * surfaceWidth,
+                                    touch.y * surfaceHeight, &touch.x,
+                                    &touch.y));
+                            }
                             TVPPostInputEvent(new TouchInput(*this, touch));
                         }
                         break;
@@ -1549,7 +1560,47 @@ namespace krkr::sdl {
                     check(show ? SDL_ShowCursor() : SDL_HideCursor());
             }
 
+            // 窗口像素 -> 图层坐标（WindowPoint 的逆）。
+            input::PointerPosition LayerPoint(float wx, float wy) const {
+                if(gpuMode) {
+                    int ww = 0, wh = 0;
+                    SDL_GetWindowSizeInPixels(window.get(), &ww, &wh);
+                    const float scale =
+                        std::min(static_cast<float>(ww) / layerWidth,
+                                 static_cast<float>(wh) / layerHeight);
+                    if(scale <= 0.0f)
+                        return input::PointerPosition{ 0.0f, 0.0f };
+                    const float offX =
+                        (static_cast<float>(ww) - layerWidth * scale) / 2.0f;
+                    const float offY =
+                        (static_cast<float>(wh) - layerHeight * scale) / 2.0f;
+                    return input::PointerPosition{ (wx - offX) / scale,
+                                                   (wy - offY) / scale };
+                }
+                input::PointerPosition point;
+                check(SDL_RenderCoordinatesFromWindow(renderer.get(), wx, wy,
+                                                      &point.x, &point.y));
+                return point;
+            }
+
             input::PointerPixel WindowPoint(float x, float y) const {
+                if(gpuMode) {
+                    // 与 SDL_LOGICAL_PRESENTATION_LETTERBOX 相同的映射：
+                    // 等比缩放后居中。
+                    int ww = 0, wh = 0;
+                    SDL_GetWindowSizeInPixels(window.get(), &ww, &wh);
+                    const float scale =
+                        std::min(static_cast<float>(ww) / layerWidth,
+                                 static_cast<float>(wh) / layerHeight);
+                    const float offX =
+                        (static_cast<float>(ww) - layerWidth * scale) / 2.0f;
+                    const float offY =
+                        (static_cast<float>(wh) - layerHeight * scale) / 2.0f;
+                    return input::PointerPixel{
+                        static_cast<std::int32_t>(offX + x * scale),
+                        static_cast<std::int32_t>(offY + y * scale)
+                    };
+                }
                 input::PointerPosition point;
                 check(SDL_RenderCoordinatesToWindow(renderer.get(), x, y,
                                                     &point.x, &point.y));
@@ -1755,9 +1806,7 @@ namespace krkr::sdl {
                 }
             }
             bool SetPointer(float x, float y) {
-                input::PointerPosition position;
-                check(SDL_RenderCoordinatesFromWindow(
-                    renderer.get(), x, y, &position.x, &position.y));
+                const input::PointerPosition position = LayerPoint(x, y);
                 const auto pixel = input::pointerPixel(position);
                 mouseX = pixel.x;
                 mouseY = pixel.y;
@@ -2118,6 +2167,12 @@ namespace krkr::sdl {
             session->nextFrame =
                 std::max(frame, session->nextFrame) + session->frameInterval;
 #endif
+            // 截帧模式下时间由宿主步进，与 headless 口径一致：一帧等于一格
+            // 游戏时间，定时器也按同一格推进。
+            if(krkr::virtualclock::Enabled()) {
+                krkr::virtualclock::Advance(1000 / 60);
+                TVPAdvanceVirtualTimers();
+            }
             TVPUpdateEngineFrame();
             const auto now = SDL_GetTicksNS();
             const auto snapshot = windows;
@@ -2337,6 +2392,13 @@ namespace krkr::sdl {
                 else
                     SDL_EnableScreenSaver();
 #endif
+                // 截帧模式需要可复现的运行：让引擎只看到虚拟时钟，每帧固定
+                // 推进一格，动画/淡入的进度就只取决于帧号，两种后端才能逐帧
+                // 对比。正常窗口运行不受影响。
+                if(std::getenv("KRKR2_CAPTURE")) {
+                    krkr::virtualclock::Enable(0);
+                    G_CoreLog.info("capture mode: virtual clock enabled");
+                }
                 Application->StartApplication(ttstr(game));
 #if KRKR2_ENABLE_UI_TEST_DRIVER
                 const auto contractRequest =
