@@ -2,6 +2,7 @@
 #include "SdlGamepads.h"
 #include "EnvSwitch.h"
 #include "SdlGpu.h"
+#include "WindowMapping.h"
 #include "NativeDialogs.h"
 #include "resources/LocalAssetReader.h"
 
@@ -1259,6 +1260,8 @@ namespace krkr::sdl {
             }
 
             // 与 SDL_LOGICAL_PRESENTATION_LETTERBOX 一致的等比居中矩形。
+            // 参数是**物理像素**（swapchain / 离屏目标空间），不是输入事件的
+            // 逻辑坐标；输入映射见 LayerPoint/WindowPoint 与 WindowMapping.h。
             SDL_Rect Letterbox(int ww, int wh) const {
                 const float scale =
                     std::min(static_cast<float>(ww) / layerWidth,
@@ -1302,6 +1305,7 @@ namespace krkr::sdl {
                 auto *dev = static_cast<SDL_GPUDevice *>(gpuDevice->Handle());
                 if(!dev || !gpuSourceTexture)
                     return false;
+                // 截帧目标是物理像素，与 swapchain 同空间；不要改成逻辑尺寸。
                 int ww = 0, wh = 0;
                 SDL_GetWindowSizeInPixels(window.get(), &ww, &wh);
                 if(ww <= 0 || wh <= 0)
@@ -1736,6 +1740,8 @@ namespace krkr::sdl {
                     SDL_GPURenderPass *rp =
                         SDL_BeginGPURenderPass(cmd, &clearInfo, 1, nullptr);
                     SDL_EndGPURenderPass(rp);
+                    // 交换链是物理像素：这里的 letterbox 与输入映射用的
+                    // 逻辑尺寸是两套空间，不能互换。
                     int ww = 0, wh = 0;
                     SDL_GetWindowSizeInPixels(window.get(), &ww, &wh);
                     if(ww > 0 && wh > 0) {
@@ -2066,22 +2072,19 @@ namespace krkr::sdl {
                     check(show ? SDL_ShowCursor() : SDL_HideCursor());
             }
 
-            // 窗口像素 -> 图层坐标（WindowPoint 的逆）。
+            // 输入映射用**逻辑坐标**：SDL 鼠标/触摸事件给的是 points，对应
+            // SDL_GetWindowSize。渲染（PresentGpu/CaptureGpu 的 swapchain 与
+            // 离屏目标）用 SDL_GetWindowSizeInPixels，Retina 2x 屏上两者差
+            // 一倍；混用会让点击落到左上方向约一半的位置（"点按钮没反应"）。
+            // 映射本身在 WindowMapping.h，纯函数，单测直接断言。
             input::PointerPosition LayerPoint(float wx, float wy) const {
                 if(gpuMode) {
                     int ww = 0, wh = 0;
-                    SDL_GetWindowSizeInPixels(window.get(), &ww, &wh);
-                    const float scale =
-                        std::min(static_cast<float>(ww) / layerWidth,
-                                 static_cast<float>(wh) / layerHeight);
-                    if(scale <= 0.0f)
-                        return input::PointerPosition{ 0.0f, 0.0f };
-                    const float offX =
-                        (static_cast<float>(ww) - layerWidth * scale) / 2.0f;
-                    const float offY =
-                        (static_cast<float>(wh) - layerHeight * scale) / 2.0f;
-                    return input::PointerPosition{ (wx - offX) / scale,
-                                                   (wy - offY) / scale };
+                    SDL_GetWindowSize(window.get(), &ww, &wh);
+                    const auto point = krkr::sdl::MapWindowToLayer(
+                        static_cast<float>(ww), static_cast<float>(wh),
+                        layerWidth, layerHeight, wx, wy);
+                    return input::PointerPosition{ point.x, point.y };
                 }
                 input::PointerPosition point;
                 check(SDL_RenderCoordinatesFromWindow(renderer.get(), wx, wy,
@@ -2092,19 +2095,16 @@ namespace krkr::sdl {
             input::PointerPixel WindowPoint(float x, float y) const {
                 if(gpuMode) {
                     // 与 SDL_LOGICAL_PRESENTATION_LETTERBOX 相同的映射：
-                    // 等比缩放后居中。
+                    // 等比缩放后居中；尺寸同样取逻辑坐标（鼠标 warp 与 IME
+                    // 区域都用这个空间）。
                     int ww = 0, wh = 0;
-                    SDL_GetWindowSizeInPixels(window.get(), &ww, &wh);
-                    const float scale =
-                        std::min(static_cast<float>(ww) / layerWidth,
-                                 static_cast<float>(wh) / layerHeight);
-                    const float offX =
-                        (static_cast<float>(ww) - layerWidth * scale) / 2.0f;
-                    const float offY =
-                        (static_cast<float>(wh) - layerHeight * scale) / 2.0f;
+                    SDL_GetWindowSize(window.get(), &ww, &wh);
+                    const auto point = krkr::sdl::MapLayerToWindow(
+                        static_cast<float>(ww), static_cast<float>(wh),
+                        layerWidth, layerHeight, x, y);
                     return input::PointerPixel{
-                        static_cast<std::int32_t>(offX + x * scale),
-                        static_cast<std::int32_t>(offY + y * scale)
+                        static_cast<std::int32_t>(point.x),
+                        static_cast<std::int32_t>(point.y)
                     };
                 }
                 input::PointerPosition point;
@@ -2112,7 +2112,6 @@ namespace krkr::sdl {
                                                     &point.x, &point.y));
                 return input::pointerPixel(point);
             }
-
             void UpdateAttentionPoint() {
                 if(!SDL_TextInputActive(window.get()))
                     return;

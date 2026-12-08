@@ -84,7 +84,10 @@ CPU 渲染器不创建 Cocos 纹理；历史的 Cocos 宿主曾通过 `environ/c
 
 GPU 模式下 `renderer` 为空，依赖它的三处能力改为自带实现：等比留边（`Device::PresentInto`，
 缩放居中规则与 `SDL_LOGICAL_PRESENTATION_LETTERBOX` 一致）、窗口↔图层坐标换算
-（`LayerPoint`/`WindowPoint` 自行换算，不再调用 `SDL_RenderCoordinatesToWindow`）、
+（`LayerPoint`/`WindowPoint` 自行换算，不再调用 `SDL_RenderCoordinatesToWindow`；
+**输入映射用逻辑坐标 `SDL_GetWindowSize`**——SDL 鼠标/触摸事件是 points，
+Retina 2x 下与 `SDL_GetWindowSizeInPixels` 差一倍，混用会让点击落到左上方向约一半的位置；
+纯函数与单测在 `cpp/core/environ/sdl3/WindowMapping.h`、`window_mapping_test.cpp`）、
 视频叠加层与虚拟光标（视频帧先经 `SDL_ConvertPixelsAndColorspace` 转 RGBA 再上传，BT.601
 limited 系数与 SDL_Renderer 的 YUV 着色器相同；光标预生成带透明边缘的小 RGBA 纹理按 alpha
 叠加，几何与 `SDL_RenderLines` 一致）。引擎交来 CPU 帧（软件合成，或 `renderer=software` 却显式
