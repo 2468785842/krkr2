@@ -551,7 +551,7 @@ python tools/reference-exe/frida/diff.py \
 构建（Windows Debug，Ninja）：
 
 ```sh
-cmake --preset "Windows Debug Config"        # 19.7 分钟（vcpkg 现编 ffmpeg）
+cmake --preset "windows-debug"        # 19.7 分钟（vcpkg 现编 ffmpeg）
 cmake --build out/windows/debug --target krkr2
 ```
 

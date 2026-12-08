@@ -3,12 +3,12 @@
 ## Quick start
 
 ```sh
-cmake --preset "Linux Debug Config" -DENABLE_TESTS=ON
-cmake --build --preset "Linux Debug Build"
+cmake --preset "linux-debug" -DENABLE_TESTS=ON
+cmake --build --preset "linux-debug"
 ctest --test-dir out/linux/debug --output-on-failure --no-tests=error
 ```
 
-Swap `Linux` for `Windows` or `MacOS` (see [Build and test](#build-and-test)).
+Swap `linux` for `windows` or `macos` (see [Build and test](#build-and-test)).
 
 ## Prerequisites
 
@@ -35,9 +35,9 @@ Use `/` or `\\` instead of a single `\` in CMake paths on Windows.
 
 | Platform | Configure and build | Tests | Application |
 |---|---|---|---|
-| Windows | `cmake --preset "Windows Debug Config" -DENABLE_TESTS=ON` · `cmake --build --preset "Windows Debug Build"` | `ctest --test-dir out/windows/debug --output-on-failure --no-tests=error` | `out/windows/debug/bin/krkr2/krkr2.exe` |
-| Linux | `cmake --preset "Linux Debug Config" -DENABLE_TESTS=ON` · `cmake --build --preset "Linux Debug Build"` | `ctest --test-dir out/linux/debug ...` | `out/linux/debug/bin/krkr2/krkr2` |
-| macOS | `cmake --preset "MacOS Debug Config" -DENABLE_TESTS=ON` · `cmake --build --preset "MacOS Debug Build"` | `ctest --test-dir out/macos/debug ...` | `out/macos/debug/bin/krkr2/krkr2.app` |
+| Windows | `cmake --preset "windows-debug" -DENABLE_TESTS=ON` · `cmake --build --preset "windows-debug"` | `ctest --test-dir out/windows/debug --output-on-failure --no-tests=error` | `out/windows/debug/bin/krkr2/krkr2.exe` |
+| Linux | `cmake --preset "linux-debug" -DENABLE_TESTS=ON` · `cmake --build --preset "linux-debug"` | `ctest --test-dir out/linux/debug ...` | `out/linux/debug/bin/krkr2/krkr2` |
+| macOS | `cmake --preset "macos-debug" -DENABLE_TESTS=ON` · `cmake --build --preset "macos-debug"` | `ctest --test-dir out/macos/debug ...` | `out/macos/debug/bin/krkr2/krkr2.app` |
 
 Release builds use the same presets and paths with `Release` instead of `Debug`, writing to `out/<platform>/release/`.
 `ctest -N` first if you need the registered test list. Scope-limited builds, dependency features and troubleshooting are in the [build guide](docs/guides/building.md) (Chinese).
@@ -55,8 +55,8 @@ The APK lands in `platforms/android/app/build/outputs/apk/debug/app-debug.apk`. 
 `KRKR2_ENABLE_SCRIPT_SMOKE` is `OFF` by default and can be turned on in an existing desktop build without the full test suite. The tests run the real engine against generated scripts; logs and JSON reports land in `script-smoke/` inside the build directory. No commercial game files are used.
 
 ```sh
-cmake --preset "Linux Release Config" -DENABLE_TESTS=OFF -DBUILD_TOOLS=OFF -DKRKR2_ENABLE_SCRIPT_SMOKE=ON
-cmake --build --preset "Linux Release Build" --target krkr2
+cmake --preset "linux-release" -DENABLE_TESTS=OFF -DBUILD_TOOLS=OFF -DKRKR2_ENABLE_SCRIPT_SMOKE=ON
+cmake --build --preset "linux-release" --target krkr2
 LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null xvfb-run -a ctest --test-dir out/linux/release \
   -R '^(textstream|parser-error|renderer-error)-runtime$' --output-on-failure --no-tests=error
 ```
