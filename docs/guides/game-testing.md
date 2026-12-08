@@ -45,6 +45,26 @@ python tools/trace/headless_probe.py --engine <krkr2> --output-dir out/headless
 缺 `smoke-manifest.json` 的目录一律 `refused` 退 2，`--allow-original-game` 才放行——它会让
 引擎写原始安装的 `savedata/`。
 
+## 跨后端对拍
+
+同一份 `steps` 在两种渲染后端上各跑一次，再比较像素差异：
+
+```sh
+python tools/game-smoke/core/run_steps.py tslm --engine <krkr2> \
+    --game-root out/game-smoke/tslm/games/tslm \
+    --output-dir out/game-steps/tslm-sw --engine-arg=--set=renderer=software
+python tools/game-smoke/core/run_steps.py tslm --engine <krkr2> \
+    --game-root out/game-smoke/tslm/games/tslm \
+    --output-dir out/game-steps/tslm-hw --engine-arg=--set=renderer=hardware
+
+python tools/game-smoke/core/pixel_diff.py \
+    out/game-steps/tslm-sw out/game-steps/tslm-hw --threshold 2
+```
+
+不要用帧哈希判断混合路径：软件的混合是定点整数加查找表，GPU 是浮点，
+逐像素哈希必然不等。`pixel_diff.py` 输出最大单通道差值、超阈像素占比和差异
+包围盒——只有"拷贝类"操作（像素原样搬运）才可以用哈希相等来断言。
+
 ## steps.json 动作
 
 `run_steps.py` 按 `games/<id>/steps.json` 执行；格式骨架与每个动作的参数见
