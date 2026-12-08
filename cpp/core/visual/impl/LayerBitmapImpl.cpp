@@ -12,6 +12,7 @@
 #include "tjsCommHead.h"
 
 #include <memory>
+#include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
 
@@ -44,6 +45,7 @@ void TVPInitWindowOptions();
 // #include "GDIFontRasterizer.h"
 #include "BitmapBitsAlloc.h"
 #include "RenderManager.h"
+#include "TextComposeRoute.h"
 
 //---------------------------------------------------------------------------
 // prototypes
@@ -772,6 +774,18 @@ struct tTVPDrawTextData {
 static iTVPTexture2D *_CharacterTexture = nullptr,
                      *_CharacterTextureRGBA = nullptr;
 
+// 文字合成无法交给 GPU 时的回退计数（多色字形）。判定条件与打印节奏在
+// TextComposeRoute.h 里，单测覆盖那部分；这里只负责日志落地。
+static krkr::render::TextFallbackCounter TVPTextFallbackCounter;
+static void TVPNoteTextFallbackToSoftware() {
+    if(!TVPTextFallbackCounter.Bump())
+        return;
+    if(!getenv("KRKR2_GPU_STATS"))
+        return;
+    fprintf(stderr, "[gpu-fallback] text-glyph count=%lld\n",
+            TVPTextFallbackCounter.printed);
+}
+
 bool tTVPNativeBaseBitmap::InternalBlendText(tTVPCharacterData *data,
                                              tTVPDrawTextData *dtdata,
                                              tjs_uint32 color,
@@ -782,7 +796,9 @@ bool tTVPNativeBaseBitmap::InternalBlendText(tTVPCharacterData *data,
     // tjs_uint8 *sl = (tjs_uint8*)GetScanLineForWrite(drect.top);
     tjs_int h = drect.bottom - drect.top;
     tjs_int w = drect.right - drect.left;
-    tjs_uint8 *bp = data->GetData() + pitch * srect.top;
+    // 取样起点是 (srect.left, srect.top)。InternalDrawText 裁剪只改两个矩形，
+    // 字形数据没被裁；旧实现漏了 srect.left，左裁剪的字形会错列。
+    tjs_uint8 *bp = data->GetData() + pitch * srect.top + srect.left;
 
     iTVPRenderMethod *method = nullptr;
     int opa_id, clr_id;
@@ -795,12 +811,37 @@ bool tTVPNativeBaseBitmap::InternalBlendText(tTVPCharacterData *data,
     opa_id = _opa_id;                                                          \
     clr_id = _clr_id;
 
+    // 这条判据在当前树里恒为假：hardware 管理器的 IsSoftware() 转发给软件
+    // 管理器，于是 TVPIsSoftwareRenderManager() 恒真（SdlGpuRenderManager.h
+    // 写明在合成仍由 CPU 完成前不能切到 GPU 语义）。下面的快速分支因此不可达，
+    // 记录一次选择结果，让门控一旦被改动就能在日志里看见。
     static bool fastGPURoute = !TVPIsSoftwareRenderManager() &&
         !IndividualConfigManager::GetInstance()->GetValue<bool>(
             "ogl_accurate_render", false);
+    if(getenv("KRKR2_GPU_STATS")) {
+        static bool announced = false;
+        if(!announced) {
+            announced = true;
+            fprintf(stderr, "[text] route=%s reason=%s\n",
+                    fastGPURoute ? "fast(additive-alpha texture)"
+                                 : "slow(ApplyColorMap family)",
+                    fastGPURoute ? "gpu-render-manager"
+                                 : "render-manager-reports-software");
+        }
+    }
 
     iTVPTexture2D *pTexSrc;
     if(fastGPURoute && dtdata->bltmode == bmAlphaOnAlpha && dtdata->opa > 0) {
+        // 快速路径（alpha 图层 + 硬件后端）的命中计数，随 KRKR2_GPU_STATS
+        // 输出，让"这条路径确实跑了"成为可观测事实。
+        if(getenv("KRKR2_GPU_STATS")) {
+            static long long glyphs = 0;
+            static long long printed = 0;
+            if(++glyphs == 1 || glyphs - printed >= 100) {
+                printed = glyphs;
+                fprintf(stderr, "[text] fast-path glyphs=%lld\n", printed);
+            }
+        }
         // convert to addalpha bitmap
         tTVPBitmap *tmp = new tTVPBitmap(w, h, 32);
         tjs_int spitch = pitch;
@@ -856,18 +897,21 @@ bool tTVPNativeBaseBitmap::InternalBlendText(tTVPCharacterData *data,
             GEMTHOD_OPA_CLR(ApplyColorMap);
         }
 
-        // blend to the texture
+        // 上传整字形（未裁剪），裁剪交给下面传的源矩形 srect：既不丢列，
+        // 同一字形无论裁多少列上传的内容都一样，GPU 侧按内容去重可复用。
+        const tjs_uint glyph_w = data->BlackBoxX;
+        const tjs_uint glyph_h = data->BlackBoxY;
         if(!_CharacterTexture) {
             _CharacterTexture = GetRenderManager()->CreateTexture2D(
-                nullptr, pitch, w, h, TVPTextureFormat::Gray);
-        } else if(_CharacterTexture->GetInternalWidth() < w ||
-                  _CharacterTexture->GetInternalHeight() < h) {
+                nullptr, pitch, glyph_w, glyph_h, TVPTextureFormat::Gray);
+        } else if(_CharacterTexture->GetInternalWidth() < glyph_w ||
+                  _CharacterTexture->GetInternalHeight() < glyph_h) {
             _CharacterTexture->Release();
             _CharacterTexture = GetRenderManager()->CreateTexture2D(
-                nullptr, pitch, w, h, TVPTextureFormat::Gray);
+                nullptr, pitch, glyph_w, glyph_h, TVPTextureFormat::Gray);
         }
-        _CharacterTexture->Update(bp, TVPTextureFormat::Gray, pitch,
-                                  tTVPRect(0, 0, w, h));
+        _CharacterTexture->Update(data->GetData(), TVPTextureFormat::Gray,
+                                  pitch, tTVPRect(0, 0, glyph_w, glyph_h));
 
         method->SetParameterOpa(opa_id, dtdata->opa);
         method->SetParameterColor4B(clr_id, color);
@@ -897,11 +941,23 @@ bool tTVPNativeBaseBitmap::InternalBlendText(tTVPCharacterData *data,
         tmptex->Release();
     }
 #endif
+    // 快速路径纹理按可见区域建，源矩形从 (0,0) 起；常规路径是整字形，
+    // 源矩形就是裁剪后的 srect。
+    const tTVPRect src_rect =
+        pTexSrc == _CharacterTextureRGBA ? tTVPRect(0, 0, w, h) : srect;
     tRenderTexRectArray::Element src_tex[] = { tRenderTexRectArray::Element(
-        pTexSrc, tTVPRect(0, 0, w, h)) };
-    TVPGetRenderManager()->OperateRect(
-        method, GetTextureForRender(method->IsBlendTarget(), &drect), nullptr,
-        drect, tRenderTexRectArray(src_tex));
+        pTexSrc, src_rect) };
+    // 多色字形（numcolor > 256）在 tTVPCharacterData 里是 4 字节/像素的 RGBA，
+    // 而灰度算子按 8 位扫描线读源；这类字形固定交给软件合成并计数，避免 GPU
+    // 自称接管却按灰度语义算出另一种结果。
+    iTVPRenderManager *compose = TVPGetRenderManager();
+    if(krkr::render::GlyphNeedsSoftwareCompose(data->FullColored)) {
+        TVPNoteTextFallbackToSoftware();
+        compose = TVPGetSoftwareRenderManager();
+    }
+    compose->OperateRect(method,
+                         GetTextureForRender(method->IsBlendTarget(), &drect),
+                         nullptr, drect, tRenderTexRectArray(src_tex));
     return true;
 }
 

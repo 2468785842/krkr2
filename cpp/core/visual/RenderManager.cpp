@@ -1225,6 +1225,13 @@ class tTVPRenderMethod_FillWithColor
     void SetParameterColor4B(int id, unsigned int v) override {
         inherit::SetParamValue(v);
     }
+    // GPU 后端要把 FillColor 搬到 GPU 上，必须能读回当前的填充色。
+    bool QueryParameterColor4B(int id, unsigned int &v) override {
+        if(id != 0)
+            return false;
+        v = inherit::param;
+        return true;
+    }
 };
 
 template <typename TDst, int THREAD_FACTOR, typename TPix,
@@ -1238,6 +1245,13 @@ class tTVPRenderMethod_FillWithOpacity
         return -1;
     }
     void SetParameterOpa(int id, int v) override { inherit::SetParamValue(v); }
+    // FillMask 用这个值当 alpha 写进目标，GPU 后端要取回同一个值。
+    bool QueryParameterOpa(int id, int &v) override {
+        if(id != 0)
+            return false;
+        v = static_cast<int>(inherit::param);
+        return true;
+    }
 };
 
 template <typename TDst, int THREAD_FACTOR,
@@ -1619,7 +1633,7 @@ template <int THREAD_FACTOR,
 class tTVPRenderMethod_TransBlt : public tTVPRenderMethod_Software {
 protected:
     tjs_int tpitch, spitch, dpitch;
-    tjs_int opa;
+    tjs_int opa = 255;
 
     const int ParameterIDBegin = 0;
     const int ParameterIDEnd = ParameterIDBegin + 1;
@@ -1660,6 +1674,12 @@ public:
         return -1;
     }
     void SetParameterOpa(int id, int v) override { opa = v; }
+    bool QueryParameterOpa(int id, int &v) override {
+        if(id != ParameterIDBegin)
+            return false;
+        v = opa;
+        return true;
+    }
 
     virtual void PartialProc(iTVPTexture2D *tar, tjs_int tx, tjs_int ty,
                              iTVPTexture2D *src, tjs_int sx, tjs_int sy,
@@ -1808,7 +1828,9 @@ class tTVPRenderMethod_BltAndOpa
     typedef tTVPRenderMethod_BaseBlt<tjs_uint32, THREAD_FACTOR> inherit;
 
 public:
-    tjs_int opa;
+    // 默认 255：GetMethodWithOpa 每次都会写入，但 GPU 后端要读回同一个值
+    // 决定走不带 _o 还是 _o 的分支，未写入时按不透明处理。
+    tjs_int opa = 255;
 
     int EnumParameterID(const char *name) override {
         if(!strcmp(name, "opacity"))
@@ -1816,6 +1838,12 @@ public:
         return -1;
     }
     void SetParameterOpa(int id, int v) override { opa = v; }
+    bool QueryParameterOpa(int id, int &v) override {
+        if(id != 0)
+            return false;
+        v = opa;
+        return true;
+    }
     void PartialFill(iTVPTexture2D *_dst, iTVPTexture2D *src, tjs_int sx,
                      tjs_int sy, tjs_int dx, tjs_int dy, tjs_int w,
                      tjs_int h) override {
@@ -1848,7 +1876,9 @@ class tTVPRenderMethod_BltWithOpa
     typedef tTVPRenderMethod_BaseBlt<tjs_uint32, THREAD_FACTOR> inherit;
 
 public:
-    tjs_int opa;
+    // GetMethodWithOpa 每次都会写入；默认 255 让未写入时按不透明处理，
+    // GPU 后端需要读回同一个值来决定混合强度。
+    tjs_int opa = 255;
 
     int EnumParameterID(const char *name) override {
         if(!strcmp(name, "opacity"))
@@ -1856,6 +1886,12 @@ public:
         return -1;
     }
     void SetParameterOpa(int id, int v) override { opa = v; }
+    bool QueryParameterOpa(int id, int &v) override {
+        if(id != 0)
+            return false;
+        v = opa;
+        return true;
+    }
     void PartialFill(iTVPTexture2D *_dst, iTVPTexture2D *src, tjs_int sx,
                      tjs_int sy, tjs_int dx, tjs_int dy, tjs_int w,
                      tjs_int h) override {
@@ -1875,7 +1911,7 @@ template <int THREAD_FACTOR,
 class tTVPRenderMethod_BltWithOpa_SD
     : public tTVPRenderMethod_BaseBlt<tjs_uint32, THREAD_FACTOR> {
     typedef tTVPRenderMethod_BaseBlt<tjs_uint32, THREAD_FACTOR> inherit;
-    tjs_int opa;
+    tjs_int opa = 255;
 
 public:
     int EnumParameterID(const char *name) override {
@@ -1884,6 +1920,12 @@ public:
         return -1;
     }
     void SetParameterOpa(int id, int v) override { opa = v; }
+    bool QueryParameterOpa(int id, int &v) override {
+        if(id != 0)
+            return false;
+        v = opa;
+        return true;
+    }
     void PartialFill(iTVPTexture2D *_dst, iTVPTexture2D *src, tjs_int sx,
                      tjs_int sy, tjs_int dx, tjs_int dy, tjs_int w,
                      tjs_int h) override {

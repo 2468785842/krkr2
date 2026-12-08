@@ -1,5 +1,6 @@
 krkr2_add_catch2_tests(texture_presentation_tests
     SOURCES texture_presentation_test.cpp render_settings_test.cpp
+        text_compose_route_test.cpp
     INCLUDES ${CMAKE_SOURCE_DIR}/cpp/core/visual)
 
 # 码点迭代是纯头文件逻辑，验证代理对合并与孤立代理的边界。
@@ -20,4 +21,36 @@ if(TARGET krkr2)
             --engine $<TARGET_FILE:krkr2>
             --output-dir ${CMAKE_BINARY_DIR}/windowex-lifetime)
     set_tests_properties(windowex-lifetime-runtime PROPERTIES TIMEOUT 35 LABELS "integration;plugin")
+
+    # 左裁剪字形的列偏移回归：同一字形画两行（一行被裁剪），逐列比对。
+    # 修复前 InternalBlendText 漏了 srect.left，这里会有 23 列不一致。
+    add_test(NAME glyph-clip-runtime
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/game-smoke/repros/glyph_clip_repro.py
+            --engine $<TARGET_FILE:krkr2>
+            --output-dir ${CMAKE_BINARY_DIR}/glyph-clip)
+    set_tests_properties(glyph-clip-runtime PROPERTIES TIMEOUT 60 LABELS "integration;visual")
+
+    # FillColor 在 opa<255 时漏设 opacity：三带取值必须符合整数公式且可复现。
+    add_test(NAME fillcolor-opa-runtime
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/game-smoke/repros/fillcolor_opa_repro.py
+            --engine $<TARGET_FILE:krkr2>
+            --output-dir ${CMAKE_BINARY_DIR}/fillcolor-opa)
+    set_tests_properties(fillcolor-opa-runtime PROPERTIES TIMEOUT 120 LABELS "integration;visual")
+
+    # 视频叠加层：截帧钩子带 overlay（KRKR2_CAPTURE_OVERLAY=1）+ 不依赖 Timer 的
+    # 夹具；断言视频矩形左右半色与两后端像素差，证明 overlay 真的被画出来。
+    add_test(NAME video-overlay-runtime
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/game-smoke/repros/video_overlay_repro.py
+            --engine $<TARGET_FILE:krkr2>
+            --output-dir ${CMAKE_BINARY_DIR}/video-overlay)
+    # 内部对两路各等 120s（窗口截帧在慢机上确实可能慢），ctest 预算给到
+    # 两路之和 + 余量，否则会先被 ctest 杀掉而报 Timeout。
+    set_tests_properties(video-overlay-runtime PROPERTIES TIMEOUT 300 LABELS "integration;visual")
+
+    # alpha 图层（消息层形态）的文字路径：合成帧里裁剪行/参考行逐列比对。
+    add_test(NAME text-clip-alpha-runtime
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/game-smoke/repros/text_clip_alpha_repro.py
+            --engine $<TARGET_FILE:krkr2>
+            --output-dir ${CMAKE_BINARY_DIR}/text-clip-alpha)
+    set_tests_properties(text-clip-alpha-runtime PROPERTIES TIMEOUT 120 LABELS "integration;visual")
 endif()

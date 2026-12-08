@@ -394,10 +394,16 @@ bool iTVPBaseBitmap::FillColor(tTVPRect rect, tjs_uint32 color, tjs_int opa) {
         method->SetParameterOpa(opa_id, opa);
         method->SetParameterColor4B(color_id, color);
     } else {
+        // opa < 255：按 opa 把常量色混到目标上，目标 alpha 不变。软件实现是
+        // TVPConstColorAlphaBlend，逐通道 (d*(255-opa) + color*opa) >> 8。
+        // opacity 必须一起传下去：tTVPRenderMethod_FillWithColorOpa 的 opa 成员
+        // 没有默认值，漏设就是未初始化读取（实测 opa=160 与 opa=1 输出相同）。
         static iTVPRenderMethod *_method =
             TVPGetRenderManager()->GetRenderMethod("ConstColorAlphaBlend");
-        static int color_id = _method->EnumParameterID("color");
+        static int color_id = _method->EnumParameterID("color"),
+                   opa_id = _method->EnumParameterID("opacity");
         method = _method;
+        method->SetParameterOpa(opa_id, opa);
         method->SetParameterColor4B(color_id, color | 0xFF000000);
     }
     iTVPTexture2D *reftex = GetTexture();
