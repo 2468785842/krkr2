@@ -1,5 +1,4 @@
 //
-// Created by LiDon on 2025/9/13.
 // Reverse-engineered from libkrkr2.so emoteplayer.dll + motionplayer.dll
 //
 #include "tjs.h"
@@ -13,6 +12,8 @@
 #include "D3DEmoteModule.h"
 #include "SourceCache.h"
 #include "D3DAdaptor.h"
+#include "LayerSetter.h"
+#include "BezierPatchTjs.h"
 
 using namespace motion;
 
@@ -29,7 +30,18 @@ NCB_REGISTER_SUBCLASS_DELAY(SourceCache) {
     NCB_METHOD(clearCache);
     NCB_PROPERTY_RO(bufLayer, getBufLayer);
 }
-NCB_REGISTER_SUBCLASS_DELAY(ObjSource) { NCB_CONSTRUCTOR(()); }
+// ObjSource registers a 32x32 box centred by a 16px origin in the retail build
+// (measured defaults on a fresh instance: originX 16, originY 16, width 32,
+// height 32; typeof clip === "void", typeof drawLayer === "Object").
+NCB_REGISTER_SUBCLASS_DELAY(ObjSource) {
+    NCB_CONSTRUCTOR(());
+    NCB_PROPERTY_RO(originX, getOriginX);
+    NCB_PROPERTY_RO(originY, getOriginY);
+    NCB_PROPERTY_RO(width, getWidth);
+    NCB_PROPERTY_RO(height, getHeight);
+    NCB_PROPERTY_RO(clip, getClip);
+    NCB_METHOD(drawLayer);
+}
 
 // Aligned to libkrkr2.so Motion.Point/Circle/Rect/Quad/LayerGetter
 // (0x690FBC~0x69B350)
@@ -67,6 +79,11 @@ NCB_REGISTER_SUBCLASS_DELAY(LayerGetter) {
     NCB_CONSTRUCTOR(());
     NCB_PROPERTY_RO(type, getType);
     NCB_PROPERTY_RO(label, getLabel);
+    // `src` (the layer's current source name) and `coord` (its coordinate
+    // mode) complete the retail LayerGetter, which registers 30 members
+    // besides finalize/constructor.
+    NCB_PROPERTY_RO(src, getSrc);
+    NCB_PROPERTY_RO(coord, getCoord);
     NCB_PROPERTY_RO(visible, getVisible);
     NCB_PROPERTY_RO(branchVisible, getBranchVisible);
     NCB_PROPERTY_RO(layerVisible, getLayerVisible);
@@ -104,6 +121,66 @@ NCB_REGISTER_SUBCLASS_DELAY(SeparateLayerAdaptor) {
                 &SeparateLayerAdaptor::getLayerTreeOwnerInterfaceCompat, (int)0,
                 TJS_HIDDENMEMBER);
 }
+// Motion.LayerSetter — its own TJS class in the retail build
+// (ncbNativeClassAutoRegister<VLayerSetter@Player>, RTTI 0xF77D8..0xF8B60),
+// with 20 members besides finalize/constructor. A bare instance has no target
+// layer, so the proxied members report their neutral value instead of faulting
+// on the retail build's uninitialised target pointer (see LayerSetter.h).
+// LayerSetter is a Motion subclass in the retail build: the RTTI carries both
+// `ncbNativeClassAutoRegister<VLayerSetter@Player>` (which is what
+// ncbRegistSubClass emits) and `ncbSubClassItem`, and the measured surface has
+// `typeof Motion.LayerSetter === "Object"` with no top-level `LayerSetter`.
+NCB_REGISTER_SUBCLASS_DELAY(LayerSetter) {
+    NCB_CONSTRUCTOR(());
+    NCB_PROPERTY(visible, getVisible, setVisible);
+    NCB_PROPERTY(branchVisible, getBranchVisible, setBranchVisible);
+    NCB_METHOD(setCoord);
+    // left/top are the deprecated spellings (retail: "Motion::LayerSetter::left
+    // is obsolete property. use Motion::LayerSetter::x instead."), kept as
+    // aliases of x/y.
+    NCB_PROPERTY(left, getLeft, setLeft);
+    NCB_PROPERTY(top, getTop, setTop);
+    NCB_PROPERTY(x, getX, setX);
+    NCB_PROPERTY(y, getY, setY);
+    NCB_METHOD(setFlip);
+    NCB_PROPERTY(flipX, getFlipX, setFlipX);
+    NCB_PROPERTY(flipY, getFlipY, setFlipY);
+    NCB_METHOD(setZoom);
+    NCB_PROPERTY(zoomX, getZoomX, setZoomX);
+    NCB_PROPERTY(zoomY, getZoomY, setZoomY);
+    NCB_PROPERTY(angleDeg, getAngleDeg, setAngleDeg);
+    NCB_PROPERTY(angleRad, getAngleRad, setAngleRad);
+    NCB_METHOD(setSlant);
+    NCB_PROPERTY(slantX, getSlantX, setSlantX);
+    NCB_PROPERTY(slantY, getSlantY, setSlantY);
+    NCB_PROPERTY(opacity, getOpacity, setOpacity);
+}
+
+// BezierPatch is a top-level TJS class of its own (ncbNativeClassAutoRegister<
+// VBezierPatch>); it is NOT reachable as Motion.BezierPatch (measured:
+// typeof Motion.BezierPatch === "undefined"). All nine members are class-level
+// (flags 0x10000) and there is deliberately no constructor: the retail build
+// has no NCB_CONSTRUCTOR, so `new BezierPatch()` reports "system error" through
+// ncbind's _AddDummyConstructor(). Leaving NCB_CONSTRUCTOR out reproduces that.
+NCB_REGISTER_CLASS_DIFFER(BezierPatch, BezierPatchTjs) {
+    RawCallback(TJS_W("calcBezierPatch"), &BezierPatchTjs::calcBezierPatch,
+                TJS_STATICMEMBER);
+    RawCallback(TJS_W("translatePatch"), &BezierPatchTjs::translatePatch,
+                TJS_STATICMEMBER);
+    RawCallback(TJS_W("affinePatch"), &BezierPatchTjs::affinePatch,
+                TJS_STATICMEMBER);
+    RawCallback(TJS_W("affineTranslatePatch"),
+                &BezierPatchTjs::affineTranslatePatch, TJS_STATICMEMBER);
+    RawCallback(TJS_W("calcPatchBounds"), &BezierPatchTjs::calcPatchBounds,
+                TJS_STATICMEMBER);
+    RawCallback(TJS_W("calcMeshBounds"), &BezierPatchTjs::calcMeshBounds,
+                TJS_STATICMEMBER);
+    RawCallback(TJS_W("reverseCalcBezierPatch"),
+                &BezierPatchTjs::reverseCalcBezierPatch, TJS_STATICMEMBER);
+    RawCallback(TJS_W("calcBezierPatchList"),
+                &BezierPatchTjs::calcBezierPatchList, TJS_STATICMEMBER);
+}
+
 NCB_REGISTER_SUBCLASS_DELAY(D3DAdaptor) {
     Factory(&D3DAdaptor::factory);
     NCB_METHOD(setPos);
@@ -150,13 +227,12 @@ NCB_REGISTER_CLASS(Player) {
     NCB_PROPERTY(processedMeshVerticesNum, getProcessedMeshVerticesNum,
                  setProcessedMeshVerticesNum);
     NCB_PROPERTY_RO(playing, getPlaying);
-    NCB_PROPERTY(queuing, getQueuing, setQueuing);
-    NCB_PROPERTY(directEdit, getDirectEdit, setDirectEdit);
+    // Re-partition (t6): `queuing`/`directEdit`/`variableKeys` are the retail
+    // EmotePlayer's members; Player only carries `varibleKeys` (below).
     NCB_PROPERTY(selectorEnabled, getSelectorEnabled, setSelectorEnabled);
-    NCB_PROPERTY(variableKeys, getVariableKeys, setVariableKeys);
     // The retail motionplayer exposes this misspelled alias and Sabbat of the
     // Witch reads it for the non-emote branch
-    // (system/MotionAffineSourceLayer.tjs:808, marked "XXX typo on the plugin
+    // (system/MotionAffineSourceLayer.tjs:778, marked "XXX typo on the plugin
     // side" there). Keep it spelled as shipped.
     NCB_PROPERTY_RO(varibleKeys, getVariableKeys);
     NCB_PROPERTY_RO(allplaying, getAllplaying);
@@ -194,29 +270,41 @@ NCB_REGISTER_CLASS(Player) {
     NCB_PROPERTY_RO(busy, getBusy);
 
     // Core methods
-    NCB_METHOD(random);
-    NCB_METHOD(initPhysics);
-    NCB_METHOD(serialize);
-    NCB_METHOD(unserialize);
-    NCB_METHOD(setRotate);
-    NCB_METHOD(setMirror);
-    NCB_METHOD(setHairScale);
-    NCB_METHOD(setPartsScale);
-    NCB_METHOD(setBustScale);
+    // NOTE (re-partition, t6): the retail Player class has 94 members and does
+    // NOT carry the emote-only or resource-manager-only entries that used to be
+    // registered here. Each one lives on the class the retail build puts it on:
+    //   EmotePlayer     : random? no — see below; initPhysics, serialize,
+    //                     unserialize, setRotate, setMirror, setHairScale,
+    //                     setPartsScale, setBustScale, debugPrint, directEdit,
+    //                     pass, skip, startWind, stopWind, playTimeline,
+    //                     stopTimeline, setTimelineBlendRatio,
+    //                     getTimelineBlendRatio, getTimelinePlaying,
+    //                     getMainTimelineLabelList, getDiffTimelineLabelList,
+    //                     getLoopTimeline, getPlayingTimelineInfoList,
+    //                     getVariableFrameList, variableKeys, setColor,
+    //                     setScale, queuing
+    //   ResourceManager : random, findMotion, findSource, loadSource,
+    //                     clearCache, unload, unloadAll, requireLayerId,
+    //                     releaseLayerId
+    //   Motion          : doAlphaMaskOperation
+    //   SeparateLayerAdaptor : assign
+    // The C++ members above stay; only the TJS registration moved. Call-site
+    // evidence that this is safe for the bundled games: every use of the moved
+    // names sits under a `_storageType == "emote"` guard or on a
+    // Motion.EmotePlayer / ResourceManager receiver
+    // (system/MotionAffineSourceLayer.tjs:83,120,302-323,432-465,493-620,766,
+    // 836-860,896-905; system/MotionStandAffineSourceLayer.tjs:375-383;
+    // system/AnimKAGLayer.tjs:1126 non-emote path uses only members the retail
+    // Player does keep).
     NCB_METHOD_RAW_CALLBACK(setDrawAffineTranslateMatrix,
                             &Player::setDrawAffineTranslateMatrixCompat, 0);
     NCB_METHOD(getCameraOffset);
     NCB_METHOD(setCameraOffset);
     NCB_METHOD(modifyRoot);
-    NCB_METHOD(debugPrint);
 
-    // Resource management
-    NCB_METHOD(unload);
-    NCB_METHOD(unloadAll);
+    // Resource management: only isExistMotion is on the retail Player; the rest
+    // moved to ResourceManager.
     NCB_METHOD(isExistMotion);
-    NCB_METHOD(findMotion);
-    NCB_METHOD(requireLayerId);
-    NCB_METHOD(releaseLayerId);
 
     // Drawing/rendering
     NCB_METHOD(setClearColor);
@@ -229,9 +317,6 @@ NCB_REGISTER_CLASS(Player) {
     NCB_METHOD(unloadUnusedTextures);
     NCB_METHOD(alphaOpAdd);
     NCB_METHOD_RAW_CALLBACK(captureCanvas, &Player::captureCanvasCompat, 0);
-    NCB_METHOD(findSource);
-    NCB_METHOD(loadSource);
-    NCB_METHOD(clearCache);
     NCB_METHOD(setSize);
     NCB_METHOD(copyRect);
     NCB_METHOD(adjustGamma);
@@ -255,50 +340,27 @@ NCB_REGISTER_CLASS(Player) {
 
     // Script transforms and hit test. The reference registers the same four
     // members on Player and EmotePlayer (emoteplayer.cpp:151-164).
+    // setCoord stays on Player (retail #51). setScale/setColor are emote-only
+    // there and now registered on EmotePlayer; `contains`/`hitTest` are the
+    // retail Player's shape queries (contains #83, hitTest via the same).
     NCB_METHOD_RAW_CALLBACK(setCoord, &Player::setCoordCompat, 0);
-    NCB_METHOD_RAW_CALLBACK(setScale, &Player::setScaleCompat, 0);
-    NCB_METHOD_RAW_CALLBACK(setColor, &Player::setColorCompat, 0);
     NCB_METHOD_RAW_CALLBACK(hitTest, &Player::hitTestCompat, 0);
-    // The reference registers these additional members on this class too
-    // (emoteplayer.cpp:151-164).
     NCB_METHOD_RAW_CALLBACK(contains, &Player::containsCompat, 0);
-    NCB_METHOD_RAW_CALLBACK(setOuterForce, &Player::setOuterForceCompat, 0);
-    NCB_METHOD_RAW_CALLBACK(startWind, &Player::startWindCompat, 0);
-    NCB_METHOD_RAW_CALLBACK(stopWind, &Player::stopWindCompat, 0);
-    NCB_METHOD_RAW_CALLBACK(pass, &Player::passCompat, 0);
-    NCB_METHOD_RAW_CALLBACK(assign, &Player::assignCompat, 0);
-    NCB_METHOD(skip);
     NCB_METHOD_RAW_CALLBACK(clear, &Player::clearCompat, 0);
 
-    // Timeline/variable queries
+    // Timeline/variable queries. The retail Player keeps
+    // setVariable/getVariable, getVariableRange and varibleKeys; the timeline
+    // plumbing
+    // (playTimeline/stopTimeline/fade*/getTimeline*/getMainTimelineLabelList/
+    // getDiffTimelineLabelList/getLoopTimeline/getPlayingTimelineInfoList/
+    // getVariableFrameList/variableKeys) is EmotePlayer-only there.
     NCB_METHOD_RAW_CALLBACK(setVariable, &Player::setVariableCompatMethod, 0);
     NCB_METHOD(getVariable);
-    NCB_METHOD(countVariables);
-    NCB_METHOD(getVariableLabelAt);
-    NCB_METHOD(countVariableFrameAt);
-    NCB_METHOD(getVariableFrameLabelAt);
-    NCB_METHOD(getVariableFrameValueAt);
-    NCB_METHOD(getTimelinePlaying);
     NCB_METHOD(getVariableRange);
-    NCB_METHOD(getVariableFrameList);
-    NCB_METHOD(countMainTimelines);
-    NCB_METHOD(getMainTimelineLabelAt);
-    NCB_METHOD(getMainTimelineLabelList);
-    NCB_METHOD(countDiffTimelines);
-    NCB_METHOD(getDiffTimelineLabelAt);
-    NCB_METHOD(getDiffTimelineLabelList);
-    NCB_METHOD(getLoopTimeline);
-    NCB_METHOD(countPlayingTimelines);
-    NCB_METHOD(getPlayingTimelineLabelAt);
-    NCB_METHOD(getPlayingTimelineFlagsAt);
-    NCB_METHOD(getTimelineTotalFrameCount);
-    NCB_METHOD(playTimeline);
-    NCB_METHOD(stopTimeline);
-    NCB_METHOD(setTimelineBlendRatio);
-    NCB_METHOD(getTimelineBlendRatio);
-    NCB_METHOD(fadeInTimeline);
-    NCB_METHOD(fadeOutTimeline);
-    NCB_METHOD(getPlayingTimelineInfoList);
+    // `varibleKeys` (the retail's own misspelling) is registered once, above in
+    // the properties block. It used to be registered a second time here, which
+    // ncbind tolerated but was an unintended duplicate (review R-03). The name
+    // is intentionally left misspelled to match the original surface.
 
     // Selector
     NCB_METHOD(isSelectorTarget);
@@ -307,7 +369,6 @@ NCB_REGISTER_CLASS(Player) {
     // Misc
     NCB_METHOD(getCommandList);
     NCB_METHOD(getD3DAvailable);
-    NCB_METHOD(doAlphaMaskOperation);
     NCB_METHOD(onFindMotion);
     NCB_METHOD_RAW_CALLBACK(play, &Player::playCompat, 0);
     NCB_METHOD_RAW_CALLBACK(progress, &Player::progressCompatMethod, 0);
@@ -315,6 +376,58 @@ NCB_REGISTER_CLASS(Player) {
     NCB_METHOD_RAW_CALLBACK(stop, &Player::stopCompat, 0);
     NCB_METHOD(motionList);
     NCB_METHOD(emoteEdit);
+
+    // --- members the retail Player registers and this class did not ----------
+    // The ten view-transform members below are the PLAYER-LEVEL aggregate: the
+    // retail setFlip/setZoom/setSlant/setOpacity/setVisible write one shared
+    // view transform and these read it back (the same values calcViewParam
+    // publishes as flip/opacity/visible/slant/zoom). They are not the per-layer
+    // LayerGetter values; reusing that class here would report a single layer's
+    // transform as the player's.
+    NCB_PROPERTY(flipX, getFlipX, setFlipX);
+    NCB_PROPERTY(flipY, getFlipY, setFlipY);
+    NCB_PROPERTY(zoomX, getZoomX, setZoomX);
+    NCB_PROPERTY(zoomY, getZoomY, setZoomY);
+    NCB_PROPERTY(slantX, getSlantX, setSlantX);
+    NCB_PROPERTY(slantY, getSlantY, setSlantY);
+    NCB_PROPERTY(angleDeg, getAngleDeg, setAngleDeg);
+    // angleRad must bind setAngleRad: setAngleDeg expects degrees and converts,
+    // so binding it here made `p.angleRad = x` store x as degrees (review
+    // R-01).
+    NCB_PROPERTY(angleRad, getAngleRad, setAngleRad);
+    NCB_PROPERTY(opacity, getOpacity, setOpacityValue);
+    NCB_PROPERTY(visible, getVisible, setVisibleValue);
+
+    NCB_PROPERTY_RO(bounds, getBounds);
+    NCB_PROPERTY(lastTime, getLastTime, setLastTime);
+    NCB_PROPERTY(transformOrder, getTransformOrder, setTransformOrder);
+    NCB_PROPERTY(coordinate, getCoordinate, setCoordinate);
+    NCB_PROPERTY(meshDivisionRatio, getMeshDivisionRatio, setMeshDivisionRatio);
+    // Both carry TJS_STATICMEMBER in the retail build (measured flags 0x10000),
+    // and their measured values are Motion.Player.defaultSyncActive === 1 and
+    // Motion.Player.defaultTransformOrder === [0, 3, 2, 1]. They are
+    // class-level read-only properties there.
+    RawCallback(TJS_W("defaultTransformOrder"),
+                &Player::getDefaultTransformOrderStatic, (int)0,
+                TJS_STATICMEMBER);
+    RawCallback(TJS_W("defaultSyncActive"), &Player::getDefaultSyncActiveStatic,
+                (int)0, TJS_STATICMEMBER);
+    NCB_METHOD(getLayerSetter);
+
+    // Script-assignable callbacks. The engine already dispatches them by name
+    // (PlayerFrameProgress.cpp:1030-1034 onAction/onSync,
+    // PlayerUpdateLayersInternal.h:489 onGroundCorrection); the retail
+    // registers them as methods so scripts can assign over them.
+    NCB_METHOD_RAW_CALLBACK(onAction, &Player::onActionCompat, 0);
+    NCB_METHOD_RAW_CALLBACK(onSync, &Player::onSyncCompat, 0);
+    NCB_METHOD_RAW_CALLBACK(onGroundCorrection,
+                            &Player::onGroundCorrectionCompat, 0);
+
+    // The retail's two non-D3D draw back-ends. This build has one
+    // software/GL renderer, so both forward to draw() rather than being
+    // absent: scripts that pick a back-end by name keep working.
+    NCB_METHOD_RAW_CALLBACK(drawNitro2D, &Player::drawNitro2DCompat, 0);
+    NCB_METHOD_RAW_CALLBACK(drawToIrrlicht, &Player::drawToIrrlichtCompat, 0);
 }
 
 NCB_REGISTER_SUBCLASS_DELAY(EmotePlayer) {
@@ -341,7 +454,9 @@ NCB_REGISTER_SUBCLASS_DELAY(EmotePlayer) {
     NCB_PROPERTY(loopTime, getLoopTime, setLoopTime);
     NCB_PROPERTY(processedMeshVerticesNum, getProcessedMeshVerticesNum,
                  setProcessedMeshVerticesNum);
-    NCB_PROPERTY(visible, getVisible, setVisible);
+    // `visible` is the retail Player's property (#68); EmotePlayer does not
+    // carry it (re-partition, t6). show()/hide() remain the emote-path
+    // switches.
     NCB_PROPERTY(smoothing, getSmoothing, setSmoothing);
     NCB_PROPERTY(meshDivisionRatio, getMeshDivisionRatio, setMeshDivisionRatio);
     NCB_PROPERTY(queing, getQueuing, setQueuing); // original typo preserved
@@ -361,7 +476,9 @@ NCB_REGISTER_SUBCLASS_DELAY(EmotePlayer) {
 
     // Methods
     NCB_METHOD(create);
-    NCB_METHOD(load);
+    // Re-partition (t6): `load` belongs to ResourceManager in the retail
+    // surface; system/D3DaffineSourceEmote.tjs:477 calls it on a
+    // D3DEmotePlayer, which is a different class.
     NCB_METHOD(clone);
     NCB_METHOD(serialize);
     NCB_METHOD(unserialize);
@@ -380,8 +497,9 @@ NCB_REGISTER_SUBCLASS_DELAY(EmotePlayer) {
     NCB_METHOD(getColor);
     NCB_METHOD(countVariables);
     NCB_PROPERTY_RO(variableKeys, getVariableKeys);
-    // Misspelled alias expected by system/MotionAffineSourceLayer.tjs:808.
-    NCB_PROPERTY_RO(varibleKeys, getVariableKeys);
+    // The misspelled varibleKeys belongs to the retail Player; the emote path
+    // uses the correctly-spelled name, which is what
+    // system/MotionAffineSourceLayer.tjs:766/795 reads.
     NCB_METHOD(getVariableLabelAt);
     NCB_METHOD(countVariableFrameAt);
     NCB_METHOD(getVariableFrameLabelAt);
@@ -415,7 +533,6 @@ NCB_REGISTER_SUBCLASS_DELAY(EmotePlayer) {
     NCB_METHOD(fadeOutTimeline);
     NCB_METHOD(getPlayingTimelineInfoList);
     NCB_METHOD(skip);
-    NCB_METHOD(skipToSync);
     NCB_METHOD(addPlayCallback);
     NCB_METHOD(pass);
     NCB_METHOD(progress);
@@ -428,10 +545,51 @@ NCB_REGISTER_SUBCLASS_DELAY(EmotePlayer) {
     NCB_METHOD_RAW_CALLBACK(getOuterForce, &EmotePlayer::getOuterForceCompat,
                             0);
     NCB_METHOD(setCameraOffset);
-    NCB_METHOD_RAW_CALLBACK(hitTest, &EmotePlayer::hitTestCompat, 0);
-    NCB_METHOD_RAW_CALLBACK(assign, &EmotePlayer::assignCompat, 0);
-    NCB_METHOD_RAW_CALLBACK(clear, &EmotePlayer::clearCompat, 0);
-    NCB_METHOD_RAW_CALLBACK(contains, &EmotePlayer::containsCompat, 0);
+    // Re-partition (t6): the retail EmotePlayer does NOT register assign,
+    // clear, contains, load, skipToSync, varibleKeys or visible — those belong
+    // to SeparateLayerAdaptor / Player / ResourceManager /
+    // LayerGetter+LayerSetter respectively, where they are now registered.
+    // Keeping them here would have meant a class with members its retail
+    // counterpart never had. `load`/`clear` uses in the bundled scripts are
+    // both guarded: system/MotionAffineSourceLayer.tjs:893 wraps
+    // `_player.clear` in `typeof _player.clear != "undefined"` and :894 only
+    // runs for the emote path via D3DaffineSourceEmote;
+    // system/D3DaffineSourceEmote.tjs:477 calls
+    // `_player.load` on a D3DAdaptor-backed player.
+
+    // --- members the retail EmotePlayer registers and this facade did not ----
+    // These 19 names complete the retail class (70 members + 2 constants). Each
+    // one delegates to the inner Player, which already owns the state, so no
+    // behaviour is duplicated.
+    NCB_PROPERTY_RO(bounds, getBounds);
+    NCB_PROPERTY_RO(lastTime, getLastTime);
+    NCB_PROPERTY(project, getProject, setProject);
+    NCB_PROPERTY(directEdit, getDirectEdit, setDirectEdit);
+    NCB_PROPERTY(debugPrint, getDebugPrint, setDebugPrint);
+    NCB_METHOD(frameProgress);
+    NCB_METHOD(getCameraOffset);
+    NCB_METHOD(getVariableRange);
+    NCB_METHOD(modifyRoot);
+    NCB_METHOD(setHairScale);
+    NCB_METHOD(setPartsScale);
+    NCB_METHOD(setBustScale);
+    // The seven converge* helpers carry TJS_STATICMEMBER in the retail build
+    // (measured flags 0x10000). Their parameterisation is not reversed; see
+    // EmotePlayer::convergeControlRecord for the measured arity/return.
+    RawCallback(TJS_W("convergePendControl"),
+                &EmotePlayer::convergePendControlCompat, TJS_STATICMEMBER);
+    RawCallback(TJS_W("convergeHairControl"),
+                &EmotePlayer::convergeHairControlCompat, TJS_STATICMEMBER);
+    RawCallback(TJS_W("convergePartsControl"),
+                &EmotePlayer::convergePartsControlCompat, TJS_STATICMEMBER);
+    RawCallback(TJS_W("convergeBustControl"),
+                &EmotePlayer::convergeBustControlCompat, TJS_STATICMEMBER);
+    RawCallback(TJS_W("convergeEyeControl"),
+                &EmotePlayer::convergeEyeControlCompat, TJS_STATICMEMBER);
+    RawCallback(TJS_W("convergeLoopControl"),
+                &EmotePlayer::convergeLoopControlCompat, TJS_STATICMEMBER);
+    RawCallback(TJS_W("convergeClampControl"),
+                &EmotePlayer::convergeClampControlCompat, TJS_STATICMEMBER);
 }
 
 // ============================================================
@@ -448,6 +606,12 @@ NCB_REGISTER_SUBCLASS(ResourceManager) {
     NCB_METHOD(findSource);
     NCB_METHOD(requireLayerId);
     NCB_METHOD(releaseLayerId);
+    // Retail members this class was missing (measured: ResourceManager has 14
+    // members; bufLayer is a property, the other three are methods).
+    NCB_PROPERTY_RO(bufLayer, getBufLayer);
+    NCB_METHOD(isExistMotion);
+    NCB_METHOD(findMotion);
+    NCB_METHOD(random);
     NCB_METHOD_RAW_CALLBACK(setEmotePSBDecryptSeed,
                             &ResourceManager::setEmotePSBDecryptSeed,
                             TJS_STATICMEMBER);
@@ -515,6 +679,17 @@ NCB_REGISTER_CLASS(Motion) {
     NCB_SUBCLASS(Rect, Rect);
     NCB_SUBCLASS(Quad, Quad);
     NCB_SUBCLASS(LayerGetter, LayerGetter);
+    // Motion.LayerSetter is a real subclass link in the retail build: the class
+    // itself is registered at top level and Motion.LayerSetter resolves to it
+    // (measured typeof Motion.LayerSetter === "Object").
+    NCB_SUBCLASS(LayerSetter, LayerSetter);
+
+    // Motion.doAlphaMaskOperation carries TJS_STATICMEMBER (measured flags
+    // 0x10000) and the retail runtime rejects a direct call with "system
+    // error", i.e. it is only valid on a concrete render path. Keep the name
+    // registered with the same class-level flag.
+    RawCallback(TJS_W("doAlphaMaskOperation"),
+                &Player::doAlphaMaskOperationStatic, TJS_STATICMEMBER);
 
     // Layer types
     Variant(TJS_W("LayerTypeObj"), (tjs_int)LayerTypeObj);

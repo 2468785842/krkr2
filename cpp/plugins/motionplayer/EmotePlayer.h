@@ -1,5 +1,4 @@
 //
-// Created by LiDon on 2025/9/15.
 // Aligned to libkrkr2.so D3DEmotePlayer architecture:
 // D3DEmotePlayerNativeInstance(24b) → EmoteObject(40b) → Player(1496b)
 // EmotePlayer is a thin shell that delegates all animation logic to an owned
@@ -9,6 +8,7 @@
 
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <spdlog/spdlog.h>
 #include "tjs.h"
 #include "Player.h"
@@ -270,6 +270,83 @@ namespace motion {
         Player &getPlayer() { return _player; }
         const Player &getPlayer() const { return _player; }
 
+        // --- members the retail EmotePlayer registers but this facade did not
+        // --- The retail class registers these 19 names besides the ones above
+        // (out/re-vol1/emote_surface.md, EmotePlayer section). Each one is a
+        // straight delegation to the inner Player, which already implements the
+        // underlying state, so no behaviour is invented here.
+        tTJSVariant getBounds() const;
+        double getLastTime() const;
+        // `project` is the loaded project metadata; the emote path keeps it on
+        // the inner Player's project variant.
+        tTJSVariant getProject() const { return _player.getProject(); }
+        void setProject(tTJSVariant v) { _player.setProject(v); }
+        // `directEdit`/`debugPrint` are flags on the inner Player.
+        bool getDirectEdit() const { return _player.getDirectEdit(); }
+        void setDirectEdit(bool v) { _player.setDirectEdit(v); }
+        bool getDebugPrint() const { return _debugPrint; }
+        void setDebugPrint(bool v) { _debugPrint = v; }
+        void frameProgress(double dt) { _player.frameProgress(dt); }
+        tTJSVariant getCameraOffset() { return _player.getCameraOffset(); }
+        tTJSVariant getVariableRange(ttstr label) {
+            return _player.getVariableRange(label);
+        }
+        void modifyRoot(tTJSVariant data) { _player.modifyRoot(data); }
+        // converge*Control(threshold) — the retail registers seven static
+        // helpers (flags 0x10000). Measured arity/return against the retail
+        // runtime: convergeLoopControl(1) and convergeClampControl(1) return
+        // void, while convergePendControl(1)/("x") raise "system error", so the
+        // seven names do NOT share one signature. They are spring/damper
+        // convergence setters for the pendulum/hair/parts/bust/eye/loop/clamp
+        // controllers that motion::detail::EmotePhysics already integrates.
+        void convergePendControl(tTJSVariant value);
+        void convergeHairControl(tTJSVariant value);
+        void convergePartsControl(tTJSVariant value);
+        void convergeBustControl(tTJSVariant value);
+        void convergeEyeControl(tTJSVariant value);
+        void convergeLoopControl(tTJSVariant value);
+        void convergeClampControl(tTJSVariant value);
+
+        // RawCallback wrappers: the retail registers the seven converge*
+        // helpers as class-level members (flags 0x10000), so they are
+        // dispatched without an objthis and cannot go through ncbind's method
+        // binding.
+        static tjs_error convergePendControlCompat(tTJSVariant *result,
+                                                   tjs_int numparams,
+                                                   tTJSVariant **param,
+                                                   iTJSDispatch2 *objthis);
+        static tjs_error convergeHairControlCompat(tTJSVariant *result,
+                                                   tjs_int numparams,
+                                                   tTJSVariant **param,
+                                                   iTJSDispatch2 *objthis);
+        static tjs_error convergePartsControlCompat(tTJSVariant *result,
+                                                    tjs_int numparams,
+                                                    tTJSVariant **param,
+                                                    iTJSDispatch2 *objthis);
+        static tjs_error convergeBustControlCompat(tTJSVariant *result,
+                                                   tjs_int numparams,
+                                                   tTJSVariant **param,
+                                                   iTJSDispatch2 *objthis);
+        static tjs_error convergeEyeControlCompat(tTJSVariant *result,
+                                                  tjs_int numparams,
+                                                  tTJSVariant **param,
+                                                  iTJSDispatch2 *objthis);
+        static tjs_error convergeLoopControlCompat(tTJSVariant *result,
+                                                   tjs_int numparams,
+                                                   tTJSVariant **param,
+                                                   iTJSDispatch2 *objthis);
+        static tjs_error convergeClampControlCompat(tTJSVariant *result,
+                                                    tjs_int numparams,
+                                                    tTJSVariant **param,
+                                                    iTJSDispatch2 *objthis);
+
+    private:
+        // Records one converge* parameter and logs that the retail
+        // parameterisation is not reversed yet.
+        void convergeControlRecord(const char *target, tTJSVariant value);
+        std::unordered_map<std::string, double> _convergeValues;
+
+    public:
     private:
         // Aligned to libkrkr2.so: EmoteObject(40b) owns ResourceManager +
         // Player(1496b). All animation logic delegates to this Player instance.
@@ -294,6 +371,7 @@ namespace motion {
         bool _opengl = false;
         bool _visible = true;
         bool _playCallback = false;
+        bool _debugPrint = false;
         // 参考 sdl3 isSelfClear：motionKey/single-cache 时 draw 前 clear
         // mode.
         bool _isSelfClear = true;

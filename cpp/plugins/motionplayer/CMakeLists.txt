@@ -33,6 +33,8 @@ target_sources(${PROJECT_NAME}
         BlinkControl.cpp
         PhysicsControl.cpp
         BezierPatch.cpp
+        BezierPatchTjs.cpp
+        LayerSetter.cpp
         NodeTree.cpp
         MotionNodeBridge.cpp
         MotionTraceWeb.cpp

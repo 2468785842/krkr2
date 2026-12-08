@@ -287,7 +287,12 @@ _player.playTimeline(name, 3);
 _player.setTimelineBlendRatio(name, ratio, time * 60 / 1000, easing);
 ```
 
-> ⚠️ **歧义：** 脚本把 **秒** 转为 **帧时间**（`* 60/1000`）传给 blend；C++ `setTimelineBlendRatio` NCB 只注册 `(label, ratio)` 两参数。**额外 time/easing 是否生效取决于 `setTimelineBlendRatio` 的 Compat 实现完整度**（实现中部分走 Player 内部 animator）。以 NEKOPARA 目视为准。
+> ⚠️ **已实测确认（2026-12-08）：** 脚本把 **秒** 转成 **帧时间**（`* 60/1000`）后传 4 个参数，
+> 而 C++ `setTimelineBlendRatio` 的 NCB 只注册 `(label, ratio)`。`ncbind` 只校验**参数下限**
+> （`_numparams < ArgsCount` 才报 `TJS_E_BADPARAMCOUNT`），**多传的 `time`/`easing` 被静默丢弃**，
+> 不抛错。原版会按 `time` 平滑过渡，本仓库是瞬时跳变。
+> 影响范围：本作实测调用点 `time` 恒为 0，因此该检查点**无可观测差异**；但脚本若传非零 `time`
+> 就是真实行为差异。详见 note §13.2。
 
 #### 播放循环
 
@@ -422,6 +427,9 @@ player.play(elm.motion, Motion.PlayFlagForce);
 player.progress(interval_ms);
 player.draw(separateLayerAdaptor);
 ```
+
+> ⚠️ **`onAction`/`onSync`/`onGroundCorrection` 当前只记日志、不回调脚本**：名字已注册且赋值不会报错，
+> 但引擎不会在对应时机调用它。需要这些回调生效时要先接真实分派（见 §7.3）。
 
 ### 4.4 Timeline 与 emo 标签（游戏层）
 
@@ -578,20 +586,32 @@ Player::draw → renderToLayer / renderToSeparateLayerAdaptor / renderToD3DAdapt
 | MultiCache 主 PSB 选择 | 按 metadata `chara`+`motion` 非空选 primary；顺序依赖缓存迭代 |
 | 历史文档中的「卡死 = 子 Player 全量 updateLayers」 | **已作废**（未证实）；见 `MOTIONPLAYER_PROGRESS.md` §0 |
 
-### 7.3 KrKr2 实现完整度（2026-05-28）
+### 7.3 KrKr2 实现完整度（2026-12-08 修订）
+
+> 2026-12-08 以 NEKOPARA Vol.1 原版 `emoteplayer.dll` 做 oracle 逐项对拍后修订。
+> 展开的缺陷清单、证据与"为什么本轮不修"见
+> `.agents/notes/proposed/game-compat/2026-12-06-nekopara-motion-runtime.md` §13。
 
 | 区域 | 状态 |
 |------|------|
 | 插件注册 / ResourceManager load | ✅ 基本可用 |
 | EmotePlayer play MultiCache / pass() | ✅ 已修复（PLAN §11） |
-| EmotePlayer progress | `progressMsLike` → `updateLayersEmoteLike_sdl3`；与 sdl3 **架构不同**，对齐度需单独验收 |
-| `Motion.Player` progress | `progressCompatMethod` 含 `isEmoteLikeMotion` 分支（与 EmotePlayer 链不同） |
+| TJS 注册面（类/成员/常量） | ✅ 与原版差集已收敛（缺失=4 且均为解析器假阳性；错挂=0） |
+| EmotePlayer progress | `progressMsLike` → `updateLayersEmoteLike_sdl3`；与 sdl3 **架构不同** |
+| `Motion.Player` progress | `progressCompatMethod`。**注意**：早前记载的"`isEmoteLikeMotion` 分支"是被证伪的说法，不要再当作设计依据 |
 | 渲染 draw / visible / stencil | ⏳ 部分；可能出现 `draw=n` |
-| Timeline blend / eyeControl | ⏳ 进行中（sdl3 `updateEyeControl` 未完整移植） |
+| Timeline blend | 混合比可设；**`setTimelineBlendRatio` 只注册 2 参**，脚本传的 `time`/`easing` 被静默丢弃（见 §7.1） |
+| eyeControl / 眨眼 | ✅ emote 分支已推进控制器桶并同步眨眼（commit `5445302`） |
+| 立绘子层统计（`getLayerGetterList`） | ⏳ 已注册，运行期读回未测量 |
 | MTN 全量 Motion | ⏳ Phase 2 |
 | initPhysics / wind / hit | ⏳ P2 |
-| D3DEmoteModule / D3D 路径 | stub；KrKr2 用 OpenGL |
+| D3DEmoteModule / D3D 路径 | stub；KrKr2 用 OpenGL。**注意**：本作两条 E-mote 路径（`D3DEmotePlayer` 属 `drawdeviceD3DZ.dll`，`EmotePlayer` 属 `emoteplayer.dll`），对比原版行为须走非 D3D 路径 |
 | `Motion.getD3DAvailable()` | KrKr2 **恒 true**（表示 GPU 路径可用，非真 D3D） |
+
+**已注册但行为不等价**——"注册存在"不等于"行为等价"，逐条见 note §13.2：
+`BezierPatch.calcBezierPatchList`（返回全 0）、`ObjSource.drawLayer`（空操作）、
+`ResourceManager.bufLayer`（返回模块而非 Layer）、`converge*Control`（5/7 恒 `TJS_E_INVALIDPARAM`）、
+`drawNitro2D`/`drawToIrrlicht`（都转发 `draw()`）、`onAction`/`onSync`（仅记日志，不回调脚本）。
 
 **验证建议：**
 

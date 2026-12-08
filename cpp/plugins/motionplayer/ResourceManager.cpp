@@ -1,6 +1,4 @@
 //
-// Created by LiDon on 2025/9/15.
-//
 
 #include <vector>
 
@@ -12,6 +10,7 @@
 
 #include "RuntimeSupport.h"
 #include "StorageIntf.h"
+#include "ScriptMgnIntf.h"
 
 #include "log/TVPLog.h"
 
@@ -260,6 +259,55 @@ tTJSVariant motion::ResourceManager::findLoadedModule(ttstr path) const {
 
 tTJSVariant motion::ResourceManager::findSource(ttstr path) const {
     return findLoadedModule(path);
+}
+
+// --- members the retail ResourceManager registers and this class did not -----
+
+tTJSVariant motion::ResourceManager::getBufLayer() const {
+    // The retail bufLayer is the decode buffer layer the cache fills while
+    // loading. This class keeps the loaded modules but no buffer layer object,
+    // so report the last loaded module instead of inventing a Layer.
+    return getLastLoadedModule();
+}
+
+bool motion::ResourceManager::isExistMotion(ttstr name) const {
+    // Cache probe over the same table loadSource fills; the retail returns a
+    // bool for exactly this question.
+    return findLoadedModule(name).Type() == tvtObject;
+}
+
+tTJSVariant motion::ResourceManager::findMotion(ttstr name) const {
+    return findLoadedModule(name);
+}
+
+double motion::ResourceManager::random() const {
+    // Same [0,1) generator the Player facade exposes (player+992
+    // Math.RandomGenerator). Created through TJS so the sequence matches a
+    // script-side Math.RandomGenerator rather than a private PRNG.
+    static tTJSVariant generator;
+    if(generator.Type() != tvtObject) {
+        tTJSVariant created;
+        try {
+            TVPExecuteExpression(TJS_W("new Math.RandomGenerator()"), &created);
+        } catch(...) {
+            return 0.0;
+        }
+        if(created.Type() != tvtObject) {
+            return 0.0;
+        }
+        generator = created;
+    }
+    iTJSDispatch2 *obj = generator.AsObjectNoAddRef();
+    if(!obj) {
+        return 0.0;
+    }
+    tTJSVariant out;
+    static tjs_uint32 hint = 0;
+    if(TJS_FAILED(
+           obj->FuncCall(0, TJS_W("random"), &hint, &out, 0, nullptr, obj))) {
+        return 0.0;
+    }
+    return static_cast<double>(out);
 }
 
 std::size_t motion::ResourceManager::uniqueCachedModuleCount() const {

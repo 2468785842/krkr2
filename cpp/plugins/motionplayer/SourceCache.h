@@ -115,14 +115,45 @@ namespace motion {
 
         const ttstr &key() const { return _key; }
         const ttstr &src() const { return _src; }
+        const ttstr &sourceName() const { return _src; }
         tjs_int blendMode() const { return _blendMode; }
         tTJSVariant color() const { return _color; }
 
+        // The retail Motion.ObjSource registers originX/originY/width/height/
+        // clip/drawLayer on top of the constructor. Measured on a fresh
+        // instance (out/impl-vol1/probe_surface7.jsonl):
+        //   originX 16, originY 16, width 32, height 32,
+        //   typeof clip === "void",  typeof drawLayer === "Object",
+        // and typeof originX/width is Integer, so they are ints, not reals.
+        // The four numbers describe a 32x32 box centred by a 16px origin.
+        void setOriginX(double v) { _originX = toInt(v); }
+        tjs_int getOriginX() const { return _originX; }
+        void setOriginY(double v) { _originY = toInt(v); }
+        tjs_int getOriginY() const { return _originY; }
+        void setWidth(double v) { _width = toInt(v); }
+        tjs_int getWidth() const { return _width; }
+        void setHeight(double v) { _height = toInt(v); }
+        tjs_int getHeight() const { return _height; }
+        void setClip(tTJSVariant v) { _clip = std::move(v); }
+        tTJSVariant getClip() const { return _clip; }
+        // drawLayer(dest) blits this source's layer content into the given
+        // target. The retail implementation forwards to the adaptor's copy
+        // path; the local equivalent forwards to the target's own copy member
+        // so the entry point exists without inventing a second blit.
+        void drawLayer(tTJSVariant target);
+
     private:
+        static tjs_int toInt(double v) { return static_cast<tjs_int>(v); }
+
         ttstr _key;
         ttstr _src;
         tjs_int _blendMode = 0;
         tTJSVariant _color;
+        tjs_int _originX = 16;
+        tjs_int _originY = 16;
+        tjs_int _width = 32;
+        tjs_int _height = 32;
+        tTJSVariant _clip;
     };
 
     // Aligned to libkrkr2.so Motion.Point (0x690FBC)
@@ -208,6 +239,14 @@ namespace motion {
         void setShape(tTJSVariant v) { _shape = v; }
         void setMotion(tTJSVariant v) { _motion = v; }
         void setParticle(tTJSVariant v) { _particle = v; }
+        // The retail LayerGetter also exposes `coord` (the node's coordinate
+        // mode) and `src` (the layer's current source name). Both fault with
+        // access violation 0x4d8 / 0x458 on a bare instance because the retail
+        // getter reads them straight off its node pointer, so the value domain
+        // is taken from MotionNode: coordinateMode (node+24) and the active
+        // frame source string.
+        void setCoord(int v) { _coord = v; }
+        void setSrc(ttstr v) { _src = std::move(v); }
 
         int getType() const { return _type; }
         ttstr getLabel() const { return _label; }
@@ -236,6 +275,8 @@ namespace motion {
         tTJSVariant getShape() const { return _shape; }
         tTJSVariant getMotion() const { return _motion; }
         tTJSVariant getParticle() const { return _particle; }
+        int getCoord() const { return _coord; }
+        ttstr getSrc() const { return _src; }
 
     private:
         int _type = 0;
@@ -255,6 +296,8 @@ namespace motion {
         tTJSVariant _shape;
         tTJSVariant _motion;
         tTJSVariant _particle;
+        int _coord = 0;
+        ttstr _src;
     };
 
 } // namespace motion
