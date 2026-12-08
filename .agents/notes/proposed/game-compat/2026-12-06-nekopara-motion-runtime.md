@@ -462,3 +462,60 @@ python tools/reference-exe/frida/run.py \
 | バニラ | `kids179 / visKids36 / visImg36` | **同** |
 
 ⇒ R-01..R-04/R-08 只动 TJS 面（getter/setter 单位、注册去重、getter 填值、探测口径），**未动渲染行为**。
+
+---
+
+# Tracy 剖析（2026-12-08）
+
+回答「每帧时间到底花在哪个函数」。采集口径：RelWithDebInfo + 软件渲染 + 无头虚拟时钟，
+最小可跑插桩见 [`docs/guides/building.md`](../../../../docs/guides/building.md#性能剖析tracy-可选构建)。
+
+## 14. 采集条件
+
+| 项 | 值 |
+|---|---|
+| 构建 | `out/windows/tracy`（`Windows Tracy Config`，RelWithDebInfo，`KRKR2_ENABLE_TRACY=ON`） |
+| 场景 | NEKOPARA Vol.0 正篇首场景（ショコラ + バニラ 双 E-mote 立绘，1280×720，截图确认） |
+| 驱动 | 无头协议，seed 0，240 帧预热 + 1800 帧稳态 |
+| 采样 | `tracy-capture -s 150`，90.8 s / 2040 `engine.frame` / 3320 `draw` / 97 631 次 blit / 217 222 zones |
+| 产物 | `out/tracy/{mp.tracy,mp-total.csv,mp-self.csv}`（`out/` 忽略） |
+| 交叉校验 | `KRKR2_MOTION_PROFILE=1`：progress 6.09 ms/帧、draw 25.64~28.69 ms/帧 |
+
+Tracy 与插件自带计数器一致（progress 5.57 vs 6.09、draw 26.2 vs 25.6~28.7 ms/帧），口径互证通过。
+
+## 15. 每帧去向（2040 帧，括号内为 self time）
+
+| zone | 总时间 | 占比 | 次数 | 每次 |
+|---|---:|---:|---:|---:|
+| `engine.frame` | 88.76 s | 97%（= 全帧） | 2040 | **43.5 ms** |
+| `motion.draw` | 53.53 s | 58.5%（self 4.3 ms） | 3320 | 16.1 ms |
+| `tvp.AffineBlt` | 41.53 s | 45.4%（self 2.51 s） | 97 631 | 0.43 ms |
+| `tvp.OperateTriangles` | 39.02 s | **42.7%**（self 同理） | 97 631 | **0.40 ms** |
+| `motion.progress` | 11.36 s | 12.4% | 3320 | 3.42 ms |
+| `render.items.prepare` | 2.02 s | 2.2% | 3320 | 0.61 ms |
+| `render.cmd.build` | 2.95 s | 3.2% | 3320 | 0.89 ms |
+| `motion.draw.sla`（self） | 7.11 s | 7.8% | 3320 | 2.14 ms |
+
+## 16. 结论
+
+1. **慢在引擎的软件栅格化，不在插件算法。** `tvp.OperateTriangles` 占全帧 42.7%，
+   占每次 draw 的 73%（11.75 / 16.1 ms）；`tvp.AffineBlt` 只是它的壳（self 仅 0.026 ms/次）。
+   即：插件把 29.4 个贴片交给 TVP，每片 0.40 ms 的 alpha 混合像素成本才是主项。
+2. **插件自身按 draw 分摊约 7 ms**：SLA 本体 2.14、`render.cmd.build` 0.89、
+   `render.items.prepare` 0.61、`motion.draw` 壳 0.001。
+3. **每帧结构**：draw 26.2 ms（1.63 次/帧）+ progress 5.6 ms + 引擎其余（脚本/合成/present）11.7 ms
+   ≈ 43.5 ms → 23 fps。引擎自身 26% 的 self time 尚未细分，是下一个可查点。
+4. **成本与贴片数/面积线性**：0.40 ms/片 × 29.4 片，max 单片 49 ms（大面积贴片）。
+   想提速只能减少贴片数、缩小 clip 或降低每像素成本，与 CPU 端求值无关。
+5. 该场景走 **SLA/accurate 路径**：`render.cmd.execute` 与 `motion.draw.canvas` **零命中**。
+   下一轮 zone 应加在 `renderAccurateSlaLike_0x6C9CA8`（`PlayerRenderTargets.cpp:805`）与
+   `ensureReusableLayerObject`（`PlayerRenderInternal.cpp:307`），才谈得上分工 SLA 那 2.14 ms/次。
+
+## 17. 顺带发现（未改，需另判）
+
+- `tools/game-smoke/games/nekopara-vol0/steps.json` 的 `opening-room` 期望哈希
+  `563a04d2…` 与当前 HEAD 实测 `8a8e508f…` 不符（run_game 与 run_steps 均复现）。
+  截图证明画面确实是正篇场景，故判为**期望值过期**，不是渲染回归；本轮未修改该期望值。
+- 同一步骤的 `text` 恒报 `start.ks:18`（KAGEnvPlayer 位置字段不随编译剧本推进），
+  不能拿它当本作进度判据；这一点与 §8.7「用 `player.cur`」的旧结论冲突，尚未定论。
+
