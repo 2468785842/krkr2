@@ -48,12 +48,12 @@ jobs:
           prefetch_gnu_tools: 'true'
       - name: Configure and build ordinary application for testing
         run: |
-          cmake --preset 'Linux Release Config' -DBUILD_TOOLS=OFF -DKRKR2_ENABLE_SCRIPT_SMOKE=ON \
+          cmake --preset 'linux-release' -DBUILD_TOOLS=OFF -DKRKR2_ENABLE_SCRIPT_SMOKE=ON \
             -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
             -DVCPKG_INSTALLED_DIR="$PWD/out/native-sdk" \
             -DVCPKG_OVERLAY_TRIPLETS="$PWD/out/triplets" \
             -DVCPKG_INSTALL_OPTIONS=--clean-after-build
-          cmake --build --preset 'Linux Release Build' --parallel 2
+          cmake --build --preset 'linux-release' --parallel 2
       - name: Run unit and script contracts
         run: |
           ctest --test-dir out/linux/release -N
@@ -91,9 +91,9 @@ jobs:
       - name: Configure and build independent Release application for testing
         shell: pwsh
         run: |
-          cmake --preset 'Windows Release Config' -DBUILD_TOOLS=OFF -DKRKR2_ENABLE_SCRIPT_SMOKE=ON "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_OVERLAY_TRIPLETS=$env:GITHUB_WORKSPACE/out/triplets" -DVCPKG_INSTALL_OPTIONS=--clean-after-build
+          cmake --preset 'windows-release' -DBUILD_TOOLS=OFF -DKRKR2_ENABLE_SCRIPT_SMOKE=ON "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_OVERLAY_TRIPLETS=$env:GITHUB_WORKSPACE/out/triplets" -DVCPKG_INSTALL_OPTIONS=--clean-after-build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build --preset 'Windows Release Build' --parallel 4
+          cmake --build --preset 'windows-release' --parallel 4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run unit and script contracts
         shell: pwsh
@@ -142,13 +142,13 @@ jobs:
           nuget_api_key: ${{ secrets.NUGET_API_KEY }}
       - name: Configure and build ordinary application for testing
         run: |
-          cmake --preset 'MacOS Release Config' -DBUILD_TOOLS=OFF -DKRKR2_ENABLE_SCRIPT_SMOKE=ON \
+          cmake --preset 'macos-release' -DBUILD_TOOLS=OFF -DKRKR2_ENABLE_SCRIPT_SMOKE=ON \
             -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
             -DVCPKG_TARGET_TRIPLET=arm64-osx \
             -DVCPKG_INSTALLED_DIR="$PWD/out/native-sdk" \
             -DVCPKG_OVERLAY_TRIPLETS="$PWD/out/triplets" \
             -DVCPKG_INSTALL_OPTIONS=--clean-after-build
-          cmake --build --preset 'MacOS Release Build' --parallel 2
+          cmake --build --preset 'macos-release' --parallel 2
       - name: Run unit and script contracts
         run: |
           ctest --test-dir out/macos/release -N

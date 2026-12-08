@@ -76,8 +76,8 @@ KrKr2 是 C++17 的跨平台吉里吉里运行环境。项目概览见[中文 RE
 完整准备及 Linux/macOS/Android 命令见 [构建与验证](docs/guides/building.md)。Windows 示例：
 
 ```sh
-cmake --preset "Windows Debug Config" -DENABLE_TESTS=ON
-cmake --build --preset "Windows Debug Build"
+cmake --preset "windows-debug" -DENABLE_TESTS=ON
+cmake --build --preset "windows-debug"
 ctest --test-dir out/windows/debug -N
 ctest --test-dir out/windows/debug --output-on-failure --no-tests=error
 ```

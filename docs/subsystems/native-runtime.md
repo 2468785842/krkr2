@@ -12,8 +12,8 @@ pkg-config，以及 Linux X11/Wayland、GTK3 的系统开发依赖。可执行�
 保持 manifest 安装开启，由仓库 overlay 构建 FFmpeg 开发库等依赖。
 
 ```sh
-cmake --preset "Linux Release Config"
-cmake --build --preset "Linux Release Build" --parallel 2
+cmake --preset "linux-release"
+cmake --build --preset "linux-release" --parallel 2
 out/linux/release/bin/krkr2/krkr2 --game /path/to/game
 ```
 

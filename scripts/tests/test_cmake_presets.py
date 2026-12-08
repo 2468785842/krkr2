@@ -12,7 +12,7 @@ class DesktopPresetTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         output = root / 'out/preset-regression'
         output.mkdir(parents=True, exist_ok=True)
-        target = {'Windows': 'Windows', 'Linux': 'Linux', 'Darwin': 'MacOS'}.get(platform.system())
+        target = {'Windows': 'windows', 'Linux': 'linux', 'Darwin': 'macos'}.get(platform.system())
         if target is None:
             self.skipTest('Only supported desktop hosts have application presets')
         with tempfile.TemporaryDirectory(dir=output) as directory:
@@ -25,11 +25,11 @@ class DesktopPresetTest(unittest.TestCase):
                 encoding='utf-8')
             for build_type in ('Debug', 'Release'):
                 with self.subTest(build_type=build_type):
-                    command = ['cmake', '--preset', f'{target} {build_type} Config']
+                    command = ['cmake', '--preset', f'{target}-{build_type.lower()}']
                     seeded = subprocess.run(command + ['-DVCPKG_MANIFEST_INSTALL=OFF'],
                                             cwd=project, capture_output=True, text=True, timeout=30)
                     self.assertEqual(seeded.returncode, 0, seeded.stdout + seeded.stderr)
-                    state = project / 'out' / target.lower() / build_type.lower() / 'install-state.txt'
+                    state = project / 'out' / target / build_type.lower() / 'install-state.txt'
                     self.assertEqual(state.read_text(), 'OFF')
                     result = subprocess.run(command, cwd=project, capture_output=True,
                                             text=True, timeout=30)

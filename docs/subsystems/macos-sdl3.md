@@ -12,8 +12,8 @@ Cocoa 不提供原生软件窗口表面，因此不能沿用 X11 的 `software` 
 默认使用本机架构 triplet，交叉编译和 universal bundle 尚未验收。
 
 ```sh
-cmake --preset "MacOS Debug Config" -DBUILD_TOOLS=OFF -DKRKR2_ENABLE_SCRIPT_SMOKE=ON
-cmake --build --preset "MacOS Debug Build" --parallel 8
+cmake --preset "macos-debug" -DBUILD_TOOLS=OFF -DKRKR2_ENABLE_SCRIPT_SMOKE=ON
+cmake --build --preset "macos-debug" --parallel 8
 ctest --test-dir out/macos/debug -N
 ctest --test-dir out/macos/debug --output-on-failure --no-tests=error
 out/macos/debug/bin/krkr2/krkr2.app/Contents/MacOS/krkr2 --game /path/to/game/data.xp3
@@ -21,7 +21,7 @@ out/macos/debug/bin/krkr2/krkr2.app/Contents/MacOS/krkr2 --game /path/to/game/da
 
 支持目录或 XP3 的 CLI 入口，与其他桌面平台相同；直接双击 `.app` 不会打开游戏选择器。
 `--help` 和 `--list-settings` 可在无窗口环境使用。
-Release 使用 `MacOS Release Config/Build`，产物位于 `out/macos/release/bin/krkr2/krkr2.app`。
+Release 使用 `macos-release`，产物位于 `out/macos/release/bin/krkr2/krkr2.app`。
 `package_native_runtime.py` 支持生成保留 `.app` 布局、资源和第三方许可的 macOS ZIP；
 没有签名、公证或安装器流程。
 
@@ -43,7 +43,7 @@ FFmpeg overlay 在 macOS 禁止 XCB 自动探测，防止偶然链接 Homebrew �
 
 ## 验证范围
 
-CI 覆盖范围：`tests.yml` 的 `macos` job（`macos-15`，arm64）配置 `MacOS Release Config`
+CI 覆盖范围：`tests.yml` 的 `macos` job（`macos-15`，arm64）配置 `macos-release`
 构建普通应用，运行 CTest 与 `cli_smoke.py`；
 `build-macos.yml` 的 `macos` job 只构建并用 `package_native_runtime.py` 打包 ZIP 上传。
 该 job 由 `macos.yml`（`format-check` → `test` → `build`）调用，也可用 `gh workflow run macos.yml` 手动分发。

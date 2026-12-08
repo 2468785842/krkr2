@@ -17,7 +17,7 @@ vcpkg 基线与 overlay 已记录在配置文件中，不为修复局部问题�
 Linux Release 构建的系统依赖、FFmpeg 安装和实际运行验收见
 [桌面运行时](../subsystems/native-runtime.md)。
 根开关为 `KRKR2_BUILD_APP`、`ENABLE_TESTS`、`BUILD_TOOLS`，默认均开启。CMake 在 `project()` 前按开关选择 vcpkg 的 foundation/engine/tests/tools/imageops 等 features；关闭测试不会再因根直接依赖而安装 Catch2。默认 full 测试仍依赖完整引擎；strings 范围可独立构建。
-选择目标可用 `cmake --build --preset "Windows Debug Build" --target xp3`；仅选择目标不会缩小根配置范围。
+选择目标可用 `cmake --build --preset "windows-debug" --target xp3`；仅选择目标不会缩小根配置范围。
 
 检出 `external/Ciallang` 子模块后，桌面构建会把 Ciallang 与 TJS2 一起编入同一二进制
 （`KRKR2_ENABLE_CIALLLANG`，桌面默认 ON、Android 默认 OFF），运行时用
@@ -31,12 +31,12 @@ Linux Release 构建的系统依赖、FFmpeg 安装和实际运行验收见
 只选择 nlohmann-json/Catch2 依赖。完整命令见
 [宿主资源与 JSON 配置](../subsystems/host-resources.md#独立验证)。
 
-Windows 应用使用 `Windows Debug Config/Build` 或 `Windows Release Config/Build`；
+Windows 应用使用 `windows-debug` 或 `windows-release`；
 原生交互、真实游戏验收和打包见[Windows 桌面宿主](../subsystems/windows-sdl3.md)。
 仅保留这一套应用预设，不再提供带 SDL3 名称的平行预设。
 
 标准预设显式设置 `VCPKG_MANIFEST_INSTALL=ON`，覆盖旧构建目录里缓存的 `OFF`。
-因此直接重新运行 `cmake --preset "Windows Debug Config"` 即会按当前 manifest 补齐新增依赖。
+因此直接重新运行 `cmake --preset "windows-debug"` 即会按当前 manifest 补齐新增依赖。
 显式传入 `-DVCPKG_MANIFEST_INSTALL=OFF` 仍可用于已准备好 SDK 的特殊验证，
 此时新增的 nlohmann-json 等不会自动安装，缺包不能靠设置查找路径代替安装。
 
@@ -72,7 +72,7 @@ Android 的 Gradle、SDK 与 ABI 命令见 [Android SDL3 宿主](../subsystems/a
 
 ## 独立字符串测试与可选能力
 
-Windows 还提供 `Windows XP3 Config/Build`、`Windows Strings Config/Build`、`Windows Lean Debug Config/Build` 三组预设。Lean 构建应用但关闭工具、测试和 PSD；依赖 PSD 的游戏应使用默认完整预设或重新开启 PSD。新预设名称和 JSON 已由 `cmake --list-presets` 核对，Lean 的全新依赖安装尚未实测。
+Windows 还提供 `windows-xp3`、`windows-strings`、`windows-lean-debug` 三组预设。Lean 构建应用但关闭工具、测试和 PSD；依赖 PSD 的游戏应使用默认完整预设或重新开启 PSD。新预设名称和 JSON 已由 `cmake --list-presets` 核对，Lean 的全新依赖安装尚未实测。
 
 ```sh
 cmake -S . -B out/windows/strings -G Ninja -DWINDOWS=ON -DVCPKG_TARGET_TRIPLET=x64-windows-static-md -DCMAKE_BUILD_TYPE=Debug -DKRKR2_BUILD_APP=OFF -DBUILD_TOOLS=OFF -DENABLE_TESTS=ON -DKRKR2_TEST_SCOPE=strings

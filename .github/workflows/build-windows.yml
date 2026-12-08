@@ -25,9 +25,9 @@ jobs:
       - name: Configure and build independent Release application
         shell: pwsh
         run: |
-          cmake --preset 'Windows Release Config' -DBUILD_TOOLS=OFF "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_OVERLAY_TRIPLETS=$env:GITHUB_WORKSPACE/out/triplets" -DVCPKG_INSTALL_OPTIONS=--clean-after-build
+          cmake --preset 'windows-release' -DBUILD_TOOLS=OFF "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_OVERLAY_TRIPLETS=$env:GITHUB_WORKSPACE/out/triplets" -DVCPKG_INSTALL_OPTIONS=--clean-after-build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build --preset 'Windows Release Build' --parallel 4
+          cmake --build --preset 'windows-release' --parallel 4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Package audited Release runtime
         shell: pwsh

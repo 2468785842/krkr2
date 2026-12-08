@@ -60,8 +60,8 @@ SDL3 固定使用软件渲染，命令行显式指定其他渲染器会被拒绝
 ## Linux SDL3 游戏宿主
 
 ```sh
-cmake --preset "Linux Release Config"
-cmake --build --preset "Linux Release Build" --parallel 2
+cmake --preset "linux-release"
+cmake --build --preset "linux-release" --parallel 2
 out/linux/release/bin/krkr2/krkr2 --game /path/to/game
 ```
 

@@ -34,7 +34,7 @@
 在仓库根目录：
 
 ```bash
-cmake --preset="MacOS Debug Config"
+cmake --preset="macos-debug"
 cmake --build out/macos/debug --target krkr2 motionplayer-dll
 ```
 

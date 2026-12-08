@@ -7,7 +7,7 @@
   },
   "configurePresets": [
     {
-      "name": "Windows Config",
+      "name": "windows-base",
       "generator": "Ninja",
       "hidden": true,
       "cacheVariables": {
@@ -34,24 +34,24 @@
       }
     },
     {
-      "name": "Windows Debug Config",
-      "inherits": "Windows Config",
+      "name": "windows-debug",
+      "inherits": "windows-base",
       "binaryDir": "${sourceDir}/out/windows/debug",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug"
       }
     },
     {
-      "name": "Windows Release Config",
-      "inherits": "Windows Config",
+      "name": "windows-release",
+      "inherits": "windows-base",
       "binaryDir": "${sourceDir}/out/windows/release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"
       }
     },
     {
-      "name": "Windows XP3 Config",
-      "inherits": "Windows Debug Config",
+      "name": "windows-xp3",
+      "inherits": "windows-debug",
       "binaryDir": "${sourceDir}/out/windows/xp3",
       "cacheVariables": {
         "KRKR2_BUILD_APP": false,
@@ -60,8 +60,8 @@
       }
     },
     {
-      "name": "Windows Strings Config",
-      "inherits": "Windows Debug Config",
+      "name": "windows-strings",
+      "inherits": "windows-debug",
       "binaryDir": "${sourceDir}/out/windows/strings",
       "cacheVariables": {
         "KRKR2_BUILD_APP": false,
@@ -71,8 +71,8 @@
       }
     },
     {
-      "name": "Windows Lean Debug Config",
-      "inherits": "Windows Debug Config",
+      "name": "windows-lean-debug",
+      "inherits": "windows-debug",
       "binaryDir": "${sourceDir}/out/windows/lean-debug",
       "cacheVariables": {
         "KRKR2_BUILD_APP": true,
@@ -82,7 +82,7 @@
       }
     },
     {
-      "name": "Windows MinGW Config",
+      "name": "windows-mingw-base",
       "generator": "Ninja",
       "hidden": true,
       "cacheVariables": {
@@ -101,7 +101,7 @@
       }
     },
     {
-      "name": "Linux Config",
+      "name": "linux-base",
       "generator": "Ninja",
       "hidden": true,
       "cacheVariables": {
@@ -116,23 +116,23 @@
       }
     },
     {
-      "name": "Linux Debug Config",
-      "inherits": "Linux Config",
+      "name": "linux-debug",
+      "inherits": "linux-base",
       "binaryDir": "${sourceDir}/out/linux/debug",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug"
       }
     },
     {
-      "name": "Linux Release Config",
-      "inherits": "Linux Config",
+      "name": "linux-release",
+      "inherits": "linux-base",
       "binaryDir": "${sourceDir}/out/linux/release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"
       }
     },
     {
-      "name": "MacOS Config",
+      "name": "macos-base",
       "generator": "Ninja",
       "hidden": true,
       "cacheVariables": {
@@ -147,16 +147,16 @@
       }
     },
     {
-      "name": "MacOS Debug Config",
-      "inherits": "MacOS Config",
+      "name": "macos-debug",
+      "inherits": "macos-base",
       "binaryDir": "${sourceDir}/out/macos/debug",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug"
       }
     },
     {
-      "name": "MacOS Release Config",
-      "inherits": "MacOS Config",
+      "name": "macos-release",
+      "inherits": "macos-base",
       "binaryDir": "${sourceDir}/out/macos/release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"
@@ -165,49 +165,49 @@
   ],
   "buildPresets": [
     {
-      "name": "Windows XP3 Build",
-      "configurePreset": "Windows XP3 Config",
+      "name": "windows-xp3",
+      "configurePreset": "windows-xp3",
       "targets": [
         "xp3"
       ]
     },
     {
-      "name": "Windows Strings Build",
-      "configurePreset": "Windows Strings Config",
+      "name": "windows-strings",
+      "configurePreset": "windows-strings",
       "targets": [
         "tjs_string_tests"
       ]
     },
     {
-      "name": "Windows Lean Debug Build",
-      "configurePreset": "Windows Lean Debug Config",
+      "name": "windows-lean-debug",
+      "configurePreset": "windows-lean-debug",
       "targets": [
         "krkr2"
       ]
     },
     {
-      "name": "Windows Debug Build",
-      "configurePreset": "Windows Debug Config"
+      "name": "windows-debug",
+      "configurePreset": "windows-debug"
     },
     {
-      "name": "Windows Release Build",
-      "configurePreset": "Windows Release Config"
+      "name": "windows-release",
+      "configurePreset": "windows-release"
     },
     {
-      "name": "Linux Debug Build",
-      "configurePreset": "Linux Debug Config"
+      "name": "linux-debug",
+      "configurePreset": "linux-debug"
     },
     {
-      "name": "Linux Release Build",
-      "configurePreset": "Linux Release Config"
+      "name": "linux-release",
+      "configurePreset": "linux-release"
     },
     {
-      "name": "MacOS Debug Build",
-      "configurePreset": "MacOS Debug Config"
+      "name": "macos-debug",
+      "configurePreset": "macos-debug"
     },
     {
-      "name": "MacOS Release Build",
-      "configurePreset": "MacOS Release Config"
+      "name": "macos-release",
+      "configurePreset": "macos-release"
     }
   ]
 }

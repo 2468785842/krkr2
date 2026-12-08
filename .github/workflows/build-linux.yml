@@ -24,12 +24,12 @@ jobs:
           prefetch_gnu_tools: 'true'
       - name: Configure from an empty SDK and build ordinary application
         run: |
-          cmake --preset 'Linux Release Config' -DBUILD_TOOLS=OFF \
+          cmake --preset 'linux-release' -DBUILD_TOOLS=OFF \
             -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
             -DVCPKG_INSTALLED_DIR="$PWD/out/native-sdk" \
             -DVCPKG_OVERLAY_TRIPLETS="$PWD/out/triplets" \
             -DVCPKG_INSTALL_OPTIONS=--clean-after-build
-          cmake --build --preset 'Linux Release Build' --parallel 2
+          cmake --build --preset 'linux-release' --parallel 2
       - name: Package audited Release runtime
         run: python3 scripts/package_native_runtime.py out/linux/release out/native-packages
       - uses: actions/upload-artifact@v4

@@ -9,8 +9,8 @@ Linux 同样默认提供[独立宿主](native-runtime.md)，macOS 已提供 [SDL
 在 MSVC x64 开发环境设置 `VCPKG_ROOT`，把 win_bison 放入 PATH 后执行：
 
 ```powershell
-cmake --preset "Windows Debug Config"
-cmake --build --preset "Windows Debug Build" -j 12
+cmake --preset "windows-debug"
+cmake --build --preset "windows-debug" -j 12
 ctest --test-dir out/windows/debug -N
 ctest --test-dir out/windows/debug --output-on-failure --no-tests=error
 out/windows/debug/bin/krkr2/krkr2.exe --game D:/games/example
@@ -60,7 +60,7 @@ python tools/game-smoke/repros/sdl_windows_repro.py out/windows/debug/bin/krkr2/
 [Windows SDL3 实施记录](../../.agents/notes/implemented/testing/2026-11-24-windows-sdl3-independent.md)。
 
 Windows 音视频播放同步、完整剧情、物理高 DPI/IME/手柄仍需专项验收。
-Release 构建使用 `Windows Release Config/Build`；打包命令为
+Release 构建使用 `windows-release`；打包命令为
 `python scripts/package_native_runtime.py out/windows/release out/native-packages`，系统动态库要求见包内清单。
 
 2026-11-25 删除旧宿主后，Windows 普通 Debug/full 构建的 119 项测试、软件图像与原生交互已通过；
