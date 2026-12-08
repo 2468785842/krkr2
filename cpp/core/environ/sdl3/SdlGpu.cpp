@@ -35,6 +35,10 @@ namespace krkr::sdl::gpu {
             return Blend(kGpuRectVertMsl, kGpuRectVertSpirv,
                          kGpuRectVertSpirvSize);
         }
+        ShaderBlob FillFragmentBlob() {
+            return Blend(kGpuFillFragMsl, kGpuFillFragSpirv,
+                         kGpuFillFragSpirvSize);
+        }
         ShaderBlob Blend2FragmentBlob() {
             return Blend(kGpuBlend2FragMsl, kGpuBlend2FragSpirv,
                          kGpuBlend2FragSpirvSize);
@@ -1180,6 +1184,105 @@ namespace krkr::sdl::gpu {
         if(!submitted)
             lastError = std::string("blend2 submit failed: ") + SDL_GetError();
         SDL_ReleaseGPUSampler(dev, sampler);
+        SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+        if(submitted)
+            dst.MarkGpuModified();
+        return submitted;
+    }
+} // namespace krkr::sdl::gpu
+
+namespace krkr::sdl::gpu {
+    bool Device::FillRect(Texture &dst, int x, int y, int w, int h,
+                          uint32_t rgba) {
+        if(!Valid()) {
+            lastError = "device is not created";
+            return false;
+        }
+        if(w <= 0 || h <= 0 || x < 0 || y < 0 ||
+           x + w > static_cast<int>(dst.GetWidth()) ||
+           y + h > static_cast<int>(dst.GetHeight())) {
+            lastError = "FillRect out of bounds";
+            return false;
+        }
+        if(!dst.Upload()) {
+            lastError = "texture upload failed";
+            return false;
+        }
+        auto *dev = static_cast<SDL_GPUDevice *>(device);
+
+        SDL_GPUShader *vs = CreateShader(dev, SDL_GPU_SHADERSTAGE_VERTEX,
+                                         VertexBlob(), 0, lastError);
+        const ShaderBlob fsBlob = FillFragmentBlob();
+        SDL_GPUShaderCreateInfo fsInfo{};
+        fsInfo.code_size = fsBlob.size;
+        fsInfo.code = static_cast<const Uint8 *>(fsBlob.code);
+        fsInfo.entrypoint = fsBlob.entrypoint;
+        fsInfo.format = fsBlob.format;
+        fsInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+        fsInfo.num_uniform_buffers = 1;
+        SDL_GPUShader *fs = SDL_CreateGPUShader(dev, &fsInfo);
+        if(!vs || !fs) {
+            if(vs)
+                SDL_ReleaseGPUShader(dev, vs);
+            if(fs)
+                SDL_ReleaseGPUShader(dev, fs);
+            return false;
+        }
+
+        SDL_GPUGraphicsPipelineCreateInfo pipe{};
+        pipe.vertex_shader = vs;
+        pipe.fragment_shader = fs;
+        pipe.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        pipe.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        pipe.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        pipe.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+        SDL_GPUColorTargetDescription color{};
+        color.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        color.blend_state.enable_blend = false;
+        pipe.target_info.color_target_descriptions = &color;
+        pipe.target_info.num_color_targets = 1;
+        SDL_GPUGraphicsPipeline *pipeline =
+            SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+        SDL_ReleaseGPUShader(dev, vs);
+        SDL_ReleaseGPUShader(dev, fs);
+        if(!pipeline) {
+            lastError = std::string("pipeline(fill) failed: ") + SDL_GetError();
+            return false;
+        }
+
+        SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+        if(!cmd) {
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            return false;
+        }
+        // TVPFillARGB 直接写入 32 位值，含 alpha，所以这里按 RGBA8 顺序解开。
+        const float packed[4] = {
+            static_cast<float>(rgba & 0xff) / 255.0f,
+            static_cast<float>((rgba >> 8) & 0xff) / 255.0f,
+            static_cast<float>((rgba >> 16) & 0xff) / 255.0f,
+            static_cast<float>((rgba >> 24) & 0xff) / 255.0f
+        };
+        SDL_PushGPUFragmentUniformData(cmd, 0, packed, sizeof(packed));
+
+        SDL_GPUColorTargetInfo targetInfo{};
+        targetInfo.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
+        targetInfo.load_op = SDL_GPU_LOADOP_LOAD;
+        targetInfo.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass *pass =
+            SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
+        SDL_GPUViewport viewport{ static_cast<float>(x), static_cast<float>(y),
+                                  static_cast<float>(w),
+                                  static_cast<float>(h), 0.0f, 1.0f };
+        SDL_SetGPUViewport(pass, &viewport);
+        SDL_Rect scissor{ x, y, w, h };
+        SDL_SetGPUScissor(pass, &scissor);
+        SDL_BindGPUGraphicsPipeline(pass, pipeline);
+        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        SDL_EndGPURenderPass(pass);
+
+        const bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
+        if(!submitted)
+            lastError = std::string("fill submit failed: ") + SDL_GetError();
         SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
         if(submitted)
             dst.MarkGpuModified();

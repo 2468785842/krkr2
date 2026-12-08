@@ -985,6 +985,12 @@ public:
 
     void SetParameterOpa(int id, int v) override { opa = v; }
     void SetParameterColor4B(int id, unsigned int v) override { color = v; }
+    bool QueryParameterColor4B(int id, unsigned int &v) override {
+        if(id != 1)
+            return false;
+        v = color;
+        return true;
+    }
     void DoRender(iTVPTexture2D *_tar, const tTVPRect &rctar,
                   iTVPTexture2D *_dst, const tTVPRect &rcdst,
                   iTVPTexture2D *_src, const tTVPRect &rcsrc,
@@ -1081,6 +1087,12 @@ public:
         return -1;
     }
     void SetParameterColor4B(int id, tjs_uint32 v) override { clr = v; }
+    bool QueryParameterColor4B(int id, unsigned int &v) override {
+        if(id != 0)
+            return false;
+        v = clr;
+        return true;
+    }
 
     void DoRender(iTVPTexture2D *_tar, const tTVPRect &rect,
                   iTVPTexture2D *_dst, const tTVPRect &rcdst,

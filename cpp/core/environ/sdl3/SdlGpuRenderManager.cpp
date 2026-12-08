@@ -75,8 +75,12 @@ namespace krkr::sdl::gpu {
             void OperateRect(iTVPRenderMethod *method, iTVPTexture2D *tar,
                              iTVPTexture2D *reftar, const tTVPRect &rctar,
                              const tRenderTexRectArray &textures) override {
-                if(gpuCopy && TryGpuCopy(method, tar, rctar, textures))
-                    return;
+                if(gpuCopy) {
+                    if(TryGpuFill(method, tar, rctar))
+                        return;
+                    if(TryGpuCopy(method, tar, rctar, textures))
+                        return;
+                }
                 soft->OperateRect(method, tar, reftar, rctar, textures);
             }
             void OperateTriangles(iTVPRenderMethod *method, int nTriangles,
@@ -119,6 +123,31 @@ namespace krkr::sdl::gpu {
             // bmCopy 在软件侧分两种实现：Copy 是裸 memcpy（含 alpha），
             // CopyColor 只写 RGB 并保留目标 alpha。两者都只在"无翻转、
             // 整张同尺寸、源目标不同"时等价，其余交给软件路径。
+            // FillARGB 直接覆写含 alpha 的 32 位值，不需要读目标，可以整块
+            // 交给 GPU；FillColor 带 opa 混合，暂未接管。
+            bool TryGpuFill(iTVPRenderMethod *method, iTVPTexture2D *tar,
+                            const tTVPRect &rctar) {
+                if(!method || method->GetName() != "FillARGB")
+                    return false;
+                auto *dst = AsHybrid(tar);
+                if(!dst)
+                    return false;
+                unsigned int colour = 0;
+                if(!method->QueryParameterColor4B(0, colour))
+                    return false;
+                const int w = rctar.right - rctar.left;
+                const int h = rctar.bottom - rctar.top;
+                if(w <= 0 || h <= 0)
+                    return false;
+                if(!dst->EnsureGpu())
+                    return false;
+                if(!gpu->FillRect(*dst->Gpu(), rctar.left, rctar.top, w, h,
+                                  colour))
+                    return false;
+                dst->MarkGpuModified();
+                return true;
+            }
+
             bool TryGpuCopy(iTVPRenderMethod *method, iTVPTexture2D *tar,
                             const tTVPRect &rctar,
                             const tRenderTexRectArray &textures) {

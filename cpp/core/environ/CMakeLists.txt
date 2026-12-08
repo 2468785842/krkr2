@@ -96,7 +96,8 @@ set(SDLGPU_SHADER_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_solid.frag
     ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_texture.frag
     ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_rect.vert
-    ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_blend2.frag)
+    ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_blend2.frag
+    ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_fill.frag)
 add_custom_command(
     OUTPUT ${SDLGPU_GEN_DIR}/GpuShaders.h
     COMMAND ${Python3_EXECUTABLE}

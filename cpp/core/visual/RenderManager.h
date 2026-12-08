@@ -143,6 +143,12 @@ public:
     virtual void SetParameterFloat(int id, float Value) {};
     virtual void SetParameterColor4B(int id, unsigned int clr) {};
     virtual void SetParameterOpa(int id, int Value) {};
+    // 只读回最近一次设置的参数。GPU 后端要把 fill / 淡入淡出搬到 GPU 上，
+    // 必须知道当前颜色与不透明度；默认不支持，由软件方法类实现。
+    virtual bool QueryParameterColor4B(int id, unsigned int &clr) {
+        return false;
+    }
+
     virtual void SetParameterFloatArray(int id, float *Value, int nElem) {};
     virtual iTVPRenderMethod *SetBlendFuncSeparate(int func, int srcRGB,
                                                    int dstRGB, int srcAlpha,

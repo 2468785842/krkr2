@@ -429,3 +429,40 @@ TEST_CASE("fixed-function blend modes match the software formulas") {
         REQUIRE(out[2] == 100);
     }
 }
+
+TEST_CASE("FillRect writes the colour only inside the rectangle") {
+    using namespace krkr::sdl::gpu;
+
+    if(!Supported())
+        SKIP("no shader binary is available for this platform's GPU backend");
+    VideoSubsystem video;
+    if(!video.ok)
+        SKIP(std::string("SDL video subsystem unavailable: ") + SDL_GetError());
+    Device device;
+    if(!device.Create())
+        SKIP(device.LastError());
+
+    constexpr int w = 4;
+    constexpr int h = 4;
+    LocalTexture soft(w, h, std::vector<uint8_t>(static_cast<size_t>(w) * h * 4u, 0));
+    HybridTexture tex(device, &soft);
+    REQUIRE(tex.EnsureGpu());
+
+    // 填充 (1,1) 起 2x2，颜色按 RGBA8 打包：B=10 G=20 R=30 A=255。
+    const uint32_t colour = 0xff1e140a;
+    REQUIRE(device.FillRect(*tex.Gpu(), 1, 1, 2, 2, colour));
+    tex.MarkGpuModified();
+    REQUIRE(tex.SyncToSoftware());
+
+    for(int y = 0; y < h; ++y) {
+        const auto *row = static_cast<const uint8_t *>(tex.GetScanLineForRead(y));
+        for(int x = 0; x < w; ++x) {
+            const bool inRect = x >= 1 && x < 3 && y >= 1 && y < 3;
+            const size_t i = static_cast<size_t>(x) * 4u;
+            REQUIRE(row[i + 0] == (inRect ? 10 : 0));
+            REQUIRE(row[i + 1] == (inRect ? 20 : 0));
+            REQUIRE(row[i + 2] == (inRect ? 30 : 0));
+            REQUIRE(row[i + 3] == (inRect ? 255 : 0));
+        }
+    }
+}
