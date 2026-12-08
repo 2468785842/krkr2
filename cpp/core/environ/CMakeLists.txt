@@ -85,10 +85,15 @@ find_program(GLSLANG_VALIDATOR
 find_program(SPIRV_CROSS
     NAMES spirv-cross spirv-cross.exe
     HINTS ${VCPKG_HOST_TOOLS} PATH_SUFFIXES spirv-cross)
-if(NOT GLSLANG_VALIDATOR OR NOT SPIRV_CROSS)
-    message(FATAL_ERROR
-        "glslang/spirv-cross not found; sdlgpu shaders cannot be generated")
+# 工具链缺失时不能让配置失败：GPU 后端只是可选路径，缺着色器就整体禁用，
+# 由 software 后端承担全部合成。
+if(GLSLANG_VALIDATOR AND SPIRV_CROSS)
+    set(KRKR2_SDLGPU_SHADERS 1)
+else()
+    set(KRKR2_SDLGPU_SHADERS 0)
 endif()
+target_compile_definitions(${PROJECT_NAME}
+    PRIVATE KRKR2_SDLGPU_SHADERS=${KRKR2_SDLGPU_SHADERS})
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(SDLGPU_SHADER_SOURCES
@@ -98,6 +103,7 @@ set(SDLGPU_SHADER_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_rect.vert
     ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_blend2.frag
     ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_fill.frag)
+if(KRKR2_SDLGPU_SHADERS)
 add_custom_command(
     OUTPUT ${SDLGPU_GEN_DIR}/GpuShaders.h
     COMMAND ${Python3_EXECUTABLE}
@@ -112,6 +118,19 @@ add_custom_command(
     COMMENT "Generating sdlgpu shader blobs")
 add_custom_target(sdlgpu_shaders DEPENDS ${SDLGPU_GEN_DIR}/GpuShaders.h)
 add_dependencies(${PROJECT_NAME} sdlgpu_shaders)
+else()
+    # 占位头：符号存在但内容为空，编译照常，运行期由 Supported() 拦截。
+    set(SDLGPU_STUB "")
+    foreach(prefix kGpuVert kGpuSolidFrag kGpuTextureFrag kGpuRectVert
+            kGpuBlend2Frag kGpuFillFrag)
+        string(APPEND SDLGPU_STUB
+            "static const unsigned char ${prefix}Spirv[1] = {0};\n"
+            "static const unsigned long ${prefix}SpirvSize = 0;\n"
+            "static const char ${prefix}Msl[] = \"\";\n")
+    endforeach()
+    file(WRITE ${SDLGPU_GEN_DIR}/GpuShaders.h
+         "// generated stub: shader toolchain unavailable\n#pragma once\n${SDLGPU_STUB}")
+endif()
 target_include_directories(${PROJECT_NAME} PRIVATE ${SDLGPU_GEN_DIR})
 
 target_include_directories(${PROJECT_NAME}

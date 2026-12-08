@@ -135,7 +135,14 @@ namespace krkr::sdl::gpu {
         }
     } // namespace
 
-    bool Supported() { return true; }
+    bool Supported() {
+#if KRKR2_SDLGPU_SHADERS
+        return true;
+#else
+        // 构建机没有 glslang/spirv-cross，着色器没能生成，GPU 后端整体不可用。
+        return false;
+#endif
+    }
 
     Device::~Device() { Reset(); }
 
@@ -149,6 +156,10 @@ namespace krkr::sdl::gpu {
     bool Device::Create() {
         Reset();
         lastError.clear();
+        if(!Supported()) {
+            lastError = "shader toolchain was unavailable at build time";
+            return false;
+        }
         if(!Supported()) {
             lastError =
                 "no shader binary available for this platform's GPU backend";
