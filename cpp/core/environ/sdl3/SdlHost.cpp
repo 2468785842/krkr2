@@ -361,6 +361,9 @@ namespace krkr::sdl {
             unsigned gpuSourceWidth = 0;
             unsigned gpuSourceHeight = 0;
             render::TextureLease gpuSourceLease;
+            // 最近一次引擎帧的来源，供参考帧截取（与呈现后端无关）。
+            render::TextureLease lastSourceLease;
+            iTVPTexture2D *lastSource = nullptr;
             TexturePtr texture{ nullptr, SDL_DestroyTexture };
             std::vector<std::shared_ptr<VideoTrack>> videos;
             std::vector<ttstr> droppedFiles;
@@ -733,6 +736,8 @@ namespace krkr::sdl {
             void UpdateDrawBuffer(iTVPTexture2D *source) override {
                 if(!source)
                     return;
+                lastSourceLease.Reset(*source);
+                lastSource = source;
                 const auto presentation = source->GetPresentationFrame();
                 if(const auto *gpuFrame =
                        std::get_if<render::SdlGpuFrame>(&presentation)) {
@@ -1113,6 +1118,33 @@ namespace krkr::sdl {
                 const int h =
                     std::max(1, static_cast<int>(layerHeight * scale));
                 return SDL_Rect{ (ww - w) / 2, (wh - h) / 2, w, h };
+            }
+
+            // 参考帧：把引擎当前的软件帧（图层尺寸）直接写成 BMP，与呈现
+            // 后端无关，用作窗口截帧的比对基准。
+            bool CaptureReference(const std::string &path) {
+                if(!lastSource)
+                    return false;
+                const auto presentation =
+                    lastSource->GetSoftwarePresentationFrame();
+                const auto *rgba =
+                    std::get_if<render::RGBAFrame>(&presentation);
+                if(!rgba || !rgba->width || !rgba->height)
+                    return false;
+                const int w = static_cast<int>(rgba->width);
+                const int h = static_cast<int>(rgba->height);
+                std::vector<std::uint8_t> rows(static_cast<size_t>(w) * 4u *
+                                               static_cast<size_t>(h));
+                for(int y = 0; y < h; ++y) {
+                    std::memcpy(rows.data() + static_cast<size_t>(y) * w * 4u,
+                                rgba->Row(static_cast<unsigned>(y)),
+                                static_cast<size_t>(w) * 4u);
+                }
+                std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)>
+                    surface(SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_RGBA32,
+                                                  rows.data(), w * 4),
+                            SDL_DestroySurface);
+                return surface && SDL_SaveBMP(surface.get(), path.c_str());
             }
 
             // GPU 模式的截帧：swapchain 纹理不能采样，所以把源纹理重绘到
@@ -2065,6 +2097,13 @@ namespace krkr::sdl {
                         const bool ok = snapshot.front()->Capture(capturePath);
                         G_CoreLog.info("capture {}: {}", capturePath,
                                        ok ? "ok" : "failed");
+                        if(const char *refPath =
+                               std::getenv("KRKR2_CAPTURE_REFERENCE")) {
+                            const bool refOk =
+                                snapshot.front()->CaptureReference(refPath);
+                            G_CoreLog.info("reference {}: {}", refPath,
+                                           refOk ? "ok" : "failed");
+                        }
                     }
                 }
             }
