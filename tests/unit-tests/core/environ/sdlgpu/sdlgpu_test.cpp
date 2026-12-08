@@ -9,6 +9,37 @@
 #include "sdl3/SdlGpu.h"
 
 namespace {
+    // 最小软件纹理：只实现双驻留层用到的 CPU 接口。
+    class LocalTexture final : public iTVPTexture2D {
+    public:
+        LocalTexture(int w, int h, const std::vector<uint8_t> &pixels) :
+            iTVPTexture2D(w, h), Data(pixels) {}
+        TVPTextureFormat::e GetFormat() const override {
+            return TVPTextureFormat::RGBA;
+        }
+        const void *GetScanLineForRead(tjs_uint l) override {
+            return Data.data() + static_cast<size_t>(l) * Width * 4u;
+        }
+        void *GetScanLineForWrite(tjs_uint l) override {
+            return Data.data() + static_cast<size_t>(l) * Width * 4u;
+        }
+        tjs_int GetPitch() const override { return Width * 4; }
+        void Update(const void *, TVPTextureFormat::e, int,
+                    const tTVPRect &) override {}
+        uint32_t GetPoint(int, int) override { return 0; }
+        void SetPoint(int, int, uint32_t) override {}
+        bool IsStatic() override { return false; }
+        bool IsOpaque() override { return false; }
+        krkr::render::TextureFrame GetPresentationFrame() override {
+            return krkr::render::RGBAFrame{ static_cast<unsigned>(Width),
+                                            static_cast<unsigned>(Height),
+                                            Data.data(), Width * 4 };
+        }
+
+    private:
+        std::vector<uint8_t> Data;
+    };
+
     // 测试只验证设备、着色器、管线、渲染通道与读回这条链路，不涉及图层合成。
     struct VideoSubsystem {
         bool ok = false;
@@ -136,4 +167,45 @@ TEST_CASE("SDL_GPU alpha blend composites source over destination") {
     REQUIRE(std::abs(static_cast<int>(row[0]) - 127) <= 3);
     REQUIRE(std::abs(static_cast<int>(row[2]) - 128) <= 3);
     REQUIRE(row[3] >= 250);
+}
+
+TEST_CASE("hybrid texture keeps software pixels authoritative across GPU draw") {
+    using namespace krkr::sdl::gpu;
+
+    if(!Supported())
+        SKIP("no shader binary is available for this platform's GPU backend");
+    VideoSubsystem video;
+    if(!video.ok)
+        SKIP(std::string("SDL video subsystem unavailable: ") + SDL_GetError());
+    Device device;
+    if(!device.Create())
+        SKIP(device.LastError());
+
+    constexpr int size = 2;
+    std::vector<uint8_t> red(static_cast<size_t>(size) * size * 4u);
+    std::vector<uint8_t> blue(red.size());
+    for(int i = 0; i < size * size; ++i) {
+        red[i * 4 + 0] = 255;
+        red[i * 4 + 3] = 255;
+        blue[i * 4 + 2] = 255;
+        blue[i * 4 + 3] = 128;
+    }
+
+    // 用最小 iTVPTexture2D 实现充当软件副本，避免依赖偏好存储初始化。
+    LocalTexture softDst(size, size, red);
+    LocalTexture softSrc(size, size, blue);
+    HybridTexture dst(device, &softDst);
+    HybridTexture src(device, &softSrc);
+
+    REQUIRE(dst.EnsureGpu());
+    REQUIRE(src.EnsureGpu());
+    REQUIRE(device.Blit(*dst.Gpu(), *src.Gpu()));
+    // Blit 只标记底层 GPU 纹理；双驻留层要知道自己脏了。
+    dst.MarkGpuModified();
+    REQUIRE(dst.SyncToSoftware());
+
+    const auto *row = static_cast<const uint8_t *>(dst.GetScanLineForRead(0));
+    REQUIRE(row != nullptr);
+    REQUIRE(std::abs(static_cast<int>(row[0]) - 127) <= 3);
+    REQUIRE(std::abs(static_cast<int>(row[2]) - 128) <= 3);
 }

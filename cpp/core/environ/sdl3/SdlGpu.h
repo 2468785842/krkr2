@@ -9,6 +9,7 @@
 // .agents/notes/proposed/architecture/2026-12-07-sdl-gpu-backend.md。
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -69,6 +70,72 @@ namespace krkr::sdl::gpu {
         void *UploadBuffer = nullptr;
         bool GpuValid = false;
         bool CpuValid = true;
+    };
+
+    // 双驻留纹理：软件纹理保持权威，GPU 副本按需生成。
+    //
+    // 引擎和插件始终通过 iTVPTexture2D 的 CPU 接口访问像素，所以软件副本
+    // 不能丢；GPU 副本只在参与 GPU 绘制时才上传，绘制结果通过
+    // SyncToSoftware() 回写。
+    class HybridTexture final : public iTVPTexture2D {
+    public:
+        HybridTexture(Device &device, iTVPTexture2D *software);
+        ~HybridTexture() override;
+
+        [[nodiscard]] TVPTextureFormat::e GetFormat() const override {
+            return Software->GetFormat();
+        }
+        const void *GetScanLineForRead(tjs_uint l) override {
+            return Software->GetScanLineForRead(l);
+        }
+        void *GetScanLineForWrite(tjs_uint l) override {
+            GpuDirty = false;
+            return Software->GetScanLineForWrite(l);
+        }
+        [[nodiscard]] tjs_int GetPitch() const override {
+            return Software->GetPitch();
+        }
+        void Update(const void *pixel, TVPTextureFormat::e format, int pitch,
+                    const tTVPRect &rc) override {
+            GpuDirty = false;
+            Software->Update(pixel, format, pitch, rc);
+        }
+        uint32_t GetPoint(int x, int y) override {
+            return Software->GetPoint(x, y);
+        }
+        void SetPoint(int x, int y, uint32_t clr) override {
+            GpuDirty = false;
+            Software->SetPoint(x, y, clr);
+        }
+        bool IsStatic() override { return Software->IsStatic(); }
+        bool IsOpaque() override { return Software->IsOpaque(); }
+        krkr::render::TextureFrame GetPresentationFrame() override {
+            return Software->GetPresentationFrame();
+        }
+        bool GetScale(float &x, float &y) override {
+            return Software->GetScale(x, y);
+        }
+        [[nodiscard]] tjs_uint GetInternalWidth() const override {
+            return Software->GetInternalWidth();
+        }
+        [[nodiscard]] tjs_uint GetInternalHeight() const override {
+            return Software->GetInternalHeight();
+        }
+
+        // 从软件副本上传到 GPU。仅支持 RGBA；其他格式返回 false，调用方
+        // 应当退回软件路径。
+        bool EnsureGpu();
+        // 把 GPU 内容回写到软件副本，之后 CPU 侧读到的是绘制结果。
+        bool SyncToSoftware();
+        // GPU 内容已被绘制修改，软件副本失效。
+        void MarkGpuModified() { GpuDirty = true; }
+        [[nodiscard]] Texture *Gpu() const { return GpuTexture.get(); }
+
+    private:
+        Device *Owner;
+        iTVPTexture2D *Software;
+        std::unique_ptr<Texture> GpuTexture;
+        bool GpuDirty = false;
     };
 
     class Device {

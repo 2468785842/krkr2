@@ -730,3 +730,66 @@ namespace krkr::sdl::gpu {
         return submitted;
     }
 } // namespace krkr::sdl::gpu
+
+// ---------------------------------------------------------------------------
+// HybridTexture：软件副本权威，GPU 副本按需生成。
+// ---------------------------------------------------------------------------
+namespace krkr::sdl::gpu {
+    HybridTexture::HybridTexture(Device &device, iTVPTexture2D *software) :
+        iTVPTexture2D(static_cast<tjs_int>(software->GetWidth()),
+                      static_cast<tjs_int>(software->GetHeight())),
+        Owner(&device),
+        Software(software) {
+        Software->AddRef();
+    }
+
+    HybridTexture::~HybridTexture() { Software->Release(); }
+
+    bool HybridTexture::EnsureGpu() {
+        if(GpuTexture && GpuDirty)
+            return true;
+        if(Software->GetFormat() != TVPTextureFormat::RGBA)
+            return false;
+
+        const tjs_int width = static_cast<tjs_int>(Width);
+        const tjs_int height = static_cast<tjs_int>(Height);
+        const size_t rowBytes = static_cast<size_t>(width) * 4u;
+        std::vector<uint8_t> buffer(rowBytes * static_cast<size_t>(height));
+        for(tjs_int y = 0; y < height; ++y) {
+            const void *row = Software->GetScanLineForRead(y);
+            if(!row)
+                return false;
+            std::memcpy(buffer.data() + static_cast<size_t>(y) * rowBytes, row,
+                        rowBytes);
+        }
+
+        GpuTexture = std::make_unique<Texture>(
+            *Owner, width, height, buffer.data(), static_cast<int>(rowBytes),
+            Software->IsOpaque());
+        if(!GpuTexture->Upload()) {
+            GpuTexture.reset();
+            return false;
+        }
+        GpuDirty = true;
+        return true;
+    }
+
+    bool HybridTexture::SyncToSoftware() {
+        if(!GpuTexture || !GpuDirty)
+            return true; // 没有待回写的内容
+        if(!GpuTexture->Download())
+            return false;
+        const size_t rowBytes = static_cast<size_t>(Width) * 4u;
+        for(tjs_int y = 0; y < static_cast<tjs_int>(Height); ++y) {
+            void *row = Software->GetScanLineForWrite(y);
+            if(!row)
+                return false;
+            const void *src = GpuTexture->GetScanLineForRead(y);
+            if(!src)
+                return false;
+            std::memcpy(row, src, rowBytes);
+        }
+        GpuDirty = false;
+        return true;
+    }
+} // namespace krkr::sdl::gpu
