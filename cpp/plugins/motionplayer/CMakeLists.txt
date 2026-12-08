@@ -33,6 +33,8 @@ target_sources(${PROJECT_NAME}
         BlinkControl.cpp
         PhysicsControl.cpp
         BezierPatch.cpp
+        BezierPatchTjs.cpp
+        LayerSetter.cpp
         NodeTree.cpp
         MotionNodeBridge.cpp
         MotionTraceWeb.cpp
@@ -41,3 +43,9 @@ target_sources(${PROJECT_NAME}
 )
 
 target_link_libraries(${PROJECT_NAME} PRIVATE krkr2plugin_api)
+
+# common/ is not on the plugin include path; the profile header lives there.
+target_include_directories(${PROJECT_NAME} PRIVATE ${KRKR2CORE_PATH}/common)
+if(TARGET krkr2_profile)
+    target_link_libraries(${PROJECT_NAME} PRIVATE krkr2_profile)
+endif()

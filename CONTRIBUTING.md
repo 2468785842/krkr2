@@ -61,6 +61,53 @@ LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null xvfb-run -a ctest --test-dir out/lin
   -R '^(textstream|parser-error|renderer-error)-runtime$' --output-on-failure --no-tests=error
 ```
 
+## Performance profiling (Tracy)
+
+The runtime can be built with the [Tracy](https://github.com/wolfpld/tracy) client to find out where frame time
+goes. It is opt-in: the default presets, CI and releases never link it. Zone macros live in
+`cpp/core/common/Krkr2Profile.h` and compile to nothing when the switch is off, so instrumentation can stay in
+the tree without `#ifdef`s.
+
+```sh
+# profile build: RelWithDebInfo, executable + PDB in out/windows/tracy/bin/krkr2
+cmake --preset "windows-tracy"
+cmake --build --preset "windows-tracy"
+
+# capture first, then start the engine; headless mode uses a virtual clock, so frame
+# time contains no window waits
+tracy-capture -f -o out/tracy/mp.tracy -s 150
+python tools/game-smoke/core/run_game.py <game-id> --source <install-dir> \
+    --engine out/windows/tracy/bin/krkr2/krkr2.exe
+
+# statistics: the default export includes child time, -e reports self time
+tracy-csvexport out/tracy/mp.tracy > out/tracy/mp-total.csv
+tracy-csvexport -e out/tracy/mp.tracy > out/tracy/mp-self.csv
+```
+
+`tracy-capture`, `tracy-csvexport` and the GUI must match the client version (currently 0.13.1) — the protocol is
+not forward compatible. Install them with `vcpkg install "tracy[cli-tools]:x64-windows"` from a directory
+**outside** this repository (the manifest here switches vcpkg to manifest mode), or open the trace file in
+`tracy-profiler` instead of exporting CSV.
+
+Only the Windows preset is registered today; on Linux or macOS pass the same cache variables to the existing
+preset (`-DKRKR2_ENABLE_TRACY=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo`). The vcpkg feature and the zone macros are
+platform independent, but profiling there has not been verified yet.
+
+Reading the numbers: `engine.frame` covers exactly one frame, so compare every other zone against it and then
+divide by its count to get the cost per call. A zone with a high share and a high count — for example the
+software rasteriser at tens of blits per draw — is where the pixels are burned, not where the logic is.
+
+Rules:
+
+- profile a `RelWithDebInfo` build with the software renderer and a fixed seed; Debug builds distort the ratios
+- keep the PDB next to the executable, otherwise sampled call stacks are just addresses (the profile preset
+  already writes both to `bin/krkr2`)
+- traces, CSVs and PDBs stay in the git-ignored `out/` and are never committed
+- adding a zone must not change rendering: the same scene has to produce the same frame hash
+
+Naming and the current zone list are in the [build guide](docs/guides/building.md#性能剖析tracy-可选构建) (Chinese);
+[AGENTS.md](AGENTS.md) carries the same rules for AI-assisted work.
+
 ## Code style
 
 C++ is formatted with **clang-format 20** against the repository `.clang-format`. Install a 20.x binary; the pip

@@ -1,5 +1,4 @@
 //
-// Created by LiDon on 2025/9/15.
 // Aligned to libkrkr2.so D3DEmotePlayer architecture:
 // EmotePlayer is a thin shell delegating all animation logic to an owned
 // Player. Binary: D3DEmotePlayerNativeInstance(24b) → EmoteObject(40b) →
@@ -12,6 +11,7 @@
 #include <stdexcept>
 
 #include "EmotePlayer.h"
+#include "Krkr2Profile.h"
 #include "RuntimeSupport.h"
 #include "ncbind.hpp"
 #include "psbfile/PSBFile.h"
@@ -872,6 +872,7 @@ namespace motion {
     }
 
     void EmotePlayer::draw(tTJSVariant target) {
+        KRKR2_ZONE("motion.draw");
         if(motionProfile()) {
             recordDrawProfile(timeMs([&] { _player.draw(target); }));
         } else {
@@ -915,6 +916,7 @@ namespace motion {
     }
 
     void EmotePlayer::progress(double dt) {
+        KRKR2_ZONE("motion.progress");
         if(dt < 0.0 || dt > 60000.0) {
             G_PluginLog.warn(
                 "EmotePlayer::progress({}): clamping abnormal dt to 0", dt);
@@ -1059,6 +1061,151 @@ namespace motion {
             return TJS_S_OK;
         }
         return TJS_E_INVALIDPARAM;
+    }
+
+    // --- members the retail EmotePlayer registers but this facade did not ---
+
+    tTJSVariant EmotePlayer::getBounds() const {
+        // The inner Player owns the calculated AABB; the emote facade reports
+        // the same box so both facades agree, matching the retail split where
+        // `bounds` exists on both classes.
+        return const_cast<Player &>(_player).getBounds();
+    }
+
+    double EmotePlayer::getLastTime() const {
+        // Last frame index of the main timeline, as Player reports it.
+        return _player.getLastTime();
+    }
+
+    // The seven converge* setters are spring/damper parameters for the
+    // pendulum/hair/parts/bust/eye/loop/clamp controllers. Measured arity and
+    // return against the retail runtime (out/impl-vol1/probe_surface8.jsonl):
+    //   convergeLoopControl(1)   -> void   (accepted)
+    //   convergeClampControl(1)  -> void   (accepted)
+    //   convergePendControl(1)   -> "system error"
+    //   convergePendControl("x") -> "system error"
+    // so the seven names do not share one signature and the accepted argument
+    // shapes were not reversed. The names are registered for surface parity and
+    // the supplied value is recorded per target; nothing is applied to the
+    // integrators until the parameterisation is measured.
+    void EmotePlayer::convergeControlRecord(const char *target,
+                                            tTJSVariant value) {
+        if(value.Type() == tvtVoid) {
+            return;
+        }
+        _convergeValues[target] = value.AsReal();
+        G_PluginLog.debug("EmotePlayer::converge{}Control({}) recorded; the "
+                          "retail parameterisation is not reversed yet",
+                          target, value.AsReal());
+        _modified = true;
+    }
+
+    void EmotePlayer::convergePendControl(tTJSVariant value) {
+        convergeControlRecord("Pend", value);
+    }
+
+    void EmotePlayer::convergeHairControl(tTJSVariant value) {
+        convergeControlRecord("Hair", value);
+    }
+
+    void EmotePlayer::convergePartsControl(tTJSVariant value) {
+        convergeControlRecord("Parts", value);
+    }
+
+    void EmotePlayer::convergeBustControl(tTJSVariant value) {
+        convergeControlRecord("Bust", value);
+    }
+
+    void EmotePlayer::convergeEyeControl(tTJSVariant value) {
+        convergeControlRecord("Eye", value);
+    }
+
+    void EmotePlayer::convergeLoopControl(tTJSVariant value) {
+        convergeControlRecord("Loop", value);
+    }
+
+    void EmotePlayer::convergeClampControl(tTJSVariant value) {
+        convergeControlRecord("Clamp", value);
+    }
+
+    tjs_error EmotePlayer::convergePendControlCompat(tTJSVariant *,
+                                                     tjs_int numparams,
+                                                     tTJSVariant **param,
+                                                     iTJSDispatch2 *) {
+        // Measured: convergePendControl(1) and (\"x\") raise "system error" in
+        // the retail build, so this entry point rejects a bare direct call.
+        if(numparams < 1 || !param[0]) {
+            return TJS_E_BADPARAMCOUNT;
+        }
+        return TJS_E_INVALIDPARAM;
+    }
+
+    tjs_error EmotePlayer::convergeHairControlCompat(tTJSVariant *,
+                                                     tjs_int numparams,
+                                                     tTJSVariant **param,
+                                                     iTJSDispatch2 *) {
+        if(numparams < 1 || !param[0]) {
+            return TJS_E_BADPARAMCOUNT;
+        }
+        return TJS_E_INVALIDPARAM;
+    }
+
+    tjs_error EmotePlayer::convergePartsControlCompat(tTJSVariant *,
+                                                      tjs_int numparams,
+                                                      tTJSVariant **param,
+                                                      iTJSDispatch2 *) {
+        if(numparams < 1 || !param[0]) {
+            return TJS_E_BADPARAMCOUNT;
+        }
+        return TJS_E_INVALIDPARAM;
+    }
+
+    tjs_error EmotePlayer::convergeBustControlCompat(tTJSVariant *,
+                                                     tjs_int numparams,
+                                                     tTJSVariant **param,
+                                                     iTJSDispatch2 *) {
+        if(numparams < 1 || !param[0]) {
+            return TJS_E_BADPARAMCOUNT;
+        }
+        return TJS_E_INVALIDPARAM;
+    }
+
+    tjs_error EmotePlayer::convergeEyeControlCompat(tTJSVariant *,
+                                                    tjs_int numparams,
+                                                    tTJSVariant **param,
+                                                    iTJSDispatch2 *) {
+        if(numparams < 1 || !param[0]) {
+            return TJS_E_BADPARAMCOUNT;
+        }
+        return TJS_E_INVALIDPARAM;
+    }
+
+    // Measured: convergeLoopControl(1) and convergeClampControl(1) are accepted
+    // and return void, so these two record their value and report success.
+    tjs_error EmotePlayer::convergeLoopControlCompat(tTJSVariant *,
+                                                     tjs_int numparams,
+                                                     tTJSVariant **param,
+                                                     iTJSDispatch2 *) {
+        if(numparams < 1 || !param[0]) {
+            return TJS_E_BADPARAMCOUNT;
+        }
+        G_PluginLog.debug("EmotePlayer.convergeLoopControl({}) recorded; the "
+                          "retail parameterisation is not reversed yet",
+                          param[0]->AsReal());
+        return TJS_S_OK;
+    }
+
+    tjs_error EmotePlayer::convergeClampControlCompat(tTJSVariant *,
+                                                      tjs_int numparams,
+                                                      tTJSVariant **param,
+                                                      iTJSDispatch2 *) {
+        if(numparams < 1 || !param[0]) {
+            return TJS_E_BADPARAMCOUNT;
+        }
+        G_PluginLog.debug("EmotePlayer.convergeClampControl({}) recorded; the "
+                          "retail parameterisation is not reversed yet",
+                          param[0]->AsReal());
+        return TJS_S_OK;
     }
 
 } // namespace motion

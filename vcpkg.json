@@ -84,6 +84,15 @@
         "zlib"
       ]
     },
+    "profile": {
+      "description": "Tracy client for the opt-in profiling build (never a default feature)",
+      "dependencies": [
+        {
+          "name": "tracy",
+          "default-features": false
+        }
+      ]
+    },
     "tests": {
       "description": "Desktop Catch2 test framework",
       "dependencies": [

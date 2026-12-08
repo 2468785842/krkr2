@@ -12,6 +12,7 @@
 
 #include "MsgIntf.h"
 #include "MsgIntf.h"
+#include "Krkr2Profile.h"
 #include "LayerBitmapIntf.h"
 #include "SysInitIntf.h"
 #include "tvpgl.h"
@@ -3486,6 +3487,7 @@ public:
                           iTVPTexture2D *target, iTVPTexture2D *reftar,
                           const tTVPRect &rcclip, const tTVPPointD *pttar,
                           const tRenderTexQuadArray &textures) override {
+        KRKR2_ZONE("tvp.OperateTriangles");
         ++_drawCount;
         assert(textures.size() == 1);
         for(int i = 0; i < textures.size(); ++i) {

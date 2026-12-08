@@ -2,6 +2,7 @@
 // Split out for maintainability.
 //
 #include "PlayerRenderInternal.h"
+#include "Krkr2Profile.h"
 #include "MotionTraceWeb.h"
 #include "ncbind.hpp"
 
@@ -124,6 +125,7 @@ namespace motion {
     // wrapper; TJS result/numparams/objthis are intentionally not part of this
     // boundary.
     void Player::drawCompat(tTJSVariant *arg) {
+        KRKR2_ZONE("motion.draw.dispatch");
         const auto motionPath = _runtime && _runtime->activeMotion
             ? _runtime->activeMotion->path
             : std::string{};

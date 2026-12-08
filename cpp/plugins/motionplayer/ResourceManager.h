@@ -1,6 +1,4 @@
 //
-// Created by LiDon on 2025/9/15.
-//
 #pragma once
 #include <memory>
 #include <unordered_map>
@@ -38,6 +36,21 @@ namespace motion {
         tjs_int requireLayerIdForName(ttstr name);
         void releaseLayerId(tjs_int id);
         [[nodiscard]] static tjs_int getEmotePSBDecryptSeed();
+
+        // --- members the retail ResourceManager registers and this class did
+        // not The retail class has 14 members; these four were absent here.
+        // `bufLayer` is a property there (typeof on the class raises "system
+        // error" like the other instance properties), while findMotion /
+        // isExistMotion / random are methods.
+        //   random()          -> a double, i.e. the same [0,1) generator the
+        //                        Player facade exposes.
+        //   isExistMotion(name) / findMotion(name) -> cache probes over the
+        //   same
+        //                        loaded-module table loadSource fills.
+        tTJSVariant getBufLayer() const;
+        bool isExistMotion(ttstr name) const;
+        tTJSVariant findMotion(ttstr name) const;
+        double random() const;
 
         static tjs_error setEmotePSBDecryptSeed(tTJSVariant *r, tjs_int count,
                                                 tTJSVariant **p,

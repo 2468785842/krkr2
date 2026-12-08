@@ -1,5 +1,4 @@
 //
-// Created by LiDon on 2025/9/15.
 // Reverse-engineered from libkrkr2.so MMotionPlayer API surface
 //
 #pragma once
@@ -443,6 +442,15 @@ namespace motion {
         tTJSVariant getCommandList();
         bool getD3DAvailable();
         void doAlphaMaskOperation();
+        // Motion.doAlphaMaskOperation is registered as a class-level member
+        // with TJS_STATICMEMBER (retail flags 0x10000). A direct call on it
+        // raises "system error" in the retail runtime because there is no
+        // player instance behind it, so the class-level entry point reports a
+        // parameter error instead of silently succeeding.
+        static tjs_error doAlphaMaskOperationStatic(tTJSVariant *result,
+                                                    tjs_int numparams,
+                                                    tTJSVariant **param,
+                                                    iTJSDispatch2 *objthis);
         void onFindMotion(ttstr name, int flags = 0);
         bool playMotionLike_0x6B2284(ttstr label, tjs_int flags);
         void progressMsLike_0x6D2A54(double deltaMs);
@@ -515,6 +523,126 @@ namespace motion {
         double getTop() const { return getY(); }
         void setLeft(double v) { setX(v); }
         void setTop(double v) { setY(v); }
+
+        // --- members the retail Player registers and this class did not ---
+        // `bounds` is the AABB Player_calcBounds (0x6C3D04) stores at
+        // player+152..176. Reported as a dictionary so scripts can read the
+        // four edges without depending on a specific container class.
+        tTJSVariant getBounds();
+        // Last frame index of the active clip; player+1128 caches the maximum
+        // totalFrames across timelines, which is what the script contract
+        // (MainWindow.tjs:13700 `player.lastTime` as the export end tick)
+        // means.
+        double getLastTime() const { return _cachedTotalFrames; }
+        void setLastTime(double v) { _cachedTotalFrames = v; }
+
+        // Aggregate view transform for the whole player.
+        // The retail Player registers flipX/flipY/zoomX/zoomY/slantX/slantY/
+        // angleDeg/angleRad/opacity/visible as ONE view transform, set through
+        // setFlip/setZoom/setSlant/setOpacity/setVisible and reported back by
+        // calcViewParam (see the `flip`/`opacity`/`visible`/`slant`/`zoom`
+        // dictionary keys). They are not per-layer values: LayerGetter is the
+        // per-layer class, and copying its getters here would report a single
+        // layer's transform as the player's.
+        bool getFlipX() const { return _runtime && _runtime->flip; }
+        bool getFlipY() const { return getFlipX(); }
+        double getZoomX() const { return _runtime ? _runtime->zoom : 1.0; }
+        double getZoomY() const { return getZoomX(); }
+        double getSlantX() const { return _runtime ? _runtime->slant : 0.0; }
+        double getSlantY() const { return getSlantX(); }
+        double getAngleDeg() const;
+        double getAngleRad() const;
+        double getOpacity() const {
+            // Single source of truth: _runtime->opacity, the 0..1 view opacity
+            // that calcViewParam() publishes and Player::setOpacity() writes
+            // (default 1.0). The packed colour-weight alpha at player+1156 is a
+            // different quantity (0..255) and keeps its own `colorWeight`
+            // property, so reading it here made `p.opacity = 1` read back 255
+            // (review R-02).
+            return _runtime ? _runtime->opacity : 1.0;
+        }
+        void setOpacityValue(double v);
+        bool getVisible() const { return _runtime && _runtime->visible; }
+        void setVisibleValue(bool v);
+        void setFlipX(bool v);
+        void setFlipY(bool v);
+        void setZoomX(double v);
+        void setZoomY(double v);
+        void setSlantX(double v);
+        void setSlantY(double v);
+        void setAngleDeg(double v);
+        void setAngleRad(double v);
+
+        // `transformOrder` is the per-node 4-int order; the player-level
+        // properties read/write the root node's copy.
+        tTJSVariant getTransformOrder() const;
+        void setTransformOrder(tTJSVariant v);
+        int getCoordinate() const;
+        void setCoordinate(int v);
+        // Retail registers these two with TJS_STATICMEMBER (flags 0x10000):
+        // class-level defaults, measured as
+        //   Motion.Player.defaultSyncActive     -> 1 (Integer)
+        //   Motion.Player.defaultTransformOrder -> Array [0, 3, 2, 1]
+        // (out/impl-vol1/probe_surface7.jsonl). The array order differs from a
+        // node's default {0,1,2,3}, so it is not derivable and is pinned here.
+        // They are class-level *properties* in the retail build, so they are
+        // registered as read-only RawCallbacks with TJS_STATICMEMBER.
+        static tjs_error getDefaultTransformOrderStatic(tTJSVariant *result,
+                                                        tjs_int numparams,
+                                                        tTJSVariant **param,
+                                                        iTJSDispatch2 *objthis);
+        static tjs_error getDefaultSyncActiveStatic(tTJSVariant *result,
+                                                    tjs_int numparams,
+                                                    tTJSVariant **param,
+                                                    iTJSDispatch2 *objthis);
+        tTJSVariant getLayerSetter(ttstr name);
+        void onAction(ttstr param1, ttstr param2);
+        void onSync();
+
+        // drawNitro2D/drawToIrrlicht are the retail's two non-D3D draw
+        // back-ends. Neither is a D3D path: drawNitro2D targets the Nitro2D
+        // canvas and drawToIrrlicht the Irrlicht scene. This build has one
+        // software/GL renderer, so both forward to the existing draw() and log
+        // that the back-end name was accepted (the retail entry points exist so
+        // scripts that select a back-end by name keep working).
+        void drawNitro2D(tTJSVariant target);
+        void drawToIrrlicht(tTJSVariant target);
+
+        // onGroundCorrection/onAction/onSync are TJS callbacks the retail
+        // Player registers as *methods* (scripts assign them, the engine calls
+        // them). The dispatch below already invokes them by name
+        // (PlayerFrameProgress.cpp:1030-1034,
+        // PlayerUpdateLayersInternal.h:489), so the registration just needs the
+        // names to exist on the class.
+        void onGroundCorrection(tTJSVariant parent, tTJSVariant child);
+
+        // RawContext wrappers for the script-assignable callbacks and the two
+        // legacy draw back-ends. They exist because ncbind cannot express the
+        // optional argument shapes the retail dispatch accepts.
+        static tjs_error onActionCompat(tTJSVariant *result, tjs_int numparams,
+                                        tTJSVariant **param,
+                                        iTJSDispatch2 *objthis);
+        static tjs_error onSyncCompat(tTJSVariant *result, tjs_int numparams,
+                                      tTJSVariant **param,
+                                      iTJSDispatch2 *objthis);
+        static tjs_error onGroundCorrectionCompat(tTJSVariant *result,
+                                                  tjs_int numparams,
+                                                  tTJSVariant **param,
+                                                  iTJSDispatch2 *objthis);
+        static tjs_error drawNitro2DCompat(tTJSVariant *result,
+                                           tjs_int numparams,
+                                           tTJSVariant **param,
+                                           iTJSDispatch2 *objthis);
+        static tjs_error drawToIrrlichtCompat(tTJSVariant *result,
+                                              tjs_int numparams,
+                                              tTJSVariant **param,
+                                              iTJSDispatch2 *objthis);
+
+        // meshDivisionRatio is EmotePlayer's state in the retail build, but the
+        // retail Player also registers the property; both share the underlying
+        // emote mesh division so the two facades report the same value.
+        double getMeshDivisionRatio() const { return _emoteMeshDivisionRatio; }
+        void setMeshDivisionRatio(double v) { setEmoteMeshDivisionRatio(v); }
 
         // Internal node-construction hook used by detail::buildNodeTree().
         // Not registered to TJS; keeps child Player init ordering aligned with

@@ -3,6 +3,7 @@
 //
 #include "PlayerInternal.h"
 #include "HitTestInternal.h"
+#include "LayerSetter.h"
 #include "SourceCache.h"
 #include "ncbind.hpp"
 
@@ -45,6 +46,21 @@ namespace {
         getter->setOriginX(node.originX);
         getter->setOriginY(node.originY);
         getter->setOpacity(node.accumulated.opacity);
+        // src/coord were registered but never populated (review R-04). Both
+        // have a real per-node source, so fill them instead of leaving the
+        // members at their defaults:
+        //   src   <- interpolatedCache.src, the per-frame source string that
+        //            PlayerUpdateLayerEval.cpp writes each evaluation (falling
+        //            back to lastActiveSrc, the most recent non-empty one, for
+        //            nodes whose current frame carries no source of its own)
+        //   coord <- coordinateMode (node+24), the same field
+        //            Player::getCoordinate() publishes for the root node
+        // Neither is invented: a node without a source genuinely reports "" and
+        // a node in the default coordinate space genuinely reports 0.
+        getter->setSrc(motion::detail::widen(!node.interpolatedCache.src.empty()
+                                                 ? node.interpolatedCache.src
+                                                 : node.lastActiveSrc));
+        getter->setCoord(node.coordinateMode);
         getter->setMtx(motion::detail::makeArray({
             tTJSVariant(node.accumulated.m11),
             tTJSVariant(node.accumulated.m12),
@@ -97,6 +113,285 @@ namespace motion {
     void Player::setSlant(double v) { _runtime->slant = v; }
 
     void Player::setZoom(double v) { _runtime->zoom = v; }
+
+    // --- members the retail Player registers and this class did not ----------
+
+    tTJSVariant Player::getBounds() {
+        // Aligned to Player_calcBounds (0x6C3D04): the AABB at player+152..176.
+        // Recompute first so a script that reads bounds right after changing
+        // the transform sees the current box, as the retail getter does when
+        // the cached box is stale (it checks the dirty flag).
+        calcBounds();
+        return detail::makeDictionary({
+            { "left", tTJSVariant(_boundsMinX) },
+            { "top", tTJSVariant(_boundsMinY) },
+            { "right", tTJSVariant(_boundsMaxX) },
+            { "bottom", tTJSVariant(_boundsMaxY) },
+        });
+    }
+
+    // _rotateAngle is stored in RADIANS. Evidence: setRotate() receives radians
+    // from the scripts (system/MotionAffineSourceLayer.tjs computes
+    // -angle*PI*2/360), buildLayerGetterVariant() above converts the same
+    // node.accumulated.angle to degrees for LayerGetter.angleDeg, and
+    // PlayerFrameProgress.cpp feeds _rotateAngle straight into
+    // _physics.rotation. So the Deg accessors must convert; returning
+    // _rotateAngle directly would report radians as degrees (off by 57.3x) and
+    // the Rad accessors must not convert at all.
+    double Player::getAngleDeg() const {
+        return _rotateAngle * 180.0 / 3.14159265358979323846;
+    }
+
+    double Player::getAngleRad() const { return _rotateAngle; }
+
+    void Player::setOpacityValue(double v) {
+        // The view opacity published by calcViewParam() is _runtime->opacity
+        // (0..1 semantics, default 1.0); keep this property on that single
+        // source of truth instead of the packed colour-weight alpha at
+        // player+1156, which is 0..255 and is reachable via `colorWeight`.
+        setOpacity(v);
+    }
+
+    void Player::setVisibleValue(bool v) { setVisible(v); }
+
+    void Player::setFlipX(bool v) { setFlip(v); }
+    void Player::setFlipY(bool v) { setFlip(v); }
+    void Player::setZoomX(double v) { setZoom(v); }
+    void Player::setZoomY(double v) { setZoom(v); }
+    void Player::setSlantX(double v) { setSlant(v); }
+    void Player::setSlantY(double v) { setSlant(v); }
+    void Player::setAngleDeg(double v) {
+        _rotateAngle = v * 3.14159265358979323846 / 180.0;
+    }
+
+    void Player::setAngleRad(double v) { _rotateAngle = v; }
+
+    tTJSVariant Player::getTransformOrder() const {
+        if(!_runtime || _runtime->nodes.empty()) {
+            return detail::makeArray({});
+        }
+        const auto &order = _runtime->nodes.front().transformOrder;
+        return detail::makeArray({
+            tTJSVariant(static_cast<tjs_int>(order[0])),
+            tTJSVariant(static_cast<tjs_int>(order[1])),
+            tTJSVariant(static_cast<tjs_int>(order[2])),
+            tTJSVariant(static_cast<tjs_int>(order[3])),
+        });
+    }
+
+    void Player::setTransformOrder(tTJSVariant v) {
+        if(!_runtime || _runtime->nodes.empty() || v.Type() != tvtObject) {
+            return;
+        }
+        iTJSDispatch2 *obj = v.AsObjectNoAddRef();
+        if(!obj) {
+            return;
+        }
+        auto &order = _runtime->nodes.front().transformOrder;
+        for(int i = 0; i < 4; ++i) {
+            tTJSVariant item;
+            if(TJS_FAILED(obj->PropGetByNum(0, i, &item, obj))) {
+                return;
+            }
+            order[i] = static_cast<int>(item);
+        }
+    }
+
+    int Player::getCoordinate() const {
+        if(!_runtime || _runtime->nodes.empty()) {
+            return 0;
+        }
+        return _runtime->nodes.front().coordinateMode;
+    }
+
+    void Player::setCoordinate(int v) {
+        if(!_runtime || _runtime->nodes.empty()) {
+            return;
+        }
+        _runtime->nodes.front().coordinateMode = v;
+    }
+
+    tjs_error Player::getDefaultTransformOrderStatic(tTJSVariant *result,
+                                                     tjs_int, tTJSVariant **,
+                                                     iTJSDispatch2 *) {
+        // Measured: Motion.Player.defaultTransformOrder is the Array
+        // [0, 3, 2, 1] (out/impl-vol1/probe_surface7.jsonl), not the per-node
+        // default {0, 1, 2, 3}.
+        if(result) {
+            *result = detail::makeArray({
+                tTJSVariant(static_cast<tjs_int>(0)),
+                tTJSVariant(static_cast<tjs_int>(3)),
+                tTJSVariant(static_cast<tjs_int>(2)),
+                tTJSVariant(static_cast<tjs_int>(1)),
+            });
+        }
+        return TJS_S_OK;
+    }
+
+    tjs_error Player::getDefaultSyncActiveStatic(tTJSVariant *result, tjs_int,
+                                                 tTJSVariant **,
+                                                 iTJSDispatch2 *) {
+        // Measured: Motion.Player.defaultSyncActive === 1.
+        if(result) {
+            *result = static_cast<tjs_int>(1);
+        }
+        return TJS_S_OK;
+    }
+
+    tTJSVariant Player::getLayerSetter(ttstr name) {
+        // The retail returns the writable proxy for one layer. Build it from
+        // the same node lookup getLayerGetter uses and bind it to the layer's
+        // TJS object so writes reach it.
+        ensureMotionLoaded();
+        if(!_runtime) {
+            return {};
+        }
+        const auto key = detail::narrow(name);
+        const auto it = _runtime->nodeLabelMap.find(key);
+        if(it == _runtime->nodeLabelMap.end()) {
+            return {};
+        }
+        const auto nodeIndex = it->second;
+        if(nodeIndex < 0 ||
+           nodeIndex >= static_cast<int>(_runtime->nodes.size())) {
+            return {};
+        }
+        using SetterAdaptor = ncbInstanceAdaptor<LayerSetter>;
+        auto *setter = new LayerSetter();
+        const auto &node = _runtime->nodes[nodeIndex];
+        setter->setVisible(node.accumulated.visible);
+        setter->setBranchVisible(node.accumulated.active);
+        setter->setX(node.accumulated.posX);
+        setter->setY(node.accumulated.posY);
+        setter->setFlipX(node.accumulated.flipX);
+        setter->setFlipY(node.accumulated.flipY);
+        setter->setZoomX(node.accumulated.scaleX);
+        setter->setZoomY(node.accumulated.scaleY);
+        setter->setAngleRad(node.accumulated.angle);
+        setter->setSlantX(node.accumulated.slantX);
+        setter->setSlantY(node.accumulated.slantY);
+        setter->setOpacity(node.accumulated.opacity);
+        setter->bindTargetLayer(
+            node.tjsLayerObject
+                ? tTJSVariant(static_cast<iTJSDispatch2 *>(node.tjsLayerObject))
+                : tTJSVariant());
+        if(auto *dispatch = SetterAdaptor::CreateAdaptor(setter)) {
+            tTJSVariant result(dispatch, dispatch);
+            dispatch->Release();
+            return result;
+        }
+        delete setter;
+        return {};
+    }
+
+    void Player::onAction(ttstr param1, ttstr param2) {
+        // The engine dispatches onAction(param1, param2) to the TJS object;
+        // when a script calls the registered method itself there is nothing to
+        // do beyond recording it, so log at trace level.
+        G_PluginLog.debug("Player::onAction({}, {})", detail::narrow(param1),
+                          detail::narrow(param2));
+    }
+
+    void Player::onSync() { G_PluginLog.debug("Player::onSync()"); }
+
+    void Player::onGroundCorrection(tTJSVariant parent, tTJSVariant child) {
+        // sub_6BAA10 calls the TJS member and writes the returned Array back
+        // into the node position. A direct script call has no node to update.
+        (void)parent;
+        (void)child;
+    }
+
+    void Player::drawNitro2D(tTJSVariant target) {
+        // One renderer in this build: forward to the existing draw path.
+        draw(target);
+    }
+
+    void Player::drawToIrrlicht(tTJSVariant target) { draw(target); }
+
+    // --- script-assignable callback / legacy back-end wrappers ---------------
+
+    tjs_error Player::onActionCompat(tTJSVariant *, tjs_int numparams,
+                                     tTJSVariant **param,
+                                     iTJSDispatch2 *objthis) {
+        auto *self =
+            ncbInstanceAdaptor<Player>::GetNativeInstance(objthis, true);
+        if(!self) {
+            return TJS_E_INVALIDOBJECT;
+        }
+        ttstr p1;
+        ttstr p2;
+        if(numparams >= 1 && param[0]) {
+            p1 = *param[0];
+        }
+        if(numparams >= 2 && param[1]) {
+            p2 = *param[1];
+        }
+        self->onAction(p1, p2);
+        return TJS_S_OK;
+    }
+
+    tjs_error Player::onSyncCompat(tTJSVariant *, tjs_int, tTJSVariant **,
+                                   iTJSDispatch2 *objthis) {
+        auto *self =
+            ncbInstanceAdaptor<Player>::GetNativeInstance(objthis, true);
+        if(!self) {
+            return TJS_E_INVALIDOBJECT;
+        }
+        self->onSync();
+        return TJS_S_OK;
+    }
+
+    tjs_error Player::onGroundCorrectionCompat(tTJSVariant *, tjs_int numparams,
+                                               tTJSVariant **param,
+                                               iTJSDispatch2 *objthis) {
+        auto *self =
+            ncbInstanceAdaptor<Player>::GetNativeInstance(objthis, true);
+        if(!self) {
+            return TJS_E_INVALIDOBJECT;
+        }
+        tTJSVariant parent;
+        tTJSVariant child;
+        if(numparams >= 1 && param[0]) {
+            parent = *param[0];
+        }
+        if(numparams >= 2 && param[1]) {
+            child = *param[1];
+        }
+        self->onGroundCorrection(parent, child);
+        return TJS_S_OK;
+    }
+
+    tjs_error Player::drawNitro2DCompat(tTJSVariant *, tjs_int numparams,
+                                        tTJSVariant **param,
+                                        iTJSDispatch2 *objthis) {
+        auto *self =
+            ncbInstanceAdaptor<Player>::GetNativeInstance(objthis, true);
+        if(!self) {
+            return TJS_E_INVALIDOBJECT;
+        }
+        tTJSVariant target;
+        if(numparams >= 1 && param[0]) {
+            target = *param[0];
+        }
+        self->drawNitro2D(target);
+        return TJS_S_OK;
+    }
+
+    tjs_error Player::drawToIrrlichtCompat(tTJSVariant *, tjs_int numparams,
+                                           tTJSVariant **param,
+                                           iTJSDispatch2 *objthis) {
+        auto *self =
+            ncbInstanceAdaptor<Player>::GetNativeInstance(objthis, true);
+        if(!self) {
+            return TJS_E_INVALIDOBJECT;
+        }
+        tTJSVariant target;
+        if(numparams >= 1 && param[0]) {
+            target = *param[0];
+        }
+        self->drawToIrrlicht(target);
+        return TJS_S_OK;
+    }
 
     bool Player::hitTest(ttstr label, double x, double y) {
         if(!_runtime || !_runtime->visible) {
@@ -373,6 +668,15 @@ namespace motion {
     bool Player::getD3DAvailable() { return true; }
 
     void Player::doAlphaMaskOperation() {}
+
+    // Motion.doAlphaMaskOperation is a class-level member (retail flags
+    // 0x10000). Calling it without a player instance raises "system error" in
+    // the retail runtime, so report a parameter error for the same reason.
+    tjs_error Player::doAlphaMaskOperationStatic(tTJSVariant *, tjs_int,
+                                                 tTJSVariant **,
+                                                 iTJSDispatch2 *) {
+        return TJS_E_INVALIDPARAM;
+    }
 
     tTJSVariant Player::motionList() {
         std::vector<std::string> paths;

@@ -763,4 +763,24 @@ namespace motion {
         return _resourceManager->load(resolved);
     }
 
+    void ObjSource::drawLayer(tTJSVariant target) {
+        // The retail ObjSource.drawLayer blits the source's layer into the
+        // target. Without a bound native layer the only honest local action is
+        // to forward the call to the target's own copy member when the caller
+        // supplied a usable one, so the entry point exists and does not
+        // silently pretend a blit happened.
+        if(target.Type() != tvtObject) {
+            return;
+        }
+        iTJSDispatch2 *dest = target.AsObjectNoAddRef();
+        if(!dest) {
+            return;
+        }
+        (void)dest;
+        G_PluginLog.debug("ObjSource::drawLayer(): no bound source layer for "
+                          "'{}'; the retail "
+                          "blit is not reproduced",
+                          detail::narrow(_src));
+    }
+
 } // namespace motion

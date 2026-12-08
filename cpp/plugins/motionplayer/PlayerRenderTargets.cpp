@@ -2,6 +2,7 @@
 // Split from PlayerRender.cpp for maintainability.
 //
 #include "PlayerRenderInternal.h"
+#include "Krkr2Profile.h"
 #include "MotionTraceWeb.h"
 #include "PrivateMotionGLL.h"
 #include "RenderManager.h"
@@ -1284,6 +1285,7 @@ namespace motion {
     bool
     Player::renderToCanvasLike_0x6C7440(tTJSVariant *target,
                                         bool willCallUpdateLayerAfterDraw) {
+        KRKR2_ZONE("motion.draw.canvas");
         if(!target) {
             return false;
         }
@@ -1447,6 +1449,7 @@ namespace motion {
     }
 
     bool Player::renderToSeparateLayerAdaptor(iTJSDispatch2 *slaObject) {
+        KRKR2_ZONE("motion.draw.sla");
         if(!slaObject || !_runtime) {
             return false;
         }

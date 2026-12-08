@@ -72,7 +72,7 @@ Android 的 Gradle、SDK 与 ABI 命令见 [Android SDL3 宿主](../subsystems/a
 
 ## 独立字符串测试与可选能力
 
-Windows 还提供 `windows-xp3`、`windows-strings`、`windows-lean-debug` 三组预设。Lean 构建应用但关闭工具、测试和 PSD；依赖 PSD 的游戏应使用默认完整预设或重新开启 PSD。新预设名称和 JSON 已由 `cmake --list-presets` 核对，Lean 的全新依赖安装尚未实测。
+Windows 还提供 `windows-xp3`、`windows-strings`、`windows-lean-debug` 三组预设，以及选开的 `windows-tracy`（见[性能剖析](#性能剖析tracy-可选构建)）。Lean 构建应用但关闭工具、测试和 PSD；依赖 PSD 的游戏应使用默认完整预设或重新开启 PSD。新预设名称和 JSON 已由 `cmake --list-presets` 核对，Lean 的全新依赖安装尚未实测。
 
 ```sh
 cmake -S . -B out/windows/strings -G Ninja -DWINDOWS=ON -DVCPKG_TARGET_TRIPLET=x64-windows-static-md -DCMAKE_BUILD_TYPE=Debug -DKRKR2_BUILD_APP=OFF -DBUILD_TOOLS=OFF -DENABLE_TESTS=ON -DKRKR2_TEST_SCOPE=strings
@@ -182,6 +182,48 @@ GitHub Packages 的 `nuget.pkg.github.com` 源）复用已编译依赖；仓库�
 同机相同配置比较；不要把缓存命中与换库收益混为一谈，不为测冷构建清除用户全局缓存。
 
 TJS 的 Bison、日期词表以及消息头统一在构建期生成；日期词表显式依赖脚本与 dp_word_table.txt，消息头依赖脚本与 messages.json。配置不再重写这些输出。
+
+## 性能剖析（Tracy 可选构建）
+
+`KRKR2_ENABLE_TRACY=ON` 才把 Tracy 客户端链进运行时，默认构建与 CI 不受影响。插桩点用
+`cpp/core/common/Krkr2Profile.h` 的 `KRKR2_ZONE` / `KRKR2_FRAME_END`，未开启时展开为空语句，
+因此插桩长期留在树里。
+
+```sh
+# 1) profile 构建（vcpkg manifest feature `profile` 引入 tracy 客户端）
+cmake --preset "windows-tracy"      # out/windows/tracy，RelWithDebInfo
+cmake --build --preset "windows-tracy"
+
+# 2) GUI 必须与客户端同版本（协议不兼容会连不上）；vcpkg 端口当前为 0.13.1
+vcpkg install "tracy[gui-tools]:x64-windows" --x-install-root=out/tracy-vcpkg
+
+# 3) 先开 GUI 再启动引擎；采集优先走无头定帧，避免窗口事件等待污染帧时间
+out\windows\tracy\bin\krkr2\krkr2.exe --game <副本> --headless --frames 600 --seed 0
+```
+
+不开 GUI 也能拿到函数级数据；只想看统计时用源码单目标构建 `capture` + `csvexport`，
+比装 `gui-tools`（连带 glfw/freetype 一整套）快得多。完整源码的 `import/` 与 `update/` 两个
+子目录需要 nlohmann_json 等包，只做采集可在副本里把它们注释掉，并让 capstone/zstd 的 DLL 在 PATH 上：
+
+```sh
+cmake -S <tracy-src> -B out/tracy-tools-build -G Ninja -DVCPKG_CLI_TOOLS=ON -DLEGACY=ON \
+      -DTRACY_STATIC=ON -DTRACY_NO_CRASH_HANDLER=ON
+cmake --build out/tracy-tools-build --target tracy-capture tracy-csvexport
+# 先起 capture，再启动引擎；trace 在客户端断开时落盘
+tracy-capture -f -o out/tracy/mp.tracy -s 150
+tracy-csvexport out/tracy/mp.tracy > out/tracy/mp-total.csv      # 含子时间
+tracy-csvexport -e out/tracy/mp.tracy > out/tracy/mp-self.csv     # 只算 self time
+```
+
+当前 zone：`engine.frame`（每帧，同时发 `FrameMark`）、`tvp.AffineBlt`、
+`tvp.OperateTriangles`、`motion.progress` / `motion.draw`、`motion.draw.dispatch` /
+`motion.draw.sla` / `motion.draw.canvas`、`render.items.prepare`、`render.cmd.build`、
+`render.cmd.execute`。判读顺序是先看 `tvp.*` 与 `render.*` 的占比，分清引擎栅格化与插件代码，
+再用调用次数换算每次调用的毫秒成本。
+
+MSVC 的采样栈依赖 exe 旁的 PDB，profile 构建已把 `COMPILE_PDB_OUTPUT_DIRECTORY` 与
+`PDB_OUTPUT_DIRECTORY` 指向 `bin/krkr2`。原始 trace 与 PDB 放 `out/`，不入库。不要用 Debug
+采集：无内联与检查开销会改变各步骤的比例。
 
 ## 无法完成验证时
 
