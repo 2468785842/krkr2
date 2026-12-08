@@ -140,6 +140,25 @@ GPU 路径继续由 `KRKR2_GPU_COPY` 控制、按不变量 3 回退软件。
 2. 补齐剩余零散混合；
 3. 此时再评估是否还需要 B3/B4——若屏幕图层不再被 CPU 写，整幅重传自然消失。
 
+## B4 的尝试与阻塞（2026-08-08 收尾）
+
+按用户指示开始 B4，做了：`TextureFrame` 增加 `SdlGpuFrame` 变体、
+`HybridTexture::GetPresentationFrame()` 在 GPU 内容最新时交出 GPU 句柄、
+`Device::PresentScaled` 把源纹理缩放到目标矩形、无头宿主改走
+`GetSoftwarePresentationFrame()`。
+
+卡在验证：`PresentScaled` 的绘制在离屏目标上产出全黑，而同文件里结构几乎相同的
+`RenderTexture` 用例一直正常。已排除的项：清屏链路本身有效（清成洋红后回读
+得到 255）、`LOADOP_LOAD/CLEAR` 都试过、显式视口与默认视口都试过、单次 pass 与
+两次 pass 都试过、pipeline 创建成功（函数返回 true）。
+
+未排除的怀疑点（无结论）：同一命令缓冲内先清屏再绘制、以及同一个
+`SDL_GPUTexture` 既作为下载源又作为绘制目标的时序。继续深挖需要能观察 GPU
+帧的调试手段（RenderDoc 或打印 GPU 后端日志），本机只有无头验收，没有这个能力。
+
+因此 B4 的实验代码已整体回退，仓库保持 HEAD 状态。B4 需要先建立窗口路径的
+验证手段（例如启用 UI test driver 做窗口内截图），否则改完无法给出可信结论。
+
 ## 风险
 
 - B2 的多抽样着色器与软件定点实现不会逐像素相同，验收要用 `pixel_diff` 的容差口径。
