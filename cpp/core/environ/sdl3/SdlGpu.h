@@ -164,8 +164,12 @@ namespace krkr::sdl::gpu {
         bool Blit(Texture &dst, Texture &src);
 
         // 覆写式拷贝：不做混合，src 的 RGBA 直接替换 dst 的同位置像素。
-        // 对应引擎里 bmCopy 的语义（软件实现是裸 memcpy）。
+        // 对应引擎里 bmCopy 的 Copy 方法（软件实现是裸 memcpy）。
         bool CopyPixels(Texture &dst, Texture &src);
+
+        // 只覆写 RGB、保留目标 alpha。对应 bmCopy 的 CopyColor 方法
+        // （软件实现是 dest = (dest & 0xFF000000) | (src & 0x00FFFFFF)）。
+        bool CopyRgb(Texture &dst, Texture &src);
 
         void *Handle() const { return device; }
 

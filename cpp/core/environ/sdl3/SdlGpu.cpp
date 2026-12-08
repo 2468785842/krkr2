@@ -626,20 +626,26 @@ namespace krkr::sdl::gpu {
 namespace krkr::sdl::gpu {
     namespace {
         bool DrawOverlay(Device &self, void *deviceHandle, Texture &dst,
-                         Texture &src, bool blend, std::string &lastError);
+                         Texture &src, bool blend, bool writeAlpha,
+                         std::string &lastError);
     }
 
     bool Device::Blit(Texture &dst, Texture &src) {
-        return DrawOverlay(*this, device, dst, src, true, lastError);
+        return DrawOverlay(*this, device, dst, src, true, true, lastError);
     }
 
     bool Device::CopyPixels(Texture &dst, Texture &src) {
-        return DrawOverlay(*this, device, dst, src, false, lastError);
+        return DrawOverlay(*this, device, dst, src, false, true, lastError);
+    }
+
+    bool Device::CopyRgb(Texture &dst, Texture &src) {
+        return DrawOverlay(*this, device, dst, src, false, false, lastError);
     }
 
     namespace {
     bool DrawOverlay(Device &self, void *deviceHandle, Texture &dst,
-                     Texture &src, bool blend, std::string &lastError) {
+                     Texture &src, bool blend, bool writeAlpha,
+                     std::string &lastError) {
         auto *device = static_cast<SDL_GPUDevice *>(deviceHandle);
         if(!device) {
             lastError = "device is not created";
@@ -675,6 +681,10 @@ namespace krkr::sdl::gpu {
         color.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
         // 普通 alpha 混合：src*srcA + dst*(1-srcA)。
         color.blend_state.enable_blend = blend;
+        // CopyRgb 只写 RGB；不开启掩码时 SDL_GPU 会写全部通道。
+        color.blend_state.enable_color_write_mask = !writeAlpha;
+        color.blend_state.color_write_mask = SDL_GPU_COLORCOMPONENT_R |
+            SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B;
         color.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
         color.blend_state.dst_color_blendfactor =
             SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;

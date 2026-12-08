@@ -2,29 +2,40 @@
 
 #include "RenderManager.h"
 
+#include "SdlGpu.h"
+
+#include <SDL3/SDL.h>
+
+#include <cstdio>
+#include <cstdlib>
+
 namespace krkr::sdl::gpu {
     namespace {
         // 转发到软件管理器。所有虚函数都必须显式转发：漏掉一个就会走
         // iTVPRenderManager 的默认实现（多数是空操作），表现为静默失效。
         class SoftwarePassthrough final : public iTVPRenderManager {
         public:
-            SoftwarePassthrough() : soft(TVPGetSoftwareRenderManager()) {}
+            SoftwarePassthrough() : soft(TVPGetSoftwareRenderManager()) {
+                const char *flag = std::getenv("KRKR2_GPU_COPY");
+                gpuCopy = flag && *flag && *flag != '0';
+            }
 
             iTVPTexture2D *CreateTexture2D(const void *pixel, int pitch,
                                            unsigned int w, unsigned int h,
                                            TVPTextureFormat::e format,
                                            int flags) override {
-                return soft->CreateTexture2D(pixel, pitch, w, h, format, flags);
+                return Wrap(
+                    soft->CreateTexture2D(pixel, pitch, w, h, format, flags));
             }
             iTVPTexture2D *CreateTexture2D(tTVPBitmap *bmp) override {
-                return soft->CreateTexture2D(bmp);
+                return Wrap(soft->CreateTexture2D(bmp));
             }
             iTVPTexture2D *CreateTexture2D(TJS::tTJSBinaryStream *s) override {
-                return soft->CreateTexture2D(s);
+                return Wrap(soft->CreateTexture2D(s));
             }
             iTVPTexture2D *CreateTexture2D(unsigned int neww, unsigned int newh,
                                            iTVPTexture2D *tex) override {
-                return soft->CreateTexture2D(neww, newh, tex);
+                return Wrap(soft->CreateTexture2D(neww, newh, tex));
             }
 
             iTVPRenderMethod *GetRenderMethod(const char *name,
@@ -60,6 +71,8 @@ namespace krkr::sdl::gpu {
             void OperateRect(iTVPRenderMethod *method, iTVPTexture2D *tar,
                              iTVPTexture2D *reftar, const tTVPRect &rctar,
                              const tRenderTexRectArray &textures) override {
+                if(gpuCopy && TryGpuCopy(method, tar, rctar, textures))
+                    return;
                 soft->OperateRect(method, tar, reftar, rctar, textures);
             }
             void OperateTriangles(iTVPRenderMethod *method, int nTriangles,
@@ -80,7 +93,76 @@ namespace krkr::sdl::gpu {
             }
 
         private:
+            iTVPTexture2D *Wrap(iTVPTexture2D *base) {
+                if(!base || base->GetFormat() != TVPTextureFormat::RGBA)
+                    return base;
+                if(!deviceTried) {
+                    deviceTried = true;
+                    if(!SDL_WasInit(SDL_INIT_VIDEO))
+                        SDL_InitSubSystem(SDL_INIT_VIDEO);
+                    if(device.Create())
+                        gpu = &device;
+                }
+                if(gpu)
+                    return new krkr::sdl::gpu::HybridTexture(*gpu, base);
+                return base;
+            }
+
+            static krkr::sdl::gpu::HybridTexture *AsHybrid(iTVPTexture2D *t) {
+                return dynamic_cast<krkr::sdl::gpu::HybridTexture *>(t);
+            }
+
+            // bmCopy 在软件侧分两种实现：Copy 是裸 memcpy（含 alpha），
+            // CopyColor 只写 RGB 并保留目标 alpha。两者都只在"无翻转、
+            // 整张同尺寸、源目标不同"时等价，其余交给软件路径。
+            bool TryGpuCopy(iTVPRenderMethod *method, iTVPTexture2D *tar,
+                            const tTVPRect &rctar,
+                            const tRenderTexRectArray &textures) {
+                if(!method || textures.size() != 1)
+                    return false;
+                const std::string &name = method->GetName();
+                const bool exactCopy = name == "Copy";
+                const bool rgbCopy = name == "CopyColor";
+                if(!exactCopy && !rgbCopy)
+                    return false;
+                const tTVPRect &rcsrc = textures[0].second;
+                if(rcsrc.left > rcsrc.right || rcsrc.top > rcsrc.bottom)
+                    return false;
+                auto *dst = AsHybrid(tar);
+                auto *src = AsHybrid(textures[0].first);
+                if(!dst || !src || dst == src)
+                    return false;
+                if(dst->GetWidth() != src->GetWidth() ||
+                   dst->GetHeight() != src->GetHeight())
+                    return false;
+                if(rctar.left != 0 || rctar.top != 0 ||
+                   rctar.right != static_cast<tjs_int>(dst->GetWidth()) ||
+                   rctar.bottom != static_cast<tjs_int>(dst->GetHeight()))
+                    return false;
+                if(!dst->EnsureGpu() || !src->EnsureGpu())
+                    return false;
+                const bool drawn = exactCopy
+                    ? gpu->CopyPixels(*dst->Gpu(), *src->Gpu())
+                    : gpu->CopyRgb(*dst->Gpu(), *src->Gpu());
+                if(!drawn)
+                    return false;
+                dst->MarkGpuModified();
+                const bool ok = dst->SyncToSoftware();
+                static bool announced = false;
+                if(!announced && ok) {
+                    announced = true;
+                    std::fprintf(stderr,
+                                 "[gpu] bmCopy(%s) 在 GPU 上执行（%ux%u）\n",
+                                 name.c_str(), dst->GetWidth(), dst->GetHeight());
+                }
+                return ok;
+            }
+
             iTVPRenderManager *soft;
+            krkr::sdl::gpu::Device device;
+            krkr::sdl::gpu::Device *gpu = nullptr;
+            bool deviceTried = false;
+            bool gpuCopy = false;
         };
 
         iTVPRenderManager *Create() { return new SoftwarePassthrough(); }
