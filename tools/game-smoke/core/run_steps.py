@@ -69,6 +69,16 @@ def bmp_region_hash(path, region):
     return digest.hexdigest()
 
 
+def golden_hash(step, hash_set="hash"):
+    """该检查点要断言的黄金值；None 表示只记录。
+
+    同一份 steps.json 里可以同时放多种口径的黄金值（例如 `hash` 给软件合成、
+    `hash_gpu` 给 GPU 路径），由 `--hash-set` 选择用哪一个。GPU 合成的像素与软件
+    定点混合不是逐位相等，画面回归要用 pixel_diff 按容差判，不靠字节哈希。
+    """
+    return step.get(hash_set)
+
+
 def resolve_game(entry, game_root=None, games_dir=None):
     """解析游戏目录：--game-root > --games-dir/<game_dir> > $KRKR_GAMES_DIR/<game_dir>。"""
     game_dir_name = entry.get("game_dir", entry["id"])
@@ -134,7 +144,7 @@ def check_archives(root, manifest, unstrict=False):
     return observations, True
 
 
-def run_steps(engine, root, steps, output_dir):
+def run_steps(engine, root, steps, output_dir, hash_set="hash"):
     results, failures = [], []
     output_dir.mkdir(parents=True, exist_ok=True)
     with HeadlessClient(engine, root, seed=steps.get("seed", 0),
@@ -191,11 +201,14 @@ def run_steps(engine, root, steps, output_dir):
                     image = output_dir / f"checkpoint-{index}-{step['name']}.bmp"
                     client.screenshot(str(image))
                     actual = bmp_region_hash(image, step["region"])
+                    expected = golden_hash(step, hash_set)
                     record.update({"name": step.get("name"), "region": step["region"],
-                                   "hash": actual, "image": image.name,
-                                   "asserted": step.get("hash") is not None})
-                    if step.get("hash") and step["hash"] != actual:
-                        raise HeadlessError(f"区域哈希不符：期望 {step['hash']}，实际 {actual}")
+                                   "hash": actual, "golden": expected,
+                                   "hash_set": hash_set, "image": image.name,
+                                   "asserted": expected is not None})
+                    if expected and expected != actual:
+                        raise HeadlessError(
+                            f"区域哈希不符（{hash_set}）：期望 {expected}，实际 {actual}")
                 elif action == "screenshot":
                     image = output_dir / f"shot-{index}-{step['name']}.bmp"
                     client.screenshot(str(image))
@@ -231,6 +244,9 @@ def main():
     parser.add_argument("--unstrict-archives", action="store_true",
                         help="归档哈希不符也继续运行，并把实际哈希记进报告")
     parser.add_argument("--output-dir", default=None)
+    parser.add_argument("--hash-set", default="hash",
+                        help="检查点用 steps.json 里哪个字段做黄金哈希（默认 hash；"
+                             "GPU 路径可用 hash_gpu 之类的只记录字段）")
     parser.add_argument("--engine-arg", action="append", default=[],
                         metavar="ARG",
                         help="附加给引擎的参数（可重复），例如 "
@@ -257,8 +273,10 @@ def main():
         return 2
 
     output_dir = Path(args.output_dir) if args.output_dir else Path("out/game-steps") / args.game
-    results, failures = run_steps(args.engine, root, steps, output_dir)
+    results, failures = run_steps(args.engine, root, steps, output_dir,
+                                  hash_set=args.hash_set)
     report = {"game": args.game, "game_root": str(root), "archives": archives,
+              "hash_set": args.hash_set,
               "steps": results, "passed": not failures, "failed": len(failures)}
     (output_dir / "steps-report.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")

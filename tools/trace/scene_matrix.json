@@ -1,0 +1,434 @@
+{
+  "version": 1,
+  "description": "混合方法覆盖矩阵：哪些场景覆盖了哪些图层混合方法，哪些仍是空白。由 tools/trace/scene_matrix.py 校验：dispatch 名来自 RenderManager.cpp 的 Info[bm*].Init，场景覆盖由 blend-matrix 夹具的 CELLS 表按 LayerIntf.cpp 的 BltImage 映射推导。",
+  "sources": {
+    "dispatch": "cpp/core/visual/RenderManager.cpp",
+    "blt_image": "cpp/core/visual/LayerIntf.cpp",
+    "layer_types": "cpp/core/visual/drawable.h",
+    "unit_tests": "tests/unit-tests/core/environ/sdlgpu/sdlgpu_test.cpp"
+  },
+  "unimplemented_dispatch": [
+    "bmAddAlphaOnAlpha"
+  ],
+  "scenes": {
+    "blend-matrix": {
+      "path": "tools/game-smoke/repros/fixtures/blend-matrix",
+      "scene_file": "startup.tjs",
+      "kind": "fixture",
+      "runner": "python3 tools/trace/window_parity.py --engine <krkr2> --game tools/game-smoke/repros/fixtures/blend-matrix --output-dir out/window-parity/blend-matrix --frames 30",
+      "covers_by": "CELLS 表（draw 类型、目的类型、holdAlpha、opacity）",
+      "description": "静态 66 格混合网格：每种图层混合类型一格，另有在 alpha / 加算 alpha / PsNormal 目的上的嵌套格，用目的类型与 holdAlpha 走到 _d/_a/_HDA 变体。自制，无商业素材，虚拟时钟下逐帧确定。"
+    },
+    "tslm": {
+      "path": "tools/game-smoke/games/tslm",
+      "scene_file": "steps.json",
+      "kind": "game-data",
+      "runner": "python3 tools/game-smoke/core/run_steps.py tslm --engine <krkr2> --game-root <已准备副本> --engine-arg=--set=renderer=software --output-dir out/game-steps/base-sw",
+      "covers_by": null,
+      "description": "真实游戏（KAG3）：标题、立绘、对白文字与转场，主要走 AlphaBlend/Copy/ApplyColorMap；未逐方法核对，画面级对拍用 run_steps.py + pixel_diff.py 或 window_parity.py。"
+    },
+    "nekopara-vol0": {
+      "path": "tools/game-smoke/games/nekopara-vol0",
+      "scene_file": "steps.json",
+      "kind": "game-data",
+      "runner": "python3 tools/game-smoke/core/run_game.py nekopara-vol0 --source <安装目录>",
+      "covers_by": null,
+      "description": "真实游戏（KAG EX + KAGEnvPlayer）：进入正篇首场景后以区域哈希做检查点；未逐方法核对。"
+    },
+    "sabbat": {
+      "path": "tools/game-smoke/games/sabbat",
+      "scene_file": "steps.json",
+      "kind": "game-data",
+      "runner": "python3 tools/game-smoke/core/run_game.py sabbat --source <安装目录>",
+      "covers_by": null,
+      "description": "真实游戏：立绘定义文本编码与画面检查点；未逐方法核对。"
+    },
+    "imageops": {
+      "path": "tools/game-smoke/repros/fixtures/imageops",
+      "scene_file": "startup.tjs",
+      "kind": "fixture",
+      "runner": "python3 tools/game-smoke/repros/imageops_repro.py <krkr2> out/game-smoke/imageops-01 --renderer software",
+      "covers_by": null,
+      "description": "透视/缩放/仿射等图像算法与 getPixel 契约；混合只用到 AlphaBlend。"
+    },
+    "text": {
+      "path": "tools/game-smoke/repros/fixtures/text",
+      "scene_file": "startup.tjs",
+      "kind": "fixture",
+      "runner": "python3 tools/game-smoke/repros/textstream_repro.py <krkr2> out/game-smoke/text-01",
+      "covers_by": null,
+      "description": "提交文本与候选 UI 契约；文字合成走 ApplyColorMap 系列，但没有像素级窗口对拍。"
+    },
+    "sdl-desktop": {
+      "path": "tools/game-smoke/repros/fixtures/sdl-desktop",
+      "scene_file": "startup.tjs",
+      "kind": "fixture",
+      "runner": "python3 tools/game-smoke/repros/sdl_windows_repro.py <krkr2> out/game-smoke/native-windows-01",
+      "covers_by": null,
+      "description": "桌面窗口/输入契约（Windows 原生探针）；画面主要是 ltOpaque 色块与点击反馈。"
+    },
+    "sd-transition": {
+      "path": "tools/game-smoke/repros/fixtures/sd-transition",
+      "scene_file": "startup.tjs",
+      "kind": "fixture+driver",
+      "runner": "python3 tools/game-smoke/repros/sd_transition_probe.py --engine <krkr2> --output-dir out/sd-transition --frames 100",
+      "covers_by": "TRANS_CELLS 表（目的图层类型）+ RPC 逐帧 update 驱动；静态脚本无法推进转场",
+      "description": "转场 SD 路径：三个同尺寸 holder，各自一个 crossfade，按目的图层类型分别派发 ConstAlphaBlend_SD/_SD_a/_SD_d；驱动脚本同时核对像素与 [gpu] 接管 日志。"
+    }
+  },
+  "methods": {
+    "AddBlend": {
+      "bm": "bmAdd",
+      "family": "blend",
+      "scene": "blend-matrix",
+      "unit": "add saturates per channel",
+      "note": ""
+    },
+    "AdditiveAlphaBlend": {
+      "bm": "bmAddAlpha",
+      "family": "blend",
+      "scene": "blend-matrix",
+      "unit": "additive alpha attenuates the destination by 1-srcA",
+      "note": ""
+    },
+    "AdditiveAlphaBlend_a": {
+      "bm": "bmAddAlphaOnAddAlpha",
+      "family": "blend",
+      "scene": "blend-matrix",
+      "unit": null,
+      "note": ""
+    },
+    "AlphaBlend": {
+      "bm": "bmAlpha",
+      "family": "blend",
+      "scene": "blend-matrix",
+      "unit": null,
+      "note": ""
+    },
+    "AlphaBlend_a": {
+      "bm": "bmAlphaOnAddAlpha",
+      "family": "blend",
+      "scene": null,
+      "unit": null,
+      "note": "仅单测；t20 的 alpha 层文字取证是当前最接近生产形态的引擎级证据。若将来翻转 IsSoftware()，必须先处理 motionplayer 的裸 GL 调用",
+      "blocked": "引擎无可达调用点：只有 InternalBlendText 的文字快速分支引用它，而该分支在 IsSoftware() 转发下不可达（t30 决策保留 IsSoftware() 转发、不翻不删，因为翻转会打开 motionplayer 裸 GL 调用等 4 个高风险未验证分支）；AlphaBlend_a 目前仅单测逐位精确。快速分支的死路径是已记录的技术债，不是遗漏。",
+      "used_by": "无可达调用点（仅文字快速分支引用，IsSoftware() 转发使其不可达）"
+    },
+    "AlphaBlend_d": {
+      "bm": "bmAlphaOnAlpha",
+      "family": "blend",
+      "scene": "blend-matrix",
+      "unit": "AlphaBlend_d follows the over-compositing formula",
+      "note": ""
+    },
+    "ColorDodgeBlend": {
+      "bm": "bmDodge",
+      "family": "blend",
+      "scene": "blend-matrix",
+      "unit": null,
+      "note": ""
+    },
+    "ConstAlphaBlend": {
+      "bm": "bmCopy",
+      "family": "copy",
+      "scene": "blend-matrix",
+      "unit": "ConstAlphaBlend blends by opacity",
+      "note": ""
+    },
+    "ConstAlphaBlend_a": {
+      "bm": "bmCopyOnAddAlpha",
+      "family": "copy",
+      "scene": "blend-matrix",
+      "unit": null,
+      "note": ""
+    },
+    "ConstAlphaBlend_d": {
+      "bm": "bmCopyOnAlpha",
+      "family": "copy",
+      "scene": "blend-matrix",
+      "unit": null,
+      "note": ""
+    },
+    "Copy": {
+      "bm": "bmCopy",
+      "family": "copy",
+      "scene": "blend-matrix",
+      "unit": null,
+      "note": ""
+    },
+    "CopyColor": {
+      "bm": "bmCopy",
+      "family": "copy",
+      "scene": "blend-matrix",
+      "unit": null,
+      "note": ""
+    },
+    "CopyOpaqueImage": {
+      "bm": "bmCopyOnAlpha",
+      "family": "copy",
+      "scene": "blend-matrix",
+      "unit": null,
+      "note": ""
+    },
+    "DarkenBlend": {
+      "bm": "bmDarken",
+      "family": "blend",
+      "scene": "blend-matrix",
+      "unit": "darken takes the minimum",
+      "note": ""
+    },
+    "LightenBlend": {
+      "bm": "bmLighten",
+      "family": "blend",
+      "scene": "blend-matrix",
+      "unit": "lighten takes the maximum",
+      "note": ""
+    },
+    "MulBlend": {
+      "bm": "bmMul",
+      "family": "blend",
+      "scene": "blend-matrix",
+      "unit": "multiply",
+      "note": ""
+    },
+    "MulBlend_HDA": {
+      "bm": "bmMul",
+      "family": "blend",
+      "scene": "blend-matrix",
+      "unit": null,
+      "note": ""
+    },
+    "PsAddBlend": {
+      "bm": "bmPsAdditive",
+      "family": "ps",
+      "scene": "blend-matrix",
+      "unit": null,
+      "note": ""
+    },
+    "PsAlphaBlend": {
+      "bm": "bmPsNormal",
+      "family": "ps",
+      "scene": "blend-matrix",
+      "unit": null,
+      "note": ""
+    },
+    "PsColorBurnBlend": {
+      "bm": "bmPsColorBurn",
+      "family": "ps",
+      "scene": "blend-matrix",
+      "unit": "table-driven Ps variants follow the same formulas as software",
+      "note": ""
+    },
+    "PsColorDodge5Blend": {
+      "bm": "bmPsColorDodge5",
+      "family": "ps",
+      "scene": "blend-matrix",
+      "unit": null,
+      "note": ""
+    },
+    "PsColorDodgeBlend": {
+      "bm": "bmPsColorDodge",
+      "family": "ps",
+      "scene": "blend-matrix",
+      "unit": "table-driven Ps variants follow the same formulas as software",
+      "note": ""
+    },
+    "PsDarkenBlend": {
+      "bm": "bmPsDarken",
+      "family": "ps",
+      "scene": "blend-matrix",
+      "unit": "Ps variants composite by source alpha",
+      "note": ""
+    },
+    "PsDiff5Blend": {
+      "bm": "bmPsDifference5",
+      "family": "ps",
+      "scene": "blend-matrix",
+      "unit": null,
+      "note": ""
+    },
+    "PsDiffBlend": {
+      "bm": "bmPsDifference",
+      "family": "ps",
+      "scene": "blend-matrix",
+      "unit": null,
+      "note": ""
+    },
+    "PsExclusionBlend": {
+      "bm": "bmPsExclusion",
+      "family": "ps",
+      "scene": "blend-matrix",
+      "unit": null,
+      "note": ""
+    },
+    "PsHardLightBlend": {
+      "bm": "bmPsHardLight",
+      "family": "ps",
+      "scene": "blend-matrix",
+      "unit": null,
+      "note": ""
+    },
+    "PsLightenBlend": {
+      "bm": "bmPsLighten",
+      "family": "ps",
+      "scene": "blend-matrix",
+      "unit": "Ps variants composite by source alpha",
+      "note": ""
+    },
+    "PsMulBlend": {
+      "bm": "bmPsMultiplicative",
+      "family": "ps",
+      "scene": "blend-matrix",
+      "unit": null,
+      "note": ""
+    },
+    "PsOverlayBlend": {
+      "bm": "bmPsOverlay",
+      "family": "ps",
+      "scene": "blend-matrix",
+      "unit": null,
+      "note": ""
+    },
+    "PsScreenBlend": {
+      "bm": "bmPsScreen",
+      "family": "ps",
+      "scene": "blend-matrix",
+      "unit": null,
+      "note": ""
+    },
+    "PsSoftLightBlend": {
+      "bm": "bmPsSoftLight",
+      "family": "ps",
+      "scene": "blend-matrix",
+      "unit": "table-driven Ps variants follow the same formulas as software",
+      "note": ""
+    },
+    "PsSubBlend": {
+      "bm": "bmPsSubtractive",
+      "family": "ps",
+      "scene": "blend-matrix",
+      "unit": null,
+      "note": ""
+    },
+    "ScreenBlend": {
+      "bm": "bmScreen",
+      "family": "blend",
+      "scene": "blend-matrix",
+      "unit": "screen",
+      "note": ""
+    },
+    "SubBlend": {
+      "bm": "bmSub",
+      "family": "blend",
+      "scene": "blend-matrix",
+      "unit": null,
+      "note": ""
+    },
+    "ApplyColorMap": {
+      "dispatch": false,
+      "family": "text",
+      "scene": null,
+      "unit": null,
+      "note": "文字合成：字形覆盖率位图混到图层（LayerBitmapImpl.cpp InternalBlendText），普通 alpha 目标",
+      "used_by": "文字合成：字形覆盖率位图混到图层（LayerBitmapImpl.cpp InternalBlendText），普通 alpha 目标"
+    },
+    "ApplyColorMap_d": {
+      "dispatch": false,
+      "family": "text",
+      "scene": null,
+      "unit": null,
+      "note": "文字合成，目标使用 alpha 通道",
+      "used_by": "文字合成，目标使用 alpha 通道"
+    },
+    "ApplyColorMap_a": {
+      "dispatch": false,
+      "family": "text",
+      "scene": null,
+      "unit": null,
+      "note": "文字合成，目标为加算 alpha",
+      "used_by": "文字合成，目标为加算 alpha"
+    },
+    "RemoveOpacity": {
+      "dispatch": false,
+      "family": "text",
+      "scene": null,
+      "unit": null,
+      "note": "文字合成，opa<=0 时移除目标不透明度",
+      "used_by": "文字合成，opa<=0 时移除目标不透明度"
+    },
+    "AlphaBlend_SD": {
+      "dispatch": false,
+      "family": "transition",
+      "scene": null,
+      "unit": null,
+      "note": "转场 SD 变体（TransIntf.cpp）",
+      "used_by": "无调用点（仅注册）",
+      "blocked": "引擎侧没有调用点：RenderManager.cpp 注册了 AlphaBlend_SD，但除注册与 GPU 名字表外没有任何 GetRenderMethod(\"AlphaBlend_SD\") 请求，转场只用 ConstAlphaBlend_SD*；要覆盖必须先有真实调用路径（或删掉这条死注册）"
+    },
+    "ConstAlphaBlend_SD": {
+      "dispatch": false,
+      "family": "transition",
+      "scene": "sd-transition",
+      "unit": null,
+      "note": "ltOpaque 目的；只经 tTVPCrossFadeTransHandler 派发，需要逐帧驱动（见 sd_transition_probe.py）",
+      "used_by": "tTVPCrossFadeTransHandler::Blend（TransIntf.cpp），ltOpaque 目的"
+    },
+    "ConstAlphaBlend_SD_a": {
+      "dispatch": false,
+      "family": "transition",
+      "scene": "sd-transition",
+      "unit": null,
+      "note": "ltAddAlpha 目的（加算 alpha）；只经 tTVPCrossFadeTransHandler 派发，需要逐帧驱动（见 sd_transition_probe.py）",
+      "used_by": "tTVPCrossFadeTransHandler::Blend（TransIntf.cpp），ltAddAlpha 目的"
+    },
+    "ConstAlphaBlend_SD_d": {
+      "dispatch": false,
+      "family": "transition",
+      "scene": "sd-transition",
+      "unit": null,
+      "note": "ltAlpha 目的（使用 alpha）；只经 tTVPCrossFadeTransHandler 派发，需要逐帧驱动（见 sd_transition_probe.py）",
+      "used_by": "tTVPCrossFadeTransHandler::Blend（TransIntf.cpp），ltAlpha 目的"
+    },
+    "ConstColorAlphaBlend": {
+      "dispatch": false,
+      "family": "fill",
+      "scene": null,
+      "unit": null,
+      "note": "图层颜色填充（iTVPBaseBitmap 颜色填充路径，opa<255）",
+      "blocked": "引擎软件路径缺陷：iTVPBaseBitmap::FillColor 在 opa<255 时不调用 SetParameterOpa，ConstColorAlphaBlend 的 opacity 未初始化，实测输出为 (254,254,254) 的垃圾值；夹具不能编码不可复现的像素，需先修 FillColor 才能覆盖",
+      "used_by": "iTVPBaseBitmap::FillColor（LayerBitmapIntf.cpp），dfOpaque 面 opa<255"
+    },
+    "ConstColorAlphaBlend_d": {
+      "dispatch": false,
+      "family": "fill",
+      "scene": "blend-matrix",
+      "unit": null,
+      "note": "ltAlpha 面（dfAlpha）的 colorRect(opa<255) 填充；GPU 侧 TryGpuFill 的早退守卫不接受该名字，接管目前不会发生",
+      "used_by": "iTVPBaseBitmap::FillColorOnAlpha→BlendColor，dfAlpha 面 opa<255"
+    },
+    "ConstColorAlphaBlend_a": {
+      "dispatch": false,
+      "family": "fill",
+      "scene": "blend-matrix",
+      "unit": null,
+      "note": "ltAddAlpha 面（dfAddAlpha）的 colorRect(opa<255) 填充；GPU 侧同样被 TryGpuFill 守卫挡在接管之外",
+      "used_by": "iTVPBaseBitmap::FillColorOnAddAlpha→BlendColor，dfAddAlpha 面 opa<255"
+    },
+    "FillMask": {
+      "dispatch": false,
+      "family": "mask",
+      "scene": null,
+      "unit": null,
+      "note": "图层掩码填充（LayerBitmapIntf.cpp FillMask）",
+      "used_by": "图层掩码填充（LayerBitmapIntf.cpp FillMask）"
+    },
+    "CopyMask": {
+      "dispatch": false,
+      "family": "mask",
+      "scene": null,
+      "unit": null,
+      "note": "掩码拷贝（LayerBitmapIntf.cpp CopyMask）",
+      "used_by": "掩码拷贝（LayerBitmapIntf.cpp CopyMask）"
+    }
+  }
+}

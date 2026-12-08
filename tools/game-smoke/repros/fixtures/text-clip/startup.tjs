@@ -1,0 +1,50 @@
+// Self-authored glyph-clipping fixture. No commercial scripts or assets.
+//
+// 目的：把"左边界被裁剪的字形"和"同一字形未裁剪"画进同一帧，让二者的像素可以直接
+// 逐列比对。历史上 InternalBlendText 取源行指针时漏了 srect.left，左裁剪的字形会
+// 整体右移/错列；右裁剪不受影响，所以只有这种构造能看出来。
+//
+// 布局（图层 480x260，背景深色）：
+//   参考行：pen (52, 24) 画一次字形，未裁剪。
+//   裁剪行：把图层裁剪成 x>=CLIP_LEFT，同 pen (52, 144) 再画一次同一字形。
+// 裁剪行可见的部分是字形第 (CLIP_LEFT - (52 + OriginX)) 列起的内容，绝对列位置与参考行
+// 相同，因此修复后两张行的同一列必须逐像素相等；修复前整块会错位。
+//
+// 输出：System.dataPath/text-clip.bmp（整图层），另在 stdout 打一行参数，便于夹具脚本核对。
+
+const GLYPH = "WAKE";
+const PEN_X = 52;
+const REF_Y = 24;
+const CLIP_Y = 144;
+const CLIP_LEFT = 70;
+const LAYER_W = 480;
+const LAYER_H = 260;
+const BACKGROUND = 0x202830;
+const INK = 0xffffff;
+
+global.win = new Window();
+win.caption = "KrKr2 glyph clipping";
+win.setSize(LAYER_W, LAYER_H);
+win.visible = true;
+
+global.root = new Layer(win, null);
+root.setSize(LAYER_W, LAYER_H);
+root.setImageSize(LAYER_W, LAYER_H);
+root.type = ltOpaque;
+root.visible = true;
+root.fillRect(0, 0, LAYER_W, LAYER_H, BACKGROUND);
+
+// 默认字体很小，裁剪列太少看不出错列；Layer.font 是只读属性但可以改它的大小。
+root.font.height = 48;
+
+// 参考行：同一 pen、不裁剪。
+root.drawText(PEN_X, REF_Y, GLYPH, INK, 255);
+
+// 裁剪行：左边界切在 CLIP_LEFT，字形的一部分落在裁剪外。
+root.setClip(CLIP_LEFT, 0, LAYER_W - CLIP_LEFT, LAYER_H);
+root.drawText(PEN_X, CLIP_Y, GLYPH, INK, 255);
+
+Debug.message("text-clip: pen=" + PEN_X + " clipLeft=" + CLIP_LEFT +
+              " refY=" + REF_Y + " clipY=" + CLIP_Y);
+root.saveLayerImage(System.dataPath + "text-clip.bmp", "bmp");
+Debug.message("text-clip:saved " + System.dataPath + "text-clip.bmp");

@@ -13,6 +13,7 @@ for _sub in ("game-smoke/core", "trace"):
     _p = str(_ROOT / _sub)
     if _p not in _sys.path:
         _sys.path.insert(0, _p)
+import json
 import struct
 import tempfile
 import unittest
@@ -23,6 +24,7 @@ import headless_checkpoint
 import headless_compare
 import headless_diff
 import headless_playthrough
+import scene_matrix
 
 
 class FakeClient:
@@ -140,6 +142,315 @@ class PlaythroughTest(unittest.TestCase):
         client = FakeClient(layers=tree)
         found = headless_playthrough.visible_layers(client)
         self.assertEqual(found["kid"], (20, 30))
+
+
+DISPATCH_SNIPPET = """
+    Info[bmCopy].Init(mgr, "Copy", "CopyColor", "ConstAlphaBlend",
+                      "ConstAlphaBlend");
+    Info[bmCopyOnAlpha].Init(mgr, "CopyOpaqueImage", "CopyColor",
+                             "ConstAlphaBlend_d", "ConstAlphaBlend_d");
+    Info[bmCopyOnAddAlpha].Init(mgr, "CopyOpaqueImage", nullptr,
+                                "ConstAlphaBlend_a", "ConstAlphaBlend_a");
+    Info[bmAlpha].Init(mgr, nullptr, nullptr, "AlphaBlend", "AlphaBlend");
+    Info[bmAlphaOnAlpha].Init(mgr, nullptr, nullptr, "AlphaBlend_d",
+                              "AlphaBlend_d");
+    Info[bmAlphaOnAddAlpha].Init(mgr, nullptr, nullptr, "AlphaBlend_a",
+                                 "AlphaBlend_a");
+    Info[bmAddAlphaOnAddAlpha].Init(mgr, nullptr, nullptr,
+                                    "AdditiveAlphaBlend_a",
+                                    "AdditiveAlphaBlend_a");
+    Info[bmAddAlphaOnAlpha].Init(mgr, nullptr, nullptr, nullptr, nullptr);
+    Info[bmMul].Init(mgr, nullptr, nullptr, "MulBlend", "MulBlend_HDA");
+    Info[bmPsDifference5].Init(mgr, nullptr, nullptr, "PsDiff5Blend",
+                               "PsDiff5Blend");
+"""
+
+DRAWABLE_SNIPPET = """
+static bool inline TVPIsTypeUsingAlpha(tTVPLayerType type) {
+    return type == ltAlpha || type == ltPsNormal;
+}
+
+static bool inline TVPIsTypeUsingAddAlpha(tTVPLayerType type) {
+    return type == ltAddAlpha;
+}
+"""
+
+BLT_IMAGE_SNIPPET = """
+void tTJSNI_BaseLayer::BltImage(iTVPBaseBitmap *dest,
+                                tTVPLayerType destlayertype, tjs_int destx,
+                                tjs_int desty, iTVPBaseBitmap *src,
+                                const tTVPRect &srcrect, tTVPLayerType drawtype,
+                                tjs_int opacity, bool hda) {
+    tTVPBBBltMethod met;
+    switch(drawtype) {
+        case ltOpaque:
+            if(TVPIsTypeUsingAlpha(destlayertype))
+                met = bmCopyOnAlpha;
+            else if(TVPIsTypeUsingAddAlpha(destlayertype))
+                met = bmCopyOnAddAlpha;
+            else
+                met = bmCopy;
+            break;
+        case ltAddAlpha:
+            if(TVPIsTypeUsingAlpha(destlayertype))
+                met = bmAddAlphaOnAlpha;
+            else if(TVPIsTypeUsingAddAlpha(destlayertype))
+                met = bmAddAlphaOnAddAlpha;
+            else
+                met = bmAddAlpha;
+            break;
+        case ltAlpha:
+            if(TVPIsTypeUsingAlpha(destlayertype))
+                met = bmAlphaOnAlpha;
+            else if(TVPIsTypeUsingAddAlpha(destlayertype))
+                met = bmAlphaOnAddAlpha;
+            else
+                met = bmAlpha;
+            break;
+        case ltPsDiff5:
+            met = bmPsDifference5;
+            break;
+    }
+}
+"""
+
+SCENE_SNIPPET = """
+const CELLS = [
+    [ltOpaque, ltOpaque, 0, 255],
+    [ltOpaque, ltAlpha, 0, 128],
+    [ltAlpha, ltOpaque, 0, 255],
+    [ltPsDiff5, ltOpaque, 0, 255]
+];
+
+const FILL_CELLS = [
+    [ltAlpha,    160],
+    [ltAddAlpha, 160],
+    [ltOpaque,   255]
+];
+"""
+
+TRANS_SCENE_SNIPPET = """
+const TRANS_CELLS = [
+    [ltOpaque],
+    [ltAlpha],
+    [ltAddAlpha]
+];
+"""
+
+
+class SceneMatrixTest(unittest.TestCase):
+    """The matrix must follow the engine tables and the fixture, not memory."""
+
+    def setUp(self):
+        self.dispatch = scene_matrix.parse_dispatch(DISPATCH_SNIPPET)
+        self.alpha, self.add_alpha = scene_matrix.parse_alpha_types(
+            DRAWABLE_SNIPPET)
+        self.mapping = scene_matrix.parse_blt_image(BLT_IMAGE_SNIPPET)
+        self.cells = scene_matrix.parse_cells(SCENE_SNIPPET)
+
+    def test_dispatch_keeps_all_four_names(self):
+        self.assertEqual(self.dispatch["bmCopy"],
+                         ["Copy", "CopyColor", "ConstAlphaBlend",
+                          "ConstAlphaBlend"])
+        self.assertEqual(self.dispatch["bmMul"][1], None)
+        self.assertEqual(self.dispatch["bmMul"][3], "MulBlend_HDA")
+
+    def test_alpha_types_come_from_drawable(self):
+        self.assertEqual(self.alpha, {"ltAlpha", "ltPsNormal"})
+        self.assertEqual(self.add_alpha, {"ltAddAlpha"})
+
+    def test_blt_image_keeps_the_destination_branch_order(self):
+        self.assertEqual(self.mapping["ltOpaque"],
+                         ["bmCopyOnAlpha", "bmCopyOnAddAlpha", "bmCopy"])
+        self.assertEqual(self.mapping["ltAddAlpha"],
+                         ["bmAddAlphaOnAlpha", "bmAddAlphaOnAddAlpha",
+                          "bmAddAlpha"])
+        self.assertEqual(self.mapping["ltPsDiff5"], ["bmPsDifference5"])
+
+    def test_fill_cells_parse_type_and_opacity(self):
+        fills = scene_matrix.parse_fill_cells(SCENE_SNIPPET)
+        self.assertEqual(fills, [("ltAlpha", 160), ("ltAddAlpha", 160),
+                                 ("ltOpaque", 255)])
+
+    def test_transition_cells_parse_layer_types(self):
+        self.assertEqual(scene_matrix.parse_trans_cells(TRANS_SCENE_SNIPPET),
+                         ["ltOpaque", "ltAlpha", "ltAddAlpha"])
+
+    def test_fill_and_transition_tables_map_to_method_names(self):
+        self.assertEqual(scene_matrix.FILL_METHODS["ltAlpha"],
+                         "ConstColorAlphaBlend_d")
+        self.assertEqual(scene_matrix.FILL_METHODS["ltAddAlpha"],
+                         "ConstColorAlphaBlend_a")
+        self.assertEqual(scene_matrix.TRANS_METHODS["ltOpaque"],
+                         "ConstAlphaBlend_SD")
+        self.assertEqual(scene_matrix.TRANS_METHODS["ltAlpha"],
+                         "ConstAlphaBlend_SD_d")
+        self.assertEqual(scene_matrix.TRANS_METHODS["ltAddAlpha"],
+                         "ConstAlphaBlend_SD_a")
+
+    def test_blocked_entry_needs_a_reason_and_is_not_coverage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            matrix = self.matrix()
+            matrix["methods"]["ConstColorAlphaBlend"]["blocked"] = "  "
+            problems = scene_matrix.check(matrix, tmp and
+                                          self.write_repo(tmp, matrix))
+            self.assertTrue(any("blocked needs a reason" in p
+                                for p in problems), problems)
+
+    def test_cells_parse_hold_alpha_and_opacity(self):
+        self.assertEqual(self.cells[0], ("ltOpaque", "ltOpaque", False, 255))
+        self.assertEqual(self.cells[1], ("ltOpaque", "ltAlpha", False, 128))
+
+    def test_method_name_follows_opacity_and_hold_alpha(self):
+        self.assertEqual(
+            scene_matrix.method_name("bmCopy", False, 255, self.dispatch),
+            "Copy")
+        self.assertEqual(
+            scene_matrix.method_name("bmCopy", False, 128, self.dispatch),
+            "ConstAlphaBlend")
+        self.assertEqual(
+            scene_matrix.method_name("bmCopy", True, 255, self.dispatch),
+            "CopyColor")
+        self.assertEqual(
+            scene_matrix.method_name("bmMul", True, 255, self.dispatch),
+            "MulBlend_HDA")
+
+    def test_cell_method_uses_the_destination_kind(self):
+        def resolve(cell):
+            return scene_matrix.cell_method(
+                cell, self.mapping, self.alpha, self.add_alpha, self.dispatch)
+
+        self.assertEqual(resolve(("ltOpaque", "ltAlpha", False, 255)),
+                         ("bmCopyOnAlpha", "CopyOpaqueImage"))
+        self.assertEqual(resolve(("ltOpaque", "ltAlpha", False, 128)),
+                         ("bmCopyOnAlpha", "ConstAlphaBlend_d"))
+        self.assertEqual(resolve(("ltAddAlpha", "ltAddAlpha", False, 255)),
+                         ("bmAddAlphaOnAddAlpha", "AdditiveAlphaBlend_a"))
+        self.assertEqual(resolve(("ltAlpha", "ltOpaque", True, 255)),
+                         ("bmAlpha", "AlphaBlend"))
+
+    def write_repo(self, tmp, matrix):
+        root = Path(tmp)
+        (root / "cpp").mkdir(parents=True, exist_ok=True)
+        (root / "cpp" / "dispatch.cpp").write_text(DISPATCH_SNIPPET)
+        (root / "cpp" / "layer.cpp").write_text(BLT_IMAGE_SNIPPET)
+        (root / "cpp" / "drawable.h").write_text(DRAWABLE_SNIPPET)
+        (root / "cpp" / "unit.cpp").write_text("SECTION(\"multiply\")")
+        scene = root / "scene"
+        scene.mkdir()
+        (scene / "startup.tjs").write_text(SCENE_SNIPPET)
+        trans = root / "trans-scene"
+        trans.mkdir()
+        (trans / "startup.tjs").write_text(TRANS_SCENE_SNIPPET)
+        (root / "matrix.json").write_text(json.dumps(matrix, indent=2))
+        return root
+
+    # Methods the SCENE_SNIPPET / TRANS_SCENE_SNIPPET cells really reach.
+    SCENE_COVERED = ("Copy", "ConstAlphaBlend_d", "AlphaBlend", "PsDiff5Blend",
+                     "ConstColorAlphaBlend_d", "ConstColorAlphaBlend_a")
+    TRANS_COVERED = ("ConstAlphaBlend_SD", "ConstAlphaBlend_SD_d",
+                     "ConstAlphaBlend_SD_a")
+
+    def matrix(self):
+        methods = {}
+        for bm, names in self.dispatch.items():
+            for name in {name for name in names if name}:
+                methods[name] = {"bm": bm, "family": "stub",
+                                 "scene": ("blend-matrix"
+                                           if name in self.SCENE_COVERED
+                                           else None),
+                                 "unit": ("multiply"
+                                          if name == "MulBlend" else None)}
+        methods["FillMask"] = {"bm": None, "family": "mask", "dispatch": False,
+                               "used_by": "mask fill", "scene": None,
+                               "unit": None}
+        for name in self.SCENE_COVERED:
+            methods.setdefault(name, {"bm": None, "family": "fill",
+                                      "dispatch": False,
+                                      "used_by": "fill", "scene": None,
+                                      "unit": None})
+            methods[name]["scene"] = "blend-matrix"
+        for name in self.TRANS_COVERED:
+            methods[name] = {"bm": None, "family": "transition",
+                             "dispatch": False, "used_by": "cross fade",
+                             "scene": "sd-transition", "unit": None}
+        methods["ConstColorAlphaBlend"] = {
+            "bm": None, "family": "fill", "dispatch": False,
+            "used_by": "opaque face", "scene": None,
+            "blocked": "uninitialised opacity in FillColor"}
+        return {
+            "version": 1,
+            "sources": {
+                "dispatch": "cpp/dispatch.cpp",
+                "blt_image": "cpp/layer.cpp",
+                "layer_types": "cpp/drawable.h",
+                "unit_tests": "cpp/unit.cpp",
+            },
+            "unimplemented_dispatch": ["bmAddAlphaOnAlpha"],
+            "scenes": {
+                "blend-matrix": {
+                    "path": "scene",
+                    "scene_file": "startup.tjs",
+                    "runner": "python3 tools/trace/window_parity.py ...",
+                },
+                "sd-transition": {
+                    "path": "trans-scene",
+                    "scene_file": "startup.tjs",
+                    "runner": "python3 tools/game-smoke/repros/"
+                              "sd_transition_probe.py ...",
+                },
+            },
+            "methods": methods,
+        }
+
+    def test_consistent_matrix_reports_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.write_repo(tmp, self.matrix())
+            self.assertEqual(scene_matrix.check(self.matrix(), root), [])
+
+    def test_unscened_method_is_reported_as_drift(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            matrix = self.matrix()
+            matrix["methods"]["ConstAlphaBlend_d"]["scene"] = None
+            root = self.write_repo(tmp, matrix)
+            problems = scene_matrix.check(matrix, root)
+            self.assertTrue(any("ConstAlphaBlend_d" in p and "blank" in p
+                                for p in problems), problems)
+
+    def test_missing_dispatch_name_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            matrix = self.matrix()
+            del matrix["methods"]["MulBlend_HDA"]
+            root = self.write_repo(tmp, matrix)
+            problems = scene_matrix.check(matrix, root)
+            self.assertTrue(any("MulBlend_HDA" in p for p in problems),
+                            problems)
+
+    def test_unknown_unit_text_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            matrix = self.matrix()
+            matrix["methods"]["MulBlend"]["unit"] = "no such section"
+            root = self.write_repo(tmp, matrix)
+            problems = scene_matrix.check(matrix, root)
+            self.assertTrue(any("no such section" in p for p in problems),
+                            problems)
+
+    def test_missing_scene_path_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            matrix = self.matrix()
+            matrix["scenes"]["blend-matrix"]["path"] = "nowhere"
+            root = self.write_repo(tmp, matrix)
+            problems = scene_matrix.check(matrix, root)
+            self.assertTrue(any("nowhere" in p for p in problems), problems)
+
+    def test_repository_matrix_matches_the_engine(self):
+        root = _pathlib.Path(__file__).resolve().parents[3]
+        matrix = json.loads((root / "tools" / "trace" /
+                             "scene_matrix.json").read_text())
+        problems = scene_matrix.check(matrix, root)
+        self.assertEqual(problems, [],
+                         "scene_matrix.json is stale; update it after "
+                         "changing blend dispatch or the fixture")
 
 
 class CaseRulesTest(unittest.TestCase):

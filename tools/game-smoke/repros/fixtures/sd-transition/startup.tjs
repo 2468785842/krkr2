@@ -1,0 +1,90 @@
+// Self-authored cross-fade fixture for the SD blend family. No commercial
+// scripts or assets.
+//
+// `ConstAlphaBlend_SD` / `_SD_d` / `_SD_a` are only reached through the
+// transition engine (`tTVPCrossFadeTransHandler::Blend`), which blends between
+// a copy of the layer and the transition source. The variant comes from the
+// transitioning layer's type:
+//   ltOpaque   -> ConstAlphaBlend_SD
+//   ltAlpha    -> ConstAlphaBlend_SD_d   (destination uses alpha)
+//   ltAddAlpha -> ConstAlphaBlend_SD_a   (destination uses additive alpha)
+//
+// A static startup script cannot advance a cross-fade: the handler only steps
+// when the transitioning layer is completed again, and the TJS `Timer` /
+// `onPaint` per-frame hooks do not fire under the virtual clock the headless and
+// capture hosts use. `tools/game-smoke/repros/sd_transition_probe.py` therefore
+// steps frames over the RPC channel and calls `<layer>.update()` on every frame;
+// that is what makes the phases advance deterministically.
+//
+// Geometry matters for the GPU takeover (`TryGpuSdBlend`): the destination, the
+// layer copy and the transition source must all be the same size and the target
+// rect must start at (0,0). Every band below is a same-size holder with the
+// transitioning layer filling it, so the three textures match.
+
+const WIDTH = 240;
+const BAND_H = 60;
+const COLUMNS = 1;
+
+// [destination layer type] — parsed by tools/trace/scene_matrix.py --check.
+const TRANS_CELLS = [
+    [ltOpaque],
+    [ltAlpha],
+    [ltAddAlpha]
+];
+
+const HEIGHT = BAND_H * TRANS_CELLS.count;
+
+global.layers = [];
+global.transitions = [];
+
+global.win = new Window();
+win.caption = "KrKr2 SD transition";
+win.setSize(WIDTH, HEIGHT);
+win.visible = true;
+
+global.root = new Layer(win, null);
+root.setSize(WIDTH, HEIGHT);
+root.setImageSize(WIDTH, HEIGHT);
+root.type = ltOpaque;
+root.visible = true;
+layers.add(root);
+root.colorRect(0, 0, WIDTH, HEIGHT, 0x101820, 255);
+
+const SRC1_COLOR = 0x2050e0;
+const SRC2_COLOR = 0xe05020;
+
+for(var i = 0; i < TRANS_CELLS.count; ++i) {
+    var type = TRANS_CELLS[i][0];
+    var top = i * BAND_H;
+
+    var holder = new Layer(win, root);      // destination the band blends into
+    holder.left = 0;
+    holder.top = top;
+    holder.setSize(WIDTH, BAND_H);
+    holder.setImageSize(WIDTH, BAND_H);
+    holder.type = ltOpaque;
+    holder.visible = true;
+    layers.add(holder);
+
+    var tl = new Layer(win, holder);        // the transitioning layer
+    tl.left = 0;
+    tl.top = 0;
+    tl.setSize(WIDTH, BAND_H);
+    tl.setImageSize(WIDTH, BAND_H);
+    tl.type = type;
+    tl.visible = true;
+    layers.add(tl);
+    tl.colorRect(0, 0, WIDTH, BAND_H, SRC1_COLOR, 255);
+
+    var ts = new Layer(win, holder);        // transition source, never drawn
+    ts.setSize(WIDTH, BAND_H);
+    ts.setImageSize(WIDTH, BAND_H);
+    ts.visible = false;
+    layers.add(ts);
+    ts.colorRect(0, 0, WIDTH, BAND_H, SRC2_COLOR, 255);
+
+    // time in ms; the probe drives 100 frames at 1/60 s, so the phase is still
+    // mid-fade when the screenshot is taken.
+    tl.beginTransition("crossfade", false, ts, %[time: 6000, selfupdate: true]);
+    transitions.add(tl);
+}

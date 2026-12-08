@@ -1,0 +1,53 @@
+// Self-authored alpha-layer glyph-clipping fixture. No commercial scripts or assets.
+//
+// 目的：t15 只在不透明图层上直接验证了左裁剪的列偏移；alpha 图层走的是另一条
+// 分支（InternalBlendText 的快速路径：ltAlpha + opa>0 + 硬件后端 → 先把字形转成
+// additive alpha 再 AlphaBlend_a），而同一个源指针缺陷也在那一行。saveLayerImage
+// 读不了 alpha 图层的墨迹（透明区被拍平成白色），所以这里改成"读合成后的帧"：
+// 把 alpha 图层挂在不透明底图上，截引擎合成帧看墨迹。
+//
+// 布局（480x260）：
+//   底图：不透明图层，铺深色背景。
+//   alpha 图层（ltAlpha，opa=255，会命中快速路径）：同一 pen 画两行 48px 文本——
+//     参考行 y=REF_Y 不裁剪；裁剪行 y=CLIP_Y 先 setClip(CLIP_LEFT,…) 再画。
+//   裁剪行可见部分是"裁剪边界右侧"的列，与参考行绝对列位置相同，修复后逐列相等。
+//
+// 截图由 tools/game-smoke/repros/text_clip_alpha_repro.py 通过无头 RPC 抓取，
+// 夹具本身只负责把场景稳定地画出来（无 Timer、无动画）。
+
+const WIDTH = 480;
+const HEIGHT = 260;
+const GLYPH = "WAKE";
+const PEN_X = 52;
+const REF_Y = 24;
+const CLIP_Y = 144;
+const CLIP_LEFT = 70;
+const BACKGROUND = 0x101820;
+const INK = 0xffffff;
+
+global.win = new Window();
+win.caption = "KrKr2 alpha-layer glyph clipping";
+win.setSize(WIDTH, HEIGHT);
+win.visible = true;
+
+global.root = new Layer(win, null);
+root.setSize(WIDTH, HEIGHT);
+root.setImageSize(WIDTH, HEIGHT);
+root.type = ltOpaque;
+root.visible = true;
+root.fillRect(0, 0, WIDTH, HEIGHT, BACKGROUND);
+
+// 消息层的真实形态：ltAlpha 子图层。opa=255 仍然是 `opa > 0`，命中快速路径。
+global.alpha = new Layer(win, root);
+alpha.setSize(WIDTH, HEIGHT);
+alpha.setImageSize(WIDTH, HEIGHT);
+alpha.type = ltAlpha;
+alpha.visible = true;
+alpha.font.height = 48;
+
+alpha.drawText(PEN_X, REF_Y, GLYPH, INK, 255);
+alpha.setClip(CLIP_LEFT, 0, WIDTH - CLIP_LEFT, HEIGHT);
+alpha.drawText(PEN_X, CLIP_Y, GLYPH, INK, 255);
+
+Debug.message("text-clip-alpha: pen=" + PEN_X + " clipLeft=" + CLIP_LEFT +
+              " refY=" + REF_Y + " clipY=" + CLIP_Y);

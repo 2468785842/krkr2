@@ -1,0 +1,214 @@
+// Self-authored blend-matrix fixture. No commercial scripts or assets.
+//
+// One static frame that drives the layer-type -> blend-method dispatch through
+// the same entry the engine uses for a layer (`BltImage` in
+// `cpp/core/visual/LayerIntf.cpp`): a fixed stripe backdrop, then one cell per
+// (draw type, destination type, holdAlpha, opacity) combination. Destination
+// type decides the _d/_a variants, holdAlpha decides the _HDA ones.
+//
+// The cell table below is the single source of truth: `tools/trace/scene_matrix.py`
+// parses it to check which blend methods this scene really covers, so keep the
+// table literal.
+//
+// Nothing animates and no timer is used, so under the capture hook's virtual
+// clock the frame at a given index is identical across runs and backends.
+// Layout: 8 columns of 80px; the row count follows the cell table.
+//
+// Every layer is kept in `global.layers`: an unreferenced Layer is garbage
+// collected and detaches from its parent, which silently drops cells.
+
+const WIDTH = 640;
+const CELL_W = 80;
+const CELL_H = 72;
+const COLUMNS = 8;
+const STRIPES = 8;
+
+// draw type, destination type, holdAlpha, opacity.
+// Destination ltOpaque blends straight onto the root (no destination alpha);
+// any other destination type first gets an intermediate cell of that type with
+// partial destination alpha, and the draw layer goes inside it.
+const CELLS = [
+    // -- straight onto the opaque root --------------------------------
+    [ltOpaque,         ltOpaque,  0, 255],
+    [ltOpaque,         ltOpaque,  0, 128],
+    [ltOpaque,         ltOpaque,  1, 255],
+    [ltAlpha,          ltOpaque,  0, 255],
+    [ltAlpha,          ltOpaque,  0, 160],
+    [ltAdditive,       ltOpaque,  0, 255],
+    [ltAdditive,       ltOpaque,  0, 160],
+    [ltSubtractive,    ltOpaque,  0, 255],
+    [ltMultiplicative, ltOpaque,  0, 255],
+    [ltMultiplicative, ltOpaque,  1, 255],
+    [ltDodge,          ltOpaque,  0, 255],
+    [ltDarken,         ltOpaque,  0, 255],
+    // opa<255：软件侧换成 *_blend_func(d, s, opa)（先把结果按 opa 从目标插值
+    // 过去），固定管线的 MIN/MAX/ADD 表达不了。t31/R1 之前这三格会静默按
+    // 满强度画，所以必须留在这里当回归证据。
+    [ltDarken,         ltOpaque,  0, 160],
+    [ltLighten,        ltOpaque,  0, 160],
+    [ltLighten,        ltOpaque,  0, 255],
+    [ltScreen,         ltOpaque,  0, 255],
+    [ltAddAlpha,       ltOpaque,  0, 255],
+    [ltAddAlpha,       ltOpaque,  0, 160],
+    [ltPsNormal,       ltOpaque,  0, 255],
+    [ltPsAdditive,     ltOpaque,  0, 255],
+    [ltPsSubtractive,  ltOpaque,  0, 255],
+    [ltPsMultiplicative, ltOpaque, 0, 255],
+    [ltPsScreen,       ltOpaque,  0, 255],
+    [ltPsOverlay,      ltOpaque,  0, 255],
+    [ltPsHardLight,    ltOpaque,  0, 255],
+    [ltPsSoftLight,    ltOpaque,  0, 255],
+    [ltPsColorDodge,   ltOpaque,  0, 255],
+    [ltPsColorDodge5,  ltOpaque,  0, 255],
+    [ltPsColorBurn,    ltOpaque,  0, 255],
+    [ltPsLighten,      ltOpaque,  0, 255],
+    [ltPsDarken,       ltOpaque,  0, 255],
+    [ltPsDifference,   ltOpaque,  0, 255],
+    [ltPsDifference5,  ltOpaque,  0, 255],
+    [ltPsExclusion,    ltOpaque,  0, 255],
+    [ltPsOverlay,      ltOpaque,  1, 192],
+    [ltScreen,         ltOpaque,  1, 128],
+    // -- over an alpha destination ------------------------------------
+    [ltOpaque,   ltAlpha,    0, 255],
+    [ltOpaque,   ltAlpha,    0, 128],
+    [ltAlpha,    ltAlpha,    0, 255],
+    [ltAlpha,    ltAlpha,    0, 160],
+    [ltAdditive, ltAlpha,    1, 255],
+    [ltPsExclusion, ltAlpha, 1, 255],
+    [ltPsNormal, ltAlpha,    1, 255],
+    [ltMultiplicative, ltAlpha, 1, 255],
+    // -- over an additive-alpha destination ---------------------------
+    [ltOpaque,   ltAddAlpha, 0, 255],
+    [ltOpaque,   ltAddAlpha, 0, 128],
+    [ltAlpha,    ltAddAlpha, 0, 255],
+    [ltAddAlpha, ltAddAlpha, 0, 255],
+    [ltAddAlpha, ltAddAlpha, 0, 160],
+    [ltPsOverlay, ltAddAlpha, 1, 255],
+    [ltPsColorDodge5, ltAddAlpha, 1, 255],
+    [ltAdditive, ltAddAlpha, 1, 255],
+    // -- over a PsNormal destination ----------------------------------
+    [ltOpaque,   ltPsNormal, 0, 255],
+    [ltOpaque,   ltPsNormal, 0, 128],
+    [ltAlpha,    ltPsNormal, 0, 255],
+    [ltAlpha,    ltPsNormal, 0, 160],
+    [ltAdditive, ltPsNormal, 1, 255],
+    [ltPsHardLight, ltPsNormal, 1, 255],
+    [ltPsSoftLight, ltAlpha, 1, 192],
+    [ltPsDifference5, ltPsNormal, 1, 255],
+    // -- PsNormal over its own kind, plus a repeat for stability ------
+    [ltPsOverlay, ltPsNormal, 1, 255],
+    [ltPsScreen, ltPsNormal, 1, 192],
+    [ltPsLighten, ltPsNormal, 0, 255],
+    [ltPsDarken, ltPsNormal, 0, 255],
+    [ltPsDifference, ltPsNormal, 0, 255],
+    [ltPsAdditive, ltPsNormal, 0, 128],
+    [ltPsSubtractive, ltPsNormal, 0, 128],
+    [ltPsMultiplicative, ltPsNormal, 0, 128],
+    [ltPsColorDodge, ltPsNormal, 0, 128],
+    [ltPsColorBurn, ltPsNormal, 0, 128]
+];
+
+// Fill cells: `ColorRect(x, y, w, h, color, opa)` with opa < 255 goes through
+// tTJSNI_BaseLayer::ColorRect's DrawFace switch, not through a layer blend:
+//   ltAlpha    -> dfAlpha    -> iTVPBaseBitmap::FillColorOnAlpha    -> ConstColorAlphaBlend_d
+//   ltAddAlpha -> dfAddAlpha -> iTVPBaseBitmap::FillColorOnAddAlpha -> ConstColorAlphaBlend_a
+// The dfOpaque face (ltOpaque) selects ConstColorAlphaBlend, but the engine's
+// FillColor() never sets that method's opacity, so the software result is
+// uninitialised garbage — this fixture must not carry such a cell.
+// Layout: [draw type, fill opacity].
+const FILL_CELLS = [
+    [ltAlpha,    160],
+    [ltAddAlpha, 160]
+];
+
+// The grid grows with the table so a new row can never fall outside the layer.
+// TJS division is floating point, so round the row count down explicitly.
+var paddedRows = CELLS.count + COLUMNS - 1;
+const ROWS = (paddedRows - paddedRows % COLUMNS) / COLUMNS;
+const FILL_ROWS = (FILL_CELLS.count + COLUMNS - 1) /
+    COLUMNS - ((FILL_CELLS.count + COLUMNS - 1) % COLUMNS) / COLUMNS;
+const HEIGHT = (ROWS + FILL_ROWS) * CELL_H;
+
+global.layers = [];
+
+global.win = new Window();
+win.caption = "KrKr2 blend matrix";
+win.setSize(WIDTH, HEIGHT);
+win.visible = true;
+
+global.root = new Layer(win, null);
+root.setSize(WIDTH, HEIGHT);
+root.setImageSize(WIDTH, HEIGHT);
+root.type = ltOpaque;
+root.visible = true;
+layers.add(root);
+
+// Backdrop: alternating luminance and hue per stripe, so a blend op that reads
+// the destination has different inputs across the frame.
+const STRIPE_COLORS = [
+    0x101820, 0x305070, 0x507a90, 0x7090b0,
+    0x90b0d0, 0xb0d0f0, 0xd0f0ff, 0xf0f0e0
+];
+for(var s = 0; s < STRIPES; ++s)
+    root.colorRect(s * (WIDTH / STRIPES), 0, WIDTH / STRIPES, HEIGHT,
+                   STRIPE_COLORS[s], 255);
+
+// Same source colours in every cell, so a difference between cells can only
+// come from the blend type, the opacity and the destination type.
+const SRC_LEFT = 0xe06030;
+const SRC_RIGHT = 0x60a0ff;
+const DEST_FILL = 0x304060;
+const DEST_OPACITY = 160;
+
+function place(parent, left, top) {
+    var layer = new Layer(win, parent);
+    layer.left = left;
+    layer.top = top;
+    layer.setSize(CELL_W, CELL_H);
+    layer.setImageSize(CELL_W, CELL_H);
+    layer.visible = true;
+    layers.add(layer);
+    return layer;
+}
+
+function paint(layer) {
+    layer.colorRect(0, 0, CELL_W / 2, CELL_H, SRC_LEFT, 255);
+    layer.colorRect(CELL_W / 2, 0, CELL_W / 2, CELL_H, SRC_RIGHT, 255);
+}
+
+for(var i = 0; i < CELLS.count; ++i) {
+    var entry = CELLS[i];
+    var draw = entry[0], destType = entry[1];
+    var hda = entry[2], opa = entry[3];
+    var column = i % COLUMNS;
+    var row = (i - column) / COLUMNS;
+    if(destType == ltOpaque) {
+        var cell = place(root, column * CELL_W, row * CELL_H);
+        cell.type = draw;
+        cell.holdAlpha = hda;
+        cell.opacity = opa;
+        paint(cell);
+    } else {
+        var dest = place(root, column * CELL_W, row * CELL_H);
+        dest.type = destType;
+        dest.colorRect(0, 0, CELL_W, CELL_H, DEST_FILL, DEST_OPACITY);
+        var inner = place(dest, 0, 0);
+        inner.type = draw;
+        inner.holdAlpha = hda;
+        inner.opacity = opa;
+        paint(inner);
+    }
+}
+
+// Fill band: one cell per FILL_CELLS entry, filled with a constant colour at a
+// non-opaque opacity so the ConstColorAlphaBlend* variant is dispatched.
+const FILL_COLOR = 0xe06030;
+for(var f = 0; f < FILL_CELLS.count; ++f) {
+    var fillEntry = FILL_CELLS[f];
+    var fillType = fillEntry[0], fillOpa = fillEntry[1];
+    var fillColumn = f % COLUMNS;
+    var fillRow = ROWS + (f - fillColumn) / COLUMNS;
+    var fillCell = place(root, fillColumn * CELL_W, fillRow * CELL_H);
+    fillCell.type = fillType;
+    fillCell.colorRect(0, 0, CELL_W, CELL_H, FILL_COLOR, fillOpa);
+}

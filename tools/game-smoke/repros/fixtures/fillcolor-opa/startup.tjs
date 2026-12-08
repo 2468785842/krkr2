@@ -1,0 +1,42 @@
+// Self-authored opaque-layer colorRect fixture. No commercial scripts or assets.
+//
+// 目的：iTVPBaseBitmap::FillColor 在 opa<255 时走 ConstColorAlphaBlend，历史上漏传
+// opacity 参数，软/硬件两侧都读到未初始化的值（实测 opa=160 与 opa=1 输出相同）。
+// 这个夹具把同一个颜色按三个 opa 画到同一张不透明图层的三块区域上，整图层落盘，
+// 由 tools/game-smoke/repros/fillcolor_opa_repro.py 逐块核对数值与可复现性。
+//
+// 布局（240x80）：四块 60x80 竖条，背景先按 opa=255 铺底。
+//   区域 0：再铺一次背景色（对照组，用来读出真实的背景像素，避免依赖颜色配置）
+//   区域 1：opa=255（走 FillColor，精确写颜色）
+//   区域 2：opa=160（应混出中间色）
+//   区域 3：opa=1  （应几乎等于背景）
+// 判定用同一套整数公式：opa<255 时 (d*(255-opa) + c*opa) >> 8，逐通道、alpha 不变。
+
+const WIDTH = 240;
+const HEIGHT = 80;
+const BAND = 60;
+const BACKGROUND = 0x102030;
+const INK = 0xffffff;
+const OPAS = [255, 160, 1];
+
+global.win = new Window();
+win.caption = "KrKr2 fill color opacity";
+win.setSize(WIDTH, HEIGHT);
+win.visible = true;
+
+global.root = new Layer(win, null);
+root.setSize(WIDTH, HEIGHT);
+root.setImageSize(WIDTH, HEIGHT);
+root.type = ltOpaque;
+root.visible = true;
+
+// 背景用 opa=255 铺满，保证三块区域的起始像素完全一致。
+root.colorRect(0, 0, WIDTH, HEIGHT, BACKGROUND, 255);
+root.colorRect(0, 0, BAND, HEIGHT, BACKGROUND, 255); // 对照组：读出真实背景
+for(var i = 0; i < OPAS.length; ++i)
+    root.colorRect((i + 1) * BAND, 0, BAND, HEIGHT, INK, OPAS[i]);
+
+Debug.message("fillcolor-opa: bg=" + BACKGROUND + " ink=" + INK +
+              " opas=" + OPAS[0] + "," + OPAS[1] + "," + OPAS[2]);
+root.saveLayerImage(System.dataPath + "fillcolor-opa.bmp", "bmp");
+Debug.message("fillcolor-opa:saved " + System.dataPath + "fillcolor-opa.bmp");

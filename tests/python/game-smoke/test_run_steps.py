@@ -1,0 +1,140 @@
+"""Unit tests for the run_steps fixture mechanism: golden选择与区域哈希。
+
+The engine is not started here. What is pinned is the part that decides whether
+a checkpoint passes: which golden field is asserted, and how a region hash is
+computed from a screenshot (region math and bottom-up BMP rows), because a wrong
+crop silently turns a checkpoint into a constant.
+"""
+
+# Path bootstrap: this file lives in a subdirectory of tools.
+import sys as _sys
+import pathlib as _pathlib
+_ROOT = _pathlib.Path(__file__).resolve().parents[3] / "tools"
+for _sub in ("game-smoke/core", "repros", "drivers/win32", "drivers/x11"):
+    _p = str(_ROOT / _sub)
+    if _p not in _sys.path:
+        _sys.path.insert(0, _p)
+
+import hashlib
+import struct
+import tempfile
+import unittest
+from pathlib import Path
+
+import run_steps
+
+
+def write_bmp(path, width, height, rows):
+    """32bpp BGRA bottom-up BMP; `rows` is top-down pixel data."""
+    stride = width * 4
+    body = bytearray()
+    for y in range(height - 1, -1, -1):
+        body += bytes(rows[y])
+    header = b"BM" + struct.pack("<IHHI", 14 + 40 + len(body), 0, 0, 14 + 40)
+    info = struct.pack("<IiiHHIIiiII", 40, width, height, 1, 32, 0,
+                       len(body), 2835, 2835, 0, 0)
+    Path(path).write_bytes(header + info + bytes(body))
+
+
+def solid(width, height, bgra):
+    row = bytes(bgra) * width
+    return [row for _ in range(height)]
+
+
+class GoldenHashTest(unittest.TestCase):
+    def test_default_uses_hash(self):
+        step = {"hash": "a", "hash_gpu": None}
+        self.assertEqual(run_steps.golden_hash(step), "a")
+
+    def test_selected_set_is_used(self):
+        step = {"hash": "a", "hash_gpu": None}
+        self.assertIsNone(run_steps.golden_hash(step, "hash_gpu"))
+
+    def test_missing_set_means_record_only(self):
+        self.assertIsNone(run_steps.golden_hash({"hash": "a"}, "hash_gpu"))
+
+    def test_null_golden_means_record_only(self):
+        self.assertIsNone(run_steps.golden_hash({"hash": None}))
+        self.assertIsNone(run_steps.golden_hash({}))
+
+
+class RegionHashTest(unittest.TestCase):
+    """A checkpoint must hash exactly the region it names."""
+
+    WIDTH, HEIGHT = 8, 4
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        # Left half red-ish, right half blue-ish, so a mis-cropped region shows.
+        rows = []
+        for _ in range(self.HEIGHT):
+            row = bytes([0, 0, 200, 255]) * (self.WIDTH // 2) + \
+                bytes([200, 0, 0, 255]) * (self.WIDTH // 2)
+            rows.append(row)
+        self.rows = rows
+        self.path = self.dir / "frame.bmp"
+        write_bmp(self.path, self.WIDTH, self.HEIGHT, rows)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def expected(self, x0, y0, x1, y1):
+        digest = hashlib.sha256()
+        for y in range(y0, y1):
+            digest.update(self.rows[y][x0 * 4:x1 * 4])
+        return digest.hexdigest()
+
+    def test_full_frame_matches_all_pixels(self):
+        actual = run_steps.bmp_region_hash(self.path, [0, 0, 1, 1])
+        self.assertEqual(actual, self.expected(0, 0, self.WIDTH, self.HEIGHT))
+
+    def test_left_half_only(self):
+        actual = run_steps.bmp_region_hash(self.path, [0, 0, 0.5, 1])
+        self.assertEqual(actual, self.expected(0, 0, 4, self.HEIGHT))
+
+    def test_second_half_only_differs(self):
+        left = run_steps.bmp_region_hash(self.path, [0, 0, 0.5, 1])
+        right = run_steps.bmp_region_hash(self.path, [0.5, 0, 0.5, 1])
+        self.assertNotEqual(left, right)
+
+    def test_region_is_stable_across_reload(self):
+        first = run_steps.bmp_region_hash(self.path, [0.25, 0.25, 0.5, 0.5])
+        second = run_steps.bmp_region_hash(self.path, [0.25, 0.25, 0.5, 0.5])
+        self.assertEqual(first, second)
+
+    def test_pixel_outside_region_does_not_matter(self):
+        before = run_steps.bmp_region_hash(self.path, [0, 0, 0.5, 1])
+        rows = [bytearray(row) for row in self.rows]
+        rows[0][4 * 6 + 0] ^= 0xFF  # pixel (6, 0) is in the right half
+        write_bmp(self.path, self.WIDTH, self.HEIGHT,
+                  [bytes(row) for row in rows])
+        after = run_steps.bmp_region_hash(self.path, [0, 0, 0.5, 1])
+        self.assertEqual(before, after)
+
+    def test_pixel_inside_region_changes_hash(self):
+        before = run_steps.bmp_region_hash(self.path, [0, 0, 0.5, 1])
+        rows = [bytearray(row) for row in self.rows]
+        rows[1][4 * 2 + 1] ^= 0xFF  # pixel (2, 1) is in the left half
+        write_bmp(self.path, self.WIDTH, self.HEIGHT,
+                  [bytes(row) for row in rows])
+        after = run_steps.bmp_region_hash(self.path, [0, 0, 0.5, 1])
+        self.assertNotEqual(before, after)
+
+    def test_top_down_rows_are_flipped(self):
+        # The engine writes bottom-up BMPs; the hash must not depend on that.
+        flipped = self.dir / "flipped.bmp"
+        body = bytearray()
+        for row in self.rows:            # top-down order, negative height
+            body += row
+        header = b"BM" + struct.pack("<IHHI", 14 + 40 + len(body), 0, 0,
+                                     14 + 40)
+        info = struct.pack("<IiiHHIIiiII", 40, self.WIDTH, -self.HEIGHT, 1, 32,
+                           0, len(body), 2835, 2835, 0, 0)
+        flipped.write_bytes(header + info + bytes(body))
+        self.assertEqual(run_steps.bmp_region_hash(flipped, [0, 0, 0.5, 1]),
+                         run_steps.bmp_region_hash(self.path, [0, 0, 0.5, 1]))
+
+
+if __name__ == "__main__":
+    unittest.main()
