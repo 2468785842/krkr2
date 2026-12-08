@@ -21,6 +21,63 @@ def is_private_copy(root):
     return (Path(root) / PRIVATE_COPY_MARKER).is_file()
 
 
+# savedata/ 里引擎自己写的日志不算存档：它们不影响游戏初始状态。
+SAVEDATA_LOG_SUFFIXES = {".log"}
+
+
+def savedata_files(root):
+    """savedata/ 下会被当成存档的文件（排除引擎日志），按相对路径排序。
+
+    对拍与性能采集必须用无存档副本：存档会让游戏启动后直接读档，对话框内容、
+    淡入进度甚至标题页都不同，哈希与帧时间都不可比。
+    """
+    directory = Path(root) / "savedata"
+    if not directory.is_dir():
+        return []
+    files = []
+    for path in sorted(directory.rglob("*")):
+        if not path.is_file():
+            continue
+        if path.suffix.lower() in SAVEDATA_LOG_SUFFIXES:
+            continue
+        files.append(str(path.relative_to(directory)))
+    return files
+
+
+def savedata_problem(root, files=None):
+    """返回拒绝原因；None 表示没有会改变初始状态的存档。"""
+    files = savedata_files(root) if files is None else files
+    if not files:
+        return None
+    shown = ", ".join(files[:5]) + ("…" if len(files) > 5 else "")
+    return (
+        f"{Path(root).resolve()}/savedata 里有存档（{len(files)} 个：{shown}）。"
+        "存档会改变游戏初始状态（直接读档 / 清除标记不同），对话框内容与帧时间都不再"
+        "可比，对拍与基准哈希会失真。请换一份无存档的副本，或加 --allow-savedata 显式"
+        "承认本次运行包含存档；私有副本可用 --purge-savedata 清掉（会写明删了什么）。")
+
+
+def purge_savedata(root):
+    """删掉 savedata/ 下的存档（保留目录），返回被删的相对路径列表。
+
+    只应由显式 `--purge-savedata` 调用，并且调用方要先确认是私有副本——真实安装里的
+    savedata 可能是用户的存档。
+    """
+    directory = Path(root) / "savedata"
+    removed = []
+    if not directory.is_dir():
+        return removed
+    for path in sorted(directory.rglob("*")):
+        if not path.is_file():
+            continue
+        # 与检测口径一致：引擎日志不算存档，不删（它们会被下一次运行重新写）。
+        if path.suffix.lower() in SAVEDATA_LOG_SUFFIXES:
+            continue
+        removed.append(str(path.relative_to(directory)))
+        path.unlink()
+    return removed
+
+
 def check_private_copy(root, allow_original=False):
     """返回拒绝原因；None 表示可以运行。"""
     if allow_original or is_private_copy(root):

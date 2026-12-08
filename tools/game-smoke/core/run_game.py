@@ -31,7 +31,7 @@ for _sub in ("core", "repros", "drivers/win32", "drivers/x11"):
 
 from bmp_image import convert_all  # noqa: E402
 from private_copy import (PRIVATE_COPY_MARKER, is_private_copy,  # noqa: E402
-                          link_tree, stage_file)
+                          link_tree, savedata_files, stage_file)
 from run_steps import (DATA, check_archives, load_json, run_steps, sha256)  # noqa: E402
 
 MANIFEST_NAME = "smoke-manifest.json"
@@ -238,6 +238,14 @@ def main():
         print(f"refused: {root} 已存在但不是副本（缺 {PRIVATE_COPY_MARKER}）；"
               "换 --output-dir 或加 --fresh")
         return 2
+    else:
+        # 复用已有副本时会带着上一轮的存档：读档会让画面与帧时间都变，警告一次
+        # （prepare 出来的新副本不含 savedata，所以只在复用分支提示）
+        stale = savedata_files(root)
+        if stale:
+            shown = ", ".join(stale[:5]) + ("…" if len(stale) > 5 else "")
+            print(f"warning: 复用副本里有存档（{len(stale)} 个：{shown}）——读档会改变"
+                  f"初始画面与帧时间；用 --fresh 重建，或先清掉 {root}/savedata")
 
     archives, proceed = check_archives(root, manifest, args.unstrict_archives)
     if not proceed:

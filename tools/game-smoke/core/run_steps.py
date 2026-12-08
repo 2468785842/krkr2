@@ -8,6 +8,8 @@
 游戏目录用 `--game-root` 指定（也可给 `--games-dir`，此时取 `<games-dir>/<manifest.game_dir>`）；
 `KRKR_GAMES_DIR` 只作兜底。路径给错按用法错误退 2，版本哈希不符才按 skipped 退 0。
 只接受 `smoke-manifest.json` 标记过的独立副本，`--allow-original-game` 显式放行。
+副本里的 `savedata/` 有存档时默认拒绝运行（读档会改变初始状态，哈希与帧时间都失真）：
+`--allow-savedata` 显式放行并在报告里标注，`--purge-savedata` 只对私有副本清理。
 """
 
 # Path bootstrap: this file lives in a subdirectory of tools/game-smoke.
@@ -29,7 +31,9 @@ for _sub in ("core", "repros", "drivers/win32", "drivers/x11"):
         _sys.path.insert(0, _p)
 
 from krkr2_headless import HeadlessClient, HeadlessError  # noqa: E402
-from private_copy import check_private_copy  # noqa: E402
+from private_copy import (check_private_copy, is_private_copy,  # noqa: E402
+                          savedata_files, savedata_problem)
+from private_copy import purge_savedata as purge_savedata_files  # noqa: E402
 
 DATA = Path(__file__).resolve().parents[1] / "games"
 KEY_CODES = {"return": 0x0D, "enter": 0x0D, "space": 0x20, "escape": 0x1B}
@@ -144,6 +148,34 @@ def check_archives(root, manifest, unstrict=False):
     return observations, True
 
 
+def savedata_decision(root, allow_savedata, purge_savedata, is_private):
+    """存档门禁的纯判定。
+
+    返回 (报告字段, 要打印的消息或 None, 退出码或 None)。退出码为 None 表示继续运行。
+    """
+    savedata = {"present": False, "allowed": False, "files": [], "purged": []}
+    files = savedata_files(root)
+    if not files:
+        return savedata, None, None
+    savedata.update({"present": True, "files": files})
+    if purge_savedata:
+        if not is_private:
+            return (savedata,
+                    "refused: --purge-savedata 只对私有副本（含 smoke-manifest.json）"
+                    "生效；原始安装里的 savedata 可能是真实存档", 2)
+        removed = purge_savedata_files(root)
+        savedata.update({"allowed": True, "purged": removed})
+        shown = ", ".join(removed[:5]) + ("…" if len(removed) > 5 else "")
+        return (savedata,
+                f"note: 已删除 savedata 下 {len(removed)} 个存档文件：{shown}", None)
+    if allow_savedata:
+        savedata["allowed"] = True
+        return (savedata,
+                "warning: 本次运行包含存档（--allow-savedata）——对拍与基准哈希"
+                "可能因此失真", None)
+    return savedata, f"refused: {savedata_problem(root, files)}", 2
+
+
 def run_steps(engine, root, steps, output_dir, hash_set="hash"):
     results, failures = [], []
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -239,6 +271,12 @@ def main():
                         help="游戏根目录（独立副本）；优先于 --games-dir")
     parser.add_argument("--games-dir", default=None,
                         help="含 <game_dir> 的父目录")
+    parser.add_argument("--allow-savedata", action="store_true",
+                        help="副本里已有存档也继续运行（报告会标注本次运行包含存档；"
+                             "对拍与基准哈希会因读档而失真，仅用于调试）")
+    parser.add_argument("--purge-savedata", action="store_true",
+                        help="先删掉私有副本 savedata/ 下的存档再运行（会打印删了什么；"
+                             "原始安装目录不允许）")
     parser.add_argument("--allow-original-game", action="store_true",
                         help="允许对原始安装运行（会写入 savedata）")
     parser.add_argument("--unstrict-archives", action="store_true",
@@ -272,11 +310,19 @@ def main():
         print(f"refused: {problem}")
         return 2
 
+    # 存档会让游戏直接读档、改变初始状态：对拍与基准哈希都会失真且不报错。
+    savedata, message, code = savedata_decision(
+        root, args.allow_savedata, args.purge_savedata, is_private_copy(root))
+    if message:
+        print(message)
+    if code is not None:
+        return code
+
     output_dir = Path(args.output_dir) if args.output_dir else Path("out/game-steps") / args.game
     results, failures = run_steps(args.engine, root, steps, output_dir,
                                   hash_set=args.hash_set)
     report = {"game": args.game, "game_root": str(root), "archives": archives,
-              "hash_set": args.hash_set,
+              "hash_set": args.hash_set, "savedata": savedata,
               "steps": results, "passed": not failures, "failed": len(failures)}
     (output_dir / "steps-report.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")

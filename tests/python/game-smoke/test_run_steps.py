@@ -136,5 +136,75 @@ class RegionHashTest(unittest.TestCase):
                          run_steps.bmp_region_hash(self.path, [0, 0, 0.5, 1]))
 
 
+class SavedataGateTest(unittest.TestCase):
+    """存档门禁：含存档默认拒绝，显式放行要留痕，清理只对私有副本。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.savedata = self.root / "savedata"
+        self.savedata.mkdir()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, name):
+        (self.savedata / name).write_bytes(b"x")
+
+    def test_no_savedata_directory_is_allowed(self):
+        self.savedata.rmdir()
+        self.assertEqual(run_steps.savedata_files(self.root), [])
+        report, message, code = run_steps.savedata_decision(
+            self.root, False, False, True)
+        self.assertIsNone(message)
+        self.assertIsNone(code)
+        self.assertFalse(report["present"])
+
+    def test_engine_logs_alone_are_not_saves(self):
+        self.write("krkr.console.log")
+        self.assertEqual(run_steps.savedata_files(self.root), [])
+        _, message, code = run_steps.savedata_decision(
+            self.root, False, False, True)
+        self.assertIsNone(code, message)
+
+    def test_save_slot_is_refused_with_actionable_message(self):
+        self.write("data999.ksd")
+        _, message, code = run_steps.savedata_decision(
+            self.root, False, False, True)
+        self.assertEqual(code, 2)
+        self.assertIn("data999.ksd", message)
+        self.assertIn("--allow-savedata", message)
+        self.assertIn("--purge-savedata", message)
+
+    def test_allow_savedata_runs_and_marks_the_report(self):
+        self.write("data999.ksd")
+        report, message, code = run_steps.savedata_decision(
+            self.root, True, False, True)
+        self.assertIsNone(code)
+        self.assertIn("包含存档", message)
+        self.assertTrue(report["present"])
+        self.assertTrue(report["allowed"])
+        self.assertEqual(report["files"], ["data999.ksd"])
+
+    def test_purge_removes_slots_but_keeps_logs(self):
+        self.write("data999.ksd")
+        self.write("krkr.console.log")
+        report, message, code = run_steps.savedata_decision(
+            self.root, False, True, True)
+        self.assertIsNone(code)
+        self.assertEqual(report["purged"], ["data999.ksd"])
+        self.assertIn("data999.ksd", message)
+        self.assertFalse((self.savedata / "data999.ksd").exists())
+        self.assertTrue((self.savedata / "krkr.console.log").exists())
+
+    def test_purge_is_refused_on_a_non_private_copy(self):
+        self.write("data999.ksd")
+        _, message, code = run_steps.savedata_decision(
+            self.root, False, True, False)
+        self.assertEqual(code, 2)
+        self.assertIn("私有副本", message)
+        self.assertTrue((self.savedata / "data999.ksd").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

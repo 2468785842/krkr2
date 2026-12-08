@@ -45,6 +45,29 @@ python tools/trace/headless_probe.py --engine <krkr2> --output-dir out/headless
 缺 `smoke-manifest.json` 的目录一律 `refused` 退 2，`--allow-original-game` 才放行——它会让
 引擎写原始安装的 `savedata/`。
 
+## 对拍必须用无存档副本
+
+引擎把存档写进 `--game` 指向目录的 `savedata/`，而**存档会改变游戏初始状态**：有档时游戏直接
+读档（对话框内容、淡入进度、甚至标题页都不同），哈希与帧时间都不再可比——而且不报错。
+实测同一二进制、同一 `steps.json`：
+
+| 副本 | `dialog` 检查点 | 结果 |
+|---|---|---|
+| 含存档（`data999.ksd`/`datasc.ksd`/`datasu.ksd`/`savecheck`） | `3e47340c…` | 第 11 步失败 |
+| 删掉 `savedata/` | `8608802e…` | 13/13 通过 |
+
+所以 `run_steps.py` 默认**拒绝**在含存档的副本上运行，并给出可操作提示；`run_game.py` 与
+`run_steps.py` 的准备流程都不复制 `savedata/`。三个显式开关：
+
+- `--allow-savedata`：承认本次包含存档继续跑，报告里 `savedata.allowed=true` 并列出文件（只用于
+  调试，不要用它采基准）；
+- `--purge-savedata`：先删私有副本 `savedata/` 下的存档再跑，并打印删了什么；原始安装目录
+  （无 `smoke-manifest.json`）一律拒绝，因为那里的存档可能是真实存档；
+- `--allow-original-game`：只放行"不是私有副本"这一条，不放行存档检查。
+
+注意：**私有副本跑一次就会重新产生 `savedata/`**（引擎启动即写 `data.cfu` 等），所以采基准或
+对拍前要么 `--purge-savedata`，要么换新副本；连续在同一副本上复跑会读到上一轮的存档。
+
 ## 跨后端对拍
 
 同一份 `steps` 在两种渲染后端上各跑一次，再比较像素差异：
