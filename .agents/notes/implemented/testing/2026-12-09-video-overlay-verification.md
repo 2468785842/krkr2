@@ -56,6 +56,26 @@ t8 的全量回归里视频叠加层拿不到可判读数据：`KRKR2_CAPTURE` �
 **"整窗 max_delta=0" 不能当作"画对了"的证据**——必须先证明目标矩形里有正确颜色（本探针同时打印
 左右半色与背景色，并要求二者不同）。
 
+## 窗口对拍与合成输入的前提：窗口必须有焦点
+
+`KRKR2_AUTOKEY` / `KRKR2_AUTOCLICK` 在**未获焦**的窗口上是空操作：宿主失焦时
+`SetFocused(0)`，`GetWindowActive()` 为假，`HandleKey`/`HandleButton` 直接返回。
+直接 spawn 引擎（不经过 LaunchServices）时窗口通常拿不到焦点，于是"用合成键推进到对话"
+变成空操作，两个后端都停在启动画面，`max_delta=0` 的"一致"其实是"都没动"。
+
+我此前在 tslm 上跑的窗口对拍（`--frames 120 --key return`）就踩了这条：截到的参考帧均值
+RGB≈243、与 `run_steps` 的 title（183.6）/dialog（25.5）都不同，是启动期的"諸注意"白屏——
+那份 PASS 只说明两端白屏一致，不覆盖标题与对白内容。**步骤级内容覆盖靠 `run_steps` 的
+headless 对比（不受焦点影响）；窗口级只证明呈现路径一致。**
+
+现在 `window_parity.py` 在给了 `--key`/`--click` 时自动跑一份**无输入基线**：窗口帧完全相同
+就判 `input 合成输入改变画面: FAIL` 并在报告写 `input_effect`；确实不需要输入时用
+`--no-input-check` 显式跳过。需要真实焦点时按 `open -n <bundle> --args …` 启动、环境变量用
+`launchctl setenv` 传（`open` 不继承当前进程环境）。
+
+不受影响的用例：`video_overlay_repro.py`（启动即播放，无合成输入）与 blend-matrix（静态场景），
+它们的窗口数据也分别与真实窗口抓帧/既有基线一致。
+
 ## 陈旧产物导致的假通过
 
 探针最初用 `process.wait(timeout=120)` 等引擎退出，但截帧模式的宿主截完帧不退出，于是每路挂满

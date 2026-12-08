@@ -144,6 +144,14 @@ python tools/trace/window_parity.py \
 - `KRKR2_CAPTURE_SIZE` 只在第一次截帧前生效，场景自己 `setSize` 时会以场景为准；
   macOS Retina 下窗口像素是逻辑尺寸的两倍。两个后端最终尺寸一致才可比，尺寸不同按失败报。
 - 需要能创建窗口的桌面会话（锁屏或纯 SSH 环境无法截帧）；无头对拍用上面的 `run_steps.py`。
+- **合成输入要求窗口有焦点**：`KRKR2_AUTOKEY`/`KRKR2_AUTOCLICK` 只在获得焦点的窗口上生效
+  （失焦时宿主 `SetFocused(0)`，`GetWindowActive()` 为假，按键/按钮处理直接返回）。直接
+  spawn 引擎时窗口通常没有焦点，于是"合成输入推进游戏"变成空操作，两后端都停在启动画面，
+  "一致"就成了假通过。`window_parity.py` 因此在给了 `--key`/`--click` 时会额外跑一份
+  **无输入基线**：帧完全相同就判 `input 合成输入改变画面: FAIL`（报告字段 `input_effect`），
+  不做"两边都没动所以一致"的结论。确实不需要输入时用 `--no-input-check` 显式跳过。
+  需要焦点时按 macOS 的方式启动（`open -n <bundle> --args …` + `launchctl setenv` 传环境变量），
+  或改用不依赖合成输入的夹具（视频叠加层启动即播放、转场夹具走 RPC 逐帧驱动）。
 
 转场专用的 `ConstAlphaBlend_SD` 族不能放进静态场景：crossfade 只在过渡图层被再次完成时
 推进，而 TJS 的每帧钩子在虚拟时钟下不触发。它们由

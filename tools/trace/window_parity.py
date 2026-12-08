@@ -36,6 +36,15 @@ size) while reference frames are at layer size.
 backend to produce identical frames (max_delta 0), which is the precondition
 for any cross-backend number to mean anything.
 
+`KRKR2_AUTOKEY`/`KRKR2_AUTOCLICK` are dropped by the host while the window is not
+focused (`SetFocused(0)` makes `GetWindowActive()` false, so key/button handling
+returns early), so a run that "advances the game" with synthetic input can end up
+capturing the startup screen on both backends and still pass. When `--key`/
+`--click` is given this tool therefore also runs the same scene without that
+input and compares the window frames: identical frames mean the input had no
+measurable effect and the run is reported as a failure (`input_effect` in the
+report). Use `--no-input-check` only when you know the scene ignores input.
+
 Exit codes: 0 both gates passed, 1 at least one gate failed, 2 usage error or a
 run that never produced its captures (no display, wrong game path, ...).
 """
@@ -269,6 +278,24 @@ def describe(name, group):
     return f"{name:9s} {size}  {numbers}  gate {verdict}{reason}"
 
 
+def input_effect_verdict(comparison):
+    """合成输入是否真的改变了画面（纯判定，便于单测）。
+
+    宿主在窗口未获焦时丢弃 KRKR2_AUTOKEY/AUTOCLICK，于是两后端都停在启动画面，
+    "一致"会变成假通过。无输入基线与本轮帧完全相同 ⇒ 输入无效。
+    """
+    if "error" in comparison:
+        return {"passed": False, "reason": f"基线比较失败：{comparison['error']}",
+                "max_delta": None}
+    if comparison["max_delta"] == 0:
+        return {"passed": False, "max_delta": 0,
+                "reason": ("合成输入没有改变画面：窗口未获焦时宿主会丢弃 "
+                           "KRKR2_AUTOKEY/AUTOCLICK，两后端都停在启动画面。用 "
+                           "open -n <bundle> --args … 启动并 launchctl setenv 传"
+                           "环境变量，或换不依赖合成输入的夹具（RPC 驱动/启动即播放）")}
+    return {"passed": True, "max_delta": comparison["max_delta"], "reason": None}
+
+
 def parity_report(left, right, args):
     """Two comparison groups (reference frames and window frames)."""
     groups = {}
@@ -359,6 +386,11 @@ def main(argv=None):
     parser.add_argument("--reference-max-ratio", type=float, default=0.0)
     parser.add_argument("--window-max-delta", type=int, default=32)
     parser.add_argument("--window-max-ratio", type=float, default=0.001)
+    parser.add_argument("--no-input-check", action="store_true",
+                        help="skip the no-input baseline used to prove that "
+                             "--key/--click actually changed the picture "
+                             "(the host drops synthetic input on unfocused "
+                             "windows, which can silently pass)")
     parser.add_argument("--json", action="store_true",
                         help="print the report as JSON instead of a summary")
     args = parser.parse_args(argv)
@@ -421,6 +453,22 @@ def main(argv=None):
 
     left, right = runs["left"][0], runs["right"][0]
     groups = parity_report(left, right, args)
+
+    # 合成输入在未获焦的窗口上是空操作（宿主 SetFocused(0) 后 HandleKey/Button
+    # 直接返回）；那样两后端都停在启动画面，"一致"就变成假通过。这里跑一份
+    # 无输入基线，帧完全相同即判定输入没有生效。
+    input_effect = None
+    if (args.key or args.click) and not args.no_input_check:
+        baseline = run_backend(
+            engine, args.game, args.renderer_left, output_dir,
+            "baseline-no-input", args.frames, args.size, None, None,
+            args.env, args.engine_arg, args.timeout)
+        result = compare_paths(baseline["window"], left["window"],
+                               args.count_threshold)
+        input_effect = input_effect_verdict(result)
+        input_effect.update({"baseline": baseline["window"],
+                             "left": left["window"]})
+        runs["baseline"] = [baseline]
     determinism = determinism_report(runs["left"], runs["right"], args)
     report["runs"] = {
         "left": [run_entry(run) for run in runs["left"]],
@@ -428,7 +476,11 @@ def main(argv=None):
     }
     report["groups"] = groups
     report["determinism"] = determinism
+    if input_effect is not None:
+        report["input_effect"] = input_effect
     passed = all(group["passed"] for group in groups.values())
+    if input_effect is not None and not input_effect["passed"]:
+        passed = False
     if determinism:
         passed = passed and all(
             check["passed"]
@@ -444,6 +496,11 @@ def main(argv=None):
               f"size={args.size or 'scene default'}")
         for name in ("reference", "window"):
             print(describe(name, groups[name]))
+        if input_effect is not None:
+            verdict = "PASS" if input_effect["passed"] else "FAIL"
+            print(f"input    合成输入改变画面: {verdict}"
+                  + (f" —— {input_effect['reason']}"
+                     if input_effect["reason"] else ""))
         for side, checks in determinism.items():
             for key, check in checks.items():
                 verdict = "PASS" if check["passed"] else "FAIL"

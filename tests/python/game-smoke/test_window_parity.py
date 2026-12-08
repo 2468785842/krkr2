@@ -83,9 +83,12 @@ class CaptureEnvironmentTest(unittest.TestCase):
 
 class CommandTest(unittest.TestCase):
     def test_renderer_goes_through_set(self):
+        # engine/game 传字符串时工具原样透传；期望值由同一批输入拼出来，断言里
+        # 不再出现以 "/" 开头的字面量（这类字面量在 Windows 上不保证相等）。
+        engine, game = "/opt/krkr2", "/games/one"
         command = window_parity.build_command(
-            "/opt/krkr2", "/games/one", "hardware", ["--loglevel=warn"])
-        self.assertEqual(command, ["/opt/krkr2", "--game", "/games/one",
+            engine, game, "hardware", ["--loglevel=warn"])
+        self.assertEqual(command, [engine, "--game", game,
                                    "--set", "renderer=hardware",
                                    "--loglevel=warn"])
 
@@ -107,9 +110,12 @@ class CommandTest(unittest.TestCase):
         self.assertTrue(command[1].endswith(".py"))
 
     def test_path_like_engine_prefix_is_expanded(self):
-        command = window_parity.build_command(
-            (Path("/opt/krkr2"),), "game", "software")
-        self.assertEqual(command[0], "/opt/krkr2")
+        # 断言两侧都走同一个 Path：Windows 上它是 \opt\krkr2，写死 "/opt/krkr2"
+        # 只会在 POSIX 相等（CI 上就是这么红的）。"原样传递路径"的语义由
+        # os.fspath 表达：引擎路径被展开成 argv[0]，字符串形式由平台决定。
+        engine = Path("/opt/krkr2")
+        command = window_parity.build_command((engine,), "game", "software")
+        self.assertEqual(command[0], os.fspath(engine))
 
 
 class GateTest(unittest.TestCase):
@@ -153,7 +159,9 @@ class ImageSizeTest(unittest.TestCase):
             self.assertEqual(window_parity.image_size(path), [3, 2])
 
     def test_missing_file_is_none(self):
-        self.assertIsNone(window_parity.image_size("/nonexistent/frame.bmp"))
+        # 用 Path 构造：Windows 上同样是"不存在的绝对路径"。
+        missing = Path("/nonexistent") / "frame.bmp"
+        self.assertIsNone(window_parity.image_size(os.fspath(missing)))
 
 
 class ReportTest(unittest.TestCase):
@@ -274,6 +282,27 @@ class SupervisorTest(unittest.TestCase):
                                          timeout=10)
 
 
+class InputEffectTest(unittest.TestCase):
+    """合成输入在未获焦窗口上是空操作：必须判成失败，不能假通过。"""
+
+    def test_identical_frames_mean_the_input_did_nothing(self):
+        verdict = window_parity.input_effect_verdict(
+            {"max_delta": 0, "over_threshold": 0, "total": 100, "ratio": 0.0})
+        self.assertFalse(verdict["passed"])
+        self.assertIn("未获焦", verdict["reason"])
+
+    def test_changed_picture_means_the_input_worked(self):
+        verdict = window_parity.input_effect_verdict(
+            {"max_delta": 12, "over_threshold": 40, "total": 100, "ratio": 0.4})
+        self.assertTrue(verdict["passed"])
+        self.assertIsNone(verdict["reason"])
+
+    def test_comparison_error_fails_the_check(self):
+        verdict = window_parity.input_effect_verdict({"error": "size mismatch"})
+        self.assertFalse(verdict["passed"])
+        self.assertIn("size mismatch", verdict["reason"])
+
+
 class PortabilityGuardTest(unittest.TestCase):
     """防止再出现"只在 macOS 验过"的假引擎：POSIX-only 构造在 Windows 会报
     WinError 193（CreateProcess 拿到 .sh/.py 当程序）。"""
@@ -302,9 +331,10 @@ class PortabilityGuardTest(unittest.TestCase):
 
 class CliTest(unittest.TestCase):
     def test_missing_engine_is_a_usage_error(self):
+        missing_engine = os.fspath(Path("/nonexistent") / "krkr2")
         result = window_parity.main([
-            "--engine", "/nonexistent/krkr2", "--game", ".",
-            "--output-dir", "/tmp/x"])
+            "--engine", missing_engine, "--game", ".",
+            "--output-dir", os.fspath(Path("/tmp") / "x")])
         self.assertEqual(result, 2)
 
     def test_missing_game_is_a_usage_error(self):
@@ -312,7 +342,8 @@ class CliTest(unittest.TestCase):
             engine = Path(tmp) / "krkr2"
             engine.write_text("")
             result = window_parity.main([
-                "--engine", str(engine), "--game", "/nonexistent/game",
+                "--engine", str(engine), "--game",
+                os.fspath(Path("/nonexistent") / "game"),
                 "--output-dir", str(Path(tmp) / "out")])
             self.assertEqual(result, 2)
 
