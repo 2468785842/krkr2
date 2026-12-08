@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+
 // 图层 ↔ 窗口的坐标映射（纯函数，便于单测）。
 //
 // 空间说明，两者不能混用：
@@ -9,8 +11,8 @@
 //     对应 SDL_GetWindowSizeInPixels。Retina 2x 屏上两者差一倍。
 //
 // 曾经在输入映射里误用像素尺寸：layer 1280x720、窗口逻辑 1280x692（物理
-// 2560x1384）时算出 scale=1.922、offX=50，点击视觉中心 (640,346) 被映射到
-// layer (307,154)（正确是 (640,360)），表现为"点按钮没反应"。
+// 2560x1384）时算出 scale=1.922、offX=49.8、offY=0，点击视觉中心 (640,346)
+// 被映射到 layer (307,180)（正确是 (640,360)），表现为"点按钮没反应"。
 
 namespace krkr::sdl {
     struct LayerMapping {
