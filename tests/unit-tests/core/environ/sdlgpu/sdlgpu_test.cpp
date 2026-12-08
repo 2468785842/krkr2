@@ -302,6 +302,16 @@ TEST_CASE("fixed-function blend modes match the software formulas") {
         REQUIRE(out[1] == 170); // 50+120
         REQUIRE(out[2] == 130); // 100+30
     }
+    SECTION("additive alpha attenuates the destination by 1-srcA") {
+        const uint8_t dstA[4] = { 200, 50, 100, 255 };
+        const uint8_t srcA[4] = { 60, 120, 30, 128 };
+        auto out = blendPixel(device, BlendMode::AddAlpha, dstA, srcA);
+        // 按 BGRA：dst*(1-128/255) 约 (100,25,50)，加 src 得 (160,145,80)。
+        REQUIRE(std::abs(static_cast<int>(out[0]) - 160) <= 3);
+        REQUIRE(std::abs(static_cast<int>(out[1]) - 145) <= 3);
+        REQUIRE(std::abs(static_cast<int>(out[2]) - 80) <= 3);
+        REQUIRE(std::abs(static_cast<int>(out[3]) - 128) <= 2);
+    }
     SECTION("darken takes the minimum") {
         const auto out = blendPixel(device, BlendMode::Darken, dst, src);
         REQUIRE(out[0] == 60);

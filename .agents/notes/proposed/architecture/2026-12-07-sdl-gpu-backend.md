@@ -132,6 +132,26 @@ ffmpeg 8→9 的大版本升级。
 为 `layout(set = 1, binding = 0) uniform`，并在 `SDL_GPUShaderCreateInfo` 里把
 `num_uniform_buffers` 设为 1。
 
+## 已接管的操作（当前）
+
+`hardware` 后端在 `KRKR2_GPU_COPY=1` 下按方法名接管，其余转发软件管理器：
+
+| 方法名 | 语义 | 验证方式 |
+|---|---|---|
+| `Copy` | 覆写全部 RGBA | 游戏对拍（帧哈希一致） |
+| `CopyColor` | 覆写 RGB，保留目标 alpha | 游戏对拍（帧哈希一致） |
+| `AlphaBlend` | `dst += (src-dst)*srcA`，目标 alpha 不变 | 游戏对拍（max_delta=1） |
+| `AddBlend` | 逐通道饱和相加 | 单元测试 |
+| `AdditiveAlphaBlend` | `src + dst*(1-srcA)`，输出 alpha 取源 | 单元测试 |
+| `DarkenBlend` / `LightenBlend` | 逐通道 MIN / MAX | 单元测试 |
+
+仍未接管：`ScreenBlend` 与 16 个 `Ps*`（需要读目标像素，要先做 copy pass 或
+ping-pong 目标）、`ConstAlphaBlend` 系列（opa<255）、`AlphaBlend_d/_a`、
+`SubBlend`、`MulBlend`、`ColorDodgeBlend`。
+
+游戏序列只覆盖前三种；其余靠单元测试逐模式比对期望值，因为 tslm 的 11 步
+里根本不会触发它们。
+
 ## 关键决策点
 
 1. **着色器怎么来**：SDL_shadercross 运行时交叉编译（开发快，多一个不在 vcpkg 的依赖，运行时开销）

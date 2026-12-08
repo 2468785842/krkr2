@@ -59,6 +59,17 @@ namespace krkr::sdl::gpu {
             state->enable_blend = mode != BlendMode::None;
             if(mode == BlendMode::None)
                 return;
+            if(mode == BlendMode::AddAlpha) {
+                // dst = src + dst * (1 - srcA)，输出 alpha 取源 alpha。
+                state->src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+                state->dst_color_blendfactor =
+                    SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+                state->color_blend_op = SDL_GPU_BLENDOP_ADD;
+                state->src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+                state->dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+                state->alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+                return;
+            }
             if(mode == BlendMode::Alpha) {
                 state->src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
                 state->dst_color_blendfactor =

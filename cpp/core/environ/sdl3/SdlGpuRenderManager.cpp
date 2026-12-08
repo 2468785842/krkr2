@@ -131,6 +131,8 @@ namespace krkr::sdl::gpu {
                     krkr::sdl::gpu::BlendMode::None;
                 if(name == "AlphaBlend")
                     blendMode = krkr::sdl::gpu::BlendMode::Alpha;
+                else if(name == "AdditiveAlphaBlend")
+                    blendMode = krkr::sdl::gpu::BlendMode::AddAlpha;
                 else if(name == "AddBlend")
                     blendMode = krkr::sdl::gpu::BlendMode::Add;
                 else if(name == "DarkenBlend")

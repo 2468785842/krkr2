@@ -21,7 +21,7 @@ namespace krkr::sdl::gpu {
 
     // 设备与驱动名；失败返回 nullptr。调用方负责 Release。
     // 能直接映射到固定管线混合的运算。Screen 等需要读目标像素的模式不在其中。
-    enum class BlendMode { None, Alpha, Add, Darken, Lighten };
+    enum class BlendMode { None, Alpha, Add, AddAlpha, Darken, Lighten };
 
     class Device;
 
