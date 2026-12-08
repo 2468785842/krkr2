@@ -77,6 +77,25 @@ def collect(path, suffixes=(".bmp", ".png")):
     return sorted(f for f in p.iterdir() if f.suffix.lower() in suffixes)
 
 
+def report(results, args):
+    worst = max((r.get("max_delta", 0) for r in results if "error" not in r),
+                default=0)
+    failed = any(("error" in r) or r.get("over_threshold") for r in results)
+    if args.json:
+        print(json.dumps({"threshold": args.threshold, "max_delta": worst,
+                          "frames": results}, indent=2))
+        return 1 if failed else 0
+    for r in results:
+        if "error" in r:
+            print(f"{r['file']}: {r['error']}")
+            continue
+        print(f"{r['file']}: max_delta={r['max_delta']} "
+              f"over={r['over_threshold']}/{r['total']} "
+              f"({r['ratio'] * 100:.3f}%) bbox={r['bbox']}")
+    print(f"最大单通道差 {worst}，阈值 {args.threshold}")
+    return 1 if failed else 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("a")
@@ -86,16 +105,32 @@ def main():
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
 
+    single = Path(args.a).is_file() and Path(args.b).is_file()
     files_a = collect(args.a)
     files_b = collect(args.b)
-    if len(files_a) != len(files_b):
-        print(f"count mismatch: {len(files_a)} vs {len(files_b)}")
+    if single:
+        # 单文件比较不看文件名，直接比内容。
+        results = [compare(files_a[0], files_b[0], args.threshold)]
+        results[0]["file"] = files_a[0].name
+        return report(results, args)
+    # 两组运行可能在中途失败而产出不同的文件集合；按文件名取交集比较，
+    # 缺失的文件单独报出（通常意味着其中一次跑挂了）。
+    by_name_a = {f.name: f for f in files_a}
+    by_name_b = {f.name: f for f in files_b}
+    names_a = set(by_name_a)
+    names_b = set(by_name_b)
+    missing_a = sorted(names_b - names_a)
+    missing_b = sorted(names_a - names_b)
+    common = sorted(names_a & names_b)
+    if not common:
+        print("no common frames to compare")
         return 1
 
     results = []
     worst = 0
-    failed = False
-    for fa, fb in zip(files_a, files_b):
+    failed = bool(missing_a or missing_b)
+    for name in common:
+        fa, fb = by_name_a[name], by_name_b[name]
         r = compare(fa, fb, args.threshold)
         r["file"] = fa.name
         results.append(r)
@@ -106,19 +141,25 @@ def main():
         if r["over_threshold"]:
             failed = True
 
+    if missing_a or missing_b:
+        failed = True
+        if missing_a:
+            print(f"仅在 B 中: {', '.join(missing_a)}")
+        if missing_b:
+            print(f"仅在 A 中: {', '.join(missing_b)}")
     if args.json:
         print(json.dumps({"threshold": args.threshold, "max_delta": worst,
-                          "frames": results}, indent=2))
-    else:
-        for r in results:
-            if "error" in r:
-                print(f"{r['file']}: {r['error']}")
-                continue
-            box = r["bbox"]
-            print(f"{r['file']}: max_delta={r['max_delta']} "
-                  f"over={r['over_threshold']}/{r['total']} "
-                  f"({r['ratio'] * 100:.3f}%) bbox={box}")
-        print(f"最大单通道差 {worst}，阈值 {args.threshold}")
+                          "frames": results, "missing_in_a": missing_a,
+                          "missing_in_b": missing_b}, indent=2))
+        return 1 if failed else 0
+    for r in results:
+        if "error" in r:
+            print(f"{r['file']}: {r['error']}")
+            continue
+        print(f"{r['file']}: max_delta={r['max_delta']} "
+              f"over={r['over_threshold']}/{r['total']} "
+              f"({r['ratio'] * 100:.3f}%) bbox={r['bbox']}")
+    print(f"最大单通道差 {worst}，阈值 {args.threshold}")
     return 1 if failed else 0
 
 

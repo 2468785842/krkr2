@@ -176,9 +176,11 @@ namespace krkr::sdl::gpu {
         // RGB、保留目标 alpha（对应 CopyColor）。
         // flipX/flipY 表示源矩形在对应轴上反向（引擎用倒置的 rect 表达
         // 左右/上下翻转）。
+        // blend 为 true 时按源 alpha 做普通混合（对应 TVPAlphaBlend）；
+        // 此时 writeAlpha 通常为 false，因为软件实现不改目标 alpha。
         bool CopyRect(Texture &dst, Texture &src, int sx, int sy, int sw, int sh,
                       int dx, int dy, int dw, int dh, bool writeAlpha,
-                      bool flipX, bool flipY);
+                      bool flipX, bool flipY, bool blend = false);
 
         void *Handle() const { return device; }
 

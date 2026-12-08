@@ -828,7 +828,8 @@ namespace krkr::sdl::gpu {
 namespace krkr::sdl::gpu {
     bool Device::CopyRect(Texture &dst, Texture &src, int sx, int sy, int sw,
                           int sh, int dx, int dy, int dw, int dh,
-                          bool writeAlpha, bool flipX, bool flipY) {
+                          bool writeAlpha, bool flipX, bool flipY,
+                          bool blend) {
         if(!Valid()) {
             lastError = "device is not created";
             return false;
@@ -878,7 +879,17 @@ namespace krkr::sdl::gpu {
         pipe.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
         SDL_GPUColorTargetDescription color{};
         color.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-        color.blend_state.enable_blend = false;
+        color.blend_state.enable_blend = blend;
+        if(blend) {
+            color.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+            color.blend_state.dst_color_blendfactor =
+                SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+            color.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+            color.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+            color.blend_state.dst_alpha_blendfactor =
+                SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+            color.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+        }
         color.blend_state.enable_color_write_mask = !writeAlpha;
         color.blend_state.color_write_mask = SDL_GPU_COLORCOMPONENT_R |
             SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B;

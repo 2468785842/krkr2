@@ -63,6 +63,17 @@ class PixelDiffTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("bbox=[1, 0, 2, 1]", result.stdout)
 
+    def test_missing_frame_is_reported_but_common_ones_compared(self):
+        (self.dir / "a").mkdir()
+        (self.dir / "b").mkdir()
+        write_bmp(self.dir / "a" / "one.bmp", 2, 2, self.base)
+        write_bmp(self.dir / "a" / "two.bmp", 2, 2, self.base)
+        write_bmp(self.dir / "b" / "one.bmp", 2, 2, self.base)
+        result = self.run_tool(self.dir / "a", self.dir / "b")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("仅在 A 中: two.bmp", result.stdout)
+        self.assertIn("one.bmp: max_delta=0", result.stdout)
+
     def test_size_mismatch_is_reported(self):
         write_bmp(self.dir / "b.bmp", 3, 2, bytearray(3 * 2 * 4))
         result = self.run_tool(self.dir / "a.bmp", self.dir / "b.bmp")

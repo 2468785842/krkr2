@@ -124,7 +124,9 @@ namespace krkr::sdl::gpu {
                 const std::string &name = method->GetName();
                 const bool exactCopy = name == "Copy";
                 const bool rgbCopy = name == "CopyColor";
-                if(!exactCopy && !rgbCopy)
+                // TVPAlphaBlend 只混合 RGB，目标 alpha 保持不变。
+                const bool alphaBlend = name == "AlphaBlend";
+                if(!exactCopy && !rgbCopy && !alphaBlend)
                     return false;
                 const tTVPRect &rcsrc = textures[0].second;
                 auto *dst = AsHybrid(tar);
@@ -146,7 +148,7 @@ namespace krkr::sdl::gpu {
                     return false;
                 if(!gpu->CopyRect(*dst->Gpu(), *src->Gpu(), sx, sy, sw, sh,
                                   rctar.left, rctar.top, dw, dh, exactCopy,
-                                  flipX, flipY)) {
+                                  flipX, flipY, alphaBlend)) {
                     return false;
                 }
                 dst->MarkGpuModified();
