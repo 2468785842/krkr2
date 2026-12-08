@@ -118,9 +118,19 @@ ffmpeg 8→9 的大版本升级。
 该条件从未命中（引擎的整屏拷贝用的是 hda 变体 `CopyColor`），所以那一次
 "帧哈希一致"是路径未触发的假象，不能算通过。
 
-下一步：为 `CopyColor` 单独实现"保留目标 alpha 的 RGB 覆写"着色器，或在
-渲染目标上开启 alpha 通道写掩码（只写 RGB）。两者都需要新的着色器/pipeline
-状态，不能复用现有 `CopyPixels`。
+`CopyColor` 已用"只写 RGB 的 `color_write_mask`"实现（`Device::CopyRgb`），
+无需新着色器，tslm 对拍通过。
+
+部分矩形拷贝需要注意 SDL_GPU 的一个事实：**它没有 uniform buffer 绑定**
+（没有 `SDL_BindGPU*UniformBuffers`，也没有 uniform buffer usage）。每阶段有
+4 个 uniform 槽，用 `SDL_PushGPUVertexUniformData(cmd, slot, data, size)` 推送，
+在同一命令缓冲内保持到下次推送。所以按次绘制的 UV 变换不需要建缓冲，push
+16 字节即可，比预想的更省。
+
+矩形拷贝的形态是：顶点用全屏三角形，把视口与裁剪区设为目标矩形，着色器里
+用 push 的 `vec4 uv_scale_offset` 把 [0,1] 的 UV 映射到源矩形。SPIR-V 侧声明
+为 `layout(set = 1, binding = 0) uniform`，并在 `SDL_GPUShaderCreateInfo` 里把
+`num_uniform_buffers` 设为 1。
 
 ## 关键决策点
 
