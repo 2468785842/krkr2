@@ -164,6 +164,10 @@ TEST_CASE(
     REQUIRE_THROWS_AS(Parse({ "--set", "renderer=opengl" }, DesktopHost::SDL3),
                       std::invalid_argument);
     REQUIRE_NOTHROW(Parse({ "--set", "renderer=software" }, DesktopHost::SDL3));
+    // hardware 由 SDL_GPU 后端承担；不可用时运行时回退到软件合成。
+    REQUIRE_NOTHROW(Parse({ "--set", "renderer=hardware" }, DesktopHost::SDL3));
+    REQUIRE_THROWS_AS(Parse({ "--set", "renderer=vulkan" }, DesktopHost::SDL3),
+                      std::invalid_argument);
     REQUIRE_THROWS_AS(
         Parse({ "--host=sdl3", "--host=notahost" }, DesktopHost::SDL3),
         std::invalid_argument);

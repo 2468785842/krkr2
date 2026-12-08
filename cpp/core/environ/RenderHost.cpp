@@ -5,6 +5,7 @@
 #include "ConfigManager/IndividualConfigManager.h"
 #include "ConfigManager/LocaleConfigManager.h"
 #if KRKR2_ENABLE_SDL3_HOST
+#include "sdl3/SdlGpu.h"
 #include "sdl3/SdlHost.h"
 #endif
 
@@ -35,6 +36,24 @@ namespace krkr::renderhost {
 #if KRKR2_ENABLE_SDL3_HOST
         if(krkr::sdl::Active()) {
             const auto name = render::RendererName(Preferences());
+            if(name == "hardware") {
+                // GPU 合成后端仍未落地。这里先如实探测 SDL_GPU 设备并明确
+                // 回退，不静默改写配置。
+                krkr::sdl::gpu::Device probe;
+                if(probe.Create()) {
+                    TJS::TVPConsoleLog(ttstr("renderer=hardware: SDL_GPU "
+                                             "device \"") +
+                                       probe.DriverName() +
+                                       "\" is available, but GPU compositing "
+                                       "is not implemented yet; using software "
+                                       "compositing.");
+                } else {
+                    TJS::TVPConsoleLog(ttstr("renderer=hardware: ") +
+                                       probe.LastError().c_str() +
+                                       "; using software compositing.");
+                }
+                return "software";
+            }
             // Existing OpenGL preferences remain usable with SDL's CPU
             // presentation. Preserve errors for genuinely unknown factories.
             return name == "opengl" ? "software" : name;

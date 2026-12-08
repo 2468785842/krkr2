@@ -73,6 +73,14 @@
           "name": "dirent",
           "platform": "windows"
         },
+        "sdl3-shadercross",
+        {
+          "name": "glslang",
+          "host": true,
+          "features": [
+            "tools"
+          ]
+        },
         "zlib"
       ]
     },

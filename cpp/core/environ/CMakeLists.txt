@@ -24,6 +24,7 @@ add_library(${PROJECT_NAME} STATIC
     headless/HeadlessState.cpp
     sdl3/NativeServices.cpp
     sdl3/SdlHost.cpp
+    sdl3/SdlGpu.cpp
     sdl3/SdlGamepads.cpp
 )
 
@@ -68,6 +69,46 @@ if(KRKR2_ENABLE_UI_TEST_DRIVER)
         COMPILE_DEFINITIONS KRKR2_ENABLE_UI_TEST_DRIVER=1
     )
 endif()
+
+# ---------------------------------------------------------------------------
+# 着色器：构建期把 GLSL 编成 SPIR-V（Vulkan）与 MSL（Metal）并内嵌，
+# 运行时不依赖 glslang / dxc / shadercross。
+# ---------------------------------------------------------------------------
+set(SDLGPU_GEN_DIR ${CMAKE_CURRENT_BINARY_DIR}/gen/sdlgpu)
+set(VCPKG_HOST_TOOLS
+    ${VCPKG_INSTALLED_DIR}/${VCPKG_HOST_TRIPLET}/tools
+    ${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/tools)
+find_program(GLSLANG_VALIDATOR
+    NAMES glslangValidator glslangValidator.exe
+    HINTS ${VCPKG_HOST_TOOLS} PATH_SUFFIXES glslang)
+find_program(SPIRV_CROSS
+    NAMES spirv-cross spirv-cross.exe
+    HINTS ${VCPKG_HOST_TOOLS} PATH_SUFFIXES spirv-cross)
+if(NOT GLSLANG_VALIDATOR OR NOT SPIRV_CROSS)
+    message(FATAL_ERROR
+        "glslang/spirv-cross not found; sdlgpu shaders cannot be generated")
+endif()
+
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(SDLGPU_SHADER_SOURCES
+    ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu.vert
+    ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_solid.frag
+    ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_texture.frag)
+add_custom_command(
+    OUTPUT ${SDLGPU_GEN_DIR}/GpuShaders.h
+    COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_LIST_DIR}/sdl3/gen_shaders.py
+            --glslang ${GLSLANG_VALIDATOR}
+            --spirv-cross ${SPIRV_CROSS}
+            --source ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders
+            --workdir ${SDLGPU_GEN_DIR}/work
+            --output ${SDLGPU_GEN_DIR}/GpuShaders.h
+    DEPENDS ${SDLGPU_SHADER_SOURCES}
+            ${CMAKE_CURRENT_LIST_DIR}/sdl3/gen_shaders.py
+    COMMENT "Generating sdlgpu shader blobs")
+add_custom_target(sdlgpu_shaders DEPENDS ${SDLGPU_GEN_DIR}/GpuShaders.h)
+add_dependencies(${PROJECT_NAME} sdlgpu_shaders)
+target_include_directories(${PROJECT_NAME} PRIVATE ${SDLGPU_GEN_DIR})
 
 target_include_directories(${PROJECT_NAME}
     PUBLIC

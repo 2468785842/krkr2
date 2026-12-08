@@ -22,6 +22,7 @@ set(KRKR2_TEST_DIRS_platform
     core/visual
 )
 set(KRKR2_TEST_DIRS_full
+    core/environ/sdlgpu
     core/archive
     core/base
     core/environ/config_manager

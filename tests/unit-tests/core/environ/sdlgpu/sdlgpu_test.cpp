@@ -1,0 +1,139 @@
+#include <catch2/catch_test_macros.hpp>
+
+#include <SDL3/SDL.h>
+
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "sdl3/SdlGpu.h"
+
+namespace {
+    // 测试只验证设备、着色器、管线、渲染通道与读回这条链路，不涉及图层合成。
+    struct VideoSubsystem {
+        bool ok = false;
+        VideoSubsystem() {
+            ok = SDL_InitSubSystem(SDL_INIT_VIDEO);
+        }
+        ~VideoSubsystem() {
+            if(ok)
+                SDL_QuitSubSystem(SDL_INIT_VIDEO);
+        }
+    };
+} // namespace
+
+TEST_CASE("SDL_GPU device renders a constant triangle and reads it back") {
+    using namespace krkr::sdl::gpu;
+
+    if(!Supported())
+        SKIP("no shader binary is available for this platform's GPU backend");
+
+    VideoSubsystem video;
+    if(!video.ok)
+        SKIP(std::string("SDL video subsystem unavailable: ") + SDL_GetError());
+
+    Device device;
+    if(!device.Create())
+        SKIP(device.LastError());
+
+    const char *driver = device.DriverName();
+    REQUIRE(driver != nullptr);
+    REQUIRE(std::string(driver).size() > 0);
+
+    constexpr unsigned width = 32;
+    constexpr unsigned height = 16;
+    std::vector<uint8_t> pixels;
+    REQUIRE(device.SelfTest(width, height, pixels));
+    REQUIRE(pixels.size() == static_cast<size_t>(width) * height * 4);
+
+    // 着色器输出 float4(0.25, 0.5, 0.75, 1.0)，全屏三角形覆盖整张目标纹理。
+    const size_t center = (static_cast<size_t>(height) / 2 * width +
+                           width / 2) * 4;
+    const auto channel = [&](size_t offset) {
+        return static_cast<int>(pixels[center + offset]);
+    };
+    REQUIRE(std::abs(channel(0) - 64) <= 2);
+    REQUIRE(std::abs(channel(1) - 128) <= 2);
+    REQUIRE(std::abs(channel(2) - 191) <= 2);
+    REQUIRE(channel(3) == 255);
+}
+
+TEST_CASE("SDL_GPU texture round-trips through upload, sampling and readback") {
+    using namespace krkr::sdl::gpu;
+
+    if(!Supported())
+        SKIP("no shader binary is available for this platform's GPU backend");
+    VideoSubsystem video;
+    if(!video.ok)
+        SKIP(std::string("SDL video subsystem unavailable: ") + SDL_GetError());
+    Device device;
+    if(!device.Create())
+        SKIP(device.LastError());
+
+    constexpr int width = 8;
+    constexpr int height = 4;
+    std::vector<uint8_t> source(static_cast<size_t>(width) * height * 4u);
+    for(int y = 0; y < height; ++y) {
+        for(int x = 0; x < width; ++x) {
+            const size_t i = (static_cast<size_t>(y) * width + x) * 4u;
+            const bool even = ((x + y) % 2) == 0;
+            source[i + 0] = static_cast<uint8_t>(even ? 200 : 20);
+            source[i + 1] = static_cast<uint8_t>(x * 32);
+            source[i + 2] = static_cast<uint8_t>(y * 64);
+            source[i + 3] = 255;
+        }
+    }
+
+    Texture texture(device, width, height, source.data(), width * 4, true);
+    // CPU 镜像与构造参数一致。
+    REQUIRE(texture.GetWidth() == width);
+    REQUIRE(texture.GetPitch() == width * 4);
+    REQUIRE(std::memcmp(texture.GetScanLineForRead(0), source.data(),
+                        static_cast<size_t>(width) * 4u) == 0);
+    REQUIRE(texture.GetPoint(1, 0) != 0);
+
+    std::vector<uint8_t> pixels;
+    REQUIRE(device.RenderTexture(texture, pixels));
+    REQUIRE(pixels.size() == source.size());
+    // 全屏三角形 + 最近邻采样 + 同尺寸目标：应逐像素一致。
+    REQUIRE(std::memcmp(pixels.data(), source.data(), source.size()) == 0);
+}
+
+TEST_CASE("SDL_GPU alpha blend composites source over destination") {
+    using namespace krkr::sdl::gpu;
+
+    if(!Supported())
+        SKIP("no shader binary is available for this platform's GPU backend");
+    VideoSubsystem video;
+    if(!video.ok)
+        SKIP(std::string("SDL video subsystem unavailable: ") + SDL_GetError());
+    Device device;
+    if(!device.Create())
+        SKIP(device.LastError());
+
+    constexpr int size = 2;
+    std::vector<uint8_t> red(static_cast<size_t>(size) * size * 4u);
+    std::vector<uint8_t> blue(red.size());
+    for(int i = 0; i < size * size; ++i) {
+        red[i * 4 + 0] = 255;
+        red[i * 4 + 1] = 0;
+        red[i * 4 + 2] = 0;
+        red[i * 4 + 3] = 255;
+        blue[i * 4 + 0] = 0;
+        blue[i * 4 + 1] = 0;
+        blue[i * 4 + 2] = 255;
+        blue[i * 4 + 3] = 128;
+    }
+
+    Texture dst(device, size, size, red.data(), size * 4, true);
+    Texture src(device, size, size, blue.data(), size * 4, true);
+    REQUIRE(device.Blit(dst, src));
+
+    // 混合后第一次读取应触发 GPU 回读。
+    const auto *row = static_cast<const uint8_t *>(dst.GetScanLineForRead(0));
+    REQUIRE(row != nullptr);
+    // src*0.502 + dst*0.498
+    REQUIRE(std::abs(static_cast<int>(row[0]) - 127) <= 3);
+    REQUIRE(std::abs(static_cast<int>(row[2]) - 128) <= 3);
+    REQUIRE(row[3] >= 250);
+}

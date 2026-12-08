@@ -1,0 +1,131 @@
+# SDL_GPU 渲染后端：兼容性评估与实施计划
+
+Status: proposed
+
+## 结论
+
+技术上可行，四平台一套 API 是真实收益。但这不是"再接一个后端"：现有软件后端把纹理当
+CPU 内存用，脚本和插件直接读写扫描线；而 SDL_GPU 只接受各平台预编译的着色器字节码，
+不接受 GLSL 源码。最大成本在这两处契约改造，不在画三角形。
+
+建议先做 spike 验证渲染正确性，再决定是否投入完整实现。
+
+## 现状事实
+
+| 项 | 事实 | 证据 |
+|---|---|---|
+| 当前后端 | 只注册 `"software"`，`"opengl"` 配置被静默改写成 software | `cpp/core/visual/RenderManager.cpp`、`cpp/core/environ/RenderHost.cpp` |
+| 旧 GL 后端 | 4855 行源码在树但不参与编译 | `cpp/core/visual/ogl/RenderManager_ogl.cpp` 不在 `visual/CMakeLists.txt` 源码表 |
+| 后端接口 | `iTVPRenderManager` 纯虚，但混入 GL 语义（GL 混合枚举、`SetBlendFuncSeparate`、`CompileRenderMethod(..., glsl_script, ...)`） | `cpp/core/visual/RenderManager.h` |
+| 绘制原语 | `OperateRect` / `OperateTriangles` / `OperatePerspective` | 同上 |
+| 混合/插值 | 32 种混合、20 种插值，其中 14 种是 Photoshop 风格 | `cpp/core/visual/LayerBitmapIntf.h` |
+| 模板 | `BeginStencil` / `EndStencil` | `RenderManager.h` |
+| 像素访问 | `GetScanLineForRead` 默认返回 nullptr；软件纹理返回 CPU 指针 | `RenderManager.h`、`RenderManager.cpp` |
+| 呈现 | `TextureFrame = variant<RGBAFrame, OpenGLFrame>`，SDL 宿主只接受 `RGBAFrame`，否则抛异常 | `cpp/core/visual/TexturePresentation.h`、`cpp/core/environ/sdl3/SdlHost.cpp` |
+| 插件 | motionplayer 直接 `GetScanLineForWrite` 写像素 | `cpp/plugins/motionplayer/SourceCache.cpp` |
+| SDL 版本 | 3.4.8，`SDL_gpu.h` 181KB | vcpkg |
+
+## SDL_GPU 能力对照
+
+| 引擎需要 | SDL_GPU 提供 | 判定 |
+|---|---|---|
+| 四边形/三角形/透视绘制 | graphics pipeline + 顶点缓冲 | 满足 |
+| 离屏渲染到纹理 | `TEXTUREUSAGE_COLOR_TARGET` | 满足 |
+| 模板测试 | `DEPTH_STENCIL_TARGET` + 完整 stencil op | 满足 |
+| 基础混合（copy/alpha/add/sub） | 混合因子 + ADD/SUBTRACT/REVERSE_SUBTRACT/MIN/MAX | 固定管线可覆盖 |
+| Photoshop 混合（overlay/hard-light/soft-light/color-dodge/exclusion…） | 固定管线做不到 | 需要着色器 |
+| 20 种插值（Lanczos3/Spline36/Gaussian/BlackmanSinc…） | 采样器只有 NEAREST / LINEAR | 需要多抽样着色器 |
+| 读回像素 | `SDL_DownloadFromGPUTexture` + fence，异步 | 满足，但有延迟 |
+| 纹理格式 | RGBA8/BGRA8/BC1-7/R16F 等 | 满足 |
+| 四平台 | driver：`vulkan`（Win/Linux/Android）、`direct3d12`（Win）、`metal`（macOS） | 满足 |
+
+## 好的点
+
+- 一套 API 覆盖 D3D12 / Vulkan / Metal，macOS 不需要单独打包 MoltenVK，Windows 不需要另写 D3D 后端。
+- SDL3 已是宿主，设备创建、窗口绑定、swapchain 复用现有窗口生命周期。
+- 模板、离屏渲染、异步读回这些硬需求都有对应能力，没有发现结构性缺口。
+- `TextureFrame` 已经是 variant 设计，加一个 GPU 帧分支是自然扩展，不需要推翻呈现层。
+- 不引入新图形库依赖，SDL_GPU 就在已链接的 SDL3 里。
+- 固定管线混合能覆盖 32 种里的大部分，剩余 Photoshop 模式本来就是旧 GL 后端用着色器实现的，有参考。
+
+## 坏的点
+
+- **着色器交付方式必须改。** SDL_GPU 只收 SPIR-V / DXBC / DXIL / MSL / METALLIB，不收 GLSL 源码；
+  现有 `CompileRenderMethod` 传的是 GLSL 字符串，运行时编译这条路直接消失。
+- **没有运行时着色器编译能力。** 每个 render method 必须构建期确定或随包分发字节码，
+  32 种混合 × 2 种目标 alpha 变体是一个需要收敛的矩阵。
+- **采样器只有 NEAREST/LINEAR。** 20 种插值里只有 `stNearest`/`stLinear` 能映射到硬件，
+  其余要么写多抽样着色器（结果与 CPU 版本不完全一致，截图对比会失败），要么退回 CPU（等于放弃 GPU 化）。
+- **CPU 像素访问是硬契约。** 脚本 `Layer.getPixel`、存档缩略图、motionplayer、layerExDraw/psbfile
+  都直接拿扫描线指针。GPU-only 纹理会让这些功能静默失效。
+- **呈现契约要改。** SDL 宿主现在对非 `RGBAFrame` 直接抛异常，需要新增 GPU 帧路径和 swapchain 管理
+  （尺寸变化、vsync、失焦重建）。
+- **线程模型要审。** SDL_GPU 命令缓冲不是自由多线程的，现有图像加载线程与渲染线程的交互需要重新核对。
+- **API 稳定性。** SDL_GPU 比 SDL3 其余部分新，跨 SDL 小版本升级存在 API 变动风险。
+- **构建依赖。** vcpkg 的 sdl3 port 未开 vulkan feature；仓库也没有 shadercross / glslang / dxc 依赖。
+
+## 着色器工具链的实测结论
+
+`sdl3-shadercross` 在 vcpkg 中存在（3.0.0-preview2，Zlib），但它依赖 `directx-dxc`，
+而该 port 的 `supports` 只有 `(windows & !arm32 & !uwp & !xbox) | (linux & x64)`。
+在 macOS 上 `vcpkg install` 直接失败：
+
+```
+directx-dxc is only supported on '(windows & !arm32 & !uwp & !xbox) | (linux & x64)',
+which does not match arm64-osx.
+```
+
+所以"用 shadercross 一份源码编到所有后端"这条路在 macOS 上走不通。可行的替代：
+
+- `glslang` 与 `spirv-cross` 的 port 支持全平台。离线管线为 GLSL → SPIR-V（glslang）
+  → MSL/HLSL（spirv-cross），Windows 上再用 dxc 出 DXIL。
+- Metal 后端接受 MSL 源码，因此 macOS 可以直接内嵌 MSL，无需任何工具链。
+
+当前实现采用**构建期生成**：GLSL → glslang → SPIR-V → spirv-cross → MSL，
+两者都内嵌成字节数组，运行时不依赖任何着色器工具链。`glslang[tools]` 与
+`spirv-cross` 以 host 依赖参与构建。D3D12 需要 DXIL（只能由 dxc 产出，
+macOS 无 dxc），因此 Windows 上走 Vulkan 而非 D3D12 才是当前可用路径。
+
+`sdl3-shadercross` 通过 overlay port `vcpkg/ports/sdl3-shadercross` 安装：
+在缺少 dxc 的平台传 `-DSDLSHADERCROSS_DXC=OFF`（上游 CMake 有此开关），
+只保留 SPIR-V → MSL/HLSL 的能力。vcpkg 基线保持 `aa40adda53` 未更新，
+因为更新基线的收益为零（最新 master 里 dxc 的支持范围没有变化）且会带来
+ffmpeg 8→9 的大版本升级。
+
+## 关键决策点
+
+1. **着色器怎么来**：SDL_shadercross 运行时交叉编译（开发快，多一个不在 vcpkg 的依赖，运行时开销）
+   对比离线预编译（构建期生成 SPIR-V/DXIL/MSL，CI 需 glslang+dxc+spirv-cross）。
+   建议 spike 用前者快速验证，正式实现走后者。
+2. **纹理是否保留 CPU 影子**：GPU 纹理 + 常驻 CPU 副本（内存翻倍，脚本/插件零改动）
+   对比 GPU-only + 按需读回（省内存，但同步停顿且插件仍需改）。
+   建议先做前者，把"GPU 化"与"改插件契约"拆成两件事。
+3. **插值怎么办**：先只支持 NEAREST/LINEAR 并把其余标记为不支持（行为差异可见）
+   对比实现多抽样着色器（工作量大，结果与 CPU 不一致）。建议第一版只做硬件可映射的两种。
+
+## 分阶段计划
+
+| 阶段 | 内容 | 验收 | 估算 |
+|---|---|---|---|
+| P0 spike | 建 SDL_GPU 设备、单 pipeline、用 `OperateRect` 画一张纹理并读回 | 与软件后端逐像素一致的最小场景截图 | 2–3 天 |
+| P1 接口去 GL 化 | 移除 `RenderManager.h` 的 GL 枚举；`CompileRenderMethod` 改为接收着色器标识而非 GLSL 源码 | 软件后端行为不变，全测试通过 | 1 周 |
+| P2 纹理族 | GPU 纹理 + CPU 影子策略；`iTVPTexture2D` 族落地 | 现有插件无需修改即可跑 | 1–1.5 周 |
+| P3 着色器集 | 基础混合走固定管线；Photoshop 模式与插值写着色器 | 32 种混合逐项截图对比 | 1.5–2 周 |
+| P4 呈现与平台 | GPU 帧路径、swapchain、四平台设备创建 | 四平台窗口正常呈现 | 1 周 |
+| P5 读回与兼容 | `GetScanLineForRead` 异步读回、存档/缩略图路径 | 存档与截图功能正常 | 1 周 |
+| P6 验收 | 真实游戏帧哈希对比、性能基线 | 见完成条件 | 1 周 |
+
+单人估算 6–8 周；P0 结束应有明确的 go/no-go 判断。
+
+## 风险与回退
+
+- 若 P0 发现读回延迟或混合精度导致截图无法对齐，退回软件后端并保留接口去 GL 化的成果（P1 独立有价值）。
+- 若插值差异不可接受，允许 GPU 后端只处理不需要缩放的绘制，缩放路径继续走 CPU。
+- 软件后端必须始终可用，作为对拍基准和低端设备回退；`"software"` 注册不能移除。
+
+## 完成条件
+
+- 四平台构建通过，`ctest` 全绿。
+- 至少一个真实游戏的帧哈希与软件后端一致（容差需先定义并记录）。
+- 存档、缩略图、motionplayer、layerExDraw 功能不回退。
+- 性能对比基线记录在同一台机器上，含启动耗时与每帧耗时。

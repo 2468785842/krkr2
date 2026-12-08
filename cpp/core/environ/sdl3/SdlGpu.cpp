@@ -1,0 +1,732 @@
+#include "SdlGpu.h"
+
+#include "GpuShaders.h"
+
+#include <SDL3/SDL.h>
+
+#include <algorithm>
+#include <cstring>
+
+namespace krkr::sdl::gpu {
+    namespace {
+        // 着色器由构建期的 gen_shaders.py 生成：SPIR-V 给 Vulkan/Android，
+        // MSL 给 Metal。D3D12 需要 DXIL，只能在装有 dxc 的 Windows 构建上
+        // 额外生成，当前未提供。
+        struct ShaderBlob {
+            const void *code;
+            size_t size;
+            SDL_GPUShaderFormat format;
+            const char *entrypoint;
+        };
+
+        ShaderBlob Blend(const void *msl, const void *spirv, size_t spirvSize) {
+#if defined(__APPLE__)
+            // spirv-cross 输出的入口名固定为 main0。
+            return { msl, std::strlen(static_cast<const char *>(msl)),
+                     SDL_GPU_SHADERFORMAT_MSL, "main0" };
+#else
+            return { spirv, spirvSize, SDL_GPU_SHADERFORMAT_SPIRV, "main" };
+#endif
+        }
+
+        ShaderBlob VertexBlob() {
+            return Blend(kGpuVertMsl, kGpuVertSpirv, kGpuVertSpirvSize);
+        }
+        ShaderBlob SolidFragmentBlob() {
+            return Blend(kGpuSolidFragMsl, kGpuSolidFragSpirv,
+                         kGpuSolidFragSpirvSize);
+        }
+        ShaderBlob TextureFragmentBlob() {
+            return Blend(kGpuTextureFragMsl, kGpuTextureFragSpirv,
+                         kGpuTextureFragSpirvSize);
+        }
+
+        SDL_GPUShaderFormat DeviceShaderFormats() {
+#if defined(__APPLE__)
+            return SDL_GPU_SHADERFORMAT_MSL;
+#else
+            return SDL_GPU_SHADERFORMAT_SPIRV;
+#endif
+        }
+
+        SDL_GPUShader *CreateShader(SDL_GPUDevice *device, SDL_GPUShaderStage stage,
+                                    const ShaderBlob &blob, Uint32 samplers,
+                                    std::string &error) {
+            SDL_GPUShaderCreateInfo info{};
+            info.code_size = blob.size;
+            info.code = static_cast<const Uint8 *>(blob.code);
+            info.entrypoint = blob.entrypoint;
+            info.format = blob.format;
+            info.stage = stage;
+            info.num_samplers = samplers;
+            SDL_GPUShader *shader = SDL_CreateGPUShader(device, &info);
+            if(!shader)
+                error = std::string("SDL_CreateGPUShader failed: ") +
+                    SDL_GetError();
+            return shader;
+        }
+    } // namespace
+
+    bool Supported() { return true; }
+
+    Device::~Device() { Reset(); }
+
+    void Device::Reset() {
+        if(device) {
+            SDL_DestroyGPUDevice(static_cast<SDL_GPUDevice *>(device));
+            device = nullptr;
+        }
+    }
+
+    bool Device::Create() {
+        Reset();
+        lastError.clear();
+        if(!Supported()) {
+            lastError =
+                "no shader binary available for this platform's GPU backend";
+            return false;
+        }
+        device = SDL_CreateGPUDevice(DeviceShaderFormats(), false, nullptr);
+        if(!device) {
+            lastError = std::string("SDL_CreateGPUDevice failed: ") +
+                SDL_GetError();
+            return false;
+        }
+        return true;
+    }
+
+    const char *Device::DriverName() const {
+        if(!device)
+            return nullptr;
+        return SDL_GetGPUDeviceDriver(static_cast<SDL_GPUDevice *>(device));
+    }
+
+    bool Device::SelfTest(unsigned width, unsigned height,
+                          std::vector<uint8_t> &rgba) {
+        if(!Valid() || width == 0 || height == 0) {
+            lastError = "device is not created";
+            return false;
+        }
+        auto *dev = static_cast<SDL_GPUDevice *>(device);
+        const Uint32 bytesPerRow = width * 4u;
+
+        SDL_GPUShader *vs = CreateShader(dev, SDL_GPU_SHADERSTAGE_VERTEX,
+                                         VertexBlob(), 0, lastError);
+        SDL_GPUShader *fs = CreateShader(dev, SDL_GPU_SHADERSTAGE_FRAGMENT,
+                                         SolidFragmentBlob(), 0, lastError);
+        if(!vs || !fs) {
+            if(vs)
+                SDL_ReleaseGPUShader(dev, vs);
+            if(fs)
+                SDL_ReleaseGPUShader(dev, fs);
+            return false;
+        }
+
+        SDL_GPUGraphicsPipelineCreateInfo pipe{};
+        pipe.vertex_shader = vs;
+        pipe.fragment_shader = fs;
+        pipe.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        pipe.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        pipe.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        pipe.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+
+        SDL_GPUColorTargetDescription color{};
+        color.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        color.blend_state.enable_blend = false;
+        color.blend_state.color_write_mask = SDL_GPU_COLORCOMPONENT_R |
+            SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B |
+            SDL_GPU_COLORCOMPONENT_A;
+        pipe.target_info.color_target_descriptions = &color;
+        pipe.target_info.num_color_targets = 1;
+
+        SDL_GPUGraphicsPipeline *pipeline =
+            SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+        SDL_ReleaseGPUShader(dev, vs);
+        SDL_ReleaseGPUShader(dev, fs);
+        if(!pipeline) {
+            lastError = std::string("SDL_CreateGPUGraphicsPipeline failed: ") +
+                SDL_GetError();
+            return false;
+        }
+
+        SDL_GPUTextureCreateInfo texInfo{};
+        texInfo.type = SDL_GPU_TEXTURETYPE_2D;
+        texInfo.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        texInfo.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET |
+            SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        texInfo.width = width;
+        texInfo.height = height;
+        texInfo.layer_count_or_depth = 1;
+        texInfo.num_levels = 1;
+        texInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+        SDL_GPUTexture *target = SDL_CreateGPUTexture(dev, &texInfo);
+        if(!target) {
+            lastError = std::string("SDL_CreateGPUTexture failed: ") +
+                SDL_GetError();
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            return false;
+        }
+
+        SDL_GPUTransferBufferCreateInfo bufInfo{};
+        bufInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+        bufInfo.size = bytesPerRow * height;
+        SDL_GPUTransferBuffer *readback = SDL_CreateGPUTransferBuffer(dev, &bufInfo);
+        if(!readback) {
+            lastError = std::string("SDL_CreateGPUTransferBuffer failed: ") +
+                SDL_GetError();
+            SDL_ReleaseGPUTexture(dev, target);
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            return false;
+        }
+
+        SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+        if(!cmd) {
+            lastError = std::string("SDL_AcquireGPUCommandBuffer failed: ") +
+                SDL_GetError();
+            SDL_ReleaseGPUTransferBuffer(dev, readback);
+            SDL_ReleaseGPUTexture(dev, target);
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            return false;
+        }
+
+        SDL_GPUColorTargetInfo targetInfo{};
+        targetInfo.texture = target;
+        targetInfo.load_op = SDL_GPU_LOADOP_CLEAR;
+        targetInfo.store_op = SDL_GPU_STOREOP_STORE;
+        targetInfo.clear_color.r = 0.0f;
+        targetInfo.clear_color.g = 0.0f;
+        targetInfo.clear_color.b = 0.0f;
+        targetInfo.clear_color.a = 1.0f;
+        SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
+        SDL_BindGPUGraphicsPipeline(pass, pipeline);
+        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        SDL_EndGPURenderPass(pass);
+
+        SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+        SDL_GPUTextureRegion region{};
+        region.texture = target;
+        region.w = width;
+        region.h = height;
+        region.d = 1;
+        SDL_GPUTextureTransferInfo dst{};
+        dst.transfer_buffer = readback;
+        dst.pixels_per_row = width;
+        dst.rows_per_layer = height;
+        SDL_DownloadFromGPUTexture(copy, &region, &dst);
+        SDL_EndGPUCopyPass(copy);
+
+        SDL_GPUFence *fence =
+            SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        if(!fence) {
+            lastError = std::string("SDL_SubmitGPUCommandBuffer failed: ") +
+                SDL_GetError();
+            SDL_ReleaseGPUTransferBuffer(dev, readback);
+            SDL_ReleaseGPUTexture(dev, target);
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            return false;
+        }
+        SDL_WaitForGPUFences(dev, true, &fence, 1);
+        SDL_ReleaseGPUFence(dev, fence);
+
+        bool ok = false;
+        void *mapped = SDL_MapGPUTransferBuffer(dev, readback, false);
+        if(mapped) {
+            rgba.resize(bytesPerRow * height);
+            std::memcpy(rgba.data(), mapped, rgba.size());
+            SDL_UnmapGPUTransferBuffer(dev, readback);
+            ok = true;
+        } else {
+            lastError = std::string("SDL_MapGPUTransferBuffer failed: ") +
+                SDL_GetError();
+        }
+
+        SDL_ReleaseGPUTransferBuffer(dev, readback);
+        SDL_ReleaseGPUTexture(dev, target);
+        SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+        return ok;
+    }
+} // namespace krkr::sdl::gpu
+
+// ---------------------------------------------------------------------------
+// Texture：CPU 镜像为权威数据，GPU 纹理惰性上传。
+// ---------------------------------------------------------------------------
+namespace krkr::sdl::gpu {
+    Texture::Texture(Device &device, int width, int height, const void *pixels,
+                     int pitch, bool opaque) :
+        iTVPTexture2D(width, height),
+        Owner(&device),
+        Pixels(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u, 0),
+        Opaque(opaque) {
+        if(pixels && pitch > 0) {
+            const size_t rowBytes = static_cast<size_t>(width) * 4u;
+            for(int y = 0; y < height; ++y) {
+                std::memcpy(Pixels.data() + static_cast<size_t>(y) * rowBytes,
+                            static_cast<const uint8_t *>(pixels) +
+                                static_cast<size_t>(y) *
+                                    static_cast<size_t>(pitch),
+                            rowBytes);
+            }
+        }
+    }
+
+    Texture::~Texture() {
+        auto *dev = static_cast<SDL_GPUDevice *>(Owner->Handle());
+        if(dev) {
+            if(GpuTexture)
+                SDL_ReleaseGPUTexture(dev, static_cast<SDL_GPUTexture *>(GpuTexture));
+            if(UploadBuffer)
+                SDL_ReleaseGPUTransferBuffer(
+                    dev, static_cast<SDL_GPUTransferBuffer *>(UploadBuffer));
+        }
+    }
+
+    const void *Texture::GetScanLineForRead(tjs_uint l) {
+        if(l >= static_cast<tjs_uint>(Height))
+            return nullptr;
+        if(!CpuValid)
+            Download();
+        return Pixels.data() + static_cast<size_t>(l) * Width * 4u;
+    }
+
+    void *Texture::GetScanLineForWrite(tjs_uint l) {
+        if(l >= static_cast<tjs_uint>(Height))
+            return nullptr;
+        MarkCpuModified();
+        return Pixels.data() + static_cast<size_t>(l) * Width * 4u;
+    }
+
+    uint32_t Texture::GetPoint(int x, int y) {
+        if(x < 0 || y < 0 || x >= Width || y >= Height)
+            return 0;
+        uint32_t value = 0;
+        std::memcpy(&value,
+                    Pixels.data() + (static_cast<size_t>(y) * Width + x) * 4u, 4);
+        return value;
+    }
+
+    void Texture::SetPoint(int x, int y, uint32_t clr) {
+        if(x < 0 || y < 0 || x >= Width || y >= Height)
+            return;
+        MarkCpuModified();
+        std::memcpy(Pixels.data() + (static_cast<size_t>(y) * Width + x) * 4u,
+                    &clr, 4);
+    }
+
+    void Texture::Update(const void *pixel, TVPTextureFormat::e format,
+                         int pitch, const tTVPRect &rc) {
+        if(!pixel || format != TVPTextureFormat::RGBA)
+            return;
+        const int left = std::max(0, static_cast<int>(rc.left));
+        const int top = std::max(0, static_cast<int>(rc.top));
+        const int right = std::min(Width, static_cast<int>(rc.right));
+        const int bottom = std::min(Height, static_cast<int>(rc.bottom));
+        if(left >= right || top >= bottom)
+            return;
+        MarkCpuModified();
+        const size_t rowBytes = static_cast<size_t>(right - left) * 4u;
+        for(int y = top; y < bottom; ++y) {
+            const auto *src = static_cast<const uint8_t *>(pixel) +
+                static_cast<size_t>(y - top) * static_cast<size_t>(pitch) +
+                static_cast<size_t>(left) * 4u;
+            std::memcpy(Pixels.data() + (static_cast<size_t>(y) * Width + left) * 4u,
+                        src, rowBytes);
+        }
+    }
+
+    krkr::render::TextureFrame Texture::GetPresentationFrame() {
+        return krkr::render::RGBAFrame{
+            static_cast<unsigned>(Width), static_cast<unsigned>(Height),
+            Pixels.data(), static_cast<std::ptrdiff_t>(Width) * 4
+        };
+    }
+
+    bool Texture::Upload() {
+        auto *dev = static_cast<SDL_GPUDevice *>(Owner->Handle());
+        if(!dev)
+            return false;
+        if(GpuTexture && GpuValid)
+            return true;
+
+        if(!GpuTexture) {
+            SDL_GPUTextureCreateInfo info{};
+            info.type = SDL_GPU_TEXTURETYPE_2D;
+            info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+            info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER |
+                SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+            info.width = static_cast<Uint32>(Width);
+            info.height = static_cast<Uint32>(Height);
+            info.layer_count_or_depth = 1;
+            info.num_levels = 1;
+            info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+            GpuTexture = SDL_CreateGPUTexture(dev, &info);
+            if(!GpuTexture)
+                return false;
+        }
+
+        const Uint32 bytesPerRow = static_cast<Uint32>(Width) * 4u;
+        if(!UploadBuffer) {
+            SDL_GPUTransferBufferCreateInfo bi{};
+            bi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+            bi.size = static_cast<Uint32>(Pixels.size());
+            UploadBuffer = SDL_CreateGPUTransferBuffer(dev, &bi);
+            if(!UploadBuffer)
+                return false;
+        }
+
+        void *mapped = SDL_MapGPUTransferBuffer(
+            dev, static_cast<SDL_GPUTransferBuffer *>(UploadBuffer), true);
+        if(!mapped)
+            return false;
+        std::memcpy(mapped, Pixels.data(), Pixels.size());
+        SDL_UnmapGPUTransferBuffer(
+            dev, static_cast<SDL_GPUTransferBuffer *>(UploadBuffer));
+
+        SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+        if(!cmd)
+            return false;
+        SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+        SDL_GPUTextureTransferInfo src{};
+        src.transfer_buffer =
+            static_cast<SDL_GPUTransferBuffer *>(UploadBuffer);
+        src.pixels_per_row = static_cast<Uint32>(Width);
+        src.rows_per_layer = static_cast<Uint32>(Height);
+        SDL_GPUTextureRegion dst{};
+        dst.texture = static_cast<SDL_GPUTexture *>(GpuTexture);
+        dst.w = static_cast<Uint32>(Width);
+        dst.h = static_cast<Uint32>(Height);
+        dst.d = 1;
+        SDL_UploadToGPUTexture(copy, &src, &dst, false);
+        SDL_EndGPUCopyPass(copy);
+        if(!SDL_SubmitGPUCommandBuffer(cmd))
+            return false;
+        GpuValid = true;
+        return true;
+    }
+
+    bool Texture::Download() {
+        auto *dev = static_cast<SDL_GPUDevice *>(Owner->Handle());
+        if(!dev || !GpuTexture)
+            return false;
+        const Uint32 bytesPerRow = static_cast<Uint32>(Width) * 4u;
+
+        SDL_GPUTransferBufferCreateInfo bi{};
+        bi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+        bi.size = static_cast<Uint32>(Pixels.size());
+        SDL_GPUTransferBuffer *readback = SDL_CreateGPUTransferBuffer(dev, &bi);
+        if(!readback)
+            return false;
+
+        SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+        if(!cmd) {
+            SDL_ReleaseGPUTransferBuffer(dev, readback);
+            return false;
+        }
+        SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+        SDL_GPUTextureRegion src{};
+        src.texture = static_cast<SDL_GPUTexture *>(GpuTexture);
+        src.w = static_cast<Uint32>(Width);
+        src.h = static_cast<Uint32>(Height);
+        src.d = 1;
+        SDL_GPUTextureTransferInfo dst{};
+        dst.transfer_buffer = readback;
+        dst.pixels_per_row = static_cast<Uint32>(Width);
+        dst.rows_per_layer = static_cast<Uint32>(Height);
+        SDL_DownloadFromGPUTexture(copy, &src, &dst);
+        SDL_EndGPUCopyPass(copy);
+
+        SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        bool ok = false;
+        if(fence) {
+            SDL_WaitForGPUFences(dev, true, &fence, 1);
+            SDL_ReleaseGPUFence(dev, fence);
+            void *mapped = SDL_MapGPUTransferBuffer(dev, readback, false);
+            if(mapped) {
+                std::memcpy(Pixels.data(), mapped, Pixels.size());
+                SDL_UnmapGPUTransferBuffer(dev, readback);
+                CpuValid = true;
+                ok = true;
+            }
+        }
+        SDL_ReleaseGPUTransferBuffer(dev, readback);
+        return ok;
+    }
+} // namespace krkr::sdl::gpu
+
+namespace krkr::sdl::gpu {
+    namespace {
+    } // namespace
+
+    bool Device::RenderTexture(Texture &texture, std::vector<uint8_t> &rgba) {
+        if(!Valid()) {
+            lastError = "device is not created";
+            return false;
+        }
+        if(!texture.Upload()) {
+            lastError = "texture upload failed";
+            return false;
+        }
+        auto *dev = static_cast<SDL_GPUDevice *>(device);
+        const auto width = texture.GetWidth();
+        const auto height = texture.GetHeight();
+        const Uint32 bytesPerRow = width * 4u;
+
+        SDL_GPUShader *vs = CreateShader(dev, SDL_GPU_SHADERSTAGE_VERTEX,
+                                         VertexBlob(), 0, lastError);
+        SDL_GPUShader *fs = CreateShader(dev, SDL_GPU_SHADERSTAGE_FRAGMENT,
+                                         TextureFragmentBlob(), 1, lastError);
+        if(!vs || !fs) {
+            if(vs)
+                SDL_ReleaseGPUShader(dev, vs);
+            if(fs)
+                SDL_ReleaseGPUShader(dev, fs);
+            return false;
+        }
+
+        SDL_GPUGraphicsPipelineCreateInfo pipe{};
+        pipe.vertex_shader = vs;
+        pipe.fragment_shader = fs;
+        pipe.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        pipe.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        pipe.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        pipe.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+        SDL_GPUColorTargetDescription color{};
+        color.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        color.blend_state.enable_blend = false;
+        pipe.target_info.color_target_descriptions = &color;
+        pipe.target_info.num_color_targets = 1;
+        SDL_GPUGraphicsPipeline *pipeline =
+            SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+        SDL_ReleaseGPUShader(dev, vs);
+        SDL_ReleaseGPUShader(dev, fs);
+        if(!pipeline) {
+            lastError = std::string("SDL_CreateGPUGraphicsPipeline(textured) "
+                                    "failed: ") +
+                SDL_GetError();
+            return false;
+        }
+
+        SDL_GPUSamplerCreateInfo si{};
+        si.min_filter = SDL_GPU_FILTER_NEAREST;
+        si.mag_filter = SDL_GPU_FILTER_NEAREST;
+        si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+        si.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        si.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        SDL_GPUSampler *sampler = SDL_CreateGPUSampler(dev, &si);
+        if(!sampler) {
+            lastError = std::string("SDL_CreateGPUSampler failed: ") +
+                SDL_GetError();
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            return false;
+        }
+
+        SDL_GPUTextureCreateInfo texInfo{};
+        texInfo.type = SDL_GPU_TEXTURETYPE_2D;
+        texInfo.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        texInfo.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+        texInfo.width = width;
+        texInfo.height = height;
+        texInfo.layer_count_or_depth = 1;
+        texInfo.num_levels = 1;
+        texInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+        SDL_GPUTexture *target = SDL_CreateGPUTexture(dev, &texInfo);
+        if(!target) {
+            lastError = std::string("SDL_CreateGPUTexture(target) failed: ") +
+                SDL_GetError();
+            SDL_ReleaseGPUSampler(dev, sampler);
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            return false;
+        }
+
+        SDL_GPUTransferBufferCreateInfo bufInfo{};
+        bufInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+        bufInfo.size = bytesPerRow * height;
+        SDL_GPUTransferBuffer *readback =
+            SDL_CreateGPUTransferBuffer(dev, &bufInfo);
+        if(!readback) {
+            lastError = std::string("SDL_CreateGPUTransferBuffer failed: ") +
+                SDL_GetError();
+            SDL_ReleaseGPUTexture(dev, target);
+            SDL_ReleaseGPUSampler(dev, sampler);
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            return false;
+        }
+
+        SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+        if(!cmd) {
+            lastError = std::string("SDL_AcquireGPUCommandBuffer failed: ") +
+                SDL_GetError();
+            SDL_ReleaseGPUTransferBuffer(dev, readback);
+            SDL_ReleaseGPUTexture(dev, target);
+            SDL_ReleaseGPUSampler(dev, sampler);
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            return false;
+        }
+
+        SDL_GPUTextureSamplerBinding binding{};
+        binding.texture = static_cast<SDL_GPUTexture *>(texture.GpuHandle());
+        binding.sampler = sampler;
+
+        SDL_GPUColorTargetInfo targetInfo{};
+        targetInfo.texture = target;
+        targetInfo.load_op = SDL_GPU_LOADOP_CLEAR;
+        targetInfo.store_op = SDL_GPU_STOREOP_STORE;
+        targetInfo.clear_color.r = 0.0f;
+        targetInfo.clear_color.g = 0.0f;
+        targetInfo.clear_color.b = 0.0f;
+        targetInfo.clear_color.a = 1.0f;
+        SDL_GPURenderPass *pass =
+            SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
+        SDL_BindGPUGraphicsPipeline(pass, pipeline);
+        SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        SDL_EndGPURenderPass(pass);
+
+        SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+        SDL_GPUTextureRegion region{};
+        region.texture = target;
+        region.w = width;
+        region.h = height;
+        region.d = 1;
+        SDL_GPUTextureTransferInfo dst{};
+        dst.transfer_buffer = readback;
+        dst.pixels_per_row = width;
+        dst.rows_per_layer = height;
+        SDL_DownloadFromGPUTexture(copy, &region, &dst);
+        SDL_EndGPUCopyPass(copy);
+
+        SDL_GPUFence *fence =
+            SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        bool ok = false;
+        if(fence) {
+            SDL_WaitForGPUFences(dev, true, &fence, 1);
+            SDL_ReleaseGPUFence(dev, fence);
+            void *mapped = SDL_MapGPUTransferBuffer(dev, readback, false);
+            if(mapped) {
+                rgba.resize(static_cast<size_t>(bytesPerRow) * height);
+                std::memcpy(rgba.data(), mapped, rgba.size());
+                SDL_UnmapGPUTransferBuffer(dev, readback);
+                ok = true;
+            } else {
+                lastError = std::string("SDL_MapGPUTransferBuffer failed: ") +
+                    SDL_GetError();
+            }
+        } else {
+            lastError = std::string("submit failed: ") + SDL_GetError();
+        }
+
+        SDL_ReleaseGPUTransferBuffer(dev, readback);
+        SDL_ReleaseGPUTexture(dev, target);
+        SDL_ReleaseGPUSampler(dev, sampler);
+        SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+        return ok;
+    }
+} // namespace krkr::sdl::gpu
+
+namespace krkr::sdl::gpu {
+    bool Device::Blit(Texture &dst, Texture &src) {
+        if(!Valid()) {
+            lastError = "device is not created";
+            return false;
+        }
+        if(!dst.Upload() || !src.Upload()) {
+            lastError = "texture upload failed";
+            return false;
+        }
+        auto *dev = static_cast<SDL_GPUDevice *>(device);
+
+        SDL_GPUShader *vs = CreateShader(dev, SDL_GPU_SHADERSTAGE_VERTEX,
+                                         VertexBlob(), 0, lastError);
+        SDL_GPUShader *fs = CreateShader(dev, SDL_GPU_SHADERSTAGE_FRAGMENT,
+                                         TextureFragmentBlob(), 1, lastError);
+        if(!vs || !fs) {
+            if(vs)
+                SDL_ReleaseGPUShader(dev, vs);
+            if(fs)
+                SDL_ReleaseGPUShader(dev, fs);
+            return false;
+        }
+
+        SDL_GPUGraphicsPipelineCreateInfo pipe{};
+        pipe.vertex_shader = vs;
+        pipe.fragment_shader = fs;
+        pipe.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        pipe.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        pipe.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        pipe.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+
+        SDL_GPUColorTargetDescription color{};
+        color.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        // 普通 alpha 混合：src*srcA + dst*(1-srcA)。
+        color.blend_state.enable_blend = true;
+        color.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+        color.blend_state.dst_color_blendfactor =
+            SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+        color.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+        color.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        color.blend_state.dst_alpha_blendfactor =
+            SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+        color.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+        pipe.target_info.color_target_descriptions = &color;
+        pipe.target_info.num_color_targets = 1;
+
+        SDL_GPUGraphicsPipeline *pipeline =
+            SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+        SDL_ReleaseGPUShader(dev, vs);
+        SDL_ReleaseGPUShader(dev, fs);
+        if(!pipeline) {
+            lastError = std::string("SDL_CreateGPUGraphicsPipeline(blit) "
+                                    "failed: ") +
+                SDL_GetError();
+            return false;
+        }
+
+        SDL_GPUSamplerCreateInfo si{};
+        si.min_filter = SDL_GPU_FILTER_NEAREST;
+        si.mag_filter = SDL_GPU_FILTER_NEAREST;
+        si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+        si.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        si.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        SDL_GPUSampler *sampler = SDL_CreateGPUSampler(dev, &si);
+        if(!sampler) {
+            lastError = std::string("SDL_CreateGPUSampler failed: ") +
+                SDL_GetError();
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            return false;
+        }
+
+        SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+        if(!cmd) {
+            lastError = std::string("SDL_AcquireGPUCommandBuffer failed: ") +
+                SDL_GetError();
+            SDL_ReleaseGPUSampler(dev, sampler);
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            return false;
+        }
+
+        SDL_GPUTextureSamplerBinding binding{};
+        binding.texture = static_cast<SDL_GPUTexture *>(src.GpuHandle());
+        binding.sampler = sampler;
+
+        SDL_GPUColorTargetInfo targetInfo{};
+        targetInfo.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
+        targetInfo.load_op = SDL_GPU_LOADOP_LOAD;
+        targetInfo.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass *pass =
+            SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
+        SDL_BindGPUGraphicsPipeline(pass, pipeline);
+        SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        SDL_EndGPURenderPass(pass);
+
+        const bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
+        if(!submitted)
+            lastError = std::string("blit submit failed: ") + SDL_GetError();
+        SDL_ReleaseGPUSampler(dev, sampler);
+        SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+        if(submitted)
+            dst.MarkGpuModified();
+        return submitted;
+    }
+} // namespace krkr::sdl::gpu
