@@ -148,6 +148,7 @@ public:
     virtual bool QueryParameterColor4B(int id, unsigned int &clr) {
         return false;
     }
+    virtual bool QueryParameterOpa(int id, int &value) { return false; }
 
     virtual void SetParameterFloatArray(int id, float *Value, int nElem) {};
     virtual iTVPRenderMethod *SetBlendFuncSeparate(int func, int srcRGB,

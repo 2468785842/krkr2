@@ -466,3 +466,56 @@ TEST_CASE("FillRect writes the colour only inside the rectangle") {
         }
     }
 }
+
+TEST_CASE("FillRect honours alpha-write and constant-alpha modes") {
+    using namespace krkr::sdl::gpu;
+
+    if(!Supported())
+        SKIP("no shader binary is available for this platform's GPU backend");
+    VideoSubsystem video;
+    if(!video.ok)
+        SKIP(std::string("SDL video subsystem unavailable: ") + SDL_GetError());
+    Device device;
+    if(!device.Create())
+        SKIP(device.LastError());
+
+    constexpr int w = 2;
+    constexpr int h = 2;
+    std::vector<uint8_t> base(static_cast<size_t>(w) * h * 4u);
+    for(size_t i = 0; i < base.size(); i += 4) {
+        base[i + 0] = 100; // B
+        base[i + 1] = 100; // G
+        base[i + 2] = 100; // R
+        base[i + 3] = 128; // A
+    }
+
+    SECTION("FillColor keeps destination alpha") {
+        LocalTexture soft(w, h, base);
+        HybridTexture tex(device, &soft);
+        REQUIRE(tex.EnsureGpu());
+        // RGB = (10,20,30)，alpha 位设成 0xff 也不应写入。
+        REQUIRE(device.FillRect(*tex.Gpu(), 0, 0, w, h, 0xff1e140a, false));
+        tex.MarkGpuModified();
+        REQUIRE(tex.SyncToSoftware());
+        const auto *row = static_cast<const uint8_t *>(tex.GetScanLineForRead(0));
+        REQUIRE(row[0] == 10);
+        REQUIRE(row[1] == 20);
+        REQUIRE(row[2] == 30);
+        REQUIRE(row[3] == 128); // 目标 alpha 不变
+    }
+
+    SECTION("ConstAlphaBlend blends by opacity") {
+        LocalTexture soft(w, h, base);
+        HybridTexture tex(device, &soft);
+        REQUIRE(tex.EnsureGpu());
+        // B=10 G=20 R=30，opa=128：约 (55,60,65)。
+        REQUIRE(device.FillRect(*tex.Gpu(), 0, 0, w, h, 0xff1e140a, false, 128));
+        tex.MarkGpuModified();
+        REQUIRE(tex.SyncToSoftware());
+        const auto *row = static_cast<const uint8_t *>(tex.GetScanLineForRead(0));
+        REQUIRE(std::abs(static_cast<int>(row[0]) - 55) <= 3);
+        REQUIRE(std::abs(static_cast<int>(row[1]) - 60) <= 3);
+        REQUIRE(std::abs(static_cast<int>(row[2]) - 65) <= 3);
+        REQUIRE(row[3] == 128); // 目标 alpha 不变
+    }
+}

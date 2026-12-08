@@ -210,8 +210,12 @@ namespace krkr::sdl::gpu {
         // 也不改 alpha）。
         bool BlendWithDst(Texture &dst, Texture &src, DstBlendOp op);
 
-        // 用指定 RGBA8 颜色填充目标矩形（对应 FillColor / FillARGB）。
-        bool FillRect(Texture &dst, int x, int y, int w, int h, uint32_t rgba);
+        // 用指定 RGBA8 颜色填充目标矩形。
+        //   writeAlpha=false 保留目标 alpha（FillColor）
+        //   blendAlpha>0 时按该 alpha 与目标混合（ConstAlphaBlend），此时
+        //   颜色通道取自 rgba，alpha 取自 blendAlpha。
+        bool FillRect(Texture &dst, int x, int y, int w, int h, uint32_t rgba,
+                      bool writeAlpha = true, int blendAlpha = 0);
 
         bool CopyRect(Texture &dst, Texture &src, int sx, int sy, int sw, int sh,
                       int dx, int dy, int dw, int dh, bool writeAlpha,

@@ -1193,7 +1193,7 @@ namespace krkr::sdl::gpu {
 
 namespace krkr::sdl::gpu {
     bool Device::FillRect(Texture &dst, int x, int y, int w, int h,
-                          uint32_t rgba) {
+                          uint32_t rgba, bool writeAlpha, int blendAlpha) {
         if(!Valid()) {
             lastError = "device is not created";
             return false;
@@ -1238,7 +1238,20 @@ namespace krkr::sdl::gpu {
         pipe.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
         SDL_GPUColorTargetDescription color{};
         color.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-        color.blend_state.enable_blend = false;
+        const bool blending = blendAlpha > 0 && blendAlpha < 255;
+        color.blend_state.enable_blend = blending;
+        if(blending) {
+            // ConstAlphaBlend：dst.rgb = dst.rgb*(1-a) + color.rgb*a
+            color.blend_state.src_color_blendfactor =
+                SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+            color.blend_state.dst_color_blendfactor =
+                SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+            color.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+        }
+        // 只写 RGB 时保留目标 alpha。
+        color.blend_state.enable_color_write_mask = !writeAlpha;
+        color.blend_state.color_write_mask = SDL_GPU_COLORCOMPONENT_R |
+            SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B;
         pipe.target_info.color_target_descriptions = &color;
         pipe.target_info.num_color_targets = 1;
         SDL_GPUGraphicsPipeline *pipeline =
@@ -1255,12 +1268,15 @@ namespace krkr::sdl::gpu {
             SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
             return false;
         }
-        // TVPFillARGB 直接写入 32 位值，含 alpha，所以这里按 RGBA8 顺序解开。
+        // TVPFillARGB 直接写入 32 位值，含 alpha，所以这里按 RGBA8 顺序解开；
+        // 混合模式下 alpha 改取 blendAlpha。
+        const float alphaValue = blending
+            ? static_cast<float>(blendAlpha) / 255.0f
+            : static_cast<float>((rgba >> 24) & 0xff) / 255.0f;
         const float packed[4] = {
             static_cast<float>(rgba & 0xff) / 255.0f,
             static_cast<float>((rgba >> 8) & 0xff) / 255.0f,
-            static_cast<float>((rgba >> 16) & 0xff) / 255.0f,
-            static_cast<float>((rgba >> 24) & 0xff) / 255.0f
+            static_cast<float>((rgba >> 16) & 0xff) / 255.0f, alphaValue
         };
         SDL_PushGPUFragmentUniformData(cmd, 0, packed, sizeof(packed));
 

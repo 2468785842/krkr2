@@ -123,28 +123,51 @@ namespace krkr::sdl::gpu {
             // bmCopy 在软件侧分两种实现：Copy 是裸 memcpy（含 alpha），
             // CopyColor 只写 RGB 并保留目标 alpha。两者都只在"无翻转、
             // 整张同尺寸、源目标不同"时等价，其余交给软件路径。
-            // FillARGB 直接覆写含 alpha 的 32 位值，不需要读目标，可以整块
-            // 交给 GPU；FillColor 带 opa 混合，暂未接管。
+            // 纯色类算子不需要读目标像素，可以整块交给 GPU：
+            //   FillARGB     写 RGB 与 alpha
+            //   FillColor    只写 RGB，保留目标 alpha
+            //   ConstAlphaBlend 常量色按 opa 混合，保留目标 alpha（淡入淡出）
             bool TryGpuFill(iTVPRenderMethod *method, iTVPTexture2D *tar,
                             const tTVPRect &rctar) {
-                if(!method || method->GetName() != "FillARGB")
+                if(!method)
+                    return false;
+                const std::string &name = method->GetName();
+                const bool argbFill = name == "FillARGB";
+                const bool colorFill = name == "FillColor";
+                const bool constAlpha = name == "ConstAlphaBlend";
+                if(!argbFill && !colorFill && !constAlpha)
                     return false;
                 auto *dst = AsHybrid(tar);
                 if(!dst)
                     return false;
-                unsigned int colour = 0;
-                if(!method->QueryParameterColor4B(0, colour))
+                const int colorId = method->EnumParameterID("color");
+                if(colorId < 0)
                     return false;
+                unsigned int colour = 0;
+                if(!method->QueryParameterColor4B(colorId, colour))
+                    return false;
+                int opa = 255;
+                if(constAlpha) {
+                    const int opaId = method->EnumParameterID("opacity");
+                    if(opaId < 0 || !method->QueryParameterOpa(opaId, opa))
+                        return false;
+                    if(opa <= 0 || opa >= 255)
+                        return false; // 完整或全透明交给软件路径更稳
+                }
                 const int w = rctar.right - rctar.left;
                 const int h = rctar.bottom - rctar.top;
                 if(w <= 0 || h <= 0)
                     return false;
                 if(!dst->EnsureGpu())
                     return false;
+                const bool writeAlpha = argbFill;
                 if(!gpu->FillRect(*dst->Gpu(), rctar.left, rctar.top, w, h,
-                                  colour))
+                                  colour, writeAlpha, constAlpha ? opa : 0))
                     return false;
                 dst->MarkGpuModified();
+                static std::set<std::string> announced;
+                if(announced.insert(name).second)
+                    std::fprintf(stderr, "[gpu] 接管 %s\n", name.c_str());
                 return true;
             }
 
