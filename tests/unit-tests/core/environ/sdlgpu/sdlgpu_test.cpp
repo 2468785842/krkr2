@@ -252,3 +252,66 @@ TEST_CASE("CopyRect mirrors on the requested axis") {
     REQUIRE(row1[0] == 255); // 红的 R
     REQUIRE(row1[1] == 0);
 }
+
+namespace {
+    // 用 1x1 纹理跑一次 CopyRect 混合，返回结果的 BGRA 四字节。
+    std::vector<uint8_t> blendPixel(krkr::sdl::gpu::Device &device,
+                                    krkr::sdl::gpu::BlendMode mode,
+                                    const uint8_t dst[4], const uint8_t src[4]) {
+        using namespace krkr::sdl::gpu;
+        LocalTexture softDst(1, 1, std::vector<uint8_t>(dst, dst + 4));
+        LocalTexture softSrc(1, 1, std::vector<uint8_t>(src, src + 4));
+        HybridTexture d(device, &softDst);
+        HybridTexture s(device, &softSrc);
+        REQUIRE(d.EnsureGpu());
+        REQUIRE(s.EnsureGpu());
+        REQUIRE(device.CopyRect(*d.Gpu(), *s.Gpu(), 0, 0, 1, 1, 0, 0, 1, 1,
+                                true, false, false, mode));
+        d.MarkGpuModified();
+        REQUIRE(d.SyncToSoftware());
+        const auto *row = static_cast<const uint8_t *>(d.GetScanLineForRead(0));
+        return std::vector<uint8_t>(row, row + 4);
+    }
+} // namespace
+
+TEST_CASE("fixed-function blend modes match the software formulas") {
+    using namespace krkr::sdl::gpu;
+
+    if(!Supported())
+        SKIP("no shader binary is available for this platform's GPU backend");
+    VideoSubsystem video;
+    if(!video.ok)
+        SKIP(std::string("SDL video subsystem unavailable: ") + SDL_GetError());
+    Device device;
+    if(!device.Create())
+        SKIP(device.LastError());
+
+    // BGRA 顺序。alpha 两端都取 255，便于只观察色彩通道。
+    const uint8_t dst[4] = { 200, 50, 100, 255 };  // B=200 G=50 R=100
+    const uint8_t src[4] = { 60, 120, 30, 255 };   // B=60  G=120 R=30
+
+    SECTION("none overwrites") {
+        const auto out = blendPixel(device, BlendMode::None, dst, src);
+        REQUIRE(out[0] == 60);
+        REQUIRE(out[1] == 120);
+        REQUIRE(out[2] == 30);
+    }
+    SECTION("add saturates per channel") {
+        const auto out = blendPixel(device, BlendMode::Add, dst, src);
+        REQUIRE(out[0] == 255); // 200+60 饱和
+        REQUIRE(out[1] == 170); // 50+120
+        REQUIRE(out[2] == 130); // 100+30
+    }
+    SECTION("darken takes the minimum") {
+        const auto out = blendPixel(device, BlendMode::Darken, dst, src);
+        REQUIRE(out[0] == 60);
+        REQUIRE(out[1] == 50);
+        REQUIRE(out[2] == 30);
+    }
+    SECTION("lighten takes the maximum") {
+        const auto out = blendPixel(device, BlendMode::Lighten, dst, src);
+        REQUIRE(out[0] == 200);
+        REQUIRE(out[1] == 120);
+        REQUIRE(out[2] == 100);
+    }
+}

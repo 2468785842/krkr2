@@ -20,6 +20,9 @@ namespace krkr::sdl::gpu {
     bool Supported();
 
     // 设备与驱动名；失败返回 nullptr。调用方负责 Release。
+    // 能直接映射到固定管线混合的运算。Screen 等需要读目标像素的模式不在其中。
+    enum class BlendMode { None, Alpha, Add, Darken, Lighten };
+
     class Device;
 
     // GPU 纹理：CPU 镜像是权威数据，GPU 纹理按需上传。
@@ -189,7 +192,8 @@ namespace krkr::sdl::gpu {
         // 此时 writeAlpha 通常为 false，因为软件实现不改目标 alpha。
         bool CopyRect(Texture &dst, Texture &src, int sx, int sy, int sw, int sh,
                       int dx, int dy, int dw, int dh, bool writeAlpha,
-                      bool flipX, bool flipY, bool blend = false);
+                      bool flipX, bool flipY,
+                      BlendMode blend = BlendMode::None);
 
         void *Handle() const { return device; }
 

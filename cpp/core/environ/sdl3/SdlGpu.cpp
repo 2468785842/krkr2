@@ -53,6 +53,46 @@ namespace krkr::sdl::gpu {
 #endif
         }
 
+        // 把 BlendMode 映射到固定管线状态。各通道用同样的因子与操作，
+        // 与软件侧逐通道饱和运算一致。
+        void ApplyBlend(BlendMode mode, SDL_GPUColorTargetBlendState *state) {
+            state->enable_blend = mode != BlendMode::None;
+            if(mode == BlendMode::None)
+                return;
+            if(mode == BlendMode::Alpha) {
+                state->src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+                state->dst_color_blendfactor =
+                    SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+                state->color_blend_op = SDL_GPU_BLENDOP_ADD;
+                state->src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+                state->dst_alpha_blendfactor =
+                    SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+                state->alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+                return;
+            }
+            state->src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+            state->dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+            state->src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+            state->dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+            switch(mode) {
+                case BlendMode::Add:
+                    state->color_blend_op = SDL_GPU_BLENDOP_ADD;
+                    state->alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+                    break;
+                case BlendMode::Darken:
+                    state->color_blend_op = SDL_GPU_BLENDOP_MIN;
+                    state->alpha_blend_op = SDL_GPU_BLENDOP_MIN;
+                    break;
+                case BlendMode::Lighten:
+                    state->color_blend_op = SDL_GPU_BLENDOP_MAX;
+                    state->alpha_blend_op = SDL_GPU_BLENDOP_MAX;
+                    break;
+                default:
+                    state->enable_blend = false;
+                    break;
+            }
+        }
+
         SDL_GPUShader *CreateShader(SDL_GPUDevice *device, SDL_GPUShaderStage stage,
                                     const ShaderBlob &blob, Uint32 samplers,
                                     std::string &error) {
@@ -630,25 +670,28 @@ namespace krkr::sdl::gpu {
 namespace krkr::sdl::gpu {
     namespace {
         bool DrawOverlay(Device &self, void *deviceHandle, Texture &dst,
-                         Texture &src, bool blend, bool writeAlpha,
+                         Texture &src, BlendMode blend, bool writeAlpha,
                          std::string &lastError);
     }
 
     bool Device::Blit(Texture &dst, Texture &src) {
-        return DrawOverlay(*this, device, dst, src, true, true, lastError);
+        return DrawOverlay(*this, device, dst, src, BlendMode::Alpha, true,
+                           lastError);
     }
 
     bool Device::CopyPixels(Texture &dst, Texture &src) {
-        return DrawOverlay(*this, device, dst, src, false, true, lastError);
+        return DrawOverlay(*this, device, dst, src, BlendMode::None, true,
+                           lastError);
     }
 
     bool Device::CopyRgb(Texture &dst, Texture &src) {
-        return DrawOverlay(*this, device, dst, src, false, false, lastError);
+        return DrawOverlay(*this, device, dst, src, BlendMode::None, false,
+                           lastError);
     }
 
     namespace {
     bool DrawOverlay(Device &self, void *deviceHandle, Texture &dst,
-                     Texture &src, bool blend, bool writeAlpha,
+                     Texture &src, BlendMode blend, bool writeAlpha,
                      std::string &lastError) {
         auto *device = static_cast<SDL_GPUDevice *>(deviceHandle);
         if(!device) {
@@ -684,7 +727,7 @@ namespace krkr::sdl::gpu {
         SDL_GPUColorTargetDescription color{};
         color.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
         // 普通 alpha 混合：src*srcA + dst*(1-srcA)。
-        color.blend_state.enable_blend = blend;
+        ApplyBlend(blend, &color.blend_state);
         // CopyRgb 只写 RGB；不开启掩码时 SDL_GPU 会写全部通道。
         color.blend_state.enable_color_write_mask = !writeAlpha;
         color.blend_state.color_write_mask = SDL_GPU_COLORCOMPONENT_R |
@@ -834,7 +877,7 @@ namespace krkr::sdl::gpu {
     bool Device::CopyRect(Texture &dst, Texture &src, int sx, int sy, int sw,
                           int sh, int dx, int dy, int dw, int dh,
                           bool writeAlpha, bool flipX, bool flipY,
-                          bool blend) {
+                          BlendMode blend) {
         if(!Valid()) {
             lastError = "device is not created";
             return false;
@@ -884,17 +927,7 @@ namespace krkr::sdl::gpu {
         pipe.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
         SDL_GPUColorTargetDescription color{};
         color.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-        color.blend_state.enable_blend = blend;
-        if(blend) {
-            color.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
-            color.blend_state.dst_color_blendfactor =
-                SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-            color.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-            color.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-            color.blend_state.dst_alpha_blendfactor =
-                SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-            color.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-        }
+        ApplyBlend(blend, &color.blend_state);
         color.blend_state.enable_color_write_mask = !writeAlpha;
         color.blend_state.color_write_mask = SDL_GPU_COLORCOMPONENT_R |
             SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B;

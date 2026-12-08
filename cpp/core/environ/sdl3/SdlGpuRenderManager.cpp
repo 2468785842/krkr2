@@ -7,6 +7,8 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <set>
+#include <string>
 #include <cstdio>
 #include <cstdlib>
 
@@ -125,8 +127,17 @@ namespace krkr::sdl::gpu {
                 const bool exactCopy = name == "Copy";
                 const bool rgbCopy = name == "CopyColor";
                 // TVPAlphaBlend 只混合 RGB，目标 alpha 保持不变。
-                const bool alphaBlend = name == "AlphaBlend";
-                if(!exactCopy && !rgbCopy && !alphaBlend)
+                krkr::sdl::gpu::BlendMode blendMode =
+                    krkr::sdl::gpu::BlendMode::None;
+                if(name == "AlphaBlend")
+                    blendMode = krkr::sdl::gpu::BlendMode::Alpha;
+                else if(name == "AddBlend")
+                    blendMode = krkr::sdl::gpu::BlendMode::Add;
+                else if(name == "DarkenBlend")
+                    blendMode = krkr::sdl::gpu::BlendMode::Darken;
+                else if(name == "LightenBlend")
+                    blendMode = krkr::sdl::gpu::BlendMode::Lighten;
+                else if(!exactCopy && !rgbCopy)
                     return false;
                 const tTVPRect &rcsrc = textures[0].second;
                 auto *dst = AsHybrid(tar);
@@ -148,12 +159,17 @@ namespace krkr::sdl::gpu {
                     return false;
                 if(!gpu->CopyRect(*dst->Gpu(), *src->Gpu(), sx, sy, sw, sh,
                                   rctar.left, rctar.top, dw, dh, exactCopy,
-                                  flipX, flipY, alphaBlend)) {
+                                  flipX, flipY, blendMode)) {
                     return false;
                 }
                 // 只标记脏；真正回读推迟到有人访问 CPU 像素时。
                 dst->MarkGpuModified();
                 const bool ok = true;
+                static std::set<std::string> announcedNames;
+                if(announcedNames.insert(name).second) {
+                    std::fprintf(stderr, "[gpu] 接管 %s (%dx%d)\n",
+                                 name.c_str(), sw, sh);
+                }
                 static bool announcedFull = false;
                 static bool announcedPartial = false;
                 const bool full = rctar.left == 0 && rctar.top == 0 &&
