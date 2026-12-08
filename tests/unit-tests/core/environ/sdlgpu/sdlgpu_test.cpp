@@ -322,6 +322,22 @@ TEST_CASE("destination-reading blends match the software formulas") {
         REQUIRE(std::abs(static_cast<int>(out[0]) - 222) <= 3);
         REQUIRE(std::abs(static_cast<int>(out[1]) - 222) <= 3);
     }
+    SECTION("Ps variants composite by source alpha") {
+        // 不透明源时 PsDarken 退化为 min，PsLighten 退化为 max。
+        const uint8_t d2[4] = { 100, 100, 100, 255 };
+        const uint8_t s2[4] = { 200, 50, 150, 255 };
+        auto dark = dstBlendPixel(device, DstBlendOp::PsDarken, d2, s2);
+        REQUIRE(std::abs(static_cast<int>(dark[0]) - 100) <= 2); // min(100,200)
+        auto light = dstBlendPixel(device, DstBlendOp::PsLighten, d2, s2);
+        REQUIRE(std::abs(static_cast<int>(light[0]) - 200) <= 2); // max(100,200)
+        REQUIRE(light[3] == 255);
+
+        // 半透明源时结果落在目标与混合色之间。
+        const uint8_t s3[4] = { 200, 50, 150, 128 };
+        auto mid = dstBlendPixel(device, DstBlendOp::PsLighten, d2, s3);
+        REQUIRE((mid[0] > 100 && mid[0] < 200));
+    }
+
     SECTION("destination alpha is preserved") {
         const auto out = dstBlendPixel(device, DstBlendOp::Screen, dst, src);
         REQUIRE(out[3] == 255);

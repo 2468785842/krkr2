@@ -146,9 +146,16 @@ ffmpeg 8→9 的大版本升级。
 | `DarkenBlend` / `LightenBlend` | 逐通道 MIN / MAX | 单元测试 |
 
 | `ScreenBlend` / `MulBlend` | 双采样着色器（下条） | 单元测试 |
+| `PsAdd/PsMul/PsScreen/PsLighten/PsDarken/PsDiff` | 双采样 + 源 alpha 合成 | 单元测试 |
 
-仍未接管：16 个 `Ps*`、`ConstAlphaBlend` 系列（opa<255）、`AlphaBlend_d/_a`、
+仍未接管：`PsOverlay/PsHardLight/PsSoftLight/PsColorDodge/PsColorDodge5/`
+`PsColorBurn/PsDiff5`、`ConstAlphaBlend` 系列（opa<255）、`AlphaBlend_d/_a`、
 `SubBlend`、`ColorDodgeBlend`。
+
+Ps 系列的实现细节：`gl/blend_functor_c.h` 里每个算子先算出混合色，再经
+`ps_alpha_blend_func`（`((s-d)*a>>8)+d`）按源 alpha 合成，且不动 alpha 位。
+所以 GPU 侧只要着色器输出 `vec4(混合色, 源alpha)` 并开启
+SRC_ALPHA/ONE_MINUS_SRC_ALPHA 即可，不需要额外的合成逻辑。
 
 ### 读取目标像素的基础设施
 

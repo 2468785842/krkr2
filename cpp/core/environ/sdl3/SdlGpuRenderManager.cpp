@@ -159,7 +159,10 @@ namespace krkr::sdl::gpu {
                     return false; // 缩放交给软件路径
                 if(!dst->EnsureGpu() || !src->EnsureGpu())
                     return false;
-                if(name == "ScreenBlend" || name == "MulBlend") {
+                if(name == "ScreenBlend" || name == "MulBlend" ||
+                   name == "PsAddBlend" || name == "PsMulBlend" ||
+                   name == "PsScreenBlend" || name == "PsLightenBlend" ||
+                   name == "PsDarkenBlend" || name == "PsDiffBlend") {
                     // 这两种要读目标像素，走双采样路径；也只在整张同尺寸、
                     // 无翻转、无缩放时等价。
                     if(dst->GetWidth() != src->GetWidth() ||
@@ -171,9 +174,22 @@ namespace krkr::sdl::gpu {
                        static_cast<tjs_int>(dst->GetWidth()) != dw ||
                        static_cast<tjs_int>(dst->GetHeight()) != dh)
                         return false;
-                    const auto op = name == "MulBlend"
-                        ? krkr::sdl::gpu::DstBlendOp::Multiply
-                        : krkr::sdl::gpu::DstBlendOp::Screen;
+                    using krkr::sdl::gpu::DstBlendOp;
+                    DstBlendOp op = DstBlendOp::Screen;
+                    if(name == "MulBlend")
+                        op = DstBlendOp::Multiply;
+                    else if(name == "PsAddBlend")
+                        op = DstBlendOp::PsAdd;
+                    else if(name == "PsMulBlend")
+                        op = DstBlendOp::PsMul;
+                    else if(name == "PsScreenBlend")
+                        op = DstBlendOp::PsScreen;
+                    else if(name == "PsLightenBlend")
+                        op = DstBlendOp::PsLighten;
+                    else if(name == "PsDarkenBlend")
+                        op = DstBlendOp::PsDarken;
+                    else if(name == "PsDiffBlend")
+                        op = DstBlendOp::PsDiff;
                     if(!gpu->BlendWithDst(*dst->Gpu(), *src->Gpu(), op))
                         return false;
                     dst->MarkGpuModified();

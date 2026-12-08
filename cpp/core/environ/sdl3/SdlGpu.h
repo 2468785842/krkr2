@@ -24,7 +24,16 @@ namespace krkr::sdl::gpu {
     enum class BlendMode { None, Alpha, Add, AddAlpha, Darken, Lighten };
 
     // 需要读取目标像素的混合，由双采样着色器实现。
-    enum class DstBlendOp { Screen, Multiply };
+    enum class DstBlendOp {
+        Screen,
+        Multiply,
+        PsAdd,
+        PsMul,
+        PsScreen,
+        PsLighten,
+        PsDarken,
+        PsDiff
+    };
 
     class Device;
 

@@ -1089,7 +1089,19 @@ namespace krkr::sdl::gpu {
         pipe.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
         SDL_GPUColorTargetDescription color{};
         color.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-        color.blend_state.enable_blend = false;
+        // Ps* 系列先算混合色、再按源 alpha 合成；Screen/Multiply 直接写结果。
+        const bool psStyle =
+            op == DstBlendOp::PsAdd || op == DstBlendOp::PsMul ||
+            op == DstBlendOp::PsScreen || op == DstBlendOp::PsLighten ||
+            op == DstBlendOp::PsDarken || op == DstBlendOp::PsDiff;
+        color.blend_state.enable_blend = psStyle;
+        if(psStyle) {
+            color.blend_state.src_color_blendfactor =
+                SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+            color.blend_state.dst_color_blendfactor =
+                SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+            color.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+        }
         // 只写 RGB，保留目标 alpha，与软件侧一致。
         color.blend_state.enable_color_write_mask = true;
         color.blend_state.color_write_mask = SDL_GPU_COLORCOMPONENT_R |
@@ -1125,7 +1137,17 @@ namespace krkr::sdl::gpu {
             SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
             return false;
         }
-        const int opValue = op == DstBlendOp::Multiply ? 1 : 0;
+        int opValue = 0;
+        switch(op) {
+            case DstBlendOp::Screen: opValue = 0; break;
+            case DstBlendOp::Multiply: opValue = 1; break;
+            case DstBlendOp::PsAdd: opValue = 2; break;
+            case DstBlendOp::PsMul: opValue = 3; break;
+            case DstBlendOp::PsScreen: opValue = 4; break;
+            case DstBlendOp::PsLighten: opValue = 5; break;
+            case DstBlendOp::PsDarken: opValue = 6; break;
+            case DstBlendOp::PsDiff: opValue = 7; break;
+        }
         SDL_PushGPUFragmentUniformData(cmd, 0, &opValue, sizeof(opValue));
 
         SDL_GPUTextureSamplerBinding bindings[2];
