@@ -57,33 +57,74 @@ node build.mjs       # 产出 m0_locale.js / m0_open.js
 
 ## 入口
 
-`サノバウィッチ.exe`（154 KB，.NET）是原版入口：它带起引擎 `SabbatOfTheWitch.exe`
-并把补丁所需的东西准备好。直接 spawn 引擎会失败——引擎日志里是
-`Script exception raised / Cannot convert given narrow string to wide string`，
-因为此时 `startup.tjs` 的字节不是 CP932（`TVPSJISToUnicode` 是纯查表转换，
-与系统区域无关）。所以一律用 `--exe out/game-copy/サノバウィッチ.exe --child-gating`。
+`run.py` 不写死任何作品名，游戏由两个正交参数定位：
+
+| 参数 | 含义 |
+|---|---|
+| `--game-dir DIR` | 存放 exe 的目录（省略时：`--cwd`，再省略则当前工作目录） |
+| `--exe NAME\|PATH` | 入口 exe：相对 `--game-dir` 的名字（可省略 `.exe`），或绝对路径 |
+
+省略 `--exe` 时自动选 `--game-dir` 下唯一的 `*.exe`；有多个候选时**报错并列出**
+（不会猜）。副本规则不变：`--game-dir` 指向副本，原目录只读。
+
+入口 exe 的选取是**逐作品不同**的，必须按实测决定，不能套用别的作品：
+
+- 有的作品入口是启动器（如本仓库旧的 サノバウィッチ 记录：154 KB .NET 启动器带起引擎
+  `SabbatOfTheWitch.exe`，直接 spawn 引擎会因 `startup.tjs` 字节非 CP932 而
+  `Cannot convert given narrow string to wide string`）。这种要用
+  `--exe <启动器> --child-gating --gate <引擎名>`。
+- 有的作品（含 NEKOPARA vol.1）没有独立启动器，`--game-dir` 里唯一 exe 就是引擎本体，
+  直接给 `--game-dir` 即可，不需要 `--child-gating`。
 
 ## 步骤
 
 ```sh
-# M0a/M0b：带启动器 + 子进程门控，记录文件打开（不改行为）
+# 通用：只给游戏目录，自动认出唯一 exe，记录文件打开（不改行为）
 python tools/reference-exe/frida/run.py \
-  --exe out/game-copy/サノバウィッチ.exe \
-  --child-gating --gate SabbatOfTheWitch \
+  --game-dir <GAME_ROOT> \
   --script m0_locale.js --script m0_open.js \
   --cfg '{"fake":false}' \
+  --out out/m0_open.jsonl --duration 24
+
+# 入口是启动器、需要门控子进程时（示例：引擎名由 --gate 给出）
+python tools/reference-exe/frida/run.py \
+  --game-dir <GAME_ROOT> --exe <LAUNCHER>.exe \
+  --child-gating --gate <ENGINE_NAME> \
+  --script m0_locale.js --script m0_open.js \
   --out out/m0_open.jsonl --duration 24
 
 # 运行中截图（游戏窗口建出来后）
 python tools/reference-exe/frida/shot.py --pid <engine-pid> --class TVPMainWindow --out out/title.png
 ```
 
-`run.py` 会：hash 副本 → spawn 启动器 → 门控住 `SabbatOfTheWitch.exe` 子进程并在
+`run.py` 会：hash 副本 → spawn 入口 exe → （启用门控时）门控住引擎子进程并在
 resume 前装载脚本 → 轮询窗口 → 结束后再 hash 并比对（`savedata/` 下的变化是引擎
 正常写入，其他路径的变化会报警）。
 
-常用参数：`--no-hash`（跳过 4.4 GiB 哈希，迭代时用）、`--no-kill`（结束后保留进程）、`--wait-for <文本>`（事件流出现该文本即停，配合 `--duration` 当上限）、
+常用参数：`--no-hash`（跳过整棵树哈希，迭代时用）、`--no-kill`（结束后保留进程）、`--wait-for <文本>`（事件流出现该文本即停，配合 `--duration` 当上限）、
 `--cfg '{"fake":true}'`（打开区域伪造）、`--attach <pid|name>`（B 方案：附加已运行进程）。
+
+## 同时抓帧与执行 TJS
+
+`--gdi`（走窗口 BitBlt/PrintWindow 抓帧）与 `--script` 曾经互斥，不能在同一进程里边抓帧
+边执行 TJS。现在**可以同时用**：
+
+```sh
+python tools/reference-exe/frida/run.py \
+  --game-dir <GAME_ROOT> \
+  --script m1_storage.js --gdi \
+  --duration 40 --shot-after 18 --shot-every 4 --shot-count 3 \
+  --shot-dir out/shots --out out/gdi_script.jsonl
+```
+
+实现方式：带 `--script` 时 `--gdi` 不再用 `subprocess.Popen` 起游戏，而是
+`device.spawn()` 起**挂起**进程 → 注入 agents → `device.resume()`。这个顺序是必需的：
+档案打开的 hook 必须在引擎碰第一个 storage 之前就位，attach-after-launch 已经太晚。
+不带 `--script` 时 `--gdi` 仍走原来的零注入路径。
+
+`--eval` 在 `--gdi` 下同样可用（它依赖 `--script` 携带 `eval_bridge`）：表达式由 agent 按
+`__CFG__.evalDelayMs` 自行排队执行，结果落成 `t: "eval_result"` 事件，与 `--gdi` 的
+`shot` 事件在同一个 JSONL 里。
 
 ## 日志格式（JSONL）
 
@@ -254,6 +295,34 @@ IIFE 在这套 TJS 中不能用来取值。继续之前需要"一个表达式一
 唯一稳定的；`eval_bridge.js` 的入队/RPC 路径会在第二条表达式上挂死或抛 `system error`
 （同样表达式在 probe 里完全正常，两边代码路径几乎一致，尚未定位差异）。
 表达式列表通过 `run.py --eval ...` 写进 `__CFG__.evalList`，从 7 秒后首次消息泵入口执行。
+
+### 晚执行批次（`--eval-late`）：检查点锚点要用它
+
+`evalList` 是**一次性、早执行**批次——armed 后第一次消息泵入口就全部跑完，之后不再触发。
+把"要推进 90~200 秒才成立"的表达式放进去，读到的必然是场景之前的状态。
+
+`--eval-late` 走**独立批次 + 独立定时器**，仍在消息泵线程执行（不能从 timer 线程直接调
+`TVPExecuteExpression`）：
+
+```sh
+--eval 'kag.process("start.ks","*start")' \
+--eval-late 'world_object.player.cur' --eval-late 'world_object.player.curLine' \
+--eval-late-delay 101
+```
+
+- `--eval` → `__CFG__.evalList` / `evalDelayMs`（`--eval-delay` 现在真的生效了，早前被硬编码 7000ms 盖掉）；
+- `--eval-late` → `__CFG__.evalLateList` / `evalLateDelayMs`（0 = 不启用）；
+- 事件里用 `phase` 区分：`early` / `late`；另发 `probe_late_armed`（带 `delayMs`）。
+
+**硬前置：挂 `r1_surface.js` 时必须同时给 `--cfg '{"quietProps":true}'`。**
+属性访问的 `prop_get`/`prop_set` 单轮可达 49.9 万条，逐条 emit 会把 JS 线程饿死，
+`setTimeout` 根本跑不动，`probe_late_armed` 直接不出现（实测 `full1` 即此失败）。
+`quietProps` 只影响这两类事件是否落盘，不影响调用面/PSB 采集。
+
+**推进行进速度随钩子而变**：同样到 `player.cur=362`，只挂 `probe_eval.js` 需 223 次点击，
+挂 `m1_storage.js` 后需 **226** 次（`223→312`、`226→362`、`230→379`、`255→402`、`270→416`）。
+换配置必须重新标定，不要套用前一组点数。
+
 
 读到的值（干净存档、标题画面，`out/e3_sf.jsonl` / `out/e3_layers.jsonl`）：
 

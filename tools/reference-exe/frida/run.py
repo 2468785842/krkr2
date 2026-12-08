@@ -1,14 +1,30 @@
 #!/usr/bin/env python3
 """Launch the original KiriKiri exe under Frida and collect JSONL events.
 
-The baseline is the commercial exe (SabbatOfTheWitch.exe), not krkr2. Everything
+The baseline is whatever commercial exe you point it at, not krkr2. Everything
 this script writes goes to out/; the working copy of the game is hashed before
 and after each run so an accidental write to the game directory is visible.
 
+The game is located by two orthogonal arguments, so no title is baked in:
+    --game-dir DIR   directory that holds the exe (default: this run's cwd)
+    --exe NAME|PATH  entry executable inside --game-dir, or an absolute path
+When --exe is omitted the single *.exe in --game-dir that is not a plugin is
+picked; a tie is an error rather than a guess.
+
+Capture and script injection are no longer mutually exclusive: --gdi can be
+combined with --script/--eval.  --gdi spawns the game *suspended*, injects the
+agents, resumes it, and then captures frames off the window; that is the only
+order in which a hook installed by --script is present before the engine opens
+its first archive.  Without --script, --gdi still runs injection-free.
+
 Usage:
-    python tools/reference-exe/frida/run.py --script m0_locale.js --out out/m0a.jsonl
-    python tools/reference-exe/frida/run.py --script m0_locale.js --script m0_open.js \
+    python tools/reference-exe/frida/run.py --game-dir <GAME_ROOT> \
+        --script m0_locale.js --out out/m0a.jsonl
+    python tools/reference-exe/frida/run.py --game-dir <GAME_ROOT> \
+        --script m0_locale.js --script m0_open.js \
         --out out/m0_open.jsonl --duration 40 --child-gating
+    python tools/reference-exe/frida/run.py --game-dir <GAME_ROOT> \
+        --script m1_storage.js --gdi --duration 40 --shot-dir out/shots
 """
 
 from __future__ import annotations
@@ -38,9 +54,61 @@ except ImportError:
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-DEFAULT_EXE = REPO / "out" / "game-copy" / "SabbatOfTheWitch.exe"
-GAME_EXE_NAME = "SabbatOfTheWitch.exe"
+DEFAULT_EXE = None  # resolved from --game-dir/--exe; no title is baked in
+GAME_EXE_NAME = None  # ditto; set by resolve_target()
 GAME_W, GAME_H = 1280, 720
+
+
+class TargetError(Exception):
+    """The game directory / entry exe could not be resolved unambiguously."""
+
+
+def exe_candidates(game_dir: Path) -> list[Path]:
+    """Executables in `game_dir` that are plausibly the game entry point.
+
+    Plugin DLLs live in a subdirectory and are not .exe, so a flat *.exe scan is
+    enough; anything that looks like a tool (e.g. an uninstaller) is filtered out
+    only when something else remains, so a game legitimately named that way still
+    resolves.
+    """
+    exes = sorted(p for p in game_dir.glob("*.exe") if p.is_file())
+    if len(exes) <= 1:
+        return exes
+    hints = ("unins", "setup", "install", "vcredist", "dxsetup", "config", "launcher")
+    filtered = [p for p in exes if not any(h in p.name.lower() for h in hints)]
+    return filtered or exes
+
+
+def resolve_target(game_dir: Path, exe: str | None) -> Path:
+    """Turn --game-dir/--exe into one absolute exe path."""
+    game_dir = game_dir.resolve()
+    if not game_dir.is_dir():
+        raise TargetError(f"not a directory: {game_dir}")
+    if exe:
+        candidate = Path(exe)
+        if not candidate.is_absolute():
+            candidate = game_dir / candidate
+            # Allow --exe with or without the .exe suffix.
+            if not candidate.is_file():
+                with_suffix = candidate.with_suffix(".exe")
+                if with_suffix.is_file():
+                    candidate = with_suffix
+        candidate = candidate.resolve()
+        if not candidate.is_file():
+            raise TargetError(
+                f"exe not found: {candidate}\n"
+                f"  (--exe is resolved inside --game-dir {game_dir} unless absolute)"
+            )
+        return candidate
+    exes = exe_candidates(game_dir)
+    if not exes:
+        raise TargetError(f"no *.exe under {game_dir}; pass --exe explicitly")
+    if len(exes) > 1:
+        listing = "\n".join(f"  {p.name}" for p in exes)
+        raise TargetError(
+            f"{len(exes)} candidate exes under {game_dir}; pass --exe to choose:\n{listing}"
+        )
+    return exes[0].resolve()
 
 # --- window inspection -------------------------------------------------------
 
@@ -432,6 +500,54 @@ def ensure_foreground(hwnd: int) -> bool:
     return user32.GetForegroundWindow() == hwnd
 
 
+def queue_evals(runner, sink: JsonlSink, target_pid: int) -> None:
+    """Queue every --eval expression into the agent's bridge in one shot.
+
+    The bridge drains the whole queue inside a single message-pump entry, which is
+    the only mode that has proven safe (per-job round trips deadlock after the
+    first).  Exceptions still poison engine state, so one process = one batch.
+    """
+    args = runner.args
+    if not args.eval:
+        return
+    script = runner.loaded[target_pid][-1]
+    exports = script.exports_sync
+    queued = []
+    for i, expr in enumerate(args.eval):
+        jid = f"e{i}"
+        if len(expr) > args.eval_max_len:
+            sink.write({"t": "eval", "expr": expr, "pid": target_pid, "mode": args.eval_mode,
+                        "result": {"error": f"expression too long "
+                                            f"({len(expr)} > {args.eval_max_len})"}})
+            continue
+        if args.eval_mode == "script":
+            exports.evalstore(jid, expr)
+        elif args.eval_mode == "wrapped":
+            exports.evalwrapped(jid, expr)
+        elif args.eval_mode == "safe":
+            exports.evalsafe(jid, expr)
+        else:
+            exports.evalexpr(jid, expr)
+        queued.append((jid, expr))
+
+    pending = dict(queued)
+    deadline_poll = time.time() + max(15.0, 3.0 * len(queued))
+    while pending and time.time() < deadline_poll:
+        for jid in list(pending):
+            got = script.exports_sync.result(jid)
+            if got is not None:
+                expr = pending.pop(jid)
+                runner.log(f"[eval] {expr!r} -> {got}")
+                sink.write({"t": "eval", "expr": expr, "result": got,
+                            "pid": target_pid, "mode": args.eval_mode})
+        if pending:
+            time.sleep(0.1)
+    for jid, expr in pending.items():
+        runner.log(f"[eval] {expr!r} -> TIMEOUT")
+        sink.write({"t": "eval", "expr": expr, "pid": target_pid, "mode": args.eval_mode,
+                    "result": {"error": "timeout"}})
+
+
 class GdiCapture:
     def __init__(self, args):
         self.args = args
@@ -442,11 +558,18 @@ class GdiCapture:
         self.hwnd: int | None = None
         self.sink: JsonlSink | None = None
         self.shots = 0
+        # Injection state, only used when --script/--eval is combined with --gdi.
+        self.runner = None
+        self.game_pid: int | None = None
+        self.eval_thread: threading.Thread | None = None
 
     def log(self, text: str) -> None:
         print(f"[+{time.time() - self.t0:6.2f}s] {text}", flush=True)
 
     def wait_for_game(self, timeout: float = 60.0) -> int | None:
+        """Poll for the game process by image name (no-injection path only)."""
+        if not GAME_EXE_NAME:
+            return None
         deadline = time.time() + timeout
         while time.time() < deadline and not self.stop.is_set():
             for pid in running_instances(GAME_EXE_NAME):
@@ -484,20 +607,45 @@ class GdiCapture:
 
     def run(self) -> int:
         args = self.args
-        cwd = Path(args.cwd).resolve() if args.cwd else Path(args.exe).resolve().parent
+        exe = Path(args.exe).resolve()
+        cwd = Path(args.cwd).resolve() if args.cwd else exe.parent
         out_path = Path(args.out) if args.out else REPO / "out" / f"run-{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
         if not out_path.is_absolute():
             out_path = REPO / out_path
-        self.sink = JsonlSink(out_path)
+        self.sink = JsonlSink(out_path, marker_text=args.marker_text, wait_for=args.wait_for)
         Path(args.shot_dir).mkdir(parents=True, exist_ok=True)
 
-        self.proc = subprocess.Popen([str(Path(args.exe).resolve())], cwd=str(cwd))
-        self.log(f"[spawn] pid={self.proc.pid} (launcher)")
-        pid = self.wait_for_game()
+        want_agents = bool(args.script)
+        if want_agents:
+            # Spawn *suspended*, inject, then resume: an agent that hooks archive
+            # opening has to be in place before the engine touches its first
+            # storage, which is far too early for an attach-after-launch path.
+            self.runner = Runner(args)
+            self.runner.sink = self.sink
+            self.runner.scripts = self.resolve_scripts()
+            self.runner.t0 = self.t0
+            self.runner.start_child_worker()
+            argv = [str(exe)] + (args.argv or [])
+            self.log(f"[spawn] (suspended, injecting {len(self.runner.scripts)} script(s)) {argv}")
+            self.game_pid = self.runner.device.spawn(argv, cwd=str(cwd))
+            self.log(f"[spawn] pid={self.game_pid}")
+            self.runner.attach(self.game_pid, exe)
+            self.runner.device.resume(self.game_pid)
+            self.log("[spawn] resumed")
+            poller = threading.Thread(target=self.runner.poll, daemon=True)
+            poller.start()
+            # A gated child carries the agents; prefer it when it shows up.
+            pid = self.wait_for_child_or(self.game_pid)
+        else:
+            self.proc = subprocess.Popen([str(exe)], cwd=str(cwd))
+            self.log(f"[spawn] pid={self.proc.pid} (launcher, no injection)")
+            pid = self.wait_for_game()
+            poller = None
         if pid is None:
             self.log("[spawn] game process never appeared")
             return 1
         self.sessions.append(pid)
+        self.game_pid = pid
         self.log(f"[spawn] game pid={pid}")
 
         deadline = time.time() + 25.0
@@ -520,6 +668,9 @@ class GdiCapture:
             got = set_client_size(self.hwnd, want[0], want[1])
             self.log(f"[window] resize -> client={got[0]}x{got[1]}")
             self.sink.write({"t": "resize", "client": list(got)})
+
+        if args.eval and self.runner is not None and not self.runner.args.cfg.get("evalList"):
+            self.eval_thread = self.start_eval_thread()
 
         start_key_schedule(self, args.keys, time.time())
         start_click_schedule(self, args.clicks, time.time())
@@ -558,6 +709,8 @@ class GdiCapture:
             time.sleep(0.1)
 
         self.stop.set()
+        if poller is not None:
+            poller.join(timeout=2)
         alive = [p for p in self.sessions if process_alive(p)]
         for p in alive:
             close_window(p)
@@ -572,22 +725,91 @@ class GdiCapture:
                 self.proc.terminate()
             except OSError:
                 pass
+        if self.runner is not None:
+            self.runner.stop.set()
 
         summary = {
-            "mode": "gdi",
-            "exe": str(args.exe),
+            "mode": "gdi+script" if want_agents else "gdi",
+            "exe": str(exe),
             "cwd": str(cwd),
             "game_pid": pid,
             "duration": args.duration,
             "shots": self.shots,
             "shot_dir": str(args.shot_dir),
+            "scripts": [p.name for p in (self.runner.scripts if self.runner else [])],
+            "events": self.sink.n,
             "alive_at_end": [p for p in self.sessions if process_alive(p)],
         }
+        if self.runner is not None:
+            summary["first_window"] = self.runner.first_window
         self.sink.close()
         summary_path = out_path.with_suffix(".summary.json")
         summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
-        self.log(f"[done] shots={self.shots} jsonl={out_path} summary={summary_path}")
+        self.log(f"[done] shots={self.shots} events={summary['events']} "
+                 f"jsonl={out_path} summary={summary_path}")
         return 0
+
+    def resolve_scripts(self) -> list[Path]:
+        scripts = []
+        for spec in self.args.script:
+            p = Path(spec)
+            candidate = p if p.is_absolute() else (HERE / p if (HERE / p).is_file()
+                                                   else HERE / "out" / p)
+            if not candidate.is_file():
+                sys.exit(f"script not found: {spec} (looked in {HERE} and {HERE / 'out'})")
+            scripts.append(candidate)
+        return scripts
+
+    def wait_for_child_or(self, fallback: int, timeout: float = 45.0) -> int | None:
+        """Wait for a gated child; fall back to the pid we spawned.
+
+        Launchers hand off to a child and exit, so the interesting process is the
+        child.  When the title has no launcher the spawned pid is already the game.
+        """
+        deadline = time.time() + timeout
+        while time.time() < deadline and not self.stop.is_set():
+            if self.runner is not None:
+                for pid in list(self.runner.loaded):
+                    if pid != fallback:
+                        self.log(f"[spawn] gated child pid={pid}")
+                        return pid
+            if game_main_window(fallback) is not None:
+                return fallback
+            time.sleep(0.4)
+        return fallback if process_alive(fallback) else None
+
+    def start_eval_thread(self) -> threading.Thread:
+        """Fire the queued --eval batch once a gated child (or the game) is up."""
+
+        def run() -> None:
+            deadline = time.time() + max(30.0, self.args.eval_delay + 20.0)
+            target = None
+            while time.time() < deadline and not self.stop.is_set():
+                for pid in list(self.runner.loaded):
+                    if pid != self.game_pid:
+                        target = pid
+                        break
+                if target is None and self.game_pid in self.runner.loaded:
+                    target = self.game_pid
+                if target is not None:
+                    break
+                time.sleep(0.3)
+            if target is None:
+                self.log("[eval] no injected process to evaluate against")
+                return
+            self.log(f"[eval] target pid={target}, delaying {self.args.eval_delay}s")
+            end = time.time() + self.args.eval_delay
+            while time.time() < end and not self.stop.is_set():
+                time.sleep(0.1)
+            try:
+                queue_evals(self.runner, self.sink, target)
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"[eval] batch failed: {exc!r}")
+                traceback.print_exc()
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        return thread
 
 
 def start_key_schedule(runner, spec: str, t0: float) -> threading.Thread | None:
@@ -933,7 +1155,10 @@ class Runner:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--exe", default=str(DEFAULT_EXE))
+    ap.add_argument("--game-dir", default=None,
+                    help="directory holding the game's exe (default: cwd, or the exe's parent)")
+    ap.add_argument("--exe", default=None,
+                    help="entry exe: a name/path inside --game-dir, or an absolute path")
     ap.add_argument("--cwd", default=None)
     ap.add_argument("--attach", default=None, help="attach to a running pid/name instead of spawning")
     ap.add_argument("--script", action="append", default=[], help="JS file(s) to load, in order")
@@ -954,6 +1179,12 @@ def main() -> int:
                     help="post = WM_LBUTTONDOWN messages; input = real mouse events (activates the window)")
     ap.add_argument("--eval", action="append", default=[], help="TJS expression to evaluate on the main thread")
     ap.add_argument("--eval-delay", type=float, default=8.0, help="seconds to wait before evaluating")
+    # evalList 是"一次性、早执行"批次（默认 7s），对"场景要 200s 才到"的探针太早。
+    # --eval-late 走独立批次与独立定时器，由消息泵线程执行。
+    ap.add_argument("--eval-late", action="append", default=[],
+                    help="TJS expression evaluated later (evalLateList), separate from --eval")
+    ap.add_argument("--eval-late-delay", type=float, default=0.0,
+                    help="seconds before the --eval-late batch runs (0 = disabled)")
     ap.add_argument("--eval-mode", default="expr", choices=["expr", "script", "wrapped", "safe"])
     ap.add_argument("--eval-max-len", type=int, default=2000, help="reject longer expressions")
     ap.add_argument("--gdi", action="store_true",
@@ -979,20 +1210,35 @@ def main() -> int:
     if args.eval and not cfg.get("evalList"):
         cfg["evalList"] = list(args.eval)
         cfg["evalDelayMs"] = int(args.eval_delay * 1000)
+    if args.eval_late:
+        cfg["evalLateList"] = list(args.eval_late)
+        cfg["evalLateDelayMs"] = int(max(0.0, args.eval_late_delay) * 1000)
     args.cfg = cfg
 
-    exe = Path(args.exe).resolve()
-    if not exe.is_file():
-        sys.exit(f"exe not found: {exe}")
+    # Resolve the game from --game-dir/--exe; no title is baked in any more.
+    if args.game_dir:
+        game_dir = Path(args.game_dir)
+    elif args.cwd:
+        game_dir = Path(args.cwd)
+    else:
+        game_dir = Path.cwd()
+    try:
+        exe = resolve_target(game_dir, args.exe)
+    except TargetError as exc:
+        sys.exit(str(exc))
+    # The leftover-instance guard and the no-injection spawn path both need the
+    # image name; derive it from the exe we actually resolved.
+    global GAME_EXE_NAME
+    GAME_EXE_NAME = exe.name
     cwd = Path(args.cwd).resolve() if args.cwd else exe.parent
-
-    # A leftover instance makes the game pop a modal dialog instead of creating
-    # its main window, so every capture would be empty. Fail loudly instead.
-    leftovers = running_instances(GAME_EXE_NAME)
-    if leftovers and not args.attach:
-        sys.exit(f"game already running (pid {leftovers}); kill it before a capture run")
+    # GdiCapture and the summary both read these back off args.
+    args.exe = str(exe)
+    args.cwd = str(cwd)
+    args.game_dir = str(game_dir)
 
     if args.gdi:
+        if args.eval and not args.script:
+            ap.error("--eval under --gdi needs --script (the eval bridge lives in the agent)")
         if args.snapshot:
             restore_savedata(cwd, Path(args.snapshot).resolve())
         cap = GdiCapture(args)
@@ -1001,6 +1247,12 @@ def main() -> int:
             return cap.run()
         finally:
             cap.stop.set()
+
+    # A leftover instance makes the game pop a modal dialog instead of creating
+    # its main window, so every capture would be empty. Fail loudly instead.
+    leftovers = running_instances(GAME_EXE_NAME)
+    if leftovers and not args.attach:
+        sys.exit(f"game already running (pid {leftovers}); kill it before a capture run")
 
     scripts = []
     for s in args.script:
@@ -1061,43 +1313,7 @@ def main() -> int:
         if target_pid is None:
             runner.log("[eval] no gated child yet")
         else:
-            script = runner.loaded[target_pid][-1]
-            exports = script.exports_sync
-            # Queue every expression in one go: the bridge drains the whole
-            # queue inside a single message-pump entry, which is the only mode
-            # that has proven safe (per-job round trips deadlock after the first).
-            queued = []
-            for i, expr in enumerate(args.eval):
-                jid = f"e{i}"
-                if len(expr) > args.eval_max_len:
-                    sink.write({"t": "eval", "expr": expr, "pid": target_pid, "mode": args.eval_mode,
-                                "result": {"error": f"expression too long ({len(expr)} > {args.eval_max_len})"}})
-                    continue
-                if args.eval_mode == "script":
-                    exports.evalstore(jid, expr)
-                elif args.eval_mode == "wrapped":
-                    exports.evalwrapped(jid, expr)
-                elif args.eval_mode == "safe":
-                    exports.evalsafe(jid, expr)
-                else:
-                    exports.evalexpr(jid, expr)
-                queued.append((jid, expr))
-
-            pending = dict(queued)
-            deadline_poll = time.time() + max(15.0, 3.0 * len(queued))
-            while pending and time.time() < deadline_poll:
-                for jid in list(pending):
-                    got = script.exports_sync.result(jid)
-                    if got is not None:
-                        expr = pending.pop(jid)
-                        runner.log(f"[eval] {expr!r} -> {got}")
-                        sink.write({"t": "eval", "expr": expr, "result": got, "pid": target_pid, "mode": args.eval_mode})
-                if pending:
-                    time.sleep(0.1)
-            for jid, expr in pending.items():
-                runner.log(f"[eval] {expr!r} -> TIMEOUT")
-                sink.write({"t": "eval", "expr": expr, "pid": target_pid, "mode": args.eval_mode,
-                            "result": {"error": "timeout"}})
+            queue_evals(runner, sink, target_pid)
     deadline = time.time() + args.duration
     start_key_schedule(runner, args.keys, time.time())
     start_click_schedule(runner, args.clicks, time.time())

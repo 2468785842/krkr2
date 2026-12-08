@@ -7,7 +7,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const entryDir = join(here, 'src');
 
 const entries = readdirSync(entryDir)
-  .filter((f) => /^(m\d|eval|probe).*\.ts$/.test(f))
+  .filter((f) => /^(m\d|eval|probe|r\d).*\.ts$/.test(f))
   .map((f) => join(entryDir, f));
 
 await build({

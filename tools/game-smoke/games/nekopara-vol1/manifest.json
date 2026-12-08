@@ -1,0 +1,10 @@
+{
+  "id": "nekopara-vol1",
+  "title": "ネコぱら Vol.1 ソレイユ開店しました！",
+  "engine": "KAG EX 3.27 (KAGEnvPlayer)",
+  "resolution": [1280, 720],
+  "game_dir": "NEKOPARA-Vol.1",
+  "archives": [],
+  "verified_on": "2026-12-08",
+  "note": "解包目录运行（顶层没有 *.xp3），所以 archives 留空：没有可校验的归档，run_game.py 用整树链接建副本并打印文件数。剧本是编译过的 scn/*.ks.scn（PSB 容器，走 psbfile），Emote 立绘是 emote/ 下的 .psb + emoteplayer.dll，两者的 PSB 都被加密：不调用 Motion.ResourceManager.setEmotePSBDecryptSeed(742877301) 时 emote PSB 报 'PSB array count width exceeds 32 bits'，立绘层仍建立但为空。见 README。"
+}

@@ -1,0 +1,25 @@
+{
+  "id": "nekopara-vol1",
+  "seed": 0,
+  "steps": [
+    { "action": "step", "frames": 240 },
+    { "action": "text" },
+    { "action": "screenshot", "name": "title" },
+    { "action": "checkpoint", "name": "title-band", "region": [0.0, 0.30, 0.55, 0.30], "hash": "32438acc834fb58ea15e8cc3d8893ee182c9d6f2c2cf594ac52a412c00559ba4" },
+    { "action": "eval", "script": "(function(){ Motion.ResourceManager.setEmotePSBDecryptSeed(742877301); return 1; })()" },
+    { "action": "eval", "script": "kag.process(\"start.ks\",\"*start\")" },
+    { "action": "step", "frames": 360 },
+    { "action": "click", "x": 640, "y": 620, "times": 150, "frames": 20 },
+    { "action": "step", "frames": 120 },
+    { "action": "wait_layer", "name": "ショコラ", "frames": 600 },
+    { "action": "wait_layer", "name": "バニラ", "frames": 600 },
+    { "action": "text" },
+    { "action": "eval", "script": "typeof global.world_object.player == \"Object\" ? \"player=on\" : \"player=off\"" },
+    { "action": "eval", "script": "(function(){ var p = global.world_object.player; return p.curStorage + \":\" + p.curLine + \" cur=\" + p.cur; })()" },
+    { "action": "eval", "script": "(function(){ var o = global.world_object.envobjects, names = [\"ショコラ\",\"バニラ\"], r = []; for (var i=0;i<names.length;i++) { var ob = o[names[i]]; if (typeof ob != \"Object\") { r.add(names[i] + \"=missing\"); continue; } var t = ob.targetLayer, kids = t.children, vis = 0, visImg = 0; for (var j=0;j<kids.count;j++) { var k = kids[j]; if (k.visible) { vis++; if (k.hasImage) visImg++; } } r.add(names[i] + \"=vis\" + t.visible + \",kids\" + kids.count + \",visKids\" + vis + \",visImg\" + visImg); } return r.join(\",\"); })()" },
+    { "action": "screenshot", "name": "characters" },
+    { "action": "checkpoint", "name": "char-scene-background", "region": [0.01, 0.06, 0.10, 0.30], "hash": "5cace2afab360b9c1fe088b6b1c1d1222d3cfbd2b606ed3f835b125b73dafd2f" },
+    { "action": "checkpoint", "name": "characters-area", "region": [0.10, 0.05, 0.70, 0.62], "hash": null },
+    { "action": "quit" }
+  ]
+}
