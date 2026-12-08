@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 
+#include <SDL3/SDL_gpu.h>
+
 #include "RenderManager.h"
 
 namespace krkr::sdl::gpu {
@@ -24,19 +26,92 @@ namespace krkr::sdl::gpu {
     enum class BlendMode { None, Alpha, Add, AddAlpha, Darken, Lighten };
 
     // 需要读取目标像素的混合，由双采样着色器实现。
+    //
+    // 名字与 cpp/core/visual/RenderManager.cpp 里真实注册的渲染方法名一一对应：
+    // 同一个方法实例同时承担"opa==255 走不带 _o 的函数"和"opa<255 走 _o 函数"
+    // 两条路径，因此调用方必须把 opacity 一起传进来（默认 255）。
     enum class DstBlendOp {
-        Screen,
-        Multiply,
-        PsAdd,
-        PsMul,
-        PsScreen,
-        PsLighten,
-        PsDarken,
-        PsDiff,
-        PsSoftLight,
-        PsColorDodge,
-        PsColorBurn,
-        AlphaD
+        Screen, // ScreenBlend
+        MulBlend, // MulBlend（软件侧 alpha 位一并清零）
+        MulBlendHda, // MulBlend_HDA（保目标 alpha）
+        SubBlend, // SubBlend（线性减淡，保目标 alpha）
+        ColorDodgeBlend, // ColorDodgeBlend
+        PsAlpha, // PsAlphaBlend
+        PsAdd, // PsAddBlend
+        PsSub, // PsSubBlend
+        PsMul, // PsMulBlend
+        PsScreen, // PsScreenBlend
+        PsLighten, // PsLightenBlend
+        PsDarken, // PsDarkenBlend
+        PsDiff, // PsDiffBlend
+        PsSoftLight, // PsSoftLightBlend
+        PsColorDodge, // PsColorDodgeBlend
+        PsColorBurn, // PsColorBurnBlend
+        PsOverlay, // PsOverlayBlend
+        PsHardLight, // PsHardLightBlend
+        PsColorDodge5, // PsColorDodge5Blend
+        PsDiff5, // PsDiff5Blend
+        PsExclusion, // PsExclusionBlend
+        CopyOpaque, // CopyOpaqueImage（RGB 来自源，alpha 置 255）
+        CopyMask, // CopyMask（只取源的 alpha）
+        // 目标 alpha 修正类：sopa = 255*bt/(at+bt-at*bt)，并改写目标 alpha，
+        // 固定管线表达不了，全部在着色器里算完直接覆写。
+        ConstAlphaBlendD, // ConstAlphaBlend_d
+        ConstAlphaBlendA, // ConstAlphaBlend_a（预乘 alpha 空间）
+        ConstAlphaBlendSd, // ConstAlphaBlend_SD（src→dst 插值，丢 alpha）
+        ConstAlphaBlendSdA, // ConstAlphaBlend_SD_a（四通道插值）
+        ConstAlphaBlendSdD, // ConstAlphaBlend_SD_d（sopa 表 + alpha 插值）
+        AlphaBlendSd, // AlphaBlend_SD（dst→src 插值，丢 alpha）
+        AlphaBlendA, // AlphaBlend_a / PerspectiveAlphaBlend_a
+        AdditiveAlphaBlendA, // AdditiveAlphaBlend_a
+        // 纯色目标 alpha 修正（不采样源纹理，颜色由调用方传入）。
+        ConstColorAlphaBlend, // ConstColorAlphaBlend
+        ConstColorAlphaBlendD, // ConstColorAlphaBlend_d
+        ConstColorAlphaBlendA, // ConstColorAlphaBlend_a（预乘空间）
+        // 普通 alpha 混合的透明度变体：opa<255 才走这里（opa==255 仍用
+        // CopyRect 的固定管线，保留局部矩形加速）。
+        AlphaBlend, // AlphaBlend（软件 hda_translucent_op<alpha_blend_func>）
+        AdditiveAlphaBlend, // AdditiveAlphaBlend（premulalpha_blend_HDA_o）
+        AlphaBlendD, // AlphaBlend_d（sopa 表 + 更新目标 alpha，单趟）
+        // 下面三个只在 opacity < 255 时使用：软件侧会换成 *_blend_func(d,s,a)
+        // （先把结果按 opa 从目标插值过去），固定管线的 ADD/MIN/MAX 表达不了。
+        AddBlendOpa,
+        DarkenBlendOpa,
+        LightenBlendOpa,
+        // bmCopy 带不透明度（opa<255）时软件选 const_alpha_blend_functor：
+        // 逐通道（含 alpha）从目标向源插值 d + ((s-d)*opa>>8)。
+        ConstAlphaBlend
+    };
+
+    // 双采样混合的绘制区域：目标矩形 (x,y,w,h)（w/h 为 0 表示整张）与源矩形
+    // 原点 (srcX,srcY)。源与目标可以不同尺寸，尺寸比由着色器按 textureSize 算。
+    struct BlendRegion {
+        int x = 0;
+        int y = 0;
+        int w = 0;
+        int h = 0;
+        int srcX = 0;
+        int srcY = 0;
+    };
+
+    // 把引擎的（可能倒置的）源矩形与目标矩形规整成 BlendRegion。
+    //
+    // 引擎用"倒置的 tTVPRect（right<left / bottom<top）"表示翻转。双采样混合
+    // 着色器按 gl_FragCoord 与矩形原点算 UV，没有负方向步进，因此**翻转一律
+    // 不接管**（返回 false，由调用方回退软件），绝不能画错；缩放（源尺寸≠目标
+    // 尺寸）同理。tTVPRect 的 right/bottom 是开区间。
+    bool MakeBlendRegion(const tTVPRect &rctar, const tTVPRect &rcsrc,
+                         BlendRegion &region);
+
+
+    // 8bit 覆盖率（Gray）源纹理的合成算子，对应引擎的 ApplyColorMap 族与
+    // RemoveOpacity（文字路径 LayerBitmapImpl::InternalBlendText）。
+    enum class ColorMapOp {
+        ApplyColorMap, // ApplyColorMap（HDA：保目标 alpha）
+        ApplyColorMapD, // ApplyColorMap_d（用目标 alpha 查 sopa 表并改写
+                        // alpha）
+        ApplyColorMapA, // ApplyColorMap_a（加算 alpha 空间）
+        RemoveOpacity // RemoveOpacity（按覆盖率削减目标 alpha）
     };
 
     class Device;
@@ -47,16 +122,21 @@ namespace krkr::sdl::gpu {
     // 同步只发生在「CPU 改过」或「需要上 GPU 绘制」时。
     class Texture final : public iTVPTexture2D {
     public:
+        // format 目前支持 RGBA（4 字节/像素）与 Gray（1
+        // 字节/像素，文字覆盖率）。
         Texture(Device &device, int width, int height, const void *pixels,
-                int pitch, bool opaque);
+                int pitch, bool opaque,
+                TVPTextureFormat::e format = TVPTextureFormat::RGBA);
         ~Texture() override;
 
         [[nodiscard]] TVPTextureFormat::e GetFormat() const override {
-            return TVPTextureFormat::RGBA;
+            return Format;
         }
         const void *GetScanLineForRead(tjs_uint l) override;
         void *GetScanLineForWrite(tjs_uint l) override;
-        [[nodiscard]] tjs_int GetPitch() const override { return Width * 4; }
+        [[nodiscard]] tjs_int GetPitch() const override {
+            return Width * BytesPerPixel();
+        }
         void Update(const void *pixel, TVPTextureFormat::e format, int pitch,
                     const tTVPRect &rc) override;
         uint32_t GetPoint(int x, int y) override;
@@ -77,8 +157,18 @@ namespace krkr::sdl::gpu {
             CpuValid = false;
         }
         void *GpuHandle() const { return GpuTexture; }
+        // 真正发生过的整张上传次数（单测用来断言"回读不再触发上传"）。
+        [[nodiscard]] int UploadCount() const { return Uploads; }
 
     private:
+        [[nodiscard]] int BytesPerPixel() const {
+            return Format == TVPTextureFormat::Gray ? 1 : 4;
+        }
+        [[nodiscard]] SDL_GPUTextureFormat GpuFormat() const {
+            return Format == TVPTextureFormat::Gray
+                ? SDL_GPU_TEXTUREFORMAT_R8_UNORM
+                : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        }
         void MarkCpuModified() {
             GpuValid = false;
             CpuValid = true;
@@ -87,10 +177,12 @@ namespace krkr::sdl::gpu {
         Device *Owner;
         std::vector<uint8_t> Pixels;
         bool Opaque;
+        TVPTextureFormat::e Format;
         void *GpuTexture = nullptr;
         void *UploadBuffer = nullptr;
         bool GpuValid = false;
         bool CpuValid = true;
+        int Uploads = 0;
     };
 
     // 双驻留纹理：软件纹理保持权威，GPU 副本按需生成。
@@ -112,7 +204,7 @@ namespace krkr::sdl::gpu {
         }
         void *GetScanLineForWrite(tjs_uint l) override {
             EnsureCpu();
-            GpuDirty = false;
+            MarkCpuModified();
             return Software->GetScanLineForWrite(l);
         }
         [[nodiscard]] tjs_int GetPitch() const override {
@@ -121,7 +213,7 @@ namespace krkr::sdl::gpu {
         void Update(const void *pixel, TVPTextureFormat::e format, int pitch,
                     const tTVPRect &rc) override {
             EnsureCpu();
-            GpuDirty = false;
+            MarkCpuModified();
             Software->Update(pixel, format, pitch, rc);
         }
         uint32_t GetPoint(int x, int y) override {
@@ -130,7 +222,7 @@ namespace krkr::sdl::gpu {
         }
         void SetPoint(int x, int y, uint32_t clr) override {
             EnsureCpu();
-            GpuDirty = false;
+            MarkCpuModified();
             Software->SetPoint(x, y, clr);
         }
         bool IsStatic() override { return Software->IsStatic(); }
@@ -152,26 +244,54 @@ namespace krkr::sdl::gpu {
             return Software->GetInternalHeight();
         }
 
-        // 从软件副本上传到 GPU。仅支持 RGBA；其他格式返回 false，调用方
-        // 应当退回软件路径。
+        // 从软件副本上传到 GPU。支持 RGBA 与 Gray（R8）；其他格式返回 false，
+        // 调用方应当退回软件路径。
         bool EnsureGpu();
         // 只分配 GPU 纹理（不上传镜像），用于 GPU 侧拷贝的目标。
         bool EnsureGpuAllocated();
         // 把 GPU 内容回写到软件副本，之后 CPU 侧读到的是绘制结果。
+        // 只把 CpuValid 置真，不动 GpuValid：回读一次不会再触发下一次整层上传。
         bool SyncToSoftware();
         // GPU 内容已被绘制修改，软件副本失效。
-        void MarkGpuModified() { GpuDirty = true; }
+        void MarkGpuModified() {
+            GpuValid = true;
+            CpuValid = false;
+        }
         [[nodiscard]] Texture *Gpu() const { return GpuTexture.get(); }
 
     private:
         // GPU 绘制后不立即回读：第一次真正访问 CPU 像素时才下载整张纹理。
         void EnsureCpu();
+        void MarkCpuModified() {
+            CpuValid = true;
+            GpuValid = false;
+        }
 
         Device *Owner;
         iTVPTexture2D *Software;
         std::unique_ptr<Texture> GpuTexture;
-        bool GpuDirty = false;
+        // 两个独立状态：GpuValid = GPU 副本是最新的（不需要上传）；
+        // CpuValid = 软件副本是最新的（不需要回读）。
+        bool GpuValid = false;
+        bool CpuValid = true;
     };
+
+    // 呈现目标。swapchain 的纹理格式随平台而异（Metal 上 SDR 是 B8G8R8A8），
+    // 图形管线必须按目标的真实格式创建，否则 Metal 拒绝把绘制提交到该目标。
+    struct PresentTarget {
+        void *texture = nullptr; // SDL_GPUTexture*，可以是 swapchain 纹理
+        unsigned format = 0; // SDL_GPUTextureFormat
+    };
+
+    // 目标上的一块矩形（像素，左上原点）。dst 是缩放后的绘制区域，clip 是
+    // 允许绘制到的范围（引擎图层在窗口里的区域）。
+    struct PresentRect {
+        int x = 0, y = 0, w = 0, h = 0;
+    };
+
+    // 采样方式。引擎画面用最近邻（与 SDL_Renderer 路径显式设置的 NEAREST
+    // 一致），视频叠加层用线性（SDL 纹理默认的缩放方式）。
+    enum class PresentFilter { Nearest, Linear };
 
     class Device {
     public:
@@ -215,13 +335,27 @@ namespace krkr::sdl::gpu {
         // blend 为 true 时按源 alpha 做普通混合（对应 TVPAlphaBlend）；
         // 此时 writeAlpha 通常为 false，因为软件实现不改目标 alpha。
         // 同时采样源与目标的混合：先把 dst 拷到临时纹理，再在着色器里
-        // 逐像素组合结果写回 dst。目标 alpha 保持不变（软件侧这几种模式
-        // 也不改 alpha）。
-        bool BlendWithDst(Texture &dst, Texture &src, DstBlendOp op);
+        // 逐像素按软件实现（blend_functor_c.h）的整数公式组合结果写回 dst。
+        // opacity 是渲染方法的 "opacity" 参数，软件侧 opa==255 时走不带 _o
+        // 的函数，否则走 _o；这里用同一分支规则，因此必须原样传入。
+        // over 非空时用它代替目标快照充当"目标操作数"（软件侧 SD 系列拿两个
+        // 纹理：textures[0]=src1、textures[1]=dst，输出只由这两个决定，与目标
+        // 纹理原有内容无关）。over 必须与 dst 同尺寸。
+        bool BlendWithDst(Texture &dst, Texture &src, DstBlendOp op,
+                          int opacity = 255, uint32_t color = 0,
+                          Texture *over = nullptr,
+                          const BlendRegion &region = BlendRegion());
+
+        // 纯色目标 alpha 修正：只在 dst 的 (x,y,w,h) 矩形内做双采样运算，
+        // 不采样源纹理（ConstColorAlphaBlend 系列）。
+        bool FillWithDstBlend(Texture &dst, int x, int y, int w, int h,
+                              DstBlendOp op, uint32_t color, int opacity);
 
         // AlphaBlend_d：按目标 alpha 修正混合强度，并写回新的目标 alpha。
-        // RGB 与 alpha 的混合因子不同，因此内部做两趟绘制。
-        bool BlendAlphaD(Texture &dst, Texture &src);
+        // 软件侧是单趟（sopa 表 + alpha 表），opacity 先按 (srcA*opa)>>8 乘进
+        // 源 alpha；这里同样一趟整数运算写完。
+        bool BlendAlphaD(Texture &dst, Texture &src, int opacity = 255,
+                         const BlendRegion &region = BlendRegion());
 
         // 把源纹理缩放到目标纹理的一个矩形并提交。自行提交并等待完成，
         // pipeline/sampler 不能在命令缓冲执行前释放。targetTexture 是
@@ -229,12 +363,46 @@ namespace krkr::sdl::gpu {
         bool PresentScaled(Texture &src, void *targetTexture, int dstX,
                            int dstY, int dstW, int dstH);
 
-        // 宿主呈现用：把已上传的裸纹理句柄画进目标，使用缓存的 pipeline 与
-        // sampler，因此可以在调用方的命令缓冲里直接使用（swapchain 必须先
-        // acquire 再提交）。资源在 Reset() 时释放。
+        // 宿主呈现用：把已上传的裸纹理句柄画进目标，使用按目标格式缓存的
+        // pipeline 与 sampler，因此可以在调用方的命令缓冲里直接使用（swapchain
+        // 必须先 acquire 再提交）。dst 为目标矩形，clip 为允许绘制到的范围；
+        // blend 为真时按源 alpha 混合（虚拟光标这类带透明边缘的叠加层）。
+        // 资源随 Device 存活，Reset() 等 GPU 空闲后才释放。
+        bool PresentInto(void *commandBuffer, void *sourceTexture,
+                         const PresentTarget &target, const PresentRect &dst,
+                         const PresentRect &clip,
+                         PresentFilter filter = PresentFilter::Nearest,
+                         bool blend = false);
+
+        // 等价于 PresentInto(..., RGBA8, dst = clip, 不混合)：离屏 RGBA8 目标
+        // （截帧）的快捷入口。
         bool PresentHandleInto(void *commandBuffer, void *sourceTexture,
                                void *targetTexture, int dstX, int dstY,
                                int dstW, int dstH);
+
+        // 用 8bit 覆盖率纹理（mask）在 dst 的矩形内做文字合成。color 是
+        // ApplyColorMap 族的颜色（0xAARRGGBB），opacity 是方法参数。
+        // 两张 256x256 定点表由 Device 常驻上传成 R8 纹理，着色器只查表不重算。
+        bool ColorMap(Texture &dst, Texture &mask, ColorMapOp op,
+                      uint32_t color, int opacity, const BlendRegion &region);
+
+        // 两张 256x256 定点表按需常驻上传（R8）。混合与文字两条路径都要采样，
+        // 失败返回 false（调用方回退软件，不能静默用错表）。
+        bool EnsureLookupTables();
+
+        // 供混合路径内部使用的快照暂存纹理：按尺寸只增不减地复用，避免每次
+        // 双采样绘制都新建一张（整层时约 3.7MB）。池跟着 Device 走，设备销毁时
+        // 由 SDL_DestroyGPUDevice 一并回收（Texture 析构看到 Handle()
+        // 为空即跳过）。
+        Texture *SnapshotScratch(int w, int h);
+        // 快照池是否还持有纹理。Reset() 之后必须为 false——旧的设备纹理不能
+        // 留到下一次 Create()，否则会拿悬垂句柄去拷贝（见 R2）。
+        bool HasSnapshotScratch() const { return snapshotScratch != nullptr; }
+
+        // 常驻查表纹理（256x256 R8，来自 tvpgl.cpp 的 TVPOpacityOnOpacityTable
+        // / TVPNegativeMulTable）。单测要逐值比对，所以给只读访问。
+        const Texture *OpacityOnOpacityTable();
+        const Texture *NegativeMulTable();
 
         // 用指定 RGBA8 颜色填充目标矩形。
         //   writeAlpha=false 保留目标 alpha（FillColor）
@@ -242,6 +410,10 @@ namespace krkr::sdl::gpu {
         //   颜色通道取自 rgba，alpha 取自 blendAlpha。
         bool FillRect(Texture &dst, int x, int y, int w, int h, uint32_t rgba,
                       bool writeAlpha = true, int blendAlpha = 0);
+
+        // 只把矩形内的目标 alpha 写成 alpha、RGB 保持不变。对应 bmCopy 里的
+        // FillMask（软件实现是 dest = (dest & 0x00ffffff) | (value << 24)）。
+        bool FillAlphaRect(Texture &dst, int x, int y, int w, int h, int alpha);
 
         bool CopyRect(Texture &dst, Texture &src, int sx, int sy, int sw,
                       int sh, int dx, int dy, int dw, int dh, bool writeAlpha,
@@ -251,11 +423,41 @@ namespace krkr::sdl::gpu {
         void *Handle() const { return device; }
 
     private:
-        bool EnsurePresentResources();
+        // 按 (目标格式, 是否混合) 缓存呈现管线；sampler 共用。
+        struct PresentPipeline {
+            unsigned format;
+            bool blend;
+            void *pipeline;
+        };
+
+        bool EnsurePresentResources(unsigned format, bool blend);
 
         void *device = nullptr;
-        void *presentPipeline = nullptr;
-        void *presentSampler = nullptr;
+        void *presentSampler = nullptr; // 最近邻
+        void *presentLinearSampler = nullptr;
+        std::vector<PresentPipeline> presentPipelines;
+        // 常驻查表纹理：TVPOpacityOnOpacityTable / TVPNegativeMulTable。
+        std::unique_ptr<Texture> opacityOnOpacityTable;
+        std::unique_ptr<Texture> negativeMulTable;
+        // 混合路径的目标快照暂存纹理（复用，见 SnapshotScratch()）。
+        std::unique_ptr<Texture> snapshotScratch;
+        int snapshotScratchWidth = 0;
+        int snapshotScratchHeight = 0;
         std::string lastError;
     };
+
+    // 进程内唯一的 SDL_GPUDevice。引擎合成（renderer=hardware）与窗口呈现必须
+    // 共用它：SDL 不允许把 A 设备的纹理采样进 B 设备的命令缓冲，而这种跨设备
+    // 采样在 macOS 上恰好是 renderer=hardware 的默认呈现路径。
+    //
+    // 所有权：Device 对象由本模块持有、生命周期覆盖整个进程（纹理与窗口可能
+    // 持着 Device*，不能随静态析构提前失效）；SDL 句柄由 ResetSharedDevice()
+    // 在所有窗口与纹理都释放之后显式销毁。调用方只借指针，不得自己 Reset。
+    Device *AcquireSharedDevice();
+    // 已创建过的共享 SDL_GPUDevice 个数（0 或 1），验收自证用。
+    int SharedDeviceCreateCount();
+    // 共享设备创建失败的原因（AcquireSharedDevice 返回 nullptr 时可用）。
+    std::string SharedDeviceLastError();
+    // 释放共享设备的 SDL 句柄：内部先等 GPU 空闲。
+    void ResetSharedDevice();
 } // namespace krkr::sdl::gpu
