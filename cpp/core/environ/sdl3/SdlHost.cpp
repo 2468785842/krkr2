@@ -1,5 +1,6 @@
 #include "SdlHost.h"
 #include "SdlGamepads.h"
+#include "SdlGpu.h"
 #include "NativeDialogs.h"
 #include "resources/LocalAssetReader.h"
 
@@ -353,6 +354,13 @@ namespace krkr::sdl {
             Gamepads &gamepads;
             WindowPtr window{ nullptr, SDL_DestroyWindow };
             RendererPtr renderer{ nullptr, SDL_DestroyRenderer };
+            // GPU 呈现模式：窗口由 SDL_GPU 独占，此时 renderer 为空。
+            bool gpuMode = false;
+            krkr::sdl::gpu::Device gpuDevice;
+            void *gpuSourceTexture = nullptr;
+            unsigned gpuSourceWidth = 0;
+            unsigned gpuSourceHeight = 0;
+            render::TextureLease gpuSourceLease;
             TexturePtr texture{ nullptr, SDL_DestroyTexture };
             std::vector<std::shared_ptr<VideoTrack>> videos;
             std::vector<ttstr> droppedFiles;
@@ -425,17 +433,37 @@ namespace krkr::sdl {
                     driver = "opengles2,opengl";
                 else if(android)
                     driver = "opengles2";
-                renderer.reset(SDL_CreateRenderer(window.get(), driver));
-                check(renderer != nullptr);
+                // KRKR2_GPU_PRESENT=1 时改用 SDL_GPU 直接呈现：同一个窗口
+                // 不能同时挂 SDL_Renderer 与 GPU swapchain，二选一。
+                if(std::getenv("KRKR2_GPU_PRESENT")) {
+                    if(gpuDevice.Create() &&
+                       SDL_ClaimWindowForGPUDevice(
+                           static_cast<SDL_GPUDevice *>(gpuDevice.Handle()),
+                           window.get())) {
+                        gpuMode = true;
+                        G_CoreLog.info("SDL3 video={}, presenter=sdlgpu({})",
+                                       SDL_GetCurrentVideoDriver(),
+                                       gpuDevice.DriverName());
+                    } else {
+                        G_CoreLog.warn("sdlgpu present unavailable: {}",
+                                       gpuDevice.LastError());
+                        gpuDevice.Reset();
+                    }
+                }
+                if(!gpuMode) {
+                    renderer.reset(SDL_CreateRenderer(window.get(), driver));
+                    check(renderer != nullptr);
+                }
                 SetPaintBoxSize(layerWidth, layerHeight);
 #ifdef __ANDROID__
                 SetUseMouseKey(
                     IndividualConfigManager::GetInstance()->GetValue<bool>(
                         "virtual_mouse", false));
 #endif
-                G_CoreLog.info("SDL3 video={}, renderer={}",
-                               SDL_GetCurrentVideoDriver(),
-                               SDL_GetRendererName(renderer.get()));
+                if(!gpuMode)
+                    G_CoreLog.info("SDL3 video={}, renderer={}",
+                                   SDL_GetCurrentVideoDriver(),
+                                   SDL_GetRendererName(renderer.get()));
             }
 
             bool Live() const { return native != nullptr; }
@@ -706,6 +734,23 @@ namespace krkr::sdl {
                 if(!source)
                     return;
                 const auto presentation = source->GetPresentationFrame();
+                if(const auto *gpuFrame =
+                       std::get_if<render::SdlGpuFrame>(&presentation)) {
+                    if(!gpuMode || !gpuFrame->texture)
+                        return;
+                    // 源纹理归引擎所有，这里只持租约；呈现时直接用它的句柄。
+                    gpuSourceLease.Reset(*source);
+                    gpuSourceTexture = gpuFrame->texture;
+                    gpuSourceWidth = gpuFrame->width;
+                    gpuSourceHeight = gpuFrame->height;
+                    texture.reset();
+                    textureWidth = 0;
+                    textureHeight = 0;
+                    dirty = true;
+                    return;
+                }
+                gpuSourceLease.Reset();
+                gpuSourceTexture = nullptr;
                 const auto *frame =
                     std::get_if<render::RGBAFrame>(&presentation);
                 if(!frame)
@@ -993,6 +1038,10 @@ namespace krkr::sdl {
 #endif
                 if(!Live() || !visible || minimized || !dirty)
                     return;
+                if(gpuMode) {
+                    PresentGpu(swap);
+                    return;
+                }
                 check(SDL_SetRenderDrawColor(renderer.get(), 0, 0, 0, 255));
                 check(SDL_RenderClear(renderer.get()));
                 if(texture) {
@@ -1055,11 +1104,149 @@ namespace krkr::sdl {
                 dirty = std::exchange(drawableCommitPending, false);
             }
 
+            // 与 SDL_LOGICAL_PRESENTATION_LETTERBOX 一致的等比居中矩形。
+            SDL_Rect Letterbox(int ww, int wh) const {
+                const float scale =
+                    std::min(static_cast<float>(ww) / layerWidth,
+                             static_cast<float>(wh) / layerHeight);
+                const int w = std::max(1, static_cast<int>(layerWidth * scale));
+                const int h =
+                    std::max(1, static_cast<int>(layerHeight * scale));
+                return SDL_Rect{ (ww - w) / 2, (wh - h) / 2, w, h };
+            }
+
+            // GPU 模式的截帧：swapchain 纹理不能采样，所以把源纹理重绘到
+            // 一张离屏目标再下载。这样窗口路径也能拿到与呈现同一份绘制的像素。
+            bool CaptureGpu(const std::string &path) {
+                auto *dev = static_cast<SDL_GPUDevice *>(gpuDevice.Handle());
+                if(!dev || !gpuSourceTexture)
+                    return false;
+                int ww = 0, wh = 0;
+                SDL_GetWindowSizeInPixels(window.get(), &ww, &wh);
+                if(ww <= 0 || wh <= 0)
+                    return false;
+                SDL_GPUTextureCreateInfo ti{};
+                ti.type = SDL_GPU_TEXTURETYPE_2D;
+                ti.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+                ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+                ti.width = static_cast<Uint32>(ww);
+                ti.height = static_cast<Uint32>(wh);
+                ti.layer_count_or_depth = 1;
+                ti.num_levels = 1;
+                ti.sample_count = SDL_GPU_SAMPLECOUNT_1;
+                SDL_GPUTexture *target = SDL_CreateGPUTexture(dev, &ti);
+                if(!target)
+                    return false;
+                SDL_GPUTransferBufferCreateInfo bi{};
+                bi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+                bi.size =
+                    static_cast<Uint32>(ww) * static_cast<Uint32>(wh) * 4u;
+                SDL_GPUTransferBuffer *rb =
+                    SDL_CreateGPUTransferBuffer(dev, &bi);
+                if(!rb) {
+                    SDL_ReleaseGPUTexture(dev, target);
+                    return false;
+                }
+                SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+                if(!cmd) {
+                    SDL_ReleaseGPUTransferBuffer(dev, rb);
+                    SDL_ReleaseGPUTexture(dev, target);
+                    return false;
+                }
+                SDL_GPUColorTargetInfo clearInfo{};
+                clearInfo.texture = target;
+                clearInfo.load_op = SDL_GPU_LOADOP_CLEAR;
+                clearInfo.store_op = SDL_GPU_STOREOP_STORE;
+                clearInfo.clear_color = SDL_FColor{ 0.0f, 0.0f, 0.0f, 1.0f };
+                SDL_GPURenderPass *rp =
+                    SDL_BeginGPURenderPass(cmd, &clearInfo, 1, nullptr);
+                SDL_EndGPURenderPass(rp);
+                const auto box = Letterbox(ww, wh);
+                gpuDevice.PresentHandleInto(cmd, gpuSourceTexture, target,
+                                            box.x, box.y, box.w, box.h);
+                SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+                SDL_GPUTextureRegion region{};
+                region.texture = target;
+                region.w = static_cast<Uint32>(ww);
+                region.h = static_cast<Uint32>(wh);
+                region.d = 1;
+                SDL_GPUTextureTransferInfo down{};
+                down.transfer_buffer = rb;
+                down.pixels_per_row = static_cast<Uint32>(ww);
+                down.rows_per_layer = static_cast<Uint32>(wh);
+                SDL_DownloadFromGPUTexture(cp, &region, &down);
+                SDL_EndGPUCopyPass(cp);
+                SDL_GPUFence *fence =
+                    SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+                bool saved = false;
+                if(fence) {
+                    SDL_WaitForGPUFences(dev, true, &fence, 1);
+                    SDL_ReleaseGPUFence(dev, fence);
+                    void *mapped = SDL_MapGPUTransferBuffer(dev, rb, false);
+                    if(mapped) {
+                        std::unique_ptr<SDL_Surface,
+                                        decltype(&SDL_DestroySurface)>
+                            surface(SDL_CreateSurfaceFrom(
+                                        ww, wh, SDL_PIXELFORMAT_RGBA32, mapped,
+                                        ww * 4),
+                                    SDL_DestroySurface);
+                        saved =
+                            surface && SDL_SaveBMP(surface.get(), path.c_str());
+                        SDL_UnmapGPUTransferBuffer(dev, rb);
+                    }
+                }
+                SDL_ReleaseGPUTransferBuffer(dev, rb);
+                SDL_ReleaseGPUTexture(dev, target);
+                return saved;
+            }
+
+            // GPU 呈现：清屏 + 把源纹理缩放到窗口，提交 swapchain。
+            bool PresentGpu(bool swap) {
+                auto *dev = static_cast<SDL_GPUDevice *>(gpuDevice.Handle());
+                if(!dev || !gpuSourceTexture)
+                    return false;
+                SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+                if(!cmd)
+                    return false;
+                SDL_GPUTexture *target = nullptr;
+                if(!SDL_AcquireGPUSwapchainTexture(cmd, window.get(), &target,
+                                                   nullptr, nullptr)) {
+                    SDL_SubmitGPUCommandBuffer(cmd);
+                    return false;
+                }
+                if(target) {
+                    SDL_GPUColorTargetInfo clearInfo{};
+                    clearInfo.texture = target;
+                    clearInfo.load_op = SDL_GPU_LOADOP_CLEAR;
+                    clearInfo.store_op = SDL_GPU_STOREOP_STORE;
+                    clearInfo.clear_color =
+                        SDL_FColor{ 0.0f, 0.0f, 0.0f, 1.0f };
+                    SDL_GPURenderPass *rp =
+                        SDL_BeginGPURenderPass(cmd, &clearInfo, 1, nullptr);
+                    SDL_EndGPURenderPass(rp);
+                    int ww = 0, wh = 0;
+                    SDL_GetWindowSizeInPixels(window.get(), &ww, &wh);
+                    if(ww > 0 && wh > 0) {
+                        const auto box = Letterbox(ww, wh);
+                        gpuDevice.PresentHandleInto(cmd, gpuSourceTexture,
+                                                    target, box.x, box.y, box.w,
+                                                    box.h);
+                    }
+                }
+                if(!SDL_SubmitGPUCommandBuffer(cmd))
+                    return false;
+                (void)swap;
+                dirty = false;
+                return true;
+            }
+
             bool Capture(const std::string &path) {
                 if(!Live())
                     return false;
                 dirty = true;
                 Present(false);
+                if(gpuMode)
+                    return CaptureGpu(path);
                 std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)>
                     surface(SDL_RenderReadPixels(renderer.get(), nullptr),
                             SDL_DestroySurface);
@@ -1237,6 +1424,8 @@ namespace krkr::sdl {
 
         private:
             void UpdatePresentation() {
+                if(gpuMode)
+                    return; // GPU 模式自行计算留边，见 PresentGpu
                 check(SDL_SetRenderLogicalPresentation(
                     renderer.get(), layerWidth, layerHeight,
                     SDL_LOGICAL_PRESENTATION_LETTERBOX));
@@ -1861,6 +2050,24 @@ namespace krkr::sdl {
                 window->TickVideos(now);
                 window->Present();
             }
+            // 验证钩子：KRKR2_CAPTURE=<路径> 时，绘制若干帧后截一帧。
+            {
+                static const char *capturePath = std::getenv("KRKR2_CAPTURE");
+                static int frames = 0;
+                static bool captured = false;
+                if(capturePath && !captured && !snapshot.empty()) {
+                    const int threshold = [] {
+                        const char *v = std::getenv("KRKR2_CAPTURE_FRAMES");
+                        return v ? std::atoi(v) : 30;
+                    }();
+                    if(++frames >= threshold) {
+                        captured = true;
+                        const bool ok = snapshot.front()->Capture(capturePath);
+                        G_CoreLog.info("capture {}: {}", capturePath,
+                                       ok ? "ok" : "failed");
+                    }
+                }
+            }
             windows.erase(std::remove_if(windows.begin(), windows.end(),
                                          [](const auto &window) {
                                              return !window->Live();
@@ -1884,7 +2091,7 @@ namespace krkr::sdl {
 
     int DrawOnce(int interval) {
         static krkr::event::ModalFramePacer pacer;
-        return pacer.DrawIfDue(
+        const int drawn = pacer.DrawIfDue(
             SDL_GetTicks(), interval,
             [] {
                 if(session) {
@@ -1894,6 +2101,26 @@ namespace krkr::sdl {
                 }
             },
             [] {});
+        // 验证钩子：KRKR2_CAPTURE=<路径> 时，窗口绘制若干帧后截一帧并退出，
+        // 用于在没有外部截图工具的环境里核对窗口呈现结果。
+        static const char *capturePath = std::getenv("KRKR2_CAPTURE");
+        static int captureFrames = 0;
+        static bool captured = false;
+        if(capturePath && session && !captured && drawn) {
+            const int threshold = [] {
+                const char *v = std::getenv("KRKR2_CAPTURE_FRAMES");
+                return v ? std::atoi(v) : 30;
+            }();
+            if(++captureFrames >= threshold) {
+                captured = true;
+                const bool ok = session->windows.empty()
+                    ? false
+                    : session->windows.front()->Capture(capturePath);
+                G_CoreLog.info("capture {}: {}", capturePath,
+                               ok ? "ok" : "failed");
+            }
+        }
+        return drawn;
     }
 
     bool Active() { return session != nullptr; }

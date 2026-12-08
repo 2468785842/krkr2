@@ -119,6 +119,11 @@ public:
     virtual bool IsOpaque() = 0;
     // virtual void RefreshBitmap() = 0;
     virtual krkr::render::TextureFrame GetPresentationFrame() = 0;
+    // 强制走软件帧。需要 CPU 像素的消费者（无头宿主做帧哈希、截图）用它，
+    // 免得拿到 GPU 帧后自己再想办法物化。
+    virtual krkr::render::TextureFrame GetSoftwarePresentationFrame() {
+        return GetPresentationFrame();
+    }
     virtual bool GetScale(float &x, float &y) {
         x = 1.f;
         y = 1.f;

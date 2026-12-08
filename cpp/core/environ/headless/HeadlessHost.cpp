@@ -374,7 +374,8 @@ namespace krkr::headless {
         void HeadlessWindow::UpdateDrawBuffer(iTVPTexture2D *source) {
             if(!source)
                 return;
-            auto presentation = source->GetPresentationFrame();
+            // 无头宿主需要 CPU 像素做帧哈希，直接要软件帧（内部按需物化）。
+            auto presentation = source->GetSoftwarePresentationFrame();
             const auto *rgba = std::get_if<render::RGBAFrame>(&presentation);
             if(!rgba)
                 throw std::runtime_error(

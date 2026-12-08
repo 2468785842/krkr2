@@ -135,10 +135,13 @@ namespace krkr::sdl::gpu {
         }
         bool IsStatic() override { return Software->IsStatic(); }
         bool IsOpaque() override { return Software->IsOpaque(); }
-        krkr::render::TextureFrame GetPresentationFrame() override {
+        krkr::render::TextureFrame GetPresentationFrame() override;
+        // 需要 CPU 像素的消费者（无头宿主、截图）用它拿软件帧。
+        krkr::render::TextureFrame GetSoftwarePresentationFrame() override {
             EnsureCpu();
             return Software->GetPresentationFrame();
         }
+        bool GpuPresentationHandle(void *&texture) const;
         bool GetScale(float &x, float &y) override {
             return Software->GetScale(x, y);
         }
@@ -220,6 +223,19 @@ namespace krkr::sdl::gpu {
         // RGB 与 alpha 的混合因子不同，因此内部做两趟绘制。
         bool BlendAlphaD(Texture &dst, Texture &src);
 
+        // 把源纹理缩放到目标纹理的一个矩形并提交。自行提交并等待完成，
+        // pipeline/sampler 不能在命令缓冲执行前释放。targetTexture 是
+        // SDL_GPUTexture*（可以是 swapchain 纹理）。
+        bool PresentScaled(Texture &src, void *targetTexture, int dstX,
+                           int dstY, int dstW, int dstH);
+
+        // 宿主呈现用：把已上传的裸纹理句柄画进目标，使用缓存的 pipeline 与
+        // sampler，因此可以在调用方的命令缓冲里直接使用（swapchain 必须先
+        // acquire 再提交）。资源在 Reset() 时释放。
+        bool PresentHandleInto(void *commandBuffer, void *sourceTexture,
+                               void *targetTexture, int dstX, int dstY,
+                               int dstW, int dstH);
+
         // 用指定 RGBA8 颜色填充目标矩形。
         //   writeAlpha=false 保留目标 alpha（FillColor）
         //   blendAlpha>0 时按该 alpha 与目标混合（ConstAlphaBlend），此时
@@ -235,7 +251,11 @@ namespace krkr::sdl::gpu {
         void *Handle() const { return device; }
 
     private:
+        bool EnsurePresentResources();
+
         void *device = nullptr;
+        void *presentPipeline = nullptr;
+        void *presentSampler = nullptr;
         std::string lastError;
     };
 } // namespace krkr::sdl::gpu
