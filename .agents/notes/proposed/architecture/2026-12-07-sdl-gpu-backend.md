@@ -105,9 +105,22 @@ ffmpeg 8→9 的大版本升级。
 否则 `SDL_CreateGPUDevice` 报 "Video subsystem not initialized"），GPU 路径确实
 被执行（1280x720 全屏拷贝）。
 
-最可能的原因（待验证）：Blit 无条件做 alpha 混合，而 `bmCopy` 语义是覆写
-（含 alpha 通道）；以及源与目标可能是同一张纹理的自拷贝。下一步应先区分
-"覆写"与"混合"两种语义，并排除 src == dst 的情形，再重试。
+根因已定位：`bmCopy` 在软件侧按 opa/hda 选择不同实现，语义并不统一：
+
+| 方法名 | 实现 | 语义 |
+|---|---|---|
+| `Copy` | `tTVPRenderMethod_DirectCopy` | 裸 memcpy，**连 alpha 一起覆写** |
+| `CopyColor` | `TVPCopyColor_c` | `dest = (dest & 0xFF000000) \| (src & 0x00FFFFFF)`，**只拷 RGB，保留目标 alpha** |
+| `ConstAlphaBlend` | 混合 | opa < 255 时走这里 |
+
+第一次尝试用 alpha 混合去实现 `bmCopy`，与 `Copy` 的覆写语义不符，第 5 步起
+帧哈希偏离。加入不混合的 `CopyPixels` 并只接受方法名 `"Copy"` 后，tslm 上
+该条件从未命中（引擎的整屏拷贝用的是 hda 变体 `CopyColor`），所以那一次
+"帧哈希一致"是路径未触发的假象，不能算通过。
+
+下一步：为 `CopyColor` 单独实现"保留目标 alpha 的 RGB 覆写"着色器，或在
+渲染目标上开启 alpha 通道写掩码（只写 RGB）。两者都需要新的着色器/pipeline
+状态，不能复用现有 `CopyPixels`。
 
 ## 关键决策点
 

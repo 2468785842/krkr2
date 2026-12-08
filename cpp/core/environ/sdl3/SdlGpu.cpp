@@ -624,8 +624,24 @@ namespace krkr::sdl::gpu {
 } // namespace krkr::sdl::gpu
 
 namespace krkr::sdl::gpu {
+    namespace {
+        bool DrawOverlay(Device &self, void *deviceHandle, Texture &dst,
+                         Texture &src, bool blend, std::string &lastError);
+    }
+
     bool Device::Blit(Texture &dst, Texture &src) {
-        if(!Valid()) {
+        return DrawOverlay(*this, device, dst, src, true, lastError);
+    }
+
+    bool Device::CopyPixels(Texture &dst, Texture &src) {
+        return DrawOverlay(*this, device, dst, src, false, lastError);
+    }
+
+    namespace {
+    bool DrawOverlay(Device &self, void *deviceHandle, Texture &dst,
+                     Texture &src, bool blend, std::string &lastError) {
+        auto *device = static_cast<SDL_GPUDevice *>(deviceHandle);
+        if(!device) {
             lastError = "device is not created";
             return false;
         }
@@ -633,7 +649,7 @@ namespace krkr::sdl::gpu {
             lastError = "texture upload failed";
             return false;
         }
-        auto *dev = static_cast<SDL_GPUDevice *>(device);
+        auto *dev = device;
 
         SDL_GPUShader *vs = CreateShader(dev, SDL_GPU_SHADERSTAGE_VERTEX,
                                          VertexBlob(), 0, lastError);
@@ -658,7 +674,7 @@ namespace krkr::sdl::gpu {
         SDL_GPUColorTargetDescription color{};
         color.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
         // 普通 alpha 混合：src*srcA + dst*(1-srcA)。
-        color.blend_state.enable_blend = true;
+        color.blend_state.enable_blend = blend;
         color.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
         color.blend_state.dst_color_blendfactor =
             SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
@@ -729,6 +745,7 @@ namespace krkr::sdl::gpu {
             dst.MarkGpuModified();
         return submitted;
     }
+    } // namespace
 } // namespace krkr::sdl::gpu
 
 // ---------------------------------------------------------------------------

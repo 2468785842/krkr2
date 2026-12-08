@@ -160,9 +160,12 @@ namespace krkr::sdl::gpu {
         // 把纹理整张画到同尺寸离屏目标并读回，覆盖上传、采样与读回。
         bool RenderTexture(Texture &texture, std::vector<uint8_t> &rgba);
 
-        // 把 src 以普通 alpha 混合叠到 dst 上（dst 作为渲染目标保留在 GPU，
-        // 除非调用方随后读取它）。这是 OperateRect 的合成原语。
+        // 把 src 以普通 alpha 混合叠到 dst 上。用于需要混合的合成操作。
         bool Blit(Texture &dst, Texture &src);
+
+        // 覆写式拷贝：不做混合，src 的 RGBA 直接替换 dst 的同位置像素。
+        // 对应引擎里 bmCopy 的语义（软件实现是裸 memcpy）。
+        bool CopyPixels(Texture &dst, Texture &src);
 
         void *Handle() const { return device; }
 
