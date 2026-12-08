@@ -445,8 +445,10 @@ class SceneMatrixTest(unittest.TestCase):
 
     def test_repository_matrix_matches_the_engine(self):
         root = _pathlib.Path(__file__).resolve().parents[3]
+        # 显式 UTF-8：Windows 的默认编码是 cp1252，矩阵里有中文，按平台默认读会
+        # 直接 UnicodeDecodeError（CI 上就是这个测试报的错）。
         matrix = json.loads((root / "tools" / "trace" /
-                             "scene_matrix.json").read_text())
+                             "scene_matrix.json").read_text(encoding="utf-8"))
         problems = scene_matrix.check(matrix, root)
         self.assertEqual(problems, [],
                          "scene_matrix.json is stale; update it after "

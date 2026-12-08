@@ -16,6 +16,7 @@ for _sub in ("game-smoke/core", "trace"):
 
 import argparse
 import os
+import sys
 import struct
 import stat
 import subprocess
@@ -87,6 +88,28 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(command, ["/opt/krkr2", "--game", "/games/one",
                                    "--set", "renderer=hardware",
                                    "--loglevel=warn"])
+
+    def test_engine_prefix_carries_the_interpreter(self):
+        # 假引擎/包装脚本：Windows 上不能直接执行 .py，必须由解释器启动。
+        command = window_parity.build_command(
+            [sys.executable, "fake_engine.py"], "game", "software")
+        self.assertEqual(command[0], sys.executable)
+        self.assertEqual(command[1], "fake_engine.py")
+        self.assertEqual(command[2:4], ["--game", "game"])
+
+    def test_engine_prefix_is_accepted_under_windows_semantics(self):
+        # 模拟 Windows：即使 os.name == "nt"，构造出的 argv 也以解释器开头，
+        # 不会出现"直接把脚本当程序"的 WinError 193 组合。
+        with mock.patch.object(os, "name", "nt"):
+            command = window_parity.build_command(
+                [sys.executable, "fake_engine.py"], "game", "hardware")
+        self.assertEqual(command[0], sys.executable)
+        self.assertTrue(command[1].endswith(".py"))
+
+    def test_path_like_engine_prefix_is_expanded(self):
+        command = window_parity.build_command(
+            (Path("/opt/krkr2"),), "game", "software")
+        self.assertEqual(command[0], "/opt/krkr2")
 
 
 class GateTest(unittest.TestCase):
@@ -202,22 +225,32 @@ class ReportTest(unittest.TestCase):
 
 
 class SupervisorTest(unittest.TestCase):
-    """A stand-in engine keeps running after writing; the tool must stop it."""
+    """A stand-in engine keeps running after writing; the tool must stop it.
+
+    假引擎是 python 脚本、用 `[sys.executable, script]` 前缀启动：POSIX 的 shebang
+    与可执行位在 Windows 上不生效，直接 `Popen(["fake-engine.sh", ...])` 会报
+    WinError 193（不是有效的 Win32 程序）。前缀形式在两个平台都成立。
+    """
+
+    def fake_engine(self, tmp, body):
+        script = Path(tmp) / "fake_engine.py"
+        script.write_text("import os, shutil, sys, time\n" + body,
+                          encoding="utf-8")
+        return [sys.executable, str(script)]
 
     def test_waits_for_both_files_then_stops_the_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             fixture = Path(tmp) / "frame.bmp"
             write_bmp(fixture, 2, 2)
-            engine = Path(tmp) / "fake-engine.sh"
-            engine.write_text(
-                "#!/bin/sh\n"
-                f"cp '{fixture}' \"$KRKR2_CAPTURE\"\n"
-                f"cp '{fixture}' \"$KRKR2_CAPTURE_REFERENCE\"\n"
-                "sleep 30\n")
-            engine.chmod(engine.stat().st_mode | stat.S_IEXEC)
+            engine = self.fake_engine(
+                tmp,
+                f"shutil.copyfile({str(fixture)!r}, os.environ['KRKR2_CAPTURE'])\n"
+                f"shutil.copyfile({str(fixture)!r}, "
+                f"os.environ['KRKR2_CAPTURE_REFERENCE'])\n"
+                "time.sleep(30)\n")
             game = Path(tmp) / "game"
             game.mkdir()
-            (game / "startup.tjs").write_text("")
+            (game / "startup.tjs").write_text("", encoding="utf-8")
             started = time.monotonic()
             with mock.patch.dict(os.environ, {}, clear=False):
                 run = window_parity.run_backend(
@@ -232,15 +265,39 @@ class SupervisorTest(unittest.TestCase):
 
     def test_missing_capture_is_a_run_error(self):
         with tempfile.TemporaryDirectory() as tmp:
-            engine = Path(tmp) / "fake-engine.sh"
-            engine.write_text("#!/bin/sh\nexit 3\n")
-            engine.chmod(engine.stat().st_mode | stat.S_IEXEC)
+            engine = self.fake_engine(tmp, "sys.exit(3)\n")
             game = Path(tmp) / "game"
             game.mkdir()
             with self.assertRaises(window_parity.RunError):
                 window_parity.run_backend(engine, game, "software",
                                          Path(tmp) / "out", "left", 5,
                                          timeout=10)
+
+
+class PortabilityGuardTest(unittest.TestCase):
+    """防止再出现"只在 macOS 验过"的假引擎：POSIX-only 构造在 Windows 会报
+    WinError 193（CreateProcess 拿到 .sh/.py 当程序）。"""
+
+    def test_no_posix_only_fake_engines_in_python_tests(self):
+        tests = Path(__file__).resolve().parent
+        # 标记拆开拼：本文件自身不能包含这些字面量，否则会扫到自己。
+        markers = ("#!" + "/bin/sh", "S_" + "IEXEC")
+        offenders = []
+        for path in sorted(tests.glob("test_*.py")):
+            text = path.read_text(encoding="utf-8")
+            for marker in markers:
+                if marker in text:
+                    offenders.append(f"{path.name}: {marker}")
+        self.assertEqual(offenders, [], f"POSIX-only 假引擎会再次打断 Windows CI: "
+                                       f"{offenders}")
+
+    def test_fake_engine_entry_starts_with_the_interpreter(self):
+        # 与 SupervisorTest 相同的构造方式：argv 前缀必须是 sys.executable。
+        command = window_parity.build_command(
+            [sys.executable, "fake_engine.py"], "game", "software")
+        self.assertEqual(Path(command[0]).name.lower()[:],
+                         Path(sys.executable).name.lower())
+        self.assertEqual(command[1], "fake_engine.py")
 
 
 class CliTest(unittest.TestCase):

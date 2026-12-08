@@ -98,10 +98,25 @@ def capture_environment(backend, output_dir, frames, size=None, key=None,
     return env
 
 
+def engine_argv(engine):
+    """把 engine 参数展开成 argv 前缀。
+
+    允许两种写法：单个可执行文件路径，或"解释器 + 脚本"这样的序列
+    （`[sys.executable, "fake-engine.py"]`）。后者让假引擎在 Windows 上也能跑：
+    POSIX 的 shebang 与可执行位在 Windows 上不生效，`CreateProcess` 直接
+    `Popen(["x.py", ...])` 会报 WinError 193（不是有效的 Win32 程序）。
+    """
+    if isinstance(engine, (list, tuple)):
+        if not engine:
+            raise ValueError("engine argv prefix is empty")
+        return [str(part) for part in engine]
+    return [str(engine)]
+
+
 def build_command(engine, game, renderer, engine_args=()):
     """Command line for one run; renderer goes through `--set` like the CLI."""
-    command = [str(engine), "--game", str(game), "--set",
-               f"renderer={renderer}"]
+    command = engine_argv(engine) + ["--game", str(game), "--set",
+                                     f"renderer={renderer}"]
     command.extend(engine_args)
     return command
 
