@@ -883,8 +883,24 @@ namespace krkr::sdl {
                                 "共享设备，改用软件帧\n");
                         }
                         presentation = source->GetSoftwarePresentationFrame();
+                    } else if(gpuFrame->width != source->GetWidth() ||
+                              gpuFrame->height != source->GetHeight()) {
+                        // 尺寸只写不读的后果是呈现 UV 与 letterbox 按错误尺寸
+                        // 计算；先核对，不一致就退回软件帧而不是静默错位。
+                        static bool warnedSizeMismatch = false;
+                        if(!warnedSizeMismatch) {
+                            warnedSizeMismatch = true;
+                            std::fprintf(
+                                stderr,
+                                "[gpu] 回退 present：SdlGpuFrame 尺寸 %ux%u 与"
+                                "纹理 %ux%u 不符，改用软件帧\n",
+                                gpuFrame->width, gpuFrame->height,
+                                source->GetWidth(), source->GetHeight());
+                        }
+                        presentation = source->GetSoftwarePresentationFrame();
                     } else {
-                        // 源纹理归引擎所有，只持租约；呈现时直接用它的句柄。
+                        // 源纹理归引擎所有，只持呈现引用；呈现时直接用它的
+                        // 句柄。
                         gpuSourceLease.ResetPresent(*source);
                         gpuSourceTexture = gpuFrame->texture;
                         gpuSourceWidth = gpuFrame->width;
