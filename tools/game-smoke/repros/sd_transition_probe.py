@@ -37,6 +37,7 @@ for _sub in ("core", "repros", "drivers/win32", "drivers/x11"):
         sys.path.insert(0, _p)
 
 from krkr2_headless import HeadlessClient, HeadlessError  # noqa: E402
+from console_io import ensure_utf8_console  # noqa: E402
 import pixel_diff  # noqa: E402
 
 SCENE = Path(__file__).resolve().parent / "fixtures" / "sd-transition"
@@ -78,6 +79,7 @@ def run(engine, output_dir, tag, renderer, frames, seed):
 
 
 def main(argv=None):
+    ensure_utf8_console()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--engine", required=True, help="krkr2 executable")
     parser.add_argument("--output-dir", default="out/sd-transition")

@@ -41,6 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from game_smoke import digest  # noqa: E402
 from krkr2_headless import HeadlessClient, HeadlessError, Recording, RecordingStep  # noqa: E402
+from console_io import ensure_utf8_console  # noqa: E402
 from private_copy import check_private_copy, stage_file  # noqa: E402
 
 MANIFEST_NAME = "smoke-manifest.json"
@@ -220,6 +221,7 @@ def run(engine, game, frames, seed, engine_args, probe, record, report_path,
 
 
 def main():
+    ensure_utf8_console()
     parser = argparse.ArgumentParser(
         description="Headless game smoke test over the engine control channel")
     stage = parser.add_subparsers(dest="stage", required=True)

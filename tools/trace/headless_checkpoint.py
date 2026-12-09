@@ -34,6 +34,7 @@ for _sub in ("core", "repros", "drivers/win32", "drivers/x11"):
 
 from game_smoke import digest  # noqa: E402
 from krkr2_headless import HeadlessClient, HeadlessError  # noqa: E402
+from console_io import ensure_utf8_console  # noqa: E402
 from private_copy import check_private_copy  # noqa: E402
 
 TITLE_BUTTONS = ("start",)
@@ -210,6 +211,7 @@ def finish(args, report, status):
 
 
 def main():
+    ensure_utf8_console()
     parser = argparse.ArgumentParser(description=__doc__)
     stage = parser.add_subparsers(dest="stage", required=True)
     for name in ("save", "load"):

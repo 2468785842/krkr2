@@ -32,6 +32,7 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE.parent / "core"))
 import pixel_diff  # noqa: E402
+from console_io import ensure_utf8_console  # noqa: E402
 import raw_yv12_avi  # noqa: E402
 
 FIXTURE = _HERE / "fixtures" / "video-overlay"
@@ -139,6 +140,7 @@ def colour_close(actual, expected, tolerance=COLOR_TOLERANCE):
 
 
 def main(argv=None):
+    ensure_utf8_console()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--engine", required=True)
     parser.add_argument("--output-dir", default="out/video-overlay")

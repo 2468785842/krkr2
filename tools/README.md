@@ -14,6 +14,16 @@
 | [trace](trace/README.md) | 观测与对拍：无头协议探针、确定性、双引擎帧与执行轨迹比较 | 长期 | 桌面三平台 | `krkr2`；对拍需两个后端 |
 | [xp3](xp3/README.md) | XP3 归档检查与解包 | 长期 | 全平台 | CMake/Ninja 或现成二进制 |
 
+## 控制台输出与中文
+
+脚本入口统一调用 `tools/game-smoke/core/console_io.py` 的 `ensure_utf8_console()`：它把
+stdout/stderr 重配为 UTF-8 + `errors="replace"`，否则 Windows 的 cp1252 控制台上
+`print("通过：…")` 会抛 `UnicodeEncodeError`（ctest 直接跑这些脚本，崩溃点会落在成功消息里）。
+只改编码、不改内容：中文诊断信息保留。**例外**：stdout 被当作数据解析的脚本（如
+`pixel_diff.py`）输出保持纯 ASCII，重配编码不改变这些 ASCII 字节，格式断言不受影响。
+新增入口脚本若会打印非 ASCII，请一并接上该 helper；`tests/python/game-smoke/test_console_io.py`
+会静态检查这条。
+
 ## 归类依据
 
 | 基准来源 | 目录 | 判定 |

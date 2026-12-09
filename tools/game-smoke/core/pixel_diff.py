@@ -19,6 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bmp_image import _read_bmp  # noqa: E402
+from console_io import ensure_utf8_console  # noqa: E402
 
 
 def decode(path):
@@ -97,6 +98,7 @@ def report(results, args):
 
 
 def main():
+    ensure_utf8_console()
     ap = argparse.ArgumentParser()
     ap.add_argument("a")
     ap.add_argument("b")
