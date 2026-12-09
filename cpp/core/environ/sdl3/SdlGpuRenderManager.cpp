@@ -150,6 +150,10 @@ namespace krkr::sdl::gpu {
                 // 开关语义统一在 EnvSwitch.h：0/false/off/no（大小写不敏感）
                 // 关闭，空串按默认（关闭），其余非空值开启。
                 gpuCopy = krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_COPY", false);
+                // GPU 权威托管：GPU 合成开着时默认跟随（可用显式 0 关掉），
+                // 关掉 GPU 合成时引擎必须以软件副本为权威，不能释放。
+                gpuAuthority =
+                    krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_AUTHORITY", gpuCopy);
                 // 设了 KRKR2_GPU_STATS 就无条件注册回退汇总：即使一条回退都
                 // 没有，也要打出 total=0，否则"没有输出"和"没跑到"分不清。
                 if(krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_STATS", false))
@@ -183,6 +187,7 @@ namespace krkr::sdl::gpu {
                     if(!base)
                         return nullptr;
                     auto *copy = new krkr::sdl::gpu::HybridTexture(*gpu, base);
+                    copy->SetGpuAuthority(gpuAuthority);
                     base->Release();
                     if(copy->EnsureGpuAllocated() && src->EnsureGpu() &&
                        gpu->CopyPixels(*copy->Gpu(), *src->Gpu())) {
@@ -280,8 +285,12 @@ namespace krkr::sdl::gpu {
                                      "handle=%p\n",
                                      gpu->Handle());
                 }
-                if(gpu)
-                    return new krkr::sdl::gpu::HybridTexture(*gpu, base);
+                if(gpu) {
+                    auto *hybrid =
+                        new krkr::sdl::gpu::HybridTexture(*gpu, base);
+                    hybrid->SetGpuAuthority(gpuAuthority);
+                    return hybrid;
+                }
                 return base;
             }
 
@@ -946,6 +955,7 @@ namespace krkr::sdl::gpu {
             krkr::sdl::gpu::Device *gpu = nullptr;
             bool deviceTried = false;
             bool gpuCopy = false;
+            bool gpuAuthority = false;
         };
 
         iTVPRenderManager *Create() { return new SoftwarePassthrough(); }

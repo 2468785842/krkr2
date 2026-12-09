@@ -1116,6 +1116,9 @@ namespace krkr::sdl::gpu {
         }
         GpuValid = true;
         CpuValid = true;
+        // 上传完成后 GPU 副本即权威：按策略释放 CPU 镜像，等真正需要时再物化。
+        if(gpuAuthority)
+            DropCpuPixels();
         if(krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_STATS", false)) {
             ArmStatsSummary();
             UploadStats &stats = Stats();
@@ -1147,10 +1150,36 @@ namespace krkr::sdl::gpu {
     }
 
     void HybridTexture::EnsureCpu() {
+        if(cpuMissing) {
+            if(!Software->AllocCpuPixels())
+                return;
+            cpuMissing = false;
+            CpuValid = false;
+        }
         if(!CpuValid) {
             KRKR2_ZONE("render.gpu.readback");
             SyncToSoftware();
         }
+    }
+
+    bool HybridTexture::DropCpuPixels() {
+        if(!gpuAuthority || cpuMissing || !GpuTexture || !GpuValid)
+            return false;
+        if(!Software->DropCpuPixels())
+            return false;
+        cpuMissing = true;
+        CpuValid = false;
+        return true;
+    }
+
+    bool HybridTexture::AllocCpuPixels() {
+        if(!cpuMissing)
+            return true;
+        if(!Software->AllocCpuPixels())
+            return false;
+        cpuMissing = false;
+        CpuValid = false;
+        return true;
     }
 
     bool HybridTexture::SyncToSoftware() {

@@ -113,6 +113,10 @@ public:
     }
 
     virtual TVPTextureFormat::e GetFormat() const = 0;
+    // GPU 权威托管：GPU 副本是最新的时候，允许释放 CPU 像素内存，等真正需要
+    // CPU 像素时再整幅物化（下载）。只有独占持有像素内存的实现返回 true。
+    virtual bool DropCpuPixels() { return false; }
+    virtual bool AllocCpuPixels() { return false; }
     virtual const void *GetScanLineForRead(tjs_uint l) { return nullptr; }
     virtual const void *GetPixelData() { return GetScanLineForRead(0); }
     virtual void *GetScanLineForWrite(tjs_uint l) {

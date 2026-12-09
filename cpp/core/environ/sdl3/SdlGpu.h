@@ -256,7 +256,14 @@ namespace krkr::sdl::gpu {
         void MarkGpuModified() {
             GpuValid = true;
             CpuValid = false;
+            if(gpuAuthority)
+                DropCpuPixels();
         }
+        // GPU 权威托管：GPU 副本最新期间允许释放 CPU 镜像，需要 CPU 像素时
+        // 再整幅物化（下载）。默认关闭，由合成器按 GPU 合成开关打开。
+        void SetGpuAuthority(bool enable) { gpuAuthority = enable; }
+        bool DropCpuPixels() override;
+        bool AllocCpuPixels() override;
         [[nodiscard]] Texture *Gpu() const { return GpuTexture.get(); }
 
     private:
@@ -274,6 +281,9 @@ namespace krkr::sdl::gpu {
         // CpuValid = 软件副本是最新的（不需要回读）。
         bool GpuValid = false;
         bool CpuValid = true;
+        bool gpuAuthority = false;
+        // 软件镜像已按权威策略释放：下次 CPU 访问要重新分配并整幅下载。
+        bool cpuMissing = false;
     };
 
     // 呈现目标。swapchain 的纹理格式随平台而异（Metal 上 SDR 是 B8G8R8A8），

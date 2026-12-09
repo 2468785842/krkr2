@@ -830,6 +830,36 @@ class tTVPSoftwareTexture2D : public tTVPSoftwareTexture2D_static {
 
 public:
     tTVPBitmap *Bitmap;
+    // 只有像素内存由本对象独占、且能按原尺寸重建时才可以按需丢弃。
+    bool ExclusiveCpuPixels = false;
+    // 丢像素后仍要能回答 IsOpaque（上传路径用它决定纹理格式标志）。
+    bool OpaqueHint = false;
+
+    bool DropCpuPixels() override {
+        if(!ExclusiveCpuPixels || !Bitmap)
+            return false;
+        OpaqueHint = Bitmap->IsOpaque;
+        Bitmap->Release();
+        Bitmap = nullptr;
+        BmpData = nullptr;
+        _totalVMemSize -= Pitch * Height;
+        return true;
+    }
+
+    bool AllocCpuPixels() override {
+        if(Bitmap)
+            return true;
+        if(!ExclusiveCpuPixels)
+            return false;
+        const int BPP = Format == TVPTextureFormat::Gray ? 8 : 32;
+        Bitmap = new tTVPBitmap(Width, Height, BPP);
+        Bitmap->IsOpaque = OpaqueHint;
+        Pitch = Bitmap->GetPitch();
+        BmpData = (tjs_uint8 *)Bitmap->GetBits();
+        _totalVMemSize += Pitch * Height;
+        return true;
+    }
+
     tTVPSoftwareTexture2D(const void *pixel, int pitch, unsigned int w,
                           unsigned int h, TVPTextureFormat::e format) :
         tTVPSoftwareTexture2D_static(pixel, pitch, w, h, format) {
@@ -850,6 +880,7 @@ public:
         Bitmap = new tTVPBitmap(w, h, BPP);
         Pitch = Bitmap->GetPitch();
         BmpData = (tjs_uint8 *)Bitmap->GetBits();
+        ExclusiveCpuPixels = true;
 
         _totalVMemSize += Pitch * Height;
     }
@@ -908,16 +939,20 @@ public:
         }
         Pitch = Bitmap->GetPitch();
         BmpData = (tjs_uint8 *)Bitmap->GetBits();
+        ExclusiveCpuPixels = true;
         _totalVMemSize += Pitch * Height;
     }
     ~tTVPSoftwareTexture2D() override {
-        _totalVMemSize -= Pitch * Height;
-        if(Bitmap)
+        if(Bitmap) {
+            _totalVMemSize -= Pitch * Height;
             Bitmap->Release();
+        }
     }
     void Update(const void *pixel, TVPTextureFormat::e format, int pitch,
                 const tTVPRect &rc) override {
         assert(rc.left == 0);
+        if(!Bitmap)
+            return;
         unsigned char *src = (unsigned char *)pixel;
         tjs_uint8 *dst = (tjs_uint8 *)Bitmap->GetScanLine(rc.top);
         int dstPitch = Bitmap->GetPitch();
@@ -943,6 +978,8 @@ public:
     }
 
     uint32_t GetPoint(int x, int y) override {
+        if(!Bitmap)
+            return 0;
         if(Bitmap->Is32bit())
             return *((const tjs_uint32 *)Bitmap->GetScanLine(y) + x); // 32bpp
         else
@@ -950,6 +987,8 @@ public:
     }
 
     void SetPoint(int x, int y, uint32_t clr) override {
+        if(!Bitmap)
+            return;
         if(Bitmap->Is32bit())
             *((tjs_uint32 *)Bitmap->GetScanLine(y) + x) = clr; // 32bpp
         else
@@ -957,8 +996,14 @@ public:
         Bitmap->IsOpaque = false;
     }
     bool IsStatic() override { return false; }
-    bool IsOpaque() override { return Bitmap->IsOpaque; }
+    bool IsOpaque() override {
+        if(Bitmap)
+            OpaqueHint = Bitmap->IsOpaque;
+        return OpaqueHint;
+    }
     void *GetScanLineForWrite(tjs_uint l) override {
+        if(!Bitmap)
+            return nullptr;
         Bitmap->IsOpaque = false;
         return (void *)GetScanLineForRead(l);
     }
