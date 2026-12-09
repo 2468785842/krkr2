@@ -15,17 +15,20 @@
 // Device 原样上传成常驻 R8 纹理，这里只查表，不在 shader 里重算。
 layout(location = 0) out vec4 oColor;
 
-layout(set = 0, binding = 0) uniform sampler2D uMask; // R8 覆盖率
-layout(set = 0, binding = 1) uniform sampler2D uDst; // 目标快照（RGBA）
-layout(set = 0, binding = 2) uniform sampler2D uOpacityOnOpacity; // R8 256x256
-layout(set = 0, binding = 3) uniform sampler2D uNegativeMul; // R8 256x256
+// binding 编号跟 C++ 侧 SDL_BindGPUFragmentSamplers 的顺序一致（SdlGpu.cpp 的
+// ApplyColorMap 路径）：两张表在前、掩码与目标快照在后。
+layout(set = 2, binding = 2) uniform sampler2D uMask; // R8 覆盖率
+layout(set = 2, binding = 3) uniform sampler2D uDst; // 目标快照（RGBA）
+layout(set = 2, binding = 0) uniform sampler2D uOpacityOnOpacity; // R8 256x256
+layout(set = 2, binding = 1) uniform sampler2D uNegativeMul; // R8 256x256
 
 // op：0 ApplyColorMap，1 ApplyColorMap_d，2 ApplyColorMap_a，3 RemoveOpacity
-layout(set = 1, binding = 0) uniform Params { int op; int opa; uint color; } u;
+// uniform 槽序与 C++ 侧 push 顺序对齐：槽 0 是矩形、槽 1 是参数。
+layout(set = 3, binding = 1) uniform Params { int op; int opa; uint color; } u;
 
 // 目标矩形原点与源矩形原点（像素），单独一个槽：SDL_GPU 的 push uniform 实测
 // 只可靠送达 16 字节。槽序必须与 C++ 侧 push 顺序一致（看 GpuShaders.h 签名）。
-layout(set = 1, binding = 1) uniform RectParams { vec4 rect; } r;
+layout(set = 3, binding = 0) uniform RectParams { vec4 rect; } r;
 
 uint byteOf(float v) { return uint(v * 255.0 + 0.5); }
 

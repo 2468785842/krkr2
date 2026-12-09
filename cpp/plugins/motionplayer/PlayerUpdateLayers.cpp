@@ -4,6 +4,9 @@
 #include "PlayerInternal.h"
 #include "MotionTraceWeb.h"
 
+#include <algorithm>
+#include <cstdio>
+
 using namespace motion::internal;
 
 namespace motion {
@@ -47,9 +50,10 @@ namespace motion {
                 const bool verbose =
                     std::getenv("KRKR2_MOTION_DUMP_PARAMS") != nullptr;
                 G_PluginLog.warn(
-                    "motion debug nodes: path={} nodes={} verbose={}",
-                    motionPath, static_cast<int>(nodes.size()),
-                    verbose ? 1 : 0);
+                    "motion debug nodes: path={} nodes={} verbose={} "
+                    "zFactor={:.6f}",
+                    motionPath, static_cast<int>(nodes.size()), verbose ? 1 : 0,
+                    _zFactor);
                 for(size_t ni = 0; ni < nodes.size(); ++ni) {
                     const auto &n = nodes[ni];
                     const auto &src = n.interpolatedCache.src;
@@ -59,20 +63,244 @@ namespace motion {
                     const auto &slot = n.activeSlot();
                     G_PluginLog.warn(
                         "motion debug node[{}] label={} type={} paramIdx={} "
-                        "tick={} src={} parent={} pos=({:.2f},{:.2f}) "
+                        "tick={} src={} parent={} pos=({:.2f},{:.2f},{:.2f}) "
                         "m=[{:.3f},{:.3f},{:.3f},{:.3f}] "
                         "clip={}x{} origin=({:.2f},{:.2f}) "
-                        "slot=({:.2f},{:.2f},{},{}) active={}",
+                        "slot=({:.2f},{:.2f},{},{}) active={} "
+                        "vtx=[{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},"
+                        "{:.2f},{:.2f}]",
                         ni, n.layerName, n.nodeType, n.parameterizeIndex,
                         n.parameterEntry ? n.parameterEntry->value : -1.0,
                         src.substr(0, 40), n.parentIndex, n.accumulated.posX,
-                        n.accumulated.posY, n.accumulated.m11,
-                        n.accumulated.m12, n.accumulated.m21, n.accumulated.m22,
-                        n.clipW, n.clipH, n.originX, n.originY, slot.ox,
-                        slot.oy, slot.width, slot.height,
-                        n.accumulated.active ? 1 : 0);
+                        n.accumulated.posY, n.accumulated.posZ,
+                        n.accumulated.m11, n.accumulated.m12, n.accumulated.m21,
+                        n.accumulated.m22, n.clipW, n.clipH, n.originX,
+                        n.originY, slot.ox, slot.oy, slot.width, slot.height,
+                        n.accumulated.active ? 1 : 0, n.vertices[0],
+                        n.vertices[1], n.vertices[2], n.vertices[3],
+                        n.vertices[4], n.vertices[5], n.vertices[6],
+                        n.vertices[7]);
                 }
                 agg->note("nodesDumped", motionPath);
+            }
+        }
+
+        // KRKR2_MOTION_TRACE_NODES=label1,label2: log the driven pose of the
+        // named nodes every 30 layer updates. Diagnostic for the variable →
+        // parameter → frame chain; off by default (no getenv when unset after
+        // the one-time parse).
+        static const std::vector<std::string> traceNodeLabels = [] {
+            std::vector<std::string> out;
+            const char *raw = std::getenv("KRKR2_MOTION_TRACE_NODES");
+            if(raw == nullptr) {
+                return out;
+            }
+            std::string list(raw);
+            size_t start = 0;
+            while(start <= list.size()) {
+                const size_t comma = list.find(',', start);
+                const std::string item =
+                    list.substr(start,
+                                comma == std::string::npos ? std::string::npos
+                                                           : comma - start);
+                if(!item.empty()) {
+                    out.push_back(item);
+                }
+                if(comma == std::string::npos) {
+                    break;
+                }
+                start = comma + 1;
+            }
+            return out;
+        }();
+        if(!traceNodeLabels.empty()) {
+            static int traceTick = 0;
+            ++traceTick;
+            if(traceTick % 30 == 0) {
+                for(const auto &n : nodes) {
+                    if(n.layerName.empty()) {
+                        continue;
+                    }
+                    if(std::find(traceNodeLabels.begin(), traceNodeLabels.end(),
+                                 n.layerName) == traceNodeLabels.end()) {
+                        continue;
+                    }
+                    const double angleDeg =
+                        std::atan2(n.accumulated.m21, n.accumulated.m11) *
+                        57.29577951308232;
+                    G_PluginLog.warn(
+                        "nodetrace t={:.2f} idx={} label={} tick={:.3f} "
+                        "angleDeg={:.3f} pos=({:.2f},{:.2f}) "
+                        "m=[{:.5f},{:.5f},{:.5f},{:.5f}]",
+                        _clampedEvalTime, n.index, n.layerName,
+                        n.parameterEntry ? n.parameterEntry->value : -1.0,
+                        angleDeg, n.accumulated.posX, n.accumulated.posY,
+                        n.accumulated.m11, n.accumulated.m12, n.accumulated.m21,
+                        n.accumulated.m22);
+                }
+            }
+        }
+
+        // KRKR2_MOTION_TRACE_TLST=1: timeline channel state and the parameter
+        // table by id, every 30 layer updates. Diagnostic for "which timeline
+        // moves which parameter": the playing set with each state's
+        // flags/blendRatio/currentTime, every non-default state, and the
+        // parameter entries keyed by their PSB id. Off by default — the env is
+        // read once and an unset run only pays one predictable branch.
+        static const bool traceTimelineState =
+            std::getenv("KRKR2_MOTION_TRACE_TLST") != nullptr;
+        if(traceTimelineState) {
+            static int tlStateTick = 0;
+            if(++tlStateTick % 30 == 0) {
+                // A stable per-player id: several players share one motion
+                // path, so the log consumer needs to pair the lines of a
+                // single call. Formatting a pointer is diagnostic-only.
+                const std::string playerId = fmt::format(
+                    "{}", static_cast<const void *>(_runtime.get()));
+                std::string playing;
+                for(const auto &label : _runtime->playingTimelineLabels) {
+                    const auto it = _runtime->timelines.find(label);
+                    if(it == _runtime->timelines.end()) {
+                        continue;
+                    }
+                    if(!playing.empty()) {
+                        playing += ' ';
+                    }
+                    char buf[128];
+                    std::snprintf(
+                        buf, sizeof(buf), "%s|f=%d|b=%.3f|ct=%.2f|tf=%.1f",
+                        label.c_str(), it->second.flags, it->second.blendRatio,
+                        it->second.currentTime, it->second.totalFrames);
+                    playing += buf;
+                }
+                G_PluginLog.warn(
+                    "tlstate pp={} t={:.2f} motion={} allplaying={} "
+                    "playing=[{}]",
+                    playerId, currentTime,
+                    _runtime->activeMotion ? _runtime->activeMotion->path
+                                           : std::string("<none>"),
+                    _allplaying ? 1 : 0, playing);
+                std::string nonDefault;
+                for(const auto &[label, state] : _runtime->timelines) {
+                    if(state.playing || state.flags != 0 ||
+                       state.blendRatio != 1.0) {
+                        if(!nonDefault.empty()) {
+                            nonDefault += ' ';
+                        }
+                        char buf[128];
+                        std::snprintf(
+                            buf, sizeof(buf), "%s|f=%d|p=%d|b=%.3f|cv=%.3f",
+                            label.c_str(), state.flags, state.playing ? 1 : 0,
+                            state.blendRatio, state.blendAnimator.currentValue);
+                        nonDefault += buf;
+                    }
+                }
+                G_PluginLog.warn("tlall pp={} t={:.2f} [{}]", playerId,
+                                 currentTime, nonDefault);
+                std::string params;
+                for(size_t pi = 0; pi < _runtime->parameterEntries.size();
+                    ++pi) {
+                    const auto &entry = _runtime->parameterEntries[pi];
+                    if(!params.empty()) {
+                        params += ' ';
+                    }
+                    char buf[128];
+                    std::snprintf(buf, sizeof(buf), "%zu:%s=%.3f", pi,
+                                  entry.id.c_str(), entry.value);
+                    params += buf;
+                }
+                G_PluginLog.warn("tlparam pp={} t={:.2f} [{}]", playerId,
+                                 currentTime, params);
+                // Same call, same player: the pose of the nodes named in
+                // KRKR2_MOTION_TRACE_NODES, so a consumer never has to guess
+                // which player a separate nodetrace line belongs to.
+                if(!traceNodeLabels.empty()) {
+                    std::string pose;
+                    for(const auto &n : nodes) {
+                        if(n.layerName.empty()) {
+                            continue;
+                        }
+                        if(std::find(traceNodeLabels.begin(),
+                                     traceNodeLabels.end(),
+                                     n.layerName) == traceNodeLabels.end()) {
+                            continue;
+                        }
+                        if(!pose.empty()) {
+                            pose += ' ';
+                        }
+                        char buf[160];
+                        std::snprintf(
+                            buf, sizeof(buf), "%s|idx=%d|tick=%.3f|deg=%.3f",
+                            n.layerName.c_str(), n.index,
+                            n.parameterEntry ? n.parameterEntry->value : -1.0,
+                            std::atan2(n.accumulated.m21, n.accumulated.m11) *
+                                57.29577951308232);
+                        pose += buf;
+                    }
+                    G_PluginLog.warn("tlpose pp={} t={:.2f} motion={} [{}]",
+                                     playerId, currentTime,
+                                     _runtime->activeMotion
+                                         ? _runtime->activeMotion->path
+                                         : std::string("<none>"),
+                                     pose);
+                }
+            }
+        }
+
+        // KRKR2_MOTION_TRACE_FIRST=<n>: dump the root transform, the draw
+        // affine and every node's angle for the first n layer updates of each
+        // player. Diagnostic for "the script's setRotate/setScale/setCoord did
+        // not reach the drawn root"; read-only, off by default.
+        static const int traceFirstFrames = [] {
+            const char *raw = std::getenv("KRKR2_MOTION_TRACE_FIRST");
+            return raw != nullptr && *raw != '\0' ? std::atoi(raw) : 0;
+        }();
+        if(traceFirstFrames > 0) {
+            static int firstTick = 0;
+            if(++firstTick <= traceFirstFrames) {
+                const auto &root = nodes[0];
+                const auto &dam = _runtime->drawAffineMatrix;
+                std::string nodeSummary;
+                for(const auto &n : nodes) {
+                    if(!nodeSummary.empty()) {
+                        nodeSummary += ' ';
+                    }
+                    char nbuf[96];
+                    std::snprintf(
+                        nbuf, sizeof(nbuf), "%d:p%d:t%d:deg=%.3f:loc=%.3f:v%d",
+                        n.index, n.parentIndex, n.nodeType,
+                        std::atan2(n.accumulated.m21, n.accumulated.m11) *
+                            57.29577951308232,
+                        n.delta.angle, n.accumulated.visible ? 1 : 0);
+                    nodeSummary += nbuf;
+                }
+                std::string params;
+                for(const auto &entry : _runtime->parameterEntries) {
+                    if(!params.empty()) {
+                        params += ' ';
+                    }
+                    char pbuf[72];
+                    std::snprintf(pbuf, sizeof(pbuf), "%s=%.3f",
+                                  entry.id.c_str(), entry.value);
+                    params += pbuf;
+                }
+                G_PluginLog.warn(
+                    "first pp={} n={} motion={} rotRad={:.6f} "
+                    "rootDeltaDeg={:.4f} rootAccDeg={:.4f} "
+                    "rootM=[{:.5f},{:.5f},{:.5f},{:.5f}] "
+                    "rootPos=({:.2f},{:.2f}) dam=[{:.5f},{:.5f},{:.5f},{:.5f},"
+                    "{:.2f},{:.2f}] params=[{}] nodes=[{}]",
+                    fmt::format("{}",
+                                static_cast<const void *>(_runtime.get())),
+                    firstTick,
+                    _runtime->activeMotion ? _runtime->activeMotion->path
+                                           : std::string("<none>"),
+                    _rotateAngle, root.delta.angle, root.accumulated.angle,
+                    root.accumulated.m11, root.accumulated.m12,
+                    root.accumulated.m21, root.accumulated.m22,
+                    root.accumulated.posX, root.accumulated.posY, dam[0],
+                    dam[1], dam[2], dam[3], dam[4], dam[5], params,
+                    nodeSummary);
             }
         }
 

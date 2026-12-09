@@ -237,10 +237,69 @@ namespace motion {
             }
         }
 
+        // KRKR2_MOTION_SKIP_SRC=<comma separated source prefixes>: drop
+        // matching items from the render list. Diagnostic switch for
+        // attributing a patch to what it draws, e.g. "src/#custom" to disable
+        // the custom parts. The environment is parsed once per process; the
+        // per-prepare pass snapshots this object so the hot item loop never
+        // calls getenv and pays a single precomputed `active` test when the
+        // switch is off.
+        struct SkipSourceEnv {
+            std::vector<std::string> prefixes;
+            bool active = false;
+
+            bool matches(const std::string &sourceKey) const {
+                for(const auto &prefix : prefixes) {
+                    if(sourceKey.rfind(prefix, 0) == 0) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        };
+
+        const SkipSourceEnv &skipSourceEnv() {
+            static const SkipSourceEnv env = [] {
+                SkipSourceEnv out;
+                const char *raw = std::getenv("KRKR2_MOTION_SKIP_SRC");
+                if(!raw) {
+                    return out;
+                }
+                std::string list(raw);
+                size_t start = 0;
+                while(start <= list.size()) {
+                    const size_t comma = list.find(',', start);
+                    const std::string item = list.substr(
+                        start,
+                        comma == std::string::npos ? std::string::npos
+                                                   : comma - start);
+                    if(!item.empty()) {
+                        out.prefixes.push_back(item);
+                    }
+                    if(comma == std::string::npos) {
+                        break;
+                    }
+                    start = comma + 1;
+                }
+                out.active = !out.prefixes.empty();
+                return out;
+            }();
+            return env;
+        }
+
+        bool
+        shouldRenderAccurateSlaItemLike_0x6C9CA8(const PreparedRenderItem &item,
+                                                 const SkipSourceEnv &skipEnv) {
+            return (item.blendMode & 0xF) != 6 && !item.skipFlag0 &&
+                !item.rawFlag16 && item.opacity != 0 &&
+                !item.sourceKey.empty() &&
+                !(skipEnv.active && skipEnv.matches(item.sourceKey));
+        }
+
         bool shouldRenderAccurateSlaItemLike_0x6C9CA8(
             const PreparedRenderItem &item) {
-            return (item.blendMode & 0xF) != 6 && !item.skipFlag0 &&
-                !item.rawFlag16 && item.opacity != 0 && !item.sourceKey.empty();
+            return shouldRenderAccurateSlaItemLike_0x6C9CA8(item,
+                                                            skipSourceEnv());
         }
 
         bool computeAccurateSlaClipLike_0x6C9CA8(const PreparedRenderItem &item,
@@ -989,11 +1048,15 @@ namespace motion {
         int renderedItems = 0;
         int debugItems = 0, debugSkipClip = 0, debugSkipNoLayer = 0,
             debugSkipNoSource = 0, debugSkipCopy = 0;
+        // Snapshot the diagnostic switch once for the whole prepare pass; the
+        // per-item loop below must not re-evaluate the environment.
+        const auto &skipSrcEnv = skipSourceEnv();
         for(auto *itemPtr : _runtime->preparedRenderItemsTopLevel) {
             if(!itemPtr) {
                 continue;
             }
-            if(!shouldRenderAccurateSlaItemLike_0x6C9CA8(*itemPtr)) {
+            if(!shouldRenderAccurateSlaItemLike_0x6C9CA8(*itemPtr,
+                                                         skipSrcEnv)) {
                 if(auto *agg = detail::motionDebugAggregate();
                    agg && itemPtr->sourceKey.rfind("src/face", 0) == 0) {
                     agg->note("reject " + itemPtr->sourceKey.substr(0, 48),

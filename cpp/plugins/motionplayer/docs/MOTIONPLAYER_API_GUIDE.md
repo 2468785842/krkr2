@@ -590,7 +590,8 @@ Player::draw → renderToLayer / renderToSeparateLayerAdaptor / renderToD3DAdapt
 
 > 2026-12-08 以 NEKOPARA Vol.1 原版 `emoteplayer.dll` 做 oracle 逐项对拍后修订。
 > 展开的缺陷清单、证据与"为什么本轮不修"见
-> `.agents/notes/proposed/game-compat/2026-12-06-nekopara-motion-runtime.md` §13。
+> `../../../../.agents/notes/proposed/game-compat/2026-12-06-nekopara-motion-runtime.log.md` §13
+> （主 note 只留当前结论，历史与作废结论在 `.log.md`）。
 
 | 区域 | 状态 |
 |------|------|

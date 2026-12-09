@@ -19,7 +19,10 @@ namespace motion {
 
     enum TimelinePlayFlag {
         TimelinePlayFlagParallel = 1,
-        TimelinePlayFlagSequential = 2
+        // bit1 marks the difference channel (retail startTimeline writes
+        // flags | 1 | (diff ? 2 : 0)); Sequential is the legacy script name.
+        TimelinePlayFlagDifference = 2,
+        TimelinePlayFlagSequential = TimelinePlayFlagDifference
     };
 
     class EmotePlayer {
@@ -133,6 +136,10 @@ namespace motion {
         void create();
         void load(tTJSVariant data);
         tTJSVariant clone();
+        // Detached copy that clone() wraps (same EmotePlayer state + module
+        // snapshot). Exposed so unit tests can check the copy state without a
+        // TJS adaptor; clone() is the only production caller.
+        [[nodiscard]] std::unique_ptr<EmotePlayer> createDetachedCopy() const;
         tTJSVariant serialize();
         void unserialize(tTJSVariant data);
         void show();
@@ -178,6 +185,10 @@ namespace motion {
                                            tjs_int numparams,
                                            tTJSVariant **param,
                                            iTJSDispatch2 *objthis);
+        static tjs_error setTimelineBlendRatioCompat(tTJSVariant *result,
+                                                     tjs_int numparams,
+                                                     tTJSVariant **param,
+                                                     iTJSDispatch2 *objthis);
         double getVariable(ttstr label);
         tTJSVariant getVariableFrameList(ttstr label);
 
@@ -209,7 +220,12 @@ namespace motion {
         bool getTimelinePlaying(ttstr label);
         void stopTimeline(ttstr label);
 
-        void setTimelineBlendRatio(ttstr label, double ratio);
+        // The 5th argument is a variant so TJS may pass 2-4 args: NCB turns
+        // missing arguments into a void variant, and converting that to bool
+        // threw, aborting the script (01_01.ks line 581 stall).
+        void setTimelineBlendRatio(ttstr label, double ratio, double time = 0.0,
+                                   double ease = 0.0,
+                                   tTJSVariant stopWhenBlended = tTJSVariant());
         double getTimelineBlendRatio(ttstr label);
         void fadeInTimeline(ttstr label, double duration, tjs_int flags);
         void fadeOutTimeline(ttstr label, double duration, tjs_int flags);
@@ -394,7 +410,11 @@ namespace motion {
     // Thin wrapper for top-level NCB registration (avoids ncbind conflict)
     class D3DEmotePlayer : public EmotePlayer {
     public:
-        explicit D3DEmotePlayer(ResourceManager rm) : EmotePlayer(rm) {}
+        explicit D3DEmotePlayer(ResourceManager rm) : EmotePlayer(rm) {
+            // The D3D path was not part of the runtime oracle (which ran with
+            // -d3dmode=no), so keep the pre-t9 coefficient here.
+            getPlayer().setZFactor(1.0);
+        }
     };
 
 } // namespace motion

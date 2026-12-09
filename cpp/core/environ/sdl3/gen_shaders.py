@@ -40,6 +40,18 @@ def emit_array(name, data):
     return "\n".join(lines)
 
 
+# MSVC 的单个字符串字面量上限是 16380 字节（C2026），整段 MSL 一次性写成
+# 一个字面量会在 Windows 上编译失败，所以按块切开后用相邻字面量拼接。
+MSL_CHUNK_SIZE = 8000
+
+
+def emit_string(name, text):
+    chunks = [text[i:i + MSL_CHUNK_SIZE]
+              for i in range(0, len(text), MSL_CHUNK_SIZE)] or [""]
+    parts = "\n".join('R"msl(%s)msl"' % chunk for chunk in chunks)
+    return "static const char %s[] =\n%s;" % (name, parts)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--glslang", required=True)
@@ -67,8 +79,7 @@ def main():
             msl_text = fh.read()
 
         blocks.append(emit_array(prefix + "Spirv", spv_data))
-        blocks.append("static const char %sMsl[] = R\"msl(%s)msl\";" %
-                      (prefix, msl_text))
+        blocks.append(emit_string(prefix + "Msl", msl_text))
 
     os.makedirs(os.path.dirname(args.output) or ".", exist_ok=True)
     with open(args.output, "w", encoding="utf-8") as fh:

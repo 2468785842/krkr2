@@ -8,13 +8,21 @@
 > **编译 / 启动 / 日志 / 单测：** [`MOTIONPLAYER_RENDER_TEST.md`](MOTIONPLAYER_RENDER_TEST.md)
 
 **调试开关现状：全部是环境变量，不是编译宏。** 本仓库 `cpp/plugins/motionplayer/`
-只识别三个 `getenv` 开关（无 `EMOTE_DRAW_DEBUG` 之类编译期宏）：
+只识别下列 `getenv` 开关（无 `EMOTE_DRAW_DEBUG` 之类编译期宏）：
 
 | 变量 | 作用 |
 |---|---|
 | `KRKR2_MOTION_DEBUG_RECT=1` | 详细日志 + **向 Layer 主图像写红块**（见 §2.7.2 警告） |
 | `KRKR2_MOTION_DISABLE_CHILD_MERGE=1` | 关闭子 motion 合并，复现 2026-12-04 之前的旧行为 |
 | `KRKR2_MOTION_DUMP_PARAMS=1` | 转储参数表 |
+| `KRKR2_MOTION_SKIP_SRC=src/a,src/b` | 诊断：按 source 前缀丢弃渲染项（进程内解析一次，prepare 每轮快照，逐 item 只判一个预计算 bool） |
+| `KRKR2_MOTION_PROFILE=1` | 记录每帧 progress 毫秒分布（Tracy 构建用） |
+| `KRKR2_MOTION_LINEAR=1` | 位图拉伸强制走线性插值（`stFastLinear`），用于最近邻 A/B |
+| `KRKR2_MOTION_TRACE_TL=1` | 时间线 play/stop/blend/fadeOut 的调用序列 |
+| `KRKR2_MOTION_TRACE_ANIM=1` | `animating` 判定的来源与当前播放集合 |
+| `KRKR2_MOTION_TRACE_NODES=a,b` | 指定节点的 tick/角度/坐标，每 30 次 layer 更新一次 |
+| `KRKR2_MOTION_TRACE_TLST=1` | 时间线通道状态与参数表，每 30 次 layer 更新一次 |
+| `KRKR2_MOTION_TRACE_FIRST=n` | 每个 player 前 n 帧的根变换、drawAffine 与全节点角度 |
 
 旧版本本文描述的 `EMOTE_DRAW_DEBUG` / `EMOTE_DRAW_DEBUG_CENTER` /
 `EMOTE_DRAW_DEBUG_SOLID` 编译宏，以及 `EmoteDrawDebug.h`、`EmoteDrawDbg` 日志标签，
@@ -136,13 +144,20 @@ draw()                    →  解析目标 Layer 画布尺寸（queryLayerCanva
 
 ### 3.1 开关
 
-**全部是运行时环境变量，无需重新编译。** 本仓库只有三个：
+**全部是运行时环境变量，无需重新编译。** 本仓库的诊断开关如下（另有
+`KRKR2_MOTION_PROFILE` / `KRKR2_MOTION_LINEAR` 两个 A/B 专用）：
 
 | 变量 | 作用 | 落点 |
 |---|---|---|
 | `KRKR2_MOTION_DEBUG_RECT=1` | 详细路由/渲染项/裁剪日志，**并在 Layer 主图像上画 240×240 红块** | `PlayerRenderTargets.cpp:34-68` |
 | `KRKR2_MOTION_DISABLE_CHILD_MERGE=1` | 关闭 `nodeType` 3/4 子 motion 合并，用于复现旧行为 A/B | `PlayerRenderItems.cpp:549-564` |
 | `KRKR2_MOTION_DUMP_PARAMS=1` | 转储参数表条目 | 参数加载路径 |
+| `KRKR2_MOTION_SKIP_SRC=src/a,src/b` | 按 source 前缀丢弃渲染项，用于把补丁归因到具体图层（如 `src/#custom`） | `PlayerRenderTargets.cpp:247-300`、prepare 循环前快照 `:1052` |
+| `KRKR2_MOTION_TRACE_TL=1` | 时间线 play / stop / blend / fadeOut 的 label、flags 与播放集合前后值 | `PlayerTimeline.cpp:232,293,371,418`、`EmotePlayer.cpp:695` |
+| `KRKR2_MOTION_TRACE_ANIM=1` | `animating` 为何为真/假：tween、controls、主/差异时间线，每 60 次采样一条 | `PlayerCore.cpp:233` |
+| `KRKR2_MOTION_TRACE_NODES=a,b` | 指定层名的 tick、角度、坐标，每 30 次 layer 更新一条 | `PlayerUpdateLayers.cpp:88-142` |
+| `KRKR2_MOTION_TRACE_TLST=1` | 时间线通道状态、非默认状态与参数表，按 player 分组，每 30 次一条 | `PlayerUpdateLayers.cpp:144-248` |
+| `KRKR2_MOTION_TRACE_FIRST=n` | 每个 player 前 n 帧的根变换、drawAffine、参数表与全节点角度 | `PlayerUpdateLayers.cpp:250-306` |
 
 日志走 `G_PluginLog`（spdlog），统一带 `motion=` 前缀或动作标记（如
 `draw.renderToCanvas`、`setDrawAffine`、`0x6D4F14` 这类上游地址标记），

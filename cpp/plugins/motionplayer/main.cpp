@@ -438,7 +438,7 @@ NCB_REGISTER_SUBCLASS_DELAY(EmotePlayer) {
     Variant(TJS_W("TimelinePlayFlagParallel"),
             (tjs_int)TimelinePlayFlagParallel);
     Variant(TJS_W("TimelinePlayFlagDifference"),
-            (tjs_int)TimelinePlayFlagSequential);
+            (tjs_int)TimelinePlayFlagDifference);
 
     // Properties
     NCB_PROPERTY_RO(module, getModule);
@@ -527,7 +527,8 @@ NCB_REGISTER_SUBCLASS_DELAY(EmotePlayer) {
     NCB_METHOD(getTimelinePlaying);
     NCB_METHOD(stopTimeline);
     NCB_METHOD(setTimeline);
-    NCB_METHOD(setTimelineBlendRatio);
+    NCB_METHOD_RAW_CALLBACK(setTimelineBlendRatio,
+                            &EmotePlayer::setTimelineBlendRatioCompat, 0);
     NCB_METHOD(getTimelineBlendRatio);
     NCB_METHOD(fadeInTimeline);
     NCB_METHOD(fadeOutTimeline);
@@ -823,7 +824,7 @@ NCB_REGISTER_CLASS(D3DEmoteModule) {
     // The original plugin names the value 2 flag "Difference"; keep both names
     // because scripts and manual.tjs use either spelling.
     Variant(TJS_W("TimelinePlayFlagDifference"),
-            (tjs_int)TimelinePlayFlagSequential);
+            (tjs_int)TimelinePlayFlagDifference);
 
     // Properties
     NCB_PROPERTY(maskMode, getMaskMode, setMaskMode);
@@ -924,7 +925,8 @@ NCB_REGISTER_CLASS(D3DEmotePlayer) {
     NCB_METHOD(getTimelinePlaying);
     NCB_METHOD(stopTimeline);
     NCB_METHOD(setTimeline);
-    NCB_METHOD(setTimelineBlendRatio);
+    NCB_METHOD_RAW_CALLBACK(setTimelineBlendRatio,
+                            &EmotePlayer::setTimelineBlendRatioCompat, 0);
     NCB_METHOD(getTimelineBlendRatio);
     NCB_METHOD(fadeInTimeline);
     NCB_METHOD(fadeOutTimeline);

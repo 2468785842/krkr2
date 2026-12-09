@@ -2,6 +2,7 @@
 // shape phases Split from PlayerUpdateLayers.cpp for maintainability.
 //
 #include "PlayerUpdateLayersInternal.h"
+#include "CameraOffset.h"
 
 namespace motion {
     void Player::updateLayersPhase3_CameraConstraint() {
@@ -805,10 +806,11 @@ namespace motion {
 
             // Compute delta from root node position
             const auto &rootAcc = nodes[0].accumulated;
-            const double dx = -(camNode.accumulated.posX - rootAcc.posX);
-            const double dy = -(camNode.accumulated.posY * _zFactor +
-                                camNode.accumulated.posZ -
-                                (rootAcc.posY * _zFactor + rootAcc.posZ));
+            const double dx = detail::cameraOffsetDeltaX(
+                camNode.accumulated.posX, rootAcc.posX);
+            const double dy = detail::cameraOffsetDeltaY(
+                camNode.accumulated.posY, camNode.accumulated.posZ,
+                rootAcc.posY, rootAcc.posZ, _zFactor);
 
             // Transform by drawAffineMatrix (player+808..832)
             const auto &dam = _runtime->drawAffineMatrix;

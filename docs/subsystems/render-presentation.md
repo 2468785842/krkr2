@@ -102,6 +102,32 @@ limited 系数与 SDL_Renderer 的 YUV 着色器相同；光标预生成带透�
 `KRKR2_GPU_DEBUG=1` 打开 SDL_GPU 验证层。窗口呈现对拍的判据、命令与视频叠加层例外见
 [游戏与交互测试](../guides/game-testing.md#窗口呈现对拍有头)。
 
+## 着色器生成与 descriptor set 约定
+
+着色器在构建期由 `cpp/core/environ/sdl3/gen_shaders.py` 编成 SPIR-V 与 MSL 后内嵌，运行时不依赖
+glslang/spirv-cross。工具来自 vcpkg 的 `glslang`（host + `tools`）与 `spirv-cross`，查找在
+`cpp/core/environ/CMakeLists.txt`：manifest 模式不设置 `VCPKG_HOST_TRIPLET`，宿主工具仍落在默认宿主
+三元组目录，所以提示路径除了 host/target 三元组还按 `vcpkg_installed/*/tools` 补齐；缺工具时生成空桩，
+`Supported()` 为假，`hardware` 整体退回软件。
+
+生成的 MSL 按 8000 字节分块写成相邻字符串字面量：MSVC 单个字面量上限 16380 字节（C2026），
+整段写会编译失败。
+
+**片元阶段的资源必须落在 set 2/3**：SDL_GPU 的 Vulkan 后端按 `descriptorSetLayouts[0..3]` 依次装
+顶点采样器、顶点 uniform、片元采样器、片元 uniform，SPIR-V 里写错 set 在 Metal 上照常工作
+（MSL 只有 texture/buffer 索引），在 Vulkan 上则绑不上、采样读到 0。另外 `binding` 编号必须与 C++ 侧
+`SDL_BindGPUFragmentSamplers` / `SDL_PushGPUFragmentUniformData` 的顺序一致——那套顺序同时决定
+spirv-cross 给 MSL 分配的索引，两边改动要一起看。当前对应关系：
+
+| 着色器 | 采样器 binding | uniform binding |
+|---|---|---|
+| `gpu_texture.frag` | `uTexture` = 0 | — |
+| `gpu_blend2.frag` | 表 `uOpacityOnOpacity`=0、`uNegativeMul`=1，`uSrc`=2、`uDst`=3 | `RectParams`=0、`Params`=1 |
+| `gpu_colormap.frag` | 两张表 = 0/1，`uMask`=2、`uDst`=3 | `RectParams`=0、`Params`=1 |
+| `gpu_fill.frag` / `gpu_rect.vert` | — | 片元 `Fill`=0 / 顶点 `Transform`=0（顶点在 set 1） |
+
+Windows（Vulkan）上这 59 个 `sdlgpu_tests` 用例已实测通过，Intel UHD 630 与 GTX 1650 两种驱动结果一致。
+
 ## 共享设备与多窗口
 
 引擎合成与宿主呈现现在共用**同一台** `SDL_GPUDevice`，跨设备采样（SDL 定义为未定义行为）只剩

@@ -15,6 +15,7 @@
 #include <vector>
 #include <spdlog/spdlog.h>
 #include "tjs.h"
+#include "EmoteTween.h"
 #include "ResourceManager.h"
 #include "RuntimeSupport.h"
 
@@ -150,6 +151,10 @@ namespace motion {
         void setAllplaying(bool v) { _allplaying = v; }
         bool getPlaying() const;
         bool getAllplaying() const;
+        // Aligned to EmotePlayer::get_animating (emoteplayerclass.cpp:821-833):
+        // difference timelines (flags & 2) do NOT keep the player animating;
+        // running main timelines, control tweens and transform tweens do.
+        [[nodiscard]] bool animatingLike_0x824() const;
 
         void setSyncWaiting(bool v) { _syncWaiting = v; }
         bool getSyncWaiting() const { return _syncWaiting; }
@@ -261,6 +266,14 @@ namespace motion {
         void setEmoteScale(double scale, double transition = 0.0,
                            double ease = 0.0);
         void setRotate(double rot, double transition = 0.0, double ease = 0.0);
+        // Samples the coord/scale/rotate tweens into the root delta for this
+        // frame. No-op until a script setter actually armed one.
+        void applyTransformTweens();
+        void resetTransformTweens();
+        // Reference reports a running coord/scale/rotate transition as part of
+        // "needs another tick" (emoteplayerclass.cpp:824), which is what the
+        // script-visible `animating` property exposes.
+        [[nodiscard]] bool hasActiveTransformTweens() const;
         void setEmoteColor(tjs_uint32 color, double transition = 0.0,
                            double ease = 0.0);
         void setMirror(bool mirror);
@@ -428,7 +441,17 @@ namespace motion {
         tjs_int getTimelineTotalFrameCount(ttstr label);
         void playTimeline(ttstr label, tjs_int flags);
         void stopTimeline(ttstr label);
-        void setTimelineBlendRatio(ttstr label, double ratio);
+        // The 5th argument is a variant so TJS may pass 2-4 args: NCB turns
+        // missing arguments into a void variant, and converting that to bool
+        // threw, aborting the script (01_01.ks line 581 stall).
+        void setTimelineBlendRatio(ttstr label, double ratio, double time = 0.0,
+                                   double ease = 0.0,
+                                   tTJSVariant stopWhenBlended = tTJSVariant());
+        // Timeline channel bits (retail startTimeline): bit0 is always set and
+        // bit1 marks the difference channel. Motion PlayFlag* values are a
+        // different domain and must not be stored here.
+        [[nodiscard]] int timelineChannelFlags(const std::string &label,
+                                               int flags) const;
         double getTimelineBlendRatio(ttstr label);
         void fadeInTimeline(ttstr label, double duration, tjs_int flags);
         void fadeOutTimeline(ttstr label, double duration, tjs_int flags);
@@ -488,6 +511,10 @@ namespace motion {
                                                  tjs_int numparams,
                                                  tTJSVariant **param,
                                                  iTJSDispatch2 *objthis);
+        static tjs_error setTimelineBlendRatioCompat(tTJSVariant *result,
+                                                     tjs_int numparams,
+                                                     tTJSVariant **param,
+                                                     iTJSDispatch2 *objthis);
         static tjs_error isPlayingCompat(tTJSVariant *result, tjs_int numparams,
                                          tTJSVariant **param,
                                          iTJSDispatch2 *objthis);
@@ -706,9 +733,6 @@ namespace motion {
                                            bool autoStop, double value,
                                            double transition, double ease);
         void refreshFixedControllerEvalOutputsLike_0x67D01C();
-        void
-        accumulateTimelineContributionLike_0x67C560(const std::string &label,
-                                                    double &value);
         void setVariableResolvedWeightLike_0x671228(const std::string &key,
                                                     double value,
                                                     double transition,
@@ -732,6 +756,13 @@ namespace motion {
                                                double value);
         void writeEvalResultValueLike_0x6C4668(const std::string &label,
                                                int mode, double value);
+        // Control lane write (retail controlVariables): updates the eval store
+        // and parameter bindings but leaves the script-facing base variables
+        // (_variableValues) untouched. Derived values (timeline contribution,
+        // clamp controls) must go through this so they are rebuilt from the
+        // base every frame instead of feeding themselves.
+        void writeEvalOutputValueLike_0x6C4668(const std::string &label,
+                                               double value);
         bool renderToLayer(iTJSDispatch2 *layerObject, bool skipUpdate = false);
         bool renderToCanvasLike_0x6C7440(tTJSVariant *target,
                                          bool willCallUpdateLayerAfterDraw);
@@ -823,6 +854,14 @@ namespace motion {
         tjs_int _maskMode = 0; // libkrkr2.so +1148
         std::uint32_t _colorWeightPacked = 0xFF808080u; // libkrkr2.so +1156
         bool _independentLayerInherit = false; // libkrkr2.so +1097
+        // Effective z→Y coefficient (retail player+0x268). The retail non-D3D
+        // EmotePlayer runs at 0 (runtime oracle: geo1/geo3, 31k vertex passes,
+        // only copy-propagated zeros, no writer of 0 in the binary), so
+        // EmotePlayer's constructor narrows its inner player to 0. Motion
+        // .Player is a public class used by non-emote titles and keeps the
+        // historical default 1.0; D3DEmotePlayer also stays at 1.0 until that
+        // path is measured. The `posZ * _zFactor` term in
+        // PlayerUpdateGeometry.cpp:271-272 stays in place.
         double _zFactor = 1.0;
         tTJSVariant _cameraTarget;
         tTJSVariant _cameraPosition;
@@ -952,6 +991,9 @@ namespace motion {
         double _bustScale = 1.0; // player+1200
         double _rotateAngle = 0.0; // sub_672568 rotation parameter
         bool _physicsDisabled = false; // player+1159
+        // True when initPhysics() took its rule set from the script object, so
+        // updateSwingPhysics() must not replace it with the motion's own.
+        bool _physicsRulesFromScript = false;
         bool _emoteAnimatorFlag = false; // player+1161
         bool _emoteDirty = false; // player+1162
         struct EmoteCoordState {
@@ -965,6 +1007,16 @@ namespace motion {
             double transition = 0.0;
             double ease = 0.0;
         } _emoteScaleState, _emoteRotState;
+        // Per-property tweens for the script transition arguments. The
+        // reference keeps coordX/coordY/scale/scaleY/rotation as separate
+        // tweens and samples them every control tick
+        // (emoteplayerclass.cpp:840-844); storing the target on its own made
+        // setScale/setRotate jump instead of easing.
+        detail::EmoteTween _coordTweenX;
+        detail::EmoteTween _coordTweenY;
+        detail::EmoteTween _scaleTweenX;
+        detail::EmoteTween _scaleTweenY;
+        detail::EmoteTween _rotTween;
         struct EmoteColorState {
             tjs_uint32 packed = 0;
             std::array<float, 4> rgbaBytes{ 0.f, 0.f, 0.f, 0.f };

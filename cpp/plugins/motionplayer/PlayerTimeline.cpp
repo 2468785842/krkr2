@@ -202,7 +202,38 @@ namespace motion {
         return 0;
     }
 
+    namespace {
+        std::string tlSetString(const std::vector<std::string> &labels) {
+            std::string out;
+            for(const auto &label : labels) {
+                if(!out.empty()) {
+                    out += ",";
+                }
+                out += label;
+            }
+            return out.empty() ? std::string("<empty>") : out;
+        }
+    } // namespace
+
+    int Player::timelineChannelFlags(const std::string &label,
+                                     int flags) const {
+        const auto *motion = (_runtime && _runtime->activeMotion)
+            ? _runtime->activeMotion.get()
+            : nullptr;
+        const bool diff = motion != nullptr &&
+            std::find(motion->diffTimelineLabels.begin(),
+                      motion->diffTimelineLabels.end(),
+                      label) != motion->diffTimelineLabels.end();
+        return flags | 1 | (diff ? 2 : 0);
+    }
+
     void Player::playTimeline(ttstr label, tjs_int flags) {
+        static const bool traceTl =
+            std::getenv("KRKR2_MOTION_TRACE_TL") != nullptr;
+        const std::string traceKey = detail::narrow(label);
+        const std::string traceBefore = traceTl
+            ? tlSetString(_runtime->playingTimelineLabels)
+            : std::string();
         ensureMotionLoaded();
         if(!_runtime->activeMotion) {
             return;
@@ -231,7 +262,8 @@ namespace motion {
             }
         }
 
-        it->second.flags = flags;
+        // Retail startTimeline: playing.flags = flags | 1 | (diff ? 2 : 0).
+        it->second.flags = timelineChannelFlags(key, flags);
         it->second.playing = true;
         it->second.currentTime = 0.0;
         it->second.blendRatio = 1.0;
@@ -249,9 +281,19 @@ namespace motion {
                                                    controlIt->second, 0.0);
         }
         _allplaying = !_runtime->playingTimelineLabels.empty();
+        if(traceTl) {
+            G_PluginLog.warn("TL play label={} flags={} before=[{}] after=[{}]",
+                             traceKey, static_cast<int>(flags), traceBefore,
+                             tlSetString(_runtime->playingTimelineLabels));
+        }
     }
 
     void Player::stopTimeline(ttstr label) {
+        static const bool traceTl =
+            std::getenv("KRKR2_MOTION_TRACE_TL") != nullptr;
+        const std::string traceBefore = traceTl
+            ? tlSetString(_runtime->playingTimelineLabels)
+            : std::string();
         const auto key = detail::narrow(label);
         if(label.IsEmpty()) {
             for(auto &[_, state] : _runtime->timelines) {
@@ -287,9 +329,52 @@ namespace motion {
         }
 
         _allplaying = !_runtime->playingTimelineLabels.empty();
+        if(traceTl) {
+            G_PluginLog.warn("TL stop label={} before=[{}] after=[{}]",
+                             label.IsEmpty() ? std::string("<all>") : key,
+                             traceBefore,
+                             tlSetString(_runtime->playingTimelineLabels));
+        }
     }
 
-    void Player::setTimelineBlendRatio(ttstr label, double ratio) {
+    tjs_error Player::setTimelineBlendRatioCompat(tTJSVariant *,
+                                                  tjs_int numparams,
+                                                  tTJSVariant **param,
+                                                  iTJSDispatch2 *objthis) {
+        auto *self =
+            ncbInstanceAdaptor<Player>::GetNativeInstance(objthis, true);
+        if(!self) {
+            return TJS_E_INVALIDOBJECT;
+        }
+        if(numparams < 2 || !param[0] || !param[1]) {
+            return TJS_E_INVALIDPARAM;
+        }
+        const auto label = ttstr(*param[0]);
+        const double ratio = param[1]->AsReal();
+        const double time =
+            (numparams >= 3 && param[2]) ? param[2]->AsReal() : 0.0;
+        const double ease =
+            (numparams >= 4 && param[3]) ? param[3]->AsReal() : 0.0;
+        const bool stop =
+            (numparams >= 5 && param[4] && param[4]->Type() != tvtVoid) &&
+            param[4]->AsInteger() != 0;
+        self->setTimelineBlendRatio(label, ratio, time, ease, stop);
+        return TJS_S_OK;
+    }
+
+    void Player::setTimelineBlendRatio(ttstr label, double ratio, double time,
+                                       double ease,
+                                       tTJSVariant stopWhenBlended) {
+        const bool stop = stopWhenBlended.Type() != tvtVoid &&
+            stopWhenBlended.AsInteger() != 0;
+        static const bool traceTl =
+            std::getenv("KRKR2_MOTION_TRACE_TL") != nullptr;
+        if(traceTl) {
+            G_PluginLog.warn("TL blend label={} ratio={:.3f} time={:.2f} "
+                             "ease={:.2f} stop={}",
+                             detail::narrow(label), ratio, time, ease,
+                             stop ? 1 : 0);
+        }
         ensureMotionLoaded();
         if(_runtime->timelines.empty() && _runtime->activeMotion) {
             detail::primeTimelineStates(_runtime->timelines,
@@ -299,9 +384,10 @@ namespace motion {
         const auto key = detail::narrow(label);
         auto &state = _runtime->timelines[key];
         state.label = key;
-        state.blendRatio = ratio;
-        state.blendAnimator = {};
-        state.blendAutoStop = false;
+        // Retail setTimelineBlendRatio is a retargeted tween: keep the current
+        // blend and fade to ratio over `time` (frames). Dropping time/ease made
+        // the script's "0 then fade in" sequence impossible to apply.
+        setTimelineBlendLike_0x6735AC(key, stop, ratio, time, ease);
     }
 
     double Player::getTimelineBlendRatio(ttstr label) {
@@ -320,13 +406,19 @@ namespace motion {
                       _runtime->playingTimelineLabels.end(),
                       key) != _runtime->playingTimelineLabels.end();
         if(!alreadyPlaying) {
-            playTimeline(label, 3);
+            // 3 (parallel|difference) only for difference timelines; main
+            // timelines stay 1. playTimeline normalizes the channel bit again.
+            playTimeline(label, timelineChannelFlags(key, 0) & 2 ? 3 : 1);
             setTimelineBlendLike_0x6735AC(key, false, 0.0, 0.0, 0.0);
         }
         setTimelineBlendLike_0x6735AC(key, false, 1.0, duration, 0.0);
     }
 
     void Player::fadeOutTimeline(ttstr label, double duration, tjs_int) {
+        if(std::getenv("KRKR2_MOTION_TRACE_TL")) {
+            G_PluginLog.warn("TL fadeOut label={} duration={:.2f}",
+                             detail::narrow(label), duration);
+        }
         setTimelineBlendLike_0x6735AC(detail::narrow(label), true, 0.0,
                                       duration, 0.0);
     }
@@ -389,7 +481,7 @@ namespace motion {
         const auto playOne = [&](const std::string &timelineLabel) {
             auto &state = _runtime->timelines[timelineLabel];
             state.label = timelineLabel;
-            state.flags = flags;
+            state.flags = timelineChannelFlags(timelineLabel, flags);
             state.blendRatio = 1.0;
             state.playing = true;
             if(!chainMode) {
@@ -425,16 +517,9 @@ namespace motion {
             }
         }
 
-        if(!started) {
-            const auto &primary =
-                !_runtime->activeMotion->mainTimelineLabels.empty()
-                ? _runtime->activeMotion->mainTimelineLabels
-                : _runtime->activeMotion->diffTimelineLabels;
-            for(const auto &timelineLabel : primary) {
-                playOne(timelineLabel);
-                started = true;
-            }
-        }
+        // Retail play()/startTimeline start only the requested timeline and
+        // return without starting anything when the label is unknown; there is
+        // no "start every primary clip" fallback.
 
         _allplaying = !_runtime->playingTimelineLabels.empty();
         return started;
@@ -541,7 +626,7 @@ namespace motion {
         const auto playOne = [&](const std::string &timelineLabel) {
             auto &state = self->_runtime->timelines[timelineLabel];
             state.label = timelineLabel;
-            state.flags = flags;
+            state.flags = self->timelineChannelFlags(timelineLabel, flags);
             state.blendRatio = 1.0;
             state.playing = true;
             if(!chainMode) {
@@ -580,16 +665,8 @@ namespace motion {
             }
         }
 
-        if(!started) {
-            const auto &primary =
-                !self->_runtime->activeMotion->mainTimelineLabels.empty()
-                ? self->_runtime->activeMotion->mainTimelineLabels
-                : self->_runtime->activeMotion->diffTimelineLabels;
-            for(const auto &timelineLabel : primary) {
-                playOne(timelineLabel);
-                started = true;
-            }
-        }
+        // Retail play() starts no timeline; a label that is not a timeline
+        // leaves the playing set empty (startTimeline would return).
 
         self->_allplaying = !self->_runtime->playingTimelineLabels.empty();
 

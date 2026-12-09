@@ -10,12 +10,17 @@ namespace {
 
     // 非 ASCII 目录：Windows 上如果 CRT 按 ANSI 代码页解释 UTF-8 路径，
     // 这里的每个用例都会失败；POSIX 上等价于普通路径。
+    //
+    // catch_discover_tests 把每个 TEST_CASE 注册成独立的 ctest 用例，并行执行时
+    // 是多个进程，所以各用例必须落在不同子目录，否则构造/析构里的 remove_all
+    // 会删掉别人正在用的目录。
     struct Utf8TempDir {
         std::filesystem::path path;
 
-        Utf8TempDir() {
+        explicit Utf8TempDir(const char *leaf) {
             path = std::filesystem::temp_directory_path() /
-                std::filesystem::u8path(u8"krkr2-测试-编码");
+                std::filesystem::u8path(u8"krkr2-测试-编码") /
+                std::filesystem::u8path(leaf);
             std::error_code ec;
             std::filesystem::remove_all(path, ec);
             std::filesystem::create_directories(path, ec);
@@ -44,7 +49,7 @@ namespace {
 } // namespace
 
 TEST_CASE("UTF-8 path creates and reads back a file") {
-    const Utf8TempDir dir;
+    const Utf8TempDir dir("create-read");
     const std::string file = dir.u8() + u8"/脚本-テスト.txt";
 
     const std::string payload = u8"日本語と中文";
@@ -61,7 +66,7 @@ TEST_CASE("UTF-8 path creates and reads back a file") {
 }
 
 TEST_CASE("UTF-8 path removes files and empty directories") {
-    const Utf8TempDir dir;
+    const Utf8TempDir dir("remove");
     const std::string file = dir.u8() + u8"/待删- файл.bin";
 
     {
@@ -80,7 +85,7 @@ TEST_CASE("UTF-8 path removes files and empty directories") {
 }
 
 TEST_CASE("missing UTF-8 path fails to open without crashing") {
-    const Utf8TempDir dir;
+    const Utf8TempDir dir("missing");
     const std::string file = dir.u8() + u8"/不存在.txt";
     REQUIRE(TVPOpenUtf8File(file.c_str(), "rb") == nullptr);
     REQUIRE_FALSE(TVPRemoveUtf8Path(file.c_str()));

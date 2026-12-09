@@ -80,6 +80,13 @@ set(SDLGPU_GEN_DIR ${CMAKE_CURRENT_BINARY_DIR}/gen/sdlgpu)
 set(VCPKG_HOST_TOOLS
     ${VCPKG_INSTALLED_DIR}/${VCPKG_HOST_TRIPLET}/tools
     ${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/tools)
+# manifest 模式不设置 VCPKG_HOST_TRIPLET，宿主工具仍落在默认宿主三元组目录里；
+# 不补这段就会退化成 vcpkg_installed//tools，工具装了也搜不到。
+if(VCPKG_INSTALLED_DIR)
+    file(GLOB SDLGPU_TOOL_ROOTS LIST_DIRECTORIES true CONFIGURE_DEPENDS
+        ${VCPKG_INSTALLED_DIR}/*/tools)
+    list(APPEND VCPKG_HOST_TOOLS ${SDLGPU_TOOL_ROOTS})
+endif()
 find_program(GLSLANG_VALIDATOR
     NAMES glslangValidator glslangValidator.exe
     HINTS ${VCPKG_HOST_TOOLS} PATH_SUFFIXES glslang)
