@@ -79,7 +79,22 @@ snapshot 0.082、blend2 0.005（合计 87.9%）。两次重采的比值区间是
 所以截帧能得到“0 差异”其实是“两边都没截到叠加层”。这不是翻转的功能阻断项，是验证
 手段的缺口。
 
-## 复现
+## 2026-12-10 复测：差距收窄，但仍未达门限
+
+上传缓冲复用（`e7e74dc`）、子矩形接管（`28aab87`/`ce4f0c6`）与呈现引用（`914d681`）
+落地后按同一"无插桩墙钟/CPU 斜率"口径复测（Release，`out/macos/release`，tslm 副本，
+headless，seed 0，200→2200 帧、每档取 3 次最小值）：
+
+| 配置 | 墙钟斜率 | CPU 斜率 |
+|---|---|---|
+| software | 0.501ms/帧 | 0.462ms/帧 |
+| hardware（软件合成 + GPU 呈现，当前默认） | 0.594ms/帧 | 0.651ms/帧 |
+| hardware + `KRKR2_GPU_COPY=1` | 0.666ms/帧 | 0.766ms/帧 |
+
+差距从 2.2–2.8 倍收敛到 1.33 倍（GPU 合成），默认硬件（软件合成 + GPU 呈现）为 1.19 倍。
+`KRKR2_GPU_STATS=1` 显示回读已不是主因：600 帧 snapshots=426 但 `snapshotUs` 合计仅 29.6ms
+（0.05ms/帧），uploads=296/866MB；剩余差距是 GPU 提交与混合本身。回退合计 1 次（`Copy` 缩放）。
+**结论不变：仍不翻转默认值**，但触发条件应改成"GPU 合成 ≤ 软件基线"，与回读占比脱钩。
 
 ```sh
 cmake --preset macos-tracy -B out/macos/team-present-tracy \
