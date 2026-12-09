@@ -37,6 +37,16 @@ if(TARGET krkr2)
             --output-dir ${CMAKE_BINARY_DIR}/fillcolor-opa)
     set_tests_properties(fillcolor-opa-runtime PROPERTIES TIMEOUT 120 LABELS "integration;visual")
 
+    # SD 转场（ConstAlphaBlend_SD/_a/_d）：引擎只用 tTVPCrossFadeTransHandler 派发，
+    # 需要 RPC 逐帧 update() 推进相位。证据分级走 backend_evidence（t44/t45）：
+    # 有 GPU 的机器记 gpu 级、只有软件渲染器的 CI 记 software 级；像素判据不变。
+    # 不加 --require-gpu，避免 GPU 缺失（Linux/Windows CI）时把环境差异判成缺陷。
+    add_test(NAME sd-transition-runtime
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/game-smoke/repros/sd_transition_probe.py
+            --engine $<TARGET_FILE:krkr2>
+            --output-dir ${CMAKE_BINARY_DIR}/sd-transition)
+    set_tests_properties(sd-transition-runtime PROPERTIES TIMEOUT 300 LABELS "integration;visual")
+
     # 视频叠加层：截帧钩子带 overlay（KRKR2_CAPTURE_OVERLAY=1）+ 不依赖 Timer 的
     # 夹具；断言视频矩形左右半色与两后端像素差，证明 overlay 真的被画出来。
     add_test(NAME video-overlay-runtime

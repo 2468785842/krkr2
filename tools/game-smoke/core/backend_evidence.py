@@ -62,6 +62,18 @@ def engine_route(lines):
     return None
 
 
+def classify_run(lines, renderer=None, methods=None):
+    """classify() 的补充：显式跑在 software 后端时也算 software 级证据。
+
+    这类用例（例如转场 SD、文字 alpha 层）在 software 上跑的像素比对同样有意义，
+    只是不覆盖 GPU 接管分支；把它记成"无证据"会让 CPU-only 环境必然失败。
+    """
+    tier, detail = classify(lines, methods=methods)
+    if tier is None and renderer == "software":
+        return TIER_SOFTWARE, "renderer=software（软件路径，不要求 GPU 接管）"
+    return tier, detail
+
+
 def classify(lines, methods=None):
     """返回 (tier, detail)；tier 是 "gpu" / "software" / None。
 

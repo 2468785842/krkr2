@@ -156,8 +156,12 @@ python tools/trace/window_parity.py \
 转场专用的 `ConstAlphaBlend_SD` 族不能放进静态场景：crossfade 只在过渡图层被再次完成时
 推进，而 TJS 的每帧钩子在虚拟时钟下不触发。它们由
 `python3 tools/game-smoke/repros/sd_transition_probe.py --engine <krkr2> --output-dir out/sd-transition`
-经 RPC 逐帧 `step` + `update()` 驱动，同时核对两端像素（`max_delta<=1`、超阈 0）与
-`[gpu] 接管 ConstAlphaBlend_SD*` 日志——只有像素一致不足以证明覆盖（两端可能都回退了软件）。
+经 RPC 逐帧 `step` + `update()` 驱动（已注册 ctest `sd-transition-runtime`），同时核对两端
+像素（`max_delta<=1`、超阈 0）与**证据分级**——只有像素一致不足以证明覆盖（两端可能都回退了
+软件）。分级沿用 `tools/game-smoke/core/backend_evidence.py`：日志出现 `[gpu] 接管
+ConstAlphaBlend_SD*` 记 gpu 级；显式跑在 software 渲染器记 software 级；两者都没有判失败。
+默认**不**硬要求接管，只有 `--require-gpu` 才要求至少一侧给出 GPU 接管证据（无 GPU 的 CI 因此
+不会假失败）；`--renderer software|hardware` 可只跑一侧，报告会注明"没有跨后端像素对比"。
 
 **视频叠加层与虚拟光标默认不在截帧里**：`KRKR2_CAPTURE`/`KRKR2_CAPTURE_REFERENCE`
 只重绘引擎图层源纹理（软件路径在 renderer 目标纹理上重画、GPU 路径在离屏目标上重画），

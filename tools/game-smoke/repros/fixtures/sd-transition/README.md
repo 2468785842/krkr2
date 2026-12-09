@@ -28,3 +28,20 @@ python3 tools/game-smoke/repros/sd_transition_probe.py \
 - 像素：软件 vs 硬件（`KRKR2_GPU_COPY=1`）同一相位帧 `max_delta<=1`、超阈 0；
 - 接管：硬件日志必须出现 `[gpu] 接管 ConstAlphaBlend_SD`、`..._SD_a`、`..._SD_d` 三条。
 两条都满足才算覆盖；只有像素一致可能是两端都回退了软件。
+
+## 验证与证据分级
+
+驱动器是 `tools/game-smoke/repros/sd_transition_probe.py`（已注册 ctest
+`sd-transition-runtime`）。转场相位只能靠 RPC 逐帧 `step(1)` + 每帧
+`transitions[i].update()` 推进，静态场景或 `Timer` 都不会让 crossfade 前进。
+
+证据分级沿用 `tools/game-smoke/core/backend_evidence.py`：
+
+- `gpu`：引擎日志出现 `[gpu] 接管 ConstAlphaBlend_SD` / `_SD_a` / `_SD_d`；
+- `software`：显式跑在 software 渲染器上（软件路径的像素比对同样有意义）；
+- 无：两类都没有 → 判失败（防"两侧都没画"的假通过）。
+
+默认**不硬要求**接管：只有加 `--require-gpu`（等价于"确定有 GPU 的 CI"）才要求至少一侧给出
+GPU 接管证据。像素判据不受影响——两侧都跑时跨后端对比必须有结论且通过，不能被另一侧掩盖。
+`--renderer software|hardware` 可只跑一侧（例如无 GPU 环境复验软件路径），此时报告里注明
+"只跑一侧，没有跨后端像素对比"。
