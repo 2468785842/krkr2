@@ -314,14 +314,29 @@ void iTVPTexture2D::RecycleProcess() {
     }
     _toDeleteTextures.clear();
 }
+
+void iTVPTexture2D::ReleasePresentRef() {
+    if(PresentRefs > 0)
+        --PresentRefs;
+    // 引擎已经释放、呈现引用也放掉，这时才真正进入删除队列。
+    if(PresentRefs == 0 && RefCount == 0)
+        _toDeleteTextures.push_back(this);
+}
 static tTVPAtExit TVPReleaseTexture2D(TVP_ATEXIT_PRI_RELEASE + 500,
                                       iTVPTexture2D::RecycleProcess);
 
 void iTVPTexture2D::Release() {
-    if(RefCount == 1)
-        _toDeleteTextures.push_back(this);
-    else
+    if(RefCount == 0)
+        return;
+    if(RefCount == 1) {
+        RefCount = 0;
+        // 宿主还持有呈现引用时先不删：画面可能仍在本帧/上一帧使用它，
+        // ReleasePresentRef 会补上删除。
+        if(PresentRefs == 0)
+            _toDeleteTextures.push_back(this);
+    } else {
         --RefCount;
+    }
 }
 
 class iTVPSoftwareTexture2D : public iTVPTexture2D {

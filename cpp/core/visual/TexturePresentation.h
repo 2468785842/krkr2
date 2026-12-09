@@ -76,6 +76,18 @@ namespace krkr::render {
             owner = &source;
             release = [](void *p) { static_cast<T *>(p)->Release(); };
         }
+
+        // 呈现引用：只保活，不计入 IsIndependent()。宿主在等过 GPU fence 之后
+        // 允许引擎原位复用该纹理。
+        template <typename T>
+        void ResetPresent(T &source) {
+            if(owner == &source)
+                return;
+            source.AddPresentRef();
+            Reset();
+            owner = &source;
+            release = [](void *p) { static_cast<T *>(p)->ReleasePresentRef(); };
+        }
     };
 
 } // namespace krkr::render

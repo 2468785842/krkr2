@@ -855,7 +855,7 @@ namespace krkr::sdl {
             void UpdateDrawBuffer(iTVPTexture2D *source) override {
                 if(!source)
                     return;
-                lastSourceLease.Reset(*source);
+                lastSourceLease.ResetPresent(*source);
                 lastSource = source;
                 auto presentation = source->GetPresentationFrame();
                 // 覆盖上一帧用过的 GPU 纹理前，先等它执行完。
@@ -885,7 +885,7 @@ namespace krkr::sdl {
                         presentation = source->GetSoftwarePresentationFrame();
                     } else {
                         // 源纹理归引擎所有，只持租约；呈现时直接用它的句柄。
-                        gpuSourceLease.Reset(*source);
+                        gpuSourceLease.ResetPresent(*source);
                         gpuSourceTexture = gpuFrame->texture;
                         gpuSourceWidth = gpuFrame->width;
                         gpuSourceHeight = gpuFrame->height;
@@ -1437,6 +1437,9 @@ namespace krkr::sdl {
                 gpuDevice = nullptr;
                 gpuMode = false;
             }
+
+            // 一帧开始前等上一帧的呈现提交完成。
+            void RetirePresent() { RetireGpuFrame(); }
 
             // 等上一帧的 GPU 提交完成。覆盖 GPU 纹理内容、替换/释放纹理，或
             // 松开引擎给的源纹理之前都要先调用；没有在途帧时是空操作。
@@ -2788,6 +2791,10 @@ namespace krkr::sdl {
             session->nextFrame =
                 std::max(frame, session->nextFrame) + session->frameInterval;
 #endif
+            // 引擎绘制前先等上一帧的呈现提交完成：这样引擎可以原位写回
+            // 纹理（宿主只持呈现引用，不抬 IsIndependent 的引用计数）。
+            for(const auto &window : windows)
+                window->RetirePresent();
             // 截帧模式下时间由宿主步进，与 headless 口径一致：一帧等于一格
             // 游戏时间，定时器也按同一格推进。
             if(krkr::virtualclock::Enabled()) {

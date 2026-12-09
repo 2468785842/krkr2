@@ -82,15 +82,26 @@ struct TVPTextureFormat {
 class iTVPTexture2D {
 protected:
     int RefCount;
+    // 呈现引用：宿主在"这一帧的画面来自这张纹理"期间持有，只保证对象存活，
+    // 不参与 IsIndependent() 判定——宿主在下一帧绘制前会等 GPU fence，届时
+    // 纹理可以原位复用，不必写时复制。
+    int PresentRefs;
     tjs_int Width; // actual width
     tjs_int Height; // actual height
     // int Flags, TexWidth, TexHeight, ActualWidth, ActualHeight;
-    iTVPTexture2D(tjs_int w, tjs_int h) : Width(w), Height(h), RefCount(1) {}
+    iTVPTexture2D(tjs_int w, tjs_int h) :
+        RefCount(1), PresentRefs(0), Width(w), Height(h) {}
 
 public:
     virtual ~iTVPTexture2D() = default;
     void AddRef() { ++RefCount; }
     virtual void Release();
+    void AddPresentRef() {
+        if(PresentRefs == 0 && RefCount == 0)
+            return; // 已交给释放队列，不能再被引用
+        ++PresentRefs;
+    }
+    void ReleasePresentRef();
     tjs_uint GetWidth() const { return Width; }
     tjs_uint GetHeight() const { return Height; }
     virtual tjs_uint GetInternalWidth() const { return Width; }
