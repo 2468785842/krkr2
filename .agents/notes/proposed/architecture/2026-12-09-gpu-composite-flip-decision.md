@@ -94,7 +94,20 @@ headless，seed 0，200→2200 帧、每档取 3 次最小值）：
 差距从 2.2–2.8 倍收敛到 1.33 倍（GPU 合成），默认硬件（软件合成 + GPU 呈现）为 1.19 倍。
 `KRKR2_GPU_STATS=1` 显示回读已不是主因：600 帧 snapshots=426 但 `snapshotUs` 合计仅 29.6ms
 （0.05ms/帧），uploads=296/866MB；剩余差距是 GPU 提交与混合本身。回退合计 1 次（`Copy` 缩放）。
-**结论不变：仍不翻转默认值**，但触发条件应改成"GPU 合成 ≤ 软件基线"，与回读占比脱钩。
+
+**口径修正**：上面这组 headless 斜率里，每帧的帧哈希会强制 `GetSoftwarePresentationFrame`
+（GPU 合成时=整幅回读，软件合成时=整幅 memcpy+FNV），两档都测得偏大。改用窗口模式
+（`--frames`，无 RPC 哈希，仍含 16ms 帧节拍）比较 CPU 斜率更贴近真实使用：
+
+| 配置（Release，600→2400 帧） | CPU 斜率 |
+|---|---|
+| software | 0.884ms/帧 |
+| hardware（软件合成 + GPU 呈现） | 1.068ms/帧 |
+| hardware + `KRKR2_GPU_COPY=1` | 1.067ms/帧 |
+
+窗口口径下 GPU 合成与"软件合成 + GPU 呈现"持平（都约 1.07ms/帧），比软件高 21%。
+**结论不变：仍不翻转默认值**；触发条件保持"GPU 合成 ≤ 软件基线"，验收须用窗口 CPU 斜率，
+不能用 headless 帧哈希口径。回读与上传的定论以窗口为准（无强制回读）。
 
 ```sh
 cmake --preset macos-tracy -B out/macos/team-present-tracy \
