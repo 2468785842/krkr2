@@ -1888,7 +1888,7 @@ namespace {
     }
 } // namespace
 
-TEST_CASE("环境变量开关按文档语义归一化（0/false/off/no 关闭）") {
+TEST_CASE("Boolean environment switches normalise as documented") {
     using namespace krkr::sdl;
 
     const auto set = [](const char *name, const char *value) {

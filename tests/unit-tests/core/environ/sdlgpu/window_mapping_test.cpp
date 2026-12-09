@@ -9,7 +9,7 @@
 using krkr::sdl::MapLayerToWindow;
 using krkr::sdl::MapWindowToLayer;
 
-TEST_CASE("窗口坐标映射按 letterbox 缩放到图层坐标") {
+TEST_CASE("Window point maps through the letterbox into layer coordinates") {
     constexpr float layerW = 1280.0f;
     constexpr float layerH = 720.0f;
     constexpr float windowW = 1280.0f;
@@ -85,7 +85,7 @@ TEST_CASE("窗口坐标映射按 letterbox 缩放到图层坐标") {
     }
 }
 
-TEST_CASE("Retina 物理像素不参与输入映射") {
+TEST_CASE("Retina physical pixels do not affect input mapping") {
     constexpr float layerW = 1280.0f;
     constexpr float layerH = 720.0f;
     // 逻辑尺寸是 SDL 事件坐标的空间：同一逻辑窗口下，物理像素翻倍不改变结果。
