@@ -229,6 +229,83 @@ namespace motion {
         return _allplaying;
     }
 
+    bool Player::animatingLike_0x824() const {
+        static const bool traceAnim =
+            std::getenv("KRKR2_MOTION_TRACE_ANIM") != nullptr;
+        const auto logState = [&](const char *why) {
+            if(!traceAnim) {
+                return;
+            }
+            static int animTick = 0;
+            if((animTick++ % 60) != 0) {
+                return;
+            }
+            std::string playing;
+            if(_runtime) {
+                for(const auto &label : _runtime->playingTimelineLabels) {
+                    if(!playing.empty())
+                        playing += ",";
+                    playing += label;
+                }
+            }
+            G_PluginLog.warn("ANIM why={} allplaying={} tweens={} playing=[{}]",
+                             why, _allplaying ? 1 : 0,
+                             hasActiveTransformTweens() ? 1 : 0, playing);
+        };
+        if(hasActiveTransformTweens()) {
+            logState("tweens");
+            return true;
+        }
+        // controlsAnimating(): variable/controller tweens and unfinished
+        // blends.
+        const auto anyActive = [](const auto &bucket) {
+            for(const auto &[name, anim] : bucket) {
+                (void)name;
+                if(anim.active) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        if(anyActive(_variableAnimators) ||
+           anyActive(_type4ControllerAnimators) ||
+           anyActive(_type5ControllerAnimators) ||
+           anyActive(_type6ControllerAnimators) ||
+           anyActive(_type7ControllerAnimators) ||
+           anyActive(_type8ControllerAnimators)) {
+            return true;
+        }
+        if(!_allplaying || !_runtime) {
+            logState("!allplaying");
+            return false;
+        }
+        const auto *motion = _runtime->activeMotion.get();
+        for(const auto &label : _runtime->playingTimelineLabels) {
+            const auto it = _runtime->timelines.find(label);
+            if(it == _runtime->timelines.end()) {
+                continue;
+            }
+            const auto &state = it->second;
+            if(state.blendAnimator.active ||
+               !state.blendAnimator.queue.empty()) {
+                return true;
+            }
+            if(!state.playing) {
+                continue;
+            }
+            const bool diff = motion != nullptr &&
+                std::find(motion->diffTimelineLabels.begin(),
+                          motion->diffTimelineLabels.end(),
+                          label) != motion->diffTimelineLabels.end();
+            if(!diff) {
+                logState("main");
+                return true;
+            }
+        }
+        logState("diffonly");
+        return false;
+    }
+
     bool Player::getAllplaying() const {
         // Player_getAllplaying @ 0x6CCE34: child Motion players can keep the
         // aggregate playing state true after the owner-level flag is clear.
@@ -319,6 +396,9 @@ namespace motion {
         _variableValues.clear();
         _variableAnimators.clear();
         clearControllerAnimatorStateLike_0x671228();
+        // A new motion starts from its own authored transform; a tween left
+        // over from the previous one would keep overwriting the root delta.
+        resetTransformTweens();
         _evalResultValues.clear();
         _evalResultList.clear();
         _evalResultListIndex.clear();
@@ -959,16 +1039,59 @@ namespace motion {
             paramTableSample += fmt::format("{}={:.2f}", entry.id, entry.value);
         }
 
+        // Which storage form did the clip use for its parameter table? The
+        // loader only accepts a PSBList for `parameter`, so an unexpected form
+        // silently leaves most parameterized nodes without an entry.
+        const auto psbKindOf =
+            [](const std::shared_ptr<const PSB::IPSBValue> &value)
+            -> const char * {
+            if(!value) {
+                return "null";
+            }
+            if(std::dynamic_pointer_cast<const PSB::PSBList>(value)) {
+                return "list";
+            }
+            if(std::dynamic_pointer_cast<const PSB::PSBDictionary>(value)) {
+                return "dict";
+            }
+            if(std::dynamic_pointer_cast<const PSB::PSBNumber>(value)) {
+                return "number";
+            }
+            return "other";
+        };
+        std::string paramKind = "-";
+        std::string parameterizeKind = "-";
+        size_t paramListCount = 0;
+        size_t paramListItemDicts = 0;
+        if(clip && clip->motionObject) {
+            paramKind = psbKindOf((*clip->motionObject)["parameter"]);
+            parameterizeKind = psbKindOf((*clip->motionObject)["parameterize"]);
+            if(const auto paramList =
+                   std::dynamic_pointer_cast<const PSB::PSBList>(
+                       (*clip->motionObject)["parameter"])) {
+                paramListCount = paramList->size();
+                for(const auto &item : *paramList) {
+                    if(std::dynamic_pointer_cast<const PSB::PSBDictionary>(
+                           item)) {
+                        ++paramListItemDicts;
+                    }
+                }
+            }
+        }
+
         G_PluginLog.warn(
             "emote init diag: emoteMode={} path={} clip={} nodes={} "
             "layerList={} "
             "params={} paramNodes={} sourced={} stencil0={} "
-            "paramOOR={} emptySrc={} paramTable=[{}] paramNodesSample=[{}]",
+            "paramOOR={} emptySrc={} paramKind={} parameterizeKind={} "
+            "paramListCount={} paramListDicts={} "
+            "paramTable=[{}] paramNodesSample=[{}]",
             _runtime->isEmoteMode ? 1 : 0, _runtime->activeMotion->path,
             clip ? clip->label : std::string("<none>"), _runtime->nodes.size(),
             _runtime->activeMotion->layerList.size(),
             _runtime->parameterEntries.size(), paramNodeCount, sourcedCount,
-            stencilZeroCount, paramNodeOutOfRange, paramNodeEmptySrc,
+            stencilZeroCount, paramNodeOutOfRange, paramNodeEmptySrc, paramKind,
+            parameterizeKind, paramListCount, paramListItemDicts,
             paramTableSample, paramNodeSample);
         if(_runtime->parameterEntries.empty()) {
             G_PluginLog.warn(
@@ -1363,27 +1486,250 @@ namespace motion {
         return 0.0;
     }
 
+    namespace {
+        // Script-side physics rules. Mirrors the reference initPhysics object
+        // branch (emoteplayerclass.cpp:676-724, 1041-1085): the argument is the
+        // metadata dictionary the script got back from ResourceManager.load(),
+        // and every rule array is read through plain property access.
+
+        tTJSVariant ruleMember(const tTJSVariant &object, const char *name) {
+            tTJSVariant value;
+            if(!getObjectProperty(object, detail::widen(name).c_str(), value)) {
+                return {};
+            }
+            return value;
+        }
+
+        void ruleNumber(const tTJSVariant &object, const char *name,
+                        double &target) {
+            const auto value = ruleMember(object, name);
+            if(value.Type() != tvtVoid) {
+                const double number = value.AsReal();
+                if(std::isfinite(number)) {
+                    target = number;
+                }
+            }
+        }
+
+        void ruleString(const tTJSVariant &object, const char *name,
+                        std::string &target) {
+            const auto value = ruleMember(object, name);
+            if(value.Type() == tvtVoid) {
+                return;
+            }
+            target = detail::narrow(ttstr(value));
+            // The PSB names carry a terminator; the file branch already hands
+            // us clean strings, so strip it here too or anchor matching fails.
+            const auto nul = target.find('\0');
+            if(nul != std::string::npos) {
+                target.resize(nul);
+            }
+        }
+
+        void ruleBool(const tTJSVariant &object, const char *name,
+                      bool &target) {
+            const auto value = ruleMember(object, name);
+            if(value.Type() != tvtVoid) {
+                target = static_cast<tjs_int>(value) != 0;
+            }
+        }
+
+        void ruleVector(const tTJSVariant &object,
+                        detail::PhysicsVec3 &target) {
+            ruleNumber(object, "x", target.x);
+            ruleNumber(object, "y", target.y);
+            ruleNumber(object, "z", target.z);
+        }
+
+        double ruleItemNumber(const tTJSVariant &array, int index,
+                              double fallback) {
+            if(array.Type() != tvtObject || !array.AsObjectNoAddRef()) {
+                return fallback;
+            }
+            iTJSDispatch2 *dispatch = array.AsObjectNoAddRef();
+            tTJSVariant item;
+            if(TJS_FAILED(dispatch->PropGetByNum(0, index, &item, dispatch)) ||
+               item.Type() == tvtVoid) {
+                return fallback;
+            }
+            const double number = item.AsReal();
+            return std::isfinite(number) ? number : fallback;
+        }
+
+        tTJSVariant ruleItem(const tTJSVariant &array, int index) {
+            if(array.Type() != tvtObject || !array.AsObjectNoAddRef()) {
+                return {};
+            }
+            iTJSDispatch2 *dispatch = array.AsObjectNoAddRef();
+            tTJSVariant item;
+            dispatch->PropGetByNum(0, index, &item, dispatch);
+            return item;
+        }
+
+        int ruleCount(const tTJSVariant &array) {
+            const auto value = ruleMember(array, "count");
+            if(value.Type() == tvtVoid) {
+                return 0;
+            }
+            return std::clamp(static_cast<int>(value.AsInteger()), 0, 1024);
+        }
+
+        void commonRule(const tTJSVariant &value, detail::BustRule &rule) {
+            ruleBool(value, "enabled", rule.enabled);
+            ruleString(value, "baseLayer", rule.baseLayer);
+            ruleString(value, "label", rule.label);
+            ruleString(value, "var_lr", rule.varLr);
+            ruleString(value, "var_ud", rule.varUd);
+            ruleNumber(value, "gravity", rule.gravity);
+        }
+
+        void commonRule(const tTJSVariant &value, detail::ChainRule &rule) {
+            ruleBool(value, "enabled", rule.enabled);
+            ruleString(value, "baseLayer", rule.baseLayer);
+            ruleString(value, "label", rule.label);
+            ruleString(value, "var_lr", rule.varLr);
+            ruleString(value, "var_ud", rule.varUd);
+            ruleNumber(value, "gravity", rule.gravity);
+        }
+
+        bool readPhysicsRulesFromObject(const tTJSVariant &metadata,
+                                        std::vector<detail::BustRule> &busts,
+                                        std::vector<detail::ChainRule> &hair,
+                                        std::vector<detail::ChainRule> &parts) {
+            if(metadata.Type() != tvtObject || !metadata.AsObjectNoAddRef()) {
+                return false;
+            }
+
+            bool sawAnyArray = false;
+            const auto bustList = ruleMember(metadata, "bustControl");
+            if(bustList.Type() == tvtObject) {
+                sawAnyArray = true;
+                const int count = ruleCount(bustList);
+                for(int i = 0; i < count; ++i) {
+                    const auto value = ruleItem(bustList, i);
+                    if(value.Type() != tvtObject) {
+                        continue;
+                    }
+                    detail::BustRule rule;
+                    commonRule(value, rule);
+                    ruleNumber(value, "spring", rule.spring);
+                    ruleNumber(value, "friction", rule.friction);
+                    ruleNumber(value, "scale_x", rule.scaleX);
+                    ruleNumber(value, "scale_y", rule.scaleY);
+                    const auto param = ruleMember(value, "param");
+                    ruleVector(ruleMember(param, "op"), rule.op);
+                    ruleVector(ruleMember(param, "p"), rule.p);
+                    ruleVector(ruleMember(param, "pv"), rule.pv);
+                    ruleNumber(param, "ofs", rule.offset);
+                    busts.push_back(std::move(rule));
+                }
+            }
+
+            const auto readChains = [&](const char *listKey,
+                                        std::vector<detail::ChainRule> &out) {
+                const auto list = ruleMember(metadata, listKey);
+                if(list.Type() != tvtObject) {
+                    return;
+                }
+                sawAnyArray = true;
+                const int count = ruleCount(list);
+                for(int i = 0; i < count; ++i) {
+                    const auto value = ruleItem(list, i);
+                    if(value.Type() != tvtObject) {
+                        continue;
+                    }
+                    detail::ChainRule rule;
+                    commonRule(value, rule);
+                    ruleString(value, "var_lrm", rule.varLrm);
+                    ruleNumber(value, "b_rate", rule.bendRate);
+                    ruleNumber(value, "bend_spd", rule.bendSpeed);
+                    ruleNumber(value, "bend_vol", rule.bendVolume);
+                    ruleNumber(value, "friction_x", rule.frictionX);
+                    ruleNumber(value, "friction_y", rule.frictionY);
+                    ruleNumber(value, "ud_eft", rule.udEffect);
+                    ruleNumber(value, "v_bound", rule.velocityBound);
+                    const auto param = ruleMember(value, "param");
+                    ruleVector(ruleMember(param, "op"), rule.op);
+                    ruleNumber(param, "ofs", rule.offset);
+                    ruleNumber(param, "bendR", rule.bendR);
+                    ruleNumber(param, "bendS", rule.bendS);
+
+                    // The per-segment arrays are parallel; the reference stops
+                    // at the shortest one (emoteplayerclass.cpp:1075-1085).
+                    const auto lengths = ruleMember(value, "length");
+                    const auto scaleX = ruleMember(value, "scale_x");
+                    const auto scaleY = ruleMember(value, "scale_y");
+                    const auto bp = ruleMember(param, "bp");
+                    const auto p = ruleMember(param, "p");
+                    const auto pv = ruleMember(param, "pv");
+                    const int segmentCount =
+                        std::min({ ruleCount(lengths), ruleCount(scaleX),
+                                   ruleCount(scaleY), ruleCount(bp),
+                                   ruleCount(p), ruleCount(pv) });
+                    for(int j = 0; j < segmentCount; ++j) {
+                        detail::ChainSegment segment;
+                        segment.length = ruleItemNumber(lengths, j, 0.0);
+                        segment.scaleX = ruleItemNumber(scaleX, j, 1.0);
+                        segment.scaleY = ruleItemNumber(scaleY, j, 1.0);
+                        ruleVector(ruleItem(bp, j), segment.bp);
+                        ruleVector(ruleItem(p, j), segment.p);
+                        ruleVector(ruleItem(pv, j), segment.pv);
+                        rule.segments.push_back(std::move(segment));
+                    }
+                    out.push_back(std::move(rule));
+                }
+            };
+            readChains("hairControl", hair);
+            readChains("partsControl", parts);
+            return sawAnyArray;
+        }
+    } // namespace
+
     // Aligned to libkrkr2.so sub_6709AC at 0x6709AC:
     // initPhysics(min, max, amp, freq1, freq2) creates a Spring physics object
     // at player+1128 (1564 bytes, sub_670AFC). Stores params at
     // player+1136..1152. The Spring physics system drives emote hair/bust/parts
-    // oscillation. Full spring simulation not yet implemented for web port —
-    // store params only.
+    // oscillation.
     void Player::initPhysics(tTJSVariant metadata) {
-        // Reference (emoteplayerclass.cpp initPhysics): a non-object argument
+        // Reference (emoteplayerclass.cpp:1041-1085): a non-object argument
         // rebuilds the integrators from the motion file; an object carries
-        // script-supplied rules. Only the file branch is implemented — a rule
-        // object is ignored rather than misread.
-        (void)metadata;
+        // script-supplied rules and is read field by field.
         ensureMotionLoaded();
         const auto *activeMotion =
             _runtime ? _runtime->activeMotion.get() : nullptr;
+
+        if(metadata.Type() == tvtObject && metadata.AsObjectNoAddRef()) {
+            std::vector<detail::BustRule> busts;
+            std::vector<detail::ChainRule> hair, parts;
+            if(readPhysicsRulesFromObject(metadata, busts, hair, parts) &&
+               (!busts.empty() || !hair.empty() || !parts.empty())) {
+                _physics.reset(busts, hair, parts);
+                // Keep the script rules from being replaced by the motion's
+                // own on the next updateSwingPhysics().
+                _physicsMotion = nullptr;
+                _physicsRulesFromScript = true;
+                _bustOuterForce = {};
+                _hairOuterForce = {};
+                _partsOuterForce = {};
+                _physics.stopWind();
+                _emoteDirty = true;
+                G_PluginLog.debug(
+                    "Player::initPhysics: script rules bust={} hair={} "
+                    "parts={}",
+                    busts.size(), hair.size(), parts.size());
+                return;
+            }
+            // An object without usable rule arrays falls through to the file
+            // rules rather than silently disabling the sway.
+        }
+
         if(!activeMotion) {
             return;
         }
         _physics.reset(activeMotion->bustRules, activeMotion->hairRules,
                        activeMotion->partsRules);
         _physicsMotion = activeMotion;
+        _physicsRulesFromScript = false;
         _bustOuterForce = {};
         _hairOuterForce = {};
         _partsOuterForce = {};
@@ -1464,7 +1810,6 @@ namespace motion {
             }
         }
 
-        bool restoredTimelines = false;
         if(getObjectProperty(data, TJS_W("timelines"), value) &&
            value.Type() == tvtObject && value.AsObjectNoAddRef() != nullptr) {
             ensureMotionLoaded();
@@ -1495,7 +1840,6 @@ namespace motion {
                     continue;
                 }
 
-                restoredTimelines = true;
                 it->second.playing = true;
                 _runtime->playingTimelineLabels.push_back(key);
                 it->second.controlInitialized = false;
@@ -1507,7 +1851,8 @@ namespace motion {
                 tTJSVariant flagsValue;
                 if(getObjectProperty(item, TJS_W("flags"), flagsValue) &&
                    flagsValue.Type() != tvtVoid) {
-                    it->second.flags = flagsValue.AsInteger();
+                    it->second.flags =
+                        timelineChannelFlags(key, flagsValue.AsInteger());
                 }
 
                 tTJSVariant currentTimeValue;
@@ -1526,19 +1871,8 @@ namespace motion {
             }
         }
 
-        if(!restoredTimelines && ensureMotionLoaded()) {
-            if(_runtime->timelines.empty()) {
-                detail::primeTimelineStates(_runtime->timelines,
-                                            *_runtime->activeMotion);
-            }
-            const auto &primary =
-                !_runtime->activeMotion->mainTimelineLabels.empty()
-                ? _runtime->activeMotion->mainTimelineLabels
-                : _runtime->activeMotion->diffTimelineLabels;
-            for(const auto &label : primary) {
-                playTimeline(detail::widen(label), PlayFlagForce);
-            }
-        }
+        // Retail unserializeControls restores only the serialized entries and
+        // clears the set first; an empty restore list starts nothing.
 
         _allplaying = !_runtime->playingTimelineLabels.empty();
     }
@@ -1551,8 +1885,16 @@ namespace motion {
         _emoteCoordState.y = y;
         _emoteCoordState.transition = transition;
         _emoteCoordState.ease = ease;
-        setX(x);
-        setY(y);
+        // Reference: coordX/coordY.set(curr, target, tick, time, easing), and
+        // only a zero duration snaps immediately
+        // (emoteplayerclass.cpp:1041-1046).
+        const double tick = _frameTickCount;
+        _coordTweenX.set(getX(), x, tick, transition, ease);
+        _coordTweenY.set(getY(), y, tick, transition, ease);
+        if(transition <= 0.0) {
+            setX(x);
+            setY(y);
+        }
         _emoteDirty = true;
     }
 
@@ -1560,14 +1902,20 @@ namespace motion {
     // the wrapper multiplies baseScale * userScale, then forwards the final
     // scalar plus transition/ease to the inner Player scale animator.
     void Player::setEmoteScale(double scale, double transition, double ease) {
-        (void)transition;
-        (void)ease;
         _emoteScaleState.value = scale;
         _emoteScaleState.transition = transition;
         _emoteScaleState.ease = ease;
+        // Reference keeps scale and scaleY as separate tweens fed the same
+        // target (emoteplayerclass.cpp:1048-1054).
+        const double current = (_runtime && !_runtime->nodes.empty())
+            ? _runtime->nodes[0].delta.scaleX
+            : 1.0;
+        const double tick = _frameTickCount;
+        _scaleTweenX.set(current, scale, tick, transition, ease);
+        _scaleTweenY.set(current, scale, tick, transition, ease);
         // 对齐 setX/setY：脚本 setScale 须写入根节点 delta，否则立绘保持 PSB
         // 1:1 尺寸（在 Layer 上显得过大/过近）。
-        if(_runtime && !_runtime->nodes.empty()) {
+        if(transition <= 0.0 && _runtime && !_runtime->nodes.empty()) {
             auto &root = _runtime->nodes[0];
             if(root.delta.scaleX != scale || root.delta.scaleY != scale) {
                 root.delta.scaleX = scale;
@@ -1581,17 +1929,29 @@ namespace motion {
     // Aligned to libkrkr2.so D3DEmotePlayer_setRot (0x5302E4):
     // read player+1161, set player+1162=1, then forward rot/transition/ease
     // to the Player rot animator sink.
+    //
+    // The script API takes radians (system/MotionAffineSourceLayer.tjs:899
+    // passes `deg * Math.PI * 2 / 360`) while the mesh transform consumes
+    // degrees, so the conversion happens once here, exactly like the reference
+    // converts at its own boundary (krkrsdl3@78ed499
+    // plugins/emoteplayer/emoteplayerclass.cpp:1055-1061:
+    // `rotate = glm::degrees(rotate)`). `_rotateAngle` keeps the radian value
+    // because physics (`rotation = radians(currAngle)`, same file:868) and
+    // getAngleRad() read it; only the root delta/tween are degrees.
     void Player::setRotate(double rot, double transition, double ease) {
-        (void)transition;
-        (void)ease;
         _rotateAngle = rot;
+        const double rotDegrees = rot * 180.0 / 3.14159265358979323846;
         _emoteRotState.value = rot;
         _emoteRotState.transition = transition;
         _emoteRotState.ease = ease;
-        if(_runtime && !_runtime->nodes.empty()) {
+        const double current = (_runtime && !_runtime->nodes.empty())
+            ? _runtime->nodes[0].delta.angle
+            : 0.0;
+        _rotTween.set(current, rotDegrees, _frameTickCount, transition, ease);
+        if(transition <= 0.0 && _runtime && !_runtime->nodes.empty()) {
             auto &root = _runtime->nodes[0];
-            if(root.delta.angle != rot) {
-                root.delta.angle = rot;
+            if(root.delta.angle != rotDegrees) {
+                root.delta.angle = rotDegrees;
                 root.delta.dirty = true;
             }
         }

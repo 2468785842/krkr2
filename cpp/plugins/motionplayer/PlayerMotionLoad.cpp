@@ -96,39 +96,27 @@ namespace motion {
                                         *_runtime->activeMotion);
         }
 
+        // Retail play() starts no timeline (emoteplayerclass.cpp:584-671 ends
+        // with resetControls -> currTimeline.clear()); the only entries are the
+        // script playTimeline call and state restore. A motion label that is
+        // not a timeline therefore leaves the playing set empty.
         if(_runtime->activeMotion && !_runtime->timelines.empty()) {
             const auto requestedKey = detail::narrow(name);
-            bool startedRequested = false;
             if(!requestedKey.empty() &&
                _runtime->timelines.find(requestedKey) !=
                    _runtime->timelines.end()) {
                 playTimeline(name, flags & ~PlayFlagStealth);
-                startedRequested = true;
             }
+        }
 
-            if(!startedRequested) {
-                double maxTF = 0.0;
-                _runtime->playingTimelineLabels.clear();
-                const auto &primary =
-                    !_runtime->activeMotion->mainTimelineLabels.empty()
-                    ? _runtime->activeMotion->mainTimelineLabels
-                    : _runtime->activeMotion->diffTimelineLabels;
-                for(const auto &timelineLabel : primary) {
-                    auto &state = _runtime->timelines[timelineLabel];
-                    state.flags = flags & ~PlayFlagStealth;
-                    state.playing = true;
-                    state.blendRatio = 1.0;
-                    state.controlInitialized = false;
-                    state.controlLastAppliedTime = state.currentTime;
-                    state.controlFrameCursor.clear();
-                    state.controlTrackValues.clear();
-                    state.controlTrackAnimators.clear();
-                    _runtime->playingTimelineLabels.push_back(timelineLabel);
-                    if(state.totalFrames > maxTF)
-                        maxTF = state.totalFrames;
-                }
-                _cachedTotalFrames = maxTF;
-                _allplaying = !_runtime->playingTimelineLabels.empty();
+        // The removed bulk-start used to seed the duration from its timelines;
+        // keep the clip length from the motion tables so playback length and
+        // looping are unchanged.
+        if(_cachedTotalFrames <= 0.0 && _runtime->activeMotion) {
+            for(const auto &[timelineLabel, totalFrames] :
+                _runtime->activeMotion->timelineTotalFrames) {
+                (void)timelineLabel;
+                _cachedTotalFrames = std::max(_cachedTotalFrames, totalFrames);
             }
         }
 
@@ -291,7 +279,13 @@ namespace motion {
                 root.delta.scaleY = _emoteScaleState.value;
             }
             if(_emoteRotState.value != 0.0) {
-                root.delta.angle = _emoteRotState.value;
+                // Script radians -> root delta degrees: the mesh transform
+                // consumes degrees (PlayerUpdateLayersInternal.h:289-303),
+                // while _emoteRotState keeps the value the script passed
+                // (krkrsdl3@78ed499 emoteplayerclass.cpp:1055-1061 converts
+                // at the API boundary for the same reason).
+                root.delta.angle =
+                    _emoteRotState.value * 180.0 / 3.14159265358979323846;
             }
             root.delta.dirty = true;
         }

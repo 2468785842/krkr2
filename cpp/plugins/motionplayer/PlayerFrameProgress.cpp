@@ -166,6 +166,8 @@ namespace motion {
             return;
         }
 
+        // A new fade starts from the value in effect right now.
+        state.blendAnimator.currentValue = static_cast<float>(state.blendRatio);
         state.blendAnimator.queue.push_back(detail::TimelineControlKeyframe{
             targetValue,
             static_cast<float>(transition),
@@ -265,43 +267,6 @@ namespace motion {
         }
     }
 
-    void Player::accumulateTimelineContributionLike_0x67C560(
-        const std::string &label, double &value) {
-        const auto *activeMotion = _runtime->activeMotion.get();
-        if(!activeMotion || label.empty()) {
-            return;
-        }
-
-        for(const auto &timelineLabel : _runtime->playingTimelineLabels) {
-            const auto timelineIt = _runtime->timelines.find(timelineLabel);
-            const auto controlIt =
-                activeMotion->timelineControlByLabel.find(timelineLabel);
-            if(timelineIt == _runtime->timelines.end() ||
-               controlIt == activeMotion->timelineControlByLabel.end()) {
-                continue;
-            }
-
-            const auto &state = timelineIt->second;
-            if((state.flags & 2) == 0) {
-                continue;
-            }
-
-            const auto &binding = controlIt->second;
-            for(size_t trackIndex = 0; trackIndex < binding.tracks.size();
-                ++trackIndex) {
-                const auto &track = binding.tracks[trackIndex];
-                if(track.instantVariable || track.frames.empty() ||
-                   track.label != label ||
-                   trackIndex >= state.controlTrackValues.size()) {
-                    continue;
-                }
-                value +=
-                    static_cast<double>(state.controlTrackValues[trackIndex]) *
-                    state.blendRatio;
-            }
-        }
-    }
-
     void Player::applyClampControlsLike_0x67C8A8() {
         const auto *activeMotion = _runtime->activeMotion.get();
         if(!activeMotion) {
@@ -380,27 +345,93 @@ namespace motion {
             if(shouldMirrorEvalLabelLike_0x67C6B0(binding.varLr)) {
                 lrFinal = -lrFinal;
             }
-            writeEvalResultValueLike_0x6C4668(binding.varLr, lrFinal);
-            writeEvalResultValueLike_0x6C4668(binding.varUd, udFinal);
+            // Derived controls stay in the control lane; the base variables
+            // must keep whatever the script set.
+            writeEvalOutputValueLike_0x6C4668(binding.varLr, lrFinal);
+            writeEvalOutputValueLike_0x6C4668(binding.varUd, udFinal);
         }
     }
 
     void Player::applyEvalResultPostProcessLike_0x67CC9C() {
-        for(auto &entry : _evalResultList) {
-            accumulateTimelineContributionLike_0x67C560(entry.label,
-                                                        entry.value);
-            double outputValue = entry.value;
-            if(shouldMirrorEvalLabelLike_0x67C6B0(entry.label)) {
-                outputValue = -outputValue;
+        const auto *activeMotion =
+            _runtime ? _runtime->activeMotion.get() : nullptr;
+        // Seed with the value produced earlier this frame (script setVariable,
+        // controller, instant timeline variable), else the base variable.
+        std::unordered_map<std::string, double> outputs;
+        const auto baseOrCurrent = [this](const std::string &label) {
+            if(const auto it = _evalResultValues.find(label);
+               it != _evalResultValues.end()) {
+                return it->second;
             }
-            writeEvalResultValueLike_0x6C4668(entry.label, outputValue);
+            return getVariable(detail::widen(label));
+        };
+        for(auto &entry : _evalResultList) {
+            outputs.emplace(entry.label, baseOrCurrent(entry.label));
+        }
+
+        if(activeMotion) {
+            // Retail updateTimelineControl rebuilds the control value from the
+            // base every frame: main channels interpolate toward the sampled
+            // track value, difference channels add on top. Nothing here writes
+            // _variableValues, so a driven value can never feed itself back
+            // (t18: head_LR drifted to -19.96 over 600 frames).
+            for(int difference = 0; difference < 2; ++difference) {
+                for(const auto &timelineLabel :
+                    _runtime->playingTimelineLabels) {
+                    const auto timelineIt =
+                        _runtime->timelines.find(timelineLabel);
+                    const auto controlIt =
+                        activeMotion->timelineControlByLabel.find(
+                            timelineLabel);
+                    if(timelineIt == _runtime->timelines.end() ||
+                       controlIt ==
+                           activeMotion->timelineControlByLabel.end()) {
+                        continue;
+                    }
+                    const auto &state = timelineIt->second;
+                    if(static_cast<bool>(state.flags & 2) !=
+                       static_cast<bool>(difference)) {
+                        continue;
+                    }
+                    const auto &binding = controlIt->second;
+                    const double ratio = state.blendRatio;
+                    for(size_t trackIndex = 0;
+                        trackIndex < binding.tracks.size(); ++trackIndex) {
+                        const auto &track = binding.tracks[trackIndex];
+                        if(track.instantVariable || track.frames.empty() ||
+                           trackIndex >= state.controlTrackValues.size()) {
+                            continue;
+                        }
+                        auto it = outputs.find(track.label);
+                        if(it == outputs.end()) {
+                            it = outputs
+                                     .emplace(track.label,
+                                              baseOrCurrent(track.label))
+                                     .first;
+                        }
+                        const double trackValue = static_cast<double>(
+                            state.controlTrackValues[trackIndex]);
+                        if(difference) {
+                            it->second += trackValue * ratio;
+                        } else {
+                            it->second += (trackValue - it->second) * ratio;
+                        }
+                    }
+                }
+            }
+        }
+
+        for(const auto &[label, outputValue] : outputs) {
+            double value = outputValue;
+            if(shouldMirrorEvalLabelLike_0x67C6B0(label)) {
+                value = -value;
+            }
+            writeEvalOutputValueLike_0x6C4668(label, value);
         }
 
         applyClampControlsLike_0x67C8A8();
 
         // mouthControl talkLabel：face_talk 变化时同步到 talk 变量（口型）
-        const auto *activeMotion =
-            _runtime ? _runtime->activeMotion.get() : nullptr;
         if(activeMotion) {
             double faceTalk = 0.0;
             bool hasFaceTalk = false;
@@ -478,16 +509,24 @@ namespace motion {
             } else {
                 const auto stepInternalRoute = [this, &state,
                                                 binding](double routeDt) {
-                    if((state.flags & 2) == 0 || routeDt <= 0.0) {
+                    if(routeDt <= 0.0) {
                         return;
                     }
 
-                    double steppedBlend = state.blendRatio;
-                    const bool blendAnimating = stepQueuedAnimatorLike_0x67D01C(
-                        state.blendAnimator, routeDt, steppedBlend);
-                    state.blendRatio = steppedBlend;
-                    if(blendAnimating) {
-                        _emoteDirty = true;
+                    // Only step the blend while a fade is armed. The idle
+                    // animator's currentValue starts at 0, so stepping it
+                    // unconditionally zeroed the script-given blendRatio
+                    // (t20/t22: tick stayed neutral at 30).
+                    if(state.blendAnimator.active ||
+                       !state.blendAnimator.queue.empty()) {
+                        double steppedBlend = state.blendRatio;
+                        const bool blendAnimating =
+                            stepQueuedAnimatorLike_0x67D01C(
+                                state.blendAnimator, routeDt, steppedBlend);
+                        state.blendRatio = steppedBlend;
+                        if(blendAnimating) {
+                            _emoteDirty = true;
+                        }
                     }
 
                     if(state.controlTrackValues.size() <
@@ -621,13 +660,9 @@ namespace motion {
             ++trackIndex) {
             const auto &track = binding.tracks[trackIndex];
             int cursor = -1;
-            int lastNonTypeZero = -1;
             for(size_t frameIndex = 0; frameIndex < track.frames.size();
                 ++frameIndex) {
                 const auto &frame = track.frames[frameIndex];
-                if(!frame.isTypeZero) {
-                    lastNonTypeZero = static_cast<int>(frameIndex);
-                }
                 if(frame.time <= time) {
                     cursor = static_cast<int>(frameIndex);
                     continue;
@@ -636,17 +671,37 @@ namespace motion {
             }
             state.controlFrameCursor[trackIndex] = cursor;
 
-            if(lastNonTypeZero < 0) {
+            // Reset samples the active segment, not the track's last key: the
+            // reference starts from the frame at/before the query time and
+            // ramps from the previous content value over the following
+            // interval (emoterunner.cpp:1021-1048 timelineValue). Taking the
+            // last non-empty key here skipped loop2's first segment (frame0
+            // -5/+10) and flipped the sign (G02).
+            if(cursor < 0) {
                 continue;
             }
+            const auto &frame = track.frames[static_cast<size_t>(cursor)];
+            if(frame.isTypeZero) {
+                continue;
+            }
+            float previous = 0.0f;
+            for(int i = 0; i < cursor; ++i) {
+                const auto &earlier = track.frames[static_cast<size_t>(i)];
+                if(!earlier.isTypeZero) {
+                    previous = earlier.value;
+                }
+            }
+            state.controlTrackValues[trackIndex] = previous;
+            state.controlTrackAnimators[trackIndex].currentValue = previous;
 
-            const auto &frame =
-                track.frames[static_cast<size_t>(lastNonTypeZero)];
-            const size_t nextIndex = static_cast<size_t>(lastNonTypeZero + 1);
+            const size_t nextIndex = static_cast<size_t>(cursor + 1);
             const double transition = nextIndex < track.frames.size()
                 ? std::max(track.frames[nextIndex].time - time - 1.0, 0.0)
                 : 0.0;
-            if((state.flags & 2) != 0 && !track.instantVariable) {
+            if(!track.instantVariable) {
+                // Both main and difference channels are sampled per frame into
+                // the control values; the base variables are never touched by
+                // timeline playback (retail updateTimelineControl).
                 scheduleTimelineControlAnimatorLike_0x671A50(
                     state, trackIndex, frame.value, transition,
                     frame.easingWeight);
@@ -684,8 +739,6 @@ namespace motion {
                 continue;
             }
 
-            const bool internalRoute =
-                (state.flags & 2) != 0 && !track.instantVariable;
             int cursor = state.controlFrameCursor[trackIndex];
             const int lastCursor = static_cast<int>(track.frames.size()) - 1;
             if(cursor >= lastCursor) {
@@ -706,7 +759,7 @@ namespace motion {
                     const auto &followingFrame = track.frames[nextIndex + 1];
                     const double transition =
                         std::max(followingFrame.time - targetTime - 1.0, 0.0);
-                    if(internalRoute) {
+                    if(!track.instantVariable) {
                         scheduleTimelineControlAnimatorLike_0x671A50(
                             state, trackIndex, nextFrame.value, transition,
                             nextFrame.easingWeight);
@@ -758,25 +811,12 @@ namespace motion {
                                                        std::max(prevTime, 0.0));
             }
 
-            if((state.flags & 2) != 0 && (state.flags & 4) == 0) {
-                // Aligned to sub_67CD20 + sub_6735AC:
-                // crossed-frame entry into the internal route triggers a
-                // timeline-level fade to 0 over 20 frames before the runtime
-                // is marked as initialized.
-                setTimelineBlendLike_0x6735AC(label, true, 0.0, 20.0, 0.0);
-                state.flags |= 4;
-            }
-
             for(size_t trackIndex = 0; trackIndex < binding.tracks.size();
                 ++trackIndex) {
                 const auto &track = binding.tracks[trackIndex];
                 if(track.label.empty() || track.frames.empty()) {
                     continue;
                 }
-                if((state.flags & 2) != 0 && !track.instantVariable) {
-                    continue;
-                }
-
                 int cursor = trackIndex < state.controlFrameCursor.size()
                     ? state.controlFrameCursor[trackIndex]
                     : -1;
@@ -786,9 +826,15 @@ namespace motion {
                       track.frames[nextIndex].time <= state.currentTime) {
                     const auto &frame = track.frames[nextIndex];
                     if(!frame.isTypeZero) {
-                        setVariableResolvedWeightLike_0x671228(
-                            track.label, static_cast<double>(frame.value),
-                            frame.time, frame.easingWeight);
+                        if(track.instantVariable) {
+                            setVariableResolvedWeightLike_0x671228(
+                                track.label, static_cast<double>(frame.value),
+                                frame.time, frame.easingWeight);
+                        } else {
+                            scheduleTimelineControlAnimatorLike_0x671A50(
+                                state, trackIndex, frame.value, frame.time,
+                                frame.easingWeight);
+                        }
                     }
                     cursor = static_cast<int>(nextIndex);
                     ++nextIndex;
@@ -841,13 +887,89 @@ namespace motion {
         }
     }
 
+    // Mirrors the reference's per-tick sampling of coordX/coordY/scale/scaleY/
+    // rotation (emoteplayerclass.cpp:840-844). Values keep being written after
+    // the tween finishes, but the inequality guards stop them from marking the
+    // root dirty, so an expired tween costs only a few comparisons.
+    void Player::applyTransformTweens() {
+        if(!_runtime || _runtime->nodes.empty()) {
+            return;
+        }
+        auto &root = _runtime->nodes[0];
+        const double tick = _frameTickCount;
+        bool changed = false;
+
+        if(_coordTweenX.armed || _coordTweenY.armed) {
+            const double x =
+                _coordTweenX.armed ? _coordTweenX.value(tick) : root.delta.posX;
+            const double y =
+                _coordTweenY.armed ? _coordTweenY.value(tick) : root.delta.posY;
+            if(root.delta.posX != x || root.delta.posY != y) {
+                root.delta.posX = x;
+                root.delta.posY = y;
+                _pendingRootX = x;
+                _pendingRootY = y;
+                _hasPendingRootPos = true;
+                changed = true;
+            }
+        }
+
+        if(_scaleTweenX.armed || _scaleTweenY.armed) {
+            const double sx = _scaleTweenX.armed ? _scaleTweenX.value(tick)
+                                                 : root.delta.scaleX;
+            const double sy = _scaleTweenY.armed ? _scaleTweenY.value(tick)
+                                                 : root.delta.scaleY;
+            if(root.delta.scaleX != sx || root.delta.scaleY != sy) {
+                root.delta.scaleX = sx;
+                root.delta.scaleY = sy;
+                changed = true;
+            }
+        }
+
+        if(_rotTween.armed) {
+            // The tween runs in degrees (setRotate converts at the script
+            // boundary); `_rotateAngle` mirrors it in radians for physics and
+            // getAngleRad() (emoteplayerclass.cpp:842-868 keeps currAngle in
+            // degrees and feeds radians to physics).
+            const double angleDegrees = _rotTween.value(tick);
+            _rotateAngle = angleDegrees * 3.14159265358979323846 / 180.0;
+            _emoteRotState.value = _rotateAngle;
+            if(root.delta.angle != angleDegrees) {
+                root.delta.angle = angleDegrees;
+                changed = true;
+            }
+        }
+
+        if(changed) {
+            root.delta.dirty = true;
+            _emoteDirty = true;
+        }
+    }
+
+    void Player::resetTransformTweens() {
+        _coordTweenX.reset();
+        _coordTweenY.reset();
+        _scaleTweenX.reset();
+        _scaleTweenY.reset();
+        _rotTween.reset();
+    }
+
+    bool Player::hasActiveTransformTweens() const {
+        const double tick = _frameTickCount;
+        const auto active = [tick](const detail::EmoteTween &tween) {
+            return tween.armed && !tween.done(tick);
+        };
+        return active(_coordTweenX) || active(_coordTweenY) ||
+            active(_scaleTweenX) || active(_scaleTweenY) || active(_rotTween);
+    }
+
     void Player::updateSwingPhysics(double frames) {
         const auto *activeMotion =
             _runtime ? _runtime->activeMotion.get() : nullptr;
         if(!activeMotion) {
             return;
         }
-        if(activeMotion != _physicsMotion) {
+        if(activeMotion != _physicsMotion && !_physicsRulesFromScript) {
             _physics.reset(activeMotion->bustRules, activeMotion->hairRules,
                            activeMotion->partsRules);
             _physicsMotion = activeMotion;
@@ -861,8 +983,9 @@ namespace motion {
 
         // Reference feeds the per-part scales, the root rotation and the outer
         // forces into the integrators before stepping (emoteplayerclass.cpp:
-        // 845-870). accumulated.angle is radians here, as the layer getters
-        // report it, so no conversion is needed.
+        // 845-870). `_rotateAngle` holds the root rotation in radians, which is
+        // exactly what physics.rotation expects; node accumulated angles are
+        // degrees and are not read here.
         _physics.bustScale = _bustScale;
         _physics.hairScale = _hairScale;
         _physics.partsScale = _partsScale;
@@ -923,6 +1046,14 @@ namespace motion {
         collapse(_type6ControllerAnimators);
         collapse(_type7ControllerAnimators);
         collapse(_type8ControllerAnimators);
+        // Reference zeroes coordX/coordY/rotation/scale/scaleY durations too
+        // (emoteplayerclass.cpp:1137-1139); with a zero duration the next
+        // sample lands on the target.
+        _coordTweenX.duration = 0.0;
+        _coordTweenY.duration = 0.0;
+        _scaleTweenX.duration = 0.0;
+        _scaleTweenY.duration = 0.0;
+        _rotTween.duration = 0.0;
         _emoteDirty = true;
     }
 
@@ -950,6 +1081,7 @@ namespace motion {
         _frameLoopTime += actualDelta;
         _loopTime += actualDelta;
         _frameTickCount += actualDelta;
+        applyTransformTweens();
 
         // Aligned to Player_preProgress (0x671764): timeline advancement
         // happens before controller stepping inside Player_progress.
@@ -1053,6 +1185,9 @@ namespace motion {
 
         const double dtFrames = deltaMs * kMotionFramesPerMillisecond;
         _frameLastTime = dtFrames;
+        // Same per-frame store reset as the non-emote path: labels not written
+        // this frame must not be mistaken for a fresh control value.
+        _evalResultValues.clear();
 
         // sdl3: clockPassed += mstime/speedRatio（仅 _playing）；立绘树固定
         // progress(0)。
@@ -1105,6 +1240,10 @@ namespace motion {
 
         _clampedEvalTime = 0.0;
         if(!_runtime->nodes.empty()) {
+            // Script setCoord/setScale/setRotate transitions feed the layer
+            // evaluation below, same as the reference's updateTransMat before
+            // its render pass.
+            applyTransformTweens();
             updateLayersEmoteLike_sdl3();
             // Swing variables feed the next layer evaluation, so integrate
             // right after this frame's transforms are known.

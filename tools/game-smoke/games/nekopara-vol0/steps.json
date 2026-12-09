@@ -8,7 +8,7 @@
     { "action": "step", "frames": 480 },
     { "action": "screenshot", "name": "opening" },
     { "action": "text" },
-    { "action": "checkpoint", "name": "opening-room", "region": [0.02, 0.45, 0.26, 0.45], "hash": "563a04d24ce692ea33d32b7cbafd249c4b256ac5fcd346886bf514a0fc35fa29" },
+    { "action": "checkpoint", "name": "opening-room", "region": [0.02, 0.45, 0.26, 0.45], "hash": "c3856cfc2ae34732713f6c900657c8f04ff2f7fe6c272475febb30d028166690" },
     { "action": "step", "frames": 120 },
     { "action": "screenshot", "name": "opening-late" },
     { "action": "quit" }

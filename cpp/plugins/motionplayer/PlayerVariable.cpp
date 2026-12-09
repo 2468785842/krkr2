@@ -275,8 +275,12 @@ namespace motion {
         for(const Player *player = this; player != nullptr;
             player = player->_parentPlayer) {
             double value = 0.0;
-            if(findValue(player->_variableValues, value) ||
-               findValue(player->_evalResultValues, value)) {
+            // Retail getTickByIdx asks the control lane first and falls back to
+            // the base variables (getControlVariable then getTickByName). The
+            // control lane holds base + absolute timeline contribution, so
+            // parameter ticks follow the driven value instead of the raw base.
+            if(findValue(player->_evalResultValues, value) ||
+               findValue(player->_variableValues, value)) {
                 return value;
             }
         }
@@ -349,6 +353,22 @@ namespace motion {
         _variableValues[label] = value;
         _evalResultValues[label] = value;
         bindParameterValueLike_0x6C4668(label, mode, value);
+    }
+
+    void Player::writeEvalOutputValueLike_0x6C4668(const std::string &label,
+                                                   double value) {
+        if(label.empty()) {
+            return;
+        }
+        // Control lane only. The retail engine keeps the script-facing base
+        // variables apart from the per-frame control output
+        // (emoterunner.cpp updateTimelineControl rebuilds controlVariables from
+        // baseVariables every frame). Writing the derived value into
+        // _variableValues made the timeline contribution feed itself on the
+        // next frame and drift the driven parameter (t18).
+        ensureEvalResultSlotLike_0x686944(label) = value;
+        _evalResultValues[label] = value;
+        bindParameterValueLike_0x6C4668(label, 0, value);
     }
 
     void Player::setVariableResolvedWeightLike_0x671228(const std::string &key,

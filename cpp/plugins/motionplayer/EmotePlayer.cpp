@@ -154,7 +154,15 @@ namespace {
 
 namespace motion {
 
-    EmotePlayer::EmotePlayer(ResourceManager rm) : _player(std::move(rm)) {}
+    EmotePlayer::EmotePlayer(ResourceManager rm) : _player(std::move(rm)) {
+        // Retail non-D3D EmotePlayer runs the z→Y coefficient (player+0x268)
+        // at 0: the runtime oracle on emoteplayer.dll read 0 in every vertex
+        // pass (geo1/geo3), and no code in the binary writes 0 — the measured
+        // objects never take the 1.0 ctor path. Motion.Player keeps its
+        // historical 1.0 because it is a separate public class used by
+        // non-emote titles; D3DEmotePlayer restores 1.0 until measured.
+        _player.setZFactor(0.0);
+    }
 
     EmotePlayer::~EmotePlayer() = default;
 
@@ -193,7 +201,15 @@ namespace motion {
         _modified = true;
     }
 
-    bool EmotePlayer::getAnimating() const { return _player.getAllplaying(); }
+    bool EmotePlayer::getAnimating() const {
+        // Reference (emoteplayerclass.cpp:821-833): _playing, coord/rotation/
+        // scale tweens, controlsAnimating and *main* timelines keep the player
+        // animating; difference timelines (flags & 2) do not. Treating a
+        // looping difference timeline as animating stalled the KAG message
+        // wait (canSync) at 01_01.ks line 581.
+        return _player.animatingLike_0x824();
+    }
+
 
     void EmotePlayer::setModule(tTJSVariant v) {
         _module = v;
@@ -251,10 +267,8 @@ namespace motion {
         _modified = true;
     }
 
-    tTJSVariant EmotePlayer::clone() {
-        typedef ncbInstanceAdaptor<EmotePlayer> AdaptorT;
-
-        auto *copy = new EmotePlayer(ResourceManager{});
+    std::unique_ptr<EmotePlayer> EmotePlayer::createDetachedCopy() const {
+        auto copy = std::make_unique<EmotePlayer>(ResourceManager{});
         // Copy EmotePlayer-specific state
         copy->_module = _module;
         copy->_storageKey = _storageKey;
@@ -296,6 +310,18 @@ namespace motion {
         copy->_player.setBustScale(copy->_bustScale);
         copy->_player.setEmoteMeshDivisionRatio(copy->_meshDivisionRatio);
         copy->_player.setVisible(copy->_visible);
+        // The copy is always a base EmotePlayer, whose inner player starts at
+        // the non-D3D coefficient 0. D3DEmotePlayer inherits clone() and runs
+        // its inner player at 1.0, so carry the effective value over instead of
+        // letting the copy fall back to 0.
+        copy->_player.setZFactor(_player.getZFactor());
+        return copy;
+    }
+
+    tTJSVariant EmotePlayer::clone() {
+        typedef ncbInstanceAdaptor<EmotePlayer> AdaptorT;
+
+        EmotePlayer *copy = createDetachedCopy().release();
 
         tTJSVariant result;
         if(iTJSDispatch2 *adaptor = AdaptorT::CreateAdaptor(copy)) {
@@ -666,6 +692,10 @@ namespace motion {
     }
 
     void EmotePlayer::playTimeline(ttstr label, tjs_int flags) {
+        if(std::getenv("KRKR2_MOTION_TRACE_TL")) {
+            G_PluginLog.warn("EP playTimeline({}, {})", label.AsU8String(),
+                             static_cast<int>(flags));
+        }
         _player.playTimeline(label, flags);
         _modified = true;
     }
@@ -680,8 +710,37 @@ namespace motion {
 
     void EmotePlayer::stopTimeline(ttstr label) { _player.stopTimeline(label); }
 
-    void EmotePlayer::setTimelineBlendRatio(ttstr label, double ratio) {
-        _player.setTimelineBlendRatio(label, ratio);
+    tjs_error EmotePlayer::setTimelineBlendRatioCompat(tTJSVariant *,
+                                                       tjs_int numparams,
+                                                       tTJSVariant **param,
+                                                       iTJSDispatch2 *objthis) {
+        auto *self =
+            ncbInstanceAdaptor<EmotePlayer>::GetNativeInstance(objthis, true);
+        if(!self) {
+            return TJS_E_INVALIDOBJECT;
+        }
+        if(numparams < 2 || !param[0] || !param[1]) {
+            return TJS_E_INVALIDPARAM;
+        }
+        const auto label = ttstr(*param[0]);
+        const double ratio = param[1]->AsReal();
+        const double time =
+            (numparams >= 3 && param[2]) ? param[2]->AsReal() : 0.0;
+        const double ease =
+            (numparams >= 4 && param[3]) ? param[3]->AsReal() : 0.0;
+        const bool stop =
+            (numparams >= 5 && param[4] && param[4]->Type() != tvtVoid) &&
+            param[4]->AsInteger() != 0;
+        self->setTimelineBlendRatio(label, ratio, time, ease, stop);
+        return TJS_S_OK;
+    }
+
+    void EmotePlayer::setTimelineBlendRatio(ttstr label, double ratio,
+                                            double time, double ease,
+                                            tTJSVariant stopWhenBlended) {
+        const bool stop = stopWhenBlended.Type() != tvtVoid &&
+            stopWhenBlended.AsInteger() != 0;
+        _player.setTimelineBlendRatio(label, ratio, time, ease, stop);
     }
 
     double EmotePlayer::getTimelineBlendRatio(ttstr label) {

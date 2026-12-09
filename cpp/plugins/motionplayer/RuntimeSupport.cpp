@@ -433,7 +433,8 @@ namespace motion::detail {
                                                  { "label", "name", "id" })
                                     .value_or(std::to_string(frameIndex));
                             const double frameValue =
-                                dictionaryNumber(frameDic, { "f" })
+                                dictionaryNumber(frameDic,
+                                                 { "frame", "f", "value" })
                                     .value_or(0.0);
                             frames.push_back({ frameLabel, frameValue });
                             minValue = std::min(minValue, frameValue);
