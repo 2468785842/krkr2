@@ -26,6 +26,8 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE.parent / "core"))
 import pixel_diff  # noqa: E402
+from console_io import ensure_utf8_console  # noqa: E402
+
 
 FIXTURE = _HERE / "fixtures" / "fillcolor-opa"
 WIDTH = 240
@@ -112,6 +114,7 @@ def run_once(engine, output, label, renderer):
 
 
 def main(argv=None):
+    ensure_utf8_console()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--engine", required=True, help="krkr2 可执行文件")
     parser.add_argument("--renderer", default=None,

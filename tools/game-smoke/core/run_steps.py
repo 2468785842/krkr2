@@ -31,6 +31,7 @@ for _sub in ("core", "repros", "drivers/win32", "drivers/x11"):
         _sys.path.insert(0, _p)
 
 from krkr2_headless import HeadlessClient, HeadlessError  # noqa: E402
+from console_io import ensure_utf8_console  # noqa: E402
 from private_copy import (check_private_copy, is_private_copy,  # noqa: E402
                           savedata_files, savedata_problem)
 from private_copy import purge_savedata as purge_savedata_files  # noqa: E402
@@ -264,6 +265,7 @@ def run_steps(engine, root, steps, output_dir, hash_set="hash"):
 
 
 def main():
+    ensure_utf8_console()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("game", help="games/<id> 里的 id")
     parser.add_argument("--engine", required=True, help="krkr2 可执行文件")

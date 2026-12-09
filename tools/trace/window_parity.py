@@ -60,6 +60,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "game-smoke" / "core"))
 import pixel_diff  # noqa: E402
+from console_io import ensure_utf8_console  # noqa: E402
+
 from bmp_image import _read_bmp  # noqa: E402
 
 # Environment variables the host reads for capture mode. They are cleared from
@@ -350,6 +352,7 @@ def determinism_report(left_runs, right_runs, args):
 
 
 def main(argv=None):
+    ensure_utf8_console()
     parser = argparse.ArgumentParser(
         description="Run one scene on two renderers and compare captured "
                     "window and reference frames.")

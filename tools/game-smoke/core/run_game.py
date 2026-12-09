@@ -30,6 +30,7 @@ for _sub in ("core", "repros", "drivers/win32", "drivers/x11"):
         _sys.path.insert(0, _p)
 
 from bmp_image import convert_all  # noqa: E402
+from console_io import ensure_utf8_console  # noqa: E402
 from private_copy import (PRIVATE_COPY_MARKER, is_private_copy,  # noqa: E402
                           link_tree, savedata_files, stage_file)
 from run_steps import (DATA, check_archives, load_json, run_steps, sha256)  # noqa: E402
@@ -194,6 +195,7 @@ def summarize(game, root, output_dir, results, failures, report_path):
 
 
 def main():
+    ensure_utf8_console()
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("game", help="games/<id> 里的 id")
