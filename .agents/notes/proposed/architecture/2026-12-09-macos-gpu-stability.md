@@ -63,9 +63,9 @@ hardware+GPU_COPY 2.241ms（**2.2–2.8 倍**，五种口径交叉一致），se
 1. **D 阶段（权威纹理/按需物化）未开工**：readback 仍是每帧常数（约 0.9ms/帧），是翻转的唯一硬
    阻断；触发条件见 flip note。
 2. **子区域回退 1141 次/13 步**：`AlphaBlend_d` 893、`ConstAlphaBlend_SD` 124、`_SD_d` 124 在局部
-   矩形上回退，因为两条专用路径还要求整张目标；一般双采样路径已有 `MakeBlendRegion`，改造它们
-   是最划算的一刀。数字与位置见 [纹理呈现 §合成覆盖率](../../../../docs/subsystems/render-presentation.md
-   #合成覆盖率与已知缺口)。
+   矩形上回退，因为专用路径要求整张目标。`AlphaBlend_d` 已按 `MakeBlendRegion` 试过一版（见上），
+   功能通过但 `GPU_COPY=0` 变慢，未留树；`ConstAlphaBlend_SD*` 还缺 `over` 纹理路径，未改。
+   数字与位置见 [纹理呈现 §合成覆盖率](../../../../docs/subsystems/render-presentation.md#合成覆盖率与已知缺口)。
 3. **`SdlGpuFrame` 尺寸未校验**：只校验 `device`；`width/height` 只写不读（present 的 viewport 由
    图层尺寸与 letterbox 算出、UV 固定 [0,1]），今天不越界，但将来用它算 UV/裁剪必须先补 SDL 侧
    尺寸核对。
@@ -75,6 +75,64 @@ hardware+GPU_COPY 2.241ms（**2.2–2.8 倍**，五种口径交叉一致），se
 5. **视频叠加层**：GPU 呈现会画 overlay（`DrawVideoGpu`），但截帧钩子不含 overlay，`0 差异` 不等于
    "画了"；对拍阈值例外（`max_delta=61`、0.6%）见[游戏与交互测试](../../../../docs/guides/game-testing.md#窗口呈现对拍有头)
    与[视频覆盖层验证](../../implemented/testing/2026-12-09-video-overlay-verification.md)。
+6. **呈现租约与每帧写时复制**：租约让 `Independ()` 每帧复制整幅纹理，是 D 阶段之前最直接的一项
+   （实测 −60%），但必须连同"呈现期副本 + 截帧走副本"一起做，见上节实验记录。
+7. **三角形/透视未接管**：`OperateTriangles`/`OperatePerspective` 恒转发软件，旋转与任意四边形
+   仍是 CPU；motionplayer 的裸 GL 调用是接管前的前置阻断项（见第 4 条）。
+
+## 完成度判定（2026-12-10）
+
+**没有完成，也不是"完整 GPU 后端"。** 现在能称为 GPU 的是：设备与呈现、按方法名的合成算子
+子集、文字覆盖率合成、视频叠加与光标的绘制。引擎仍以软件纹理为权威，未接管的原语一律物化后
+回退软件。逐项对照：
+
+| 能力 | 状态 | 依据 |
+|---|---|---|
+| SDL_GPU 设备 / swapchain 呈现 | 已实现（macOS 默认，其他平台 `KRKR2_GPU_PRESENT=1` 选开） | `SdlHost.cpp` 的 `GpuPresentRequested`、`PresentGpu` |
+| 合成算子（混合 37 个名字 + Fill/Copy/ColorMap 族） | 已实现子集，`KRKR2_GPU_COPY=1` 才接管 Fill/Copy | `SdlGpuRenderManager.cpp` 的名字表与 `OperateRect` |
+| 文字覆盖率合成 | 已实现（方案 A）；字形图集方案 B 未启动 | [字形图集与算子接管](2026-12-08-glyph-atlas-gpu.md) |
+| 视频叠加 / 虚拟光标 | 已实现（`DrawVideoGpu` / `DrawCursorGpu`） | 同上文件 |
+| `OperateTriangles` / `OperatePerspective` | **未实现**，恒转发软件（旋转、任意四边形、透视全走 CPU） | `SdlGpuRenderManager.cpp:246-260` |
+| 缩放 / 翻转几何 | **未实现**，`Scale`/`Flip` 两类回退 | 回退分类表与 `MakeBlendRegion` |
+| `AlphaBlend_SD` | **未接线**（引擎只注册、无调用点） | `RenderManager.cpp:2835` 的注释 |
+| 模板（stencil） | **未实现**，`Begin/EndStencil` 转发软件 | 同上 |
+| 模板/渲染目标切换 | **未实现**，`SetRenderTarget` 转发软件 | 同上 |
+| 权威纹理（D 阶段：GPU 独占、按需物化） | **未开工** | 本页"剩余工作"第 1 条 |
+| 合成默认走 GPU | **未转正**（2.2–2.8× 软件帧时间） | [GPU 合成转正判定](2026-12-09-gpu-composite-flip-decision.md) |
+| Windows / Linux / Android 的 GPU 呈现与合成 | **未验证**（未构建验证） | 本页开头范围声明 |
+
+两个开关必须始终分开写：`renderer=hardware` 默认只表示"软件合成 + GPU 呈现"；
+`KRKR2_GPU_COPY=1` 才开 GPU 合成。因此"窗口对拍通过"不等于"合成走 GPU"。
+
+## 2026-12-10 进展（窗口 + RPC 口径）
+
+本轮把 GPU 路径放进"窗口控制模式"（`--rpc=stdio` 无 `--headless`，逐帧 `step`）里测，
+顺带修了三处与控制层无关的固定开销（均已提交）：
+
+- `4f31e52`：控制循环先派发再空闲等事件，命令到达时用用户事件唤醒 `SDL_WaitEventTimeout`，
+  逐帧 `step 1` 不再每帧多付 16ms。
+- `e7e74dc`：`HybridTexture::EnsureGpu` 的上传缓冲按线程复用（原来每次上传新建并清零整幅缓冲，
+  1280x960 约 4.9MB）。logo 段 hardware 30.8→19.6ms/帧，游戏内 14.4→8.4ms/帧。
+- `e0bb61f`：控制层帧快照复用缓冲，拷贝失败时保留上一帧，逐帧 `step` 不再重复分配 5MB。
+
+两条针对 GPU 本身的实验（已实现、量过、**未留在树里**）：
+
+1. **呈现租约导致的每帧写时复制**。窗口持有的 `TextureLease` 把引擎纹理引用计数抬到 2，
+   `Independ()` 每帧判共享并复制整幅纹理；`sample` 显示 logo 段主线程 23% 在
+   `CopySelf`、其下 `Independ`/`CreateTexture2D`/`EnsureGpu` 占 21%/13%/7%。帧首释放租约后
+   hardware 逐帧 20.7→7.3ms（logo）、8.4→2.7ms（游戏内），与 software 持平；但 GPU 窗口
+   截帧随即全黑（`video-overlay-runtime` 失败、benchmark 截图 lit=0），说明释放后引擎纹理在
+   截帧时刻已不可采样。回退原因与验收条件：需在**呈现命令缓冲内**生成窗口自有副本，并让
+   `screenshot`/`KRKR2_CAPTURE` 走该副本，再复跑窗口与视频对拍。
+2. **`AlphaBlend_d` 子矩形 GPU 路径**。改用现有 `BlendRegion`（viewport+scissor+源原点）
+   接管子矩形/偏移，几何回退 781~2848 → 0，窗口像素判据与改前一致（`max_delta=17`、
+   0.026% 超阈）。但收益随 `KRKR2_GPU_COPY` 翻转：`GPU_COPY=1` 11.1→9.8ms/帧（−12%），
+   `GPU_COPY=0` 11.0→11.8ms/帧（+7%，900 帧基准 16.62→26.09ms CPU/帧）——`GPU_COPY=0` 时
+   其余算子仍在 CPU，单独推给 GPU 会引入上传/回读来回。等 `GPU_COPY=1` 转正或做混合调度再启用。
+
+结论不变：在 macOS 上 `hardware`（软件合成 + GPU 呈现）比纯软件高约 1.1ms/帧；
+`hardware + GPU_COPY=1` 的端到端帧时间仍是软件的 2 倍以上。**GPU 任务未完成**，剩余项按下面
+"D 阶段"与"子区域回退"两条推进。
 
 ## 完成条件
 
