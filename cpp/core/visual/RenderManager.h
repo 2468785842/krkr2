@@ -277,6 +277,9 @@ public:
     virtual void SetParameterInt(int id, int Value) {};
     virtual void SetParameterPtr(int id, const void *Value) {};
     virtual void SetParameterFloat(int id, float Value) {};
+    // 读回管理器级参数（当前只有软件的 StretchType）；GPU 后端据此判断能否
+    // 接管缩放：只有最近邻与 GPU 的固定采样器一致。
+    virtual bool QueryParameterInt(int id, int &Value) { return false; }
 
     // -------------- operations ----------------
     // dst x Tex1 x ... x TexN -> dst

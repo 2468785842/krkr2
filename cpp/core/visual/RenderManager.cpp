@@ -3152,6 +3152,13 @@ public:
         }
     };
 
+    bool QueryParameterInt(int id, int &Value) override {
+        if(id != eParameters::StretchType)
+            return false;
+        Value = static_cast<int>(StretchType);
+        return true;
+    }
+
     void OperateRect(iTVPRenderMethod *method, iTVPTexture2D *tar,
                      tTVPRect rctar, iTVPTexture2D *src, tTVPRect rcsrc) {
         int sw = rcsrc.get_width(), sh = rcsrc.get_height(),

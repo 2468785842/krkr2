@@ -204,6 +204,25 @@ namespace krkr::sdl::gpu {
                 return soft->GetRenderMethod(name, hint);
             }
 
+            int EnumParameterID(const char *name) override {
+                return soft->EnumParameterID(name);
+            }
+            void SetParameterUInt(int id, unsigned int value) override {
+                soft->SetParameterUInt(id, value);
+            }
+            void SetParameterInt(int id, int value) override {
+                soft->SetParameterInt(id, value);
+            }
+            void SetParameterPtr(int id, const void *value) override {
+                soft->SetParameterPtr(id, value);
+            }
+            void SetParameterFloat(int id, float value) override {
+                soft->SetParameterFloat(id, value);
+            }
+            bool QueryParameterInt(int id, int &value) override {
+                return soft->QueryParameterInt(id, value);
+            }
+
             bool IsSoftware() override { return soft->IsSoftware(); }
             const char *GetName() override { return "hardware"; }
             krkr::render::TextureStorage GetTextureStorage() const override {
