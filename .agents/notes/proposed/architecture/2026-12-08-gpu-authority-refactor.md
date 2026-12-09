@@ -4,6 +4,22 @@ Status: proposed
 
 用户选定方向 B（彻底重构），本页替代"脏区域增量同步"思路，说明为什么以及怎么做。
 
+## B3 落地（2026-12-10）
+
+GPU 权威托管已实现（`b53abfa`），开关 `KRKR2_GPU_AUTHORITY` 默认跟随 `KRKR2_GPU_COPY`：
+
+- `iTVPTexture2D` 增加 `DropCpuPixels`/`AllocCpuPixels`；`tTVPSoftwareTexture2D` 只在
+  像素内存独占且可重建时支持（`CreateFromBitmap` 的共享位图、静态/压缩缓存纹理不参与），
+  丢弃时保留 `Pitch` 与 `IsOpaque` 线索；
+- `HybridTexture` 在上传完成与 GPU 绘制后按策略释放 CPU 镜像，`EnsureCpu` 先重新分配再
+  整幅 `SyncToSoftware`；所有 CPU 入口（扫描线、getPixel/setPixel、Update、截图）都走这条
+  路，未知操作仍是"先物化再回退软件"（本页不变量 3）。
+
+验证：tslm 13 步黄金 checkpoint 在 `KRKR2_GPU_COPY=1` 下全过（帧哈希与软件黄金值一致）；
+blend-matrix/sd-transition 窗口对拍 `max_delta<=1`、0 超阈；video-overlay PASS；
+无头 600 帧 CPU +2.7%、RSS −21%（760→599MB）；窗口 RPC 场景持平；`ctest` 321/321。
+B2（缩放）与 `OperateTriangles/Perspective` 仍未接管，按本页阶段表继续。
+
 ## 为什么放弃增量同步
 
 两轮尝试（脏矩形传输、区域上传）都产出错误画面，且都失败在同一个前提上：

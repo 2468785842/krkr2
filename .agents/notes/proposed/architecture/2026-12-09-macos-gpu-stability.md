@@ -64,19 +64,17 @@ hardware+GPU_COPY=1 0.666ms/帧，差距收敛到 1.33 倍；回读降到 0.05ms
 
 ## 剩余工作与已知缺口
 
-1. **D 阶段（权威纹理/按需物化）未开工**：readback 仍是每帧常数（约 0.9ms/帧），是翻转的唯一硬
-   阻断；触发条件见 flip note。
-2. **缩放/翻转几何未接管**：`MakeBlendRegion` 明确拒绝尺寸不一致与倒置 rect。缩放需要在
+1. **缩放/翻转几何未接管**：`MakeBlendRegion` 明确拒绝尺寸不一致与倒置 rect。缩放需要在
    `gpu_blend2.frag` 加目标尺寸/缩放因子（多一个 push 槽），翻转需要负方向 UV 步进；
    两者都会改动着色器与 MSL 绑定顺序，按 C2/C3 重新验收。
-3. **`IsSoftware()` 转发保留**：`hardware` 向引擎报告自己是软件，13 处分支按软件走。
+2. **`IsSoftware()` 转发保留**：`hardware` 向引擎报告自己是软件，13 处分支按软件走。
    `LayerBitmapImpl.cpp` 的文字快速分支因此不可达（已记技术债），motionplayer 的裸 GL 调用是翻转
    转发前的阻断项。影响面与决策见 [IsSoftware() 转发的影响面](2026-12-09-issoftware-forwarding.md)。
-4. **视频叠加层**：GPU 呈现会画 overlay（`DrawVideoGpu`），但截帧钩子不含 overlay，`0 差异` 不等于
+3. **视频叠加层**：GPU 呈现会画 overlay（`DrawVideoGpu`），但截帧钩子不含 overlay，`0 差异` 不等于
    "画了"；对拍阈值例外（`max_delta=61`、0.6%）见[游戏与交互测试](../../../../docs/guides/game-testing.md#窗口呈现对拍有头)
    与[视频覆盖层验证](../../implemented/testing/2026-12-09-video-overlay-verification.md)。
-5. **三角形/透视未接管**：`OperateTriangles`/`OperatePerspective` 恒转发软件，旋转与任意四边形
-   仍是 CPU；motionplayer 的裸 GL 调用是接管前的前置阻断项（见第 3 条）。
+4. **三角形/透视未接管**：`OperateTriangles`/`OperatePerspective` 恒转发软件，旋转与任意四边形
+   仍是 CPU；motionplayer 的裸 GL 调用是接管前的前置阻断项（见第 2 条）。
 
 ## 完成度判定（2026-12-10）
 
@@ -97,7 +95,7 @@ hardware+GPU_COPY=1 0.666ms/帧，差距收敛到 1.33 倍；回读降到 0.05ms
 | `AlphaBlend_SD` | **未接线**（引擎只注册、无调用点） | `RenderManager.cpp:2835` 的注释 |
 | 模板（stencil） | **未实现**，`Begin/EndStencil` 转发软件 | 同上 |
 | 模板/渲染目标切换 | **未实现**，`SetRenderTarget` 转发软件 | 同上 |
-| 权威纹理（D 阶段：GPU 独占、按需物化） | **未开工** | 本页"剩余工作"第 1 条 |
+| 权威纹理（D 阶段：GPU 独占、按需物化） | 已实现（`KRKR2_GPU_AUTHORITY`，默认跟随 `GPU_COPY`） | `RenderManager.h` 的 Drop/Alloc、`SdlGpu.cpp` 的 `EnsureCpu` |
 | 合成默认走 GPU | **未转正**（2.2–2.8× 软件帧时间） | [GPU 合成转正判定](2026-12-09-gpu-composite-flip-decision.md) |
 | Windows / Linux / Android 的 GPU 呈现与合成 | **未验证**（未构建验证） | 本页开头范围声明 |
 

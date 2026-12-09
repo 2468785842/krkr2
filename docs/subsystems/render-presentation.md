@@ -67,7 +67,8 @@ CPU 渲染器不创建 Cocos 纹理；历史的 Cocos 宿主曾通过 `environ/c
 | 其他任何非空值（含 `1`/`true`/`on`） | 开启 |
 
 默认值：`KRKR2_GPU_COPY`、`KRKR2_GPU_DEBUG`、`KRKR2_GPU_STATS`、`KRKR2_CAPTURE_OVERLAY`
-默认关闭；`KRKR2_GPU_PRESENT` 在 macOS + `renderer=hardware` 时默认开启，其余情况默认关闭。
+默认关闭；`KRKR2_GPU_AUTHORITY` 默认跟随 `KRKR2_GPU_COPY`（GPU 合成为权威时开，显式 `0` 可关）；
+`KRKR2_GPU_PRESENT` 在 macOS + `renderer=hardware` 时默认开启，其余情况默认关闭。
 `KRKR2_CAPTURE`、`KRKR2_CAPTURE_REFERENCE`（输出路径）、`KRKR2_CAPTURE_FRAMES`、
 `KRKR2_CAPTURE_SIZE`、`KRKR2_AUTOKEY`、`KRKR2_AUTOCLICK` 是**值型**变量，不做布尔归一化，
 设置了才有对应行为。
@@ -76,9 +77,15 @@ CPU 渲染器不创建 Cocos 纹理；历史的 Cocos 宿主曾通过 `environ/c
 实现），未打开时 `hardware` 是"软件合成 + GPU 呈现"，引擎软件帧与软件后端一致。两个开关互相
 独立——关呈现不影响合成接管，反之亦然。
 
-**默认值仍是关闭**：在 macOS 上 GPU 合成的端到端每帧时间是软件合成的 2.2–2.5 倍（同一会话配对
-测量，inclusive 对 inclusive；增量里 87% 是每帧整层回读与上传），没达到"端到端不明显劣于软件"
-的翻转门限。判定数据、口径与翻转触发条件见
+GPU 合成为权威时还有一层纹理生命周期（`KRKR2_GPU_AUTHORITY`，默认跟随合成开关）：
+上传或 GPU 绘制之后，引擎的 CPU 镜像可以释放，只有真正需要 CPU 像素时（脚本
+`getPixel`/插件写扫描线/截图/无头帧哈希）才重新分配并整幅下载；共享位图与静态图像缓存
+纹理不参与释放。不做局部同步——同一张纹理只有一个权威副本。关掉该开关会退回"CPU 镜像
+常驻"，用于排查插件兼容问题。
+
+**默认值仍是关闭**：在 macOS 上 GPU 合成的端到端每帧时间仍高于软件合成（窗口 CPU 斜率
+0.884 vs 1.067ms/帧，约 1.21 倍；此前版本的 2.2–2.5 倍主要来自整层回读与上传，已被上传缓冲
+复用、子矩形接管与权威纹理消除大半），没达到"端到端不明显劣于软件"的翻转门限。判定数据、口径与翻转触发条件见
 [GPU 合成转正判定](../../.agents/notes/proposed/architecture/2026-12-09-gpu-composite-flip-decision.md)。
 关闭语义与其他布尔开关一致（`0`/`false`/`off`/`no` 都能关），见上面的取值表。
 
