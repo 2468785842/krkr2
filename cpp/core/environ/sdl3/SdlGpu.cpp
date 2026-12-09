@@ -1086,12 +1086,17 @@ namespace krkr::sdl::gpu {
         const int bpp = format == TVPTextureFormat::Gray ? 1 : 4;
         const size_t rowBytes =
             static_cast<size_t>(width) * static_cast<size_t>(bpp);
-        std::vector<uint8_t> buffer(rowBytes * static_cast<size_t>(height));
+        // 逐帧整幅上传（logo 动画的写时复制）时，每次新建并清零缓冲会让
+        // 1280x960 图层每帧多付约 5MB 的分配与清零；缓冲按线程复用，行内容
+        // 每次都会被整行覆盖，不依赖旧的字节。
+        static thread_local std::vector<uint8_t> uploadScratch;
+        uploadScratch.resize(rowBytes * static_cast<size_t>(height));
+        auto *buffer = uploadScratch.data();
         for(tjs_int y = 0; y < height; ++y) {
             const void *row = Software->GetScanLineForRead(y);
             if(!row)
                 return false;
-            std::memcpy(buffer.data() + static_cast<size_t>(y) * rowBytes, row,
+            std::memcpy(buffer + static_cast<size_t>(y) * rowBytes, row,
                         rowBytes);
         }
 
@@ -1099,11 +1104,10 @@ namespace krkr::sdl::gpu {
            static_cast<tjs_int>(GpuTexture->GetWidth()) != width ||
            static_cast<tjs_int>(GpuTexture->GetHeight()) != height) {
             GpuTexture = std::make_unique<Texture>(
-                *Owner, width, height, buffer.data(),
-                static_cast<int>(rowBytes), Software->IsOpaque(), format);
+                *Owner, width, height, buffer, static_cast<int>(rowBytes),
+                Software->IsOpaque(), format);
         } else {
-            GpuTexture->Update(buffer.data(), format,
-                               static_cast<int>(rowBytes),
+            GpuTexture->Update(buffer, format, static_cast<int>(rowBytes),
                                tTVPRect(0, 0, width, height));
         }
         if(!GpuTexture->Upload()) {

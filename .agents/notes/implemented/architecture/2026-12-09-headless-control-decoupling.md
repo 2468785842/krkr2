@@ -80,13 +80,30 @@ macOS arm64 Debug（`out/macos/debug`，dirty working tree）：
 
 | 渲染器 | fps | CPU/帧 | 占墙钟 | RSS |
 |---|---|---|---|---|
-| software | 140.2 | 3.51ms | 49% | 444→488MB |
-| hardware | 34.8 | 28.91ms | 101% | 2.18→2.12GB |
+| software | 168.6 | 3.43ms | 58% | 445→487MB |
+| hardware | 61.2 | 16.62ms | 102% | 1.66→1.25GB |
 
 hardware 日志为 `[gpu-fallback] total=2848 geometry=2848`（全部 `AlphaBlend_d` 几何回退），
-CPU 打满、内存约为软件路径的 4 倍；该场景下 GPU 合成路径并未更快，原因（回退读回还是
-纹理上传）尚未定位，属后续调查。两种后端的剧情位置与帧数一致，帧差异见
-`pixel_diff`：起点 `max_delta=17`、0.026% 超阈。
+GPU 合成路径仍比软件慢，但比修上传缓冲前好很多（见下）。
+
+### 逐帧定位（Tracy + `sample`）
+
+logo 播放段（进程启动后前 60 帧）每帧全部落在 `TVPUpdateEngineFrame` 里，呈现约 0ms：
+software 7.9ms/帧、hardware 33.3ms/帧；到标题后降到 1.9/11.5ms，游戏内 0.8/10.8ms。
+`sample` 主线程 3153 个样本里 `tTJSNI_BaseLayer::CopySelf` 占 721（23%），其下
+`Independ` 656（21%）→ `SoftwarePassthrough::CreateTexture2D` 420（13%）→
+`HybridTexture::EnsureGpu` 222（7%）；`Download`/`SyncToSoftware` 只有 18/14，
+`paeth` 14，`PresentGpu` 2。即 logo 动画每帧整屏复制图层，hardware 路径把它变成
+写时复制的新纹理 + 整幅上传；`EnsureGpu` 每次上传还新建并清零一个整幅缓冲
+（1280x960 约 4.9MB）。
+
+已修：`EnsureGpu` 改用线程内复用缓冲（行内容每次整行覆盖，不依赖旧字节）。实测
+logo 段 hardware 30.8→19.6ms/帧、游戏内 14.4→8.4ms/帧，900 帧基准 34.8→61.2fps；
+software 不变，改动前后同一场景截图 `max_delta=0`。
+
+未修的两处：`Independ`/`CreateTexture2D` 的写时复制仍每帧新建纹理（可做同尺寸纹理池）；
+游戏内 hardware 仍比 software 慢，来源是 `AlphaBlend_d` 子矩形几何回退（子矩形/偏移的
+UV 还没接进 GPU 路径）。
 
 ## 风险与未验证
 
