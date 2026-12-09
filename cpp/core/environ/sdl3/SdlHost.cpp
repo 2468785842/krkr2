@@ -1,6 +1,7 @@
 #include "SdlHost.h"
 #include "SdlGamepads.h"
 #include "EnvSwitch.h"
+#include "Krkr2Profile.h"
 #include "SdlGpu.h"
 #include "WindowMapping.h"
 #include "NativeDialogs.h"
@@ -1202,9 +1203,11 @@ namespace krkr::sdl {
                 if(!Live() || !visible || minimized || !dirty)
                     return;
                 if(gpuMode) {
+                    KRKR2_ZONE("engine.present.gpu");
                     PresentGpu(swap);
                     return;
                 }
+                KRKR2_ZONE("engine.present.sdl");
                 check(SDL_SetRenderDrawColor(renderer.get(), 0, 0, 0, 255));
                 check(SDL_RenderClear(renderer.get()));
                 if(texture) {
@@ -2672,8 +2675,10 @@ namespace krkr::sdl {
             // 命令结果描述最近一次 step 呈现的帧。
             void Snapshot() {
                 auto *target = ControlTarget();
-                if(!target || !target->CopySoftwareFrame(frame))
-                    frame = {};
+                if(!target)
+                    return;
+                // 复用同一个缓冲：每次新建会重新分配并清零 5MB 像素缓冲。
+                (void)target->CopySoftwareFrame(frame);
             }
 
         private:
