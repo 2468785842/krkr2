@@ -19,7 +19,7 @@ Needs: Python 3.11+、`krkr2`（对拍需要两个后端各一个）；轨迹比
 | `scene_matrix.py` | 混合方法覆盖矩阵：渲染/校验 `scene_matrix.json`，核对派发表与夹具 |
 | `headless_checkpoint.py` | 用游戏自身 `saveBookMark`/`loadBookMark` 存档与读档 |
 | `headless_playthrough.py` | `play` 自动推进到底并录制，`replay` 复跑录制逐步对拍 |
-| `text_parity.py` | 对话密集场景下只比文字区域的 C1 判据（max_delta≤1 且超阈 0），并要求硬件侧出现 `[gpu] 接管` 自证；无 `--allow-no-takeover` 时"GPU 没接管文字"直接判失败 |
+| `text_parity.py` | 对话密集场景下只比文字区域的 C1 判据（max_delta≤1 且超阈 0）；证据分级：有 `[gpu] 接管` 行才是 gpu 级，否则降级为"只覆盖软件路径"并如实标注，`--require-takeover` 恢复硬门 |
 
 退出码统一：`0` 全部匹配/通过，`1` 有分歧或失败，`2` 用法错误、前置条件不满足或一侧到不了检查点。
 启动引擎的脚本都要求 `smoke-manifest.json` 标记的独立副本，`--allow-original-game` 才放行。

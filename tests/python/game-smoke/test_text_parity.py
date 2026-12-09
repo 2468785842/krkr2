@@ -106,6 +106,23 @@ class RegionDiffTests(unittest.TestCase):
                          90)
 
 
+class EvidenceTierTests(unittest.TestCase):
+    """t44：GPU 是否参与不能靠"这台机器应该有 GPU"假定，要有日志证据。"""
+
+    def test_text_takeover_gives_gpu_tier(self):
+        self.assertEqual(
+            text_parity.evidence_tier(["ApplyColorMap_d"], []),
+            "gpu")
+
+    def test_engine_route_line_gives_software_tier(self):
+        lines = ["[text] route=slow(ApplyColorMap family) reason=x"]
+        self.assertEqual(text_parity.evidence_tier([], lines), "software")
+
+    def test_missing_evidence_degrades_to_software_not_failure(self):
+        # CPU-only 环境：没有接管行、也没有 route 行（没开 KRKR2_GPU_STATS）。
+        self.assertEqual(text_parity.evidence_tier([], ["noise"]), "software")
+
+
 class ObservableTests(unittest.TestCase):
     def test_takeovers_are_collected_by_method_name(self):
         lines = ["[gpu] 接管 FillARGB", "[gpu] 接管 ApplyColorMap (1280x720)",
