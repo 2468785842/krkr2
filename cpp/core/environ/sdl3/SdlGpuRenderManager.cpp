@@ -409,14 +409,17 @@ namespace krkr::sdl::gpu {
                     return false;
                 }
                 const tTVPRect &rcsrc = textures[0].second;
-                if(rcsrc.left != rctar.left || rcsrc.top != rctar.top)
-                    ; // 允许不同偏移，但要求尺寸一致，见下
-                const int sw = rcsrc.right - rcsrc.left;
-                const int sh = rcsrc.bottom - rcsrc.top;
-                const int dw = rctar.right - rctar.left;
-                const int dh = rctar.bottom - rctar.top;
-                if(sw <= 0 || sh <= 0 || sw != dw || sh != dh) {
-                    NoteFallback(FallbackKind::Scale, method->GetName());
+                krkr::sdl::gpu::BlendRegion region;
+                if(!krkr::sdl::gpu::MakeBlendRegion(rctar, rcsrc, region)) {
+                    if(rcsrc.right <= rcsrc.left || rcsrc.bottom <= rcsrc.top)
+                        NoteFallback(FallbackKind::Flip, method->GetName());
+                    else if(rcsrc.right - rcsrc.left !=
+                                rctar.right - rctar.left ||
+                            rcsrc.bottom - rcsrc.top !=
+                                rctar.bottom - rctar.top)
+                        NoteFallback(FallbackKind::Scale, method->GetName());
+                    else
+                        NoteFallback(FallbackKind::Geometry, method->GetName());
                     return false;
                 }
                 auto *dst = AsHybrid(tar);
@@ -425,11 +428,13 @@ namespace krkr::sdl::gpu {
                     NoteFallback(FallbackKind::NotHybrid, method->GetName());
                     return false;
                 }
-                // 这条路径要求目标整张、源矩形从 (0,0) 起（子区域的 uv 变换
-                // 尚未接），其余几何情形如实计入回退统计。
-                if(rcsrc.left != 0 || rcsrc.top != 0 ||
-                   dw != static_cast<int>(dst->GetWidth()) ||
-                   dh != static_cast<int>(dst->GetHeight())) {
+                if(region.x < 0 || region.y < 0 ||
+                   region.x + region.w > static_cast<int>(dst->GetWidth()) ||
+                   region.y + region.h > static_cast<int>(dst->GetHeight()) ||
+                   region.srcX < 0 || region.srcY < 0 ||
+                   region.srcX + region.w > static_cast<int>(src->GetWidth()) ||
+                   region.srcY + region.h >
+                       static_cast<int>(src->GetHeight())) {
                     NoteFallback(FallbackKind::Geometry, method->GetName());
                     return false;
                 }
@@ -442,7 +447,7 @@ namespace krkr::sdl::gpu {
                 }
                 {
                     KRKR2_ZONE("render.gpu.blend2");
-                    if(!gpu->BlendAlphaD(*dst->Gpu(), *src->Gpu(), opa))
+                    if(!gpu->BlendAlphaD(*dst->Gpu(), *src->Gpu(), opa, region))
                         return false;
                 }
                 dst->MarkGpuModified();
