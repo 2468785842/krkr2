@@ -62,6 +62,7 @@ def main() -> int:
         "--game",
         str(Path(args.game).resolve()),
         "--rpc=stdio",
+        "--headless",
         "--seed",
         "1",
     ]

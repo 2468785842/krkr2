@@ -25,7 +25,7 @@
 | [桌面命令行](subsystems/desktop-cli.md) | 游戏启动、引擎设置及错误退出码 |
 | [日志输出](subsystems/logging.md) | 行格式、级别过滤、多色判定与重定向边界 |
 | [文本编码识别](subsystems/text-encoding.md) | BOM 优先级、候选打分、粘性默认与已知边界 |
-| [无头宿主与控制协议](subsystems/headless-host.md) | 无窗口运行、全速帧推进、图层树状态与 JSON-RPC 通道 |
+| [无头宿主与控制协议](subsystems/headless-host.md) | 无窗口运行、全速帧推进、图层树状态与可单独启用的 JSON-RPC 通道 |
 | [管理界面](subsystems/management-ui.md) | 旧管理界面删除状态、命令行替代和平台恢复边界 |
 | [宿主资源与 JSON 配置](subsystems/host-resources.md) | 本地资源根、设置存储、JSON 配置与独立管理器验证 |
 | [依赖审计与瘦身](subsystems/dependency-audit.md) | 实际消费者、SDK 清单测量、精简结果与平台边界 |

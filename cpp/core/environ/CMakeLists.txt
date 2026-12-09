@@ -19,9 +19,10 @@ add_library(${PROJECT_NAME} STATIC
     HostPaths.cpp
     impl/SystemControl.cpp
     launch/DesktopLaunch.cpp
-    headless/HeadlessControl.cpp
+    control/ControlChannel.cpp
+    control/ControlCommands.cpp
+    control/ControlState.cpp
     headless/HeadlessHost.cpp
-    headless/HeadlessState.cpp
     sdl3/NativeServices.cpp
     sdl3/SdlHost.cpp
     sdl3/SdlGpu.cpp

@@ -16,6 +16,7 @@ krkr2 --game /games/example --script-backend=ciallang
 krkr2 --game /games/example --headless --frames 600
 krkr2 --game /games/example --headless --frames 600 --seed 7
 krkr2 --game /games/example --rpc=stdio
+krkr2 --game /games/example --headless --rpc=stdio
 krkr2 --list-settings
 krkr2 --help
 ```
@@ -32,10 +33,17 @@ TJS2 与 Ciallang 在同一构建中链入同一二进制，因此可用同一�
 `KRKR2_ENABLE_CIALLLANG=OFF`）时启动报错而不是静默回退。
 等价的引擎参数写法为 `-- -scriptbackend=ciallang`，启动日志会记录实际使用的后端。
 
-`--headless` 不创建窗口；`--frames N` 跑满 N 帧后退出；`--seed N` 指定确定性种子
-（默认 0）；`--rpc=stdio` 在 stdio 上提供 JSON-RPC 控制通道并隐含 `--headless`，
-此模式下 stdout 只承载协议、日志改走 stderr。无头模式仍需 `renderer=software`。
-协议、状态字段与确定性行为见[无头宿主与控制协议](headless-host.md)。
+`--headless`、`--frames N`、`--seed N`、`--rpc=stdio` 互不隐含：
+
+- `--headless` 不创建窗口、不初始化显示与音频设备；无头模式仍需 `renderer=software`。
+- `--frames N` 跑满 N 帧后退出；无头下全速推进，窗口下按宿主节奏推进，`N` 为 0 时只做启动。
+- `--seed N` 以该种子做确定性运行：固定环境噪声与 `Math.random`，并让引擎只看每帧固定推进的
+  虚拟时钟；不带该参数时使用宿主原本的时钟与随机源。
+- `--rpc=stdio` 在 stdio 上提供 JSON-RPC 控制通道，可与窗口或无头组合；带窗口时仍是真实窗口，
+  只是引擎按命令推进（控制模式自身就按确定性路径运行，与是否显式给 `--seed` 无关）。
+  此模式下 stdout 只承载协议、日志改走 stderr。
+
+协议、状态字段与两种宿主下的差异见[无头宿主与控制协议](headless-host.md)。
 
 参数或目标无效时返回 2，写 stderr，并在创建游戏窗口前结束。
 `--help` 和 `--list-settings` 返回 0，不安装宿主配置服务或创建窗口。

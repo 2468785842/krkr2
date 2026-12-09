@@ -96,26 +96,21 @@ namespace krkr::launch {
             } else if(arg == "--headless") {
                 options.headless = true;
             } else if(arg == "--rpc=stdio") {
-                options.headless = true;
                 options.control = true;
             } else if(arg.rfind("--rpc=", 0) == 0) {
                 throw std::invalid_argument(
                     "Only --rpc=stdio is supported, got: " + arg.substr(6));
             } else if(arg.rfind("--frames=", 0) == 0) {
-                options.headless = true;
                 options.frames = parseFrames(arg.substr(9));
             } else if(arg == "--frames") {
                 if(i + 1 == arguments.size())
                     throw std::invalid_argument("Expected --frames N");
-                options.headless = true;
                 options.frames = parseFrames(arguments[++i]);
             } else if(arg.rfind("--seed=", 0) == 0) {
-                options.headless = true;
                 options.seed = parseSeed(arg.substr(7));
             } else if(arg == "--seed") {
                 if(i + 1 == arguments.size())
                     throw std::invalid_argument("Expected --seed N");
-                options.headless = true;
                 options.seed = parseSeed(arguments[++i]);
             } else if(arg.rfind("--host=", 0) == 0) {
                 if(hostSpecified)
@@ -194,11 +189,9 @@ namespace krkr::launch {
                "  --headless     Run without a window, display or audio "
                "device\n"
                "  --rpc=stdio    Serve the JSON-RPC control channel on stdio "
-               "(implies --headless)\n"
-               "  --frames N     Stop after N headless frames (implies "
-               "--headless)\n"
-               "  --seed N       Seed the deterministic headless clock "
-               "(implies --headless)\n"
+               "(windowed or headless)\n"
+               "  --frames N     Stop after N frames\n"
+               "  --seed N       Run deterministically with this seed\n"
                "  --set KEY=VALUE  Override a setting for this run "
                "(repeatable)\n"
                "  --list-settings  List desktop setting keys and values\n"

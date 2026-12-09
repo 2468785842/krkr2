@@ -267,6 +267,11 @@ python tools/trace/headless_probe.py --engine <krkr2> --output-dir out/headless-
 python tools/trace/headless_determinism.py --engine <krkr2> --output-dir out/determinism
 ```
 
+`--rpc=stdio` 与 `--headless` 是独立的：去掉 `--headless` 会用真实窗口跑同一条协议，
+适合需要窗口像素、原生菜单/对话框或视频画面的场景；代价是每帧仍有 16 ms 的宿主节奏。
+两种宿主的帧哈希取自同一份引擎软件帧，可以直接比较，差异与限制见
+[窗口宿主下的控制通道](../subsystems/headless-host.md#窗口宿主下的控制通道)。
+
 ### 真实游戏冒烟
 
 运行时调试的默认入口是
@@ -355,6 +360,9 @@ with HeadlessClient(exe, game, seed=0) as client:
     client.wait_text("……")
     assert client.frame_hash() == expected
 ```
+
+客户端默认追加 `--headless`；传 `windowed=True` 时保留真实窗口（引擎仍只在命令到来时
+推进），用来验证窗口像素截图、原生对话框或视频画面。
 
 提供 `step`/`state`/`text`/`hit`/`click`/`key`/`screenshot`/`eval`/`wait_text`/
 `wait_stable`/`quit`，以及在图层树上工作的 `find_layer`（累加父级偏移得到窗口坐标）、

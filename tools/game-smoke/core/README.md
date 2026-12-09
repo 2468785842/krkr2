@@ -8,7 +8,7 @@ Needs: Python 3.11+；除 `--engine` 指定的 `krkr2` 外无第三方包。
 
 | 文件 | 用途 |
 |---|---|
-| `krkr2_headless/` | 协议客户端：`step`/`state`/`text`/`hit`/`click`/`key`/`screenshot`/`eval`/`locator`/录制回放 |
+| `krkr2_headless/` | 协议客户端：`step`/`state`/`text`/`hit`/`click`/`key`/`screenshot`/`eval`/`locator`/录制回放；默认加 `--headless`，`windowed=True` 驱动真实窗口 |
 | `krkr2_mcp.py` | stdio MCP 服务，把 MCP 调用翻译成引擎协议 |
 | `run_game.py` | 一条命令入口：准备副本 → 跑 steps → BMP 转 PNG → 剧情位置与帧哈希；`--diff` 逐步对拍另一引擎 |
 | `run_steps.py` | 按 `games/<id>/steps.json` 驱动引擎，记录帧哈希、区域哈希与剧情位置 |

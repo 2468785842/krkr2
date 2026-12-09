@@ -8,9 +8,9 @@
 
 class tTJSNI_Window;
 
-namespace krkr::headless {
-    // Last frame the engine presented, copied out of the software texture.
-    struct FrameBuffer {
+namespace krkr::control {
+    // Last frame a host presented, copied out of the engine software frame.
+    struct Frame {
         unsigned width = 0;
         unsigned height = 0;
         std::uint64_t serial = 0;
@@ -48,4 +48,4 @@ namespace krkr::headless {
     // Evaluate one TJS expression and convert the result to JSON. Throws on
     // script errors so callers can report them instead of guessing.
     nlohmann::json EvaluateExpression(const std::string &expression);
-} // namespace krkr::headless
+} // namespace krkr::control

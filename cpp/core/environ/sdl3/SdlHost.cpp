@@ -11,6 +11,9 @@
 #include "tjsCommHead.h"
 #include "utils/VirtualClock.h"
 #include "utils/TimerIntf.h"
+#include "Determinism.h"
+#include "WaveMixer.h"
+#include "tjsMath.h"
 #include "Application.h"
 #include "ConfigManager/GlobalConfigManager.h"
 #include "ConfigManager/IndividualConfigManager.h"
@@ -34,6 +37,7 @@
 #include "TextInput.h"
 #include "TickCount.h"
 #include "TVPLog.h"
+#include "log/TVPInitLog.h"
 #include "VelocityTracker.h"
 #include "WindowImpl.h"
 #include "WindowLayer.h"
@@ -60,6 +64,9 @@
 
 #include "HostDecls.h"
 #include "Platform.h"
+#include "control/ControlChannel.h"
+#include "control/ControlCommands.h"
+#include "control/ControlState.h"
 #if KRKR2_ENABLE_UI_TEST_DRIVER
 void TVPUpdateSDLGamepadContract(const std::filesystem::path &request);
 bool TVPSubmitSDLTouchContract(const std::filesystem::path &request,
@@ -572,6 +579,7 @@ namespace krkr::sdl {
 
             // 供主循环的验证钩子（固定尺寸、合成输入）使用。
             SDL_Window *Native() const { return window.get(); }
+            tTJSNI_Window *EngineWindow() const { return native; }
             bool Live() const { return native != nullptr; }
             bool Main() const { return Live() && native->IsMainWindow(); }
 #if KRKR2_ENABLE_UI_TEST_DRIVER
@@ -1275,6 +1283,22 @@ namespace krkr::sdl {
             // 参考帧：把引擎当前的软件帧（图层尺寸）直接写成 BMP，与呈现
             // 后端无关，用作窗口截帧的比对基准。
             bool CaptureReference(const std::string &path) {
+                krkr::control::Frame frame;
+                if(!CopySoftwareFrame(frame))
+                    return false;
+                const int w = static_cast<int>(frame.width);
+                const int h = static_cast<int>(frame.height);
+                std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)>
+                    surface(SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_RGBA32,
+                                                  frame.rgba.data(), w * 4),
+                            SDL_DestroySurface);
+                return surface && SDL_SaveBMP(surface.get(), path.c_str());
+            }
+
+            // 引擎软件帧（图层尺寸），与无头宿主哈希的是同一份像素，因此
+            // 两种宿主的帧哈希可以直接比较。窗口像素仍由 Capture 负责：
+            // GPU 呈现路径没有等价的 CPU 副本。
+            bool CopySoftwareFrame(krkr::control::Frame &out) const {
                 if(!lastSource)
                     return false;
                 const auto presentation =
@@ -1283,20 +1307,17 @@ namespace krkr::sdl {
                     std::get_if<render::RGBAFrame>(&presentation);
                 if(!rgba || !rgba->width || !rgba->height)
                     return false;
-                const int w = static_cast<int>(rgba->width);
-                const int h = static_cast<int>(rgba->height);
-                std::vector<std::uint8_t> rows(static_cast<size_t>(w) * 4u *
-                                               static_cast<size_t>(h));
-                for(int y = 0; y < h; ++y) {
-                    std::memcpy(rows.data() + static_cast<size_t>(y) * w * 4u,
-                                rgba->Row(static_cast<unsigned>(y)),
-                                static_cast<size_t>(w) * 4u);
-                }
-                std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)>
-                    surface(SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_RGBA32,
-                                                  rows.data(), w * 4),
-                            SDL_DestroySurface);
-                return surface && SDL_SaveBMP(surface.get(), path.c_str());
+                const std::size_t rowBytes =
+                    static_cast<std::size_t>(rgba->width) * 4u;
+                out.rgba.resize(rowBytes * rgba->height);
+                for(unsigned y = 0; y < rgba->height; ++y)
+                    std::memcpy(out.rgba.data() + rowBytes * y, rgba->Row(y),
+                                rowBytes);
+                out.width = rgba->width;
+                out.height = rgba->height;
+                ++out.serial;
+                out.hash = krkr::control::HashPixels(out.rgba);
+                return true;
             }
 
             // GPU 模式的截帧：swapchain 纹理不能采样，所以把源纹理重绘到
@@ -2564,6 +2585,11 @@ namespace krkr::sdl {
             std::vector<std::shared_ptr<Window>> windows;
             bool startedWindow = false;
             bool foreground = false;
+            // Control mode: events keep flowing, but the engine only advances
+            // when a JSON-RPC command asks for frames.
+            bool paused = false;
+            long long frameCount = 0;
+            int exitCode = 0;
 #ifdef __ANDROID__
             bool background = false;
             Uint64 frameInterval = 0;
@@ -2577,6 +2603,82 @@ namespace krkr::sdl {
         };
 
         Session *session = nullptr;
+
+        Window *ControlTarget() {
+            if(modalWindow)
+                return modalWindow;
+            if(focusedWindow)
+                return focusedWindow;
+            const auto main =
+                std::find_if(session->windows.begin(), session->windows.end(),
+                             [](const auto &window) { return window->Main(); });
+            if(main != session->windows.end())
+                return main->get();
+            return session->windows.empty() ? nullptr
+                                            : session->windows.back().get();
+        }
+
+        // 控制通道的窗口宿主实现：JSON-RPC 方法表与无头宿主共用 control
+        // 模块，这里只决定"推进几帧、截图给谁、命令作用在哪个窗口"。
+        class ControlBridge final : public krkr::control::Host {
+        public:
+            ControlBridge() {
+                ops.stepFrames = [this](int count) { StepFrames(count); };
+                ops.requestQuit = [this](int code) { RequestQuit(code); };
+                ops.live = [] {
+                    return session && !session->windows.empty() &&
+                        !session->ending;
+                };
+                ops.frameCount = [] {
+                    return session ? session->frameCount : 0;
+                };
+                ops.target = [] {
+                    auto *target = ControlTarget();
+                    return target ? target->EngineWindow() : nullptr;
+                };
+                ops.frame = [this] { return &frame; };
+                ops.screenshot = [](const std::string &path, int) {
+                    auto *target = ControlTarget();
+                    if(!target)
+                        throw std::runtime_error("No live window");
+                    if(!target->Capture(path))
+                        throw std::runtime_error("Cannot write screenshot: " +
+                                                 path);
+                };
+            }
+
+            void StepFrames(int count) override {
+                const bool previous = session->paused;
+                session->paused = false;
+                for(int i = 0;
+                    i < count && !session->ending && !session->windows.empty();
+                    ++i)
+                    PumpFrame();
+                session->paused = previous;
+                Snapshot();
+            }
+
+            void RequestQuit(int code) override {
+                session->exitCode = code;
+                session->ending = true;
+            }
+
+            nlohmann::json Dispatch(const std::string &method,
+                                    const nlohmann::json &params) override {
+                return krkr::control::DispatchCommand(ops, method, params);
+            }
+
+            // 命令结果描述最近一次 step 呈现的帧。
+            void Snapshot() {
+                auto *target = ControlTarget();
+                if(!target || !target->CopySoftwareFrame(frame))
+                    frame = {};
+            }
+
+        private:
+            krkr::control::HostOps ops;
+            krkr::control::Frame frame;
+        };
 
         void PumpFrame() {
             PumpNativeDialogs();
@@ -2665,6 +2767,10 @@ namespace krkr::sdl {
                 else
                     TVPOnHostBackground();
             }
+            // 控制模式下窗口事件照常处理，但没有任何命令时不推进引擎：
+            // 一帧只由 step 命令带来，与无头宿主同一套时间线。
+            if(session->paused)
+                return;
 #ifdef __ANDROID__
             const auto frame = SDL_GetTicksNS();
             if(session->background || frame < session->nextFrame)
@@ -2677,8 +2783,10 @@ namespace krkr::sdl {
             if(krkr::virtualclock::Enabled()) {
                 krkr::virtualclock::Advance(1000 / 60);
                 TVPAdvanceVirtualTimers();
+                TVPAdvanceNullAudio(1000 / 60);
             }
             TVPUpdateEngineFrame();
+            ++session->frameCount;
             const auto now = SDL_GetTicksNS();
             const auto snapshot = windows;
             for(const auto &window : snapshot) {
@@ -2865,7 +2973,7 @@ namespace krkr::sdl {
 #endif
     }
 
-    int Run(const std::string &game) {
+    int Run(const std::string &game, const launch::RunOptions &options) {
         int result = 1;
         try {
             Session host;
@@ -2878,6 +2986,11 @@ namespace krkr::sdl {
             session = &host;
             try {
                 TVPMainThreadID = std::this_thread::get_id();
+                // stdout carries the protocol in control mode; the desktop
+                // entry already redirected logs, this keeps a direct caller
+                // from corrupting the stream.
+                if(options.control)
+                    TVPRedirectLogsToStderr();
                 TVPInitNativeDialogBackend();
                 TVPInitNativeClipboardBackend();
                 LocaleConfigManager::GetInstance()->Initialize(
@@ -2904,6 +3017,18 @@ namespace krkr::sdl {
                     krkr::virtualclock::Enable(0);
                     G_CoreLog.info("capture mode: virtual clock enabled");
                 }
+                // 控制通道按命令推进：与无头宿主一样让引擎只看虚拟时钟、
+                // 固定随机源并关掉音频设备，命令序列才能复现同一条时间线。
+                if(options.seed || options.control) {
+                    const auto seed =
+                        static_cast<std::uint32_t>(options.seed.value_or(0));
+                    krkr::determinism::Enable(seed);
+                    TJS::TJSSetRandomSeed(seed);
+                    krkr::virtualclock::Enable(0);
+                    if(options.control)
+                        TVPUseNullAudioRenderer();
+                    G_CoreLog.info("deterministic run: seed {}", seed);
+                }
                 Application->StartApplication(ttstr(game));
 #if KRKR2_ENABLE_UI_TEST_DRIVER
                 const auto contractRequest =
@@ -2925,15 +3050,42 @@ namespace krkr::sdl {
                 host.touchContractRequest = contractRequest(
                     TJS_W("-sdl-touch-contract"), "sdl-touch-input.txt");
 #endif
-                while(!host.windows.empty() && !host.ending)
-                    PumpFrame();
+                if(options.control) {
+                    // 窗口照常存在并处理自己的事件，引擎只在命令到来时前进。
+                    host.paused = true;
+                    ControlBridge bridge;
+                    krkr::control::Channel channel(bridge);
+                    bridge.Snapshot();
+                    while(!host.windows.empty() && !host.ending) {
+                        PumpFrame();
+                        if(channel.Closed())
+                            break;
+                        channel.TryDispatch();
+                    }
+                    result = host.exitCode;
+                    if(!host.startedWindow && !host.ending) {
+                        std::fprintf(stderr,
+                                     "krkr2: SDL3 startup created no game "
+                                     "window\n");
+                        result = 1;
+                    }
+                } else {
+                    long long remaining = options.frames;
+                    while(!host.windows.empty() && !host.ending &&
+                          (remaining < 0 || remaining > 0)) {
+                        PumpFrame();
+                        if(remaining > 0)
+                            --remaining;
+                    }
+                    if(host.startedWindow)
+                        result = 0;
+                    else if(!host.ending)
+                        std::fprintf(stderr,
+                                     "krkr2: SDL3 startup created no game "
+                                     "window\n");
+                }
                 if(Application->IsTarminate())
                     TVPUpdateEngineFrame();
-                if(host.startedWindow)
-                    result = 0;
-                else if(!host.ending)
-                    std::fprintf(
-                        stderr, "krkr2: SDL3 startup created no game window\n");
             } catch(const std::exception &error) {
                 std::fprintf(stderr, "krkr2: %s\n", error.what());
 #ifdef __ANDROID__

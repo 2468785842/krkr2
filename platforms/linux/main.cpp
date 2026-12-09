@@ -21,13 +21,13 @@ int main(int argc, char **argv) {
     if(status >= 0)
         return status;
 
-    const auto &headless = krkr::launch::DesktopHeadless();
-    if(headless.headless) {
+    const auto &run = krkr::launch::DesktopRunOptions();
+    if(run.headless) {
         krkr::headless::Options options;
-        options.control = headless.control;
-        options.frames = headless.frames;
-        options.seed = static_cast<std::uint32_t>(headless.seed);
+        options.control = run.control;
+        options.frames = run.frames;
+        options.seed = static_cast<std::uint32_t>(run.seed.value_or(0));
         return krkr::headless::Run(krkr::launch::DesktopTarget(), options);
     }
-    return krkr::sdl::Run(krkr::launch::DesktopTarget());
+    return krkr::sdl::Run(krkr::launch::DesktopTarget(), run);
 }

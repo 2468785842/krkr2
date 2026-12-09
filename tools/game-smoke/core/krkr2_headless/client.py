@@ -21,14 +21,19 @@ class HeadlessClient:
     """One engine process driven over its stdio JSON-RPC channel.
 
     Use as a context manager, or call close() yourself. Actions only queue
-    engine events, so a click or key takes effect on the next step().
+    engine events, so a click or key takes effect on the next step(). Runs the
+    headless host by default; pass windowed=True to drive a real window.
     """
 
     def __init__(self, engine, game, *, seed=None, engine_args=(),
-                 stderr_path=None):
+                 stderr_path=None, windowed=False):
         self.engine = Path(engine)
         self.game = Path(game)
         arguments = [str(self.engine), "--game", str(self.game), "--rpc=stdio"]
+        # 控制通道与窗口无关：默认无头运行，windowed=True 时保留真实窗口
+        # （引擎仍只在命令到来时推进）。
+        if not windowed:
+            arguments.append("--headless")
         if seed is not None:
             arguments.extend(["--seed", str(seed)])
         arguments.extend(engine_args)

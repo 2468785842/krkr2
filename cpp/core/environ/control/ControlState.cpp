@@ -1,4 +1,4 @@
-#include "HeadlessState.h"
+#include "ControlState.h"
 
 #include "tjsCommHead.h"
 
@@ -10,7 +10,7 @@
 #include <algorithm>
 #include <stdexcept>
 
-namespace krkr::headless {
+namespace krkr::control {
     namespace {
         std::string Narrow(const ttstr &text) { return text.AsU8String(); }
 
@@ -194,4 +194,4 @@ namespace krkr::headless {
                 return Narrow(ttstr(value));
         }
     }
-} // namespace krkr::headless
+} // namespace krkr::control

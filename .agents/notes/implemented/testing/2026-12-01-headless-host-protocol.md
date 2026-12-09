@@ -25,11 +25,10 @@ Status: implemented
 
 | 位置 | 职责 |
 |---|---|
-| `cpp/core/environ/headless/HeadlessHost.{h,cpp}` | `HeadlessWindow`、会话、全速帧循环、命令分发 |
-| `cpp/core/environ/headless/HeadlessState.{h,cpp}` | 图层树导出、命中测试、文本查询、帧哈希、表达式求值 |
-| `cpp/core/environ/headless/HeadlessControl.{h,cpp}` | stdio 上的 JSON-RPC 2.0 传输 |
+| `cpp/core/environ/headless/HeadlessHost.{h,cpp}` | `HeadlessWindow`、会话、全速帧循环、`HostOps` 实现 |
+| `cpp/core/environ/control/`（传输、命令表、状态探查） | 2026-12-09 起从 headless 目录拆出，见 [控制通道解绑](../architecture/2026-12-09-headless-control-decoupling.md) |
 | `cpp/core/environ/sdl3/NativeServices.cpp` | 窗口工厂、视频呈现、模态绘制与截图按模式分派 |
-| `cpp/core/environ/launch/LaunchOptions.*`、`DesktopLaunch.*` | `--headless`、`--rpc=stdio`、`--frames N` |
+| `cpp/core/environ/launch/LaunchOptions.*`、`DesktopLaunch.*` | `--headless`、`--rpc=stdio`、`--frames N`（四个开关现已互不隐含） |
 | `cpp/core/log/TVPInitLog.*` | `TVPRedirectLogsToStderr()`，避免日志污染协议流 |
 | `platforms/{windows,linux,macos}/main.cpp` | 按解析结果选择无头或 SDL3 运行 |
 | `tools/game-smoke/core/fixtures/headless/startup.tjs` | 自编场景：命名图层、嵌套、隐藏图层、点击记录 |

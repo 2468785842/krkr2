@@ -1,13 +1,16 @@
 # 无头宿主与控制协议
 
 无窗口、无显示服务器、无音频设备的宿主，用于让自动化测试和 AI 以远高于实时速度
-推进游戏，并通过结构化状态代替截图判断。核对日期：2026-12-01。
+推进游戏，并通过结构化状态代替截图判断。控制通道本身与宿主无关：同一套 JSON-RPC
+方法也可以由带窗口的 SDL3 宿主提供，见[窗口宿主下的控制通道](#窗口宿主下的控制通道)。
+核对日期：2026-12-09。
 
 ## 启动
 
 ```sh
 krkr2 --game /games/example --headless --frames 600
-krkr2 --game /games/example --rpc=stdio
+krkr2 --game /games/example --headless --rpc=stdio
+krkr2 --game /games/example --rpc=stdio            # 窗口 + 控制通道
 krkr2 --game /games/example --headless --frames 600 --seed 7
 krkr2 --game /games/example --headless --frames 600 --script-backend=ciallang
 ```
@@ -15,8 +18,10 @@ krkr2 --game /games/example --headless --frames 600 --script-backend=ciallang
 `--script-backend=NAME` 与桌面模式一致，两个后端在同一二进制内，因此可以只换这个参数
 用同一份素材、同一帧数和种子分别跑一遍无头记录，再比对剧情位置与帧哈希。
 
-`--headless` 表示不创建窗口；`--frames N` 表示跑满 N 帧后退出（`N` 为 0 时只做启动）；
-`--seed N` 指定确定性种子（默认 0）；`--rpc=stdio` 隐含 `--headless`，改为按命令推进。
+`--headless`、`--frames N`、`--seed N`、`--rpc=stdio` 互不隐含：`--headless` 不建窗口，
+`--frames N` 跑满 N 帧后退出（`N` 为 0 时只做启动），`--seed N` 选确定性种子，
+`--rpc=stdio` 只决定是否提供控制通道。控制模式（无论带不带窗口）都按确定性路径运行：
+虚拟时钟、固定随机源，引擎只在命令到来时推进；无头宿主即使不给 `--seed` 也使用种子 0。
 参数解析与错误码见[桌面命令行](desktop-cli.md)。
 
 无头模式复用 SDL3 宿主的平台服务（`environ/sdl3/*/HostServices`、`Platform_*.cpp`、
@@ -59,12 +64,33 @@ JSON 配置与本地资源），只是不初始化 SDL 视频子系统、不创�
 因此归档校验阶段也不会污染协议流；之后懒创建的日志类别同样落在 stderr。
 客户端需要持续排空 stderr，否则大量日志会把管道写满并让引擎阻塞在写入上。
 
+## 窗口宿主下的控制通道
+
+`--rpc=stdio` 不再隐含 `--headless`：不带 `--headless` 时由 SDL3 宿主提供同一套方法，
+窗口、原生对话框、视频画面与窗口像素截图都保留，区别在以下五点：
+
+- **仍然按命令推进**。没有任何命令时引擎不前进，窗口事件照常处理（移动、缩放、关闭请求），
+  画面停在最后一次 `step` 呈现的帧。
+- **时间线一致**。控制模式下窗口宿主同样启用虚拟时钟、固定随机源并使用无设备音频渲染器，
+  一帧仍是 `1000/60` 毫秒；同一命令序列在两种宿主下得到相同的帧哈希（软件渲染）。
+- **`screenshot` 是窗口像素**，含留边与缩放，参数 `scale` 在该路径上不生效；无头宿主写的是
+  引擎软件帧并支持整数降采样。`frame` 里的 `width`/`height`/`hash` 在两种宿主下都取自同一份
+  引擎软件帧，因此可以直接跨宿主比较。
+- **坐标是图层坐标**。窗口的缩放与留边不参与换算，`click`/`hit` 的 `x`/`y` 与无头宿主语义
+  相同；需要窗口像素坐标时先按缩放换算。
+- **原生模态框会阻塞通道**。脚本未捕获异常打开的系统对话框由人去关，关掉之前命令不会返回；
+  无头宿主反而会把这类对话框降级成日志。脚本自己打开的模态窗口会持续跑帧直到关闭。
+
 ## 控制协议
 
 换行分隔的 JSON-RPC 2.0：一行一条消息，`id` 可省略（通知，不应答）。
-传输与语义分离：`ControlServer` 只负责按行收发与 JSON-RPC 信封，`ControlHost` 才是
-引擎侧的方法实现。将来换命名管道或 Unix socket 只需替换 `ControlServer` 的读写，
-方法语义不变。
+传输、命令表与宿主实现分三层（`cpp/core/environ/control/`）：`Channel` 只负责按行收发
+与 JSON-RPC 信封，`DispatchCommand()` 是两种宿主共用的方法表，`HostOps` 是宿主提供的
+动作（推进几帧、截图给谁、作用于哪个窗口）。因此换命名管道或 Unix socket 只需替换
+`Channel` 的读写，换宿主只需实现 `HostOps`，方法语义都不变。
+
+`Channel` 在后台线程收行、在调用线程（引擎主线程）派发：无头宿主因此可以阻塞等待下一条
+命令而完全不占 CPU，窗口宿主则能在等待期间继续处理自己的窗口事件。
 
 命令执行在引擎主线程。**输入类命令只入队**，效果在下一次 `step` 时生效。
 
@@ -131,6 +157,10 @@ python tools/trace/headless_probe.py --engine <krkr2> --output-dir out/headless-
 `headless-protocol-runtime`、`headless-determinism-runtime`、`headless-mcp-runtime`
 与 `headless-client-unit`；它们都不需要显示服务器，任何能构建桌面应用的平台都可运行。
 
+窗口控制模式的验证：同一 fixture 用 `--rpc=stdio`（窗口）与 `--headless --rpc=stdio`
+跑同一组 20 个 `step`，帧哈希逐帧一致，且窗口模式两次运行也一致；`state`/`hit`/`screenshot`
+给出同一图层树与命中结果。
+
 真实游戏核对（『天神乱漫』KAG3，1280×720）：600 帧无头运行退出码 0；声明页 → 标题 →
 点 START → 对话的 `storage:line` 从 `custom.ks:53` 走到 `１.ks:28`，截图与真实窗口一致；
 录下 24 步交互后由两个独立进程同步推进，逐帧哈希完全一致。该游戏的 KAG 变体不提供
@@ -154,3 +184,7 @@ python tools/trace/headless_probe.py --engine <krkr2> --output-dir out/headless-
   但长等待需要更多帧；当前步长固定，尚无命令行开关。
 - 跨机器的帧哈希比较要求两边用同一份资源、同一个渲染器和同一个种子；软件渲染保证了
   这一点，但没有跨平台的实测证据。
+- 窗口控制模式下 `screenshot` 的 `scale` 不生效（窗口像素已含缩放与留边）；需要引擎尺寸的
+  帧请用无头宿主，或用 `frame` 的哈希判断。
+- 窗口控制模式下，切换窗口焦点会触发 `TVPOnHostBackground`/`Foreground`，与原版窗口宿主
+  一致；长时间无人操作的系统级行为（屏保、窗口最小化）不在自动化验证范围内。

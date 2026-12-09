@@ -21,7 +21,7 @@ namespace krkr::launch {
         std::string target;
         int exitCode = 0;
         std::string launchError;
-        HeadlessLaunch headless;
+        RunOptions run;
 
         void fail(const std::string &message) {
             exitCode = 2;
@@ -36,7 +36,7 @@ namespace krkr::launch {
         target.clear();
         launchError.clear();
         exitCode = 0;
-        headless = {};
+        run = {};
         try {
             std::vector<std::string> arguments;
             for(int i = 1; i < argc; ++i)
@@ -60,10 +60,10 @@ namespace krkr::launch {
             if(options.control)
                 TVPRedirectLogsToStderr();
             target = ResolveTarget(*options.game).generic_u8string();
-            headless.headless = options.headless;
-            headless.control = options.control;
-            headless.frames = options.frames;
-            headless.seed = options.seed;
+            run.headless = options.headless;
+            run.control = options.control;
+            run.frames = options.frames;
+            run.seed = options.seed;
             if(prepareHost)
                 prepareHost(options.host);
             for(const auto &option : options.engineOptions)
@@ -82,7 +82,7 @@ namespace krkr::launch {
     const std::string &DesktopTarget() { return target; }
     int DesktopExitCode() { return exitCode; }
     const std::string &DesktopLaunchError() { return launchError; }
-    const HeadlessLaunch &DesktopHeadless() { return headless; }
+    const RunOptions &DesktopRunOptions() { return run; }
 
     bool ValidateDesktopArchive() {
         if(target.empty())

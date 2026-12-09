@@ -25,7 +25,7 @@ FIXTURE = Path(__file__).resolve().parents[1] / "game-smoke" / "core" / "fixture
 class Client:
     def __init__(self, exe, scene):
         self.proc = subprocess.Popen(
-            [str(exe), "--game", str(scene), "--rpc=stdio"],
+            [str(exe), "--game", str(scene), "--headless", "--rpc=stdio"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, encoding="utf-8", bufsize=1)
         self.counter = 0

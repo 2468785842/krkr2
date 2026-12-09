@@ -177,26 +177,32 @@ TEST_CASE("desktop launch parses headless and control modes", "[launch]") {
     REQUIRE_FALSE(Parse({ "demo" }).headless);
     REQUIRE_FALSE(Parse({ "demo" }).control);
     REQUIRE(Parse({ "demo" }).frames == -1);
+    REQUIRE_FALSE(Parse({ "demo" }).seed.has_value());
 
     const auto headless = Parse({ "demo", "--headless" });
     REQUIRE(headless.headless);
     REQUIRE_FALSE(headless.control);
     REQUIRE(headless.frames == -1);
 
+    // 窗口与无头是两个独立开关：控制通道可以只带窗口，也可以两者同时用。
     const auto control = Parse({ "demo", "--rpc=stdio" });
-    REQUIRE(control.headless);
     REQUIRE(control.control);
+    REQUIRE_FALSE(control.headless);
+
+    const auto both = Parse({ "demo", "--headless", "--rpc=stdio" });
+    REQUIRE(both.headless);
+    REQUIRE(both.control);
 
     const auto budget = Parse({ "demo", "--frames", "120" });
-    REQUIRE(budget.headless);
+    REQUIRE_FALSE(budget.headless);
     REQUIRE(budget.frames == 120);
     REQUIRE(Parse({ "demo", "--frames=0" }).frames == 0);
 
     const auto seeded = Parse({ "demo", "--seed=7" });
-    REQUIRE(seeded.headless);
-    REQUIRE(seeded.seed == 7);
-    REQUIRE(Parse({ "demo", "--seed", "42" }).seed == 42);
-    REQUIRE(Parse({ "demo", "--headless" }).seed == 0);
+    REQUIRE_FALSE(seeded.headless);
+    REQUIRE(seeded.seed.value() == 7u);
+    REQUIRE(Parse({ "demo", "--seed", "42" }).seed.value() == 42u);
+    REQUIRE_FALSE(Parse({ "demo", "--headless" }).seed.has_value());
 
     // Headless still runs the software renderer, so a GPU request is refused.
     REQUIRE_THROWS_AS(

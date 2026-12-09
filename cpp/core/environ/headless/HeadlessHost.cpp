@@ -21,12 +21,9 @@
 #include "ConfigManager/PreferenceDefaults.h"
 #include "ConfigManager/PreferenceStorage.h"
 #include "EventIntf.h"
-#include "HeadlessControl.h"
-#include "HeadlessState.h"
 #include "HostFrame.h"
 #include "HostLifecycle.h"
 #include "InputModifiers.h"
-#include "InputState.h"
 #include "MsgIntf.h"
 #include "TVPDialog.h"
 #include "RenderManager.h"
@@ -46,6 +43,9 @@
 #include "Determinism.h"
 #include "HostDecls.h"
 #include "Platform.h"
+#include "control/ControlChannel.h"
+#include "control/ControlCommands.h"
+#include "control/ControlState.h"
 #include "tjsMath.h"
 #if KRKR2_ENABLE_SDL3_HOST
 // 无头宿主也用引擎合成设备（renderer=hardware 时），退出时与窗口宿主同样
@@ -71,7 +71,7 @@ namespace krkr::headless {
 
             [[nodiscard]] bool Live() const { return native != nullptr; }
 
-            [[nodiscard]] const FrameBuffer &Frame() const { return frame; }
+            [[nodiscard]] const control::Frame &Frame() const { return frame; }
 
             void SetPaintBoxSize(tjs_int w, tjs_int h) override {
                 if(w <= 0 || h <= 0)
@@ -211,7 +211,7 @@ namespace krkr::headless {
             void QueueCancellation();
 
             tTJSNI_Window *native;
-            FrameBuffer frame;
+            control::Frame frame;
             std::string caption = "krkr2";
             ttstr hint;
             tjs_int width = 640;
@@ -224,7 +224,10 @@ namespace krkr::headless {
             bool closePending = false;
         };
 
-        struct Session final : ControlHost {
+        void WriteBmp(const std::filesystem::path &path,
+                      const control::Frame &frame, int scale);
+
+        struct Session final : control::Host {
             std::vector<std::shared_ptr<HeadlessWindow>> windows;
             HeadlessWindow *modal = nullptr;
             HeadlessWindow *focused = nullptr;
@@ -232,6 +235,36 @@ namespace krkr::headless {
             bool ending = false;
             long long frameCount = 0;
             int exitCode = 0;
+            control::HostOps ops;
+
+            Session() {
+                ops.stepFrames = [this](int count) { StepFrames(count); };
+                ops.requestQuit = [this](int code) { RequestQuit(code); };
+                ops.live = [this] { return Live(); };
+                ops.frameCount = [this] { return frameCount; };
+                ops.target = [this] {
+                    auto *target = Target();
+                    return target ? target->native : nullptr;
+                };
+                ops.frame = [this] {
+                    auto *target = Target();
+                    return target ? &target->Frame() : nullptr;
+                };
+                ops.screenshot = [this](const std::string &path, int scale) {
+                    auto *target = Target();
+                    if(!target)
+                        throw std::runtime_error("No live window");
+                    WriteBmp(std::filesystem::u8path(path), target->Frame(),
+                             scale);
+                };
+                ops.pointer = [this](int x, int y) {
+                    if(auto *target = Target()) {
+                        target->mouseX = x;
+                        target->mouseY = y;
+                        target->pointerInside = true;
+                    }
+                };
+            }
 
             [[nodiscard]] bool Live() const { return !windows.empty(); }
 
@@ -281,26 +314,13 @@ namespace krkr::headless {
             }
 
             nlohmann::json Dispatch(const std::string &method,
-                                    const nlohmann::json &params) override;
+                                    const nlohmann::json &params) override {
+                return control::DispatchCommand(ops, method, params);
+            }
         };
 
-        nlohmann::json FrameJson(const HeadlessWindow *window) {
-            nlohmann::json node;
-            if(!window) {
-                node["valid"] = false;
-                return node;
-            }
-            const auto &frame = window->Frame();
-            node["valid"] = frame.Valid();
-            node["width"] = frame.width;
-            node["height"] = frame.height;
-            node["serial"] = frame.serial;
-            node["hash"] = frame.hash;
-            return node;
-        }
-
         void WriteBmp(const std::filesystem::path &path,
-                      const FrameBuffer &frame, int scale) {
+                      const control::Frame &frame, int scale) {
             if(!frame.Valid())
                 throw std::runtime_error("No frame has been presented yet");
             scale = std::max(1, scale);
@@ -357,25 +377,6 @@ namespace krkr::headless {
                                          path.u8string());
         }
 
-        tTVPMouseButton MouseButtonFromName(const std::string &name) {
-            if(name == "right")
-                return mbRight;
-            if(name == "middle")
-                return mbMiddle;
-            return mbLeft;
-        }
-
-        std::uint32_t MouseStateKey(tTVPMouseButton button) {
-            switch(button) {
-                case mbRight:
-                    return input::key::rightMouse;
-                case mbMiddle:
-                    return input::key::middleMouse;
-                default:
-                    return input::key::leftMouse;
-            }
-        }
-
         void HeadlessWindow::UpdateDrawBuffer(iTVPTexture2D *source) {
             if(!source)
                 return;
@@ -395,7 +396,7 @@ namespace krkr::headless {
             frame.width = rgba->width;
             frame.height = rgba->height;
             ++frame.serial;
-            frame.hash = HashPixels(frame.rgba);
+            frame.hash = control::HashPixels(frame.rgba);
         }
 
         void HeadlessWindow::QueueCancellation() {
@@ -444,213 +445,6 @@ namespace krkr::headless {
             session->modal = this;
         }
 
-        nlohmann::json Session::Dispatch(const std::string &method,
-                                         const nlohmann::json &params) {
-            const auto integer = [&params](const char *name,
-                                           long long fallback) -> long long {
-                if(!params.contains(name) || !params[name].is_number())
-                    return fallback;
-                return static_cast<long long>(params[name].get<double>());
-            };
-
-            if(method == "step") {
-                const auto frames = static_cast<int>(integer("frames", 1));
-                if(frames < 0 || frames > 100000)
-                    throw std::runtime_error("frames must be 0..100000");
-                StepFrames(frames);
-                nlohmann::json result;
-                result["frames"] = frameCount;
-                result["live"] = Live();
-                result["frame"] = FrameJson(Target());
-                return result;
-            }
-
-            if(method == "state") {
-                const bool layers = params.value("layers", true);
-                nlohmann::json result;
-                result["frames"] = frameCount;
-                result["live"] = Live();
-                result["windows"] = DescribeWindows(layers);
-                result["frame"] = FrameJson(Target());
-                if(params.value("text", false))
-                    result["text"] = ScriptText();
-                return result;
-            }
-
-            if(method == "text")
-                return ScriptText();
-
-            if(method == "hit") {
-                auto *target = Target();
-                if(!target)
-                    throw std::runtime_error("No live window");
-                return HitTest(target->native,
-                               static_cast<int>(integer("x", 0)),
-                               static_cast<int>(integer("y", 0)));
-            }
-
-            if(method == "click") {
-                auto *target = Target();
-                if(!target || !target->native)
-                    throw std::runtime_error("No live window");
-                const auto x = static_cast<tjs_int>(integer("x", 0));
-                const auto y = static_cast<tjs_int>(integer("y", 0));
-                const auto button =
-                    MouseButtonFromName(params.value("button", "left"));
-                const bool twice = params.value("double", false);
-                auto *native = target->native;
-                target->mouseX = x;
-                target->mouseY = y;
-                target->pointerInside = true;
-                auto &state = input::sharedState();
-                const auto key = MouseStateKey(button);
-                TVPPostInputEvent(
-                    new tTVPOnMouseMoveInputEvent(native, x, y, 0));
-                state.press(key);
-                TVPPostInputEvent(
-                    new tTVPOnMouseDownInputEvent(native, x, y, button, 0));
-                state.release(key);
-                TVPPostInputEvent(
-                    new tTVPOnMouseUpInputEvent(native, x, y, button, 0));
-                if(twice)
-                    TVPPostInputEvent(
-                        new tTVPOnDoubleClickInputEvent(native, x, y));
-                else
-                    TVPPostInputEvent(new tTVPOnClickInputEvent(native, x, y));
-                nlohmann::json result;
-                result["x"] = x;
-                result["y"] = y;
-                return result;
-            }
-
-            if(method == "key") {
-                auto *target = Target();
-                if(!target || !target->native)
-                    throw std::runtime_error("No live window");
-                const auto vk = static_cast<tjs_uint>(integer("vk", 0));
-                const bool down = params.value("down", true);
-                auto *native = target->native;
-                if(down) {
-                    input::sharedState().press(vk);
-                    TVPPostInputEvent(
-                        new tTVPOnKeyDownInputEvent(native, vk, 0));
-                } else {
-                    input::sharedState().release(vk);
-                    TVPPostInputEvent(new tTVPOnKeyUpInputEvent(native, vk, 0));
-                }
-                nlohmann::json result;
-                result["vk"] = vk;
-                result["down"] = down;
-                return result;
-            }
-
-            if(method == "keypress") {
-                auto *target = Target();
-                if(!target || !target->native)
-                    throw std::runtime_error("No live window");
-                const auto code = static_cast<tjs_char>(integer("code", 0));
-                TVPPostInputEvent(
-                    new tTVPOnKeyPressInputEvent(target->native, code));
-                nlohmann::json result;
-                result["code"] = static_cast<int>(code);
-                return result;
-            }
-
-            if(method == "screenshot") {
-                auto *target = Target();
-                if(!target)
-                    throw std::runtime_error("No live window");
-                const auto path = params.value("path", std::string());
-                if(path.empty())
-                    throw std::runtime_error("path is required");
-                const auto scale = static_cast<int>(integer("scale", 1));
-                const auto resolved =
-                    std::filesystem::absolute(std::filesystem::u8path(path));
-                WriteBmp(resolved, target->Frame(), scale);
-                nlohmann::json result;
-                result["path"] = resolved.u8string();
-                result["frame"] = FrameJson(target);
-                return result;
-            }
-
-            if(method == "eval") {
-                const auto script = params.value("script", std::string());
-                if(script.empty())
-                    throw std::runtime_error("script is required");
-                nlohmann::json result;
-                result["value"] = EvaluateExpression(script);
-                return result;
-            }
-
-            if(method == "wait_text") {
-                const auto needle = params.value("text", std::string());
-                if(needle.empty())
-                    throw std::runtime_error("text is required");
-                const auto limit = static_cast<int>(integer("frames", 600));
-                int used = 0;
-                nlohmann::json text = ScriptText();
-                while(used < limit) {
-                    const auto current =
-                        text.contains("text") && text["text"].is_string()
-                        ? text["text"].get<std::string>()
-                        : std::string();
-                    if(current.find(needle) != std::string::npos)
-                        break;
-                    if(!Live())
-                        break;
-                    StepFrames(1);
-                    ++used;
-                    text = ScriptText();
-                }
-                const auto current =
-                    text.contains("text") && text["text"].is_string()
-                    ? text["text"].get<std::string>()
-                    : std::string();
-                nlohmann::json result;
-                result["found"] = current.find(needle) != std::string::npos;
-                result["frames"] = used;
-                result["text"] = text;
-                return result;
-            }
-
-            if(method == "wait_stable") {
-                const auto stableFor = static_cast<int>(integer("stable", 3));
-                const auto limit = static_cast<int>(integer("frames", 600));
-                int used = 0;
-                int stable = 0;
-                std::uint64_t previous = 0;
-                auto *target = Target();
-                if(target)
-                    previous = target->Frame().hash;
-                while(used < limit && Live()) {
-                    StepFrames(1);
-                    ++used;
-                    target = Target();
-                    const auto current = target ? target->Frame().hash : 0;
-                    if(current == previous)
-                        ++stable;
-                    else
-                        stable = 0;
-                    previous = current;
-                    if(stable >= stableFor)
-                        break;
-                }
-                nlohmann::json result;
-                result["frames"] = used;
-                result["stable"] = stable >= stableFor;
-                result["frame"] = FrameJson(Target());
-                return result;
-            }
-
-            if(method == "quit") {
-                RequestQuit(static_cast<int>(integer("code", 0)));
-                nlohmann::json result;
-                result["frames"] = frameCount;
-                return result;
-            }
-
-            throw std::runtime_error("Unknown method: " + method);
-        }
     } // namespace
 
     bool Active() { return session != nullptr; }
@@ -700,9 +494,9 @@ namespace krkr::headless {
                 if(host.Live()) {
                     TVPOnHostForeground();
                     if(options.control) {
-                        ControlServer server(host);
+                        control::Channel channel(host);
                         while(!host.ending)
-                            if(!server.WaitAndDispatch())
+                            if(!channel.WaitAndDispatch())
                                 break;
                         result = host.exitCode;
                     } else {

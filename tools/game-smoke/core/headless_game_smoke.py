@@ -114,7 +114,7 @@ def run(engine, game, frames, seed, engine_args, probe, record, report_path,
         loglevel, require_kag, chunk):
     engine, game = engine.resolve(), game.resolve()
     launch_args = [f"--loglevel={loglevel}"] + list(engine_args)
-    command = [str(engine), "--game", str(game), "--rpc=stdio",
+    command = [str(engine), "--game", str(game), "--headless", "--rpc=stdio",
                "--seed", str(seed)] + launch_args
 
     samples = []

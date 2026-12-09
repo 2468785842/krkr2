@@ -1,8 +1,9 @@
-"""Wrappers for the krkr2 headless host and its stdio control channel.
+"""Wrappers for the krkr2 stdio control channel.
 
 The engine is a separate process reached through newline-delimited JSON-RPC.
-Everything here is ordinary Python: no engine headers, no display server, no
-audio device.
+The headless host is the default; `HeadlessClient(..., windowed=True)` drives a
+real window over the same protocol. Everything here is ordinary Python: no
+engine headers, no display server, no audio device.
 """
 from .client import (
     DEFAULT_WAIT_FRAMES,
