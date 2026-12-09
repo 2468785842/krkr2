@@ -12,8 +12,12 @@
   2. 对话文本出现（dialog_text 非空），且文字区域里有足够多的非背景像素，
      避免"两边都是空白"这种假通过（这是空白帧判据，不区分文字与背景图）。
   3. 文字区域 max_delta <= --max-delta，且差值超过 --count-threshold 的像素数为 0。
-  4. 硬件侧 stderr 出现 `[gpu] 接管 <文字算子>`，证明 GPU 真在跑这段路径（C5 自证）；
-     否则判为"GPU 未接管文字算子"并退出 1，除非显式 `--allow-no-takeover`（采基线用）。
+  4. 证据分级（t44，见 tools/game-smoke/core/backend_evidence.py）：
+     - 硬件侧 stderr 出现 `[gpu] 接管 <文字算子>` → 证据级别 gpu，可以声称 GPU 分支自证；
+     - 没有接管行，但引擎记录了 `[text] route=…`（软件路径选择）→ 证据级别 software，
+       像素判据照样生效，只是不能声称覆盖了 GPU 分支（CPU-only 的 CI 就是这种情况）；
+     - `--require-takeover` 让 gpu 级成为硬门（确定有 GPU 的 CI 用）；
+       旧参数 `--allow-no-takeover` 保留兼容，等价于"不要求 gpu 级"。
 
 用法：
     python3 tools/trace/text_parity.py --engine <krkr2> \\
@@ -21,7 +25,7 @@
 
     # 只采基线（文字算子还没接管时的画面/上传基线）
     python3 tools/trace/text_parity.py --engine <krkr2> --game-root <副本> \\
-        --allow-no-takeover --gpu-stats
+        --gpu-stats
 
 退出码：0 通过；1 判据不成立；2 用法、前置条件或引擎启动失败。
 """
@@ -40,8 +44,10 @@ for _sub in ("game-smoke/core", "trace"):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
+import backend_evidence  # noqa: E402
 import pixel_diff  # noqa: E402
 from krkr2_headless import HeadlessClient, HeadlessError  # noqa: E402
+from console_io import ensure_utf8_console  # noqa: E402
 from private_copy import check_private_copy  # noqa: E402
 
 # 文字合成相关的方法名，取自 cpp/core/visual/impl/LayerBitmapImpl.cpp 的
@@ -305,6 +311,19 @@ def drive_backend(engine, game, renderer, args, output_dir):
     return samples, lines
 
 
+def evidence_tier(text_takeovers, software_lines):
+    """本次运行能声称到哪一级证据：gpu / software / None。
+
+    t44：GPU 是否参与不能由"这台机器应该有的后端"来假定。有文字算子接管行才是 gpu 级；
+    否则看引擎自己记录的路径选择（`[text] route=…`，t30 起）或软件后端运行本身，
+    记为 software 级——像素判据不变，只是不能声称覆盖了 GPU 分支。
+    """
+    if text_takeovers:
+        return backend_evidence.TIER_GPU
+    tier, _ = backend_evidence.classify(software_lines)
+    return tier if tier is not None else backend_evidence.TIER_SOFTWARE
+
+
 def run(args):
     engine = Path(args.engine)
     if not engine.is_file():
@@ -343,11 +362,19 @@ def run(args):
     upload_stats = parse_upload_stats(runs["hardware"]["stderr"])
 
     passed, reasons = evaluate(merged, args.max_delta, args.min_text_pixels)
-    if not args.allow_no_takeover and not text_takeovers:
+    tier = evidence_tier(text_takeovers, runs["software"]["stderr"])
+    evidence_note = None
+    if tier == backend_evidence.TIER_GPU:
+        evidence_note = "文字算子被 GPU 接管（" + "/".join(text_takeovers) + "）"
+    else:
+        evidence_note = (
+            "只覆盖软件路径：硬件侧没有接管文字算子（[gpu] 接管 " +
+            "/".join(TEXT_METHODS) + " 都不存在），本次不能声称 GPU 分支已自证")
+    if args.require_takeover and tier != backend_evidence.TIER_GPU:
         passed = False
         reasons.append(
-            "硬件侧没有接管任何文字算子（[gpu] 接管 " +
-            "/".join(TEXT_METHODS) + "），说明这段文字仍走软件合成")
+            "--require-takeover 生效，但硬件侧没有接管任何文字算子（[gpu] 接管 " +
+            "/".join(TEXT_METHODS) + "）")
 
     report = {
         "game": str(game),
@@ -358,6 +385,8 @@ def run(args):
         "samples": merged,
         "gpu_takeovers": sorted(takeovers),
         "text_takeovers": text_takeovers,
+        "evidence_tier": tier,
+        "evidence_note": evidence_note,
         "upload_stats": upload_stats,
         "passed": passed,
         "reasons": reasons,
@@ -383,6 +412,7 @@ def run(args):
         for reason in reasons:
             print(f"未通过: {reason}")
         return EXIT_GATE
+    print(f"证据级别: {tier}（{evidence_note}）")
     print("通过: 文字区域逐像素一致（max_delta<=%d，超阈 0）" % args.max_delta)
     return EXIT_PASS
 
@@ -426,12 +456,15 @@ def build_parser():
                              "（例如 KRKR2_GPU_COPY=1）")
     parser.add_argument("--gpu-stats", action="store_true",
                         help="汇总硬件侧 [gpu-stats] 上传次数与尺寸")
+    parser.add_argument("--require-takeover", action="store_true",
+                        help="要求硬件侧必须接管文字算子（GPU CI 用）")
     parser.add_argument("--allow-no-takeover", action="store_true",
-                        help="允许硬件侧没有接管文字算子（只采基线时用）")
+                        help="兼容旧用法：不要求 gpu 级证据（现在也是默认行为）")
     return parser
 
 
 def main(argv=None):
+    ensure_utf8_console()
     args = build_parser().parse_args(argv)
     args.env = _env_overrides(args.env)
     try:
