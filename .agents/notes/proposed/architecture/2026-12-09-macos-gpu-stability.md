@@ -64,9 +64,11 @@ hardware+GPU_COPY=1 0.666ms/帧，差距收敛到 1.33 倍；回读降到 0.05ms
 
 ## 剩余工作与已知缺口
 
-1. **缩放/翻转几何未接管**：`MakeBlendRegion` 明确拒绝尺寸不一致与倒置 rect。缩放需要在
-   `gpu_blend2.frag` 加目标尺寸/缩放因子（多一个 push 槽），翻转需要负方向 UV 步进；
-   两者都会改动着色器与 MSL 绑定顺序，按 C2/C3 重新验收。
+1. **缩放/翻转几何未接管（B2）**：`MakeBlendRegion` 明确拒绝尺寸不一致与倒置 rect。缩放要在
+   `gpu_blend2.frag` 加目标尺寸/缩放因子（多一个 push 槽），翻转要负方向 UV 步进，都会改
+   MSL 绑定顺序，须按 C2/C3 重新验收。可达性实测：600 帧 tslm 里只有 1 次（`Copy` 缩放），
+   脚本的 `Layer.stretch*` 走位图自己的软件拉伸、不经过 `OperateRect`；没有稳定夹具能产生
+   缩放/翻转的 `OperateRect`，因此暂缓，等有真实触发场景再按上面的做法接。
 2. **`IsSoftware()` 转发保留**：`hardware` 向引擎报告自己是软件，13 处分支按软件走。
    `LayerBitmapImpl.cpp` 的文字快速分支因此不可达（已记技术债），motionplayer 的裸 GL 调用是翻转
    转发前的阻断项。影响面与决策见 [IsSoftware() 转发的影响面](2026-12-09-issoftware-forwarding.md)。
