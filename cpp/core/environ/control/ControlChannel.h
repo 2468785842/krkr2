@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <thread>
 
@@ -47,6 +48,11 @@ namespace krkr::control {
 
         // True once stdin reached EOF and nothing is left to dispatch.
         [[nodiscard]] bool Closed() const;
+
+        // Optional: called from the reader thread when a request is queued.
+        // A host that blocks in an event wait uses this to wake up promptly
+        // instead of paying its full wait per command.
+        void SetWakeup(std::function<void()> wakeup);
 
     private:
         struct Queue;

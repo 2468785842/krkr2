@@ -58,6 +58,7 @@ namespace krkr::control {
         std::mutex mutex;
         std::condition_variable ready;
         std::deque<std::string> lines;
+        std::function<void()> wakeup;
         bool closed = false;
     };
 
@@ -85,11 +86,15 @@ namespace krkr::control {
                     line.pop_back();
                 if(line.empty())
                     continue;
+                std::function<void()> wakeup;
                 {
                     std::lock_guard lock(queue->mutex);
                     queue->lines.push_back(std::move(line));
+                    wakeup = queue->wakeup;
                 }
                 queue->ready.notify_one();
+                if(wakeup)
+                    wakeup();
             }
             pending.erase(0, start);
         }
@@ -151,6 +156,11 @@ namespace krkr::control {
     bool Channel::Closed() const {
         std::lock_guard lock(queue->mutex);
         return queue->closed && queue->lines.empty();
+    }
+
+    void Channel::SetWakeup(std::function<void()> wakeup) {
+        std::lock_guard lock(queue->mutex);
+        queue->wakeup = std::move(wakeup);
     }
 
     void Channel::HandleLine(const std::string &line) {

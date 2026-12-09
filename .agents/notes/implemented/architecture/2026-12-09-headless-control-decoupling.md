@@ -60,6 +60,34 @@ macOS arm64 Debug（`out/macos/debug`，dirty working tree）：
 - `ctest --test-dir out/macos/debug -j 8`：305/305 通过（含 launch 8 项与
   `launch_cli_smoke`）；`clang-format 20 --dry-run --Werror` 对全部改动 C++ 文件无输出。
 
+## 后续修正：逐帧 step 的 16ms 空闲等待
+
+窗口控制模式最初沿用宿主每帧 `SDL_WaitEventTimeout(16)`：空闲循环在派发前先等事件，
+读线程把命令交给主线程后，主线程仍要睡满这一次等待，逐帧 `step 1` 因此每帧凭空多
+约 16ms，且只在 `--rpc=stdio` 下出现（正常窗口运行的事件等待与帧节奏重叠，看不出来）。
+
+修法两处：控制循环先 `TryDispatch()` 再空闲 pump；`Channel::SetWakeup` 让读线程在命令
+入队时推一个 `SDL_EVENT_USER`，把 `SDL_WaitEventTimeout` 立刻唤醒。控制模式步进时
+事件等待超时同时改为 0，空闲时仍是 16ms。
+
+实测（tslm，`KRKR2_GPU_COPY=0`，相同 `steps.json`，逐帧 `step 1`）：software 启动 logo
+25.2→7.8ms/帧、游戏内 25.5→3.5ms/帧；hardware 33.8ms/帧（logo）与 14.4ms/帧（游戏内）。
+
+## 窗口控制模式渲染器实测
+
+同一份 `steps.json`（推进到 `１.ks:24`，画面含背景与立绘），每 90 帧点一次推进剧情，
+900 帧平均，`KRKR2_GPU_COPY=0`，macOS arm64 Debug：
+
+| 渲染器 | fps | CPU/帧 | 占墙钟 | RSS |
+|---|---|---|---|---|
+| software | 140.2 | 3.51ms | 49% | 444→488MB |
+| hardware | 34.8 | 28.91ms | 101% | 2.18→2.12GB |
+
+hardware 日志为 `[gpu-fallback] total=2848 geometry=2848`（全部 `AlphaBlend_d` 几何回退），
+CPU 打满、内存约为软件路径的 4 倍；该场景下 GPU 合成路径并未更快，原因（回退读回还是
+纹理上传）尚未定位，属后续调查。两种后端的剧情位置与帧数一致，帧差异见
+`pixel_diff`：起点 `max_delta=17`、0.026% 超阈。
+
 ## 风险与未验证
 
 - 只在本机 macOS 构建与运行验证；Windows、Linux、Android 未编译验证。

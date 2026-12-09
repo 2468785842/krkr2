@@ -2588,6 +2588,7 @@ namespace krkr::sdl {
             // Control mode: events keep flowing, but the engine only advances
             // when a JSON-RPC command asks for frames.
             bool paused = false;
+            bool controlMode = false;
             long long frameCount = 0;
             int exitCode = 0;
 #ifdef __ANDROID__
@@ -2707,7 +2708,11 @@ namespace krkr::sdl {
                 : static_cast<int>((remaining + SDL_NS_PER_MS - 1) /
                                    SDL_NS_PER_MS);
 #else
-            constexpr int timeout = 16;
+            // 控制模式步进时不留在帧节拍上：命令推进多少帧就跑多少帧，
+            // 与无头宿主同一口径。等待命令（paused）时仍等 16ms，窗口事件
+            // 照常处理，不会把主线程空转成忙等。
+            const int timeout =
+                session->controlMode && !session->paused ? 0 : 16;
 #endif
             if(SDL_WaitEventTimeout(&event, timeout)) {
                 do {
@@ -3052,15 +3057,26 @@ namespace krkr::sdl {
 #endif
                 if(options.control) {
                     // 窗口照常存在并处理自己的事件，引擎只在命令到来时前进。
+                    host.controlMode = true;
                     host.paused = true;
                     ControlBridge bridge;
                     krkr::control::Channel channel(bridge);
+                    // 命令到达时用用户事件唤醒空闲的事件等待，否则每条命令
+                    // 都要多等一次 16ms 的 SDL_WaitEventTimeout。
+                    channel.SetWakeup([] {
+                        SDL_Event wake{};
+                        wake.type = SDL_EVENT_USER;
+                        SDL_PushEvent(&wake);
+                    });
                     bridge.Snapshot();
                     while(!host.windows.empty() && !host.ending) {
-                        PumpFrame();
                         if(channel.Closed())
                             break;
-                        channel.TryDispatch();
+                        // 先派发再空闲等事件：否则每条命令之间都会先付一次
+                        // 16ms 的事件等待，逐帧 step 时每帧凭空慢 16ms。
+                        if(channel.TryDispatch())
+                            continue;
+                        PumpFrame();
                     }
                     result = host.exitCode;
                     if(!host.startedWindow && !host.ending) {
