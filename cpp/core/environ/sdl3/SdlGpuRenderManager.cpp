@@ -600,14 +600,24 @@ namespace krkr::sdl::gpu {
                     NoteFallback(FallbackKind::Scale, method->GetName());
                     return false;
                 }
-                if(rc1.left != 0 || rc1.top != 0 || rc2.left != 0 ||
-                   rc2.top != 0 || rctar.left != 0 || rctar.top != 0 ||
-                   static_cast<tjs_int>(dst->GetWidth()) != dw ||
-                   static_cast<tjs_int>(dst->GetHeight()) != dh ||
-                   static_cast<tjs_int>(src1->GetWidth()) != dw ||
-                   static_cast<tjs_int>(src1->GetHeight()) != dh ||
-                   static_cast<tjs_int>(src2->GetWidth()) != dw ||
-                   static_cast<tjs_int>(src2->GetHeight()) != dh) {
+                // 两个源共用同一原点：双采样着色器只有一个源矩形原点。目标
+                // 矩形可以是局部区域（viewport+scissor），源可以是大图里的一块。
+                if(rc1.left != rc2.left || rc1.top != rc2.top ||
+                   rc1.right <= rc1.left || rc1.bottom <= rc1.top) {
+                    NoteFallback(FallbackKind::Geometry, method->GetName());
+                    return false;
+                }
+                const krkr::sdl::gpu::BlendRegion region{ rctar.left, rctar.top,
+                                                          dw,         dh,
+                                                          rc1.left,   rc1.top };
+                if(region.x < 0 || region.y < 0 ||
+                   region.x + dw > static_cast<int>(dst->GetWidth()) ||
+                   region.y + dh > static_cast<int>(dst->GetHeight()) ||
+                   region.srcX < 0 || region.srcY < 0 ||
+                   region.srcX + dw > static_cast<int>(src1->GetWidth()) ||
+                   region.srcY + dh > static_cast<int>(src1->GetHeight()) ||
+                   region.srcX + dw > static_cast<int>(src2->GetWidth()) ||
+                   region.srcY + dh > static_cast<int>(src2->GetHeight())) {
                     NoteFallback(FallbackKind::Geometry, method->GetName());
                     return false;
                 }
@@ -625,7 +635,7 @@ namespace krkr::sdl::gpu {
                 {
                     KRKR2_ZONE("render.gpu.blend2");
                     if(!gpu->BlendWithDst(*dst->Gpu(), *src1->Gpu(), op, opa, 0,
-                                          src2->Gpu()))
+                                          src2->Gpu(), region))
                         return false;
                 }
                 dst->MarkGpuModified();
