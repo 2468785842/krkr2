@@ -14,17 +14,21 @@
 layout(location = 0) in vec2 vUV;
 layout(location = 0) out vec4 oColor;
 
-layout(set = 0, binding = 0) uniform sampler2D uSrc;
-layout(set = 0, binding = 1) uniform sampler2D uDst;
+// binding 编号必须与 C++ 侧 SDL_BindGPUFragmentSamplers 的顺序一致（SdlGpu.cpp
+// 的 Blend2Draw）：表在前、源/目标快照在后。Metal 那边 spirv-cross 按声明顺序
+// 分配 texture 索引，两套编号对不上就会在 Vulkan 上读到别的纹理。
+layout(set = 2, binding = 2) uniform sampler2D uSrc;
+layout(set = 2, binding = 3) uniform sampler2D uDst;
 // 两张常驻定点表（256x256 R8，Device::EnsureLookupTables 上传，来自 tvpgl.cpp
 // 的 TVPOpacityOnOpacityTable / TVPNegativeMulTable）。表是 float 生成的，
 // 用 float 现算会在少数格子上差 1（评审实测 4/65536），所以这里直接查表。
-layout(set = 0, binding = 2) uniform sampler2D uOpacityOnOpacity;
-layout(set = 0, binding = 3) uniform sampler2D uNegativeMul;
+layout(set = 2, binding = 0) uniform sampler2D uOpacityOnOpacity;
+layout(set = 2, binding = 1) uniform sampler2D uNegativeMul;
 
 // op 见 SdlGpu.h 的 DstBlendOp；opa 是渲染方法的 opacity 参数（通常 255）；
 // color 只给 ConstColorAlphaBlend 系列（纯色目标 alpha 修正）用。
-layout(set = 1, binding = 0) uniform Params {
+// uniform 槽序同样跟 C++ 侧 push 顺序对齐：槽 0 是矩形、槽 1 是参数。
+layout(set = 3, binding = 1) uniform Params {
     int op;
     int opa;
     uint color;
@@ -32,7 +36,7 @@ layout(set = 1, binding = 0) uniform Params {
 
 // 目标矩形原点与源矩形原点（像素）。单独占一个 uniform 槽：SDL_GPU 的 push
 // uniform 实测只可靠送达 16 字节，塞进上一个槽会被截断（t13 踩过）。
-layout(set = 1, binding = 1) uniform RectParams {
+layout(set = 3, binding = 0) uniform RectParams {
     vec4 rect; // xy = 目标矩形原点，zw = 源矩形原点
 } r;
 
@@ -282,9 +286,10 @@ vec2 uvDstOf(vec2 sizeDst) {
 }
 
 void main() {
-    // 先读 u（op/opa）：spirv-cross 按入口函数里首次使用的先后给 MSL 分配
-    // uniform buffer 索引，槽 0 必须是 Params、槽 1 必须是 RectParams，否则
-    // 会和 C++ 侧的 push 槽位对不上（t13 踩过：矩形参数全变 0）。
+    // 先读 u（op/opa）：spirv-cross 按首次使用顺序给 MSL 分配 uniform buffer
+    // 索引，辅助函数写在 main 之前、已经用到 r.rect，所以 MSL 侧是
+    // RectParams=buffer(0)、Params=buffer(1)；C++ 的 push 槽序按同一顺序。
+    // 两处对不上就会像 t13 那样矩形参数全变 0。
     const int opCode = u.op;
     const uint opa = uint(u.opa);
     // 采样顺序决定 spirv-cross 给 MSL 分配的 texture 索引，必须与
