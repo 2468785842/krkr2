@@ -475,7 +475,8 @@ namespace krkr::sdl {
             const bool android = UsesAndroid();
 #ifdef __ANDROID__
             int requestedLeft = 0, requestedTop = 0;
-            const auto active = settings::CurrentSettings();
+            const std::shared_ptr<const settings::Settings> active =
+                settings::CurrentSettings();
             const bool showFps = active && active->android.showFps;
             const float cursorScale = std::clamp(
                 active ? active->android.cursorScale : 0.5f, 0.0f, 1.0f);
@@ -3021,7 +3022,7 @@ namespace krkr::sdl {
                 LocaleConfigManager::GetInstance()->Initialize(
                     TVPGetCurrentLanguage());
 #ifdef __ANDROID__
-                const auto &android = settings::RequireSettings().android;
+                const auto &android = settings::RequireSettings()->android;
                 host.frameInterval =
                     SDL_NS_PER_SECOND / std::max(1, android.fpsLimit);
                 if(android.keepScreenAlive)
