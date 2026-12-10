@@ -89,23 +89,32 @@ def main():
 
     os.makedirs(args.workdir, exist_ok=True)
     blocks = []
-    for source, stage, prefix in SHADERS:
-        src = os.path.join(args.source, source)
-        spv = os.path.join(args.workdir, source + ".spv")
-        msl = os.path.join(args.workdir, source + ".msl")
+    try:
+        for source, stage, prefix in SHADERS:
+            src = os.path.join(args.source, source)
+            spv = os.path.join(args.workdir, source + ".spv")
+            msl = os.path.join(args.workdir, source + ".msl")
 
-        run([args.glslang, "-V", "--target-env", "vulkan1.0",
-             "-S", stage, "-o", spv, src])
-        run([args.spirv_cross, spv, "--msl", "--msl-version", "20100",
-             "--output", msl])
+            run([args.glslang, "-V", "--target-env", "vulkan1.0",
+                 "-S", stage, "-o", spv, src])
+            run([args.spirv_cross, spv, "--msl", "--msl-version", "20100",
+                 "--output", msl])
 
-        with open(spv, "rb") as fh:
-            spv_data = fh.read()
-        with open(msl, "r", encoding="utf-8") as fh:
-            msl_text = fh.read()
+            with open(spv, "rb") as fh:
+                spv_data = fh.read()
+            with open(msl, "r", encoding="utf-8") as fh:
+                msl_text = fh.read()
 
-        blocks.append(emit_array(prefix + "Spirv", spv_data))
-        blocks.append(emit_string(prefix + "Msl", msl_text))
+            blocks.append(emit_array(prefix + "Spirv", spv_data))
+            blocks.append(emit_string(prefix + "Msl", msl_text))
+    except OSError as error:
+        # 跨编译时 vcpkg 可能只给目标三元组装了 spirv-cross；那是目标架构的
+        # 二进制，在构建机上执行会报 Exec format error。按“工具不可用”降级，
+        # 不要把它当成着色器编译失败。
+        sys.stderr.write(
+            "shader tool failed (%s); generating stub header\n" % error)
+        write_stub(args.output, "shader toolchain unusable on this host")
+        return
 
     os.makedirs(os.path.dirname(args.output) or ".", exist_ok=True)
     with open(args.output, "w", encoding="utf-8") as fh:
