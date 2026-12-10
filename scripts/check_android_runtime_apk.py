@@ -26,8 +26,7 @@ def verify(apk, abi, readelf):
                 "Java_org_libsdl_app_KrkrTextInput_commit",
             },
             "libkrkr2_settings.so": {
-                "Java_org_github_krkr2_EngineSettings_read",
-                "Java_org_github_krkr2_EngineSettings_save",
+                "Java_org_github_krkr2_EngineSettings_schema",
                 "Java_org_github_krkr2_EngineSettings_checkLaunch",
             },
         }
