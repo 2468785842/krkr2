@@ -1587,6 +1587,93 @@ TEST_CASE("BlendWithDst draws a sub-rect region from a smaller source") {
     }
 }
 
+TEST_CASE("BlendWithDst scales a source rect with nearest sampling") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    std::vector<uint8_t> dst(4 * 4 * 4, 0);
+    const uint8_t srcPixels[2 * 2 * 4] = {
+        10, 20, 30, 255, 40, 50, 60, 255,
+        70, 80, 90, 255, 100, 110, 120, 255
+    };
+    LocalTexture softDst(4, 4, dst);
+    LocalTexture softSrc(2, 2, std::vector<uint8_t>(srcPixels, srcPixels + 16));
+    HybridTexture d(f.Device, &softDst);
+    HybridTexture s(f.Device, &softSrc);
+    REQUIRE(d.EnsureGpu());
+    REQUIRE(s.EnsureGpu());
+
+    BlendRegion region;
+    region.x = 0;
+    region.y = 0;
+    region.w = 4;
+    region.h = 4;
+    region.srcX = 0;
+    region.srcY = 0;
+    region.srcW = 2;
+    region.srcH = 2;
+    REQUIRE(f.Device.BlendWithDst(*d.Gpu(), *s.Gpu(), DstBlendOp::CopyOpaque,
+                                  255, 0, nullptr, region));
+    d.MarkGpuModified();
+    REQUIRE(d.SyncToSoftware());
+
+    // 2x2 放大到 4x4（最近邻）：目标 (x,y) 取源 (x/2, y/2)。
+    for(int y = 0; y < 4; ++y) {
+        const auto *row = static_cast<const uint8_t *>(d.GetScanLineForRead(y));
+        for(int x = 0; x < 4; ++x) {
+            const int sxi = ((y / 2) * 2 + (x / 2)) * 4;
+            REQUIRE(row[x * 4 + 0] == srcPixels[sxi + 0]);
+            REQUIRE(row[x * 4 + 1] == srcPixels[sxi + 1]);
+            REQUIRE(row[x * 4 + 2] == srcPixels[sxi + 2]);
+        }
+    }
+}
+
+TEST_CASE("BlendWithDst flips a source rect horizontally") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    std::vector<uint8_t> dst(2 * 2 * 4, 0);
+    const uint8_t srcPixels[2 * 2 * 4] = {
+        10, 20, 30, 255, 40, 50, 60, 255,
+        70, 80, 90, 255, 100, 110, 120, 255
+    };
+    LocalTexture softDst(2, 2, dst);
+    LocalTexture softSrc(2, 2, std::vector<uint8_t>(srcPixels, srcPixels + 16));
+    HybridTexture d(f.Device, &softDst);
+    HybridTexture s(f.Device, &softSrc);
+    REQUIRE(d.EnsureGpu());
+    REQUIRE(s.EnsureGpu());
+
+    BlendRegion region;
+    region.x = 0;
+    region.y = 0;
+    region.w = 2;
+    region.h = 2;
+    region.srcX = 0;
+    region.srcY = 0;
+    region.srcW = 2;
+    region.srcH = 2;
+    region.flipX = true;
+    REQUIRE(f.Device.BlendWithDst(*d.Gpu(), *s.Gpu(), DstBlendOp::CopyOpaque,
+                                  255, 0, nullptr, region));
+    d.MarkGpuModified();
+    REQUIRE(d.SyncToSoftware());
+
+    for(int y = 0; y < 2; ++y) {
+        const auto *row = static_cast<const uint8_t *>(d.GetScanLineForRead(y));
+        for(int x = 0; x < 2; ++x) {
+            const int sxi = (y * 2 + (1 - x)) * 4;
+            REQUIRE(row[x * 4 + 0] == srcPixels[sxi + 0]);
+            REQUIRE(row[x * 4 + 1] == srcPixels[sxi + 1]);
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // t12：R8(Gray) 纹理、常驻查表纹理、GpuValid/CpuValid 拆分、文字合成算子。
 // ---------------------------------------------------------------------------

@@ -92,16 +92,22 @@ namespace krkr::sdl::gpu {
         int h = 0;
         int srcX = 0;
         int srcY = 0;
+        // 源矩形尺寸（正数）与翻转标志：缩放时着色器按目标矩形尺寸换算采样
+        // 位置，翻转按该轴的起点反向步进。
+        int srcW = 0;
+        int srcH = 0;
+        bool flipX = false;
+        bool flipY = false;
     };
 
     // 把引擎的（可能倒置的）源矩形与目标矩形规整成 BlendRegion。
     //
-    // 引擎用"倒置的 tTVPRect（right<left / bottom<top）"表示翻转。双采样混合
-    // 着色器按 gl_FragCoord 与矩形原点算 UV，没有负方向步进，因此**翻转一律
-    // 不接管**（返回 false，由调用方回退软件），绝不能画错；缩放（源尺寸≠目标
-    // 尺寸）同理。tTVPRect 的 right/bottom 是开区间。
+    // tTVPRect 的 right/bottom 是开区间；倒置（right<left / bottom<top）表示
+    // 翻转。翻转总是精确的，由调用方按 allowFlip 决定是否接管；缩放只有在
+    // allowScale（最近邻插值）时接管，其它插值仍回退软件。
     bool MakeBlendRegion(const tTVPRect &rctar, const tTVPRect &rcsrc,
-                         BlendRegion &region);
+                         BlendRegion &region, bool allowScale = false,
+                         bool allowFlip = false);
 
 
     // 8bit 覆盖率（Gray）源纹理的合成算子，对应引擎的 ApplyColorMap 族与

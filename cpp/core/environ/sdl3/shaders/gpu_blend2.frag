@@ -28,7 +28,7 @@ layout(set = 2, binding = 1) uniform sampler2D uNegativeMul;
 // op 见 SdlGpu.h 的 DstBlendOp；opa 是渲染方法的 opacity 参数（通常 255）；
 // color 只给 ConstColorAlphaBlend 系列（纯色目标 alpha 修正）用。
 // uniform 槽序同样跟 C++ 侧 push 顺序对齐：槽 0 是矩形、槽 1 是参数。
-layout(set = 3, binding = 1) uniform Params {
+layout(set = 3, binding = 2) uniform Params {
     int op;
     int opa;
     uint color;
@@ -36,9 +36,14 @@ layout(set = 3, binding = 1) uniform Params {
 
 // 目标矩形原点与源矩形原点（像素）。单独占一个 uniform 槽：SDL_GPU 的 push
 // uniform 实测只可靠送达 16 字节，塞进上一个槽会被截断（t13 踩过）。
-layout(set = 3, binding = 0) uniform RectParams {
+layout(set = 3, binding = 1) uniform RectParams {
     vec4 rect; // xy = 目标矩形原点，zw = 源矩形原点
 } r;
+// 源矩形尺寸（像素，正数）；负数表示该轴翻转。与目标矩形尺寸不一致时按比例
+// 采样（最近邻），1:1 时两个分量相等、等价于逐像素对齐。
+layout(set = 3, binding = 0) uniform Rect2 {
+    vec4 srcExtent; // xy = 源矩形尺寸，zw 保留
+} r2;
 
 uint byteOf(float v) { return uint(v * 255.0 + 0.5); }
 
@@ -276,8 +281,17 @@ uint blendARGB(uint b, uint a, uint ratio) {
 //   源像素 = 目标像素 - 目标矩形原点 + 源矩形原点
 // main 里刻意先取 uSrc 的尺寸：spirv-cross 按首次使用顺序给 MSL 分配 texture
 // 索引，必须与 C++ 侧 bindings[0]=源、bindings[1]=目标快照的顺序一致。
-vec2 uvSrcOf(vec2 sizeSrc) {
-    return (gl_FragCoord.xy - r.rect.xy + r.rect.zw) / sizeSrc;
+vec2 uvSrcOf(vec2 sizeSrc, vec2 sizeDst) {
+    vec2 ext = r2.srcExtent.xy;
+    // 未填源尺寸（region.w/h == 0 的"整张"调用）按 1:1 处理。
+    if(abs(ext.x) < 0.5 && abs(ext.y) < 0.5)
+        ext = sizeDst;
+    vec2 signExt = sign(ext);
+    vec2 scale = abs(ext) / sizeDst;
+    // 翻转时从矩形右/下边界反向步进：起点换成 origin+尺寸。
+    vec2 base = r.rect.zw + max(-ext, vec2(0.0));
+    vec2 pos = base + (gl_FragCoord.xy - r.rect.xy) * scale * signExt;
+    return pos / sizeSrc;
 }
 // 目标快照只覆盖绘制矩形（MakeSnapshot 按 region 裁剪），所以目标 UV 要减掉
 // 矩形原点；越界由采样器的 CLAMP_TO_EDGE 夹到快照边缘，不会回落到整层。
@@ -297,7 +311,7 @@ void main() {
     // 因此先取 uSrc 再取 uDst。
     vec2 sizeSrc = vec2(textureSize(uSrc, 0));
     vec2 sizeDst = vec2(textureSize(uDst, 0));
-    vec2 uvS = uvSrcOf(sizeSrc);
+    vec2 uvS = uvSrcOf(sizeSrc, sizeDst);
     vec2 uvD = uvDstOf(sizeDst);
     uint s = packOf(texture(uSrc, uvS));
     uint d = packOf(texture(uDst, uvD));

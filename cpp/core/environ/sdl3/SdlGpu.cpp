@@ -1467,7 +1467,7 @@ namespace krkr::sdl::gpu {
             fsInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
             fsInfo.num_samplers = 4;
             // 槽 0 = {op, opa, color}，槽 1 = 矩形/源原点。
-            fsInfo.num_uniform_buffers = 2;
+            fsInfo.num_uniform_buffers = 3;
             SDL_GPUShader *fs = SDL_CreateGPUShader(dev, &fsInfo);
             if(!vs || !fs) {
                 if(vs)
@@ -1518,20 +1518,34 @@ namespace krkr::sdl::gpu {
                 SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
                 return false;
             }
-            // 两个片元 uniform 槽，各 ≤16 字节（单槽超过 16 字节时尾部读不到，
-            // t13 实测）。槽序必须与生成的 MSL 一致：spirv-cross 把
-            // RectParams 放在 buffer(0)、Params 放在 buffer(1)，改着色器声明或
-            // 用法都可能变，改完务必看 GpuShaders.h 的 main0 签名，
-            // "BlendWithDst draws a sub-rect region" 用例也会立刻报错。
+            // 三个片元 uniform 槽，各 ≤16 字节（单槽超过 16 字节时尾部读不到，
+            // t13 实测）。槽序既要与生成的 MSL 一致（spirv-cross 按首次使用排：
+            // Rect2、RectParams、Params → buffer(0/1/2)），也要与 Vulkan 的
+            // binding 序一致，因此着色器里三者的 binding 反过来写成 0/1/2。
+            // 改着色器声明或用法后务必看构建产物 GpuShaders.h 的 main0 签名，
+            // "BlendWithDst draws a sub-rect region" 用例会立刻报错。
+            // 槽 0 = 源矩形尺寸（负数表示该轴翻转）。直接构造 BlendRegion 的
+            // 调用方（单测、默认区域）不填 srcW/srcH，按 1:1 处理。
+            const int srcW = region.srcW > 0 ? region.srcW : region.w;
+            const int srcH = region.srcH > 0 ? region.srcH : region.h;
+            const float srcExtent[4] = {
+                region.flipX ? -static_cast<float>(srcW)
+                             : static_cast<float>(srcW),
+                region.flipY ? -static_cast<float>(srcH)
+                             : static_cast<float>(srcH),
+                0.f, 0.f
+            };
+            SDL_PushGPUFragmentUniformData(cmd, 0, srcExtent,
+                                           sizeof(srcExtent));
             const float rectParams[4] = { static_cast<float>(region.x),
                                           static_cast<float>(region.y),
                                           static_cast<float>(region.srcX),
                                           static_cast<float>(region.srcY) };
-            SDL_PushGPUFragmentUniformData(cmd, 0, rectParams,
+            SDL_PushGPUFragmentUniformData(cmd, 1, rectParams,
                                            sizeof(rectParams));
             const uint32_t ints[3] = { static_cast<uint32_t>(opCode),
                                        static_cast<uint32_t>(opacity), color };
-            SDL_PushGPUFragmentUniformData(cmd, 1, ints, sizeof(ints));
+            SDL_PushGPUFragmentUniformData(cmd, 2, ints, sizeof(ints));
 
             if(!self.EnsureLookupTables()) {
                 lastError = "lookup tables unavailable";
@@ -1865,25 +1879,32 @@ namespace krkr::sdl::gpu {
     }
 
     bool MakeBlendRegion(const tTVPRect &rctar, const tTVPRect &rcsrc,
-                         BlendRegion &region) {
-        // 倒置的 rect 表示翻转：着色器按 gl_FragCoord 与矩形原点算 UV，没有
-        // 负方向步进，所以翻转不接管（交给软件），绝不画错。
-        if(rcsrc.right <= rcsrc.left || rcsrc.bottom <= rcsrc.top)
+                         BlendRegion &region, bool allowScale,
+                         bool allowFlip) {
+        if(rcsrc.right == rcsrc.left || rcsrc.bottom == rcsrc.top)
             return false;
         if(rctar.right <= rctar.left || rctar.bottom <= rctar.top)
             return false;
         const int dw = rctar.right - rctar.left;
         const int dh = rctar.bottom - rctar.top;
-        const int sw = rcsrc.right - rcsrc.left;
-        const int sh = rcsrc.bottom - rcsrc.top;
-        if(sw != dw || sh != dh)
-            return false; // 缩放交给软件
+        const int sw = std::abs(rcsrc.right - rcsrc.left);
+        const int sh = std::abs(rcsrc.bottom - rcsrc.top);
+        if((sw != dw || sh != dh) && !allowScale)
+            return false; // 缩放交给软件：只有最近邻与 GPU 采样器一致
+        const bool flipX = rcsrc.right < rcsrc.left;
+        const bool flipY = rcsrc.bottom < rcsrc.top;
+        if((flipX || flipY) && !allowFlip)
+            return false;
         region.x = rctar.left;
         region.y = rctar.top;
         region.w = dw;
         region.h = dh;
-        region.srcX = rcsrc.left;
-        region.srcY = rcsrc.top;
+        region.srcX = std::min(rcsrc.left, rcsrc.right);
+        region.srcY = std::min(rcsrc.top, rcsrc.bottom);
+        region.srcW = sw;
+        region.srcH = sh;
+        region.flipX = flipX;
+        region.flipY = flipY;
         return true;
     }
 } // namespace krkr::sdl::gpu
