@@ -64,6 +64,7 @@ namespace krkr::launch {
             run.control = options.control;
             run.frames = options.frames;
             run.seed = options.seed;
+            run.virtualClock = options.virtualClock;
             if(prepareHost)
                 prepareHost(options.host);
             for(const auto &option : options.engineOptions)

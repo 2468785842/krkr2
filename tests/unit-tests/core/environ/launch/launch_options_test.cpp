@@ -204,6 +204,10 @@ TEST_CASE("desktop launch parses headless and control modes", "[launch]") {
     REQUIRE(Parse({ "demo", "--seed", "42" }).seed.value() == 42u);
     REQUIRE_FALSE(Parse({ "demo", "--headless" }).seed.has_value());
 
+    // 窗口宿主也能用虚拟时钟：默认关闭，--virtual-clock 打开。
+    REQUIRE_FALSE(Parse({ "demo" }).virtualClock);
+    REQUIRE(Parse({ "demo", "--virtual-clock" }).virtualClock);
+
     // Headless still runs the software renderer, so a GPU request is refused.
     REQUIRE_THROWS_AS(
         Parse({ "demo", "--headless", "--set", "renderer=opengl" }),

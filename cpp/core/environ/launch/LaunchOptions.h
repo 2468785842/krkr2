@@ -26,6 +26,9 @@ namespace krkr::launch {
         // Deterministic run: fixed random sources and a frame-stepped clock.
         // Unset keeps the host's normal timing and random sources.
         std::optional<unsigned long long> seed;
+        // 窗口宿主也改用虚拟时钟：每帧推进固定一格，动画/计时只取决于帧号。
+        // 无头宿主与控制通道本来就总是这么跑。
+        bool virtualClock = false;
     };
 
     struct LaunchOptions {
@@ -41,6 +44,8 @@ namespace krkr::launch {
         long long frames = -1;
         // Seed for a deterministic run.
         std::optional<unsigned long long> seed;
+        // 强制窗口宿主使用虚拟时钟（--virtual-clock）。
+        bool virtualClock = false;
         bool help = false;
         bool listSettings = false;
     };

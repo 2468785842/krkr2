@@ -95,6 +95,8 @@ namespace krkr::launch {
                 addScriptBackend(options, arg.substr(17));
             } else if(arg == "--headless") {
                 options.headless = true;
+            } else if(arg == "--virtual-clock") {
+                options.virtualClock = true;
             } else if(arg == "--rpc=stdio") {
                 options.control = true;
             } else if(arg.rfind("--rpc=", 0) == 0) {
@@ -192,6 +194,8 @@ namespace krkr::launch {
                "(windowed or headless)\n"
                "  --frames N     Stop after N frames\n"
                "  --seed N       Run deterministically with this seed\n"
+               "  --virtual-clock  Advance one fixed clock step per frame "
+               "(windowed too)\n"
                "  --set KEY=VALUE  Override a setting for this run "
                "(repeatable)\n"
                "  --list-settings  List desktop setting keys and values\n"

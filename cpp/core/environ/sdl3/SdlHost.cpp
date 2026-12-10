@@ -3052,7 +3052,9 @@ namespace krkr::sdl {
                 }
                 // 控制通道按命令推进：与无头宿主一样让引擎只看虚拟时钟、
                 // 固定随机源并关掉音频设备，命令序列才能复现同一条时间线。
-                if(options.seed || options.control) {
+                // --virtual-clock：窗口宿主也按帧推进固定一格的虚拟时钟，
+                // 动画与计时只取决于帧号（控制通道与无头宿主本来就如此）。
+                if(options.seed || options.control || options.virtualClock) {
                     const auto seed =
                         static_cast<std::uint32_t>(options.seed.value_or(0));
                     krkr::determinism::Enable(seed);
@@ -3060,7 +3062,8 @@ namespace krkr::sdl {
                     krkr::virtualclock::Enable(0);
                     if(options.control)
                         TVPUseNullAudioRenderer();
-                    G_CoreLog.info("deterministic run: seed {}", seed);
+                    G_CoreLog.info("deterministic run: seed {} virtual clock {}",
+                                   seed, options.virtualClock ? "forced" : "on");
                 }
                 Application->StartApplication(ttstr(game));
 #if KRKR2_ENABLE_UI_TEST_DRIVER
