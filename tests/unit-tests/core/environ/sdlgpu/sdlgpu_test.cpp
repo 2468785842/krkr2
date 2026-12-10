@@ -5,14 +5,23 @@
 
 #include <SDL3/SDL.h>
 
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
 
+#include "ConfigManager/GlobalConfigManager.h"
+#include "ConfigManager/IndividualConfigManager.h"
+#include "ConfigManager/PreferenceStorage.h"
+#include "imageops/ImageOps.h"
+#include "tvpgl.h"
 #include "sdl3/EnvSwitch.h"
 #include "sdl3/SdlGpu.h"
+#include "sdl3/SdlGpuRenderManager.h"
+#include "tjs2/tjsString.h"
 
 namespace {
     // 最小软件纹理：只实现双驻留层用到的 CPU 接口。
@@ -2006,7 +2015,55 @@ namespace {
             unsetenv(name);
 #endif
     }
+
+    // 作用域内临时改一个环境变量，析构时恢复进入前的状态（原本未设置就删除）。
+    // 单进程聚合用例（sdlgpu_single_process）共享进程环境，不恢复会把开关泄漏
+    // 给后续用例——比如 KRKR2_GPU_COPY 会被 hardware 管理器在构造时读走。
+    class ScopedEnvOverride {
+    public:
+        ScopedEnvOverride(const char *name, const char *value) : name(name) {
+            if(const char *previous = std::getenv(name)) {
+                hadPrevious = true;
+                previousValue = previous;
+            }
+            SetTestEnvVar(name, value);
+        }
+        ~ScopedEnvOverride() {
+            SetTestEnvVar(name, hadPrevious ? previousValue.c_str() : nullptr);
+        }
+        ScopedEnvOverride(const ScopedEnvOverride &) = delete;
+        ScopedEnvOverride &operator=(const ScopedEnvOverride &) = delete;
+
+    private:
+        const char *name;
+        bool hadPrevious = false;
+        std::string previousValue;
+    };
 } // namespace
+
+TEST_CASE("the environment override helper restores the previous value") {
+    // 恢复语义要可按序断言：未设置 → 作用域结束回到未设置；已有值 → 回到原值。
+    const char *before = std::getenv("KRKR2_GPU_COPY");
+    const bool hadValue = before != nullptr;
+    const std::string previous = hadValue ? std::string(before) : std::string();
+    if(hadValue)
+        SetTestEnvVar("KRKR2_GPU_COPY", nullptr);
+    {
+        ScopedEnvOverride guard("KRKR2_GPU_COPY", "1");
+        const char *during = std::getenv("KRKR2_GPU_COPY");
+        CHECK(during != nullptr);
+        if(during)
+            CHECK(std::string(during) == "1");
+    }
+    CHECK(std::getenv("KRKR2_GPU_COPY") == nullptr); // 原本未设置 → 被删除
+    SetTestEnvVar("KRKR2_GPU_COPY", "0");
+    {
+        ScopedEnvOverride guard("KRKR2_GPU_COPY", "1");
+        CHECK(std::string(std::getenv("KRKR2_GPU_COPY")) == "1");
+    }
+    CHECK(std::string(std::getenv("KRKR2_GPU_COPY")) == "0"); // 回到原值
+    SetTestEnvVar("KRKR2_GPU_COPY", hadValue ? previous.c_str() : nullptr);
+}
 
 TEST_CASE("Boolean environment switches normalise as documented") {
     using namespace krkr::sdl;
@@ -2321,4 +2378,787 @@ TEST_CASE("BlendWithDst survives a device create / reset / create cycle") {
     const uint32_t second =
         packPixel(dstBlendPixel(f.Device, DstBlendOp::AlphaBlendD, dst, src));
     REQUIRE(second == first);
+}
+
+// ---------------------------------------------------------------------------
+// t1：权重重采样（StretchType=2 Linear / 3 Cubic）。
+//
+// oracle 是软件 TVPImageOps::Resize：同一份一维系数生成代码（Q11 定点）在
+// GPU 上逐位复刻，所以同一组源矩形/目标尺寸下逐通道比较应当 ≤1（多数 0）。
+// ---------------------------------------------------------------------------
+
+namespace {
+    // 确定性图案：覆盖 0/255 端点与随位置变化的中间值，四个通道取不同相位，
+    // 抽头下标或权重错一位就会在边缘/角上暴露出来。
+    std::vector<uint8_t> patternPixels(int w, int h) {
+        std::vector<uint8_t> px(static_cast<size_t>(w) * h * 4u);
+        for(int y = 0; y < h; ++y)
+            for(int x = 0; x < w; ++x) {
+                const size_t i = (static_cast<size_t>(y) * w + x) * 4u;
+                px[i + 0] = static_cast<uint8_t>((x * 37 + y * 11) & 0xFF);
+                px[i + 1] = static_cast<uint8_t>((x * 5 + y * 61 + 17) & 0xFF);
+                px[i + 2] = static_cast<uint8_t>((x * 29 + y * 3 + 71) & 0xFF);
+                px[i + 3] = static_cast<uint8_t>((x * 7 + y * 13 + 3) & 0xFF);
+            }
+        return px;
+    }
+
+    // 一次重采样：把 texW×texH 纹理里的 (sx,sy,sw,sh) 重采样成 dw×dh。
+    struct ResampleCase {
+        const char *name;
+        int texW, texH, sx, sy, sw, sh, dw, dh;
+    };
+
+    const ResampleCase kResampleCases[] = {
+        // 2 倍放大（最近邻会退化成重复像素，这里必须走插值）。
+        { "2x upscale", 4, 3, 0, 0, 4, 3, 8, 6 },
+        // 恰好 2 倍的整数缩小（软件对 Linear 走 2x2 均值特例）。
+        { "2x downscale", 8, 6, 0, 0, 8, 6, 4, 3 },
+        // 非整数缩小。
+        { "fractional downscale", 13, 11, 0, 0, 13, 11, 5, 4 },
+        // 非整数放大。
+        { "fractional upscale", 5, 3, 0, 0, 5, 3, 7, 4 },
+        // 奇偶尺寸互换。
+        { "odd to even", 7, 5, 0, 0, 7, 5, 4, 2 },
+        { "even to odd", 6, 4, 0, 0, 6, 4, 3, 3 },
+        // 源矩形带裁剪偏移（源纹理比矩形大）。
+        { "cropped source", 16, 12, 3, 2, 9, 7, 5, 4 },
+        { "cropped source 2x", 11, 9, 2, 1, 5, 4, 10, 8 },
+        // 极窄/极扁（权重表只有 1 列或 1 行）。
+        { "single column", 1, 9, 0, 0, 1, 9, 3, 4 },
+        { "single row", 9, 1, 0, 0, 9, 1, 4, 2 },
+        // 3 倍放大。
+        { "3x upscale", 3, 2, 0, 0, 3, 2, 9, 6 },
+    };
+
+    // 返回逐通道最大差值；最大差值的坐标经 INFO 打到用例输出里。
+    int resampleMaxDelta(krkr::sdl::gpu::Device &device, const ResampleCase &c,
+                         krkr::sdl::gpu::ResampleMode mode) {
+        using namespace krkr::sdl::gpu;
+        const std::vector<uint8_t> srcPixels = patternPixels(c.texW, c.texH);
+        LocalTexture softSrc(c.texW, c.texH, srcPixels);
+        LocalTexture softDst(
+            c.dw, c.dh,
+            std::vector<uint8_t>(static_cast<size_t>(c.dw) * c.dh * 4u, 0));
+        HybridTexture src(device, &softSrc);
+        HybridTexture dst(device, &softDst);
+        REQUIRE(src.EnsureGpu());
+        REQUIRE(dst.EnsureGpu());
+        INFO("case=" << c.name << " mode=" << static_cast<int>(mode)
+                     << " error=" << device.LastError());
+        REQUIRE(device.ResampleWeighted(*dst.Gpu(), *src.Gpu(), c.sx, c.sy,
+                                        c.sw, c.sh, c.dw, c.dh, mode));
+        dst.MarkGpuModified();
+        REQUIRE(dst.SyncToSoftware());
+
+        // oracle：软件 Resize 直接读源纹理的同一块矩形（pitch 是整幅纹理的）。
+        TVPImageOps::ImageBuffer expected(c.dw, c.dh,
+                                          TVPImageOps::PixelFormat::RGBA8);
+        const int pitch = c.texW * 4;
+        const uint8_t *sdata = srcPixels.data() + c.sy * pitch + c.sx * 4;
+        TVPImageOps::Resize(
+            { sdata, c.sw, c.sh, pitch, TVPImageOps::PixelFormat::RGBA8 },
+            expected.view(),
+            mode == ResampleMode::Cubic ? TVPImageOps::Interpolation::Cubic
+                                        : TVPImageOps::Interpolation::Linear);
+        int maxDelta = 0;
+        for(int y = 0; y < c.dh; ++y) {
+            const auto *got =
+                static_cast<const uint8_t *>(dst.GetScanLineForRead(y));
+            const auto *want = expected.view().data + y * expected.pitch();
+            for(int i = 0; i < c.dw * 4; ++i) {
+                const int delta = std::abs(static_cast<int>(got[i]) -
+                                           static_cast<int>(want[i]));
+                if(delta > maxDelta) {
+                    maxDelta = delta;
+                    INFO("max delta at x="
+                         << (i / 4) << " y=" << y << " channel=" << (i % 4)
+                         << " got=" << int(got[i]) << " want=" << int(want[i]));
+                }
+            }
+        }
+        return maxDelta;
+    }
+} // namespace
+
+TEST_CASE("weighted resampling matches the software Linear resize") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    for(const auto &c : kResampleCases) {
+        INFO("case=" << c.name);
+        CHECK(resampleMaxDelta(f.Device, c, ResampleMode::Linear) <= 1);
+    }
+}
+
+TEST_CASE("weighted resampling matches the software Cubic resize") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    for(const auto &c : kResampleCases) {
+        INFO("case=" << c.name);
+        CHECK(resampleMaxDelta(f.Device, c, ResampleMode::Cubic) <= 1);
+    }
+}
+
+TEST_CASE("weighted resampling releases its scratch on device reset") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    const std::vector<uint8_t> pixels = patternPixels(6, 4);
+    LocalTexture softSrc(6, 4, pixels);
+    LocalTexture softDst(3, 2, std::vector<uint8_t>(3u * 2u * 4u, 0));
+    HybridTexture src(f.Device, &softSrc);
+    HybridTexture dst(f.Device, &softDst);
+    REQUIRE(src.EnsureGpu());
+    REQUIRE(dst.EnsureGpu());
+    REQUIRE(f.Device.ResampleScratch(3, 2) != nullptr);
+    REQUIRE(f.Device.ResampleWeighted(*dst.Gpu(), *src.Gpu(), 0, 0, 6, 4, 3, 2,
+                                      ResampleMode::Cubic));
+    REQUIRE(f.Device.HasResampleScratch());
+    f.Device.Reset();
+    REQUIRE_FALSE(f.Device.HasResampleScratch());
+}
+
+// ---------------------------------------------------------------------------
+// t1：hardware 渲染管理器的缩放接管。
+//
+// 这里走真实的合成入口 iTVPRenderManager::OperateRect：先由硬件管理器（注册名
+// "hardware"）跑一次，再用软件管理器跑同一组输入逐像素对比。软件路径是唯一
+// 基准，缩放链路（裁剪 → 权重重采样 → 混合）必须与它同值。
+// ---------------------------------------------------------------------------
+
+namespace {
+    // 软件渲染管理器在构造时读偏好（texture storage 策略），而引擎在
+    // SysInit 里才装好偏好存储；单测进程必须自己装一个临时目录的存储，否则
+    // 构造软件管理器会抛 "Host preference storage has not been initialized"。
+    struct PreferenceFixture {
+        std::filesystem::path root;
+        std::unique_ptr<krkr::config::ScopedPreferenceStorage> scope;
+
+        PreferenceFixture() {
+            root = std::filesystem::temp_directory_path() /
+                ("krkr-sdlgpu-prefs-" +
+                 std::to_string(std::chrono::steady_clock::now()
+                                    .time_since_epoch()
+                                    .count()));
+            std::filesystem::create_directories(root);
+            auto local = std::make_shared<krkr::config::LocalPreferenceStorage>(
+                root.u8string(), [] {});
+            scope =
+                std::make_unique<krkr::config::ScopedPreferenceStorage>(local);
+            // GlobalConfigManager 的构造函数自己 Initialize()，所以这里只要
+            // 保证**首次** GetInstance 之前已经装好存储即可。
+            GlobalConfigManager::GetInstance();
+            IndividualConfigManager::GetInstance();
+        }
+        ~PreferenceFixture() {
+            scope.reset();
+            std::error_code error;
+            std::filesystem::remove_all(root, error);
+        }
+    };
+
+    struct ManagerFixture {
+        VideoSubsystem Video;
+        PreferenceFixture Preferences;
+        iTVPRenderManager *Hardware = nullptr;
+        iTVPRenderManager *Software = nullptr;
+
+        bool Ready() {
+            if(!krkr::sdl::gpu::Supported()) {
+                Reason = "no shader binary is available for this platform's "
+                         "GPU backend";
+                return false;
+            }
+            if(!Video.ok) {
+                Reason = std::string("SDL video subsystem unavailable: ") +
+                    SDL_GetError();
+                return false;
+            }
+            krkr::sdl::gpu::RegisterRenderManager();
+            Hardware = TVPGetRenderManager(TJS::ttstr("hardware"));
+            Software = TVPGetSoftwareRenderManager();
+            if(!Hardware || !Software) {
+                Reason = "render manager registration failed";
+                return false;
+            }
+            return true;
+        }
+        const std::string &Why() const { return Reason; }
+
+    private:
+        std::string Reason;
+    };
+
+    // 用指定后端跑一次 OperateRect，返回目标纹理的 RGBA8 像素。
+    std::vector<uint8_t> runStretch(iTVPRenderManager *mgr,
+                                    const char *methodName, int stretchType,
+                                    int texW, int texH, const tTVPRect &srcRect,
+                                    int dstW, int dstH,
+                                    const tTVPRect &dstRect) {
+        const std::vector<uint8_t> srcPixels = patternPixels(texW, texH);
+        iTVPTexture2D *src = mgr->CreateTexture2D(
+            srcPixels.data(), texW * 4, static_cast<unsigned>(texW),
+            static_cast<unsigned>(texH), TVPTextureFormat::RGBA, 0);
+        std::vector<uint8_t> blank(static_cast<size_t>(dstW) * dstH * 4u, 0x40);
+        iTVPTexture2D *dst = mgr->CreateTexture2D(
+            blank.data(), dstW * 4, static_cast<unsigned>(dstW),
+            static_cast<unsigned>(dstH), TVPTextureFormat::RGBA, 0);
+        REQUIRE(src != nullptr);
+        REQUIRE(dst != nullptr);
+        const int stretchId = mgr->EnumParameterID("StretchType");
+        REQUIRE(stretchId >= 0);
+        mgr->SetParameterInt(stretchId, stretchType);
+        iTVPRenderMethod *method = mgr->GetRenderMethod(methodName, nullptr);
+        REQUIRE(method != nullptr);
+        const int opaId = method->EnumParameterID("opacity");
+        if(opaId >= 0)
+            method->SetParameterOpa(opaId, 255);
+        std::pair<iTVPTexture2D *, tTVPRect> textures[1] = { { src, srcRect } };
+        mgr->OperateRect(method, dst, dst, dstRect,
+                         tRenderTexRectArray(textures));
+        std::vector<uint8_t> pixels(static_cast<size_t>(dstW) * dstH * 4u, 0);
+        for(int y = 0; y < dstH; ++y) {
+            const auto *row =
+                static_cast<const uint8_t *>(dst->GetScanLineForRead(y));
+            std::memcpy(pixels.data() + static_cast<size_t>(y) * dstW * 4u, row,
+                        static_cast<size_t>(dstW) * 4u);
+        }
+        dst->Release();
+        src->Release();
+        return pixels;
+    }
+
+    // 硬件与软件同一组输入的逐通道最大差值。
+    int stretchMaxDelta(ManagerFixture &f, const char *methodName,
+                        int stretchType, int texW, int texH,
+                        const tTVPRect &srcRect, int dstW, int dstH,
+                        const tTVPRect &dstRect) {
+        const std::vector<uint8_t> gpu =
+            runStretch(f.Hardware, methodName, stretchType, texW, texH, srcRect,
+                       dstW, dstH, dstRect);
+        const std::vector<uint8_t> soft =
+            runStretch(f.Software, methodName, stretchType, texW, texH, srcRect,
+                       dstW, dstH, dstRect);
+        REQUIRE(gpu.size() == soft.size());
+        int maxDelta = 0;
+        for(size_t i = 0; i < gpu.size(); ++i) {
+            const int delta =
+                std::abs(static_cast<int>(gpu[i]) - static_cast<int>(soft[i]));
+            if(delta > maxDelta) {
+                maxDelta = delta;
+                INFO("max delta at pixel x="
+                     << (i / 4) % dstW << " y=" << (i / 4) / dstW
+                     << " channel=" << (i % 4) << " gpu=" << int(gpu[i])
+                     << " soft=" << int(soft[i]));
+            }
+        }
+        return maxDelta;
+    }
+} // namespace
+
+TEST_CASE("hardware manager resamples Linear/Cubic stretch blits on the GPU") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 每种插值各覆盖：2 倍放大、非整数缩小、奇偶尺寸、源矩形裁剪偏移、
+    // 目标矩形越界（软件先裁到目标范围）。
+    struct Case {
+        const char *name;
+        int texW, texH, sx, sy, sw, sh, dstW, dstH, dx, dy, dw, dh;
+    };
+    const Case cases[] = {
+        { "2x upscale", 4, 3, 0, 0, 4, 3, 8, 6, 0, 0, 8, 6 },
+        { "fractional downscale", 13, 11, 0, 0, 13, 11, 7, 5, 0, 0, 7, 5 },
+        { "odd even", 9, 7, 0, 0, 9, 7, 4, 3, 1, 1, 4, 3 },
+        { "cropped source", 16, 12, 3, 2, 9, 7, 6, 5, 2, 1, 6, 5 },
+        { "clipped target", 12, 9, 0, 0, 12, 9, 5, 4, -3, -2, 9, 8 },
+    };
+
+    for(const int stretch : { 2, 3 }) {
+        for(const auto &c : cases) {
+            const long long before = WeightedResampleDrawCount();
+            INFO("case=" << c.name << " stretch=" << stretch);
+            const int delta = stretchMaxDelta(
+                f, "Copy", stretch, c.texW, c.texH,
+                tTVPRect(c.sx, c.sy, c.sx + c.sw, c.sy + c.sh), c.dstW, c.dstH,
+                tTVPRect(c.dx, c.dy, c.dx + c.dw, c.dy + c.dh));
+            CHECK(delta <= 1);
+            // 确实在 GPU 上重采样了（不是静默回退软件）。
+            CHECK(WeightedResampleDrawCount() == before + 1);
+        }
+    }
+}
+
+TEST_CASE("hardware manager resamples a dst-reading blend with stretch") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // AlphaBlend 走双采样着色器（要读目标像素）：缩放必须先重采样成 1:1，
+    // 混合结果才能与软件同值。
+    for(const int stretch : { 2, 3 }) {
+        const long long before = WeightedResampleDrawCount();
+        INFO("stretch=" << stretch);
+        CHECK(stretchMaxDelta(f, "AlphaBlend", stretch, 10, 8,
+                              tTVPRect(1, 1, 8, 7), 6, 5,
+                              tTVPRect(1, 0, 7, 5)) <= 1);
+        CHECK(WeightedResampleDrawCount() == before + 1);
+    }
+}
+
+TEST_CASE("Area stretch stays on the software path and is counted") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // StretchType=1（Area）的权重表是变长的，本轮不接管：结果必须仍与软件
+    // 完全一致，并且不能增加"GPU 重采样"计数（回退计数在进程退出的
+    // [gpu-fallback] summary 里可见）。
+    const long long before = WeightedResampleDrawCount();
+    CHECK(stretchMaxDelta(f, "Copy", 1, 13, 11, tTVPRect(0, 0, 13, 11), 7, 5,
+                          tTVPRect(0, 0, 7, 5)) <= 1);
+    CHECK(WeightedResampleDrawCount() == before);
+}
+
+// ---------------------------------------------------------------------------
+// t2：AlphaBlend_SD 接到 GPU 双采样路径。
+//
+// 软件侧的 ABI 必须先对齐：RenderManager.cpp 注册的是
+// `tTVPRenderMethod_BltWithOpa_SD<59, TVPConstAlphaBlend_SD>`，它的 PartialFill
+// 是 FuncWithOpa(dst, dst, src, w, opa)（RenderManager.cpp 的
+// tTVPRenderMethod_BltWithOpa_SD::PartialFill），也就是**单纹理 Blt**：目标行
+// 当 src1、传入纹理当 src2，走 tvpgl.cpp 的 TVPConstAlphaBlend_SD_c。所以
+// OperateRect 只传 textures[0]，目标自己充当另一个操作数；传两个纹理会踩
+// BaseBlt 的 _tar == _dst 断言。
+// ---------------------------------------------------------------------------
+
+namespace {
+    // 用管理器跑一次 AlphaBlend_SD，返回目标纹理像素（RGBA8，紧凑）。
+    std::vector<uint8_t>
+    runAlphaBlendSd(iTVPRenderManager *mgr,
+                    const std::vector<uint8_t> &dstPixels, int dstW, int dstH,
+                    const std::vector<uint8_t> &srcPixels, int srcW, int srcH,
+                    const tTVPRect &srcRect, const tTVPRect &dstRect, int opa) {
+        // 软件纹理可能直接借用调用方的缓冲（KrKr2 的 "direct" 载入），而 GPU
+        // 路径的回读会把结果写回同一块内存。每个管理器各用一份拷贝，否则第二次
+        // 运行的目标纹理已经被第一次的结果污染（表现为"混合了两遍"）。
+        std::vector<uint8_t> dstBytes = dstPixels;
+        std::vector<uint8_t> srcBytes = srcPixels;
+        iTVPTexture2D *target = mgr->CreateTexture2D(
+            dstBytes.data(), dstW * 4, static_cast<unsigned>(dstW),
+            static_cast<unsigned>(dstH), TVPTextureFormat::RGBA, 0);
+        iTVPTexture2D *source = mgr->CreateTexture2D(
+            srcBytes.data(), srcW * 4, static_cast<unsigned>(srcW),
+            static_cast<unsigned>(srcH), TVPTextureFormat::RGBA, 0);
+        REQUIRE(target != nullptr);
+        REQUIRE(source != nullptr);
+        iTVPRenderMethod *method =
+            mgr->GetRenderMethod("AlphaBlend_SD", nullptr);
+        REQUIRE(method != nullptr);
+        const int opaId = method->EnumParameterID("opacity");
+        REQUIRE(opaId >= 0);
+        method->SetParameterOpa(opaId, opa);
+        std::pair<iTVPTexture2D *, tTVPRect> textures[1] = { { source,
+                                                               srcRect } };
+        mgr->OperateRect(method, target, target, dstRect,
+                         tRenderTexRectArray(textures));
+        std::vector<uint8_t> pixels(static_cast<size_t>(dstW) * dstH * 4u, 0);
+        for(int y = 0; y < dstH; ++y) {
+            const auto *row =
+                static_cast<const uint8_t *>(target->GetScanLineForRead(y));
+            std::memcpy(pixels.data() + static_cast<size_t>(y) * dstW * 4u, row,
+                        static_cast<size_t>(dstW) * 4u);
+        }
+        target->Release();
+        source->Release();
+        return pixels;
+    }
+
+    // 软件 tvpgl 的 AlphaBlend_SD 公式（TVPConstAlphaBlend_SD_c）：
+    // dest = src1 + (src2 - src1) * opa >> 8，只算 B/G/R，alpha 位按掩码丢弃。
+    // 这里直接调软件函数指针当 oracle，不重写公式。
+    uint32_t sdOracle(uint32_t dstPixel, uint32_t srcPixel, int opa) {
+        REQUIRE(TVPConstAlphaBlend_SD != nullptr);
+        uint32_t dest = 0;
+        const uint32_t src1 = dstPixel;
+        const uint32_t src2 = srcPixel;
+        TVPConstAlphaBlend_SD(&dest, &src1, &src2, 1, opa);
+        return dest;
+    }
+
+    // 逐通道比较并返回最大差值（info 里带上具体通道）。
+    int maxChannelDelta(const std::vector<uint8_t> &pixels, uint32_t want) {
+        int maxDelta = 0;
+        for(int c = 0; c < 4; ++c) {
+            const int expected = static_cast<int>((want >> (c * 8)) & 0xFFu);
+            const int delta = std::abs(
+                static_cast<int>(pixels[static_cast<size_t>(c)]) - expected);
+            if(delta > maxDelta) {
+                maxDelta = delta;
+                INFO("channel=" << c << " got=" << int(pixels[c])
+                                << " want=" << expected);
+            }
+        }
+        return maxDelta;
+    }
+} // namespace
+
+TEST_CASE("AlphaBlend_SD operator matches the software SD formula") {
+    using namespace krkr::sdl::gpu;
+    // 1:1 绘制只在 KRKR2_GPU_COPY 打开时才会接管（既有约定）。这里在**首次**
+    // 构造 hardware 管理器之前打开它（不覆盖外部显式给的值），这样本用例独占
+    // 进程时下面比较的是真正的 GPU 输出。开关用 RAII 恢复：聚合运行时后面的
+    // 用例不能继承这个状态。
+    std::unique_ptr<ScopedEnvOverride> gpuCopyOverride;
+    if(!std::getenv("KRKR2_GPU_COPY"))
+        gpuCopyOverride =
+            std::make_unique<ScopedEnvOverride>("KRKR2_GPU_COPY", "1");
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    struct Case {
+        const char *name;
+        uint8_t dst[4];
+        uint8_t src[4];
+        int opa;
+    };
+    // 覆盖全 0 / 全 255 / 半透明 / 不同 alpha 组合 / opa 0 与 255。
+    const Case cases[] = {
+        { "opaque source", { 200, 150, 100, 128 }, { 60, 40, 20, 255 }, 255 },
+        { "half transparent",
+          { 200, 150, 100, 128 },
+          { 60, 40, 20, 128 },
+          160 },
+        { "zero opacity", { 200, 150, 100, 128 }, { 60, 40, 20, 255 }, 0 },
+        { "zero destination", { 0, 0, 0, 0 }, { 255, 255, 255, 255 }, 128 },
+        { "all ones", { 255, 255, 255, 255 }, { 0, 0, 0, 0 }, 64 },
+        { "alpha mismatch", { 10, 20, 30, 200 }, { 40, 50, 60, 7 }, 200 },
+        { "same rgb", { 90, 90, 90, 0 }, { 90, 90, 90, 255 }, 128 },
+    };
+
+    std::vector<std::vector<uint8_t>> outputs;
+    for(const auto &c : cases) {
+        INFO("case=" << c.name);
+        const std::vector<uint8_t> dstPixels(c.dst, c.dst + 4);
+        const std::vector<uint8_t> srcPixels(c.src, c.src + 4);
+        const auto hw =
+            runAlphaBlendSd(f.Hardware, dstPixels, 1, 1, srcPixels, 1, 1,
+                            tTVPRect(0, 0, 1, 1), tTVPRect(0, 0, 1, 1), c.opa);
+        const auto soft =
+            runAlphaBlendSd(f.Software, dstPixels, 1, 1, srcPixels, 1, 1,
+                            tTVPRect(0, 0, 1, 1), tTVPRect(0, 0, 1, 1), c.opa);
+        // 1) 与软件管理器一致。
+        REQUIRE(hw.size() == soft.size());
+        int deltaSoft = 0;
+        for(size_t i = 0; i < hw.size(); ++i)
+            deltaSoft =
+                std::max(deltaSoft, std::abs(int(hw[i]) - int(soft[i])));
+        INFO("delta vs software=" << deltaSoft);
+        CHECK(deltaSoft <= 1);
+        // 2) 与 tvpgl 的 AlphaBlend_SD 公式一致（独立 oracle）。
+        const uint32_t want =
+            sdOracle(packPixel(dstPixels), packPixel(srcPixels), c.opa);
+        INFO("oracle=" << std::hex << want);
+        CHECK(maxChannelDelta(hw, want) <= 1);
+        // 3) alpha 位按软件的掩码丢弃（这也是 SD 与 SD_a 的区别）。
+        CHECK(hw[3] == 0);
+        outputs.push_back(hw);
+    }
+
+    // 4) 防退化：不同输入必须给出不同输出（恒等实现会让下面几条全部相等）。
+    CHECK(outputs[0] != outputs[1]); // opa 255 vs 160
+    CHECK(outputs[3] != outputs[4]); // 全 0 目标 vs 全 255 输入
+    CHECK(outputs[0] != outputs[2]); // opa 255 vs 0
+    CHECK(outputs[5] != outputs[6]); // 不同 alpha 组合 vs 同 RGB
+    // 与"直接拷贝目标"也不同：算子真的改了像素。
+    const std::vector<uint8_t> dstCase(cases[0].dst, cases[0].dst + 4);
+    CHECK(outputs[0] != dstCase);
+
+    // 5) 如果本进程的 hardware 管理器确实在开关打开后构造，1:1 绘制也必须由
+    //    GPU 接管（否则上面比较的是"软件 vs 软件"，说明接线没生效）。
+    if(CopyTakeoverEnabled())
+        CHECK(TakenOverOnGpu("AlphaBlend_SD"));
+}
+
+TEST_CASE("AlphaBlend_SD takes over a scaled draw on the GPU") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 放大/缩小绘制不受 KRKR2_GPU_COPY 限制（权重重采样路径），所以这条用
+    // StretchType=2 的缩放绘制确定性地走 GPU：既能断言接管，又不用依赖进程
+    // 里开关的读取时机。软件管理器用同一个 StretchType（转发到同一份状态），
+    // 两边都是"先 Resize 再 SD 混合"。
+    const int stretchId = f.Hardware->EnumParameterID("StretchType");
+    REQUIRE(stretchId >= 0);
+    f.Hardware->SetParameterInt(stretchId, 2);
+    const long long resamples = WeightedResampleDrawCount();
+
+    // 源 2x2 → 目标 1x1，目标底色与源四角都不同。
+    const std::vector<uint8_t> srcPixels = patternPixels(2, 2);
+    const std::vector<uint8_t> dstPixels{ 200, 150, 100, 128 };
+    const auto hw =
+        runAlphaBlendSd(f.Hardware, dstPixels, 1, 1, srcPixels, 2, 2,
+                        tTVPRect(0, 0, 2, 2), tTVPRect(0, 0, 1, 1), 160);
+    const auto soft =
+        runAlphaBlendSd(f.Software, dstPixels, 1, 1, srcPixels, 2, 2,
+                        tTVPRect(0, 0, 2, 2), tTVPRect(0, 0, 1, 1), 160);
+    int delta = 0;
+    for(size_t i = 0; i < hw.size() && i < soft.size(); ++i)
+        delta = std::max(delta, std::abs(int(hw[i]) - int(soft[i])));
+    INFO("delta=" << delta);
+    CHECK(delta <= 1);
+    CHECK(WeightedResampleDrawCount() == resamples + 1);
+    CHECK(TakenOverOnGpu("AlphaBlend_SD"));
+    f.Hardware->SetParameterInt(stretchId, 0);
+}
+
+TEST_CASE(
+    "AlphaBlend_SD keeps the Scale fallback for nearest-neighbour stretch") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 未接管的情形仍按既有分类回退，不能静默：StretchType=0 的缩放不归权重重
+    // 采样路径（那是 t1 的 Linear/Cubic），AlphaBlend_SD 也没有最近邻缩放的
+    // 双采样支持，于是记一次 FallbackKind::Scale（stderr 上是一行
+    // "[gpu] 回退 AlphaBlend_SD：源与目标尺寸不匹配（需要缩放）"），像素由软件
+    // 路径给出，与软件管理器逐像素一致。
+    const int stretchId = f.Hardware->EnumParameterID("StretchType");
+    REQUIRE(stretchId >= 0);
+    f.Hardware->SetParameterInt(stretchId, 0);
+
+    const std::vector<uint8_t> srcPixels = patternPixels(2, 2);
+    const std::vector<uint8_t> dstPixels{ 200, 150, 100, 128 };
+    const auto hw =
+        runAlphaBlendSd(f.Hardware, dstPixels, 1, 1, srcPixels, 2, 2,
+                        tTVPRect(0, 0, 2, 2), tTVPRect(0, 0, 1, 1), 160);
+    const auto soft =
+        runAlphaBlendSd(f.Software, dstPixels, 1, 1, srcPixels, 2, 2,
+                        tTVPRect(0, 0, 2, 2), tTVPRect(0, 0, 1, 1), 160);
+    REQUIRE(hw.size() == soft.size());
+    for(size_t i = 0; i < hw.size(); ++i) {
+        INFO("i=" << i << " hw=" << int(hw[i]) << " soft=" << int(soft[i]));
+        CHECK(hw[i] == soft[i]);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// t4：能力查询与 IsSoftware() 拆分。
+//
+// IsSoftware() 回答“像素权威在 CPU 吗”，hardware 后端仍然如实报 true（CPU
+// 镜像是权威副本，LayerIntf 的 IsGPU 分支、9-patch、motionplayer 都靠它）；
+// IsGpuComposited() 只回答“这一笔能不能交给 GPU 合成”，hardware 覆写为 true，
+// 文字快速路径（LayerBitmapImpl 的 [text] route=fast）用它做判据。
+// ---------------------------------------------------------------------------
+
+TEST_CASE("hardware keeps IsSoftware while reporting the GPU-composited "
+          "capability") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 像素权威语义不变：hardware 依旧报自己是软件管理器。
+    CHECK(f.Hardware->IsSoftware());
+    CHECK(TVPIsSoftwareRenderManager());
+    // 能力查询分开回答。
+    CHECK(f.Hardware->IsGpuComposited());
+    // 纯软件后端两项都是“软件/不能 GPU 合成”。
+    CHECK(f.Software->IsSoftware());
+    CHECK_FALSE(f.Software->IsGpuComposited());
+    // 默认实现等价于 !IsSoftware()：用软件管理器当作基类默认行为的样本。
+    CHECK(f.Software->IsGpuComposited() == !f.Software->IsSoftware());
+}
+
+TEST_CASE("the text fast path switch is off unless explicitly enabled") {
+    using namespace krkr::sdl;
+    // t10 的最终口径：文字快速路径默认关闭，打开只由 KRKR2_GPU_TEXT_FAST 决定
+    // （与 IsGpuComposited() 的能力无关——能力只说明"能算"，不说明"该用"）。
+    // 外层环境显式设了值就跳过，避免把外部实验当成回归。
+    if(std::getenv("KRKR2_GPU_TEXT_FAST") != nullptr)
+        SKIP("KRKR2_GPU_TEXT_FAST is set in the outer environment");
+    CHECK(ReadEnvSwitch("KRKR2_GPU_TEXT_FAST") == EnvSwitchState::Unset);
+    CHECK_FALSE(EnvSwitchEnabled("KRKR2_GPU_TEXT_FAST", false));
+    // 显式打开仍然有效（对照轮用），解析口径与其他开关一致。
+    SetTestEnvVar("KRKR2_GPU_TEXT_FAST", "1");
+    CHECK(EnvSwitchEnabled("KRKR2_GPU_TEXT_FAST", false));
+    SetTestEnvVar("KRKR2_GPU_TEXT_FAST", "off");
+    CHECK_FALSE(EnvSwitchEnabled("KRKR2_GPU_TEXT_FAST", false));
+    SetTestEnvVar("KRKR2_GPU_TEXT_FAST", nullptr);
+}
+
+// 回退分类计数（定义在 SdlGpuRenderManager.cpp，本文件的用例只读）。这里用
+// 前置声明而不是为验收用途去扩公共头，与文件里其它 extern 声明同一做法。
+namespace krkr::sdl::gpu {
+    long long FallbackCount(const char *kind);
+}
+
+// ---------------------------------------------------------------------------
+// t12（t5 的 F1）：dst == src 的自拷贝缩放。
+//
+// 软件侧 OperateRect 对"源与目标是同一张纹理"的缩放是先 Resize 到临时纹理再
+// DoRender，是实打实的缩放。GPU 侧曾经有一条"自拷贝=无操作"的短路，只比源/目标
+// 左上角、不比尺寸，把 dst==src 的缩放整条吞掉（不重采样、不回退、不记账）。
+// 这里用软件管理器当 oracle：接管/回退两条路都必须与软件逐像素一致，且回退要有
+// 分类计数。
+// ---------------------------------------------------------------------------
+
+namespace {
+    // 在同一张纹理上做自拷贝缩放：srcRect 与 dstRect 都落在这张纹理上。
+    std::vector<uint8_t> runSelfStretch(iTVPRenderManager *mgr,
+                                        const char *methodName, int stretchType,
+                                        int w, int h, const tTVPRect &srcRect,
+                                        const tTVPRect &dstRect) {
+        // 软件纹理可能直接借用调用方缓冲（传的是引用而非拷贝），而 GPU 回读会
+        // 写回同一块内存，所以每次调用都用自己的拷贝。
+        std::vector<uint8_t> bytes = patternPixels(w, h);
+        iTVPTexture2D *tex = mgr->CreateTexture2D(
+            bytes.data(), w * 4, static_cast<unsigned>(w),
+            static_cast<unsigned>(h), TVPTextureFormat::RGBA, 0);
+        REQUIRE(tex != nullptr);
+        const int stretchId = mgr->EnumParameterID("StretchType");
+        REQUIRE(stretchId >= 0);
+        mgr->SetParameterInt(stretchId, stretchType);
+        iTVPRenderMethod *method = mgr->GetRenderMethod(methodName, nullptr);
+        REQUIRE(method != nullptr);
+        const int opaId = method->EnumParameterID("opacity");
+        if(opaId >= 0)
+            method->SetParameterOpa(opaId, 255);
+        std::pair<iTVPTexture2D *, tTVPRect> textures[1] = { { tex, srcRect } };
+        mgr->OperateRect(method, tex, tex, dstRect,
+                         tRenderTexRectArray(textures));
+        std::vector<uint8_t> pixels(static_cast<size_t>(w) * h * 4u, 0);
+        for(int y = 0; y < h; ++y) {
+            const auto *row =
+                static_cast<const uint8_t *>(tex->GetScanLineForRead(y));
+            std::memcpy(pixels.data() + static_cast<size_t>(y) * w * 4u, row,
+                        static_cast<size_t>(w) * 4u);
+        }
+        tex->Release();
+        return pixels;
+    }
+
+    // 硬件与软件同一组自拷贝缩放的逐通道最大差值。
+    int selfStretchMaxDelta(ManagerFixture &f, const char *methodName,
+                            int stretchType, int w, int h,
+                            const tTVPRect &srcRect, const tTVPRect &dstRect) {
+        const std::vector<uint8_t> gpu = runSelfStretch(
+            f.Hardware, methodName, stretchType, w, h, srcRect, dstRect);
+        const std::vector<uint8_t> soft = runSelfStretch(
+            f.Software, methodName, stretchType, w, h, srcRect, dstRect);
+        REQUIRE(gpu.size() == soft.size());
+        int maxDelta = 0;
+        for(size_t i = 0; i < gpu.size(); ++i) {
+            const int delta =
+                std::abs(static_cast<int>(gpu[i]) - static_cast<int>(soft[i]));
+            if(delta > maxDelta) {
+                maxDelta = delta;
+                INFO("pixel x=" << (i / 4) % w << " y=" << (i / 4) / w
+                                << " channel=" << (i % 4) << " gpu="
+                                << int(gpu[i]) << " software=" << int(soft[i]));
+            }
+        }
+        return maxDelta;
+    }
+} // namespace
+
+TEST_CASE("scaled self-blit takes over on the GPU for Linear and Cubic") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 评审的复现形态：同一张 128x128 纹理，把左上 64x64 放大到整张。
+    for(const int stretch : { 2, 3 }) {
+        INFO("stretch=" << stretch);
+        const long long before = WeightedResampleDrawCount();
+        CHECK(selfStretchMaxDelta(f, "Copy", stretch, 128, 128,
+                                  tTVPRect(0, 0, 64, 64),
+                                  tTVPRect(0, 0, 128, 128)) <= 1);
+        // 确实在 GPU 上重采样了（短路上限修好后不再被当成无操作吞掉）。
+        CHECK(WeightedResampleDrawCount() == before + 1);
+        CHECK(TakenOverOnGpu("Copy"));
+    }
+    // 缩小方向也覆盖一遍（源 128x128 → 目标 64x64，同一张纹理）。
+    for(const int stretch : { 2, 3 }) {
+        INFO("downscale stretch=" << stretch);
+        const long long before = WeightedResampleDrawCount();
+        CHECK(selfStretchMaxDelta(f, "Copy", stretch, 128, 128,
+                                  tTVPRect(0, 0, 128, 128),
+                                  tTVPRect(0, 0, 64, 64)) <= 1);
+        CHECK(WeightedResampleDrawCount() == before + 1);
+    }
+}
+
+TEST_CASE("scaled self-blit falls back to software when it cannot scale on "
+          "the GPU") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // Area（StretchType=1）：GPU 不接管变长权重，必须回退软件并记 areaScale，
+    // 像素与软件一致——不能再被"自拷贝=无操作"吞掉。
+    {
+        const long long beforeArea = FallbackCount("areaScale");
+        const long long beforeResample = WeightedResampleDrawCount();
+        INFO("stretch=1 (Area)");
+        CHECK(selfStretchMaxDelta(f, "Copy", 1, 128, 128,
+                                  tTVPRect(0, 0, 64, 64),
+                                  tTVPRect(0, 0, 128, 128)) <= 1);
+        CHECK(FallbackCount("areaScale") == beforeArea + 1);
+        CHECK(WeightedResampleDrawCount() == beforeResample);
+    }
+    // 最近邻（StretchType=0）：这里只断言"没被自拷贝短路吞掉、像素与软件一致"。
+    // 默认配置下这条绘制根本不会进 TryGpuCopy（WantsScaledBlit 只对
+    // Linear/Cubic/Area 为真），所以**不**声称发生 Scale 回退；打开
+    // KRKR2_GPU_COPY 时的 Scale 分类由下面单独那条用例断言。
+    {
+        INFO("stretch=0 (nearest)");
+        CHECK(selfStretchMaxDelta(f, "Copy", 0, 128, 128,
+                                  tTVPRect(0, 0, 64, 64),
+                                  tTVPRect(0, 0, 128, 128)) <= 1);
+    }
+}
+
+TEST_CASE("nearest self-blit records the Scale fallback when GPU copy is on") {
+    using namespace krkr::sdl::gpu;
+    // 打开 KRKR2_GPU_COPY 后，最近邻缩放会进 TryGpuCopy 的双采样派发；GPU 侧
+    // CopyRect 要求等尺寸，于是按 Scale 回退并记账（不是 NotHybrid）。开关在
+    // **首次**构造 hardware 管理器之前设好，用例结束由 RAII 恢复。
+    std::unique_ptr<ScopedEnvOverride> gpuCopyOverride;
+    if(!std::getenv("KRKR2_GPU_COPY"))
+        gpuCopyOverride =
+            std::make_unique<ScopedEnvOverride>("KRKR2_GPU_COPY", "1");
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    if(!CopyTakeoverEnabled())
+        SKIP("KRKR2_GPU_COPY was not in effect when the hardware manager was "
+             "created (aggregate run); the default-config pixel check lives in "
+             "the previous case");
+
+    const long long beforeScale = FallbackCount("scale");
+    const long long beforeResample = WeightedResampleDrawCount();
+    CHECK(selfStretchMaxDelta(f, "Copy", 0, 128, 128, tTVPRect(0, 0, 64, 64),
+                              tTVPRect(0, 0, 128, 128)) <= 1);
+    CHECK(FallbackCount("scale") == beforeScale + 1);
+    // 回退路径不重采样。
+    CHECK(WeightedResampleDrawCount() == beforeResample);
 }

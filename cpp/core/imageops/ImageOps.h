@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace TVPImageOps {
 
@@ -65,6 +66,27 @@ namespace TVPImageOps {
     // 输入输出缓冲区应独立，允许相同视图的原位恒等操作。
     void Resize(ConstImageView source, ImageView destination,
                 Interpolation mode);
+
+    // 一维重采样滤波表，供需要纯权重表达式的消费者（GPU 后端）与 Resize
+    // 共用同一份系数生成代码，避免两套实现漂移。
+    //
+    // 每个目标索引固定 4 个抽头槽位：Linear 只用前 2 个，其余权重为 0；Cubic
+    // 用满 4 个。weight 是 Q11（2048）定点系数，与 Resize 内部完全同值。
+    // offset 相对源视图原点、**未**按源尺寸钳制，消费者读取时自行钳制（软件
+    // Resize 也是在取样时钳制）。vertical 只影响 Linear：水平方向按 OpenCV 的
+    // xmin/xmax 钳制系数，垂直方向保留可为负的外推行号。
+    struct AxisTap {
+        int offset;
+        int weight;
+    };
+    struct AxisFilter {
+        std::vector<std::array<AxisTap, 4>> taps;
+    };
+
+    // from / to 必须为正；只接受 Linear 与 Cubic（Area 是变长权重，不在此
+    // 表达），其它模式抛 std::invalid_argument。
+    AxisFilter MakeAxisFilter(int from, int to, Interpolation mode,
+                              bool vertical);
 
     // 与既有 boxFilter 一致：归一化、中心 anchor（偶数核向下取整）、REFLECT_101
     // 边界。 边界相对当前视图，输出尺寸及格式必须等于输入；支持原位操作。

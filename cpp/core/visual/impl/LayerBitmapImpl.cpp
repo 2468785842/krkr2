@@ -31,6 +31,9 @@
 void TVPInitWindowOptions();
 #include "UtilStreams.h"
 #include "ConfigManager/IndividualConfigManager.h"
+// 布尔开关的统一解析（KRKR2_GPU_TEXT_FAST）；只用头文件里的 inline，不引入
+// environ 的链接依赖。
+#include "sdl3/EnvSwitch.h"
 
 // #include "FontSelectFormUnit.h"
 
@@ -811,22 +814,52 @@ bool tTVPNativeBaseBitmap::InternalBlendText(tTVPCharacterData *data,
     opa_id = _opa_id;                                                          \
     clr_id = _clr_id;
 
-    // 这条判据在当前树里恒为假：hardware 管理器的 IsSoftware() 转发给软件
-    // 管理器，于是 TVPIsSoftwareRenderManager() 恒真（SdlGpuRenderManager.h
-    // 写明在合成仍由 CPU 完成前不能切到 GPU 语义）。下面的快速分支因此不可达，
-    // 记录一次选择结果，让门控一旦被改动就能在日志里看见。
-    static bool fastGPURoute = !TVPIsSoftwareRenderManager() &&
-        !IndividualConfigManager::GetInstance()->GetValue<bool>(
+    // 判据用能力查询 IsGpuComposited()，**不**用 IsSoftware()：后者回答的是
+    // “像素权威在 CPU 吗”（hardware 后端如实报是），前者只回答“这一笔能不能
+    // 交给 GPU 合成”。拆开之后快速路径才可能被执行；IsSoftware() 与
+    // LayerIntf 的 IsGPU 分支保持原语义（见
+    // .agents/notes/proposed/architecture/2026-12-09-issoftware-forwarding.md）。
+    //
+    // 但快速路径默认**关闭**（KRKR2_GPU_TEXT_FAST=1 才开）：它与慢路径的像素
+    // 不等价。快速路径先用 TVPConvertAlphaToAdditiveAlpha 把字形转成 additive
+    // alpha，再交给 AlphaBlend_a；而 AlphaBlend_a 自身还会对源做一次
+    // alpha_to_premulalpha（tvpgl.cpp:708-728 → TVPAddAlphaBlend_a_d/_a，
+    // tvpgl.h:115-179），RGB 被乘了两遍覆盖率。两条路径都会改写目标 alpha，
+    // 只是公式不同（慢路径 ApplyColorMap_d 走 sopa 表，tvpgl.cpp:5722），所以
+    // 实测差异全在 RGB：text-clip-alpha 夹具 max_delta=40、2.76% 像素超 C1
+    // 阈值，因此不满足“像素权威逐位一致”，默认走慢路径。
+    //
+    // 验收口径（t10）：默认关闭就是最终状态——
+    //   * 默认（不设开关）：两端都走慢路径，夹具两后端 reference/window 均
+    //     max_delta=0、超阈 0，repeat 亦 0；hardware 侧仍有
+    //     `[gpu] 接管 ApplyColorMap_d`，即文字合成仍在 GPU 上算；
+    //   * KRKR2_GPU_TEXT_FAST=1 只做对照记录（route=fast、fast-path glyphs>0、
+    //     max_delta=40 / 2.762% 超阈），不是通过门限，也不作为默认值。
+    // 另注：tslm 副本的对白文字是图像、不经过 InternalBlendText（两端都没有
+    // `[text] route=` 行），所以 text_parity 的 --require-takeover
+    // 在该场景拿不到
+    // 文字算子接管证据；要闭那条门得换真走引擎文字合成的夹具或改工具。
+    static const bool textFastRequested =
+        krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_TEXT_FAST", false);
+    static const bool gpuComposited = TVPGetRenderManager()->IsGpuComposited();
+    static const bool accurateRender =
+        IndividualConfigManager::GetInstance()->GetValue<bool>(
             "ogl_accurate_render", false);
+    static bool fastGPURoute =
+        textFastRequested && gpuComposited && !accurateRender;
     if(getenv("KRKR2_GPU_STATS")) {
         static bool announced = false;
         if(!announced) {
             announced = true;
+            const char *reason = fastGPURoute ? "gpu-composited capability"
+                : !textFastRequested
+                ? "text-fast-path-disabled(KRKR2_GPU_TEXT_FAST)"
+                : !gpuComposited ? "render-manager-not-gpu-composited"
+                                 : "accurate-render-enabled";
             fprintf(stderr, "[text] route=%s reason=%s\n",
                     fastGPURoute ? "fast(additive-alpha texture)"
                                  : "slow(ApplyColorMap family)",
-                    fastGPURoute ? "gpu-render-manager"
-                                 : "render-manager-reports-software");
+                    reason);
         }
     }
 
@@ -862,21 +895,25 @@ bool tTVPNativeBaseBitmap::InternalBlendText(tTVPCharacterData *data,
                 _CharacterTextureRGBA = nullptr;
             }
         }
-        if(!_CharacterTextureRGBA) {
+        // 纹理必须自己持有像素：软件纹理的 CreateTexture2D(pixel,...) 是
+        // “引用调用方缓冲”（RenderManager.cpp 的
+        // tTVPSoftwareTexture2D::Create(nullptr, pixel, ...)，不拷贝），而 tmp
+        // 紧接着就 Release；引用纹理也不接受 Update。所以统一先建空纹理再
+        // Update（Update 会拷进纹理自己的缓冲），_CharacterTextureRGBA 才不会
+        // 指向已释放的内存。
+        if(!_CharacterTextureRGBA ||
+           _CharacterTextureRGBA->GetInternalWidth() <
+               static_cast<tjs_uint>(w) ||
+           _CharacterTextureRGBA->GetInternalHeight() <
+               static_cast<tjs_uint>(h)) {
+            if(_CharacterTextureRGBA)
+                _CharacterTextureRGBA->Release();
             _CharacterTextureRGBA = GetRenderManager()->CreateTexture2D(
-                tmp->GetBits(), dpitch, w, h, TVPTextureFormat::RGBA,
+                nullptr, dpitch, w, h, TVPTextureFormat::RGBA,
                 RENDER_CREATE_TEXTURE_FLAG_NO_COMPRESS);
-        } else if(_CharacterTextureRGBA->GetInternalWidth() < w ||
-                  _CharacterTextureRGBA->GetInternalHeight() < h) {
-            _CharacterTextureRGBA->Release();
-            _CharacterTextureRGBA = GetRenderManager()->CreateTexture2D(
-                tmp->GetBits(), dpitch, w, h, TVPTextureFormat::RGBA,
-                RENDER_CREATE_TEXTURE_FLAG_NO_COMPRESS);
-        } else {
-            _CharacterTextureRGBA->Update(tmp->GetBits(),
-                                          TVPTextureFormat::RGBA, dpitch,
-                                          tTVPRect(0, 0, w, h));
         }
+        _CharacterTextureRGBA->Update(tmp->GetBits(), TVPTextureFormat::RGBA,
+                                      dpitch, tTVPRect(0, 0, w, h));
 
         tmp->Release();
 

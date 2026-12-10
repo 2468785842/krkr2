@@ -109,6 +109,10 @@ namespace krkr::sdl::gpu {
                          BlendRegion &region, bool allowScale = false,
                          bool allowFlip = false);
 
+    // 权重重采样模式，对应引擎 StretchType 的 2（Linear）与 3（Cubic）。
+    // 系数与软件 TVPImageOps::Resize 同一份生成代码，所以缩放结果与软件同值。
+    enum class ResampleMode { Linear, Cubic };
+
 
     // 8bit 覆盖率（Gray）源纹理的合成算子，对应引擎的 ApplyColorMap 族与
     // RemoveOpacity（文字路径 LayerBitmapImpl::InternalBlendText）。
@@ -436,6 +440,22 @@ namespace krkr::sdl::gpu {
                       bool flipX, bool flipY,
                       BlendMode blend = BlendMode::None);
 
+        // 权重重采样：把 src 的 (sx,sy,sw,sh) 按软件 TVPImageOps::Resize 的
+        // Linear/Cubic 算法重采样到 dst 的 (0,0,dw,dh)。权重表由 CPU 侧用同一
+        // 份系数生成代码算出（Q11 定点）后上传，着色器只做加权求和，所以结果
+        // 与软件逐通道 ≤1（多数像素 0 差）。只写 GPU 纹理、不读回 CPU；dst 必须
+        // 是已分配的 RGBA 纹理且不小于 dw×dh。失败返回
+        // false（调用方回退软件）。
+        bool ResampleWeighted(Texture &dst, Texture &src, int sx, int sy,
+                              int sw, int sh, int dw, int dh,
+                              ResampleMode mode);
+
+        // 重采样结果用的暂存纹理（按尺寸只增不减复用）。与快照池分开：同一趟
+        // 绘制里混合算子还要用快照池，共用一个纹理会把重采样结果覆盖掉。
+        Texture *ResampleScratch(int w, int h);
+        // Reset() 之后必须为 false，理由与 HasSnapshotScratch 相同。
+        bool HasResampleScratch() const { return resampleScratch != nullptr; }
+
         void *Handle() const { return device; }
 
     private:
@@ -459,6 +479,12 @@ namespace krkr::sdl::gpu {
         std::unique_ptr<Texture> snapshotScratch;
         int snapshotScratchWidth = 0;
         int snapshotScratchHeight = 0;
+        // 权重重采样暂存纹理与权重表（RGBA32F，见 ResampleWeighted）。
+        std::unique_ptr<Texture> resampleScratch;
+        int resampleScratchWidth = 0;
+        int resampleScratchHeight = 0;
+        void *resampleWeights = nullptr; // SDL_GPUTexture*
+        int resampleWeightsWidth = 0;
         std::string lastError;
     };
 

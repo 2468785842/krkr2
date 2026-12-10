@@ -16,5 +16,11 @@ namespace TVPImageOps {
         // Area/Cubic 的独立实现；Nearest 与 Linear 位于 ImageOps.cpp。
         void ResizeFiltered(ConstImageView source, ImageView destination,
                             Interpolation mode);
+        // 一维系数生成的唯一实现：Resize 的 FilterAxis/LinearPlan 与公开的
+        // MakeAxisFilter 都走这里，所以 GPU 后端的权重表与软件逐位同值。
+        // BuildCubicAxis 覆盖 4 个抽头（offset = origin-1..origin+2），
+        // BuildLinearAxis 覆盖 2 个（offset = base, base+1）。
+        AxisFilter BuildCubicAxis(int from, int to);
+        AxisFilter BuildLinearAxis(int from, int to, bool vertical);
     } // namespace detail
 } // namespace TVPImageOps

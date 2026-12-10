@@ -129,27 +129,9 @@ namespace TVPImageOps {
     } // namespace
 
     namespace {
-        // OpenCV 4.7.0 的 cvRound：四舍六入五取偶（与 FP 环境舍入模式无关，
-        // 便于确定性复现）。本模块系数范围有限，减法精确，不会丢精度。
-        int roundEven(float value) {
-            const float lower = std::floor(value);
-            const float diff = value - lower;
-            const int base = static_cast<int>(lower);
-            if(diff > 0.5f)
-                return base + 1;
-            if(diff < 0.5f)
-                return base;
-            return base + (base & 1);
-        }
-
-        short satShort(float value) {
-            int v = roundEven(value);
-            if(v > 32767)
-                v = 32767;
-            if(v < -32768)
-                v = -32768;
-            return static_cast<short>(v);
-        }
+        // 旧 cvRound/satShort 取整助手随系数生成一起搬到了
+        // detail::BuildLinearAxis 与 satShortOf（ImageOps_native.cpp）：GPU
+        // 后端的权重表需要同一份 Q11 系数生成，因此只保留一处实现。
 
         std::uint8_t satUchar(std::int32_t value) {
             if(value < 0)
@@ -166,48 +148,41 @@ namespace TVPImageOps {
         // 复刻 OpenCV 4.7.0 resize.cpp 的 8 位线性系数生成：坐标映射为
         // double 计算后转 float，系数按 cvRound 变换为 Q11 定点数。垂直方向
         // 不钳制系数（fy 可为负，对应行复制的外推），行索引另行钳制。
+        //
+        // 系数本身来自 detail::BuildLinearAxis——GPU 后端的权重表用的是同一
+        // 份实现，两者不会漂移。
         struct LinearPlan {
             std::vector<int> offsets;
             std::vector<short> coefficients;
 
             LinearPlan(int sourceSize, int destinationSize, int channels,
                        bool vertical) {
-                const double scale =
-                    static_cast<double>(sourceSize) / destinationSize;
+                const AxisFilter filter = detail::BuildLinearAxis(
+                    sourceSize, destinationSize, vertical);
                 offsets.resize(static_cast<std::size_t>(destinationSize) *
                                (vertical ? 1 : channels));
                 coefficients.resize(
                     static_cast<std::size_t>(vertical ? 2 : channels * 2) *
                     destinationSize);
                 for(int out = 0; out < destinationSize; ++out) {
-                    float fraction =
-                        static_cast<float>((out + 0.5) * scale - 0.5);
-                    int base = static_cast<int>(std::floor(fraction));
-                    fraction -= base;
-                    if(!vertical) {
-                        // 水平方向按 OpenCV 的 xmin/xmax 边界钳制系数。
-                        if(base < 0)
-                            fraction = 0.f, base = 0;
-                        if(base >= sourceSize - 1)
-                            fraction = 0.f, base = sourceSize - 1;
-                    }
-                    const float weights[2] = { 1.f - fraction, fraction };
+                    const int base = filter.taps[out][0].offset;
+                    const short w0 =
+                        static_cast<short>(filter.taps[out][0].weight);
+                    const short w1 =
+                        static_cast<short>(filter.taps[out][1].weight);
                     if(vertical) {
                         offsets[out] = base;
-                        for(int k = 0; k < 2; ++k)
-                            coefficients[static_cast<std::size_t>(out) * 2 +
-                                         k] = satShort(weights[k] * 2048.f);
+                        coefficients[static_cast<std::size_t>(out) * 2] = w0;
+                        coefficients[static_cast<std::size_t>(out) * 2 + 1] =
+                            w1;
                     } else {
-                        for(int ch = 0; ch < channels; ++ch)
-                            offsets[static_cast<std::size_t>(out) * channels +
-                                    ch] = base * channels + ch;
-                        for(int ch = 0; ch < channels; ++ch)
-                            for(int k = 0; k < 2; ++k)
-                                coefficients[(static_cast<std::size_t>(out) *
-                                                  channels +
-                                              ch) *
-                                                 2 +
-                                             k] = satShort(weights[k] * 2048.f);
+                        for(int ch = 0; ch < channels; ++ch) {
+                            const std::size_t lane =
+                                static_cast<std::size_t>(out) * channels + ch;
+                            offsets[lane] = base * channels + ch;
+                            coefficients[lane * 2] = w0;
+                            coefficients[lane * 2 + 1] = w1;
+                        }
                     }
                 }
             }

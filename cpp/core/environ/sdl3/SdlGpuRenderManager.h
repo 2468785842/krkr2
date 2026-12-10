@@ -13,4 +13,17 @@
 namespace krkr::sdl::gpu {
     // 幂等注册；重复调用无副作用。必须在 TVPGetRenderManager 之前执行。
     void RegisterRenderManager();
+
+    // 已在 GPU 上真正完成权重重采样（StretchType=2/3 且源/目标尺寸不同）的
+    // 绘制次数。单测用它确认这条路真的跑过，而不是静默回退软件。
+    long long WeightedResampleDrawCount();
+
+    // 某个渲染方法名是否已经在 GPU 上接管并打印过一次性「[gpu] 接管 <方法>」
+    // 日志。验收与单测用它确认名字真的接了线（否则像素对比会在"两边都是软件"
+    // 的情况下假通过）。只读、进程内只增。
+    bool TakenOverOnGpu(const char *name);
+
+    // 本进程里 hardware 管理器建立时的 KRKR2_GPU_COPY 状态：1:1（无缩放）绘制
+    // 是否会被接管由它决定。测试据此判断接管断言是否适用。
+    bool CopyTakeoverEnabled();
 } // namespace krkr::sdl::gpu

@@ -4,6 +4,9 @@
 
 #include "EnvSwitch.h"
 #include "Krkr2Profile.h"
+// 权重重采样与软件 Resize 共用同一份一维系数生成（MakeAxisFilter）；软件路径
+// 是唯一基准，所以不能在这里另写一套浮点公式。
+#include "imageops/ImageOps.h"
 // 共享设备的释放要挂在引擎的 at-exit 链上：宿主 Run() 的收尾不一定执行。
 #include "tjsCommHead.h"
 #include "SysInitIntf.h"
@@ -71,6 +74,10 @@ namespace krkr::sdl::gpu {
         ShaderBlob TextureFragmentBlob() {
             return Blend(kGpuTextureFragMsl, kGpuTextureFragSpirv,
                          kGpuTextureFragSpirvSize);
+        }
+        ShaderBlob ResizeFragmentBlob() {
+            return Blend(kGpuResizeFragMsl, kGpuResizeFragSpirv,
+                         kGpuResizeFragSpirvSize);
         }
 
         SDL_GPUShaderFormat DeviceShaderFormats() {
@@ -173,11 +180,21 @@ namespace krkr::sdl::gpu {
         snapshotScratch.reset();
         snapshotScratchWidth = 0;
         snapshotScratchHeight = 0;
+        // 权重重采样的暂存纹理与权重表同样属于本设备：漏掉会在
+        // Create→Reset→Create 后拿旧设备的句柄去采样。
+        resampleScratch.reset();
+        resampleScratchWidth = 0;
+        resampleScratchHeight = 0;
         if(device) {
             auto *dev = static_cast<SDL_GPUDevice *>(device);
             // 缓存的呈现资源可能还被在途命令缓冲引用：必须等 GPU 空闲再释放，
             // 否则 Metal/Vulkan 会读到已销毁的 pipeline/sampler。
             SDL_WaitForGPUIdle(dev);
+            if(resampleWeights)
+                SDL_ReleaseGPUTexture(
+                    dev, static_cast<SDL_GPUTexture *>(resampleWeights));
+            resampleWeights = nullptr;
+            resampleWeightsWidth = 0;
             for(const auto &entry : presentPipelines)
                 SDL_ReleaseGPUGraphicsPipeline(
                     dev,
@@ -1916,10 +1933,296 @@ namespace krkr::sdl::gpu {
 } // namespace krkr::sdl::gpu
 
 namespace krkr::sdl::gpu {
+    Texture *Device::ResampleScratch(int w, int h) {
+        // 与快照池同样的"只增不减"复用；两者必须是不同的纹理，同一趟绘制里
+        // 混合算子会用快照池装目标副本，共用会把重采样结果覆盖掉。
+        if(!resampleScratch || resampleScratchWidth < w ||
+           resampleScratchHeight < h) {
+            resampleScratch =
+                std::make_unique<Texture>(*this, w, h, nullptr, w * 4, true);
+            resampleScratchWidth = w;
+            resampleScratchHeight = h;
+        }
+        return resampleScratch.get();
+    }
+
+    namespace {
+        // 权重/偏移表的纹理格式。系数是 Q11 定点整数（cubic 的权重可为负），
+        // 偏移是像素下标，两者都落在 32 位浮点可精确表示的整数范围内，因此
+        // RGBA32F 只是搬运格式，取样器用 NEAREST 就不需要 filterable 支持。
+        constexpr SDL_GPUTextureFormat kWeightFormat =
+            SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
+        // 4 行：0 = X 权重、1 = X 偏移、2 = Y 权重、3 = Y 偏移。
+        constexpr int kWeightRows = 4;
+
+        // 把一维滤波表写进表数组的一行。offsets 为真时写偏移，否则写权重。
+        // 偏移在这里按源尺寸钳制（软件在取样时钳制，等价）；Linear 的后两个
+        // 抽头权重为 0，偏移留着也不会被读到。
+        void WriteAxisRow(std::vector<float> &table, int width, int row,
+                          const TVPImageOps::AxisFilter &filter, int from,
+                          bool offsets) {
+            const int last = std::max(from - 1, 0);
+            for(std::size_t i = 0; i < filter.taps.size(); ++i) {
+                const std::size_t base =
+                    (static_cast<std::size_t>(row) * width + i) * 4;
+                for(int k = 0; k < 4; ++k) {
+                    const auto &tap = filter.taps[i][k];
+                    table[base + k] = static_cast<float>(
+                        offsets ? std::clamp(tap.offset, 0, last) : tap.weight);
+                }
+            }
+        }
+
+        // 上传权重表：纹理按宽度只增不减复用（宽 = max(dw,dh)，高固定 4）。
+        bool UploadWeightTable(SDL_GPUDevice *dev,
+                               const std::vector<float> &table, int width,
+                               void *&texture, int &textureWidth,
+                               std::string &lastError) {
+            if(width <= 0 ||
+               table.size() <
+                   static_cast<std::size_t>(width) * kWeightRows * 4) {
+                lastError = "invalid weight table";
+                return false;
+            }
+            if(!texture || textureWidth < width) {
+                if(texture) {
+                    SDL_ReleaseGPUTexture(
+                        dev, static_cast<SDL_GPUTexture *>(texture));
+                    texture = nullptr;
+                    textureWidth = 0;
+                }
+                SDL_GPUTextureCreateInfo info{};
+                info.type = SDL_GPU_TEXTURETYPE_2D;
+                info.format = kWeightFormat;
+                info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+                info.width = static_cast<Uint32>(width);
+                info.height = static_cast<Uint32>(kWeightRows);
+                info.layer_count_or_depth = 1;
+                info.num_levels = 1;
+                info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+                texture = SDL_CreateGPUTexture(dev, &info);
+                if(!texture) {
+                    lastError =
+                        std::string("resample weight texture failed: ") +
+                        SDL_GetError();
+                    return false;
+                }
+                textureWidth = width;
+            }
+            SDL_GPUTransferBufferCreateInfo bi{};
+            bi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+            bi.size = static_cast<Uint32>(table.size() * sizeof(float));
+            SDL_GPUTransferBuffer *buffer =
+                SDL_CreateGPUTransferBuffer(dev, &bi);
+            if(!buffer) {
+                lastError = std::string("weight transfer buffer failed: ") +
+                    SDL_GetError();
+                return false;
+            }
+            void *mapped = SDL_MapGPUTransferBuffer(dev, buffer, false);
+            if(!mapped) {
+                SDL_ReleaseGPUTransferBuffer(dev, buffer);
+                lastError = std::string("weight map failed: ") + SDL_GetError();
+                return false;
+            }
+            std::memcpy(mapped, table.data(), table.size() * sizeof(float));
+            SDL_UnmapGPUTransferBuffer(dev, buffer);
+            SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+            if(!cmd) {
+                SDL_ReleaseGPUTransferBuffer(dev, buffer);
+                lastError = std::string("weight upload submit failed: ") +
+                    SDL_GetError();
+                return false;
+            }
+            SDL_GPUTextureTransferInfo source{};
+            source.transfer_buffer = buffer;
+            source.pixels_per_row = static_cast<Uint32>(width);
+            source.rows_per_layer = static_cast<Uint32>(kWeightRows);
+            SDL_GPUTextureRegion region{};
+            region.texture = static_cast<SDL_GPUTexture *>(texture);
+            region.w = static_cast<Uint32>(width);
+            region.h = static_cast<Uint32>(kWeightRows);
+            region.d = 1;
+            SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+            SDL_UploadToGPUTexture(copy, &source, &region, false);
+            SDL_EndGPUCopyPass(copy);
+            const bool ok = SDL_SubmitGPUCommandBuffer(cmd);
+            SDL_ReleaseGPUTransferBuffer(dev, buffer);
+            if(!ok) {
+                lastError =
+                    std::string("weight upload failed: ") + SDL_GetError();
+                return false;
+            }
+            return true;
+        }
+    } // namespace
+
+    bool Device::ResampleWeighted(Texture &dst, Texture &src, int sx, int sy,
+                                  int sw, int sh, int dw, int dh,
+                                  ResampleMode mode) {
+        if(!Valid()) {
+            lastError = "device is not created";
+            return false;
+        }
+        if(src.GetFormat() != TVPTextureFormat::RGBA ||
+           dst.GetFormat() != TVPTextureFormat::RGBA) {
+            lastError = "resample needs RGBA textures";
+            return false;
+        }
+        if(sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) {
+            lastError = "resample needs positive rect sizes";
+            return false;
+        }
+        if(sx < 0 || sy < 0 || sx + sw > static_cast<int>(src.GetWidth()) ||
+           sy + sh > static_cast<int>(src.GetHeight()) ||
+           dw > static_cast<int>(dst.GetWidth()) ||
+           dh > static_cast<int>(dst.GetHeight())) {
+            lastError = "resample rect out of bounds";
+            return false;
+        }
+        // 系数生成与软件 TVPImageOps::Resize 是同一份实现（MakeAxisFilter）。
+        // vertical 只影响 Linear 的边界处理：水平按 OpenCV 的 xmin/xmax 钳制，
+        // 垂直保留可为负的外推行号（行下标由 WriteAxisRow 钳制）。
+        const auto interpolation = mode == ResampleMode::Cubic
+            ? TVPImageOps::Interpolation::Cubic
+            : TVPImageOps::Interpolation::Linear;
+        const TVPImageOps::AxisFilter filterX =
+            TVPImageOps::MakeAxisFilter(sw, dw, interpolation, false);
+        const TVPImageOps::AxisFilter filterY =
+            TVPImageOps::MakeAxisFilter(sh, dh, interpolation, true);
+        auto *dev = static_cast<SDL_GPUDevice *>(device);
+        const int width = std::max(dw, dh);
+        std::vector<float> table(
+            static_cast<std::size_t>(width) * kWeightRows * 4, 0.0f);
+        WriteAxisRow(table, width, 0, filterX, sw, false);
+        WriteAxisRow(table, width, 1, filterX, sw, true);
+        WriteAxisRow(table, width, 2, filterY, sh, false);
+        WriteAxisRow(table, width, 3, filterY, sh, true);
+        if(!UploadWeightTable(dev, table, width, resampleWeights,
+                              resampleWeightsWidth, lastError))
+            return false;
+        // dst 是 GPU 侧暂存纹理：只分配，不上传空镜像；src 走正常上传。
+        if(!dst.EnsureAllocated()) {
+            lastError = "resample scratch alloc failed";
+            return false;
+        }
+        if(!src.Upload()) {
+            lastError = "texture upload failed";
+            return false;
+        }
+
+        SDL_GPUShader *vs = CreateShader(dev, SDL_GPU_SHADERSTAGE_VERTEX,
+                                         VertexBlob(), 0, lastError);
+        const ShaderBlob fsBlob = ResizeFragmentBlob();
+        SDL_GPUShaderCreateInfo fsInfo{};
+        fsInfo.code_size = fsBlob.size;
+        fsInfo.code = static_cast<const Uint8 *>(fsBlob.code);
+        fsInfo.entrypoint = fsBlob.entrypoint;
+        fsInfo.format = fsBlob.format;
+        fsInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+        fsInfo.num_samplers = 2;
+        // 槽 0 = 目标尺寸/源原点，槽 1 = 源尺寸/模式。
+        fsInfo.num_uniform_buffers = 2;
+        SDL_GPUShader *fs = SDL_CreateGPUShader(dev, &fsInfo);
+        if(!vs || !fs) {
+            if(vs)
+                SDL_ReleaseGPUShader(dev, vs);
+            if(fs)
+                SDL_ReleaseGPUShader(dev, fs);
+            return false;
+        }
+        SDL_GPUGraphicsPipelineCreateInfo pipe{};
+        pipe.vertex_shader = vs;
+        pipe.fragment_shader = fs;
+        pipe.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        pipe.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        pipe.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        pipe.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+        SDL_GPUColorTargetDescription col{};
+        col.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        // 着色器已算出最终像素，不再做固定管线混合。
+        col.blend_state.enable_blend = false;
+        pipe.target_info.color_target_descriptions = &col;
+        pipe.target_info.num_color_targets = 1;
+        SDL_GPUGraphicsPipeline *pipeline =
+            SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+        SDL_ReleaseGPUShader(dev, vs);
+        SDL_ReleaseGPUShader(dev, fs);
+        if(!pipeline) {
+            lastError =
+                std::string("pipeline(resize) failed: ") + SDL_GetError();
+            return false;
+        }
+        SDL_GPUSamplerCreateInfo si{};
+        si.min_filter = SDL_GPU_FILTER_NEAREST;
+        si.mag_filter = SDL_GPU_FILTER_NEAREST;
+        si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+        si.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        si.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        SDL_GPUSampler *sampler = SDL_CreateGPUSampler(dev, &si);
+        if(!sampler) {
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            return false;
+        }
+        SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+        if(!cmd) {
+            SDL_ReleaseGPUSampler(dev, sampler);
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            return false;
+        }
+        // 槽序必须与生成的 MSL 一致（gpu_resize.frag 先读 geom 再读 ext，
+        // 且与 Vulkan 的 binding 0/1 相同）。
+        const float geom[4] = { static_cast<float>(dw), static_cast<float>(dh),
+                                static_cast<float>(sx),
+                                static_cast<float>(sy) };
+        SDL_PushGPUFragmentUniformData(cmd, 0, geom, sizeof(geom));
+        const float ext[4] = { static_cast<float>(sw), static_cast<float>(sh),
+                               mode == ResampleMode::Cubic ? 1.0f : 0.0f,
+                               0.0f };
+        SDL_PushGPUFragmentUniformData(cmd, 1, ext, sizeof(ext));
+
+        // 绑定顺序与着色器里 texture 的首次使用顺序一致：权重表在前、源在后。
+        SDL_GPUTextureSamplerBinding bindings[2];
+        bindings[0].texture = static_cast<SDL_GPUTexture *>(resampleWeights);
+        bindings[0].sampler = sampler;
+        bindings[1].texture = static_cast<SDL_GPUTexture *>(src.GpuHandle());
+        bindings[1].sampler = sampler;
+
+        SDL_GPUColorTargetInfo targetInfo{};
+        targetInfo.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
+        // 只写 [0,dw)×[0,dh)，暂存纹理更大部分保持原样（不会被读）。
+        targetInfo.load_op = SDL_GPU_LOADOP_DONT_CARE;
+        targetInfo.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass *pass =
+            SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
+        SDL_GPUViewport viewport{
+            0.0f, 0.0f, static_cast<float>(dw), static_cast<float>(dh),
+            0.0f, 1.0f
+        };
+        SDL_SetGPUViewport(pass, &viewport);
+        SDL_Rect scissor{ 0, 0, dw, dh };
+        SDL_SetGPUScissor(pass, &scissor);
+        SDL_BindGPUGraphicsPipeline(pass, pipeline);
+        SDL_BindGPUFragmentSamplers(pass, 0, bindings, 2);
+        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        SDL_EndGPURenderPass(pass);
+
+        const bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
+        if(!submitted)
+            lastError = std::string("resize submit failed: ") + SDL_GetError();
+        SDL_ReleaseGPUSampler(dev, sampler);
+        SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+        if(submitted)
+            dst.MarkGpuModified();
+        return submitted;
+    }
+} // namespace krkr::sdl::gpu
+
+namespace krkr::sdl::gpu {
     namespace {
         constexpr int kLutSize = 256;
     } // namespace
-
     bool Device::EnsureLookupTables() {
         if(opacityOnOpacityTable && negativeMulTable)
             return true;

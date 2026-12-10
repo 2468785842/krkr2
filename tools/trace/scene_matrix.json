@@ -360,10 +360,10 @@
       "dispatch": false,
       "family": "transition",
       "scene": null,
-      "unit": null,
-      "note": "转场 SD 变体（TransIntf.cpp）",
+      "unit": "AlphaBlend_SD operator matches the software SD formula",
+      "note": "转场 SD 变体的单源形态：软件侧是 tTVPRenderMethod_BltWithOpa_SD（单纹理 Blt，PartialFill 用 FuncWithOpa(dst, dst, src, w, opa)，目标行自己当 src1），与 ConstAlphaBlend_SD* 的 TransBlt 双纹理 ABI 不同；GPU 侧按同样语义走读目标的单源双采样路径（对照 SdlGpuRenderManager.cpp 的 LookupDstBlend + TryGpuCopy 的 dstBlend 分支）",
       "used_by": "无调用点（仅注册）",
-      "blocked": "引擎侧没有调用点：RenderManager.cpp 注册了 AlphaBlend_SD，但除注册与 GPU 名字表外没有任何 GetRenderMethod(\"AlphaBlend_SD\") 请求，转场只用 ConstAlphaBlend_SD*；要覆盖必须先有真实调用路径（或删掉这条死注册）"
+      "blocked": "引擎侧仍然没有调用点：RenderManager.cpp 注册了 AlphaBlend_SD，但没有任何 GetRenderMethod(\"AlphaBlend_SD\") 请求，转场只用 ConstAlphaBlend_SD*。GPU 侧已经接线（名字进 LookupDstBlend，走读目标的单源双采样，算子级单测以 tvpgl 公式为 oracle）；要拿到场景级覆盖必须先有真实调用路径（或删掉这条死注册）"
     },
     "ConstAlphaBlend_SD": {
       "dispatch": false,

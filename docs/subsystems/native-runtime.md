@@ -27,7 +27,8 @@ CI 显式设置 `BUILD_TOOLS=OFF`、`KRKR2_ENABLE_SCRIPT_SMOKE=ON` 运行普通�
 - 启动入口 `platforms/linux/main.cpp` 经`sdl3/linux/HostServices.cpp` 工厂，在归档校验之前安装本地资源和配置服务，
   SDL3 宿主驱动生产帧循环、窗口、键盘、鼠标、文本输入和视频呈现。
 - Layer 默认软件渲染，经 SDL3 呈现。SDL3 宿主注册 `software` 与 `hardware` 两个工厂：`hardware`
-  把已实现的合成算子交给 SDL_GPU，未接管的逐次回退软件，接管由 `KRKR2_GPU_COPY=1` 打开；
+  把已实现的合成算子交给 SDL_GPU，未接管的逐次回退软件；`KRKR2_GPU_COPY=1` 打开 Fill/Copy 等
+  可选接管，`AlphaBlend_d`、文字合成与 Linear/Cubic 权重重采样始终走 GPU 实现（不受该开关限制）；
   macOS 上它的呈现默认走 SDL_GPU swapchain（`KRKR2_GPU_PRESENT=0` 关闭），其余平台仍需
   `KRKR2_GPU_PRESENT=1` 显式选开，开关矩阵与共享设备行为见[纹理呈现](render-presentation.md)。
   构建期缺少 glslang/spirv-cross 时着色器降级为空，`hardware` 整体退回软件。

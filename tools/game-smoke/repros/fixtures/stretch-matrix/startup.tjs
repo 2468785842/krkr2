@@ -1,0 +1,165 @@
+// Self-authored stretch-matrix fixture. No commercial scripts or assets.
+//
+// One static frame that drives `Layer.stretchCopy` (native method at
+// `cpp/core/visual/LayerIntf.cpp` stretchCopy) through the four StretchType
+// values the software renderer understands: 0=stNearest, 1=stFastLinear,
+// 2=stLinear, 3=stCubic. `RenderManager::OperateRect` maps those numbers
+// straight onto `TVPImageOps::Interpolation` (Nearest/Area/Linear/Cubic), so
+// type 1 really is area average here, not bilinear.
+//
+// Layout: rows are geometry cases, columns are stretch types. The same source
+// layer and the same source rectangle are used for all four types of a row, so
+// a difference inside a row can only come from the sampler.
+//
+// The source pattern is built from a grey ramp, a 1px checkerboard, 1px
+// vertical/horizontal lines, a 1px staircase and isolated single pixels. Pure
+// gradients and pure flat colours would not expose a sampler difference.
+//
+// Each destination layer is pre-filled with a known background: the clipping
+// cases draw partly outside the layer, and the uncovered part must be a
+// reproducible colour, not uninitialised memory.
+//
+// Nothing animates and no timer is used, so under the capture hook's virtual
+// clock the frame at a given index is identical across runs and backends.
+// Every layer is kept in `global.layers`: an unreferenced Layer is garbage
+// collected and detaches from its parent, which silently drops cells.
+
+const CELL_W = 152;
+const CELL_H = 120;
+const DEST_W = 128;
+const DEST_H = 96;
+const PAD_X = 12;
+const PAD_Y = 12;
+const COLUMNS = 4;
+const ROWS = 5;
+const WIDTH = COLUMNS * CELL_W;
+const HEIGHT = ROWS * CELL_H;
+
+const SRC_W = 96;
+const SRC_H = 72;
+
+// StretchType values, see the init script in
+// `cpp/core/script/ScriptMgnIntf.cpp` for the global names.
+const TYPES = [stNearest, stFastLinear, stLinear, stCubic];
+
+// [name, dx, dy, dw, dh, sx, sy, sw, sh]
+// The destination rectangle is in destination-layer coordinates. A negative or
+// oversized one is clipped by the layer's ClipRect; `iTVPBaseBitmap::StretchBlt`
+// shrinks the source rectangle by the same proportion.
+const CASES = [
+    ["up-2x",             0,   0, 128, 96, 0, 0, 64, 48],
+    ["down-noninteger",  32,  24,  61, 45, 0, 0, 96, 72],
+    ["odd-to-even",       8,  10,  96, 70, 1, 1, 63, 47],
+    ["clip-left-top",   -20, -14, 128, 96, 0, 0, 96, 72],
+    ["clip-right-bottom", 52, 38, 128, 96, 0, 0, 96, 72]
+];
+
+const BACKDROP = [0xFF101820, 0xFF204060, 0xFF305070, 0xFF406080,
+                  0xFF507090, 0xFF6080A0, 0xFF7090B0, 0xFF80A0C0];
+const CELL_BG = 0xFF183048;
+
+const DARK = 0xFF101018;
+const BRIGHT = 0xFFF0F0F0;
+const LINE_COLORS = [0xFFFF0000, 0xFF00FF00, 0xFF0000FF, 0xFFFFFFFF];
+
+global.layers = [];
+
+global.win = new Window();
+win.caption = "KrKr2 stretch matrix";
+win.setSize(WIDTH, HEIGHT);
+win.visible = true;
+
+global.root = new Layer(win, null);
+root.setSize(WIDTH, HEIGHT);
+root.setImageSize(WIDTH, HEIGHT);
+root.type = ltOpaque;
+root.visible = true;
+layers.add(root);
+
+// Backdrop: vertical stripes, so the clipped destination edges and any
+// sampling difference are visible against a non-flat frame.
+for(var s = 0; s < BACKDROP.count; ++s)
+    root.fillRect((s * WIDTH) / BACKDROP.count, 0, WIDTH / BACKDROP.count,
+                  HEIGHT, BACKDROP[s]);
+
+// Source pattern layer. It is never shown directly; only stretchCopy reads it.
+global.src = new Layer(win, root);
+src.left = 0;
+src.top = 0;
+src.setSize(SRC_W, SRC_H);
+src.setImageSize(SRC_W, SRC_H);
+src.type = ltAlpha;
+src.visible = false;
+layers.add(src);
+
+// Base: 1px-wide horizontal grey ramp, smooth in x.
+for(var gx = 0; gx < SRC_W; ++gx) {
+    var gv = 8 + Math.floor((gx * 239) / (SRC_W - 1));
+    src.fillRect(gx, 0, 1, SRC_H,
+                 0xFF000000 + gv * 0x10000 + gv * 0x100 + gv);
+}
+
+// 1px checkerboard at the Nyquist limit (top left).
+src.fillRect(0, 0, 32, 24, DARK);
+for(var cy = 0; cy < 24; ++cy) {
+    for(var cx = cy % 2; cx < 32; cx += 2)
+        src.fillRect(cx, cy, 1, 1, BRIGHT);
+}
+
+// 1px vertical lines (top middle): a single column of saturated colour every
+// other pixel exposes horizontal sampling positions.
+src.fillRect(32, 0, 32, 24, 0xFF202020);
+for(var vi = 0; vi < 16; ++vi)
+    src.fillRect(32 + vi * 2, 0, 1, 24,
+                 LINE_COLORS[vi % LINE_COLORS.count]);
+
+// 1px horizontal lines (top right), for the vertical axis.
+src.fillRect(64, 0, 32, 24, 0xFF101820);
+for(var hi = 0; hi < 12; ++hi)
+    src.fillRect(64, hi * 2, 32, 1,
+                 LINE_COLORS[(hi + 1) % LINE_COLORS.count]);
+
+// Mid band: 1px staircase plus isolated single pixels. Both are the smallest
+// features a resampler can smear or drop.
+src.fillRect(0, 24, SRC_W, 24, 0xFF081020);
+for(var sy = 24; sy < 48; ++sy)
+    src.fillRect((sy - 24) * 2, sy, 1, 1, BRIGHT);
+const DOTS = [52, 30, 56, 34, 60, 28, 64, 32, 68, 36, 72, 40, 76, 44];
+for(var d = 0; d < DOTS.count; d += 2)
+    src.fillRect(DOTS[d], DOTS[d + 1], 1, 1, 0xFFFF8000);
+
+// Bottom band: 1px-high rows forming a vertical grey ramp, plus a few sharp
+// 1px rows, so vertical up/down scaling has both smooth and edged input.
+for(var ry = 48; ry < SRC_H; ++ry) {
+    var rg = 8 + Math.floor(((ry - 48) * 239) / (SRC_H - 49));
+    src.fillRect(0, ry, SRC_W, 1,
+                 0xFF000000 + rg * 0x10000 + rg * 0x100 + rg);
+}
+for(var ly = 49; ly < SRC_H; ly += 8)
+    src.fillRect(0, ly, SRC_W, 1, 0xFFFFFFFF);
+
+function makeCell(column, row) {
+    var cell = new Layer(win, root);
+    cell.left = column * CELL_W + PAD_X;
+    cell.top = row * CELL_H + PAD_Y;
+    cell.setSize(DEST_W, DEST_H);
+    cell.setImageSize(DEST_W, DEST_H);
+    cell.type = ltAlpha;
+    cell.visible = true;
+    layers.add(cell);
+    // Known background: the clipping cases leave part of it uncovered.
+    cell.fillRect(0, 0, DEST_W, DEST_H, CELL_BG);
+    return cell;
+}
+
+// Row-major over CASES then TYPES so the grid is stable even if a row is added.
+for(var row = 0; row < CASES.count; ++row) {
+    var entry = CASES[row];
+    for(var typeIndex = 0; typeIndex < TYPES.count; ++typeIndex) {
+        var cell = makeCell(typeIndex, row);
+        // dx, dy, dw, dh, src, sx, sy, sw, sh, type
+        cell.stretchCopy(entry[1], entry[2], entry[3], entry[4], src,
+                         entry[5], entry[6], entry[7], entry[8],
+                         TYPES[typeIndex]);
+    }
+}

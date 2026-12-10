@@ -235,6 +235,21 @@ namespace TVPImageOps {
             return static_cast<std::uint8_t>(std::clamp(v, 0, 255));
         }
         int clipped(int v, int n) { return std::clamp(v, 0, n - 1); }
+        // 与 ImageOps.cpp 原来的 satShort() 同一算式（那份副本已随 LinearPlan
+        // 一起搬到 BuildLinearAxis，这里留的是用在 Q11 系数上的版本）。Q11
+        // 量级下 float 的 floor 与减法全部精确，两个实现逐位同值。
+        int satShortOf(float value) {
+            const float lower = std::floor(value);
+            const float diff = value - lower;
+            const int base = static_cast<int>(lower);
+            int v = diff > 0.5f ? base + 1
+                                : (diff < 0.5f ? base : base + (base & 1));
+            if(v > 32767)
+                v = 32767;
+            if(v < -32768)
+                v = -32768;
+            return v;
+        }
         int shortCoord(int v) { return std::clamp(v, -32768, 32767); }
         void checkMode(Interpolation mode) {
             if(mode < Interpolation::Nearest || mode > Interpolation::Cubic)
@@ -261,16 +276,24 @@ namespace TVPImageOps {
             std::vector<std::array<int, 4>> weights;
             FilterAxis(int from, int to, bool isCubic, bool vertical) :
                 offset(to), weights(to) {
+                // Cubic 的系数生成搬到 detail::BuildCubicAxis，成为 GPU 后端
+                // 权重表的同一份实现；Linear 分支只服务于 Area 放大（线性
+                // 路径本身在 ImageOps.cpp 的 LinearPlan 里），保持原样。
+                if(isCubic) {
+                    const AxisFilter filter = detail::BuildCubicAxis(from, to);
+                    for(int i = 0; i < to; ++i) {
+                        offset[i] = filter.taps[i][0].offset + 1;
+                        for(int j = 0; j < 4; ++j)
+                            weights[i][j] = filter.taps[i][j].weight;
+                    }
+                    return;
+                }
                 const double scale = 1. / (double(to) / from);
                 const double inv = double(to) / from;
                 for(int i = 0; i < to; ++i) {
                     float t;
                     int origin;
-                    if(isCubic) {
-                        t = static_cast<float>((i + .5) * scale - .5);
-                        origin = static_cast<int>(std::floor(t));
-                        t -= origin;
-                    } else {
+                    {
                         origin = static_cast<int>(std::floor(i * scale));
                         t = static_cast<float>((i + 1) - (origin + 1) * inv);
                         t = t <= 0 ? 0.f : t - std::floor(t);
@@ -280,9 +303,7 @@ namespace TVPImageOps {
                         }
                     }
                     offset[i] = origin;
-                    const auto w = isCubic
-                        ? cubic(t)
-                        : std::array<float, 4>{ 1.f - t, t, 0, 0 };
+                    const auto w = std::array<float, 4>{ 1.f - t, t, 0, 0 };
                     for(int j = 0; j < 4; ++j)
                         weights[i][j] = rounded(w[j] * 2048.f);
                 }
@@ -911,6 +932,73 @@ namespace TVPImageOps {
             }
         };
     } // namespace
+    namespace detail {
+        // Cubic 一维系数：与原先 FilterAxis 里的算式逐字一致（同一 TU、同一
+        // 浮点选项），因此软件 Resize 的像素输出不变，GPU 后端的权重表也与它
+        // 逐位同值。
+        AxisFilter BuildCubicAxis(int from, int to) {
+            AxisFilter filter;
+            filter.taps.assign(static_cast<std::size_t>(to),
+                               { AxisTap{ 0, 0 }, AxisTap{ 0, 0 },
+                                 AxisTap{ 0, 0 }, AxisTap{ 0, 0 } });
+            const double scale = 1. / (double(to) / from);
+            for(int i = 0; i < to; ++i) {
+                float t = static_cast<float>((i + .5) * scale - .5);
+                const int origin = static_cast<int>(std::floor(t));
+                t -= origin;
+                const auto w = cubic(t);
+                for(int j = 0; j < 4; ++j)
+                    filter.taps[i][j] = { origin + j - 1,
+                                          rounded(w[j] * 2048.f) };
+            }
+            return filter;
+        }
+        // Linear 一维系数：复刻 OpenCV 4.7.0 的 8 位线性系数生成（坐标映射用
+        // double 算后转 float，系数按 cvRound 换成 Q11 定点）。垂直方向不钳制
+        // 行号（fy 可为负，对应行复制的外推），水平方向按 xmin/xmax 钳制。
+        AxisFilter BuildLinearAxis(int from, int to, bool vertical) {
+            AxisFilter filter;
+            filter.taps.assign(static_cast<std::size_t>(to),
+                               { AxisTap{ 0, 0 }, AxisTap{ 0, 0 },
+                                 AxisTap{ 0, 0 }, AxisTap{ 0, 0 } });
+            const double scale = static_cast<double>(from) / to;
+            for(int out = 0; out < to; ++out) {
+                float fraction = static_cast<float>((out + 0.5) * scale - 0.5);
+                int base = static_cast<int>(std::floor(fraction));
+                fraction -= base;
+                if(!vertical) {
+                    if(base < 0)
+                        fraction = 0.f, base = 0;
+                    if(base >= from - 1)
+                        fraction = 0.f, base = from - 1;
+                }
+                const float weights[2] = { 1.f - fraction, fraction };
+                filter.taps[out][0] = { base, satShortOf(weights[0] * 2048.f) };
+                filter.taps[out][1] = { base + 1,
+                                        satShortOf(weights[1] * 2048.f) };
+                // 后两个槽位没有权重（Linear 只用前两个），偏移统一写成钳制后
+                // 的 base：垂直方向的 base 可以是 -1（行复制的外推），消费方
+                // 反正要按源尺寸钳制；这里存一个**已钳制**的合法值，避免"权重
+                // 为 0 但下标越界"的歧义，也保证按 4 槽统一取样的 GPU 端不会
+                // 读到负下标。
+                const int spare = base < 0 ? 0 : base;
+                filter.taps[out][2] = { spare, 0 };
+                filter.taps[out][3] = { spare, 0 };
+            }
+            return filter;
+        }
+    } // namespace detail
+    AxisFilter MakeAxisFilter(int from, int to, Interpolation mode,
+                              bool vertical) {
+        if(from <= 0 || to <= 0)
+            throw std::invalid_argument("ImageOps: invalid axis size");
+        if(mode == Interpolation::Cubic)
+            return detail::BuildCubicAxis(from, to);
+        if(mode == Interpolation::Linear)
+            return detail::BuildLinearAxis(from, to, vertical);
+        throw std::invalid_argument(
+            "ImageOps: axis filter needs Linear or Cubic");
+    }
     void detail::ForRows(int height, std::size_t pixels,
                          const std::function<void(int, int)> &task) {
         int workers = static_cast<int>(

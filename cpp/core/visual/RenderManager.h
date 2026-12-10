@@ -256,6 +256,14 @@ public:
                                                unsigned int flags = 0);
 
     virtual bool IsSoftware() { return false; }
+
+    // 独立的能力查询：本后端能否自己把一笔合成算在 GPU 上（例如文字预乘色
+    // 快路径要的 AlphaBlend_a）。它与 IsSoftware() 刻意分开——
+    // IsSoftware() 回答“像素权威在 CPU 吗”，hardware 后端因为 CPU 镜像是权威
+    // 副本而如实报 true；这个查询只回答“这一笔能不能交给 GPU 合成”，报 true
+    // **不**意味着 getPixel / 存档缩略图 / 插件直写扫描线可以改走 GPU 回读。
+    // 默认等价于 !IsSoftware()，既有后端行为不变。
+    virtual bool IsGpuComposited() { return !IsSoftware(); }
     virtual const char *GetName() = 0;
     virtual krkr::render::TextureStorage GetTextureStorage() const = 0;
     virtual unsigned GetTextureSizeLimit() const { return 0; }

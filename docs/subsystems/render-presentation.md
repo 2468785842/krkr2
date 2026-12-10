@@ -66,16 +66,19 @@ CPU 渲染器不创建 Cocos 纹理；历史的 Cocos 宿主曾通过 `environ/c
 | `0` / `false` / `off` / `no` | 关闭（大小写不敏感，允许首尾空白） |
 | 其他任何非空值（含 `1`/`true`/`on`） | 开启 |
 
-默认值：`KRKR2_GPU_COPY`、`KRKR2_GPU_DEBUG`、`KRKR2_GPU_STATS`、`KRKR2_CAPTURE_OVERLAY`
-默认关闭；`KRKR2_GPU_AUTHORITY` 默认跟随 `KRKR2_GPU_COPY`（GPU 合成为权威时开，显式 `0` 可关）；
-`KRKR2_GPU_PRESENT` 在 macOS + `renderer=hardware` 时默认开启，其余情况默认关闭。
+默认值：`KRKR2_GPU_COPY`、`KRKR2_GPU_TEXT_FAST`、`KRKR2_GPU_DEBUG`、`KRKR2_GPU_STATS`、
+`KRKR2_CAPTURE_OVERLAY` 默认关闭；`KRKR2_GPU_AUTHORITY` 默认跟随 `KRKR2_GPU_COPY`（GPU 合成为权威时开，
+显式 `0` 可关）；`KRKR2_GPU_PRESENT` 在 macOS + `renderer=hardware` 时默认开启，其余情况默认关闭。
+`KRKR2_GPU_TEXT_FAST` 是文字快速路径的对照开关，默认关闭 = 走 `ApplyColorMap` 族慢路径
+（原因与数据见[文字快速路径与能力查询](#文字快速路径与能力查询)）。
 `KRKR2_CAPTURE`、`KRKR2_CAPTURE_REFERENCE`（输出路径）、`KRKR2_CAPTURE_FRAMES`、
 `KRKR2_CAPTURE_SIZE`、`KRKR2_AUTOKEY`、`KRKR2_AUTOCLICK` 是**值型**变量，不做布尔归一化，
 设置了才有对应行为。
 
-合成侧另有一个开关：`KRKR2_GPU_COPY=1` 打开按渲染方法名的接管（`AlphaBlend_d` 例外，始终走 GPU
-实现），未打开时 `hardware` 是"软件合成 + GPU 呈现"，引擎软件帧与软件后端一致。两个开关互相
-独立——关呈现不影响合成接管，反之亦然。
+合成侧另有一个开关：`KRKR2_GPU_COPY=1` 打开 Fill/Copy 与混合算子的按名接管，未打开时
+`hardware` 是"软件合成 + GPU 呈现"，引擎软件帧与软件后端一致。三类绘制**不受**该开关限制：
+`AlphaBlend_d`、Linear/Cubic 权重重采样、`ApplyColorMap` 族文字合成——它们不接管就得把整条绘制
+丢给软件，属后端一致性能力而不是可选加速。两个开关互相独立——关呈现不影响合成接管，反之亦然。
 
 GPU 合成为权威时还有一层纹理生命周期（`KRKR2_GPU_AUTHORITY`，默认跟随合成开关）：
 上传或 GPU 绘制之后，引擎的 CPU 镜像可以释放，只有真正需要 CPU 像素时（脚本
@@ -83,9 +86,9 @@ GPU 合成为权威时还有一层纹理生命周期（`KRKR2_GPU_AUTHORITY`，�
 纹理不参与释放。不做局部同步——同一张纹理只有一个权威副本。关掉该开关会退回"CPU 镜像
 常驻"，用于排查插件兼容问题。
 
-**默认值仍是关闭**：在 macOS 上 GPU 合成的端到端每帧时间仍高于软件合成（窗口 CPU 斜率
-0.884 vs 1.067ms/帧，约 1.21 倍；此前版本的 2.2–2.5 倍主要来自整层回读与上传，已被上传缓冲
-复用、子矩形接管与权威纹理消除大半），没达到"端到端不明显劣于软件"的翻转门限。判定数据、口径与翻转触发条件见
+**默认值仍是关闭**：在 macOS 上 GPU 合成的端到端每帧时间仍高于软件合成（2026-12-11 复测：
+无头 `steps.json` 全程 1.4–2.0 倍、窗口 600 帧不优于软件；此前版本的 2.2–2.5 倍主要来自整层回读
+与上传，已被上传缓冲复用、子矩形接管与权威纹理消除大半），没达到"端到端不明显劣于软件"的翻转门限。判定数据、口径与翻转触发条件见
 [GPU 合成转正判定](../../.agents/notes/proposed/architecture/2026-12-09-gpu-composite-flip-decision.md)。
 关闭语义与其他布尔开关一致（`0`/`false`/`off`/`no` 都能关），见上面的取值表。
 
@@ -131,6 +134,7 @@ spirv-cross 给 MSL 分配的索引，两边改动要一起看。当前对应关
 | `gpu_texture.frag` | `uTexture` = 0 | — |
 | `gpu_blend2.frag` | 表 `uOpacityOnOpacity`=0、`uNegativeMul`=1，`uSrc`=2、`uDst`=3 | `RectParams`=0、`Params`=1 |
 | `gpu_colormap.frag` | 两张表 = 0/1，`uMask`=2、`uDst`=3 | `RectParams`=0、`Params`=1 |
+| `gpu_resize.frag` | 权重表 `uWeights`=0、源 `uSrc`=1 | `ResizeParams`=0、`ResizeExtent`=1 |
 | `gpu_fill.frag` / `gpu_rect.vert` | — | 片元 `Fill`=0 / 顶点 `Transform`=0（顶点在 set 1） |
 
 Windows（Vulkan）上这 59 个 `sdlgpu_tests` 用例已实测通过，Intel UHD 630 与 GTX 1650 两种驱动结果一致。
@@ -178,28 +182,82 @@ CPU 帧上传这种同一设备内的传输：
 
 ## 合成覆盖率与已知缺口
 
-回退不是静默的：`cpp/core/environ/sdl3/SdlGpuRenderManager.cpp` 在"决定回退软件"的路径上按七类记账
-（`scale`/`notHybrid`/`missingOver`/`geometry`/`noColor`/`noOpacity`/`flip`），首次命中打一行
+回退不是静默的：`cpp/core/environ/sdl3/SdlGpuRenderManager.cpp` 在"决定回退软件"的路径上按八类记账
+（`scale`/`areaScale`/`notHybrid`/`missingOver`/`geometry`/`noColor`/`noOpacity`/`flip`），首次命中打一行
 `[gpu] 回退 <方法>：<原因>`，`KRKR2_GPU_STATS=1` 退出时再打
-`[gpu-fallback] summary total=… scale=… geometry=…` 与逐类方法名列。未实现的算子不计入回退
+`[gpu-fallback] summary total=… scale=… areaScale=…` 与逐类方法名列。`areaScale` 单列是为了让
+"Area 的变长权重表还没接管"在汇总里直接可见，不与几何拒绝混算。未实现的算子不计入回退
 （那是"未支持"，由 `tools/trace/scene_matrix.py` 如实标注），避免掩盖真正的阻断点。
 
 `AlphaBlend_d` 与 `ConstAlphaBlend_SD*` 曾经只接受整张绘制（tslm 13 步里合计 1141 次几何类
 回退）。现在两条都改用 `MakeBlendRegion`（viewport＋scissor＋源原点＋矩形尺寸），局部矩形直接
 接管，回退降到 0；剩下的是尺寸不一致但不满足接管条件的 `Copy`（缩放交给软件）。
 
+### 缩放（StretchType）的接管范围
+
+`Layer.stretchCopy` 的 `StretchType` 在软件侧按 `TVPImageOps::Interpolation` 解释
+（`Nearest=0, Area=1, Linear=2, Cubic=3`，见 `cpp/core/visual/RenderManager.cpp` 的 `OperateRect`）：
+
+| 类型 | GPU 行为 |
+|---|---|
+| `stNearest`(0) | 既有路径不变：1:1 复制/翻转接管；源与目标尺寸不等时按 `scale` 回退软件（`KRKR2_GPU_COPY=1` 才进这条派发） |
+| `stFastLinear`(1，Area) | **回退软件**并记 `areaScale`：每个目标像素可能覆盖任意多条源列/行，权重表变长，整数倍缩小还走另一套整数累加 |
+| `stLinear`(2) / `stCubic`(3) | **接管**：先按与软件同源的 Q11 权重表重采样到独立暂存纹理，再把它当 1:1 源交给既有混合算子，与软件"先 Resize 再 DoRender"同序；包含 `dst==src` 自拷贝（不再被"无操作"短路吞掉） |
+
+权重与偏移在 CPU 侧用与 `cpp/core/imageops/ImageOps_native.cpp` 同一份生成代码算成 Q11 定点，
+`shaders/gpu_resize.frag` 只做加权求和（cubic 的浮点前缀与整数尾部分支按行内字节下标逐位复刻）。
+单测以 `TVPImageOps::Resize` 为 oracle，11 组几何逐通道差 0；管理器级用 `TakenOverOnGpu` 与
+`WeightedResampleDrawCount` 正证据，避免"两边都走软件"时像素对比假通过。接管不受
+`KRKR2_GPU_COPY` 限制（与 `AlphaBlend_d`、文字合成同类）；每次缩放绘制多一次权重表上传 submit，
+本轮未做权重表缓存。
+
+### 单源 SD 混合：`AlphaBlend_SD` 已接线但引擎无调用点
+
+软件侧 `AlphaBlend_SD` 是 `tTVPRenderMethod_BltWithOpa_SD`（`cpp/core/visual/RenderManager.cpp`），
+`PartialFill` 调 `FuncWithOpa(dst, dst, src, w, opa)`——**单纹理 Blt，目标行自己当 src1**，与
+`ConstAlphaBlend_SD*` 的双纹理 TransBlt 不是一套 ABI。GPU 侧因此把它接到读目标快照的单源
+dstBlend（`LookupDstBlend` → `SdlGpuRenderManager.cpp` 的 TryGpuCopy dstBlend 分支 →
+`gpu_blend2.frag` case 30）：`d + (s-d)*opa>>8`、alpha 位按掩码丢弃，与软件 `TVPConstAlphaBlend_SD_c`
+同式。算子级单测对 tvpgl oracle 实测逐通道差 0，并有 `[gpu] 接管 AlphaBlend_SD` 日志取证；
+但引擎当前不产生这条调用（转场只用 `ConstAlphaBlend_SD*`），所以只有算子级证据，
+`tools/trace/scene_matrix.json` 仍标 blocked。
+
+### 文字快速路径与能力查询
+
+`iTVPRenderManager::IsGpuComposited()`（`cpp/core/visual/RenderManager.h`）只回答"这一笔能否交给
+GPU 合成"，默认 `!IsSoftware()`，注释写明"报真不代表像素权威搬去 GPU"；`hardware` 覆写为真，
+`IsSoftware()` 仍如实转发软件管理器（见 [IsSoftware() 转发的影响面](../../.agents/notes/proposed/architecture/2026-12-09-issoftware-forwarding.md)）。
+`LayerBitmapImpl.cpp` 的 `fastGPURoute` 改用该查询，并要求 `KRKR2_GPU_TEXT_FAST=1`（默认关）与
+`ogl_accurate_render` 关闭。
+
+默认关闭的原因：快速路径先 `TVPConvertAlphaToAdditiveAlpha`，`AlphaBlend_a` 内部再做一次
+`alpha_to_premulalpha`（`cpp/core/visual/tvpgl.cpp:708-728` → `TVPAddAlphaBlend_a_d/_a`），RGB 被乘两遍
+覆盖率；慢路径 `ApplyColorMap_d` 走 sopa 表，两条路径**都**改写目标 alpha、只是公式不同，实测差异
+全在 RGB。text-clip-alpha 夹具上默认配置两后端 `max_delta=0`，打开开关后为 40 灰阶、2.762% 像素
+超 C1 阈值，因此只作对照、不开默认。另注：`AlphaBlend_a` 与 `PerspectiveAlphaBlend_a` 在引擎里是
+同一方法实例（名字被后者覆盖），快速路径的绘制在管理器中显示为 `PerspectiveAlphaBlend_a`，
+该名字未从 `KRKR2_GPU_COPY` 放开，以免同时改到 layerExPerspective 的默认路径。
+
 矩形尺寸必须显式传给着色器：双采样算子的目标快照纹理是"只增不减"复用的
 （`Device::SnapshotScratch`），绘制矩形可能只是它左上角的一小块。`Blend2Draw` 把矩形尺寸放进
 `Rect2.zw`，`gpu_blend2.frag` 用 `abs(srcExtent)/dstExt` 算源采样步长；目标 UV 仍按快照纹理
 尺寸换算（快照内容位于纹理左上角）。用 `textureSize(uDst)` 代替矩形尺寸会把源采到左上角一小块
-——标题页按钮高光就是这样画错的，逐像素回归用例见
-`.agents/notes/proposed/architecture/2026-12-09-macos-gpu-stability.md` 的 2026-12-10 修正节。
+——标题页按钮高光就是这样画错的，逐像素回归用例与定位过程见
+[macOS SDL_GPU 稳定化过程记录](../../.agents/notes/proposed/architecture/2026-12-09-macos-gpu-stability.log.md)。
 
-已知缺口（不修，但不沉默）：
+其它已知边界（不修，但不沉默）：
 
 - **`SdlGpuFrame` 的尺寸已核对**：`cpp/core/environ/sdl3/SdlHost.cpp` 消费帧时除 `device` 外还比较
   `width/height` 与源纹理，不一致就退回软件帧并记一行日志（`1d0c1c9`）。呈现的 viewport 由图层
   尺寸与 letterbox 算出，`gpu_texture.frag` 不读尺寸字段。
+- **Area 缩放的变长权重表**未接管，见上面 `stFastLinear` 行；`areaScale` 计数让它保持可见。
+- **模板（stencil）与渲染目标切换**未实现：`Begin/EndStencil`、`SetRenderTarget` 转发软件；
+  要接管需先重做 GPU 权威模型与 motionplayer 的方法集。
+- **旋转 / 任意四边形 / 透视**未接管：软件用 double 逐像素映射，GPU 只有 float，逐位对齐不成立；
+  只有退化成轴对齐矩形的四边形走 GPU（`TryRectTriangles`/`TryRectPerspective`）。
+- **字形图集（方案 B）**未启动；`KRKR2_GPU_COPY` 默认值未翻转，判据见
+  [GPU 合成转正判定](../../.agents/notes/proposed/architecture/2026-12-09-gpu-composite-flip-decision.md)。
+- **Windows / Linux / Android** 的 GPU 呈现与合成未在本轮运行验证（macOS arm64 是本轮唯一实测平台）。
 
 变更说明的位置：仓库没有 CHANGELOG 一类文件，本轮（GPU 合成、呈现转正、两开关语义）的变更说明
 就落在本页与 [macOS 桌面宿主](macos-sdl3.md)；不新造独立的变更文件约定。若将来需要按版本发布
