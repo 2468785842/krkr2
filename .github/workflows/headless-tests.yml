@@ -200,7 +200,7 @@ jobs:
       - name: Build and test launch parser and controller
         shell: bash
         run: |
-          cmake --build out/launch --target launch_tests --parallel 4
+          cmake --build out/launch --target launch_tests settings_tests --parallel 4
           ctest --test-dir out/launch -N
           ctest --test-dir out/launch --output-on-failure --no-tests=error
           python -m unittest discover -s tests/python/game-smoke -p "test_*.py" -v
