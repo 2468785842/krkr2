@@ -85,6 +85,11 @@ python tools/game-smoke/core/pixel_diff.py \
     out/game-steps/tslm-sw out/game-steps/tslm-hw --threshold 1
 ```
 
+`--windowed` 让同一条 `steps` 跑在真实窗口里（默认无头）：帧推进仍由命令驱动，用于验证
+呈现路径与窗口内耗时。窗口模式用的是真实时钟，同一 `steps` 的动画相位与无头不同，因此
+`steps.json` 里的黄金哈希（无头录制）不能直接断言——跨后端比较改用两次 `--windowed` 运行的
+检查点哈希/截图互相对拍。`run_steps.py` 的 `--windowed` 只影响宿主，不影响 `steps` 语义。
+
 `--hash-set` 选择检查点用 `steps.json` 里的哪个黄金字段断言：默认 `hash` 记的是软件合成
 路径的字节哈希，GPU 路径用 `hash_gpu`（通常为 `null`，只记录不断言）。原因是字节哈希只在
 同一合成路径内可比——GPU 的管线舍入与软件定点混合差 1~2 个灰阶，拿软件哈希断言 GPU 会把

@@ -177,11 +177,13 @@ def savedata_decision(root, allow_savedata, purge_savedata, is_private):
     return savedata, f"refused: {savedata_problem(root, files)}", 2
 
 
-def run_steps(engine, root, steps, output_dir, hash_set="hash"):
+def run_steps(engine, root, steps, output_dir, hash_set="hash",
+              windowed=False):
     results, failures = [], []
     output_dir.mkdir(parents=True, exist_ok=True)
     with HeadlessClient(engine, root, seed=steps.get("seed", 0),
                         engine_args=tuple(steps.get("engine_args") or ()),
+                        windowed=windowed,
                         stderr_path=str(output_dir / "engine.err.log")) as client:
         for index, step in enumerate(steps["steps"], 1):
             action = step["action"]
@@ -287,6 +289,9 @@ def main():
     parser.add_argument("--hash-set", default="hash",
                         help="检查点用 steps.json 里哪个字段做黄金哈希（默认 hash；"
                              "GPU 路径可用 hash_gpu 之类的只记录字段）")
+    parser.add_argument("--windowed", action="store_true",
+                        help="建真实窗口运行（默认无头）。帧推进仍由命令驱动，"
+                             "适合验证呈现路径与窗口内的速度")
     parser.add_argument("--engine-arg", action="append", default=[],
                         metavar="ARG",
                         help="附加给引擎的参数（可重复），例如 "
@@ -322,6 +327,7 @@ def main():
 
     output_dir = Path(args.output_dir) if args.output_dir else Path("out/game-steps") / args.game
     results, failures = run_steps(args.engine, root, steps, output_dir,
+                                  windowed=args.windowed,
                                   hash_set=args.hash_set)
     report = {"game": args.game, "game_root": str(root), "archives": archives,
               "hash_set": args.hash_set, "savedata": savedata,

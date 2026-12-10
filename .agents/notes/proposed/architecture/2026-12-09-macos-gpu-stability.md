@@ -199,6 +199,26 @@ Windows/Linux/Android 验证；D 阶段（权威纹理）与缩放/翻转已在 
 - 结论不变：**默认值不翻转**。翻转的前提是窗口内连续渲染场景的端到端帧时间不高于软件，
   见 [GPU 合成转正判定](2026-12-09-gpu-composite-flip-decision.md)。
 
+### 带窗口复测（同一份 steps.json，真实窗口，`--windowed`）
+
+| 构建 | 配置 | 全程耗时 | 600 帧连续推进 |
+|---|---|---|---|
+| Release | `renderer=software` | 6.07 s | 0.70 ms/帧 |
+| Release | `renderer=hardware`，`GPU_COPY` 关 | 6.12 s | 0.73 ms/帧 |
+| Release | `renderer=hardware`，`GPU_COPY=1` | 6.05 s | 0.68 ms/帧 |
+| Debug | `renderer=software` | 10.57 s | 1.00 ms/帧 |
+| Debug | `renderer=hardware`，`GPU_COPY` 关 | 12.94 s | 1.27 ms/帧 |
+| Debug | `renderer=hardware`，`GPU_COPY=1` | 12.44 s | 0.77 ms/帧 |
+
+带窗口后 Release 三种配置的每帧耗时几乎相同（0.68–0.73ms），呈现与 RPC 命令开销盖过了
+合成差异；全程耗时（6.0–6.1s）主要由控制面决定（`wait_layer` 每帧一次 `state` 快照 +
+两次截帧），三配置差异在 1% 内。Debug 下 `GPU_COPY=1` 仍优于 `GPU_COPY=0`（0.77 vs
+1.27ms/帧），与无头结论一致。
+
+窗口模式下三个配置的检查点哈希完全相同（`55a6d573e4ea`），但与无头录制的黄金哈希
+（`600f7ffe…`）不同——窗口宿主用真实时钟，同一 `steps` 的动画相位与无头不同。因此窗口
+对拍只比"两次窗口运行之间"的结果，黄金哈希仍以无头为准。
+
 ## 完成条件
 
 C1~C6 全绿；单进程随机顺序与 `ctest` 都通过；两后端无头对拍与窗口呈现对拍各有一条固定命令；
