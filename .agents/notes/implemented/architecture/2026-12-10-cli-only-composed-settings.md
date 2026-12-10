@@ -1,6 +1,6 @@
 # CLI-only 组合式 Settings 与 argparse 解析
 
-Status: implemented
+Status: implemented; merged with feat-msg-i18n
 
 ## 问题与实现
 
@@ -29,6 +29,8 @@ argparse 解析后构造一个由多个类型化设置类组合而成的唯一 `
   `visual/ogl/RenderManager_ogl.cpp`。
 - Android 设置页改为读取 JNI schema、保存到启动器私有 SharedPreferences，启动时
   拼成一级 CLI 参数；不再调用引擎 JSON 读写。
+- 合并 `feat-msg-i18n` 的嵌入消息表；保留 `--language` 作为 `--user-language` 的
+  校验别名，宿主用 `Settings.locale.userLanguage` 初始化 `tvp::i18n::SetLanguage`。
 - 文档、CLI smoke、Python 工具、CTest scope 与历史 launch 提案同步更新。
 
 ## 验证证据
@@ -36,7 +38,7 @@ argparse 解析后构造一个由多个类型化设置类组合而成的唯一 `
 - `launch` scope：14/14 通过。
 - `config` scope：17/17 通过。
 - `platform` scope：56/56 通过。
-- 完整应用 + full tests（macOS arm64 Debug，app ON，scope full）：287/287 通过。
+- 完整应用 + full tests（macOS arm64 Debug，app ON，scope full）：297/297 通过。
 - `python3 tools/game-smoke/core/cli_smoke.py <krkr2>`：16 项通过。
 - `/opt/homebrew/bin/python3.13 -m unittest discover -s tests/python/game-smoke -p 'test_*.py'`：
   214 项通过。
@@ -48,3 +50,4 @@ argparse 解析后构造一个由多个类型化设置类组合而成的唯一 `
 未在本机验证 Windows/Linux/Android 编译与 Android 设置页真机交互；Android JNI schema、
 Java SharedPreferences 拼参和 argparse vcpkg 端口需要在对应平台 CI 复核。
 历史 `.agents` 报告与旧提案中的 `--set`/JSON 配置记录保留为历史证据，不代表当前实现。
+`feat-msg-i18n` 已合并后删除。

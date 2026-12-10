@@ -28,6 +28,7 @@
 #include "InputModifiers.h"
 #include "InputCancellation.h"
 #include "InputState.h"
+#include "MsgI18n.h"
 #include "MsgIntf.h"
 #include "PointerCoordinates.h"
 #include "RenderManager.h"
@@ -3010,6 +3011,13 @@ namespace krkr::sdl {
                     TVPRedirectLogsToStderr();
                 TVPInitNativeDialogBackend();
                 TVPInitNativeClipboardBackend();
+                {
+                    const auto configuredLanguage =
+                        settings::RequireSettings()->locale.userLanguage;
+                    tvp::i18n::SetLanguage(configuredLanguage.empty()
+                                               ? TVPGetCurrentLanguage()
+                                               : configuredLanguage);
+                }
                 LocaleConfigManager::GetInstance()->Initialize(
                     TVPGetCurrentLanguage());
 #ifdef __ANDROID__

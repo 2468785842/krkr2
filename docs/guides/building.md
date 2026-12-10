@@ -192,7 +192,7 @@ GitHub Packages 的 `nuget.pkg.github.com` 源）复用已编译依赖；仓库�
 每次记录提交、操作系统/CPU、编译器、构建类型、并发数、vcpkg 基线、缓存是否命中、耗时及产物大小。
 同机相同配置比较；不要把缓存命中与换库收益混为一谈，不为测冷构建清除用户全局缓存。
 
-TJS 的 Bison、日期词表以及消息头统一在构建期生成；日期词表显式依赖脚本与 dp_word_table.txt，消息头依赖脚本与 messages.json。配置不再重写这些输出。
+TJS 的 Bison、日期词表以及消息头统一在构建期生成；日期词表显式依赖脚本与 dp_word_table.txt，消息头依赖脚本、catalog.json 与 locales。配置不再重写这些输出。
 
 ## 性能剖析（Tracy 可选构建）
 

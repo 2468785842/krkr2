@@ -28,7 +28,6 @@
 #include "tjsDictionary.h"
 #include "ScriptMgnIntf.h"
 #include "RenderManager.h"
-#include "locale/LocaleConfigManager.h"
 #include <mutex>
 #include <thread>
 #include <condition_variable>
@@ -1606,9 +1605,7 @@ tTVPGraphicHandlerType *TVPFindGraphicLoadHandler(ttstr &_name, ttstr *maskname,
         }
         if(i.IsNull()) {
             // not found
-            ttstr fmt = LocaleConfigManager::GetInstance()->GetText(
-                "err_cannot_suggest_graph_ext");
-            TVPThrowExceptionMessage(fmt.c_str(), name);
+            TVPThrowExceptionMessage(TVPCannotSuggestGraphicExtension, name);
         }
 
         handler = &i.GetValue();

@@ -137,9 +137,7 @@ bool TVPGetXP3ArchiveOffset(tTJSBinaryStream *st, const ttstr name,
         offset = 0;
     } else {
         if(raise) {
-            ttstr msg(TVPGetMessageByLocale("err_not_xp3_archive"));
-            TVPThrowExceptionMessage(msg.c_str(), name);
-            // TVPThrowExceptionMessage(TVPCannotFindXP3Mark, name);
+            TVPThrowExceptionMessage(TVPCannotFindXP3Mark, name);
         }
         return false;
     }

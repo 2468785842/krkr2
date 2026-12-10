@@ -57,7 +57,7 @@ krkr2_add_catch2_tests(locale_format_tests
 
 | scope | 测试目录 | 用例数 |
 |---|---|---|
-| `full`（默认） | 全部目录 + `archive/libarchive`（仅应用构建） | 287 |
+| `full`（默认） | 全部目录 + `archive/libarchive`（仅应用构建） | 297 |
 | `platform` | `core/event`、`core/input`、`core/visual`（应用构建另加 `core/environ/launch`） | 56 |
 | `config` | `core/environ/host`、`core/environ/locale`、`core/environ/resources` | 17 |
 | `launch` | `core/environ/launch`、`core/environ/settings` | 14 |

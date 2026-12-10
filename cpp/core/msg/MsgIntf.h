@@ -13,6 +13,7 @@
 #include "TVPError.h"
 #include "TVPMessages.h"
 #include "TVPVersion.h"
+#include "MsgI18n.h"
 
 #define TVPThrowInternalError                                                  \
     TVPThrowExceptionMessage(TVPInternalError, __FILE__, __LINE__)

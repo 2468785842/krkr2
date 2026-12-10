@@ -13,6 +13,7 @@ krkr2 /games/example/data.xp3
 krkr2 --game /games/example -- -debug=yes -contfreq=60
 krkr2 --game /games/example --renderer=software --software-texture=lz4
 krkr2 --game /games/example --script-backend=ciallang
+krkr2 --game /games/example --language zh_cn
 krkr2 --game /games/example --headless --frames 600
 krkr2 --game /games/example --headless --frames 600 --seed 7
 krkr2 --game /games/example --virtual-clock --frames 600
@@ -30,6 +31,10 @@ patch 搜索顺序和存档路径继续由引擎处理，不解包合并游戏�
 `--script-backend=NAME` 选择本次进程使用的脚本后端：`tjs2`（默认）或 `ciallang`。
 名称无效时返回 2；构建中未包含 Ciallang 时启动报错而不是静默回退。
 等价的引擎参数写法为 `-- -scriptbackend=ciallang`。
+
+`--language CODE` 是 `--user-language` 的别名，接受 `zh_cn`、`zh-CN`、`en_us` 等写法，
+并校验字符集和长度；两者同时出现时 `--language` 优先。未指定时回退
+`TVPGetCurrentLanguage()`；没有匹配的语言表时回退 `en_us`。
 
 `--headless`、`--frames N`、`--seed N`、`--virtual-clock`、`--rpc=stdio` 互不隐含：
 
@@ -51,8 +56,8 @@ patch 搜索顺序和存档路径继续由引擎处理，不解包合并游戏�
 `--list-settings` 输出 `id`、一级参数、值域和默认值，格式为制表符分隔的四列：
 
 ```text
-renderer--renderersoftware|hardwaresoftware
-default_font--default-fontfont path or empty
+renderer	--renderer	software|hardware	software
+default_font	--default-font	font path or empty	<empty>
 ```
 
 支持的一级设置参数：
@@ -69,6 +74,7 @@ default_font--default-fontfont path or empty
 
 Android 额外提供 `--show-fps`、`--fps-limit`、`--keep-screen-alive`、
 `--virtual-mouse`、`--vcursor-scale`；桌面端不注册这些参数。
+`--language` 是 `--user-language` 的兼容别名，不出现在 `--list-settings` 的 schema 中。
 
 同一设置参数重复出现时，最后一个值生效。设置只在当前进程生效，不写回任何文件。
 旧 `GlobalPreference.json` / `Kirikiroid2Preference.json` 不再读取、迁移或生成。

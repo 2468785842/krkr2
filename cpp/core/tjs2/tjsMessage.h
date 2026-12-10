@@ -43,23 +43,23 @@ namespace TJS {
         const tjs_char *Name;
         const tjs_char *DefaultMessage;
         tjs_char *AssignedMessage;
+        bool Registered;
 
     public:
         tTJSMessageHolder(const tjs_char *name, const tjs_char *defmsg,
                           bool regist = true) {
             /* "name" and "defmsg" must point static area */
             AssignedMessage = nullptr;
-            Name = nullptr;
+            Name = name;
             DefaultMessage = defmsg;
+            Registered = regist;
             TJSAddRefMessageMapper();
-            if(regist) {
-                Name = name;
+            if(Registered && Name)
                 TJSRegisterMessageMap(Name, this);
-            }
         }
 
         ~tTJSMessageHolder() {
-            if(Name)
+            if(Registered && Name)
                 TJSUnregisterMessageMap(Name);
             if(AssignedMessage)
                 delete[] AssignedMessage, AssignedMessage = nullptr;
@@ -69,11 +69,24 @@ namespace TJS {
         void AssignMessage(const tjs_char *msg) {
             if(AssignedMessage)
                 delete[] AssignedMessage, AssignedMessage = nullptr;
+            if(!msg)
+                return;
             AssignedMessage = new tjs_char[TJS_strlen(msg) + 1];
             TJS_strcpy(AssignedMessage, msg);
         }
 
-        operator const tjs_char *() {
+        [[nodiscard]] const tjs_char *GetName() const { return Name; }
+        [[nodiscard]] const tjs_char *GetDefaultMessage() const {
+            return DefaultMessage;
+        }
+        [[nodiscard]] const tjs_char *GetAssignedMessage() const {
+            return AssignedMessage;
+        }
+        [[nodiscard]] bool HasAssignedMessage() const {
+            return AssignedMessage != nullptr;
+        }
+
+        operator const tjs_char *() const {
             return AssignedMessage ? AssignedMessage : DefaultMessage;
         }
         /* this function may called after destruction */

@@ -36,6 +36,7 @@ set(KRKR2_TEST_DIRS_full
     core/imageops
     core/input
     core/log
+    core/msg
     core/movie
     core/tjs2
     core/visual

@@ -179,3 +179,13 @@ TEST_CASE("help and schema are generated from the same parser", "[launch]") {
     REQUIRE(schema.find("--show-fps") == std::string::npos);
 #endif
 }
+
+TEST_CASE("desktop language alias wins over user language", "[launch][i18n]") {
+    const auto parsed = Parse(
+        { "--game", "demo", "--language", "zh-CN", "--user-language=en_us" });
+    REQUIRE(parsed.locale.userLanguage == "zh-CN");
+    REQUIRE(Parse({ "--language=ja_jp" }).locale.userLanguage == "ja_jp");
+    REQUIRE_THROWS_AS(Parse({ "--language" }), std::invalid_argument);
+    REQUIRE_THROWS_AS(Parse({ "--language=" }), std::invalid_argument);
+    REQUIRE_THROWS_AS(Parse({ "--language=zh cn" }), std::invalid_argument);
+}

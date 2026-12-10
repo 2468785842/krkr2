@@ -1037,11 +1037,11 @@ static tjs_uint TVPRebuildAutoPathTable() {
 
     tjs_uint64 endtick = TVPGetTickCount();
 
-    TVPAddLog(ttstr(TJS_W("(info) Total ")) + ttstr((tjs_int)totalcount) +
-              TJS_W(" file(s) found, ") +
-              ttstr((tjs_int)TVPAutoPathTable.GetCount()) +
-              TJS_W(" file(s) activated.") + TJS_W(" (") +
-              ttstr((tjs_int)(endtick - tick)) + TJS_W("ms)"));
+    TVPAddLog(
+        TVPFormatMessageByKey("log.storage.total_file_found_and_activated",
+                              static_cast<tjs_int>(totalcount),
+                              static_cast<tjs_int>(TVPAutoPathTable.GetCount()),
+                              static_cast<tjs_int>(endtick - tick)));
 
     AutoPathTableInit = true;
 

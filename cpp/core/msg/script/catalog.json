@@ -1,0 +1,1381 @@
+{
+  "version": 2,
+  "messages": [
+    {
+      "symbol": "TVPAbortedLimitByte",
+      "key": "err.core.aborted_limit_byte"
+    },
+    {
+      "symbol": "TVPAbortedTimeOut",
+      "key": "log.core.aborted_time_out"
+    },
+    {
+      "symbol": "TVPAllScreenModeError",
+      "key": "err.render.no_screen_mode"
+    },
+    {
+      "symbol": "TVPBasicDrawDeviceDoesNotSupporteLayerManagerMoreThanOne",
+      "key": "log.graphics.basic_draw_device_does_not_supporte_layer_manager_more_than_one"
+    },
+    {
+      "symbol": "TVPBasicDrawDeviceFailedToCreateDirect3DDevice",
+      "key": "err.graphics.basic_draw_device_failed_to_create_direct3_d_device"
+    },
+    {
+      "symbol": "TVPBasicDrawDeviceFailedToCreateDirect3DDeviceUnknownReason",
+      "key": "err.graphics.basic_draw_device_failed_to_create_direct3_d_device_unknown_reason"
+    },
+    {
+      "symbol": "TVPBasicDrawDeviceFailedToCreateDirect3DDevices",
+      "key": "err.graphics.basic_draw_device_failed_to_create_direct3_d_devices"
+    },
+    {
+      "symbol": "TVPBasicDrawDeviceFailedToCreateDirect3DDevicesUnknownReason",
+      "key": "err.graphics.basic_draw_device_failed_to_create_direct3_d_devices_unknown_reason"
+    },
+    {
+      "symbol": "TVPBasicDrawDeviceInfDirect3DDevicePresentFailed",
+      "key": "err.graphics.basic_draw_device_inf_direct3_d_device_present_failed"
+    },
+    {
+      "symbol": "TVPBasicDrawDeviceInfPolygonDrawingFailed",
+      "key": "err.graphics.basic_draw_device_inf_polygon_drawing_failed"
+    },
+    {
+      "symbol": "TVPBasicDrawDeviceTextureHasAlreadyBeenLocked",
+      "key": "log.graphics.basic_draw_device_texture_has_already_been_locked"
+    },
+    {
+      "symbol": "TVPBitFieldsNotSupported",
+      "key": "err.core.bit_fields_not_supported"
+    },
+    {
+      "symbol": "TVPBoxBlurAreaMustBeSmallerThan16Million",
+      "key": "err.core.box_blur_area_must_be_smaller_than16_million"
+    },
+    {
+      "symbol": "TVPBoxBlurAreaMustContainCenterPixel",
+      "key": "log.graphics.box_blur_area_must_contain_center_pixel"
+    },
+    {
+      "symbol": "TVPCDDADriveNotFound",
+      "key": "err.audio.cdda_drive_not_found"
+    },
+    {
+      "symbol": "TVPCannnotLinkPluginWhilePluginLinking",
+      "key": "err.plugin.link_while_linking"
+    },
+    {
+      "symbol": "TVPCannnotLocateUIDLLForFolderSelection",
+      "key": "err.storage.ui_dll_missing"
+    },
+    {
+      "symbol": "TVPCannotAcceptModeAuto",
+      "key": "err.core.accept_mode_auto"
+    },
+    {
+      "symbol": "TVPCannotAllocateBitmapBits",
+      "key": "err.graphics.allocate_bitmap_bits"
+    },
+    {
+      "symbol": "TVPCannotAllocateD3DOffScreenSurface",
+      "key": "err.graphics.allocate_d3_d_off_screen_surface"
+    },
+    {
+      "symbol": "TVPCannotChangeFocusInProcessingFocus",
+      "key": "err.core.change_focus_in_processing_focus"
+    },
+    {
+      "symbol": "TVPCannotConnectMultipleWaveSoundBufferAtOnce",
+      "key": "err.audio.connect_multiple_wave_sound_buffer_at_once"
+    },
+    {
+      "symbol": "TVPCannotConvertLayerTypeUsingGivenDirection",
+      "key": "err.graphics.convert_layer_type_using_given_direction"
+    },
+    {
+      "symbol": "TVPCannotCreateDSSecondaryBuffer",
+      "key": "err.core.create_ds_secondary_buffer"
+    },
+    {
+      "symbol": "TVPCannotCreateEmptyLayerImage",
+      "key": "err.graphics.create_empty_layer_image"
+    },
+    {
+      "symbol": "TVPCannotCreateInstance",
+      "key": "err.plugin.create_instance_failed"
+    },
+    {
+      "symbol": "TVPCannotFindDisplayMode",
+      "key": "err.render.display_mode_not_found"
+    },
+    {
+      "symbol": "TVPCannotFindStorage",
+      "key": "err.storage.not_found"
+    },
+    {
+      "symbol": "TVPCannotFindTransHander",
+      "key": "err.transition.find_trans_hander"
+    },
+    {
+      "symbol": "TVPCannotFindXP3Mark",
+      "key": "err.archive.xp3_invalid"
+    },
+    {
+      "symbol": "TVPCannotGetLocalName",
+      "key": "err.storage.local_name_failed"
+    },
+    {
+      "symbol": "TVPCannotInitDirect3D",
+      "key": "err.core.init_direct3_d"
+    },
+    {
+      "symbol": "TVPCannotInitDirectSound",
+      "key": "err.audio.init_direct_sound"
+    },
+    {
+      "symbol": "TVPCannotLoadCursor",
+      "key": "err.input.load_cursor"
+    },
+    {
+      "symbol": "TVPCannotLoadD3DDLL",
+      "key": "err.core.load_d3_ddll"
+    },
+    {
+      "symbol": "TVPCannotLoadKrMovieDLL",
+      "key": "err.movie.load_kr_movie_dll"
+    },
+    {
+      "symbol": "TVPCannotLoadPlugin",
+      "key": "err.plugin.load_failed"
+    },
+    {
+      "symbol": "TVPCannotLoadRuleGraphic",
+      "key": "err.graphics.load_rule_graphic"
+    },
+    {
+      "symbol": "TVPCannotMoveNextToSelfOrNotSiblings",
+      "key": "err.core.move_next_to_self_or_not_siblings"
+    },
+    {
+      "symbol": "TVPCannotMovePrimary",
+      "key": "err.core.move_primary"
+    },
+    {
+      "symbol": "TVPCannotMovePrimaryOrSiblingless",
+      "key": "err.core.move_primary_or_siblingless"
+    },
+    {
+      "symbol": "TVPCannotMoveToUnderOtherPrimaryLayer",
+      "key": "err.graphics.move_to_under_other_primary_layer"
+    },
+    {
+      "symbol": "TVPCannotOpenFontFile",
+      "key": "err.font.open_failed"
+    },
+    {
+      "symbol": "TVPCannotOpenStorage",
+      "key": "err.storage.open_failed"
+    },
+    {
+      "symbol": "TVPCannotOpenStorageForWrite",
+      "key": "err.storage.open_for_write_failed"
+    },
+    {
+      "symbol": "TVPCannotReleasePlugin",
+      "key": "err.plugin.release_plugin"
+    },
+    {
+      "symbol": "TVPCannotRetriveInterfaceFromDrawDevice",
+      "key": "err.graphics.retrive_interface_from_draw_device"
+    },
+    {
+      "symbol": "TVPCannotSetModeToDisabledOrModal",
+      "key": "err.core.set_mode_to_disabled_or_modal"
+    },
+    {
+      "symbol": "TVPCannotSetParentSelf",
+      "key": "err.core.set_parent_self"
+    },
+    {
+      "symbol": "TVPCannotSetPrimaryInvisible",
+      "key": "err.core.set_primary_invisible"
+    },
+    {
+      "symbol": "TVPCannotShowModalAreadyShowed",
+      "key": "err.core.show_modal_aready_showed"
+    },
+    {
+      "symbol": "TVPCannotShowModalSingleWindow",
+      "key": "err.graphics.show_modal_single_window"
+    },
+    {
+      "symbol": "TVPCannotSuggestGraphicExtension",
+      "key": "err.graphics.extension_unknown"
+    },
+    {
+      "symbol": "TVPCannotSwitchToFullScreen",
+      "key": "err.render.fullscreen_failed"
+    },
+    {
+      "symbol": "TVPCannotUnbindXP3EXE",
+      "key": "err.archive.xp3_unbind_failed"
+    },
+    {
+      "symbol": "TVPCannotWriteToArchive",
+      "key": "err.archive.write_failed"
+    },
+    {
+      "symbol": "TVPChangeDisplaySettingsFailedDispChangeBadFlags",
+      "key": "err.graphics.change_display_settings_failed_disp_change_bad_flags"
+    },
+    {
+      "symbol": "TVPChangeDisplaySettingsFailedDispChangeBadMode",
+      "key": "err.graphics.change_display_settings_failed_disp_change_bad_mode"
+    },
+    {
+      "symbol": "TVPChangeDisplaySettingsFailedDispChangeBadParam",
+      "key": "err.graphics.change_display_settings_failed_disp_change_bad_param"
+    },
+    {
+      "symbol": "TVPChangeDisplaySettingsFailedDispChangeFailed",
+      "key": "err.graphics.change_display_settings_failed_disp_change_failed"
+    },
+    {
+      "symbol": "TVPChangeDisplaySettingsFailedDispChangeNotUpdated",
+      "key": "err.graphics.change_display_settings_failed_disp_change_not_updated"
+    },
+    {
+      "symbol": "TVPChangeDisplaySettingsFailedDispChangeRestart",
+      "key": "err.graphics.change_display_settings_failed_disp_change_restart"
+    },
+    {
+      "symbol": "TVPChangeDisplaySettingsFailedUnknownReason",
+      "key": "err.graphics.change_display_settings_failed_unknown_reason"
+    },
+    {
+      "symbol": "TVPCommandLineParamIgnoredAndDefaultUsed",
+      "key": "log.system.command_line_default_used"
+    },
+    {
+      "symbol": "TVPCompressedBmpNotSupported",
+      "key": "err.graphics.compressed_bmp_not_supported"
+    },
+    {
+      "symbol": "TVPCompressionFailed",
+      "key": "err.archive.compression_failed"
+    },
+    {
+      "symbol": "TVPConfigFailOriginalFileCannotBeRewritten",
+      "key": "err.storage.config_fail_original_file_cannot_be_rewritten"
+    },
+    {
+      "symbol": "TVPConfigFailTempExeNotErased",
+      "key": "err.system.config_fail_temp_exe_not_erased"
+    },
+    {
+      "symbol": "TVPConsoleResult",
+      "key": "log.core.console_result"
+    },
+    {
+      "symbol": "TVPCouldNotCreateAnyDrawDevice",
+      "key": "err.graphics.no_draw_device"
+    },
+    {
+      "symbol": "TVPCpuCheckFailure",
+      "key": "err.system.cpu_check_failure"
+    },
+    {
+      "symbol": "TVPCpuCheckFailureCpuFamilyOrLesserIsNotSupported",
+      "key": "err.system.cpu_check_failure_cpu_family_or_lesser_is_not_supported"
+    },
+    {
+      "symbol": "TVPCpuCheckFailureNotSupportedCpu",
+      "key": "err.system.cpu_check_failure_not_supported_cpu"
+    },
+    {
+      "symbol": "TVPCpuCheckFailureNotSupprtedCpu",
+      "key": "err.system.cpu_check_failure_not_supprted_cpu"
+    },
+    {
+      "symbol": "TVPCurrentTransitionMustBeStopping",
+      "key": "err.transition.current_transition_must_be_stopping"
+    },
+    {
+      "symbol": "TVPCurrentlyAsyncLoadBitmap",
+      "key": "log.graphics.currently_async_load_bitmap"
+    },
+    {
+      "symbol": "TVPD3dErrCannotProtectContent",
+      "key": "err.graphics.d3d_err_cannot_protect_content"
+    },
+    {
+      "symbol": "TVPD3dErrConflictioningRenderState",
+      "key": "err.graphics.d3d_err_conflictioning_render_state"
+    },
+    {
+      "symbol": "TVPD3dErrConflictioningTextureFilter",
+      "key": "err.graphics.d3d_err_conflictioning_texture_filter"
+    },
+    {
+      "symbol": "TVPD3dErrConflictioningTexturePalette",
+      "key": "err.graphics.d3d_err_conflictioning_texture_palette"
+    },
+    {
+      "symbol": "TVPD3dErrDeviceHung",
+      "key": "log.graphics.d3d_err_device_hung"
+    },
+    {
+      "symbol": "TVPD3dErrDeviceLost",
+      "key": "err.graphics.d3d_err_device_lost"
+    },
+    {
+      "symbol": "TVPD3dErrDeviceNotReset",
+      "key": "log.graphics.d3d_err_device_not_reset"
+    },
+    {
+      "symbol": "TVPD3dErrDeviceRemoved",
+      "key": "log.graphics.d3d_err_device_removed"
+    },
+    {
+      "symbol": "TVPD3dErrDriverIinternalError",
+      "key": "err.graphics.d3d_err_driver_iinternal_error"
+    },
+    {
+      "symbol": "TVPD3dErrDriverInvalidCall",
+      "key": "err.graphics.d3d_err_driver_invalid_call"
+    },
+    {
+      "symbol": "TVPD3dErrFail",
+      "key": "err.graphics.d3d_err_fail"
+    },
+    {
+      "symbol": "TVPD3dErrInvalidArg",
+      "key": "err.graphics.d3d_err_invalid_arg"
+    },
+    {
+      "symbol": "TVPD3dErrInvalidCall",
+      "key": "err.graphics.d3d_err_invalid_call"
+    },
+    {
+      "symbol": "TVPD3dErrInvalidDevice",
+      "key": "err.graphics.d3d_err_invalid_device"
+    },
+    {
+      "symbol": "TVPD3dErrMoreData",
+      "key": "log.graphics.d3d_err_more_data"
+    },
+    {
+      "symbol": "TVPD3dErrNotAvailable",
+      "key": "log.graphics.d3d_err_not_available"
+    },
+    {
+      "symbol": "TVPD3dErrNotFound",
+      "key": "err.graphics.d3d_err_not_found"
+    },
+    {
+      "symbol": "TVPD3dErrOutOfMemory",
+      "key": "log.graphics.d3d_err_out_of_memory"
+    },
+    {
+      "symbol": "TVPD3dErrOutOfVideoMemory",
+      "key": "log.graphics.d3d_err_out_of_video_memory"
+    },
+    {
+      "symbol": "TVPD3dErrPresentStatisticsDisJoint",
+      "key": "log.graphics.d3d_err_present_statistics_dis_joint"
+    },
+    {
+      "symbol": "TVPD3dErrTooManyOperations",
+      "key": "log.graphics.d3d_err_too_many_operations"
+    },
+    {
+      "symbol": "TVPD3dErrUnsuportedAalphtOperation",
+      "key": "log.graphics.d3d_err_unsuported_aalpht_operation"
+    },
+    {
+      "symbol": "TVPD3dErrUnsuportedAlphaArg",
+      "key": "log.graphics.d3d_err_unsuported_alpha_arg"
+    },
+    {
+      "symbol": "TVPD3dErrUnsuportedColorArg",
+      "key": "log.graphics.d3d_err_unsuported_color_arg"
+    },
+    {
+      "symbol": "TVPD3dErrUnsuportedColorOperation",
+      "key": "log.graphics.d3d_err_unsuported_color_operation"
+    },
+    {
+      "symbol": "TVPD3dErrUnsuportedFactorValue",
+      "key": "log.graphics.d3d_err_unsuported_factor_value"
+    },
+    {
+      "symbol": "TVPD3dErrUnsupportedCrypto",
+      "key": "err.graphics.d3d_err_unsupported_crypto"
+    },
+    {
+      "symbol": "TVPD3dErrUnsupportedOverlay",
+      "key": "err.graphics.d3d_err_unsupported_overlay"
+    },
+    {
+      "symbol": "TVPD3dErrUnsupportedOverlayFormat",
+      "key": "err.graphics.d3d_err_unsupported_overlay_format"
+    },
+    {
+      "symbol": "TVPD3dErrUnsupportedTextureFilter",
+      "key": "err.graphics.d3d_err_unsupported_texture_filter"
+    },
+    {
+      "symbol": "TVPD3dErrWasStillDrawing",
+      "key": "log.graphics.d3d_err_was_still_drawing"
+    },
+    {
+      "symbol": "TVPD3dErrWrongTextureFormat",
+      "key": "err.graphics.d3d_err_wrong_texture_format"
+    },
+    {
+      "symbol": "TVPD3dOkNoAutoGen",
+      "key": "log.graphics.d3d_no_autogen_mipmaps"
+    },
+    {
+      "symbol": "TVPD3dUnknownError",
+      "key": "err.graphics.d3d_unknown_error"
+    },
+    {
+      "symbol": "TVPDataFlagMustBeZero",
+      "key": "err.core.data_flag_must_be_zero"
+    },
+    {
+      "symbol": "TVPDefaultFontName",
+      "key": "log.graphics.default_font_name"
+    },
+    {
+      "symbol": "TVPDownloadPageURL",
+      "key": "ui.about.download_page"
+    },
+    {
+      "symbol": "TVPERILoadError",
+      "key": "err.archive.eri_load_failed"
+    },
+    {
+      "symbol": "TVPEnableDigitizer",
+      "key": "log.core.enable_digitizer"
+    },
+    {
+      "symbol": "TVPErrorCode",
+      "key": "err.script.code"
+    },
+    {
+      "symbol": "TVPErrorInKrMovieDLL",
+      "key": "err.movie.kmovie_dll"
+    },
+    {
+      "symbol": "TVPErrorInRetrievingSystemOnActivateOnDeactivate",
+      "key": "err.system.in_retrieving_system_on_activate_on_deactivate"
+    },
+    {
+      "symbol": "TVPExceptionAccessViolation",
+      "key": "err.script.exception_access_violation"
+    },
+    {
+      "symbol": "TVPExceptionArrayBoundsExceeded",
+      "key": "err.script.exception_array_bounds_exceeded"
+    },
+    {
+      "symbol": "TVPExceptionBreakpoint",
+      "key": "err.script.exception_breakpoint"
+    },
+    {
+      "symbol": "TVPExceptionCDPName",
+      "key": "err.script.exception_cdp_name"
+    },
+    {
+      "symbol": "TVPExceptionDatatypeMisalignment",
+      "key": "err.script.exception_datatype_misalignment"
+    },
+    {
+      "symbol": "TVPExceptionFltDenormalOperand",
+      "key": "err.script.exception_flt_denormal_operand"
+    },
+    {
+      "symbol": "TVPExceptionFltDivideByZero",
+      "key": "err.script.exception_flt_divide_by_zero"
+    },
+    {
+      "symbol": "TVPExceptionFltInexactResult",
+      "key": "err.script.exception_flt_inexact_result"
+    },
+    {
+      "symbol": "TVPExceptionFltInvalidOperation",
+      "key": "err.script.exception_flt_invalid_operation"
+    },
+    {
+      "symbol": "TVPExceptionFltOverflow",
+      "key": "err.script.exception_flt_overflow"
+    },
+    {
+      "symbol": "TVPExceptionFltStackCheck",
+      "key": "err.script.exception_flt_stack_check"
+    },
+    {
+      "symbol": "TVPExceptionFltUnderflow",
+      "key": "err.script.exception_flt_underflow"
+    },
+    {
+      "symbol": "TVPExceptionGuardPage",
+      "key": "err.script.exception_guard_page"
+    },
+    {
+      "symbol": "TVPExceptionHadBeenOccured",
+      "key": "err.script.exception_had_been_occured"
+    },
+    {
+      "symbol": "TVPExceptionIllegalInstruction",
+      "key": "err.script.exception_illegal_instruction"
+    },
+    {
+      "symbol": "TVPExceptionInPageError",
+      "key": "err.script.page_error"
+    },
+    {
+      "symbol": "TVPExceptionIntDivideByZero",
+      "key": "err.script.exception_int_divide_by_zero"
+    },
+    {
+      "symbol": "TVPExceptionIntOverflow",
+      "key": "err.script.exception_int_overflow"
+    },
+    {
+      "symbol": "TVPExceptionInvalidDisposition",
+      "key": "err.script.exception_invalid_disposition"
+    },
+    {
+      "symbol": "TVPExceptionInvalidHandle",
+      "key": "err.script.exception_invalid_handle"
+    },
+    {
+      "symbol": "TVPExceptionNoncontinuableException",
+      "key": "err.script.exception_noncontinuable_exception"
+    },
+    {
+      "symbol": "TVPExceptionPrivInstruction",
+      "key": "err.script.exception_priv_instruction"
+    },
+    {
+      "symbol": "TVPExceptionSingleStep",
+      "key": "err.script.exception_single_step"
+    },
+    {
+      "symbol": "TVPExceptionStackOverflow",
+      "key": "err.script.exception_stack_overflow"
+    },
+    {
+      "symbol": "TVPExceptionUnwindCconsolidate",
+      "key": "err.script.exception_unwind_cconsolidate"
+    },
+    {
+      "symbol": "TVPExecutionFail",
+      "key": "err.core.execution_fail"
+    },
+    {
+      "symbol": "TVPExitCode",
+      "key": "log.script.exit_code"
+    },
+    {
+      "symbol": "TVPFaild",
+      "key": "err.core.faild"
+    },
+    {
+      "symbol": "TVPFaildClipboardCopy",
+      "key": "err.input.clipboard_copy"
+    },
+    {
+      "symbol": "TVPFaildGlyphForDrawGlyph",
+      "key": "err.graphics.glyph_for_draw_glyph"
+    },
+    {
+      "symbol": "TVPFaildToCreateDirect3D",
+      "key": "err.core.to_create_direct3_d"
+    },
+    {
+      "symbol": "TVPFaildToCreateDirect3DDevice",
+      "key": "err.core.to_create_direct3_d_device"
+    },
+    {
+      "symbol": "TVPFaildToDecideBackbufferFormat",
+      "key": "err.core.to_decide_backbuffer_format"
+    },
+    {
+      "symbol": "TVPFaildToSetRenderState",
+      "key": "err.graphics.to_set_render_state"
+    },
+    {
+      "symbol": "TVPFaildToSetViewport",
+      "key": "err.core.to_set_viewport"
+    },
+    {
+      "symbol": "TVPFailedToCreateOffscreenBitmap",
+      "key": "err.graphics.to_create_offscreen_bitmap"
+    },
+    {
+      "symbol": "TVPFailedToCreateOffscreenDC",
+      "key": "err.core.to_create_offscreen_dc"
+    },
+    {
+      "symbol": "TVPFailedToCreateScreenDC",
+      "key": "err.graphics.to_create_screen_dc"
+    },
+    {
+      "symbol": "TVPFatalError",
+      "key": "err.core.fatal_error"
+    },
+    {
+      "symbol": "TVPFileNotFound",
+      "key": "err.storage.file_not_found"
+    },
+    {
+      "symbol": "TVPFileReadError",
+      "key": "err.storage.file_read_failed"
+    },
+    {
+      "symbol": "TVPFileSizeIsZero",
+      "key": "log.storage.file_size_is_zero"
+    },
+    {
+      "symbol": "TVPFilenameContainsSharpWarn",
+      "key": "log.core.filename_contains_sharp_warn"
+    },
+    {
+      "symbol": "TVPFontCannotBeUsed",
+      "key": "err.font.unusable"
+    },
+    {
+      "symbol": "TVPFontRasterizeError",
+      "key": "err.font.rasterize_failed"
+    },
+    {
+      "symbol": "TVPHardwareExceptionRaised",
+      "key": "err.script.hardware_exception_raised"
+    },
+    {
+      "symbol": "TVPHoldDestinationAlphaParameterIsNowDeprecated",
+      "key": "log.core.hold_destination_alpha_parameter_is_now_deprecated"
+    },
+    {
+      "symbol": "TVPImageLoadError",
+      "key": "err.graphics.image_load_failed"
+    },
+    {
+      "symbol": "TVPInfoChangeScreenModeSuccess",
+      "key": "log.graphics.change_screen_mode_success"
+    },
+    {
+      "symbol": "TVPInfoConditionMode",
+      "key": "log.core.condition_mode"
+    },
+    {
+      "symbol": "TVPInfoConditionPreferredScreenMode",
+      "key": "log.graphics.condition_preferred_screen_mode"
+    },
+    {
+      "symbol": "TVPInfoConditionZoomMode",
+      "key": "log.core.condition_zoom_mode"
+    },
+    {
+      "symbol": "TVPInfoCpuClock",
+      "key": "log.system.cpu_clock"
+    },
+    {
+      "symbol": "TVPInfoCpuClockRoughly",
+      "key": "log.system.cpu_clock_roughly"
+    },
+    {
+      "symbol": "TVPInfoCpuNumber",
+      "key": "log.system.cpu_number"
+    },
+    {
+      "symbol": "TVPInfoDataPath",
+      "key": "log.storage.data_path"
+    },
+    {
+      "symbol": "TVPInfoDataPathDoesNotExistTryingToMakeIt",
+      "key": "log.storage.data_path_does_not_exist_trying_to_make_it"
+    },
+    {
+      "symbol": "TVPInfoDirect3D",
+      "key": "log.core.direct3_d"
+    },
+    {
+      "symbol": "TVPInfoDoneWithContains",
+      "key": "log.core.done_with_contains"
+    },
+    {
+      "symbol": "TVPInfoEnvironmentAvailableDisplayModes",
+      "key": "log.graphics.environment_available_display_modes"
+    },
+    {
+      "symbol": "TVPInfoEnvironmentDefaultScreenAspectRatio",
+      "key": "log.graphics.environment_default_screen_aspect_ratio"
+    },
+    {
+      "symbol": "TVPInfoEnvironmentDefaultScreenMode",
+      "key": "log.graphics.environment_default_screen_mode"
+    },
+    {
+      "symbol": "TVPInfoEnvironmentUsing",
+      "key": "log.core.environment_using"
+    },
+    {
+      "symbol": "TVPInfoFaild",
+      "key": "log.core.faild"
+    },
+    {
+      "symbol": "TVPInfoFailed",
+      "key": "log.core.failed"
+    },
+    {
+      "symbol": "TVPInfoFinallyDetectedCpuFeatures",
+      "key": "log.system.finally_detected_cpu_features"
+    },
+    {
+      "symbol": "TVPInfoFoundDirect3DInterface",
+      "key": "log.core.found_direct3_d_interface"
+    },
+    {
+      "symbol": "TVPInfoListingFiles",
+      "key": "log.core.listing_files"
+    },
+    {
+      "symbol": "TVPInfoLoadingConfigurationFileFailed",
+      "key": "log.storage.loading_configuration_file_failed"
+    },
+    {
+      "symbol": "TVPInfoLoadingConfigurationFileSucceeded",
+      "key": "log.storage.loading_configuration_file_succeeded"
+    },
+    {
+      "symbol": "TVPInfoLoadingExecutableEmbeddedOptionsFailed",
+      "key": "log.core.loading_executable_embedded_options_failed"
+    },
+    {
+      "symbol": "TVPInfoLoadingExecutableEmbeddedOptionsSucceeded",
+      "key": "log.core.loading_executable_embedded_options_succeeded"
+    },
+    {
+      "symbol": "TVPInfoLoadingStartupScript",
+      "key": "log.script.loading_startup_script"
+    },
+    {
+      "symbol": "TVPInfoNotFoundScreenModeFromDriver",
+      "key": "log.graphics.not_found_screen_mode_from_driver"
+    },
+    {
+      "symbol": "TVPInfoRebuildingAutoPath",
+      "key": "log.storage.rebuilding_auto_path"
+    },
+    {
+      "symbol": "TVPInfoResultCandidates",
+      "key": "log.core.result_candidates"
+    },
+    {
+      "symbol": "TVPInfoSearchBestFullscreenResolution",
+      "key": "log.graphics.search_best_fullscreen_resolution"
+    },
+    {
+      "symbol": "TVPInfoSelectedProjectDirectory",
+      "key": "log.storage.selected_project_directory"
+    },
+    {
+      "symbol": "TVPInfoSpecifiedOptionEarlierItemHasMorePriority",
+      "key": "log.system.specified_option_earlier_item_has_more_priority"
+    },
+    {
+      "symbol": "TVPInfoStartupScriptEnded",
+      "key": "log.script.startup_script_ended"
+    },
+    {
+      "symbol": "TVPInfoSusiePluginInfo",
+      "key": "log.archive.susie_plugin_info"
+    },
+    {
+      "symbol": "TVPInfoTotalFileFoundAndActivated",
+      "key": "log.storage.total_file_found_and_activated"
+    },
+    {
+      "symbol": "TVPInfoTotalPhysicalMemory",
+      "key": "log.system.total_physical_memory"
+    },
+    {
+      "symbol": "TVPInfoTouching",
+      "key": "log.core.touching"
+    },
+    {
+      "symbol": "TVPInfoTryScreenMode",
+      "key": "log.graphics.try_screen_mode"
+    },
+    {
+      "symbol": "TVPInfoTryingToReadXp3VirtualFileSystemInformationFrom",
+      "key": "log.archive.trying_to_read_xp3_virtual_file_system_information_from"
+    },
+    {
+      "symbol": "TVPInsufficientMemory",
+      "key": "err.system.insufficient_memory"
+    },
+    {
+      "symbol": "TVPInternalError",
+      "key": "err.core.internal"
+    },
+    {
+      "symbol": "TVPInternalErrorResult",
+      "key": "err.core.internal_error_result"
+    },
+    {
+      "symbol": "TVPInvalidBPP",
+      "key": "err.graphics.invalid_bpp"
+    },
+    {
+      "symbol": "TVPInvalidCDDADrive",
+      "key": "err.audio.cdda_drive"
+    },
+    {
+      "symbol": "TVPInvalidCommandLineParam",
+      "key": "err.system.invalid_command_line"
+    },
+    {
+      "symbol": "TVPInvalidHeaderVersion",
+      "key": "err.archive.invalid_header_version"
+    },
+    {
+      "symbol": "TVPInvalidImagePosition",
+      "key": "err.graphics.invalid_position"
+    },
+    {
+      "symbol": "TVPInvalidImageSaveType",
+      "key": "err.graphics.invalid_save_type"
+    },
+    {
+      "symbol": "TVPInvalidKrMovieDLL",
+      "key": "err.movie.kr_movie_dll"
+    },
+    {
+      "symbol": "TVPInvalidLoopInformation",
+      "key": "err.core.loop_information"
+    },
+    {
+      "symbol": "TVPInvalidMethodInFullScreen",
+      "key": "err.graphics.method_in_full_screen"
+    },
+    {
+      "symbol": "TVPInvalidMethodInUpdating",
+      "key": "err.core.method_in_updating"
+    },
+    {
+      "symbol": "TVPInvalidOperationFor32BPP",
+      "key": "err.core.operation_for32_bpp"
+    },
+    {
+      "symbol": "TVPInvalidOperationFor8BPP",
+      "key": "err.core.operation_for8_bpp"
+    },
+    {
+      "symbol": "TVPInvalidOverlapCountMustBeIn2to32",
+      "key": "err.core.overlap_count_must_be_in2to32"
+    },
+    {
+      "symbol": "TVPInvalidParam",
+      "key": "err.core.invalid_argument"
+    },
+    {
+      "symbol": "TVPInvalidPathName",
+      "key": "err.storage.invalid_path"
+    },
+    {
+      "symbol": "TVPInvalidPrerenderedFontFile",
+      "key": "err.storage.prerendered_font_file"
+    },
+    {
+      "symbol": "TVPInvalidPropertyInFullScreen",
+      "key": "err.graphics.property_in_full_screen"
+    },
+    {
+      "symbol": "TVPInvalidSMF",
+      "key": "err.audio.smf_invalid"
+    },
+    {
+      "symbol": "TVPInvalidTlgHeaderOrVersion",
+      "key": "err.graphics.tlg_header_or_version"
+    },
+    {
+      "symbol": "TVPInvalidUIDLL",
+      "key": "err.core.uidll"
+    },
+    {
+      "symbol": "TVPInvalidUTF16ToUTF8",
+      "key": "err.core.utf16_to_utf8"
+    },
+    {
+      "symbol": "TVPInvalidVideoSize",
+      "key": "err.movie.video_size"
+    },
+    {
+      "symbol": "TVPInvalidWindowSizeMustBeIn64to32768",
+      "key": "err.render.invalid_window_size"
+    },
+    {
+      "symbol": "TVPJPEGLoadError",
+      "key": "err.graphics.jpeg_load_failed"
+    },
+    {
+      "symbol": "TVPKirikiri",
+      "key": "log.core.kirikiri"
+    },
+    {
+      "symbol": "TVPLayerBitmapBufferOverrunDetectedCheckYourDrawingCode",
+      "key": "err.graphics.layer_bitmap_buffer_overrun_detected_check_your_drawing_code"
+    },
+    {
+      "symbol": "TVPLayerBitmapBufferUnderrunDetectedCheckYourDrawingCode",
+      "key": "err.graphics.layer_bitmap_buffer_underrun_detected_check_your_drawing_code"
+    },
+    {
+      "symbol": "TVPLayerCannotHaveImage",
+      "key": "err.graphics.layer_cannot_have_image"
+    },
+    {
+      "symbol": "TVPLayerObjectIsNotProperlyConstructed",
+      "key": "log.graphics.layer_object_is_not_properly_constructed"
+    },
+    {
+      "symbol": "TVPLibpngError",
+      "key": "err.core.libpng_error"
+    },
+    {
+      "symbol": "TVPMCIError",
+      "key": "err.audio.mci_error"
+    },
+    {
+      "symbol": "TVPMainCDPName",
+      "key": "log.core.main_cdp_name"
+    },
+    {
+      "symbol": "TVPMalformedMIDIMessage",
+      "key": "log.audio.malformed_midi_message"
+    },
+    {
+      "symbol": "TVPMaskSizeMismatch",
+      "key": "err.core.mask_size_mismatch"
+    },
+    {
+      "symbol": "TVPMediaNameHadAlreadyBeenRegistered",
+      "key": "log.system.media_already_registered"
+    },
+    {
+      "symbol": "TVPMediaNameIsNotRegistered",
+      "key": "err.storage.media_name_is_not_registered"
+    },
+    {
+      "symbol": "TVPMemoryAllocationError",
+      "key": "err.system.memory_allocation_failed"
+    },
+    {
+      "symbol": "TVPMissingPathDelimiterAtLast",
+      "key": "log.storage.missing_path_delimiter_at_last"
+    },
+    {
+      "symbol": "TVPNegativeOpacityNotSupportedOnThisFace",
+      "key": "err.core.negative_opacity_not_supported_on_this_face"
+    },
+    {
+      "symbol": "TVPNone",
+      "key": "log.core.none"
+    },
+    {
+      "symbol": "TVPNot16BitUnicodeFontFile",
+      "key": "log.storage.16_bit_unicode_font_file"
+    },
+    {
+      "symbol": "TVPNotChildMenuItem",
+      "key": "log.core.child_menu_item"
+    },
+    {
+      "symbol": "TVPNotDrawableFaceType",
+      "key": "err.graphics.face_not_drawable"
+    },
+    {
+      "symbol": "TVPNotDrawableLayerType",
+      "key": "err.graphics.layer_not_drawable"
+    },
+    {
+      "symbol": "TVPNotFoundDirect3DCreate",
+      "key": "err.graphics.direct3d_create_not_found"
+    },
+    {
+      "symbol": "TVPNotImplemented",
+      "key": "err.core.not_implemented"
+    },
+    {
+      "symbol": "TVPNotLoadedPlugin",
+      "key": "err.plugin.not_loaded"
+    },
+    {
+      "symbol": "TVPNotSusiePlugin",
+      "key": "log.archive.susie_plugin"
+    },
+    {
+      "symbol": "TVPNotValidPlugin",
+      "key": "err.plugin.invalid"
+    },
+    {
+      "symbol": "TVPNotWindowsBmp",
+      "key": "log.graphics.windows_bmp"
+    },
+    {
+      "symbol": "TVPOk",
+      "key": "log.core.ok"
+    },
+    {
+      "symbol": "TVPOutOfRectangle",
+      "key": "log.core.out_of_rectangle"
+    },
+    {
+      "symbol": "TVPPNGLoadError",
+      "key": "err.graphics.png_load_failed"
+    },
+    {
+      "symbol": "TVPPluginError",
+      "key": "err.plugin.plugin_error"
+    },
+    {
+      "symbol": "TVPPluginUnboundFunctionError",
+      "key": "err.plugin.plugin_unbound_function_error"
+    },
+    {
+      "symbol": "TVPPluginUninitFailed",
+      "key": "err.plugin.plugin_uninit_failed"
+    },
+    {
+      "symbol": "TVPPngSaveError",
+      "key": "err.graphics.png_save_error"
+    },
+    {
+      "symbol": "TVPPrerenderedFontMappingFailed",
+      "key": "err.graphics.prerendered_font_mapping_failed"
+    },
+    {
+      "symbol": "TVPProgramStartedOn",
+      "key": "log.core.program_started_on"
+    },
+    {
+      "symbol": "TVPProvinceSizeMismatch",
+      "key": "err.core.province_size_mismatch"
+    },
+    {
+      "symbol": "TVPReadError",
+      "key": "err.storage.read_failed"
+    },
+    {
+      "symbol": "TVPRoughVsyncIntervalReadFromApi",
+      "key": "log.core.rough_vsync_interval_read_from_api"
+    },
+    {
+      "symbol": "TVPRoughVsyncIntervalStillSeemsWrong",
+      "key": "log.core.rough_vsync_interval_still_seems_wrong"
+    },
+    {
+      "symbol": "TVPScanLineRangeOver",
+      "key": "err.graphics.scan_line_range_over"
+    },
+    {
+      "symbol": "TVPScriptExceptionRaised",
+      "key": "err.script.script_exception_raised"
+    },
+    {
+      "symbol": "TVPSeekError",
+      "key": "err.storage.seek_failed"
+    },
+    {
+      "symbol": "TVPSelectXP3FileOrFolder",
+      "key": "ui.archive.select_xp3"
+    },
+    {
+      "symbol": "TVPSeparatorCR",
+      "key": "log.core.separator_cr"
+    },
+    {
+      "symbol": "TVPSeparatorCRLF",
+      "key": "log.core.separator_crlf"
+    },
+    {
+      "symbol": "TVPSourceLayerHasNoImage",
+      "key": "err.graphics.source_layer_has_no_image"
+    },
+    {
+      "symbol": "TVPSpecifiedEventNameIsUnknown",
+      "key": "err.script.unknown_event"
+    },
+    {
+      "symbol": "TVPSpecifiedEventNeedsParameter",
+      "key": "log.core.specified_event_needs_parameter"
+    },
+    {
+      "symbol": "TVPSpecifiedEventNeedsParameter2",
+      "key": "log.core.specified_event_needs_parameter2"
+    },
+    {
+      "symbol": "TVPSpecifiedStorageHadBeenProtected",
+      "key": "log.storage.specified_storage_had_been_protected"
+    },
+    {
+      "symbol": "TVPSpecifyLayer",
+      "key": "log.graphics.specify_layer"
+    },
+    {
+      "symbol": "TVPSpecifyLayerOrBitmap",
+      "key": "log.graphics.specify_layer_or_bitmap"
+    },
+    {
+      "symbol": "TVPSpecifyOption",
+      "key": "log.system.specify_option"
+    },
+    {
+      "symbol": "TVPSpecifyTransitionSource",
+      "key": "log.transition.specify_transition_source"
+    },
+    {
+      "symbol": "TVPSpecifyWindow",
+      "key": "log.graphics.specify_window"
+    },
+    {
+      "symbol": "TVPSrcRectOutOfBitmap",
+      "key": "log.graphics.src_rect_out_of_bitmap"
+    },
+    {
+      "symbol": "TVPStorageInArchiveNotFound",
+      "key": "err.archive.storage_not_found"
+    },
+    {
+      "symbol": "TVPSusiePluginError",
+      "key": "err.archive.susie_plugin_error"
+    },
+    {
+      "symbol": "TVPSusiePluginUnsupportedBitmapHeader",
+      "key": "err.archive.susie_plugin_unsupported_bitmap_header"
+    },
+    {
+      "symbol": "TVPTLGLoadError",
+      "key": "err.graphics.tlg_load_failed"
+    },
+    {
+      "symbol": "TVPTheHostIsNotA16BitUnicodeSystem",
+      "key": "log.system.host_is_not_a16_bit_unicode_system"
+    },
+    {
+      "symbol": "TVPTjsCharMustBeTwoOrFour",
+      "key": "err.script.tjs_char_must_be_two_or_four"
+    },
+    {
+      "symbol": "TVPTlgInsufficientMemory",
+      "key": "log.graphics.tlg_insufficient_memory"
+    },
+    {
+      "symbol": "TVPTlgMalformedTagMissionColonAfterNameLength",
+      "key": "log.graphics.tlg_malformed_tag_mission_colon_after_name_length"
+    },
+    {
+      "symbol": "TVPTlgMalformedTagMissionColonAfterVaueLength",
+      "key": "log.graphics.tlg_malformed_tag_mission_colon_after_vaue_length"
+    },
+    {
+      "symbol": "TVPTlgMalformedTagMissionCommaAfterTag",
+      "key": "log.graphics.tlg_malformed_tag_mission_comma_after_tag"
+    },
+    {
+      "symbol": "TVPTlgMalformedTagMissionEqualsAfterName",
+      "key": "log.graphics.tlg_malformed_tag_mission_equals_after_name"
+    },
+    {
+      "symbol": "TVPTlgTooLargeBitLength",
+      "key": "log.graphics.tlg_too_large_bit_length"
+    },
+    {
+      "symbol": "TVPTlgUnsupportedUniversalTransitionRule",
+      "key": "err.graphics.tlg_unsupported_universal_transition_rule"
+    },
+    {
+      "symbol": "TVPTooLargeImage",
+      "key": "log.graphics.too_large_image"
+    },
+    {
+      "symbol": "TVPTooSmallExecutableSize",
+      "key": "log.core.too_small_executable_size"
+    },
+    {
+      "symbol": "TVPTouchExternalPen",
+      "key": "log.input.touch_external_pen"
+    },
+    {
+      "symbol": "TVPTouchExternalTouch",
+      "key": "log.input.touch_external_touch"
+    },
+    {
+      "symbol": "TVPTouchIntegratedPen",
+      "key": "log.input.touch_integrated_pen"
+    },
+    {
+      "symbol": "TVPTouchIntegratedTouch",
+      "key": "log.input.touch_integrated_touch"
+    },
+    {
+      "symbol": "TVPTouchMultiInput",
+      "key": "log.input.touch_multi_input"
+    },
+    {
+      "symbol": "TVPTouchReady",
+      "key": "log.input.touch_ready"
+    },
+    {
+      "symbol": "TVPTransAlreadyRegistered",
+      "key": "log.transition.trans_already_registered"
+    },
+    {
+      "symbol": "TVPTransHandlerError",
+      "key": "err.transition.trans_handler_error"
+    },
+    {
+      "symbol": "TVPTransitionLayerSizeMismatch",
+      "key": "err.graphics.transition_layer_size_mismatch"
+    },
+    {
+      "symbol": "TVPTransitionMutualSource",
+      "key": "log.transition.transition_mutual_source"
+    },
+    {
+      "symbol": "TVPTransitionSourceAndDestinationMustHaveImage",
+      "key": "log.graphics.transition_source_and_destination_must_have_image"
+    },
+    {
+      "symbol": "TVPTruncateError",
+      "key": "err.storage.truncate_failed"
+    },
+    {
+      "symbol": "TVPUncompressionFailed",
+      "key": "err.archive.decompression_failed"
+    },
+    {
+      "symbol": "TVPUnknownError",
+      "key": "err.core.unknown"
+    },
+    {
+      "symbol": "TVPUnknownGraphicFormat",
+      "key": "err.graphics.format_unsupported"
+    },
+    {
+      "symbol": "TVPUnknownTransitionType",
+      "key": "err.transition.transition_type"
+    },
+    {
+      "symbol": "TVPUnknownUpdateType",
+      "key": "err.core.update_type"
+    },
+    {
+      "symbol": "TVPUnknownWaveFormat",
+      "key": "err.audio.format_unsupported"
+    },
+    {
+      "symbol": "TVPUnsupportedCipherMode",
+      "key": "err.archive.cipher_unsupported"
+    },
+    {
+      "symbol": "TVPUnsupportedColorCount",
+      "key": "err.core.color_count"
+    },
+    {
+      "symbol": "TVPUnsupportedColorModeForPalettImage",
+      "key": "err.graphics.color_mode_for_palett_image"
+    },
+    {
+      "symbol": "TVPUnsupportedColorType",
+      "key": "err.core.color_type"
+    },
+    {
+      "symbol": "TVPUnsupportedColorTypeColon",
+      "key": "err.core.color_type_colon"
+    },
+    {
+      "symbol": "TVPUnsupportedColorTypePalette",
+      "key": "err.graphics.color_type_palette"
+    },
+    {
+      "symbol": "TVPUnsupportedEncoding",
+      "key": "err.script.encoding_unsupported"
+    },
+    {
+      "symbol": "TVPUnsupportedEntropyCodingMethod",
+      "key": "err.core.entropy_coding_method"
+    },
+    {
+      "symbol": "TVPUnsupportedExternalGolombBitLengthTable",
+      "key": "err.core.external_golomb_bit_length_table"
+    },
+    {
+      "symbol": "TVPUnsupportedHeaderVersion",
+      "key": "err.archive.unsupported_header_version"
+    },
+    {
+      "symbol": "TVPUnsupportedJpegPalette",
+      "key": "err.graphics.jpeg_palette"
+    },
+    {
+      "symbol": "TVPUnsupportedLayerType",
+      "key": "err.graphics.layer_unsupported"
+    },
+    {
+      "symbol": "TVPUnsupportedMediaName",
+      "key": "err.storage.media_unsupported"
+    },
+    {
+      "symbol": "TVPUnsupportedModeString",
+      "key": "err.render.mode_unsupported"
+    },
+    {
+      "symbol": "TVPUnsupportedUpdateTypeTutGiveUpdate",
+      "key": "err.core.update_type_tut_give_update"
+    },
+    {
+      "symbol": "TVPUsePowerOfTwoSurface",
+      "key": "log.core.use_power_of_two_surface"
+    },
+    {
+      "symbol": "TVPVersionInformation",
+      "key": "log.system.version_information"
+    },
+    {
+      "symbol": "TVPVersionInformation2",
+      "key": "log.system.version_information2"
+    },
+    {
+      "symbol": "TVPWarnDebugOptionEnabled",
+      "key": "log.system.debug_option_enabled"
+    },
+    {
+      "symbol": "TVPWarningImageSizeTooLargeMayBeCannotCreateTexture",
+      "key": "log.graphics.image_size_too_large_may_be_cannot_create_texture"
+    },
+    {
+      "symbol": "TVPWindowAlreadyMissing",
+      "key": "log.graphics.window_already_missing"
+    },
+    {
+      "symbol": "TVPWindowHasAlreadyPrimaryLayer",
+      "key": "log.graphics.window_has_already_primary_layer"
+    },
+    {
+      "symbol": "TVPWindowHasNoLayer",
+      "key": "log.graphics.window_has_no_layer"
+    },
+    {
+      "symbol": "TVPWriteError",
+      "key": "err.storage.write_failed"
+    }
+  ]
+}

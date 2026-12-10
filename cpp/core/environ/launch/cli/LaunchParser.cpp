@@ -51,6 +51,9 @@ namespace krkr::launch {
             parser.add_argument("--loglevel")
                 .metavar("LEVEL")
                 .help("Forward a log level to the engine");
+            parser.add_argument("--language")
+                .metavar("CODE")
+                .help("Alias for --user-language (e.g. zh_cn)");
             parser.add_argument("game")
                 .nargs(argparse::nargs_pattern::optional)
                 .metavar("PATH")
@@ -99,6 +102,18 @@ namespace krkr::launch {
             return seed;
         }
 
+        std::string parseLanguage(const std::string &value) {
+            if(value.empty() || value.size() > 32)
+                throw std::invalid_argument("Invalid language code: " + value);
+            for(const char ch : value) {
+                if(!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                     (ch >= '0' && ch <= '9') || ch == '_' || ch == '-'))
+                    throw std::invalid_argument("Invalid language code: " +
+                                                value);
+            }
+            return value;
+        }
+
         void addScriptBackend(settings::Settings &settings,
                               const std::string &value) {
             if(value != "tjs2" && value != "ciallang")
@@ -132,6 +147,9 @@ namespace krkr::launch {
         settings.launch.host = defaultHost;
         settings.launch.engineOptions = std::move(split.engineOptions);
         BuildSettings(parser, settings);
+        if(parser.is_used("--language"))
+            settings.locale.userLanguage =
+                parseLanguage(readOption(parser, "--language"));
 
         settings.launch.help = parser.get<bool>("--help");
         settings.launch.listSettings = parser.get<bool>("--list-settings");

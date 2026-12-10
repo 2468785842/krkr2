@@ -22,6 +22,7 @@
 #include "HostFrame.h"
 #include "HostLifecycle.h"
 #include "InputModifiers.h"
+#include "MsgI18n.h"
 #include "MsgIntf.h"
 #include "TVPDialog.h"
 #include "RenderManager.h"
@@ -431,6 +432,13 @@ namespace krkr::headless {
                 TJS::TJSSetRandomSeed(options.seed);
                 krkr::virtualclock::Enable(0);
                 TVPUseNullAudioRenderer();
+                {
+                    const auto configuredLanguage =
+                        settings::RequireSettings()->locale.userLanguage;
+                    tvp::i18n::SetLanguage(configuredLanguage.empty()
+                                               ? TVPGetCurrentLanguage()
+                                               : configuredLanguage);
+                }
                 LocaleConfigManager::GetInstance()->Initialize(
                     TVPGetCurrentLanguage());
                 Application->StartApplication(ttstr(game));
