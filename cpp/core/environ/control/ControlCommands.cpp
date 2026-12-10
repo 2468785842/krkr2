@@ -165,9 +165,20 @@ namespace krkr::control {
             if(path.empty())
                 throw std::runtime_error("path is required");
             const auto scale = static_cast<int>(integer("scale", 1));
+            const auto target = params.value("target", std::string("window"));
             const auto resolved =
                 std::filesystem::absolute(std::filesystem::u8path(path));
-            ops.screenshot(resolved.u8string(), scale);
+            if(target == "frame") {
+                if(!ops.screenshotFrame)
+                    throw std::runtime_error(
+                        "frame screenshots are not supported by this host");
+                ops.screenshotFrame(resolved.u8string(), scale);
+            } else if(target == "window") {
+                ops.screenshot(resolved.u8string(), scale);
+            } else {
+                throw std::runtime_error(
+                    "target must be \"window\" or \"frame\"");
+            }
             nlohmann::json result;
             result["path"] = resolved.u8string();
             result["frame"] = FrameJson(ops.frame());

@@ -2668,6 +2668,13 @@ namespace krkr::sdl {
                         throw std::runtime_error("Cannot write screenshot: " +
                                                  path);
                 };
+                // 引擎软件帧（图层尺寸）：与无头宿主同一份像素，检查点哈希
+                // 因此可以在两种宿主之间直接比较。
+                ops.screenshotFrame = [this](const std::string &path,
+                                             int scale) {
+                    Snapshot();
+                    krkr::control::WriteBmp(path, frame, scale);
+                };
             }
 
             void StepFrames(int count) override {
@@ -3062,8 +3069,9 @@ namespace krkr::sdl {
                     krkr::virtualclock::Enable(0);
                     if(options.control)
                         TVPUseNullAudioRenderer();
-                    G_CoreLog.info("deterministic run: seed {} virtual clock {}",
-                                   seed, options.virtualClock ? "forced" : "on");
+                    G_CoreLog.info(
+                        "deterministic run: seed {} virtual clock {}", seed,
+                        options.virtualClock ? "forced" : "on");
                 }
                 Application->StartApplication(ttstr(game));
 #if KRKR2_ENABLE_UI_TEST_DRIVER

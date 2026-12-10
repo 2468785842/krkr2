@@ -257,6 +257,8 @@ namespace krkr::headless {
                     WriteBmp(std::filesystem::u8path(path), target->Frame(),
                              scale);
                 };
+                // 无头宿主的 "window" 本来就是引擎软件帧，两个目标等价。
+                ops.screenshotFrame = ops.screenshot;
                 ops.pointer = [this](int x, int y) {
                     if(auto *target = Target()) {
                         target->mouseX = x;
@@ -321,60 +323,8 @@ namespace krkr::headless {
 
         void WriteBmp(const std::filesystem::path &path,
                       const control::Frame &frame, int scale) {
-            if(!frame.Valid())
-                throw std::runtime_error("No frame has been presented yet");
-            scale = std::max(1, scale);
-            const unsigned outWidth =
-                std::max(1u, frame.width / unsigned(scale));
-            const unsigned outHeight =
-                std::max(1u, frame.height / unsigned(scale));
-            const unsigned rowBytes = outWidth * 4u;
-            const unsigned imageBytes = rowBytes * outHeight;
-
-            std::vector<std::uint8_t> header(54, 0);
-            header[0] = 'B';
-            header[1] = 'M';
-            const auto put32 = [&header](std::size_t offset,
-                                         std::uint32_t value) {
-                header[offset + 0] = std::uint8_t(value & 0xff);
-                header[offset + 1] = std::uint8_t((value >> 8) & 0xff);
-                header[offset + 2] = std::uint8_t((value >> 16) & 0xff);
-                header[offset + 3] = std::uint8_t((value >> 24) & 0xff);
-            };
-            put32(2, 54u + imageBytes);
-            put32(10, 54u);
-            put32(14, 40u);
-            put32(18, outWidth);
-            put32(22, outHeight);
-            put32(26, 1u);
-            put32(28, 32u);
-            put32(34, imageBytes);
-
-            std::ofstream file(path, std::ios::binary | std::ios::trunc);
-            if(!file)
-                throw std::runtime_error("Cannot open screenshot path: " +
-                                         path.u8string());
-            file.write(reinterpret_cast<const char *>(header.data()),
-                       static_cast<std::streamsize>(header.size()));
-            std::vector<std::uint8_t> row(rowBytes);
-            for(unsigned y = 0; y < outHeight; ++y) {
-                const unsigned sourceY = outHeight - 1u - y;
-                const auto *source = frame.rgba.data() +
-                    std::size_t(sourceY * unsigned(scale)) * frame.width * 4u;
-                for(unsigned x = 0; x < outWidth; ++x) {
-                    const auto *pixel =
-                        source + std::size_t(x * unsigned(scale)) * 4u;
-                    row[x * 4u + 0] = pixel[2];
-                    row[x * 4u + 1] = pixel[1];
-                    row[x * 4u + 2] = pixel[0];
-                    row[x * 4u + 3] = pixel[3];
-                }
-                file.write(reinterpret_cast<const char *>(row.data()),
-                           static_cast<std::streamsize>(row.size()));
-            }
-            if(!file)
-                throw std::runtime_error("Cannot write screenshot: " +
-                                         path.u8string());
+            // 与窗口宿主共用同一份 BMP 写出逻辑（control::WriteBmp）。
+            krkr::control::WriteBmp(path.u8string(), frame, scale);
         }
 
         void HeadlessWindow::UpdateDrawBuffer(iTVPTexture2D *source) {

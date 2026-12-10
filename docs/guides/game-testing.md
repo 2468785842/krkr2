@@ -86,9 +86,12 @@ python tools/game-smoke/core/pixel_diff.py \
 ```
 
 `--windowed` 让同一条 `steps` 跑在真实窗口里（默认无头）：帧推进仍由命令驱动，用于验证
-呈现路径与窗口内耗时。窗口模式用的是真实时钟，同一 `steps` 的动画相位与无头不同，因此
-`steps.json` 里的黄金哈希（无头录制）不能直接断言——跨后端比较改用两次 `--windowed` 运行的
-检查点哈希/截图互相对拍。`run_steps.py` 的 `--windowed` 只影响宿主，不影响 `steps` 语义。
+呈现路径与窗口内耗时。控制通道本来就让引擎只看虚拟时钟，所以窗口运行与无头运行逐帧对齐
+（实测两边每个动作后的帧哈希与检查点哈希完全相同，窗口运行可以直接断言无头录制的黄金值）。
+
+窗口下截图默认取引擎软件帧（`--screenshot-target frame`，图层尺寸），与无头同一份像素；
+需要窗口像素（letterbox 后的物理分辨率）时显式给 `--screenshot-target window`。
+`--windowed` 只影响宿主与截图目标，不影响 `steps` 语义。
 
 `--hash-set` 选择检查点用 `steps.json` 里的哪个黄金字段断言：默认 `hash` 记的是软件合成
 路径的字节哈希，GPU 路径用 `hash_gpu`（通常为 `null`，只记录不断言）。原因是字节哈希只在

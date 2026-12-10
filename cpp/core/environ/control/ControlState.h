@@ -26,6 +26,10 @@ namespace krkr::control {
     // and of how many rows a renderer wrote.
     std::uint64_t HashPixels(const std::vector<std::uint8_t> &rgba);
 
+    // 把一帧 RGBA 写成 32 位 BMP（`scale` 为整数降采样）。BMP 行自下而上，
+    // 这里负责翻转，两种宿主因此写出同一份像素。
+    void WriteBmp(const std::string &path, const Frame &frame, int scale);
+
     // Layer tree in draw order. Bounded so a pathological scene cannot make a
     // single response unbounded.
     nlohmann::json DescribeLayers(tTJSNI_Window *window, int maxDepth,

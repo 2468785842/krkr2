@@ -139,8 +139,11 @@ class HeadlessClient:
     def keypress(self, code):
         return self.call("keypress", code=code)
 
-    def screenshot(self, path, scale=1):
-        return self.call("screenshot", path=str(path), scale=scale)
+    def screenshot(self, path, scale=1, target=None):
+        params = {"path": str(path), "scale": scale}
+        if target is not None:
+            params["target"] = target
+        return self.call("screenshot", **params)
 
     def evaluate(self, script):
         return self.call("eval", script=script)["value"]

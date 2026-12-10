@@ -29,6 +29,9 @@ namespace krkr::control {
         // the engine frame (headless) or the window pixels; `scale` is an
         // integer downsample where the host's presentation supports it.
         std::function<void(const std::string &path, int scale)> screenshot;
+        // 可选：写引擎软件帧（图层尺寸）。窗口宿主用它把检查点对拍到无头口径；
+        // 未提供时 "target=frame" 的截图请求会报错而不是静默换目标。
+        std::function<void(const std::string &path, int scale)> screenshotFrame;
         // Optional: mirror RPC pointer coordinates into the host window state.
         std::function<void(int x, int y)> pointer;
     };

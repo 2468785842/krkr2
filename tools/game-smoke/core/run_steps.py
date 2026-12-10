@@ -178,7 +178,8 @@ def savedata_decision(root, allow_savedata, purge_savedata, is_private):
 
 
 def run_steps(engine, root, steps, output_dir, hash_set="hash",
-              windowed=False):
+              windowed=False, screenshot_target=None):
+    shot_target = screenshot_target or ("frame" if windowed else "window")
     results, failures = [], []
     output_dir.mkdir(parents=True, exist_ok=True)
     with HeadlessClient(engine, root, seed=steps.get("seed", 0),
@@ -234,7 +235,7 @@ def run_steps(engine, root, steps, output_dir, hash_set="hash",
                             f"剧情位置不符：期望 {step['storage']}:>={step.get('min_line', 0)}，实际 {storage}:{line}")
                 elif action == "checkpoint":
                     image = output_dir / f"checkpoint-{index}-{step['name']}.bmp"
-                    client.screenshot(str(image))
+                    client.screenshot(str(image), target=shot_target)
                     actual = bmp_region_hash(image, step["region"])
                     expected = golden_hash(step, hash_set)
                     record.update({"name": step.get("name"), "region": step["region"],
@@ -246,7 +247,7 @@ def run_steps(engine, root, steps, output_dir, hash_set="hash",
                             f"区域哈希不符（{hash_set}）：期望 {expected}，实际 {actual}")
                 elif action == "screenshot":
                     image = output_dir / f"shot-{index}-{step['name']}.bmp"
-                    client.screenshot(str(image))
+                    client.screenshot(str(image), target=shot_target)
                     record["image"] = image.name
                 elif action == "quit":
                     # 取哈希要在 quit 之前：引擎收到 quit 后可能立刻关闭通道。
@@ -292,6 +293,11 @@ def main():
     parser.add_argument("--windowed", action="store_true",
                         help="建真实窗口运行（默认无头）。帧推进仍由命令驱动，"
                              "适合验证呈现路径与窗口内的速度")
+    parser.add_argument("--screenshot-target", choices=("window", "frame"),
+                        default=None,
+                        help="截图取哪一份像素：window=窗口像素（默认，无头时就是"
+                             "引擎帧），frame=引擎软件帧（图层尺寸）。带窗口时用 "
+                             "frame 才能与无头录制的检查点哈希直接比较")
     parser.add_argument("--engine-arg", action="append", default=[],
                         metavar="ARG",
                         help="附加给引擎的参数（可重复），例如 "
@@ -328,7 +334,8 @@ def main():
     output_dir = Path(args.output_dir) if args.output_dir else Path("out/game-steps") / args.game
     results, failures = run_steps(args.engine, root, steps, output_dir,
                                   windowed=args.windowed,
-                                  hash_set=args.hash_set)
+                                  hash_set=args.hash_set,
+                                  screenshot_target=args.screenshot_target)
     report = {"game": args.game, "game_root": str(root), "archives": archives,
               "hash_set": args.hash_set, "savedata": savedata,
               "steps": results, "passed": not failures, "failed": len(failures)}
