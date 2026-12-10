@@ -28,7 +28,6 @@ namespace krkr::sdl {
         writable = (root / executable.stem()).generic_u8string();
         krkr::host::SetConsoleListener(TVPConsoleLog);
         return std::make_unique<krkr::host::LocalServices>(
-            executable.parent_path() / "Resources", writable,
-            ReportPreferenceWriteFailure);
+            executable.parent_path() / "Resources", writable);
     }
 } // namespace krkr::sdl

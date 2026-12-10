@@ -207,7 +207,7 @@ python tools/game-smoke/core/run_game.py sabbat --source games-local/sabbat
 | 引擎参数 | `*chapter11:82` 帧 |
 |---|---|
 | 无 | 无立绘绘制（与 107 行同） |
-| 仅 `--set renderer=software` | 同上，无立绘 |
+| 仅 `--renderer=software` | 同上，无立绘 |
 | 仅 `-readencoding=Shift_JIS` | 立绘正常 |
 | 两者都有（12-05 驱动口径） | 立绘正常 |
 

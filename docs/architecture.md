@@ -38,11 +38,11 @@ Android 的 Material 启动器使用同一参数和配置接口，游戏在独�
 - `input/` 保存共享虚拟键、修饰键、坐标和文本状态；OS 输入、IME 与事件排队由 SDL3 宿主负责。
 - `visual/WindowLayer.h` 是窗口接口；`environ/sdl3/SdlHost.cpp` 实现生产窗口、输入、帧循环和视频呈现。
 - `visual/RenderManager.cpp` 只注册软件渲染器；`visual/TexturePresentation.h` 描述借用的像素和行布局。
-  旧 `ogl/RenderManager_ogl.cpp` 保留算法源码供后续 GPU 后端工作，但不编译或注册。
+  旧 `ogl/RenderManager_ogl.cpp` 已删除；当前只注册 `software` 与 `hardware` 工厂。
   motionplayer 的私有 GL 消费者仍在，不能据此删除全部 OpenGL/GLEW 依赖。
 - `imageops/` 使用独立 CPU 图像算法与标准 C++17 行任务，生产依赖不含 OpenCV。
 - `event/FrameStep.*` 与 `MainThreadMessageQueue.*` 处理共享帧推进和消息；队列由宿主持有并驱动。
-- `environ/resources/` 提供本地资源读取；`ConfigManager/` 只使用 JSON，不读取或迁移旧 XML。
+- `environ/resources/` 提供本地资源读取；`environ/settings/` 保存唯一组合式设置对象，`environ/launch/cli/` 用 argparse 构造它；`environ/locale/` 只解析语言 JSON，`environ/host/` 只提供可写目录与宿主资源安装。
 - Windows 使用 Win32 原生菜单/文件对话框与 SDL3 消息框，Linux 使用 GTK3，macOS 使用 AppKit；没有旧游戏管理器 UI。
 - `sound/` 和 `movie/ffmpeg/` 保留正式音视频实现；`plugin/`、`cpp/plugins/` 保留原生插件注册与行为。
 - `io/`、`storage/` 和 `archive/` 保持文件后端、存储介质和归档职责；XP3 工具只配置必要基础层。

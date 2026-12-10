@@ -1,7 +1,5 @@
 #include "tjsCommHead.h"
 #include "NativeDialogs.h"
-#include "ConfigManager/PreferenceStorage.h"
-#include "ConfigManager/LocaleConfigManager.h"
 #include "WindowLayer.h"
 #include "MenuItemImpl.h"
 #include "TVPLog.h"

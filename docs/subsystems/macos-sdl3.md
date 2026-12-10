@@ -37,7 +37,7 @@ FFmpeg overlay 在 macOS 禁止 XCB 自动探测，防止偶然链接 Homebrew �
 - `cpp/core/environ/platform/Platform_macos.mm` 提供文件时间、Mach 内存统计、语言和平台接口，
   从 Git 基线 `c494ea0` 的同仓库 macOS 实现迁移并修正目录创建和内存统计。
 - `cpp/core/environ/sdl3/macos/HostServices.mm` 从 `.app/Contents/Resources` 读取资源；
-  全局配置写到用户 `Library/Application Support/krkr2`，游戏存档仍由游戏路径规则决定。
+  可写目录为用户 `Library/Application Support/krkr2`；不再写入偏好 JSON，游戏存档仍由游戏路径规则决定。
 - `NativeHost.mm` 提供 AppKit 菜单、打开/保存面板、消息框和文本输入框。
   菜单持有脚本对象直到原生菜单关闭，之后将点击交给引擎事件队列；取消不触发动作。
 - 窗口、指针、键盘、文本提交、视口缩放和视频呈现复用 `sdl3/SdlHost.cpp`。

@@ -40,6 +40,5 @@ function(krkr2_target_include_environ_headers target)
     target_include_directories(${target} PRIVATE
         ${KRKR2_CORE_DIR}/environ
         ${KRKR2_CORE_DIR}/environ/impl
-        ${KRKR2_CORE_DIR}/environ/ConfigManager
     )
 endfunction()

@@ -30,5 +30,5 @@ void TVPGetVersion() {
 }
 
 ttstr TVPReadAboutStringFromResource() {
-    return TJS_W("Kirikiri2 Runtime Core version %1(TJS version %2)");
+    return TJS_W("Kirikiri2 Runtime Core version {0} (TJS version {1})");
 }

@@ -30,8 +30,3 @@ void TVPAddCompactEventHook(tTVPCompactEventCallbackIntf *) {}
 void TVPAddAtExitHandler(tjs_int /*pri*/, void(/*handler*/)) {}
 
 //---------------------------------------------------------------------------
-ttstr TVPGetMessageByLocale(const std::string &key) {
-    if(key == "err_not_xp3_archive")
-        return TJS_W("Not an XP3 archive: %1");
-    return ttstr(key);
-}

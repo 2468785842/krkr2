@@ -5,17 +5,12 @@
 
 #include <SDL3/SDL.h>
 
-#include <chrono>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
 
-#include "ConfigManager/GlobalConfigManager.h"
-#include "ConfigManager/IndividualConfigManager.h"
-#include "ConfigManager/PreferenceStorage.h"
 #include "imageops/ImageOps.h"
 #include "tvpgl.h"
 #include "sdl3/EnvSwitch.h"
@@ -2535,39 +2530,10 @@ TEST_CASE("weighted resampling releases its scratch on device reset") {
 // ---------------------------------------------------------------------------
 
 namespace {
-    // 软件渲染管理器在构造时读偏好（texture storage 策略），而引擎在
-    // SysInit 里才装好偏好存储；单测进程必须自己装一个临时目录的存储，否则
-    // 构造软件管理器会抛 "Host preference storage has not been initialized"。
-    struct PreferenceFixture {
-        std::filesystem::path root;
-        std::unique_ptr<krkr::config::ScopedPreferenceStorage> scope;
-
-        PreferenceFixture() {
-            root = std::filesystem::temp_directory_path() /
-                ("krkr-sdlgpu-prefs-" +
-                 std::to_string(std::chrono::steady_clock::now()
-                                    .time_since_epoch()
-                                    .count()));
-            std::filesystem::create_directories(root);
-            auto local = std::make_shared<krkr::config::LocalPreferenceStorage>(
-                root.u8string(), [] {});
-            scope =
-                std::make_unique<krkr::config::ScopedPreferenceStorage>(local);
-            // GlobalConfigManager 的构造函数自己 Initialize()，所以这里只要
-            // 保证**首次** GetInstance 之前已经装好存储即可。
-            GlobalConfigManager::GetInstance();
-            IndividualConfigManager::GetInstance();
-        }
-        ~PreferenceFixture() {
-            scope.reset();
-            std::error_code error;
-            std::filesystem::remove_all(root, error);
-        }
-    };
-
+    // 软件管理器通过进程级 settings 选择纹理存储；单测未安装设置时按默认值
+    // （Normal）构造，不需要偏好存储夹具。
     struct ManagerFixture {
         VideoSubsystem Video;
-        PreferenceFixture Preferences;
         iTVPRenderManager *Hardware = nullptr;
         iTVPRenderManager *Software = nullptr;
 

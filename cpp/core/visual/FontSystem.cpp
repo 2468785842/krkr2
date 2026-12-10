@@ -7,7 +7,7 @@
 #include "StringUtil.h"
 #include "MsgIntf.h"
 #include <vector>
-#include "ConfigManager/IndividualConfigManager.h"
+#include "settings/Settings.h"
 
 void FontSystem::InitFontNames() {
     // enumlate all fonts
@@ -61,9 +61,8 @@ ttstr FontSystem::GetBeingFont(ttstr fonts) {
         vfont = false;
     }
 
-    static bool force_default_font =
-        IndividualConfigManager::GetInstance()->GetValue<bool>(
-            "force_default_font", false);
+    const bool force_default_font =
+        krkr::settings::RequireSettings()->font.forceDefaultFont;
     if(!force_default_font) {
         bool prev_empty_name = false;
         while(fonts != TJS_W("")) {

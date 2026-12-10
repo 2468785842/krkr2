@@ -49,7 +49,7 @@ HEAD 的进度、接缝核对结果与验收工具，避免把这些过程细节
 `fastGPURoute = !TVPIsSoftwareRenderManager() && !ogl_accurate_render`。`hardware` 管理器在
 `IsSoftware()` 里转发给软件管理器（`SdlGpuRenderManager.cpp` 的 `IsSoftware() { return soft->IsSoftware(); }`），
 于是 `TVPIsSoftwareRenderManager()` 恒为真、`fastGPURoute` 恒为假——`_CharacterTextureRGBA` + `AlphaBlend_a`
-那条分支（含 t15 修的同一个 `bp` 偏移）不会执行。实测：`--set=renderer=hardware` + ltAlpha 图层 + opa=255
+那条分支（含 t15 修的同一个 `bp` 偏移）不会执行。实测：`--renderer=hardware` + ltAlpha 图层 + opa=255
 时日志只有 `[gpu] 接管 ApplyColorMap_d`，没有 `[text] fast-path` 命中行；alpha 图层实际走的是慢路径的
 `_d` 变体。要用合成帧直接覆盖这条分支，得先改这个门（SdlGpu 或 RenderManager），不在文字任务范围内。
 `tools/game-smoke/repros/text_clip_alpha_repro.py` 覆盖的是实际在跑的 alpha 图层路径；快速路径目前只有

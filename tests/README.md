@@ -20,14 +20,14 @@ tests/
 
 `unit-tests/` 下的目录与 `cpp/` 的模块一一对应：源码在 `cpp/core/<模块>`，测试就在
 `tests/unit-tests/core/<模块>`；源码子目录为 PascalCase 时测试侧改小写 snake_case
-（`cpp/core/environ/ConfigManager` → `core/environ/config_manager`）。新增模块时同时更新
+（`cpp/core/environ/host` → `core/environ/host`）。新增模块时同时更新
 `test_scopes.cmake`，否则该目录不会被配置，也不会注册任何用例。
 
 ## 命名
 
 | 对象 | 规则 | 示例 |
 |---|---|---|
-| 测试源文件 | `<被测主语>_test.cpp`，全小写 snake_case | `config_manager_test.cpp` |
+| 测试源文件 | `<被测主语>_test.cpp`，全小写 snake_case | `writable_storage_test.cpp` |
 | 辅助源文件 | 带角色后缀，与测试区分 | `touch_button_peer.cpp`、`post_update_registration.cpp`、`headless_runtime.*` |
 | 测试目标 | `<主语>_tests`；聚合多文件时用主题名 | `launch_tests`、`input_state_tests` |
 | 语料 | 保留原始资产名，目录按用途 | `data/emote/e-mote3.0バニラパジャマa.psb` |
@@ -38,9 +38,9 @@ tests/
 ## 登记
 
 ```cmake
-krkr2_add_catch2_tests(config_manager_tests
-    SOURCES config_manager_test.cpp
-    LIBRARIES core_config)
+krkr2_add_catch2_tests(locale_format_tests
+    SOURCES locale_format_test.cpp
+    LIBRARIES core_locale)
 ```
 
 - 需要引擎日志或 locale 回退的套件加 `ENGINE_MAIN`，使用 `support/catch_main.cpp`；
@@ -57,10 +57,10 @@ krkr2_add_catch2_tests(config_manager_tests
 
 | scope | 测试目录 | 用例数 |
 |---|---|---|
-| `full`（默认） | 全部目录 + `archive/libarchive`（仅应用构建） | 217 |
+| `full`（默认） | 全部目录 + `archive/libarchive`（仅应用构建） | 297 |
 | `platform` | `core/event`、`core/input`、`core/visual`（应用构建另加 `core/environ/launch`） | 56 |
-| `config` | `core/environ/config_manager`、`core/environ/resources` | 22 |
-| `launch` | `core/environ/launch` | 11 |
+| `config` | `core/environ/host`、`core/environ/locale`、`core/environ/resources` | 17 |
+| `launch` | `core/environ/launch`、`core/environ/settings` | 15 |
 | `imageops` | `core/imageops` | 7（加 `KRKR2_IMAGEOPS_OPENCV_REFERENCE` 后另 16 项） |
 | `archives` | `core/archive` | 9（构建 `xp3` 时含 `xp3_tool_smoke`） |
 | `strings` | `core/tjs2` | 2 |

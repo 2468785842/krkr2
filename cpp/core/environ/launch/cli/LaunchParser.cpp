@@ -1,0 +1,212 @@
+#include "LaunchParser.h"
+#include "ArgumentSplit.h"
+#include "SettingsArguments.h"
+
+#include <argparse/argparse.hpp>
+
+#include <limits>
+#include <stdexcept>
+#include <string>
+
+namespace krkr::launch {
+    namespace {
+        void addFlag(argparse::ArgumentParser &parser, const char *name,
+                     const char *help) {
+            parser.add_argument(name)
+                .nargs(0)
+                .implicit_value(true)
+                .default_value(false)
+                .help(help);
+        }
+
+        void configureParser(argparse::ArgumentParser &parser) {
+            parser.add_argument("-h", "--help")
+                .nargs(0)
+                .implicit_value(true)
+                .default_value(false)
+                .help("Show this help without opening a window");
+            addFlag(parser, "--list-settings",
+                    "List the command-line settings schema and exits");
+            parser.add_argument("--game").metavar("PATH").help(
+                "Game directory or archive");
+            parser.add_argument("--xp3").metavar("PATH").help(
+                "Game archive (equivalent to --game)");
+            parser.add_argument("--host").metavar("NAME").help(
+                "Desktop host; only sdl3 is supported");
+            parser.add_argument("--script-backend")
+                .metavar("NAME")
+                .help("Script backend: tjs2 (default) or ciallang");
+            addFlag(parser, "--headless",
+                    "Run without a window, display or audio device");
+            addFlag(parser, "--virtual-clock",
+                    "Advance one fixed clock step per frame");
+            parser.add_argument("--rpc")
+                .metavar("TRANSPORT")
+                .help("Control channel transport; only stdio is supported");
+            parser.add_argument("--frames")
+                .metavar("N")
+                .help("Stop after N frames");
+            parser.add_argument("--seed").metavar("N").help(
+                "Run deterministically with this seed");
+            parser.add_argument("--loglevel")
+                .metavar("LEVEL")
+                .help("Forward a log level to the engine");
+            parser.add_argument("--language")
+                .metavar("CODE")
+                .help("Alias for --user-language (e.g. zh_cn)");
+            parser.add_argument("game")
+                .nargs(argparse::nargs_pattern::optional)
+                .metavar("PATH")
+                .help("Game directory or archive");
+            RegisterSettingsArguments(parser);
+        }
+
+        std::string readOption(const argparse::ArgumentParser &parser,
+                               const char *name) {
+            return parser.get<std::string>(name);
+        }
+
+        void setGame(settings::Settings &settings, const std::string &value) {
+            if(settings.launch.game || value.empty())
+                throw std::invalid_argument("Specify exactly one game path");
+            settings.launch.game = std::filesystem::u8path(value);
+        }
+
+        long long parseFrames(const std::string &value) {
+            if(value.empty())
+                throw std::invalid_argument("Empty frame count");
+            long long frames = 0;
+            for(const char digit : value) {
+                if(digit < '0' || digit > '9')
+                    throw std::invalid_argument(
+                        "Frame count must be a non-negative integer: " + value);
+                frames = frames * 10 + (digit - '0');
+                if(frames > 100000000)
+                    throw std::invalid_argument("Frame count is too large");
+            }
+            return frames;
+        }
+
+        unsigned long long parseSeed(const std::string &value) {
+            if(value.empty())
+                throw std::invalid_argument("Empty seed");
+            unsigned long long seed = 0;
+            for(const char digit : value) {
+                if(digit < '0' || digit > '9')
+                    throw std::invalid_argument(
+                        "Seed must be a non-negative integer: " + value);
+                seed = seed * 10 + static_cast<unsigned>(digit - '0');
+                if(seed > 0xFFFFFFFFull)
+                    throw std::invalid_argument("Seed must fit in 32 bits");
+            }
+            return seed;
+        }
+
+        std::string parseLanguage(const std::string &value) {
+            if(value.empty() || value.size() > 32)
+                throw std::invalid_argument("Invalid language code: " + value);
+            for(const char ch : value) {
+                if(!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                     (ch >= '0' && ch <= '9') || ch == '_' || ch == '-'))
+                    throw std::invalid_argument("Invalid language code: " +
+                                                value);
+            }
+            return value;
+        }
+
+        void addScriptBackend(settings::Settings &settings,
+                              const std::string &value) {
+            if(value != "tjs2" && value != "ciallang")
+                throw std::invalid_argument(
+                    "Script backend must be tjs2 or ciallang: " + value);
+            settings.launch.scriptBackend = value == "tjs2"
+                ? settings::ScriptBackend::Tjs2
+                : settings::ScriptBackend::Ciallang;
+            settings.launch.engineOptions.push_back(
+                { "-scriptbackend", value });
+        }
+    } // namespace
+
+    settings::Settings Parse(const std::vector<std::string> &arguments,
+                             settings::DesktopHost defaultHost) {
+        auto split = SplitRawArguments(arguments);
+        std::vector<std::string> tokens{ "krkr2" };
+        tokens.insert(tokens.end(), split.parserArguments.begin(),
+                      split.parserArguments.end());
+
+        argparse::ArgumentParser parser("krkr2", "1.5.0",
+                                        argparse::default_arguments::none);
+        configureParser(parser);
+        try {
+            parser.parse_args(tokens);
+        } catch(const std::exception &error) {
+            throw std::invalid_argument(error.what());
+        }
+
+        settings::Settings settings;
+        settings.launch.host = defaultHost;
+        settings.launch.engineOptions = std::move(split.engineOptions);
+        BuildSettings(parser, settings);
+        if(parser.is_used("--language"))
+            settings.locale.userLanguage =
+                parseLanguage(readOption(parser, "--language"));
+
+        settings.launch.help = parser.get<bool>("--help");
+        settings.launch.listSettings = parser.get<bool>("--list-settings");
+        settings.run.headless = parser.get<bool>("--headless");
+        settings.run.virtualClock = parser.get<bool>("--virtual-clock");
+
+        if(parser.is_used("--host")) {
+            const auto host = readOption(parser, "--host");
+            if(host != "sdl3")
+                throw std::invalid_argument("Unknown desktop host: " + host);
+            settings.launch.host = settings::DesktopHost::SDL3;
+        }
+
+        if(parser.is_used("--game"))
+            setGame(settings, readOption(parser, "--game"));
+        if(parser.is_used("--xp3"))
+            setGame(settings, readOption(parser, "--xp3"));
+        if(parser.is_used("game"))
+            setGame(settings, parser.get<std::string>("game"));
+
+        if(parser.is_used("--script-backend"))
+            addScriptBackend(settings, readOption(parser, "--script-backend"));
+
+        if(parser.is_used("--loglevel")) {
+            const auto level = readOption(parser, "--loglevel");
+            settings.launch.logLevel = level;
+            settings.launch.engineOptions.push_back({ "-loglevel", level });
+        }
+
+        if(parser.is_used("--rpc")) {
+            const auto transport = readOption(parser, "--rpc");
+            if(transport != "stdio")
+                throw std::invalid_argument(
+                    "Only --rpc=stdio is supported, got: " + transport);
+            settings.run.control = true;
+        }
+
+        if(parser.is_used("--frames"))
+            settings.run.frames = parseFrames(readOption(parser, "--frames"));
+        if(parser.is_used("--seed"))
+            settings.run.seed = parseSeed(readOption(parser, "--seed"));
+
+        return settings;
+    }
+
+    std::string HelpText() {
+        argparse::ArgumentParser parser("krkr2", "1.5.0",
+                                        argparse::default_arguments::none);
+        configureParser(parser);
+        return parser.help().str();
+    }
+
+    std::string ListSettings() { return ListSettingsSchema(); }
+
+    const char *Usage() {
+        return "Usage: krkr2 (--game PATH | --xp3 PATH | PATH) [options]\n"
+               "Use --help for the full option list and --list-settings for "
+               "the engine settings schema.\n";
+    }
+} // namespace krkr::launch

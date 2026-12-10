@@ -1,0 +1,191 @@
+#include "launch/LaunchTarget.h"
+#include "launch/cli/LaunchParser.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <filesystem>
+#include <stdexcept>
+#include <vector>
+
+using namespace krkr::launch;
+
+TEST_CASE("desktop launch accepts explicit and positional UTF-8 paths",
+          "[launch]") {
+    const std::string path = "游戏 folder/data.xp3";
+    for(const auto &args :
+        std::vector<std::vector<std::string>>{ { path },
+                                               { "--game", path },
+                                               { "--game=" + path },
+                                               { "--xp3", path },
+                                               { "--xp3=" + path } }) {
+        const auto settings = Parse(args);
+        REQUIRE(settings.launch.game->u8string() == path);
+        REQUIRE_FALSE(settings.launch.help);
+    }
+    REQUIRE_FALSE(Parse({}).launch.game);
+    REQUIRE(Parse({ "--help" }).launch.help);
+    REQUIRE(Parse({ "-h" }).launch.help);
+}
+
+TEST_CASE("desktop launch rejects ambiguous and malformed arguments",
+          "[launch]") {
+    for(const auto &args : std::vector<std::vector<std::string>>{
+            { "--game" },
+            { "--game", "--help" },
+            { "--game=" },
+            { "" },
+            { "a", "b" },
+            { "a", "--game", "b" },
+            { "--config", "a" },
+            { "--unknown" },
+            { "-" },
+            { "--", "path" },
+            { "--", "--game" },
+            { "--", "-=x" },
+            { "--loglevel" },
+            { "--set", "renderer=software" } })
+        REQUIRE_THROWS_AS(Parse(args), std::invalid_argument);
+}
+
+TEST_CASE("desktop engine options preserve values and order", "[launch]") {
+    const auto settings =
+        Parse({ "-loglevel", "warn", "--game", "game", "--", "-debug",
+                "-name=a=b", "-empty=", "-debug=no" });
+    REQUIRE(settings.launch.engineOptions.size() == 5);
+    REQUIRE(settings.launch.engineOptions[0].name == "-loglevel");
+    REQUIRE(settings.launch.engineOptions[0].value == "warn");
+    REQUIRE(settings.launch.engineOptions[1].value == "yes");
+    REQUIRE(settings.launch.engineOptions[2].value == "a=b");
+    REQUIRE(settings.launch.engineOptions[3].value.empty());
+    REQUIRE(settings.launch.engineOptions[4].value == "no");
+    REQUIRE(Parse({ "--loglevel=error" }).launch.engineOptions[0].value ==
+            "error");
+}
+
+TEST_CASE("desktop launch selects SDL3 explicitly", "[launch]") {
+    REQUIRE(Parse({ "--game", "demo" }).launch.host == DesktopHost::SDL3);
+    for(const auto &args : std::vector<std::vector<std::string>>{
+            { "--host=notahost", "demo" },
+            { "--host=unknown", "demo" },
+            { "--host=notahost", "--host=sdl3", "demo" },
+            { "demo", "--", "--host=sdl3" } })
+        REQUIRE_THROWS_AS(Parse(args), std::invalid_argument);
+    const auto sdl = Parse({ "--game", "demo", "--host=sdl3" });
+    REQUIRE(sdl.launch.host == DesktopHost::SDL3);
+    REQUIRE(sdl.launch.game->u8string() == "demo");
+    REQUIRE(sdl.launch.engineOptions.empty());
+}
+
+TEST_CASE("desktop settings are first-class typed options", "[launch]") {
+    const auto parsed =
+        Parse({ "--renderer=software", "--default-font=initial.ttf",
+                "--default-font=字体=a.ttf", "--force-default-font=1",
+                "--memory-usage=high", "--user-language=zh_cn",
+                "--software-draw-thread", "2", "--software-texture=lz4", "game",
+                "--", "-renderer=legacy" });
+    REQUIRE(parsed.render.renderer == krkr::settings::Renderer::Software);
+    REQUIRE(parsed.font.defaultFont == "字体=a.ttf");
+    REQUIRE(parsed.font.forceDefaultFont);
+    REQUIRE(parsed.performance.memoryUsage ==
+            krkr::settings::MemoryUsage::High);
+    REQUIRE(parsed.performance.softwareDrawThread == 2);
+    REQUIRE(parsed.render.softwareTexture ==
+            krkr::settings::SoftwareTexture::Lz4);
+    REQUIRE(parsed.launch.engineOptions.size() == 1);
+    REQUIRE(parsed.launch.engineOptions.front().value == "legacy");
+    REQUIRE(Parse({ "--list-settings" }).launch.listSettings);
+    REQUIRE(Parse({ "--default-font=" }).font.defaultFont.empty());
+
+    for(const char *invalid :
+        { "--renderer", "--renderer=vulkan", "--force-default-font=2",
+          "--memory-usage=zero", "--software-draw-thread=9",
+          "--software-texture=zip", "--user-language" })
+        REQUIRE_THROWS_AS(Parse({ "game", invalid }), std::invalid_argument);
+}
+
+TEST_CASE("desktop launch parses headless, control and deterministic modes",
+          "[launch]") {
+    REQUIRE_FALSE(Parse({ "demo" }).run.headless);
+    REQUIRE_FALSE(Parse({ "demo" }).run.control);
+    REQUIRE(Parse({ "demo" }).run.frames == -1);
+    REQUIRE_FALSE(Parse({ "demo" }).run.seed.has_value());
+
+    const auto headless = Parse({ "demo", "--headless" });
+    REQUIRE(headless.run.headless);
+    REQUIRE_FALSE(headless.run.control);
+    REQUIRE(headless.run.frames == -1);
+
+    const auto control = Parse({ "demo", "--rpc=stdio" });
+    REQUIRE(control.run.control);
+    REQUIRE_FALSE(control.run.headless);
+
+    const auto both = Parse({ "demo", "--headless", "--rpc=stdio" });
+    REQUIRE(both.run.headless);
+    REQUIRE(both.run.control);
+
+    const auto budget = Parse({ "demo", "--frames", "120" });
+    REQUIRE_FALSE(budget.run.headless);
+    REQUIRE(budget.run.frames == 120);
+    REQUIRE(Parse({ "demo", "--frames=0" }).run.frames == 0);
+
+    const auto seeded = Parse({ "demo", "--seed=7" });
+    REQUIRE_FALSE(seeded.run.headless);
+    REQUIRE(seeded.run.seed.value() == 7u);
+    REQUIRE(Parse({ "demo", "--seed", "42" }).run.seed.value() == 42u);
+    REQUIRE_FALSE(Parse({ "demo", "--headless" }).run.seed.has_value());
+    REQUIRE_FALSE(Parse({ "demo" }).run.virtualClock);
+    REQUIRE(Parse({ "demo", "--virtual-clock" }).run.virtualClock);
+
+    for(const char *invalid :
+        { "--rpc=http", "--rpc=", "--frames=", "--frames=-1", "--frames=abc",
+          "--frames", "--seed=", "--seed=-1", "--seed=abc", "--seed=4294967296",
+          "--seed" })
+        REQUIRE_THROWS_AS(Parse({ "demo", invalid }), std::invalid_argument);
+}
+
+TEST_CASE("desktop launch forwards the script backend choice", "[launch]") {
+    const auto ciallang =
+        Parse({ "demo", "--script-backend=ciallang", "--", "-debug" });
+    REQUIRE(ciallang.launch.engineOptions.size() == 2);
+    REQUIRE(ciallang.launch.engineOptions.front().name == "-debug");
+    REQUIRE(ciallang.launch.engineOptions.back().name == "-scriptbackend");
+    REQUIRE(ciallang.launch.engineOptions.back().value == "ciallang");
+    REQUIRE(ciallang.launch.scriptBackend ==
+            krkr::settings::ScriptBackend::Ciallang);
+
+    const auto tjs2 = Parse({ "--script-backend", "tjs2", "demo" });
+    REQUIRE(tjs2.launch.engineOptions.size() == 1);
+    REQUIRE(tjs2.launch.engineOptions[0].value == "tjs2");
+
+    REQUIRE(Parse({ "demo" }).launch.engineOptions.empty());
+
+    for(const char *invalid :
+        { "--script-backend", "--script-backend=", "--script-backend=java",
+          "--script-backend=Ciallang" })
+        REQUIRE_THROWS_AS(Parse({ "demo", invalid }), std::invalid_argument);
+}
+
+TEST_CASE("help and schema are generated from the same parser", "[launch]") {
+    const auto help = HelpText();
+    REQUIRE(help.find("--renderer") != std::string::npos);
+    REQUIRE(help.find("--default-font") != std::string::npos);
+    REQUIRE(help.find("--set") == std::string::npos);
+    const auto schema = ListSettings();
+    REQUIRE(schema.find("renderer\t--renderer\tsoftware|hardware") !=
+            std::string::npos);
+#ifdef __ANDROID__
+    REQUIRE(schema.find("--show-fps") != std::string::npos);
+#else
+    REQUIRE(schema.find("--show-fps") == std::string::npos);
+#endif
+}
+
+TEST_CASE("desktop language alias wins over user language", "[launch][i18n]") {
+    const auto parsed = Parse(
+        { "--game", "demo", "--language", "zh-CN", "--user-language=en_us" });
+    REQUIRE(parsed.locale.userLanguage == "zh-CN");
+    REQUIRE(Parse({ "--language=ja_jp" }).locale.userLanguage == "ja_jp");
+    REQUIRE_THROWS_AS(Parse({ "--language" }), std::invalid_argument);
+    REQUIRE_THROWS_AS(Parse({ "--language=" }), std::invalid_argument);
+    REQUIRE_THROWS_AS(Parse({ "--language=zh cn" }), std::invalid_argument);
+}

@@ -24,7 +24,7 @@ namespace krkr::sdl {
             const auto writable =
                 std::filesystem::u8path([[support path] UTF8String]) / "krkr2";
             return std::make_unique<krkr::host::LocalServices>(
-                resources, writable.u8string(), ReportPreferenceWriteFailure);
+                resources, writable.u8string());
         }
     }
 } // namespace krkr::sdl

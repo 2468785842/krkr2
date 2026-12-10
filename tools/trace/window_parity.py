@@ -125,9 +125,9 @@ def engine_argv(engine):
 
 
 def build_command(engine, game, renderer, engine_args=()):
-    """Command line for one run; renderer goes through `--set` like the CLI."""
-    command = engine_argv(engine) + ["--game", str(game), "--set",
-                                     f"renderer={renderer}"]
+    """Command line for one run; renderer is a first-class CLI option."""
+    command = engine_argv(engine) + ["--game", str(game),
+                                     f"--renderer={renderer}"]
     command.extend(engine_args)
     return command
 

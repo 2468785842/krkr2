@@ -312,8 +312,7 @@ GPU 后端：`layerExBase_GL` 只在软件渲染时提供 `_buffer`，新增方�
 
 API 名与 13 参签名等价。实现从 AGG 2.x CPU 光栅换成渲染管线：
 `TVPImageOps::PerspectiveTransform` 解 8×8 线性方程（`cpp/core/imageops/ImageOps_native.cpp:1330-1349`），
-GL 片元按 `gl_FragCoord` 反投影采样（`cpp/core/visual/ogl/RenderManager_ogl.cpp:3428-3441`），
-软件路径走 `WarpPerspective`。差异：无边缘抗锯齿（AGG 有 scanline cover，本地依赖 MSAA，未启用，推断）、
+旧 GL 片元反投影路径已随 `RenderManager_ogl.cpp` 删除；当前软件路径走 `WarpPerspective`。差异：无边缘抗锯齿（AGG 有 scanline cover，本地依赖 MSAA，未启用，推断）、
 矩阵 float vs AGG double（推断大尺度透视误差略增）、`LayerExBase` 原生类不再注册、AGG 版权日志不再输出、
 方法不可卸载。
 
@@ -493,7 +492,7 @@ CxImage 5.99c、`extNagano` 是 Ghidra 重建的双许可（吉里吉里 + GPL�
 | 图层/位图原生访问 | `cpp/core/visual/LayerIntf.h:508-513,760-768,981-983` | layerEx* 全系 |
 | 音频可见缓冲 | `cpp/core/sound/backend/WaveImpl.cpp:3516-3562` | getSample、fftgraph |
 | 存储/流抽象 | `cpp/core/storage/impl/CreateStream.cpp`、`cpp/core/base/StorageIntf.h:479` | varfile、fstat、csvParser、steam 的 `steam://` |
-| JSON 解析 | nlohmann-json（`cpp/core/environ/ConfigManager/ConfigFormat.cpp:2`） | json |
+| JSON 解析 | nlohmann-json（`cpp/core/environ/locale/LocaleFormat.cpp:3`） | json |
 | zlib/md5 导出 | `cpp/core/plugin/PluginImpl.cpp:186-225` | saveStruct 如要压缩、fstat 的 getMD5HashString |
 
 ### 建议新增

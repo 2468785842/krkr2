@@ -63,7 +63,7 @@ def run(engine, parent, timeout):
     for path, source in scripts.items():
         path.write_bytes(b"\xff\xfe" + source.encode("utf-16le"))
 
-    command = [str(engine), "--game=" + root.as_posix(), "--set=showfps=0"]
+    command = [str(engine), "--game=" + root.as_posix()]
     env = os.environ.copy()
     env.setdefault("LIBGL_ALWAYS_SOFTWARE", "1")
     env.setdefault("ALSOFT_DRIVERS", "null")

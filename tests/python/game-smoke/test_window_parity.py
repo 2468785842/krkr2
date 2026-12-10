@@ -82,14 +82,14 @@ class CaptureEnvironmentTest(unittest.TestCase):
 
 
 class CommandTest(unittest.TestCase):
-    def test_renderer_goes_through_set(self):
+    def test_renderer_uses_first_class_argument(self):
         # engine/game 传字符串时工具原样透传；期望值由同一批输入拼出来，断言里
         # 不再出现以 "/" 开头的字面量（这类字面量在 Windows 上不保证相等）。
         engine, game = "/opt/krkr2", "/games/one"
         command = window_parity.build_command(
             engine, game, "hardware", ["--loglevel=warn"])
         self.assertEqual(command, [engine, "--game", game,
-                                   "--set", "renderer=hardware",
+                                   "--renderer=hardware",
                                    "--loglevel=warn"])
 
     def test_engine_prefix_carries_the_interpreter(self):

@@ -1,9 +1,8 @@
 #include "DesktopLaunch.h"
-#include "DesktopSettings.h"
-#include "LaunchOptions.h"
+#include "LaunchTarget.h"
+#include "cli/LaunchParser.h"
 
 #include "tjsCommHead.h"
-#include "ConfigManager/GlobalConfigManager.h"
 #include "SysInitIntf.h"
 #include "log/TVPInitLog.h"
 #include "tjsString.h"
@@ -11,6 +10,7 @@
 #include <cstdio>
 #include <exception>
 #include <filesystem>
+#include <memory>
 #include <stdexcept>
 #include <utility>
 
@@ -21,7 +21,7 @@ namespace krkr::launch {
         std::string target;
         int exitCode = 0;
         std::string launchError;
-        RunOptions run;
+        std::shared_ptr<const settings::Settings> desktopSettings;
 
         void fail(const std::string &message) {
             exitCode = 2;
@@ -36,43 +36,40 @@ namespace krkr::launch {
         target.clear();
         launchError.clear();
         exitCode = 0;
-        run = {};
+        desktopSettings.reset();
         try {
             std::vector<std::string> arguments;
             for(int i = 1; i < argc; ++i)
                 arguments.emplace_back(argv[i]);
             auto options = Parse(arguments);
-            if(options.help) {
-                std::fputs(Usage(), stdout);
+            if(options.launch.help) {
+                std::fputs(HelpText().c_str(), stdout);
                 return 0;
             }
-            if(options.listSettings) {
-                std::fputs(ListDesktopSettings().c_str(), stdout);
+            if(options.launch.listSettings) {
+                std::fputs(ListSettings().c_str(), stdout);
                 return 0;
             }
-            if(!options.game) {
+            if(!options.launch.game) {
                 fail("Launch requires --game PATH");
                 std::fputs(Usage(), stderr);
                 return exitCode;
             }
             // Archive validation below logs, and control mode owns stdout from
             // here on. Redirect before anything can write a startup line.
-            if(options.control)
+            if(options.run.control)
                 TVPRedirectLogsToStderr();
-            target = ResolveTarget(*options.game).generic_u8string();
-            run.headless = options.headless;
-            run.control = options.control;
-            run.frames = options.frames;
-            run.seed = options.seed;
-            run.virtualClock = options.virtualClock;
+            target = ResolveTarget(*options.launch.game).generic_u8string();
+            desktopSettings =
+                std::make_shared<const settings::Settings>(std::move(options));
+            settings::SetActiveSettings(desktopSettings);
             if(prepareHost)
-                prepareHost(options.host);
-            for(const auto &option : options.engineOptions)
+                prepareHost(desktopSettings->launch.host);
+            for(const auto &option : desktopSettings->launch.engineOptions)
                 TVPSetCommandLine(ttstr(option.name).c_str(),
                                   ttstr(option.value));
             if(!ValidateDesktopArchive())
                 return exitCode;
-            iSysConfigManager::SetLaunchOverrides(std::move(options.settings));
             return -1;
         } catch(const std::exception &error) {
             fail(error.what());
@@ -83,7 +80,16 @@ namespace krkr::launch {
     const std::string &DesktopTarget() { return target; }
     int DesktopExitCode() { return exitCode; }
     const std::string &DesktopLaunchError() { return launchError; }
-    const RunOptions &DesktopRunOptions() { return run; }
+
+    const settings::Settings &DesktopSettings() {
+        if(!desktopSettings)
+            throw std::logic_error("Desktop settings are not initialized");
+        return *desktopSettings;
+    }
+
+    const settings::RunSettings &DesktopRunOptions() {
+        return DesktopSettings().run;
+    }
 
     bool ValidateDesktopArchive() {
         if(target.empty())

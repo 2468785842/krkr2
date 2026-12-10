@@ -15,15 +15,14 @@
 #include <vector>
 
 #include "Application.h"
-#include "ConfigManager/GlobalConfigManager.h"
-#include "ConfigManager/IndividualConfigManager.h"
-#include "ConfigManager/LocaleConfigManager.h"
-#include "ConfigManager/PreferenceDefaults.h"
-#include "ConfigManager/PreferenceStorage.h"
+#include "locale/LocaleConfigManager.h"
+#include "host/WritableStorage.h"
+#include "settings/Settings.h"
 #include "EventIntf.h"
 #include "HostFrame.h"
 #include "HostLifecycle.h"
 #include "InputModifiers.h"
+#include "MsgI18n.h"
 #include "MsgIntf.h"
 #include "TVPDialog.h"
 #include "RenderManager.h"
@@ -422,7 +421,7 @@ namespace krkr::headless {
             if(!krkr::assets::CurrentReader())
                 throw std::logic_error(
                     "Headless host resources are not initialized");
-            krkr::config::RequirePreferenceStorage();
+            krkr::host::RequireWritableStorage();
             session = &host;
             try {
                 TVPMainThreadID = std::this_thread::get_id();
@@ -433,12 +432,15 @@ namespace krkr::headless {
                 TJS::TJSSetRandomSeed(options.seed);
                 krkr::virtualclock::Enable(0);
                 TVPUseNullAudioRenderer();
+                {
+                    const auto configuredLanguage =
+                        settings::RequireSettings()->locale.userLanguage;
+                    tvp::i18n::SetLanguage(configuredLanguage.empty()
+                                               ? TVPGetCurrentLanguage()
+                                               : configuredLanguage);
+                }
                 LocaleConfigManager::GetInstance()->Initialize(
                     TVPGetCurrentLanguage());
-                TVPApplyRuntimePreferenceDefaults(
-                    *GlobalConfigManager::GetInstance(), false);
-                IndividualConfigManager::GetInstance()->UsePreferenceAt(
-                    std::filesystem::u8path(game).parent_path().u8string());
                 Application->StartApplication(ttstr(game));
 
                 if(host.Live()) {

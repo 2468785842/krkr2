@@ -34,9 +34,9 @@ python3 tools/game-smoke/core/run_steps.py tslm --engine $B --game-root $G --out
 python3 tools/game-smoke/core/pixel_diff.py \
     out/game-steps/regen-1/checkpoint-11-dialog.bmp out/game-steps/regen-2/checkpoint-11-dialog.bmp --threshold 0
 # 3) 断言打开后两端都要跑满 13 个动作，再按像素对拍跨后端
-python3 tools/game-smoke/core/run_steps.py tslm --engine $B --game-root $G --output-dir out/game-steps/sw --engine-arg=--set=renderer=software
+python3 tools/game-smoke/core/run_steps.py tslm --engine $B --game-root $G --output-dir out/game-steps/sw --engine-arg=--renderer=software
 KRKR2_GPU_COPY=1 python3 tools/game-smoke/core/run_steps.py tslm --engine $B --game-root $G \
-    --output-dir out/game-steps/hw --engine-arg=--set=renderer=hardware --hash-set hash_gpu
+    --output-dir out/game-steps/hw --engine-arg=--renderer=hardware --hash-set hash_gpu
 python3 tools/game-smoke/core/pixel_diff.py \
     out/game-steps/sw/checkpoint-7-opening.bmp out/game-steps/hw/checkpoint-7-opening.bmp --threshold 1
 ```

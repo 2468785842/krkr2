@@ -1,5 +1,5 @@
 #include "AndroidActivity.h"
-#include "ConfigManager/PreferenceStorage.h"
+#include "host/WritableStorage.h"
 #include "launch/DesktopLaunch.h"
 #include "log/TVPInitLog.h"
 #include "resources/LocalAssetReader.h"
@@ -90,9 +90,8 @@ int SDL_main(int, char **) {
             av_jni_set_java_vm(vm, nullptr);
 
         krkr::assets::ScopedReader assets(std::make_shared<ApkAssets>(manager));
-        krkr::config::ScopedPreferenceStorage preferences(
-            std::make_shared<krkr::config::LocalPreferenceStorage>(
-                files, krkr::sdl::ReportPreferenceWriteFailure));
+        krkr::host::ScopedWritableStorage storage(
+            std::make_shared<krkr::host::LocalWritableStorage>(files));
         const auto result =
             krkr::launch::PrepareDesktopLaunch(argc, argv.data());
         if(result < 0)

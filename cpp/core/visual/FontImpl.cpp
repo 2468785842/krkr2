@@ -12,7 +12,7 @@
 #include "Application.h"
 #include "Platform.h"
 #include "TVPLog.h"
-#include "ConfigManager/IndividualConfigManager.h"
+#include "settings/Settings.h"
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
@@ -193,8 +193,7 @@ void TVPInitFontNames() {
 #endif
     do {
         ttstr userFont =
-            IndividualConfigManager::GetInstance()->GetValue<std::string>(
-                "default_font", "");
+            ttstr(krkr::settings::RequireSettings()->font.defaultFont);
         if(!userFont.IsEmpty() && TVPEnumFontsProc(userFont))
             break;
 

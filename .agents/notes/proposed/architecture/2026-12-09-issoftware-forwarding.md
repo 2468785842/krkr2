@@ -11,16 +11,16 @@ Status: proposed
 
 | # | 调用点 | 当前行为（hardware 报自己是软件） | 翻转后行为 | 风险 |
 |---|---|---|---|---|
-| 1 | `LayerBitmapImpl.cpp` 的 `fastGPURoute` | **已与转发解耦**：判据改为 `IsGpuComposited()`（hardware 报真）&& `KRKR2_GPU_TEXT_FAST`（默认关）&& `!ogl_accurate_render`；默认仍走慢路径 `ApplyColorMap` 族（GPU 已接管，两后端 0 差） | 不再随转发翻转；显式打开开关才进 `_CharacterTextureRGBA` + `AlphaBlend_a` 快速路径 | 中：两条路径像素不等价（RGB 双预乘，见下文证据），所以默认关闭 |
+| 1 | `LayerBitmapImpl.cpp` 的 `fastGPURoute` | **已与转发解耦**：判据改为 `IsGpuComposited()`（hardware 报真）&& `KRKR2_GPU_TEXT_FAST`（默认关）；默认仍走慢路径 `ApplyColorMap` 族（GPU 已接管，两后端 0 差） | 不再随转发翻转；显式打开开关才进 `_CharacterTextureRGBA` + `AlphaBlend_a` 快速路径 | 中：两条路径像素不等价（RGB 双预乘，见下文证据），所以默认关闭 |
 | 2 | `LayerIntf.cpp` 的 `IsGPU()`（4 处：CopyRect 偏移、`InternalComplete2_GPU`、`tCompleteDrawable_GPU`） | 假 → `InternalComplete2`/`tCompleteDrawable`（当前生产路径） | 真 → `InternalComplete2_GPU` + `Draw_GPU` + `tCompleteDrawable_GPU` | **高**：这条是 OGL 时代的"GPU 持有权威像素"完成路径，与 SDL_GPU 的"CPU 镜像权威"模型相反，会改 `Layer.getPixel`/`saveLayerImage`/存档缩略图看到的内容 |
 | 3 | `LayerBitmapIntf.cpp` 9-patch 的 `!IsSoftware()` | 假 → 软件 `BltImage` | 真 → `GetRenderMethod("Copy")` + `GetTextureForRender` 纹理路径 | **高**：假定目标纹理可作 render target、生命周期与同步语义都不同，SDL_GPU 下未验证 |
 | 4 | `motionplayer/PrivateMotionGLL.cpp` 的 `selectPrivateMotionGLLRenderMethod` | 软件方法名 | GPU 方法名（`PsScreenBlend_color` 等）+ `alpha_threshold` | 高：插件侧在 SDL_GPU 下未验证 |
 | 5 | `PrivateMotionGLL.cpp` 的 stencil 三处 | 跳过 GL | **裸 GL 调用**（`glClear`/`glStencilOp`/`glEnable(GL_STENCIL_TEST)`/`glDepthMask`） | **高（阻断）**：SDL_GPU 后端没有 GL 上下文 |
 | 6 | `motionplayer/PlayerRenderTargets.cpp` 的 `selectD3DRenderMethod` | 软件方法名 | GPU 方法名 | 高：同 #4 |
 | 7 | `PlayerRenderTargets.cpp` 的 stencil 三处 | 跳过 GL | 裸 GL 调用 | **高（阻断）**：同 #5 |
-| 8 | `motionplayer/PlayerRenderInternal.cpp` 的 `isAccurateSlaRenderEnabled` | 软件 → 恒 `true`（精确路径） | 读 `ogl_accurate_render`（默认 false）→ 非精确插值路径 | 中高：改变视频/动作的采样路径 |
+| 8 | `motionplayer/PlayerRenderInternal.cpp` 的 `isAccurateSlaRenderEnabled` | 软件 → 恒 `true`（精确路径） | 跟随 `IsSoftware()`：hardware 仍报软件，故当前仍为 true；CLI/settings 合并后已不读 `ogl_accurate_render` | 中低：只有 `IsSoftware()` 语义改变时才会翻到非精确路径 |
 | 9 | `RenderManager.cpp` 的 `TVPRecycleRenderTexturesOnExit` | 已注册 manager 都报软件 → 不回收 | 调 `iTVPTexture2D::RecycleProcess()` 回收 GPU 纹理 | 中：退出期行为变化，可能暴露生命周期问题 |
-| 10 | `RenderManager_ogl.cpp` 的 `IsSoftware() { return false; }` | 该后端未注册，无影响 | — | 无 |
+| 10 | `RenderManager_ogl.cpp` 的 `IsSoftware() { return false; }` | 该文件已在 CLI/settings 合并时删除，不再存在 | — | 无 |
 | 11 | `RenderManager.h` 默认实现、`RenderManager.cpp` 软件管理器实现 | 定义本身 | — | 无 |
 | 12 | `SdlGpuRenderManager.cpp` 的转发 | 恒真 | 恒假 | 被评估点 |
 | 13 | `layerExPerspective.cpp` 的 `IsSoftware()` | 整段注释掉 | — | 无 |
@@ -64,7 +64,7 @@ hardware 后端把两件事混在一个布尔里，导致除 #1 之外的 #2~#9 
 实现：`cpp/core/visual/RenderManager.h` 的 `IsSoftware()` 默认实现不动，新增
 `IsGpuComposited()`（默认 `!IsSoftware()`，注释写明"报真不代表像素权威搬去 GPU"）；
 `SdlGpuRenderManager.cpp` 的 `IsSoftware()` 仍转发软件管理器、`IsGpuComposited()` 显式覆写为真；
-`LayerBitmapImpl.cpp` 的 `fastGPURoute = KRKR2_GPU_TEXT_FAST && IsGpuComposited() && !ogl_accurate_render`，
+`LayerBitmapImpl.cpp` 的 `fastGPURoute = KRKR2_GPU_TEXT_FAST && IsGpuComposited()`，
 开关走 `environ/sdl3/EnvSwitch.h`（默认关）。单测断言 hardware 上 `IsSoftware()==true` 且
 `IsGpuComposited()==true`、software 两者皆假。
 
@@ -96,7 +96,7 @@ alpha、只是公式不同（慢路径 `ApplyColorMap_d` 走 sopa 表，`cpp/cor
   分支切到 GPU 语义"，与本文 #2 的判断一致。
 - 13 处影响面逐项核对（dirty working tree）：只有 `LayerBitmapImpl.cpp` 的 `fastGPURoute` 改用新查询；
   `LayerIntf.cpp` 的 4 处 `IsGPU()`、9-patch、motionplayer 四个文件、`RenderManager.cpp` 的
-  `TVPIsSoftwareRenderManager()`、`RenderManager_ogl.cpp`、`layerExPerspective.cpp` 的 `git diff` 为空。
+  `TVPIsSoftwareRenderManager()`、`layerExPerspective.cpp` 的 `git diff` 为空；`RenderManager_ogl.cpp` 已在 CLI/settings 合并时删除。
 - `KRKR2_GPU_TEXT_FAST=1` 轮的同配置两次运行都稳定在 40/2.762%（`repeat 0`）；开关打开时的快速路径
   还顺带修掉一处悬垂纹理（`CreateTexture2D(tmp->GetBits(), …)` 是引用调用方缓冲，改成先建空纹理再
   `Update`），修前同一配置会出现 40/238 两种结果、repeat 失败。

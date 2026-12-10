@@ -2,7 +2,7 @@
 
 服务于 [2026-12-09-gpu-composite-flip-decision.md](2026-12-09-gpu-composite-flip-decision.md)。
 正文只留结论、当前数据、判据与触发条件；这里保存 2026-12-09/10 的测量口径、Tracy 数据、
-差距构成与复现命令，追溯时读取。
+差距构成与复现命令，追溯时读取。合并 CLI/settings 前的命令写作 `--set=renderer=x`，现在写作 `--renderer x`；下文保留历史原样。
 
 ## 测量口径（2026-12-09）
 

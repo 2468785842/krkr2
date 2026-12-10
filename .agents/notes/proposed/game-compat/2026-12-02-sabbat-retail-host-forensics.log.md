@@ -101,7 +101,7 @@ root.saveLayerImage("out_render.png", "png");   // 也支持 "bmp"
 
 `out/sabbat-loose`（松散全量树，48391 文件 / 4.5 GB）用我们的 krkr2 能起来：
 
-- `--game out/sabbat-loose --set renderer=software --rpc=stdio`
+- `--game out/sabbat-loose --renderer=software --rpc=stdio`
 - 窗口/帧是 **1280×720**（游戏 Config 自己设的，不是我宿主里那种 32×32）
 - 脚本正常推进：`text()` 显示 `custom.ks` 行号 63→67→69→71
 - **但合成出来的整帧是纯黑**（1280×720 采样全部非白且为黑，PNG 只有 2.7 KB）

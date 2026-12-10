@@ -46,7 +46,7 @@
 #undef uint32_t
 
 #include "Platform.h"
-#include "ConfigManager/IndividualConfigManager.h"
+#include "settings/Settings.h"
 
 //---------------------------------------------------------------------------
 // global data
@@ -196,14 +196,13 @@ void TVPBeforeSystemInit() {
         TVPAddImportantLog(TVPFormatMessage(TVPInfoTotalPhysicalMemory,
                                             tjs_int64(TVPTotalPhysMemory)));
         if(TVPTotalPhysMemory > 256 * 1024 * 1024) {
-            std::string str =
-                IndividualConfigManager::GetInstance()->GetValue<std::string>(
-                    "memusage", "unlimited");
-            if(str == ("low"))
+            const auto usage =
+                krkr::settings::RequireSettings()->performance.memoryUsage;
+            if(usage == krkr::settings::MemoryUsage::Low)
                 TVPTotalPhysMemory = 0; // assumes zero
-            else if(str == ("medium"))
+            else if(usage == krkr::settings::MemoryUsage::Medium)
                 TVPTotalPhysMemory = 128 * 1024 * 1024;
-            else if(str == ("high"))
+            else if(usage == krkr::settings::MemoryUsage::High)
                 TVPTotalPhysMemory = 256 * 1024 * 1024;
         } else { // use minimum memory usage if less than 256M(512M
                  // physics)
@@ -301,15 +300,11 @@ void TVPAfterSystemInit() {
         }
     }
     // check TVPGraphicSplitOperation option
-    std::string _val =
-        IndividualConfigManager::GetInstance()->GetValue<std::string>(
-            "renderer", "software");
-    if(_val != "software") {
+    const auto &active = *krkr::settings::RequireSettings();
+    if(active.render.renderer != krkr::settings::Renderer::Software) {
         TVPGraphicSplitOperationType = gsotNone;
     } else {
-        TVPDrawThreadNum =
-            IndividualConfigManager::GetInstance()->GetValue<int>(
-                "software_draw_thread", 0);
+        TVPDrawThreadNum = active.performance.softwareDrawThread;
         if(TVPGetCommandLine(TJS_W("-gsplit"), &opt)) {
             ttstr str(opt);
             if(str == TJS_W("no"))

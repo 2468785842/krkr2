@@ -28,17 +28,14 @@ CPU 渲染器不创建 Cocos 纹理；历史的 Cocos 宿主曾通过 `environ/c
 
 ## 内建渲染器注册
 
-`RenderManager.cpp` 的内建注册器同时引用软件和 OpenGL 工厂；OpenGL 工厂实现在
-`ogl/RenderManager_ogl.cpp`。显式函数引用保证普通静态库链接保留该对象，
-不能仅依赖 OpenGL 翻译单元内的静态构造器，或依赖测试驱动的诊断函数引用。
-注册阶段只保存工厂地址；创建管理器及 GL 初始化仍在首次实际请求时执行。
+`RenderManager.cpp` 的内建注册器现在只注册软件工厂；旧 `ogl/RenderManager_ogl.cpp` 已删除，
+不再注册或参与链接。注册阶段只保存工厂地址；创建管理器及初始化仍在首次实际请求时执行。
 位图持有的纹理指针从空值开始，构造期间的渲染器异常可安全展开。
 
 `RenderCleanup.h` 的 `TVPRecycleRenderTexturesOnExit()` 只检查工厂中已经成功初始化的管理器，
 不通过默认管理器查询触发创建。Windows/Android 的退出回收调用该入口；未知渲染器配置不能在退出时被再次初始化。
-可选 `KRKR2_ENABLE_SCRIPT_SMOKE=ON` 注册 `renderer-error-runtime`，由自制脚本捕获未知渲染器错误，
-再从 `AfterStartup.tjs` 请求退出，要求无强停且退出码为 0。脚本启动执行期间的 `System.exit` 原本不会退出，
-因此不能将启动脚本里的即时退出当作这条清理路径的验收。
+可选 `KRKR2_ENABLE_SCRIPT_SMOKE=ON` 注册 `renderer-error-runtime`，验证未知 `--renderer`
+在创建窗口前以退出码 2 被拒绝，且不会进入图形启动。
 
 ## SDL_GPU 呈现转正（macOS 默认开启）
 
@@ -227,8 +224,7 @@ dstBlend（`LookupDstBlend` → `SdlGpuRenderManager.cpp` 的 TryGpuCopy dstBlen
 `iTVPRenderManager::IsGpuComposited()`（`cpp/core/visual/RenderManager.h`）只回答"这一笔能否交给
 GPU 合成"，默认 `!IsSoftware()`，注释写明"报真不代表像素权威搬去 GPU"；`hardware` 覆写为真，
 `IsSoftware()` 仍如实转发软件管理器（见 [IsSoftware() 转发的影响面](../../.agents/notes/proposed/architecture/2026-12-09-issoftware-forwarding.md)）。
-`LayerBitmapImpl.cpp` 的 `fastGPURoute` 改用该查询，并要求 `KRKR2_GPU_TEXT_FAST=1`（默认关）与
-`ogl_accurate_render` 关闭。
+`LayerBitmapImpl.cpp` 的 `fastGPURoute` 改用该查询，并要求 `KRKR2_GPU_TEXT_FAST=1`（默认关）。
 
 默认关闭的原因：快速路径先 `TVPConvertAlphaToAdditiveAlpha`，`AlphaBlend_a` 内部再做一次
 `alpha_to_premulalpha`（`cpp/core/visual/tvpgl.cpp:708-728` → `TVPAddAlphaBlend_a_d/_a`），RGB 被乘两遍

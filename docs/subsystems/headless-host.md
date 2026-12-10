@@ -25,7 +25,7 @@ krkr2 --game /games/example --headless --frames 600 --script-backend=ciallang
 参数解析与错误码见[桌面命令行](desktop-cli.md)。
 
 无头模式复用 SDL3 宿主的平台服务（`environ/sdl3/*/HostServices`、`Platform_*.cpp`、
-JSON 配置与本地资源），只是不初始化 SDL 视频子系统、不创建 `SDL_Window`、
+语言 JSON 与本地资源），只是不初始化 SDL 视频子系统、不创建 `SDL_Window`、
 不启动帧间等待。因此它不是第二个宿主实现，而是同一入口下的一个模式。
 
 ## 确定性与虚拟时钟

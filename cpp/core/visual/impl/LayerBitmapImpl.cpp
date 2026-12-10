@@ -30,7 +30,6 @@
 // #include "WindowFormUnit.h"
 void TVPInitWindowOptions();
 #include "UtilStreams.h"
-#include "ConfigManager/IndividualConfigManager.h"
 // 布尔开关的统一解析（KRKR2_GPU_TEXT_FAST）；只用头文件里的 inline，不引入
 // environ 的链接依赖。
 #include "sdl3/EnvSwitch.h"
@@ -842,11 +841,7 @@ bool tTVPNativeBaseBitmap::InternalBlendText(tTVPCharacterData *data,
     static const bool textFastRequested =
         krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_TEXT_FAST", false);
     static const bool gpuComposited = TVPGetRenderManager()->IsGpuComposited();
-    static const bool accurateRender =
-        IndividualConfigManager::GetInstance()->GetValue<bool>(
-            "ogl_accurate_render", false);
-    static bool fastGPURoute =
-        textFastRequested && gpuComposited && !accurateRender;
+    static bool fastGPURoute = textFastRequested && gpuComposited;
     if(getenv("KRKR2_GPU_STATS")) {
         static bool announced = false;
         if(!announced) {
@@ -854,8 +849,7 @@ bool tTVPNativeBaseBitmap::InternalBlendText(tTVPCharacterData *data,
             const char *reason = fastGPURoute ? "gpu-composited capability"
                 : !textFastRequested
                 ? "text-fast-path-disabled(KRKR2_GPU_TEXT_FAST)"
-                : !gpuComposited ? "render-manager-not-gpu-composited"
-                                 : "accurate-render-enabled";
+                : "render-manager-not-gpu-composited";
             fprintf(stderr, "[text] route=%s reason=%s\n",
                     fastGPURoute ? "fast(additive-alpha texture)"
                                  : "slow(ApplyColorMap family)",

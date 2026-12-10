@@ -1,11 +1,13 @@
 # Single source of truth mapping KRKR2_TEST_SCOPE to test directories.
 # Every test directory mirrors the cpp/ module it covers; see tests/README.md.
 set(KRKR2_TEST_DIRS_config
-    core/environ/config_manager
+    core/environ/host
+    core/environ/locale
     core/environ/resources
 )
 set(KRKR2_TEST_DIRS_launch
     core/environ/launch
+    core/environ/settings
 )
 set(KRKR2_TEST_DIRS_strings
     core/tjs2
@@ -25,13 +27,16 @@ set(KRKR2_TEST_DIRS_full
     core/environ/sdlgpu
     core/archive
     core/base
-    core/environ/config_manager
+    core/environ/host
     core/environ/launch
+    core/environ/locale
     core/environ/resources
+    core/environ/settings
     core/event
     core/imageops
     core/input
     core/log
+    core/msg
     core/movie
     core/tjs2
     core/visual
@@ -48,7 +53,7 @@ function(krkr2_add_test_directories scope)
 
     set(dirs ${KRKR2_TEST_DIRS_${scope}})
     if(scope STREQUAL "platform" AND KRKR2_BUILD_APP)
-        list(APPEND dirs core/environ/launch)
+        list(APPEND dirs core/environ/launch core/environ/settings)
     endif()
 
     foreach(dir IN LISTS dirs)
@@ -58,7 +63,7 @@ function(krkr2_add_test_directories scope)
 
     # The static link closure only exists when the application libraries are built.
     if(KRKR2_BUILD_APP AND scope MATCHES "^(full|platform|archives)$")
-        add_subdirectory("${KRKR2_TESTS_DIR}/unit-tests/core/archive/libarchive"
+        add_subdirectory("${CMAKE_SOURCE_DIR}/tests/unit-tests/core/archive/libarchive"
             "${CMAKE_BINARY_DIR}/tests/unit-tests/core/archive/libarchive")
     endif()
 endfunction()

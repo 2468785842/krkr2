@@ -33,6 +33,7 @@ import java.util.List;
 public final class LauncherActivity extends AppCompatActivity {
     private static final String STATE_SETTINGS = "settings";
     private static final String ARGUMENTS = "engineArguments";
+    private static final String SETTING_PREFIX = "setting_";
 
     private GameLibrary library;
 
@@ -175,7 +176,7 @@ public final class LauncherActivity extends AppCompatActivity {
         }
         try {
             ArrayList<String> arguments = new ArrayList<>(Arrays.asList("--game", path));
-            arguments.addAll(engineArguments(savedArguments()));
+            arguments.addAll(buildArguments());
             String[] argv = arguments.toArray(new String[0]);
             EngineSettings.checkLaunch(argv);
             launching = true;
@@ -204,6 +205,21 @@ public final class LauncherActivity extends AppCompatActivity {
         return arguments;
     }
 
+    private List<String> buildArguments() {
+        ArrayList<String> arguments = new ArrayList<>();
+        for (String row : EngineSettings.schema()) {
+            String[] fields = row.split("\t", -1);
+            if (fields.length < 4) {
+                continue;
+            }
+            arguments.add(fields[1]);
+            arguments.add(getPreferences(MODE_PRIVATE)
+                    .getString(SETTING_PREFIX + fields[0], fields[3]));
+        }
+        arguments.addAll(engineArguments(savedArguments()));
+        return arguments;
+    }
+
     private void showSettings() {
         MaterialToolbar toolbar = page(R.string.settings, true);
         toolbar.getMenu().add(R.string.back).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
@@ -213,22 +229,16 @@ public final class LauncherActivity extends AppCompatActivity {
         });
 
         try {
-            String[] rows = EngineSettings.read(getFilesDir().getAbsolutePath());
-            LinearLayout compatibility = new LinearLayout(this);
-            compatibility.setOrientation(LinearLayout.VERTICAL);
-            compatibility.setVisibility(View.GONE);
-            compatibility.addView(label(getString(R.string.compatibility_summary)));
-            for (int i = 0; i < rows.length; i += 3) {
-                String key = rows[i];
-                boolean legacy = key.startsWith("ogl_") || key.startsWith("GL_")
-                        || key.equals("menu_handler_opa") || key.equals("outputlog");
-                addSetting(legacy ? compatibility : content, key, rows[i + 1], rows[i + 2]);
+            for (String row : EngineSettings.schema()) {
+                String[] fields = row.split("\t", -1);
+                if (fields.length < 4) {
+                    continue;
+                }
+                String value = getPreferences(MODE_PRIVATE)
+                        .getString(SETTING_PREFIX + fields[0], fields[3]);
+                addSetting(content, fields[0], fields[2], value);
             }
             addButton(content, getString(R.string.engine_arguments), true, this::editArguments);
-            addButton(content, getString(R.string.compatibility_settings), true,
-                    () -> compatibility.setVisibility(
-                            compatibility.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
-            content.addView(compatibility);
         } catch (RuntimeException failure) {
             showError(failure.getMessage());
         }
@@ -248,8 +258,6 @@ public final class LauncherActivity extends AppCompatActivity {
             });
             group.addView(toggle, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        } else if (key.equals("renderer")) {
-            group.addView(label(name + " · " + getString(R.string.renderer_summary)));
         } else {
             String display = value.isEmpty() ? getString(R.string.empty_value) : value;
             MaterialButton button = addButton(group, name + " · " + display, true, null);
@@ -284,14 +292,10 @@ public final class LauncherActivity extends AppCompatActivity {
     }
 
     private boolean saveSetting(String key, String value) {
-        try {
-            EngineSettings.save(getFilesDir().getAbsolutePath(), new String[]{key + "=" + value});
-            Snackbar.make(root, R.string.saved, Snackbar.LENGTH_SHORT).show();
-            return true;
-        } catch (RuntimeException failure) {
-            showError(failure.getMessage());
-            return false;
-        }
+        getPreferences(MODE_PRIVATE).edit()
+                .putString(SETTING_PREFIX + key, value).apply();
+        Snackbar.make(root, R.string.saved, Snackbar.LENGTH_SHORT).show();
+        return true;
     }
 
     private void editArguments() {

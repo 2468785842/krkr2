@@ -269,7 +269,7 @@ def drive_backend(engine, game, renderer, args, output_dir):
     """在给定后端上跑同一段对话脚本，返回样本与 stderr 摘要。"""
     label = renderer
     stderr_path = output_dir / f"{label}.err"
-    engine_args = ["--headless", f"--set=renderer={renderer}"]
+    engine_args = ["--headless", f"--renderer={renderer}"]
     engine_args.extend(args.engine_arg or ())
     saved = {}
     for name, value in args.env.items():

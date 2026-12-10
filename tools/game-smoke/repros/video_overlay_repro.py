@@ -100,8 +100,8 @@ def capture(engine, game_dir, out, tag):
         "KRKR2_CAPTURE_FRAMES": str(CAPTURE_FRAMES),
         "KRKR2_CAPTURE_OVERLAY": "1",
     }
-    command = [str(engine), "--game", str(game_dir), "--set",
-               f"renderer={tag}"]
+    command = [str(engine), "--game", str(game_dir),
+               f"--renderer={tag}"]
     log = out / f"{tag}.log"
     with open(log, "w", encoding="utf-8") as handle:
         process = subprocess.Popen(command, env={**os.environ, **env},

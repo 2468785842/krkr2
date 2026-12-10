@@ -2,7 +2,6 @@
 // Split from PlayerRender.cpp for maintainability.
 //
 #include "PlayerRenderInternal.h"
-#include "ConfigManager/IndividualConfigManager.h"
 #include "MotionTraceWeb.h"
 #include "RenderManager.h"
 
@@ -569,14 +568,7 @@ namespace motion::internal::render_detail {
 
     bool isAccurateSlaRenderEnabled() {
         auto *renderManager = TVPGetRenderManager();
-        if(renderManager && renderManager->IsSoftware()) {
-            return true;
-        }
-        auto *config = IndividualConfigManager::GetInstance();
-        if(!config) {
-            return false;
-        }
-        return config->GetValue<bool>("ogl_accurate_render", false);
+        return renderManager && renderManager->IsSoftware();
     }
 
     tTVPRect localRectFromItem(

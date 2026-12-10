@@ -23,7 +23,7 @@ Windows、macOS、Android 的新改动仍需对应 CI；此前通过的商业游
 | 7zip | 7z 归档读取和 `environ/XP3ArchiveRepack.cpp` 的重打包；不能因有 libarchive 就直接删除 |
 | libarchive、unrar | `base/UtilStreams.cpp`，实际编译目标是 `core_storage`；保留格式与解包接口，依赖归属已收回实际消费者 |
 | XML、zlib、bzip2、liblzma、LZ4、zstd | libarchive 导入目标自身的传递依赖；不再靠 `base` 或配置模块偶然链接 |
-| nlohmann-json | JSON 配置与语言资源，见[宿主资源与配置](host-resources.md) |
+| nlohmann-json | 语言 JSON 与控制通道，见[宿主资源、语言与可写目录](host-resources.md) |
 | Blend2D/AsmJit | `plugins/layerExDraw` 的唯一绘制后端（所有平台，含 Windows）；旧 GDI+ 实现已删除。是插件能力，不是遗留的 Cocos 依赖 |
 | GLEW/OpenGL | 旧渲染路径和 motionplayer 的私有 GL 路径仍引用；SDL3 软件呈现不表示整个引擎已无 GL 代码 |
 | SDL3 | 独立桌面窗口、输入、手柄及宿主服务 |
@@ -31,7 +31,7 @@ Windows、macOS、Android 的新改动仍需对应 CI；此前通过的商业游
 | Cocos、GLFW、TIFF 等旧宿主闭包 | macOS/Android 和旧混合宿主仍使用；`KRKR2_SDL3_ONLY=ON` 不进入这组依赖 |
 | Boost.Iostreams/Phoenix/Spirit | PSD 插件，已有 `KRKR2_ENABLE_PSD=OFF`；默认开启保留兼容性 |
 | Breakpad、dirent、平台音频/系统库 | 按平台选择；不能用 Linux 源码未引用推断 Windows/Android 无用 |
-| Catch2、argparse、vcpkg 构建工具 | 测试、XP3 命令行工具与 SDK 构建期依赖；分别由 tests/tools/features 选择，不等于运行时包大小 |
+| Catch2、argparse、vcpkg 构建工具 | 测试、运行时/XP3 命令行解析与 SDK 构建期依赖；分别由 tests/cli/tools features 选择，不等于运行时包大小 |
 
 ## 本轮精简
 
