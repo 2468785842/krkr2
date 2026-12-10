@@ -155,8 +155,7 @@ def run_backend(engine, output, renderer):
     os.environ["KRKR2_GPU_STATS"] = "1"
     try:
         with HeadlessClient(str(engine), str(game), seed=0,
-                            engine_args=["--headless",
-                                         f"--set=renderer={renderer}"],
+                            engine_args=[f"--renderer={renderer}"],
                             stderr_path=str(stderr_path)) as client:
             client.step(STEP_FRAMES)
             image = output / renderer / "composite.bmp"

@@ -1,7 +1,7 @@
 # 自制 ImageOps 渲染回归
 
 场景只使用自制色块，不包含商业游戏。使用真实 Window/Layer、`perspective.dll` 插件和
-软件/OpenGL 两个管理器运行四种 stretchCopy、doBoxBlur、affineCopy 与 perspectiveCopy。
+软件渲染管理器运行四种 stretchCopy、doBoxBlur、affineCopy 与 perspectiveCopy。
 
 ```sh
 python tools/game-smoke/repros/imageops_repro.py /path/to/krkr2 out/imageops-runtime --capture
@@ -12,10 +12,10 @@ Linux 可用 `LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null xvfb-run -a`；Windows
 在隔离 runtime 目录使用既有固定哈希 Mesa，不修改系统 OpenGL。
 不传 capture 时仅验证图层像素与正常退出，不能声称最终 Cocos 帧已检查。
 
-控制器为两个管理器各建全新目录并写入独立 `Kirikiroid2Preference.json`，不改全局配置。
+控制器为每个配置建全新目录，并通过 `--renderer` / `--software-texture` 一级参数启动；不写任何偏好 JSON。
 每项操作检查四个不靠边界的已知不透明像素（RGB 和 alpha）；合成图层导出 BMP 后，
 控制器重新解码并检查 28 个样本和未绘制区保护像素。
-颜色的 R/B 相同，用于隔离已有 OpenGL getMainPixel 的原始通道顺序；这不验证通道交换。
+颜色的 R/B 相同，用于隔离软件合成路径的原始通道顺序；这不验证通道交换。
 
 capture 模式还要求驱动报告实际管理器与请求一致、唯一序号的 capture-saved 完成回执、
 实际 PNG 中每种场景颜色至少有 16 个像素，防止空帧或未绘制的启动器被误认为通过。

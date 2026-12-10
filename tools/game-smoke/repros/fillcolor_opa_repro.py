@@ -100,7 +100,7 @@ def run_once(engine, output, label, renderer):
     command = [str(engine), "--game", str(game), "--headless",
                f"--frames={WINDOW_FRAMES}"]
     if renderer:
-        command.append(f"--set=renderer={renderer}")
+        command.append(f"--renderer={renderer}")
     try:
         result = subprocess.run(command, capture_output=True, text=True,
                                 timeout=180)

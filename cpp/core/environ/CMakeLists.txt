@@ -4,7 +4,9 @@ project(core_environ_module LANGUAGES CXX)
 set(ENVIRON_PATH ${CMAKE_CURRENT_LIST_DIR})
 
 add_subdirectory(resources)
-add_subdirectory(ConfigManager)
+add_subdirectory(settings)
+add_subdirectory(locale)
+add_subdirectory(host)
 add_subdirectory(launch)
 
 add_library(${PROJECT_NAME} STATIC
@@ -153,7 +155,9 @@ target_include_directories(${PROJECT_NAME}
 target_link_libraries(${PROJECT_NAME} PRIVATE
     core_input
     core_host_assets
-    core_config
+    core_settings
+    core_locale
+    core_host_services
     core_launch
 )
 

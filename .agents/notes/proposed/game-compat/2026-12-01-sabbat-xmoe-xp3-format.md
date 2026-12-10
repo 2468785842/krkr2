@@ -101,7 +101,7 @@ patch3 → patch4 → 其余归档）把解包结果合并成松散目录（约 
 然后：
 
 ```powershell
-out\windows\debug\bin\krkr2\krkr2.exe --game out\sabbat-loose --headless --frames 120 --set renderer=software
+out\windows\debug\bin\krkr2\krkr2.exe --game out\sabbat-loose --headless --frames 120 --renderer=software
 ```
 
 结果：`startup.tjs` 启动完成（`Startup script ended.`）、`AfterInit.tjs` 与图形资源加载

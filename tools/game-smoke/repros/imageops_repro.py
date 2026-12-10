@@ -57,7 +57,7 @@ def bmp_rgb(path, x, y, expected_size=(384, 192)):
     return (r, g, b)
 
 
-def frame_failures(path, renderer="opengl"):
+def frame_failures(path, renderer="software"):
     expected = [(64, 160, 64), (160, 64, 160), (64, 64, 64), (160, 160, 160)]
     panels = [(i*96, 0, [(24,16),(72,16),(24,48),(72,48)]) for i in range(4)]
     panels += [(0,96,[(16,16),(48,16),(16,48),(48,48)]),
@@ -149,43 +149,39 @@ def run(engine, destination, seconds=60, capture=False, profiles=False, renderer
     engine = engine.resolve()
     destination.mkdir(parents=True, exist_ok=False)
     reports = []
-    configurations = [("software","software",{},None), ("opengl","opengl",{},None)]
+    configurations = [("software", "software", {}, None)]
     if profiles:
         configurations = [
-            ("software","software",{"software_compress_tex":"none"},"none"),
-            ("opengl","opengl",{"ogl_compress_tex":"none"},"none"),
-            *[("software-"+name,"software",{"software_compress_tex":value},expected)
-              for name,value,expected in [("halfline","halfline","halfline"), ("lz4","lz4","lz4"),
-                                         ("lz4tlg5","lz4+tlg5","lz4+tlg5"), ("unknown","invalid","none")]],
-            ("opengl-half","opengl",{"ogl_compress_tex":"half","ogl_max_texsize":"512",
-             **{key:"0" for key in ("GL_ARB_copy_image","GL_EXT_copy_image","GL_OES_copy_image","GL_NV_copy_image")}},"half"),
-            ("opengl-unknown","opengl",{"ogl_compress_tex":"invalid"},"none")]
+            ("software", "software", {}, "none"),
+            *[("software-" + name, "software", {"software_compress_tex": value}, expected)
+              for name, value, expected in [("halfline", "halfline", "halfline"),
+                                            ("lz4", "lz4", "lz4"),
+                                            ("lz4tlg5", "lz4+tlg5", "lz4+tlg5"),
+                                            ("unknown", "invalid", "none")]],
+        ]
     if renderer_filter:
         configurations = [item for item in configurations if item[1] == renderer_filter]
-    for profile,renderer,settings,expected_storage in configurations:
+    for profile, renderer, settings, expected_storage in configurations:
         root = (destination / profile).resolve()
         root.mkdir()
+
         source = Path(__file__).resolve().parent / "fixtures" / "imageops/startup.tjs"
         shutil.copy2(source, root / "startup.tjs")
-        preferences = {"renderer":renderer, **settings}
-        cli_settings = {}
-        if profile == "opengl-half":
-            cli_settings = {"renderer": "opengl", "ogl_max_texsize": "512"}
-            preferences.update(renderer="software", ogl_max_texsize="1024")
-        preference_path = root / "Kirikiroid2Preference.json"
-        preference_path.write_text(json.dumps({"version": 1, "values": preferences}), encoding="utf-8")
         if capture:
             (root / "interaction-fixture.json").write_text('{"fixture":"imageops"}')
-        # renderer 走 Kirikiroid2Preference.json 与 --set；引擎没有
-        # -imageops-renderer / -render-storage-probe / -ui-contract-driver 这些开关，
-        # fixture 只能靠标记文件得知本次用的是哪个渲染器。
+        # renderer 与软件纹理模式都是一级 CLI 参数；引擎没有
+        # -imageops-renderer / -render-storage-probe 这些开关，fixture 只能靠
+        # 标记文件得知本次用的是哪个渲染器。
         (root / f"imageops-renderer-{renderer}.txt").write_text(renderer + "\n", encoding="utf-8")
-        command = [str(engine), "--game=" + str(root)]
-        command.extend(f"--set={key}={value}" for key, value in cli_settings.items())
-        report = {"engine": str(engine), "engine_sha256": digest(engine), "script_sha256": digest(root / "startup.tjs"),
+        command = [str(engine), "--game=" + str(root), f"--renderer={renderer}"]
+        if "software_compress_tex" in settings:
+            command.append(f"--software-texture={settings['software_compress_tex']}")
+        report = {"engine": str(engine), "engine_sha256": digest(engine),
+                  "script_sha256": digest(root / "startup.tjs"),
                   "controller_sha256": digest(Path(__file__)),
-                  "preferences_sha256": digest(preference_path), "cli_settings": cli_settings,
-                  "renderer_requested": renderer, "profile":profile, "preferences":preferences,
+                  "cli_settings": settings,
+                  "renderer_requested": renderer, "profile": profile,
+                  "settings": settings,
                   "command": command, "forced_stop": False, "failures": []}
         deadline = time.monotonic() + seconds
         with (root / "process.log").open("wb") as output:
@@ -208,11 +204,6 @@ def run(engine, destination, seconds=60, capture=False, profiles=False, renderer
                     if profiles:
                         if report["texture_storage"] != expected_storage:
                             raise RuntimeError("Effective texture storage differs from requested profile")
-                        if profile == "opengl-half":
-                            if report["texture_limit"] != 512:
-                                raise RuntimeError("Texture limit preference was not applied")
-                            if sys.platform != "win32" and report["arb_copy_image"]:
-                                raise RuntimeError("Disabled GL extension remained active")
                     phases = []
                     report["presentation_phases"] = phases
                     for step, (width, height, color) in enumerate([
@@ -267,8 +258,6 @@ def run(engine, destination, seconds=60, capture=False, profiles=False, renderer
             required += ["passed:storage-readback", "passed:storage-readback-large"]
         report["failures"] += ["Missing or repeated event: " + e for e in required if report["events"].count(e) != 1]
         report["failures"] += [e for e in report["events"] if e.startswith("error:")]
-        if cli_settings and digest(preference_path) != report["preferences_sha256"]:
-            report["failures"].append("CLI settings modified the saved preferences")
         if report["forced_stop"] or report["exit_code"] != 0:
             report["failures"].append("Engine did not exit normally")
         image = root / "imageops.bmp"
@@ -293,8 +282,8 @@ if __name__ == "__main__":
     parser.add_argument("engine", type=Path)
     parser.add_argument("destination", type=Path)
     parser.add_argument("--capture", action="store_true", help="Require the opt-in UI test driver")
-    parser.add_argument("--profiles", action="store_true", help="Verify eight renderer storage/configuration profiles")
-    parser.add_argument("--renderer", choices=("software", "opengl"), help="Run only the selected renderer")
+    parser.add_argument("--profiles", action="store_true", help="Verify software texture storage profiles")
+    parser.add_argument("--renderer", choices=("software",), help="Run only the selected renderer")
     args = parser.parse_args()
     raise SystemExit(run(args.engine, args.destination, capture=args.capture, profiles=args.profiles,
                         renderer_filter=args.renderer))

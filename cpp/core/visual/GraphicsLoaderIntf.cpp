@@ -28,7 +28,7 @@
 #include "tjsDictionary.h"
 #include "ScriptMgnIntf.h"
 #include "RenderManager.h"
-#include "ConfigManager/LocaleConfigManager.h"
+#include "locale/LocaleConfigManager.h"
 #include <mutex>
 #include <thread>
 #include <condition_variable>

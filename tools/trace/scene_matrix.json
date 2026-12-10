@@ -23,7 +23,7 @@
       "path": "tools/game-smoke/games/tslm",
       "scene_file": "steps.json",
       "kind": "game-data",
-      "runner": "python3 tools/game-smoke/core/run_steps.py tslm --engine <krkr2> --game-root <已准备副本> --engine-arg=--set=renderer=software --output-dir out/game-steps/base-sw",
+      "runner": "python3 tools/game-smoke/core/run_steps.py tslm --engine <krkr2> --game-root <已准备副本> --engine-arg=--renderer=software --output-dir out/game-steps/base-sw",
       "covers_by": null,
       "description": "真实游戏（KAG3）：标题、立绘、对白文字与转场，主要走 AlphaBlend/Copy/ApplyColorMap；未逐方法核对，画面级对拍用 run_steps.py + pixel_diff.py 或 window_parity.py。"
     },

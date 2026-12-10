@@ -29,10 +29,10 @@ platforms/<平台>/main.cpp                 进程入口
 ## 启动链路
 
 1. `platforms/linux|windows|macos/main.cpp` 进入 `DesktopLaunch`。目标解析规则在
-   [LaunchOptions.cpp](../cpp/core/environ/launch/LaunchOptions.cpp)：
+   [LaunchTarget.cpp](../cpp/core/environ/launch/LaunchTarget.cpp)：
    - 传入目录：优先散装 `startup.tjs`，否则 `data.xp3`；
    - 传入归档：必须能在根目录找到 `startup.tjs`（`TVPCheckArchive`），否则拒绝启动。
-2. 宿主在归档校验前安装本地资源、配置和平台服务（见[当前架构](architecture.md)与
+2. 宿主在归档校验前安装本地资源、可写目录和平台服务（见[当前架构](architecture.md)与
    [桌面运行时](subsystems/native-runtime.md)）。
 3. `SdlHost::Run` 调用 `Application->StartApplication(path)`。
 4. [Application.cpp](../cpp/core/environ/Application.cpp) 中的启动顺序：
@@ -224,10 +224,10 @@ UTF-16LE 或旧编码，不要用只按 UTF-8 解码的脚本去改工程文件�
 
 - `cpp/core` 不直接依赖 Win32/Cocoa/GTK；平台差异由 `platforms/` 和
   `environ/sdl3/<平台>/` 的 HostServices 提供（菜单、文件对话框、剪贴板、IME、资源根、配置路径）。
-- 桌面渲染固定软件；`--set renderer=...` 指定非 software 会被拒绝（见[桌面命令行](subsystems/desktop-cli.md)）。
+- 桌面渲染固定软件；`--renderer=...` 指定非 software/hardware 会被拒绝（见[桌面命令行](subsystems/desktop-cli.md)）。
 - Android 的 Material 启动器是独立进程，游戏在另一个 SDL3 进程里运行；不要假设启动器和游戏共享
   TJS 状态。
-- 设置与资源路径见[宿主资源与 JSON 配置](subsystems/host-resources.md)；
+- 设置与资源路径见[宿主资源、语言与可写目录](subsystems/host-resources.md)；
   恢复其他平台要接新宿主，不能照搬旧实现。
 
 ## AI 常见误解速查
@@ -250,7 +250,7 @@ UTF-16LE 或旧编码，不要用只按 UTF-8 解码的脚本去改工程文件�
 
 | 想了解 | 先读 |
 |---|---|
-| 进程怎么起来、参数怎么解析 | `platforms/*/main.cpp`、`environ/launch/DesktopLaunch.cpp`、`LaunchOptions.cpp` |
+| 进程怎么起来、参数怎么解析 | `platforms/*/main.cpp`、`environ/launch/DesktopLaunch.cpp`、`environ/launch/cli/LaunchParser.cpp`、`environ/settings/Settings.h` |
 | 窗口/输入/帧循环 | `environ/sdl3/SdlHost.cpp`、`core/event/FrameStep.*` |
 | 脚本加载与启动 | `script/ScriptMgnIntf.cpp`、`sysinit/impl/SysInitImpl.cpp` |
 | 存储与归档 | `base/StorageIntf.cpp`、`storage/impl/`、`archive/` |

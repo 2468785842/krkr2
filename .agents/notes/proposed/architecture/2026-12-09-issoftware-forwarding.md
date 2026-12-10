@@ -59,7 +59,7 @@ hardware 后端把两件事混在一个布尔里，导致 #1~#9 全都在按"软
 
 - 枚举命令：`grep -rn "TVPIsSoftwareRenderManager\|IsSoftware" --include=*.cpp --include=*.h cpp/`，
   命中 3 处 `TVPIsSoftwareRenderManager()` 引用（含定义）、11 处 `IsSoftware()` 使用（含各后端 override）。
-- t20 实测：`--set=renderer=hardware` + ltAlpha 图层 + opa=255 时没有 `[text] fast-path` 行，只有
+- t20 实测：`--renderer=hardware` + ltAlpha 图层 + opa=255 时没有 `[text] fast-path` 行，只有
   `[gpu] 接管 ApplyColorMap_d（8bit 覆盖率查表合成）`；软件后端两类行皆 0。对应 #1 行。
 - `SdlGpuRenderManager.h` 顶部注释已写明"在合成仍然完全由 CPU 完成之前，不能让 LayerIntf 的 IsGPU
   分支切到 GPU 语义"，与本文 #2 的判断一致。

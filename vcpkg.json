@@ -109,10 +109,6 @@
     "tools": {
       "description": "Command-line tools",
       "dependencies": [
-        {
-          "name": "argparse",
-          "platform": "linux | windows | osx"
-        },
         "zlib"
       ]
     },
@@ -145,7 +141,7 @@
       ]
     },
     "config": {
-      "description": "JSON configuration and native host resources without the game runtime",
+      "description": "Locale JSON and native host resources without the game runtime",
       "dependencies": [
         "nlohmann-json"
       ]
@@ -164,6 +160,12 @@
           ],
           "platform": "linux"
         }
+      ]
+    },
+    "cli": {
+      "description": "Command-line parser used by the runtime and launch tests",
+      "dependencies": [
+        "argparse"
       ]
     }
   },

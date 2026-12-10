@@ -1,4 +1,4 @@
-"""Check renderer construction failure and shutdown using a synthetic TJS scene."""
+"""Check that an unsupported renderer is rejected before opening a window."""
 
 # Path bootstrap: this file lives in a subdirectory of tools/game-smoke.
 import sys as _sys
@@ -16,58 +16,24 @@ import subprocess
 import tempfile
 
 
-STARTUP = r'''global.results = [];
-try {
-    global.window = new Window();
-    global.layer = new Layer(window, null);
-    results.add("unexpected-success");
-} catch(e) {
-    results.add("caught:" + e.message);
-}
-results.save(System.exePath + "renderer-results.txt");
-'''
-
-AFTER_STARTUP = r'''results.add("exit-requested");
-results.save(System.exePath + "renderer-results.txt");
-System.exit();
-'''
-
-
-
 def run(engine, parent, timeout):
     parent.mkdir(parents=True, exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix="renderer-error-", dir=parent))
-    script = root / "startup.tjs"
-    script.write_text(STARTUP, encoding="utf-8")
-    after_startup = root / "AfterStartup.tjs"
-    after_startup.write_text(AFTER_STARTUP, encoding="utf-8")
-    preference = root / "Kirikiroid2Preference.json"
-    preference.write_text(json.dumps({"version": 1, "values": {"renderer": "__renderer_error_fixture__"}}), encoding="utf-8")
-    command = [str(engine), "--game=" + str(root), "--set=showfps=0"]
+    (root / "startup.tjs").write_text("System.exit();\n", encoding="utf-8")
+    command = [str(engine), "--game=" + str(root),
+               "--renderer=__renderer_error_fixture__"]
+    result = subprocess.run(command, cwd=engine.parent, capture_output=True,
+                            text=True, timeout=timeout)
+    output = result.stdout + result.stderr
     report = {
         "engine_sha256": hashlib.sha256(engine.read_bytes()).hexdigest(),
-        "script_sha256": hashlib.sha256(script.read_bytes()).hexdigest(),
-        "after_startup_sha256": hashlib.sha256(after_startup.read_bytes()).hexdigest(),
-        "preferences_sha256": hashlib.sha256(preference.read_bytes()).hexdigest(),
-        "command": command, "forced_stop": False,
+        "command": command,
+        "exit_code": result.returncode,
+        "output": output,
+        "passed": (result.returncode == 2 and
+                   "Invalid value for --renderer" in output and
+                   "gl.renderer" not in output),
     }
-    with (root / "process.log").open("wb") as output:
-        process = subprocess.Popen(command, cwd=engine.parent, stdout=output,
-                                   stderr=subprocess.STDOUT)
-        try:
-            report["exit_code"] = process.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-            report.update(exit_code=process.returncode, forced_stop=True)
-    events_path = root / "renderer-results.txt"
-    raw = events_path.read_bytes() if events_path.exists() else b""
-    encoding = "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
-    report["events"] = raw.decode(encoding, errors="replace").splitlines()
-    report["passed"] = (
-        report["exit_code"] == 0 and not report["forced_stop"] and
-        report["events"] == ["caught:unsupported renderer __renderer_error_fixture__",
-                             "exit-requested"])
     (root / "report.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"Renderer error evidence: {root}", flush=True)

@@ -16,11 +16,9 @@
 #include "WaveMixer.h"
 #include "tjsMath.h"
 #include "Application.h"
-#include "ConfigManager/GlobalConfigManager.h"
-#include "ConfigManager/IndividualConfigManager.h"
-#include "ConfigManager/LocaleConfigManager.h"
-#include "ConfigManager/PreferenceDefaults.h"
-#include "ConfigManager/PreferenceStorage.h"
+#include "locale/LocaleConfigManager.h"
+#include "host/WritableStorage.h"
+#include "settings/Settings.h"
 #include "DialogBackend.h"
 #include "ClipboardBackend.h"
 #include "EventIntf.h"
@@ -119,10 +117,9 @@ namespace krkr::sdl {
             }
             if(!UsesCocoa())
                 return false;
-            const auto renderer =
-                IndividualConfigManager::GetInstance()->GetValue<std::string>(
-                    "renderer", "software");
-            return renderer == "hardware";
+            const auto active = settings::CurrentSettings();
+            return active &&
+                active->render.renderer == settings::Renderer::Hardware;
         }
 
         // 1 像素宽直线（Bresenham），与 SDL_RenderLines 画虚拟光标时的几何
@@ -477,14 +474,10 @@ namespace krkr::sdl {
             const bool android = UsesAndroid();
 #ifdef __ANDROID__
             int requestedLeft = 0, requestedTop = 0;
-            const bool showFps =
-                IndividualConfigManager::GetInstance()->GetValue<bool>(
-                    "showfps", TVPPreferenceDefaults::value_showfps);
+            const auto active = settings::CurrentSettings();
+            const bool showFps = active && active->android.showFps;
             const float cursorScale = std::clamp(
-                IndividualConfigManager::GetInstance()->GetValue<float>(
-                    "vcursor_scale",
-                    TVPPreferenceDefaults::value_vcursor_scale),
-                0.0f, 1.0f);
+                active ? active->android.cursorScale : 0.5f, 0.0f, 1.0f);
             Uint64 fpsSample = SDL_GetTicksNS();
             unsigned framesPresented = 0, displayedFps = 0;
 #endif
@@ -568,9 +561,8 @@ namespace krkr::sdl {
                 }
                 SetPaintBoxSize(layerWidth, layerHeight);
 #ifdef __ANDROID__
-                SetUseMouseKey(
-                    IndividualConfigManager::GetInstance()->GetValue<bool>(
-                        "virtual_mouse", false));
+                const auto active = settings::CurrentSettings();
+                SetUseMouseKey(active && active->android.virtualMouse);
 #endif
                 if(!gpuMode)
                     G_CoreLog.info("SDL3 video={}, renderer={}",
@@ -2997,23 +2989,8 @@ namespace krkr::sdl {
             std::move(onFrame));
     }
 
-    void ReportPreferenceWriteFailure() {
-        auto *locale = LocaleConfigManager::GetInstance();
-#ifdef __ANDROID__
-        ShowMessage(locale->GetText("cannot_create_preference"),
-                    locale->GetText("readonly_storage"), {});
-#else
-        if(!SDL_ShowSimpleMessageBox(
-               SDL_MESSAGEBOX_ERROR,
-               locale->GetText("readonly_storage").c_str(),
-               locale->GetText("cannot_create_preference").c_str(), nullptr)) {
-            std::fprintf(stderr, "krkr2: cannot save preferences (%s)\n",
-                         SDL_GetError());
-        }
-#endif
-    }
 
-    int Run(const std::string &game, const launch::RunOptions &options) {
+    int Run(const std::string &game, const settings::RunSettings &options) {
         int result = 1;
         try {
             Session host;
@@ -3022,7 +2999,7 @@ namespace krkr::sdl {
             if(!krkr::assets::CurrentReader())
                 throw std::logic_error(
                     "SDL3 host resources are not initialized");
-            krkr::config::RequirePreferenceStorage();
+            krkr::host::RequireWritableStorage();
             session = &host;
             try {
                 TVPMainThreadID = std::this_thread::get_id();
@@ -3035,17 +3012,11 @@ namespace krkr::sdl {
                 TVPInitNativeClipboardBackend();
                 LocaleConfigManager::GetInstance()->Initialize(
                     TVPGetCurrentLanguage());
-                TVPApplyRuntimePreferenceDefaults(
-                    *GlobalConfigManager::GetInstance(), false);
-                IndividualConfigManager::GetInstance()->UsePreferenceAt(
-                    std::filesystem::u8path(game).parent_path().u8string());
 #ifdef __ANDROID__
-                auto &settings = *IndividualConfigManager::GetInstance();
-                const auto fps = settings.GetValue<int>("fps_limit", 60);
-                host.frameInterval = SDL_NS_PER_SECOND / std::max(1, fps);
-                if(settings.GetValue<bool>(
-                       "keep_screen_alive",
-                       TVPPreferenceDefaults::value_keep_screen_alive))
+                const auto &android = settings::RequireSettings().android;
+                host.frameInterval =
+                    SDL_NS_PER_SECOND / std::max(1, android.fpsLimit);
+                if(android.keepScreenAlive)
                     SDL_DisableScreenSaver();
                 else
                     SDL_EnableScreenSaver();

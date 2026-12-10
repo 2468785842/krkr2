@@ -1,5 +1,5 @@
 krkr2_add_catch2_tests(launch_tests
-    SOURCES launch_options_test.cpp preference_defaults_test.cpp
+    SOURCES launch_parser_test.cpp argument_split_test.cpp launch_target_test.cpp
     LIBRARIES core_launch)
 
 if(TARGET krkr2)

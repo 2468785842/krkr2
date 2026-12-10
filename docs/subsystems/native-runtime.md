@@ -31,8 +31,8 @@ CI 显式设置 `BUILD_TOOLS=OFF`、`KRKR2_ENABLE_SCRIPT_SMOKE=ON` 运行普通�
   macOS 上它的呈现默认走 SDL_GPU swapchain（`KRKR2_GPU_PRESENT=0` 关闭），其余平台仍需
   `KRKR2_GPU_PRESENT=1` 显式选开，开关矩阵与共享设备行为见[纹理呈现](render-presentation.md)。
   构建期缺少 glslang/spirv-cross 时着色器降级为空，`hardware` 整体退回软件。
-  已有 `renderer=opengl` 设置回退到软件工厂；未知工厂名称继续报错。
-  原 OpenGL 渲染器属于旧宿主，不在独立构建中注册。
+  `--renderer` 只接受 `software|hardware`；旧 OpenGL 渲染器与 `ogl_*` / `GL_*`
+  设置已删除，不再注册或回退。
 - GTK3 提供菜单窗口、嵌套菜单、输入框、任意按钮消息框和文件选择。
   菜单保留脚本对象，选择结果经引擎输入事件队列返回；普通按钮、勾选、可见性和禁用状态均由真实控件处理。
 - 控制台经统一日志输出（格式、级别与颜色见[日志输出](logging.md)）；Windows 另外安装原生调试器日志观察器。

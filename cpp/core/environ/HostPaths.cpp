@@ -1,6 +1,6 @@
 #include "tjsCommHead.h"
-#include "ConfigManager/PreferenceStorage.h"
+#include "host/WritableStorage.h"
 
 ttstr TVPGetDataPath() {
-    return krkr::config::RequirePreferenceStorage()->WritableDirectory();
+    return krkr::host::RequireWritableStorage()->WritableDirectory();
 }

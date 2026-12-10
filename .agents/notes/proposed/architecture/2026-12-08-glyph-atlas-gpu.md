@@ -24,7 +24,7 @@ Status: proposed
 
 链路：图层被 CPU 写一次 → 它的 GPU 副本作废 → 下次 GPU 使用该层时 `EnsureGpu()` **整层、按字节**重传。
 对话期文字是唯一持续每帧写窗口大小图层的路径（拷贝族、`FillARGB`、`AlphaBlend` 都已接管，日志里 `[gpu] 接管`
-只有这四条；空闲期实测无新增上传）。实测（debug 构建，`KRKR2_GPU_COPY=1 KRKR2_GPU_STATS=1`，`--set=renderer=hardware`）：
+只有这四条；空闲期实测无新增上传）。实测（debug 构建，`KRKR2_GPU_COPY=1 KRKR2_GPU_STATS=1`，`--renderer=hardware`）：
 
 | 场景 | 帧数 | `[gpu-stats]` 行数 | 结论 |
 |---|---|---|---|
@@ -134,8 +134,8 @@ Status: proposed
 ```sh
 B=out/macos/debug/bin/krkr2/krkr2.app/Contents/MacOS/krkr2; G=out/game-smoke/tslm/games/tslm
 ctest --test-dir out/macos/debug -R 'GlyphAtlas|ApplyColorMap|RemoveOpacity|AlphaBlend_a' --output-on-failure --no-tests=error
-KRKR2_GPU_COPY=1 python3 tools/game-smoke/core/run_steps.py tslm --engine $B --game-root $G --engine-arg=--set=renderer=software --output-dir out/game-steps/t5-sw
-KRKR2_GPU_COPY=1 KRKR2_GPU_STATS=1 python3 tools/game-smoke/core/run_steps.py tslm --engine $B --game-root $G --engine-arg=--set=renderer=hardware --output-dir out/game-steps/t5-hw
+KRKR2_GPU_COPY=1 python3 tools/game-smoke/core/run_steps.py tslm --engine $B --game-root $G --engine-arg=--renderer=software --output-dir out/game-steps/t5-sw
+KRKR2_GPU_COPY=1 KRKR2_GPU_STATS=1 python3 tools/game-smoke/core/run_steps.py tslm --engine $B --game-root $G --engine-arg=--renderer=hardware --output-dir out/game-steps/t5-hw
 python3 tools/game-smoke/core/pixel_diff.py out/game-steps/t5-sw out/game-steps/t5-hw --threshold 1
 ```
 

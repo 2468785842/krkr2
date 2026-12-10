@@ -1,9 +1,9 @@
 # 启动层：launch.json、适配器与移动端 Intent 提案
 
-Status: proposed
+Status: partially superseded — CLI-only settings implemented
 
 桌面 CLI（L1）已实现：`LaunchOptions`、`Parse`/`ResolveTarget`、`PrepareDesktopLaunch`
-与 `--game`/`--xp3`/位置参数/`--set`/`--list-settings`/`--headless`/`--frames`/`--seed`/`--rpc=stdio`。
+与 `--game`/`--xp3`/位置参数/一级设置参数/`--list-settings`/`--headless`/`--frames`/`--seed`/`--rpc=stdio`。`--set` 与偏好 JSON 已删除。
 实际语法、错误码与验证边界以[桌面命令行](../../../../docs/subsystems/desktop-cli.md)为准，本文不重复。
 本页只保留尚未实现的部分：`launch.json`、`LaunchOptionsAdapter` 与移动端 Intent 通道。
 
@@ -11,11 +11,11 @@ Status: proposed
 
 | 项 | 状态 |
 |---|---|
-| 参数解析 | 已实现，独立 C++17 解析器（`cpp/core/environ/launch/LaunchOptions.cpp`） |
+| 参数解析 | 已实现，argparse + 组合式 `Settings`（`cpp/core/environ/launch/cli/`、`cpp/core/environ/settings/`） |
 | 平台入口 | 已实现，`platforms/{windows,linux,macos,android}/main.cpp` 调 `PrepareDesktopLaunch` |
 | 目标解析 | 已实现，散装 `startup.tjs` 优先，否则 `data.xp3` |
 | `LaunchOptionsAdapter::apply()` | 未实现，源码无该符号 |
-| `launch.json` 与 `--config` | 未实现，`desktop-cli.md` 明确"没有 `--config` 草案开关" |
+| `launch.json` 与 `--config` | 不再计划；设置只来自一级 CLI 参数 |
 | `--version` / `--print-data-path` | 未实现 |
 | 移动端 Intent → `apply()` | 未实现，Android 现由 Material 3 启动器传命令行 |
 | `argparse` 依赖 | 仅在 `vcpkg.json` 声明，`cpp/` 无引用；现解析器为手写 |
@@ -29,8 +29,8 @@ Status: proposed
 | `globalOverrides` | object | 内存 overlay，不要求持久化 |
 | `individualOverrides` | object | 启动后对该游戏生效 |
 
-优先级：命令行 > `launch.json` > 游戏 `Kirikiroid2Preference.json` > 全局 `GlobalPreference.json` > 内建默认值。
-`launch.json` 属于"这次怎么启动"，Global/Individual 配置属于"模拟器偏好与存档偏好"，两者不合并。
+优先级：命令行 > 内建默认值。`launch.json`、Global/Individual 偏好 JSON 已删除。
+当前只有进程级 CLI 设置，不再有落盘偏好。
 
 ## 适配器草案
 

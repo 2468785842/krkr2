@@ -75,10 +75,10 @@ python tools/trace/headless_probe.py --engine <krkr2> --output-dir out/headless
 ```sh
 python tools/game-smoke/core/run_steps.py tslm --engine <krkr2> \
     --game-root out/game-smoke/tslm/games/tslm \
-    --output-dir out/game-steps/tslm-sw --engine-arg=--set=renderer=software
+    --output-dir out/game-steps/tslm-sw --engine-arg=--renderer=software
 KRKR2_GPU_COPY=1 python tools/game-smoke/core/run_steps.py tslm --engine <krkr2> \
     --game-root out/game-smoke/tslm/games/tslm \
-    --output-dir out/game-steps/tslm-hw --engine-arg=--set=renderer=hardware \
+    --output-dir out/game-steps/tslm-hw --engine-arg=--renderer=hardware \
     --hash-set hash_gpu
 
 python tools/game-smoke/core/pixel_diff.py \
@@ -237,7 +237,7 @@ python3 tools/trace/window_parity.py --engine <krkr2> --game <game> \
 读取编码或渲染后端的游戏：
 
 ```json
-{ "id": "example", "seed": 0, "engine_args": ["-readencoding=Shift_JIS", "--set", "renderer=software"], "steps": [] }
+{ "id": "example", "seed": 0, "engine_args": ["-readencoding=Shift_JIS", "--renderer=software"], "steps": [] }
 ```
 
 不写也通常没问题：脚本编码由引擎按 BOM 或[文本编码识别](../subsystems/text-encoding.md)

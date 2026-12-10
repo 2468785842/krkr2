@@ -53,7 +53,7 @@
 #include "Extension.h"
 #include "MsgIntf.h"
 #include "Platform.h"
-#include "ConfigManager/LocaleConfigManager.h"
+#include "locale/LocaleConfigManager.h"
 
 //---------------------------------------------------------------------------
 // Script system initialization script

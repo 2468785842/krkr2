@@ -14,7 +14,6 @@ CPU 图像操作统一通过 `cpp/core/imageops/ImageOps.h`。`core_imageops` �
 | 调用方 | 操作 |
 |---|---|
 | `visual/RenderManager.cpp` | blur、四种 resize、仿射与透视输出 |
-| `visual/ogl/RenderManager_ogl.cpp` | 1/4 通道 CPU resize、透视矩阵求解 |
 | `plugins/layerExDraw/blend2d/LayerExDraw.cpp` | 使用原 blend2d 绘制，无 OpenCV 引用 |
 
 视图借用调用方内存，支持 Gray8/RGBA8、裁剪起点、未对齐地址和非紧密正向 pitch；

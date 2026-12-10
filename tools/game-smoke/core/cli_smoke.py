@@ -42,19 +42,20 @@ def main():
         cases = [
             ([], 2, "requires --game PATH"),
             (["--help"], 0, "Usage: krkr2"),
-            (["--list-settings"], 0, "renderer\tsoftware"),
-            (["--set"], 2, "Expected --set KEY=VALUE"),
-            (["--set", "unknown=1"], 2, "Unknown desktop setting"),
-            (["--set=fps_limit=0"], 2, "Invalid value for fps_limit"),
-            (["--game"], 2, "Missing game path"),
+            (["--list-settings"], 0, "renderer\t--renderer\tsoftware|hardware"),
+            (["--renderer"], 2, "Too few arguments for '--renderer'"),
+            (["--memory-usage=zero"], 2, "Invalid value for --memory-usage"),
+            (["--renderer=vulkan"], 2, "Invalid value for --renderer"),
+            (["--set=renderer=software"], 2, "Unknown argument: --set=renderer=software"),
+            (["--game"], 2, "Too few arguments for '--game'"),
             (["--game", str(root / "missing")], 2, "not a regular file"),
             (["--game", str(root)], 2, "needs startup.tjs or data.xp3"),
             (["--game", str(invalid)], 2, "No startup.tjs"),
             (["--game", str(no_startup)], 2, "No startup.tjs"),
             ([str(no_startup)], 2, "No startup.tjs"),
-            (["--unknown"], 2, "Unknown launch option"),
-            (["--game", "a", "--game", "b"], 2, "exactly one game"),
-            (["--config", "future.json"], 2, "Unknown launch option"),
+            (["--unknown"], 2, "Unknown argument: --unknown"),
+            (["--game", "a", "--game", "b"], 2, "Duplicate argument --game"),
+            (["--config", "future.json"], 2, "Unknown argument: --config"),
         ]
         for args, expected_code, message in cases:
             result = subprocess.run([str(engine), *host_args, *args], cwd=engine.parent, env=env,
@@ -66,6 +67,10 @@ def main():
                 raise AssertionError("Error/help invocation entered graphical startup")
             if expected_code == 0 and (root / "config").exists():
                 raise AssertionError("SDL3 help/settings invocation created a preference directory")
+        if list(root.rglob("*Preference.json")):
+            raise AssertionError("CLI created a preference JSON file")
+        if (root / "config").exists() and list((root / "config").rglob(".preference")):
+            raise AssertionError("CLI created a .preference directory")
     host_label = f" ({options.host})" if options.host else ""
     print(f"{len(cases)} runtime CLI help/error checks passed{host_label}")
 

@@ -7,8 +7,7 @@ final class EngineSettings {
 
     private EngineSettings() {}
 
-    // Ordered triples from the native CLI schema: key, accepted values, value.
-    static native String[] read(String filesDirectory);
-    static native void save(String filesDirectory, String[] assignments);
+    // Rows are: id, CLI flag, accepted values, default value (tab separated).
+    static native String[] schema();
     static native void checkLaunch(String[] arguments);
 }

@@ -39,7 +39,7 @@
 #include "Platform.h"
 #include "EventIntf.h"
 #include <thread>
-#include "ConfigManager/LocaleConfigManager.h"
+#include "locale/LocaleConfigManager.h"
 #include "StorageIntf.h"
 #include "EngineArchiveInit.h"
 #include "EnvironFileBackendInit.h"

@@ -73,7 +73,7 @@ def run(engine, output_dir, tag, renderer, frames, seed, methods):
     log = output_dir / f"{tag}.log"
     shot = output_dir / f"{tag}.bmp"
     with HeadlessClient(engine, SCENE, seed=seed,
-                        engine_args=(f"--set=renderer={renderer}",),
+                        engine_args=(f"--renderer={renderer}",),
                         stderr_path=str(log)) as client:
         count = int(client.evaluate("transitions.count"))
         if count <= 0:

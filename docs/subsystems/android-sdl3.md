@@ -17,15 +17,11 @@ Surface、触摸、物理键盘、IME 和手柄事件接入共享宿主。
 
 ## 设置与命令行
 
-设置页通过 JNI 读取 [桌面 CLI](desktop-cli.md) `--list-settings` 的同一份键和值域，
-使用 `--set KEY=VALUE` 的原生校验。布尔项显示开关，枚举显示选项列表，数值、
-路径与语言可编辑。兼容设置保留旧的 OpenGL、日志控制台与菜单透明度键，
-这些键在当前宿主中不生效。
-
-全局设置保存于应用内部 `files/.preference/GlobalPreference.json`，保留未知键、
-键位和已有自定义参数字段。只读取 JSON，旧 XML 不再识别。游戏目录内的
-`Kirikiroid2Preference.json` 优先于全局设置。设置页的「引擎参数」使用和桌面
-`-- -name=value` 相同的解析规则，每行一个参数。以空格分隔的内容仍属于同一个值。
+设置页通过 JNI 读取 [桌面 CLI](desktop-cli.md) `--list-settings` 的同一份参数 schema，
+显示开关、枚举、数值、路径与语言。设置保存在 Android 启动器自己的私有偏好中，
+启动游戏时转换成一级 CLI 参数（如 `--renderer=software`、`--fps-limit=60`），
+不再写入引擎偏好 JSON。设置页的「引擎参数」使用和桌面 `-- -name=value`
+相同的解析规则，每行一个参数。以空格分隔的内容仍属于同一个值。
 游戏进程使用与桌面共用的目标解析、归档校验和参数入口。
 
 ## 构建 APK

@@ -138,7 +138,7 @@ Windows/Linux/Android 验证；D 阶段（权威纹理）与缩放/翻转已在 
 
 ## 2026-12-10 修正：快照复用时源采样步长算错（标题页 / １.ks:65 画面不一致）
 
-**症状**：`--set=renderer=hardware` 与 `renderer=software` 在同一场景（标题页静止帧、
+**症状**：`--renderer=hardware` 与 `renderer=software` 在同一场景（标题页静止帧、
 推进 30 句对话后的 `１.ks:65`）画面不一致：标题页 `max_delta=254`、80.6% 像素不同，人物画被
 水平条带切开、右侧按钮区发白；`１.ks:65` 为 `max_delta=188`、83.8%。无头引擎帧与窗口呈现帧
 给出同一组差异，说明差异在合成结果本身，不在呈现。
@@ -170,10 +170,10 @@ Windows/Linux/Android 验证；D 阶段（权威纹理）与缩放/翻转已在 
 | 标题页引擎帧（`renderer=software` vs `hardware`） | 哈希相同、BMP 逐字节相同 |
 | 标题页窗口呈现帧 | 引擎帧相同；窗口帧 0.06% 像素差异（边界采样，C2 口径内） |
 | `１.ks:65`（30 句对话后，serial 1518） | 哈希相同（`4885317157226123633`），BMP 逐字节相同 |
-| tslm 13 步黄金检查点（`--engine-arg=--set=renderer=hardware`） | 13/13 通过 |
+| tslm 13 步黄金检查点（`--engine-arg=--renderer=hardware`） | 13/13 通过 |
 | `ctest` | 325/325 |
 
-注意：`KRKR2_GPU_COPY` 不是软件/硬件开关，`--set=renderer=software|hardware` 才是；本轮所有
+注意：`KRKR2_GPU_COPY` 不是软件/硬件开关，`--renderer=software|hardware` 才是；本轮所有
 对拍都保持 `KRKR2_GPU_COPY` 关闭，`hardware` 仍然只是"软件合成 + GPU 呈现"，`AlphaBlend_d`
 与文字合成两条不受该开关限制的接管路径才是被验证的对象。
 

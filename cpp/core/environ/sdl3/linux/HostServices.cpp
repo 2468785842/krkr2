@@ -14,11 +14,10 @@ namespace krkr::sdl {
             const auto *value = std::getenv(key);
             return value ? std::optional<std::string>(value) : std::nullopt;
         };
-        writable = krkr::config::LinuxWritableDirectory(
+        writable = krkr::host::LinuxWritableDirectory(
             executable.u8string(), environment("XDG_CONFIG_HOME"),
             environment("HOME"));
         return std::make_unique<krkr::host::LocalServices>(
-            executable.parent_path() / "Resources", writable,
-            ReportPreferenceWriteFailure);
+            executable.parent_path() / "Resources", writable);
     }
 } // namespace krkr::sdl

@@ -4,7 +4,7 @@
 #include <optional>
 
 #include "log/TVPInitLog.h"
-#include "environ/ConfigManager/LocalHostServices.h"
+#include "environ/host/LocalHostServices.h"
 #include "environ/headless/HeadlessHost.h"
 #include "environ/launch/DesktopLaunch.h"
 #include "environ/sdl3/SdlHost.h"

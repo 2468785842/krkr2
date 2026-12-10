@@ -116,7 +116,7 @@ cmake --build out/macos/team-present-tracy --parallel 4
 # 定步 Tracy（每 10 帧一次 step、1040 帧）与墙钟斜率脚本都是本机临时脚本，
 # 只放在 out/；命令形态见上面“测量口径”一节。
 KRKR2_GPU_COPY=1 out/macos/team-present-tracy/bin/krkr2/krkr2.app/Contents/MacOS/krkr2 \
-    --game out/game-smoke/tslm/games/tslm --headless --frames=1100 --seed=0 --set=renderer=hardware
+    --game out/game-smoke/tslm/games/tslm --headless --frames=1100 --seed=0 --renderer=hardware
 ```
 
 ## 未验证与风险

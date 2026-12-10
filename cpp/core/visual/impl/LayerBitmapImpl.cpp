@@ -30,7 +30,6 @@
 // #include "WindowFormUnit.h"
 void TVPInitWindowOptions();
 #include "UtilStreams.h"
-#include "ConfigManager/IndividualConfigManager.h"
 
 // #include "FontSelectFormUnit.h"
 
@@ -815,9 +814,7 @@ bool tTVPNativeBaseBitmap::InternalBlendText(tTVPCharacterData *data,
     // 管理器，于是 TVPIsSoftwareRenderManager() 恒真（SdlGpuRenderManager.h
     // 写明在合成仍由 CPU 完成前不能切到 GPU 语义）。下面的快速分支因此不可达，
     // 记录一次选择结果，让门控一旦被改动就能在日志里看见。
-    static bool fastGPURoute = !TVPIsSoftwareRenderManager() &&
-        !IndividualConfigManager::GetInstance()->GetValue<bool>(
-            "ogl_accurate_render", false);
+    static bool fastGPURoute = !TVPIsSoftwareRenderManager();
     if(getenv("KRKR2_GPU_STATS")) {
         static bool announced = false;
         if(!announced) {

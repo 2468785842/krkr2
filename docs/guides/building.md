@@ -28,9 +28,9 @@ Linux Release 构建的系统依赖、FFmpeg 安装和实际运行验收见
 
 `KRKR2_ENABLE_PCH` 默认 ON，为能包含 `tjsCommHead.h` 的 C++ core/plugin 目标启用共享预编译头；混合 C/C++ 和 Objective-C++ 目标暂不启用。若某平台编译器对 PCH 有兼容问题，可用 `-DKRKR2_ENABLE_PCH=OFF` 回退。
 
-`KRKR2_TEST_SCOPE=config` 可单独构建配置管理器/存储、JSON 配置、语言回退和本地资源读取的 22 项测试，
+`KRKR2_TEST_SCOPE=config` 可单独构建可写目录、宿主服务、语言回退和本地资源读取的 17 项测试，
 只选择 nlohmann-json/Catch2 依赖。完整命令见
-[宿主资源与 JSON 配置](../subsystems/host-resources.md#独立验证)。
+[宿主资源、语言与可写目录](../subsystems/host-resources.md#独立验证)。
 
 Windows 应用使用 `windows-debug` 或 `windows-release`；
 原生交互、真实游戏验收和打包见[Windows 桌面宿主](../subsystems/windows-sdl3.md)。
@@ -208,7 +208,7 @@ macOS 用同名预设 `macos-tracy`（`out/macos/tracy`）。`profile` 的 tracy
 T=out/macos/tracy/vcpkg_installed/arm64-osx/tools/tracy
 $T/tracy-capture -f -o out/tracy/x.tracy -s 60 &
 python tools/game-smoke/core/run_steps.py <id> --engine out/macos/tracy/bin/krkr2/krkr2.app/Contents/MacOS/krkr2 \
-    --game-root out/game-smoke/<id>/games/<dir> --engine-arg=--set=renderer=hardware
+    --game-root out/game-smoke/<id>/games/<dir> --engine-arg=--renderer=hardware
 pkill -f tracy-capture
 $T/tracy-csvexport out/tracy/x.tracy > out/tracy/x.csv
 ```

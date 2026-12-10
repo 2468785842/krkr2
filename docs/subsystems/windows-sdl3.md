@@ -37,7 +37,7 @@ CMake 在配置前选择 `engine`、`sdl3` 等 manifest features；旧 `cocos`�
 - `cpp/core/visual/PVRTCDecoder.cpp`：独立保留原来的 2/4 bpp 解码算法，来源和许可位于
   `assets/licenses/PVRTCDecoder.txt`；软件模式没有删掉压缩图像读取能力。
 
-全局设置继续位于 `%LOCALAPPDATA%/<可执行文件名>/.preference/`，与旧 Windows 宿主一致。
+可写目录为 `%LOCALAPPDATA%/<可执行文件名>/`；不再创建或读取 `.preference/` 下的偏好 JSON。
 字体、语言等通过 LocalAssetReader 从程序旁的 `Resources` 读取；不打包 Cocos 管理界面的
 `img/`、`out_ui/`。未使用的旧 minizip 写入器不进入此构建；正式归档读取器保持原实现。
 PSBFile 清除了未使用的 Cocos RapidJSON 头文件引用。
