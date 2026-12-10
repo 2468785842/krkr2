@@ -2555,6 +2555,12 @@ namespace {
                 Reason = "render manager registration failed";
                 return false;
             }
+            // 没有可用的 SDL_GPU 设备后端时 hardware 管理器会整体回退软件，
+            // 此时接管断言没有意义（CI 的 Linux runner 就没有 GPU 后端）。
+            if(!krkr::sdl::gpu::AcquireSharedDevice()) {
+                Reason = "no SDL_GPU device backend is available";
+                return false;
+            }
             return true;
         }
         const std::string &Why() const { return Reason; }
