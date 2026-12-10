@@ -639,29 +639,34 @@ namespace krkr::sdl::gpu {
                 const int h1 = rc1.bottom - rc1.top;
                 const int w2 = rc2.right - rc2.left;
                 const int h2 = rc2.bottom - rc2.top;
-                if(dw <= 0 || dh <= 0 || w1 != dw || h1 != dh || w2 != dw ||
-                   h2 != dh) {
+                // 两个源必须同尺寸、同原点、同翻转方向：双采样着色器只有
+                // 一个源矩形。
+                if(dw <= 0 || dh <= 0 || std::abs(w1) != std::abs(w2) ||
+                   std::abs(h1) != std::abs(h2)) {
                     NoteFallback(FallbackKind::Scale, method->GetName());
                     return false;
                 }
-                // 两个源共用同一原点：双采样着色器只有一个源矩形原点。目标
-                // 矩形可以是局部区域（viewport+scissor），源可以是大图里的一块。
-                if(rc1.left != rc2.left || rc1.top != rc2.top ||
-                   rc1.right <= rc1.left || rc1.bottom <= rc1.top) {
+                krkr::sdl::gpu::BlendRegion region;
+                if(!krkr::sdl::gpu::MakeBlendRegion(rctar, rc1, region,
+                                                    NearestStretch(), true) ||
+                   rc2.left != rc1.left || rc2.top != rc1.top ||
+                   (rc2.right < rc2.left) != (rc1.right < rc1.left) ||
+                   (rc2.bottom < rc2.top) != (rc1.bottom < rc1.top)) {
                     NoteFallback(FallbackKind::Geometry, method->GetName());
                     return false;
                 }
-                const krkr::sdl::gpu::BlendRegion region{ rctar.left, rctar.top,
-                                                          dw,         dh,
-                                                          rc1.left,   rc1.top };
                 if(region.x < 0 || region.y < 0 ||
-                   region.x + dw > static_cast<int>(dst->GetWidth()) ||
-                   region.y + dh > static_cast<int>(dst->GetHeight()) ||
+                   region.x + region.w > static_cast<int>(dst->GetWidth()) ||
+                   region.y + region.h > static_cast<int>(dst->GetHeight()) ||
                    region.srcX < 0 || region.srcY < 0 ||
-                   region.srcX + dw > static_cast<int>(src1->GetWidth()) ||
-                   region.srcY + dh > static_cast<int>(src1->GetHeight()) ||
-                   region.srcX + dw > static_cast<int>(src2->GetWidth()) ||
-                   region.srcY + dh > static_cast<int>(src2->GetHeight())) {
+                   region.srcX + region.srcW >
+                       static_cast<int>(src1->GetWidth()) ||
+                   region.srcY + region.srcH >
+                       static_cast<int>(src1->GetHeight()) ||
+                   region.srcX + region.srcW >
+                       static_cast<int>(src2->GetWidth()) ||
+                   region.srcY + region.srcH >
+                       static_cast<int>(src2->GetHeight())) {
                     NoteFallback(FallbackKind::Geometry, method->GetName());
                     return false;
                 }
@@ -723,7 +728,9 @@ namespace krkr::sdl::gpu {
                     return false;
                 }
                 const tTVPRect &rcsrc = textures[0].second;
-                // 与混合路径共用同一条契约：翻转（倒置 rect）与缩放都不接管。
+                // 文字路径尺寸不一致表示"裁剪"而不是缩放（字形被行首/行尾
+                // 裁掉一部分），必须保持 1:1 契约：尺寸不同就回退软件，否则
+                // 会把整幅字形缩进裁剪框。翻转对字形也无意义，同样不接管。
                 krkr::sdl::gpu::BlendRegion region;
                 if(!krkr::sdl::gpu::MakeBlendRegion(rctar, rcsrc, region)) {
                     if(rcsrc.right <= rcsrc.left || rcsrc.bottom <= rcsrc.top)
@@ -735,6 +742,13 @@ namespace krkr::sdl::gpu {
                         NoteFallback(FallbackKind::Scale, name);
                     else
                         NoteFallback(FallbackKind::Geometry, name);
+                    return false;
+                }
+                if(region.srcX + region.srcW >
+                       static_cast<int>(mask->GetWidth()) ||
+                   region.srcY + region.srcH >
+                       static_cast<int>(mask->GetHeight())) {
+                    NoteFallback(FallbackKind::Geometry, name);
                     return false;
                 }
                 int color = 0;
@@ -888,15 +902,17 @@ namespace krkr::sdl::gpu {
                 const bool flipY = rcsrc.bottom < rcsrc.top;
                 const int dw = rctar.right - rctar.left;
                 const int dh = rctar.bottom - rctar.top;
-                const bool allowGeometry = dstBlend && NearestStretch();
-                if(sw <= 0 || sh <= 0 ||
-                   ((!allowGeometry) &&
-                    (flipX || flipY || sw != dw || sh != dh))) {
+                if(sw <= 0 || sh <= 0) {
                     if(IsSupportedName(name))
-                        NoteFallback(flipX || flipY ? FallbackKind::Flip
-                                                    : FallbackKind::Scale,
-                                     name);
-                    return false; // 缩放（非最近邻）与翻转（固定管线）交给软件
+                        NoteFallback(FallbackKind::Geometry, name);
+                    return false;
+                }
+                // 翻转对两条路径都精确（CopyRect 自带 flip 参数，双采样走
+                // 负向 UV）；缩放只有最近邻能接管，其它插值仍回退软件。
+                if((sw != dw || sh != dh) && !NearestStretch()) {
+                    if(IsSupportedName(name))
+                        NoteFallback(FallbackKind::Scale, name);
+                    return false;
                 }
                 {
                     KRKR2_ZONE("render.gpu.upload");
