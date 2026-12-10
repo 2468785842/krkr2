@@ -2039,7 +2039,7 @@ namespace krkr::sdl::gpu {
             return false;
         }
         // 槽序与生成的 MSL 一致（RectParams 在前、Params 在后；见
-        // gpu_colormap.frag 的注释与单测）。
+        // gpu_colormap.frag 的注释与单测）。字形合成保持 1:1 契约。
         const float rectParams[4] = { static_cast<float>(region.x),
                                       static_cast<float>(region.y),
                                       static_cast<float>(region.srcX),
