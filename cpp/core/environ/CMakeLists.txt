@@ -97,7 +97,8 @@ find_program(SPIRV_CROSS
     HINTS ${VCPKG_HOST_TOOLS} PATH_SUFFIXES spirv-cross)
 # 工具链缺失时不能让配置失败：GPU 后端只是可选路径，缺着色器就整体禁用，
 # 由 software 后端承担全部合成。
-if(GLSLANG_VALIDATOR AND SPIRV_CROSS)
+if(GLSLANG_VALIDATOR AND SPIRV_CROSS AND EXISTS "${GLSLANG_VALIDATOR}"
+   AND EXISTS "${SPIRV_CROSS}")
     set(KRKR2_SDLGPU_SHADERS 1)
 else()
     set(KRKR2_SDLGPU_SHADERS 0)
@@ -141,7 +142,8 @@ else()
             "static const char ${prefix}Msl[] = \"\";\n")
     endforeach()
     file(WRITE ${SDLGPU_GEN_DIR}/GpuShaders.h
-         "// generated stub: shader toolchain unavailable\n#pragma once\n${SDLGPU_STUB}")
+         "// generated stub: shader toolchain unavailable\n#pragma once\n"
+         "#define KRKR2_SDLGPU_SHADERS_AVAILABLE 0\n${SDLGPU_STUB}")
 endif()
 target_include_directories(${PROJECT_NAME} PRIVATE ${SDLGPU_GEN_DIR})
 

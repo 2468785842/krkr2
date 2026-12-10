@@ -53,6 +53,23 @@ def emit_string(name, text):
     return "static const char %s[] =\n%s;" % (name, parts)
 
 
+def write_stub(output, reason):
+    """工具链在构建期不可用时生成空着色器头，让 hardware 整体退回软件。"""
+    blocks = [
+        "// generated stub: %s" % reason,
+        "#pragma once",
+        "#define KRKR2_SDLGPU_SHADERS_AVAILABLE 0",
+        "",
+    ]
+    for _, _, prefix in SHADERS:
+        blocks.append("static const unsigned char %sSpirv[1] = {0};" % prefix)
+        blocks.append("static const unsigned long %sSpirvSize = 0;" % prefix)
+        blocks.append('static const char %sMsl[] = "";' % prefix)
+    os.makedirs(os.path.dirname(output) or ".", exist_ok=True)
+    with open(output, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(blocks) + "\n")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--glslang", required=True)
@@ -61,6 +78,14 @@ def main():
     ap.add_argument("--output", required=True)
     ap.add_argument("--workdir", required=True)
     args = ap.parse_args()
+
+    for tool in (args.glslang, args.spirv_cross):
+        if not os.path.isfile(tool):
+            sys.stderr.write(
+                "shader tool missing (%s); generating stub header\n" % tool)
+            write_stub(args.output,
+                       "shader toolchain unavailable at build time")
+            return
 
     os.makedirs(args.workdir, exist_ok=True)
     blocks = []
@@ -85,7 +110,8 @@ def main():
     os.makedirs(os.path.dirname(args.output) or ".", exist_ok=True)
     with open(args.output, "w", encoding="utf-8") as fh:
         fh.write("// 由 sdlgpu/gen_shaders.py 生成，不要手工编辑。\n")
-        fh.write("#pragma once\n\n")
+        fh.write("#pragma once\n")
+        fh.write("#define KRKR2_SDLGPU_SHADERS_AVAILABLE 1\n\n")
         fh.write("\n\n".join(blocks))
         fh.write("\n")
 

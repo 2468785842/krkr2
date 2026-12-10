@@ -159,7 +159,7 @@ namespace krkr::sdl::gpu {
     } // namespace
 
     bool Supported() {
-#if KRKR2_SDLGPU_SHADERS
+#if KRKR2_SDLGPU_SHADERS && KRKR2_SDLGPU_SHADERS_AVAILABLE
         return true;
 #else
         // 构建机没有 glslang/spirv-cross，着色器没能生成，GPU 后端整体不可用。
