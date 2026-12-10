@@ -184,28 +184,22 @@ CPU 帧上传这种同一设备内的传输：
 `[gpu-fallback] summary total=… scale=… geometry=…` 与逐类方法名列。未实现的算子不计入回退
 （那是"未支持"，由 `tools/trace/scene_matrix.py` 如实标注），避免掩盖真正的阻断点。
 
-macOS 上 tslm 13 步的现测（`KRKR2_GPU_COPY=1` + `renderer=hardware`）：回退合计 1142 次，
-其中几何类 1141 次 = `AlphaBlend_d` 893、`ConstAlphaBlend_SD` 124、`ConstAlphaBlend_SD_d` 124，
-缩放类 1 次（`Copy`）。三条都在局部矩形上——它们各自有专用路径，还不接受子区域：
+`AlphaBlend_d` 与 `ConstAlphaBlend_SD*` 曾经只接受整张绘制（tslm 13 步里合计 1141 次几何类
+回退）。现在两条都改用 `MakeBlendRegion`（viewport＋scissor＋源原点＋矩形尺寸），局部矩形直接
+接管，回退降到 0；剩下的是尺寸不一致但不满足接管条件的 `Copy`（缩放交给软件）。
 
-| 方法 | 现有专用路径 | 整张限制 |
-|---|---|---|
-| `AlphaBlend_d` | `TryGpuAlphaD` | 目标必须整张且源矩形从 (0,0) 起 |
-| `ConstAlphaBlend_SD` / `_SD_d` | `TryGpuCopy` 的 SD 双纹理分支 | 目标与两张源纹理都要整张、三个矩形都在原点 |
-
-一般双采样路径已经用 `MakeBlendRegion`（viewport＋scissor＋源原点）支持局部矩形，所以把这些专用
-路径改造成同一种区域表达，是吸收这 1141 次回退最直接的一刀；在此之前它们在子区域上回退软件，
-结果仍与软件一致，只是没有 GPU 收益。
+矩形尺寸必须显式传给着色器：双采样算子的目标快照纹理是"只增不减"复用的
+（`Device::SnapshotScratch`），绘制矩形可能只是它左上角的一小块。`Blend2Draw` 把矩形尺寸放进
+`Rect2.zw`，`gpu_blend2.frag` 用 `abs(srcExtent)/dstExt` 算源采样步长；目标 UV 仍按快照纹理
+尺寸换算（快照内容位于纹理左上角）。用 `textureSize(uDst)` 代替矩形尺寸会把源采到左上角一小块
+——标题页按钮高光就是这样画错的，逐像素回归用例见
+`.agents/notes/proposed/architecture/2026-12-09-macos-gpu-stability.md` 的 2026-12-10 修正节。
 
 已知缺口（不修，但不沉默）：
 
-- **`SdlGpuFrame` 只校验了 `device`，尺寸字段没有校验**：`cpp/core/environ/sdl3/SdlHost.cpp` 消费
-  帧时只比较 `device` 与共享设备句柄，`width/height` 照抄进 `gpuSourceWidth/Height` 后**没有任何
-  读取点**（呈现的 viewport 由图层尺寸与 letterbox 算出，UV 固定 [0,1]，`gpu_texture.frag` 不读
-  尺寸）。因此尺寸与纹理实际大小不一致今天不会越界读，但也意味着"错值无人发现"；将来谁用这两个
-  字段算 UV 或裁剪，必须同时补上 SDL 侧尺寸核对，否则会静默用错值。
-- **就绪路径上的死字段**：`gpuSourceWidth`/`gpuSourceHeight` 只写不读，是历史残留，删除要连同
-  上面那条校验一起做，避免"看起来校验过尺寸"。
+- **`SdlGpuFrame` 的尺寸已核对**：`cpp/core/environ/sdl3/SdlHost.cpp` 消费帧时除 `device` 外还比较
+  `width/height` 与源纹理，不一致就退回软件帧并记一行日志（`1d0c1c9`）。呈现的 viewport 由图层
+  尺寸与 letterbox 算出，`gpu_texture.frag` 不读尺寸字段。
 
 变更说明的位置：仓库没有 CHANGELOG 一类文件，本轮（GPU 合成、呈现转正、两开关语义）的变更说明
 就落在本页与 [macOS 桌面宿主](macos-sdl3.md)；不新造独立的变更文件约定。若将来需要按版本发布

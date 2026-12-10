@@ -1528,12 +1528,19 @@ namespace krkr::sdl::gpu {
             // 调用方（单测、默认区域）不填 srcW/srcH，按 1:1 处理。
             const int srcW = region.srcW > 0 ? region.srcW : region.w;
             const int srcH = region.srcH > 0 ? region.srcH : region.h;
+            // 目标矩形尺寸（zw）也要传：快照纹理是"只增不减"复用的，可能比
+            // 本次绘制的矩形大，着色器只用它换算源采样步长，不能用
+            // textureSize(uDst) 代替。
+            const int dstW =
+                region.w > 0 ? region.w : static_cast<int>(dst.GetWidth());
+            const int dstH =
+                region.h > 0 ? region.h : static_cast<int>(dst.GetHeight());
             const float srcExtent[4] = {
                 region.flipX ? -static_cast<float>(srcW)
                              : static_cast<float>(srcW),
                 region.flipY ? -static_cast<float>(srcH)
                              : static_cast<float>(srcH),
-                0.f, 0.f
+                static_cast<float>(dstW), static_cast<float>(dstH)
             };
             SDL_PushGPUFragmentUniformData(cmd, 0, srcExtent,
                                            sizeof(srcExtent));
@@ -1879,8 +1886,7 @@ namespace krkr::sdl::gpu {
     }
 
     bool MakeBlendRegion(const tTVPRect &rctar, const tTVPRect &rcsrc,
-                         BlendRegion &region, bool allowScale,
-                         bool allowFlip) {
+                         BlendRegion &region, bool allowScale, bool allowFlip) {
         if(rcsrc.right == rcsrc.left || rcsrc.bottom == rcsrc.top)
             return false;
         if(rctar.right <= rctar.left || rctar.bottom <= rctar.top)

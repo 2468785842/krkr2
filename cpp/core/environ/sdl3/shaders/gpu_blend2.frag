@@ -42,7 +42,7 @@ layout(set = 3, binding = 1) uniform RectParams {
 // 源矩形尺寸（像素，正数）；负数表示该轴翻转。与目标矩形尺寸不一致时按比例
 // 采样（最近邻），1:1 时两个分量相等、等价于逐像素对齐。
 layout(set = 3, binding = 0) uniform Rect2 {
-    vec4 srcExtent; // xy = 源矩形尺寸，zw 保留
+    vec4 srcExtent; // xy = 源矩形尺寸，zw = 目标矩形尺寸
 } r2;
 
 uint byteOf(float v) { return uint(v * 255.0 + 0.5); }
@@ -277,17 +277,21 @@ uint blendARGB(uint b, uint a, uint ratio) {
 
 // 采样坐标按片元在目标里的实际位置算，调用方用 viewport/scissor 只画目标的
 // 一个矩形（局部 blit、ConstColorAlphaBlend 的局部淡入）。源纹理可以与目标
-// 不同尺寸，所以两边各用各的 textureSize 换算：
+// 不同尺寸，所以两边各用各的尺寸换算：
 //   源像素 = 目标像素 - 目标矩形原点 + 源矩形原点
+// 源采样步长要按"本次绘制的目标矩形尺寸"换算，这个尺寸由 r2.srcExtent.zw
+// 传进来，不能拿 textureSize(uDst) 顶替：目标快照纹理是"只增不减"复用的，
+// 画 446x244 的矩形时它可能是 1280x720，步长被算成 446/1280，源就会采到
+// 左上角的一小块（标题页的按钮高光就是这样画错的）。
 // main 里刻意先取 uSrc 的尺寸：spirv-cross 按首次使用顺序给 MSL 分配 texture
 // 索引，必须与 C++ 侧 bindings[0]=源、bindings[1]=目标快照的顺序一致。
-vec2 uvSrcOf(vec2 sizeSrc, vec2 sizeDst) {
+vec2 uvSrcOf(vec2 sizeSrc, vec2 dstExt) {
     vec2 ext = r2.srcExtent.xy;
     // 未填源尺寸（region.w/h == 0 的"整张"调用）按 1:1 处理。
     if(abs(ext.x) < 0.5 && abs(ext.y) < 0.5)
-        ext = sizeDst;
+        ext = dstExt;
     vec2 signExt = sign(ext);
-    vec2 scale = abs(ext) / sizeDst;
+    vec2 scale = abs(ext) / dstExt;
     // 翻转时从矩形右/下边界反向步进：起点换成 origin+尺寸。
     vec2 base = r.rect.zw + max(-ext, vec2(0.0));
     vec2 pos = base + (gl_FragCoord.xy - r.rect.xy) * scale * signExt;
@@ -295,6 +299,7 @@ vec2 uvSrcOf(vec2 sizeSrc, vec2 sizeDst) {
 }
 // 目标快照只覆盖绘制矩形（MakeSnapshot 按 region 裁剪），所以目标 UV 要减掉
 // 矩形原点；越界由采样器的 CLAMP_TO_EDGE 夹到快照边缘，不会回落到整层。
+// 除数是快照纹理本身的尺寸（复用时它可能大于绘制矩形），不是矩形尺寸。
 vec2 uvDstOf(vec2 sizeDst) {
     return (gl_FragCoord.xy - r.rect.xy) / sizeDst;
 }
@@ -311,7 +316,12 @@ void main() {
     // 因此先取 uSrc 再取 uDst。
     vec2 sizeSrc = vec2(textureSize(uSrc, 0));
     vec2 sizeDst = vec2(textureSize(uDst, 0));
-    vec2 uvS = uvSrcOf(sizeSrc, sizeDst);
+    // zw 是本次绘制的目标矩形尺寸；没填时退回快照纹理尺寸（兼容直接构造
+    // BlendRegion 的调用方）。
+    vec2 dstExt = r2.srcExtent.zw;
+    if(dstExt.x < 0.5 || dstExt.y < 0.5)
+        dstExt = sizeDst;
+    vec2 uvS = uvSrcOf(sizeSrc, dstExt);
     vec2 uvD = uvDstOf(sizeDst);
     uint s = packOf(texture(uSrc, uvS));
     uint d = packOf(texture(uDst, uvD));

@@ -23,7 +23,8 @@ namespace {
                      int pitch = 0) :
             iTVPTexture2D(w, h), Data(pixels), Format(format),
             // 默认紧凑排布；Gray 每像素 1 字节。
-            Pitch(pitch > 0 ? pitch : w * (format == TVPTextureFormat::Gray ? 1 : 4)) {}
+            Pitch(pitch > 0 ? pitch
+                            : w * (format == TVPTextureFormat::Gray ? 1 : 4)) {}
         TVPTextureFormat::e GetFormat() const override { return Format; }
         const void *GetScanLineForRead(tjs_uint l) override {
             return Data.data() + static_cast<size_t>(l) * Pitch;
@@ -327,8 +328,7 @@ namespace {
     std::vector<uint8_t> dstBlendPixel(krkr::sdl::gpu::Device &device,
                                        krkr::sdl::gpu::DstBlendOp op,
                                        const uint8_t dst[4],
-                                       const uint8_t src[4],
-                                       int opacity = 255,
+                                       const uint8_t src[4], int opacity = 255,
                                        const uint8_t *over = nullptr) {
         using namespace krkr::sdl::gpu;
         LocalTexture softDst(1, 1, std::vector<uint8_t>(dst, dst + 4));
@@ -669,6 +669,35 @@ TEST_CASE("AlphaBlend_d follows the over-compositing formula") {
     //   新 dstA = TVPNegativeMulTable[addr]，RGB = d + ((s-d)*sopa >> 8)。
     //   dst 蓝 100、src 红 200、双方 alpha 128 -> B=33 G=0 R=132 A=192。
     REQUIRE(packPixel(std::vector<uint8_t>(out, out + 4)) == 0xC0840021u);
+}
+
+TEST_CASE("AlphaBlend_d replaces the pixel when the source is opaque") {
+    using namespace krkr::sdl::gpu;
+
+    if(!Supported())
+        SKIP("no shader binary is available for this platform's GPU backend");
+    VideoSubsystem video;
+    if(!video.ok)
+        SKIP(std::string("SDL video subsystem unavailable: ") + SDL_GetError());
+    Device device;
+    if(!device.Create())
+        SKIP(device.LastError());
+
+    // 软件 TVPAlphaBlend_d 在 srcA==255 时直接 *dest = src。这里对拍同一个
+    // 分支：dst 不透明白、src 不透明黑，结果必须是黑。
+    const uint8_t dstPx[4] = { 255, 255, 255, 255 };
+    const uint8_t srcPx[4] = { 0, 0, 0, 255 };
+    LocalTexture softDst(1, 1, std::vector<uint8_t>(dstPx, dstPx + 4));
+    LocalTexture softSrc(1, 1, std::vector<uint8_t>(srcPx, srcPx + 4));
+    HybridTexture dst(device, &softDst);
+    HybridTexture src(device, &softSrc);
+    REQUIRE(dst.EnsureGpu());
+    REQUIRE(src.EnsureGpu());
+    REQUIRE(device.BlendAlphaD(*dst.Gpu(), *src.Gpu()));
+    dst.MarkGpuModified();
+    REQUIRE(dst.SyncToSoftware());
+    const auto *out = static_cast<const uint8_t *>(dst.GetScanLineForRead(0));
+    REQUIRE(packPixel(std::vector<uint8_t>(out, out + 4)) == 0xFF000000u);
 }
 
 TEST_CASE("PresentScaled fills the target and honours the destination size") {
@@ -1200,8 +1229,8 @@ namespace {
         LocalTexture softDst(1, 1, std::vector<uint8_t>(dst, dst + 4));
         HybridTexture d(device, &softDst);
         REQUIRE(d.EnsureGpu());
-        REQUIRE(device.FillWithDstBlend(*d.Gpu(), 0, 0, 1, 1, op, color,
-                                        opacity));
+        REQUIRE(
+            device.FillWithDstBlend(*d.Gpu(), 0, 0, 1, 1, op, color, opacity));
         d.MarkGpuModified();
         REQUIRE(d.SyncToSoftware());
         const auto *row = static_cast<const uint8_t *>(d.GetScanLineForRead(0));
@@ -1221,18 +1250,20 @@ TEST_CASE("ConstAlphaBlend_d fixes the destination alpha by the constant "
     const uint8_t half[4] = { 200, 50, 160, 128 };
     // 软件侧 const_alpha_blend_d_functor：alpha = TVPOpacityOnOpacityTable[
     // (opa<<8) + dopa]，RGB = d + ((s-d)*alpha)>>8，
-    // 新目标 alpha = TVPNegativeMulTable[同一地址] = 255-(255-at)(255-opa)/255。
+    // 新目标 alpha = TVPNegativeMulTable[同一地址] =
+    // 255-(255-at)(255-opa)/255。
     //   opa=160, dopa=128 -> alpha≈208/255 -> B=92 G=65 R=38，A=208
-    const auto out = dstBlendPixel(f.Device, DstBlendOp::ConstAlphaBlendD, dst,
-                                  opaque, 160);
+    const auto out =
+        dstBlendPixel(f.Device, DstBlendOp::ConstAlphaBlendD, dst, opaque, 160);
     REQUIRE(packPixel(out) == 0xD026415Cu);
-    // 源也带 alpha 时，const 分支只认 opa（源 alpha 被忽略）：半透明源同结果路径
-    const auto out2 = dstBlendPixel(f.Device, DstBlendOp::ConstAlphaBlendD, dst,
-                                   half, 160);
+    // 源也带 alpha 时，const 分支只认 opa（源 alpha
+    // 被忽略）：半透明源同结果路径
+    const auto out2 =
+        dstBlendPixel(f.Device, DstBlendOp::ConstAlphaBlendD, dst, half, 160);
     REQUIRE(packPixel(out2) == 0xD09149C8u);
     // opa=255 等价于整块拷入源 RGB，并把目标 alpha 提到 255
-    const auto full = dstBlendPixel(f.Device, DstBlendOp::ConstAlphaBlendD, dst,
-                                    opaque, 255);
+    const auto full =
+        dstBlendPixel(f.Device, DstBlendOp::ConstAlphaBlendD, dst, opaque, 255);
     REQUIRE(packPixel(full) == 0xFF14283Cu);
 }
 
@@ -1246,11 +1277,11 @@ TEST_CASE("ConstAlphaBlend_a blends in premultiplied alpha space") {
     const uint8_t src[4] = { 60, 40, 20, 255 };
     // 软件侧 const_alpha_blend_a_functor：把源 alpha 换成常量 opa，再走
     // premulalpha_blend_a_a_func（预乘空间相加并合并 alpha）。
-    const auto out = dstBlendPixel(f.Device, DstBlendOp::ConstAlphaBlendA, dst,
-                                  src, 160);
+    const auto out =
+        dstBlendPixel(f.Device, DstBlendOp::ConstAlphaBlendA, dst, src, 160);
     REQUIRE(packPixel(out) == 0xD0395F86u); // B=134 G=95 R=57 A=208
-    const auto full = dstBlendPixel(f.Device, DstBlendOp::ConstAlphaBlendA, dst,
-                                    src, 255);
+    const auto full =
+        dstBlendPixel(f.Device, DstBlendOp::ConstAlphaBlendA, dst, src, 255);
     REQUIRE(packPixel(full) == 0xFF14283Cu); // 常量 255 => 直接覆盖
 }
 
@@ -1267,11 +1298,12 @@ TEST_CASE("ConstAlphaBlend_SD interpolates source toward destination") {
     // src2 用 over 纹理传入，dst 自己写满 0xFF 证明结果与目标原内容无关。
     const uint8_t garbage[4] = { 255, 255, 255, 255 };
     const auto out = dstBlendPixel(f.Device, DstBlendOp::ConstAlphaBlendSd,
-                                  garbage, src, 160, dst);
+                                   garbage, src, 160, dst);
     REQUIRE(packPixel(out) == 0x00466C93u); // B=147 G=108 R=70 A=0
     const auto full = dstBlendPixel(f.Device, DstBlendOp::ConstAlphaBlendSd,
                                     garbage, src, 255, dst);
-    REQUIRE(packPixel(full) == 0x006395C7u); // opa=255 => src2 的 RGB，alpha 仍丢
+    REQUIRE(packPixel(full) ==
+            0x006395C7u); // opa=255 => src2 的 RGB，alpha 仍丢
 }
 
 TEST_CASE("ConstAlphaBlend_SD_a interpolates all four channels") {
@@ -1317,11 +1349,11 @@ TEST_CASE("AlphaBlend_SD cross-fades the destination toward the source") {
     const uint8_t src[4] = { 60, 40, 20, 255 };
     // BltWithOpa_SD 传 (dst, src)：同一个 const_alpha_blend_functor，但方向是
     // 从目标向源插值，alpha 位同样被丢弃。
-    const auto out = dstBlendPixel(f.Device, DstBlendOp::AlphaBlendSd, dst, src,
-                                  160);
+    const auto out =
+        dstBlendPixel(f.Device, DstBlendOp::AlphaBlendSd, dst, src, 160);
     REQUIRE(packPixel(out) == 0x00325170u); // B=112 G=81 R=50 A=0
-    const auto full = dstBlendPixel(f.Device, DstBlendOp::AlphaBlendSd, dst, src,
-                                    255);
+    const auto full =
+        dstBlendPixel(f.Device, DstBlendOp::AlphaBlendSd, dst, src, 255);
     REQUIRE(packPixel(full) == 0x0014283Cu); // opa=255 => 源 RGB
 }
 
@@ -1334,13 +1366,13 @@ TEST_CASE("AlphaBlend_a premultiplies the source before blending") {
     const uint8_t dst[4] = { 200, 150, 100, 128 };
     const uint8_t src[4] = { 60, 40, 20, 255 };
     // 软件侧 opa==255 走 alpha_blend_a_functor：先把源转成预乘 alpha
-    // （RGB *= A）再走 premulalpha_blend_a_a_func；opa<255 走 alpha_blend_ao_functor
-    // （先把源 alpha 乘上 opa 再转换）。
-    const auto full = dstBlendPixel(f.Device, DstBlendOp::AlphaBlendA, dst, src,
-                                    255);
+    // （RGB *= A）再走 premulalpha_blend_a_a_func；opa<255 走
+    // alpha_blend_ao_functor （先把源 alpha 乘上 opa 再转换）。
+    const auto full =
+        dstBlendPixel(f.Device, DstBlendOp::AlphaBlendA, dst, src, 255);
     REQUIRE(packPixel(full) == 0xFF13273Bu); // B=59 G=39 R=19 A=255
-    const auto out = dstBlendPixel(f.Device, DstBlendOp::AlphaBlendA, dst, src,
-                                   160);
+    const auto out =
+        dstBlendPixel(f.Device, DstBlendOp::AlphaBlendA, dst, src, 160);
     REQUIRE(packPixel(out) == 0xD0315070u); // B=112 G=80 R=49 A=208
 }
 
@@ -1430,7 +1462,8 @@ TEST_CASE("FillWithDstBlend only touches the requested rectangle") {
     REQUIRE(tex.SyncToSoftware());
 
     for(int y = 0; y < h; ++y) {
-        const auto *row = static_cast<const uint8_t *>(tex.GetScanLineForRead(y));
+        const auto *row =
+            static_cast<const uint8_t *>(tex.GetScanLineForRead(y));
         for(int x = 0; x < w; ++x) {
             const bool inRect = x >= 1 && x < 3 && y >= 1 && y < 3;
             const size_t i = static_cast<size_t>(x) * 4u;
@@ -1472,15 +1505,16 @@ TEST_CASE("AlphaBlend applies the method opacity with software rounding") {
     const uint8_t src[4] = { 60, 40, 20, 160 };
     // 软件 hda_translucent_op<alpha_blend_func>：a = (srcA*opa)>>8，
     // RGB = d + ((s-d)*a >> 8)，目标 alpha 保持不变。
-    const auto out160 = dstBlendPixel(f.Device, DstBlendOp::AlphaBlend, dst,
-                                      src, 160);
+    const auto out160 =
+        dstBlendPixel(f.Device, DstBlendOp::AlphaBlend, dst, src, 160);
     REQUIRE(packPixel(out160) == 0x80446B91u); // B=145 G=107 R=68 A=128
-    const auto out192 = dstBlendPixel(f.Device, DstBlendOp::AlphaBlend, dst,
-                                      src, 192);
+    const auto out192 =
+        dstBlendPixel(f.Device, DstBlendOp::AlphaBlend, dst, src, 192);
     REQUIRE(packPixel(out192) == 0x803E6286u); // B=134 G=98 R=62 A=128
-    // opa==255 的语义与 hda_op<alpha_blend_func> 一致（引擎里这一支走 CopyRect）
-    const auto out255 = dstBlendPixel(f.Device, DstBlendOp::AlphaBlend, dst,
-                                      src, 255);
+    // opa==255 的语义与 hda_op<alpha_blend_func> 一致（引擎里这一支走
+    // CopyRect）
+    const auto out255 =
+        dstBlendPixel(f.Device, DstBlendOp::AlphaBlend, dst, src, 255);
     REQUIRE(packPixel(out255) == 0x80325170u); // B=112 G=81 R=50 A=128
 }
 
@@ -1494,14 +1528,14 @@ TEST_CASE("AdditiveAlphaBlend scales the source by the method opacity") {
     const uint8_t src[4] = { 60, 40, 20, 160 };
     // 软件 premulalpha_blend_HDA_o_functor：先按 opa 缩放源的全部通道，
     // 再做 d*(1-sA) + s 的饱和相加，最后只写 RGB（目标 alpha 不变）。
-    const auto out160 = dstBlendPixel(f.Device, DstBlendOp::AdditiveAlphaBlend,
-                                      dst, src, 160);
+    const auto out160 =
+        dstBlendPixel(f.Device, DstBlendOp::AdditiveAlphaBlend, dst, src, 160);
     REQUIRE(packPixel(out160) == 0x8048739Eu); // B=158 G=115 R=72 A=128
-    const auto out192 = dstBlendPixel(f.Device, DstBlendOp::AdditiveAlphaBlend,
-                                      dst, src, 192);
+    const auto out192 =
+        dstBlendPixel(f.Device, DstBlendOp::AdditiveAlphaBlend, dst, src, 192);
     REQUIRE(packPixel(out192) == 0x80436D96u); // B=150 G=109 R=67 A=128
-    const auto out255 = dstBlendPixel(f.Device, DstBlendOp::AdditiveAlphaBlend,
-                                      dst, src, 255);
+    const auto out255 =
+        dstBlendPixel(f.Device, DstBlendOp::AdditiveAlphaBlend, dst, src, 255);
     REQUIRE(packPixel(out255) == 0x80395F86u); // B=134 G=95 R=57 A=128
 }
 
@@ -1514,17 +1548,17 @@ TEST_CASE("AlphaBlend_d applies the method opacity to the source alpha once") {
     const uint8_t dst[4] = { 200, 150, 100, 128 };
     const uint8_t src[4] = { 60, 40, 20, 160 };
     // 软件 dest_alpha_translucent_op<alpha_blend_func>：bt = (srcA*opa)>>8，
-    // 用它查 sopa 表得到 RGB 混合因子，新目标 alpha = 255-(255-at)(255-bt)/255。
-    // opa=160 时 bt = 160*160>>8 = 100。
-    const auto out160 = dstBlendPixel(f.Device, DstBlendOp::AlphaBlendD, dst,
-                                      src, 160);
+    // 用它查 sopa 表得到 RGB 混合因子，新目标 alpha =
+    // 255-(255-at)(255-bt)/255。 opa=160 时 bt = 160*160>>8 = 100。
+    const auto out160 =
+        dstBlendPixel(f.Device, DstBlendOp::AlphaBlendD, dst, src, 160);
     REQUIRE(packPixel(out160) == 0xB2375879u); // B=121 G=88 R=55 A=178
-    const auto out192 = dstBlendPixel(f.Device, DstBlendOp::AlphaBlendD, dst,
-                                      src, 192);
+    const auto out192 =
+        dstBlendPixel(f.Device, DstBlendOp::AlphaBlendD, dst, src, 192);
     REQUIRE(packPixel(out192) == 0xBC31506Fu); // B=111 G=80 R=49 A=188
     // opa==255 时 bt 就是源 alpha（hda/dest_alpha 的普通分支）
-    const auto out255 = dstBlendPixel(f.Device, DstBlendOp::AlphaBlendD, dst,
-                                      src, 255);
+    const auto out255 =
+        dstBlendPixel(f.Device, DstBlendOp::AlphaBlendD, dst, src, 255);
     REQUIRE(packPixel(out255) == 0xD026415Cu); // B=92 G=65 R=38 A=208
 }
 
@@ -1545,8 +1579,7 @@ TEST_CASE("BlendWithDst draws a sub-rect region from a smaller source") {
         dst[i + 3] = 128;
     }
     const uint8_t srcPixels[2 * 2 * 4] = {
-        10, 20, 30, 255, 40, 50, 60, 255,
-        70, 80, 90, 255, 100, 110, 120, 255
+        10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255
     };
     LocalTexture softDst(dw, dh, dst);
     LocalTexture softSrc(2, 2, std::vector<uint8_t>(srcPixels, srcPixels + 16));
@@ -1595,8 +1628,7 @@ TEST_CASE("BlendWithDst scales a source rect with nearest sampling") {
 
     std::vector<uint8_t> dst(4 * 4 * 4, 0);
     const uint8_t srcPixels[2 * 2 * 4] = {
-        10, 20, 30, 255, 40, 50, 60, 255,
-        70, 80, 90, 255, 100, 110, 120, 255
+        10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255
     };
     LocalTexture softDst(4, 4, dst);
     LocalTexture softSrc(2, 2, std::vector<uint8_t>(srcPixels, srcPixels + 16));
@@ -1639,8 +1671,7 @@ TEST_CASE("BlendWithDst flips a source rect horizontally") {
 
     std::vector<uint8_t> dst(2 * 2 * 4, 0);
     const uint8_t srcPixels[2 * 2 * 4] = {
-        10, 20, 30, 255, 40, 50, 60, 255,
-        70, 80, 90, 255, 100, 110, 120, 255
+        10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255
     };
     LocalTexture softDst(2, 2, dst);
     LocalTexture softSrc(2, 2, std::vector<uint8_t>(srcPixels, srcPixels + 16));
@@ -1713,8 +1744,8 @@ namespace {
         BlendRegion region;
         region.w = 1;
         region.h = 1;
-        REQUIRE(device.ColorMap(*d.Gpu(), *m.Gpu(), op, color, opacity,
-                                region));
+        REQUIRE(
+            device.ColorMap(*d.Gpu(), *m.Gpu(), op, color, opacity, region));
         d.MarkGpuModified();
         REQUIRE(d.SyncToSoftware());
         const auto *row = static_cast<const uint8_t *>(d.GetScanLineForRead(0));
@@ -1750,7 +1781,8 @@ TEST_CASE("Gray (R8) textures round-trip through upload and readback") {
     tex.MarkGpuModified();
     REQUIRE(tex.SyncToSoftware());
     for(int y = 0; y < h; ++y) {
-        const auto *row = static_cast<const uint8_t *>(soft.GetScanLineForRead(y));
+        const auto *row =
+            static_cast<const uint8_t *>(soft.GetScanLineForRead(y));
         // GetScanLineForRead 已经带行偏移，这里只加列。
         for(int x = 0; x < w; ++x) {
             INFO("y=" << y << " x=" << x);
@@ -1809,15 +1841,14 @@ TEST_CASE("resident lookup tables match the software tables value for value") {
     // 两张 256x256 表全量逐值比对（不是抽样）。
     for(int which = 0; which < 2; ++which) {
         const Texture *table = which == 0 ? ooo : neg;
-        const unsigned char *expected = which == 0
-            ? TVPOpacityOnOpacityTable
-            : TVPNegativeMulTable;
+        const unsigned char *expected =
+            which == 0 ? TVPOpacityOnOpacityTable : TVPNegativeMulTable;
         // 表纹理由 Device 持有（const 指针），下载与读行需要非 const。
         auto *mutableTable = const_cast<Texture *>(table);
         REQUIRE(mutableTable->Download());
         for(int y = 0; y < 256; ++y) {
-            const auto *row =
-                static_cast<const uint8_t *>(mutableTable->GetScanLineForRead(y));
+            const auto *row = static_cast<const uint8_t *>(
+                mutableTable->GetScanLineForRead(y));
             REQUIRE(row != nullptr);
             for(int x = 0; x < 256; ++x) {
                 // 表按 [b*256 + a] 存放：行 = 源覆盖率 b，列 = 目标 alpha a。
@@ -1844,15 +1875,15 @@ TEST_CASE("ApplyColorMap composites an 8bit coverage mask like software") {
     const uint32_t color = 0xFF4080C8u; // B=200 G=128 R=64
     // 软件 apply_color_map_xx_HDA_functor<8>：RGB = d + ((color-d)*mask)>>8，
     // 目标 alpha 不变；_o 变体先把 mask 乘成 (mask*opa)>>8。
-    const auto out = colorMapPixel(f.Device, ColorMapOp::ApplyColorMap, dst, mask,
-                                   color, 255);
+    const auto out = colorMapPixel(f.Device, ColorMapOp::ApplyColorMap, dst,
+                                   mask, color, 255);
     REQUIRE(packPixel(out) == 0x804D88C8u); // B=200 G=136 R=77 A=128
     const auto outOpa = colorMapPixel(f.Device, ColorMapOp::ApplyColorMap, dst,
                                       mask, color, 160);
     REQUIRE(packPixel(outOpa) == 0x80558DC8u); // B=200 G=141 R=85 A=128
     // 边界：覆盖率 0 是恒等，255 是完全上色（alpha 仍不变）。
-    const auto zero = colorMapPixel(f.Device, ColorMapOp::ApplyColorMap, dst, 0,
-                                    color, 255);
+    const auto zero =
+        colorMapPixel(f.Device, ColorMapOp::ApplyColorMap, dst, 0, color, 255);
     REQUIRE(packPixel(zero) == 0x806496C8u);
     const auto full = colorMapPixel(f.Device, ColorMapOp::ApplyColorMap, dst,
                                     255, color, 255);
@@ -1868,15 +1899,16 @@ TEST_CASE("ApplyColorMap_d uses the resident tables and rewrites dst alpha") {
     const uint8_t dst[4] = { 200, 150, 100, 128 };
     const uint32_t color = 0xFF4080C8u;
     // 软件 apply_color_map_d_functor：addr = (mask<<8) + dstAlpha，
-    // sopa = TVPOpacityOnOpacityTable[addr]、新 alpha = TVPNegativeMulTable[addr]。
+    // sopa = TVPOpacityOnOpacityTable[addr]、新 alpha =
+    // TVPNegativeMulTable[addr]。
     const auto out = colorMapPixel(f.Device, ColorMapOp::ApplyColorMapD, dst,
                                    160, color, 255);
     REQUIRE(packPixel(out) == 0xD04885C8u); // B=200 G=133 R=72 A=208
     const auto outOpa = colorMapPixel(f.Device, ColorMapOp::ApplyColorMapD, dst,
                                       160, color, 160);
     REQUIRE(packPixel(outOpa) == 0xB24F89C8u); // B=200 G=137 R=79 A=178
-    const auto zero = colorMapPixel(f.Device, ColorMapOp::ApplyColorMapD, dst, 0,
-                                    color, 255);
+    const auto zero =
+        colorMapPixel(f.Device, ColorMapOp::ApplyColorMapD, dst, 0, color, 255);
     REQUIRE(packPixel(zero) == 0x806496C8u);
 }
 
@@ -1905,16 +1937,17 @@ TEST_CASE("RemoveOpacity reduces the destination alpha by the coverage mask") {
         SKIP(f.Why());
 
     const uint8_t dst[4] = { 200, 150, 100, 128 };
-    // 软件 remove_opacity_functor<255,16>：alpha = (a*(255-mask))>>8，RGB 不变。
-    const auto out = colorMapPixel(f.Device, ColorMapOp::RemoveOpacity, dst, 160,
-                                   0, 255);
+    // 软件 remove_opacity_functor<255,16>：alpha = (a*(255-mask))>>8，RGB
+    // 不变。
+    const auto out =
+        colorMapPixel(f.Device, ColorMapOp::RemoveOpacity, dst, 160, 0, 255);
     REQUIRE(packPixel(out) == 0x2F6496C8u); // B=200 G=150 R=100 A=47
     // _o 变体（软件把 opa 先调整成 opa>127?opa+1:opa，再用 65535 的表）。
-    const auto outOpa = colorMapPixel(f.Device, ColorMapOp::RemoveOpacity, dst,
-                                      160, 0, 160);
+    const auto outOpa =
+        colorMapPixel(f.Device, ColorMapOp::RemoveOpacity, dst, 160, 0, 160);
     REQUIRE(packPixel(outOpa) == 0x4D6496C8u); // A=77
-    const auto full = colorMapPixel(f.Device, ColorMapOp::RemoveOpacity, dst, 255,
-                                    0, 255);
+    const auto full =
+        colorMapPixel(f.Device, ColorMapOp::RemoveOpacity, dst, 255, 0, 255);
     REQUIRE(packPixel(full) == 0x006496C8u); // A=0
 }
 
@@ -1951,8 +1984,8 @@ TEST_CASE("MakeBlendRegion keeps 1:1 sub-rects and rejects flips and scaling") {
     // 缩放（源尺寸 != 目标尺寸）与空矩形也拒绝。
     REQUIRE_FALSE(MakeBlendRegion(tTVPRect(0, 0, 160, 144),
                                   tTVPRect(0, 0, 80, 72), region));
-    REQUIRE_FALSE(MakeBlendRegion(tTVPRect(0, 0, 0, 0), tTVPRect(0, 0, 80, 72),
-                                  region));
+    REQUIRE_FALSE(
+        MakeBlendRegion(tTVPRect(0, 0, 0, 0), tTVPRect(0, 0, 80, 72), region));
 }
 
 
@@ -2170,6 +2203,97 @@ TEST_CASE("AlphaBlend_d matches the software table on all 65536 alpha pairs") {
     REQUIRE(mismatches == 0);
 }
 
+TEST_CASE("BlendAlphaD keeps a sub-rect aligned when the snapshot is reused") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 目标快照纹理是"只增不减"复用的。先用 16x16 的整层混合把它撑大，再画
+    // 6x5 的局部矩形：源采样步长必须按矩形尺寸算，不能按快照纹理尺寸算，
+    // 否则源会从左上角一小块里取（标题页按钮高光就是这个症状）。
+    constexpr int W = 8, H = 8, Big = 16;
+    std::vector<uint8_t> dstPixels(static_cast<size_t>(W) * H * 4);
+    std::vector<uint8_t> srcPixels(dstPixels.size());
+    for(int y = 0; y < H; ++y) {
+        for(int x = 0; x < W; ++x) {
+            const size_t i = (static_cast<size_t>(y) * W + x) * 4;
+            dstPixels[i + 0] = static_cast<uint8_t>(40 + x * 20);
+            dstPixels[i + 1] = static_cast<uint8_t>(30 + y * 18);
+            dstPixels[i + 2] = static_cast<uint8_t>(90 + x * 11 + y * 5);
+            dstPixels[i + 3] =
+                static_cast<uint8_t>(20 + (x * 17 + y * 7) % 200);
+            srcPixels[i + 0] = static_cast<uint8_t>(200 - x * 13);
+            srcPixels[i + 1] = static_cast<uint8_t>(60 + x * 9 + y * 3);
+            srcPixels[i + 2] = static_cast<uint8_t>(120 + y * 15);
+            srcPixels[i + 3] =
+                static_cast<uint8_t>(30 + (x * 29 + y * 13) % 200);
+        }
+    }
+    const std::vector<uint8_t> dstOriginal = dstPixels;
+    LocalTexture softDst(W, H, dstPixels);
+    LocalTexture softSrc(W, H, srcPixels);
+    HybridTexture d(f.Device, &softDst);
+    HybridTexture s(f.Device, &softSrc);
+    REQUIRE(d.EnsureGpu());
+    REQUIRE(s.EnsureGpu());
+
+    std::vector<uint8_t> bigPixels(static_cast<size_t>(Big) * Big * 4, 128);
+    for(size_t i = 3; i < bigPixels.size(); i += 4)
+        bigPixels[i] = 200;
+    LocalTexture bigDst(Big, Big, bigPixels);
+    LocalTexture bigSrc(Big, Big, bigPixels);
+    HybridTexture bd(f.Device, &bigDst);
+    HybridTexture bs(f.Device, &bigSrc);
+    REQUIRE(bd.EnsureGpu());
+    REQUIRE(bs.EnsureGpu());
+    REQUIRE(f.Device.BlendAlphaD(*bd.Gpu(), *bs.Gpu()));
+
+    BlendRegion region;
+    region.x = 0;
+    region.y = 0;
+    region.w = 6;
+    region.h = 5;
+    region.srcX = 1;
+    region.srcY = 2;
+    region.srcW = 6;
+    region.srcH = 5;
+    REQUIRE(f.Device.BlendAlphaD(*d.Gpu(), *s.Gpu(), 255, region));
+    d.MarkGpuModified();
+    REQUIRE(d.SyncToSoftware());
+
+    int mismatches = 0;
+    for(int y = 0; y < H; ++y) {
+        const auto *row =
+            static_cast<const uint8_t *>(softDst.GetScanLineForRead(y));
+        for(int x = 0; x < W; ++x) {
+            const auto *p = row + static_cast<size_t>(x) * 4;
+            if(x >= region.w || y >= region.h) {
+                const size_t i = (static_cast<size_t>(y) * W + x) * 4;
+                if(p[0] != dstOriginal[i] || p[1] != dstOriginal[i + 1] ||
+                   p[2] != dstOriginal[i + 2] || p[3] != dstOriginal[i + 3])
+                    ++mismatches;
+                continue;
+            }
+            const size_t dstOff = (static_cast<size_t>(y) * W + x) * 4;
+            const size_t srcOff =
+                (static_cast<size_t>(y + region.srcY) * W + x + region.srcX) *
+                4;
+            const uint32_t expect = alphaBlendDExpectation(
+                dstOriginal.data() + dstOff, srcPixels.data() + srcOff,
+                dstOriginal[dstOff + 3], srcPixels[srcOff + 3]);
+            const uint32_t got =
+                packPixel(std::vector<uint8_t>{ p[0], p[1], p[2], p[3] });
+            if(got != expect) {
+                INFO("x=" << x << " y=" << y << " got=" << std::hex << got
+                          << " want=" << expect);
+                ++mismatches;
+            }
+        }
+    }
+    REQUIRE(mismatches == 0);
+}
+
 // R2：Device::Reset() 必须把快照池一起释放。否则 Create→Reset→Create 之后，
 // 快照池里还留着**旧设备**的纹理句柄，下一次双采样绘制会拿它去采样/拷贝（UB，
 // 实测崩溃或在旧句柄上出垃圾）。这条用例同时把"设备重建"这个分支变成实测。
@@ -2183,8 +2307,8 @@ TEST_CASE("BlendWithDst survives a device create / reset / create cycle") {
     const uint8_t src[4] = { 60, 40, 20, 160 };
     // 期望值：sopa = TVPOpacityOnOpacityTable[160*256+128] = 196，
     // 新目标 alpha = TVPNegativeMulTable[160*256+128] = 208，与软件逐位一致。
-    const uint32_t first = packPixel(
-        dstBlendPixel(f.Device, DstBlendOp::AlphaBlendD, dst, src));
+    const uint32_t first =
+        packPixel(dstBlendPixel(f.Device, DstBlendOp::AlphaBlendD, dst, src));
     REQUIRE(first == 0xD026415Cu);
 
     // 重建设备：Reset 应当把快照池与常驻表一起释放。
@@ -2194,7 +2318,7 @@ TEST_CASE("BlendWithDst survives a device create / reset / create cycle") {
     REQUIRE(f.Device.Create());
     REQUIRE(f.Device.EnsureLookupTables());
 
-    const uint32_t second = packPixel(
-        dstBlendPixel(f.Device, DstBlendOp::AlphaBlendD, dst, src));
+    const uint32_t second =
+        packPixel(dstBlendPixel(f.Device, DstBlendOp::AlphaBlendD, dst, src));
     REQUIRE(second == first);
 }
