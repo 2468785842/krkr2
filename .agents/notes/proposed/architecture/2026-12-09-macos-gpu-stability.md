@@ -70,8 +70,10 @@ hardware+GPU_COPY=1 0.666ms/帧，差距收敛到 1.33 倍；回读降到 0.05ms
 2. **`IsSoftware()` 转发保留**：`hardware` 向引擎报告自己是软件，13 处分支按软件走。
    `LayerBitmapImpl.cpp` 的文字快速分支因此不可达（已记技术债），motionplayer 的裸 GL 调用是翻转
    转发前的阻断项。影响面与决策见 [IsSoftware() 转发的影响面](2026-12-09-issoftware-forwarding.md)。
-3. **视频叠加层**：GPU 呈现会画 overlay（`DrawVideoGpu`），但截帧钩子不含 overlay，`0 差异` 不等于
-   "画了"；对拍阈值例外（`max_delta=61`、0.6%）见[游戏与交互测试](../../../../docs/guides/game-testing.md#窗口呈现对拍有头)
+3. **视频叠加层**：GPU 呈现画 overlay（`DrawVideoGpu`），截帧钩子也已包含它
+   （`SdlHost.cpp` 的 `CaptureOverlayEnabled()` 分支，`CaptureGpu` 里同样调 `DrawVideoGpu`），
+   所以截帧与呈现是同一条叠加路径。对拍阈值例外（`max_delta=61`、0.6%）见
+   [游戏与交互测试](../../../../docs/guides/game-testing.md#窗口呈现对拍有头)
    与[视频覆盖层验证](../../implemented/testing/2026-12-09-video-overlay-verification.md)。
 4. **三角形/透视未接管**：`OperateTriangles`/`OperatePerspective` 恒转发软件，旋转与任意四边形
    仍是 CPU；motionplayer 的裸 GL 调用是接管前的前置阻断项（见第 2 条）。
@@ -89,7 +91,7 @@ hardware+GPU_COPY=1 0.666ms/帧，差距收敛到 1.33 倍；回读降到 0.05ms
 | 文字覆盖率合成 | 已实现（方案 A）；字形图集方案 B 未启动 | [字形图集与算子接管](2026-12-08-glyph-atlas-gpu.md) |
 | 视频叠加 / 虚拟光标 | 已实现（`DrawVideoGpu` / `DrawCursorGpu`） | 同上文件 |
 | `OperateTriangles` / `OperatePerspective` | **未实现**，恒转发软件（旋转、任意四边形、透视全走 CPU） | `SdlGpuRenderManager.cpp:246-260` |
-| 缩放 / 翻转几何 | 已实现：复制与双采样混合（含 `AlphaBlend_d`、SD）在最近邻下接管缩放、翻转总是接管；文字合成保持 1:1（尺寸差异=裁剪）；其它插值缩放回退软件 | `MakeBlendRegion`、`gpu_blend2.frag`、`TryGpuAlphaD`/`TryGpuCopy`/`TryGpuSdBlend` |
+| 缩放 / 翻转几何 | 已实现：复制与双采样混合（含 `AlphaBlend_d`、SD）在最近邻下接管缩放、翻转总是接管；步长按绘制矩形尺寸算（快照复用不再错位）；文字合成保持 1:1（尺寸差异=裁剪）；其它插值缩放回退软件 | `MakeBlendRegion`、`gpu_blend2.frag`、`TryGpuAlphaD`/`TryGpuCopy`/`TryGpuSdBlend` |
 | 局部矩形（`AlphaBlend_d`、`ConstAlphaBlend_SD*`） | 已实现（`BlendRegion` 接管，回退 2834→0） | `SdlGpuRenderManager.cpp` 的 `TryGpuAlphaD`/`TryGpuSdBlend` |
 | 呈现引用（不触发写时复制） | 已实现（`AddPresentRef`/`ReleasePresentRef` + 帧首 `RetirePresent`） | `RenderManager.h`、`SdlHost.cpp` |
 | `AlphaBlend_SD` | **未接线**（引擎只注册、无调用点） | `RenderManager.cpp:2835` 的注释 |
@@ -128,8 +130,9 @@ hardware+GPU_COPY=1 0.666ms/帧，差距收敛到 1.33 倍；回读降到 0.05ms
    （GPU_COPY=0 3.33→3.26ms/帧，GPU_COPY=1 3.29→3.37ms/帧）。
 3. **`SdlGpuFrame` 尺寸核对**（`1d0c1c9`）：帧尺寸与源纹理不符时退回软件帧并记日志。
 
-结论不变：GPU 合成（`KRKR2_GPU_COPY=1`）的端到端帧时间仍是软件的 2 倍以上，默认值不翻转；
-**GPU 任务未完成**，剩余项见下：D 阶段（权威纹理）、三角形/透视、缩放/翻转、字形图集。
+结论不变：GPU 合成（`KRKR2_GPU_COPY=1`）的端到端帧时间仍高于软件，默认值不翻转。
+**GPU 任务未完成**，逐项见"剩余工作与已知缺口"：非最近邻插值的缩放、三角形/透视接管、
+Windows/Linux/Android 验证；D 阶段（权威纹理）与缩放/翻转已在 2026-12-09/10 落地。
 
 ## 2026-12-10 修正：快照复用时源采样步长算错（标题页 / １.ks:65 画面不一致）
 
@@ -172,10 +175,46 @@ hardware+GPU_COPY=1 0.666ms/帧，差距收敛到 1.33 倍；回读降到 0.05ms
 对拍都保持 `KRKR2_GPU_COPY` 关闭，`hardware` 仍然只是"软件合成 + GPU 呈现"，`AlphaBlend_d`
 与文字合成两条不受该开关限制的接管路径才是被验证的对象。
 
+## 2026-12-10 复测：steps.json 两后端速度（含 `KRKR2_GPU_COPY=1`）
+
+同一份 `tools/game-smoke/games/tslm/steps.json`、同一私有副本、`seed=0`、每次
+`--purge-savedata`，两后端 13/13 检查点全过，帧序列一致（serial 702）。行是端到端
+`run_steps.py` 全程（含启动、截图与区域哈希），括号里是只算推进的每帧耗时：
+
+| 构建 | 配置 | 耗时 | 每帧 |
+|---|---|---|---|
+| Debug | `renderer=software` | 9.82 s（三次均值） | 13.1 ms |
+| Debug | `renderer=hardware`，`GPU_COPY` 关 | 12.51 s | 16.9 ms |
+| Debug | `renderer=hardware`，`GPU_COPY=1` | 10.83 s | 15.1 ms |
+| Release | `renderer=software` | 1.46 s（暖机后） | 2.00 ms |
+| Release | `renderer=hardware`，`GPU_COPY` 关 | 2.18 s | 3.01 ms |
+| Release | `renderer=hardware`，`GPU_COPY=1` | 2.92 s | 4.11 ms |
+
+读法：
+
+- **Release**：`GPU_COPY=1` 约为软件的 2 倍、比 `GPU_COPY=0` 再慢 37%。这条无头流程每步都要
+  截图/区域哈希，GPU 权威纹理时每次都要整层回读；Release 的 CPU 混合本来就快，同步开销摊不掉。
+- **Debug**：方向相反，`GPU_COPY=1`（10.83 s）比 `GPU_COPY=0`（12.51 s）快 13%，因为 Debug 的
+  软件混合慢，GPU 省下的计算超过同步开销；但仍慢于 software。
+- 结论不变：**默认值不翻转**。翻转的前提是窗口内连续渲染场景的端到端帧时间不高于软件，
+  见 [GPU 合成转正判定](2026-12-09-gpu-composite-flip-decision.md)。
+
 ## 完成条件
 
 C1~C6 全绿；单进程随机顺序与 `ctest` 都通过；两后端无头对拍与窗口呈现对拍各有一条固定命令；
 `hardware` 在 macOS 默认可用（呈现默认、合成默认关）并写明未验证平台；docs 已同步。
+
+2026-12-10 逐项核对（Debug，macOS arm64）：
+
+| 条件 | 结果 | 证据 |
+|---|---|---|
+| C1 合成等价 | 通过 | 标题页与 `１.ks:65`：引擎帧哈希相同、BMP 逐字节相同；blend-matrix 对拍 `max_delta=0` |
+| C2 呈现等价 | 通过 | blend-matrix 窗口 `max_delta=0`；tslm 标题页窗口 0.06% 像素边界差异 |
+| C3 算子级 | 通过 | `sdlgpu_tests` 63 条（含新增快照复用与不透明源两条） |
+| C4 全量 | 通过 | `ctest` 325/325；`sdlgpu_single_process` 通过 |
+| C5 GPU 生效自证 | 通过 | `[gpu] 接管 …`、`render.gpu.*`、`shared SDL_GPUDevice created` 均出现 |
+| C6 不静默失效 | 通过 | `[gpu-fallback]` 分类计数；子矩形改造后几何类回退为 0 |
+| 未验证平台 | 未完成 | Windows / Linux / Android 未构建、未运行 |
 
 ## 风险与回退
 
