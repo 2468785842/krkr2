@@ -18,7 +18,8 @@ GPU 权威托管已实现（`b53abfa`），开关 `KRKR2_GPU_AUTHORITY` 默认�
 验证：tslm 13 步黄金 checkpoint 在 `KRKR2_GPU_COPY=1` 下全过（帧哈希与软件黄金值一致）；
 blend-matrix/sd-transition 窗口对拍 `max_delta<=1`、0 超阈；video-overlay PASS；
 无头 600 帧 CPU +2.7%、RSS −21%（760→599MB）；窗口 RPC 场景持平；`ctest` 321/321。
-B2（缩放）与 `OperateTriangles/Perspective` 仍未接管，按本页阶段表继续。
+B2 的最近邻缩放与翻转已接管（渲染管理器按 `StretchType` 门控，其余插值仍回退软件）；
+`OperateTriangles/Perspective` 仍未接管，按本页阶段表继续。
 
 ## 为什么放弃增量同步
 

@@ -64,11 +64,9 @@ hardware+GPU_COPY=1 0.666ms/帧，差距收敛到 1.33 倍；回读降到 0.05ms
 
 ## 剩余工作与已知缺口
 
-1. **缩放/翻转几何未接管（B2）**：`MakeBlendRegion` 明确拒绝尺寸不一致与倒置 rect。缩放要在
-   `gpu_blend2.frag` 加目标尺寸/缩放因子（多一个 push 槽），翻转要负方向 UV 步进，都会改
-   MSL 绑定顺序，须按 C2/C3 重新验收。可达性实测：600 帧 tslm 里只有 1 次（`Copy` 缩放），
-   脚本的 `Layer.stretch*` 走位图自己的软件拉伸、不经过 `OperateRect`；没有稳定夹具能产生
-   缩放/翻转的 `OperateRect`，因此暂缓，等有真实触发场景再按上面的做法接。
+1. **非最近邻插值的缩放仍回退软件**：GPU 采样器固定最近邻，只有 `StretchType==stNearest`
+   时接管缩放；bilinear/cubic 等要走权重驱动的两趟重采样着色器，尚未实现。翻转已接管
+   （精确），器件层与渲染管理器都接好并有逐像素单测。
 2. **`IsSoftware()` 转发保留**：`hardware` 向引擎报告自己是软件，13 处分支按软件走。
    `LayerBitmapImpl.cpp` 的文字快速分支因此不可达（已记技术债），motionplayer 的裸 GL 调用是翻转
    转发前的阻断项。影响面与决策见 [IsSoftware() 转发的影响面](2026-12-09-issoftware-forwarding.md)。
@@ -91,7 +89,7 @@ hardware+GPU_COPY=1 0.666ms/帧，差距收敛到 1.33 倍；回读降到 0.05ms
 | 文字覆盖率合成 | 已实现（方案 A）；字形图集方案 B 未启动 | [字形图集与算子接管](2026-12-08-glyph-atlas-gpu.md) |
 | 视频叠加 / 虚拟光标 | 已实现（`DrawVideoGpu` / `DrawCursorGpu`） | 同上文件 |
 | `OperateTriangles` / `OperatePerspective` | **未实现**，恒转发软件（旋转、任意四边形、透视全走 CPU） | `SdlGpuRenderManager.cpp:246-260` |
-| 缩放 / 翻转几何 | **未实现**，`Scale`/`Flip` 两类回退 | 回退分类表与 `MakeBlendRegion` |
+| 缩放 / 翻转几何 | 已实现：最近邻缩放 + 翻转走 `BlendRegion`；其它插值的缩放仍回退软件 | `MakeBlendRegion`、`gpu_blend2.frag`、`TryGpuAlphaD`/`TryGpuCopy` |
 | 局部矩形（`AlphaBlend_d`、`ConstAlphaBlend_SD*`） | 已实现（`BlendRegion` 接管，回退 2834→0） | `SdlGpuRenderManager.cpp` 的 `TryGpuAlphaD`/`TryGpuSdBlend` |
 | 呈现引用（不触发写时复制） | 已实现（`AddPresentRef`/`ReleasePresentRef` + 帧首 `RetirePresent`） | `RenderManager.h`、`SdlHost.cpp` |
 | `AlphaBlend_SD` | **未接线**（引擎只注册、无调用点） | `RenderManager.cpp:2835` 的注释 |
