@@ -89,7 +89,7 @@ hardware+GPU_COPY=1 0.666ms/帧，差距收敛到 1.33 倍；回读降到 0.05ms
 | 文字覆盖率合成 | 已实现（方案 A）；字形图集方案 B 未启动 | [字形图集与算子接管](2026-12-08-glyph-atlas-gpu.md) |
 | 视频叠加 / 虚拟光标 | 已实现（`DrawVideoGpu` / `DrawCursorGpu`） | 同上文件 |
 | `OperateTriangles` / `OperatePerspective` | **未实现**，恒转发软件（旋转、任意四边形、透视全走 CPU） | `SdlGpuRenderManager.cpp:246-260` |
-| 缩放 / 翻转几何 | 已实现：最近邻缩放 + 翻转走 `BlendRegion`；其它插值的缩放仍回退软件 | `MakeBlendRegion`、`gpu_blend2.frag`、`TryGpuAlphaD`/`TryGpuCopy` |
+| 缩放 / 翻转几何 | 已实现：复制与双采样混合（含 `AlphaBlend_d`、SD）在最近邻下接管缩放、翻转总是接管；文字合成保持 1:1（尺寸差异=裁剪）；其它插值缩放回退软件 | `MakeBlendRegion`、`gpu_blend2.frag`、`TryGpuAlphaD`/`TryGpuCopy`/`TryGpuSdBlend` |
 | 局部矩形（`AlphaBlend_d`、`ConstAlphaBlend_SD*`） | 已实现（`BlendRegion` 接管，回退 2834→0） | `SdlGpuRenderManager.cpp` 的 `TryGpuAlphaD`/`TryGpuSdBlend` |
 | 呈现引用（不触发写时复制） | 已实现（`AddPresentRef`/`ReleasePresentRef` + 帧首 `RetirePresent`） | `RenderManager.h`、`SdlHost.cpp` |
 | `AlphaBlend_SD` | **未接线**（引擎只注册、无调用点） | `RenderManager.cpp:2835` 的注释 |
