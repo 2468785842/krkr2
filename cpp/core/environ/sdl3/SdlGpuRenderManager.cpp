@@ -224,6 +224,15 @@ namespace krkr::sdl::gpu {
             }
 
             bool IsSoftware() override { return soft->IsSoftware(); }
+
+            // 当前插值模式是否为最近邻：只有它与 GPU 的固定采样器一致，
+            // 缩放才能接管；其余插值仍回退软件。
+            bool NearestStretch() {
+                const int id = soft->EnumParameterID("StretchType");
+                int value = 0;
+                return id < 0 ||
+                    (soft->QueryParameterInt(id, value) && value == 0);
+            }
             const char *GetName() override { return "hardware"; }
             krkr::render::TextureStorage GetTextureStorage() const override {
                 return soft->GetTextureStorage();
@@ -438,7 +447,8 @@ namespace krkr::sdl::gpu {
                 }
                 const tTVPRect &rcsrc = textures[0].second;
                 krkr::sdl::gpu::BlendRegion region;
-                if(!krkr::sdl::gpu::MakeBlendRegion(rctar, rcsrc, region)) {
+                if(!krkr::sdl::gpu::MakeBlendRegion(rctar, rcsrc, region,
+                                                    NearestStretch(), true)) {
                     if(rcsrc.right <= rcsrc.left || rcsrc.bottom <= rcsrc.top)
                         NoteFallback(FallbackKind::Flip, method->GetName());
                     else if(rcsrc.right - rcsrc.left !=
@@ -460,8 +470,9 @@ namespace krkr::sdl::gpu {
                    region.x + region.w > static_cast<int>(dst->GetWidth()) ||
                    region.y + region.h > static_cast<int>(dst->GetHeight()) ||
                    region.srcX < 0 || region.srcY < 0 ||
-                   region.srcX + region.w > static_cast<int>(src->GetWidth()) ||
-                   region.srcY + region.h >
+                   region.srcX + region.srcW >
+                       static_cast<int>(src->GetWidth()) ||
+                   region.srcY + region.srcH >
                        static_cast<int>(src->GetHeight())) {
                     NoteFallback(FallbackKind::Geometry, method->GetName());
                     return false;
@@ -877,10 +888,15 @@ namespace krkr::sdl::gpu {
                 const bool flipY = rcsrc.bottom < rcsrc.top;
                 const int dw = rctar.right - rctar.left;
                 const int dh = rctar.bottom - rctar.top;
-                if(sw <= 0 || sh <= 0 || sw != dw || sh != dh) {
+                const bool allowGeometry = dstBlend && NearestStretch();
+                if(sw <= 0 || sh <= 0 ||
+                   ((!allowGeometry) &&
+                    (flipX || flipY || sw != dw || sh != dh))) {
                     if(IsSupportedName(name))
-                        NoteFallback(FallbackKind::Scale, name);
-                    return false; // 缩放交给软件路径
+                        NoteFallback(flipX || flipY ? FallbackKind::Flip
+                                                    : FallbackKind::Scale,
+                                     name);
+                    return false; // 缩放（非最近邻）与翻转（固定管线）交给软件
                 }
                 {
                     KRKR2_ZONE("render.gpu.upload");
@@ -896,7 +912,8 @@ namespace krkr::sdl::gpu {
                     // 尺寸比由着色器按 textureSize 换算。翻转/缩放由
                     // MakeBlendRegion 明确拒绝并回退软件（见其注释）。
                     krkr::sdl::gpu::BlendRegion region;
-                    if(!krkr::sdl::gpu::MakeBlendRegion(rctar, rcsrc, region)) {
+                    if(!krkr::sdl::gpu::MakeBlendRegion(
+                           rctar, rcsrc, region, NearestStretch(), true)) {
                         if(flipX || flipY)
                             NoteFallback(FallbackKind::Flip, name);
                         else if(sw != dw || sh != dh)
