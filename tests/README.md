@@ -60,7 +60,7 @@ krkr2_add_catch2_tests(locale_format_tests
 | `full`（默认） | 全部目录 + `archive/libarchive`（仅应用构建） | 297 |
 | `platform` | `core/event`、`core/input`、`core/visual`（应用构建另加 `core/environ/launch`） | 56 |
 | `config` | `core/environ/host`、`core/environ/locale`、`core/environ/resources` | 17 |
-| `launch` | `core/environ/launch`、`core/environ/settings` | 14 |
+| `launch` | `core/environ/launch`、`core/environ/settings` | 15 |
 | `imageops` | `core/imageops` | 7（加 `KRKR2_IMAGEOPS_OPENCV_REFERENCE` 后另 16 项） |
 | `archives` | `core/archive` | 9（构建 `xp3` 时含 `xp3_tool_smoke`） |
 | `strings` | `core/tjs2` | 2 |

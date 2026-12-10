@@ -35,7 +35,7 @@ argparse 解析后构造一个由多个类型化设置类组合而成的唯一 `
 
 ## 验证证据
 
-- `launch` scope：14/14 通过。
+- `launch` scope：15/15 通过。
 - `config` scope：17/17 通过。
 - `platform` scope：56/56 通过。
 - 完整应用 + full tests（macOS arm64 Debug，app ON，scope full）：297/297 通过。
