@@ -647,8 +647,10 @@ namespace krkr::sdl::gpu {
                     return false;
                 }
                 krkr::sdl::gpu::BlendRegion region;
-                if(!krkr::sdl::gpu::MakeBlendRegion(rctar, rc1, region,
-                                                    NearestStretch(), true) ||
+                // 尺寸不一致不接管（软件是裁剪/插值拉伸，与 GPU 最近邻缩放
+                // 语义不同）；翻转仍精确接管。
+                if(!krkr::sdl::gpu::MakeBlendRegion(rctar, rc1, region, false,
+                                                    true) ||
                    rc2.left != rc1.left || rc2.top != rc1.top ||
                    (rc2.right < rc2.left) != (rc1.right < rc1.left) ||
                    (rc2.bottom < rc2.top) != (rc1.bottom < rc1.top)) {
@@ -908,8 +910,10 @@ namespace krkr::sdl::gpu {
                     return false;
                 }
                 // 翻转对两条路径都精确（CopyRect 自带 flip 参数，双采样走
-                // 负向 UV）；缩放只有最近邻能接管，其它插值仍回退软件。
-                if((sw != dw || sh != dh) && !NearestStretch()) {
+                // 负向 UV），恒接管。尺寸不一致不接管：软件对"源矩形大于
+                // 目标"是裁剪、对放大是插值拉伸，与 GPU 最近邻缩放的语义
+                // 不同（tslm 的背景 1280x960→1280x720 实测会被放大）。
+                if(sw != dw || sh != dh) {
                     if(IsSupportedName(name))
                         NoteFallback(FallbackKind::Scale, name);
                     return false;
