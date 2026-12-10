@@ -44,6 +44,8 @@ namespace krkr::launch {
         long long frames = -1;
         // Seed for a deterministic run.
         std::optional<unsigned long long> seed;
+        // UI/message language override, e.g. zh_cn or en_us.
+        std::optional<std::string> language;
         // 强制窗口宿主使用虚拟时钟（--virtual-clock）。
         bool virtualClock = false;
         bool help = false;

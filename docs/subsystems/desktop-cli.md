@@ -13,6 +13,7 @@ krkr2 /games/example/data.xp3
 krkr2 --game /games/example -- -debug=yes -contfreq=60
 krkr2 --game /games/example --set renderer=software --set fps_limit=60
 krkr2 --game /games/example --script-backend=ciallang
+krkr2 --game /games/example --language zh_cn
 krkr2 --game /games/example --headless --frames 600
 krkr2 --game /games/example --headless --frames 600 --seed 7
 krkr2 --game /games/example --virtual-clock --frames 600
@@ -33,6 +34,10 @@ TJS2 与 Ciallang 在同一构建中链入同一二进制，因此可用同一�
 名称无效时返回 2；构建中未包含 Ciallang（未检出 `external/Ciallang` 或
 `KRKR2_ENABLE_CIALLLANG=OFF`）时启动报错而不是静默回退。
 等价的引擎参数写法为 `-- -scriptbackend=ciallang`，启动日志会记录实际使用的后端。
+
+`--language CODE` 覆盖本次进程的消息语言，接受 `zh_cn`、`zh-CN`、`en_us` 等写法。
+未指定时读取 `user_language` 设置，再回退 `TVPGetCurrentLanguage()`；没有匹配的语言表时
+回退 `en_us`。`--language` 与 `--set user_language=...` 等价，同时出现时 `--language` 优先。
 
 `--headless`、`--frames N`、`--seed N`、`--virtual-clock`、`--rpc=stdio` 互不隐含：
 

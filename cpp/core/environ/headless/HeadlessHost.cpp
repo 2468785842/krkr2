@@ -433,6 +433,14 @@ namespace krkr::headless {
                 TJS::TJSSetRandomSeed(options.seed);
                 krkr::virtualclock::Enable(0);
                 TVPUseNullAudioRenderer();
+                {
+                    const auto configuredLanguage =
+                        GlobalConfigManager::GetInstance()
+                            ->GetValue<std::string>("user_language", "");
+                    tvp::i18n::SetLanguage(configuredLanguage.empty()
+                                               ? TVPGetCurrentLanguage()
+                                               : configuredLanguage);
+                }
                 LocaleConfigManager::GetInstance()->Initialize(
                     TVPGetCurrentLanguage());
                 TVPApplyRuntimePreferenceDefaults(

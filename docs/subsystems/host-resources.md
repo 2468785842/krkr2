@@ -48,10 +48,12 @@ JSON 是唯一格式：文件不存在、为空、损坏或不可读取时都不
 游戏设置的存在检查只认 JSON，切换游戏时清空旧参数和按键映射。
 写入失败仍保留当前内存设置，通过宿主报告写入失败；保存失败后清除 dirty 标记的既有策略未变。
 
-语言资源为 `assets/locale/<语言>.json` 的字符串字典；`config` 范围的用例检查
-英文与中文拥有相同的键集。
-语言选择继续为用户设置优先、系统语言其次，缺文件时只尝试一次英文，缺少文本返回键名。
-新增或修改语言文件时使用 JSON。
+引擎消息 key/symbol 清单在 `cpp/core/msg/script/catalog.json`，英文原文在
+`cpp/core/msg/script/locales/en_us.json`，其他语言放在同一目录；构建期由
+`create_messages.py` 生成嵌入二进制的 `TVPMessages.i18n.inc`，运行时不读取语言文件。key 使用
+`<audience>.<domain>.<subject>` 小写点号格式，`err.*` 和 `ui.*` 要求翻译，
+`log.*` 保持英文。`assets/locale/` 是遗留 UI 字典，不再作为引擎消息来源。
+语言选择为用户设置优先、系统语言其次，找不到语言表时回退 `en_us`。
 
 宿主安装存储提供器后才能初始化配置；未安装时抛出 logic_error。
 `ScopedPreferenceStorage` 按宿主线程作用域恢复原提供器，shared_ptr 保持提供器存活。

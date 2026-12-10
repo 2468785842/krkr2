@@ -50,7 +50,6 @@ tTJSBinaryStream *TVPCreateStream(const ttstr &name, tjs_uint32 flags) {
     return new CountedFile(file);
 }
 
-ttstr TVPGetMessageByLocale(const std::string &key) { return ttstr(key); }
 
 int TVPShowSimpleMessageBox(const ttstr &, const ttstr &) {
     ++filenameErrors;

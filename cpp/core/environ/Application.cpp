@@ -144,9 +144,6 @@ int TVPShowSimpleMessageBoxYesNo(const ttstr &text, const ttstr &caption) {
     return TVPShowSimpleMessageBox(text, caption, normal);
 }
 
-ttstr TVPGetMessageByLocale(const std::string &key) {
-    return LocaleConfigManager::GetInstance()->GetText(key);
-}
 
 int _argc;
 char **_argv;

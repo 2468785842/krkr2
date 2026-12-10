@@ -48,6 +48,18 @@ namespace krkr::launch {
             return frames;
         }
 
+        std::string parseLanguage(const std::string &value) {
+            if(value.empty() || value.size() > 32)
+                throw std::invalid_argument("Invalid language code: " + value);
+            for(const char ch : value) {
+                if(!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                     (ch >= '0' && ch <= '9') || ch == '_' || ch == '-'))
+                    throw std::invalid_argument("Invalid language code: " +
+                                                value);
+            }
+            return value;
+        }
+
         unsigned long long parseSeed(const std::string &value) {
             if(value.empty())
                 throw std::invalid_argument("Empty seed");
@@ -108,6 +120,12 @@ namespace krkr::launch {
                 if(i + 1 == arguments.size())
                     throw std::invalid_argument("Expected --frames N");
                 options.frames = parseFrames(arguments[++i]);
+            } else if(arg == "--language") {
+                if(i + 1 == arguments.size())
+                    throw std::invalid_argument("Expected --language CODE");
+                options.language = parseLanguage(arguments[++i]);
+            } else if(arg.rfind("--language=", 0) == 0) {
+                options.language = parseLanguage(arg.substr(11));
             } else if(arg.rfind("--seed=", 0) == 0) {
                 options.seed = parseSeed(arg.substr(7));
             } else if(arg == "--seed") {
@@ -149,6 +167,8 @@ namespace krkr::launch {
                 setGame(options, arg);
             }
         }
+        if(options.language)
+            options.settings["user_language"] = *options.language;
         const auto renderer = options.settings.find("renderer");
         if(options.host == DesktopHost::SDL3 &&
            renderer != options.settings.end() &&
@@ -196,6 +216,7 @@ namespace krkr::launch {
                "  --seed N       Run deterministically with this seed\n"
                "  --virtual-clock  Advance one fixed clock step per frame "
                "(windowed too)\n"
+               "  --language CODE  Override the message language (e.g. zh_cn)\n"
                "  --set KEY=VALUE  Override a setting for this run "
                "(repeatable)\n"
                "  --list-settings  List desktop setting keys and values\n"

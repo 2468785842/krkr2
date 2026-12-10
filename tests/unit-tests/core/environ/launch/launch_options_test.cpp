@@ -240,3 +240,15 @@ TEST_CASE("desktop launch forwards the script backend choice", "[launch]") {
           "--script-backend=Ciallang" })
         REQUIRE_THROWS_AS(Parse({ "demo", invalid }), std::invalid_argument);
 }
+
+TEST_CASE("desktop language override accepts codes and wins over --set",
+          "[launch][i18n]") {
+    const auto options = Parse({ "--game", "demo", "--language", "zh-CN",
+                                 "--set=user_language=en_us" });
+    REQUIRE(options.language == "zh-CN");
+    REQUIRE(options.settings.at("user_language") == "zh-CN");
+    REQUIRE(Parse({ "--language=ja_jp" }).language == "ja_jp");
+    REQUIRE_THROWS_AS(Parse({ "--language" }), std::invalid_argument);
+    REQUIRE_THROWS_AS(Parse({ "--language=" }), std::invalid_argument);
+    REQUIRE_THROWS_AS(Parse({ "--language=zh cn" }), std::invalid_argument);
+}
