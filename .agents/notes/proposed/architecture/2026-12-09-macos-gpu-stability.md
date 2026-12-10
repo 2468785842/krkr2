@@ -75,8 +75,10 @@ hardware+GPU_COPY=1 0.666ms/帧，差距收敛到 1.33 倍；回读降到 0.05ms
    所以截帧与呈现是同一条叠加路径。对拍阈值例外（`max_delta=61`、0.6%）见
    [游戏与交互测试](../../../../docs/guides/game-testing.md#窗口呈现对拍有头)
    与[视频覆盖层验证](../../implemented/testing/2026-12-09-video-overlay-verification.md)。
-4. **三角形/透视未接管**：`OperateTriangles`/`OperatePerspective` 恒转发软件，旋转与任意四边形
-   仍是 CPU；motionplayer 的裸 GL 调用是接管前的前置阻断项（见第 2 条）。
+4. **三角形/透视只接管了轴对齐部分**：`OperateTriangles`/`OperatePerspective` 在四边形退化成
+   轴对齐矩形时按软件同款换算（截断+裁剪收缩）转成一次矩形算子，能否上 GPU 由矩形路径决定；
+   旋转、任意四边形与真正的透视变换仍整条回退软件。要做到通用接管需要 GPU 侧的重采样
+   （软件用 double 逐像素映射，GPU 只有 float，逐位对齐不成立），因此暂不实现。
 
 ## 完成度判定（2026-12-10）
 
@@ -90,7 +92,7 @@ hardware+GPU_COPY=1 0.666ms/帧，差距收敛到 1.33 倍；回读降到 0.05ms
 | 合成算子（混合 37 个名字 + Fill/Copy/ColorMap 族） | 已实现子集，`KRKR2_GPU_COPY=1` 才接管 Fill/Copy | `SdlGpuRenderManager.cpp` 的名字表与 `OperateRect` |
 | 文字覆盖率合成 | 已实现（方案 A）；字形图集方案 B 未启动 | [字形图集与算子接管](2026-12-08-glyph-atlas-gpu.md) |
 | 视频叠加 / 虚拟光标 | 已实现（`DrawVideoGpu` / `DrawCursorGpu`） | 同上文件 |
-| `OperateTriangles` / `OperatePerspective` | **未实现**，恒转发软件（旋转、任意四边形、透视全走 CPU） | `SdlGpuRenderManager.cpp:246-260` |
+| `OperateTriangles` / `OperatePerspective` | 部分实现：轴对齐四边形换算成矩形算子后走 GPU（truncate+裁剪收缩与软件一致）；旋转/任意四边形/透视仍回退软件 | `SdlGpuRenderManager.cpp` 的 `TryRectTriangles`/`TryRectPerspective` |
 | 缩放 / 翻转几何 | 已实现：复制与双采样混合（含 `AlphaBlend_d`、SD）在最近邻下接管缩放、翻转总是接管；步长按绘制矩形尺寸算（快照复用不再错位）；文字合成保持 1:1（尺寸差异=裁剪）；其它插值缩放回退软件 | `MakeBlendRegion`、`gpu_blend2.frag`、`TryGpuAlphaD`/`TryGpuCopy`/`TryGpuSdBlend` |
 | 局部矩形（`AlphaBlend_d`、`ConstAlphaBlend_SD*`） | 已实现（`BlendRegion` 接管，回退 2834→0） | `SdlGpuRenderManager.cpp` 的 `TryGpuAlphaD`/`TryGpuSdBlend` |
 | 呈现引用（不触发写时复制） | 已实现（`AddPresentRef`/`ReleasePresentRef` + 帧首 `RetirePresent`） | `RenderManager.h`、`SdlHost.cpp` |
@@ -220,6 +222,29 @@ Windows/Linux/Android 验证；D 阶段（权威纹理）与缩放/翻转已在 
 宿主上取的是窗口像素（letterbox 后的 2560×1384）。给控制协议加 `target=frame`（写引擎软件
 帧）后，`run_steps.py --windowed` 默认用它，窗口运行的检查点哈希与无头黄金一致，13 步全部
 通过；`--screenshot-target window` 仍可取窗口像素。
+
+### 2026-12-10 三角形/透视：轴对齐四边形接管 + 窗口黄金对比
+
+`OperateTriangles`/`OperatePerspective` 原来整条转发软件。现在若四边形退化成轴对齐矩形
+（软件自己也有同样的捷径），按软件同款换算——`tTVPRect` 截断、裁剪矩形 `rcclip` 求交、
+源矩形按比例收缩——转成一次矩形算子派发，能否上 GPU 交给已有的矩形路径。换算逐行对齐软件，
+所以结果不变，只是这条路径也能吃到 GPU 收益。
+
+实现：`SdlGpuRenderManager.cpp` 的 `TryRectTriangles`/`TryRectPerspective` + `DispatchRectQuad`；
+`isDoubleEqual`（1e-3）与 `TVPIntersectRect` 与软件同一口径。旋转、任意四边形与真正的透视
+变换仍回退软件：软件用 double 逐像素做映射，GPU 只有 float，逐位对齐不成立。
+
+**验证**（Debug，窗口，`seed=0`，`run_steps.py --windowed`，截图取引擎帧）：
+
+| 配置 | 结果 |
+|---|---|
+| `renderer=software` | 13/13 通过（黄金哈希未变） |
+| `renderer=hardware`，`GPU_COPY` 关 | 13/13 |
+| `renderer=hardware`，`GPU_COPY=1` | 13/13 |
+| 逐帧比对（软件 vs 硬件 `GPU_COPY=1`，标题演出 738 帧） | 738/738 帧哈希相同 |
+
+tslm 的三角形调用全部是轴对齐 `Copy`（源 800×600、目标 800×600 浮点原点如 239.488，软件截断
+为 239），因此这条路径在真实游戏里确实被接管；该段耗时被其它算子与呈现盖住，未测出可辨差异。
 
 ## 完成条件
 

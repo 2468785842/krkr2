@@ -2,6 +2,8 @@
 
 #include "RenderManager.h"
 
+#include "ComplexRect.h"
+
 #include "EnvSwitch.h"
 #include "Krkr2Profile.h"
 #include "SdlGpu.h"
@@ -129,6 +131,15 @@ namespace krkr::sdl::gpu {
 
         // 记一次回退。首次命中（同类同方法）才格式化日志，其余只有计数
         // 与一次指针比较。汇总在进程退出时由 atexit 打印。
+        // 与 RenderManager.cpp 的 isDoubleEqual 同一口径（1e-3 容差），
+        // 用来判定四边形是否退化成轴对齐矩形。
+        bool IsDoubleEqual(double a, double b) {
+            a -= b;
+            if(a < 0)
+                a = -a;
+            return a < 0.001;
+        }
+
         void NoteFallback(FallbackKind kind, const std::string &name) {
             FallbackStats &stats = Fallbacks();
             ArmFallbackSummary();
@@ -257,6 +268,131 @@ namespace krkr::sdl::gpu {
                 soft->SetRenderTarget(target);
             }
 
+            // 轴对齐的三角形/透视四边形：软件路径把它们退化成一次
+            // OperateRect（先按裁剪把源矩形按比例收缩），这里做同样的换算后
+            // 走本管理器的矩形接管——能接管就上 GPU，接不了也是同一条软件
+            // 路径，结果不变。旋转、任意四边形仍整条回退软件。
+            static bool SameRectQuad(const tTVPPointD *pt) {
+                return IsDoubleEqual(pt[1].x, pt[3].x) &&
+                    IsDoubleEqual(pt[1].y, pt[3].y) &&
+                    IsDoubleEqual(pt[2].x, pt[4].x) &&
+                    IsDoubleEqual(pt[2].y, pt[4].y);
+            }
+
+            // 把 (dstrect, refrect) 收敛到裁剪矩形并派发矩形算子。
+            // 返回 false 表示这组矩形不成立，调用方应走通用（软件）路径。
+            bool DispatchRectQuad(iTVPRenderMethod *method, iTVPTexture2D *src,
+                                  iTVPTexture2D *target, iTVPTexture2D *reftar,
+                                  const tTVPRect &rcclip, tTVPRect dstrect,
+                                  tTVPRect refrect) {
+                if(dstrect.left > dstrect.right ||
+                   dstrect.top > dstrect.bottom ||
+                   refrect.left > refrect.right || refrect.top > refrect.bottom)
+                    return false;
+                const tTVPRect &cr = rcclip;
+                // 翻转：源与目标同时倒置时交换两端，与软件一致。
+                if(refrect.right < refrect.left &&
+                   dstrect.right < dstrect.left) {
+                    std::swap(refrect.left, refrect.right);
+                    std::swap(dstrect.left, dstrect.right);
+                }
+                if(refrect.bottom < refrect.top &&
+                   dstrect.bottom < dstrect.top) {
+                    std::swap(refrect.bottom, refrect.top);
+                    std::swap(dstrect.bottom, dstrect.top);
+                }
+                tTVPRect rcdest;
+                if(!TVPIntersectRect(&rcdest, cr, dstrect))
+                    return true; // 完全落在裁剪区外：什么也不画
+                const tjs_int dw = dstrect.get_width();
+                const tjs_int dh = dstrect.get_height();
+                const tjs_int rw = refrect.get_width();
+                const tjs_int rh = refrect.get_height();
+                if(dw && dh) {
+                    if(rcdest.left > dstrect.left)
+                        refrect.left += static_cast<float>(rw) / dw *
+                            (rcdest.left - dstrect.left);
+                    if(rcdest.right < dstrect.right)
+                        refrect.right -= static_cast<float>(rw) / dw *
+                            (dstrect.right - rcdest.right);
+                    if(rcdest.top > dstrect.top)
+                        refrect.top += static_cast<float>(rh) / dh *
+                            (rcdest.top - dstrect.top);
+                    if(rcdest.bottom < dstrect.bottom)
+                        refrect.bottom -= static_cast<float>(rh) / dh *
+                            (dstrect.bottom - rcdest.bottom);
+                }
+                std::pair<iTVPTexture2D *, tTVPRect> one[1] = { { src,
+                                                                  refrect } };
+                OperateRect(method, target, reftar, rcdest,
+                            tRenderTexRectArray(one));
+                return true;
+            }
+
+            bool TryRectTriangles(iTVPRenderMethod *method, int nTriangles,
+                                  iTVPTexture2D *target, iTVPTexture2D *reftar,
+                                  const tTVPRect &rcclip,
+                                  const tTVPPointD *pttar,
+                                  const tRenderTexQuadArray &textures) {
+                if(!method || nTriangles != 2 || textures.size() != 1)
+                    return false;
+                const tTVPPointD *dstpt = pttar;
+                const tTVPPointD *srcpt = textures[0].second;
+                if(!SameRectQuad(dstpt) || !SameRectQuad(srcpt))
+                    return false;
+                const bool srcRect = IsDoubleEqual(srcpt[0].y, srcpt[1].y) &&
+                    IsDoubleEqual(srcpt[1].x, srcpt[5].x) &&
+                    IsDoubleEqual(srcpt[0].x, srcpt[2].x) &&
+                    IsDoubleEqual(srcpt[2].y, srcpt[5].y);
+                const bool dstRect = IsDoubleEqual(dstpt[0].y, dstpt[1].y) &&
+                    IsDoubleEqual(dstpt[1].x, dstpt[5].x) &&
+                    IsDoubleEqual(dstpt[0].x, dstpt[2].x) &&
+                    IsDoubleEqual(dstpt[2].y, dstpt[5].y);
+                if(!srcRect || !dstRect)
+                    return false;
+                return DispatchRectQuad(
+                    method, textures[0].first, target, reftar, rcclip,
+                    tTVPRect(dstpt[0].x, dstpt[0].y, dstpt[5].x, dstpt[5].y),
+                    tTVPRect(srcpt[0].x, srcpt[0].y, srcpt[5].x, srcpt[5].y));
+            }
+
+            bool TryRectPerspective(iTVPRenderMethod *method, int nQuads,
+                                    iTVPTexture2D *target,
+                                    iTVPTexture2D *reftar,
+                                    const tTVPRect &rcclip,
+                                    const tTVPPointD *pttar,
+                                    const tRenderTexQuadArray &textures) {
+                if(!method || nQuads < 1 || textures.size() != 1)
+                    return false;
+                const tTVPPointD *dstpt = pttar;
+                const tTVPPointD *srcpt = textures[0].second;
+                for(int i = 0; i < nQuads; ++i) {
+                    const tTVPPointD *d = dstpt + i * 4;
+                    const tTVPPointD *s = srcpt + i * 4;
+                    if(!SameRectQuad(d) || !SameRectQuad(s))
+                        return false;
+                    if(!IsDoubleEqual(s[0].y, s[1].y) ||
+                       !IsDoubleEqual(s[1].x, s[3].x) ||
+                       !IsDoubleEqual(s[0].x, s[2].x) ||
+                       !IsDoubleEqual(s[2].y, s[3].y) ||
+                       !IsDoubleEqual(d[0].y, d[1].y) ||
+                       !IsDoubleEqual(d[1].x, d[3].x) ||
+                       !IsDoubleEqual(d[0].x, d[2].x) ||
+                       !IsDoubleEqual(d[2].y, d[3].y))
+                        return false;
+                }
+                for(int i = 0; i < nQuads; ++i) {
+                    const tTVPPointD *d = dstpt + i * 4;
+                    const tTVPPointD *s = srcpt + i * 4;
+                    if(!DispatchRectQuad(
+                           method, textures[0].first, target, reftar, rcclip,
+                           tTVPRect(d[0].x, d[0].y, d[2].x, d[2].y),
+                           tTVPRect(s[0].x, s[0].y, s[2].x, s[2].y)))
+                        return false;
+                }
+                return true;
+            }
+
             void OperateRect(iTVPRenderMethod *method, iTVPTexture2D *tar,
                              iTVPTexture2D *reftar, const tTVPRect &rctar,
                              const tRenderTexRectArray &textures) override {
@@ -280,6 +416,9 @@ namespace krkr::sdl::gpu {
                              iTVPTexture2D *target, iTVPTexture2D *reftar,
                              const tTVPRect &rcclip, const tTVPPointD *pttar,
                              const tRenderTexQuadArray &textures) override {
+                if(TryRectTriangles(method, nTriangles, target, reftar, rcclip,
+                                    pttar, textures))
+                    return;
                 soft->OperateTriangles(method, nTriangles, target, reftar,
                                        rcclip, pttar, textures);
             }
@@ -288,6 +427,9 @@ namespace krkr::sdl::gpu {
                                iTVPTexture2D *target, iTVPTexture2D *reftar,
                                const tTVPRect &rcclip, const tTVPPointD *pttar,
                                const tRenderTexQuadArray &textures) override {
+                if(TryRectPerspective(method, nQuads, target, reftar, rcclip,
+                                      pttar, textures))
+                    return;
                 soft->OperatePerspective(method, nQuads, target, reftar, rcclip,
                                          pttar, textures);
             }
