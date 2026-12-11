@@ -2723,6 +2723,9 @@ namespace {
         // 渲染方法的 "opacity" 参数（软件在 opa!=255 时会先按 (sa*opa)>>8
         // 缩源 alpha 再混合，warp 路径必须显式处理）。
         int opa = 255;
+        // 管理器级 StretchType（0 Nearest / 1 Area / 2 Linear / 3 Cubic）。
+        // 由用例显式给：早期版本在 runWarp 里硬编码成 2，Cubic 从未被真正覆盖。
+        int stretch = 2;
     };
 
     const WarpCase kWarpCases[] = {
@@ -2841,8 +2844,9 @@ namespace {
         REQUIRE(dst != nullptr);
         const int stretchId = mgr->EnumParameterID("StretchType");
         REQUIRE(stretchId >= 0);
-        // Linear（软件 dispatchWarp 把 Area 也当双线性；Cubic 未接管）。
-        mgr->SetParameterInt(stretchId, 2);
+        // 软件 dispatchWarp 把 Area(1) 当双线性；Cubic(3) 本轮不接管
+        // （FreeGeom 回退），所以 StretchType 必须由用例给出。
+        mgr->SetParameterInt(stretchId, c.stretch);
         iTVPRenderMethod *method = mgr->GetRenderMethod(c.method, nullptr);
         REQUIRE(method != nullptr);
         const int opaId = method->EnumParameterID("opacity");
@@ -2965,7 +2969,7 @@ namespace {
     WarpCase makeWarpCase(const char *name, const char *method, bool opaque,
                           int opa, int texW, int texH, double sx, double sy,
                           double sx1, double sy1, int dstW, int dstH,
-                          double p[4][2]) {
+                          double p[4][2], int stretch = 2) {
         WarpCase c;
         c.name = name;
         c.perspective = true;
@@ -2984,6 +2988,7 @@ namespace {
         c.method = method;
         c.opaque = opaque;
         c.opa = opa;
+        c.stretch = stretch;
         return c;
     }
 } // namespace
@@ -3148,15 +3153,11 @@ TEST_CASE("axis-aligned perspective quads go through the warp path") {
         CHECK(WarpDrawCount() == draws);
     }
     for(const int stretch : { 2, 3 }) {
-        // 缩放：也由 warp 接管（软件同一条 WarpPerspective），落在几何容差内。
+        // 缩放：Linear 由 warp 接管；Cubic(3) 本轮回退 FreeGeom（不接管）。
         INFO("scaled stretch=" << stretch);
         WarpCase c = makeWarpCase("axis-aligned scaled", "Copy", false, 255, 32,
-                                  32, 0.0, 0.0, 31.0, 31.0, 96, 64, quad);
-        const int hwStretch = f.Hardware->EnumParameterID("StretchType");
-        REQUIRE(hwStretch >= 0);
-        f.Hardware->SetParameterInt(hwStretch, stretch);
-        const int swStretch = f.Software->EnumParameterID("StretchType");
-        f.Software->SetParameterInt(swStretch, stretch);
+                                  32, 0.0, 0.0, 31.0, 31.0, 96, 64, quad,
+                                  stretch);
         const long long draws = WarpDrawCount();
         checkWarpExact(f, c);
         CHECK(WarpDrawCount() == draws + 1);
