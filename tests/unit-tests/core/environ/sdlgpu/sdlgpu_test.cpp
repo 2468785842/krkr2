@@ -3622,3 +3622,319 @@ TEST_CASE("the single-texture operators reject scaled or flipped geometry "
     hw->Release();
     sw->Release();
 }
+
+// ---------------------------------------------------------------------------
+// t4（G2 重做）：UnivTransBlend（_c，lerp 路径 vague >= 512）在 GPU 上接管。
+//
+// 软件基准有两条，都要逐字节 0 差：
+//   1) 软件管理器跑同一次 OperateRect —— 三个纹理（textures[0]=src1、
+//      [1]=src2、[2]=8bit 规则掩码），目标是纯写，不需要目标快照；
+//   2) 直接调 tvpgl 的 TVPUnivTransBlend 当独立 oracle，表用
+//      TVPInitUnivTransBlendTable（软件管理器用的同一个函数）生成。
+// 首版实现（85f53119，已 revert）在着色器里重算 BlendTable，实测差 236 级；
+// 下面点名的时序用例（只改 phase、稍后改 vague）正是重算必然算错的那一帧。
+// ---------------------------------------------------------------------------
+namespace {
+    uint32_t packAt(const std::vector<uint8_t> &px, size_t i) {
+        const size_t o = i * 4u;
+        return static_cast<uint32_t>(px[o]) |
+            (static_cast<uint32_t>(px[o + 1]) << 8) |
+            (static_cast<uint32_t>(px[o + 2]) << 16) |
+            (static_cast<uint32_t>(px[o + 3]) << 24);
+    }
+
+    // 一次 UnivTransBlend 的输入。规则掩码单独给出（1x1 用例要精确取表里的
+    // 0/128/255 三个下标）。
+    struct UnivTransInput {
+        int w = 1;
+        int h = 1;
+        std::vector<uint8_t> src1;
+        std::vector<uint8_t> src2;
+        std::vector<uint8_t> rule;
+        std::vector<uint8_t> dstSeed;
+        int phase = 255;
+        int vague = 512;
+        // true：先钉住一张已知的表，再按"只改 phase、稍后改 vague"的时序写。
+        // 软件的表停在 init(phase, 512)，按 (phase, vague) 重算会得到别的表。
+        bool staleVague = false;
+        const char *method = "UnivTransBlend";
+    };
+
+    UnivTransInput makeUnivTrans(int w, int h) {
+        UnivTransInput in;
+        in.w = w;
+        in.h = h;
+        in.src1 = patternPixels(w, h);
+        // src2 换一组相位，保证两个操作数不同。
+        in.src2 = patternPixels(w, h);
+        for(size_t i = 0; i < in.src2.size(); ++i)
+            in.src2[i] = static_cast<uint8_t>((in.src2[i] * 173 + 61) & 0xFF);
+        in.rule.resize(static_cast<size_t>(w) * h);
+        for(int y = 0; y < h; ++y)
+            for(int x = 0; x < w; ++x)
+                in.rule[static_cast<size_t>(y) * w + x] =
+                    static_cast<uint8_t>((x * 53 + y * 29) & 0xFF);
+        // 目标预填垃圾值：算子是纯写，任何一个没被写到的像素都会露出来。
+        in.dstSeed.assign(static_cast<size_t>(w) * h * 4u, 0xA5);
+        return in;
+    }
+
+    // 用指定管理器跑一次，返回目标纹理像素（RGBA8 紧凑）。
+    std::vector<uint8_t> runUnivTrans(iTVPRenderManager *mgr,
+                                      const UnivTransInput &in) {
+        // 软件纹理可能借用调用方缓冲，而 GPU 回读会写回同一块内存，所以每个
+        // 管理器各用一份拷贝。
+        std::vector<uint8_t> dstBytes = in.dstSeed;
+        std::vector<uint8_t> s1 = in.src1, s2 = in.src2, rl = in.rule;
+        const unsigned w = static_cast<unsigned>(in.w);
+        const unsigned h = static_cast<unsigned>(in.h);
+        iTVPTexture2D *dst = mgr->CreateTexture2D(dstBytes.data(), in.w * 4, w,
+                                                  h, TVPTextureFormat::RGBA, 0);
+        iTVPTexture2D *src1 = mgr->CreateTexture2D(s1.data(), in.w * 4, w, h,
+                                                   TVPTextureFormat::RGBA, 0);
+        iTVPTexture2D *src2 = mgr->CreateTexture2D(s2.data(), in.w * 4, w, h,
+                                                   TVPTextureFormat::RGBA, 0);
+        iTVPTexture2D *rule = mgr->CreateTexture2D(rl.data(), in.w, w, h,
+                                                   TVPTextureFormat::Gray, 0);
+        REQUIRE(dst != nullptr);
+        REQUIRE(src1 != nullptr);
+        REQUIRE(src2 != nullptr);
+        REQUIRE(rule != nullptr);
+        iTVPRenderMethod *method = mgr->GetRenderMethod(in.method, nullptr);
+        REQUIRE(method != nullptr);
+        const int phaseId = method->EnumParameterID("phase");
+        const int vagueId = method->EnumParameterID("vague");
+        REQUIRE(phaseId >= 0);
+        REQUIRE(vagueId >= 0);
+        if(in.staleVague) {
+            // 钉住一张已知的表，再"只改 phase、稍后改 vague"：软件只在写
+            // phase 时重算表，所以最终表是 init(phase, 512)。
+            method->SetParameterInt(vagueId, 512);
+            method->SetParameterInt(phaseId, 1000);
+            method->SetParameterInt(phaseId, in.phase);
+            method->SetParameterInt(vagueId, in.vague);
+        } else {
+            // 引擎的写入顺序：构造转场对象时写 vague（TransIntf.cpp:762），
+            // 每帧 StartProcess 写 phase（TransIntf.cpp:845）。
+            method->SetParameterInt(vagueId, in.vague);
+            method->SetParameterInt(phaseId, in.phase);
+        }
+        const tTVPRect rc(0, 0, in.w, in.h);
+        std::pair<iTVPTexture2D *, tTVPRect> textures[3] = { { src1, rc },
+                                                             { src2, rc },
+                                                             { rule, rc } };
+        mgr->OperateRect(method, dst, nullptr, rc,
+                         tRenderTexRectArray(textures));
+        std::vector<uint8_t> pixels(static_cast<size_t>(in.w) * in.h * 4u, 0);
+        for(int y = 0; y < in.h; ++y) {
+            const auto *row =
+                static_cast<const uint8_t *>(dst->GetScanLineForRead(y));
+            REQUIRE(row != nullptr);
+            std::memcpy(pixels.data() + static_cast<size_t>(y) * in.w * 4u, row,
+                        static_cast<size_t>(in.w) * 4u);
+        }
+        dst->Release();
+        src1->Release();
+        src2->Release();
+        rule->Release();
+        return pixels;
+    }
+
+    // tvpgl oracle：表用软件同一个 TVPInitUnivTransBlendTable 生成，逐像素调
+    // TVPUnivTransBlend（软件 PartialProc 在 vague >= 512 时就是逐行调它）。
+    // tableVague 显式给出，用来区分"软件那张表"与"按 (phase, vague) 重算"。
+    std::vector<uint8_t> oracleUnivTrans(const UnivTransInput &in,
+                                         int tableVague) {
+        REQUIRE(TVPInitUnivTransBlendTable != nullptr);
+        REQUIRE(TVPUnivTransBlend != nullptr);
+        tjs_uint32 table[256];
+        TVPInitUnivTransBlendTable(table, in.phase, tableVague);
+        std::vector<uint8_t> out(static_cast<size_t>(in.w) * in.h * 4u, 0);
+        for(int y = 0; y < in.h; ++y)
+            for(int x = 0; x < in.w; ++x) {
+                const size_t i = static_cast<size_t>(y) * in.w + x;
+                const tjs_uint32 p1 = packAt(in.src1, i);
+                const tjs_uint32 p2 = packAt(in.src2, i);
+                const tjs_uint8 r = in.rule[i];
+                tjs_uint32 dest = 0xFFFFFFFFu;
+                TVPUnivTransBlend(&dest, &p1, &p2, &r, table, 1);
+                out[i * 4u + 0] = static_cast<uint8_t>(dest & 0xff);
+                out[i * 4u + 1] = static_cast<uint8_t>((dest >> 8) & 0xff);
+                out[i * 4u + 2] = static_cast<uint8_t>((dest >> 16) & 0xff);
+                out[i * 4u + 3] = static_cast<uint8_t>((dest >> 24) & 0xff);
+            }
+        return out;
+    }
+
+    // 逐字节最大差值；不一致时把坐标与两个值打进 INFO。
+    int univTransMaxDelta(const std::vector<uint8_t> &got,
+                          const std::vector<uint8_t> &want, int w) {
+        REQUIRE(got.size() == want.size());
+        int maxDelta = 0;
+        for(size_t i = 0; i < got.size(); ++i) {
+            const int delta =
+                std::abs(static_cast<int>(got[i]) - static_cast<int>(want[i]));
+            if(delta > maxDelta) {
+                maxDelta = delta;
+                INFO("pixel x=" << (i / 4) % w << " y=" << (i / 4) / w
+                                << " channel=" << (i % 4) << " got="
+                                << int(got[i]) << " want=" << int(want[i]));
+            }
+        }
+        return maxDelta;
+    }
+} // namespace
+
+TEST_CASE("UnivTransBlend lerp path matches software and the tvpgl oracle") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 1x1：规则掩码分别取表里的 0 / 128 / 255 三个下标（首版调试建议的顺序），
+    // 再覆盖几个 (phase, vague) 取值。
+    struct Small {
+        const char *name;
+        uint8_t rule;
+        int phase;
+        int vague;
+    };
+    const Small small[] = {
+        { "rule 0", 0, 255, 512 },        { "rule 128", 128, 255, 512 },
+        { "rule 255", 255, 255, 512 },    { "mid phase", 128, 600, 512 },
+        { "wide vague", 128, 255, 1024 }, { "phase 0", 200, 0, 512 },
+    };
+    std::vector<std::vector<uint8_t>> outputs;
+    for(const auto &c : small) {
+        INFO("case=" << c.name);
+        UnivTransInput in = makeUnivTrans(1, 1);
+        in.rule[0] = c.rule;
+        in.phase = c.phase;
+        in.vague = c.vague;
+        const std::vector<uint8_t> hw = runUnivTrans(f.Hardware, in);
+        const std::vector<uint8_t> soft = runUnivTrans(f.Software, in);
+        const std::vector<uint8_t> want = oracleUnivTrans(in, in.vague);
+        INFO("hw=[" << int(hw[0]) << "," << int(hw[1]) << "," << int(hw[2])
+                    << "," << int(hw[3]) << "] soft=[" << int(soft[0]) << ","
+                    << int(soft[1]) << "," << int(soft[2]) << ","
+                    << int(soft[3]) << "]");
+        // 1) 与软件管理器逐字节一致。
+        CHECK(hw == soft);
+        // 2) 与 tvpgl 的独立 oracle 逐字节一致。
+        CHECK(univTransMaxDelta(hw, want, 1) == 0);
+        // 3) _c 变体按掩码丢掉 alpha 位（软件的 0xff00ff / 0xff00 掩码）。
+        CHECK(hw[3] == 0);
+        outputs.push_back(hw);
+    }
+    // 防退化：不同 opa（rule 下标 0/128/255）必须给出不同结果，恒等实现会让
+    // 它们全部相等。
+    CHECK(outputs[0] != outputs[1]);
+    CHECK(outputs[1] != outputs[2]);
+    CHECK(outputs[0] != outputs[2]);
+    // 目标预填的 0xA5 必须被完全覆盖（纯写，不留旧像素）。
+    CHECK(outputs[0] != std::vector<uint8_t>(4, 0xA5));
+
+    // 像素确实由 GPU 产生（否则上面比的是"软件 vs 软件"，接线没生效）。
+    CHECK(TakenOverOnGpu("UnivTransBlend"));
+}
+
+TEST_CASE("UnivTransBlend lerp path matches the oracle on a rule mask") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 多像素：规则掩码逐像素变化（含 0 与 255 附近的端点），目标与源都预填
+    // 不同图案；每组 (phase, vague) 都与软件、与 oracle 逐字节比。
+    UnivTransInput in = makeUnivTrans(7, 5);
+    in.rule[0] = 0;
+    in.rule[1] = 255;
+    in.rule[2] = 1;
+    in.rule[3] = 254;
+    for(const int phase : { 255, 300, 600 }) {
+        for(const int vague : { 512, 700 }) {
+            INFO("phase=" << phase << " vague=" << vague);
+            in.phase = phase;
+            in.vague = vague;
+            const std::vector<uint8_t> hw = runUnivTrans(f.Hardware, in);
+            const std::vector<uint8_t> soft = runUnivTrans(f.Software, in);
+            CHECK(hw == soft);
+            CHECK(univTransMaxDelta(hw, oracleUnivTrans(in, vague), in.w) == 0);
+        }
+    }
+    CHECK(TakenOverOnGpu("UnivTransBlend"));
+}
+
+TEST_CASE("UnivTransBlend uploads the software BlendTable instead of "
+          "recomputing it") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 首版（85f53119）失败的首要怀疑点：软件只在写 phase 时重算 BlendTable，
+    // 写 vague 不重算。下面这一帧"只改了 phase、随后改了 vague"，软件那张表
+    // 是 init(phase, 512)，而按 (phase, vague) 重算会得到 init(phase, 1024)。
+    UnivTransInput in = makeUnivTrans(5, 4);
+    in.phase = 255;
+    in.vague = 1024;
+    in.staleVague = true;
+
+    // 先证明这一帧真的能区分两种做法：两张表必须不同，否则用例什么也没证明。
+    REQUIRE(TVPInitUnivTransBlendTable != nullptr);
+    tjs_uint32 fresh[256], stale[256];
+    TVPInitUnivTransBlendTable(fresh, in.phase, in.vague);
+    TVPInitUnivTransBlendTable(stale, in.phase, 512);
+    REQUIRE(std::memcmp(fresh, stale, sizeof(fresh)) != 0);
+
+    const std::vector<uint8_t> hw = runUnivTrans(f.Hardware, in);
+    const std::vector<uint8_t> soft = runUnivTrans(f.Software, in);
+    CHECK(hw == soft);
+    CHECK(univTransMaxDelta(hw, oracleUnivTrans(in, 512), in.w) == 0);
+    // 用 (phase, vague) 重算的表会给出不同像素——这就是首版差 236 级的根因。
+    CHECK(hw != oracleUnivTrans(in, in.vague));
+    CHECK(TakenOverOnGpu("UnivTransBlend"));
+}
+
+TEST_CASE("UnivTransBlend switch path falls back and is counted") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // vague < 512 走 TVPUnivTransBlend_switch 的阈值分支（tvpgl.cpp 里约 207
+    // 行），本轮不接管：必须回退软件并在回退统计里可见（不能静默回退），
+    // 像素就是软件路径给的。
+    UnivTransInput in = makeUnivTrans(6, 4);
+    in.phase = 100;
+    in.vague = 64;
+    const long long before = FallbackCount("transSwitch");
+    const std::vector<uint8_t> hw = runUnivTrans(f.Hardware, in);
+    CHECK(FallbackCount("transSwitch") == before + 1);
+    const std::vector<uint8_t> soft = runUnivTrans(f.Software, in);
+    CHECK(hw == soft);
+}
+
+TEST_CASE("UnivTransBlend_d and _a stay on the software path and are counted") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // _d/_a 的 alpha 语义与 _c 不同（tvpgl.cpp 的 TVPUnivTransBlend_d/_a），
+    // 本轮只做 UnivTransBlend（_c）一个名字：另外两个必须回退软件并计数，
+    // 也不能出现在接管集合里。
+    UnivTransInput in = makeUnivTrans(4, 3);
+    in.phase = 255;
+    in.vague = 512;
+    for(const char *name : { "UnivTransBlend_d", "UnivTransBlend_a" }) {
+        INFO("method=" << name);
+        in.method = name;
+        const long long before = FallbackCount("transVariant");
+        const std::vector<uint8_t> hw = runUnivTrans(f.Hardware, in);
+        const std::vector<uint8_t> soft = runUnivTrans(f.Software, in);
+        CHECK(hw == soft);
+        CHECK(FallbackCount("transVariant") == before + 1);
+        CHECK_FALSE(TakenOverOnGpu(name));
+    }
+}
