@@ -21,7 +21,6 @@ SHADERS = [
     ("gpu_colormap.frag", "frag", "kGpuColorMapFrag"),
     ("gpu_resize.frag", "frag", "kGpuResizeFrag"),
     ("gpu_filter.frag", "frag", "kGpuFilterFrag"),
-    ("gpu_univtrans.frag", "frag", "kGpuUnivTransFrag"),
 ]
 
 

@@ -458,8 +458,6 @@ namespace krkr::sdl::gpu {
                 // AlphaToAdditiveAlpha / AdditiveAlphaToAlpha / DoGrayScale /
                 // BoxBlur*）：与 AlphaBlend_d 一样是一致性能力，不受
                 // KRKR2_GPU_COPY 开关限制。
-                if(TryGpuUnivTrans(method, tar, rctar, textures))
-                    return;
                 if(TryGpuFilter(method, tar, rctar, textures))
                     return;
                 // 文字合成（ApplyColorMap 族 / RemoveOpacity）：源是 8bit
@@ -1230,125 +1228,6 @@ namespace krkr::sdl::gpu {
             // 几何契约：源/目标矩形同尺寸、不翻转（软件 DirectCopy 对翻转有
             // 专门路径，但 ApplySelf 断言 rctar 尺寸 == rcsrc 尺寸；翻转交给
             // 软件并记 Flip）。缩放记 Scale。
-            // 通用转场（UnivTransBlend 族）：引擎经 TransIntf.cpp:974 的
-            // OperateRect 调用，纹理顺序是 src1、src2、8bit 规则掩码。
-            // 只接管 vague >= 512 的 lerp 路径（TVPUnivTransBlend_c 语义）；
-            // vague < 512 走软件 207 行的 FuncSwitch 阈值分支，按 Geometry
-            // 回退计数并交回软件，保持缺口可见。
-            static bool IsUnivTransName(const std::string &name) {
-                return name == "UnivTransBlend" || name == "UnivTransBlend_d" ||
-                    name == "UnivTransBlend_a";
-            }
-
-            bool TryGpuUnivTrans(iTVPRenderMethod *method, iTVPTexture2D *tar,
-                                 const tTVPRect &rctar,
-                                 const tRenderTexRectArray &textures) {
-                if(!method)
-                    return false;
-                const std::string &name = method->GetName();
-                if(!IsUnivTransName(name))
-                    return false;
-                if(textures.size() != 3) {
-                    NoteFallback(FallbackKind::Geometry, name);
-                    return false;
-                }
-                int phase = 0, vague = 0;
-                const int phaseId = method->EnumParameterID("phase");
-                const int vagueId = method->EnumParameterID("vague");
-                if(phaseId < 0 || vagueId < 0 ||
-                   !method->QueryParameterInt(phaseId, phase) ||
-                   !method->QueryParameterInt(vagueId, vague)) {
-                    NoteFallback(FallbackKind::NoColor, name);
-                    return false;
-                }
-                // vague < 512 是 FuncSwitch 的阈值分支，本轮不接管。
-                if(vague < 512) {
-                    NoteFallback(FallbackKind::Geometry, name);
-                    return false;
-                }
-                auto *dst = AsHybrid(tar);
-                auto *src1 = AsHybrid(textures[0].first);
-                auto *src2 = AsHybrid(textures[1].first);
-                auto *rule = AsHybrid(textures[2].first);
-                if(!dst || dst->GetFormat() != TVPTextureFormat::RGBA ||
-                   !src1 || src1->GetFormat() != TVPTextureFormat::RGBA ||
-                   !src2 || src2->GetFormat() != TVPTextureFormat::RGBA ||
-                   !rule || rule->GetFormat() != TVPTextureFormat::Gray) {
-                    NoteFallback(FallbackKind::NotHybrid, name);
-                    return false;
-                }
-                const int dw = rctar.get_width();
-                const int dh = rctar.get_height();
-                if(dw <= 0 || dh <= 0) {
-                    NoteFallback(FallbackKind::Geometry, name);
-                    return false;
-                }
-                // 软件对四个矩形有同尺寸 assert；翻转与缩放都不接管。
-                const tTVPRect rects[3] = { textures[0].second,
-                                            textures[1].second,
-                                            textures[2].second };
-                for(const tTVPRect &rc : rects) {
-                    if(rc.right < rc.left || rc.bottom < rc.top) {
-                        NoteFallback(FallbackKind::Flip, name);
-                        return false;
-                    }
-                    if(rc.get_width() != dw || rc.get_height() != dh) {
-                        NoteFallback(FallbackKind::Scale, name);
-                        return false;
-                    }
-                    if(rc.left < 0 || rc.top < 0) {
-                        NoteFallback(FallbackKind::Geometry, name);
-                        return false;
-                    }
-                }
-                if(rctar.left < 0 || rctar.top < 0) {
-                    NoteFallback(FallbackKind::Geometry, name);
-                    return false;
-                }
-                krkr::sdl::gpu::BlendRegion dstRegion;
-                dstRegion.x = rctar.left;
-                dstRegion.y = rctar.top;
-                dstRegion.w = dw;
-                dstRegion.h = dh;
-                dstRegion.srcX = rctar.left;
-                dstRegion.srcY = rctar.top;
-                dstRegion.srcW = dw;
-                dstRegion.srcH = dh;
-                auto makeSrc = [&](const tTVPRect &rc) {
-                    krkr::sdl::gpu::BlendRegion r;
-                    r.x = rctar.left;
-                    r.y = rctar.top;
-                    r.w = dw;
-                    r.h = dh;
-                    r.srcX = rc.left;
-                    r.srcY = rc.top;
-                    r.srcW = dw;
-                    r.srcH = dh;
-                    return r;
-                };
-                const auto s1r = makeSrc(rects[0]);
-                const auto s2r = makeSrc(rects[1]);
-                const auto rur = makeSrc(rects[2]);
-                if(!dst->EnsureGpu() || !src1->EnsureGpu() ||
-                   !src2->EnsureGpu() || !rule->EnsureGpu()) {
-                    NoteFallback(FallbackKind::NotHybrid, name);
-                    return false;
-                }
-                if(!gpu->UnivTransBlend(*dst->Gpu(), *src1->Gpu(), *src2->Gpu(),
-                                        *rule->Gpu(), phase, vague, dstRegion,
-                                        s1r, s2r, rur))
-                    return false;
-                dst->MarkGpuModified();
-                NoteTakeover(name);
-                static std::set<std::string> announcedUnivTrans;
-                if(announcedUnivTrans.insert(name).second)
-                    std::fprintf(stderr,
-                                 "[gpu] 接管 %s phase=%d vague=%d（通用转场 "
-                                 "lerp 路径）\n",
-                                 name.c_str(), phase, vague);
-                return true;
-            }
-
             bool TryGpuFilter(iTVPRenderMethod *method, iTVPTexture2D *tar,
                               const tTVPRect &rctar,
                               const tRenderTexRectArray &textures) {

@@ -418,17 +418,6 @@ namespace krkr::sdl::gpu {
         bool ColorMap(Texture &dst, Texture &mask, ColorMapOp op,
                       uint32_t color, int opacity, const BlendRegion &region);
 
-        // 通用转场（UnivTransBlend 族）的 lerp 路径：src1/src2 只读，规则掩码
-        // 是 R8，目标是纯写（不需要目标快照）。phase/vague 与软件
-        // SetParameterInt 的 id 0/1 对应；只接管 vague >= 512 的那条路，
-        // 其余由调用方回退软件并计数。
-        bool UnivTransBlend(Texture &dst, Texture &src1, Texture &src2,
-                            Texture &rule, int phase, int vague,
-                            const BlendRegion &dstRegion,
-                            const BlendRegion &src1Region,
-                            const BlendRegion &src2Region,
-                            const BlendRegion &ruleRegion);
-
         // 两张 256x256 定点表按需常驻上传（R8）。混合与文字两条路径都要采样，
         // 失败返回 false（调用方回退软件，不能静默用错表）。
         bool EnsureLookupTables();
