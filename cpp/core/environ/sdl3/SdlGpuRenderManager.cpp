@@ -563,67 +563,89 @@ namespace krkr::sdl::gpu {
             // 渲染方法 → 顶点绘制语义。Copy/CopyColor 是软件"warp + DoRender"
             // 的直接对应物；AlphaBlend 用固定管线 src-over（软件是整数 ÷256 的
             // 公式，差 1~2 级，落在几何容差里）。其它方法回退软件并计数。
+            // 渲染方法 → 顶点绘制语义。Copy 写 RGBA、CopyColor 只写 RGB
+            // （都是纯写入，逐字节可对齐）；alpha 混合类整条回退软件并计数，
+            // 原因见 PrepareWarpQuad 的注释。
+            static bool CopyLikeName(const std::string &name) {
+                return name == "Copy" || name == "CopyColor";
+            }
+            static bool AlphaBlendName(const std::string &name) {
+                return name == "AlphaBlend" || name == "AlphaBlend_a" ||
+                    name == "PerspectiveAlphaBlend_a";
+            }
+
             static bool WarpBlendOf(const std::string &name,
                                     krkr::sdl::gpu::WarpBlend &blend) {
                 if(name == "Copy")
                     blend = krkr::sdl::gpu::WarpBlend::Copy;
                 else if(name == "CopyColor")
                     blend = krkr::sdl::gpu::WarpBlend::CopyRgb;
-                else if(name == "AlphaBlend")
-                    blend = krkr::sdl::gpu::WarpBlend::AlphaBlend;
-                else if(name == "AlphaBlend_a" ||
-                        name == "PerspectiveAlphaBlend_a")
-                    blend = krkr::sdl::gpu::WarpBlend::PremulAlpha;
                 else
                     return false;
                 return true;
             }
 
-            // 画一个四边形（LT,RT,RB,LB；目标点用窗口坐标，源点用软件的
-            // 像素角点约定）。成功返回 true，返回 false 表示需要回退软件。
-            bool DrawWarpQuad(iTVPRenderMethod *method, iTVPTexture2D *target,
-                              iTVPTexture2D *srcTex, const tTVPRect &rcclip,
-                              const tTVPPointD dst[4], const tTVPPointD src[4],
-                              int sampleX, int sampleY, int sampleW,
-                              int sampleH) {
+            // 一个已经校验通过、可以直接提交的四边形绘制。
+            struct PreparedWarp {
+                std::string name;
+                krkr::sdl::gpu::WarpFilter filter =
+                    krkr::sdl::gpu::WarpFilter::Linear;
+                krkr::sdl::gpu::WarpBlend blend =
+                    krkr::sdl::gpu::WarpBlend::Copy;
+                tTVPRect clip;
+                krkr::sdl::gpu::WarpCorner corners[4] = {};
+                int sampleX = 0, sampleY = 0, sampleW = 1, sampleH = 1;
+                krkr::sdl::gpu::HybridTexture *src = nullptr;
+                krkr::sdl::gpu::HybridTexture *dst = nullptr;
+            };
+
+            // 校验并准备一个四边形（不落笔）。返回 false 表示要回退软件，
+            // 回退类别已经记过账。
+            bool PrepareWarpQuad(iTVPRenderMethod *method,
+                                 iTVPTexture2D *target, iTVPTexture2D *srcTex,
+                                 const tTVPRect &rcclip,
+                                 const tTVPPointD dst[4],
+                                 const tTVPPointD src[4], int sampleX,
+                                 int sampleY, int sampleW, int sampleH,
+                                 PreparedWarp &out) {
                 const std::string &name = method->GetName();
+                out.name = name;
                 krkr::sdl::gpu::WarpBlend blend;
                 if(!WarpBlendOf(name, blend)) {
+                    // alpha 混合类：软件的公式是逐像素整数运算
+                    // （AlphaBlend 是 d+((s-d)*a)>>8 且先按 (sa*opa)>>8 缩源
+                    // alpha；_a 还要先做 TVPMulColor 的 ×sa>>8 预乘）。固定
+                    // 管线按 ÷255 算：不透明源就差 1 级、半透明源差到 192 级，
+                    // 所以整条回退，不拿几何容差兜底混合公式。
+                    if(AlphaBlendName(name)) {
+                        int opa = 255;
+                        if(!MethodOpacity(method, opa)) {
+                            NoteFallback(FallbackKind::NoOpacity, name);
+                            return false;
+                        }
+                        NoteFallback(FallbackKind::WarpAlpha, name);
+                        return false;
+                    }
                     NoteFallback(FallbackKind::FreeGeom, name);
                     return false;
                 }
                 // StretchType → 采样方式。软件 dispatchWarp 把 Area(1)
-                // 当双线性， Cubic(3) 需要 4
-                // 抽头查表，本轮没做：交回软件并计数。
-                // 预乘 alpha 的合成（PerspectiveAlphaBlend_a / AlphaBlend_a）在
-                // 软件里是逐像素整数公式：源先按自身 alpha 预乘（
-                // TVPMulColor(c, a) = (c*a)>>8 逐字节截断），再
-                // sat(add(dst*(1-sa)>>8, src premul))、alpha 走
-                // da+sa-(da*sa>>8) 再减 (da>>8)。
-                //
-                // 固定管线复刻不了这个截断：实测**不透明源**就差 1（软件
-                // (63,159,63) vs 固定管线 (64,160,64)），半透明源更差到 192 级
-                // / 36% 像素。所以整条 _a 合成先不接管、按 warpAlpha 计数，
-                // 等精确着色器（读目标快照 + 逐字节截断）落地再放开。
-                if(blend == krkr::sdl::gpu::WarpBlend::PremulAlpha) {
-                    NoteFallback(FallbackKind::WarpAlpha, name);
-                    return false;
-                }
-                krkr::sdl::gpu::WarpFilter filter;
+                // 当双线性； Cubic(3) 要 4 抽头查表，本轮没做 → 回退并计数。
                 const int stretch = StretchTypeValue();
                 if(stretch == 0)
-                    filter = krkr::sdl::gpu::WarpFilter::Nearest;
+                    out.filter = krkr::sdl::gpu::WarpFilter::Nearest;
                 else if(stretch == 1 || stretch == 2)
-                    filter = krkr::sdl::gpu::WarpFilter::Linear;
+                    out.filter = krkr::sdl::gpu::WarpFilter::Linear;
                 else {
                     NoteFallback(FallbackKind::FreeGeom, name);
                     return false;
                 }
+                out.blend = blend;
                 auto *dstTex = AsHybrid(target);
-                auto *srcTexHybrid = AsHybrid(srcTex);
-                if(!dstTex || !srcTexHybrid ||
+                auto *srcHybrid = AsHybrid(srcTex);
+                if(!dstTex || !srcHybrid ||
                    dstTex->GetFormat() != TVPTextureFormat::RGBA ||
-                   srcTexHybrid->GetFormat() != TVPTextureFormat::RGBA) {
+                   srcHybrid->GetFormat() != TVPTextureFormat::RGBA) {
                     NoteFallback(FallbackKind::NotHybrid, name);
                     return false;
                 }
@@ -632,42 +654,84 @@ namespace krkr::sdl::gpu {
                 const int dstW = static_cast<int>(dstTex->GetWidth());
                 const int dstH = static_cast<int>(dstTex->GetHeight());
                 tTVPRect clip = rcclip;
-                if(clip.left < 0)
-                    clip.left = 0;
-                if(clip.top < 0)
-                    clip.top = 0;
-                if(clip.right > dstW)
-                    clip.right = dstW;
-                if(clip.bottom > dstH)
-                    clip.bottom = dstH;
-                if(clip.right <= clip.left || clip.bottom <= clip.top)
-                    return true; // 与软件一致：没有像素可画
-                krkr::sdl::gpu::WarpCorner corners[4];
+                clip.left = std::max(clip.left, 0);
+                clip.top = std::max(clip.top, 0);
+                clip.right = std::min(clip.right, dstW);
+                clip.bottom = std::min(clip.bottom, dstH);
+                if(clip.right < clip.left || clip.bottom < clip.top) {
+                    NoteFallback(FallbackKind::Geometry, name);
+                    return false;
+                }
+                out.clip = clip;
+                out.sampleX = sampleX;
+                out.sampleY = sampleY;
+                out.sampleW = sampleW;
+                out.sampleH = sampleH;
+                out.src = srcHybrid;
+                if(clip.right == clip.left || clip.bottom == clip.top) {
+                    out.dst = nullptr; // 与软件一致：没有像素可画
+                    return true;
+                }
+                out.dst = dstTex;
                 if(!BuildWarpCorners(dst, src, rcclip.left, rcclip.top, clip,
-                                     corners)) {
+                                     out.corners)) {
                     NoteFallback(FallbackKind::FreeGeom, name);
                     return false;
                 }
-                if(!dstTex->EnsureGpu() || !srcTexHybrid->EnsureGpu())
+                return true;
+            }
+
+            // 落笔一个已经校验过的四边形。
+            bool DrawPreparedQuad(PreparedWarp &p) {
+                if(!p.dst)
+                    return true; // 没有像素可画
+                if(!p.dst->EnsureGpu() || !p.src->EnsureGpu()) {
+                    NoteFallback(FallbackKind::NotHybrid, p.name);
                     return false;
+                }
                 {
                     KRKR2_ZONE("render.gpu.warp");
-                    if(!gpu->WarpQuad(*dstTex->Gpu(), *srcTexHybrid->Gpu(),
-                                      filter, blend, clip.left, clip.top,
-                                      clip.right - clip.left,
-                                      clip.bottom - clip.top, corners, sampleX,
-                                      sampleY, sampleW, sampleH))
+                    if(!gpu->WarpQuad(
+                           *p.dst->Gpu(), *p.src->Gpu(), p.filter, p.blend,
+                           p.clip.left, p.clip.top, p.clip.right - p.clip.left,
+                           p.clip.bottom - p.clip.top, p.corners, p.sampleX,
+                           p.sampleY, p.sampleW, p.sampleH)) {
+                        NoteFallback(FallbackKind::FreeGeom, p.name);
                         return false;
+                    }
                 }
-                dstTex->MarkGpuModified();
+                p.dst->MarkGpuModified();
                 ++WarpDraws();
-                NoteTakeover(name);
+                NoteTakeover(p.name);
                 static std::set<std::string> announced;
-                if(announced.insert(name).second)
+                if(announced.insert(p.name).second)
                     std::fprintf(stderr,
                                  "[gpu] 接管 %s（任意几何：顶点透视绘制）\n",
-                                 name.c_str());
+                                 p.name.c_str());
                 return true;
+            }
+
+            // 软件 rcsrc 的口径：外接矩形按 (min, max+1) 取再钳到纹理尺寸。
+            static void SampleBounds(const tTVPPointD quad[4], int texW,
+                                     int texH, int &x, int &y, int &w, int &h) {
+                int left = 0x7FFFFFFF, top = 0x7FFFFFFF, right = -0x7FFFFFFF,
+                    bottom = -0x7FFFFFFF;
+                for(int i = 0; i < 4; ++i) {
+                    const int px = static_cast<int>(quad[i].x);
+                    const int py = static_cast<int>(quad[i].y);
+                    left = std::min(left, px);
+                    top = std::min(top, py);
+                    right = std::max(right, px + 1);
+                    bottom = std::max(bottom, py + 1);
+                }
+                left = std::max(left, 0);
+                top = std::max(top, 0);
+                right = std::min(right, texW);
+                bottom = std::min(bottom, texH);
+                x = left;
+                y = top;
+                w = std::max(right - left, 1);
+                h = std::max(bottom - top, 1);
             }
 
             // 四边形布局检查：6 点（LT,RT,LB | RT,LB,RB）。
@@ -680,25 +744,36 @@ namespace krkr::sdl::gpu {
 
             // 任意几何的三角形入口：只在"两个三角形构成一个四边形"时接（软件
             // 的任意三角形列表走逐三角形 stretch，语义不同，如实回退并计数）。
+            // 任意几何的三角形入口：只在"两个三角形构成一个四边形"时接（软件
+            // 的任意三角形列表走逐三角形 stretch，语义不同，如实回退并计数）。
             bool TryGpuWarpTriangles(iTVPRenderMethod *method, int nTriangles,
                                      iTVPTexture2D *target,
                                      iTVPTexture2D *reftar,
                                      const tTVPRect &rcclip,
                                      const tTVPPointD *pttar,
                                      const tRenderTexQuadArray &textures) {
-                if(!method || textures.size() != 1 || nTriangles != 2)
+                if(!method)
                     return false;
+                const std::string &name = method->GetName();
+                if(!CopyLikeName(name) && !AlphaBlendName(name))
+                    return false;
+                if(textures.size() != 1 || nTriangles != 2) {
+                    NoteFallback(FallbackKind::FreeGeom, name);
+                    return false;
+                }
                 const tTVPPointD *d = pttar;
                 const tTVPPointD *s = textures[0].second;
-                if(!d || !s || !SameQuadLayout(d) || !SameQuadLayout(s))
+                if(!d || !s || !SameQuadLayout(d) || !SameQuadLayout(s)) {
+                    NoteFallback(FallbackKind::FreeGeom, name);
                     return false;
+                }
                 // 与软件同一角点约定：LT/RT(+1,0)/RB(+1,+1)/LB(0,+1)。
                 const tTVPPointD dstQuad[4] = { d[0], d[1], d[5], d[2] };
                 const tTVPPointD srcQuad[4] = { s[0],
                                                 { s[1].x + 1.0, s[1].y },
                                                 { s[5].x + 1.0, s[5].y + 1.0 },
                                                 { s[2].x, s[2].y + 1.0 } };
-                // 源裁剪：软件在源四边形是矩形时把它裁到外接矩形并在里面采样
+                // 源裁剪：软件在源四边形是矩形时裁到外接矩形并在里面采样
                 // （裁掉的部分采样为 0）；否则用整张源纹理。
                 int sampleX = 0, sampleY = 0;
                 int sampleW = static_cast<int>(textures[0].first->GetWidth());
@@ -707,29 +782,15 @@ namespace krkr::sdl::gpu {
                     IsDoubleEqual(s[1].x, s[5].x) &&
                     IsDoubleEqual(s[0].x, s[2].x) &&
                     IsDoubleEqual(s[2].y, s[5].y);
-                if(srcRect) {
-                    int left = 0x7FFFFFFF, top = 0x7FFFFFFF, right = -1,
-                        bottom = -1;
-                    for(int i = 0; i < 4; ++i) {
-                        const int x = static_cast<int>(srcQuad[i].x);
-                        const int y = static_cast<int>(srcQuad[i].y);
-                        left = std::min(left, x);
-                        top = std::min(top, y);
-                        right = std::max(right, x);
-                        bottom = std::max(bottom, y);
-                    }
-                    right = std::min(right, sampleW);
-                    bottom = std::min(bottom, sampleH);
-                    if(right > left && bottom > top) {
-                        sampleX = left;
-                        sampleY = top;
-                        sampleW = right - left;
-                        sampleH = bottom - top;
-                    }
-                }
-                return DrawWarpQuad(method, target, textures[0].first, rcclip,
+                if(srcRect)
+                    SampleBounds(srcQuad, sampleW, sampleH, sampleX, sampleY,
+                                 sampleW, sampleH);
+                PreparedWarp prepared;
+                if(!PrepareWarpQuad(method, target, textures[0].first, rcclip,
                                     dstQuad, srcQuad, sampleX, sampleY, sampleW,
-                                    sampleH);
+                                    sampleH, prepared))
+                    return false;
+                return DrawPreparedQuad(prepared);
             }
 
             bool TryGpuWarpPerspective(iTVPRenderMethod *method, int nQuads,
@@ -738,12 +799,29 @@ namespace krkr::sdl::gpu {
                                        const tTVPRect &rcclip,
                                        const tTVPPointD *pttar,
                                        const tRenderTexQuadArray &textures) {
-                if(!method || textures.size() != 1 || nQuads < 1)
+                if(!method)
                     return false;
+                const std::string &name = method->GetName();
+                if(!CopyLikeName(name) && !AlphaBlendName(name))
+                    return false;
+                if(textures.size() != 1 || nQuads < 1) {
+                    NoteFallback(FallbackKind::FreeGeom, name);
+                    return false;
+                }
                 const tTVPPointD *dstpt = pttar;
                 const tTVPPointD *srcpt = textures[0].second;
-                if(!dstpt || !srcpt)
+                if(!dstpt || !srcpt) {
+                    NoteFallback(FallbackKind::FreeGeom, name);
                     return false;
+                }
+                // 先把所有四边形都校验并构造好，全部通过再统一落笔：只要有一个
+                // 奇异/不支持，整条回退软件；否则已经画好的四边形会和软件的整幅
+                // 重画叠在一起（双重混合）。
+                const int texW =
+                    static_cast<int>(textures[0].first->GetWidth());
+                const int texH =
+                    static_cast<int>(textures[0].first->GetHeight());
+                std::vector<PreparedWarp> prepared(static_cast<size_t>(nQuads));
                 for(int i = 0; i < nQuads; ++i) {
                     const tTVPPointD *d = dstpt + i * 4;
                     const tTVPPointD *s = srcpt + i * 4;
@@ -755,13 +833,14 @@ namespace krkr::sdl::gpu {
                                                       s[3].y + 1.0 },
                                                     { s[2].x, s[2].y + 1.0 } };
                     // 软件这条路径始终用整张源纹理（不裁剪）。
-                    if(!DrawWarpQuad(
-                           method, target, textures[0].first, rcclip, dstQuad,
-                           srcQuad, 0, 0,
-                           static_cast<int>(textures[0].first->GetWidth()),
-                           static_cast<int>(textures[0].first->GetHeight())))
+                    if(!PrepareWarpQuad(method, target, textures[0].first,
+                                        rcclip, dstQuad, srcQuad, 0, 0, texW,
+                                        texH, prepared[static_cast<size_t>(i)]))
                         return false;
                 }
+                for(auto &p : prepared)
+                    if(!DrawPreparedQuad(p))
+                        return false;
                 return true;
             }
 
@@ -794,6 +873,14 @@ namespace krkr::sdl::gpu {
                 for(int i = 0; i < nQuads; ++i) {
                     const tTVPPointD *d = dstpt + i * 4;
                     const tTVPPointD *s = srcpt + i * 4;
+                    // 轴对齐的透视四边形只在 1:1 时与软件等价：软件这条矩形分支
+                    // 会按 dstrect/refrect 重采样，边界口径与 warp 路径不同，非
+                    // 1:1 时对不齐，交给软件并计数（不用几何容差兜底）。
+                    if(!IsDoubleEqual(d[3].x - d[0].x, s[3].x - s[0].x) ||
+                       !IsDoubleEqual(d[3].y - d[0].y, s[3].y - s[0].y)) {
+                        NoteFallback(FallbackKind::FreeGeom, method->GetName());
+                        return false;
+                    }
                     // 四点布局里右下角是 index 3（不是 2）。
                     if(!DispatchRectQuad(
                            method, textures[0].first, target, reftar, rcclip,

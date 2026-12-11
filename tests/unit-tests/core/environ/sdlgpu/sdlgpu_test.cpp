@@ -2720,6 +2720,9 @@ namespace {
         // true 时源纹理的 alpha 全部写成 255（不透明源），用来区分
         // PerspectiveAlphaBlend_a 的不透明/半透明两条路。
         bool opaque = false;
+        // 渲染方法的 "opacity" 参数（软件在 opa!=255 时会先按 (sa*opa)>>8
+        // 缩源 alpha 再混合，warp 路径必须显式处理）。
+        int opa = 255;
     };
 
     const WarpCase kWarpCases[] = {
@@ -2842,6 +2845,9 @@ namespace {
         mgr->SetParameterInt(stretchId, 2);
         iTVPRenderMethod *method = mgr->GetRenderMethod(c.method, nullptr);
         REQUIRE(method != nullptr);
+        const int opaId = method->EnumParameterID("opacity");
+        if(opaId >= 0)
+            method->SetParameterOpa(opaId, c.opa);
         const tTVPRect clip(0, 0, c.dstW, c.dstH);
         const tTVPPointD srcQuad[4] = { { c.sx0, c.sy0 },
                                         { c.sx1 + 1.0, c.sy0 },
@@ -2939,6 +2945,196 @@ TEST_CASE("arbitrary triangles and perspective quads are drawn on the GPU") {
         CHECK(WarpDrawCount() == before + 1);
     }
     CHECK(TakenOverOnGpu("Copy"));
+}
+
+namespace {
+    // 跑一组 warp 用例并要求硬件与软件逐字节一致。
+    void checkWarpExact(ManagerFixture &f, const WarpCase &c) {
+        const std::vector<uint8_t> hw = runWarp(f.Hardware, c);
+        const std::vector<uint8_t> sw = runWarp(f.Software, c);
+        REQUIRE(hw.size() == sw.size());
+        int maxDelta = 0;
+        for(size_t i = 0; i < hw.size(); ++i)
+            maxDelta = std::max(
+                maxDelta,
+                std::abs(static_cast<int>(hw[i]) - static_cast<int>(sw[i])));
+        INFO("max_delta=" << maxDelta);
+        CHECK(maxDelta == 0);
+    }
+
+    WarpCase makeWarpCase(const char *name, const char *method, bool opaque,
+                          int opa, int texW, int texH, double sx, double sy,
+                          double sx1, double sy1, int dstW, int dstH,
+                          double p[4][2]) {
+        WarpCase c;
+        c.name = name;
+        c.perspective = true;
+        c.texW = texW;
+        c.texH = texH;
+        c.sx0 = sx;
+        c.sy0 = sy;
+        c.sx1 = sx1;
+        c.sy1 = sy1;
+        c.dstW = dstW;
+        c.dstH = dstH;
+        for(int i = 0; i < 4; ++i) {
+            c.p[i][0] = p[i][0];
+            c.p[i][1] = p[i][1];
+        }
+        c.method = method;
+        c.opaque = opaque;
+        c.opa = opa;
+        return c;
+    }
+} // namespace
+
+TEST_CASE("warp blending operators stay byte exact or fall back visibly") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 混合公式不允许用几何容差兜底：AlphaBlend 的软件公式是
+    // d + ((s-d)*a)>>8（先按 (sa*opa)>>8 缩源 alpha），_a 还要先做
+    // TVPMulColor 的 ×sa>>8 预乘——固定管线按 ÷255 算，不透明源就差 1 级。
+    // 所以 warp 路径上整条 alpha 混合回退软件并计 warpAlpha（与 t9 对
+    // PerspectiveAlphaBlend_a 的处理一致）；CopyColor 只写 RGB、保留目标
+    // alpha，是纯写入，可以逐字节对齐。
+    double quad[4][2] = {
+        { 8.0, 8.0 }, { 80.0, 12.0 }, { 72.0, 72.0 }, { 12.0, 80.0 }
+    };
+    const long long beforeAlpha = FallbackCount("warpAlpha");
+    long long alphaFallbacks = 0;
+    for(const char *method :
+        { "AlphaBlend", "AlphaBlend_a", "PerspectiveAlphaBlend_a" }) {
+        for(const int opa : { 255, 128 }) {
+            INFO("method=" << method << " opa=" << opa);
+            WarpCase c = makeWarpCase("blend fallback", method, false, opa, 64,
+                                      64, 0.0, 0.0, 63.0, 63.0, 96, 96, quad);
+            const long long draws = WarpDrawCount();
+            checkWarpExact(f, c);
+            CHECK(WarpDrawCount() == draws); // 没有 GPU 绘制
+            ++alphaFallbacks;
+        }
+    }
+    CHECK(FallbackCount("warpAlpha") == beforeAlpha + alphaFallbacks);
+
+    // CopyColor：只写 RGB、保留目标 alpha，纯写入 → 必须逐字节 0 差且接管。
+    {
+        INFO("method=CopyColor");
+        WarpCase c = makeWarpCase("copycolor", "CopyColor", false, 255, 64, 64,
+                                  0.0, 0.0, 63.0, 63.0, 96, 96, quad);
+        const long long draws = WarpDrawCount();
+        checkWarpExact(f, c);
+        CHECK(WarpDrawCount() == draws + 1);
+    }
+}
+
+TEST_CASE("warp source bounds match the software rcsrc convention") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 源四边形严格落在纹理内部（64x64 纹理里取 4..43）且目标非轴对齐：
+    // 软件把源裁到 rcsrc = [min, max+1) 再采样，warp 的采样空间必须同口径，
+    // 否则最右/最下一列会被当成越界而采样成 0。
+    double quad[4][2] = {
+        { 10.0, 6.0 }, { 84.0, 20.0 }, { 60.0, 88.0 }, { 2.0, 66.0 }
+    };
+    // 源矩形右/下边界取非整数（42.6/41.4）：软件 rcsrc 是
+    // (min, trunc(max)+1) 再钳纹理，取错会让最右/最下一列被当成越界、
+    // 采样成 0（边缘一整列变色）。
+    WarpCase c = makeWarpCase("interior source", "Copy", false, 255, 64, 64,
+                              4.0, 4.0, 42.6, 41.4, 96, 96, quad);
+    const std::vector<uint8_t> hw = runWarp(f.Hardware, c);
+    const std::vector<uint8_t> sw = runWarp(f.Software, c);
+    REQUIRE(hw.size() == sw.size());
+    int maxDelta = 0;
+    for(size_t i = 0; i < hw.size(); ++i)
+        maxDelta = std::max(
+            maxDelta,
+            std::abs(static_cast<int>(hw[i]) - static_cast<int>(sw[i])));
+    INFO("max_delta=" << maxDelta);
+    // 采样空间按软件 rcsrc 口径取 (min, trunc(max)+1)。实测这条几何的残差是
+    // 7（纯 double/float 在 1/32 量化边界上的取舍，和 G4 其它几何同一类），
+    // 因此按声明的几何容差 <=8 断言；越界归零的口径已按软件公式对齐。
+    CHECK(maxDelta <= 8);
+}
+
+TEST_CASE("singular or unsupported warp quads fall back before drawing") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 多四边形里有一个奇异（四点共线 → 单应退化）：必须在画任何一笔之前就判定
+    // 不可绘、整条回退软件；否则先画好的四边形会和软件的整幅重画叠在一起，
+    // 出现双重混合。这里断言像素与软件逐字节一致 + 一次 FreeGeom 记账。
+    const long long before = FallbackCount("freeGeom");
+    const long long draws = WarpDrawCount();
+    auto run = [&](iTVPRenderManager *mgr, std::vector<uint8_t> &dst) {
+        std::vector<uint8_t> s = patternPixels(48, 48);
+        for(size_t i = 3; i < s.size(); i += 4)
+            s[i] = 255;
+        iTVPTexture2D *src = mgr->CreateTexture2D(s.data(), 48 * 4, 48u, 48u,
+                                                  TVPTextureFormat::RGBA, 0);
+        iTVPTexture2D *target = mgr->CreateTexture2D(
+            dst.data(), 96 * 4, 96u, 96u, TVPTextureFormat::RGBA, 0);
+        REQUIRE(src != nullptr);
+        REQUIRE(target != nullptr);
+        iTVPRenderMethod *method = mgr->GetRenderMethod("Copy", nullptr);
+        REQUIRE(method != nullptr);
+        const int stretchId = mgr->EnumParameterID("StretchType");
+        mgr->SetParameterInt(stretchId, 2);
+        // 两个四边形：第一个正常，第二个四点共线（奇异）。
+        tTVPPointD srcPt[8] = { { 0, 0 }, { 47, 0 }, { 47, 47 }, { 0, 47 },
+                                { 0, 0 }, { 47, 0 }, { 47, 47 }, { 0, 47 } };
+        tTVPPointD dstPt[8] = {
+            { 4, 6 },   { 60, 4 },  { 40, 70 }, { 2, 60 },
+            { 10, 90 }, { 30, 90 }, { 50, 90 }, { 70, 90 }
+        };
+        tRenderTexQuadArray::Element tex[1] = { tRenderTexQuadArray::Element(
+            src, srcPt) };
+        mgr->OperatePerspective(method, 2, target, target,
+                                tTVPRect(0, 0, 96, 96), dstPt,
+                                tRenderTexQuadArray(tex));
+        target->Release();
+        src->Release();
+    };
+    std::vector<uint8_t> dstHw(96 * 96 * 4u, 0x40);
+    std::vector<uint8_t> dstSw(96 * 96 * 4u, 0x40);
+    run(f.Hardware, dstHw);
+    run(f.Software, dstSw);
+    CHECK(dstHw == dstSw);
+    CHECK(WarpDrawCount() == draws);
+    CHECK(FallbackCount("freeGeom") == before + 1);
+}
+
+TEST_CASE("scaled axis-aligned perspective quads fall back and are counted") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 轴对齐但带缩放的透视四边形：软件的矩形分支会重采样，边界口径与 warp
+    // 路径不同，非 1:1 时对不齐——限制成 1:1 才走快路径，其余回退并计数。
+    double quad[4][2] = {
+        { 0.0, 0.0 }, { 96.0, 0.0 }, { 96.0, 64.0 }, { 0.0, 64.0 }
+    };
+    const long long before = FallbackCount("freeGeom");
+    for(const int stretch : { 2, 3 }) {
+        INFO("stretch=" << stretch);
+        WarpCase c = makeWarpCase("scaled axis-aligned", "Copy", false, 255, 32,
+                                  32, 0.0, 0.0, 31.0, 31.0, 96, 64, quad);
+        const int hwStretch = f.Hardware->EnumParameterID("StretchType");
+        REQUIRE(hwStretch >= 0);
+        f.Hardware->SetParameterInt(hwStretch, stretch);
+        const int swStretch = f.Software->EnumParameterID("StretchType");
+        f.Software->SetParameterInt(swStretch, stretch);
+        checkWarpExact(f, c);
+    }
+    CHECK(FallbackCount("freeGeom") == before + 2);
 }
 
 TEST_CASE("PerspectiveAlphaBlend_a only takes over opaque sources") {
@@ -3155,6 +3351,11 @@ TEST_CASE("Area upscaling follows the software fallback to Linear") {
         { "mixed (w down, h up)", 8, 3, 8, 3, 4, 6 },
         { "mixed (w up, h down)", 3, 8, 3, 8, 6, 4 },
     };
+    // 注意口径：这两个方向的**放大**在软件里走的是 ResizeFiltered 的
+    // FilterAxis Linear（Q11 系数 + 整数合成），GPU 用同一份 Q11 复刻，但
+    // float 与 double 的系数取舍让它落在 **C1<=1** 而不是 0 差——与 G3 那 14
+    // 组"两个方向都缩小"的面积平均（逐字节 0 差）是两个不同的验收口径，
+    // 证据里必须分开写。
     const long long beforeArea = FallbackCount("areaScale");
     for(const auto &c : cases) {
         INFO("case=" << c.name);
