@@ -1855,6 +1855,20 @@ public:
                 break;
         }
     }
+    // GPU 后端用这个查询读 phase/vague；缺少覆写时基类返回 false，
+    // 硬件后端会因"取不到参数"静默回退软件（见 G1 的 AdjustGamma 教训）。
+    bool QueryParameterInt(int id, int &v) override {
+        switch(id) {
+            case 0:
+                v = phase;
+                return true;
+            case 1:
+                v = vague;
+                return true;
+            default:
+                return false;
+        }
+    }
 
     virtual void PartialProc(iTVPTexture2D *tar, tjs_int tx, tjs_int ty,
                              iTVPTexture2D *src, tjs_int sx, tjs_int sy,

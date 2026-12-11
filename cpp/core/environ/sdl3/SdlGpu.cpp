@@ -86,6 +86,11 @@ namespace krkr::sdl::gpu {
                          kGpuFilterFragSpirvSize);
         }
 
+        ShaderBlob UnivTransFragmentBlob() {
+            return Blend(kGpuUnivTransFragMsl, kGpuUnivTransFragSpirv,
+                         kGpuUnivTransFragSpirvSize);
+        }
+
         SDL_GPUShaderFormat DeviceShaderFormats() {
 #if defined(__APPLE__)
             return SDL_GPU_SHADERFORMAT_MSL;
@@ -2533,6 +2538,150 @@ namespace krkr::sdl::gpu {
                 return nullptr;
         }
         return recipTable.get();
+    }
+
+    bool Device::UnivTransBlend(Texture &dst, Texture &src1, Texture &src2,
+                                Texture &rule, int phase, int vague,
+                                const BlendRegion &dstRegion,
+                                const BlendRegion &src1Region,
+                                const BlendRegion &src2Region,
+                                const BlendRegion &ruleRegion) {
+        if(!Valid()) {
+            lastError = "device is not created";
+            return false;
+        }
+        if(rule.GetFormat() != TVPTextureFormat::Gray ||
+           dst.GetFormat() != TVPTextureFormat::RGBA ||
+           src1.GetFormat() != TVPTextureFormat::RGBA ||
+           src2.GetFormat() != TVPTextureFormat::RGBA) {
+            lastError = "UnivTransBlend needs a Gray rule and RGBA textures";
+            return false;
+        }
+        if(!dst.EnsureAllocated() || !src1.Upload() || !src2.Upload() ||
+           !rule.Upload()) {
+            lastError = "texture upload failed";
+            return false;
+        }
+        auto *dev = static_cast<SDL_GPUDevice *>(device);
+        SDL_GPUShader *vs = CreateShader(dev, SDL_GPU_SHADERSTAGE_VERTEX,
+                                         VertexBlob(), 0, lastError);
+        const ShaderBlob fsBlob = UnivTransFragmentBlob();
+        SDL_GPUShaderCreateInfo fsInfo{};
+        fsInfo.code_size = fsBlob.size;
+        fsInfo.code = static_cast<const Uint8 *>(fsBlob.code);
+        fsInfo.entrypoint = fsBlob.entrypoint;
+        fsInfo.format = fsBlob.format;
+        fsInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+        fsInfo.num_samplers = 3;
+        fsInfo.num_uniform_buffers = 3;
+        SDL_GPUShader *fs = SDL_CreateGPUShader(dev, &fsInfo);
+        if(!vs || !fs) {
+            if(vs)
+                SDL_ReleaseGPUShader(dev, vs);
+            if(fs)
+                SDL_ReleaseGPUShader(dev, fs);
+            return false;
+        }
+        SDL_GPUGraphicsPipelineCreateInfo pipe{};
+        pipe.vertex_shader = vs;
+        pipe.fragment_shader = fs;
+        pipe.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        pipe.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        pipe.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        pipe.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+        SDL_GPUColorTargetDescription col{};
+        col.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        // 着色器已算出最终像素（含 alpha），不开固定管线混合。
+        col.blend_state.enable_blend = false;
+        pipe.target_info.color_target_descriptions = &col;
+        pipe.target_info.num_color_targets = 1;
+        SDL_GPUGraphicsPipeline *pipeline =
+            SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+        SDL_ReleaseGPUShader(dev, vs);
+        SDL_ReleaseGPUShader(dev, fs);
+        if(!pipeline) {
+            lastError =
+                std::string("pipeline(univtrans) failed: ") + SDL_GetError();
+            return false;
+        }
+        SDL_GPUSamplerCreateInfo si{};
+        si.min_filter = SDL_GPU_FILTER_NEAREST;
+        si.mag_filter = SDL_GPU_FILTER_NEAREST;
+        si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+        si.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        si.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        SDL_GPUSampler *sampler = SDL_CreateGPUSampler(dev, &si);
+        if(!sampler) {
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            return false;
+        }
+        SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+        if(!cmd) {
+            SDL_ReleaseGPUSampler(dev, sampler);
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            return false;
+        }
+        // 槽序与生成的 MSL 一致：RectA、RectB、Params 按着色器里的首次使用
+        // 顺序分配；每个槽 <= 16 字节（SDL_GPU push uniform 的可靠上限）。
+        const float rectA[4] = { static_cast<float>(dstRegion.x),
+                                 static_cast<float>(dstRegion.y),
+                                 static_cast<float>(src1Region.srcX),
+                                 static_cast<float>(src1Region.srcY) };
+        SDL_PushGPUFragmentUniformData(cmd, 0, rectA, sizeof(rectA));
+        const float rectB[4] = { static_cast<float>(src2Region.srcX),
+                                 static_cast<float>(src2Region.srcY),
+                                 static_cast<float>(ruleRegion.srcX),
+                                 static_cast<float>(ruleRegion.srcY) };
+        SDL_PushGPUFragmentUniformData(cmd, 1, rectB, sizeof(rectB));
+        const int32_t params[2] = { phase, vague };
+        SDL_PushGPUFragmentUniformData(cmd, 2, params, sizeof(params));
+
+        SDL_GPUColorTargetInfo targetInfo{};
+        targetInfo.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
+        targetInfo.load_op = SDL_GPU_LOADOP_LOAD;
+        targetInfo.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass *pass =
+            SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
+        if(!pass) {
+            SDL_ReleaseGPUSampler(dev, sampler);
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            SDL_SubmitGPUCommandBuffer(cmd);
+            lastError = std::string("univtrans pass failed: ") + SDL_GetError();
+            return false;
+        }
+        SDL_GPUViewport viewport{ static_cast<float>(dstRegion.x),
+                                  static_cast<float>(dstRegion.y),
+                                  static_cast<float>(dstRegion.w),
+                                  static_cast<float>(dstRegion.h),
+                                  0.0f,
+                                  1.0f };
+        SDL_SetGPUViewport(pass, &viewport);
+        SDL_Rect scissor{ dstRegion.x, dstRegion.y, dstRegion.w, dstRegion.h };
+        SDL_SetGPUScissor(pass, &scissor);
+        SDL_BindGPUGraphicsPipeline(pass, pipeline);
+        // 采样器绑定顺序必须与生成的 MSL 一致。实测 main0 的签名是
+        //   uRule [[texture(0)]], uSrc1 [[texture(1)]], uSrc2 [[texture(2)]]
+        // ——spirv-cross 按 main 里的首次使用分配索引，而规则掩码最先被读。
+        // 改着色器后务必重新看 GpuShaders.h 的 main0。
+        SDL_GPUTextureSamplerBinding bindings[3];
+        bindings[0].texture = static_cast<SDL_GPUTexture *>(rule.GpuHandle());
+        bindings[0].sampler = sampler;
+        bindings[1].texture = static_cast<SDL_GPUTexture *>(src1.GpuHandle());
+        bindings[1].sampler = sampler;
+        bindings[2].texture = static_cast<SDL_GPUTexture *>(src2.GpuHandle());
+        bindings[2].sampler = sampler;
+        SDL_BindGPUFragmentSamplers(pass, 0, bindings, 3);
+        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        SDL_EndGPURenderPass(pass);
+
+        const bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
+        if(!submitted)
+            lastError =
+                std::string("univtrans submit failed: ") + SDL_GetError();
+        SDL_ReleaseGPUSampler(dev, sampler);
+        SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+        return true;
     }
 
     bool Device::Filter(Texture &dst, FilterOp op, int x, int y, int w, int h,
