@@ -86,3 +86,47 @@ oracle 逐字节比对后，**硬件结果与软件/oracle 相差 236 级**（`m
 比这份更接近正确，但它与已提交的 `SdlGpu.cpp` 接口不匹配（调用了不存在的
 `Device::UnivTrans`），并发写入同一批文件导致两者被混在一起。**同一批热点文件
 只能有一个写入者**这条计划约束必须遵守。
+## 2026-12-12 G4b：PerspectiveAlphaBlend_a 的复刻结论与门（未完成）
+
+G4 的 warp 顶点管线最初用固定管线复刻 `PerspectiveAlphaBlend_a`（color ONE/ONE、
+alpha ONE/ONE_MINUS_SRC_ALPHA）。实测（imageops 夹具，两后端对拍）：
+
+| 源 | 结果 |
+|---|---|
+| 不透明源 | 软件 (63,159,63) vs GPU (64,160,64) —— **差 1 级** |
+| 半透明源 | 最多 192 级 / 36% 像素 |
+
+差 1 的原因：软件这条链带 **TVPMulColor 的 ×fac>>8 逐字节截断**（tvpgl.h 的
+`alpha_and_color_to_additive_alpha` → `mul_color`），不透明源也要掉 1 级；固定
+管线按 ÷255 算，截断复刻不了。半透明源还叠加了 dest 参与与 alpha 修正：
+
+```
+si  = TVPMulColor(s, s>>24) | (s & 0xff000000)
+da' = da + sa - (da*sa>>8);  da' -= da'>>8;
+rgb = satAdd(((d & 0xff00ff)*sa_inv>>8)&0xff00ff + ((d & 0xff00)*sa_inv>>8)&0xff00,
+             si & 0xffffff)
+out = (da'<<24) | rgb        // sa_inv = (sa ^ 0xff)
+```
+（`satAdd` = `saturated_u8_add_func`；`da'` 的修正在 clip 内每个像素都生效，
+四边形外 s=0 时目标 alpha 也会掉一级——这是软件的既有行为。）
+
+**当前状态：整条 `_a` 合成在 warp 路径上回退软件**，按新的 `WarpAlpha` 回退
+类别计数（`[gpu-fallback] summary … warpAlpha=N`），不透明源也不接管。
+imageops 夹具两后端对拍因此恢复 max_delta=0（整帧与面板 bbox 都是 0）、
+hardware 侧自检全过，代价是这块面板不在 GPU 上。
+
+**第二步（着色器精确版）的尝试与残差**：已按上面的公式在 gpu_warp.frag 里加了
+"读目标快照 + TVPMulColor + satAdd + alpha 修正"的分支（Device::WarpQuad 为
+PremulAlpha 生成 clip 快照并多绑一个 sampler）。两次实测：
+
+1. 首次 max_delta=254：原因是 `packOf()` 把已经是 0..255 的字节值又乘了一次
+   255；改成 `packBytes()`（直接按字节拼）后降到 64。
+2. 修后仍 max_delta=64：第一个差异像素在 (0,0)（四边形外、源越界处）——
+   软件给 63（只有 dst×255/256 的贡献），着色器给 127（多出一个 64 的源项）。
+   即该点的"源采样应为 0"没有对齐：快照/源绑定的可见性（金属/瓦肯槽序）与
+   越界归零的口径还需要一轮调试。
+
+因为没到逐字节 0 差（或 C1 容差内的稳定值），**按计划保留第一步的门**，没有
+把近似版放回去。下一步建议：先用单像素/单像素级调试图（1x1 源、clip 也是
+1x1、分别位于四边形内/外）把 `si`、`da'`、`rgb` 三个中间量打出来对齐，再放大
+到夹具几何；着色器分支的骨架已经写过一版，可据此重做。
