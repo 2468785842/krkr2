@@ -1,0 +1,120 @@
+// Self-authored universal-transition fixture. No commercial scripts or assets.
+//
+// `UnivTransBlend` / `_d` / `_a` are only dispatched by
+// `tTVPUniversalTransHandler` (transition name "universal", TransIntf.cpp:719/
+// 782), which needs a `rule` image and a `vague` option:
+//
+//   beginTransition("universal", false, <transition source>,
+//                   %[time: ..., vague: ..., rule: "rule.bmp", selfupdate: true])
+//
+// The handler picks the blend variant from the destination layer type
+// (ltOpaque -> UnivTransBlend, ltAlpha -> _d, ltAddAlpha -> _a) and the path
+// from `vague` (TransIntf.cpp:880): Vague >= 512 -> lerp, otherwise the switch
+// threshold path. Both paths use the same three method names; `vague` is a
+// parameter, not a separate dispatch name.
+//
+// A static scene cannot advance the phase: the handler steps when the
+// transitioning layer is completed again, and TJS per-frame hooks do not fire
+// under the virtual clock. `tools/game-smoke/repros/universal_transition_probe.py`
+// therefore steps frames over the RPC channel and calls `<layer>.update()` on
+// every frame.
+//
+// Coverage caveat: at the frame count the probe uses, the switch and lerp
+// formulas coincide for these rule values (the flat rule regions all fall in
+// the soft band), so the engine-level pixel comparison proves "the universal
+// handler ran, the GPU took the method over, and the result matches software
+// byte for byte" — it does NOT isolate the switch formula from the lerp
+// formula. The byte-exact switch/lerp formulas remain covered by the sdlgpu
+// unit tests against tvpgl.
+
+const WIDTH = 240;
+const BAND_H = 60;
+
+// [destination layer type, vague]. Parsed by tools/trace/scene_matrix.py when
+// it learns this fixture; keep it literal so the table stays greppable.
+const UNIVERSAL_CELLS = [
+    [ltOpaque, 64],
+    [ltAlpha, 64],
+    [ltAddAlpha, 64],
+    [ltOpaque, 1024],
+    [ltAlpha, 1024],
+    [ltAddAlpha, 1024]
+];
+
+const HEIGHT = BAND_H * UNIVERSAL_CELLS.count;
+
+global.layers = [];
+global.transitions = [];
+
+global.win = new Window();
+win.caption = "KrKr2 universal transition";
+win.setSize(WIDTH, HEIGHT);
+win.visible = true;
+
+global.root = new Layer(win, null);
+root.setSize(WIDTH, HEIGHT);
+root.setImageSize(WIDTH, HEIGHT);
+root.type = ltOpaque;
+root.visible = true;
+layers.add(root);
+root.colorRect(0, 0, WIDTH, HEIGHT, 0x101820, 255);
+
+// Rule image: three flat regions (0 / 128 / 255). A gradient would also work,
+// but flat regions keep the three sampled plateaus distinguishable in the
+// captured frame. It is generated at runtime next to the scene, so the fixture
+// needs no external asset; `saveLayerImage` writes a 32bpp BMP and the
+// transition loader converts it to the 8bpp rule image.
+global.rule = new Layer(win, root);
+rule.visible = false;
+rule.setImageSize(WIDTH, BAND_H);
+rule.setSize(WIDTH, BAND_H);
+rule.type = ltOpaque;
+for(var x = 0; x < WIDTH; x += 8) {
+    var g = (x < 80) ? 0 : ((x < 160) ? 128 : 255);
+    rule.fillRect(x, 0, 8, BAND_H, 0xff000000 | (g << 16) | (g << 8) | g, 255);
+}
+rule.saveLayerImage(System.exePath + "rule.bmp", "bmp");
+layers.add(rule);
+
+const SRC1_COLOR = 0x2050e0;
+const SRC2_COLOR = 0xe05020;
+
+for(var i = 0; i < UNIVERSAL_CELLS.count; ++i) {
+    var type = UNIVERSAL_CELLS[i][0];
+    var vague = UNIVERSAL_CELLS[i][1];
+    var top = i * BAND_H;
+
+    var holder = new Layer(win, root);      // destination the band blends into
+    holder.left = 0;
+    holder.top = top;
+    holder.setSize(WIDTH, BAND_H);
+    holder.setImageSize(WIDTH, BAND_H);
+    holder.type = ltOpaque;
+    holder.visible = true;
+    layers.add(holder);
+
+    var tl = new Layer(win, holder);        // the transitioning layer
+    tl.left = 0;
+    tl.top = 0;
+    tl.setSize(WIDTH, BAND_H);
+    tl.setImageSize(WIDTH, BAND_H);
+    tl.type = type;
+    tl.visible = true;
+    layers.add(tl);
+    tl.colorRect(0, 0, WIDTH, BAND_H, SRC1_COLOR, 255);
+
+    var ts = new Layer(win, holder);        // transition source, never drawn
+    ts.setSize(WIDTH, BAND_H);
+    ts.setImageSize(WIDTH, BAND_H);
+    ts.visible = false;
+    layers.add(ts);
+    ts.colorRect(0, 0, WIDTH, BAND_H, SRC2_COLOR, 255);
+
+    // The phase ramps 0..(255+vague) over `time`; 100 frames at 1/60 s
+    // (1667 ms) is ~52% of (255+vague)*10 ms, i.e. mid-fade for both vague
+    // values, so the soft band is on screen when the probe captures.
+    var ms = (255 + vague) * 10;
+    tl.beginTransition("universal", false, ts,
+        %[time: ms, vague: vague, rule: "rule.bmp", selfupdate: true]);
+    transitions.add(tl);
+}

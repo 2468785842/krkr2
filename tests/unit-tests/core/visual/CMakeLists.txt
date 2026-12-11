@@ -46,6 +46,17 @@ if(TARGET krkr2)
             --engine $<TARGET_FILE:krkr2>
             --output-dir ${CMAKE_BINARY_DIR}/sd-transition)
     set_tests_properties(sd-transition-runtime PROPERTIES TIMEOUT 300 LABELS "integration;visual")
+    # 通用转场（UnivTransBlend/_a/_d）：只由 tTVPUniversalTransHandler 派发
+    # （转场名 "universal"，需要 rule 图像 + vague），sd-transition 的 crossfade
+    # 不覆盖它。相位只能靠 RPC 逐帧 update() 推进；驱动同时核对 frame 与
+    # window 两组像素、[gpu] 接管 与 [gpu-fallback] summary（KRKR2_GPU_STATS=1）。
+    # 不加 --require-gpu：CPU-only CI 上 hardware 侧会回退软件，像素判据仍有效；
+    # 有 GPU 的机器另外要求三条接管行齐全（judge 里按 tier=gpu 检查）。
+    add_test(NAME universal-transition-runtime
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/game-smoke/repros/universal_transition_probe.py
+            --engine $<TARGET_FILE:krkr2>
+            --output-dir ${CMAKE_BINARY_DIR}/universal-transition)
+    set_tests_properties(universal-transition-runtime PROPERTIES TIMEOUT 300 LABELS "integration;visual")
 
     # 视频叠加层：截帧钩子带 overlay（KRKR2_CAPTURE_OVERLAY=1）+ 不依赖 Timer 的
     # 夹具；断言视频矩形左右半色与两后端像素差，证明 overlay 真的被画出来。

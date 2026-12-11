@@ -163,6 +163,9 @@ def main(argv=None):
                   list(output_dir.glob("*.log"))):
         stale.unlink()
     os.environ["KRKR2_GPU_COPY"] = "1"   # the SD takeover lives behind it
+    # [gpu-fallback] summary 只在 KRKR2_GPU_STATS=1 时打印；补上后 hardware
+    # 侧的回退分类（含 trans*）每次都会落日志，便于与 sd-transition 的口径对齐。
+    os.environ["KRKR2_GPU_STATS"] = "1"
 
     methods = set(EXPECTED)
     wanted = ("software", "hardware") if args.renderer == "auto" \

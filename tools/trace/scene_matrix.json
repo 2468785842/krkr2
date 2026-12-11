@@ -74,6 +74,14 @@
       "runner": "python3 tools/game-smoke/repros/sd_transition_probe.py --engine <krkr2> --output-dir out/sd-transition --frames 100",
       "covers_by": "TRANS_CELLS 表（目的图层类型）+ RPC 逐帧 update 驱动；静态脚本无法推进转场",
       "description": "转场 SD 路径：三个同尺寸 holder，各自一个 crossfade，按目的图层类型分别派发 ConstAlphaBlend_SD/_SD_a/_SD_d；驱动脚本同时核对像素与 [gpu] 接管 日志。"
+    },
+    "universal-transition": {
+      "path": "tools/game-smoke/repros/fixtures/universal-transition",
+      "scene_file": "startup.tjs",
+      "kind": "fixture+driver",
+      "runner": "python3 tools/game-smoke/repros/universal_transition_probe.py --engine <krkr2> --output-dir out/universal-transition",
+      "covers_by": "UNIVERSAL_CELLS 表（目的图层类型 x vague）+ RPC 逐帧 update() 驱动；scene_matrix.py 目前不解析该表，覆盖声明由驱动脚本的 [gpu] 接管 断言与像素门限兜底",
+      "description": "通用转场：tTVPUniversalTransHandler（\"universal\"）派发 UnivTransBlend/_d/_a；3 种目的类型 x vague=64（switch）/1024（lerp），rule 图像运行时生成；驱动同时核对 frame 与 window 两组像素、[gpu] 接管 与 [gpu-fallback] summary。"
     }
   },
   "methods": {
@@ -429,6 +437,30 @@
       "unit": null,
       "note": "掩码拷贝（LayerBitmapIntf.cpp CopyMask）",
       "used_by": "掩码拷贝（LayerBitmapIntf.cpp CopyMask）"
+    },
+    "UnivTransBlend": {
+      "dispatch": false,
+      "family": "transition",
+      "scene": "universal-transition",
+      "unit": null,
+      "note": "ltOpaque 目的；只经 tTVPUniversalTransHandler 派发（rule + vague），需要逐帧驱动（见 universal_transition_probe.py）",
+      "used_by": "tTVPUniversalTransHandler::Blend（TransIntf.cpp），ltOpaque 目的；vague>=512 走 lerp、<512 走 switch 阈值分支"
+    },
+    "UnivTransBlend_d": {
+      "dispatch": false,
+      "family": "transition",
+      "scene": "universal-transition",
+      "unit": null,
+      "note": "ltAlpha 目的（使用 alpha）；只经 tTVPUniversalTransHandler 派发，需要逐帧驱动（见 universal_transition_probe.py）",
+      "used_by": "tTVPUniversalTransHandler::Blend（TransIntf.cpp），ltAlpha 目的；vague>=512 走 lerp、<512 走 switch 阈值分支"
+    },
+    "UnivTransBlend_a": {
+      "dispatch": false,
+      "family": "transition",
+      "scene": "universal-transition",
+      "unit": null,
+      "note": "ltAddAlpha 目的（加算 alpha）；只经 tTVPUniversalTransHandler 派发，需要逐帧驱动（见 universal_transition_probe.py）",
+      "used_by": "tTVPUniversalTransHandler::Blend（TransIntf.cpp），ltAddAlpha 目的；vague>=512 走 lerp、<512 走 switch 阈值分支"
     }
   }
 }
