@@ -128,6 +128,9 @@ git grep -n "Copy9Patch" -- cpp/ tests/ tools/      # 9-patch 的调用面
 2. 逐行匹配把注释算了进去：`RenderManager.h:266/267/270`、`SdlGpuRenderManager.cpp:312/314`、
    `SdlGpuRenderManager.h:10`、`LayerBitmapImpl.cpp:816/818/820`，共 8 行是注释。
 
+下表所有 `文件:行` 引用用一次性脚本按行内容核对过（54 条，行号均落在目标代码/注释上；
+脚本只放本地忽略的构建目录，不入库）。
+
 ### 计数：以本次扫描为准
 
 | 口径 | 数字 | 组成 |
