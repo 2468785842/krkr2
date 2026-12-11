@@ -3134,3 +3134,491 @@ TEST_CASE("nearest self-blit records the Scale fallback when GPU copy is on") {
     // 回退路径不重采样。
     CHECK(WeightedResampleDrawCount() == beforeResample);
 }
+
+// ---------------------------------------------------------------------------
+// G1：8 个单纹理算子的 GPU 接管。
+//
+// 每个算子都走真实的合成入口 OperateRect（hardware 管理器），oracle 直接调用
+// tvpgl.cpp 的软件函数指针（与 RenderManager.cpp 的软件方法类同一份实现），
+// 逐通道比对要求 0 差；再用 TakenOverOnGpu 证明像素确实由 GPU 产生（否则
+// "两边都是软件"也会假通过）。BoxBlur 的 oracle 是 TVPImageOps::BoxBlur。
+// ---------------------------------------------------------------------------
+
+namespace {
+    // 确定性图案：含 0/255 端点、完全透明与完全不透明像素，以及"通道值 >
+    // alpha"的加算形态（AdjustGamma_a 的超界分支）和 "<= alpha" 的形态。
+    std::vector<uint8_t> filterPixels(int w, int h) {
+        std::vector<uint8_t> px(static_cast<size_t>(w) * h * 4u);
+        for(int y = 0; y < h; ++y)
+            for(int x = 0; x < w; ++x) {
+                const size_t i = (static_cast<size_t>(y) * w + x) * 4u;
+                const int a = (x * 53 + y * 29) & 0xff;
+                px[i + 0] = static_cast<uint8_t>((x * 37 + y * 11) & 0xff);
+                px[i + 1] = static_cast<uint8_t>((x * 5 + y * 61 + 17) & 0xff);
+                px[i + 2] = static_cast<uint8_t>((x * 29 + y * 3 + 71) & 0xff);
+                // 前两列是端点：完全透明 / 完全不透明；其余按位置变化。
+                px[i + 3] =
+                    x == 0 ? 0 : (x == 1 ? 255 : static_cast<uint8_t>(a));
+            }
+        return px;
+    }
+
+    struct FilterRun {
+        std::vector<uint8_t> hw; // hardware 管理器的结果
+        std::vector<uint8_t> soft; // 软件管理器的结果
+    };
+
+    // 用指定管理器跑一次"0 或 1 纹理 + 整数参数"的 OperateRect，返回目标像素。
+    // gamma 非空时先 SetParameterPtr；area 非空时设置 area_* 四个参数；
+    // opa >= 0 时设置 opacity。
+    std::vector<uint8_t> runFilter(iTVPRenderManager *mgr,
+                                   const char *methodName,
+                                   const std::vector<uint8_t> &pixels, int w,
+                                   int h, const tTVPRect &rect, bool withSource,
+                                   const tTVPGLGammaAdjustData *gamma,
+                                   const int *area, int opa) {
+        std::vector<uint8_t> bytes = pixels;
+        iTVPTexture2D *tex = mgr->CreateTexture2D(
+            bytes.data(), w * 4, static_cast<unsigned>(w),
+            static_cast<unsigned>(h), TVPTextureFormat::RGBA, 0);
+        REQUIRE(tex != nullptr);
+        iTVPRenderMethod *method = mgr->GetRenderMethod(methodName, nullptr);
+        REQUIRE(method != nullptr);
+        if(gamma) {
+            const int id = method->EnumParameterID("gammaAdjustData");
+            REQUIRE(id >= 0);
+            method->SetParameterPtr(id, gamma);
+        }
+        if(area) {
+            const int idL = method->EnumParameterID("area_left");
+            const int idT = method->EnumParameterID("area_top");
+            const int idR = method->EnumParameterID("area_right");
+            const int idB = method->EnumParameterID("area_bottom");
+            REQUIRE(idL >= 0);
+            REQUIRE(idT >= 0);
+            REQUIRE(idR >= 0);
+            REQUIRE(idB >= 0);
+            method->SetParameterInt(idL, area[0]);
+            method->SetParameterInt(idT, area[1]);
+            method->SetParameterInt(idR, area[2]);
+            method->SetParameterInt(idB, area[3]);
+        }
+        if(opa >= 0) {
+            const int id = method->EnumParameterID("opacity");
+            REQUIRE(id >= 0);
+            method->SetParameterOpa(id, opa);
+        }
+        if(withSource) {
+            std::pair<iTVPTexture2D *, tTVPRect> textures[1] = { { tex,
+                                                                   rect } };
+            mgr->OperateRect(method, tex, tex, rect,
+                             tRenderTexRectArray(textures));
+        } else {
+            mgr->OperateRect(method, tex, tex, rect, tRenderTexRectArray());
+        }
+        std::vector<uint8_t> out(static_cast<size_t>(w) * h * 4u);
+        for(int y = 0; y < h; ++y) {
+            const auto *row =
+                static_cast<const uint8_t *>(tex->GetScanLineForRead(y));
+            std::memcpy(out.data() + static_cast<size_t>(y) * w * 4u, row,
+                        static_cast<size_t>(w) * 4u);
+        }
+        tex->Release();
+        return out;
+    }
+
+    // 两个管理器各跑一次，并做三条断言：与软件管理器 0 差、与 oracle 0 差、
+    // 与输入不同（算子确实改了像素，防恒等实现假通过）。
+    void checkFilter(ManagerFixture &f, const char *name,
+                     const std::vector<uint8_t> &pixels, int w, int h,
+                     const tTVPRect &rect, bool withSource,
+                     const std::vector<uint8_t> &oracle,
+                     const tTVPGLGammaAdjustData *gamma = nullptr,
+                     const int *area = nullptr, int opa = -1) {
+        const std::vector<uint8_t> soft = runFilter(
+            f.Software, name, pixels, w, h, rect, withSource, gamma, area, opa);
+        const std::vector<uint8_t> hw = runFilter(
+            f.Hardware, name, pixels, w, h, rect, withSource, gamma, area, opa);
+        REQUIRE(hw.size() == soft.size());
+        REQUIRE(hw.size() == oracle.size());
+        int deltaSoft = 0, deltaOracle = 0, deltaInput = 0;
+        for(size_t i = 0; i < hw.size(); ++i) {
+            deltaSoft =
+                std::max(deltaSoft, std::abs(int(hw[i]) - int(soft[i])));
+            deltaOracle =
+                std::max(deltaOracle, std::abs(int(hw[i]) - int(oracle[i])));
+            deltaInput =
+                std::max(deltaInput, std::abs(int(hw[i]) - int(pixels[i])));
+            if(deltaOracle &&
+               deltaOracle == std::abs(int(hw[i]) - int(oracle[i])))
+                INFO("first oracle delta at i=" << i << " hw=" << int(hw[i])
+                                                << " oracle="
+                                                << int(oracle[i]));
+        }
+        INFO("delta vs software=" << deltaSoft);
+        INFO("delta vs tvpgl oracle=" << deltaOracle);
+        CHECK(deltaSoft == 0);
+        CHECK(deltaOracle == 0);
+        // 矩形外（若有）保持不变；矩形内至少一个字节被改写。
+        CHECK(deltaInput > 0);
+        CHECK(krkr::sdl::gpu::TakenOverOnGpu(name));
+    }
+
+    // 逐像素套一个 tvpgl 的"就地转换"函数，得到 oracle。
+    std::vector<uint8_t> oracleConvert(const std::vector<uint8_t> &pixels,
+                                       int w, int h,
+                                       void (*func)(tjs_uint32 *, tjs_int)) {
+        std::vector<uint8_t> out = pixels;
+        for(int y = 0; y < h; ++y)
+            func(reinterpret_cast<tjs_uint32 *>(
+                     out.data() + static_cast<size_t>(y) * w * 4u),
+                 w);
+        return out;
+    }
+
+    tTVPGLGammaAdjustData gammaData(float rg, int rf, int rc, float gg, int gf,
+                                    int gc, float bg, int bf, int bc) {
+        tTVPGLGammaAdjustData d{};
+        d.RGamma = rg;
+        d.RFloor = rf;
+        d.RCeil = rc;
+        d.GGamma = gg;
+        d.GFloor = gf;
+        d.GCeil = gc;
+        d.BGamma = bg;
+        d.BFloor = bf;
+        d.BCeil = bc;
+        return d;
+    }
+
+    // 软件方法类的 oracle：TVPInitGammaAdjustTempData + TVPAdjustGamma/_a，
+    // 与 tTVPRenderMethod_AdjustGamma::DoRender 完全同一组调用。
+    std::vector<uint8_t> oracleGamma(const std::vector<uint8_t> &pixels, int w,
+                                     int h, const tTVPGLGammaAdjustData &data,
+                                     bool additive) {
+        std::vector<uint8_t> out = pixels;
+        tTVPGLGammaAdjustTempData temp;
+        TVPInitGammaAdjustTempData(&temp, &data);
+        for(int y = 0; y < h; ++y) {
+            auto *line = reinterpret_cast<tjs_uint32 *>(
+                out.data() + static_cast<size_t>(y) * w * 4u);
+            if(additive)
+                TVPAdjustGamma_a(line, w, &temp);
+            else
+                TVPAdjustGamma(line, w, &temp);
+        }
+        return out;
+    }
+
+    // 软件方法类的 oracle：tTVPRenderMethod_DoBoxBlur::DoRender →
+    // TVPImageOps::BoxBlur(src 矩形 → dst 矩形, kw = area 宽 + 1, kh = 高 +
+    // 1)。
+    std::vector<uint8_t> oracleBoxBlur(const std::vector<uint8_t> &pixels,
+                                       int w, int h, const tTVPRect &rect,
+                                       const int *area) {
+        std::vector<uint8_t> out = pixels;
+        const int kw = area[2] - area[0] + 1;
+        const int kh = area[3] - area[1] + 1;
+        TVPImageOps::BoxBlur(
+            { pixels.data() +
+                  (static_cast<size_t>(rect.top) * w + rect.left) * 4u,
+              rect.get_width(), rect.get_height(), w * 4,
+              TVPImageOps::PixelFormat::RGBA8 },
+            { out.data() + (static_cast<size_t>(rect.top) * w + rect.left) * 4u,
+              rect.get_width(), rect.get_height(), w * 4,
+              TVPImageOps::PixelFormat::RGBA8 },
+            kw, kh);
+        return out;
+    }
+} // namespace
+
+TEST_CASE("DoGrayScale is taken over on the GPU and matches tvpgl") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    constexpr int w = 19, h = 7;
+    const std::vector<uint8_t> pixels = filterPixels(w, h);
+    const tTVPRect rect(0, 0, w, h);
+    checkFilter(f, "DoGrayScale", pixels, w, h, rect, true,
+                oracleConvert(pixels, w, h, TVPDoGrayScale));
+    // 局部矩形：矩形外保持原样。
+    const tTVPRect part(3, 2, 11, 6);
+    std::vector<uint8_t> oracle = pixels;
+    for(int y = part.top; y < part.bottom; ++y)
+        TVPDoGrayScale(
+            reinterpret_cast<tjs_uint32 *>(
+                oracle.data() + (static_cast<size_t>(y) * w + part.left) * 4u),
+            part.get_width());
+    checkFilter(f, "DoGrayScale", pixels, w, h, part, true, oracle);
+    // 同一局部矩形再做一次只改 alpha 的 RemoveConstOpacity：RGB 逐字节不变。
+    {
+        std::vector<uint8_t> alphaOnly = pixels;
+        for(int y = part.top; y < part.bottom; ++y)
+            TVPRemoveConstOpacity(
+                reinterpret_cast<tjs_uint32 *>(
+                    alphaOnly.data() +
+                    (static_cast<size_t>(y) * w + part.left) * 4u),
+                part.get_width(), 100);
+        checkFilter(f, "RemoveConstOpacity", pixels, w, h, part, false,
+                    alphaOnly, nullptr, nullptr, 100);
+    }
+}
+
+TEST_CASE(
+    "AlphaToAdditiveAlpha and AdditiveAlphaToAlpha match tvpgl on the GPU") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    constexpr int w = 13, h = 9;
+    const std::vector<uint8_t> pixels = filterPixels(w, h);
+    const tTVPRect rect(0, 0, w, h);
+    // 互逆：先转加算再转回来，应回到原图（TVPDivTable 与 TVPMulColor 对偶）。
+    checkFilter(f, "AlphaToAdditiveAlpha", pixels, w, h, rect, true,
+                oracleConvert(pixels, w, h, TVPConvertAlphaToAdditiveAlpha));
+    const std::vector<uint8_t> additive =
+        oracleConvert(pixels, w, h, TVPConvertAlphaToAdditiveAlpha);
+    checkFilter(f, "AdditiveAlphaToAlpha", additive, w, h, rect, true,
+                oracleConvert(additive, w, h, TVPConvertAdditiveAlphaToAlpha));
+    // "两种运算结果必须不同"：加算形态与普通 alpha 形态对同一像素不同。
+    CHECK(additive != pixels);
+    // 两个方向的转换互不相同（alpha 空间与加算空间），且都与输入不同。
+    CHECK(oracleConvert(additive, w, h, TVPConvertAdditiveAlphaToAlpha) !=
+          additive);
+}
+
+TEST_CASE("AdjustGamma uploads the software gamma table and matches tvpgl") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    constexpr int w = 11, h = 5;
+    const std::vector<uint8_t> pixels = filterPixels(w, h);
+    const tTVPRect rect(0, 0, w, h);
+    // 三组不同曲线：提亮、压暗、带 floor/ceil 的截断（表值被钳到 0..255）。
+    const tTVPGLGammaAdjustData cases[] = {
+        gammaData(0.5f, 0, 255, 0.5f, 0, 255, 0.5f, 0, 255),
+        gammaData(2.2f, 0, 255, 2.2f, 0, 255, 2.2f, 0, 255),
+        gammaData(1.0f, 40, 200, 0.3f, 10, 90, 3.0f, 0, 255),
+    };
+    std::vector<std::vector<uint8_t>> outputs;
+    for(const auto &data : cases) {
+        checkFilter(f, "AdjustGamma", pixels, w, h, rect, true,
+                    oracleGamma(pixels, w, h, data, false), &data);
+        outputs.push_back(runFilter(f.Hardware, "AdjustGamma", pixels, w, h,
+                                    rect, true, &data, nullptr, -1));
+    }
+    // 不同曲线必须给出不同结果（防"表上传错/恒等"假通过）。
+    CHECK(outputs[0] != outputs[1]);
+    CHECK(outputs[0] != outputs[2]);
+    CHECK(outputs[0] != pixels);
+}
+
+TEST_CASE("AdjustGamma_a matches the additive-alpha tvpgl variant") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    constexpr int w = 11, h = 5;
+    const std::vector<uint8_t> pixels = filterPixels(w, h);
+    const tTVPRect rect(0, 0, w, h);
+    const tTVPGLGammaAdjustData data =
+        gammaData(0.6f, 0, 255, 1.7f, 0, 255, 0.6f, 0, 255);
+    checkFilter(f, "AdjustGamma_a", pixels, w, h, rect, true,
+                oracleGamma(pixels, w, h, data, true), &data);
+    // 加算变体与普通变体不是同一个算子（alpha < 255 的像素走不同公式）。
+    CHECK(oracleGamma(pixels, w, h, data, true) !=
+          oracleGamma(pixels, w, h, data, false));
+}
+
+TEST_CASE("RemoveConstOpacity only rewrites the alpha channel on the GPU") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    constexpr int w = 9, h = 4;
+    const std::vector<uint8_t> pixels = filterPixels(w, h);
+    const tTVPRect rect(0, 0, w, h);
+    // 0 纹理填充：opacity 是"削减强度"，软件 TVPRemoveConstOpacity 的
+    // strength = 255 - opacity。逐档比对并要求各档结果互不相同。
+    std::vector<std::vector<uint8_t>> outputs;
+    for(const int opa : { 1, 64, 128, 200, 254 }) {
+        std::vector<uint8_t> oracle = pixels;
+        for(int y = 0; y < h; ++y)
+            TVPRemoveConstOpacity(
+                reinterpret_cast<tjs_uint32 *>(oracle.data() +
+                                               static_cast<size_t>(y) * w * 4u),
+                w, opa);
+        checkFilter(f, "RemoveConstOpacity", pixels, w, h, rect, false, oracle,
+                    nullptr, nullptr, opa);
+        outputs.push_back(runFilter(f.Hardware, "RemoveConstOpacity", pixels, w,
+                                    h, rect, false, nullptr, nullptr, opa));
+        // RGB 必须逐字节不变，只有 alpha 变。
+        const auto &out = outputs.back();
+        for(size_t i = 0; i < out.size(); i += 4) {
+            CHECK(out[i] == pixels[i]);
+            CHECK(out[i + 1] == pixels[i + 1]);
+            CHECK(out[i + 2] == pixels[i + 2]);
+        }
+    }
+    CHECK(outputs[0] != outputs[1]);
+    CHECK(outputs[1] != outputs[2]);
+    CHECK(outputs[0] != pixels);
+}
+
+TEST_CASE("BoxBlur blurs with the kernel from the area parameters") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 确定性图案 + 部分矩形：边界落在图案中间，reflect 取样与软件一致。
+    constexpr int w = 17, h = 13;
+    const std::vector<uint8_t> pixels = filterPixels(w, h);
+    // area 的 right/bottom 含边界像素：kw = right-left+1。
+    struct Case {
+        const char *name;
+        tTVPRect rect;
+        int area[4];
+    };
+    const Case cases[] = {
+        { "3x3 full", tTVPRect(0, 0, w, h), { -1, -1, 1, 1 } },
+        { "5x3 partial", tTVPRect(2, 3, 15, 11), { -2, -1, 2, 1 } },
+        { "7x7 even-ish", tTVPRect(0, 0, w, h), { -3, -3, 3, 3 } },
+        { "4x4 (area 16, clamped prefix)",
+          tTVPRect(1, 1, 16, 12),
+          { -2, -2, 1, 1 } },
+    };
+    std::vector<std::vector<uint8_t>> outputs;
+    for(const auto &c : cases) {
+        INFO("case=" << c.name);
+        checkFilter(f, "BoxBlur", pixels, w, h, c.rect, true,
+                    oracleBoxBlur(pixels, w, h, c.rect, c.area), nullptr,
+                    c.area);
+        outputs.push_back(runFilter(f.Hardware, "BoxBlur", pixels, w, h, c.rect,
+                                    true, nullptr, c.area, -1));
+    }
+    // 核越大越模糊：结果互不相同，且都不是原图。
+    CHECK(outputs[0] != outputs[1]);
+    CHECK(outputs[0] != outputs[2]);
+    CHECK(outputs[0] != pixels);
+    // 面积 1：等价于拷贝（src==dst 时无变化）。
+    const int identity[4] = { 0, 0, 0, 0 };
+    const std::vector<uint8_t> noop =
+        runFilter(f.Hardware, "BoxBlur", pixels, w, h, tTVPRect(0, 0, w, h),
+                  true, nullptr, identity, -1);
+    CHECK(noop == pixels);
+}
+
+TEST_CASE("BoxBlurAlpha shares the blur path and matches ImageOps") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 软件对 BoxBlur / BoxBlurAlpha 用同一个 TVPImageOps::BoxBlur；GPU 也
+    // 同一条两趟路径，结果必须与软件逐字节一致。
+    constexpr int w = 12, h = 10;
+    const std::vector<uint8_t> pixels = filterPixels(w, h);
+    const tTVPRect rect(0, 0, w, h);
+    // area > 256：走软件的 double 取整分支（四舍六入五取偶，平局表）。
+    const int area[4] = { -16, -16, 16, 16 };
+    checkFilter(f, "BoxBlurAlpha", pixels, w, h, rect, true,
+                oracleBoxBlur(pixels, w, h, rect, area), nullptr, area);
+    CHECK(krkr::sdl::gpu::TakenOverOnGpu("BoxBlurAlpha"));
+}
+
+TEST_CASE("BoxBlur with a large kernel uses the software tie-breaking") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 面积刚好 257、300：分别覆盖 area<=256 的定点除法与 area>256 的
+    // 取偶除法两条分支；用一张对比强烈的图案让平局点确实出现。
+    constexpr int w = 40, h = 6;
+    std::vector<uint8_t> pixels(static_cast<size_t>(w) * h * 4u);
+    for(int y = 0; y < h; ++y)
+        for(int x = 0; x < w; ++x) {
+            const size_t i = (static_cast<size_t>(y) * w + x) * 4u;
+            const bool on = ((x / 2) + y) % 2 == 0;
+            pixels[i] = pixels[i + 1] = pixels[i + 2] = on ? 255 : 0;
+            pixels[i + 3] = 255;
+        }
+    const tTVPRect rect(0, 0, w, h);
+    // kw=3,kh=86 → 258；kw=3,kh=100 → 300。kh 超过高度时 reflect 周期足够。
+    for(const int kh : { 86, 100 }) {
+        INFO("kh=" << kh);
+        const int half = kh / 2;
+        const int area[4] = { -1, -half, 1, half };
+        checkFilter(f, "BoxBlur", pixels, w, h, rect, true,
+                    oracleBoxBlur(pixels, w, h, rect, area), nullptr, area);
+    }
+}
+
+TEST_CASE("the single-texture operators reject scaled or flipped geometry "
+          "and count the fallback") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 源矩形与目标矩形尺寸不同：软件会先 Resize 再运算，GPU 这里不接管，
+    // 必须记一次 Scale 回退并让软件给出与软件管理器一致的像素。
+    constexpr int w = 8, h = 6;
+    const std::vector<uint8_t> pixels = filterPixels(w, h);
+    std::vector<uint8_t> bytes = pixels;
+    iTVPTexture2D *tex = f.Hardware->CreateTexture2D(
+        bytes.data(), w * 4, static_cast<unsigned>(w), static_cast<unsigned>(h),
+        TVPTextureFormat::RGBA, 0);
+    REQUIRE(tex != nullptr);
+    iTVPRenderMethod *method =
+        f.Hardware->GetRenderMethod("DoGrayScale", nullptr);
+    REQUIRE(method != nullptr);
+    const long long before = FallbackCount("scale");
+    std::pair<iTVPTexture2D *, tTVPRect> textures[1] = {
+        { tex, tTVPRect(0, 0, w, h) }
+    };
+    f.Hardware->OperateRect(method, tex, tex, tTVPRect(0, 0, w / 2, h / 2),
+                            tRenderTexRectArray(textures));
+    CHECK(FallbackCount("scale") == before + 1);
+    tex->Release();
+
+    // 翻转（倒置源矩形）：记 Flip 回退，像素仍与软件一致。
+    std::vector<uint8_t> bytesHw = pixels, bytesSoft = pixels;
+    iTVPTexture2D *hw = f.Hardware->CreateTexture2D(
+        bytesHw.data(), w * 4, static_cast<unsigned>(w),
+        static_cast<unsigned>(h), TVPTextureFormat::RGBA, 0);
+    iTVPTexture2D *sw = f.Software->CreateTexture2D(
+        bytesSoft.data(), w * 4, static_cast<unsigned>(w),
+        static_cast<unsigned>(h), TVPTextureFormat::RGBA, 0);
+    REQUIRE(hw != nullptr);
+    REQUIRE(sw != nullptr);
+    std::pair<iTVPTexture2D *, tTVPRect> flipped[1] = {
+        { hw, tTVPRect(w, 0, 0, h) }
+    };
+    const long long beforeFlip = FallbackCount("flip");
+    f.Hardware->OperateRect(method, hw, hw, tTVPRect(0, 0, w, h),
+                            tRenderTexRectArray(flipped));
+    CHECK(FallbackCount("flip") == beforeFlip + 1);
+    std::pair<iTVPTexture2D *, tTVPRect> flippedSoft[1] = {
+        { sw, tTVPRect(w, 0, 0, h) }
+    };
+    f.Software->OperateRect(method, sw, sw, tTVPRect(0, 0, w, h),
+                            tRenderTexRectArray(flippedSoft));
+    for(int y = 0; y < h; ++y) {
+        const auto *a = static_cast<const uint8_t *>(hw->GetScanLineForRead(y));
+        const auto *b = static_cast<const uint8_t *>(sw->GetScanLineForRead(y));
+        REQUIRE(a != nullptr);
+        REQUIRE(b != nullptr);
+        CHECK(std::memcmp(a, b, static_cast<size_t>(w) * 4u) == 0);
+    }
+    hw->Release();
+    sw->Release();
+}

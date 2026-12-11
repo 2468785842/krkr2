@@ -7,6 +7,8 @@
 #include "EnvSwitch.h"
 #include "Krkr2Profile.h"
 #include "SdlGpu.h"
+// tTVPGLGammaAdjustTempData：AdjustGamma* 的定点表按软件生成的原样上传。
+#include "tvpgl.h"
 
 #include <SDL3/SDL.h>
 
@@ -452,6 +454,12 @@ namespace krkr::sdl::gpu {
                 }
                 if(TryGpuAlphaD(method, tar, rctar, textures))
                     return;
+                // 单纹理整数算子（RemoveConstOpacity / AdjustGamma* /
+                // AlphaToAdditiveAlpha / AdditiveAlphaToAlpha / DoGrayScale /
+                // BoxBlur*）：与 AlphaBlend_d 一样是一致性能力，不受
+                // KRKR2_GPU_COPY 开关限制。
+                if(TryGpuFilter(method, tar, rctar, textures))
+                    return;
                 // 文字合成（ApplyColorMap 族 / RemoveOpacity）：源是 8bit
                 // 覆盖率纹理，不受 KRKR2_GPU_COPY 开关限制（和 AlphaBlend_d
                 // 一样 是一致性修正，不是可选加速）。
@@ -594,9 +602,9 @@ namespace krkr::sdl::gpu {
             }
 
             // GPU 侧"打算接管"的方法名集合：只有这些名字的几何/参数拒绝才计入
-            // 回退统计。完全没实现的算子（RemoveConstOpacity、UnivTransBlend、
-            // FillARGB 之外的填充等）不算回退——那是"未支持"，由 scene_matrix
-            // 如实标注，混进回退统计只会掩盖真正的阻断点。
+            // 回退统计。完全没实现的算子（UnivTransBlend、FillARGB 之外的
+            // 填充等）不算回退——那是"未支持"，由 scene_matrix 如实标注，
+            // 混进回退统计只会掩盖真正的阻断点。
             static bool IsSupportedName(const std::string &name) {
                 if(name == "AlphaBlend_d" || name == "FillARGB" ||
                    name == "FillColor" || name == "ConstAlphaBlend" ||
@@ -608,7 +616,11 @@ namespace krkr::sdl::gpu {
                    name == "DarkenBlend" || name == "LightenBlend" ||
                    name == "ScreenBlend" || name == "ApplyColorMap" ||
                    name == "ApplyColorMap_d" || name == "ApplyColorMap_a" ||
-                   name == "RemoveOpacity")
+                   name == "RemoveOpacity" || name == "RemoveConstOpacity" ||
+                   name == "AdjustGamma" || name == "AdjustGamma_a" ||
+                   name == "AlphaToAdditiveAlpha" ||
+                   name == "AdditiveAlphaToAlpha" || name == "DoGrayScale" ||
+                   name == "BoxBlur" || name == "BoxBlurAlpha")
                     return true;
                 krkr::sdl::gpu::DstBlendOp op;
                 return LookupDstBlend(name, op);
@@ -1199,6 +1211,211 @@ namespace krkr::sdl::gpu {
                                      "[gpu] 接管 %s（8bit 覆盖率查表合成）\n",
                                      name.c_str());
                 }
+                return true;
+            }
+
+            // 单纹理"读目标 + 整数运算"算子（gpu_filter.frag）：
+            //   RemoveConstOpacity        0 纹理填充，只改目标 alpha（strength
+            //   = 255-opa） DoGrayScale / AlphaToAdditiveAlpha /
+            //   AdditiveAlphaToAlpha / AdjustGamma / AdjustGamma_a   软件是"先
+            //   memcpy 源到目标，再对
+            //                             目标逐行做整数运算"（tTVPRenderMethod_
+            //                             DirectCopy / ApplySelf /
+            //                             AdjustGamma）， 这里同样先 CopyRect
+            //                             再 Filter。
+            //   BoxBlur / BoxBlurAlpha     可分离两趟（Device::BoxBlur）。软件
+            //                             两者实现相同，只是名字不同。
+            // 几何契约：源/目标矩形同尺寸、不翻转（软件 DirectCopy 对翻转有
+            // 专门路径，但 ApplySelf 断言 rctar 尺寸 == rcsrc 尺寸；翻转交给
+            // 软件并记 Flip）。缩放记 Scale。
+            bool TryGpuFilter(iTVPRenderMethod *method, iTVPTexture2D *tar,
+                              const tTVPRect &rctar,
+                              const tRenderTexRectArray &textures) {
+                if(!method)
+                    return false;
+                const std::string &name = method->GetName();
+                krkr::sdl::gpu::FilterOp op;
+                bool fillOnly = false;
+                bool copyFirst = false;
+                bool blur = false;
+                if(name == "RemoveConstOpacity") {
+                    op = krkr::sdl::gpu::FilterOp::RemoveConstOpacity;
+                    fillOnly = true;
+                } else if(name == "DoGrayScale") {
+                    op = krkr::sdl::gpu::FilterOp::DoGrayScale;
+                    copyFirst = true;
+                } else if(name == "AdjustGamma") {
+                    op = krkr::sdl::gpu::FilterOp::AdjustGamma;
+                    copyFirst = true;
+                } else if(name == "AdjustGamma_a") {
+                    op = krkr::sdl::gpu::FilterOp::AdjustGammaA;
+                    copyFirst = true;
+                } else if(name == "AlphaToAdditiveAlpha") {
+                    op = krkr::sdl::gpu::FilterOp::AlphaToAdditiveAlpha;
+                    copyFirst = true;
+                } else if(name == "AdditiveAlphaToAlpha") {
+                    op = krkr::sdl::gpu::FilterOp::AdditiveAlphaToAlpha;
+                    copyFirst = true;
+                } else if(name == "BoxBlur" || name == "BoxBlurAlpha") {
+                    op = krkr::sdl::gpu::FilterOp::DoGrayScale; // 占位，不用
+                    blur = true;
+                } else
+                    return false;
+
+                auto *dst = AsHybrid(tar);
+                if(!dst || dst->GetFormat() != TVPTextureFormat::RGBA) {
+                    NoteFallback(FallbackKind::NotHybrid, name);
+                    return false;
+                }
+                // 软件对 ApplySelf / AdjustGamma / DoBoxBlur 都断言目标矩形与源
+                // 矩形同尺寸；0 纹理的 RemoveConstOpacity 没有源矩形。
+                if(!fillOnly && textures.size() != 1) {
+                    NoteFallback(FallbackKind::Geometry, name);
+                    return false;
+                }
+                const int dw = rctar.right - rctar.left;
+                const int dh = rctar.bottom - rctar.top;
+                if(dw <= 0 || dh <= 0)
+                    return false;
+                krkr::sdl::gpu::HybridTexture *src = nullptr;
+                tTVPRect rcsrc;
+                if(!fillOnly) {
+                    src = AsHybrid(textures[0].first);
+                    rcsrc = textures[0].second;
+                    if(!src || src->GetFormat() != TVPTextureFormat::RGBA) {
+                        NoteFallback(FallbackKind::NotHybrid, name);
+                        return false;
+                    }
+                    if(rcsrc.right < rcsrc.left || rcsrc.bottom < rcsrc.top) {
+                        NoteFallback(FallbackKind::Flip, name);
+                        return false;
+                    }
+                    const int sw = rcsrc.right - rcsrc.left;
+                    const int sh = rcsrc.bottom - rcsrc.top;
+                    if(sw != dw || sh != dh) {
+                        NoteFallback(FallbackKind::Scale, name);
+                        return false;
+                    }
+                    // 源矩形必须落在源纹理内（软件 GetPixelData 越界是 UB）。
+                    if(rcsrc.left < 0 || rcsrc.top < 0 ||
+                       rcsrc.right > static_cast<int>(src->GetWidth()) ||
+                       rcsrc.bottom > static_cast<int>(src->GetHeight())) {
+                        NoteFallback(FallbackKind::Geometry, name);
+                        return false;
+                    }
+                }
+                // 参数：AdjustGamma* 取 gammaAdjustData
+                // 原表；RemoveConstOpacity 取 opacity；BoxBlur* 取 area_*
+                // 四个值算核尺寸。
+                const uint8_t *gammaTables = nullptr;
+                int strength = 0;
+                int kw = 0, kh = 0;
+                if(op == krkr::sdl::gpu::FilterOp::AdjustGamma ||
+                   op == krkr::sdl::gpu::FilterOp::AdjustGammaA) {
+                    const int id = method->EnumParameterID("gammaAdjustData");
+                    const void *data = nullptr;
+                    if(id < 0 || !method->QueryParameterPtr(id, data) ||
+                       !data) {
+                        NoteFallback(FallbackKind::NoColor, name);
+                        return false;
+                    }
+                    // 软件在 SetParameterPtr 时已按 TVPInitGammaAdjustTempData
+                    // 生成定点表；原样交给 GPU 上传，不在这里重算。
+                    gammaTables =
+                        static_cast<const tTVPGLGammaAdjustTempData *>(data)->B;
+                } else if(op == krkr::sdl::gpu::FilterOp::RemoveConstOpacity) {
+                    int opa = 255;
+                    if(!MethodOpacity(method, opa)) {
+                        ReportOpacityFallback(name);
+                        return false;
+                    }
+                    strength = 255 - opa;
+                } else if(blur) {
+                    int l = 0, t = 0, r = 0, b = 0;
+                    const int idL = method->EnumParameterID("area_left");
+                    const int idT = method->EnumParameterID("area_top");
+                    const int idR = method->EnumParameterID("area_right");
+                    const int idB = method->EnumParameterID("area_bottom");
+                    if(idL < 0 || idT < 0 || idR < 0 || idB < 0 ||
+                       !method->QueryParameterInt(idL, l) ||
+                       !method->QueryParameterInt(idT, t) ||
+                       !method->QueryParameterInt(idR, r) ||
+                       !method->QueryParameterInt(idB, b)) {
+                        NoteFallback(FallbackKind::Geometry, name);
+                        return false;
+                    }
+                    // 软件 DoRender：核尺寸 = area.get_width() + 1、
+                    // area.get_height() + 1（area.right/bottom 含边界像素）。
+                    kw = r - l + 1;
+                    kh = b - t + 1;
+                    // 面积 1 等于"不模糊"；软件 ImageOps::BoxBlur 对 kw<=0 抛
+                    // invalid_argument，引擎调用点保证 area 含中心像素。
+                    if(kw < 1 || kh < 1) {
+                        NoteFallback(FallbackKind::Geometry, name);
+                        return false;
+                    }
+                }
+                if(!dst->EnsureGpu() || (!fillOnly && !src->EnsureGpu()))
+                    return false;
+                if(blur && kw * kh == 1) {
+                    // 面积 1：软件 boxBlur 的 area==1 分支逐字节原样输出，
+                    // 即"把源矩形拷到目标矩形"（src==dst 时等价于无操作）。
+                    if(src != dst) {
+                        KRKR2_ZONE("render.gpu.copyrect");
+                        if(!gpu->CopyRect(*dst->Gpu(), *src->Gpu(), rcsrc.left,
+                                          rcsrc.top, dw, dh, rctar.left,
+                                          rctar.top, dw, dh, true, false,
+                                          false))
+                            return false;
+                        dst->MarkGpuModified();
+                    }
+                    NoteTakeover(name);
+                    static std::set<std::string> announcedBlurNoop;
+                    if(announcedBlurNoop.insert(name).second)
+                        std::fprintf(stderr,
+                                     "[gpu] 接管 %s（面积 1，无像素变化）\n",
+                                     name.c_str());
+                    return true;
+                }
+                if(blur) {
+                    {
+                        KRKR2_ZONE("render.gpu.filter");
+                        if(!gpu->BoxBlur(*dst->Gpu(), *src->Gpu(), rcsrc.left,
+                                         rcsrc.top, dw, dh, rctar.left,
+                                         rctar.top, kw, kh))
+                            return false;
+                    }
+                } else {
+                    if(copyFirst) {
+                        // DirectCopy::DoRender 是裸
+                        // memcpy。源与目标是同一张纹理
+                        // 且矩形重合时它等价于无操作，直接跳过：同一张纹理既当
+                        // 采样器又当渲染目标在 Vulkan 上是未定义行为（会读回
+                        // 垃圾），与 TryGpuCopy 的自拷贝短路同一理由。
+                        const bool selfCopy = src == dst &&
+                            rcsrc.left == rctar.left && rcsrc.top == rctar.top;
+                        if(!selfCopy) {
+                            KRKR2_ZONE("render.gpu.copyrect");
+                            if(!gpu->CopyRect(*dst->Gpu(), *src->Gpu(),
+                                              rcsrc.left, rcsrc.top, dw, dh,
+                                              rctar.left, rctar.top, dw, dh,
+                                              true, false, false))
+                                return false;
+                        }
+                    }
+                    {
+                        KRKR2_ZONE("render.gpu.filter");
+                        if(!gpu->Filter(*dst->Gpu(), op, rctar.left, rctar.top,
+                                        dw, dh, gammaTables, strength))
+                            return false;
+                    }
+                }
+                dst->MarkGpuModified();
+                NoteTakeover(name);
+                static std::set<std::string> announcedFilter;
+                if(announcedFilter.insert(name).second)
+                    std::fprintf(stderr, "[gpu] 接管 %s（单纹理整数算子）\n",
+                                 name.c_str());
                 return true;
             }
 

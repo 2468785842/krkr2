@@ -24,6 +24,8 @@ extern "C" {
 // 由 cpp/core/visual/tvpgl.cpp 的 TVPCreateTable() 生成，和软件路径共用同一份。
 extern unsigned char TVPOpacityOnOpacityTable[256 * 256];
 extern unsigned char TVPNegativeMulTable[256 * 256];
+extern unsigned char TVPDivTable[256 * 256];
+extern tjs_uint16 TVPRecipTable256_16[256];
 }
 
 namespace krkr::sdl::gpu {
@@ -78,6 +80,10 @@ namespace krkr::sdl::gpu {
         ShaderBlob ResizeFragmentBlob() {
             return Blend(kGpuResizeFragMsl, kGpuResizeFragSpirv,
                          kGpuResizeFragSpirvSize);
+        }
+        ShaderBlob FilterFragmentBlob() {
+            return Blend(kGpuFilterFragMsl, kGpuFilterFragSpirv,
+                         kGpuFilterFragSpirvSize);
         }
 
         SDL_GPUShaderFormat DeviceShaderFormats() {
@@ -185,11 +191,21 @@ namespace krkr::sdl::gpu {
         resampleScratch.reset();
         resampleScratchWidth = 0;
         resampleScratchHeight = 0;
+        divTable.reset();
+        recipTable.reset();
+        blurScratchWidth = 0;
+        blurScratchHeight = 0;
+        evenTable.reset();
+        evenTableArea = 0;
         if(device) {
             auto *dev = static_cast<SDL_GPUDevice *>(device);
             // 缓存的呈现资源可能还被在途命令缓冲引用：必须等 GPU 空闲再释放，
             // 否则 Metal/Vulkan 会读到已销毁的 pipeline/sampler。
             SDL_WaitForGPUIdle(dev);
+            if(blurScratch)
+                SDL_ReleaseGPUTexture(
+                    dev, static_cast<SDL_GPUTexture *>(blurScratch));
+            blurScratch = nullptr;
             if(resampleWeights)
                 SDL_ReleaseGPUTexture(
                     dev, static_cast<SDL_GPUTexture *>(resampleWeights));
@@ -2407,6 +2423,499 @@ namespace krkr::sdl::gpu {
                 std::string("colormap submit failed: ") + SDL_GetError();
         SDL_ReleaseGPUSampler(dev, sampler);
         SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+        if(submitted)
+            dst.MarkGpuModified();
+        return submitted;
+    }
+} // namespace krkr::sdl::gpu
+
+namespace krkr::sdl::gpu {
+    namespace {
+        // 把一张 R8 表按 (width,height) 原样上传成常驻纹理。
+        bool UploadR8Table(Device &device, std::unique_ptr<Texture> &slot,
+                           const uint8_t *bytes, int width, int height,
+                           const char *what, std::string &lastError) {
+            if(slot)
+                return true;
+            slot =
+                std::make_unique<Texture>(device, width, height, bytes, width,
+                                          false, TVPTextureFormat::Gray);
+            if(!slot->Upload()) {
+                slot.reset();
+                lastError = std::string(what) + " table upload failed";
+                return false;
+            }
+            return true;
+        }
+
+        // 软件 ImageOps_native.cpp 的 rounded()：四舍六入五取偶，输入是
+        // 软件 double 运算的结果。这里只用于 CPU 侧预先算平局取向。
+        int RoundedLikeSoftware(double v) {
+            const double lo = std::floor(v), fraction = v - lo;
+            const int base = static_cast<int>(lo);
+            return base + (fraction > .5 || (fraction == .5 && (base & 1)));
+        }
+
+        // 软件 boxBlur 的除法参数：area 在 (1, 256] 时
+        //   quotient = (1<<23)/area（double），divScale = floor(quotient)，
+        //   divDelta = area/2；quotient - divScale < .5 则 ++divDelta，否则
+        //   ++divScale。
+        void BlurDivParams(int area, int &divScale, int &divDelta) {
+            const double quotient = (1 << 23) / static_cast<double>(area);
+            divScale = static_cast<int>(std::floor(quotient));
+            divDelta = area / 2;
+            if(quotient - divScale < .5)
+                ++divDelta;
+            else
+                ++divScale;
+        }
+
+        // area > 256 时软件用 double 算 rounded(sum * (1.0/area))。平局
+        // （sum = (2k+1)*area/2，k = 0..255）只可能出现在 area 为偶数时；
+        // 按同一份 double 运算算出每个 k 的取向：字节 k = 1 表示取 k+1。
+        // 结果原样上传成 256x1 R8 表（uAux），着色器只查表。
+        void BlurEvenBytes(int area, uint8_t bytes[256]) {
+            for(int k = 0; k < 256; ++k)
+                bytes[k] = 0;
+            if(area % 2 != 0)
+                return;
+            const double scale = 1.0 / static_cast<double>(area);
+            for(int k = 0; k < 256; ++k) {
+                const int sum = (2 * k + 1) * area / 2;
+                const int rounded =
+                    RoundedLikeSoftware(static_cast<double>(sum) * scale);
+                bytes[k] = rounded == k + 1 ? 1 : 0;
+            }
+        }
+    } // namespace
+
+    const Texture *Device::DivTable() {
+        if(!Valid())
+            return nullptr;
+        if(!UploadR8Table(*this, divTable, TVPDivTable, 256, 256, "div",
+                          lastError))
+            return nullptr;
+        return divTable.get();
+    }
+
+    const Texture *Device::RecipTable() {
+        if(!Valid())
+            return nullptr;
+        // TVPRecipTable256_16 是 256 个 16 位值；软件按 [alpha] 整字读取。
+        // 着色器分两次取字节，所以这里拆成 256x2：行 0 = 低字节、行 1 =
+        // 高字节。
+        if(!recipTable) {
+            uint8_t bytes[256 * 2];
+            for(int i = 0; i < 256; ++i) {
+                bytes[i] = static_cast<uint8_t>(TVPRecipTable256_16[i] & 0xff);
+                bytes[256 + i] =
+                    static_cast<uint8_t>(TVPRecipTable256_16[i] >> 8);
+            }
+            if(!UploadR8Table(*this, recipTable, bytes, 256, 2, "recip",
+                              lastError))
+                return nullptr;
+        }
+        return recipTable.get();
+    }
+
+    bool Device::Filter(Texture &dst, FilterOp op, int x, int y, int w, int h,
+                        const uint8_t *gammaTables, int strength) {
+        if(!Valid()) {
+            lastError = "device is not created";
+            return false;
+        }
+        if(w <= 0 || h <= 0 || x < 0 || y < 0 ||
+           x + w > static_cast<int>(dst.GetWidth()) ||
+           y + h > static_cast<int>(dst.GetHeight())) {
+            lastError = "Filter out of bounds";
+            return false;
+        }
+        if(dst.GetFormat() != TVPTextureFormat::RGBA) {
+            lastError = "Filter needs an RGBA target";
+            return false;
+        }
+        if(!dst.Upload() || !DivTable() || !RecipTable()) {
+            lastError = lastError.empty() ? "texture upload failed" : lastError;
+            return false;
+        }
+        // gamma 表：tTVPGLGammaAdjustTempData 是 B[256]、G[256]、R[256]，着色器
+        // 按行 0 = R、1 = G、2 = B 取，所以这里重排行序、字节本身不重算。
+        std::unique_ptr<Texture> gamma;
+        if(op == FilterOp::AdjustGamma || op == FilterOp::AdjustGammaA) {
+            if(!gammaTables) {
+                lastError = "gamma tables missing";
+                return false;
+            }
+            uint8_t rows[3 * 256];
+            std::memcpy(rows, gammaTables + 2 * 256, 256); // R
+            std::memcpy(rows + 256, gammaTables + 256, 256); // G
+            std::memcpy(rows + 2 * 256, gammaTables, 256); // B
+            gamma = std::make_unique<Texture>(*this, 256, 3, rows, 256, false,
+                                              TVPTextureFormat::Gray);
+            if(!gamma->Upload()) {
+                lastError = "gamma table upload failed";
+                return false;
+            }
+        }
+        Texture *snapshot =
+            MakeSnapshot(*this, dst, BlendRegion{ x, y, w, h }, lastError);
+        if(!snapshot)
+            return false;
+
+        auto *dev = static_cast<SDL_GPUDevice *>(device);
+        SDL_GPUShader *vs = CreateShader(dev, SDL_GPU_SHADERSTAGE_VERTEX,
+                                         VertexBlob(), 0, lastError);
+        const ShaderBlob fsBlob = FilterFragmentBlob();
+        SDL_GPUShaderCreateInfo fsInfo{};
+        fsInfo.code_size = fsBlob.size;
+        fsInfo.code = static_cast<const Uint8 *>(fsBlob.code);
+        fsInfo.entrypoint = fsBlob.entrypoint;
+        fsInfo.format = fsBlob.format;
+        fsInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+        fsInfo.num_samplers = 5;
+        fsInfo.num_uniform_buffers = 4;
+        SDL_GPUShader *fs = SDL_CreateGPUShader(dev, &fsInfo);
+        if(!vs || !fs) {
+            if(vs)
+                SDL_ReleaseGPUShader(dev, vs);
+            if(fs)
+                SDL_ReleaseGPUShader(dev, fs);
+            return false;
+        }
+        SDL_GPUGraphicsPipelineCreateInfo pipe{};
+        pipe.vertex_shader = vs;
+        pipe.fragment_shader = fs;
+        pipe.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        pipe.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        pipe.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        pipe.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+        SDL_GPUColorTargetDescription col{};
+        col.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        col.blend_state.enable_blend = false;
+        pipe.target_info.color_target_descriptions = &col;
+        pipe.target_info.num_color_targets = 1;
+        SDL_GPUGraphicsPipeline *pipeline =
+            SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+        SDL_ReleaseGPUShader(dev, vs);
+        SDL_ReleaseGPUShader(dev, fs);
+        if(!pipeline) {
+            lastError =
+                std::string("pipeline(filter) failed: ") + SDL_GetError();
+            return false;
+        }
+        SDL_GPUSamplerCreateInfo si{};
+        si.min_filter = SDL_GPU_FILTER_NEAREST;
+        si.mag_filter = SDL_GPU_FILTER_NEAREST;
+        si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+        si.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        si.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        SDL_GPUSampler *sampler = SDL_CreateGPUSampler(dev, &si);
+        if(!sampler) {
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            return false;
+        }
+        SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+        if(!cmd) {
+            SDL_ReleaseGPUSampler(dev, sampler);
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            return false;
+        }
+        // 槽序 = 着色器 binding = MSL buffer(N)：0 b(Blur)、1 u(Params)、
+        // 2 r(Rect)、3 s(Src)。只占 4 个槽：Vulkan 每阶段只保证 4 个 uniform
+        // buffer，第 5 个起在部分驱动上静默读 0（实测）。
+        const uint32_t zero4[4] = { 0, 0, 0, 0 };
+        SDL_PushGPUFragmentUniformData(cmd, 0, zero4, sizeof(zero4));
+        const uint32_t params[4] = { static_cast<uint32_t>(op),
+                                     static_cast<uint32_t>(strength), 0, 0 };
+        SDL_PushGPUFragmentUniformData(cmd, 1, params, sizeof(params));
+        const float rect[4] = { static_cast<float>(x), static_cast<float>(y),
+                                static_cast<float>(w), static_cast<float>(h) };
+        SDL_PushGPUFragmentUniformData(cmd, 2, rect, sizeof(rect));
+        // s.src.zw = 快照纹理的真实尺寸（只增不减复用，可能比矩形大），
+        // 着色器用它归一化目标快照的 UV。
+        const float src[4] = { 0.0f, 0.0f,
+                               static_cast<float>(snapshot->GetWidth()),
+                               static_cast<float>(snapshot->GetHeight()) };
+        SDL_PushGPUFragmentUniformData(cmd, 3, src, sizeof(src));
+
+        // 采样器槽序 = 着色器 binding = MSL texture(N)：
+        // 0 uDivTable、1 uRecipTable、2 uAux、3 uDst、4 uSrc。Filter 不读源，
+        // uSrc 绑快照即可。
+        SDL_GPUTextureSamplerBinding bindings[5];
+        bindings[0].texture =
+            static_cast<SDL_GPUTexture *>(divTable->GpuHandle());
+        bindings[1].texture =
+            static_cast<SDL_GPUTexture *>(recipTable->GpuHandle());
+        // uAux 只在 AdjustGamma* 用（gamma
+        // 表）；其他算子绑到查表纹理上（不读）。
+        bindings[2].texture = gamma
+            ? static_cast<SDL_GPUTexture *>(gamma->GpuHandle())
+            : static_cast<SDL_GPUTexture *>(divTable->GpuHandle());
+        bindings[3].texture =
+            static_cast<SDL_GPUTexture *>(snapshot->GpuHandle());
+        bindings[4].texture =
+            static_cast<SDL_GPUTexture *>(snapshot->GpuHandle());
+        for(auto &binding : bindings)
+            binding.sampler = sampler;
+
+        SDL_GPUColorTargetInfo targetInfo{};
+        targetInfo.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
+        targetInfo.load_op = SDL_GPU_LOADOP_LOAD;
+        targetInfo.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass *pass =
+            SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
+        SDL_GPUViewport viewport{ static_cast<float>(x),
+                                  static_cast<float>(y),
+                                  static_cast<float>(w),
+                                  static_cast<float>(h),
+                                  0.0f,
+                                  1.0f };
+        SDL_SetGPUViewport(pass, &viewport);
+        SDL_Rect scissor{ x, y, w, h };
+        SDL_SetGPUScissor(pass, &scissor);
+        SDL_BindGPUGraphicsPipeline(pass, pipeline);
+        SDL_BindGPUFragmentSamplers(pass, 0, bindings, 5);
+        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        SDL_EndGPURenderPass(pass);
+
+        const bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
+        if(!submitted)
+            lastError = std::string("filter submit failed: ") + SDL_GetError();
+        SDL_ReleaseGPUSampler(dev, sampler);
+        SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+        if(submitted)
+            dst.MarkGpuModified();
+        return submitted;
+    }
+
+    bool Device::BoxBlur(Texture &dst, Texture &src, int sx, int sy, int sw,
+                         int sh, int dx, int dy, int kw, int kh) {
+        if(!Valid()) {
+            lastError = "device is not created";
+            return false;
+        }
+        if(sw <= 0 || sh <= 0 || kw <= 0 || kh <= 0 || sx < 0 || sy < 0 ||
+           dx < 0 || dy < 0 || sx + sw > static_cast<int>(src.GetWidth()) ||
+           sy + sh > static_cast<int>(src.GetHeight()) ||
+           dx + sw > static_cast<int>(dst.GetWidth()) ||
+           dy + sh > static_cast<int>(dst.GetHeight())) {
+            lastError = "BoxBlur out of bounds";
+            return false;
+        }
+        // 软件面积上限与 ImageOps::BoxBlur 相同（uint32 和不溢出的范围）。
+        const int area = kw * kh;
+        if(area <= 1 || area > (1 << 23)) {
+            lastError = "BoxBlur kernel area out of range";
+            return false;
+        }
+        if(dst.GetFormat() != TVPTextureFormat::RGBA ||
+           src.GetFormat() != TVPTextureFormat::RGBA) {
+            lastError = "BoxBlur needs RGBA textures";
+            return false;
+        }
+        if(!dst.Upload() || !src.Upload() || !DivTable() || !RecipTable()) {
+            lastError = lastError.empty() ? "texture upload failed" : lastError;
+            return false;
+        }
+        auto *dev = static_cast<SDL_GPUDevice *>(device);
+        // 水平趟结果：每通道一个精确整数（≤ 255*kw < 2^24），用 RGBA32F 搬运。
+        // 暂存纹理按尺寸只增不减复用，挂在 Device 上随 Reset() 释放。
+        if(!blurScratch || blurScratchWidth < sw || blurScratchHeight < sh) {
+            if(blurScratch) {
+                SDL_ReleaseGPUTexture(
+                    dev, static_cast<SDL_GPUTexture *>(blurScratch));
+                blurScratch = nullptr;
+            }
+            SDL_GPUTextureCreateInfo info{};
+            info.type = SDL_GPU_TEXTURETYPE_2D;
+            info.format = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
+            info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER |
+                SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+            info.width = static_cast<Uint32>(sw);
+            info.height = static_cast<Uint32>(sh);
+            info.layer_count_or_depth = 1;
+            info.num_levels = 1;
+            info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+            blurScratch = SDL_CreateGPUTexture(dev, &info);
+            if(!blurScratch) {
+                lastError = "box blur scratch texture failed";
+                return false;
+            }
+            blurScratchWidth = sw;
+            blurScratchHeight = sh;
+        }
+        SDL_GPUTexture *scratchHandle =
+            static_cast<SDL_GPUTexture *>(blurScratch);
+
+        SDL_GPUShader *vs = CreateShader(dev, SDL_GPU_SHADERSTAGE_VERTEX,
+                                         VertexBlob(), 0, lastError);
+        const ShaderBlob fsBlob = FilterFragmentBlob();
+        SDL_GPUShaderCreateInfo fsInfo{};
+        fsInfo.code_size = fsBlob.size;
+        fsInfo.code = static_cast<const Uint8 *>(fsBlob.code);
+        fsInfo.entrypoint = fsBlob.entrypoint;
+        fsInfo.format = fsBlob.format;
+        fsInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+        fsInfo.num_samplers = 5;
+        fsInfo.num_uniform_buffers = 4;
+        SDL_GPUShader *fs = SDL_CreateGPUShader(dev, &fsInfo);
+        auto makePipeline = [&](SDL_GPUTextureFormat format) {
+            SDL_GPUGraphicsPipelineCreateInfo pipe{};
+            pipe.vertex_shader = vs;
+            pipe.fragment_shader = fs;
+            pipe.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+            pipe.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+            pipe.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+            pipe.rasterizer_state.front_face =
+                SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+            SDL_GPUColorTargetDescription col{};
+            col.format = format;
+            col.blend_state.enable_blend = false;
+            pipe.target_info.color_target_descriptions = &col;
+            pipe.target_info.num_color_targets = 1;
+            auto *result = SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+            return result;
+        };
+        SDL_GPUGraphicsPipeline *pipeF32 = (vs && fs)
+            ? makePipeline(SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT)
+            : nullptr;
+        SDL_GPUGraphicsPipeline *pipeR8 = pipeF32
+            ? makePipeline(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM)
+            : nullptr;
+        if(vs)
+            SDL_ReleaseGPUShader(dev, vs);
+        if(fs)
+            SDL_ReleaseGPUShader(dev, fs);
+        if(!pipeF32 || !pipeR8) {
+            lastError =
+                std::string("pipeline(box blur) failed: ") + SDL_GetError();
+            if(pipeF32)
+                SDL_ReleaseGPUGraphicsPipeline(dev, pipeF32);
+            return false;
+        }
+        SDL_GPUSamplerCreateInfo si{};
+        si.min_filter = SDL_GPU_FILTER_NEAREST;
+        si.mag_filter = SDL_GPU_FILTER_NEAREST;
+        si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+        si.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        si.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        SDL_GPUSampler *sampler = SDL_CreateGPUSampler(dev, &si);
+        SDL_GPUCommandBuffer *cmd =
+            sampler ? SDL_AcquireGPUCommandBuffer(dev) : nullptr;
+        if(!sampler || !cmd) {
+            if(sampler)
+                SDL_ReleaseGPUSampler(dev, sampler);
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeF32);
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeR8);
+            lastError = "box blur command buffer failed";
+            return false;
+        }
+        int divScale = 0, divDelta = 0;
+        if(area <= 256)
+            BlurDivParams(area, divScale, divDelta);
+        // 平局取向表：256x1 R8，按 area 缓存在 Device 上（一次调用里核固定）。
+        if(!evenTable || evenTableArea != area) {
+            uint8_t bytes[256];
+            BlurEvenBytes(area, bytes);
+            evenTable = std::make_unique<Texture>(
+                *this, 256, 1, bytes, 256, false, TVPTextureFormat::Gray);
+            if(!evenTable->Upload()) {
+                evenTable.reset();
+                lastError = "box blur tie-break table upload failed";
+                return false;
+            }
+            evenTableArea = area;
+        }
+        SDL_GPUTexture *evenHandle =
+            static_cast<SDL_GPUTexture *>(evenTable->GpuHandle());
+        const uint32_t blur[4] = { static_cast<uint32_t>(area),
+                                   static_cast<uint32_t>(sw * 4 / 16 * 16), 0,
+                                   0 };
+        auto *srcHandle = static_cast<SDL_GPUTexture *>(src.GpuHandle());
+        auto *dstHandle = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
+        auto *divHandle = static_cast<SDL_GPUTexture *>(divTable->GpuHandle());
+        auto *recipHandle =
+            static_cast<SDL_GPUTexture *>(recipTable->GpuHandle());
+
+        // 一趟绘制：push 槽 0..5（Params、Rect、Src、Blur、EvenLo、EvenHi），
+        // 绑定 5 个采样器（uDivTable、uRecipTable、uAux、uDst、uSrc）。
+        auto drawPass =
+            [&](SDL_GPUTexture *target, SDL_GPUGraphicsPipeline *pipe, int op,
+                int p0, int p1, int kernel, const float rectParams[4],
+                const float srcParams[4], SDL_GPUTexture *uSrcTexture,
+                SDL_GPUTexture *evenHandle) {
+                SDL_GPUColorTargetInfo targetInfo{};
+                targetInfo.texture = target;
+                targetInfo.load_op = SDL_GPU_LOADOP_DONT_CARE;
+                targetInfo.store_op = SDL_GPU_STOREOP_STORE;
+                SDL_GPURenderPass *pass =
+                    SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
+                // 槽序 = 着色器 binding = MSL buffer(N)：0 b(Blur)、1
+                // u(Params)、
+                // 2 r(Rect)、3 s(Src)（见 GpuShaders.h 的 main0 签名）。
+                SDL_PushGPUFragmentUniformData(cmd, 0, blur, sizeof(blur));
+                const uint32_t params[4] = { static_cast<uint32_t>(op),
+                                             static_cast<uint32_t>(p0),
+                                             static_cast<uint32_t>(p1),
+                                             static_cast<uint32_t>(kernel) };
+                SDL_PushGPUFragmentUniformData(cmd, 1, params, sizeof(params));
+                SDL_PushGPUFragmentUniformData(cmd, 2, rectParams,
+                                               4 * sizeof(float));
+                SDL_PushGPUFragmentUniformData(cmd, 3, srcParams,
+                                               4 * sizeof(float));
+                // 采样器槽序 = 着色器 binding = MSL texture(N)：0 uDivTable、
+                // 1 uRecipTable、2 uAux（平局表）、3 uDst、4 uSrc。两趟都不读
+                // uDst，绑到源纹理上无害。
+                SDL_GPUTextureSamplerBinding bindings[5];
+                bindings[0].texture = divHandle;
+                bindings[1].texture = recipHandle;
+                bindings[2].texture = evenHandle;
+                bindings[3].texture = uSrcTexture;
+                bindings[4].texture = uSrcTexture;
+                for(auto &binding : bindings)
+                    binding.sampler = sampler;
+                SDL_GPUViewport viewport{ rectParams[0], rectParams[1],
+                                          rectParams[2], rectParams[3],
+                                          0.0f,          1.0f };
+                SDL_SetGPUViewport(pass, &viewport);
+                SDL_Rect scissor{ static_cast<int>(rectParams[0]),
+                                  static_cast<int>(rectParams[1]),
+                                  static_cast<int>(rectParams[2]),
+                                  static_cast<int>(rectParams[3]) };
+                SDL_SetGPUScissor(pass, &scissor);
+                SDL_BindGPUGraphicsPipeline(pass, pipe);
+                SDL_BindGPUFragmentSamplers(pass, 0, bindings, 5);
+                SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+                SDL_EndGPURenderPass(pass);
+            };
+        // 水平趟：暂存纹理坐标从 (0,0) 起，源从图层纹理的 (sx,sy) 起。
+        const float rectH[4] = { 0.0f, 0.0f, static_cast<float>(sw),
+                                 static_cast<float>(sh) };
+        const float srcH[4] = { static_cast<float>(sx), static_cast<float>(sy),
+                                static_cast<float>(src.GetWidth()),
+                                static_cast<float>(src.GetHeight()) };
+        const float rectV[4] = { static_cast<float>(dx), static_cast<float>(dy),
+                                 static_cast<float>(sw),
+                                 static_cast<float>(sh) };
+        // 垂直趟的源是暂存纹理：它按尺寸只增不减复用，可能比本次矩形大，
+        // UV 必须按暂存纹理的真实尺寸归一化（否则读到的纹素会偏大）。
+        const float srcV[4] = { 0.0f, 0.0f,
+                                static_cast<float>(blurScratchWidth),
+                                static_cast<float>(blurScratchHeight) };
+        drawPass(scratchHandle, pipeF32, 6, 0, 0, kw, rectH, srcH, srcHandle,
+                 evenHandle);
+        drawPass(dstHandle, pipeR8, 7, divScale, divDelta, kh, rectV, srcV,
+                 scratchHandle, evenHandle);
+
+        const bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
+        if(!submitted)
+            lastError =
+                std::string("box blur submit failed: ") + SDL_GetError();
+        SDL_ReleaseGPUSampler(dev, sampler);
+        SDL_ReleaseGPUGraphicsPipeline(dev, pipeF32);
+        SDL_ReleaseGPUGraphicsPipeline(dev, pipeR8);
         if(submitted)
             dst.MarkGpuModified();
         return submitted;

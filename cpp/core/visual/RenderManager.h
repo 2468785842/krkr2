@@ -169,6 +169,11 @@ public:
         return false;
     }
     virtual bool QueryParameterOpa(int id, int &value) { return false; }
+    // 读回 SetParameterInt / SetParameterPtr 设过的值（AdjustGamma 的
+    // gammaAdjustData、BoxBlur 的 area_*）。GPU 后端据此在 GPU 上执行同一
+    // 算子；默认不支持，由需要的方法类实现。
+    virtual bool QueryParameterInt(int id, int &value) { return false; }
+    virtual bool QueryParameterPtr(int id, const void *&value) { return false; }
 
     virtual void SetParameterFloatArray(int id, float *Value, int nElem) {};
     virtual iTVPRenderMethod *SetBlendFuncSeparate(int func, int srcRGB,

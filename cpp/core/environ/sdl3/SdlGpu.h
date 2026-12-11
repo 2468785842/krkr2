@@ -124,6 +124,18 @@ namespace krkr::sdl::gpu {
         RemoveOpacity // RemoveOpacity（按覆盖率削减目标 alpha）
     };
 
+    // 单纹理"读目标 + 整数运算"算子（sdl3/shaders/gpu_filter.frag），
+    // 对应 RenderManager.cpp 注册的同名方法。逐位复刻 tvpgl.cpp 的整数写法；
+    // 定点表（TVPDivTable / TVPRecipTable256_16 / gamma 表）原样上传。
+    enum class FilterOp {
+        DoGrayScale, // DoGrayScale
+        AdjustGamma, // AdjustGamma（tTVPGLGammaAdjustTempData 原表）
+        AdjustGammaA, // AdjustGamma_a
+        AlphaToAdditiveAlpha, // AlphaToAdditiveAlpha
+        AdditiveAlphaToAlpha, // AdditiveAlphaToAlpha（TVPDivTable）
+        RemoveConstOpacity // RemoveConstOpacity（只改目标 alpha）
+    };
+
     class Device;
 
     // GPU 纹理：CPU 镜像是权威数据，GPU 纹理按需上传。
@@ -410,6 +422,25 @@ namespace krkr::sdl::gpu {
         // 失败返回 false（调用方回退软件，不能静默用错表）。
         bool EnsureLookupTables();
 
+        // 单纹理整数算子（gpu_filter.frag）：读取 dst 的矩形快照，按 op 逐像素
+        // 运算后写回 dst 的 (x,y,w,h)。gammaTables 是 tTVPGLGammaAdjustTempData
+        // 的 3x256 字节（B、G、R 顺序），按原表上传（AdjustGamma* 用，其他算子
+        // 可传 nullptr）。strength 是 RemoveConstOpacity 的 255-opacity。
+        // 不做缩放、不做翻转；失败返回 false，调用方回退软件。
+        bool Filter(Texture &dst, FilterOp op, int x, int y, int w, int h,
+                    const uint8_t *gammaTables = nullptr, int strength = 0);
+
+        // BoxBlur / BoxBlurAlpha：可分离两趟。把 src 的 (sx,sy,sw,sh) 按核
+        // kw x kh（面积 > 1）盒式模糊后写到 dst 的 (dx,dy,sw,sh)。边界按软件
+        // ImageOps::BoxBlur 的 reflect 规则取像素；除法规则（area<=256 定点、
+        // 否则四舍六入五取偶）与软件逐位一致。失败返回 false。
+        bool BoxBlur(Texture &dst, Texture &src, int sx, int sy, int sw, int sh,
+                     int dx, int dy, int kw, int kh);
+
+        // Filter/BoxBlur 用到的常驻表（按需上传；失败返回 nullptr）。
+        const Texture *DivTable();
+        const Texture *RecipTable();
+
         // 供混合路径内部使用的快照暂存纹理：按尺寸只增不减地复用，避免每次
         // 双采样绘制都新建一张（整层时约 3.7MB）。池跟着 Device 走，设备销毁时
         // 由 SDL_DestroyGPUDevice 一并回收（Texture 析构看到 Handle()
@@ -483,6 +514,19 @@ namespace krkr::sdl::gpu {
         std::unique_ptr<Texture> resampleScratch;
         int resampleScratchWidth = 0;
         int resampleScratchHeight = 0;
+        // Filter/BoxBlur 的常驻表：TVPDivTable（R8 256x256）、
+        // TVPRecipTable256_16（R8 256x2，高/低字节各一行）、BoxBlur 水平趟的
+        // RGBA32F 暂存纹理（按尺寸只增不减复用）。
+        std::unique_ptr<Texture> divTable;
+        std::unique_ptr<Texture> recipTable;
+        // BoxBlur 水平趟的 RGBA32F 暂存纹理（SDL_GPUTexture*，按尺寸只增
+        // 不减复用，Reset() 时释放）。
+        void *blurScratch = nullptr;
+        int blurScratchWidth = 0;
+        int blurScratchHeight = 0;
+        // BoxBlur 的平局取向表（256x1 R8，按 area 缓存；见 BlurEvenBytes）。
+        std::unique_ptr<Texture> evenTable;
+        int evenTableArea = 0;
         void *resampleWeights = nullptr; // SDL_GPUTexture*
         int resampleWeightsWidth = 0;
         std::string lastError;

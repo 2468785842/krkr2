@@ -1518,8 +1518,20 @@ public:
                         (const tjs_uint32 *)_src->GetScanLineForRead(rcsrc.top +
                                                                      y) +
                         srcright;
-                    memcpy(dst, src, wbytes);
-                    TVPReverse32(dst, w);
+                    // 同一张纹理的原地左右翻转：源区间 [rcsrc.right-1, +w)
+                    // 与目标区间 [rctar.left, +w) 重叠，memcpy
+                    // 的重叠区间是未定义行为，两端像素 会不确定。此时目标像素 x
+                    // 的值就是源像素 w-1-x，直接从两端向
+                    // 中间交换；错位的翻转拷贝区间不重叠，仍走 memcpy + 反转。
+                    const bool selfFlip = _dst == _src &&
+                        rctar.left == rcsrc.right && rctar.top == rcsrc.top;
+                    if(selfFlip) {
+                        for(tjs_int x = 0; x < w / 2; ++x)
+                            std::swap(dst[x], dst[w - 1 - x]);
+                    } else {
+                        memcpy(dst, src, wbytes);
+                        TVPReverse32(dst, w);
+                    }
                 }
                 // 				while (h--) {
                 // 					memcpy(dst, src,
@@ -1536,8 +1548,20 @@ public:
                         (const tjs_uint8 *)_src->GetScanLineForRead(rcsrc.top +
                                                                     y) +
                         srcright;
-                    memcpy(dst, src, wbytes);
-                    TVPReverse8(dst, w);
+                    // 同一张纹理的原地左右翻转：源区间 [rcsrc.right-1, +w)
+                    // 与目标区间 [rctar.left, +w) 重叠，memcpy
+                    // 的重叠区间是未定义行为，两端像素 会不确定。此时目标像素 x
+                    // 的值就是源像素 w-1-x，直接从两端向
+                    // 中间交换；错位的翻转拷贝区间不重叠，仍走 memcpy + 反转。
+                    const bool selfFlip = _dst == _src &&
+                        rctar.left == rcsrc.right && rctar.top == rcsrc.top;
+                    if(selfFlip) {
+                        for(tjs_int x = 0; x < w / 2; ++x)
+                            std::swap(dst[x], dst[w - 1 - x]);
+                    } else {
+                        memcpy(dst, src, wbytes);
+                        TVPReverse8(dst, w);
+                    }
                 }
                 // 				while (h--) {
                 // 					memcpy(dst, src,
@@ -2013,6 +2037,14 @@ public:
     void SetParameterPtr(int id, const void *data) override {
         TVPInitGammaAdjustTempData(&temp, (tTVPGLGammaAdjustData *)data);
     }
+    // GPU 后端通过这个查询拿到软件已生成的定点表并原样上传；
+    // 缺少该覆写时基类返回 false，硬件后端会因"取不到参数"静默回退软件。
+    bool QueryParameterPtr(int id, const void *&value) override {
+        if(id != 0)
+            return false;
+        value = &temp;
+        return true;
+    }
 
     void DoRender(iTVPTexture2D *_tar, const tTVPRect &rctar,
                   iTVPTexture2D *_dst, const tTVPRect &rcdst,
@@ -2420,6 +2452,27 @@ public:
             default:
                 break;
         }
+    }
+    // GPU 后端用这个查询读取 area_*（与 SetParameterInt 同一份值）；
+    // 缺少该覆写时基类返回 false，硬件后端会按"几何条件不满足"静默回退软件。
+    bool QueryParameterInt(int id, int &value) override {
+        switch(id) {
+            case 0:
+                value = area.left;
+                break;
+            case 1:
+                value = area.top;
+                break;
+            case 2:
+                value = area.right;
+                break;
+            case 3:
+                value = area.bottom;
+                break;
+            default:
+                return false;
+        }
+        return true;
     }
     void DoRender(iTVPTexture2D *tar, const tTVPRect &rctar, iTVPTexture2D *dst,
                   const tTVPRect &rcdst, iTVPTexture2D *src,
