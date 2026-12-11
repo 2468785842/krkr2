@@ -1621,12 +1621,6 @@ namespace krkr::sdl::gpu {
                 const bool switchPath = vague < 512;
                 const int src1lv = phase;
                 const int src2lv = phase - vague;
-                // switch 阈值分支还没写 oracle 单测（下一条提交补），先保持
-                // 回退并计数，避免未验证的路径静默上线。
-                if(switchPath) {
-                    NoteFallback(FallbackKind::TransSwitch, name);
-                    return false;
-                }
                 // 表必须是软件方法类里的那一张：它在写 phase 时由
                 // TVPInitUnivTransBlendTable 生成，写 vague 不重算。按
                 // (phase, vague) 在这里重算会在"写完 phase 又改 vague"的帧上
