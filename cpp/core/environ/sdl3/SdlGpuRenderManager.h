@@ -23,6 +23,10 @@ namespace krkr::sdl::gpu {
     // 的情况下假通过）。只读、进程内只增。
     bool TakenOverOnGpu(const char *name);
 
+    // G4：任意三角形/透视四边形由 GPU 顶点管线绘制的笔数（每画一个四边形记
+    // 一次）。单测用它区分"真的接管了"与"回退软件"。
+    long long WarpDrawCount();
+
     // 本进程里 hardware 管理器建立时的 KRKR2_GPU_COPY 状态：1:1（无缩放）绘制
     // 是否会被接管由它决定。测试据此判断接管断言是否适用。
     bool CopyTakeoverEnabled();

@@ -111,6 +111,31 @@ namespace krkr::sdl::gpu {
 
     // 权重重采样模式，对应引擎 StretchType 的 2（Linear）与 3（Cubic）。
     // 系数与软件 TVPImageOps::Resize 同一份生成代码，所以缩放结果与软件同值。
+    // G4：任意四边形/透视绘制（gpu_warp.vert/frag）。四边形的形状由单应映射
+    // 带进来：四个顶点是目标上**裁剪矩形**的四角，每个顶点带源像素索引空间的
+    // 齐次坐标；片元里 齐次.xy / 齐次.z 完成透视除法并手动复刻软件
+    // WarpPerspective 的 1/32 量化双线性采样。
+    //
+    // 覆盖范围与软件一致（整块 clip 矩形，四边形外按同一映射外推、越界采样
+    // 得 0）：只光栅化四边形本身会让其余区域留着目标原有内容，旋转图层会
+    // 出现残影。
+    struct WarpCorner {
+        float x, y; // 目标窗口坐标（像素角点）
+        // 源像素索引坐标（texel 中心在整数）的齐次值：(u*d, v*d, d)。
+        float u, v, d;
+    };
+    // 采样方式（对应软件 Interpolation：Area 在 dispatchWarp 里退化成双线性）
+    enum class WarpFilter { Nearest = 0, Linear = 1 };
+    // 目标写入方式：Copy 写 RGBA、CopyRgb 只写 RGB（保留目标 alpha，对应
+    // CopyColor）、AlphaBlend 按源 alpha 混合（直通 alpha）、PremulAlpha 是
+    // 预乘 alpha 的 over（对应 AlphaBlend_a / PerspectiveAlphaBlend_a）。
+    enum class WarpBlend {
+        Copy = 0,
+        CopyRgb = 1,
+        AlphaBlend = 2,
+        PremulAlpha = 3
+    };
+
     // 重采样的系数来源。Linear / Cubic 对应 TVPImageOps::MakeAxisFilter（与
     // Resize(Linear)/Resize(Cubic) 同一份生成代码）；AreaUpscale 对应软件
     // Resize(Area) 在"有方向放大"时退化的 ResizeFiltered Linear 分支
@@ -433,6 +458,14 @@ namespace krkr::sdl::gpu {
                             int dy, int s1x, int s1y, int s2x, int s2y, int rx,
                             int ry, int w, int h);
 
+        // sampleX/Y/W/H 是源采样空间的整数边界：软件会把源裁到四边形外接矩形
+        // （OperateTriangles 的 isSrcRect 分支）或直接用整张纹理
+        // （OperatePerspective），裁掉的部分采样为 0。
+        bool WarpQuad(Texture &dst, Texture &src, WarpFilter filter,
+                      WarpBlend blend, int clipX, int clipY, int clipW,
+                      int clipH, const WarpCorner corners[4], int sampleX,
+                      int sampleY, int sampleW, int sampleH);
+
         // 两张 256x256 定点表按需常驻上传（R8）。混合与文字两条路径都要采样，
         // 失败返回 false（调用方回退软件，不能静默用错表）。
         bool EnsureLookupTables();
@@ -560,6 +593,12 @@ namespace krkr::sdl::gpu {
         void *blurScratch = nullptr;
         int blurScratchWidth = 0;
         int blurScratchHeight = 0;
+        // G4 透视绘制的顶点缓冲与上传缓冲（每次一笔、6 个顶点 × 20 字节，
+        // 固定大小，只建一次）。Reset() 释放。
+        void *warpVertices = nullptr; // SDL_GPUBuffer*
+        uint32_t warpVertexBytes = 0;
+        void *warpUpload = nullptr; // SDL_GPUTransferBuffer*
+        uint32_t warpUploadBytes = 0;
         // BoxBlur 的平局取向表（256x1 R8，按 area 缓存；见 BlurEvenBytes）。
         std::unique_ptr<Texture> evenTable;
         int evenTableArea = 0;

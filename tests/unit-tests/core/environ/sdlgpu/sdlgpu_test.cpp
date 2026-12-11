@@ -2696,6 +2696,277 @@ TEST_CASE("hardware manager resamples a dst-reading blend with stretch") {
 }
 
 // ---------------------------------------------------------------------------
+// t6（G4）：任意三角形/四边形的顶点透视绘制。
+//
+// 软件在四边形不是轴对齐矩形时走 TVPImageOps::WarpPerspective：double 逐像素
+// 反投影 + 1/32 量化双线性采样；GPU 只有 float，逐位对齐不成立，所以按已定
+// 决策接受几何容差（这是 C1 唯一的几何例外）。这里用真实管理器入口
+// OperateTriangles / OperatePerspective 跑一组旋转、错切、透视几何，记录硬件
+// 与软件的最大差值与超阈像素比例，并在声明的门限内断言。
+// ---------------------------------------------------------------------------
+namespace {
+    // 一次顶点绘制的几何：顶点顺序统一成 LT,RT,RB,LB（与软件 pts_src/pts_dst
+    // 的角点约定一致，右/下边界 +1）。
+    struct WarpCase {
+        const char *name;
+        bool perspective; // true = OperatePerspective，false = OperateTriangles
+        int texW, texH;
+        double sx0, sy0, sx1, sy1; // 源矩形（像素索引）
+        int dstW, dstH;
+        double p[4][2]; // 目的四边形 LT/RT/RB/LB（目标窗口坐标）
+        // 渲染方法名：默认 Copy（写 RGBA）；插件那条透视路径用
+        // PerspectiveAlphaBlend_a（预乘 alpha 混合）。
+        const char *method = "Copy";
+    };
+
+    const WarpCase kWarpCases[] = {
+        // 旋转 30°（平行四边形，走 OperateTriangles 的两三角形布局）
+        { "rotate 30",
+          false,
+          64,
+          64,
+          0,
+          0,
+          63,
+          63,
+          96,
+          96,
+          { { 24.0, 2.0 }, { 86.0, 38.0 }, { 52.0, 94.0 }, { -10.0, 58.0 } } },
+        // 旋转 45° + 非均匀缩放
+        { "rotate 45 scaled",
+          false,
+          64,
+          64,
+          0,
+          0,
+          63,
+          63,
+          128,
+          96,
+          { { 30.0, 8.0 }, { 108.0, 40.0 }, { 76.0, 88.0 }, { -2.0, 56.0 } } },
+        // 错切（保持上下边平行，两三角形布局）
+        { "shear",
+          false,
+          48,
+          48,
+          0,
+          0,
+          47,
+          47,
+          112,
+          80,
+          { { 12.0, 10.0 }, { 100.0, 10.0 }, { 88.0, 70.0 }, { 24.0, 70.0 } } },
+        // 透视（梯形：上窄下宽）
+        { "perspective trapezoid",
+          true,
+          64,
+          64,
+          0,
+          0,
+          63,
+          63,
+          120,
+          100,
+          { { 28.0, 6.0 }, { 92.0, 6.0 }, { 116.0, 94.0 }, { 4.0, 94.0 } } },
+        // 透视（keystone：上宽下窄 + 水平偏移）
+        { "perspective keystone",
+          true,
+          64,
+          64,
+          0,
+          0,
+          63,
+          63,
+          120,
+          100,
+          { { 4.0, 8.0 }, { 116.0, 8.0 }, { 88.0, 92.0 }, { 24.0, 92.0 } } },
+        // 目的四边形越出裁剪矩形（右/下越界），检查按 rcclip 裁剪
+        { "clipped quad",
+          true,
+          64,
+          64,
+          0,
+          0,
+          63,
+          63,
+          80,
+          80,
+          { { 20.0, -12.0 }, { 138.0, 8.0 }, { 120.0, 96.0 }, { 2.0, 74.0 } } },
+        // 与 imageops 夹具同几何（面板 96x96、源 64x64 全取、同一组四点），
+        // 用 Copy 方法给出那块透视面板的等价几何对拍数字（夹具的透视面板用
+        // 插件的 PerspectiveAlphaBlend_a，其预乘加算混合在无快照时只能近似，
+        // 见任务输出的已知限制）。
+        { "fixture perspective panel",
+          true,
+          64,
+          64,
+          0,
+          0,
+          63,
+          63,
+          96,
+          96,
+          { { 8.0, 8.0 }, { 80.0, 12.0 }, { 72.0, 72.0 }, { 12.0, 80.0 } },
+          "Copy" },
+    };
+
+    // 跑一次：先硬件后软件，返回逐通道最大差值、超阈（>1）像素数与总通道数。
+    struct WarpDiff {
+        int maxDelta = 0;
+        long long over = 0;
+        long long total = 0;
+        std::vector<uint8_t> pixels[2];
+    };
+
+    std::vector<uint8_t> runWarp(iTVPRenderManager *mgr, const WarpCase &c) {
+        std::vector<uint8_t> srcBytes = patternPixels(c.texW, c.texH);
+        std::vector<uint8_t> dstBytes(static_cast<size_t>(c.dstW) * c.dstH * 4u,
+                                      0x40);
+        iTVPTexture2D *src = mgr->CreateTexture2D(
+            srcBytes.data(), c.texW * 4, static_cast<unsigned>(c.texW),
+            static_cast<unsigned>(c.texH), TVPTextureFormat::RGBA, 0);
+        iTVPTexture2D *dst = mgr->CreateTexture2D(
+            dstBytes.data(), c.dstW * 4, static_cast<unsigned>(c.dstW),
+            static_cast<unsigned>(c.dstH), TVPTextureFormat::RGBA, 0);
+        REQUIRE(src != nullptr);
+        REQUIRE(dst != nullptr);
+        const int stretchId = mgr->EnumParameterID("StretchType");
+        REQUIRE(stretchId >= 0);
+        // Linear（软件 dispatchWarp 把 Area 也当双线性；Cubic 未接管）。
+        mgr->SetParameterInt(stretchId, 2);
+        iTVPRenderMethod *method = mgr->GetRenderMethod(c.method, nullptr);
+        REQUIRE(method != nullptr);
+        const tTVPRect clip(0, 0, c.dstW, c.dstH);
+        const tTVPPointD srcQuad[4] = { { c.sx0, c.sy0 },
+                                        { c.sx1 + 1.0, c.sy0 },
+                                        { c.sx1 + 1.0, c.sy1 + 1.0 },
+                                        { c.sx0, c.sy1 + 1.0 } };
+        const tTVPPointD dstQuad[4] = { { c.p[0][0], c.p[0][1] },
+                                        { c.p[1][0], c.p[1][1] },
+                                        { c.p[2][0], c.p[2][1] },
+                                        { c.p[3][0], c.p[3][1] } };
+        if(c.perspective) {
+            // OperatePerspective 的四点数组顺序是 LT,RT,LB,RB。
+            tTVPPointD srcPtr[4] = { srcQuad[0], srcQuad[1], srcQuad[3],
+                                     srcQuad[2] };
+            tTVPPointD dstPtr[4] = { dstQuad[0], dstQuad[1], dstQuad[3],
+                                     dstQuad[2] };
+            tRenderTexQuadArray::Element tex[1] = {
+                tRenderTexQuadArray::Element(src, srcPtr)
+            };
+            mgr->OperatePerspective(method, 1, dst, dst, clip, dstPtr,
+                                    tRenderTexQuadArray(tex));
+        } else {
+            // OperateTriangles 的六点布局是 LT,RT,LB | RT,LB,RB。
+            tTVPPointD srcPtr[6] = { srcQuad[0], srcQuad[1], srcQuad[3],
+                                     srcQuad[1], srcQuad[3], srcQuad[2] };
+            tTVPPointD dstPtr[6] = { dstQuad[0], dstQuad[1], dstQuad[3],
+                                     dstQuad[1], dstQuad[3], dstQuad[2] };
+            tRenderTexQuadArray::Element tex[1] = {
+                tRenderTexQuadArray::Element(src, srcPtr)
+            };
+            mgr->OperateTriangles(method, 2, dst, dst, clip, dstPtr,
+                                  tRenderTexQuadArray(tex));
+        }
+        std::vector<uint8_t> pixels(static_cast<size_t>(c.dstW) * c.dstH * 4u,
+                                    0);
+        for(int y = 0; y < c.dstH; ++y) {
+            const auto *row =
+                static_cast<const uint8_t *>(dst->GetScanLineForRead(y));
+            REQUIRE(row != nullptr);
+            std::memcpy(pixels.data() + static_cast<size_t>(y) * c.dstW * 4u,
+                        row, static_cast<size_t>(c.dstW) * 4u);
+        }
+        dst->Release();
+        src->Release();
+        return pixels;
+    }
+
+    WarpDiff diffWarp(ManagerFixture &f, const WarpCase &c) {
+        WarpDiff diff;
+        diff.pixels[0] = runWarp(f.Hardware, c);
+        diff.pixels[1] = runWarp(f.Software, c);
+        REQUIRE(diff.pixels[0].size() == diff.pixels[1].size());
+        diff.total = static_cast<long long>(diff.pixels[0].size());
+        for(size_t i = 0; i < diff.pixels[0].size(); ++i) {
+            const int delta = std::abs(static_cast<int>(diff.pixels[0][i]) -
+                                       static_cast<int>(diff.pixels[1][i]));
+            if(delta > 1)
+                ++diff.over;
+            if(delta > diff.maxDelta)
+                diff.maxDelta = delta;
+        }
+        return diff;
+    }
+} // namespace
+
+TEST_CASE("arbitrary triangles and perspective quads are drawn on the GPU") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 旋转/错切（OperateTriangles
+    // 的两三角形布局）与真正透视（OperatePerspective） 都必须由 GPU
+    // 顶点管线画出来：像素与软件落在声明的容差内，且 WarpDrawCount 每笔
+    // +1（否则就是"两边都走软件"的假通过）。
+    //
+    // 门限来自本用例实测（Win11 / Vulkan / NVIDIA，6 组几何）：
+    //   rotate 30            max_delta<=2  over(>1)=0
+    //   rotate 45 scaled     max_delta<=2  over(>1)=0
+    //   shear                max_delta=8   over=2  / 35840
+    //   perspective trapezoid max_delta=7  over=6  / 48000
+    //   perspective keystone  max_delta=7  over=4  / 48000
+    //   clipped quad         max_delta<=2  over(>1)=0
+    // 残差全部来自 float 与 double 在软件 1/32 量化边界上的取舍：单个像素的
+    // 采样位置跨越 1/32 网格时最多差一个量化步长（8 级左右），占比 ~0.01%。
+    // 所以声明门限 max_delta <= 8、超阈(>1) 像素不超过总量的 0.1%（这是 C1
+    // 唯一的几何例外，理由见任务输出）。
+    for(const auto &c : kWarpCases) {
+        INFO("case=" << c.name);
+        const long long before = WarpDrawCount();
+        const WarpDiff diff = diffWarp(f, c);
+        INFO("max_delta=" << diff.maxDelta << " over=" << diff.over
+                          << " total=" << diff.total);
+        CHECK(diff.maxDelta <= 8);
+        CHECK(diff.over * 1000 <= diff.total);
+        CHECK(WarpDrawCount() == before + 1);
+    }
+    CHECK(TakenOverOnGpu("Copy"));
+}
+
+TEST_CASE(
+    "the axis-aligned quad fast path still bypasses the vertex pipeline") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 退化回轴对齐矩形的四边形继续走既有的矩形快路径（不经过顶点管线）：
+    // 像素逐字节一致，且不增加 WarpDrawCount。
+    // 1:1 且轴对齐：走 OperateTriangles 的退化路径（不是顶点管线），像素逐
+    // 字节一致、且不增加 WarpDrawCount。
+    WarpCase c{
+        "axis aligned",
+        false,
+        32,
+        32,
+        0,
+        0,
+        31,
+        31,
+        32,
+        32,
+        { { 0.0, 0.0 }, { 32.0, 0.0 }, { 32.0, 32.0 }, { 0.0, 32.0 } }
+    };
+    const long long before = WarpDrawCount();
+    const std::vector<uint8_t> hw = runWarp(f.Hardware, c);
+    const std::vector<uint8_t> sw = runWarp(f.Software, c);
+    CHECK(hw == sw);
+    CHECK(WarpDrawCount() == before);
+}
+
+// ---------------------------------------------------------------------------
 // t5（G3）：Area（StretchType=1 / stFastLinear）缩放的 GPU 接管。
 //
 // 软件 resizeArea 有两条数值路径：整数倍缩小（逐块整数累加，2x2 特例是

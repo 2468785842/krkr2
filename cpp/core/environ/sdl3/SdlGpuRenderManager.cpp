@@ -45,6 +45,7 @@ namespace krkr::sdl::gpu {
             TransSwitch, // UnivTransBlend 的 vague < 512：switch 阈值分支
             TransVariant, // UnivTransBlend_d/_a：alpha 语义不同，只做 _c
             TransParam, // 取不到 UnivTransBlend 的 vague/BlendTable 参数
+            FreeGeom, // 任意几何（三角形/透视）的 GPU 顶点绘制拒绝
             KindCount
         };
         static constexpr int kFallbackKindCount =
@@ -74,6 +75,8 @@ namespace krkr::sdl::gpu {
                     return "transVariant";
                 case FallbackKind::TransParam:
                     return "transParam";
+                case FallbackKind::FreeGeom:
+                    return "freeGeom";
                 default:
                     return "?";
             }
@@ -104,6 +107,9 @@ namespace krkr::sdl::gpu {
                            " UnivTransBlend";
                 case FallbackKind::TransParam:
                     return "取不到通用转场的 vague/BlendTable 参数，按软件路径";
+                case FallbackKind::FreeGeom:
+                    return "任意几何（三角形/透视四边形）的 GPU 顶点绘制拒绝，"
+                           "交回软件";
                 default:
                     return "未知原因";
             }
@@ -166,6 +172,12 @@ namespace krkr::sdl::gpu {
             if(a < 0)
                 a = -a;
             return a < 0.001;
+        }
+
+        // G4 顶点绘制的笔数（每个四边形一笔）。同样永不析构、进程内单调。
+        long long &WarpDraws() {
+            static long long count = 0;
+            return count;
         }
 
         // 已在 GPU 上完成权重重采样的绘制次数。永不析构的静态量（与回退统计
@@ -422,6 +434,315 @@ namespace krkr::sdl::gpu {
                     tTVPRect(srcpt[0].x, srcpt[0].y, srcpt[5].x, srcpt[5].y));
             }
 
+            // ---- G4：任意四边形的透视顶点绘制 ---------------------------
+            //
+            // 软件在"四边形不是轴对齐矩形"时走 TVPImageOps::WarpPerspective：
+            // 解出源四边形 → 目标四边形的单应映射并求逆，对 clip 内每个像素用
+            // double 反投影求源位置再采样（四边形外继续外推，越界采到 0），
+            // 最后把整块 clip 交给渲染方法做 1:1 合成。
+            //
+            // GPU 侧用同一张单应映射：顶点是 clip 矩形的四角，每个顶点带源像素
+            // 索引空间的齐次坐标 (u*d, v*d, d)，片元做透视除法并按软件的 1/32
+            // 量化双线性采样（见 gpu_warp.frag）。float 与 double 的差别就是本
+            // 任务声明的几何容差。
+
+            struct Mat3 {
+                double m[9]; // 行优先
+            };
+
+            static Mat3 Mat3Mul(const Mat3 &a, const Mat3 &b) {
+                Mat3 r{};
+                for(int i = 0; i < 3; ++i)
+                    for(int j = 0; j < 3; ++j) {
+                        double sum = 0;
+                        for(int k = 0; k < 3; ++k)
+                            sum += a.m[i * 3 + k] * b.m[k * 3 + j];
+                        r.m[i * 3 + j] = sum;
+                    }
+                return r;
+            }
+
+            static bool Mat3Inverse(const Mat3 &a, Mat3 &out) {
+                const double *m = a.m;
+                const double c00 = m[4] * m[8] - m[5] * m[7];
+                const double c01 = m[5] * m[6] - m[3] * m[8];
+                const double c02 = m[3] * m[7] - m[4] * m[6];
+                const double det = m[0] * c00 + m[1] * c01 + m[2] * c02;
+                if(!std::isfinite(det) || std::fabs(det) < 1e-12)
+                    return false;
+                const double inv = 1.0 / det;
+                out.m[0] = c00 * inv;
+                out.m[1] = (m[2] * m[7] - m[1] * m[8]) * inv;
+                out.m[2] = (m[1] * m[5] - m[2] * m[4]) * inv;
+                out.m[3] = c01 * inv;
+                out.m[4] = (m[0] * m[8] - m[2] * m[6]) * inv;
+                out.m[5] = (m[2] * m[3] - m[0] * m[5]) * inv;
+                out.m[6] = c02 * inv;
+                out.m[7] = (m[1] * m[6] - m[0] * m[7]) * inv;
+                out.m[8] = (m[0] * m[4] - m[1] * m[3]) * inv;
+                return true;
+            }
+
+            // 单位方形 (0,0),(1,0),(1,1),(0,1) → 四点（LT,RT,RB,LB）的单应。
+            static bool SquareToQuad(const tTVPPointD q[4], Mat3 &out) {
+                const double sx = q[0].x - q[1].x + q[2].x - q[3].x;
+                const double sy = q[0].y - q[1].y + q[2].y - q[3].y;
+                if(std::fabs(sx) < 1e-12 && std::fabs(sy) < 1e-12) {
+                    // 仿射（平行四边形）：最后一行为 (0,0,1)。
+                    out = { { q[1].x - q[0].x, q[3].x - q[0].x, q[0].x,
+                              q[1].y - q[0].y, q[3].y - q[0].y, q[0].y, 0.0,
+                              0.0, 1.0 } };
+                    return true;
+                }
+                const double dx1 = q[1].x - q[2].x, dx2 = q[3].x - q[2].x;
+                const double dy1 = q[1].y - q[2].y, dy2 = q[3].y - q[2].y;
+                const double den = dx1 * dy2 - dx2 * dy1;
+                if(!std::isfinite(den) || std::fabs(den) < 1e-12)
+                    return false;
+                const double g = (sx * dy2 - dx2 * sy) / den;
+                const double h = (dx1 * sy - sx * dy1) / den;
+                out = { { q[1].x - q[0].x + g * q[1].x,
+                          q[3].x - q[0].x + h * q[3].x, q[0].x,
+                          q[1].y - q[0].y + g * q[1].y,
+                          q[3].y - q[0].y + h * q[3].y, q[0].y, g, h, 1.0 } };
+                return true;
+            }
+
+            // 求"目标窗口坐标 → 源像素索引坐标"的齐次矩阵，并算出 clip 四角的
+            // 齐次值。originX/originY 是 rcclip 的原点（软件把目标点减掉了它，
+            // 并且对目标像素用的是整数下标，所以窗口坐标再减 0.5）。
+            static bool
+            BuildWarpCorners(const tTVPPointD dst[4], const tTVPPointD src[4],
+                             double originX, double originY,
+                             const tTVPRect &clip,
+                             krkr::sdl::gpu::WarpCorner corners[4]) {
+                Mat3 unitToDst{}, unitToSrc{}, dstToUnit{};
+                if(!SquareToQuad(dst, unitToDst) ||
+                   !SquareToQuad(src, unitToSrc) ||
+                   !Mat3Inverse(unitToDst, dstToUnit))
+                    return false;
+                const Mat3 dstToSrc = Mat3Mul(unitToSrc, dstToUnit);
+                const Mat3 shift = { { 1.0, 0.0, -(originX + 0.5), 0.0, 1.0,
+                                       -(originY + 0.5), 0.0, 0.0, 1.0 } };
+                const Mat3 map = Mat3Mul(dstToSrc, shift);
+                const double xs[4] = { static_cast<double>(clip.left),
+                                       static_cast<double>(clip.right),
+                                       static_cast<double>(clip.right),
+                                       static_cast<double>(clip.left) };
+                const double ys[4] = { static_cast<double>(clip.top),
+                                       static_cast<double>(clip.top),
+                                       static_cast<double>(clip.bottom),
+                                       static_cast<double>(clip.bottom) };
+                for(int i = 0; i < 4; ++i) {
+                    const double hx =
+                        map.m[0] * xs[i] + map.m[1] * ys[i] + map.m[2];
+                    const double hy =
+                        map.m[3] * xs[i] + map.m[4] * ys[i] + map.m[5];
+                    const double hw =
+                        map.m[6] * xs[i] + map.m[7] * ys[i] + map.m[8];
+                    if(!std::isfinite(hx) || !std::isfinite(hy) ||
+                       !std::isfinite(hw))
+                        return false;
+                    corners[i].x = static_cast<float>(xs[i]);
+                    corners[i].y = static_cast<float>(ys[i]);
+                    corners[i].u = static_cast<float>(hx);
+                    corners[i].v = static_cast<float>(hy);
+                    corners[i].d = static_cast<float>(hw);
+                }
+                return true;
+            }
+
+            // 渲染方法 → 顶点绘制语义。Copy/CopyColor 是软件"warp + DoRender"
+            // 的直接对应物；AlphaBlend 用固定管线 src-over（软件是整数 ÷256 的
+            // 公式，差 1~2 级，落在几何容差里）。其它方法回退软件并计数。
+            static bool WarpBlendOf(const std::string &name,
+                                    krkr::sdl::gpu::WarpBlend &blend) {
+                if(name == "Copy")
+                    blend = krkr::sdl::gpu::WarpBlend::Copy;
+                else if(name == "CopyColor")
+                    blend = krkr::sdl::gpu::WarpBlend::CopyRgb;
+                else if(name == "AlphaBlend")
+                    blend = krkr::sdl::gpu::WarpBlend::AlphaBlend;
+                else if(name == "AlphaBlend_a" ||
+                        name == "PerspectiveAlphaBlend_a")
+                    blend = krkr::sdl::gpu::WarpBlend::PremulAlpha;
+                else
+                    return false;
+                return true;
+            }
+
+            // 画一个四边形（LT,RT,RB,LB；目标点用窗口坐标，源点用软件的
+            // 像素角点约定）。成功返回 true，返回 false 表示需要回退软件。
+            bool DrawWarpQuad(iTVPRenderMethod *method, iTVPTexture2D *target,
+                              iTVPTexture2D *srcTex, const tTVPRect &rcclip,
+                              const tTVPPointD dst[4], const tTVPPointD src[4],
+                              int sampleX, int sampleY, int sampleW,
+                              int sampleH) {
+                const std::string &name = method->GetName();
+                krkr::sdl::gpu::WarpBlend blend;
+                if(!WarpBlendOf(name, blend)) {
+                    NoteFallback(FallbackKind::FreeGeom, name);
+                    return false;
+                }
+                // StretchType → 采样方式。软件 dispatchWarp 把 Area(1)
+                // 当双线性， Cubic(3) 需要 4
+                // 抽头查表，本轮没做：交回软件并计数。
+                krkr::sdl::gpu::WarpFilter filter;
+                const int stretch = StretchTypeValue();
+                if(stretch == 0)
+                    filter = krkr::sdl::gpu::WarpFilter::Nearest;
+                else if(stretch == 1 || stretch == 2)
+                    filter = krkr::sdl::gpu::WarpFilter::Linear;
+                else {
+                    NoteFallback(FallbackKind::FreeGeom, name);
+                    return false;
+                }
+                auto *dstTex = AsHybrid(target);
+                auto *srcTexHybrid = AsHybrid(srcTex);
+                if(!dstTex || !srcTexHybrid ||
+                   dstTex->GetFormat() != TVPTextureFormat::RGBA ||
+                   srcTexHybrid->GetFormat() != TVPTextureFormat::RGBA) {
+                    NoteFallback(FallbackKind::NotHybrid, name);
+                    return false;
+                }
+                // 裁剪：软件渲染的是 rcclip 大小的临时图，只有它与目标相交的
+                // 部分真正写进去。
+                const int dstW = static_cast<int>(dstTex->GetWidth());
+                const int dstH = static_cast<int>(dstTex->GetHeight());
+                tTVPRect clip = rcclip;
+                if(clip.left < 0)
+                    clip.left = 0;
+                if(clip.top < 0)
+                    clip.top = 0;
+                if(clip.right > dstW)
+                    clip.right = dstW;
+                if(clip.bottom > dstH)
+                    clip.bottom = dstH;
+                if(clip.right <= clip.left || clip.bottom <= clip.top)
+                    return true; // 与软件一致：没有像素可画
+                krkr::sdl::gpu::WarpCorner corners[4];
+                if(!BuildWarpCorners(dst, src, rcclip.left, rcclip.top, clip,
+                                     corners)) {
+                    NoteFallback(FallbackKind::FreeGeom, name);
+                    return false;
+                }
+                if(!dstTex->EnsureGpu() || !srcTexHybrid->EnsureGpu())
+                    return false;
+                {
+                    KRKR2_ZONE("render.gpu.warp");
+                    if(!gpu->WarpQuad(*dstTex->Gpu(), *srcTexHybrid->Gpu(),
+                                      filter, blend, clip.left, clip.top,
+                                      clip.right - clip.left,
+                                      clip.bottom - clip.top, corners, sampleX,
+                                      sampleY, sampleW, sampleH))
+                        return false;
+                }
+                dstTex->MarkGpuModified();
+                ++WarpDraws();
+                NoteTakeover(name);
+                static std::set<std::string> announced;
+                if(announced.insert(name).second)
+                    std::fprintf(stderr,
+                                 "[gpu] 接管 %s（任意几何：顶点透视绘制）\n",
+                                 name.c_str());
+                return true;
+            }
+
+            // 四边形布局检查：6 点（LT,RT,LB | RT,LB,RB）。
+            static bool SameQuadLayout(const tTVPPointD *pt) {
+                return IsDoubleEqual(pt[1].x, pt[3].x) &&
+                    IsDoubleEqual(pt[1].y, pt[3].y) &&
+                    IsDoubleEqual(pt[2].x, pt[4].x) &&
+                    IsDoubleEqual(pt[2].y, pt[4].y);
+            }
+
+            // 任意几何的三角形入口：只在"两个三角形构成一个四边形"时接（软件
+            // 的任意三角形列表走逐三角形 stretch，语义不同，如实回退并计数）。
+            bool TryGpuWarpTriangles(iTVPRenderMethod *method, int nTriangles,
+                                     iTVPTexture2D *target,
+                                     iTVPTexture2D *reftar,
+                                     const tTVPRect &rcclip,
+                                     const tTVPPointD *pttar,
+                                     const tRenderTexQuadArray &textures) {
+                if(!method || textures.size() != 1 || nTriangles != 2)
+                    return false;
+                const tTVPPointD *d = pttar;
+                const tTVPPointD *s = textures[0].second;
+                if(!d || !s || !SameQuadLayout(d) || !SameQuadLayout(s))
+                    return false;
+                // 与软件同一角点约定：LT/RT(+1,0)/RB(+1,+1)/LB(0,+1)。
+                const tTVPPointD dstQuad[4] = { d[0], d[1], d[5], d[2] };
+                const tTVPPointD srcQuad[4] = { s[0],
+                                                { s[1].x + 1.0, s[1].y },
+                                                { s[5].x + 1.0, s[5].y + 1.0 },
+                                                { s[2].x, s[2].y + 1.0 } };
+                // 源裁剪：软件在源四边形是矩形时把它裁到外接矩形并在里面采样
+                // （裁掉的部分采样为 0）；否则用整张源纹理。
+                int sampleX = 0, sampleY = 0;
+                int sampleW = static_cast<int>(textures[0].first->GetWidth());
+                int sampleH = static_cast<int>(textures[0].first->GetHeight());
+                const bool srcRect = IsDoubleEqual(s[0].y, s[1].y) &&
+                    IsDoubleEqual(s[1].x, s[5].x) &&
+                    IsDoubleEqual(s[0].x, s[2].x) &&
+                    IsDoubleEqual(s[2].y, s[5].y);
+                if(srcRect) {
+                    int left = 0x7FFFFFFF, top = 0x7FFFFFFF, right = -1,
+                        bottom = -1;
+                    for(int i = 0; i < 4; ++i) {
+                        const int x = static_cast<int>(srcQuad[i].x);
+                        const int y = static_cast<int>(srcQuad[i].y);
+                        left = std::min(left, x);
+                        top = std::min(top, y);
+                        right = std::max(right, x);
+                        bottom = std::max(bottom, y);
+                    }
+                    right = std::min(right, sampleW);
+                    bottom = std::min(bottom, sampleH);
+                    if(right > left && bottom > top) {
+                        sampleX = left;
+                        sampleY = top;
+                        sampleW = right - left;
+                        sampleH = bottom - top;
+                    }
+                }
+                return DrawWarpQuad(method, target, textures[0].first, rcclip,
+                                    dstQuad, srcQuad, sampleX, sampleY, sampleW,
+                                    sampleH);
+            }
+
+            bool TryGpuWarpPerspective(iTVPRenderMethod *method, int nQuads,
+                                       iTVPTexture2D *target,
+                                       iTVPTexture2D *reftar,
+                                       const tTVPRect &rcclip,
+                                       const tTVPPointD *pttar,
+                                       const tRenderTexQuadArray &textures) {
+                if(!method || textures.size() != 1 || nQuads < 1)
+                    return false;
+                const tTVPPointD *dstpt = pttar;
+                const tTVPPointD *srcpt = textures[0].second;
+                if(!dstpt || !srcpt)
+                    return false;
+                for(int i = 0; i < nQuads; ++i) {
+                    const tTVPPointD *d = dstpt + i * 4;
+                    const tTVPPointD *s = srcpt + i * 4;
+                    // 与软件同一角点约定（数组顺序是 LT,RT,LB,RB）：
+                    const tTVPPointD dstQuad[4] = { d[0], d[1], d[3], d[2] };
+                    const tTVPPointD srcQuad[4] = { s[0],
+                                                    { s[1].x + 1.0, s[1].y },
+                                                    { s[3].x + 1.0,
+                                                      s[3].y + 1.0 },
+                                                    { s[2].x, s[2].y + 1.0 } };
+                    // 软件这条路径始终用整张源纹理（不裁剪）。
+                    if(!DrawWarpQuad(
+                           method, target, textures[0].first, rcclip, dstQuad,
+                           srcQuad, 0, 0,
+                           static_cast<int>(textures[0].first->GetWidth()),
+                           static_cast<int>(textures[0].first->GetHeight())))
+                        return false;
+                }
+                return true;
+            }
+
             bool TryRectPerspective(iTVPRenderMethod *method, int nQuads,
                                     iTVPTexture2D *target,
                                     iTVPTexture2D *reftar,
@@ -435,8 +756,9 @@ namespace krkr::sdl::gpu {
                 for(int i = 0; i < nQuads; ++i) {
                     const tTVPPointD *d = dstpt + i * 4;
                     const tTVPPointD *s = srcpt + i * 4;
-                    if(!SameRectQuad(d) || !SameRectQuad(s))
-                        return false;
+                    // 四点布局是 (LT,RT,LB,RB)；SameRectQuad 读的是六点布局的
+                    // 下标（pt[3]/pt[4]），用在这里会越界读，所以只用下面的
+                    // 逐边等值判断。
                     if(!IsDoubleEqual(s[0].y, s[1].y) ||
                        !IsDoubleEqual(s[1].x, s[3].x) ||
                        !IsDoubleEqual(s[0].x, s[2].x) ||
@@ -450,10 +772,11 @@ namespace krkr::sdl::gpu {
                 for(int i = 0; i < nQuads; ++i) {
                     const tTVPPointD *d = dstpt + i * 4;
                     const tTVPPointD *s = srcpt + i * 4;
+                    // 四点布局里右下角是 index 3（不是 2）。
                     if(!DispatchRectQuad(
                            method, textures[0].first, target, reftar, rcclip,
-                           tTVPRect(d[0].x, d[0].y, d[2].x, d[2].y),
-                           tTVPRect(s[0].x, s[0].y, s[2].x, s[2].y)))
+                           tTVPRect(d[0].x, d[0].y, d[3].x, d[3].y),
+                           tTVPRect(s[0].x, s[0].y, s[3].x, s[3].y)))
                         return false;
                 }
                 return true;
@@ -499,6 +822,9 @@ namespace krkr::sdl::gpu {
                 if(TryRectTriangles(method, nTriangles, target, reftar, rcclip,
                                     pttar, textures))
                     return;
+                if(TryGpuWarpTriangles(method, nTriangles, target, reftar,
+                                       rcclip, pttar, textures))
+                    return;
                 soft->OperateTriangles(method, nTriangles, target, reftar,
                                        rcclip, pttar, textures);
             }
@@ -509,6 +835,9 @@ namespace krkr::sdl::gpu {
                                const tRenderTexQuadArray &textures) override {
                 if(TryRectPerspective(method, nQuads, target, reftar, rcclip,
                                       pttar, textures))
+                    return;
+                if(TryGpuWarpPerspective(method, nQuads, target, reftar, rcclip,
+                                         pttar, textures))
                     return;
                 soft->OperatePerspective(method, nQuads, target, reftar, rcclip,
                                          pttar, textures);
@@ -1840,6 +2169,8 @@ namespace krkr::sdl::gpu {
     } // namespace
 
     long long WeightedResampleDrawCount() { return ResampleDraws(); }
+
+    long long WarpDrawCount() { return WarpDraws(); }
 
     bool TakenOverOnGpu(const char *name) {
         return name && TakenOver().count(name) != 0;

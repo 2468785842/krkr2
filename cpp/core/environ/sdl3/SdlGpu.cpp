@@ -93,6 +93,14 @@ namespace krkr::sdl::gpu {
             return Blend(kGpuAreaFragMsl, kGpuAreaFragSpirv,
                          kGpuAreaFragSpirvSize);
         }
+        ShaderBlob WarpVertexBlob() {
+            return Blend(kGpuWarpVertMsl, kGpuWarpVertSpirv,
+                         kGpuWarpVertSpirvSize);
+        }
+        ShaderBlob WarpFragmentBlob() {
+            return Blend(kGpuWarpFragMsl, kGpuWarpFragSpirv,
+                         kGpuWarpFragSpirvSize);
+        }
 
         SDL_GPUShaderFormat DeviceShaderFormats() {
 #if defined(__APPLE__)
@@ -223,6 +231,16 @@ namespace krkr::sdl::gpu {
             areaScratch = nullptr;
             areaScratchWidth = 0;
             areaScratchHeight = 0;
+            if(warpVertices)
+                SDL_ReleaseGPUBuffer(
+                    dev, static_cast<SDL_GPUBuffer *>(warpVertices));
+            warpVertices = nullptr;
+            warpVertexBytes = 0;
+            if(warpUpload)
+                SDL_ReleaseGPUTransferBuffer(
+                    dev, static_cast<SDL_GPUTransferBuffer *>(warpUpload));
+            warpUpload = nullptr;
+            warpUploadBytes = 0;
             if(areaWeightsX)
                 SDL_ReleaseGPUTexture(
                     dev, static_cast<SDL_GPUTexture *>(areaWeightsX));
@@ -2520,6 +2538,284 @@ namespace krkr::sdl::gpu {
         const bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
         if(!submitted)
             lastError = std::string("resize submit failed: ") + SDL_GetError();
+        SDL_ReleaseGPUSampler(dev, sampler);
+        SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+        if(submitted)
+            dst.MarkGpuModified();
+        return submitted;
+    }
+
+    bool Device::WarpQuad(Texture &dst, Texture &src, WarpFilter filter,
+                          WarpBlend blend, int clipX, int clipY, int clipW,
+                          int clipH, const WarpCorner *corners, int sampleX,
+                          int sampleY, int sampleW, int sampleH) {
+        if(!Valid()) {
+            lastError = "device is not created";
+            return false;
+        }
+        if(src.GetFormat() != TVPTextureFormat::RGBA ||
+           dst.GetFormat() != TVPTextureFormat::RGBA) {
+            lastError = "warp needs RGBA textures";
+            return false;
+        }
+        if(!corners) {
+            lastError = "warp needs four corners";
+            return false;
+        }
+        if(clipW <= 0 || clipH <= 0 || clipX < 0 || clipY < 0 ||
+           clipX + clipW > static_cast<int>(dst.GetWidth()) ||
+           clipY + clipH > static_cast<int>(dst.GetHeight())) {
+            lastError = "warp clip out of bounds";
+            return false;
+        }
+        // 透视权重在裁剪矩形内不能变号、不能为 0：否则映射里有无穷远点，
+        // 逐像素反投影会发散（软件那边也是 garbage，如实回退软件）。
+        for(int i = 0; i < 4; ++i) {
+            if(!std::isfinite(corners[i].d) ||
+               std::fabs(corners[i].d) < 1e-6f ||
+               (corners[i].d > 0.0f) != (corners[0].d > 0.0f)) {
+                lastError = "warp quad has a singular projective weight";
+                return false;
+            }
+        }
+        if(!src.Upload() || !dst.Upload()) {
+            lastError = "texture upload failed";
+            return false;
+        }
+
+        // 顶点：两个三角形 (LT,RT,RB)、(LT,RB,LB)，每个 5 个 float。
+        constexpr int kStride = 5 * static_cast<int>(sizeof(float));
+        constexpr int kVertexBytes = 6 * kStride;
+        static const int kTriangle[6] = { 0, 1, 2, 0, 2, 3 };
+        float vertices[6 * 5];
+        for(int i = 0; i < 6; ++i) {
+            const WarpCorner &c = corners[kTriangle[i]];
+            float *v = vertices + i * 5;
+            v[0] = c.x;
+            v[1] = c.y;
+            v[2] = c.u;
+            v[3] = c.v;
+            v[4] = c.d;
+        }
+
+        auto *dev = static_cast<SDL_GPUDevice *>(device);
+        if(!warpVertices || warpVertexBytes < kVertexBytes) {
+            if(warpVertices)
+                SDL_ReleaseGPUBuffer(
+                    dev, static_cast<SDL_GPUBuffer *>(warpVertices));
+            SDL_GPUBufferCreateInfo bi{};
+            bi.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+            bi.size = static_cast<Uint32>(kVertexBytes);
+            warpVertices = SDL_CreateGPUBuffer(dev, &bi);
+            warpVertexBytes = warpVertices ? kVertexBytes : 0;
+            if(!warpVertices) {
+                lastError =
+                    std::string("warp vertex buffer failed: ") + SDL_GetError();
+                return false;
+            }
+        }
+        if(!warpUpload || warpUploadBytes < kVertexBytes) {
+            if(warpUpload)
+                SDL_ReleaseGPUTransferBuffer(
+                    dev, static_cast<SDL_GPUTransferBuffer *>(warpUpload));
+            SDL_GPUTransferBufferCreateInfo ti{};
+            ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+            ti.size = static_cast<Uint32>(kVertexBytes);
+            warpUpload = SDL_CreateGPUTransferBuffer(dev, &ti);
+            warpUploadBytes = warpUpload ? kVertexBytes : 0;
+            if(!warpUpload) {
+                lastError = std::string("warp transfer buffer failed: ") +
+                    SDL_GetError();
+                return false;
+            }
+        }
+
+        // 顶点着色器有一个 uniform（目标像素尺寸），不能用只设 samplers 的
+        // CreateShader：那样 num_uniform_buffers 是 0，push 的槽被丢掉，
+        // 着色器读到 size = 0 → 顶点全部落到屏幕外、一笔都画不出来。
+        const ShaderBlob vsBlob = WarpVertexBlob();
+        SDL_GPUShaderCreateInfo vsInfo{};
+        vsInfo.code_size = vsBlob.size;
+        vsInfo.code = static_cast<const Uint8 *>(vsBlob.code);
+        vsInfo.entrypoint = vsBlob.entrypoint;
+        vsInfo.format = vsBlob.format;
+        vsInfo.stage = SDL_GPU_SHADERSTAGE_VERTEX;
+        vsInfo.num_samplers = 0;
+        vsInfo.num_uniform_buffers = 1;
+        SDL_GPUShader *vs = SDL_CreateGPUShader(dev, &vsInfo);
+        if(!vs)
+            lastError =
+                std::string("SDL_CreateGPUShader failed: ") + SDL_GetError();
+        const ShaderBlob fsBlob = WarpFragmentBlob();
+        SDL_GPUShaderCreateInfo fsInfo{};
+        fsInfo.code_size = fsBlob.size;
+        fsInfo.code = static_cast<const Uint8 *>(fsBlob.code);
+        fsInfo.entrypoint = fsBlob.entrypoint;
+        fsInfo.format = fsBlob.format;
+        fsInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+        fsInfo.num_samplers = 1;
+        fsInfo.num_uniform_buffers = 2;
+        SDL_GPUShader *fs = SDL_CreateGPUShader(dev, &fsInfo);
+        if(!vs || !fs) {
+            if(vs)
+                SDL_ReleaseGPUShader(dev, vs);
+            if(fs)
+                SDL_ReleaseGPUShader(dev, fs);
+            return false;
+        }
+        SDL_GPUGraphicsPipelineCreateInfo pipe{};
+        pipe.vertex_shader = vs;
+        pipe.fragment_shader = fs;
+        pipe.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        pipe.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        pipe.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        pipe.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+        // 顶点布局：aPos(float2) + aUVW(float3)。
+        SDL_GPUVertexBufferDescription vb{};
+        vb.slot = 0;
+        vb.pitch = static_cast<Uint32>(kStride);
+        vb.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+        SDL_GPUVertexAttribute attrs[2]{};
+        attrs[0].location = 0;
+        attrs[0].buffer_slot = 0;
+        attrs[0].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
+        attrs[0].offset = 0;
+        attrs[1].location = 1;
+        attrs[1].buffer_slot = 0;
+        attrs[1].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
+        attrs[1].offset = 2 * sizeof(float);
+        pipe.vertex_input_state.vertex_buffer_descriptions = &vb;
+        pipe.vertex_input_state.num_vertex_buffers = 1;
+        pipe.vertex_input_state.vertex_attributes = attrs;
+        pipe.vertex_input_state.num_vertex_attributes = 2;
+        SDL_GPUColorTargetDescription col{};
+        col.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        if(blend == WarpBlend::AlphaBlend) {
+            // 软件的 AlphaBlend 是 d + ((s-d)*a)>>8（整数、÷256）；固定管线
+            // 是 s*a/255 + d*(1-a/255)，两者最多差 1~2 级。
+            col.blend_state.enable_blend = true;
+            col.blend_state.src_color_blendfactor =
+                SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+            col.blend_state.dst_color_blendfactor =
+                SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+            col.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+            col.blend_state.src_alpha_blendfactor =
+                SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+            col.blend_state.dst_alpha_blendfactor =
+                SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+            col.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+        } else if(blend == WarpBlend::PremulAlpha) {
+            // 预乘空间相加：软件 `TVPAlphaBlend_a` = TVPAddAlphaBlend_a_d，即
+            // color = saturate(dst + src)、alpha = srcA + dstA*(1-srcA)。注意
+            // 颜色是**加算**而不是 over（我一开始按 over 写，非透明目标上差
+            // 到 192 级、36% 像素，被单测抓到）。
+            col.blend_state.enable_blend = true;
+            col.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+            col.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+            col.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+            col.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+            col.blend_state.dst_alpha_blendfactor =
+                SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+            col.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+        } else if(blend == WarpBlend::CopyRgb) {
+            // CopyColor：只写 RGB，保留目标 alpha。
+            col.blend_state.enable_color_write_mask = true;
+            col.blend_state.color_write_mask = SDL_GPU_COLORCOMPONENT_R |
+                SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B;
+        }
+        pipe.target_info.color_target_descriptions = &col;
+        pipe.target_info.num_color_targets = 1;
+        SDL_GPUGraphicsPipeline *pipeline =
+            SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+        SDL_ReleaseGPUShader(dev, vs);
+        SDL_ReleaseGPUShader(dev, fs);
+        if(!pipeline) {
+            lastError = std::string("pipeline(warp) failed: ") + SDL_GetError();
+            return false;
+        }
+        SDL_GPUSamplerCreateInfo si{};
+        si.min_filter = SDL_GPU_FILTER_NEAREST;
+        si.mag_filter = SDL_GPU_FILTER_NEAREST;
+        si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+        si.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        si.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        SDL_GPUSampler *sampler = SDL_CreateGPUSampler(dev, &si);
+        SDL_GPUCommandBuffer *cmd =
+            sampler ? SDL_AcquireGPUCommandBuffer(dev) : nullptr;
+        if(!sampler || !cmd) {
+            if(sampler)
+                SDL_ReleaseGPUSampler(dev, sampler);
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            lastError = "warp command buffer failed";
+            return false;
+        }
+        void *mapped = SDL_MapGPUTransferBuffer(
+            dev, static_cast<SDL_GPUTransferBuffer *>(warpUpload), false);
+        if(!mapped) {
+            SDL_ReleaseGPUSampler(dev, sampler);
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            lastError = "warp map failed";
+            return false;
+        }
+        std::memcpy(mapped, vertices, sizeof(vertices));
+        SDL_UnmapGPUTransferBuffer(
+            dev, static_cast<SDL_GPUTransferBuffer *>(warpUpload));
+        SDL_GPUTransferBufferLocation from{};
+        from.transfer_buffer = static_cast<SDL_GPUTransferBuffer *>(warpUpload);
+        from.offset = 0;
+        SDL_GPUBufferRegion to{};
+        to.buffer = static_cast<SDL_GPUBuffer *>(warpVertices);
+        to.offset = 0;
+        to.size = static_cast<Uint32>(kVertexBytes);
+        SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+        SDL_UploadToGPUBuffer(copy, &from, &to, false);
+        SDL_EndGPUCopyPass(copy);
+
+        // 顶点槽：目标像素尺寸（窗口坐标 → NDC）。片元槽：插值与混合模式。
+        const float target[4] = { static_cast<float>(dst.GetWidth()),
+                                  static_cast<float>(dst.GetHeight()), 0.0f,
+                                  0.0f };
+        SDL_PushGPUVertexUniformData(cmd, 0, target, sizeof(target));
+        // 槽序 = 着色器 binding = MSL buffer(N)：0 是采样边界、1 是插值/混合
+        // 参数（见 gpu_warp.frag 的注释：必须跟首次使用顺序一致）。
+        const int32_t bounds[4] = { sampleX, sampleY, sampleX + sampleW,
+                                    sampleY + sampleH };
+        SDL_PushGPUFragmentUniformData(cmd, 0, bounds, sizeof(bounds));
+        const float params[4] = { filter == WarpFilter::Nearest ? 0.0f : 1.0f,
+                                  static_cast<float>(blend), 0.0f, 0.0f };
+        SDL_PushGPUFragmentUniformData(cmd, 1, params, sizeof(params));
+
+        SDL_GPUColorTargetInfo targetInfo{};
+        targetInfo.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
+        targetInfo.load_op = SDL_GPU_LOADOP_LOAD;
+        targetInfo.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass *pass =
+            SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
+        SDL_GPUViewport viewport{ 0.0f,
+                                  0.0f,
+                                  static_cast<float>(dst.GetWidth()),
+                                  static_cast<float>(dst.GetHeight()),
+                                  0.0f,
+                                  1.0f };
+        SDL_SetGPUViewport(pass, &viewport);
+        SDL_Rect scissor{ clipX, clipY, clipW, clipH };
+        SDL_SetGPUScissor(pass, &scissor);
+        SDL_BindGPUGraphicsPipeline(pass, pipeline);
+        SDL_GPUBufferBinding binding{};
+        binding.buffer = static_cast<SDL_GPUBuffer *>(warpVertices);
+        binding.offset = 0;
+        SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
+        SDL_GPUTextureSamplerBinding texel{};
+        texel.texture = static_cast<SDL_GPUTexture *>(src.GpuHandle());
+        texel.sampler = sampler;
+        SDL_BindGPUFragmentSamplers(pass, 0, &texel, 1);
+        SDL_DrawGPUPrimitives(pass, 6, 1, 0, 0);
+        SDL_EndGPURenderPass(pass);
+
+        const bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
+        if(!submitted)
+            lastError = std::string("warp submit failed: ") + SDL_GetError();
         SDL_ReleaseGPUSampler(dev, sampler);
         SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
         if(submitted)
