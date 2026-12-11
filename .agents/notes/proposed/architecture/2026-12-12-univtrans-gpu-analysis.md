@@ -64,3 +64,25 @@ GPU 侧接管时必须像 `AdjustGamma`/`DoBoxBlur` 那样补 `QueryParameterInt
   同一时序，否则过渡帧与软件不一致。
 - 若只做 lerp 路径，必须在 `[gpu-fallback]` 汇总里能看到 switch 路径的次数，否则
   "G2 完成"会是假象。
+## 2026-12-12 首版实现失败记录（已 revert）
+
+首版 GPU 实现（提交 `85f53119`，已用 `97adaf3e` revert）包含了着色器内计算
+BlendTable、三采样器与 `TryGpuUnivTrans`。用 tvpgl 的 `TVPUnivTransBlend` 做
+oracle 逐字节比对后，**硬件结果与软件/oracle 相差 236 级**（`max_delta=236`），
+说明像素语义没有对齐。已确认不是绑定顺序问题（生成的 MSL 签名已核对并修正）。
+
+因此该实现**不可信**，已整体撤销，引擎回到软件回退。重做时建议：
+
+1. 不要"另写一遍公式"，而是把 `BlendTable` 由 CPU 侧用软件同一个
+   `TVPInitUnivTransBlendTable` 生成后上传成 R8 256x1 纹理——首版在着色器里
+   用整数公式重算，虽形式上等价，但 `phase`/`vague` 的取值时序可能与软件不同
+   （软件只在写 phase 时重算表，写 vague 不重算），这是首要怀疑点。
+2. 先只做 `UnivTransBlend`（`_c`）一个名字，用 oracle 单测锁死后再扩到 `_d`/`_a`
+   ——三者的 alpha 处理不同，不能共用一条路径。
+3. 调试顺序：先用 1x1 纹理、rule 固定为 0/128/255 三个值，打印硬件与 oracle
+   的中间量（opa、s1、s2、out），确认 opa 是否取到同一个值。
+
+教训：`gpu-impl` 的原版实现（工作树里那份 123 行、区分 `_c`/`_d`/`_a` 的版本）
+比这份更接近正确，但它与已提交的 `SdlGpu.cpp` 接口不匹配（调用了不存在的
+`Device::UnivTrans`），并发写入同一批文件导致两者被混在一起。**同一批热点文件
+只能有一个写入者**这条计划约束必须遵守。
