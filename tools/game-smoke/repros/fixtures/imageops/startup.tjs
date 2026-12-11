@@ -41,11 +41,14 @@ try {
             var rgb = layer.getMainPixel(x, y);
             var alpha = layer.getMaskPixel(x, y);
             var expected = colors[i];
-            // Existing software PerspectiveAlphaBlend_a converts straight RGB
-            // with alpha/256 before blending: even alpha=255 truncates a byte.
-            // The repro marks the renderer in a file; the engine has no
-            // -imageops-renderer switch.
-            if(name == "perspective" && Storages.isExistentStorage(System.exePath + "imageops-renderer-software.txt"))
+            // PerspectiveAlphaBlend_a 在软件与 GPU 上都按 alpha/256 截断
+            // （软件是 tvpgl.h 的 TVPMulColor，GPU 是 gpu_blend2.frag 的
+            // mulColorFac），所以 alpha=255 时 64→63、160→159，两个后端
+            // 的期望值相同。旧实现按 imageops-renderer-software.txt 标记区分
+            // 渲染器，但 window_parity 不创建该标记，且 --renderer 是 parser 级
+            // 参数、System.getArgument 取不到值，结果软件后端按 64 断言而抛异常，
+            // verify 中止后面板根本没被 copyRect 到根图层（两帧都不可比）。
+            if(name == "perspective")
                 expected = ((((expected >> 16) * 255 >> 8) << 16) |
                     (((((expected >> 8) & 255) * 255) >> 8) << 8) |
                     (((expected & 255) * 255) >> 8));

@@ -25,13 +25,19 @@ PNG 仍应实际查看，不能把颜色数量当作完整布局/边缘逐字节
 无脚本错误、正常退出 0；任何超时强停都失败。原始 process.log、imageops.bmp 与 ui-frame.png
 留在各目录。仅固定不透明区域的检查不代表 alpha 混合、字体、所有 GPU 插值边界或真实游戏验收。
 
-软件透视插件现有 `PerspectiveAlphaBlend_a` 在混合前按 RGB×255/256 截断，
-这些非零不透明色块的结果比 OpenGL 少 1。期望值按 `tvpgl.h` 的旧公式分别固定，
-未放宽像素容差，未修改生产混合代码；实际管理器仍必须由 capture 回执确认。
+`PerspectiveAlphaBlend_a` 在混合前按 RGB×255/256 截断，**软件与 GPU 两个后端
+都是如此**（软件是 `tvpgl.h` 的 `TVPMulColor`，GPU 是 `gpu_blend2.frag` 的
+`mulColorFac`），所以 alpha=255 的非零色块也会少 1：64→63、160→159。期望值一律
+按这条截断公式固定，不存在"软件才减 1"的分支，也不使用像素容差。
 
-初始算法场景的软件最终窗口合成使用 alpha/256 转换，故 PNG 的主色精确期望为
-(63,159,63)、(159,63,159)、(63,63,63)、(159,159,159)；OpenGL 为原色。
-图层 BMP 仍按原色检查，仅软件透视面板再减 1。二者分别检验算法输出与显示合成，均不使用容差。
+早期版本靠 `imageops-renderer-software.txt` 标记区分渲染器，但 `window_parity`
+不创建该标记，而 `--renderer` 是 parser 级参数、`System.getArgument` 取不到值，
+于是软件后端按未截断值断言、`verify("perspective")` 抛异常，面板在 `copyRect`
+之前就中止，导致两帧都不可比。现已改为一律按截断值期望。
+
+GPU 顶点透视路径的几何门限单独声明：`max_delta <= 8`、超阈(>1) `<= 0.1%`，
+依据是软件用 double 反投影 + 1/32 量化而 GPU 只有 float。这是几何场景的例外，
+不适用于上面的颜色断言。
 Linux workflow 用普通应用显式传 `--renderer software` 构建并运行此探针，默认不启用测试驱动。
 
 捕获模式还会依次提交 65×33、66×33、129×65、65×33 和同尺寸 `assignImages` 替换画面，
