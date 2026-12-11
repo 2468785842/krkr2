@@ -59,20 +59,6 @@ vec4 unpackPix(uint v) {
         255.0;
 }
 
-// TVPOpacityOnOpacityTable[addr] / TVPNegativeMulTable[addr]：软件把 addr 当成
-// (row << 8) | col，这里换成 (x = col, y = row) 的纹素。
-uint opacityOnOpacityAt(uint addr) {
-    vec2 uv = (vec2(float(addr & 0xffu), float((addr >> 8) & 0xffu)) + 0.5) /
-        256.0;
-    return byteOf(texture(uOpacityOnOpacity, uv).r);
-}
-
-uint negativeMulAt(uint addr) {
-    vec2 uv = (vec2(float(addr & 0xffu), float((addr >> 8) & 0xffu)) + 0.5) /
-        256.0;
-    return byteOf(texture(uNegativeMul, uv).r);
-}
-
 void main() {
     // 与 gpu_colormap.frag 同一写法：用纹理尺寸与"目标内的偏移"求源坐标，
     // gl_FragCoord 在像素中心，所以 UV 正好落在源像素中心（最近邻 0 误差）。
@@ -120,13 +106,21 @@ void main() {
         uint a1 = s1 >> 24u;
         uint a2 = s2 >> 24u;
         uint addr = (a2 * opa & 0xff00u) + (a1 * (256u - opa) >> 8);
-        uint alpha = opacityOnOpacityAt(addr);
+        // TVPOpacityOnOpacityTable[addr] / TVPNegativeMulTable[addr]：软件把
+        // addr 当成 (row << 8) | col，这里换成 (x = col, y = row) 的纹素。
+        // 查表内联在 main 里而不是写成辅助函数：spirv-cross 按**首次使用**
+        // 分配 MSL 的 texture 索引，辅助函数写在 main 之前会把这两张表排到
+        // texture(0)/(1)，与 Vulkan 按 binding 号的槽位对不上。
+        vec2 tableUv = (vec2(float(addr & 0xffu), float((addr >> 8) & 0xffu)) +
+                        0.5) /
+            256.0;
+        uint alpha = byteOf(texture(uOpacityOnOpacity, tableUv).r);
         uint r = s1 & 0xff00ffu;
         r = (r + (((s2 & 0xff00ffu) - r) * alpha >> 8)) & 0xff00ffu;
         uint g = s1 & 0xff00u;
         g = (g + (((s2 & 0xff00u) - g) * alpha >> 8)) & 0xff00u;
         uint outAlpha = p.params.y != 0
-            ? (negativeMulAt(addr) << 24)
+            ? (byteOf(texture(uNegativeMul, tableUv).r) << 24)
             : ((a1 + ((a2 - a1) * opa >> 8)) << 24);
         oColor = unpackPix(r | g | outAlpha);
         return;
