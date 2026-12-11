@@ -4173,6 +4173,51 @@ namespace {
         return out;
     }
 
+    // 按方法名逐像素调对应的 tvpgl 函数当 oracle：_c / _d / _a 与各自的
+    // switch 变体（vague < 512 时软件走 switch，src1lv = phase、
+    // src2lv = phase - vague）。表仍然用 TVPInitUnivTransBlendTable 生成。
+    std::vector<uint8_t> oracleUnivTransMethod(const UnivTransInput &in,
+                                               int tableVague) {
+        REQUIRE(TVPInitUnivTransBlendTable != nullptr);
+        tjs_uint32 table[256];
+        TVPInitUnivTransBlendTable(table, in.phase, tableVague);
+        const bool switchPath = in.vague < 512;
+        const tjs_int src1lv = in.phase;
+        const tjs_int src2lv = in.phase - tableVague;
+        std::vector<uint8_t> out(static_cast<size_t>(in.w) * in.h * 4u, 0);
+        for(int y = 0; y < in.h; ++y)
+            for(int x = 0; x < in.w; ++x) {
+                const size_t i = static_cast<size_t>(y) * in.w + x;
+                const tjs_uint32 p1 = packAt(in.src1, i);
+                const tjs_uint32 p2 = packAt(in.src2, i);
+                const tjs_uint8 r = in.rule[i];
+                tjs_uint32 dest = 0xFFFFFFFFu;
+                const std::string name = in.method;
+                if(switchPath) {
+                    if(name == "UnivTransBlend_d")
+                        TVPUnivTransBlend_switch_d(&dest, &p1, &p2, &r, table,
+                                                   1, src1lv, src2lv);
+                    else if(name == "UnivTransBlend_a")
+                        TVPUnivTransBlend_switch_a(&dest, &p1, &p2, &r, table,
+                                                   1, src1lv, src2lv);
+                    else
+                        TVPUnivTransBlend_switch(&dest, &p1, &p2, &r, table, 1,
+                                                 src1lv, src2lv);
+                } else if(name == "UnivTransBlend_d") {
+                    TVPUnivTransBlend_d(&dest, &p1, &p2, &r, table, 1);
+                } else if(name == "UnivTransBlend_a") {
+                    TVPUnivTransBlend_a(&dest, &p1, &p2, &r, table, 1);
+                } else {
+                    TVPUnivTransBlend(&dest, &p1, &p2, &r, table, 1);
+                }
+                out[i * 4u + 0] = static_cast<uint8_t>(dest & 0xff);
+                out[i * 4u + 1] = static_cast<uint8_t>((dest >> 8) & 0xff);
+                out[i * 4u + 2] = static_cast<uint8_t>((dest >> 16) & 0xff);
+                out[i * 4u + 3] = static_cast<uint8_t>((dest >> 24) & 0xff);
+            }
+        return out;
+    }
+
     // 逐字节最大差值；不一致时把坐标与两个值打进 INFO。
     int univTransMaxDelta(const std::vector<uint8_t> &got,
                           const std::vector<uint8_t> &want, int w) {
@@ -4322,26 +4367,37 @@ TEST_CASE("UnivTransBlend switch path falls back and is counted") {
     CHECK(hw == soft);
 }
 
-TEST_CASE("UnivTransBlend_d and _a stay on the software path and are counted") {
+TEST_CASE("UnivTransBlend_d and _a match the tvpgl variants") {
     using namespace krkr::sdl::gpu;
     ManagerFixture f;
     if(!f.Ready())
         SKIP(f.Why());
 
-    // _d/_a 的 alpha 语义与 _c 不同（tvpgl.cpp 的 TVPUnivTransBlend_d/_a），
-    // 本轮只做 UnivTransBlend（_c）一个名字：另外两个必须回退软件并计数，
-    // 也不能出现在接管集合里。
-    UnivTransInput in = makeUnivTrans(4, 3);
-    in.phase = 255;
-    in.vague = 512;
+    // _d 用 TVPOpacityOnOpacityTable 求混合强度、alpha 位按
+    // (a1 + ((a2-a1)*opa>>8)) 插值；_a 是 TVPBlendARGB 的四通道 lerp（掩码
+    // 0x00ff00ff / 0xff00ff00）。两者都必须与对应的 tvpgl 函数逐字节一致，
+    // 且真的在 GPU 上接管（不再计 transVariant 回退）。
+    UnivTransInput in = makeUnivTrans(7, 5);
+    in.rule[0] = 0;
+    in.rule[1] = 255;
+    in.rule[2] = 128;
+    const long long beforeVariant = FallbackCount("transVariant");
     for(const char *name : { "UnivTransBlend_d", "UnivTransBlend_a" }) {
-        INFO("method=" << name);
         in.method = name;
-        const long long before = FallbackCount("transVariant");
-        const std::vector<uint8_t> hw = runUnivTrans(f.Hardware, in);
-        const std::vector<uint8_t> soft = runUnivTrans(f.Software, in);
-        CHECK(hw == soft);
-        CHECK(FallbackCount("transVariant") == before + 1);
-        CHECK_FALSE(TakenOverOnGpu(name));
+        for(const int phase : { 255, 600 }) {
+            for(const int vague : { 512, 1024 }) {
+                INFO("method=" << name << " phase=" << phase
+                               << " vague=" << vague);
+                in.phase = phase;
+                in.vague = vague;
+                const std::vector<uint8_t> hw = runUnivTrans(f.Hardware, in);
+                const std::vector<uint8_t> soft = runUnivTrans(f.Software, in);
+                CHECK(hw == soft);
+                CHECK(univTransMaxDelta(
+                          hw, oracleUnivTransMethod(in, in.vague), in.w) == 0);
+                CHECK(TakenOverOnGpu(name));
+            }
+        }
     }
+    CHECK(FallbackCount("transVariant") == beforeVariant);
 }
