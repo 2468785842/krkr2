@@ -4370,8 +4370,8 @@ TEST_CASE("UnivTransBlend switch path matches the tvpgl switch variants") {
     in.rule[4] = 100;
     in.rule[5] = 255;
     const long long beforeSwitch = FallbackCount("transSwitch");
-    for(const char *name : { "UnivTransBlend", "UnivTransBlend_d",
-                             "UnivTransBlend_a" }) {
+    for(const char *name :
+        { "UnivTransBlend", "UnivTransBlend_d", "UnivTransBlend_a" }) {
         in.method = name;
         for(const int phase : { 100, 255 }) {
             for(const int vague : { 64, 300 }) {
@@ -4382,8 +4382,8 @@ TEST_CASE("UnivTransBlend switch path matches the tvpgl switch variants") {
                 const std::vector<uint8_t> hw = runUnivTrans(f.Hardware, in);
                 const std::vector<uint8_t> soft = runUnivTrans(f.Software, in);
                 CHECK(hw == soft);
-                CHECK(univTransMaxDelta(
-                          hw, oracleUnivTransMethod(in, in.vague), in.w) == 0);
+                CHECK(univTransMaxDelta(hw, oracleUnivTransMethod(in, in.vague),
+                                        in.w) == 0);
                 CHECK(TakenOverOnGpu(name));
             }
         }
@@ -4417,8 +4417,8 @@ TEST_CASE("UnivTransBlend_d and _a match the tvpgl variants") {
                 const std::vector<uint8_t> hw = runUnivTrans(f.Hardware, in);
                 const std::vector<uint8_t> soft = runUnivTrans(f.Software, in);
                 CHECK(hw == soft);
-                CHECK(univTransMaxDelta(
-                          hw, oracleUnivTransMethod(in, in.vague), in.w) == 0);
+                CHECK(univTransMaxDelta(hw, oracleUnivTransMethod(in, in.vague),
+                                        in.w) == 0);
                 CHECK(TakenOverOnGpu(name));
             }
         }
