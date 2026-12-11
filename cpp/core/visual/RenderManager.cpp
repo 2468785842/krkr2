@@ -1798,8 +1798,12 @@ template <int THREAD_FACTOR,
 class tTVPRenderMethod_UnivTransBlt : public tTVPRenderMethod_Software {
 protected:
     tjs_int tpitch, spitch, dpitch, rpitch;
-    tjs_int phase, vague;
-    tjs_uint32 BlendTable[256];
+    // 参数未写入时的起点：此前 phase/vague/BlendTable 都是未初始化值，而 GPU
+    // 后端要读回它们（见 QueryParameterInt / QueryParameterPtr）才能决定接管
+    // 哪条路，读到随机值会让"接管还是回退"不可预测。置 0 是确定行为：phase
+    // 0 / vague 0 走 switch 路径、表全 0（opa=0）。
+    tjs_int phase = 0, vague = 0;
+    tjs_uint32 BlendTable[256] = {};
 
 public:
     void DoRender(iTVPTexture2D *_tar, const tTVPRect &rctar,
@@ -1840,6 +1844,8 @@ public:
             return 0;
         if(!strcmp(name, "vague"))
             return 1;
+        if(!strcmp(name, "blendTable"))
+            return 2;
         return -1;
     }
     void SetParameterInt(int id, int v) override {
@@ -1854,6 +1860,28 @@ public:
             default:
                 break;
         }
+    }
+    // GPU 后端要读回参数才能复刻同一次绘制：vague 决定走 lerp 还是 switch
+    // 路径，blendTable 是**软件自己那张表**（写 phase 时用
+    // TVPInitUnivTransBlendTable 生成、写 vague 不重算）。按 (phase, vague)
+    // 重算会在"写完 phase 又改 vague"的帧上拿到另一张表。
+    bool QueryParameterInt(int id, int &v) override {
+        switch(id) {
+            case 0:
+                v = phase;
+                return true;
+            case 1:
+                v = vague;
+                return true;
+            default:
+                return false;
+        }
+    }
+    bool QueryParameterPtr(int id, const void *&v) override {
+        if(id != 2)
+            return false;
+        v = BlendTable;
+        return true;
     }
 
     virtual void PartialProc(iTVPTexture2D *tar, tjs_int tx, tjs_int ty,

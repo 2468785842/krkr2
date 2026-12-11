@@ -85,6 +85,10 @@ namespace krkr::sdl::gpu {
             return Blend(kGpuFilterFragMsl, kGpuFilterFragSpirv,
                          kGpuFilterFragSpirvSize);
         }
+        ShaderBlob UnivTransFragmentBlob() {
+            return Blend(kGpuUnivTransFragMsl, kGpuUnivTransFragSpirv,
+                         kGpuUnivTransFragSpirvSize);
+        }
 
         SDL_GPUShaderFormat DeviceShaderFormats() {
 #if defined(__APPLE__)
@@ -197,6 +201,9 @@ namespace krkr::sdl::gpu {
         blurScratchHeight = 0;
         evenTable.reset();
         evenTableArea = 0;
+        // 转场 BlendTable 也是本设备的纹理（Reset 之后旧句柄不能再用）。
+        univTransTable.reset();
+        univTransTableValid = false;
         if(device) {
             auto *dev = static_cast<SDL_GPUDevice *>(device);
             // 缓存的呈现资源可能还被在途命令缓冲引用：必须等 GPU 空闲再释放，
@@ -2438,6 +2445,182 @@ namespace krkr::sdl::gpu {
         if(!submitted)
             lastError =
                 std::string("colormap submit failed: ") + SDL_GetError();
+        SDL_ReleaseGPUSampler(dev, sampler);
+        SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+        if(submitted)
+            dst.MarkGpuModified();
+        return submitted;
+    }
+
+    bool Device::UnivTransBlend(Texture &dst, Texture &src1, Texture &src2,
+                                Texture &rule, const tjs_uint8 *blendTable,
+                                int dx, int dy, int s1x, int s1y, int s2x,
+                                int s2y, int rx, int ry, int w, int h) {
+        if(!Valid()) {
+            lastError = "device is not created";
+            return false;
+        }
+        if(dst.GetFormat() != TVPTextureFormat::RGBA ||
+           src1.GetFormat() != TVPTextureFormat::RGBA ||
+           src2.GetFormat() != TVPTextureFormat::RGBA ||
+           rule.GetFormat() != TVPTextureFormat::Gray) {
+            lastError = "UnivTransBlend needs RGBA operands and a Gray rule";
+            return false;
+        }
+        if(!blendTable) {
+            lastError = "UnivTransBlend needs the software BlendTable";
+            return false;
+        }
+        if(w <= 0 || h <= 0 || dx < 0 || dy < 0 ||
+           dx + w > static_cast<int>(dst.GetWidth()) ||
+           dy + h > static_cast<int>(dst.GetHeight()) || s1x < 0 || s1y < 0 ||
+           s1x + w > static_cast<int>(src1.GetWidth()) ||
+           s1y + h > static_cast<int>(src1.GetHeight()) || s2x < 0 || s2y < 0 ||
+           s2x + w > static_cast<int>(src2.GetWidth()) ||
+           s2y + h > static_cast<int>(src2.GetHeight()) || rx < 0 || ry < 0 ||
+           rx + w > static_cast<int>(rule.GetWidth()) ||
+           ry + h > static_cast<int>(rule.GetHeight())) {
+            lastError = "UnivTransBlend out of bounds";
+            return false;
+        }
+        // 表：软件在写 phase 时用 TVPInitUnivTransBlendTable 生成后留在方法类
+        // 里，这里原样上传成 R8 256x1（按内容缓存，phase 不变就不重建纹理）。
+        // 绝不在这里按 (phase, vague) 重算：软件写 vague 时不重算表，重算会在
+        // "写完 phase 又改 vague"的帧上与软件取到不同的表。
+        if(!univTransTableValid ||
+           std::memcmp(univTransTableBytes, blendTable,
+                       sizeof(univTransTableBytes)) != 0) {
+            std::memcpy(univTransTableBytes, blendTable,
+                        sizeof(univTransTableBytes));
+            univTransTable.reset();
+            univTransTable =
+                std::make_unique<Texture>(*this, 256, 1, univTransTableBytes,
+                                          256, false, TVPTextureFormat::Gray);
+            univTransTableValid = univTransTable->Upload();
+            if(!univTransTableValid) {
+                univTransTable.reset();
+                lastError = "UnivTransBlend table upload failed";
+                return false;
+            }
+        }
+        if(!dst.Upload() || !src1.Upload() || !src2.Upload() ||
+           !rule.Upload()) {
+            lastError = "texture upload failed";
+            return false;
+        }
+
+        auto *dev = static_cast<SDL_GPUDevice *>(device);
+        SDL_GPUShader *vs = CreateShader(dev, SDL_GPU_SHADERSTAGE_VERTEX,
+                                         VertexBlob(), 0, lastError);
+        const ShaderBlob fsBlob = UnivTransFragmentBlob();
+        SDL_GPUShaderCreateInfo fsInfo{};
+        fsInfo.code_size = fsBlob.size;
+        fsInfo.code = static_cast<const Uint8 *>(fsBlob.code);
+        fsInfo.entrypoint = fsBlob.entrypoint;
+        fsInfo.format = fsBlob.format;
+        fsInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+        fsInfo.num_samplers = 4;
+        fsInfo.num_uniform_buffers = 2;
+        SDL_GPUShader *fs = SDL_CreateGPUShader(dev, &fsInfo);
+        if(!vs || !fs) {
+            if(vs)
+                SDL_ReleaseGPUShader(dev, vs);
+            if(fs)
+                SDL_ReleaseGPUShader(dev, fs);
+            return false;
+        }
+        SDL_GPUGraphicsPipelineCreateInfo pipe{};
+        pipe.vertex_shader = vs;
+        pipe.fragment_shader = fs;
+        pipe.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        pipe.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        pipe.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        pipe.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+        SDL_GPUColorTargetDescription col{};
+        col.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        // 着色器已经算出最终像素，不开固定管线混合；目标其余像素用 LOAD 保留。
+        col.blend_state.enable_blend = false;
+        pipe.target_info.color_target_descriptions = &col;
+        pipe.target_info.num_color_targets = 1;
+        SDL_GPUGraphicsPipeline *pipeline =
+            SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+        SDL_ReleaseGPUShader(dev, vs);
+        SDL_ReleaseGPUShader(dev, fs);
+        if(!pipeline) {
+            lastError =
+                std::string("pipeline(univtrans) failed: ") + SDL_GetError();
+            return false;
+        }
+        SDL_GPUSamplerCreateInfo si{};
+        si.min_filter = SDL_GPU_FILTER_NEAREST;
+        si.mag_filter = SDL_GPU_FILTER_NEAREST;
+        si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+        si.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        si.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        SDL_GPUSampler *sampler = SDL_CreateGPUSampler(dev, &si);
+        if(!sampler) {
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            return false;
+        }
+        SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+        if(!cmd) {
+            SDL_ReleaseGPUSampler(dev, sampler);
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            return false;
+        }
+        // 槽 0：目标原点与 src1 原点；槽 1：src2 原点与规则掩码原点。每槽
+        // 16 字节，槽序与 gpu_univtrans.frag 的 RectA/RectB 一致。
+        const float rectA[4] = { static_cast<float>(dx), static_cast<float>(dy),
+                                 static_cast<float>(s1x),
+                                 static_cast<float>(s1y) };
+        SDL_PushGPUFragmentUniformData(cmd, 0, rectA, sizeof(rectA));
+        const float rectB[4] = { static_cast<float>(s2x),
+                                 static_cast<float>(s2y),
+                                 static_cast<float>(rx),
+                                 static_cast<float>(ry) };
+        SDL_PushGPUFragmentUniformData(cmd, 1, rectB, sizeof(rectB));
+
+        // 绑定顺序必须与生成的 MSL/SPIR-V 一致：binding 号就是 texture 槽号
+        // （spirv-cross 把 set 2 的 binding N 映射成 texture(N)）。
+        SDL_GPUTextureSamplerBinding bindings[4];
+        bindings[0].texture = static_cast<SDL_GPUTexture *>(src1.GpuHandle());
+        bindings[0].sampler = sampler;
+        bindings[1].texture = static_cast<SDL_GPUTexture *>(src2.GpuHandle());
+        bindings[1].sampler = sampler;
+        bindings[2].texture = static_cast<SDL_GPUTexture *>(rule.GpuHandle());
+        bindings[2].sampler = sampler;
+        bindings[3].texture =
+            static_cast<SDL_GPUTexture *>(univTransTable->GpuHandle());
+        bindings[3].sampler = sampler;
+
+        SDL_GPUColorTargetInfo targetInfo{};
+        targetInfo.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
+        targetInfo.load_op = SDL_GPU_LOADOP_LOAD;
+        targetInfo.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass *pass =
+            SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
+        if(dx != 0 || dy != 0 || w != static_cast<int>(dst.GetWidth()) ||
+           h != static_cast<int>(dst.GetHeight())) {
+            SDL_GPUViewport viewport{ static_cast<float>(dx),
+                                      static_cast<float>(dy),
+                                      static_cast<float>(w),
+                                      static_cast<float>(h),
+                                      0.0f,
+                                      1.0f };
+            SDL_SetGPUViewport(pass, &viewport);
+            SDL_Rect scissor{ dx, dy, w, h };
+            SDL_SetGPUScissor(pass, &scissor);
+        }
+        SDL_BindGPUGraphicsPipeline(pass, pipeline);
+        SDL_BindGPUFragmentSamplers(pass, 0, bindings, 4);
+        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        SDL_EndGPURenderPass(pass);
+
+        const bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
+        if(!submitted)
+            lastError =
+                std::string("univtrans submit failed: ") + SDL_GetError();
         SDL_ReleaseGPUSampler(dev, sampler);
         SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
         if(submitted)

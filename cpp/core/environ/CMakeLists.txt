@@ -116,7 +116,8 @@ set(SDLGPU_SHADER_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_fill.frag
     ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_colormap.frag
     ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_resize.frag
-    ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_filter.frag)
+    ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_filter.frag
+    ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_univtrans.frag)
 if(KRKR2_SDLGPU_SHADERS)
 add_custom_command(
     OUTPUT ${SDLGPU_GEN_DIR}/GpuShaders.h
@@ -137,7 +138,7 @@ else()
     set(SDLGPU_STUB "")
     foreach(prefix kGpuVert kGpuSolidFrag kGpuTextureFrag kGpuRectVert
             kGpuBlend2Frag kGpuFillFrag kGpuColorMapFrag kGpuResizeFrag
-            kGpuFilterFrag)
+            kGpuFilterFrag kGpuUnivTransFrag)
         string(APPEND SDLGPU_STUB
             "static const unsigned char ${prefix}Spirv[1] = {0};\n"
             "static const unsigned long ${prefix}SpirvSize = 0;\n"

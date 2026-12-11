@@ -418,6 +418,17 @@ namespace krkr::sdl::gpu {
         bool ColorMap(Texture &dst, Texture &mask, ColorMapOp op,
                       uint32_t color, int opacity, const BlendRegion &region);
 
+        // 通用转场（UnivTransBlend 的 lerp 路径）在 GPU 上复刻
+        // TVPUnivTransBlend_c：src1/src2 只读、规则掩码是 8bit，目标是纯写
+        // （不需要目标快照）。四个矩形同尺寸，各自的左上角单独给出。
+        // blendTable 是软件方法类里那张 BlendTable 的 256 个 8 位值：由软件
+        // 同一个 TVPInitUnivTransBlendTable 生成，这里原样上传成 R8 256x1，
+        // 不在着色器里重算（软件只在写 phase 时重算，写 vague 不重算）。
+        bool UnivTransBlend(Texture &dst, Texture &src1, Texture &src2,
+                            Texture &rule, const tjs_uint8 *blendTable, int dx,
+                            int dy, int s1x, int s1y, int s2x, int s2y, int rx,
+                            int ry, int w, int h);
+
         // 两张 256x256 定点表按需常驻上传（R8）。混合与文字两条路径都要采样，
         // 失败返回 false（调用方回退软件，不能静默用错表）。
         bool EnsureLookupTables();
@@ -527,6 +538,11 @@ namespace krkr::sdl::gpu {
         // BoxBlur 的平局取向表（256x1 R8，按 area 缓存；见 BlurEvenBytes）。
         std::unique_ptr<Texture> evenTable;
         int evenTableArea = 0;
+        // UnivTransBlend 的 BlendTable（R8 256x1）。表随 phase 变化，按内容
+        // 缓存：只有 256 个字节真的变了才重建纹理。
+        std::unique_ptr<Texture> univTransTable;
+        tjs_uint8 univTransTableBytes[256] = {};
+        bool univTransTableValid = false;
         void *resampleWeights = nullptr; // SDL_GPUTexture*
         int resampleWeightsWidth = 0;
         std::string lastError;

@@ -40,6 +40,9 @@ namespace krkr::sdl::gpu {
             NoOpacity, // 取不到 opacity 参数
             Flip, // 倒置 rect（翻转）
             AreaScale, // StretchType=1（Area）的缩放：变长权重，仍走软件
+            TransSwitch, // UnivTransBlend 的 vague < 512：switch 阈值分支
+            TransVariant, // UnivTransBlend_d/_a：alpha 语义不同，只做 _c
+            TransParam, // 取不到 UnivTransBlend 的 vague/BlendTable 参数
             KindCount
         };
         static constexpr int kFallbackKindCount =
@@ -63,6 +66,12 @@ namespace krkr::sdl::gpu {
                     return "flip";
                 case FallbackKind::AreaScale:
                     return "areaScale";
+                case FallbackKind::TransSwitch:
+                    return "transSwitch";
+                case FallbackKind::TransVariant:
+                    return "transVariant";
+                case FallbackKind::TransParam:
+                    return "transParam";
                 default:
                     return "?";
             }
@@ -85,6 +94,14 @@ namespace krkr::sdl::gpu {
                     return "翻转绘制交给软件";
                 case FallbackKind::AreaScale:
                     return "Area 缩放（变长权重表）本轮仍走软件";
+                case FallbackKind::TransSwitch:
+                    return "通用转场的 vague < 512（switch 阈值分支）本轮仍走"
+                           "软件";
+                case FallbackKind::TransVariant:
+                    return "UnivTransBlend_d/_a 的 alpha 语义不同，本轮只接管"
+                           " UnivTransBlend";
+                case FallbackKind::TransParam:
+                    return "取不到通用转场的 vague/BlendTable 参数，按软件路径";
                 default:
                     return "未知原因";
             }
@@ -453,6 +470,11 @@ namespace krkr::sdl::gpu {
                         return;
                 }
                 if(TryGpuAlphaD(method, tar, rctar, textures))
+                    return;
+                // 通用转场（UnivTransBlend 的 lerp 路径）：三纹理 + 规则掩码，
+                // 目标是纯写。与 AlphaBlend_d 一样属于一致性能力，不受
+                // KRKR2_GPU_COPY 开关限制。
+                if(TryGpuUnivTrans(method, tar, rctar, textures))
                     return;
                 // 单纹理整数算子（RemoveConstOpacity / AdjustGamma* /
                 // AlphaToAdditiveAlpha / AdditiveAlphaToAlpha / DoGrayScale /
@@ -1211,6 +1233,135 @@ namespace krkr::sdl::gpu {
                                      "[gpu] 接管 %s（8bit 覆盖率查表合成）\n",
                                      name.c_str());
                 }
+                return true;
+            }
+
+            // 通用转场（UnivTransBlend）的 lerp 路径。软件侧（RenderManager.cpp
+            // 的 tTVPRenderMethod_UnivTransBlt::DoRender）拿三个纹理：
+            //   textures[0] = src1、textures[1] = src2（只读）、
+            //   textures[2] = 8bit 规则掩码
+            // 目标是纯写，所以不需要目标快照（比 AlphaBlend_d 简单）。
+            // 只接管 vague >= 512 的逐像素 lerp；vague < 512 走
+            // TVPUnivTransBlend_switch 的阈值分支（约 207 行），按 TransSwitch
+            // 计数后交回软件——做成可见的缺口，不静默回退。_d/_a 的 alpha 语义
+            // 与 _c 不同，本轮只做 UnivTransBlend 一个名字。
+            bool TryGpuUnivTrans(iTVPRenderMethod *method, iTVPTexture2D *tar,
+                                 const tTVPRect &rctar,
+                                 const tRenderTexRectArray &textures) {
+                if(!method)
+                    return false;
+                const std::string &name = method->GetName();
+                if(name != "UnivTransBlend") {
+                    if(name == "UnivTransBlend_d" || name == "UnivTransBlend_a")
+                        NoteFallback(FallbackKind::TransVariant, name);
+                    return false;
+                }
+                // vague 决定走哪条路：>= 512 才是逐像素 lerp。
+                int vague = 0;
+                const int vagueId = method->EnumParameterID("vague");
+                if(vagueId < 0 || !method->QueryParameterInt(vagueId, vague)) {
+                    NoteFallback(FallbackKind::TransParam, name);
+                    return false;
+                }
+                if(vague < 512) {
+                    NoteFallback(FallbackKind::TransSwitch, name);
+                    return false;
+                }
+                // 表必须是软件方法类里的那一张：它在写 phase 时由
+                // TVPInitUnivTransBlendTable 生成，写 vague 不重算。按
+                // (phase, vague) 在这里重算会在"写完 phase 又改 vague"的帧上
+                // 拿到另一张表（首版 G2 在着色器里重算，实测差 236 级）。
+                const int tableId = method->EnumParameterID("blendTable");
+                const void *tablePtr = nullptr;
+                if(tableId < 0 ||
+                   !method->QueryParameterPtr(tableId, tablePtr) || !tablePtr) {
+                    NoteFallback(FallbackKind::TransParam, name);
+                    return false;
+                }
+                if(textures.size() != 3) {
+                    NoteFallback(FallbackKind::Geometry, name);
+                    return false;
+                }
+                auto *dst = AsHybrid(tar);
+                auto *src1 = AsHybrid(textures[0].first);
+                auto *src2 = AsHybrid(textures[1].first);
+                auto *rule = AsHybrid(textures[2].first);
+                if(!dst || !src1 || !src2 || !rule ||
+                   dst->GetFormat() != TVPTextureFormat::RGBA ||
+                   src1->GetFormat() != TVPTextureFormat::RGBA ||
+                   src2->GetFormat() != TVPTextureFormat::RGBA ||
+                   rule->GetFormat() != TVPTextureFormat::Gray) {
+                    NoteFallback(FallbackKind::NotHybrid, name);
+                    return false;
+                }
+                // 同一张纹理既当采样源又当渲染目标在 Vulkan/Metal 上是未定义
+                // 行为（软件逐行读写可以）：交回软件并记几何回退。
+                if(dst == src1 || dst == src2 || dst == rule) {
+                    NoteFallback(FallbackKind::Geometry, name);
+                    return false;
+                }
+                const tTVPRect rc1 = textures[0].second;
+                const tTVPRect rc2 = textures[1].second;
+                const tTVPRect rcr = textures[2].second;
+                const int dw = rctar.right - rctar.left;
+                const int dh = rctar.bottom - rctar.top;
+                if(dw <= 0 || dh <= 0 || rc1.right <= rc1.left ||
+                   rc1.bottom <= rc1.top || rc2.right <= rc2.left ||
+                   rc2.bottom <= rc2.top || rcr.right <= rcr.left ||
+                   rcr.bottom <= rcr.top) {
+                    NoteFallback(FallbackKind::Geometry, name);
+                    return false;
+                }
+                // 软件 DoRender 断言四个矩形同尺寸（它既不缩放也不翻转）。
+                if(rc1.right - rc1.left != dw || rc1.bottom - rc1.top != dh ||
+                   rc2.right - rc2.left != dw || rc2.bottom - rc2.top != dh ||
+                   rcr.right - rcr.left != dw || rcr.bottom - rcr.top != dh) {
+                    NoteFallback(FallbackKind::Scale, name);
+                    return false;
+                }
+                if(rctar.left < 0 || rctar.top < 0 ||
+                   rctar.right > static_cast<int>(dst->GetWidth()) ||
+                   rctar.bottom > static_cast<int>(dst->GetHeight()) ||
+                   rc1.left < 0 || rc1.top < 0 ||
+                   rc1.right > static_cast<int>(src1->GetWidth()) ||
+                   rc1.bottom > static_cast<int>(src1->GetHeight()) ||
+                   rc2.left < 0 || rc2.top < 0 ||
+                   rc2.right > static_cast<int>(src2->GetWidth()) ||
+                   rc2.bottom > static_cast<int>(src2->GetHeight()) ||
+                   rcr.left < 0 || rcr.top < 0 ||
+                   rcr.right > static_cast<int>(rule->GetWidth()) ||
+                   rcr.bottom > static_cast<int>(rule->GetHeight())) {
+                    NoteFallback(FallbackKind::Geometry, name);
+                    return false;
+                }
+                // 软件的表是 256 个 tjs_uint32、取值 0..255；R8 纹理按字节原样
+                // 上传，所以先摘成 256 字节（不能直接把 uint32 数组当字节数组
+                // 传：那会变成"每 4 字节里只有 1 个有效值"）。
+                const tjs_uint32 *table32 =
+                    static_cast<const tjs_uint32 *>(tablePtr);
+                tjs_uint8 table[256];
+                for(int i = 0; i < 256; ++i)
+                    table[i] = static_cast<tjs_uint8>(table32[i]);
+                if(!dst->EnsureGpu() || !src1->EnsureGpu() ||
+                   !src2->EnsureGpu() || !rule->EnsureGpu())
+                    return false;
+                {
+                    KRKR2_ZONE("render.gpu.univtrans");
+                    if(!gpu->UnivTransBlend(*dst->Gpu(), *src1->Gpu(),
+                                            *src2->Gpu(), *rule->Gpu(), table,
+                                            rctar.left, rctar.top, rc1.left,
+                                            rc1.top, rc2.left, rc2.top,
+                                            rcr.left, rcr.top, dw, dh))
+                        return false;
+                }
+                dst->MarkGpuModified();
+                NoteTakeover(name);
+                static std::set<std::string> announcedTrans;
+                if(announcedTrans.insert(name).second)
+                    std::fprintf(stderr,
+                                 "[gpu] 接管 %s（通用转场 lerp 路径，"
+                                 "BlendTable 由软件侧生成后上传）\n",
+                                 name.c_str());
                 return true;
             }
 
