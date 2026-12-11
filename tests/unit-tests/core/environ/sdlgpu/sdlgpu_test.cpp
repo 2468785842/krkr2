@@ -2717,6 +2717,9 @@ namespace {
         // 渲染方法名：默认 Copy（写 RGBA）；插件那条透视路径用
         // PerspectiveAlphaBlend_a（预乘 alpha 混合）。
         const char *method = "Copy";
+        // true 时源纹理的 alpha 全部写成 255（不透明源），用来区分
+        // PerspectiveAlphaBlend_a 的不透明/半透明两条路。
+        bool opaque = false;
     };
 
     const WarpCase kWarpCases[] = {
@@ -2820,6 +2823,9 @@ namespace {
 
     std::vector<uint8_t> runWarp(iTVPRenderManager *mgr, const WarpCase &c) {
         std::vector<uint8_t> srcBytes = patternPixels(c.texW, c.texH);
+        if(c.opaque)
+            for(size_t i = 3; i < srcBytes.size(); i += 4)
+                srcBytes[i] = 255;
         std::vector<uint8_t> dstBytes(static_cast<size_t>(c.dstW) * c.dstH * 4u,
                                       0x40);
         iTVPTexture2D *src = mgr->CreateTexture2D(
@@ -2934,6 +2940,50 @@ TEST_CASE("arbitrary triangles and perspective quads are drawn on the GPU") {
     }
     CHECK(TakenOverOnGpu("Copy"));
 }
+
+TEST_CASE("PerspectiveAlphaBlend_a only takes over opaque sources") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 软件的 PerspectiveAlphaBlend_a 是逐像素整数公式：源先按自身 alpha 预乘，
+    // 目标按 (1-sa) 参与，alpha 再走 da+sa-(da*sa>>8)-(da>>8)。固定管线只能
+    // 近似，半透明源会错画（G4 实测 192 级 / 36% 像素），所以半透明源先不
+    // 接管、按 warpAlpha 计数——像素退回软件后逐字节一致。
+    const WarpCase translucent{
+        "fixture panel translucent",
+        true,
+        64,
+        64,
+        0,
+        0,
+        63,
+        63,
+        96,
+        96,
+        { { 8.0, 8.0 }, { 80.0, 12.0 }, { 72.0, 72.0 }, { 12.0, 80.0 } },
+        "PerspectiveAlphaBlend_a",
+        false
+    };
+    const long long beforeAlpha = FallbackCount("warpAlpha");
+    const long long beforeDraw = WarpDrawCount();
+    CHECK(runWarp(f.Hardware, translucent) == runWarp(f.Software, translucent));
+    CHECK(FallbackCount("warpAlpha") == beforeAlpha + 1);
+    CHECK(WarpDrawCount() == beforeDraw);
+
+    // 全不透明像素的源：**也**回退。软件的合成里有 TVPMulColor 的 ×255/256
+    // 截断（不透明源也会掉 1 级：软件 (63,159,63) vs 固定管线 (64,160,64)），
+    // 固定管线复刻不了，所以整条 _a 合成先一律回退——安全侧，不会静默错画。
+    // 精确着色器（读目标快照 + 逐字节截断）落地后再放开。
+    WarpCase opaque = translucent;
+    opaque.name = "fixture panel opaque";
+    opaque.opaque = true;
+    CHECK(runWarp(f.Hardware, opaque) == runWarp(f.Software, opaque));
+    CHECK(FallbackCount("warpAlpha") == beforeAlpha + 2);
+    CHECK(WarpDrawCount() == beforeDraw);
+}
+
 
 TEST_CASE(
     "the axis-aligned quad fast path still bypasses the vertex pipeline") {

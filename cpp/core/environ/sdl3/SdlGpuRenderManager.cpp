@@ -46,6 +46,8 @@ namespace krkr::sdl::gpu {
             TransVariant, // UnivTransBlend_d/_a：alpha 语义不同，只做 _c
             TransParam, // 取不到 UnivTransBlend 的 vague/BlendTable 参数
             FreeGeom, // 任意几何（三角形/透视）的 GPU 顶点绘制拒绝
+            WarpAlpha, // PerspectiveAlphaBlend_a 的半透明源：混合要按软件
+                       // 整数公式（源预乘 + 目标快照），固定管线近似会错画
             KindCount
         };
         static constexpr int kFallbackKindCount =
@@ -77,6 +79,8 @@ namespace krkr::sdl::gpu {
                     return "transParam";
                 case FallbackKind::FreeGeom:
                     return "freeGeom";
+                case FallbackKind::WarpAlpha:
+                    return "warpAlpha";
                 default:
                     return "?";
             }
@@ -110,6 +114,10 @@ namespace krkr::sdl::gpu {
                 case FallbackKind::FreeGeom:
                     return "任意几何（三角形/透视四边形）的 GPU 顶点绘制拒绝，"
                            "交回软件";
+                case FallbackKind::WarpAlpha:
+                    return "透视合成的预乘 alpha "
+                           "混合（PerspectiveAlphaBlend_a）"
+                           "本轮仍走软件：固定管线复刻不了 ×255/256 截断";
                 default:
                     return "未知原因";
             }
@@ -587,6 +595,20 @@ namespace krkr::sdl::gpu {
                 // StretchType → 采样方式。软件 dispatchWarp 把 Area(1)
                 // 当双线性， Cubic(3) 需要 4
                 // 抽头查表，本轮没做：交回软件并计数。
+                // 预乘 alpha 的合成（PerspectiveAlphaBlend_a / AlphaBlend_a）在
+                // 软件里是逐像素整数公式：源先按自身 alpha 预乘（
+                // TVPMulColor(c, a) = (c*a)>>8 逐字节截断），再
+                // sat(add(dst*(1-sa)>>8, src premul))、alpha 走
+                // da+sa-(da*sa>>8) 再减 (da>>8)。
+                //
+                // 固定管线复刻不了这个截断：实测**不透明源**就差 1（软件
+                // (63,159,63) vs 固定管线 (64,160,64)），半透明源更差到 192 级
+                // / 36% 像素。所以整条 _a 合成先不接管、按 warpAlpha 计数，
+                // 等精确着色器（读目标快照 + 逐字节截断）落地再放开。
+                if(blend == krkr::sdl::gpu::WarpBlend::PremulAlpha) {
+                    NoteFallback(FallbackKind::WarpAlpha, name);
+                    return false;
+                }
                 krkr::sdl::gpu::WarpFilter filter;
                 const int stretch = StretchTypeValue();
                 if(stretch == 0)
