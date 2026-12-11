@@ -560,15 +560,9 @@ namespace krkr::sdl::gpu {
                 return true;
             }
 
-            // 渲染方法 → 顶点绘制语义。Copy/CopyColor 是软件"warp + DoRender"
-            // 的直接对应物；AlphaBlend 用固定管线 src-over（软件是整数 ÷256 的
-            // 公式，差 1~2 级，落在几何容差里）。其它方法回退软件并计数。
             // 渲染方法 → 顶点绘制语义。Copy 写 RGBA、CopyColor 只写 RGB
             // （都是纯写入，逐字节可对齐）；alpha 混合类整条回退软件并计数，
             // 原因见 PrepareWarpQuad 的注释。
-            static bool CopyLikeName(const std::string &name) {
-                return name == "Copy" || name == "CopyColor";
-            }
             static bool AlphaBlendName(const std::string &name) {
                 return name == "AlphaBlend" || name == "AlphaBlend_a" ||
                     name == "PerspectiveAlphaBlend_a";
@@ -690,8 +684,7 @@ namespace krkr::sdl::gpu {
                 // 说明上游分类错了，直接判失败而不是静默画错。
                 if(p.blend != krkr::sdl::gpu::WarpBlend::Copy &&
                    p.blend != krkr::sdl::gpu::WarpBlend::CopyRgb) {
-                    std::fprintf(stderr, "[gpu] 顶点管线的混合模式不合法：%s\n",
-                                 p.name.c_str());
+                    NoteFallback(FallbackKind::FreeGeom, p.name);
                     return false;
                 }
                 if(!p.dst->EnsureGpu() || !p.src->EnsureGpu()) {
@@ -802,7 +795,6 @@ namespace krkr::sdl::gpu {
 
             bool TryGpuWarpPerspective(iTVPRenderMethod *method, int nQuads,
                                        iTVPTexture2D *target,
-                                       iTVPTexture2D *reftar,
                                        const tTVPRect &rcclip,
                                        const tTVPPointD *pttar,
                                        const tRenderTexQuadArray &textures) {
@@ -904,8 +896,8 @@ namespace krkr::sdl::gpu {
                 // 会算出零宽矩形、TVPIntersectRect 失败后照样落到
                 // WarpPerspective，所以顶点管线才是与软件同一条路（1:1 与
                 // 缩放都对）。
-                if(TryGpuWarpPerspective(method, nQuads, target, reftar, rcclip,
-                                         pttar, textures))
+                if(TryGpuWarpPerspective(method, nQuads, target, rcclip, pttar,
+                                         textures))
                     return;
                 soft->OperatePerspective(method, nQuads, target, reftar, rcclip,
                                          pttar, textures);

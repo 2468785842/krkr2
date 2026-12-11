@@ -3052,6 +3052,7 @@ TEST_CASE("warp source bounds match the software rcsrc convention") {
     // 采样成 0（边缘一整列变色）。
     WarpCase c = makeWarpCase("interior source", "Copy", false, 255, 64, 64,
                               4.0, 4.0, 42.6, 41.4, 96, 96, quad);
+    const long long draws = WarpDrawCount();
     const std::vector<uint8_t> hw = runWarp(f.Hardware, c);
     const std::vector<uint8_t> sw = runWarp(f.Software, c);
     REQUIRE(hw.size() == sw.size());
@@ -3061,10 +3062,14 @@ TEST_CASE("warp source bounds match the software rcsrc convention") {
             maxDelta,
             std::abs(static_cast<int>(hw[i]) - static_cast<int>(sw[i])));
     INFO("max_delta=" << maxDelta);
-    // 采样空间按软件 rcsrc 口径取 (min, trunc(max)+1)。实测这条几何的残差是
-    // 7（纯 double/float 在 1/32 量化边界上的取舍，和 G4 其它几何同一类），
-    // 因此按声明的几何容差 <=8 断言；越界归零的口径已按软件公式对齐。
+    // 这条几何由 warp 接管（WarpDrawCount+1）。采样空间按软件 rcsrc 口径取
+    // (min, trunc(max)+1)：实测旧口径（max 不 +1）在本例上 max_delta=7、
+    // 新口径同样 7——也就是说本例的 7 是 double/float 在 1/32 量化边界上的
+    // 取舍（G4 声明容差内的同类噪声），**不是**边界口径的可证明差异。所以
+    // 这里按声明容差 <=8 断言，右/下边界的正确性由下面的三角形入口用例与
+    // 代码对齐保证。
     CHECK(maxDelta <= 8);
+    CHECK(WarpDrawCount() == draws + 1);
 }
 
 TEST_CASE("singular or unsupported warp quads fall back before drawing") {
@@ -3153,14 +3158,24 @@ TEST_CASE("axis-aligned perspective quads go through the warp path") {
         CHECK(WarpDrawCount() == draws);
     }
     for(const int stretch : { 2, 3 }) {
-        // 缩放：Linear 由 warp 接管；Cubic(3) 本轮回退 FreeGeom（不接管）。
+        // Linear(2) 由 warp 接管（软件同一条 WarpPerspective，逐字节相等）；
+        // Cubic(3) 本轮不接管——记一次 FreeGeom、不动 WarpDrawCount，像素由
+        // 软件给出因此天然逐字节相等。两种 stretch 的期望必须分开写，不能
+        // 用一条 "draws+1" 混过去（上一轮就是这么把 Cubic 漏掉的）。
         INFO("scaled stretch=" << stretch);
-        WarpCase c = makeWarpCase("axis-aligned scaled", "Copy", false, 255, 32,
-                                  32, 0.0, 0.0, 31.0, 31.0, 96, 64, quad,
-                                  stretch);
+        WarpCase c =
+            makeWarpCase("axis-aligned scaled", "Copy", false, 255, 32, 32, 0.0,
+                         0.0, 31.0, 31.0, 96, 64, quad, stretch);
         const long long draws = WarpDrawCount();
+        const long long freeGeom = FallbackCount("freeGeom");
         checkWarpExact(f, c);
-        CHECK(WarpDrawCount() == draws + 1);
+        if(stretch == 3) {
+            CHECK(WarpDrawCount() == draws);
+            CHECK(FallbackCount("freeGeom") == freeGeom + 1);
+        } else {
+            CHECK(WarpDrawCount() == draws + 1);
+            CHECK(FallbackCount("freeGeom") == freeGeom);
+        }
     }
 }
 
@@ -3184,6 +3199,7 @@ TEST_CASE("triangle path locks the software rcsrc source bounds") {
         c.p[i][0] = quad[i][0];
         c.p[i][1] = quad[i][1];
     }
+    const long long draws = WarpDrawCount();
     const std::vector<uint8_t> hw = runWarp(f.Hardware, c);
     const std::vector<uint8_t> sw = runWarp(f.Software, c);
     REQUIRE(hw.size() == sw.size());
@@ -3193,7 +3209,13 @@ TEST_CASE("triangle path locks the software rcsrc source bounds") {
             maxDelta,
             std::abs(static_cast<int>(hw[i]) - static_cast<int>(sw[i])));
     INFO("max_delta=" << maxDelta);
+    // 走 OperateTriangles 的两三角形入口并被 warp
+    // 接管。实测（Windows/Vulkan）： 新口径 (min, trunc(max)+1) 下
+    // max_delta=7（1/32 量化噪声，落在声明容差 内）；把 SampleBounds
+    // 改回旧口径（max 不 +1）后这条用例 max_delta=247
+    // ——右/下边界最后一列被当成越界采样成 0，正是 rcsrc 口径要锁的东西。
     CHECK(maxDelta <= 8);
+    CHECK(WarpDrawCount() == draws + 1);
 }
 
 TEST_CASE("unknown warp methods are counted as freeGeom") {

@@ -126,14 +126,13 @@ namespace krkr::sdl::gpu {
     };
     // 采样方式（对应软件 Interpolation：Area 在 dispatchWarp 里退化成双线性）
     enum class WarpFilter { Nearest = 0, Linear = 1 };
-    // 目标写入方式：Copy 写 RGBA、CopyRgb 只写 RGB（保留目标 alpha，对应
-    // CopyColor）、AlphaBlend 按源 alpha 混合（直通 alpha）、PremulAlpha 是
-    // 预乘 alpha 的 over（对应 AlphaBlend_a / PerspectiveAlphaBlend_a）。
+    // 目标写入方式，只有两种纯写入：Copy 写 RGBA、CopyRgb 只写 RGB（保留
+    // 目标 alpha，对应 CopyColor）。alpha 混合（AlphaBlend / _a /
+    // PerspectiveAlphaBlend_a）在管理器侧整条回退软件，不在这里建模——软件的
+    // 混合是逐像素整数公式，固定管线按 ÷255 算，不透明源就差 1 级。
     enum class WarpBlend {
         Copy = 0,
         CopyRgb = 1,
-        AlphaBlend = 2,
-        PremulAlpha = 3
     };
 
     // 重采样的系数来源。Linear / Cubic 对应 TVPImageOps::MakeAxisFilter（与

@@ -2690,34 +2690,7 @@ namespace krkr::sdl::gpu {
         pipe.vertex_input_state.num_vertex_attributes = 2;
         SDL_GPUColorTargetDescription col{};
         col.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-        if(blend == WarpBlend::AlphaBlend) {
-            // 软件的 AlphaBlend 是 d + ((s-d)*a)>>8（整数、÷256）；固定管线
-            // 是 s*a/255 + d*(1-a/255)，两者最多差 1~2 级。
-            col.blend_state.enable_blend = true;
-            col.blend_state.src_color_blendfactor =
-                SDL_GPU_BLENDFACTOR_SRC_ALPHA;
-            col.blend_state.dst_color_blendfactor =
-                SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-            col.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-            col.blend_state.src_alpha_blendfactor =
-                SDL_GPU_BLENDFACTOR_SRC_ALPHA;
-            col.blend_state.dst_alpha_blendfactor =
-                SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-            col.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-        } else if(blend == WarpBlend::PremulAlpha) {
-            // 预乘空间相加：软件 `TVPAlphaBlend_a` = TVPAddAlphaBlend_a_d，即
-            // color = saturate(dst + src)、alpha = srcA + dstA*(1-srcA)。注意
-            // 颜色是**加算**而不是 over（我一开始按 over 写，非透明目标上差
-            // 到 192 级、36% 像素，被单测抓到）。
-            col.blend_state.enable_blend = true;
-            col.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-            col.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-            col.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-            col.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-            col.blend_state.dst_alpha_blendfactor =
-                SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-            col.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-        } else if(blend == WarpBlend::CopyRgb) {
+        if(blend == WarpBlend::CopyRgb) {
             // CopyColor：只写 RGB，保留目标 alpha。
             col.blend_state.enable_color_write_mask = true;
             col.blend_state.color_write_mask = SDL_GPU_COLORCOMPONENT_R |
