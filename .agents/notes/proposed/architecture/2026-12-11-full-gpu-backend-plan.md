@@ -1,0 +1,91 @@
+# 完全 GPU 后端：缺口、阶段顺序与转正条件
+
+Status: proposed
+
+本页是总计划，只写缺口、顺序、判据和待定决策。已实现部分的事实见
+[纹理呈现](../../../../docs/subsystems/render-presentation.md)，各专题的取舍与实测见文末入口。
+基线：`dev` @ `0609a157`，clean working tree，2026-12-11 按代码核对。
+
+## "完全"的判据
+
+`renderer=hardware` 下，脚本可观察的绘制全部由 GPU 完成，或显式回退且可见，并且端到端不劣于软件。
+软件后端始终保留为对拍基准和低端回退，`"software"` 注册不移除。
+
+| 编号 | 条件 | 现状 |
+|---|---|---|
+| F1 算子 | 软件注册的全部方法名都有 GPU 实现 | 62 个注册名里 11 个未接管（见下表） |
+| F2 几何 | 三角形、任意四边形、透视、旋转不因几何回退 | 只有轴对齐矩形接管 |
+| F3 缩放 | 软件支持的 `StretchType` 全部接管 | Area（`stFastLinear`）回退 |
+| F4 模板/目标 | `Begin/EndStencil`、`SetRenderTarget` 有 GPU 实现 | 转发软件 |
+| F5 像素权威 | 每帧 readback/upload 趋零，只在显式物化时发生 | 无头每帧回读，文字与回退仍整层传输 |
+| F6 插件 | motionplayer 不再依赖裸 GL 和 `IsSoftware()` 转发 | 未开始 |
+| F7 平台 | 四平台的合成与呈现都有运行证据 | 只有 macOS arm64 做过端到端验证 |
+| F8 转正 | `KRKR2_GPU_COPY`、`KRKR2_GPU_AUTHORITY` 默认开启 | 默认关闭，GPU 合成慢 1.4–2.0 倍 |
+
+## 缺口清单
+
+把 `RenderManager.cpp` 的 `RegisterRenderMethod`（含 `REGISER_BLEND_*` 宏展开）与
+`SdlGpuRenderManager.cpp` 的 `IsSupportedName`、`LookupDstBlend` 两张表对照：软件共注册 62 个名字
+（36 个显式名 + 26 个混合宏展开），其中 51 个已接管，未接管的 11 个如下。
+
+| 类别 | 未接管项 | 引擎调用点 |
+|---|---|---|
+| 单纹理算子 | `RemoveConstOpacity`、`AdjustGamma`、`AdjustGamma_a`、`AlphaToAdditiveAlpha`、`AdditiveAlphaToAlpha`、`DoGrayScale`、`BoxBlur`、`BoxBlurAlpha` | `LayerIntf.cpp`、`LayerBitmapIntf.cpp`、`ImageFunction.cpp` 的脚本 API |
+| 通用转场 | `UnivTransBlend`、`UnivTransBlend_d`、`UnivTransBlend_a`（phase/vague 规则表） | `TransIntf.cpp`，淡入淡出期间每帧调用 |
+| 缩放 | `stFastLinear`（Area，变长权重表，整数倍缩小另走整数累加） | 回退并记 `areaScale` |
+| 几何 | 旋转、任意四边形、透视 | `TryRectTriangles`/`TryRectPerspective` 之外整条回退 |
+| 模板/目标 | `BeginStencil`、`EndStencil`、`SetRenderTarget` | `SdlGpuRenderManager.cpp:308-313` 转发；引擎核心无调用点，只有 motionplayer |
+| 文字 | 字形图集；快速路径（RGB 双预乘） | 每字形一次纹理 `Update`，对话帧仍写 CPU |
+| 生命周期 | 无头取帧、`Independ()`、压缩纹理全量解码、插件直写扫描线 | `HeadlessHost.cpp:333` 走软件帧 |
+| 语义 | `IsSoftware()` 转发控制的 `InternalComplete2_GPU`、9-patch、motionplayer 方法集 | 见[影响面记录](2026-12-09-issoftware-forwarding.md) |
+
+回退不是免费的：按权威模型的不变量 3，一次回退等于"整幅物化 → 软件绘制 → 整幅上传"。
+所以覆盖率同时是正确性问题和性能问题，通用转场和旋转每帧回退时尤其明显。
+
+## 阶段
+
+顺序沿用[权威重构](2026-12-08-gpu-authority-refactor.md)的教训：先补算子，再动生命周期，最后转正。
+每个阶段独立提交，验收都包含现有 C1–C6 口径（见 [macOS 稳定化](2026-12-09-macos-gpu-stability.md)）。
+
+| 阶段 | 内容与落点 | 阶段判据 | 估算 |
+|---|---|---|---|
+| G0 基线 | 四平台各建一份 Release 构建，跑通现有 `sdlgpu_tests`、blend-matrix、stretch-matrix、tslm 13 步；记录同机软件/硬件配对数字 | 每个平台有一份可复现的基线，或写明阻塞原因 | 3 天 |
+| G1 单纹理算子 | 补齐上表 8 个名字：着色器放 `sdl3/shaders/`，公式照抄 `tvpgl.cpp`/`blend_functor_c.h` 的整数写法，查表一律上传原表 | 每个算子有对软件 oracle 的单测和正证据断言；`scene_matrix.py --check` 通过 | 1–1.5 周 |
+| G2 通用转场 | `UnivTransBlend*` 的规则表上传为常驻纹理，按 phase 采样 | sd-transition 与 tslm 转场步两后端 C1 通过，回退汇总不再出现该名字 | 1 周 |
+| G3 Area 缩放 | 权重表与 `ImageOps_native.cpp` 的 `resizeArea` 同源生成，变长表按目标行分批上传或拆成两张表 | stretch-matrix 的 `areaScale` 归零，11 组几何对 `TVPImageOps::Resize` 逐通道差 0 | 3–4 天 |
+| G4 任意几何 | `OperateTriangles`/`OperatePerspective` 改为真正的顶点绘制（透视校正插值、裁剪），不再换算成矩形 | imageops 夹具两后端通过事先定好的几何容差（见决策 1） | 1.5–2 周 |
+| G5 字形图集 | 按[字形图集方案](2026-12-08-glyph-atlas-gpu.md)实现页、装箱、淘汰；`InternalBlendText` 传子矩形 | text-clip 系列 C1 仍为 0 差；对话场景不再出现逐帧整层上传 | 1.5–2 周 |
+| G6 传输收敛 | `Independ()` 走 GPU 拷贝；压缩纹理上传不强制全量解码；插件直写的纹理标为软件常驻（无头取帧保持现状，见已定决策 3） | 窗口量测里 readback/upload 次数相对 G0 下降并记录 | 1 周 |
+| G7 语义拆分 | `IsSoftware()` 改为只回答"像素权威在 CPU"；`InternalComplete2_GPU`、9-patch 按新语义逐处核对后切换 | 13 处调用点全部按新语义复核，`getPixel`、存档缩略图、`saveLayerImage` 结果不变 | 1 周 |
+| G8 motionplayer | 用渲染管理器方法替换私有 GL 合成，模板改为 `DEPTH_STENCIL_TARGET` 或等价裁剪；之后移除 GLEW/`opengl` 依赖 | 插件夹具两后端对拍通过；全仓无 `gl*` 调用 | 1.5–2 周 |
+| G9 四平台 | Windows（Vulkan）、Linux、Android 跑合成与呈现对拍；CI 增加有 GPU 的验收任务 | 每个平台有 C1/C2/C5 证据；做不到的平台在文档写明未验证 | 1–2 周 |
+| G10 转正 | 满足[翻转触发条件](2026-12-09-gpu-composite-flip-decision.md)后把两个开关默认改为开启，同步 docs 四页 | 同会话配对复测端到端不明显劣于软件；`--repeat 2` 与 `window_parity` 门限通过 | 1 周 |
+
+合计约 10–13 周（单人估算，未含真实游戏兼容性返工）。G0 可与 G1 并行，G5 与 G1–G4 无依赖，
+G8 依赖 G7，G10 依赖 G5、G6、G9。
+
+## 已定决策（2026-12-12，用户确认）
+
+1. **任意几何的容差**：接受容差对拍。G4 的几何场景按事先定好的 `max_delta` 与超阈比例验收，
+   数值在 G4 开工时写进 C1 的例外清单；其余场景仍用 `max_delta<=1`、超阈 0，不放宽。
+2. **Windows 继续用 Vulkan**：不引入 dxc/D3D12。
+3. **无头不再作为性能口径**：性能判定只用窗口配对量测；无头仍用于正确性对拍与帧哈希。
+   `HeadlessHost.cpp` 的每帧软件帧因此不做"只在检查点物化"的改造，G6 相应缩小。
+4. **motionplayer 迁移到渲染管理器**：按 G8 迁移估算，模板用 `DEPTH_STENCIL_TARGET` 或等价裁剪实现。
+
+## 待定决策
+
+G4 的具体容差数值（开工时按夹具实测确定并记录）。
+## 风险与回退
+
+- 着色器槽序、16 字节 uniform 槽、`flat` 限定符这类错误编译通过但画面静默变错；
+  新增采样器后必须核对生成的 `GpuShaders.h` 签名，并用"两种运算结果必须不同"的用例把关。
+- 共享构建目录会污染验收数字：每人一个构建目录，验收前完整重建并记录二进制哈希。
+- 工具链缺失时着色器降级为空桩，`hardware` 静默退回软件；GPU 验收先过 C5。
+- 任何阶段不达标都停在原地：开关默认值不变，已落地的算子与测试保留，不回退代码。
+- 四平台中若有平台无法取得 GPU 运行证据，G10 只在已验证平台翻转默认值，其余保持选开。
+
+## 完成条件
+
+F1–F8 逐项有证据；C1–C6 在已验证平台全绿；`ctest` 与单进程随机顺序通过；
+真实游戏无头对拍和窗口呈现对拍各有一条固定命令；docs 写明默认值、未验证平台和剩余例外。
