@@ -5,6 +5,7 @@
 #include "locale/LocaleConfigManager.h"
 #include "settings/Settings.h"
 #if KRKR2_ENABLE_SDL3_HOST
+#include "sdl3/EnvSwitch.h"
 #include "sdl3/SdlGpu.h"
 #include "sdl3/SdlGpuRenderManager.h"
 #include "sdl3/SdlHost.h"
@@ -26,16 +27,24 @@ namespace krkr::renderhost {
         krkr::sdl::gpu::RegisterRenderManager();
         if(krkr::sdl::Active() && backend == settings::Renderer::Hardware) {
             // hardware 后端按渲染方法名接管合成，未接管的算子逐次物化后
-            // 回退软件；接管由 KRKR2_GPU_COPY=1 控制。这里如实探测设备并
-            // 记日志，不静默改写设置。
+            // 回退软件；1:1 绘制的接管由 KRKR2_GPU_COPY 控制（缩放重采样等
+            // 不受它限制的算子另行接管）。这里如实探测设备并按开关的**实际
+            // 取值**记日志，不静默改写设置。以前这里固定打印
+            // "enabled by KRKR2_GPU_COPY=1"，开关关闭时也这样写，会误导对拍。
             auto *probe = krkr::sdl::gpu::AcquireSharedDevice();
             if(probe) {
+                const bool gpuCopy =
+                    krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_COPY", false);
                 TJS::TVPConsoleLog(
                     ttstr("renderer=hardware: SDL_GPU device \"") +
                     probe->DriverName() +
-                    "\" ready; GPU compositing is enabled by "
-                    "KRKR2_GPU_COPY=1, unclaimed operators "
-                    "fall back to software per draw.");
+                    (gpuCopy ? "\" ready; GPU compositing is ON "
+                               "(KRKR2_GPU_COPY=1), unclaimed operators "
+                               "fall back to software per draw."
+                             : "\" ready; GPU compositing is OFF "
+                               "(KRKR2_GPU_COPY unset or 0), only operators "
+                               "independent of KRKR2_GPU_COPY are taken over "
+                               "and everything else stays on software."));
             } else {
                 TJS::TVPConsoleLog(
                     ttstr("renderer=hardware: ") +
