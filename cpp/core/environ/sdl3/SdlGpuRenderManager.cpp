@@ -24,8 +24,9 @@ namespace krkr::sdl::gpu {
     namespace {
         // 转发到软件管理器。所有虚函数都必须显式转发：漏掉一个就会走
         // iTVPRenderManager 的默认实现（多数是空操作），表现为静默失效。
-        // 回退分类统计：八类（几何/缩放四类 + 颜色/透明度/翻转三类 +
-        // Area 缩放一类，后者单列是为了让"变长权重还没接管"在汇总里可见）。
+        // 回退分类统计：几何/缩放四类 + 颜色/透明度/翻转三类 + Area 缩放
+        // 一类（G3 之后它只在"Area 缩放的 GPU 重采样失败"时增长，正常为 0）
+        // + 通用转场三类（switch 路径、_d/_a 变体、参数取不到）。
         //
         // 只在"决定回退"的路径上记账：一次计数 + 按方法名指针去重（方法名
         // 是 iTVPRenderMethod::Name，进程内地址稳定，用指针集合避免每次
@@ -39,7 +40,8 @@ namespace krkr::sdl::gpu {
             NoColor, // 取不到 color 参数
             NoOpacity, // 取不到 opacity 参数
             Flip, // 倒置 rect（翻转）
-            AreaScale, // StretchType=1（Area）的缩放：变长权重，仍走软件
+            AreaScale, // StretchType=1（Area）的缩放被 GPU 拒绝（G3 已接管，
+                       // 正常情况下为 0）
             TransSwitch, // UnivTransBlend 的 vague < 512：switch 阈值分支
             TransVariant, // UnivTransBlend_d/_a：alpha 语义不同，只做 _c
             TransParam, // 取不到 UnivTransBlend 的 vague/BlendTable 参数
@@ -93,7 +95,7 @@ namespace krkr::sdl::gpu {
                 case FallbackKind::Flip:
                     return "翻转绘制交给软件";
                 case FallbackKind::AreaScale:
-                    return "Area 缩放（变长权重表）本轮仍走软件";
+                    return "Area 缩放的 GPU 重采样失败，交回软件";
                 case FallbackKind::TransSwitch:
                     return "通用转场的 vague < 512（switch 阈值分支）本轮仍走"
                            "软件";
@@ -740,7 +742,9 @@ namespace krkr::sdl::gpu {
                 int srcH = 0;
                 int dstW = 0;
                 int dstH = 0;
-                bool cubic = false;
+                // 日志用：Area / Linear / Cubic（StretchType=1 且两个方向都
+                // 缩小时是 Area，否则按软件语义退化成 Linear）。
+                const char *filter = "Linear";
                 bool Active() const { return texture != nullptr; }
             };
 
@@ -753,14 +757,11 @@ namespace krkr::sdl::gpu {
                 const std::string &name = method->GetName();
                 NoteTakeover(name);
                 static std::set<std::string> announced;
-                if(announced
-                       .insert(name + (resampled.cubic ? "/cubic" : "/linear"))
-                       .second)
+                if(announced.insert(name + "/" + resampled.filter).second)
                     std::fprintf(
-                        stderr, "[gpu] 接管 %s（权重重采样 %s %dx%d→%dx%d）\n",
-                        name.c_str(), resampled.cubic ? "Cubic" : "Linear",
-                        resampled.srcW, resampled.srcH, resampled.dstW,
-                        resampled.dstH);
+                        stderr, "[gpu] 接管 %s（重采样 %s %dx%d→%dx%d）\n",
+                        name.c_str(), resampled.filter, resampled.srcW,
+                        resampled.srcH, resampled.dstW, resampled.dstH);
             }
 
             enum class ResampleOutcome {
@@ -781,14 +782,7 @@ namespace krkr::sdl::gpu {
                                                    ResampledSource &resampled) {
                 const std::string &name = method->GetName();
                 const int mode = StretchTypeValue();
-                if(mode == 1) {
-                    // Area 的每个目标像素可能覆盖任意多条源列/行（权重表变长，
-                    // 且整数倍缩小走的是另一套整数累加），本轮不接管。单列一类
-                    // 回退，汇总里能直接看出是"Area 未接管"而不是几何拒绝。
-                    NoteFallback(FallbackKind::AreaScale, name);
-                    return ResampleOutcome::Fallback;
-                }
-                if(mode != 2 && mode != 3) {
+                if(mode < 1 || mode > 3) {
                     // 最近邻缩放由既有路径处理，不该走到这里。
                     NoteFallback(FallbackKind::Scale, name);
                     return ResampleOutcome::Fallback;
@@ -829,14 +823,31 @@ namespace krkr::sdl::gpu {
                     NoteFallback(FallbackKind::Scale, name);
                     return ResampleOutcome::Fallback;
                 }
+                // Area（stFastLinear）：软件只有"两个方向都不放大"才走
+                // resizeArea 的面积平均；只要有一个方向放大就退化成 Linear
+                // 的 FilterAxis（ImageOps_native.cpp 的 ResizeFiltered）。两条
+                // 路都要复刻，所以这里按同一判据分流。
+                const bool areaDown = mode == 1 && sw >= dw && sh >= dh;
                 {
                     KRKR2_ZONE("render.gpu.resample");
-                    if(!gpu->ResampleWeighted(
-                           *result, *src->Gpu(), rcsrc.left, rcsrc.top, sw, sh,
-                           dw, dh,
-                           mode == 3 ? krkr::sdl::gpu::ResampleMode::Cubic
-                                     : krkr::sdl::gpu::ResampleMode::Linear)) {
-                        NoteFallback(FallbackKind::Scale, name);
+                    const bool ok = areaDown
+                        ? gpu->ResampleArea(*result, *src->Gpu(), rcsrc.left,
+                                            rcsrc.top, sw, sh, dw, dh)
+                        : gpu->ResampleWeighted(
+                              *result, *src->Gpu(), rcsrc.left, rcsrc.top, sw,
+                              sh, dw, dh,
+                              mode == 3
+                                  ? krkr::sdl::gpu::ResampleMode::Cubic
+                                  : (mode == 1 ? krkr::sdl::gpu::ResampleMode::
+                                                     AreaUpscale
+                                               : krkr::sdl::gpu::ResampleMode::
+                                                     Linear));
+                    if(!ok) {
+                        // Area 的失败单列一类：汇总里 areaScale=0 就等价于
+                        // "Area 缩放全部在 GPU 上完成"，失败会立刻变得可见。
+                        NoteFallback(areaDown ? FallbackKind::AreaScale
+                                              : FallbackKind::Scale,
+                                     name);
                         return ResampleOutcome::Fallback;
                     }
                 }
@@ -845,7 +856,10 @@ namespace krkr::sdl::gpu {
                 resampled.srcH = sh;
                 resampled.dstW = dw;
                 resampled.dstH = dh;
-                resampled.cubic = mode == 3;
+                resampled.filter = areaDown
+                    ? "Area"
+                    : (mode == 3 ? "Cubic"
+                                 : (mode == 1 ? "Area/upLinear" : "Linear"));
                 rcsrc = tTVPRect(0, 0, dw, dh);
                 return ResampleOutcome::Resampled;
             }

@@ -111,7 +111,11 @@ namespace krkr::sdl::gpu {
 
     // 权重重采样模式，对应引擎 StretchType 的 2（Linear）与 3（Cubic）。
     // 系数与软件 TVPImageOps::Resize 同一份生成代码，所以缩放结果与软件同值。
-    enum class ResampleMode { Linear, Cubic };
+    // 重采样的系数来源。Linear / Cubic 对应 TVPImageOps::MakeAxisFilter（与
+    // Resize(Linear)/Resize(Cubic) 同一份生成代码）；AreaUpscale 对应软件
+    // Resize(Area) 在"有方向放大"时退化的 ResizeFiltered Linear 分支
+    // （FilterAxis，整数倍放大时权重退化成 (2048,0)，也就是看起来像最近邻）。
+    enum class ResampleMode { Linear, Cubic, AreaUpscale };
 
 
     // 8bit 覆盖率（Gray）源纹理的合成算子，对应引擎的 ApplyColorMap 族与
@@ -492,11 +496,25 @@ namespace krkr::sdl::gpu {
                               int sw, int sh, int dw, int dh,
                               ResampleMode mode);
 
+        // Area（StretchType=1 / stFastLinear）缩放：把 src 的 (sx,sy,sw,sh)
+        // 按软件 TVPImageOps::Resize(Interpolation::Area) 的 resizeArea 缩小到
+        // dst 的 (0,0,dw,dh)。两个方向都必须缩小（sw>=dw && sh>=dh）——软件
+        // 只要有一个方向放大就退化成 Linear 的 FilterAxis，那条路走
+        // ResampleWeighted(Linear)。权重与源下标在 CPU 侧用软件同一套算式
+        // 生成后上传成 RGBA32F 抽头表，着色器只做加权求和与软件同款取整。
+        // 失败返回 false（调用方回退软件）。
+        bool ResampleArea(Texture &dst, Texture &src, int sx, int sy, int sw,
+                          int sh, int dw, int dh);
+
         // 重采样结果用的暂存纹理（按尺寸只增不减复用）。与快照池分开：同一趟
         // 绘制里混合算子还要用快照池，共用一个纹理会把重采样结果覆盖掉。
         Texture *ResampleScratch(int w, int h);
         // Reset() 之后必须为 false，理由与 HasSnapshotScratch 相同。
         bool HasResampleScratch() const { return resampleScratch != nullptr; }
+        // Area 缩放的水平趟中间结果（RGBA32F，dw x sh：垂直趟要按源行号取，
+        // 所以行数按源矩形高而不是目标高分配）是否还持有纹理；Reset() 之后
+        // 必须为 false，理由与 HasSnapshotScratch 相同。
+        bool HasAreaScratch() const { return areaScratch != nullptr; }
 
         void *Handle() const { return device; }
 
@@ -525,6 +543,13 @@ namespace krkr::sdl::gpu {
         std::unique_ptr<Texture> resampleScratch;
         int resampleScratchWidth = 0;
         int resampleScratchHeight = 0;
+        // Area 缩放的水平趟中间结果：RGBA32F、只作渲染目标与采样源，没有
+        // CPU 镜像，所以直接持有 SDL 句柄（与 BoxBlur 的 blurScratch
+        // 同一做法）。
+        void *AreaScratchHandle(int w, int h);
+        void *areaScratch = nullptr; // SDL_GPUTexture*
+        int areaScratchWidth = 0;
+        int areaScratchHeight = 0;
         // Filter/BoxBlur 的常驻表：TVPDivTable（R8 256x256）、
         // TVPRecipTable256_16（R8 256x2，高/低字节各一行）、BoxBlur 水平趟的
         // RGBA32F 暂存纹理（按尺寸只增不减复用）。
@@ -545,6 +570,14 @@ namespace krkr::sdl::gpu {
         bool univTransTableValid = false;
         void *resampleWeights = nullptr; // SDL_GPUTexture*
         int resampleWeightsWidth = 0;
+        // Area 缩放的两张抽头表（RGBA32F，[抽头][目标列]：R=源下标、
+        // G=权重）。X 表宽 dw、Y 表宽 dh，高 = 抽头数；尺寸变了就重建。
+        void *areaWeightsX = nullptr;
+        int areaWeightsXWidth = 0;
+        int areaWeightsXHeight = 0;
+        void *areaWeightsY = nullptr;
+        int areaWeightsYWidth = 0;
+        int areaWeightsYHeight = 0;
         std::string lastError;
     };
 

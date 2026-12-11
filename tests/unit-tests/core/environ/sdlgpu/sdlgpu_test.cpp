@@ -2521,6 +2521,12 @@ TEST_CASE("weighted resampling releases its scratch on device reset") {
     REQUIRE_FALSE(f.Device.HasResampleScratch());
 }
 
+// 回退分类计数（定义在 SdlGpuRenderManager.cpp，本文件的用例只读）。这里用
+// 前置声明而不是为验收用途去扩公共头，与文件里其它 extern 声明同一做法。
+namespace krkr::sdl::gpu {
+    long long FallbackCount(const char *kind);
+}
+
 // ---------------------------------------------------------------------------
 // t1：hardware 渲染管理器的缩放接管。
 //
@@ -2689,19 +2695,155 @@ TEST_CASE("hardware manager resamples a dst-reading blend with stretch") {
     }
 }
 
-TEST_CASE("Area stretch stays on the software path and is counted") {
+// ---------------------------------------------------------------------------
+// t5（G3）：Area（StretchType=1 / stFastLinear）缩放的 GPU 接管。
+//
+// 软件 resizeArea 有两条数值路径：整数倍缩小（逐块整数累加，2x2 特例是
+// (sum+2)>>2，其余 rounded(float(sum) * 1/(sx*sy))）与非整数倍的 areaAxis
+// 变长权重（逐行 Σx 后乘行权重再 Σy，最后 rounded()）。两条都必须逐位复刻，
+// 所以下面按几何分组，oracle 直接调 TVPImageOps::Resize(Interpolation::Area)。
+// ---------------------------------------------------------------------------
+namespace {
+    // Area 缩放用例：源纹理 texW x texH 里的 (sx,sy,sw,sh) 缩到 dw x dh。
+    struct AreaCase {
+        const char *name;
+        int texW, texH, sx, sy, sw, sh, dw, dh;
+    };
+
+    const AreaCase kAreaCases[] = {
+        // 整数倍缩小：2x2 走 (sum+2)>>2 特例，其余走整数累加 + 统一取整。
+        { "2x2 integer", 8, 6, 0, 0, 8, 6, 4, 3 },
+        { "2x2 integer cropped", 10, 6, 1, 0, 8, 6, 4, 3 },
+        { "3x3 integer", 12, 9, 0, 0, 12, 9, 4, 3 },
+        { "4x2 integer", 8, 4, 0, 0, 8, 4, 2, 2 },
+        { "2x3 integer", 8, 6, 0, 0, 8, 6, 4, 2 },
+        // 非整数倍缩小：areaAxis 的变长权重（含 0.63x/0.64x 这类夹具几何）。
+        { "fixture 96x72 to 61x45", 96, 72, 0, 0, 96, 72, 61, 45 },
+        { "fractional 13x11 to 5x4", 13, 11, 0, 0, 13, 11, 5, 4 },
+        { "fractional 7x5 to 3x3", 7, 5, 0, 0, 7, 5, 3, 3 },
+        { "fractional 63x47 to 40x30", 63, 47, 0, 0, 63, 47, 40, 30 },
+        { "cropped fractional", 16, 12, 3, 2, 9, 7, 5, 4 },
+        { "single column", 1, 9, 0, 0, 1, 9, 1, 4 },
+        { "single row", 9, 1, 0, 0, 9, 1, 4, 1 },
+        { "width only shrink", 9, 8, 0, 0, 9, 8, 4, 8 },
+        { "height only shrink", 8, 9, 0, 0, 8, 9, 8, 4 },
+    };
+
+    // Device::ResampleArea 与软件 TVPImageOps::Resize(Area) 的逐通道最大差值。
+    int areaResampleMaxDelta(krkr::sdl::gpu::Device &device,
+                             const AreaCase &c) {
+        using namespace krkr::sdl::gpu;
+        const std::vector<uint8_t> srcPixels = patternPixels(c.texW, c.texH);
+        LocalTexture softSrc(c.texW, c.texH, srcPixels);
+        LocalTexture softDst(
+            c.dw, c.dh,
+            std::vector<uint8_t>(static_cast<size_t>(c.dw) * c.dh * 4u, 0));
+        HybridTexture src(device, &softSrc);
+        HybridTexture dst(device, &softDst);
+        REQUIRE(src.EnsureGpu());
+        REQUIRE(dst.EnsureGpu());
+        INFO("case=" << c.name << " error=" << device.LastError());
+        REQUIRE(device.ResampleArea(*dst.Gpu(), *src.Gpu(), c.sx, c.sy, c.sw,
+                                    c.sh, c.dw, c.dh));
+        dst.MarkGpuModified();
+        REQUIRE(dst.SyncToSoftware());
+
+        // oracle：软件 Resize(Area) 直接读源纹理的同一块矩形（pitch 是整幅纹理
+        // 的）。软件的整数倍/非整数倍分支由同一入口按尺寸自行选择。
+        TVPImageOps::ImageBuffer expected(c.dw, c.dh,
+                                          TVPImageOps::PixelFormat::RGBA8);
+        const int pitch = c.texW * 4;
+        const uint8_t *sdata = srcPixels.data() + c.sy * pitch + c.sx * 4;
+        TVPImageOps::Resize(
+            { sdata, c.sw, c.sh, pitch, TVPImageOps::PixelFormat::RGBA8 },
+            expected.view(), TVPImageOps::Interpolation::Area);
+        int maxDelta = 0;
+        for(int y = 0; y < c.dh; ++y) {
+            const auto *got =
+                static_cast<const uint8_t *>(dst.GetScanLineForRead(y));
+            const auto *want = expected.view().data + y * expected.pitch();
+            for(int i = 0; i < c.dw * 4; ++i) {
+                const int delta = std::abs(static_cast<int>(got[i]) -
+                                           static_cast<int>(want[i]));
+                if(delta > maxDelta) {
+                    maxDelta = delta;
+                    INFO("max delta at x="
+                         << (i / 4) << " y=" << y << " channel=" << (i % 4)
+                         << " got=" << int(got[i]) << " want=" << int(want[i]));
+                }
+            }
+        }
+        return maxDelta;
+    }
+} // namespace
+
+TEST_CASE("area resampling matches TVPImageOps::Resize(Area)") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 整数倍与非整数倍两条分支都要 0 差：整数倍的 2x2 特例 ((sum+2)>>2) 与
+    // 其余取整规则不同，非整数倍又是浮点变长权重，写成一条公式必然对不上。
+    for(const auto &c : kAreaCases) {
+        INFO("case=" << c.name);
+        CHECK(areaResampleMaxDelta(f.Device, c) == 0);
+    }
+}
+
+TEST_CASE("hardware manager takes over Area stretch resampling") {
     using namespace krkr::sdl::gpu;
     ManagerFixture f;
     if(!f.Ready())
         SKIP(f.Why());
 
-    // StretchType=1（Area）的权重表是变长的，本轮不接管：结果必须仍与软件
-    // 完全一致，并且不能增加"GPU 重采样"计数（回退计数在进程退出的
-    // [gpu-fallback] summary 里可见）。
-    const long long before = WeightedResampleDrawCount();
-    CHECK(stretchMaxDelta(f, "Copy", 1, 13, 11, tTVPRect(0, 0, 13, 11), 7, 5,
-                          tTVPRect(0, 0, 7, 5)) <= 1);
-    CHECK(WeightedResampleDrawCount() == before);
+    // StretchType=1（Area）：接管后与软件逐字节一致（0 差），并且必须真的在
+    // GPU 上重采样（WeightedResampleDrawCount 递增）、areaScale 回退计数不动
+    // ——后者就是 stretch-matrix 夹具里那个数字，归零即表示 Area 列上没有一
+    // 笔绘制交回软件。
+    const long long beforeArea = FallbackCount("areaScale");
+    for(const auto &c : kAreaCases) {
+        INFO("case=" << c.name);
+        const long long before = WeightedResampleDrawCount();
+        CHECK(stretchMaxDelta(f, "Copy", 1, c.texW, c.texH,
+                              tTVPRect(c.sx, c.sy, c.sx + c.sw, c.sy + c.sh),
+                              c.dw, c.dh, tTVPRect(0, 0, c.dw, c.dh)) == 0);
+        CHECK(WeightedResampleDrawCount() == before + 1);
+    }
+    CHECK(FallbackCount("areaScale") == beforeArea);
+    CHECK(TakenOverOnGpu("Copy"));
+}
+
+TEST_CASE("Area upscaling follows the software fallback to Linear") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 软件 Resize(Area) 只有"两个方向都不放大"才走 resizeArea
+    // （ImageOps_native.cpp 的 ResizeFiltered）；只要有一个方向放大就退化成
+    // FilterAxis 的 Linear。GPU 侧必须跟着这条路（ResampleWeighted Linear），
+    // 否则 Area 放大列会与软件不一致。
+    struct Case {
+        const char *name;
+        int texW, texH, sw, sh, dw, dh;
+    };
+    const Case cases[] = {
+        { "both up", 4, 3, 4, 3, 8, 6 },
+        { "width up", 8, 4, 8, 4, 16, 4 },
+        { "mixed (w down, h up)", 8, 3, 8, 3, 4, 6 },
+        { "mixed (w up, h down)", 3, 8, 3, 8, 6, 4 },
+    };
+    const long long beforeArea = FallbackCount("areaScale");
+    for(const auto &c : cases) {
+        INFO("case=" << c.name);
+        const long long before = WeightedResampleDrawCount();
+        CHECK(stretchMaxDelta(f, "Copy", 1, c.texW, c.texH,
+                              tTVPRect(0, 0, c.sw, c.sh), c.dw, c.dh,
+                              tTVPRect(0, 0, c.dw, c.dh)) <= 1);
+        CHECK(WeightedResampleDrawCount() == before + 1);
+    }
+    CHECK(FallbackCount("areaScale") == beforeArea);
 }
 
 // ---------------------------------------------------------------------------
@@ -2975,11 +3117,6 @@ TEST_CASE("the text fast path switch is off unless explicitly enabled") {
     SetTestEnvVar("KRKR2_GPU_TEXT_FAST", nullptr);
 }
 
-// 回退分类计数（定义在 SdlGpuRenderManager.cpp，本文件的用例只读）。这里用
-// 前置声明而不是为验收用途去扩公共头，与文件里其它 extern 声明同一做法。
-namespace krkr::sdl::gpu {
-    long long FallbackCount(const char *kind);
-}
 
 // ---------------------------------------------------------------------------
 // t12（t5 的 F1）：dst == src 的自拷贝缩放。
@@ -3078,24 +3215,23 @@ TEST_CASE("scaled self-blit takes over on the GPU for Linear and Cubic") {
     }
 }
 
-TEST_CASE("scaled self-blit falls back to software when it cannot scale on "
-          "the GPU") {
+TEST_CASE("scaled self-blit keeps nearest on the software path") {
     using namespace krkr::sdl::gpu;
     ManagerFixture f;
     if(!f.Ready())
         SKIP(f.Why());
 
-    // Area（StretchType=1）：GPU 不接管变长权重，必须回退软件并记 areaScale，
-    // 像素与软件一致——不能再被"自拷贝=无操作"吞掉。
+    // Area（StretchType=1）：G3 之后在 GPU 上做面积平均（ResampleArea），
+    // 自拷贝缩放同样 0 差、记一次重采样、不产生 areaScale 回退。
     {
         const long long beforeArea = FallbackCount("areaScale");
         const long long beforeResample = WeightedResampleDrawCount();
         INFO("stretch=1 (Area)");
         CHECK(selfStretchMaxDelta(f, "Copy", 1, 128, 128,
                                   tTVPRect(0, 0, 64, 64),
-                                  tTVPRect(0, 0, 128, 128)) <= 1);
-        CHECK(FallbackCount("areaScale") == beforeArea + 1);
-        CHECK(WeightedResampleDrawCount() == beforeResample);
+                                  tTVPRect(0, 0, 128, 128)) == 0);
+        CHECK(WeightedResampleDrawCount() == beforeResample + 1);
+        CHECK(FallbackCount("areaScale") == beforeArea);
     }
     // 最近邻（StretchType=0）：这里只断言"没被自拷贝短路吞掉、像素与软件一致"。
     // 默认配置下这条绘制根本不会进 TryGpuCopy（WantsScaledBlit 只对

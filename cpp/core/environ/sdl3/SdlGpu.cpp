@@ -89,6 +89,10 @@ namespace krkr::sdl::gpu {
             return Blend(kGpuUnivTransFragMsl, kGpuUnivTransFragSpirv,
                          kGpuUnivTransFragSpirvSize);
         }
+        ShaderBlob AreaFragmentBlob() {
+            return Blend(kGpuAreaFragMsl, kGpuAreaFragSpirv,
+                         kGpuAreaFragSpirvSize);
+        }
 
         SDL_GPUShaderFormat DeviceShaderFormats() {
 #if defined(__APPLE__)
@@ -213,6 +217,24 @@ namespace krkr::sdl::gpu {
                 SDL_ReleaseGPUTexture(
                     dev, static_cast<SDL_GPUTexture *>(blurScratch));
             blurScratch = nullptr;
+            if(areaScratch)
+                SDL_ReleaseGPUTexture(
+                    dev, static_cast<SDL_GPUTexture *>(areaScratch));
+            areaScratch = nullptr;
+            areaScratchWidth = 0;
+            areaScratchHeight = 0;
+            if(areaWeightsX)
+                SDL_ReleaseGPUTexture(
+                    dev, static_cast<SDL_GPUTexture *>(areaWeightsX));
+            areaWeightsX = nullptr;
+            areaWeightsXWidth = 0;
+            areaWeightsXHeight = 0;
+            if(areaWeightsY)
+                SDL_ReleaseGPUTexture(
+                    dev, static_cast<SDL_GPUTexture *>(areaWeightsY));
+            areaWeightsY = nullptr;
+            areaWeightsYWidth = 0;
+            areaWeightsYHeight = 0;
             if(resampleWeights)
                 SDL_ReleaseGPUTexture(
                     dev, static_cast<SDL_GPUTexture *>(resampleWeights));
@@ -1986,6 +2008,42 @@ namespace krkr::sdl::gpu {
         return resampleScratch.get();
     }
 
+    void *Device::AreaScratchHandle(int w, int h) {
+        // 与其它暂存池同一策略：按尺寸只增不减复用；没有 CPU 镜像，直接持
+        // 有 SDL 句柄，由 Reset() 释放。RGBA32F 是必须的：垂直趟要在"逐行
+        // 加权和"之后再乘行权重求和，8 位中间会把软件那一步 float 结果截断。
+        if(!Valid())
+            return nullptr;
+        if(areaScratch && areaScratchWidth >= w && areaScratchHeight >= h)
+            return areaScratch;
+        auto *dev = static_cast<SDL_GPUDevice *>(device);
+        if(areaScratch) {
+            SDL_WaitForGPUIdle(dev);
+            SDL_ReleaseGPUTexture(dev,
+                                  static_cast<SDL_GPUTexture *>(areaScratch));
+            areaScratch = nullptr;
+        }
+        SDL_GPUTextureCreateInfo info{};
+        info.type = SDL_GPU_TEXTURETYPE_2D;
+        info.format = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
+        info.usage =
+            SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+        info.width = static_cast<Uint32>(w);
+        info.height = static_cast<Uint32>(h);
+        info.layer_count_or_depth = 1;
+        info.num_levels = 1;
+        info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+        areaScratch = SDL_CreateGPUTexture(dev, &info);
+        if(!areaScratch) {
+            lastError =
+                std::string("area scratch texture failed: ") + SDL_GetError();
+            return nullptr;
+        }
+        areaScratchWidth = w;
+        areaScratchHeight = h;
+        return areaScratch;
+    }
+
     namespace {
         // 权重/偏移表的纹理格式。系数是 Q11 定点整数（cubic 的权重可为负），
         // 偏移是像素下标，两者都落在 32 位浮点可精确表示的整数范围内，因此
@@ -2095,6 +2153,211 @@ namespace krkr::sdl::gpu {
             }
             return true;
         }
+        // ---- Area（stFastLinear）缩放的抽头表 --------------------------
+        //
+        // 软件 resizeArea（cpp/core/imageops/ImageOps_native.cpp）有两条数值
+        // 路径：
+        //   1) 整数倍缩小（sw%dw==0 && sh%dh==0）：逐块整数累加，2x2 特例是
+        //      (sum+2)>>2，其余是 rounded(float(sum) * 1/(sx*sy))；
+        //   2) 其它（两个方向都不放大）：areaAxis 的变长权重，逐行做 Σx 后乘
+        //      行权重再 Σy，最后 rounded()（四舍六入五取偶）。
+        // areaAxis 在那边是匿名 namespace 里的函数，不能直接调用；这里按原
+        // 算式逐行复刻（double 运算、最后 cast 成 float），单测用
+        // TVPImageOps::Resize(Interpolation::Area) 当 oracle 逐字节兜底。
+        struct AreaTap {
+            int source;
+            float weight;
+        };
+        using AreaAxisTable = std::vector<std::vector<AreaTap>>;
+
+        AreaAxisTable BuildAreaAxis(int from, int to) {
+            AreaAxisTable result(static_cast<std::size_t>(to));
+            const double scale = 1. / (double(to) / from);
+            for(int i = 0; i < to; ++i) {
+                const double begin = i * scale, end = begin + scale,
+                             cell = std::min(scale, from - begin);
+                int first = static_cast<int>(std::ceil(begin)),
+                    last = static_cast<int>(std::floor(end));
+                last = std::min(last, from - 1);
+                first = std::min(first, last);
+                if(first - begin > 1e-3)
+                    result[i].push_back(
+                        { first - 1,
+                          static_cast<float>((first - begin) / cell) });
+                for(int j = first; j < last; ++j)
+                    result[i].push_back({ j, static_cast<float>(1. / cell) });
+                if(end - last > 1e-3)
+                    result[i].push_back(
+                        { last,
+                          static_cast<float>(
+                              std::min({ end - last, 1., cell }) / cell) });
+            }
+            return result;
+        }
+
+        // 抽头表排成 [抽头][目标列] 的 RGBA32F：R = 源下标、G = 权重。缺的
+        // 抽头补 (0, 0.0f)——加 0 不改变浮点和，所以长度不必进表。
+        void FillAreaWeightTable(const AreaAxisTable &axis, int count,
+                                 std::vector<float> &table, int &width,
+                                 int &height) {
+            height = 1;
+            for(const auto &list : axis)
+                if(static_cast<int>(list.size()) > height)
+                    height = static_cast<int>(list.size());
+            width = count;
+            table.assign(static_cast<std::size_t>(width) * height * 4, 0.0f);
+            for(int i = 0; i < count; ++i)
+                for(std::size_t t = 0; t < axis[i].size(); ++t) {
+                    const std::size_t base =
+                        (t * static_cast<std::size_t>(width) + i) * 4;
+                    table[base] = static_cast<float>(axis[i][t].source);
+                    table[base + 1] = axis[i][t].weight;
+                }
+        }
+
+        // 整数倍缩小：把"块"表达成权重 1 的抽头表（下标 = i*kernel + t，与
+        // 软件 resizeArea 的块布局一致），两趟都只做加法——浮点在这里只是
+        // 搬运精确整数（≤ 255*kl*kh < 2^24）。
+        void FillBlockWeightTable(int count, int kernel,
+                                  std::vector<float> &table, int &width,
+                                  int &height) {
+            width = count;
+            height = kernel;
+            table.assign(static_cast<std::size_t>(width) * height * 4, 0.0f);
+            for(int t = 0; t < kernel; ++t)
+                for(int i = 0; i < count; ++i) {
+                    const std::size_t base =
+                        (static_cast<std::size_t>(t) * width + i) * 4;
+                    table[base] = static_cast<float>(i * kernel + t);
+                    table[base + 1] = 1.0f;
+                }
+        }
+
+        // 软件 ImageOps_native.cpp 的 rounded()：四舍六入五取偶（输入是 float
+        // 乘出来的 Q11 系数，先升成 double 再定平局）。
+        int RoundTieEven(float v) {
+            const double d = static_cast<double>(v);
+            const double lo = std::floor(d);
+            const int base = static_cast<int>(lo);
+            const double frac = d - lo;
+            return base + (frac > .5 || (frac == .5 && (base & 1)));
+        }
+
+        // Area 放大：软件 Resize(Area) 在有方向放大时走 ResizeFiltered 的
+        // Linear 分支（FilterAxis），与 Resize(Linear) 的 resizeLinear /
+        // LinearPlan 不是一套系数，必须单独复刻：
+        //   origin = floor(i * scale)，t = ((i+1) - (origin+1) * inv)
+        //   的小数部分， 水平方向 origin 越界时把 t 归零；系数是
+        //   Q11（2048）定点。
+        // 整数倍放大时 t 恰好是 0，权重退化成 (2048, 0)——软件行为如此
+        // （stretch-matrix 里 up-2x 的 area 列与 nearest 列逐像素相同）。
+        TVPImageOps::AxisFilter MakeAreaUpscaleAxis(int from, int to,
+                                                    bool vertical) {
+            TVPImageOps::AxisFilter filter;
+            filter.taps.resize(static_cast<std::size_t>(to));
+            const double scale = 1. / (double(to) / from);
+            const double inv = double(to) / from;
+            for(int i = 0; i < to; ++i) {
+                int origin = static_cast<int>(std::floor(i * scale));
+                float t = static_cast<float>((i + 1) - (origin + 1) * inv);
+                t = t <= 0 ? 0.f : t - std::floor(t);
+                if(!vertical && (origin < 0 || origin >= from - 1)) {
+                    origin = std::clamp(origin, 0, from - 1);
+                    t = 0;
+                }
+                const float w[2] = { 1.f - t, t };
+                filter.taps[i][0] = { origin, RoundTieEven(w[0] * 2048.f) };
+                filter.taps[i][1] = { origin + 1, RoundTieEven(w[1] * 2048.f) };
+                filter.taps[i][2] = { origin + 1, 0 };
+                filter.taps[i][3] = { origin + 1, 0 };
+            }
+            return filter;
+        }
+
+        // 上传一张 RGBA32F 抽头表：尺寸不变就复用纹理（只重传内容）。
+        bool UploadAreaWeightTable(SDL_GPUDevice *dev,
+                                   const std::vector<float> &table, int width,
+                                   int height, void *&texture,
+                                   int &textureWidth, int &textureHeight,
+                                   std::string &lastError) {
+            if(width <= 0 || height <= 0 ||
+               table.size() != static_cast<std::size_t>(width) * height * 4) {
+                lastError = "invalid area weight table";
+                return false;
+            }
+            if(!texture || textureWidth != width || textureHeight != height) {
+                if(texture) {
+                    SDL_WaitForGPUIdle(dev);
+                    SDL_ReleaseGPUTexture(
+                        dev, static_cast<SDL_GPUTexture *>(texture));
+                    texture = nullptr;
+                }
+                SDL_GPUTextureCreateInfo info{};
+                info.type = SDL_GPU_TEXTURETYPE_2D;
+                info.format = kWeightFormat;
+                info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+                info.width = static_cast<Uint32>(width);
+                info.height = static_cast<Uint32>(height);
+                info.layer_count_or_depth = 1;
+                info.num_levels = 1;
+                info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+                texture = SDL_CreateGPUTexture(dev, &info);
+                if(!texture) {
+                    lastError = std::string("area weight texture failed: ") +
+                        SDL_GetError();
+                    return false;
+                }
+                textureWidth = width;
+                textureHeight = height;
+            }
+            SDL_GPUTransferBufferCreateInfo bi{};
+            bi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+            bi.size = static_cast<Uint32>(table.size() * sizeof(float));
+            SDL_GPUTransferBuffer *buffer =
+                SDL_CreateGPUTransferBuffer(dev, &bi);
+            if(!buffer) {
+                lastError =
+                    std::string("area weight transfer buffer failed: ") +
+                    SDL_GetError();
+                return false;
+            }
+            void *mapped = SDL_MapGPUTransferBuffer(dev, buffer, false);
+            if(!mapped) {
+                SDL_ReleaseGPUTransferBuffer(dev, buffer);
+                lastError =
+                    std::string("area weight map failed: ") + SDL_GetError();
+                return false;
+            }
+            std::memcpy(mapped, table.data(), table.size() * sizeof(float));
+            SDL_UnmapGPUTransferBuffer(dev, buffer);
+            SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+            if(!cmd) {
+                SDL_ReleaseGPUTransferBuffer(dev, buffer);
+                lastError = std::string("area weight upload submit failed: ") +
+                    SDL_GetError();
+                return false;
+            }
+            SDL_GPUTextureTransferInfo source{};
+            source.transfer_buffer = buffer;
+            source.pixels_per_row = static_cast<Uint32>(width);
+            source.rows_per_layer = static_cast<Uint32>(height);
+            SDL_GPUTextureRegion region{};
+            region.texture = static_cast<SDL_GPUTexture *>(texture);
+            region.w = static_cast<Uint32>(width);
+            region.h = static_cast<Uint32>(height);
+            region.d = 1;
+            SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+            SDL_UploadToGPUTexture(copy, &source, &region, false);
+            SDL_EndGPUCopyPass(copy);
+            const bool ok = SDL_SubmitGPUCommandBuffer(cmd);
+            SDL_ReleaseGPUTransferBuffer(dev, buffer);
+            if(!ok) {
+                lastError =
+                    std::string("area weight upload failed: ") + SDL_GetError();
+                return false;
+            }
+            return true;
+        }
     } // namespace
 
     bool Device::ResampleWeighted(Texture &dst, Texture &src, int sx, int sy,
@@ -2126,10 +2389,16 @@ namespace krkr::sdl::gpu {
         const auto interpolation = mode == ResampleMode::Cubic
             ? TVPImageOps::Interpolation::Cubic
             : TVPImageOps::Interpolation::Linear;
+        // Area 放大用软件 ResizeFiltered 的 FilterAxis 系数；Linear/Cubic 用
+        // 与 Resize(Linear)/Resize(Cubic) 共用的 MakeAxisFilter。
         const TVPImageOps::AxisFilter filterX =
-            TVPImageOps::MakeAxisFilter(sw, dw, interpolation, false);
+            mode == ResampleMode::AreaUpscale
+            ? MakeAreaUpscaleAxis(sw, dw, false)
+            : TVPImageOps::MakeAxisFilter(sw, dw, interpolation, false);
         const TVPImageOps::AxisFilter filterY =
-            TVPImageOps::MakeAxisFilter(sh, dh, interpolation, true);
+            mode == ResampleMode::AreaUpscale
+            ? MakeAreaUpscaleAxis(sh, dh, true)
+            : TVPImageOps::MakeAxisFilter(sh, dh, interpolation, true);
         auto *dev = static_cast<SDL_GPUDevice *>(device);
         const int width = std::max(dw, dh);
         std::vector<float> table(
@@ -2253,6 +2522,209 @@ namespace krkr::sdl::gpu {
             lastError = std::string("resize submit failed: ") + SDL_GetError();
         SDL_ReleaseGPUSampler(dev, sampler);
         SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+        if(submitted)
+            dst.MarkGpuModified();
+        return submitted;
+    }
+
+    bool Device::ResampleArea(Texture &dst, Texture &src, int sx, int sy,
+                              int sw, int sh, int dw, int dh) {
+        if(!Valid()) {
+            lastError = "device is not created";
+            return false;
+        }
+        if(src.GetFormat() != TVPTextureFormat::RGBA ||
+           dst.GetFormat() != TVPTextureFormat::RGBA) {
+            lastError = "area resample needs RGBA textures";
+            return false;
+        }
+        if(sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 || sx < 0 || sy < 0) {
+            lastError = "area resample needs positive rect sizes";
+            return false;
+        }
+        // 软件只有"两个方向都不放大"才走 resizeArea；只要有一个方向放大就
+        // 退化成 Linear 的 FilterAxis（调用方按这条判断派发到
+        // ResampleWeighted(Linear)）。
+        if(dw > sw || dh > sh) {
+            lastError = "area resample only shrinks";
+            return false;
+        }
+        if(sx + sw > static_cast<int>(src.GetWidth()) ||
+           sy + sh > static_cast<int>(src.GetHeight()) ||
+           dw > static_cast<int>(dst.GetWidth()) ||
+           dh > static_cast<int>(dst.GetHeight())) {
+            lastError = "area resample rect out of bounds";
+            return false;
+        }
+        // 软件 resizeArea 的两条数值路径，必须分别复刻：整数倍走整数累加 +
+        // 统一取整（2x2 特例 (sum+2)>>2），其余走 areaAxis 的浮点变长权重。
+        const bool integer = sw % dw == 0 && sh % dh == 0;
+        std::vector<float> tableX, tableY;
+        int widthX = 0, heightX = 0, widthY = 0, heightY = 0;
+        int roundMode = 0; // 0 = 浮点变长权重，1 = 整数倍，2 = 整数倍 2x2
+        float scale = 1.0f;
+        if(integer) {
+            const int kx = sw / dw, ky = sh / dh;
+            FillBlockWeightTable(dw, kx, tableX, widthX, heightX);
+            FillBlockWeightTable(dh, ky, tableY, widthY, heightY);
+            roundMode = (kx == 2 && ky == 2) ? 2 : 1;
+            // 与软件同一个 float 算式：1.f / (float(sx) * sy)。
+            scale = 1.f / (static_cast<float>(kx) * ky);
+        } else {
+            FillAreaWeightTable(BuildAreaAxis(sw, dw), dw, tableX, widthX,
+                                heightX);
+            FillAreaWeightTable(BuildAreaAxis(sh, dh), dh, tableY, widthY,
+                                heightY);
+            roundMode = 0;
+        }
+        auto *dev = static_cast<SDL_GPUDevice *>(device);
+        if(!UploadAreaWeightTable(dev, tableX, widthX, heightX, areaWeightsX,
+                                  areaWeightsXWidth, areaWeightsXHeight,
+                                  lastError) ||
+           !UploadAreaWeightTable(dev, tableY, widthY, heightY, areaWeightsY,
+                                  areaWeightsYWidth, areaWeightsYHeight,
+                                  lastError))
+            return false;
+        // 水平趟中间结果是浮点：垂直趟要先按行加权求和、再乘行权重累加，存
+        // 成 8 位会把软件那一步的 float 结果截断。行数按源矩形高分配（垂直
+        // 趟按源行号取）。
+        void *scratch = AreaScratchHandle(dw, sh);
+        if(!scratch) {
+            if(lastError.empty())
+                lastError = "area scratch unavailable";
+            return false;
+        }
+        if(!src.Upload()) {
+            lastError = "texture upload failed";
+            return false;
+        }
+        // dst 是 GPU 侧暂存纹理（ResampleScratch）：只分配、不上传镜像。
+        if(!dst.EnsureAllocated()) {
+            lastError = "area dst alloc failed";
+            return false;
+        }
+
+        SDL_GPUShader *vs = CreateShader(dev, SDL_GPU_SHADERSTAGE_VERTEX,
+                                         VertexBlob(), 0, lastError);
+        const ShaderBlob fsBlob = AreaFragmentBlob();
+        SDL_GPUShaderCreateInfo fsInfo{};
+        fsInfo.code_size = fsBlob.size;
+        fsInfo.code = static_cast<const Uint8 *>(fsBlob.code);
+        fsInfo.entrypoint = fsBlob.entrypoint;
+        fsInfo.format = fsBlob.format;
+        fsInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+        fsInfo.num_samplers = 2;
+        // 槽 0 = 源原点，槽 1 = 抽头数/轴/取整模式/scale。
+        fsInfo.num_uniform_buffers = 2;
+        SDL_GPUShader *fs = SDL_CreateGPUShader(dev, &fsInfo);
+        auto makePipeline = [&](SDL_GPUTextureFormat format) {
+            SDL_GPUGraphicsPipelineCreateInfo pipe{};
+            pipe.vertex_shader = vs;
+            pipe.fragment_shader = fs;
+            pipe.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+            pipe.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+            pipe.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+            pipe.rasterizer_state.front_face =
+                SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+            SDL_GPUColorTargetDescription col{};
+            col.format = format;
+            col.blend_state.enable_blend = false;
+            pipe.target_info.color_target_descriptions = &col;
+            pipe.target_info.num_color_targets = 1;
+            return SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+        };
+        SDL_GPUGraphicsPipeline *pipeF32 = (vs && fs)
+            ? makePipeline(SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT)
+            : nullptr;
+        SDL_GPUGraphicsPipeline *pipeR8 = pipeF32
+            ? makePipeline(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM)
+            : nullptr;
+        if(vs)
+            SDL_ReleaseGPUShader(dev, vs);
+        if(fs)
+            SDL_ReleaseGPUShader(dev, fs);
+        if(!pipeF32 || !pipeR8) {
+            lastError = std::string("pipeline(area) failed: ") + SDL_GetError();
+            if(pipeF32)
+                SDL_ReleaseGPUGraphicsPipeline(dev, pipeF32);
+            if(pipeR8)
+                SDL_ReleaseGPUGraphicsPipeline(dev, pipeR8);
+            return false;
+        }
+        SDL_GPUSamplerCreateInfo si{};
+        si.min_filter = SDL_GPU_FILTER_NEAREST;
+        si.mag_filter = SDL_GPU_FILTER_NEAREST;
+        si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+        si.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        si.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        SDL_GPUSampler *sampler = SDL_CreateGPUSampler(dev, &si);
+        SDL_GPUCommandBuffer *cmd =
+            sampler ? SDL_AcquireGPUCommandBuffer(dev) : nullptr;
+        if(!sampler || !cmd) {
+            if(sampler)
+                SDL_ReleaseGPUSampler(dev, sampler);
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeF32);
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeR8);
+            lastError = "area command buffer failed";
+            return false;
+        }
+        // 一趟绘制：push 槽 0（抽头数/轴/取整模式/scale）与槽 1（源原点），
+        // 绑定 2 个采样器（抽头表、源）。槽序 = binding 号 = MSL buffer(N) /
+        // texture(N)，见 gpu_area.frag 与 GpuShaders.h 的 main0 签名。
+        auto drawPass = [&](SDL_GPUTexture *target,
+                            SDL_GPUGraphicsPipeline *pipe, int w, int h,
+                            float originX, float originY, int taps,
+                            int vertical, int mode, float scaleValue,
+                            SDL_GPUTexture *weights,
+                            SDL_GPUTexture *srcTexture) {
+            SDL_GPUColorTargetInfo targetInfo{};
+            targetInfo.texture = target;
+            targetInfo.load_op = SDL_GPU_LOADOP_DONT_CARE;
+            targetInfo.store_op = SDL_GPU_STOREOP_STORE;
+            SDL_GPURenderPass *pass =
+                SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
+            const float params[4] = { static_cast<float>(taps),
+                                      vertical ? 1.0f : 0.0f,
+                                      static_cast<float>(mode), scaleValue };
+            SDL_PushGPUFragmentUniformData(cmd, 0, params, sizeof(params));
+            const float origin[4] = { originX, originY, 0.0f, 0.0f };
+            SDL_PushGPUFragmentUniformData(cmd, 1, origin, sizeof(origin));
+            SDL_GPUTextureSamplerBinding bindings[2];
+            bindings[0].texture = weights;
+            bindings[0].sampler = sampler;
+            bindings[1].texture = srcTexture;
+            bindings[1].sampler = sampler;
+            SDL_GPUViewport viewport{
+                0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h),
+                0.0f, 1.0f
+            };
+            SDL_SetGPUViewport(pass, &viewport);
+            SDL_Rect scissor{ 0, 0, w, h };
+            SDL_SetGPUScissor(pass, &scissor);
+            SDL_BindGPUGraphicsPipeline(pass, pipe);
+            SDL_BindGPUFragmentSamplers(pass, 0, bindings, 2);
+            SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+            SDL_EndGPURenderPass(pass);
+        };
+        auto *srcHandle = static_cast<SDL_GPUTexture *>(src.GpuHandle());
+        // 水平趟：中间纹理 (dw, sh)，源从图层纹理的 (sx,sy) 起，不做取整。
+        drawPass(static_cast<SDL_GPUTexture *>(scratch), pipeF32, dw, sh,
+                 static_cast<float>(sx), static_cast<float>(sy), heightX, 0,
+                 roundMode, 1.0f, static_cast<SDL_GPUTexture *>(areaWeightsX),
+                 srcHandle);
+        // 垂直趟：目标 (dw, dh)，源是中间纹理（行号即源行号，不加原点）。
+        drawPass(static_cast<SDL_GPUTexture *>(dst.GpuHandle()), pipeR8, dw, dh,
+                 0.0f, 0.0f, heightY, 1, roundMode, scale,
+                 static_cast<SDL_GPUTexture *>(areaWeightsY),
+                 static_cast<SDL_GPUTexture *>(scratch));
+
+        const bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
+        if(!submitted)
+            lastError = std::string("area submit failed: ") + SDL_GetError();
+        SDL_ReleaseGPUSampler(dev, sampler);
+        SDL_ReleaseGPUGraphicsPipeline(dev, pipeF32);
+        SDL_ReleaseGPUGraphicsPipeline(dev, pipeR8);
         if(submitted)
             dst.MarkGpuModified();
         return submitted;
