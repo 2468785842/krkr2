@@ -3120,10 +3120,12 @@ TEST_CASE("axis-aligned perspective quads go through the warp path") {
     // 轴对齐的透视四边形也交给顶点管线：软件自己的矩形分支对四点布局会算出
     // 零宽矩形、TVPIntersectRect 失败后照样落到 WarpPerspective，所以 GPU 侧
     // 也走 warp 才是与软件同一条路（1:1 与缩放都对）。
-    double quad[4][2] = { { 0.0, 0.0 }, { 96.0, 0.0 }, { 96.0, 64.0 },
-                          { 0.0, 64.0 } };
-    double quad1[4][2] = { { 0.0, 0.0 }, { 32.0, 0.0 }, { 32.0, 32.0 },
-                           { 0.0, 32.0 } };
+    double quad[4][2] = {
+        { 0.0, 0.0 }, { 96.0, 0.0 }, { 96.0, 64.0 }, { 0.0, 64.0 }
+    };
+    double quad1[4][2] = {
+        { 0.0, 0.0 }, { 32.0, 0.0 }, { 32.0, 32.0 }, { 0.0, 32.0 }
+    };
     {
         // 1:1：Copy 必须逐字节相等。
         INFO("1:1 copy");
@@ -3137,8 +3139,8 @@ TEST_CASE("axis-aligned perspective quads go through the warp path") {
         // 1:1 + alpha 混合：整条回退、计 WarpAlpha、不动 WarpDrawCount。
         INFO("1:1 PerspectiveAlphaBlend_a");
         WarpCase c = makeWarpCase("axis-aligned 1:1 blend",
-                                  "PerspectiveAlphaBlend_a", false, 255, 32,
-                                  32, 0.0, 0.0, 31.0, 31.0, 32, 32, quad1);
+                                  "PerspectiveAlphaBlend_a", false, 255, 32, 32,
+                                  0.0, 0.0, 31.0, 31.0, 32, 32, quad1);
         const long long before = FallbackCount("warpAlpha");
         const long long draws = WarpDrawCount();
         checkWarpExact(f, c);
@@ -3148,9 +3150,8 @@ TEST_CASE("axis-aligned perspective quads go through the warp path") {
     for(const int stretch : { 2, 3 }) {
         // 缩放：也由 warp 接管（软件同一条 WarpPerspective），落在几何容差内。
         INFO("scaled stretch=" << stretch);
-        WarpCase c = makeWarpCase("axis-aligned scaled", "Copy", false, 255,
-                                  32, 32, 0.0, 0.0, 31.0, 31.0, 96, 64,
-                                  quad);
+        WarpCase c = makeWarpCase("axis-aligned scaled", "Copy", false, 255, 32,
+                                  32, 0.0, 0.0, 31.0, 31.0, 96, 64, quad);
         const int hwStretch = f.Hardware->EnumParameterID("StretchType");
         REQUIRE(hwStretch >= 0);
         f.Hardware->SetParameterInt(hwStretch, stretch);
@@ -3173,11 +3174,11 @@ TEST_CASE("triangle path locks the software rcsrc source bounds") {
     // 源裁到 rcsrc = (min, trunc(max)+1) 后采样；口径少 1 会把右/下边界最后一
     // 列当越界采样成 0（旧口径实测 max_delta=7，落在这条用例的 <=2 门内会红）。
     WarpCase c = makeWarpCase("triangles interior source", "Copy", false, 255,
-                              64, 64, 4.0, 4.0, 42.6, 41.4, 96, 96,
-                              nullptr);
+                              64, 64, 4.0, 4.0, 42.6, 41.4, 96, 96, nullptr);
     c.perspective = false;
-    double quad[4][2] = { { 10.0, 6.0 }, { 84.0, 20.0 }, { 60.0, 88.0 },
-                          { 2.0, 66.0 } };
+    double quad[4][2] = {
+        { 10.0, 6.0 }, { 84.0, 20.0 }, { 60.0, 88.0 }, { 2.0, 66.0 }
+    };
     for(int i = 0; i < 4; ++i) {
         c.p[i][0] = quad[i][0];
         c.p[i][1] = quad[i][1];
@@ -3188,8 +3189,8 @@ TEST_CASE("triangle path locks the software rcsrc source bounds") {
     int maxDelta = 0;
     for(size_t i = 0; i < hw.size(); ++i)
         maxDelta = std::max(
-            maxDelta, std::abs(static_cast<int>(hw[i]) -
-                               static_cast<int>(sw[i])));
+            maxDelta,
+            std::abs(static_cast<int>(hw[i]) - static_cast<int>(sw[i])));
     INFO("max_delta=" << maxDelta);
     CHECK(maxDelta <= 8);
 }
@@ -3202,8 +3203,9 @@ TEST_CASE("unknown warp methods are counted as freeGeom") {
 
     // 顶点入口不再按方法名提前 return：未知方法统一在 PrepareWarpQuad 里记
     // FreeGeom，缺口可见（否则静默回退）。
-    double quad[4][2] = { { 8.0, 8.0 }, { 80.0, 12.0 }, { 72.0, 72.0 },
-                          { 12.0, 80.0 } };
+    double quad[4][2] = {
+        { 8.0, 8.0 }, { 80.0, 12.0 }, { 72.0, 72.0 }, { 12.0, 80.0 }
+    };
     WarpCase c = makeWarpCase("unknown method", "AddBlend", false, 255, 64, 64,
                               0.0, 0.0, 63.0, 63.0, 96, 96, quad);
     const long long before = FallbackCount("freeGeom");

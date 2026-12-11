@@ -115,9 +115,9 @@ namespace krkr::sdl::gpu {
                     return "任意几何（三角形/透视四边形）的 GPU 顶点绘制拒绝，"
                            "交回软件";
                 case FallbackKind::WarpAlpha:
-                    return "透视合成的预乘 alpha "
-                           "混合（PerspectiveAlphaBlend_a）"
-                           "本轮仍走软件：固定管线复刻不了 ×255/256 截断";
+                    return "任意几何的 alpha 混合（整条 _a 合成回退）：软件"
+                           "是逐像素整数公式，固定管线复刻不了 ×255/256"
+                           " 截断";
                 default:
                     return "未知原因";
             }
@@ -685,6 +685,15 @@ namespace krkr::sdl::gpu {
             bool DrawPreparedQuad(PreparedWarp &p) {
                 if(!p.dst)
                     return true; // 没有像素可画
+                // 顶点管线只做纯写入（Copy 写 RGBA / CopyColor 只写 RGB）。
+                // AlphaBlend / PremulAlpha 这些近似混合分支已经收敛掉：走到这里
+                // 说明上游分类错了，直接判失败而不是静默画错。
+                if(p.blend != krkr::sdl::gpu::WarpBlend::Copy &&
+                   p.blend != krkr::sdl::gpu::WarpBlend::CopyRgb) {
+                    std::fprintf(stderr, "[gpu] 顶点管线的混合模式不合法：%s\n",
+                                 p.name.c_str());
+                    return false;
+                }
                 if(!p.dst->EnsureGpu() || !p.src->EnsureGpu()) {
                     NoteFallback(FallbackKind::NotHybrid, p.name);
                     return false;
@@ -755,8 +764,6 @@ namespace krkr::sdl::gpu {
                 if(!method)
                     return false;
                 const std::string &name = method->GetName();
-                if(!CopyLikeName(name) && !AlphaBlendName(name))
-                    return false;
                 if(textures.size() != 1 || nTriangles != 2) {
                     NoteFallback(FallbackKind::FreeGeom, name);
                     return false;
@@ -802,8 +809,6 @@ namespace krkr::sdl::gpu {
                 if(!method)
                     return false;
                 const std::string &name = method->GetName();
-                if(!CopyLikeName(name) && !AlphaBlendName(name))
-                    return false;
                 if(textures.size() != 1 || nQuads < 1) {
                     NoteFallback(FallbackKind::FreeGeom, name);
                     return false;
@@ -841,53 +846,6 @@ namespace krkr::sdl::gpu {
                 for(auto &p : prepared)
                     if(!DrawPreparedQuad(p))
                         return false;
-                return true;
-            }
-
-            bool TryRectPerspective(iTVPRenderMethod *method, int nQuads,
-                                    iTVPTexture2D *target,
-                                    iTVPTexture2D *reftar,
-                                    const tTVPRect &rcclip,
-                                    const tTVPPointD *pttar,
-                                    const tRenderTexQuadArray &textures) {
-                if(!method || nQuads < 1 || textures.size() != 1)
-                    return false;
-                const tTVPPointD *dstpt = pttar;
-                const tTVPPointD *srcpt = textures[0].second;
-                for(int i = 0; i < nQuads; ++i) {
-                    const tTVPPointD *d = dstpt + i * 4;
-                    const tTVPPointD *s = srcpt + i * 4;
-                    // 四点布局是 (LT,RT,LB,RB)；SameRectQuad 读的是六点布局的
-                    // 下标（pt[3]/pt[4]），用在这里会越界读，所以只用下面的
-                    // 逐边等值判断。
-                    if(!IsDoubleEqual(s[0].y, s[1].y) ||
-                       !IsDoubleEqual(s[1].x, s[3].x) ||
-                       !IsDoubleEqual(s[0].x, s[2].x) ||
-                       !IsDoubleEqual(s[2].y, s[3].y) ||
-                       !IsDoubleEqual(d[0].y, d[1].y) ||
-                       !IsDoubleEqual(d[1].x, d[3].x) ||
-                       !IsDoubleEqual(d[0].x, d[2].x) ||
-                       !IsDoubleEqual(d[2].y, d[3].y))
-                        return false;
-                }
-                for(int i = 0; i < nQuads; ++i) {
-                    const tTVPPointD *d = dstpt + i * 4;
-                    const tTVPPointD *s = srcpt + i * 4;
-                    // 轴对齐的透视四边形只在 1:1 时与软件等价：软件这条矩形分支
-                    // 会按 dstrect/refrect 重采样，边界口径与 warp 路径不同，非
-                    // 1:1 时对不齐，交给软件并计数（不用几何容差兜底）。
-                    if(!IsDoubleEqual(d[3].x - d[0].x, s[3].x - s[0].x) ||
-                       !IsDoubleEqual(d[3].y - d[0].y, s[3].y - s[0].y)) {
-                        NoteFallback(FallbackKind::FreeGeom, method->GetName());
-                        return false;
-                    }
-                    // 四点布局里右下角是 index 3（不是 2）。
-                    if(!DispatchRectQuad(
-                           method, textures[0].first, target, reftar, rcclip,
-                           tTVPRect(d[0].x, d[0].y, d[3].x, d[3].y),
-                           tTVPRect(s[0].x, s[0].y, s[3].x, s[3].y)))
-                        return false;
-                }
                 return true;
             }
 
@@ -942,9 +900,10 @@ namespace krkr::sdl::gpu {
                                iTVPTexture2D *target, iTVPTexture2D *reftar,
                                const tTVPRect &rcclip, const tTVPPointD *pttar,
                                const tRenderTexQuadArray &textures) override {
-                if(TryRectPerspective(method, nQuads, target, reftar, rcclip,
-                                      pttar, textures))
-                    return;
+                // 不再有"轴对齐矩形快路径"：软件自己的矩形分支对四点布局
+                // 会算出零宽矩形、TVPIntersectRect 失败后照样落到
+                // WarpPerspective，所以顶点管线才是与软件同一条路（1:1 与
+                // 缩放都对）。
                 if(TryGpuWarpPerspective(method, nQuads, target, reftar, rcclip,
                                          pttar, textures))
                     return;
