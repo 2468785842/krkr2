@@ -4348,23 +4348,47 @@ TEST_CASE("UnivTransBlend uploads the software BlendTable instead of "
     CHECK(TakenOverOnGpu("UnivTransBlend"));
 }
 
-TEST_CASE("UnivTransBlend switch path falls back and is counted") {
+TEST_CASE("UnivTransBlend switch path matches the tvpgl switch variants") {
     using namespace krkr::sdl::gpu;
     ManagerFixture f;
     if(!f.Ready())
         SKIP(f.Why());
 
-    // vague < 512 走 TVPUnivTransBlend_switch 的阈值分支（tvpgl.cpp 里约 207
-    // 行），本轮不接管：必须回退软件并在回退统计里可见（不能静默回退），
-    // 像素就是软件路径给的。
-    UnivTransInput in = makeUnivTrans(6, 4);
-    in.phase = 100;
-    in.vague = 64;
-    const long long before = FallbackCount("transSwitch");
-    const std::vector<uint8_t> hw = runUnivTrans(f.Hardware, in);
-    CHECK(FallbackCount("transSwitch") == before + 1);
-    const std::vector<uint8_t> soft = runUnivTrans(f.Software, in);
-    CHECK(hw == soft);
+    // vague < 512 时软件走 TVPUnivTransBlend_switch_*：规则值先与
+    // src1lv(=phase) / src2lv(=phase-vague) 比阈值，落在两侧直接拷贝对应源
+    // 像素，只有过渡带里才查表混合（_d 的过渡带 alpha 位还用 NegativeMul 表，
+    // 与纯 _d 的插值不同）。三个方法名都要接管并与各自的 switch 变体逐字节
+    // 一致。
+    UnivTransInput in = makeUnivTrans(9, 6);
+    // 规则值覆盖两侧阈值与过渡带：phase=100、vague=64 → src2lv=36。
+    for(size_t i = 0; i < in.rule.size(); ++i)
+        in.rule[i] = static_cast<uint8_t>((i * 23 + 5) & 0xFF);
+    in.rule[0] = 0;
+    in.rule[1] = 35;
+    in.rule[2] = 36;
+    in.rule[3] = 99;
+    in.rule[4] = 100;
+    in.rule[5] = 255;
+    const long long beforeSwitch = FallbackCount("transSwitch");
+    for(const char *name : { "UnivTransBlend", "UnivTransBlend_d",
+                             "UnivTransBlend_a" }) {
+        in.method = name;
+        for(const int phase : { 100, 255 }) {
+            for(const int vague : { 64, 300 }) {
+                INFO("method=" << name << " phase=" << phase
+                               << " vague=" << vague);
+                in.phase = phase;
+                in.vague = vague;
+                const std::vector<uint8_t> hw = runUnivTrans(f.Hardware, in);
+                const std::vector<uint8_t> soft = runUnivTrans(f.Software, in);
+                CHECK(hw == soft);
+                CHECK(univTransMaxDelta(
+                          hw, oracleUnivTransMethod(in, in.vague), in.w) == 0);
+                CHECK(TakenOverOnGpu(name));
+            }
+        }
+    }
+    CHECK(FallbackCount("transSwitch") == beforeSwitch);
 }
 
 TEST_CASE("UnivTransBlend_d and _a match the tvpgl variants") {
