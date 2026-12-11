@@ -278,6 +278,10 @@ namespace krkr::sdl::gpu {
             // 同一进程内先后跑 headless 与窗口宿主时才不会静默降级。
             bool creationFailed = false;
             int createCount = 0;
+            // 设备存活期间持有的 SDL_INIT_VIDEO 引用：SDL_VideoQuit() 会
+            // 卸载 Vulkan loader，而设备要活到进程结束（见
+            // AcquireSharedDevice / ResetSharedDevice）。
+            bool videoPinned = false;
         };
 
         SharedDeviceHolder &Shared() {
@@ -302,6 +306,15 @@ namespace krkr::sdl::gpu {
         if(!shared.device->Create()) {
             shared.creationFailed = true;
             return nullptr;
+        }
+        // SDL_GPU 设备依赖 VIDEO 子系统：当外部（测试夹具、窗口宿主）把
+        // SDL_INIT_VIDEO 的引用计数退到 0 时，SDL_VideoQuit() 会卸载
+        // Vulkan loader，而这里创建的设备要活到进程结束，其函数指针会全部
+        // 指向已卸载的库（下一次 vk* 调用即访问违例，表现为单进程多用例的
+        // 顺序依赖崩溃）。设备存活期间由本模块持有一个 VIDEO 引用，
+        // ResetSharedDevice() 销毁设备后再释放。
+        if(!shared.videoPinned && SDL_InitSubSystem(SDL_INIT_VIDEO)) {
+            shared.videoPinned = true;
         }
         ++shared.createCount;
         // 只登记一次；CLEANUP 优先级在排序后最后执行，保证此时其它清理
@@ -346,6 +359,10 @@ namespace krkr::sdl::gpu {
                      "[gpu] shared SDL_GPUDevice destroyed (created=%d)\n",
                      shared.createCount);
         shared.device->Reset();
+        if(shared.videoPinned) {
+            shared.videoPinned = false;
+            SDL_QuitSubSystem(SDL_INIT_VIDEO);
+        }
     }
 
     bool Device::SelfTest(unsigned width, unsigned height,

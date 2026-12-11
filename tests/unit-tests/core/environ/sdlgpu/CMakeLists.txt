@@ -4,11 +4,25 @@ krkr2_add_catch2_tests(sdlgpu_tests
     INCLUDES "${KRKR2CORE_PATH}" "${KRKR2CORE_PATH}/environ" "${KRKR2CORE_PATH}/visual")
 
 # catch_discover_tests 一例一进程，进程级状态（共享 SDL_GPUDevice、快照池、
-# 静态缓存）与用例之间的顺序问题都不会暴露。这一条把整套用例放进**同一进程**
+# 静态缓存）与用例之间的顺序问题都不会暴露。这些条目把整套用例放进**同一进程**
 # 按随机顺序再跑一遍：seed 固定，失败可复现；本地排查时可用
 # `./sdlgpu_tests --order rand --rng-seed <N>` 换种子手动复跑。
+#
+# 固定一个种子不够：2026-12-12 实测 12 个种子里 5 个（4/5/7/8/12）触发
+# 访问违例，而 20261209 最初通过、后来也会复现（带时序依赖）。根因是
+# SDL_VideoQuit() 在 VIDEO 引用计数归零时卸载 Vulkan loader，而共享
+# SDL_GPUDevice 活到进程结束，其 vk* 函数指针指向已卸载的库；修法见
+# SdlGpu.cpp 的 AcquireSharedDevice（设备存活期间钉住一个 VIDEO 引用）。
+# 六个种子是回归口径；4 与 12 在修复前必然失败，用来钉住这条路径。
+# 名字共用前缀，`ctest -R sdlgpu_single_process` 一次跑全。
 add_test(NAME sdlgpu_single_process
     COMMAND sdlgpu_tests --order rand --rng-seed 20261209)
+foreach(SEED 4 5 7 8 12)
+    add_test(NAME "sdlgpu_single_process_seed_${SEED}"
+        COMMAND sdlgpu_tests --order rand --rng-seed ${SEED})
+    set_tests_properties("sdlgpu_single_process_seed_${SEED}"
+        PROPERTIES LABELS sdlgpu)
+endforeach()
 
 if(TARGET krkr2)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
