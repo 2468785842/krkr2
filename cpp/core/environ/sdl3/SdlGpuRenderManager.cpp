@@ -1594,19 +1594,36 @@ namespace krkr::sdl::gpu {
                 if(!method)
                     return false;
                 const std::string &name = method->GetName();
-                if(name != "UnivTransBlend") {
-                    if(name == "UnivTransBlend_d" || name == "UnivTransBlend_a")
-                        NoteFallback(FallbackKind::TransVariant, name);
+                // 三个名字共用同一个渲染方法类，只是混合函数不同：
+                //   UnivTransBlend   = _c（alpha 位按掩码丢弃）
+                //   UnivTransBlend_d = _d（sopa 表求强度 + alpha 位插值）
+                //   UnivTransBlend_a = _a（TVPBlendARGB 四通道 lerp）
+                int variant = 0;
+                if(name == "UnivTransBlend")
+                    variant = 0;
+                else if(name == "UnivTransBlend_d")
+                    variant = 1;
+                else if(name == "UnivTransBlend_a")
+                    variant = 2;
+                else
                     return false;
-                }
-                // vague 决定走哪条路：>= 512 才是逐像素 lerp。
-                int vague = 0;
+                // vague 决定走哪条路：>= 512 是逐像素 lerp，< 512 是
+                // switch 的阈值分支（src1lv = phase、src2lv = phase - vague）。
+                int vague = 0, phase = 0;
                 const int vagueId = method->EnumParameterID("vague");
-                if(vagueId < 0 || !method->QueryParameterInt(vagueId, vague)) {
+                const int phaseId = method->EnumParameterID("phase");
+                if(vagueId < 0 || phaseId < 0 ||
+                   !method->QueryParameterInt(vagueId, vague) ||
+                   !method->QueryParameterInt(phaseId, phase)) {
                     NoteFallback(FallbackKind::TransParam, name);
                     return false;
                 }
-                if(vague < 512) {
+                const bool switchPath = vague < 512;
+                const int src1lv = phase;
+                const int src2lv = phase - vague;
+                // switch 阈值分支还没写 oracle 单测（下一条提交补），先保持
+                // 回退并计数，避免未验证的路径静默上线。
+                if(switchPath) {
                     NoteFallback(FallbackKind::TransSwitch, name);
                     return false;
                 }
@@ -1690,21 +1707,23 @@ namespace krkr::sdl::gpu {
                     return false;
                 {
                     KRKR2_ZONE("render.gpu.univtrans");
-                    if(!gpu->UnivTransBlend(*dst->Gpu(), *src1->Gpu(),
-                                            *src2->Gpu(), *rule->Gpu(), table,
-                                            rctar.left, rctar.top, rc1.left,
-                                            rc1.top, rc2.left, rc2.top,
-                                            rcr.left, rcr.top, dw, dh))
+                    if(!gpu->UnivTransBlend(
+                           *dst->Gpu(), *src1->Gpu(), *src2->Gpu(),
+                           *rule->Gpu(), table, variant, switchPath, src1lv,
+                           src2lv, rctar.left, rctar.top, rc1.left, rc1.top,
+                           rc2.left, rc2.top, rcr.left, rcr.top, dw, dh))
                         return false;
                 }
                 dst->MarkGpuModified();
                 NoteTakeover(name);
                 static std::set<std::string> announcedTrans;
-                if(announcedTrans.insert(name).second)
+                if(announcedTrans
+                       .insert(name + (switchPath ? "/switch" : "/lerp"))
+                       .second)
                     std::fprintf(stderr,
-                                 "[gpu] 接管 %s（通用转场 lerp 路径，"
+                                 "[gpu] 接管 %s（通用转场 %s 路径，"
                                  "BlendTable 由软件侧生成后上传）\n",
-                                 name.c_str());
+                                 name.c_str(), switchPath ? "switch" : "lerp");
                 return true;
             }
 

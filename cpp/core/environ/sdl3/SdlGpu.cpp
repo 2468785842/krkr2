@@ -3222,8 +3222,10 @@ namespace krkr::sdl::gpu {
 
     bool Device::UnivTransBlend(Texture &dst, Texture &src1, Texture &src2,
                                 Texture &rule, const tjs_uint8 *blendTable,
-                                int dx, int dy, int s1x, int s1y, int s2x,
-                                int s2y, int rx, int ry, int w, int h) {
+                                int variant, bool switchPath, int src1lv,
+                                int src2lv, int dx, int dy, int s1x, int s1y,
+                                int s2x, int s2y, int rx, int ry, int w,
+                                int h) {
         if(!Valid()) {
             lastError = "device is not created";
             return false;
@@ -3239,6 +3241,14 @@ namespace krkr::sdl::gpu {
             lastError = "UnivTransBlend needs the software BlendTable";
             return false;
         }
+        if(variant < 0 || variant > 2) {
+            lastError = "UnivTransBlend variant out of range";
+            return false;
+        }
+        // _d 的两张查表（TVPOpacityOnOpacityTable / TVPNegativeMulTable）由
+        // Device 常驻上传；_c/_a 用不到，但绑定槽固定，一并准备。
+        if(variant == 1 && !EnsureLookupTables())
+            return false;
         if(w <= 0 || h <= 0 || dx < 0 || dy < 0 ||
            dx + w > static_cast<int>(dst.GetWidth()) ||
            dy + h > static_cast<int>(dst.GetHeight()) || s1x < 0 || s1y < 0 ||
@@ -3287,8 +3297,8 @@ namespace krkr::sdl::gpu {
         fsInfo.entrypoint = fsBlob.entrypoint;
         fsInfo.format = fsBlob.format;
         fsInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-        fsInfo.num_samplers = 4;
-        fsInfo.num_uniform_buffers = 2;
+        fsInfo.num_samplers = 6;
+        fsInfo.num_uniform_buffers = 3;
         SDL_GPUShader *fs = SDL_CreateGPUShader(dev, &fsInfo);
         if(!vs || !fs) {
             if(vs)
@@ -3348,10 +3358,13 @@ namespace krkr::sdl::gpu {
                                  static_cast<float>(rx),
                                  static_cast<float>(ry) };
         SDL_PushGPUFragmentUniformData(cmd, 1, rectB, sizeof(rectB));
+        const int32_t params[4] = { variant, switchPath ? 1 : 0, src1lv,
+                                    src2lv };
+        SDL_PushGPUFragmentUniformData(cmd, 2, params, sizeof(params));
 
         // 绑定顺序必须与生成的 MSL/SPIR-V 一致：binding 号就是 texture 槽号
         // （spirv-cross 把 set 2 的 binding N 映射成 texture(N)）。
-        SDL_GPUTextureSamplerBinding bindings[4];
+        SDL_GPUTextureSamplerBinding bindings[6];
         bindings[0].texture = static_cast<SDL_GPUTexture *>(src1.GpuHandle());
         bindings[0].sampler = sampler;
         bindings[1].texture = static_cast<SDL_GPUTexture *>(src2.GpuHandle());
@@ -3361,6 +3374,17 @@ namespace krkr::sdl::gpu {
         bindings[3].texture =
             static_cast<SDL_GPUTexture *>(univTransTable->GpuHandle());
         bindings[3].sampler = sampler;
+        // _d 的两张常驻表；_c/_a 不读，但绑定顺序必须与 binding 号一致。
+        const Texture *opacityTable = OpacityOnOpacityTable();
+        const Texture *negativeTable = NegativeMulTable();
+        bindings[4].texture = static_cast<SDL_GPUTexture *>(
+            opacityTable ? opacityTable->GpuHandle()
+                         : univTransTable->GpuHandle());
+        bindings[4].sampler = sampler;
+        bindings[5].texture = static_cast<SDL_GPUTexture *>(
+            negativeTable ? negativeTable->GpuHandle()
+                          : univTransTable->GpuHandle());
+        bindings[5].sampler = sampler;
 
         SDL_GPUColorTargetInfo targetInfo{};
         targetInfo.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
@@ -3381,7 +3405,7 @@ namespace krkr::sdl::gpu {
             SDL_SetGPUScissor(pass, &scissor);
         }
         SDL_BindGPUGraphicsPipeline(pass, pipeline);
-        SDL_BindGPUFragmentSamplers(pass, 0, bindings, 4);
+        SDL_BindGPUFragmentSamplers(pass, 0, bindings, 6);
         SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
         SDL_EndGPURenderPass(pass);
 

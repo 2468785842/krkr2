@@ -453,10 +453,15 @@ namespace krkr::sdl::gpu {
         // blendTable 是软件方法类里那张 BlendTable 的 256 个 8 位值：由软件
         // 同一个 TVPInitUnivTransBlendTable 生成，这里原样上传成 R8 256x1，
         // 不在着色器里重算（软件只在写 phase 时重算，写 vague 不重算）。
+        // variant：0 = UnivTransBlend（_c，alpha 位按掩码丢弃）、1 = _d（sopa
+        // 表求强度 + alpha 位插值）、2 = _a（TVPBlendARGB 四通道 lerp）。
+        // switchPath 为真时走 vague < 512 的阈值分支：rule >= src1lv 直接取
+        // src1、rule < src2lv 直接取 src2，过渡带里才查表。
         bool UnivTransBlend(Texture &dst, Texture &src1, Texture &src2,
-                            Texture &rule, const tjs_uint8 *blendTable, int dx,
-                            int dy, int s1x, int s1y, int s2x, int s2y, int rx,
-                            int ry, int w, int h);
+                            Texture &rule, const tjs_uint8 *blendTable,
+                            int variant, bool switchPath, int src1lv,
+                            int src2lv, int dx, int dy, int s1x, int s1y,
+                            int s2x, int s2y, int rx, int ry, int w, int h);
 
         // sampleX/Y/W/H 是源采样空间的整数边界：软件会把源裁到四边形外接矩形
         // （OperateTriangles 的 isSrcRect 分支）或直接用整张纹理

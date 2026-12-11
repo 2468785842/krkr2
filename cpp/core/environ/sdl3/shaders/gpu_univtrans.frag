@@ -28,6 +28,11 @@ layout(set = 2, binding = 0) uniform sampler2D uSrc1; // RGBA，源 1
 layout(set = 2, binding = 1) uniform sampler2D uSrc2; // RGBA，源 2（只读）
 layout(set = 2, binding = 2) uniform sampler2D uRule; // R8，8bit 规则掩码
 layout(set = 2, binding = 3) uniform sampler2D uTable; // R8 256x1，BlendTable
+// _d 变体要的两张软件表（与 gpu_colormap.frag 同一张纹理、同一索引口径）：
+// TVPOpacityOnOpacityTable（混合强度）与 TVPNegativeMulTable（switch 过渡带里
+// 的 alpha 位）。
+layout(set = 2, binding = 4) uniform sampler2D uOpacityOnOpacity; // R8 256x256
+layout(set = 2, binding = 5) uniform sampler2D uNegativeMul; // R8 256x256
 
 // 每个 uniform 槽 ≤ 16 字节（SDL_GPU 的 push 只可靠送达 16 字节）：
 //   槽 0：目标原点 (xy)、src1 原点 (zw)
@@ -35,6 +40,9 @@ layout(set = 2, binding = 3) uniform sampler2D uTable; // R8 256x1，BlendTable
 // 四个矩形同尺寸（软件侧有 assert），宽高由视口与剪裁给出。
 layout(set = 3, binding = 0) uniform RectA { vec4 dstSrc1; } ra;
 layout(set = 3, binding = 1) uniform RectB { vec4 src2Rule; } rb;
+// 槽 2：x = 变体（0 = _c、1 = _d、2 = _a），y = 1 表示走 vague<512 的 switch
+// 阈值分支，z/w = src1lv/src2lv（switch 分支用；软件是 phase 与 phase-vague）。
+layout(set = 3, binding = 2) uniform Params { ivec4 params; } p;
 
 uint byteOf(float v) { return uint(v * 255.0 + 0.5); }
 
@@ -51,6 +59,20 @@ vec4 unpackPix(uint v) {
         255.0;
 }
 
+// TVPOpacityOnOpacityTable[addr] / TVPNegativeMulTable[addr]：软件把 addr 当成
+// (row << 8) | col，这里换成 (x = col, y = row) 的纹素。
+uint opacityOnOpacityAt(uint addr) {
+    vec2 uv = (vec2(float(addr & 0xffu), float((addr >> 8) & 0xffu)) + 0.5) /
+        256.0;
+    return byteOf(texture(uOpacityOnOpacity, uv).r);
+}
+
+uint negativeMulAt(uint addr) {
+    vec2 uv = (vec2(float(addr & 0xffu), float((addr >> 8) & 0xffu)) + 0.5) /
+        256.0;
+    return byteOf(texture(uNegativeMul, uv).r);
+}
+
 void main() {
     // 与 gpu_colormap.frag 同一写法：用纹理尺寸与"目标内的偏移"求源坐标，
     // gl_FragCoord 在像素中心，所以 UV 正好落在源像素中心（最近邻 0 误差）。
@@ -62,11 +84,53 @@ void main() {
         vec2(textureSize(uRule, 0));
 
     uint rule = byteOf(texture(uRule, uvRule).r);
+    uint s1 = packPix(texture(uSrc1, uv1));
+    uint s2 = packPix(texture(uSrc2, uv2));
+
+    // vague < 512 的 switch 阈值分支：规则值直接与 src1lv/src2lv 比较，落在
+    // 两侧就直接取对应源像素（alpha 一起走），只有过渡带里才查表混合。
+    if(p.params.y != 0) {
+        if(int(rule) >= p.params.z) {
+            oColor = unpackPix(s1);
+            return;
+        }
+        if(int(rule) < p.params.w) {
+            oColor = unpackPix(s2);
+            return;
+        }
+    }
     // 表是 256x1 R8：第 rule 个 texel 就是 opa。
     uint opa = byteOf(texture(uTable, vec2((float(rule) + 0.5) / 256.0, 0.5)).r);
 
-    uint s1 = packPix(texture(uSrc1, uv1));
-    uint s2 = packPix(texture(uSrc2, uv2));
+    const int variant = p.params.x;
+    if(variant == 2) {
+        // _a：软件是 TVPBlendARGB(src1, src2, opa)，掩码 0x00ff00ff 与
+        // 0xff00ff00（右移 8 位后按 uint32 回绕），四通道一起 lerp。
+        uint b2 = s1 & 0x00ff00ffu;
+        uint lo = (b2 + (((s2 & 0x00ff00ffu) - b2) * opa >> 8)) & 0x00ff00ffu;
+        uint hi = (s1 & 0xff00ff00u) >> 8;
+        uint up = ((hi + ((((s2 & 0xff00ff00u) >> 8) - hi) * opa >> 8)) << 8) &
+            0xff00ff00u;
+        oColor = unpackPix(lo + up);
+        return;
+    }
+    if(variant == 1) {
+        // _d：混合强度用 sopa 表；alpha 位单独插值；switch 过渡带里 alpha 位
+        // 改用 negMul 表（软件 switch_d 的写法与纯 _d 不同，必须分开）。
+        uint a1 = s1 >> 24u;
+        uint a2 = s2 >> 24u;
+        uint addr = (a2 * opa & 0xff00u) + (a1 * (256u - opa) >> 8);
+        uint alpha = opacityOnOpacityAt(addr);
+        uint r = s1 & 0xff00ffu;
+        r = (r + (((s2 & 0xff00ffu) - r) * alpha >> 8)) & 0xff00ffu;
+        uint g = s1 & 0xff00u;
+        g = (g + (((s2 & 0xff00u) - g) * alpha >> 8)) & 0xff00u;
+        uint outAlpha = p.params.y != 0
+            ? (negativeMulAt(addr) << 24)
+            : ((a1 + ((a2 - a1) * opa >> 8)) << 24);
+        oColor = unpackPix(r | g | outAlpha);
+        return;
+    }
 
     // 与 TVPUnivTransBlend_c 逐位相同（含位段间的借位与 uint32 回绕）。
     uint a = s1 & 0xff00ffu;
