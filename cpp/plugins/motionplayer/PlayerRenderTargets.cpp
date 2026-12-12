@@ -16,11 +16,9 @@
 #include <cstring>
 #include <vector>
 
-#if defined(__EMSCRIPTEN__)
-#include <GLES2/gl2.h>
-#elif !defined(KRKR2_WASMTIME_HEADLESS)
-#include "ogl/ogl_common.h"
-#endif
+// G8：本文件不再直接调用 GL。模板与混合都经渲染管理器
+// （HasStencil / BeginStencil / SetStencilState / EndStencil、
+// OperateTriangles），所以 GLES2/GL2 与 ogl 公共头的包含已删除。
 
 using namespace motion::internal;
 using namespace motion::internal::render_detail;
@@ -429,29 +427,22 @@ namespace motion {
             return layerObject;
         }
 
-        const char *gpuMethodNameForD3DBlend(int blendLowNibble,
-                                             bool alphaOpAdd, bool alphaTest) {
+        // 现有方法名（全仓库没有 *_color* / *_AlphaTest 名字）。t8 给这些对象
+        // 挂了 color / alpha_threshold 可选参数，能力按 EnumParameterID 查询。
+        const char *blendMethodNameForD3DBlend(int blendLowNibble,
+                                               bool alphaOpAdd) {
             switch(blendLowNibble) {
                 case 1:
-                    return alphaTest ? "PsAddBlend_color_AlphaTest"
-                                     : "PsAddBlend_color";
+                    return "PsAddBlend";
                 case 2:
                 case 5:
-                    return alphaTest ? "PsSubBlend_color_AlphaTest"
-                                     : "PsSubBlend_color";
+                    return "PsSubBlend";
                 case 3:
-                    return alphaTest ? "PsMulBlend_color_AlphaTest"
-                                     : "PsMulBlend_color";
+                    return "PsMulBlend";
                 case 4:
-                    return alphaTest ? "PsScreenBlend_color_AlphaTest"
-                                     : "PsScreenBlend_color";
+                    return "PsScreenBlend";
                 default:
-                    if(alphaOpAdd) {
-                        return alphaTest ? "AlphaBlend_color_a_AlphaTest"
-                                         : "AlphaBlend_color_a";
-                    }
-                    return alphaTest ? "AlphaBlend_color_AlphaTest"
-                                     : "AlphaBlend_color";
+                    return alphaOpAdd ? "AlphaBlend_a" : "AlphaBlend";
             }
         }
 
@@ -459,14 +450,14 @@ namespace motion {
                                                 unsigned int color,
                                                 bool alphaOpAdd, bool alphaTest,
                                                 int opacity) {
-            // 与 PrivateMotionGLL 的 select* 共用
-            // render_detail::selectMotionBlendMethod：能力查询不可用时走迁移
-            // 前的软件分支，参数未注册时结果与迁移前逐位相同。
+            // 与 PrivateMotionGLL 的 select* 共用同一份实现：按
+            // color/alpha_threshold
+            // 的能力查询选方法，不可用则回退软件方法对象。
             return selectMotionBlendMethod(
                 TVPGetRenderManager(),
                 softwareMethodForD3DBlend(blendLowNibble),
-                gpuMethodNameForD3DBlend(blendLowNibble, alphaOpAdd, alphaTest),
-                color, alphaTest, opacity);
+                blendMethodNameForD3DBlend(blendLowNibble, alphaOpAdd), color,
+                alphaTest, opacity);
         }
 
         bool markStencilMaskChainLike_0x6ADFBC(PreparedRenderItem *item,
@@ -519,70 +510,6 @@ namespace motion {
                 }
             }
             return stencilCount;
-        }
-
-        void beginD3DStencilIfNeeded(iTVPTexture2D *target, bool enabled) {
-            if(!enabled) {
-                return;
-            }
-            auto *mgr = TVPGetRenderManager();
-            mgr->SetRenderTarget(target);
-            mgr->BeginStencil(target);
-#if !defined(KRKR2_WASMTIME_HEADLESS)
-            if(!mgr->IsSoftware()) {
-                glDisable(GL_DEPTH_TEST);
-                glStencilMask(255);
-                glClearStencil(0);
-                glClear(GL_STENCIL_BUFFER_BIT);
-                glStencilOp(GL_REPLACE, GL_KEEP, GL_KEEP);
-                glDepthMask(GL_FALSE);
-                glDisable(GL_STENCIL_TEST);
-            }
-#endif
-        }
-
-        void applyD3DStencilState(const PreparedRenderItem &item,
-                                  bool enabled) {
-            if(!enabled) {
-                return;
-            }
-#if !defined(KRKR2_WASMTIME_HEADLESS)
-            auto *mgr = TVPGetRenderManager();
-            if(mgr->IsSoftware()) {
-                return;
-            }
-            const auto maskRef = item.stencilMaskRef;
-            const auto writeRef = item.stencilWriteRef;
-            if(writeRef) {
-                glEnable(GL_STENCIL_TEST);
-                glStencilFunc(GL_LEQUAL, writeRef, 255);
-                if(maskRef) {
-                    glStencilMask(maskRef);
-                    glStencilOp(GL_KEEP, GL_REPLACE, GL_REPLACE);
-                } else {
-                    glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
-                }
-            } else if(maskRef) {
-                glEnable(GL_STENCIL_TEST);
-                glStencilMask(maskRef);
-                glStencilFunc(GL_ALWAYS, maskRef, 255);
-                glStencilOp(GL_REPLACE, GL_REPLACE, GL_REPLACE);
-            } else {
-                glDisable(GL_STENCIL_TEST);
-            }
-#endif
-        }
-
-        void endD3DStencilIfNeeded(bool enabled) {
-            if(!enabled) {
-                return;
-            }
-#if !defined(KRKR2_WASMTIME_HEADLESS)
-            if(!TVPGetRenderManager()->IsSoftware()) {
-                glDepthMask(GL_TRUE);
-            }
-#endif
-            TVPGetRenderManager()->EndStencil();
         }
 
         bool operateD3DAffine(iTVPRenderMethod *method, iTVPTexture2D *target,
@@ -1265,13 +1192,23 @@ namespace motion {
                 assignStencilRefsLike_0x6ADFBC(_runtime->preparedRenderItems);
         }
         const bool stencilEnabled = stencilRefs > 0;
-        motionStencilTraceLog("d3d", stencilRefs, static_cast<unsigned>(width),
+        auto *renderManager = TVPGetRenderManager();
+        const bool stencilCapability = MotionStencilCapability(renderManager);
+        motionStencilTraceLog("d3d", stencilRefs,
+                              stencilCapability ? "stencil" : "accurate",
+                              stencilCapability, static_cast<unsigned>(width),
                               static_cast<unsigned>(height));
-        beginD3DStencilIfNeeded(targetTexture, stencilEnabled);
+        if(stencilEnabled && !stencilCapability) {
+            // 没有模板能力：这一帧不能走"忽略模板"的 GPU 路径（会画出本该被
+            // 遮罩的像素）。返回 false 让调用方回退精确路径。
+            return false;
+        }
+        BeginMotionStencilFrame(targetTexture, stencilEnabled);
         struct StencilGuard {
+            iTVPRenderManager *manager;
             bool enabled;
-            ~StencilGuard() { endD3DStencilIfNeeded(enabled); }
-        } stencilGuard{ stencilEnabled };
+            ~StencilGuard() { EndMotionStencilFrame(manager, enabled); }
+        } stencilGuard{ renderManager, stencilEnabled };
 
         const auto motionPath = _runtime->activeMotion->path;
         detail::logoChainTraceLogf(motionPath, "draw.d3d.renderItemsToTexture",
@@ -1309,7 +1246,10 @@ namespace motion {
                 continue;
             }
 
-            applyD3DStencilState(item, stencilEnabled);
+            ApplyMotionStencilState(
+                renderManager,
+                MotionStencilRefs{ item.stencilMaskRef, item.stencilWriteRef },
+                stencilEnabled);
             auto *method = selectD3DRenderMethod(
                 item.blendMode & 0xF, d3dPackedColorWithOpacity(item, opacity),
                 adaptor->getAlphaOpAdd(), item.stencilMaskRef != 0, opacity);
@@ -1331,6 +1271,8 @@ namespace motion {
                 operateD3DMesh(method, targetTexture, targetRect, item,
                                sourceTexture, meshPoints);
             }
+            // 颜色/阈值是方法对象级状态（按名字缓存），画完立刻复位。
+            ResetMotionBlendMethod(renderManager, method);
         }
 
         return true;
@@ -1617,6 +1559,24 @@ namespace motion {
 
         prepareRenderItems();
         applyPreparedRenderItemTranslateOffsets();
+
+        // G8：带遮罩项的帧在本机没有模板能力时整帧走下面的精确路径（真实子图层
+        // + 图层类型做遮罩）。这里按 D3D 路径同一套规则先分配一次模板 ref，并落
+        // 一行 [motion-stencil] 记录 refs 与路由决定——精确路径本身用真实图层
+        // 裁剪、不依赖这些字段，但迁移前后要靠这条线对拍遮罩形态。
+        {
+            int stencilRefs = 0;
+            if(!_preview) {
+                stencilRefs = assignStencilRefsLike_0x6ADFBC(
+                    _runtime->preparedRenderItems);
+            }
+            const bool stencilCapability =
+                MotionStencilCapability(TVPGetRenderManager());
+            motionStencilTraceLog(
+                "sla", stencilRefs, accurateSla ? "accurate" : "stencil",
+                stencilCapability, static_cast<unsigned>(canvasWidth),
+                static_cast<unsigned>(canvasHeight));
+        }
 
 #if defined(KRKR2_WASMTIME_HEADLESS)
         struct AccurateSlaRenderTraceScope {

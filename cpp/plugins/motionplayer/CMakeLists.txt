@@ -44,8 +44,13 @@ target_sources(${PROJECT_NAME}
 
 target_link_libraries(${PROJECT_NAME} PRIVATE krkr2plugin_api)
 
+# G8：模板能力与 StencilCompare 由 sdl3 后端的**声明型**头提供（不拉 SDL 头），
+# 所以把 environ/ 加进 include 路径。非 SDL3 宿主没有该实现，HasStencil 恒 false。
+target_include_directories(${PROJECT_NAME} PRIVATE ${KRKR2CORE_PATH}/environ)
+
 # common/ is not on the plugin include path; the profile header lives there.
 target_include_directories(${PROJECT_NAME} PRIVATE ${KRKR2CORE_PATH}/common)
 if(TARGET krkr2_profile)
     target_link_libraries(${PROJECT_NAME} PRIVATE krkr2_profile)
 endif()
+

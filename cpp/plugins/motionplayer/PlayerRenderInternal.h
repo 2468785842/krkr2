@@ -114,23 +114,25 @@ namespace motion::internal::render_detail {
         tjs_int opacity, tTVPBBStretchType type);
 
     // ---------------------------------------------------------------------
-    // G8 前置：按能力查询选混合方法（骨架，行为与迁移前等价）
+    // G8：按能力查询选混合方法（不再读 IsSoftware()）
     // ---------------------------------------------------------------------
     //
-    // 迁移目标（设计稿决策 2）是让两个 select*RenderMethod 不再读
-    // IsSoftware()，而是先问「渲染管理器给这个方法注册了 color /
-    // alpha_threshold 参数吗」（EnumParameterID >= 0，走现有
-    // SetParameterColor4B/SetParameterOpa 通道）。参数由 GPU 后端注册，本任务
-    // 只落骨架：
+    // t8 给「走双采样混合」的方法对象（Ps*
+    // 全族、AlphaBlend、AdditiveAlphaBlend…） 挂了两个**可选参数** color /
+    // alpha_threshold，全仓库仍然没有
+    // `*_color*` / `*_AlphaTest` 这些方法名。所以选方法变成：
     //
-    //   * 查询不可用（参数 id < 0）时一律走迁移前的软件分支；
-    //   * 因为 hardware 后端目前 IsSoftware() 如实报 true，骨架保持「先问
-    //     IsSoftware()，再问参数」的顺序——否则会提前调用
-    //     GetRenderMethod("<Ps*Blend>_color")，而那些名字全仓库未注册，
-    //     GetRenderMethod 会走 ReportUnsupportedOperation 打日志，是今天不
-    //     存在的可观察行为（也会污染回退汇总的证据）。
+    //   1. 用**现有名字**（PsAddBlend / AlphaBlend / AlphaBlend_a …）查方法；
+    //   2. `EnumParameterID("color") >= 0` 说明这一笔可以带颜色参数 →
+    //   用这个方法，
+    //      并把打包色写进 color；alphaTest 时再要求 alpha_threshold >= 0 并写
+    //      64；
+    //   3. 查询不可用（软件管理器、Add/Darken 等固定管线家族）→ **回退到软件
+    //      方法对象**：软件侧的 OperateTriangles 不认识这两个参数，拿带参数的
+    //      对象过去会静默丢参数（管理器记 blendColorDropped）。
     //
-    // 由此在本任务里两个 select* 的调用序列、返回值与迁移前逐位相同。
+    // 参数是**方法对象级**状态且按名字缓存，所以同一帧画完必须复位
+    // （ResetMotionBlendMethod），否则下一笔会继承上一笔的颜色。
     struct MotionBlendMethodCaps {
         iTVPRenderMethod *method = nullptr;
         int colorId = -1;
@@ -143,51 +145,120 @@ namespace motion::internal::render_detail {
         }
     };
 
-    // Unavailable：非软件后端且方法名未注册——迁移前这里返回 nullptr，调用
-    // 方跳过这一笔绘制。
-    enum class MotionBlendRoute { Unavailable, Legacy, Capability };
-
-    MotionBlendRoute motionBlendRouteFor(const MotionBlendMethodCaps &caps,
-                                         bool softwareManager,
-                                         bool alphaTest) noexcept;
-
-    // 选择入口需要的管理器表面。生产实现直接转发 iTVPRenderManager，单测用
-    // 假实现逐条锁住"同一输入选到同一方法对象"。
+    // 选择入口需要的管理器表面。生产实现转发 iTVPRenderManager / 软件管理器，
+    // 单测用假实现锁住"能力可用/不可用各选到哪个对象"。
     struct MotionBlendSelector {
         virtual ~MotionBlendSelector() = default;
-        virtual bool IsSoftware() = 0;
-        virtual iTVPRenderMethod *LegacyMethod(tTVPBBBltMethod method,
-                                               int opacity) = 0;
-        virtual iTVPRenderMethod *MethodByName(const char *name) = 0;
+        // 当前管理器的名字查询（hardware 下会拿到挂了可选参数的装饰器）。
+        virtual iTVPRenderMethod *NamedMethod(const char *name) = 0;
+        // 软件方法对象（能力不可用时的回退项；带 opacity）。
+        virtual iTVPRenderMethod *SoftwareMethod(tTVPBBBltMethod method,
+                                                 int opacity) = 0;
         virtual int EnumParameterID(iTVPRenderMethod *method,
                                     const char *name) = 0;
         virtual void SetParameterColor4B(iTVPRenderMethod *method, int id,
                                          unsigned int color) = 0;
-        virtual void SetParameterOpa(iTVPRenderMethod *method, int id,
+        virtual void SetParameterInt(iTVPRenderMethod *method, int id,
                                      int value) = 0;
     };
 
     // 两个 select*RenderMethod 的共同实现。
-    //   legacySoftwareMethod：软件分支的 bm* 方法（两处映射相同，各自传入）
-    //   gpuMethodName：这一笔的 GPU 方法名（GLL 无 _a 变体，由调用方决定）
+    //   legacySoftwareMethod：回退项用的 bm* 方法（两处映射相同，各自传入）
+    //   baseMethodName：现有方法名（不含 _color/_AlphaTest 后缀）
     iTVPRenderMethod *
     selectMotionBlendMethod(MotionBlendSelector &selector,
                             tTVPBBBltMethod legacySoftwareMethod,
-                            const char *gpuMethodName, unsigned int color,
+                            const char *baseMethodName, unsigned int color,
                             bool alphaTest, int opacity);
 
-    // 生产入口：等价于对 TVPGetRenderManager() 调用上面的版本。
+    // 生产入口：等价于对 TVPGetRenderManager() / 软件管理器调用上面的版本。
     iTVPRenderMethod *
     selectMotionBlendMethod(iTVPRenderManager *manager,
                             tTVPBBBltMethod legacySoftwareMethod,
-                            const char *gpuMethodName, unsigned int color,
+                            const char *baseMethodName, unsigned int color,
                             bool alphaTest, int opacity);
 
-    // KRKR2_MOTION_TRACE_STENCIL=1：模板真正生效的每一笔落一行
-    // `[motion-stencil] path=… refs=… isSoftware=… gpuComposited=…`。
-    // 迁移前这是"hardware 下模板不生效"的唯一运行时证据（IsSoftware() 目前
-    // 没有任何日志），也用来把帧哈希对到带遮罩的那一帧。关闭时不构造字符串。
-    void motionStencilTraceLog(const char *path, int refs, unsigned int width,
+    // 画完复位：把 color 写回 0（= 不缩放），阈值参数不需要复位（每笔都重设）。
+    void ResetMotionBlendMethod(iTVPRenderManager *manager,
+                                iTVPRenderMethod *method);
+
+    // ---------------------------------------------------------------------
+    // G8：模板三函数的一份实现（迁移前 GLL 与 D3D 各一份逐字重复）
+    // ---------------------------------------------------------------------
+    //
+    // 迁移前这两份函数直接调 GL（StencilFunc / StencilMask / StencilOp …），
+    // 现在改成 HasStencil() → BeginStencil() → 每项 SetStencilState() →
+    // EndStencil()。state 映射**照抄**迁移前的 GL 语义，不"修正"：
+    //   writeRef!=0 && maskRef!=0 → LEQUAL / writeRef / 写掩码 maskRef
+    //   writeRef!=0 && maskRef==0 → LEQUAL / writeRef / 写掩码 0（只测不写）
+    //   writeRef==0 && maskRef!=0 → ALWAYS / maskRef / 写掩码 maskRef
+    //   两者皆 0                  → Disabled
+    // 其中 writeRef 是"比较 ref"（GLL 的 item+23 / D3D 的 stencilWriteRef），
+    // maskRef 是"写掩码"（GLL 的 item+22 / D3D 的 stencilMaskRef）。
+    //
+    // compare 一律用 SDL 的编号与命名枚举（Disabled=0 / LessEqual=4 /
+    // Always=8）——设计稿早期写的 "1=ALWAYS、8=LEQUAL" 是错的，照那个传会把
+    // 裁剪传成全通过，画面会画出本应被遮罩的像素。
+    struct MotionStencilRefs {
+        std::uint8_t maskRef = 0; // 写掩码（item+22 / stencilMaskRef）
+        std::uint8_t writeRef = 0; // 比较 ref（item+23 / stencilWriteRef）
+
+        [[nodiscard]] bool Needed() const noexcept {
+            return maskRef != 0 || writeRef != 0;
+        }
+    };
+
+    // 这一侧后端有没有模板能力；软件后端、无设备、着色器不可用都是 false。
+    bool MotionStencilCapability(iTVPRenderManager *manager);
+
+    // 帧级：SetRenderTarget + BeginStencil（内部负责清模板）。只有在
+    // capability && needed 时才真正调用，否则是空操作。
+    void BeginMotionStencilFrame(iTVPTexture2D *target, bool needed);
+
+    // 逐项状态；capability 缺失或 needed 为假时不做任何事（调用方负责回退）。
+    void ApplyMotionStencilState(iTVPRenderManager *manager,
+                                 const MotionStencilRefs &refs, bool needed);
+
+    // 帧级结束：只剩 EndStencil()。迁移前的 DepthMask(TRUE) 恢复调用已删除
+    // （那是 GL 全局状态，渲染管理器按笔设置，没有对应概念）。
+    void EndMotionStencilFrame(iTVPRenderManager *manager, bool needed);
+
+    // 帧级模板诊断（KRKR2_MOTION_TRACE_STENCIL=1）：
+    // `[motion-stencil] path=… refs=N capability=0|1 route=accurate|stencil
+    //  target=WxH isSoftware=… gpuComposited=…`
+    // refs 是这一帧被分配到的模板项个数（refs=3 意味同帧存在 ref=1/2/3）。
+    // route 记录的是**路由决定**：没有能力时整帧走精确路径（accurate），有
+    // 能力时走模板（stencil）。`capabilityCompiled` 说明模板能力这条接缝是否
+    // 真的编进来了（找不到 sdl3 后台头时为 0，避免"静默恒
+    // false"冒充"本机无能力"）。 关闭时不构造字符串。
+    void motionStencilTraceLog(const char *path, int refs, const char *route,
+                               bool capability, unsigned int width,
                                unsigned int height);
+
+    // ---------------------------------------------------------------------
+    // G8：直写 CPU 像素之后的呈现失效链路
+    // ---------------------------------------------------------------------
+    //
+    // 捕获把像素**直写**进 Layer 主图像，绕过纹理包装（hardware 下是「CPU 镜像
+    // + GPU 副本」的混合纹理）与窗口合成缓存。顺序固定为：
+    //   capture → 纹理侧 CPU 权威 → Layer/合成缓存失效（layer->Update(false)）
+    // 三步各记一个计数；KRKR2_MOTION_TRACE_CPUDIRECT=1 时每次捕获落一行
+    // `[motion-cpudirect] capture → notify → update target=… captures=N
+    //  notifies=N updates=N`，单测/探针断言三个计数相等。
+    //
+    // 注意：这不是"缓存机制坏了"，而是"直写本身不标脏"。修好之后夹具里的 1×1
+    // 时钟层（t25 用来催合成的绕法）应当删除，而不是当成语义。
+    enum class MotionCpuDirectStage { Capture, Notify, Update };
+
+    void MotionCpuDirectNote(MotionCpuDirectStage stage);
+    // 返回 {capture, notify, update} 三个计数（进程内累计）。
+    std::array<long long, 3> MotionCpuDirectCounts();
+    void MotionCpuDirectResetCounts();
+    // 纹理侧 CPU 权威：直写像素后调用。与 sdl3 的
+    // HybridTexture::NotifyCpuDirectWrite() 等价（插件不能直接写那个类型，
+    // SDL3 是 core 的私有依赖，所以走 iTVPTexture2D 接口的写扫描线）。
+    bool NotifyLayerTextureCpuAuthority(tTJSNI_BaseLayer *layer);
+    // 一次捕获之后的完整失效链路 + 门控日志。
+    void FinishLayerDirectWrite(tTJSNI_BaseLayer *layer, const void *targetTag);
 
 } // namespace motion::internal::render_detail

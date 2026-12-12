@@ -5,6 +5,14 @@
 #include "MotionTraceWeb.h"
 #include "RenderManager.h"
 
+// 模板能力（StencilCapability / StencilCompare）与纯 CPU 权威标记都在 sdl3 后端
+// 的**声明型**头里（不拉 SDL 头）。其它宿主没有这个后端时 HasStencil 恒 false，
+// 插件按"无模板能力"回退精确路径。
+#if __has_include("sdl3/SdlGpuRenderManager.h")
+#include "sdl3/SdlGpuRenderManager.h"
+#define KRKR2_MOTION_HAVE_SDLGPU_CAPABILITY 1
+#endif
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -571,30 +579,34 @@ namespace motion::internal::render_detail {
     }
 
     bool isAccurateSlaRenderEnabled() {
+        // G8：不再读 IsSoftware()（那是"像素权威在 CPU"的回答，与"能不能用模板
+        // 裁剪"无关）。判据换成模板能力查询：没有模板能力时，带遮罩项的帧必须
+        // 走精确路径（用真实子图层与图层类型做遮罩），不能走"忽略模板"的 GPU
+        // 路径——后者会把本该被遮罩的像素画出来。
         auto *renderManager = TVPGetRenderManager();
-        return renderManager && renderManager->IsSoftware();
+        return !MotionStencilCapability(renderManager);
     }
 
     namespace {
 
-        // G8 骨架的生产端口：逐项转发到 iTVPRenderManager，调用顺序与迁移前
-        // 的两个 select*RenderMethod 完全相同。
+        // G8 的生产端口：名字查询走当前管理器（hardware 下会拿到挂了
+        // color/alpha_threshold 可选参数的装饰器），回退项走**软件**管理器
+        // （软件侧 OperateTriangles 不认识那两个参数，必须拿纯软件方法对象）。
         class ManagerMotionBlendSelector final : public MotionBlendSelector {
         public:
             explicit ManagerMotionBlendSelector(iTVPRenderManager *manager) :
                 _manager(manager) {}
 
-            bool IsSoftware() override {
-                return _manager && _manager->IsSoftware();
-            }
-            iTVPRenderMethod *LegacyMethod(tTVPBBBltMethod method,
-                                           int opacity) override {
-                return _manager
-                    ? _manager->GetRenderMethod(opacity, false, method)
-                    : nullptr;
-            }
-            iTVPRenderMethod *MethodByName(const char *name) override {
+            iTVPRenderMethod *NamedMethod(const char *name) override {
                 return _manager ? _manager->GetRenderMethod(name) : nullptr;
+            }
+            iTVPRenderMethod *SoftwareMethod(tTVPBBBltMethod method,
+                                             int opacity) override {
+                // 直接用软件管理器，绕开 hardware 管理器的名字装饰器。
+                iTVPRenderManager *software = TVPGetSoftwareRenderManager();
+                return software
+                    ? software->GetRenderMethod(opacity, false, method)
+                    : nullptr;
             }
             int EnumParameterID(iTVPRenderMethod *method,
                                 const char *name) override {
@@ -606,10 +618,10 @@ namespace motion::internal::render_detail {
                     method->SetParameterColor4B(id, color);
                 }
             }
-            void SetParameterOpa(iTVPRenderMethod *method, int id,
+            void SetParameterInt(iTVPRenderMethod *method, int id,
                                  int value) override {
                 if(method && id >= 0) {
-                    method->SetParameterOpa(id, value);
+                    method->SetParameterInt(id, value);
                 }
             }
 
@@ -619,71 +631,127 @@ namespace motion::internal::render_detail {
 
     } // namespace
 
-    MotionBlendRoute motionBlendRouteFor(const MotionBlendMethodCaps &caps,
-                                         bool softwareManager,
-                                         bool alphaTest) noexcept {
-        if(softwareManager) {
-            // Both backends report IsSoftware() today, so this is the only
-            // reachable branch：与迁移前的软件分支逐位相同。
-            return MotionBlendRoute::Legacy;
-        }
-        if(!caps.HasMethod()) {
-            // 迁移前非软件后端查不到方法名时返回 nullptr，调用方跳过这一笔。
-            return MotionBlendRoute::Unavailable;
-        }
-        if(!caps.SupportsColor()) {
-            return MotionBlendRoute::Legacy;
-        }
-        if(alphaTest && !caps.SupportsAlphaThreshold()) {
-            return MotionBlendRoute::Legacy;
-        }
-        return MotionBlendRoute::Capability;
-    }
-
     iTVPRenderMethod *
     selectMotionBlendMethod(MotionBlendSelector &selector,
                             tTVPBBBltMethod legacySoftwareMethod,
-                            const char *gpuMethodName, unsigned int color,
+                            const char *baseMethodName, unsigned int color,
                             bool alphaTest, int opacity) {
-        const bool software = selector.IsSoftware();
-        MotionBlendMethodCaps caps;
-        if(!software) {
-            caps.method = selector.MethodByName(gpuMethodName);
-            if(caps.HasMethod()) {
-                caps.colorId = selector.EnumParameterID(caps.method, "color");
-                caps.alphaThresholdId = alphaTest
-                    ? selector.EnumParameterID(caps.method, "alpha_threshold")
-                    : -1;
+        iTVPRenderMethod *named =
+            baseMethodName ? selector.NamedMethod(baseMethodName) : nullptr;
+        const int colorId =
+            named ? selector.EnumParameterID(named, "color") : -1;
+        const int thresholdId = (named && alphaTest)
+            ? selector.EnumParameterID(named, "alpha_threshold")
+            : -1;
+
+        // 能力可用：这一笔能带颜色参数（PS 家族走双采样着色器）。
+        if(named && colorId >= 0 && (!alphaTest || thresholdId >= 0)) {
+            selector.SetParameterColor4B(named, colorId, color);
+            // opacity 与颜色是两个独立参数：迁移前的软件分支用
+            // GetRenderMethod(opa,false,bm*) 把不透明度写进 opacity 参数，
+            // 能力路径也必须显式写一次，否则这一笔会按"不透明"画出来。
+            const int opacityId = selector.EnumParameterID(named, "opacity");
+            if(opacityId >= 0) {
+                selector.SetParameterInt(named, opacityId, opacity);
             }
+            if(alphaTest) {
+                // 迁移前的 alpha 测试阈值固定 64（两处 select* 同值）。
+                selector.SetParameterInt(named, thresholdId, 64);
+            }
+            return named;
         }
-        switch(motionBlendRouteFor(caps, software, alphaTest)) {
-            case MotionBlendRoute::Unavailable:
-                return nullptr;
-            case MotionBlendRoute::Legacy:
-                return selector.LegacyMethod(legacySoftwareMethod, opacity);
-            case MotionBlendRoute::Capability:
-                break;
-        }
-        selector.SetParameterColor4B(caps.method, caps.colorId, color);
-        if(alphaTest) {
-            // 迁移前 alpha 测试阈值固定 64（两处 select* 同值）。
-            selector.SetParameterOpa(caps.method, caps.alphaThresholdId, 64);
-        }
-        return caps.method;
+
+        // 能力不可用（软件管理器、固定管线家族、名字未注册）：回退软件方法
+        // 对象。软件侧不认识 color/alpha_threshold，带参数过去会静默丢参数。
+        return selector.SoftwareMethod(legacySoftwareMethod, opacity);
     }
 
     iTVPRenderMethod *
     selectMotionBlendMethod(iTVPRenderManager *manager,
                             tTVPBBBltMethod legacySoftwareMethod,
-                            const char *gpuMethodName, unsigned int color,
+                            const char *baseMethodName, unsigned int color,
                             bool alphaTest, int opacity) {
         ManagerMotionBlendSelector selector(manager);
         return selectMotionBlendMethod(selector, legacySoftwareMethod,
-                                       gpuMethodName, color, alphaTest,
+                                       baseMethodName, color, alphaTest,
                                        opacity);
     }
 
-    void motionStencilTraceLog(const char *path, int refs, unsigned int width,
+    void ResetMotionBlendMethod(iTVPRenderManager *manager,
+                                iTVPRenderMethod *method) {
+        (void)manager;
+        if(!method) {
+            return;
+        }
+        // color=0 表示"不缩放"（不是乘成全透明黑）；参数是方法对象级状态，
+        // 不复位的话下一笔会继承这一笔的颜色。
+        const int colorId = method->EnumParameterID("color");
+        if(colorId >= 0) {
+            method->SetParameterColor4B(colorId, 0);
+        }
+    }
+
+    bool MotionStencilCapability(iTVPRenderManager *manager) {
+        // 模板能力由 sdl3
+        // 后端的可选能力接口提供（StencilCapability），软件管理器
+        // 不实现它。插件只对 iTVPRenderManager*
+        // 做能力查询，不需要知道后端类型。
+#if defined(KRKR2_MOTION_HAVE_SDLGPU_CAPABILITY)
+        return krkr::sdl::gpu::HasStencil(manager);
+#else
+        (void)manager;
+        return false;
+#endif
+    }
+
+    void BeginMotionStencilFrame(iTVPTexture2D *target, bool needed) {
+        if(!needed || !target) {
+            return;
+        }
+        auto *manager = TVPGetRenderManager();
+        if(!MotionStencilCapability(manager)) {
+            // 没有模板能力：整帧应由调用方回退到精确路径，这里不碰任何状态。
+            return;
+        }
+        manager->SetRenderTarget(target);
+        manager->BeginStencil(target);
+    }
+
+    void ApplyMotionStencilState(iTVPRenderManager *manager,
+                                 const MotionStencilRefs &refs, bool needed) {
+        if(!needed || !manager || !MotionStencilCapability(manager)) {
+            return;
+        }
+        // 照抄迁移前的 GL 语义（见头文件表格），compare 用 SDL 编号的命名枚举。
+        if(refs.writeRef) {
+            krkr::sdl::gpu::SetStencilState(
+                manager,
+                static_cast<int>(krkr::sdl::gpu::StencilCompare::LessEqual),
+                refs.writeRef, refs.maskRef);
+        } else if(refs.maskRef) {
+            krkr::sdl::gpu::SetStencilState(
+                manager,
+                static_cast<int>(krkr::sdl::gpu::StencilCompare::Always),
+                refs.maskRef, refs.maskRef);
+        } else {
+            krkr::sdl::gpu::SetStencilState(
+                manager,
+                static_cast<int>(krkr::sdl::gpu::StencilCompare::Disabled), 0,
+                0);
+        }
+    }
+
+    void EndMotionStencilFrame(iTVPRenderManager *manager, bool needed) {
+        if(!needed || !manager) {
+            return;
+        }
+        // 迁移前的 DepthMask(TRUE) 恢复调用随裸 GL 一起删除：渲染管理器按笔设置
+        // 深度状态，没有"恢复全局默认"这种概念。
+        manager->EndStencil();
+    }
+
+    void motionStencilTraceLog(const char *path, int refs, const char *route,
+                               bool capability, unsigned int width,
                                unsigned int height) {
         static const char *switchValue = [] {
             return std::getenv("KRKR2_MOTION_TRACE_STENCIL");
@@ -698,13 +766,107 @@ namespace motion::internal::render_detail {
             return;
         }
         auto *manager = TVPGetRenderManager();
+#if defined(KRKR2_MOTION_HAVE_SDLGPU_CAPABILITY)
+        const int capabilityCompiled = 1;
+#else
+        const int capabilityCompiled = 0;
+#endif
         std::fprintf(stderr,
-                     "[motion-stencil] path=%s refs=%d target=%ux%u "
+                     "[motion-stencil] path=%s refs=%d capability=%d "
+                     "capabilityCompiled=%d route=%s target=%ux%u "
                      "isSoftware=%d gpuComposited=%d\n",
-                     path ? path : "?", refs, width, height,
+                     path ? path : "?", refs, capability ? 1 : 0,
+                     capabilityCompiled, route ? route : "?", width, height,
                      manager && manager->IsSoftware() ? 1 : 0,
                      manager && manager->IsGpuComposited() ? 1 : 0);
     }
+
+    //---------------------------------------------------------------------------
+    // 直写 CPU 像素之后的呈现失效（G8）
+    //---------------------------------------------------------------------------
+    namespace {
+        struct CpuDirectCounters {
+            std::atomic<long long> capture{ 0 };
+            std::atomic<long long> notify{ 0 };
+            std::atomic<long long> update{ 0 };
+        } g_cpuDirect;
+    } // namespace
+
+    void MotionCpuDirectNote(MotionCpuDirectStage stage) {
+        switch(stage) {
+            case MotionCpuDirectStage::Capture:
+                g_cpuDirect.capture.fetch_add(1, std::memory_order_relaxed);
+                break;
+            case MotionCpuDirectStage::Notify:
+                g_cpuDirect.notify.fetch_add(1, std::memory_order_relaxed);
+                break;
+            case MotionCpuDirectStage::Update:
+                g_cpuDirect.update.fetch_add(1, std::memory_order_relaxed);
+                break;
+        }
+    }
+
+    std::array<long long, 3> MotionCpuDirectCounts() {
+        return { g_cpuDirect.capture.load(std::memory_order_relaxed),
+                 g_cpuDirect.notify.load(std::memory_order_relaxed),
+                 g_cpuDirect.update.load(std::memory_order_relaxed) };
+    }
+
+    void MotionCpuDirectResetCounts() {
+        g_cpuDirect.capture.store(0, std::memory_order_relaxed);
+        g_cpuDirect.notify.store(0, std::memory_order_relaxed);
+        g_cpuDirect.update.store(0, std::memory_order_relaxed);
+    }
+
+    bool NotifyLayerTextureCpuAuthority(tTJSNI_BaseLayer *layer) {
+        if(!layer) {
+            return false;
+        }
+        auto *bitmap = layer->GetMainImage();
+        if(!bitmap) {
+            return false;
+        }
+        // GetTextureForRender 先 Independ()（必要时把图像从父层独立出来），
+        // 再返回该图层的渲染纹理。直写之后必须让它把权威标记回 CPU。
+        auto *texture = bitmap->GetTextureForRender(false, nullptr);
+        if(!texture) {
+            return false;
+        }
+        // iTVPTexture2D::GetScanLineForWrite 在混合纹理上的语义正是
+        // "EnsureCpu() + MarkCpuModified()"（sdl3 的 HybridTexture），与
+        // HybridTexture::NotifyCpuDirectWrite() 等价。插件不能直接写那个类型
+        // （SDL3 是 core 的私有依赖），所以走接口做同一件事。
+        (void)texture->GetScanLineForWrite(0);
+        return true;
+    }
+
+    void FinishLayerDirectWrite(tTJSNI_BaseLayer *layer,
+                                const void *targetTag) {
+        MotionCpuDirectNote(MotionCpuDirectStage::Capture);
+        const bool notified = NotifyLayerTextureCpuAuthority(layer);
+        if(notified) {
+            MotionCpuDirectNote(MotionCpuDirectStage::Notify);
+        }
+        if(layer) {
+            // 合成侧缓存失效（与 PlayerRenderTargets.cpp:710、
+            // D3DAdaptor.cpp 既有写法一致）。
+            layer->Update(false);
+            MotionCpuDirectNote(MotionCpuDirectStage::Update);
+        }
+
+        static const char *switchValue = [] {
+            return std::getenv("KRKR2_MOTION_TRACE_CPUDIRECT");
+        }();
+        if(!switchValue || !*switchValue || *switchValue == '0') {
+            return;
+        }
+        const auto counts = MotionCpuDirectCounts();
+        std::fprintf(stderr,
+                     "[motion-cpudirect] capture → notify → update target=%p "
+                     "captures=%lld notifies=%lld updates=%lld\n",
+                     targetTag, counts[0], counts[1], counts[2]);
+    }
+
 
     tTVPRect localRectFromItem(
         const motion::detail::PlayerRuntime::PreparedRenderItem &item) {

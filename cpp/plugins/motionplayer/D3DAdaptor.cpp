@@ -8,6 +8,7 @@
 #include "TVPLog.h"
 
 #include "MsgIntf.h"
+#include "PlayerRenderInternal.h"
 #include "RenderManager.h"
 
 namespace motion {
@@ -91,7 +92,12 @@ namespace motion {
 
         copyTargetTextureRowsForCaptureLike_0x6AD92C(dst, dstPitch);
 
-        layer->Update(false);
+        // G8：捕获是"直写 CPU 像素"。顺序固定：
+        //   capture → 纹理侧 CPU 权威（NotifyCpuDirectWrite 等价）→ Layer/合成
+        //   缓存失效（Update(false)）。少任何一步呈现出来都是旧帧；三步各自
+        //   计数，KRKR2_MOTION_TRACE_CPUDIRECT=1 时落一行供断言。
+        motion::internal::render_detail::FinishLayerDirectWrite(
+            layer, static_cast<const void *>(this));
 
         if(result)
             *result = *param[0];

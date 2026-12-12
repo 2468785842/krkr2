@@ -17,9 +17,9 @@
 #include <vector>
 
 #if defined(__EMSCRIPTEN__)
-#include <GLES2/gl2.h>
-#elif !defined(KRKR2_WASMTIME_HEADLESS)
-#include "ogl/ogl_common.h"
+// G8：本文件不再直接调用 GL。模板与混合都经渲染管理器（HasStencil /
+// BeginStencil / SetStencilState / EndStencil、OperateTriangles），所以
+// GLES2/gl2.h 与 ogl/ogl_common.h 的包含一并删除。
 #endif
 
 using namespace motion::internal;
@@ -143,40 +143,34 @@ namespace {
         }
     }
 
+    // 现有方法名（全仓库没有 *_color* / *_AlphaTest 这些名字）。t8 给这些
+    // 对象挂了 color / alpha_threshold 两个可选参数，插件按
+    // EnumParameterID(...) 查询能力，而不是按名字后缀区分。
     const char *
-    gpuMethodNameForPrivateMotionGLLLike_0x6DD56C(int blendLowNibble,
-                                                  bool alphaTest) {
+    blendMethodNameForPrivateMotionGLLLike_0x6DD56C(int blendLowNibble) {
         switch(blendLowNibble) {
             case 1:
-                return alphaTest ? "PsAddBlend_color_AlphaTest"
-                                 : "PsAddBlend_color";
+                return "PsAddBlend";
             case 2:
             case 5:
-                return alphaTest ? "PsSubBlend_color_AlphaTest"
-                                 : "PsSubBlend_color";
+                return "PsSubBlend";
             case 3:
-                return alphaTest ? "PsMulBlend_color_AlphaTest"
-                                 : "PsMulBlend_color";
+                return "PsMulBlend";
             case 4:
-                return alphaTest ? "PsScreenBlend_color_AlphaTest"
-                                 : "PsScreenBlend_color";
+                return "PsScreenBlend";
             default:
-                return alphaTest ? "AlphaBlend_color_AlphaTest"
-                                 : "AlphaBlend_color";
+                return "AlphaBlend";
         }
     }
 
     iTVPRenderMethod *selectPrivateMotionGLLRenderMethodLike_0x6DD56C(
         int blendLowNibble, unsigned int color, bool alphaTest, int opacity) {
-        // 迁移前这里是「IsSoftware() ? 软件方法 : 未注册的 Ps*Blend_color」
-        // 两分支；现在统一走 render_detail::selectMotionBlendMethod，按
-        // color/alpha_threshold 参数的能力查询选方法。参数未注册（当前全部
-        // 方法都是这样）时结果与迁移前逐位相同。
+        // G8：不再读 IsSoftware()。按「这一笔能不能带 color/alpha_threshold
+        // 参数」选方法；不能就回退软件方法对象。
         return selectMotionBlendMethod(
             TVPGetRenderManager(),
             softwareMethodForPrivateMotionGLLLike_0x6DD56C(blendLowNibble),
-            gpuMethodNameForPrivateMotionGLLLike_0x6DD56C(blendLowNibble,
-                                                          alphaTest),
+            blendMethodNameForPrivateMotionGLLLike_0x6DD56C(blendLowNibble),
             color, alphaTest, opacity);
     }
 
@@ -189,69 +183,6 @@ namespace {
             }
         }
         return count;
-    }
-
-    void beginPrivateMotionGLLStencilLike_0x6DD56C(iTVPTexture2D *target,
-                                                   bool enabled) {
-        if(!enabled || !target) {
-            return;
-        }
-        auto *mgr = TVPGetRenderManager();
-        mgr->SetRenderTarget(target);
-        mgr->BeginStencil(target);
-#if !defined(KRKR2_WASMTIME_HEADLESS)
-        if(!mgr->IsSoftware()) {
-            glDisable(GL_DEPTH_TEST);
-            glStencilMask(255);
-            glClearStencil(0);
-            glClear(GL_STENCIL_BUFFER_BIT);
-            glStencilOp(GL_REPLACE, GL_KEEP, GL_KEEP);
-            glDepthMask(GL_FALSE);
-            glDisable(GL_STENCIL_TEST);
-        }
-#endif
-    }
-
-    void applyPrivateMotionGLLStencilStateLike_0x6DD56C(
-        const PrivateMotionGLLRenderItemLike_0x6DE738 &item, bool enabled) {
-        if(!enabled) {
-            return;
-        }
-#if !defined(KRKR2_WASMTIME_HEADLESS)
-        auto *mgr = TVPGetRenderManager();
-        if(mgr->IsSoftware()) {
-            return;
-        }
-        if(item.stencilRefFromItem23) {
-            glEnable(GL_STENCIL_TEST);
-            glStencilFunc(GL_LEQUAL, item.stencilRefFromItem23, 255);
-            if(item.stencilRefFromItem22) {
-                glStencilMask(item.stencilRefFromItem22);
-                glStencilOp(GL_KEEP, GL_REPLACE, GL_REPLACE);
-            } else {
-                glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
-            }
-        } else if(item.stencilRefFromItem22) {
-            glEnable(GL_STENCIL_TEST);
-            glStencilMask(item.stencilRefFromItem22);
-            glStencilFunc(GL_ALWAYS, item.stencilRefFromItem22, 255);
-            glStencilOp(GL_REPLACE, GL_REPLACE, GL_REPLACE);
-        } else {
-            glDisable(GL_STENCIL_TEST);
-        }
-#endif
-    }
-
-    void endPrivateMotionGLLStencilLike_0x6DD56C(bool enabled) {
-        if(!enabled) {
-            return;
-        }
-#if !defined(KRKR2_WASMTIME_HEADLESS)
-        if(!TVPGetRenderManager()->IsSoftware()) {
-            glDepthMask(GL_TRUE);
-        }
-#endif
-        TVPGetRenderManager()->EndStencil();
     }
 
     std::array<tTVPPointD, 6> affineTargetQuadLike_0x6DD56C(
@@ -573,12 +504,20 @@ namespace {
             const int stencilRefs = privateMotionGLLStencilNeededLike_0x6DD56C(
                 _renderQueueLike_0x6DDBD8);
             const bool stencilEnabled = stencilRefs > 0;
+            const bool stencilCapability = MotionStencilCapability(mgr);
             motionStencilTraceLog(
-                "gll", stencilRefs,
+                "gll", stencilRefs, stencilCapability ? "stencil" : "accurate",
+                stencilCapability,
                 static_cast<unsigned>(targetTexture->GetWidth()),
                 static_cast<unsigned>(targetTexture->GetHeight()));
-            beginPrivateMotionGLLStencilLike_0x6DD56C(targetTexture,
-                                                      stencilEnabled);
+            if(stencilEnabled && !stencilCapability) {
+                // 没有模板能力：这一帧不能在这里画（否则会画出本该被遮罩的
+                // 像素）。回退由调用方按 isAccurateSlaRenderEnabled() 决定。
+                ResetClip();
+                resetTarget();
+                return;
+            }
+            BeginMotionStencilFrame(targetTexture, stencilEnabled);
             const double xOffset = static_cast<double>(x) - 0.5;
             const double yOffset = static_cast<double>(y) - 0.5;
 
@@ -598,8 +537,11 @@ namespace {
                     continue;
                 }
 
-                applyPrivateMotionGLLStencilStateLike_0x6DD56C(item,
-                                                               stencilEnabled);
+                ApplyMotionStencilState(
+                    mgr,
+                    MotionStencilRefs{ item.stencilRefFromItem22,
+                                       item.stencilRefFromItem23 },
+                    stencilEnabled);
                 switch(item.geometryType) {
                     case 0:
                         operatePrivateMotionGLLAffineLike_0x6DD56C(
@@ -626,9 +568,12 @@ namespace {
                     default:
                         break;
                 }
+                // 颜色/阈值是方法对象级状态（按名字缓存），画完立刻复位，
+                // 免得下一笔继承这一笔的颜色。
+                ResetMotionBlendMethod(mgr, method);
             }
 
-            endPrivateMotionGLLStencilLike_0x6DD56C(stencilEnabled);
+            EndMotionStencilFrame(mgr, stencilEnabled);
             ResetClip();
             resetTarget();
         }

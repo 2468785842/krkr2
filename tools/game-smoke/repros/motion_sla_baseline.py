@@ -1,37 +1,32 @@
 #!/usr/bin/env python3
-"""motion 遮罩（stencilEnabled）的两后端基线探针——G8 迁移前后的对照数字。
+"""motion 遮罩（stencilEnabled）的两后端基线探针——G8 迁移的对照数字。
 
-`2026-12-12-motionplayer-render-manager-migration.md` 要把 motion 的私有 GL 合成
-换到渲染管理器，判据是「含遮罩项的 motion 在 software 与 hardware 下帧哈希 C1
-一致」。这个探针跑同一段 E-mote 场景两次（`--renderer=software` / `hardware`），
-逐帧记录：
+判据（2026-12-12-motionplayer-render-manager-migration.md + t13 契约）：
 
-  1. `frame_hash()` 序列，按姿态分段（姿态序列夹具见
-     `repros/fixtures/motion-sla/startup.tjs`）；
-  2. 每个姿态末帧的截图 sha256（截图含立绘像素，比 `frame_hash` 更能说明"画了什么"）；
-  3. `[motion-stencil] …` 行，**按姿态逐进程归属**，用于记录 `refs` 形态与带遮罩的帧
-     （`stencilEnabled` 的唯一运行时证据；迁移前 `IsSoftware()` 没有任何日志，
-     只能这样取）；
-  4. `[gpu-fallback] summary` 与 `renderer=` 选择行，供迁移后核对 hardware 下不再新增
-     `Ps*Blend` / `OperateTriangles` 回退。
+  1. 两后端逐帧 `frame_hash` 与逐姿态截图**逐字节相同**（C1）；
+  2. 带遮罩项的帧有据可查：`[motion-stencil] refs=… capability=0
+     capabilityCompiled=1 route=accurate`，两种遮罩形态 `refs=[1]` 与 `refs=[3]`
+     都要出现（本机 HasStencil()==false，所以带遮罩的帧整帧走
+     `renderAccurateSlaLike_0x6C9CA8` 精确路径，不做事后补救）；
+  3. 直写呈现链路的**结构性证据**：`[motion-cpudirect] capture → notify →
+     update … captures=N notifies=N updates=N`，三个计数必须相等且 >0；
+  4. 夹具不再依赖时钟层：每个静态姿态只有 1 个不同哈希（t25 时代是 2 个，
+     第二个来自 1×1 时钟层），逐帧换姿的序列是 period-5、5 个不同哈希；
+  5. `[gpu-fallback]` 里不出现 `Ps*Blend` / `OperateTriangles`，也不出现
+     `blendColorDropped`（带 color/alpha_threshold 的一笔必须真的被 GPU 接管）。
 
-为什么不用真实游戏：本 worktree 的无头宿主启动真实游戏归档（<GAME_ROOT>）会
-`startup failed: corrupted execution file`（三个不同构建同样失败，根因由 t20 单独查），
-所以基线用仓库自带的 E-mote PSB 样本。夹具会**切姿态**（chara/motion）来制造真正的
-画面变化：该 PSB 的 timeline/motion 在单帧内 progress 观察不到可见变化，帧内的哈希
-差异只来自夹具里的 1x1 时钟层——这是已知限制，不要用"同姿态 30 帧哈希一致"当动态证据。
+为什么不能用哈希计数判"呈现失效修没修"：本机实测两种状态在帧哈希上可观测等价
+（静态姿态去掉时钟层后无论修不修都是每姿态 1 个哈希；逐帧换姿的 period-5 在未修
+时也成立，因为 setPose 自带 dirty）。所以失效链路只由第 3 条的计数断言负责，
+第 4 条只证明"夹具不再依赖时钟层"。
 
     python tools/game-smoke/repros/motion_sla_baseline.py \
         --engine out/windows/w-plugins/bin/krkr2/krkr2.exe \
         --frames 60 --output-dir out/motion-baseline
 
-`--frames` 是每侧推进的总帧数，按姿态均分（默认 5 个姿态 → 每个 12 帧）；每个姿态
-各起一个引擎进程，这样 stderr 里的 `[motion-stencil]` 行能精确归到该姿态（同进程
-里换姿态时引擎的 stderr 是块缓冲，一帧一读只能晚几帧看到，实测两个后端分别读到
-19/18 行，而关进程后各自日志都是 24 行）。
+`--frames` 是每侧推进的总帧数，按姿态均分（5 个姿态 → 每个 12 帧）。
 
-退出码：0 两侧都跑通、帧/截图一致、且拿到 ≥3 个不同帧哈希与 ≥2 种 `refs` 形态；
-1 判据不满足或两侧分歧；2 参数/环境问题。
+退出码：0 全部判据通过；1 判据不满足或两侧分歧；2 参数/环境问题。
 """
 import argparse
 import hashlib
@@ -41,7 +36,6 @@ import re
 import sys
 from pathlib import Path
 
-# Path bootstrap: this file lives in a subdirectory of tools.
 _ROOT = Path(__file__).resolve().parents[1]
 for _sub in ("core", "repros", "drivers/win32", "drivers/x11"):
     _p = str(_ROOT / _sub)
@@ -54,20 +48,25 @@ from krkr2_headless import HeadlessClient, HeadlessError  # noqa: E402
 REPO_ROOT = Path(__file__).resolve().parents[3]
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "motion-sla"
 DEFAULT_PSB = REPO_ROOT / "tests" / "data" / "emote" / "e-mote3.0バニラパジャマa.psb"
-STENCIL_RE = re.compile(r"\[motion-stencil\] path=(\S+) refs=(\d+) "
-                        r"target=(\S+) isSoftware=(\d) gpuComposited=(\d)")
+STENCIL_RE = re.compile(
+    r"\[motion-stencil\] path=(\S+) refs=(\d+) capability=(\d) "
+    r"capabilityCompiled=(\d) route=(\S+) target=(\S+) "
+    r"isSoftware=(\d) gpuComposited=(\d)")
+CPUDIRECT_RE = re.compile(
+    r"\[motion-cpudirect\] capture → notify → update target=(\S+) "
+    r"captures=(\d+) notifies=(\d+) updates=(\d+)")
 FALLBACK_RE = re.compile(r"\[gpu-fallback\] (summary .*|.* methods: .*)")
-RENDERER_RE = re.compile(r"renderer=(software|hardware)\b.*")
 PSB_TOKEN = "@PSB_PATH@"
 
-# 姿态序列：单帧 progress 不改变画面（见模块注释），切 chara/motion 才会。
-# 第 5 项与前四项的遮罩形态不同（refs=3 vs refs=1）。
+# (序号, chara, motion, 绘制方式)。前三个姿态没有遮罩项（refs=[]），走捕获路径
+# 顺带覆盖 capture→notify→update 链路；后两个各自是一种遮罩形态（refs=1 / 3），
+# 走精确路径。
 POSES = (
-    ("face_parts", "口_笑"),
-    ("face_parts", "口_怒"),
-    ("face_parts", "涙L"),
-    ("face_parts", "口パク"),
-    ("all_parts", "全体構造"),
+    (1, "face_parts", "口_笑", "capture"),
+    (2, "face_parts", "口_怒", "capture"),
+    (3, "face_parts", "涙L", "capture"),
+    (4, "face_parts", "口パク", "accurate"),
+    (5, "all_parts", "全体構造", "accurate"),
 )
 
 
@@ -79,59 +78,93 @@ def read_lines(path):
 
 
 def write_scene(scene_dir, psb):
-    """把夹具复制到 out/ 并把 PSB 路径替换进去（夹具不含机器路径）。"""
     scene_dir.mkdir(parents=True, exist_ok=True)
     template = (FIXTURE / "startup.tjs").read_text(encoding="utf-8")
     if PSB_TOKEN not in template:
         raise SystemExit(f"fixture lost its {PSB_TOKEN} placeholder: {FIXTURE}")
-    script = template.replace(PSB_TOKEN, str(psb).replace("\\", "\\\\"))
-    (scene_dir / "startup.tjs").write_text(script, encoding="utf-8")
+    (scene_dir / "startup.tjs").write_text(
+        template.replace(PSB_TOKEN, str(psb).replace("\\", "\\\\")),
+        encoding="utf-8")
 
 
-def run_pose(engine, scene_dir, output_dir, renderer, index, chara, motion,
-             frames):
-    """一个姿态一个进程：进程关了以后日志才完整，`refs` 与帧号才对得上。"""
-    pose = f"{index}:{chara}/{motion}"
+def parse_log(path):
+    stencil = []
+    cpudirect = []
+    fallback = []
+    for line in read_lines(path):
+        m = STENCIL_RE.search(line)
+        if m:
+            stencil.append({
+                "path": m.group(1), "refs": int(m.group(2)),
+                "capability": m.group(3), "capability_compiled": m.group(4),
+                "route": m.group(5), "target": m.group(6),
+                "is_software": m.group(7), "gpu_composited": m.group(8),
+            })
+            continue
+        m = CPUDIRECT_RE.search(line)
+        if m:
+            cpudirect.append({
+                "target": m.group(1), "captures": int(m.group(2)),
+                "notifies": int(m.group(3)), "updates": int(m.group(4)),
+            })
+            continue
+        m = FALLBACK_RE.search(line)
+        if m:
+            fallback.append(m.group(1))
+    return stencil, cpudirect, fallback
+
+
+def run_pose(engine, scene_dir, output_dir, renderer, entry, frames):
+    index, chara, motion, mode = entry
+    pose = f"{index}:{chara}/{motion}:{mode}"
     log = output_dir / f"{renderer}-pose{index}.log"
     shot = output_dir / f"{renderer}-pose{index}.bmp"
+    draw = "drawCapture()" if mode == "capture" else "drawAccurate()"
     hashes = []
     with HeadlessClient(engine, scene_dir, seed=0,
                         engine_args=(f"--renderer={renderer}",),
                         stderr_path=str(log)) as client:
         client.evaluate(f'setPose("{chara}", "{motion}")')
         for _ in range(frames):
-            client.evaluate("drawMotion()")
+            client.evaluate(draw)
             client.step(1)
             hashes.append(client.frame_hash())
         client.screenshot(str(shot))
-    entries = []
-    for line in read_lines(log):
-        match = STENCIL_RE.search(line)
-        if match:
-            entries.append({
-                "path": match.group(1),
-                "refs": int(match.group(2)),
-                "target": match.group(3),
-                "is_software": match.group(4),
-                "gpu_composited": match.group(5),
-            })
+    stencil, cpudirect, fallback = parse_log(log)
     return {
-        "pose": pose,
-        "chara": chara,
-        "motion": motion,
-        "log": str(log),
-        "frames": frames,
+        "pose": pose, "mode": mode, "log": str(log), "frames": frames,
         "frame_hashes": hashes,
         "distinct_frame_hashes": len(set(hashes)),
-        "stencil_lines": len(entries),
-        "stencil_refs": sorted({e["refs"] for e in entries}),
-        "stencil_paths": sorted({e["path"] for e in entries}),
-        "stencil_targets": sorted({e["target"] for e in entries}),
-        "stencil_is_software": sorted({e["is_software"] for e in entries}),
-        "stencil_gpu_composited": sorted(
-            {e["gpu_composited"] for e in entries}),
-        "stencil_every_frame": bool(entries) and len(entries) % frames == 0,
+        "stencil": stencil, "cpudirect": cpudirect, "fallback": fallback,
         "screenshot": str(shot),
+        "sha256": hashlib.sha256(shot.read_bytes()).hexdigest()
+        if shot.is_file() else None,
+    }
+
+
+def run_sequence(engine, scene_dir, output_dir, renderer, cycles):
+    """同一进程里逐帧换姿：验证"画面跟着姿态走"（period-5）。"""
+    log = output_dir / f"{renderer}-sequence.log"
+    shot = output_dir / f"{renderer}-sequence.bmp"
+    hashes = []
+    with HeadlessClient(engine, scene_dir, seed=0,
+                        engine_args=(f"--renderer={renderer}",),
+                        stderr_path=str(log)) as client:
+        for i in range(cycles):
+            _, chara, motion, mode = POSES[i % len(POSES)]
+            client.evaluate(f'setPose("{chara}", "{motion}")')
+            # 序列阶段统一走精确路径：同一进程里换绘制方式会留下上一条管线的
+            # 残留（捕获层 vs 真实子图层），那不是"画面没跟着姿态走"。
+            client.evaluate("drawAccurate()")
+            client.step(1)
+            hashes.append(client.frame_hash())
+        client.screenshot(str(shot))
+    stencil, cpudirect, fallback = parse_log(log)
+    period5 = all(hashes[i] == hashes[i - len(POSES)]
+                  for i in range(len(POSES), len(hashes)))
+    return {
+        "hashes": hashes, "distinct": len(set(hashes)), "period5": period5,
+        "stencil": stencil, "cpudirect": cpudirect, "fallback": fallback,
         "sha256": hashlib.sha256(shot.read_bytes()).hexdigest()
         if shot.is_file() else None,
     }
@@ -139,61 +172,54 @@ def run_pose(engine, scene_dir, output_dir, renderer, index, chara, motion,
 
 def run_side(engine, scene_dir, output_dir, renderer, frames):
     per_pose = max(1, frames // len(POSES))
-    poses = [
-        run_pose(engine, scene_dir, output_dir, renderer, index, chara,
-                 motion, per_pose)
-        for index, (chara, motion) in enumerate(POSES, 1)
-    ]
-    all_hashes = [(p["pose"], i + 1, h)
-                  for p in poses for i, h in enumerate(p["frame_hashes"])]
-    fallback = []
-    renderer_lines = []
-    for pose in poses:
-        lines = read_lines(pose["log"])
-        text = "\n".join(lines)
-        fallback.extend(FALLBACK_RE.findall(text))
-        renderer_lines.extend(RENDERER_RE.findall(text))
+    poses = [run_pose(engine, scene_dir, output_dir, renderer, entry, per_pose)
+             for entry in POSES]
+    sequence = run_sequence(engine, scene_dir, output_dir, renderer,
+                            len(POSES) * 4)
+    stencil = [s for p in poses + [sequence] for s in p["stencil"]]
+    cpudirect = [c for p in poses + [sequence] for c in p["cpudirect"]]
+    fallback = [f for p in poses + [sequence] for f in p["fallback"]]
     return {
         "renderer": renderer,
         "frames_per_pose": per_pose,
-        "frame_hashes": all_hashes,
-        "distinct_frame_hashes": len({h for _, _, h in all_hashes}),
-        "distinct_hashes_per_pose": {
-            p["pose"]: p["distinct_frame_hashes"] for p in poses
-        },
         "poses": poses,
-        "stencil_lines": sum(p["stencil_lines"] for p in poses),
-        "stencil_refs_forms": sorted(
-            {r for p in poses for r in p["stencil_refs"]}),
-        "stencil_refs_by_pose": {p["pose"]: p["stencil_refs"] for p in poses},
-        "stencil_paths": sorted({x for p in poses for x in p["stencil_paths"]}),
-        "stencil_is_software": sorted(
-            {x for p in poses for x in p["stencil_is_software"]}),
-        "stencil_gpu_composited": sorted(
-            {x for p in poses for x in p["stencil_gpu_composited"]}),
-        "fallback_summary": fallback,
-        "renderer_lines": renderer_lines,
+        "sequence": sequence,
+        "distinct_frame_hashes": len({h for p in poses
+                                      for h in p["frame_hashes"]}),
+        "stencil_refs_forms": sorted({s["refs"] for s in stencil}),
+        "stencil_routes": sorted({s["route"] for s in stencil}),
+        "stencil_capability": sorted({s["capability"] for s in stencil}),
+        "stencil_capability_compiled": sorted(
+            {s["capability_compiled"] for s in stencil}),
+        "stencil_paths": sorted({s["path"] for s in stencil}),
+        "cpudirect_lines": len(cpudirect),
+        "cpudirect_last": cpudirect[-1] if cpudirect else None,
+        "cpudirect_balanced": all(
+            c["captures"] == c["notifies"] == c["updates"] for c in cpudirect),
+        "fallback": fallback,
         "log_lines": sum(len(read_lines(p["log"])) for p in poses),
     }
 
 
 def compare(sides):
-    """两侧逐帧哈希与逐姿态截图对比；返回分歧描述或 None。"""
     left, right = sides
-    if len(left["frame_hashes"]) != len(right["frame_hashes"]):
-        return {"reason": "frame count differs",
-                "software": len(left["frame_hashes"]),
-                "hardware": len(right["frame_hashes"])}
-    for (lp, lf, lh), (rp, rf, rh) in zip(left["frame_hashes"],
-                                          right["frame_hashes"]):
-        if lh != rh:
-            return {"reason": "frame hash differs", "pose": lp, "frame": lf,
-                    "software": lh, "hardware": rh}
-    for lpose, rpose in zip(left["poses"], right["poses"]):
-        if lpose["sha256"] != rpose["sha256"]:
-            return {"reason": "pose screenshot differs", "pose": lpose["pose"],
-                    "software": lpose["sha256"], "hardware": rpose["sha256"]}
+    for lp, rp in zip(left["poses"], right["poses"]):
+        if lp["frame_hashes"] != rp["frame_hashes"]:
+            return {"reason": "frame hash differs", "pose": lp["pose"],
+                    "software": lp["frame_hashes"][:3],
+                    "hardware": rp["frame_hashes"][:3]}
+        if lp["sha256"] != rp["sha256"]:
+            return {"reason": "pose screenshot differs", "pose": lp["pose"],
+                    "software": lp["sha256"], "hardware": rp["sha256"]}
+    if left["sequence"]["hashes"] != right["sequence"]["hashes"]:
+        return {"reason": "sequence frame hash differs"}
+    if left["sequence"]["sha256"] != right["sequence"]["sha256"]:
+        return {"reason": "sequence screenshot differs"}
     return None
+
+
+BAD_FALLBACK = ("PsAddBlend", "PsSubBlend", "PsMulBlend", "PsScreenBlend",
+                "OperateTriangles")
 
 
 def judge(sides, divergence):
@@ -203,23 +229,58 @@ def judge(sides, divergence):
         if "unavailable" in side:
             failures.append(f"{side['renderer']} 侧不可用：{side['unavailable']}")
             continue
-        if side["distinct_frame_hashes"] < 3:
+        name = side["renderer"]
+        # 1) 夹具不再依赖时钟层：每个静态姿态 1 个哈希，全侧 5 个。
+        for pose in side["poses"]:
+            if pose["distinct_frame_hashes"] != 1:
+                failures.append(
+                    f"{name}/{pose['pose']} 有 "
+                    f"{pose['distinct_frame_hashes']} 个不同哈希（应为 1）："
+                    f"夹具可能仍在依赖时钟层或内容在漂")
+        if side["distinct_frame_hashes"] != len(POSES):
             failures.append(
-                f"{side['renderer']} 侧只有 {side['distinct_frame_hashes']} 个"
-                f"不同帧哈希（要求 ≥3）：姿态序列没产生画面变化")
-        if len(side["stencil_refs_forms"]) < 2:
+                f"{name} 侧逐姿态共 {side['distinct_frame_hashes']} 个不同哈希"
+                f"（应为 {len(POSES)}）")
+        # 2) 逐帧换姿：period-5 且 5 个不同哈希。
+        if not side["sequence"]["period5"]:
+            failures.append(f"{name} 侧逐帧换姿不是 period-5：画面没跟着姿态走")
+        if side["sequence"]["distinct"] != len(POSES):
             failures.append(
-                f"{side['renderer']} 侧的 [motion-stencil] refs 形态只有 "
-                f"{side['stencil_refs_forms']}（要求 ≥2 种）")
-        if side["renderer"] == "hardware" and not side["fallback_summary"]:
-            notes.append("hardware 侧没有 [gpu-fallback] 行"
-                         "（KRKR2_GPU_STATS 未生效或本次没有回退计数）")
-        static_poses = [pose for pose, n
-                        in side["distinct_hashes_per_pose"].items() if n <= 2]
-        if static_poses:
-            notes.append(
-                f"{side['renderer']} 侧这些姿态内部只有 ≤2 个哈希（帧内没有姿态动画，"
-                f"差异来自 1x1 时钟层；动态证据来自姿态序列）：{static_poses}")
+                f"{name} 侧逐帧换姿只有 {side['sequence']['distinct']} 个不同"
+                f"哈希（应为 {len(POSES)}）")
+        # 3) 遮罩形态与路由。
+        if side["stencil_refs_forms"] != [1, 3]:
+            failures.append(
+                f"{name} 侧遮罩形态 {side['stencil_refs_forms']}（应同时有 1 与 3）")
+        if side["stencil_capability"] != ["0"]:
+            notes.append(f"{name} 侧 stencil capability={side['stencil_capability']}")
+        if side["stencil_capability_compiled"] != ["1"]:
+            failures.append(
+                f"{name} 侧 capabilityCompiled="
+                f"{side['stencil_capability_compiled']}：模板能力接缝没编进来")
+        for expected_route in ("accurate",):
+            if expected_route not in side["stencil_routes"]:
+                failures.append(
+                    f"{name} 侧遮罩帧没有走 {expected_route} 路由："
+                    f"{side['stencil_routes']}")
+        # 4) 直写呈现链路的结构性证据。
+        if side["cpudirect_lines"] <= 0:
+            failures.append(f"{name} 侧没有 [motion-cpudirect] 行：捕获链路没跑")
+        elif not side["cpudirect_balanced"]:
+            failures.append(
+                f"{name} 侧 capture/notify/update 计数不等："
+                f"{side['cpudirect_last']}")
+        elif side["cpudirect_last"]["captures"] <= 0:
+            failures.append(f"{name} 侧 capture 计数为 0")
+        # 5) 回退汇总：不出现 Ps*Blend / OperateTriangles，也没有
+        #    blendColorDropped（带颜色参数的一笔必须真被接管）。
+        joined = " ".join(side["fallback"])
+        for bad in BAD_FALLBACK:
+            if bad in joined:
+                failures.append(f"{name} 侧回退汇总出现 {bad}：{joined}")
+        if "blendColorDropped" in joined:
+            failures.append(
+                f"{name} 侧出现 blendColorDropped：带颜色的那一笔没被接管")
     if divergence is not None:
         failures.append(f"两后端不一致：{divergence}")
     return failures, notes
@@ -229,8 +290,7 @@ def main(argv=None):
     ensure_utf8_console()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--engine", required=True, help="krkr2 executable")
-    parser.add_argument("--psb", default=str(DEFAULT_PSB),
-                        help="E-mote PSB 夹具（默认仓库样本）")
+    parser.add_argument("--psb", default=str(DEFAULT_PSB))
     parser.add_argument("--output-dir", default="out/motion-baseline")
     parser.add_argument("--frames", type=int, default=60,
                         help="每侧推进的总帧数，按姿态均分")
@@ -258,10 +318,10 @@ def main(argv=None):
     scene_dir = output_dir / "scene"
     write_scene(scene_dir, psb.resolve())
 
-    # 遮罩日志要 KRKR2_MOTION_TRACE_STENCIL；[gpu-fallback] 要 KRKR2_GPU_STATS。
     os.environ["KRKR2_GPU_STATS"] = "1"
     os.environ["KRKR2_GPU_COPY"] = "1"
     os.environ["KRKR2_MOTION_TRACE_STENCIL"] = "1"
+    os.environ["KRKR2_MOTION_TRACE_CPUDIRECT"] = "1"
 
     wanted = (("software", "hardware") if args.renderer == "auto"
               else (args.renderer,))
@@ -279,18 +339,13 @@ def main(argv=None):
         divergence = compare(sides)
     failures, notes = judge(sides, divergence)
     report = {
-        "engine": str(engine),
-        "psb": str(psb),
-        "fixture": str(FIXTURE / "startup.tjs"),
-        "scene": str(scene_dir),
+        "engine": str(engine), "psb": str(psb),
+        "fixture": str(FIXTURE / "startup.tjs"), "scene": str(scene_dir),
         "frames": args.frames,
-        "poses": [f"{i}:{c}/{m}" for i, (c, m) in enumerate(POSES, 1)],
+        "poses": [f"{i}:{c}/{m}:{mode}" for i, c, m, mode in POSES],
         "renderer_mode": args.renderer,
-        "sides": sides,
-        "divergence": divergence,
-        "notes": notes,
-        "failures": failures,
-        "passed": not failures,
+        "sides": sides, "divergence": divergence,
+        "notes": notes, "failures": failures, "passed": not failures,
     }
     (output_dir / "motion-sla-baseline-report.json").write_text(
         json.dumps(report, indent=2, ensure_ascii=False) + "\n",
@@ -304,23 +359,23 @@ def main(argv=None):
                 print(f"{side['renderer']:8s} unavailable: "
                       f"{side['unavailable']}")
                 continue
-            print(f"{side['renderer']:8s} distinct_hashes="
-                  f"{side['distinct_frame_hashes']} "
-                  f"stencil_lines={side['stencil_lines']} "
-                  f"refs_forms={side['stencil_refs_forms']} "
-                  f"path={side['stencil_paths']} "
-                  f"isSoftware={side['stencil_is_software']} "
-                  f"gpuComposited={side['stencil_gpu_composited']}")
+            print(f"{side['renderer']:8s} distinct={side['distinct_frame_hashes']} "
+                  f"seq_distinct={side['sequence']['distinct']} "
+                  f"period5={side['sequence']['period5']} "
+                  f"refs={side['stencil_refs_forms']} "
+                  f"routes={side['stencil_routes']} "
+                  f"capability={side['stencil_capability']}"
+                  f"/{side['stencil_capability_compiled']} "
+                  f"cpudirect={side['cpudirect_lines']} "
+                  f"balanced={side['cpudirect_balanced']}")
             for pose in side["poses"]:
-                first = pose["frame_hashes"][0] if pose["frame_hashes"] else None
-                print(f"         {pose['pose']:30s} "
-                      f"hashes={pose['distinct_frame_hashes']} "
-                      f"refs={pose['stencil_refs']} "
-                      f"stencil_lines={pose['stencil_lines']} "
+                print(f"         {pose['pose']:34s} "
+                      f"distinct={pose['distinct_frame_hashes']} "
                       f"shot={str(pose['sha256'])[:16]} "
-                      f"first_hash={first}")
-            for line in side["fallback_summary"]:
-                print(f"         {line}")
+                      f"refs={sorted({s['refs'] for s in pose['stencil']})} "
+                      f"cpudirect={len(pose['cpudirect'])}")
+            for line in side["fallback"]:
+                print(f"         [gpu-fallback] {line}")
         if divergence:
             print(f"compare DIVERGED: {divergence}")
         else:

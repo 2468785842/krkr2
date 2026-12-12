@@ -246,6 +246,43 @@ virtual void SetStencilState(int compare, int ref, int writeMask) {}
 | 中 | 自拷贝 `OperateTriangles`（`target==reftar`）的任意几何接管 | 网格/仿射绘制不回退软件 | G4 |
 | 低 | 网格单元批量提交 | 减少调用开销 | G4 之后 |
 
+## G8 实施记录（t13，2026-12-12）
+
+### 已落地
+
+| 项 | 现状 |
+|---|---|
+| 裸 GL | `git grep -n "gl[A-Z]" -- 'cpp/plugins/motionplayer/*.cpp' 'cpp/plugins/motionplayer/*.h'` **零命中**；两份 GL 头包含删除。仓库里还剩 8 处命中，全在 `docs/MOTIONPLAYER_*.md`，是**上游参考实现**的 GL 描述（glViewport/glUniform/glReadPixels），不是本仓库代码 |
+| 模板三函数 | 合并为 `motion::internal::render_detail` 的一份实现（`BeginMotionStencilFrame` / `ApplyMotionStencilState` / `EndMotionStencilFrame`），GLL 与 D3D 各自只剩调用；`DepthMask(TRUE)` 恢复调用删除 |
+| compare | 一律 `StencilCompare::{Disabled,LessEqual,Always}`（SDL 编号 0/4/8）。设计稿早期写的「1=ALWAYS、8=LEQUAL」是错的——照那个传会把裁剪传成全通过 |
+| 无模板能力 | `isAccurateSlaRenderEnabled()` 改成 `!MotionStencilCapability(mgr)`：本机 `HasStencil()==false`，带遮罩项的帧整帧走 `renderAccurateSlaLike_0x6C9CA8` 精确路径；D3D/GLL 路径在「有遮罩项但无能力」时**拒绝绘制**并让调用方落地（`drawCompat` 的 shared-D3D 分支改为继续走普通路径） |
+| 选方法 | 不再读 `IsSoftware()`：用**现有名字**（`PsAddBlend`/`AlphaBlend`/`AlphaBlend_a`…）查方法，`EnumParameterID("color") >= 0` 才走能力路径（同时写 colour、opacity，alphaTest 时写阈值 64），不可用则回退**软件方法对象**（`TVPGetSoftwareRenderManager()->GetRenderMethod(opa,false,bm*)`）。画完 `ResetMotionBlendMethod` 把 color 归零 |
+| 呈现失效 | `captureCanvas` 之后 `FinishLayerDirectWrite()`：capture → 纹理侧 CPU 权威（`NotifyCpuDirectWrite` 的接口级等价：混合纹理的写扫描线） → `layer->Update(false)`。`KRKR2_MOTION_TRACE_CPUDIRECT=1` 落 `[motion-cpudirect] … captures=N notifies=N updates=N` |
+| 夹具 | `fixtures/motion-sla/` 删掉 t25 的 1×1 时钟层；前三个姿态走捕获路径（`drawCapture`，覆盖失效链路），后两个走精确路径（`drawAccurate`，覆盖两种遮罩形态） |
+
+### 实测（`--frames 60`，5 姿态 × 12 帧，两后端逐字节相同）
+
+| 项 | software | hardware |
+|---|---|---|
+| 每姿态 distinct 哈希 | 1（共 5） | 1（共 5） |
+| 逐帧换姿序列 | period5=True、5 distinct | 同 |
+| `[motion-stencil]` | `refs=[1]`（口パク）/`refs=[3]`（全体構造）、`route=accurate`、`capability=0`、`capabilityCompiled=1` | 同 |
+| `[motion-cpudirect]` | 36 行，captures==notifies==updates | 同 |
+| 逐姿态截图 sha256 | 与 hardware 逐字节相同 | 与 software 相同 |
+| `[gpu-fallback]` | 无（软件管理器不注册） | `scale methods: AlphaBlend=…`、`notHybrid methods: Copy=…`，**没有** `Ps*Blend`/`OperateTriangles`，但有 `blendColorDropped=12~24`（见下） |
+
+### 阻塞发现：hardware 下 `blendColorDropped` 非 0
+
+捕获路径（D3D 分支）现在会按能力给 `AlphaBlend` 写 colour，但那些笔的几何是**缩放**（源纹理尺寸 ≠ 目标四边形），GPU 不接管，软件回退不认识这两个参数 → 管理器记 `blendColorDropped`（每个捕获姿态 12 笔，与 `scale methods: AlphaBlend=12` 同源）。像素不变（软件侧丢参数，C1 仍逐字节相同），但按 t13 的验收口径「非 0 即该帧颜色没画对」这是**未达标**。
+
+根因是接口缺口：插件无法在选方法前知道「这一笔会不会被 GPU 接管」（那是几何层的判断，只有管理器知道）。可行修法：
+
+1. **引擎侧（renderer）**：给一个 `bool WillTakeOver(method, geometry)` / `bool CanComposeThisDraw(...)`，插件据此选软件方法对象——与设计稿「回退项必须用软件方法对象」一致，是本问题的正解；
+2. 插件侧启发式：只在轴对齐 1:1（无缩放）时请求 colour——要复制管理器的接管规则，脆弱；
+3. 暂不请求 colour（回到迁移前行为）：计数器归零，但 t8 的能力在 motionplayer 里落空。
+
+在 1 落地前，插件保持现状（请求 colour），并把 `blendColorDropped` 当作"这一笔没被接管"的诚实信号。
+
 ## 完成条件与风险
 
 - 完成条件：`cpp/plugins/motionplayer` 无 `gl*` 调用与 GL 头包含；含遮罩项的 motion 在 `software` 与 `hardware` 下帧哈希 C1 一致；`hardware` 下回退汇总不再出现 `Ps*Blend`/`OperateTriangles`。

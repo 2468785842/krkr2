@@ -1,18 +1,19 @@
-// motion-sla 基线夹具体（G8 前置，t25）。
+// motion-sla 基线夹具体（G8 之后；t25 的 1x1 时钟层已删除）。
 //
 // 由 tools/game-smoke/repros/motion_sla_baseline.py 在运行时复制到 out/ 并把
 // `@PSB_PATH@` 换成命令行传入的 PSB 绝对路径（夹具本身不含机器路径）。
 //
-// 它做四件事：
-//   1. 一个不透明背景层 + 一个捕获目标层（motion）+ 一个 1x1 时钟层；
-//   2. 用 Motion.D3DAdaptor 走带遮罩项的渲染路径（renderItemsToD3DTextureLike
-//      → assignStencilRefs → 模板三函数），捕获进 motion 层；
-//   3. 时钟层每帧换个颜色：插件把像素直写进 Layer 主图像时不会通知窗口，
-//      窗口合成缓存因此不刷新；有这一层变化，窗口才会重新合成并读出 motion
-//      层的新内容（实测：没有它，30 帧只有 1 个哈希，且换姿态也看不出来）；
-//   4. `setPose(chara, motion)` 切换姿态——单帧内的 progress 不改变画面
-//      （该 PSB 的 motion/timeline 播放看不到可见变化，见 note 的已知限制），
-//      姿态序列才是当前可用的动态证据。
+// 两种绘制方式，对应插件里两条不同的呈现链：
+//   drawCapture()  D3DAdaptor + captureCanvas —— 捕获把像素**直写**进 Layer
+//                  主图像，所以走 capture → 纹理侧 CPU 权威 → Update(false)
+//                  的失效链路（[motion-cpudirect] 计数由探针断言相等）。
+//   drawAccurate() Motion.SeparateLayerAdaptor —— 精确路径（真实子图层 +
+//                  图层类型做遮罩）。本机没有模板能力（HasStencil()==false），
+//                  带遮罩项的帧必须走这条，不能走"忽略模板"的 GPU 路径。
+//
+// t25 当年为了绕开"直写不标脏"在夹具里放了 1x1 时钟层催窗口重合成；呈现链路
+// 修好之后它必须删掉——那是绕法，不是语义。删掉后每个静态姿态只剩 1 个帧哈希，
+// 这正是"夹具不再依赖时钟层"的判据。
 Plugins.link("emoteplayer.dll");
 
 class MotionSlaWindow extends Window {
@@ -39,15 +40,6 @@ motion.setImageSize(640, 480);
 motion.type = ltOpaque;
 motion.visible = true;
 
-global.clock = new Layer(win, motion);
-clock.name = "clock";
-clock.left = 639;
-clock.top = 479;
-clock.setSize(1, 1);
-clock.setImageSize(1, 1);
-clock.type = ltOpaque;
-clock.visible = true;
-
 global.psbPath = "@PSB_PATH@";
 Motion.ResourceManager.setEmotePSBDecryptSeed(742877301);
 global.rm = new Motion.ResourceManager(win, 32 * 1024 * 1024);
@@ -63,26 +55,32 @@ adaptor.visible = true;
 adaptor.canvasCaptureEnabled = true;
 adaptor.clearEnabled = true;
 
-global.tick = 0;
+global.sla = new Motion.SeparateLayerAdaptor(motion);
+
 global.drawnFrames = 0;
 
-// 切换 chara/motion 就是换姿态：motion 里只有单帧时，progress 不会画出变化。
+// 切换 chara/motion 就是换姿态：motion 里只有单帧时 progress 不改变画面。
 global.setPose = function(charaName, motionName) {
     player.chara = charaName;
     player.play(motionName, Motion.PlayFlagForce);
     return charaName + "/" + motionName;
 };
 
-global.drawMotion = function() {
+// 捕获路径（D3DAdaptor）：直写 CPU 像素 → notify → Update(false)。
+global.drawCapture = function() {
     player.progress(1000.0 / 60.0);
     player.setDrawAffineTranslateMatrix(1, 0, 0, 1, 0, 0);
     player.draw(adaptor);
     adaptor.captureCanvas(motion);
-    clock.colorRect(0, 0, 1, 1, 0x101820 + (++tick % 2), 255);
     ++drawnFrames;
     return drawnFrames;
 };
 
-global.playingTimelines = function() {
-    return player.getPlayingTimelineInfoList();
+// 精确路径（SeparateLayerAdaptor）：本机无模板能力时带遮罩项的帧走这里。
+global.drawAccurate = function() {
+    player.progress(1000.0 / 60.0);
+    player.setDrawAffineTranslateMatrix(1, 0, 0, 1, 0, 0);
+    player.draw(sla);
+    ++drawnFrames;
+    return drawnFrames;
 };

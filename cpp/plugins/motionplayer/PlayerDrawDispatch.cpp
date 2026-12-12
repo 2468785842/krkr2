@@ -282,7 +282,18 @@ namespace motion {
                 ok ? "shared_d3d" : "shared_d3d_failed", ok,
                 "drawCompat shared D3D path failed");
             logDrawMatrix(ok ? "shared_d3d" : "shared_d3d_failed");
-            return;
+            // G8：D3D 路径在「这一帧有遮罩项但没有模板能力」时会拒绝绘制
+            // （见 renderItemsToD3DTextureLike_0x6ADFBC），此时必须落到下面的
+            // 普通路径（逐项真实图层合成，等价精确路径），不能就地返回——
+            // 否则这一帧什么都不画。
+            if(ok) {
+                return;
+            }
+            G_PluginLog.warn(
+                "drawCompat: shared D3D path declined (no stencil capability "
+                "or geometry not taken over) for path={}, falling back to the "
+                "ordinary render-list path",
+                motionPath);
         }
 
         applyPreparedRenderItemTranslateOffsets();
