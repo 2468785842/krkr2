@@ -38,6 +38,7 @@ set(KRKR2_TEST_DIRS_full
     core/log
     core/msg
     core/movie
+    core/semantics
     core/tjs2
     core/visual
     plugins/json

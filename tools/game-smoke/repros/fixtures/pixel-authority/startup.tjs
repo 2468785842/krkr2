@@ -1,0 +1,104 @@
+// Self-authored fixture. No commercial scripts or assets.
+//
+// 目的（G7 前置）：把 getPixel / Layer.mainImageBuffer* / Layer.copy9Patch 的**脚本可见**
+// 结果落成可对拍的事实。背景见
+// .agents/notes/proposed/architecture/2026-12-09-issoftware-forwarding.md 的
+// 「2026-12-12 全量复核」一节：这三条出口今天没有任何夹具，IsSoftware() 语义一改就没
+// 有回归网。
+//
+// 夹具只**打印**与**落盘**，不在脚本里断言"应该是什么"，避免把今天的取值写死进游戏
+// 脚本。判定由驱动或人工完成，输出行用固定前缀 `pixel-authority:`：
+//
+//   pixel-authority:getPixel=<0xRRGGBB>            Bitmap.getPixel 回读 setPixel 写的颜色
+//   pixel-authority:mainImageBuffer=<ptr>          Layer.mainImageBuffer 是否给到指针
+//   pixel-authority:mainImageBufferPitch=<int>     行宽（24x24 图层应为 96）
+//   pixel-authority:mainImageBufferForWrite=<ptr>  可写缓冲指针
+//   pixel-authority:copy9Patch=<l,t,r,b>|null      返回值：margin 矩形，或 null
+//   pixel-authority:saved <path>                   落盘路径（BMP 是像素级证据）
+//
+// 2026-12-12 实测（software 与 hardware 两个后端一致，因为 IsSoftware() 转发软件管理器）：
+//   getPixel=0xcc6633（setPixel 传 0x3366cc —— SetPointMain 内部做 TVP_REVRGB，
+//     脚本 getPixel 不再换回来，所以脚本可见的往返差一个 R/B 交换，见
+//     tests/unit-tests/core/semantics/pixel_authority_test.cpp 的实测断言）；
+//   mainImageBuffer 非 0、mainImageBufferPitch=96（24x24 图层）；
+//   copy9Patch=2,2,2,2（非 null）。
+//   若 G7 把 9-patch 切到非软件分支，这里会变成 `copy9Patch=null`，而且因为那条分支
+//   从不解析 margin（LayerBitmapIntf.cpp:1172-1226），目标图基本不会被画到——那时必须
+//   同时更新驱动与本注释。
+//
+// 驱动：仓库还没有 pixel-authority 的驱动脚本；自动化时按
+// tools/game-smoke/repros/fillcolor_opa_repro.py 的形态加一个（读 BMP + 比对上面的
+// 打印行）。本夹具随 G7 一起落地，暂列在 G7 待办里。
+
+const PATCH_SIZE = 13;   // 1px 标记边框 + 11x11 内部
+const DEST_SIZE = 24;
+const INNER = 0xff204060;    // 内部图像
+const CORNER = 0xff112233;   // 内部四角
+const MARK = 0xff000000;     // 标记边框的不透明标记
+const SENTINEL = 0xff00ff00; // 目标初值：没被写过的位置
+
+global.win = new Window();
+win.caption = "KrKr2 pixel authority";
+win.setSize(320, 240);
+win.visible = true;
+
+global.root = new Layer(win, null);
+root.setSize(320, 240);
+root.setImageSize(320, 240);
+root.visible = true;
+
+// ---------------------------------------------------------------------------
+// 1) Bitmap.getPixel / setPixel 往返（脚本 Bitmap 的对象类型是 tTVPBaseBitmap）
+// ---------------------------------------------------------------------------
+global.bmp = new Bitmap(8, 8);
+bmp.setPixel(3, 2, 0x3366cc);
+Debug.message("pixel-authority:getPixel=0x" +
+              format("%06x", bmp.getPixel(3, 2)));
+
+// ---------------------------------------------------------------------------
+// 2) Layer.mainImageBuffer / mainImageBufferForWrite / mainImageBufferPitch
+//    目标图层 24x24；这三个属性就是脚本能拿到的全部像素信息（解引用要插件）。
+// ---------------------------------------------------------------------------
+global.dest = new Layer(win, null);
+dest.setSize(DEST_SIZE, DEST_SIZE);
+dest.setImageSize(DEST_SIZE, DEST_SIZE);
+dest.visible = false;
+dest.fillRect(0, 0, DEST_SIZE, DEST_SIZE, SENTINEL);
+
+Debug.message("pixel-authority:mainImageBuffer=" + dest.mainImageBuffer);
+Debug.message("pixel-authority:mainImageBufferPitch=" + dest.mainImageBufferPitch);
+Debug.message("pixel-authority:mainImageBufferForWrite=" +
+              dest.mainImageBufferForWrite);
+
+// ---------------------------------------------------------------------------
+// 3) Layer.copy9Patch：13x13 的 9-patch 源图 → 24x24 目标
+//    标记布局与 Copy9Patch 的解析方式一致（LayerBitmapIntf.cpp:1234-1273）：
+//      顶行 x=4..8 不透明 → scale.left=4/right=9；底行 x=3..9 → margin.left/right=2
+//      左列 y=4..8 不透明 → scale.top=4/bottom=9；右列 y=3..9 → margin.top/bottom=2
+//    fillRect 写的是颜色本身（含 alpha），colorRect 才会按 opa 混合。
+// ---------------------------------------------------------------------------
+global.patch = new Layer(win, null);
+patch.setSize(PATCH_SIZE, PATCH_SIZE);
+patch.setImageSize(PATCH_SIZE, PATCH_SIZE);
+patch.visible = false;
+patch.fillRect(0, 0, PATCH_SIZE, PATCH_SIZE, 0x00000000); // 边框：全透明
+patch.fillRect(1, 1, PATCH_SIZE - 2, PATCH_SIZE - 2, INNER);
+patch.fillRect(1, 1, 1, 1, CORNER);
+patch.fillRect(PATCH_SIZE - 2, 1, 1, 1, CORNER);
+patch.fillRect(1, PATCH_SIZE - 2, 1, 1, CORNER);
+patch.fillRect(PATCH_SIZE - 2, PATCH_SIZE - 2, 1, 1, CORNER);
+patch.fillRect(4, 0, 5, 1, MARK);
+patch.fillRect(3, PATCH_SIZE - 1, 7, 1, MARK);
+patch.fillRect(0, 4, 1, 5, MARK);
+patch.fillRect(PATCH_SIZE - 1, 3, 1, 7, MARK);
+
+global.margin = dest.copy9Patch(patch);
+if (margin === null)
+    Debug.message("pixel-authority:copy9Patch=null");
+else
+    Debug.message("pixel-authority:copy9Patch=" + margin.left + "," +
+                  margin.top + "," + margin.right + "," + margin.bottom);
+
+dest.saveLayerImage(System.dataPath + "pixel-authority-9patch.bmp", "bmp");
+Debug.message("pixel-authority:saved " + System.dataPath +
+              "pixel-authority-9patch.bmp");
