@@ -124,6 +124,29 @@ tTJSHashTable<ttstr, tTVPPrerenderedFont *> TVPPrerenderedFonts;
 //---------------------------------------------------------------------------
 // tTVPPrerenderedFontMap
 //---------------------------------------------------------------------------
+// 字形源解析的接缝（B2 字形图集的接入点）
+//---------------------------------------------------------------------------
+namespace {
+    // 解析结果：源纹理 + "整字形在这张纹理里的矩形"。B2 会返回图集页与非零页内
+    // 矩形；今天没有图集，恒返回空，调用方于是走"每字形一张 Gray
+    // 纹理"的回退分支 ——这条回退分支就是加这段接缝之前的行为，逐字节不变。
+    struct tTVPGlyphSourceLookup {
+        iTVPTexture2D *Texture = nullptr;
+        tTVPGlyphSourceRect SourceRect;
+    };
+
+    tTVPGlyphSourceLookup TVPResolveGlyphSource(tTVPCharacterData *data) {
+        // B2: return TVPGlyphAtlasLookup(data);
+        (void)data;
+        return {};
+    }
+
+    // 字形图集整清钩子（B2 接入）。字体重映射 / Unmap / 低内存 / 最小化都会清
+    // CPU 字形缓存（TVPClearFontCache），图集页必须同步整清并让 generation+1，
+    // 否则旧 region 会指到已经不存在的内容。今天没有图集，留空实现。
+    void TVPGlyphAtlasInvalidateAll() {}
+} // namespace
+//---------------------------------------------------------------------------
 struct tTVPPrerenderedFontMap {
     tTVPFont Font; // mapped font
     tTVPPrerenderedFont *Object; // prerendered font object
@@ -235,7 +258,12 @@ void TVPSetFontCacheForLowMem() {
     TVPFontCache.SetMaxCount(TVP_CH_MAX_CACHE_COUNT_LOW);
 }
 //---------------------------------------------------------------------------
-void TVPClearFontCache() { TVPFontCache.Clear(); }
+void TVPClearFontCache() {
+    TVPFontCache.Clear();
+    // 字形图集（B2）与 CPU 字形缓存同生共死：字体重映射、Unmap、低内存、
+    // 最小化都从这里过，图集必须整清。今天钩子是空实现。
+    TVPGlyphAtlasInvalidateAll();
+}
 //---------------------------------------------------------------------------
 struct tTVPClearFontCacheCallback : public tTVPCompactEventCallbackIntf {
     void OnCompact(tjs_int level) override {
@@ -306,8 +334,13 @@ static tTVPCharacterData *TVPGetCharacter(const tTVPFontAndCharacterData &font,
                 pfont->Retrieve(pitem, data->GetData(), newpitch);
                 data->Gray = 256;
                 // apply blur
-                if(font.Blured)
+                if(font.Blured) {
                     data->Blur(); // nasty ...
+                    // Blur
+                    // 改写像素但不改几何：身份号必须换，否则图集会把模糊前的
+                    // 内容当成命中（B2 的键是 Identity）。
+                    data->RenewIdentity();
+                }
 
                 // add to hash table
                 tTVPCharacterDataHolder holder(data);
@@ -858,6 +891,9 @@ bool tTVPNativeBaseBitmap::InternalBlendText(tTVPCharacterData *data,
     }
 
     iTVPTexture2D *pTexSrc;
+    // 字形在源纹理里的整块区域。今天的文字路径是"每字形一张 Gray 纹理"，原点恒
+    // (0,0)；B2 的图集页给出非零原点，取源时统一走此结构平移。
+    tTVPGlyphSourceRect glyph_source;
     if(fastGPURoute && dtdata->bltmode == bmAlphaOnAlpha && dtdata->opa > 0) {
         // 快速路径（alpha 图层 + 硬件后端）的命中计数，随 KRKR2_GPU_STATS
         // 输出，让"这条路径确实跑了"成为可观测事实。
@@ -928,26 +964,47 @@ bool tTVPNativeBaseBitmap::InternalBlendText(tTVPCharacterData *data,
             GEMTHOD_OPA_CLR(ApplyColorMap);
         }
 
-        // 上传整字形（未裁剪），裁剪交给下面传的源矩形 srect：既不丢列，
-        // 同一字形无论裁多少列上传的内容都一样，GPU 侧按内容去重可复用。
-        const tjs_uint glyph_w = data->BlackBoxX;
-        const tjs_uint glyph_h = data->BlackBoxY;
-        if(!_CharacterTexture) {
-            _CharacterTexture = GetRenderManager()->CreateTexture2D(
-                nullptr, pitch, glyph_w, glyph_h, TVPTextureFormat::Gray);
-        } else if(_CharacterTexture->GetInternalWidth() < glyph_w ||
-                  _CharacterTexture->GetInternalHeight() < glyph_h) {
-            _CharacterTexture->Release();
-            _CharacterTexture = GetRenderManager()->CreateTexture2D(
-                nullptr, pitch, glyph_w, glyph_h, TVPTextureFormat::Gray);
+        // 接缝：先问字形源解析器（B2 的图集在这里返回"页纹理 + 页内矩形"）。
+        // 今天它恒返回空 → 走下面的单纹理回退分支，也就是加这段接缝之前的行为。
+        // KRKR2_GLYPH_SINGLE_TEXTURE=1 强制跳过解析器，用于"回退路径与今天一致"
+        // 的对拍。
+        const bool forceSingleTexture =
+            krkr::sdl::EnvSwitchEnabled("KRKR2_GLYPH_SINGLE_TEXTURE", false);
+        tTVPGlyphSourceLookup resolved;
+        if(!forceSingleTexture)
+            resolved = TVPResolveGlyphSource(data);
+
+        if(resolved.Texture) {
+            // 图集命中：像素由图集维护，这里只取纹理与页内矩形。
+            pTexSrc = resolved.Texture;
+            glyph_source = resolved.SourceRect;
+            method->SetParameterOpa(opa_id, dtdata->opa);
+            method->SetParameterColor4B(clr_id, color);
+        } else {
+            // 单纹理回退（今天唯一可达的分支）：上传整字形（未裁剪），裁剪交给
+            // 下面传的源矩形 srect：既不丢列，同一字形无论裁多少列上传的内容都
+            // 一样，GPU 侧按内容去重可复用。
+            const tjs_uint glyph_w = data->BlackBoxX;
+            const tjs_uint glyph_h = data->BlackBoxY;
+            if(!_CharacterTexture) {
+                _CharacterTexture = GetRenderManager()->CreateTexture2D(
+                    nullptr, pitch, glyph_w, glyph_h, TVPTextureFormat::Gray);
+            } else if(_CharacterTexture->GetInternalWidth() < glyph_w ||
+                      _CharacterTexture->GetInternalHeight() < glyph_h) {
+                _CharacterTexture->Release();
+                _CharacterTexture = GetRenderManager()->CreateTexture2D(
+                    nullptr, pitch, glyph_w, glyph_h, TVPTextureFormat::Gray);
+            }
+            _CharacterTexture->Update(data->GetData(), TVPTextureFormat::Gray,
+                                      pitch, tTVPRect(0, 0, glyph_w, glyph_h));
+
+            method->SetParameterOpa(opa_id, dtdata->opa);
+            method->SetParameterColor4B(clr_id, color);
+
+            pTexSrc = _CharacterTexture;
+            glyph_source.Page = tTVPRect(0, 0, static_cast<tjs_int>(glyph_w),
+                                         static_cast<tjs_int>(glyph_h));
         }
-        _CharacterTexture->Update(data->GetData(), TVPTextureFormat::Gray,
-                                  pitch, tTVPRect(0, 0, glyph_w, glyph_h));
-
-        method->SetParameterOpa(opa_id, dtdata->opa);
-        method->SetParameterColor4B(clr_id, color);
-
-        pTexSrc = _CharacterTexture;
     }
 #if 0
     if (pShader->isBlendEnabled() || !IsIndependent()) {
@@ -972,10 +1029,14 @@ bool tTVPNativeBaseBitmap::InternalBlendText(tTVPCharacterData *data,
         tmptex->Release();
     }
 #endif
-    // 快速路径纹理按可见区域建，源矩形从 (0,0) 起；常规路径是整字形，
-    // 源矩形就是裁剪后的 srect。
-    const tTVPRect src_rect =
-        pTexSrc == _CharacterTextureRGBA ? tTVPRect(0, 0, w, h) : srect;
+    // 快速路径纹理按可见区域建，源矩形从 (0,0) 起；常规路径的源矩形 =
+    // 字形源原点
+    // + 裁剪后的子矩形（`Page.left + srect.left`、`Page.top +
+    // srect.top`）：图集页的 原点非零，漏掉这一步字形会缺角或串行（t7
+    // 的专项用例覆盖）。
+    const tTVPRect src_rect = pTexSrc == _CharacterTextureRGBA
+        ? tTVPRect(0, 0, w, h)
+        : glyph_source.Translate(srect);
     tRenderTexRectArray::Element src_tex[] = { tRenderTexRectArray::Element(
         pTexSrc, src_rect) };
     // 多色字形（numcolor > 256）在 tTVPCharacterData 里是 4 字节/像素的 RGBA，
@@ -996,45 +1057,20 @@ bool tTVPNativeBaseBitmap::InternalDrawText(tTVPCharacterData *data, tjs_int x,
                                             tjs_int y, tjs_uint32 color,
                                             tTVPDrawTextData *dtdata,
                                             tTVPRect &drect) {
-    // setup destination and source rectangle
-    drect.left = x + data->OriginX;
-    drect.top = y + data->OriginY;
-    drect.right = drect.left + data->BlackBoxX;
-    drect.bottom = drect.top + data->BlackBoxY;
+    // 裁剪几何抽到 CharacterData.h 的
+    // TVPClipGlyphDrawGeometry：与原来的内联实现 逐行等价（横向 → 纵向，`left
+    // >= right` / `top >= bottom` 即放弃），但能覆盖 `srect != {0,0,w,h}`
+    // 与目标越界的组合。
+    tTVPGlyphDrawGeometry geometry;
+    const bool drawable = TVPClipGlyphDrawGeometry(
+        dtdata->rect, x, y, data->OriginX, data->OriginY, data->BlackBoxX,
+        data->BlackBoxY, geometry);
+    // 与原实现一致：即使不可画，drect 也保持裁剪后的值。
+    drect = geometry.Dest;
+    if(!drawable)
+        return false;
 
-    tTVPRect srect;
-    srect.left = srect.top = 0;
-    srect.right = data->BlackBoxX;
-    srect.bottom = data->BlackBoxY;
-
-    // check boundary
-    if(drect.left < dtdata->rect.left) {
-        srect.left += (dtdata->rect.left - drect.left);
-        drect.left = dtdata->rect.left;
-    }
-
-    if(drect.right > dtdata->rect.right) {
-        srect.right -= (drect.right - dtdata->rect.right);
-        drect.right = dtdata->rect.right;
-    }
-
-    if(srect.left >= srect.right)
-        return false; // not drawable
-
-    if(drect.top < dtdata->rect.top) {
-        srect.top += (dtdata->rect.top - drect.top);
-        drect.top = dtdata->rect.top;
-    }
-
-    if(drect.bottom > dtdata->rect.bottom) {
-        srect.bottom -= (drect.bottom - dtdata->rect.bottom);
-        drect.bottom = dtdata->rect.bottom;
-    }
-
-    if(srect.top >= srect.bottom)
-        return false; // not drawable
-
-    return InternalBlendText(data, dtdata, color, srect, drect);
+    return InternalBlendText(data, dtdata, color, geometry.Source, drect);
 }
 //---------------------------------------------------------------------------
 void tTVPNativeBaseBitmap::DrawGlyph(
@@ -1148,8 +1184,12 @@ void tTVPNativeBaseBitmap::DrawGlyph(
                 shadow->BlurWidth = shwidth;
                 shadow->BlurLevel = shlevel;
                 shadow->Gray = numcolor;
-                if(!shadow->FullColored)
+                if(!shadow->FullColored) {
                     shadow->Blur();
+                    // 与 prerendered
+                    // 那条一样的理由：模糊之后的像素才是要画的内容。
+                    shadow->RenewIdentity();
+                }
             }
         }
 
