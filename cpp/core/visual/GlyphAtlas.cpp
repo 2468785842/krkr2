@@ -485,18 +485,56 @@ bool tTVPGlyphAtlas::Lookup(tTVPCharacterData *data,
 namespace {
     tTVPGlyphAtlas *gGlyphAtlas = nullptr;
 
+    // 退出时打一次图集统计（KRKR2_GPU_STATS 下）。这是 C6 的"不静默失效"口径：
+    // 页数/条目/命中/淘汰/重打包/降级/上传字节都能看到，收益与抖动可量化。
+    void PrintGlyphAtlasStatsAtExit() {
+        if(!gGlyphAtlas)
+            return;
+        if(!krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_STATS", false))
+            return;
+        const tTVPGlyphAtlasStats &s = gGlyphAtlas->Stats();
+        std::fprintf(stderr,
+                     "[glyph-atlas] pages=%llu entries=%llu bytes=%lluKB "
+                     "hits=%llu misses=%llu inserts=%llu evictions=%llu "
+                     "repacks=%llu downgrades=%llu rejected=%llu "
+                     "upload=%lluKB\n",
+                     static_cast<unsigned long long>(s.pages),
+                     static_cast<unsigned long long>(s.entries),
+                     static_cast<unsigned long long>(s.bytes >> 10),
+                     static_cast<unsigned long long>(s.hits),
+                     static_cast<unsigned long long>(s.misses),
+                     static_cast<unsigned long long>(s.inserts),
+                     static_cast<unsigned long long>(s.evictions),
+                     static_cast<unsigned long long>(s.repacks),
+                     static_cast<unsigned long long>(s.downgrades),
+                     static_cast<unsigned long long>(s.rejected),
+                     static_cast<unsigned long long>(s.uploadBytes >> 10));
+    }
+
     tTVPGlyphAtlas *CreateGlyphAtlas() {
         tTVPGlyphAtlasConfig config;
         config.budgetBytes = BudgetBytesFromEnv(config.budgetBytes);
         config.maxPages = static_cast<int>(std::max<std::size_t>(
             1, config.budgetBytes >> 20)); // 每页 1MB，预算决定页数
+        std::atexit(&PrintGlyphAtlasStatsAtExit);
         return new tTVPGlyphAtlas(config, &DefaultPageFactory);
     }
 } // namespace
 
 bool TVPGlyphAtlasEnabled() {
-    // 默认开启；KRKR2_GLYPH_ATLAS=0 关掉（与文字快速路径同一套开关解析）。
-    return krkr::sdl::EnvSwitchEnabled("KRKR2_GLYPH_ATLAS", true);
+    // 显式开关优先：KRKR2_GLYPH_ATLAS=1/0 直接生效（对拍用）。
+    const auto state = krkr::sdl::ReadEnvSwitch("KRKR2_GLYPH_ATLAS");
+    if(state == krkr::sdl::EnvSwitchState::On)
+        return true;
+    if(state == krkr::sdl::EnvSwitchState::Off)
+        return false;
+    // 默认：软件后端开（页内子矩形写入只搬字形本身，实测 text-clip 4 个字形共
+    // 2KB 上传）；GPU 合成后端默认关——`HybridTexture::Update` 目前只把像素写回
+    // 软件镜像并标记 CPU 脏，GPU 副本在下一次 EnsureGpu 时**整页**上传（实测把
+    // text-clip 的 4 个字形变成 4 次 1MB 上传）。等渲染管理器把 `Update` 的
+    // 子矩形转发给 GPU 副本（`Texture::Update` 已支持 rect），把这里改成
+    // `return true` 即可，调用方不用动。
+    return !TVPGetRenderManager()->IsGpuComposited();
 }
 
 tTVPGlyphAtlas *TVPGetGlyphAtlas() {

@@ -254,4 +254,62 @@ current`（真实 GPU 使用走 `Device::CopyRect` + `MarkGpuModified`，与管�
    今天每字形一张纹理、`rc.top` 恒 0，所以没暴露；**B2 的图集页往任意偏移写块时
    会踩到**，届时要么修软件侧，要么让图集只用 `top == 0` 的分块。
 
+## 2026-12-12 B2 完成记录：页式图集落地，GPU 侧等一个子矩形转发
+
+**实现**（`cpp/core/visual/GlyphAtlas.{h,cpp}`，提交 `dfe85f12` + 后端感知默认值那一笔）：
+
+| 项 | 落地 |
+|---|---|
+| 页 | R8/Gray，常规 1024×1024（1MB），单字形 >512 才要 2048；降级链 1024 → 512 → 256 |
+| 装箱 | 高度分桶 shelf：按高度降序放进第一个能容纳的行，行内从左往右切，矮字形可回填已开的高行；每字形四周 1 像素 gutter |
+| 键 | `tTVPCharacterData::Identity` + 廉价二次校验（BlackBoxX/Y、Pitch、FullColored、BlurLevel/BlurWidth/Blured） |
+| 淘汰 | ①条目 LRU（腾出页内区域，同尺寸直接复用）→ ②页重打包（先在副本上试装，全部成功才落地，避免半新半旧）→ ③页降级；都不行返回 false，调用方退回单张 `_CharacterTexture` |
+| 预算 | 默认 4MB（`KRKR2_GLYPH_ATLAS_MB` 覆盖），页数 = 预算/1MB |
+| 整清 | `TVPClearFontCache()` 接 `TVPGlyphAtlasInvalidateAll()`（generation+1、清页清条目），命中/淘汰/上传等累计计数保留 |
+| 开关 | `KRKR2_GLYPH_ATLAS=1/0` 显式覆盖；默认**软件后端开、GPU 合成后端关**（理由见下） |
+
+**t6 那条缺陷已修**：`tTVPSoftwareTexture2D::Update` 原来 `min(rc.get_height(), Height)
+- rc.top`（`rc.top != 0` 少写一行）且完全忽略 `rc.left`（子矩形一律写到第 0 列）。
+现在按 left/top 钳制、行数取 `bottom - top`、目标列从 `rc.left` 起算，保留整幅快速
+路径；回归用例 `Software texture Update honours a sub-rect destination` 覆盖
+`rc.left=7, rc.top=5` 的 6×4 子块，逐字节比对目标区域并断言"区域外一个字节都没动"。
+
+**生产主路径换号已补**：`FreeTypeFontRasterizer.cpp:219` 的 `Blur()` 之后加
+`RenewIdentity()`（t7 只覆盖了 `LayerBitmapImpl.cpp` 的两处）。图集命中时先比身份号
+再比几何/格式/模糊参数，所以"只改像素不改几何"的模糊派生物不会再命中旧条目。
+
+**实测（Windows Debug，text-clip 夹具，`KRKR2_GPU_STATS=1`）**
+
+| 配置 | 产物 sha256 | 图集统计 | GPU 上传 |
+|---|---|---|---|
+| software，图集开（默认） | `EB65E1F1…7A3598` | 1 页 / 4 条目 / 命中 4 / 插入 4 / 上传 2KB | —（软件纹理，无 GPU 上传） |
+| software，图集关 | 同上 | 无 | — |
+| hardware，图集关（默认） | 同上 | 无 | `uploads=9`，8 个是 <16KB 的字形小纹理 |
+| hardware，`KRKR2_GLYPH_ATLAS=1` | 同上 | 1 页 / 4 条目 / 命中 4 / 插入 4 | `uploads=5 bytes=4MB`（4 次 1MB 整页上传） |
+| 改动前快照二进制（`w-g0-clean`，f3030206） | 同上 | — | — |
+
+C1 口径：五个组合的 `savedata/text-clip.bmp` **逐字节相同**；`glyph-clip-runtime` 与
+`text-clip-alpha-runtime` 两个引擎级驱动（逐列/两后端）在默认配置下通过。
+
+**为什么 GPU 合成后端默认关图集（接口需求，不是缺陷回避）**：`HybridTexture::Update`
+目前只把像素写回软件镜像并 `MarkCpuModified()`，GPU 副本要等下一次 `EnsureGpu()` 整幅
+上传（`SdlGpu.h` 的 `Update` 未转发 rect）。图集页每插入一个新字形就触发一次整页
+1MB 上传——上面表格第四行就是它的代价，而 `Texture::Update` 本身**已经支持**子矩形
+（`SdlGpu.cpp:638-660` 按 left/top 夹取并写 `Pixels`）。
+
+**待办（已交 t12 / G6，renderer 侧）**
+
+| 项 | 内容 |
+|---|---|
+| 谁改 | renderer，`cpp/core/environ/sdl3/SdlGpu.h` 的 `HybridTexture::Update` |
+| 改哪一行 | 现在只有 `EnsureCpu(); MarkCpuModified(); Software->Update(pixel, format, pitch, rc);`；在 `Software->Update(...)` 之后补一句：若 `GpuTexture` 已分配，则 `GpuTexture->Update(pixel, format, pitch, rc)`（`Texture::Update` 已按 rect 夹取，无需新接口） |
+| 判据 | `KRKR2_GPU_STATS=1` 跑 text-clip：图集开与关的 `uploads=5 bytes=4MB` → 上传字节落到与图集关同量级（≥90% 下降）；`glyph-clip-runtime` / `text-clip-alpha-runtime` 仍通过；`glyph_atlas_tests` 不变 |
+| 落地后 | 把 `TVPGlyphAtlasEnabled()` 的默认从 `!IsGpuComposited()` 改回 `true`（一行），调用方 `TVPResolveGlyphSource` 不用动；本次**故意不提前打开**——默认值不能压在已实测的退步上 |
+
+**未做 / 下一个任务**：设备 `Reset()` 时整清图集需要 sdl3 侧调用
+`TVPGlyphAtlasInvalidateAll()`（一行，`cpp/core/environ/sdl3/` 不在 B2 范围）；
+1300 字形 × 3 字号的压力场景目前由单测覆盖（4MB 预算、`repacks=0`），没有在真实
+游戏里采帧。
+
+
 
