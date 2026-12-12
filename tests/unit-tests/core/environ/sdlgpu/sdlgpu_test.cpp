@@ -37,8 +37,31 @@ namespace {
             return Data.data() + static_cast<size_t>(l) * Pitch;
         }
         tjs_int GetPitch() const override { return Pitch; }
-        void Update(const void *, TVPTextureFormat::e, int,
-                    const tTVPRect &) override {}
+        void Update(const void *pixel, TVPTextureFormat::e format, int pitch,
+                    const tTVPRect &rc) override {
+            // 与软件纹理（tTVPSoftwareTexture2D::Update）同一契约：源缓冲是
+            // **子图自身**的行数据（列从 rc.left 起算），每行拷 min(pitch,
+            // 镜像 pitch) 字节。矩形按 [top,bottom) 行区间裁剪。
+            if(!pixel || format != Format || rc.left != 0)
+                return;
+            const int top = std::max(0, static_cast<int>(rc.top));
+            const int bottom = std::min(Height, static_cast<int>(rc.bottom));
+            const int w = static_cast<int>(rc.get_width());
+            if(top >= bottom || w <= 0)
+                return;
+            const size_t bpp = format == TVPTextureFormat::Gray ? 1u : 4u;
+            const size_t linesize = std::min(static_cast<size_t>(pitch),
+                                             static_cast<size_t>(Pitch));
+            if(linesize < static_cast<size_t>(w) * bpp)
+                return;
+            uint8_t *dst = Data.data() + static_cast<size_t>(top) * Pitch;
+            const auto *src = static_cast<const uint8_t *>(pixel);
+            for(int y = top; y < bottom; ++y) {
+                std::memcpy(dst, src, static_cast<size_t>(w) * bpp);
+                dst += Pitch;
+                src += pitch;
+            }
+        }
         uint32_t GetPoint(int, int) override { return 0; }
         void SetPoint(int, int, uint32_t) override {}
         bool IsStatic() override { return false; }
@@ -2085,6 +2108,293 @@ TEST_CASE("RemoveOpacity reduces the destination alpha by the coverage mask") {
     REQUIRE(packPixel(full) == 0x006496C8u); // A=0
 }
 
+// ---------------------------------------------------------------------------
+// t6（G5-B1a）：R8(Gray) 子矩形通路、常驻查表的"只建一次"，以及四个文字算子对
+// **软件函数指针**的逐值对拍。
+//
+// t12 已经落了算子与查表纹理，但期望值是硬编码常量：着色器与常量一起写错时
+// 那种用例会静默通过。这里直接调 tvpgl 的 TVPApplyColorMap*/TVPRemoveOpacity*，
+// 与软件渲染管理器跑的是同一份 blend_functor_c.h 整数实现。
+// ---------------------------------------------------------------------------
+namespace krkr::sdl::gpu {
+    // 8bit 覆盖率合成的笔数（定义在
+    // SdlGpuRenderManager.cpp）。SdlGpuRenderManager.h
+    // 不在本任务改动范围，声明放这里，与 FallbackCount 同一做法。
+    long long ColorMapDrawCount();
+} // namespace krkr::sdl::gpu
+
+namespace {
+    using krkr::sdl::gpu::ColorMapOp;
+
+    // 软件 oracle：tvpgl 的函数指针（软件渲染管理器 DoRender 调的就是它们）。
+    uint32_t softwareColorMap(ColorMapOp op, uint32_t d, uint8_t mask,
+                              uint32_t color, int opa) {
+        tjs_uint32 dest = d;
+        tjs_uint8 src = mask;
+        switch(op) {
+            case ColorMapOp::ApplyColorMap:
+                if(opa == 255)
+                    TVPApplyColorMap_HDA(&dest, &src, 1, color);
+                else
+                    TVPApplyColorMap_HDA_o(&dest, &src, 1, color, opa);
+                break;
+            case ColorMapOp::ApplyColorMapD:
+                if(opa == 255)
+                    TVPApplyColorMap_d(&dest, &src, 1, color);
+                else
+                    TVPApplyColorMap_do(&dest, &src, 1, color, opa);
+                break;
+            case ColorMapOp::ApplyColorMapA:
+                if(opa == 255)
+                    TVPApplyColorMap_a(&dest, &src, 1, color);
+                else
+                    TVPApplyColorMap_ao(&dest, &src, 1, color, opa);
+                break;
+            case ColorMapOp::RemoveOpacity:
+                if(opa == 255)
+                    TVPRemoveOpacity(&dest, &src, 1);
+                else
+                    TVPRemoveOpacity_o(&dest, &src, 1, opa);
+                break;
+        }
+        return dest;
+    }
+
+    // 一次绘制 w×h 个像素：目标与覆盖率都是 w×h，行主序、像素是 0xAARRGGBB。
+    // 返回 GPU 结果（同样行主序）。
+    std::vector<uint32_t> colorMapGrid(krkr::sdl::gpu::Device &device,
+                                       ColorMapOp op, int w, int h,
+                                       const std::vector<uint32_t> &dstPixels,
+                                       const std::vector<uint8_t> &maskPixels,
+                                       uint32_t color, int opa) {
+        using namespace krkr::sdl::gpu;
+        REQUIRE(dstPixels.size() == static_cast<size_t>(w) * h);
+        REQUIRE(maskPixels.size() == static_cast<size_t>(w) * h);
+        std::vector<uint8_t> dstBytes(static_cast<size_t>(w) * h * 4u);
+        std::memcpy(dstBytes.data(), dstPixels.data(), dstBytes.size());
+        LocalTexture softDst(w, h, dstBytes);
+        LocalTexture softMask(w, h, maskPixels, TVPTextureFormat::Gray);
+        HybridTexture d(device, &softDst);
+        HybridTexture m(device, &softMask);
+        REQUIRE(d.EnsureGpu());
+        REQUIRE(m.EnsureGpu());
+        BlendRegion region;
+        region.w = w;
+        region.h = h;
+        REQUIRE(device.ColorMap(*d.Gpu(), *m.Gpu(), op, color, opa, region));
+        d.MarkGpuModified();
+        REQUIRE(d.SyncToSoftware());
+        std::vector<uint32_t> out(static_cast<size_t>(w) * h);
+        for(int y = 0; y < h; ++y) {
+            const auto *row =
+                static_cast<const uint8_t *>(d.GetScanLineForRead(y));
+            REQUIRE(row != nullptr);
+            std::memcpy(out.data() + static_cast<size_t>(y) * w, row,
+                        static_cast<size_t>(w) * 4u);
+        }
+        return out;
+    }
+} // namespace
+
+TEST_CASE("colour-map operators match the software tvpgl functions value for "
+          "value") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 目标像素覆盖：不透明/半透明/近零 alpha、各通道高低位、以及跨字节进位的
+    // 边界（_a 与 _d 的 satAdd / 表查询对这些最敏感）。
+    const std::vector<uint32_t> rows = { 0x80C89664u, 0xFFFFFFFFu, 0x00100818u,
+                                         0x7F123456u, 0xFF000000u, 0x01000080u,
+                                         0x40FE01FFu };
+    // 覆盖率从 0 到 255 均匀取样（含 254/255 端点），再加三个"表边界"值。
+    std::vector<uint8_t> masks;
+    for(int m = 0; m <= 255; m += 17)
+        masks.push_back(static_cast<uint8_t>(m));
+    for(const int m : { 1, 127, 128, 254, 255 })
+        masks.push_back(static_cast<uint8_t>(m));
+
+    const int w = static_cast<int>(masks.size());
+    const int h = static_cast<int>(rows.size());
+    std::vector<uint32_t> dstPixels(static_cast<size_t>(w) * h);
+    std::vector<uint8_t> maskPixels(static_cast<size_t>(w) * h);
+    for(int y = 0; y < h; ++y)
+        for(int x = 0; x < w; ++x) {
+            dstPixels[static_cast<size_t>(y) * w + x] = rows[y];
+            maskPixels[static_cast<size_t>(y) * w + x] = masks[x];
+        }
+
+    const uint32_t colors[2] = { 0xFF4080C8u, 0x00102030u };
+    const ColorMapOp ops[4] = { ColorMapOp::ApplyColorMap,
+                                ColorMapOp::ApplyColorMapD,
+                                ColorMapOp::ApplyColorMapA,
+                                ColorMapOp::RemoveOpacity };
+    const char *const names[4] = { "ApplyColorMap", "ApplyColorMap_d",
+                                   "ApplyColorMap_a", "RemoveOpacity" };
+    for(int oi = 0; oi < 4; ++oi) {
+        for(const int opa : { 255, 200, 128 }) {
+            for(const uint32_t color : colors) {
+                // RemoveOpacity 不看 color，跑两遍一样；为了少一次差异来源，
+                // 只跑一遍。
+                if(ops[oi] == ColorMapOp::RemoveOpacity && color != colors[0])
+                    continue;
+                INFO("op=" << names[oi] << " opa=" << opa << " color=0x"
+                           << std::hex << color << std::dec);
+                const std::vector<uint32_t> gpu = colorMapGrid(
+                    f.Device, ops[oi], w, h, dstPixels, maskPixels, color, opa);
+                for(int y = 0; y < h; ++y) {
+                    for(int x = 0; x < w; ++x) {
+                        const size_t i = static_cast<size_t>(y) * w + x;
+                        const uint32_t want = softwareColorMap(
+                            ops[oi], dstPixels[i], maskPixels[i], color, opa);
+                        if(gpu[i] != want) {
+                            INFO("pixel (x=" << x << ", y=" << y << ") gpu=0x"
+                                             << std::hex << gpu[i] << " want=0x"
+                                             << want << std::dec
+                                             << " mask=" << int(maskPixels[i]));
+                            REQUIRE(gpu[i] == want);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("R8 textures accept arbitrary sub-rect updates") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // Gray 8x6（pitch 比宽度大），初始值按位置变化。
+    constexpr int w = 8;
+    constexpr int h = 6;
+    constexpr int pitch = 11;
+    std::vector<uint8_t> base(static_cast<size_t>(pitch) * h, 0xEE);
+    for(int y = 0; y < h; ++y)
+        for(int x = 0; x < w; ++x)
+            base[static_cast<size_t>(y) * pitch + x] =
+                static_cast<uint8_t>(y * 20 + x * 3 + 1);
+    LocalTexture soft(w, h, base, TVPTextureFormat::Gray, pitch);
+    HybridTexture tex(f.Device, &soft);
+    REQUIRE(tex.EnsureGpu());
+    // R8 通路：格式是 Gray、pitch 是 1 字节/像素（RGBA 路径会是 4 倍）。
+    REQUIRE(tex.Gpu()->GetFormat() == TVPTextureFormat::Gray);
+    REQUIRE(tex.Gpu()->GetPitch() == w);
+
+    // 子矩形 Update：引擎的契约是"源缓冲就是子图自身的行数据"（软件纹理
+    // tTVPSoftwareTexture2D::Update 断言 rc.left == 0），所以这里从第 1 行起、
+    // 宽 4 列地写一条：源数据自带 pitch（6 = 4 列 + 2 字节行尾）。
+    constexpr int uw = 4, uh = 4;
+    std::vector<uint8_t> patch(static_cast<size_t>(uw + 2) * uh, 0);
+    for(int y = 0; y < uh; ++y)
+        for(int x = 0; x < uw; ++x)
+            patch[static_cast<size_t>(y) * (uw + 2) + x] =
+                static_cast<uint8_t>(0xF0 - y * 7 - x * 5);
+    tex.Update(patch.data(), TVPTextureFormat::Gray, uw + 2,
+               tTVPRect(0, 1, uw, 1 + uh));
+
+    // 期望：矩形内是新值，矩形外保持原值（含 pitch 上的行尾填充）。
+    std::vector<uint8_t> want(base);
+    for(int y = 0; y < uh; ++y)
+        for(int x = 0; x < uw; ++x)
+            want[static_cast<size_t>(y + 1) * pitch + x] =
+                patch[static_cast<size_t>(y) * (uw + 2) + x];
+
+    // 先确认 CPU 侧确实写进去了（把"子矩形写"和"上传/回读"两段分开定位）。
+    for(int y = 0; y < h; ++y) {
+        const auto *row =
+            static_cast<const uint8_t *>(soft.GetScanLineForRead(y));
+        REQUIRE(row != nullptr);
+        for(int x = 0; x < w; ++x) {
+            INFO("cpu y=" << y << " x=" << x << " got=" << int(row[x])
+                          << " want="
+                          << int(want[static_cast<size_t>(y) * pitch + x]));
+            REQUIRE(row[x] == want[static_cast<size_t>(y) * pitch + x]);
+        }
+    }
+
+    // 上传后再整幅回读：GPU 与 CPU 逐字节一致 = 子矩形确实按 1
+    // 字节/像素传上去了。
+    REQUIRE(tex.EnsureGpu());
+    tex.MarkGpuModified();
+    REQUIRE(tex.SyncToSoftware());
+    for(int y = 0; y < h; ++y) {
+        const auto *row =
+            static_cast<const uint8_t *>(soft.GetScanLineForRead(y));
+        REQUIRE(row != nullptr);
+        for(int x = 0; x < w; ++x) {
+            INFO("y=" << y << " x=" << x);
+            REQUIRE(row[x] == want[static_cast<size_t>(y) * pitch + x]);
+        }
+    }
+
+    // 格式不匹配的 Update（RGBA 数据打到 Gray 纹理）必须被忽略，不能按 RGBA
+    // 布局写进去（那会把 1 字节/像素的镜像写花）。
+    const uint8_t rgbaJunk[4] = { 1, 2, 3, 4 };
+    tex.Update(rgbaJunk, TVPTextureFormat::RGBA, 4, tTVPRect(0, 0, 1, 1));
+    // rc.left != 0 同样不在契约里（软件纹理里有 assert）：直接忽略，不写花。
+    const uint8_t offsetPatch[4] = { 9, 9, 9, 9 };
+    tex.Update(offsetPatch, TVPTextureFormat::Gray, 4, tTVPRect(2, 0, 6, 1));
+    REQUIRE(tex.EnsureGpu());
+    tex.MarkGpuModified();
+    REQUIRE(tex.SyncToSoftware());
+    for(int y = 0; y < h; ++y) {
+        const auto *row =
+            static_cast<const uint8_t *>(soft.GetScanLineForRead(y));
+        REQUIRE(row != nullptr);
+        for(int x = 0; x < w; ++x) {
+            INFO("after junk y=" << y << " x=" << x);
+            REQUIRE(row[x] == want[static_cast<size_t>(y) * pitch + x]);
+        }
+    }
+}
+
+TEST_CASE("the resident lookup tables are built only once") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 两张表按需常驻：首次取表各建一次（计数 2），之后无论取多少次、跑多少笔
+    // 查表合成都不再重建。t12 的逐值比对只证明内容对，不证明"没有反复重建"。
+    REQUIRE(f.Device.EnsureLookupTables());
+    const int allocs = f.Device.LookupTableAllocCount();
+    REQUIRE(allocs >= 2);
+    REQUIRE(f.Device.EnsureLookupTables());
+    REQUIRE(f.Device.EnsureLookupTables());
+    const uint8_t dst[4] = { 200, 150, 100, 128 };
+    for(const ColorMapOp op :
+        { ColorMapOp::ApplyColorMapD, ColorMapOp::RemoveOpacity })
+        colorMapPixel(f.Device, op, dst, 160, 0xFF4080C8u, 255);
+    CHECK(f.Device.LookupTableAllocCount() == allocs);
+}
+
+TEST_CASE("Gray glyph-sized uploads show up in the transfer histogram") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 版式检查（B0 的直方图只统计 HybridTexture 的整层搬运）：字形级 R8 上传
+    // 必须落进第 0 档（<16KB），字节数按 1 字节/像素算——不能因为走了 R8 通路
+    // 就在直方图里隐形，也不能被算成 4 字节/像素。
+    constexpr int gw = 40, gh = 40;
+    std::vector<uint8_t> glyph(static_cast<size_t>(gw) * gh, 0x55);
+    LocalTexture soft(gw, gh, glyph, TVPTextureFormat::Gray);
+    const TransferStats base = SnapshotTransferStats();
+    HybridTexture tex(f.Device, &soft);
+    REQUIRE(tex.EnsureGpu());
+    const TransferStats after = SnapshotTransferStats();
+    CHECK(after.uploads == base.uploads + 1);
+    CHECK(after.uploadBuckets[0] == base.uploadBuckets[0] + 1);
+    CHECK(after.uploadBytes ==
+          base.uploadBytes +
+              static_cast<long long>(gw) * gh); // R8 = 1 字节/像素
+}
+
 TEST_CASE("MakeBlendRegion keeps 1:1 sub-rects and rejects flips and scaling") {
     using namespace krkr::sdl::gpu;
     BlendRegion region;
@@ -2704,6 +3014,125 @@ namespace {
     private:
         std::string Reason;
     };
+    TEST_CASE(
+        "the manager takes over colour-map composites with a sub-rect Gray "
+        "source") {
+        using namespace krkr::sdl::gpu;
+        ManagerFixture f;
+        if(!f.Ready())
+            SKIP(f.Why());
+
+        // 覆盖率纹理 16x12，源矩形取
+        // (3,2)-(11,9)（带偏移，模拟字形被行首裁剪）， 目标 12x10、目标矩形
+        // (1,1)-(9,8)。走真实管理器入口 OperateRect：硬件与
+        // 软件后端必须逐字节一致，且硬件侧真的落笔（ColorMapDrawCount+1、无回退）。
+        constexpr int texW = 16, texH = 12;
+        std::vector<uint8_t> mask(static_cast<size_t>(texW) * texH);
+        for(int y = 0; y < texH; ++y)
+            for(int x = 0; x < texW; ++x)
+                mask[static_cast<size_t>(y) * texW + x] =
+                    static_cast<uint8_t>((x * 13 + y * 29 + 7) & 0xFF);
+        const uint32_t color = 0xFF4080C8u;
+        const tTVPRect srcRect(3, 2, 11, 9); // 8x7
+        const tTVPRect dstRect(1, 1, 9, 8); // 8x7
+
+        auto run = [&](iTVPRenderManager *mgr) {
+            iTVPTexture2D *src = mgr->CreateTexture2D(
+                mask.data(), texW, static_cast<unsigned>(texW),
+                static_cast<unsigned>(texH), TVPTextureFormat::Gray, 0);
+            REQUIRE(src != nullptr);
+            std::vector<uint8_t> blank(12u * 10u * 4u, 0x40);
+            iTVPTexture2D *dst = mgr->CreateTexture2D(
+                blank.data(), 12 * 4, 12u, 10u, TVPTextureFormat::RGBA, 0);
+            REQUIRE(dst != nullptr);
+            iTVPRenderMethod *method =
+                mgr->GetRenderMethod("ApplyColorMap", nullptr);
+            REQUIRE(method != nullptr);
+            const int colorId = method->EnumParameterID("color");
+            REQUIRE(colorId >= 0);
+            method->SetParameterColor4B(colorId, color);
+            const int opaId = method->EnumParameterID("opacity");
+            if(opaId >= 0)
+                method->SetParameterOpa(opaId, 255);
+            std::pair<iTVPTexture2D *, tTVPRect> textures[1] = { { src,
+                                                                   srcRect } };
+            mgr->OperateRect(method, dst, dst, dstRect,
+                             tRenderTexRectArray(textures));
+            std::vector<uint8_t> pixels(12u * 10u * 4u, 0);
+            for(int y = 0; y < 10; ++y) {
+                const auto *row =
+                    static_cast<const uint8_t *>(dst->GetScanLineForRead(y));
+                REQUIRE(row != nullptr);
+                std::memcpy(pixels.data() + static_cast<size_t>(y) * 12 * 4u,
+                            row, 12u * 4u);
+            }
+            dst->Release();
+            src->Release();
+            return pixels;
+        };
+
+        const long long draws = ColorMapDrawCount();
+        const long long notHybrid = FallbackCount("notHybrid");
+        const long long geometry = FallbackCount("geometry");
+        const long long scale = FallbackCount("scale");
+        const long long noColor = FallbackCount("noColor");
+        const std::vector<uint8_t> hw = run(f.Hardware);
+        const std::vector<uint8_t> sw = run(f.Software);
+        REQUIRE(hw.size() == sw.size());
+        int maxDelta = 0;
+        for(size_t i = 0; i < hw.size(); ++i)
+            maxDelta = std::max(
+                maxDelta,
+                std::abs(static_cast<int>(hw[i]) - static_cast<int>(sw[i])));
+        INFO("max_delta=" << maxDelta);
+        CHECK(maxDelta == 0);
+        CHECK(ColorMapDrawCount() == draws + 1);
+        CHECK(FallbackCount("notHybrid") == notHybrid);
+        CHECK(FallbackCount("geometry") == geometry);
+        CHECK(FallbackCount("scale") == scale);
+        CHECK(FallbackCount("noColor") == noColor);
+        CHECK(TakenOverOnGpu("ApplyColorMap"));
+
+        // 不支持的输入要记账，不静默：源不是 Gray（误传 RGBA）→
+        // notHybrid，且不落笔。
+        //
+        // 注：本夹具里另有一条更直接的"几何不支持"路径（源 8x7 画到 4x3 =
+        // 缩放）， TryGpuColorMap 会记 scale 交回软件，但软件回退路径对这个
+        // Gray 源会抛 `ImageOps: invalid image
+        // pitch`（既有行为：文字合成从不缩放，软件侧只有 等尺寸路径）。那属于
+        // B1a 范围外的软件缺陷，这里不用它做断言。
+        {
+            std::vector<uint8_t> rgbaMask(static_cast<size_t>(texW) * texH * 4u,
+                                          0x80);
+            iTVPTexture2D *src = f.Hardware->CreateTexture2D(
+                rgbaMask.data(), texW * 4, static_cast<unsigned>(texW),
+                static_cast<unsigned>(texH), TVPTextureFormat::RGBA, 0);
+            REQUIRE(src != nullptr);
+            std::vector<uint8_t> blank(12u * 10u * 4u, 0x40);
+            iTVPTexture2D *dst = f.Hardware->CreateTexture2D(
+                blank.data(), 12 * 4, 12u, 10u, TVPTextureFormat::RGBA, 0);
+            REQUIRE(dst != nullptr);
+            iTVPRenderMethod *method =
+                f.Hardware->GetRenderMethod("ApplyColorMap", nullptr);
+            REQUIRE(method != nullptr);
+            const int colorId = method->EnumParameterID("color");
+            method->SetParameterColor4B(colorId, color);
+            const int opaId = method->EnumParameterID("opacity");
+            if(opaId >= 0)
+                method->SetParameterOpa(opaId, 255);
+            const long long before = FallbackCount("notHybrid");
+            const long long drawsBefore = ColorMapDrawCount();
+            std::pair<iTVPTexture2D *, tTVPRect> textures[1] = { { src,
+                                                                   srcRect } };
+            f.Hardware->OperateRect(method, dst, dst, dstRect,
+                                    tRenderTexRectArray(textures));
+            CHECK(FallbackCount("notHybrid") == before + 1);
+            CHECK(ColorMapDrawCount() == drawsBefore);
+            dst->Release();
+            src->Release();
+        }
+    }
+
 
     // 用指定后端跑一次 OperateRect，返回目标纹理的 RGBA8 像素。
     std::vector<uint8_t> runStretch(iTVPRenderManager *mgr,

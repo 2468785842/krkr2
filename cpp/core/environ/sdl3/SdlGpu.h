@@ -541,6 +541,10 @@ namespace krkr::sdl::gpu {
         // / TVPNegativeMulTable）。单测要逐值比对，所以给只读访问。
         const Texture *OpacityOnOpacityTable();
         const Texture *NegativeMulTable();
+        // 两张常驻查表纹理**被创建**的累计次数（每张各一次，正常为 2；Reset 后
+        // 从 0
+        // 重新计）。单测用它断言"只建一次"：反复取表、跑查表算子都不会再建。
+        int LookupTableAllocCount() const { return lookupTableAllocs; }
 
         // 用指定 RGBA8 颜色填充目标矩形。
         //   writeAlpha=false 保留目标 alpha（FillColor）
@@ -607,6 +611,8 @@ namespace krkr::sdl::gpu {
         // 常驻查表纹理：TVPOpacityOnOpacityTable / TVPNegativeMulTable。
         std::unique_ptr<Texture> opacityOnOpacityTable;
         std::unique_ptr<Texture> negativeMulTable;
+        // 两张表被创建（分配）的累计次数，见 LookupTableAllocCount()。
+        int lookupTableAllocs = 0;
         // 混合路径的目标快照暂存纹理（复用，见 SnapshotScratch()）。
         std::unique_ptr<Texture> snapshotScratch;
         int snapshotScratchWidth = 0;

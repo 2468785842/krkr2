@@ -199,6 +199,7 @@ namespace krkr::sdl::gpu {
         // UB，实测画出错值）。
         negativeMulTable.reset();
         opacityOnOpacityTable.reset();
+        lookupTableAllocs = 0;
         snapshotScratch.reset();
         snapshotScratchWidth = 0;
         snapshotScratchHeight = 0;
@@ -3115,6 +3116,7 @@ namespace krkr::sdl::gpu {
             opacityOnOpacityTable = std::make_unique<Texture>(
                 *this, kLutSize, kLutSize, TVPOpacityOnOpacityTable, kLutSize,
                 false, TVPTextureFormat::Gray);
+            ++lookupTableAllocs;
             if(!opacityOnOpacityTable->Upload()) {
                 opacityOnOpacityTable.reset();
                 lastError = "opacity-on-opacity table upload failed";
@@ -3125,6 +3127,7 @@ namespace krkr::sdl::gpu {
             negativeMulTable = std::make_unique<Texture>(
                 *this, kLutSize, kLutSize, TVPNegativeMulTable, kLutSize, false,
                 TVPTextureFormat::Gray);
+            ++lookupTableAllocs;
             if(!negativeMulTable->Upload()) {
                 negativeMulTable.reset();
                 lastError = "negative-mul table upload failed";

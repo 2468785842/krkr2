@@ -195,6 +195,14 @@ namespace krkr::sdl::gpu {
             return count;
         }
 
+        // 已在 GPU 上完成的 8bit 覆盖率（ApplyColorMap 族 / RemoveOpacity）合成
+        // 次数。与 WarpDraws 同理：单测用它区分"真的接管了"与"其实两边都走了
+        // 软件"——只比像素的话，回退软件也会相等。
+        long long &ColorMapDraws() {
+            static long long count = 0;
+            return count;
+        }
+
         // 已经在 GPU 上接管过、并打过一次性「[gpu] 接管 <方法>」日志的方法名。
         // 与日志同源：只要接管成功就记一次，验收和单测据此确认某个名字真的
         // 接了线，而不是静默回退软件。进程内只增不清。
@@ -1644,6 +1652,7 @@ namespace krkr::sdl::gpu {
                         return false;
                 }
                 dst->MarkGpuModified();
+                ++ColorMapDraws();
                 NoteTakeover(name);
                 static std::set<std::string> announced;
                 if(announced.insert(name).second) {
@@ -2265,6 +2274,11 @@ namespace krkr::sdl::gpu {
     long long WeightedResampleDrawCount() { return ResampleDraws(); }
 
     long long WarpDrawCount() { return WarpDraws(); }
+
+    // 8bit 覆盖率合成的笔数（ApplyColorMap 族 + RemoveOpacity）。单测用它确认
+    // 真的走 GPU，而不是"两边都回退软件"的假通过（SdlGpuRenderManager.h 不在
+    // 本任务的改动范围，声明放 sdlgpu_test.cpp，与 FallbackCount 同一做法）。
+    long long ColorMapDrawCount() { return ColorMapDraws(); }
 
     bool TakenOverOnGpu(const char *name) {
         return name && TakenOver().count(name) != 0;
