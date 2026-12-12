@@ -11,7 +11,7 @@ add_custom_command(
 add_custom_target(archive_fixtures DEPENDS ${ARCHIVE_FIXTURES}/ready.stamp)
 
 krkr2_add_catch2_tests(archive_tests
-    SOURCES archive_test.cpp headless_runtime.cpp
+    SOURCES archive_test.cpp xp3_protected_test.cpp headless_runtime.cpp
     LIBRARIES archive_zip archive_tar
     INCLUDES ${KRKR2CORE_PATH}
     DEFINITIONS KRKR2_ARCHIVE_TEST_DATA="${ARCHIVE_FIXTURES}")

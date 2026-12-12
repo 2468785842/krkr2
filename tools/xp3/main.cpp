@@ -37,12 +37,22 @@ void extractArchive(const std::string &file, const std::string &destDir) {
     stream.release();
 
     const std::unique_ptr<tTVPArchive> arc(raw);
+    const auto *xp3 = static_cast<const tTVPXP3Archive *>(arc.get());
     const tjs_uint count = arc->GetCount();
     for(tjs_int i = 0; i < count; i++) {
         ttstr name = arc->GetName(i);
 #ifndef _WIN32
         name.Replace(TJS_W('\\'), TJS_W('/'), true);
 #endif
+        // 与引擎读路径同一条提示（[archive] 前缀）：受保护条目在没有解码器时是
+        // 按存储字节原样落盘的，别让使用者以为拿到的是已解密的明文。
+        // 工具这里逐条打印、不按归档去重：命令行要能按文件归因。
+        // 本轮不改工具默认行为（默认仍解包），是否默认拒绝留给后续决策。
+        if(xp3->ItemVector[i].IsProtected) {
+            std::cerr << "[archive] protected xp3 entry served as stored "
+                         "(no decoder): "
+                      << file << " > " << name.AsU8String() << std::endl;
+        }
         const std::unique_ptr<tTJSBinaryStream> src{ arc->CreateStreamByIndex(
             i) };
         const ttstr &destFile = ttstr{ destDir } + name;

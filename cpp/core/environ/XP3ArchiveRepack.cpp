@@ -18,6 +18,7 @@ extern "C" {
 #include <unordered_map>
 #include "LayerIntf.h"
 #include "MsgIntf.h"
+#include "utils/DebugIntf.h"
 #include "DetectCPU.h"
 #include <set>
 
@@ -29,6 +30,16 @@ extern "C" {
 
 using namespace TJS;
 using namespace NArchive::N7z;
+
+// 重打包的容器是 7z（XP3 兼容外壳），File 条目里没有 TVP_XP3_FILE_PROTECTED
+// 的落点，而内容是"按存储字节"透传的：保留保护位只会让读路径以为拿到的是密文
+// 之外的东西。所以明确**丢弃**保护位，并在遇到时提示一次（见下面 DoConv 里的
+// 统计与 TVPAddImportantLog）。这条决定由 XP3Archive.h 的
+// TVPXP3RepackDropsProtectionBit 与 tests/unit-tests/core/archive/
+// xp3_protected_test.cpp 的 STATIC_REQUIRE 一起锁住。
+static_assert(
+    TVPXP3RepackDropsProtectionBit,
+    "XP3ArchiveRepack 丢保护位的决定变了：请同步 DoConv 的提示与单测");
 
 #if defined(__APPLE__) || defined(__MACH__) || defined(__FreeBSD__)
 #define lseek64 lseek
@@ -525,9 +536,12 @@ void XP3ArchiveRepackAsyncImpl::DoConv() {
                 allFileName;
             std::vector<tjs_uint> allfilelist;
             std::set<tjs_uint> masklist;
+            tjs_uint protectedDropped = 0;
             for(tjs_uint idx = 0; idx < xp3arc->ItemVector.size(); ++idx) {
                 const tTVPXP3Archive::tArchiveItem &item =
                     xp3arc->ItemVector[idx];
+                if(item.IsProtected)
+                    ++protectedDropped;
                 if(!item.OrgSize) {
                     // add empty files first
                     CFileItem file;
@@ -576,6 +590,14 @@ void XP3ArchiveRepackAsyncImpl::DoConv() {
                    masklist.find(idx) != masklist.end())
                     continue;
                 filelist.push_back(idx);
+            }
+            if(protectedDropped && TVPXP3RepackDropsProtectionBit) {
+                ttstr line(TJS_W("[archive] repack drops protection bit for "));
+                line += ttstr(static_cast<tjs_int>(protectedDropped));
+                line += TJS_W(" entr");
+                line += protectedDropped == 1 ? TJS_W("y: ") : TJS_W("ies: ");
+                line += xp3arc->GetName();
+                TVPAddImportantLog(line);
             }
         }
 

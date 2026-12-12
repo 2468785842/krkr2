@@ -20,9 +20,50 @@
 
 #include <zlib.h>
 #include <algorithm>
+#include <cstdlib>
+#include <cstring>
 #include <memory>
 
 bool TVPAllowExtractProtectedStorage = true;
+
+//---------------------------------------------------------------------------
+// 受保护条目的可诊断性（方案 B+）
+//---------------------------------------------------------------------------
+namespace {
+    enum class tProtectedEntryMode { Reject, Warn, Silent };
+
+    // KRKR2_XP3_PROTECTED=reject|warn|silent，默认 warn。
+    //
+    // 每次读受保护条目现读一次环境变量，而不是进程启动时缓存：这条路径只在
+    // 受保护条目上走，一次 getenv 相对归档 I/O 可忽略；不缓存也让单测能在同一
+    // 进程里切换三种模式（缓存版本需要额外加测试用 setter）。未知取值按 warn。
+    tProtectedEntryMode ProtectedEntryMode() {
+        const char *raw = std::getenv(TVP_XP3_PROTECTED_ENV);
+        if(!raw || !*raw) {
+            return tProtectedEntryMode::Warn;
+        }
+        if(!strcmp(raw, "reject")) {
+            return tProtectedEntryMode::Reject;
+        }
+        if(!strcmp(raw, "silent")) {
+            return tProtectedEntryMode::Silent;
+        }
+        return tProtectedEntryMode::Warn;
+    }
+
+    // 严格模式的异常文案：保留原有那句话，追加 "<归档> > <条目>"，否则调用方
+    // 只知道"某个 storage 被保护了"，无法定位是哪个档/哪一条。
+    [[noreturn]] void ThrowProtectedStorage(const ttstr &archive,
+                                            const ttstr &entry) {
+        ttstr text = TVPResolveMessage(TVPSpecifiedStorageHadBeenProtected);
+        text += TJS_W(" (");
+        text += archive;
+        text += TJS_W(" > ");
+        text += entry;
+        text += TJS_W(")");
+        TVPThrowExceptionMessage(text.c_str());
+    }
+} // namespace
 
 //---------------------------------------------------------------------------
 // archive filter related
@@ -265,10 +306,7 @@ void tTVPXP3Archive::ReadIndex(tTJSBinaryStream *st, tjs_int64 off,
                 tArchiveItem item;
                 tjs_uint32 flags =
                     ReadI32FromMem(indexdata + ch_info_start + 0);
-                if(!TVPAllowExtractProtectedStorage &&
-                   (flags & TVP_XP3_FILE_PROTECTED))
-                    TVPThrowExceptionMessage(
-                        TVPSpecifiedStorageHadBeenProtected);
+                item.IsProtected = (flags & TVP_XP3_FILE_PROTECTED) != 0;
                 item.OrgSize = ReadI64FromMem(indexdata + ch_info_start + 4);
                 item.ArcSize = ReadI64FromMem(indexdata + ch_info_start + 12);
 
@@ -278,6 +316,10 @@ void tTVPXP3Archive::ReadIndex(tTJSBinaryStream *st, tjs_int64 off,
                 item.Name = name;
                 if(normalizeName)
                     NormalizeInArchiveStorageName(item.Name);
+
+                // 旧开关：整档拒绝（默认关闭）。消息补上归档名与条目名。
+                if(!TVPAllowExtractProtectedStorage && item.IsProtected)
+                    ThrowProtectedStorage(ArchiveName, item.Name);
 
                 // find 'segm' sub-chunk
                 // Each of in-archive storages can be splitted into
@@ -398,11 +440,56 @@ tTVPArchive *tTVPXP3Archive::Create(const ttstr &name, tTJSBinaryStream *st,
 }
 
 //---------------------------------------------------------------------------
+tjs_uint tTVPXP3Archive::GetProtectedItemCount() const {
+    tjs_uint count = 0;
+    for(const auto &item : ItemVector) {
+        if(item.IsProtected)
+            ++count;
+    }
+    return count;
+}
+
+//---------------------------------------------------------------------------
+void tTVPXP3Archive::HandleProtectedRead(const tArchiveItem &item) {
+    // 有解码器就不是"原样放行"，不打扰。判据只取 extraction filter：
+    // 本仓库唯一的解码器安装点（cpp/plugins/xp3filter.cpp:541-563）成对安装
+    // extraction/content 两个 filter，不存在只装 content filter 的配置。
+    if(TVPXP3ArchiveExtractionFilter)
+        return;
+
+    switch(ProtectedEntryMode()) {
+        case tProtectedEntryMode::Reject:
+            ThrowProtectedStorage(ArchiveName, item.Name);
+        case tProtectedEntryMode::Warn: {
+            if(ProtectedServedWarned.exchange(true))
+                return;
+            const tjs_uint total = GetProtectedItemCount();
+            ttstr line(TJS_W("[archive] protected xp3 entry served as "
+                             "stored (no decoder): "));
+            line += ArchiveName;
+            line += TJS_W(" > ");
+            line += item.Name;
+            line += TJS_W(" (+");
+            line += ttstr(static_cast<tjs_int>(total > 0 ? total - 1 : 0));
+            line += TJS_W(" more)");
+            // important=true：走 Warn 级别，便于日志消费方与单测区分。
+            TVPAddImportantLog(line);
+            return;
+        }
+        case tProtectedEntryMode::Silent:
+            return;
+    }
+}
+
+//---------------------------------------------------------------------------
 tTJSBinaryStream *tTVPXP3Archive::CreateStreamByIndex(tjs_uint idx) {
     if(idx >= ItemVector.size())
         TVPThrowExceptionMessage(TVPReadError);
 
     tArchiveItem &item = ItemVector[idx];
+
+    if(item.IsProtected)
+        HandleProtectedRead(item);
 
     tTJSBinaryStream *stream = TVPGetCachedArchiveHandle(this, ArchiveName);
 

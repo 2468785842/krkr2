@@ -12,6 +12,8 @@
 
 #include "base/StorageIntf.h"
 
+#include <atomic>
+
 /*[*/
 //---------------------------------------------------------------------------
 // Extraction filter related
@@ -73,6 +75,21 @@ TJS_EXP_FUNC_DEF(void, TVPSetXP3ArchiveContentFilter,
 
 #define TVP_XP3_FILE_PROTECTED (1 << 31)
 
+// 受保护条目"无解码器时被原样放行"的诊断开关：KRKR2_XP3_PROTECTED=reject|warn|silent
+// （默认 warn，见 XP3Archive.cpp 的解析）。TVPAllowExtractProtectedStorage
+// 默认值保持 true
+// 不变：它是"建索引就整档拒绝"的旧开关，改默认会打断启动目标校验与有解码器的
+// 受保护档。
+#define TVP_XP3_PROTECTED_ENV "KRKR2_XP3_PROTECTED"
+
+// 重打包（XP3 → 7z 容器）**丢弃**保护位：7z 的 File
+// 条目没有对应字段，而重打包是按 "存储字节"透传内容，重标 protected
+// 只会骗过读路径。这条决定同时被 XP3ArchiveRepack.cpp（static_assert）与
+// tests/unit-tests/core/archive/
+// xp3_protected_test.cpp（STATIC_REQUIRE）锁住；改语义必须同时改这两处与警告文案。
+inline constexpr bool TVPXP3RepackDropsProtectionBit = true;
+
+
 #define TVP_XP3_SEGM_ENCODE_METHOD_MASK 0x07
 #define TVP_XP3_SEGM_ENCODE_RAW 0
 #define TVP_XP3_SEGM_ENCODE_ZLIB 1
@@ -99,6 +116,10 @@ public:
         tjs_uint64 OrgSize{}; // original ( uncompressed ) size
         tjs_uint64 ArcSize{}; // in-archive size
         std::vector<tTVPXP3ArchiveSegment> Segments;
+        // TVP_XP3_FILE_PROTECTED 来自索引里该条目的 File/info flags。以前这个位
+        // 只在建索引时用来（可选地）抛异常，建完就丢，读路径无法判断"拿到的
+        // 存储字节到底是不是密文"。保留它是 B+ 方案可诊断性的前提。
+        bool IsProtected{};
 
         bool operator<(const tArchiveItem &rhs) const {
             return this->Name < rhs.Name;
@@ -143,6 +164,10 @@ public:
 
     tTJSBinaryStream *CreateStreamByIndex(tjs_uint idx) override;
 
+    // 该归档里置了 TVP_XP3_FILE_PROTECTED 的条目数（读路径用来生成 "(+N
+    // more)"）。
+    [[nodiscard]] tjs_uint GetProtectedItemCount() const;
+
 private:
     static bool FindChunk(const tjs_uint8 *data, const tjs_uint8 *name,
                           tjs_uint &start, tjs_uint &size);
@@ -152,6 +177,13 @@ private:
     static tjs_int32 ReadI32FromMem(const tjs_uint8 *mem);
 
     static tjs_int64 ReadI64FromMem(const tjs_uint8 *mem);
+
+    // 一个归档只提示一次（解包/遍历会反复读同一条目）。用 exchange 保证多线程
+    // 下也只打一行。
+    std::atomic<bool> ProtectedServedWarned{ false };
+    // 读路径判定受保护条目"没有解码器"时的行为。见 XP3Archive.cpp 里的
+    // KRKR2_XP3_PROTECTED 解析。
+    void HandleProtectedRead(const tArchiveItem &item);
 };
 //---------------------------------------------------------------------------
 
