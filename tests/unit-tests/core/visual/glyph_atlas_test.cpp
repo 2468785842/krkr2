@@ -20,6 +20,8 @@ namespace {
     // nullptr（模拟页降级）。
     struct PageFactoryState {
         int failAbove = 0;
+        //! 精确拒绝某个档位（模拟「首档建不出来、更大档能建」的降级场景）。
+        int failExactly = 0;
         int calls = 0;
         int lastSide = 0;
 
@@ -33,6 +35,8 @@ namespace {
             if(state) {
                 ++state->calls;
                 state->lastSide = side;
+                if(state->failExactly > 0 && side == state->failExactly)
+                    return nullptr;
                 if(state->failAbove > 0 && side > state->failAbove)
                     return nullptr;
             }
@@ -205,26 +209,45 @@ TEST_CASE("GlyphAtlas reuses the region of an LRU-evicted glyph",
 }
 
 // ---------------------------------------------------------------------------
-// 页降级：1024 建不出来就退 512 / 256；全都建不出来就退回单张纹理（Lookup
-// 失败）。
+// 页尺寸策略（t41）：起页取「能装下首个字形的最小档」，只有这一档被工厂/
+// 预算拒掉时才走降级链（1024 → 512 → 256）；全都建不出来就退回单张纹理。
 // ---------------------------------------------------------------------------
-TEST_CASE("GlyphAtlas downgrades page size and finally gives up",
+TEST_CASE("GlyphAtlas sizes pages from demand and falls back when refused",
           "[glyph][GlyphAtlas]") {
-    SECTION("downgrade to the largest page the backend can create") {
+    SECTION("starts from the smallest side that fits the first glyph") {
         ScopedFactory scoped;
         scoped.state.failAbove = 256; // 只允许 256 及以下
         tTVPGlyphAtlasConfig config = TestConfig(1024, 4, 4u << 20);
         config.minPageSide = 256;
         tTVPGlyphAtlas atlas(config, &PageFactoryState::Create);
 
+        // 40x38 的字形 + 2 像素 gutter = 42x40：首档取阶梯上最小的 64（不是
+        // 1024）。
         tTVPCharacterData *glyph = MakeGlyph(40, 38, 0x77);
         tTVPGlyphAtlasRegion region;
         REQUIRE(atlas.Lookup(glyph, region));
-        CHECK(atlas.PageSide(0) == 256); // 1024 → 512 → 256
+        CHECK(atlas.PageSide(0) == 64);
+        CHECK(scoped.state.calls == 1); // 首试即成功，没有走降级链
+        CHECK(atlas.Stats().downgrades == 0);
+        CHECK(scoped.state.lastSide == 64);
+        delete glyph;
+    }
+
+    SECTION("falls back down the chain when the preferred side is refused") {
+        ScopedFactory scoped;
+        // 只拒绝首档 64：字形 40x38 → 首档 64 被拒，降级链里 1024 能建。
+        scoped.state.failExactly = 64;
+        tTVPGlyphAtlasConfig config = TestConfig(1024, 4, 4u << 20);
+        config.minPageSide = 64;
+        tTVPGlyphAtlas atlas(config, &PageFactoryState::Create);
+
+        tTVPCharacterData *glyph = MakeGlyph(40, 38, 0x77);
+        tTVPGlyphAtlasRegion region;
+        REQUIRE(atlas.Lookup(glyph, region));
+        CHECK(atlas.PageSide(0) == 1024); // 首档被拒 → 降级链第一个能建的档
         CHECK(atlas.Stats().downgrades >= 1);
-        CHECK(scoped.state.lastSide == 256);
-        // 三档都试过：1024 与 512 被工厂拒掉，256 成功。
-        CHECK(scoped.state.calls >= 3);
+        CHECK(scoped.state.calls >= 2);
+        CHECK(scoped.state.lastSide == 1024);
         delete glyph;
     }
 
