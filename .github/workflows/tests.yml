@@ -10,6 +10,10 @@ on:
         description: Run the interactive Windows UI-automation probe
         type: boolean
         default: false
+      native_gpu:
+        description: Run the self-hosted Windows hardware-Vulkan gate (needs a runner labelled self-hosted/windows/gpu)
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       platform:
@@ -19,6 +23,10 @@ on:
         options: [all, linux, windows, macos]
       native_interaction:
         description: Run the interactive Windows UI-automation probe (needs a real desktop session)
+        type: boolean
+        default: false
+      native_gpu:
+        description: Run the self-hosted Windows hardware-Vulkan gate (needs a runner labelled self-hosted/windows/gpu)
         type: boolean
         default: false
 
@@ -100,6 +108,7 @@ jobs:
       # 可见，不改这个跳过行为。托管 windows-2022 没有可用的 Vulkan 驱动，
       # 这里装的是**软件 Vulkan**（Mesa lavapipe + Vulkan loader）：
       # 它只能作为正确性证据，不是性能数据，也不是真实驱动上的呈现证据。
+      # 真驱动证据见本文件末尾的 `windows-gpu` 作业（self-hosted + 硬件 Vulkan）。
       - name: Install software Vulkan (lavapipe) for GPU tests
         shell: pwsh
         run: |
@@ -235,3 +244,97 @@ jobs:
           path: |
             out/native-evidence/**
             out/macos/release/Testing/Temporary/**
+
+  # 真驱动（硬件 Vulkan）门禁：托管 runner 拿不到，只能跑在自带 GPU 的 self-hosted
+  # runner 上。默认关闭（inputs.native_gpu=false），需要在带 [self-hosted, windows, gpu]
+  # 标签的机器上显式打开；runner 必须有可交互桌面会话（window_parity 要建真窗口）。
+  #
+  # 为什么不能放托管 runner：windows-2022 没有 Vulkan 驱动，上面 windows 作业装的是
+  # Mesa lavapipe（软件 Vulkan），它只能证明"用例真跑了"，不能证明真实驱动上的呈现。
+  # 替代门禁（在没有 GPU runner 时使用）：windows 作业的 lavapipe 步骤 + 跳过数告警，
+  # 证据一律标成"软件 Vulkan 正确性"，不得当作硬件证据。
+  windows-gpu:
+    if: inputs.native_gpu
+    runs-on: [self-hosted, windows, gpu]
+    env:
+      # 真实游戏副本由 runner 侧配置（仓库变量），没有就跳过那一步并打 notice。
+      KRKR2_TSLM_GAME_ROOT: ${{ vars.KRKR2_TSLM_GAME_ROOT }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        uses: ./.github/actions/setup-toolchain
+        with:
+          install_mono: ${{ secrets.NUGET_API_KEY != '' }}
+      - name: Prepare vcpkg
+        uses: ./.github/actions/setup-vcpkg
+        with:
+          vcpkg_root: ${{ github.workspace }}/out/vcpkg-tool
+          triplet: x64-windows-static-md
+          nuget_api_key: ${{ secrets.NUGET_API_KEY }}
+          cache_downloads: 'false'
+      - name: Configure and build Release with tests
+        shell: pwsh
+        run: |
+          cmake --preset 'windows-release' -DENABLE_TESTS=ON "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_OVERLAY_TRIPLETS=$env:GITHUB_WORKSPACE/out/triplets" -DVCPKG_INSTALL_OPTIONS=--clean-after-build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build --preset 'windows-release' --parallel 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Assert a hardware Vulkan device
+        shell: pwsh
+        run: |
+          # --require-hardware 在只有 lavapipe/SwiftShader 时以 4 退出：本作业要真驱动，
+          # 落到软件 Vulkan 时必须失败而不是"绿着但没测到 GPU"。
+          python tools/trace/vulkan_device_probe.py --require-hardware
+          if ($LASTEXITCODE -ne 0) { throw "no hardware Vulkan device: software Vulkan is not evidence here" }
+      - name: C4 unit and script contracts
+        shell: pwsh
+        run: |
+          ctest --test-dir out/windows/release --output-on-failure --no-tests=error
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: C1/C2 window parity gates (self-authored fixtures, no game assets)
+        shell: pwsh
+        run: |
+          $engine = 'out/windows/release/bin/krkr2/krkr2.exe'
+          $fixtures = @('stretch-matrix', 'text-clip-alpha', 'blend-matrix', 'sd-transition')
+          foreach ($name in $fixtures) {
+            python tools/trace/window_parity.py --engine $engine --game "tools/game-smoke/repros/fixtures/$name" --output-dir "out/gpu-evidence/$name" --frames 30 --repeat 2
+            if ($LASTEXITCODE -ne 0) { throw "window_parity (software vs hardware) failed: $name" }
+            $env:KRKR2_GPU_COPY = '1'
+            $env:KRKR2_GPU_STATS = '1'
+            python tools/trace/window_parity.py --engine $engine --game "tools/game-smoke/repros/fixtures/$name" --output-dir "out/gpu-evidence/$name-gpucopy" --frames 30 --repeat 2
+            $code = $LASTEXITCODE
+            Remove-Item Env:KRKR2_GPU_COPY
+            Remove-Item Env:KRKR2_GPU_STATS
+            if ($code -ne 0) { throw "window_parity (GPU_COPY=1) failed: $name" }
+          }
+      - name: C5/C6 self-proof from the captured logs
+        shell: pwsh
+        run: |
+          # C5：必须出现共享设备行与接管行；C6：回退汇总由正常退出路径取得（parity 会杀进程，
+          # 拿不到 [gpu-fallback] summary），所以这里只断言"接管"与"设备"两类行存在，
+          # 回退计数改用 tslm 真实游戏那一步（见下一节说明）。
+          $logs = Get-ChildItem out/gpu-evidence -Recurse -Filter '*.log'
+          $device = @($logs | Select-String -Pattern 'shared SDL_GPUDevice created: driver=vulkan' | Measure-Object).Count
+          $takeover = @($logs | Select-String -Pattern '\[gpu\] 接管' | Measure-Object).Count
+          Write-Host "device lines: $device; takeover lines: $takeover"
+          if ($device -eq 0) { throw "C5 failed: no shared SDL_GPUDevice line" }
+          if ($takeover -eq 0) { throw "C5 failed: no [gpu] takeover line" }
+      - name: Real-game gate (needs a local game copy on the runner)
+        if: ${{ vars.KRKR2_TSLM_GAME_ROOT != '' }}
+        shell: pwsh
+        run: |
+          # 真实游戏证据要求一份本机游戏副本；runner 上没有时这一步不跑并在日志里写明，
+          # 不用自制夹具冒充真实游戏证据。
+          python tools/game-smoke/core/run_game.py tslm --source "$env:KRKR2_TSLM_GAME_ROOT" --engine out/windows/release/bin/krkr2/krkr2.exe --fresh
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Note the missing real-game gate
+        if: ${{ vars.KRKR2_TSLM_GAME_ROOT == '' }}
+        shell: pwsh
+        run: Write-Host '::notice::KRKR2_TSLM_GAME_ROOT 未设置：真实游戏无头对拍未运行（本作业只覆盖自制夹具的 C1/C2/C5）'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-gpu-evidence
+          path: |
+            out/gpu-evidence/**
+            out/windows/release/Testing/Temporary/**
