@@ -8,9 +8,15 @@ krkr2_add_catch2_tests(character_code_tests
     SOURCES character_code_test.cpp
     INCLUDES ${CMAKE_SOURCE_DIR}/cpp/core/visual ${CMAKE_SOURCE_DIR}/cpp/core/tjs2)
 
+# 下面五个目标要构造真的引擎对象（tTVPCharacterData、图集、字体系统），因此
+# 会经 CharacterData.h -> tjs .h -> tjsString.h 引入 fmt。fmt 只在 vcpkg 的
+# engine feature 里，而 platform 作用域用 -DKRKR2_BUILD_APP=OFF 且只装轻量依赖，
+# 既装不到 fmt 也不需要这些用例，所以只在 full 作用域登记——否则 platform 作业
+# 构建它们会直接缺 fmt 头，而漏建又会给它们注册 *_NOT_BUILT 占位用例判失败。
+if(KRKR2_TEST_SCOPE STREQUAL "full")
 # G5-B1b：字形身份号（B2 图集的键）与文字路径的裁剪/取源几何。
 # 用例要构造真的 tTVPCharacterData（ctor/dtor 在 CharacterData.cpp），所以链
-# krkr2core；Blur/Bold 的像素搬运走 tvpgl 的软件函数指针，夹具自己调 TVPInitTVPGL()。
+# core_visual_module；Blur/Bold 的像素搬运走 tvpgl 的软件函数指针，夹具自己调 TVPInitTVPGL()。
 krkr2_add_catch2_tests(glyph_identity_tests
     SOURCES glyph_identity_test.cpp
     LIBRARIES core_visual_module
@@ -46,6 +52,7 @@ krkr2_add_catch2_tests(font_system_bootstrap_tests
     LIBRARIES core_visual_module
     INCLUDES "${KRKR2CORE_PATH}" "${KRKR2CORE_PATH}/visual"
         "${KRKR2CORE_PATH}/tjs2" "${KRKR2CORE_PATH}/common")
+endif()
 
 if(KRKR2_BUILD_APP)
     krkr2_add_catch2_tests(pvrtc_decoder_tests
