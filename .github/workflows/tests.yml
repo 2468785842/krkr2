@@ -96,6 +96,26 @@ jobs:
             echo "::error::GPU tests were skipped: software Vulkan is not in effect"
             exit 1
           fi
+      - name: Summarize sdlgpu skip reasons (Linux)
+        run: |
+          # 同 Windows 作业：把 skip 原因与计数写进 job summary，别让「全绿」掩盖未覆盖。
+          exe=out/linux/release/tests/unit-tests/core/environ/sdlgpu/sdlgpu_tests
+          if [ ! -x "$exe" ]; then
+            echo "::warning::sdlgpu_tests missing; skip summary not collected"
+            exit 0
+          fi
+          log="$RUNNER_TEMP/sdlgpu-skip-summary.log"
+          xvfb-run -a "$exe" --order rand --rng-seed 20261209 > "$log" 2>&1 || true
+          lines=$(grep '^\[skip-summary\]' "$log" || true)
+          if [ -z "$lines" ]; then
+            echo "::notice::no sdlgpu skip summary lines (aggregate run had no skips)"
+            exit 0
+          fi
+          echo "$lines"
+          { echo "### sdlgpu skip summary (Linux, software Vulkan)"; echo "$lines"; } >> "$GITHUB_STEP_SUMMARY"
+          if echo "$lines" | grep -q 'depth-stencil-unavailable: [1-9]'; then
+            echo "::warning::depth-stencil 用例被跳过：本次运行没有覆盖模板路径（不得写成模板已验收）"
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -211,6 +231,30 @@ jobs:
             Write-Host "::warning::$($skipped.Count) tests were skipped ($($gpuSkipped.Count) GPU-related). If GPU-related is non-zero, software Vulkan is not in effect and this run is NOT GPU evidence."
           } else {
             Write-Host "::notice::0 tests skipped: every sdlgpu test executed under software Vulkan (lavapipe). Correctness evidence only; not performance or real-driver evidence."
+          }
+      - name: Summarize sdlgpu skip reasons
+        shell: pwsh
+        run: |
+          # 「绿着但没测到」要能一眼看见：把聚合运行的 skip 原因与计数打印出来并写进
+          # job summary。有 skip 不失败（模板用例在部分设备上本来就该跳过），但会给出
+          # 显式告警，避免把「443 全绿」当成模板路径已验收。
+          $exe = 'out/windows/release/tests/unit-tests/core/environ/sdlgpu/sdlgpu_tests.exe'
+          if (-not (Test-Path $exe)) {
+            Write-Host "::warning::sdlgpu_tests.exe missing; skip summary not collected"
+            exit 0
+          }
+          $log = "$env:RUNNER_TEMP\sdlgpu-skip-summary.log"
+          & $exe --order rand --rng-seed 20261209 *> $log
+          $lines = @(Select-String -Path $log -Pattern '^\[skip-summary\]' | ForEach-Object { $_.Line })
+          if ($lines.Count -eq 0) {
+            Write-Host "::notice::no sdlgpu skip summary lines (aggregate run had no skips)"
+            exit 0
+          }
+          $lines | ForEach-Object { Write-Host $_ }
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "### sdlgpu skip summary (Windows)" -Encoding utf8
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value ($lines -join "`n") -Encoding utf8
+          if (($lines -join "`n") -match 'depth-stencil-unavailable: [1-9]') {
+            Write-Host "::warning::depth-stencil 用例被跳过：本次运行没有覆盖模板路径（不是失败，但不得写成模板已验收）"
           }
       - name: Verify native Windows interaction evidence
         shell: pwsh

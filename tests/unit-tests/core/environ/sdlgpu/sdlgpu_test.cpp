@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include "skip_summary_listener.hpp"
 
 #include <array>
 #include <cmath>
