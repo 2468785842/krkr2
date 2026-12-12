@@ -2,191 +2,223 @@
 
 Status: proposed
 
-本页是总计划，只写缺口、顺序、判据和待定决策。已实现部分的事实见
-[纹理呈现](../../../../docs/subsystems/render-presentation.md)，各专题的取舍与实测见文末入口。
-基线：`dev` @ `0609a157`，clean working tree，2026-12-11 按代码核对。
+本页是总计划：现状、缺口、顺序、判据、待定决策与未闭合项的归因。稳定实现与操作口径见
+[纹理呈现](../../../../docs/subsystems/render-presentation.md)，各专题的取舍与逐条实测见文末入口。
+基线 `dev` @ `0609a157`；"现状"一列按 2026-12-13 HEAD（`82d1b8cf` 起）的代码与实测更新，
+细节与复跑命令在[过程记录](2026-12-11-full-gpu-backend-plan.log.md)。
 
 ## "完全"的判据
 
 `renderer=hardware` 下，脚本可观察的绘制全部由 GPU 完成，或显式回退且可见，并且端到端不劣于软件。
 软件后端始终保留为对拍基准和低端回退，`"software"` 注册不移除。
 
-| 编号 | 条件 | 现状 |
+| 编号 | 条件 | 现状（2026-12-13） |
 |---|---|---|
-| F1 算子 | 软件注册的全部方法名都有 GPU 实现 | 62 个注册名里 11 个未接管（见下表） |
-| F2 几何 | 三角形、任意四边形、透视、旋转不因几何回退 | 只有轴对齐矩形接管 |
-| F3 缩放 | 软件支持的 `StretchType` 全部接管 | Area（`stFastLinear`）回退 |
-| F4 模板/目标 | `Begin/EndStencil`、`SetRenderTarget` 有 GPU 实现 | 转发软件 |
-| F5 像素权威 | 每帧 readback/upload 趋零，只在显式物化时发生 | 无头每帧回读，文字与回退仍整层传输 |
-| F6 插件 | motionplayer 不再依赖裸 GL 和 `IsSoftware()` 转发 | 未开始 |
-| F7 平台 | 四平台的合成与呈现都有运行证据 | 只有 macOS arm64 做过端到端验证 |
-| F8 转正 | `KRKR2_GPU_COPY`、`KRKR2_GPU_AUTHORITY` 默认开启 | 默认关闭，GPU 合成慢 1.4–2.0 倍 |
+| F1 算子 | 软件注册的全部方法名都有 GPU 实现 | **满足**：62/62，名字级未接管为空（36 显式 + 26 宏展开） |
+| F2 几何 | 三角形、任意四边形、透视、旋转不因几何回退 | **未完全**：顶点管线已接管（G4），但 tslm 仍有 6 次 `RemoveConstOpacity × warp` 回退（记在 `geometry`） |
+| F3 缩放 | 软件支持的 `StretchType` 全部接管 | **满足**：Nearest / Area / Linear / Cubic 四条路径都在；`areaScale` 只统计 GPU 重采样失败 |
+| F4 模板/目标 | `Begin/EndStencil`、`SetRenderTarget` 有 GPU 实现 | **已实现、本机无正向证据**：见下 §G7b |
+| F5 像素权威 | 每帧 readback/upload 趋零，只在显式物化时发生 | **部分**：窗口路径非每帧（blend-matrix 600 帧 `readbacks=108`）；无头每帧回读是已定决策 3 |
+| F6 插件 | motionplayer 不再依赖裸 GL 和 `IsSoftware()` 转发 | **满足**：G8 落地（探针 exit 0、`gl[A-Z]` 零命中） |
+| F7 平台 | 四平台的合成与呈现都有运行证据 | **未满足**：Windows ✓；Linux 仅设备级软件 Vulkan；macOS 未复跑；Android 不在范围 |
+| F8 转正 | `KRKR2_GPU_COPY`、`KRKR2_GPU_AUTHORITY` 默认开启 | **不满足**：功能齐备，但端到端不劣于软件这一条未达成（1.41× wall / 1.26× cpu） |
 
-## 缺口清单
+## F1：62/62 与两处口径更正
 
-把 `RenderManager.cpp` 的 `RegisterRenderMethod`（含 `REGISER_BLEND_*` 宏展开）与
-`SdlGpuRenderManager.cpp` 的 `IsSupportedName`、`LookupDstBlend` 两张表对照：软件共注册 62 个名字
-（36 个显式名 + 26 个混合宏展开），其中 51 个已接管，未接管的 11 个如下。
+软件管理器共注册 **62** 个名字（`cpp/core/visual/RenderManager.cpp` 的 36 个显式
+`RegisterRenderMethod` + 26 个 `REGISER_BLEND_*` 宏展开）。旧版本页写的"62 个里 11 个未接管"
+整段已过时——那 11 个（8 个单纹理算子、3 个通用转场）在 G1/G2 落地，其余在当时已接管。
 
-| 类别 | 未接管项 | 引擎调用点 |
+派发分布（合计 62）：`TryGpuCopy` 7、`LookupDstBlend` 双采样 33、`TryGpuFill` 6、
+`TryGpuFilter` 8、`TryGpuColorMap` 4、`TryGpuUnivTrans` 3、`TryGpuAlphaD` 1。
+
+两处口径更正：
+
+1. `UnivTransBlend{,_d,_a}` **不在** `IsSupportedName` / `LookupDstBlend` 两张表里，
+   由 `TryGpuUnivTrans` 按方法名选变体接管（`try` 在 `OperateRect` 里独立于 `gpuCopy` 门）。
+   所以"表里没有 = 未接管"这个推论对本族不成立。
+2. **名字级未接管为空**：62 个名字每个都能落到一条 GPU 派发入口。剩下的是"某一笔的
+   几何/参数不满足"（条件性回退，见 docs 的回退类别表），不是"某个名字没有实现"。
+
+**F1 仍未满足"不静默"的一处**：`SdlGpuRenderManager::OperateRect` 顶部的
+`if(gpuCopy || WantsScaledBlit(rctar, textures))` 把 `TryGpuFill`/`TryGpuCopy` 整族挡在门后。
+默认配置（`KRKR2_GPU_COPY` 关）下这一族既**不接管也不记账**——没有 `[gpu] 接管`、也没有
+`[gpu] 回退`。它与 G10 的翻转同源：默认值一翻，门就打开，记账自然出现。因此不能拿
+"默认配置下回退汇总为 0"证明 F1 的静默性。
+
+**覆盖对账（t35 的结论）**：`tools/trace/scene_matrix.py` 列的 51 个方法里 9 个没有 live scene、
+22 个的名字直接出现在单测里，其余 29 个由 26 个 `scene:blend-matrix` + 3 个 `scene:sd-transition`
+覆盖。矩阵的 `blank`/`blocked` 反映的是**场景覆盖**而不是单测覆盖——反例是 `ApplyColorMap` 家族
+在矩阵里标 `blank`，但算子级已有 273 条对软件函数指针的逐值对拍（G5-B1a）。本轮另给四个
+原本只有"接管计数"的方法补了 oracle 断言：`AlphaBlend_a` 192 条、`ConstColorAlphaBlend` 90 条、
+`CopyMask` 72 条、`FillMask` 153 条（提交 `d543b5fa`，全部以 `blend_functor_c.h` 的整数实现为基准）。
+
+**`scale methods: Copy=1` 的定论**：imageops 夹具 `startup.tjs` 的 `stretchCopy(..., mode=0)`
+是 64x64 → 96x64 的**非 1:1 最近邻**复制，`TryGpuCopy` 在 `sw != dw || sh != dh` 处拒绝
+（软件对"源>目标"是裁剪、对放大是插值拉伸，与 GPU 最近邻语义不同）。设计如此，不是缺陷；
+拒绝点日志已带矩形与 `StretchType`。
+
+## 条件性回退：15 类，全部可见
+
+逐类触发条件与日志格式见 [纹理呈现 §回退类别](../../../../docs/subsystems/render-presentation.md#回退类别gpu-fallback)。
+要点：`noColor`/`noOpacity` 绝不按 255 兜底（那会把 `opa<255` 静默画成不透明）；
+`blendColorDropped` 专门暴露"带 `color`/`alpha_threshold` 的一笔未接管、软件侧会静默丢参数"；
+`transSwitch`/`transVariant`/`transParam` 让通用转场的三条边界可见。
+
+## 阶段状态
+
+| 阶段 | 状态 | 关键结论 |
 |---|---|---|
-| 单纹理算子 | `RemoveConstOpacity`、`AdjustGamma`、`AdjustGamma_a`、`AlphaToAdditiveAlpha`、`AdditiveAlphaToAlpha`、`DoGrayScale`、`BoxBlur`、`BoxBlurAlpha` | `LayerIntf.cpp`、`LayerBitmapIntf.cpp`、`ImageFunction.cpp` 的脚本 API |
-| 通用转场 | `UnivTransBlend`、`UnivTransBlend_d`、`UnivTransBlend_a`（phase/vague 规则表） | `TransIntf.cpp`，淡入淡出期间每帧调用 |
-| 缩放 | `stFastLinear`（Area，变长权重表，整数倍缩小另走整数累加） | 回退并记 `areaScale` |
-| 几何 | 旋转、任意四边形、透视 | `TryRectTriangles`/`TryRectPerspective` 之外整条回退 |
-| 模板/目标 | `BeginStencil`、`EndStencil`、`SetRenderTarget` | `SdlGpuRenderManager.cpp:308-313` 转发；引擎核心无调用点，只有 motionplayer |
-| 文字 | 字形图集；快速路径（RGB 双预乘） | 每字形一次纹理 `Update`，对话帧仍写 CPU |
-| 生命周期 | 无头取帧、`Independ()`、压缩纹理全量解码、插件直写扫描线 | `HeadlessHost.cpp:333` 走软件帧 |
-| 语义 | `IsSoftware()` 转发控制的 `InternalComplete2_GPU`、9-patch、motionplayer 方法集 | 见[影响面记录](2026-12-09-issoftware-forwarding.md) |
+| G0 基线 | 完成 | 干净快照 `f3030206` 的构建身份、设备枚举与 7 条会让判据失效的环境事实 |
+| G1 单纹理算子 | 完成 | 8 个名字，公式照抄 `tvpgl.cpp`，表上传原表 |
+| G2 通用转场 | 完成 | `_c`/`_d`/`_a` 与 `vague<512` switch 路径都接管（`3ece3c12`/`402b103d`/`c5b246ca`） |
+| G3 Area 缩放 | 完成 | 两条数值路径分别复刻（`a2b554df`） |
+| G4 任意几何 | 完成 | 顶点管线；`rcclip` 原点只减一次；预乘 `AlphaBlend_a`/`PerspectiveAlphaBlend_a` 逐位复刻 |
+| G5 字形图集 | 完成（默认值待翻） | 页式图集 + 增量上传；G10 结论翻默认值，由 t44 执行 |
+| G6 传输收敛 | 完成 | 子矩形 `UploadRect`/`UpdateMirror`、`Independ()` 不清零镜像、`Reset()` 清图集 |
+| G7 语义拆分 | 完成 | 四问分开、值不翻转；读行 16 → 13（G8 后插件只剩 1 处日志读） |
+| G7b 模板 | 已实现、本机无正向证据 | 见下 |
+| G8 motionplayer | 完成 | 去裸 GL、模板与混合走渲染管理器、接管预判接入 |
+| G9 平台 | 未满足 | 只有 Windows 取得 C1/C2/C5/C6；Linux 设备级 |
+| G10 转正 | 不满足 | 不翻两个开关；字形图集翻 |
 
-回退不是免费的：按权威模型的不变量 3，一次回退等于"整幅物化 → 软件绘制 → 整幅上传"。
-所以覆盖率同时是正确性问题和性能问题，通用转场和旋转每帧回退时尤其明显。
+### G7b 模板：已实现、本机无正向证据
 
-## 阶段
+设备侧有 `BeginStencil(w,h)`/`EndStencil()`/`SetStencilState(compare,ref,writeMask)` 与
+一次性自检 `StencilCapable()`（D24S8 附件 + 带模板管线 + 读回）；管理器侧有 `HasStencil(mgr)`
+与命名枚举 `StencilCompare`（**SDL 编号**：`Disabled=0`、`Never=1`、`LessEqual=4`、`Always=8`）。
 
-顺序沿用[权威重构](2026-12-08-gpu-authority-refactor.md)的教训：先补算子，再动生命周期，最后转正。
-每个阶段独立提交，验收都包含现有 C1–C6 口径（见 [macOS 稳定化](2026-12-09-macos-gpu-stability.md)）。
+机制已查明：`SDL_GPUTextureSupportsFormat(D24_UNORM_S8_UINT, 2D, DEPTH_STENCIL_TARGET)`
+返回 1（格式支持），但决定性探针 `compare=NEVER` 与 `depthCompare=NEVER` **照样画出像素**
+——SDL_GPU 把整段 depth-stencil 状态丢弃，不是格式不支持、也不是探针误判。后果：
 
-| 阶段 | 内容与落点 | 阶段判据 | 估算 |
-|---|---|---|---|
-| G0 基线 | 四平台各建一份 Release 构建，跑通现有 `sdlgpu_tests`、blend-matrix、stretch-matrix、tslm 13 步；记录同机软件/硬件配对数字 | 每个平台有一份可复现的基线，或写明阻塞原因 | 3 天 |
-| G1 单纹理算子 | 补齐上表 8 个名字：着色器放 `sdl3/shaders/`，公式照抄 `tvpgl.cpp`/`blend_functor_c.h` 的整数写法，查表一律上传原表 | 每个算子有对软件 oracle 的单测和正证据断言；`scene_matrix.py --check` 通过 | 1–1.5 周 |
-| G2 通用转场 | `UnivTransBlend*` 的规则表上传为常驻纹理，按 phase 采样 | sd-transition 与 tslm 转场步两后端 C1 通过，回退汇总不再出现该名字 | 1 周 |
-| G3 Area 缩放 | 权重表与 `ImageOps_native.cpp` 的 `resizeArea` 同源生成，变长表按目标行分批上传或拆成两张表 | stretch-matrix 的 `areaScale` 归零，11 组几何对 `TVPImageOps::Resize` 逐通道差 0 | 3–4 天 |
-| G4 任意几何 | `OperateTriangles`/`OperatePerspective` 改为真正的顶点绘制（透视校正插值、裁剪），不再换算成矩形 | imageops 夹具两后端通过事先定好的几何容差（见决策 1） | 1.5–2 周 |
-| G5 字形图集 | 按[字形图集方案](2026-12-08-glyph-atlas-gpu.md)实现页、装箱、淘汰；`InternalBlendText` 传子矩形 | text-clip 系列 C1 仍为 0 差；对话场景不再出现逐帧整层上传 | 1.5–2 周 |
-| G6 传输收敛 | `Independ()` 走 GPU 拷贝；压缩纹理上传不强制全量解码（※见待办）；插件直写的纹理标为软件常驻（无头取帧保持现状，见已定决策 3） | 窗口量测里 readback/upload 次数相对 G0 下降并记录 | 1 周 |
-| G7 语义拆分 | `IsSoftware()` 改为只回答"像素权威在 CPU"；`InternalComplete2_GPU`、9-patch 按新语义逐处核对后切换 | 13 处调用点全部按新语义复核，`getPixel`、存档缩略图、`saveLayerImage` 结果不变 | 1 周 |
-| G8 motionplayer | 用渲染管理器方法替换私有 GL 合成，模板改为 `DEPTH_STENCIL_TARGET` 或等价裁剪；之后移除 GLEW/`opengl` 依赖 | 插件夹具两后端对拍通过；全仓无 `gl*` 调用 | 1.5–2 周 |
-| G9 四平台 | Windows（Vulkan）、Linux、Android 跑合成与呈现对拍；CI 增加有 GPU 的验收任务 | 每个平台有 C1/C2/C5 证据；做不到的平台在文档写明未验证 | 1–2 周 |
-| G10 转正 | 满足[翻转触发条件](2026-12-09-gpu-composite-flip-decision.md)后把两个开关默认改为开启，同步 docs 四页 | 同会话配对复测端到端不明显劣于软件；`--repeat 2` 与 `window_parity` 门限通过 | 1 周 |
+- 本机 `HasStencil()` 为 false，`stencil clipping works when the attachment is honoured` 与
+  `the stencil attachment is cached by size and re-created on reset` 两条用例 **SKIP**；
+  `ctest` 443/443 全绿里含这 2 条 skip，**不得当作模板能力已验收**。
+- `sdlgpu_tests` 现在打印 `[skip-summary] cases=… passed=… failed=… skipped=…` 与逐原因计数
+  （`depth-stencil-unavailable: 2`、`gpu-copy-not-in-effect: 1`），CI 写进 `GITHUB_STEP_SUMMARY`。
+- 设备侧实现保留：在真正支持模板的平台上自检通过后，同一批用例自动从 SKIP 变实跑。
 
-合计约 10–13 周（单人估算，未含真实游戏兼容性返工）。G0 可与 G1 并行，G5 与 G1–G4 无依赖，
-G8 依赖 G7，G10 依赖 G5、G6、G9。
+### 字形图集的最终结论
 
-## 已定决策（2026-12-12，用户确认）
+增量上传路径到位：240 字形场景 `localUploads 2396→239`、`localKB 546→54`；888 字形
+`4422→887`、`1211KB→243KB`（−80~90%）。**t12 记的 99.84% 只是"增量部分"的比例、不含页首传**。
+页尺寸策略改为"小页起步 + 按需整合"后，盈亏点从 ~1400 字形降到 **~30–50 字形**
+（B 240 字形 −52%、C 888 字形 −10%、A 4 字形仍 +1KB）。G10 的结论因此是**默认值翻为开**
+（由 t44 执行，`KRKR2_GLYPH_ATLAS=0` 是逃生口）；取得该结论时代码默认值仍是
+`!IsGpuComposited()`（GPU 合成后端关）。
 
-1. **任意几何的容差**：接受容差对拍。G4 的几何场景按事先定好的 `max_delta` 与超阈比例验收，
-   数值在 G4 开工时写进 C1 的例外清单；其余场景仍用 `max_delta<=1`、超阈 0，不放宽。
-2. **Windows 继续用 Vulkan**：不引入 dxc/D3D12。
-3. **无头不再作为性能口径**：性能判定只用窗口配对量测；无头仍用于正确性对拍与帧哈希。
-   `HeadlessHost.cpp` 的每帧软件帧因此不做"只在检查点物化"的改造，G6 相应缩小。
-4. **motionplayer 迁移到渲染管理器**：按 G8 迁移估算，模板用 `DEPTH_STENCIL_TARGET` 或等价裁剪实现。
-5. **Linux 用 WSL、Android 本轮不做**（2026-12-12 追加）：Linux 证据在一套专用 WSL 发行版里采集，
-   不使用开发者的个人发行版。本机 WSL 只有 llvmpipe，因此 Linux 只能取得**软件 Vulkan 的正确性证据**，
-   不算硬件证据；Android 的运行验证不在本轮范围，文档写明未验证。
+## G5-B0 的前提更正
 
-## 待定决策
+`HybridTexture` 的 `GpuValid`/`CpuValid` 拆分**早已在 `b53abfa3` 落地**，本阶段不需要重做；
+G5-B0 的交付是传输统计与证据：把 `SyncToSoftware()` 末尾临时改回拆分前语义后实测，
+一次"GPU 用 → 回读 → 再 GPU 用"的整层上传是 **1 → 2**，当前是 **1 → 1**（`UploadCount` 1→1，
+字节不减），用例 `a readback does not re-upload while the GPU copy stays current` 钉住这条不变量。
 
-G4 的具体容差数值（开工时按夹具实测确定并记录）。
-## 风险与回退
+## 直方图的两条口径限制
 
-- 着色器槽序、16 字节 uniform 槽、`flat` 限定符这类错误编译通过但画面静默变错；
-  新增采样器后必须核对生成的 `GpuShaders.h` 签名，并用"两种运算结果必须不同"的用例把关。
-- 共享构建目录会污染验收数字：每人一个构建目录，验收前完整重建并记录二进制哈希。
-- 工具链缺失时着色器降级为空桩，`hardware` 静默退回软件；GPU 验收先过 C5。
-- 任何阶段不达标都停在原地：开关默认值不变，已落地的算子与测试保留，不回退代码。
-- 四平台中若有平台无法取得 GPU 运行证据，G10 只在已验证平台翻转默认值，其余保持选开。
+- `[gpu-stats]` 的尺寸直方图只统计 `HybridTexture` 的**整层**上传/回读；局部 `Update`
+  （字形插入、子矩形转发）由 `localUploads`/`localKB` 覆盖，二者不可相加成"总传输"。
+- 计数器**无条件累加**、打印才受 `KRKR2_GPU_STATS` 控制。跨构建比"次数"时两次跑的路径必须一致
+  （开/关图集、开/关快速路径都会改路径），否则比较无意义。
 
-## 完成条件
+## G4 repair-3 的更正
 
-F1–F8 逐项有证据；C1–C6 在已验证平台全绿；`ctest` 与单进程随机顺序通过；
-真实游戏无头对拍和窗口呈现对拍各有一条固定命令；docs 写明默认值、未验证平台和剩余例外。
+本节末原先写"`PerspectiveAlphaBlend_a` 记 WarpAlpha 回退"——那是 G4b 的临时门，**已撤**：
+warp 路径的 `AlphaBlend_a` / `PerspectiveAlphaBlend_a` 已由顶点管线逐位复刻
+（imageops 两后端 `sha256` 相同、`differing_bytes=0/294966`），`WarpAlpha` 现在只剩
+**非预乘 `AlphaBlend`**（软件 `hda_translucent_op` 是另一套整数公式，本轮未做）。
 
 ## 流程约束（G4 repair 轮起生效，G5+ 必须遵守）
 
-- **红/绿两提交**：每个算子先提交只含用例的改动（红，提交说明里附实现前的
-  失败输出：哪几条断言、计数差多少），再提交实现（绿）。禁止实现与用例同批
-  提交后再回头补"红证据"。
-- **历史提交的已知不可复核项**：本轮之前（G1–G4 首版、t13 repair-2）的部分
-  实现与用例是同批提交的，红态输出只在提交说明里留了文字，无法再复现当时的
-  失败现场——把这批提交记为"已知不可复核"，后续不再以它们作为"先红后绿"的
-  证据。
-- 每次修复都要在单测里断言**回退类别增量**（`FallbackCount(...)`），不静默
-  回退；alpha 混合这类固定管线无法逐位复刻的路径一律整条回退、不许用几何
-  容差兜底。
+- **红/绿两提交**：每个算子先提交只含用例的改动（红，说明里附实现前的失败输出），再提交实现（绿）。
+- **已知不可复核项**：`8d7287f7`（标红）夹带了 `SdlGpu.cpp +62` / `SdlGpu.h +27` 的接口骨架
+  （说明里未声明），归入"已知不可复核"那批，不再作为先红后绿的证据；`e7c9ce51`（红）含参数
+  注册但说明里已声明，属合规。合规样例：`22427d85`（红，仅用例 + CMake）、`dc3e9a83`（绿，仅实现）。
+- 每次修复都要在单测里断言**回退类别增量**（`FallbackCount(...)`）；固定管线无法逐位复刻的
+  路径一律整条回退，不许用几何容差兜底。
+- **编译卫生**：工作树须可编译，按可编译里程碑提交，提交前先跑整树 `-Build`。实测环境事实：
+  Debug 整树增量构建以 PDB 链接为主（约 50 分钟）；`LNK1236 corrupt COFF` 的根因是被杀死的
+  构建留下的坏 `.obj`。
 
-## 2026-12-12 G4 repair-3：Perspective 快路径删除
+## 测试调用口径
 
-`TryRectPerspective` 已整体删除：软件自己的矩形分支对四点布局
-`(LT,RT,LB,RB)` 会用 `dstpt[2]`（= 左下）当右下算出零宽矩形，
-`TVPIntersectRect` 失败后 `processed=false`，照样落到 `WarpPerspective`。也就
-是说**软件对透视四边形永远走 warp**，GPU 侧保留一条"轴对齐矩形"快路径既不
-必要也必然与软件不同源。现在 `OperatePerspective` 无条件交给
-`TryGpuWarpPerspective`（1:1 与缩放都是），轴对齐 1:1 的 `Copy` 逐字节 0 差，
-`PerspectiveAlphaBlend_a` 记 WarpAlpha 回退、不动 WarpDrawCount。
+- `ctest -R` **大小写敏感**；`motionplayer_snapshot_tests` 未构建时选择集里会出现
+  `*_NOT_BUILT` 占位（不是失败）。
+- 六个单进程种子当前每次 **3 个 skip**（1 个聚合 `gpu-copy-not-in-effect` + 2 个模板），
+  已由 `[skip-summary]` 打成可见计数。
 
-同时把方法名判断从入口移进 `PrepareWarpQuad`：未知方法统一记 `FreeGeom`
-（有单测断言增量），不再在入口静默 return。
-## 2026-12-12 G6 剩余项分析：压缩纹理上传是否强制全量解码（t32，只读分析）
+## 本轮新增的运行期缺陷（已修，落档给后来者）
 
-**结论先说**：按"GPU 压缩格式（PVRTC/ETC2/BC/ASTC）直传"理解，这项**在本仓库不存在**
-——建议把 G6 行里的"压缩纹理上传不强制全量解码"划掉；唯一真实的"上传时解码"是
-**CPU 侧的 LZ4/TLG5 存储容器**，而它的解码粒度是 16KB 块，**t12 的子矩形增量上传
-已经把解码限制在被覆盖的块内**，没有可再收敛的空间。下面是逐条证据。
+1. **软件渲染管理器单例可能未初始化**：`TVPGetSoftwareRenderManager()` 返回的单例只在被
+   `TVPGetRenderManager("software")` 走过时才 `Initialize()`；引擎当前管理器是 `hardware` 时
+   `RenderMethodCache == nullptr`，直接取 `GetRenderMethod(opa,false,bm*)` 会 SIGSEGV。
+   任何插件要拿软件方法对象，取到后必须按需 `Initialize()`。
+2. **`WillTakeOver` 预判要能兜住引擎异常**：崩溃根因是矩形运算抛 `Out of Rectangle` 穿透调用方
+   （"目标 640x480 + 源 120x80"这类不匹配输入），现已在预判入口 `try/catch` 兜住并安全返回 false。
 
-### 1. 调用链（GPU 压缩格式那条）
+## G9 平台证据
 
-| 环节 | 位置 | 行为 |
+- **Windows 11 + Vulkan**：C1/C2（5 夹具 × 默认/`GPU_COPY=1` 共 10 次 `window_parity`，`max_delta`
+  全 0，唯一例外是 blend-matrix `GPU_COPY=1` 的 1 灰阶）、C2 呈现（GPU swapchain，0 差）、
+  C5（device 行 24、`[gpu] 接管` 158 行；nvidia-smi 里 `krkr2.exe` 类型 `C+G`）、C6（tslm
+  `total=6 geometry=6`、blend-matrix 600 帧 `total=0`）、像素权威（tslm `uploads=537 bytes=1158MB
+  readbacks=992`；pixel-authority 夹具两 tier 的 `getPixel` 与 BMP sha256 完全一致）。
+- **Linux（WSL + llvmpipe）**：只有设备级软件 Vulkan 正确性证据（`device type=4`、
+  `--require-hardware` 以 4 拒绝）；引擎级对拍未取得（WSL 缺 `libgl1-mesa-dev`，构建中止）。
+  替代门禁是 CI 的 lavapipe 步骤（`--require-hardware` 必须失败 + `ctest -R sdlgpu` 断言无 SKIP）。
+- **macOS**：本轮未复跑。**Android**：本轮不在范围。
+- CI 门禁：`windows-gpu` 作业（self-hosted、`native_gpu` 输入、`--require-hardware` → `ctest`
+  全量 → 5 夹具两后端 parity → C5 自证逐文件扫日志 → 真实游戏门限 `vars.KRKR2_TSLM_GAME_ROOT`）。
+
+## 已定决策（2026-12-12，用户确认）
+
+1. **任意几何的容差**：接受容差对拍，数值在 G4 开工时写进 C1 例外清单；其余场景仍
+   `max_delta<=1`、超阈 0。
+2. **Windows 继续用 Vulkan**：不引入 dxc/D3D12。
+3. **无头不再作为性能口径**：性能判定只用窗口配对量测；无头仍用于正确性对拍与帧哈希。
+4. **motionplayer 迁移到渲染管理器**：模板用 `DEPTH_STENCIL_TARGET` 或等价裁剪。
+5. **Linux 用 WSL、Android 本轮不做**：Linux 只能取得软件 Vulkan 的正确性证据，不算硬件证据。
+
+## 待定决策
+
+- G2 的 switch 路径是否需要更细的回退分类（目前只在拒绝时记 `transSwitch`）。
+- F2 残差的处置：给 `RemoveConstOpacity × warp` 单独归一类 `warpMethod`，或补该混合的 GPU 实现。
+
+## 风险与回退
+
+- 着色器槽序、16 字节 uniform 槽、`flat` 限定符这类错误编译通过但画面静默变错；新增采样器
+  必须核对生成的 `GpuShaders.h` 签名。MSL 槽序**只由生成顺序保证**，本轮只在 Vulkan 上跑过，
+  Metal / Windows-D3D12 未验证。
+- 同一帧内连续两笔预乘 warp 会各拍一份目标快照，快照纹理按尺寸复用（`SnapshotScratch`）；
+  这一场景已由 t23 覆盖且未发现缺陷，但仍是同一套风险面。
+- 共享构建目录会污染验收数字：每人一个构建目录，验收前完整重建并记录二进制哈希。
+- 任何阶段不达标都停在原地：开关默认值不变，已落地的算子与测试保留，不回退代码。
+
+## 完成条件
+
+F1–F8 逐项有证据；C1–C6 在已验证平台全绿；`ctest` 与单进程随机顺序通过；真实游戏无头对拍和
+窗口呈现对拍各有一条固定命令；docs 写明默认值、未验证平台和剩余例外。
+
+## 仍未闭合的项与原因
+
+| 项 | 状态 | 原因 / 下一步 |
 |---|---|---|
-| 图形加载入口 | `cpp/core/visual/GraphicsLoaderIntf.cpp:1920-1926` | `mode == glmNormal && 无缩放` 时先试 `TVPInternalLoadTexture(...)`；拿不到再走 `TVPInternalLoadBitmap`（CPU 解码） |
-| 直传封装 | `GraphicsLoaderIntf.cpp:1788-1803` | `TVPInternalLoadTexture` → `TVPLoadPVRv3(stream, cb)` |
-| PVRv3 直传 | `cpp/core/visual/LoadPVRv3.cpp:109-125` | `TVPGetRenderManager()->CreateTexture2D(src)`；返回 nullptr 就直接 nullptr |
-| 硬件管理器 | `cpp/core/environ/sdl3/SdlGpuRenderManager.cpp:429-430` | `return Wrap(soft->CreateTexture2D(s));` —— 纯转发 |
-| 软件管理器 | `cpp/core/visual/RenderManager.cpp:3206-3208` | `CreateTexture2D(tTJSBinaryStream *s) { return nullptr; }` |
+| F2 几何 | 6 次 `RemoveConstOpacity × warp` 回退 | 该混合的 warp 形式未实现，当前记在 `geometry` 下；建议单独归类或补混合 |
+| F4 模板 | 已实现、无正向证据 | 本机 SDL_GPU 丢弃 depth-stencil 状态；需要支持模板的平台复跑两条 SKIP 用例 |
+| F5 像素权威 | 无头每帧整幅回读 | 已定决策 3：无头不是性能口径，因此不改造 `HeadlessHost` 的每帧软件帧 |
+| F7 Linux | 引擎级证据缺 | WSL 构建被 OpenGL 开发包阻塞；替代门禁在 CI（软件 Vulkan，证据等级=正确性） |
+| F7 macOS | 未复跑 | 本轮资源集中在 Windows；Metal 路径无回归数据 |
+| F8 转正 | 不翻 | 端到端 1.41× wall / 1.26× cpu；下一步按 readback / 整层物化 / 上传拆每帧成本 |
+| 直方图 | 只覆盖 `HybridTexture` 整层传输 | 局部 `Update` 另用 `localUploads`/`localKB`；两者不可相加 |
+| MSL 槽序 | 只由生成顺序保证 | 仅 Vulkan 实跑；Metal/D3D12 未验证 |
 
-因为软件管理器返回 `nullptr`、硬件只是 `Wrap(nullptr)`，**`TVPInternalLoadTexture` 恒返回
-nullptr**，`GraphicsLoaderIntf.cpp:1923` 的分支每次都落到 CPU 解码的 `TVPInternalLoadBitmap`。
-即：**没有任何路径把压缩格式的字节直接交给 GPU**。
+## 入口
 
-旁证：PVRTC/ETC/ASTC 的实现文件仍在构建里（`cpp/core/visual/CMakeLists.txt:46-50`：
-`ogl/astcrt.cpp`、`ogl/etcpak.cpp`、`ogl/imagepacker.cpp`、`ogl/pvrtc.cpp`、`PVRTCDecoder.cpp`），
-但**全仓没有任何生产者调用它们的编码/解码入口**（`git grep -n "TVPEncodePVRTC\|TVPEncodeETC\|imagepacker" -- cpp/`
-只命中定义与其自身 CMake 登记）。它们是 OGL 渲染器时代的遗留；OGL 渲染器已随 SDL_GPU 迁移移除。
-
-### 2. 调用链（CPU 存储压缩那条，真实存在）
-
-| 环节 | 位置 | 行为 |
-|---|---|---|
-| 存储格式选择 | `RenderManager.cpp:3118-3133` | 按 `krkr::renderhost::SoftwareStorage()` 选 `tTVPSoftwareTexture2D` / `_half` / `_lz4` / `_lz4_tlg5` |
-| LZ4 分块 | `RenderManager.cpp:616-656` | 块高 `BlockH = 16384 / Pitch`（每块约 16KB 未压缩），逐块 `LZ4_compress_default` |
-| 按行解码 | `RenderManager.cpp:658-663` | `DecompressLineData(line)` 把**该行所在的整块**解压（`LZ4_decompress_fast(..., blk.Height * Pitch)`） |
-| 整幅解码 | `RenderManager.cpp:433-460`（`tTVPSoftwareTexture2D_compress::GetPixelData`） | 惰性整幅物化：把所有块解码进 `BmpData`（之后复用） |
-| GPU 整幅上传 | `SdlGpu.h` 的 `HybridTexture::EnsureGpu` | 走 `GetPixelData()`/逐行读 → **等价于把所有块解码一遍**（不可避：GPU 不能采样 LZ4） |
-| GPU 子矩形上传 | `c6eca558` 的 `Texture::UploadRect` + `UpdateMirror` | 只读矩形覆盖的行 → 只解码被覆盖的块 |
-
-所以"上传会不会强制全量解码"的答案是：**整幅上传会（且无法避免），子矩形上传不会**，
-而子矩形上传正是 t12 已经落地的那条路。没有"少解一次码"的剩余空间。
-
-### 3. 如果要一个可断言的观测点
-
-唯一有意义的位置是 `tTVPSoftwareTexture2D_compress::DecompressLineData`
-（`RenderManager.cpp:658`）之上加两个计数器：**块解码次数**与**解码字节**，随
-`KRKR2_GPU_STATS` 打一行 `[gpu-texture] lz4Blocks=… lz4KB=…`。代价约 10 行、在
-visual 侧（`RenderManager.cpp`），不影响软件回退（回退走同一访问器，只是多两个自增）。
-
-**但本轮不建议做**：这个计数器只能"观测"、不能"收敛"——它测的是"上传时解码了多少块"，
-而 16KB 块已经是 LZ4 的最小单位，再往下拆会改变存储容器格式（`tTVPSoftwareTexture2D_lz4`
-的分块是 `SoftwareStorage()` 契约的一部分，动它要连带改 Lz4Tlg5 与存储测试）。
-若 C6 的窗口量测确实需要这条数字，再单独开最小任务。
-
-### 4. 建议的处置
-
-1. **划掉** G6 行里的"压缩纹理上传不强制全量解码"（本项不存在，见 §1）。
-2. 若要保留一条可观测性需求，改写成"（可选）LZ4/TLG5 存储容器的块解码计数随
-   `KRKR2_GPU_STATS` 输出，用于确认增量上传只解码被覆盖的块"，并降级为非阻塞项。
-3. 顺带记录一条遗留：`ogl/{pvrtc,etcpak,astcrt,imagepacker}.cpp` + `PVRTCDecoder.cpp`
-   已无调用者，属 OGL 时代残留；是否删除不在 G6 范围（可能被将来的压缩纹理直传方案复用），
-   建议由 G10 收尾时统一判断。
-
-### 5. 复跑命令
-
-```sh
-git grep -n "CreateTexture2D(tTJSBinaryStream\|CreateTexture2D(TJS::tTJSBinaryStream" -- cpp/
-git grep -n "TVPInternalLoadTexture\|TVPLoadPVRv3" -- cpp/core/visual
-sed -n '3204,3210p' cpp/core/visual/RenderManager.cpp       # 软件管理器返回 nullptr
-sed -n '1920,1926p' cpp/core/visual/GraphicsLoaderIntf.cpp  # 拿不到 texture 就落 CPU 解码
-git grep -n "ogl/pvrtc.cpp\|ogl/etcpak.cpp\|ogl/astcrt.cpp" -- cpp/core/visual/CMakeLists.txt
-git grep -n "TVPEncodePVRTC\|TVPEncodeETC\|imagepacker" -- cpp/   # 只有定义与 CMake 登记
-sed -n '616,663p' cpp/core/visual/RenderManager.cpp         # LZ4 16KB 分块与按行解码
-```
+- 稳定实现与操作口径：[纹理呈现](../../../../docs/subsystems/render-presentation.md)
+- 逐条实测、复跑命令与环境事实：[过程记录](2026-12-11-full-gpu-backend-plan.log.md)
+- 转场语义与 G2/G4c：[UnivTransBlend 分析](../../implemented/architecture/2026-12-12-univtrans-gpu-analysis.md)
+- 文字与字形图集：[字形图集方案](2026-12-08-glyph-atlas-gpu.md)
+- 语义拆分：[IsSoftware() 转发的影响面](2026-12-09-issoftware-forwarding.md)
+- motionplayer 迁移：[迁移结果与遗留](../../implemented/architecture/2026-12-12-motionplayer-render-manager-migration.md)
+- 转正判定：[GPU 合成转正判定](2026-12-09-gpu-composite-flip-decision.md)

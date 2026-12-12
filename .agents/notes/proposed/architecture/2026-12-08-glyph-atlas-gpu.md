@@ -4,6 +4,14 @@ Status: proposed
 
 实现落点、接缝核对与逐像素验收工具记在 [同名过程记录](2026-12-08-glyph-atlas-gpu.log.md)。
 
+> **现状（2026-12-13）**：B0/B1a/B2 全部落地，图集页、装箱、淘汰与**子矩形增量上传**都在
+> （`cpp/core/visual/GlyphAtlas.{h,cpp}` + `cpp/core/environ/sdl3/SdlGpu.h` 的
+> `UpdateMirror`/`UploadRect`，提交 `dfe85f12`/`e299646a`/`c6eca558`/`6f8b4c00`）。
+> 页尺寸自 t41 起是"小页起步 + 按需整合"，盈亏点从 ~1400 字形降到 **~30–50 字形**。
+> **仍未闭合**：GPU 合成后端的默认值——G10 的结论是翻为开（240 字形 −52%、888 字形 −10%、
+> 4 字形 +1KB），执行归 t44；在此之前代码里仍是 `!IsGpuComposited()`。
+> 因此本页留在 `proposed/`：方案已实现，默认值与"一次跳到目标档"的收敛估计是活动项。
+
 "文字上 GPU"在本仓库只指**字形覆盖率位图与颜色/透明度的合成**在 GPU 完成：FreeType 光栅化、模糊、
 下划线、预渲染字体取出仍留在 CPU（取舍见 [macOS GPU 稳定化](2026-12-09-macos-gpu-stability.md)）。
 本文先按代码与实测纠正任务描述里的两处偏差，再给出字形图集的键、淘汰、装箱、逐值一致性与回退设计。
@@ -280,13 +288,17 @@ current`（真实 GPU 使用走 `Device::CopyRect` + `MarkGpuModified`，与管�
 
 **实测（Windows Debug，text-clip 夹具，`KRKR2_GPU_STATS=1`）**
 
-| 配置 | 产物 sha256 | 图集统计 | GPU 上传 |
+| 配置 | 产物 | 图集统计 | GPU 上传 |
 |---|---|---|---|
-| software，图集开（默认） | `EB65E1F1…7A3598` | 1 页 / 4 条目 / 命中 4 / 插入 4 / 上传 2KB | —（软件纹理，无 GPU 上传） |
+| software，图集开（默认） | 五个组合逐字节相同 | 1 页 / 4 条目 / 命中 4 / 插入 4 / 上传 2KB | —（软件纹理，无 GPU 上传） |
 | software，图集关 | 同上 | 无 | — |
 | hardware，图集关（默认） | 同上 | 无 | `uploads=9`，8 个是 <16KB 的字形小纹理 |
 | hardware，`KRKR2_GLYPH_ATLAS=1` | 同上 | 1 页 / 4 条目 / 命中 4 / 插入 4 | `uploads=5 bytes=4MB`（4 次 1MB 整页上传） |
 | 改动前快照二进制（`w-g0-clean`，f3030206） | 同上 | — | — |
+
+这里刻意**不写死 BMP 的 sha256**：该值是字体栈变更前采的，而字节哈希跨字体面不通用
+（WIN32 默认面已从黑体变微软雅黑，见 `FontImpl.cpp` 的候选顺序与 tslm 的黄金值变更）。
+要引用具体哈希必须当场重采并注明平台与字体面。
 
 C1 口径：五个组合的 `savedata/text-clip.bmp` **逐字节相同**；`glyph-clip-runtime` 与
 `text-clip-alpha-runtime` 两个引擎级驱动（逐列/两后端）在默认配置下通过。
@@ -297,19 +309,42 @@ C1 口径：五个组合的 `savedata/text-clip.bmp` **逐字节相同**；`glyp
 1MB 上传——上面表格第四行就是它的代价，而 `Texture::Update` 本身**已经支持**子矩形
 （`SdlGpu.cpp:638-660` 按 left/top 夹取并写 `Pixels`）。
 
-**待办（已交 t12 / G6，renderer 侧）**
+**待办（已由 t12 / G6 落地，保留原文便于对照）**
 
-| 项 | 内容 |
-|---|---|
-| 谁改 | renderer，`cpp/core/environ/sdl3/SdlGpu.h` 的 `HybridTexture::Update` |
-| 改哪一行 | 现在只有 `EnsureCpu(); MarkCpuModified(); Software->Update(pixel, format, pitch, rc);`；在 `Software->Update(...)` 之后补一句：若 `GpuTexture` 已分配，则 `GpuTexture->Update(pixel, format, pitch, rc)`（`Texture::Update` 已按 rect 夹取，无需新接口） |
-| 判据 | `KRKR2_GPU_STATS=1` 跑 text-clip：图集开与关的 `uploads=5 bytes=4MB` → 上传字节落到与图集关同量级（≥90% 下降）；`glyph-clip-runtime` / `text-clip-alpha-runtime` 仍通过；`glyph_atlas_tests` 不变 |
-| 落地后 | 把 `TVPGlyphAtlasEnabled()` 的默认从 `!IsGpuComposited()` 改回 `true`（一行），调用方 `TVPResolveGlyphSource` 不用动；本次**故意不提前打开**——默认值不能压在已实测的退步上 |
+| 项 | 内容 | 结果 |
+|---|---|---|
+| 谁改 | renderer，`cpp/core/environ/sdl3/SdlGpu.h` 的 `HybridTexture::Update` | `c6eca558` |
+| 改哪一行 | 原来只有 `EnsureCpu(); MarkCpuModified(); Software->Update(...)`；补上"若 GPU 副本已分配则按矩形增量上传" | 新增 `Texture::UpdateMirror`（只写镜像、不改 `GpuValid`）与 `Texture::UploadRect`（从镜像按矩形增量上传） |
+| 判据 | 图集开与关的上传字节落到同量级（≥90% 下降） | 1024x1024 Gray 页 + 4 次 40x40 插入：`full uploads +0 / local uploads +4 / local bytes +6400`，对比旧行为 4×1MB |
+| 落地后 | 默认值从 `!IsGpuComposited()` 改回 `true` | **未做**：见下面"最终结论" |
 
-**未做 / 下一个任务**：设备 `Reset()` 时整清图集需要 sdl3 侧调用
-`TVPGlyphAtlasInvalidateAll()`（一行，`cpp/core/environ/sdl3/` 不在 B2 范围）；
-1300 字形 × 3 字号的压力场景目前由单测覆盖（4MB 预算、`repacks=0`），没有在真实
-游戏里采帧。
+**未做 / 下一个任务**：设备 `Reset()` 时整清图集已在 `c6eca558` 接上（`Device::Reset()` 调
+`TVPGlyphAtlasInvalidateAll()`，用例断言 generation 递增、页数归零）；1300 字形 × 3 字号的压力
+场景仍只有单测覆盖（4MB 预算、`repacks=0`），没有在真实游戏里采帧。
+
+## 2026-12-13 最终结论：增量上传到位，盈亏点降到 30–50 字形
+
+**增量上传（t12 之后实测）**：240 字形场景 `localUploads 2396→239`、`localKB 546→54`；
+888 字形场景 `4422→887`、`1211KB→243KB`（−80~90%）。**注意口径**：t12 记的 99.84% 只是
+"增量部分"的比例，**不含页自身的首次上传**——把两者混起来会把 1MB 的页首传算丢。
+
+**页尺寸策略（t41，`6f8b4c00`）**：起始页边长取"能装下首个字形的最小档"（64 起翻倍到
+1024），小页装不下时先**整合**（按存活负载 ×2 选最小总字节方案）再考虑 LRU 淘汰；顺序反过来
+会出现"淘汰一个、下一帧插回来"的抖动（实测 hits=0、evictions=2391、uploads 91→1047）。
+
+| 场景 | 图集开 | 图集关 | 判定 |
+|---|---|---|---|
+| A text-clip（4 个字形） | 8KB（页 4KB + 字形 4KB） | 7KB | **+1KB（已知代价）** |
+| B 240 个不同字形 | ~264KB | 546KB | **−52%** |
+| C 888 个不同字形 | ~1.09MB | 1.21MB | **−10%** |
+
+首屏页内存 4KB / 192KB（3×256²）/ 768KB（3×512²），旧策略一律 1MB。盈亏点因此从
+~1400 字形降到 **~30–50 字形**。
+
+**默认值该不该翻归 G10 评估，结论是翻**：真实对话场景（几百到上千字形）省一半上传且内存
+更小，最坏情况的绝对浪费只有 1KB。落地由 t44 执行；`KRKR2_GLYPH_ATLAS=0` 是逃生口。
+刻意**不加**"按首帧字形数自动选页边长"的阈值：最多再省几 KB，却引入首帧依赖与迟滞。
+"一次跳到目标档"的收敛估计仍是已记录的下一步（继续压 A 场景的 1KB）。
 
 
 

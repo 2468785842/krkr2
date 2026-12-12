@@ -2,6 +2,14 @@
 
 Status: proposed
 
+> **现状（2026-12-13）**：方案 B+ 已实现——`tArchiveItem` 增 `IsProtected`、
+> `KRKR2_XP3_PROTECTED=reject|warn|silent`（默认 `warn`）、按归档去重打
+> `[archive] protected xp3 entry served as stored (no decoder): …`、严格模式消息带归档名与条目名；
+> 单测在 `tests/unit-tests/core/archive/xp3_protected_test.cpp`。`tools/xp3` 对受保护条目
+> **只打 warning、默认不拒绝**（工具默认行为未改）。**引擎内解密不在本轮范围**，
+> 所以"受保护档能不能跑"这个真问题仍然开着——本页因此留在 `proposed/`。
+> 重打包与夹具坑见文末新增两节。
+
 ## 结论
 
 `TVPAllowExtractProtectedStorage` 默认 `true` 时，`TVP_XP3_FILE_PROTECTED (1<<31)` 只在**建索引**
@@ -103,6 +111,32 @@ TVPInitializeStartupScript`，但**晚于** `Initialize()` 与 `TVPExecuteUserCo
 需要在 [t20 的诊断 note](../game-compat/2026-12-12-nekopara-vol0-protected-archive-startup.md) 的
 「附带发现 1」处加一句指向本 note（结论已由「建议另立任务」升级为「方案已定、待实现」）；t20 的
 判定结论（该副本不能用于真实游戏对拍）不变。
+
+## 实施后的两个决定与两个夹具坑（2026-12-13）
+
+### 重打包：**保留保护位不可实现**（不是取舍）
+
+`XP3ArchiveRepack.cpp` 是按 `tArchiveItem` 逐条重写的，而重打包工具手里只有"条目 + 解段后的
+内容"，没有原始的 `xp3filter.tjs` 解码链——所以保护位**无法原样保留**，只能显式丢弃并计数：
+`inline constexpr bool TVPXP3RepackDropsProtectionBit = true`（`XP3Archive.h`），丢弃时打一行
+`[archive] repack drops protection bit for N entries: <归档>`。原因是两条独立的损失：
+
+- **有解码器时**：重打包的输出是**明文普通归档**（内容已按解码后的字节写出），保护位再置回去
+  只会让读取方以为还需要解码一次。功能上等价，但分发形态变了（不再受保护）。
+- **无解码器时**：重打包拿到的就是密文，写回去"保护位 + 密文"只是**信号丢失**——
+  读取方看不出这份归档曾经受保护，也不会知道内容是密文。
+
+另外 `tools/xp3` **没有重打包路径**（只有解包与列目录），所以这条决定只影响引擎侧的
+`XP3ArchiveRepack`（`--repack` 一类入口）。
+
+### 夹具两个坑（造受保护归档时必踩）
+
+1. **子块名是 `adlr` 不是 `adler`**：XP3 的 `File` 条目由 `info`/`time`/`adlr`/`segm` 四个子块
+   组成，第 3 个的标签就写 `adlr`（`tests/unit-tests/core/archive/make_fixtures.py` 与
+   `tools/xp3/smoke_test.py` 都按这个名字造档）。写成 `adler` 会让引擎在建索引时错位。
+2. **`tTVPArchive` 只能用 `Release()` 归还**：它是引用计数对象，`delete` 会破坏计数器；
+   夹具里所有 `tTVPXP3Archive::Create` 出来的对象都在作用域末尾 `Release()`
+   （`xp3_protected_test.cpp` 的注释与用例都按这条写）。
 
 ## 风险与回退
 

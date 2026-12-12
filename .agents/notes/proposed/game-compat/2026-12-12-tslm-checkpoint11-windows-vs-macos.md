@@ -2,6 +2,13 @@
 
 Status: proposed
 
+> **后续（2026-12-12，`d6b04635`）**：WIN32 字体候选补上了 `msyh.ttc`（顺序
+> `msyh.ttf → msyh.ttc → simhei.ttf`），默认面从黑体变微软雅黑，`Font.getList(0)` 从 1 项变
+> 2 项。Windows 的 `dialog` 黄金值因此**第二次重采**：`a14bba9b…` → **`d66abe91…`**
+> （整帧 `323935136908875092`，两次运行同值、检查点 BMP `max_delta=0`，13/13 步通过）；
+> `hash_mac`（`8608802e…` / `4897082180839023005`）不动。本文 §4 的"按 Windows 重采 `hash`"
+> 建议已按此执行，"可选强化（两平台共用 Noto）"没有采纳。本节之前的行号与实测是当时的现场。
+
 ## 结论
 
 差异由**引擎选中的字体面**造成，不是渲染缺陷，也不是本轮 GPU 改动：
@@ -87,9 +94,9 @@ software 与 hardware 的检查点 BMP 也 `max_delta=0` ⇒ 与本轮 GPU 路�
 
 ## 5. 附带发现（单独评估，本任务不改）
 
-- WIN32 字体枚举只试 `msyh.ttf`/`simhei.ttf`，不认 `msyh.ttc`，于是本机（以及任何只有 `.ttc`
-  雅黑的 Windows）只会注册 `SimHei`：所有非 SimHei 的字体请求都会落到黑体。它与本次哈希差异
-  **不是**同一件事（换 Noto 一样会变值），但属 Windows 文本保真度限制，建议单独立项。
+- ~~WIN32 字体枚举只试 `msyh.ttf`/`simhei.ttf`，不认 `msyh.ttc`~~——**已修**（`d6b04635`：
+  候选顺序改为 `msyh.ttf → msyh.ttc → simhei.ttf`，第一个真的枚举出字体的胜出）。
+  它确实是文本保真度限制而不是配置问题，修完后所有非 SimHei 的字体请求不再一律落到黑体。
 - `kag.chDefaultSize`、`kag.foreGroundLayer` 在这个 KAG 版本不存在，探针里只能取
   `chDefaultFace`；`patch.tjs` 还把 `System.getFontInfoMap` 覆盖成空表，字体可用性只能靠
   `Font.getList` 判断。

@@ -71,13 +71,19 @@ python tools/game-smoke/core/run_game.py nekopara-vol0 --source <GAME_ROOT> \
 
 1. `cpp/core/archive/xp3/XP3Archive.cpp:25` 的 `TVPAllowExtractProtectedStorage` 默认 `true`，
    读到 `TVP_XP3_FILE_PROTECTED` 条目时**直通密文**而不报「不支持受保护归档」，于是这类副本
-   会静默拿到垃圾字节（本副本靠明文哨兵才显形）。是否改成显式拒绝或加诊断，需另立任务。
+   会静默拿到垃圾字节（本副本靠明文哨兵才显形）。**方案与实现见
+   [受保护 XP3 条目的静默放行](../architecture/2026-12-12-protected-xp3-silent-extract.md)**：
+   默认 `warn`（`KRKR2_XP3_PROTECTED=warn`）会把"无解码器时按存储字节返回"打成一行可诊断日志，
+   `reject` 是显式严格开关；`tools/xp3` 的默认行为未改（只打 warning，不拒绝）；
+   **引擎内解密不在本轮范围**，所以本副本"能不能跑"仍未变。
 2. 旧记录「零售 vol0 `startup.tjs` 是 TJS2100 字节码（version `0x13C`），loader 抛
    `TJSByteCodeBroken`」是误读：`0x13C` 是 filesize，loader 并未拒绝；应更正，否则会误以为存在
    TJS 字节码版本兼容缺口。
-3. 同一构建跑 `run_game.py tslm` 时 checkpoint 11 区域哈希不符（期望 `8608802e…`，实测
-   `a14bba9b…`，其余 10 步通过）。这批黄金值来自 macOS 记录，Windows 上是否需要重采需单独确认，
-   与本次诊断无关。
+3. 同一构建跑 `run_game.py tslm` 时 checkpoint 11 区域哈希不符（当时期望 `8608802e…`，实测
+   `a14bba9b…`，其余 10 步通过）。现已查明是**字体面不同**：`8608802e…` 是 macOS（内置 Noto CJK）
+   的值，现在是 `hash_mac`；Windows 当时的 `a14bba9b…` 是黑体时代的值，WIN32 字体候选补上
+   `msyh.ttc` 之后 Windows 已重采为 `d66abe91…`（`tools/game-smoke/games/tslm/README.md` 里按
+   平台/字体面分列）。与本次诊断无关。
 
 ## 复跑与证据位置
 

@@ -2,6 +2,14 @@
 
 Status: proposed
 
+> **现状（2026-12-13）**：G7 已落地且**值未翻转**——`IsSoftware()` 仍如实报 true，拆的是
+> `IsSoftwareBackend()` / `IsGpuComposited()` / `IsSoftware()` / `CanAccessLayerPixels()` 四问
+> （S1–S3、S7）。读行 **16 → 13**；G8 落地后插件侧只剩 `PlayerRenderInternal.cpp` 的
+> `[motion-stencil] isSoftware=` 日志字段一处，引擎侧 4 处不变。**仍未做**：S4 退出期回收
+> （唯一会改变行为的一步）、S6 9-patch（判据未定，见下）、`IsSoftware()` 系三方法非 const
+> 的不对称（已知瑕疵，本轮保留现状）。因此本页留在 `proposed/`：决定已实施，技术债与
+> 两个未做的步骤仍是活动项。
+
 `cpp/core/environ/sdl3/SdlGpuRenderManager.cpp` 的 `SoftwarePassthrough::IsSoftware()` 转发给软件管理器，
 于是 `TVPIsSoftwareRenderManager()` 在 `renderer=hardware` 下恒为真。这条语义决定的不只是文字：
 全仓的 `IsSoftware()` / `TVPIsSoftwareRenderManager()` 分支都按"软件"走。本记录枚举影响面、给出决策
@@ -144,7 +152,7 @@ git grep -n "Copy9Patch" -- cpp/ tests/ tools/      # 9-patch 的调用面
 | 单测断言行 | 4 | `sdlgpu_test.cpp:3715/3716/3720/3723` |
 | 文档 / 夹具引用 | 不计数 | `docs/subsystems/render-presentation.md:225-226`、`tools/trace/scene_matrix.json:121-123`、本目录 12-08/12-11/12-12 各 note |
 
-**8 处的来源**（[motionplayer 迁移记录](2026-12-12-motionplayer-render-manager-migration.md)）：
+**8 处的来源**（[motionplayer 迁移记录](../../implemented/architecture/2026-12-12-motionplayer-render-manager-migration.md)）：
 `PrivateMotionGLL.cpp:172/212/231/259`（4 行）+ `PlayerRenderTargets.cpp:463/543/562/592`（4 行）= 8，
 **不含** `PlayerRenderInternal.cpp:571`。同一行文字写的"6 处 + 1 处封装"与它自己列的 9 行不一致：
 
