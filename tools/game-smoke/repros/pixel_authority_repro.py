@@ -2,7 +2,7 @@
 脚本可见结果钉成回归判据（G7 语义拆分的前置证据网）。
 
 背景：`.agents/notes/proposed/architecture/2026-12-09-issoftware-forwarding.md` 的
-「2026-12-12 全量复核」一节记着这三条出口今天没有任何夹具；C++ 侧已有
+「2026-12-12 全量复核」一节记着这三条出口在 G7 之前没有任何夹具；C++ 侧已有
 `tests/unit-tests/core/semantics/pixel_authority_test.cpp` 的引擎级夹具，本脚本补的是
 **脚本层**（TJS 真的调用 Bitmap.setPixel/getPixel、Layer.mainImageBuffer*、
 Layer.copy9Patch），并把结果落成可引用的数字。

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """motion 遮罩（stencilEnabled）的两后端基线探针——G8 迁移的对照数字。
 
-判据（2026-12-12-motionplayer-render-manager-migration.md + t13 契约）：
+判据（`.agents/notes/implemented/architecture/2026-12-12-motionplayer-render-manager-migration.md`
+的落地记录 + `.log.md` 的设计期记录 + t13 契约）：
 
   1. 两后端逐帧 `frame_hash` 与逐姿态截图**逐字节相同**（C1）；
   2. 带遮罩项的帧有据可查：`[motion-stencil] refs=… capability=0
