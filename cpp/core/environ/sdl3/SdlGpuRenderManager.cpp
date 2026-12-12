@@ -244,8 +244,35 @@ namespace krkr::sdl::gpu {
         }
 
         // name 会被**按值**存进统计表，所以传字面量/临时值都安全（曾经按
+        // ---- t40：接管预判（WillTakeOver）的查询上下文 ----
+        //
+        // 预判**复用同一条派发路径**：把线程局部标记置上后照常跑 OperateRect，
+        // 差别只有两处——(a) 每个 Try* 在真正调用 Device 之前就 return true（不
+        // 落笔、不改状态）；(b) NoteFallback 只把类别记进这里，不计数、不打印。
+        // 因此预判与真实行为用同一套前置条件，不会出现两套规则漂移。
+        struct QueryState {
+            bool active = false;
+            bool taken = false;
+            FallbackKind kind = FallbackKind::KindCount; // KindCount = 未记录
+            std::string name;
+        };
+        QueryState &Query() {
+            static thread_local QueryState state;
+            return state;
+        }
+
+        // name 会被**按值**存进统计表，所以传字面量/临时值都安全（曾经按
         // 指针存，传字面量会在退出打印汇总时 use-after-free）。
         void NoteFallback(FallbackKind kind, const std::string &name) {
+            if(Query().active) {
+                // 预判：只记录"会走哪个回退类别"，不计数——否则预判本身会污染
+                // [gpu-fallback] 汇总。
+                if(Query().kind == FallbackKind::KindCount) {
+                    Query().kind = kind;
+                    Query().name = name;
+                }
+                return;
+            }
             FallbackStats &stats = Fallbacks();
             ArmFallbackSummary();
             const int i = static_cast<int>(kind);
@@ -1128,9 +1155,48 @@ namespace krkr::sdl::gpu {
                     params->AlphaThreshold() >= 0))
                     NoteFallback(FallbackKind::BlendColorDropped,
                                  method->GetName());
+                if(Query().active)
+                    return; // 预判：不会接管（类别已由 NoteFallback 记进
+                            // Query）
                 soft->OperateRect(InnerOf(method), tar, reftar, rctar,
                                   textures);
             }
+            // t40：预判一次 OperateRect。**复用同一份派发**：把查询标记打开后
+            // 调自己的 OperateRect，Try* 会在落笔前 return true、软件出口直接
+            // 返回；回退类别由 NoteFallback 记进 Query()。
+            krkr::sdl::gpu::TakeOverProbe ProbeRect(iTVPRenderMethod *method,
+                                                    iTVPTexture2D *target,
+                                                    const tTVPRect &rctar,
+                                                    iTVPTexture2D *src,
+                                                    const tTVPRect &rcsrc) {
+                krkr::sdl::gpu::TakeOverProbe result;
+                if(!method || !target || !src)
+                    return result;
+                QueryState &query = Query();
+                if(query.active) // 嵌套查询：不支持，原样返回
+                    return result;
+                query.active = true;
+                query.taken = false;
+                query.kind = FallbackKind::KindCount;
+                query.name.clear();
+                {
+                    std::pair<iTVPTexture2D *, tTVPRect> textures[1] = {
+                        { src, rcsrc }
+                    };
+                    OperateRect(method, target, target, rctar,
+                                tRenderTexRectArray(textures));
+                }
+                result.willTakeOver =
+                    query.taken || query.kind == FallbackKind::KindCount;
+                if(!result.willTakeOver &&
+                   query.kind != FallbackKind::KindCount)
+                    result.fallback = FallbackKindName(query.kind);
+                query.active = false;
+                query.kind = FallbackKind::KindCount;
+                query.name.clear();
+                return result;
+            }
+
             void
             OperateTriangles(iTVPRenderMethod *method, int nTriangles,
                              iTVPTexture2D *target, iTVPTexture2D *reftar,
@@ -1584,6 +1650,10 @@ namespace krkr::sdl::gpu {
                 }
                 {
                     KRKR2_ZONE("render.gpu.blend2");
+                    if(Query().active) {
+                        Query().taken = true;
+                        return true;
+                    } // 预判：前置条件都过了，会接管
                     if(!gpu->BlendAlphaD(*dst->Gpu(), srcGpu, opa, region))
                         return false;
                 }
@@ -1643,6 +1713,10 @@ namespace krkr::sdl::gpu {
                         return false;
                     if(!dst->EnsureGpu())
                         return false;
+                    if(Query().active) {
+                        Query().taken = true;
+                        return true;
+                    }
                     if(!gpu->FillAlphaRect(*dst->Gpu(), rctar.left, rctar.top,
                                            w, h, maskValue))
                         return false;
@@ -1677,6 +1751,10 @@ namespace krkr::sdl::gpu {
                         op = krkr::sdl::gpu::DstBlendOp::ConstColorAlphaBlendA;
                     {
                         KRKR2_ZONE("render.gpu.blend2");
+                        if(Query().active) {
+                            Query().taken = true;
+                            return true;
+                        }
                         if(!gpu->FillWithDstBlend(*dst->Gpu(), rctar.left,
                                                   rctar.top, w, h, op, clr,
                                                   opa))
@@ -1706,6 +1784,10 @@ namespace krkr::sdl::gpu {
                 if(!dst->EnsureGpu())
                     return false;
                 const bool writeAlpha = argbFill;
+                if(Query().active) {
+                    Query().taken = true;
+                    return true;
+                }
                 if(!gpu->FillRect(*dst->Gpu(), rctar.left, rctar.top, w, h,
                                   colour, writeAlpha, 0))
                     return false;
@@ -1788,6 +1870,10 @@ namespace krkr::sdl::gpu {
                 }
                 {
                     KRKR2_ZONE("render.gpu.blend2");
+                    if(Query().active) {
+                        Query().taken = true;
+                        return true;
+                    }
                     if(!gpu->BlendWithDst(*dst->Gpu(), *src1->Gpu(), op, opa, 0,
                                           src2->Gpu(), region))
                         return false;
@@ -1875,6 +1961,10 @@ namespace krkr::sdl::gpu {
                     return false;
                 {
                     KRKR2_ZONE("render.gpu.colormap");
+                    if(Query().active) {
+                        Query().taken = true;
+                        return true;
+                    }
                     if(!gpu->ColorMap(*dst->Gpu(), *mask->Gpu(), op,
                                       static_cast<uint32_t>(color), opa,
                                       region))
@@ -2020,6 +2110,10 @@ namespace krkr::sdl::gpu {
                     return false;
                 {
                     KRKR2_ZONE("render.gpu.univtrans");
+                    if(Query().active) {
+                        Query().taken = true;
+                        return true;
+                    }
                     if(!gpu->UnivTransBlend(
                            *dst->Gpu(), *src1->Gpu(), *src2->Gpu(),
                            *rule->Gpu(), table, variant, switchPath, src1lv,
@@ -2231,6 +2325,10 @@ namespace krkr::sdl::gpu {
                     }
                     {
                         KRKR2_ZONE("render.gpu.filter");
+                        if(Query().active) {
+                            Query().taken = true;
+                            return true;
+                        }
                         if(!gpu->Filter(*dst->Gpu(), op, rctar.left, rctar.top,
                                         dw, dh, gammaTables, strength))
                             return false;
@@ -2479,6 +2577,10 @@ namespace krkr::sdl::gpu {
                         const int alphaThreshold =
                             params ? params->AlphaThreshold() : -1;
                         KRKR2_ZONE("render.gpu.blend2");
+                        if(Query().active) {
+                            Query().taken = true;
+                            return true;
+                        }
                         if(!gpu->BlendWithDst(*dst->Gpu(), srcGpu, dstOp, opa,
                                               0, nullptr, region, sourceColor,
                                               alphaThreshold))
@@ -2502,6 +2604,10 @@ namespace krkr::sdl::gpu {
                 }
                 {
                     KRKR2_ZONE("render.gpu.copyrect");
+                    if(Query().active) {
+                        Query().taken = true;
+                        return true;
+                    } // 预判：前置条件都过了，会接管
                     if(!gpu->CopyRect(*dst->Gpu(), srcGpu, sx, sy, sw, sh,
                                       rdst.left, rdst.top, dw, dh, exactCopy,
                                       flipX, flipY, blendMode)) {
@@ -2561,6 +2667,16 @@ namespace krkr::sdl::gpu {
             capability->SetStencilState(compare, ref, writeMask);
     }
 
+    TakeOverProbe WillTakeOver(iTVPRenderManager *manager,
+                               iTVPRenderMethod *method, iTVPTexture2D *target,
+                               const tTVPRect &rctar, iTVPTexture2D *src,
+                               const tTVPRect &rcsrc) {
+        // 只有 hardware 管理器能回答（软件管理器没有 GPU 路径可言）。
+        auto *passthrough = dynamic_cast<SoftwarePassthrough *>(manager);
+        if(!passthrough)
+            return TakeOverProbe{};
+        return passthrough->ProbeRect(method, target, rctar, src, rcsrc);
+    }
     long long StencilAttachmentAllocCount() {
         auto *device = AcquireSharedDevice();
         return device ? device->StencilAttachmentAllocCount() : 0;

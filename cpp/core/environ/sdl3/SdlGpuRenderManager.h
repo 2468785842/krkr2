@@ -78,4 +78,34 @@ namespace krkr::sdl::gpu {
                          int writeMask);
     // 模板附件真正被创建的次数（单测断言"按尺寸复用"）。
     long long StencilAttachmentAllocCount();
+
+    // ---- t40：绘制接管预判（插件在设 color/alpha_threshold 之前先问一句）----
+    //
+    // 为什么需要它：带可选参数（t8 的 color/alpha_threshold）的一笔如果没被 GPU
+    // 接管，软件侧不认识这两个参数，回退会静默丢参数（计 blendColorDropped）。
+    // 插件要按设计稿"回退项必须用软件方法对象"，就必须**先**知道这一笔会不会
+    // 被接管。
+    //
+    // 实现上不复制规则：查询把线程局部标记打开后，照常跑 OperateRect 的那条
+    // 派发（TryGpuFill/TryGpuCopy/TryGpuAlphaD/TryGpuUnivTrans/TryGpuFilter/
+    // TryGpuColorMap 依次尝试），只是每个 Try* 在真正调 Device 之前就返回
+    // true、 落到软件出口时直接返回，并把回退类别记进查询结果。所以它与真实绘制
+    // **共享同一套前置条件**，不会漂移。
+    struct TakeOverProbe {
+        // 这一笔会不会真的在 GPU 上落笔。
+        bool willTakeOver = false;
+        // willTakeOver==false 时：会采用的回退类别名，与 [gpu-fallback] 汇总里
+        // 的名字一致（"scale"/"flip"/"notHybrid"/"geometry"/"freeGeom"/…）；
+        // 查询本身不成立（管理器不支持/参数非法）时为空串。
+        const char *fallback = "";
+    };
+
+    // 预判一次 OperateRect（单源纹理、目标自拷贝，即插件最常见的形状）。
+    // method 必须是 GetRenderMethod 拿到的对象（含 t8 的装饰器）。
+    // 可在设置 color/alpha_threshold 之前调用；查询本身不改变任何绘制状态、
+    // 不落笔、不计入 [gpu-fallback]。
+    TakeOverProbe WillTakeOver(iTVPRenderManager *manager,
+                               iTVPRenderMethod *method, iTVPTexture2D *target,
+                               const tTVPRect &rctar, iTVPTexture2D *src,
+                               const tTVPRect &rcsrc);
 } // namespace krkr::sdl::gpu
