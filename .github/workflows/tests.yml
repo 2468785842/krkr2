@@ -313,9 +313,13 @@ jobs:
           # C5：必须出现共享设备行与接管行；C6：回退汇总由正常退出路径取得（parity 会杀进程，
           # 拿不到 [gpu-fallback] summary），所以这里只断言"接管"与"设备"两类行存在，
           # 回退计数改用 tslm 真实游戏那一步（见下一节说明）。
-          $logs = Get-ChildItem out/gpu-evidence -Recurse -Filter '*.log'
-          $device = @($logs | Select-String -Pattern 'shared SDL_GPUDevice created: driver=vulkan' | Measure-Object).Count
-          $takeover = @($logs | Select-String -Pattern '\[gpu\] 接管' | Measure-Object).Count
+          # 逐文件扫描：把 FileInfo 管道给 Select-String 在部分 PowerShell 版本上只算第一行。
+          $device = 0
+          $takeover = 0
+          foreach ($log in Get-ChildItem out/gpu-evidence -Recurse -Filter '*.log') {
+            $device += @(Select-String -Path $log.FullName -Pattern 'shared SDL_GPUDevice created: driver=vulkan' -ErrorAction SilentlyContinue).Count
+            $takeover += @(Select-String -Path $log.FullName -Pattern '\[gpu\] 接管' -ErrorAction SilentlyContinue).Count
+          }
           Write-Host "device lines: $device; takeover lines: $takeover"
           if ($device -eq 0) { throw "C5 failed: no shared SDL_GPUDevice line" }
           if ($takeover -eq 0) { throw "C5 failed: no [gpu] takeover line" }
