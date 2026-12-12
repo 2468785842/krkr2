@@ -1141,17 +1141,8 @@ namespace krkr::sdl::gpu {
         void PrintStatsSummary() {
             if(!krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_STATS", false))
                 return;
-            const UploadStats &stats = Stats();
-            std::fprintf(stderr,
-                         "[gpu-stats] summary uploads=%lld bytes=%lldMB "
-                         "static=%lld snapshots=%lld snapshotKB=%lld "
-                         "snapshotUs=%lld fullSnapshots=%lld "
-                         "fullSnapshotKB=%lld snapshotAllocs=%lld\n",
-                         stats.full, stats.bytes / (1024 * 1024),
-                         stats.staticCount, stats.snapshots,
-                         stats.snapshotBytes / 1024, stats.snapshotMicros,
-                         stats.snapshotFullCount,
-                         stats.snapshotFullBytes / 1024, stats.snapshotAllocs);
+            std::fprintf(stderr, "[gpu-stats] summary %s\n",
+                         FormatGpuStats().c_str());
         }
         void NoteSnapshotAllocation() {
             if(!krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_STATS", false))
@@ -1167,6 +1158,55 @@ namespace krkr::sdl::gpu {
             std::atexit(PrintStatsSummary);
         }
     } // namespace
+
+    namespace {
+        // 分档上界（不含）：16KB / 64KB / 256KB / 1MB / 4MB，最后一档 >=4MB。
+        constexpr long long kTransferBucketLimit[TransferStats::BucketCount - 1] = {
+            16 * 1024, 64 * 1024, 256 * 1024, 1024 * 1024, 4 * 1024 * 1024
+        };
+        const char *const kTransferBucketNames[TransferStats::BucketCount] = {
+            "lt16k", "16-64k", "64-256k", "256k-1m", "1m-4m", "ge4m"
+        };
+        int TransferBucketOf(long long bytes) {
+            for(int i = 0; i < TransferStats::BucketCount - 1; ++i)
+                if(bytes < kTransferBucketLimit[i])
+                    return i;
+            return TransferStats::BucketCount - 1;
+        }
+        std::string FormatBuckets(const long long *buckets) {
+            std::string text;
+            for(int i = 0; i < TransferStats::BucketCount; ++i) {
+                if(i)
+                    text += ',';
+                text += kTransferBucketNames[i];
+                text += ':';
+                text += std::to_string(buckets[i]);
+            }
+            return text;
+        }
+    } // namespace
+
+    // TODO(t5/B0)：直方图与回读计数尚未接入（红灯态）。
+    TransferStats SnapshotTransferStats() { return TransferStats{}; }
+
+    std::string FormatGpuStats() {
+        const UploadStats &stats = Stats();
+        std::string text = "uploads=" + std::to_string(stats.full) +
+            " bytes=" + std::to_string(stats.bytes / (1024 * 1024)) + "MB" +
+            " static=" + std::to_string(stats.staticCount) +
+            " snapshots=" + std::to_string(stats.snapshots) +
+            " snapshotKB=" + std::to_string(stats.snapshotBytes / 1024) +
+            " snapshotUs=" + std::to_string(stats.snapshotMicros) +
+            " fullSnapshots=" + std::to_string(stats.snapshotFullCount) +
+            " fullSnapshotKB=" + std::to_string(stats.snapshotFullBytes / 1024) +
+            " snapshotAllocs=" + std::to_string(stats.snapshotAllocs);
+        const TransferStats transfer = SnapshotTransferStats();
+        text += " readbacks=" + std::to_string(transfer.readbacks);
+        text += " readbackKB=" + std::to_string(transfer.readbackBytes / 1024);
+        text += " uploadSizes=" + FormatBuckets(transfer.uploadBuckets);
+        text += " readbackSizes=" + FormatBuckets(transfer.readbackBuckets);
+        return text;
+    }
 
     bool HybridTexture::EnsureGpu() {
         // GPU 副本已经是最新的；或者素材没变（GpuValid 为真）时不必重传。

@@ -21,6 +21,33 @@ namespace krkr::sdl::gpu {
     // 当前平台是否可能创建 SDL_GPU 设备（不创建，只判断着色器与驱动形态）。
     bool Supported();
 
+    // KRKR2_GPU_STATS 的整层传输统计（诊断与单测共用）。
+    //
+    // 计数**无条件**累加：每次整层搬运是 3.5MB 级的 memcpy/传输，几次加法可以
+    // 忽略；是否打印仍由 KRKR2_GPU_STATS 控制。只统计 HybridTexture 的整层
+    // 上传（EnsureGpu）与整层回读（SyncToSoftware）——那是图层级的"整幅搬
+    // 运"，图集插入这类局部 Update 不在这里。
+    struct TransferStats {
+        // 尺寸分档上界：16KB / 64KB / 256KB / 1MB / 4MB，最后一档是 >=4MB。
+        // 目的是把"还剩多少次整层搬运"从次数细化到尺寸：字形级传输落在前两
+        // 档，1280x720 的整层（3.5MB）落在最后两档。
+        static constexpr int BucketCount = 6;
+        long long uploads = 0; // 整层上传次数
+        long long uploadBytes = 0;
+        long long readbacks = 0; // 整层回读次数（回读与上传是孪生，单独记）
+        long long readbackBytes = 0;
+        long long uploadBuckets[BucketCount] = {};
+        long long readbackBuckets[BucketCount] = {};
+    };
+
+    // 进程级累计值的快照（单测只读）。
+    TransferStats SnapshotTransferStats();
+
+    // 与退出时打印的 `[gpu-stats] summary …` 同一份文本（不含
+    // "[gpu-stats] " 前缀）。既有字段与顺序保持不变，末尾追加
+    // readbacks / readbackKB / uploadSizes / readbackSizes。
+    std::string FormatGpuStats();
+
     // 设备与驱动名；失败返回 nullptr。调用方负责 Release。
     // 能直接映射到固定管线混合的运算。Screen 等需要读目标像素的模式不在其中。
     enum class BlendMode { None, Alpha, Add, AddAlpha, Darken, Lighten };

@@ -1823,6 +1823,135 @@ TEST_CASE("a GPU readback does not force the next full upload") {
     REQUIRE(tex.Gpu()->UploadCount() == 2);
 }
 
+TEST_CASE("a readback does not re-upload while the GPU copy stays current") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 走真实 GPU 使用（Device::CopyRect + MarkGpuModified，与管理器的落笔顺序
+    // 一致），而不是只用 EnsureGpu 走捷径：一轮"CPU 写 → GPU 使用 → 回读 →
+    // 再 GPU 使用"里，第二次 GPU 使用不能再产生整层上传；只有 CPU 再写过之后
+    // 才需要重传。计数用 KRKR2_GPU_STATS 的统计（不是 Texture::UploadCount），
+    // 这样同时覆盖统计口径本身。
+    constexpr int w = 8;
+    constexpr int h = 4;
+    std::vector<uint8_t> srcBytes(static_cast<size_t>(w) * h * 4u, 0x30);
+    std::vector<uint8_t> dstBytes(static_cast<size_t>(w) * h * 4u, 0x80);
+    LocalTexture softSrc(w, h, srcBytes);
+    LocalTexture softDst(w, h, dstBytes);
+    HybridTexture src(f.Device, &softSrc);
+    HybridTexture dst(f.Device, &softDst);
+    REQUIRE(src.EnsureGpu());
+    REQUIRE(dst.EnsureGpu());
+
+    const TransferStats base = SnapshotTransferStats();
+    const int uploadsBase = dst.Gpu()->UploadCount();
+
+    // GPU 使用：GPU 侧拷贝，不经过 CPU。
+    REQUIRE(f.Device.CopyRect(*dst.Gpu(), *src.Gpu(), 0, 0, w, h, 0, 0, w, h,
+                              true, false, false));
+    dst.MarkGpuModified(); // 与管理器一致：绘制后 GPU 最新、CPU 失效
+
+    // 回读：第一次访问 CPU 像素才下载整层。
+    REQUIRE(dst.GetScanLineForRead(0) != nullptr);
+    const TransferStats afterReadback = SnapshotTransferStats();
+    INFO("readbacks +"
+         << (afterReadback.readbacks - base.readbacks) << " readbackKB +"
+         << (afterReadback.readbackBytes - base.readbackBytes) / 1024);
+    CHECK(afterReadback.readbacks == base.readbacks + 1);
+    CHECK(afterReadback.readbackBytes == base.readbackBytes +
+              static_cast<long long>(w) * h * 4);
+    CHECK(afterReadback.readbackBuckets[0] == base.readbackBuckets[0] + 1);
+
+    // 再 GPU 使用：GPU 副本仍然有效，不能重传。
+    REQUIRE(dst.EnsureGpu());
+    REQUIRE(f.Device.CopyRect(*dst.Gpu(), *src.Gpu(), 0, 0, w, h, 0, 0, w, h,
+                              true, false, false));
+    dst.MarkGpuModified();
+    const TransferStats afterReuse = SnapshotTransferStats();
+    CHECK(afterReuse.uploads == base.uploads);
+    CHECK(dst.Gpu()->UploadCount() == uploadsBase);
+
+    // CPU 再写之后才需要重传。
+    REQUIRE(dst.GetScanLineForWrite(0) != nullptr);
+    REQUIRE(dst.EnsureGpu());
+    const TransferStats afterCpuWrite = SnapshotTransferStats();
+    CHECK(afterCpuWrite.uploads == base.uploads + 1);
+    CHECK(afterCpuWrite.uploadBytes == base.uploadBytes +
+              static_cast<long long>(w) * h * 4);
+    CHECK(dst.Gpu()->UploadCount() == uploadsBase + 1);
+}
+
+TEST_CASE("transfer histogram separates layer-sized transfers from small ones") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 直方图分档（<16KB / <64KB / <256KB / <1MB / <4MB / >=4MB）的意义是把
+    // "还剩多少次整层搬运"从次数细化到尺寸：字形级/局部落在前两档，1280x720
+    // 的整层（3.5MB）落在第 4 档。这里用 32 字节与 1280x720 两个极端各自打一
+    // 次整层搬运，断言落在不同档位。
+    const TransferStats base = SnapshotTransferStats();
+    {
+        std::vector<uint8_t> tiny(4u * 2u * 4u, 0x11);
+        LocalTexture soft(4, 2, tiny);
+        HybridTexture tex(f.Device, &soft);
+        REQUIRE(tex.EnsureGpu());
+        REQUIRE(tex.Gpu()->UploadCount() == 1);
+        tex.MarkGpuModified(); // 让下一次 CPU 访问触发回读
+        REQUIRE(tex.SyncToSoftware());
+    }
+    const TransferStats small = SnapshotTransferStats();
+    CHECK(small.uploads == base.uploads + 1);
+    CHECK(small.uploadBuckets[0] == base.uploadBuckets[0] + 1); // <16KB
+    CHECK(small.readbacks == base.readbacks + 1);
+    CHECK(small.readbackBuckets[0] == base.readbackBuckets[0] + 1);
+    for(int i = 1; i < TransferStats::BucketCount; ++i) {
+        INFO("bucket=" << i);
+        CHECK(small.uploadBuckets[i] == base.uploadBuckets[i]);
+        CHECK(small.readbackBuckets[i] == base.readbackBuckets[i]);
+    }
+    {
+        // 1280x720 RGBA = 3.5MB：整层搬运必须落在第 4 档（1MB..4MB）。
+        constexpr int lw = 1280;
+        constexpr int lh = 720;
+        std::vector<uint8_t> layer(static_cast<size_t>(lw) * lh * 4u, 0x22);
+        LocalTexture soft(lw, lh, layer);
+        HybridTexture tex(f.Device, &soft);
+        REQUIRE(tex.EnsureGpu());
+        tex.MarkGpuModified();
+        REQUIRE(tex.SyncToSoftware());
+    }
+    const TransferStats layer = SnapshotTransferStats();
+    CHECK(layer.uploads == small.uploads + 1);
+    CHECK(layer.uploadBuckets[4] == small.uploadBuckets[4] + 1);
+    CHECK(layer.uploadBytes == small.uploadBytes + 1280ll * 720 * 4);
+    CHECK(layer.readbacks == small.readbacks + 1);
+    CHECK(layer.readbackBuckets[4] == small.readbackBuckets[4] + 1);
+
+    // 汇总行的格式：既有字段一个不少，新字段追加在末尾，档位名固定有序。
+    const std::string line = FormatGpuStats();
+    INFO("stats line: " << line);
+    for(const char *key : { "uploads=", "bytes=", "static=", "snapshots=",
+                            "snapshotKB=", "snapshotUs=", "fullSnapshots=",
+                            "fullSnapshotKB=", "snapshotAllocs=",
+                            "readbacks=", "readbackKB=", "uploadSizes=",
+                            "readbackSizes=" }) {
+        INFO("key=" << key);
+        CHECK(line.find(key) != std::string::npos);
+    }
+    for(const char *bucket : { "lt16k", "16-64k", "64-256k", "256k-1m",
+                               "1m-4m", "ge4m" }) {
+        INFO("bucket name=" << bucket);
+        CHECK(line.find(bucket) != std::string::npos);
+    }
+    // 文本里的 uploads 计数与结构化快照同源。
+    CHECK(line.find("uploads=" + std::to_string(layer.uploads)) !=
+          std::string::npos);
+}
+
 TEST_CASE("resident lookup tables match the software tables value for value") {
     using namespace krkr::sdl::gpu;
     GpuFixture f;
