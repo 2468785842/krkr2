@@ -158,6 +158,41 @@ int TVPEnumFontsProc(const ttstr &FontPath) {
     return TVPInternalEnumFonts(&buf.front(), bufflen, FontPath, nullptr);
 }
 
+#if defined(WIN32)
+//---------------------------------------------------------------------------
+//! WIN32 系统字体候选，**顺序即优先级**：微软雅黑优先、黑体兜底。
+//!
+//! 雅黑在 Windows 上有两种包装：老的 `msyh.ttf` 与现行的 `msyh.ttc`
+//! （TrueType Collection，内含 "Microsoft YaHei" 与 "Microsoft YaHei UI"
+//! 等面）。 只试 `.ttf` 时绝大多数装机都摸不到雅黑（本机 Fonts 目录里只有
+//! `msyh.ttc` / `msyhbd.ttc` / `msyhl.ttc`，没有 `msyh.ttf`），于是非 SimHei 的
+//! 字体请求全部落到黑体——这是文本保真度限制，不是配置问题。
+//! 粗体/细体（`msyhbd` / `msyhl`）不列：字重交给 FreeType 按 face 选择。
+const std::vector<ttstr> &TVPGetWin32FontCandidates() {
+    static const std::vector<ttstr> candidates = {
+        TJS_W("file://./c/Windows/Fonts/msyh.ttf"), // 旧包装，先试（若有）
+        TJS_W("file://./c/Windows/Fonts/msyh.ttc"), // 现行包装
+        TJS_W("file://./c/Windows/Fonts/simhei.ttf"), // 黑体兜底
+    };
+    return candidates;
+}
+
+//! 依次尝试候选，返回第一个**真的枚举出字体**的候选；都不行返回 nullptr。
+//! `enumerate` 可注入（单测用假实现），空指针表示用真正的 `TVPEnumFontsProc`。
+//! 语义与改动前的 `if(enum(msyh.ttf)) break; if(enum(simhei.ttf)) break;`
+//! 等价： 顺序即优先级，第一个成功者胜出，后面的候选不再尝试。
+const ttstr *TVPFindFirstWin32Font(const std::vector<ttstr> &candidates,
+                                   int (*enumerate)(const ttstr &)) {
+    int (*const tryOne)(const ttstr &) =
+        enumerate ? enumerate : &TVPEnumFontsProc;
+    for(const ttstr &path : candidates) {
+        if(tryOne(path) > 0)
+            return &path;
+    }
+    return nullptr;
+}
+#endif
+
 tTJSBinaryStream *TVPCreateFontStream(const ttstr &fontname) {
     TVPFontNamePathInfo *info = TVPFindFont(fontname);
     if(!info) {
@@ -218,9 +253,9 @@ void TVPInitFontNames() {
         if(TVPEnumFontsProc(Android_GetInternalStoragePath() + "/default.ttf"))
             break;
 #elif defined(WIN32)
-        if(TVPEnumFontsProc(TJS_W("file://./c/Windows/Fonts/msyh.ttf")))
-            break;
-        if(TVPEnumFontsProc(TJS_W("file://./c/Windows/Fonts/simhei.ttf")))
+        // 候选顺序：雅黑（.ttf 旧包装 / .ttc 现行包装）→ 黑体兜底。
+        // 只试第一个"真的枚举出字体"的候选，与改动前 break 的语义一致。
+        if(TVPFindFirstWin32Font(TVPGetWin32FontCandidates(), nullptr))
             break;
 #endif
 
