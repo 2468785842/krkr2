@@ -2548,7 +2548,7 @@ namespace krkr::sdl::gpu {
     bool Device::WarpQuad(Texture &dst, Texture &src, WarpFilter filter,
                           WarpBlend blend, int clipX, int clipY, int clipW,
                           int clipH, const WarpCorner *corners, int sampleX,
-                          int sampleY, int sampleW, int sampleH) {
+                          int sampleY, int sampleW, int sampleH, int opacity) {
         if(!Valid()) {
             lastError = "device is not created";
             return false;
@@ -2581,6 +2581,21 @@ namespace krkr::sdl::gpu {
         if(!src.Upload() || !dst.Upload()) {
             lastError = "texture upload failed";
             return false;
+        }
+        // 预乘 alpha 合成要读目标同像素的原内容，而着色器不能边采样边写同一张
+        // 纹理：先按 clip 矩形拍一份目标快照（GPU 侧拷贝，不回读 CPU）。
+        // 纯写入的两个 blend 不需要快照，第二个采样槽绑源纹理本身（着色器
+        // 在那条分支里不读它）。
+        Texture *dstSnapshot = nullptr;
+        if(blend == WarpBlend::PremulAlphaA) {
+            BlendRegion region;
+            region.x = clipX;
+            region.y = clipY;
+            region.w = clipW;
+            region.h = clipH;
+            dstSnapshot = MakeSnapshot(*this, dst, region, lastError);
+            if(!dstSnapshot)
+                return false;
         }
 
         // 顶点：两个三角形 (LT,RT,RB)、(LT,RB,LB)，每个 5 个 float。
@@ -2653,7 +2668,8 @@ namespace krkr::sdl::gpu {
         fsInfo.entrypoint = fsBlob.entrypoint;
         fsInfo.format = fsBlob.format;
         fsInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-        fsInfo.num_samplers = 1;
+        // 两个采样器：源 + 目标快照（Copy/CopyRgb 时第二槽绑源本身）。
+        fsInfo.num_samplers = 2;
         fsInfo.num_uniform_buffers = 2;
         SDL_GPUShader *fs = SDL_CreateGPUShader(dev, &fsInfo);
         if(!vs || !fs) {
@@ -2745,18 +2761,26 @@ namespace krkr::sdl::gpu {
         SDL_UploadToGPUBuffer(copy, &from, &to, false);
         SDL_EndGPUCopyPass(copy);
 
-        // 顶点槽：目标像素尺寸（窗口坐标 → NDC）。片元槽：插值与混合模式。
+        // 顶点槽：目标像素尺寸（窗口坐标 → NDC）。片元槽：采样边界 + clip
+        // 原点、插值/混合/不透明度参数。
         const float target[4] = { static_cast<float>(dst.GetWidth()),
                                   static_cast<float>(dst.GetHeight()), 0.0f,
                                   0.0f };
         SDL_PushGPUVertexUniformData(cmd, 0, target, sizeof(target));
-        // 槽序 = 着色器 binding = MSL buffer(N)：0 是采样边界、1 是插值/混合
-        // 参数（见 gpu_warp.frag 的注释：必须跟首次使用顺序一致）。
-        const int32_t bounds[4] = { sampleX, sampleY, sampleX + sampleW,
-                                    sampleY + sampleH };
-        SDL_PushGPUFragmentUniformData(cmd, 0, bounds, sizeof(bounds));
+        // 槽序 = 着色器 binding = MSL buffer(N)：0 是采样边界与 clip 原点、1 是
+        // 插值/混合参数（见 gpu_warp.frag 的注释：必须跟首次使用顺序一致）。
+        const int32_t warpBounds[8] = { sampleX,
+                                        sampleY,
+                                        sampleX + sampleW,
+                                        sampleY + sampleH,
+                                        clipX,
+                                        clipY,
+                                        0,
+                                        0 };
+        SDL_PushGPUFragmentUniformData(cmd, 0, warpBounds, sizeof(warpBounds));
         const float params[4] = { filter == WarpFilter::Nearest ? 0.0f : 1.0f,
-                                  static_cast<float>(blend), 0.0f, 0.0f };
+                                  static_cast<float>(blend),
+                                  static_cast<float>(opacity), 0.0f };
         SDL_PushGPUFragmentUniformData(cmd, 1, params, sizeof(params));
 
         SDL_GPUColorTargetInfo targetInfo{};
@@ -2779,10 +2803,14 @@ namespace krkr::sdl::gpu {
         binding.buffer = static_cast<SDL_GPUBuffer *>(warpVertices);
         binding.offset = 0;
         SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
-        SDL_GPUTextureSamplerBinding texel{};
-        texel.texture = static_cast<SDL_GPUTexture *>(src.GpuHandle());
-        texel.sampler = sampler;
-        SDL_BindGPUFragmentSamplers(pass, 0, &texel, 1);
+        SDL_GPUTextureSamplerBinding texel[2];
+        texel[0].texture = static_cast<SDL_GPUTexture *>(src.GpuHandle());
+        texel[0].sampler = sampler;
+        // 槽序与着色器里 texture 的首次使用顺序一致：源在前、目标快照在后。
+        texel[1].texture = static_cast<SDL_GPUTexture *>(
+            dstSnapshot ? dstSnapshot->GpuHandle() : src.GpuHandle());
+        texel[1].sampler = sampler;
+        SDL_BindGPUFragmentSamplers(pass, 0, texel, 2);
         SDL_DrawGPUPrimitives(pass, 6, 1, 0, 0);
         SDL_EndGPURenderPass(pass);
 

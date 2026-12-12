@@ -126,13 +126,16 @@ namespace krkr::sdl::gpu {
     };
     // 采样方式（对应软件 Interpolation：Area 在 dispatchWarp 里退化成双线性）
     enum class WarpFilter { Nearest = 0, Linear = 1 };
-    // 目标写入方式，只有两种纯写入：Copy 写 RGBA、CopyRgb 只写 RGB（保留
-    // 目标 alpha，对应 CopyColor）。alpha 混合（AlphaBlend / _a /
-    // PerspectiveAlphaBlend_a）在管理器侧整条回退软件，不在这里建模——软件的
-    // 混合是逐像素整数公式，固定管线按 ÷255 算，不透明源就差 1 级。
+    // 目标写入方式：Copy 写 RGBA、CopyRgb 只写 RGB（保留目标 alpha，对应
+    // CopyColor），这两个是纯写入；PremulAlphaA 是 PerspectiveAlphaBlend_a /
+    // AlphaBlend_a 的预乘 alpha 合成，着色器读目标快照后按软件的整数公式
+    // （TVPMulColor 截断 + da' 修正 + 饱和加算）算完直接覆写四个通道，
+    // 所以与软件逐字节相等，不走固定管线混合。
+    // 非预乘的 AlphaBlend（软件 hda_translucent_op）仍在管理器侧整条回退。
     enum class WarpBlend {
         Copy = 0,
         CopyRgb = 1,
+        PremulAlphaA = 2,
     };
 
     // 重采样的系数来源。Linear / Cubic 对应 TVPImageOps::MakeAxisFilter（与
@@ -465,10 +468,13 @@ namespace krkr::sdl::gpu {
         // sampleX/Y/W/H 是源采样空间的整数边界：软件会把源裁到四边形外接矩形
         // （OperateTriangles 的 isSrcRect 分支）或直接用整张纹理
         // （OperatePerspective），裁掉的部分采样为 0。
+        // blend == PremulAlphaA 时目标会对 clip 矩形拍一份快照（着色器不能边
+        // 采样边写同一张纹理），opacity 是渲染方法的 opacity 参数（软件先在
+        // 源 alpha 上按 (sa*opa)>>8 缩放再预乘）。
         bool WarpQuad(Texture &dst, Texture &src, WarpFilter filter,
                       WarpBlend blend, int clipX, int clipY, int clipW,
                       int clipH, const WarpCorner corners[4], int sampleX,
-                      int sampleY, int sampleW, int sampleH);
+                      int sampleY, int sampleW, int sampleH, int opacity = 255);
 
         // 两张 256x256 定点表按需常驻上传（R8）。混合与文字两条路径都要采样，
         // 失败返回 false（调用方回退软件，不能静默用错表）。

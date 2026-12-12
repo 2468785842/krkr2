@@ -46,8 +46,8 @@ namespace krkr::sdl::gpu {
             TransVariant, // UnivTransBlend_d/_a：alpha 语义不同，只做 _c
             TransParam, // 取不到 UnivTransBlend 的 vague/BlendTable 参数
             FreeGeom, // 任意几何（三角形/透视）的 GPU 顶点绘制拒绝
-            WarpAlpha, // PerspectiveAlphaBlend_a 的半透明源：混合要按软件
-                       // 整数公式（源预乘 + 目标快照），固定管线近似会错画
+            WarpAlpha, // 任意几何上的非预乘 AlphaBlend：软件是
+                       // hda_translucent_op 的整数公式，本轮仍走软件
             KindCount
         };
         static constexpr int kFallbackKindCount =
@@ -115,9 +115,9 @@ namespace krkr::sdl::gpu {
                     return "任意几何（三角形/透视四边形）的 GPU 顶点绘制拒绝，"
                            "交回软件";
                 case FallbackKind::WarpAlpha:
-                    return "任意几何的 alpha 混合（整条 _a 合成回退）：软件"
-                           "是逐像素整数公式，固定管线复刻不了 ×255/256"
-                           " 截断";
+                    return "任意几何上的非预乘 AlphaBlend（hda_translucent_op"
+                           " 整数公式）本轮仍走软件；预乘的 AlphaBlend_a /"
+                           " PerspectiveAlphaBlend_a 已由顶点管线逐位复刻";
                 default:
                     return "未知原因";
             }
@@ -560,12 +560,14 @@ namespace krkr::sdl::gpu {
                 return true;
             }
 
-            // 渲染方法 → 顶点绘制语义。Copy 写 RGBA、CopyColor 只写 RGB
-            // （都是纯写入，逐字节可对齐）；alpha 混合类整条回退软件并计数，
-            // 原因见 PrepareWarpQuad 的注释。
-            static bool AlphaBlendName(const std::string &name) {
-                return name == "AlphaBlend" || name == "AlphaBlend_a" ||
-                    name == "PerspectiveAlphaBlend_a";
+            // 渲染方法 → 顶点绘制语义。
+            //   Copy / CopyColor：纯写入（写 RGBA / 只写 RGB），逐字节可对齐。
+            //   AlphaBlend_a / PerspectiveAlphaBlend_a：预乘 alpha 合成，着色器
+            //     读目标快照后按软件同一组整数运算算完覆写，也逐字节可对齐。
+            //   非预乘的 AlphaBlend（软件 hda_translucent_op）仍是另一套整数
+            //     公式，本轮整条回退软件并计数（见 PrepareWarpQuad）。
+            static bool FallbackAlphaName(const std::string &name) {
+                return name == "AlphaBlend";
             }
 
             static bool WarpBlendOf(const std::string &name,
@@ -574,6 +576,9 @@ namespace krkr::sdl::gpu {
                     blend = krkr::sdl::gpu::WarpBlend::Copy;
                 else if(name == "CopyColor")
                     blend = krkr::sdl::gpu::WarpBlend::CopyRgb;
+                else if(name == "AlphaBlend_a" ||
+                        name == "PerspectiveAlphaBlend_a")
+                    blend = krkr::sdl::gpu::WarpBlend::PremulAlphaA;
                 else
                     return false;
                 return true;
@@ -586,6 +591,7 @@ namespace krkr::sdl::gpu {
                     krkr::sdl::gpu::WarpFilter::Linear;
                 krkr::sdl::gpu::WarpBlend blend =
                     krkr::sdl::gpu::WarpBlend::Copy;
+                int opacity = 255;
                 tTVPRect clip;
                 krkr::sdl::gpu::WarpCorner corners[4] = {};
                 int sampleX = 0, sampleY = 0, sampleW = 1, sampleH = 1;
@@ -606,12 +612,11 @@ namespace krkr::sdl::gpu {
                 out.name = name;
                 krkr::sdl::gpu::WarpBlend blend;
                 if(!WarpBlendOf(name, blend)) {
-                    // alpha 混合类：软件的公式是逐像素整数运算
-                    // （AlphaBlend 是 d+((s-d)*a)>>8 且先按 (sa*opa)>>8 缩源
-                    // alpha；_a 还要先做 TVPMulColor 的 ×sa>>8 预乘）。固定
-                    // 管线按 ÷255 算：不透明源就差 1 级、半透明源差到 192 级，
-                    // 所以整条回退，不拿几何容差兜底混合公式。
-                    if(AlphaBlendName(name)) {
+                    // 只剩非预乘的 AlphaBlend：软件公式是
+                    // hda_translucent_op<alpha_blend_func>（按 (sa*opa)>>8 缩源
+                    // alpha 后 d+((s-d)*a)>>8，目标 alpha 保留），与 _a 的预乘
+                    // 空间完全不同，本轮整条回退软件、计 warpAlpha。
+                    if(FallbackAlphaName(name)) {
                         int opa = 255;
                         if(!MethodOpacity(method, opa)) {
                             NoteFallback(FallbackKind::NoOpacity, name);
@@ -621,6 +626,13 @@ namespace krkr::sdl::gpu {
                         return false;
                     }
                     NoteFallback(FallbackKind::FreeGeom, name);
+                    return false;
+                }
+                out.blend = blend;
+                // 预乘 alpha 合成要按渲染方法的 opacity 先缩源 alpha。
+                if(blend == krkr::sdl::gpu::WarpBlend::PremulAlphaA &&
+                   !MethodOpacity(method, out.opacity)) {
+                    NoteFallback(FallbackKind::NoOpacity, name);
                     return false;
                 }
                 // StretchType → 采样方式。软件 dispatchWarp 把 Area(1)
@@ -679,11 +691,12 @@ namespace krkr::sdl::gpu {
             bool DrawPreparedQuad(PreparedWarp &p) {
                 if(!p.dst)
                     return true; // 没有像素可画
-                // 顶点管线只做纯写入（Copy 写 RGBA / CopyColor 只写 RGB）。
-                // AlphaBlend / PremulAlpha 这些近似混合分支已经收敛掉：走到这里
-                // 说明上游分类错了，直接判失败而不是静默画错。
+                // 顶点管线支持三种语义：Copy 写 RGBA / CopyColor 只写 RGB /
+                // 预乘 alpha 合成（读目标快照后整数覆写）。走到这里的其它值
+                // 属于上游分类错误，直接判失败而不是静默画错。
                 if(p.blend != krkr::sdl::gpu::WarpBlend::Copy &&
-                   p.blend != krkr::sdl::gpu::WarpBlend::CopyRgb) {
+                   p.blend != krkr::sdl::gpu::WarpBlend::CopyRgb &&
+                   p.blend != krkr::sdl::gpu::WarpBlend::PremulAlphaA) {
                     NoteFallback(FallbackKind::FreeGeom, p.name);
                     return false;
                 }
@@ -697,7 +710,7 @@ namespace krkr::sdl::gpu {
                            *p.dst->Gpu(), *p.src->Gpu(), p.filter, p.blend,
                            p.clip.left, p.clip.top, p.clip.right - p.clip.left,
                            p.clip.bottom - p.clip.top, p.corners, p.sampleX,
-                           p.sampleY, p.sampleW, p.sampleH)) {
+                           p.sampleY, p.sampleW, p.sampleH, p.opacity)) {
                         NoteFallback(FallbackKind::FreeGeom, p.name);
                         return false;
                     }
