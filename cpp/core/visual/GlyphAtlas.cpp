@@ -173,21 +173,52 @@ bool tTVPGlyphAtlas::AllocateInPage(std::size_t pageIndex, int w, int h,
 }
 
 //---------------------------------------------------------------------------
+int tTVPGlyphAtlas::PreferredPageSide(int needW, int needH) const {
+    if(_config.firstPageSide > 0)
+        return _config.firstPageSide;
+    // 大字形仍然一步到位用大页（降级链另有兜底）。
+    const int need = std::max(needW, needH);
+    if(need > _config.largeGlyphThreshold)
+        return std::max(_config.largePageSide, _config.maxPageSide);
+    // 从小档往上涨：能装下首个字形就停——小场景里页的 GPU 副本首传就是全部成本。
+    int side = std::max(16, _config.sizeLadderBottom);
+    while(side < need && side < _config.maxPageSide)
+        side *= 2;
+    return std::min(side, _config.maxPageSide);
+}
+
+//---------------------------------------------------------------------------
 std::size_t tTVPGlyphAtlas::AddPage(int needSide) {
-    // 页边长候选：大字形用大页，然后按 1024 → 512 → 256 降级。
+    // ① 首选"够用的最小档"（t41）：小页起步，页的 GPU 副本首传跟着变小。
+    int preferred =
+        _pageSide > 0 ? _pageSide : PreferredPageSide(needSide, needSide);
+    if(preferred > 0 && preferred < needSide)
+        preferred = PreferredPageSide(needSide, needSide);
+
     std::vector<int> candidates;
+    if(preferred >= needSide)
+        candidates.push_back(preferred);
+
+    // ② 工厂/预算拒绝时的降级链保持原样（1024 → 512 → 256，大字形先试 2048），
+    //    这样设备上限与"退回单张纹理"的语义不变。
+    std::vector<int> fallback;
     const int first = needSide > _config.largeGlyphThreshold
         ? std::max(_config.largePageSide, _config.maxPageSide)
         : _config.maxPageSide;
-    candidates.push_back(first);
+    fallback.push_back(first);
     for(int side = _config.maxPageSide / 2; side >= _config.minPageSide;
         side /= 2) {
         if(side != first)
+            fallback.push_back(side);
+    }
+    std::sort(fallback.begin(), fallback.end(), std::greater<>());
+    fallback.erase(std::unique(fallback.begin(), fallback.end()),
+                   fallback.end());
+    for(int side : fallback) {
+        if(std::find(candidates.begin(), candidates.end(), side) ==
+           candidates.end())
             candidates.push_back(side);
     }
-    std::sort(candidates.begin(), candidates.end(), std::greater<>());
-    candidates.erase(std::unique(candidates.begin(), candidates.end()),
-                     candidates.end());
 
     bool downgraded = false;
     for(int side : candidates) {
@@ -216,9 +247,159 @@ std::size_t tTVPGlyphAtlas::AddPage(int needSide) {
         _stats.bytes += pageBytes;
         if(downgraded)
             ++_stats.downgrades;
+        if(_pageSide == 0)
+            _pageSide = side; // 后续页沿用同一档，避免尺寸抖动
         return _pages.size() - 1;
     }
     return kNoPage;
+}
+
+//---------------------------------------------------------------------------
+bool tTVPGlyphAtlas::Consolidate(int needW, int needH) {
+    const int gutter = _config.gutter;
+    const auto slot_bytes = [gutter](const tTVPRect &glyph) {
+        return static_cast<std::size_t>(glyph.get_width() + gutter * 2) *
+            static_cast<std::size_t>(glyph.get_height() + gutter * 2);
+    };
+
+    // ① 存活负载（含 gutter）+ 新字形 + 25% 余量。
+    std::size_t payload =
+        static_cast<std::size_t>(needW) * static_cast<std::size_t>(needH);
+    std::size_t live = 0;
+    for(const Entry &entry : _entries) {
+        if(!entry.Identity)
+            continue;
+        payload += slot_bytes(entry.Glyph);
+        ++live;
+    }
+    if(payload == 0)
+        return false;
+    // 余量取 100%：整合一次要重传整张新页，太抠门会变成"填满就整合"的抖动。
+    const std::size_t target = payload * 2;
+    if(target > _config.budgetBytes)
+        return false; // 连预算都装不下：交给 LRU 淘汰，不要整合
+
+    // ② 选 (页边长, 页数)：总字节最小、且不超过页数与预算。
+    int bestSide = 0, bestK = 0;
+    std::size_t bestBytes = static_cast<std::size_t>(-1);
+    for(int side = std::max(16, _config.sizeLadderBottom);
+        side <= _config.maxPageSide; side *= 2) {
+        const std::size_t pageBytes = static_cast<std::size_t>(side) * side;
+        int k = static_cast<int>((target + pageBytes - 1) / pageBytes);
+        if(k < 1)
+            k = 1;
+        if(k > _config.maxPages)
+            continue;
+        const std::size_t total = static_cast<std::size_t>(k) * pageBytes;
+        if(total > _config.budgetBytes)
+            continue;
+        if(total < bestBytes) {
+            bestBytes = total;
+            bestSide = side;
+            bestK = k;
+        }
+    }
+    if(bestSide == 0)
+        return false;
+
+    // 已经是这个形态就不折腾（避免反复整合）。
+    if(_pages.size() == static_cast<std::size_t>(bestK)) {
+        bool same = true;
+        for(const Page &page : _pages) {
+            if(page.Side != bestSide) {
+                same = false;
+                break;
+            }
+        }
+        if(same)
+            return false;
+    }
+
+    // ③ 先分配新页与全部目标格（两阶段：任何一步失败都保持原状）。
+    std::vector<Page> fresh;
+    fresh.reserve(bestK);
+    for(int i = 0; i < bestK; ++i) {
+        iTVPTexture2D *texture = _factory(bestSide);
+        if(!texture) {
+            for(Page &page : fresh)
+                page.Texture->Release();
+            return false;
+        }
+        Page page;
+        page.Texture = texture;
+        page.Side = bestSide;
+        fresh.push_back(std::move(page));
+    }
+    struct Move {
+        std::size_t entry;
+        std::size_t page;
+        tTVPRect slot;
+    };
+    std::vector<Move> moves;
+    moves.reserve(live);
+    for(std::size_t i = 0; i < _entries.size(); ++i) {
+        const Entry &entry = _entries[i];
+        if(!entry.Identity)
+            continue;
+        const int w = entry.Glyph.get_width() + gutter * 2;
+        const int h = entry.Glyph.get_height() + gutter * 2;
+        tTVPRect slot;
+        std::size_t dst = kNoPage;
+        for(std::size_t pi = 0; pi < fresh.size(); ++pi) {
+            if(AllocateInPageData(fresh[pi], gutter, w, h, slot)) {
+                dst = pi;
+                break;
+            }
+        }
+        if(dst == kNoPage) {
+            for(Page &page : fresh)
+                page.Texture->Release();
+            return false;
+        }
+        moves.push_back(Move{ i, dst, slot });
+    }
+
+    // ④ 搬像素（旧页还在，读得到），再换页表。
+    std::vector<tjs_uint8> buffer;
+    for(const Move &move : moves) {
+        Entry &entry = _entries[move.entry];
+        const int glyphW = entry.Glyph.get_width();
+        const int glyphH = entry.Glyph.get_height();
+        const Page &src = _pages[entry.Page];
+        buffer.resize(static_cast<std::size_t>(glyphW) * glyphH);
+        for(int y = 0; y < glyphH; ++y) {
+            const auto *row =
+                static_cast<const tjs_uint8 *>(src.Texture->GetScanLineForRead(
+                    static_cast<tjs_uint>(entry.Glyph.top + y)));
+            std::memcpy(buffer.data() + static_cast<std::size_t>(y) * glyphW,
+                        row + entry.Glyph.left,
+                        static_cast<std::size_t>(glyphW));
+        }
+        const tTVPRect dest(move.slot.left + gutter, move.slot.top + gutter,
+                            move.slot.left + gutter + glyphW,
+                            move.slot.top + gutter + glyphH);
+        fresh[move.page].Texture->Update(buffer.data(), TVPTextureFormat::Gray,
+                                         glyphW, dest);
+        _stats.uploadBytes +=
+            static_cast<tjs_uint64>(glyphW) * static_cast<tjs_uint64>(glyphH);
+        entry.Page = move.page;
+        entry.Glyph = dest;
+        ++fresh[move.page].Live;
+    }
+
+    // ⑤ 释放旧页，换上新页表。
+    std::size_t oldBytes = 0;
+    for(Page &page : _pages) {
+        oldBytes += static_cast<std::size_t>(page.Side) * page.Side;
+        if(page.Texture)
+            page.Texture->Release();
+    }
+    _pages = std::move(fresh);
+    _stats.bytes = _stats.bytes - oldBytes + bestBytes;
+    _stats.pages = static_cast<tjs_uint64>(bestK);
+    _pageSide = bestSide;
+    ++_stats.consolidations;
+    return true;
 }
 
 //---------------------------------------------------------------------------
@@ -422,7 +603,23 @@ bool tTVPGlyphAtlas::Lookup(tTVPCharacterData *data,
     }
 
     if(pageIndex == kNoPage) {
-        // ② 条目 LRU：腾出页内区域后复用。
+        // ② 小页撑不住时的整合（t41）：**先整合、后淘汰**。页只按"够用的最小档"
+        //    起步，所以页数上限会比需求先到；这时按存活负载换成更大的页（可能多张），
+        //    一次性搬完，避免"淘汰一个、下一帧又插回来"的抖动。
+        if(Consolidate(needW, needH)) {
+            for(std::size_t i = 0; i < _pages.size(); ++i) {
+                if(_pages[i].Side < needW || _pages[i].Side < needH)
+                    continue;
+                if(AllocateInPage(i, needW, needH, slot)) {
+                    pageIndex = i;
+                    break;
+                }
+            }
+        }
+    }
+
+    if(pageIndex == kNoPage) {
+        // ③ 条目 LRU：腾出页内区域后复用。
         while(EvictOne()) {
             for(std::size_t i = 0; i < _pages.size(); ++i) {
                 if(_pages[i].Side < needW || _pages[i].Side < needH)
@@ -438,7 +635,7 @@ bool tTVPGlyphAtlas::Lookup(tTVPCharacterData *data,
     }
 
     if(pageIndex == kNoPage) {
-        // ③ 页重打包：碎片率高时重排存活条目再试一次。
+        // ④ 页重打包：碎片率高时重排存活条目再试一次。
         for(std::size_t i = 0; i < _pages.size(); ++i) {
             if(_pages[i].Side < needW || _pages[i].Side < needH)
                 continue;

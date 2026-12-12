@@ -35,13 +35,19 @@ class iTVPTexture2D;
 
 //---------------------------------------------------------------------------
 struct tTVPGlyphAtlasConfig {
-    int maxPageSide = 1024; //!< 常规页边长（R8，1MB）
+    int maxPageSide = 1024; //!< 常规页边长上限（R8，1MB）
     int largePageSide = 2048; //!< 单字形超过 largeGlyphThreshold 时的页边长
     int largeGlyphThreshold = 512; //!< 超过这个尺寸的字形才要求大页
     int maxPages = 4; //!< 页数上限（默认 4 × 1MB = 4MB 预算）
     std::size_t budgetBytes = static_cast<std::size_t>(4) << 20; //!< 页内存预算
     int gutter = 1; //!< 每字形四周留的像素（UV 取 texel 中心时要有余量）
     int minPageSide = 256; //!< 页降级的下限（1024 → 512 → 256）
+    //! 起始页边长的下限阶梯（t41）：页从**能装下首个字形的最小档**起步，而不是
+    //! 一上来就 maxPageSide。1024x1024 R8 的 GPU 副本首传是固定 1MB，小场景里
+    //! 这一笔就抵掉了全部增量收益（实测 4 个字形：1MB vs 图集关 7KB）。
+    int sizeLadderBottom = 64;
+    //! 显式指定起始页边长（0 = 自适应）；主要给夹具与将来的"首屏估算"用。
+    int firstPageSide = 0;
 };
 
 //---------------------------------------------------------------------------
@@ -54,6 +60,8 @@ struct tTVPGlyphAtlasStats {
     tjs_uint64 downgrades = 0; //!< 因为放不下而降级页边长的次数
     tjs_uint64 rejected = 0; //!< 判定"不进图集"的次数（多色/零尺寸/彻底放不下）
     tjs_uint64 uploadBytes = 0; //!< 累计 Update 的字节数（只传新字形）
+    tjs_uint64 consolidations =
+        0; //!< 页尺寸整合次数（t41：小页撑不住时换成大页）
     tjs_uint64 pages = 0;
     tjs_uint64 entries = 0;
     tjs_uint64 bytes = 0;
@@ -148,6 +156,11 @@ private:
     //! 淘汰最久未用的条目（可限定页），返回是否真的淘汰了一个。
     bool EvictOne(std::size_t onlyPage = kNoPage);
     //! 重打包某一页：把存活条目按高度降序重排，返回是否发生了移动。
+    //! 小页撑不住时的整合：按存活负载挑 (页边长,
+    //! 页数)，把条目搬过去、旧页释放。
+    bool Consolidate(int needW, int needH);
+    //! 起始页边长（t41）：能装下 need 的最小档；0 表示没有可用档位。
+    int PreferredPageSide(int needW, int needH) const;
     bool RepackPage(std::size_t pageIndex);
     void ReleaseEntry(std::size_t index);
     void DropAllPages();
@@ -164,6 +177,7 @@ private:
     std::unordered_map<tjs_uint64, std::size_t> _byIdentity;
     std::vector<std::size_t> _holes; //!< 条目池里空出来的下标
     tjs_uint64 _frame = 0;
+    int _pageSide = 0; //!< 当前选定的页边长（自适应后固定，t41）
     tjs_uint64 _generation = 1;
     tTVPGlyphAtlasStats _stats;
 };
