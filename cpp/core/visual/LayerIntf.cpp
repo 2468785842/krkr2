@@ -60,10 +60,17 @@ bool TVPFreeUnusedLayerCache = false;
 // false)
 //---------------------------------------------------------------------------
 
-static bool IsGPU() {
-    static bool isGPU = !TVPIsSoftwareRenderManager();
-    return isGPU;
-}
+// 图层完成路径专用查询（G7 的 S7）：要不要走 OGL 时代那条"GPU 持有权威像素"的
+// 完成路径（`InternalComplete2_GPU` / `Draw_GPU` / `tCompleteDrawable_GPU`）。
+//
+// 这条通道和 SDL_GPU 的模型相反：SDL_GPU 后端靠 CPU
+// 镜像做权威副本，完成时把图层 合成写回 CPU 像才是对的；GPU
+// 权威模型要求"读像素时按需物化"，那是另一套改造 （见
+// 2026-12-09-gpu-composite-flip-decision.md 的触发条件）。所以今天恒 false，
+// 与改动前 `!TVPIsSoftwareRenderManager()` 在这两个后端上的取值一致（都是
+// false）， 但**不再从 IsSoftware()
+// 反推**：以后要开这条通道，改这里的判据即可，不必动 IsSoftware() 的语义。
+static bool TVPUsesGpuOwnedCompletion() { return false; }
 
 //---------------------------------------------------------------------------
 // temporary bitmap management
@@ -4538,7 +4545,7 @@ void tTJSNI_BaseLayer::PiledCopy(tjs_int dx, tjs_int dy, tTJSNI_BaseLayer *src,
     try {
         iTVPBaseBitmap *bmp = src->Complete(rect);
         tTVPRect rc(rect);
-        if(IsGPU()) {
+        if(TVPUsesGpuOwnedCompletion()) {
             rc.set_offsets(0, 0);
         }
         ImageModified =
@@ -7620,7 +7627,7 @@ void tTJSNI_BaseLayer::InternalComplete(tTVPComplexRect &updateregion,
     // determined
     InCompletion = true;
 
-    if(IsGPU()) {
+    if(TVPUsesGpuOwnedCompletion()) {
         InternalComplete2_GPU(updateregion.GetBound(), drawable);
     } else {
         InternalComplete2(updateregion, drawable);
@@ -7642,7 +7649,7 @@ void tTJSNI_BaseLayer::CompleteForWindow(tTVPDrawable *drawable) {
     if(Manager)
         Manager->GetLayerTreeOwner()->StartBitmapCompletion(Manager);
     try {
-        if(IsGPU()) {
+        if(TVPUsesGpuOwnedCompletion()) {
             InternalComplete2_GPU(Rect, drawable);
         } else {
             InternalComplete2(Manager->GetUpdateRegionForCompletion(),
@@ -7729,7 +7736,7 @@ tTVPBaseTexture *tTJSNI_BaseLayer::Complete(const tTVPRect &rect) {
 
     tTVPComplexRect ur;
     ur.Or(rect);
-    if(IsGPU()) {
+    if(TVPUsesGpuOwnedCompletion()) {
         tCompleteDrawable_GPU drawable(CacheBitmap, DisplayType);
         InternalComplete(ur, &drawable); // complete cache
     } else {

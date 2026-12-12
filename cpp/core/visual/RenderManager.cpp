@@ -18,7 +18,11 @@
 #include "tvpgl.h"
 #include <cassert>
 #include <algorithm>
+#include <cctype>
+#include <cstdio>
 #include "ThreadIntf.h"
+// 布尔开关的统一解析（KRKR2_GPU_STATS 等）；只用头文件里的 inline。
+#include "sdl3/EnvSwitch.h"
 #include "argb.h"
 extern "C" {
 #include <stdint.h>
@@ -3204,6 +3208,9 @@ public:
     }
 
     const char *GetName() override { return "Software"; }
+    // 显式声明能力（G7）：默认实现已经改成 false，这里写明"软件后端不自己 GPU
+    // 合成"， 免得以默认值为据的人以为漏了覆写。
+    bool IsGpuComposited() override { return false; }
     krkr::render::TextureStorage GetTextureStorage() const override {
         if(_createStaticTexture2D == tTVPSoftwareTexture2D_half::Create)
             return krkr::render::TextureStorage::HalfRows;
@@ -5084,8 +5091,48 @@ void TVPRecycleRenderTexturesOnExit() {
     }
 }
 
+bool iTVPRenderManager::IsSoftwareBackend() {
+    // 只认注册名 "software"（大小写不敏感）：软件管理器的 GetName() 是
+    // "Software"， hardware 是
+    // "hardware"。不认识的名字一律算"不是软件光栅器"——新后端必须在 GetName()
+    // 里自证身份，或自己覆写这个查询（见头文件里的脆点说明）。
+    const char *name = GetName();
+    if(!name)
+        return false;
+    constexpr const char *kSoftware = "software";
+    for(std::size_t i = 0;; ++i) {
+        const char a = static_cast<char>(
+            std::tolower(static_cast<unsigned char>(name[i])));
+        const char b = kSoftware[i];
+        if(a != b)
+            return false;
+        if(a == '\0')
+            return true;
+    }
+}
+
 bool TVPIsSoftwareRenderManager() {
     static bool ret = TVPGetRenderManager()->IsSoftware();
+    // 一次性诊断行（KRKR2_GPU_STATS 下）：三个语义各自的值摆在一起，免得以后又
+    // 有人拿 IsSoftware() 当"后端是不是软件实现"用。
+    if(krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_STATS", false)) {
+        static bool announced = false;
+        if(!announced) {
+            announced = true;
+            // 注意：不能用 const
+            // iTVPRenderManager*——IsSoftware()/IsGpuComposited()/ GetName()
+            // 在既有后端里都是非 const 覆写（sdl3/ 不在 G7 的 inScope），
+            // 把它们改成 const 需要一并改覆写处。
+            iTVPRenderManager *mgr = TVPGetRenderManager();
+            std::fprintf(stderr,
+                         "[mgrsem] backend=%s softwareBackend=%d "
+                         "gpuComposited=%d cpuPixelAuthority=%d "
+                         "canAccessLayerPixels=%d\n",
+                         mgr->GetName(), int(mgr->IsSoftwareBackend()),
+                         int(mgr->IsGpuComposited()), int(mgr->IsSoftware()),
+                         int(mgr->CanAccessLayerPixels()));
+        }
+    }
     return ret;
 }
 

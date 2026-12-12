@@ -164,7 +164,14 @@ struct layerExBase_GL {
     virtual void reset() {
         _width = (GeometryT)_this->GetWidth();
         _height = (GeometryT)_this->GetHeight();
-        if(TVPIsSoftwareRenderManager()) {
+        // 判据用"CPU 像素缓冲能不能直接拿来做批量写"，**不**用 IsSoftware()，也
+        // 不用 IsSoftwareBackend()：hardware 后端的 CPU
+        // 镜像是按需物化的权威副本， 缓冲照样可写；用 IsSoftwareBackend() 会让
+        // LayerExRaster（ LayerExRaster.cpp:54 缓冲为空就 early-return）与
+        // LayerExDraw （LayerExDraw.cpp:1964-1973 注释写明"非软件不画"）在
+        // hardware 下静默不画。 见 2026-12-09-issoftware-forwarding.md 的 G7
+        // 记录。
+        if(TVPGetRenderManager()->CanAccessLayerPixels()) {
             _buffer = (BufferT)_this->GetMainImagePixelBufferForWrite();
             _pitch = (PitchT)_this->GetMainImagePixelBufferPitch();
         }

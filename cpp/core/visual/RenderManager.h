@@ -260,15 +260,52 @@ public:
                                                int nTex,
                                                unsigned int flags = 0);
 
+    // ------------------------------------------------------------------
+    // 三个刻意分开的查询（G7，见 2026-12-09-issoftware-forwarding.md 的
+    // 「2026-12-12 全量复核」）：以前这三件事挤在一个 IsSoftware() 里，
+    // hardware 后端报「我是软件」既能挡住 GPU 权威完成路径，又让人误以为
+    // 它不能合成、也不能读像素。现在：
+    //
+    //   IsSoftwareBackend()  后端是不是软件光栅器（回答"谁来算"）
+    //   IsGpuComposited()    这一笔合成能不能交给 GPU（回答"算在哪"）
+    //   IsSoftware()         CPU 读是否同步且权威（回答"像素权威在哪"）
+    // ------------------------------------------------------------------
+
+    //! CPU 读是否同步且权威：getPixel / saveLayerImage / 存档缩略图 / 插件直写
+    //! 扫描线读到的都是这份权威像素。hardware 后端继续如实转发软件管理器，
+    //! 因为它的 CPU 镜像是权威副本（按需物化），**不要**为了"看起来接管了"翻成
+    //! false。
     virtual bool IsSoftware() { return false; }
 
-    // 独立的能力查询：本后端能否自己把一笔合成算在 GPU 上（例如文字预乘色
-    // 快路径要的 AlphaBlend_a）。它与 IsSoftware() 刻意分开——
-    // IsSoftware() 回答“像素权威在 CPU 吗”，hardware 后端因为 CPU 镜像是权威
-    // 副本而如实报 true；这个查询只回答“这一笔能不能交给 GPU 合成”，报 true
-    // **不**意味着 getPixel / 存档缩略图 / 插件直写扫描线可以改走 GPU 回读。
-    // 默认等价于 !IsSoftware()，既有后端行为不变。
-    virtual bool IsGpuComposited() { return !IsSoftware(); }
+    //! 后端是不是软件光栅器。默认按注册名判断：软件管理器的 GetName() 是
+    //! "Software"、hardware 是 "hardware"，所以 hardware
+    //! 后端不需要任何覆写就得到 false，也不必让 sdl3/
+    //! 多知道一个查询。需要"是不是软件实现"的地方用它， 不要再用 IsSoftware()。
+    //!
+    //! 脆弱点（将来加后端时注意）：判定只认
+    //! "software"（大小写不敏感），**不认识
+    //! 的名字一律算"不是软件光栅器"**。所以新后端必须保证自己的 GetName()
+    //! 能自证 身份；如果将来出现了既不叫 software、又确实是 CPU
+    //! 光栅化的后端（例如某个 纯 CPU 的 Vulkan/SwiftShader
+    //! 路径），它必须自己覆写这个查询，否则会被当成
+    //! "非软件后端"，落到依赖该答案的路径上（今天唯一的生产消费者是封装修辞与
+    //! 诊断日志，没有行为分支）。
+    virtual bool IsSoftwareBackend();
+
+    //! 这一笔合成能不能交给后端自己算在 GPU 上（例如文字预乘色快路径要的
+    //! AlphaBlend_a）。默认 **false**：能力必须各后端自报，不能从 IsSoftware()
+    //! 反推（否则 IsSoftware() 一改语义，所有未覆写后端的"能否 GPU
+    //! 合成"跟着变）。
+    virtual bool IsGpuComposited() { return false; }
+
+    //! 图层/纹理的 CPU 像素缓冲能不能直接拿去批量写（插件直写扫描线，例如
+    //! layerExRaster / layerExDraw 的 `mainImageBufferForWrite`）。hardware
+    //! 后端 的 CPU 镜像是按需物化的权威副本，**仍然可写**，所以默认
+    //! true；只有"像素 权威完全搬去 GPU 且不提供物化"的后端才该报
+    //! false（今天没有这种后端）。 插件侧要用这个查询，不要用
+    //! IsSoftwareBackend()——那会把 hardware 下本来 能画的插件变成静默不画（G7
+    //! 的 S3）。纯查询，声明为 const。
+    virtual bool CanAccessLayerPixels() const { return true; }
     virtual const char *GetName() = 0;
     virtual krkr::render::TextureStorage GetTextureStorage() const = 0;
     virtual unsigned GetTextureSizeLimit() const { return 0; }
