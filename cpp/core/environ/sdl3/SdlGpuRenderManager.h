@@ -108,4 +108,15 @@ namespace krkr::sdl::gpu {
                                iTVPRenderMethod *method, iTVPTexture2D *target,
                                const tTVPRect &rctar, iTVPTexture2D *src,
                                const tTVPRect &rcsrc);
+
+    // 三角/透视形状（OperateTriangles，motionplayer 走的就是这条）的预判。
+    // pttar 是 4 个目标角点（LT/RT/LB/RB，与 OperateTriangles 同一约定），
+    // rcclip 是这一项的裁剪矩形。判据与真实三角派发一致
+    // （TryRectTriangles → TryGpuWarpTriangles → 软件）；形状不匹配时安全返回
+    // {false, ""}，不会让进程退出。
+    TakeOverProbe
+    WillTakeOverTriangles(iTVPRenderManager *manager, iTVPRenderMethod *method,
+                          iTVPTexture2D *target, const tTVPRect &rcclip,
+                          const tTVPPointD *pttar, iTVPTexture2D *src,
+                          const tTVPRect &rcsrc);
 } // namespace krkr::sdl::gpu

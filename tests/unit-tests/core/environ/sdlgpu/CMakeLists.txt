@@ -3,6 +3,7 @@ krkr2_add_catch2_tests(sdlgpu_tests
             warp_snapshot_reuse_test.cpp
             f1_coverage_test.cpp
             takeover_probe_test.cpp
+            takeover_triangle_test.cpp
     LIBRARIES krkr2core
     INCLUDES "${KRKR2CORE_PATH}" "${KRKR2CORE_PATH}/environ" "${KRKR2CORE_PATH}/visual")
 

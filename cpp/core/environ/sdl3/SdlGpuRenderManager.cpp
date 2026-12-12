@@ -969,6 +969,10 @@ namespace krkr::sdl::gpu {
                 }
                 {
                     KRKR2_ZONE("render.gpu.warp");
+                    if(Query().active) {
+                        Query().taken = true;
+                        return true;
+                    } // 预判
                     if(!gpu->WarpQuad(
                            *p.dst->Gpu(), *p.src->Gpu(), p.filter, p.blend,
                            p.clip.left, p.clip.top, p.clip.right - p.clip.left,
@@ -1170,7 +1174,19 @@ namespace krkr::sdl::gpu {
                                                     iTVPTexture2D *src,
                                                     const tTVPRect &rcsrc) {
                 krkr::sdl::gpu::TakeOverProbe result;
+                // 输入硬化：这些形状一律安全返回 false，绝不落到下游（历史
+                // 上"目标 640x480 + 源 120x80"会让硬件进程直接退出——预判在
+                // 查询模式下仍走到了真实的重采样路径）。
                 if(!method || !target || !src)
+                    return result;
+                if(target->GetFormat() != TVPTextureFormat::RGBA)
+                    return result;
+                if(rcsrc.get_width() <= 0 || rcsrc.get_height() <= 0 ||
+                   rctar.get_width() <= 0 || rctar.get_height() <= 0)
+                    return result;
+                if(rcsrc.left < 0 || rcsrc.top < 0 ||
+                   rcsrc.right > static_cast<tjs_int>(src->GetWidth()) ||
+                   rcsrc.bottom > static_cast<tjs_int>(src->GetHeight()))
                     return result;
                 QueryState &query = Query();
                 if(query.active) // 嵌套查询：不支持，原样返回
@@ -1179,15 +1195,75 @@ namespace krkr::sdl::gpu {
                 query.taken = false;
                 query.kind = FallbackKind::KindCount;
                 query.name.clear();
-                {
+                // 预判绝不能把引擎异常（如矩形的 "Out of
+                // Rectangle"）抛给调用方： 公共查询接口必须"安全返回
+                // false"，否则插件侧就是进程退出。
+                try {
                     std::pair<iTVPTexture2D *, tTVPRect> textures[1] = {
                         { src, rcsrc }
                     };
                     OperateRect(method, target, target, rctar,
                                 tRenderTexRectArray(textures));
+                } catch(...) {
+                    std::fprintf(stderr,
+                                 "[probe] 引擎异常已捕获，按不接管返回\n");
+                    query.active = false;
+                    query.kind = FallbackKind::KindCount;
+                    query.name.clear();
+                    return krkr::sdl::gpu::TakeOverProbe{};
                 }
-                result.willTakeOver =
-                    query.taken || query.kind == FallbackKind::KindCount;
+                result.willTakeOver = query.taken;
+                if(!result.willTakeOver &&
+                   query.kind != FallbackKind::KindCount)
+                    result.fallback = FallbackKindName(query.kind);
+                query.active = false;
+                query.kind = FallbackKind::KindCount;
+                query.name.clear();
+                return result;
+            }
+
+            // t42：三角/透视形状的预判。与 ProbeRect 同一套机制（查询模式 +
+            // NoteFallback 只记不计数），只是跑的是 OperateTriangles 那条派发
+            // （TryRectTriangles →
+            // TryGpuWarpTriangles），判据与真实三角绘制一致。
+            krkr::sdl::gpu::TakeOverProbe
+            ProbeTriangles(iTVPRenderMethod *method, iTVPTexture2D *target,
+                           const tTVPRect &rcclip, const tTVPPointD *pttar,
+                           iTVPTexture2D *src, const tTVPRect &rcsrc) {
+                krkr::sdl::gpu::TakeOverProbe result;
+                if(!method || !target || !src || !pttar)
+                    return result;
+                if(target->GetFormat() != TVPTextureFormat::RGBA)
+                    return result;
+                if(rcsrc.get_width() <= 0 || rcsrc.get_height() <= 0 ||
+                   rcclip.get_width() <= 0 || rcclip.get_height() <= 0)
+                    return result;
+                if(rcsrc.left < 0 || rcsrc.top < 0 ||
+                   rcsrc.right > static_cast<tjs_int>(src->GetWidth()) ||
+                   rcsrc.bottom > static_cast<tjs_int>(src->GetHeight()))
+                    return result;
+                QueryState &query = Query();
+                if(query.active)
+                    return result;
+                query.active = true;
+                query.taken = false;
+                query.kind = FallbackKind::KindCount;
+                query.name.clear();
+                try {
+                    tRenderTexQuadArray::Element tex[1] = {
+                        tRenderTexQuadArray::Element(src, pttar)
+                    };
+                    OperateTriangles(method, 1, target, target, rcclip, pttar,
+                                     tRenderTexQuadArray(tex));
+                } catch(...) {
+                    std::fprintf(stderr,
+                                 "[probe] 引擎异常已捕获，按不接管返回\n");
+                    query.active = false;
+                    query.kind = FallbackKind::KindCount;
+                    query.name.clear();
+                    return krkr::sdl::gpu::TakeOverProbe{};
+                }
+                result.willTakeOver = query.taken;
                 if(!result.willTakeOver &&
                    query.kind != FallbackKind::KindCount)
                     result.fallback = FallbackKindName(query.kind);
@@ -1543,6 +1619,12 @@ namespace krkr::sdl::gpu {
                 const bool areaDown = mode == 1 && sw >= dw && sh >= dh;
                 {
                     KRKR2_ZONE("render.gpu.resample");
+                    // 查询模式：重采样这一笔会真的发生，直接标记"会接管"并让调用方
+                    // 收尾（不真做，避免预判产生 GPU 工作）。
+                    if(Query().active) {
+                        Query().taken = true;
+                        return ResampleOutcome::Fallback;
+                    }
                     const bool ok = areaDown
                         ? gpu->ResampleArea(*result, *src->Gpu(), rcsrc.left,
                                             rcsrc.top, sw, sh, dw, dh)
@@ -1602,7 +1684,7 @@ namespace krkr::sdl::gpu {
                     if(outcome == ResampleOutcome::NothingToDraw)
                         return true; // 与软件一致：裁完没有像素可画
                     if(outcome == ResampleOutcome::Fallback)
-                        return false;
+                        return Query().active; // 预判：会接管（taken 已置位）
                 }
                 auto *dst = AsHybrid(tar);
                 auto *src = AsHybrid(textures[0].first);
@@ -1874,6 +1956,10 @@ namespace krkr::sdl::gpu {
                         Query().taken = true;
                         return true;
                     }
+                    if(Query().active) {
+                        Query().taken = true;
+                        return true;
+                    } // 预判
                     if(!gpu->BlendWithDst(*dst->Gpu(), *src1->Gpu(), op, opa, 0,
                                           src2->Gpu(), region))
                         return false;
@@ -2282,6 +2368,10 @@ namespace krkr::sdl::gpu {
                     // 即"把源矩形拷到目标矩形"（src==dst 时等价于无操作）。
                     if(src != dst) {
                         KRKR2_ZONE("render.gpu.copyrect");
+                        if(Query().active) {
+                            Query().taken = true;
+                            return true;
+                        } // 预判
                         if(!gpu->CopyRect(*dst->Gpu(), *src->Gpu(), rcsrc.left,
                                           rcsrc.top, dw, dh, rctar.left,
                                           rctar.top, dw, dh, true, false,
@@ -2300,6 +2390,10 @@ namespace krkr::sdl::gpu {
                 if(blur) {
                     {
                         KRKR2_ZONE("render.gpu.filter");
+                        if(Query().active) {
+                            Query().taken = true;
+                            return true;
+                        } // 预判
                         if(!gpu->BoxBlur(*dst->Gpu(), *src->Gpu(), rcsrc.left,
                                          rcsrc.top, dw, dh, rctar.left,
                                          rctar.top, kw, kh))
@@ -2316,6 +2410,10 @@ namespace krkr::sdl::gpu {
                             rcsrc.left == rctar.left && rcsrc.top == rctar.top;
                         if(!selfCopy) {
                             KRKR2_ZONE("render.gpu.copyrect");
+                            if(Query().active) {
+                                Query().taken = true;
+                                return true;
+                            } // 预判
                             if(!gpu->CopyRect(*dst->Gpu(), *src->Gpu(),
                                               rcsrc.left, rcsrc.top, dw, dh,
                                               rctar.left, rctar.top, dw, dh,
@@ -2488,7 +2586,7 @@ namespace krkr::sdl::gpu {
                     if(outcome == ResampleOutcome::NothingToDraw)
                         return true; // 与软件一致：裁完没有像素可画
                     if(outcome == ResampleOutcome::Fallback)
-                        return false;
+                        return Query().active; // 预判：会接管（taken 已置位）
                 }
                 // tTVPRect 的 right/bottom 是开区间；倒置的 rect 表示翻转。
                 const int sw = std::abs(rcsrc.right - rcsrc.left);
@@ -2581,6 +2679,10 @@ namespace krkr::sdl::gpu {
                             Query().taken = true;
                             return true;
                         }
+                        if(Query().active) {
+                            Query().taken = true;
+                            return true;
+                        } // 预判
                         if(!gpu->BlendWithDst(*dst->Gpu(), srcGpu, dstOp, opa,
                                               0, nullptr, region, sourceColor,
                                               alphaThreshold))
@@ -2608,6 +2710,10 @@ namespace krkr::sdl::gpu {
                         Query().taken = true;
                         return true;
                     } // 预判：前置条件都过了，会接管
+                    if(Query().active) {
+                        Query().taken = true;
+                        return true;
+                    } // 预判
                     if(!gpu->CopyRect(*dst->Gpu(), srcGpu, sx, sy, sw, sh,
                                       rdst.left, rdst.top, dw, dh, exactCopy,
                                       flipX, flipY, blendMode)) {
@@ -2667,6 +2773,17 @@ namespace krkr::sdl::gpu {
             capability->SetStencilState(compare, ref, writeMask);
     }
 
+    TakeOverProbe
+    WillTakeOverTriangles(iTVPRenderManager *manager, iTVPRenderMethod *method,
+                          iTVPTexture2D *target, const tTVPRect &rcclip,
+                          const tTVPPointD *pttar, iTVPTexture2D *src,
+                          const tTVPRect &rcsrc) {
+        auto *passthrough = dynamic_cast<SoftwarePassthrough *>(manager);
+        if(!passthrough)
+            return TakeOverProbe{};
+        return passthrough->ProbeTriangles(method, target, rcclip, pttar, src,
+                                           rcsrc);
+    }
     TakeOverProbe WillTakeOver(iTVPRenderManager *manager,
                                iTVPRenderMethod *method, iTVPTexture2D *target,
                                const tTVPRect &rctar, iTVPTexture2D *src,
