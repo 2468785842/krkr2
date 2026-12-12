@@ -72,11 +72,12 @@ krkr2_add_catch2_tests(locale_format_tests
 `full` 的用例数随工作区改动变化，以 `ctest -N` 为准；隔离范围的数字同时被
 `.github/workflows/headless-tests.yml` 的闭包断言引用，改名或增删用例要同步那边。
 
-`full` = 389 的取法（2026-12-12，Windows Debug）：
+`full` = 389 的取法（2026-12-12，Windows Debug，构建目录用文档约定的 `out/windows/debug`；
+条数只与下面这些开关有关，与目录名无关）：
 
 ```sh
-cmake --preset windows-debug -B out/windows/w-coresem -DENABLE_TESTS=ON
-ctest --test-dir out/windows/w-coresem -N | Select-String 'Total Tests'   # → 389
+cmake --preset windows-debug -B out/windows/debug -DENABLE_TESTS=ON
+ctest --test-dir out/windows/debug -N | Select-String 'Total Tests'   # → 389
 ```
 
 该数字成立的前置条件：`ENABLE_TESTS=ON`、`KRKR2_BUILD_APP=ON`、`BUILD_TOOLS=ON`、
