@@ -287,3 +287,80 @@ G7 若改语义，这 4 行是第一个要同步改的对照面——它们现�
   "翻转后行为"没有任何现网基线可比，必须等 G8 的夹具。
 - `LayerIntf.cpp:64` 与 `RenderManager.cpp:5069` 都是进程级 static：语义切换**必须重启进程**才生效，
   测试里两个 manager 共存时断言的是全局 manager（`sdlgpu_test.cpp:3716` 有顺序依赖）。
+
+## 2026-12-12 G7 实施记录：三问拆开、值不翻转
+
+按上一节的 S1–S7 落地。**hardware 下 `IsSoftware()` 仍如实报 true**（CPU 镜像按需物化、
+仍是权威副本），拆的是「谁在算」「算在哪」「能不能读」这三件事。
+
+| 步骤 | 落点 | 结果 |
+|---|---|---|
+| S1 | `RenderManager.h/.cpp` | 新增 `IsSoftwareBackend()`（默认按注册名判断：`Software` 命中、`hardware` 不命中，所以 sdl3 不用覆写）；`IsGpuComposited()` 默认从 `!IsSoftware()` 改成显式 `false`，软件管理器显式覆写 `false`；`IsSoftware()` 注释写死为「CPU 读同步且权威」；新增 `CanAccessLayerPixels() const`（默认 true） |
+| S2 | `RenderManager.cpp` 的 `TVPIsSoftwareRenderManager()` | `KRKR2_GPU_STATS` 下一次性打 `[mgrsem] backend=… softwareBackend=… gpuComposited=… cpuPixelAuthority=… canAccessLayerPixels=…` |
+| S3 | `cpp/plugins/layerExBase.hpp:167` | 判据 `TVPIsSoftwareRenderManager()` → `TVPGetRenderManager()->CanAccessLayerPixels()`；注释写明**禁用 `IsSoftwareBackend()`**（hardware 下会让 `_buffer` 为空，`LayerExRaster.cpp:54` early-return、`LayerExDraw.cpp:1964-1973` 明写"非软件不画"） |
+| S7 | `LayerIntf.cpp` | `static bool IsGPU()` → `static bool TVPUsesGpuOwnedCompletion()`（恒 false），4 个决策点（`PiledCopy`/`InternalComplete`/`CompleteForWindow`/`Complete`）行为不变；注释说明它是 OGL 时代"GPU 持有权威像素"通道，与 SDL_GPU 的 CPU 镜像模型相反 |
+| 9-patch | `LayerBitmapIntf.cpp:1172` | **不切**。切换判据用 t18 实测：非软件分支从不解析 margin、脚本拿到 `null`、margin 全 0 时一个像素都不画、margin=(2,2,2,2) 时只画 4 个像素且 `x>=2 && y>=2` 保持初值 |
+| motionplayer | — | 不动（G8/t13） |
+
+**残留 `IsSoftware()` 读行：16 → 13（实测，同一口径）**
+
+- 去掉 3 行：`RenderManager.h:271`（`IsGpuComposited()` 默认实现不再读）、`LayerIntf.cpp:64`
+  （`IsGPU()` 静态缓存）、`layerExBase.hpp:167`（插件像素缓冲）。
+- 剩余 13 = 引擎 4（`SdlGpuRenderManager.cpp:475` 转发内的 `soft->IsSoftware()`、
+  `LayerBitmapIntf.cpp:1172` 9-patch、`RenderManager.cpp:5087` 退出期回收、
+  `RenderManager.cpp:5115` 封装体）+ motionplayer 9（`PlayerRenderInternal.cpp:575/588/705`、
+  `PlayerRenderTargets.cpp:532/551/581`、`PrivateMotionGLL.cpp:203/222/250`）。
+- **为什么到不了 12**：再少一行只能动 (a) 退出期回收（`!IsSoftware()`→`!IsSoftwareBackend()`
+  会**改变行为**：hardware 退出时开始回收延迟删除队列，t2 把它列为"唯一的行为变化"，
+  留给 G10 前的专项确认）；(b) 封装体自身（`TVPIsSoftwareRenderManager()` 就是"CPU 读权威"
+  这个语义的载体，删不得）；(c) 9-patch（按验收不切）；(d) motionplayer（归 G8）。
+  另外 4 行单测断言（`sdlgpu_test.cpp` 的 t4）与 1 处注释死码（`layerExPerspective.cpp:256`）
+  不计入读行，本轮未动。
+
+**S3 的可观测证据（真画出来，不只是判据级）**
+
+`Layer.copyRaster` 是 `layerExRaster` 插件挂在 `Layer` 上的方法，它直接写
+`mainImageBufferForWrite` 拿到的缓冲，拿不到就抛 `copyRaster cannot write the layer image`。
+用 `Plugins.link("layerExRaster.dll")` 的临时夹具（放在 `out/`，因为
+`tools/game-smoke/repros/fixtures/` 不在 G7 的 inScope）在 32×32 图层上把一张
+"黑底 + (8,8) 起 16×16 绿块"的源整幅拷过去再 `saveLayerImage`：
+
+| 二进制 | software | hardware |
+|---|---|---|
+| G7 之后（本提交） | ok，sha256 `B2C1D96879190696…` | 同左 |
+| G7 之前快照（`w-g0-clean`，f3030206） | 同左 | 同左 |
+
+四组产物**逐字节相同**，像素抽查 `(0,0)=(0,0,0,255)`、`(16,16)=(0,255,0,255)`、
+`(28,16)=(0,0,0,255)`——即 `copyRaster` 真的写进了图层，且两个后端都画。
+探针脚本正文见本节末尾（临时目录，跑完即删）。
+
+**已知瑕疵**：三个查询 `IsSoftware()` / `IsGpuComposited()` / `GetName()` **不是 const**
+（`const iTVPRenderManager*` 上调不动），而它们的既有覆写在 `cpp/core/environ/sdl3/`，
+改签名要动 renderer 的热点文件、并发成本高于收益，所以本轮只有新增的
+`CanAccessLayerPixels()` 是 const。等 sdl3 那两个覆写顺手 const 化时回填一次即可，
+不作为任何任务的判据。
+
+**未做 / 后续**：motionplayer（G8/t13）；设备 `Reset()` 的图集整清（sdl3 一行调用，
+见字形图集 note）；退出期回收改用 `IsSoftwareBackend()`（行为变化，留给 G10 前）。
+`LayerExDraw`（blend2d 那条）本轮没有驱动起来（缺绘制夹具），它的"画"仍然只有代码级
+依据：判据同样是 `CanAccessLayerPixels()`，且 `LayerExDraw.cpp:1964-1973` 的注释与
+`LayerExRaster` 同源。
+
+探针脚本（G7/S3 的可观测证据，`out/t11-layerex-probe/startup.tjs`）：
+
+```tjs
+Plugins.link("layerExRaster.dll");
+var win = new Window(); win.setSize(32, 32); win.visible = true;
+global.root = new Layer(win, null);
+root.setSize(32, 32); root.setImageSize(32, 32); root.type = ltOpaque;
+root.fillRect(0, 0, 32, 32, 0xff102030);
+global.src = new Layer(win, root);
+src.setSize(32, 32); src.setImageSize(32, 32); src.visible = false;
+src.fillRect(0, 0, 32, 32, 0xff000000);
+src.fillRect(8, 8, 16, 16, 0xff00ff00);
+global.dest = new Layer(win, root);
+dest.setSize(32, 32); dest.setImageSize(32, 32); dest.visible = false;
+dest.fillRect(0, 0, 32, 32, 0xff000000);
+dest.copyRaster(src, 0, 32, 1, 0); // maxh=0 → 不位移，等价整幅拷贝
+dest.saveLayerImage(System.dataPath + "layerExRaster.bmp", "bmp");
+```

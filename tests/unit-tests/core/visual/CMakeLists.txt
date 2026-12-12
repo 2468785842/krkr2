@@ -25,6 +25,13 @@ krkr2_add_catch2_tests(glyph_atlas_tests
     INCLUDES "${KRKR2CORE_PATH}" "${KRKR2CORE_PATH}/visual"
         "${KRKR2CORE_PATH}/tjs2" "${KRKR2CORE_PATH}/common")
 
+# G7：IsSoftware() 三合一语义拆分后的四个查询（默认值、注册名判据、软件后端一致性）。
+krkr2_add_catch2_tests(issoftware_semantics_tests
+    SOURCES issoftware_semantics_test.cpp
+    LIBRARIES krkr2core
+    INCLUDES "${KRKR2CORE_PATH}" "${KRKR2CORE_PATH}/visual"
+        "${KRKR2CORE_PATH}/tjs2" "${KRKR2CORE_PATH}/common")
+
 if(KRKR2_BUILD_APP)
     krkr2_add_catch2_tests(pvrtc_decoder_tests
         SOURCES pvrtc_decoder_test.cpp ${CMAKE_SOURCE_DIR}/cpp/core/visual/PVRTCDecoder.cpp

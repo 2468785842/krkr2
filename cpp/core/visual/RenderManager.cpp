@@ -5129,7 +5129,7 @@ bool TVPIsSoftwareRenderManager() {
                          "gpuComposited=%d cpuPixelAuthority=%d "
                          "canAccessLayerPixels=%d\n",
                          mgr->GetName(), int(mgr->IsSoftwareBackend()),
-                         int(mgr->IsGpuComposited()), int(mgr->IsSoftware()),
+                         int(mgr->IsGpuComposited()), int(ret),
                          int(mgr->CanAccessLayerPixels()));
         }
     }
