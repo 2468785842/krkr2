@@ -172,6 +172,13 @@ if(KRKR2_ENABLE_CIALLLANG)
                          "${CMAKE_BINARY_DIR}/ciallang-src" EXCLUDE_FROM_ALL)
     endif()
     add_library(core_ciallang_bridge OBJECT CiallangRuntime.cpp)
+    # CiallangRuntime.cpp 经 tjsScriptBlock.h / tjsInterCodeGen.h 包含 bison 生成的
+    # tjs.tab.hpp。这条边原来只挂在 tjs2 上（上面的 add_dependencies），OBJECT 库
+    # 没有它，Ninja 在全新构建目录里可以先调度这个编译单元，报
+    # `C1083: cannot open include file: 'tjs.tab.hpp'`，重跑才通过。
+    # 它不包含 tjsDateWordMap.inc（那是 tjsDateParser.cpp 的事，已由 tjs2 的
+    # GENERATE_TJS_DATE_WORDS 边覆盖），所以这里只补解析器生成这一条。
+    add_dependencies(core_ciallang_bridge GENERATE_CPP_FILES)
     target_compile_features(core_ciallang_bridge PRIVATE cxx_std_20)
     target_include_directories(core_ciallang_bridge PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
