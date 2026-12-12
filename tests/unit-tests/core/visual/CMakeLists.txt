@@ -8,6 +8,15 @@ krkr2_add_catch2_tests(character_code_tests
     SOURCES character_code_test.cpp
     INCLUDES ${CMAKE_SOURCE_DIR}/cpp/core/visual ${CMAKE_SOURCE_DIR}/cpp/core/tjs2)
 
+# G5-B1b：字形身份号（B2 图集的键）与文字路径的裁剪/取源几何。
+# 用例要构造真的 tTVPCharacterData（ctor/dtor 在 CharacterData.cpp），所以链
+# krkr2core；Blur/Bold 的像素搬运走 tvpgl 的软件函数指针，夹具自己调 TVPInitTVPGL()。
+krkr2_add_catch2_tests(glyph_identity_tests
+    SOURCES glyph_identity_test.cpp
+    LIBRARIES krkr2core
+    INCLUDES "${KRKR2CORE_PATH}" "${KRKR2CORE_PATH}/visual"
+        "${KRKR2CORE_PATH}/tjs2" "${KRKR2CORE_PATH}/common")
+
 if(KRKR2_BUILD_APP)
     krkr2_add_catch2_tests(pvrtc_decoder_tests
         SOURCES pvrtc_decoder_test.cpp ${CMAKE_SOURCE_DIR}/cpp/core/visual/PVRTCDecoder.cpp
