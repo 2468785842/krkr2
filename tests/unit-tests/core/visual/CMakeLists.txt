@@ -13,7 +13,7 @@ krkr2_add_catch2_tests(character_code_tests
 # krkr2core；Blur/Bold 的像素搬运走 tvpgl 的软件函数指针，夹具自己调 TVPInitTVPGL()。
 krkr2_add_catch2_tests(glyph_identity_tests
     SOURCES glyph_identity_test.cpp
-    LIBRARIES krkr2core
+    LIBRARIES core_visual_module
     INCLUDES "${KRKR2CORE_PATH}" "${KRKR2CORE_PATH}/visual"
         "${KRKR2CORE_PATH}/tjs2" "${KRKR2CORE_PATH}/common")
 
@@ -21,14 +21,14 @@ krkr2_add_catch2_tests(glyph_identity_tests
 # 子矩形写入回归。用软件纹理当页，不需要 GPU。
 krkr2_add_catch2_tests(glyph_atlas_tests
     SOURCES glyph_atlas_test.cpp
-    LIBRARIES krkr2core
+    LIBRARIES core_visual_module
     INCLUDES "${KRKR2CORE_PATH}" "${KRKR2CORE_PATH}/visual"
         "${KRKR2CORE_PATH}/tjs2" "${KRKR2CORE_PATH}/common")
 
 # G7：IsSoftware() 三合一语义拆分后的四个查询（默认值、注册名判据、软件后端一致性）。
 krkr2_add_catch2_tests(issoftware_semantics_tests
     SOURCES issoftware_semantics_test.cpp
-    LIBRARIES krkr2core
+    LIBRARIES core_visual_module
     INCLUDES "${KRKR2CORE_PATH}" "${KRKR2CORE_PATH}/visual"
         "${KRKR2CORE_PATH}/tjs2" "${KRKR2CORE_PATH}/common")
 
@@ -36,14 +36,14 @@ krkr2_add_catch2_tests(issoftware_semantics_tests
 # 非 Windows 上退化成占位用例（macOS/Linux 走内置 Noto，路径不同）。
 krkr2_add_catch2_tests(font_candidates_tests
     SOURCES font_candidates_test.cpp
-    LIBRARIES krkr2core
+    LIBRARIES core_visual_module
     INCLUDES "${KRKR2CORE_PATH}" "${KRKR2CORE_PATH}/visual"
         "${KRKR2CORE_PATH}/tjs2" "${KRKR2CORE_PATH}/common")
 
 # t39：字体系统必须能在没有 Window/Layer 时就绪（无窗 `new Font()` 段错误的回归）。
 krkr2_add_catch2_tests(font_system_bootstrap_tests
     SOURCES font_system_bootstrap_test.cpp
-    LIBRARIES krkr2core
+    LIBRARIES core_visual_module
     INCLUDES "${KRKR2CORE_PATH}" "${KRKR2CORE_PATH}/visual"
         "${KRKR2CORE_PATH}/tjs2" "${KRKR2CORE_PATH}/common")
 
