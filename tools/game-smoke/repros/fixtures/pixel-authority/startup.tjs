@@ -16,19 +16,22 @@
 //   pixel-authority:copy9Patch=<l,t,r,b>|null      返回值：margin 矩形，或 null
 //   pixel-authority:saved <path>                   落盘路径（BMP 是像素级证据）
 //
-// 2026-12-12 实测（software 与 hardware 两个后端一致，因为 IsSoftware() 转发软件管理器）：
-//   getPixel=0xcc6633（setPixel 传 0x3366cc —— SetPointMain 内部做 TVP_REVRGB，
-//     脚本 getPixel 不再换回来，所以脚本可见的往返差一个 R/B 交换，见
-//     tests/unit-tests/core/semantics/pixel_authority_test.cpp 的实测断言）；
-//   mainImageBuffer 非 0、mainImageBufferPitch=96（24x24 图层）；
+// 2026-12-12 实测（headless，software 与 hardware 两个后端逐行一致；hardware 侧同时
+// 打出 `[gpu] shared SDL_GPUDevice created: driver=vulkan`）：
+//   getPixel=13395507（= 0xcc6633。setPixel 传 0x3366cc —— SetPointMain 内部做
+//     TVP_REVRGB，脚本 getPixel 不再换回来，所以脚本可见的往返差一个 R/B 交换；C++ 侧
+//     同一事实见 tests/unit-tests/core/semantics/pixel_authority_test.cpp）；
+//   mainImageBuffer / mainImageBufferForWrite 非 0 且二者相同、
+//     mainImageBufferPitch=96（24x24 图层）；
 //   copy9Patch=2,2,2,2（非 null）。
 //   若 G7 把 9-patch 切到非软件分支，这里会变成 `copy9Patch=null`，而且因为那条分支
 //   从不解析 margin（LayerBitmapIntf.cpp:1172-1226），目标图基本不会被画到——那时必须
 //   同时更新驱动与本注释。
 //
-// 驱动：仓库还没有 pixel-authority 的驱动脚本；自动化时按
-// tools/game-smoke/repros/fillcolor_opa_repro.py 的形态加一个（读 BMP + 比对上面的
-// 打印行）。本夹具随 G7 一起落地，暂列在 G7 待办里。
+// 运行方式：本夹具没有专用驱动，需手工跑（或按 fillcolor_opa_repro.py 的形态补一个）：
+//   <engine> --game <本目录的临时副本> --headless --frames=10 --renderer=software
+// 落盘写到 System.dataPath（<game>/savedata/），所以**必须在临时副本里跑**，
+// 不要在仓库树里直接跑（会在夹具目录下留 savedata/）。
 
 const PATCH_SIZE = 13;   // 1px 标记边框 + 11x11 内部
 const DEST_SIZE = 24;
@@ -49,17 +52,17 @@ root.visible = true;
 
 // ---------------------------------------------------------------------------
 // 1) Bitmap.getPixel / setPixel 往返（脚本 Bitmap 的对象类型是 tTVPBaseBitmap）
+// 十进制打印，避免依赖 TJS 的格式化函数；0xcc6633 == 13428275。
 // ---------------------------------------------------------------------------
 global.bmp = new Bitmap(8, 8);
 bmp.setPixel(3, 2, 0x3366cc);
-Debug.message("pixel-authority:getPixel=0x" +
-              format("%06x", bmp.getPixel(3, 2)));
+Debug.message("pixel-authority:getPixel=" + bmp.getPixel(3, 2));
 
 // ---------------------------------------------------------------------------
 // 2) Layer.mainImageBuffer / mainImageBufferForWrite / mainImageBufferPitch
 //    目标图层 24x24；这三个属性就是脚本能拿到的全部像素信息（解引用要插件）。
 // ---------------------------------------------------------------------------
-global.dest = new Layer(win, null);
+global.dest = new Layer(win, root); // 第二个图层要挂在 root 下：null 会再抢一次 primary layer
 dest.setSize(DEST_SIZE, DEST_SIZE);
 dest.setImageSize(DEST_SIZE, DEST_SIZE);
 dest.visible = false;
@@ -77,7 +80,7 @@ Debug.message("pixel-authority:mainImageBufferForWrite=" +
 //      左列 y=4..8 不透明 → scale.top=4/bottom=9；右列 y=3..9 → margin.top/bottom=2
 //    fillRect 写的是颜色本身（含 alpha），colorRect 才会按 opa 混合。
 // ---------------------------------------------------------------------------
-global.patch = new Layer(win, null);
+global.patch = new Layer(win, root);
 patch.setSize(PATCH_SIZE, PATCH_SIZE);
 patch.setImageSize(PATCH_SIZE, PATCH_SIZE);
 patch.visible = false;
