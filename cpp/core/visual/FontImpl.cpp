@@ -20,6 +20,7 @@
 #include "PackagedAsset.h"
 #include "StorageImpl.h"
 #include "BinaryStream.h"
+#include "FontSystem.h"
 
 tTJSHashTable<ttstr, TVPFontNamePathInfo, tTVPttstrHash> TVPFontNames;
 static ttstr TVPResolvedDefaultFontName;
@@ -29,6 +30,27 @@ void TVPGetAllFontList(std::vector<ttstr> &list) {
     for(auto it = TVPFontNames.GetFirst(); it != itend; ++it) {
         list.push_back(it.GetKey());
     }
+}
+
+//---------------------------------------------------------------------------
+// 字体系统就绪化。`TVPInializeFontRasterizers()` 定义在
+// impl/LayerBitmapImpl.cpp，
+// 没有头文件声明（只有那一个文件在用），这里按外部链接引用。
+extern void TVPInializeFontRasterizers();
+
+FontSystem *TVPEnsureFontSystemInitialized() {
+    if(!TVPFontSystem) {
+        // 首次就绪：创建 FreeType 光栅器 + FontSystem。两者构造都不需要位图，
+        // 也不需要字形已枚举（默认 face 名由 ConstructDefaultFont 读全局串）。
+        TVPInializeFontRasterizers();
+        // 这条在"脚本在启动流程完成前就跑起来"的异常时序下才会出现；
+        // 正常启动由 TVPInitFontNames() 末尾保证非空，所以这里只记诊断。
+        if(!TVPFontSystem)
+            G_CoreLog.critical(
+                "font system is not initialized; `new Font()` would crash. "
+                "The engine must run TVPInitFontNames() during startup.");
+    }
+    return TVPFontSystem;
 }
 
 static FT_Library TVPFontLibrary;
@@ -308,6 +330,13 @@ void TVPInitFontNames() {
              "least \"default.ttf\" exists"),
             "Exception Occured");
     }
+
+    // 字体系统（FontSystem + 光栅器）在这一步就绪：以前它只在第一次创建
+    // Window/Layer（`tTVPNativeBaseBitmap` 构造）时才被拉起，于是**没有 Window
+    // 的 脚本里 `new Font()`**
+    // 会对空指针取成员（0xC0000005）。启动期这里是必经之路 （`Application.cpp`
+    // 的 `TVPInitFontNames()`），所以脚本开始执行前一定非空。
+    TVPEnsureFontSystemInitialized();
 }
 //---------------------------------------------------------------------------
 TVPFontNamePathInfo *TVPFindFont(const ttstr &fontname) {

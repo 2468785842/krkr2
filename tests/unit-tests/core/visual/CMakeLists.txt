@@ -40,6 +40,13 @@ krkr2_add_catch2_tests(font_candidates_tests
     INCLUDES "${KRKR2CORE_PATH}" "${KRKR2CORE_PATH}/visual"
         "${KRKR2CORE_PATH}/tjs2" "${KRKR2CORE_PATH}/common")
 
+# t39：字体系统必须能在没有 Window/Layer 时就绪（无窗 `new Font()` 段错误的回归）。
+krkr2_add_catch2_tests(font_system_bootstrap_tests
+    SOURCES font_system_bootstrap_test.cpp
+    LIBRARIES krkr2core
+    INCLUDES "${KRKR2CORE_PATH}" "${KRKR2CORE_PATH}/visual"
+        "${KRKR2CORE_PATH}/tjs2" "${KRKR2CORE_PATH}/common")
+
 if(KRKR2_BUILD_APP)
     krkr2_add_catch2_tests(pvrtc_decoder_tests
         SOURCES pvrtc_decoder_test.cpp ${CMAKE_SOURCE_DIR}/cpp/core/visual/PVRTCDecoder.cpp
