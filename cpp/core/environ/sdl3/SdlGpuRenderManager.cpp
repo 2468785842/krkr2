@@ -2411,9 +2411,22 @@ namespace krkr::sdl::gpu {
                 // 目标"是裁剪、对放大是插值拉伸，与 GPU 最近邻缩放的语义
                 // 不同（tslm 的背景 1280x960→1280x720 实测会被放大）。
                 // 走到这里时 Linear/Cubic 的缩放已经在上面重采样成 1:1 了。
+                // 带上矩形：G10 翻转默认值之后，"还剩几笔缩放回退"必须能直
+                // 接对到具体场景，否则会被当成噪声。
                 if(sw != dw || sh != dh) {
-                    if(IsSupportedName(name))
+                    if(IsSupportedName(name)) {
+                        static std::set<std::string> announcedScale;
+                        if(announcedScale.insert(name).second)
+                            std::fprintf(
+                                stderr,
+                                "[gpu-fallback] %s 的缩放请求回退软件："
+                                "源 (%d,%d)-(%d,%d) %dx%d → 目标 %dx%d"
+                                "（StretchType=%d）\n",
+                                name.c_str(), rcsrc.left, rcsrc.top,
+                                rcsrc.right, rcsrc.bottom, sw, sh, dw, dh,
+                                StretchTypeValue());
                         NoteFallback(FallbackKind::Scale, name);
+                    }
                     return false;
                 }
                 {
