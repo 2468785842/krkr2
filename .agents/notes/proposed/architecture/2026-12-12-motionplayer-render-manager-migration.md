@@ -2,69 +2,178 @@
 
 Status: proposed
 
-总计划 G8 的设计稿（[完全 GPU 后端计划](2026-12-11-full-gpu-backend-plan.md)，已定决策 4）。本文只做调用点清单与迁移设计，不改代码。
-行号基于 `dev` @ `0609a157` 加本分支的计划提交（`d0ee7952`）。
+总计划 G8 的设计稿（[完全 GPU 后端计划](2026-12-11-full-gpu-backend-plan.md)，已定决策 4）。本文只做调用点清单与迁移设计；迁移本身还没动。
+行号原基于 `dev` @ `0609a157` 加本分支的计划提交（`d0ee7952`），**2026-12-12 由 t4（G8 前置）按 `full-gpu-backend` @ `25adad16` + 骨架改动逐条复核并更正**：两份文件的 `gl*` 实测是 36 处（不是 34），GL 头、`IsSoftware()`、`RenderManager`/`SdlGpu*`/`D3DAdaptor` 的引用行号均按实测重写，见「G8 前置（t4）实测复核」一节。
 
 ## 现状事实
 
-| 项 | 事实（位置） |
+| 项 | 事实（位置，2026-12-12 复核） |
 |---|---|
-| 裸 GL 头 | `cpp/plugins/motionplayer/PrivateMotionGLL.cpp:19-23`、`PlayerRenderTargets.cpp:18-22` 条件包含 `GLES2/gl2.h` 或 `ogl/ogl_common.h`；非 headless 构建下插件传递依赖 GLEW（`cpp/core/visual/CMakeLists.txt:107-108`） |
-| 裸 GL 调用 | 共 34 处，全部集中在两份逐字重复的模板三函数里：`PrivateMotionGLL.cpp:213-219`（7）、`:235-249`（12）、`:260`（1）；`PlayerRenderTargets.cpp:544-550`（7）、`:568-582`（12）、`:593`（1） |
-| `IsSoftware()` 调用点 | 6 处 + 1 处封装：`PrivateMotionGLL.cpp:172/212/231/259`、`PlayerRenderTargets.cpp:463/543/562/592`、`PlayerRenderInternal.cpp:571`（`isAccurateSlaRenderEnabled`） |
-| GPU 方法名 | `*_color`/`*_AlphaTest` 共 10 个名字（`PrivateMotionGLL.cpp:151-165`、`PlayerRenderTargets.cpp:436-454`）在全仓库**没有任何注册**：软件只注册 62 个名字，`GetRenderMethod(name)` 查不到即返回 `nullptr` 并上报 unsupported（`cpp/core/visual/RenderManager.cpp:2463-2477`） |
-| `hardware` 下的实际行为 | `IsSoftware()` 如实转发软件管理器（`SdlGpuRenderManager.cpp:269`），所以两个 `select*RenderMethod` 恒走软件分支；模板三函数先调 `BeginStencil`/`EndStencil`（转发软件，基类空实现，`SdlGpuRenderManager.cpp:308-313`），再因 `IsSoftware()` 为真跳过裸 GL。即**今天 hardware 下模板完全不生效**，也没有 GL 上下文被触碰 |
-| 模板缓冲 | SDL_GPU 后端所有渲染通道都只带颜色附件（`SdlGpu.cpp:433/844/1008/...` 的 `SDL_BeginGPURenderPass(cmd,&info,1,nullptr)`），没有深度/模板纹理 |
-| 几何绘制 | 两条路径都经 `OperateTriangles`（`PrivateMotionGLL.cpp:372/425`、`PlayerRenderTargets.cpp:609/662`），每个四边形 2 个三角形、逐格调用；`hardware` 下只有轴对齐矩形被接管，其余回退软件 |
-| 渲染目标 | `SetRenderTarget(targetTexture)`（`PrivateMotionGLL.cpp:209/581`、`PlayerRenderTargets.cpp:540`）；目标纹理来自 `GetDrawTargetBitmap` + `GetTextureForRender(true,&clipRect)`（`PrivateMotionGLL.cpp:566-574`）或 `D3DAdaptor::ensureTargetTexture` 的 `CreateTexture2D`（`D3DAdaptor.cpp:124`） |
-| 像素出口 | D3DAdaptor 捕获走 `GetScanLineForRead` 整幅回读后 `Update(false)`（`D3DAdaptor.cpp:87-94/151-170`）；SLA 路径由 `Layer_UpdateRect` 触发 `Draw_GPU` |
+| 裸 GL 头 | `cpp/plugins/motionplayer/PrivateMotionGLL.cpp:19-23`、`PlayerRenderTargets.cpp:19-23`（两份逐字相同：`#if __EMSCRIPTEN__` → `GLES2/gl2.h`，`#elif !KRKR2_WASMTIME_HEADLESS` → `ogl/ogl_common.h`）；非 headless 构建下插件传递依赖 GLEW（`cpp/core/visual/CMakeLists.txt:107-108`） |
+| 裸 GL 调用 | 共 **36 处**（两份各 18，非 34）：GLL `:204-210`（7）、`:226-240`（10）、`:251`（1）；D3D `:533-539`（7）、`:557-571`（10）、`:582`（1） |
+| `IsSoftware()` 调用点 | 直接调用 **8 处**（骨架前：GLL `172/212/231/259`、`PlayerRenderTargets.cpp:463/543/562/592`）+ 1 处封装（`PlayerRenderInternal.cpp:574`，`isAccurateSlaRenderEnabled`）。骨架把两个 `select*` 里的各 1 处收敛进共享选择器（`PlayerRenderInternal.cpp:587/645`），模板三函数里的 6 处未动 |
+| GPU 方法名 | `*_color`/`*_AlphaTest` 共 10 个名字（`PrivateMotionGLL.cpp:146-167`、`PlayerRenderTargets.cpp:432-456`）在全仓库**没有任何注册**：软件只注册 62 个名字，`GetRenderMethod(name)` 查不到即 `krkr::renderhost::ReportUnsupportedOperation(name, GetName())` 并返回 `nullptr`（`cpp/core/visual/RenderManager.cpp:2544-2559`） |
+| `hardware` 下的实际行为 | `IsSoftware()` 如实转发软件管理器（`SdlGpuRenderManager.cpp:310`；同一处 `:316` 把 `IsGpuComposited()` 覆盖为 true），所以两个 `select*RenderMethod` 恒走软件分支；模板三函数先调 `BeginStencil`/`EndStencil`（`:349-352` 转发软件，基类空实现 `RenderManager.h:281-282`），再因 `IsSoftware()` 为真跳过裸 GL。即**今天 hardware 下模板完全不生效**，也没有 GL 上下文被触碰 |
+| 模板缓冲 | SDL_GPU 后端所有渲染通道都只带颜色附件（`SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr)`：`SdlGpu.cpp:513/924/1088/1416/1682/1936/2525/2767`），没有深度/模板纹理 |
+| 几何绘制 | 两条路径都经 `OperateTriangles`（`PrivateMotionGLL.cpp:363/416`、`PlayerRenderTargets.cpp:598/651`），每个四边形 2 个三角形、逐格调用；`hardware` 下只有轴对齐矩形被接管，其余回退软件 |
+| 渲染目标 | `SetRenderTarget(targetTexture)`（`PrivateMotionGLL.cpp:200/572`、`PlayerRenderTargets.cpp:529`）；目标纹理来自 `GetDrawTargetBitmap` + `GetTextureForRender(true,&clipRect)`（`PrivateMotionGLL.cpp:557/565`）或 `D3DAdaptor::ensureTargetTexture` 的 `CreateTexture2D`（`D3DAdaptor.cpp:124`） |
+| 像素出口 | D3DAdaptor 捕获走 `GetScanLineForRead` 整幅回读（`D3DAdaptor.cpp:167`）后 `layer->Update(false)`（`:94`）；SLA 路径由 `Layer_UpdateRect` 触发 `Draw_GPU` |
 
-"约 36 处 gl* 调用"的实测数是 34 处（7+12+1 两份），差异只是计数口径。
+"约 36 处 gl* 调用"的原始估计是对的：实测 36 = 18 + 18。早先记的"34 = 7+12+1 两份"是把两段 `apply*Stencil*` 的 10 处误计成 12 处（`7+12+1=20` 也与 34 自相矛盾），以本节实测为准。
 
 ## 调用点清单与所需能力
 
 ### A. 方法选择（非 GL，但属于迁移范围）
 
+骨架落地后两个 `select*` 都只剩一行转发，决策逻辑在共享实现里（见「G8 前置（t4）」）。
+
 | 调用点 | 现状 | 所需能力 | 结论 |
 |---|---|---|---|
-| `PrivateMotionGLL.cpp:168-190` `selectPrivateMotionGLLRenderMethodLike_0x6DD56C` | 软件：`GetRenderMethod(opa,false,bm*)`；GPU：未注册的 `Ps*Blend_color[_AlphaTest]` + `color` + `alpha_threshold=64` | 按"混合模式 + 不透明度进颜色 alpha + 可选 alpha 测试"选方法 | **新能力**：方法名与参数都需注册（见 B1） |
-| `PlayerRenderTargets.cpp:458-480` `selectD3DRenderMethod` | 同上，多一个 `alphaOpAdd` → `AlphaBlend_color_a` | 同上 + `a` 变体 | **新能力**，可与上一条合并 |
-| 混合映射 | 低 4 位 1→PsAdd、2/5→PsSub、3→PsMul、4→PsScreen、其余→Alpha（GLL 无 `a` 变体） | — | 与 `LookupDstBlend` 的 `PsAddBlend/PsSubBlend/PsMulBlend/PsScreenBlend`（`SdlGpuRenderManager.cpp:523-560`）同名族，可复用其目标混合算子 |
+| `PrivateMotionGLL.cpp:169-181` `selectPrivateMotionGLLRenderMethodLike_0x6DD56C` | 转发 `render_detail::selectMotionBlendMethod`；软件分支 `GetRenderMethod(opa,false,bm*)`，能力分支用 `Ps*Blend_color[_AlphaTest]` + `color` + `alpha_threshold=64` | 按"混合模式 + 不透明度进颜色 alpha + 可选 alpha 测试"选方法 | **新能力**：方法名与参数都需注册（见 B1） |
+| `PlayerRenderTargets.cpp:458-471` `selectD3DRenderMethod` | 同上，多一个 `alphaOpAdd` → `AlphaBlend_color_a` | 同上 + `a` 变体 | **新能力**，可与上一条合并（骨架已合并决策逻辑） |
+| 混合映射 | 低 4 位 1→PsAdd、2/5→PsSub、3→PsMul、4→PsScreen、其余→Alpha（GLL 无 `a` 变体）：`PrivateMotionGLL.cpp:129-144`、`PlayerRenderTargets.cpp:208-222` | — | 与 `LookupDstBlend` 的 `PsAddBlend/PsSubBlend/PsMulBlend/PsScreenBlend`（`SdlGpuRenderManager.cpp:944-960`）同名族，可复用其目标混合算子 |
 
 注意：GLL 路径把 `opacity` 放进 `color` 的 alpha（`packedColorWithOpacityLike_0x6DD56C`，`PrivateMotionGLL.cpp` 的 `rgb | opacity<<24`，`0xff808080` 视为白），D3D 路径同样打包（`d3dPackedColorWithOpacity`）。软件分支却用 `opacity` 参数而不是颜色 alpha，两条分支的语义并不相同，迁移时必须以**软件分支的结果**为对拍基准（它是当前两后端实际跑出来的画面）。
 
-### B. 模板三函数（全部 34 处裸 GL）
+### B. 模板三函数（全部 36 处裸 GL）
 
-两份实现逐字等价，只差字段名（`stencilRefFromItem22/23` ↔ `stencilMaskRef/WriteRef`）。下表以 GLL 行号为主，D3D 对应行见括号。
+两份实现逐字等价，只差字段名（`stencilRefFromItem22/23` ↔ `stencilMaskRef/WriteRef`）。下表以 GLL 行号为主，D3D 对应行见括号；行号按 2026-12-12 复核。
 
 | # | 调用点 | GL 语义 | 所需渲染管理器能力 | 模板/目标 |
 |---|---|---|---|---|
-| B0 | `:209-210`（`:540-541`） | 无 GL | `SetRenderTarget(target)` + `BeginStencil(target)` | 需要：目标即模板附件宿主 |
-| B1 | `:213`（`:544`） | `glDisable(GL_DEPTH_TEST)` | 管线不启用深度测试、深度写关闭 | 管线状态 |
-| B2 | `:214`（`:545`） | `glStencilMask(255)` | 写掩码 = 全 1 | 管线状态 |
-| B3 | `:215-216`（`:546-547`） | 模板清 0 | **把目标模板附件清为 0**（一次清除通道或 `load_op=CLEAR`） | 新能力 |
-| B4 | `:217`（`:548`） | 失败 REPLACE / 其余 KEEP | 模板测试恒通过时写入 ref | 管线状态 |
-| B5 | `:218`（`:549`） | `glDepthMask(GL_FALSE)` | 深度写关闭 | 管线状态 |
-| B6 | `:219`（`:550`） | `glDisable(GL_STENCIL_TEST)` | 清除阶段不测试 | 管线状态 |
-| B7 | `:235-236`（`:568-569`） | 启用模板测试，`GL_LEQUAL, writeRef, 255` | **比较 = LEQUAL，参考值 = writeRef，读掩码 255** | 新能力（每项状态） |
-| B8 | `:238-239`（`:571-572`） | 掩码 = maskRef，KEEP/REPLACE/REPLACE | 写掩码 = maskRef，测试通过/失败时写入 | 管线状态 |
-| B9 | `:241`（`:574`） | 无掩码时 KEEP/KEEP/KEEP | 只测试不写 | 管线状态 |
-| B10 | `:244-246`（`:577-579`） | 启用测试，`GL_ALWAYS, maskRef, 255` | 比较 = ALWAYS，参考值 = maskRef | 管线状态 |
-| B11 | `:247`（`:580`） | REPLACE/REPLACE/REPLACE | 纯写入 | 管线状态 |
-| B12 | `:249`（`:582`） | `glDisable(GL_STENCIL_TEST)` | 关闭模板测试 | 管线状态 |
-| B13 | `:260`（`:593`） | `glDepthMask(GL_TRUE)` | 恢复默认（迁移后无意义） | 删除 |
-| B14 | `:263`（`:596`） | 无 GL | `EndStencil()` | 结束模板附件绑定 |
+| B0 | `:200-201`（`:529-530`） | 无 GL | `SetRenderTarget(target)` + `BeginStencil(target)` | 需要：目标即模板附件宿主 |
+| B1 | `:204`（`:533`） | `glDisable(GL_DEPTH_TEST)` | 管线不启用深度测试、深度写关闭 | 管线状态 |
+| B2 | `:205`（`:534`） | `glStencilMask(255)` | 写掩码 = 全 1 | 管线状态 |
+| B3 | `:206-207`（`:535-536`） | 模板清 0 | **把目标模板附件清为 0**（一次清除通道或 `load_op=CLEAR`） | 新能力 |
+| B4 | `:208`（`:537`） | 失败 REPLACE / 其余 KEEP | 模板测试恒通过时写入 ref | 管线状态 |
+| B5 | `:209`（`:538`） | `glDepthMask(GL_FALSE)` | 深度写关闭 | 管线状态 |
+| B6 | `:210`（`:539`） | `glDisable(GL_STENCIL_TEST)` | 清除阶段不测试 | 管线状态 |
+| B7 | `:226-227`（`:557-558`） | 启用模板测试，`GL_LEQUAL, writeRef, 255` | **比较 = LEQUAL，参考值 = writeRef，读掩码 255** | 新能力（每项状态） |
+| B8 | `:229-230`（`:560-561`） | 掩码 = maskRef，KEEP/REPLACE/REPLACE | 写掩码 = maskRef，测试通过/失败时写入 | 管线状态 |
+| B9 | `:232`（`:563`） | 无掩码时 KEEP/KEEP/KEEP | 只测试不写 | 管线状态 |
+| B10 | `:235-237`（`:566-568`） | 启用测试，`GL_ALWAYS, maskRef, 255` | 比较 = ALWAYS，参考值 = maskRef | 管线状态 |
+| B11 | `:238`（`:569`） | REPLACE/REPLACE/REPLACE | 纯写入 | 管线状态 |
+| B12 | `:240`（`:571`） | `glDisable(GL_STENCIL_TEST)` | 关闭模板测试 | 管线状态 |
+| B13 | `:251`（`:582`） | `glDepthMask(GL_TRUE)` | 恢复默认（迁移后无意义） | 删除 |
+| B14 | `:254`（`:585`） | 无 GL | `EndStencil()` | 结束模板附件绑定 |
 
-模板项的分配规则（`assignStencilRefsLike_0x6ADFBC`，`PlayerRenderTargets.cpp:511-532`，非 preview 时执行）：按顺序给每个"有父项且可绘制"的项一个 1..255 的 `writeRef`，并把同一 ref 写进它的祖先链与兄弟项的 `maskRef`。语义是"遮罩项写入模板 → 其子树只在模板值 ≤ ref 处绘制"，最多 255 个遮罩，超出即不再分配。
+模板项的分配规则（`assignStencilRefsLike_0x6ADFBC`，`PlayerRenderTargets.cpp:500-522`，非 preview 时执行）：按顺序给每个"有父项且可绘制"的项一个 1..255 的 `writeRef`，并把同一 ref 写进它的祖先链与兄弟项的 `maskRef`。语义是"遮罩项写入模板 → 其子树只在模板值 ≤ ref 处绘制"，最多 255 个遮罩，超出即不再分配。
 
 ### C. 几何与目标（已经经渲染管理器）
 
 | 调用点 | 所需能力 | 结论 |
 |---|---|---|
-| `PrivateMotionGLL.cpp:372/425`、`PlayerRenderTargets.cpp:609/662` `OperateTriangles(method,2,target,target,clip,dst,src)` | 源=目标的自拷贝三角形绘制，带裁剪矩形，UV 可为亚像素（GLL 网格用 floor/ceil） | 已有接口；任意几何接管属 G4。自拷贝（`reftar==target`）需要 G4 实现支持目标快照，且**要带模板状态** |
-| `PrivateMotionGLL.cpp:566-574` `GetDrawTargetBitmap`/`GetTextureForRender(true,&clip)` | 取图层的可渲染纹理与裁剪矩形 | 已有 |
-| `D3DAdaptor.cpp:124-146` `CreateTexture2D` + `FillARGB` 清屏 | 离屏 RGBA 目标与填充 | 已有 |
+| `PrivateMotionGLL.cpp:363/416`、`PlayerRenderTargets.cpp:598/651` `OperateTriangles(method,2,target,target,clip,dst,src)` | 源=目标的自拷贝三角形绘制，带裁剪矩形，UV 可为亚像素（GLL 网格用 floor/ceil） | 已有接口；任意几何接管属 G4。自拷贝（`reftar==target`）需要 G4 实现支持目标快照，且**要带模板状态** |
+| `PrivateMotionGLL.cpp:557/565` `GetDrawTargetBitmap`/`GetTextureForRender(true,&clip)` | 取图层的可渲染纹理与裁剪矩形 | 已有 |
+| `D3DAdaptor.cpp:124` `CreateTexture2D` + `FillARGB` 清屏（`:137`） | 离屏 RGBA 目标与填充 | 已有 |
 | 逐格调用（每个网格单元一次 `OperateTriangles`） | 批量三角形 | 建议把同一项的网格单元合并成一次 `nTriangles` 调用，减少 per-call 回退检查；非必须 |
+
+## G8 前置（t4，2026-12-12）：两后端基线 + 能力查询骨架
+
+迁移前先落两件事：可复现的两后端数字，和一处行为等价的能力查询入口（不删裸 GL）。
+
+### 1. 基线（命令与实测）
+
+探针：`tools/game-smoke/repros/motion_sla_baseline.py`（仓库内只新增这一个脚本；
+场景在运行时生成到 `out/`，PSB 路径在命令行传参）。
+
+```sh
+pwsh -NoProfile -File out/dev.ps1 -Dir out/windows/w-plugins -Build -Target krkr2
+python tools/game-smoke/repros/motion_sla_baseline.py \
+  --engine out/windows/w-plugins/bin/krkr2/krkr2.exe \
+  --output-dir out/motion-sla-baseline --frames 30
+```
+
+夹具与场景：仓库样本 `tests/data/emote/e-mote3.0バニラパジャマa.psb`（seed
+`742877301`），窗口 640×480、不透明根层，`player.useD3D = true` +
+脚本自建 `Motion.D3DAdaptor` + `adaptor.captureCanvas(root)`。这条链正是带遮罩
+项的渲染路径（`renderItemsToD3DTextureLike_0x6ADFBC` → `assignStencilRefsLike_0x6ADFBC`
+→ 模板三函数）。环境：`KRKR2_GPU_STATS=1`、`KRKR2_GPU_COPY=1`、
+`KRKR2_MOTION_TRACE_STENCIL=1`。
+
+| 项 | software | hardware |
+|---|---|---|
+| `frame_hash()`（30 帧） | `7384776382357515971`（30 帧同值） | `7384776382357515971`（同值） |
+| 末帧截图 sha256 | `b6219693d1040599…` | `b6219693d1040599…`（与软件逐字节相同） |
+| 带遮罩帧 | 30/30 帧 `[motion-stencil] refs=3 target=640x480` | 同左 |
+| 带遮罩帧的 `frame_hash()` | `7384776382357515971` | `7384776382357515971` |
+| `isSoftware=` / `gpuComposited=` | `1` / `0` | `1` / `1` |
+| `renderer=` 日志 | 无 `renderer=` 行（软件后端不打印） | 无 `renderer=` 行（`--renderer=hardware` 但 `Active()` 未走设备探测分支） |
+| `[gpu-fallback] summary` | 没有（软件管理器不注册汇总） | `total=60 scale=60`，`scale methods: AlphaBlend=60` |
+| `[gpu] 回退 …` 明细 | — | 仅 `AlphaBlend：源与目标尺寸不匹配（需要缩放）` |
+
+迁移后的对拍口径：两后端 `frame_hash` 与末帧截图 sha256 不变；`refs=3` 的遮罩
+帧仍是 30/30；hardware 的 `[gpu-fallback] summary` 仍应为 `total=60 scale=60`
+且仍只出现 `AlphaBlend`（`Ps*Blend`/`OperateTriangles` 今天本来就没有出现，
+它们是设计稿"完成条件"里要防的**新增**回退）。
+
+限制（实测发现，必须连带记录）：
+
+- 这份夹具选的 motion 是静态姿势（`metadata.base.motion = 全体構造`），30 帧
+  只有 1 个不同哈希，逐帧对拍实际退化为"同一帧的重复"。`player.x/scale/rotate/
+  opacity` 与 `setDrawAffineTranslateMatrix` 的逐帧变化都不改变无头宿主给出的
+  帧（`frame_hash` 与截图都不变），原因是捕获路径把像素直接写进 Layer 主图像，
+  窗口合成缓存不复位。**迁移时不要用"逐帧哈希序列"当唯一判据**，用末帧截图
+  sha256 + 遮罩帧 + 回退汇总三项。
+- `hardware` 侧 `gpuComposited=1` 而 `isSoftware=1`，与 `SdlGpuRenderManager.cpp:310/316`
+  一致：hardware 今天仍由 CPU 镜像做权威像素。
+
+### 2. 基线的阻塞点：真实游戏在本机跑不开
+
+`run_game.py nekopara-vol0`（`<GAME_ROOT>` 含 XP3 的安装目录，归档模式副本 +
+`plugin/`）在无头宿主里直接失败：
+
+```
+[Information] startup failed: corrupted execution file
+2026-12-12T13:58:46 W [core] : text encoding guessed as UTF-8 for file://…/data.xp3>startup.tjs (316 bytes)
+```
+
+换三个历史构建（本 checkt 的 `out/windows/w-plugins`、`out/windows/team-baseline`、
+`out/windows/team-verify-g4`）都是同一行，说明是**引擎/字节码层面的既有问题**，
+与本任务改动无关，也不在 G8 范围。因此 motion 的基线改用上面的合成场景；
+真实游戏侧只能等那个字节码问题解决后再补一次同样的探针。
+
+### 3. 能力查询骨架（行为等价）
+
+`cpp/plugins/motionplayer/PlayerRenderInternal.{h,cpp}` 新增：
+
+| 入口 | 作用 |
+|---|---|
+| `MotionBlendMethodCaps` | 一个方法对象的 `method` + `EnumParameterID("color")` + `EnumParameterID("alpha_threshold")` |
+| `motionBlendRouteFor(caps, softwareManager, alphaTest)` | 纯决策：`Unavailable`（非软件且方法名未注册 → 迁移前返回 `nullptr`）/ `Legacy` / `Capability` |
+| `MotionBlendSelector` + `selectMotionBlendMethod(...)` | 两个 `select*RenderMethod` 的共同实现；生产端口 `ManagerMotionBlendSelector` 逐项转发 `iTVPRenderManager` |
+| `motionStencilTraceLog(path, refs, w, h)` | `KRKR2_MOTION_TRACE_STENCIL=1` 时按帧落 `[motion-stencil] …`；值写 `all` 时连 `refs=0` 也记（用来确认某条渲染路径有没有被走到） |
+
+两个选择点现在各剩一行转发（`PrivateMotionGLL.cpp:169-181`、`PlayerRenderTargets.cpp:458-471`）。
+**顺序刻意保持"先问 `IsSoftware()`，非软件才查参数"**：hardware 今天 `IsSoftware()==true`，
+如果反过来先查方法名，就会提前调用 `GetRenderMethod("Ps*Blend_color")`，而那些名字
+未注册，`GetRenderMethod` 会走 `ReportUnsupportedOperation` 打日志——那是今天不存在的
+可观察行为（也会污染上面那张回退汇总表）。等 G7b 的 `color`/`alpha_threshold` 参数
+落地后，把 `softwareManager` 这一项换成参数查询即可，插件侧不用再改结构。
+
+单测 `tests/unit-tests/plugins/motionplayer/motion_blend_capability_test.cpp`
+（7 个用例，注册进 `motionplayer_blink_tests`）锁住：
+
+| 输入 | 期望 |
+|---|---|
+| 软件管理器 + 方法带两个参数 | 选到 `LegacyMethod` 的对象，且**没有** `MethodByName` 调用（不加日志） |
+| 非软件 + 方法名未注册 | 返回 `nullptr`（迁移前行为） |
+| 非软件 + 无 `color` 参数 | 回退 `LegacyMethod` |
+| 非软件 + alphaTest 但无 `alpha_threshold` | 回退 `LegacyMethod` |
+| 非软件 + 两个参数都在 | 返回同一方法对象，`color` 写入打包值、`alpha_threshold=64` |
+| 非 alphaTest | 不查 `alpha_threshold`、不写 opa |
+| 真实软件管理器 | `selectMotionBlendMethod(mgr, …, bmPsScreen, …)` 与迁移前的 `mgr->GetRenderMethod(128,false,bmPsScreen)` **同一指针** |
+
+### 4. 验证命令与结果
+
+| 命令 | 结果 |
+|---|---|
+| `pwsh -NoProfile -File out/dev.ps1 -Dir out/windows/w-plugins -Configure -DKRKR2_ENABLE_UI_TEST_DRIVER=ON` | exit 0（首次含 vcpkg，约 21 min） |
+| `… -Build -Target krkr2` | exit 0；`-Build -Target motionplayer_blink_tests` / `motionplayer_snapshot_tests` 各 exit 0（注：全量 `-Build` 会被并发改动中的 `sdlgpu_tests` 编译错误挡住，与本任务无关） |
+| `… -Tests 'motion\|Motion'` | 2/2 passed（该正则只命中名字里带 motion 的两条；见下一行） |
+| `motionplayer_blink_tests.exe` | **515 assertions / 60 cases** 全过（骨架前是 479/53，新增 7 cases） |
+| `motionplayer_snapshot_tests.exe` | 4 assertions / 4 cases 全过 |
+| `ctest -N -R 'pre-migration\|legacy method'` | 新用例确实注册成 ctest 条目（Test #219/#228） |
 
 ## 迁移设计
 

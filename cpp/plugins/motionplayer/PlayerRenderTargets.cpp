@@ -459,25 +459,14 @@ namespace motion {
                                                 unsigned int color,
                                                 bool alphaOpAdd, bool alphaTest,
                                                 int opacity) {
-            auto *mgr = TVPGetRenderManager();
-            if(mgr->IsSoftware()) {
-                return mgr->GetRenderMethod(
-                    opacity, false, softwareMethodForD3DBlend(blendLowNibble));
-            }
-
-            auto *method = mgr->GetRenderMethod(gpuMethodNameForD3DBlend(
-                blendLowNibble, alphaOpAdd, alphaTest));
-            if(!method) {
-                return nullptr;
-            }
-            const int colorId = method->EnumParameterID("color");
-            method->SetParameterColor4B(colorId, color);
-            if(alphaTest) {
-                const int thresholdId =
-                    method->EnumParameterID("alpha_threshold");
-                method->SetParameterOpa(thresholdId, 64);
-            }
-            return method;
+            // 与 PrivateMotionGLL 的 select* 共用
+            // render_detail::selectMotionBlendMethod：能力查询不可用时走迁移
+            // 前的软件分支，参数未注册时结果与迁移前逐位相同。
+            return selectMotionBlendMethod(
+                TVPGetRenderManager(),
+                softwareMethodForD3DBlend(blendLowNibble),
+                gpuMethodNameForD3DBlend(blendLowNibble, alphaOpAdd, alphaTest),
+                color, alphaTest, opacity);
         }
 
         bool markStencilMaskChainLike_0x6ADFBC(PreparedRenderItem *item,
@@ -1276,6 +1265,8 @@ namespace motion {
                 assignStencilRefsLike_0x6ADFBC(_runtime->preparedRenderItems);
         }
         const bool stencilEnabled = stencilRefs > 0;
+        motionStencilTraceLog("d3d", stencilRefs, static_cast<unsigned>(width),
+                              static_cast<unsigned>(height));
         beginD3DStencilIfNeeded(targetTexture, stencilEnabled);
         struct StencilGuard {
             bool enabled;

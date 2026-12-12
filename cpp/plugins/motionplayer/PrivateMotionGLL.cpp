@@ -168,36 +168,27 @@ namespace {
 
     iTVPRenderMethod *selectPrivateMotionGLLRenderMethodLike_0x6DD56C(
         int blendLowNibble, unsigned int color, bool alphaTest, int opacity) {
-        auto *mgr = TVPGetRenderManager();
-        if(mgr->IsSoftware()) {
-            return mgr->GetRenderMethod(
-                opacity, false,
-                softwareMethodForPrivateMotionGLLLike_0x6DD56C(blendLowNibble));
-        }
-
-        auto *method =
-            mgr->GetRenderMethod(gpuMethodNameForPrivateMotionGLLLike_0x6DD56C(
-                blendLowNibble, alphaTest));
-        if(!method) {
-            return nullptr;
-        }
-        const int colorId = method->EnumParameterID("color");
-        method->SetParameterColor4B(colorId, color);
-        if(alphaTest) {
-            const int thresholdId = method->EnumParameterID("alpha_threshold");
-            method->SetParameterOpa(thresholdId, 64);
-        }
-        return method;
+        // 迁移前这里是「IsSoftware() ? 软件方法 : 未注册的 Ps*Blend_color」
+        // 两分支；现在统一走 render_detail::selectMotionBlendMethod，按
+        // color/alpha_threshold 参数的能力查询选方法。参数未注册（当前全部
+        // 方法都是这样）时结果与迁移前逐位相同。
+        return selectMotionBlendMethod(
+            TVPGetRenderManager(),
+            softwareMethodForPrivateMotionGLLLike_0x6DD56C(blendLowNibble),
+            gpuMethodNameForPrivateMotionGLLLike_0x6DD56C(blendLowNibble,
+                                                          alphaTest),
+            color, alphaTest, opacity);
     }
 
-    bool privateMotionGLLStencilNeededLike_0x6DD56C(
+    int privateMotionGLLStencilNeededLike_0x6DD56C(
         const std::deque<PrivateMotionGLLRenderItemLike_0x6DE738> &items) {
+        int count = 0;
         for(const auto &item : items) {
             if(item.stencilRefFromItem22 || item.stencilRefFromItem23) {
-                return true;
+                ++count;
             }
         }
-        return false;
+        return count;
     }
 
     void beginPrivateMotionGLLStencilLike_0x6DD56C(iTVPTexture2D *target,
@@ -579,9 +570,13 @@ namespace {
 
             auto *mgr = TVPGetRenderManager();
             mgr->SetRenderTarget(targetTexture);
-            const bool stencilEnabled =
-                privateMotionGLLStencilNeededLike_0x6DD56C(
-                    _renderQueueLike_0x6DDBD8);
+            const int stencilRefs = privateMotionGLLStencilNeededLike_0x6DD56C(
+                _renderQueueLike_0x6DDBD8);
+            const bool stencilEnabled = stencilRefs > 0;
+            motionStencilTraceLog(
+                "gll", stencilRefs,
+                static_cast<unsigned>(targetTexture->GetWidth()),
+                static_cast<unsigned>(targetTexture->GetHeight()));
             beginPrivateMotionGLLStencilLike_0x6DD56C(targetTexture,
                                                       stencilEnabled);
             const double xOffset = static_cast<double>(x) - 0.5;

@@ -5,6 +5,10 @@
 #include "MotionTraceWeb.h"
 #include "RenderManager.h"
 
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
 using namespace motion::internal;
 
 #if defined(KRKR2_WASMTIME_HEADLESS)
@@ -569,6 +573,137 @@ namespace motion::internal::render_detail {
     bool isAccurateSlaRenderEnabled() {
         auto *renderManager = TVPGetRenderManager();
         return renderManager && renderManager->IsSoftware();
+    }
+
+    namespace {
+
+        // G8 骨架的生产端口：逐项转发到 iTVPRenderManager，调用顺序与迁移前
+        // 的两个 select*RenderMethod 完全相同。
+        class ManagerMotionBlendSelector final : public MotionBlendSelector {
+        public:
+            explicit ManagerMotionBlendSelector(iTVPRenderManager *manager) :
+                _manager(manager) {}
+
+            bool IsSoftware() override {
+                return _manager && _manager->IsSoftware();
+            }
+            iTVPRenderMethod *LegacyMethod(tTVPBBBltMethod method,
+                                           int opacity) override {
+                return _manager
+                    ? _manager->GetRenderMethod(opacity, false, method)
+                    : nullptr;
+            }
+            iTVPRenderMethod *MethodByName(const char *name) override {
+                return _manager ? _manager->GetRenderMethod(name) : nullptr;
+            }
+            int EnumParameterID(iTVPRenderMethod *method,
+                                const char *name) override {
+                return method ? method->EnumParameterID(name) : -1;
+            }
+            void SetParameterColor4B(iTVPRenderMethod *method, int id,
+                                     unsigned int color) override {
+                if(method && id >= 0) {
+                    method->SetParameterColor4B(id, color);
+                }
+            }
+            void SetParameterOpa(iTVPRenderMethod *method, int id,
+                                 int value) override {
+                if(method && id >= 0) {
+                    method->SetParameterOpa(id, value);
+                }
+            }
+
+        private:
+            iTVPRenderManager *_manager = nullptr;
+        };
+
+    } // namespace
+
+    MotionBlendRoute motionBlendRouteFor(const MotionBlendMethodCaps &caps,
+                                         bool softwareManager,
+                                         bool alphaTest) noexcept {
+        if(softwareManager) {
+            // Both backends report IsSoftware() today, so this is the only
+            // reachable branch：与迁移前的软件分支逐位相同。
+            return MotionBlendRoute::Legacy;
+        }
+        if(!caps.HasMethod()) {
+            // 迁移前非软件后端查不到方法名时返回 nullptr，调用方跳过这一笔。
+            return MotionBlendRoute::Unavailable;
+        }
+        if(!caps.SupportsColor()) {
+            return MotionBlendRoute::Legacy;
+        }
+        if(alphaTest && !caps.SupportsAlphaThreshold()) {
+            return MotionBlendRoute::Legacy;
+        }
+        return MotionBlendRoute::Capability;
+    }
+
+    iTVPRenderMethod *
+    selectMotionBlendMethod(MotionBlendSelector &selector,
+                            tTVPBBBltMethod legacySoftwareMethod,
+                            const char *gpuMethodName, unsigned int color,
+                            bool alphaTest, int opacity) {
+        const bool software = selector.IsSoftware();
+        MotionBlendMethodCaps caps;
+        if(!software) {
+            caps.method = selector.MethodByName(gpuMethodName);
+            if(caps.HasMethod()) {
+                caps.colorId = selector.EnumParameterID(caps.method, "color");
+                caps.alphaThresholdId = alphaTest
+                    ? selector.EnumParameterID(caps.method, "alpha_threshold")
+                    : -1;
+            }
+        }
+        switch(motionBlendRouteFor(caps, software, alphaTest)) {
+            case MotionBlendRoute::Unavailable:
+                return nullptr;
+            case MotionBlendRoute::Legacy:
+                return selector.LegacyMethod(legacySoftwareMethod, opacity);
+            case MotionBlendRoute::Capability:
+                break;
+        }
+        selector.SetParameterColor4B(caps.method, caps.colorId, color);
+        if(alphaTest) {
+            // 迁移前 alpha 测试阈值固定 64（两处 select* 同值）。
+            selector.SetParameterOpa(caps.method, caps.alphaThresholdId, 64);
+        }
+        return caps.method;
+    }
+
+    iTVPRenderMethod *
+    selectMotionBlendMethod(iTVPRenderManager *manager,
+                            tTVPBBBltMethod legacySoftwareMethod,
+                            const char *gpuMethodName, unsigned int color,
+                            bool alphaTest, int opacity) {
+        ManagerMotionBlendSelector selector(manager);
+        return selectMotionBlendMethod(selector, legacySoftwareMethod,
+                                       gpuMethodName, color, alphaTest,
+                                       opacity);
+    }
+
+    void motionStencilTraceLog(const char *path, int refs, unsigned int width,
+                               unsigned int height) {
+        static const char *switchValue = [] {
+            return std::getenv("KRKR2_MOTION_TRACE_STENCIL");
+        }();
+        if(!switchValue || !*switchValue || *switchValue == '0') {
+            return;
+        }
+        // 默认只记真正带遮罩（refs>0）的帧；`all` 连无遮罩的绘制也记一行，
+        // 用来确认某条渲染路径到底有没有被走到。
+        static const bool logAll = std::strcmp(switchValue, "all") == 0;
+        if(refs <= 0 && !logAll) {
+            return;
+        }
+        auto *manager = TVPGetRenderManager();
+        std::fprintf(stderr,
+                     "[motion-stencil] path=%s refs=%d target=%ux%u "
+                     "isSoftware=%d gpuComposited=%d\n",
+                     path ? path : "?", refs, width, height,
+                     manager && manager->IsSoftware() ? 1 : 0,
+                     manager && manager->IsGpuComposited() ? 1 : 0);
     }
 
     tTVPRect localRectFromItem(
