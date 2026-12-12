@@ -719,28 +719,32 @@ namespace {
 } // namespace
 
 bool TVPGlyphAtlasEnabled() {
-    // 显式开关优先：KRKR2_GLYPH_ATLAS=1/0 直接生效（对拍用），双向语义保留。
+    // 显式开关优先：KRKR2_GLYPH_ATLAS=1/0 直接生效，双向语义保留；
+    // `=0` 是逃生口（怀疑图集出问题时可整体退回"每字形一张纹理"的老路）。
     const auto state = krkr::sdl::ReadEnvSwitch("KRKR2_GLYPH_ATLAS");
     if(state == krkr::sdl::EnvSwitchState::On)
         return true;
     if(state == krkr::sdl::EnvSwitchState::Off)
         return false;
-    // 默认：软件后端开（页内子矩形写入只搬字形本身，无 GPU 副本要传）。
+
+    // 默认：**两个后端都开**（G10 / t16 的评估结论，2026-12-13）。
     //
-    // GPU 合成后端默认**仍关**——t12（`c6eca558`）的子矩形转发已经落地，按字形算
-    // 的增量上传确实只剩字形本身（实测 -80%：4440 次重画 / 888 个不同字形时
-    // localUploads 4422→887、localKB 1211→243），但**页自身的首次上传是固定
-    // 1MB**（1024x1024 R8 的 GPU 副本），三个场景实测总上传字节都是净增：
-    //   text-clip（4 个字形）：7KB → 1MB+2KB
-    //   300 字 x 6 行 x 10 帧（240 个不同字形）：11MB → 12MB
-    //   300 字 x 4 字号（888 个不同字形）：12MB → 13MB（省 968KB，付 1MB）
-    // 即盈亏平衡点 ≈ 一页装满（1024² 页在 height 16~19 下约 1400
-    // 个字形）才算赚， 常见"一屏几百个不同字形"的场景会净亏 ~1MB。
+    // 页尺寸自 t41 起是「小页起步 + 按需整合」：起页取能装下首个字形的最小档
+    // （64 起、按需整合到 256/512/1024），所以页的 GPU 副本首传不再是固定 1MB。
+    // 三场景实测（hardware，`KRKR2_GPU_STATS=1`，图集开 vs 关）：
     //
-    // 让这条默认值能翻正的做法是**页从 256x256（64KB）起步、装满再长大**，
-    // 而不是一上来就 1MB 页——那会把固定成本从 1MB 降到 64KB（盈亏点 ~60 个
-    // 字形）。那是一次页尺寸策略改动（AddPage/RepackPage），不在"翻默认值"这一笔里。
-    return !TVPGetRenderManager()->IsGpuComposited();
+    //   A text-clip（4 个字形）：        8KB  vs 7KB      →
+    //   **+1KB（已知代价）** B 240 个不同字形：        ~264KB vs 546KB  → -52%
+    //   C 888 个不同字形：       ~1.09MB vs 1.21MB → -10%
+    //
+    // 首屏页内存：A 4KB / B 3×256²=192KB / C 3×512²=768KB（t41 前统一 1MB）。
+    // 盈亏平衡点 ≈ 30–50 个不同字形；真实对话场景（几百到上千字形）省一半上传
+    // 且内存更小，最坏情况的绝对浪费只有 1KB —— 所以翻为默认开。
+    //
+    // 刻意**不加**「按首帧字形数自动选页边长」的阈值：最多再省几 KB，却会引入
+    // 首帧依赖与迟滞（同一场景前后帧的页尺寸可能不同），收益不抵复杂度；
+    // 需要回归旧行为时用 `KRKR2_GLYPH_ATLAS=0`。
+    return true;
 }
 
 tTVPGlyphAtlas *TVPGetGlyphAtlas() {
