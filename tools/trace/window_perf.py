@@ -189,6 +189,13 @@ def main(argv=None):
                              "that interval to count as rendering work")
     args = parser.parse_args(argv)
 
+    # 子进程的 cwd 是 --output-dir（见 run_once 的 cwd 参数）。相对路径的
+    # --engine/--game 会按那个目录解析，结果引擎找不到游戏、直接退 2；这里统一
+    # 转成绝对路径，报告里原本也是这么记的。
+    args.engine = os.path.abspath(args.engine)
+    args.game = os.path.abspath(args.game)
+    args.output_dir = os.path.abspath(args.output_dir)
+
     if not is_private_copy(args.game) and not args.allow_savedata:
         # Without a manifest this may be an original installation, whose
         # savedata/ could be real saves: never purge it, and never run here.
