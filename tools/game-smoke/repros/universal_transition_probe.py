@@ -41,6 +41,7 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -66,8 +67,26 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def repo_untracked():
+    """仓库树里未跟踪文件的集合；git 不可用时返回 None（只告警，不判失败）。"""
+    root = _ROOT.parents[1]
+    try:
+        completed = subprocess.run(
+            ["git", "-C", str(root), "status", "--porcelain",
+             "--untracked-files=all"],
+            capture_output=True, text=True, check=True)
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return {line[3:] for line in completed.stdout.splitlines()
+            if line.startswith("?? ")}
+
+
 def prepare_scene(output_dir, tag):
-    """Fresh scene directory per run: the fixture writes rule.bmp at runtime."""
+    """Fresh scene directory per run.
+
+    夹具在运行时写 rule.bmp，但写的是 `System.dataPath`（<project>/savedata/），
+    所以产物落在这一份 per-run 副本里，不会回到仓库树。
+    """
     scene = output_dir / tag / "scene"
     if scene.exists():
         shutil.rmtree(scene)
@@ -232,6 +251,7 @@ def main(argv=None):
     methods = set(EXPECTED)
     wanted = ("software", "hardware") if args.renderer == "auto" \
         else (args.renderer,)
+    untracked_before = repo_untracked()
     results = []
     for renderer in wanted:
         for repeat in range(args.repeat):
@@ -272,6 +292,18 @@ def main(argv=None):
 
     failures, evidence, notes = judge(results, comparisons, determinism,
                                       args.require_gpu, args.max_delta)
+
+    # 夹具产物卫生：跑完必须没有新的未跟踪文件落进仓库树。逐轮复制到 out/ 下的
+    # per-run 目录 + 夹具写 System.dataPath 是两道防线，这里做第三道断言。
+    if untracked_before is None:
+        notes.append("git 不可用：跳过「仓库树无新增未跟踪文件」断言")
+    else:
+        added = sorted((repo_untracked() or set()) - untracked_before)
+        if added:
+            failures.append("仓库树新增未跟踪文件（夹具不该写这里）："
+                            + ", ".join(added))
+        else:
+            notes.append("仓库树无新增未跟踪文件")
     report = {
         "scene": str(SCENE),
         "frames": args.frames,

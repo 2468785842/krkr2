@@ -23,7 +23,9 @@ Needs: `krkr2`（`--rpc=stdio` 支持的构建）+ Python 3.11+；驱动 `tools/
 | `ltAlpha` | 1024 | lerp | `UnivTransBlend_d` |
 | `ltAddAlpha` | 1024 | lerp | `UnivTransBlend_a` |
 
-每个 band 是同尺寸 holder + 填满 holder 的过渡图层 + 隐藏的同尺寸过渡源，`beginTransition("universal", false, ts, %[time: (255+vague)*10, vague: …, rule: "rule.bmp", selfupdate: true])`。`rule.bmp` 由场景在运行时用 `saveLayerImage` 生成（三段平坦灰度 0/128/255），不需要外部素材；引擎的 8bpp 规则加载会把它转成规则值。
+每个 band 是同尺寸 holder + 填满 holder 的过渡图层 + 隐藏的同尺寸过渡源，`beginTransition("universal", false, ts, %[time: (255+vague)*10, vague: …, rule: <rulePath>, selfupdate: true])`。`rule.bmp` 由场景在运行时用 `saveLayerImage` 生成（三段平坦灰度 0/128/255），不需要外部素材；引擎的 8bpp 规则加载会把它转成规则值。
+
+**产物位置**：`rule.bmp` 写在 `System.dataPath`（引擎的可写数据目录，即 `<project>/savedata/`），**不要**写成 `System.exePath`——后者在 KrKr2 里等于项目目录（`TVPGetAppPath()` 取 `TVPProjectDir`），直接对夹具目录跑（`window_parity`、手工 `--game`）会把生成物丢在 `startup.tjs` 旁边。驱动每轮把 `startup.tjs` 复制到 `out/<tag>/scene` 再跑，产物随之落在 `out/` 下；夹具目录的 `.gitignore` 另外忽略 `savedata/` 与 `rule.bmp` 兜底。驱动跑完会断言仓库树没有新增未跟踪文件（`git status --porcelain` 前后对比），发现即判失败。
 
 ## 判据
 

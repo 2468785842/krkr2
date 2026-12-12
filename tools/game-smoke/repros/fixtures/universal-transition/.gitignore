@@ -1,0 +1,4 @@
+# 运行时产物不落进仓库树：夹具把 rule.bmp 写到 System.dataPath
+# （= <project>/savedata/），这里只兜底手工/直接运行的情况。
+savedata/
+rule.bmp

@@ -61,9 +61,16 @@ root.colorRect(0, 0, WIDTH, HEIGHT, 0x101820, 255);
 
 // Rule image: three flat regions (0 / 128 / 255). A gradient would also work,
 // but flat regions keep the three sampled plateaus distinguishable in the
-// captured frame. It is generated at runtime next to the scene, so the fixture
-// needs no external asset; `saveLayerImage` writes a 32bpp BMP and the
-// transition loader converts it to the 8bpp rule image.
+// captured frame. It is generated at runtime, so the fixture needs no external
+// asset; `saveLayerImage` writes a 32bpp BMP and the transition loader converts
+// it to the 8bpp rule image.
+//
+// 写入位置：`System.dataPath`（引擎的可写数据目录 = <project>/savedata/），**不要**
+// 用 `System.exePath`。后者在 KrKr2 里等于项目目录（TVPGetAppPath 取的是
+// TVPProjectDir），所以直接对夹具目录跑（window_parity、手工运行）会把 rule.bmp
+// 丢在 startup.tjs 旁边，`git add -A` 就会把生成物提交进去。探针每轮把场景复制到
+// out/ 下的 per-run 目录，dataPath 也就落在 out/ 里；夹具目录另有 .gitignore 兜底。
+var rulePath = System.dataPath + "rule.bmp";
 global.rule = new Layer(win, root);
 rule.visible = false;
 rule.setImageSize(WIDTH, BAND_H);
@@ -73,7 +80,7 @@ for(var x = 0; x < WIDTH; x += 8) {
     var g = (x < 80) ? 0 : ((x < 160) ? 128 : 255);
     rule.fillRect(x, 0, 8, BAND_H, 0xff000000 | (g << 16) | (g << 8) | g, 255);
 }
-rule.saveLayerImage(System.exePath + "rule.bmp", "bmp");
+rule.saveLayerImage(rulePath, "bmp");
 layers.add(rule);
 
 const SRC1_COLOR = 0x2050e0;
@@ -115,6 +122,6 @@ for(var i = 0; i < UNIVERSAL_CELLS.count; ++i) {
     // values, so the soft band is on screen when the probe captures.
     var ms = (255 + vague) * 10;
     tl.beginTransition("universal", false, ts,
-        %[time: ms, vague: vague, rule: "rule.bmp", selfupdate: true]);
+        %[time: ms, vague: vague, rule: rulePath, selfupdate: true]);
     transitions.add(tl);
 }
