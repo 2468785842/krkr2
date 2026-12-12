@@ -8,6 +8,7 @@
 // 是唯一基准，所以不能在这里另写一套浮点公式。
 #include "imageops/ImageOps.h"
 // 共享设备的释放要挂在引擎的 at-exit 链上：宿主 Run() 的收尾不一定执行。
+#include "GlyphAtlas.h"
 #include "tjsCommHead.h"
 #include "SysInitIntf.h"
 
@@ -212,6 +213,9 @@ namespace krkr::sdl::gpu {
         stencilAllocs = 0;
         stencilActive = false;
         stencilProbed = false;
+        // 字形图集的页 region 指向本设备的纹理：设备重建后它们全部失效，必须
+        // 让图集整清（generation+1、条目/页归零），否则会画出旧字形。
+        TVPGlyphAtlasInvalidateAll();
         stencilCapable = false;
         stencilCompare = 0;
         stencilRef = 0;
@@ -727,11 +731,17 @@ namespace krkr::sdl::gpu {
 
         const Uint32 bytesPerRow =
             static_cast<Uint32>(Width) * static_cast<Uint32>(BytesPerPixel());
-        if(!UploadBuffer) {
+        if(!UploadBuffer ||
+           uploadBufferBytes < static_cast<Uint32>(Pixels.size())) {
+            if(UploadBuffer)
+                SDL_ReleaseGPUTransferBuffer(
+                    dev, static_cast<SDL_GPUTransferBuffer *>(UploadBuffer));
             SDL_GPUTransferBufferCreateInfo bi{};
             bi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
             bi.size = static_cast<Uint32>(Pixels.size());
             UploadBuffer = SDL_CreateGPUTransferBuffer(dev, &bi);
+            uploadBufferBytes =
+                UploadBuffer ? static_cast<Uint32>(Pixels.size()) : 0;
             if(!UploadBuffer)
                 return false;
         }
@@ -767,6 +777,101 @@ namespace krkr::sdl::gpu {
         return true;
     }
 
+    void Texture::UpdateMirror(const void *pixel, TVPTextureFormat::e format,
+                               int pitch, const tTVPRect &rc) {
+        if(!pixel || format != Format || pitch <= 0)
+            return;
+        const int left = std::max(0, static_cast<int>(rc.left));
+        const int top = std::max(0, static_cast<int>(rc.top));
+        const int right = std::min(Width, static_cast<int>(rc.right));
+        const int bottom = std::min(Height, static_cast<int>(rc.bottom));
+        if(left >= right || top >= bottom)
+            return;
+        const auto bpp = static_cast<size_t>(BytesPerPixel());
+        const size_t rowBytes = static_cast<size_t>(right - left) * bpp;
+        for(int y = top; y < bottom; ++y) {
+            const auto *srcRow = static_cast<const uint8_t *>(pixel) +
+                static_cast<size_t>(y - top) * static_cast<size_t>(pitch);
+            std::memcpy(Pixels.data() +
+                            (static_cast<size_t>(y) * Width + left) * bpp,
+                        srcRow, rowBytes);
+        }
+    }
+
+    bool Texture::UploadRect(const tTVPRect &rc) {
+        if(Format != TVPTextureFormat::RGBA && Format != TVPTextureFormat::Gray)
+            return false;
+        auto *dev = static_cast<SDL_GPUDevice *>(Owner->Handle());
+        if(!dev || !GpuTexture || !GpuValid)
+            return false; // 没有可增量的 GPU 副本：调用方退回整张上传
+        const int left = std::max(0, static_cast<int>(rc.left));
+        const int top = std::max(0, static_cast<int>(rc.top));
+        const int right = std::min(Width, static_cast<int>(rc.right));
+        const int bottom = std::min(Height, static_cast<int>(rc.bottom));
+        if(left >= right || top >= bottom)
+            return true; // 空矩形：与软件侧 Update 一样是无操作
+        const int w = right - left;
+        const int h = bottom - top;
+        const auto bpp = static_cast<size_t>(BytesPerPixel());
+        const Uint32 rowBytes =
+            static_cast<Uint32>(w) * static_cast<Uint32>(bpp);
+        const Uint32 total = rowBytes * static_cast<Uint32>(h);
+        if(!UploadBuffer || uploadBufferBytes < total) {
+            if(UploadBuffer)
+                SDL_ReleaseGPUTransferBuffer(
+                    dev, static_cast<SDL_GPUTransferBuffer *>(UploadBuffer));
+            SDL_GPUTransferBufferCreateInfo bi{};
+            bi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+            bi.size = total;
+            UploadBuffer = SDL_CreateGPUTransferBuffer(dev, &bi);
+            uploadBufferBytes = UploadBuffer ? total : 0;
+            if(!UploadBuffer)
+                return false;
+        }
+        // cycle=true：上一次上传的拷贝可能还在 GPU 队列里读这块 transfer
+        // buffer，cycled 映射会另取一段内存，避免"改了 buffer 而旧拷贝还没执行"
+        // （漏了它会出现随机顺序才复现的内容错乱）。
+        void *mapped = SDL_MapGPUTransferBuffer(
+            dev, static_cast<SDL_GPUTransferBuffer *>(UploadBuffer), true);
+        if(!mapped)
+            return false;
+        // 只把这一块按行紧凑拷进 transfer buffer。
+        auto *dstBytes = static_cast<uint8_t *>(mapped);
+        for(int y = 0; y < h; ++y) {
+            // 从**镜像**按行取那块矩形（列从 rc.left 起算）。
+            const auto *srcRow = Pixels.data() +
+                (static_cast<size_t>(top + y) * Width +
+                 static_cast<size_t>(left)) *
+                    bpp;
+            std::memcpy(dstBytes + static_cast<size_t>(y) * rowBytes, srcRow,
+                        rowBytes);
+        }
+        SDL_UnmapGPUTransferBuffer(
+            dev, static_cast<SDL_GPUTransferBuffer *>(UploadBuffer));
+        SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+        if(!cmd)
+            return false;
+        SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+        SDL_GPUTextureTransferInfo src{};
+        src.transfer_buffer =
+            static_cast<SDL_GPUTransferBuffer *>(UploadBuffer);
+        src.offset = 0;
+        src.pixels_per_row = static_cast<Uint32>(w);
+        src.rows_per_layer = static_cast<Uint32>(h);
+        SDL_GPUTextureRegion dst{};
+        dst.texture = static_cast<SDL_GPUTexture *>(GpuTexture);
+        dst.x = static_cast<Uint32>(left);
+        dst.y = static_cast<Uint32>(top);
+        dst.w = static_cast<Uint32>(w);
+        dst.h = static_cast<Uint32>(h);
+        dst.d = 1;
+        SDL_UploadToGPUTexture(copy, &src, &dst, false);
+        SDL_EndGPUCopyPass(copy);
+        if(!SDL_SubmitGPUCommandBuffer(cmd))
+            return false;
+        ++Uploads;
+        return true;
+    }
     bool Texture::Download() {
         auto *dev = static_cast<SDL_GPUDevice *>(Owner->Handle());
         if(!dev || !GpuTexture)
@@ -1015,7 +1120,14 @@ namespace krkr::sdl::gpu {
                 lastError = "device is not created";
                 return false;
             }
-            if(!dst.Upload() || !src.Upload()) {
+            // 纯覆盖（BlendMode::None）时目标只**分配**不**上传**：这一笔是覆盖
+            // 整张目标的满屏绘制，先上传一份马上被覆盖的 CPU 镜像纯属浪费
+            // （Independ() 走的就是这里：原本每次拷贝都先整层上传一次零镜像）。
+            // 混合模式要读目标原内容，必须先上传。回读语义不受影响——调用方会
+            // 把目标标成 GPU 有效/CPU 失效，下次读像素会整张下载。
+            const bool needsDstContent = blend != BlendMode::None;
+            if(!(needsDstContent ? dst.Upload() : dst.EnsureAllocated()) ||
+               !src.Upload()) {
                 lastError = "texture upload failed";
                 return false;
             }
@@ -1210,6 +1322,13 @@ namespace krkr::sdl::gpu {
             static TransferStats stats;
             return stats;
         }
+        // 局部（子矩形）上传：与整层搬运分开记，界面上能看出"图集插入还剩下
+        // 多少字节"。
+        void NoteLocalUpload(long long bytes) {
+            TransferStats &stats = Transfers();
+            ++stats.localUploads;
+            stats.localUploadBytes += bytes;
+        }
         void NoteLayerTransfer(bool upload, long long bytes, bool isStatic) {
             TransferStats &stats = Transfers();
             const int bucket = TransferBucketOf(bytes);
@@ -1248,11 +1367,48 @@ namespace krkr::sdl::gpu {
             " snapshotAllocs=" + std::to_string(stats.snapshotAllocs);
         text += " readbacks=" + std::to_string(transfer.readbacks);
         text += " readbackKB=" + std::to_string(transfer.readbackBytes / 1024);
+        text += " localUploads=" + std::to_string(transfer.localUploads);
+        text += " localKB=" + std::to_string(transfer.localUploadBytes / 1024);
         text += " uploadSizes=" + FormatBuckets(transfer.uploadBuckets);
         text += " readbackSizes=" + FormatBuckets(transfer.readbackBuckets);
         return text;
     }
 
+    void HybridTexture::Update(const void *pixel, TVPTextureFormat::e format,
+                               int pitch, const tTVPRect &rc) {
+        EnsureCpu();
+        const bool sameFormat = format == Software->GetFormat();
+        // 软件副本始终是权威：先写它。
+        Software->Update(pixel, format, pitch, rc);
+        if(!sameFormat) {
+            MarkCpuModified();
+            return;
+        }
+        CpuValid = true;
+        // GPU 副本已经是最新且格式一致时，只把这块矩形增量传上去：这样
+        // "往图集页里插一个字形"就不再触发整页重传（1024x1024 R8 = 1MB/次）。
+        if(GpuTexture && GpuValid && GpuTexture->GetFormat() == format) {
+            // 镜像也要更新（G7 之后"CPU 读同步且权威"是硬不变量：读像素必须
+            // 拿到刚写进去的内容），然后从镜像按矩形增量上传，不整页重传。
+            GpuTexture->UpdateMirror(pixel, format, pitch, rc);
+            if(GpuTexture->UploadRect(rc)) {
+                const int left = std::max(0, static_cast<int>(rc.left));
+                const int top = std::max(0, static_cast<int>(rc.top));
+                const int right = std::min(static_cast<int>(Width),
+                                           static_cast<int>(rc.right));
+                const int bottom = std::min(static_cast<int>(Height),
+                                            static_cast<int>(rc.bottom));
+                if(right > left && bottom > top) {
+                    const int bpp = format == TVPTextureFormat::Gray ? 1 : 4;
+                    NoteLocalUpload(static_cast<long long>(right - left) *
+                                    static_cast<long long>(bottom - top) * bpp);
+                }
+                return;
+            }
+        }
+        // 走不通（还没有 GPU 副本 / 尺寸不符 / 上传失败）→ 退回"下次整层重传"。
+        MarkCpuModified();
+    }
     bool HybridTexture::EnsureGpu() {
         // GPU 副本已经是最新的；或者素材没变（GpuValid 为真）时不必重传。
         if(GpuTexture && GpuValid)

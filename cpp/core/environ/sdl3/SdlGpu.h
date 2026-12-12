@@ -37,6 +37,10 @@ namespace krkr::sdl::gpu {
         long long staticUploads =
             0; // 其中源纹理 IsStatic() 的次数（旧 static=）
         long long readbacks = 0; // 整层回读次数（回读与上传是孪生，单独记）
+        // 局部（子矩形）上传：HybridTexture::Update 的增量路径（字形图集插入）
+        // 只传那一块，不整页重传。单列一类，否则新路径在直方图里是隐形的。
+        long long localUploads = 0;
+        long long localUploadBytes = 0;
         long long readbackBytes = 0;
         long long uploadBuckets[BucketCount] = {};
         long long readbackBuckets[BucketCount] = {};
@@ -233,6 +237,19 @@ namespace krkr::sdl::gpu {
         bool EnsureAllocated();
         // 把 GPU 内容读回 CPU 镜像，使 GetScanLineForRead 拿到最新像素。
         bool Download();
+
+        // 只把 rc 这块矩形写进 CPU 镜像，**不改 GpuValid**（供增量路径用）。
+        // 与 Update() 的区别：Update() 认为"CPU 改了所有使用方"，会把 GPU 副本
+        // 标脏；这里只想顺带更新镜像，GPU 副本由调用方紧接着按矩形增量上传。
+        void UpdateMirror(const void *pixel, TVPTextureFormat::e format,
+                          int pitch, const tTVPRect &rc);
+        // 只把 rc 这块矩形从镜像上传到 GPU 副本（不做整张上传）。
+        //
+        // 给 HybridTexture::Update 的增量路径用：字形图集往页里插一个字块时，
+        // 整页重传是净损失（1024x1024 R8 = 1MB/次），这里只传那几十个字节的
+        // 行。镜像必须**已经**被 UpdateMirror 更新过（否则传上去的是旧内容）。
+        // 要求 GPU 副本已存在且内容有效（否则返回 false，调用方退回整张上传）。
+        bool UploadRect(const tTVPRect &rc);
         // GPU 内容已被绘制修改：CPU 镜像失效，下次读取前必须 Download。
         void MarkGpuModified() {
             GpuValid = true;
@@ -265,6 +282,8 @@ namespace krkr::sdl::gpu {
         bool GpuValid = false;
         bool CpuValid = true;
         int Uploads = 0;
+        // UploadBuffer 当前容量（字节）：UploadRect 按需增长，避免每次新分配。
+        Uint32 uploadBufferBytes = 0;
     };
 
     // 双驻留纹理：软件纹理保持权威，GPU 副本按需生成。
@@ -293,11 +312,10 @@ namespace krkr::sdl::gpu {
             return Software->GetPitch();
         }
         void Update(const void *pixel, TVPTextureFormat::e format, int pitch,
-                    const tTVPRect &rc) override {
-            EnsureCpu();
-            MarkCpuModified();
-            Software->Update(pixel, format, pitch, rc);
-        }
+                    const tTVPRect &rc) override;
+        // 插件绕过渲染管理器直接写扫描线之后调用：把权威标记回 CPU（GPU 副本
+        // 作废，下次使用整层重传）。缓存失效（窗口合成、图集等）由调用方负责。
+        void NotifyCpuDirectWrite() { MarkCpuModified(); }
         uint32_t GetPoint(int x, int y) override {
             EnsureCpu();
             return Software->GetPoint(x, y);

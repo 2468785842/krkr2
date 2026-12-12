@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "GlyphAtlas.h"
 #include "imageops/ImageOps.h"
 #include "tvpgl.h"
 #include "sdl3/EnvSwitch.h"
@@ -6110,4 +6111,183 @@ TEST_CASE(
     f.Hardware->EndStencil();
     CHECK(FallbackCount("stencilUnavailable") == before + 1);
     target->Release();
+}
+// ---------------------------------------------------------------------------
+// t12（G6）：传输收敛——子矩形增量上传、插件直写标记、Reset 清图集。
+// ---------------------------------------------------------------------------
+TEST_CASE(
+    "a sub-rect Update uploads only that block instead of the whole page") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 模拟字形图集页：1024x1024 Gray（1MB）。先整页上传一次，然后插入 4 个
+    // 40x40 字形块——旧实现每次插入都会在 EnsureGpu 整页重传（4 x 1MB），
+    // 新实现只传那 1600 字节。
+    constexpr int page = 1024;
+    constexpr int glyph = 40;
+    std::vector<uint8_t> pageBytes(static_cast<size_t>(page) * page, 0);
+    LocalTexture soft(page, page, pageBytes, TVPTextureFormat::Gray);
+    HybridTexture tex(f.Device, &soft);
+
+    const TransferStats base = SnapshotTransferStats();
+    REQUIRE(tex.EnsureGpu()); // 整页一次
+    const TransferStats afterFirst = SnapshotTransferStats();
+    CHECK(afterFirst.uploads == base.uploads + 1);
+    CHECK(afterFirst.localUploads == base.localUploads);
+
+    std::vector<uint8_t> glyphBytes(static_cast<size_t>(glyph) * glyph);
+    const long long localBefore = afterFirst.localUploadBytes;
+    for(int i = 0; i < 4; ++i) {
+        for(size_t b = 0; b < glyphBytes.size(); ++b)
+            glyphBytes[b] = static_cast<uint8_t>(i * 40 + b % 40);
+        const int x = 8 + i * 48;
+        const int y = 12;
+        tex.Update(glyphBytes.data(), TVPTextureFormat::Gray, glyph,
+                   tTVPRect(x, y, x + glyph, y + glyph));
+        REQUIRE(tex.EnsureGpu()); // 不该再整页重传
+    }
+    const TransferStats after = SnapshotTransferStats();
+    // ① 没有新的整层上传；
+    CHECK(after.uploads == afterFirst.uploads);
+    // ② 4 次局部上传、每次 1600 字节。
+    CHECK(after.localUploads == afterFirst.localUploads + 4);
+    CHECK(after.localUploadBytes == localBefore + 4ll * glyph * glyph);
+    INFO("full uploads +" << (after.uploads - afterFirst.uploads)
+                          << " local uploads +"
+                          << (after.localUploads - afterFirst.localUploads)
+                          << " local bytes +"
+                          << (after.localUploadBytes - localBefore));
+    // ③ 上传字节相对"整页重传 4 次"的降幅：1MB*4 → 6400 字节（≥99%）。
+    const long long oldCost = 4ll * page * page;
+    CHECK(after.localUploadBytes - localBefore < oldCost / 10);
+
+    // ④ 内容真的到了 GPU：回读后与 CPU 镜像一致。
+    tex.MarkGpuModified();
+    REQUIRE(tex.SyncToSoftware());
+    for(int i = 0; i < 4; ++i) {
+        const int x = 8 + i * 48;
+        const int y = 12;
+        for(int row = 0; row < glyph; ++row) {
+            const auto *line =
+                static_cast<const uint8_t *>(soft.GetScanLineForRead(y + row));
+            REQUIRE(line != nullptr);
+            for(int col = 0; col < glyph; ++col) {
+                const uint8_t want = static_cast<uint8_t>(
+                    i * 40 + (static_cast<size_t>(row) * glyph + col) % 40);
+                if(line[x + col] != want) {
+                    INFO("i=" << i << " row=" << row << " col=" << col);
+                    REQUIRE(line[x + col] == want);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("NotifyCpuDirectWrite makes the next GPU use re-upload") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 插件绕过渲染管理器直写扫描线之后，纹理必须回到"权威在 CPU"：下一次 GPU
+    // 使用要整层重传（否则会把旧内容当成已同步画出去）。
+    constexpr int w = 8;
+    constexpr int h = 4;
+    std::vector<uint8_t> bytes(static_cast<size_t>(w) * h * 4u, 0x11);
+    LocalTexture soft(w, h, bytes);
+    HybridTexture tex(f.Device, &soft);
+    REQUIRE(tex.EnsureGpu());
+    const long long uploads = tex.Gpu()->UploadCount();
+
+    // 直写：改一个字节再声明"CPU 才是权威"。
+    auto *row = static_cast<uint8_t *>(tex.GetScanLineForWrite(1));
+    REQUIRE(row != nullptr);
+    row[0] = 0x77;
+    tex.NotifyCpuDirectWrite();
+    REQUIRE(tex.EnsureGpu());
+    CHECK(tex.Gpu()->UploadCount() == uploads + 1);
+    // 传上去的内容就是刚写的那份。
+    tex.MarkGpuModified();
+    REQUIRE(tex.SyncToSoftware());
+    const auto *read = static_cast<const uint8_t *>(soft.GetScanLineForRead(1));
+    REQUIRE(read != nullptr);
+    CHECK(read[0] == 0x77);
+}
+
+TEST_CASE("device reset invalidates the glyph atlas") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 图集的页 region 指向设备的纹理：设备重建后必须整清，否则会画出旧字形。
+    // 契约（t9）：InvalidateAll() 让 generation 递增、条目/页归零。
+    // 图集按需创建（TVPGetGlyphAtlas 会惰性建实例），所以先拿一次再比代次。
+    auto *atlas = TVPGetGlyphAtlas();
+    REQUIRE(atlas != nullptr);
+    const auto generationBefore = atlas->Generation();
+    const auto pagesBefore = atlas->PageCount();
+    f.Device.Reset();
+    const auto generationAfter = atlas->Generation();
+    INFO("generation " << generationBefore << " -> " << generationAfter
+                       << " pages " << pagesBefore << " -> "
+                       << atlas->PageCount());
+    CHECK(generationAfter > generationBefore);
+    CHECK(atlas->PageCount() == 0u);
+    CHECK(atlas->Stats().entries == 0u);
+    REQUIRE(f.Device.Create());
+}
+TEST_CASE("Independ copies on the GPU without a readback or re-upload") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 引擎的 Independ() 走 CreateTexture2D(neww,newh,tex)：同尺寸时应当是一次
+    // GPU 侧拷贝——不回读、也不给新纹理做任何上传。两条计数器一起盯：
+    // 回读次数不变（TransferStats::readbacks）、新纹理的上传次数为 0。
+    constexpr int w = 8;
+    constexpr int h = 6;
+    std::vector<uint8_t> bytes(static_cast<size_t>(w) * h * 4u, 0x40);
+    for(size_t i = 0; i < bytes.size(); ++i)
+        bytes[i] = static_cast<uint8_t>((i * 7) & 0xFF);
+    iTVPTexture2D *src = f.Hardware->CreateTexture2D(
+        bytes.data(), w * 4, static_cast<unsigned>(w), static_cast<unsigned>(h),
+        TVPTextureFormat::RGBA, 0);
+    REQUIRE(src != nullptr);
+    const TransferStats base = SnapshotTransferStats();
+
+    iTVPTexture2D *copy = f.Hardware->CreateTexture2D(
+        static_cast<unsigned>(w), static_cast<unsigned>(h), src);
+    REQUIRE(copy != nullptr);
+    REQUIRE(copy != src);
+    auto *copyHybrid = dynamic_cast<krkr::sdl::gpu::HybridTexture *>(copy);
+    REQUIRE(copyHybrid != nullptr);
+    // GPU 侧拷贝：新纹理的 GPU 副本已经有效，不需要上传。
+    CHECK(copyHybrid->Gpu() != nullptr);
+    CHECK(copyHybrid->Gpu()->UploadCount() == 0);
+    const TransferStats after = SnapshotTransferStats();
+    CHECK(after.readbacks == base.readbacks); // 没有整层回读
+
+    // 内容一致，且两份纹理互相独立（改一份不影响另一份）。
+    std::vector<uint8_t> copied(static_cast<size_t>(w) * h * 4u, 0);
+    for(int y = 0; y < h; ++y) {
+        const auto *row =
+            static_cast<const uint8_t *>(copy->GetScanLineForRead(y));
+        REQUIRE(row != nullptr);
+        std::memcpy(copied.data() + static_cast<size_t>(y) * w * 4u, row,
+                    static_cast<size_t>(w) * 4u);
+    }
+    CHECK(copied == bytes);
+    auto *writeRow = static_cast<uint8_t *>(copy->GetScanLineForWrite(0));
+    REQUIRE(writeRow != nullptr);
+    writeRow[0] = 0xEE;
+    const auto *srcRow =
+        static_cast<const uint8_t *>(src->GetScanLineForRead(0));
+    REQUIRE(srcRow != nullptr);
+    CHECK(srcRow[0] == bytes[0]);
+    copy->Release();
+    src->Release();
 }
