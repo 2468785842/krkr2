@@ -2731,6 +2731,10 @@ namespace {
         const uint8_t *srcPixel = nullptr;
         // 非空时目标整幅按这四个字节填充（默认 0x40 灰）。
         const uint8_t *dstPixel = nullptr;
+        // 目标裁剪矩形；空矩形（right<=left）表示整张目标。插件的
+        // perspectiveCopy 把 rcclip 设成目标四边形的外接矩形，原点常常不是 0，
+        // 这条口径必须单独覆盖。
+        tTVPRect clip{ 0, 0, 0, 0 };
     };
 
     const WarpCase kWarpCases[] = {
@@ -2862,7 +2866,10 @@ namespace {
         const int opaId = method->EnumParameterID("opacity");
         if(opaId >= 0)
             method->SetParameterOpa(opaId, c.opa);
-        const tTVPRect clip(0, 0, c.dstW, c.dstH);
+        const tTVPRect clip = c.clip.right > c.clip.left &&
+                c.clip.bottom > c.clip.top
+            ? c.clip
+            : tTVPRect(0, 0, c.dstW, c.dstH);
         const tTVPPointD srcQuad[4] = { { c.sx0, c.sy0 },
                                         { c.sx1 + 1.0, c.sy0 },
                                         { c.sx1 + 1.0, c.sy1 + 1.0 },
@@ -3421,6 +3428,66 @@ TEST_CASE("PerspectiveAlphaBlend_a composites the software formula on the GPU") 
         CHECK((pixelAt(hw, 0) >> 24) == outside.daNew);
         CHECK(pixelAt(sw, 0) == outside.out);
         CHECK(pixelAt(hw, 0) == 0x806395C7u);
+    }
+}
+
+TEST_CASE("warp quads honour a non-zero rcclip origin") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 插件的 perspectiveCopy 把 rcclip 设成目标四边形的外接矩形（imageops 夹具
+    // 就是 (8,8)-(80,80)），所以 rcclip 的原点一般不是 0。GPU 顶点把 rcclip
+    // 矩形铺满屏幕，而单应映射是在**绝对**目标坐标上定义的：多减一次 rcclip
+    // 原点会让每个像素都采到源里偏移 -origin 的位置（imageops 夹具实测整块
+    // 面板按 8px 错位、25% 像素不同、max_delta=255）。这里用 Copy（纯写入）
+    // 把几何单独锁住，再用预乘合成锁一遍混合后的结果。
+    const tTVPRect clip(8, 8, 80, 80);
+    for(const char *method : { "Copy", "PerspectiveAlphaBlend_a" }) {
+        INFO("method=" << method);
+        WarpCase c{
+            "non-zero rcclip",
+            true,
+            64,
+            64,
+            0,
+            0,
+            63,
+            63,
+            96,
+            96,
+            { { 8.0, 8.0 }, { 80.0, 12.0 }, { 72.0, 72.0 }, { 12.0, 80.0 } },
+            method,
+            false,
+            255,
+            2,
+            nullptr,
+            nullptr,
+            clip
+        };
+        const long long draws = WarpDrawCount();
+        const std::vector<uint8_t> hw = runWarp(f.Hardware, c);
+        const std::vector<uint8_t> sw = runWarp(f.Software, c);
+        REQUIRE(hw.size() == sw.size());
+        int maxDelta = 0;
+        size_t firstDiff = 0;
+        bool differ = false;
+        for(size_t i = 0; i < hw.size(); ++i) {
+            const int delta = std::abs(static_cast<int>(hw[i]) -
+                                       static_cast<int>(sw[i]));
+            if(delta != 0 && !differ) {
+                differ = true;
+                firstDiff = i;
+            }
+            maxDelta = std::max(maxDelta, delta);
+        }
+        INFO("max_delta=" << maxDelta << " first_diff_byte=" << firstDiff
+                          << " (x=" << (firstDiff / 4) % 96
+                          << " y=" << (firstDiff / 4) / 96
+                          << " channel=" << firstDiff % 4 << ")");
+        CHECK(maxDelta == 0);
+        CHECK(WarpDrawCount() == draws + 1);
     }
 }
 
