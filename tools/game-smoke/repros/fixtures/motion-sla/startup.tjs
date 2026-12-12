@@ -1,0 +1,88 @@
+// motion-sla 基线夹具体（G8 前置，t25）。
+//
+// 由 tools/game-smoke/repros/motion_sla_baseline.py 在运行时复制到 out/ 并把
+// `@PSB_PATH@` 换成命令行传入的 PSB 绝对路径（夹具本身不含机器路径）。
+//
+// 它做四件事：
+//   1. 一个不透明背景层 + 一个捕获目标层（motion）+ 一个 1x1 时钟层；
+//   2. 用 Motion.D3DAdaptor 走带遮罩项的渲染路径（renderItemsToD3DTextureLike
+//      → assignStencilRefs → 模板三函数），捕获进 motion 层；
+//   3. 时钟层每帧换个颜色：插件把像素直写进 Layer 主图像时不会通知窗口，
+//      窗口合成缓存因此不刷新；有这一层变化，窗口才会重新合成并读出 motion
+//      层的新内容（实测：没有它，30 帧只有 1 个哈希，且换姿态也看不出来）；
+//   4. `setPose(chara, motion)` 切换姿态——单帧内的 progress 不改变画面
+//      （该 PSB 的 motion/timeline 播放看不到可见变化，见 note 的已知限制），
+//      姿态序列才是当前可用的动态证据。
+Plugins.link("emoteplayer.dll");
+
+class MotionSlaWindow extends Window {
+    function MotionSlaWindow() {
+        super.Window();
+        setSize(640, 480);
+    }
+}
+global.win = new MotionSlaWindow();
+win.visible = true;
+
+global.bg = new Layer(win, null);
+bg.name = "bg";
+bg.setSize(640, 480);
+bg.setImageSize(640, 480);
+bg.type = ltOpaque;
+bg.colorRect(0, 0, 640, 480, 0x101820, 255);
+bg.visible = true;
+
+global.motion = new Layer(win, bg);
+motion.name = "motion";
+motion.setSize(640, 480);
+motion.setImageSize(640, 480);
+motion.type = ltOpaque;
+motion.visible = true;
+
+global.clock = new Layer(win, motion);
+clock.name = "clock";
+clock.left = 639;
+clock.top = 479;
+clock.setSize(1, 1);
+clock.setImageSize(1, 1);
+clock.type = ltOpaque;
+clock.visible = true;
+
+global.psbPath = "@PSB_PATH@";
+Motion.ResourceManager.setEmotePSBDecryptSeed(742877301);
+global.rm = new Motion.ResourceManager(win, 32 * 1024 * 1024);
+global.motionData = rm.load(psbPath);
+
+global.player = new Motion.EmotePlayer(rm);
+player.motionKey = psbPath;
+player.chara = "face_parts";
+player.play("口_笑", Motion.PlayFlagForce);
+
+global.adaptor = new Motion.D3DAdaptor(win, 640, 480, 640, 480);
+adaptor.visible = true;
+adaptor.canvasCaptureEnabled = true;
+adaptor.clearEnabled = true;
+
+global.tick = 0;
+global.drawnFrames = 0;
+
+// 切换 chara/motion 就是换姿态：motion 里只有单帧时，progress 不会画出变化。
+global.setPose = function(charaName, motionName) {
+    player.chara = charaName;
+    player.play(motionName, Motion.PlayFlagForce);
+    return charaName + "/" + motionName;
+};
+
+global.drawMotion = function() {
+    player.progress(1000.0 / 60.0);
+    player.setDrawAffineTranslateMatrix(1, 0, 0, 1, 0, 0);
+    player.draw(adaptor);
+    adaptor.captureCanvas(motion);
+    clock.colorRect(0, 0, 1, 1, 0x101820 + (++tick % 2), 255);
+    ++drawnFrames;
+    return drawnFrames;
+};
+
+global.playingTimelines = function() {
+    return player.getPlayingTimelineInfoList();
+};
