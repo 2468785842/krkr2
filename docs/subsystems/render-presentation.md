@@ -124,7 +124,7 @@ limited 系数与 SDL_Renderer 的 YUV 着色器相同；光标预生成带透�
 | `KRKR2_GPU_AUTHORITY` | 跟随 `KRKR2_GPU_COPY` | GPU 合成为权威时 CPU 镜像可释放，只在显式物化时整幅下载 |
 | `KRKR2_GPU_PRESENT` | macOS + `renderer=hardware` 开，其余关 | SDL_GPU swapchain 呈现 |
 | `KRKR2_GPU_TEXT_FAST` | 关 | 文字快速路径（RGB 双预乘）对照开关，见[文字快速路径](#文字快速路径与能力查询) |
-| `KRKR2_GLYPH_ATLAS` | 软件后端开、GPU 合成后端关（`!IsGpuComposited()`；G10 评估结论为翻为开，见下） | 页式字形图集；`=1`/`=0` 双向覆盖 |
+| `KRKR2_GLYPH_ATLAS` | **开**（两个后端；`=0` 是逃生口） | 页式字形图集，见下 |
 | `KRKR2_GLYPH_ATLAS_MB` | 4 | 图集预算，页数 = 预算 / 1MB |
 | `KRKR2_GPU_STATS` | 关 | `[gpu]`/`[gpu-stats]`/`[gpu-fallback]`/`[glyph-atlas]` 自证与汇总行 |
 | `KRKR2_GPU_DEBUG` | 关 | SDL_GPU 验证层 |
@@ -137,11 +137,11 @@ GPU 合成仍是**选开**：端到端每帧时间不低于软件这一条硬门
 readback / 整层物化 / 上传的每帧成本。判定过程见
 [GPU 合成转正判定](../../.agents/notes/proposed/architecture/2026-12-09-gpu-composite-flip-decision.md)。
 
-字形图集与上面相反：G10 的评估结论是**默认翻为开**（页尺寸自 t41 起"小页起步 + 按需整合"，
-页的首次上传不再是固定 1MB）。三场景实测（hardware，`KRKR2_GPU_STATS=1`，图集开 vs 关）：
-4 个字形 8KB vs 7KB（+1KB，已知代价）、240 个字形 264KB vs 546KB（−52%）、888 个字形
-1.09MB vs 1.21MB（−10%），首屏页内存 4KB / 192KB / 768KB。结论落地由 t44 执行；
-`KRKR2_GLYPH_ATLAS=0` 是逃生口。取得该结论时的代码默认值仍是"软件后端开、GPU 合成后端关"。
+字形图集与上面相反：G10 的评估结论是**默认翻为开**，已由 `55cc9800` 执行（页尺寸自 t41 起
+"小页起步 + 按需整合"，页的首次上传不再是固定 1MB）。三场景实测（hardware，
+`KRKR2_GPU_STATS=1`，图集开 vs 关）：4 个字形 8KB vs 7KB（+1KB，已知代价）、240 个字形
+264KB vs 546KB（−52%）、888 个字形 1.09MB vs 1.21MB（−10%），首屏页内存 4KB / 192KB / 768KB。
+`KRKR2_GLYPH_ATLAS=0` 退回"每字形一张纹理"的老路。
 
 ### 方法名覆盖
 
@@ -405,8 +405,7 @@ GPU 合成"，默认**显式 `false`**（各后端自报，不从 `IsSoftware()`
 - **旋转 / 任意四边形 / 透视已接管**：顶点管线 + float 映射，几何容差按 G4 开工时写进
   C1 例外清单的数值验收（`shear` 8、透视梯形/楔形 7 是 float vs double 的 1/32 量化边界；
   1:1 与轴对齐的夹具面板仍是 0 差）。非预乘 `AlphaBlend` 的 warp 仍整条回退并记 `warpAlpha`。
-- **字形图集已落地**（页式、R8、增量上传），G10 的评估结论是把 GPU 合成后端的默认值翻为开
-  （数据见[开关与默认值](#开关与默认值)），由 t44 执行；方案与淘汰策略见
+- **字形图集已落地并默认开启**（页式、R8、增量上传；`55cc9800` 翻默认值），方案与淘汰策略见
   [字形图集方案](../../.agents/notes/proposed/architecture/2026-12-08-glyph-atlas-gpu.md)。
   `KRKR2_GPU_COPY` 默认值**不翻**，判据见
   [GPU 合成转正判定](../../.agents/notes/proposed/architecture/2026-12-09-gpu-composite-flip-decision.md)。
