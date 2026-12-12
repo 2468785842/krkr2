@@ -38,12 +38,15 @@ VK_API_VERSION_1_0 = 1 << 22
 
 VK_PHYSICAL_DEVICE_TYPE_CPU = 4
 
+# VkPhysicalDeviceType starts at 0. These are the SDK enum values, so the label
+# must not be shifted: a CPU device (4) printed as "virtual GPU" is exactly the
+# kind of misreading that turns a software-Vulkan run into fake GPU evidence.
 _DEVICE_TYPES = {
-    1: "other",
-    2: "integrated GPU",
-    3: "discrete GPU",
-    4: "virtual GPU",
-    5: "CPU (software)",
+    0: "other",
+    1: "integrated GPU",
+    2: "discrete GPU",
+    3: "virtual GPU",
+    4: "CPU (software)",
 }
 
 
