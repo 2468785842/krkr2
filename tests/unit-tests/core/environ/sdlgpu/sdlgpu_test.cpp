@@ -5744,6 +5744,15 @@ TEST_CASE("blend methods expose optional color and alpha_threshold params") {
     int threshold = 0;
     CHECK_FALSE(ps->QueryParameterInt(ps->EnumParameterID("alpha_threshold"),
                                       threshold));
+    // 阈值按 8 位 alpha 比较：越界值夹到 [0,255]，推到着色器时才不会被 0xff
+    // 掩码静默折返成别的阈值。
+    const int thresholdId = ps->EnumParameterID("alpha_threshold");
+    ps->SetParameterInt(thresholdId, 300);
+    REQUIRE(ps->QueryParameterInt(thresholdId, threshold));
+    CHECK(threshold == 255);
+    ps->SetParameterInt(thresholdId, -7);
+    REQUIRE(ps->QueryParameterInt(thresholdId, threshold));
+    CHECK(threshold == 0);
 }
 
 TEST_CASE("a blend colour multiplies the source before the blend rule") {

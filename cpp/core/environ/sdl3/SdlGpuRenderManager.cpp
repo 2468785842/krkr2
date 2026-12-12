@@ -290,7 +290,9 @@ namespace krkr::sdl::gpu {
             }
             void SetParameterInt(int id, int value) override {
                 if(id == kAlphaThresholdParamId) {
-                    threshold = value;
+                    // 阈值按 8 位 alpha 比较，越界值夹到 [0,255]；否则推到
+                    // 着色器时会被 0xff 掩码静默折返成别的阈值。
+                    threshold = value < 0 ? 0 : (value > 255 ? 255 : value);
                     hasThreshold = true;
                     return;
                 }
