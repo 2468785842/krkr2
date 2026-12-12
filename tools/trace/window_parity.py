@@ -47,11 +47,22 @@ report). Use `--no-input-check` only when you know the scene ignores input.
 
 Exit codes: 0 both gates passed, 1 at least one gate failed, 2 usage error or a
 run that never produced its captures (no display, wrong game path, ...).
+
+Scene hygiene: when `--game` points at a fixture directory (`.../fixtures/<name>`),
+every run gets its own copy under `<output-dir>/scene-<label>` and the engine runs
+that copy. Fixtures write runtime artifacts into the project directory
+(`System.exePath` is the project dir in KrKr2), so running the fixture in place
+dropped `rule.bmp` / `interaction-events.txt` into the repository tree. Real game
+directories and XP3 files are never copied (`--copy-scene=always` forces a copy,
+`--copy-scene=never` disables it). After the runs the tool compares
+`git status --porcelain --untracked-files=all` before/after and fails when new
+untracked paths appeared.
 """
 import argparse
 import hashlib
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -82,6 +93,44 @@ SETTLE_SECONDS = 0.3
 
 class RunError(Exception):
     """A backend run did not produce usable captures."""
+
+
+# 夹具把运行时产物写到项目目录：`System.exePath` 在 KrKr2 里等于项目目录
+# （`TVPGetAppPath()` 取的是 `TVPProjectDir`，不是 exe 目录），所以直接拿夹具目录
+# 跑会把 `rule.bmp` / `interaction-events.txt` 之类丢进仓库树。驱动脚本（repros/*.py）
+# 都是先 copytree 到工作目录再跑；这个工具照做，污染就从机制上消失。
+FIXTURE_PARENT = "fixtures"
+SCENE_IGNORE = ("savedata",)
+
+
+def is_fixture_dir(game):
+    """目录是否位于 `fixtures/` 下（真实游戏目录不复制：体量大且不写项目目录）。"""
+    path = Path(game)
+    return path.is_dir() and FIXTURE_PARENT in path.resolve().parts
+
+
+def copy_scene(game, destination):
+    """把夹具目录复制到 per-run 目录，跳过运行时目录（savedata/）。"""
+    destination = Path(destination)
+    if destination.exists():
+        shutil.rmtree(destination)
+    shutil.copytree(game, destination,
+                    ignore=shutil.ignore_patterns(*SCENE_IGNORE))
+    return destination
+
+
+def repo_untracked():
+    """仓库树里未跟踪文件的集合；git 不可用时返回 None（只告警）。"""
+    root = Path(__file__).resolve().parents[2]
+    try:
+        completed = subprocess.run(
+            ["git", "-C", str(root), "status", "--porcelain",
+             "--untracked-files=all"],
+            capture_output=True, text=True, check=True)
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return {line[3:] for line in completed.stdout.splitlines()
+            if line.startswith("?? ")}
 
 
 def capture_environment(backend, output_dir, frames, size=None, key=None,
@@ -211,10 +260,19 @@ def terminate(process, grace=5.0):
 
 def run_backend(engine, game, renderer, output_dir, label, frames, size=None,
                 key=None, click=None, extra_env=None, engine_args=(),
-                timeout=DEFAULT_TIMEOUT):
-    """Run one backend in capture mode and return the paths it produced."""
+                timeout=DEFAULT_TIMEOUT, copy_scene_dir=False):
+    """Run one backend in capture mode and return the paths it produced.
+
+    `copy_scene_dir` 为真时先把 `game` 复制到 `<output_dir>/scene-<label>` 再跑，
+    与 repros 驱动的 copytree 一致：夹具的运行时产物因此落在输出目录里。
+    """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+    scene_note = None
+    if copy_scene_dir:
+        original = Path(game)
+        game = copy_scene(original, output_dir / f"scene-{label}")
+        scene_note = {"source": str(original), "copy": str(game)}
     overrides = capture_environment(label, output_dir, frames, size, key,
                                    click, extra_env)
     window = Path(overrides["KRKR2_CAPTURE"])
@@ -245,6 +303,7 @@ def run_backend(engine, game, renderer, output_dir, label, frames, size=None,
             "env": overrides, "window": str(window),
             "reference": str(reference), "log": str(log_path),
             "exit_code": exit_code, "stopped": stopped,
+            "scene": scene_note,
             "window_size": image_size(window),
             "reference_size": image_size(reference)}
 
@@ -394,6 +453,10 @@ def main(argv=None):
                              "--key/--click actually changed the picture "
                              "(the host drops synthetic input on unfocused "
                              "windows, which can silently pass)")
+    parser.add_argument("--copy-scene", choices=("auto", "always", "never"),
+                        default="auto",
+                        help="复制场景到 per-run 目录再跑（auto：只对 "
+                             "fixtures/ 下的夹具目录，默认）")
     parser.add_argument("--json", action="store_true",
                         help="print the report as JSON instead of a summary")
     args = parser.parse_args(argv)
@@ -434,6 +497,17 @@ def main(argv=None):
         "count_threshold": args.count_threshold,
         "host_capture_vars": list(HOST_CAPTURE_VARS),
     }
+    copy_scene_dir = (args.copy_scene == "always"
+                      or (args.copy_scene == "auto" and is_fixture_dir(args.game)))
+    report["copy_scene"] = {
+        "mode": args.copy_scene,
+        "copied": copy_scene_dir,
+        "reason": ("--copy-scene=always" if args.copy_scene == "always"
+                   else "fixture directory" if copy_scene_dir
+                   else "--copy-scene=never" if args.copy_scene == "never"
+                   else "not a fixture directory"),
+    }
+    untracked_before = repo_untracked()
     runs = {}
     groups = {}
     try:
@@ -445,7 +519,8 @@ def main(argv=None):
                 runs[side].append(run_backend(
                     engine, args.game, renderer, output_dir, label,
                     args.frames, args.size, args.key, args.click, args.env,
-                    args.engine_arg, args.timeout))
+                    args.engine_arg, args.timeout,
+                    copy_scene_dir=copy_scene_dir))
     except RunError as error:
         report["error"] = str(error)
         report["runs"] = {side: [run_entry(run) for run in runs[side]]
@@ -465,7 +540,8 @@ def main(argv=None):
         baseline = run_backend(
             engine, args.game, args.renderer_left, output_dir,
             "baseline-no-input", args.frames, args.size, None, None,
-            args.env, args.engine_arg, args.timeout)
+            args.env, args.engine_arg, args.timeout,
+            copy_scene_dir=copy_scene_dir)
         result = compare_paths(baseline["window"], left["window"],
                                args.count_threshold)
         input_effect = input_effect_verdict(result)
@@ -488,6 +564,20 @@ def main(argv=None):
         passed = passed and all(
             check["passed"]
             for side in determinism.values() for check in side.values())
+
+    # 夹具产物卫生：跑完仓库树不能多出未跟踪文件。复制场景是第一道防线，这里是断言。
+    if untracked_before is None:
+        report["repo_untracked_added"] = None
+        report["repo_untracked_note"] = "git 不可用：跳过未跟踪文件断言"
+    else:
+        added = sorted((repo_untracked() or set()) - untracked_before)
+        report["repo_untracked_added"] = added
+        if added:
+            report["repo_untracked_note"] = (
+                "仓库树新增未跟踪文件（夹具不该写这里）：" + ", ".join(added))
+            passed = False
+        else:
+            report["repo_untracked_note"] = "仓库树无新增未跟踪文件"
     report["passed"] = passed
     write_report(output_dir, report)
 
@@ -497,6 +587,9 @@ def main(argv=None):
         print(f"engine {report['engine']} (sha256 {report['engine_sha256'][:12]})")
         print(f"game   {report['game']}  frames={args.frames} "
               f"size={args.size or 'scene default'}")
+        scene = report["copy_scene"]
+        print(f"scene  复制到 per-run 目录: "
+              f"{'yes' if scene['copied'] else 'no'}（{scene['reason']}）")
         for name in ("reference", "window"):
             print(describe(name, groups[name]))
         if input_effect is not None:
@@ -510,6 +603,7 @@ def main(argv=None):
                 detail = (f"max_delta={check['max_delta']} "
                           f"over={check['over_threshold']}/{check['total']}")
                 print(f"repeat-{key:9s} {side:5s} {detail}  gate {verdict}")
+        print(f"repo   {report['repo_untracked_note']}")
         print(f"report {output_dir / 'window-parity-report.json'}")
         print("PASS" if passed else "FAIL")
     return 0 if passed else 1

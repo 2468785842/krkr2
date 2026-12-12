@@ -24,7 +24,11 @@ Needs: Python 3.11+、`krkr2`（对拍需要两个后端各一个）；轨迹比
 退出码统一：`0` 全部匹配/通过，`1` 有分歧或失败，`2` 用法错误、前置条件不满足或一侧到不了检查点。
 启动引擎的脚本都要求 `smoke-manifest.json` 标记的独立副本，`--allow-original-game` 才放行。
 `window_parity.py` 的两条门限是：参考帧 `max_delta<=1` 且超阈像素 0；窗口帧 `max_delta<=32`
-且超阈占比 ≤0.1%（`--repeat` 另要求同后端两次 `max_delta=0`）。
+且超阈占比 ≤0.1%（`--repeat` 另要求同后端两次 `max_delta=0`）。`--game` 指向 `fixtures/<name>`
+时每轮先把场景复制到 `<output-dir>/scene-<label>` 再跑（真实游戏目录与 XP3 不复制，
+`--copy-scene=always|never` 可覆盖），跑完断言仓库树没有新增未跟踪文件——夹具把运行时产物
+写到项目目录（`System.exePath` 即项目目录），原地跑会把 `rule.bmp`、`interaction-events.txt`
+之类丢进仓库树。
 `scene_matrix.py --check` 返回 1 表示矩阵与 `RenderManager.cpp` 的派发表、`LayerIntf.cpp`
 的 `BltImage` 映射或夹具的 `CELLS` 表不一致，需要更新矩阵。
 
