@@ -271,6 +271,30 @@ virtual void SetStencilState(int compare, int ref, int writeMask) {}
 | 逐姿态截图 sha256 | 与 hardware 逐字节相同 | 与 software 相同 |
 | `[gpu-fallback]` | 无（软件管理器不注册） | `scale methods: AlphaBlend=…`、`notHybrid methods: Copy=…`，**没有** `Ps*Blend`/`OperateTriangles`，但有 `blendColorDropped=12~24`（见下） |
 
+### t40 接管预判接入后的实测（2026-12-13）
+
+`krkr::sdl::gpu::WillTakeOver(mgr, method, target, rctar, src, rcsrc)` 已接进两个
+`select*RenderMethod`：会接管 → 能力路径；会回退 → 软件方法对象且不设 colour。
+几何按实际绘制口径传（源=整张源纹理，目标=这一项自己的 AABB 尺寸放在原点）。
+
+实测两件事：
+
+1. **传整张目标纹理会让 hardware 崩**：预判按"源 120x80 → 目标 640x480"计算时，
+   hardware 侧进程直接退出（`engine closed the channel`，日志停在
+   `[gpu-fallback] … 缩放请求回退软件`）。改成传这一项的 AABB 后不再崩。这种
+   "矩形远大于源、且与真实绘制不符"的输入值得在 t40 侧补一条鲁棒性用例。
+2. **预判与三角绘制不一致（仍未达标）**：`AlphaBlend quad=120x80 src=120x80` 时
+   预判 `willTakeOver=1 fallback=""`，但真实的 `OperateTriangles` 这一笔回退且
+   丢参数——同一次运行里 `[gpu-fallback] summary total=1 blendColorDropped=1`
+   且没有对应 scale 行，说明就是这一笔。hardware 各捕获姿态仍是 12~24 笔
+   `blendColorDropped`。
+
+结论：t40 的预判目前按 `OperateRect` 形状建模，插件实际用的是
+`OperateTriangles`（任意四边形/网格）。要落地设计稿的「回退项必须用软件方法
+对象」，预判需要覆盖三角形状（或给插件一个等价的"这一笔的三角形会不会被接管"
+入口）。复现：`KRKR2_MOTION_TRACE_BLEND=1` + motion-sla 夹具的 `drawCapture()`，
+对照 `[motion-blend]` 与 `[gpu-fallback]` 两组行。
+
 ### 阻塞发现：hardware 下 `blendColorDropped` 非 0
 
 捕获路径（D3D 分支）现在会按能力给 `AlphaBlend` 写 colour，但那些笔的几何是**缩放**（源纹理尺寸 ≠ 目标四边形），GPU 不接管，软件回退不认识这两个参数 → 管理器记 `blendColorDropped`（每个捕获姿态 12 笔，与 `scale methods: AlphaBlend=12` 同源）。像素不变（软件侧丢参数，C1 仍逐字节相同），但按 t13 的验收口径「非 0 即该帧颜色没画对」这是**未达标**。
