@@ -520,18 +520,19 @@ namespace krkr::sdl::gpu {
             // 齐次值。
             //
             // 顶点是像素**角点**坐标（clip 的 left/top 就是角点），而单应映射
-            // 的输入是像素**索引**坐标（软件对像素下标 X 求值：warpRows 里
-            // emit(x, ...) 的 x 就是目标索引减 rcclip 原点后的值，而它的矩阵
-            // 也是按减过原点的目标点构造的，两者互相抵消），所以窗口坐标只需
-            // 减半像素。**不能**再减 rcclip 的原点：dst/src 四边形都是绝对坐标，
-            // 映射本身已经按绝对坐标定义，多减一次会让整块按 -origin 偏移取样
-            // （imageops 夹具的 rcclip 是 (8,8,80,80)，实测整块面板错位 8px、
-            // max_delta=255，见 sdlgpu_test 的 "warp quads honour a non-zero
-            // rcclip origin"）。
-            static bool BuildWarpCorners(const tTVPPointD dst[4],
-                                         const tTVPPointD src[4],
-                                         const tTVPRect &clip,
-                                         krkr::sdl::gpu::WarpCorner corners[4]) {
+            // 的输入是像素**索引**坐标：软件对像素下标 X 求值（warpRows 的
+            // emit(x, ...) 里 x 已经减过 rcclip 原点），而它构造矩阵时也把目标
+            // 点减了同一个原点，两者互相抵消。所以窗口角点只需要减半像素，
+            // **不能**再减 rcclip 的原点。
+            //
+            // dst/src 四边形都是绝对坐标，映射本身已按绝对坐标定义；多减一次
+            // 原点会让整块按 -origin 偏移取样（imageops 夹具的 rcclip 是
+            // (8,8,80,80)，实测整块面板错位 8px、max_delta=255，见 sdlgpu_test
+            // 的 "warp quads honour a non-zero rcclip origin"）。
+            static bool
+            BuildWarpCorners(const tTVPPointD dst[4], const tTVPPointD src[4],
+                             const tTVPRect &clip,
+                             krkr::sdl::gpu::WarpCorner corners[4]) {
                 Mat3 unitToDst{}, unitToSrc{}, dstToUnit{};
                 if(!SquareToQuad(dst, unitToDst) ||
                    !SquareToQuad(src, unitToSrc) ||
