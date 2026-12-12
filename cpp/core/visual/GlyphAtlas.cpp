@@ -522,18 +522,27 @@ namespace {
 } // namespace
 
 bool TVPGlyphAtlasEnabled() {
-    // 显式开关优先：KRKR2_GLYPH_ATLAS=1/0 直接生效（对拍用）。
+    // 显式开关优先：KRKR2_GLYPH_ATLAS=1/0 直接生效（对拍用），双向语义保留。
     const auto state = krkr::sdl::ReadEnvSwitch("KRKR2_GLYPH_ATLAS");
     if(state == krkr::sdl::EnvSwitchState::On)
         return true;
     if(state == krkr::sdl::EnvSwitchState::Off)
         return false;
-    // 默认：软件后端开（页内子矩形写入只搬字形本身，实测 text-clip 4 个字形共
-    // 2KB 上传）；GPU 合成后端默认关——`HybridTexture::Update` 目前只把像素写回
-    // 软件镜像并标记 CPU 脏，GPU 副本在下一次 EnsureGpu 时**整页**上传（实测把
-    // text-clip 的 4 个字形变成 4 次 1MB 上传）。等渲染管理器把 `Update` 的
-    // 子矩形转发给 GPU 副本（`Texture::Update` 已支持 rect），把这里改成
-    // `return true` 即可，调用方不用动。
+    // 默认：软件后端开（页内子矩形写入只搬字形本身，无 GPU 副本要传）。
+    //
+    // GPU 合成后端默认**仍关**——t12（`c6eca558`）的子矩形转发已经落地，按字形算
+    // 的增量上传确实只剩字形本身（实测 -80%：4440 次重画 / 888 个不同字形时
+    // localUploads 4422→887、localKB 1211→243），但**页自身的首次上传是固定
+    // 1MB**（1024x1024 R8 的 GPU 副本），三个场景实测总上传字节都是净增：
+    //   text-clip（4 个字形）：7KB → 1MB+2KB
+    //   300 字 x 6 行 x 10 帧（240 个不同字形）：11MB → 12MB
+    //   300 字 x 4 字号（888 个不同字形）：12MB → 13MB（省 968KB，付 1MB）
+    // 即盈亏平衡点 ≈ 一页装满（1024² 页在 height 16~19 下约 1400
+    // 个字形）才算赚， 常见"一屏几百个不同字形"的场景会净亏 ~1MB。
+    //
+    // 让这条默认值能翻正的做法是**页从 256x256（64KB）起步、装满再长大**，
+    // 而不是一上来就 1MB 页——那会把固定成本从 1MB 降到 64KB（盈亏点 ~60 个
+    // 字形）。那是一次页尺寸策略改动（AddPage/RepackPage），不在"翻默认值"这一笔里。
     return !TVPGetRenderManager()->IsGpuComposited();
 }
 
