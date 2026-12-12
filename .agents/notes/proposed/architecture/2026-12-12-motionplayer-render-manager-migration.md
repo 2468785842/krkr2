@@ -128,7 +128,7 @@ python tools/game-smoke/repros/motion_sla_baseline.py \
 2026-12-12T13:58:46 W [core] : text encoding guessed as UTF-8 for file://…/data.xp3>startup.tjs (316 bytes)
 ```
 
-换三个历史构建（本 checkt 的 `out/windows/w-plugins`、`out/windows/team-baseline`、
+换三个历史构建（本任务构建的 `out/windows/w-plugins`、`out/windows/team-baseline`、
 `out/windows/team-verify-g4`）都是同一行，说明是**引擎/字节码层面的既有问题**，
 与本任务改动无关，也不在 G8 范围。因此 motion 的基线改用上面的合成场景；
 真实游戏侧只能等那个字节码问题解决后再补一次同样的探针。
@@ -252,3 +252,4 @@ virtual void SetStencilState(int compare, int ref, int writeMask) {}
 - 风险：模板语义是 `LEQUAL` 对 8 位 ref，255 个遮罩上限与现状一致；D3D 路径的 `writeRef` 分支写掩码为 `maskRef`（GLL 同），迁移时照抄，不要"修正"。
 - 风险：hardware 下 `GetTextureForRender` 返回的是混合纹理，GPU 直接绘制后 CPU 镜像失效，`D3DAdaptor` 的 `GetScanLineForRead` 捕获需要先同步（G6 范围）。
 - 未验证：模板附件纹理在 Android/Linux 驱动上的支持（G9）。
+
