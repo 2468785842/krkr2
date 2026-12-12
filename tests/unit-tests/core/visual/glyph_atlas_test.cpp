@@ -223,6 +223,8 @@ TEST_CASE("GlyphAtlas downgrades page size and finally gives up",
         CHECK(atlas.PageSide(0) == 256); // 1024 → 512 → 256
         CHECK(atlas.Stats().downgrades >= 1);
         CHECK(scoped.state.lastSide == 256);
+        // 三档都试过：1024 与 512 被工厂拒掉，256 成功。
+        CHECK(scoped.state.calls >= 3);
         delete glyph;
     }
 
