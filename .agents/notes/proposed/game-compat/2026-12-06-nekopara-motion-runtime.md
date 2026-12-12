@@ -163,6 +163,16 @@ ctor 显式回 1.0（D3D 未测）；基类 `Player` 默认仍 1.0；新增 `Cam
 - Vol.1 落地：先做出"解包目录可跑"的 case 再回归；TJS 面 §13.2 那批要逐个 oracle 才能收敛。
 - 需要相机语义时，先合成带 `type=5` 的 PSB 夹具（`tools/psbfile` 目前只造 `pixel.tjs`）。
 
+## 2026-12-12 更正：vol0 零售副本启动失败不是「TJS 字节码版本」问题
+
+旧记录（log §26.3 与交接项 3）称零售 vol0 `startup.tjs` 是 TJS2100 字节码 `version 0x13C`、
+loader 抛 `TJSByteCodeBroken`。实测更正：TJS2 头是 `"TJS2" + "100\0" + filesize`，
+`0x13C = 316` 是 **filesize** 字段，loader 校验通过并执行了该字节码；失败是这份副本的
+`data.xp3` 属受保护归档、明文 `startup.tjs` 是打印 `startup failed: corrupted execution file`
+的 316 字节哨兵（`System.inform`），与本轮 GPU 改动无关（本轮前基线构建同样复现）。
+细节与复跑命令见 [受保护归档的明文哨兵](2026-12-12-nekopara-vol0-protected-archive-startup.md)。
+因此「TJS 字节码兼容」不应再作为该副本的阻塞项。
+
 ## 历史索引（详细内容见 `2026-12-06-nekopara-motion-runtime.log.md`）
 
 §0 复现前提 · §1 缩放 · §2 锯齿 · §3 贴片位置 · §4 每帧成本 · §5 动画静止（结论已由 §21 取代）·
