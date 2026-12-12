@@ -194,6 +194,15 @@ G4b 的门已经撤掉：`AlphaBlend_a` / `PerspectiveAlphaBlend_a` 在 warp 路
   `passed:resize-0..3 / blur / affine / perspective / ready / finished`。
   hardware 侧 `process.log` 有 `[gpu] shared SDL_GPUDevice created: driver=vulkan`，
   运行中 `nvidia-smi` 列出 `krkr2.exe`（类型 `C+G`）。
+  这个 sha256 与 `.agents/notes/implemented/simplification/2026-11-25-dependency-audit.md`
+  记录的软件镜像哈希相同——两侧都没有改变图层图像内容。
+- **`imageops_repro.py --capture` 在本仓库不可用**：引擎侧
+  `UIContractDriver.cpp` 于 `34ec292` 删除，`git grep -ln
+  'ui-driver-events\|ui-frame' -- cpp platforms` 无命中，没有代码会写
+  `ui-driver-events.txt` / `ui-frame.png`，所以那个开关必然停在
+  `TimeoutError: No completed frame capture`。夹具断言本身不受影响（去掉
+  `--capture` 即 exit 0）。修这条需要先把窗口捕获驱动恢复进引擎（G9/工具链范围）。
+
 
 ### 仍然存在的缺口与风险
 
