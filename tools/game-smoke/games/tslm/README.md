@@ -31,14 +31,21 @@ python tools/game-smoke/core/run_steps.py tslm --engine <krkr2> \
 
 | 平台 | 默认字体面 | `dialog` 区域哈希 | `dialog` 整帧哈希 |
 |---|---|---|---|
-| Windows | `SimHei`（字体表实测只有它一个面） | `a14bba9b…`（= 本文件默认 `hash`） | `4587837566035753839` |
+| Windows（当前，微软雅黑） | `Microsoft YaHei UI` / `Microsoft YaHei` | `d66abe91…`（= 本文件默认 `hash`） | `323935136908875092` |
+| Windows（2026-12-12 之前，黑体） | `SimHei` | `a14bba9b…`（旧值，已作废） | `4587837566035753839` |
 | macOS | 内置 `NotoSansCJK-Regular.ttc` 的 Noto CJK 面 | `8608802e…`（= `hash_mac`） | `4897082180839023005` |
 
-Windows 只落 `SimHei` 的原因在引擎侧：`cpp/core/visual/FontImpl.cpp` 的 `TVPInitFontNames`
-在 WIN32 分支只试 `c/Windows/Fonts/msyh.ttf` 与 `simhei.ttf` 并 `break`（只带 `.ttc` 的
-微软雅黑不会被枚举），非 WIN32 平台则落到内置 `NotoSansCJK-Regular.ttc`；而游戏脚本写的是
-`main/default.tjs` 里的 `kag.chDefaultFace = "ＭＳ ゴシック"`，两边都不装这个面，于是各自回退。
-`opening` 检查点是纯画面、没有引擎文字，两平台都是 `600f7ffe…`，所以那套值两列相同。
+Windows 落到哪个面由引擎决定：`cpp/core/visual/FontImpl.cpp` 的 `TVPInitFontNames` 在 WIN32
+分支按候选顺序 `msyh.ttf → msyh.ttc → simhei.ttf` 取第一个能枚举到的（`d6b04635` 起补了
+`.ttc`；此前只试 `msyh.ttf`/`simhei.ttf`，而本机雅黑只有 `msyh.ttc`，于是一律落到 `SimHei`），
+非 WIN32 平台则落到内置 `NotoSansCJK-Regular.ttc`；游戏脚本写的是 `main/default.tjs` 里的
+`kag.chDefaultFace = "ＭＳ ゴシック"`，两边都不装这个面，于是各自回退。
+`opening` 检查点是纯画面、没有引擎文字，两平台/两字体都是 `600f7ffe…`，所以那套值各列相同。
+
+**Windows 黄金值因字体栈变化重采过两次（都在 2026-12-12）**：先按 `SimHei` 采成
+`a14bba9b…`（t29），引擎补上 `msyh.ttc` 候选、默认面变成微软雅黑后（`d6b04635`）再采成
+`d66abe91…`（t38，两次运行同值、检查点 BMP `max_delta=0`）。旧值 `a14bba9b…` 只对「黑体」
+那套字体栈成立，**不要拿它当回归基线**；同理，字节哈希既跨平台不通用，也跨字体不通用。
 
 用法：Windows 用默认命令（`hash`）；macOS 加 `--hash-set hash_mac`：
 
@@ -47,10 +54,17 @@ python tools/game-smoke/core/run_steps.py tslm --engine <krkr2> \
     --game-root out/game-smoke/tslm/games/tslm --hash-set hash_mac
 ```
 
-2026-12-12 按「Windows 重采」定稿（macOS 值不丢、挪到 `hash_mac`）：Windows 侧用
+2026-12-12 第一次「Windows 重采」定稿（macOS 值不丢、挪到 `hash_mac`）：Windows 侧用
 `out/windows/w-g0-clean`（`f3030206`，krkr2.exe sha256 `83D6607C…`）连跑两次，`dialog`
-均为 `a14bba9b…`、两次检查点 BMP `max_delta=0`，13/13 步通过；同配置 `--renderer=software`
-与 `KRKR2_GPU_COPY=1 --renderer=hardware` 的检查点 BMP `max_delta=0`（与本轮 GPU 改动无关）。
+均为 `a14bba9b…`（黑体）、两次检查点 BMP `max_delta=0`，13/13 步通过；同配置
+`--renderer=software` 与 `KRKR2_GPU_COPY=1 --renderer=hardware` 的检查点 BMP `max_delta=0`。
+
+2026-12-12 第二次重采（字体栈换成微软雅黑，`d6b04635`）：`out/windows/w-verify` 重建后
+（krkr2.exe sha256 前缀 `1AC11A1D8121`）`Font.getList(0)` 从 1 项 `SimHei` 变成
+`Microsoft YaHei UI` / `Microsoft YaHei`；`dialog` 变为 `d66abe91…`、整帧
+`323935136908875092`，两次运行哈希相同、检查点 BMP `max_delta=0`，13/13 步通过；
+`opening` 仍是 `600f7ffe…`（无文字，不受字体影响），`hash_mac` 未动。
+
 **macOS 侧本轮没有机器，未实跑**：`hash_mac` 取自 2026-12-09 的 macOS arm64 记录，本轮只验证了
 「同一 Windows 构建 + 内置 Noto 能同时复现 `8608802e…` 与 `4897082180839023005`」。
 
