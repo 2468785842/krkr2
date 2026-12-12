@@ -2726,6 +2726,11 @@ namespace {
         // 管理器级 StretchType（0 Nearest / 1 Area / 2 Linear / 3 Cubic）。
         // 由用例显式给：早期版本在 runWarp 里硬编码成 2，Cubic 从未被真正覆盖。
         int stretch = 2;
+        // 单像素调试图：非空时源的唯一像素就是这四个字节（引擎扫描线顺序
+        // B,G,R,A），不再用 patternPixels。source/target 都是 1x1。
+        const uint8_t *srcPixel = nullptr;
+        // 非空时目标整幅按这四个字节填充（默认 0x40 灰）。
+        const uint8_t *dstPixel = nullptr;
     };
 
     const WarpCase kWarpCases[] = {
@@ -2828,12 +2833,17 @@ namespace {
     };
 
     std::vector<uint8_t> runWarp(iTVPRenderManager *mgr, const WarpCase &c) {
-        std::vector<uint8_t> srcBytes = patternPixels(c.texW, c.texH);
+        std::vector<uint8_t> srcBytes =
+            c.srcPixel ? std::vector<uint8_t>(c.srcPixel, c.srcPixel + 4)
+                       : patternPixels(c.texW, c.texH);
         if(c.opaque)
             for(size_t i = 3; i < srcBytes.size(); i += 4)
                 srcBytes[i] = 255;
         std::vector<uint8_t> dstBytes(static_cast<size_t>(c.dstW) * c.dstH * 4u,
                                       0x40);
+        if(c.dstPixel)
+            for(size_t i = 0; i + 3 < dstBytes.size(); i += 4)
+                std::memcpy(dstBytes.data() + i, c.dstPixel, 4);
         iTVPTexture2D *src = mgr->CreateTexture2D(
             srcBytes.data(), c.texW * 4, static_cast<unsigned>(c.texW),
             static_cast<unsigned>(c.texH), TVPTextureFormat::RGBA, 0);
@@ -2993,36 +3003,100 @@ namespace {
     }
 } // namespace
 
+namespace {
+    // 软件 PerspectiveAlphaBlend_a 的逐像素公式，逐行照抄 tvpgl.h 的
+    // mul_color / alpha_to_additive_alpha 与 gl/blend_util_func.h 的
+    // premulalpha_blend_a_a_func。三个中间量分开返回：si（源预乘）、da'（目标
+    // alpha 修正）、rgb（饱和加算结果），单像素调试图逐个与硬件像素比对。
+    struct PremulAlphaAPixel {
+        uint32_t si = 0;
+        uint32_t daNew = 0;
+        uint32_t rgb = 0;
+        uint32_t out = 0;
+    };
+
+    uint32_t satAddBytes(uint32_t a, uint32_t b) {
+        uint32_t tmp =
+            ((a & b) + (((a ^ b) >> 1) & 0x7f7f7f7fu)) & 0x80808080u;
+        tmp = (tmp << 1) - (tmp >> 7);
+        return (a + b - tmp) | tmp;
+    }
+
+    uint32_t mulColorBytes(uint32_t color, uint32_t fac) {
+        return (((((color & 0x00ff00u) * fac) & 0x00ff0000u) +
+                 (((color & 0xff00ffu) * fac) & 0xff00ff00u)) >>
+                8);
+    }
+
+    PremulAlphaAPixel premulAlphaAReference(uint32_t d, uint32_t s, int opa) {
+        PremulAlphaAPixel r;
+        // premulalpha_blend_a_d_o_func：opa!=255 时先把源 alpha 按 opa 缩放。
+        if(opa != 255)
+            s = (s & 0x00ffffffu) + ((((s >> 24) * opa) >> 8) << 24);
+        // alpha_to_additive_alpha：RGB 先按自身 alpha 预乘（TVPMulColor 截断）。
+        r.si = mulColorBytes(s, s >> 24) | (s & 0xff000000u);
+        const uint32_t da = d >> 24, sa = r.si >> 24;
+        r.daNew = da + sa - (da * sa >> 8);
+        r.daNew -= (r.daNew >> 8); // adjust alpha
+        const uint32_t saInv = sa ^ 0xffu;
+        r.rgb = satAddBytes(
+            ((((d & 0xff00ffu) * saInv >> 8) & 0xff00ffu) +
+             (((d & 0xff00u) * saInv >> 8) & 0xff00u)),
+            r.si & 0x00ffffffu);
+        r.out = (r.daNew << 24) | r.rgb;
+        return r;
+    }
+
+    // 引擎扫描线字节（B,G,R,A）→ 0xAARRGGBB。
+    uint32_t pixelAt(const std::vector<uint8_t> &px, size_t i) {
+        return static_cast<uint32_t>(px[i * 4 + 0]) |
+            (static_cast<uint32_t>(px[i * 4 + 1]) << 8) |
+            (static_cast<uint32_t>(px[i * 4 + 2]) << 16) |
+            (static_cast<uint32_t>(px[i * 4 + 3]) << 24);
+    }
+} // namespace
+
 TEST_CASE("warp blending operators stay byte exact or fall back visibly") {
     using namespace krkr::sdl::gpu;
     ManagerFixture f;
     if(!f.Ready())
         SKIP(f.Why());
 
-    // 混合公式不允许用几何容差兜底：AlphaBlend 的软件公式是
-    // d + ((s-d)*a)>>8（先按 (sa*opa)>>8 缩源 alpha），_a 还要先做
-    // TVPMulColor 的 ×sa>>8 预乘——固定管线按 ÷255 算，不透明源就差 1 级。
-    // 所以 warp 路径上整条 alpha 混合回退软件并计 warpAlpha（与 t9 对
-    // PerspectiveAlphaBlend_a 的处理一致）；CopyColor 只写 RGB、保留目标
-    // alpha，是纯写入，可以逐字节对齐。
+    // AlphaBlend（非预乘）的软件公式是 d + ((s-d)*a)>>8（先按 (sa*opa)>>8 缩源
+    // alpha），固定管线按 ÷255 算，不透明源就差 1 级，所以它整条回退软件并计
+    // warpAlpha。
+    //
+    // AlphaBlend_a / PerspectiveAlphaBlend_a 是预乘 alpha 合成（TVPMulColor 截断
+    // + da' 修正 + 饱和加算），gpu_warp.frag 里逐位复刻了同一组整数运算，
+    // 目标快照由 Device::WarpQuad 在绘制前拷一份，所以这两个名字接管且与软件
+    // 逐字节 0 差——不允许改用几何容差兜底混合公式。
     double quad[4][2] = {
         { 8.0, 8.0 }, { 80.0, 12.0 }, { 72.0, 72.0 }, { 12.0, 80.0 }
     };
-    const long long beforeAlpha = FallbackCount("warpAlpha");
-    long long alphaFallbacks = 0;
+    for(const int opa : { 255, 128 }) {
+        INFO("method=AlphaBlend opa=" << opa);
+        WarpCase c = makeWarpCase("blend fallback", "AlphaBlend", false, opa, 64,
+                                  64, 0.0, 0.0, 63.0, 63.0, 96, 96, quad);
+        const long long draws = WarpDrawCount();
+        const long long before = FallbackCount("warpAlpha");
+        checkWarpExact(f, c);
+        CHECK(WarpDrawCount() == draws); // 没有 GPU 绘制
+        CHECK(FallbackCount("warpAlpha") == before + 1);
+    }
     for(const char *method :
-        { "AlphaBlend", "AlphaBlend_a", "PerspectiveAlphaBlend_a" }) {
+        { "AlphaBlend_a", "PerspectiveAlphaBlend_a" }) {
         for(const int opa : { 255, 128 }) {
             INFO("method=" << method << " opa=" << opa);
-            WarpCase c = makeWarpCase("blend fallback", method, false, opa, 64,
+            WarpCase c = makeWarpCase("blend takeover", method, false, opa, 64,
                                       64, 0.0, 0.0, 63.0, 63.0, 96, 96, quad);
             const long long draws = WarpDrawCount();
+            const long long before = FallbackCount("warpAlpha");
             checkWarpExact(f, c);
-            CHECK(WarpDrawCount() == draws); // 没有 GPU 绘制
-            ++alphaFallbacks;
+            CHECK(WarpDrawCount() == draws + 1);
+            CHECK(FallbackCount("warpAlpha") == before);
         }
     }
-    CHECK(FallbackCount("warpAlpha") == beforeAlpha + alphaFallbacks);
+    CHECK(TakenOverOnGpu("PerspectiveAlphaBlend_a"));
 
     // CopyColor：只写 RGB、保留目标 alpha，纯写入 → 必须逐字节 0 差且接管。
     {
@@ -3146,7 +3220,8 @@ TEST_CASE("axis-aligned perspective quads go through the warp path") {
         CHECK(WarpDrawCount() == draws + 1);
     }
     {
-        // 1:1 + alpha 混合：整条回退、计 WarpAlpha、不动 WarpDrawCount。
+        // 1:1 + 预乘 alpha 混合：接管（预乘公式已逐位复刻），逐字节 0 差，
+        // 不计 warpAlpha。
         INFO("1:1 PerspectiveAlphaBlend_a");
         WarpCase c = makeWarpCase("axis-aligned 1:1 blend",
                                   "PerspectiveAlphaBlend_a", false, 255, 32, 32,
@@ -3154,8 +3229,8 @@ TEST_CASE("axis-aligned perspective quads go through the warp path") {
         const long long before = FallbackCount("warpAlpha");
         const long long draws = WarpDrawCount();
         checkWarpExact(f, c);
-        CHECK(FallbackCount("warpAlpha") == before + 1);
-        CHECK(WarpDrawCount() == draws);
+        CHECK(FallbackCount("warpAlpha") == before);
+        CHECK(WarpDrawCount() == draws + 1);
     }
     for(const int stretch : { 2, 3 }) {
         // Linear(2) 由 warp 接管（软件同一条 WarpPerspective，逐字节相等）；
@@ -3238,18 +3313,132 @@ TEST_CASE("unknown warp methods are counted as freeGeom") {
     CHECK(WarpDrawCount() == draws);
 }
 
-TEST_CASE("PerspectiveAlphaBlend_a always falls back and is counted") {
+TEST_CASE("PerspectiveAlphaBlend_a composites the software formula on the GPU") {
     using namespace krkr::sdl::gpu;
     ManagerFixture f;
     if(!f.Ready())
         SKIP(f.Why());
 
-    // 软件的 PerspectiveAlphaBlend_a 是逐像素整数公式：源先按自身 alpha 预乘，
-    // 目标按 (1-sa) 参与，alpha 再走 da+sa-(da*sa>>8)-(da>>8)。固定管线只能
-    // 近似，半透明源会错画（G4 实测 192 级 / 36% 像素），所以半透明源先不
-    // 接管、按 warpAlpha 计数——像素退回软件后逐字节一致。
-    const WarpCase translucent{
-        "fixture panel translucent",
+    // 单像素调试图：1x1 源 + 1x1 clip，唯一像素的最近邻采样位置是确定的
+    // （四边形内取到源像素本身、四边形外越界取 0），于是 si / da' / rgb 三个
+    // 中间量与软件公式的关系可以被单独对齐，不受几何容差干扰。
+    //
+    // 源 (B,G,R,A) = (60,40,20,160)，目标 = (200,150,100,128)：
+    //   si   = TVPMulColor(s,160) | (s & 0xff000000) = 0xA00C1925
+    //          （R 20→12、G 40→25、B 60→37，×160>>8 的截断）
+    //   da'  = 128+160-(128*160>>8)=208，再减 208>>8=0 → 208
+    //   rgb  = satAdd(dst*(255-160)>>8, si.rgb) = (R49,G80,B111)
+    //   out  = 0xD031506F
+    // 这些数字同时用"公式参考实现"和硬编码期望值各断言一次，避免两边一起错。
+    const uint8_t srcPixel[4] = { 60, 40, 20, 160 };
+    const uint8_t dstPixel[4] = { 200, 150, 100, 128 };
+    const uint32_t dst32 = pixelAt(std::vector<uint8_t>(dstPixel,
+                                                       dstPixel + 4),
+                                   0);
+    const uint32_t src32 = pixelAt(std::vector<uint8_t>(srcPixel,
+                                                       srcPixel + 4),
+                                   0);
+    const PremulAlphaAPixel inside =
+        premulAlphaAReference(dst32, src32, 255);
+    INFO("inside si=0x" << std::hex << inside.si << " da'=" << std::dec
+                        << inside.daNew << " rgb=0x" << std::hex << inside.rgb
+                        << " out=0x" << inside.out);
+    CHECK(inside.si == 0xA00C1925u);
+    CHECK(inside.daNew == 208u);
+    CHECK(inside.rgb == 0x0031506Fu);
+    CHECK(inside.out == 0xD031506Fu);
+
+    // 四边形外（1x1 clip 里唯一像素落在四边形外）：源采样越界应为 0，
+    // 于是 si=0、sa=0、da'=目标 alpha、rgb 只剩 dst×255/256 的贡献
+    // （200/150/100 → 199/149/99），out = 0x806395C7。
+    const PremulAlphaAPixel outside = premulAlphaAReference(dst32, 0, 255);
+    INFO("outside si=0x" << std::hex << outside.si << " da'=" << std::dec
+                         << outside.daNew << " rgb=0x" << std::hex
+                         << outside.rgb << " out=0x" << outside.out);
+    CHECK(outside.si == 0u);
+    CHECK(outside.daNew == 128u);
+    CHECK(outside.rgb == 0x006395C7u);
+    CHECK(outside.out == 0x806395C7u);
+
+    // 四边形内：dst quad 正好盖住这唯一的像素，源 quad 是整张 1x1 纹理。
+    // Nearest（stretch=0）让采样位置 roundEven(0.5)=0 落在源像素上。
+    double insideQuad[4][2] = { { 0.0, 0.0 }, { 1.0, 0.0 }, { 1.0, 1.0 },
+                                { 0.0, 1.0 } };
+    // 四边形外：dst quad 整块在 clip 之外，唯一像素的采样位置是 (-7.5,-7.5)。
+    double outsideQuad[4][2] = { { 8.0, 8.0 }, { 9.0, 8.0 }, { 9.0, 9.0 },
+                                  { 8.0, 9.0 } };
+    auto make = [&](const char *name, double p[4][2], int opa) {
+        WarpCase c = makeWarpCase(name, "PerspectiveAlphaBlend_a", false, opa,
+                                  1, 1, 0.0, 0.0, 0.0, 0.0, 1, 1, p, 0);
+        c.srcPixel = srcPixel;
+        c.dstPixel = dstPixel;
+        return c;
+    };
+
+    for(const int opa : { 255, 128 }) {
+        INFO("opa=" << opa);
+        const PremulAlphaAPixel want =
+            premulAlphaAReference(dst32, src32, opa);
+        const long long beforeAlpha = FallbackCount("warpAlpha");
+        const long long beforeDraw = WarpDrawCount();
+        const WarpCase c = make("1x1 inside", insideQuad, opa);
+        const std::vector<uint8_t> hw = runWarp(f.Hardware, c);
+        const std::vector<uint8_t> sw = runWarp(f.Software, c);
+        REQUIRE(hw.size() == 4u);
+        INFO("hw=0x" << std::hex << pixelAt(hw, 0) << " sw=0x"
+                     << pixelAt(sw, 0) << " want=0x" << want.out << std::dec);
+        // 接管：一笔顶点绘制、不计 warpAlpha。
+        CHECK(WarpDrawCount() == beforeDraw + 1);
+        CHECK(FallbackCount("warpAlpha") == beforeAlpha);
+        // 硬件像素 == 软件公式（si 经 TVPMulColor 截断、da' 修正、饱和加算）
+        CHECK(pixelAt(hw, 0) == want.out);
+        // rgb 与 alpha 分开断言，逐值锁定两个中间量。
+        CHECK((pixelAt(hw, 0) & 0x00ffffffu) == want.rgb);
+        CHECK((pixelAt(hw, 0) >> 24) == want.daNew);
+        // 与软件后端逐字节一致（软件的 oracle 就是这条公式）。
+        CHECK(pixelAt(sw, 0) == want.out);
+    }
+    {
+        // opa=255 的四边形内像素：硬编码期望值兜住"参考实现与着色器同错"。
+        const WarpCase c = make("1x1 inside exact", insideQuad, 255);
+        CHECK(pixelAt(runWarp(f.Hardware, c), 0) == 0xD031506Fu);
+        CHECK(pixelAt(runWarp(f.Software, c), 0) == 0xD031506Fu);
+    }
+    {
+        // 四边形外：源采样必须是 0（越界归零，不能靠采样器的 CLAMP_TO_EDGE）。
+        const WarpCase c = make("1x1 outside", outsideQuad, 255);
+        const long long beforeAlpha = FallbackCount("warpAlpha");
+        const long long beforeDraw = WarpDrawCount();
+        const std::vector<uint8_t> hw = runWarp(f.Hardware, c);
+        const std::vector<uint8_t> sw = runWarp(f.Software, c);
+        REQUIRE(hw.size() == 4u);
+        INFO("hw=0x" << std::hex << pixelAt(hw, 0) << " sw=0x"
+                     << pixelAt(sw, 0) << std::dec);
+        CHECK(WarpDrawCount() == beforeDraw + 1); // 仍然是一笔 GPU 顶点绘制
+        CHECK(FallbackCount("warpAlpha") == beforeAlpha);
+        CHECK(pixelAt(hw, 0) == outside.out);
+        CHECK((pixelAt(hw, 0) & 0x00ffffffu) == outside.rgb);
+        CHECK((pixelAt(hw, 0) >> 24) == outside.daNew);
+        CHECK(pixelAt(sw, 0) == outside.out);
+        CHECK(pixelAt(hw, 0) == 0x806395C7u);
+    }
+}
+
+TEST_CASE("warp PerspectiveAlphaBlend_a is byte exact on the fixture panel") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // imageops 夹具的透视面板几何（perspectiveCopy 8,8 80,12 12,80 72,72，
+    // 面板 96x96、源 64x64 全取）。软件在这里同样走 WarpPerspective + 逐像素
+    // 预乘合成。分层断言：
+    //  1) 与软件后端逐字节 0 差（几何本身在实测中也是 0 差，见下面的 INFO）；
+    //  2) 与"用 GPU Copy 采样结果 + 软件公式在 CPU 侧合成"的期望逐字节 0 差
+    //     ——这一条把混合公式与几何完全解耦，即使将来几何容差有噪声也不会把
+    //     混合公式的差异盖掉。
+    const WarpCase c{
+        "fixture panel",
         true,
         64,
         64,
@@ -3261,24 +3450,59 @@ TEST_CASE("PerspectiveAlphaBlend_a always falls back and is counted") {
         96,
         { { 8.0, 8.0 }, { 80.0, 12.0 }, { 72.0, 72.0 }, { 12.0, 80.0 } },
         "PerspectiveAlphaBlend_a",
-        false
+        false,
+        255,
+        2,
+        nullptr,
+        nullptr
     };
     const long long beforeAlpha = FallbackCount("warpAlpha");
     const long long beforeDraw = WarpDrawCount();
-    CHECK(runWarp(f.Hardware, translucent) == runWarp(f.Software, translucent));
-    CHECK(FallbackCount("warpAlpha") == beforeAlpha + 1);
-    CHECK(WarpDrawCount() == beforeDraw);
+    const std::vector<uint8_t> hw = runWarp(f.Hardware, c);
+    const std::vector<uint8_t> sw = runWarp(f.Software, c);
+    REQUIRE(hw.size() == sw.size());
 
-    // 全不透明像素的源：**也**回退。软件的合成里有 TVPMulColor 的 ×255/256
-    // 截断（不透明源也会掉 1 级：软件 (63,159,63) vs 固定管线 (64,160,64)），
-    // 固定管线复刻不了，所以整条 _a 合成先一律回退——安全侧，不会静默错画。
-    // 精确着色器（读目标快照 + 逐字节截断）落地后再放开。
-    WarpCase opaque = translucent;
-    opaque.name = "fixture panel opaque";
-    opaque.opaque = true;
-    CHECK(runWarp(f.Hardware, opaque) == runWarp(f.Software, opaque));
-    CHECK(FallbackCount("warpAlpha") == beforeAlpha + 2);
-    CHECK(WarpDrawCount() == beforeDraw);
+    // 同一几何、同一源，用 Copy 取"硬件采样到的源像素"（s）。
+    WarpCase copyCase = c;
+    copyCase.name = "fixture panel copy";
+    copyCase.method = "Copy";
+    const std::vector<uint8_t> sampledSrc = runWarp(f.Hardware, copyCase);
+
+    const size_t count = hw.size() / 4;
+    size_t firstDiff = count;
+    int maxDelta = 0;
+    int compositeDelta = 0;
+    for(size_t i = 0; i < count; ++i) {
+        const PremulAlphaAPixel want =
+            premulAlphaAReference(0x40404040u, pixelAt(sampledSrc, i), 255);
+        // 逐通道比较（32 位整数差会把一个字节的差放大成 255 以上）。
+        for(int ch = 0; ch < 4; ++ch) {
+            const int got = static_cast<int>((pixelAt(hw, i) >> (ch * 8)) & 0xff);
+            const int expected =
+                static_cast<int>((want.out >> (ch * 8)) & 0xff);
+            compositeDelta = std::max(compositeDelta,
+                                      std::abs(got - expected));
+        }
+        for(int ch = 0; ch < 4; ++ch) {
+            const int got = static_cast<int>((pixelAt(hw, i) >> (ch * 8)) & 0xff);
+            const int expected =
+                static_cast<int>((pixelAt(sw, i) >> (ch * 8)) & 0xff);
+            maxDelta = std::max(maxDelta, std::abs(got - expected));
+        }
+        if(pixelAt(hw, i) != pixelAt(sw, i) && firstDiff == count)
+            firstDiff = i;
+    }
+    INFO("vs software max_delta="
+         << maxDelta << " first_diff=" << firstDiff << " of " << count
+         << "; vs CPU composite max_delta=" << compositeDelta);
+    // 混合公式与几何解耦后必须逐字节相等。
+    CHECK(compositeDelta == 0);
+    // 与软件后端也必须逐字节相等（imageops 夹具面板两后端 0 差）。
+    CHECK(maxDelta == 0);
+    // 两个四边形绘制（Copy 一笔 + 预乘合成一笔），且没有回退记账。
+    CHECK(WarpDrawCount() == beforeDraw + 2);
+    CHECK(FallbackCount("warpAlpha") == beforeAlpha);
+    CHECK(TakenOverOnGpu("PerspectiveAlphaBlend_a"));
 }
 
 
