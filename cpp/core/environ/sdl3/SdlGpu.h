@@ -34,6 +34,8 @@ namespace krkr::sdl::gpu {
         static constexpr int BucketCount = 6;
         long long uploads = 0; // 整层上传次数
         long long uploadBytes = 0;
+        long long staticUploads =
+            0; // 其中源纹理 IsStatic() 的次数（旧 static=）
         long long readbacks = 0; // 整层回读次数（回读与上传是孪生，单独记）
         long long readbackBytes = 0;
         long long uploadBuckets[BucketCount] = {};

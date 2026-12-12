@@ -1856,12 +1856,13 @@ TEST_CASE("a readback does not re-upload while the GPU copy stays current") {
     // 回读：第一次访问 CPU 像素才下载整层。
     REQUIRE(dst.GetScanLineForRead(0) != nullptr);
     const TransferStats afterReadback = SnapshotTransferStats();
-    INFO("readbacks +"
-         << (afterReadback.readbacks - base.readbacks) << " readbackKB +"
-         << (afterReadback.readbackBytes - base.readbackBytes) / 1024);
+    INFO("readbacks +" << (afterReadback.readbacks - base.readbacks)
+                       << " readbackKB +"
+                       << (afterReadback.readbackBytes - base.readbackBytes) /
+             1024);
     CHECK(afterReadback.readbacks == base.readbacks + 1);
-    CHECK(afterReadback.readbackBytes == base.readbackBytes +
-              static_cast<long long>(w) * h * 4);
+    CHECK(afterReadback.readbackBytes ==
+          base.readbackBytes + static_cast<long long>(w) * h * 4);
     CHECK(afterReadback.readbackBuckets[0] == base.readbackBuckets[0] + 1);
 
     // 再 GPU 使用：GPU 副本仍然有效，不能重传。
@@ -1878,12 +1879,13 @@ TEST_CASE("a readback does not re-upload while the GPU copy stays current") {
     REQUIRE(dst.EnsureGpu());
     const TransferStats afterCpuWrite = SnapshotTransferStats();
     CHECK(afterCpuWrite.uploads == base.uploads + 1);
-    CHECK(afterCpuWrite.uploadBytes == base.uploadBytes +
-              static_cast<long long>(w) * h * 4);
+    CHECK(afterCpuWrite.uploadBytes ==
+          base.uploadBytes + static_cast<long long>(w) * h * 4);
     CHECK(dst.Gpu()->UploadCount() == uploadsBase + 1);
 }
 
-TEST_CASE("transfer histogram separates layer-sized transfers from small ones") {
+TEST_CASE(
+    "transfer histogram separates layer-sized transfers from small ones") {
     using namespace krkr::sdl::gpu;
     GpuFixture f;
     if(!f.Ready())
@@ -1934,16 +1936,15 @@ TEST_CASE("transfer histogram separates layer-sized transfers from small ones") 
     // 汇总行的格式：既有字段一个不少，新字段追加在末尾，档位名固定有序。
     const std::string line = FormatGpuStats();
     INFO("stats line: " << line);
-    for(const char *key : { "uploads=", "bytes=", "static=", "snapshots=",
-                            "snapshotKB=", "snapshotUs=", "fullSnapshots=",
-                            "fullSnapshotKB=", "snapshotAllocs=",
-                            "readbacks=", "readbackKB=", "uploadSizes=",
-                            "readbackSizes=" }) {
+    for(const char *key :
+        { "uploads=", "bytes=", "static=", "snapshots=", "snapshotKB=",
+          "snapshotUs=", "fullSnapshots=", "fullSnapshotKB=", "snapshotAllocs=",
+          "readbacks=", "readbackKB=", "uploadSizes=", "readbackSizes=" }) {
         INFO("key=" << key);
         CHECK(line.find(key) != std::string::npos);
     }
-    for(const char *bucket : { "lt16k", "16-64k", "64-256k", "256k-1m",
-                               "1m-4m", "ge4m" }) {
+    for(const char *bucket :
+        { "lt16k", "16-64k", "64-256k", "256k-1m", "1m-4m", "ge4m" }) {
         INFO("bucket name=" << bucket);
         CHECK(line.find(bucket) != std::string::npos);
     }

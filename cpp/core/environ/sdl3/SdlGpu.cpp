@@ -1120,11 +1120,12 @@ namespace krkr::sdl::gpu {
     namespace {
         // 上传统计：每 200 次打一行，进程退出时再打一行总计，方便同一构建
         // 内做 before/after 对比（不需要第三方的 tracy）。
+        //
+        // 整层上传/回读的次数、字节与尺寸直方图在 TransferStats
+        // 里（无条件累加， 见
+        // NoteLayerTransfer）；这里只剩快照（双采样路径）的那部分。
         struct UploadStats {
-            long long full = 0;
-            long long bytes = 0;
-            long long staticCount = 0;
-            // 目标快照（双采样路径）：次数、拷贝字节、CPU 侧提交耗时。
+            // 目标快照：次数、拷贝字节、CPU 侧提交耗时。
             long long snapshots = 0;
             long long snapshotBytes = 0;
             long long snapshotMicros = 0;
@@ -1161,9 +1162,10 @@ namespace krkr::sdl::gpu {
 
     namespace {
         // 分档上界（不含）：16KB / 64KB / 256KB / 1MB / 4MB，最后一档 >=4MB。
-        constexpr long long kTransferBucketLimit[TransferStats::BucketCount - 1] = {
-            16 * 1024, 64 * 1024, 256 * 1024, 1024 * 1024, 4 * 1024 * 1024
-        };
+        constexpr long long kTransferBucketLimit[TransferStats::BucketCount -
+                                                 1] = { 16 * 1024, 64 * 1024,
+                                                        256 * 1024, 1024 * 1024,
+                                                        4 * 1024 * 1024 };
         const char *const kTransferBucketNames[TransferStats::BucketCount] = {
             "lt16k", "16-64k", "64-256k", "256k-1m", "1m-4m", "ge4m"
         };
@@ -1184,23 +1186,49 @@ namespace krkr::sdl::gpu {
             }
             return text;
         }
+        // 整层传输计数。**无条件**累加：一次整层搬运是 3.5MB 级操作，几次加法
+        // 可以忽略；打印仍由 KRKR2_GPU_STATS 控制。放在这里的原因是上传
+        // （EnsureGpu）与回读（SyncToSoftware）都在本文件，且要能被单测读到。
+        TransferStats &Transfers() {
+            static TransferStats stats;
+            return stats;
+        }
+        void NoteLayerTransfer(bool upload, long long bytes, bool isStatic) {
+            TransferStats &stats = Transfers();
+            const int bucket = TransferBucketOf(bytes);
+            if(upload) {
+                ++stats.uploads;
+                stats.uploadBytes += bytes;
+                ++stats.uploadBuckets[bucket];
+                if(isStatic)
+                    ++stats.staticUploads;
+            } else {
+                ++stats.readbacks;
+                stats.readbackBytes += bytes;
+                ++stats.readbackBuckets[bucket];
+            }
+        }
     } // namespace
 
-    // TODO(t5/B0)：直方图与回读计数尚未接入（红灯态）。
-    TransferStats SnapshotTransferStats() { return TransferStats{}; }
+    TransferStats SnapshotTransferStats() {
+        // 读快照时按值拷一份：调用方（单测/诊断）只做差值与打印，不需要看到
+        // 后续的增量。
+        return Transfers();
+    }
 
     std::string FormatGpuStats() {
+        const TransferStats transfer = SnapshotTransferStats();
         const UploadStats &stats = Stats();
-        std::string text = "uploads=" + std::to_string(stats.full) +
-            " bytes=" + std::to_string(stats.bytes / (1024 * 1024)) + "MB" +
-            " static=" + std::to_string(stats.staticCount) +
+        std::string text = "uploads=" + std::to_string(transfer.uploads) +
+            " bytes=" + std::to_string(transfer.uploadBytes / (1024 * 1024)) +
+            "MB" + " static=" + std::to_string(transfer.staticUploads) +
             " snapshots=" + std::to_string(stats.snapshots) +
             " snapshotKB=" + std::to_string(stats.snapshotBytes / 1024) +
             " snapshotUs=" + std::to_string(stats.snapshotMicros) +
             " fullSnapshots=" + std::to_string(stats.snapshotFullCount) +
-            " fullSnapshotKB=" + std::to_string(stats.snapshotFullBytes / 1024) +
+            " fullSnapshotKB=" +
+            std::to_string(stats.snapshotFullBytes / 1024) +
             " snapshotAllocs=" + std::to_string(stats.snapshotAllocs);
-        const TransferStats transfer = SnapshotTransferStats();
         text += " readbacks=" + std::to_string(transfer.readbacks);
         text += " readbackKB=" + std::to_string(transfer.readbackBytes / 1024);
         text += " uploadSizes=" + FormatBuckets(transfer.uploadBuckets);
@@ -1256,21 +1284,21 @@ namespace krkr::sdl::gpu {
         // 上传完成后 GPU 副本即权威：按策略释放 CPU 镜像，等真正需要时再物化。
         if(gpuAuthority)
             DropCpuPixels();
+        // 计数无条件累加（见 NoteLayerTransfer 的注释），打印受开关控制。
+        const long long uploadBytes =
+            static_cast<long long>(rowBytes) * static_cast<long long>(height);
+        NoteLayerTransfer(true, uploadBytes, Software->IsStatic());
         if(krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_STATS", false)) {
             ArmStatsSummary();
-            UploadStats &stats = Stats();
-            ++stats.full;
-            stats.bytes += static_cast<long long>(rowBytes) *
-                static_cast<long long>(height);
-            if(Software->IsStatic())
-                ++stats.staticCount;
-            if(stats.full % 200 == 0)
+            const TransferStats &transfer = Transfers();
+            if(transfer.uploads % 200 == 0)
                 std::fprintf(
                     stderr,
                     "[gpu-stats] uploads=%lld bytes=%lldMB static=%lld "
                     "%ux%u%s\n",
-                    stats.full, stats.bytes / (1024 * 1024), stats.staticCount,
-                    static_cast<unsigned>(width), static_cast<unsigned>(height),
+                    transfer.uploads, transfer.uploadBytes / (1024 * 1024),
+                    transfer.staticUploads, static_cast<unsigned>(width),
+                    static_cast<unsigned>(height),
                     format == TVPTextureFormat::Gray ? " gray" : "");
         }
         return true;
@@ -1339,6 +1367,11 @@ namespace krkr::sdl::gpu {
         }
         // 只把 CPU 侧标为最新：GpuValid 保持不变，下一次 EnsureGpu 不会重传。
         CpuValid = true;
+        // 回读是上传的孪生：单独计数，用来判断"回读有没有带出新的整层搬运"。
+        NoteLayerTransfer(false,
+                          static_cast<long long>(rowBytes) *
+                              static_cast<long long>(Height),
+                          false);
         return true;
     }
 } // namespace krkr::sdl::gpu
