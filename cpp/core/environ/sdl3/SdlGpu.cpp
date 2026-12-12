@@ -3485,8 +3485,8 @@ namespace krkr::sdl::gpu {
                         SDL_PushGPUFragmentUniformData(cmd, 0, green,
                                                        sizeof(green));
                         SDL_GPUViewport viewport{
-                            0.0f, 0.0f, float(kProbeSize),
-                            float(kProbeSize), 0.0f, 1.0f
+                            0.0f, 0.0f, float(kProbeSize), float(kProbeSize),
+                            0.0f, 1.0f
                         };
                         SDL_SetGPUViewport(pass, &viewport);
                         SDL_Rect scissor{ 0, 0, kProbeSize, kProbeSize };
