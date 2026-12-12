@@ -346,6 +346,26 @@ G7 若改语义，这 4 行是第一个要同步改的对照面——它们现�
 依据：判据同样是 `CanAccessLayerPixels()`，且 `LayerExDraw.cpp:1964-1973` 的注释与
 `LayerExRaster` 同源。
 
+### 2026-12-12 t31 复核：t11 的选择集已全绿
+
+t11 收口时唯一红项是 `tests/unit-tests/core/environ/sdlgpu/sdlgpu_test.cpp:2331` 的
+`R8 textures accept arbitrary sub-rect updates`——当时 renderer 在途的 `UploadRect`
+增量路径不写 CPU 镜像。现在 t12 已落地（`c6eca558`）：拆成
+`Texture::UpdateMirror`（只写 CPU 镜像、不动 `GpuValid`）+ `Texture::UploadRect`
+（从镜像按矩形增量上传），**子矩形 Update 同时写软件镜像与 GPU 副本**，
+与软件纹理 `tTVPSoftwareTexture2D::Update` 同一契约；**没有改断言**，
+G7 的「CPU 读同步且权威」没有被绕过。
+
+重跑结果（本轮 HEAD，Debug，Windows/Vulkan）：
+
+| 选择集 | 结果 |
+|---|---|
+| `-Tests 'texture_presentation\|character_code\|glyph\|text'` | **39/39**，含此前红的 `R8 textures accept arbitrary sub-rect updates`（#100）与 `Software texture Update honours a sub-rect destination`（#338） |
+| `-Tests 'issoftware\|pixel-authority\|pixel_authority\|glyph\|GlyphAtlas'` | **16/16**（含 `pixel-authority-runtime`、6 个 GlyphAtlas 用例、5 个身份号/几何用例、`glyph-clip-runtime`） |
+| 按用例名单跑 G7 查询四例 + renderer 的 t4 | **6/6**（`hardware keeps IsSoftware while reporting the GPU-composited capability`、`copy9Patch still takes the CPU branch on the hardware backend (IsSoftware forwards)`、`layer pixel access stays available regardless of backend identity`、`IsSoftwareBackend keys on the registered name`、`the software backend answers all four queries consistently`、`render manager query defaults are independent`） |
+
+判定：**t11 的验证选择集全绿，无阻断项**；t11 可以改判完成。
+
 探针脚本（G7/S3 的可观测证据，`out/t11-layerex-probe/startup.tjs`）：
 
 ```tjs
