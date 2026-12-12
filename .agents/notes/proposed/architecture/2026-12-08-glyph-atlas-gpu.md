@@ -143,3 +143,54 @@ python3 tools/game-smoke/core/pixel_diff.py out/game-steps/t5-sw out/game-steps/
 
 文字区域在 C1 口径下 0 超阈；`KRKR2_GPU_STATS` 里不再出现逐帧 1280×720 上传、`text-fallback` 计数为 0；
 1300 字形 × 3 字号不超预算且无页重打包抖动；回退到软件时帧哈希与软件后端逐帧相同。
+
+## 2026-12-12 B0 完成记录：标记早已拆分，本轮补的是统计与证据
+
+**结论一：`GpuValid`/`CpuValid` 拆分不需要重做。** 它是在 `b53abfa3`（GPU 权威纹理：
+CPU 镜像按需释放与整幅物化）落地的，`SyncToSoftware()` 末尾只把 `CpuValid` 置真、
+不动 `GpuValid`，所以回读之后 `EnsureGpu()` 直接返回、不重传。本任务描述里的
+"只有一个 `GpuDirty`"是 `46cc969f`/`7a5cff17` 时期的状态，已过时。
+既有用例 `a GPU readback does not force the next full upload` 用
+`Texture::UploadCount()` 盯着这条不变量，本轮保留并补了统计口径的断言。
+
+**结论二：本轮真正缺的是"可观测"，已补。**
+
+1. `HybridTexture` 的整层上传（`EnsureGpu`）与整层回读（`SyncToSoftware`）现在都
+   计入 `krkr::sdl::gpu::TransferStats`：次数、字节、以及**尺寸直方图**
+   （`<16KB / <64KB / <256KB / <1MB / <4MB / >=4MB`，名字 `lt16k / 16-64k /
+   64-256k / 256k-1m / 1m-4m / ge4m`）。分档的意义是把"还剩多少次整层搬运"从
+   次数细化到尺寸：字形级/局部传输落在前两档，1280×720 的整层（3.5MB）落在第 4 档。
+2. 计数**无条件累加**（几次加法对 3.5MB 的搬运可忽略），打印仍由
+   `KRKR2_GPU_STATS` 控制；`SnapshotTransferStats()` / `FormatGpuStats()` 给单测与
+   诊断用，后者与退出时那行同源。
+3. `[gpu-stats] summary …` 行保留原有 9 个字段与顺序（`uploads` / `bytes` / `static` /
+   `snapshots` / `snapshotKB` / `snapshotUs` / `fullSnapshots` / `fullSnapshotKB` /
+   `snapshotAllocs`），末尾追加 `readbacks` / `readbackKB` / `uploadSizes` /
+   `readbackSizes`。每 200 次那条 `[gpu-stats] uploads=N bytes=MMB static=S WxH`
+   格式不变（`tools/trace/text_parity.py:parse_upload_stats` 只认这条），只是计数
+   改从同一份 `TransferStats` 取，避免两个计数器漂移。
+
+**实测：拆分前后每次"回读 + 再用"多付几次整层上传**
+
+做法：把 `SyncToSoftware()` 末尾临时改回拆分前的语义（同时 `GpuValid = false`），
+重建后跑同一条用例，再改回来重跑（临时补丁已还原，工作树里没有残留）。
+
+| 语义 | 一次"GPU 用 → 回读 → 再 GPU 用"的整层上传 | 用例断言 |
+|---|---|---|
+| 拆分前（回读同时清 `GpuValid`） | 1 → 2（多 1 次；`UploadCount` 1 → 2） | 红：`afterReuse.uploads == base.uploads` 3 == 2、`afterCpuWrite.uploads` 4 == 3、`uploadBytes` 512 == 384 |
+| 拆分后（当前） | 1 → 1（0 次额外） | 绿：`readbacks +1`、`uploads` 不变、CPU 再写后才 +1 |
+
+用例几何是 8×4 RGBA（128 字节），按图层 1280×720（3.5MB）换算，拆分前每次回读
+都会多付一次整层上传——这正是无头取帧（`HeadlessHost` 每帧 `GetSoftwarePresentationFrame`）
+在阶段 C 转正后会变成的底噪。对话期那 1.33 次/对话帧来自**文字写入**触发的整层上传，
+与回读无关，要等 B1（R8 镜像 + `ApplyColorMap` 接管）与 B2（字形图集）才降下来。
+
+**用例**（`sdlgpu_test.cpp`）：`a readback does not re-upload while the GPU copy stays
+current`（真实 GPU 使用走 `Device::CopyRect` + `MarkGpuModified`，与管理器落笔顺序一致）、
+`transfer histogram separates layer-sized transfers from small ones`（32 字节落第 0 档、
+1280×720 落第 4 档，并锁死汇总行的字段与档位名）。`ctest -R sdlgpu` 6/6 通过
+（单进程基线 + seed 4/5/7/8/12）。
+
+**仍未做**：局部 `Update`（图集插入）仍走整层上传——那是 B1/B2 的脏矩形/子矩形路径，
+本轮不动；`Texture::Upload/Download`（非 `HybridTexture`）的搬运不计入这套直方图。
+
