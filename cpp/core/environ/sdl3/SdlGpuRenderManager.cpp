@@ -517,21 +517,29 @@ namespace krkr::sdl::gpu {
             }
 
             // 求"目标窗口坐标 → 源像素索引坐标"的齐次矩阵，并算出 clip 四角的
-            // 齐次值。originX/originY 是 rcclip 的原点（软件把目标点减掉了它，
-            // 并且对目标像素用的是整数下标，所以窗口坐标再减 0.5）。
-            static bool
-            BuildWarpCorners(const tTVPPointD dst[4], const tTVPPointD src[4],
-                             double originX, double originY,
-                             const tTVPRect &clip,
-                             krkr::sdl::gpu::WarpCorner corners[4]) {
+            // 齐次值。
+            //
+            // 顶点是像素**角点**坐标（clip 的 left/top 就是角点），而单应映射
+            // 的输入是像素**索引**坐标（软件对像素下标 X 求值：warpRows 里
+            // emit(x, ...) 的 x 就是目标索引减 rcclip 原点后的值，而它的矩阵
+            // 也是按减过原点的目标点构造的，两者互相抵消），所以窗口坐标只需
+            // 减半像素。**不能**再减 rcclip 的原点：dst/src 四边形都是绝对坐标，
+            // 映射本身已经按绝对坐标定义，多减一次会让整块按 -origin 偏移取样
+            // （imageops 夹具的 rcclip 是 (8,8,80,80)，实测整块面板错位 8px、
+            // max_delta=255，见 sdlgpu_test 的 "warp quads honour a non-zero
+            // rcclip origin"）。
+            static bool BuildWarpCorners(const tTVPPointD dst[4],
+                                         const tTVPPointD src[4],
+                                         const tTVPRect &clip,
+                                         krkr::sdl::gpu::WarpCorner corners[4]) {
                 Mat3 unitToDst{}, unitToSrc{}, dstToUnit{};
                 if(!SquareToQuad(dst, unitToDst) ||
                    !SquareToQuad(src, unitToSrc) ||
                    !Mat3Inverse(unitToDst, dstToUnit))
                     return false;
                 const Mat3 dstToSrc = Mat3Mul(unitToSrc, dstToUnit);
-                const Mat3 shift = { { 1.0, 0.0, -(originX + 0.5), 0.0, 1.0,
-                                       -(originY + 0.5), 0.0, 0.0, 1.0 } };
+                const Mat3 shift = { { 1.0, 0.0, -0.5, 0.0, 1.0, -0.5, 0.0, 0.0,
+                                       1.0 } };
                 const Mat3 map = Mat3Mul(dstToSrc, shift);
                 const double xs[4] = { static_cast<double>(clip.left),
                                        static_cast<double>(clip.right),
@@ -679,8 +687,7 @@ namespace krkr::sdl::gpu {
                     return true;
                 }
                 out.dst = dstTex;
-                if(!BuildWarpCorners(dst, src, rcclip.left, rcclip.top, clip,
-                                     out.corners)) {
+                if(!BuildWarpCorners(dst, src, clip, out.corners)) {
                     NoteFallback(FallbackKind::FreeGeom, name);
                     return false;
                 }
