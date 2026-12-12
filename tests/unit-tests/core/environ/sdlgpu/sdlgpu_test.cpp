@@ -5948,3 +5948,166 @@ TEST_CASE("the manager carries the blend colour params or reports the drop") {
     CHECK(pixelAt(run(f.Hardware, false), 0) ==
           pixelAt(run(f.Software, false), 0));
 }
+// ---------------------------------------------------------------------------
+// t10（G7b）：模板（D24S8 附件）与渲染目标能力。
+//
+// motionplayer 迁移要用渲染管理器方法替代 34 处裸 GL 里的模板调用，判据是
+// HasStencil()；没有模板能力的后端必须返回 false（调用方走不依赖模板的路径，
+// 而不是画出未被遮罩的像素）。
+// ---------------------------------------------------------------------------
+TEST_CASE("stencil capability is reported honestly by both backends") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 软件侧永远没有模板能力（迁移设计稿的回退判据）。
+    CHECK_FALSE(HasStencil(f.Software));
+    CHECK_FALSE(HasStencil(nullptr));
+    // 硬件侧必须与设备侧的一次性自检一致：自检不过就如实报 false，
+    // 插件据此走不依赖模板的精确路径（renderAccurateSlaLike），而不是画出
+    // 未被遮罩的像素。
+    auto *device = AcquireSharedDevice();
+    REQUIRE(device != nullptr);
+    CHECK(HasStencil(f.Hardware) == device->StencilCapable());
+    // 没有能力时 SetStencilState 是无操作，不能崩。
+    SetStencilState(f.Software, static_cast<int>(StencilCompare::LessEqual), 1,
+                    255);
+    SetStencilState(nullptr, static_cast<int>(StencilCompare::Always), 1, 255);
+}
+
+TEST_CASE("the stencil capability probe agrees with what the device draws") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 自检的语义："stencil 比较 NEVER 的一笔如果一个像素都画不上，就说明
+    // 深度/模板附件真的生效"；否则说明 SDL 把整段 ds 状态丢了（SDL 3.4.x +
+    // Vulkan/GTX 1650 实测就是后者）。这条用例把自检结论与可观测行为对齐：
+    // 通过就要求 BeginStencil 成功且 NEVER 挡住像素；不通过就要求 BeginStencil
+    // 如实失败，让调用方回退。
+    constexpr int w = 2;
+    constexpr int h = 2;
+    std::vector<uint8_t> dstBytes(static_cast<size_t>(w) * h * 4u, 0x40);
+    LocalTexture softDst(w, h, dstBytes);
+    HybridTexture dst(f.Device, &softDst);
+    REQUIRE(dst.EnsureGpu());
+
+    const bool capable = f.Device.StencilCapable();
+    const bool began = f.Device.BeginStencil(w, h);
+    INFO("capable=" << capable << " began=" << began);
+    if(capable) {
+        REQUIRE(began);
+        f.Device.SetStencilState(static_cast<int>(StencilCompare::Never), 0, 0);
+        REQUIRE(f.Device.FillRect(*dst.Gpu(), 0, 0, w, h, 0xFF00FF00u));
+        f.Device.EndStencil();
+        dst.MarkGpuModified();
+        REQUIRE(dst.SyncToSoftware());
+        const auto *row =
+            static_cast<const uint8_t *>(dst.GetScanLineForRead(0));
+        REQUIRE(row != nullptr);
+        // 一个像素都不该被写。
+        CHECK(row[0] == 0x40);
+        CHECK(row[1] == 0x40);
+    } else {
+        // 没能力：BeginStencil 必须失败，且绘制不受模板影响（走旧路径）。
+        CHECK_FALSE(began);
+        CHECK_FALSE(f.Device.StencilActive());
+    }
+}
+
+TEST_CASE("stencil clipping works when the attachment is honoured") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    if(!f.Device.StencilCapable())
+        SKIP(
+            "this device drops depth-stencil attachments (see StencilCapable)");
+
+    // 4x2 目标：前两列写 stencil=1（ALWAYS + ref=1 + writeMask=1），再整块用
+    // LEQUAL ref=0 只测试不写 → 通过条件是 stencil(0) <= 0，被写过的两列必须
+    // 被裁掉。compare 数值用命名枚举（SDL 的 LESS_OR_EQUAL = 4）。
+    constexpr int w = 4;
+    constexpr int h = 2;
+    std::vector<uint8_t> dstBytes(static_cast<size_t>(w) * h * 4u, 0x40);
+    LocalTexture softDst(w, h, dstBytes);
+    HybridTexture dst(f.Device, &softDst);
+    REQUIRE(dst.EnsureGpu());
+    REQUIRE(f.Device.BeginStencil(w, h));
+    f.Device.SetStencilState(static_cast<int>(StencilCompare::Always), 1, 1);
+    REQUIRE(f.Device.FillRect(*dst.Gpu(), 0, 0, 2, h, 0xFF0000FFu));
+    f.Device.SetStencilState(static_cast<int>(StencilCompare::LessEqual), 0, 0);
+    REQUIRE(f.Device.FillRect(*dst.Gpu(), 0, 0, w, h, 0xFF00FF00u));
+    f.Device.EndStencil();
+    dst.MarkGpuModified();
+    REQUIRE(dst.SyncToSoftware());
+    for(int y = 0; y < h; ++y) {
+        const auto *row =
+            static_cast<const uint8_t *>(dst.GetScanLineForRead(y));
+        REQUIRE(row != nullptr);
+        for(int x = 0; x < w; ++x) {
+            const uint8_t b = row[x * 4 + 0];
+            const uint8_t g = row[x * 4 + 1];
+            INFO("x=" << x << " y=" << y << " b=" << int(b) << " g=" << int(g));
+            if(x < 2) {
+                CHECK(b == 0xFF);
+                CHECK(g == 0x00);
+            } else {
+                CHECK(g == 0xFF);
+                CHECK(b == 0x00);
+            }
+        }
+    }
+}
+
+TEST_CASE("the stencil attachment is cached by size and re-created on reset") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    if(!f.Device.StencilCapable())
+        SKIP(
+            "this device drops depth-stencil attachments (see StencilCapable)");
+
+    REQUIRE(f.Device.BeginStencil(8, 8));
+    const int afterFirst = f.Device.StencilAttachmentAllocCount();
+    REQUIRE(afterFirst >= 1);
+    f.Device.EndStencil();
+    REQUIRE(f.Device.BeginStencil(4, 4)); // 复用
+    CHECK(f.Device.StencilAttachmentAllocCount() == afterFirst);
+    f.Device.EndStencil();
+    REQUIRE(f.Device.BeginStencil(16, 16)); // 变大才重建
+    CHECK(f.Device.StencilAttachmentAllocCount() == afterFirst + 1);
+    f.Device.EndStencil();
+    f.Device.Reset();
+    CHECK(f.Device.StencilAttachmentAllocCount() == 0);
+    REQUIRE(f.Device.Create());
+    REQUIRE(f.Device.StencilCapable());
+    REQUIRE(f.Device.BeginStencil(8, 8));
+    CHECK(f.Device.StencilAttachmentAllocCount() >= 1);
+    f.Device.EndStencil();
+}
+
+TEST_CASE(
+    "a manager stencil request without capability is counted, not faked") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    if(HasStencil(f.Hardware))
+        SKIP("this device honours depth-stencil attachments");
+
+    // 没能力时：BeginStencil 不能假装成功，必须在回退汇总里留下计数，而不是
+    // 让插件以为遮罩生效了。
+    const long long before = FallbackCount("stencilUnavailable");
+    std::vector<uint8_t> pixels(4u * 4u * 4u, 0x40);
+    iTVPTexture2D *target = f.Hardware->CreateTexture2D(
+        pixels.data(), 4 * 4, 4u, 4u, TVPTextureFormat::RGBA, 0);
+    REQUIRE(target != nullptr);
+    f.Hardware->BeginStencil(target);
+    f.Hardware->EndStencil();
+    CHECK(FallbackCount("stencilUnavailable") == before + 1);
+    target->Release();
+}

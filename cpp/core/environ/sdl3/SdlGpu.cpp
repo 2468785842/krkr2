@@ -200,6 +200,22 @@ namespace krkr::sdl::gpu {
         negativeMulTable.reset();
         opacityOnOpacityTable.reset();
         lookupTableAllocs = 0;
+        // 模板附件也是本设备的纹理：Reset 后旧句柄不能再用（否则下一次
+        // BeginStencil 会拿已销毁的附件去开渲染通道）。
+        if(stencilTexture && device) {
+            SDL_ReleaseGPUTexture(
+                static_cast<SDL_GPUDevice *>(device),
+                static_cast<SDL_GPUTexture *>(stencilTexture));
+        }
+        stencilTexture = nullptr;
+        stencilWidth = stencilHeight = 0;
+        stencilAllocs = 0;
+        stencilActive = false;
+        stencilProbed = false;
+        stencilCapable = false;
+        stencilCompare = 0;
+        stencilRef = 0;
+        stencilWriteMask = 0;
         snapshotScratch.reset();
         snapshotScratchWidth = 0;
         snapshotScratchHeight = 0;
@@ -1663,6 +1679,8 @@ namespace krkr::sdl::gpu {
             col.blend_state.enable_blend = false;
             pipe.target_info.color_target_descriptions = &col;
             pipe.target_info.num_color_targets = 1;
+            // G7b：模板激活时把当前状态写进管线；不激活时完全不动 pipe。
+            const bool stencilOn = self.ApplyStencilState(pipe);
             SDL_GPUGraphicsPipeline *pipeline =
                 SDL_CreateGPUGraphicsPipeline(dev, &pipe);
             SDL_ReleaseGPUShader(dev, vs);
@@ -1762,8 +1780,22 @@ namespace krkr::sdl::gpu {
             targetInfo.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
             targetInfo.load_op = SDL_GPU_LOADOP_LOAD;
             targetInfo.store_op = SDL_GPU_STOREOP_STORE;
+            SDL_GPUDepthStencilTargetInfo stencilInfo{};
+            SDL_GPUDepthStencilTargetInfo *stencilPtr = nullptr;
+            if(stencilOn) {
+                stencilInfo.texture =
+                    static_cast<SDL_GPUTexture *>(self.StencilTarget());
+                stencilInfo.load_op = SDL_GPU_LOADOP_LOAD;
+                stencilInfo.store_op = SDL_GPU_STOREOP_STORE;
+                stencilInfo.stencil_load_op = SDL_GPU_LOADOP_LOAD;
+                stencilInfo.stencil_store_op = SDL_GPU_STOREOP_STORE;
+                stencilPtr = &stencilInfo;
+            }
             SDL_GPURenderPass *pass =
-                SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
+                SDL_BeginGPURenderPass(cmd, &targetInfo, 1, stencilPtr);
+            if(stencilOn)
+                SDL_SetGPUStencilReference(
+                    pass, static_cast<Uint8>(self.CurrentStencilRef()));
             if(w > 0 && h > 0 &&
                (x != 0 || y != 0 || w != static_cast<int>(dst.GetWidth()) ||
                 h != static_cast<int>(dst.GetHeight()))) {
@@ -1988,11 +2020,17 @@ namespace krkr::sdl::gpu {
             SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B;
         pipe.target_info.color_target_descriptions = &color;
         pipe.target_info.num_color_targets = 1;
+        // G7b：模板激活时把当前状态写进管线（不激活时完全不动 pipe，与旧行为
+        // 逐位相同）。
+        const bool stencilOn = ApplyStencilState(pipe);
+
         SDL_GPUGraphicsPipeline *pipeline =
             SDL_CreateGPUGraphicsPipeline(dev, &pipe);
         SDL_ReleaseGPUShader(dev, vs);
         SDL_ReleaseGPUShader(dev, fs);
         if(!pipeline) {
+            std::fprintf(stderr, "[diag] fill pipeline FAILED: %s\n",
+                         SDL_GetError());
             lastError = std::string("pipeline(fill) failed: ") + SDL_GetError();
             return false;
         }
@@ -2018,8 +2056,19 @@ namespace krkr::sdl::gpu {
         targetInfo.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
         targetInfo.load_op = SDL_GPU_LOADOP_LOAD;
         targetInfo.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPUDepthStencilTargetInfo stencilInfo{};
+        SDL_GPUDepthStencilTargetInfo *stencilPtr = nullptr;
+        if(stencilOn) {
+            stencilInfo.texture =
+                static_cast<SDL_GPUTexture *>(StencilTarget());
+            stencilInfo.load_op = SDL_GPU_LOADOP_LOAD;
+            stencilInfo.store_op = SDL_GPU_STOREOP_STORE;
+            stencilInfo.stencil_load_op = SDL_GPU_LOADOP_LOAD;
+            stencilInfo.stencil_store_op = SDL_GPU_STOREOP_STORE;
+            stencilPtr = &stencilInfo;
+        }
         SDL_GPURenderPass *pass =
-            SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
+            SDL_BeginGPURenderPass(cmd, &targetInfo, 1, stencilPtr);
         SDL_GPUViewport viewport{ static_cast<float>(x),
                                   static_cast<float>(y),
                                   static_cast<float>(w),
@@ -2030,7 +2079,13 @@ namespace krkr::sdl::gpu {
         SDL_Rect scissor{ x, y, w, h };
         SDL_SetGPUScissor(pass, &scissor);
         SDL_BindGPUGraphicsPipeline(pass, pipeline);
+        // 参考值必须在绑定管线之后、绘制之前设置（SDL_GPU 的状态机按这个顺序
+        // 把 vkCmdSetStencilReference 记进指令流）。
+        if(stencilOn)
+            SDL_SetGPUStencilReference(pass,
+                                       static_cast<Uint8>(CurrentStencilRef()));
         SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+
         SDL_EndGPURenderPass(pass);
 
         const bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
@@ -3161,6 +3216,282 @@ namespace krkr::sdl::gpu {
         return negativeMulTable.get();
     }
 
+    // ------------------------------------------------------------------
+    // G7b：模板（D24S8 附件）
+    // ------------------------------------------------------------------
+    // 一次性探针：建 2x2 的 RGBA 目标 + D24S8 附件，用"stencil 比较 NEVER"
+    // 画一笔满屏三角形。stencil 生效时一个像素都不该被写；被写说明整段
+    // depth-stencil 是惰性的（SDL 3.4.x + Vulkan 实测如此），此时必须如实
+    // 报告"没有模板能力"，让调用方走不依赖模板的路径。
+    bool Device::StencilCapable() {
+        if(stencilProbed)
+            return stencilCapable;
+        stencilProbed = true;
+        stencilCapable = false;
+        if(!Valid())
+            return false;
+        auto *dev = static_cast<SDL_GPUDevice *>(device);
+        constexpr int kProbeSize = 2;
+        // 颜色目标与模板附件：都用一次性纹理，探完即释放。
+        SDL_GPUTextureCreateInfo colorInfo{};
+        colorInfo.type = SDL_GPU_TEXTURETYPE_2D;
+        colorInfo.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        colorInfo.usage =
+            SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+        colorInfo.width = kProbeSize;
+        colorInfo.height = kProbeSize;
+        colorInfo.layer_count_or_depth = 1;
+        colorInfo.num_levels = 1;
+        colorInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+        SDL_GPUTexture *color = SDL_CreateGPUTexture(dev, &colorInfo);
+        SDL_GPUTextureCreateInfo dsInfo{};
+        dsInfo.type = SDL_GPU_TEXTURETYPE_2D;
+        dsInfo.format = SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT;
+        dsInfo.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+        dsInfo.width = kProbeSize;
+        dsInfo.height = kProbeSize;
+        dsInfo.layer_count_or_depth = 1;
+        dsInfo.num_levels = 1;
+        dsInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+        SDL_GPUTexture *ds = SDL_CreateGPUTexture(dev, &dsInfo);
+        if(!color || !ds) {
+            if(color)
+                SDL_ReleaseGPUTexture(dev, color);
+            if(ds)
+                SDL_ReleaseGPUTexture(dev, ds);
+            return false;
+        }
+        // 着色器与管线：与 FillRect 同源（纯色片元 + 满屏三角形）。
+        SDL_GPUShader *vs = CreateShader(dev, SDL_GPU_SHADERSTAGE_VERTEX,
+                                         VertexBlob(), 0, lastError);
+        const ShaderBlob fsBlob = FillFragmentBlob();
+        SDL_GPUShaderCreateInfo fsInfo{};
+        fsInfo.code_size = fsBlob.size;
+        fsInfo.code = static_cast<const Uint8 *>(fsBlob.code);
+        fsInfo.entrypoint = fsBlob.entrypoint;
+        fsInfo.format = fsBlob.format;
+        fsInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+        fsInfo.num_uniform_buffers = 1;
+        SDL_GPUShader *fs = SDL_CreateGPUShader(dev, &fsInfo);
+        bool drawn = false;
+        if(vs && fs) {
+            SDL_GPUGraphicsPipelineCreateInfo pipe{};
+            pipe.vertex_shader = vs;
+            pipe.fragment_shader = fs;
+            pipe.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+            pipe.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+            pipe.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+            pipe.rasterizer_state.front_face =
+                SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+            pipe.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
+            SDL_GPUColorTargetDescription col{};
+            col.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+            pipe.target_info.color_target_descriptions = &col;
+            pipe.target_info.num_color_targets = 1;
+            auto &dsState = pipe.depth_stencil_state;
+            dsState.compare_op = SDL_GPU_COMPAREOP_ALWAYS;
+            dsState.enable_depth_test = false;
+            dsState.enable_depth_write = false;
+            dsState.enable_stencil_test = true;
+            dsState.compare_mask = 0xff;
+            dsState.write_mask = 0xff;
+            // NEVER：模板测试真的生效时，一个像素都不通过。
+            auto &front = dsState.front_stencil_state;
+            front.compare_op = SDL_GPU_COMPAREOP_NEVER;
+            front.fail_op = SDL_GPU_STENCILOP_KEEP;
+            front.pass_op = SDL_GPU_STENCILOP_KEEP;
+            front.depth_fail_op = SDL_GPU_STENCILOP_KEEP;
+            dsState.back_stencil_state = front;
+            pipe.target_info.depth_stencil_format =
+                SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT;
+            SDL_GPUGraphicsPipeline *pipeline =
+                SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+            if(pipeline) {
+                SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+                if(cmd) {
+                    SDL_GPUColorTargetInfo target{};
+                    target.texture = color;
+                    target.clear_color = SDL_FColor{ 0.0f, 0.0f, 0.0f, 1.0f };
+                    target.load_op = SDL_GPU_LOADOP_CLEAR;
+                    target.store_op = SDL_GPU_STOREOP_STORE;
+                    SDL_GPUDepthStencilTargetInfo dsTarget{};
+                    dsTarget.texture = ds;
+                    dsTarget.clear_depth = 1.0f;
+                    dsTarget.clear_stencil = 0;
+                    dsTarget.load_op = SDL_GPU_LOADOP_CLEAR;
+                    dsTarget.store_op = SDL_GPU_STOREOP_STORE;
+                    dsTarget.stencil_load_op = SDL_GPU_LOADOP_CLEAR;
+                    dsTarget.stencil_store_op = SDL_GPU_STOREOP_STORE;
+                    SDL_GPURenderPass *pass =
+                        SDL_BeginGPURenderPass(cmd, &target, 1, &dsTarget);
+                    if(pass) {
+                        const float green[4] = { 0.0f, 1.0f, 0.0f, 1.0f };
+                        SDL_PushGPUFragmentUniformData(cmd, 0, green,
+                                                       sizeof(green));
+                        SDL_SetGPUViewport(
+                            pass,
+                            &(SDL_GPUViewport{ 0.0f, 0.0f, float(kProbeSize),
+                                               float(kProbeSize), 0.0f,
+                                               1.0f }));
+                        SDL_Rect scissor{ 0, 0, kProbeSize, kProbeSize };
+                        SDL_SetGPUScissor(pass, &scissor);
+                        SDL_BindGPUGraphicsPipeline(pass, pipeline);
+                        SDL_SetGPUStencilReference(pass, 0xff);
+                        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+                        SDL_EndGPURenderPass(pass);
+                        drawn = SDL_SubmitGPUCommandBuffer(cmd) != 0;
+                    } else {
+                        SDL_SubmitGPUCommandBuffer(cmd);
+                    }
+                }
+                SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            }
+        }
+        if(vs)
+            SDL_ReleaseGPUShader(dev, vs);
+        if(fs)
+            SDL_ReleaseGPUShader(dev, fs);
+        if(drawn) {
+            // 读回一个像素：绿色 = 模板没挡住 → 惰性。
+            Texture probeColor(*this, kProbeSize, kProbeSize, nullptr,
+                               kProbeSize * 4, true);
+            probeColor.MarkGpuModified();
+            if(probeColor.Download()) {
+                const auto *row = static_cast<const uint8_t *>(
+                    probeColor.GetScanLineForRead(0));
+                if(row) {
+                    const bool unchanged =
+                        row[0] == 0 && row[1] == 0 && row[2] == 0;
+                    stencilCapable = unchanged;
+                }
+            }
+        }
+        SDL_ReleaseGPUTexture(dev, color);
+        SDL_ReleaseGPUTexture(dev, ds);
+        return stencilCapable;
+    }
+    bool Device::BeginStencil(int width, int height) {
+        if(!Valid() || width <= 0 || height <= 0) {
+            lastError = "stencil needs a positive target size";
+            return false;
+        }
+        if(!StencilCapable()) {
+            lastError = "this device cannot do depth-stencil attachments";
+            return false;
+        }
+        auto *dev = static_cast<SDL_GPUDevice *>(device);
+        // 与 SnapshotScratch / 重采样 scratch 同一套策略：只增不减地复用，尺寸
+        // 不够才重建。单独持有一块附件，不与其它 cache 共用句柄（避免两套缓存
+        // 各持一份同尺寸附件）。
+        if(!stencilTexture || stencilWidth < width || stencilHeight < height) {
+            if(stencilTexture) {
+                SDL_ReleaseGPUTexture(
+                    dev, static_cast<SDL_GPUTexture *>(stencilTexture));
+                stencilTexture = nullptr;
+                stencilWidth = stencilHeight = 0;
+            }
+            SDL_GPUTextureCreateInfo info{};
+            info.type = SDL_GPU_TEXTURETYPE_2D;
+            info.format = SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT;
+            info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+            info.width = static_cast<Uint32>(width);
+            info.height = static_cast<Uint32>(height);
+            info.layer_count_or_depth = 1;
+            info.num_levels = 1;
+            info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+            stencilTexture = SDL_CreateGPUTexture(dev, &info);
+            if(!stencilTexture) {
+                lastError =
+                    std::string("stencil attachment failed: ") + SDL_GetError();
+                return false;
+            }
+            stencilWidth = width;
+            stencilHeight = height;
+            ++stencilAllocs;
+        }
+        // 清 0：一次只有深度/模板附件的 render pass（load_op=CLEAR）。
+        SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+        if(!cmd) {
+            lastError = "stencil command buffer failed";
+            return false;
+        }
+        SDL_GPUDepthStencilTargetInfo ds{};
+        ds.texture = static_cast<SDL_GPUTexture *>(stencilTexture);
+        ds.clear_depth = 1.0f;
+        ds.clear_stencil = 0;
+        ds.load_op = SDL_GPU_LOADOP_CLEAR;
+        ds.store_op = SDL_GPU_STOREOP_STORE;
+        ds.stencil_load_op = SDL_GPU_LOADOP_CLEAR;
+        ds.stencil_store_op = SDL_GPU_STOREOP_STORE;
+        ds.cycle = false;
+        SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(cmd, nullptr, 0, &ds);
+        if(!pass) {
+            SDL_SubmitGPUCommandBuffer(cmd);
+            lastError = "stencil clear pass failed";
+            return false;
+        }
+        SDL_EndGPURenderPass(pass);
+        if(!SDL_SubmitGPUCommandBuffer(cmd)) {
+            lastError = "stencil clear submit failed";
+            return false;
+        }
+        stencilActive = true;
+        return true;
+    }
+
+    void Device::EndStencil() { stencilActive = false; }
+
+    void Device::SetStencilState(int compare, int ref, int writeMask) {
+        // compare 与 SDL_GPUCompareOp 的数值对齐（0 表示不启用模板测试）。
+        stencilCompare = compare < 0 || compare > 8 ? 0 : compare;
+        stencilRef = ref < 0 ? 0 : (ref > 255 ? 255 : ref);
+        stencilWriteMask =
+            writeMask < 0 ? 0 : (writeMask > 255 ? 255 : writeMask);
+    }
+
+    bool
+    Device::ApplyStencilState(SDL_GPUGraphicsPipelineCreateInfo &pipe) const {
+        const bool useStencil = stencilActive && stencilCompare != 0;
+        if(!useStencil)
+            return false;
+        auto &ds = pipe.depth_stencil_state;
+        // 深度测试关掉，但 compare_op 必须是个合法枚举：填 INVALID(0) 时实测
+        // SDL 会把整段深度/模板状态一起丢掉（模板测试静默失效，ALWAYS/NEVER
+        // 都画得出来）。
+        ds.compare_op = SDL_GPU_COMPAREOP_ALWAYS;
+        ds.enable_depth_test = false;
+        ds.enable_depth_write = false;
+        // 附件样本数是 1：管线的多重采样状态必须一致（否则 Vulkan 认为深度/模板
+        // 附件与管线不匹配）。
+        pipe.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
+        ds.enable_stencil_test = true;
+        ds.compare_mask = 0xff;
+        ds.write_mask = static_cast<Uint8>(stencilWriteMask);
+        // GL 的 (KEEP, REPLACE, REPLACE)：测试失败保持，通过或深度失败写 ref。
+        // depth test 关闭，所以 depth_fail 实际不会发生，保持与 GL 同一张表。
+        ds.front_stencil_state.compare_op =
+            static_cast<SDL_GPUCompareOp>(stencilCompare);
+        ds.front_stencil_state.fail_op = SDL_GPU_STENCILOP_KEEP;
+        ds.front_stencil_state.pass_op = SDL_GPU_STENCILOP_REPLACE;
+        ds.front_stencil_state.depth_fail_op = SDL_GPU_STENCILOP_REPLACE;
+        ds.back_stencil_state = ds.front_stencil_state;
+        // 绑定模板附件的管线必须声明附件格式，否则 SDL_GPU/Vulkan 拒绝。
+        pipe.target_info.depth_stencil_format =
+            SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT;
+        return true;
+    }
+
+    bool Device::StencilFits(const Texture &dst) {
+        if(!stencilActive)
+            return true;
+        if(static_cast<int>(dst.GetWidth()) > stencilWidth ||
+           static_cast<int>(dst.GetHeight()) > stencilHeight) {
+            lastError = "stencil attachment is smaller than the target";
+            return false;
+        }
+        return true;
+    }
+
     bool Device::ColorMap(Texture &dst, Texture &mask, ColorMapOp op,
                           uint32_t color, int opacity,
                           const BlendRegion &region) {
@@ -3675,6 +4006,8 @@ namespace krkr::sdl::gpu {
         col.blend_state.enable_blend = false;
         pipe.target_info.color_target_descriptions = &col;
         pipe.target_info.num_color_targets = 1;
+        // G7b：模板激活时把当前状态写进管线。
+        const bool stencilOn = ApplyStencilState(pipe);
         SDL_GPUGraphicsPipeline *pipeline =
             SDL_CreateGPUGraphicsPipeline(dev, &pipe);
         SDL_ReleaseGPUShader(dev, vs);
@@ -3744,8 +4077,19 @@ namespace krkr::sdl::gpu {
         targetInfo.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
         targetInfo.load_op = SDL_GPU_LOADOP_LOAD;
         targetInfo.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPUDepthStencilTargetInfo stencilInfo{};
+        SDL_GPUDepthStencilTargetInfo *stencilPtr = nullptr;
+        if(stencilOn) {
+            stencilInfo.texture =
+                static_cast<SDL_GPUTexture *>(StencilTarget());
+            stencilInfo.load_op = SDL_GPU_LOADOP_LOAD;
+            stencilInfo.store_op = SDL_GPU_STOREOP_STORE;
+            stencilInfo.stencil_load_op = SDL_GPU_LOADOP_LOAD;
+            stencilInfo.stencil_store_op = SDL_GPU_STOREOP_STORE;
+            stencilPtr = &stencilInfo;
+        }
         SDL_GPURenderPass *pass =
-            SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
+            SDL_BeginGPURenderPass(cmd, &targetInfo, 1, stencilPtr);
         SDL_GPUViewport viewport{ static_cast<float>(x),
                                   static_cast<float>(y),
                                   static_cast<float>(w),
@@ -4056,6 +4400,8 @@ namespace krkr::sdl::gpu {
         color.blend_state.color_write_mask = SDL_GPU_COLORCOMPONENT_A;
         pipe.target_info.color_target_descriptions = &color;
         pipe.target_info.num_color_targets = 1;
+        // G7b：模板激活时把当前状态写进管线。
+        const bool stencilOn = ApplyStencilState(pipe);
         SDL_GPUGraphicsPipeline *pipeline =
             SDL_CreateGPUGraphicsPipeline(dev, &pipe);
         SDL_ReleaseGPUShader(dev, vs);
@@ -4079,8 +4425,19 @@ namespace krkr::sdl::gpu {
         targetInfo.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
         targetInfo.load_op = SDL_GPU_LOADOP_LOAD;
         targetInfo.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPUDepthStencilTargetInfo stencilInfo{};
+        SDL_GPUDepthStencilTargetInfo *stencilPtr = nullptr;
+        if(stencilOn) {
+            stencilInfo.texture =
+                static_cast<SDL_GPUTexture *>(StencilTarget());
+            stencilInfo.load_op = SDL_GPU_LOADOP_LOAD;
+            stencilInfo.store_op = SDL_GPU_STOREOP_STORE;
+            stencilInfo.stencil_load_op = SDL_GPU_LOADOP_LOAD;
+            stencilInfo.stencil_store_op = SDL_GPU_STOREOP_STORE;
+            stencilPtr = &stencilInfo;
+        }
         SDL_GPURenderPass *pass =
-            SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
+            SDL_BeginGPURenderPass(cmd, &targetInfo, 1, stencilPtr);
         SDL_GPUViewport viewport{ static_cast<float>(x),
                                   static_cast<float>(y),
                                   static_cast<float>(w),

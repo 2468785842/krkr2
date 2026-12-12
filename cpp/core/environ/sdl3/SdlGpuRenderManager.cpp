@@ -51,6 +51,8 @@ namespace krkr::sdl::gpu {
             BlendColorDropped, // 带 color/alpha_threshold
                                // 的一笔无法接管：软件侧
                                // 不认识这两个参数，回退会静默丢参数
+            StencilUnavailable, // BeginStencil 拿不到模板附件（或尺寸未知）：
+                                // 带模板的绘制不能装作有模板
             KindCount
         };
         static constexpr int kFallbackKindCount =
@@ -86,6 +88,8 @@ namespace krkr::sdl::gpu {
                     return "warpAlpha";
                 case FallbackKind::BlendColorDropped:
                     return "blendColorDropped";
+                case FallbackKind::StencilUnavailable:
+                    return "stencilUnavailable";
                 default:
                     return "?";
             }
@@ -126,6 +130,10 @@ namespace krkr::sdl::gpu {
                 case FallbackKind::BlendColorDropped:
                     return "带 color/alpha_threshold 的一笔被拒：软件侧不认识"
                            "这两个参数，回退会丢参数（画面与带颜色的期望不同）";
+
+                case FallbackKind::StencilUnavailable:
+                    return "模板能力不可用（拿不到 D24S8 附件或尺寸未知）："
+                           "带模板的绘制不能装作有模板";
                 default:
                     return "未知原因";
             }
@@ -133,10 +141,17 @@ namespace krkr::sdl::gpu {
 
         struct FallbackStats {
             long long counts[kFallbackKindCount] = {};
-            // 按方法名指针去重并计数：Name 是 iTVPRenderMethod 的成员，
-            // 地址稳定，用指针做 key 不必在回退路径上比较/分配字符串。
-            std::map<const std::string *, long long>
-                methods[kFallbackKindCount];
+            // 按方法名**按值**去重并计数（原注释见下）。
+            // 按方法名**按值**去重并计数。
+            //
+            // 曾经用 `std::map<const std::string *, long long>`（靠 Name 是
+            // iTVPRenderMethod 的成员、地址稳定），但那个形状有内存安全陷阱：
+            // NoteFallback 接受 const std::string&，任何传**字面量或临时值**的
+            // 调用者都会把临时对象的地址存进来，退出时打印汇总就 use-after-free
+            // （t10 实测：只在 atexit 打印 `… methods:` 时崩，随机种子顺序下才
+            // 复现，正常跑完全部用例都不报错）。回退路径本来就不在热路径上，
+            // 按值存一张 map 的代价可以忽略，换来"传什么都不会悬垂"。
+            std::map<std::string, long long> methods[kFallbackKindCount];
         };
         FallbackStats &Fallbacks() {
             // 永不析构：退出汇总在 atexit 里读它。
@@ -165,7 +180,7 @@ namespace krkr::sdl::gpu {
                 std::fprintf(stderr, "[gpu-fallback] %s methods:",
                              FallbackKindName(kind));
                 for(const auto &entry : stats.methods[i])
-                    std::fprintf(stderr, " %s=%lld", entry.first->c_str(),
+                    std::fprintf(stderr, " %s=%lld", entry.first.c_str(),
                                  entry.second);
                 std::fprintf(stderr, "\n");
             }
@@ -228,14 +243,16 @@ namespace krkr::sdl::gpu {
             return enabled;
         }
 
+        // name 会被**按值**存进统计表，所以传字面量/临时值都安全（曾经按
+        // 指针存，传字面量会在退出打印汇总时 use-after-free）。
         void NoteFallback(FallbackKind kind, const std::string &name) {
             FallbackStats &stats = Fallbacks();
             ArmFallbackSummary();
             const int i = static_cast<int>(kind);
             ++stats.counts[i];
-            auto it = stats.methods[i].find(&name);
+            auto it = stats.methods[i].find(name);
             if(it == stats.methods[i].end()) {
-                stats.methods[i].emplace(&name, 1);
+                stats.methods[i].emplace(name, 1);
                 std::fprintf(stderr, "[gpu] 回退 %s：%s\n", name.c_str(),
                              FallbackKindReason(kind));
             } else {
@@ -354,7 +371,8 @@ namespace krkr::sdl::gpu {
             return params ? params->Inner() : method;
         }
 
-        class SoftwarePassthrough final : public iTVPRenderManager {
+        class SoftwarePassthrough final : public iTVPRenderManager,
+                                          public StencilCapability {
         public:
             SoftwarePassthrough() : soft(TVPGetSoftwareRenderManager()) {
                 // 开关语义统一在 EnvSwitch.h：0/false/off/no（大小写不敏感）
@@ -502,11 +520,65 @@ namespace krkr::sdl::gpu {
                 return soft->GetTextureStat(texture, vmemsize);
             }
 
-            void BeginStencil(iTVPTexture2D *reftex) override {
-                soft->BeginStencil(reftex);
+            // ---- G7b：模板与渲染目标 ----
+            //
+            // 有 GPU 设备时模板是真的生效的（D24S8 附件 + 每笔绘制绑附件），
+            // 没有设备/着色器时 StencilCapability 不提供（HasStencil() 为
+            // false），调用方走不依赖模板的路径——绝不能"假装有模板"却画出
+            // 未被遮罩的像素。软件管理器的 Begin/EndStencil 仍按原样转发。
+            bool HasStencil() const override {
+                // 设备是进程级共享的、且是懒创建的（管理器构造时并不建）：这里
+                // 直接问共享设备，避免"还没 Wrap
+                // 过任何纹理"时误报没有模板能力。
+                // 设备侧再做一次一次性自检（深度/模板附件是否真的生效）：SDL
+                // 3.4.x + Vulkan 实测存在"状态全对但 ds 附件惰性"的情况，那种
+                // 平台必须如实报 false，否则插件会画出未被遮罩的像素。
+                auto *device = krkr::sdl::gpu::AcquireSharedDevice();
+                return device != nullptr && device->StencilCapable();
             }
-            void EndStencil() override { soft->EndStencil(); }
+
+            void SetStencilState(int compare, int ref, int writeMask) override {
+                if(gpu)
+                    gpu->SetStencilState(compare, ref, writeMask);
+            }
+
+            void BeginStencil(iTVPTexture2D *reftex) override {
+                if(!gpu) {
+                    soft->BeginStencil(reftex);
+                    return;
+                }
+                // 尺寸取参考纹理（插件传它的遮罩/渲染目标）；没有 reftex 时退回
+                // SetRenderTarget 记下的目标。两处都取不到就无法确定附件尺寸，
+                // 如实记一次回退而不是猜。
+                int width = 0, height = 0;
+                iTVPTexture2D *reference =
+                    reftex ? reftex : currentRenderTarget;
+                if(reference) {
+                    width = static_cast<int>(reference->GetWidth());
+                    height = static_cast<int>(reference->GetHeight());
+                }
+                if(width <= 0 || height <= 0 ||
+                   !gpu->BeginStencil(width, height)) {
+                    // 方法名必须活得比进程短不了：NoteFallback 存的是
+                    // const std::string*，传字面量会先构造临时对象、地址立刻
+                    // 悬垂（退出时打印汇总会访问已释放内存）。
+                    static const std::string kBeginStencil("BeginStencil");
+                    NoteFallback(FallbackKind::StencilUnavailable,
+                                 kBeginStencil);
+                    return;
+                }
+            }
+            void EndStencil() override {
+                if(gpu)
+                    gpu->EndStencil();
+                else
+                    soft->EndStencil();
+            }
+            // SetRenderTarget 的 GPU 实现：记录当前目标（BeginStencil 在 reftex
+            // 为空时用它定尺寸）。绘制方法自带 dst 参数，所以这里不需要切换
+            // 渲染通道；软件侧仍如实转发，保持像素权威语义不变。
             void SetRenderTarget(iTVPTexture2D *target) override {
+                currentRenderTarget = target;
                 soft->SetRenderTarget(target);
             }
 
@@ -2451,6 +2523,9 @@ namespace krkr::sdl::gpu {
             }
 
             iTVPRenderManager *soft;
+            // SetRenderTarget 记录的目标：BeginStencil 在 reftex
+            // 为空时用它定尺寸。
+            iTVPTexture2D *currentRenderTarget = nullptr;
             // 借用的共享设备：所有权在 SdlGpu.cpp，这里不 Reset。
             krkr::sdl::gpu::Device *gpu = nullptr;
             bool deviceTried = false;
@@ -2460,6 +2535,23 @@ namespace krkr::sdl::gpu {
 
         iTVPRenderManager *Create() { return new SoftwarePassthrough(); }
     } // namespace
+
+    bool HasStencil(iTVPRenderManager *manager) {
+        // 软件管理器不实现 StencilCapability，所以这里自然返回 false。
+        auto *capability = dynamic_cast<StencilCapability *>(manager);
+        return capability && capability->HasStencil();
+    }
+
+    void SetStencilState(iTVPRenderManager *manager, int compare, int ref,
+                         int writeMask) {
+        if(auto *capability = dynamic_cast<StencilCapability *>(manager))
+            capability->SetStencilState(compare, ref, writeMask);
+    }
+
+    long long StencilAttachmentAllocCount() {
+        auto *device = AcquireSharedDevice();
+        return device ? device->StencilAttachmentAllocCount() : 0;
+    }
 
     long long WeightedResampleDrawCount() { return ResampleDraws(); }
 

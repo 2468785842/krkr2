@@ -555,6 +555,49 @@ namespace krkr::sdl::gpu {
         // 重新计）。单测用它断言"只建一次"：反复取表、跑查表算子都不会再建。
         int LookupTableAllocCount() const { return lookupTableAllocs; }
 
+        // ---- G7b：模板（D24S8）与当前渲染目标 ----
+        //
+        // BeginStencil 分配/复用一块与 (width,height) 同尺寸的 D24S8 模板附件并
+        // 清 0（一次 depth-only 的 render
+        // pass：load_op=CLEAR、clear_stencil=0）； 返回 false
+        // 表示这台设备拿不到模板附件，调用方必须放弃带模板的 GPU
+        // 路径——绝不能画出未被遮罩的像素。
+        bool BeginStencil(int width, int height);
+        void EndStencil();
+        // compare 与 SDL_GPUCompareOp 数值对齐（0=禁用、1=ALWAYS、8=LEQUAL）；
+        // ref / writeMask 是 8 位（与插件的 glStencilFunc/glStencilMask
+        // 同口径）。 模板动作固定映射 GL 的 (KEEP, REPLACE,
+        // REPLACE)：测试失败保持，通过或 深度失败都写入
+        // ref——与迁移设计稿的"通过/深度失败写 ref"一致。
+        void SetStencilState(int compare, int ref, int writeMask);
+        // 模板附件是否处于"已 Begin 未 End"状态（绘制通道据此决定是否绑定）。
+        bool StencilActive() const { return stencilActive; }
+        // 当前参考值：绘制前用 SDL_SetGPUStencilReference 单独设置，不进管线
+        // 缓存键（迁移设计稿的决策）。
+        int CurrentStencilRef() const { return stencilRef; }
+        // 模板附件被创建（分配）的次数；按尺寸复用时应远小于 BeginStencil
+        // 次数。
+        int StencilAttachmentAllocCount() const { return stencilAllocs; }
+        // 本设备上"深度/模板附件是否真的生效"的一次性自检结果。
+        //
+        // 为什么要自检：SDL 3.4.x + Vulkan 实测存在"管线里 enable_stencil_test
+        // / depthTest 全对、渲染通道也绑了 D24S8，但 compare=NEVER 与
+        // depthCompare=NEVER 都照样画"的惰性行为（见 glyph-atlas note
+        // 的实测）。 这种情况下把 HasStencil() 报成 true
+        // 会让插件走模板路径画出**未被遮罩** 的像素，比没有模板更糟。自检做一次
+        // 2x2 的探针绘制并缓存结果。
+        bool StencilCapable();
+        // 当前模板附件（SDL_GPUTexture*），未激活返回 nullptr。
+        void *StencilTarget() const {
+            return stencilActive ? stencilTexture : nullptr;
+        }
+        // 把当前模板状态写进管线（没有模板时不改 pipe）。返回"这一笔要不要绑定
+        // 模板附件"。
+        bool ApplyStencilState(SDL_GPUGraphicsPipelineCreateInfo &pipe) const;
+        // 绘制通道的前置校验：模板激活时目标必须不超过附件尺寸，否则 Vulkan
+        // 会直接报错。不符返回 false 并置 lastError（调用方回退软件并记账）。
+        bool StencilFits(const Texture &dst);
+
         // 用指定 RGBA8 颜色填充目标矩形。
         //   writeAlpha=false 保留目标 alpha（FillColor）
         //   blendAlpha>0 时按该 alpha 与目标混合（ConstAlphaBlend），此时
@@ -622,6 +665,19 @@ namespace krkr::sdl::gpu {
         std::unique_ptr<Texture> negativeMulTable;
         // 两张表被创建（分配）的累计次数，见 LookupTableAllocCount()。
         int lookupTableAllocs = 0;
+        // 模板附件（D24S8）：按需要"只增不减"地复用，Reset 时释放。
+        void *stencilTexture = nullptr;
+        int stencilWidth = 0;
+        int stencilHeight = 0;
+        int stencilAllocs = 0;
+        bool stencilActive = false;
+        // 一次性自检：stencilProbed / stencilCapable（见 StencilCapable()）。
+        bool stencilProbed = false;
+        bool stencilCapable = false;
+        // 当前模板状态（SetStencilState 写入，绘制时映射进管线）。
+        int stencilCompare = 0; // 0 = 禁用
+        int stencilRef = 0;
+        int stencilWriteMask = 0;
         // 混合路径的目标快照暂存纹理（复用，见 SnapshotScratch()）。
         std::unique_ptr<Texture> snapshotScratch;
         int snapshotScratchWidth = 0;
