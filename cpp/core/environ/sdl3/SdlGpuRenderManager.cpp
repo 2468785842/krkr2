@@ -48,6 +48,8 @@ namespace krkr::sdl::gpu {
             FreeGeom, // 任意几何（三角形/透视）的 GPU 顶点绘制拒绝
             WarpAlpha, // 任意几何上的非预乘 AlphaBlend：软件是
                        // hda_translucent_op 的整数公式，本轮仍走软件
+            BlendColorDropped, // 带 color/alpha_threshold 的一笔无法接管：软件侧
+                               // 不认识这两个参数，回退会静默丢参数
             KindCount
         };
         static constexpr int kFallbackKindCount =
@@ -81,6 +83,8 @@ namespace krkr::sdl::gpu {
                     return "freeGeom";
                 case FallbackKind::WarpAlpha:
                     return "warpAlpha";
+                case FallbackKind::BlendColorDropped:
+                    return "blendColorDropped";
                 default:
                     return "?";
             }
@@ -118,6 +122,9 @@ namespace krkr::sdl::gpu {
                     return "任意几何上的非预乘 AlphaBlend（hda_translucent_op"
                            " 整数公式）本轮仍走软件；预乘的 AlphaBlend_a /"
                            " PerspectiveAlphaBlend_a 已由顶点管线逐位复刻";
+                case FallbackKind::BlendColorDropped:
+                    return "带 color/alpha_threshold 的一笔被拒：软件侧不认识"
+                           "这两个参数，回退会丢参数（画面与带颜色的期望不同）";
                 default:
                     return "未知原因";
             }
@@ -235,6 +242,116 @@ namespace krkr::sdl::gpu {
             }
         }
 
+        // ---- G7b 前置：Alpha*/Ps* 混合的可选参数 color / alpha_threshold ----
+        //
+        // 全仓库没有 *_color* / *_AlphaTest 方法名的软件实现，所以不注册新名字
+        // （2026-12-12-motionplayer-render-manager-migration.md 的已定决策 2）：
+        // 给现有走双采样混合的方法对象挂两个**可选参数**，插件按
+        // EnumParameterID("color")/("alpha_threshold") 是否 >= 0 判断这一笔能否
+        // 带颜色参数，不再看 IsSoftware()。
+        //
+        // 装饰器把其余一切转发给软件方法对象，所以既有取值（opacity、以及
+        // ConstColorAlphaBlend 之类本来就有的 color 参数）不受影响。软件回退时
+        // 必须用 Inner()：软件侧会 dynamic_cast 到 tTVPRenderMethod_Software。
+        constexpr int kBlendColorParamId = 0x474B0001; // 'GK'+1
+        constexpr int kAlphaThresholdParamId = 0x474B0002;
+
+        class BlendParamsMethod final : public iTVPRenderMethod {
+        public:
+            explicit BlendParamsMethod(iTVPRenderMethod *inner) :
+                inner(inner) {
+                SetName(inner->GetName());
+            }
+            iTVPRenderMethod *Inner() const { return inner; }
+            // 未设置时返回 0 / -1，调用方据此走"不带参数"的旧路径。
+            uint32_t SourceColor() const { return color; }
+            int AlphaThreshold() const { return hasThreshold ? threshold : -1; }
+
+            int EnumParameterID(const char *name) override {
+                if(name && std::strcmp(name, "color") == 0)
+                    return kBlendColorParamId;
+                if(name && std::strcmp(name, "alpha_threshold") == 0)
+                    return kAlphaThresholdParamId;
+                return inner->EnumParameterID(name);
+            }
+            void SetParameterColor4B(int id, unsigned int clr) override {
+                if(id == kBlendColorParamId) {
+                    color = clr;
+                    return;
+                }
+                inner->SetParameterColor4B(id, clr);
+            }
+            bool QueryParameterColor4B(int id, unsigned int &clr) override {
+                if(id == kBlendColorParamId) {
+                    clr = color;
+                    return true;
+                }
+                return inner->QueryParameterColor4B(id, clr);
+            }
+            void SetParameterInt(int id, int value) override {
+                if(id == kAlphaThresholdParamId) {
+                    threshold = value;
+                    hasThreshold = true;
+                    return;
+                }
+                inner->SetParameterInt(id, value);
+            }
+            bool QueryParameterInt(int id, int &value) override {
+                if(id == kAlphaThresholdParamId) {
+                    if(!hasThreshold)
+                        return false;
+                    value = threshold;
+                    return true;
+                }
+                return inner->QueryParameterInt(id, value);
+            }
+            void SetParameterUInt(int id, unsigned int value) override {
+                inner->SetParameterUInt(id, value);
+            }
+            void SetParameterPtr(int id, const void *value) override {
+                inner->SetParameterPtr(id, value);
+            }
+            void SetParameterFloat(int id, float value) override {
+                inner->SetParameterFloat(id, value);
+            }
+            void SetParameterOpa(int id, int value) override {
+                inner->SetParameterOpa(id, value);
+            }
+            bool QueryParameterOpa(int id, int &value) override {
+                return inner->QueryParameterOpa(id, value);
+            }
+            bool QueryParameterPtr(int id, const void *&value) override {
+                return inner->QueryParameterPtr(id, value);
+            }
+            void SetParameterFloatArray(int id, float *value, int n) override {
+                inner->SetParameterFloatArray(id, value, n);
+            }
+            iTVPRenderMethod *SetBlendFuncSeparate(int func, int srcRGB,
+                                                   int dstRGB, int srcAlpha,
+                                                   int dstAlpha) override {
+                inner->SetBlendFuncSeparate(func, srcRGB, dstRGB, srcAlpha,
+                                            dstAlpha);
+                return this;
+            }
+            bool IsBlendTarget() override { return inner->IsBlendTarget(); }
+
+        private:
+            iTVPRenderMethod *inner;
+            // 0 = 未设置（不缩放源颜色）；这不是"透明黑"的快捷方式——
+            // 插件要传 0x00000000 时本来就没有可见像素。
+            uint32_t color = 0;
+            int threshold = 0;
+            bool hasThreshold = false;
+        };
+
+        BlendParamsMethod *AsBlendParams(iTVPRenderMethod *method) {
+            return dynamic_cast<BlendParamsMethod *>(method);
+        }
+        iTVPRenderMethod *InnerOf(iTVPRenderMethod *method) {
+            auto *params = AsBlendParams(method);
+            return params ? params->Inner() : method;
+        }
+
         class SoftwarePassthrough final : public iTVPRenderManager {
         public:
             SoftwarePassthrough() : soft(TVPGetSoftwareRenderManager()) {
@@ -293,7 +410,36 @@ namespace krkr::sdl::gpu {
 
             iTVPRenderMethod *GetRenderMethod(const char *name,
                                               uint32_t *hint) override {
-                return soft->GetRenderMethod(name, hint);
+                iTVPRenderMethod *method = soft->GetRenderMethod(name, hint);
+                return WithBlendParams(name, method);
+            }
+
+            // 给走双采样混合的方法对象挂上 color / alpha_threshold 两个可选参数
+            // （见 BlendParamsMethod 的注释）。同一个名字只建一个装饰器，参数值
+            // 才能在多次 GetRenderMethod 之间保留（插件每帧先写参数再绘制）。
+            iTVPRenderMethod *WithBlendParams(const char *name,
+                                              iTVPRenderMethod *method) {
+                if(!method || !name)
+                    return method;
+                const std::string key(name);
+                krkr::sdl::gpu::DstBlendOp op;
+                // 只有"能被双采样着色器接管"的家族才有意义：Ps* 全族（含
+                // AlphaBlend_a 等 _a 变体、ConstAlphaBlend 系列）由
+                // LookupDstBlend 决定；AlphaBlend / AdditiveAlphaBlend 在
+                // TryGpuCopy 里也会切到双采样。
+                // Add/Darken/Lighten 在 opa==255 走固定管线、没有对应算子，
+                // 不注册这两个参数（EnumParameterID 如实返回 -1）。
+                if(!LookupDstBlend(key, op) && key != "AlphaBlend" &&
+                   key != "AdditiveAlphaBlend")
+                    return method;
+                static std::map<std::string, BlendParamsMethod *> *cache =
+                    new std::map<std::string, BlendParamsMethod *>;
+                const auto it = cache->find(key);
+                if(it != cache->end())
+                    return it->second;
+                auto *wrapper = new BlendParamsMethod(method);
+                cache->emplace(key, wrapper);
+                return wrapper;
             }
 
             int EnumParameterID(const char *name) override {
@@ -900,7 +1046,15 @@ namespace krkr::sdl::gpu {
                 // 一样 是一致性修正，不是可选加速）。
                 if(TryGpuColorMap(method, tar, rctar, textures))
                     return;
-                soft->OperateRect(method, tar, reftar, rctar, textures);
+                // 走到这里说明这一笔没能接管。如果它是带 color/alpha_threshold
+                // 的一笔，软件侧不认识这两个参数、回退会**静默丢掉**它们（画面
+                // 与"带颜色的期望"不同），必须记一类回退让它可见。
+                if(auto *params = AsBlendParams(method);
+                   params && (params->SourceColor() != 0 ||
+                              params->AlphaThreshold() >= 0))
+                    NoteFallback(FallbackKind::BlendColorDropped,
+                                 method->GetName());
+                soft->OperateRect(InnerOf(method), tar, reftar, rctar, textures);
             }
             void
             OperateTriangles(iTVPRenderMethod *method, int nTriangles,
@@ -913,8 +1067,8 @@ namespace krkr::sdl::gpu {
                 if(TryGpuWarpTriangles(method, nTriangles, target, reftar,
                                        rcclip, pttar, textures))
                     return;
-                soft->OperateTriangles(method, nTriangles, target, reftar,
-                                       rcclip, pttar, textures);
+                soft->OperateTriangles(InnerOf(method), nTriangles, target,
+                                       reftar, rcclip, pttar, textures);
             }
             void
             OperatePerspective(iTVPRenderMethod *method, int nQuads,
@@ -928,8 +1082,8 @@ namespace krkr::sdl::gpu {
                 if(TryGpuWarpPerspective(method, nQuads, target, rcclip, pttar,
                                          textures))
                     return;
-                soft->OperatePerspective(method, nQuads, target, reftar, rcclip,
-                                         pttar, textures);
+                soft->OperatePerspective(InnerOf(method), nQuads, target,
+                                         reftar, rcclip, pttar, textures);
             }
 
         private:
@@ -2016,9 +2170,12 @@ namespace krkr::sdl::gpu {
                 return true;
             }
 
+            // 带可选参数（color / alpha_threshold）的一笔如果被拒，软件侧不认识
+            // 这两个参数，回退会**静默丢掉**它们（画面与"带颜色的期望"不同）。
+            // 单独记一类回退，让这件事在 [gpu-fallback] 汇总里可见。
             bool TryGpuCopy(iTVPRenderMethod *method, iTVPTexture2D *tar,
-                            const tTVPRect &rctar,
-                            const tRenderTexRectArray &textures) {
+                                 const tTVPRect &rctar,
+                                 const tRenderTexRectArray &textures) {
                 if(!method)
                     return false;
                 // SD 类方法要两个纹理，先单独处理；其余路径都只吃一个源纹理。
@@ -2084,6 +2241,27 @@ namespace krkr::sdl::gpu {
                                    : krkr::sdl::gpu::DstBlendOp::
                                          LightenBlendOpa);
                         dstBlend = true;
+                    }
+                }
+                // 带 color / alpha_threshold 的一笔必须走双采样路径：固定管线
+                // 表达不了"采样后乘颜色/丢弃"。装饰器只挂在有对应算子的家族上，
+                // 所以这里能查到算子（AdditiveAlphaBlend 的 opa==255 就是一例：
+                // 平时走固定管线，带参数时必须切到着色器）。
+                const bool blendColorParams =
+                    AsBlendParams(method) != nullptr &&
+                    (AsBlendParams(method)->SourceColor() != 0 ||
+                     AsBlendParams(method)->AlphaThreshold() >= 0);
+                if(blendColorParams && !dstBlend) {
+                    krkr::sdl::gpu::DstBlendOp forced;
+                    if(LookupDstBlend(name, forced)) {
+                        dstOp = forced;
+                        dstBlend = true;
+                    } else if(name == "AdditiveAlphaBlend") {
+                        dstOp = krkr::sdl::gpu::DstBlendOp::AdditiveAlphaBlend;
+                        dstBlend = true;
+                    } else {
+                        NoteFallback(FallbackKind::Geometry, name);
+                        return false;
                     }
                 }
                 // TVPAlphaBlend 只混合 RGB，目标 alpha 保持不变。
@@ -2204,9 +2382,18 @@ namespace krkr::sdl::gpu {
                         return false;
                     }
                     {
+                        // G7b 前置的两个可选参数：只有装饰器（走双采样混合的
+                        // 家族）才有；未设置时 sourceColor==0、threshold==-1，
+                        // 着色器走与旧版逐位相同的路径。
+                        auto *params = AsBlendParams(method);
+                        const uint32_t sourceColor =
+                            params ? params->SourceColor() : 0;
+                        const int alphaThreshold =
+                            params ? params->AlphaThreshold() : -1;
                         KRKR2_ZONE("render.gpu.blend2");
                         if(!gpu->BlendWithDst(*dst->Gpu(), srcGpu, dstOp, opa,
-                                              0, nullptr, region))
+                                              0, nullptr, region, sourceColor,
+                                              alphaThreshold))
                             return false;
                     }
                     dst->MarkGpuModified();

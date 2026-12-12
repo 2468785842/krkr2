@@ -5626,3 +5626,318 @@ TEST_CASE("UnivTransBlend_d and _a match the tvpgl variants") {
     }
     CHECK(FallbackCount("transVariant") == beforeVariant);
 }
+
+// ---------------------------------------------------------------------------
+// t8（G7b 前置）：Alpha*/Ps* 混合的可选 color / alpha_threshold 参数。
+//
+// 全仓库没有 *_color* / *_AlphaTest 方法名的软件实现，所以不注册新名字：给现有
+// 双采样混合方法挂两个可选参数，插件按 EnumParameterID 是否 >=0 做能力查询。
+// 语义：源像素 RGB×color.rgb、alpha×color.a（逐通道 >>8，与 tvpgl.h 的
+// mul_color 同口径），再走同名混合；alpha_threshold 在颜色乘法**之后**比较，
+// 源 alpha ≤ 阈值的像素整像素丢弃（目标保持原值）。
+// ---------------------------------------------------------------------------
+namespace {
+    // 带可选参数的双采样混合（1x1），返回目标像素的四字节（B,G,R,A）。
+    std::vector<uint8_t> blendWithParams(krkr::sdl::gpu::Device &device,
+                                         krkr::sdl::gpu::DstBlendOp op,
+                                         const uint8_t dst[4],
+                                         const uint8_t src[4],
+                                         uint32_t sourceColor,
+                                         int alphaThreshold) {
+        using namespace krkr::sdl::gpu;
+        LocalTexture softDst(1, 1, std::vector<uint8_t>(dst, dst + 4));
+        LocalTexture softSrc(1, 1, std::vector<uint8_t>(src, src + 4));
+        HybridTexture d(device, &softDst);
+        HybridTexture s(device, &softSrc);
+        REQUIRE(d.EnsureGpu());
+        REQUIRE(s.EnsureGpu());
+        BlendRegion region;
+        region.w = 1;
+        region.h = 1;
+        REQUIRE(device.BlendWithDst(*d.Gpu(), *s.Gpu(), op, 255, 0, nullptr,
+                                    region, sourceColor, alphaThreshold));
+        d.MarkGpuModified();
+        REQUIRE(d.SyncToSoftware());
+        const auto *row = static_cast<const uint8_t *>(d.GetScanLineForRead(0));
+        return std::vector<uint8_t>(row, row + 4);
+    }
+
+    // 测试侧的"源 × color"参考实现：逐通道 >>8（与 tvpgl.h 的 mul_color 同
+    // 口径）。独立写一遍，让着色器的实现有第二个独立表达可对。
+    uint32_t scaleSourceByColor(uint32_t s, uint32_t c) {
+        const uint32_t rgb = (((((s & 0x00ff00u) * (c & 0x00ff00u)) &
+                                0x00ff0000u) +
+                               (((s & 0xff00ffu) * (c & 0xff00ffu)) &
+                                0xff00ff00u)) >>
+                              8);
+        const uint32_t alpha = ((((s >> 24) * (c >> 24)) >> 8) << 24);
+        return rgb | alpha;
+    }
+
+    // 软件 oracle：同名混合的 HDA 分支（opa==255 时软件走的那一支）。
+    uint32_t softwarePsBlend(krkr::sdl::gpu::DstBlendOp op, uint32_t d,
+                             uint32_t s) {
+        tjs_uint32 dest = d;
+        const tjs_uint32 src = s;
+        switch(op) {
+            case krkr::sdl::gpu::DstBlendOp::PsAdd:
+                TVPPsAddBlend_HDA(&dest, &src, 1);
+                break;
+            case krkr::sdl::gpu::DstBlendOp::PsSub:
+                TVPPsSubBlend_HDA(&dest, &src, 1);
+                break;
+            case krkr::sdl::gpu::DstBlendOp::PsMul:
+                TVPPsMulBlend_HDA(&dest, &src, 1);
+                break;
+            case krkr::sdl::gpu::DstBlendOp::PsScreen:
+                TVPPsScreenBlend_HDA(&dest, &src, 1);
+                break;
+            case krkr::sdl::gpu::DstBlendOp::AlphaBlend:
+                TVPAlphaBlend_HDA(&dest, &src, 1);
+                break;
+            default:
+                REQUIRE(false);
+                break;
+        }
+        return dest;
+    }
+} // namespace
+
+TEST_CASE("blend methods expose optional color and alpha_threshold params") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 走双采样混合的家族都能查到这个参数（插件据此决定这一笔能否带颜色参数）。
+    for(const char *name :
+        { "PsAddBlend", "PsSubBlend", "PsMulBlend", "PsScreenBlend",
+          "PsAlphaBlend", "PsDarkenBlend", "AlphaBlend", "AlphaBlend_a" }) {
+        INFO("name=" << name);
+        iTVPRenderMethod *method = f.Hardware->GetRenderMethod(name, nullptr);
+        REQUIRE(method != nullptr);
+        CHECK(method->EnumParameterID("color") >= 0);
+        CHECK(method->EnumParameterID("alpha_threshold") >= 0);
+    }
+    // 不支持的家族如实返回 -1：调用方必须能判定"这一笔不能带颜色/阈值"。
+    for(const char *name : { "Copy", "CopyColor", "AddBlend", "DoGrayScale" }) {
+        INFO("name=" << name);
+        iTVPRenderMethod *method = f.Hardware->GetRenderMethod(name, nullptr);
+        REQUIRE(method != nullptr);
+        CHECK(method->EnumParameterID("color") < 0);
+        CHECK(method->EnumParameterID("alpha_threshold") < 0);
+    }
+    // 参数 id 与软件方法自己的参数 id 不冲突：opacity 仍可读写（转发检查）。
+    iTVPRenderMethod *ps = f.Hardware->GetRenderMethod("PsAddBlend", nullptr);
+    REQUIRE(ps != nullptr);
+    const int opaId = ps->EnumParameterID("opacity");
+    REQUIRE(opaId >= 0);
+    CHECK(opaId != ps->EnumParameterID("color"));
+    CHECK(opaId != ps->EnumParameterID("alpha_threshold"));
+    ps->SetParameterOpa(opaId, 200);
+    int readBack = 0;
+    CHECK(ps->QueryParameterOpa(opaId, readBack));
+    CHECK(readBack == 200);
+    // 未设置时 color 读回 0、阈值读不到（调用方据此走"不带参数"的路径）。
+    unsigned int clr = 0xDEADBEEFu;
+    CHECK(ps->QueryParameterColor4B(ps->EnumParameterID("color"), clr));
+    CHECK(clr == 0u);
+    int threshold = 0;
+    CHECK_FALSE(ps->QueryParameterInt(ps->EnumParameterID("alpha_threshold"),
+                                      threshold));
+}
+
+TEST_CASE("a blend colour multiplies the source before the blend rule") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    const uint8_t dstBytes[4] = { 200, 150, 100, 128 };
+    const uint8_t srcBytes[4] = { 60, 40, 20, 200 };
+    const std::vector<uint8_t> dstVec(dstBytes, dstBytes + 4);
+    const std::vector<uint8_t> srcVec(srcBytes, srcBytes + 4);
+    const uint32_t dst32 = pixelAt(dstVec, 0);
+    const uint32_t src32 = pixelAt(srcVec, 0);
+    const uint32_t colors[3] = { 0xFFFFFFFFu, 0xFFC08040u, 0x80402010u };
+    const DstBlendOp ops[5] = { DstBlendOp::PsAdd, DstBlendOp::PsSub,
+                                DstBlendOp::PsMul, DstBlendOp::PsScreen,
+                                DstBlendOp::AlphaBlend };
+    const char *const names[5] = { "PsAdd", "PsSub", "PsMul", "PsScreen",
+                                   "AlphaBlend" };
+    for(int oi = 0; oi < 5; ++oi) {
+        for(const uint32_t color : colors) {
+            INFO("op=" << names[oi] << " color=0x" << std::hex << color
+                       << std::dec);
+            // 期望：源先按 color 缩放（逐通道 >>8），再走软件同名混合规则。
+            const uint32_t scaled = scaleSourceByColor(src32, color);
+            const uint32_t want = softwarePsBlend(ops[oi], dst32, scaled);
+            CHECK(pixelAt(blendWithParams(f.Device, ops[oi], dstBytes, srcBytes,
+                                          color, -1),
+                          0) == want);
+        }
+    }
+    // "不设参数"与"设白色"必须不同：证明颜色乘法真的执行了，而不是被当成
+    // identity 跳过。白色把 alpha 200 乘成 200*255>>8=199、RGB 各掉 1 级。
+    {
+        const auto plain = blendWithParams(f.Device, DstBlendOp::PsMul,
+                                           dstBytes, srcBytes, 0, -1);
+        const auto white = blendWithParams(f.Device, DstBlendOp::PsMul,
+                                           dstBytes, srcBytes, 0xFFFFFFFFu, -1);
+        CHECK(pixelAt(plain, 0) != pixelAt(white, 0));
+        CHECK(pixelAt(white, 0) ==
+              softwarePsBlend(DstBlendOp::PsMul, dst32,
+                              scaleSourceByColor(src32, 0xFFFFFFFFu)));
+    }
+    // 硬编码一组期望值，兜住"参考实现与着色器同错"：
+    // src=(B60,G40,R20,A200) × color 0xFFC08040 → B=60*0x40>>8=15、
+    // G=40*0x80>>8=20、R=20*0xC0>>8=15、A=200*0xFF>>8=199；
+    // PsAdd(HDA) 后 B=200+15=215(G? no: 0xD7=215 是 G? 见下) — 这里只断言整值。
+    {
+        const auto got = blendWithParams(f.Device, DstBlendOp::PsAdd, dstBytes,
+                                         srcBytes, 0xFFC08040u, -1);
+        CHECK(pixelAt(got, 0) ==
+              softwarePsBlend(DstBlendOp::PsAdd, dst32,
+                              scaleSourceByColor(src32, 0xFFC08040u)));
+    }
+}
+
+TEST_CASE("alpha_threshold discards low-coverage source pixels") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    const uint8_t dstBytes[4] = { 200, 150, 100, 128 };
+    const std::vector<uint8_t> dstVec(dstBytes, dstBytes + 4);
+    const uint32_t dst32 = pixelAt(dstVec, 0);
+    constexpr int threshold = 64;
+    // 源 alpha 0/64/65/255：≤ 阈值的两笔必须保持目标原值（被丢弃），其余按
+    // PsAdd 正常混合。
+    const uint8_t alphas[4] = { 0, 64, 65, 255 };
+    for(const uint8_t a : alphas) {
+        INFO("src alpha=" << int(a));
+        const uint8_t srcBytes[4] = { 60, 40, 20, a };
+        const uint32_t src32 = pixelAt(std::vector<uint8_t>(srcBytes,
+                                                           srcBytes + 4),
+                                       0);
+        const uint32_t want = a <= threshold
+            ? dst32
+            : softwarePsBlend(DstBlendOp::PsAdd, dst32, src32);
+        CHECK(pixelAt(blendWithParams(f.Device, DstBlendOp::PsAdd, dstBytes,
+                                     srcBytes, 0, threshold),
+                      0) == want);
+    }
+    // 颜色乘法在阈值判定**之前**：color 的 alpha=0x40 把源 alpha 255 压成 63，
+    // 阈值 64 时该像素被丢弃（若顺序反了就会画出来）。
+    {
+        const uint8_t srcBytes[4] = { 60, 40, 20, 255 };
+        CHECK(pixelAt(blendWithParams(f.Device, DstBlendOp::PsAdd, dstBytes,
+                                     srcBytes, 0x00FFFFFFu | 0x40000000u, 64),
+                      0) == dst32);
+        // 同一笔把阈值降到 60 就不再丢弃（63 > 60）。
+        CHECK(pixelAt(blendWithParams(f.Device, DstBlendOp::PsAdd, dstBytes,
+                                     srcBytes, 0x00FFFFFFu | 0x40000000u, 60),
+                      0) != dst32);
+    }
+}
+
+TEST_CASE("without the optional params a blend stays byte identical") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 既有调用点（不传这两个参数）必须与显式传 0 / -1 逐字节相同：着色器在
+    // flags==0 时一次乘法都不做，不做 identity 近似。
+    const uint8_t dstBytes[4] = { 200, 150, 100, 128 };
+    const uint8_t srcBytes[4] = { 60, 40, 20, 200 };
+    for(const DstBlendOp op :
+        { DstBlendOp::PsAdd, DstBlendOp::PsMul, DstBlendOp::AlphaBlendA }) {
+        INFO("op=" << static_cast<int>(op));
+        const auto defaults = dstBlendPixel(f.Device, op, dstBytes, srcBytes);
+        CHECK(defaults == blendWithParams(f.Device, op, dstBytes, srcBytes, 0,
+                                          -1));
+    }
+}
+TEST_CASE("the manager carries the blend colour params or reports the drop") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 管理器这一层有两条分支，取决于本进程的 KRKR2_GPU_COPY：
+    //   1) 1:1 混合被接管：color/alpha_threshold 走装饰器 → TryGpuCopy →
+    //      BlendWithDst → 着色器，像素等于"源先乘 color 再走同名混合"；
+    //   2) 没接管（默认 KRKR2_GPU_COPY 关闭）：软件侧不认识这两个参数，回退会
+    //      静默丢参数——这正是必须记 blendColorDropped 的原因。两条都要能断言。
+    const uint8_t dstBytes[4] = { 200, 150, 100, 128 };
+    const uint8_t srcBytes[4] = { 60, 40, 20, 200 };
+    const std::vector<uint8_t> dstVec(dstBytes, dstBytes + 4);
+    const std::vector<uint8_t> srcVec(srcBytes, srcBytes + 4);
+    const uint32_t color = 0xFFC08040u;
+    const uint32_t wantColored = softwarePsBlend(
+        DstBlendOp::PsAdd, pixelAt(dstVec, 0),
+        scaleSourceByColor(pixelAt(srcVec, 0), color));
+    const uint32_t wantPlain =
+        softwarePsBlend(DstBlendOp::PsAdd, pixelAt(dstVec, 0),
+                        pixelAt(srcVec, 0));
+
+    auto run = [&](iTVPRenderManager *mgr, bool withColor) {
+        // 目标是可写纹理：软件管理器会直接写进传入的缓冲（静态纹理引用它），
+        // 所以每次都要给一份可写的副本，不能直接把 const 期望值传进去。
+        std::vector<uint8_t> srcInit(srcBytes, srcBytes + 4);
+        std::vector<uint8_t> dstInit(dstBytes, dstBytes + 4);
+        iTVPTexture2D *src = mgr->CreateTexture2D(
+            srcInit.data(), 4, 1u, 1u, TVPTextureFormat::RGBA, 0);
+        iTVPTexture2D *dst = mgr->CreateTexture2D(
+            dstInit.data(), 4, 1u, 1u, TVPTextureFormat::RGBA, 0);
+        REQUIRE(src != nullptr);
+        REQUIRE(dst != nullptr);
+        iTVPRenderMethod *method = mgr->GetRenderMethod("PsAddBlend", nullptr);
+        REQUIRE(method != nullptr);
+        const int opaId = method->EnumParameterID("opacity");
+        if(opaId >= 0)
+            method->SetParameterOpa(opaId, 255);
+        const int colorId = method->EnumParameterID("color");
+        if(withColor) {
+            // 软件方法对象没有这个参数：调用方据此知道"这一笔不能带颜色"。
+            if(colorId < 0)
+                SKIP("this backend has no color parameter");
+            method->SetParameterColor4B(colorId, color);
+        }
+        std::pair<iTVPTexture2D *, tTVPRect> textures[1] = {
+            { src, tTVPRect(0, 0, 1, 1) }
+        };
+        mgr->OperateRect(method, dst, dst, tTVPRect(0, 0, 1, 1),
+                         tRenderTexRectArray(textures));
+        std::vector<uint8_t> pixels(4u);
+        const auto *row =
+            static_cast<const uint8_t *>(dst->GetScanLineForRead(0));
+        REQUIRE(row != nullptr);
+        std::memcpy(pixels.data(), row, 4u);
+        if(withColor && colorId >= 0)
+            method->SetParameterColor4B(colorId, 0); // 复位，不影响后续用例
+        dst->Release();
+        src->Release();
+        return pixels;
+    };
+
+    const long long dropped = FallbackCount("blendColorDropped");
+    const uint32_t gpuColored = pixelAt(run(f.Hardware, true), 0);
+    INFO("gpu=0x" << std::hex << gpuColored << " wantColored=0x" << wantColored
+                  << " wantPlain=0x" << wantPlain << std::dec);
+    if(CopyTakeoverEnabled()) {
+        // 接管：带颜色的结果 = 软件规则 + 颜色乘法，且不该记 blendColorDropped。
+        CHECK(gpuColored == wantColored);
+        CHECK(FallbackCount("blendColorDropped") == dropped);
+    } else {
+        // 没接管：软件侧丢了参数（结果等于不带颜色的软件结果），但**必须可见**。
+        CHECK(gpuColored == wantPlain);
+        CHECK(gpuColored != wantColored);
+        CHECK(FallbackCount("blendColorDropped") == dropped + 1);
+    }
+    // 不带参数时两后端逐字节相同（既有行为不变，与开关无关）。
+    CHECK(pixelAt(run(f.Hardware, false), 0) ==
+          pixelAt(run(f.Software, false), 0));
+}

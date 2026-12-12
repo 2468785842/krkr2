@@ -1612,7 +1612,8 @@ namespace krkr::sdl::gpu {
         // 不会读源值。dst 与 snapshot 必须同尺寸；只在 (x,y,w,h) 矩形内绘制。
         bool Blend2Draw(Device &self, Texture &dst, Texture &snapshot,
                         Texture *src, int opCode, int opacity, uint32_t color,
-                        const BlendRegion &region, std::string &lastError) {
+                        const BlendRegion &region, std::string &lastError,
+                        uint32_t sourceColor = 0, int alphaThreshold = -1) {
             const int x = region.x, y = region.y;
             const int w = region.w, h = region.h;
             auto *dev = static_cast<SDL_GPUDevice *>(self.Handle());
@@ -1721,8 +1722,17 @@ namespace krkr::sdl::gpu {
                                           static_cast<float>(region.srcY) };
             SDL_PushGPUFragmentUniformData(cmd, 1, rectParams,
                                            sizeof(rectParams));
-            const uint32_t ints[3] = { static_cast<uint32_t>(opCode),
-                                       static_cast<uint32_t>(opacity), color };
+            // flags 的 bit0 表示"color 字段是源颜色乘数"（G7b 前置），否则它
+            // 是 ConstColorAlphaBlend 系列的混合色。两者不会同时用。
+            const uint32_t flags = (sourceColor != 0 ? 1u : 0u) |
+                (alphaThreshold >= 0
+                     ? (2u | (static_cast<uint32_t>(alphaThreshold & 0xff)
+                              << 8))
+                     : 0u);
+            const uint32_t ints[4] = { static_cast<uint32_t>(opCode),
+                                       static_cast<uint32_t>(opacity),
+                                       (flags & 1u) != 0u ? sourceColor : color,
+                                       flags };
             SDL_PushGPUFragmentUniformData(cmd, 2, ints, sizeof(ints));
 
             if(!self.EnsureLookupTables()) {
@@ -1856,7 +1866,8 @@ namespace krkr::sdl::gpu {
 
     bool Device::BlendWithDst(Texture &dst, Texture &src, DstBlendOp op,
                               int opacity, uint32_t color, Texture *over,
-                              const BlendRegion &region) {
+                              const BlendRegion &region, uint32_t sourceColor,
+                              int alphaThreshold) {
         if(!Valid()) {
             lastError = "device is not created";
             return false;
@@ -1878,7 +1889,8 @@ namespace krkr::sdl::gpu {
         if(!dstCopy)
             return false;
         return Blend2Draw(*this, dst, *dstCopy, &src, BlendOpCode(op), opacity,
-                          color, region, lastError);
+                          color, region, lastError, sourceColor,
+                          alphaThreshold);
     }
 
     bool Device::FillWithDstBlend(Texture &dst, int x, int y, int w, int h,

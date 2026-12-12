@@ -433,10 +433,19 @@ namespace krkr::sdl::gpu {
         // over 非空时用它代替目标快照充当"目标操作数"（软件侧 SD 系列拿两个
         // 纹理：textures[0]=src1、textures[1]=dst，输出只由这两个决定，与目标
         // 纹理原有内容无关）。over 必须与 dst 同尺寸。
+        //
+        // G7b 前置的两个可选参数（只在混合前生效，不改变任何混合算子本身）：
+        //   sourceColor 非 0 时把采样到的源像素按它缩放：RGB×color.rgb、
+        //     alpha×color.a，逐通道 >>8（与 tvpgl.h 的 mul_color 同口径）。
+        //     0 表示"不缩放"——不进入乘法分支，绝不用 0xFFFFFFFF 之类的
+        //     identity 近似，避免多一次乘法引入舍入差。
+        //   alphaThreshold >= 0 时，缩放后的源 alpha ≤ 该阈值的像素整像素丢弃
+        //     （目标保持原值），对应插件 *_AlphaTest 变体的语义。
         bool BlendWithDst(Texture &dst, Texture &src, DstBlendOp op,
                           int opacity = 255, uint32_t color = 0,
                           Texture *over = nullptr,
-                          const BlendRegion &region = BlendRegion());
+                          const BlendRegion &region = BlendRegion(),
+                          uint32_t sourceColor = 0, int alphaThreshold = -1);
 
         // 纯色目标 alpha 修正：只在 dst 的 (x,y,w,h) 矩形内做双采样运算，
         // 不采样源纹理（ConstColorAlphaBlend 系列）。

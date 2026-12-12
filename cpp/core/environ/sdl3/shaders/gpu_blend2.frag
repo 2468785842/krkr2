@@ -26,12 +26,19 @@ layout(set = 2, binding = 0) uniform sampler2D uOpacityOnOpacity;
 layout(set = 2, binding = 1) uniform sampler2D uNegativeMul;
 
 // op 见 SdlGpu.h 的 DstBlendOp；opa 是渲染方法的 opacity 参数（通常 255）；
-// color 只给 ConstColorAlphaBlend 系列（纯色目标 alpha 修正）用。
+// color 给 ConstColorAlphaBlend 系列（纯色目标 alpha 修正）用，也可以当作
+// "源颜色乘数"（见 flags）。
 // uniform 槽序同样跟 C++ 侧 push 顺序对齐：槽 0 是矩形、槽 1 是参数。
 layout(set = 3, binding = 2) uniform Params {
     int op;
     int opa;
     uint color;
+    // G7b 前置：Alpha*/Ps* 系列的两个可选参数（插件按 EnumParameterID 查询）。
+    //   bit0   = color 当作"源颜色乘数"（RGB×color.rgb、A×color.a，逐通道 >>8）
+    //   bit1   = 启用 alpha 阈值丢弃，阈值在 bits 8..15
+    // 两个位都不置时（默认）下面的分支一次都不进，所以「不设参数」与旧行为
+    // 逐位相同——不做 identity 乘法，避免多一次乘法引入舍入差。
+    uint flags;
 } u;
 
 // 目标矩形原点与源矩形原点（像素）。单独占一个 uniform 槽：SDL_GPU 的 push
@@ -241,6 +248,16 @@ uint mulColorFac(uint color, uint fac) {
              (((color & 0xff00ffu) * fac) & 0xff00ff00u)) >> 8);
 }
 
+// 源像素 × color（逐通道 >>8 截断，与 tvpgl.h 的 mul_color 同口径）。
+// 每通道乘积 ≤ 255*255 = 65025 < 2^16，所以打包乘法不会跨通道进位。
+uint mulColorSource(uint s, uint c) {
+    uint rgb = ((((s & 0x00ff00u) * (c & 0x00ff00u)) & 0x00ff0000u) +
+                (((s & 0xff00ffu) * (c & 0xff00ffu)) & 0xff00ff00u)) >>
+        8;
+    uint alpha = (((s >> 24) * (c >> 24)) >> 8) << 24;
+    return rgb | alpha;
+}
+
 // premulalpha_blend_a_a_func：alpha 乘算済みカラー同士の合成
 uint premulBlendAA(uint d, uint s) {
     uint da = d >> 24;
@@ -325,6 +342,8 @@ void main() {
     vec2 uvD = uvDstOf(sizeDst);
     uint s = packOf(texture(uSrc, uvS));
     uint d = packOf(texture(uDst, uvD));
+    // 红态：着色器分支还没接（实现下一个提交）。
+
     uint a = alphaOf(s, opa);
     uint keepAlpha = d & 0xff000000u;
     uint r;
