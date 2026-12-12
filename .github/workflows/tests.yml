@@ -71,6 +71,31 @@ jobs:
         run: |
           engine=out/linux/release/bin/krkr2/krkr2
           xvfb-run -a python3 tools/game-smoke/repros/imageops_repro.py "$engine" out/native-evidence/imageops --renderer software
+      # Linux 侧能拿到的 SDL_GPU 证据只有**软件 Vulkan**（Mesa lavapipe）：托管 runner 没有
+      # GPU 驱动，CI 里也起不了真显卡。这一步把它做成可复核的门禁，并明确标注证据等级：
+      # 它证明"SDL_GPU 的 Vulkan 路径在真实 Vulkan 实现上跑得通、用例没有被跳过"，
+      # 不是硬件/性能证据。真驱动证据见 windows-gpu（self-hosted）作业。
+      - name: Software Vulkan (lavapipe) correctness gate
+        run: |
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers vulkan-tools
+          ls /usr/share/vulkan/icd.d/
+          # 只留 lavapipe 一个 ICD，避免 runner 上偶发其它 ICD 让结果不可复现。
+          export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
+          export VK_DRIVER_FILES="$VK_ICD_FILENAMES"
+          python3 tools/trace/vulkan_device_probe.py --require-device
+          # --require-hardware 在只有 lavapipe 时必须失败：这条断言守住"不要拿软件 Vulkan
+          # 当硬件证据"的边界。
+          if python3 tools/trace/vulkan_device_probe.py --require-hardware; then
+            echo "::error::expected --require-hardware to fail on software Vulkan"
+            exit 1
+          fi
+          xvfb-run -a ctest --test-dir out/linux/release -R 'sdlgpu' --output-on-failure --no-tests=error
+          # GPU 用例在没设备时 SKIP 而不是失败；软件 Vulkan 装好后这里必须是 0。
+          xvfb-run -a ctest --test-dir out/linux/release -R 'sdlgpu' --output-on-failure 2>&1 | tee /tmp/sdlgpu.log
+          if grep -q '\*\*\*Skipped' /tmp/sdlgpu.log; then
+            echo "::error::GPU tests were skipped: software Vulkan is not in effect"
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
