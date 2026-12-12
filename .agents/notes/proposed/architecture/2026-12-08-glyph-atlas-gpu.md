@@ -194,3 +194,64 @@ current`（真实 GPU 使用走 `Device::CopyRect` + `MarkGpuModified`，与管�
 **仍未做**：局部 `Update`（图集插入）仍走整层上传——那是 B1/B2 的脏矩形/子矩形路径，
 本轮不动；`Texture::Upload/Download`（非 `HybridTexture`）的搬运不计入这套直方图。
 
+## 2026-12-12 B1a 完成记录：算子与 R8 通路早已存在，本轮补 oracle 与"只建一次"
+
+**结论一：四个算子与 R8 通路在 t12 那一轮就已经实现**（`gpu_colormap.frag` +
+`Device::ColorMap` + `Wrap` 同时包装 RGBA/Gray + `TryGpuColorMap`），本任务描述里
+"Texture::Update 只接受 RGBA / Wrap 只包装 RGBA"已过时。本轮**没有**改渲染行为。
+
+**结论二：原来的期望值是硬编码常量，抓不出"着色器与常量一起写错"。** 本轮改成
+直接调软件侧的 `TVPApplyColorMap_HDA/_o`、`TVPApplyColorMap_d/_do`、
+`TVPApplyColorMap_a/_ao`、`TVPRemoveOpacity/_o`（`blend_functor_c.h` 的同一份整数
+实现，经 `TVPGL_C_Init` 安装的函数指针）逐值对拍：
+
+| 对拍维度 | 取值 |
+|---|---|
+| 算子 | ApplyColorMap / _d / _a / RemoveOpacity |
+| opacity | 255 / 200 / 128（各自走 `_o` 与非 `_o` 分支） |
+| color | `0xFF4080C8`、`0x00102030`（含 alpha=0 的色） |
+| 覆盖率 | 0..255 每 17 一格 + 1/127/128/254/255 边界（22 列） |
+| 目标像素 | 7 个：不透明/半透明/近零 alpha、跨字节进位、`0x40FE01FF` 饱和边界 |
+
+273 条断言**全部 0 差**——即 `TVPMulColor` 式截断、`sopa`/`NegativeMul` 查表、
+`premulalpha_blend_a_ca` 的 `dopa -= dopa>>8` 修正、`RemoveOpacity` 的
+`(a*(255-m))<<16` 与 `_o` 变体里 `opa>127?opa+1:opa` 的调整都与软件逐位一致。
+结论以"软件函数指针"为 oracle，不再依赖人工推的常量。
+
+**本轮真正新增的东西**
+
+1. `Device::LookupTableAllocCount()`：两张 256x256 表**被创建**的次数（Reset 归零）。
+   用例断言首次取表后为 2，之后反复 `EnsureLookupTables()` 与跑 8bit 查表合成都不再增长
+   ——t12 的逐值比对只证明内容对，不证明"没有反复重建"。
+2. `ColorMapDrawCount()`：8bit 覆盖率合成**真的在 GPU 上落笔**的笔数。只有像素相等
+   不够：回退软件也会相等，所以管理器级用例同时断言这个计数 +1 且
+   `notHybrid/geometry/scale/noColor` 都不增。
+3. 管理器级用例走真实入口 `OperateRect`：Gray 源 16x12、源矩形 `(3,2)-(11,9)`
+   （**带偏移**，模拟字形被行首裁剪）、目标矩形 `(1,1)-(9,8)`，两后端逐字节 0 差。
+   这就是 t7（`InternalBlendText` 传子矩形）要依赖的"Gray 子矩形取源"能力，
+   采样偏移由 `BlendRegion.srcX/srcY` 表达，接口即
+   `OperateRect(method, tar, reftar, rctar, { { GrayTexture, tTVPRect srcRect } })`
+   ——**t7 不需要新的 C++ 接口**，只要把源矩形传对。
+4. R8 子矩形 `Update` 用例：8x6 Gray（pitch 11）写第 1..4 行、宽 4 列的一条，
+   GPU 上传后整幅回读逐字节等于期望；断言 GPU 纹理格式是 `Gray`、pitch 是 1 字节/
+   像素（RGBA 路径会是 4 倍）；格式不匹配（RGBA 数据打到 Gray）与 `rc.left != 0`
+   的 `Update` 一律忽略，不写花镜像。
+
+**本轮实测（Vulkan / NVIDIA GTX 1650 / Debug）**：`sdlgpu_tests` 112 用例 /
+9775 断言全绿（1 SKIP），`ctest -R 'ApplyColorMap|RemoveOpacity|sdlgpu'` 10/10
+（含 6 个单进程种子）。回退汇总
+`total=8 scale=1 notHybrid=1 flip=1 freeGeom=3 warpAlpha=2`——`notHybrid=1` 来自
+新用例里"源不是 Gray 时必须记账"的负例，正常路径不产生回退。
+
+**顺带发现的两条既有软件侧行为（不在 B1a 范围，未修，留给 B2/t7 注意）**
+
+1. 软件回退路径对 **Gray 源做缩放**会抛 `ImageOps: invalid image pitch`：
+   `TryGpuColorMap` 拒绝缩放后交回 `soft->OperateRect`，而软件侧这条路把源当作
+   4 通道视图算行宽。文字合成从不缩放，所以生产路径不会碰到；管理器级用例因此
+   改用"源不是 Gray"做回退记账的负例。
+2. `tTVPSoftwareTexture2D::Update` 用 `min(rc.get_height(), Height) - rc.top` 算行数，
+   `rc.top != 0` 时会少写一行（`rc.get_height()` 已经是高度，不该再减 top）。
+   今天每字形一张纹理、`rc.top` 恒 0，所以没暴露；**B2 的图集页往任意偏移写块时
+   会踩到**，届时要么修软件侧，要么让图集只用 `top == 0` 的分块。
+
+
