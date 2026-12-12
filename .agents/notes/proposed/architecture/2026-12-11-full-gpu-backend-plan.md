@@ -165,11 +165,12 @@ warp 路径的 `AlphaBlend_a` / `PerspectiveAlphaBlend_a` 已由顶点管线逐�
 
 ## G9 平台证据
 
-- **Windows 11 + Vulkan**：C1/C2（5 夹具 × 默认/`GPU_COPY=1` 共 10 次 `window_parity`，`max_delta`
-  全 0，唯一例外是 blend-matrix `GPU_COPY=1` 的 1 灰阶）、C2 呈现（GPU swapchain，0 差）、
-  C5（device 行 24、`[gpu] 接管` 158 行；nvidia-smi 里 `krkr2.exe` 类型 `C+G`）、C6（tslm
-  `total=6 geometry=6`、blend-matrix 600 帧 `total=0`）、像素权威（tslm `uploads=537 bytes=1158MB
-  readbacks=992`；pixel-authority 夹具两 tier 的 `getPixel` 与 BMP sha256 完全一致）。
+- **Windows 11 + Vulkan**：C1/C2（5 夹具 × 默认/`GPU_COPY=1` 共 10 次 `window_parity`，其中 9 次
+  `max_delta` 为 0，`blend-matrix` + `GPU_COPY=1` 是 1 灰阶、在 C1 允许范围内）、C2 呈现
+  （GPU swapchain，0 差）、C5（device 行 24、`[gpu] 接管` 158 行；nvidia-smi 里 `krkr2.exe`
+  类型 `C+G`）、C6（tslm `total=6 geometry=6`、blend-matrix 600 帧 `total=0`）、像素权威
+  （tslm `uploads=537 bytes=1158MB readbacks=992`；pixel-authority 夹具两 tier 的 `getPixel` 与
+  BMP sha256 完全一致）。
 - **Linux（WSL + llvmpipe）**：只有设备级软件 Vulkan 正确性证据（`device type=4`、
   `--require-hardware` 以 4 拒绝）；引擎级对拍未取得（WSL 缺 `libgl1-mesa-dev`，构建中止）。
   替代门禁是 CI 的 lavapipe 步骤（`--require-hardware` 必须失败 + `ctest -R sdlgpu` 断言无 SKIP）。

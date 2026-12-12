@@ -247,7 +247,7 @@ readback / 整层物化 / 上传的每帧成本。判定过程见
 
 | 平台 | 合成/呈现证据 | 状态 |
 |---|---|---|
-| Windows 11 + Vulkan（GTX 1650；Intel UHD 630 另做驱动对照） | C1/C2/C5/C6 + 像素权威：10 次 `window_parity` 全 0 差异、`[gpu] 接管` 158 行、GPU swapchain 呈现 | **已取得** |
+| Windows 11 + Vulkan（GTX 1650；Intel UHD 630 另做驱动对照） | C1/C2/C5/C6 + 像素权威：10 次 `window_parity` 里 9 次 `max_delta=0`、`blend-matrix`+`GPU_COPY=1` 为 1 灰阶（C1 允许）；`[gpu] 接管` 158 行；GPU swapchain 呈现 | **已取得** |
 | Linux（WSL + llvmpipe） | 只有设备级软件 Vulkan 正确性证据（`device type=4`、`--require-hardware` 以 4 拒绝）；引擎级对拍未取得（WSL 缺 OpenGL 开发包，构建中止） | **部分**（替代门禁在 CI） |
 | macOS（arm64） | 本轮未复跑；Metal 呈现与合成按 macOS 页的历史记录 | 未复跑 |
 | Android | 本轮不在范围 | 未验证 |
