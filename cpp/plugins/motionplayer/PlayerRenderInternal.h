@@ -160,23 +160,34 @@ namespace motion::internal::render_detail {
                                          unsigned int color) = 0;
         virtual void SetParameterInt(iTVPRenderMethod *method, int id,
                                      int value) = 0;
+        // t40 的绘制接管预判：这一笔会不会真的在 GPU 上落笔。插件据此决定
+        // 是否请求 color/alpha_threshold —— 会回退的笔必须用软件方法对象且
+        // **不设** colour，否则软件侧不认识这两个参数、管理器记
+        // blendColorDropped（"该帧颜色没画对"的可见信号）。
+        virtual bool WillTakeOver(iTVPRenderMethod *method,
+                                  iTVPTexture2D *target,
+                                  const tTVPRect &targetRect,
+                                  iTVPTexture2D *source,
+                                  const tTVPRect &sourceRect) = 0;
     };
 
     // 两个 select*RenderMethod 的共同实现。
     //   legacySoftwareMethod：回退项用的 bm* 方法（两处映射相同，各自传入）
     //   baseMethodName：现有方法名（不含 _color/_AlphaTest 后缀）
-    iTVPRenderMethod *
-    selectMotionBlendMethod(MotionBlendSelector &selector,
-                            tTVPBBBltMethod legacySoftwareMethod,
-                            const char *baseMethodName, unsigned int color,
-                            bool alphaTest, int opacity);
+    //   target/targetRect/source/sourceRect：这一笔的几何，用来做 t40 的
+    //   接管预判（预判不落笔、不计回退）。
+    iTVPRenderMethod *selectMotionBlendMethod(
+        MotionBlendSelector &selector, tTVPBBBltMethod legacySoftwareMethod,
+        const char *baseMethodName, unsigned int color, bool alphaTest,
+        int opacity, iTVPTexture2D *target, const tTVPRect &targetRect,
+        iTVPTexture2D *source, const tTVPRect &sourceRect);
 
     // 生产入口：等价于对 TVPGetRenderManager() / 软件管理器调用上面的版本。
-    iTVPRenderMethod *
-    selectMotionBlendMethod(iTVPRenderManager *manager,
-                            tTVPBBBltMethod legacySoftwareMethod,
-                            const char *baseMethodName, unsigned int color,
-                            bool alphaTest, int opacity);
+    iTVPRenderMethod *selectMotionBlendMethod(
+        iTVPRenderManager *manager, tTVPBBBltMethod legacySoftwareMethod,
+        const char *baseMethodName, unsigned int color, bool alphaTest,
+        int opacity, iTVPTexture2D *target, const tTVPRect &targetRect,
+        iTVPTexture2D *source, const tTVPRect &sourceRect);
 
     // 画完复位：把 color 写回 0（= 不缩放），阈值参数不需要复位（每笔都重设）。
     void ResetMotionBlendMethod(iTVPRenderManager *manager,

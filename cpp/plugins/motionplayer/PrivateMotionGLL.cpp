@@ -164,14 +164,17 @@ namespace {
     }
 
     iTVPRenderMethod *selectPrivateMotionGLLRenderMethodLike_0x6DD56C(
-        int blendLowNibble, unsigned int color, bool alphaTest, int opacity) {
+        int blendLowNibble, unsigned int color, bool alphaTest, int opacity,
+        iTVPTexture2D *target, const tTVPRect &targetRect,
+        iTVPTexture2D *source, const tTVPRect &sourceRect) {
         // G8：不再读 IsSoftware()。按「这一笔能不能带 color/alpha_threshold
-        // 参数」选方法；不能就回退软件方法对象。
+        // 参数」选方法，并先用 t40 的 WillTakeOver 预判会不会被接管；会回退的
+        // 笔用软件方法对象（否则软件侧静默丢参数、计 blendColorDropped）。
         return selectMotionBlendMethod(
             TVPGetRenderManager(),
             softwareMethodForPrivateMotionGLLLike_0x6DD56C(blendLowNibble),
             blendMethodNameForPrivateMotionGLLLike_0x6DD56C(blendLowNibble),
-            color, alphaTest, opacity);
+            color, alphaTest, opacity, target, targetRect, source, sourceRect);
     }
 
     int privateMotionGLLStencilNeededLike_0x6DD56C(
@@ -532,7 +535,8 @@ namespace {
                     item.blendMode & 0x0f,
                     packedColorWithOpacityLike_0x6DD56C(item),
                     item.stencilRefFromItem22 != 0,
-                    static_cast<int>(item.opacity));
+                    static_cast<int>(item.opacity), targetTexture, clipRect,
+                    sourceTexture, sourceRectLike_0x6DD56C(item));
                 if(!method) {
                     continue;
                 }

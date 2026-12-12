@@ -446,18 +446,21 @@ namespace motion {
             }
         }
 
-        iTVPRenderMethod *selectD3DRenderMethod(int blendLowNibble,
-                                                unsigned int color,
-                                                bool alphaOpAdd, bool alphaTest,
-                                                int opacity) {
+        iTVPRenderMethod *
+        selectD3DRenderMethod(int blendLowNibble, unsigned int color,
+                              bool alphaOpAdd, bool alphaTest, int opacity,
+                              iTVPTexture2D *target, const tTVPRect &targetRect,
+                              iTVPTexture2D *source,
+                              const tTVPRect &sourceRect) {
             // 与 PrivateMotionGLL 的 select* 共用同一份实现：按
-            // color/alpha_threshold
-            // 的能力查询选方法，不可用则回退软件方法对象。
+            // color/alpha_threshold 的能力查询选方法，且先用 t40 的
+            // WillTakeOver 预判这一笔会不会被接管；会回退的笔用软件方法对象
+            // （否则软件侧静默丢参数、计 blendColorDropped）。
             return selectMotionBlendMethod(
                 TVPGetRenderManager(),
                 softwareMethodForD3DBlend(blendLowNibble),
                 blendMethodNameForD3DBlend(blendLowNibble, alphaOpAdd), color,
-                alphaTest, opacity);
+                alphaTest, opacity, target, targetRect, source, sourceRect);
         }
 
         bool markStencilMaskChainLike_0x6ADFBC(PreparedRenderItem *item,
@@ -1250,9 +1253,35 @@ namespace motion {
                 renderManager,
                 MotionStencilRefs{ item.stencilMaskRef, item.stencilWriteRef },
                 stencilEnabled);
+            // 源矩形取整张源纹理：与 operateD3D{Affine,Mesh} 里
+            // makeTextureQuad(GetWidth(), GetHeight()) 的 UV 口径一致。
+            // 目标矩形取**这一项自己的 AABB 尺寸**（放在原点：接管预判只看形状/
+            // 缩放关系，不看绝对位置）——之前误传整张目标纹理，于是 1:1 的项被
+            // 描述成"120x80 放大到 640x480"，预判和真实绘制对不上。
+            const tTVPRect sourceRect(
+                0, 0, static_cast<int>(sourceTexture->GetWidth()),
+                static_cast<int>(sourceTexture->GetHeight()));
+            const tTVPRect targetQuadRect(
+                0, 0,
+                static_cast<int>(
+                    std::ceil(item.paintBox[2] - item.paintBox[0])),
+                static_cast<int>(
+                    std::ceil(item.paintBox[3] - item.paintBox[1])));
+            if(const char *trace = std::getenv("KRKR2_MOTION_TRACE_BLEND");
+               trace && *trace && *trace != '0') {
+                std::fprintf(
+                    stderr,
+                    "[motion-blend] item paintBox=[%.1f,%.1f,%.1f,%.1f] "
+                    "quad=%dx%d mesh=%d src=%dx%d\n",
+                    item.paintBox[0], item.paintBox[1], item.paintBox[2],
+                    item.paintBox[3], targetQuadRect.get_width(),
+                    targetQuadRect.get_height(), item.meshType,
+                    sourceRect.get_width(), sourceRect.get_height());
+            }
             auto *method = selectD3DRenderMethod(
                 item.blendMode & 0xF, d3dPackedColorWithOpacity(item, opacity),
-                adaptor->getAlphaOpAdd(), item.stencilMaskRef != 0, opacity);
+                adaptor->getAlphaOpAdd(), item.stencilMaskRef != 0, opacity,
+                targetTexture, targetQuadRect, sourceTexture, sourceRect);
             if(!method) {
                 continue;
             }

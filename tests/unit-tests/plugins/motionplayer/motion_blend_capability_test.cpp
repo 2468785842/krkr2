@@ -98,7 +98,27 @@ namespace {
             if(method && id >= 0)
                 method->SetParameterInt(id, value);
         }
+        // t40 的接管预判：测试直接设定结果，用来分别覆盖"会被接管"与
+        // "会回退"两条分支。
+        bool WillTakeOver(iTVPRenderMethod *, iTVPTexture2D *, const tTVPRect &,
+                          iTVPTexture2D *, const tTVPRect &) override {
+            ++TakeOverQueries;
+            return TakesOver;
+        }
+
+        bool TakesOver = true;
+        int TakeOverQueries = 0;
     };
+
+    // 选方法的测试入口：几何一律传空（假 selector 不看几何，只看 TakesOver）。
+    iTVPRenderMethod *selectForTest(FakeSelector &selector,
+                                    tTVPBBBltMethod legacy,
+                                    const char *baseName, unsigned int color,
+                                    bool alphaTest, int opacity) {
+        return render_detail::selectMotionBlendMethod(
+            selector, legacy, baseName, color, alphaTest, opacity, nullptr,
+            tTVPRect(), nullptr, tTVPRect());
+    }
 
 } // namespace
 
@@ -110,8 +130,8 @@ TEST_CASE("a method carrying the colour parameters is selected and written",
     selector.Named = &named;
     selector.Software = &software;
 
-    auto *selected = render_detail::selectMotionBlendMethod(
-        selector, bmPsAdditive, "PsAddBlend", 0x7F204080u, true, 96);
+    auto *selected = selectForTest(selector, bmPsAdditive, "PsAddBlend",
+                                   0x7F204080u, true, 96);
 
     CHECK(selected == &named);
     CHECK(selector.SoftwareLookups == 0);
@@ -132,8 +152,8 @@ TEST_CASE(
     FakeSelector selector;
     selector.Named = &named;
 
-    auto *selected = render_detail::selectMotionBlendMethod(
-        selector, bmAlpha, "AlphaBlend", 0xFF102030u, false, 200);
+    auto *selected =
+        selectForTest(selector, bmAlpha, "AlphaBlend", 0xFF102030u, false, 200);
 
     CHECK(selected == &named);
     CHECK(named.Color == 0xFF102030u);
@@ -150,8 +170,8 @@ TEST_CASE("a method without the colour parameter falls back to the software "
     selector.Named = &named;
     selector.Software = &software;
 
-    auto *selected = render_detail::selectMotionBlendMethod(
-        selector, bmPsScreen, "PsScreenBlend", 0xFF204080u, false, 128);
+    auto *selected = selectForTest(selector, bmPsScreen, "PsScreenBlend",
+                                   0xFF204080u, false, 128);
 
     CHECK(selected == &software);
     CHECK(selector.SoftwareLookups == 1);
@@ -166,8 +186,8 @@ TEST_CASE("alpha test without the threshold parameter falls back as well",
     selector.Named = &named;
     selector.Software = &software;
 
-    auto *selected = render_detail::selectMotionBlendMethod(
-        selector, bmAlpha, "AlphaBlend", 0xFF204080u, true, 128);
+    auto *selected =
+        selectForTest(selector, bmAlpha, "AlphaBlend", 0xFF204080u, true, 128);
 
     CHECK(selected == &software);
     CHECK(named.ColorSets == 0);
@@ -182,12 +202,32 @@ TEST_CASE(
     selector.Named = nullptr;
     selector.Software = &software;
 
-    auto *selected = render_detail::selectMotionBlendMethod(
-        selector, bmAlpha, "AlphaBlend_a", 0xFF204080u, false, 255);
+    auto *selected = selectForTest(selector, bmAlpha, "AlphaBlend_a",
+                                   0xFF204080u, false, 255);
 
     CHECK(selected == &software);
     CHECK(selector.NamedLookups == 1);
     CHECK(selector.SoftwareLookups == 1);
+}
+
+TEST_CASE("a draw that will fall back does not request the colour parameter",
+          "[motionplayer][capability]") {
+    // t40：这一笔会被回退（缩放/翻转/非混合纹理…）。即使方法对象挂着 color
+    // 参数也不能设——软件回退不认识它，设了就是 blendColorDropped。
+    FakeRenderMethod named(0x100, 0x101, 0x102);
+    FakeRenderMethod software(-1, -1, 0x200);
+    FakeSelector selector;
+    selector.Named = &named;
+    selector.Software = &software;
+    selector.TakesOver = false;
+
+    auto *selected =
+        selectForTest(selector, bmAlpha, "AlphaBlend", 0xFF204080u, false, 128);
+
+    CHECK(selected == &software);
+    CHECK(selector.TakeOverQueries == 1);
+    CHECK(named.ColorSets == 0);
+    CHECK(named.ThresholdSets == 0);
 }
 
 TEST_CASE("resetting the method clears the colour (0 means no scaling)",
@@ -218,7 +258,8 @@ TEST_CASE("the real software manager has no colour parameter and yields the "
     REQUIRE(expected != nullptr);
 
     auto *selected = render_detail::selectMotionBlendMethod(
-        software, bmPsScreen, "PsScreenBlend", 0xFF204080u, false, 128);
+        software, bmPsScreen, "PsScreenBlend", 0xFF204080u, false, 128, nullptr,
+        tTVPRect(), nullptr, tTVPRect());
 
     // 软件方法没有 color 参数 → 能力路径不可用 → 回退软件方法对象（同一指针）。
     const int expectedColorId = expected->EnumParameterID("color");
