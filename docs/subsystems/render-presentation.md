@@ -109,6 +109,153 @@ limited 系数与 SDL_Renderer 的 YUV 着色器相同；光标预生成带透�
 `KRKR2_GPU_DEBUG=1` 打开 SDL_GPU 验证层。窗口呈现对拍的判据、命令与视频叠加层例外见
 [游戏与交互测试](../guides/game-testing.md#窗口呈现对拍有头)。
 
+## 完全 GPU 后端：当前状态与剩余例外
+
+本节只写**已落地的事实**：默认值、接管范围、可观察的回退类别、已取得证据的平台。
+阶段划分、判据与未闭合项的归因见 [完全 GPU 后端计划](../../.agents/notes/proposed/architecture/2026-12-11-full-gpu-backend-plan.md)。
+
+### 开关与默认值
+
+所有布尔开关的取值语义见上一节的表（`cpp/core/environ/sdl3/EnvSwitch.h`）。
+
+| 开关 | 默认 | 落地内容 |
+|---|---|---|
+| `KRKR2_GPU_COPY` | **关** | 打开后按名接管 Fill/Copy 与混合算子（`TryGpuFill`/`TryGpuCopy`）；关闭时 `hardware` 是"软件合成 + GPU 呈现" |
+| `KRKR2_GPU_AUTHORITY` | 跟随 `KRKR2_GPU_COPY` | GPU 合成为权威时 CPU 镜像可释放，只在显式物化时整幅下载 |
+| `KRKR2_GPU_PRESENT` | macOS + `renderer=hardware` 开，其余关 | SDL_GPU swapchain 呈现 |
+| `KRKR2_GPU_TEXT_FAST` | 关 | 文字快速路径（RGB 双预乘）对照开关，见[文字快速路径](#文字快速路径与能力查询) |
+| `KRKR2_GLYPH_ATLAS` | 软件后端开、GPU 合成后端关（`!IsGpuComposited()`；G10 评估结论为翻为开，见下） | 页式字形图集；`=1`/`=0` 双向覆盖 |
+| `KRKR2_GLYPH_ATLAS_MB` | 4 | 图集预算，页数 = 预算 / 1MB |
+| `KRKR2_GPU_STATS` | 关 | `[gpu]`/`[gpu-stats]`/`[gpu-fallback]`/`[glyph-atlas]` 自证与汇总行 |
+| `KRKR2_GPU_DEBUG` | 关 | SDL_GPU 验证层 |
+| `KRKR2_CAPTURE_OVERLAY` | 关 | 截图包含宿主叠加层（视频/光标） |
+
+GPU 合成仍是**选开**：端到端每帧时间不低于软件这一条硬门限没有达成（2026-12-13 同会话
+配对量测：software 17.690 ms/帧 wall、5.312 cpu；`hardware` + `KRKR2_GPU_COPY=0` 22.773 / 6.562；
+`=1` 24.924 / 6.719，即 1.41× wall、1.26× cpu，`--frames 400 600 --repeat 3` 取 min）。
+翻转等于让用户切到慢 41% 的配置，因此**功能齐备但"端到端不劣于软件"未满足**；下一步是拆
+readback / 整层物化 / 上传的每帧成本。判定过程见
+[GPU 合成转正判定](../../.agents/notes/proposed/architecture/2026-12-09-gpu-composite-flip-decision.md)。
+
+字形图集与上面相反：G10 的评估结论是**默认翻为开**（页尺寸自 t41 起"小页起步 + 按需整合"，
+页的首次上传不再是固定 1MB）。三场景实测（hardware，`KRKR2_GPU_STATS=1`，图集开 vs 关）：
+4 个字形 8KB vs 7KB（+1KB，已知代价）、240 个字形 264KB vs 546KB（−52%）、888 个字形
+1.09MB vs 1.21MB（−10%），首屏页内存 4KB / 192KB / 768KB。结论落地由 t44 执行；
+`KRKR2_GLYPH_ATLAS=0` 是逃生口。取得该结论时的代码默认值仍是"软件后端开、GPU 合成后端关"。
+
+### 方法名覆盖
+
+软件管理器共注册 62 个方法名（36 个显式 `RegisterRenderMethod` + 26 个 `REGISER_BLEND_*`
+宏展开，`cpp/core/visual/RenderManager.cpp` 的 `Register_1..4` 与构造函数尾部），
+**名字级未接管为空**：每个名字都有一条 GPU 派发入口。
+
+| 派发入口 | 名字数 | 覆盖 |
+|---|---|---|
+| `TryGpuCopy`（固定管线或着色器选择） | 7 | `Copy`、`CopyColor`、`AlphaBlend`、`AdditiveAlphaBlend`、`AddBlend`、`DarkenBlend`、`LightenBlend` |
+| `TryGpuCopy` 的双采样分支（`LookupDstBlend`） | 33 | `ScreenBlend`/`MulBlend`/`SubBlend`/`ColorDodgeBlend`、16 个 `Ps*Blend`、`CopyOpaqueImage`/`CopyMask`、`ConstAlphaBlend*`、`AlphaBlend_a`/`PerspectiveAlphaBlend_a`/`AdditiveAlphaBlend_a` 等 |
+| `TryGpuFill` | 6 | `FillARGB`、`FillColor`、`FillMask`、`ConstColorAlphaBlend{,_d,_a}` |
+| `TryGpuFilter` | 8 | `RemoveConstOpacity`、`AdjustGamma{,_a}`、`AlphaToAdditiveAlpha`、`AdditiveAlphaToAlpha`、`DoGrayScale`、`BoxBlur{Alpha}` |
+| `TryGpuColorMap` | 4 | `ApplyColorMap{,_d,_a}`、`RemoveOpacity` |
+| `TryGpuUnivTrans` | 3 | `UnivTransBlend{,_d,_a}`（按名字选变体，不在 `IsSupportedName`/`LookupDstBlend` 表里） |
+| `TryGpuAlphaD` | 1 | `AlphaBlend_d` |
+
+通用转场的 `vague < 512` 的 switch 阈值分支也已接管（`transSwitch` 只在拒绝时增长）。
+任意几何（三角形、任意四边形、透视）走顶点管线，不再换算成矩形；`shaders/gpu_warp.frag`
+逐位复刻预乘 `AlphaBlend_a`/`PerspectiveAlphaBlend_a` 的整数公式。
+`tools/trace/scene_matrix.py --check` 通过；它列的 51 个方法里 9 个没有 live scene，
+但"矩阵标 blank"不等于没有单测（`ApplyColorMap` 家族标 blank，算子级仍有 273 条对拍断言）。
+
+**一处仍未满足"不静默"的地方**：`OperateRect` 顶部是
+`if(gpuCopy || WantsScaledBlit(rctar, textures))` 才进 `TryGpuFill`/`TryGpuCopy`，
+所以默认配置（`KRKR2_GPU_COPY` 关）下 Fill/Copy 整族**既不进 GPU 也不计数**——它们
+既没有"接管"也没有"回退"记录。这是与转正同源的已知缺口（默认值一翻就自动消失），
+不是遗漏的记账点。
+
+### 回退类别（`[gpu-fallback]`）
+
+回退类别共 15 个，首次命中打一行 `[gpu] 回退 <方法>：<原因>`，`KRKR2_GPU_STATS=1` 退出时
+打 `[gpu-fallback] summary total=…` 与逐类方法名。未实现的方法名不计入回退（那是"未支持"，
+由 `scene_matrix` 标注），避免掩盖真正的阻断点。
+
+| 触发条件 | 类别 |
+|---|---|
+| 源与目标尺寸不匹配且不满足重采样条件 | `scale` |
+| `StretchType=Area` 的 GPU 重采样失败 | `areaScale` |
+| 目标或源不是 `HybridTexture`（或格式不符） | `notHybrid` |
+| SD 方法拿不到两个纹理（缺 over） | `missingOver` |
+| 几何条件不满足（`MakeBlendRegion` 拒绝） | `geometry` |
+| 取不到 `color` / `opacity` 参数 | `noColor` / `noOpacity` |
+| 倒置矩形（翻转） | `flip` |
+| 通用转场的 `vague < 512` switch 路径被拒 | `transSwitch` |
+| 通用转场 `_d`/`_a` 变体被拒 | `transVariant`（实现后应为 0） |
+| 取不到通用转场的 `vague`/`BlendTable` 参数 | `transParam` |
+| 任意几何的 GPU 顶点绘制拒绝（含 warp 上的非 1:1 Cubic 取样） | `freeGeom` |
+| 任意几何上的非预乘 `AlphaBlend`（`hda_translucent_op` 整数公式） | `warpAlpha` |
+| 带 `color`/`alpha_threshold` 的一笔未能接管（软件侧不认识这两个参数，回退会静默丢参数） | `blendColorDropped` |
+| `BeginStencil` 拿不到模板附件（或尺寸未知） | `stencilUnavailable` |
+
+`Opacity`/`color` 取不到**不能**按 255 处理：那会把 `opa<255` 静默画成不透明，所以一律回退并记账。
+`scale` 的拒绝点带矩形与 `StretchType`（`[gpu-fallback] <方法> 的缩放请求回退软件：源 … → 目标 …`），
+按设计如此：`copy` 的非 1:1 最近邻复制本来就不该由 GPU 放大，而 Linear/Cubic/Area 走重采样接管。
+
+### 模板（stencil）：已实现，本机无正向证据
+
+设备侧（`cpp/core/environ/sdl3/SdlGpu.h/.cpp`）有 `BeginStencil(w,h)`/`EndStencil()`/
+`SetStencilState(compare,ref,writeMask)` 与一次性自检 `StencilCapable()`；管理器侧有
+`HasStencil(mgr)`/`SetStencilState(mgr,…)` 与命名枚举 `StencilCompare`（**SDL 编号**：
+`Disabled=0`、`Never=1`、`LessEqual=4`、`Always=8`）。
+
+在 Windows 11 + Vulkan + GTX 1650 上 `HasStencil()` 为 false：`SDL_GPUTextureSupportsFormat`
+对 `D24_UNORM_S8_UINT` 返回 1（格式支持），但决定性探针 `compare=NEVER` 与
+`depthCompare=NEVER` **照样画出像素**——即 SDL_GPU 把整段 depth-stencil 状态丢弃，不是格式
+不支持、也不是探针误判。后果：
+
+- `ctest` 全量 443 个用例 100% 通过，但 `stencil clipping works when the attachment is honoured`
+  与 `the stencil attachment is cached by size and re-created on reset` 两条是 **SKIP**
+  （`tests/unit-tests/core/environ/sdlgpu/sdlgpu_test.cpp`，条件 `Device::StencilCapable()`）。
+  **443 全绿不等于模板能力已验收。**
+- SKIP 现在有可见的统计：`sdlgpu_tests` 退出前打印 `[skip-summary] cases=… passed=… failed=…
+  skipped=…` 与逐原因的计数（`depth-stencil-unavailable: 2`、`gpu-copy-not-in-effect: 1`），
+  CI 的 windows/linux 作业把它写进 `GITHUB_STEP_SUMMARY`，出现 `depth-stencil-unavailable`
+  时打 warning（不失败），避免把全绿写成"模板已验收"。
+- 引擎级对应现象是 `[gpu-fallback] stencilUnavailable methods: BeginStencil=…`；
+  motionplayer 在拿不到模板时整帧走不依赖模板的精确路径（`renderAccurateSlaLike`）。
+
+设备侧实现保留给真正支持模板的平台：自检通过后同一批用例自动从 SKIP 变实跑，插件侧不用改。
+
+### 需要显式物化像素的路径
+
+`KRKR2_GPU_AUTHORITY=1` 下 CPU 镜像可释放，只有真正要 CPU 像素时才重新分配并整幅下载：
+脚本 `getPixel`/`mainImageBuffer*`、`saveLayerImage`、宿主截图、无头帧哈希、插件直写扫描线
+（`Texture::NotifyCpuDirectWrite()` 标脏）。**不做局部同步**——同一张纹理只有一个权威副本。
+无头宿主每帧取软件帧（已定决策：无头不是性能口径），因此无头场景的 `readbacks` 恒等于帧数，
+不能用它衡量传输收敛。
+
+### 阶段与平台证据
+
+| 阶段 | 落地内容 | 入口 |
+|---|---|---|
+| G1 单纹理算子 | 8 个名字（`TryGpuFilter`），表一律上传软件原表 | `cc9705ef` |
+| G2 通用转场 | `UnivTransBlend{,_d,_a}` 的 lerp 与 switch 路径 | `3ece3c12`、`402b103d`、`c5b246ca` |
+| G3 Area 缩放 | 变长权重表按目标行同源生成 | `a2b554df` |
+| G4 任意几何 | 顶点管线 + `gpu_warp.frag`；`rcclip` 原点只减一次 | `9bb56270`、`3be97c91`、`51cec20d`、`25adad16`、`5805b847`、`c07caf93` |
+| G5 文字 | `ApplyColorMap` 族接管 + 页式字形图集（增量上传） | `f74c0827`、`dfe85f12`、`e299646a`、`6f8b4c00` |
+| G6 传输收敛 | 子矩形 `UploadRect`/`UpdateMirror`、`Independ()` 不再上传零镜像、`Reset()` 清图集 | `c6eca558` |
+| G7 语义拆分 | `IsSoftwareBackend()`/`IsGpuComposited()`/`IsSoftware()`/`CanAccessLayerPixels()` 四问分开，值不翻转 | `8dfa5a24` |
+| G7b 模板 | D24S8 附件 + `SetStencilState`（见上，本机无正向证据） | `9ef4f9a7` |
+| G8 motionplayer | 去裸 GL、模板与混合走渲染管理器、接管预判接入 | `da62c5ad`、`42ee6d01` |
+
+| 平台 | 合成/呈现证据 | 状态 |
+|---|---|---|
+| Windows 11 + Vulkan（GTX 1650；Intel UHD 630 另做驱动对照） | C1/C2/C5/C6 + 像素权威：10 次 `window_parity` 全 0 差异、`[gpu] 接管` 158 行、GPU swapchain 呈现 | **已取得** |
+| Linux（WSL + llvmpipe） | 只有设备级软件 Vulkan 正确性证据（`device type=4`、`--require-hardware` 以 4 拒绝）；引擎级对拍未取得（WSL 缺 OpenGL 开发包，构建中止） | **部分**（替代门禁在 CI） |
+| macOS（arm64） | 本轮未复跑；Metal 呈现与合成按 macOS 页的历史记录 | 未复跑 |
+| Android | 本轮不在范围 | 未验证 |
+
+CI 门禁：`.github/workflows/tests.yml` 的 `windows-gpu` 作业（self-hosted、`native_gpu` 输入、
+`--require-hardware` → `ctest` 全量 → 5 夹具两后端 parity → C5 自证逐文件扫日志 → 真实游戏门限）
+与 Linux lavapipe 步骤（软件 Vulkan，断言无 `***Skipped`）。
+
 ## 着色器生成与 descriptor set 约定
 
 着色器在构建期由 `cpp/core/environ/sdl3/gen_shaders.py` 编成 SPIR-V 与 MSL 后内嵌，运行时不依赖
@@ -134,7 +281,8 @@ spirv-cross 给 MSL 分配的索引，两边改动要一起看。当前对应关
 | `gpu_resize.frag` | 权重表 `uWeights`=0、源 `uSrc`=1 | `ResizeParams`=0、`ResizeExtent`=1 |
 | `gpu_fill.frag` / `gpu_rect.vert` | — | 片元 `Fill`=0 / 顶点 `Transform`=0（顶点在 set 1） |
 
-Windows（Vulkan）上这 59 个 `sdlgpu_tests` 用例已实测通过，Intel UHD 630 与 GTX 1650 两种驱动结果一致。
+Windows（Vulkan）上实测通过，Intel UHD 630 与 GTX 1650 两种驱动结果一致；用例数随阶段增长，
+当前规模与 SKIP 清单见[阶段与平台证据](#阶段与平台证据)与[验证与剩余边界](#验证与剩余边界)。
 
 ## 共享设备与多窗口
 
@@ -179,12 +327,13 @@ CPU 帧上传这种同一设备内的传输：
 
 ## 合成覆盖率与已知缺口
 
-回退不是静默的：`cpp/core/environ/sdl3/SdlGpuRenderManager.cpp` 在"决定回退软件"的路径上按八类记账
-（`scale`/`areaScale`/`notHybrid`/`missingOver`/`geometry`/`noColor`/`noOpacity`/`flip`），首次命中打一行
-`[gpu] 回退 <方法>：<原因>`，`KRKR2_GPU_STATS=1` 退出时再打
-`[gpu-fallback] summary total=… scale=… areaScale=…` 与逐类方法名列。`areaScale` 单列是为了让
-"Area 的变长权重表还没接管"在汇总里直接可见，不与几何拒绝混算。未实现的算子不计入回退
-（那是"未支持"，由 `tools/trace/scene_matrix.py` 如实标注），避免掩盖真正的阻断点。
+回退不是静默的：`cpp/core/environ/sdl3/SdlGpuRenderManager.cpp` 在"决定回退软件"的路径上按
+**15 类**记账（`scale`/`areaScale`/`notHybrid`/`missingOver`/`geometry`/`noColor`/`noOpacity`/
+`flip`/`transSwitch`/`transVariant`/`transParam`/`freeGeom`/`warpAlpha`/`blendColorDropped`/
+`stencilUnavailable`），首次命中打一行 `[gpu] 回退 <方法>：<原因>`，`KRKR2_GPU_STATS=1` 退出时再打
+`[gpu-fallback] summary total=…` 与逐类方法名列。逐类的触发条件见上面
+[回退类别](#回退类别gpu-fallback)。未实现的算子不计入回退（那是"未支持"，由
+`tools/trace/scene_matrix.py` 如实标注），避免掩盖真正的阻断点。
 
 `AlphaBlend_d` 与 `ConstAlphaBlend_SD*` 曾经只接受整张绘制（tslm 13 步里合计 1141 次几何类
 回退）。现在两条都改用 `MakeBlendRegion`（viewport＋scissor＋源原点＋矩形尺寸），局部矩形直接
@@ -197,8 +346,8 @@ CPU 帧上传这种同一设备内的传输：
 
 | 类型 | GPU 行为 |
 |---|---|
-| `stNearest`(0) | 既有路径不变：1:1 复制/翻转接管；源与目标尺寸不等时按 `scale` 回退软件（`KRKR2_GPU_COPY=1` 才进这条派发） |
-| `stFastLinear`(1，Area) | **回退软件**并记 `areaScale`：每个目标像素可能覆盖任意多条源列/行，权重表变长，整数倍缩小还走另一套整数累加 |
+| `stNearest`(0) | 既有路径不变：1:1 复制/翻转接管；源与目标尺寸不等时按 `scale` 回退软件（`KRKR2_GPU_COPY=1` 才进这条派发；非 1:1 的最近邻复制本来就不该由 GPU 放大，拒绝点日志带矩形与 `StretchType`） |
+| `stFastLinear`(1，Area) | **接管**（G3）：每个目标像素可能覆盖任意多条源列/行，权重表变长，整数倍缩小另走整数累加——两条数值路径分别复刻；只有 GPU 重采样本身失败时才记 `areaScale` |
 | `stLinear`(2) / `stCubic`(3) | **接管**：先按与软件同源的 Q11 权重表重采样到独立暂存纹理，再把它当 1:1 源交给既有混合算子，与软件"先 Resize 再 DoRender"同序；包含 `dst==src` 自拷贝（不再被"无操作"短路吞掉） |
 
 权重与偏移在 CPU 侧用与 `cpp/core/imageops/ImageOps_native.cpp` 同一份生成代码算成 Q11 定点，
@@ -222,8 +371,9 @@ dstBlend（`LookupDstBlend` → `SdlGpuRenderManager.cpp` 的 TryGpuCopy dstBlen
 ### 文字快速路径与能力查询
 
 `iTVPRenderManager::IsGpuComposited()`（`cpp/core/visual/RenderManager.h`）只回答"这一笔能否交给
-GPU 合成"，默认 `!IsSoftware()`，注释写明"报真不代表像素权威搬去 GPU"；`hardware` 覆写为真，
-`IsSoftware()` 仍如实转发软件管理器（见 [IsSoftware() 转发的影响面](../../.agents/notes/proposed/architecture/2026-12-09-issoftware-forwarding.md)）。
+GPU 合成"，默认**显式 `false`**（各后端自报，不从 `IsSoftware()` 反推），注释写明"报真不代表像素
+权威搬去 GPU"；`hardware` 覆写为真，`IsSoftware()` 仍如实转发软件管理器（见
+[IsSoftware() 转发的影响面](../../.agents/notes/implemented/architecture/2026-12-09-issoftware-forwarding.md)）。
 `LayerBitmapImpl.cpp` 的 `fastGPURoute` 改用该查询，并要求 `KRKR2_GPU_TEXT_FAST=1`（默认关）。
 
 默认关闭的原因：快速路径先 `TVPConvertAlphaToAdditiveAlpha`，`AlphaBlend_a` 内部再做一次
@@ -246,14 +396,27 @@ GPU 合成"，默认 `!IsSoftware()`，注释写明"报真不代表像素权威�
 - **`SdlGpuFrame` 的尺寸已核对**：`cpp/core/environ/sdl3/SdlHost.cpp` 消费帧时除 `device` 外还比较
   `width/height` 与源纹理，不一致就退回软件帧并记一行日志（`1d0c1c9`）。呈现的 viewport 由图层
   尺寸与 letterbox 算出，`gpu_texture.frag` 不读尺寸字段。
-- **Area 缩放的变长权重表**未接管，见上面 `stFastLinear` 行；`areaScale` 计数让它保持可见。
-- **模板（stencil）与渲染目标切换**未实现：`Begin/EndStencil`、`SetRenderTarget` 转发软件；
-  要接管需先重做 GPU 权威模型与 motionplayer 的方法集。
-- **旋转 / 任意四边形 / 透视**未接管：软件用 double 逐像素映射，GPU 只有 float，逐位对齐不成立；
-  只有退化成轴对齐矩形的四边形走 GPU（`TryRectTriangles`/`TryRectPerspective`）。
-- **字形图集（方案 B）**未启动；`KRKR2_GPU_COPY` 默认值未翻转，判据见
+- **Area 缩放的变长权重表已接管**（G3，见上面 `stFastLinear` 行）；`areaScale` 只统计 GPU
+  重采样本身的失败。
+- **模板（stencil）与渲染目标切换已实现，但本机没有正向证据**：设备侧 D24S8 附件 + 管线状态、
+  管理器侧 `HasStencil`/`SetStencilState` 都在，`SetRenderTarget` 有 GPU 实现；本机 SDL_GPU
+  丢弃整段 depth-stencil 状态，`StencilCapable()` 为 false，两条模板单测因此 SKIP，
+  详见[模板：已实现，本机无正向证据](#模板stencil已实现本机无正向证据)。
+- **旋转 / 任意四边形 / 透视已接管**：顶点管线 + float 映射，几何容差按 G4 开工时写进
+  C1 例外清单的数值验收（`shear` 8、透视梯形/楔形 7 是 float vs double 的 1/32 量化边界；
+  1:1 与轴对齐的夹具面板仍是 0 差）。非预乘 `AlphaBlend` 的 warp 仍整条回退并记 `warpAlpha`。
+- **字形图集已落地**（页式、R8、增量上传），G10 的评估结论是把 GPU 合成后端的默认值翻为开
+  （数据见[开关与默认值](#开关与默认值)），由 t44 执行；方案与淘汰策略见
+  [字形图集方案](../../.agents/notes/proposed/architecture/2026-12-08-glyph-atlas-gpu.md)。
+  `KRKR2_GPU_COPY` 默认值**不翻**，判据见
   [GPU 合成转正判定](../../.agents/notes/proposed/architecture/2026-12-09-gpu-composite-flip-decision.md)。
-- **Windows / Linux / Android** 的 GPU 呈现与合成未在本轮运行验证（macOS arm64 是本轮唯一实测平台）。
+- **F2 残差（已知缺口）**：整条绘制是否被接管仍按几何判定，tslm 13 步里实测有 6 次
+  `RemoveConstOpacity × warp` 回退（`[gpu] 回退 RemoveConstOpacity：几何条件不满足`），
+  当前记在 `geometry` 类别下。建议单独归一类 `warpMethod` 或补该混合的 GPU 实现，
+  避免与"任意几何未接管"混算。其余几何场景按 G4 容差验收（见[阶段与平台证据](#阶段与平台证据)）。
+- **平台**：Windows + Vulkan 已取得合成/呈现/设备证据；Linux 只有设备级软件 Vulkan 证据；
+  macOS 本轮未复跑；Android 不在本轮范围。逐平台结论见
+  [阶段与平台证据](#阶段与平台证据)。
 
 变更说明的位置：仓库没有 CHANGELOG 一类文件，本轮（GPU 合成、呈现转正、两开关语义）的变更说明
 就落在本页与 [macOS 桌面宿主](macos-sdl3.md)；不新造独立的变更文件约定。若将来需要按版本发布

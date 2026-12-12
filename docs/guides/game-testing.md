@@ -54,7 +54,13 @@ python tools/trace/headless_probe.py --engine <krkr2> --output-dir out/headless
 | 副本 | `dialog` 检查点 | 结果 |
 |---|---|---|
 | 含存档（`data999.ksd`/`datasc.ksd`/`datasu.ksd`/`savecheck`） | `3e47340c…` | 第 11 步失败 |
-| 删掉 `savedata/` | `8608802e…` | 13/13 通过 |
+| 删掉 `savedata/` | `8608802e…`（macOS 字体栈；Windows 当前为 `d66abe91…`） | 13/13 通过 |
+
+区域字节哈希绑定**引擎版本 + 字体面 + 缩放**，不跨平台通用：同一 `dialog` 检查点上，
+macOS 用内置 Noto CJK 得 `8608802e…`，Windows 用微软雅黑得 `d66abe91…`，2026-12-12 之前的
+Windows 构建（黑体）则是 `a14bba9b…`。逐平台取值与重采记录见
+[tslm 场景说明](../../tools/game-smoke/games/tslm/README.md)；跨字体面/跨平台比较用
+`pixel_diff.py` 而不是字节哈希。
 
 所以 `run_steps.py` 默认**拒绝**在含存档的副本上运行，并给出可操作提示；`run_game.py` 与
 `run_steps.py` 的准备流程都不复制 `savedata/`。三个显式开关：
