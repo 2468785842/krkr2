@@ -17,6 +17,14 @@ krkr2_add_catch2_tests(glyph_identity_tests
     INCLUDES "${KRKR2CORE_PATH}" "${KRKR2CORE_PATH}/visual"
         "${KRKR2CORE_PATH}/tjs2" "${KRKR2CORE_PATH}/common")
 
+# G5-B2：页式字形图集（装箱/gutter、LRU 复用、页降级、整清、预算）与软件纹理的
+# 子矩形写入回归。用软件纹理当页，不需要 GPU。
+krkr2_add_catch2_tests(glyph_atlas_tests
+    SOURCES glyph_atlas_test.cpp
+    LIBRARIES krkr2core
+    INCLUDES "${KRKR2CORE_PATH}" "${KRKR2CORE_PATH}/visual"
+        "${KRKR2CORE_PATH}/tjs2" "${KRKR2CORE_PATH}/common")
+
 if(KRKR2_BUILD_APP)
     krkr2_add_catch2_tests(pvrtc_decoder_tests
         SOURCES pvrtc_decoder_test.cpp ${CMAKE_SOURCE_DIR}/cpp/core/visual/PVRTCDecoder.cpp

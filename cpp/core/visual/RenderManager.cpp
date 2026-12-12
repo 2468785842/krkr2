@@ -950,28 +950,47 @@ public:
     }
     void Update(const void *pixel, TVPTextureFormat::e format, int pitch,
                 const tTVPRect &rc) override {
-        assert(rc.left == 0);
-        if(!Bitmap)
+        if(!Bitmap || !pixel)
             return;
-        unsigned char *src = (unsigned char *)pixel;
-        tjs_uint8 *dst = (tjs_uint8 *)Bitmap->GetScanLine(rc.top);
-        int dstPitch = Bitmap->GetPitch();
-        int h = std::min(rc.get_height(), (int)Bitmap->GetHeight()) - rc.top;
-        int w = rc.get_width();
-        if(w == Bitmap->GetWidth() && pitch == dstPitch)
-            memcpy(dst, src, pitch * h);
-        else if(format == TVPTextureFormat::RGB) {
+        const int texW = static_cast<int>(Bitmap->GetWidth());
+        const int texH = static_cast<int>(Bitmap->GetHeight());
+        const int left = std::max(0, static_cast<int>(rc.left));
+        const int top = std::max(0, static_cast<int>(rc.top));
+        const int right = std::min(static_cast<int>(rc.right), texW);
+        const int bottom = std::min(static_cast<int>(rc.bottom), texH);
+        if(left >= right || top >= bottom)
+            return;
+        const int w = right - left;
+        // rc.get_height() 本身就是行数。旧实现写成
+        // `min(rc.get_height(), Height) - rc.top`，rc.top != 0 时会少写一行：
+        // "每字形一张纹理、rc.top 恒 0"的时代碰不到，字形图集往页内任意偏移
+        // 写块必然踩到（G5-B2 修）。
+        const int h = bottom - top;
+        const auto *src = static_cast<const unsigned char *>(pixel);
+        const int dstPitch = Bitmap->GetPitch();
+        const int dstElem = Bitmap->GetBPP() == 8 ? 1 : 4;
+        unsigned char *dst =
+            static_cast<unsigned char *>(Bitmap->GetScanLine(top)) +
+            static_cast<std::size_t>(left) * static_cast<std::size_t>(dstElem);
+        if(format == TVPTextureFormat::RGB) {
+            // 24bpp 源 → 32bpp 目标（目标逐行偏移已经含 left）
             for(int y = 0; y < h; ++y) {
-                TVPConvert24BitTo32Bit((tjs_uint32 *)dst, src, w);
+                TVPConvert24BitTo32Bit(reinterpret_cast<tjs_uint32 *>(dst), src,
+                                       w);
                 dst += dstPitch;
                 src += pitch;
             }
         } else {
-            int linesize = std::min(pitch, dstPitch);
-            for(int y = 0; y < h; ++y) {
-                memcpy(dst, src, linesize);
-                dst += dstPitch;
-                src += pitch;
+            const int srcElem = format == TVPTextureFormat::Gray ? 1 : 4;
+            const int copyBytes = w * std::min(srcElem, dstElem);
+            if(left == 0 && w == texW && pitch == dstPitch) {
+                memcpy(dst, src, static_cast<std::size_t>(pitch) * h);
+            } else {
+                for(int y = 0; y < h; ++y) {
+                    memcpy(dst, src, static_cast<std::size_t>(copyBytes));
+                    dst += dstPitch;
+                    src += pitch;
+                }
             }
         }
         Bitmap->IsOpaque = false;

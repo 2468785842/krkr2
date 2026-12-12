@@ -39,6 +39,7 @@ void TVPInitWindowOptions();
 #include "StringUtil.h"
 // #include "TVPSysFont.h"
 #include "CharacterData.h"
+#include "GlyphAtlas.h"
 #include "PrerenderedFont.h"
 #include "FontImpl.h"
 #include "FontSystem.h"
@@ -124,27 +125,27 @@ tTJSHashTable<ttstr, tTVPPrerenderedFont *> TVPPrerenderedFonts;
 //---------------------------------------------------------------------------
 // tTVPPrerenderedFontMap
 //---------------------------------------------------------------------------
-// 字形源解析的接缝（B2 字形图集的接入点）
+// 字形源解析的接缝（B2 字形图集）
 //---------------------------------------------------------------------------
 namespace {
-    // 解析结果：源纹理 + "整字形在这张纹理里的矩形"。B2 会返回图集页与非零页内
-    // 矩形；今天没有图集，恒返回空，调用方于是走"每字形一张 Gray
-    // 纹理"的回退分支 ——这条回退分支就是加这段接缝之前的行为，逐字节不变。
+    // 解析结果：源纹理 + "整字形在这张纹理里的矩形"。B2 起由字形图集给出
+    // （页纹理 +
+    // 页内矩形）；图集关闭（KRKR2_GLYPH_ATLAS=0）、多色字形或放不下时
+    // 返回空，调用方走"每字形一张 Gray 纹理"的回退分支。
     struct tTVPGlyphSourceLookup {
         iTVPTexture2D *Texture = nullptr;
         tTVPGlyphSourceRect SourceRect;
     };
 
     tTVPGlyphSourceLookup TVPResolveGlyphSource(tTVPCharacterData *data) {
-        // B2: return TVPGlyphAtlasLookup(data);
-        (void)data;
-        return {};
+        tTVPGlyphSourceLookup result;
+        tTVPGlyphAtlasRegion region;
+        if(TVPGlyphAtlasLookup(data, region)) {
+            result.Texture = region.Texture;
+            result.SourceRect = region.Source;
+        }
+        return result;
     }
-
-    // 字形图集整清钩子（B2 接入）。字体重映射 / Unmap / 低内存 / 最小化都会清
-    // CPU 字形缓存（TVPClearFontCache），图集页必须同步整清并让 generation+1，
-    // 否则旧 region 会指到已经不存在的内容。今天没有图集，留空实现。
-    void TVPGlyphAtlasInvalidateAll() {}
 } // namespace
 //---------------------------------------------------------------------------
 struct tTVPPrerenderedFontMap {
@@ -261,7 +262,7 @@ void TVPSetFontCacheForLowMem() {
 void TVPClearFontCache() {
     TVPFontCache.Clear();
     // 字形图集（B2）与 CPU 字形缓存同生共死：字体重映射、Unmap、低内存、
-    // 最小化都从这里过，图集必须整清。今天钩子是空实现。
+    // 最小化都从这里过，图集必须整清并让 generation+1。
     TVPGlyphAtlasInvalidateAll();
 }
 //---------------------------------------------------------------------------

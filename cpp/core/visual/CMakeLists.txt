@@ -34,6 +34,7 @@ set(VISUAL_SOURCE_FILES
     ${VISUAL_PATH}/LayerIntf.cpp
     ${VISUAL_PATH}/ComplexRect.cpp
     ${VISUAL_PATH}/CharacterData.cpp
+    ${VISUAL_PATH}/GlyphAtlas.cpp
     ${VISUAL_PATH}/BitmapLayerTreeOwner.cpp
     ${VISUAL_PATH}/BitmapIntf.cpp
     ${VISUAL_PATH}/argb.cpp

@@ -215,8 +215,13 @@ FreeTypeFontRasterizer::GetBitmap(const tTVPFontAndCharacterData &font,
                             //	data->OriginY += aofsy;
 
     // apply blur
-    if(font.Blured)
+    if(font.Blured) {
         data->Blur(); // nasty ...
+        // Blur 改写像素、但（blurwidth==0
+        // 时）不改几何，图集的廉价二次校验挡不住
+        // "旧号命中旧像素"，所以内容变了必须换身份号（G5-B2）。
+        data->RenewIdentity();
+    }
     return data;
 }
 //---------------------------------------------------------------------------
