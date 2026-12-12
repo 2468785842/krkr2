@@ -603,10 +603,19 @@ namespace motion::internal::render_detail {
             iTVPRenderMethod *SoftwareMethod(tTVPBBBltMethod method,
                                              int opacity) override {
                 // 直接用软件管理器，绕开 hardware 管理器的名字装饰器。
+                // 注意：软件管理器单例的 RenderMethodCache 只有在被
+                // TVPGetRenderManager(name) 走过时才初始化；引擎里当前管理器
+                // 可能是 hardware，所以这里必须自己补一次，否则
+                // GetRenderMethod(opa,false,bm) 解引用空缓存直接崩（实测
+                // SIGSEGV 落在本函数）。
                 iTVPRenderManager *software = TVPGetSoftwareRenderManager();
-                return software
-                    ? software->GetRenderMethod(opacity, false, method)
-                    : nullptr;
+                if(!software) {
+                    return nullptr;
+                }
+                if(!software->RenderMethodCache) {
+                    software->Initialize();
+                }
+                return software->GetRenderMethod(opacity, false, method);
             }
             int EnumParameterID(iTVPRenderMethod *method,
                                 const char *name) override {
@@ -624,18 +633,23 @@ namespace motion::internal::render_detail {
                     method->SetParameterInt(id, value);
                 }
             }
-            bool WillTakeOver(iTVPRenderMethod *method, iTVPTexture2D *target,
-                              const tTVPRect &targetRect, iTVPTexture2D *source,
-                              const tTVPRect &sourceRect) override {
+            bool WillTakeOverTriangles(iTVPRenderMethod *method,
+                                       iTVPTexture2D *target,
+                                       const tTVPRect &clipRect,
+                                       const tTVPPointD *quad4,
+                                       iTVPTexture2D *source,
+                                       const tTVPRect &sourceRect) override {
 #if defined(KRKR2_MOTION_HAVE_SDLGPU_CAPABILITY)
-                if(!_manager || !method || !target || !source) {
+                // 形状未知（网格项）时保守地不请求 colour。
+                if(!_manager || !method || !target || !quad4 || !source) {
                     return false;
                 }
-                // t40 的预判与真实派发共享同一套前置条件；查询本身不落笔、
-                // 不计回退。查不到（非 SDL3 后端）时保守返回 false —— 宁可
-                // 不请求 colour，也不要让软件回退静默丢参数。
-                const auto probe = krkr::sdl::gpu::WillTakeOver(
-                    _manager, method, target, targetRect, source, sourceRect);
+                // t42 的三角预判与真实三角派发共享同一套前置条件
+                // （TryRectTriangles -> TryGpuWarpTriangles ->
+                // 软件）：查询不落笔、 不计回退，形状不匹配时安全返回 false。
+                const auto probe = krkr::sdl::gpu::WillTakeOverTriangles(
+                    _manager, method, target, clipRect, quad4, source,
+                    sourceRect);
                 static const char *traceSwitch = [] {
                     return std::getenv("KRKR2_MOTION_TRACE_BLEND");
                 }();
@@ -643,17 +657,18 @@ namespace motion::internal::render_detail {
                     std::fprintf(
                         stderr,
                         "[motion-blend] method=%s willTakeOver=%d "
-                        "fallback=%s target=%dx%d source=%dx%d\n",
+                        "fallback=%s quad=%.1fx%.1f src=%dx%d\n",
                         method->GetName().c_str(), probe.willTakeOver ? 1 : 0,
-                        probe.fallback, targetRect.get_width(),
-                        targetRect.get_height(), sourceRect.get_width(),
+                        probe.fallback, quad4[1].x - quad4[0].x,
+                        quad4[2].y - quad4[0].y, sourceRect.get_width(),
                         sourceRect.get_height());
                 }
                 return probe.willTakeOver;
 #else
                 (void)method;
                 (void)target;
-                (void)targetRect;
+                (void)clipRect;
+                (void)quad4;
                 (void)source;
                 (void)sourceRect;
                 return false;
@@ -666,11 +681,13 @@ namespace motion::internal::render_detail {
 
     } // namespace
 
-    iTVPRenderMethod *selectMotionBlendMethod(
-        MotionBlendSelector &selector, tTVPBBBltMethod legacySoftwareMethod,
-        const char *baseMethodName, unsigned int color, bool alphaTest,
-        int opacity, iTVPTexture2D *target, const tTVPRect &targetRect,
-        iTVPTexture2D *source, const tTVPRect &sourceRect) {
+    iTVPRenderMethod *
+    selectMotionBlendMethod(MotionBlendSelector &selector,
+                            tTVPBBBltMethod legacySoftwareMethod,
+                            const char *baseMethodName, unsigned int color,
+                            bool alphaTest, int opacity, iTVPTexture2D *target,
+                            const tTVPRect &clipRect, const tTVPPointD *quad4,
+                            iTVPTexture2D *source, const tTVPRect &sourceRect) {
         iTVPRenderMethod *named =
             baseMethodName ? selector.NamedMethod(baseMethodName) : nullptr;
         const int colorId =
@@ -682,8 +699,8 @@ namespace motion::internal::render_detail {
         // 方法对象且不设 colour（软件侧不认识 color/alpha_threshold，设了就是
         // blendColorDropped，画面等于没上色）。
         const bool willTakeOver = named &&
-            selector.WillTakeOver(named, target, targetRect, source,
-                                  sourceRect);
+            selector.WillTakeOverTriangles(named, target, clipRect, quad4,
+                                           source, sourceRect);
 
         // 能力可用且这一笔真的会被接管：带颜色参数（PS 家族走双采样着色器）。
         if(named && willTakeOver && colorId >= 0 &&
@@ -708,15 +725,17 @@ namespace motion::internal::render_detail {
         return selector.SoftwareMethod(legacySoftwareMethod, opacity);
     }
 
-    iTVPRenderMethod *selectMotionBlendMethod(
-        iTVPRenderManager *manager, tTVPBBBltMethod legacySoftwareMethod,
-        const char *baseMethodName, unsigned int color, bool alphaTest,
-        int opacity, iTVPTexture2D *target, const tTVPRect &targetRect,
-        iTVPTexture2D *source, const tTVPRect &sourceRect) {
+    iTVPRenderMethod *
+    selectMotionBlendMethod(iTVPRenderManager *manager,
+                            tTVPBBBltMethod legacySoftwareMethod,
+                            const char *baseMethodName, unsigned int color,
+                            bool alphaTest, int opacity, iTVPTexture2D *target,
+                            const tTVPRect &clipRect, const tTVPPointD *quad4,
+                            iTVPTexture2D *source, const tTVPRect &sourceRect) {
         ManagerMotionBlendSelector selector(manager);
         return selectMotionBlendMethod(
             selector, legacySoftwareMethod, baseMethodName, color, alphaTest,
-            opacity, target, targetRect, source, sourceRect);
+            opacity, target, clipRect, quad4, source, sourceRect);
     }
 
     void ResetMotionBlendMethod(iTVPRenderManager *manager,

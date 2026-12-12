@@ -165,16 +165,18 @@ namespace {
 
     iTVPRenderMethod *selectPrivateMotionGLLRenderMethodLike_0x6DD56C(
         int blendLowNibble, unsigned int color, bool alphaTest, int opacity,
-        iTVPTexture2D *target, const tTVPRect &targetRect,
-        iTVPTexture2D *source, const tTVPRect &sourceRect) {
+        iTVPTexture2D *target, const tTVPRect &clipRect,
+        const tTVPPointD *quad4, iTVPTexture2D *source,
+        const tTVPRect &sourceRect) {
         // G8：不再读 IsSoftware()。按「这一笔能不能带 color/alpha_threshold
-        // 参数」选方法，并先用 t40 的 WillTakeOver 预判会不会被接管；会回退的
-        // 笔用软件方法对象（否则软件侧静默丢参数、计 blendColorDropped）。
+        // 参数」选方法，并先用 t42 的三角预判 WillTakeOverTriangles 判断会不会
+        // 被接管；会回退的笔用软件方法对象（否则软件侧静默丢参数）。
         return selectMotionBlendMethod(
             TVPGetRenderManager(),
             softwareMethodForPrivateMotionGLLLike_0x6DD56C(blendLowNibble),
             blendMethodNameForPrivateMotionGLLLike_0x6DD56C(blendLowNibble),
-            color, alphaTest, opacity, target, targetRect, source, sourceRect);
+            color, alphaTest, opacity, target, clipRect, quad4, source,
+            sourceRect);
     }
 
     int privateMotionGLLStencilNeededLike_0x6DD56C(
@@ -531,12 +533,22 @@ namespace {
                 if(!sourceTexture) {
                     break;
                 }
+                // 三角预判角点（LT/RT/LB/RB），与 affineTargetQuadLike 的
+                // p0/p1/p2/p3 同序；网格项形状在 operate*Mesh 里逐格生成，这里
+                // 传 nullptr（保守：不请求 colour）。
+                const std::array<tTVPPointD, 6> dstQuad =
+                    affineTargetQuadLike_0x6DD56C(item, xOffset, yOffset);
+                const tTVPPointD probeQuad[4] = { dstQuad[0], dstQuad[1],
+                                                  dstQuad[2], dstQuad[5] };
+                const bool probeShapeKnown = item.geometryType == 0 &&
+                    pointCountLike_0x6DD56C(item) >= 3;
                 auto *method = selectPrivateMotionGLLRenderMethodLike_0x6DD56C(
                     item.blendMode & 0x0f,
                     packedColorWithOpacityLike_0x6DD56C(item),
                     item.stencilRefFromItem22 != 0,
                     static_cast<int>(item.opacity), targetTexture, clipRect,
-                    sourceTexture, sourceRectLike_0x6DD56C(item));
+                    probeShapeKnown ? probeQuad : nullptr, sourceTexture,
+                    sourceRectLike_0x6DD56C(item));
                 if(!method) {
                     continue;
                 }

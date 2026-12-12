@@ -449,18 +449,19 @@ namespace motion {
         iTVPRenderMethod *
         selectD3DRenderMethod(int blendLowNibble, unsigned int color,
                               bool alphaOpAdd, bool alphaTest, int opacity,
-                              iTVPTexture2D *target, const tTVPRect &targetRect,
-                              iTVPTexture2D *source,
+                              iTVPTexture2D *target, const tTVPRect &clipRect,
+                              const tTVPPointD *quad4, iTVPTexture2D *source,
                               const tTVPRect &sourceRect) {
             // 与 PrivateMotionGLL 的 select* 共用同一份实现：按
-            // color/alpha_threshold 的能力查询选方法，且先用 t40 的
-            // WillTakeOver 预判这一笔会不会被接管；会回退的笔用软件方法对象
-            // （否则软件侧静默丢参数、计 blendColorDropped）。
+            // color/alpha_threshold 的能力查询选方法，且先用 t42 的三角预判
+            // WillTakeOverTriangles 判断这一笔会不会被接管；会回退的笔用软件
+            // 方法对象（否则软件侧静默丢参数、计 blendColorDropped）。
             return selectMotionBlendMethod(
                 TVPGetRenderManager(),
                 softwareMethodForD3DBlend(blendLowNibble),
                 blendMethodNameForD3DBlend(blendLowNibble, alphaOpAdd), color,
-                alphaTest, opacity, target, targetRect, source, sourceRect);
+                alphaTest, opacity, target, clipRect, quad4, source,
+                sourceRect);
         }
 
         bool markStencilMaskChainLike_0x6ADFBC(PreparedRenderItem *item,
@@ -1261,27 +1262,33 @@ namespace motion {
             const tTVPRect sourceRect(
                 0, 0, static_cast<int>(sourceTexture->GetWidth()),
                 static_cast<int>(sourceTexture->GetHeight()));
-            const tTVPRect targetQuadRect(
-                0, 0,
-                static_cast<int>(
-                    std::ceil(item.paintBox[2] - item.paintBox[0])),
-                static_cast<int>(
-                    std::ceil(item.paintBox[3] - item.paintBox[1])));
+            // 三角预判的 4 个角点（LT/RT/LB/RB）：顺序与
+            // makeAffineTargetQuad 的 p0/p1/p2/p3 一致；网格项的形状在
+            // operateD3DMesh 里逐格生成，这里传 nullptr（保守：不请求
+            // colour）。
+            std::array<tTVPPointD, 4> probeQuad{};
+            const tTVPPointD *probeQuadPtr = nullptr;
+            if(item.meshType == 0) {
+                const auto dst = makeAffineTargetQuad(item, 0.5, 0.5);
+                probeQuad = { { dst[0], dst[1], dst[2], dst[5] } };
+                probeQuadPtr = probeQuad.data();
+            }
             if(const char *trace = std::getenv("KRKR2_MOTION_TRACE_BLEND");
                trace && *trace && *trace != '0') {
                 std::fprintf(
                     stderr,
                     "[motion-blend] item paintBox=[%.1f,%.1f,%.1f,%.1f] "
-                    "quad=%dx%d mesh=%d src=%dx%d\n",
+                    "mesh=%d shape=%s src=%dx%d\n",
                     item.paintBox[0], item.paintBox[1], item.paintBox[2],
-                    item.paintBox[3], targetQuadRect.get_width(),
-                    targetQuadRect.get_height(), item.meshType,
-                    sourceRect.get_width(), sourceRect.get_height());
+                    item.paintBox[3], item.meshType,
+                    probeQuadPtr ? "affine" : "unknown", sourceRect.get_width(),
+                    sourceRect.get_height());
             }
             auto *method = selectD3DRenderMethod(
                 item.blendMode & 0xF, d3dPackedColorWithOpacity(item, opacity),
                 adaptor->getAlphaOpAdd(), item.stencilMaskRef != 0, opacity,
-                targetTexture, targetQuadRect, sourceTexture, sourceRect);
+                targetTexture, targetRect, probeQuadPtr, sourceTexture,
+                sourceRect);
             if(!method) {
                 continue;
             }

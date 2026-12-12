@@ -295,6 +295,35 @@ virtual void SetStencilState(int compare, int ref, int writeMask) {}
 入口）。复现：`KRKR2_MOTION_TRACE_BLEND=1` + motion-sla 夹具的 `drawCapture()`，
 对照 `[motion-blend]` 与 `[gpu-fallback]` 两组行。
 
+### t42 之后：预判按三角形状，`blendColorDropped` 归零（2026-12-13）
+
+t42（`42ee6d01`）补了 `WillTakeOverTriangles(mgr, method, target, rcclip, pttar,
+src, rcsrc)`（pttar = 4 个角点 LT/RT/LB/RB），插件改用它，几何按实际绘制口径：
+- 仿射项（`meshType==0` / `geometryType==0`）：`makeAffineTargetQuad` /
+  `affineTargetQuadLike` 的 p0/p1/p2/p3 作为 4 个角点；
+- 网格项（mesh/bezier）：逐格形状在 operate*Mesh 里生成，这里传 `nullptr`
+  → 保守地**不请求 colour**（宁可不上色，也不要静默丢参数）。
+
+实测（`--frames 60`，两后端逐字节相同，探针 exit 0）：
+
+| 项 | software | hardware |
+|---|---|---|
+| 每姿态 distinct | 1（共 5） | 1（共 5） |
+| 逐帧换姿序列 | period5=True | period5=True |
+| `[motion-stencil]` | `refs=[1]`/`[3]`、`route=accurate`、`capability=0`、`capabilityCompiled=1` | 同 |
+| `[motion-cpudirect]` | 36 行，三计数相等 | 36 行，三计数相等 |
+| `[gpu-fallback]` | 无 | `scale methods: AlphaBlend=12/24`、`notHybrid methods: Copy=12/60/40`，**没有 `blendColorDropped`** |
+
+### 途中发现的坑：软件管理器单例的 RenderMethodCache 可能为空
+
+把回退项改成 `TVPGetSoftwareRenderManager()->GetRenderMethod(opa,false,bm*)` 之后，
+hardware 首帧就 SIGSEGV（栈落在 `ManagerMotionBlendSelector::SoftwareMethod`）。
+原因：`TVPGetSoftwareRenderManager()` 返回的单例只在被
+`TVPGetRenderManager("software")` 走过时才 `Initialize()`；引擎当前管理器是
+hardware 时它从未初始化，`RenderMethodCache == nullptr`，`GetRenderMethod(opa,…)`
+直接解引用空缓存。修法：取到软件单例后按需 `Initialize()`（见 `SoftwareMethod`
+的注释）。其它直接拿软件单例取 `opa` 方法的插件会踩同一个坑。
+
 ### 阻塞发现：hardware 下 `blendColorDropped` 非 0
 
 捕获路径（D3D 分支）现在会按能力给 `AlphaBlend` 写 colour，但那些笔的几何是**缩放**（源纹理尺寸 ≠ 目标四边形），GPU 不接管，软件回退不认识这两个参数 → 管理器记 `blendColorDropped`（每个捕获姿态 12 笔，与 `scale methods: AlphaBlend=12` 同源）。像素不变（软件侧丢参数，C1 仍逐字节相同），但按 t13 的验收口径「非 0 即该帧颜色没画对」这是**未达标**。

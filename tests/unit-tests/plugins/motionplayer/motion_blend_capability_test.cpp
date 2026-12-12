@@ -98,26 +98,34 @@ namespace {
             if(method && id >= 0)
                 method->SetParameterInt(id, value);
         }
-        // t40 的接管预判：测试直接设定结果，用来分别覆盖"会被接管"与
+        // t42 的三角接管预判：测试直接设定结果，用来分别覆盖"会被接管"与
         // "会回退"两条分支。
-        bool WillTakeOver(iTVPRenderMethod *, iTVPTexture2D *, const tTVPRect &,
-                          iTVPTexture2D *, const tTVPRect &) override {
+        bool WillTakeOverTriangles(iTVPRenderMethod *, iTVPTexture2D *,
+                                   const tTVPRect &, const tTVPPointD *quad4,
+                                   iTVPTexture2D *, const tTVPRect &) override {
             ++TakeOverQueries;
+            SawQuad = quad4 != nullptr;
             return TakesOver;
         }
+
+        bool SawQuad = false;
 
         bool TakesOver = true;
         int TakeOverQueries = 0;
     };
 
-    // 选方法的测试入口：几何一律传空（假 selector 不看几何，只看 TakesOver）。
+    // 选方法的测试入口：给一个 120x80 的轴对齐四边形（与夹具里的项同样形状）；
+    // 假 selector 不看几何，只按 TakesOver 回答。
     iTVPRenderMethod *selectForTest(FakeSelector &selector,
                                     tTVPBBBltMethod legacy,
                                     const char *baseName, unsigned int color,
                                     bool alphaTest, int opacity) {
+        static const tTVPPointD quad[4] = {
+            { 0, 0 }, { 120, 0 }, { 0, 80 }, { 120, 80 }
+        };
         return render_detail::selectMotionBlendMethod(
             selector, legacy, baseName, color, alphaTest, opacity, nullptr,
-            tTVPRect(), nullptr, tTVPRect());
+            tTVPRect(0, 0, 640, 480), quad, nullptr, tTVPRect(0, 0, 120, 80));
     }
 
 } // namespace
@@ -257,9 +265,12 @@ TEST_CASE("the real software manager has no colour parameter and yields the "
     auto *expected = software->GetRenderMethod(128, false, bmPsScreen);
     REQUIRE(expected != nullptr);
 
+    static const tTVPPointD quad[4] = {
+        { 0, 0 }, { 120, 0 }, { 0, 80 }, { 120, 80 }
+    };
     auto *selected = render_detail::selectMotionBlendMethod(
         software, bmPsScreen, "PsScreenBlend", 0xFF204080u, false, 128, nullptr,
-        tTVPRect(), nullptr, tTVPRect());
+        tTVPRect(0, 0, 640, 480), quad, nullptr, tTVPRect(0, 0, 120, 80));
 
     // 软件方法没有 color 参数 → 能力路径不可用 → 回退软件方法对象（同一指针）。
     const int expectedColorId = expected->EnumParameterID("color");
