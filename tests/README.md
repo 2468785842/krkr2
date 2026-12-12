@@ -48,6 +48,10 @@ krkr2_add_catch2_tests(locale_format_tests
 - 需要额外宏、包含目录时用 `DEFINITIONS` / `INCLUDES`；只有逐字节对照这类套件才设 `TEST_PREFIX`。
 - 语料路径经 `support/test_config.h.in` 生成的宏 `KRKR2_TEST_DATA_DIR` 取得，不要写相对路径。
 - 放入目录不会自动成为测试：必须先登记，再用 `ctest -N` 确认实际注册。
+- 新目录除了在自身 `CMakeLists.txt` 里登记目标，还必须把目录加进 `test_scopes.cmake`
+  的某个 scope，否则配置期根本不会进入该目录、不会注册任何用例。最近的例子是
+  `core/semantics`（目标 `pixel_authority_tests`，G7 语义拆分前置的 getPixel /
+  `Layer.mainImageBuffer*` / `copy9Patch` 像素夹具），只进 `full` scope。
 
 ## 范围
 
@@ -57,7 +61,7 @@ krkr2_add_catch2_tests(locale_format_tests
 
 | scope | 测试目录 | 用例数 |
 |---|---|---|
-| `full`（默认） | 全部目录 + `archive/libarchive`（仅应用构建） | 297 |
+| `full`（默认） | 全部目录 + `archive/libarchive`（仅应用构建） | 389 |
 | `platform` | `core/event`、`core/input`、`core/visual`（应用构建另加 `core/environ/launch`） | 56 |
 | `config` | `core/environ/host`、`core/environ/locale`、`core/environ/resources` | 17 |
 | `launch` | `core/environ/launch`、`core/environ/settings` | 15 |
@@ -67,6 +71,20 @@ krkr2_add_catch2_tests(locale_format_tests
 
 `full` 的用例数随工作区改动变化，以 `ctest -N` 为准；隔离范围的数字同时被
 `.github/workflows/headless-tests.yml` 的闭包断言引用，改名或增删用例要同步那边。
+
+`full` = 389 的取法（2026-12-12，Windows Debug）：
+
+```sh
+cmake --preset windows-debug -B out/windows/w-coresem -DENABLE_TESTS=ON
+ctest --test-dir out/windows/w-coresem -N | Select-String 'Total Tests'   # → 389
+```
+
+该数字成立的前置条件：`ENABLE_TESTS=ON`、`KRKR2_BUILD_APP=ON`、`BUILD_TOOLS=ON`、
+`KRKR2_TEST_SCOPE=full`（默认）、`KRKR2_ENABLE_*_SMOKE` 系列（script / psbfile /
+headless / x11）全部保持默认 `OFF`。`KRKR2_ENABLE_UI_TEST_DRIVER` 不参与用例登记，
+不影响条数。任何一项变化都会改数字：关掉 `KRKR2_BUILD_APP` 会同时去掉
+`archive/libarchive` 与 `if(TARGET krkr2)` 那批 `*-runtime` 集成用例，关掉
+`BUILD_TOOLS` 会去掉 `xp3_tool_smoke`，打开任一 smoke 开关会各加若干条。
 
 ## 语料与工具
 
