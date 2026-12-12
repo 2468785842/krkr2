@@ -5665,11 +5665,10 @@ namespace {
     // 测试侧的"源 × color"参考实现：逐通道 >>8（与 tvpgl.h 的 mul_color 同
     // 口径）。独立写一遍，让着色器的实现有第二个独立表达可对。
     uint32_t scaleSourceByColor(uint32_t s, uint32_t c) {
-        const uint32_t rgb = (((((s & 0x00ff00u) * (c & 0x00ff00u)) &
-                                0x00ff0000u) +
-                               (((s & 0xff00ffu) * (c & 0xff00ffu)) &
-                                0xff00ff00u)) >>
-                              8);
+        const uint32_t rgb =
+            (((((s & 0x00ff00u) * (c & 0x00ff00u)) & 0x00ff0000u) +
+              (((s & 0xff00ffu) * (c & 0xff00ffu)) & 0xff00ff00u)) >>
+             8);
         const uint32_t alpha = ((((s >> 24) * (c >> 24)) >> 8) << 24);
         return rgb | alpha;
     }
@@ -5818,14 +5817,13 @@ TEST_CASE("alpha_threshold discards low-coverage source pixels") {
     for(const uint8_t a : alphas) {
         INFO("src alpha=" << int(a));
         const uint8_t srcBytes[4] = { 60, 40, 20, a };
-        const uint32_t src32 = pixelAt(std::vector<uint8_t>(srcBytes,
-                                                           srcBytes + 4),
-                                       0);
+        const uint32_t src32 =
+            pixelAt(std::vector<uint8_t>(srcBytes, srcBytes + 4), 0);
         const uint32_t want = a <= threshold
             ? dst32
             : softwarePsBlend(DstBlendOp::PsAdd, dst32, src32);
         CHECK(pixelAt(blendWithParams(f.Device, DstBlendOp::PsAdd, dstBytes,
-                                     srcBytes, 0, threshold),
+                                      srcBytes, 0, threshold),
                       0) == want);
     }
     // 颜色乘法在阈值判定**之前**：color 的 alpha=0x40 把源 alpha 255 压成 63，
@@ -5833,11 +5831,11 @@ TEST_CASE("alpha_threshold discards low-coverage source pixels") {
     {
         const uint8_t srcBytes[4] = { 60, 40, 20, 255 };
         CHECK(pixelAt(blendWithParams(f.Device, DstBlendOp::PsAdd, dstBytes,
-                                     srcBytes, 0x00FFFFFFu | 0x40000000u, 64),
+                                      srcBytes, 0x00FFFFFFu | 0x40000000u, 64),
                       0) == dst32);
         // 同一笔把阈值降到 60 就不再丢弃（63 > 60）。
         CHECK(pixelAt(blendWithParams(f.Device, DstBlendOp::PsAdd, dstBytes,
-                                     srcBytes, 0x00FFFFFFu | 0x40000000u, 60),
+                                      srcBytes, 0x00FFFFFFu | 0x40000000u, 60),
                       0) != dst32);
     }
 }
@@ -5856,8 +5854,8 @@ TEST_CASE("without the optional params a blend stays byte identical") {
         { DstBlendOp::PsAdd, DstBlendOp::PsMul, DstBlendOp::AlphaBlendA }) {
         INFO("op=" << static_cast<int>(op));
         const auto defaults = dstBlendPixel(f.Device, op, dstBytes, srcBytes);
-        CHECK(defaults == blendWithParams(f.Device, op, dstBytes, srcBytes, 0,
-                                          -1));
+        CHECK(defaults ==
+              blendWithParams(f.Device, op, dstBytes, srcBytes, 0, -1));
     }
 }
 TEST_CASE("the manager carries the blend colour params or reports the drop") {
@@ -5876,22 +5874,21 @@ TEST_CASE("the manager carries the blend colour params or reports the drop") {
     const std::vector<uint8_t> dstVec(dstBytes, dstBytes + 4);
     const std::vector<uint8_t> srcVec(srcBytes, srcBytes + 4);
     const uint32_t color = 0xFFC08040u;
-    const uint32_t wantColored = softwarePsBlend(
-        DstBlendOp::PsAdd, pixelAt(dstVec, 0),
-        scaleSourceByColor(pixelAt(srcVec, 0), color));
-    const uint32_t wantPlain =
+    const uint32_t wantColored =
         softwarePsBlend(DstBlendOp::PsAdd, pixelAt(dstVec, 0),
-                        pixelAt(srcVec, 0));
+                        scaleSourceByColor(pixelAt(srcVec, 0), color));
+    const uint32_t wantPlain = softwarePsBlend(
+        DstBlendOp::PsAdd, pixelAt(dstVec, 0), pixelAt(srcVec, 0));
 
     auto run = [&](iTVPRenderManager *mgr, bool withColor) {
         // 目标是可写纹理：软件管理器会直接写进传入的缓冲（静态纹理引用它），
         // 所以每次都要给一份可写的副本，不能直接把 const 期望值传进去。
         std::vector<uint8_t> srcInit(srcBytes, srcBytes + 4);
         std::vector<uint8_t> dstInit(dstBytes, dstBytes + 4);
-        iTVPTexture2D *src = mgr->CreateTexture2D(
-            srcInit.data(), 4, 1u, 1u, TVPTextureFormat::RGBA, 0);
-        iTVPTexture2D *dst = mgr->CreateTexture2D(
-            dstInit.data(), 4, 1u, 1u, TVPTextureFormat::RGBA, 0);
+        iTVPTexture2D *src = mgr->CreateTexture2D(srcInit.data(), 4, 1u, 1u,
+                                                  TVPTextureFormat::RGBA, 0);
+        iTVPTexture2D *dst = mgr->CreateTexture2D(dstInit.data(), 4, 1u, 1u,
+                                                  TVPTextureFormat::RGBA, 0);
         REQUIRE(src != nullptr);
         REQUIRE(dst != nullptr);
         iTVPRenderMethod *method = mgr->GetRenderMethod("PsAddBlend", nullptr);
@@ -5928,7 +5925,8 @@ TEST_CASE("the manager carries the blend colour params or reports the drop") {
     INFO("gpu=0x" << std::hex << gpuColored << " wantColored=0x" << wantColored
                   << " wantPlain=0x" << wantPlain << std::dec);
     if(CopyTakeoverEnabled()) {
-        // 接管：带颜色的结果 = 软件规则 + 颜色乘法，且不该记 blendColorDropped。
+        // 接管：带颜色的结果 = 软件规则 + 颜色乘法，且不该记
+        // blendColorDropped。
         CHECK(gpuColored == wantColored);
         CHECK(FallbackCount("blendColorDropped") == dropped);
     } else {

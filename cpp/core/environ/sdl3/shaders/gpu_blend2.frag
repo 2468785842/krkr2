@@ -342,8 +342,12 @@ void main() {
     vec2 uvD = uvDstOf(sizeDst);
     uint s = packOf(texture(uSrc, uvS));
     uint d = packOf(texture(uDst, uvD));
-    // 红态：着色器分支还没接（实现下一个提交）。
-
+    // G7b 前置：Alpha*/Ps* 系列的可选 color / alpha_threshold。两个分支都只在
+    // flags 位置位时才进（默认不置），所以不设参数的绘制与旧行为逐位相同。
+    if((u.flags & 1u) != 0u)
+        s = mulColorSource(s, u.color);
+    if((u.flags & 2u) != 0u && (s >> 24) <= ((u.flags >> 8) & 0xffu))
+        discard; // 源 alpha ≤ 阈值：整像素丢弃（目标保持原值）
     uint a = alphaOf(s, opa);
     uint keepAlpha = d & 0xff000000u;
     uint r;

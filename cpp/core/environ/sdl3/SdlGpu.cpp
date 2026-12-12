@@ -1726,8 +1726,8 @@ namespace krkr::sdl::gpu {
             // 是 ConstColorAlphaBlend 系列的混合色。两者不会同时用。
             const uint32_t flags = (sourceColor != 0 ? 1u : 0u) |
                 (alphaThreshold >= 0
-                     ? (2u | (static_cast<uint32_t>(alphaThreshold & 0xff)
-                              << 8))
+                     ? (2u |
+                        (static_cast<uint32_t>(alphaThreshold & 0xff) << 8))
                      : 0u);
             const uint32_t ints[4] = { static_cast<uint32_t>(opCode),
                                        static_cast<uint32_t>(opacity),

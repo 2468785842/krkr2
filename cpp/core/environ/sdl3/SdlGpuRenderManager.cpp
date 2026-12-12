@@ -48,7 +48,8 @@ namespace krkr::sdl::gpu {
             FreeGeom, // 任意几何（三角形/透视）的 GPU 顶点绘制拒绝
             WarpAlpha, // 任意几何上的非预乘 AlphaBlend：软件是
                        // hda_translucent_op 的整数公式，本轮仍走软件
-            BlendColorDropped, // 带 color/alpha_threshold 的一笔无法接管：软件侧
+            BlendColorDropped, // 带 color/alpha_threshold
+                               // 的一笔无法接管：软件侧
                                // 不认识这两个参数，回退会静默丢参数
             KindCount
         };
@@ -245,8 +246,8 @@ namespace krkr::sdl::gpu {
         // ---- G7b 前置：Alpha*/Ps* 混合的可选参数 color / alpha_threshold ----
         //
         // 全仓库没有 *_color* / *_AlphaTest 方法名的软件实现，所以不注册新名字
-        // （2026-12-12-motionplayer-render-manager-migration.md 的已定决策 2）：
-        // 给现有走双采样混合的方法对象挂两个**可选参数**，插件按
+        // （2026-12-12-motionplayer-render-manager-migration.md 的已定决策
+        // 2）： 给现有走双采样混合的方法对象挂两个**可选参数**，插件按
         // EnumParameterID("color")/("alpha_threshold") 是否 >= 0 判断这一笔能否
         // 带颜色参数，不再看 IsSoftware()。
         //
@@ -258,8 +259,7 @@ namespace krkr::sdl::gpu {
 
         class BlendParamsMethod final : public iTVPRenderMethod {
         public:
-            explicit BlendParamsMethod(iTVPRenderMethod *inner) :
-                inner(inner) {
+            explicit BlendParamsMethod(iTVPRenderMethod *inner) : inner(inner) {
                 SetName(inner->GetName());
             }
             iTVPRenderMethod *Inner() const { return inner; }
@@ -1049,12 +1049,13 @@ namespace krkr::sdl::gpu {
                 // 走到这里说明这一笔没能接管。如果它是带 color/alpha_threshold
                 // 的一笔，软件侧不认识这两个参数、回退会**静默丢掉**它们（画面
                 // 与"带颜色的期望"不同），必须记一类回退让它可见。
-                if(auto *params = AsBlendParams(method);
-                   params && (params->SourceColor() != 0 ||
-                              params->AlphaThreshold() >= 0))
+                if(auto *params = AsBlendParams(method); params &&
+                   (params->SourceColor() != 0 ||
+                    params->AlphaThreshold() >= 0))
                     NoteFallback(FallbackKind::BlendColorDropped,
                                  method->GetName());
-                soft->OperateRect(InnerOf(method), tar, reftar, rctar, textures);
+                soft->OperateRect(InnerOf(method), tar, reftar, rctar,
+                                  textures);
             }
             void
             OperateTriangles(iTVPRenderMethod *method, int nTriangles,
@@ -2174,8 +2175,8 @@ namespace krkr::sdl::gpu {
             // 这两个参数，回退会**静默丢掉**它们（画面与"带颜色的期望"不同）。
             // 单独记一类回退，让这件事在 [gpu-fallback] 汇总里可见。
             bool TryGpuCopy(iTVPRenderMethod *method, iTVPTexture2D *tar,
-                                 const tTVPRect &rctar,
-                                 const tRenderTexRectArray &textures) {
+                            const tTVPRect &rctar,
+                            const tRenderTexRectArray &textures) {
                 if(!method)
                     return false;
                 // SD 类方法要两个纹理，先单独处理；其余路径都只吃一个源纹理。
