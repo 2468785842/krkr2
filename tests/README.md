@@ -62,15 +62,21 @@ krkr2_add_catch2_tests(locale_format_tests
 | scope | 测试目录 | 用例数 |
 |---|---|---|
 | `full`（默认） | 全部目录 + `archive/libarchive`（仅应用构建） | 389 |
-| `platform` | `core/event`、`core/input`、`core/visual`（应用构建另加 `core/environ/launch`） | 56 |
-| `config` | `core/environ/host`、`core/environ/locale`、`core/environ/resources` | 17 |
-| `launch` | `core/environ/launch`、`core/environ/settings` | 15 |
-| `imageops` | `core/imageops` | 7（加 `KRKR2_IMAGEOPS_OPENCV_REFERENCE` 后另 16 项） |
-| `archives` | `core/archive` | 9（构建 `xp3` 时含 `xp3_tool_smoke`） |
-| `strings` | `core/tjs2` | 2 |
+| `platform` | `core/event`、`core/input`、`core/visual`（应用构建另加 `core/environ/launch`） | 56 ※ |
+| `config` | `core/environ/host`、`core/environ/locale`、`core/environ/resources` | 17 ※ |
+| `launch` | `core/environ/launch`、`core/environ/settings` | 15 ※ |
+| `imageops` | `core/imageops` | 7 ※（加 `KRKR2_IMAGEOPS_OPENCV_REFERENCE` 后另 16 项） |
+| `archives` | `core/archive` | 9 ※（构建 `xp3` 时含 `xp3_tool_smoke`） |
+| `strings` | `core/tjs2` | 2 ※ |
 
-`full` 的用例数随工作区改动变化，以 `ctest -N` 为准；隔离范围的数字同时被
-`.github/workflows/headless-tests.yml` 的闭包断言引用，改名或增删用例要同步那边。
+※ 带 ※ 的 6 个隔离 scope 的条数是 2026-12-11 的记录，**2026-12-12 未复测**：每个 scope
+都要自己的构建目录，全新目录首配约 13 分钟，多个目录同时配还会撞全局 vcpkg 锁，本轮
+没有为此跑六次配置。引用这些数字之前先在本机用对应 scope 的 `ctest -N` 核一遍。
+
+`full` 的用例数随工作区改动变化，以 `ctest -N` 为准。隔离 scope 由
+`.github/workflows/headless-tests.yml` 按 scope 分别配置并执行，每一步只有
+`ctest -N`（列出）与 `ctest --output-on-failure --no-tests=error`（执行），
+**没有任何数字比较断言**——CI 不会拦住条数漂移，数字一律以本机 `ctest -N` 为准。
 
 `full` = 389 的取法（2026-12-12，Windows Debug，构建目录用文档约定的 `out/windows/debug`；
 条数只与下面这些开关有关，与目录名无关）：
