@@ -373,7 +373,7 @@ dstBlend（`LookupDstBlend` → `SdlGpuRenderManager.cpp` 的 TryGpuCopy dstBlen
 `iTVPRenderManager::IsGpuComposited()`（`cpp/core/visual/RenderManager.h`）只回答"这一笔能否交给
 GPU 合成"，默认**显式 `false`**（各后端自报，不从 `IsSoftware()` 反推），注释写明"报真不代表像素
 权威搬去 GPU"；`hardware` 覆写为真，`IsSoftware()` 仍如实转发软件管理器（见
-[IsSoftware() 转发的影响面](../../.agents/notes/implemented/architecture/2026-12-09-issoftware-forwarding.md)）。
+[IsSoftware() 转发的影响面](../../.agents/notes/proposed/architecture/2026-12-09-issoftware-forwarding.md)）。
 `LayerBitmapImpl.cpp` 的 `fastGPURoute` 改用该查询，并要求 `KRKR2_GPU_TEXT_FAST=1`（默认关）。
 
 默认关闭的原因：快速路径先 `TVPConvertAlphaToAdditiveAlpha`，`AlphaBlend_a` 内部再做一次

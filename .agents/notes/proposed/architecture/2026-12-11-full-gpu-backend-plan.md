@@ -156,6 +156,11 @@ warp 路径的 `AlphaBlend_a` / `PerspectiveAlphaBlend_a` 已由顶点管线逐�
    任何插件要拿软件方法对象，取到后必须按需 `Initialize()`。
 2. **`WillTakeOver` 预判要能兜住引擎异常**：崩溃根因是矩形运算抛 `Out of Rectangle` 穿透调用方
    （"目标 640x480 + 源 120x80"这类不匹配输入），现已在预判入口 `try/catch` 兜住并安全返回 false。
+3. **`NoteFallback` 的统计表曾按指针存**：签名收 `const std::string&`、内部却把 `&name` 存进
+   `std::map<const std::string*, long long>`，任何传字面量/临时值的调用点都是悬垂指针——
+   症状是跑完全部用例都不报错，只在退出时打 `[gpu-fallback] … methods:` 那一行 use-after-free，
+   因此只有随机种子才暴露（实测 4/6 个种子 0xC0000005）。已改成按值存 `map<string,long long>`；
+   回退路径不在热路径上，代价可忽略。
 
 ## G9 平台证据
 

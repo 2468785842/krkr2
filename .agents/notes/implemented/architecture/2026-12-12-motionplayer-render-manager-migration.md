@@ -19,6 +19,10 @@ G8 的落地记录（[完全 GPU 后端计划](../../proposed/architecture/2026-
 `IsSoftware()` 在本插件只剩一处读：`PlayerRenderInternal.cpp` 的 `[motion-stencil] isSoftware=`
 日志字段（引擎侧读行见[语义拆分记录](../../proposed/architecture/2026-12-09-issoftware-forwarding.md)）。
 
+**一个必须记住的接口细节**：模板比较一律用命名枚举 `StencilCompare`，编号是 **SDL 的**
+（`Disabled=0`、`Never=1`、`LessEqual=4`、`Always=8`）。设计期写的"1=ALWAYS、8=LEQUAL"是错的
+（那是另一套枚举），照那个传会把裁剪传成全通过——症状是"遮罩完全不起作用"，而不是报错。
+
 **已知的陈旧引用**：`tools/game-smoke/repros/motion_sla_baseline.py` 的 docstring 仍写本页在
 `proposed/` 下的旧路径（`tools/` 不在文档同步的范围），下次改那个脚本时一并更新。
 
