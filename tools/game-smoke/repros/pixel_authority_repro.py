@@ -241,9 +241,15 @@ def run_once(engine, output, label, renderer, gpu_copy):
         # 而纹理是双驻留的（脚本读 mainImageBuffer 走物化路径）。按 software 级记录。
         tier = backend_evidence.TIER_SOFTWARE
         detail = "GPU 设备就绪，1:1 合成未接管（KRKR2_GPU_COPY 未开）"
-    if tier is None and not any("[gpu]" in line for line in lines):
-        # 这台机器根本没有 SDL_GPU 设备（CI 的 Linux runner 就是这样）：引擎连
-        # `[gpu]` 行都不会打，hardware 轮次与 software 轮次走的是同一条软件路径。
+    device_seen = any(GPU_DEVICE_MARKER in line or
+                      backend_evidence.TAKEOVER_PREFIX in line or
+                      SOFTWARE_FALLBACK_MARKER in line
+                      for line in lines)
+    if tier is None and not device_seen:
+        # 这台机器根本没有 SDL_GPU 设备（CI 的 Linux runner 就是这样）：既没有
+        # 设备创建行、也没有接管行或回退汇总里的软件合成记录，hardware 轮次与
+        # software 轮次走的是同一条软件路径（注意 `[gpu] 回退 …` 这类逐笔回退行
+        # 不算设备证据，KRKR2_GPU_COPY=1 时会照样打印）。
         # 此时 hardware 轮次证明不了任何 GPU 行为，如实记为"设备不可用"并跳过该轮
         # 的证据判据，而不是把"没有 GPU"判成缺陷。
         tier = TIER_UNAVAILABLE
