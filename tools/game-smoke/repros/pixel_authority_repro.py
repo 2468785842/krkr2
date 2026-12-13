@@ -70,6 +70,7 @@ DEST_PIXELS = DEST_SIZE * DEST_SIZE
 # 夹具把目标图初值填成 0xFF00FF00（R==B，所以 BMP 的字节序不影响识别）。
 SENTINEL = (0x00, 0xFF, 0x00, 0xFF)
 SOFTWARE_FALLBACK_MARKER = "using software compositing"
+TIER_UNAVAILABLE = "device-unavailable"
 # hardware 后端（有设备）在 KRKR2_GPU_COPY 未开时的路径记录：设备就绪但 1:1 合成
 # 不接管。backend_evidence 只认 `[gpu] 接管 …` 与 `[text] route=`，这一档由本脚本
 # 补上（发生在 backend_evidence 返回"无证据"之后，不改变它的分级语义）。
@@ -240,6 +241,13 @@ def run_once(engine, output, label, renderer, gpu_copy):
         # 而纹理是双驻留的（脚本读 mainImageBuffer 走物化路径）。按 software 级记录。
         tier = backend_evidence.TIER_SOFTWARE
         detail = "GPU 设备就绪，1:1 合成未接管（KRKR2_GPU_COPY 未开）"
+    if tier is None and not any("[gpu]" in line for line in lines):
+        # 这台机器根本没有 SDL_GPU 设备（CI 的 Linux runner 就是这样）：引擎连
+        # `[gpu]` 行都不会打，hardware 轮次与 software 轮次走的是同一条软件路径。
+        # 此时 hardware 轮次证明不了任何 GPU 行为，如实记为"设备不可用"并跳过该轮
+        # 的证据判据，而不是把"没有 GPU"判成缺陷。
+        tier = TIER_UNAVAILABLE
+        detail = "本机没有 SDL_GPU 设备：hardware 轮次与 software 同路径"
     return {
         "label": label,
         "renderer": renderer,
@@ -317,6 +325,9 @@ def main(argv=None):
             failures.append(
                 f"{label} 既没有 [gpu] 接管 行，也没有引擎自己的软件合成记录，"
                 f"无法判断这条路径是否执行过")
+        elif run["tier"] == TIER_UNAVAILABLE:
+            print(f"警告：{label} 本机没有 SDL_GPU 设备，跳过该轮的接管证据判据",
+                  file=sys.stderr)
 
     reference = runs[0]
     for run in runs[1:]:
