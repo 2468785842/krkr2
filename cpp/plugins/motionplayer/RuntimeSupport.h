@@ -3,6 +3,8 @@
 //
 #pragma once
 
+#include <cstdlib>
+
 #include <array>
 #include <cstdint>
 #include <deque>
@@ -27,6 +29,14 @@ namespace motion {
 }
 
 namespace motion::detail {
+    // KRKR2_MOTION_SUBNODE_DIAG: log each type=3 sub-motion node once
+    // (src, child player, resolved motion, child node count).
+    inline bool subNodeDiagEnabled() {
+        static const bool on =
+            std::getenv("KRKR2_MOTION_SUBNODE_DIAG") != nullptr;
+        return on;
+    }
+
 
     struct VariableFrameInfo {
         std::string label;

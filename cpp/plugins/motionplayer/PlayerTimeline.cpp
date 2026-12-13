@@ -1,6 +1,7 @@
 // PlayerTimeline.cpp — timeline queries and playback raw callbacks
 // Split out for maintainability.
 //
+#include "MotionStateDump.h"
 #include <algorithm>
 
 #include "PlayerInternal.h"
@@ -244,6 +245,13 @@ namespace motion {
         }
 
         const auto key = detail::narrow(label);
+        auto &dump = detail::MotionStateDump::instance();
+        const int dumpFrame = dump.frame();
+        if(dump.enabled()) {
+            dump.call("Player.playTimeline", dumpFrame, std::string(),
+                      fmt::format("[[\"String\",\"{}\"],[\"Integer\",{}]]",
+                                  key, static_cast<int>(flags)));
+        }
         auto it = _runtime->timelines.find(key);
         if(it == _runtime->timelines.end()) {
             return;
@@ -285,6 +293,13 @@ namespace motion {
             G_PluginLog.warn("TL play label={} flags={} before=[{}] after=[{}]",
                              traceKey, static_cast<int>(flags), traceBefore,
                              tlSetString(_runtime->playingTimelineLabels));
+        }
+        if(dump.enabled()) {
+            dump.ret("Player.playTimeline", dumpFrame, "[\"void\",\"\"]",
+                     fmt::format("{{\"playing\":\"{}\",\"playingCount\":{}}}",
+                                 tlSetString(_runtime->playingTimelineLabels),
+                                 static_cast<int>(
+                                     _runtime->playingTimelineLabels.size())));
         }
     }
 

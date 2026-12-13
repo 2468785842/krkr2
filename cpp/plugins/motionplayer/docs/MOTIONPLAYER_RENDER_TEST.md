@@ -153,6 +153,22 @@ out/macos/debug/tests/unit-tests/plugins/motionplayer-dll \
 
 **SKIP：** `visiblePixels=0` 表示矩阵/tess 路径仍无输出；修好后用 `-s` 看 `bbox=`，必要时更新用例内 `kMinVisiblePixels` 等常量。
 
+**E-mote 变量种子（`emote_varlist_seed_test.cpp`，独立目标 `motionplayer_varlist_seed_tests`，
+标签 `[varlist-zero-seed]`，**已知失败**，不并入 blink 套件）：** 用真实夹具
+`tests/data/emote/e-mote3.0バニラパジャマa.psb` 走 `Player::loadFromSnapshot`，断言 `variableList`
+的 14 个标签 `getVariable == 0`。依据是参照 `krkrsdl3@78ed499 plugins/emoteplayer/emotefile.cpp:1050-1062`
+把 `_varList` 的每个 key 插成 `0.0f`；`variableList` 是「带标签的量程表」（`face_eye_open`：
+`-10 驚き … 0 通常 … 10 閉じ … 30 特殊1`），不是关键帧序列，首项不是默认值。
+
+```sh
+out/windows/debug/tests/unit-tests/plugins/motionplayer/motionplayer_varlist_seed_tests.exe
+```
+
+**读 `KRKR2_MOTION_TRACE_TLST` 的 `tlparam` 时：** 打印的是归一化刻度
+`(clamp(raw) - rangeBegin) * rangeScale`，不是脚本 `getVariable` 的原值。`全体構造` 的参数范围
+`[-30,30]/division 60`，所以 `30.000` 表示 raw 0；`face_eye_open` 范围 `[-10,50]`，`10.000` 表示 raw 0
+（「通常」）。要脚本口径的值用 TJS `EmotePlayer.getVariable(label)`，或自己减 `rangeBegin`。
+
 **环境变量：**
 
 - `KRKR2_MOTIONPLAYER_TEST_PSB` — 覆盖默认 PSB 路径（见下文 §9）。

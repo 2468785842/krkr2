@@ -2,7 +2,10 @@
 // Split out for maintainability.
 //
 #include "PlayerInternal.h"
+#include "MotionStateDump.h"
 #include "ncbind.hpp"
+
+#include <algorithm>
 
 using namespace motion::internal;
 
@@ -551,8 +554,27 @@ namespace motion {
             return;
         }
 
+        auto &dump = detail::MotionStateDump::instance();
+        const int dumpFrame = dump.frame();
+        if(dump.enabled()) {
+            dump.call("Player.setVariable", dumpFrame, std::string(),
+                      fmt::format("[[\"String\",\"{}\"],[\"Real\",{:.6g}],"
+                                  "[\"Real\",{:.6g}],[\"Real\",{:.6g}]]",
+                                  key, value, transition, ease));
+        }
+
         setVariableResolvedWeightLike_0x671228(
             key, value, transition, variableEaseWeightLike_0x671228(ease));
+
+        if(dump.enabled()) {
+            std::string mem;
+            if(const auto it = _variableValues.find(key);
+               it != _variableValues.end()) {
+                mem = fmt::format("{{\"var.{}\":[\"{:.6g}\"]}}", key,
+                                  it->second);
+            }
+            dump.ret("Player.setVariable", dumpFrame, "[\"void\",\"\"]", mem);
+        }
     }
 
     double Player::getVariable(ttstr label) {
@@ -568,6 +590,19 @@ namespace motion {
         }
 
         if(!_runtime->activeMotion) {
+            return 0.0;
+        }
+
+        // A "variableList" label is a declared control variable whose default
+        // is 0.0 (krkrsdl3@78ed499 plugins/emoteplayer/emotefile.cpp:1061
+        // `_varList.insert({key, 0.0f})`; emoterunner.cpp:1353-1358 getVariable
+        // reads baseVariables/controlVariables and never the range table).
+        // The labelled entries in variableFrames are the range table
+        // (e.g. body_LR: -30 左 / 0 正面 / 30 右), not a default value, so
+        // returning its first entry reported -30 before the play path seeded
+        // the variable.
+        const auto &labels = _runtime->activeMotion->variableLabels;
+        if(std::find(labels.begin(), labels.end(), key) != labels.end()) {
             return 0.0;
         }
 

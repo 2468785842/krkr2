@@ -1,6 +1,7 @@
 // PlayerFrameProgress.cpp — frameProgress timeline/control stepping
 // Split from PlayerRender.cpp for maintainability.
 //
+#include "MotionStateDump.h"
 #include "PlayerInternal.h"
 #include "MotionTraceWeb.h"
 #include "ncbind.hpp"
@@ -1004,18 +1005,39 @@ namespace motion {
         // Physics reads the layer the anchored controller hangs from; the
         // accumulated transform is the one the render pass just produced.
         _physics.beginAnchors();
-        for(const auto &[label, index] : _runtime->nodeLabelMap) {
-            if(!_physics.needsAnchor(label)) {
-                continue;
+        // The controllers hang from labelled nodes such as center_bust /
+        // center_fronthair, and those live inside the body sub-motions, i.e.
+        // in child players (type=3 nodes), not in this player's own tree.
+        // The reference keeps sub-motions inline (emoterunner.cpp:632
+        // currentMtnRef->progress(tick + offset)) so its anchor pass sees
+        // every level. Sample the child trees too, otherwise no anchor is ever
+        // available and the swing integrators are skipped, leaving body_UD /
+        // body_LR / hair_* at their defaults.
+        std::function<void(const Player &)> sampleAnchors;
+        sampleAnchors = [this, &sampleAnchors](const Player &player) {
+            for(const auto &[label, index] : player._runtime->nodeLabelMap) {
+                if(!_physics.needsAnchor(label)) {
+                    continue;
+                }
+                if(index < 0 ||
+                   static_cast<size_t>(index) >= player._runtime->nodes.size()) {
+                    continue;
+                }
+                const auto &node =
+                    player._runtime->nodes[static_cast<size_t>(index)];
+                _physics.setAnchor(label, { node.accumulated.posX,
+                                            node.accumulated.posY, 0.0 });
             }
-            if(index < 0 ||
-               static_cast<size_t>(index) >= _runtime->nodes.size()) {
-                continue;
+            for(const auto &node : player._runtime->nodes) {
+                if(node.nodeType != 3) {
+                    continue;
+                }
+                if(auto *child = node.getChildPlayer()) {
+                    sampleAnchors(*child);
+                }
             }
-            const auto &node = _runtime->nodes[static_cast<size_t>(index)];
-            _physics.setAnchor(
-                label, { node.accumulated.posX, node.accumulated.posY, 0.0 });
-        }
+        };
+        sampleAnchors(*this);
 
         _physics.update(frames, [this](const std::string &label, double value) {
             if(label.empty()) {
@@ -1178,6 +1200,13 @@ namespace motion {
             return;
         }
 
+        auto &dump = detail::MotionStateDump::instance();
+        const int dumpFrame = dump.nextFrame();
+        if(dump.enabled()) {
+            dump.call("Player.progress", dumpFrame, std::string(),
+                      fmt::format("[[\"Real\",{:.6g}]]", deltaMs));
+        }
+
         _runtime->pendingEvents.clear();
         if(deltaMs < 0.0 || deltaMs > 60000.0) {
             deltaMs = 0.0;
@@ -1254,6 +1283,43 @@ namespace motion {
 
         _allplaying = !_runtime->playingTimelineLabels.empty();
         _syncActive = _syncWaiting && _allplaying;
+
+        if(dump.enabled()) {
+            std::string params;
+            params = "[";
+            bool firstParam = true;
+            for(const auto &entry : _runtime->parameterEntries) {
+                if(entry.id.empty()) {
+                    continue;
+                }
+                if(!firstParam) {
+                    params += ",";
+                }
+                firstParam = false;
+                params += fmt::format("[\"{}\",{:.6g}]", entry.id, entry.value);
+            }
+            params += "]";
+
+            std::string nodes = "[";
+            bool firstNode = true;
+            for(size_t i = 0; i < _runtime->nodes.size(); ++i) {
+                const auto &node = _runtime->nodes[i];
+                if(!firstNode) {
+                    nodes += ",";
+                }
+                firstNode = false;
+                nodes += fmt::format(
+                    "{{\"i\":{},\"pos\":[{:.6g},{:.6g},{:.6g}],"
+                    "\"m\":[{:.6g},{:.6g},{:.6g},{:.6g}]}}",
+                    static_cast<int>(i), node.accumulated.posX,
+                    node.accumulated.posY, node.accumulated.posZ,
+                    node.accumulated.m11, node.accumulated.m12,
+                    node.accumulated.m21, node.accumulated.m22);
+            }
+            nodes += "]";
+            dump.ret("Player.progress", dumpFrame, "[\"void\",\"\"]");
+            dump.state(dumpFrame, params, nodes);
+        }
     }
 
     void Player::progressMsLike_0x6D2A54(double deltaMs) {

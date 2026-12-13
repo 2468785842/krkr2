@@ -70,6 +70,11 @@ loop2 的首段（`head_slant/body_slant −5`、`body_LR +10`）被整段跳过
 
 ## 环境与复现入口
 
+- 眨眼/口型/身体摆动与 type=12 下半身的运行时分层见
+  [2026-12-11-motionplayer-emote-animation-repro](2026-12-11-motionplayer-emote-animation-repro.md)。
+  其中两条口径修正同样适用于本文：`kag.conductor.trigger("click")` 会把立绘清出画面（空房间上的帧哈希
+  不变不是动画证据）；`tlparam` 是归一化刻度（`30.000` = raw 0），不是脚本 `getVariable` 的值。
+
 - Windows x64；游戏副本 `nekopara-vol0`（`data.xp3` `382fd335…`、`patch.xp3` `da6950f5…`，与 manifest
   一致）；1280×720 软件帧、seed 0。构建身份按「源码状态 + 固定场景帧哈希」表述，不用二进制 sha256
   （重建即变）。

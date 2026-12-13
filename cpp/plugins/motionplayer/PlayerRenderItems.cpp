@@ -356,6 +356,9 @@ namespace motion {
             // root transform is calibrated against the reference.
             child->_runtime->drawAffineMatrix = dam;
             child->_runtime->preparedRenderItems.clear();
+            // The child owns its node tree; its items only exist after its own
+            // prepare pass, so append alone always yielded an empty list.
+            child->prepareRenderItems(false);
             child->appendPreparedRenderItems();
             child->_runtime->drawAffineMatrix = savedChildDrawAffine;
             auto &childEntries = child->_runtime->preparedRenderItems;

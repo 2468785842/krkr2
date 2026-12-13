@@ -649,6 +649,10 @@ namespace motion {
                 // libkrkr2.so label_18：子 Player 每帧
                 // frameProgress+updateLayers。
                 if(emoteLike) {
+                    // Sub-motions are loaded once in buildNodeTree(); here we
+                    // only advance the child so its parameters (face_eye_open
+                    // / face_talk / body_UD ...) and node transforms refresh
+                    // every frame. Loading must never happen on this path.
                     child._clampedEvalTime = 0.0;
                     child.frameProgress(0.0);
                     child.updateLayers();
