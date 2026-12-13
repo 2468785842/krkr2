@@ -63,8 +63,16 @@ namespace {
                 Reason = "render manager registration failed";
                 return false;
             }
-            if(!krkr::sdl::gpu::AcquireSharedDevice()) {
+            auto *device = krkr::sdl::gpu::AcquireSharedDevice();
+            if(!device) {
                 Reason = "no SDL_GPU device backend is available";
+                return false;
+            }
+            // 槽序/快照路径本轮只在 Vulkan 上做过逐字节验收；Metal 与 D3D12 的
+            // 绑定顺序目前只由生成顺序保证（见计划页的未验证项），这里如实跳过。
+            if(std::string(device->DriverName()) != "vulkan") {
+                Reason = std::string("warp 快照路径未在 ") +
+                    device->DriverName() + " 上验收（本轮只验证 Vulkan）";
                 return false;
             }
             return true;

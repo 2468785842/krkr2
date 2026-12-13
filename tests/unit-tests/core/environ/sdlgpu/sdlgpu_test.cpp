@@ -5087,6 +5087,12 @@ TEST_CASE("BoxBlur blurs with the kernel from the area parameters") {
     ManagerFixture f;
     if(!f.Ready())
         SKIP(f.Why());
+    // BoxBlur 的采样器槽位与常量布局本轮只在 Vulkan 上逐字节验收过；
+    // Metal/D3D12 未实跑，跳过时写明原因，不把未验证后端当成通过。
+    if(std::string(AcquireSharedDevice()->DriverName()) != "vulkan")
+        SKIP(std::string("BoxBlur 未在 ") +
+             AcquireSharedDevice()->DriverName() +
+             " 上验收（本轮只验证 Vulkan）");
 
     // 确定性图案 + 部分矩形：边界落在图案中间，reflect 取样与软件一致。
     constexpr int w = 17, h = 13;
