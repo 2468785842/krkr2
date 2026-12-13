@@ -529,8 +529,11 @@ TEST_CASE("Layer.mainImageBuffer reads the composed pixel through the layer "
     auto *hybrid = dynamic_cast<krkr::sdl::gpu::HybridTexture *>(
         layer.MainImage->GetTexture());
     // 结构事实：hardware 下图层的像素对象就是双驻留纹理（GPU 副本 + CPU
-    // 镜像）。
-    REQUIRE(hybrid != nullptr);
+    // 镜像）。没有拿到 SDL_GPU 设备时 Wrap() 只返回软件纹理（CI 的 Linux
+    // runner 就是这种情况），这台机器无法验证该结构，如实跳过。
+    if(hybrid == nullptr)
+        SKIP("no SDL_GPU device on this host: layer texture is not a "
+             "HybridTexture");
     REQUIRE(hybrid->EnsureGpu());
 
     // 初值清成透明黑，走脚本同一个属性（mainImageBufferForWrite）。
@@ -646,7 +649,9 @@ TEST_CASE("Layer.mainImageBuffer after a real GPU take-over is recorded as-is",
     tex->Release();
     auto *hybrid = dynamic_cast<krkr::sdl::gpu::HybridTexture *>(
         layer.MainImage->GetTexture());
-    REQUIRE(hybrid != nullptr);
+    if(hybrid == nullptr)
+        SKIP("no SDL_GPU device on this host: layer texture is not a "
+             "HybridTexture");
     REQUIRE(hybrid->EnsureGpu());
 
     iTVPTexture2D *srcTex = backend.Manager->CreateTexture2D(
