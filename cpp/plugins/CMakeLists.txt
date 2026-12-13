@@ -16,6 +16,9 @@ target_sources(${PROJECT_NAME} PRIVATE
     layerExBTOA.cpp
     LayerExRaster.cpp
     LayerExAreaAverage.cpp
+    shrinkCopy.cpp
+    LayerExImage.cpp
+    AlphaMovie.cpp
     varfile.cpp
     saveStruct.cpp
     getabout.cpp
@@ -67,19 +70,28 @@ endif()
 add_subdirectory(psbfile)
 add_subdirectory(layerExDraw)
 add_subdirectory(motionplayer)
+# 転場プラグイン (krkrsdl3 @c774f5e から移植): スタティックライブラリを WHOLE_ARCHIVE で
+# リンクし、NCB_PRE_REGIST_CALLBACK によるプロバイダ登録がエンジンに確実に残るようにする。
+add_subdirectory(extrans)
+add_subdirectory(extNagano)
 
 add_subdirectory(json)
 add_subdirectory(fstat)
 #add_subdirectory(steam)
 #add_subdirectory(DrawDeviceForSteam)
 target_link_libraries(${PROJECT_NAME} PUBLIC
-    "$<LINK_LIBRARY:WHOLE_ARCHIVE,psbfile,layerExDraw,motionplayer,json,fstat>"
+    "$<LINK_LIBRARY:WHOLE_ARCHIVE,psbfile,layerExDraw,motionplayer,json,fstat,extrans,extNagano>"
 )
 add_library(krkr2plugin INTERFACE)
 target_link_libraries(krkr2plugin INTERFACE "$<LINK_LIBRARY:WHOLE_ARCHIVE,krkr2plugin_impl>")
 
 find_package(fmt CONFIG REQUIRED)
 target_link_libraries(${PROJECT_NAME} PRIVATE fmt::fmt)
+
+# AlphaMovie inflates the alpha plane of alpha_decode_attr == 2 files; zlib is
+# already linked by krkr2core but is needed as a target for this library.
+find_package(ZLIB REQUIRED)
+target_link_libraries(${PROJECT_NAME} PRIVATE ZLIB::ZLIB)
 
 # lzfs decodes LZ4 frames while reading; lz4 is already a manifest dependency.
 find_package(lz4 CONFIG REQUIRED)

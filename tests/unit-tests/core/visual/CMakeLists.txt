@@ -104,6 +104,14 @@ if(TARGET krkr2)
             --output-dir ${CMAKE_BINARY_DIR}/universal-transition)
     set_tests_properties(universal-transition-runtime PROPERTIES TIMEOUT 300 LABELS "integration;visual")
 
+    # extrans / extNagano 转场（krkrsdl3 @c774f5e 移植）：脚本层 Plugins.link 两个
+    # 模块后，beginTransition 必须能按名字解析全部 19 个 provider，并且每条带都
+    # 真正写入像素（provider 的 Process() 跑过）。
+    add_test(NAME extrans-trans-runtime
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/game-smoke/repros/extrans_trans_repro.py
+            --engine $<TARGET_FILE:krkr2>
+            --output-dir ${CMAKE_BINARY_DIR}/extrans-trans)
+    set_tests_properties(extrans-trans-runtime PROPERTIES TIMEOUT 120 LABELS "integration;plugin;trans")
     # 视频叠加层：截帧钩子带 overlay（KRKR2_CAPTURE_OVERLAY=1）+ 不依赖 Timer 的
     # 夹具；断言视频矩形左右半色与两后端像素差，证明 overlay 真的被画出来。
     add_test(NAME video-overlay-runtime

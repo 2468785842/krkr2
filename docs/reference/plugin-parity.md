@@ -32,6 +32,14 @@
 | lzfs（LZ4 frame 存储媒体） | krkrsdl3/lzfs.cpp（改用 `LZ4F_decompress`） | 已编译，单测覆盖往返/截断/非 LZ4 |
 | LayerExRaster（`Layer.copyRaster`） | krkrsdl3/LayerExRaster.cpp | 已编译，仅软件渲染后端可用（GPU 后端无 `_buffer` 时抛异常） |
 | LayerExAreaAverage（`Layer.stretchCopyAA`） | krkrsdl3/LayerExAreaAverage.cpp | 已编译，定点算法照搬上游 |
+2026-12-11 移植的条目（krkrsdl3 `c774f5e`，见下文 [krkrsdl3 对照](#krkrsdl3-对照本地缺失与可参考的实现)）：
+
+| 新增模块 | 来源 | 状态 |
+|---|---|---|
+| shrinkCopy（`Layer.shrinkCopy` / `shrinkCopyFast`） | krkrsdl3/shrinkCopy.cpp（算法原样，仅换 `LayerIntf.h` 缓冲访问与 ncbind 绑定） | 已编译，仅软件渲染后端可用（GPU 后端无 CPU 缓冲时抛异常）；单测覆盖 2×2→1×1 平均值、均色 1/4 缩放、目标裁剪与非法参数 |
+| layerExImage（`Layer.light/colorize/modulate/noise/generateWhiteNoise`） | krkrsdl3/LayerExImage.cpp（内嵌 CxImage 5.99c HSL 例程，保留其版权声明） | 已编译，仅软件渲染后端可用；对 clip ∩ image 生效；单测覆盖 light 公式、对比度钳位、lut 反转、带 padding 的 pitch、白噪灰度/alpha 保持 |
+| AlphaMovie（`AlphaMovie` 类：`open/clear/showNextImage/isPlaying/play/stop/setPosition/setNextMovieFile` + `numOfFrame/frame/loop/nextLoop/preloadSamples/left/top/screenWidth/screenHeight/FPSScale/FPSRate`） | krkrsdl3/AlphaMovie.cpp（熵解码与 8×8 IDCT 源自 IJG，保留其声明；alpha 面 zlib 解压） | 已编译，仅软件渲染后端可用；`showNextImage` 直接写层 CPU 缓冲（不再分配 `tTVPBaseTexture`）；单测用脚本生成的最小 `.amv` 夹具解码 DC-only 帧 |
+| extrans / extNagano（19 种转场：`wave`、`mosaic`、`turn`、`rotatezoom`、`rotatevanish`、`rotateswap`、`ripple`；`3duniversal`、`blurfade`、`scanline`、`zoomfade`、`rgbfade`、`spin`、`flutter`、`book`、`imagewipe`、`honeyturn`、`morphing`、`multiripple`） | krkrsdl3/plugins/extrans + extNagano（`NCB_MODULE_NAME` 改 `TJS_W`，`TVPTrans.h`/`TVPMsg.h` 映射到 `TransIntf.h`/`MsgIntf.h`，`turntrans_table.cpp` 原样保留；本仓库 `iTVPScanLineProvider` 无 `GetScanLine*`，用 `TransScanLine.h` 适配到 `iTVPTexture2D`） | 已编译，按行读写 CPU 像素；单测覆盖 19 个 provider 名可被 `TVPFindTransHandlerProvider` 查到，冒烟 `Plugins.link` 后 `beginTransition` 全部 19 个名字都能开始并写入像素 |
 
 最需要优先处理的问题：
 
@@ -389,15 +397,15 @@ SDL3 跨平台移植，`plugins/` 下的代码已去掉大量 Win32/DirectX 依�
 
 | 模块 | 实际作用（据源码） | 参考文件 | 依赖 | 优先级 |
 |---|---|---|---|---|
-| extrans | 5 种转场 wave/mosaic/turn/rotate/ripple，用 `transhandler.h` + provider 注册 | `plugins/extrans/`（16 文件 533KB） | 无（本地已有 `TVPAddTransHandlerProvider`，`cpp/core/visual/TransIntf.cpp:289`） | 高 |
-| extNagano | 12 种转场：3duniversal/blurfade/scanline/zoomfade/rgbfade/spin/flutter/book/imagewipe/honeyturn/morphing/multiripple；已去 tp_stub | `plugins/extNagano/`（26 文件 199KB） | 同上 | 高 |
-| AlphaMovie | `.amv` 带 alpha 视频：自解 JPEG（内建 IJG 表）+ zlib，逐帧写 Layer；API 为 `open/play/stop/isPlaying/clear/showNextImage/setPosition/setNextMovieFile` + `frame/loop/numOfFrame/…` | `plugins/AlphaMovie.cpp`（2089 行） | zlib（已有） | 高 |
+| extrans | 7 种转场 wave/mosaic/turn/rotatezoom/rotatevanish/rotateswap/ripple，用 `transhandler.h` + provider 注册 | `plugins/extrans/`（16 文件 533KB） | 无（本地已有 `TVPAddTransHandlerProvider`，`cpp/core/visual/TransIntf.cpp:289`） | **已实现（2026-12-11）** |
+| extNagano | 12 种转场：3duniversal/blurfade/scanline/zoomfade/rgbfade/spin/flutter/book/imagewipe/honeyturn/morphing/multiripple；已去 tp_stub | `plugins/extNagano/`（26 文件 199KB） | 同上 | **已实现（2026-12-11）** |
+| AlphaMovie | `.amv` 带 alpha 视频：自解 JPEG（内建 IJG 表）+ zlib，逐帧写 Layer；API 为 `open/play/stop/isPlaying/clear/showNextImage/setPosition/setNextMovieFile` + `frame/loop/numOfFrame/…` | `plugins/AlphaMovie.cpp`（2089 行） | zlib（已有） | **已实现（2026-12-11）** |
 | util_generic | `Digest.sha256` 等小工具；krkrsdl3 注释称部分游戏的 `patch.tjs` 会用它算资源键 | `plugins/util_generic.cpp`（94 行） | sha256 实现 | **已实现（2026-12-01）** |
 | lzfs | 注册存储媒体，读取时透明识别并解 LZ4 frame | `plugins/lzfs.cpp`（393 行） | lz4（已有） | **已实现（2026-12-01）** |
-| LayerExImage | `lut/light/colorize/modulate/noise/generateWhiteNoise` | `plugins/LayerExImage.cpp`（475 行） | 无（内嵌 CxImage 算法） | 中高 |
+| LayerExImage | `lut/light/colorize/modulate/noise/generateWhiteNoise` | `plugins/LayerExImage.cpp`（475 行） | 无（内嵌 CxImage 算法） | **已实现（2026-12-11）** |
 | LayerExRaster | `copyRaster`（波纹折射式拷贝） | `plugins/LayerExRaster.cpp`（117 行） | 无 | **已实现（2026-12-01）** |
 | LayerExAreaAverage | `stretchCopyAA`（定点面积平均缩放） | `plugins/LayerExAreaAverage.cpp`（231 行） | 无 | **已实现（2026-12-01）** |
-| shrinkCopy | `Layer.shrinkCopy` / `shrinkCopyFast` | `plugins/shrinkCopy.cpp`（580 行） | 无 | 中 |
+| shrinkCopy | `Layer.shrinkCopy` / `shrinkCopyFast` | `plugins/shrinkCopy.cpp`（580 行） | 无 | **已实现（2026-12-11）** |
 | sqlite3 | `sqlite3` 类 + `xp3_vfs`（直接以 XP3 为 VFS 开库） | `plugins/sqlite3/`（7 文件，含 4.7MB `sqlite3.c`） | sqlite3 合并源码 | 中 |
 | Kirikiroid2 | 兼容层：`_str_ord`、`Storages.setTextEncoding`、TAR/ZIP/7Z 归档、JPEG/PNG/WebP/BPG 加载器 | `plugins/Kirikiroid2/`（123 文件 1.4MB） | 归档与图像格式本地均已内建 | 中（只差两个符号） |
 | LayerExSave | 上游保存图层为图像；**krkrsdl3 里是 0 字节空文件** | — | — | 低（改用 wamsoft/layerExSave） |
@@ -431,7 +439,7 @@ SDL3 跨平台移植，`plugins/` 下的代码已去掉大量 Win32/DirectX 依�
 
 1. `util_generic`（`Digest.sha256`）、`lzfs`、Kirikiroid2 的两个兼容符号（`_str_ord`、`Storages.setTextEncoding`）：
    成本最低，且能直接消除 `Plugins.link` 后的“函数不存在”类报错。
-2. `extrans` + `extNagano`：游戏里 `trans` 指定未注册的转场名会直接失败，覆盖面最大，引擎侧 API 已就绪。
+2. `extrans` + `extNagano`：游戏里 `trans` 指定未注册的转场名会直接失败，覆盖面最大，引擎侧 API 已就绪。**已实现（2026-12-11）**。
 3. `AlphaMovie`：既补一种真实格式，也是 `layerExMovie` 左右分割 α 失效的替代路径。
 4. `LayerExImage`/`LayerExRaster`/`LayerExAreaAverage`/`shrinkCopy`：纯 CPU 图层操作，可复用 `layerExBase.hpp` 与 `LayerIntf.h`。
 5. 用 krkrsdl3 的 `json`、`win32dialog`、`textrender` 替换本地桩/残缺实现。
@@ -441,6 +449,30 @@ SDL3 跨平台移植，`plugins/` 下的代码已去掉大量 Win32/DirectX 依�
 但部分文件带独立来源——`AlphaMovie.cpp` 含 IJG JPEG/CxImage 代码、`LayerExImage.cpp` 源自
 CxImage 5.99c、`extNagano` 是 Ghidra 重建的双许可（吉里吉里 + GPL）。按本仓库
 [外部参考](upstream.md) 的约定，引用时记录来源提交、文件与原许可。
+
+已移植各件的许可记录（`docs/reference/plugins.md` 有同样的条目）：
+
+- `shrinkCopy.cpp`：来源 krkrsdl3 `plugins/shrinkCopy.cpp` @c774f5e，原插件
+  wtnbgo/shrinkCopy，吉里吉里许可；算法逐行保留，错误码语义（`TJS_E_INVALIDPARAM`、
+  完全裁剪时静默成功）与上游一致，仅 GPU 后端（无 CPU 缓冲）改为抛异常。
+- `LayerExImage.cpp`：来源 krkrsdl3 `plugins/LayerExImage.cpp` + `.h` @c774f5e，原插件
+  wtnbgo/layerExImage；`RGBtoHSL`/`HSLtoRGB`/`HueToRGB` 来自 CxImage 5.99c
+  （Davide Pizzolato，原始 CImage 实现版权 1995 Alejandro Aguilar Sierra），
+  文件头保留 CxImage 声明并通过 `TVPAddImportantLog` 输出。`lut(BYTE*)` 与上游一样
+  不暴露给 TJS。
+- `AlphaMovie.cpp`：来源 krkrsdl3 `plugins/AlphaMovie.cpp` @c774f5e，原 DLL 由
+  kaede-software 发布；熵解码与 IDCT 带 Independent JPEG Group（Thomas G. Lane，
+  1991-1998）声明，文件头完整保留 IJG 许可文本；alpha_decode_attr == 2 的 alpha 面用
+  zlib `uncompress` 展开。解码核心（`BufferManager`、Huffman 表、`jpeg_idct_data`、
+  `DecodeAndConvertToRGBA`）原样搬运，仅把 `TJS_N` 换成 `TJS_W`。
+- `cpp/plugins/extrans/`：来源 krkrsdl3 `plugins/extrans/` @c774f5e（extrans.cpp、wave、mosaic、turn、rotatetrans、
+  rotatebase、ripple、turntrans_table 及对应头文件）。原为吉里吉里2 内建 extrans（krkrz/SamplePlugin 同源，W.Dee），
+  吉里吉里许可。`turntrans_table.cpp` 常量表逐字节保留；ripple 的 SSE2 分派改用本仓库 `environ/DetectCPU.h`，
+  非 x86 自动回落 C 版本。
+- `cpp/plugins/extNagano/`：来源 krkrsdl3 `plugins/extNagano/` @c774f5e（13 个源文件 + common.h）。原 DLL
+  （extNagano.dll 1.2.4.726，2006，ヤマモト / Shun / chiyoclone.net / シノハラ）是吉里吉里许可与 GPL 的双许可；
+  krkrsdl3 版是原始源码遗失后按残留 DLL 的 Ghidra 解析重建的版本，声明按吉里吉里本体许可使用，本移植沿用该声明
+  （`extNagano.cpp` 文件头）。两个目录各带一份 `TransScanLine.h`（本仓库新增，非上游文件）。
 
 ## 跨插件共性问题
 

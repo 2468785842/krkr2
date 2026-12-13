@@ -41,7 +41,9 @@ set(KRKR2_TEST_DIRS_full
     core/semantics
     core/tjs2
     core/visual
+    plugins/extrans
     plugins/json
+    plugins/layer_ports
     plugins/motionplayer
     plugins/psbfile
     plugins/util_generic
