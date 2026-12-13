@@ -760,6 +760,86 @@ krkr2 在 headless 下正常启动到标题（exit 0，`out/krkr2_loose2.out`）
   备用通道没有用到（引擎没有可设标题的 TJS 属性）。
 
 
+## E-mote 调用差分（motionplayer / emoteplayer）
+
+原版 exe 与 krkr2 的 E-mote 原生调用和结构体值可以直接对拍，格式见
+[`emote-schema.md`](emote-schema.md)。四个文件：
+
+| 文件 | 作用 |
+|---|---|
+| `emote-schema.md` | JSONL 事件格式（`C` 调用前 / `R` 返回 / `S` 帧状态 / `O` 对象）与 `this` 对象结构约定 |
+| `emote_copy.py` | 给原版建硬链接工作副本（原目录只读，引擎只写 `savedata/`） |
+| `emote_state.js` | 只读探针：hook 顶点遍历入口，按 `S` 输出参数表与节点几何 |
+| `emote_drive.js` | 自驱动探针：在消息泵线程上执行 TJS（`kag.process` + 反复 `trigger("click")`），同时输出 `S` |
+| `emotediff.py` | 两侧 JSONL 对齐比对，报第一处分歧的四项（函数、入参、内存字段、两侧值） |
+
+### 为什么需要自驱动
+
+原版是 GUI exe，`run.py` 没有 `step`。光调 `kag.process("start.ks","*start")` 进不去正篇，
+必须像 `tools/game-smoke/games/nekopara-vol1/README.md` 那样连续点击推进对话。
+`emote_drive.js` 因此自己捕获插件导出表（`V2Link` → exporter），取
+`TVPExecuteExpression`，在**消息泵线程**上按阶段执行 TJS；`TVPExecuteExpression`
+不能从 Frida 定时器线程直接调。
+
+### 两条必踩的坑
+
+- **原版不需要解密种子**：`Motion.ResourceManager.setEmotePSBDecryptSeed(...)` 只对本仓库引擎有意义，
+  在原版上调用会抛 `system error`。原版 DLL 自带密钥。
+- **布局偏移必须验证后再读**：探针按 vol0 实测偏移读 `player+0x2E8` 参数表与
+  `player+0x64` 节点数组；换作品或换 DLL 版本先用小样本验证首帧合理，
+  读之前用 `Process.findRangeByAddress` 确认可读，否则会访问违例。
+
+### 一份 steps.json 驱动两侧
+
+`tools/game-smoke/games/<id>/steps.json` 不区分引擎：同一份既能喂
+`tools/game-smoke/core/run_steps.py`（本仓库），也能喂
+`tools/reference-exe/frida/steps_run.py`（原版 exe）。后者把每个 action 翻译成
+`steps_drive.js` 里的 TJS 调用，在消息泵线程上顺序执行。
+
+动作语义与 `run_steps.py` 对齐：`step`（按 fps 折算墙钟等待）、`eval`、`text`、
+`click`（`kag.conductor.trigger("click")`）、`quit`；`screenshot`/`checkpoint`
+在原版侧只记账（帧由 `run.py --gdi --shot-*` 采集）。
+
+**步骤级过滤**：给步骤加 `"only": "engine"` 或 `"only": "reference"`（也可写数组），
+两侧都会跳过不属于自己的步骤。典型用途是解密种子——它只对本仓库引擎有意义，
+原版 DLL 自带密钥，调 `setEmotePSBDecryptSeed` 会抛 `system error`：
+
+```json
+{ "action": "eval", "only": "engine",
+  "script": "Motion.ResourceManager.setEmotePSBDecryptSeed(742877301);" }
+```
+
+缺省（不写 `only`）两侧都执行。
+
+```sh
+python tools/reference-exe/frida/steps_run.py nekopara-vol0 \
+    --source "<GAME_ROOT>" --out out/steps_vol0_orig.jsonl
+```
+
+### 运行
+
+```sh
+# 1) 建只读工作副本（原目录不动）
+python tools/reference-exe/frida/emote_copy.py \
+    --source "<GAME_ROOT>" --dest out/refgame/<GAME>
+
+# 2) 原版侧：自驱动 + 记录
+python tools/reference-exe/frida/run.py --game-dir out/refgame/<GAME> \
+    --exe <GAME_EXE> --no-hash --script emote_drive.js \
+    --duration 130 --out out/emote_orig.jsonl
+
+# 3) 本仓库侧：同一段流程
+KRKR2_MOTION_STATE_DUMP=out/emote_cand.jsonl \
+    python tools/game-smoke/core/run_game.py <game-id> --source "<GAME_ROOT>"
+
+# 4) 比对
+python tools/reference-exe/frida/emotediff.py \
+    --original out/emote_orig.jsonl --candidate out/emote_cand.jsonl \
+    --out out/emote_diff.json
+```
+
+退出码与 `tjsdiff.py` 一致：`0` 一致、`1` 有差异、`2` 输入不可用。
+
 ## 实测结论
 
 **M0a（启动确认）**：`サノバウィッチ.exe` 直接运行即到标题画面，日文渲染正常，

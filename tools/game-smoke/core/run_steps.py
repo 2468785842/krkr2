@@ -188,6 +188,18 @@ def run_steps(engine, root, steps, output_dir, hash_set="hash",
                         stderr_path=str(output_dir / "engine.err.log")) as client:
         for index, step in enumerate(steps["steps"], 1):
             action = step["action"]
+            # 步骤级过滤：同一个 steps.json 也驱动原版 exe
+            # （tools/reference-exe/frida/steps_run.py）。`only` 为 "engine" 时
+            # 只在本仓库引擎执行（例如只有本引擎需要的 E-mote 解密种子），
+            # "reference" 时只在原版执行；缺省两侧都跑。
+            only = step.get("only")
+            if only is not None:
+                targets = [only] if isinstance(only, str) else list(only)
+                if "engine" not in targets and "both" not in targets:
+                    record = {"index": index, "action": action,
+                              "skipped": "only=" + ",".join(map(str, targets))}
+                    results.append(record)
+                    continue
             record = {"index": index, "action": action}
             try:
                 if action == "step":
