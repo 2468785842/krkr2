@@ -84,16 +84,24 @@ class ScriptWiringTest(unittest.TestCase):
     """CI 面上的入口脚本：凡是有非 ASCII 帮助/输出的，都必须接上 helper。"""
 
     def entry_scripts(self):
+        # 顶层 tools/*.py（fetch-docs、gen-api-docs 等）不在子目录里，单独枚举。
         for name in GUARD_DIRS:
-            for path in sorted((TOOLS / name).rglob("*.py")):
-                text = path.read_text(encoding="utf-8")
-                if "__main__" not in text:
-                    continue
-                try:
-                    tree = ast.parse(text)
-                except SyntaxError:
-                    continue
-                yield path, text, tree
+            yield from self._entry_scripts_under(TOOLS / name)
+        for path in sorted(TOOLS.glob("*.py")):
+            yield from self._entry_scripts_under(path)
+
+    @staticmethod
+    def _entry_scripts_under(base):
+        paths = [base] if base.is_file() else sorted(base.rglob("*.py"))
+        for path in paths:
+            text = path.read_text(encoding="utf-8")
+            if "__main__" not in text:
+                continue
+            try:
+                tree = ast.parse(text)
+            except SyntaxError:
+                continue
+            yield path, text, tree
 
     @staticmethod
     def has_non_ascii_output(tree):

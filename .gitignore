@@ -13,6 +13,9 @@
 .act/
 __pycache__/
 
+# skills/ 引用的第三方文档与源码缓存，由 tools/fetch-docs.py 下载
+/.docs-cache/
+
 local.properties
 
 java_pid*.hprof
