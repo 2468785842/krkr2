@@ -34,12 +34,10 @@ KrKr2 是 C++17 的跨平台吉里吉里运行环境。项目概览见[中文 RE
 
 ### 与原版行为差异的定位顺序
 
-对比原版 exe 的脚本可观察行为时，按以下顺序，不要先铺静态分析或凭日志猜语义：
-
-1. **脚本入参**：先读游戏自己的 TJS（`system/*.tjs` 等）实际调用点，记录函数名、参数、单位与调用时序。例：`_player.setRotate(-src._imagerotate * Math.PI * 2 / 360)` 说明该 API 收弧度。
-2. **C++ 入参/出参 + 内存**：用 `tools/reference-exe` 在原版副本上 hook 对应 C++ 函数，记录入参、返回值，以及调用前后关键内存字段的变化（如 `root.delta.angle`、`playingTimelineLabels`、`blendRatio`、control track 的 cursor/target、`parameterEntry->value`）。
-3. **对比**：同一入参下比较原版与本地引擎的出参/内存；第一处不一致就是根因，再改代码。参考实现只用于确认语义，不替代前两步。
-4. 结论必须落到“函数、入参、内存字段、原版值/我方值”四项；缺一项不算定位完成。
+krkr2 的表现与原版不一致时，按 [krkr-game-debug](.agents/skills/krkr-game-debug/SKILL.md) 的
+[与原版对照](.agents/skills/krkr-game-debug/reference-compare.md) 做：先读游戏的调用点，再读 KiriKiri Z 源码，
+然后用 `tools/reference-exe` 在原版 exe 上取数据，比较并找到第一处不一致。不要先铺静态分析，也不要凭日志猜语义；
+结论必须落到"函数、入参、观察到的字段、原版值/我方值"四项。
 
 ## AI 工作记录与技能
 
@@ -50,9 +48,23 @@ KrKr2 是 C++17 的跨平台吉里吉里运行环境。项目概览见[中文 RE
 项目技能按任务读取，不要求每次运行全部流程：
 
 - [krkr-verify](.agents/skills/krkr-verify/SKILL.md)：选择构建/测试范围，检查实际注册与结果证据。
-- [krkr-game-debug](.agents/skills/krkr-game-debug/SKILL.md)：隔离游戏插装、截图交互、异常栈和兼容边界。
+- [krkr-game-debug](.agents/skills/krkr-game-debug/SKILL.md)：隔离游戏插装、无头推进与取证；与原版不一致时按它的对照流程定位。
 - [krkr-review](.agents/skills/krkr-review/SKILL.md)：未推送改动的代码 review 与 clang-format 20 格式化。
 - [krkr-docs](.agents/skills/krkr-docs/SKILL.md)：文档与 note 的核对、更新和生命周期迁移。
+- [tjs-semantics](.agents/skills/tjs-semantics/SKILL.md)：编写或调试 TJS2 脚本、修改 `cpp/core/tjs2` 之前先加载；提供 TJS2 与 JS 的差异、最小复现方法。
+- [kag-syntax](.agents/skills/kag-syntax/SKILL.md)：编写或调试 KAG3 脚本（`.ks`、宏、标签、`[iscript]`）之前先加载；提供标签索引、流程控制规则和 KAG3 系统结构。
+- [engine-api](.agents/skills/engine-api/SKILL.md)：在脚本里调用引擎内置类（`Layer`、`Window`、`System` 等）或修改其原生绑定之前先加载；提供成员、签名、源码位置和实现状态。
+- [plugin-api](.agents/skills/plugin-api/SKILL.md)：新增或移植内建插件（`cpp/plugins`）、用 ncbind 登记 C++ 类、排查 `Plugins.link` 失败之前先加载；说明插件是静态编译的，与原版的 DLL 插件约定不兼容。
+
+编写 TJS2 脚本前先加载 [tjs-semantics](.agents/skills/tjs-semantics/SKILL.md)，不要按 JavaScript 的习惯推断行为。
+修复了因误解 TJS2 语义导致的 bug 后，把结论和证据追加到该技能的 `pitfalls.md` 或 `krkr2-divergences.md`。
+编写 KAG3 脚本前先加载 [kag-syntax](.agents/skills/kag-syntax/SKILL.md)；`.ks` 不是 TJS，标签的行为以 `krkrz/kag3` 的系统脚本为准。
+确认了新的标签行为后，把结论和证据追加到该技能的对应子文件。
+调用引擎内置类前先加载 [engine-api](.agents/skills/engine-api/SKILL.md)；`classes/` 下的类参考由
+`python tools/gen-api-docs.py` 生成，不要手改，补充和状态写进该技能的 `overrides/<类名>.md`（须附证据）。
+新增或移植插件前先加载 [plugin-api](.agents/skills/plugin-api/SKILL.md)；krkr2 的内建插件是静态编译的，
+不能加载外部的 `.dll`、`.so`、`.tpm`，`Plugins.link` 失败也不抛异常，要以日志为准。
+外部手册与参考源码用 `python tools/fetch-docs.py` 下载到不入库的 `.docs-cache/`，不要复制进仓库。
 
 技能正文保存在仓库；是否自动发现由当前宿主决定，未发现时直接按上述路径读取。
 review、格式化、文档与 note 收尾是交付的固定环节：动手前先加载

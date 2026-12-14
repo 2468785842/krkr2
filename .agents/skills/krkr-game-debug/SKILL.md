@@ -1,6 +1,6 @@
 ---
 name: krkr-game-debug
-description: 在隔离副本上以无头宿主 + JSON-RPC 推进真实游戏与自制脚本，复现窗口、菜单、对话框、崩溃与渲染/兼容问题，并用引擎软件帧、图层树与帧哈希取证；需要运行真实游戏、判断脚本行为或做运行时对比时使用。
+description: 在隔离副本上以无头宿主 + JSON-RPC 推进真实游戏与自制脚本，复现窗口、菜单、对话框、崩溃与渲染/兼容问题，并用引擎软件帧、图层树与帧哈希取证；krkr2 的表现与原版不一致、需要对照 KiriKiri Z 源码或原版 exe 时也使用。
 ---
 
 # KrKr2 运行时调试
@@ -17,6 +17,12 @@ python tools/game-smoke/core/run_game.py <game-id> --source <游戏安装目录>
 一条命令：准备独立副本 → 按 `games/<id>/steps.json` 跑无头宿主 → 输出 PNG、剧情位置、帧哈希。
 完整命令表（含 `--diff` 双引擎对拍、`--game-root`、退出码）与 `steps.json` 动作规格只在
 [游戏与交互测试](../../../docs/guides/game-testing.md)，本技能不复写。
+
+## 按需读取
+
+- [reference-compare.md](reference-compare.md)：krkr2 的表现和原版不一致时读。按顺序说明怎样读调用点、查 Z 源码、
+  用 `tools/reference-exe` 取原版数据并比较，以及两个脚本后端之间怎样对照。
+- [source-map.md](source-map.md)：需要知道某个功能在 krkr2 和 KiriKiri Z 里各在哪个源文件时读。
 
 ## 1. 清单（开跑前逐条确认）
 
@@ -56,14 +62,16 @@ python tools/game-smoke/core/run_game.py <game-id> --source <游戏安装目录>
 `inXP3archivePacked=0`，正篇起不来）；`world_object.playerExecMode` 在 `Config.tjs` 之前就
 初始化为 0，需要显式补 1。
 
-## 4. 差分与插件定位
+## 4. 与原版不一致时
 
-- **执行轨迹**：`CIAL_TRACE_EXEC=1` 与 `TJS_TRACE_EXEC=1` 各跑一次同一副本，
-  `python3 tools/trace/diff_exec_trace.py cial.log tjs2.log` 对拍；
-  `*_TRACE_EXEC_SOURCE=<源码名>` 限制到确定性窗口。
-- **双后端**：同一解包目录分别跑 `out/macos/ciallang/bin/krkr2` 与
-  `out/macos/tjs2-current/bin/krkr2`，按 `POS` 行对齐后 diff；Ciallang 侧可开
-  `CIAL_TRACE_MEMBER`/`CIAL_TRACE_CALL`/`CIAL_DUMP_FUNC_SOURCE`。
+表现和原版（KiriKiri Z / 吉里吉里 2）不同时，按 [reference-compare.md](reference-compare.md) 的顺序做：
+读游戏的调用点 → 读 Z 源码 → 用 `tools/reference-exe` 在原版 exe 上取数据 → 比较并找到第一处不一致 →
+写测试、把结论写回对应的技能。krkr2 模块与 Z 源码的对应位置见 [source-map.md](source-map.md)。
+
+对比两个脚本后端（TJS2 与可选的 Ciallang）时，两者编在同一二进制里，用 `--script-backend` 切换；
+需要定位到函数和参数时用 `TJS_TRACE_EXEC=1` / `CIAL_TRACE_EXEC=1` 配合 `tools/trace/diff_exec_trace.py`。
+命令见 [reference-compare.md](reference-compare.md)。Ciallang 尚未与原版对齐，不能用它推断原版行为。
+
 - **插件实现**：`Plugins.link("x.dll")` 的模块名对应 `cpp/plugins/` 里的
   `NCB_MODULE_NAME`；文件名可能不同（`perspective.dll`→`layerExPerspective.cpp`）。
   未内建的插件加载失败只记日志，不能把日志的 Success/Failed 当作脚本行为已生效。
