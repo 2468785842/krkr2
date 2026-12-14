@@ -3,7 +3,7 @@ name: Headless foundation tests
 on:
   push:
     branches: [main, dev]
-    paths: ['cpp/core/**', 'cpp/plugins/**', 'tests/**', 'tools/xp3/**', 'tools/game-smoke/**', 'scripts/tests/**', 'cmake/**', 'CMakeLists.txt', 'vcpkg*.json', 'vcpkg/**', '.github/workflows/headless-tests.yml']
+    paths: ['cpp/core/**', 'cpp/plugins/**', 'tests/**', 'tools/xp3/**', 'tools/game-smoke/**', 'tools/gen-api-docs.py', 'tools/fetch-docs.py', 'scripts/tests/**', 'cmake/**', 'CMakeLists.txt', 'vcpkg*.json', 'vcpkg/**', '.agents/skills/engine-api/**', '.github/workflows/headless-tests.yml']
   pull_request:
     branches: [main, dev]
   workflow_dispatch:
@@ -257,3 +257,19 @@ jobs:
             out/config/compile_commands.json
             out/config/vcpkg_installed/vcpkg/status
           if-no-files-found: ignore
+
+  # engine-api 的类参考必须与原生绑定代码保持一致。只依赖 Python 和网络，不需要构建。
+  api-docs:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Fetch the manual cache used for signatures
+        shell: bash
+        run: python tools/fetch-docs.py --only krkr2doc
+      - name: Check that generated class references are up to date
+        shell: bash
+        # 退出码 1 表示 classes/ 与原生绑定不一致：本地运行 python tools/gen-api-docs.py 重新生成并提交。
+        run: python tools/gen-api-docs.py --check
