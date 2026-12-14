@@ -62,6 +62,15 @@ jobs:
             -DVCPKG_OVERLAY_TRIPLETS="$PWD/out/triplets" \
             -DVCPKG_INSTALL_OPTIONS=--clean-after-build
           cmake --build --preset 'linux-release' --parallel 2
+      # GPU 是唯一渲染后端：托管 runner 没有 GPU 驱动，整轮 ctest 里的 runtime 用例也会启动
+      # 引擎，因此必须在跑测试前装好软件 Vulkan（Mesa lavapipe）并固定 ICD。
+      - name: Install software Vulkan (lavapipe) for GPU backend
+        run: |
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers vulkan-tools
+          ls /usr/share/vulkan/icd.d/
+          # 只留 lavapipe 一个 ICD，避免 runner 上偶发其它 ICD 让结果不可复现。
+          echo "VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json" >> "$GITHUB_ENV"
+          echo "VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json" >> "$GITHUB_ENV"
       - name: Run unit and script contracts
         run: |
           ctest --test-dir out/linux/release -N
@@ -73,11 +82,7 @@ jobs:
       # 不是硬件/性能证据。真驱动证据见 windows-gpu（self-hosted）作业。
       - name: Software Vulkan (lavapipe) correctness gate
         run: |
-          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers vulkan-tools
           ls /usr/share/vulkan/icd.d/
-          # 只留 lavapipe 一个 ICD，避免 runner 上偶发其它 ICD 让结果不可复现。
-          export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
-          export VK_DRIVER_FILES="$VK_ICD_FILENAMES"
           python3 tools/trace/vulkan_device_probe.py --require-device
           # --require-hardware 在只有 lavapipe 时必须失败：这条断言守住"不要拿软件 Vulkan
           # 当硬件证据"的边界。
