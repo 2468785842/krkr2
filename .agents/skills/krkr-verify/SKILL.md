@@ -23,9 +23,10 @@ description: 为 KrKr2 的 C++、CMake 或后端改动选择并执行构建与�
 - 文档或技能调整只做相应路径、元数据与 diff 检查；新脚本验证实际行为。
 - 配置管理器/JSON/宿主资源可选独立 `config` 范围，预期 22 项，只需 nlohmann-json、Catch2 和系统线程库。
 - 改渲染器注册、管理界面裁剪或静态链接，须用 `KRKR2_ENABLE_UI_TEST_DRIVER=OFF` 的普通应用
-  验证软件自制场景，并核对实际注册工厂和普通构建的编译/链接清单。
-  Windows/Linux/macOS SDL3 目标仅注册软件渲染器，使用 `imageops_repro.py --renderer software`；
-  不把旧 OpenGL 偏好回退当作 OpenGL 验收。
+  验证自制场景，并核对实际注册工厂和普通构建的编译/链接清单。
+  Windows/Linux/macOS/Android SDL3 目标只注册 GPU 渲染后端 `hardware`（软件渲染管理器与
+  `--renderer` 已删除，见 [纹理呈现](../../../docs/subsystems/render-presentation.md#架构决定gpu-唯一渲染后端)）；
+  图像算法探针用 `imageops_repro.py`（不传 `--renderer`）。不把旧 OpenGL 偏好回退当作 OpenGL 验收。
   无头 Linux 的脚本窗口测试需经 `xvfb-run`。
 
 Windows 应用统一使用 `windows-debug`，不再使用宿主专用预设。

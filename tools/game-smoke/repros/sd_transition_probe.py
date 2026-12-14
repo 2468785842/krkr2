@@ -62,7 +62,7 @@ def advance(client, frames, count):
             client.evaluate(f"transitions[{index}].update()")
 
 
-def run(engine, output_dir, tag, renderer, frames, seed, methods):
+def run(engine, output_dir, tag, frames, seed, methods):
     """Run the scene on one backend; return captures, log and evidence tier.
 
     证据分级沿用 `backend_evidence`（t44 定的统一口径）：只有日志里出现
@@ -72,8 +72,8 @@ def run(engine, output_dir, tag, renderer, frames, seed, methods):
     output_dir.mkdir(parents=True, exist_ok=True)
     log = output_dir / f"{tag}.log"
     shot = output_dir / f"{tag}.bmp"
+    # t9：GPU 是唯一后端，不再传 --renderer。
     with HeadlessClient(engine, SCENE, seed=seed,
-                        engine_args=(f"--renderer={renderer}",),
                         stderr_path=str(log)) as client:
         count = int(client.evaluate("transitions.count"))
         if count <= 0:
@@ -85,8 +85,8 @@ def run(engine, output_dir, tag, renderer, frames, seed, methods):
         lines = log.read_text(errors="replace").splitlines()
     except OSError:
         pass
-    tier, detail = backend_evidence.classify_run(lines, renderer, methods)
-    return {"tag": tag, "renderer": renderer, "count": count,
+    tier, detail = backend_evidence.classify_run(lines, "hardware", methods)
+    return {"tag": tag, "renderer": "hardware", "count": count,
             "screenshot": str(shot), "log": str(log),
             "tier": tier, "detail": detail, "takeover": sorted(
                 set(backend_evidence.takeover_methods(lines)) & set(methods))}
@@ -141,9 +141,6 @@ def main(argv=None):
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--threshold", type=int, default=1,
                         help="allowed per-channel delta between backends")
-    parser.add_argument("--renderer", default="auto",
-                        choices=("auto", "software", "hardware"),
-                        help="只跑一侧（auto 两侧都跑并分别记录证据）")
     parser.add_argument("--require-gpu", action="store_true",
                         help="要求至少一侧给出 GPU 接管证据（GPU CI 用；"
                              "CPU-only 环境会就此失败，属预期）")
@@ -168,15 +165,15 @@ def main(argv=None):
     os.environ["KRKR2_GPU_STATS"] = "1"
 
     methods = set(EXPECTED)
-    wanted = ("software", "hardware") if args.renderer == "auto" \
-        else (args.renderer,)
+    # t9：GPU 唯一后端——同一后端跑两遍做确定性门限，不再与软件后端对拍。
+    wanted = ("hardware", "hardware-repeat")
     results = []
-    for renderer in wanted:
+    for tag in wanted:
         try:
-            results.append(run(engine, output_dir, renderer, renderer,
+            results.append(run(engine, output_dir, tag,
                                args.frames, args.seed, methods))
         except (HeadlessError, OSError) as error:
-            results.append({"renderer": renderer,
+            results.append({"renderer": "hardware", "tag": tag,
                             "unavailable": str(error).splitlines()[0]})
 
     comparison = None
@@ -189,7 +186,7 @@ def main(argv=None):
         "frames": args.frames,
         "engine": str(engine),
         "threshold": args.threshold,
-        "renderer_mode": args.renderer,
+        "renderer_mode": "hardware-only",
         "require_gpu": args.require_gpu,
         "results": results,
         "evidence": [{"renderer": renderer, "tier": tier, "detail": detail}
@@ -209,8 +206,7 @@ def main(argv=None):
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
     else:
-        print(f"scene {SCENE.name}  frames={args.frames}  "
-              f"renderer={args.renderer}")
+        print(f"scene {SCENE.name}  frames={args.frames}  renderer=hardware-only")
         for renderer, tier, detail in evidence:
             print(f"evidence {renderer:8s} tier={tier}  ({detail})")
         for note in notes:

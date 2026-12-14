@@ -23,6 +23,13 @@
 | 桩实现 | 3 | steam、fftgraph、win32dialog |
 | 未编译 | 1 | DrawDeviceForSteam |
 
+> **GPU-only 下的接口现状**：软件渲染后端已删除，`layerExBase_GL` 的 buffer 判据改为
+> `CanAccessLayerPixels()`（唯一 GPU 管理器恒 true），buffer 来自
+> `GetMainImagePixelBufferForWrite()` 的 CPU 镜像（按需物化，写扫描线是整层物化安全网）。
+> 下表"仅软件渲染后端可用"是迁移前的旧状态，现应读作"依赖 CPU 镜像缓冲的插件路径"；算法单测
+> 已覆盖，但 GPU 后端下的真实游戏/场景验收未单列（见
+> [纹理呈现 · 架构决定](../subsystems/render-presentation.md#架构决定gpu-唯一渲染后端)）。
+
 2026-12-01 补齐的条目（原表为“本地缺失”，见 [krkrsdl3 对照](#krkrsdl3-对照本地缺失与可参考的实现)）：
 
 | 新增模块 | 来源 | 状态 |
@@ -30,15 +37,15 @@
 | json（`evalJSON`/`evalJSONStorage`/`saveJSON`/`toJSONString`） | 重写，语义对照 wamsoft/json 与 krkrsdl3/json.cpp | 已编译，纯函数层单测通过；TJS 绑定层未实跑 |
 | util_generic（`Digest.sha256`、`tpdm*`） | krkrsdl3/util_generic.cpp | 已编译，单测覆盖 SHA-256 向量；字符串按 UTF-16LE 字节哈希以与旧 DLL 一致 |
 | lzfs（LZ4 frame 存储媒体） | krkrsdl3/lzfs.cpp（改用 `LZ4F_decompress`） | 已编译，单测覆盖往返/截断/非 LZ4 |
-| LayerExRaster（`Layer.copyRaster`） | krkrsdl3/LayerExRaster.cpp | 已编译，仅软件渲染后端可用（GPU 后端无 `_buffer` 时抛异常） |
+| LayerExRaster（`Layer.copyRaster`） | krkrsdl3/LayerExRaster.cpp | 已编译；经 `layerExBase` 的 CPU 镜像缓冲工作（`CanAccessLayerPixels()` 恒 true；buffer 为空时仍抛异常） |
 | LayerExAreaAverage（`Layer.stretchCopyAA`） | krkrsdl3/LayerExAreaAverage.cpp | 已编译，定点算法照搬上游 |
 2026-12-11 移植的条目（krkrsdl3 `c774f5e`，见下文 [krkrsdl3 对照](#krkrsdl3-对照本地缺失与可参考的实现)）：
 
 | 新增模块 | 来源 | 状态 |
 |---|---|---|
-| shrinkCopy（`Layer.shrinkCopy` / `shrinkCopyFast`） | krkrsdl3/shrinkCopy.cpp（算法原样，仅换 `LayerIntf.h` 缓冲访问与 ncbind 绑定） | 已编译，仅软件渲染后端可用（GPU 后端无 CPU 缓冲时抛异常）；单测覆盖 2×2→1×1 平均值、均色 1/4 缩放、目标裁剪与非法参数 |
-| layerExImage（`Layer.light/colorize/modulate/noise/generateWhiteNoise`） | krkrsdl3/LayerExImage.cpp（内嵌 CxImage 5.99c HSL 例程，保留其版权声明） | 已编译，仅软件渲染后端可用；对 clip ∩ image 生效；单测覆盖 light 公式、对比度钳位、lut 反转、带 padding 的 pitch、白噪灰度/alpha 保持 |
-| AlphaMovie（`AlphaMovie` 类：`open/clear/showNextImage/isPlaying/play/stop/setPosition/setNextMovieFile` + `numOfFrame/frame/loop/nextLoop/preloadSamples/left/top/screenWidth/screenHeight/FPSScale/FPSRate`） | krkrsdl3/AlphaMovie.cpp（熵解码与 8×8 IDCT 源自 IJG，保留其声明；alpha 面 zlib 解压） | 已编译，仅软件渲染后端可用；`showNextImage` 直接写层 CPU 缓冲（不再分配 `tTVPBaseTexture`）；单测用脚本生成的最小 `.amv` 夹具解码 DC-only 帧 |
+| shrinkCopy（`Layer.shrinkCopy` / `shrinkCopyFast`） | krkrsdl3/shrinkCopy.cpp（算法原样，仅换 `LayerIntf.h` 缓冲访问与 ncbind 绑定） | 已编译；读写 CPU 镜像缓冲（按需物化）；单测覆盖 2×2→1×1 平均值、均色 1/4 缩放、目标裁剪与非法参数 |
+| layerExImage（`Layer.light/colorize/modulate/noise/generateWhiteNoise`） | krkrsdl3/LayerExImage.cpp（内嵌 CxImage 5.99c HSL 例程，保留其版权声明） | 已编译；读写 CPU 镜像缓冲；对 clip ∩ image 生效；单测覆盖 light 公式、对比度钳位、lut 反转、带 padding 的 pitch、白噪灰度/alpha 保持 |
+| AlphaMovie（`AlphaMovie` 类：`open/clear/showNextImage/isPlaying/play/stop/setPosition/setNextMovieFile` + `numOfFrame/frame/loop/nextLoop/preloadSamples/left/top/screenWidth/screenHeight/FPSScale/FPSRate`） | krkrsdl3/AlphaMovie.cpp（熵解码与 8×8 IDCT 源自 IJG，保留其声明；alpha 面 zlib 解压） | 已编译；`showNextImage` 直接写层 CPU 镜像缓冲（不再分配 `tTVPBaseTexture`）；单测用脚本生成的最小 `.amv` 夹具解码 DC-only 帧 |
 | extrans / extNagano（19 种转场：`wave`、`mosaic`、`turn`、`rotatezoom`、`rotatevanish`、`rotateswap`、`ripple`；`3duniversal`、`blurfade`、`scanline`、`zoomfade`、`rgbfade`、`spin`、`flutter`、`book`、`imagewipe`、`honeyturn`、`morphing`、`multiripple`） | krkrsdl3/plugins/extrans + extNagano（`NCB_MODULE_NAME` 改 `TJS_W`，`TVPTrans.h`/`TVPMsg.h` 映射到 `TransIntf.h`/`MsgIntf.h`，`turntrans_table.cpp` 原样保留；本仓库 `iTVPScanLineProvider` 无 `GetScanLine*`，用 `TransScanLine.h` 适配到 `iTVPTexture2D`） | 已编译，按行读写 CPU 像素；单测覆盖 19 个 provider 名可被 `TVPFindTransHandlerProvider` 查到，冒烟 `Plugins.link` 后 `beginTransition` 全部 19 个名字都能开始并写入像素 |
 
 最需要优先处理的问题：
@@ -234,8 +241,9 @@ province 匹配规则、`fillToProvince` 返回 `[minx,miny,w,h]`）逐段照搬
 `overwrapRect` 与上游一样不调用 `update`。`clipAlphaRect` 的既有实现未改动，
 其契约仍见 [插件来源](plugins.md)。
 
-GPU 后端：`layerExBase_GL` 只在软件渲染时提供 `_buffer`，新增方法在 buffer 为空时抛异常
-而不是解引用空指针。
+GPU 后端：`layerExBase_GL` 的 `_buffer` 经 `CanAccessLayerPixels()` + `GetMainImagePixelBufferForWrite()`
+取得（GPU 唯一后端下 `CanAccessLayerPixels()` 恒 true，CPU 镜像按需物化），新增方法在 buffer 为空时
+抛异常而不是解引用空指针。
 
 #### fstat
 
@@ -309,7 +317,7 @@ GPU 后端：`layerExBase_GL` 只在软件渲染时提供 `_buffer`，新增方�
 
 - **左右分割 α 失效**：上游逐像素把右半字节写进 alpha（`layerExMovie.cpp:369-381`）；
   本地只把 `movieWidth /= 2`（`cpp/plugins/layerExMovie.cpp:185-187`），采样矩形只覆盖左半
-  （`:265-270`），并用 `CopyColor`（复制 RGB、保留目标 alpha，`cpp/core/visual/gl/blend_functor_c.h:161-166`），
+  （`:265-270`），并用 `CopyColor`（复制 RGB、保留目标 alpha，`cpp/core/visual/blend/blend_functor_c.h:161-166`），
   所以 `alpha=true` 实际退化为不透明。同时 `AddVideoPicture` 只接受 `RENDER_FMT_YUV420P`
   （`cpp/core/movie/ffmpeg/KRMovieLayer.cpp:69-94`），VP9/WebM alpha 同样不支持。
 - 未知扩展名不再抛异常（上游 `ParseVideoType` 抛，本地交给 FFmpeg 探测）。
@@ -320,7 +328,7 @@ GPU 后端：`layerExBase_GL` 只在软件渲染时提供 `_buffer`，新增方�
 
 API 名与 13 参签名等价。实现从 AGG 2.x CPU 光栅换成渲染管线：
 `TVPImageOps::PerspectiveTransform` 解 8×8 线性方程（`cpp/core/imageops/ImageOps_native.cpp:1330-1349`），
-旧 GL 片元反投影路径已随 `RenderManager_ogl.cpp` 删除；当前软件路径走 `WarpPerspective`。差异：无边缘抗锯齿（AGG 有 scanline cover，本地依赖 MSAA，未启用，推断）、
+旧 GL 片元反投影路径已随 `RenderManager_ogl.cpp` 删除；当前用 `TVPImageOps::PerspectiveTransform` 解矩阵，再经 `TVPGetRenderManager()->GetRenderMethod("PerspectiveAlphaBlend_a")` 提交给渲染管线（GPU 唯一后端下的顶点管线）。差异：无边缘抗锯齿（AGG 有 scanline cover，本地依赖 MSAA，未启用，推断）、
 矩阵 float vs AGG double（推断大尺度透视误差略增）、`LayerExBase` 原生类不再注册、AGG 版权日志不再输出、
 方法不可卸载。
 
@@ -383,7 +391,7 @@ wamsoft 无对应仓库，参照只有示例 `xp3dec`/`xp3enc`。本地是上游
   但本地没有注册它的使用者（`layerExPerspective.cpp` 里使用它的 `tPerspectiveCopy` 未注册，
   注册的是走 `tTJSNI_Layer` 的 `PerspectiveCopy_GL`），实际是死代码。
   真正在用的是 `cpp/plugins/layerExBase.hpp`：`layerExBase`（属性反射版）与 `layerExBase_GL`
-  （原生实例版，**仅在软件渲染时提供 buffer/pitch**，`layerExBase.hpp:167-170`）。
+  （原生实例版，经 `CanAccessLayerPixels()` 取 CPU 镜像 buffer/pitch，`layerExBase.hpp:167-170`）。
 
 ## krkrsdl3 对照：本地缺失与可参考的实现
 

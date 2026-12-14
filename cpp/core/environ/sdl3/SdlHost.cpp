@@ -31,6 +31,7 @@
 #include "MsgI18n.h"
 #include "MsgIntf.h"
 #include "PointerCoordinates.h"
+#include "RenderHost.h"
 #include "RenderManager.h"
 #include "SysInitIntf.h"
 #include "StorageIntf.h"
@@ -103,24 +104,32 @@ namespace krkr::sdl {
             return driver && std::strcmp(driver, "android") == 0;
         }
 
-        // KRKR2_GPU_PRESENT 自实验开关转正：macOS 的 hardware 合成后端默认走
-        // SDL_GPU swapchain；其他平台与 software 合成后端尚未验证，仍由该变量
-        // 显式选开。0/false/off/no（大小写不敏感）都能退回 SDL_Renderer，
-        // 空串按"未设置"处理，解析统一在 EnvSwitch.h。
+        // t23/F8（GPU-only 决定第 5 条：呈现初始化失败 = 明确错误 + 非零退出，
+        // 不回落 CPU 合成/软件呈现）：
+        //   * macOS(Cocoa)：呈现固定走 SDL_GPU swapchain，**没有** SDL_Renderer
+        //     逃生口；KRKR2_GPU_PRESENT 旧实验开关读取即忽略（只提示一次）。
+        //   * 其他平台：SDL_GPU swapchain 尚未验证，默认仍是 SDL_Renderer 呈现
+        //     （只影响“怎么把已合成的帧贴到窗口”，引擎合成仍是 GPU-only，
+        //     由启动期 RequireGpuBackend 强制）；KRKR2_GPU_PRESENT=1 可显式选开
+        //     SDL_GPU 呈现，失败时同样硬失败、不回落。该平台默认差异登记为
+        //     GPU-only 决定下的待验证阻断项（见 t23 报告）。
         bool GpuPresentRequested() {
-            switch(krkr::sdl::ReadEnvSwitch("KRKR2_GPU_PRESENT")) {
-                case krkr::sdl::EnvSwitchState::Off:
-                    return false;
-                case krkr::sdl::EnvSwitchState::On:
-                    return true;
-                default:
-                    break;
+            if(UsesCocoa()) {
+                if(krkr::sdl::ReadEnvSwitch("KRKR2_GPU_PRESENT") !=
+                   krkr::sdl::EnvSwitchState::Unset) {
+                    static bool warned = false;
+                    if(!warned) {
+                        warned = true;
+                        G_CoreLog.warn(
+                            "KRKR2_GPU_PRESENT is obsolete and ignored on "
+                            "macOS: SDL_GPU presentation is the only mode "
+                            "(t23/F8)");
+                    }
+                }
+                return true;
             }
-            if(!UsesCocoa())
-                return false;
-            const auto active = settings::CurrentSettings();
-            return active &&
-                active->render.renderer == settings::Renderer::Hardware;
+            return krkr::sdl::ReadEnvSwitch("KRKR2_GPU_PRESENT") ==
+                krkr::sdl::EnvSwitchState::On;
         }
 
         // 1 像素宽直线（Bresenham），与 SDL_RenderLines 画虚拟光标时的几何
@@ -530,13 +539,18 @@ namespace krkr::sdl {
                     driver = "opengles2,opengl";
                 else if(android)
                     driver = "opengles2";
-                // 呈现转正：macOS 默认用 SDL_GPU swapchain，不再需要环境变量。
-                // 同一个窗口不能同时挂 SDL_Renderer 与 GPU swapchain，二选一；
-                // 设备或窗口认领失败时照旧退回 SDL_Renderer。
-                // KRKR2_GPU_PRESENT=0 可强制关闭，=1 在其他平台选开。
+                // 呈现（t23/F8，GPU-only 决定第 5 条）：请求 SDL_GPU 呈现时，
+                // 设备/窗口认领失败 = 明确错误 + 抛错（宿主以非零码退出），
+                // **不再**静默退回 SDL_Renderer（软件呈现路径）。只有非 macOS
+                // 的默认配置（未请求 SDL_GPU 呈现，见 GpuPresentRequested）才走
+                // SDL_Renderer 呈现窗口；引擎合成仍是 GPU-only。
                 if(GpuPresentRequested()) {
                     auto *shared = krkr::sdl::gpu::AcquireSharedDevice();
-                    if(shared &&
+                    // 诊断/单测注入（与 KRKR2_GPU_FORCE_UNAVAILABLE 同风格）：
+                    // 强制呈现初始化失败，用来验证硬失败路径。
+                    const bool forcedFail = krkr::sdl::EnvSwitchEnabled(
+                        "KRKR2_GPU_PRESENT_FORCE_FAIL", false);
+                    if(!forcedFail && shared &&
                        SDL_ClaimWindowForGPUDevice(
                            static_cast<SDL_GPUDevice *>(shared->Handle()),
                            window.get())) {
@@ -551,13 +565,30 @@ namespace krkr::sdl {
                                        gpuDevice->Handle());
                     } else {
                         // 共享设备可能已被引擎创建过：这里不能 Reset。
-                        G_CoreLog.warn(
-                            "sdlgpu present unavailable: {}",
-                            shared ? shared->LastError()
-                                   : krkr::sdl::gpu::SharedDeviceLastError());
+                        const std::string why = forcedFail
+                            ? std::string("forced by "
+                                          "KRKR2_GPU_PRESENT_FORCE_FAIL")
+                            : shared ? shared->LastError()
+                                     : krkr::sdl::gpu::SharedDeviceLastError();
+                        G_CoreLog.error(
+                            "sdlgpu present unavailable: {} (GPU presentation "
+                            "is required and SDL_Renderer fallback is removed; "
+                            "t23/F8)",
+                            why);
+                        // 决定第 5 条要求"以非零码结束"：窗口在启动脚本里创建，
+                        // 这里的异常会被脚本管理器捕获并继续（最终 exit
+                        // 0），所以 呈现初始化失败必须直接以非零码退出。
+                        std::fprintf(stderr,
+                                     "GPU presentation unavailable: %s\n",
+                                     why.c_str());
+                        std::fflush(stderr);
+                        std::exit(1);
                     }
                 }
                 if(!gpuMode) {
+                    // 仅非 macOS 的默认路径（GpuPresentRequested()==false）：
+                    // SDL_Renderer 只负责把已合成的帧贴到窗口（不是 CPU
+                    // 合成）。
                     renderer.reset(SDL_CreateRenderer(window.get(), driver));
                     check(renderer != nullptr);
                 }
@@ -851,6 +882,15 @@ namespace krkr::sdl {
                     return;
                 lastSourceLease.ResetPresent(*source);
                 lastSource = source;
+                // 引擎交来的源纹理是双驻留纹理时，先把待上传的脏矩形冲上去。
+                // GetPresentationFrame() 只检查"GPU 纹理是否存在"，CPU 侧新画的
+                // 像素不会自动生效——不冲就会把上一帧的 GPU 内容当成这一帧呈现
+                // （旧帧），而退回软件帧又要整帧上传（1280x720 = 3.6MB/帧）。
+                // 冲脏矩形只搬真正变过的矩形，已经同步时是空操作。
+                if(auto *hybrid =
+                       dynamic_cast<krkr::sdl::gpu::HybridTexture *>(source)) {
+                    hybrid->EnsureGpu();
+                }
                 auto presentation = source->GetPresentationFrame();
                 // 覆盖上一帧用过的 GPU 纹理前，先等它执行完。
                 if(gpuMode)
@@ -1407,7 +1447,7 @@ namespace krkr::sdl {
                 SDL_DownloadFromGPUTexture(cp, &region, &down);
                 SDL_EndGPUCopyPass(cp);
                 SDL_GPUFence *fence =
-                    SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+                    gpu::SubmitAndAcquireFenceWithPendingUploads(cmd);
                 bool saved = false;
                 if(fence) {
                     SDL_WaitForGPUFences(dev, true, &fence, 1);
@@ -1506,6 +1546,7 @@ namespace krkr::sdl {
                     gpuUpload.reset();
                     return nullptr;
                 }
+                krkr::sdl::gpu::NotePresentUpload();
                 return gpuUpload->GpuHandle();
             }
 
@@ -1764,7 +1805,7 @@ namespace krkr::sdl {
                 SDL_GPUTexture *target = nullptr;
                 if(!SDL_AcquireGPUSwapchainTexture(cmd, window.get(), &target,
                                                    nullptr, nullptr)) {
-                    SDL_SubmitGPUCommandBuffer(cmd);
+                    gpu::SubmitWithPendingUploads(cmd);
                     return false;
                 }
                 if(target) {
@@ -1817,7 +1858,7 @@ namespace krkr::sdl {
                 // 拿到 fence 但不当场等：下一帧开始时再回收，既保证资源寿命
                 // 又不会把呈现变成同步阻塞。
                 SDL_GPUFence *fence =
-                    SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+                    gpu::SubmitAndAcquireFenceWithPendingUploads(cmd);
                 if(!fence)
                     return false;
                 gpuPendingFence = fence;
@@ -3002,6 +3043,9 @@ namespace krkr::sdl {
                 throw std::logic_error(
                     "SDL3 host resources are not initialized");
             krkr::host::RequireWritableStorage();
+            // GPU 是唯一渲染后端（t5）：设备不可用在启动阶段失败（非零退出），
+            // 不回落 CPU 合成。
+            krkr::renderhost::RequireGpuBackend();
             session = &host;
             try {
                 TVPMainThreadID = std::this_thread::get_id();

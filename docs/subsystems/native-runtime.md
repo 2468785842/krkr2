@@ -26,14 +26,15 @@ CI 显式设置 `BUILD_TOOLS=OFF`、`KRKR2_ENABLE_SCRIPT_SMOKE=ON` 运行普通�
 
 - 启动入口 `platforms/linux/main.cpp` 经`sdl3/linux/HostServices.cpp` 工厂，在归档校验之前安装本地资源和配置服务，
   SDL3 宿主驱动生产帧循环、窗口、键盘、鼠标、文本输入和视频呈现。
-- Layer 默认软件渲染，经 SDL3 呈现。SDL3 宿主注册 `software` 与 `hardware` 两个工厂：`hardware`
-  把已实现的合成算子交给 SDL_GPU，未接管的逐次回退软件；`KRKR2_GPU_COPY=1` 打开 Fill/Copy 等
-  可选接管，`AlphaBlend_d`、文字合成与 Linear/Cubic 权重重采样始终走 GPU 实现（不受该开关限制）；
-  macOS 上它的呈现默认走 SDL_GPU swapchain（`KRKR2_GPU_PRESENT=0` 关闭），其余平台仍需
-  `KRKR2_GPU_PRESENT=1` 显式选开，开关矩阵与共享设备行为见[纹理呈现](render-presentation.md)。
-  构建期缺少 glslang/spirv-cross 时着色器降级为空，`hardware` 整体退回软件。
-  `--renderer` 只接受 `software|hardware`；旧 OpenGL 渲染器与 `ogl_*` / `GL_*`
-  设置已删除，不再注册或回退。
+- **渲染后端只有 GPU**（SDL_GPU `hardware`）：SDL3 宿主注册唯一工厂，`settings::Renderer` 与
+  `--renderer` 已删除，软件渲染管理器与 `SoftwarePassthrough` 已删除；CPU 只做命令提交、资源供给
+  （解码/上传/参数/矩形）与按需读像素，未接管算子显式拒绝。GPU 不可用时启动期报错并以退出码 1
+  终止，不回落 CPU 合成。macOS 上呈现固定走 SDL_GPU swapchain（`KRKR2_GPU_PRESENT` 读取即忽略并
+  提示；呈现初始化失败 stderr+exit 1，不回退 SDL_Renderer）；非 macOS 默认由 SDL_Renderer 贴 GPU
+  合成帧，`KRKR2_GPU_PRESENT=1` 可按平台选开 SDL_GPU 呈现（尚未在该平台验证，是 GPU-only 阻断项）。
+  开关、能力与计数口径见 [纹理呈现](render-presentation.md)。缺少 glslang/spirv-cross 时着色器降级为空、`Supported()`
+  为假，启动即报错。旧 OpenGL 渲染器、`visual/gl/`+`visual/ogl/` 与 GL 链接依赖、`ogl_*`/`GL_*`
+  设置已全部删除。
 - GTK3 提供菜单窗口、嵌套菜单、输入框、任意按钮消息框和文件选择。
   菜单保留脚本对象，选择结果经引擎输入事件队列返回；普通按钮、勾选、可见性和禁用状态均由真实控件处理。
 - 控制台经统一日志输出（格式、级别与颜色见[日志输出](logging.md)）；Windows 另外安装原生调试器日志观察器。
@@ -52,12 +53,14 @@ xvfb-run -a ctest --test-dir out/linux/release --output-on-failure --no-tests=er
 python3 tools/game-smoke/core/cli_smoke.py out/linux/release/bin/krkr2/krkr2 --host=sdl3
 LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null xvfb-run -a \
   python3 tools/game-smoke/repros/imageops_repro.py out/linux/release/bin/krkr2/krkr2 \
-  out/native-evidence/imageops --renderer software
+  out/native-evidence/imageops
 ```
 
-完整通用测试不注册仅对 Cocos 适配器有意义的窗口及旧资源对照测试。软件呈现与图像算法由
-`imageops_repro.py` 在 Xvfb 下以软件渲染器验证；Linux X11 原生窗口/对话框与 KAG 存读档、
-音视频验收脚本已移除，这些场景不再由公共 CI 覆盖。
+完整通用测试不注册仅对 Cocos 适配器有意义的窗口及旧资源对照测试。ImageOps 自制场景由
+`imageops_repro.py` 在 Xvfb 下验证：GPU-only 下只有单一 `hardware` 配置，不传 `--renderer`/
+`--profiles`/`--software-texture`，`--capture` 仍需 UI 测试驱动构建；Linux CI 在 Mesa lavapipe（软件
+Vulkan）下运行该探针。Linux X11 原生窗口/对话框与 KAG 存读档、音视频验收脚本已移除，这些场景
+不再由公共 CI 覆盖。
 
 删除旧宿主之前的独立应用已在 Linux X11 软件呈现下完成上述运行验收；本次删除后的 Linux 运行待新 CI，Wayland、物理高 DPI、
 其他桌面和移动平台不包含在这次独立构建的运行验收结论中。

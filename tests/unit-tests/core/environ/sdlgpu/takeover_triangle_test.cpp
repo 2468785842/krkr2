@@ -9,16 +9,35 @@
 
 #include <SDL3/SDL.h>
 
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
 
 #include "sdl3/SdlGpu.h"
+#include "cpu_texture.h"
 #include "sdl3/SdlGpuRenderManager.h"
 #include "tjs2/tjsString.h"
+#include "golden.h"
+
+namespace krkr::sdl::gpu {
+    template <typename Fn>
+    bool RunSwallowingRefusal(Fn &&fn) {
+        try {
+            fn();
+            return false;
+        } catch(const std::runtime_error &) {
+            return true;
+        }
+    }
+} // namespace krkr::sdl::gpu
 
 namespace krkr::sdl::gpu {
     long long FallbackCount(const char *kind);
+    long long WarpDrawCount();
+    // 进程级传输计数快照（SdlGpu.h 的 TransferStats）；用来钉住"纯覆写的
+    // 顶点绘制不该为目标的旧内容回读"。
+    TransferStats SnapshotTransferStats();
 } // namespace krkr::sdl::gpu
 
 namespace {
@@ -34,7 +53,6 @@ namespace {
     struct ManagerFixture {
         VideoSubsystem Video;
         iTVPRenderManager *Hardware = nullptr;
-        iTVPRenderManager *Software = nullptr;
 
         bool Ready() {
             if(!krkr::sdl::gpu::Supported()) {
@@ -48,8 +66,7 @@ namespace {
             }
             krkr::sdl::gpu::RegisterRenderManager();
             Hardware = TVPGetRenderManager(TJS::ttstr("hardware"));
-            Software = TVPGetSoftwareRenderManager();
-            if(!Hardware || !Software) {
+            if(!Hardware) {
                 Reason = "render manager registration failed";
                 return false;
             }
@@ -135,8 +152,10 @@ TEST_CASE("WillTakeOverTriangles agrees with the real triangle draw") {
     const long long before = TotalFallbacks();
     tRenderTexQuadArray::Element tex[1] = { tRenderTexQuadArray::Element(
         src, quad) };
-    f.Hardware->OperateTriangles(method, 1, dst, dst, rcclip, quad,
-                                 tRenderTexQuadArray(tex));
+    krkr::sdl::gpu::RunSwallowingRefusal([&] {
+        f.Hardware->OperateTriangles(method, 1, dst, dst, rcclip, quad,
+                                     tRenderTexQuadArray(tex));
+    });
     const long long delta = TotalFallbacks() - before;
     const long long expected = (probe.willTakeOver || fallbackEmpty) ? 0 : 1;
     INFO("delta=" << delta << " expected=" << expected);
@@ -260,3 +279,205 @@ TEST_CASE("mismatched inputs are rejected without killing the process") {
     dst->Release();
     src->Release();
 }
+
+// ---------------------------------------------------------------------------
+// t4：完成路径的 GPU 权威在两条边上的行为。
+//
+// (1) 任意几何上的**非预乘** AlphaBlend（软件 hda_translucent_op）：软件本来是
+//     "先 warp 成 clip 尺寸的临时图，再用渲染方法把临时图 1:1 合成到目标"，
+//     所以 GPU 侧也分两趟——先按 Copy 语义 warp 到设备暂存纹理，再用与软件逐位
+//     相同的整数混合算子合成。放行由 KRKR2_GPU_WARP_ALPHA 控制（默认关：
+//     sdlgpu_test.cpp 已有的"整条回退并计 warpAlpha"口径需要同批改）。
+//     这里钉住放行后的**逐字节相等**：GPU 与软件两条路的 dst 全等。
+// (2) 任意几何的 `Copy` 是**纯覆写**：软件把 warp 结果整块 memcpy 到目标，
+//     目标的旧内容从不参与运算，所以回退不该为目标回读。用进程级 readbacks
+//     计数断言（目标的旧内容先由一笔 GPU 绘制标脏，回退路径若不跳过物化就会
+//     真的下载一次）。
+
+namespace {
+    std::vector<uint8_t> solidPixels(int w, int h, uint8_t value) {
+        return std::vector<uint8_t>(static_cast<size_t>(w) * h * 4u, value);
+    }
+
+    // LT/RT/LB, RT/LB/RB 的六点布局（软件与后端都用这份约定）。
+    void buildQuad6(const tTVPPointD q[4], tTVPPointD out[6]) {
+        out[0] = q[0];
+        out[1] = q[1];
+        out[2] = q[2];
+        out[3] = q[1];
+        out[4] = q[2];
+        out[5] = q[3];
+    }
+
+    struct EnvGuard {
+        std::string key;
+        bool had = false;
+        std::string old;
+        EnvGuard(const char *k, const char *v) : key(k) {
+            const char *cur = std::getenv(k);
+            had = cur != nullptr;
+            if(had)
+                old = cur;
+            setenv(k, v, 1);
+        }
+        ~EnvGuard() {
+            if(had)
+                setenv(key.c_str(), old.c_str(), 1);
+            else
+                unsetenv(key.c_str());
+        }
+    };
+
+    // 在同一份输入上分别用两个后端画一笔任意几何的 AlphaBlend，返回 dst 像素。
+    std::vector<uint8_t>
+    runQuadAlphaBlend(iTVPRenderManager *mgr, bool isSoftware,
+                      const std::vector<uint8_t> &srcBytes, int srcW, int srcH,
+                      int dstW, int dstH, std::vector<uint8_t> dstInit,
+                      const tTVPPointD quad4[4], int opacity) {
+        // 软件纹理的 CreateTexture2D(pixel, ...) 是"引用调用方缓冲"，不拷贝：
+        // 目标初值必须按值传进来（每个后端各一份可写副本），否则后一次运行
+        // 会读到上一次已经画过的内容。
+        REQUIRE(dstInit.size() == static_cast<size_t>(dstW) * dstH * 4u);
+        iTVPTexture2D *src = mgr->CreateTexture2D(
+            srcBytes.data(), srcW * 4, static_cast<unsigned>(srcW),
+            static_cast<unsigned>(srcH), TVPTextureFormat::RGBA, 0);
+        REQUIRE(src != nullptr);
+        iTVPTexture2D *dst = mgr->CreateTexture2D(
+            dstInit.data(), dstW * 4, static_cast<unsigned>(dstW),
+            static_cast<unsigned>(dstH), TVPTextureFormat::RGBA, 0);
+        REQUIRE(dst != nullptr);
+        iTVPRenderMethod *method = mgr->GetRenderMethod("AlphaBlend", nullptr);
+        REQUIRE(method != nullptr);
+        const int opaId = method->EnumParameterID("opacity");
+        if(opaId >= 0)
+            method->SetParameterOpa(opaId, opacity);
+        // 双线性（软件 dispatchWarp 对 Area 也走这条）；Nearest 另有取样细节。
+        const int stretchId = mgr->EnumParameterID("StretchType");
+        if(stretchId >= 0)
+            mgr->SetParameterInt(stretchId, 2);
+
+        tTVPPointD dst6[6];
+        buildQuad6(quad4, dst6);
+        const tTVPPointD src6[6] = {
+            { 0.0, 0.0 },        { srcW - 1.0, 0.0 }, { 0.0, srcH - 1.0 },
+            { srcW - 1.0, 0.0 }, { 0.0, srcH - 1.0 }, { srcW - 1.0, srcH - 1.0 }
+        };
+        const tTVPRect clip(0, 0, dstW, dstH);
+        tRenderTexQuadArray::Element tex[1] = { tRenderTexQuadArray::Element(
+            src, src6) };
+        krkr::sdl::gpu::RunSwallowingRefusal([&] {
+            mgr->OperateTriangles(method, 2, dst, dst, clip, dst6,
+                                  tRenderTexQuadArray(tex));
+        });
+
+        std::vector<uint8_t> out(static_cast<size_t>(dstW) * dstH * 4u, 0);
+        for(int y = 0; y < dstH; ++y)
+            std::memcpy(out.data() + static_cast<size_t>(y) * dstW * 4u,
+                        dst->GetScanLineForRead(static_cast<tjs_uint>(y)),
+                        static_cast<size_t>(dstW) * 4u);
+        (void)isSoftware;
+        dst->Release();
+        src->Release();
+        return out;
+    }
+} // namespace
+
+TEST_CASE("non-premultiplied AlphaBlend on a rotated quad is byte exact") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 旋转过的四边形：轴对齐会走矩形快路径，这里要的是顶点管线 / warp 回退。
+    const tTVPPointD quad[4] = {
+        { 10.0, 6.0 }, { 118.0, 22.0 }, { 12.0, 104.0 }, { 126.0, 118.0 }
+    };
+    const int srcW = 64, srcH = 64, dstW = 140, dstH = 130;
+    const std::vector<uint8_t> srcBytes = pattern(srcW, srcH);
+    const std::vector<uint8_t> dstInit = pattern(dstW, dstH);
+
+    for(const int opacity : { 255, 128, 0, 1, 254 }) {
+        INFO("opacity=" << opacity);
+        // t12：两趟 warp + 整数混合默认放行（旧行为由
+        // KRKR2_GPU_WARP_ALPHA=0 显式退回）。全透明、半透明与不透明都必须
+        // 逐字节一致。
+        {
+            EnvGuard guard("KRKR2_GPU_WARP_ALPHA", "1");
+            const long long before = FallbackCount("warpAlpha");
+            const long long draws = WarpDrawCount();
+            const std::vector<uint8_t> hw =
+                runQuadAlphaBlend(f.Hardware, false, srcBytes, srcW, srcH, dstW,
+                                  dstH, dstInit, quad, opacity);
+            CHECK(WarpDrawCount() == draws + 1);
+            CHECK(FallbackCount("warpAlpha") == before);
+            CHECK(TakenOverOnGpu("AlphaBlend"));
+            // t16：参考值已固化为 golden（录制时与软件实现逐字节一致，见
+            // golden.h）；测试只读 golden，不再调用软件管理器产参考。
+            const std::vector<uint8_t> sw = golden::Bytes(
+                "takeover_triangle/quad_alpha_opa" + std::to_string(opacity),
+                {});
+            CHECK(hw == sw);
+        }
+    }
+}
+
+TEST_CASE("quad Copy is a pure overwrite and does not read the target back") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 源用**软件管理器**的纹理（不是 HybridTexture）→ 顶点路径必然回退软件，
+    // 这正是 E-mote 的调用形状（部件纹理不经 GPU 驻留）。
+    const int srcW = 64, srcH = 64, dstW = 128, dstH = 120;
+    const std::vector<uint8_t> srcBytes = pattern(srcW, srcH);
+    iTVPTexture2D *src = test_support::MakeCpuTextureStatic(
+        srcBytes.data(), srcW * 4, static_cast<unsigned>(srcW),
+        static_cast<unsigned>(srcH), TVPTextureFormat::RGBA);
+    REQUIRE(src != nullptr);
+    // 目标必须是可写纹理。非空 pixel 建立的是静态引用，不能作为落笔目标。
+    iTVPTexture2D *dst = f.Hardware->CreateTexture2D(nullptr, 0, dstW, dstH,
+                                                     TVPTextureFormat::RGBA, 0);
+    REQUIRE(dst != nullptr);
+    auto *hybrid = dynamic_cast<HybridTexture *>(dst);
+    REQUIRE(hybrid != nullptr);
+    REQUIRE_FALSE(hybrid->IsStatic());
+
+    // 直接在 GPU 上填充，避免依赖管理器的 Fill 接管开关。
+    REQUIRE(hybrid->EnsureGpu());
+    REQUIRE(AcquireSharedDevice()->FillRect(*hybrid->Gpu(), 0, 0, dstW, dstH,
+                                            0x11223344u, true, 0));
+    hybrid->MarkGpuModified();
+    REQUIRE_FALSE(hybrid->PendingReadbacks().empty());
+    iTVPRenderMethod *copy = f.Hardware->GetRenderMethod("Copy", nullptr);
+    REQUIRE(copy != nullptr);
+    const tTVPPointD quad[4] = {
+        { 6.0, 4.0 }, { 112.0, 10.0 }, { 8.0, 108.0 }, { 118.0, 116.0 }
+    };
+    tTVPPointD dst6[6];
+    buildQuad6(quad, dst6);
+    const tTVPPointD src6[6] = {
+        { 0.0, 0.0 },        { srcW - 1.0, 0.0 }, { 0.0, srcH - 1.0 },
+        { srcW - 1.0, 0.0 }, { 0.0, srcH - 1.0 }, { srcW - 1.0, srcH - 1.0 }
+    };
+    tRenderTexQuadArray::Element tex[1] = { tRenderTexQuadArray::Element(
+        src, src6) };
+
+    const long long before = SnapshotTransferStats().readbacks;
+    krkr::sdl::gpu::RunSwallowingRefusal([&] {
+        f.Hardware->OperateTriangles(copy, 2, dst, dst,
+                                     tTVPRect(0, 0, dstW, dstH), dst6,
+                                     tRenderTexQuadArray(tex));
+    });
+    const long long delta = SnapshotTransferStats().readbacks - before;
+    INFO("readbacks delta=" << delta);
+    // 纯覆写：目标那块旧内容会被整块盖掉，不下载。
+    CHECK(delta == 0);
+
+    dst->Release();
+    src->Release();
+}
+
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------

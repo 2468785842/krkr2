@@ -14,7 +14,7 @@ target_include_directories(${PROJECT_NAME} PUBLIC ${KRKR2_CORE_API_INCLUDE_DIRS}
 target_include_directories(${PROJECT_NAME} PRIVATE
     ${CORE_ROOT}/visual
     ${CORE_ROOT}/visual/impl
-    ${CORE_ROOT}/visual/ogl
+    ${CORE_ROOT}/visual/texturecodec
     ${CORE_ROOT}/sound
     ${CORE_ROOT}/sound/backend
     ${CORE_ROOT}/utils

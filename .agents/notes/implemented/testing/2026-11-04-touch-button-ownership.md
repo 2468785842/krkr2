@@ -63,7 +63,7 @@ job `126398753688` 成功：实际编译 MainScene.cpp / TVPWindow.cpp、链接�
 发现并通过 9 项 Cocos CPU 测试（约 0.65 秒），两个渲染器编译范围及二进制上传通过。
 中间提交 `68bfe8d` 的 Windows 与 Headless 亦均通过；未用它们替代上述 C++ 构建。
 该 C++ 提交的 Headless 为 12/13：SDL 负向检查的 Xvfb 包装器清理失败覆盖验证器退出码，
-报告明确已拒绝错误像素；CI 壳修正与复核见[SDL 记录](2026-11-03-sdl3-focus-validation.md#反向检查的显示服务退出码)。
+报告明确已拒绝错误像素；CI 壳修正与复核见[SDL 记录](2026-11-03-sdl3-focus-validation.md)。
 工作流修正 `f462876` 的验证另行记录。
 
 复查发现内部切窗复用 releaseAll 会意外清除仍按住的 Ctrl/Shift。最终拆分取消范围：

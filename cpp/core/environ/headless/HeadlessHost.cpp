@@ -25,6 +25,7 @@
 #include "MsgI18n.h"
 #include "MsgIntf.h"
 #include "TVPDialog.h"
+#include "RenderHost.h"
 #include "RenderManager.h"
 #include "StorageIntf.h"
 #include "TexturePresentation.h"
@@ -49,6 +50,7 @@
 #if KRKR2_ENABLE_SDL3_HOST
 // 无头宿主也用引擎合成设备（renderer=hardware 时），退出时与窗口宿主同样
 // 显式释放那台共享 SDL_GPUDevice。
+#include "sdl3/EnvSwitch.h"
 #include "sdl3/SdlGpu.h"
 #endif
 
@@ -70,7 +72,37 @@ namespace krkr::headless {
 
             [[nodiscard]] bool Live() const { return native != nullptr; }
 
-            [[nodiscard]] const control::Frame &Frame() const { return frame; }
+            // 无头帧的**观察点**。UpdateDrawBuffer 只冻结 GPU 快照并递增
+            // frame.serial（延迟下载）；真正把像素读回、算哈希、写
+            // frame.width/height/hash 都在这里发生。契约（t2 复验并加固）：
+            //   * frame.serial 每次 UpdateDrawBuffer 只 +1，与是否被观察无关；
+            //   * 两次观察之间提交的中间帧不下载（coalesced），下一次观察拿到
+            //     的是最后一次提交的内容——与改动前"每次提交都物化"的可见
+            //     结果相同，因为旧的物化也只看最后一次提交；
+            //   * 观察粒度（逐帧观察 vs 一次 step 后观察）不改变 (serial, hash)
+            //     序列：serial 按提交计数，hash 只取决于被观察的那一帧。
+            // 下载失败抛错而不是返回上一帧——不允许把旧帧当成通过。
+            [[nodiscard]] const control::Frame &Frame() {
+#if KRKR2_ENABLE_SDL3_HOST
+                if(pendingFrame) {
+                    // 不变量：pendingFrame 只会与"已冻结的快照"同时存在，
+                    // InvalidateClose 会一起清掉两者。这里再查一次，避免将来
+                    // 的改动把它变成空指针解引用。
+                    if(!snapshot)
+                        throw std::runtime_error(
+                            "Headless frame snapshot is missing");
+                    if(!snapshot->DownloadFrame())
+                        throw std::runtime_error(
+                            "Headless frame download failed");
+                    SavePixels(snapshot->GetPresentationFrame());
+                    pendingFrame = false;
+                    ++downloadedFrames;
+                }
+#endif
+                return frame;
+            }
+            bool SavePixels(const render::TextureFrame &presentation);
+            ~HeadlessWindow() override;
 
             void SetPaintBoxSize(tjs_int w, tjs_int h) override {
                 if(w <= 0 || h <= 0)
@@ -153,6 +185,12 @@ namespace krkr::headless {
             void InvalidateClose() override {
                 native = nullptr;
                 frame = {};
+#if KRKR2_ENABLE_SDL3_HOST
+                // 待观察帧与快照必须一起清：只剩 pendingFrame 会让 Frame()
+                // 走到空快照上（见 Frame() 的不变量检查）。
+                snapshot.reset();
+                pendingFrame = false;
+#endif
             }
             bool GetWindowActive() override { return GetFormEnabled(); }
             void Close() override;
@@ -211,6 +249,17 @@ namespace krkr::headless {
 
             tTJSNI_Window *native;
             control::Frame frame;
+#if KRKR2_ENABLE_SDL3_HOST
+            std::unique_ptr<krkr::sdl::gpu::Texture> snapshot;
+            bool pendingFrame = false;
+#endif
+            // 延迟下载的诊断计数（只在 KRKR2_GPU_STATS=1 的析构日志里读）：
+            // submitted = 走延迟路径的 UpdateDrawBuffer 次数；
+            // downloaded = 真正下载过像素的 Frame() 次数；
+            // eager = 退回软件帧、当场取像素的次数（快照路径没生效的帧）。
+            long long submittedFrames = 0;
+            long long downloadedFrames = 0;
+            long long eagerFrames = 0;
             std::string caption = "krkr2";
             ttstr hint;
             tjs_int width = 640;
@@ -329,14 +378,49 @@ namespace krkr::headless {
         void HeadlessWindow::UpdateDrawBuffer(iTVPTexture2D *source) {
             if(!source)
                 return;
-            // 无头宿主需要 CPU 像素做帧哈希，直接要软件帧（内部按需物化）。
+#if KRKR2_ENABLE_SDL3_HOST
+            // 更新时冻结像素和序号。连续 step 中间未被观察的帧无需等待
+            // CPU 读回或计算哈希，源图层随后被复用也不会改变已提交的帧。
+            if(auto *hybrid =
+                   dynamic_cast<krkr::sdl::gpu::HybridTexture *>(source);
+               hybrid && hybrid->SnapshotFrame(snapshot)) {
+                pendingFrame = true;
+                ++frame.serial;
+                ++submittedFrames;
+                return;
+            }
+            pendingFrame = false;
+#endif
             auto presentation = source->GetSoftwarePresentationFrame();
+            if(SavePixels(presentation)) {
+                ++frame.serial;
+                ++eagerFrames;
+            }
+        }
+
+        HeadlessWindow::~HeadlessWindow() {
+#if KRKR2_ENABLE_SDL3_HOST
+            // 延迟下载到底省了什么：submitted 与 downloaded 的差就是"提交过
+            // 但从未被观察、因而没有整帧回读"的帧数；eager 是没走上快照路径、
+            // 当场取软件帧的帧数。只做诊断，不改变任何行为。
+            if(!krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_STATS", false))
+                return;
+            std::fprintf(stderr,
+                         "[headless] deferred frames submitted=%lld "
+                         "downloaded=%lld coalesced=%lld eager=%lld\n",
+                         submittedFrames, downloadedFrames,
+                         submittedFrames - downloadedFrames, eagerFrames);
+#endif
+        }
+
+        bool
+        HeadlessWindow::SavePixels(const render::TextureFrame &presentation) {
             const auto *rgba = std::get_if<render::RGBAFrame>(&presentation);
             if(!rgba)
                 throw std::runtime_error(
                     "Headless host requires a software RGBA frame");
             if(!rgba->width || !rgba->height)
-                return;
+                return false;
             const std::size_t rowBytes = std::size_t(rgba->width) * 4u;
             frame.rgba.resize(rowBytes * rgba->height);
             for(unsigned y = 0; y < rgba->height; ++y)
@@ -344,8 +428,8 @@ namespace krkr::headless {
                             rowBytes);
             frame.width = rgba->width;
             frame.height = rgba->height;
-            ++frame.serial;
             frame.hash = control::HashPixels(frame.rgba);
+            return true;
         }
 
         void HeadlessWindow::QueueCancellation() {
@@ -422,6 +506,9 @@ namespace krkr::headless {
                 throw std::logic_error(
                     "Headless host resources are not initialized");
             krkr::host::RequireWritableStorage();
+            // GPU 是唯一渲染后端（t5）：设备不可用就在这里失败，退出码非零，
+            // 不进脚本引擎、也不创建 CPU 合成后端。
+            krkr::renderhost::RequireGpuBackend();
             session = &host;
             try {
                 TVPMainThreadID = std::this_thread::get_id();

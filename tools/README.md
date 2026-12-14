@@ -11,7 +11,7 @@
 | [migration](migration/README.md) | 新旧脚本后端对照（TJS2 ↔ Ciallang） | 临时，随 `cpp/core/tjs2/` 删除 | 桌面 | 含 Ciallang 后端的一个构建 + 隔离副本 |
 | [psbfile](psbfile/README.md) | PSB 合成夹具生成与 TJS 接口冒烟 | 长期 | 需显示服务的桌面 | `krkr2`（内建 `psbfile`/`layerExDraw`）；`--generate` 只需 Python 3.11+ |
 | [reference-exe](reference-exe/README.md) | 用原版 exe 观察真实行为，给自制运行时对照 | 长期（每次对照任务复用） | 仅 Windows | Frida + Python；调试器与 Ghidra 按需，见 `doctor.py` |
-| [trace](trace/README.md) | 观测与对拍：无头协议探针、确定性、双引擎帧与执行轨迹比较 | 长期 | 桌面三平台 | `krkr2`；对拍需两个后端 |
+| [trace](trace/README.md) | 观测与对拍：无头协议探针、确定性、双引擎帧与执行轨迹比较 | 长期 | 桌面三平台 | `krkr2`；`headless_diff`/`headless_compare` 双引擎对拍需两个脚本后端构建 |
 | [xp3](xp3/README.md) | XP3 归档检查与解包 | 长期 | 全平台 | CMake/Ninja 或现成二进制 |
 | [fetch-docs.py](fetch-docs.py) | 把 skills/ 引用的第三方文档与源码下载到 `.docs-cache/`（不进 git） | 长期，随 `skills/` 的资料清单维护 | 全平台 | Python 3.11+、git、网络 |
 | [gen-api-docs.py](gen-api-docs.py) | 扫描引擎原生类注册代码，生成 [engine-api](../.agents/skills/engine-api/SKILL.md) 的类参考（`classes/`、`index.md`、`status.md`） | 长期；原生绑定变化后重跑，CI 用 `--check` 检查是否过期 | 全平台 | Python 3.11+；签名需要先运行 `fetch-docs.py` |

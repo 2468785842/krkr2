@@ -100,8 +100,8 @@ def capture(engine, game_dir, out, tag):
         "KRKR2_CAPTURE_FRAMES": str(CAPTURE_FRAMES),
         "KRKR2_CAPTURE_OVERLAY": "1",
     }
-    command = [str(engine), "--game", str(game_dir),
-               f"--renderer={tag}"]
+    # t9：GPU 是唯一后端，不再传 --renderer。
+    command = [str(engine), "--game", str(game_dir)]
     log = out / f"{tag}.log"
     with open(log, "w", encoding="utf-8") as handle:
         process = subprocess.Popen(command, env={**os.environ, **env},
@@ -155,8 +155,10 @@ def main(argv=None):
     game = out / "game"
     prepare(game)
 
+    # t9：GPU 唯一后端——同一后端跑两遍做确定性门限，不再与软件后端对拍。
+    tags = ("hardware", "hardware-repeat")
     captures = {}
-    for tag in ("software", "hardware"):
+    for tag in tags:
         window, reference, log = capture(engine, game, out, tag)
         if not window.is_file():
             print(f"{tag}: no window capture (see {log})", file=sys.stderr)
@@ -189,10 +191,10 @@ def main(argv=None):
     # 2) 两后端视频区域逐像素对比。
     #    两档阈值：boundary 档（>1）用来证明"差异只出现在颜色分界的窄带"，
     #    gate 档（>MAX_DELTA）用来卡住真正的大范围不一致。
-    boundary = pixel_diff.compare(str(captures["software"][0]),
-                                  str(captures["hardware"][0]), 1)
-    comparison = pixel_diff.compare(str(captures["software"][0]),
-                                    str(captures["hardware"][0]), MAX_DELTA)
+    boundary = pixel_diff.compare(str(captures[tags[0]][0]),
+                                  str(captures[tags[1]][0]), 1)
+    comparison = pixel_diff.compare(str(captures[tags[0]][0]),
+                                    str(captures[tags[1]][0]), MAX_DELTA)
     print(f"boundary diff (>1): over={boundary.get('over_threshold')}/"
           f"{boundary.get('total')} ({boundary.get('ratio', 0) * 100:.3f}%) "
           f"bbox={boundary.get('bbox')} max_delta={boundary.get('max_delta')}")

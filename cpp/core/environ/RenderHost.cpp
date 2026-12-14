@@ -1,10 +1,14 @@
 #include "RenderHost.h"
 
+#include <stdexcept>
+
 #include "tjsCommHead.h"
 #include "Platform.h"
 #include "locale/LocaleConfigManager.h"
 #include "settings/Settings.h"
 #if KRKR2_ENABLE_SDL3_HOST
+#include <SDL3/SDL.h>
+
 #include "sdl3/EnvSwitch.h"
 #include "sdl3/SdlGpu.h"
 #include "sdl3/SdlGpuRenderManager.h"
@@ -17,44 +21,81 @@ namespace TJS {
 
 namespace krkr::renderhost {
     std::string RendererName() {
-        const auto active = settings::CurrentSettings();
-        const auto backend =
-            active ? active->render.renderer : settings::Renderer::Software;
-        const auto name =
-            backend == settings::Renderer::Hardware ? "hardware" : "software";
 #if KRKR2_ENABLE_SDL3_HOST
-        // 无头宿主同样按设置选择后端，注册必须发生在任何窗口创建之前。
+        // GPU 是唯一渲染后端（t5）：注册只发生在任何窗口创建之前，失败时
+        // 直接报错终止，不回落 CPU 合成。
         krkr::sdl::gpu::RegisterRenderManager();
-        if(krkr::sdl::Active() && backend == settings::Renderer::Hardware) {
-            // hardware 后端按渲染方法名接管合成，未接管的算子逐次物化后
-            // 回退软件；1:1 绘制的接管由 KRKR2_GPU_COPY 控制（缩放重采样等
-            // 不受它限制的算子另行接管）。这里如实探测设备并按开关的**实际
-            // 取值**记日志，不静默改写设置。以前这里固定打印
-            // "enabled by KRKR2_GPU_COPY=1"，开关关闭时也这样写，会误导对拍。
-            auto *probe = krkr::sdl::gpu::AcquireSharedDevice();
-            if(probe) {
-                const bool gpuCopy =
-                    krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_COPY", false);
-                TJS::TVPConsoleLog(
-                    ttstr("renderer=hardware: SDL_GPU device \"") +
-                    probe->DriverName() +
-                    (gpuCopy ? "\" ready; GPU compositing is ON "
-                               "(KRKR2_GPU_COPY=1), unclaimed operators "
-                               "fall back to software per draw."
-                             : "\" ready; GPU compositing is OFF "
-                               "(KRKR2_GPU_COPY unset or 0), only operators "
-                               "independent of KRKR2_GPU_COPY are taken over "
-                               "and everything else stays on software."));
-            } else {
-                TJS::TVPConsoleLog(
-                    ttstr("renderer=hardware: ") +
-                    krkr::sdl::gpu::SharedDeviceLastError().c_str() +
-                    "; using software compositing.");
-            }
+        // 平台/着色器不可用：直接失败。设备本身需要视频子系统，若调用点已经
+        // 初始化了视频（窗口宿主），这里一并探测设备；否则留给正常的懒创建
+        // 路径（无头宿主在早期还没有视频子系统）。
+        if(!krkr::sdl::gpu::Supported()) {
+            const std::string reason =
+                "no shader binary / SDL_GPU backend for this platform";
+            TJS::TVPConsoleLog(ttstr("renderer=hardware: GPU device is not "
+                                     "available: ") +
+                               reason.c_str() +
+                               "; GPU is the only rendering backend, refusing "
+                               "to fall back to CPU composition.");
+            throw std::runtime_error(
+                "GPU renderer unavailable: " + reason +
+                " (GPU is the only rendering backend; CPU composition is "
+                "not available)");
         }
+        // 模拟/单测用的"设备不可用"入口：走与真实失败完全相同的错误路径，
+        // 不引入第二套判断。
+        const bool forcedUnavailable =
+            krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_FORCE_UNAVAILABLE", false);
+        if(forcedUnavailable) {
+            const std::string reason =
+                "KRKR2_GPU_FORCE_UNAVAILABLE=1 (simulated)";
+            TJS::TVPConsoleLog(ttstr("renderer=hardware: GPU device is not "
+                                     "available: ") +
+                               reason.c_str() +
+                               "; GPU is the only rendering backend, refusing "
+                               "to fall back to CPU composition.");
+            throw std::runtime_error(
+                "GPU renderer unavailable: " + reason +
+                " (GPU is the only rendering backend; CPU composition is "
+                "not available)");
+        }
+        if(SDL_WasInit(SDL_INIT_VIDEO)) {
+            auto *probe = krkr::sdl::gpu::AcquireSharedDevice();
+            if(!probe) {
+                const std::string reason =
+                    krkr::sdl::gpu::SharedDeviceLastError();
+                TJS::TVPConsoleLog(ttstr("renderer=hardware: GPU device is "
+                                         "not available: ") +
+                                   reason.c_str() +
+                                   "; GPU is the only rendering backend, "
+                                   "refusing to fall back to CPU "
+                                   "composition.");
+                throw std::runtime_error(
+                    "GPU renderer unavailable: " + reason +
+                    " (GPU is the only rendering backend; CPU composition "
+                    "is not available)");
+            }
+            TJS::TVPConsoleLog(
+                ttstr("renderer=hardware: SDL_GPU device \"") +
+                probe->DriverName() +
+                "\" ready; GPU compositing and GPU pixel authority are the "
+                "only mode (CPU only decodes/supplies resources and reads "
+                "pixels on demand).");
+        } else {
+            TJS::TVPConsoleLog(
+                ttstr("renderer=hardware: GPU compositing and GPU pixel "
+                      "authority are the only mode (device is created by the "
+                      "composition path; CPU only decodes/supplies resources "
+                      "and reads pixels on demand)."));
+        }
+        return "hardware";
+#else
+        throw std::runtime_error(
+            "GPU renderer required: this build has no SDL_GPU host; CPU "
+            "composition is not available");
 #endif
-        return name;
     }
+
+    void RequireGpuBackend() { (void)RendererName(); }
 
     render::TextureStorage SoftwareStorage() {
         const auto active = settings::CurrentSettings();
@@ -77,13 +118,13 @@ namespace krkr::renderhost {
     void ReportTextureTooLarge() {
         TVPShowSimpleMessageBox(
             ttstr(TJS_W("Too large texture is not accessable by GPU.")),
-            TJS_W("Please use software renderer"));
+            TJS_W("GPU is the only rendering backend"));
     }
     void ReportUnsupportedOperation(const char *operation,
                                     const char *renderer) {
         TVPShowSimpleMessageBox(ttstr(TJS_W("Operation \"")) + operation +
                                     TJS_W("\" is not supported under ") +
                                     renderer + TJS_W(" mode."),
-                                TJS_W("Please use software renderer"));
+                                TJS_W("GPU is the only rendering backend"));
     }
 } // namespace krkr::renderhost

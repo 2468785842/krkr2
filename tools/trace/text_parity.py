@@ -219,10 +219,10 @@ def evaluate(samples, max_delta, require_text_pixels=MIN_TEXT_PIXELS):
             reasons.append(f"样本{index}：{sample['diff']['error']}")
             continue
         diff = sample["diff"]
-        if sample["serial_software"] != sample["serial_hardware"]:
+        if sample["serial_a"] != sample["serial_b"]:
             reasons.append(
-                f"样本{index}：两端帧序号不同（{sample['serial_software']} 对 "
-                f"{sample['serial_hardware']}），比的不是同一时刻")
+                f"样本{index}：两次运行帧序号不同（{sample['serial_a']} 对 "
+                f"{sample['serial_b']}），比的不是同一时刻")
         if diff["max_delta"] > max_delta:
             reasons.append(
                 f"样本{index}：文字区域 max_delta={diff['max_delta']} > {max_delta}")
@@ -265,11 +265,16 @@ def resolve_game(game_root, games_dir, game_id):
     return candidate
 
 
-def drive_backend(engine, game, renderer, args, output_dir):
-    """在给定后端上跑同一段对话脚本，返回样本与 stderr 摘要。"""
-    label = renderer
+def drive_backend(engine, game, label, args, output_dir):
+    """跑一次同一段对话脚本，返回样本与 stderr 摘要。
+
+    t23/F9：GPU 是唯一后端——过去 `software`/`hardware` 两个标签是跨后端对照，
+    现在两次运行都是同一个 GPU 后端（`gpu-a` / `gpu-b`），比较的是两次独立运行
+    的自洽/确定性（同一帧序号下的文字区域），不再是跨后端像素对照。
+    """
     stderr_path = output_dir / f"{label}.err"
-    engine_args = ["--headless", f"--renderer={renderer}"]
+    # t9：GPU 是唯一渲染后端，不再传 --renderer。
+    engine_args = []
     engine_args.extend(args.engine_arg or ())
     saved = {}
     for name, value in args.env.items():
@@ -282,6 +287,9 @@ def drive_backend(engine, game, renderer, args, output_dir):
                             stderr_path=str(stderr_path)) as client:
             if client.wait_for_layer("start", frames=args.wait_frames) is None:
                 raise UsageError(f"{label}：等不到 start 图层，游戏没有起来")
+            # 标题层可见时淡入尚未结束，按 steps 的时序等到可交互。
+            if args.start_delay:
+                client.step(args.start_delay)
             client.click_layer("start")
             client.step(args.lead)
             for index in range(args.samples):
@@ -336,33 +344,34 @@ def run(args):
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    # t23/F9：GPU 唯一后端——两次独立运行都用同一后端（标签 gpu-a / gpu-b），
+    # 不再有 software/hardware 假标签。
     runs = {}
-    for renderer in ("software", "hardware"):
-        samples, lines = drive_backend(engine, game, renderer, args,
+    for label in ("gpu-a", "gpu-b"):
+        samples, lines = drive_backend(engine, game, label, args,
                                        output_dir)
-        runs[renderer] = {"samples": samples, "stderr": lines}
+        runs[label] = {"samples": samples, "stderr": lines}
 
     merged = []
-    for software, hardware in zip(runs["software"]["samples"],
-                                  runs["hardware"]["samples"]):
-        diff = region_diff(software["path"], hardware["path"], args.region,
+    for a, b in zip(runs["gpu-a"]["samples"], runs["gpu-b"]["samples"]):
+        diff = region_diff(a["path"], b["path"], args.region,
                            args.count_threshold)
         merged.append({
-            "index": software["index"],
-            "serial_software": software["serial"],
-            "serial_hardware": hardware["serial"],
-            "position_software": software["position"],
-            "position_hardware": hardware["position"],
-            "dialog_text": software["dialog_text"] or hardware["dialog_text"],
+            "index": a["index"],
+            "serial_a": a["serial"],
+            "serial_b": b["serial"],
+            "position_a": a["position"],
+            "position_b": b["position"],
+            "dialog_text": a["dialog_text"] or b["dialog_text"],
             "diff": diff,
         })
 
-    takeovers = parse_takeovers(runs["hardware"]["stderr"])
+    takeovers = parse_takeovers(runs["gpu-b"]["stderr"])
     text_takeovers = sorted(takeovers.intersection(TEXT_METHODS))
-    upload_stats = parse_upload_stats(runs["hardware"]["stderr"])
+    upload_stats = parse_upload_stats(runs["gpu-b"]["stderr"])
 
     passed, reasons = evaluate(merged, args.max_delta, args.min_text_pixels)
-    tier = evidence_tier(text_takeovers, runs["software"]["stderr"])
+    tier = evidence_tier(text_takeovers, runs["gpu-a"]["stderr"])
     evidence_note = None
     if tier == backend_evidence.TIER_GPU:
         evidence_note = "文字算子被 GPU 接管（" + "/".join(text_takeovers) + "）"
@@ -379,6 +388,8 @@ def run(args):
     report = {
         "game": str(game),
         "engine": str(engine),
+        "backend": "hardware",
+        "run_labels": ["gpu-a", "gpu-b"],
         "region": args.region,
         "max_delta": args.max_delta,
         "count_threshold": args.count_threshold,
@@ -443,7 +454,12 @@ def build_parser():
                         help="采样次数（每次按键后推进若干帧）")
     parser.add_argument("--step-frames", type=int, default=DEFAULT_STEP_FRAMES,
                         help="每个采样之间推进的帧数")
-    parser.add_argument("--lead", type=int, default=60,
+    parser.add_argument("--start-delay", type=int, default=90,
+                        help="start 图层可见到点击之间的帧数")
+    # t27：tslm 标题过渡（crossfade）后对话文本要 ~150 帧才出现；默认 60 时前三个
+    # 采样区域还是空白（min_text_pixels 判据无效，工具直接判失败）。默认 180 让
+    # 采样都落在对话文本出现之后；需要别的时序仍可用 --lead 覆盖。
+    parser.add_argument("--lead", type=int, default=180,
                         help="点 start 之后先推进的帧数")
     parser.add_argument("--key", default="return", help="推进对话的按键")
     parser.add_argument("--seed", type=int, default=0, help="无头时钟种子")
@@ -467,6 +483,8 @@ def main(argv=None):
     ensure_utf8_console()
     args = build_parser().parse_args(argv)
     args.env = _env_overrides(args.env)
+    if args.gpu_stats:
+        args.env["KRKR2_GPU_STATS"] = "1"
     try:
         return run(args)
     except UsageError as error:

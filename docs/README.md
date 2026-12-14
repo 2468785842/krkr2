@@ -16,6 +16,12 @@
 | [构建与验证](guides/building.md) | 平台预设、独立构建、测试范围与测量方法 |
 | [游戏与交互测试](guides/game-testing.md) | 隔离样本、TJS 插装、截图、事件与退出验证 |
 
+## 架构决定
+
+| 决定 | 状态 | 入口 |
+|---|---|---|
+| GPU 是唯一渲染后端；CPU 只做命令提交与资源供给（解码/上传数据/参数/矩形）并按需读像素；软件渲染管理器已删除 | **已落地（2026-12-15 t29 最终验收 PASS 7/7、t31 review pass；macOS arm64）** | [纹理呈现 · 架构决定](subsystems/render-presentation.md#架构决定gpu-唯一渲染后端) · [GPU 唯一渲染后端：决定与落地结果](../.agents/notes/implemented/architecture/2026-12-14-gpu-only-renderer-decision.md) |
+
 ## 已实现的子系统
 
 | 文档 | 内容 |
@@ -34,7 +40,7 @@
 | [共享输入状态](subsystems/input-state.md) | 虚拟键、修饰键、指针坐标与提交文本 |
 | [Android SDL3 宿主](subsystems/android-sdl3.md) | Material 启动器、设置、游戏导入与 APK 构建 |
 | [Android 输入桥](subsystems/android-input.md) | 当前 SDL3 文本接线与旧输入桥的历史验证 |
-| [纹理呈现](subsystems/render-presentation.md) | 后端无关画面描述、SDL_GPU 合成/呈现的当前状态与剩余例外、宿主截图与视频覆盖层 |
+| [纹理呈现](subsystems/render-presentation.md) | GPU 唯一渲染后端、CPU 保留职责与 17 类拒绝语义、SDL_GPU 合成/呈现（macOS 固定、非 macOS 阻断项）、方法 schema 与双源 SD 跨尺寸、显式物化与 CPU 镜像、供给上传批、模板自检、传输计数（`[gpu-stats]`）、当前基线（`5b5b8e11…`）与历史测量、宿主截图与视频覆盖层 |
 | [ImageOps](subsystems/imageops.md) | CPU 图像契约、独立测试与微基准 |
 | [macOS 桌面宿主](subsystems/macos-sdl3.md) | SDL3/Cocoa、Metal 呈现、AppKit 对话框和构建运行 |
 

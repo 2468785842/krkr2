@@ -8,7 +8,7 @@
     { "action": "step", "frames": 480 },
     { "action": "screenshot", "name": "opening" },
     { "action": "text" },
-    { "action": "checkpoint", "name": "opening-room", "region": [0.02, 0.45, 0.26, 0.45], "hash": "c3856cfc2ae34732713f6c900657c8f04ff2f7fe6c272475febb30d028166690" },
+    { "action": "checkpoint", "name": "opening-room", "region": [0.02, 0.45, 0.26, 0.45], "hash": "c3856cfc2ae34732713f6c900657c8f04ff2f7fe6c272475febb30d028166690", "hash_mac": "ebeef6aa6726c934dd846db2edf099fffd77dd071eb0ee2e667994993890d408" },
     { "action": "step", "frames": 120 },
     { "action": "screenshot", "name": "opening-late" },
     { "action": "quit" }

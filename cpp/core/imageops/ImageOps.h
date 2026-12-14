@@ -36,6 +36,10 @@ namespace TVPImageOps {
         Point(float x, float y) : x(x), y(y) {}
     };
     using Quad = std::array<Point, 4>;
+    // WarpPerspective 双三次采样的 Q15 权重，行号为 fy * 32 + fx。
+    using WarpTable = std::array<std::array<short, 16>, 1024>;
+    const WarpTable &CubicWarpTable();
+
     using Matrix3 = std::array<double, 9>;
 
     class ImageBuffer {

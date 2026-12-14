@@ -21,38 +21,166 @@ namespace krkr::sdl::gpu {
     // 当前平台是否可能创建 SDL_GPU 设备（不创建，只判断着色器与驱动形态）。
     bool Supported();
 
-    // KRKR2_GPU_STATS 的整层传输统计（诊断与单测共用）。
+    // KRKR2_GPU_STATS 的图层传输统计（诊断与单测共用）。
     //
-    // 计数**无条件**累加：每次整层搬运是 3.5MB 级的 memcpy/传输，几次加法可以
-    // 忽略；是否打印仍由 KRKR2_GPU_STATS 控制。只统计 HybridTexture 的整层
-    // 上传（EnsureGpu）与整层回读（SyncToSoftware）——那是图层级的"整幅搬
-    // 运"，图集插入这类局部 Update 不在这里。
+    // 计数**无条件**累加：一次图层搬运是 KB～MB 级的 memcpy/传输，几次加法可以
+    // 忽略；是否打印仍由 KRKR2_GPU_STATS 控制。统计 HybridTexture 的上传
+    // （EnsureGpu）与回读（SyncToSoftware / EnsureCpu），字节是**实际搬运量**：
+    // 整层与脏矩形都记在 uploads/readbacks 里，其中"不是整层"的那部分另记在
+    // rectUploads/rectReadbacks，方便区分"还剩多少次整层搬运"。
+    // 整层上传的来源归因（t3）。t1 的 136596 次整层上传里混着两类完全不同
+    // 的东西：**资源供给**（还没有 GPU 副本的首用纹理、解码/插件位图）和
+    // **CPU 权威重传**（已有 GPU 副本、被 CPU 侧改脏后整层重传）。前者是正常
+    // 装载，后者是 P6 的剩余缺口（由 t10/t11/t12 消除），不能合成一个数字。
+    enum class UploadOrigin {
+        FirstUse = 0, // 还没有 GPU 副本：首用/资源供给
+        CpuAuthority, // 已有 GPU 副本、CPU 侧改脏后的整层重传
+        Snapshot, // 快照复制（CopyOverlap）的源上传
+        Draw, // 绘制算子的源/目标上传
+        RenderTarget, // RenderTexture 之类的一次性目标
+        Count
+    };
+    const char *UploadOriginName(UploadOrigin origin);
+    constexpr int kUploadOriginCount = static_cast<int>(UploadOrigin::Count);
+
     struct TransferStats {
         // 尺寸分档上界：16KB / 64KB / 256KB / 1MB / 4MB，最后一档是 >=4MB。
         // 目的是把"还剩多少次整层搬运"从次数细化到尺寸：字形级传输落在前两
         // 档，1280x720 的整层（3.5MB）落在最后两档。
         static constexpr int BucketCount = 6;
-        long long uploads = 0; // 整层上传次数
+        long long uploads = 0; // 向 GPU 上传的次数（整层 + 脏矩形）
         long long uploadBytes = 0;
         long long staticUploads =
             0; // 其中源纹理 IsStatic() 的次数（旧 static=）
-        long long readbacks = 0; // 整层回读次数（回读与上传是孪生，单独记）
+        long long readbacks = 0; // 回读次数（回读与上传是孪生，单独记）
         // 局部（子矩形）上传：HybridTexture::Update 的增量路径（字形图集插入）
         // 只传那一块，不整页重传。单列一类，否则新路径在直方图里是隐形的。
+        long long presentUploads = 0;
+        long long fenceWaits = 0;
+        long long cpuSyncRequests = 0; // 有待回读内容时调用 EnsureCpu
+        long long fallbackSyncRequests = 0;
         long long localUploads = 0;
         long long localUploadBytes = 0;
         long long readbackBytes = 0;
+        // 其中"只搬了脏矩形"的那部分（不是整层）。uploadBytes/readbackBytes
+        // 含这部分，所以两者相减就是整层搬运的字节。
+        long long rectUploads = 0;
+        long long rectUploadBytes = 0;
+        long long rectReadbacks = 0;
+        long long rectReadbackBytes = 0;
+        // 整层上传按来源拆分（t3）。uploads/uploadBytes 保持原样不变，这里只是
+        // 同一批事件的分类视图，便于"本任务不优化重传、但把来源讲清楚"。
+        long long wholeUploadOrigins[kUploadOriginCount] = {};
+        long long wholeUploadOriginBytes[kUploadOriginCount] = {};
+        // 资源供给上传的批量提交（t3）：同帧多块共享一个 transfer buffer、
+        // 一次提交。supplyUploadItems/supplyUploadBatches 就是平均批量。
+        long long supplyUploadBatches = 0;
+        long long supplyUploadItems = 0;
+        long long supplyUploadBytes = 0;
+        long long supplyUploadMaxItems = 0;
         long long uploadBuckets[BucketCount] = {};
         long long readbackBuckets[BucketCount] = {};
     };
 
+    // ---- P6 传输批量化（t3）----
+    //
+    // 资源供给上传（解码输出、首用纹理、插件位图）按批提交：多块矩形共享一个
+    // transfer buffer、一次 command buffer、一次提交；提交前自动落盘（见
+    // SubmitWithPendingUploads），保证"上传先于使用它的绘制"这条顺序不变。
+    // 只做合并，不做缓存/旁路：数据每次都真的搬，计数照旧（NoteUpload 在
+    // flush 时逐块记）。
+    //
+    // t23/F4：同帧回读批（BeginReadbackBatch/EndReadbackBatch/FlushReadbackBatch
+    // 与 readbackBatch* 计数）已删除——t14 关闭 CPU 合成出口后没有调用方打开它，
+    // 默认场景 readbackBatches 恒为 0；回读走 SyncRects 的逐块/同纹理多矩形路径
+    // （DownloadRects/DownloadRect）。（供给批在默认场景平均批量≈1。
+    void FlushPendingUploads();
+    [[nodiscard]] bool UploadBatchPending();
+    // 诊断/单测（t23/F5）：让下一次供给上传批提交失败一次，用来验证失败后
+    // EnsureGpu 会整层重传、不得误用陈旧 GPU 内容。
+    void SetTestFailNextSupplyUpload(bool fail);
+    // 提交前先把排队的供给上传落盘。所有 SDL_SubmitGPUCommandBuffer* 调用点都
+    // 应该走这两个包装，否则"排队的上传"可能排在使用它的绘制之后。
+    bool SubmitWithPendingUploads(SDL_GPUCommandBuffer *cmd);
+    SDL_GPUFence *
+    SubmitAndAcquireFenceWithPendingUploads(SDL_GPUCommandBuffer *cmd);
+
     // 进程级累计值的快照（单测只读）。
     TransferStats SnapshotTransferStats();
+    void NotePresentUpload();
 
     // 与退出时打印的 `[gpu-stats] summary …` 同一份文本（不含
     // "[gpu-stats] " 前缀）。既有字段与顺序保持不变，末尾追加
     // readbacks / readbackKB / uploadSizes / readbackSizes。
     std::string FormatGpuStats();
+
+    // ------------------------------------------------------------------
+    // 按算子族的三类指标（t28；族划分与 t27 盘点 §3.5 一致）
+    // ------------------------------------------------------------------
+    //
+    // 迁移批次用「四条验收门」判定，门①③必须按族看：哪些族还在整族回退、
+    // 哪些族的回读是算子实现缺失（计算替代性）而不是数据消费。全局
+    // uploads/readbacks 顶不了这两个问题，所以这里按族记三组数：
+    //
+    //   * fallbackHits          软件回退**真的落笔**的次数（不是"某一笔被某个
+    //                           Try* 拒绝"——拒绝后可能被别的 Try* 接管）；
+    //   * substitutionReadbacks 被这次回退**触发**的回读（次数 / 字节）；
+    //   * cpuMutationReuploads  因 CPU 侧改像素而重传（次数 / 字节）。
+    //
+    // 归因规则（写死在这里，避免口径漂移）：
+    //   * 回读只归因到「触发它的软件回退族」：t14a 起 CPU 合成出口已关闭，
+    //     未接管的一笔直接显式失败（不再落笔/回读），族计数改由拒绝路径
+    //     NoteFallbackFamilyHit 维护；此外的回读（脚本 GetScanLineForRead /
+    //     GetPoint、截图与帧哈希、导入导出）落在 Unknown
+    //     桶，**不摊到任何族上**；
+    //   * 重传只算「GPU 副本已经存在、且这次搬的内容是 CPU 侧改脏的」；首次
+    //     上传（还没有 GPU 副本）与数据供给（Update() 的增量 localUploads）
+    //     都不计；一次上传里混了多个族的标脏时记 Unknown（宁可不归因，也不
+    //     假装精确）。
+    //
+    // 计数**无条件**累加（几次加法），打印仍由 KRKR2_GPU_STATS 控制——关时只有
+    // 计数本身的开销，没有新增分支热路径。
+    enum class OpFamily : int {
+        Fill = 0, // FillARGB / FillColor / FillMask
+        Copy, // bmCopy：Copy / CopyColor / CopyMask / CopyOpaqueImage
+        AlphaBlend, // AlphaBlend(_d) / AdditiveAlphaBlend /
+                    // Add·Darken·Lighten·Screen
+        SD, // 名字带 _SD 的三纹理插值族
+        Filter, // 单纹理整数算子：灰度/伽马/加算
+                // alpha/BoxBlur/RemoveConstOpacity
+        ColorMap, // ApplyColorMap 族 / RemoveOpacity（8bit 覆盖率源）
+        Ps, // Ps* 全族（双采样目标混合）
+        Warp, // 任意几何 / 四边形顶点管线（OperateTriangles /
+              // OperatePerspective）
+        Count // 不是族：表示"当前没有族上下文"
+    };
+    constexpr int kOpFamilyCount = static_cast<int>(OpFamily::Count);
+    // 族名（小写，直接当 [gpu-stats] 的字段键）：fill / copy / alphablend /
+    // sd / filter / colormap / ps / warp / unknown。
+    const char *OpFamilyName(OpFamily family);
+
+    // 三个族桶：8 个族 + 一个 Unknown（数据消费、多族混合、无族上下文）。
+    struct FamilyStats {
+        static constexpr int Buckets = kOpFamilyCount + 1;
+        long long fallbackHits[Buckets] = {};
+        long long substitutionReadbacks[Buckets] = {};
+        long long substitutionReadbackBytes[Buckets] = {};
+        long long cpuMutationReuploads[Buckets] = {};
+        long long cpuMutationReuploadBytes[Buckets] = {};
+    };
+    // 进程级快照（单测与诊断只读）。
+    FamilyStats SnapshotFamilyStats();
+    // `[gpu-stats] summary` 的 families= 字段：
+    //   families=<族>:hits,subRB,subRBBytes,reup,reupBytes;…;unknown:…
+    // 固定族序 fill,copy,alphablend,sd,filter,colormap,ps,warp,unknown。
+    std::string FormatFamilyStats();
+    // 软件回退的族上下文：SdlGpuRenderManager 在落笔期间设置，SdlGpu.cpp 的
+    // NoteReadback / MarkCpuModifiedRect 据此归因。返回 OpFamily::Count 表示
+    // 当前不在任何软件回退的落笔里。
+    OpFamily CurrentFallbackFamily();
+    void SetFallbackFamily(OpFamily family);
+    // 记一次软件回退落笔（族由调用方分类）。
+    void NoteFallbackFamilyHit(OpFamily family);
 
     // 设备与驱动名；失败返回 nullptr。调用方负责 Release。
     // 能直接映射到固定管线混合的运算。Screen 等需要读目标像素的模式不在其中。
@@ -152,13 +280,18 @@ namespace krkr::sdl::gpu {
     // 覆盖范围与软件一致（整块 clip 矩形，四边形外按同一映射外推、越界采样
     // 得 0）：只光栅化四边形本身会让其余区域留着目标原有内容，旋转图层会
     // 出现残影。
+    // 局部逆变换，按列拆成五段 10 位有符号定点数；w 留空以匹配 std140。
+    struct WarpTransform {
+        int32_t columns[5][3][4]{};
+    };
+
     struct WarpCorner {
         float x, y; // 目标窗口坐标（像素角点）
         // 源像素索引坐标（texel 中心在整数）的齐次值：(u*d, v*d, d)。
         float u, v, d;
     };
     // 采样方式（对应软件 Interpolation：Area 在 dispatchWarp 里退化成双线性）
-    enum class WarpFilter { Nearest = 0, Linear = 1 };
+    enum class WarpFilter { Nearest = 0, Linear = 1, Cubic = 2 };
     // 目标写入方式：Copy 写 RGBA、CopyRgb 只写 RGB（保留目标 alpha，对应
     // CopyColor），这两个是纯写入；PremulAlphaA 是 PerspectiveAlphaBlend_a /
     // AlphaBlend_a 的预乘 alpha 合成，着色器读目标快照后按软件的整数公式
@@ -175,7 +308,9 @@ namespace krkr::sdl::gpu {
     // Resize(Linear)/Resize(Cubic) 同一份生成代码）；AreaUpscale 对应软件
     // Resize(Area) 在"有方向放大"时退化的 ResizeFiltered Linear 分支
     // （FilterAxis，整数倍放大时权重退化成 (2048,0)，也就是看起来像最近邻）。
-    enum class ResampleMode { Linear, Cubic, AreaUpscale };
+    // Nearest：软件 Resize(Nearest) 的 resizeNearest 映射
+    // （inverse = 1/(dw/sw)，index = min(int(x*inverse), sw-1)），1 抽头 Q11。
+    enum class ResampleMode { Linear, Cubic, AreaUpscale, Nearest };
 
 
     // 8bit 覆盖率（Gray）源纹理的合成算子，对应引擎的 ApplyColorMap 族与
@@ -233,10 +368,20 @@ namespace krkr::sdl::gpu {
 
         // 把 CPU 镜像同步到 GPU；已同步时直接返回。失败返回 false。
         bool Upload();
+        // 带来源标注的整层上传（t3 的归因用）。Upload() 等于 Upload(Draw)。
+        bool Upload(UploadOrigin origin);
         // 只创建 GPU 纹理、不上传内容；内容由 GPU 侧操作填充。
         bool EnsureAllocated();
         // 把 GPU 内容读回 CPU 镜像，使 GetScanLineForRead 拿到最新像素。
         bool Download();
+        // 无头帧消费，同步计入整帧读回。
+        bool DownloadFrame();
+        // 只把 rc 这块矩形从 GPU 副本读回 CPU 镜像（不做整张回读）。
+        //
+        // 双驻留纹理按脏矩形物化时用：只有被软件路径真正读到的那块需要落地。
+        // 要求 GPU 副本已存在（否则返回 false，调用方退回整张回读）。
+        bool DownloadRect(const tTVPRect &rc);
+        bool DownloadRects(const tTVPRect *rects, size_t count);
 
         // 只把 rc 这块矩形写进 CPU 镜像，**不改 GpuValid**（供增量路径用）。
         // 与 Update() 的区别：Update() 认为"CPU 改了所有使用方"，会把 GPU 副本
@@ -250,6 +395,21 @@ namespace krkr::sdl::gpu {
         // 行。镜像必须**已经**被 UpdateMirror 更新过（否则传上去的是旧内容）。
         // 要求 GPU 副本已存在且内容有效（否则返回 false，调用方退回整张上传）。
         bool UploadRect(const tTVPRect &rc);
+        // 资源供给的增量上传入批（t3）：只把这块从镜像拷进本帧共享的 staging
+        // buffer，真正的 GPU 拷贝由 FlushPendingUploads() 一次提交完成。
+        // 返回 false 表示不能入批（没有 GPU 副本/尺寸非法），调用方退回同步
+        // 的 UploadRect()。
+        bool QueueSupplyUploadRect(const tTVPRect &rc);
+        // 批量提交完成后由 flush 调用：这块的 GPU 副本已是最新。
+        void CommitBatchedUpload() {
+            GpuValid = true;
+            ++Uploads;
+        }
+        // 批量提交失败时由 flush 调用：不能让上层误以为已经同步。
+        void FailBatchedUpload() { GpuValid = false; }
+        // 设备句柄（回读批计算 transfer 尺寸/落盘顺序用）。非内联：Device
+        // 在这个头里只有前置声明。
+        void *DeviceHandle() const;
         // GPU 内容已被绘制修改：CPU 镜像失效，下次读取前必须 Download。
         void MarkGpuModified() {
             GpuValid = true;
@@ -258,6 +418,12 @@ namespace krkr::sdl::gpu {
         void *GpuHandle() const { return GpuTexture; }
         // 真正发生过的整张上传次数（单测用来断言"回读不再触发上传"）。
         [[nodiscard]] int UploadCount() const { return Uploads; }
+        // t23/F5：GPU 副本存在且内容有效（上传/批量提交成功）。批量供给上传失败
+        // 后 GpuValid 被清掉，上层（HybridTexture::EnsureGpu 早退 / GpuCurrent
+        // / GpuPresentationHandle）必须据此触发整层重传，不能把陈旧内容当最新。
+        [[nodiscard]] bool GpuUploadValid() const {
+            return GpuTexture != nullptr && GpuValid;
+        }
 
     private:
         [[nodiscard]] int BytesPerPixel() const {
@@ -286,11 +452,51 @@ namespace krkr::sdl::gpu {
         Uint32 uploadBufferBytes = 0;
     };
 
+    // 一组待同步矩形（半开区间 [left,right) x [top,bottom)，纹理坐标）。
+    //
+    // 双驻留纹理的脏区域不是"一个大矩形"，而是"几块分散的矩形"：软件回退的
+    // 一次落笔常常只碰图层的一小块（一行字、一个图标、局部贴图），把它们并成
+    // 一个包围盒会让子矩形上传退化成整层。这里存矩形列表，数量有硬上限
+    // （kMaxRects）：超过就把整组并成包围盒——并集只会变大、不会漏，最坏退化
+    // 回整层语义。Add 与 Remove **都是超集安全的**：Remove 会把被切开的矩形
+    // 留在列表里（已同步的区域可能被重复搬运，但绝不会漏同步）。
+    class RectRegion {
+    public:
+        static constexpr size_t kMaxRects = 8;
+
+        // 加一块矩形（调用方负责裁剪；空/倒置矩形忽略）。
+        void Add(int left, int top, int right, int bottom);
+        void Add(const tTVPRect &rc) {
+            Add(static_cast<int>(rc.left), static_cast<int>(rc.top),
+                static_cast<int>(rc.right), static_cast<int>(rc.bottom));
+        }
+        // 从待同步区域里去掉一块（这块刚刚同步过）。
+        void Remove(const tTVPRect &rc);
+        void Clear() { rects.clear(); }
+        [[nodiscard]] bool Empty() const { return rects.empty(); }
+        [[nodiscard]] size_t Size() const { return rects.size(); }
+        const std::vector<tTVPRect> &Rects() const { return rects; }
+        // 是否与 rc 有交集。
+        [[nodiscard]] bool Intersects(const tTVPRect &rc) const;
+        // 整组的包围盒；空时返回 false。
+        [[nodiscard]] bool Bounds(tTVPRect &out) const;
+
+    private:
+        // 超过 kMaxRects 就把整组并成一个包围盒。
+        void MergeToBounds();
+        std::vector<tTVPRect> rects;
+    };
+
     // 双驻留纹理：软件纹理保持权威，GPU 副本按需生成。
     //
     // 引擎和插件始终通过 iTVPTexture2D 的 CPU 接口访问像素，所以软件副本
     // 不能丢；GPU 副本只在参与 GPU 绘制时才上传，绘制结果通过
     // SyncToSoftware() 回写。
+    //
+    // 两个方向都不再按整层搬，而是按**脏矩形**：cpuNewer 是"软件副本比 GPU
+    // 副本新"的矩形（上传用），gpuNewer 是"GPU 副本比软件副本新"的矩形（回读
+    // 用）。二者互斥——写 CPU 之前一定先按矩形回读过。只有"拿不到矩形"的入口
+    // （插件直写扫描线、整张 Update、GPU 整张绘制）才退回整层语义。
     class HybridTexture final : public iTVPTexture2D {
     public:
         HybridTexture(Device &device, iTVPTexture2D *software);
@@ -299,15 +505,8 @@ namespace krkr::sdl::gpu {
         [[nodiscard]] TVPTextureFormat::e GetFormat() const override {
             return Software->GetFormat();
         }
-        const void *GetScanLineForRead(tjs_uint l) override {
-            EnsureCpu();
-            return Software->GetScanLineForRead(l);
-        }
-        void *GetScanLineForWrite(tjs_uint l) override {
-            EnsureCpu();
-            MarkCpuModified();
-            return Software->GetScanLineForWrite(l);
-        }
+        const void *GetScanLineForRead(tjs_uint l) override;
+        void *GetScanLineForWrite(tjs_uint l) override;
         [[nodiscard]] tjs_int GetPitch() const override {
             return Software->GetPitch();
         }
@@ -322,7 +521,7 @@ namespace krkr::sdl::gpu {
         }
         void SetPoint(int x, int y, uint32_t clr) override {
             EnsureCpu();
-            MarkCpuModified();
+            MarkCpuModifiedRect(tTVPRect(x, y, x + 1, y + 1));
             Software->SetPoint(x, y, clr);
         }
         bool IsStatic() override { return Software->IsStatic(); }
@@ -345,45 +544,100 @@ namespace krkr::sdl::gpu {
         }
 
         // 从软件副本上传到 GPU。支持 RGBA 与 Gray（R8）；其他格式返回 false，
-        // 调用方应当退回软件路径。
+        // 调用方应当退回软件路径。只上传待上传的脏矩形（没有 GPU 副本时整层）。
         bool EnsureGpu();
         // 只分配 GPU 纹理（不上传镜像），用于 GPU 侧拷贝的目标。
         bool EnsureGpuAllocated();
+        bool FillWhole(uint32_t color);
+        // 仅 GPU 已持有完整最新内容时，冻结独立帧供稍后读取。
+        bool SnapshotFrame(std::unique_ptr<Texture> &snapshot);
         // 把 GPU 内容回写到软件副本，之后 CPU 侧读到的是绘制结果。
-        // 只把 CpuValid 置真，不动 GpuValid：回读一次不会再触发下一次整层上传。
+        // 只回读 gpuNewer 里的矩形，不动 cpuNewer：回读一次不会再触发上传。
         bool SyncToSoftware();
-        // GPU 内容已被绘制修改，软件副本失效。
+        // GPU 内容已被绘制修改（整张），软件副本失效。
         void MarkGpuModified() {
-            GpuValid = true;
-            CpuValid = false;
+            MarkGpuModifiedRect(tTVPRect(0, 0, static_cast<tjs_int>(Width),
+                                         static_cast<tjs_int>(Height)));
             if(gpuAuthority)
                 DropCpuPixels();
         }
+        // GPU 内容已被绘制修改（只这块矩形）：下次 CPU 访问只回读这块。
+        void MarkGpuModifiedRect(const tTVPRect &rc);
+        // 软件副本被写（只这块矩形）：下次 EnsureGpu 只上传这块。
+        // 会同时把这块从待回读区域里去掉（CPU 内容已经覆盖了 GPU 的旧值）。
+        void MarkCpuModifiedRect(const tTVPRect &rc);
+        // 软件回退落笔的括号。Begin 只物化"这次落笔会读/写的矩形"（不再整层
+        // 回读），End 把真正取过写扫描线的矩形标脏（不再整层标脏）。
+        // 成对调用，可嵌套（目标同时是源时会套两层）。
+        //
+        // materialize=false 只给"纯覆写目标的落笔"（bmCopy 的 Copy 是裸
+        // memcpy，从不读目标）：目标那块旧内容会被整块覆盖，回读它纯属浪费。
+        // 现在仍会保证 CPU 镜像已分配（否则写指针是空的），只是不下载内容。
+        void BeginCpuWrite(const tTVPRect &rc, bool materialize = true);
+        void EndCpuWrite();
+        // 只物化 rc 这块矩形（GPU→CPU），其他待回读区域保持不动。
+        void EnsureCpuRect(const tTVPRect &rc);
         // GPU 权威托管：GPU 副本最新期间允许释放 CPU 镜像，需要 CPU 像素时
-        // 再整幅物化（下载）。默认关闭，由合成器按 GPU 合成开关打开。
+        // 再按矩形物化（下载）。默认关闭，由合成器按 GPU 合成开关打开。
         void SetGpuAuthority(bool enable) { gpuAuthority = enable; }
         bool DropCpuPixels() override;
         bool AllocCpuPixels() override;
         [[nodiscard]] Texture *Gpu() const { return GpuTexture.get(); }
+        // 诊断与单测：待上传 / 待回读的矩形（纹理坐标，半开）。
+        [[nodiscard]] std::vector<tTVPRect> PendingUploads() const {
+            return cpuNewer.Rects();
+        }
+        [[nodiscard]] std::vector<tTVPRect> PendingReadbacks() const {
+            return gpuNewer.Rects();
+        }
+        // 诊断与单测：CPU 镜像是否已被释放（GPU 权威托管下）。
+        [[nodiscard]] bool CpuMirrorDropped() const { return cpuMissing; }
+        // GPU 副本是否已经是最新的（不需要上传）。t23/F5：还必须要求 GPU 副本
+        // 内容有效——批量供给上传失败（GpuValid=false）后这里必须为 false。
+        [[nodiscard]] bool GpuCurrent() const {
+            return GpuTexture != nullptr && GpuTexture->GpuUploadValid() &&
+                cpuNewer.Empty();
+        }
 
     private:
-        // GPU 绘制后不立即回读：第一次真正访问 CPU 像素时才下载整张纹理。
+        // GPU 绘制后不立即回读：第一次真正访问 CPU 像素时才物化（按矩形）。
         void EnsureCpu();
         void MarkCpuModified() {
-            CpuValid = true;
-            GpuValid = false;
+            MarkCpuModifiedRect(tTVPRect(0, 0, static_cast<tjs_int>(Width),
+                                         static_cast<tjs_int>(Height)));
+        }
+        // 把 rc 这块矩形从 GPU 读回软件副本；成功返回 true。
+        bool SyncRects(const tTVPRect *rects, size_t count);
+        bool CopyDownloadedRect(const tTVPRect &clipped);
+        // 把 rc 这块矩形从软件副本上传到 GPU 副本（不做整层上传）。
+        bool UploadRectFromSoftware(const tTVPRect &rc);
+        // 把 rc 按纹理范围裁剪成半开矩形；空返回 false。
+        [[nodiscard]] bool ClipToTexture(const tTVPRect &rc,
+                                         tTVPRect &out) const;
+        [[nodiscard]] int BytesPerPixel() const {
+            return GetFormat() == TVPTextureFormat::Gray ? 1 : 4;
         }
 
         Device *Owner;
         iTVPTexture2D *Software;
         std::unique_ptr<Texture> GpuTexture;
-        // 两个独立状态：GpuValid = GPU 副本是最新的（不需要上传）；
-        // CpuValid = 软件副本是最新的（不需要回读）。
-        bool GpuValid = false;
-        bool CpuValid = true;
+        // 待上传（软件副本更新）与待回读（GPU 副本更新）的矩形，互斥。
+        RectRegion cpuNewer;
+        RectRegion gpuNewer;
         bool gpuAuthority = false;
-        // 软件镜像已按权威策略释放：下次 CPU 访问要重新分配并整幅下载。
+        // 软件镜像已按权威策略释放：下次 CPU 访问要重新分配并物化。
         bool cpuMissing = false;
+        // 软件回退落笔的括号状态：writeDepth>0 期间不逐行物化/标脏，改由
+        // Begin/End 用矩形一次性处理。writeTouched 表示这次落笔真的取过写
+        // 扫描线（没取过就什么也没画，不该标脏）。
+        int writeDepth = 0;
+        bool writeTouched = false;
+        // 落笔取过写扫描线但行超出括号矩形：说明矩形边界不可信，退回整层。
+        bool writeOutOfRect = false;
+        RectRegion bracketRects;
+        // 这批 cpuNewer 是哪些族改脏的（t28 的重传归因）：位图而不是逐矩形，
+        // 因为上传可能把几块合成一次搬；多族混合时按 Unknown 记。
+        uint8_t cpuNewerFamilies = 0;
     };
 
     // 呈现目标。swapchain 的纹理格式随平台而异（Metal 上 SDR 是 B8G8R8A8），
@@ -418,6 +672,14 @@ namespace krkr::sdl::gpu {
         [[nodiscard]] const char *DriverName() const;
         [[nodiscard]] std::string LastError() const { return lastError; }
 
+        // 本设备可用的深度/模板附件格式。Apple Silicon 的 Metal 不支持
+        // Depth24Unorm_Stencil8：SDL 3.4.8 把 D24_UNORM_S8_UINT 映射成
+        // MTLPixelFormatDepth24Unorm_Stencil8(255)，创建纹理时直接触发
+        // Metal 断言中止（Apple M3 实测），所以 Metal 走 D32_FLOAT_S8_UINT
+        // （同上映射到受支持的 Depth32Float_Stencil8）。纹理创建与管线声明
+        // 必须用同一份返回值，格式不一致会被 SDL_GPU 拒绝。
+        [[nodiscard]] SDL_GPUTextureFormat DepthStencilFormat() const;
+
         // 离屏渲染自检：画一张纯色三角形并读回，覆盖设备、着色器、管线、
         // 渲染通道与读回链路。rgba 按 RGBA8 顺序、行紧密排列。
         bool SelfTest(unsigned width, unsigned height,
@@ -432,6 +694,8 @@ namespace krkr::sdl::gpu {
         // 覆写式拷贝：不做混合，src 的 RGBA 直接替换 dst 的同位置像素。
         // 对应引擎里 bmCopy 的 Copy 方法（软件实现是裸 memcpy）。
         bool CopyPixels(Texture &dst, Texture &src);
+        // 写时复制专用，目标为新分配的纹理，仅保留左上角重叠部分。
+        bool CopyOverlap(Texture &dst, Texture &src);
 
         // 只覆写 RGB、保留目标 alpha。对应 bmCopy 的 CopyColor 方法
         // （软件实现是 dest = (dest & 0xFF000000) | (src & 0x00FFFFFF)）。
@@ -450,7 +714,8 @@ namespace krkr::sdl::gpu {
         // 的函数，否则走 _o；这里用同一分支规则，因此必须原样传入。
         // over 非空时用它代替目标快照充当"目标操作数"（软件侧 SD 系列拿两个
         // 纹理：textures[0]=src1、textures[1]=dst，输出只由这两个决定，与目标
-        // 纹理原有内容无关）。over 必须与 dst 同尺寸。
+        // 纹理原有内容无关）。over 必须与 dst 同尺寸；SD 系列 over/src2 与 dst
+        // 纹理尺寸不同时用 BlendWithOverRect（t27）。
         //
         // G7b 前置的两个可选参数（只在混合前生效，不改变任何混合算子本身）：
         //   sourceColor 非 0 时把采样到的源像素按它缩放：RGB×color.rgb、
@@ -464,6 +729,17 @@ namespace krkr::sdl::gpu {
                           Texture *over = nullptr,
                           const BlendRegion &region = BlendRegion(),
                           uint32_t sourceColor = 0, int alphaThreshold = -1);
+
+        // SD 混合（t27）：src1 按 region.srcX/srcY/srcW/srcH 取源、over（软件
+        // textures[1]=src2）按 (overX, overY, w, h) 取源，输出写 dst 的
+        // region。 矩形必须等尺寸（w×h =
+        // region.w×region.h，不缩放/不翻转，与软件 TransBlt::DoRender
+        // 一致）；over 纹理可以与 dst 不同尺寸。
+        bool BlendWithOverRect(Texture &dst, Texture &src, DstBlendOp op,
+                               int opacity, uint32_t color, Texture &over,
+                               int overX, int overY, const BlendRegion &region,
+                               uint32_t sourceColor = 0,
+                               int alphaThreshold = -1);
 
         // 纯色目标 alpha 修正：只在 dst 的 (x,y,w,h) 矩形内做双采样运算，
         // 不采样源纹理（ConstColorAlphaBlend 系列）。
@@ -529,8 +805,10 @@ namespace krkr::sdl::gpu {
         // 源 alpha 上按 (sa*opa)>>8 缩放再预乘）。
         bool WarpQuad(Texture &dst, Texture &src, WarpFilter filter,
                       WarpBlend blend, int clipX, int clipY, int clipW,
-                      int clipH, const WarpCorner corners[4], int sampleX,
-                      int sampleY, int sampleW, int sampleH, int opacity = 255);
+                      int clipH, const WarpCorner corners[4],
+                      const WarpTransform &transform, int sampleX, int sampleY,
+                      int sampleW, int sampleH, int opacity = 255,
+                      bool finalTarget = true);
 
         // 两张 256x256 定点表按需常驻上传（R8）。混合与文字两条路径都要采样，
         // 失败返回 false（调用方回退软件，不能静默用错表）。
@@ -573,9 +851,10 @@ namespace krkr::sdl::gpu {
         // 重新计）。单测用它断言"只建一次"：反复取表、跑查表算子都不会再建。
         int LookupTableAllocCount() const { return lookupTableAllocs; }
 
-        // ---- G7b：模板（D24S8）与当前渲染目标 ----
+        // ---- G7b：模板（D24S8，Metal 用 D32S8）与当前渲染目标 ----
         //
-        // BeginStencil 分配/复用一块与 (width,height) 同尺寸的 D24S8 模板附件并
+        // BeginStencil 分配/复用一块与 (width,height) 同尺寸的模板附件（格式见
+        // DepthStencilFormat()）并
         // 清 0（一次 depth-only 的 render
         // pass：load_op=CLEAR、clear_stencil=0）； 返回 false
         // 表示这台设备拿不到模板附件，调用方必须放弃带模板的 GPU
@@ -672,6 +951,17 @@ namespace krkr::sdl::gpu {
             void *pipeline;
         };
 
+        SDL_GPURenderPass *BeginColorPass(SDL_GPUCommandBuffer *cmd,
+                                          SDL_GPUColorTargetInfo &target,
+                                          bool stencilOn);
+        bool CopyRegion(Texture &dst, Texture &src, int sx, int sy, int dx,
+                        int dy, int w, int h);
+        bool Blend2Draw(Texture &dst, Texture &snapshot, Texture *src,
+                        int opCode, int opacity, uint32_t color,
+                        const BlendRegion &region, uint32_t sourceColor = 0,
+                        int alphaThreshold = -1);
+        SDL_GPUGraphicsPipeline *blendPipeline = nullptr;
+        SDL_GPUSampler *blendSampler = nullptr;
         bool EnsurePresentResources(unsigned format, bool blend);
 
         void *device = nullptr;
@@ -683,7 +973,8 @@ namespace krkr::sdl::gpu {
         std::unique_ptr<Texture> negativeMulTable;
         // 两张表被创建（分配）的累计次数，见 LookupTableAllocCount()。
         int lookupTableAllocs = 0;
-        // 模板附件（D24S8）：按需要"只增不减"地复用，Reset 时释放。
+        // 模板附件（格式见 DepthStencilFormat()）：按需要"只增不减"地复用，
+        // Reset 时释放。
         void *stencilTexture = nullptr;
         int stencilWidth = 0;
         int stencilHeight = 0;
@@ -723,6 +1014,9 @@ namespace krkr::sdl::gpu {
         int blurScratchHeight = 0;
         // G4 透视绘制的顶点缓冲与上传缓冲（每次一笔、6 个顶点 × 20 字节，
         // 固定大小，只建一次）。Reset() 释放。
+        SDL_GPUGraphicsPipeline *warpPipelines[2]{};
+        std::unique_ptr<Texture> warpWeights;
+        SDL_GPUSampler *warpSampler = nullptr;
         void *warpVertices = nullptr; // SDL_GPUBuffer*
         uint32_t warpVertexBytes = 0;
         void *warpUpload = nullptr; // SDL_GPUTransferBuffer*

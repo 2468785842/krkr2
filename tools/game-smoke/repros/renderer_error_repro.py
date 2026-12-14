@@ -1,4 +1,8 @@
-"""Check that an unsupported renderer is rejected before opening a window."""
+"""Check that `--renderer` is rejected before opening a window.
+
+t5 之后渲染后端只有 GPU，`--renderer` 从选项表删除；这里验证它被当作**未知
+参数**拒绝（退出码 2、不进入图形启动），而不是被静默忽略。
+"""
 
 # Path bootstrap: this file lives in a subdirectory of tools/game-smoke.
 import sys as _sys
@@ -21,7 +25,7 @@ def run(engine, parent, timeout):
     root = Path(tempfile.mkdtemp(prefix="renderer-error-", dir=parent))
     (root / "startup.tjs").write_text("System.exit();\n", encoding="utf-8")
     command = [str(engine), "--game=" + str(root),
-               "--renderer=__renderer_error_fixture__"]
+               "--renderer=__renderer_error_fixture__"]  # 已删除的旧选项
     result = subprocess.run(command, cwd=engine.parent, capture_output=True,
                             text=True, timeout=timeout)
     output = result.stdout + result.stderr
@@ -31,7 +35,8 @@ def run(engine, parent, timeout):
         "exit_code": result.returncode,
         "output": output,
         "passed": (result.returncode == 2 and
-                   "Invalid value for --renderer" in output and
+                   "Unknown argument: --renderer=__renderer_error_fixture__"
+                   in output and
                    "gl.renderer" not in output),
     }
     (root / "report.json").write_text(

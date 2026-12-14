@@ -13,6 +13,7 @@ import sys
 # (源文件, 阶段, 生成符号前缀)
 SHADERS = [
     ("gpu.vert", "vert", "kGpuVert"),
+    ("gpu_present.vert", "vert", "kGpuPresentVert"),
     ("gpu_solid.frag", "frag", "kGpuSolidFrag"),
     ("gpu_texture.frag", "frag", "kGpuTextureFrag"),
     ("gpu_rect.vert", "vert", "kGpuRectVert"),

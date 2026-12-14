@@ -313,7 +313,8 @@ def main():
     parser.add_argument("--engine-arg", action="append", default=[],
                         metavar="ARG",
                         help="附加给引擎的参数（可重复），例如 "
-                             "--engine-arg=--renderer=hardware")
+                             "--engine-arg=--frames=600；"
+                             "t9 起不再有 --renderer（GPU 唯一后端）")
     args = parser.parse_args()
 
     entry_dir = DATA / args.game

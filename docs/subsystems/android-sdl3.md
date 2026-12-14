@@ -1,7 +1,9 @@
 # Android SDL3 宿主
 
 Android 应用使用原生 Material 3 启动器和设置页，游戏由独立进程中的 SDL3 Activity
-运行。SDL3 使用 OpenGL ES 上传引擎的软件图层和视频纹理。SDL 的 Android
+运行。SDL3 宿主合成只走 SDL_GPU；Android 呈现默认经 SDL_Renderer（OpenGL ES）贴已由 GPU 合成的帧
+（`KRKR2_GPU_PRESENT=1` 可选开 SDL_GPU swapchain；非 macOS 的 GPU 呈现尚未验收，属 GPU-only 阻断项）。
+SDL 的 Android
 Surface、触摸、物理键盘、IME 和手柄事件接入共享宿主。
 
 ## 启动游戏
@@ -19,7 +21,8 @@ Surface、触摸、物理键盘、IME 和手柄事件接入共享宿主。
 
 设置页通过 JNI 读取 [桌面 CLI](desktop-cli.md) `--list-settings` 的同一份参数 schema，
 显示开关、枚举、数值、路径与语言。设置保存在 Android 启动器自己的私有偏好中，
-启动游戏时转换成一级 CLI 参数（如 `--renderer=software`、`--fps-limit=60`），
+启动游戏时转换成一级 CLI 参数（如 `--fps-limit=60`；`--renderer` 已删除，Android 的 GPU 呈现
+尚未验收），
 不再写入引擎偏好 JSON。设置页的「引擎参数」使用和桌面 `-- -name=value`
 相同的解析规则，每行一个参数。以空格分隔的内容仍属于同一个值。
 游戏进程使用与桌面共用的目标解析、归档校验和参数入口。

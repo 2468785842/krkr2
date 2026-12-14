@@ -152,7 +152,8 @@ namespace motion::internal::render_detail {
         // 当前管理器的名字查询（hardware 下会拿到挂了可选参数的装饰器）。
         virtual iTVPRenderMethod *NamedMethod(const char *name) = 0;
         // 软件方法对象（能力不可用时的回退项；带 opacity）。
-        virtual iTVPRenderMethod *SoftwareMethod(tTVPBBBltMethod method,
+        // t12：回退项按名字向当前管理器取方法对象（不再要软件方法对象）。
+        virtual iTVPRenderMethod *SoftwareMethod(const char *name,
                                                  int opacity) = 0;
         virtual int EnumParameterID(iTVPRenderMethod *method,
                                     const char *name) = 0;
@@ -176,13 +177,13 @@ namespace motion::internal::render_detail {
     };
 
     // 两个 select*RenderMethod 的共同实现。
-    //   legacySoftwareMethod：回退项用的 bm* 方法（两处映射相同，各自传入）
+    //   baseMethodName：回退项按这个方法名向当前管理器取对象（CPU 合成时由
+    //   管理器内部拆出软件原型，参数一致）
     //   baseMethodName：现有方法名（不含 _color/_AlphaTest 后缀）
     //   target/clipRect/quad4/source/sourceRect：这一笔的几何（三角形状），
     //   用来做 t42 的接管预判（预判不落笔、不计回退）。
     iTVPRenderMethod *
     selectMotionBlendMethod(MotionBlendSelector &selector,
-                            tTVPBBBltMethod legacySoftwareMethod,
                             const char *baseMethodName, unsigned int color,
                             bool alphaTest, int opacity, iTVPTexture2D *target,
                             const tTVPRect &clipRect, const tTVPPointD *quad4,
@@ -191,7 +192,6 @@ namespace motion::internal::render_detail {
     // 生产入口：等价于对 TVPGetRenderManager() / 软件管理器调用上面的版本。
     iTVPRenderMethod *
     selectMotionBlendMethod(iTVPRenderManager *manager,
-                            tTVPBBBltMethod legacySoftwareMethod,
                             const char *baseMethodName, unsigned int color,
                             bool alphaTest, int opacity, iTVPTexture2D *target,
                             const tTVPRect &clipRect, const tTVPPointD *quad4,
@@ -227,8 +227,15 @@ namespace motion::internal::render_detail {
         }
     };
 
-    // 这一侧后端有没有模板能力；软件后端、无设备、着色器不可用都是 false。
+    // 这一侧**要不要走模板路径**：显式选开开关（KRKR2_GPU_MOTION_STENCIL，
+    // 默认关闭）× 设备真的能用模板。软件后端、无设备、着色器不可用、以及
+    // 没显式选开时都是 false——默认保留"精确合成"（真实子图层 + 图层类型做
+    // 遮罩），与软件后端逐字节等价。
     bool MotionStencilCapability(iTVPRenderManager *manager);
+
+    // 上面的开关那一半，单独暴露给单测：锁住"默认不选开"，不必伪造一个带
+    // 模板能力的渲染管理器。没有 sdl3 后端接缝时恒 false。
+    bool MotionStencilEnabledBySwitch();
 
     // 帧级：SetRenderTarget + BeginStencil（内部负责清模板）。只有在
     // capability && needed 时才真正调用，否则是空操作。
@@ -244,12 +251,14 @@ namespace motion::internal::render_detail {
 
     // 帧级模板诊断（KRKR2_MOTION_TRACE_STENCIL=1）：
     // `[motion-stencil] path=… refs=N capability=0|1 route=accurate|stencil
-    //  target=WxH isSoftware=… gpuComposited=…`
+    //  target=WxH isSoftware=… gpuComposited=… stencilSwitch=unset|off|on`
     // refs 是这一帧被分配到的模板项个数（refs=3 意味同帧存在 ref=1/2/3）。
     // route 记录的是**路由决定**：没有能力时整帧走精确路径（accurate），有
-    // 能力时走模板（stencil）。`capabilityCompiled` 说明模板能力这条接缝是否
-    // 真的编进来了（找不到 sdl3 后台头时为 0，避免"静默恒
-    // false"冒充"本机无能力"）。 关闭时不构造字符串。
+    // 能力时走模板（stencil）。`capability` 是**有效决定**（开关 × 设备能力），
+    // `stencilSwitch` 单独给出 KRKR2_GPU_MOTION_STENCIL 的取值（unset=未设置，
+    // 即默认不选开；on/off=显式设置），避免把默认关闭误读成设备没有模板。
+    // `capabilityCompiled` 说明模板能力这条接缝是否真的编进来了（找不到 sdl3
+    // 后台头时为 0，避免"静默恒 false"冒充"本机无能力"）。 关闭时不构造字符串。
     void motionStencilTraceLog(const char *path, int refs, const char *route,
                                bool capability, unsigned int width,
                                unsigned int height);

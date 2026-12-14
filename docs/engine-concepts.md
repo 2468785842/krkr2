@@ -176,9 +176,11 @@ UTF-16LE 或旧编码，不要用只按 UTF-8 解码的脚本去改工程文件�
 - `Layer` 是图层树：`Layer` 可挂到 `Window` 或父 `Layer`，持有 `Bitmap`；
   绘制类型包括 `ltOpaque`、`ltAlpha`、`ltAdditive`、`ltSubtractive` 以及一组
   Photoshop 混合模式（[drawable.h](../cpp/core/visual/drawable.h)）。
-- 渲染器只注册软件实现（[RenderManager.cpp](../cpp/core/visual/RenderManager.cpp)
-  的 `TVPRegisterRenderManager("software", ...)`）。OpenGL 算法源码保留但**不编译、
-  不注册**，不能按"有 GL 渲染器"理解。宿主通过 SDL 纹理呈现最终 RGBA 帧。
+- 渲染后端只有 SDL_GPU（`hardware`），由 `cpp/core/environ/sdl3/SdlGpuRenderManager.cpp`
+  注册；软件渲染管理器与 `--renderer` 选择已删除（`cpp/core/visual/RenderManager.cpp`
+  只保留基类与注册表）。CPU 只做命令提交与资源供给，未接管算子显式拒绝；没有 OpenGL 渲染路径，
+  也没有 OpenGL 链接依赖。宿主呈现：macOS 固定 SDL_GPU swapchain；非 macOS 默认 SDL_Renderer
+  贴 GPU 合成帧（`KRKR2_GPU_PRESENT=1` 可选开 SDL_GPU，未验证）。
 - `Window` / `Layer` 不是 UI 控件库：没有标准按钮/布局/控件体系；提供图层、命中测试、
   焦点链与 attention 等原语，KAG 的 `MessageLayer`、`ButtonLayer` 在此基础上实现。
 
@@ -224,7 +226,9 @@ UTF-16LE 或旧编码，不要用只按 UTF-8 解码的脚本去改工程文件�
 
 - `cpp/core` 不直接依赖 Win32/Cocoa/GTK；平台差异由 `platforms/` 和
   `environ/sdl3/<平台>/` 的 HostServices 提供（菜单、文件对话框、剪贴板、IME、资源根、配置路径）。
-- 桌面渲染固定软件；`--renderer=...` 指定非 software/hardware 会被拒绝（见[桌面命令行](subsystems/desktop-cli.md)）。
+- 桌面渲染后端只有 GPU（SDL_GPU `hardware`）；`--renderer` 已删除，传入按未知参数退出 2，
+  GPU 不可用时明确报错并以退出码 1 终止（见[桌面命令行](subsystems/desktop-cli.md) 与
+  [纹理呈现](subsystems/render-presentation.md#架构决定gpu-唯一渲染后端)）。
 - Android 的 Material 启动器是独立进程，游戏在另一个 SDL3 进程里运行；不要假设启动器和游戏共享
   TJS 状态。
 - 设置与资源路径见[宿主资源、语言与可写目录](subsystems/host-resources.md)；
@@ -243,7 +247,7 @@ UTF-16LE 或旧编码，不要用只按 UTF-8 解码的脚本去改工程文件�
 | TJS2 就是 JavaScript | 独立语言，类和闭包语义不同 | `tjs2/` |
 | `Window`/`Layer` 是 UI 框架 | 是窗口与图层绘制原语，控件由 KAG 组合 | `visual/` |
 | 启动入口在 `cpp/core` | 入口在 `platforms/`，经 `environ/launch` 进宿主 | `platforms/` |
-| 还有 OpenGL 渲染路径 | 只注册 software；GL 源码未编译/注册 | `RenderManager.cpp` |
+| 还有 OpenGL 渲染路径 | 只有 SDL_GPU `hardware` 后端；GL 链接/源码已移除 | `RenderManager.cpp`、`SdlGpuRenderManager.cpp` |
 | 编译和单测过了就兼容游戏 | 不等价；需要真实游戏或自制 KAG/媒体样本验收 | [游戏验证范围](reference/game-compatibility.md) |
 
 ## 读代码的顺序

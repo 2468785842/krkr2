@@ -13,7 +13,7 @@ Status: proposed
 | 障碍 | 事实 | 处理 |
 |---|---|---|
 | 启动即静默退出 | 内嵌选项 `forcedataxp3=1` 时 `SysInitImpl` 直接 `throw EAbort`，连日志都不写 | 改 exe 内 `-- TVPSystemSecurityOptions` 字符串：file offset `0x3E4C2A` 的 `1`→`0`。文件偏移 `0x3E4BF0` 是整串选项 |
-| 直接运行 exe 报 narrow→wide 转换错误 | 成因是进程区域设置，不是路径字符：手工用 Locale Emulator 把 locale/location 与 timezone 都设为日本后，直接双击 `SabbatOfTheWitch.exe` 即可正常启动（2026-12-03 实测） | 需要直接启动（而非经启动器）时用 Locale Emulator。`LEProc.exe <exe>` 会先弹“程序将在后台运行，点 yes”的确认框，确认后游戏进程在后台跑（无主窗口标题）；调试用 x64dbg 附加，结束用任务管理器。本机 `LEProc.exe` 在 `D:\Program Files\Locale.Emulator.2.5.0.1`，全局 profile GUID `326c2379-9980-4ebf-964b-ef6a0b4f4d48`（Location ja-JP、Timezone Tokyo） |
+| 直接运行 exe 报 narrow→wide 转换错误 | 成因是进程区域设置，不是路径字符：手工用 Locale Emulator 把 locale/location 与 timezone 都设为日本后，直接双击游戏可执行文件（`<GAME_EXE>`）即可正常启动（2026-12-03 实测） | 需要直接启动（而非经启动器）时用 Locale Emulator。`LEProc.exe <exe>` 会先弹“程序将在后台运行，点 yes”的确认框，确认后游戏进程在后台跑（无主窗口标题）；调试用 x64dbg 附加，结束用任务管理器。本机 `LEProc.exe` 在 `D:\Program Files\Locale.Emulator.2.5.0.1`，全局 profile GUID `326c2379-9980-4ebf-964b-ef6a0b4f4d48`（Location ja-JP、Timezone Tokyo） |
 | 调试器里启动引擎失败 | `LoadBinary` 启动后同样抛 narrow→wide，进程存活但无窗口 | 改为"启动器拉起 → 推到标题 → `AttachProcess`"，可行 |
 | 自动化点不到菜单 | `SetForegroundWindow` 被系统拒绝；restore 会破坏最大化坐标；菜单需先 mouse-move 再点击 | `reach_scene.py` 用 `PostMessage` 投递、client rect 比例坐标、标题参照图做视觉门控 |
 

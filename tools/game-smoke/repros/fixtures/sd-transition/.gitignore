@@ -1,0 +1,3 @@
+# 运行时产物不落进仓库树：sd_transition_probe 会在夹具副本写 savedata/krkr.console.log，
+# 这里只兜底手工/直接运行的情况。
+savedata/

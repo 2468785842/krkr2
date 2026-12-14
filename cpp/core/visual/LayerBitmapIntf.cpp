@@ -21,13 +21,12 @@
 #include "argb.h"
 #include "tjsUtils.h"
 #include "ThreadIntf.h"
-#include "gl/ResampleImage.h"
+#include "blend/ResampleImage.h"
 #include "RenderManager.h"
 #include <assert.h>
 
 // #define TVP_FORCE_BILINEAR
 
-iTVPRenderManager *TVPGetSoftwareRenderManager();
 
 //---------------------------------------------------------------------------
 // To forcing bilinear interpolation, define TVP_FORCE_BILINEAR.
@@ -4786,17 +4785,22 @@ tTVPBaseBitmap::tTVPBaseBitmap(tjs_uint w, tjs_uint h, tjs_uint bpp /*= 32*/) {
         w = 1;
     if(!h)
         h = 1;
-    Bitmap = TVPGetSoftwareRenderManager()->CreateTexture2D(
+    // t19：RGBA 与 Gray 都走 GPU 管理器（HybridTexture）：CPU 镜像是权威副本，
+    // GPU 副本按需上传/回读。8bpp 覆盖率位图的填充由 GPU 管理器的 Gray 填充
+    // 分支完成（R8 目标），不再有软件渲染管理器。
+    Bitmap = TVPGetRenderManager()->CreateTexture2D(
         nullptr, 0, w, h,
         bpp == 8 ? TVPTextureFormat::Gray : TVPTextureFormat::RGBA);
 }
 
 bool tTVPBaseBitmap::AssignBitmap(tTVPBitmap *bmp) {
-    return AssignTexture(TVPGetSoftwareRenderManager()->CreateTexture2D(bmp));
+    // t19：位图存储统一走 GPU 管理器（CpuTexture2D 的共享位图/静态引用）。
+    return AssignTexture(TVPGetRenderManager()->CreateTexture2D(bmp));
 }
 
 iTVPRenderManager *tTVPBaseBitmap::GetRenderManager() {
-    return TVPGetSoftwareRenderManager();
+    // t19：RGBA 与 Gray 位图的绘制都走 GPU 管理器（软件渲染管理器已删除）。
+    return TVPGetRenderManager();
 }
 
 //---------------------------------------------------------------------------

@@ -2,8 +2,8 @@
 
 Role: 按 bug 或能力的最小复现；每项只验证一个可观察行为，失败要能指出具体断言。
 Lifecycle: 修复并稳定后保留为回归；一旦被 ctest/CI 覆盖，只在此登记、不再单独执行。
-Platform: 多数需要显示服务；`--renderer software` 可在 Xvfb 下跑，Windows 探针要交互式桌面。
-Needs: 对应平台的 `krkr2`；Windows 探针需要 Pillow 与可交互桌面；软件渲染探针需要 Xvfb。
+Platform: 多数需要显示服务；GPU-only 后端下 Linux 用 Xvfb + Mesa lavapipe 跑（见 `tests.yml`），Windows 探针要交互式桌面。
+Needs: 对应平台的 `krkr2`；Windows 探针需要 Pillow 与可交互桌面；Linux 无头/窗口探针需要 Xvfb（GPU 呈现需要 Mesa lavapipe 等可用 Vulkan 设备）。
 
 ## 分类
 
@@ -13,12 +13,15 @@ Needs: 对应平台的 `krkr2`；Windows 探针需要 Pillow 与可交互桌面�
 | 插件与像素 | `imageops_repro`、`layer_alpha`、`windowex_lifetime_repro`、`glyph_clip_repro`、`text_clip_alpha_repro`、`fillcolor_opa_repro` |
 | 混合方法覆盖 | `fixtures/blend-matrix`（配合 `tools/trace/window_parity.py` 做窗口对拍，含颜色填充带） |
 | 缩放重采样覆盖 | `fixtures/stretch-matrix`（配合 `tools/trace/window_parity.py`；5 种几何 × 4 种 StretchType，裁剪边缘单列） |
-| 转场 SD 覆盖 | `sd_transition_probe.py` + `fixtures/sd-transition`（RPC 逐帧驱动；证据分级见 `core/backend_evidence.py`：有 GPU 记 gpu 级、只有软件渲染器记 software 级，`--require-gpu` 才硬要求接管；已注册 ctest `sd-transition-runtime`） |
+| 转场 SD 覆盖 | `sd_transition_probe.py` + `fixtures/sd-transition`（RPC 逐帧驱动；两次都跑同一 GPU 后端，证据分级见 `core/backend_evidence.py`：有 `[gpu] 接管`/`[text] fast-path` 记 gpu 级、只有 `[text] route=` 路径记录记 software 级（工具标签，仅文字路径诊断），`--require-gpu` 才硬要求接管；已注册 ctest `sd-transition-runtime`） |
 | 视频叠加层 | `video_overlay_repro.py` + `fixtures/video-overlay`（`KRKR2_CAPTURE_OVERLAY=1` 截帧含 overlay；素材由 `core/raw_yv12_avi.py` 生成，不需 ffmpeg；窗口门限单列：delta≤80、超阈≤1%、差异限 8px 边界带） |
 | SDL3 平台验收 | `sdl_windows_repro` |
 | 旧宿主遗留（不用于当前验收） | `focus_repro`、`interaction_repro`、`pointer_repro`、`pointer_windows_repro`、`text_repro`、`video_repro` |
 
 `interaction_smoke.py` 是共享脚手架（准备场景、读事件日志），不是独立用例。
+`fixtures/blend-matrix`、`fixtures/sd-transition` 带 `.gitignore`（兜底 `savedata/`）；工具应先复制到
+临时目录再启动引擎（`window_parity.py`/`cli_smoke.py` 已如此），避免引擎在夹具目录写入
+`savedata/krkr.console.log` 污染仓库。
 
 ## 后端不可用时的判据降级
 
@@ -31,7 +34,7 @@ Linux CI 的构建往往没有可用 GPU 路径，这类行永远不会出现—
 | 证据级别 | 判据 | 能声称什么 |
 |---|---|---|
 | `gpu` | 日志出现 `[gpu] 接管 <方法名>`，或文字快速路径命中计数 `[text] fast-path` | 该算子确实由 GPU 接管；像素比对覆盖了 GPU 分支 |
-| `software` | 日志出现引擎的 `[text] route=… reason=…`（t30 起），或运行在 software 后端 | 软件路径确实执行了合成；像素比对覆盖软件分支，**不能**声称 GPU 分支自证 |
+| `software` | 日志出现引擎的 `[text] route=… reason=…`（t30 起）的路径记录 | 只能说明引擎自己记录了文字路径选择；当前没有 software 渲染后端，**不能**声称 GPU 分支自证 |
 | 无 | 两类都没有 | 判失败——这才是要防的"两侧都没画" |
 
 降级不等于关掉检查：像素判据（`max_delta<=1` 且超阈 0，或夹具自带的逐列/逐带判据）
@@ -46,7 +49,7 @@ Linux CI 的构建往往没有可用 GPU 路径，这类行永远不会出现—
 | 脚本 | 覆盖位置 |
 |---|---|
 | `textstream_repro`、`parser_error_repro`、`renderer_error_repro`、`startup_fallback_repro`、`audio_startup_repro` | ctest（`KRKR2_ENABLE_SCRIPT_SMOKE`），CI 三平台实跑 |
-| `imageops_repro`（Linux）、`sdl_windows_repro`（Windows） | CI `tests.yml` 直接调用 |
+| `imageops_repro`（Linux，单一 `hardware` 配置，Mesa lavapipe 步骤）、`sdl_windows_repro`（Windows） | CI `tests.yml` 直接调用 |
 | `windowex_lifetime_repro`、`layer_alpha` | 默认 ctest / `KRKR2_ENABLE_PSBFILE_SMOKE` |
 | `glyph_clip_repro` | 默认 ctest `glyph-clip-runtime`（同一字形裁剪/不裁剪两行逐列比对） |
 | `fillcolor_opa_repro` | 默认 ctest `fillcolor-opa-runtime`（不透明图层 colorRect 的 opa 取值与可复现性） |

@@ -12,6 +12,7 @@
 #include "LayerIntf.h"
 #include "PlayerInternal.h"
 #include "RenderManager.h"
+#include "sdl3/SdlGpuRenderManager.h"
 #include "ResourceManager.h"
 #include "ScriptMgnIntf.h"
 #include "StorageIntf.h"
@@ -408,8 +409,21 @@ namespace {
             sourceLayer->SetHasImage(true);
         }
         sourceLayer->SetType(ltAlpha);
-        sourceLayer->AssignMainImageWithUpdate(
-            const_cast<iTVPBaseBitmap *>(&src));
+        // 缓存图层在后续帧反复作为 warp 源。直接 Assign 软件位图会让
+        // 图层继续引用软件纹理。按行复制一次，兼容带行填充和压缩的来源。
+        // 若后续常规混合留在 CPU，单独把 warp 搬上 GPU 会逐笔来回传输。
+        if(TVPGetRenderManager()->IsGpuComposited() &&
+           krkr::sdl::gpu::CopyTakeoverEnabled() &&
+           src.GetTexture()->GetFormat() == TVPTextureFormat::RGBA) {
+            tTVPBaseTexture image(src.GetWidth(), src.GetHeight(), 32);
+            for(tjs_uint y = 0; y < src.GetHeight(); ++y)
+                std::memcpy(image.GetScanLineForWrite(y), src.GetScanLine(y),
+                            static_cast<size_t>(src.GetWidth()) * 4);
+            sourceLayer->AssignMainImageWithUpdate(&image);
+        } else {
+            sourceLayer->AssignMainImageWithUpdate(
+                const_cast<iTVPBaseBitmap *>(&src));
+        }
         sourceLayer->SetSize(src.GetWidth(), src.GetHeight());
         sourceLayer->SetClip(0, 0, src.GetWidth(), src.GetHeight());
         return true;

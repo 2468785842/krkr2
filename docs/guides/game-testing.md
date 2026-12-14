@@ -74,21 +74,21 @@ Windows 构建（黑体）则是 `a14bba9b…`。逐平台取值与重采记录�
 注意：**私有副本跑一次就会重新产生 `savedata/`**（引擎启动即写 `data.cfu` 等），所以采基准或
 对拍前要么 `--purge-savedata`，要么换新副本；连续在同一副本上复跑会读到上一轮的存档。
 
-## 跨后端对拍
+## 回归对拍与 golden
 
-同一份 `steps` 在两种渲染后端上各跑一次，再比较像素差异：
+GPU 是唯一渲染后端（见[纹理呈现 · 架构决定](../subsystems/render-presentation.md#架构决定gpu-唯一渲染后端)），
+测试与工具不再做跨渲染后端对拍：同一条 `steps` 在同一 GPU 后端上重复运行必须逐字节一致，画面
+回归用已捕获的 golden 常量/哈希与 `pixel_diff.py` 阈值判断。
 
 ```sh
-python tools/game-smoke/core/run_steps.py tslm --engine <krkr2> \
-    --game-root out/game-smoke/tslm/games/tslm \
-    --output-dir out/game-steps/tslm-sw --engine-arg=--renderer=software
-KRKR2_GPU_COPY=1 python tools/game-smoke/core/run_steps.py tslm --engine <krkr2> \
-    --game-root out/game-smoke/tslm/games/tslm \
-    --output-dir out/game-steps/tslm-hw --engine-arg=--renderer=hardware \
-    --hash-set hash_gpu
-
-python tools/game-smoke/core/pixel_diff.py \
-    out/game-steps/tslm-sw out/game-steps/tslm-hw --threshold 1
+# 默认档（不传 --renderer；macOS 选 hash_mac 黄金）跑两次，逐字节对比
+python tools/game-smoke/core/run_steps.py nekopara-vol0 --engine <krkr2> \
+    --game-root out/game-smoke/nekopara-vol0/games/NEKOPARA-Vol.0 \
+    --output-dir out/game-steps/run1 --hash-set hash_mac --purge-savedata
+python tools/game-smoke/core/run_steps.py nekopara-vol0 --engine <krkr2> \
+    --game-root out/game-smoke/nekopara-vol0/games/NEKOPARA-Vol.0 \
+    --output-dir out/game-steps/run2 --hash-set hash_mac --purge-savedata
+python tools/game-smoke/core/pixel_diff.py out/game-steps/run1 out/game-steps/run2 --threshold 0
 ```
 
 `--windowed` 让同一条 `steps` 跑在真实窗口里（默认无头）：帧推进仍由命令驱动，用于验证
@@ -99,28 +99,33 @@ python tools/game-smoke/core/pixel_diff.py \
 需要窗口像素（letterbox 后的物理分辨率）时显式给 `--screenshot-target window`。
 `--windowed` 只影响宿主与截图目标，不影响 `steps` 语义。
 
-`--hash-set` 选择检查点用 `steps.json` 里的哪个黄金字段断言：默认 `hash` 记的是软件合成
-路径的字节哈希，GPU 路径用 `hash_gpu`（通常为 `null`，只记录不断言）。原因是字节哈希只在
-同一合成路径内可比——GPU 的管线舍入与软件定点混合差 1~2 个灰阶，拿软件哈希断言 GPU 会把
-舍入当成失败（tslm 的 `opening` 就是这种情况：`max_delta=1`、超阈 0，哈希却必然不同）。
-跨后端结论一律用像素判据：`max_delta<=1` 且超阈（>1）像素为 0。
+`--hash-set` 选择检查点用 `steps.json` 里的哪个黄金字段断言（`steps.json` 中已有 `hash`/
+`hash_mac`/`hash_gpu` 等字段）：`hash` 是历史采集字段（原软件合成/其他平台字体栈），`hash_mac`
+是 macOS 默认字体栈采集的黄金（`nekopara-vol0` 的 `opening-room` = `ebeef6aa…`），`hash_gpu`
+通常为 `null`（只记录不断言）。GPU-only 后不再由软件后端实时产生新值，断言哪个字段由
+`--hash-set` 决定；缺字段时该检查点只记录，需要断言先补字段。字节哈希只在同一构建、同一
+字体栈/平台内可比（换字体面/跨平台比较用 `pixel_diff.py`）；不要用帧哈希判断混合路径：GPU 管线
+舍入与软件定点公式可能差 1~2 个灰阶，只有"拷贝类"操作才可用哈希相等断言。当前 macOS 默认档实测：
+steps 10/10、`hash_mac` 断言命中、三张截图与 t1 基线逐字节相同且 `max_delta=0`（见
+[当前实测基线](../subsystems/render-presentation.md#2026-12-15-当前实测基线默认配置macos-arm64)）。
 
-不要用帧哈希判断混合路径：软件的混合是定点整数加查找表，GPU 是浮点，
-逐像素哈希必然不等。`pixel_diff.py` 输出最大单通道差值、超阈像素占比和差异
-包围盒——只有"拷贝类"操作（像素原样搬运）才可以用哈希相等来断言。
+单元测试侧的 CPU oracle 也已固化为 golden：`tests/unit-tests/golden/`（141 个 `.bin`）、
+`tests/unit-tests/support/golden.h`（`KRKR2_GOLDEN_RECORD=1` 仅测试内录制）与
+`support/cpu_texture.*`（测试专用纯 CPU 纹理）；机制与覆盖见
+[验证与剩余边界](../subsystems/render-presentation.md#验证与剩余边界)。
 
-tslm 的当前实测（2026-12-08，独立构建目录 `out/macos/team-verify`，重采时二进制 sha256
-前缀 `29e2cd3b`，重建后 `d3a3cc44` 复跑结论一致；黄金值已按软件路径重采）：两个后端都跑满 13 个动作；软件与"未开 `KRKR2_GPU_COPY`"的硬件逐字节一致
-（`max_delta=0`）；开启 GPU 拷贝后 `opening` 步 `max_delta=1`、超阈 0（符合判据），
-`dialog` 步 `max_delta=2`、超阈 440/921600（0.048%），属已知的 `AlphaBlend` 管线 `/255`
-与软件 `>>8` 舍入差（待混合算子侧修），不是夹具问题。重采流程与本轮哈希见
+tslm 的历史双后端测量（2026-12-08，独立构建 `out/macos/team-verify`，二进制 sha 前缀
+`29e2cd3b`/重建后 `d3a3cc44`；黄金值按软件路径重采）：两个后端都跑满 13 个动作；软件与"未开
+`KRKR2_GPU_COPY`"的硬件逐字节一致（`max_delta=0`）；开启 GPU 拷贝后 `opening` 步 `max_delta=1`、
+超阈 0，`dialog` 步 `max_delta=2`、超阈 440/921600（0.048%），属已知的 `AlphaBlend` 管线 `/255`
+与软件 `>>8` 舍入差。`KRKR2_GPU_COPY` 与软件后端现已删除，该段只作历史；重采流程见
 [games/tslm](../../tools/game-smoke/games/tslm/README.md)。
 
 ### 窗口呈现对拍（有头）
 
 无头对拍只覆盖引擎的软件帧；**窗口呈现**（swapchain、留边、缩放）要靠宿主的截帧钩子，
-`tools/trace/window_parity.py` 把手工拼的环境变量固化成一条命令：同一场景在两种后端各跑
-一次，截到帧后结束进程，再比较两组帧。
+`tools/trace/window_parity.py` 把手工拼的环境变量固化成一条命令：同一场景在 GPU 唯一后端上跑
+两次（left/right），截到帧后结束进程，再比较两组帧。`reference` 组始终与呈现方式无关。
 
 ```sh
 python tools/trace/window_parity.py \
@@ -137,9 +142,10 @@ python tools/trace/window_parity.py \
 | `window` | `KRKR2_CAPTURE`：窗口像素帧，含留边与缩放采样 | 窗口像素尺寸 | `max_delta<=32` 且超阈（>1）占比 ≤0.1% |
 
 `window` 组允许亚像素采样边界差异，这是默认判据里唯一的放宽项；`reference` 组不允许放宽，
-否则说明合成公式本身不同。`--repeat 2` 还会比较同一后端两次运行的帧，要求 `max_delta=0`
-（确定性是跨后端数字有意义的前提）。`--json` 打印完整报告，`--env KRKR2_GPU_COPY=1`
-之类的开关会同时作用于两次运行。
+否则说明合成公式本身不同。两侧都跑同一个 GPU 后端，跨侧对比因此是**同后端重复确定性**门限；
+`--repeat 2` 也要求同一运行重复的 `max_delta=0`。`--json` 打印完整报告，`--env` 开关会同时作用于
+两次运行（macOS 上 `KRKR2_GPU_PRESENT` 已忽略并提示、呈现固定 SDL_GPU；非 macOS 才用于选开 GPU
+呈现）。当前三场景实测 reference/window 均 `max_delta=0`/超阈 0。
 
 视频叠加层不适用上面两条默认阈值，要单独定阈值：本地探针（96x64 YV12 画面放大 3 倍）实测整窗
 `max_delta=61`、超阈 2048/344064（0.6%），差异包围盒是 8 列宽、256 行高的硬边界带。原因是两条
@@ -152,15 +158,22 @@ python tools/trace/window_parity.py \
 - 截帧钩子只有 `KRKR2_CAPTURE`、`KRKR2_CAPTURE_REFERENCE`、`KRKR2_CAPTURE_SIZE`、
   `KRKR2_CAPTURE_FRAMES` 四个变量，外加合成输入 `KRKR2_AUTOKEY`/`KRKR2_AUTOCLICK`
   （源码在 `cpp/core/environ/sdl3/SdlHost.cpp`）。`KRKR2_CAPTURE` 存在时宿主启用虚拟时钟，
-  动画与淡入只取决于帧号，两个后端才可比。
+  动画与淡入只取决于帧号，两次运行才可比。
 - **有窗口的宿主截完帧不会退出**，所以工具等两份 BMP 大小稳定后自行结束进程；报告里每次
   运行记 `stopped`（`tool` = 工具停止，`self` = 进程自己先退出），退出码不代表游戏正常退出。
 - `KRKR2_CAPTURE_SIZE` 只在第一次截帧前生效，场景自己 `setSize` 时会以场景为准；
-  macOS Retina 下窗口像素是逻辑尺寸的两倍。两个后端最终尺寸一致才可比，尺寸不同按失败报。
+  macOS Retina 下窗口像素是逻辑尺寸的两倍。两次运行最终尺寸一致才可比，尺寸不同按失败报。
+- **夹具在临时副本上运行**：`--game` 指向 `fixtures/<name>` 时，`window_parity.py` 先把场景复制到
+  `<output-dir>/scene-<label>` 再启动引擎，跑完断言仓库树没有新增未跟踪文件；
+  `fixtures/blend-matrix`、`fixtures/sd-transition` 带 `.gitignore` 兜底 `savedata/`。
+  `cli_smoke.py` 的 GPU-unavailable 检查同样复制到临时目录并断言夹具不被污染。
+- **呈现初始化失败**：macOS 上 SDL_GPU 呈现失败（含 `KRKR2_GPU_PRESENT_FORCE_FAIL=1` 注入）会
+  stderr 报 `GPU presentation unavailable` 并直接退出 1，不回落 SDL_Renderer；`KRKR2_GPU_PRESENT`
+  在 macOS 被忽略（提示），仅非 macOS 作为平台门控。
 - 需要能创建窗口的桌面会话（锁屏或纯 SSH 环境无法截帧）；无头对拍用上面的 `run_steps.py`。
 - **合成输入要求窗口有焦点**：`KRKR2_AUTOKEY`/`KRKR2_AUTOCLICK` 只在获得焦点的窗口上生效
   （失焦时宿主 `SetFocused(0)`，`GetWindowActive()` 为假，按键/按钮处理直接返回）。直接
-  spawn 引擎时窗口通常没有焦点，于是"合成输入推进游戏"变成空操作，两后端都停在启动画面，
+  spawn 引擎时窗口通常没有焦点，于是"合成输入推进游戏"变成空操作，两次运行都停在启动画面，
   "一致"就成了假通过。`window_parity.py` 因此在给了 `--key`/`--click` 时会额外跑一份
   **无输入基线**：帧完全相同就判 `input 合成输入改变画面: FAIL`（报告字段 `input_effect`），
   不做"两边都没动所以一致"的结论。确实不需要输入时用 `--no-input-check` 显式跳过。
@@ -170,26 +183,27 @@ python tools/trace/window_parity.py \
 转场专用的 `ConstAlphaBlend_SD` 族不能放进静态场景：crossfade 只在过渡图层被再次完成时
 推进，而 TJS 的每帧钩子在虚拟时钟下不触发。它们由
 `python3 tools/game-smoke/repros/sd_transition_probe.py --engine <krkr2> --output-dir out/sd-transition`
-经 RPC 逐帧 `step` + `update()` 驱动（已注册 ctest `sd-transition-runtime`），同时核对两端
-像素（`max_delta<=1`、超阈 0）与**证据分级**——只有像素一致不足以证明覆盖（两端可能都回退了
-软件）。分级沿用 `tools/game-smoke/core/backend_evidence.py`：日志出现 `[gpu] 接管
-ConstAlphaBlend_SD*` 记 gpu 级；显式跑在 software 渲染器记 software 级；两者都没有判失败。
-默认**不**硬要求接管，只有 `--require-gpu` 才要求至少一侧给出 GPU 接管证据（无 GPU 的 CI 因此
-不会假失败）；`--renderer software|hardware` 可只跑一侧，报告会注明"没有跨后端像素对比"。
+经 RPC 逐帧 `step` + `update()` 驱动（已注册 ctest `sd-transition-runtime`），同时核对两次运行
+的像素（`max_delta<=1`、超阈 0）与**证据分级**——只有像素一致不足以证明覆盖（未接管会显式
+拒绝，但仍需接管行自证走的是 GPU 路径）。分级沿用 `tools/game-smoke/core/backend_evidence.py`：
+日志出现 `[gpu] 接管 ConstAlphaBlend_SD*`（或文字快速路径 `[text] fast-path`）记 gpu 级；
+引擎自己记录 `[text] route=…` 路径选择时记 route 级（工具内部名 `software`，仅文字路径诊断，不是渲染后端选择）；
+两者都没有判失败。默认**不**硬要求接管，只有 `--require-gpu` 才要求至少一侧给出 GPU 接管证据
+（无 GPU 的 CI 因此不会假失败）；`--renderer` 已删除，两侧都跑 GPU。
 
 **视频叠加层与虚拟光标默认不在截帧里**：`KRKR2_CAPTURE`/`KRKR2_CAPTURE_REFERENCE`
-只重绘引擎图层源纹理（软件路径在 renderer 目标纹理上重画、GPU 路径在离屏目标上重画），
-视频与光标属于宿主叠加层，必须加 `KRKR2_CAPTURE_OVERLAY=1` 才会一起合成（该开关与其他布尔
-开关同语义：`0`/`false`/`off`/`no` 与空串都算关闭，见[纹理呈现](../subsystems/render-presentation.md#sdl_gpu-呈现转正macos-默认开启)的取值表）——默认关闭，
-因为打开会改变截帧像素、动到既有对拍基线（实测 tslm 在默认关时仍是 reference 0/0、
-window 20/198，与不加该变量的历史数据一致）。
+只重绘引擎图层源纹理（在离屏/呈现目标上重画引擎图层），视频与光标属于宿主叠加层，必须加
+`KRKR2_CAPTURE_OVERLAY=1` 才会一起合成（该开关与其他布尔开关同语义：`0`/`false`/`off`/`no` 与
+空串都算关闭，见 [纹理呈现](../subsystems/render-presentation.md#sdl_gpu-呈现macos-固定开启)的
+取值表）——默认关闭，因为打开会改变截帧像素、动到既有对拍基线（历史 tslm 双后端实测默认关时
+reference 0/0、window 20/198；当前 GPU 唯一后端见当前基线）。
 
 视频场景用**独立阈值**，不要并进全局 0.1% 的窗口门限（成因、踩坑与交叉校验方法见
 [视频叠加层验证记录](../../.agents/notes/implemented/testing/2026-12-09-video-overlay-verification.md)）。
 两条入口：
 
 ```sh
-# 1) 一条命令：生成素材（无需 ffmpeg）+ 两后端截帧 + 颜色/位置断言
+# 1) 一条命令：生成素材（无需 ffmpeg）+ 同后端两次截帧 + 颜色/位置断言
 python3 tools/game-smoke/repros/video_overlay_repro.py --engine <krkr2> --output-dir out/video-overlay
 
 # 2) 走 window_parity，用视频专用门限
@@ -199,8 +213,9 @@ python3 tools/trace/window_parity.py --engine <krkr2> --game <game> \
     --window-max-delta 80 --window-max-ratio 0.01
 ```
 
-依据：GPU 呈现是"CPU 先转 RGB 再 Linear 采样"，软件后端是 SDL 逐 texel 转换后插值，
-两者只在颜色分界处的一条窄带里不同。2026-12-09 实测（构建 `team-verify-t28`，sha256 前缀
+依据（历史双后端对比口径；software 呈现路径已随软件后端删除）：GPU 呈现是"CPU 先转 RGB 再
+Linear 采样"，SDL_Renderer 呈现路径是 SDL 逐 texel 转换后插值，两者只在颜色分界处的一条窄带里
+不同。2026-12-09 实测（构建 `team-verify-t28`，sha256 前缀
 `54d392a3`）：窗口帧 `max_delta=70`、超阈（>1）`2048/294912 = 0.694%`、差异包围盒
 `[380,64,388,320]` 即 **8px 宽竖带**（与 t4 记录的"整窗 0.6%、8 列平滑带、max_delta=61"
 同一现象）；同轮用真实窗口按窗口 id 抓帧的独立观测（5440 红 / 5355 绿样本、
@@ -240,10 +255,10 @@ python3 tools/trace/window_parity.py --engine <krkr2> --game <game> \
 每个动作都会记录当前帧哈希，`--diff` 就是逐步比它加上 `text`/`checkpoint` 的结果。
 
 `steps.json` 顶层的 `engine_args` 会原样透传给引擎命令行（每个元素一个参数），用于需要固定
-读取编码或渲染后端的游戏：
+读取编码等参数的游戏（渲染后端已固定为 GPU，`--renderer` 参数已删除）：
 
 ```json
-{ "id": "example", "seed": 0, "engine_args": ["-readencoding=Shift_JIS", "--renderer=software"], "steps": [] }
+{ "id": "example", "seed": 0, "engine_args": ["-readencoding=Shift_JIS"], "steps": [] }
 ```
 
 不写也通常没问题：脚本编码由引擎按 BOM 或[文本编码识别](../subsystems/text-encoding.md)
@@ -399,9 +414,9 @@ python tools/game-smoke/core/krkr2_mcp.py --engine <krkr2> [--game PATH] [--seed
 避免把调用方上下文撑爆。`krkr2_eval` 执行任意 TJS。引擎侧没有开关或门控，所谓"只在测试环境启用"只是部署约定，
 不要把无头协议暴露给不可信的调用方。
 
-### 双后端逐帧对拍
+### 双脚本后端逐帧对拍
 
-`tools/trace/headless_diff.py` 让两个引擎跑同一命令序列，每步等画面静止后比较帧哈希，
+`tools/trace/headless_diff.py` 让两个脚本后端的引擎构建跑同一命令序列，每步等画面静止后比较帧哈希，
 在第一处不一致时给出双方的哈希、剧情文本与图层几何：
 
 ```sh
@@ -467,8 +482,9 @@ python tools/game-smoke/repros/sdl_windows_repro.py out/windows/debug/bin/krkr2/
 命令和范围见[Windows SDL3](../subsystems/windows-sdl3.md)。
 
 Linux 的原生窗口/对话框 X11 验收脚本与 KAG 存读档、音视频探针已移除；Linux CI 只运行 CTest、
-`cli_smoke.py` 与软件渲染的图像算法探针，不使用商业素材作为公共 CI 输入。
-相关背景见[桌面运行时](../subsystems/native-runtime.md)及 `.github/workflows/tests.yml`。
+`cli_smoke.py` 与 `imageops_repro.py`（GPU-only 单一 `hardware` 配置，在 Mesa lavapipe 下运行；不再传
+`--renderer`/`--profiles`），不使用商业素材作为公共 CI 输入。相关背景见
+[桌面运行时](../subsystems/native-runtime.md)及 `.github/workflows/tests.yml`。
 
 ## 解包目录运行与热补丁
 
@@ -501,7 +517,7 @@ macOS Debug 产物为 `tools/bin/mac/dbg/xp3`，`xp3 -o <输出根> a.xp3` 会�
 插装只改 `out/` 下的一次性副本；先用 `dm()`/`Debug.message` 小范围打点，定位后移除，
 不要把商业素材或临时插装提交。
 
-## 双后端差分定位 Ciallang/TJS2 语义差异
+## 双脚本后端差分定位 Ciallang/TJS2 语义差异
 
 真实游戏出现“TJS2 正常、Ciallang 报错/显示异常”时，不要先改游戏脚本；用**同一份解包
 目录 + 同一套插装 + 两个后端各跑一次**，对比同一剧情位置的运行数据，能最快锁定是语言/
@@ -612,15 +628,16 @@ Ciallang 通过“类对象/`new` 回落路径”与宿主桥接（`CiallangRunt
 无头宿主的 `screenshot` 直接写引擎软件帧（BMP，可整数降采样），只证明合成画面，
 同样不能替代窗口截图。
 
-软件 ImageOps 自制场景使用正式 Layer 与插件：
+ImageOps 自制场景使用正式 Layer 与插件（GPU-only 单一 `hardware` 配置，不传 `--renderer`）：
 
 ```sh
-python tools/game-smoke/repros/imageops_repro.py /path/to/krkr2 out/game-smoke/imageops-01 --renderer software
+python tools/game-smoke/repros/imageops_repro.py /path/to/krkr2 out/game-smoke/imageops-01
 ```
 
-检查缩放、模糊、仿射和透视结果、导出的图层及正常退出。
-当前应用不注册旧 OpenGL 工厂。`--capture` / `--profiles` 组件探针和
-`pointer_repro.py`、`text_repro.py`、`interaction_repro.py` 等旧宿主工具不用于当前验收；
+检查缩放、模糊、仿射和透视结果、导出的图层及正常退出。`--capture` 仍需
+`KRKR2_ENABLE_UI_TEST_DRIVER=ON` 的测试构建（需要实际窗口）；`--profiles`/`--software-texture`/
+`--renderer` 已删除（t23/F2），Linux CI 在 Mesa lavapipe 下运行该探针。当前应用不注册旧 OpenGL
+工厂；`pointer_repro.py`、`text_repro.py`、`interaction_repro.py` 等旧宿主工具不用于当前验收；
 历史代码和证据只用于追溯，不表示当前宿主仍支持旧测试协议。
 
 ## 结果与调试

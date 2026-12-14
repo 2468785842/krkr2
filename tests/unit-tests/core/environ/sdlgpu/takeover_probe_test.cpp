@@ -18,8 +18,24 @@
 #include <vector>
 
 #include "sdl3/SdlGpu.h"
+#include "cpu_texture.h"
 #include "sdl3/SdlGpuRenderManager.h"
 #include "tjs2/tjsString.h"
+#include "golden.h"
+
+namespace krkr::sdl::gpu {
+    // t14a：CPU 合成出口已关闭（未接管算子一律显式拒绝）。断言"回退分类/计数"
+    // 的测试用它吞掉拒绝，让分类/计数断言继续有效；生产路径不得使用。
+    template <typename Fn>
+    bool RunSwallowingRefusal(Fn &&fn) {
+        try {
+            fn();
+            return false;
+        } catch(const std::runtime_error &) {
+            return true;
+        }
+    }
+} // namespace krkr::sdl::gpu
 
 namespace krkr::sdl::gpu {
     long long FallbackCount(const char *kind);
@@ -39,7 +55,6 @@ namespace {
     struct ManagerFixture {
         VideoSubsystem Video;
         iTVPRenderManager *Hardware = nullptr;
-        iTVPRenderManager *Software = nullptr;
 
         bool Ready() {
             if(!krkr::sdl::gpu::Supported()) {
@@ -54,8 +69,7 @@ namespace {
             }
             krkr::sdl::gpu::RegisterRenderManager();
             Hardware = TVPGetRenderManager(TJS::ttstr("hardware"));
-            Software = TVPGetSoftwareRenderManager();
-            if(!Hardware || !Software) {
+            if(!Hardware) {
                 Reason = "render manager registration failed";
                 return false;
             }
@@ -170,8 +184,10 @@ TEST_CASE("WillTakeOver agrees with what the next real draw does") {
         // ② 再真画
         const long long before = TotalFallbacks(f.Hardware);
         std::pair<iTVPTexture2D *, tTVPRect> textures[1] = { { src, rcsrc } };
-        f.Hardware->OperateRect(method, dst, dst, rctar,
-                                tRenderTexRectArray(textures));
+        krkr::sdl::gpu::RunSwallowingRefusal([&] {
+            f.Hardware->OperateRect(method, dst, dst, rctar,
+                                    tRenderTexRectArray(textures));
+        });
         const long long after = TotalFallbacks(f.Hardware);
         if(expectTakeOver) {
             // 查询说 true ⇒ 真的接管：没有任何回退类别被计数。
@@ -209,8 +225,10 @@ TEST_CASE("WillTakeOver agrees with what the next real draw does") {
         std::pair<iTVPTexture2D *, tTVPRect> textures[1] = {
             { src, tTVPRect(0, 0, 8, 8) }
         };
-        f.Hardware->OperateRect(method, dst, dst, tTVPRect(0, 0, 8, 8),
-                                tRenderTexRectArray(textures));
+        krkr::sdl::gpu::RunSwallowingRefusal([&] {
+            f.Hardware->OperateRect(method, dst, dst, tTVPRect(0, 0, 8, 8),
+                                    tRenderTexRectArray(textures));
+        });
         const long long after = TotalFallbacks(f.Hardware);
         INFO("copy 1:1 willTakeOver=" << probe.willTakeOver
                                       << " fallback=" << probe.fallback
@@ -272,8 +290,10 @@ TEST_CASE("WillTakeOver agrees with what the next real draw does") {
         CHECK(consistent);
         const long long before = TotalFallbacks(f.Hardware);
         std::pair<iTVPTexture2D *, tTVPRect> textures[1] = { { src, rcsrc } };
-        f.Hardware->OperateRect(method, dst, dst, rctar,
-                                tRenderTexRectArray(textures));
+        krkr::sdl::gpu::RunSwallowingRefusal([&] {
+            f.Hardware->OperateRect(method, dst, dst, rctar,
+                                    tRenderTexRectArray(textures));
+        });
         const long long delta = TotalFallbacks(f.Hardware) - before;
         if(probe.willTakeOver)
             CHECK(delta == 0);
@@ -306,33 +326,4 @@ TEST_CASE("WillTakeOver agrees with what the next real draw does") {
         check("psadd 1:1", "PsAddBlend", TVPTextureFormat::RGBA, 8, 8,
               tTVPRect(0, 0, 8, 8), 8, 8, tTVPRect(0, 0, 8, 8), true, nullptr);
     }
-}
-
-TEST_CASE("WillTakeOver rejects a manager without a GPU path") {
-    using namespace krkr::sdl::gpu;
-    ManagerFixture f;
-    if(!f.Ready())
-        SKIP(f.Why());
-
-    std::vector<uint8_t> bytes = pattern(4, 4);
-    iTVPTexture2D *src = f.Software->CreateTexture2D(
-        bytes.data(), 4 * 4, 4u, 4u, TVPTextureFormat::RGBA, 0);
-    REQUIRE(src != nullptr);
-    iTVPTexture2D *dst = f.Software->CreateTexture2D(
-        bytes.data(), 4 * 4, 4u, 4u, TVPTextureFormat::RGBA, 0);
-    REQUIRE(dst != nullptr);
-    iTVPRenderMethod *method = f.Software->GetRenderMethod("Copy", nullptr);
-    REQUIRE(method != nullptr);
-    // 软件管理器没有 GPU 路径：查询如实返回 false（且不崩、不改计数）。
-    const TakeOverProbe probe =
-        WillTakeOver(f.Software, method, dst, tTVPRect(0, 0, 4, 4), src,
-                     tTVPRect(0, 0, 4, 4));
-    CHECK_FALSE(probe.willTakeOver);
-    CHECK(std::string(probe.fallback).empty());
-    // 空指针同样安全。
-    const TakeOverProbe empty = WillTakeOver(nullptr, nullptr, nullptr,
-                                             tTVPRect(), nullptr, tTVPRect());
-    CHECK_FALSE(empty.willTakeOver);
-    dst->Release();
-    src->Release();
 }

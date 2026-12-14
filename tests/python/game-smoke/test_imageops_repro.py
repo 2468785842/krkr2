@@ -16,6 +16,16 @@ import imageops_repro as probe
 
 
 class ImageOpsReports(unittest.TestCase):
+    def test_gpu_only_single_configuration(self):
+        # t23/F2：引擎只有 GPU 唯一后端，探针只保留 hardware 一档（没有
+        # software / software-<存储变体> 配置）。
+        self.assertEqual([(profile, renderer) for profile, renderer, _, _ in probe.CONFIGURATIONS],
+                         [("hardware", "hardware")])
+        text = Path(probe.__file__).read_text(encoding="utf-8")
+        for flag in ("--profiles", "--renderer"):
+            self.assertNotIn(f'add_argument("{flag}"', text)
+        self.assertNotIn("args.renderer", text)
+        self.assertNotIn("--software-texture=", text)
     def test_event_reader_handles_partial_utf16(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

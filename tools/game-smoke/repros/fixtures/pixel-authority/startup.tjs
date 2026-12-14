@@ -29,7 +29,7 @@
 //   同时更新驱动与本注释。
 //
 // 运行方式：本夹具没有专用驱动，需手工跑（或按 fillcolor_opa_repro.py 的形态补一个）：
-//   <engine> --game <本目录的临时副本> --headless --frames=10 --renderer=software
+//   <engine> --game <本目录的临时副本> --headless --frames=10
 // 落盘写到 System.dataPath（<game>/savedata/），所以**必须在临时副本里跑**，
 // 不要在仓库树里直接跑（会在夹具目录下留 savedata/）。
 

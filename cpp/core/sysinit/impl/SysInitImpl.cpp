@@ -299,24 +299,9 @@ void TVPAfterSystemInit() {
             TVPAutoSaveBookMark = true;
         }
     }
-    // check TVPGraphicSplitOperation option
-    const auto &active = *krkr::settings::RequireSettings();
-    if(active.render.renderer != krkr::settings::Renderer::Software) {
-        TVPGraphicSplitOperationType = gsotNone;
-    } else {
-        TVPDrawThreadNum = active.performance.softwareDrawThread;
-        if(TVPGetCommandLine(TJS_W("-gsplit"), &opt)) {
-            ttstr str(opt);
-            if(str == TJS_W("no"))
-                TVPGraphicSplitOperationType = gsotNone;
-            else if(str == TJS_W("int"))
-                TVPGraphicSplitOperationType = gsotInterlace;
-            else if(str == TJS_W("yes") || str == TJS_W("simple"))
-                TVPGraphicSplitOperationType = gsotSimple;
-            else if(str == TJS_W("bidi"))
-                TVPGraphicSplitOperationType = gsotBiDirection;
-        }
-    }
+    // GPU 是唯一渲染后端（t5）：软件光栅器的交错/分块开关不再有意义。
+    // CPU 侧只保留解码与图像处理等辅助路径，合成与混合都在 GPU 上完成。
+    TVPGraphicSplitOperationType = gsotNone;
 
     // check TVPDefaultHoldAlpha option
     if(TVPGetCommandLine(TJS_W("-holdalpha"), &opt)) {

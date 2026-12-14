@@ -15,6 +15,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -31,6 +32,11 @@ extern tjs_uint16 TVPRecipTable256_16[256];
 
 namespace krkr::sdl::gpu {
     namespace {
+        std::atomic<bool> g_failNextSupplyUpload{ false };
+    }
+
+    namespace {
+        TransferStats &Transfers();
         // 着色器由构建期的 gen_shaders.py 生成：SPIR-V 给 Vulkan/Android，
         // MSL 给 Metal。D3D12 需要 DXIL，只能在装有 dxc 的 Windows 构建上
         // 额外生成，当前未提供。
@@ -62,6 +68,10 @@ namespace krkr::sdl::gpu {
         ShaderBlob Blend2FragmentBlob() {
             return Blend(kGpuBlend2FragMsl, kGpuBlend2FragSpirv,
                          kGpuBlend2FragSpirvSize);
+        }
+        ShaderBlob PresentVertexBlob() {
+            return Blend(kGpuPresentVertMsl, kGpuPresentVertSpirv,
+                         kGpuPresentVertSpirvSize);
         }
         ShaderBlob VertexBlob() {
             return Blend(kGpuVertMsl, kGpuVertSpirv, kGpuVertSpirvSize);
@@ -252,6 +262,21 @@ namespace krkr::sdl::gpu {
             areaScratch = nullptr;
             areaScratchWidth = 0;
             areaScratchHeight = 0;
+            if(blendPipeline)
+                SDL_ReleaseGPUGraphicsPipeline(dev, blendPipeline);
+            blendPipeline = nullptr;
+            if(blendSampler)
+                SDL_ReleaseGPUSampler(dev, blendSampler);
+            blendSampler = nullptr;
+            for(auto &pipeline : warpPipelines) {
+                if(pipeline)
+                    SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+                pipeline = nullptr;
+            }
+            if(warpSampler)
+                SDL_ReleaseGPUSampler(dev, warpSampler);
+            warpSampler = nullptr;
+            warpWeights.reset();
             if(warpVertices)
                 SDL_ReleaseGPUBuffer(
                     dev, static_cast<SDL_GPUBuffer *>(warpVertices));
@@ -326,6 +351,13 @@ namespace krkr::sdl::gpu {
         if(!device)
             return nullptr;
         return SDL_GetGPUDeviceDriver(static_cast<SDL_GPUDevice *>(device));
+    }
+
+    SDL_GPUTextureFormat Device::DepthStencilFormat() const {
+        const char *driver = DriverName();
+        if(driver && std::strcmp(driver, "metal") == 0)
+            return SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT;
+        return SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT;
     }
 
     // ---------------------------------------------------------------------
@@ -549,7 +581,7 @@ namespace krkr::sdl::gpu {
         SDL_DownloadFromGPUTexture(copy, &region, &dst);
         SDL_EndGPUCopyPass(copy);
 
-        SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        SDL_GPUFence *fence = SubmitAndAcquireFenceWithPendingUploads(cmd);
         if(!fence) {
             lastError = std::string("SDL_SubmitGPUCommandBuffer failed: ") +
                 SDL_GetError();
@@ -558,6 +590,7 @@ namespace krkr::sdl::gpu {
             SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
             return false;
         }
+        ++Transfers().fenceWaits;
         SDL_WaitForGPUFences(dev, true, &fence, 1);
         SDL_ReleaseGPUFence(dev, fence);
 
@@ -584,6 +617,46 @@ namespace krkr::sdl::gpu {
 // Texture：CPU 镜像为权威数据，GPU 纹理惰性上传。
 // ---------------------------------------------------------------------------
 namespace krkr::sdl::gpu {
+    // ---- P6 传输批量化（t3）的线程本地队列 ----
+    //
+    // 只做"合并提交"：数据每次都真的搬，计数在 flush 时按块记，不引入缓存或
+    // CPU 旁路。队列是 thread_local 的：绘制/上传都在宿主主线程，单测可能分线程
+    // 跑，各线程各排各的批，互不影响。
+    namespace {
+        // 与 SDL_GPU 的 512 字节拷贝偏移对齐要求一致。
+        size_t AlignTransferOffset(size_t value) {
+            return (value + 511u) & ~static_cast<size_t>(511u);
+        }
+
+        struct PendingUploadItem {
+            Texture *texture = nullptr;
+            void *gpuTexture = nullptr;
+            tTVPRect rc;
+            size_t offset = 0; // staging 里的字节偏移（512 对齐）
+            size_t rowBytes = 0;
+            int cols = 0;
+            int rows = 0;
+        };
+        struct PendingUploadBatch {
+            SDL_GPUDevice *device = nullptr;
+            std::vector<uint8_t> staging;
+            std::vector<PendingUploadItem> items;
+            bool flushing = false;
+        };
+        PendingUploadBatch &UploadBatchState() {
+            static thread_local PendingUploadBatch batch;
+            return batch;
+        }
+
+        // 统计口（实现在文件后面的匿名命名空间里，这里先声明以便队列/提交
+        // 辅助函数使用）。
+        TransferStats &Transfers();
+        void NoteLocalUpload(long long bytes);
+        void NoteReadback(long long bytes, bool rect);
+        void NoteWholeUpload(UploadOrigin origin, long long bytes);
+        void NoteSupplyUploadBatch(long long items, long long bytes);
+    } // namespace
+
     Texture::Texture(Device &device, int width, int height, const void *pixels,
                      int pitch, bool opaque, TVPTextureFormat::e format) :
         iTVPTexture2D(width, height), Owner(&device),
@@ -605,6 +678,10 @@ namespace krkr::sdl::gpu {
     }
 
     Texture::~Texture() {
+        // 队列里的供给上传还引用着这张纹理：先把它们落盘再释放 GPU 纹理，
+        // 否则批里的 Texture*/GPU 句柄会悬垂（flush 之后立刻丢弃也无害）。
+        if(UploadBatchPending())
+            FlushPendingUploads();
         auto *dev = static_cast<SDL_GPUDevice *>(Owner->Handle());
         if(dev) {
             if(GpuTexture)
@@ -706,7 +783,11 @@ namespace krkr::sdl::gpu {
         return GpuTexture != nullptr;
     }
 
-    bool Texture::Upload() {
+    void *Texture::DeviceHandle() const { return Owner->Handle(); }
+
+    bool Texture::Upload() { return Upload(UploadOrigin::Draw); }
+
+    bool Texture::Upload(UploadOrigin origin) {
         auto *dev = static_cast<SDL_GPUDevice *>(Owner->Handle());
         if(!dev)
             return false;
@@ -770,10 +851,11 @@ namespace krkr::sdl::gpu {
         dst.d = 1;
         SDL_UploadToGPUTexture(copy, &src, &dst, false);
         SDL_EndGPUCopyPass(copy);
-        if(!SDL_SubmitGPUCommandBuffer(cmd))
+        if(!SubmitWithPendingUploads(cmd))
             return false;
         GpuValid = true;
         ++Uploads;
+        NoteWholeUpload(origin, static_cast<long long>(Pixels.size()));
         return true;
     }
 
@@ -867,12 +949,168 @@ namespace krkr::sdl::gpu {
         dst.d = 1;
         SDL_UploadToGPUTexture(copy, &src, &dst, false);
         SDL_EndGPUCopyPass(copy);
-        if(!SDL_SubmitGPUCommandBuffer(cmd))
+        if(!SubmitWithPendingUploads(cmd))
             return false;
         ++Uploads;
         return true;
     }
+    bool Texture::QueueSupplyUploadRect(const tTVPRect &rc) {
+        if(Format != TVPTextureFormat::RGBA && Format != TVPTextureFormat::Gray)
+            return false;
+        auto *dev = static_cast<SDL_GPUDevice *>(Owner->Handle());
+        if(!dev || !GpuTexture || !GpuValid)
+            return false; // 没有可增量的 GPU 副本：调用方退回同步路径
+        const int left = std::max(0, static_cast<int>(rc.left));
+        const int top = std::max(0, static_cast<int>(rc.top));
+        const int right = std::min(Width, static_cast<int>(rc.right));
+        const int bottom = std::min(Height, static_cast<int>(rc.bottom));
+        if(left >= right || top >= bottom)
+            return true; // 空矩形：与软件侧 Update 一样是无操作
+        PendingUploadBatch &batch = UploadBatchState();
+        if(batch.flushing)
+            return false;
+        if(batch.device && batch.device != dev)
+            FlushPendingUploads(); // 跨设备：先把上一批落盘
+        batch.device = dev;
+        const size_t bpp = static_cast<size_t>(BytesPerPixel());
+        const size_t rowBytes = static_cast<size_t>(right - left) * bpp;
+        const size_t offset = AlignTransferOffset(batch.staging.size());
+        const size_t h = static_cast<size_t>(bottom - top);
+        const size_t total = offset + rowBytes * h;
+        if(total > UINT32_MAX)
+            return false; // 超出单次提交上限：调用方退回同步路径
+        batch.staging.resize(total);
+        for(size_t y = 0; y < h; ++y) {
+            const auto *srcRow = Pixels.data() +
+                (static_cast<size_t>(top) + y) * static_cast<size_t>(Width) *
+                    bpp +
+                static_cast<size_t>(left) * bpp;
+            std::memcpy(batch.staging.data() + offset + y * rowBytes, srcRow,
+                        rowBytes);
+        }
+        PendingUploadItem item;
+        item.texture = this;
+        item.gpuTexture = GpuTexture;
+        item.rc = tTVPRect(left, top, right, bottom);
+        item.offset = offset;
+        item.rowBytes = rowBytes;
+        item.cols = right - left;
+        item.rows = bottom - top;
+        batch.items.push_back(item);
+        return true;
+    }
+
+    bool Texture::DownloadRect(const tTVPRect &rc) {
+        if(UploadBatchPending())
+            FlushPendingUploads(); // 读 GPU 前先把排队的供给上传落盘
+        auto *dev = static_cast<SDL_GPUDevice *>(Owner->Handle());
+        if(!dev || !GpuTexture)
+            return false;
+        const int left = std::max(0, static_cast<int>(rc.left));
+        const int top = std::max(0, static_cast<int>(rc.top));
+        const int right = std::min(Width, static_cast<int>(rc.right));
+        const int bottom = std::min(Height, static_cast<int>(rc.bottom));
+        if(left >= right || top >= bottom)
+            return true; // 空矩形：无操作
+        const tTVPRect clipped(left, top, right, bottom);
+        return DownloadRects(&clipped, 1);
+    }
+
+    // 同一消费点的多个矩形共享下载缓冲和 fence，不跨越 CPU 读操作。
+    bool Texture::DownloadRects(const tTVPRect *rects, size_t count) {
+        if(UploadBatchPending())
+            FlushPendingUploads(); // 读 GPU 前先把排队的供给上传落盘
+        auto *dev = static_cast<SDL_GPUDevice *>(Owner->Handle());
+        if(!dev || !GpuTexture || !rects || !count ||
+           count > RectRegion::kMaxRects)
+            return false;
+        const auto bpp = static_cast<size_t>(BytesPerPixel());
+        Uint32 offsets[RectRegion::kMaxRects];
+        uint64_t total = 0;
+        for(size_t i = 0; i < count; ++i) {
+            const auto &rc = rects[i];
+            if(rc.left < 0 || rc.top < 0 || rc.right > Width ||
+               rc.bottom > Height || rc.right <= rc.left || rc.bottom <= rc.top)
+                return false;
+            // 兼容要求纹理拷贝偏移按 512 字节对齐的设备。
+            total = (total + 511) & ~uint64_t(511);
+            if(total > UINT32_MAX)
+                return false;
+            offsets[i] = static_cast<Uint32>(total);
+            total += uint64_t(rc.get_width()) * rc.get_height() * bpp;
+            if(total > UINT32_MAX)
+                return false;
+        }
+
+        SDL_GPUTransferBufferCreateInfo bi{};
+        bi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+        bi.size = static_cast<Uint32>(total);
+        SDL_GPUTransferBuffer *readback = SDL_CreateGPUTransferBuffer(dev, &bi);
+        if(!readback)
+            return false;
+
+        SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+        if(!cmd) {
+            SDL_ReleaseGPUTransferBuffer(dev, readback);
+            return false;
+        }
+        SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+        for(size_t i = 0; i < count; ++i) {
+            const auto &rc = rects[i];
+            SDL_GPUTextureRegion src{};
+            src.texture = static_cast<SDL_GPUTexture *>(GpuTexture);
+            src.x = rc.left;
+            src.y = rc.top;
+            src.w = rc.get_width();
+            src.h = rc.get_height();
+            src.d = 1;
+            SDL_GPUTextureTransferInfo dst{};
+            dst.transfer_buffer = readback;
+            dst.offset = offsets[i];
+            dst.pixels_per_row = src.w;
+            dst.rows_per_layer = src.h;
+            SDL_DownloadFromGPUTexture(copy, &src, &dst);
+        }
+        SDL_EndGPUCopyPass(copy);
+
+        SDL_GPUFence *fence = SubmitAndAcquireFenceWithPendingUploads(cmd);
+        bool ok = false;
+        if(fence) {
+            ++Transfers().fenceWaits;
+            const bool ready = SDL_WaitForGPUFences(dev, true, &fence, 1);
+            SDL_ReleaseGPUFence(dev, fence);
+            void *mapped = ready
+                ? SDL_MapGPUTransferBuffer(dev, readback, false)
+                : nullptr;
+            if(mapped) {
+                for(size_t i = 0; i < count; ++i) {
+                    const auto &rc = rects[i];
+                    auto *src =
+                        static_cast<const uint8_t *>(mapped) + offsets[i];
+                    const size_t rowBytes = rc.get_width() * bpp;
+                    for(int y = rc.top; y < rc.bottom; ++y) {
+                        std::memcpy(
+                            Pixels.data() +
+                                (static_cast<size_t>(y) * Width + rc.left) *
+                                    bpp,
+                            src, rowBytes);
+                        src += rowBytes;
+                    }
+                }
+                SDL_UnmapGPUTransferBuffer(dev, readback);
+                // 整张镜像是"最新"这件事由 HybridTexture 按矩形记账：这里只
+                // 负责把这块字节落到镜像上，不声称整张都同步过。
+                CpuValid = true;
+                ok = true;
+            }
+        }
+        SDL_ReleaseGPUTransferBuffer(dev, readback);
+        return ok;
+    }
+
     bool Texture::Download() {
+        if(UploadBatchPending())
+            FlushPendingUploads(); // 读 GPU 前先把排队的供给上传落盘
         auto *dev = static_cast<SDL_GPUDevice *>(Owner->Handle());
         if(!dev || !GpuTexture)
             return false;
@@ -902,9 +1140,10 @@ namespace krkr::sdl::gpu {
         SDL_DownloadFromGPUTexture(copy, &src, &dst);
         SDL_EndGPUCopyPass(copy);
 
-        SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        SDL_GPUFence *fence = SubmitAndAcquireFenceWithPendingUploads(cmd);
         bool ok = false;
         if(fence) {
+            ++Transfers().fenceWaits;
             SDL_WaitForGPUFences(dev, true, &fence, 1);
             SDL_ReleaseGPUFence(dev, fence);
             void *mapped = SDL_MapGPUTransferBuffer(dev, readback, false);
@@ -928,7 +1167,7 @@ namespace krkr::sdl::gpu {
             lastError = "device is not created";
             return false;
         }
-        if(!texture.Upload()) {
+        if(!texture.Upload(UploadOrigin::RenderTarget)) {
             lastError = "texture upload failed";
             return false;
         }
@@ -1062,9 +1301,10 @@ namespace krkr::sdl::gpu {
         SDL_DownloadFromGPUTexture(copy, &region, &dst);
         SDL_EndGPUCopyPass(copy);
 
-        SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        SDL_GPUFence *fence = SubmitAndAcquireFenceWithPendingUploads(cmd);
         bool ok = false;
         if(fence) {
+            ++Transfers().fenceWaits;
             SDL_WaitForGPUFences(dev, true, &fence, 1);
             SDL_ReleaseGPUFence(dev, fence);
             void *mapped = SDL_MapGPUTransferBuffer(dev, readback, false);
@@ -1104,6 +1344,38 @@ namespace krkr::sdl::gpu {
     bool Device::CopyPixels(Texture &dst, Texture &src) {
         return DrawOverlay(*this, device, dst, src, BlendMode::None, true,
                            lastError);
+    }
+
+    bool Device::CopyOverlap(Texture &dst, Texture &src) {
+        if(!Valid() || &dst == &src || dst.GetFormat() != src.GetFormat() ||
+           !src.Upload(UploadOrigin::Snapshot) || !dst.EnsureAllocated())
+            return false;
+        return CopyRegion(dst, src, 0, 0, 0, 0,
+                          std::min(src.GetWidth(), dst.GetWidth()),
+                          std::min(src.GetHeight(), dst.GetHeight()));
+    }
+
+    // 仅用于已检查边界且格式相同、源目标不重叠的原样复制。
+    bool Device::CopyRegion(Texture &dst, Texture &src, int sx, int sy, int dx,
+                            int dy, int w, int h) {
+        auto *dev = static_cast<SDL_GPUDevice *>(device);
+        auto *cmd = SDL_AcquireGPUCommandBuffer(dev);
+        if(!cmd)
+            return false;
+        auto *pass = SDL_BeginGPUCopyPass(cmd);
+        SDL_GPUTextureLocation from{}, to{};
+        from.texture = static_cast<SDL_GPUTexture *>(src.GpuHandle());
+        to.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
+        from.x = sx;
+        from.y = sy;
+        to.x = dx;
+        to.y = dy;
+        SDL_CopyGPUTextureToTexture(pass, &from, &to, w, h, 1, false);
+        SDL_EndGPUCopyPass(pass);
+        if(!SubmitWithPendingUploads(cmd))
+            return false;
+        dst.MarkGpuModified();
+        return true;
     }
 
     bool Device::CopyRgb(Texture &dst, Texture &src) {
@@ -1220,7 +1492,7 @@ namespace krkr::sdl::gpu {
             SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
             SDL_EndGPURenderPass(pass);
 
-            const bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
+            const bool submitted = SubmitWithPendingUploads(cmd);
             if(!submitted)
                 lastError =
                     std::string("blit submit failed: ") + SDL_GetError();
@@ -1237,6 +1509,111 @@ namespace krkr::sdl::gpu {
 // HybridTexture：软件副本权威，GPU 副本按需生成。
 // ---------------------------------------------------------------------------
 namespace krkr::sdl::gpu {
+    // ------------------------------------------------------------------
+    // RectRegion：待同步矩形集合（超集安全）
+    // ------------------------------------------------------------------
+    namespace {
+        // 规整成半开矩形（倒置时交换两端）；空矩形返回 false。
+        bool NormalizeRect(int left, int top, int right, int bottom,
+                           tTVPRect &out) {
+            if(right < left)
+                std::swap(left, right);
+            if(bottom < top)
+                std::swap(top, bottom);
+            if(left >= right || top >= bottom)
+                return false;
+            out = tTVPRect(left, top, right, bottom);
+            return true;
+        }
+    } // namespace
+
+    void RectRegion::Add(int left, int top, int right, int bottom) {
+        tTVPRect rc;
+        if(!NormalizeRect(left, top, right, bottom, rc))
+            return;
+        for(const auto &e : rects)
+            if(e.left <= rc.left && e.top <= rc.top && e.right >= rc.right &&
+               e.bottom >= rc.bottom)
+                return; // 已覆盖
+        // 新绘制覆盖旧矩形时，只需要搬运一次，尤其是局部绘制后整层覆写。
+        rects.erase(std::remove_if(rects.begin(), rects.end(),
+                                   [&](const tTVPRect &e) {
+                                       return rc.left <= e.left &&
+                                           rc.top <= e.top &&
+                                           rc.right >= e.right &&
+                                           rc.bottom >= e.bottom;
+                                   }),
+                    rects.end());
+        rects.push_back(rc);
+        if(rects.size() > kMaxRects)
+            MergeToBounds();
+    }
+
+    void RectRegion::Remove(const tTVPRect &rc) {
+        tTVPRect cut;
+        if(!NormalizeRect(rc.left, rc.top, rc.right, rc.bottom, cut))
+            return;
+        std::vector<tTVPRect> next;
+        next.reserve(rects.size());
+        for(const auto &e : rects) {
+            const int left = std::max(e.left, cut.left);
+            const int top = std::max(e.top, cut.top);
+            const int right = std::min(e.right, cut.right);
+            const int bottom = std::min(e.bottom, cut.bottom);
+            if(left >= right || top >= bottom) {
+                next.push_back(e); // 不相交
+                continue;
+            }
+            // 拆成最多四块：上、下、左、右（都不含被去掉的那一块）。
+            if(e.top < top)
+                next.push_back(tTVPRect(e.left, e.top, e.right, top));
+            if(bottom < e.bottom)
+                next.push_back(tTVPRect(e.left, bottom, e.right, e.bottom));
+            if(e.left < left)
+                next.push_back(tTVPRect(e.left, top, left, bottom));
+            if(right < e.right)
+                next.push_back(tTVPRect(right, top, e.right, bottom));
+        }
+        rects.swap(next);
+        if(rects.size() > kMaxRects)
+            MergeToBounds();
+    }
+
+    void RectRegion::MergeToBounds() {
+        if(rects.size() < 2)
+            return;
+        tTVPRect bounds = rects.front();
+        for(const auto &e : rects) {
+            bounds.left = std::min(bounds.left, e.left);
+            bounds.top = std::min(bounds.top, e.top);
+            bounds.right = std::max(bounds.right, e.right);
+            bounds.bottom = std::max(bounds.bottom, e.bottom);
+        }
+        // 包围盒是并集的超集：多搬一点，绝不漏搬。
+        rects.assign(1, bounds);
+    }
+
+    bool RectRegion::Intersects(const tTVPRect &rc) const {
+        for(const auto &e : rects)
+            if(e.left < rc.right && rc.left < e.right && e.top < rc.bottom &&
+               rc.top < e.bottom)
+                return true;
+        return false;
+    }
+
+    bool RectRegion::Bounds(tTVPRect &out) const {
+        if(rects.empty())
+            return false;
+        out = rects.front();
+        for(const auto &e : rects) {
+            out.left = std::min(out.left, e.left);
+            out.top = std::min(out.top, e.top);
+            out.right = std::max(out.right, e.right);
+            out.bottom = std::max(out.bottom, e.bottom);
+        }
+        return true;
+    }
+
     HybridTexture::HybridTexture(Device &device, iTVPTexture2D *software) :
         iTVPTexture2D(static_cast<tjs_int>(software->GetWidth()),
                       static_cast<tjs_int>(software->GetHeight())),
@@ -1244,15 +1621,20 @@ namespace krkr::sdl::gpu {
         Software->AddRef();
     }
 
-    HybridTexture::~HybridTexture() { Software->Release(); }
+    HybridTexture::~HybridTexture() {
+        cpuNewer.Clear();
+        gpuNewer.Clear();
+        bracketRects.Clear();
+        Software->Release();
+    }
 
     namespace {
         // 上传统计：每 200 次打一行，进程退出时再打一行总计，方便同一构建
         // 内做 before/after 对比（不需要第三方的 tracy）。
         //
-        // 整层上传/回读的次数、字节与尺寸直方图在 TransferStats
-        // 里（无条件累加， 见
-        // NoteLayerTransfer）；这里只剩快照（双采样路径）的那部分。
+        // 上传/回读的次数、字节与尺寸直方图在 TransferStats
+        // 里（无条件累加，见 NoteUpload / NoteReadback）；这里只剩快照
+        // （双采样路径）的那部分。
         struct UploadStats {
             // 目标快照：次数、拷贝字节、CPU 侧提交耗时。
             long long snapshots = 0;
@@ -1315,9 +1697,10 @@ namespace krkr::sdl::gpu {
             }
             return text;
         }
-        // 整层传输计数。**无条件**累加：一次整层搬运是 3.5MB 级操作，几次加法
+        // 图层传输计数。**无条件**累加：一次搬运是 KB～MB 级操作，几次加法
         // 可以忽略；打印仍由 KRKR2_GPU_STATS 控制。放在这里的原因是上传
-        // （EnsureGpu）与回读（SyncToSoftware）都在本文件，且要能被单测读到。
+        // （EnsureGpu）与回读（SyncToSoftware / EnsureCpu）都在本文件，且要能
+        // 被单测读到。
         TransferStats &Transfers() {
             static TransferStats stats;
             return stats;
@@ -1329,22 +1712,266 @@ namespace krkr::sdl::gpu {
             ++stats.localUploads;
             stats.localUploadBytes += bytes;
         }
-        void NoteLayerTransfer(bool upload, long long bytes, bool isStatic) {
+        // 一次上传（rect=true 表示只搬了脏矩形，不是整层）。
+        void NoteUpload(long long bytes, bool isStatic, bool rect) {
             TransferStats &stats = Transfers();
-            const int bucket = TransferBucketOf(bytes);
-            if(upload) {
-                ++stats.uploads;
-                stats.uploadBytes += bytes;
-                ++stats.uploadBuckets[bucket];
-                if(isStatic)
-                    ++stats.staticUploads;
-            } else {
-                ++stats.readbacks;
-                stats.readbackBytes += bytes;
-                ++stats.readbackBuckets[bucket];
+            ++stats.uploads;
+            stats.uploadBytes += bytes;
+            ++stats.uploadBuckets[TransferBucketOf(bytes)];
+            if(isStatic)
+                ++stats.staticUploads;
+            if(rect) {
+                ++stats.rectUploads;
+                stats.rectUploadBytes += bytes;
             }
         }
+        // 按族的三个桶（t28）。与 Transfers() 同一做法：无条件累加，打印由
+        // KRKR2_GPU_STATS 控制（关时只有几次加法，没有分支热路径）。
+        FamilyStats &Families() {
+            static FamilyStats stats;
+            return stats;
+        }
+        // 族 → 桶下标（OpFamily::Count 落 Unknown 桶 = kOpFamilyCount）。
+        int FamilyIndex(OpFamily family) {
+            const int index = static_cast<int>(family);
+            return index >= 0 && index < kOpFamilyCount ? index
+                                                        : kOpFamilyCount;
+        }
+        // 当前软件回退族。thread_local：绘制在主线程，单测也可能分线程跑。
+        thread_local OpFamily gCurrentFallbackFamily = OpFamily::Count;
+        // 一组"CPU 改脏"的族位图 → 归因族：单族才归因，多族/无族落 Unknown。
+        OpFamily FamilyFromDirtyMask(uint8_t mask) {
+            if(mask == 0)
+                return OpFamily::Count;
+            const uint8_t lowest = static_cast<uint8_t>(mask & (~mask + 1u));
+            if(mask != lowest)
+                return OpFamily::Count; // 多族混在一次上传里：不假装精确
+            int index = 0;
+            while(index < kOpFamilyCount) {
+                if(lowest == static_cast<uint8_t>(1u << index))
+                    return static_cast<OpFamily>(index);
+                ++index;
+            }
+            return OpFamily::Count;
+        }
+        // 一次"因 CPU 改像素而重传"（族 = 当初标脏它的族；不知道就 Unknown）。
+        void NoteReupload(long long bytes, OpFamily family) {
+            FamilyStats &families = Families();
+            const int index = FamilyIndex(family);
+            ++families.cpuMutationReuploads[index];
+            families.cpuMutationReuploadBytes[index] += bytes;
+        }
+        // 一次回读（rect=true 表示只搬了脏矩形，不是整层）。
+        void NoteReadback(long long bytes, bool rect) {
+            TransferStats &stats = Transfers();
+            ++stats.readbacks;
+            stats.readbackBytes += bytes;
+            ++stats.readbackBuckets[TransferBucketOf(bytes)];
+            if(rect) {
+                ++stats.rectReadbacks;
+                stats.rectReadbackBytes += bytes;
+            }
+            // 归因到"触发它的软件回退族"；没有族上下文 = 数据消费（脚本读像素、
+            // 截图/帧哈希、导入导出），落 Unknown 桶，绝不摊到族上。
+            FamilyStats &families = Families();
+            const int index = FamilyIndex(gCurrentFallbackFamily);
+            ++families.substitutionReadbacks[index];
+            families.substitutionReadbackBytes[index] += bytes;
+        }
+        // 一次整层上传的来源归因（t3）：与 NoteUpload 记的是同一批事件，只是
+        // 按来源分类，便于把"资源供给首传"和"CPU 权威重传"分开看。
+        void NoteWholeUpload(UploadOrigin origin, long long bytes) {
+            const int index = static_cast<int>(origin);
+            if(index < 0 || index >= kUploadOriginCount)
+                return;
+            TransferStats &stats = Transfers();
+            ++stats.wholeUploadOrigins[index];
+            stats.wholeUploadOriginBytes[index] += bytes;
+        }
+        // 一次供给上传的批量提交（t3）：items 块共享一个 transfer buffer。
+        void NoteSupplyUploadBatch(long long items, long long bytes) {
+            TransferStats &stats = Transfers();
+            ++stats.supplyUploadBatches;
+            stats.supplyUploadItems += items;
+            stats.supplyUploadBytes += bytes;
+            if(items > stats.supplyUploadMaxItems)
+                stats.supplyUploadMaxItems = items;
+        }
     } // namespace
+
+    const char *OpFamilyName(OpFamily family) {
+        switch(family) {
+            case OpFamily::Fill:
+                return "fill";
+            case OpFamily::Copy:
+                return "copy";
+            case OpFamily::AlphaBlend:
+                return "alphablend";
+            case OpFamily::SD:
+                return "sd";
+            case OpFamily::Filter:
+                return "filter";
+            case OpFamily::ColorMap:
+                return "colormap";
+            case OpFamily::Ps:
+                return "ps";
+            case OpFamily::Warp:
+                return "warp";
+            default:
+                return "unknown";
+        }
+    }
+
+    FamilyStats SnapshotFamilyStats() { return Families(); }
+
+    OpFamily CurrentFallbackFamily() { return gCurrentFallbackFamily; }
+
+    void SetFallbackFamily(OpFamily family) { gCurrentFallbackFamily = family; }
+
+    void NoteFallbackFamilyHit(OpFamily family) {
+        ++Families().fallbackHits[FamilyIndex(family)];
+    }
+
+    std::string FormatFamilyStats() {
+        const FamilyStats stats = SnapshotFamilyStats();
+        std::string text;
+        for(int i = 0; i < FamilyStats::Buckets; ++i) {
+            if(i)
+                text += ';';
+            const OpFamily family =
+                i < kOpFamilyCount ? static_cast<OpFamily>(i) : OpFamily::Count;
+            text += OpFamilyName(family);
+            text += ':' + std::to_string(stats.fallbackHits[i]) + ',' +
+                std::to_string(stats.substitutionReadbacks[i]) + ',' +
+                std::to_string(stats.substitutionReadbackBytes[i]) + ',' +
+                std::to_string(stats.cpuMutationReuploads[i]) + ',' +
+                std::to_string(stats.cpuMutationReuploadBytes[i]);
+        }
+        return text;
+    }
+
+    void NotePresentUpload() { ++Transfers().presentUploads; }
+
+    const char *UploadOriginName(UploadOrigin origin) {
+        switch(origin) {
+            case UploadOrigin::FirstUse:
+                return "firstuse";
+            case UploadOrigin::CpuAuthority:
+                return "cpuauthority";
+            case UploadOrigin::Snapshot:
+                return "snapshot";
+            case UploadOrigin::Draw:
+                return "draw";
+            case UploadOrigin::RenderTarget:
+                return "rendertarget";
+            default:
+                return "unknown";
+        }
+    }
+
+    bool UploadBatchPending() { return !UploadBatchState().items.empty(); }
+
+    void SetTestFailNextSupplyUpload(bool fail) {
+        g_failNextSupplyUpload.store(fail);
+    }
+
+    // 把本帧累积的供给上传一次提交：一个 transfer buffer、一个 command
+    // buffer、一次提交。数据在入队时就拷进了 staging，这里只做一次 map/copy。
+    void FlushPendingUploads() {
+        PendingUploadBatch &batch = UploadBatchState();
+        if(batch.items.empty() || batch.flushing)
+            return;
+        SDL_GPUDevice *dev = batch.device;
+        const Uint32 totalBytes = static_cast<Uint32>(batch.staging.size());
+        if(!dev || totalBytes == 0) {
+            batch.items.clear();
+            batch.staging.clear();
+            batch.device = nullptr;
+            return;
+        }
+        batch.flushing = true;
+        const long long itemCount = static_cast<long long>(batch.items.size());
+        SDL_GPUTransferBufferCreateInfo bi{};
+        bi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+        bi.size = totalBytes;
+        SDL_GPUTransferBuffer *staging = SDL_CreateGPUTransferBuffer(dev, &bi);
+        bool ok = staging != nullptr;
+        if(ok) {
+            void *mapped = SDL_MapGPUTransferBuffer(dev, staging, false);
+            if(mapped) {
+                std::memcpy(mapped, batch.staging.data(), totalBytes);
+                SDL_UnmapGPUTransferBuffer(dev, staging);
+            } else {
+                ok = false;
+            }
+        }
+        // t23/F5：测试注入的失败（否则走真实提交）。失败会落到下面的
+        // FailBatchedUpload 分支，把受影响纹理的 GpuValid 清掉。
+        if(ok && g_failNextSupplyUpload.exchange(false))
+            ok = false;
+        if(ok) {
+            SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+            if(!cmd) {
+                ok = false;
+            } else {
+                SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+                for(const auto &item : batch.items) {
+                    SDL_GPUTextureTransferInfo src{};
+                    src.transfer_buffer = staging;
+                    src.offset = static_cast<Uint32>(item.offset);
+                    src.pixels_per_row = static_cast<Uint32>(item.cols);
+                    src.rows_per_layer = static_cast<Uint32>(item.rows);
+                    SDL_GPUTextureRegion dst{};
+                    dst.texture =
+                        static_cast<SDL_GPUTexture *>(item.gpuTexture);
+                    dst.x = static_cast<Uint32>(item.rc.left);
+                    dst.y = static_cast<Uint32>(item.rc.top);
+                    dst.w = static_cast<Uint32>(item.cols);
+                    dst.h = static_cast<Uint32>(item.rows);
+                    dst.d = 1;
+                    SDL_UploadToGPUTexture(copy, &src, &dst, false);
+                }
+                SDL_EndGPUCopyPass(copy);
+                // 原始提交：走包装会递归回本函数。
+                ok = SDL_SubmitGPUCommandBuffer(cmd) != 0;
+            }
+        }
+        if(staging)
+            SDL_ReleaseGPUTransferBuffer(dev, staging);
+        if(ok) {
+            for(const auto &item : batch.items)
+                if(item.texture)
+                    item.texture->CommitBatchedUpload();
+            NoteSupplyUploadBatch(itemCount,
+                                  static_cast<long long>(totalBytes));
+        } else {
+            // 提交失败：这些块的 GPU 副本不能算最新（否则后续按"已同步"用旧
+            // 内容）。清 GpuValid 让下一次 EnsureGpu 从镜像整层重传；设备级
+            // 失败时整帧已经不可用，这里只保证不静默丢数据。
+            for(const auto &item : batch.items)
+                if(item.texture)
+                    item.texture->FailBatchedUpload();
+        }
+        batch.items.clear();
+        batch.staging.clear();
+        batch.device = nullptr;
+        batch.flushing = false;
+    }
+
+    bool SubmitWithPendingUploads(SDL_GPUCommandBuffer *cmd) {
+        FlushPendingUploads();
+        if(!cmd)
+            return false;
+        return SDL_SubmitGPUCommandBuffer(cmd);
+    }
+
+    SDL_GPUFence *
+    SubmitAndAcquireFenceWithPendingUploads(SDL_GPUCommandBuffer *cmd) {
+        FlushPendingUploads();
+        if(!cmd)
+            return nullptr;
+        return SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    }
 
     TransferStats SnapshotTransferStats() {
         // 读快照时按值拷一份：调用方（单测/诊断）只做差值与打印，不需要看到
@@ -1367,11 +1994,96 @@ namespace krkr::sdl::gpu {
             " snapshotAllocs=" + std::to_string(stats.snapshotAllocs);
         text += " readbacks=" + std::to_string(transfer.readbacks);
         text += " readbackKB=" + std::to_string(transfer.readbackBytes / 1024);
+        text += " presentUploads=" + std::to_string(transfer.presentUploads);
+        text += " fenceWaits=" + std::to_string(transfer.fenceWaits);
+        text += " cpuSyncRequests=" + std::to_string(transfer.cpuSyncRequests);
+        text += " fallbackSyncRequests=" +
+            std::to_string(transfer.fallbackSyncRequests);
         text += " localUploads=" + std::to_string(transfer.localUploads);
         text += " localKB=" + std::to_string(transfer.localUploadBytes / 1024);
         text += " uploadSizes=" + FormatBuckets(transfer.uploadBuckets);
         text += " readbackSizes=" + FormatBuckets(transfer.readbackBuckets);
+        // 脏矩形部分：rectUploads/rectReadbacks 是"只搬了子矩形"的次数，字节
+        // 已经包含在上面的 uploadBytes/readbackKB 里，两者相减就是整层搬运量。
+        text += " rectUploads=" + std::to_string(transfer.rectUploads);
+        text +=
+            " rectUploadKB=" + std::to_string(transfer.rectUploadBytes / 1024);
+        text += " rectReadbacks=" + std::to_string(transfer.rectReadbacks);
+        text += " rectReadbackKB=" +
+            std::to_string(transfer.rectReadbackBytes / 1024);
+        // 整层上传来源（t3）：同一批 uploads 事件的分类视图。
+        text += " wholeUploadOrigins=";
+        for(int i = 0; i < kUploadOriginCount; ++i) {
+            if(i)
+                text += ',';
+            text += UploadOriginName(static_cast<UploadOrigin>(i));
+            text += ':' + std::to_string(transfer.wholeUploadOrigins[i]) + '/' +
+                std::to_string(transfer.wholeUploadOriginBytes[i] / 1024) +
+                "KB";
+        }
+        // 供给上传批（t3）：batches 是提交次数，items 是块数。
+        text += " supplyUploadBatches=" +
+            std::to_string(transfer.supplyUploadBatches);
+        text +=
+            " supplyUploadItems=" + std::to_string(transfer.supplyUploadItems);
+        text += " supplyUploadKB=" +
+            std::to_string(transfer.supplyUploadBytes / 1024);
+        text += " supplyUploadMaxItems=" +
+            std::to_string(transfer.supplyUploadMaxItems);
+        // 按族三类指标（t28）：字段格式见 FormatFamilyStats 的注释。
+        text += " families=" + FormatFamilyStats();
         return text;
+    }
+
+    bool HybridTexture::ClipToTexture(const tTVPRect &rc, tTVPRect &out) const {
+        int left = static_cast<int>(rc.left);
+        int top = static_cast<int>(rc.top);
+        int right = static_cast<int>(rc.right);
+        int bottom = static_cast<int>(rc.bottom);
+        if(right < left)
+            std::swap(left, right);
+        if(bottom < top)
+            std::swap(top, bottom);
+        left = std::max(0, left);
+        top = std::max(0, top);
+        right = std::min(static_cast<int>(Width), right);
+        bottom = std::min(static_cast<int>(Height), bottom);
+        if(left >= right || top >= bottom)
+            return false;
+        out = tTVPRect(left, top, right, bottom);
+        return true;
+    }
+
+    const void *HybridTexture::GetScanLineForRead(tjs_uint l) {
+        // 括号里：BeginCpuWrite 已经把"这次落笔会读的那块矩形"整块物化过，
+        // 逐行再检查只会把一次传输拆成上千次。软件侧的三个派发入口保证读只
+        // 发生在给定的源/目标矩形内，所以这里不再兜底。
+        if(writeDepth <= 0)
+            EnsureCpu();
+        return Software->GetScanLineForRead(l);
+    }
+
+    void *HybridTexture::GetScanLineForWrite(tjs_uint l) {
+        if(writeDepth > 0) {
+            // 括号里：只记"写过"，矩形在 EndCpuWrite 一次性标脏。
+            writeTouched = true;
+            bool inside = false;
+            for(const auto &rc : bracketRects.Rects())
+                if(static_cast<int>(l) >= rc.top &&
+                   static_cast<int>(l) < rc.bottom) {
+                    inside = true;
+                    break;
+                }
+            if(!inside)
+                writeOutOfRect = true;
+        } else {
+            // 括号外：调用方可能拿 GetScanLineForWrite(0) 的基址按 pitch 写整层
+            // （LayerIntf 的
+            // mainImageBufferForWrite、插件直写），只能按整层处理。
+            EnsureCpu();
+            MarkCpuModified();
+        }
+        return Software->GetScanLineForWrite(l);
     }
 
     void HybridTexture::Update(const void *pixel, TVPTextureFormat::e format,
@@ -1384,46 +2096,232 @@ namespace krkr::sdl::gpu {
             MarkCpuModified();
             return;
         }
-        CpuValid = true;
+        tTVPRect clipped;
+        if(!ClipToTexture(rc, clipped))
+            return; // 空矩形：与软件侧 Update 一样是无操作
         // GPU 副本已经是最新且格式一致时，只把这块矩形增量传上去：这样
         // "往图集页里插一个字形"就不再触发整页重传（1024x1024 R8 = 1MB/次）。
-        if(GpuTexture && GpuValid && GpuTexture->GetFormat() == format) {
+        if(GpuTexture && cpuNewer.Empty() &&
+           GpuTexture->GetFormat() == format) {
             // 镜像也要更新（G7 之后"CPU 读同步且权威"是硬不变量：读像素必须
             // 拿到刚写进去的内容），然后从镜像按矩形增量上传，不整页重传。
-            GpuTexture->UpdateMirror(pixel, format, pitch, rc);
-            if(GpuTexture->UploadRect(rc)) {
-                const int left = std::max(0, static_cast<int>(rc.left));
-                const int top = std::max(0, static_cast<int>(rc.top));
-                const int right = std::min(static_cast<int>(Width),
-                                           static_cast<int>(rc.right));
-                const int bottom = std::min(static_cast<int>(Height),
-                                            static_cast<int>(rc.bottom));
-                if(right > left && bottom > top) {
-                    const int bpp = format == TVPTextureFormat::Gray ? 1 : 4;
-                    NoteLocalUpload(static_cast<long long>(right - left) *
-                                    static_cast<long long>(bottom - top) * bpp);
-                }
+            GpuTexture->UpdateMirror(pixel, format, pitch, clipped);
+            // 资源供给（解码输出/插件位图）走批量提交：这块先进本帧共享的
+            // staging buffer，真正的 GPU 拷贝由下一次提交前的 flush 一次完成
+            // （P6/t3）。进不了批才退回同步的单块上传。
+            const long long suppliedBytes =
+                static_cast<long long>(clipped.get_width()) *
+                static_cast<long long>(clipped.get_height()) * BytesPerPixel();
+            if(GpuTexture->QueueSupplyUploadRect(clipped)) {
+                NoteLocalUpload(suppliedBytes);
+                return;
+            }
+            if(GpuTexture->UploadRect(clipped)) {
+                NoteLocalUpload(suppliedBytes);
                 return;
             }
         }
-        // 走不通（还没有 GPU 副本 / 尺寸不符 / 上传失败）→ 退回"下次整层重传"。
-        MarkCpuModified();
+        // 走不通（还没有 GPU 副本 / 尺寸不符 / 上传失败）→ 只把这块标脏，
+        // 下次 EnsureGpu 按矩形上传（不再整层重传）。
+        MarkCpuModifiedRect(clipped);
     }
+
+    void HybridTexture::MarkCpuModifiedRect(const tTVPRect &rc) {
+        tTVPRect clipped;
+        if(!ClipToTexture(rc, clipped))
+            return;
+        cpuNewer.Add(clipped);
+        // CPU 已经覆盖了这块：GPU 的旧值不再需要回读。
+        gpuNewer.Remove(clipped);
+        // 这批脏是哪个族改的（t28 的重传归因）。没有族上下文时位图保持 0：
+        // 那是脚本/插件的直接写入（数据供给），上传会记到 Unknown 桶。
+        const OpFamily family = CurrentFallbackFamily();
+        if(family != OpFamily::Count)
+            cpuNewerFamilies |=
+                static_cast<uint8_t>(1u << static_cast<int>(family));
+    }
+
+    void HybridTexture::MarkGpuModifiedRect(const tTVPRect &rc) {
+        tTVPRect clipped;
+        if(!ClipToTexture(rc, clipped))
+            return;
+        gpuNewer.Add(clipped);
+        // GPU 覆盖了这块：CPU 侧的待上传内容已经过时。
+        cpuNewer.Remove(clipped);
+    }
+
+    void HybridTexture::BeginCpuWrite(const tTVPRect &rc, bool materialize) {
+        ++writeDepth;
+        if(writeDepth == 1) {
+            writeTouched = false;
+            writeOutOfRect = false;
+            bracketRects.Clear();
+        }
+        tTVPRect clipped;
+        if(!ClipToTexture(rc, clipped)) {
+            // 矩形不成立（越界/空）：不知道这次落笔会碰哪儿，按整层处理。
+            writeOutOfRect = true;
+            return;
+        }
+        bracketRects.Add(clipped);
+        if(materialize) {
+            // 只物化这次落笔要读的那块（不再整层回读）。
+            EnsureCpuRect(clipped);
+            return;
+        }
+        // 纯覆写：目标那块旧内容马上被整块盖掉，不必下载；但 CPU 镜像本身
+        // 必须存在（权威托管策略下可能被释放过），否则软件拿不到写指针。
+        if(cpuMissing) {
+            if(!Software->AllocCpuPixels()) {
+                writeOutOfRect = true;
+                return;
+            }
+            cpuMissing = false;
+            gpuNewer.Add(0, 0, static_cast<int>(Width),
+                         static_cast<int>(Height));
+        }
+    }
+
+    void HybridTexture::EndCpuWrite() {
+        if(writeDepth <= 0)
+            return;
+        --writeDepth;
+        if(writeDepth > 0)
+            return;
+        const bool touched = writeTouched;
+        const bool escaped = writeOutOfRect;
+        if(touched && !escaped) {
+            // 真正写过的矩形标脏（End 之后 EnsureGpu 只上传这几块）。
+            for(const auto &rc : bracketRects.Rects())
+                MarkCpuModifiedRect(rc);
+        } else if(escaped) {
+            // 矩形边界不可信：退回整层语义，宁可多传也不能少传。
+            MarkCpuModified();
+        }
+        writeTouched = false;
+        writeOutOfRect = false;
+        bracketRects.Clear();
+    }
+
+    void HybridTexture::EnsureCpuRect(const tTVPRect &rc) {
+        tTVPRect clipped;
+        if(!ClipToTexture(rc, clipped))
+            return;
+        if(cpuMissing) {
+            if(!Software->AllocCpuPixels()) {
+                writeOutOfRect = true; // 拿不到镜像：让 End 退回整层
+                return;
+            }
+            cpuMissing = false;
+        }
+        if(!gpuNewer.Intersects(clipped))
+            return;
+        // 软件接下来要整块读 rc（混合/拷贝的源或目标矩形），所以直接按 rc
+        // 一次回读：一次提交等一次 fence，比按碎片分几次便宜得多。唯一的前
+        // 提是 rc 里没有"CPU 更新"的像素——用 GPU 的旧内容盖掉 CPU 的新值就是
+        // 丢数据。
+        if(!cpuNewer.Intersects(clipped)) {
+            if(SyncRects(&clipped, 1)) {
+                gpuNewer.Remove(clipped);
+                return;
+            }
+        }
+        std::vector<tTVPRect> todo;
+        for(const auto &pending : gpuNewer.Rects()) {
+            const int left = std::max(pending.left, clipped.left);
+            const int top = std::max(pending.top, clipped.top);
+            const int right = std::min(pending.right, clipped.right);
+            const int bottom = std::min(pending.bottom, clipped.bottom);
+            if(left < right && top < bottom)
+                todo.push_back(tTVPRect(left, top, right, bottom));
+        }
+        // 同上：相邻的几块合成一次回读（回读要提交并等 fence，次数比字节
+        // 更贵）。合成的包围盒里不能有"CPU 更新"的像素——那块的 CPU 侧是新
+        // 值，用 GPU 的旧内容盖掉就是丢数据。
+        if(todo.size() > 1) {
+            tTVPRect bounds = todo.front();
+            for(const auto &piece : todo) {
+                bounds.left = std::min(bounds.left, piece.left);
+                bounds.top = std::min(bounds.top, piece.top);
+                bounds.right = std::max(bounds.right, piece.right);
+                bounds.bottom = std::max(bounds.bottom, piece.bottom);
+            }
+            if(!cpuNewer.Intersects(bounds))
+                todo.assign(1, bounds);
+        }
+        if(todo.empty())
+            return;
+        if(SyncRects(todo.data(), todo.size())) {
+            for(const auto &piece : todo)
+                gpuNewer.Remove(piece);
+        } else {
+            EnsureCpu();
+            writeOutOfRect = true;
+        }
+    }
+
     bool HybridTexture::EnsureGpu() {
-        // GPU 副本已经是最新的；或者素材没变（GpuValid 为真）时不必重传。
-        if(GpuTexture && GpuValid)
+        // GPU 副本已经是最新的（没有待上传的脏矩形，且内容有效）：不必搬运。
+        // t23/F5：批量供给上传失败会把 GpuValid 清掉——此时不能早退，必须走下面
+        // 的整层上传路径重新传一次。
+        if(GpuTexture && GpuTexture->GpuUploadValid() && cpuNewer.Empty())
             return true;
         const TVPTextureFormat::e format = Software->GetFormat();
         if(format != TVPTextureFormat::RGBA && format != TVPTextureFormat::Gray)
             return false;
-        // 软件副本不新时先回读，否则上传的是旧内容。
-        EnsureCpu();
 
         const tjs_int width = static_cast<tjs_int>(Width);
         const tjs_int height = static_cast<tjs_int>(Height);
         const int bpp = format == TVPTextureFormat::Gray ? 1 : 4;
         const size_t rowBytes =
             static_cast<size_t>(width) * static_cast<size_t>(bpp);
+
+        // 重传归因（t28）：这次搬运之前就有 GPU 副本、而待上传内容是 CPU 侧
+        // 改脏的 → 记一次"因 CPU 修改而重传"。首次上传（还没有 GPU 副本）与
+        // 数据供给路径（Update 的增量 localUploads）都不算。
+        const bool reuploadPossible = GpuTexture != nullptr;
+        const OpFamily reuploadFamily = FamilyFromDirtyMask(cpuNewerFamilies);
+
+        // 有 GPU 副本、尺寸格式都对得上时只上传脏矩形：一帧只改几个像素
+        // 不该付 3.5MB 的整层代价。
+        if(GpuTexture && GpuTexture->GetFormat() == format &&
+           static_cast<tjs_int>(GpuTexture->GetWidth()) == width &&
+           static_cast<tjs_int>(GpuTexture->GetHeight()) == height &&
+           !cpuMissing && !cpuNewer.Empty()) {
+            std::vector<tTVPRect> dirty = cpuNewer.Rects();
+            // 多块脏矩形挨在一起时合成一次搬运（一次上传要 map + 提交一次
+            // command buffer，次数本身就是代价）。合成的前提：包围盒里那些
+            // "不在脏区域"的像素不能是 GPU 更新的——那种像素的 CPU 侧是旧
+            // 值，传上去会覆盖 GPU 的新内容。两边一致的像素随便传。
+            tTVPRect bounds;
+            if(dirty.size() > 1 && cpuNewer.Bounds(bounds) &&
+               !gpuNewer.Intersects(bounds))
+                dirty.assign(1, bounds);
+            bool allOk = true;
+            for(const auto &rc : dirty) {
+                const long long bytes = static_cast<long long>(rc.get_width()) *
+                    static_cast<long long>(rc.get_height()) * bpp;
+                if(!UploadRectFromSoftware(rc)) {
+                    allOk = false;
+                    break;
+                }
+                cpuNewer.Remove(rc);
+                if(reuploadPossible)
+                    NoteReupload(bytes, reuploadFamily);
+            }
+            if(allOk) {
+                cpuNewerFamilies = 0;
+                if(gpuAuthority)
+                    DropCpuPixels();
+                return true;
+            }
+            // 子矩形上传失败 → 清空状态，走下面的整层上传。
+            cpuNewer.Add(0, 0, width, height);
+        }
+
+        // 软件副本不新时先回读，否则上传的是旧内容。
+        EnsureCpu();
+
         // 逐帧整幅上传（logo 动画的写时复制）时，每次新建并清零缓冲会让
         // 1280x960 图层每帧多付约 5MB 的分配与清零；缓冲按线程复用，行内容
         // 每次都会被整行覆盖，不依赖旧的字节。
@@ -1448,19 +2346,31 @@ namespace krkr::sdl::gpu {
             GpuTexture->Update(buffer, format, static_cast<int>(rowBytes),
                                tTVPRect(0, 0, width, height));
         }
-        if(!GpuTexture->Upload()) {
+        // 来源归因（t3）：有 GPU 副本时这是"CPU 权威重传"（软件镜像回写/
+        // 逐笔同步），没有副本时才是资源供给的首传。两者不合成一个数字。
+        // 首传保持同步提交：首用纹理的上传带 create（UploadCount 立刻可见），
+        // 而且它是 t10（GPU 常驻纹理）要消除的整层搬运，不在本任务的优化
+        // 范围内（t3 只批量提交增量资源供给，见 HybridTexture::Update）。
+        if(!GpuTexture->Upload(reuploadPossible ? UploadOrigin::CpuAuthority
+                                                : UploadOrigin::FirstUse)) {
             GpuTexture.reset();
             return false;
         }
-        GpuValid = true;
-        CpuValid = true;
+        const bool hadDirtyRects = !cpuNewer.Empty();
+        cpuNewer.Clear();
+        cpuNewerFamilies = 0;
+        // 整层路径同样只算"因 CPU 修改而重传"：没有 GPU 副本的首传不算。
+        if(reuploadPossible && hadDirtyRects)
+            NoteReupload(static_cast<long long>(rowBytes) *
+                             static_cast<long long>(height),
+                         reuploadFamily);
         // 上传完成后 GPU 副本即权威：按策略释放 CPU 镜像，等真正需要时再物化。
         if(gpuAuthority)
             DropCpuPixels();
-        // 计数无条件累加（见 NoteLayerTransfer 的注释），打印受开关控制。
+        // 计数无条件累加（见 NoteUpload 的注释），打印受开关控制。
         const long long uploadBytes =
             static_cast<long long>(rowBytes) * static_cast<long long>(height);
-        NoteLayerTransfer(true, uploadBytes, Software->IsStatic());
+        NoteUpload(uploadBytes, Software->IsStatic(), false);
         if(krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_STATS", false)) {
             ArmStatsSummary();
             const TransferStats &transfer = Transfers();
@@ -1477,36 +2387,164 @@ namespace krkr::sdl::gpu {
         return true;
     }
 
+    bool HybridTexture::UploadRectFromSoftware(const tTVPRect &rc) {
+        if(!GpuTexture)
+            return false;
+        tTVPRect clipped;
+        if(!ClipToTexture(rc, clipped))
+            return true; // 空矩形：与软件侧一致，无操作
+        const TVPTextureFormat::e format = Software->GetFormat();
+        const int bpp = BytesPerPixel();
+        const int w = clipped.get_width();
+        const int h = clipped.get_height();
+        const size_t rowBytes =
+            static_cast<size_t>(w) * static_cast<size_t>(bpp);
+        // 行缓冲按线程复用：一帧里同一个线程会搬很多次大小相近的矩形。
+        static thread_local std::vector<uint8_t> rectScratch;
+        rectScratch.resize(rowBytes * static_cast<size_t>(h));
+        for(int y = 0; y < h; ++y) {
+            const void *row = Software->GetScanLineForRead(clipped.top + y);
+            if(!row)
+                return false;
+            std::memcpy(rectScratch.data() + static_cast<size_t>(y) * rowBytes,
+                        static_cast<const uint8_t *>(row) +
+                            static_cast<size_t>(clipped.left) *
+                                static_cast<size_t>(bpp),
+                        rowBytes);
+        }
+        GpuTexture->UpdateMirror(rectScratch.data(), format,
+                                 static_cast<int>(rowBytes), clipped);
+        if(!GpuTexture->UploadRect(clipped))
+            return false;
+        const long long bytes =
+            static_cast<long long>(rowBytes) * static_cast<long long>(h);
+        NoteUpload(bytes, Software->IsStatic(), true);
+        if(krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_STATS", false)) {
+            ArmStatsSummary();
+            const TransferStats &transfer = Transfers();
+            if(transfer.uploads % 200 == 0)
+                std::fprintf(
+                    stderr,
+                    "[gpu-stats] uploads=%lld bytes=%lldMB static=%lld "
+                    "rect %dx%d@(%d,%d)\n",
+                    transfer.uploads, transfer.uploadBytes / (1024 * 1024),
+                    transfer.staticUploads, w, h,
+                    static_cast<int>(clipped.left),
+                    static_cast<int>(clipped.top));
+        }
+        return true;
+    }
+
+    bool HybridTexture::SnapshotFrame(std::unique_ptr<Texture> &snapshot) {
+        if(!GpuCurrent() || gpuNewer.Empty() ||
+           GetFormat() != TVPTextureFormat::RGBA)
+            return false;
+        if(!snapshot || snapshot->GetWidth() != Width ||
+           snapshot->GetHeight() != Height)
+            snapshot = std::make_unique<Texture>(*Owner, Width, Height, nullptr,
+                                                 Width * 4, false);
+        return Owner->CopyOverlap(*snapshot, *GpuTexture);
+    }
+
+    bool Texture::DownloadFrame() {
+        if(!Download())
+            return false;
+        ++Transfers().cpuSyncRequests;
+        NoteReadback(static_cast<long long>(Pixels.size()), false);
+        return true;
+    }
+
+    bool HybridTexture::FillWhole(uint32_t color) {
+        // t19：RGBA 走清屏路径，Gray 走 FillRect 的 R8 管线；两者都要求没有
+        // 模板测试（整幅写入不能绕过遮罩）。
+        if(Owner->StencilActive())
+            return false;
+        // 失败时不留下只有分配、没有有效内容的 GPU 副本。
+        const bool fresh = !GpuTexture;
+        if(!EnsureGpuAllocated() ||
+           !Owner->FillRect(*GpuTexture, 0, 0, Width, Height, color, true, 0)) {
+            if(fresh)
+                GpuTexture.reset();
+            return false;
+        }
+        MarkGpuModified();
+        cpuNewerFamilies = 0;
+        return true;
+    }
+
     bool HybridTexture::EnsureGpuAllocated() {
         if(!GpuTexture) {
+            // t19：Gray（8bpp 覆盖率）位图也有 GPU 副本（R8_UNORM），
+            // 填充/采样走 GPU；宽度按像素字节数（Gray=1B/px）。
+            const bool gray = Software->GetFormat() == TVPTextureFormat::Gray;
             GpuTexture = std::make_unique<Texture>(
                 *Owner, static_cast<int>(Width), static_cast<int>(Height),
-                nullptr, static_cast<int>(Width) * 4, Software->IsOpaque(),
-                TVPTextureFormat::RGBA);
+                nullptr, static_cast<int>(Width) * (gray ? 1 : 4),
+                Software->IsOpaque(),
+                gray ? TVPTextureFormat::Gray : TVPTextureFormat::RGBA);
         }
         return GpuTexture->EnsureAllocated();
     }
 
     void HybridTexture::EnsureCpu() {
+        const bool rebuilding = cpuMissing;
         if(cpuMissing) {
             if(!Software->AllocCpuPixels())
                 return;
             cpuMissing = false;
-            CpuValid = false;
+            // 刚分配出来的镜像是未定义内容：整层都要从 GPU 物化。
+            gpuNewer.Add(0, 0, static_cast<int>(Width),
+                         static_cast<int>(Height));
+            if(rebuilding &&
+               krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_STATS", false)) {
+                static long long rebuilt = 0;
+                ++rebuilt;
+                if(rebuilt <= 5 || rebuilt % 1000 == 0)
+                    std::fprintf(stderr,
+                                 "[gpu-mirror] rebuilt %ux%u by download "
+                                 "(total=%lld)\n",
+                                 static_cast<unsigned>(Width),
+                                 static_cast<unsigned>(Height), rebuilt);
+            }
         }
-        if(!CpuValid) {
-            KRKR2_ZONE("render.gpu.readback");
-            SyncToSoftware();
-        }
+        if(gpuNewer.Empty())
+            return;
+        KRKR2_ZONE("render.gpu.readback");
+        SyncToSoftware();
     }
 
+    namespace {
+        // t20：CPU 镜像只在"够大"的纹理上释放（图层/渲染目标，MB 级）。小纹理
+        // （每帧重建的文字位图，几十 KB）几乎总会被 CPU 重读，释放后整幅回读
+        // 反而更贵（实测不加阈值时整层回读 +573MB）；阈值以下的纹理继续保留
+        // CPU 镜像，与 t19 基线一致。
+        constexpr std::size_t kDropCpuMinBytes = 1024u * 1024u;
+    } // namespace
+
     bool HybridTexture::DropCpuPixels() {
-        if(!gpuAuthority || cpuMissing || !GpuTexture || !GpuValid)
+        if(!gpuAuthority || cpuMissing || !GpuTexture || !cpuNewer.Empty())
+            return false;
+        if(static_cast<std::size_t>(Width) * static_cast<std::size_t>(Height) *
+               BytesPerPixel() <
+           kDropCpuMinBytes)
             return false;
         if(!Software->DropCpuPixels())
             return false;
         cpuMissing = true;
-        CpuValid = false;
+        // 镜像被释放了：每个像素都只能从 GPU 物化。
+        gpuNewer.Add(0, 0, static_cast<int>(Width), static_cast<int>(Height));
+        if(krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_STATS", false)) {
+            static long long dropped = 0;
+            ++dropped;
+            if(dropped <= 5 || dropped % 1000 == 0)
+                std::fprintf(
+                    stderr, "[gpu-mirror] dropped %ux%u %zuKB (total=%lld)\n",
+                    static_cast<unsigned>(Width), static_cast<unsigned>(Height),
+                    static_cast<std::size_t>(Width) *
+                        static_cast<std::size_t>(Height) * BytesPerPixel() /
+                        1024u,
+                    dropped);
+        }
         return true;
     }
 
@@ -1516,40 +2554,89 @@ namespace krkr::sdl::gpu {
         if(!Software->AllocCpuPixels())
             return false;
         cpuMissing = false;
-        CpuValid = false;
+        gpuNewer.Add(0, 0, static_cast<int>(Width), static_cast<int>(Height));
         return true;
     }
 
-    bool HybridTexture::SyncToSoftware() {
-        if(!GpuTexture || CpuValid)
-            return true; // 没有待回写的内容
-        if(!GpuTexture->Download())
+    bool HybridTexture::SyncRects(const tTVPRect *rects, size_t count) {
+        if(!GpuTexture)
             return false;
-        const TVPTextureFormat::e format = Software->GetFormat();
-        const int bpp = format == TVPTextureFormat::Gray ? 1 : 4;
+        ++Transfers().cpuSyncRequests;
+        if(CurrentFallbackFamily() != OpFamily::Count)
+            ++Transfers().fallbackSyncRequests;
+        const bool batched =
+            count > 1 && GpuTexture->DownloadRects(rects, count);
+        for(size_t i = 0; i < count; ++i) {
+            if(!batched && !GpuTexture->DownloadRect(rects[i]))
+                return false;
+            if(!CopyDownloadedRect(rects[i]))
+                return false;
+        }
+        return true;
+    }
+
+    bool HybridTexture::CopyDownloadedRect(const tTVPRect &clipped) {
+        const int bpp = BytesPerPixel();
         const size_t rowBytes =
-            static_cast<size_t>(Width) * static_cast<size_t>(bpp);
-        for(tjs_int y = 0; y < static_cast<tjs_int>(Height); ++y) {
+            static_cast<size_t>(clipped.get_width()) * static_cast<size_t>(bpp);
+        const size_t leftOffset =
+            static_cast<size_t>(clipped.left) * static_cast<size_t>(bpp);
+        for(int y = clipped.top; y < clipped.bottom; ++y) {
             void *row = Software->GetScanLineForWrite(y);
             if(!row)
                 return false;
             const void *src = GpuTexture->GetScanLineForRead(y);
             if(!src)
                 return false;
-            std::memcpy(row, src, rowBytes);
+            std::memcpy(static_cast<uint8_t *>(row) + leftOffset,
+                        static_cast<const uint8_t *>(src) + leftOffset,
+                        rowBytes);
         }
-        // 只把 CPU 侧标为最新：GpuValid 保持不变，下一次 EnsureGpu 不会重传。
-        CpuValid = true;
-        // 回读是上传的孪生：单独计数，用来判断"回读有没有带出新的整层搬运"。
-        NoteLayerTransfer(false,
-                          static_cast<long long>(rowBytes) *
-                              static_cast<long long>(Height),
-                          false);
+        const bool whole = clipped.left == 0 && clipped.top == 0 &&
+            clipped.right == static_cast<int>(Width) &&
+            clipped.bottom == static_cast<int>(Height);
+        NoteReadback(static_cast<long long>(rowBytes) *
+                         static_cast<long long>(clipped.get_height()),
+                     !whole);
+        return true;
+    }
+
+    bool HybridTexture::SyncToSoftware() {
+        if(cpuMissing) {
+            if(!Software->AllocCpuPixels())
+                return false;
+            cpuMissing = false;
+            gpuNewer.Add(0, 0, static_cast<int>(Width),
+                         static_cast<int>(Height));
+        }
+        if(gpuNewer.Empty())
+            return true; // 没有待回写的内容
+        const auto &pending = gpuNewer.Rects();
+        if(!SyncRects(pending.data(), pending.size()))
+            return false;
+        gpuNewer.Clear();
         return true;
     }
 } // namespace krkr::sdl::gpu
 
 namespace krkr::sdl::gpu {
+    SDL_GPURenderPass *Device::BeginColorPass(SDL_GPUCommandBuffer *cmd,
+                                              SDL_GPUColorTargetInfo &target,
+                                              bool stencilOn) {
+        SDL_GPUDepthStencilTargetInfo stencilInfo{};
+        SDL_GPUDepthStencilTargetInfo *stencilPtr = nullptr;
+        if(stencilOn) {
+            stencilInfo.texture =
+                static_cast<SDL_GPUTexture *>(StencilTarget());
+            stencilInfo.load_op = SDL_GPU_LOADOP_LOAD;
+            stencilInfo.store_op = SDL_GPU_STOREOP_STORE;
+            stencilInfo.stencil_load_op = SDL_GPU_LOADOP_LOAD;
+            stencilInfo.stencil_store_op = SDL_GPU_STOREOP_STORE;
+            stencilPtr = &stencilInfo;
+        }
+        return SDL_BeginGPURenderPass(cmd, &target, 1, stencilPtr);
+    }
+
     bool Device::CopyRect(Texture &dst, Texture &src, int sx, int sy, int sw,
                           int sh, int dx, int dy, int dw, int dh,
                           bool writeAlpha, bool flipX, bool flipY,
@@ -1569,10 +2656,16 @@ namespace krkr::sdl::gpu {
             lastError = "CopyRect rect out of bounds";
             return false;
         }
+        if(!StencilFits(dst))
+            return false;
         if(!dst.Upload() || !src.Upload()) {
             lastError = "texture upload failed";
             return false;
         }
+        if(writeAlpha && !flipX && !flipY && blend == BlendMode::None &&
+           &src != &dst && src.GetFormat() == dst.GetFormat() &&
+           !StencilActive())
+            return CopyRegion(dst, src, sx, sy, dx, dy, sw, sh);
         auto *dev = static_cast<SDL_GPUDevice *>(device);
 
         const ShaderBlob rectBlob = RectVertexBlob();
@@ -1609,6 +2702,7 @@ namespace krkr::sdl::gpu {
             SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B;
         pipe.target_info.color_target_descriptions = &color;
         pipe.target_info.num_color_targets = 1;
+        const bool stencilOn = ApplyStencilState(pipe);
         SDL_GPUGraphicsPipeline *pipeline =
             SDL_CreateGPUGraphicsPipeline(dev, &pipe);
         SDL_ReleaseGPUShader(dev, vs);
@@ -1658,8 +2752,7 @@ namespace krkr::sdl::gpu {
         targetInfo.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
         targetInfo.load_op = SDL_GPU_LOADOP_LOAD;
         targetInfo.store_op = SDL_GPU_STOREOP_STORE;
-        SDL_GPURenderPass *pass =
-            SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
+        SDL_GPURenderPass *pass = BeginColorPass(cmd, targetInfo, stencilOn);
         SDL_GPUViewport viewport{ static_cast<float>(dx),
                                   static_cast<float>(dy),
                                   static_cast<float>(dw),
@@ -1670,11 +2763,14 @@ namespace krkr::sdl::gpu {
         SDL_Rect scissor{ dx, dy, dw, dh };
         SDL_SetGPUScissor(pass, &scissor);
         SDL_BindGPUGraphicsPipeline(pass, pipeline);
+        if(stencilOn)
+            SDL_SetGPUStencilReference(pass,
+                                       static_cast<Uint8>(CurrentStencilRef()));
         SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
         SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
         SDL_EndGPURenderPass(pass);
 
-        const bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
+        const bool submitted = SubmitWithPendingUploads(cmd);
         if(!submitted)
             lastError = std::string("rect submit failed: ") + SDL_GetError();
         SDL_ReleaseGPUSampler(dev, sampler);
@@ -1778,28 +2874,36 @@ namespace krkr::sdl::gpu {
         }
     } // namespace
 
-    namespace {
-        // 双采样混合的公共绘制。src 为 nullptr 时是纯色修正
-        // （ConstColorAlphaBlend 系列），此时两个采样器都绑目标快照，着色器
-        // 不会读源值。dst 与 snapshot 必须同尺寸；只在 (x,y,w,h) 矩形内绘制。
-        bool Blend2Draw(Device &self, Texture &dst, Texture &snapshot,
-                        Texture *src, int opCode, int opacity, uint32_t color,
-                        const BlendRegion &region, std::string &lastError,
-                        uint32_t sourceColor = 0, int alphaThreshold = -1) {
-            const int x = region.x, y = region.y;
-            const int w = region.w, h = region.h;
-            auto *dev = static_cast<SDL_GPUDevice *>(self.Handle());
-            if(!dev) {
-                lastError = "device is not created";
-                return false;
-            }
-            // 注意不要把 snapshot 再 Upload 一次：它由 GPU 侧拷贝生成，
-            // CPU 镜像本来就是空的。
-            if(!dst.Upload() || (src && !src->Upload())) {
-                lastError = "texture upload failed";
-                return false;
-            }
+    // 双采样混合的公共绘制。src 为 nullptr 时是纯色修正
+    // （ConstColorAlphaBlend 系列），此时两个采样器都绑目标快照，着色器
+    // 不会读源值。dst 与 snapshot 必须同尺寸；只在 (x,y,w,h) 矩形内绘制。
+    bool Device::Blend2Draw(Texture &dst, Texture &snapshot, Texture *src,
+                            int opCode, int opacity, uint32_t color,
+                            const BlendRegion &region, uint32_t sourceColor,
+                            int alphaThreshold) {
+        const int x = region.x, y = region.y;
+        const int w = region.w, h = region.h;
+        auto *dev = static_cast<SDL_GPUDevice *>(Handle());
+        if(!dev) {
+            lastError = "device is not created";
+            return false;
+        }
+        // 注意不要把 snapshot 再 Upload 一次：它由 GPU 侧拷贝生成，
+        // CPU 镜像本来就是空的。
+        if(!dst.Upload() || (src && !src->Upload())) {
+            lastError = "texture upload failed";
+            return false;
+        }
 
+        if(!EnsureLookupTables()) {
+            lastError = "lookup tables unavailable";
+            return false;
+        }
+        // 无模板的绘制共享同一条管线。模板比较与写掩码变化时仍逐笔创建。
+        auto *pipeline =
+            StencilActive() && stencilCompare ? nullptr : blendPipeline;
+        bool stencilOn = false;
+        if(!pipeline) {
             SDL_GPUShader *vs = CreateShader(dev, SDL_GPU_SHADERSTAGE_VERTEX,
                                              VertexBlob(), 0, lastError);
             const ShaderBlob fsBlob = Blend2FragmentBlob();
@@ -1836,9 +2940,8 @@ namespace krkr::sdl::gpu {
             pipe.target_info.color_target_descriptions = &col;
             pipe.target_info.num_color_targets = 1;
             // G7b：模板激活时把当前状态写进管线；不激活时完全不动 pipe。
-            const bool stencilOn = self.ApplyStencilState(pipe);
-            SDL_GPUGraphicsPipeline *pipeline =
-                SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+            stencilOn = ApplyStencilState(pipe);
+            pipeline = SDL_CreateGPUGraphicsPipeline(dev, &pipe);
             SDL_ReleaseGPUShader(dev, vs);
             SDL_ReleaseGPUShader(dev, fs);
             if(!pipeline) {
@@ -1846,6 +2949,10 @@ namespace krkr::sdl::gpu {
                     std::string("pipeline(blend2) failed: ") + SDL_GetError();
                 return false;
             }
+            if(!stencilOn)
+                blendPipeline = pipeline;
+        }
+        if(!blendSampler) {
             SDL_GPUSamplerCreateInfo si{};
             si.min_filter = SDL_GPU_FILTER_NEAREST;
             si.mag_filter = SDL_GPU_FILTER_NEAREST;
@@ -1853,136 +2960,113 @@ namespace krkr::sdl::gpu {
             si.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
             si.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
             si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-            SDL_GPUSampler *sampler = SDL_CreateGPUSampler(dev, &si);
-            if(!sampler) {
-                SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
-                return false;
-            }
-            SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
-            if(!cmd) {
-                SDL_ReleaseGPUSampler(dev, sampler);
-                SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
-                return false;
-            }
-            // 三个片元 uniform 槽，各 ≤16 字节（单槽超过 16 字节时尾部读不到，
-            // t13 实测）。槽序既要与生成的 MSL 一致（spirv-cross 按首次使用排：
-            // Rect2、RectParams、Params → buffer(0/1/2)），也要与 Vulkan 的
-            // binding 序一致，因此着色器里三者的 binding 反过来写成 0/1/2。
-            // 改着色器声明或用法后务必看构建产物 GpuShaders.h 的 main0 签名，
-            // "BlendWithDst draws a sub-rect region" 用例会立刻报错。
-            // 槽 0 = 源矩形尺寸（负数表示该轴翻转）。直接构造 BlendRegion 的
-            // 调用方（单测、默认区域）不填 srcW/srcH，按 1:1 处理。
-            const int srcW = region.srcW > 0 ? region.srcW : region.w;
-            const int srcH = region.srcH > 0 ? region.srcH : region.h;
-            // 目标矩形尺寸（zw）也要传：快照纹理是"只增不减"复用的，可能比
-            // 本次绘制的矩形大，着色器只用它换算源采样步长，不能用
-            // textureSize(uDst) 代替。
-            const int dstW =
-                region.w > 0 ? region.w : static_cast<int>(dst.GetWidth());
-            const int dstH =
-                region.h > 0 ? region.h : static_cast<int>(dst.GetHeight());
-            const float srcExtent[4] = {
-                region.flipX ? -static_cast<float>(srcW)
-                             : static_cast<float>(srcW),
-                region.flipY ? -static_cast<float>(srcH)
-                             : static_cast<float>(srcH),
-                static_cast<float>(dstW), static_cast<float>(dstH)
-            };
-            SDL_PushGPUFragmentUniformData(cmd, 0, srcExtent,
-                                           sizeof(srcExtent));
-            const float rectParams[4] = { static_cast<float>(region.x),
-                                          static_cast<float>(region.y),
-                                          static_cast<float>(region.srcX),
-                                          static_cast<float>(region.srcY) };
-            SDL_PushGPUFragmentUniformData(cmd, 1, rectParams,
-                                           sizeof(rectParams));
-            // flags 的 bit0 表示"color 字段是源颜色乘数"（G7b 前置），否则它
-            // 是 ConstColorAlphaBlend 系列的混合色。两者不会同时用。
-            const uint32_t flags = (sourceColor != 0 ? 1u : 0u) |
-                (alphaThreshold >= 0
-                     ? (2u |
-                        (static_cast<uint32_t>(alphaThreshold & 0xff) << 8))
-                     : 0u);
-            const uint32_t ints[4] = { static_cast<uint32_t>(opCode),
-                                       static_cast<uint32_t>(opacity),
-                                       (flags & 1u) != 0u ? sourceColor : color,
-                                       flags };
-            SDL_PushGPUFragmentUniformData(cmd, 2, ints, sizeof(ints));
-
-            if(!self.EnsureLookupTables()) {
-                lastError = "lookup tables unavailable";
-                return false;
-            }
-            // 绑定顺序必须与 spirv-cross 生成的 MSL 一致：查表 helper 出现在
-            // main 之前，所以两张表先拿到 texture(0)/(1)，uSrc/uDst 反而在
-            // (2)/(3)（见构建产物 GpuShaders.h 的 main0 签名）。
-            const Texture *opaTable = self.OpacityOnOpacityTable();
-            const Texture *mulTable = self.NegativeMulTable();
-            SDL_GPUTextureSamplerBinding bindings[4];
-            bindings[0].texture =
-                static_cast<SDL_GPUTexture *>(opaTable->GpuHandle());
-            bindings[0].sampler = sampler;
-            bindings[1].texture =
-                static_cast<SDL_GPUTexture *>(mulTable->GpuHandle());
-            bindings[1].sampler = sampler;
-            bindings[2].texture = static_cast<SDL_GPUTexture *>(
-                src ? src->GpuHandle() : snapshot.GpuHandle());
-            bindings[2].sampler = sampler;
-            bindings[3].texture =
-                static_cast<SDL_GPUTexture *>(snapshot.GpuHandle());
-            bindings[3].sampler = sampler;
-
-            SDL_GPUColorTargetInfo targetInfo{};
-            targetInfo.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
-            targetInfo.load_op = SDL_GPU_LOADOP_LOAD;
-            targetInfo.store_op = SDL_GPU_STOREOP_STORE;
-            SDL_GPUDepthStencilTargetInfo stencilInfo{};
-            SDL_GPUDepthStencilTargetInfo *stencilPtr = nullptr;
-            if(stencilOn) {
-                stencilInfo.texture =
-                    static_cast<SDL_GPUTexture *>(self.StencilTarget());
-                stencilInfo.load_op = SDL_GPU_LOADOP_LOAD;
-                stencilInfo.store_op = SDL_GPU_STOREOP_STORE;
-                stencilInfo.stencil_load_op = SDL_GPU_LOADOP_LOAD;
-                stencilInfo.stencil_store_op = SDL_GPU_STOREOP_STORE;
-                stencilPtr = &stencilInfo;
-            }
-            SDL_GPURenderPass *pass =
-                SDL_BeginGPURenderPass(cmd, &targetInfo, 1, stencilPtr);
-            if(stencilOn)
-                SDL_SetGPUStencilReference(
-                    pass, static_cast<Uint8>(self.CurrentStencilRef()));
-            if(w > 0 && h > 0 &&
-               (x != 0 || y != 0 || w != static_cast<int>(dst.GetWidth()) ||
-                h != static_cast<int>(dst.GetHeight()))) {
-                // 只画一个矩形：viewport＋scissor，着色器按片元坐标取纹理，
-                // 所以采样位置仍然正确。
-                SDL_GPUViewport viewport{ static_cast<float>(x),
-                                          static_cast<float>(y),
-                                          static_cast<float>(w),
-                                          static_cast<float>(h),
-                                          0.0f,
-                                          1.0f };
-                SDL_SetGPUViewport(pass, &viewport);
-                SDL_Rect scissor{ x, y, w, h };
-                SDL_SetGPUScissor(pass, &scissor);
-            }
-            SDL_BindGPUGraphicsPipeline(pass, pipeline);
-            SDL_BindGPUFragmentSamplers(pass, 0, bindings, 4);
-            SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
-            SDL_EndGPURenderPass(pass);
-
-            const bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
-            if(!submitted)
-                lastError =
-                    std::string("blend2 submit failed: ") + SDL_GetError();
-            SDL_ReleaseGPUSampler(dev, sampler);
-            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
-            if(submitted)
-                dst.MarkGpuModified();
-            return submitted;
+            blendSampler = SDL_CreateGPUSampler(dev, &si);
         }
+        auto *sampler = blendSampler;
+        auto *cmd = sampler ? SDL_AcquireGPUCommandBuffer(dev) : nullptr;
+        if(!cmd) {
+            if(stencilOn)
+                SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            return false;
+        }
+        // 三个片元 uniform 槽，各 ≤16 字节（单槽超过 16 字节时尾部读不到，
+        // t13 实测）。槽序既要与生成的 MSL 一致（spirv-cross 按首次使用排：
+        // Rect2、RectParams、Params → buffer(0/1/2)），也要与 Vulkan 的
+        // binding 序一致，因此着色器里三者的 binding 反过来写成 0/1/2。
+        // 改着色器声明或用法后务必看构建产物 GpuShaders.h 的 main0 签名，
+        // "BlendWithDst draws a sub-rect region" 用例会立刻报错。
+        // 槽 0 = 源矩形尺寸（负数表示该轴翻转）。直接构造 BlendRegion 的
+        // 调用方（单测、默认区域）不填 srcW/srcH，按 1:1 处理。
+        const int srcW = region.srcW > 0 ? region.srcW : region.w;
+        const int srcH = region.srcH > 0 ? region.srcH : region.h;
+        // 目标矩形尺寸（zw）也要传：快照纹理是"只增不减"复用的，可能比
+        // 本次绘制的矩形大，着色器只用它换算源采样步长，不能用
+        // textureSize(uDst) 代替。
+        const int dstW =
+            region.w > 0 ? region.w : static_cast<int>(dst.GetWidth());
+        const int dstH =
+            region.h > 0 ? region.h : static_cast<int>(dst.GetHeight());
+        const float srcExtent[4] = {
+            region.flipX ? -static_cast<float>(srcW) : static_cast<float>(srcW),
+            region.flipY ? -static_cast<float>(srcH) : static_cast<float>(srcH),
+            static_cast<float>(dstW), static_cast<float>(dstH)
+        };
+        SDL_PushGPUFragmentUniformData(cmd, 0, srcExtent, sizeof(srcExtent));
+        const float rectParams[4] = { static_cast<float>(region.x),
+                                      static_cast<float>(region.y),
+                                      static_cast<float>(region.srcX),
+                                      static_cast<float>(region.srcY) };
+        SDL_PushGPUFragmentUniformData(cmd, 1, rectParams, sizeof(rectParams));
+        // flags 的 bit0 表示"color 字段是源颜色乘数"（G7b 前置），否则它
+        // 是 ConstColorAlphaBlend 系列的混合色。两者不会同时用。
+        const uint32_t flags = (sourceColor != 0 ? 1u : 0u) |
+            (alphaThreshold >= 0
+                 ? (2u | (static_cast<uint32_t>(alphaThreshold & 0xff) << 8))
+                 : 0u);
+        const uint32_t ints[4] = { static_cast<uint32_t>(opCode),
+                                   static_cast<uint32_t>(opacity),
+                                   (flags & 1u) != 0u ? sourceColor : color,
+                                   flags };
+        SDL_PushGPUFragmentUniformData(cmd, 2, ints, sizeof(ints));
 
+        // 绑定顺序必须与 spirv-cross 生成的 MSL 一致：查表 helper 出现在
+        // main 之前，所以两张表先拿到 texture(0)/(1)，uSrc/uDst 反而在
+        // (2)/(3)（见构建产物 GpuShaders.h 的 main0 签名）。
+        const Texture *opaTable = OpacityOnOpacityTable();
+        const Texture *mulTable = NegativeMulTable();
+        SDL_GPUTextureSamplerBinding bindings[4];
+        bindings[0].texture =
+            static_cast<SDL_GPUTexture *>(opaTable->GpuHandle());
+        bindings[0].sampler = sampler;
+        bindings[1].texture =
+            static_cast<SDL_GPUTexture *>(mulTable->GpuHandle());
+        bindings[1].sampler = sampler;
+        bindings[2].texture = static_cast<SDL_GPUTexture *>(
+            src ? src->GpuHandle() : snapshot.GpuHandle());
+        bindings[2].sampler = sampler;
+        bindings[3].texture =
+            static_cast<SDL_GPUTexture *>(snapshot.GpuHandle());
+        bindings[3].sampler = sampler;
+
+        SDL_GPUColorTargetInfo targetInfo{};
+        targetInfo.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
+        targetInfo.load_op = SDL_GPU_LOADOP_LOAD;
+        targetInfo.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass *pass = BeginColorPass(cmd, targetInfo, stencilOn);
+        if(w > 0 && h > 0 &&
+           (x != 0 || y != 0 || w != static_cast<int>(dst.GetWidth()) ||
+            h != static_cast<int>(dst.GetHeight()))) {
+            // 只画一个矩形：viewport＋scissor，着色器按片元坐标取纹理，
+            // 所以采样位置仍然正确。
+            SDL_GPUViewport viewport{ static_cast<float>(x),
+                                      static_cast<float>(y),
+                                      static_cast<float>(w),
+                                      static_cast<float>(h),
+                                      0.0f,
+                                      1.0f };
+            SDL_SetGPUViewport(pass, &viewport);
+            SDL_Rect scissor{ x, y, w, h };
+            SDL_SetGPUScissor(pass, &scissor);
+        }
+        SDL_BindGPUGraphicsPipeline(pass, pipeline);
+        if(stencilOn)
+            SDL_SetGPUStencilReference(pass,
+                                       static_cast<Uint8>(CurrentStencilRef()));
+        SDL_BindGPUFragmentSamplers(pass, 0, bindings, 4);
+        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        SDL_EndGPURenderPass(pass);
+
+        const bool submitted = SubmitWithPendingUploads(cmd);
+        if(!submitted)
+            lastError = std::string("blend2 submit failed: ") + SDL_GetError();
+        if(stencilOn)
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+        if(submitted)
+            dst.MarkGpuModified();
+        return submitted;
+    }
+
+    namespace {
         // 快照纹理复用：同一张"只增不减"的纹理跨绘制复用，避免每次 draw 都
         // 分配一张（整层时约 3.7MB）。池挂在 Device 上：生命周期与设备一致，
         // 不存在跨设备误用的可能；设备销毁时 Handle() 变空，Texture 析构直接
@@ -2076,9 +3160,72 @@ namespace krkr::sdl::gpu {
         Texture *dstCopy = MakeSnapshot(*this, dstSource, region, lastError);
         if(!dstCopy)
             return false;
-        return Blend2Draw(*this, dst, *dstCopy, &src, BlendOpCode(op), opacity,
-                          color, region, lastError, sourceColor,
-                          alphaThreshold);
+        return Blend2Draw(dst, *dstCopy, &src, BlendOpCode(op), opacity, color,
+                          region, sourceColor, alphaThreshold);
+    }
+
+    // t27：SD 混合允许 over/src2 与 dst 纹理尺寸不同——按各自 rect 取源
+    // （src1 由 region.srcX/srcY/srcW/srcH 指定，over 由 (overX, overY, w, h)
+    // 指定；矩形必须等尺寸，与软件 TransBlt::DoRender 的"w/h 取 src1 尺寸、
+    // 读 src1@rc1 与 over@rc2、写 dst@rctar"一致）。over 的那块先快照成与
+    // 绘制矩形同尺寸的纹理，再走既有双采样着色器（uDst=快照）。
+    bool Device::BlendWithOverRect(Texture &dst, Texture &src, DstBlendOp op,
+                                   int opacity, uint32_t color, Texture &over,
+                                   int overX, int overY,
+                                   const BlendRegion &region,
+                                   uint32_t sourceColor, int alphaThreshold) {
+        if(!Valid()) {
+            lastError = "device is not created";
+            return false;
+        }
+        // t30 防御性格式检查：SD 混合是 RGBA（32bpp）管线，Gray(R8) 纹理不能
+        // 直接进（管理器 TryGpuSdBlend 已在进入设备前按 NotHybrid 分类；这里
+        // 兜住任何直接调用方）。
+        if(dst.GetFormat() != TVPTextureFormat::RGBA ||
+           src.GetFormat() != TVPTextureFormat::RGBA ||
+           over.GetFormat() != TVPTextureFormat::RGBA) {
+            lastError = "BlendWithOverRect requires RGBA textures";
+            return false;
+        }
+        const int w =
+            region.w > 0 ? region.w : static_cast<int>(dst.GetWidth());
+        const int h =
+            region.h > 0 ? region.h : static_cast<int>(dst.GetHeight());
+        const int srcW = region.srcW > 0 ? region.srcW : w;
+        const int srcH = region.srcH > 0 ? region.srcH : h;
+        if(w <= 0 || h <= 0 || srcW != w || srcH != h || region.x < 0 ||
+           region.y < 0 || region.x + w > static_cast<int>(dst.GetWidth()) ||
+           region.y + h > static_cast<int>(dst.GetHeight()) ||
+           region.srcX < 0 || region.srcY < 0 ||
+           region.srcX + srcW > static_cast<int>(src.GetWidth()) ||
+           region.srcY + srcH > static_cast<int>(src.GetHeight()) ||
+           overX < 0 || overY < 0 ||
+           overX + w > static_cast<int>(over.GetWidth()) ||
+           overY + h > static_cast<int>(over.GetHeight())) {
+            lastError = "BlendWithOverRect region out of bounds";
+            return false;
+        }
+        if(!dst.Upload() || !src.Upload() || !over.Upload()) {
+            lastError = "texture upload failed";
+            return false;
+        }
+        BlendRegion overRegion = region;
+        overRegion.x = overX;
+        overRegion.y = overY;
+        overRegion.w = w;
+        overRegion.h = h;
+        Texture *overCopy = MakeSnapshot(*this, over, overRegion, lastError);
+        if(!overCopy)
+            return false;
+        BlendRegion drawRegion = region;
+        drawRegion.w = w;
+        drawRegion.h = h;
+        drawRegion.srcW = srcW;
+        drawRegion.srcH = srcH;
+        drawRegion.flipX = false;
+        drawRegion.flipY = false;
+        return Blend2Draw(dst, *overCopy, &src, BlendOpCode(op), opacity, color,
+                          drawRegion, sourceColor, alphaThreshold);
     }
 
     bool Device::FillWithDstBlend(Texture &dst, int x, int y, int w, int h,
@@ -2108,8 +3255,8 @@ namespace krkr::sdl::gpu {
         Texture *dstCopy = MakeSnapshot(*this, dst, region, lastError);
         if(!dstCopy)
             return false;
-        return Blend2Draw(*this, dst, *dstCopy, nullptr, BlendOpCode(op),
-                          opacity, color, region, lastError);
+        return Blend2Draw(dst, *dstCopy, nullptr, BlendOpCode(op), opacity,
+                          color, region);
     }
 } // namespace krkr::sdl::gpu
 
@@ -2125,6 +3272,36 @@ namespace krkr::sdl::gpu {
            y + h > static_cast<int>(dst.GetHeight())) {
             lastError = "FillRect out of bounds";
             return false;
+        }
+        // t19：Gray（8bpp 覆盖率）位图也要能填充：目标是 R8_UNORM，着色器
+        // 仍输出 float4，渲染目标只取 r 通道（调用方把 0xII 放在低字节）。
+        const bool grayTarget = dst.GetFormat() == TVPTextureFormat::Gray;
+        // 整幅 RGBA 覆写直接使用 render pass 的清屏值。模板测试开启时
+        // 必须保留原来的绘制路径，避免写到遮罩之外。
+        if(writeAlpha && blendAlpha == 0 && !StencilActive() && !x && !y &&
+           w == static_cast<int>(dst.GetWidth()) &&
+           h == static_cast<int>(dst.GetHeight()) &&
+           dst.GetFormat() == TVPTextureFormat::RGBA) {
+            if(!dst.EnsureAllocated())
+                return false;
+            auto *cmd = SDL_AcquireGPUCommandBuffer(
+                static_cast<SDL_GPUDevice *>(device));
+            if(!cmd)
+                return false;
+            SDL_GPUColorTargetInfo target{};
+            target.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
+            target.load_op = SDL_GPU_LOADOP_CLEAR;
+            target.store_op = SDL_GPU_STOREOP_STORE;
+            target.clear_color =
+                SDL_FColor{ (rgba & 255u) / 255.f, ((rgba >> 8) & 255u) / 255.f,
+                            ((rgba >> 16) & 255u) / 255.f,
+                            (rgba >> 24) / 255.f };
+            auto *pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
+            SDL_EndGPURenderPass(pass);
+            if(!SubmitWithPendingUploads(cmd))
+                return false;
+            dst.MarkGpuModified();
+            return true;
         }
         if(!dst.Upload()) {
             lastError = "texture upload failed";
@@ -2159,8 +3336,10 @@ namespace krkr::sdl::gpu {
         pipe.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
         pipe.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
         SDL_GPUColorTargetDescription color{};
-        color.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-        const bool blending = blendAlpha > 0 && blendAlpha < 255;
+        color.format = grayTarget ? SDL_GPU_TEXTUREFORMAT_R8_UNORM
+                                  : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        // R8 目标没有可混合的 alpha/RGB 通道：清屏与混合都不适用。
+        const bool blending = !grayTarget && blendAlpha > 0 && blendAlpha < 255;
         color.blend_state.enable_blend = blending;
         if(blending) {
             // ConstAlphaBlend：dst.rgb = dst.rgb*(1-a) + color.rgb*a
@@ -2170,8 +3349,8 @@ namespace krkr::sdl::gpu {
                 SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
             color.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
         }
-        // 只写 RGB 时保留目标 alpha。
-        color.blend_state.enable_color_write_mask = !writeAlpha;
+        // 只写 RGB 时保留目标 alpha（Gray 目标不做写掩码）。
+        color.blend_state.enable_color_write_mask = !grayTarget && !writeAlpha;
         color.blend_state.color_write_mask = SDL_GPU_COLORCOMPONENT_R |
             SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B;
         pipe.target_info.color_target_descriptions = &color;
@@ -2244,7 +3423,7 @@ namespace krkr::sdl::gpu {
 
         SDL_EndGPURenderPass(pass);
 
-        const bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
+        const bool submitted = SubmitWithPendingUploads(cmd);
         if(!submitted)
             lastError = std::string("fill submit failed: ") + SDL_GetError();
         SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
@@ -2371,6 +3550,26 @@ namespace krkr::sdl::gpu {
         // 把一维滤波表写进表数组的一行。offsets 为真时写偏移，否则写权重。
         // 偏移在这里按源尺寸钳制（软件在取样时钳制，等价）；Linear 的后两个
         // 抽头权重为 0，偏移留着也不会被读到。
+        // 软件 ImageOps.cpp:resizeNearest 的最近邻映射（逐字复刻它的 double
+        // 算式，不能换成整数比值：注释里明确 6->34 时输出 17 采样源 2 而不是
+        // 整数比值的 3）：
+        //   inverse = 1.0 / (to / from)
+        //   index   = min(int(x * inverse), from - 1)
+        TVPImageOps::AxisFilter MakeNearestAxisFilter(int from, int to) {
+            TVPImageOps::AxisFilter filter;
+            filter.taps.resize(static_cast<std::size_t>(to));
+            const double inverse = 1.0 / (static_cast<double>(to) / from);
+            const int last = std::max(from - 1, 0);
+            for(int x = 0; x < to; ++x) {
+                const int idx = std::min(static_cast<int>(x * inverse), last);
+                filter.taps[x][0] = { idx, 2048 };
+                filter.taps[x][1] = { idx, 0 };
+                filter.taps[x][2] = { idx, 0 };
+                filter.taps[x][3] = { idx, 0 };
+            }
+            return filter;
+        }
+
         void WriteAxisRow(std::vector<float> &table, int width, int row,
                           const TVPImageOps::AxisFilter &filter, int from,
                           bool offsets) {
@@ -2459,7 +3658,7 @@ namespace krkr::sdl::gpu {
             SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
             SDL_UploadToGPUTexture(copy, &source, &region, false);
             SDL_EndGPUCopyPass(copy);
-            const bool ok = SDL_SubmitGPUCommandBuffer(cmd);
+            const bool ok = SubmitWithPendingUploads(cmd);
             SDL_ReleaseGPUTransferBuffer(dev, buffer);
             if(!ok) {
                 lastError =
@@ -2664,7 +3863,7 @@ namespace krkr::sdl::gpu {
             SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
             SDL_UploadToGPUTexture(copy, &source, &region, false);
             SDL_EndGPUCopyPass(copy);
-            const bool ok = SDL_SubmitGPUCommandBuffer(cmd);
+            const bool ok = SubmitWithPendingUploads(cmd);
             SDL_ReleaseGPUTransferBuffer(dev, buffer);
             if(!ok) {
                 lastError =
@@ -2706,14 +3905,16 @@ namespace krkr::sdl::gpu {
             : TVPImageOps::Interpolation::Linear;
         // Area 放大用软件 ResizeFiltered 的 FilterAxis 系数；Linear/Cubic 用
         // 与 Resize(Linear)/Resize(Cubic) 共用的 MakeAxisFilter。
-        const TVPImageOps::AxisFilter filterX =
-            mode == ResampleMode::AreaUpscale
-            ? MakeAreaUpscaleAxis(sw, dw, false)
-            : TVPImageOps::MakeAxisFilter(sw, dw, interpolation, false);
-        const TVPImageOps::AxisFilter filterY =
-            mode == ResampleMode::AreaUpscale
-            ? MakeAreaUpscaleAxis(sh, dh, true)
-            : TVPImageOps::MakeAxisFilter(sh, dh, interpolation, true);
+        const TVPImageOps::AxisFilter filterX = mode == ResampleMode::Nearest
+            ? MakeNearestAxisFilter(sw, dw)
+            : (mode == ResampleMode::AreaUpscale
+                   ? MakeAreaUpscaleAxis(sw, dw, false)
+                   : TVPImageOps::MakeAxisFilter(sw, dw, interpolation, false));
+        const TVPImageOps::AxisFilter filterY = mode == ResampleMode::Nearest
+            ? MakeNearestAxisFilter(sh, dh)
+            : (mode == ResampleMode::AreaUpscale
+                   ? MakeAreaUpscaleAxis(sh, dh, true)
+                   : TVPImageOps::MakeAxisFilter(sh, dh, interpolation, true));
         auto *dev = static_cast<SDL_GPUDevice *>(device);
         const int width = std::max(dw, dh);
         std::vector<float> table(
@@ -2832,7 +4033,7 @@ namespace krkr::sdl::gpu {
         SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
         SDL_EndGPURenderPass(pass);
 
-        const bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
+        const bool submitted = SubmitWithPendingUploads(cmd);
         if(!submitted)
             lastError = std::string("resize submit failed: ") + SDL_GetError();
         SDL_ReleaseGPUSampler(dev, sampler);
@@ -2844,8 +4045,10 @@ namespace krkr::sdl::gpu {
 
     bool Device::WarpQuad(Texture &dst, Texture &src, WarpFilter filter,
                           WarpBlend blend, int clipX, int clipY, int clipW,
-                          int clipH, const WarpCorner *corners, int sampleX,
-                          int sampleY, int sampleW, int sampleH, int opacity) {
+                          int clipH, const WarpCorner *corners,
+                          const WarpTransform &transform, int sampleX,
+                          int sampleY, int sampleW, int sampleH, int opacity,
+                          bool finalTarget) {
         if(!Valid()) {
             lastError = "device is not created";
             return false;
@@ -2942,105 +4145,141 @@ namespace krkr::sdl::gpu {
             }
         }
 
-        // 顶点着色器有一个 uniform（目标像素尺寸），不能用只设 samplers 的
-        // CreateShader：那样 num_uniform_buffers 是 0，push 的槽被丢掉，
-        // 着色器读到 size = 0 → 顶点全部落到屏幕外、一笔都画不出来。
-        const ShaderBlob vsBlob = WarpVertexBlob();
-        SDL_GPUShaderCreateInfo vsInfo{};
-        vsInfo.code_size = vsBlob.size;
-        vsInfo.code = static_cast<const Uint8 *>(vsBlob.code);
-        vsInfo.entrypoint = vsBlob.entrypoint;
-        vsInfo.format = vsBlob.format;
-        vsInfo.stage = SDL_GPU_SHADERSTAGE_VERTEX;
-        vsInfo.num_samplers = 0;
-        vsInfo.num_uniform_buffers = 1;
-        SDL_GPUShader *vs = SDL_CreateGPUShader(dev, &vsInfo);
-        if(!vs)
-            lastError =
-                std::string("SDL_CreateGPUShader failed: ") + SDL_GetError();
-        const ShaderBlob fsBlob = WarpFragmentBlob();
-        SDL_GPUShaderCreateInfo fsInfo{};
-        fsInfo.code_size = fsBlob.size;
-        fsInfo.code = static_cast<const Uint8 *>(fsBlob.code);
-        fsInfo.entrypoint = fsBlob.entrypoint;
-        fsInfo.format = fsBlob.format;
-        fsInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-        // 两个采样器：源 + 目标快照（Copy/CopyRgb 时第二槽绑源本身）。
-        fsInfo.num_samplers = 2;
-        fsInfo.num_uniform_buffers = 2;
-        SDL_GPUShader *fs = SDL_CreateGPUShader(dev, &fsInfo);
-        if(!vs || !fs) {
-            if(vs)
-                SDL_ReleaseGPUShader(dev, vs);
-            if(fs)
-                SDL_ReleaseGPUShader(dev, fs);
+        // 管线的唯一变体是颜色写掩码。混合公式与采样方式由 uniform 决定。
+        // 每个 RGBA8 纹素以小端顺序保存两个带符号 Q15 权重。
+        if(filter == WarpFilter::Cubic && !warpWeights) {
+            const auto &table = TVPImageOps::CubicWarpTable();
+            std::vector<uint8_t> bytes;
+            bytes.reserve(32 * table.size());
+            for(const auto &row : table)
+                for(auto w : row) {
+                    bytes.push_back(static_cast<uint8_t>(w));
+                    bytes.push_back(
+                        static_cast<uint8_t>(static_cast<uint16_t>(w) >> 8));
+                }
+            auto weights = std::make_unique<Texture>(*this, 8, 1024,
+                                                     bytes.data(), 32, false);
+            if(!weights->Upload())
+                return false;
+            warpWeights = std::move(weights);
+        }
+        const bool stencilOn = finalTarget && StencilActive() && stencilCompare;
+        if(stencilOn && !StencilFits(dst))
             return false;
-        }
-        SDL_GPUGraphicsPipelineCreateInfo pipe{};
-        pipe.vertex_shader = vs;
-        pipe.fragment_shader = fs;
-        pipe.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-        pipe.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-        pipe.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-        pipe.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
-        // 顶点布局：aPos(float2) + aUVW(float3)。
-        SDL_GPUVertexBufferDescription vb{};
-        vb.slot = 0;
-        vb.pitch = static_cast<Uint32>(kStride);
-        vb.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
-        SDL_GPUVertexAttribute attrs[2]{};
-        attrs[0].location = 0;
-        attrs[0].buffer_slot = 0;
-        attrs[0].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
-        attrs[0].offset = 0;
-        attrs[1].location = 1;
-        attrs[1].buffer_slot = 0;
-        attrs[1].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
-        attrs[1].offset = 2 * sizeof(float);
-        pipe.vertex_input_state.vertex_buffer_descriptions = &vb;
-        pipe.vertex_input_state.num_vertex_buffers = 1;
-        pipe.vertex_input_state.vertex_attributes = attrs;
-        pipe.vertex_input_state.num_vertex_attributes = 2;
-        SDL_GPUColorTargetDescription col{};
-        col.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-        if(blend == WarpBlend::CopyRgb) {
-            // CopyColor：只写 RGB，保留目标 alpha。
-            col.blend_state.enable_color_write_mask = true;
-            col.blend_state.color_write_mask = SDL_GPU_COLORCOMPONENT_R |
-                SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B;
-        }
-        pipe.target_info.color_target_descriptions = &col;
-        pipe.target_info.num_color_targets = 1;
-        SDL_GPUGraphicsPipeline *pipeline =
-            SDL_CreateGPUGraphicsPipeline(dev, &pipe);
-        SDL_ReleaseGPUShader(dev, vs);
-        SDL_ReleaseGPUShader(dev, fs);
+        auto &cached = warpPipelines[blend == WarpBlend::CopyRgb ? 1 : 0];
+        auto *pipeline = stencilOn ? nullptr : cached;
+        auto release = [dev](SDL_GPUGraphicsPipeline *value) {
+            SDL_ReleaseGPUGraphicsPipeline(dev, value);
+        };
+        std::unique_ptr<SDL_GPUGraphicsPipeline, decltype(release)> temporary(
+            nullptr, release);
         if(!pipeline) {
-            lastError = std::string("pipeline(warp) failed: ") + SDL_GetError();
-            return false;
+            // 顶点着色器有一个 uniform（目标像素尺寸），不能用只设 samplers 的
+            // CreateShader：那样 num_uniform_buffers 是 0，push 的槽被丢掉，
+            // 着色器读到 size = 0 → 顶点全部落到屏幕外、一笔都画不出来。
+            const ShaderBlob vsBlob = WarpVertexBlob();
+            SDL_GPUShaderCreateInfo vsInfo{};
+            vsInfo.code_size = vsBlob.size;
+            vsInfo.code = static_cast<const Uint8 *>(vsBlob.code);
+            vsInfo.entrypoint = vsBlob.entrypoint;
+            vsInfo.format = vsBlob.format;
+            vsInfo.stage = SDL_GPU_SHADERSTAGE_VERTEX;
+            vsInfo.num_samplers = 0;
+            vsInfo.num_uniform_buffers = 1;
+            SDL_GPUShader *vs = SDL_CreateGPUShader(dev, &vsInfo);
+            if(!vs)
+                lastError = std::string("SDL_CreateGPUShader failed: ") +
+                    SDL_GetError();
+            const ShaderBlob fsBlob = WarpFragmentBlob();
+            SDL_GPUShaderCreateInfo fsInfo{};
+            fsInfo.code_size = fsBlob.size;
+            fsInfo.code = static_cast<const Uint8 *>(fsBlob.code);
+            fsInfo.entrypoint = fsBlob.entrypoint;
+            fsInfo.format = fsBlob.format;
+            fsInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+            // 源、双三次权重、目标快照。
+            fsInfo.num_samplers = 3;
+            fsInfo.num_uniform_buffers = 3;
+            SDL_GPUShader *fs = SDL_CreateGPUShader(dev, &fsInfo);
+            if(!vs || !fs) {
+                if(vs)
+                    SDL_ReleaseGPUShader(dev, vs);
+                if(fs)
+                    SDL_ReleaseGPUShader(dev, fs);
+                return false;
+            }
+            SDL_GPUGraphicsPipelineCreateInfo pipe{};
+            pipe.vertex_shader = vs;
+            pipe.fragment_shader = fs;
+            pipe.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+            pipe.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+            pipe.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+            pipe.rasterizer_state.front_face =
+                SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+            // 顶点布局：aPos(float2) + aUVW(float3)。
+            SDL_GPUVertexBufferDescription vb{};
+            vb.slot = 0;
+            vb.pitch = static_cast<Uint32>(kStride);
+            vb.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+            SDL_GPUVertexAttribute attrs[2]{};
+            attrs[0].location = 0;
+            attrs[0].buffer_slot = 0;
+            attrs[0].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
+            attrs[0].offset = 0;
+            attrs[1].location = 1;
+            attrs[1].buffer_slot = 0;
+            attrs[1].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
+            attrs[1].offset = 2 * sizeof(float);
+            pipe.vertex_input_state.vertex_buffer_descriptions = &vb;
+            pipe.vertex_input_state.num_vertex_buffers = 1;
+            pipe.vertex_input_state.vertex_attributes = attrs;
+            pipe.vertex_input_state.num_vertex_attributes = 2;
+            SDL_GPUColorTargetDescription col{};
+            col.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+            if(blend == WarpBlend::CopyRgb) {
+                // CopyColor：只写 RGB，保留目标 alpha。
+                col.blend_state.enable_color_write_mask = true;
+                col.blend_state.color_write_mask = SDL_GPU_COLORCOMPONENT_R |
+                    SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B;
+            }
+            pipe.target_info.color_target_descriptions = &col;
+            pipe.target_info.num_color_targets = 1;
+            if(stencilOn)
+                ApplyStencilState(pipe);
+            pipeline = SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+            if(stencilOn)
+                temporary.reset(pipeline);
+            else
+                cached = pipeline;
+            SDL_ReleaseGPUShader(dev, vs);
+            SDL_ReleaseGPUShader(dev, fs);
+            if(!pipeline) {
+                lastError =
+                    std::string("pipeline(warp) failed: ") + SDL_GetError();
+                return false;
+            }
         }
-        SDL_GPUSamplerCreateInfo si{};
-        si.min_filter = SDL_GPU_FILTER_NEAREST;
-        si.mag_filter = SDL_GPU_FILTER_NEAREST;
-        si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
-        si.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-        si.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-        si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-        SDL_GPUSampler *sampler = SDL_CreateGPUSampler(dev, &si);
-        SDL_GPUCommandBuffer *cmd =
-            sampler ? SDL_AcquireGPUCommandBuffer(dev) : nullptr;
-        if(!sampler || !cmd) {
-            if(sampler)
-                SDL_ReleaseGPUSampler(dev, sampler);
-            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+        if(!warpSampler) {
+            SDL_GPUSamplerCreateInfo si{};
+            si.min_filter = SDL_GPU_FILTER_NEAREST;
+            si.mag_filter = SDL_GPU_FILTER_NEAREST;
+            si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+            si.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+            si.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+            si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+            warpSampler = SDL_CreateGPUSampler(dev, &si);
+        }
+        auto *sampler = warpSampler;
+        auto *cmd = sampler ? SDL_AcquireGPUCommandBuffer(dev) : nullptr;
+        if(!cmd) {
             lastError = "warp command buffer failed";
             return false;
         }
+        // 上一笔提交后 GPU 可能仍在读取，循环使用空闲缓冲，避免覆盖在途顶点。
         void *mapped = SDL_MapGPUTransferBuffer(
-            dev, static_cast<SDL_GPUTransferBuffer *>(warpUpload), false);
+            dev, static_cast<SDL_GPUTransferBuffer *>(warpUpload), true);
         if(!mapped) {
-            SDL_ReleaseGPUSampler(dev, sampler);
-            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            SDL_CancelGPUCommandBuffer(cmd);
             lastError = "warp map failed";
             return false;
         }
@@ -3055,7 +4294,7 @@ namespace krkr::sdl::gpu {
         to.offset = 0;
         to.size = static_cast<Uint32>(kVertexBytes);
         SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
-        SDL_UploadToGPUBuffer(copy, &from, &to, false);
+        SDL_UploadToGPUBuffer(copy, &from, &to, true);
         SDL_EndGPUCopyPass(copy);
 
         // 顶点槽：目标像素尺寸（窗口坐标 → NDC）。片元槽：采样边界 + clip
@@ -3064,8 +4303,9 @@ namespace krkr::sdl::gpu {
                                   static_cast<float>(dst.GetHeight()), 0.0f,
                                   0.0f };
         SDL_PushGPUVertexUniformData(cmd, 0, target, sizeof(target));
-        // 槽序 = 着色器 binding = MSL buffer(N)：0 是采样边界与 clip 原点、1 是
-        // 插值/混合参数（见 gpu_warp.frag 的注释：必须跟首次使用顺序一致）。
+        // 槽序 = 着色器 binding = MSL buffer(N)：0 是采样边界与 clip 原点，1
+        // 是矩阵，2 是 插值/混合参数（见 gpu_warp.frag
+        // 的注释：必须跟首次使用顺序一致）。
         const int32_t warpBounds[8] = { sampleX,
                                         sampleY,
                                         sampleX + sampleW,
@@ -3075,17 +4315,17 @@ namespace krkr::sdl::gpu {
                                         0,
                                         0 };
         SDL_PushGPUFragmentUniformData(cmd, 0, warpBounds, sizeof(warpBounds));
-        const float params[4] = { filter == WarpFilter::Nearest ? 0.0f : 1.0f,
+        const float params[4] = { static_cast<float>(filter),
                                   static_cast<float>(blend),
                                   static_cast<float>(opacity), 0.0f };
-        SDL_PushGPUFragmentUniformData(cmd, 1, params, sizeof(params));
+        SDL_PushGPUFragmentUniformData(cmd, 1, &transform, sizeof(transform));
+        SDL_PushGPUFragmentUniformData(cmd, 2, params, sizeof(params));
 
         SDL_GPUColorTargetInfo targetInfo{};
         targetInfo.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
         targetInfo.load_op = SDL_GPU_LOADOP_LOAD;
         targetInfo.store_op = SDL_GPU_STOREOP_STORE;
-        SDL_GPURenderPass *pass =
-            SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
+        SDL_GPURenderPass *pass = BeginColorPass(cmd, targetInfo, stencilOn);
         SDL_GPUViewport viewport{ 0.0f,
                                   0.0f,
                                   static_cast<float>(dst.GetWidth()),
@@ -3096,26 +4336,28 @@ namespace krkr::sdl::gpu {
         SDL_Rect scissor{ clipX, clipY, clipW, clipH };
         SDL_SetGPUScissor(pass, &scissor);
         SDL_BindGPUGraphicsPipeline(pass, pipeline);
+        if(stencilOn)
+            SDL_SetGPUStencilReference(pass,
+                                       static_cast<Uint8>(CurrentStencilRef()));
         SDL_GPUBufferBinding binding{};
         binding.buffer = static_cast<SDL_GPUBuffer *>(warpVertices);
         binding.offset = 0;
         SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
-        SDL_GPUTextureSamplerBinding texel[2];
+        SDL_GPUTextureSamplerBinding texel[3]{};
         texel[0].texture = static_cast<SDL_GPUTexture *>(src.GpuHandle());
-        texel[0].sampler = sampler;
-        // 槽序与着色器里 texture 的首次使用顺序一致：源在前、目标快照在后。
         texel[1].texture = static_cast<SDL_GPUTexture *>(
+            warpWeights ? warpWeights->GpuHandle() : src.GpuHandle());
+        texel[2].texture = static_cast<SDL_GPUTexture *>(
             dstSnapshot ? dstSnapshot->GpuHandle() : src.GpuHandle());
-        texel[1].sampler = sampler;
-        SDL_BindGPUFragmentSamplers(pass, 0, texel, 2);
+        for(auto &slot : texel)
+            slot.sampler = sampler;
+        SDL_BindGPUFragmentSamplers(pass, 0, texel, 3);
         SDL_DrawGPUPrimitives(pass, 6, 1, 0, 0);
         SDL_EndGPURenderPass(pass);
 
-        const bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
+        const bool submitted = SubmitWithPendingUploads(cmd);
         if(!submitted)
             lastError = std::string("warp submit failed: ") + SDL_GetError();
-        SDL_ReleaseGPUSampler(dev, sampler);
-        SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
         if(submitted)
             dst.MarkGpuModified();
         return submitted;
@@ -3313,7 +4555,7 @@ namespace krkr::sdl::gpu {
                  static_cast<SDL_GPUTexture *>(areaWeightsY),
                  static_cast<SDL_GPUTexture *>(scratch));
 
-        const bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
+        const bool submitted = SubmitWithPendingUploads(cmd);
         if(!submitted)
             lastError = std::string("area submit failed: ") + SDL_GetError();
         SDL_ReleaseGPUSampler(dev, sampler);
@@ -3373,9 +4615,9 @@ namespace krkr::sdl::gpu {
     }
 
     // ------------------------------------------------------------------
-    // G7b：模板（D24S8 附件）
+    // G7b：模板（深度/模板附件，格式见 DepthStencilFormat()）
     // ------------------------------------------------------------------
-    // 一次性探针：建 2x2 的 RGBA 目标 + D24S8 附件，用"stencil 比较 NEVER"
+    // 一次性探针：建 2x2 的 RGBA 目标 + 深度/模板附件，用"stencil 比较 NEVER"
     // 画一笔满屏三角形。stencil 生效时一个像素都不该被写；被写说明整段
     // depth-stencil 是惰性的（SDL 3.4.x + Vulkan 实测如此），此时必须如实
     // 报告"没有模板能力"，让调用方走不依赖模板的路径。
@@ -3389,20 +4631,14 @@ namespace krkr::sdl::gpu {
         auto *dev = static_cast<SDL_GPUDevice *>(device);
         constexpr int kProbeSize = 2;
         // 颜色目标与模板附件：都用一次性纹理，探完即释放。
-        SDL_GPUTextureCreateInfo colorInfo{};
-        colorInfo.type = SDL_GPU_TEXTURETYPE_2D;
-        colorInfo.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-        colorInfo.usage =
-            SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
-        colorInfo.width = kProbeSize;
-        colorInfo.height = kProbeSize;
-        colorInfo.layer_count_or_depth = 1;
-        colorInfo.num_levels = 1;
-        colorInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
-        SDL_GPUTexture *color = SDL_CreateGPUTexture(dev, &colorInfo);
+        Texture probeColor(*this, kProbeSize, kProbeSize, nullptr,
+                           kProbeSize * 4, true);
+        if(!probeColor.EnsureAllocated())
+            return false;
+        auto *color = static_cast<SDL_GPUTexture *>(probeColor.GpuHandle());
         SDL_GPUTextureCreateInfo dsInfo{};
         dsInfo.type = SDL_GPU_TEXTURETYPE_2D;
-        dsInfo.format = SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT;
+        dsInfo.format = DepthStencilFormat();
         dsInfo.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
         dsInfo.width = kProbeSize;
         dsInfo.height = kProbeSize;
@@ -3410,13 +4646,8 @@ namespace krkr::sdl::gpu {
         dsInfo.num_levels = 1;
         dsInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
         SDL_GPUTexture *ds = SDL_CreateGPUTexture(dev, &dsInfo);
-        if(!color || !ds) {
-            if(color)
-                SDL_ReleaseGPUTexture(dev, color);
-            if(ds)
-                SDL_ReleaseGPUTexture(dev, ds);
+        if(!ds)
             return false;
-        }
         // 着色器与管线：与 FillRect 同源（纯色片元 + 满屏三角形）。
         SDL_GPUShader *vs = CreateShader(dev, SDL_GPU_SHADERSTAGE_VERTEX,
                                          VertexBlob(), 0, lastError);
@@ -3458,8 +4689,8 @@ namespace krkr::sdl::gpu {
             front.pass_op = SDL_GPU_STENCILOP_KEEP;
             front.depth_fail_op = SDL_GPU_STENCILOP_KEEP;
             dsState.back_stencil_state = front;
-            pipe.target_info.depth_stencil_format =
-                SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT;
+            pipe.target_info.has_depth_stencil_target = true;
+            pipe.target_info.depth_stencil_format = DepthStencilFormat();
             SDL_GPUGraphicsPipeline *pipeline =
                 SDL_CreateGPUGraphicsPipeline(dev, &pipe);
             if(pipeline) {
@@ -3495,9 +4726,9 @@ namespace krkr::sdl::gpu {
                         SDL_SetGPUStencilReference(pass, 0xff);
                         SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
                         SDL_EndGPURenderPass(pass);
-                        drawn = SDL_SubmitGPUCommandBuffer(cmd) != 0;
+                        drawn = SubmitWithPendingUploads(cmd) != 0;
                     } else {
-                        SDL_SubmitGPUCommandBuffer(cmd);
+                        SubmitWithPendingUploads(cmd);
                     }
                 }
                 SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
@@ -3509,20 +4740,17 @@ namespace krkr::sdl::gpu {
             SDL_ReleaseGPUShader(dev, fs);
         if(drawn) {
             // 读回一个像素：绿色 = 模板没挡住 → 惰性。
-            Texture probeColor(*this, kProbeSize, kProbeSize, nullptr,
-                               kProbeSize * 4, true);
             probeColor.MarkGpuModified();
             if(probeColor.Download()) {
                 const auto *row = static_cast<const uint8_t *>(
                     probeColor.GetScanLineForRead(0));
                 if(row) {
-                    const bool unchanged =
-                        row[0] == 0 && row[1] == 0 && row[2] == 0;
+                    const bool unchanged = row[0] == 0 && row[1] == 0 &&
+                        row[2] == 0 && row[3] == 255;
                     stencilCapable = unchanged;
                 }
             }
         }
-        SDL_ReleaseGPUTexture(dev, color);
         SDL_ReleaseGPUTexture(dev, ds);
         return stencilCapable;
     }
@@ -3548,7 +4776,7 @@ namespace krkr::sdl::gpu {
             }
             SDL_GPUTextureCreateInfo info{};
             info.type = SDL_GPU_TEXTURETYPE_2D;
-            info.format = SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT;
+            info.format = DepthStencilFormat();
             info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
             info.width = static_cast<Uint32>(width);
             info.height = static_cast<Uint32>(height);
@@ -3582,15 +4810,16 @@ namespace krkr::sdl::gpu {
         ds.cycle = false;
         SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(cmd, nullptr, 0, &ds);
         if(!pass) {
-            SDL_SubmitGPUCommandBuffer(cmd);
+            SubmitWithPendingUploads(cmd);
             lastError = "stencil clear pass failed";
             return false;
         }
         SDL_EndGPURenderPass(pass);
-        if(!SDL_SubmitGPUCommandBuffer(cmd)) {
+        if(!SubmitWithPendingUploads(cmd)) {
             lastError = "stencil clear submit failed";
             return false;
         }
+        SetStencilState(0, 0, 0);
         stencilActive = true;
         return true;
     }
@@ -3632,8 +4861,8 @@ namespace krkr::sdl::gpu {
         ds.front_stencil_state.depth_fail_op = SDL_GPU_STENCILOP_REPLACE;
         ds.back_stencil_state = ds.front_stencil_state;
         // 绑定模板附件的管线必须声明附件格式，否则 SDL_GPU/Vulkan 拒绝。
-        pipe.target_info.depth_stencil_format =
-            SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT;
+        pipe.target_info.has_depth_stencil_target = true;
+        pipe.target_info.depth_stencil_format = DepthStencilFormat();
         return true;
     }
 
@@ -3785,7 +5014,7 @@ namespace krkr::sdl::gpu {
         SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
         SDL_EndGPURenderPass(pass);
 
-        const bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
+        const bool submitted = SubmitWithPendingUploads(cmd);
         if(!submitted)
             lastError =
                 std::string("colormap submit failed: ") + SDL_GetError();
@@ -3985,7 +5214,7 @@ namespace krkr::sdl::gpu {
         SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
         SDL_EndGPURenderPass(pass);
 
-        const bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
+        const bool submitted = SubmitWithPendingUploads(cmd);
         if(!submitted)
             lastError =
                 std::string("univtrans submit failed: ") + SDL_GetError();
@@ -4260,7 +5489,7 @@ namespace krkr::sdl::gpu {
         SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
         SDL_EndGPURenderPass(pass);
 
-        const bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
+        const bool submitted = SubmitWithPendingUploads(cmd);
         if(!submitted)
             lastError = std::string("filter submit failed: ") + SDL_GetError();
         SDL_ReleaseGPUSampler(dev, sampler);
@@ -4490,7 +5719,7 @@ namespace krkr::sdl::gpu {
         drawPass(dstHandle, pipeR8, 7, divScale, divDelta, kh, rectV, srcV,
                  scratchHandle, evenHandle);
 
-        const bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
+        const bool submitted = SubmitWithPendingUploads(cmd);
         if(!submitted)
             lastError =
                 std::string("box blur submit failed: ") + SDL_GetError();
@@ -4607,7 +5836,7 @@ namespace krkr::sdl::gpu {
         SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
         SDL_EndGPURenderPass(pass);
 
-        const bool submitted = SDL_SubmitGPUCommandBuffer(cmd);
+        const bool submitted = SubmitWithPendingUploads(cmd);
         if(!submitted)
             lastError =
                 std::string("fill alpha submit failed: ") + SDL_GetError();
@@ -4717,9 +5946,10 @@ namespace krkr::sdl::gpu {
         SDL_EndGPURenderPass(pass);
 
         // 必须等 GPU 执行完才能释放 pipeline/sampler。
-        SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        SDL_GPUFence *fence = SubmitAndAcquireFenceWithPendingUploads(cmd);
         bool ok = false;
         if(fence) {
+            ++Transfers().fenceWaits;
             SDL_WaitForGPUFences(dev, true, &fence, 1);
             SDL_ReleaseGPUFence(dev, fence);
             ok = true;
@@ -4746,7 +5976,7 @@ namespace krkr::sdl::gpu {
                 return true;
 
         SDL_GPUShader *vs = CreateShader(dev, SDL_GPU_SHADERSTAGE_VERTEX,
-                                         VertexBlob(), 0, lastError);
+                                         PresentVertexBlob(), 0, lastError);
         SDL_GPUShader *fs = CreateShader(dev, SDL_GPU_SHADERSTAGE_FRAGMENT,
                                          TextureFragmentBlob(), 1, lastError);
         if(!vs || !fs) {
@@ -4859,7 +6089,7 @@ namespace krkr::sdl::gpu {
         SDL_BindGPUGraphicsPipeline(
             pass, static_cast<SDL_GPUGraphicsPipeline *>(pipeline));
         SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
-        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        SDL_DrawGPUPrimitives(pass, 6, 1, 0, 0);
         SDL_EndGPURenderPass(pass);
         return true;
     }
@@ -4894,7 +6124,7 @@ namespace krkr::sdl::gpu {
     }
 
     bool HybridTexture::GpuPresentationHandle(void *&texture) const {
-        if(!GpuTexture)
+        if(!GpuTexture || !GpuTexture->GpuUploadValid())
             return false;
         texture = GpuTexture->GpuHandle();
         return texture != nullptr;

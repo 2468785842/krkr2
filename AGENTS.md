@@ -127,7 +127,7 @@ ctest --test-dir out/windows/debug --output-on-failure --no-tests=error
   粒度取"每帧几十到几百次"，不要探到逐顶点、逐像素循环里。
 - **采集**：先起 `tracy-capture -f -o out/tracy/x.tracy -s 150`，再跑无头引擎（虚拟时钟不含
   窗口等待）；导出统计用 `tracy-csvexport out/tracy/x.tracy > out/tracy/x.csv`，加 `-e` 取 self time。
-- **口径**：RelWithDebInfo + 软件渲染 + 固定 seed。不要用 Debug 采比例（无内联与检查开销会失真）。
+- **口径**：RelWithDebInfo + GPU 唯一渲染后端 + 固定 seed。不要用 Debug 采比例（无内联与检查开销会失真）。
 - **约束**：插桩不得改变渲染结果，同一场景的帧哈希必须不变；trace、CSV、PDB 只放 `out/`，不入库。
 
 ## 修改前先读
@@ -138,7 +138,7 @@ ctest --test-dir out/windows/debug --output-on-failure --no-tests=error
 | 脚本加载 | `script/ScriptMgnIntf.cpp`、`base/ScriptMgnIntf.h`、`base/impl/ScriptMgnImpl.*`；检查源码/表达式/字节码、文件名行号、上下文与异常 |
 | 文件/归档 | `io/IFileBackend.*`、`io/FileBackendRegistry.*`、`storage/impl/`；保持路径规范化、查找顺序、流所有权及移动端资源访问 |
 | 窗口/输入 | `visual/impl/WindowImpl.*`、`event/EventIntf.*`、`environ/sdl3/SdlHost.*`；坐标、DPI、IME、事件顺序及销毁期回调 |
-| 图像/渲染 | `visual/RenderManager.*`、`visual/ogl/RenderManager_ogl.cpp`、`LayerBitmap*`；pitch、裁剪、alpha、混合/插值、纹理寿命及读回 |
+| 图像/渲染 | `visual/RenderManager.*`、`environ/sdl3/SdlGpu*`、`visual/blend/`、`visual/texturecodec/`、`LayerBitmap*`；GPU 唯一后端、pitch、裁剪、alpha、混合/插值、纹理寿命及读回 |
 | 视频/音频 | `movie/ffmpeg/`、`sound/`；时间基、线程、暂停恢复、设备及资源释放 |
 | 插件 | `core/plugin/ncbind.*`、`plugins/tp_stub.h` 及插件注册；保持导出接口和原生实例身份 |
 | 构建/依赖 | 根及模块 CMake、vcpkg 清单/配置/overlay；区分目标依赖与配置期依赖，不把 PRIVATE 当作静态库依赖隔离保证 |

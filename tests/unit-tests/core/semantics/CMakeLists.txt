@@ -3,9 +3,11 @@
 # 聚合后目标名能说明范围（tests/README.md 的"同一主题同一范围"）。
 krkr2_add_catch2_tests(pixel_authority_tests
     SOURCES pixel_authority_test.cpp
+            "${CMAKE_SOURCE_DIR}/tests/unit-tests/support/cpu_texture.cpp"
     LIBRARIES krkr2core
     INCLUDES "${KRKR2CORE_PATH}" "${KRKR2CORE_PATH}/visual"
-        "${KRKR2CORE_PATH}/environ" "${KRKR2CORE_PATH}/tjs2")
+        "${KRKR2CORE_PATH}/environ" "${KRKR2CORE_PATH}/tjs2"
+        "${CMAKE_SOURCE_DIR}/tests/unit-tests/support")
 
 if(TARGET krkr2)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)

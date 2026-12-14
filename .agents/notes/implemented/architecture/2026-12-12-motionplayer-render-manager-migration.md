@@ -2,7 +2,7 @@
 
 Status: implemented
 
-G8 的落地记录（[完全 GPU 后端计划](../../proposed/architecture/2026-12-11-full-gpu-backend-plan.md)，已定决策 4）。
+G8 的落地记录（[完全 GPU 后端计划](../../archived/architecture/2026-12-11-full-gpu-backend-plan.md)，已定决策 4）。
 迁移前的调用点清单、两后端基线与接口设计在[设计期记录](2026-12-12-motionplayer-render-manager-migration.log.md)；
 本页只留现状、证据与遗留。
 

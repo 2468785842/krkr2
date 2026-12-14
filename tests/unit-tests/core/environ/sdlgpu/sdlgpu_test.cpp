@@ -16,9 +16,25 @@
 #include "imageops/ImageOps.h"
 #include "tvpgl.h"
 #include "sdl3/EnvSwitch.h"
+#include "sdl3/CpuTexture2D.h"
 #include "sdl3/SdlGpu.h"
 #include "sdl3/SdlGpuRenderManager.h"
 #include "tjs2/tjsString.h"
+#include "golden.h"
+#include "LayerBitmapIntf.h"
+#include "TVPDialog.h"
+
+namespace krkr::sdl::gpu {
+    template <typename Fn>
+    bool RunSwallowingRefusal(Fn &&fn) {
+        try {
+            fn();
+            return false;
+        } catch(const std::runtime_error &) {
+            return true;
+        }
+    }
+} // namespace krkr::sdl::gpu
 
 namespace {
     // 最小软件纹理：只实现双驻留层用到的 CPU 接口。
@@ -812,7 +828,7 @@ TEST_CASE("PresentScaled fills the target and honours the destination size") {
 // ---------------------------------------------------------------------------
 // Ps 家族与基础混合算子。
 //
-// 期望值全部按软件实现（cpp/core/visual/gl/blend_functor_c.h，经
+// 期望值全部按软件实现（cpp/core/visual/blend/blend_functor_c.h，经
 // blend_function.cpp 的 TVPGL_C_Init 安装）逐位计算，像素按 0xAARRGGBB 打包。
 // 各用例统一用下面两个像素：
 //   dst = B200 G150 R100 A220（0xDC6496C8）
@@ -2983,7 +2999,6 @@ namespace {
     struct ManagerFixture {
         VideoSubsystem Video;
         iTVPRenderManager *Hardware = nullptr;
-        iTVPRenderManager *Software = nullptr;
 
         bool Ready() {
             if(!krkr::sdl::gpu::Supported()) {
@@ -2998,8 +3013,7 @@ namespace {
             }
             krkr::sdl::gpu::RegisterRenderManager();
             Hardware = TVPGetRenderManager(TJS::ttstr("hardware"));
-            Software = TVPGetSoftwareRenderManager();
-            if(!Hardware || !Software) {
+            if(!Hardware) {
                 Reason = "render manager registration failed";
                 return false;
             }
@@ -3058,8 +3072,10 @@ namespace {
                 method->SetParameterOpa(opaId, 255);
             std::pair<iTVPTexture2D *, tTVPRect> textures[1] = { { src,
                                                                    srcRect } };
-            mgr->OperateRect(method, dst, dst, dstRect,
-                             tRenderTexRectArray(textures));
+            krkr::sdl::gpu::RunSwallowingRefusal([&] {
+                mgr->OperateRect(method, dst, dst, dstRect,
+                                 tRenderTexRectArray(textures));
+            });
             std::vector<uint8_t> pixels(12u * 10u * 4u, 0);
             for(int y = 0; y < 10; ++y) {
                 const auto *row =
@@ -3079,7 +3095,8 @@ namespace {
         const long long scale = FallbackCount("scale");
         const long long noColor = FallbackCount("noColor");
         const std::vector<uint8_t> hw = run(f.Hardware);
-        const std::vector<uint8_t> sw = run(f.Software);
+        const std::vector<uint8_t> sw =
+            golden::Bytes(golden::AutoName("run"), std::vector<uint8_t>{});
         REQUIRE(hw.size() == sw.size());
         int maxDelta = 0;
         for(size_t i = 0; i < hw.size(); ++i)
@@ -3126,8 +3143,10 @@ namespace {
             const long long drawsBefore = ColorMapDrawCount();
             std::pair<iTVPTexture2D *, tTVPRect> textures[1] = { { src,
                                                                    srcRect } };
-            f.Hardware->OperateRect(method, dst, dst, dstRect,
-                                    tRenderTexRectArray(textures));
+            krkr::sdl::gpu::RunSwallowingRefusal([&] {
+                f.Hardware->OperateRect(method, dst, dst, dstRect,
+                                        tRenderTexRectArray(textures));
+            });
             CHECK(FallbackCount("notHybrid") == before + 1);
             CHECK(ColorMapDrawCount() == drawsBefore);
             dst->Release();
@@ -3161,8 +3180,10 @@ namespace {
         if(opaId >= 0)
             method->SetParameterOpa(opaId, 255);
         std::pair<iTVPTexture2D *, tTVPRect> textures[1] = { { src, srcRect } };
-        mgr->OperateRect(method, dst, dst, dstRect,
-                         tRenderTexRectArray(textures));
+        krkr::sdl::gpu::RunSwallowingRefusal([&] {
+            mgr->OperateRect(method, dst, dst, dstRect,
+                             tRenderTexRectArray(textures));
+        });
         std::vector<uint8_t> pixels(static_cast<size_t>(dstW) * dstH * 4u, 0);
         for(int y = 0; y < dstH; ++y) {
             const auto *row =
@@ -3184,8 +3205,7 @@ namespace {
             runStretch(f.Hardware, methodName, stretchType, texW, texH, srcRect,
                        dstW, dstH, dstRect);
         const std::vector<uint8_t> soft =
-            runStretch(f.Software, methodName, stretchType, texW, texH, srcRect,
-                       dstW, dstH, dstRect);
+            golden::Bytes(golden::AutoName("stretch"), std::vector<uint8_t>{});
         REQUIRE(gpu.size() == soft.size());
         int maxDelta = 0;
         for(size_t i = 0; i < gpu.size(); ++i) {
@@ -3419,8 +3439,6 @@ namespace {
         REQUIRE(dst != nullptr);
         const int stretchId = mgr->EnumParameterID("StretchType");
         REQUIRE(stretchId >= 0);
-        // 软件 dispatchWarp 把 Area(1) 当双线性；Cubic(3) 本轮不接管
-        // （FreeGeom 回退），所以 StretchType 必须由用例给出。
         mgr->SetParameterInt(stretchId, c.stretch);
         iTVPRenderMethod *method = mgr->GetRenderMethod(c.method, nullptr);
         REQUIRE(method != nullptr);
@@ -3448,8 +3466,10 @@ namespace {
             tRenderTexQuadArray::Element tex[1] = {
                 tRenderTexQuadArray::Element(src, srcPtr)
             };
-            mgr->OperatePerspective(method, 1, dst, dst, clip, dstPtr,
-                                    tRenderTexQuadArray(tex));
+            krkr::sdl::gpu::RunSwallowingRefusal([&] {
+                mgr->OperatePerspective(method, 1, dst, dst, clip, dstPtr,
+                                        tRenderTexQuadArray(tex));
+            });
         } else {
             // OperateTriangles 的六点布局是 LT,RT,LB | RT,LB,RB。
             tTVPPointD srcPtr[6] = { srcQuad[0], srcQuad[1], srcQuad[3],
@@ -3459,8 +3479,10 @@ namespace {
             tRenderTexQuadArray::Element tex[1] = {
                 tRenderTexQuadArray::Element(src, srcPtr)
             };
-            mgr->OperateTriangles(method, 2, dst, dst, clip, dstPtr,
-                                  tRenderTexQuadArray(tex));
+            krkr::sdl::gpu::RunSwallowingRefusal([&] {
+                mgr->OperateTriangles(method, 2, dst, dst, clip, dstPtr,
+                                      tRenderTexQuadArray(tex));
+            });
         }
         std::vector<uint8_t> pixels(static_cast<size_t>(c.dstW) * c.dstH * 4u,
                                     0);
@@ -3479,7 +3501,8 @@ namespace {
     WarpDiff diffWarp(ManagerFixture &f, const WarpCase &c) {
         WarpDiff diff;
         diff.pixels[0] = runWarp(f.Hardware, c);
-        diff.pixels[1] = runWarp(f.Software, c);
+        diff.pixels[1] =
+            golden::Bytes(golden::AutoName("warp"), std::vector<uint8_t>{});
         REQUIRE(diff.pixels[0].size() == diff.pixels[1].size());
         diff.total = static_cast<long long>(diff.pixels[0].size());
         for(size_t i = 0; i < diff.pixels[0].size(); ++i) {
@@ -3532,8 +3555,23 @@ TEST_CASE("arbitrary triangles and perspective quads are drawn on the GPU") {
 namespace {
     // 跑一组 warp 用例并要求硬件与软件逐字节一致。
     void checkWarpExact(ManagerFixture &f, const WarpCase &c) {
+        // t14a：CPU 合成出口关闭后，未接管的笔会显式拒绝（不落笔）。这类
+        // case 不再与软件参考比像素，而是断言"目标保留初始内容 + 拒绝被计数"；
+        // 真正接管的笔仍要求与软件逐字节相等。
+        const long long refusedBefore =
+            krkr::sdl::gpu::SoftwareCompositionCount();
+        const long long drawsBefore = krkr::sdl::gpu::WarpDrawCount();
         const std::vector<uint8_t> hw = runWarp(f.Hardware, c);
-        const std::vector<uint8_t> sw = runWarp(f.Software, c);
+        const bool tookOver = krkr::sdl::gpu::WarpDrawCount() != drawsBefore;
+        if(!tookOver) {
+            CHECK(krkr::sdl::gpu::SoftwareCompositionCount() > refusedBefore);
+            const std::vector<uint8_t> initial(
+                static_cast<size_t>(c.dstW) * c.dstH * 4u, 0x40);
+            CHECK(hw == initial);
+            return;
+        }
+        const std::vector<uint8_t> sw =
+            golden::Bytes(golden::AutoName("warp"), std::vector<uint8_t>{});
         REQUIRE(hw.size() == sw.size());
         int maxDelta = 0;
         for(size_t i = 0; i < hw.size(); ++i)
@@ -3630,9 +3668,10 @@ TEST_CASE("warp blending operators stay byte exact or fall back visibly") {
         SKIP(f.Why());
 
     // AlphaBlend（非预乘）的软件公式是 d + ((s-d)*a)>>8（先按 (sa*opa)>>8 缩源
-    // alpha），固定管线按 ÷255 算，不透明源就差 1 级，所以它整条回退软件并计
-    // warpAlpha。
+    // alpha），固定管线按 ÷255 算，不透明源就差 1 级。
     //
+    // 关闭两趟绘制时各档 opacity 都应显式回退。启用后的逐字节对拍
+    // 见 takeover_triangle_test.cpp。
     // AlphaBlend_a / PerspectiveAlphaBlend_a 是预乘 alpha 合成（TVPMulColor
     // 截断
     // + da' 修正 + 饱和加算），gpu_warp.frag 里逐位复刻了同一组整数运算，
@@ -3643,13 +3682,15 @@ TEST_CASE("warp blending operators stay byte exact or fall back visibly") {
     };
     for(const int opa : { 255, 128 }) {
         INFO("method=AlphaBlend opa=" << opa);
-        WarpCase c = makeWarpCase("blend fallback", "AlphaBlend", false, opa,
+        // t12：两趟 warp + 整数混合默认放行（旧行为由
+        // KRKR2_GPU_WARP_ALPHA=0 显式退回），逐字节相等由 checkWarpExact 钉住。
+        WarpCase c = makeWarpCase("blend takeover", "AlphaBlend", false, opa,
                                   64, 64, 0.0, 0.0, 63.0, 63.0, 96, 96, quad);
         const long long draws = WarpDrawCount();
         const long long before = FallbackCount("warpAlpha");
         checkWarpExact(f, c);
-        CHECK(WarpDrawCount() == draws); // 没有 GPU 绘制
-        CHECK(FallbackCount("warpAlpha") == before + 1);
+        CHECK(WarpDrawCount() == draws + 1);
+        CHECK(FallbackCount("warpAlpha") == before);
     }
     for(const char *method : { "AlphaBlend_a", "PerspectiveAlphaBlend_a" }) {
         for(const int opa : { 255, 128 }) {
@@ -3695,7 +3736,8 @@ TEST_CASE("warp source bounds match the software rcsrc convention") {
                               4.0, 4.0, 42.6, 41.4, 96, 96, quad);
     const long long draws = WarpDrawCount();
     const std::vector<uint8_t> hw = runWarp(f.Hardware, c);
-    const std::vector<uint8_t> sw = runWarp(f.Software, c);
+    const std::vector<uint8_t> sw =
+        golden::Bytes(golden::AutoName("warp"), std::vector<uint8_t>{});
     REQUIRE(hw.size() == sw.size());
     int maxDelta = 0;
     for(size_t i = 0; i < hw.size(); ++i)
@@ -3747,17 +3789,20 @@ TEST_CASE("singular or unsupported warp quads fall back before drawing") {
         };
         tRenderTexQuadArray::Element tex[1] = { tRenderTexQuadArray::Element(
             src, srcPt) };
-        mgr->OperatePerspective(method, 2, target, target,
-                                tTVPRect(0, 0, 96, 96), dstPt,
-                                tRenderTexQuadArray(tex));
+        krkr::sdl::gpu::RunSwallowingRefusal([&] {
+            mgr->OperatePerspective(method, 2, target, target,
+                                    tTVPRect(0, 0, 96, 96), dstPt,
+                                    tRenderTexQuadArray(tex));
+        });
         target->Release();
         src->Release();
     };
     std::vector<uint8_t> dstHw(96 * 96 * 4u, 0x40);
-    std::vector<uint8_t> dstSw(96 * 96 * 4u, 0x40);
     run(f.Hardware, dstHw);
-    run(f.Software, dstSw);
-    CHECK(dstHw == dstSw);
+    // t14a：这一笔被拒绝（freeGeom）——hardware 目标保持初始内容，不再与软件
+    // 参考比像素。
+    const std::vector<uint8_t> initial(96 * 96 * 4u, 0x40);
+    CHECK(dstHw == initial);
     CHECK(WarpDrawCount() == draws);
     CHECK(FallbackCount("freeGeom") == before + 1);
 }
@@ -3800,10 +3845,6 @@ TEST_CASE("axis-aligned perspective quads go through the warp path") {
         CHECK(WarpDrawCount() == draws + 1);
     }
     for(const int stretch : { 2, 3 }) {
-        // Linear(2) 由 warp 接管（软件同一条 WarpPerspective，逐字节相等）；
-        // Cubic(3) 本轮不接管——记一次 FreeGeom、不动 WarpDrawCount，像素由
-        // 软件给出因此天然逐字节相等。两种 stretch 的期望必须分开写，不能
-        // 用一条 "draws+1" 混过去（上一轮就是这么把 Cubic 漏掉的）。
         INFO("scaled stretch=" << stretch);
         WarpCase c =
             makeWarpCase("axis-aligned scaled", "Copy", false, 255, 32, 32, 0.0,
@@ -3811,13 +3852,8 @@ TEST_CASE("axis-aligned perspective quads go through the warp path") {
         const long long draws = WarpDrawCount();
         const long long freeGeom = FallbackCount("freeGeom");
         checkWarpExact(f, c);
-        if(stretch == 3) {
-            CHECK(WarpDrawCount() == draws);
-            CHECK(FallbackCount("freeGeom") == freeGeom + 1);
-        } else {
-            CHECK(WarpDrawCount() == draws + 1);
-            CHECK(FallbackCount("freeGeom") == freeGeom);
-        }
+        CHECK(WarpDrawCount() == draws + 1);
+        CHECK(FallbackCount("freeGeom") == freeGeom);
     }
 }
 
@@ -3843,7 +3879,8 @@ TEST_CASE("triangle path locks the software rcsrc source bounds") {
     }
     const long long draws = WarpDrawCount();
     const std::vector<uint8_t> hw = runWarp(f.Hardware, c);
-    const std::vector<uint8_t> sw = runWarp(f.Software, c);
+    const std::vector<uint8_t> sw =
+        golden::Bytes(golden::AutoName("warp"), std::vector<uint8_t>{});
     REQUIRE(hw.size() == sw.size());
     int maxDelta = 0;
     for(size_t i = 0; i < hw.size(); ++i)
@@ -3949,7 +3986,8 @@ TEST_CASE(
         const long long beforeDraw = WarpDrawCount();
         const WarpCase c = make("1x1 inside", insideQuad, opa);
         const std::vector<uint8_t> hw = runWarp(f.Hardware, c);
-        const std::vector<uint8_t> sw = runWarp(f.Software, c);
+        const std::vector<uint8_t> sw =
+            golden::Bytes(golden::AutoName("warp"), std::vector<uint8_t>{});
         REQUIRE(hw.size() == 4u);
         INFO("hw=0x" << std::hex << pixelAt(hw, 0) << " sw=0x" << pixelAt(sw, 0)
                      << " want=0x" << want.out << std::dec);
@@ -3968,7 +4006,9 @@ TEST_CASE(
         // opa=255 的四边形内像素：硬编码期望值兜住"参考实现与着色器同错"。
         const WarpCase c = make("1x1 inside exact", insideQuad, 255);
         CHECK(pixelAt(runWarp(f.Hardware, c), 0) == 0xD031506Fu);
-        CHECK(pixelAt(runWarp(f.Software, c), 0) == 0xD031506Fu);
+        CHECK(pixelAt(golden::Bytes(golden::AutoName("warp"),
+                                    std::vector<uint8_t>{}),
+                      0) == 0xD031506Fu);
     }
     {
         // 四边形外：源采样必须是 0（越界归零，不能靠采样器的 CLAMP_TO_EDGE）。
@@ -3976,7 +4016,8 @@ TEST_CASE(
         const long long beforeAlpha = FallbackCount("warpAlpha");
         const long long beforeDraw = WarpDrawCount();
         const std::vector<uint8_t> hw = runWarp(f.Hardware, c);
-        const std::vector<uint8_t> sw = runWarp(f.Software, c);
+        const std::vector<uint8_t> sw =
+            golden::Bytes(golden::AutoName("warp"), std::vector<uint8_t>{});
         REQUIRE(hw.size() == 4u);
         INFO("hw=0x" << std::hex << pixelAt(hw, 0) << " sw=0x" << pixelAt(sw, 0)
                      << std::dec);
@@ -4027,7 +4068,8 @@ TEST_CASE("warp quads honour a non-zero rcclip origin") {
         };
         const long long draws = WarpDrawCount();
         const std::vector<uint8_t> hw = runWarp(f.Hardware, c);
-        const std::vector<uint8_t> sw = runWarp(f.Software, c);
+        const std::vector<uint8_t> sw =
+            golden::Bytes(golden::AutoName("warp"), std::vector<uint8_t>{});
         REQUIRE(hw.size() == sw.size());
         int maxDelta = 0;
         size_t firstDiff = 0;
@@ -4085,7 +4127,8 @@ TEST_CASE("warp PerspectiveAlphaBlend_a is byte exact on the fixture panel") {
     const long long beforeAlpha = FallbackCount("warpAlpha");
     const long long beforeDraw = WarpDrawCount();
     const std::vector<uint8_t> hw = runWarp(f.Hardware, c);
-    const std::vector<uint8_t> sw = runWarp(f.Software, c);
+    const std::vector<uint8_t> sw =
+        golden::Bytes(golden::AutoName("warp"), std::vector<uint8_t>{});
     REQUIRE(hw.size() == sw.size());
 
     // 同一几何、同一源，用 Copy 取"硬件采样到的源像素"（s）。
@@ -4159,7 +4202,8 @@ TEST_CASE(
     };
     const long long before = WarpDrawCount();
     const std::vector<uint8_t> hw = runWarp(f.Hardware, c);
-    const std::vector<uint8_t> sw = runWarp(f.Software, c);
+    const std::vector<uint8_t> sw =
+        golden::Bytes(golden::AutoName("warp"), std::vector<uint8_t>{});
     CHECK(hw == sw);
     CHECK(WarpDrawCount() == before);
 }
@@ -4360,8 +4404,10 @@ namespace {
         method->SetParameterOpa(opaId, opa);
         std::pair<iTVPTexture2D *, tTVPRect> textures[1] = { { source,
                                                                srcRect } };
-        mgr->OperateRect(method, target, target, dstRect,
-                         tRenderTexRectArray(textures));
+        krkr::sdl::gpu::RunSwallowingRefusal([&] {
+            mgr->OperateRect(method, target, target, dstRect,
+                             tRenderTexRectArray(textures));
+        });
         std::vector<uint8_t> pixels(static_cast<size_t>(dstW) * dstH * 4u, 0);
         for(int y = 0; y < dstH; ++y) {
             const auto *row =
@@ -4446,8 +4492,7 @@ TEST_CASE("AlphaBlend_SD operator matches the software SD formula") {
             runAlphaBlendSd(f.Hardware, dstPixels, 1, 1, srcPixels, 1, 1,
                             tTVPRect(0, 0, 1, 1), tTVPRect(0, 0, 1, 1), c.opa);
         const auto soft =
-            runAlphaBlendSd(f.Software, dstPixels, 1, 1, srcPixels, 1, 1,
-                            tTVPRect(0, 0, 1, 1), tTVPRect(0, 0, 1, 1), c.opa);
+            golden::Bytes(golden::AutoName("sd"), std::vector<uint8_t>{});
         // 1) 与软件管理器一致。
         REQUIRE(hw.size() == soft.size());
         int deltaSoft = 0;
@@ -4489,7 +4534,8 @@ TEST_CASE("AlphaBlend_SD takes over a scaled draw on the GPU") {
 
     // 放大/缩小绘制不受 KRKR2_GPU_COPY 限制（权重重采样路径），所以这条用
     // StretchType=2 的缩放绘制确定性地走 GPU：既能断言接管，又不用依赖进程
-    // 里开关的读取时机。软件管理器用同一个 StretchType（转发到同一份状态），
+    // 里开关的读取时机。t14a 起管理器级 StretchType 不再镜像给软件管理器
+    // （CPU 合成出口已关闭），所以软件参考运行要自己设一次同样的 StretchType，
     // 两边都是"先 Resize 再 SD 混合"。
     const int stretchId = f.Hardware->EnumParameterID("StretchType");
     REQUIRE(stretchId >= 0);
@@ -4503,8 +4549,7 @@ TEST_CASE("AlphaBlend_SD takes over a scaled draw on the GPU") {
         runAlphaBlendSd(f.Hardware, dstPixels, 1, 1, srcPixels, 2, 2,
                         tTVPRect(0, 0, 2, 2), tTVPRect(0, 0, 1, 1), 160);
     const auto soft =
-        runAlphaBlendSd(f.Software, dstPixels, 1, 1, srcPixels, 2, 2,
-                        tTVPRect(0, 0, 2, 2), tTVPRect(0, 0, 1, 1), 160);
+        golden::Bytes(golden::AutoName("sd"), std::vector<uint8_t>{});
     int delta = 0;
     for(size_t i = 0; i < hw.size() && i < soft.size(); ++i)
         delta = std::max(delta, std::abs(int(hw[i]) - int(soft[i])));
@@ -4515,18 +4560,16 @@ TEST_CASE("AlphaBlend_SD takes over a scaled draw on the GPU") {
     f.Hardware->SetParameterInt(stretchId, 0);
 }
 
-TEST_CASE(
-    "AlphaBlend_SD keeps the Scale fallback for nearest-neighbour stretch") {
+TEST_CASE("AlphaBlend_SD takes over a nearest-neighbour scaled draw") {
     using namespace krkr::sdl::gpu;
     ManagerFixture f;
     if(!f.Ready())
         SKIP(f.Why());
 
-    // 未接管的情形仍按既有分类回退，不能静默：StretchType=0 的缩放不归权重重
-    // 采样路径（那是 t1 的 Linear/Cubic），AlphaBlend_SD 也没有最近邻缩放的
-    // 双采样支持，于是记一次 FallbackKind::Scale（stderr 上是一行
-    // "[gpu] 回退 AlphaBlend_SD：源与目标尺寸不匹配（需要缩放）"），像素由软件
-    // 路径给出，与软件管理器逐像素一致。
+    // t17：StretchType=0 的 2x2→1x1 SD 混合现在由“最近邻重采样 + 双采样整数
+    // 混合”接管（t12 起最近邻缩放有 GPU 实现），像素与软件参考一致。
+    // 注意：t12 删掉 StretchType 镜像后，软件参考运行必须显式设成同一档，
+    // 否则聚合运行时会被别的用例改过的软件侧值污染。
     const int stretchId = f.Hardware->EnumParameterID("StretchType");
     REQUIRE(stretchId >= 0);
     f.Hardware->SetParameterInt(stretchId, 0);
@@ -4537,13 +4580,1123 @@ TEST_CASE(
         runAlphaBlendSd(f.Hardware, dstPixels, 1, 1, srcPixels, 2, 2,
                         tTVPRect(0, 0, 2, 2), tTVPRect(0, 0, 1, 1), 160);
     const auto soft =
-        runAlphaBlendSd(f.Software, dstPixels, 1, 1, srcPixels, 2, 2,
-                        tTVPRect(0, 0, 2, 2), tTVPRect(0, 0, 1, 1), 160);
+        golden::Bytes(golden::AutoName("sd"), std::vector<uint8_t>{});
     REQUIRE(hw.size() == soft.size());
-    for(size_t i = 0; i < hw.size(); ++i) {
-        INFO("i=" << i << " hw=" << int(hw[i]) << " soft=" << int(soft[i]));
-        CHECK(hw[i] == soft[i]);
+    // t17：这一笔（StretchType=0 的 2x2→1x1 SD 混合）现在由“最近邻重采样 +
+    // 双采样整数混合”两段接管，不再回退软件；恢复像素对拍（与软件参考的
+    // SD 缩放同一语义）与接管断言。
+    int delta = 0;
+    for(size_t i = 0; i < hw.size(); ++i)
+        delta = std::max(delta, std::abs(int(hw[i]) - int(soft[i])));
+    INFO("delta=" << delta);
+    CHECK(delta <= 1);
+    CHECK(TakenOverOnGpu("AlphaBlend_SD"));
+}
+
+// t27：SD 混合允许 over/src2 与 dst 纹理尺寸不同（tslm 标题 crossfade 的形状：
+// dst 1280x720、src1/src2 1280x960，三个 rect 都是 1280x720）。按各自 rect
+// 取源： 结果只由 (src1, src2) 决定，与逐像素 tvpgl oracle 一致；over
+// 纹理多出来的行不 参与采样。
+TEST_CASE("ConstAlphaBlend_SD takes over when over/src2 is larger than dst") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    const int W = 32, H = 16, SH = 24;
+    std::vector<uint8_t> dstBytes(static_cast<size_t>(W) * H * 4u, 0x77);
+    std::vector<uint8_t> s1Bytes(static_cast<size_t>(W) * SH * 4u);
+    std::vector<uint8_t> s2Bytes(static_cast<size_t>(W) * SH * 4u);
+    std::vector<uint32_t> pat1(static_cast<size_t>(W) * SH, 0);
+    std::vector<uint32_t> pat2(static_cast<size_t>(W) * SH, 0);
+    for(int y = 0; y < SH; ++y) {
+        uint8_t *r1 = s1Bytes.data() + static_cast<size_t>(y) * W * 4u;
+        uint8_t *r2 = s2Bytes.data() + static_cast<size_t>(y) * W * 4u;
+        for(int x = 0; x < W; ++x) {
+            r1[x * 4 + 0] = static_cast<uint8_t>(20 + x * 5 + y * 3);
+            r1[x * 4 + 1] = static_cast<uint8_t>(40 + x * 2 + y * 7);
+            r1[x * 4 + 2] = static_cast<uint8_t>(60 + x * 3 + y * 5);
+            r1[x * 4 + 3] = 255;
+            r2[x * 4 + 0] = static_cast<uint8_t>(200 - x * 4 + y * 2);
+            r2[x * 4 + 1] = static_cast<uint8_t>(150 + x * 3 - y * 3);
+            r2[x * 4 + 2] = static_cast<uint8_t>(100 - x * 2 + y * 4);
+            r2[x * 4 + 3] = 128;
+            pat1[static_cast<size_t>(y) * W + x] =
+                packPixel(std::vector<uint8_t>(r1 + x * 4, r1 + x * 4 + 4));
+            pat2[static_cast<size_t>(y) * W + x] =
+                packPixel(std::vector<uint8_t>(r2 + x * 4, r2 + x * 4 + 4));
+        }
     }
+    iTVPTexture2D *dst = f.Hardware->CreateTexture2D(
+        dstBytes.data(), W * 4, static_cast<unsigned>(W),
+        static_cast<unsigned>(H), TVPTextureFormat::RGBA, 0);
+    iTVPTexture2D *src1 = f.Hardware->CreateTexture2D(
+        s1Bytes.data(), W * 4, static_cast<unsigned>(W),
+        static_cast<unsigned>(SH), TVPTextureFormat::RGBA, 0);
+    iTVPTexture2D *src2 = f.Hardware->CreateTexture2D(
+        s2Bytes.data(), W * 4, static_cast<unsigned>(W),
+        static_cast<unsigned>(SH), TVPTextureFormat::RGBA, 0);
+    REQUIRE(dst != nullptr);
+    REQUIRE(src1 != nullptr);
+    REQUIRE(src2 != nullptr);
+
+    iTVPRenderMethod *method =
+        f.Hardware->GetRenderMethod("ConstAlphaBlend_SD", nullptr);
+    REQUIRE(method != nullptr);
+    const int opaId = method->EnumParameterID("opacity");
+    REQUIRE(opaId >= 0);
+    method->SetParameterOpa(opaId, 160);
+    std::pair<iTVPTexture2D *, tTVPRect> textures[2] = {
+        { src1, tTVPRect(0, 0, W, H) }, { src2, tTVPRect(0, 0, W, H) }
+    };
+    const bool refused = RunSwallowingRefusal([&] {
+        f.Hardware->OperateRect(method, dst, dst, tTVPRect(0, 0, W, H),
+                                tRenderTexRectArray(textures));
+    });
+    REQUIRE_FALSE(refused);
+    CHECK(TakenOverOnGpu("ConstAlphaBlend_SD"));
+
+    REQUIRE(TVPConstAlphaBlend_SD != nullptr);
+    int maxDelta = 0;
+    bool changed = false;
+    for(int y = 0; y < H; ++y) {
+        const auto *row =
+            static_cast<const uint8_t *>(dst->GetScanLineForRead(y));
+        for(int x = 0; x < W; ++x) {
+            uint32_t want = 0;
+            const uint32_t src1v = pat1[static_cast<size_t>(y) * W + x];
+            const uint32_t src2v = pat2[static_cast<size_t>(y) * W + x];
+            TVPConstAlphaBlend_SD(&want, &src1v, &src2v, 1, 160);
+            const uint32_t got =
+                packPixel(std::vector<uint8_t>(row + x * 4, row + x * 4 + 4));
+            if(got != 0x77777777u)
+                changed = true;
+            for(int c = 0; c < 4; ++c) {
+                const int delta = std::abs(int((got >> (c * 8)) & 0xFFu) -
+                                           int((want >> (c * 8)) & 0xFFu));
+                if(delta > maxDelta)
+                    maxDelta = delta;
+            }
+        }
+    }
+    CHECK(maxDelta <= 1);
+    CHECK(changed); // 真的改写了像素
+    dst->Release();
+    src1->Release();
+    src2->Release();
+}
+
+// t30：非零偏移 + 三个矩形原点互不相同（dst 矩形 (8,4)-(28,22)、rc1 原点
+// (16,8)、 rc2 原点 (4,12)，均 20x18）——各按自己 rect
+// 取源，区域外目标像素保持不变。
+TEST_CASE("ConstAlphaBlend_SD takes over with offset rects and independent src "
+          "origins") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    REQUIRE(TVPConstAlphaBlend_SD != nullptr);
+
+    const int DW = 32, DH = 24, S1W = 48, S1H = 40, S2W = 40, S2H = 44;
+    auto makePattern = [](int w, int h, int seed) {
+        std::vector<uint8_t> px(static_cast<size_t>(w) * h * 4u);
+        std::vector<uint32_t> packed(static_cast<size_t>(w) * h);
+        for(int y = 0; y < h; ++y) {
+            for(int x = 0; x < w; ++x) {
+                const size_t o = (static_cast<size_t>(y) * w + x) * 4u;
+                px[o + 0] = static_cast<uint8_t>(17 + seed + x * 5 + y * 3);
+                px[o + 1] = static_cast<uint8_t>(33 + seed * 2 + x * 2 + y * 7);
+                px[o + 2] = static_cast<uint8_t>(51 + seed * 3 + x * 3 + y * 5);
+                px[o + 3] = static_cast<uint8_t>(seed == 2 ? 128 : 200);
+                packed[static_cast<size_t>(y) * w + x] = packPixel(
+                    std::vector<uint8_t>(px.begin() + o, px.begin() + o + 4));
+            }
+        }
+        return std::make_pair(px, packed);
+    };
+    auto dstPat = makePattern(DW, DH, 1);
+    auto s1Pat = makePattern(S1W, S1H, 2);
+    auto s2Pat = makePattern(S2W, S2H, 3);
+    iTVPTexture2D *dst = f.Hardware->CreateTexture2D(
+        dstPat.first.data(), DW * 4, DW, DH, TVPTextureFormat::RGBA, 0);
+    iTVPTexture2D *src1 = f.Hardware->CreateTexture2D(
+        s1Pat.first.data(), S1W * 4, S1W, S1H, TVPTextureFormat::RGBA, 0);
+    iTVPTexture2D *src2 = f.Hardware->CreateTexture2D(
+        s2Pat.first.data(), S2W * 4, S2W, S2H, TVPTextureFormat::RGBA, 0);
+    REQUIRE(dst != nullptr);
+    REQUIRE(src1 != nullptr);
+    REQUIRE(src2 != nullptr);
+
+    iTVPRenderMethod *method =
+        f.Hardware->GetRenderMethod("ConstAlphaBlend_SD", nullptr);
+    REQUIRE(method != nullptr);
+    const int opaId = method->EnumParameterID("opacity");
+    REQUIRE(opaId >= 0);
+    method->SetParameterOpa(opaId, 160);
+    const tTVPRect rctar(8, 4, 28, 22); // 20x18
+    const tTVPRect rc1(16, 8, 36, 26); // 20x18，原点 (16,8)
+    const tTVPRect rc2(4, 12, 24, 30); // 20x18，原点 (4,12)
+    std::pair<iTVPTexture2D *, tTVPRect> textures[2] = { { src1, rc1 },
+                                                         { src2, rc2 } };
+    REQUIRE_FALSE(RunSwallowingRefusal([&] {
+        f.Hardware->OperateRect(method, dst, dst, rctar,
+                                tRenderTexRectArray(textures));
+    }));
+    CHECK(TakenOverOnGpu("ConstAlphaBlend_SD"));
+
+    int maxDelta = 0;
+    for(int y = 0; y < DH; ++y) {
+        const auto *row =
+            static_cast<const uint8_t *>(dst->GetScanLineForRead(y));
+        for(int x = 0; x < DW; ++x) {
+            uint32_t want = 0;
+            const bool inside = x >= rctar.left && x < rctar.right &&
+                y >= rctar.top && y < rctar.bottom;
+            if(inside) {
+                const int dx = x - rctar.left;
+                const int dy = y - rctar.top;
+                uint32_t s1 =
+                    s1Pat.second[static_cast<size_t>(rc1.top + dy) * S1W +
+                                 (rc1.left + dx)];
+                uint32_t s2 =
+                    s2Pat.second[static_cast<size_t>(rc2.top + dy) * S2W +
+                                 (rc2.left + dx)];
+                TVPConstAlphaBlend_SD(&want, &s1, &s2, 1, 160);
+            } else {
+                want = dstPat.second[static_cast<size_t>(y) * DW + x];
+            }
+            const uint32_t got =
+                packPixel(std::vector<uint8_t>(row + x * 4, row + x * 4 + 4));
+            for(int c = 0; c < 4; ++c) {
+                const int delta = std::abs(int((got >> (c * 8)) & 0xFFu) -
+                                           int((want >> (c * 8)) & 0xFFu));
+                if(delta > maxDelta)
+                    maxDelta = delta;
+            }
+        }
+    }
+    CHECK(maxDelta <= 1);
+    dst->Release();
+    src1->Release();
+    src2->Release();
+}
+
+// t30：_a/_d 变体在 over 纹理比 dst 高时的接管与像素对拍（tvpgl 独立 oracle）。
+TEST_CASE(
+    "ConstAlphaBlend_SD_a and SD_d take over when over is larger than dst") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    REQUIRE(TVPConstAlphaBlend_SD_a != nullptr);
+    REQUIRE(TVPConstAlphaBlend_SD_d != nullptr);
+
+    const int W = 24, H = 12, SH = 20;
+    std::vector<uint8_t> dstBytes(static_cast<size_t>(W) * H * 4u, 0x55);
+    std::vector<uint8_t> s1Bytes(static_cast<size_t>(W) * SH * 4u);
+    std::vector<uint8_t> s2Bytes(static_cast<size_t>(W) * SH * 4u);
+    std::vector<uint32_t> pat1(static_cast<size_t>(W) * SH, 0);
+    std::vector<uint32_t> pat2(static_cast<size_t>(W) * SH, 0);
+    for(int y = 0; y < SH; ++y) {
+        uint8_t *r1 = s1Bytes.data() + static_cast<size_t>(y) * W * 4u;
+        uint8_t *r2 = s2Bytes.data() + static_cast<size_t>(y) * W * 4u;
+        for(int x = 0; x < W; ++x) {
+            r1[x * 4 + 0] = static_cast<uint8_t>(30 + x * 4 + y * 3);
+            r1[x * 4 + 1] = static_cast<uint8_t>(50 + x * 3 + y * 5);
+            r1[x * 4 + 2] = static_cast<uint8_t>(70 + x * 2 + y * 7);
+            r1[x * 4 + 3] = static_cast<uint8_t>(90 + x + y);
+            r2[x * 4 + 0] = static_cast<uint8_t>(210 - x * 3 + y * 4);
+            r2[x * 4 + 1] = static_cast<uint8_t>(160 + x * 2 - y * 3);
+            r2[x * 4 + 2] = static_cast<uint8_t>(110 - x * 2 + y * 5);
+            r2[x * 4 + 3] = static_cast<uint8_t>(50 + x * 2 + y);
+            pat1[static_cast<size_t>(y) * W + x] =
+                packPixel(std::vector<uint8_t>(r1 + x * 4, r1 + x * 4 + 4));
+            pat2[static_cast<size_t>(y) * W + x] =
+                packPixel(std::vector<uint8_t>(r2 + x * 4, r2 + x * 4 + 4));
+        }
+    }
+    auto runVariant = [&](const char *opName,
+                          void (*oracle)(tjs_uint32 *, const tjs_uint32 *,
+                                         const tjs_uint32 *, tjs_int,
+                                         tjs_int)) {
+        INFO("op=" << opName);
+        iTVPTexture2D *dst = f.Hardware->CreateTexture2D(
+            dstBytes.data(), W * 4, W, H, TVPTextureFormat::RGBA, 0);
+        iTVPTexture2D *src1 = f.Hardware->CreateTexture2D(
+            s1Bytes.data(), W * 4, W, SH, TVPTextureFormat::RGBA, 0);
+        iTVPTexture2D *src2 = f.Hardware->CreateTexture2D(
+            s2Bytes.data(), W * 4, W, SH, TVPTextureFormat::RGBA, 0);
+        REQUIRE(dst != nullptr);
+        REQUIRE(src1 != nullptr);
+        REQUIRE(src2 != nullptr);
+        iTVPRenderMethod *method = f.Hardware->GetRenderMethod(opName, nullptr);
+        REQUIRE(method != nullptr);
+        const int opaId = method->EnumParameterID("opacity");
+        REQUIRE(opaId >= 0);
+        method->SetParameterOpa(opaId, 160);
+        std::pair<iTVPTexture2D *, tTVPRect> textures[2] = {
+            { src1, tTVPRect(0, 0, W, H) }, { src2, tTVPRect(0, 0, W, H) }
+        };
+        REQUIRE_FALSE(RunSwallowingRefusal([&] {
+            f.Hardware->OperateRect(method, dst, dst, tTVPRect(0, 0, W, H),
+                                    tRenderTexRectArray(textures));
+        }));
+        CHECK(TakenOverOnGpu(opName));
+        int maxDelta = 0;
+        for(int y = 0; y < H; ++y) {
+            const auto *row =
+                static_cast<const uint8_t *>(dst->GetScanLineForRead(y));
+            for(int x = 0; x < W; ++x) {
+                uint32_t want = 0;
+                const uint32_t s1 = pat1[static_cast<size_t>(y) * W + x];
+                const uint32_t s2 = pat2[static_cast<size_t>(y) * W + x];
+                oracle(&want, &s1, &s2, 1, 160);
+                const uint32_t got = packPixel(
+                    std::vector<uint8_t>(row + x * 4, row + x * 4 + 4));
+                for(int c = 0; c < 4; ++c) {
+                    const int delta = std::abs(int((got >> (c * 8)) & 0xFFu) -
+                                               int((want >> (c * 8)) & 0xFFu));
+                    if(delta > maxDelta)
+                        maxDelta = delta;
+                }
+            }
+        }
+        CHECK(maxDelta <= 1);
+        dst->Release();
+        src1->Release();
+        src2->Release();
+    };
+    runVariant("ConstAlphaBlend_SD_a", TVPConstAlphaBlend_SD_a);
+    runVariant("ConstAlphaBlend_SD_d", TVPConstAlphaBlend_SD_d);
+}
+
+// t30：别名策略——over(src2) 先快照成独立纹理，所以 dst==src2（读写目标本身）与
+// src1==src2（两源同图）都能接管；dst==src1（采样正在绘制的纹理）显式拒绝为
+// alias。
+TEST_CASE("ConstAlphaBlend_SD supports over aliases and rejects dst==src1") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    REQUIRE(TVPConstAlphaBlend_SD != nullptr);
+
+    const int W = 24, H = 12, SH = 16;
+    auto makePattern = [](int w, int h, int seed) {
+        std::vector<uint8_t> px(static_cast<size_t>(w) * h * 4u);
+        std::vector<uint32_t> packed(static_cast<size_t>(w) * h);
+        for(int y = 0; y < h; ++y) {
+            for(int x = 0; x < w; ++x) {
+                const size_t o = (static_cast<size_t>(y) * w + x) * 4u;
+                px[o + 0] = static_cast<uint8_t>(25 + seed + x * 6 + y * 3);
+                px[o + 1] = static_cast<uint8_t>(45 + seed * 2 + x * 3 + y * 5);
+                px[o + 2] = static_cast<uint8_t>(65 + seed * 3 + x * 2 + y * 7);
+                px[o + 3] = static_cast<uint8_t>(seed == 4 ? 128 : 200);
+                packed[static_cast<size_t>(y) * w + x] = packPixel(
+                    std::vector<uint8_t>(px.begin() + o, px.begin() + o + 4));
+            }
+        }
+        return std::make_pair(px, packed);
+    };
+    auto dPat = makePattern(W, H, 1);
+    auto sPat = makePattern(W, SH, 2);
+    auto tPat = makePattern(W, SH, 3);
+    iTVPRenderMethod *method =
+        f.Hardware->GetRenderMethod("ConstAlphaBlend_SD", nullptr);
+    REQUIRE(method != nullptr);
+    const int opaId = method->EnumParameterID("opacity");
+    REQUIRE(opaId >= 0);
+    method->SetParameterOpa(opaId, 160);
+    const tTVPRect full(0, 0, W, H);
+
+    auto compareAll = [&](iTVPTexture2D *dst, const auto &oraclePixels) {
+        int maxDelta = 0;
+        for(int y = 0; y < H; ++y) {
+            const auto *row =
+                static_cast<const uint8_t *>(dst->GetScanLineForRead(y));
+            for(int x = 0; x < W; ++x) {
+                const uint32_t want =
+                    oraclePixels[static_cast<size_t>(y) * W + x];
+                const uint32_t got = packPixel(
+                    std::vector<uint8_t>(row + x * 4, row + x * 4 + 4));
+                for(int c = 0; c < 4; ++c) {
+                    const int delta = std::abs(int((got >> (c * 8)) & 0xFFu) -
+                                               int((want >> (c * 8)) & 0xFFu));
+                    if(delta > maxDelta)
+                        maxDelta = delta;
+                }
+            }
+        }
+        CHECK(maxDelta <= 1);
+    };
+
+    // (1) dst == src2：over 就是目标本身。
+    {
+        iTVPTexture2D *dst = f.Hardware->CreateTexture2D(
+            dPat.first.data(), W * 4, W, H, TVPTextureFormat::RGBA, 0);
+        iTVPTexture2D *src1 = f.Hardware->CreateTexture2D(
+            sPat.first.data(), W * 4, W, SH, TVPTextureFormat::RGBA, 0);
+        REQUIRE(dst != nullptr);
+        REQUIRE(src1 != nullptr);
+        std::pair<iTVPTexture2D *, tTVPRect> textures[2] = { { src1, full },
+                                                             { dst, full } };
+        REQUIRE_FALSE(RunSwallowingRefusal([&] {
+            f.Hardware->OperateRect(method, dst, dst, full,
+                                    tRenderTexRectArray(textures));
+        }));
+        CHECK(TakenOverOnGpu("ConstAlphaBlend_SD"));
+        std::vector<uint32_t> oracle(static_cast<size_t>(W) * H, 0);
+        for(int y = 0; y < H; ++y)
+            for(int x = 0; x < W; ++x) {
+                uint32_t s1 = sPat.second[static_cast<size_t>(y) * W + x];
+                uint32_t s2 = dPat.second[static_cast<size_t>(y) * W + x];
+                TVPConstAlphaBlend_SD(&oracle[static_cast<size_t>(y) * W + x],
+                                      &s1, &s2, 1, 160);
+            }
+        compareAll(dst, oracle);
+        dst->Release();
+        src1->Release();
+    }
+    // (2) src1 == src2：两源同一张纹理。
+    {
+        iTVPTexture2D *dst = f.Hardware->CreateTexture2D(
+            dPat.first.data(), W * 4, W, H, TVPTextureFormat::RGBA, 0);
+        iTVPTexture2D *both = f.Hardware->CreateTexture2D(
+            tPat.first.data(), W * 4, W, SH, TVPTextureFormat::RGBA, 0);
+        REQUIRE(dst != nullptr);
+        REQUIRE(both != nullptr);
+        std::pair<iTVPTexture2D *, tTVPRect> textures[2] = { { both, full },
+                                                             { both, full } };
+        REQUIRE_FALSE(RunSwallowingRefusal([&] {
+            f.Hardware->OperateRect(method, dst, dst, full,
+                                    tRenderTexRectArray(textures));
+        }));
+        std::vector<uint32_t> oracle(static_cast<size_t>(W) * H, 0);
+        for(int y = 0; y < H; ++y)
+            for(int x = 0; x < W; ++x) {
+                uint32_t s = tPat.second[static_cast<size_t>(y) * W + x];
+                TVPConstAlphaBlend_SD(&oracle[static_cast<size_t>(y) * W + x],
+                                      &s, &s, 1, 160);
+            }
+        compareAll(dst, oracle);
+        dst->Release();
+        both->Release();
+    }
+    // (3) dst == src1：显式拒绝为 alias（非 unspecified）。
+    {
+        iTVPTexture2D *dst = f.Hardware->CreateTexture2D(
+            dPat.first.data(), W * 4, W, H, TVPTextureFormat::RGBA, 0);
+        iTVPTexture2D *src2 = f.Hardware->CreateTexture2D(
+            sPat.first.data(), W * 4, W, SH, TVPTextureFormat::RGBA, 0);
+        REQUIRE(dst != nullptr);
+        REQUIRE(src2 != nullptr);
+        std::pair<iTVPTexture2D *, tTVPRect> textures[2] = { { dst, full },
+                                                             { src2, full } };
+        const long long beforeCompose = SoftwareCompositionCount();
+        const long long beforeAlias = FallbackCount("alias");
+        const bool refused = RunSwallowingRefusal([&] {
+            f.Hardware->OperateRect(method, dst, dst, full,
+                                    tRenderTexRectArray(textures));
+        });
+        CHECK(refused);
+        CHECK(SoftwareCompositionCount() == beforeCompose + 1);
+        CHECK(FallbackCount("alias") == beforeAlias + 1);
+        const SoftwareCompositionRecord record = LastSoftwareComposition();
+        CHECK(record.method == "ConstAlphaBlend_SD");
+        CHECK(record.kind == "alias");
+        dst->Release();
+        src2->Release();
+    }
+}
+
+// t30：格式检查——SD 是 RGBA 管线，Gray（R8）目标/源必须按 NotHybrid 拒绝且不进
+// 设备；BlendWithOverRect 对直接调用方也做同样的防御性检查。
+TEST_CASE("ConstAlphaBlend_SD rejects non-RGBA textures") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    auto *dev = krkr::sdl::gpu::AcquireSharedDevice();
+    REQUIRE(dev != nullptr);
+
+    const int W = 16, H = 8;
+    std::vector<uint8_t> rgbaBytes(static_cast<size_t>(W) * H * 4u, 0x60);
+    std::vector<uint8_t> grayBytes(static_cast<size_t>(W) * H, 0x40);
+    auto *rgbaSoftA = new LocalTexture(W, H, rgbaBytes);
+    auto *rgbaSoftB = new LocalTexture(W, H, rgbaBytes);
+    auto *rgbaSoftC = new LocalTexture(W, H, rgbaBytes);
+    auto *graySoft = new LocalTexture(W, H, grayBytes, TVPTextureFormat::Gray);
+    HybridTexture rgbaA(*dev, rgbaSoftA);
+    HybridTexture rgbaB(*dev, rgbaSoftB);
+    HybridTexture rgbaC(*dev, rgbaSoftC);
+    HybridTexture gray(*dev, graySoft);
+    rgbaSoftA->Release();
+    rgbaSoftB->Release();
+    rgbaSoftC->Release();
+    graySoft->Release();
+    REQUIRE(rgbaA.EnsureGpu());
+    REQUIRE(rgbaB.EnsureGpu());
+    REQUIRE(rgbaC.EnsureGpu());
+    REQUIRE(gray.EnsureGpu());
+
+    iTVPRenderMethod *method =
+        f.Hardware->GetRenderMethod("ConstAlphaBlend_SD", nullptr);
+    REQUIRE(method != nullptr);
+    const tTVPRect full(0, 0, W, H);
+    auto expectNotHybrid = [&](iTVPTexture2D *dst, iTVPTexture2D *src1,
+                               iTVPTexture2D *src2) {
+        std::pair<iTVPTexture2D *, tTVPRect> textures[2] = { { src1, full },
+                                                             { src2, full } };
+        const long long beforeCompose = SoftwareCompositionCount();
+        const long long beforeKind = FallbackCount("notHybrid");
+        const bool refused = RunSwallowingRefusal([&] {
+            f.Hardware->OperateRect(method, dst, dst, full,
+                                    tRenderTexRectArray(textures));
+        });
+        CHECK(refused);
+        CHECK(SoftwareCompositionCount() == beforeCompose + 1);
+        CHECK(FallbackCount("notHybrid") == beforeKind + 1);
+        const SoftwareCompositionRecord record = LastSoftwareComposition();
+        CHECK(record.method == "ConstAlphaBlend_SD");
+        CHECK(record.kind == "notHybrid");
+    };
+    expectNotHybrid(&rgbaA, &gray, &rgbaB); // src1 非 RGBA
+    expectNotHybrid(&rgbaA, &rgbaB, &gray); // over/src2 非 RGBA
+    expectNotHybrid(&gray, &rgbaA, &rgbaB); // 目标非 RGBA
+
+    // 直接调用 BlendWithOverRect：格式不匹配在进入设备前就返回 false 并写
+    // lastError。
+    Texture dstT(*dev, W, H, rgbaBytes.data(), W * 4, true,
+                 TVPTextureFormat::RGBA);
+    Texture srcT(*dev, W, H, rgbaBytes.data(), W * 4, true,
+                 TVPTextureFormat::RGBA);
+    Texture overT(*dev, W, H, rgbaBytes.data(), W * 4, true,
+                  TVPTextureFormat::RGBA);
+    Texture grayT(*dev, W, H, grayBytes.data(), W, true,
+                  TVPTextureFormat::Gray);
+    BlendRegion region;
+    region.x = 0;
+    region.y = 0;
+    region.w = W;
+    region.h = H;
+    region.srcX = 0;
+    region.srcY = 0;
+    region.srcW = W;
+    region.srcH = H;
+    CHECK_FALSE(dev->BlendWithOverRect(dstT, grayT,
+                                       DstBlendOp::ConstAlphaBlendSd, 255, 0,
+                                       overT, 0, 0, region));
+    CHECK(dev->LastError().find("RGBA") != std::string::npos);
+    CHECK_FALSE(dev->BlendWithOverRect(dstT, srcT,
+                                       DstBlendOp::ConstAlphaBlendSd, 255, 0,
+                                       grayT, 0, 0, region));
+    CHECK_FALSE(dev->BlendWithOverRect(grayT, srcT,
+                                       DstBlendOp::ConstAlphaBlendSd, 255, 0,
+                                       overT, 0, 0, region));
+    CHECK(dev->LastError().find("RGBA") != std::string::npos);
+}
+
+// t30：最小方法对象，只用于让 TryGpuFill 的"颜色/不透明度参数缺失"分支可测
+// （真实原型都有参数，触发不到这些拒绝路径）。
+namespace {
+    class ParamFakeMethod final : public iTVPRenderMethod {
+    public:
+        ParamFakeMethod(const char *name, int colorId, bool colorQueryOk,
+                        int opacityId, bool opacityQueryOk,
+                        unsigned int color = 0x11223344u, int opacity = 200) :
+            colorId_(colorId), colorQueryOk_(colorQueryOk),
+            opacityId_(opacityId), opacityQueryOk_(opacityQueryOk),
+            color_(color), opacity_(opacity) {
+            SetName(name);
+        }
+        int EnumParameterID(const char *name) override {
+            if(std::strcmp(name, "color") == 0)
+                return colorId_;
+            if(std::strcmp(name, "opacity") == 0)
+                return opacityId_;
+            return -1;
+        }
+        bool QueryParameterColor4B(int, unsigned int &clr) override {
+            if(!colorQueryOk_)
+                return false;
+            clr = color_;
+            return true;
+        }
+        bool QueryParameterOpa(int, int &v) override {
+            if(!opacityQueryOk_)
+                return false;
+            v = opacity_;
+            return true;
+        }
+
+    private:
+        int colorId_;
+        bool colorQueryOk_;
+        int opacityId_;
+        bool opacityQueryOk_;
+        unsigned int color_;
+        int opacity_;
+    };
+} // namespace
+
+// t30：颜色与不透明度检查拆分——缺 color → NoColor；缺 opacity → NoOpacity。
+TEST_CASE("fill color and opacity failures record NoColor and NoOpacity") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    const int W = 16, H = 8;
+    std::vector<uint8_t> bytes(static_cast<size_t>(W) * H * 4u, 0x33);
+    iTVPTexture2D *dst = f.Hardware->CreateTexture2D(bytes.data(), W * 4, W, H,
+                                                     TVPTextureFormat::RGBA, 0);
+    REQUIRE(dst != nullptr);
+    const tTVPRect full(0, 0, W, H);
+    auto expectKind = [&](ParamFakeMethod &m, const char *wantKind) {
+        INFO("method=" << m.GetName() << " want=" << wantKind);
+        const long long beforeCompose = SoftwareCompositionCount();
+        const long long beforeKind = FallbackCount(wantKind);
+        const bool refused = RunSwallowingRefusal([&] {
+            f.Hardware->OperateRect(&m, dst, dst, full, tRenderTexRectArray());
+        });
+        CHECK(refused);
+        CHECK(SoftwareCompositionCount() == beforeCompose + 1);
+        CHECK(FallbackCount(wantKind) == beforeKind + 1);
+        const SoftwareCompositionRecord record = LastSoftwareComposition();
+        CHECK(record.method == m.GetName());
+        CHECK(record.kind == wantKind);
+    };
+    // colorId < 0 → NoColor
+    {
+        ParamFakeMethod m("ConstColorAlphaBlend_d", -1, false, 0, true);
+        expectKind(m, "noColor");
+    }
+    // QueryParameterColor4B 失败 → NoColor
+    {
+        ParamFakeMethod m("ConstColorAlphaBlend_d", 0, false, 1, true);
+        expectKind(m, "noColor");
+    }
+    // opaId < 0 → NoOpacity（不是 NoColor）
+    {
+        ParamFakeMethod m("ConstColorAlphaBlend_d", 0, true, -1, false);
+        expectKind(m, "noOpacity");
+    }
+    // QueryParameterOpa 失败 → NoOpacity（不是 NoColor）
+    {
+        ParamFakeMethod m("ConstColorAlphaBlend_d", 0, true, 1, false);
+        expectKind(m, "noOpacity");
+    }
+    // FillMask 缺 opacity → NoOpacity
+    {
+        ParamFakeMethod m("FillMask", -1, false, -1, false);
+        expectKind(m, "noOpacity");
+    }
+    dst->Release();
+}
+
+// t30：SD 拒绝分类——零尺寸 → geometry、倒置目标矩形 → flip、别名 → alias；
+// 以及错误纹理数/空目标矩形（ColorMap 纹理数、Filter 空/倒置目标矩形）不落
+// unspecified。
+TEST_CASE("ConstAlphaBlend_SD refusals record a fallback kind") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    auto *dev = krkr::sdl::gpu::AcquireSharedDevice();
+    REQUIRE(dev != nullptr);
+
+    const int W = 16, H = 8;
+    std::vector<uint8_t> bytes(static_cast<size_t>(W) * H * 4u, 0x44);
+    auto *dSoft = new LocalTexture(W, H, bytes);
+    auto *s1Soft = new LocalTexture(W, H, bytes);
+    auto *s2Soft = new LocalTexture(W, H, bytes);
+    HybridTexture dst(*dev, dSoft);
+    HybridTexture src1(*dev, s1Soft);
+    HybridTexture src2(*dev, s2Soft);
+    dSoft->Release();
+    s1Soft->Release();
+    s2Soft->Release();
+    REQUIRE(dst.EnsureGpu());
+    REQUIRE(src1.EnsureGpu());
+    REQUIRE(src2.EnsureGpu());
+
+    iTVPRenderMethod *method =
+        f.Hardware->GetRenderMethod("ConstAlphaBlend_SD", nullptr);
+    REQUIRE(method != nullptr);
+    const tTVPRect full(0, 0, W, H);
+    const long long beforeCompose = SoftwareCompositionCount();
+    auto refusedAs = [&](const tTVPRect &rctar, iTVPTexture2D *a, tTVPRect ra,
+                         iTVPTexture2D *b, tTVPRect rb, const char *wantKind) {
+        std::pair<iTVPTexture2D *, tTVPRect> textures[2] = { { a, ra },
+                                                             { b, rb } };
+        const long long beforeKind = FallbackCount(wantKind);
+        const bool refused = RunSwallowingRefusal([&] {
+            f.Hardware->OperateRect(method, &dst, &dst, rctar,
+                                    tRenderTexRectArray(textures));
+        });
+        CHECK(refused);
+        CHECK(FallbackCount(wantKind) == beforeKind + 1);
+        const SoftwareCompositionRecord record = LastSoftwareComposition();
+        CHECK(record.method == "ConstAlphaBlend_SD");
+        CHECK(record.kind == wantKind);
+    };
+
+    // 翻转的源矩形：软件 TransBlt 正向步进，不支持翻转 → flip。
+    refusedAs(full, &src1, tTVPRect(W, 0, 0, H), &src2, full, "flip");
+    // over 纹理的矩形越界 → geometry。
+    refusedAs(full, &src1, full, &src2, tTVPRect(4, 4, 20, 12), "geometry");
+    // 源矩形尺寸不等 → geometry（软件 DoRender assert 拒绝）。
+    refusedAs(full, &src1, full, &src2, tTVPRect(0, 0, 8, H), "geometry");
+    // 零尺寸矩形 → geometry（不是 flip）。
+    refusedAs(full, &src1, tTVPRect(0, 0, 0, H), &src2, full, "geometry");
+    // 倒置目标矩形 → flip。
+    refusedAs(tTVPRect(W, 0, 0, H), &src1, full, &src2, full, "flip");
+    // dst==src1 → alias（见别名用例；这里再断言一次分类记录）。
+    refusedAs(full, &dst, full, &src2, full, "alias");
+    CHECK(SoftwareCompositionCount() == beforeCompose + 6);
+}
+
+TEST_CASE("wrong texture count and empty/reversed target rects record a "
+          "fallback kind") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    auto *dev = krkr::sdl::gpu::AcquireSharedDevice();
+    REQUIRE(dev != nullptr);
+
+    const int W = 16, H = 8;
+    std::vector<uint8_t> bytes(static_cast<size_t>(W) * H * 4u, 0x44);
+    auto *dSoft = new LocalTexture(W, H, bytes);
+    auto *sSoft = new LocalTexture(W, H, bytes);
+    HybridTexture dst(*dev, dSoft);
+    HybridTexture src(*dev, sSoft);
+    dSoft->Release();
+    sSoft->Release();
+    REQUIRE(dst.EnsureGpu());
+    REQUIRE(src.EnsureGpu());
+    const tTVPRect full(0, 0, W, H);
+
+    // ApplyColorMap 需要恰好 1 张 Gray 源：传 2 张 → geometry。
+    {
+        iTVPRenderMethod *method =
+            f.Hardware->GetRenderMethod("ApplyColorMap", nullptr);
+        REQUIRE(method != nullptr);
+        std::pair<iTVPTexture2D *, tTVPRect> textures[2] = { { &dst, full },
+                                                             { &src, full } };
+        const long long beforeKind = FallbackCount("geometry");
+        const bool refused = RunSwallowingRefusal([&] {
+            f.Hardware->OperateRect(method, &dst, &dst, full,
+                                    tRenderTexRectArray(textures));
+        });
+        CHECK(refused);
+        CHECK(FallbackCount("geometry") == beforeKind + 1);
+        const SoftwareCompositionRecord record = LastSoftwareComposition();
+        CHECK(record.method == "ApplyColorMap");
+        CHECK(record.kind == "geometry");
+    }
+    // RemoveOpacity 需要 1 张 Gray 源：0 张 → geometry。
+    {
+        iTVPRenderMethod *method =
+            f.Hardware->GetRenderMethod("RemoveOpacity", nullptr);
+        REQUIRE(method != nullptr);
+        const bool refused = RunSwallowingRefusal([&] {
+            f.Hardware->OperateRect(method, &dst, &dst, full,
+                                    tRenderTexRectArray());
+        });
+        CHECK(refused);
+        const SoftwareCompositionRecord record = LastSoftwareComposition();
+        CHECK(record.method == "RemoveOpacity");
+        CHECK(record.kind == "geometry");
+    }
+    // RemoveConstOpacity（无源）：空目标矩形 → geometry；倒置目标矩形 → flip。
+    {
+        iTVPRenderMethod *method =
+            f.Hardware->GetRenderMethod("RemoveConstOpacity", nullptr);
+        REQUIRE(method != nullptr);
+        for(const auto &c : { std::make_pair(tTVPRect(0, 0, 0, H), "geometry"),
+                              std::make_pair(tTVPRect(W, 0, 0, H), "flip") }) {
+            INFO("want=" << c.second);
+            const bool refused = RunSwallowingRefusal([&] {
+                f.Hardware->OperateRect(method, &dst, &dst, c.first,
+                                        tRenderTexRectArray());
+            });
+            CHECK(refused);
+            const SoftwareCompositionRecord record = LastSoftwareComposition();
+            CHECK(record.method == "RemoveConstOpacity");
+            CHECK(record.kind == c.second);
+        }
+    }
+}
+
+// t30：自拷贝（dst==src）的双采样混合路径必须记录类别（与 TryGpuAlphaD 一致
+// 记 NotHybrid），不能落到 kind=unspecified。
+TEST_CASE("AlphaBlend and PsAlphaBlend self-copy record a fallback kind") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    const int W = 16, H = 8;
+    const tTVPRect full(0, 0, W, H);
+    for(const char *name : { "AlphaBlend", "PsAlphaBlend" }) {
+        INFO("method=" << name);
+        std::vector<uint8_t> bytes(static_cast<size_t>(W) * H * 4u, 0x33);
+        iTVPTexture2D *tex = f.Hardware->CreateTexture2D(
+            bytes.data(), W * 4, W, H, TVPTextureFormat::RGBA, 0);
+        REQUIRE(tex != nullptr);
+        iTVPRenderMethod *method = f.Hardware->GetRenderMethod(name, nullptr);
+        REQUIRE(method != nullptr);
+        std::pair<iTVPTexture2D *, tTVPRect> textures[1] = { { tex, full } };
+        const long long beforeCompose = SoftwareCompositionCount();
+        const long long beforeKind = FallbackCount("notHybrid");
+        const bool refused = RunSwallowingRefusal([&] {
+            f.Hardware->OperateRect(method, tex, tex, full,
+                                    tRenderTexRectArray(textures));
+        });
+        CHECK(refused);
+        CHECK(SoftwareCompositionCount() == beforeCompose + 1);
+        CHECK(FallbackCount("notHybrid") == beforeKind + 1);
+        const SoftwareCompositionRecord record = LastSoftwareComposition();
+        CHECK(record.method == name);
+        CHECK(record.kind == "notHybrid");
+        CHECK(record.kind != "unspecified");
+        tex->Release();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// t18：GPU 侧方法原型的参数 id 稳定性（替代软件管理器原型）。
+//
+// 引擎多处是 `static int id = method->EnumParameterID("opacity")` —— id 会被
+// 跨方法对象缓存，所以每个名字的 id 必须与软件方法类逐名一致（RenderManager.cpp
+// 的 42 处 RegisterRenderMethod + 25 处 REGISER_BLEND_4 共 62 个唯一名字）。
+// ---------------------------------------------------------------------------
+TEST_CASE("method parameter ids match the software method classes") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    enum class Profile {
+        NONE,
+        OPA0,
+        COLOR0,
+        COLOR_OPA1,
+        OPA_COLOR,
+        UNIV,
+        GAMMA,
+        AREA,
+    };
+    struct Row {
+        const char *name;
+        Profile profile;
+    };
+    static const Row kRows[] = {
+        { "ApplyColorMap", Profile::OPA_COLOR },
+        { "ApplyColorMap_d", Profile::OPA_COLOR },
+        { "ApplyColorMap_a", Profile::OPA_COLOR },
+        { "RemoveOpacity", Profile::OPA0 },
+        { "FillARGB", Profile::COLOR0 },
+        { "FillColor", Profile::COLOR0 },
+        { "FillMask", Profile::OPA0 },
+        { "ConstColorAlphaBlend", Profile::COLOR_OPA1 },
+        { "ConstColorAlphaBlend_d", Profile::COLOR_OPA1 },
+        { "ConstColorAlphaBlend_a", Profile::COLOR_OPA1 },
+        { "RemoveConstOpacity", Profile::OPA0 },
+        { "Copy", Profile::NONE },
+        { "CopyColor", Profile::NONE },
+        { "CopyMask", Profile::NONE },
+        { "CopyOpaqueImage", Profile::NONE },
+        { "ConstAlphaBlend", Profile::OPA0 },
+        { "ConstAlphaBlend_a", Profile::OPA0 },
+        { "ConstAlphaBlend_d", Profile::OPA0 },
+        { "AdjustGamma", Profile::GAMMA },
+        { "AdjustGamma_a", Profile::GAMMA },
+        { "ConstAlphaBlend_SD", Profile::OPA0 },
+        { "ConstAlphaBlend_SD_a", Profile::OPA0 },
+        { "ConstAlphaBlend_SD_d", Profile::OPA0 },
+        { "AlphaBlend_SD", Profile::OPA0 },
+        { "UnivTransBlend_d", Profile::UNIV },
+        { "UnivTransBlend_a", Profile::UNIV },
+        { "UnivTransBlend", Profile::UNIV },
+        { "AlphaBlend_d", Profile::OPA0 },
+        { "AlphaBlend_a", Profile::OPA0 },
+        { "PerspectiveAlphaBlend_a", Profile::OPA0 },
+        { "AdditiveAlphaBlend_a", Profile::OPA0 },
+        { "AlphaToAdditiveAlpha", Profile::NONE },
+        { "AdditiveAlphaToAlpha", Profile::NONE },
+        { "DoGrayScale", Profile::NONE },
+        { "BoxBlur", Profile::AREA },
+        { "BoxBlurAlpha", Profile::AREA },
+        { "AlphaBlend", Profile::OPA0 },
+        { "AddBlend", Profile::OPA0 },
+        { "SubBlend", Profile::OPA0 },
+        { "MulBlend", Profile::OPA0 },
+        { "MulBlend_HDA", Profile::OPA0 },
+        { "ColorDodgeBlend", Profile::OPA0 },
+        { "DarkenBlend", Profile::OPA0 },
+        { "LightenBlend", Profile::OPA0 },
+        { "ScreenBlend", Profile::OPA0 },
+        { "AdditiveAlphaBlend", Profile::OPA0 },
+        { "PsAlphaBlend", Profile::OPA0 },
+        { "PsAddBlend", Profile::OPA0 },
+        { "PsSubBlend", Profile::OPA0 },
+        { "PsMulBlend", Profile::OPA0 },
+        { "PsScreenBlend", Profile::OPA0 },
+        { "PsOverlayBlend", Profile::OPA0 },
+        { "PsHardLightBlend", Profile::OPA0 },
+        { "PsSoftLightBlend", Profile::OPA0 },
+        { "PsColorDodgeBlend", Profile::OPA0 },
+        { "PsColorDodge5Blend", Profile::OPA0 },
+        { "PsColorBurnBlend", Profile::OPA0 },
+        { "PsLightenBlend", Profile::OPA0 },
+        { "PsDarkenBlend", Profile::OPA0 },
+        { "PsDiffBlend", Profile::OPA0 },
+        { "PsDiff5Blend", Profile::OPA0 },
+        { "PsExclusionBlend", Profile::OPA0 },
+    };
+    // 每个名字：非空、opacity 的 id 与 profile 一致。
+    for(const Row &row : kRows) {
+        INFO("method=" << row.name);
+        iTVPRenderMethod *method = f.Hardware->GetRenderMethod(row.name);
+        REQUIRE(method != nullptr);
+        const int opaId = method->EnumParameterID("opacity");
+        int wantOpa = -1;
+        switch(row.profile) {
+            case Profile::OPA0:
+            case Profile::OPA_COLOR:
+                wantOpa = 0;
+                break;
+            case Profile::COLOR_OPA1:
+                wantOpa = 1;
+                break;
+            default:
+                wantOpa = -1;
+                break;
+        }
+        CHECK(opaId == wantOpa);
+        // 非 opacity 参数也逐类核对（参数 id 与软件类一致）。
+        if(row.profile == Profile::UNIV) {
+            CHECK(method->EnumParameterID("phase") == 0);
+            CHECK(method->EnumParameterID("vague") == 1);
+            CHECK(method->EnumParameterID("blendTable") == 2);
+        } else if(row.profile == Profile::GAMMA) {
+            CHECK(method->EnumParameterID("gammaAdjustData") == 0);
+        } else if(row.profile == Profile::AREA) {
+            CHECK(method->EnumParameterID("area_left") == 0);
+            CHECK(method->EnumParameterID("area_top") == 1);
+            CHECK(method->EnumParameterID("area_right") == 2);
+            CHECK(method->EnumParameterID("area_bottom") == 3);
+        }
+        // color：非 blend 装饰家族给出与软件类一致的 id；blend 装饰家族
+        // （AlphaBlend/Ps*/SD/Const* 等）的 color 是 GPU 双采样参数，另测。
+        if(row.profile == Profile::COLOR0)
+            CHECK(method->EnumParameterID("color") == 0);
+        else if(row.profile == Profile::COLOR_OPA1 ||
+                row.profile == Profile::OPA_COLOR) {
+            const int colorId = method->EnumParameterID("color");
+            CHECK(colorId >= 0);
+            const bool plainColorId =
+                colorId == (row.profile == Profile::COLOR_OPA1 ? 0 : 1);
+            const bool blendColorId =
+                method->EnumParameterID("alpha_threshold") >= 0;
+            CHECK((plainColorId || blendColorId));
+        } else if(row.profile == Profile::NONE) {
+            // 无参数类（CopyMask/ConstAlphaBlend_SD* 等）没有 color 原型参数；
+            // 但若该名字属于双采样混合家族（blend 装饰会挂 alpha_threshold），
+            // color 会返回 GPU 专有的混合色 id（>= 0）。两者只能二选一。
+            const bool colorAbsent = method->EnumParameterID("color") == -1;
+            const bool blendDecorated =
+                method->EnumParameterID("alpha_threshold") >= 0;
+            CHECK((colorAbsent || blendDecorated));
+            CHECK(method->EnumParameterID("opacity") == -1);
+        }
+    }
+
+    // 未注册的名字：与软件实现一致返回 nullptr。
+    // ReportUnsupportedOperation 会弹原生提示框（软件实现同路径），无头测试里
+    // 必须临时抑制，否则会阻塞在 NSAlert 上。
+    {
+        struct DialogScope {
+            bool previous = TVPModalDialogsSuppressed();
+            ~DialogScope() { TVPSetModalDialogsSuppressed(previous); }
+        } dialogScope;
+        TVPSetModalDialogsSuppressed(true);
+        CHECK(f.Hardware->GetRenderMethod("NoSuchMethod") == nullptr);
+    }
+
+    // 跨方法缓存：同一家族的 id 可直接用在另一方法对象上。
+    iTVPRenderMethod *a = f.Hardware->GetRenderMethod("PsAddBlend");
+    iTVPRenderMethod *b = f.Hardware->GetRenderMethod("PsSubBlend");
+    REQUIRE(a != nullptr);
+    REQUIRE(b != nullptr);
+    const int cachedOpa = a->EnumParameterID("opacity");
+    CHECK(cachedOpa == 0);
+    b->SetParameterOpa(cachedOpa, 77);
+    int readBack = -1;
+    CHECK(b->QueryParameterOpa(cachedOpa, readBack));
+    CHECK(readBack == 77);
+
+    // 参数值语义（原来由软件方法类提供）：
+    //   * FillARGB 的 color 能设能读（GPU 填充取它）；
+    //   * UnivTransBlend 写 phase 生成混合表、vague 可读，blendTable 取回非空；
+    //   * AdjustGamma 的 SetParameterPtr 生成定点表，查询返回转换后的表。
+    iTVPRenderMethod *fill = f.Hardware->GetRenderMethod("FillARGB");
+    REQUIRE(fill != nullptr);
+    const int fillColorId = fill->EnumParameterID("color");
+    REQUIRE(fillColorId >= 0);
+    fill->SetParameterColor4B(fillColorId, 0xFF123456u);
+    unsigned int fillColor = 0;
+    CHECK(fill->QueryParameterColor4B(fillColorId, fillColor));
+    CHECK(fillColor == 0xFF123456u);
+
+    iTVPRenderMethod *univ = f.Hardware->GetRenderMethod("UnivTransBlend");
+    REQUIRE(univ != nullptr);
+    const int phaseId = univ->EnumParameterID("phase");
+    const int vagueId = univ->EnumParameterID("vague");
+    const int tableId = univ->EnumParameterID("blendTable");
+    univ->SetParameterInt(phaseId, 40);
+    univ->SetParameterInt(vagueId, 600);
+    int phaseOut = -1, vagueOut = -1;
+    const void *table = nullptr;
+    CHECK(univ->QueryParameterInt(phaseId, phaseOut));
+    CHECK(phaseOut == 40);
+    CHECK(univ->QueryParameterInt(vagueId, vagueOut));
+    CHECK(vagueOut == 600);
+    CHECK(univ->QueryParameterPtr(tableId, table));
+    CHECK(table != nullptr);
+
+    iTVPRenderMethod *gamma = f.Hardware->GetRenderMethod("AdjustGamma");
+    REQUIRE(gamma != nullptr);
+    const int gammaId = gamma->EnumParameterID("gammaAdjustData");
+    REQUIRE(gammaId == 0);
+    tTVPGLGammaAdjustData adjust{};
+    adjust.RGamma = adjust.GGamma = adjust.BGamma = 1.0f;
+    adjust.RFloor = adjust.GFloor = adjust.BFloor = 0;
+    adjust.RCeil = adjust.GCeil = adjust.BCeil = 255;
+    gamma->SetParameterPtr(gammaId, &adjust);
+    const void *gammaOut = nullptr;
+    CHECK(gamma->QueryParameterPtr(gammaId, gammaOut));
+    CHECK(gammaOut != nullptr);
+
+    iTVPRenderMethod *blur = f.Hardware->GetRenderMethod("BoxBlur");
+    REQUIRE(blur != nullptr);
+    const int areaId = blur->EnumParameterID("area_right");
+    blur->SetParameterInt(areaId, 9);
+    int areaOut = 0;
+    CHECK(blur->QueryParameterInt(areaId, areaOut));
+    CHECK(areaOut == 9);
+}
+
+// ---------------------------------------------------------------------------
+// t19：Gray（8bpp）位图迁出软件管理器——存储与绘制都走 GPU 管理器。
+// ---------------------------------------------------------------------------
+TEST_CASE("Gray bitmaps are GPU-resident and fill through the R8 path") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 8bpp 与 32bpp 位图的 GetRenderManager() 都返回 GPU 管理器。
+    tTVPBaseBitmap gray(4, 4, 8);
+    CHECK(gray.GetRenderManager() == TVPGetRenderManager());
+    REQUIRE(gray.GetTexture() != nullptr);
+    REQUIRE(gray.GetTexture()->GetFormat() == TVPTextureFormat::Gray);
+
+    // 整幅 Fill：值 0x7F 经 FillARGB(0x7F) → GPU R8 填充管线落到 CPU 镜像。
+    gray.Fill(tTVPRect(0, 0, 4, 4), 0x7Fu);
+    for(int y = 0; y < 4; ++y) {
+        const auto *row = static_cast<const uint8_t *>(
+            gray.GetTexture()->GetScanLineForRead(static_cast<tjs_uint>(y)));
+        REQUIRE(row != nullptr);
+        for(int x = 0; x < 4; ++x) {
+            INFO("x=" << x << " y=" << y);
+            CHECK(row[x] == 0x7Fu);
+        }
+    }
+
+    // 子矩形 Fill（视口/裁剪走同一条 R8 管线）：只有 (1,1)-(3,3) 变成 0x20。
+    gray.Fill(tTVPRect(1, 1, 3, 3), 0x20u);
+    for(int y = 0; y < 4; ++y) {
+        const auto *row = static_cast<const uint8_t *>(
+            gray.GetTexture()->GetScanLineForRead(static_cast<tjs_uint>(y)));
+        for(int x = 0; x < 4; ++x) {
+            const uint8_t want =
+                (x >= 1 && x < 3 && y >= 1 && y < 3) ? 0x20u : 0x7Fu;
+            INFO("x=" << x << " y=" << y);
+            CHECK(row[x] == want);
+        }
+    }
+
+    // 32bpp 位图同样返回 GPU 管理器（t15 起已是）。
+    tTVPBaseBitmap rgba(4, 4, 32);
+    CHECK(rgba.GetRenderManager() == TVPGetRenderManager());
+}
+
+// ---------------------------------------------------------------------------
+// t20：默认配置下 GPU 是唯一像素权威——大纹理的 CPU 镜像在 GPU 落笔后被
+// 释放；CPU 读像素时按需物化（下载，**不**产生新的上传）；再画一笔也不
+// 会因为镜像存在而回传。
+// ---------------------------------------------------------------------------
+TEST_CASE("GPU authority drops large CPU mirrors by default, rebuild is a "
+          "download") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 1.25MB(640x512x4) ≥ 1MB 阈值：默认权威托管会释放镜像。
+    iTVPTexture2D *tex = f.Hardware->CreateTexture2D(nullptr, 0, 640u, 512u,
+                                                     TVPTextureFormat::RGBA, 0);
+    REQUIRE(tex != nullptr);
+    auto *hybrid = dynamic_cast<HybridTexture *>(tex);
+    REQUIRE(hybrid != nullptr);
+    CHECK_FALSE(hybrid->CpuMirrorDropped());
+
+    iTVPRenderMethod *fill = f.Hardware->GetRenderMethod("FillARGB", nullptr);
+    REQUIRE(fill != nullptr);
+    const int colorId = fill->EnumParameterID("color");
+    REQUIRE(colorId >= 0);
+    fill->SetParameterColor4B(colorId, 0xFF112233u);
+    const auto beforeFill = SnapshotTransferStats();
+    f.Hardware->OperateRect(fill, tex, tex, tTVPRect(0, 0, 640, 512),
+                            tRenderTexRectArray());
+    const auto afterFill = SnapshotTransferStats();
+    // GPU 落笔后镜像被释放（默认行为，不再需要 KRKR2_GPU_DROP_CPU）。
+    CHECK(hybrid->CpuMirrorDropped());
+
+    // CPU 读像素：按需物化 = 一次回读；上传次数不变（重建不产生上传）。
+    const void *row = tex->GetScanLineForRead(0);
+    REQUIRE(row != nullptr);
+    const auto afterRead = SnapshotTransferStats();
+    CHECK_FALSE(hybrid->CpuMirrorDropped());
+    CHECK(afterRead.uploads == afterFill.uploads);
+    CHECK(afterRead.uploadBytes == afterFill.uploadBytes);
+    CHECK(afterRead.readbacks == afterFill.readbacks + 1);
+    CHECK(pixelAt(std::vector<uint8_t>(static_cast<const uint8_t *>(row),
+                                       static_cast<const uint8_t *>(row) + 4),
+                  0) == 0xFF112233u);
+    (void)beforeFill;
+
+    // 再画一笔 GPU：镜像虽然存在，但 GPU 副本是权威，不会把 CPU 镜像传上去。
+    f.Hardware->OperateRect(fill, tex, tex, tTVPRect(0, 0, 640, 512),
+                            tRenderTexRectArray());
+    const auto afterSecond = SnapshotTransferStats();
+    CHECK(afterSecond.uploads == afterRead.uploads);
+    CHECK(afterSecond.uploadBytes == afterRead.uploadBytes);
+    CHECK(hybrid->CpuMirrorDropped());
+
+    // 小纹理（<1MB）保留 CPU 镜像：每帧重建的文字位图会被 CPU 重读，释放后
+    // 整幅回读反而更贵（t20 的阈值依据）。
+    iTVPTexture2D *small = f.Hardware->CreateTexture2D(
+        nullptr, 0, 172u, 32u, TVPTextureFormat::RGBA, 0);
+    REQUIRE(small != nullptr);
+    auto *smallHybrid = dynamic_cast<HybridTexture *>(small);
+    REQUIRE(smallHybrid != nullptr);
+    f.Hardware->OperateRect(fill, small, small, tTVPRect(0, 0, 172, 32),
+                            tRenderTexRectArray());
+    CHECK_FALSE(smallHybrid->CpuMirrorDropped());
+
+    small->Release();
+    tex->Release();
 }
 
 // ---------------------------------------------------------------------------
@@ -4562,16 +5715,13 @@ TEST_CASE("hardware keeps IsSoftware while reporting the GPU-composited "
     if(!f.Ready())
         SKIP(f.Why());
 
-    // 像素权威语义不变：hardware 依旧报自己是软件管理器。
+    // 像素权威语义不变：IsSoftware() 是纯语义查询（CPU 镜像是否同步且权威），
+    // hardware 管理器如实报 true；软件渲染管理器已删除，不再有对照实例。
     CHECK(f.Hardware->IsSoftware());
-    CHECK(TVPIsSoftwareRenderManager());
     // 能力查询分开回答。
     CHECK(f.Hardware->IsGpuComposited());
-    // 纯软件后端两项都是“软件/不能 GPU 合成”。
-    CHECK(f.Software->IsSoftware());
-    CHECK_FALSE(f.Software->IsGpuComposited());
-    // 默认实现等价于 !IsSoftware()：用软件管理器当作基类默认行为的样本。
-    CHECK(f.Software->IsGpuComposited() == !f.Software->IsSoftware());
+    // 后端名仍是 hardware（RenderManager 只注册它）。
+    CHECK(std::string(f.Hardware->GetName()) == "hardware");
 }
 
 TEST_CASE("the text fast path switch is off unless explicitly enabled") {
@@ -4624,8 +5774,10 @@ namespace {
         if(opaId >= 0)
             method->SetParameterOpa(opaId, 255);
         std::pair<iTVPTexture2D *, tTVPRect> textures[1] = { { tex, srcRect } };
-        mgr->OperateRect(method, tex, tex, dstRect,
-                         tRenderTexRectArray(textures));
+        krkr::sdl::gpu::RunSwallowingRefusal([&] {
+            mgr->OperateRect(method, tex, tex, dstRect,
+                             tRenderTexRectArray(textures));
+        });
         std::vector<uint8_t> pixels(static_cast<size_t>(w) * h * 4u, 0);
         for(int y = 0; y < h; ++y) {
             const auto *row =
@@ -4643,8 +5795,9 @@ namespace {
                             const tTVPRect &srcRect, const tTVPRect &dstRect) {
         const std::vector<uint8_t> gpu = runSelfStretch(
             f.Hardware, methodName, stretchType, w, h, srcRect, dstRect);
-        const std::vector<uint8_t> soft = runSelfStretch(
-            f.Software, methodName, stretchType, w, h, srcRect, dstRect);
+        // t17：参考值已固化为 golden（录制时与软件参考逐字节一致）。
+        const std::vector<uint8_t> soft = golden::Bytes(
+            golden::AutoName("selfstretch"), std::vector<uint8_t>{});
         REQUIRE(gpu.size() == soft.size());
         int maxDelta = 0;
         for(size_t i = 0; i < gpu.size(); ++i) {
@@ -4719,11 +5872,11 @@ TEST_CASE("scaled self-blit keeps nearest on the software path") {
     }
 }
 
-TEST_CASE("nearest self-blit records the Scale fallback when GPU copy is on") {
+TEST_CASE("nearest self-blit is resampled on the GPU (t12)") {
     using namespace krkr::sdl::gpu;
-    // 打开 KRKR2_GPU_COPY 后，最近邻缩放会进 TryGpuCopy 的双采样派发；GPU 侧
-    // CopyRect 要求等尺寸，于是按 Scale 回退并记账（不是 NotHybrid）。开关在
-    // **首次**构造 hardware 管理器之前设好，用例结束由 RAII 恢复。
+    // t12：最近邻缩放在 GPU 上用权重重采样复刻 ImageOps::resizeNearest 的
+    // double 映射（min(int(x*sw/dw), sw-1)），因此不再回退 Scale，而是真的
+    // 做一次 GPU 重采样；像素仍与软件逐字节一致。
     std::unique_ptr<ScopedEnvOverride> gpuCopyOverride;
     if(!std::getenv("KRKR2_GPU_COPY"))
         gpuCopyOverride =
@@ -4740,9 +5893,9 @@ TEST_CASE("nearest self-blit records the Scale fallback when GPU copy is on") {
     const long long beforeResample = WeightedResampleDrawCount();
     CHECK(selfStretchMaxDelta(f, "Copy", 0, 128, 128, tTVPRect(0, 0, 64, 64),
                               tTVPRect(0, 0, 128, 128)) <= 1);
-    CHECK(FallbackCount("scale") == beforeScale + 1);
-    // 回退路径不重采样。
-    CHECK(WeightedResampleDrawCount() == beforeResample);
+    CHECK(FallbackCount("scale") == beforeScale);
+    // 最近邻缩放走 GPU 重采样（不再回退软件）。
+    CHECK(WeightedResampleDrawCount() == beforeResample + 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -4821,10 +5974,14 @@ namespace {
         if(withSource) {
             std::pair<iTVPTexture2D *, tTVPRect> textures[1] = { { tex,
                                                                    rect } };
-            mgr->OperateRect(method, tex, tex, rect,
-                             tRenderTexRectArray(textures));
+            krkr::sdl::gpu::RunSwallowingRefusal([&] {
+                mgr->OperateRect(method, tex, tex, rect,
+                                 tRenderTexRectArray(textures));
+            });
         } else {
-            mgr->OperateRect(method, tex, tex, rect, tRenderTexRectArray());
+            krkr::sdl::gpu::RunSwallowingRefusal([&] {
+                mgr->OperateRect(method, tex, tex, rect, tRenderTexRectArray());
+            });
         }
         std::vector<uint8_t> out(static_cast<size_t>(w) * h * 4u);
         for(int y = 0; y < h; ++y) {
@@ -4845,8 +6002,8 @@ namespace {
                      const std::vector<uint8_t> &oracle,
                      const tTVPGLGammaAdjustData *gamma = nullptr,
                      const int *area = nullptr, int opa = -1) {
-        const std::vector<uint8_t> soft = runFilter(
-            f.Software, name, pixels, w, h, rect, withSource, gamma, area, opa);
+        const std::vector<uint8_t> soft =
+            golden::Bytes(golden::AutoName("filter"), std::vector<uint8_t>{});
         const std::vector<uint8_t> hw = runFilter(
             f.Hardware, name, pixels, w, h, rect, withSource, gamma, area, opa);
         REQUIRE(hw.size() == soft.size());
@@ -5087,13 +6244,6 @@ TEST_CASE("BoxBlur blurs with the kernel from the area parameters") {
     ManagerFixture f;
     if(!f.Ready())
         SKIP(f.Why());
-    // BoxBlur 的采样器槽位与常量布局本轮只在 Vulkan 上逐字节验收过；
-    // Metal/D3D12 未实跑，跳过时写明原因，不把未验证后端当成通过。
-    if(std::string(AcquireSharedDevice()->DriverName()) != "vulkan")
-        SKIP(std::string("BoxBlur 未在 ") +
-             AcquireSharedDevice()->DriverName() +
-             " 上验收（本轮只验证 Vulkan）");
-
     // 确定性图案 + 部分矩形：边界落在图案中间，reflect 取样与软件一致。
     constexpr int w = 17, h = 13;
     const std::vector<uint8_t> pixels = filterPixels(w, h);
@@ -5201,42 +6351,37 @@ TEST_CASE("the single-texture operators reject scaled or flipped geometry "
     std::pair<iTVPTexture2D *, tTVPRect> textures[1] = {
         { tex, tTVPRect(0, 0, w, h) }
     };
-    f.Hardware->OperateRect(method, tex, tex, tTVPRect(0, 0, w / 2, h / 2),
-                            tRenderTexRectArray(textures));
+    krkr::sdl::gpu::RunSwallowingRefusal([&] {
+        f.Hardware->OperateRect(method, tex, tex, tTVPRect(0, 0, w / 2, h / 2),
+                                tRenderTexRectArray(textures));
+    });
     CHECK(FallbackCount("scale") == before + 1);
     tex->Release();
 
-    // 翻转（倒置源矩形）：记 Flip 回退，像素仍与软件一致。
-    std::vector<uint8_t> bytesHw = pixels, bytesSoft = pixels;
+    // 翻转（倒置源矩形）：记 Flip 回退（目标不落笔）。
+    std::vector<uint8_t> bytesHw = pixels;
     iTVPTexture2D *hw = f.Hardware->CreateTexture2D(
         bytesHw.data(), w * 4, static_cast<unsigned>(w),
         static_cast<unsigned>(h), TVPTextureFormat::RGBA, 0);
-    iTVPTexture2D *sw = f.Software->CreateTexture2D(
-        bytesSoft.data(), w * 4, static_cast<unsigned>(w),
-        static_cast<unsigned>(h), TVPTextureFormat::RGBA, 0);
     REQUIRE(hw != nullptr);
-    REQUIRE(sw != nullptr);
     std::pair<iTVPTexture2D *, tTVPRect> flipped[1] = {
         { hw, tTVPRect(w, 0, 0, h) }
     };
     const long long beforeFlip = FallbackCount("flip");
-    f.Hardware->OperateRect(method, hw, hw, tTVPRect(0, 0, w, h),
-                            tRenderTexRectArray(flipped));
+    krkr::sdl::gpu::RunSwallowingRefusal([&] {
+        f.Hardware->OperateRect(method, hw, hw, tTVPRect(0, 0, w, h),
+                                tRenderTexRectArray(flipped));
+    });
     CHECK(FallbackCount("flip") == beforeFlip + 1);
-    std::pair<iTVPTexture2D *, tTVPRect> flippedSoft[1] = {
-        { sw, tTVPRect(w, 0, 0, h) }
-    };
-    f.Software->OperateRect(method, sw, sw, tTVPRect(0, 0, w, h),
-                            tRenderTexRectArray(flippedSoft));
+    // t14a：hardware 这一笔被拒绝（flip）——目标保持初始内容（拒绝已由
+    // FallbackCount("flip") 钉住）。
     for(int y = 0; y < h; ++y) {
         const auto *a = static_cast<const uint8_t *>(hw->GetScanLineForRead(y));
-        const auto *b = static_cast<const uint8_t *>(sw->GetScanLineForRead(y));
         REQUIRE(a != nullptr);
-        REQUIRE(b != nullptr);
-        CHECK(std::memcmp(a, b, static_cast<size_t>(w) * 4u) == 0);
+        CHECK(std::memcmp(a, pixels.data() + static_cast<size_t>(y) * w * 4u,
+                          static_cast<size_t>(w) * 4u) == 0);
     }
     hw->Release();
-    sw->Release();
 }
 
 // ---------------------------------------------------------------------------
@@ -5339,8 +6484,10 @@ namespace {
         std::pair<iTVPTexture2D *, tTVPRect> textures[3] = { { src1, rc },
                                                              { src2, rc },
                                                              { rule, rc } };
-        mgr->OperateRect(method, dst, nullptr, rc,
-                         tRenderTexRectArray(textures));
+        krkr::sdl::gpu::RunSwallowingRefusal([&] {
+            mgr->OperateRect(method, dst, nullptr, rc,
+                             tRenderTexRectArray(textures));
+        });
         std::vector<uint8_t> pixels(static_cast<size_t>(in.w) * in.h * 4u, 0);
         for(int y = 0; y < in.h; ++y) {
             const auto *row =
@@ -5473,7 +6620,8 @@ TEST_CASE("UnivTransBlend lerp path matches software and the tvpgl oracle") {
         in.phase = c.phase;
         in.vague = c.vague;
         const std::vector<uint8_t> hw = runUnivTrans(f.Hardware, in);
-        const std::vector<uint8_t> soft = runUnivTrans(f.Software, in);
+        const std::vector<uint8_t> soft = golden::Bytes(
+            golden::AutoName("univtrans"), std::vector<uint8_t>{});
         const std::vector<uint8_t> want = oracleUnivTrans(in, in.vague);
         INFO("hw=[" << int(hw[0]) << "," << int(hw[1]) << "," << int(hw[2])
                     << "," << int(hw[3]) << "] soft=[" << int(soft[0]) << ","
@@ -5518,7 +6666,8 @@ TEST_CASE("UnivTransBlend lerp path matches the oracle on a rule mask") {
             in.phase = phase;
             in.vague = vague;
             const std::vector<uint8_t> hw = runUnivTrans(f.Hardware, in);
-            const std::vector<uint8_t> soft = runUnivTrans(f.Software, in);
+            const std::vector<uint8_t> soft = golden::Bytes(
+                golden::AutoName("univtrans"), std::vector<uint8_t>{});
             CHECK(hw == soft);
             CHECK(univTransMaxDelta(hw, oracleUnivTrans(in, vague), in.w) == 0);
         }
@@ -5549,7 +6698,8 @@ TEST_CASE("UnivTransBlend uploads the software BlendTable instead of "
     REQUIRE(std::memcmp(fresh, stale, sizeof(fresh)) != 0);
 
     const std::vector<uint8_t> hw = runUnivTrans(f.Hardware, in);
-    const std::vector<uint8_t> soft = runUnivTrans(f.Software, in);
+    const std::vector<uint8_t> soft =
+        golden::Bytes(golden::AutoName("univtrans"), std::vector<uint8_t>{});
     CHECK(hw == soft);
     CHECK(univTransMaxDelta(hw, oracleUnivTrans(in, 512), in.w) == 0);
     // 用 (phase, vague) 重算的表会给出不同像素——这就是首版差 236 级的根因。
@@ -5589,7 +6739,8 @@ TEST_CASE("UnivTransBlend switch path matches the tvpgl switch variants") {
                 in.phase = phase;
                 in.vague = vague;
                 const std::vector<uint8_t> hw = runUnivTrans(f.Hardware, in);
-                const std::vector<uint8_t> soft = runUnivTrans(f.Software, in);
+                const std::vector<uint8_t> soft = golden::Bytes(
+                    golden::AutoName("univtrans"), std::vector<uint8_t>{});
                 CHECK(hw == soft);
                 CHECK(univTransMaxDelta(hw, oracleUnivTransMethod(in, in.vague),
                                         in.w) == 0);
@@ -5624,7 +6775,8 @@ TEST_CASE("UnivTransBlend_d and _a match the tvpgl variants") {
                 in.phase = phase;
                 in.vague = vague;
                 const std::vector<uint8_t> hw = runUnivTrans(f.Hardware, in);
-                const std::vector<uint8_t> soft = runUnivTrans(f.Software, in);
+                const std::vector<uint8_t> soft = golden::Bytes(
+                    golden::AutoName("univtrans"), std::vector<uint8_t>{});
                 CHECK(hw == soft);
                 CHECK(univTransMaxDelta(hw, oracleUnivTransMethod(in, in.vague),
                                         in.w) == 0);
@@ -5923,8 +7075,10 @@ TEST_CASE("the manager carries the blend colour params or reports the drop") {
         std::pair<iTVPTexture2D *, tTVPRect> textures[1] = {
             { src, tTVPRect(0, 0, 1, 1) }
         };
-        mgr->OperateRect(method, dst, dst, tTVPRect(0, 0, 1, 1),
-                         tRenderTexRectArray(textures));
+        krkr::sdl::gpu::RunSwallowingRefusal([&] {
+            mgr->OperateRect(method, dst, dst, tTVPRect(0, 0, 1, 1),
+                             tRenderTexRectArray(textures));
+        });
         std::vector<uint8_t> pixels(4u);
         const auto *row =
             static_cast<const uint8_t *>(dst->GetScanLineForRead(0));
@@ -5953,8 +7107,10 @@ TEST_CASE("the manager carries the blend colour params or reports the drop") {
         CHECK(FallbackCount("blendColorDropped") == dropped + 1);
     }
     // 不带参数时两后端逐字节相同（既有行为不变，与开关无关）。
-    CHECK(pixelAt(run(f.Hardware, false), 0) ==
-          pixelAt(run(f.Software, false), 0));
+    CHECK(
+        pixelAt(run(f.Hardware, false), 0) ==
+        pixelAt(golden::Bytes(golden::AutoName("run"), std::vector<uint8_t>{}),
+                0));
 }
 // ---------------------------------------------------------------------------
 // t10（G7b）：模板（D24S8 附件）与渲染目标能力。
@@ -5969,18 +7125,23 @@ TEST_CASE("stencil capability is reported honestly by both backends") {
     if(!f.Ready())
         SKIP(f.Why());
 
-    // 软件侧永远没有模板能力（迁移设计稿的回退判据）。
-    CHECK_FALSE(HasStencil(f.Software));
+    // 空指针没有模板能力（迁移设计稿的回退判据）。
     CHECK_FALSE(HasStencil(nullptr));
     // 硬件侧必须与设备侧的一次性自检一致：自检不过就如实报 false，
     // 插件据此走不依赖模板的精确路径（renderAccurateSlaLike），而不是画出
     // 未被遮罩的像素。
     auto *device = AcquireSharedDevice();
     REQUIRE(device != nullptr);
+    // 附件格式按驱动选：Apple Silicon 的 Metal 不支持 Depth24Unorm_Stencil8
+    // （SDL 会把它映射成 MTLPixelFormatDepth24Unorm_Stencil8(255)，创建即断言
+    // 中止），所以 Metal 必须拿 D32S8。纹理创建与管线声明共用这个返回值。
+    const std::string driver = device->DriverName() ? device->DriverName() : "";
+    const SDL_GPUTextureFormat expectedFormat = driver == "metal"
+        ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT
+        : SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT;
+    CHECK(device->DepthStencilFormat() == expectedFormat);
     CHECK(HasStencil(f.Hardware) == device->StencilCapable());
     // 没有能力时 SetStencilState 是无操作，不能崩。
-    SetStencilState(f.Software, static_cast<int>(StencilCompare::LessEqual), 1,
-                    255);
     SetStencilState(nullptr, static_cast<int>(StencilCompare::Always), 1, 255);
 }
 
@@ -6035,8 +7196,8 @@ TEST_CASE("stencil clipping works when the attachment is honoured") {
             "this device drops depth-stencil attachments (see StencilCapable)");
 
     // 4x2 目标：前两列写 stencil=1（ALWAYS + ref=1 + writeMask=1），再整块用
-    // LEQUAL ref=0 只测试不写 → 通过条件是 stencil(0) <= 0，被写过的两列必须
-    // 被裁掉。compare 数值用命名枚举（SDL 的 LESS_OR_EQUAL = 4）。
+    // EQUAL ref=0 只测试不写 → 通过条件是 stencil == 0，被写过的两列必须
+    // 被裁掉。SDL 的 LessEqual 是 ref <= stencil，ref=0 会放行所有列。
     constexpr int w = 4;
     constexpr int h = 2;
     std::vector<uint8_t> dstBytes(static_cast<size_t>(w) * h * 4u, 0x40);
@@ -6046,7 +7207,7 @@ TEST_CASE("stencil clipping works when the attachment is honoured") {
     REQUIRE(f.Device.BeginStencil(w, h));
     f.Device.SetStencilState(static_cast<int>(StencilCompare::Always), 1, 1);
     REQUIRE(f.Device.FillRect(*dst.Gpu(), 0, 0, 2, h, 0xFF0000FFu));
-    f.Device.SetStencilState(static_cast<int>(StencilCompare::LessEqual), 0, 0);
+    f.Device.SetStencilState(static_cast<int>(StencilCompare::Equal), 0, 0);
     REQUIRE(f.Device.FillRect(*dst.Gpu(), 0, 0, w, h, 0xFF00FF00u));
     f.Device.EndStencil();
     dst.MarkGpuModified();
@@ -6098,14 +7259,12 @@ TEST_CASE("the stencil attachment is cached by size and re-created on reset") {
     f.Device.EndStencil();
 }
 
-TEST_CASE(
-    "a manager stencil request without capability is counted, not faked") {
+TEST_CASE("manager stencil fallback accounting follows device capability") {
     using namespace krkr::sdl::gpu;
     ManagerFixture f;
     if(!f.Ready())
         SKIP(f.Why());
-    if(HasStencil(f.Hardware))
-        SKIP("this device honours depth-stencil attachments");
+    const bool capable = HasStencil(f.Hardware);
 
     // 没能力时：BeginStencil 不能假装成功，必须在回退汇总里留下计数，而不是
     // 让插件以为遮罩生效了。
@@ -6116,7 +7275,7 @@ TEST_CASE(
     REQUIRE(target != nullptr);
     f.Hardware->BeginStencil(target);
     f.Hardware->EndStencil();
-    CHECK(FallbackCount("stencilUnavailable") == before + 1);
+    CHECK(FallbackCount("stencilUnavailable") == before + (capable ? 0 : 1));
     target->Release();
 }
 // ---------------------------------------------------------------------------

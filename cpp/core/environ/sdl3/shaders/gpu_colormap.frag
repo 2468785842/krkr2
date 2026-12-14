@@ -2,7 +2,7 @@
 
 // 文字合成：8bit 覆盖率（Gray/R8）纹理混进图层。
 //
-// 对应软件实现（cpp/core/visual/gl/blend_functor_c.h，经 blend_function.cpp 的
+// 对应软件实现（cpp/core/visual/blend/blend_functor_c.h，经 blend_function.cpp 的
 // TVPGL_C_Init 安装）的 apply_color_map_xx_HDA_functor / apply_color_map_d_functor
 // / apply_color_map_xx_a_functor / remove_opacity_xx_functor：
 //   ApplyColorMap   ：RGB = d + ((color - d) * mask) >> 8，目标 alpha 不变

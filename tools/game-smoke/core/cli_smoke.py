@@ -12,6 +12,7 @@ import argparse
 import importlib.util
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -42,10 +43,11 @@ def main():
         cases = [
             ([], 2, "requires --game PATH"),
             (["--help"], 0, "Usage: krkr2"),
-            (["--list-settings"], 0, "renderer\t--renderer\tsoftware|hardware"),
-            (["--renderer"], 2, "Too few arguments for '--renderer'"),
+            # t5：渲染后端只有 GPU，`--renderer` 已从选项表删除（传即未知选项）。
+            (["--list-settings"], 0, "memory-usage"),
+            (["--renderer"], 2, "Unknown argument: --renderer"),
             (["--memory-usage=zero"], 2, "Invalid value for --memory-usage"),
-            (["--renderer=vulkan"], 2, "Invalid value for --renderer"),
+            (["--renderer=vulkan"], 2, "Unknown argument: --renderer=vulkan"),
             (["--set=renderer=software"], 2, "Unknown argument: --set=renderer=software"),
             (["--game"], 2, "Too few arguments for '--game'"),
             (["--game", str(root / "missing")], 2, "not a regular file"),
@@ -71,8 +73,43 @@ def main():
             raise AssertionError("CLI created a preference JSON file")
         if (root / "config").exists() and list((root / "config").rglob(".preference")):
             raise AssertionError("CLI created a .preference directory")
+    # t5：GPU 设备不可用时必须明确报错、非零退出，且不创建 CPU 合成后端。
+    # 用 KRKR2_GPU_FORCE_UNAVAILABLE 走与真实失败完全相同的错误路径（无头宿主，
+    # 不需要窗口，确定性可复跑）。
+    gpu_checks = 0
+    gpu_fixture = (Path(__file__).resolve().parents[3] / "tools" / "game-smoke"
+                   / "repros" / "fixtures" / "blend-matrix")
+    if gpu_fixture.is_dir():
+        env_gpu = dict(env)
+        env_gpu["KRKR2_GPU_FORCE_UNAVAILABLE"] = "1"
+        # F1：不要在夹具目录里直接运行——引擎会在 <game>/savedata 写
+        # krkr.console.log，日志里带本机绝对路径（隐私阻断项）。拷到临时目录
+        # 再跑，夹具目录保持干净（并已有 .gitignore 兜底）。
+        with tempfile.TemporaryDirectory(prefix="krkr2-cli-gpu-") as gpu_dir:
+            gpu_copy = Path(gpu_dir) / "blend-matrix"
+            shutil.copytree(gpu_fixture, gpu_copy,
+                            ignore=shutil.ignore_patterns("savedata"))
+            result = subprocess.run(
+                [str(engine), *host_args, "--headless", "--game", str(gpu_copy),
+                 "--frames", "1"],
+                cwd=engine.parent, env=env_gpu, capture_output=True,
+                encoding="utf-8", errors="replace", timeout=120)
+        output = result.stdout + result.stderr
+        if result.returncode == 0:
+            raise AssertionError(("GPU unavailable must exit non-zero",
+                                  result.returncode, output[-800:]))
+        if "GPU renderer unavailable" not in output:
+            raise AssertionError(("missing GPU unavailable message", output[-800:]))
+        if "CPU composition is not available" not in output:
+            raise AssertionError(("CPU composition fallback must be refused",
+                                  output[-800:]))
+        if (gpu_fixture / "savedata").exists():
+            raise AssertionError(("fixture directory was polluted by savedata",
+                                  str(gpu_fixture / "savedata")))
+        gpu_checks = 1
     host_label = f" ({options.host})" if options.host else ""
-    print(f"{len(cases)} runtime CLI help/error checks passed{host_label}")
+    print(f"{len(cases)} runtime CLI help/error checks passed{host_label}; "
+          f"GPU-unavailable checks: {gpu_checks}")
 
 
 if __name__ == "__main__":

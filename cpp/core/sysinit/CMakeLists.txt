@@ -18,7 +18,7 @@ krkr2_target_include_environ_headers(${PROJECT_NAME})
 target_include_directories(${PROJECT_NAME} PRIVATE
     ${KRKR2_CORE_DIR}/visual
     ${KRKR2_CORE_DIR}/visual/impl
-    ${KRKR2_CORE_DIR}/visual/ogl
+    ${KRKR2_CORE_DIR}/visual/texturecodec
     ${KRKR2_CORE_DIR}/utils
     ${KRKR2_CORE_DIR}/utils/impl
     ${KRKR2_CORE_DIR}/storage

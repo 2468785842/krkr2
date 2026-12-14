@@ -24,7 +24,7 @@ Needs: Python 3.11+、按平台构建出的 `krkr2`；原生窗口/对话框探�
 ```sh
 python tools/trace/headless_probe.py --engine <krkr2> --output-dir out/headless
 python tools/game-smoke/core/run_game.py tslm --source /path/to/tslm      # 准备副本 + 跑 + PNG
-python tools/game-smoke/repros/imageops_repro.py <krkr2> out/imageops-01 --renderer software
+python tools/game-smoke/repros/imageops_repro.py <krkr2> out/imageops-01
 ```
 
 `run_game.py` 是真实游戏调试的入口：自动把 XP3 与 `patch.tjs` 建进独立副本

@@ -1,6 +1,7 @@
 # 当前架构与代码导航
 
 核对日期：2026-11-27。当前支持 Windows/Linux/macOS/Android。
+渲染后端是 GPU 唯一后端（SDL_GPU `hardware`；软件渲染管理器已删除），见[纹理呈现](subsystems/render-presentation.md#架构决定gpu-唯一渲染后端)。
 恢复其他平台需接入新的宿主实现，见[桌面运行时](subsystems/native-runtime.md)。
 历史实现可查 Git 基线 `c494ea0`，不能作为当前构建说明。
 
@@ -11,7 +12,7 @@ Windows/Linux/macOS/Android 入口 → SDL3 宿主 / 原生平台服务
                          ↓
           base 脚本管理 / 事件 / KAG → TJS2
                          ↓
-     visual 软件图层 / sound / movie / 原生插件
+     visual 图层与 GPU 渲染 / sound / movie / 原生插件
                          ↓
           io 文件后端 / storage / archive
 ```
@@ -36,10 +37,15 @@ Android 的 Material 启动器使用同一参数和配置接口，游戏在独�
   domain 静态库仍有互依赖，不表示已经完成单向分层。
 - `tjs2/` 提供编译与执行；`script/ScriptMgnIntf.cpp` 处理源码、表达式、字节码及存储加载，公共头 `base/ScriptMgnIntf.h` 暂时保留在 base 供现有调用方包含。
 - `input/` 保存共享虚拟键、修饰键、坐标和文本状态；OS 输入、IME 与事件排队由 SDL3 宿主负责。
-- `visual/WindowLayer.h` 是窗口接口；`environ/sdl3/SdlHost.cpp` 实现生产窗口、输入、帧循环和视频呈现。
-- `visual/RenderManager.cpp` 只注册软件渲染器；`visual/TexturePresentation.h` 描述借用的像素和行布局。
-  旧 `ogl/RenderManager_ogl.cpp` 已删除；当前只注册 `software` 与 `hardware` 工厂。
-  motionplayer 的私有 GL 消费者仍在，不能据此删除全部 OpenGL/GLEW 依赖。
+- `visual/WindowLayer.h` 是窗口接口；`environ/sdl3/SdlHost.cpp` 实现生产窗口、输入、帧循环和视频呈现
+  （macOS 固定 SDL_GPU 呈现；非 macOS 默认 SDL_Renderer 贴 GPU 合成帧，GPU 呈现未验证）。
+- 唯一渲染后端是 SDL_GPU 的 `hardware` 工厂（`cpp/core/environ/sdl3/SdlGpuRenderManager.cpp` 注册，
+  `cpp/core/environ/RenderHost.cpp` 启动时注册并固定返回 `"hardware"`）；`cpp/core/visual/RenderManager.cpp`
+  只保留位图/纹理基类、渲染管理器基类与注册表（软件渲染管理器、`--renderer` 与 `settings::Renderer`
+  已删除，见[纹理呈现](subsystems/render-presentation.md#架构决定gpu-唯一渲染后端)）。
+  `visual/TexturePresentation.h` 描述借用的像素和行布局。旧 OpenGL 渲染器与 `visual/gl/`、`visual/ogl/`
+  目录已移除/改名：CPU 混合算法在 `visual/blend/`，纹理编解码在 `visual/texturecodec/`。
+  motionplayer 经渲染管理器合成。
 - `imageops/` 使用独立 CPU 图像算法与标准 C++17 行任务，生产依赖不含 OpenCV。
 - `event/FrameStep.*` 与 `MainThreadMessageQueue.*` 处理共享帧推进和消息；队列由宿主持有并驱动。
 - `environ/resources/` 提供本地资源读取；`environ/settings/` 保存唯一组合式设置对象，`environ/launch/cli/` 用 argparse 构造它；`environ/locale/` 只解析语言 JSON，`environ/host/` 只提供可写目录与宿主资源安装。

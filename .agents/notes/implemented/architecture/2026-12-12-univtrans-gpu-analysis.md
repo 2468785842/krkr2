@@ -2,7 +2,7 @@
 
 Status: implemented
 
-G2 的技术分析与落地记录（[完全 GPU 后端计划](../../proposed/architecture/2026-12-11-full-gpu-backend-plan.md)）。
+G2 的技术分析与落地记录（[完全 GPU 后端计划](../../archived/architecture/2026-12-11-full-gpu-backend-plan.md)）。
 实现量比前几个算子大：**双源 + 8 位规则掩码 + 256 项 32 位查表**，且有一条 207 行的分支选择路径。
 
 ## 现状（2026-12-13）

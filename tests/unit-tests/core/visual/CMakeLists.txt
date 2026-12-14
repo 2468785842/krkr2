@@ -27,21 +27,25 @@ krkr2_add_catch2_tests(glyph_identity_tests
 # 子矩形写入回归。用软件纹理当页，不需要 GPU。
 krkr2_add_catch2_tests(glyph_atlas_tests
     SOURCES glyph_atlas_test.cpp
+            "${CMAKE_SOURCE_DIR}/tests/unit-tests/support/cpu_texture.cpp"
     LIBRARIES krkr2core
     INCLUDES "${KRKR2CORE_PATH}" "${KRKR2CORE_PATH}/visual"
-        "${KRKR2CORE_PATH}/tjs2" "${KRKR2CORE_PATH}/common")
-
-# G7：IsSoftware() 三合一语义拆分后的四个查询（默认值、注册名判据、软件后端一致性）。
-krkr2_add_catch2_tests(issoftware_semantics_tests
-    SOURCES issoftware_semantics_test.cpp
-    LIBRARIES krkr2core
-    INCLUDES "${KRKR2CORE_PATH}" "${KRKR2CORE_PATH}/visual"
-        "${KRKR2CORE_PATH}/tjs2" "${KRKR2CORE_PATH}/common")
+        "${KRKR2CORE_PATH}/tjs2" "${KRKR2CORE_PATH}/common"
+        "${CMAKE_SOURCE_DIR}/tests/unit-tests/support")
 
 # t30：WIN32 系统字体候选（msyh.ttc 覆盖）与「雅黑优先、黑体兜底」的选择语义。
 # 非 Windows 上退化成占位用例（macOS/Linux 走内置 Noto，路径不同）。
 krkr2_add_catch2_tests(font_candidates_tests
     SOURCES font_candidates_test.cpp
+    LIBRARIES krkr2core
+    INCLUDES "${KRKR2CORE_PATH}" "${KRKR2CORE_PATH}/visual"
+        "${KRKR2CORE_PATH}/tjs2" "${KRKR2CORE_PATH}/common")
+
+# t10：iTVPTexture2D 的释放队列（RecycleProcess）。用例只构造最小的
+# iTVPTexture2D 子类，不碰设备/Window，但符号来自 RenderManager.cpp，所以要链
+# krkr2core，并因此和下面几项一样只进 full scope。
+krkr2_add_catch2_tests(texture_recycle_tests
+    SOURCES texture_recycle_test.cpp
     LIBRARIES krkr2core
     INCLUDES "${KRKR2CORE_PATH}" "${KRKR2CORE_PATH}/visual"
         "${KRKR2CORE_PATH}/tjs2" "${KRKR2CORE_PATH}/common")

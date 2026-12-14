@@ -9,7 +9,7 @@ using namespace krkr::settings;
 
 TEST_CASE("composed settings keep live defaults", "[settings]") {
     const Settings settings;
-    REQUIRE(settings.render.renderer == Renderer::Software);
+    // t5：渲染后端只有 GPU，RenderSettings 不再有 renderer 选择项。
     REQUIRE(settings.render.softwareTexture == SoftwareTexture::None);
     REQUIRE(settings.font.defaultFont.empty());
     REQUIRE_FALSE(settings.font.forceDefaultFont);

@@ -78,12 +78,10 @@ TEST_CASE("desktop launch selects SDL3 explicitly", "[launch]") {
 
 TEST_CASE("desktop settings are first-class typed options", "[launch]") {
     const auto parsed =
-        Parse({ "--renderer=software", "--default-font=initial.ttf",
-                "--default-font=字体=a.ttf", "--force-default-font=1",
-                "--memory-usage=high", "--user-language=zh_cn",
-                "--software-draw-thread", "2", "--software-texture=lz4", "game",
-                "--", "-renderer=legacy" });
-    REQUIRE(parsed.render.renderer == krkr::settings::Renderer::Software);
+        Parse({ "--default-font=initial.ttf", "--default-font=字体=a.ttf",
+                "--force-default-font=1", "--memory-usage=high",
+                "--user-language=zh_cn", "--software-draw-thread", "2",
+                "--software-texture=lz4", "game", "--", "-renderer=legacy" });
     REQUIRE(parsed.font.defaultFont == "字体=a.ttf");
     REQUIRE(parsed.font.forceDefaultFont);
     REQUIRE(parsed.performance.memoryUsage ==
@@ -167,12 +165,15 @@ TEST_CASE("desktop launch forwards the script backend choice", "[launch]") {
 
 TEST_CASE("help and schema are generated from the same parser", "[launch]") {
     const auto help = HelpText();
-    REQUIRE(help.find("--renderer") != std::string::npos);
+    // t5：渲染后端只有 GPU，`--renderer` 已经从选项表删除。
+    REQUIRE(help.find("--renderer") == std::string::npos);
     REQUIRE(help.find("--default-font") != std::string::npos);
     REQUIRE(help.find("--set") == std::string::npos);
     const auto schema = ListSettings();
-    REQUIRE(schema.find("renderer\t--renderer\tsoftware|hardware") !=
-            std::string::npos);
+    REQUIRE(schema.find("renderer\t--renderer") == std::string::npos);
+    // 传进来必须按"未知选项"失败，而不是被静默忽略。
+    REQUIRE_THROWS_AS(Parse({ "game", "--renderer=hardware" }),
+                      std::invalid_argument);
 #ifdef __ANDROID__
     REQUIRE(schema.find("--show-fps") != std::string::npos);
 #else

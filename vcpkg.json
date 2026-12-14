@@ -27,10 +27,6 @@
         "blend2d",
         "ffmpeg",
         "freetype",
-        {
-          "name": "glew",
-          "platform": "linux | windows"
-        },
         "jxrlib",
         "libarchive",
         "nlohmann-json",
@@ -54,10 +50,6 @@
           "platform": "android"
         },
         "openal-soft",
-        {
-          "name": "opengl",
-          "platform": "linux"
-        },
         {
           "name": "opusfile",
           "default-features": false

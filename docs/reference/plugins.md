@@ -120,8 +120,10 @@ sleft, stop, swidth, sheight, clear=void)`，只覆盖这个方法，不宣称�
 
 以下三个模块来自 [krkrsdl3](https://github.com/krkrsdl3/krkrsdl3) `c774f5e` 的
 `plugins/`，按本仓库 ncbind（`TJS_W` 宽字符）与 `LayerIntf.h` 引擎接口重写绑定层；
-像素算法与上游一致。三者都只操作层的 CPU 像素缓冲，因此**仅软件渲染后端可用**，
-GPU 渲染管理器下（图像只存在于纹理中）按 `LayerExRaster.cpp` 的现行做法抛异常。
+像素算法与上游一致。三者都只操作层的 CPU 像素缓冲（`GetMainImagePixelBuffer*`/
+`GetMainImagePixelBufferForWrite`）；GPU 唯一后端下 CPU 镜像按需物化，写扫描线走整层物化安全网，
+buffer 为空时按 `LayerExRaster.cpp` 的现行做法抛异常。算法单测已覆盖；GPU 后端下的真实游戏/场景
+验收未单列。
 
 | 模块名 | 本仓库文件 | 上游文件 | 原始来源 | 原许可 | 备注 |
 |:--|:--|:--|:--|:--|:--|

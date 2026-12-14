@@ -25,10 +25,10 @@ Windows、macOS、Android 的新改动仍需对应 CI；此前通过的商业游
 | XML、zlib、bzip2、liblzma、LZ4、zstd | libarchive 导入目标自身的传递依赖；不再靠 `base` 或配置模块偶然链接 |
 | nlohmann-json | 语言 JSON 与控制通道，见[宿主资源、语言与可写目录](host-resources.md) |
 | Blend2D/AsmJit | `plugins/layerExDraw` 的唯一绘制后端（所有平台，含 Windows）；旧 GDI+ 实现已删除。是插件能力，不是遗留的 Cocos 依赖 |
-| GLEW/OpenGL | 旧渲染路径和 motionplayer 的私有 GL 路径仍引用；SDL3 软件呈现不表示整个引擎已无 GL 代码 |
+| GLEW/OpenGL | 已清理：源码无 GL include 或 `gl*` 调用；`cpp/core/visual/CMakeLists.txt` 的 GLEW/OpenGL/GLES/EGL 链接已删除，`vcpkg.json` 相应清单项已移除；`visual/gl/`、`visual/ogl/` 已改名为 `visual/blend/`、`visual/texturecodec/`。macOS 现有 FFmpeg 仍可能传递链接 OpenGL.framework，不能据此声明最终产物完全无 GL 传递依赖（见 [纹理呈现](render-presentation.md#visual-构建依赖)） |
 | SDL3 | 独立桌面窗口、输入、手柄及宿主服务 |
 | GTK3 及其传递依赖 | Linux SDL3 的原生菜单、模态窗口与文件对话框；Windows 使用系统服务，不安装 GTK |
-| Cocos、GLFW、TIFF 等旧宿主闭包 | macOS/Android 和旧混合宿主仍使用；`KRKR2_SDL3_ONLY=ON` 不进入这组依赖 |
+| Cocos、GLFW、TIFF 等旧宿主闭包 | 历史行：Cocos 宿主已删除，macOS/Android 现用 SDL3 宿主；"仍使用"状态已过时，依赖清单以当前 CMake 为准（见[桌面运行时](native-runtime.md)、[macOS](macos-sdl3.md)、[Android](android-sdl3.md)） |
 | Boost.Iostreams/Phoenix/Spirit | PSD 插件，已有 `KRKR2_ENABLE_PSD=OFF`；默认开启保留兼容性 |
 | Breakpad、dirent、平台音频/系统库 | 按平台选择；不能用 Linux 源码未引用推断 Windows/Android 无用 |
 | Catch2、argparse、vcpkg 构建工具 | 测试、运行时/XP3 命令行解析与 SDK 构建期依赖；分别由 tests/cli/tools features 选择，不等于运行时包大小 |

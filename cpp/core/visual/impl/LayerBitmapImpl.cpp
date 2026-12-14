@@ -1045,8 +1045,10 @@ bool tTVPNativeBaseBitmap::InternalBlendText(tTVPCharacterData *data,
     // 自称接管却按灰度语义算出另一种结果。
     iTVPRenderManager *compose = TVPGetRenderManager();
     if(krkr::render::GlyphNeedsSoftwareCompose(data->FullColored)) {
+        // t19：彩色字形（numcolor > 256，RGBA 源）没有 GPU 合成路径；CPU 合成
+        // 出口与软件管理器都已删除，这里只记一次回退计数，随后的 OperateRect
+        // 会按"拒绝 CPU 合成"显式失败（五要素日志），不静默画错像素。
         TVPNoteTextFallbackToSoftware();
-        compose = TVPGetSoftwareRenderManager();
     }
     compose->OperateRect(method,
                          GetTextureForRender(method->IsBlendTarget(), &drect),

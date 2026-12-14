@@ -126,23 +126,6 @@ namespace {
         return rgb | ((item.opacity & 0xffu) << 24u);
     }
 
-    tTVPBBBltMethod
-    softwareMethodForPrivateMotionGLLLike_0x6DD56C(int blendLowNibble) {
-        switch(blendLowNibble) {
-            case 1:
-                return bmPsAdditive;
-            case 2:
-            case 5:
-                return bmPsSubtractive;
-            case 3:
-                return bmPsMultiplicative;
-            case 4:
-                return bmPsScreen;
-            default:
-                return bmAlpha;
-        }
-    }
-
     // 现有方法名（全仓库没有 *_color* / *_AlphaTest 这些名字）。t8 给这些
     // 对象挂了 color / alpha_threshold 两个可选参数，插件按
     // EnumParameterID(...) 查询能力，而不是按名字后缀区分。
@@ -173,7 +156,6 @@ namespace {
         // 被接管；会回退的笔用软件方法对象（否则软件侧静默丢参数）。
         return selectMotionBlendMethod(
             TVPGetRenderManager(),
-            softwareMethodForPrivateMotionGLLLike_0x6DD56C(blendLowNibble),
             blendMethodNameForPrivateMotionGLLLike_0x6DD56C(blendLowNibble),
             color, alphaTest, opacity, target, clipRect, quad4, source,
             sourceRect);

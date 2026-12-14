@@ -2,9 +2,12 @@
 
 Status: proposed
 
+> 历史命令：`--renderer` 与软件渲染后端已于 2026-12-15 删除，下文含 `--renderer=software` 的命令
+> 仅作历史复现记录；当前实现见[纹理呈现 · 架构决定](../../../../docs/subsystems/render-presentation.md#架构决定gpu-唯一渲染后端)。
+
 ## 问题
 
-以 `D:\sabbat` 原版 exe 为 oracle，对拍引擎 `../../../../games-local/sabbat`，定位并修复**人物
+以 `<GAME_ROOT>` 的原版 exe 为 oracle，对拍引擎的隔离副本，定位并修复**人物
 （立绘）**差异：没人物、整身位置/大小不对、部件缺失/错位。字符与文字抗锯齿不参与判定。
 
 本页原先据「引擎层树 0..6 层没有任何立绘层、40 帧只 1 条 `load graphic`」把问题定性为引擎
@@ -222,7 +225,7 @@ python tools/game-smoke/core/run_game.py sabbat --source games-local/sabbat
 `-readencoding=Shift_JIS` 后重跑 22 步通过、退出码 0，逐帧哈希与带参数重跑一致
 （检查点 `2786980743623322070`）。误判不影响其他立绘的结论可以撤掉，改由下面的逐帧证据
 继续约束。实现与边界见
-[用确定性编码检测取代 uchardet](../implemented/bug-fix/2026-12-06-text-encoding-detection.md)。
+[用确定性编码检测取代 uchardet](../../implemented/bug-fix/2026-12-06-text-encoding-detection.md)。
 
 引擎身份：`out/windows/debug/bin/krkr2/krkr2.exe`，2026-12-06 14:14 构建，sha256
 `1bc77f960fcb5c6d1a94b62599743f25e3f3520efe07181dc3830f5f9cb3568a`。该构建的源码树里

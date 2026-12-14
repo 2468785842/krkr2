@@ -67,10 +67,6 @@ jobs:
           ctest --test-dir out/linux/release -N
           xvfb-run -a ctest --test-dir out/linux/release --output-on-failure --no-tests=error
           python3 tools/game-smoke/core/cli_smoke.py out/linux/release/bin/krkr2/krkr2 --host=sdl3
-      - name: Verify software rendering
-        run: |
-          engine=out/linux/release/bin/krkr2/krkr2
-          xvfb-run -a python3 tools/game-smoke/repros/imageops_repro.py "$engine" out/native-evidence/imageops --renderer software
       # Linux 侧能拿到的 SDL_GPU 证据只有**软件 Vulkan**（Mesa lavapipe）：托管 runner 没有
       # GPU 驱动，CI 里也起不了真显卡。这一步把它做成可复核的门禁，并明确标注证据等级：
       # 它证明"SDL_GPU 的 Vulkan 路径在真实 Vulkan 实现上跑得通、用例没有被跳过"，
@@ -90,6 +86,10 @@ jobs:
             exit 1
           fi
           xvfb-run -a ctest --test-dir out/linux/release -R 'sdlgpu' --output-on-failure --no-tests=error
+          # t23/F2：imageops 探针也走 GPU-only（没有 --renderer 选项），放到
+          # lavapipe 环境里跑——它与 sdlgpu 用例共用同一台软件 Vulkan 设备。
+          xvfb-run -a python3 tools/game-smoke/repros/imageops_repro.py \
+            out/linux/release/bin/krkr2/krkr2 out/native-evidence/imageops
           # GPU 用例在没设备时 SKIP 而不是失败；软件 Vulkan 装好后这里必须是 0。
           xvfb-run -a ctest --test-dir out/linux/release -R 'sdlgpu' --output-on-failure 2>&1 | tee /tmp/sdlgpu.log
           if grep -q '\*\*\*Skipped' /tmp/sdlgpu.log; then

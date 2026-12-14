@@ -2,6 +2,9 @@
 
 Status: proposed
 
+> 历史命令：`--renderer` 与软件渲染后端已于 2026-12-15 删除，下文含 `--renderer=software` 的命令
+> 仅作历史复现记录；当前实现见[纹理呈现 · 架构决定](../../../../docs/subsystems/render-presentation.md#架构决定gpu-唯一渲染后端)。
+
 ## 结论
 
 `startup failed: corrupted execution file` **不是本引擎的报错**，也不是缺文件或字节码被改写：

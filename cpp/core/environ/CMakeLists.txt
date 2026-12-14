@@ -109,6 +109,7 @@ target_compile_definitions(${PROJECT_NAME}
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(SDLGPU_SHADER_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu.vert
+    ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_present.vert
     ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_solid.frag
     ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_texture.frag
     ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_rect.vert

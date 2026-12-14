@@ -2,6 +2,9 @@
 
 Status: proposed
 
+> 历史命令：`--renderer` 与软件渲染后端已于 2026-12-15 删除，下文含 `--renderer=software` 的命令
+> 仅作历史复现记录；当前实现见[纹理呈现 · 架构决定](../../../../docs/subsystems/render-presentation.md#架构决定gpu-唯一渲染后端)。
+
 > **后续（2026-12-12，`d6b04635`）**：WIN32 字体候选补上了 `msyh.ttc`（顺序
 > `msyh.ttf → msyh.ttc → simhei.ttf`），默认面从黑体变微软雅黑，`Font.getList(0)` 从 1 项变
 > 2 项。Windows 的 `dialog` 黄金值因此**第二次重采**：`a14bba9b…` → **`d66abe91…`**

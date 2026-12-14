@@ -6,8 +6,10 @@
 
 ## 桌面构建
 
-当前支持 Windows/Linux/macOS，正式应用统一使用 SDL3 宿主、默认软件呈现；macOS 的
-`renderer=hardware` 另有 SDL_GPU 合成与呈现路径，边界见[纹理呈现](../subsystems/render-presentation.md)。
+当前支持 Windows/Linux/macOS，正式应用统一使用 SDL3 宿主；渲染后端只有 SDL_GPU（`hardware`），
+CPU 只做命令提交、资源供给与按需读像素。呈现 macOS 固定走 SDL_GPU swapchain（失败硬退出，无
+SDL_Renderer 回退）；其他平台默认 SDL_Renderer 贴帧、可用 `KRKR2_GPU_PRESENT=1` 选开 SDL_GPU
+（未验证，见[纹理呈现](../subsystems/render-presentation.md)）。
 
 工具链清单见 [CONTRIBUTING.md 的前置条件](../../CONTRIBUTING.md#prerequisites)，环境变量见
 [同一文档的环境变量表](../../CONTRIBUTING.md#environment-variables)。
@@ -178,7 +180,7 @@ Linux/Windows/macOS 的 `test` 跑 CTest 与脚本验收（Windows 另含原生�
 不跑任何测试；Android 只有 `format-check` → `build`。
 整套流程可手动触发，例如 `gh workflow run macos.yml --ref dev`；只想跑某一阶段时用
 `gh workflow run tests.yml --ref dev -f platform=linux`。
-Linux job 用 Xvfb 运行 CTest 与软件渲染的图像算法探针；
+Linux job 用 Xvfb 运行 CTest 与 CPU 图像算法探针（不再传 `--renderer`）；
 Windows job 检查原生窗口交互；macOS job 只做构建、CTest 与 CLI 校验，
 窗口与 AppKit 对话框验收仍需本机执行，范围见 [macOS 桌面宿主](../subsystems/macos-sdl3.md)。
 `platform`、`config`、`imageops`、`launch`、`archives` 等隔离范围仍由 `headless-tests.yml` 单独触发，见下文各独立范围。
@@ -208,7 +210,7 @@ macOS 用同名预设 `macos-tracy`（`out/macos/tracy`）。`profile` 的 tracy
 T=out/macos/tracy/vcpkg_installed/arm64-osx/tools/tracy
 $T/tracy-capture -f -o out/tracy/x.tracy -s 60 &
 python tools/game-smoke/core/run_steps.py <id> --engine out/macos/tracy/bin/krkr2/krkr2.app/Contents/MacOS/krkr2 \
-    --game-root out/game-smoke/<id>/games/<dir> --engine-arg=--renderer=hardware
+    --game-root out/game-smoke/<id>/games/<dir>
 pkill -f tracy-capture
 $T/tracy-csvexport out/tracy/x.tracy > out/tracy/x.csv
 ```

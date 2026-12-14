@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Window-mode paired timing for the software and GPU compositing paths.
+"""Window-mode timing for the GPU-only backend.
 
 Role: the performance gate for the GPU backend. Runs one game in a real window
-with ``--frames N`` (no RPC, no frame hashing) under several renderer
-configurations and reports wall time and process CPU time per configuration,
-so software and hardware can be compared in the same session on the same
-machine. Headless timing is NOT a performance reference (project decision 3:
-headless is for correctness only), so this script refuses ``--headless``.
+with ``--frames N`` (no RPC, no frame hashing) under the single GPU-only
+configuration (t23/F9: the former ``software`` / ``hardware_gpu_copy_*``
+labels were the same GPU backend after t5 and were removed; KRKR2_GPU_COPY is
+ignored by the engine since t5) and reports wall time and process CPU time.
+Headless timing is NOT a performance reference (project decision 3: headless
+is for correctness only), so this script refuses ``--headless``.
 
 Lifecycle: long-lived; G10a-1 records the pre-flip reference numbers with it
 and G10a-2 re-measures with the final build.
@@ -54,11 +55,11 @@ import subprocess
 import sys
 import time
 
+# GPU 唯一后端：只有一个配置（t23/F9 删除了 software/hardware_gpu_copy_*
+# 假标签——t5 之后它们都跑同一个 GPU 后端，KRKR2_GPU_COPY 也被引擎忽略）。
 CONFIGURATIONS = [
-    # (label, renderer, env overrides)
-    ("software", "software", {}),
-    ("hardware_gpu_copy_0", "hardware", {"KRKR2_GPU_COPY": "0"}),
-    ("hardware_gpu_copy_1", "hardware", {"KRKR2_GPU_COPY": "1"}),
+    # (label, backend, env overrides)
+    ("gpu", "hardware", {}),
 ]
 
 
@@ -128,7 +129,7 @@ def purge_savedata(game):
     return False
 
 
-def run_once(engine, game, renderer, frames, env_overrides, extra_args, cwd,
+def run_once(engine, game, frames, env_overrides, extra_args, cwd,
             purge=True):
     purged = purge_savedata(game) if purge else False
     env = dict(os.environ)
@@ -137,9 +138,9 @@ def run_once(engine, game, renderer, frames, env_overrides, extra_args, cwd,
     for key in list(env):
         if key.startswith("KRKR2_CAPTURE") or key == "KRKR2_AUTOKEY" or key == "KRKR2_AUTOCLICK":
             del env[key]
-    env["KRKR2_GPU_COPY"] = "0"
     env.update(env_overrides)
-    command = [engine, "--game", game, "--renderer", renderer,
+    # t9：GPU 是唯一渲染后端，不再传 --renderer。
+    command = [engine, "--game", game,
                "--frames", str(frames)] + list(extra_args)
     started = time.perf_counter()
     child = subprocess.Popen(command, cwd=cwd, env=env,
@@ -212,12 +213,12 @@ def main(argv=None):
     os.makedirs(args.output_dir, exist_ok=True)
     wanted = set(args.config) if args.config else None
     results = {}
-    for label, renderer, env_overrides in CONFIGURATIONS:
+    for label, backend, env_overrides in CONFIGURATIONS:
         if wanted is not None and label not in wanted:
             continue
-        results[label] = {"renderer": renderer, "env": env_overrides, "runs": {}}
+        results[label] = {"backend": backend, "env": env_overrides, "runs": {}}
         for frames in args.frames:
-            samples = [run_once(args.engine, args.game, renderer, frames,
+            samples = [run_once(args.engine, args.game, frames,
                                 env_overrides, args.engine_arg,
                                 args.output_dir,
                                 purge=not args.allow_savedata)
@@ -240,8 +241,8 @@ def main(argv=None):
     # (observed on tslm: CPU total at 600 frames ~= CPU total at 2400 frames).
     # So the slope is taken over the frames during which CPU time is still
     # growing: the largest consecutive pair of frame counts whose CPU time
-    # rose by at least --work-min-cpu-gain seconds, using the software run as
-    # the reference (it has no GPU work to confuse the signal).
+    # rose by at least --work-min-cpu-gain seconds, using the only (GPU)
+    # configuration as the reference.
     def pick_work_window(entry):
         points = sorted((int(f), entry["runs"][f]["cpu_s_min"])
                         for f in entry["runs"]
@@ -257,11 +258,11 @@ def main(argv=None):
         best = max(gains, key=lambda g: g[1])
         return best[2], best[3]
 
-    reference = results.get("software")
+    reference = results.get("gpu")
     window = pick_work_window(reference) if reference else None
     if window:
         print("\nwork window: CPU time is still growing between %d and %d frames "
-              "(software reference, gain >= %.2fs per run)" % (window[0], window[1], args.work_min_cpu_gain))
+              "(gpu run, gain >= %.2fs per run)" % (window[0], window[1], args.work_min_cpu_gain))
 
     slopes = {}
     if len(args.frames) >= 2:
@@ -277,18 +278,10 @@ def main(argv=None):
                     "from_frames": low, "to_frames": high}
         print("\nper-frame slope over %d -> %d frames (min of %d runs each):"
               % (low, high, args.repeat))
-        base = slopes.get("software")
         for label, slope in slopes.items():
-            ratio = ""
-            if base and label != "software":
-                ratio = "  cpu x%.2f wall x%.2f vs software" % (
-                    slope["cpu_ms_per_frame"] / base["cpu_ms_per_frame"]
-                    if base["cpu_ms_per_frame"] else float("nan"),
-                    slope["wall_ms_per_frame"] / base["wall_ms_per_frame"]
-                    if base["wall_ms_per_frame"] else float("nan"))
-            print("  %-22s wall %.3f ms/frame  cpu %.3f ms/frame%s"
+            print("  %-22s wall %.3f ms/frame  cpu %.3f ms/frame"
                   % (label, slope["wall_ms_per_frame"],
-                     slope["cpu_ms_per_frame"], ratio))
+                     slope["cpu_ms_per_frame"]))
 
     report = {
         "engine": os.path.abspath(args.engine),

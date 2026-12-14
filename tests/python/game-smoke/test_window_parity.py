@@ -82,20 +82,20 @@ class CaptureEnvironmentTest(unittest.TestCase):
 
 
 class CommandTest(unittest.TestCase):
-    def test_renderer_uses_first_class_argument(self):
-        # engine/game 传字符串时工具原样透传；期望值由同一批输入拼出来，断言里
-        # 不再出现以 "/" 开头的字面量（这类字面量在 Windows 上不保证相等）。
+    def test_gpu_only_command_has_no_renderer_option(self):
+        # t9：GPU 是唯一渲染后端，`--renderer` 已从引擎选项表删除；工具只透传
+        # 游戏路径与额外参数（断言里不出现以 "/" 开头的字面量，Windows 上不保证相等）。
         engine, game = "/opt/krkr2", "/games/one"
         command = window_parity.build_command(
-            engine, game, "hardware", ["--loglevel=warn"])
+            engine, game, ["--loglevel=warn"])
         self.assertEqual(command, [engine, "--game", game,
-                                   "--renderer=hardware",
                                    "--loglevel=warn"])
+        self.assertNotIn("--renderer", " ".join(command))
 
     def test_engine_prefix_carries_the_interpreter(self):
         # 假引擎/包装脚本：Windows 上不能直接执行 .py，必须由解释器启动。
         command = window_parity.build_command(
-            [sys.executable, "fake_engine.py"], "game", "software")
+            [sys.executable, "fake_engine.py"], "game")
         self.assertEqual(command[0], sys.executable)
         self.assertEqual(command[1], "fake_engine.py")
         self.assertEqual(command[2:4], ["--game", "game"])
@@ -323,7 +323,7 @@ class PortabilityGuardTest(unittest.TestCase):
     def test_fake_engine_entry_starts_with_the_interpreter(self):
         # 与 SupervisorTest 相同的构造方式：argv 前缀必须是 sys.executable。
         command = window_parity.build_command(
-            [sys.executable, "fake_engine.py"], "game", "software")
+            [sys.executable, "fake_engine.py"], "game")
         self.assertEqual(Path(command[0]).name.lower()[:],
                          Path(sys.executable).name.lower())
         self.assertEqual(command[1], "fake_engine.py")

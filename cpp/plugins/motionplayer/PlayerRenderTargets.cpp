@@ -203,22 +203,6 @@ namespace motion {
             return rgb | (static_cast<unsigned int>(opacity) << 24u);
         }
 
-        tTVPBBBltMethod softwareMethodForD3DBlend(int blendLowNibble) {
-            switch(blendLowNibble) {
-                case 1:
-                    return bmPsAdditive;
-                case 2:
-                case 5:
-                    return bmPsSubtractive;
-                case 3:
-                    return bmPsMultiplicative;
-                case 4:
-                    return bmPsScreen;
-                default:
-                    return bmAlpha;
-            }
-        }
-
         tTVPLayerType accurateSlaLayerTypeLike_0x6C9CA8(int rawBlendMode) {
             switch(rawBlendMode & 0x0F) {
                 case 1:
@@ -458,7 +442,6 @@ namespace motion {
             // 方法对象（否则软件侧静默丢参数、计 blendColorDropped）。
             return selectMotionBlendMethod(
                 TVPGetRenderManager(),
-                softwareMethodForD3DBlend(blendLowNibble),
                 blendMethodNameForD3DBlend(blendLowNibble, alphaOpAdd), color,
                 alphaTest, opacity, target, clipRect, quad4, source,
                 sourceRect);

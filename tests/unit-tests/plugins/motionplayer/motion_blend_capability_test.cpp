@@ -80,7 +80,7 @@ namespace {
             RequestedName = name;
             return Named;
         }
-        iTVPRenderMethod *SoftwareMethod(tTVPBBBltMethod, int) override {
+        iTVPRenderMethod *SoftwareMethod(const char *, int) override {
             ++SoftwareLookups;
             return Software;
         }
@@ -117,14 +117,13 @@ namespace {
     // 选方法的测试入口：给一个 120x80 的轴对齐四边形（与夹具里的项同样形状）；
     // 假 selector 不看几何，只按 TakesOver 回答。
     iTVPRenderMethod *selectForTest(FakeSelector &selector,
-                                    tTVPBBBltMethod legacy,
                                     const char *baseName, unsigned int color,
                                     bool alphaTest, int opacity) {
         static const tTVPPointD quad[4] = {
             { 0, 0 }, { 120, 0 }, { 0, 80 }, { 120, 80 }
         };
         return render_detail::selectMotionBlendMethod(
-            selector, legacy, baseName, color, alphaTest, opacity, nullptr,
+            selector, baseName, color, alphaTest, opacity, nullptr,
             tTVPRect(0, 0, 640, 480), quad, nullptr, tTVPRect(0, 0, 120, 80));
     }
 
@@ -138,8 +137,8 @@ TEST_CASE("a method carrying the colour parameters is selected and written",
     selector.Named = &named;
     selector.Software = &software;
 
-    auto *selected = selectForTest(selector, bmPsAdditive, "PsAddBlend",
-                                   0x7F204080u, true, 96);
+    auto *selected =
+        selectForTest(selector, "PsAddBlend", 0x7F204080u, true, 96);
 
     CHECK(selected == &named);
     CHECK(selector.SoftwareLookups == 0);
@@ -161,7 +160,7 @@ TEST_CASE(
     selector.Named = &named;
 
     auto *selected =
-        selectForTest(selector, bmAlpha, "AlphaBlend", 0xFF102030u, false, 200);
+        selectForTest(selector, "AlphaBlend", 0xFF102030u, false, 200);
 
     CHECK(selected == &named);
     CHECK(named.Color == 0xFF102030u);
@@ -178,8 +177,8 @@ TEST_CASE("a method without the colour parameter falls back to the software "
     selector.Named = &named;
     selector.Software = &software;
 
-    auto *selected = selectForTest(selector, bmPsScreen, "PsScreenBlend",
-                                   0xFF204080u, false, 128);
+    auto *selected =
+        selectForTest(selector, "PsScreenBlend", 0xFF204080u, false, 128);
 
     CHECK(selected == &software);
     CHECK(selector.SoftwareLookups == 1);
@@ -195,7 +194,7 @@ TEST_CASE("alpha test without the threshold parameter falls back as well",
     selector.Software = &software;
 
     auto *selected =
-        selectForTest(selector, bmAlpha, "AlphaBlend", 0xFF204080u, true, 128);
+        selectForTest(selector, "AlphaBlend", 0xFF204080u, true, 128);
 
     CHECK(selected == &software);
     CHECK(named.ColorSets == 0);
@@ -210,8 +209,8 @@ TEST_CASE(
     selector.Named = nullptr;
     selector.Software = &software;
 
-    auto *selected = selectForTest(selector, bmAlpha, "AlphaBlend_a",
-                                   0xFF204080u, false, 255);
+    auto *selected =
+        selectForTest(selector, "AlphaBlend_a", 0xFF204080u, false, 255);
 
     CHECK(selected == &software);
     CHECK(selector.NamedLookups == 1);
@@ -230,7 +229,7 @@ TEST_CASE("a draw that will fall back does not request the colour parameter",
     selector.TakesOver = false;
 
     auto *selected =
-        selectForTest(selector, bmAlpha, "AlphaBlend", 0xFF204080u, false, 128);
+        selectForTest(selector, "AlphaBlend", 0xFF204080u, false, 128);
 
     CHECK(selected == &software);
     CHECK(selector.TakeOverQueries == 1);
@@ -251,31 +250,6 @@ TEST_CASE("resetting the method clears the colour (0 means no scaling)",
     CHECK(method.Color == 0u);
 }
 
-TEST_CASE("the real software manager has no colour parameter and yields the "
-          "software method object",
-          "[motionplayer][capability]") {
-    auto *software = TVPGetSoftwareRenderManager();
-    REQUIRE(software != nullptr);
-    // GetRenderMethod(opa,false,bm*) 走 RenderMethodCache，需要先 Initialize()
-    // （引擎里由 TVPGetRenderManager 的注册路径负责；单测直接拿单例）。
-    if(!software->RenderMethodCache) {
-        software->Initialize();
-    }
-
-    auto *expected = software->GetRenderMethod(128, false, bmPsScreen);
-    REQUIRE(expected != nullptr);
-
-    static const tTVPPointD quad[4] = {
-        { 0, 0 }, { 120, 0 }, { 0, 80 }, { 120, 80 }
-    };
-    auto *selected = render_detail::selectMotionBlendMethod(
-        software, bmPsScreen, "PsScreenBlend", 0xFF204080u, false, 128, nullptr,
-        tTVPRect(0, 0, 640, 480), quad, nullptr, tTVPRect(0, 0, 120, 80));
-
-    // 软件方法没有 color 参数 → 能力路径不可用 → 回退软件方法对象（同一指针）。
-    const int expectedColorId = expected->EnumParameterID("color");
-    CHECK((expectedColorId < 0 || expectedColorId == 0x474B0001));
-    if(expectedColorId < 0) {
-        CHECK(selected == expected);
-    }
-}
+// t17：原“软件管理器没有 color 参数、回退到软件方法对象”用例已删除——它断言的是
+// 软件渲染管理器的语义，随 t18
+// 删除管理器时一并移除；能力路径本身由前面的用例覆盖。

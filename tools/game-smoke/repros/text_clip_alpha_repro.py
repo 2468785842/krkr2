@@ -22,9 +22,9 @@ t15 用"图层图像"直接验证了不透明图层的左裁剪列偏移，但 a
 
 用法：
     python3 tools/game-smoke/repros/text_clip_alpha_repro.py --engine <krkr2>
-    # 只跑一侧，或要求必须有 GPU 接管证据（GPU CI 用）
-    python3 tools/game-smoke/repros/text_clip_alpha_repro.py --engine <krkr2> \
-        --renderer software | --require-gpu
+    # GPU-only（t9）：同一后端跑两遍做确定性门限；可用 --require-gpu 要求
+    # 至少一次拿到 GPU 接管证据（GPU CI 用）
+    python3 tools/game-smoke/repros/text_clip_alpha_repro.py --engine <krkr2> --require-gpu
 退出码：0 通过、1 有差异或证据不足、2 用法或运行失败。
 """
 
@@ -63,7 +63,8 @@ def ink_bbox(get, background, y0, y1, width):
 
 TEXT_TAKEOVERS = ("ApplyColorMap_d", "ApplyColorMap_a", "ApplyColorMap",
                   "RemoveOpacity", "AlphaBlend_a")
-RUNNERS = ("software", "hardware")
+# t9：GPU 唯一后端——同一后端跑两遍做确定性门限，不再与软件后端对拍。
+RUNNERS = ("hardware", "hardware-repeat")
 
 
 def check(image, tier):
@@ -155,7 +156,6 @@ def run_backend(engine, output, renderer):
     os.environ["KRKR2_GPU_STATS"] = "1"
     try:
         with HeadlessClient(str(engine), str(game), seed=0,
-                            engine_args=[f"--renderer={renderer}"],
                             stderr_path=str(stderr_path)) as client:
             client.step(STEP_FRAMES)
             image = output / renderer / "composite.bmp"
@@ -181,9 +181,6 @@ def main(argv=None):
     parser.add_argument("--engine", required=True, help="krkr2 可执行文件")
     parser.add_argument("--output-dir", default=None, help="落地目录")
     parser.add_argument("--keep", action="store_true", help="保留落地目录")
-    parser.add_argument("--renderer", default="auto",
-                        choices=("auto", "software", "hardware"),
-                        help="只跑一侧；auto（默认）两侧都跑并分别记录证据")
     parser.add_argument("--require-gpu", action="store_true",
                         help="要求至少一侧给出 GPU 接管证据（GPU CI 用）")
     args = parser.parse_args(argv)
@@ -203,22 +200,16 @@ def main(argv=None):
     else:
         temporary = tempfile.TemporaryDirectory()
         output = Path(temporary.name)
-    runners = RUNNERS if args.renderer == "auto" else (args.renderer,)
+    runners = RUNNERS
     results = []
     for renderer in runners:
         try:
             image, lines, tier, detail = run_backend(engine, output, renderer)
         except HeadlessError as error:
-            if args.renderer != "auto":
-                print(f"错误：{renderer} 引擎交互失败：{error}", file=sys.stderr)
-                return 2
-            # auto 模式下某一侧起不来不致命：另一侧的证据仍然有效。
+            # 某一次起不来不致命：另一侧的证据仍然有效。
             results.append({"renderer": renderer, "unavailable": str(error)})
             continue
         except OSError as error:
-            if args.renderer != "auto":
-                print(f"错误：{renderer} 引擎没能启动：{error}", file=sys.stderr)
-                return 2
             results.append({"renderer": renderer, "unavailable": str(error)})
             continue
         results.append({

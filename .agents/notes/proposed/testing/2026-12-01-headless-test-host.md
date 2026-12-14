@@ -4,6 +4,9 @@ Status: proposed
 
 ## 问题
 
+（术语：本文的"双后端"指**脚本后端** TJS2/Ciallang，不是渲染后端；渲染后端的 GPU-only 决定见
+[纹理呈现](../../../../docs/subsystems/render-presentation.md#架构决定gpu-唯一渲染后端)。）
+
 无头宿主、确定性、虚拟时钟、测试库、MCP 外壳与双后端对拍都已落地，见
 [无头宿主与 stdio 控制协议](../../implemented/testing/2026-12-01-headless-host-protocol.md)
 与[无头宿主的确定性、虚拟时钟与测试工具链](../../implemented/testing/2026-12-01-headless-determinism-and-tools.md)。

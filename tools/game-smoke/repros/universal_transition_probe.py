@@ -112,8 +112,8 @@ def run(engine, output_dir, tag, renderer, kind, frames, seed, methods):
     windowed = kind == "window"
     log = output_dir / f"{tag}.log"
     shot = output_dir / f"{tag}.bmp"
+    # t9：GPU 是唯一后端，不再传 --renderer。
     with HeadlessClient(engine, scene, seed=seed,
-                        engine_args=(f"--renderer={renderer}",),
                         stderr_path=str(log), windowed=windowed) as client:
         count = int(client.evaluate("transitions.count"))
         if count <= 0:
@@ -121,10 +121,10 @@ def run(engine, output_dir, tag, renderer, kind, frames, seed, methods):
         advance(client, frames, count)
         client.screenshot(str(shot), target="window" if windowed else "frame")
     lines = log.read_text(errors="replace").splitlines()
-    tier, detail = backend_evidence.classify_run(lines, renderer, methods)
+    tier, detail = backend_evidence.classify_run(lines, "hardware", methods)
     return {
         "tag": tag,
-        "renderer": renderer,
+        "renderer": "hardware",
         "kind": kind,
         "count": count,
         "screenshot": str(shot),
@@ -157,10 +157,6 @@ def judge(results, comparisons, determinism, require_gpu, max_delta):
             seen_renderers.add(result["renderer"])
             evidence.append(
                 (result["renderer"], result["tier"], result["detail"]))
-        if result["renderer"] == "software" and result["gpu_lines"]:
-            failures.append(
-                f"{result['tag']}：software 侧出现 {result['gpu_lines']} 条 "
-                f"[gpu] 行（应为 0）")
         for line in result["fallback"]:
             for category in FALLBACK_CATEGORIES:
                 if category in line:
@@ -217,9 +213,6 @@ def main(argv=None):
                              "is byte-exact by design)")
     parser.add_argument("--repeat", type=int, default=2,
                         help="runs per side and kind; >1 checks determinism")
-    parser.add_argument("--renderer", default="auto",
-                        choices=("auto", "software", "hardware"),
-                        help="run one side only (auto runs both and compares)")
     parser.add_argument("--require-gpu", action="store_true",
                         help="require at least one side to show GPU takeover "
                              "evidence (GPU CI; CPU-only CI is expected to fail)")
@@ -249,28 +242,31 @@ def main(argv=None):
     os.environ["KRKR2_GPU_STATS"] = "1"
 
     methods = set(EXPECTED)
-    wanted = ("software", "hardware") if args.renderer == "auto" \
-        else (args.renderer,)
+    # t9：GPU 唯一后端——同一后端跑两遍，跨"侧"对比变成 GPU 重复确定性门限；
+    # 像素门限仍用脚本里的 golden（EXPECTED 接管集合、--max-delta 阈值）。
+    wanted = ("gpu", "gpu-repeat")
     untracked_before = repo_untracked()
     results = []
-    for renderer in wanted:
+    for side in wanted:
         for repeat in range(args.repeat):
             for kind in KINDS:
-                tag = f"{renderer}-{kind}-r{repeat + 1}"
+                tag = f"{side}-{kind}-r{repeat + 1}"
                 try:
-                    results.append(run(engine, output_dir, tag, renderer, kind,
+                    results.append(run(engine, output_dir, tag, "hardware", kind,
                                        args.frames, args.seed, methods))
                 except (HeadlessError, OSError) as error:
-                    results.append({"tag": tag, "renderer": renderer,
+                    results.append({"tag": tag, "renderer": "hardware",
                                     "kind": kind,
                                     "unavailable": str(error).splitlines()[0]})
 
     comparisons = {}
     if len(wanted) == 2:
         for kind in KINDS:
-            left = next((r for r in results if r["renderer"] == "software"
-                         and r["kind"] == kind and "screenshot" in r), None)
-            right = next((r for r in results if r["renderer"] == "hardware"
+            left = next((r for r in results
+                         if r["tag"].startswith("gpu-") and r["kind"] == kind
+                         and "screenshot" in r), None)
+            right = next((r for r in results
+                          if r["tag"].startswith("gpu-repeat-")
                           and r["kind"] == kind and "screenshot" in r), None)
             if left is not None and right is not None:
                 comparisons[kind] = pixel_diff.compare(
@@ -309,7 +305,7 @@ def main(argv=None):
         "frames": args.frames,
         "engine": str(engine),
         "engine_sha256": digest(engine),
-        "renderer_mode": args.renderer,
+        "renderer_mode": "hardware-only",
         "require_gpu": args.require_gpu,
         "max_delta_limit": args.max_delta,
         "threshold": args.threshold,
@@ -331,7 +327,7 @@ def main(argv=None):
         print(json.dumps(report, indent=2, ensure_ascii=False))
     else:
         print(f"scene {SCENE.name}  frames={args.frames}  "
-              f"renderer={args.renderer}")
+              f"renderer=hardware-only")
         for renderer, tier, detail in evidence:
             print(f"evidence {renderer:8s} tier={tier}  ({detail})")
         for note in notes:

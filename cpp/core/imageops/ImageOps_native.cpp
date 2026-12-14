@@ -463,7 +463,6 @@ namespace TVPImageOps {
         }
         // 32x32 subpixel phases, Q15 coefficients (including legacy sum
         // correction).
-        using WarpTable = std::array<std::array<short, 16>, 1024>;
         WarpTable makeWarpTable() {
             WarpTable table{};
             constexpr int n = 4;
@@ -565,7 +564,7 @@ namespace TVPImageOps {
                         10);
                 return;
             }
-            static const auto table = makeWarpTable();
+            const auto &table = CubicWarpTable();
             const auto &w = table[fy * 32 + fx];
 #if defined(__SSE2__) || defined(_M_X64)
             if(x >= 1 && y >= 1 && x < src.width - 2 && y < src.height - 2) {
@@ -828,6 +827,11 @@ namespace TVPImageOps {
             return static_cast<int>(i < n ? i : period - i);
         }
     } // namespace
+
+    const WarpTable &CubicWarpTable() {
+        static const auto table = makeWarpTable();
+        return table;
+    }
     void SetThreadCount(int count) {
         if(count < 0)
             throw std::invalid_argument("ImageOps: negative thread count");

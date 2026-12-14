@@ -127,9 +127,6 @@ if(ANDROID)
     target_link_libraries(${PROJECT_NAME} INTERFACE
         log
         android
-        EGL
-        GLESv2
-        GLESv1_CM
         OpenSLES
     )
 endif()

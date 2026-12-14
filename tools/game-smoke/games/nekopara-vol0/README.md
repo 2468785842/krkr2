@@ -43,9 +43,12 @@ python tools/game-smoke/core/run_steps.py nekopara-vol0 --engine <krkr2> \
 - **必须用归档目录启动**（`--game` 指向含 `data.xp3` 的目录）。把 `data.xp3` 解包成目录运行
   会让 `inXP3archivePacked=0`，正篇起不来。
 - 标题页、语言选择页、存读档、音频都没被这组步骤覆盖；只证明「进入正篇首场景并渲染立绘」。
-- `checkpoint.hash`（`opening-room`）2026-12-06 在 **Windows Debug + 软件渲染**、干净副本上重采
-  （原值采自 macOS Debug，两侧字节不同：区域是纯背景，属平台/构建差异），两次独立运行一致；
-  换平台、换构建或换渲染后端时先置回 `null` 重采。
+- `checkpoint.hash`（`opening-room`）2026-12-06 在 **Windows Debug + 迁移期软件渲染**、干净副本上
+  重采（原值采自 macOS Debug，两侧字节不同：区域是纯背景，属平台/构建差异），两次独立运行一致；
+  换平台、换构建或换渲染实现时先置回 `null` 重采。软件后端已删除，该字段现为历史采集值。
+- macOS 值单独登记在 `hash_mac`（2026-12-13，macOS arm64 Release，`ebeef6aa…`），用
+  `--hash-set hash_mac` 选；GPU 唯一后端下默认档复跑（t4/t22）一直命中且三次运行逐字节一致。
+  Windows 侧仍用默认的 `hash`（待 Windows GPU-only 复跑）。
 - 带 `plugin/` 的副本在首场景就会显示ショコラ・バニラ立绘（423 层、232 个渲染项）；
   当前立绘尺寸/位置/动画的调查记录见
   [2026-12-06 note](../../../../.agents/notes/proposed/game-compat/2026-12-06-nekopara-motion-runtime.md)。

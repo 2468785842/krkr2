@@ -45,11 +45,6 @@ namespace krkr::launch {
             return value;
         }
 
-        const char *rendererName(settings::Renderer value) {
-            return value == settings::Renderer::Hardware ? "hardware"
-                                                         : "software";
-        }
-
         const char *textureName(settings::SoftwareTexture value) {
             switch(value) {
                 case settings::SoftwareTexture::HalfLine:
@@ -83,16 +78,6 @@ namespace krkr::launch {
             output.imbue(std::locale::classic());
             output << value;
             return output.str();
-        }
-
-        void applyRenderer(settings::Settings &settings,
-                           std::string_view text) {
-            if(text == "software")
-                settings.render.renderer = settings::Renderer::Software;
-            else if(text == "hardware")
-                settings.render.renderer = settings::Renderer::Hardware;
-            else
-                throw invalidValue("--renderer", "software|hardware");
         }
 
         void applyTexture(settings::Settings &settings, std::string_view text) {
@@ -139,12 +124,6 @@ namespace krkr::launch {
 
         std::vector<SettingSpec> makeSpecs() {
             std::vector<SettingSpec> specs{
-                { "renderer", "--renderer", "MODE", "software|hardware",
-                  "Renderer backend (software or hardware)", applyRenderer,
-                  [](const settings::Settings &settings) {
-                      return std::string(
-                          rendererName(settings.render.renderer));
-                  } },
                 { "default_font", "--default-font", "PATH",
                   "font path or empty",
                   "Default font path; empty uses the "

@@ -9,7 +9,7 @@ Status: implemented
 已经是坏的，表现成"图层建出来但没有像素"这类比特位级别的症状。
 
 sabbat 解包树在不传 `-readencoding=Shift_JIS` 时立绘不显示（业绩记录见
-[角色帧差 note](../proposed/game-compat/2026-12-05-sabbat-character-frame-diff.md)），
+[角色帧差 note](../../proposed/game-compat/2026-12-05-sabbat-character-frame-diff.md)），
 就是这个检测判错。
 
 ## 证据

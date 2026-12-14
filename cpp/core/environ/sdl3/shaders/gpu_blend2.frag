@@ -3,8 +3,8 @@
 // 需要读取目标像素的混合：同时采样源与目标。
 // 因为不能边采样边写同一张纹理，调用方先把目标拷贝到临时纹理（uDst）。
 //
-// 这里的算子逐位复刻软件实现（cpp/core/visual/gl/blend_functor_c.h，经
-// cpp/core/visual/gl/blend_function.cpp 的 TVPGL_C_Init 安装），所以在整数域
+// 这里的算子逐位复刻软件实现（cpp/core/visual/blend/blend_functor_c.h，经
+// cpp/core/visual/blend/blend_function.cpp 的 TVPGL_C_Init 安装），所以在整数域
 // 计算、按位打包，结果直接覆写目标像素，不再依赖固定管线混合因子。软件侧
 // 的 ps_alpha_blend 之类的 8bit 定点混合带跨字节进位，浮点近似会在边缘差
 // 1~2，这里用同一套整数公式避免该偏差。

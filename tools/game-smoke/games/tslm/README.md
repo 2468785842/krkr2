@@ -16,12 +16,12 @@ python tools/game-smoke/core/run_steps.py tslm --engine <krkr2> \
 - 区域哈希与引擎版本、字体、缩放相关：更新引擎或改渲染后先重采再回填（命令见下）。
   2026-12-06 因引擎变化重采了 `dialog`，并在它前面加 settle——原取样点停在打字中途，
   字节哈希不稳定。
-- 两个检查点各有三套字段：`hash`（默认断言，**Windows 默认字体栈**的实测值）、
+- 两个检查点各有三套字段：`hash`（默认断言，**Windows 默认字体栈**的历史实测值）、
   `hash_mac`（**macOS 默认字体栈**的实测值，用 `--hash-set hash_mac` 选）与 `hash_gpu`
-  （GPU 合成路径，当前为 `null` 只记录）。后两者的理由见下面两节：字体栈不同则字节哈希不同；
-  GPU 的浮点/管线舍入与软件定点混合不是逐字节相等（实测差 1~2 个灰阶），字节哈希只能在
-  同一合成路径内用；跨后端要比像素，判据是 `max_delta<=1` 且超阈（>1）像素为 0。
-  GPU 侧跑法：`KRKR2_GPU_COPY=1 run_steps.py tslm ... --hash-set hash_gpu`。
+  （历史 GPU 字段，当前为 `null` 只记录）。字体栈不同则字节哈希不同；历史上 GPU 浮点/管线
+  舍入与软件定点公式差 1~2 个灰阶，字节哈希只能在同字体栈/同构建内用，跨实现要比像素
+  （`max_delta<=1` 且超阈（>1）像素为 0）。GPU 是唯一渲染后端后不再有跨后端对照与
+  `--renderer`/`KRKR2_GPU_COPY` 参数：macOS 直接用 `--hash-set hash_mac` 断言。
 
 ### 黄金值按平台分套（字体栈）
 
@@ -57,7 +57,7 @@ python tools/game-smoke/core/run_steps.py tslm --engine <krkr2> \
 2026-12-12 第一次「Windows 重采」定稿（macOS 值不丢、挪到 `hash_mac`）：Windows 侧用
 `out/windows/w-g0-clean`（`f3030206`，krkr2.exe sha256 `83D6607C…`）连跑两次，`dialog`
 均为 `a14bba9b…`（黑体）、两次检查点 BMP `max_delta=0`，13/13 步通过；同配置
-`--renderer=software` 与 `KRKR2_GPU_COPY=1 --renderer=hardware` 的检查点 BMP `max_delta=0`。
+两次独立 GPU 运行的检查点 BMP `max_delta=0`（t9：GPU 唯一后端）。
 
 2026-12-12 第二次重采（字体栈换成微软雅黑，`d6b04635`）：`out/windows/w-verify` 重建后
 （krkr2.exe sha256 前缀 `1AC11A1D8121`）`Font.getList(0)` 从 1 项 `SimHei` 变成
@@ -79,28 +79,22 @@ python tools/game-smoke/core/run_steps.py tslm --engine <krkr2> \
 ```sh
 B=<krkr2>            # 本机构建产物，路径按平台给
 G=out/game-smoke/tslm/games/tslm   # run_game.py prepare 出来的独立副本
-# 1) 把要重采的那一套 hash 置 null（Windows 改 hash，macOS 改 hash_mac），跑两次软件后端确认确定性
-python3 tools/game-smoke/core/run_steps.py tslm --engine $B --game-root $G --output-dir out/game-steps/regen-1
-python3 tools/game-smoke/core/run_steps.py tslm --engine $B --game-root $G --output-dir out/game-steps/regen-2
+# 1) 把要重采的那一套 hash 置 null（Windows 改 hash，macOS 改 hash_mac），同构建跑两次确认确定性
+python3 tools/game-smoke/core/run_steps.py tslm --engine $B --game-root $G --output-dir out/game-steps/regen-1 --hash-set hash_mac
+python3 tools/game-smoke/core/run_steps.py tslm --engine $B --game-root $G --output-dir out/game-steps/regen-2 --hash-set hash_mac
 # 2) 两次的 checkpoint 哈希相同、帧逐字节相同（max_delta=0）后，把哈希回填到本平台那个字段
 python3 tools/game-smoke/core/pixel_diff.py \
     out/game-steps/regen-1/checkpoint-11-dialog.bmp out/game-steps/regen-2/checkpoint-11-dialog.bmp --threshold 0
-# 3) 断言打开后两端都要跑满 13 个动作，再按像素对拍跨后端
-python3 tools/game-smoke/core/run_steps.py tslm --engine $B --game-root $G --output-dir out/game-steps/sw --engine-arg=--renderer=software
-KRKR2_GPU_COPY=1 python3 tools/game-smoke/core/run_steps.py tslm --engine $B --game-root $G \
-    --output-dir out/game-steps/hw --engine-arg=--renderer=hardware --hash-set hash_gpu
-python3 tools/game-smoke/core/pixel_diff.py \
-    out/game-steps/sw/checkpoint-7-opening.bmp out/game-steps/hw/checkpoint-7-opening.bmp --threshold 1
+# 3) 回填后断言打开，跑满 13 个动作；GPU 是唯一后端，不再有 --renderer / 跨后端对照
 ```
 
 2026-12-08 在 **macOS** 上按上述流程重采（独立构建目录 `out/macos/team-verify`，记录时二进制
-sha256 前缀 `29e2cd3b`，软件后端连跑两次哈希与像素均一致；重建后二进制 `d3a3cc44` 复跑同一
-黄金值仍然通过，说明重采值不是单次构建的偶然产物）：`opening` 未变（`600f7ffe…`），`dialog`
-在 macOS 字体栈下为 `8608802e…`——该值现在就是 `hash_mac`（见上一节），Windows 仍是
-`a14bba9b…`。同轮实测的跨后端画面差：`opening` `max_delta=1`、超阈 0（符合判据）；
-`dialog` `max_delta=2`、超阈 440/921600（0.048%，bbox 覆盖对白区）——属已知的
-`AlphaBlend` 管线 `/255` 与软件 `>>8` 舍入差，不是夹具问题；该步的字节哈希对 GPU 路径
-仍不适用，因此 `hash_gpu` 保持 `null`。
+sha256 前缀 `29e2cd3b`，连跑两次哈希与像素均一致；重建后二进制 `d3a3cc44` 复跑同一黄金值仍然
+通过，说明重采值不是单次构建的偶然产物）：`opening` 未变（`600f7ffe…`），`dialog` 在 macOS
+字体栈下为 `8608802e…`——该值现在就是 `hash_mac`（见上一节）。同轮的历史双后端画面差：
+`opening` `max_delta=1`、超阈 0；`dialog` `max_delta=2`、超阈 440/921600（0.048%）——属已知的
+`AlphaBlend` 管线 `/255` 与软件 `>>8` 舍入差；软件后端与 GPU 路径的 `hash_gpu` 字段现已作废
+（保持 `null`），当前 GPU-only 回归用 `hash_mac` 与重复运行逐字节一致。
 - `data.xp3` 与 manifest 不符时默认 `skipped` 退 0；确认是逻辑一致的重打包变体再加
   `--unstrict-archives`，实际哈希进 `steps-report.json`。
 - 不是 `smoke-manifest.json` 标记过的独立副本时拒绝运行；`run_game.py` 会自己准备干净副本，

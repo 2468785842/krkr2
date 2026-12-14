@@ -1,7 +1,8 @@
 # Windows 桌面宿主
 
 默认 SDL3 构建使用正式 TJS2/KAG、Window/Layer、归档、插件和音视频实现，
-由 SDL3 创建窗口、处理输入并呈现软件合成画面。此配置不查找、编译、链接或安装 Cocos。
+由 SDL3 创建窗口、处理输入并呈现引擎画面；渲染后端只有 SDL_GPU（`hardware`，Windows 走 Vulkan），
+CPU 只做命令提交与资源供给，未接管算子显式拒绝。此配置不查找、编译、链接或安装 Cocos。
 Linux 同样默认提供[独立宿主](native-runtime.md)，macOS 已提供 [SDL3 宿主](macos-sdl3.md)，[Android](android-sdl3.md) 使用 SDL3 移动宿主。
 
 ## 构建和运行
@@ -17,8 +18,12 @@ out/windows/debug/bin/krkr2/krkr2.exe --game D:/games/example
 ```
 
 输出目录为 `out/windows/debug/bin/krkr2/`。默认宿主为 SDL3，也接受显式
-`--host=sdl3`；其他宿主名称返回 2。只支持 `renderer=software`，显式请求其他渲染器
-返回 2，不建立 Cocos/GL 回退。游戏目录、归档、引擎参数和临时设置语法沿用
+`--host=sdl3`；其他宿主名称返回 2。`--renderer` 已删除（传入退出 2）；渲染后端固定为 SDL_GPU
+（Vulkan）。呈现默认由 SDL_Renderer 贴 GPU 合成帧；`KRKR2_GPU_PRESENT=1` 可选开 SDL_GPU swapchain
+（失败即 stderr + 退出 1）；非 macOS 的 GPU 呈现尚未在 GPU-only 当前树验证，登记为待验证阻断项
+（见[纹理呈现](render-presentation.md#sdl_gpu-呈现macos-固定开启)）；不建立 Cocos/GL 回退。
+**GPU-only 当前树未在 Windows 复跑**：既有 Windows 证据（Vulkan 合成/呈现、`window_parity`）来自
+2026-12-13 迁移期，需重新验收。游戏目录、归档、引擎参数和临时设置语法沿用
 [桌面命令行](desktop-cli.md)。
 
 标准预设沿用根构建开关，默认构建应用、PSD、工具与 full 范围测试。
@@ -35,7 +40,7 @@ CMake 在配置前选择 `engine`、`sdl3` 等 manifest features；旧 `cocos`�
 - `cpp/core/environ/sdl3/windows/NativeHost.cpp`：Windows 原生文件对话框、弹出菜单及调试器日志。
 - `cpp/core/environ/platform/Platform_windows.cpp`：Windows 系统服务；独立模式通过 SDL3 原生消息框保留自定义按钮文本和返回索引。
 - `cpp/core/visual/PVRTCDecoder.cpp`：独立保留原来的 2/4 bpp 解码算法，来源和许可位于
-  `assets/licenses/PVRTCDecoder.txt`；软件模式没有删掉压缩图像读取能力。
+  `assets/licenses/PVRTCDecoder.txt`；GPU-only 下仍保留压缩图像读取能力。
 
 可写目录为 `%LOCALAPPDATA%/<可执行文件名>/`；不再创建或读取 `.preference/` 下的偏好 JSON。
 字体、语言等通过 LocalAssetReader 从程序旁的 `Resources` 读取；不打包 Cocos 管理界面的

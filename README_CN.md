@@ -7,7 +7,7 @@
   <a href="https://github.com/2468785842/krkr2/actions/workflows/android.yml"><img src="https://img.shields.io/github/actions/workflow/status/2468785842/krkr2/android.yml?branch=main&label=android&logo=android&logoColor=white" alt="Android CI"></a>
 </p>
 
-用 C++17 实现的跨平台吉里吉里（T Visual Presenter）游戏运行环境。当前构建使用 SDL3 与软件呈现。
+用 C++17 实现的跨平台吉里吉里（T Visual Presenter）游戏运行环境。当前构建使用 SDL3，渲染后端只有 SDL_GPU（CPU 只做命令提交、资源供给与按需读像素）。
 
 **语言 / Language**: 中文 | [English](README.md)
 

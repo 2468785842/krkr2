@@ -21,8 +21,8 @@ Status: implemented
 - 关闭缺陷按 override 优先级设置 `SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE`，应用自己的 QUIT 仍执行脚本查询。
 - 负向检查改为一台 Xvfb 包住两项检查、子进程直接运行验证器，保持严格 `exit=1`/engine `exit=0`/像素原因断言。
 
-当前使用与边界见[输入状态](../../../../docs/subsystems/input-state.md)与
-[原型工具](../../../../tools/sdl3-prototype/README.md)。
+当前使用与边界见[输入状态](../../../../docs/subsystems/input-state.md)。原型工具目录
+`tools/sdl3-prototype/` 已随旧宿主删除，历史命令只作追溯。
 
 ## 结果与证据入口
 

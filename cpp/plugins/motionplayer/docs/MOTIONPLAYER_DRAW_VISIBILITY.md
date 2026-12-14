@@ -265,7 +265,7 @@ EmoteDrawDbg sampleIcon[■後髪]: surf=8 totalOpa=1.0
 
 绘制路径在透明底（`Fill(0)`）上调用 `AffineBlt` 时若使用 **`hda=true`**，就会出现这个现象。
 
-TVP 中 `hda` = **hold destination alpha**（保留目标 alpha）。`bmCopy` + `opa=255` + `hda=true` 走 `TVPCopyColor`，只拷贝 RGB，**不覆盖目标 alpha**（`cpp/core/visual/gl/blend_functor_c.h` 的 `color_copy_functor`：`d & 0xff000000` + `s & 0x00ffffff`）。
+TVP 中 `hda` = **hold destination alpha**（保留目标 alpha）。`bmCopy` + `opa=255` + `hda=true` 走 `TVPCopyColor`，只拷贝 RGB，**不覆盖目标 alpha**（`cpp/core/visual/blend/blend_functor_c.h` 的 `color_copy_functor`：`d & 0xff000000` + `s & 0x00ffffff`）。
 
 因此：解码与 GPU 贴图均正常，仿射也执行了，但 MainImage/离屏在 `Fill(0)` 后 alpha 仍为 0，Layer 合成时整层仍透明。
 

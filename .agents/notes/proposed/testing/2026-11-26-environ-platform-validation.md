@@ -19,7 +19,7 @@ Windows 普通 Debug/full 构建，`KRKR2_ENABLE_UI_TEST_DRIVER=OFF`：
 - `ctest --test-dir out/windows/debug --output-on-failure --no-tests=error`：119/119 通过，退出 0。
 - `python scripts/check_core_module_deps.py`：11 个 foundation 目标约束检查通过，不证明 domain 无环。
 - `python scripts/check_native_runtime.py out/windows/debug`：退出 0，375 个编译单元、109 个 SDK ports。
-- `python tools/game-smoke/repros/imageops_repro.py out/windows/debug/bin/krkr2/krkr2.exe out/game-smoke/environ-refactor-imageops-01 --renderer software`：
+- `python tools/game-smoke/repros/imageops_repro.py out/windows/debug/bin/krkr2/krkr2.exe out/game-smoke/environ-refactor-imageops-01`（历史命令；`--renderer` 已删除）：
   退出 0，四项缩放、模糊、仿射、透视通过，正常退出。
 
 exe SHA256：`dbc7018360042396159de62b455a76c35882d23b32b200b69a93204641773b68`。

@@ -80,7 +80,7 @@ Blend2D（`blend2d/`）。两套实现的脚本 API 相同但能力差距很大�
   全部目标编译通过；`ctest --test-dir out/windows/debug --output-on-failure
   --no-tests=error` → 111/111 通过。
 - `python scripts/check_core_module_deps.py` → 通过。
-- 真实游戏：`D:\krkr\tslm`（天神乱漫，YuzuSoft）经
+- 真实游戏：`<GAME_ROOT>`（`tslm` 样本）经
   `tools/game-smoke/core/game_smoke.py prepare` 复制到 `out/game-smoke/layerex-01`
   （只改这份副本的 `AfterStartup.tjs`，使其每次请求都写 KAG 快照）。
   - 确认该游戏走 layerExDraw：`data.xp3` 内含 `Plugins.link("layerExDraw.dll")` 与

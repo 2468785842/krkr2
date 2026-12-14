@@ -17,6 +17,7 @@
 
 #include "ncbind.hpp"
 #include "TransIntf.h"
+#include "TVPDialog.h"
 
 namespace {
 
@@ -95,6 +96,12 @@ TEST_CASE("unknown transition names still fall back to crossfade",
           "[plugins][extrans][trans]") {
     // TVPFindTransHandlerProvider falls back to the built-in crossfade
     // provider; a ported plugin must not have stolen that slot.
+    // 无头验证时不能阻塞在原生警告框，结束后恢复原有策略。
+    struct DialogScope {
+        bool previous = TVPModalDialogsSuppressed();
+        ~DialogScope() { TVPSetModalDialogsSuppressed(previous); }
+    } dialogScope;
+    TVPSetModalDialogsSuppressed(true);
     auto ref = Find(TJS_W("no-such-transition"));
     CHECK(NameOf(ref.Pro) == ttstr(TJS_W("crossfade")));
 }

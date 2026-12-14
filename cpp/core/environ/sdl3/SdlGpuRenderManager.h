@@ -2,13 +2,8 @@
 
 // "hardware" 渲染后端。
 //
-// 当前阶段是**双驻留的过渡形态**：管理器本身注册为 hardware，但把所有操作
-// 转发给软件渲染管理器，因此输出与 software 完全一致。这样可以在真实游戏
-// 的无头对拍里先验证"选择链路 + 生命周期"，之后再把 OperateRect 逐步搬到
-// GPU，每一步都能用帧哈希比对兜住。
-//
-// IsSoftware() 如实转发软件管理器的结果：在合成仍然完全由 CPU 完成之前，
-// 不能让 LayerIntf 的 IsGPU 分支切到 GPU 语义。
+// GPU 与软件镜像按矩形同步。IsSoftware() 表示 CPU 可以同步访问像素，
+// 具体的合成能力与本次绘制是否接管分别由管理器和预判接口报告。
 
 #include "RenderManager.h"
 
@@ -29,7 +24,7 @@ namespace krkr::sdl::gpu {
     // 一次）。单测用它区分"真的接管了"与"回退软件"。
     long long WarpDrawCount();
 
-    // 本进程里 hardware 管理器建立时的 KRKR2_GPU_COPY 状态：1:1（无缩放）绘制
+    // 本进程里 hardware 管理器的 COPY 或 AUTHORITY 开关状态：1:1（无缩放）绘制
     // 是否会被接管由它决定。测试据此判断接管断言是否适用。
     bool CopyTakeoverEnabled();
 
@@ -99,6 +94,34 @@ namespace krkr::sdl::gpu {
         // 查询本身不成立（管理器不支持/参数非法）时为空串。
         const char *fallback = "";
     };
+
+    // ------------------------------------------------------------------
+    // t8：CPU 合成回退的显式化与严格模式
+    // ------------------------------------------------------------------
+    //
+    // t14a：CPU 合成出口已关闭——未接管算子一律**显式失败**（不再有任何
+    // CPU 合成回退，也不再读旧 KRKR2_GPU_STRICT 开关）：
+    //   * 真实绘制打印
+    //     `[gpu] refusing CPU composition: method=… kind=… rect=(…) site=…
+    //     reason=…` 并抛 std::runtime_error；
+    //   * 预判（WillTakeOverProbe）只记类别、不抛错；
+    //   * `compose=` 仍计数（被拒绝的 CPU 合成请求数），便于"回退为 0"的验收；
+    //   * 旧 `KRKR2_GPU_STRICT` 开关不再读取（严格语义成为唯一行为）。
+    struct SoftwareCompositionRecord {
+        std::string method; // 渲染方法名（"?" 表示未知）
+        std::string kind; // 回退类别（与 [gpu-fallback] 汇总同名）
+        int left = 0;
+        int top = 0;
+        int right = 0;
+        int bottom = 0;
+        [[nodiscard]] bool Valid() const { return !method.empty(); }
+    };
+    // 进程级累计：真正走了 CPU 合成的次数（含严格模式下被拒绝的次数）。
+    long long SoftwareCompositionCount();
+    // 最近一条 CPU 合成记录（单测/诊断只读）。
+    SoftwareCompositionRecord LastSoftwareComposition();
+    // 严格模式是否生效。t14a 起恒为 true（保留查询供诊断与单测）。
+    bool GpuStrictModeEnabled();
 
     // 预判一次 OperateRect（单源纹理、目标自拷贝，即插件最常见的形状）。
     // method 必须是 GetRenderMethod 拿到的对象（含 t8 的装饰器）。

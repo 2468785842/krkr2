@@ -4,8 +4,16 @@ krkr2_add_catch2_tests(sdlgpu_tests
             f1_coverage_test.cpp
             takeover_probe_test.cpp
             takeover_triangle_test.cpp
+            fill_materialize_test.cpp
+            dirty_region_test.cpp
+            family_stats_test.cpp
+            cputexture2d_odr_test.cpp
+            "${CMAKE_SOURCE_DIR}/tests/unit-tests/support/cpu_texture.cpp"
     LIBRARIES krkr2core
-    INCLUDES "${KRKR2CORE_PATH}" "${KRKR2CORE_PATH}/environ" "${KRKR2CORE_PATH}/visual")
+    INCLUDES "${KRKR2CORE_PATH}" "${KRKR2CORE_PATH}/environ" "${KRKR2CORE_PATH}/visual"
+             "${CMAKE_SOURCE_DIR}/tests/unit-tests/support"
+    DEFINITIONS
+        "KRKR2_GOLDEN_DIR=\"${CMAKE_SOURCE_DIR}/tests/unit-tests/golden\"")
 
 # catch_discover_tests 一例一进程，进程级状态（共享 SDL_GPUDevice、快照池、
 # 静态缓存）与用例之间的顺序问题都不会暴露。这些条目把整套用例放进**同一进程**

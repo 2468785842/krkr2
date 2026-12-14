@@ -2,11 +2,13 @@
 // `tTVPSoftwareTexture2D::Update` 的 rc.left/rc.top 子矩形写入回归。
 //
 // 设计见 .agents/notes/proposed/architecture/2026-12-08-glyph-atlas-gpu.md。
-// 这里全部用**软件纹理**当页（`TVPGetSoftwareRenderManager()->CreateTexture2D(...,
-// Gray)`），不需要 GPU：图集的装箱/淘汰/整清逻辑与页实现无关，像素可以从
+// 这里全部用**纯 CPU 纹理**当页（`test_support::MakeCpuTexture(..., Gray)`），
+// 不需要 GPU：图集的装箱/淘汰/整清逻辑与页实现无关，像素可以从
 // `GetScanLineForRead` 逐字节核对。
 
 #include <catch2/catch_test_macros.hpp>
+
+#include "cpu_texture.h"
 
 #include <cstring>
 #include <vector>
@@ -40,9 +42,10 @@ namespace {
                 if(state->failAbove > 0 && side > state->failAbove)
                     return nullptr;
             }
-            return TVPGetSoftwareRenderManager()->CreateTexture2D(
-                nullptr, 0, static_cast<unsigned>(side),
-                static_cast<unsigned>(side), TVPTextureFormat::Gray);
+            // t17：页面是纯 CPU 纹理（不是 GPU 双驻留纹理）——用测试侧工厂，
+            // 不再依赖软件渲染管理器。
+            return test_support::MakeCpuTexture(
+                static_cast<unsigned>(side), static_cast<unsigned>(side), true);
         }
     };
 
@@ -391,8 +394,7 @@ TEST_CASE("GlyphAtlas rejects multi-colour and empty glyphs",
 // ---------------------------------------------------------------------------
 TEST_CASE("Software texture Update honours a sub-rect destination",
           "[glyph][GlyphAtlas][texture]") {
-    iTVPTexture2D *page = TVPGetSoftwareRenderManager()->CreateTexture2D(
-        nullptr, 0, 32, 32, TVPTextureFormat::Gray);
+    iTVPTexture2D *page = test_support::MakeCpuTexture(32, 32, true);
     REQUIRE(page != nullptr);
     REQUIRE(page->GetFormat() == TVPTextureFormat::Gray);
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run one scene on two renderers and compare the captured window/reference frames.
+"""Run one scene twice on the GPU backend and compare captured window/reference frames (t9: GPU-only).
 
 The host reads these capture variables (`cpp/core/environ/sdl3/SdlHost.cpp`):
 
@@ -173,10 +173,13 @@ def engine_argv(engine):
     return [str(engine)]
 
 
-def build_command(engine, game, renderer, engine_args=()):
-    """Command line for one run; renderer is a first-class CLI option."""
-    command = engine_argv(engine) + ["--game", str(game),
-                                     f"--renderer={renderer}"]
+def build_command(engine, game, engine_args=()):
+    """Command line for one run.
+
+    t9：GPU 是唯一渲染后端，不再有 `--renderer` 选项（传了会被当成未知参数
+    拒绝），所以这里只拼游戏路径与额外参数。
+    """
+    command = engine_argv(engine) + ["--game", str(game)]
     command.extend(engine_args)
     return command
 
@@ -284,7 +287,7 @@ def run_backend(engine, game, renderer, output_dir, label, frames, size=None,
     env = {key_: value for key_, value in os.environ.items()
            if key_ not in HOST_CAPTURE_VARS}
     env.update(overrides)
-    command = build_command(engine, game, renderer, engine_args)
+    command = build_command(engine, game, engine_args)
     log_path = output_dir / f"{label}.log"
     deadline = time.monotonic() + timeout
     with open(log_path, "w", encoding="utf-8") as log:
@@ -413,16 +416,14 @@ def determinism_report(left_runs, right_runs, args):
 def main(argv=None):
     ensure_utf8_console()
     parser = argparse.ArgumentParser(
-        description="Run one scene on two renderers and compare captured "
-                    "window and reference frames.")
+        description="Run one scene twice on the GPU backend and compare "
+                    "captured window and reference frames (t9: GPU-only).")
     parser.add_argument("--engine", required=True,
                         help="krkr2 executable (path, no default)")
     parser.add_argument("--game", required=True,
                         help="game directory (startup.tjs/data.xp3) or XP3")
     parser.add_argument("--output-dir", required=True,
                         help="where captures, logs and the report go")
-    parser.add_argument("--renderer-left", default="software")
-    parser.add_argument("--renderer-right", default="hardware")
     parser.add_argument("--size", default=DEFAULT_SIZE,
                         help="KRKR2_CAPTURE_SIZE value, e.g. 2560x1384; the "
                              "scene may resize the window afterwards")
@@ -511,13 +512,14 @@ def main(argv=None):
     runs = {}
     groups = {}
     try:
-        for side, renderer in (("left", args.renderer_left),
-                               ("right", args.renderer_right)):
+        # t9：两侧都跑同一个 GPU 后端（无 --renderer），跨"后端"对比因此变成
+        # GPU 重复确定性门限；reference/window 的 golden 阈值仍然生效。
+        for side in ("left", "right"):
             runs[side] = []
             for attempt in range(args.repeat):
                 label = side if attempt == 0 else f"{side}-{attempt + 1}"
                 runs[side].append(run_backend(
-                    engine, args.game, renderer, output_dir, label,
+                    engine, args.game, None, output_dir, label,
                     args.frames, args.size, args.key, args.click, args.env,
                     args.engine_arg, args.timeout,
                     copy_scene_dir=copy_scene_dir))
@@ -538,7 +540,7 @@ def main(argv=None):
     input_effect = None
     if (args.key or args.click) and not args.no_input_check:
         baseline = run_backend(
-            engine, args.game, args.renderer_left, output_dir,
+            engine, args.game, None, output_dir,
             "baseline-no-input", args.frames, args.size, None, None,
             args.env, args.engine_arg, args.timeout,
             copy_scene_dir=copy_scene_dir)

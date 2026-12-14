@@ -34,7 +34,7 @@ Layer.copy9Patch），并把结果落成可引用的数字。
 
 用法：
     python3 tools/game-smoke/repros/pixel_authority_repro.py --engine <krkr2> \
-        [--renderer software|hardware] [--output-dir out/...] [--require-gpu] [--keep]
+        [--output-dir out/...] [--require-gpu] [--keep]   # GPU-only（t9）
 
 退出码：0 通过、1 有差异、2 用法或运行失败。
 """
@@ -160,12 +160,6 @@ def check_markers(markers, label):
         failures.append(f"{label} mainImageBufferPitch={pitch!r}，期望 {EXPECTED_PITCH}")
 
     margin = markers.get("copy9Patch")
-    if margin == "unsupported":
-        # 引擎在这台机器上直接抛异常（Linux 的软件 9-patch 是 std::bad_alloc）。
-        # Windows 上这是回归；其它平台记成已知缺口，不静默当成通过。
-        if sys.platform.startswith("win"):
-            failures.append(f"{label} copy9Patch 抛异常（Windows 上不应发生）")
-        return failures
     if margin == "null":
         # G7: 非软件分支今天恒 return false → 脚本拿到 null。真实后端被
         # IsSoftware() 转发挡住，走到这里就是行为已经变了，必须同步判据。
@@ -214,8 +208,6 @@ def run_once(engine, output, label, renderer, gpu_copy):
     else:
         environment.pop("KRKR2_GPU_COPY", None)
     command = [str(engine), "--game", str(game), "--headless", f"--frames={FRAMES}"]
-    if renderer:
-        command.append(f"--renderer={renderer}")
     try:
         result = subprocess.run(command, capture_output=True, text=True,
                                 timeout=180, env=environment)
@@ -273,9 +265,6 @@ def main(argv=None):
     parser.add_argument("--engine", required=True, help="krkr2 可执行文件")
     parser.add_argument("--output-dir", default=None,
                         help="落地目录（默认临时目录）；每轮一个子目录")
-    parser.add_argument("--renderer", choices=("software", "hardware"), default=None,
-                        help="只跑指定后端；默认 software / hardware / "
-                             "hardware+KRKR2_GPU_COPY=1 三轮都跑")
     parser.add_argument("--require-gpu", action="store_true",
                         help="要求至少一轮拿到 [gpu] 接管 证据（有 GPU 的 CI 用）")
     parser.add_argument("--keep", action="store_true", help="保留临时目录")
@@ -289,15 +278,9 @@ def main(argv=None):
         print(f"错误：夹具缺失 {FIXTURE}", file=sys.stderr)
         return 2
 
-    if args.renderer == "software":
-        plan = [("software", "software", False)]
-    elif args.renderer == "hardware":
-        plan = [("hardware", "hardware", False),
-                ("hardware-gpucopy", "hardware", True)]
-    else:
-        plan = [("software", "software", False),
-                ("hardware", "hardware", False),
-                ("hardware-gpucopy", "hardware", True)]
+    # t9：GPU 是唯一后端（软件后端已删除）。用同一后端跑两遍做确定性门限，
+    # 像素判据仍用脚本里的 golden 常量（EXPECTED_* / DEST_PIXELS）。
+    plan = [("hardware", "hardware", False), ("hardware-repeat", "hardware", False)]
 
     temporary = None
     if args.output_dir:
@@ -322,11 +305,7 @@ def main(argv=None):
         failures += check_markers(run["markers"], label)
         measured = measure_patch(run["image"])
         run["patch"] = measured
-        if run["markers"].get("copy9Patch") == "unsupported":
-            print(f"警告：{label} copy9Patch 在该平台抛异常，跳过 9-patch 像素判据"
-                  f"（已知缺口，见 docs）", file=sys.stderr)
-        else:
-            failures += check_patch_image(measured, label)
+        failures += check_patch_image(measured, label)
         if run["tier"] is None:
             failures.append(
                 f"{label} 既没有 [gpu] 接管 行，也没有引擎自己的软件合成记录，"
@@ -388,7 +367,7 @@ def main(argv=None):
             temporary.cleanup()
         return 1
 
-    print("通过：脚本可见的三个出口与两个后端的落盘 BMP 都符合实测基线")
+    print("通过：脚本可见的三个出口与两次 GPU 运行的落盘 BMP 都符合实测 golden")
     for run in runs:
         tier = run["tier"] or "无"
         print(f"  {run['label']:<18} tier={tier:<8} "

@@ -38,9 +38,8 @@
 
 ## 进行中
 
-- **进行中** [完全 GPU 后端计划](notes/proposed/architecture/2026-12-11-full-gpu-backend-plan.md)：G1–G8 已收口（G5 图集默认开、G7b 模板本机无正向证据、G8 motionplayer 已迁 implemented）；未闭 F2 的 warp 混合残差、F4 平台模板证据、F7 Linux/macOS、F8 转正（不翻）。
-- **待验证** [字形图集](notes/proposed/architecture/2026-12-08-glyph-atlas-gpu.md)：页式图集与子矩形增量上传已落地、默认值已翻；缺真实游戏采帧与“一次跳到目标档”的收敛估计。
-- **待决策** [IsSoftware() 三类查询拆分](notes/proposed/architecture/2026-12-09-issoftware-forwarding.md)：G7 已落地但值未翻转；退出期回收（S4）与 9-patch（S6）未做，另有 const 不对称的已知瑕疵。
+- **待验证** [字形图集](notes/proposed/architecture/2026-12-08-glyph-atlas-gpu.md)：页式图集与子矩形增量上传已落地、默认值开；oracle 已迁 golden；缺真实游戏采帧与“一次跳到目标档”的收敛估计。
+- **历史（原位保留）** [IsSoftware() 三类查询拆分](notes/proposed/architecture/2026-12-09-issoftware-forwarding.md)：G7 查询拆分；`IsSoftware()` 保留为纯查询恒 true，`IsSoftwareBackend()`/转发已删（t19）；路径被源码/工具注释引用。
 - **进行中** [Ciallang 后端](notes/proposed/architecture/2026-11-25-ciallang-tjs-runtime.md)：背景层 0x0 与转场源层残留；存读档、音视频、正常退出未验证。
 - **受阻** [正版 Sabbat 宿主](notes/proposed/game-compat/2026-12-02-sabbat-retail-host-forensics.md)：两条路线待选，需先打出 `data.xp3`。
 - **进行中** [Sabbat 归档格式](notes/proposed/game-compat/2026-12-01-sabbat-xmoe-xp3-format.md)：单字节 XOR 与 256 次 adler 试探尚未动态证实。
@@ -51,6 +50,20 @@
 - **待验证** [environ 平台拆分](notes/proposed/testing/2026-11-26-environ-platform-validation.md)：Windows 前台焦点超时，Linux 交互未跑。
 - **待验证** [Android 提交文本](notes/proposed/bug-fix/2026-11-04-android-text-encoding.md)：最小 TJS 场景与真机回调未记录。
 - **待决策** [OpenMP 目标归属](notes/proposed/architecture/2026-11-25-openmp-target-scope.md)：契约测试后再选迁移方案。
+
+**GPU-only 迁移已完成**（2026-12-15；最终树 t29 最终字节验收 PASS 7/7、t31 review pass，引擎
+`5b5b8e11…`；t27/t30 修复 tslm crossfade 的 SD 跨尺寸混合与拒绝分类）：
+[GPU 唯一渲染后端：决定与落地结果](notes/implemented/architecture/2026-12-14-gpu-only-renderer-decision.md)
+已从 `proposed/` 移入 `implemented/`（含同名过程记录 log）。被取代或完成历史使命的计划、契约与
+盘点在 `notes/archived/architecture/`：
+[完全 GPU 后端计划](notes/archived/architecture/2026-12-11-full-gpu-backend-plan.md)、
+[GPU 合成转正判定](notes/archived/architecture/2026-12-09-gpu-composite-flip-decision.md)、
+[GPU 权威契约](notes/archived/architecture/2026-12-13-gpu-authority-contract.md)、
+[SDL_GPU 唯一主后端盘点](notes/archived/architecture/2026-12-14-sdlgpu-primary-backend-inventory.md)、
+[GPU 权威重构](notes/archived/architecture/2026-12-08-gpu-authority-refactor.md)、
+[macOS GPU 稳定化](notes/archived/architecture/2026-12-09-macos-gpu-stability.md)；以及选型期的
+[Vulkan 路线评估](notes/archived/architecture/2026-12-07-vulkan-backend-audit.md) 与
+[B3 影响面评估](notes/archived/architecture/2026-12-08-b3-impact.md)。
 
 本轮（2026-12-11 起）已完成并移出 `proposed/` 的两个专题，按历史查 `notes/implemented/`：
 [UnivTransBlend 上 GPU（G2）](notes/implemented/architecture/2026-12-12-univtrans-gpu-analysis.md)、

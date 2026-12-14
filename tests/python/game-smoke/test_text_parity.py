@@ -151,8 +151,8 @@ def sample(index=0, serial_sw=5, serial_hw=5, max_delta=0, over=0,
            non_background=5000, dialog="hello"):
     return {
         "index": index,
-        "serial_software": serial_sw,
-        "serial_hardware": serial_hw,
+        "serial_a": serial_sw,
+        "serial_b": serial_hw,
         "dialog_text": dialog,
         "diff": {"max_delta": max_delta, "over_threshold": over,
                  "bbox": None, "non_background": non_background},

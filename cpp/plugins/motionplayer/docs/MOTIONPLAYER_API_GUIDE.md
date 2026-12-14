@@ -528,7 +528,7 @@ class D3DEmotePlayer : public EmotePlayer {};
 ```
 Player::draw → renderToLayer / renderToSeparateLayerAdaptor / renderToD3DAdaptor
     → prepareRenderItems → buildRenderCommands → executeLayerRenderCommands
-    → PrivateMotionGLL + cpp/core/visual/ogl
+    → PrivateMotionGLL → iTVPRenderManager
 ```
 
 **不使用** 上游 sdl3 参考实现的 SDL 自建 GL 上下文（`out/upstream/krkrsdl3/plugins/emoteplayer/`，本地检出，只读参考）。

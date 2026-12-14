@@ -39,14 +39,14 @@ set(VISUAL_SOURCE_FILES
     ${VISUAL_PATH}/BitmapIntf.cpp
     ${VISUAL_PATH}/argb.cpp
 
-    ${VISUAL_PATH}/gl/blend_function.cpp
-    ${VISUAL_PATH}/gl/ResampleImage.cpp
-    ${VISUAL_PATH}/gl/WeightFunctor.cpp
+    ${VISUAL_PATH}/blend/blend_function.cpp
+    ${VISUAL_PATH}/blend/ResampleImage.cpp
+    ${VISUAL_PATH}/blend/WeightFunctor.cpp
 
-    ${VISUAL_PATH}/ogl/astcrt.cpp
-    ${VISUAL_PATH}/ogl/etcpak.cpp
-    ${VISUAL_PATH}/ogl/imagepacker.cpp
-    ${VISUAL_PATH}/ogl/pvrtc.cpp
+    ${VISUAL_PATH}/texturecodec/astcrt.cpp
+    ${VISUAL_PATH}/texturecodec/etcpak.cpp
+    ${VISUAL_PATH}/texturecodec/imagepacker.cpp
+    ${VISUAL_PATH}/texturecodec/pvrtc.cpp
     ${VISUAL_PATH}/PVRTCDecoder.cpp
 
     ${VISUAL_PATH}/impl/BasicDrawDevice.cpp
@@ -66,8 +66,8 @@ set(VISUAL_SOURCE_FILES
 
 set(VISUAL_HEADERS_DIR
     ${VISUAL_PATH}/
-    ${VISUAL_PATH}/gl
-    ${VISUAL_PATH}/ogl
+    ${VISUAL_PATH}/blend
+    ${VISUAL_PATH}/texturecodec
     ${VISUAL_PATH}/impl
 )
 
@@ -97,20 +97,6 @@ target_link_libraries(${PROJECT_NAME}
         xxHash::xxhash
         ${FFMPEG_LIBRARIES}
 )
-
-if(ANDROID)
-    target_link_libraries(${PROJECT_NAME} PRIVATE GLESv2 EGL)
-elseif(IOS)
-    find_library(KRKR2_OPENGLES_FRAMEWORK OpenGLES REQUIRED)
-    target_link_libraries(${PROJECT_NAME} PRIVATE ${KRKR2_OPENGLES_FRAMEWORK})
-else()
-    if(WIN32 OR LINUX)
-        find_package(GLEW REQUIRED)
-        target_link_libraries(${PROJECT_NAME} PUBLIC GLEW::GLEW)
-    endif()
-    find_package(OpenGL REQUIRED)
-    target_link_libraries(${PROJECT_NAME} PRIVATE OpenGL::GL)
-endif()
 
 find_package(JXR REQUIRED)
 target_compile_definitions(${PROJECT_NAME} PRIVATE -D__ANSI__)

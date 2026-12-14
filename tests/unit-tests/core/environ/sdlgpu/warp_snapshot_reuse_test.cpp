@@ -21,6 +21,7 @@
 #include "sdl3/SdlGpu.h"
 #include "sdl3/SdlGpuRenderManager.h"
 #include "tjs2/tjsString.h"
+#include "golden.h"
 
 namespace krkr::sdl::gpu {
     // 定义在 SdlGpuRenderManager.cpp；本文件的用例只读（与 sdlgpu_test.cpp
@@ -43,7 +44,6 @@ namespace {
     struct ManagerFixture {
         VideoSubsystem Video;
         iTVPRenderManager *Hardware = nullptr;
-        iTVPRenderManager *Software = nullptr;
 
         bool Ready() {
             if(!krkr::sdl::gpu::Supported()) {
@@ -58,21 +58,13 @@ namespace {
             }
             krkr::sdl::gpu::RegisterRenderManager();
             Hardware = TVPGetRenderManager(TJS::ttstr("hardware"));
-            Software = TVPGetSoftwareRenderManager();
-            if(!Hardware || !Software) {
+            if(!Hardware) {
                 Reason = "render manager registration failed";
                 return false;
             }
             auto *device = krkr::sdl::gpu::AcquireSharedDevice();
             if(!device) {
                 Reason = "no SDL_GPU device backend is available";
-                return false;
-            }
-            // 槽序/快照路径本轮只在 Vulkan 上做过逐字节验收；Metal 与 D3D12 的
-            // 绑定顺序目前只由生成顺序保证（见计划页的未验证项），这里如实跳过。
-            if(std::string(device->DriverName()) != "vulkan") {
-                Reason = std::string("warp 快照路径未在 ") +
-                    device->DriverName() + " 上验收（本轮只验证 Vulkan）";
                 return false;
             }
             return true;
@@ -212,8 +204,9 @@ TEST_CASE("two consecutive premultiplied warps share the snapshot safely") {
 
     const std::vector<uint8_t> hw =
         runWarpSequence(f.Hardware, 96, 96, draws, 2);
+    // t16：参考值固化为 golden（录制时来自软件实现，逐字节一致）。
     const std::vector<uint8_t> sw =
-        runWarpSequence(f.Software, 96, 96, draws, 2);
+        golden::Bytes("warp_snapshot/reuse_two_draws", {});
     size_t firstDiff = hw.size();
     const int delta = maxDelta(hw, sw, &firstDiff);
     INFO("max_delta=" << delta << " first_diff_byte=" << firstDiff << " (x="
@@ -260,8 +253,9 @@ TEST_CASE("a smaller second clip reuses the snapshot scratch across draws") {
 
     const std::vector<uint8_t> hw =
         runWarpSequence(f.Hardware, 96, 96, draws, 3);
+    // t16：参考值固化为 golden。
     const std::vector<uint8_t> sw =
-        runWarpSequence(f.Software, 96, 96, draws, 3);
+        golden::Bytes("warp_snapshot/reuse_three_draws", {});
     size_t firstDiff = hw.size();
     const int delta = maxDelta(hw, sw, &firstDiff);
     INFO("max_delta=" << delta << " first_diff_byte=" << firstDiff);

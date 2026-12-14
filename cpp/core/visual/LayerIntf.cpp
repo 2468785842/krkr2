@@ -60,17 +60,34 @@ bool TVPFreeUnusedLayerCache = false;
 // false)
 //---------------------------------------------------------------------------
 
-// 图层完成路径专用查询（G7 的 S7）：要不要走 OGL 时代那条"GPU 持有权威像素"的
-// 完成路径（`InternalComplete2_GPU` / `Draw_GPU` / `tCompleteDrawable_GPU`）。
+// 图层完成路径的归属查询：完成路径要不要按"图层像素常驻 GPU"来走
+// （`InternalComplete2_GPU` / `tCompleteDrawable_GPU`）。
 //
-// 这条通道和 SDL_GPU 的模型相反：SDL_GPU 后端靠 CPU
-// 镜像做权威副本，完成时把图层 合成写回 CPU 像才是对的；GPU
-// 权威模型要求"读像素时按需物化"，那是另一套改造 （见
-// 2026-12-09-gpu-composite-flip-decision.md 的触发条件）。所以今天恒 false，
-// 与改动前 `!TVPIsSoftwareRenderManager()` 在这两个后端上的取值一致（都是
-// false）， 但**不再从 IsSoftware()
-// 反推**：以后要开这条通道，改这里的判据即可，不必动 IsSoftware() 的语义。
-static bool TVPUsesGpuOwnedCompletion() { return false; }
+// 判据**交给后端自报**：`iTVPRenderManager::IsGpuComposited()`
+// 回答"这一笔合成能不能在后端自己算在 GPU 上"（见 RenderManager.h 里三个刻意
+// 分开的查询）。今天只有 SDL_GPU 的 hardware 后端覆写为 true，软件后端是
+// false，未覆写的新后端按默认 false 走 CPU 路径。不再写死 false，也不再从
+// `IsSoftware()` 反推——后者回答的是"CPU 读是否同步且权威"，把两者绑在一起
+// 会让 9-patch、motionplayer、extrans 的取值跟着渲染后端抖动。
+//
+// 完成路径的**像素归属**靠后端接管 `AlphaBlend` / `Copy` / `Fill` 一族落地
+// （SdlGpuRenderManager::OperateRect 的 gpuAuthority 分支）：遍历与 CPU 路径
+// 完全相同，只是每一笔落在 GPU 上、CPU 镜像按需物化。判据在这里只用来
+// 确认"后端自称 GPU 权威"并打一条可见日志（`[gpu] 完成路径 GPU 权威`）。
+//
+// 为什么不路由到 OGL 时代那三处近似（今天只有 LayerIntf 自己还记得它们）：
+//   * `InternalComplete2_GPU(updateregion.GetBound(), ...)`：把多条更新矩形并成
+//     包围盒，区域外的像素被重画一遍，重叠兄弟层二次混合——不逐位等价；
+//   * `tCompleteDrawable_GPU`：预填中性色（整层 CPU 写 → 整层上传）并按图层
+//     Opacity 再 BltImage 一次（Opacity 要到画进父层时才生效）；
+//   * `PiledCopy` 的 `rc.set_offsets(0, 0)`：只在那条以 0 原点写缓存的路径上
+//     成立，区域精确路径下会让取样偏移一个图层原点。
+// `Draw_GPU` / `InternalComplete2_GPU` 仍留在头文件里（motionplayer 的图层类
+// 覆写了 Draw_GPU），但完成路径不再走它们。
+static bool TVPUsesGpuOwnedCompletion() {
+    iTVPRenderManager *manager = TVPGetRenderManager();
+    return manager != nullptr && manager->IsGpuComposited();
+}
 
 //---------------------------------------------------------------------------
 // temporary bitmap management
@@ -4544,10 +4561,10 @@ void tTJSNI_BaseLayer::PiledCopy(tjs_int dx, tjs_int dy, tTJSNI_BaseLayer *src,
     src->IncCacheEnabledCount(); // enable cache
     try {
         iTVPBaseBitmap *bmp = src->Complete(rect);
+        // 源矩形照旧传真实坐标：OGL 时代把它清零，是因为那条完成路径以 0 原点
+        // 把结果写进缓存位图；这里的完成路径区域精确、内容落在真实坐标上
+        // （见 tTJSNI_BaseLayer::Complete），清零会让取样偏移一个图层原点。
         tTVPRect rc(rect);
-        if(TVPUsesGpuOwnedCompletion()) {
-            rc.set_offsets(0, 0);
-        }
         ImageModified =
             MainImage->CopyRect(dx, dy, bmp, rc,
                                 TVP_BB_COPY_MAIN | TVP_BB_COPY_MASK) ||
@@ -7627,11 +7644,11 @@ void tTJSNI_BaseLayer::InternalComplete(tTVPComplexRect &updateregion,
     // determined
     InCompletion = true;
 
-    if(TVPUsesGpuOwnedCompletion()) {
-        InternalComplete2_GPU(updateregion.GetBound(), drawable);
-    } else {
-        InternalComplete2(updateregion, drawable);
-    }
+    // 区域精确：GPU 权威不改遍历，只改每一笔绘制落在哪儿（后端接管
+    // AlphaBlend / Copy / Fill 一族，见 TVPUsesGpuOwnedCompletion 的注释）。
+    // 不在这里改走 InternalComplete2_GPU：它只收一个矩形，传包围盒会把更新
+    // 区域外的像素重画一遍，重叠兄弟层被二次混合。
+    InternalComplete2(updateregion, drawable);
 
     InCompletion = false;
     AfterCompletion();
@@ -7649,12 +7666,9 @@ void tTJSNI_BaseLayer::CompleteForWindow(tTVPDrawable *drawable) {
     if(Manager)
         Manager->GetLayerTreeOwner()->StartBitmapCompletion(Manager);
     try {
-        if(TVPUsesGpuOwnedCompletion()) {
-            InternalComplete2_GPU(Rect, drawable);
-        } else {
-            InternalComplete2(Manager->GetUpdateRegionForCompletion(),
-                              drawable);
-        }
+        // 同 InternalComplete：保持更新区域逐条精确，不用整层 / 包围盒重画
+        // （重画区域外的像素会把已经合成好的重叠兄弟层再混合一次）。
+        InternalComplete2(Manager->GetUpdateRegionForCompletion(), drawable);
     } catch(...) {
         if(Manager)
             Manager->GetLayerTreeOwner()->EndBitmapCompletion(Manager);
@@ -7696,24 +7710,6 @@ tTVPBaseTexture *tTJSNI_BaseLayer::Complete(const tTVPRect &rect) {
         }
     };
 
-    class tCompleteDrawable_GPU : public tCompleteDrawable {
-    public:
-        tCompleteDrawable_GPU(tTVPBaseTexture *bmp, tTVPLayerType layertype) :
-            tCompleteDrawable(bmp, layertype) {
-            bmp->Fill(tTVPRect(0, 0, bmp->GetWidth(), bmp->GetHeight()),
-                      layertype == ltOpaque ? 0xFF000000 : 0);
-        };
-
-        void DrawCompleted(const tTVPRect &destrect, tTVPBaseTexture *bmp,
-                           const tTVPRect &cliprect, tTVPLayerType type,
-                           tjs_int opacity) override {
-            if(bmp != Bitmap) {
-                BltImage(Bitmap, LayerType, destrect.left, destrect.top, bmp,
-                         cliprect, type, opacity, LayerType == ltOpaque);
-            }
-        }
-    };
-
     // complete given rectangle of cache.
 
     if(!GetCacheEnabled())
@@ -7736,10 +7732,23 @@ tTVPBaseTexture *tTJSNI_BaseLayer::Complete(const tTVPRect &rect) {
 
     tTVPComplexRect ur;
     ur.Or(rect);
+    // 完成 drawable 两种归属下是同一个 tCompleteDrawable：区域精确、只按裁剪
+    // 矩形拷一次。不用 tCompleteDrawable_GPU——它预填中性色（整层 CPU 写 →
+    // 整层上传）并按图层 Opacity 再 BltImage 一次（缓存里存的是图层自己的
+    // 像素，Opacity 要到画进父层时才生效，这里再乘一遍会改像素）。
+    //
+    // 判据仍然只用一处来源：后端自报 GPU 权威时首次完成打一条可见日志，
+    // 让"完成路径归后端"在 [gpu] 日志里可证，而不是靠读代码推断。
     if(TVPUsesGpuOwnedCompletion()) {
-        tCompleteDrawable_GPU drawable(CacheBitmap, DisplayType);
-        InternalComplete(ur, &drawable); // complete cache
-    } else {
+        static bool announcedGpuOwned = false;
+        if(!announcedGpuOwned) {
+            announcedGpuOwned = true;
+            fprintf(stderr,
+                    "[gpu] 完成路径 GPU 权威（图层像素常驻 GPU，CPU 镜像按需"
+                    "物化）\n");
+        }
+    }
+    {
         // create drawable object
         tCompleteDrawable drawable(CacheBitmap, DisplayType);
 

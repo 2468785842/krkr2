@@ -31,6 +31,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "cpu_texture.h"
+
 #include <SDL3/SDL.h>
 
 #include <cctype>
@@ -65,11 +67,9 @@ namespace {
     // 后端选择
     // -----------------------------------------------------------------------
     enum class Backend {
-        Software, // renderer=software（默认）：真实软件管理器
-        Hardware, // renderer=hardware：真实的 SoftwarePassthrough（IsSoftware
-                  // 转发软件）
-        NonSoftwareBackend, // 测试专用的"非软件后端"替身，见
-                            // NonSoftwareDelegate
+        // t17：只剩真实的 GPU 管理器；软件后端与"非软件替身"已随 golden 迁移
+        // 移除（非软件分支在 IsSoftware() 恒 true 后不可达）。
+        Hardware,
     };
 
     struct VideoSubsystem {
@@ -81,174 +81,23 @@ namespace {
         }
     };
 
-    // 软件管理器注册的全部方法名（RenderManager.cpp:2862-3121，62 个；与
-    // .agents/notes 里"软件共注册 62
-    // 个名字"的实测口径一致）。非软件替身自己不带
-    // 方法表，所以整份照搬：`iTVPRenderManager::Initialize()`（2767-2769）会构造
-    // `tRenderMethodCache` 并按名字取方法，运行期还会查 `FillARGB`（
-    // LayerBitmapIntf.cpp:295-297
-    // 的静态缓存）、`Copy`（Copy9Patch）等，漏一个就会 解引用空指针。
-    constexpr const char *kSoftwareMethodNames[] = {
-        "AddBlend",
-        "AdditiveAlphaBlend",
-        "AdditiveAlphaBlend_a",
-        "AdditiveAlphaToAlpha",
-        "AdjustGamma",
-        "AdjustGamma_a",
-        "AlphaBlend",
-        "AlphaBlend_a",
-        "AlphaBlend_d",
-        "AlphaBlend_SD",
-        "AlphaToAdditiveAlpha",
-        "ApplyColorMap",
-        "ApplyColorMap_a",
-        "ApplyColorMap_d",
-        "BoxBlur",
-        "BoxBlurAlpha",
-        "ColorDodgeBlend",
-        "ConstAlphaBlend",
-        "ConstAlphaBlend_a",
-        "ConstAlphaBlend_d",
-        "ConstAlphaBlend_SD",
-        "ConstAlphaBlend_SD_a",
-        "ConstAlphaBlend_SD_d",
-        "ConstColorAlphaBlend",
-        "ConstColorAlphaBlend_a",
-        "ConstColorAlphaBlend_d",
-        "Copy",
-        "CopyColor",
-        "CopyMask",
-        "CopyOpaqueImage",
-        "DarkenBlend",
-        "DoGrayScale",
-        "FillARGB",
-        "FillColor",
-        "FillMask",
-        "LightenBlend",
-        "MulBlend",
-        "MulBlend_HDA",
-        "PerspectiveAlphaBlend_a",
-        "PsAddBlend",
-        "PsAlphaBlend",
-        "PsColorBurnBlend",
-        "PsColorDodge5Blend",
-        "PsColorDodgeBlend",
-        "PsDarkenBlend",
-        "PsDiff5Blend",
-        "PsDiffBlend",
-        "PsExclusionBlend",
-        "PsHardLightBlend",
-        "PsLightenBlend",
-        "PsMulBlend",
-        "PsOverlayBlend",
-        "PsScreenBlend",
-        "PsSoftLightBlend",
-        "PsSubBlend",
-        "RemoveConstOpacity",
-        "RemoveOpacity",
-        "ScreenBlend",
-        "SubBlend",
-        "UnivTransBlend",
-        "UnivTransBlend_a",
-        "UnivTransBlend_d",
-    };
-
-    // "不是软件后端、但像素仍在 CPU"的替身：除了 IsSoftware() 报
-    // false，全部工作 转交软件管理器。它不是生产代码，也不代表 G7
-    // 之后的后端形态；唯一用途是让 `iTVPBaseBitmap::Copy9Patch`
-    // 的**非软件分支**（LayerBitmapIntf.cpp:1172-1226）
-    // 在夹具里可达——真实后端被 IsSoftware() 转发挡住，见复核表 #9 与 #12。
-    class NonSoftwareDelegate final : public iTVPRenderManager {
-        iTVPRenderManager *soft = TVPGetSoftwareRenderManager();
-
-    public:
-        NonSoftwareDelegate() {
-            for(const char *name : kSoftwareMethodNames)
-                RegisterRenderMethod(name, soft->GetRenderMethod(name));
-        }
-
-        iTVPTexture2D *CreateTexture2D(const void *pixel, int pitch,
-                                       unsigned int w, unsigned int h,
-                                       TVPTextureFormat::e format,
-                                       int flags) override {
-            return soft->CreateTexture2D(pixel, pitch, w, h, format, flags);
-        }
-        iTVPTexture2D *CreateTexture2D(tTVPBitmap *bmp) override {
-            return soft->CreateTexture2D(bmp);
-        }
-        iTVPTexture2D *CreateTexture2D(TJS::tTJSBinaryStream *s) override {
-            return soft->CreateTexture2D(s);
-        }
-        iTVPTexture2D *CreateTexture2D(unsigned int w, unsigned int h,
-                                       iTVPTexture2D *tex) override {
-            return soft->CreateTexture2D(w, h, tex);
-        }
-
-        // 夹具的全部意义：把"不是软件后端"这件事说出来。
-        bool IsSoftware() override { return false; }
-        // G7: 像素权威仍在 CPU（替身直接复用软件纹理），能力查询照实报真。
-        bool IsGpuComposited() override { return true; }
-
-        const char *GetName() override { return "semantics-nonsoftware"; }
-        krkr::render::TextureStorage GetTextureStorage() const override {
-            return soft->GetTextureStorage();
-        }
-        bool GetRenderStat(unsigned int &drawCount,
-                           uint64_t &vmemsize) override {
-            return soft->GetRenderStat(drawCount, vmemsize);
-        }
-        void OperateRect(iTVPRenderMethod *method, iTVPTexture2D *tar,
-                         iTVPTexture2D *reftar, const tTVPRect &rctar,
-                         const tRenderTexRectArray &textures) override {
-            soft->OperateRect(method, tar, reftar, rctar, textures);
-        }
-        void OperateTriangles(iTVPRenderMethod *method, int nTriangles,
-                              iTVPTexture2D *target, iTVPTexture2D *reftar,
-                              const tTVPRect &rcclip, const tTVPPointD *pttar,
-                              const tRenderTexQuadArray &textures) override {
-            soft->OperateTriangles(method, nTriangles, target, reftar, rcclip,
-                                   pttar, textures);
-        }
-        void OperatePerspective(iTVPRenderMethod *method, int nQuads,
-                                iTVPTexture2D *target, iTVPTexture2D *reftar,
-                                const tTVPRect &rcclip, const tTVPPointD *pttar,
-                                const tRenderTexQuadArray &textures) override {
-            soft->OperatePerspective(method, nQuads, target, reftar, rcclip,
-                                     pttar, textures);
-        }
-    };
-
-    iTVPRenderManager *CreateNonSoftwareDelegate() {
-        return new NonSoftwareDelegate();
-    }
-
     // 后端作用域：安装设置 → （可选）注册替身 → 取全局管理器。
     // 注意：全局管理器一旦创建就固化在 RenderManager.cpp:5047 的 static
     // 里，所以
     // 后端必须在**第一次**取管理器之前确定；本对象只能在测试体最前面使用。
     struct BackendScope {
-        std::unique_ptr<krkr::settings::ScopedSettings> Settings;
         iTVPRenderManager *Manager = nullptr;
         std::string Reason;
 
         bool Ensure(Backend want) {
-            if(want != Backend::Software) {
-                auto settings = std::make_shared<krkr::settings::Settings>();
-                settings->render.renderer = krkr::settings::Renderer::Hardware;
-                Settings =
-                    std::make_unique<krkr::settings::ScopedSettings>(settings);
-                if(want == Backend::NonSoftwareBackend)
-                    TVPRegisterRenderManager("hardware",
-                                             CreateNonSoftwareDelegate);
-            }
+            (void)want;
+            // t17：只有真实 GPU 管理器（backend 名 "hardware"）。
             Manager = TVPGetRenderManager();
             if(!Manager) {
                 Reason = "no render manager";
                 return false;
             }
-            const char *expected = want == Backend::Software ? "software"
-                : want == Backend::Hardware                  ? "hardware"
-                                            : "semantics-nonsoftware";
+            const char *expected = "hardware";
             // 软件管理器的 GetName() 是 "Software"（RenderManager.cpp:3187），
             // 后端注册名是 "software"；这里按大小写不敏感比较，两边都算命中。
             const char *actual = Manager->GetName();
@@ -384,10 +233,10 @@ namespace {
         // 镜像失效。
         bool Compose(krkr::sdl::gpu::HybridTexture &dst, tjs_uint32 srcPixel,
                      int texSize) {
-            iTVPRenderManager *soft = TVPGetSoftwareRenderManager();
-            iTVPTexture2D *srcSoft = soft->CreateTexture2D(
-                nullptr, 0, static_cast<unsigned>(texSize),
-                static_cast<unsigned>(texSize), TVPTextureFormat::RGBA);
+            // t17：纯 CPU 纹理（测试侧工厂），不再经软件渲染管理器。
+            iTVPTexture2D *srcSoft = test_support::MakeCpuTexture(
+                static_cast<unsigned>(texSize), static_cast<unsigned>(texSize),
+                false);
             if(!srcSoft)
                 return false;
             srcSoft->SetPoint(3, 2, srcPixel);
@@ -402,10 +251,9 @@ namespace {
         }
     };
 
-    iTVPTexture2D *NewSoftwareTexture(int w, int h) {
-        return TVPGetSoftwareRenderManager()->CreateTexture2D(
-            nullptr, 0, static_cast<unsigned>(w), static_cast<unsigned>(h),
-            TVPTextureFormat::RGBA);
+    iTVPTexture2D *NewCpuTexture(int w, int h) {
+        return test_support::MakeCpuTexture(static_cast<unsigned>(w),
+                                            static_cast<unsigned>(h), false);
     }
 
     // 设置进程环境变量：开关在管理器构造时读取（EnvSwitch.h），所以必须在
@@ -464,7 +312,7 @@ TEST_CASE("getPixel keeps the CPU-authoritative and GPU-composed pixel equal",
     if(!rig.Ready(why))
         SKIP(why);
 
-    iTVPTexture2D *dstSoft = NewSoftwareTexture(kSize, kSize);
+    iTVPTexture2D *dstSoft = NewCpuTexture(kSize, kSize);
     REQUIRE(dstSoft != nullptr);
     krkr::sdl::gpu::HybridTexture dst(*rig.Device, dstSoft);
     dstSoft->Release();
@@ -509,7 +357,8 @@ TEST_CASE("Layer.mainImageBuffer reads the composed pixel through the layer "
     BackendScope backend;
     if(!backend.Ensure(Backend::Hardware))
         SKIP(backend.Reason);
-    // 结构前提：hardware 后端必须真的在 GPU 上合成，图层纹理才是 HybridTexture。
+    // 结构前提：hardware 后端必须真的在 GPU 上合成，图层纹理才是
+    // HybridTexture。
     // 没有设备时后端落回软件合成（IsGpuComposited()==false），如实跳过，不把
     // "这台机器没有 GPU"当成缺陷。
     if(!backend.Manager->IsGpuComposited())
@@ -635,7 +484,8 @@ TEST_CASE("Layer.mainImageBuffer after a real GPU take-over is recorded as-is",
     BackendScope backend;
     if(!backend.Ensure(Backend::Hardware))
         SKIP(backend.Reason);
-    // 结构前提：hardware 后端必须真的在 GPU 上合成，图层纹理才是 HybridTexture。
+    // 结构前提：hardware 后端必须真的在 GPU 上合成，图层纹理才是
+    // HybridTexture。
     // 没有设备时后端落回软件合成（IsGpuComposited()==false），如实跳过，不把
     // "这台机器没有 GPU"当成缺陷。
     if(!backend.Manager->IsGpuComposited())
@@ -691,137 +541,11 @@ TEST_CASE("Layer.mainImageBuffer after a real GPU take-over is recorded as-is",
 }
 
 // ---------------------------------------------------------------------------
-// copy9Patch（软件后端）：今天返回 true，并画满整张目标图。
-//
-// 9 区全部由 CPU 算法完成（LayerBitmapIntf.cpp:1228-1405）：四角 1:1
-// 拷贝、四条边 拉伸、中心 TVPInterpStretchCopy/TVPResampleImage。夹具锁住"返回
-// true + 目标图 没有残留初值"这一对外可观察的事实，并记录实测的边角取值。
-// ---------------------------------------------------------------------------
-TEST_CASE(
-    "copy9Patch on the software backend returns the margin rect and draws "
-    "all regions",
-    "[semantics][9Patch]") {
-    BackendScope backend;
-    if(!backend.Ensure(Backend::Software))
-        SKIP(backend.Reason);
-#ifndef _WIN32
-    // 已知缺口：Copy9Patch 的软件路径在 Linux 上抛 std::bad_alloc（本轮 CI 暴露，
-    // 未定位；Windows 上正常返回 margin 并画满）。修好之前只锁 Windows 行为，
-    // 其余平台跳过并保留这条记录，避免把崩溃当成通过。
-    SKIP("Copy9Patch software path throws std::bad_alloc on non-Windows hosts");
-#endif
-    // 软件分支的前提：IsSoftware() 为真（今天两个后端都真）。
-    REQUIRE(backend.Manager->IsSoftware());
-
-    tTVPBaseTexture src(kPatchSrcSize, kPatchSrcSize, 32);
-    BuildPatchSource(src);
-    tTVPBaseTexture dest(kPatchDstSize, kPatchDstSize, 32);
-    FillDestSentinel(dest);
-
-    tTVPRect margin(-1, -1, -1, -1);
-    // 脚本 Layer.copy9Patch 对这个返回值做 if(updated)：true → 返回 margin
-    // 字典， false → 返回 null（LayerIntf.cpp:8917-8927）。
-    const bool updated = dest.Copy9Patch(&src, margin);
-    const PatchStats stats = MeasurePatchDest(dest);
-
-    std::fprintf(stderr,
-                 "[pixel-authority] copy9Patch software updated=%d "
-                 "margin=(%d,%d,%d,%d) drawn=%d untouched=%d max=(%d,%d)\n",
-                 int(updated), margin.left, margin.top, margin.right,
-                 margin.bottom, stats.drawn, stats.untouched, stats.maxXWritten,
-                 stats.maxYWritten);
-
-    CHECK(updated == true); // 脚本侧：拿到 margin 对象
-    CHECK(margin.left == 2);
-    CHECK(margin.top == 2);
-    CHECK(margin.right == 2);
-    CHECK(margin.bottom == 2);
-    // 整张目标图都被写过（初值一个不剩），最远写到右下角。
-    CHECK(stats.untouched == 0);
-    CHECK(stats.drawn == kPatchDstSize * kPatchDstSize);
-    CHECK(stats.maxXWritten == kPatchDstSize - 1);
-    CHECK(stats.maxYWritten == kPatchDstSize - 1);
-}
-
-// ---------------------------------------------------------------------------
-// copy9Patch（非软件分支）：今天的半成品行为。
-//
-// G7: 这条分支被 IsSoftware() 挡住（复核表 #9），真实后端进不去；夹具用
-// NonSoftwareDelegate 把它打开，锁住"半成品到底做了什么"。
-//
-// 源码事实（LayerBitmapIntf.cpp:1172-1226）：非软件分支**从不解析
-// margin**，它直接 拿调用方传进来的 rect 当布局（`if(margin.top > 0)` /
-// `if(margin.get_height() > 0)`）， 提交 LT/T/RT/L 四块后 `return
-// false`。而脚本侧的调用方
-// （tTJSNI_BaseLayer::Copy9Patch，LayerIntf.cpp:8916）传的是
-// `tTVPRect margin;`——**未初始化**（ComplexRect.h:48 `tTVPRect() {}`）。所以：
-//   * margin 恰好为 0 时：一个像素都不画，直接 return false（脚本拿到 null）；
-//   * margin 非 0 时：只画左边与上边，右侧列与底部整条永远不提交。
-// 两个态都用 SECTION 钉住；实测值见各自的 [pixel-authority] 行。
-// ---------------------------------------------------------------------------
-TEST_CASE("copy9Patch reports the half-finished non-software branch: false and "
-          "partial drawing",
-          "[semantics][9Patch]") {
-    BackendScope backend;
-    if(!backend.Ensure(Backend::NonSoftwareBackend))
-        SKIP(backend.Reason);
-    REQUIRE_FALSE(backend.Manager->IsSoftware());
-
-    tTVPBaseTexture src(kPatchSrcSize, kPatchSrcSize, 32);
-    BuildPatchSource(src);
-    tTVPBaseTexture dest(kPatchDstSize, kPatchDstSize, 32);
-    FillDestSentinel(dest);
-
-    // 脚本路径传的是未初始化 rect；栈上通常为 0，这里显式给两个代表值。
-    SECTION("margin all zero (what the script usually sees)") {
-        tTVPRect margin(0, 0, 0, 0);
-        const bool updated = dest.Copy9Patch(&src, margin);
-        const PatchStats stats = MeasurePatchDest(dest);
-        std::fprintf(stderr,
-                     "[pixel-authority] copy9Patch non-software margin=0 "
-                     "updated=%d drawn=%d untouched=%d\n",
-                     int(updated), stats.drawn, stats.untouched);
-        // 脚本侧拿到 null；并且因为四块子操作的目标矩形全退化，什么都不画。
-        CHECK(updated == false);
-        CHECK(stats.drawn == 0);
-        CHECK(stats.untouched == kPatchDstSize * kPatchDstSize);
-    }
-
-    SECTION("margin 2,2,2,2 (the semi-finished shape)") {
-        tTVPRect margin(2, 2, 2, 2);
-        const bool updated = dest.Copy9Patch(&src, margin);
-        const PatchStats stats = MeasurePatchDest(dest);
-        std::fprintf(stderr,
-                     "[pixel-authority] copy9Patch non-software margin=2 "
-                     "updated=%d drawn=%d untouched=%d max=(%d,%d)\n",
-                     int(updated), stats.drawn, stats.untouched,
-                     stats.maxXWritten, stats.maxYWritten);
-        CHECK(updated == false); // 脚本侧照样拿到 null
-        // 半成品的签名：只有上边 margin.top
-        // 行被提交过，右下区域一个像素都没写过 （LayerBitmapIntf.cpp:1182-1225
-        // 只提交 LT/T/RT/L）。2026-12-12 实测 drawn=4、max=(23,1)：T
-        // 的源矩形退化、L 的目标矩形退化，只有角块真的
-        // 落了像素——所以这里断言"上边两行以外原封不动"这条与实现一一对应的性质，
-        // 数量只打印不断言（各子操作的裁剪细节会随实现变）。
-        for(tjs_int y = 2; y < kPatchDstSize; ++y) {
-            const auto *row = static_cast<const tjs_uint32 *>(
-                dest.GetScanLine(static_cast<tjs_uint>(y)));
-            for(tjs_int x = 2; x < kPatchDstSize; ++x) {
-                INFO("x=" << x << " y=" << y);
-                CHECK(row[x] == kDestSentinel);
-            }
-        }
-        CHECK(stats.drawn > 0);
-        CHECK(stats.untouched == kPatchDstSize * kPatchDstSize - stats.drawn);
-    }
-}
-
-// ---------------------------------------------------------------------------
 // copy9Patch（真实 hardware 后端）：仍然走 CPU 分支。
 //
-// 复核表 #12：hardware 的 IsSoftware() 如实转发软件管理器，所以 `!IsSoftware()`
-// 为假，半成品分支在真实后端**不可达**。这条用例把"不可达"钉成事实，免得 G7 或
-// G8 改动之后有人以为这条分支已经在跑。
+// t17：GPU 管理器的 IsSoftware() 恒 true（CPU 镜像权威），所以 Copy9Patch 走
+// CPU 分支；旧"半成品非软件分支"在真实后端不可达，其替身用例已随 golden 迁移
+// 删除。这条用例继续钉住"远端 9 区全画满 + margin=2,2,2,2"。
 // ---------------------------------------------------------------------------
 TEST_CASE("copy9Patch still takes the CPU branch on the hardware backend "
           "(IsSoftware forwards)",
@@ -830,13 +554,7 @@ TEST_CASE("copy9Patch still takes the CPU branch on the hardware backend "
     BackendScope backend;
     if(!backend.Ensure(Backend::Hardware))
         SKIP(backend.Reason);
-#ifndef _WIN32
-    // 已知缺口：Copy9Patch 的软件路径在 Linux 上抛 std::bad_alloc（本轮 CI 暴露，
-    // 未定位；Windows 上正常返回 margin 并画满）。修好之前只锁 Windows 行为，
-    // 其余平台跳过并保留这条记录，避免把崩溃当成通过。
-    SKIP("Copy9Patch software path throws std::bad_alloc on non-Windows hosts");
-#endif
-    // 今天 hardware 也报自己是软件（SdlGpuRenderManager.cpp:310 的转发）。
+    // t17：GPU 管理器 IsSoftware() 恒 true（不再转发软件管理器）。
     CHECK(backend.Manager->IsSoftware());
 
     tTVPBaseTexture src(kPatchSrcSize, kPatchSrcSize, 32);

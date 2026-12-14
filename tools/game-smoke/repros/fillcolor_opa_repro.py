@@ -94,13 +94,11 @@ def check(background, bands, run_label):
     return failures
 
 
-def run_once(engine, output, label, renderer):
+def run_once(engine, output, label):
     game = output / label
     shutil.copytree(FIXTURE, game, dirs_exist_ok=True)
     command = [str(engine), "--game", str(game), "--headless",
                f"--frames={WINDOW_FRAMES}"]
-    if renderer:
-        command.append(f"--renderer={renderer}")
     try:
         result = subprocess.run(command, capture_output=True, text=True,
                                 timeout=180)
@@ -117,8 +115,6 @@ def main(argv=None):
     ensure_utf8_console()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--engine", required=True, help="krkr2 可执行文件")
-    parser.add_argument("--renderer", default=None,
-                        help="可选：software / hardware（默认用引擎默认值）")
     parser.add_argument("--output-dir", default=None, help="落地目录")
     parser.add_argument("--keep", action="store_true", help="保留落地目录")
     args = parser.parse_args(argv)
@@ -139,8 +135,8 @@ def main(argv=None):
         temporary = tempfile.TemporaryDirectory()
         output = Path(temporary.name)
     try:
-        first = run_once(engine, output, "run1", args.renderer)
-        second = run_once(engine, output, "run2", args.renderer)
+        first = run_once(engine, output, "run1")
+        second = run_once(engine, output, "run2")
     except RuntimeError as error:
         print(f"错误：{error}", file=sys.stderr)
         return 2

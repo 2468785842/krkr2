@@ -53,7 +53,7 @@ krkr2 --game /games/example --headless --frames 600 --script-backend=ciallang
 
 | 项目 | SDL3 宿主 | 无头宿主 |
 |---|---|---|
-| 窗口 | `SDL_Window` + `SDL_Renderer` | `HeadlessWindow`（`iWindowLayer`），画面留在内存 |
+| 窗口 | `SDL_Window` + 呈现（SDL_GPU swapchain / SDL_Renderer） | `HeadlessWindow`（`iWindowLayer`），画面留在内存 |
 | 帧节奏 | 每帧 `SDL_WaitEventTimeout(16)`，上限约 62 fps | 不留等待，连续跑满 CPU |
 | 截图 | 从窗口读回像素 | 从引擎软件帧直接写 BMP，可整数降采样 |
 | 原生对话框 | 平台原生框 | 不安装对话框后端；消息框退化为 stderr |
@@ -73,7 +73,7 @@ krkr2 --game /games/example --headless --frames 600 --script-backend=ciallang
   画面停在最后一次 `step` 呈现的帧。步进本身不等 16ms 帧节拍：命令一到就派发，`step N`
   只花渲染与脚本的时间；空闲时才用 16ms 的事件等待维持窗口响应。
 - **时间线一致**。控制模式下窗口宿主同样启用虚拟时钟、固定随机源并使用无设备音频渲染器，
-  一帧仍是 `1000/60` 毫秒；同一命令序列在两种宿主下得到相同的帧哈希（软件渲染）。
+  一帧仍是 `1000/60` 毫秒；同一命令序列在两种宿主下得到相同的帧哈希（同一构建、GPU 唯一后端）。
 - **`screenshot` 是窗口像素**，含留边与缩放，参数 `scale` 在该路径上不生效；无头宿主写的是
   引擎软件帧并支持整数降采样。`frame` 里的 `width`/`height`/`hash` 在两种宿主下都取自同一份
   引擎软件帧，因此可以直接跨宿主比较。
@@ -183,8 +183,8 @@ python tools/trace/headless_probe.py --engine <krkr2> --output-dir out/headless-
   管理器给出的值不同。
 - 虚拟时钟会把转场压缩成每帧固定 `1000/60` 毫秒的步进。步长越小越接近真实节奏，
   但长等待需要更多帧；当前步长固定，尚无命令行开关。
-- 跨机器的帧哈希比较要求两边用同一份资源、同一个渲染器和同一个种子；软件渲染保证了
-  这一点，但没有跨平台的实测证据。
+- 跨机器的帧哈希比较要求两边用同一份资源、同一构建/字体栈和同一个种子；同机构建下无头哈希
+  可复现（t22：steps 4 次运行与 3 张 BMP sha 全同），但没有跨平台的实测证据。
 - 窗口控制模式下 `screenshot` 的 `scale` 不生效（窗口像素已含缩放与留边）；需要引擎尺寸的
   帧请用无头宿主，或用 `frame` 的哈希判断。
 - 窗口控制模式下，切换窗口焦点会触发 `TVPOnHostBackground`/`Foreground`，与原版窗口宿主

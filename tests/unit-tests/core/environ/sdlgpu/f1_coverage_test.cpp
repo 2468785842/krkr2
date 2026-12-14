@@ -22,6 +22,7 @@
 #include "sdl3/SdlGpu.h"
 #include "sdl3/SdlGpuRenderManager.h"
 #include "tjs2/tjsString.h"
+#include "golden.h"
 
 extern "C" {
 // tvpgl.cpp 的 TVPCreateTable() 与这些函数指针对单测进程要先初始化。
@@ -111,7 +112,6 @@ namespace {
     struct ManagerFixture {
         VideoSubsystem Video;
         iTVPRenderManager *Hardware = nullptr;
-        iTVPRenderManager *Software = nullptr;
 
         bool Ready() {
             if(!krkr::sdl::gpu::Supported()) {
@@ -126,8 +126,7 @@ namespace {
             }
             krkr::sdl::gpu::RegisterRenderManager();
             Hardware = TVPGetRenderManager(TJS::ttstr("hardware"));
-            Software = TVPGetSoftwareRenderManager();
-            if(!Hardware || !Software) {
+            if(!Hardware) {
                 Reason = "render manager registration failed";
                 return false;
             }
@@ -330,7 +329,9 @@ TEST_CASE("FillMask goes through the GPU and matches TVPFillMask") {
     for(const int mask : { 255, 128, 1, 0 }) {
         INFO("mask=" << mask);
         const std::vector<uint8_t> hw = run(f.Hardware, mask);
-        const std::vector<uint8_t> sw = run(f.Software, mask);
+        // t16：参考值固化为 golden（录制时来自软件实现，逐字节一致）。
+        const std::vector<uint8_t> sw =
+            golden::Bytes("f1_coverage/run_mask_" + std::to_string(mask), {});
         REQUIRE(hw.size() == sw.size());
         // 与软件函数指针逐值比对（不是只跟软件管理器比，避免两边同错）。
         for(int y = 0; y < h; ++y) {

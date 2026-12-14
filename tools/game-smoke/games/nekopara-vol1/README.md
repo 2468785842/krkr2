@@ -101,7 +101,8 @@ Motion.ResourceManager.setEmotePSBDecryptSeed(742877301);
 ## 限制
 
 - 只覆盖「标题 → 01_01.ks 人物登场」这一段；标题按钮、存读档、语音、章节跳转都没覆盖。
-- 区域哈希采自 Windows Debug + 软件渲染、干净副本；换平台、换构建或换渲染后端要置回 `null` 重采。
+- 区域哈希采自 Windows Debug + 迁移期软件渲染、干净副本（历史值）；换平台、换构建或换渲染实现要
+  置回 `null` 重采。软件后端已删除，当前 GPU-only 未在 Windows 复跑。
 - `plugin/` 里另有 `AlphaMovie.dll`、`wuvorbis.dll` 等本仓库未内建的插件，加载失败只记日志
   （实测 `layerExImage.dll`、`drawdeviceD3D.dll`、`krkrsteam.dll` 等均 `Failed`），不影响本序列。
 - 曾有偶发引擎崩溃（`click` 步 `engine closed the channel`，退出码 `0xFFFFFFFF`，无 dump），

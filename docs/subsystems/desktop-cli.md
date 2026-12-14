@@ -11,7 +11,6 @@ krkr2 --game /games/example/data.xp3
 krkr2 --xp3 /games/example/data.xp3
 krkr2 /games/example/data.xp3
 krkr2 --game /games/example -- -debug=yes -contfreq=60
-krkr2 --game /games/example --renderer=software --software-texture=lz4
 krkr2 --game /games/example --script-backend=ciallang
 krkr2 --game /games/example --language zh_cn
 krkr2 --game /games/example --headless --frames 600
@@ -38,7 +37,8 @@ patch 搜索顺序和存档路径继续由引擎处理，不解包合并游戏�
 
 `--headless`、`--frames N`、`--seed N`、`--virtual-clock`、`--rpc=stdio` 互不隐含：
 
-- `--headless` 不创建窗口、不初始化显示与音频设备；无头模式仍需 `renderer=software`。
+- `--headless` 不创建窗口、不初始化显示与音频设备；渲染后端固定为 GPU（无头与窗口宿主共用
+  `hardware`），GPU 不可用时启动期报错并以退出码 1 结束。
 - `--frames N` 跑满 N 帧后退出；`N` 为 0 时只做启动。
 - `--seed N` 以该种子做确定性运行：固定环境噪声与 `Math.random`，并使用帧步进虚拟时钟。
 - `--virtual-clock` 只把时间源换成虚拟时钟，不改变随机源；带窗口时也能用。
@@ -56,21 +56,30 @@ patch 搜索顺序和存档路径继续由引擎处理，不解包合并游戏�
 `--list-settings` 输出 `id`、一级参数、值域和默认值，格式为制表符分隔的四列：
 
 ```text
-renderer	--renderer	software|hardware	software
-default_font	--default-font	font path or empty	<empty>
+default_font	--default-font	font path or empty	(空)
+force_default_font	--force-default-font	0|1	0
+memusage	--memory-usage	unlimited|high|medium|low	unlimited
+user_language	--user-language	locale code or empty	(空)
+software_draw_thread	--software-draw-thread	integer from 0 to 8	0
+software_compress_tex	--software-texture	none|halfline|lz4|lz4+tlg5	none
 ```
+
+`renderer`/`--renderer` 已随软件渲染后端删除；传入 `--renderer=...` 按未知参数退出 2。
+`--software-draw-thread` 与 `--software-texture` 仍被 CLI 接受并在 `--list-settings` 中列出，
+但 GPU-only 下不再影响渲染（线程数无消费者、纹理存储统一普通位图），属兼容保留项。
+（Android 构建在表末追加 `show_fps`/`fps_limit`/`keep_screen_alive`/`virtual_mouse`/`vcursor_scale`；
+以 `--list-settings` 实际输出为准。）
 
 支持的一级设置参数：
 
 | 参数 | 值域 | 说明 |
 |---|---|---|
-| `--renderer` | `software\|hardware` | 渲染后端 |
 | `--default-font` | 路径或空串 | 默认字体；空串使用内置字体 |
 | `--force-default-font` | `0\|1` | 忽略游戏字体名，强制默认字体 |
 | `--memory-usage` | `unlimited\|high\|medium\|low` | 限制引擎内存用量 |
 | `--user-language` | locale code 或空串 | 界面语言；空串跟随系统 |
-| `--software-draw-thread` | `0..8` | 软件渲染线程数 |
-| `--software-texture` | `none\|halfline\|lz4\|lz4+tlg5` | 软件纹理存储/压缩模式 |
+| `--software-draw-thread` | `0..8` | 兼容保留；当前无渲染消费者 |
+| `--software-texture` | `none\|halfline\|lz4\|lz4+tlg5` | 兼容保留；当前纹理存储统一普通位图 |
 
 Android 额外提供 `--show-fps`、`--fps-limit`、`--keep-screen-alive`、
 `--virtual-mouse`、`--vcursor-scale`；桌面端不注册这些参数。
@@ -96,3 +105,6 @@ cmake --build out/launch-tests --target launch_tests
 ctest --test-dir out/launch-tests --output-on-failure --no-tests=error
 python tools/game-smoke/core/cli_smoke.py /path/to/krkr2
 ```
+
+`cli_smoke.py` 的 GPU-unavailable 检查在临时副本上运行 `blend-matrix` 夹具并断言夹具目录不被
+污染（夹具目录带 `.gitignore` 兜底 `savedata/`）；它验证 GPU 不可用时非零退出且不进入 CPU 合成。

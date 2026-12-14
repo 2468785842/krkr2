@@ -10,6 +10,7 @@
 // 插件按"无模板能力"回退精确路径。
 #if __has_include("sdl3/SdlGpuRenderManager.h")
 #include "sdl3/SdlGpuRenderManager.h"
+#include "sdl3/EnvSwitch.h"
 #define KRKR2_MOTION_HAVE_SDLGPU_CAPABILITY 1
 #endif
 
@@ -589,9 +590,10 @@ namespace motion::internal::render_detail {
 
     namespace {
 
-        // G8 的生产端口：名字查询走当前管理器（hardware 下会拿到挂了
-        // color/alpha_threshold 可选参数的装饰器），回退项走**软件**管理器
-        // （软件侧 OperateTriangles 不认识那两个参数，必须拿纯软件方法对象）。
+        // G8 的生产端口：名字查询与回退项都走当前管理器。t12 起回退项不再向
+        // 软件管理器要方法对象——hardware 管理器返回的 GpuRenderMethod 在真正
+        // 走 CPU 合成时会由管理器内部拆出软件原型（InnerOf），所以这里拿到
+        // 的方法对象可以直接用于绘制，参数也不会在回退时丢失。
         class ManagerMotionBlendSelector final : public MotionBlendSelector {
         public:
             explicit ManagerMotionBlendSelector(iTVPRenderManager *manager) :
@@ -600,22 +602,19 @@ namespace motion::internal::render_detail {
             iTVPRenderMethod *NamedMethod(const char *name) override {
                 return _manager ? _manager->GetRenderMethod(name) : nullptr;
             }
-            iTVPRenderMethod *SoftwareMethod(tTVPBBBltMethod method,
+            iTVPRenderMethod *SoftwareMethod(const char *name,
                                              int opacity) override {
-                // 直接用软件管理器，绕开 hardware 管理器的名字装饰器。
-                // 注意：软件管理器单例的 RenderMethodCache 只有在被
-                // TVPGetRenderManager(name) 走过时才初始化；引擎里当前管理器
-                // 可能是 hardware，所以这里必须自己补一次，否则
-                // GetRenderMethod(opa,false,bm) 解引用空缓存直接崩（实测
-                // SIGSEGV 落在本函数）。
-                iTVPRenderManager *software = TVPGetSoftwareRenderManager();
-                if(!software) {
+                // t12：回退项也走当前管理器（按名字取），不再向软件管理器要
+                // 方法对象。真正的 CPU 合成由管理器的 InnerOf 拆出软件原型。
+                iTVPRenderMethod *method = (_manager && name)
+                    ? _manager->GetRenderMethod(name)
+                    : nullptr;
+                if(!method)
                     return nullptr;
-                }
-                if(!software->RenderMethodCache) {
-                    software->Initialize();
-                }
-                return software->GetRenderMethod(opacity, false, method);
+                const int opacityId = method->EnumParameterID("opacity");
+                if(opacityId >= 0)
+                    method->SetParameterInt(opacityId, opacity);
+                return method;
             }
             int EnumParameterID(iTVPRenderMethod *method,
                                 const char *name) override {
@@ -683,7 +682,6 @@ namespace motion::internal::render_detail {
 
     iTVPRenderMethod *
     selectMotionBlendMethod(MotionBlendSelector &selector,
-                            tTVPBBBltMethod legacySoftwareMethod,
                             const char *baseMethodName, unsigned int color,
                             bool alphaTest, int opacity, iTVPTexture2D *target,
                             const tTVPRect &clipRect, const tTVPPointD *quad4,
@@ -722,20 +720,19 @@ namespace motion::internal::render_detail {
 
         // 能力不可用（软件管理器、固定管线家族、名字未注册）：回退软件方法
         // 对象。软件侧不认识 color/alpha_threshold，带参数过去会静默丢参数。
-        return selector.SoftwareMethod(legacySoftwareMethod, opacity);
+        return selector.SoftwareMethod(baseMethodName, opacity);
     }
 
     iTVPRenderMethod *
     selectMotionBlendMethod(iTVPRenderManager *manager,
-                            tTVPBBBltMethod legacySoftwareMethod,
                             const char *baseMethodName, unsigned int color,
                             bool alphaTest, int opacity, iTVPTexture2D *target,
                             const tTVPRect &clipRect, const tTVPPointD *quad4,
                             iTVPTexture2D *source, const tTVPRect &sourceRect) {
         ManagerMotionBlendSelector selector(manager);
-        return selectMotionBlendMethod(
-            selector, legacySoftwareMethod, baseMethodName, color, alphaTest,
-            opacity, target, clipRect, quad4, source, sourceRect);
+        return selectMotionBlendMethod(selector, baseMethodName, color,
+                                       alphaTest, opacity, target, clipRect,
+                                       quad4, source, sourceRect);
     }
 
     void ResetMotionBlendMethod(iTVPRenderManager *manager,
@@ -752,13 +749,29 @@ namespace motion::internal::render_detail {
         }
     }
 
+    bool MotionStencilEnabledBySwitch() {
+#if defined(KRKR2_MOTION_HAVE_SDLGPU_CAPABILITY)
+        // 显式选开：默认关闭（保留精确合成）。设备有模板能力并不足以证明
+        // 插件的模板合成与真实子图层等价（t1/t2 实测带遮罩姿态仍有差异），
+        // 所以模板路径只作为对拍入口存在。
+        return krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_MOTION_STENCIL", false);
+#else
+        return false;
+#endif
+    }
+
     bool MotionStencilCapability(iTVPRenderManager *manager) {
         // 模板能力由 sdl3
         // 后端的可选能力接口提供（StencilCapability），软件管理器
         // 不实现它。插件只对 iTVPRenderManager*
         // 做能力查询，不需要知道后端类型。
 #if defined(KRKR2_MOTION_HAVE_SDLGPU_CAPABILITY)
-        return krkr::sdl::gpu::HasStencil(manager);
+        // 两个条件都成立才走模板路径：显式选开 × 设备真的能用模板。
+        // 这里是**唯一**的选择点：路由决定（isAccurateSlaRenderEnabled）、
+        // 逐帧 Begin/Apply/End 与诊断日志都经过它；别在别处单独判
+        // HasStencil()，否则会出现"路由走精确、绘制仍设模板"这种半开状态。
+        return MotionStencilEnabledBySwitch() &&
+            krkr::sdl::gpu::HasStencil(manager);
 #else
         (void)manager;
         return false;
@@ -829,17 +842,34 @@ namespace motion::internal::render_detail {
         auto *manager = TVPGetRenderManager();
 #if defined(KRKR2_MOTION_HAVE_SDLGPU_CAPABILITY)
         const int capabilityCompiled = 1;
+        // capability 是**有效决定**（开关 × 设备能力）：单看数字分不清"本机
+        // 没有模板"与"默认没选开模板"。把开关状态一并打出来，这条日志才能
+        // 给默认值评估当证据（t2 收尾）。字段追加在行尾，既有解析脚本的前缀
+        // 匹配不受影响。
+        const char *routeSwitch = "unset";
+        switch(krkr::sdl::ReadEnvSwitch("KRKR2_GPU_MOTION_STENCIL")) {
+            case krkr::sdl::EnvSwitchState::On:
+                routeSwitch = "on";
+                break;
+            case krkr::sdl::EnvSwitchState::Off:
+                routeSwitch = "off";
+                break;
+            default:
+                break;
+        }
 #else
         const int capabilityCompiled = 0;
+        const char *routeSwitch = "unavailable";
 #endif
         std::fprintf(stderr,
                      "[motion-stencil] path=%s refs=%d capability=%d "
                      "capabilityCompiled=%d route=%s target=%ux%u "
-                     "isSoftware=%d gpuComposited=%d\n",
+                     "isSoftware=%d gpuComposited=%d stencilSwitch=%s\n",
                      path ? path : "?", refs, capability ? 1 : 0,
                      capabilityCompiled, route ? route : "?", width, height,
                      manager && manager->IsSoftware() ? 1 : 0,
-                     manager && manager->IsGpuComposited() ? 1 : 0);
+                     manager && manager->IsGpuComposited() ? 1 : 0,
+                     routeSwitch);
     }
 
     //---------------------------------------------------------------------------

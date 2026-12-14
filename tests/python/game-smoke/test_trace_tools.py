@@ -20,6 +20,7 @@ import unittest
 from pathlib import Path
 
 import diff_exec_trace
+import gpu_authority_probe
 import headless_checkpoint
 import headless_compare
 import headless_diff
@@ -480,6 +481,249 @@ class CaseRulesTest(unittest.TestCase):
             if "file://./" in text or ":\\\\" in text:
                 leaks.append(case.name)
         self.assertEqual(leaks, [], f"cases embed absolute paths: {leaks}")
+
+
+class GpuAuthorityProbeTest(unittest.TestCase):
+    """GPU 权威探针的解析与配置口径：只用日志文本，不启动引擎。"""
+
+    SUMMARY = ("[gpu-stats] summary uploads=18576 bytes=11406MB static=0 "
+               "snapshots=9971 snapshotKB=62803 snapshotUs=741075 "
+               "fullSnapshots=20 fullSnapshotKB=20000 snapshotAllocs=47 "
+               "readbacks=32663 readbackKB=11748000 localUploads=33 localKB=9 "
+               "uploadSizes=lt16k:15134,16-64k:192,ge4m:0 "
+               "readbackSizes=lt16k:29408,1m-4m:3227,ge4m:0")
+
+    def test_stats_summary_keeps_the_last_line_and_canonical_fields(self):
+        stats = gpu_authority_probe.parse_stats_summary([
+            "[gpu-stats] uploads=200 bytes=3MB static=0 1280x720",
+            self.SUMMARY,
+            "[gpu-fallback] notHybrid methods: Copy=89154",
+        ])
+        self.assertTrue(stats["reported"])
+        self.assertEqual(stats["uploads"], 18576)
+        # 引擎只按 MiB 打印 bytes=，还原成字节时保留这个粒度，同时留原始值。
+        self.assertEqual(stats["uploadBytesLoggedMB"], 11406)
+        self.assertEqual(stats["uploadBytes"], 11406 * 1024 * 1024)
+        self.assertEqual((stats["readbacks"], stats["readbackKB"]), (32663, 11748000))
+        self.assertEqual((stats["snapshots"], stats["snapshotUs"]), (9971, 741075))
+        self.assertEqual(stats["localUploads"], 33)
+        self.assertEqual(stats["uploadSizes"]["lt16k"], 15134)
+        self.assertEqual(stats["readbackSizes"]["1m-4m"], 3227)
+        self.assertIn("uploads=18576", stats["raw"])
+        self.assertIn("localUploads=33", stats["raw"])
+
+    # 带 rect* 的“新引擎”summary：t3 起 `[gpu-stats] summary` 末尾追加四个
+    # rect 字段，验收口径是"整层 = uploads − rectUploads"（见 tools/trace/README.md）。
+    SUMMARY_WITH_RECT = (SUMMARY + " rectUploads=17949 rectUploadKB=882927 "
+                         "rectReadbacks=32232 rectReadbackKB=437698")
+
+    @staticmethod
+    def probe_result(stats):
+        return {
+            "probe": {"config": "hardware",
+                      "env": {"KRKR2_GPU_COPY": "0"},
+                      "game": {"stepsId": "nekopara-vol0"}},
+            "stats": stats,
+            "fallback": {"reported": True, "total": 0, "byKind": {}},
+            "takeovers": [],
+            "report": {"passed": True},
+        }
+
+    def test_stats_summary_reads_rect_fields_and_derives_whole_layer_counts(self):
+        stats = gpu_authority_probe.parse_stats_summary([self.SUMMARY_WITH_RECT])
+        self.assertEqual((stats["rectUploads"], stats["rectReadbacks"]),
+                         (17949, 32232))
+        self.assertEqual((stats["rectUploadKB"], stats["rectReadbackKB"]),
+                         (882927, 437698))
+        # 整层 = 总数 − 只搬子矩形的那部分。
+        self.assertEqual(stats["wholeUploads"], 18576 - 17949)
+        self.assertEqual(stats["wholeReadbacks"], 32663 - 32232)
+        self.assertTrue(stats["rectFieldsReported"])
+        row = gpu_authority_probe.summarize_line(self.probe_result(stats))
+        self.assertEqual((row["wholeUploads"], row["wholeReadbacks"]), (627, 431))
+        self.assertEqual(row["note"], "families 未上报（引擎/探针版本较旧）")
+        self.assertEqual(gpu_authority_probe.cell(row["wholeUploads"]), "627")
+
+    def test_missing_rect_fields_are_none_and_never_zero(self):
+        # 老引擎/老探针没有这四个字段：一律 None，派生量也 None，summary 的备注
+        # 如实标注；`--merge` 用 cell() 渲染成 "—"，绝不当 0。
+        stats = gpu_authority_probe.parse_stats_summary([self.SUMMARY])
+        for key in ("rectUploads", "rectUploadKB", "rectReadbacks",
+                    "rectReadbackKB", "wholeUploads", "wholeReadbacks"):
+            self.assertIsNone(stats[key])
+        self.assertFalse(stats["rectFieldsReported"])
+        row = gpu_authority_probe.summarize_line(self.probe_result(stats))
+        self.assertIsNone(row["wholeUploads"])
+        self.assertIsNone(row["wholeReadbacks"])
+        self.assertFalse(row["rectFieldsReported"])
+        self.assertIn("rect* 未上报", row["note"])
+        self.assertEqual(gpu_authority_probe.cell(row["wholeUploads"]), "—")
+        # merge 表里同一份数据也必须标出来（备注列不是空）。
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "probe.json"
+            path.write_text(json.dumps(self.probe_result(stats),
+                                       ensure_ascii=False), encoding="utf-8")
+            markdown = Path(tmp) / "table.md"
+            self.assertEqual(gpu_authority_probe.merge([str(path)], markdown), 0)
+            text = markdown.read_text(encoding="utf-8")
+        self.assertIn("整层上传", text)
+        self.assertIn("rect* 未上报", text)
+        row_cells = [c.strip() for c in text.splitlines()[-1].strip("|").split("|")]
+        self.assertEqual(row_cells[5], "—")   # 整层上传列
+        self.assertEqual(row_cells[8], "—")   # 整层回读列
+
+    def test_stats_summary_absent_is_not_zero(self):
+        # 软件后端没有 GPU 合成设备：缺汇总行必须是"未上报"，不能当成 0 次搬运。
+        self.assertIsNone(gpu_authority_probe.parse_stats_summary(
+            ["shell noise", "[gpu] 接管 Copy"]))
+
+    def test_fallback_summary_parses_counts_and_methods(self):
+        fallback = gpu_authority_probe.parse_fallback_summary([
+            "[gpu-fallback] summary total=89174 notHybrid=89154 geometry=20",
+            "[gpu-fallback] notHybrid methods: Copy=89154",
+            "[gpu-fallback] geometry methods: RemoveConstOpacity=20",
+        ])
+        self.assertTrue(fallback["reported"])
+        self.assertEqual(fallback["total"], 89174)
+        self.assertEqual(fallback["byKind"], {"notHybrid": 89154, "geometry": 20})
+        self.assertEqual(fallback["byMethod"]["notHybrid"], {"Copy": 89154})
+        self.assertEqual(fallback["byMethod"]["geometry"],
+                         {"RemoveConstOpacity": 20})
+
+    def test_fallback_summary_absent_is_reported_false(self):
+        fallback = gpu_authority_probe.parse_fallback_summary(["no marker"])
+        self.assertFalse(fallback["reported"])
+        self.assertIsNone(fallback["total"])
+
+    def test_takeovers_strip_trailing_annotations(self):
+        names = gpu_authority_probe.parse_takeovers([
+            "[gpu] 接管 FillARGB",
+            "[gpu] 接管 CopyColor (1280x720)",
+            "[gpu] 接管 Copy（重采样 Area 1280x720→1279x719）",
+            "[gpu] 接管 Copy（任意几何：顶点透视绘制）",
+            "[gpu] 接管 AlphaBlend_d opa=255（sopa 表 + 目标 alpha 修正）",
+        ])
+        self.assertEqual(names, ["AlphaBlend_d", "Copy", "CopyColor", "FillARGB"])
+
+    def test_strict_mode_distinguishes_consumers_from_substitution(self):
+        families = {name: dict.fromkeys(gpu_authority_probe.FAMILY_FIELDS, 0)
+                    for name in gpu_authority_probe.FAMILY_ORDER}
+        result = {"report": {"passed": True},
+                  "fallback": {"reported": True, "total": 0},
+                  "stats": {"families": families, "fallbackSyncRequests": 0}}
+        families["unknown"]["substitutionReadbacks"] = 5
+        self.assertTrue(gpu_authority_probe.strict_passed(result))
+        for group, field in (("fill", "substitutionReadbacks"),
+                             ("copy", "fallbackHits"),
+                             ("unknown", "cpuMutationReuploads")):
+            families[group][field] = 1
+            self.assertFalse(gpu_authority_probe.strict_passed(result))
+            families[group][field] = 0
+        del families["warp"]
+        self.assertFalse(gpu_authority_probe.strict_passed(result))
+
+    def test_gpu_switch_override_is_local_and_independent(self):
+        args = gpu_authority_probe.built_parser().parse_args([
+            "--switch", "KRKR2_GPU_DROP_CPU=1",
+            "--switch", "KRKR2_GPU_AUTHORITY=1"])
+        _, extra, env = gpu_authority_probe.build_environment("hardware", args.switch)
+        self.assertEqual(extra["KRKR2_GPU_DROP_CPU"], "1")
+        self.assertEqual(env["KRKR2_GPU_AUTHORITY"], "1")
+        self.assertEqual(env["KRKR2_GPU_COPY"], "0")
+        _, _, default = gpu_authority_probe.build_environment("hardware")
+        self.assertEqual(default["KRKR2_GPU_DROP_CPU"], "0")
+
+    def test_gpu_sync_and_family_counters_preserve_missing_fields(self):
+        stats = gpu_authority_probe.parse_stats_summary([
+            self.SUMMARY + " fenceWaits=3 presentUploads=0 cpuSyncRequests=2"
+            " fallbackSyncRequests=1 families=fill:2,1,4,0,0;copy:5,2,8,3,12"])
+        self.assertEqual(stats["familyTotals"]["fallbackHits"], 7)
+        self.assertEqual(stats["families"]["copy"]["cpuMutationReuploadBytes"], 12)
+        self.assertEqual(stats["fenceWaits"], 3)
+        self.assertEqual(stats["presentUploads"], 0)
+        self.assertEqual(stats["cpuSyncRequests"], 2)
+        self.assertEqual(stats["fallbackSyncRequests"], 1)
+        old = gpu_authority_probe.parse_stats_summary([self.SUMMARY])
+        self.assertIsNone(old["fenceWaits"])
+        self.assertIsNone(old["families"])
+
+    def test_hardware_config_pins_gpu_copy_instead_of_inheriting_it(self):
+        # 父 shell 里的 KRKR2_GPU_COPY=1 不能漏进"默认 hardware"档，否则两档
+        # 测的是同一件事。
+        import os
+        saved = os.environ.get("KRKR2_GPU_COPY")
+        os.environ["KRKR2_GPU_COPY"] = "1"
+        try:
+            renderer, extra, env = gpu_authority_probe.build_environment("hardware")
+            self.assertEqual(renderer, "hardware")
+            self.assertEqual(env["KRKR2_GPU_COPY"], "0")
+            self.assertEqual(extra, {"KRKR2_GPU_COPY": "0"})
+            self.assertEqual(env["KRKR2_GPU_STATS"], "1")
+            renderer, extra, env = gpu_authority_probe.build_environment(
+                "hardware-copy1")
+            self.assertEqual((renderer, env["KRKR2_GPU_COPY"]), ("hardware", "1"))
+            # t9/t23：software 配置随软件后端删除，只剩 GPU 权威档（hardware /
+            # hardware-copy1 / hardware-copy1-resize）；未知档名直接 KeyError。
+            renderer, _, env = gpu_authority_probe.build_environment(
+                "hardware-copy1-resize")
+            self.assertEqual((renderer, env["KRKR2_GPU_COPY"],
+                              env["KRKR2_GPU_RESIZE_COPY"]), ("hardware", "1", "1"))
+            with self.assertRaises(KeyError):
+                gpu_authority_probe.build_environment("software")
+        finally:
+            if saved is None:
+                os.environ.pop("KRKR2_GPU_COPY", None)
+            else:
+                os.environ["KRKR2_GPU_COPY"] = saved
+
+    def test_unique_dir_never_reuses_a_non_empty_output_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "run"
+            self.assertEqual(gpu_authority_probe.unique_dir(base), base)
+            base.mkdir()
+            self.assertEqual(gpu_authority_probe.unique_dir(base), base)  # 空目录可复用
+            (base / "steps-report.json").write_text("{}", encoding="utf-8")
+            self.assertEqual(gpu_authority_probe.unique_dir(base),
+                             Path(tmp) / "run-2")
+
+    def test_merge_orders_rows_by_config_and_marks_missing_stats(self):
+        import contextlib
+        import io
+        base = {"schema": gpu_authority_probe.SCHEMA,
+                "probe": {"config": "hardware", "game": {"stepsId": "g"}},
+                "stats": {"reported": True, "uploads": 3, "uploadBytes": 3 << 20,
+                          "readbacks": 2, "readbackKB": 7, "snapshots": 1,
+                          "snapshotUs": 5, "localUploads": 0},
+                "fallback": {"reported": True, "total": 4,
+                             "byKind": {"notHybrid": 4}},
+                "takeovers": ["Copy"], "report": {"passed": True}}
+        # t23：software 档已删除；"没有统计行"的占位口径改用
+        # hardware-copy1-resize（CONFIGS 中最后的一档）来验证。
+        missing = json.loads(json.dumps(base))
+        missing["probe"]["config"] = "hardware-copy1-resize"
+        missing["stats"] = {"reported": False}
+        missing["fallback"] = {"reported": False, "total": None, "byKind": {}}
+        missing["takeovers"] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = []
+            for name, payload in (("hw", base), ("other", missing)):
+                path = Path(tmp) / f"{name}.json"
+                path.write_text(json.dumps(payload), encoding="utf-8")
+                paths.append(str(path))
+            table_path = Path(tmp) / "summary.md"
+            buffer = io.StringIO()
+            with contextlib.redirect_stdout(buffer):
+                code = gpu_authority_probe.merge(paths, str(table_path))
+            self.assertEqual(code, 0)
+            table = table_path.read_text(encoding="utf-8")
+        rows = [line for line in table.splitlines() if line.startswith("|")]
+        # 表按 CONFIGS 固定顺序（hardware → hardware-copy1 → hardware-copy1-resize）
+        # 出，与输入顺序无关。
+        self.assertTrue(rows[2].startswith("| hardware |"), table)
+        self.assertTrue(rows[3].startswith("| hardware-copy1-resize |"), table)
+        self.assertIn("notHybrid=4", table)
+        # 缺失统计的空口径用占位符，不能写成 0。
+        self.assertIn("| — |", table)
 
 
 if __name__ == "__main__":

@@ -122,8 +122,8 @@ def run_pose(engine, scene_dir, output_dir, renderer, entry, frames):
     shot = output_dir / f"{renderer}-pose{index}.bmp"
     draw = "drawCapture()" if mode == "capture" else "drawAccurate()"
     hashes = []
+    # t9：GPU 是唯一后端，不再传 --renderer。
     with HeadlessClient(engine, scene_dir, seed=0,
-                        engine_args=(f"--renderer={renderer}",),
                         stderr_path=str(log)) as client:
         client.evaluate(f'setPose("{chara}", "{motion}")')
         for _ in range(frames):
@@ -148,8 +148,8 @@ def run_sequence(engine, scene_dir, output_dir, renderer, cycles):
     log = output_dir / f"{renderer}-sequence.log"
     shot = output_dir / f"{renderer}-sequence.bmp"
     hashes = []
+    # t9：GPU 是唯一后端，不再传 --renderer。
     with HeadlessClient(engine, scene_dir, seed=0,
-                        engine_args=(f"--renderer={renderer}",),
                         stderr_path=str(log)) as client:
         for i in range(cycles):
             _, chara, motion, mode = POSES[i % len(POSES)]
@@ -295,8 +295,8 @@ def main(argv=None):
     parser.add_argument("--output-dir", default="out/motion-baseline")
     parser.add_argument("--frames", type=int, default=60,
                         help="每侧推进的总帧数，按姿态均分")
-    parser.add_argument("--renderer", default="auto",
-                        choices=("auto", "software", "hardware"))
+    parser.add_argument("--repeat", type=int, default=1,
+                        help="额外重复次数（GPU 重复确定性）")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
 
@@ -324,8 +324,8 @@ def main(argv=None):
     os.environ["KRKR2_MOTION_TRACE_STENCIL"] = "1"
     os.environ["KRKR2_MOTION_TRACE_CPUDIRECT"] = "1"
 
-    wanted = (("software", "hardware") if args.renderer == "auto"
-              else (args.renderer,))
+    # t9：GPU 唯一后端——两侧都跑 GPU，跨"后端"对比变成跨运行确定性。
+    wanted = ("gpu",) + tuple(f"gpu-repeat{i}" for i in range(1, args.repeat + 1))
     sides = []
     for renderer in wanted:
         try:
@@ -344,7 +344,7 @@ def main(argv=None):
         "fixture": str(FIXTURE / "startup.tjs"), "scene": str(scene_dir),
         "frames": args.frames,
         "poses": [f"{i}:{c}/{m}:{mode}" for i, c, m, mode in POSES],
-        "renderer_mode": args.renderer,
+        "renderer_mode": "hardware-only",
         "sides": sides, "divergence": divergence,
         "notes": notes, "failures": failures, "passed": not failures,
     }

@@ -25,15 +25,6 @@ namespace krkr::render {
         }
     };
 
-    // A borrowed name in the current shared GL context. The host must retain
-    // the source texture while using it and must never delete this GL name
-    // itself.
-    struct OpenGLFrame {
-        std::uint32_t name;
-        unsigned width;
-        unsigned height;
-    };
-
     // 走 SDL_GPU 的帧：纹理已在 GPU 上，宿主可直接绘制而不必先下载像素。
     // texture 的类型由宿主按其后端决定，非本后端的宿主应回退到软件帧。
     struct SdlGpuFrame {
@@ -43,7 +34,7 @@ namespace krkr::render {
         unsigned height;
     };
 
-    using TextureFrame = std::variant<RGBAFrame, OpenGLFrame, SdlGpuFrame>;
+    using TextureFrame = std::variant<RGBAFrame, SdlGpuFrame>;
 
     // Host-side ownership of a source with AddRef/Release. Retain the
     // replacement before releasing the previous source, including when the
