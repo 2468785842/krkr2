@@ -249,8 +249,8 @@ namespace motion {
         const int dumpFrame = dump.frame();
         if(dump.enabled()) {
             dump.call("Player.playTimeline", dumpFrame, std::string(),
-                      fmt::format("[[\"String\",\"{}\"],[\"Integer\",{}]]",
-                                  key, static_cast<int>(flags)));
+                      fmt::format("[[\"String\",\"{}\"],[\"Integer\",{}]]", key,
+                                  static_cast<int>(flags)));
         }
         auto it = _runtime->timelines.find(key);
         if(it == _runtime->timelines.end()) {

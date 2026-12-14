@@ -39,8 +39,10 @@ namespace layer_ex_image {
     };
 
 #define HSLMAX 255 /* H,L, and S vary over 0-HSLMAX */
-#define RGBMAX 255 /* R,G, and B vary over 0-RGBMAX; HSLMAX BEST IF DIVISIBLE BY 6 */
-#define HSLUNDEFINED (HSLMAX * 2 / 3) /* Hue is undefined when Saturation is 0 */
+#define RGBMAX                                                                 \
+    255 /* R,G, and B vary over 0-RGBMAX; HSLMAX BEST IF DIVISIBLE BY 6 */
+#define HSLUNDEFINED                                                           \
+    (HSLMAX * 2 / 3) /* Hue is undefined when Saturation is 0 */
 
     struct RGBQUAD {
         BYTE rgbBlue;
@@ -50,10 +52,11 @@ namespace layer_ex_image {
     };
 
     static RGBQUAD RGBtoHSL(RGBQUAD lRGBColor) {
-        BYTE R, G, B;                /* input RGB values */
-        BYTE H, L, S;                /* output HSL values */
-        BYTE cMax, cMin;             /* max and min RGB values */
-        WORD Rdelta, Gdelta, Bdelta; /* intermediate value: % of spread from max */
+        BYTE R, G, B; /* input RGB values */
+        BYTE H, L, S; /* output HSL values */
+        BYTE cMax, cMin; /* max and min RGB values */
+        WORD Rdelta, Gdelta,
+            Bdelta; /* intermediate value: % of spread from max */
 
         R = lRGBColor.rgbRed; /* get R, G, and B out of DWORD */
         G = lRGBColor.rgbGreen;
@@ -63,11 +66,11 @@ namespace layer_ex_image {
         cMin = std::min(std::min(R, G), B);
         L = (BYTE)((((cMax + cMin) * HSLMAX) + RGBMAX) / (2 * RGBMAX));
 
-        if(cMax == cMin) {           /* r=g=b --> achromatic case */
-            S = 0;                   /* saturation */
-            H = HSLUNDEFINED;        /* hue */
-        } else {                     /* chromatic case */
-            if(L <= (HSLMAX / 2))   /* saturation */
+        if(cMax == cMin) { /* r=g=b --> achromatic case */
+            S = 0; /* saturation */
+            H = HSLUNDEFINED; /* hue */
+        } else { /* chromatic case */
+            if(L <= (HSLMAX / 2)) /* saturation */
                 S = (BYTE)((((cMax - cMin) * HSLMAX) + ((cMax + cMin) / 2)) /
                            (cMax + cMin));
             else
@@ -75,12 +78,15 @@ namespace layer_ex_image {
                             ((2 * RGBMAX - cMax - cMin) / 2)) /
                            (2 * RGBMAX - cMax - cMin));
             /* hue */
-            Rdelta = (WORD)((((cMax - R) * (HSLMAX / 6)) + ((cMax - cMin) / 2)) /
-                            (cMax - cMin));
-            Gdelta = (WORD)((((cMax - G) * (HSLMAX / 6)) + ((cMax - cMin) / 2)) /
-                            (cMax - cMin));
-            Bdelta = (WORD)((((cMax - B) * (HSLMAX / 6)) + ((cMax - cMin) / 2)) /
-                            (cMax - cMin));
+            Rdelta =
+                (WORD)((((cMax - R) * (HSLMAX / 6)) + ((cMax - cMin) / 2)) /
+                       (cMax - cMin));
+            Gdelta =
+                (WORD)((((cMax - G) * (HSLMAX / 6)) + ((cMax - cMin) / 2)) /
+                       (cMax - cMin));
+            Bdelta =
+                (WORD)((((cMax - B) * (HSLMAX / 6)) + ((cMax - cMin) / 2)) /
+                       (cMax - cMin));
 
             if(R == cMax)
                 H = (BYTE)(Bdelta - Gdelta);
@@ -89,7 +95,7 @@ namespace layer_ex_image {
             else /* B == cMax */
                 H = (BYTE)(((2 * HSLMAX) / 3) + Gdelta - Rdelta);
 
-            //if (H < 0) H += HSLMAX;     //always false
+            // if (H < 0) H += HSLMAX;     //always false
             if(H > HSLMAX)
                 H -= HSLMAX;
         }
@@ -248,7 +254,7 @@ namespace layer_ex_image {
                 *p++ = pLut[*p]; // B
                 *p++ = pLut[*p]; // G
                 *p++ = pLut[*p]; // R
-                p++;             // A
+                p++; // A
             }
             src += px.pitch;
         }
@@ -305,16 +311,17 @@ namespace layer_ex_image {
                     hsl.rgbRed = (BYTE)hue;
                     hsl.rgbGreen = (BYTE)sat;
                     hsl = HSLtoRGB(hsl);
-                    color.rgbRed = (BYTE)((hsl.rgbRed * a0 + color.rgbRed * a1) >> 8);
+                    color.rgbRed =
+                        (BYTE)((hsl.rgbRed * a0 + color.rgbRed * a1) >> 8);
                     color.rgbBlue =
                         (BYTE)((hsl.rgbBlue * a0 + color.rgbBlue * a1) >> 8);
                     color.rgbGreen =
                         (BYTE)((hsl.rgbGreen * a0 + color.rgbGreen * a1) >> 8);
                 }
-                *p++ = color.rgbBlue;  // B
+                *p++ = color.rgbBlue; // B
                 *p++ = color.rgbGreen; // G
-                *p++ = color.rgbRed;   // R
-                p++;                   // A
+                *p++ = color.rgbRed; // R
+                p++; // A
             }
             src += px.pitch;
         }
@@ -400,12 +407,14 @@ namespace layer_ex_image {
         const long left = std::max(0L, static_cast<long>(layer->GetClipLeft()));
         const long top = std::max(0L, static_cast<long>(layer->GetClipTop()));
         const long width =
-            std::min(imageWidth, static_cast<long>(layer->GetClipLeft()) +
-                                     static_cast<long>(layer->GetClipWidth())) -
+            std::min(imageWidth,
+                     static_cast<long>(layer->GetClipLeft()) +
+                         static_cast<long>(layer->GetClipWidth())) -
             left;
         const long height =
-            std::min(imageHeight, static_cast<long>(layer->GetClipTop()) +
-                                      static_cast<long>(layer->GetClipHeight())) -
+            std::min(imageHeight,
+                     static_cast<long>(layer->GetClipTop()) +
+                         static_cast<long>(layer->GetClipHeight())) -
             top;
         if(width <= 0 || height <= 0) {
             px.width = px.height = 0;
@@ -413,7 +422,8 @@ namespace layer_ex_image {
         }
         BYTE *base =
             static_cast<BYTE *>(layer->GetMainImagePixelBufferForWrite());
-        const long pitch = static_cast<long>(layer->GetMainImagePixelBufferPitch());
+        const long pitch =
+            static_cast<long>(layer->GetMainImagePixelBufferPitch());
         if(!base || pitch == 0)
             TVPThrowExceptionMessage(
                 TJS_W("layerExImage requires a software render manager "
@@ -509,21 +519,24 @@ private:
 
 // ----------------------------------- クラスの登録
 
-NCB_GET_INSTANCE_HOOK(layerExImage) {
+NCB_GET_INSTANCE_HOOK(layerExImage){
     // インスタンスゲッタ
-    NCB_INSTANCE_GETTER(objthis) {
+    NCB_INSTANCE_GETTER(objthis){
         // objthis を iTJSDispatch2* 型の引数とする
-        ClassT *obj = GetNativeInstance(objthis); // ネイティブインスタンスポインタ取得
-        if(!obj) {
-            obj = new ClassT(objthis);            // ない場合は生成する
-            SetNativeInstance(objthis, obj); // objthis に obj をネイティブインスタンスとして登録する
-        }
-        obj->reset();
-        return obj;
-    }
-    // デストラクタ（実際のメソッドが呼ばれた後に呼ばれる）
-    ~NCB_GET_INSTANCE_HOOK_CLASS() {}
-};
+        ClassT *obj =
+            GetNativeInstance(objthis); // ネイティブインスタンスポインタ取得
+if(!obj) {
+    obj = new ClassT(objthis); // ない場合は生成する
+    SetNativeInstance(
+        objthis, obj); // objthis に obj をネイティブインスタンスとして登録する
+}
+obj->reset();
+return obj;
+}
+// デストラクタ（実際のメソッドが呼ばれた後に呼ばれる）
+~NCB_GET_INSTANCE_HOOK_CLASS() {}
+}
+;
 
 // フックつきアタッチ
 NCB_ATTACH_CLASS_WITH_HOOK(layerExImage, Layer) {

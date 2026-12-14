@@ -49,18 +49,23 @@ namespace shrink_copy {
             return false;
         image.width = static_cast<GeometryT>(layer->GetImageWidth());
         image.height = static_cast<GeometryT>(layer->GetImageHeight());
-        image.pitch = static_cast<GeometryT>(layer->GetMainImagePixelBufferPitch());
+        image.pitch =
+            static_cast<GeometryT>(layer->GetMainImagePixelBufferPitch());
         if(image.width <= 0 || image.height <= 0 || image.pitch == 0)
             return false;
         if(forWrite) {
-            image.write = static_cast<UnitT *>(layer->GetMainImagePixelBufferForWrite());
+            image.write =
+                static_cast<UnitT *>(layer->GetMainImagePixelBufferForWrite());
             return image.write != nullptr;
         }
-        image.read = static_cast<const UnitT *>(layer->GetMainImagePixelBuffer());
+        image.read =
+            static_cast<const UnitT *>(layer->GetMainImagePixelBuffer());
         return image.read != nullptr;
     }
 
-    inline GeometryT RtoL(real r) { return (r < 0) ? -(GeometryT)(-r) : (GeometryT)r; }
+    inline GeometryT RtoL(real r) {
+        return (r < 0) ? -(GeometryT)(-r) : (GeometryT)r;
+    }
 
     struct AvgInfo {
         GeometryT offset, step;
@@ -98,9 +103,9 @@ namespace shrink_copy {
     public:
         ShrinkCopy(iTJSDispatch2 *dstLayer, real dx, real dy, real dw, real dh,
                    iTJSDispatch2 *srcLayer, GeometryT sx, GeometryT sy,
-                   GeometryT sw, GeometryT sh)
-            : dstLayer(dstLayer), dst{ dx, dy, dw, dh }, srcLayer(srcLayer),
-              rect{ sx, sy, sw, sh } {}
+                   GeometryT sw, GeometryT sh) :
+            dstLayer(dstLayer), dst{ dx, dy, dw, dh }, srcLayer(srcLayer),
+            rect{ sx, sy, sw, sh } {}
 
         enum Status { Clipped, Done, Invalid, NoCpuBuffer };
 
@@ -249,24 +254,35 @@ namespace shrink_copy {
                     const UnitT *firstRow = ps;
                     const UnitT *lastRow = ps + (sih - 1) * spch;
                     auto clampRow = [&](BufRefT q) {
-                        return q < firstRow ? firstRow : (q > lastRow ? lastRow : q);
+                        return q < firstRow ? firstRow
+                                            : (q > lastRow ? lastRow : q);
                     };
                     auto clampX = [&](BufRefT q, BufRefT row) {
-                        return q < row ? row : (q > row + (siw - 1) * 4 ? row + (siw - 1) * 4 : q);
+                        return q < row
+                            ? row
+                            : (q > row + (siw - 1) * 4 ? row + (siw - 1) * 4
+                                                       : q);
                     };
-                    BufRefT above = clampRow(r - spch);          // row above r
-                    BufRefT below = clampRow(r + oy);            // row below centre
-                    BufRefT left = clampX(r - 4, clampRow(r));   // pixel left of r
-                    BufRefT right = clampX(r + ox, clampRow(r)); // pixel right of centre
-                    addPoint(sum, clampX(above - 4, above), hi->ta * vi->ta, hi->tc * vi->tc); // top-left
-                    addHorz(sum, above, w, hu * vi->ta, hu * vi->tc);                         //   top
-                    addPoint(sum, clampX(above + (w << 2), above), hi->ba * vi->ta, hi->bc * vi->tc); // top-right
-                    addVert(sum, left, h, hi->ta * vu, hi->tc * vu);                          // left
-                    addRect(sum, r, w, h, unit);                                             // center
-                    addVert(sum, right, h, hi->ba * vu, hi->bc * vu);                        // right
-                    addPoint(sum, clampX(below - 4, below), hi->ta * vi->ba, hi->tc * vi->bc); // bottom-left
-                                        addHorz(sum, below, w, hu * vi->ba, hu * vi->bc);                //   bottom
-                    addPoint(sum, clampX(below + (w << 2), below), hi->ba * vi->ba, hi->bc * vi->bc); // bottom-right
+                    BufRefT above = clampRow(r - spch); // row above r
+                    BufRefT below = clampRow(r + oy); // row below centre
+                    BufRefT left =
+                        clampX(r - 4, clampRow(r)); // pixel left of r
+                    BufRefT right =
+                        clampX(r + ox, clampRow(r)); // pixel right of centre
+                    addPoint(sum, clampX(above - 4, above), hi->ta * vi->ta,
+                             hi->tc * vi->tc); // top-left
+                    addHorz(sum, above, w, hu * vi->ta, hu * vi->tc); //   top
+                    addPoint(sum, clampX(above + (w << 2), above),
+                             hi->ba * vi->ta, hi->bc * vi->tc); // top-right
+                    addVert(sum, left, h, hi->ta * vu, hi->tc * vu); // left
+                    addRect(sum, r, w, h, unit); // center
+                    addVert(sum, right, h, hi->ba * vu, hi->bc * vu); // right
+                    addPoint(sum, clampX(below - 4, below), hi->ta * vi->ba,
+                             hi->tc * vi->bc); // bottom-left
+                    addHorz(sum, below, w, hu * vi->ba,
+                            hu * vi->bc); //   bottom
+                    addPoint(sum, clampX(below + (w << 2), below),
+                             hi->ba * vi->ba, hi->bc * vi->bc); // bottom-right
                     AvgT div = hi->total * vi->total;
                     p[0] = (UnitT)(sum.r / div);
                     p[1] = (UnitT)(sum.g / div);
@@ -315,19 +331,22 @@ namespace shrink_copy {
             return work.unit;
         }
         // AvgInfo for interior cells: ta == tc, ba == bc
-        inline void setAvgInfo(const MakeAvgWork &wk, AvgInfo *tbl, GeometryT pos) {
+        inline void setAvgInfo(const MakeAvgWork &wk, AvgInfo *tbl,
+                               GeometryT pos) {
             AvgT const unit = wk.unit;
             real r1, r2;
             r1 = ((real)pos - wk.diff) * (r2 = wk.ratio);
             r2 += r1;
             GeometryT t1 = RtoL(r1), t2 = RtoL(r2);
             tbl->offset = (wk.stop + t1 + 1) * wk.ofmul;
-            tbl->total = ((tbl->ta = tbl->tc = (unit - RtoL((r1 - (real)t1) * unit))) +
-                          (tbl->ba = tbl->bc = (RtoL((r2 - (real)t2) * unit))) +
-                          (tbl->step = t2 - t1 - 1) * unit);
+            tbl->total =
+                ((tbl->ta = tbl->tc = (unit - RtoL((r1 - (real)t1) * unit))) +
+                 (tbl->ba = tbl->bc = (RtoL((r2 - (real)t2) * unit))) +
+                 (tbl->step = t2 - t1 - 1) * unit);
         }
         // AvgInfo for edge cells: ta != tc, ba != bc
-        inline void setAvgInfoEdge(const MakeAvgWork &wk, AvgInfo *tbl, GeometryT pos) {
+        inline void setAvgInfoEdge(const MakeAvgWork &wk, AvgInfo *tbl,
+                                   GeometryT pos) {
             AvgT const unit = wk.unit;
             real r1, r2, f1, f2;
             r1 = ((real)pos - wk.diff) * (r2 = wk.ratio);
@@ -340,7 +359,8 @@ namespace shrink_copy {
             GeometryT u1 = RtoL(f1), u2 = RtoL(f2);
             tbl->offset = (wk.stop + u1 + 1) * wk.ofmul;
             tbl->total = ((tbl->tc = (unit - RtoL((r1 - (real)t1) * unit))) +
-                          (tbl->bc = (RtoL((r2 - (real)t2) * unit))) + (t2 - t1 - 1) * unit);
+                          (tbl->bc = (RtoL((r2 - (real)t2) * unit))) +
+                          (t2 - t1 - 1) * unit);
             /**/ tbl->ta = (unit - RtoL((f1 - (real)u1) * unit));
             /**/ tbl->ba = (RtoL((f2 - (real)u2) * unit));
             /**/ tbl->step = u2 - u1 - 1;
@@ -349,9 +369,10 @@ namespace shrink_copy {
         // w entries for the horizontal table followed by h entries for
         // the vertical one. (Upstream allocated w * h, which under-allocates
         // when both are 1 and the two tables then overwrite each other.)
-        void *allocAvgBuffer(AvgInfo *&hi, AvgInfo *&vi, GeometryT w, GeometryT h) {
-            void *ret = std::malloc(sizeof(AvgInfo) *
-                                    static_cast<size_t>(w + h));
+        void *allocAvgBuffer(AvgInfo *&hi, AvgInfo *&vi, GeometryT w,
+                             GeometryT h) {
+            void *ret =
+                std::malloc(sizeof(AvgInfo) * static_cast<size_t>(w + h));
             hi = static_cast<AvgInfo *>(ret);
             vi = hi + w;
             return ret;
@@ -374,7 +395,8 @@ namespace shrink_copy {
                     }
                 }
         }
-        inline void addVert(Element &sum, BufRefT p, int h, AvgT mul1, AvgT mul2) {
+        inline void addVert(Element &sum, BufRefT p, int h, AvgT mul1,
+                            AvgT mul2) {
             if(mul1)
                 for(; h > 0; h--, p += spch) {
                     PixelT col = *reinterpret_cast<const PixelT *>(p);
@@ -384,10 +406,11 @@ namespace shrink_copy {
                     sum.a += (col >> 24) * mul1;
                 }
         }
-        inline void addHorz(Element &sum, BufRefT p, int w, AvgT mul1, AvgT mul2) {
+        inline void addHorz(Element &sum, BufRefT p, int w, AvgT mul1,
+                            AvgT mul2) {
             if(mul1)
-                for(const PixelT *r = reinterpret_cast<const PixelT *>(p); w > 0;
-                    w--, r++) {
+                for(const PixelT *r = reinterpret_cast<const PixelT *>(p);
+                    w > 0; w--, r++) {
                     PixelT col = *r;
                     sum.r += (col & 0xFF) * mul2;
                     sum.g += ((col >> 8) & 0xFF) * mul2;
@@ -413,8 +436,8 @@ namespace shrink_copy {
     class LimitedShrink {
     public:
         LimitedShrink(iTJSDispatch2 *dstLayer, iTJSDispatch2 *srcLayer,
-                      GeometryT stepx, GeometryT stepy)
-            : dstLayer(dstLayer), srcLayer(srcLayer), stepx(stepx), stepy(stepy) {
+                      GeometryT stepx, GeometryT stepy) :
+            dstLayer(dstLayer), srcLayer(srcLayer), stepx(stepx), stepy(stepy) {
             if(!stepy)
                 this->stepy = stepx;
         }
@@ -459,10 +482,11 @@ namespace shrink_copy {
             tTJSVariant *param[] = { &nw, &nh };
             LayerImage dstImage;
             return TJS_SUCCEEDED(dstLayer->FuncCall(0, TJS_W("setImageSize"), 0,
-                                                    nullptr, 2, param, dstLayer)) &&
-                   DescribeLayer(dstLayer, true, dstImage) &&
-                   (pd = dstImage.write, diw = dstImage.width,
-                    dih = dstImage.height, dpch = dstImage.pitch, pd != nullptr);
+                                                    nullptr, 2, param,
+                                                    dstLayer)) &&
+                DescribeLayer(dstLayer, true, dstImage) &&
+                (pd = dstImage.write, diw = dstImage.width,
+                 dih = dstImage.height, dpch = dstImage.pitch, pd != nullptr);
         }
 
         void copy() {
@@ -518,7 +542,8 @@ namespace shrink_copy {
                     for(PixelT sr, sg, sb; len > 0; len--, r += step) {
                         sr = sg = sb = 0;
                         BufRefT tr = r;
-                        for(GeometryT sub = shrink; sub > 0; sub--, tr += tstep) {
+                        for(GeometryT sub = shrink; sub > 0;
+                            sub--, tr += tstep) {
                             sr += (PixelT)tr[0];
                             sg += (PixelT)tr[1];
                             sb += (PixelT)tr[2];
@@ -536,7 +561,8 @@ namespace shrink_copy {
             if(xrem > 0)
                 ShrinkLine(w, r, 1, xrem, 0, 4);
         }
-        inline void shrinkLineY(UnitT *w, BufRefT r, GeometryT pch, GeometryT shrink) {
+        inline void shrinkLineY(UnitT *w, BufRefT r, GeometryT pch,
+                                GeometryT shrink) {
             ShrinkLine(w, r, diw, shrink, 4, pch);
         }
     };
@@ -550,13 +576,13 @@ static tjs_error LayerShrinkCopy(tTJSVariant *result, tjs_int numparams,
     (void)result;
     if(numparams < 9)
         return TJS_E_BADPARAMCOUNT;
-    shrink_copy::ShrinkCopy inst(
-        dst, param[0]->AsReal(), param[1]->AsReal(), param[2]->AsReal(),
-        param[3]->AsReal(), param[4]->AsObjectNoAddRef(),
-        static_cast<long>(param[5]->AsInteger()),
-        static_cast<long>(param[6]->AsInteger()),
-        static_cast<long>(param[7]->AsInteger()),
-        static_cast<long>(param[8]->AsInteger()));
+    shrink_copy::ShrinkCopy inst(dst, param[0]->AsReal(), param[1]->AsReal(),
+                                 param[2]->AsReal(), param[3]->AsReal(),
+                                 param[4]->AsObjectNoAddRef(),
+                                 static_cast<long>(param[5]->AsInteger()),
+                                 static_cast<long>(param[6]->AsInteger()),
+                                 static_cast<long>(param[7]->AsInteger()),
+                                 static_cast<long>(param[8]->AsInteger()));
     switch(inst.run()) {
         case shrink_copy::ShrinkCopy::Invalid:
             return TJS_E_INVALIDPARAM;

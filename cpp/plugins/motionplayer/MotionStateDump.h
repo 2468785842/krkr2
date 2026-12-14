@@ -28,8 +28,8 @@ namespace motion::detail {
                   const std::string &args) {
             write([&](std::string &out) {
                 out += "{\"seq\":" + std::to_string(++seq_) +
-                    ",\"kind\":\"C\",\"frame\":" +
-                    std::to_string(frame) + ",\"func\":\"" + func + "\"";
+                    ",\"kind\":\"C\",\"frame\":" + std::to_string(frame) +
+                    ",\"func\":\"" + func + "\"";
                 if(!selfFields.empty()) {
                     out += ",\"self\":" + selfFields;
                 }
@@ -41,9 +41,8 @@ namespace motion::detail {
                  const std::string &memory = std::string()) {
             write([&](std::string &out) {
                 out += "{\"seq\":" + std::to_string(++seq_) +
-                    ",\"kind\":\"R\",\"frame\":" +
-                    std::to_string(frame) + ",\"func\":\"" + func +
-                    "\",\"ret\":" + ret;
+                    ",\"kind\":\"R\",\"frame\":" + std::to_string(frame) +
+                    ",\"func\":\"" + func + "\",\"ret\":" + ret;
                 if(!memory.empty()) {
                     out += ",\"memory\":" + memory;
                 }
@@ -55,9 +54,8 @@ namespace motion::detail {
                    const std::string &nodes) {
             write([&](std::string &out) {
                 out += "{\"seq\":" + std::to_string(++seq_) +
-                    ",\"kind\":\"S\",\"frame\":" +
-                    std::to_string(frame) + ",\"params\":" + params +
-                    ",\"nodes\":" + nodes + "}";
+                    ",\"kind\":\"S\",\"frame\":" + std::to_string(frame) +
+                    ",\"params\":" + params + ",\"nodes\":" + nodes + "}";
             });
         }
 
@@ -85,7 +83,8 @@ namespace motion::detail {
         MotionStateDump(const MotionStateDump &) = delete;
         MotionStateDump &operator=(const MotionStateDump &) = delete;
 
-        template <class Build> void write(Build build) {
+        template <class Build>
+        void write(Build build) {
             if(!file_) {
                 return;
             }

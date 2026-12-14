@@ -26,7 +26,8 @@
 #include "ncbind.hpp"
 
 // 本仓库（krkr2）移植说明：
-//   - TVPTrans.h -> TransIntf.h（TVPAddTransHandlerProvider / TVPRemoveTransHandlerProvider 同签名）
+//   - TVPTrans.h -> TransIntf.h（TVPAddTransHandlerProvider /
+//   TVPRemoveTransHandlerProvider 同签名）
 //   - TVPMsg.h -> MsgIntf.h（TVPThrowExceptionMessage 等同名接口）
 //   - TJS_N 窄字符串统一改为引擎的 TJS_W 宽字符串
 
@@ -46,38 +47,36 @@
 #define NCB_MODULE_NAME TJS_W("extNagano.dll")
 
 //---------------------------------------------------------------------------
-void InitPlugin_extNagano()
-{
-	// トランジションハンドラプロバイダの登録
-	Register3duniversalTransHandlerProvider();
-	RegisterBlurFadeTransHandlerProvider();
-	RegisterScanLineTransHandlerProvider();
-	RegisterZoomFadeTransHandlerProvider();
-	RegisterRGBFadeTransHandlerProvider();
-	RegisterSpinFadeTransHandlerProvider();
-	RegisterFlutterTransHandlerProvider();
-	RegisterBookTransHandlerProvider();
-	RegisterImageWipeTransHandlerProvider();
-	RegisterHoneyTurnTransHandlerProvider();
-	RegisterMorphingTransHandlerProvider();
-	RegisterMultiRippleTransHandlerProvider();
+void InitPlugin_extNagano() {
+    // トランジションハンドラプロバイダの登録
+    Register3duniversalTransHandlerProvider();
+    RegisterBlurFadeTransHandlerProvider();
+    RegisterScanLineTransHandlerProvider();
+    RegisterZoomFadeTransHandlerProvider();
+    RegisterRGBFadeTransHandlerProvider();
+    RegisterSpinFadeTransHandlerProvider();
+    RegisterFlutterTransHandlerProvider();
+    RegisterBookTransHandlerProvider();
+    RegisterImageWipeTransHandlerProvider();
+    RegisterHoneyTurnTransHandlerProvider();
+    RegisterMorphingTransHandlerProvider();
+    RegisterMultiRippleTransHandlerProvider();
 }
 //---------------------------------------------------------------------------
-void DonePlugin_extNagano()
-{
-	// トランジションハンドラプロバイダの登録削除
-	Unregister3duniversalTransHandlerProvider();
-	UnregisterBlurFadeTransHandlerProvider();
-	UnregisterScanLineTransHandlerProvider();
-	UnregisterZoomFadeTransHandlerProvider();
-	UnregisterRGBFadeTransHandlerProvider();
-	UnregisterSpinFadeTransHandlerProvider();
-	UnregisterFlutterTransHandlerProvider();
-	UnregisterBookTransHandlerProvider();
-	UnregisterImageWipeTransHandlerProvider();
-	UnregisterHoneyTurnTransHandlerProvider();
-	UnregisterMorphingTransHandlerProvider();
-	UnregisterMultiRippleTransHandlerProvider();
+void DonePlugin_extNagano() {
+    // トランジションハンドラプロバイダの登録削除
+    Unregister3duniversalTransHandlerProvider();
+    UnregisterBlurFadeTransHandlerProvider();
+    UnregisterScanLineTransHandlerProvider();
+    UnregisterZoomFadeTransHandlerProvider();
+    UnregisterRGBFadeTransHandlerProvider();
+    UnregisterSpinFadeTransHandlerProvider();
+    UnregisterFlutterTransHandlerProvider();
+    UnregisterBookTransHandlerProvider();
+    UnregisterImageWipeTransHandlerProvider();
+    UnregisterHoneyTurnTransHandlerProvider();
+    UnregisterMorphingTransHandlerProvider();
+    UnregisterMultiRippleTransHandlerProvider();
 }
 
 NCB_PRE_REGIST_CALLBACK(InitPlugin_extNagano);

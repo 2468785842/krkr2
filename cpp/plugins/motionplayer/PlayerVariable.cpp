@@ -570,8 +570,8 @@ namespace motion {
             std::string mem;
             if(const auto it = _variableValues.find(key);
                it != _variableValues.end()) {
-                mem = fmt::format("{{\"var.{}\":[\"{:.6g}\"]}}", key,
-                                  it->second);
+                mem =
+                    fmt::format("{{\"var.{}\":[\"{:.6g}\"]}}", key, it->second);
             }
             dump.ret("Player.setVariable", dumpFrame, "[\"void\",\"\"]", mem);
         }

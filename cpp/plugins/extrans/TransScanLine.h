@@ -2,11 +2,13 @@
 // krkr2 移植用スキャンラインアダプタ (extrans / extNagano 共有)
 //
 // krkrsdl3 @c774f5e の iTVPScanLineProvider は GetPixelFormat / GetPitchBytes /
-// GetScanLine / GetScanLineForWrite を持っていたが、本仓库 cpp/core/visual/transhandler.h は
-// それらを #if 0 で外し、iTVPTexture2D (GetScanLineForRead / GetScanLineForWrite /
-// GetPitch) だけを公開している。ここでは元の 4 つの呼び出し形を同名の自由関数で提供し、
+// GetScanLine / GetScanLineForWrite を持っていたが、本仓库
+// cpp/core/visual/transhandler.h は それらを #if 0 で外し、iTVPTexture2D
+// (GetScanLineForRead / GetScanLineForWrite / GetPitch)
+// だけを公開している。ここでは元の 4 つの呼び出し形を同名の自由関数で提供し、
 // 参照実装のトランジション本体 (行単位のピクセル処理) を変更せずに済ませる。
-//   - Dest (書き込み): GetTextureForRender()  -> GetScanLineForWrite (独立化を伴う)
+//   - Dest (書き込み): GetTextureForRender()  -> GetScanLineForWrite
+//   (独立化を伴う)
 //   - Src1/Src2 (読み込み): GetTexture()       -> GetScanLineForRead
 //   - pitch は常に 32bpp ARGB を仮定 (転送ハンドラは 32bpp のみを扱う)
 //---------------------------------------------------------------------------
@@ -17,8 +19,8 @@
 #include "transhandler.h"
 #include "RenderManager.h"
 
-inline tjs_error TVPTransGetScanLine(iTVPScanLineProvider *pro,
-                                     tjs_int line, const void **scanline) {
+inline tjs_error TVPTransGetScanLine(iTVPScanLineProvider *pro, tjs_int line,
+                                     const void **scanline) {
     if(!pro)
         return TJS_E_FAIL;
     iTVPTexture2D *tex = pro->GetTexture();

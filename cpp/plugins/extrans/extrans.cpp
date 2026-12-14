@@ -1,7 +1,8 @@
 #include "ncbind.hpp"
 
-// 移植自 krkrsdl3 @c774f5e plugins/extrans/extrans.cpp（见 docs/reference/plugins.md）。
-// 本仓库没有 TVPFont.h / TVPStorage.h，extrans 本身也不使用它们，直接去掉。
+// 移植自 krkrsdl3 @c774f5e plugins/extrans/extrans.cpp（见
+// docs/reference/plugins.md）。 本仓库没有 TVPFont.h / TVPStorage.h，extrans
+// 本身也不使用它们，直接去掉。
 
 #include <vector>
 
@@ -13,8 +14,7 @@
 
 #define NCB_MODULE_NAME TJS_W("extrans.dll")
 
-void InitPlugin_extrans()
-{
+void InitPlugin_extrans() {
     RegisterWaveTransHandlerProvider();
     RegisterMosaicTransHandlerProvider();
     RegisterTurnTransHandlerProvider();
@@ -22,8 +22,7 @@ void InitPlugin_extrans()
     RegisterRippleTransHandlerProvider();
 }
 
-void DonePlugin_extrans()
-{
+void DonePlugin_extrans() {
     UnregisterWaveTransHandlerProvider();
     UnregisterMosaicTransHandlerProvider();
     UnregisterTurnTransHandlerProvider();

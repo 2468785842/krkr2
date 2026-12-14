@@ -1020,13 +1020,15 @@ namespace motion {
                     continue;
                 }
                 if(index < 0 ||
-                   static_cast<size_t>(index) >= player._runtime->nodes.size()) {
+                   static_cast<size_t>(index) >=
+                       player._runtime->nodes.size()) {
                     continue;
                 }
                 const auto &node =
                     player._runtime->nodes[static_cast<size_t>(index)];
-                _physics.setAnchor(label, { node.accumulated.posX,
-                                            node.accumulated.posY, 0.0 });
+                _physics.setAnchor(
+                    label,
+                    { node.accumulated.posX, node.accumulated.posY, 0.0 });
             }
             for(const auto &node : player._runtime->nodes) {
                 if(node.nodeType != 3) {
@@ -1308,13 +1310,13 @@ namespace motion {
                     nodes += ",";
                 }
                 firstNode = false;
-                nodes += fmt::format(
-                    "{{\"i\":{},\"pos\":[{:.6g},{:.6g},{:.6g}],"
-                    "\"m\":[{:.6g},{:.6g},{:.6g},{:.6g}]}}",
-                    static_cast<int>(i), node.accumulated.posX,
-                    node.accumulated.posY, node.accumulated.posZ,
-                    node.accumulated.m11, node.accumulated.m12,
-                    node.accumulated.m21, node.accumulated.m22);
+                nodes +=
+                    fmt::format("{{\"i\":{},\"pos\":[{:.6g},{:.6g},{:.6g}],"
+                                "\"m\":[{:.6g},{:.6g},{:.6g},{:.6g}]}}",
+                                static_cast<int>(i), node.accumulated.posX,
+                                node.accumulated.posY, node.accumulated.posZ,
+                                node.accumulated.m11, node.accumulated.m12,
+                                node.accumulated.m21, node.accumulated.m22);
             }
             nodes += "]";
             dump.ret("Player.progress", dumpFrame, "[\"void\",\"\"]");
