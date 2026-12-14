@@ -18,6 +18,7 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+from console_io import ensure_utf8_console  # noqa: E402
 
 
 def run(engine, parent, timeout):
@@ -47,6 +48,7 @@ def run(engine, parent, timeout):
 
 
 def main():
+    ensure_utf8_console()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, default=Path("out/renderer-error"))

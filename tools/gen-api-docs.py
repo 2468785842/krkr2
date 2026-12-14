@@ -38,6 +38,25 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT_DIR = ROOT / ".agents" / "skills" / "engine-api"
 MANUAL_DIR = ROOT / ".docs-cache" / "krkr2doc" / "docs" / "kr2doc" / "contents"
 
+_MANUAL_NAMES = None
+
+
+def manual_page(cls, name):
+    """按目录里的实际文件名精确匹配手册页。
+
+    macOS 默认文件系统大小写不敏感，直接 is_file() 会把 f_Debug_controller.html
+    当成 Debug.Controller 的页面，Linux 上又找不到；这里统一按精确文件名匹配，
+    保证两个平台生成同一份文档。
+    """
+    global _MANUAL_NAMES
+    if _MANUAL_NAMES is None:
+        _MANUAL_NAMES = ({p.name for p in MANUAL_DIR.iterdir()}
+                         if MANUAL_DIR.is_dir() else set())
+    filename = f"f_{cls}_{name}.html"
+    if filename not in _MANUAL_NAMES:
+        return None
+    return MANUAL_DIR / filename
+
 GENERATED_HEADER = "<!-- 由 tools/gen-api-docs.py 生成，勿手改；补充请写 overrides/{cls}.md -->"
 
 # 扫描哪些目录：引擎内置类的注册代码都在 cpp/core 下
@@ -184,8 +203,8 @@ def class_name_for(m, lines):
 
 def read_manual(cls, name):
     """读手册页面，返回 (类型行, 签名行)。页面不存在时返回 (None, None)。"""
-    p = MANUAL_DIR / f"f_{cls}_{name}.html"
-    if not p.is_file():
+    p = manual_page(cls, name)
+    if p is None:
         return None, None
     import html as _html
     h = p.read_text(encoding="utf-8", errors="replace")
@@ -287,7 +306,7 @@ def render_class(cls, members):
                          + " 之内；条件不成立时这个成员不存在")
         lines.append(f"- 状态：{status}")
         # 属性页没有「構文」，只有说明读写权限的「タイプ」；只有方法和构造函数才有签名。
-        page = (MANUAL_DIR / f"f_{cls}_{m['name']}.html").is_file()
+        page = manual_page(cls, m['name']) is not None
         if sig:
             lines.append(f"- 签名（手册）：`{sig}`")
             if typ == "method":
@@ -351,7 +370,7 @@ def render_status(classes):
         for m in classes[cls]:
             st = override_status(osec.get(m["name"])) or "未验证"
             cnt[st] += 1
-            if not (MANUAL_DIR / f"f_{cls}_{m['name']}.html").is_file():
+            if manual_page(cls, m['name']) is None:
                 cnt["手册未记载"] += 1
         for k in keys:
             tot[k] += cnt[k]

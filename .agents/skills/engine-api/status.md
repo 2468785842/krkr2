@@ -18,7 +18,7 @@
 | 未实现 | 0 |
 | 已验证 | 0 |
 | 未验证 | 792 |
-| 手册未记载 | 298 |
+| 手册未记载 | 300 |
 
 共 33 个类、793 个成员。
 
@@ -34,7 +34,7 @@
 | [CDDASoundBuffer](classes/CDDASoundBuffer.md) | 15 | 0 | 0 | 0 | 0 | 15 | 0 |
 | [Clipboard](classes/Clipboard.md) | 3 | 0 | 0 | 0 | 0 | 3 | 1 |
 | [Date](classes/Date.md) | 18 | 0 | 0 | 0 | 0 | 18 | 18 |
-| [Debug](classes/Debug.md) | 16 | 0 | 0 | 0 | 0 | 16 | 5 |
+| [Debug](classes/Debug.md) | 16 | 0 | 0 | 0 | 0 | 16 | 7 |
 | [Dictionary](classes/Dictionary.md) | 8 | 0 | 0 | 0 | 0 | 8 | 8 |
 | [Exception](classes/Exception.md) | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
 | [Font](classes/Font.md) | 22 | 0 | 0 | 0 | 0 | 22 | 5 |

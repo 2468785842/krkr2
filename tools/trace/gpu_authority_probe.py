@@ -719,6 +719,7 @@ def cell(value):
 
 def merge(paths, markdown_out=None):
     """把多份探针 JSON 汇成一张 markdown 表（多档基线出表用）。"""
+    ensure_utf8_console()
     results = []
     for path in paths:
         try:

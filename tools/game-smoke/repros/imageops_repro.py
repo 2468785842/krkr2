@@ -21,6 +21,7 @@ import subprocess
 import struct
 import time
 import sys
+from console_io import ensure_utf8_console  # noqa: E402
 from frame_pixels import color_counts, rgb_rows
 
 
@@ -266,6 +267,7 @@ def run(engine, destination, seconds=60, capture=False):
 
 
 if __name__ == "__main__":
+    ensure_utf8_console()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("engine", type=Path)
     parser.add_argument("destination", type=Path)

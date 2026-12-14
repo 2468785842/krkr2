@@ -11,7 +11,7 @@
 - 类型：构造函数
 - 源码：`cpp/core/utils/impl/DebugImpl.cpp:108`（BEGIN 在 :104）
 - 状态：未验证
-- 属性（手册）：Debugクラスのプロパティ (読み出し専用)
+- 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
 
 ## Debug.Controller（构造函数）
@@ -19,7 +19,7 @@
 - 类型：构造函数
 - 源码：`cpp/core/utils/impl/DebugImpl.cpp:47`（BEGIN 在 :43）
 - 状态：未验证
-- 属性（手册）：Debugクラスのプロパティ (読み出し専用)
+- 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
 
 ## Debug.Debug（构造函数）
