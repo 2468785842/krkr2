@@ -66,9 +66,10 @@
 - `IsSoftware()` 保留为纯语义查询（"CPU 读是否同步且权威"），唯一 GPU 管理器恒返回 true；
   `IsGpuComposited()` 恒返回 true；`CanAccessLayerPixels()` 恒返回 true（CPU 镜像按需物化）。
   `IsSoftwareBackend()` 已从接口删除。
-- 颜色/格式能力：RGBA 与 Gray（8bpp 覆盖率）都走 GPU 管理器；Gray 目标支持 R8 纯色填充
-  （`FillARGB`/`FillColor`），需要读目标 alpha 的 `FillMask`/`ConstColorAlphaBlend*` 在 R8 上按
-  `notHybrid` 拒绝。
+- 颜色/格式能力：RGBA 与 Gray（8bpp 覆盖率）都走 GPU 管理器；Gray 目标支持 R8 管线：
+  `FillARGB`/`FillColor` 写覆盖率，`FillMask` 把覆盖率写成 opacity，`ConstColorAlphaBlend*`
+  按 alpha 语义改覆盖率（`_c` 保持、`_d` 向 255 混合、`_a` 饱和加算）。彩色字形
+  （`numcolor>256`，RGBA 源）按 DrawFace 走 `AlphaBlend_d`/`AlphaBlend_a`/`AlphaBlend`。
 
 ## SDL_GPU 呈现（macOS 固定开启）
 
@@ -193,6 +194,12 @@ GPU-only 落地后只保留渲染/诊断相关的活开关；已删除或作废�
   跨尺寸 over 与别名规则见[双源 SD 混合](#双源-sd-混合constalphablend_sd与跨尺寸-overt27t30)。
 - 拒绝分类自 t27/t30 起覆盖 `device`/`alias`（`FallbackKind` 17 类），各 `Try*` 的几何/参数/格式/
   设备失败不再落到 `unspecified`（见[回退类别](#回退类别gpu-fallback)）。
+- Gray（8bpp）目标的 `FillMask`/`ConstColorAlphaBlend*` 由 GPU 接管（`TryGpuFill` +
+  `FilterOp::GrayConstColorAlphaBlend*`，`gpu_filter.frag` 的 R8 分支，目标快照按格式复用）。
+  多色字形（`FullColored`）是 RGBA 源，`InternalBlendText` 按 `bltmode` 选择
+  `AlphaBlend_d`/`AlphaBlend_a`/`AlphaBlend`；`DrawGlyph` 不再让 `glyph[8]` 的 numcolor
+  覆盖 `glyph[7]` 的位图 variant。`AlphaBlend_d` 的 `opa==255` 早退（源 alpha 0/255、目标 alpha 0）
+  与 `tvpgl.cpp` 的 `TVPAlphaBlend_d` 逐条对齐。
 - `tools/trace/scene_matrix.py --check` 通过；矩阵列 51 个方法、9 个无 live scene
   （`AlphaBlend_SD`/`AlphaBlend_a`/`ApplyColorMap`/`ApplyColorMap_a`/`ApplyColorMap_d`/
   `ConstColorAlphaBlend`/`CopyMask`/`FillMask`/`RemoveOpacity`）。矩阵标 `blank` 是场景覆盖缺口，
@@ -241,7 +248,7 @@ rect=(…) site=… reason=…` + `std::runtime_error`），没有 CPU 合成落
 |---|---|
 | 尺寸不匹配且未被重采样接管（非法 StretchType、设备重采样失败等；SD 目标与源矩形尺寸不同） | `scale` |
 | `StretchType=Area` 的 GPU 重采样失败 | `areaScale` |
-| 目标或源不是 `HybridTexture`（或格式不符，如 R8 上的 FillMask、SD 的非 RGBA 纹理、自拷贝 dstBlend） | `notHybrid` |
+| 目标或源不是 `HybridTexture`（或格式不符，如 SD 的非 RGBA 纹理、自拷贝 dstBlend） | `notHybrid` |
 | SD 方法拿不到两个纹理（缺 over） | `missingOver` |
 | 几何条件不满足（`MakeBlendRegion` 拒绝、SD 零尺寸/尺寸不等/越界/错误纹理数等） | `geometry` |
 | 取不到 `color` / `opacity` 参数（含 Fill colorBlend 分开判定） | `noColor` / `noOpacity` |
@@ -530,12 +537,17 @@ Windows（Vulkan）上历史实测通过；GPU-only 当前树只在 macOS 复跑
 
 ## 验证与剩余边界
 
-当前验证（2026-12-15，最终引擎 `5b5b8e11…`，macOS arm64 Release，见[当前实测基线](#2026-12-15-当前实测基线默认配置macos-arm64)）：
-`ctest` 498/498、SKIP 0；`-R sdlgpu` 6/6（170 cases/9004 assertions）；9 条 integration runtime；
-steps 10/10 + 检查点 + 3 BMP sha；motion 两档；window_parity 三场景 0/0；tslm `text_parity` 默认
-exit 0、`run_steps tslm --hash-set hash_mac` 13/13；`KRKR2_GPU_FORCE_UNAVAILABLE` 两宿主退出 1、
-`--renderer` 退出 2、`KRKR2_GPU_PRESENT_FORCE_FAIL=1` 呈现失败退出 1 且正常窗口
-`presenter=sdlgpu(metal)` 退出 0。t29 最终字节验收 PASS 7/7，t31 review 通过。
+当前验证（2026-12-15 后续补齐，macOS arm64 Release）：`ctest` 502/502、SKIP 0；`-R sdlgpu` 6/6
+（171 cases/9136 assertions）；10 条 integration runtime（新增 `colored-glyph-runtime` 与 Gray R8
+单测）；Python `tests/python/game-smoke` 228/228；Windows 托管 CI 的 golden 换行、UTF-8 解码与
+lavapipe 时延问题已修复（`colored-glyph-runtime` 与 Gray R8 用例随 macOS 本地复跑，Windows 待本轮
+CI 复验）。此前基线（最终引擎 `5b5b8e11…`，macOS arm64 Release）的 `ctest` 498/498、`-R sdlgpu`
+6/6（170 cases/9004 assertions）、9 条 integration runtime、steps 10/10 + 检查点 + 3 BMP sha、
+motion 两档、window_parity 三场景 0/0、tslm `text_parity` 默认 exit 0、`run_steps tslm
+--hash-set hash_mac` 13/13、`KRKR2_GPU_FORCE_UNAVAILABLE` 两宿主退出 1、`--renderer` 退出 2、
+`KRKR2_GPU_PRESENT_FORCE_FAIL=1` 呈现失败退出 1 且正常窗口 `presenter=sdlgpu(metal)` 退出 0；
+t29 最终字节验收 PASS 7/7、t31 review 通过。本轮未重跑真实游戏 steps/tslm 门限（无游戏副本），
+代码路径以单测与 `colored-glyph-runtime` 覆盖。
 
 - **golden 固化**（t16/t17）：原先以软件渲染管理器为 CPU oracle 的测试参考值存入
   `tests/unit-tests/golden/`（141 个 `.bin`，约 2.0MB；t27/t30 未新增 golden 文件）；测试机制为
@@ -582,40 +594,30 @@ CPU 侧只保留以下辅助职责（**不是渲染后端**）：
 
 已知限制与遗留：
 
-1. **彩色字形（已知边界，t23/F7）**：`GlyphNeedsSoftwareCompose` 在 `numcolor>256`（RGBA 源）时
-   保留 `TVPNoteTextFallbackToSoftware()` 计数，随后经 GPU 管理器 `OperateRect` 显式拒绝
-   （`[gpu] refusing CPU composition` + `std::runtime_error`），没有 CPU 合成/软件管理器回落。
-   需要新增 GPU 着色器（RGBA 源 + 颜色映射）与语义定义，本轮未实现；真实游戏若用到会抛错，
-   是否立项由 captain/user 决定。标准场景与 motion 未触发。
-2. **`SoftwareTexture` 压缩存储**（`halfline`/`lz4`/`lz4+tlg5`）随软件纹理家族删除而失效：CLI 仍
+1. **`SoftwareTexture` 压缩存储**（`halfline`/`lz4`/`lz4+tlg5`）随软件纹理家族删除而失效：CLI 仍
    接受该选项，但内存布局统一为普通位图，像素输出不变；`--software-draw-thread` 同样无消费者。
-3. **Gray（8bpp）位图上的 `FillMask`/`ConstColorAlphaBlend*`（已知边界，t23/F7）**：R8 没有 alpha
-   通道语义，`TryGpuFill` 的 `grayTarget` 分支记 `notHybrid` 后走同一拒绝路径；纯色
-   `FillARGB`/`FillColor` 走 GPU R8 管线（t19 单测 40 assertions）。本轮未实现 R8 上的
-   FillMask/ConstColorAlphaBlend 语义，真实游戏若用到会抛错。
-4. **文字资源供给上传**是本轮最大传输项（136596 次/12.6GB，10 步），归因为文字尺寸位图首传；
+2. **文字资源供给上传**是本轮最大传输项（136596 次/12.6GB，10 步），归因为文字尺寸位图首传；
    消除需独立 GPU 文字路径任务（不设性能目标、不写优化收益）。
-5. **镜像释放阈值 1MB** 基于当前窗口尺寸/场景 sweep（0KB 时 +573MB 整层回读；1MB 时 +9.4%），
+3. **镜像释放阈值 1MB** 基于当前窗口尺寸/场景 sweep（0KB 时 +573MB 整层回读；1MB 时 +9.4%），
    换分辨率/场景需重测。
-6. `scene_matrix` 有 9 个方法无 live scene（见上），是既有覆盖缺口；`AlphaBlend_SD` 只有算子级
+4. `scene_matrix` 有 9 个方法无 live scene（见上），是既有覆盖缺口；`AlphaBlend_SD` 只有算子级
    证据；`copy9Patch` 仍走 CPU 分支。
-7. **低优先遗留（t31 review 低优，不影响通过）**：`TryGpuSdBlend` 对非 SD 的 2 纹理调用 guard
+5. **低优先遗留（t31 review 低优，不影响通过）**：`TryGpuSdBlend` 对非 SD 的 2 纹理调用 guard
    仍无分类（`TryGpuCopy` 直接转发，属非标准调用形状）；`TryGpuFilter` 源矩形零尺寸仍记 `scale`
    （可改 `geometry`）；`tests/unit-tests/core/environ/sdlgpu/takeover_probe_test.cpp` 的 `kKinds`
    汇总数组未含 `device`/`alias`（测试辅助，不影响产品计数）。`device` 类别无自然故障设备单测，
    通过代码审查 + `[gpu] 设备失败` 日志路径核对；几何/翻转分类有单测覆盖。
-8. **未验证平台 / 非 macOS 呈现阻断项**（t23/F8）：Windows/Linux/Android 未在 GPU-only 当前树
+6. **未验证平台 / 非 macOS 呈现阻断项**（t23/F8）：Windows/Linux/Android 未在 GPU-only 当前树
    复跑，GPU swapchain 未验证，默认仍由 SDL_Renderer 贴 GPU 合成帧；`KRKR2_GPU_PRESENT=1` 可按平台
    选开（失败硬退出）。平台验收前不得声明四平台 GPU 呈现完成。真实 GPU 设备故障只通过
    `KRKR2_GPU_FORCE_UNAVAILABLE=1` 模拟入口验证；`KRKR2_GPU_PRESENT_FORCE_FAIL=1` 为呈现失败诊断
    注入。
-9. **工具限制**：`imageops_repro.py --capture` 需 `KRKR2_ENABLE_UI_TEST_DRIVER=ON` 测试构建（t29
+7. **工具限制**：`imageops_repro.py --capture` 需 `KRKR2_ENABLE_UI_TEST_DRIVER=ON` 测试构建（t29
    按 captain 口径记工具限制，Release 以非 capture 单配置 exit 0 为证据）；`run_steps tslm` 不带
    `--hash-set hash_mac` 会因 macOS 字体栈 golden 在 `dialog` 检查点失败（既有事实，非回归）。
-10. 残留清理：`cpp/core/visual/RenderManager_software.h`（仅剩未引用的软件方法声明）与已无消费者的
-   `--software-draw-thread`/`--software-texture` 设置可在后续清理；`cpp/plugins/layerExBase.hpp`
-   注释还提到已删除的 `IsSoftwareBackend()`；部分源码/测试注释仍保留"回退软件/像素权威仍在 CPU
-   镜像"旧措辞（行为已按现状，注释未全清）。
+8. 残留清理：`cpp/core/visual/RenderManager_software.h` 已删除；已无消费者的
+   `--software-draw-thread`/`--software-texture` 设置仍为兼容保留；`cpp/plugins/layerExBase.hpp`
+   与 `SdlGpu*.{h,cpp}` 的过期"回退软件/像素权威仍在 CPU 镜像"注释已同步为现状。
 
 ## 最终窗口截图
 

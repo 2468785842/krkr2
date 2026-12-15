@@ -645,14 +645,26 @@ void main() {
         // ---- AlphaBlend_d：单趟算完 RGB 与新的目标 alpha ----
         case 23:
             {
-                // 软件 dest_alpha_translucent_op / dest_alpha_op：
+                // opa==255 走软件 TVPAlphaBlend_d：源全透明/源不透明/目标全透明
+                // 三个早退分支与 tvpgl.cpp 逐条一致（不透明源必须是精确的 s，
+                // 不能按 >>8 的 alphaBlend 差 1）。opa<255 走 TVPAlphaBlend_do，
+                // 没有早退，统一按 sopa 表公式算。
                 //   bt = (srcA*opa)>>8（opa==255 时就是 srcA），at = dstA
                 //   sopa = 255*bt/(at+bt-at*bt)，新 dstA = 255-(255-at)(255-bt)/255
-                uint bt = alphaOf(s, opa);
-                uint at = d >> 24;
-                uint sopa = opacityOnOpacity(at, bt);
-                uint newAlpha = negativeMul(at, bt);
-                r = (alphaBlend(d, s, sopa) & 0x00ffffffu) | (newAlpha << 24);
+                if(opa == 255u && (s >> 24) == 0u) {
+                    r = d;
+                } else if(opa == 255u && (s >> 24) == 255u) {
+                    r = s;
+                } else if(opa == 255u && (d >> 24) == 0u) {
+                    r = s;
+                } else {
+                    uint bt = alphaOf(s, opa);
+                    uint at = d >> 24;
+                    uint sopa = opacityOnOpacity(at, bt);
+                    uint newAlpha = negativeMul(at, bt);
+                    r = (alphaBlend(d, s, sopa) & 0x00ffffffu) |
+                        (newAlpha << 24);
+                }
             }
             break;
         case 40: // AddBlend（opa<255）：add_blend_func + HDA

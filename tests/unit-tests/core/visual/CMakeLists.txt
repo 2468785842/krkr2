@@ -1,6 +1,5 @@
 krkr2_add_catch2_tests(texture_presentation_tests
     SOURCES texture_presentation_test.cpp render_settings_test.cpp
-        text_compose_route_test.cpp
     INCLUDES ${CMAKE_SOURCE_DIR}/cpp/core/visual)
 
 # 码点迭代是纯头文件逻辑，验证代理对合并与孤立代理的边界。
@@ -79,6 +78,14 @@ if(TARGET krkr2)
             --engine $<TARGET_FILE:krkr2>
             --output-dir ${CMAKE_BINARY_DIR}/glyph-clip)
     set_tests_properties(glyph-clip-runtime PROPERTIES TIMEOUT 60 LABELS "integration;visual")
+
+    # 彩色字形（numcolor > 256，RGBA 源）：三种 DrawFace 分别走 GPU 的
+    # AlphaBlend_d / AlphaBlend_a / AlphaBlend，逐像素与 tvpgl 公式核对。
+    add_test(NAME colored-glyph-runtime
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/game-smoke/repros/colored_glyph_repro.py
+            --engine $<TARGET_FILE:krkr2>
+            --output-dir ${CMAKE_BINARY_DIR}/colored-glyph)
+    set_tests_properties(colored-glyph-runtime PROPERTIES TIMEOUT 120 LABELS "integration;visual")
 
     # FillColor 在 opa<255 时漏设 opacity：三带取值必须符合整数公式且可复现。
     add_test(NAME fillcolor-opa-runtime

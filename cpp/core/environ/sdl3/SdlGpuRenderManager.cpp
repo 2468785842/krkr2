@@ -28,11 +28,10 @@
 
 namespace krkr::sdl::gpu {
     namespace {
-        // 转发到软件管理器。所有虚函数都必须显式转发：漏掉一个就会走
-        // iTVPRenderManager 的默认实现（多数是空操作），表现为静默失效。
-        // 回退分类统计：几何/缩放四类 + 颜色/透明度/翻转三类 + Area 缩放
-        // 一类（G3 之后它只在"Area 缩放的 GPU 重采样失败"时增长，正常为 0）
-        // + 通用转场三类（switch 路径、_d/_a 变体、参数取不到）。
+        // GPU 唯一后端下的拒绝分类统计：几何/缩放四类 + 颜色/透明度/翻转
+        // 三类 + Area 缩放一类（G3 之后它只在"Area 缩放的 GPU 重采样失败"时
+        // 增长，正常为 0）+ 通用转场三类（switch 路径、_d/_a 变体、参数
+        // 取不到）+ 设备/别名两类（t27/t30）。
         //
         // 只在"决定回退"的路径上记账：一次计数 + 按方法名指针去重（方法名
         // 是 iTVPRenderMethod::Name，进程内地址稳定，用指针集合避免每次
@@ -442,9 +441,9 @@ namespace krkr::sdl::gpu {
         // EnumParameterID("color")/("alpha_threshold") 是否 >= 0 判断这一笔能否
         // 带颜色参数，不再看 IsSoftware()。
         //
-        // 装饰器把其余一切转发给软件方法对象，所以既有取值（opacity、以及
-        // ConstColorAlphaBlend 之类本来就有的 color 参数）不受影响。软件回退时
-        // 必须用 Inner()：软件侧会 dynamic_cast 到 tTVPRenderMethod_Software。
+        // 既有取值（opacity、以及 ConstColorAlphaBlend 之类本来就有的 color
+        // 参数）由 GpuRenderMethod/GpuMethodPrototype 自持，不受这两个可选参数
+        // 影响。
         constexpr int kBlendColorParamId = 0x474B0001; // 'GK'+1
         constexpr int kAlphaThresholdParamId = 0x474B0002;
 
@@ -1000,8 +999,8 @@ namespace krkr::sdl::gpu {
                 // 问 GPU）与 1:1 绘制的接管都是**唯一行为**，不再由
                 // KRKR2_GPU_COPY / KRKR2_GPU_AUTHORITY 选择——那两个开关过去
                 // 用来把权威放回 CPU（=CPU 合成旁路），现在读取即被忽略，只
-                // 记一行提示。未接管的算子仍逐笔回退软件（t8 的严格模式会
-                // 逐步收紧），但那是"GPU 接管失败"的回退，不是后端选择。
+                // 记一行提示。未接管的算子显式拒绝并记账（见
+                // RefuseCpuComposition）。
                 gpuCopy = true;
                 gpuAuthority = true;
                 CopyTakeover() = true;
@@ -1180,8 +1179,8 @@ namespace krkr::sdl::gpu {
 
             // 能力查询（与 IsSoftware() 分离，见 RenderManager.h 的注释）：
             // 混合/文字算子在 SDL_GPU 上自己算，所以“这一笔能交给 GPU 合成”。
-            // 像素权威仍在 CPU 镜像，IsSoftware() 继续如实转发软件管理器——
-            // LayerIntf 的 IsGPU 分支、9-patch、motionplayer 都不受这里影响。
+            // 这里恒为 true；LayerIntf 的 IsGPU 分支、9-patch、motionplayer
+            // 不依赖后端选择。
             bool IsGpuComposited() override { return true; }
 
             // 管理器级的原始 StretchType（软件 SetParameterInt 已把它截断到
@@ -1234,9 +1233,8 @@ namespace krkr::sdl::gpu {
             // ---- G7b：模板与渲染目标 ----
             //
             // 有 GPU 设备时模板是真的生效的（D24S8 附件 + 每笔绘制绑附件），
-            // 没有设备/着色器时 StencilCapability 不提供（HasStencil() 为
-            // false），调用方走不依赖模板的路径——绝不能"假装有模板"却画出
-            // 未被遮罩的像素。软件管理器的 Begin/EndStencil 仍按原样转发。
+            // 没有设备/着色器或设备自检不通过时 HasStencil() 为 false，调用方
+            // 走不依赖模板的路径——绝不能"假装有模板"却画出未被遮罩的像素。
             bool HasStencil() const override {
                 // 设备是进程级共享的、且是懒创建的（管理器构造时并不建）：这里
                 // 直接问共享设备，避免"还没 Wrap
@@ -2788,15 +2786,12 @@ namespace krkr::sdl::gpu {
                     NoteFallback(FallbackKind::NotHybrid, name);
                     return false;
                 }
-                // t19：Gray（8bpp 覆盖率）位图只支持纯色填充（FillARGB /
-                // FillColor）；FillMask/ConstColorAlphaBlend* 需要读目标
-                // alpha， 在 R8 上没有定义，按 NotHybrid 回退（拒绝）。
+                // Gray（8bpp 覆盖率）目标：唯一通道按覆盖率/alpha 解释。
+                // FillARGB/FillColor 写覆盖率；FillMask 把覆盖率设成 opacity；
+                // ConstColorAlphaBlend* 按 alpha 语义改覆盖率（_c 保持、_d 向
+                // 255 混合、_a 饱和加算），都由 GPU 管线完成。
                 const bool grayTarget =
                     dst->GetFormat() == TVPTextureFormat::Gray;
-                if(grayTarget && (maskFill || colorBlend)) {
-                    NoteFallback(FallbackKind::NotHybrid, name);
-                    return false;
-                }
                 if(maskFill) {
                     int maskValue = 0;
                     const int opaId = method->EnumParameterID("opacity");
@@ -2823,8 +2818,19 @@ namespace krkr::sdl::gpu {
                         Query().taken = true;
                         return true;
                     }
-                    if(!gpu->FillAlphaRect(*dst->Gpu(), rctar.left, rctar.top,
-                                           w, h, maskValue)) {
+                    if(grayTarget) {
+                        // R8 没有独立的 alpha 通道：整个字节就是覆盖率，等价于
+                        // 用 maskValue 填满该通道（与 FillARGB 的 R8
+                        // 管线一致）。
+                        if(!gpu->FillRect(
+                               *dst->Gpu(), rctar.left, rctar.top, w, h,
+                               static_cast<uint32_t>(maskValue & 0xff), true,
+                               0)) {
+                            ReportDeviceFallback(name, gpu->LastError());
+                            return false;
+                        }
+                    } else if(!gpu->FillAlphaRect(*dst->Gpu(), rctar.left,
+                                                  rctar.top, w, h, maskValue)) {
                         ReportDeviceFallback(name, gpu->LastError());
                         return false;
                     }
@@ -2872,23 +2878,47 @@ namespace krkr::sdl::gpu {
                         ReportDeviceFallback(name, gpu->LastError());
                         return false;
                     }
-                    krkr::sdl::gpu::DstBlendOp op =
-                        krkr::sdl::gpu::DstBlendOp::ConstColorAlphaBlend;
-                    if(name == "ConstColorAlphaBlend_d")
-                        op = krkr::sdl::gpu::DstBlendOp::ConstColorAlphaBlendD;
-                    else if(name == "ConstColorAlphaBlend_a")
-                        op = krkr::sdl::gpu::DstBlendOp::ConstColorAlphaBlendA;
-                    {
-                        KRKR2_ZONE("render.gpu.blend2");
+                    if(grayTarget) {
+                        // R8 上只有覆盖率（alpha）语义，不参与 RGB 混合。
+                        krkr::sdl::gpu::FilterOp grayOp =
+                            krkr::sdl::gpu::FilterOp::GrayConstColorAlphaBlend;
+                        if(name == "ConstColorAlphaBlend_d")
+                            grayOp = krkr::sdl::gpu::FilterOp::
+                                GrayConstColorAlphaBlendD;
+                        else if(name == "ConstColorAlphaBlend_a")
+                            grayOp = krkr::sdl::gpu::FilterOp::
+                                GrayConstColorAlphaBlendA;
+                        KRKR2_ZONE("render.gpu.filter");
                         if(Query().active) {
                             Query().taken = true;
                             return true;
                         }
-                        if(!gpu->FillWithDstBlend(*dst->Gpu(), rctar.left,
-                                                  rctar.top, w, h, op, clr,
-                                                  opa)) {
+                        if(!gpu->Filter(*dst->Gpu(), grayOp, rctar.left,
+                                        rctar.top, w, h, nullptr, opa)) {
                             ReportDeviceFallback(name, gpu->LastError());
                             return false;
+                        }
+                    } else {
+                        krkr::sdl::gpu::DstBlendOp op =
+                            krkr::sdl::gpu::DstBlendOp::ConstColorAlphaBlend;
+                        if(name == "ConstColorAlphaBlend_d")
+                            op = krkr::sdl::gpu::DstBlendOp::
+                                ConstColorAlphaBlendD;
+                        else if(name == "ConstColorAlphaBlend_a")
+                            op = krkr::sdl::gpu::DstBlendOp::
+                                ConstColorAlphaBlendA;
+                        {
+                            KRKR2_ZONE("render.gpu.blend2");
+                            if(Query().active) {
+                                Query().taken = true;
+                                return true;
+                            }
+                            if(!gpu->FillWithDstBlend(*dst->Gpu(), rctar.left,
+                                                      rctar.top, w, h, op, clr,
+                                                      opa)) {
+                                ReportDeviceFallback(name, gpu->LastError());
+                                return false;
+                            }
                         }
                     }
                     MarkGpuDrawRect(dst, rctar);

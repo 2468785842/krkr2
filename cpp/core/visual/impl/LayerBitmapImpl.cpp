@@ -48,7 +48,6 @@ void TVPInitWindowOptions();
 // #include "GDIFontRasterizer.h"
 #include "BitmapBitsAlloc.h"
 #include "RenderManager.h"
-#include "TextComposeRoute.h"
 
 //---------------------------------------------------------------------------
 // prototypes
@@ -810,18 +809,6 @@ struct tTVPDrawTextData {
 static iTVPTexture2D *_CharacterTexture = nullptr,
                      *_CharacterTextureRGBA = nullptr;
 
-// 文字合成无法交给 GPU 时的回退计数（多色字形）。判定条件与打印节奏在
-// TextComposeRoute.h 里，单测覆盖那部分；这里只负责日志落地。
-static krkr::render::TextFallbackCounter TVPTextFallbackCounter;
-static void TVPNoteTextFallbackToSoftware() {
-    if(!TVPTextFallbackCounter.Bump())
-        return;
-    if(!getenv("KRKR2_GPU_STATS"))
-        return;
-    fprintf(stderr, "[gpu-fallback] text-glyph count=%lld\n",
-            TVPTextFallbackCounter.printed);
-}
-
 bool tTVPNativeBaseBitmap::InternalBlendText(tTVPCharacterData *data,
                                              tTVPDrawTextData *dtdata,
                                              tjs_uint32 color,
@@ -846,6 +833,13 @@ bool tTVPNativeBaseBitmap::InternalBlendText(tTVPCharacterData *data,
     method = _method;                                                          \
     opa_id = _opa_id;                                                          \
     clr_id = _clr_id;
+#define GEMTHOD_OPA(n)                                                         \
+    static iTVPRenderMethod *_method =                                         \
+        TVPGetRenderManager()->GetRenderMethod(#n);                            \
+    static int _opa_id = _method->EnumParameterID("opacity");                  \
+    method = _method;                                                          \
+    opa_id = _opa_id;                                                          \
+    clr_id = -1;
 
     // 判据用能力查询 IsGpuComposited()，**不**用 IsSoftware()：后者回答的是
     // “像素权威在 CPU 吗”（hardware 后端如实报是），前者只回答“这一笔能不能
@@ -895,7 +889,47 @@ bool tTVPNativeBaseBitmap::InternalBlendText(tTVPCharacterData *data,
     // 字形在源纹理里的整块区域。今天的文字路径是"每字形一张 Gray 纹理"，原点恒
     // (0,0)；B2 的图集页给出非零原点，取源时统一走此结构平移。
     tTVPGlyphSourceRect glyph_source;
-    if(fastGPURoute && dtdata->bltmode == bmAlphaOnAlpha && dtdata->opa > 0) {
+    // 快速路径把裁剪后的可见区域放在纹理 (0,0)，取源用 (0,0,w,h)；其余路径
+    // （含彩色字形）上传整字形，取源按 `glyph_source.Translate(srect)` 平移。
+    bool croppedRgbaTexture = false;
+    if(data->FullColored) {
+        // 多色字形（numcolor > 256）是 RGBA 源，按 krkrz 的 FullColored 分支
+        // 映射到 AlphaBlend 族：bmAlphaOnAlpha → AlphaBlend_d（负 opacity
+        // 去除不适用于 RGBA 源，与原版一样不绘制）、bmAlphaOnAddAlpha →
+        // AlphaBlend_a、其余 → AlphaBlend。源纹理按整字形上传，裁剪由源矩形
+        // 表达。
+        if(dtdata->bltmode == bmAlphaOnAlpha) {
+            if(dtdata->opa <= 0)
+                return true;
+            GEMTHOD_OPA(AlphaBlend_d);
+        } else if(dtdata->bltmode == bmAlphaOnAddAlpha) {
+            GEMTHOD_OPA(AlphaBlend_a);
+        } else {
+            GEMTHOD_OPA(AlphaBlend);
+        }
+        const int fullOpa =
+            dtdata->opa < 0 ? 0 : (dtdata->opa > 255 ? 255 : dtdata->opa);
+        method->SetParameterOpa(opa_id, fullOpa);
+        const tjs_uint glyph_w = data->BlackBoxX;
+        const tjs_uint glyph_h = data->BlackBoxY;
+        if(!_CharacterTextureRGBA ||
+           _CharacterTextureRGBA->GetFormat() != TVPTextureFormat::RGBA ||
+           _CharacterTextureRGBA->GetInternalWidth() < glyph_w ||
+           _CharacterTextureRGBA->GetInternalHeight() < glyph_h) {
+            if(_CharacterTextureRGBA)
+                _CharacterTextureRGBA->Release();
+            _CharacterTextureRGBA = GetRenderManager()->CreateTexture2D(
+                nullptr, data->Pitch, glyph_w, glyph_h, TVPTextureFormat::RGBA,
+                RENDER_CREATE_TEXTURE_FLAG_NO_COMPRESS);
+        }
+        _CharacterTextureRGBA->Update(data->GetData(), TVPTextureFormat::RGBA,
+                                      data->Pitch,
+                                      tTVPRect(0, 0, glyph_w, glyph_h));
+        pTexSrc = _CharacterTextureRGBA;
+        glyph_source.Page = tTVPRect(0, 0, static_cast<tjs_int>(glyph_w),
+                                     static_cast<tjs_int>(glyph_h));
+    } else if(fastGPURoute && dtdata->bltmode == bmAlphaOnAlpha &&
+              dtdata->opa > 0) {
         // 快速路径（alpha 图层 + 硬件后端）的命中计数，随 KRKR2_GPU_STATS
         // 输出，让"这条路径确实跑了"成为可观测事实。
         if(getenv("KRKR2_GPU_STATS")) {
@@ -951,6 +985,7 @@ bool tTVPNativeBaseBitmap::InternalBlendText(tTVPCharacterData *data,
         GEMTHOD_OPA_CLR(AlphaBlend_a);
         method->SetParameterOpa(opa_id, dtdata->opa);
         pTexSrc = _CharacterTextureRGBA;
+        croppedRgbaTexture = true;
     } else {
         if(dtdata->bltmode == bmAlphaOnAlpha) {
             if(dtdata->opa > 0) {
@@ -1035,24 +1070,14 @@ bool tTVPNativeBaseBitmap::InternalBlendText(tTVPCharacterData *data,
     // + 裁剪后的子矩形（`Page.left + srect.left`、`Page.top +
     // srect.top`）：图集页的 原点非零，漏掉这一步字形会缺角或串行（t7
     // 的专项用例覆盖）。
-    const tTVPRect src_rect = pTexSrc == _CharacterTextureRGBA
+    const tTVPRect src_rect = croppedRgbaTexture
         ? tTVPRect(0, 0, w, h)
         : glyph_source.Translate(srect);
     tRenderTexRectArray::Element src_tex[] = { tRenderTexRectArray::Element(
         pTexSrc, src_rect) };
-    // 多色字形（numcolor > 256）在 tTVPCharacterData 里是 4 字节/像素的 RGBA，
-    // 而灰度算子按 8 位扫描线读源；这类字形固定交给软件合成并计数，避免 GPU
-    // 自称接管却按灰度语义算出另一种结果。
-    iTVPRenderManager *compose = TVPGetRenderManager();
-    if(krkr::render::GlyphNeedsSoftwareCompose(data->FullColored)) {
-        // t19：彩色字形（numcolor > 256，RGBA 源）没有 GPU 合成路径；CPU 合成
-        // 出口与软件管理器都已删除，这里只记一次回退计数，随后的 OperateRect
-        // 会按"拒绝 CPU 合成"显式失败（五要素日志），不静默画错像素。
-        TVPNoteTextFallbackToSoftware();
-    }
-    compose->OperateRect(method,
-                         GetTextureForRender(method->IsBlendTarget(), &drect),
-                         nullptr, drect, tRenderTexRectArray(src_tex));
+    TVPGetRenderManager()->OperateRect(
+        method, GetTextureForRender(method->IsBlendTarget(), &drect), nullptr,
+        drect, tRenderTexRectArray(src_tex));
     return true;
 }
 
@@ -1129,8 +1154,9 @@ void tTVPNativeBaseBitmap::DrawGlyph(
         glyphitem[i] = tmp;
     }
 
-    if(TJS_FAILED(
-           glyph->PropGetByNum(TJS_MEMBERMUSTEXIST, GLYPH_BITMAP, &tmp, glyph)))
+    tTJSVariant bitmapValue;
+    if(TJS_FAILED(glyph->PropGetByNum(TJS_MEMBERMUSTEXIST, GLYPH_BITMAP,
+                                      &bitmapValue, glyph)))
         TVPThrowExceptionMessage(TVPFaildGlyphForDrawGlyph);
 
     tjs_int numcolor = 256;
@@ -1140,7 +1166,9 @@ void tTVPNativeBaseBitmap::DrawGlyph(
             TVPThrowExceptionMessage(TVPFaildGlyphForDrawGlyph);
         numcolor = tmp;
     }
-    tTJSVariantOctet *o = tmp.AsOctetNoAddRef();
+    // 位图与 numcolor 都在同一个 glyph 数组里；numcolor 不能覆盖位图 variant，
+    // 否则多色字形的 o 会是整数 variant（空 octet 指针）或直接抛转换错误。
+    tTJSVariantOctet *o = bitmapValue.AsOctetNoAddRef();
 
     Independ();
     ApplyFont();

@@ -16,6 +16,7 @@
 
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "tvpgl.h"
@@ -349,20 +350,112 @@ TEST_CASE("FillMask goes through the GPU and matches TVPFillMask") {
                 CHECK(packPixel(got) == packPixel(start));
             }
         }
-        // FillMask 与 FillARGB/FillColor/ConstColorAlphaBlend* 一起被挂在
-        // `OperateRect` 顶部的 `if(gpuCopy || WantsScaledBlit(...))` 后面
-        // （SdlGpuRenderManager.cpp 的 TryGpuFill 调用点），所以只有
-        // KRKR2_GPU_COPY 打开时才会接管；关闭时它**静默**走软件（这正是 t34
-        // 记录的"默认配置下唯一不静默缺口"的一类）。这里按开关分支断言，
-        // 两种情况都要求像素与软件函数指针逐值一致。
-        if(CopyTakeoverEnabled()) {
-            CHECK(TakenOverOnGpu("FillMask"));
-        } else {
-            INFO("KRKR2_GPU_COPY 未开：FillMask 按设计走软件（不计数）");
-            CHECK_FALSE(TakenOverOnGpu("FillMask"));
-        }
     }
+    // 收尾断言：这一笔确实由 GPU 接管，且没有记任何拒绝类别。
+    CHECK(TakenOverOnGpu("FillMask"));
     CHECK(FallbackCount("notHybrid") + FallbackCount("geometry") +
               FallbackCount("scale") ==
           before);
+}
+
+TEST_CASE("Gray (R8) targets take over FillMask and ConstColorAlphaBlend*") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    constexpr int w = 4;
+    constexpr int h = 3;
+    auto makeGray = [&]() {
+        std::vector<uint8_t> px(static_cast<size_t>(w) * h);
+        for(int y = 0; y < h; ++y)
+            for(int x = 0; x < w; ++x)
+                px[static_cast<size_t>(y) * w + x] =
+                    static_cast<uint8_t>((x * 37 + y * 71) & 0xff);
+        iTVPTexture2D *tex = f.Hardware->CreateTexture2D(
+            nullptr, 0, static_cast<unsigned>(w), static_cast<unsigned>(h),
+            TVPTextureFormat::Gray, 0);
+        REQUIRE(tex != nullptr);
+        REQUIRE(tex->GetFormat() == TVPTextureFormat::Gray);
+        tex->Update(px.data(), TVPTextureFormat::Gray, w, tTVPRect(0, 0, w, h));
+        return std::make_pair(tex, px);
+    };
+    auto readGray = [&](iTVPTexture2D *tex) {
+        std::vector<uint8_t> out(static_cast<size_t>(w) * h);
+        for(int y = 0; y < h; ++y) {
+            const auto *row = static_cast<const uint8_t *>(
+                tex->GetScanLineForRead(static_cast<tjs_uint>(y)));
+            REQUIRE(row != nullptr);
+            std::memcpy(out.data() + static_cast<size_t>(y) * w, row, w);
+        }
+        return out;
+    };
+
+    // FillMask：R8 的唯一通道就是覆盖率，写成 opacity 参数值。
+    {
+        auto item = makeGray();
+        iTVPTexture2D *tex = item.first;
+        std::vector<uint8_t> want = item.second;
+        iTVPRenderMethod *method =
+            f.Hardware->GetRenderMethod("FillMask", nullptr);
+        REQUIRE(method != nullptr);
+        const int opaId = method->EnumParameterID("opacity");
+        REQUIRE(opaId >= 0);
+        const tTVPRect rect(1, 1, 3, 3);
+        method->SetParameterOpa(opaId, 0x5a);
+        const long long before = FallbackCount("notHybrid");
+        f.Hardware->OperateRect(method, tex, tex, rect, tRenderTexRectArray());
+        CHECK(TakenOverOnGpu("FillMask"));
+        CHECK(FallbackCount("notHybrid") == before);
+        for(int y = 1; y < 3; ++y)
+            for(int x = 1; x < 3; ++x)
+                want[static_cast<size_t>(y) * w + x] = 0x5a;
+        CHECK(readGray(tex) == want);
+        tex->Release();
+    }
+
+    // ConstColorAlphaBlend 族：R8 上把覆盖率当 alpha 通道处理。
+    struct GrayCase {
+        const char *name;
+        bool cover; // true: ConstColorAlphaBlend，false: _d/_a
+    };
+    for(const int opa : { 255, 160, 1 }) {
+        for(const char *name :
+            { "ConstColorAlphaBlend", "ConstColorAlphaBlend_d",
+              "ConstColorAlphaBlend_a" }) {
+            INFO("method=" << name << " opa=" << opa);
+            auto item = makeGray();
+            iTVPTexture2D *tex = item.first;
+            std::vector<uint8_t> want = item.second;
+            iTVPRenderMethod *method =
+                f.Hardware->GetRenderMethod(name, nullptr);
+            REQUIRE(method != nullptr);
+            const int colorId = method->EnumParameterID("color");
+            const int opaId = method->EnumParameterID("opacity");
+            REQUIRE(colorId >= 0);
+            REQUIRE(opaId >= 0);
+            method->SetParameterColor4B(colorId, 0xFF4080C8u);
+            method->SetParameterOpa(opaId, opa);
+            const long long before = FallbackCount("notHybrid");
+            f.Hardware->OperateRect(method, tex, tex, tTVPRect(0, 0, w, h),
+                                    tRenderTexRectArray());
+            CHECK(TakenOverOnGpu(name));
+            CHECK(FallbackCount("notHybrid") == before);
+            for(size_t i = 0; i < want.size(); ++i) {
+                const unsigned d = item.second[i];
+                unsigned n = d;
+                if(std::strcmp(name, "ConstColorAlphaBlend_d") == 0) {
+                    n = 255u -
+                        ((255u - d) * (255u - static_cast<unsigned>(opa)) >> 8);
+                } else if(std::strcmp(name, "ConstColorAlphaBlend_a") == 0) {
+                    n = d + static_cast<unsigned>(opa) -
+                        (d * static_cast<unsigned>(opa) >> 8);
+                    n -= n >> 8;
+                }
+                want[i] = static_cast<uint8_t>(n);
+            }
+            CHECK(readGray(tex) == want);
+            tex->Release();
+        }
+    }
 }

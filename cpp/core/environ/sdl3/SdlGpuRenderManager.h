@@ -12,7 +12,7 @@ namespace krkr::sdl::gpu {
     void RegisterRenderManager();
 
     // 已在 GPU 上真正完成权重重采样（StretchType=2/3 且源/目标尺寸不同）的
-    // 绘制次数。单测用它确认这条路真的跑过，而不是静默回退软件。
+    // 绘制次数。单测用它确认这条路真的跑过，而不是没接管。
     long long WeightedResampleDrawCount();
 
     // 某个渲染方法名是否已经在 GPU 上接管并打印过一次性「[gpu] 接管 <方法>」
@@ -21,7 +21,7 @@ namespace krkr::sdl::gpu {
     bool TakenOverOnGpu(const char *name);
 
     // G4：任意三角形/透视四边形由 GPU 顶点管线绘制的笔数（每画一个四边形记
-    // 一次）。单测用它区分"真的接管了"与"回退软件"。
+    // 一次）。单测用它区分"真的接管了"与"被拒绝"。
     long long WarpDrawCount();
 
     // 本进程里 hardware 管理器的 COPY 或 AUTHORITY 开关状态：1:1（无缩放）绘制
@@ -31,14 +31,12 @@ namespace krkr::sdl::gpu {
     // ---- G7b：模板能力（motionplayer 迁移的硬前置）----
     //
     // 为什么不给 iTVPRenderManager 加两个虚函数：那个头
-    // （cpp/core/visual/RenderManager.h）不在本任务的改动范围。这里用一个
-    // **可选能力接口**表达同一件事，宿主/插件对 iTVPRenderManager* 做
-    // dynamic_cast 查询即可；软件管理器不实现它，所以
-    // `HasStencil(mgr) == false` 就是"这一侧没有模板能力"的判据（与迁移设计
-    // 稿的语义一致）。
-    //
-    // 将来若 core-sem 把 HasStencil()/SetStencilState() 加进
-    // iTVPRenderManager， 这里的自由函数可以直接转调虚函数，调用方代码不用改。
+    // （cpp/core/visual/RenderManager.h）不在这里改。这里用一个**可选能力
+    // 接口**表达同一件事，宿主/插件对 iTVPRenderManager* 做 dynamic_cast 查询
+    // 即可；设备不可用或未实现模板能力时
+    // `HasStencil(mgr) == false` 就是"这一侧没有模板能力"的判据。将来若把
+    // HasStencil()/SetStencilState() 加进 iTVPRenderManager，这里的自由函数
+    // 可以直接转调虚函数，调用方代码不用改。
     class StencilCapability {
     public:
         virtual ~StencilCapability() = default;
@@ -66,7 +64,8 @@ namespace krkr::sdl::gpu {
         Always = 8,
     };
 
-    // 这一侧有没有模板能力（软件管理器、无设备、着色器不可用都返回 false）。
+    // 这一侧有没有模板能力（无设备、着色器不可用或设备自检不通过都返回
+    // false）。
     bool HasStencil(iTVPRenderManager *manager);
     // 设置模板状态；没有能力时无操作（调用方应先查 HasStencil）。
     void SetStencilState(iTVPRenderManager *manager, int compare, int ref,

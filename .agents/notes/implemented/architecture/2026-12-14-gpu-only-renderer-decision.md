@@ -1,6 +1,6 @@
 # GPU 唯一渲染后端：决定与落地结果
 
-Status: implemented（2026-12-15 迁移落地；最终树 t29 验收 PASS 7/7、t31 review pass）
+Status: implemented（2026-12-15 迁移落地；最终树 t29 验收 PASS 7/7、t31 review pass；同日后续补齐 F7 两项边界与 Windows CI）
 
 > 决定日期 2026-12-14，用户确认；2026-12-15 随 t22 复验完成。稳定实现、开关/计数口径与当前基线在
 > [纹理呈现](../../../../docs/subsystems/render-presentation.md)；逐条冲突文档的审计与处置在
@@ -37,6 +37,37 @@ Status: implemented（2026-12-15 迁移落地；最终树 t29 验收 PASS 7/7、
 | 呈现与清理（t23/t24） | macOS 呈现固定 SDL_GPU（`KRKR2_GPU_PRESENT` 忽略+提示），呈现初始化失败 stderr+`std::exit(1)`、不回退 SDL_Renderer；`KRKR2_GPU_PRESENT_FORCE_FAIL=1` 诊断注入；删死回读批 API/计数、`KRKR2_DBG_UP`；`GpuUploadValid()` 失败重传单测；`imageops_repro.py` 单一 `hardware` 配置（删 `--renderer`/`--profiles`/`--software-texture`）、workflow 移入 lavapipe；`window_perf.py` 单一 `gpu` 档、`text_parity.py` 两次运行 `gpu-a`/`gpu-b`；`cli_smoke.py`/`window_parity.py` 夹具临时副本运行、夹具补 `.gitignore`、删 savedata 日志；新文件入 index；t24 review pass |
 | SD 跨尺寸与拒绝分类（t27/t30） | `Device::BlendWithOverRect` 支持 dst/src1/over 三纹理尺寸互不相同，src1 按 rc1、over 按 rc2 各自取源（over 先按 rc2 快照到绘制矩形尺寸），约束与软件 `TransBlt` 一致（等尺寸/不缩放/不翻转/不越界）；tslm crossfade 的 `ConstAlphaBlend_SD` 不再拒绝。`FallbackKind` 新增 `device`/`alias`（17 类），`ReportDeviceFallback` 打印 `[gpu] 设备失败 <name>：<lastError>`；各 `Try*` 几何/参数/格式/设备失败补齐分类（不再 `unspecified`）；别名 `dst==src2`/`src1==src2` 支持、`dst==src1` 记 `alias` 拒绝；+9 条 SD/分类用例；`text_parity` 默认 `--lead` 60→180；t31 review pass |
 | 文档与索引（t6/t25/t32） | 本 note 与 `render-presentation.md` 从"迁移期"落为现状；t25 同步 t23 后现状（呈现固定/硬失败、删回读批与 `--profiles`、非 macOS 呈现阻断项、F7 已知边界、工具标签与夹具副本）；t32 同步 t27–t31 最终结果（基线 `5b5b8e11…`、t29 PASS 7/7、t31 review pass、SD 跨尺寸/拒绝分类、低优遗留）；索引、技能、工具 README 同步 |
+
+## 2026-12-15 后续补齐（F7 边界、Windows CI、清理）
+
+- **Gray（8bpp）**：`TryGpuFill` 不再拒绝 R8 上的 `FillMask`/`ConstColorAlphaBlend*`。`FillMask`
+  走 R8 填充（覆盖率 = opacity）；`ConstColorAlphaBlend` 族按覆盖率/alpha 语义走
+  `FilterOp::GrayConstColorAlphaBlend{,_d,_a}`（`gpu_filter.frag` op 8/9/10）；`SnapshotScratch`
+  按目标格式分别复用 RGBA 与 Gray 暂存纹理。
+- **彩色字形（numcolor > 256）**：`InternalBlendText` 对 `FullColored` 按 `bltmode` 选择
+  `AlphaBlend_d`（bmAlphaOnAlpha，opa>0）/`AlphaBlend_a`（bmAlphaOnAddAlpha）/`AlphaBlend`
+  （其余），RGBA 源整字形上传；负 opacity 的 bmAlphaOnAlpha 与 krkrz 一样不绘制。修复
+  `DrawGlyph` 读取 `glyph[7]` 位图后被 `glyph[8]` numcolor 覆盖同一 variant 的既有 bug（改用
+  独立的 `bitmapValue`）。删除已无用的 `cpp/core/visual/TextComposeRoute.h` 与
+  `tests/unit-tests/core/visual/text_compose_route_test.cpp`。
+- **AlphaBlend_d 早退对齐**：彩色字形集成用例暴露出 GPU `AlphaBlend_d`（opa=255）没有复刻
+  `TVPAlphaBlend_d` 的三个早退（srcA==0 目标不变、srcA==255 目标=源、dstA==0 目标=源），源比目标亮
+  时会比软件少 1。gpu_blend2.frag case 23 补齐早退；扩展 `AlphaBlend_d replaces the pixel when
+  the source is opaque` 与 65536 对表测试的期望函数。
+- **Windows CI**：新增根 `.gitattributes` 把 `tests/unit-tests/golden/**` 标成 binary（Windows
+  `core.autocrlf=true` 检出会把含 0x0A 的 golden 转成 CRLF，尺寸差 1）；工具/复现脚本读取引擎日志
+  与子进程输出统一 `encoding="utf-8", errors="replace"`；`universal-transition-runtime` TIMEOUT
+  300→900（Windows lavapipe 实测超 300s，Linux 约 20s），探针每轮向 stderr 打 `[run]`。
+- **清理**：删除未引用的 `cpp/core/visual/RenderManager_software.h`；把 `layerExBase.hpp`、
+  `SdlGpu.h`、`SdlGpuRenderManager.{h,cpp}`、`f1_coverage_test.cpp` 中"回退软件/像素权威仍在
+  CPU 镜像/软件管理器不实现"等过期注释同步为 GPU-only 现状；`--software-draw-thread`/
+  `--software-texture` 仍保留为无消费者的兼容 CLI 选项。
+- **测试**：新增 `Gray (R8) targets take over FillMask and ConstColorAlphaBlend*`（f1_coverage）与
+  `colored-glyph-runtime`（`fixtures/colored-glyph` + `colored_glyph_repro.py`，覆盖 ltAlpha/
+  ltAddAlpha/ltOpaque 三种 DrawFace 与 AlphaBlend 接管日志）。macOS arm64 Release 本地复跑：
+  `ctest` 502/502、`-R sdlgpu` 6/6（171 cases/9136 assertions）、`tests/python/game-smoke`
+  228/228；真实游戏 steps/tslm 门限本轮未复跑（没有游戏副本），以单测与 `colored-glyph-runtime`
+  覆盖。
 
 ## 验证证据（t4/t21/t22/t23/t24/t27/t29/t30/t31，2026-12-15，macOS arm64）
 
@@ -91,15 +122,11 @@ Status: implemented（2026-12-15 迁移落地；最终树 t29 验收 PASS 7/7、
   `HKLM\SOFTWARE\Khronos\Vulkan\Drivers` 注册，并让 SDL 与 Python 探测使用同一份 loader。
   门禁要求枚举结果全部为软件 Vulkan。修改后仍需在 Windows runner 复验。
   [Windows 驱动发现与权限说明](https://github.com/KhronosGroup/Vulkan-Loader/blob/vulkan-sdk-1.4.350.0/docs/LoaderDriverInterface.md#driver-discovery-on-windows)
-- **彩色字形（已知边界，t23/F7）**：`GlyphNeedsSoftwareCompose`（`numcolor>256`，RGBA 源）保留
-  `TVPNoteTextFallbackToSoftware()` 计数后显式拒绝（五要素日志 + `std::runtime_error`），无 CPU
-  合成/软件管理器回落；需新增 GPU 着色器/语义，本轮未实现。真实游戏若用到会抛错，是否立项由
-  captain/user 决定；标准场景与 motion 未触发。
-- **Gray（8bpp）`FillMask`/`ConstColorAlphaBlend*`（已知边界，t23/F7）**：R8 没有 alpha 语义，
-  `TryGpuFill` 的 `grayTarget` 分支记 `notHybrid` 后走同一拒绝路径；纯色 `FillARGB`/`FillColor`
-  走 GPU R8 管线（t19 单测 40 assertions）。本轮未实现，真实游戏若用到会抛错。
+- **彩色字形与 Gray（8bpp）边界**：已由 2026-12-15 后续补齐解决——`FullColored` 走 GPU
+  `AlphaBlend_d`/`AlphaBlend_a`/`AlphaBlend`；R8 上的 `FillMask`/`ConstColorAlphaBlend*` 走 GPU
+  R8 管线，不再拒绝。
 - **`SoftwareTexture` 压缩存储**随软件纹理家族失效（统一普通位图）；`--software-draw-thread`/
-  `--software-texture` 仍被 CLI 接受但无渲染消费者；`RenderManager_software.h` 为未引用残留头。
+  `--software-texture` 仍被 CLI 接受但无渲染消费者；`RenderManager_software.h` 已删除。
 - **文字资源供给上传**（136596 次/12.6GB，10 步）是当前最大传输项，归因为文字尺寸位图首传；
   消除它需要独立 GPU 文字路径任务（尚未立项；不设性能目标、不写成优化收益）。
 - **CPU 镜像释放阈值 1MB** 的 sweep 基于当前窗口尺寸/场景（0KB 会多 +573MB 整层回读）；
@@ -114,9 +141,9 @@ Status: implemented（2026-12-15 迁移落地；最终树 t29 验收 PASS 7/7、
   captain 口径记工具限制，Release 以非 capture 单配置 exit 0 为证据）；`run_steps tslm` 不带
   `--hash-set hash_mac` 因 macOS 字体栈 golden 在 `dialog` 失败（既有事实）。`text_parity` 默认
   `--lead=180`（t27/t30；tslm 对话文本约 150 帧后出现，60 帧会空白判失败；`--lead` 可覆盖，判据未改）。
-- 源码/测试注释残留：`SdlGpuRenderManager.{h,cpp}`、`SdlGpu.h`、`f1_coverage_test.cpp` 仍有"像素
-  权威仍在 CPU 镜像/回退软件"等旧注释/提示文本；`layerExBase.hpp` 注释还提到已删除的
-  `IsSoftwareBackend()`。不影响当前行为与主日志，建议后续清理。
+- 源码/测试注释残留：`SdlGpuRenderManager.{h,cpp}`、`SdlGpu.h`、`f1_coverage_test.cpp`、
+  `layerExBase.hpp` 的"回退软件/像素权威仍在 CPU 镜像/`IsSoftwareBackend()`"旧注释已在 2026-12-15
+  后续补齐中同步为 GPU-only 现状。
 
 ## 入口
 

@@ -233,6 +233,9 @@ namespace krkr::sdl::gpu {
         snapshotScratch.reset();
         snapshotScratchWidth = 0;
         snapshotScratchHeight = 0;
+        snapshotScratchGray.reset();
+        snapshotScratchGrayWidth = 0;
+        snapshotScratchGrayHeight = 0;
         // 权重重采样的暂存纹理与权重表同样属于本设备：漏掉会在
         // Create→Reset→Create 后拿旧设备的句柄去采样。
         resampleScratch.reset();
@@ -3102,7 +3105,7 @@ namespace krkr::sdl::gpu {
                 lastError = "snapshot region out of bounds";
                 return nullptr;
             }
-            Texture *scratch = self.SnapshotScratch(w, h);
+            Texture *scratch = self.SnapshotScratch(w, h, src.GetFormat());
             if(!scratch || !scratch->EnsureAllocated()) {
                 lastError = "snapshot alloc failed";
                 return nullptr;
@@ -3119,8 +3122,9 @@ namespace krkr::sdl::gpu {
             if(krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_STATS", false)) {
                 UploadStats &stats = Stats();
                 ++stats.snapshots;
-                const long long bytes =
-                    static_cast<long long>(w) * static_cast<long long>(h) * 4;
+                const long long bytes = static_cast<long long>(w) *
+                    static_cast<long long>(h) *
+                    (src.GetFormat() == TVPTextureFormat::Gray ? 1 : 4);
                 stats.snapshotBytes += bytes;
                 if(w == static_cast<int>(src.GetWidth()) &&
                    h == static_cast<int>(src.GetHeight())) {
@@ -3446,7 +3450,18 @@ namespace krkr::sdl::gpu {
 } // namespace krkr::sdl::gpu
 
 namespace krkr::sdl::gpu {
-    Texture *Device::SnapshotScratch(int w, int h) {
+    Texture *Device::SnapshotScratch(int w, int h, TVPTextureFormat::e format) {
+        if(format == TVPTextureFormat::Gray) {
+            if(!snapshotScratchGray || snapshotScratchGrayWidth < w ||
+               snapshotScratchGrayHeight < h) {
+                NoteSnapshotAllocation();
+                snapshotScratchGray = std::make_unique<Texture>(
+                    *this, w, h, nullptr, w, true, TVPTextureFormat::Gray);
+                snapshotScratchGrayWidth = w;
+                snapshotScratchGrayHeight = h;
+            }
+            return snapshotScratchGray.get();
+        }
         if(!snapshotScratch || snapshotScratchWidth < w ||
            snapshotScratchHeight < h) {
             NoteSnapshotAllocation();
@@ -5327,8 +5342,13 @@ namespace krkr::sdl::gpu {
             lastError = "Filter out of bounds";
             return false;
         }
-        if(dst.GetFormat() != TVPTextureFormat::RGBA) {
-            lastError = "Filter needs an RGBA target";
+        const bool grayTarget = dst.GetFormat() == TVPTextureFormat::Gray;
+        const bool grayOp = op == FilterOp::GrayConstColorAlphaBlend ||
+            op == FilterOp::GrayConstColorAlphaBlendD ||
+            op == FilterOp::GrayConstColorAlphaBlendA;
+        if(grayTarget != grayOp) {
+            lastError = grayTarget ? "Filter op needs an RGBA target"
+                                   : "Filter needs an RGBA target";
             return false;
         }
         if(!dst.Upload() || !DivTable() || !RecipTable()) {
@@ -5387,7 +5407,8 @@ namespace krkr::sdl::gpu {
         pipe.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
         pipe.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
         SDL_GPUColorTargetDescription col{};
-        col.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        col.format = grayTarget ? SDL_GPU_TEXTUREFORMAT_R8_UNORM
+                                : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
         col.blend_state.enable_blend = false;
         pipe.target_info.color_target_descriptions = &col;
         pipe.target_info.num_color_targets = 1;

@@ -17,7 +17,7 @@ HEAD 的进度、接缝核对结果与验收工具，避免把这些过程细节
 | 文字算子接管 | **未落地**：`SdlGpuRenderManager::OperateRect` 里还没有 `ApplyColorMap`/`_d`/`_a`/`RemoveOpacity`/`AlphaBlend_a` 的接管点 |
 | `Gray` 源的 GPU 镜像 | **未落地**：`Wrap()` 仍只包装 `RGBA`（其余格式直接返回软件纹理），`Texture::Update` 也只接受 `RGBA` |
 | 每字形上传去重与缓存回收 | 归 t12 的 R8 镜像：缓存必须按**内容**判定同一字形——`_CharacterTexture` 在更大的字形到来时会被 `Release` 后重建，按纹理指针做键会命中陈旧内容；回收按字节预算 LRU，并在设备 `Reset()` 时整清 |
-| `FullColored` 字形（`numcolor > 256`） | 已在 `InternalBlendText` 里固定走软件合成，并在 `KRKR2_GPU_STATS` 下打印 `[gpu-fallback] text-glyph count=N`；判定与打印节奏在 `cpp/core/visual/TextComposeRoute.h`，单测 `tests/unit-tests/core/visual/text_compose_route_test.cpp` |
+| `FullColored` 字形（`numcolor > 256`） | 当时在 `InternalBlendText` 里固定走软件合成并打印 `[gpu-fallback] text-glyph count=N`，判定与打印节奏在 `TextComposeRoute.h`；2026-12-15 后续补齐改为 GPU `AlphaBlend` 族并删除该头与对应单测 |
 | 图集（B2） | 未做，等方案 A 落地并有测量数据后再议（见正文阶段表） |
 
 ## 接缝核对（对照设计正文逐条）

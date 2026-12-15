@@ -265,7 +265,8 @@ namespace krkr::sdl::gpu {
     //
     // tTVPRect 的 right/bottom 是开区间；倒置（right<left / bottom<top）表示
     // 翻转。翻转总是精确的，由调用方按 allowFlip 决定是否接管；缩放只有在
-    // allowScale（最近邻插值）时接管，其它插值仍回退软件。
+    // allowScale 为真或已经由权重重采样对齐到 1:1 后才接管，否则返回 false
+    // 由调用方拒绝并记账。
     bool MakeBlendRegion(const tTVPRect &rctar, const tTVPRect &rcsrc,
                          BlendRegion &region, bool allowScale = false,
                          bool allowFlip = false);
@@ -332,7 +333,14 @@ namespace krkr::sdl::gpu {
         AdjustGammaA, // AdjustGamma_a
         AlphaToAdditiveAlpha, // AlphaToAdditiveAlpha
         AdditiveAlphaToAlpha, // AdditiveAlphaToAlpha（TVPDivTable）
-        RemoveConstOpacity // RemoveConstOpacity（只改目标 alpha）
+        RemoveConstOpacity, // RemoveConstOpacity（只改目标 alpha）
+        // Gray(R8) 覆盖率目标上的 ConstColorAlphaBlend 族。R8 的唯一通道按
+        // 覆盖率（alpha）解释：_c 保持覆盖率不变、_d 把覆盖率向 255 混合、
+        // _a 按饱和加算合并两个 alpha。数值避开着色器内部的 BoxBlur 水平/垂直
+        // 趟（6/7）。
+        GrayConstColorAlphaBlend = 8,
+        GrayConstColorAlphaBlendD = 9,
+        GrayConstColorAlphaBlendA = 10
     };
 
     class Device;
@@ -811,14 +819,14 @@ namespace krkr::sdl::gpu {
                       bool finalTarget = true);
 
         // 两张 256x256 定点表按需常驻上传（R8）。混合与文字两条路径都要采样，
-        // 失败返回 false（调用方回退软件，不能静默用错表）。
+        // 失败返回 false（调用方拒绝并记账，不能静默用错表）。
         bool EnsureLookupTables();
 
         // 单纹理整数算子（gpu_filter.frag）：读取 dst 的矩形快照，按 op 逐像素
         // 运算后写回 dst 的 (x,y,w,h)。gammaTables 是 tTVPGLGammaAdjustTempData
         // 的 3x256 字节（B、G、R 顺序），按原表上传（AdjustGamma* 用，其他算子
         // 可传 nullptr）。strength 是 RemoveConstOpacity 的 255-opacity。
-        // 不做缩放、不做翻转；失败返回 false，调用方回退软件。
+        // 不做缩放、不做翻转；失败返回 false，调用方拒绝并记账。
         bool Filter(Texture &dst, FilterOp op, int x, int y, int w, int h,
                     const uint8_t *gammaTables = nullptr, int strength = 0);
 
@@ -837,10 +845,14 @@ namespace krkr::sdl::gpu {
         // 双采样绘制都新建一张（整层时约 3.7MB）。池跟着 Device 走，设备销毁时
         // 由 SDL_DestroyGPUDevice 一并回收（Texture 析构看到 Handle()
         // 为空即跳过）。
-        Texture *SnapshotScratch(int w, int h);
+        Texture *
+        SnapshotScratch(int w, int h,
+                        TVPTextureFormat::e format = TVPTextureFormat::RGBA);
         // 快照池是否还持有纹理。Reset() 之后必须为 false——旧的设备纹理不能
         // 留到下一次 Create()，否则会拿悬垂句柄去拷贝（见 R2）。
-        bool HasSnapshotScratch() const { return snapshotScratch != nullptr; }
+        bool HasSnapshotScratch() const {
+            return snapshotScratch != nullptr || snapshotScratchGray != nullptr;
+        }
 
         // 常驻查表纹理（256x256 R8，来自 tvpgl.cpp 的 TVPOpacityOnOpacityTable
         // / TVPNegativeMulTable）。单测要逐值比对，所以给只读访问。
@@ -892,7 +904,7 @@ namespace krkr::sdl::gpu {
         // 模板附件"。
         bool ApplyStencilState(SDL_GPUGraphicsPipelineCreateInfo &pipe) const;
         // 绘制通道的前置校验：模板激活时目标必须不超过附件尺寸，否则 Vulkan
-        // 会直接报错。不符返回 false 并置 lastError（调用方回退软件并记账）。
+        // 会直接报错。不符返回 false 并置 lastError（调用方拒绝并记账）。
         bool StencilFits(const Texture &dst);
 
         // 用指定 RGBA8 颜色填充目标矩形。
@@ -916,7 +928,7 @@ namespace krkr::sdl::gpu {
         // 份系数生成代码算出（Q11 定点）后上传，着色器只做加权求和，所以结果
         // 与软件逐通道 ≤1（多数像素 0 差）。只写 GPU 纹理、不读回 CPU；dst 必须
         // 是已分配的 RGBA 纹理且不小于 dw×dh。失败返回
-        // false（调用方回退软件）。
+        // false（调用方拒绝并记账）。
         bool ResampleWeighted(Texture &dst, Texture &src, int sx, int sy,
                               int sw, int sh, int dw, int dh,
                               ResampleMode mode);
@@ -927,7 +939,7 @@ namespace krkr::sdl::gpu {
         // 只要有一个方向放大就退化成 Linear 的 FilterAxis，那条路走
         // ResampleWeighted(Linear)。权重与源下标在 CPU 侧用软件同一套算式
         // 生成后上传成 RGBA32F 抽头表，着色器只做加权求和与软件同款取整。
-        // 失败返回 false（调用方回退软件）。
+        // 失败返回 false（调用方拒绝并记账）。
         bool ResampleArea(Texture &dst, Texture &src, int sx, int sy, int sw,
                           int sh, int dw, int dh);
 
@@ -987,10 +999,14 @@ namespace krkr::sdl::gpu {
         int stencilCompare = 0; // 0 = 禁用
         int stencilRef = 0;
         int stencilWriteMask = 0;
-        // 混合路径的目标快照暂存纹理（复用，见 SnapshotScratch()）。
+        // 混合路径的目标快照暂存纹理（复用，见 SnapshotScratch()）。RGBA 与
+        // Gray(R8) 各一份，避免两种格式交替使用时把对方的内容当成有效副本。
         std::unique_ptr<Texture> snapshotScratch;
         int snapshotScratchWidth = 0;
         int snapshotScratchHeight = 0;
+        std::unique_ptr<Texture> snapshotScratchGray;
+        int snapshotScratchGrayWidth = 0;
+        int snapshotScratchGrayHeight = 0;
         // 权重重采样暂存纹理与权重表（RGBA32F，见 ResampleWeighted）。
         std::unique_ptr<Texture> resampleScratch;
         int resampleScratchWidth = 0;

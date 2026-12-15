@@ -728,21 +728,43 @@ TEST_CASE("AlphaBlend_d replaces the pixel when the source is opaque") {
     if(!device.Create())
         SKIP(device.LastError());
 
-    // 软件 TVPAlphaBlend_d 在 srcA==255 时直接 *dest = src。这里对拍同一个
-    // 分支：dst 不透明白、src 不透明黑，结果必须是黑。
-    const uint8_t dstPx[4] = { 255, 255, 255, 255 };
-    const uint8_t srcPx[4] = { 0, 0, 0, 255 };
-    LocalTexture softDst(1, 1, std::vector<uint8_t>(dstPx, dstPx + 4));
-    LocalTexture softSrc(1, 1, std::vector<uint8_t>(srcPx, srcPx + 4));
-    HybridTexture dst(device, &softDst);
-    HybridTexture src(device, &softSrc);
-    REQUIRE(dst.EnsureGpu());
-    REQUIRE(src.EnsureGpu());
-    REQUIRE(device.BlendAlphaD(*dst.Gpu(), *src.Gpu()));
-    dst.MarkGpuModified();
-    REQUIRE(dst.SyncToSoftware());
-    const auto *out = static_cast<const uint8_t *>(dst.GetScanLineForRead(0));
-    REQUIRE(packPixel(std::vector<uint8_t>(out, out + 4)) == 0xFF000000u);
+    // 软件 TVPAlphaBlend_d 在 srcA==255 时直接 *dest = src、srcA==0 时不动
+    // 目标、目标 alpha==0 时也直接取 src。这里逐条覆盖这些早退分支，尤其补上
+    // "源比目标亮"的情形（若只走 sopa 表公式，>>8 会比 s 少 1）。
+    auto bytesOf = [](uint32_t pixel) {
+        return std::vector<uint8_t>{ static_cast<uint8_t>(pixel & 0xff),
+                                     static_cast<uint8_t>((pixel >> 8) & 0xff),
+                                     static_cast<uint8_t>((pixel >> 16) & 0xff),
+                                     static_cast<uint8_t>((pixel >> 24) &
+                                                          0xff) };
+    };
+    struct Case {
+        uint32_t dst;
+        uint32_t src;
+        uint32_t want;
+    };
+    const Case cases[] = {
+        { 0xFFFFFFFFu, 0xFF000000u, 0xFF000000u }, // 白底黑字
+        { 0xFF000000u, 0xFFFFFFFFu, 0xFFFFFFFFu }, // 黑底白字：不能差 1
+        { 0xFF403020u, 0x00FFFFFFu, 0xFF403020u }, // 源 alpha=0 不动目标
+        { 0x00403020u, 0x80102030u, 0x80102030u }, // 目标 alpha=0 取源
+    };
+    for(const Case &c : cases) {
+        INFO("dst=0x" << std::hex << c.dst << " src=0x" << c.src << " want=0x"
+                      << c.want);
+        LocalTexture softDst(1, 1, bytesOf(c.dst));
+        LocalTexture softSrc(1, 1, bytesOf(c.src));
+        HybridTexture dst(device, &softDst);
+        HybridTexture src(device, &softSrc);
+        REQUIRE(dst.EnsureGpu());
+        REQUIRE(src.EnsureGpu());
+        REQUIRE(device.BlendAlphaD(*dst.Gpu(), *src.Gpu()));
+        dst.MarkGpuModified();
+        REQUIRE(dst.SyncToSoftware());
+        const auto *out =
+            static_cast<const uint8_t *>(dst.GetScanLineForRead(0));
+        CHECK(packPixel(std::vector<uint8_t>(out, out + 4)) == c.want);
+    }
 }
 
 TEST_CASE("PresentScaled fills the target and honours the destination size") {
@@ -2585,6 +2607,12 @@ TEST_CASE("Boolean environment switches normalise as documented") {
 // 就是"GPU 采样的表 == 软件用的表"。
 uint32_t alphaBlendDExpectation(const uint8_t *dstPixel,
                                 const uint8_t *srcPixel, int dstA, int srcA) {
+    // TVPAlphaBlend_d（opa==255）的三个早退分支，与 tvpgl.cpp 逐条一致：
+    //   srcA==0 → 目标不变；srcA==255 → 目标 = 源；dstA==0 → 目标 = 源。
+    if(srcA == 0)
+        return packPixel(std::vector<uint8_t>(dstPixel, dstPixel + 4));
+    if(srcA == 255 || dstA == 0)
+        return packPixel(std::vector<uint8_t>(srcPixel, srcPixel + 4));
     // 表下标 = 高字节源不透明度 * 256 + 低字节目标 alpha
     // （tvpgl.cpp 的 TVPCreateTable 与 dest_alpha_op 都是这个顺序）。
     const int sopa = TVPOpacityOnOpacityTable[srcA * 256 + dstA];
@@ -5297,9 +5325,8 @@ TEST_CASE("wrong texture count and empty/reversed target rects record a "
         INFO("Copy with two source textures");
         auto *method = f.Hardware->GetRenderMethod("Copy", nullptr);
         REQUIRE(method != nullptr);
-        std::pair<iTVPTexture2D *, tTVPRect> textures[] = {
-            { &src, full }, { &dst, full }
-        };
+        std::pair<iTVPTexture2D *, tTVPRect> textures[] = { { &src, full },
+                                                            { &dst, full } };
         const auto before = FallbackCount("geometry");
         CHECK(RunSwallowingRefusal([&] {
             f.Hardware->OperateRect(method, &dst, &dst, full,

@@ -1,0 +1,63 @@
+// Self-authored colored-glyph fixture. No commercial scripts or assets.
+//
+// 目的：Layer.drawGlyph 的彩色字形（numcolor > 256，glyph[7] 是 RGBA octet，
+// glyph[8] 是 numcolor）必须走 GPU 的 AlphaBlend 族，而不是被当成 8bit 灰度
+// 字形画错，也不能抛 "refusing CPU composition"。
+//
+// 三个图层各自用一种 DrawFace：
+//   ltAlpha    → bmAlphaOnAlpha → AlphaBlend_d（预乘/目标 alpha 修正）
+//   ltAddAlpha → bmAlphaOnAddAlpha → AlphaBlend_a
+//   ltOpaque   → bmAlpha → AlphaBlend（HDA）
+// 字形 2x2 RGBA（内存序 B,G,R,A）：
+//   (0,0) s1 = 0xFF102030 (alpha 255)
+//   (1,0) s2 = 0x00FF00FF (alpha 0，不应改变目标)
+//   (0,1) s3 = 0xFF00C080 (alpha 255)
+//   (1,1) s4 = 0xFFE0D0C0 (alpha 255)
+// 目标先铺 DEST = 0xFF403020，截帧由 colored_glyph_repro.py 逐像素核对。
+
+const WIDTH = 96;
+const HEIGHT = 32;
+const LAYER_H = 24;
+const DEST = 0xff403020;
+const GLYPH_BITMAP = <% 30 20 10 ff  ff 00 ff 00  80 c0 00 ff  c0 d0 e0 ff %>;
+
+global.win = new Window();
+win.caption = "KrKr2 colored glyph";
+win.setSize(WIDTH, HEIGHT);
+win.visible = true;
+
+global.root = new Layer(win, null);
+root.setSize(WIDTH, HEIGHT);
+root.setImageSize(WIDTH, HEIGHT);
+root.type = ltOpaque;
+root.visible = true;
+root.fillRect(0, 0, WIDTH, HEIGHT, 0xff000000);
+
+var faces = [ltAlpha, ltAddAlpha, ltOpaque];
+var names = ["alpha", "addalpha", "opaque"];
+for(var i = 0; i < faces.length; ++i) {
+    var layer = new Layer(win, root);
+    layer.setSize(16, LAYER_H);
+    layer.setImageSize(16, LAYER_H);
+    layer.left = i * 16;
+    layer.top = 0;
+    layer.type = faces[i];
+    layer.visible = true;
+    layer.colorRect(0, 0, 16, LAYER_H, DEST, 255);
+
+    var glyph = [];
+    glyph[0] = 2;           // width
+    glyph[1] = 2;           // height
+    glyph[2] = 0;           // origin x
+    glyph[3] = 0;           // origin y
+    glyph[4] = 2;           // inc x
+    glyph[5] = 2;           // inc y
+    glyph[6] = 0;
+    glyph[7] = GLYPH_BITMAP; // RGBA octet
+    glyph[8] = 65536;        // numcolor > 256 → FullColored
+    layer.drawGlyph(2, 2, glyph, 0xffffff, 255);
+
+    layer.saveLayerImage(System.dataPath + "colored-glyph-" + names[i] + ".bmp", "bmp");
+}
+
+Debug.message("colored-glyph: saved");

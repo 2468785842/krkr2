@@ -284,5 +284,24 @@ void main() {
         result = additiveToAlpha(d);
     else if(op == 5)
         result = removeConstOpacity(d, uint(u.p0));
+    else if(op == 8) {
+        // Gray(R8) 上的 ConstColorAlphaBlend：唯一通道是覆盖率/alpha，
+        // 该算子保持目标 alpha，因此覆盖率不变（高字节对 R8 目标无意义）。
+        result = d;
+    } else if(op == 9) {
+        // Gray _d：目标覆盖率按 (255 - ((255-d)*(255-opa)>>8)) 更新，
+        // 与 32 位公式里目标 alpha 的结果一致。
+        uint cov = d & 0xffu;
+        uint opa = uint(u.p0);
+        uint nd = 255u - ((255u - cov) * (255u - opa) >> 8);
+        result = (d & 0xffffff00u) | nd;
+    } else if(op == 10) {
+        // Gray _a：饱和加算两个 alpha（TVPAddAlphaBlend_a_ca 的 dopa）。
+        uint cov = d & 0xffu;
+        uint opa = uint(u.p0);
+        uint nd = cov + opa - (cov * opa >> 8);
+        nd -= nd >> 8;
+        result = (d & 0xffffff00u) | nd;
+    }
     oColor = unpackOf(result);
 }

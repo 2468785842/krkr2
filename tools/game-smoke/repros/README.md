@@ -10,7 +10,7 @@ Needs: 对应平台的 `krkr2`；Windows 探针需要 Pillow 与可交互桌面�
 | 类别 | 脚本 |
 |---|---|
 | 脚本/引擎行为 | `textstream_repro`、`parser_error_repro`、`renderer_error_repro`、`startup_fallback_repro`、`audio_startup_repro` |
-| 插件与像素 | `imageops_repro`、`layer_alpha`、`windowex_lifetime_repro`、`glyph_clip_repro`、`text_clip_alpha_repro`、`fillcolor_opa_repro` |
+| 插件与像素 | `imageops_repro`、`layer_alpha`、`windowex_lifetime_repro`、`glyph_clip_repro`、`colored_glyph_repro`、`text_clip_alpha_repro`、`fillcolor_opa_repro` |
 | 混合方法覆盖 | `fixtures/blend-matrix`（配合 `tools/trace/window_parity.py` 做窗口对拍，含颜色填充带） |
 | 缩放重采样覆盖 | `fixtures/stretch-matrix`（配合 `tools/trace/window_parity.py`；5 种几何 × 4 种 StretchType，裁剪边缘单列） |
 | 转场 SD 覆盖 | `sd_transition_probe.py` + `fixtures/sd-transition`（RPC 逐帧驱动；两次都跑同一 GPU 后端，证据分级见 `core/backend_evidence.py`：有 `[gpu] 接管`/`[text] fast-path` 记 gpu 级、只有 `[text] route=` 路径记录记 software 级（工具标签，仅文字路径诊断），`--require-gpu` 才硬要求接管；已注册 ctest `sd-transition-runtime`） |
@@ -52,6 +52,7 @@ Linux CI 的构建往往没有可用 GPU 路径，这类行永远不会出现—
 | `imageops_repro`（Linux，单一 `hardware` 配置，Mesa lavapipe 步骤）、`sdl_windows_repro`（Windows） | CI `tests.yml` 直接调用 |
 | `windowex_lifetime_repro`、`layer_alpha` | 默认 ctest / `KRKR2_ENABLE_PSBFILE_SMOKE` |
 | `glyph_clip_repro` | 默认 ctest `glyph-clip-runtime`（同一字形裁剪/不裁剪两行逐列比对） |
+| `colored_glyph_repro` | 默认 ctest `colored-glyph-runtime`（彩色字形在 ltAlpha/ltAddAlpha/ltOpaque 三种 DrawFace 上的 GPU 合成与接管日志） |
 | `fillcolor_opa_repro` | 默认 ctest `fillcolor-opa-runtime`（不透明图层 colorRect 的 opa 取值与可复现性） |
 | `text_clip_alpha_repro` | 默认 ctest `text-clip-alpha-runtime`（alpha 图层文字路径：合成帧里裁剪行/参考行逐列比对） |
 
