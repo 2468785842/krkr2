@@ -313,18 +313,34 @@ namespace {
         std::string key;
         bool had = false;
         std::string old;
+
+        static void Set(const char *k, const char *v) {
+#ifdef _WIN32
+            _putenv_s(k, v);
+#else
+            setenv(k, v, 1);
+#endif
+        }
+        static void Unset(const char *k) {
+#ifdef _WIN32
+            _putenv_s(k, "");
+#else
+            unsetenv(k);
+#endif
+        }
+
         EnvGuard(const char *k, const char *v) : key(k) {
             const char *cur = std::getenv(k);
             had = cur != nullptr;
             if(had)
                 old = cur;
-            setenv(k, v, 1);
+            Set(k, v);
         }
         ~EnvGuard() {
             if(had)
-                setenv(key.c_str(), old.c_str(), 1);
+                Set(key.c_str(), old.c_str());
             else
-                unsetenv(key.c_str());
+                Unset(key.c_str());
         }
     };
 
@@ -433,7 +449,7 @@ TEST_CASE("quad Copy is a pure overwrite and does not read the target back") {
     const std::vector<uint8_t> srcBytes = pattern(srcW, srcH);
     iTVPTexture2D *src = test_support::MakeCpuTextureStatic(
         srcBytes.data(), srcW * 4, static_cast<unsigned>(srcW),
-        static_cast<unsigned>(srcH), TVPTextureFormat::RGBA);
+        static_cast<unsigned>(srcH), false);
     REQUIRE(src != nullptr);
     // 目标必须是可写纹理。非空 pixel 建立的是静态引用，不能作为落笔目标。
     iTVPTexture2D *dst = f.Hardware->CreateTexture2D(nullptr, 0, dstW, dstH,

@@ -231,7 +231,7 @@ TEST_CASE(
     std::vector<uint8_t> srcPx(static_cast<size_t>(w) * h * 4u, 0x44);
     iTVPTexture2D *softSrc = test_support::MakeCpuTextureStatic(
         srcPx.data(), w * 4, static_cast<unsigned>(w), static_cast<unsigned>(h),
-        TVPTextureFormat::RGBA);
+        false);
     REQUIRE(softSrc != nullptr);
 
     iTVPRenderMethod *copy = f.Hardware->GetRenderMethod("Copy", nullptr);
