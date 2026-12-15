@@ -101,6 +101,7 @@ def run_once(engine, output, label):
                f"--frames={WINDOW_FRAMES}"]
     try:
         result = subprocess.run(command, capture_output=True, text=True,
+                                encoding="utf-8", errors="replace",
                                 timeout=180)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise RuntimeError(f"{label} 引擎没跑完：{error}") from error

@@ -82,7 +82,7 @@ def run(engine, output_dir, tag, frames, seed, methods):
         client.screenshot(str(shot))
     lines = []
     try:
-        lines = log.read_text(errors="replace").splitlines()
+        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         pass
     tier, detail = backend_evidence.classify_run(lines, "hardware", methods)

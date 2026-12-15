@@ -42,7 +42,8 @@ def main():
         invalid = root / "invalid.xp3"
         invalid.write_bytes(b"This is not an XP3 archive.\n")
         result = subprocess.run([str(executable), str(invalid), "-o", str(root / "out")],
-                                capture_output=True, text=True)
+                                capture_output=True, text=True,
+                                encoding="utf-8", errors="replace")
         assert result.returncode == 0 and "Not an XP3 archive" in result.stderr, result
         assert not (root / "out" / "invalid").exists()
     print("XP3 raw/zlib extraction and invalid-signature checks passed")

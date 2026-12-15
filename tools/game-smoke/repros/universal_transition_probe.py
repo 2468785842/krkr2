@@ -74,7 +74,8 @@ def repo_untracked():
         completed = subprocess.run(
             ["git", "-C", str(root), "status", "--porcelain",
              "--untracked-files=all"],
-            capture_output=True, text=True, check=True)
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", check=True)
     except (OSError, subprocess.CalledProcessError):
         return None
     return {line[3:] for line in completed.stdout.splitlines()
@@ -120,7 +121,7 @@ def run(engine, output_dir, tag, renderer, kind, frames, seed, methods):
             raise HeadlessError("scene exposes no transition layers")
         advance(client, frames, count)
         client.screenshot(str(shot), target="window" if windowed else "frame")
-    lines = log.read_text(errors="replace").splitlines()
+    lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
     tier, detail = backend_evidence.classify_run(lines, "hardware", methods)
     return {
         "tag": tag,
@@ -251,6 +252,8 @@ def main(argv=None):
         for repeat in range(args.repeat):
             for kind in KINDS:
                 tag = f"{side}-{kind}-r{repeat + 1}"
+                # 慢环境里 ctest 超时时能看到停在哪一轮；正常输出仍只在收尾打印。
+                print(f"[run] {tag}", file=sys.stderr, flush=True)
                 try:
                     results.append(run(engine, output_dir, tag, "hardware", kind,
                                        args.frames, args.seed, methods))

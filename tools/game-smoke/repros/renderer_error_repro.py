@@ -28,7 +28,8 @@ def run(engine, parent, timeout):
     command = [str(engine), "--game=" + str(root),
                "--renderer=__renderer_error_fixture__"]  # 已删除的旧选项
     result = subprocess.run(command, cwd=engine.parent, capture_output=True,
-                            text=True, timeout=timeout)
+                            text=True, encoding="utf-8", errors="replace",
+                            timeout=timeout)
     output = result.stdout + result.stderr
     report = {
         "engine_sha256": hashlib.sha256(engine.read_bytes()).hexdigest(),

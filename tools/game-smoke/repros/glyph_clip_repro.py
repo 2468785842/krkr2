@@ -119,6 +119,7 @@ def main(argv=None):
                f"--frames={WINDOW_FRAMES}"]
     try:
         result = subprocess.run(command, capture_output=True, text=True,
+                                encoding="utf-8", errors="replace",
                                 timeout=180)
     except (OSError, subprocess.TimeoutExpired) as error:
         print(f"错误：引擎没能跑完：{error}", file=sys.stderr)

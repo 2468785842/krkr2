@@ -38,7 +38,8 @@ class PixelDiffTest(unittest.TestCase):
         cmd = [sys.executable, str(TOOL), str(a), str(b)]
         if threshold is not None:
             cmd += ["--threshold", str(threshold)]
-        return subprocess.run(cmd, capture_output=True, text=True)
+        return subprocess.run(cmd, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace")
 
     def test_identical_frames_pass(self):
         write_bmp(self.dir / "b.bmp", 2, 2, self.base)

@@ -313,7 +313,8 @@ def drive_backend(engine, game, label, args, output_dir):
                 os.environ[name] = value
     lines = []
     try:
-        lines = stderr_path.read_text(errors="replace").splitlines()
+        lines = stderr_path.read_text(encoding="utf-8",
+                                      errors="replace").splitlines()
     except OSError:
         pass
     return samples, lines

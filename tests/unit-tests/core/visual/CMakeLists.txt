@@ -106,7 +106,9 @@ if(TARGET krkr2)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/game-smoke/repros/universal_transition_probe.py
             --engine $<TARGET_FILE:krkr2>
             --output-dir ${CMAKE_BINARY_DIR}/universal-transition)
-    set_tests_properties(universal-transition-runtime PROPERTIES TIMEOUT 300 LABELS "integration;visual")
+    # Windows 托管 runner 的软件 Vulkan（lavapipe）下每帧比 Linux 慢一个量级，
+    # 8 轮 × 100 帧 × 6 个转场图层实测超过 300s；Linux 仍只需约 20s。
+    set_tests_properties(universal-transition-runtime PROPERTIES TIMEOUT 900 LABELS "integration;visual")
 
     # extrans / extNagano 转场（krkrsdl3 @c774f5e 移植）：脚本层 Plugins.link 两个
     # 模块后，beginTransition 必须能按名字解析全部 19 个 provider，并且每条带都

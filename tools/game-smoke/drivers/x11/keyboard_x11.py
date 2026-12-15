@@ -69,7 +69,9 @@ def run(engine, xdotool, script, steps, options=()):
             try:
                 def xdo(*arguments):
                     return subprocess.run([xdotool, *arguments], check=True,
-                                          capture_output=True, text=True, timeout=10).stdout.strip()
+                                          capture_output=True, text=True,
+                                          encoding="utf-8", errors="replace",
+                                          timeout=10).stdout.strip()
 
                 def events():
                     try:

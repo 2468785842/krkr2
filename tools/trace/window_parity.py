@@ -126,7 +126,8 @@ def repo_untracked():
         completed = subprocess.run(
             ["git", "-C", str(root), "status", "--porcelain",
              "--untracked-files=all"],
-            capture_output=True, text=True, check=True)
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", check=True)
     except (OSError, subprocess.CalledProcessError):
         return None
     return {line[3:] for line in completed.stdout.splitlines()
@@ -210,7 +211,8 @@ def evaluate(comparison, max_delta, max_ratio):
 
 def tail(path, lines=12):
     try:
-        text = Path(path).read_text(errors="replace").splitlines()
+        text = Path(path).read_text(encoding="utf-8",
+                                    errors="replace").splitlines()
     except OSError:
         return []
     return text[-lines:]

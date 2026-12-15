@@ -389,6 +389,7 @@ def git_state():
     def run(*args):
         try:
             return subprocess.run(["git", *args], cwd=REPO_ROOT, text=True,
+                                  encoding="utf-8", errors="replace",
                                   capture_output=True, check=False).stdout.strip()
         except OSError:
             return ""
@@ -547,8 +548,8 @@ def probe(args):
 
     started_at = datetime.datetime.now().isoformat(timespec="seconds")
     clock = time.monotonic()
-    run = subprocess.run(command, env=env, text=True, capture_output=True,
-                         check=False)
+    run = subprocess.run(command, env=env, text=True, encoding="utf-8",
+                         errors="replace", capture_output=True, check=False)
     duration = time.monotonic() - clock
 
     (output_dir / "run_steps.stdout.log").write_text(run.stdout, encoding="utf-8")

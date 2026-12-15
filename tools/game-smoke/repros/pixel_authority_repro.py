@@ -210,6 +210,7 @@ def run_once(engine, output, label, renderer, gpu_copy):
     command = [str(engine), "--game", str(game), "--headless", f"--frames={FRAMES}"]
     try:
         result = subprocess.run(command, capture_output=True, text=True,
+                                encoding="utf-8", errors="replace",
                                 timeout=180, env=environment)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise RunFailure(f"{label} 引擎没跑完：{error}") from error

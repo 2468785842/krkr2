@@ -167,7 +167,8 @@ def run_backend(engine, output, renderer):
             os.environ["KRKR2_GPU_STATS"] = saved
     lines = []
     try:
-        lines = stderr_path.read_text(errors="replace").splitlines()
+        lines = stderr_path.read_text(encoding="utf-8",
+                                      errors="replace").splitlines()
     except OSError:
         pass
     tier, detail = backend_evidence.classify(lines,

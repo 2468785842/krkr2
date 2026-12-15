@@ -287,7 +287,7 @@ def running_instances(exe_name: str) -> list[int]:
     try:
         res = subprocess.run(
             ["tasklist", "/FI", f"IMAGENAME eq {exe_name}", "/FO", "CSV", "/NH"],
-            capture_output=True, text=True, errors="replace",
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
         )
     except OSError:
         return []
