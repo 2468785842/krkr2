@@ -5693,14 +5693,14 @@ TEST_CASE("Gray bitmaps are GPU-resident and fill through the R8 path") {
 // 释放；CPU 读像素时按需物化（下载，**不**产生新的上传）；再画一笔也不
 // 会因为镜像存在而回传。
 // ---------------------------------------------------------------------------
-TEST_CASE("GPU authority drops large CPU mirrors by default, rebuild is a "
-          "download") {
+TEST_CASE("GPU authority drops CPU mirrors for all sizes by default, rebuild "
+          "is a download") {
     using namespace krkr::sdl::gpu;
     ManagerFixture f;
     if(!f.Ready())
         SKIP(f.Why());
 
-    // 1.25MB(640x512x4) ≥ 1MB 阈值：默认权威托管会释放镜像。
+    // 640x512 RGBA（1.25MB）：默认权威托管会释放镜像。
     iTVPTexture2D *tex = f.Hardware->CreateTexture2D(nullptr, 0, 640u, 512u,
                                                      TVPTextureFormat::RGBA, 0);
     REQUIRE(tex != nullptr);
@@ -5741,8 +5741,8 @@ TEST_CASE("GPU authority drops large CPU mirrors by default, rebuild is a "
     CHECK(afterSecond.uploadBytes == afterRead.uploadBytes);
     CHECK(hybrid->CpuMirrorDropped());
 
-    // 小纹理（<1MB）保留 CPU 镜像：每帧重建的文字位图会被 CPU 重读，释放后
-    // 整幅回读反而更贵（t20 的阈值依据）。
+    // 常驻模型（Phase 2）：不再有 1MB 阈值，小纹理在 GPU 落笔后同样释放
+    // CPU 镜像，下一次 CPU 读取时按需物化。
     iTVPTexture2D *small = f.Hardware->CreateTexture2D(
         nullptr, 0, 172u, 32u, TVPTextureFormat::RGBA, 0);
     REQUIRE(small != nullptr);
@@ -5750,7 +5750,28 @@ TEST_CASE("GPU authority drops large CPU mirrors by default, rebuild is a "
     REQUIRE(smallHybrid != nullptr);
     f.Hardware->OperateRect(fill, small, small, tTVPRect(0, 0, 172, 32),
                             tRenderTexRectArray());
+    CHECK(smallHybrid->CpuMirrorDropped());
+    const auto beforeSmallRead = SnapshotTransferStats();
+    const void *smallRow = small->GetScanLineForRead(0);
+    REQUIRE(smallRow != nullptr);
+    const auto afterSmallRead = SnapshotTransferStats();
     CHECK_FALSE(smallHybrid->CpuMirrorDropped());
+    CHECK(afterSmallRead.uploads == beforeSmallRead.uploads);
+    CHECK(afterSmallRead.readbacks == beforeSmallRead.readbacks + 1);
+    CHECK(pixelAt(
+              std::vector<uint8_t>(static_cast<const uint8_t *>(smallRow),
+                                   static_cast<const uint8_t *>(smallRow) + 4),
+              0) == 0xFF112233u);
+
+    // GPU-only Texture（快照/暂存）默认不分配 CPU 镜像，首次 CPU 写入才分配。
+    auto *sharedDevice = AcquireSharedDevice();
+    REQUIRE(sharedDevice != nullptr);
+    Texture gpuOnly(*sharedDevice, 8, 8, nullptr, 8 * 4, false);
+    CHECK_FALSE(gpuOnly.HasCpuMirror());
+    std::vector<uint8_t> gpuOnlyPixels(8u * 8u * 4u, 0x21);
+    gpuOnly.Update(gpuOnlyPixels.data(), TVPTextureFormat::RGBA, 8 * 4,
+                   tTVPRect(0, 0, 8, 8));
+    CHECK(gpuOnly.HasCpuMirror());
 
     small->Release();
     tex->Release();
@@ -7513,4 +7534,238 @@ TEST_CASE("Independ copies on the GPU without a readback or re-upload") {
     CHECK(srcRow[0] == bytes[0]);
     copy->Release();
     src->Release();
+}
+TEST_CASE("Layer bitmap flips stay on the GPU and match the scanline swap") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    tTVPBaseBitmap bmp(4, 4, 32);
+    for(int y = 0; y < 4; ++y) {
+        auto *row = static_cast<tjs_uint32 *>(
+            bmp.GetScanLineForWrite(static_cast<tjs_uint>(y)));
+        for(int x = 0; x < 4; ++x)
+            row[x] = 0xFF000000u | static_cast<tjs_uint32>(y * 16 + x);
+    }
+    REQUIRE(bmp.GetTexture() != nullptr);
+
+    bmp.UDFlip(tTVPRect(0, 0, 4, 4));
+    for(int y = 0; y < 4; ++y) {
+        const auto *row = static_cast<const tjs_uint32 *>(
+            bmp.GetScanLine(static_cast<tjs_uint>(y)));
+        for(int x = 0; x < 4; ++x)
+            CHECK(row[x] ==
+                  (0xFF000000u | static_cast<tjs_uint32>((3 - y) * 16 + x)));
+    }
+
+    bmp.LRFlip(tTVPRect(0, 0, 4, 4));
+    for(int y = 0; y < 4; ++y) {
+        const auto *row = static_cast<const tjs_uint32 *>(
+            bmp.GetScanLine(static_cast<tjs_uint>(y)));
+        for(int x = 0; x < 4; ++x)
+            CHECK(row[x] ==
+                  (0xFF000000u |
+                   static_cast<tjs_uint32>((3 - y) * 16 + (3 - x))));
+    }
+}
+
+// Phase 3：Copy9Patch 的逐像素回归。13x13 源（标记边框 + 渐变内部）拉伸到
+// 24x24；期望值来自原来的 CPU 实现录制为 golden，GPU 实现必须逐字节一致
+// （水平拉伸 TVPInterpStretchCopy + 纵向 BilinearWeight 重采样都覆盖到）。
+TEST_CASE("Copy9Patch stretches a gradient patch byte-exactly") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    constexpr int srcSize = 13;
+    constexpr int dstSize = 24;
+    tTVPBaseTexture src(srcSize, srcSize, 32);
+    for(int y = 0; y < srcSize; ++y) {
+        auto *row = static_cast<tjs_uint32 *>(
+            src.GetScanLineForWrite(static_cast<tjs_uint>(y)));
+        for(int x = 0; x < srcSize; ++x) {
+            if(x == 0 || y == 0 || x == srcSize - 1 || y == srcSize - 1)
+                row[x] = 0x00000000u; // 边框/标记默认透明
+            else
+                row[x] = 0xFF000000u |
+                    (static_cast<tjs_uint32>(x * 19 + 7) << 16) |
+                    (static_cast<tjs_uint32>(y * 23 + 5) << 8) |
+                    static_cast<tjs_uint32>((x + y) * 9 + 3);
+        }
+    }
+    auto put = [&](int x, int y, tjs_uint32 v) {
+        static_cast<tjs_uint32 *>(
+            src.GetScanLineForWrite(static_cast<tjs_uint>(y)))[x] = v;
+    };
+    for(int x = 4; x <= 8; ++x)
+        put(x, 0, 0xFF000000u);
+    for(int x = 3; x <= 9; ++x)
+        put(x, srcSize - 1, 0xFF000000u);
+    for(int y = 4; y <= 8; ++y)
+        put(0, y, 0xFF000000u);
+    for(int y = 3; y <= 9; ++y)
+        put(srcSize - 1, y, 0xFF000000u);
+
+    tTVPBaseTexture dst(dstSize, dstSize, 32);
+    for(int y = 0; y < dstSize; ++y) {
+        auto *row = static_cast<tjs_uint32 *>(
+            dst.GetScanLineForWrite(static_cast<tjs_uint>(y)));
+        for(int x = 0; x < dstSize; ++x)
+            row[x] = 0xFF00FF00u;
+    }
+
+    tTVPRect margin(-1, -1, -1, -1);
+    const bool updated = dst.Copy9Patch(&src, margin);
+    REQUIRE(updated);
+    CHECK(margin.left == 2);
+    CHECK(margin.top == 2);
+    CHECK(margin.right == 2);
+    CHECK(margin.bottom == 2);
+
+    std::vector<uint8_t> pixels;
+    pixels.reserve(static_cast<size_t>(dstSize) * dstSize * 4u);
+    for(int y = 0; y < dstSize; ++y) {
+        const auto *row = static_cast<const tjs_uint32 *>(
+            dst.GetScanLine(static_cast<tjs_uint>(y)));
+        for(int x = 0; x < dstSize; ++x) {
+            const tjs_uint32 v = row[x];
+            pixels.push_back(static_cast<uint8_t>(v & 0xff));
+            pixels.push_back(static_cast<uint8_t>((v >> 8) & 0xff));
+            pixels.push_back(static_cast<uint8_t>((v >> 16) & 0xff));
+            pixels.push_back(static_cast<uint8_t>((v >> 24) & 0xff));
+        }
+    }
+    const std::vector<uint8_t> want =
+        golden::Bytes("patch9/gradient_24x24", pixels);
+    REQUIRE(pixels.size() == want.size());
+    CHECK(pixels == want);
+}
+
+TEST_CASE("GPU light contrast and gaussian blur match the CPU formula") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    constexpr int w = 12, h = 9;
+    std::vector<uint8_t> source(static_cast<size_t>(w) * h * 4u);
+    for(int y = 0; y < h; ++y) {
+        for(int x = 0; x < w; ++x) {
+            const size_t i = (static_cast<size_t>(y) * w + x) * 4u;
+            source[i + 0] = static_cast<uint8_t>((x * 21 + y * 5) & 0xff);
+            source[i + 1] = static_cast<uint8_t>((x * 7 + y * 29) & 0xff);
+            source[i + 2] = static_cast<uint8_t>((x * 13 + y * 11) & 0xff);
+            source[i + 3] = static_cast<uint8_t>(100 + ((x + y) * 3) % 120);
+        }
+    }
+    auto bytesOf = [&](iTVPTexture2D *tex, int width, int height) {
+        std::vector<uint8_t> out(static_cast<size_t>(width) * height * 4u);
+        for(int y = 0; y < height; ++y) {
+            const auto *row = static_cast<const uint8_t *>(
+                tex->GetScanLineForRead(static_cast<tjs_uint>(y)));
+            REQUIRE(row != nullptr);
+            std::memcpy(out.data() + static_cast<size_t>(y) * width * 4u, row,
+                        static_cast<size_t>(width) * 4u);
+        }
+        return out;
+    };
+
+    // LightContrast：查表替换 RGB、alpha 保持。
+    {
+        // CreateTexture2D 对非空 pixel 是"静态像素引用"语义（不拷贝）：CPU
+        // 镜像回读会直接写进传入的缓冲，所以这里给每个纹理单独一份副本，
+        // 别让回读污染后面还要拿来对比的 source。
+        std::vector<uint8_t> lightInput = source;
+        iTVPTexture2D *tex = f.Hardware->CreateTexture2D(
+            lightInput.data(), w * 4, w, h, TVPTextureFormat::RGBA, 0);
+        REQUIRE(tex != nullptr);
+        uint8_t table[256];
+        const double factor = 1.7;
+        const int brightness = 12;
+        for(int v = 0; v < 256; ++v) {
+            int bright = v + brightness;
+            bright = std::clamp(bright, 0, 255);
+            const double c = factor * (bright - 128.0) + 128.0;
+            table[v] = static_cast<uint8_t>(std::clamp(c, 0.0, 255.0));
+        }
+        REQUIRE(f.Hardware->ApplyLightContrast(tex, table));
+        const std::vector<uint8_t> got = bytesOf(tex, w, h);
+        for(size_t i = 0; i < got.size(); i += 4) {
+            CHECK(got[i + 0] == table[source[i + 0]]);
+            CHECK(got[i + 1] == table[source[i + 1]]);
+            CHECK(got[i + 2] == table[source[i + 2]]);
+            CHECK(got[i + 3] == source[i + 3]);
+        }
+        tex->Release();
+    }
+
+    // GaussianBlur：radius=2，sigma=1.5；参考实现照抄原 CPU 两趟循环。
+    {
+        const int radius = 2;
+        const float sigma = 1.5f;
+        std::vector<float> kernel(2 * radius + 1);
+        float ksum = 0.0f;
+        const float r2 = 2.0f * sigma * sigma;
+        for(int i = 0; i < 2 * radius + 1; ++i) {
+            const int k = i - radius;
+            kernel[i] = std::exp(-(static_cast<float>(k * k)) / r2);
+            ksum += kernel[i];
+        }
+        for(float &v : kernel)
+            v /= ksum;
+        std::vector<uint32_t> srcPixels(static_cast<size_t>(w) * h);
+        for(int y = 0; y < h; ++y)
+            for(int x = 0; x < w; ++x)
+                std::memcpy(
+                    &srcPixels[static_cast<size_t>(y) * w + x],
+                    source.data() + (static_cast<size_t>(y) * w + x) * 4u, 4);
+        std::vector<uint32_t> temp(static_cast<size_t>(w) * h);
+        auto channel = [](uint32_t v, int c) { return (v >> (c * 8)) & 0xFF; };
+        for(int y = 0; y < h; ++y) {
+            for(int x = 0; x < w; ++x) {
+                float sum[4] = { 0, 0, 0, 0 };
+                for(int k = -radius; k <= radius; ++k) {
+                    const int sx = std::clamp(x + k, 0, w - 1);
+                    const uint32_t p =
+                        srcPixels[static_cast<size_t>(y) * w + sx];
+                    const float wt = kernel[k + radius];
+                    for(int c = 0; c < 4; ++c)
+                        sum[c] += static_cast<float>(channel(p, c)) * wt;
+                }
+                uint32_t out = 0;
+                for(int c = 0; c < 4; ++c)
+                    out |= static_cast<uint32_t>(static_cast<uint8_t>(
+                               std::clamp(sum[c], 0.0f, 255.0f)))
+                        << (c * 8);
+                temp[static_cast<size_t>(y) * w + x] = out;
+            }
+        }
+        std::vector<uint8_t> want(static_cast<size_t>(w) * h * 4u);
+        for(int y = 0; y < h; ++y) {
+            for(int x = 0; x < w; ++x) {
+                float sum[4] = { 0, 0, 0, 0 };
+                for(int k = -radius; k <= radius; ++k) {
+                    const int sy = std::clamp(y + k, 0, h - 1);
+                    const uint32_t p = temp[static_cast<size_t>(sy) * w + x];
+                    const float wt = kernel[k + radius];
+                    for(int c = 0; c < 4; ++c)
+                        sum[c] += static_cast<float>(channel(p, c)) * wt;
+                }
+                const size_t i = (static_cast<size_t>(y) * w + x) * 4u;
+                for(int c = 0; c < 4; ++c)
+                    want[i + c] =
+                        static_cast<uint8_t>(std::clamp(sum[c], 0.0f, 255.0f));
+            }
+        }
+        std::vector<uint8_t> gaussInput = source;
+        iTVPTexture2D *tex = f.Hardware->CreateTexture2D(
+            gaussInput.data(), w * 4, w, h, TVPTextureFormat::RGBA, 0);
+        REQUIRE(tex != nullptr);
+        REQUIRE(f.Hardware->ApplyGaussianBlur(tex, radius, kernel.data()));
+        const std::vector<uint8_t> got = bytesOf(tex, w, h);
+        CHECK(got == want);
+        tex->Release();
+    }
 }

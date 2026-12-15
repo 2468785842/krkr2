@@ -184,8 +184,12 @@ namespace {
             }
         }
 
-        auto *pixels =
-            static_cast<tjs_uint8 *>(dest->GetMainImagePixelBufferForWrite());
+        tTVPMainImageWriteScope writeScope(
+            dest,
+            tTVPRect(0, 0, static_cast<tjs_int>(dest->GetImageWidth()),
+                     static_cast<tjs_int>(dest->GetImageHeight())),
+            true);
+        auto *pixels = static_cast<tjs_uint8 *>(writeScope.Buffer);
         if(!pixels)
             TVPThrowExceptionMessage(
                 TJS_W("clipAlphaRect cannot write destination image"));
@@ -230,8 +234,12 @@ namespace {
     tjs_error CopyRightBlueToLeftAlpha(tTJSVariant *, tjs_int, tTJSVariant **,
                                        iTJSDispatch2 *object) {
         auto *layer = RequireLayer(object, TJS_W("copyRightBlueToLeftAlpha"));
-        auto *pixels =
-            static_cast<tjs_uint8 *>(layer->GetMainImagePixelBufferForWrite());
+        tTVPMainImageWriteScope writeScope(
+            layer,
+            tTVPRect(0, 0, static_cast<tjs_int>(layer->GetImageWidth()),
+                     static_cast<tjs_int>(layer->GetImageHeight())),
+            true);
+        auto *pixels = static_cast<tjs_uint8 *>(writeScope.Buffer);
         const auto pitch = layer->GetMainImagePixelBufferPitch();
         if(!pixels || pitch == 0)
             TVPThrowExceptionMessage(TJS_W(
@@ -257,8 +265,12 @@ namespace {
     tjs_error CopyBottomBlueToTopAlpha(tTJSVariant *, tjs_int, tTJSVariant **,
                                        iTJSDispatch2 *object) {
         auto *layer = RequireLayer(object, TJS_W("copyBottomBlueToTopAlpha"));
-        auto *pixels =
-            static_cast<tjs_uint8 *>(layer->GetMainImagePixelBufferForWrite());
+        tTVPMainImageWriteScope writeScope(
+            layer,
+            tTVPRect(0, 0, static_cast<tjs_int>(layer->GetImageWidth()),
+                     static_cast<tjs_int>(layer->GetImageHeight())),
+            true);
+        auto *pixels = static_cast<tjs_uint8 *>(writeScope.Buffer);
         const auto pitch = layer->GetMainImagePixelBufferPitch();
         if(!pixels || pitch == 0)
             TVPThrowExceptionMessage(TJS_W(
@@ -283,8 +295,12 @@ namespace {
     tjs_error FillAlpha(tTJSVariant *, tjs_int, tTJSVariant **,
                         iTJSDispatch2 *object) {
         auto *layer = RequireLayer(object, TJS_W("fillAlpha"));
-        auto *pixels =
-            static_cast<tjs_uint8 *>(layer->GetMainImagePixelBufferForWrite());
+        tTVPMainImageWriteScope writeScope(
+            layer,
+            tTVPRect(0, 0, static_cast<tjs_int>(layer->GetImageWidth()),
+                     static_cast<tjs_int>(layer->GetImageHeight())),
+            true);
+        auto *pixels = static_cast<tjs_uint8 *>(writeScope.Buffer);
         const auto pitch = layer->GetMainImagePixelBufferPitch();
         if(!pixels || pitch == 0)
             TVPThrowExceptionMessage(
@@ -413,8 +429,12 @@ namespace {
         auto *src =
             RequireLayer(args[2]->AsObjectNoAddRef(), TJS_W("overwrapRect"));
 
-        auto *destPixels =
-            static_cast<tjs_uint8 *>(dest->GetMainImagePixelBufferForWrite());
+        tTVPMainImageWriteScope writeScope(
+            dest,
+            tTVPRect(0, 0, static_cast<tjs_int>(dest->GetImageWidth()),
+                     static_cast<tjs_int>(dest->GetImageHeight())),
+            true);
+        auto *destPixels = static_cast<tjs_uint8 *>(writeScope.Buffer);
         const auto destPitch = dest->GetMainImagePixelBufferPitch();
         const auto *srcPixels =
             static_cast<const tjs_uint8 *>(src->GetMainImagePixelBuffer());
@@ -460,8 +480,12 @@ namespace {
         const auto color = static_cast<tjs_uint32>(args[1]->AsInteger());
 
         auto *layer = RequireLayer(object, TJS_W("fillByProvince"));
-        auto *pixels =
-            static_cast<tjs_uint8 *>(layer->GetMainImagePixelBufferForWrite());
+        tTVPMainImageWriteScope writeScope(
+            layer,
+            tTVPRect(0, 0, static_cast<tjs_int>(layer->GetImageWidth()),
+                     static_cast<tjs_int>(layer->GetImageHeight())),
+            true);
+        auto *pixels = static_cast<tjs_uint8 *>(writeScope.Buffer);
         const auto pitch = layer->GetMainImagePixelBufferPitch();
         const auto *province = static_cast<const tjs_uint8 *>(
             layer->GetProvinceImagePixelBuffer());

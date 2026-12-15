@@ -901,6 +901,8 @@ namespace krkr::sdl {
                     // 默认窗口走 SDL_Renderer，用不了 GPU 句柄：改取软件帧
                     // （混合纹理内部会按需物化），不能就此不画。
                     if(!gpuMode) {
+                        render::TransferSourceScope transferSource(
+                            render::TransferSource::Present);
                         presentation = source->GetSoftwarePresentationFrame();
                     } else if(!gpuFrame->texture) {
                         return;
@@ -916,7 +918,12 @@ namespace krkr::sdl {
                                 "[gpu] 回退 present：SdlGpuFrame 的 device 不是"
                                 "共享设备，改用软件帧\n");
                         }
-                        presentation = source->GetSoftwarePresentationFrame();
+                        {
+                            render::TransferSourceScope transferSource(
+                                render::TransferSource::Present);
+                            presentation =
+                                source->GetSoftwarePresentationFrame();
+                        }
                     } else if(gpuFrame->width != source->GetWidth() ||
                               gpuFrame->height != source->GetHeight()) {
                         // 尺寸只写不读的后果是呈现 UV 与 letterbox 按错误尺寸
@@ -931,7 +938,12 @@ namespace krkr::sdl {
                                 gpuFrame->width, gpuFrame->height,
                                 source->GetWidth(), source->GetHeight());
                         }
-                        presentation = source->GetSoftwarePresentationFrame();
+                        {
+                            render::TransferSourceScope transferSource(
+                                render::TransferSource::Present);
+                            presentation =
+                                source->GetSoftwarePresentationFrame();
+                        }
                     } else {
                         // 源纹理归引擎所有，只持呈现引用；呈现时直接用它的
                         // 句柄。
@@ -1354,6 +1366,8 @@ namespace krkr::sdl {
             bool CopySoftwareFrame(krkr::control::Frame &out) const {
                 if(!lastSource)
                     return false;
+                render::TransferSourceScope transferSource(
+                    render::TransferSource::FrameCapture);
                 const auto presentation =
                     lastSource->GetSoftwarePresentationFrame();
                 const auto *rgba =

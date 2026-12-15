@@ -436,3 +436,56 @@ TEST_CASE("Software texture Update honours a sub-rect destination",
     }
     page->Release();
 }
+
+// Phase 5：多色字形（FullColored）走 RGBA 页图集——按 Identity 命中缓存，
+// 只在新字形时上传一次；灰色图集仍拒绝多色字形。
+namespace {
+    iTVPTexture2D *RgbaPageFactory(int side) {
+        return test_support::MakeCpuTexture(static_cast<unsigned>(side),
+                                            static_cast<unsigned>(side), false);
+    }
+} // namespace
+
+TEST_CASE(
+    "GlyphAtlas caches RGBA coloured glyphs and copies them pixel-exactly",
+    "[glyph][GlyphAtlas]") {
+    tTVPGlyphAtlasConfig config = TestConfig(64, 2, 64 * 64 * 4u * 2u);
+    config.FullColored = true;
+    tTVPGlyphAtlas atlas(config, &RgbaPageFactory);
+
+    tTVPCharacterData *glyph = MakeGlyph(9, 7, 0xA5, true);
+    tTVPGlyphAtlasRegion first;
+    REQUIRE(atlas.Lookup(glyph, first));
+    REQUIRE(first.Texture != nullptr);
+    CHECK(first.Source.Page.get_width() == 9);
+    CHECK(first.Source.Page.get_height() == 7);
+    CHECK(atlas.Stats().inserts == 1);
+    CHECK(atlas.Stats().misses == 1);
+    CHECK(atlas.Stats().hits == 0);
+    for(tjs_uint y = 0; y < glyph->BlackBoxY; ++y) {
+        const auto *row =
+            static_cast<const tjs_uint8 *>(first.Texture->GetScanLineForRead(
+                static_cast<tjs_uint>(first.Source.Page.top + y)));
+        REQUIRE(row != nullptr);
+        CHECK(std::memcmp(row + first.Source.Page.left * 4,
+                          glyph->GetData() + glyph->Pitch * y,
+                          glyph->BlackBoxX * 4) == 0);
+    }
+
+    tTVPGlyphAtlasRegion second;
+    REQUIRE(atlas.Lookup(glyph, second));
+    CHECK(second.Texture == first.Texture);
+    CHECK(second.Source.Page.left == first.Source.Page.left);
+    CHECK(second.Source.Page.top == first.Source.Page.top);
+    CHECK(atlas.Stats().hits == 1);
+    CHECK(atlas.Stats().misses == 1);
+    CHECK(atlas.Stats().inserts == 1);
+
+    // 同一个图集配置若换成 Gray（默认）仍拒绝多色字形。
+    tTVPGlyphAtlas grayAtlas(TestConfig(64, 2, 64 * 64 * 2),
+                             &PageFactoryState::Create);
+    tTVPGlyphAtlasRegion rejected;
+    CHECK_FALSE(grayAtlas.Lookup(glyph, rejected));
+    CHECK(grayAtlas.Stats().rejected == 1);
+    delete glyph;
+}

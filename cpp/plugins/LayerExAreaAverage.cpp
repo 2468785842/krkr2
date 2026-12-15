@@ -46,23 +46,11 @@ namespace {
         auto *dest = RequireLayer(object,
                                   TJS_W("stretchCopyAA requires a target "
                                         "Layer with an image"));
-        auto *destPixels =
-            static_cast<tjs_uint8 *>(dest->GetMainImagePixelBufferForWrite());
-        const auto destPitch = dest->GetMainImagePixelBufferPitch();
-        if(!destPixels || destPitch == 0)
-            TVPThrowExceptionMessage(
-                TJS_W("stretchCopyAA cannot write the target image"));
 
         // 転送元レイヤーの情報を取得
         auto *src = RequireLayer(
             args[4]->AsObjectNoAddRef(),
             TJS_W("stretchCopyAA requires a source Layer with an image"));
-        const auto *srcPixels =
-            static_cast<const tjs_uint8 *>(src->GetMainImagePixelBuffer());
-        const auto srcPitch = src->GetMainImagePixelBufferPitch();
-        if(!srcPixels || srcPitch == 0)
-            TVPThrowExceptionMessage(
-                TJS_W("stretchCopyAA cannot read the source image"));
 
         const auto destImageWidth =
             static_cast<tjs_int64>(dest->GetImageWidth());
@@ -136,6 +124,30 @@ namespace {
         }
         if(dWidth <= 0 || dHeight <= 0 || sWidth <= 0 || sHeight <= 0)
             return TJS_S_OK;
+
+        // 読み書きする矩形だけを staging する：ソースは実際に読む範囲、
+        // デスティネーションは書き込む範囲。totalAreaA==0 で continue する
+        // ことがあるのでデスティネーションは既存内容を残す（materialize）。
+        const tTVPRect srcReadRect(static_cast<tjs_int>(sLeft),
+                                   static_cast<tjs_int>(sTop),
+                                   static_cast<tjs_int>(sLeft + sWidth),
+                                   static_cast<tjs_int>(sTop + sHeight));
+        const auto *srcPixels = static_cast<const tjs_uint8 *>(
+            src->GetMainImagePixelBufferRect(srcReadRect));
+        const auto srcPitch = src->GetMainImagePixelBufferPitch();
+        if(!srcPixels || srcPitch == 0)
+            TVPThrowExceptionMessage(
+                TJS_W("stretchCopyAA cannot read the source image"));
+        const tTVPRect destWriteRect(static_cast<tjs_int>(dLeft),
+                                     static_cast<tjs_int>(dTop),
+                                     static_cast<tjs_int>(dLeft + dWidth),
+                                     static_cast<tjs_int>(dTop + dHeight));
+        tTVPMainImageWriteScope destScope(dest, destWriteRect, true);
+        auto *destPixels = static_cast<tjs_uint8 *>(destScope.Buffer);
+        const auto destPitch = dest->GetMainImagePixelBufferPitch();
+        if(!destPixels || destPitch == 0)
+            TVPThrowExceptionMessage(
+                TJS_W("stretchCopyAA cannot write the target image"));
 
         const fixdot sl = ToFixdot(static_cast<tjs_int>(sLeft));
         const fixdot st = ToFixdot(static_cast<tjs_int>(sTop));

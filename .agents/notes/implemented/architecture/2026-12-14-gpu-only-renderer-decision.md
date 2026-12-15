@@ -1,6 +1,6 @@
 # GPU 唯一渲染后端：决定与落地结果
 
-Status: implemented（2026-12-15 迁移落地；最终树 t29 验收 PASS 7/7、t31 review pass；同日后续补齐 F7 两项边界与 Windows CI）
+Status: implemented（2026-12-15 迁移落地；最终树 t29 验收 PASS 7/7、t31 review pass；同日后续补齐 F7 两项边界与 Windows CI；随后完成 Phase 0/2–6 的 GPU 常驻/CPU 供给收敛，本地 ctest 508/508）
 
 > 决定日期 2026-12-14，用户确认；2026-12-15 随 t22 复验完成。稳定实现、开关/计数口径与当前基线在
 > [纹理呈现](../../../../docs/subsystems/render-presentation.md)；逐条冲突文档的审计与处置在
@@ -32,7 +32,7 @@ Status: implemented（2026-12-15 迁移落地；最终树 t29 验收 PASS 7/7、
 | GPU 原生方法与参数（t11/t18） | `GpuMethodPrototype` + `kGpuMethodSchema`（62 个唯一名字，参数 id/值与旧软件方法类逐名一致）；`GetRenderMethod` 只查本管理器缓存/schema；`soft->` 调用在 `cpp/` 归零；`GpuRenderMethod` 自持参数镜像（`color`/`alpha_threshold` 为 GPU 专有） |
 | 删除软件渲染管理器（t19） | `RenderManager.cpp` 5190→716 行：删除 CPU 纹理家族、18 个软件方法类、`tTVPSoftwareRenderManager` 本体与 `TVPGetSoftwareRenderManager`/`TVPIsSoftwareRenderManager`/`IsSoftwareBackend`/`_totalVMemSize`；`IsSoftware()` 保留为纯语义查询（唯一 GPU 管理器恒 true）；`SoftwarePassthrough` 更名 `GpuRenderManager` |
 | motion 接管（t8/t12） | 最近邻缩放按 `ImageOps::resizeNearest` 的 double 算式生成 Q11 系数并默认接管（`KRKR2_GPU_SCALED_RECT` 删除）；非预乘 `AlphaBlend` 顶点两趟路径默认放开（`KRKR2_GPU_WARP_ALPHA=0` 仅诊断）；motionplayer 不再取软件方法对象；默认精确路径，`KRKR2_GPU_MOTION_STENCIL=1` 才选模板（模板路径与精确路径不等价，只作对拍入口） |
-| GPU 唯一像素权威（t20） | `dropCpuPixels=true` 默认；≥1MB 的 CPU 镜像在 GPU 落笔后释放、CPU 读时按需下载重建（`[gpu-mirror]`）；`KRKR2_GPU_DROP_CPU` 读取即忽略；`wholeUploadOrigins.cpuauthority=0`、`presentUploads=0` |
+| GPU 唯一像素权威（t20） | `dropCpuPixels=true` 默认；CPU 镜像在 GPU 落笔后释放、CPU 读时按需下载重建（`[gpu-mirror]`）；`KRKR2_GPU_DROP_CPU` 读取即忽略；`wholeUploadOrigins.cpuauthority=0`、`presentUploads=0`。2026-12-15 Phase 2 起改为所有尺寸都释放（删除 1MB 阈值），`Texture` 懒分配 CPU 镜像，`Update` 整层覆盖不回读 |
 | 测试与工具（t9/t16/t17） | runtime 用例改为同 GPU 后端重复确定性 + 脚本 golden 常量；`tests/` 与 `tools/` 的 `--renderer=software` 归零；`gpu_authority_probe.py` 只剩三个同后端档；`window_parity.py` 两侧都跑 GPU；CPU oracle 固化为 `tests/unit-tests/golden/`（141 个 `.bin`，约 2.0MB；`KRKR2_GOLDEN_RECORD=1` 仅测试内录制）+ `support/cpu_texture.*` |
 | 呈现与清理（t23/t24） | macOS 呈现固定 SDL_GPU（`KRKR2_GPU_PRESENT` 忽略+提示），呈现初始化失败 stderr+`std::exit(1)`、不回退 SDL_Renderer；`KRKR2_GPU_PRESENT_FORCE_FAIL=1` 诊断注入；删死回读批 API/计数、`KRKR2_DBG_UP`；`GpuUploadValid()` 失败重传单测；`imageops_repro.py` 单一 `hardware` 配置（删 `--renderer`/`--profiles`/`--software-texture`）、workflow 移入 lavapipe；`window_perf.py` 单一 `gpu` 档、`text_parity.py` 两次运行 `gpu-a`/`gpu-b`；`cli_smoke.py`/`window_parity.py` 夹具临时副本运行、夹具补 `.gitignore`、删 savedata 日志；新文件入 index；t24 review pass |
 | SD 跨尺寸与拒绝分类（t27/t30） | `Device::BlendWithOverRect` 支持 dst/src1/over 三纹理尺寸互不相同，src1 按 rc1、over 按 rc2 各自取源（over 先按 rc2 快照到绘制矩形尺寸），约束与软件 `TransBlt` 一致（等尺寸/不缩放/不翻转/不越界）；tslm crossfade 的 `ConstAlphaBlend_SD` 不再拒绝。`FallbackKind` 新增 `device`/`alias`（17 类），`ReportDeviceFallback` 打印 `[gpu] 设备失败 <name>：<lastError>`；各 `Try*` 几何/参数/格式/设备失败补齐分类（不再 `unspecified`）；别名 `dst==src2`/`src1==src2` 支持、`dst==src1` 记 `alias` 拒绝；+9 条 SD/分类用例；`text_parity` 默认 `--lead` 60→180；t31 review pass |
@@ -68,6 +68,45 @@ Status: implemented（2026-12-15 迁移落地；最终树 t29 验收 PASS 7/7、
   `ctest` 502/502、`-R sdlgpu` 6/6（171 cases/9136 assertions）、`tests/python/game-smoke`
   228/228；真实游戏 steps/tslm 门限本轮未复跑（没有游戏副本），以单测与 `colored-glyph-runtime`
   覆盖。
+
+## 2026-12-15 Phase 0/2–6 GPU 常驻与 CPU 供给收敛（本地完成，未推送 CI）
+
+- **Phase 0（传输归因）**：新增 `krkr::render::TransferSource`（`Engine`/`DataSupply`/`GlyphAtlas`/
+  `TextCompose`/`CpuPixelAccess`/`FrameCapture`/`Present`）与 thread-local `TransferSourceScope`
+  （`onlyIfUnset` 语义）；`TransferStats` 增加 `uploadSources`/`readbackSources` 次数与字节、
+  `supplyUploadRectCount`/`supplyUploadRectBytes`，`[gpu-stats] summary` 输出
+  `uploadSources=…`/`readbackSources=…`。`SdlHost.cpp` 呈现回退、`GlyphAtlas.cpp`、文字合成、
+  `LayerBitmapImpl.cpp` 各上传点与 `HybridTexture` 的默认供给/读回均已归因。
+- **Phase 2（GPU 常驻 + CPU 按需镜像）**：`Texture` 的 CPU 镜像改为惰性分配
+  （`EnsurePixels()`/`HasCpuMirror()`，CPU-only 快照/暂存不再预占整块缓冲）；`HybridTexture` 删除
+  1MB `kDropCpuMinBytes` 阈值，GPU 权威下所有尺寸都释放 CPU 镜像；`Update` 整层覆盖走 `coversWhole`
+  直接分配镜像、不先回读旧内容；`GetPoint`/`SetPoint` 按 1x1 矩形物化，`SnapshotScratch` 分离
+  RGBA/Gray 暂存。
+- **Phase 3（引擎 CPU 算子 GPU 化）**：`Copy9Patch` 的九区绘制迁到 `Device::Patch9` +
+  `gpu_patch9.frag`（横向 `TVPInterpStretchCopy`、纵向 `BilinearWeight` 两趟截断，权重 CPU 生成；
+  旧 CPU 九区分支删除）；`UDFlip`/`LRFlip` 统一走 GPU 基础实现，`Device::CopyRect` 对自拷贝翻转先
+  拍 GPU 快照，并修复 `TryGpuCopy` 用倒置矩形绝对值判断最近邻缩放的问题；`Layer.light` 用 CPU
+  double 精确查表 + `FilterOp::LightContrast` GPU 应用；`Layer.gaussianBlur` 用 `gpu_gauss.frag`
+  两趟可分离卷积；删除 `tTVPBaseBitmap::UDFlip/LRFlip` 的旧 CPU 覆盖与死代码。
+- **Phase 4（插件/motionplayer staging）**：`iTVPTexture2D` 新增 CPU staging 基址接口
+  （`BeginCpuWriteBase`/`EndCpuWriteBase`/`MaterializeCpuReadRect`/`CpuReadBase`），图层层新增
+  `BeginMainImagePixelBufferWrite`/`EndMainImagePixelBufferWrite`/`GetMainImagePixelBufferRect` 与
+  `tTVPMainImageWriteScope`。`layerExImage`（clip 矩形物化/标脏）、`LayerExAreaAverage`（目标写矩形
+  物化、源读矩形物化）、`shrinkCopy`/`shrinkCopyFast`（目标纯覆写不读旧像素）、`AlphaMovie`（帧矩形
+  纯覆写）、`layerExBTOA`（写路径括号）、`layerExBase_GL`/`layerExMovie`（不再为几何信息整层回读，
+  `needsLayerBuffer()` 仅 `LayerExDraw` 为 true）、`LayerExRaster`（方法内 staging 括号）、
+  motionplayer `loadPSBResourceToLayer`/`paintDebugRectIfRequested`（纯覆写矩形）与
+  `D3DAdaptor::captureCanvas`（GPU→GPU Copy 接管，避免整帧回读再上传）已迁移。
+- **Phase 5（文字/字形上传收敛）**：`tTVPGlyphAtlas` 支持 RGBA `FullColored` 页（独立 RGBA 图集实例，
+  按 `Identity` 缓存）；`InternalBlendText` 的彩色字形分支优先走图集，命中不再每帧上传 RGBA；
+  `RepackPage` 改为临时缓冲 + 分块 `Update` 并归因 `GlyphAtlas`；`Consolidate` 的页/条目字节按
+  1/4 字节每像素统一记账。
+- **Phase 6（本地验收与文档）**：macOS arm64 Release 本地 `ctest` **508/508**、0 failed、SKIP 0；
+  Python `game-smoke` 单测 228/228（Python 3.13）；10 条 integration runtime（含
+  `colored-glyph-runtime`、`pixel-authority-runtime`）全部通过。新增单测覆盖 Copy9Patch golden、
+  Layer.light/gaussianBlur CPU 公式、GPU 翻转、staging 基址/读矩形、RGBA 字形图集。**未推送 CI，
+  未重跑真实游戏 steps/tslm（无游戏副本）与 Windows/Linux 平台**；Phase 1（非 macOS SDL_GPU
+  swapchain 呈现）按用户决定暂不处理。
 
 ## 验证证据（t4/t21/t22/t23/t24/t27/t29/t30/t31，2026-12-15，macOS arm64）
 
@@ -127,13 +166,12 @@ Status: implemented（2026-12-15 迁移落地；最终树 t29 验收 PASS 7/7、
   R8 管线，不再拒绝。
 - **`SoftwareTexture` 压缩存储**随软件纹理家族失效（统一普通位图）；`--software-draw-thread`/
   `--software-texture` 仍被 CLI 接受但无渲染消费者；`RenderManager_software.h` 已删除。
-- **文字资源供给上传**（136596 次/12.6GB，10 步）是当前最大传输项，归因为文字尺寸位图首传；
-  消除它需要独立 GPU 文字路径任务（尚未立项；不设性能目标、不写成优化收益）。
-- **CPU 镜像释放阈值 1MB** 的 sweep 基于当前窗口尺寸/场景（0KB 会多 +573MB 整层回读）；
-  换分辨率需重测。
-- `scene_matrix` 9 个方法无 live scene；`AlphaBlend_SD` 只有算子级证据；`copy9Patch` 仍走 CPU 分支。
-- 插件（`layerExRaster`/`shrinkCopy`/`layerExImage`/`AlphaMovie`）通过 CPU 镜像缓冲工作，算法单测
-  覆盖；GPU 后端下的真实游戏/场景验收未单列。
+- **文字资源供给上传**：历史基线（136596 次/12.6GB，10 步）归因为文字尺寸位图首传；Gray 与
+  RGBA 字形现已接入页式图集，但图集关闭/放不下/快速路径对照仍会逐字形上传。
+- **CPU 镜像释放**：无 1MB 阈值，所有尺寸在 GPU 落笔后释放并按需物化；旧 sweep 只作历史记录。
+- `scene_matrix` 9 个方法无 live scene；`AlphaBlend_SD` 只有算子级证据；`copy9Patch` 绘制已在 GPU。
+- 插件（`layerExRaster`/`shrinkCopy`/`layerExImage`/`AlphaMovie`/`layerExBTOA` 等）仍是 CPU 算法
+  边界，读写经矩形 staging 接口；`layerExDraw` blend2d 仍占用 CPU 面。真实游戏/场景验收未单列。
 - GPU 拒绝分类继续覆盖非 SD 方法的双纹理调用和滤镜的空源矩形（均为 `geometry`）。
   `takeover_probe_test.cpp` 统计包含 `device` / `alias`，逐次核对预判前后计数及实际绘制的类别增量。
   `device` 类别仍无自然故障设备单测。

@@ -9,6 +9,7 @@
 
 #include "MsgIntf.h"
 #include "PlayerRenderInternal.h"
+#include "LayerBitmapIntf.h"
 #include "RenderManager.h"
 
 namespace motion {
@@ -83,6 +84,36 @@ namespace motion {
             layer->SetHasImage(true);
         layer->SetImageSize(static_cast<tjs_uint>(_width),
                             static_cast<tjs_uint>(_height));
+
+        // GPU 路径：目标纹理是 GPU 渲染结果，图层纹理也是 HybridTexture，
+        // 直接走管理器的 Copy 接管（GPU→GPU），不再回读整帧再上传。
+        if(_targetTexture && TVPGetRenderManager()->IsGpuComposited()) {
+            const int copyWidth =
+                std::min<int>(_width, _targetTexture->GetWidth());
+            const int copyHeight =
+                std::min<int>(_height, _targetTexture->GetHeight());
+            tTVPBaseTexture *bitmap = layer->GetMainImage();
+            iTVPRenderManager *mgr = TVPGetRenderManager();
+            iTVPRenderMethod *copyMethod = mgr->GetRenderMethod("Copy");
+            if(copyWidth > 0 && copyHeight > 0 && bitmap && copyMethod) {
+                iTVPTexture2D *dstTexture =
+                    bitmap->GetTextureForRender(false, nullptr);
+                if(dstTexture &&
+                   dstTexture->GetFormat() == TVPTextureFormat::RGBA &&
+                   _targetTexture->GetFormat() == TVPTextureFormat::RGBA) {
+                    const tTVPRect rc(0, 0, copyWidth, copyHeight);
+                    tRenderTexRectArray::Element srcTex[] = {
+                        tRenderTexRectArray::Element(_targetTexture, rc)
+                    };
+                    mgr->OperateRect(copyMethod, dstTexture, nullptr, rc,
+                                     tRenderTexRectArray(srcTex));
+                    layer->Update(false);
+                    if(result)
+                        *result = *param[0];
+                    return TJS_S_OK;
+                }
+            }
+        }
 
         auto *dst = reinterpret_cast<std::uint8_t *>(
             layer->GetMainImagePixelBufferForWrite());

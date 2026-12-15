@@ -302,6 +302,11 @@ void main() {
         uint nd = cov + opa - (cov * opa >> 8);
         nd -= nd >> 8;
         result = (d & 0xffffff00u) | nd;
+    } else if(op == 11) {
+        // Layer.light：RGB 查 256 项表（三行相同），alpha 原样保留。
+        result = (d & 0xff000000u) | gammaAt(0, d & 0xffu) |
+            (gammaAt(1, (d >> 8) & 0xffu) << 8) |
+            (gammaAt(2, (d >> 16) & 0xffu) << 16);
     }
     oColor = unpackOf(result);
 }

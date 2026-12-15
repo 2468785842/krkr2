@@ -258,8 +258,6 @@ public:
 
     bool CopyRect(tjs_int x, tjs_int y, const iTVPBaseBitmap *ref,
                   tTVPRect refrect, tjs_int plane) override;
-    void UDFlip(const tTVPRect &rect) override;
-    void LRFlip(const tTVPRect &rect) override;
 };
 //---------------------------------------------------------------------------
 class tTVPBaseTexture : public iTVPBaseBitmap {

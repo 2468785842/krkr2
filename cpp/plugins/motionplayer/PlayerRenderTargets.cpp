@@ -42,7 +42,28 @@ namespace motion {
                 }
                 return;
             }
-            void *pixels = layer->GetMainImagePixelBufferForWrite();
+            const int w = std::min<tjs_int>(240, layer->GetWidth());
+            const int h = std::min<tjs_int>(240, layer->GetHeight());
+            void *pixels = nullptr;
+            {
+                // 只覆盖左上角 w×h，纯覆写不读旧像素。
+                tTVPMainImageWriteScope writeScope(layer, tTVPRect(0, 0, w, h),
+                                                   false);
+                pixels = writeScope.Buffer;
+                if(pixels) {
+                    const auto pitch = layer->GetMainImagePixelBufferPitch();
+                    for(int y = 0; y < h; ++y) {
+                        auto *row = static_cast<unsigned char *>(pixels) +
+                            static_cast<size_t>(y) * pitch;
+                        for(int x = 0; x < w; ++x) {
+                            row[x * 4 + 0] = 0;
+                            row[x * 4 + 1] = 0;
+                            row[x * 4 + 2] = 255;
+                            row[x * 4 + 3] = 255;
+                        }
+                    }
+                }
+            }
             if(!pixels) {
                 if(auto *agg = detail::motionDebugAggregate()) {
                     agg->note("debugRect",
@@ -51,19 +72,6 @@ namespace motion {
                                           layer->GetHeight()));
                 }
                 return;
-            }
-            const auto pitch = layer->GetMainImagePixelBufferPitch();
-            const int w = std::min<tjs_int>(240, layer->GetWidth());
-            const int h = std::min<tjs_int>(240, layer->GetHeight());
-            for(int y = 0; y < h; ++y) {
-                auto *row = static_cast<unsigned char *>(pixels) +
-                    static_cast<size_t>(y) * pitch;
-                for(int x = 0; x < w; ++x) {
-                    row[x * 4 + 0] = 0;
-                    row[x * 4 + 1] = 0;
-                    row[x * 4 + 2] = 255;
-                    row[x * 4 + 3] = 255;
-                }
             }
             layer->Update(false);
             if(auto *agg = detail::motionDebugAggregate()) {

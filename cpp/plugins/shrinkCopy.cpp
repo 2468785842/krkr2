@@ -63,6 +63,28 @@ namespace shrink_copy {
         return image.read != nullptr;
     }
 
+    inline tTJSNI_Layer *ResolveImageLayer(iTJSDispatch2 *dispatch) {
+        if(!dispatch)
+            return nullptr;
+        tTJSNI_Layer *layer = nullptr;
+        if(TJS_FAILED(dispatch->NativeInstanceSupport(
+               TJS_NIS_GETINSTANCE, tTJSNC_Layer::ClassID,
+               reinterpret_cast<iTJSNativeInstance **>(&layer))) ||
+           !layer || !layer->GetHasImage())
+            return nullptr;
+        return layer;
+    }
+
+    inline bool MeasureLayer(tTJSNI_Layer *layer, LayerImage &image) {
+        if(!layer)
+            return false;
+        image.width = static_cast<GeometryT>(layer->GetImageWidth());
+        image.height = static_cast<GeometryT>(layer->GetImageHeight());
+        image.pitch =
+            static_cast<GeometryT>(layer->GetMainImagePixelBufferPitch());
+        return image.width > 0 && image.height > 0 && image.pitch != 0;
+    }
+
     inline GeometryT RtoL(real r) {
         return (r < 0) ? -(GeometryT)(-r) : (GeometryT)r;
     }
@@ -111,13 +133,30 @@ namespace shrink_copy {
 
         Status run() {
             LayerImage srcImage, dstImage;
-            if(!DescribeLayer(srcLayer, false, srcImage) ||
-               !DescribeLayer(dstLayer, true, dstImage))
+            if(!DescribeLayer(srcLayer, false, srcImage))
                 return NoCpuBuffer;
-            // The GPU backend keeps the image in a texture only.
-            if(!srcImage.read || !dstImage.write)
+            tTJSNI_Layer *dstHandle = ResolveImageLayer(dstLayer);
+            if(!dstHandle || !MeasureLayer(dstHandle, dstImage) ||
+               !srcImage.read)
                 return NoCpuBuffer;
-            return run(srcImage, dstImage);
+            src = ps = srcImage.read;
+            siw = srcImage.width;
+            sih = srcImage.height;
+            spch = srcImage.pitch;
+            diw = dstImage.width;
+            dih = dstImage.height;
+            dpch = dstImage.pitch;
+            if(!clip())
+                return Clipped;
+            // 完全覆写目标矩形，不必先回读旧像素。
+            const tTVPRect writeRect(dtx + dsx, dty + dsy, dtx + dex,
+                                     dty + dey);
+            tTVPMainImageWriteScope scope(dstHandle, writeRect, false);
+            pd = static_cast<UnitT *>(scope.Buffer);
+            if(!pd)
+                return NoCpuBuffer;
+            copy();
+            return Done;
         }
 
         /**
@@ -445,19 +484,28 @@ namespace shrink_copy {
         enum Status { Done, Invalid, NoCpuBuffer, ResizeFailed };
 
         Status run() {
+            tTJSNI_Layer *srcHandle = ResolveImageLayer(srcLayer);
+            tTJSNI_Layer *dstHandle = ResolveImageLayer(dstLayer);
             LayerImage srcImage;
-            if(stepx <= 0 || stepy <= 0 ||
-               !DescribeLayer(srcLayer, false, srcImage) || !dstLayer)
+            if(stepx <= 0 || stepy <= 0 || !srcHandle || !dstHandle ||
+               !MeasureLayer(srcHandle, srcImage))
                 return Invalid;
-            if(!srcImage.read)
+            ps = static_cast<const UnitT *>(
+                srcHandle->GetMainImagePixelBuffer());
+            if(!ps)
                 return NoCpuBuffer;
-            ps = srcImage.read;
             siw = srcImage.width;
             sih = srcImage.height;
             spch = srcImage.pitch;
 
-            if(!resize())
+            if(!resize(dstHandle))
                 return ResizeFailed;
+            // shrinkCopyFast 先 setImageSize 再写满整个目标，纯覆写不读旧内容。
+            tTVPMainImageWriteScope scope(dstHandle, tTVPRect(0, 0, diw, dih),
+                                          false);
+            pd = static_cast<UnitT *>(scope.Buffer);
+            if(!pd)
+                return NoCpuBuffer;
             copy();
             return Done;
         }
@@ -476,17 +524,20 @@ namespace shrink_copy {
         UnitT *pd = nullptr;
         GeometryT diw = 0, dih = 0, dpch = 0;
 
-        bool resize() {
+        bool resize(tTJSNI_Layer *dstHandle) {
             tTJSVariant nw(static_cast<tjs_int>(resultWidth()));
             tTJSVariant nh(static_cast<tjs_int>(resultHeight()));
             tTJSVariant *param[] = { &nw, &nh };
+            if(TJS_FAILED(dstLayer->FuncCall(0, TJS_W("setImageSize"), 0,
+                                             nullptr, 2, param, dstLayer)))
+                return false;
             LayerImage dstImage;
-            return TJS_SUCCEEDED(dstLayer->FuncCall(0, TJS_W("setImageSize"), 0,
-                                                    nullptr, 2, param,
-                                                    dstLayer)) &&
-                DescribeLayer(dstLayer, true, dstImage) &&
-                (pd = dstImage.write, diw = dstImage.width,
-                 dih = dstImage.height, dpch = dstImage.pitch, pd != nullptr);
+            if(!MeasureLayer(dstHandle, dstImage))
+                return false;
+            diw = dstImage.width;
+            dih = dstImage.height;
+            dpch = dstImage.pitch;
+            return diw > 0 && dih > 0 && dpch > 0;
         }
 
         void copy() {

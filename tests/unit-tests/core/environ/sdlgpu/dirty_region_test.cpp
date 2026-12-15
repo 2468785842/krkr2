@@ -755,3 +755,127 @@ TEST_CASE("a failed supply upload batch is retried by the next EnsureGpu") {
 // t23/F4：同帧回读批 API 已删除（t14 后无调用方打开它，readbackBatches 恒为
 // 0）； 回读走 SyncRects 的逐块/同纹理多矩形路径，见上面的供给批用例与
 // SyncToSoftware 相关回归。
+
+// Phase 0：传输来源归因。供给上传/显式读回必须能按来源分开计数；内层默认
+// 标注（onlyIfUnset）不得覆盖外层显式标注（图集/文字/呈现）。
+TEST_CASE("transfer sources attribute uploads and readbacks separately") {
+    using namespace krkr::sdl::gpu;
+    using krkr::render::TransferSource;
+    using krkr::render::TransferSourceScope;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    auto *software = new CpuTexture2D(8, 8, TVPTextureFormat::RGBA);
+    HybridTexture tex(f.Device, software);
+    software->Release();
+    REQUIRE(tex.EnsureGpu());
+
+    std::vector<uint8_t> patch(2u * 2u * 4u, 0x33);
+    {
+        TransferSourceScope scope(TransferSource::GlyphAtlas);
+        const auto before = SnapshotTransferStats();
+        tex.Update(patch.data(), TVPTextureFormat::RGBA, 2 * 4,
+                   tTVPRect(0, 0, 2, 2));
+        FlushPendingUploads();
+        const auto after = SnapshotTransferStats();
+        CHECK(
+            after.uploadSources[static_cast<int>(TransferSource::GlyphAtlas)] ==
+            before.uploadSources[static_cast<int>(TransferSource::GlyphAtlas)] +
+                1);
+        CHECK(after.uploadSourceBytes[static_cast<int>(
+                  TransferSource::GlyphAtlas)] >
+              before.uploadSourceBytes[static_cast<int>(
+                  TransferSource::GlyphAtlas)]);
+        // 内层 Update 的默认 DataSupply 标注不得盖掉外层 GlyphAtlas。
+        CHECK(
+            after.uploadSources[static_cast<int>(TransferSource::DataSupply)] ==
+            before.uploadSources[static_cast<int>(TransferSource::DataSupply)]);
+    }
+
+    // GPU 写入后 CPU 读取：归到显式像素访问。
+    tex.MarkGpuModified();
+    const auto beforeRead = SnapshotTransferStats();
+    REQUIRE(tex.GetScanLineForRead(0) != nullptr);
+    const auto afterRead = SnapshotTransferStats();
+    CHECK(afterRead.readbackSources[static_cast<int>(
+              TransferSource::CpuPixelAccess)] ==
+          beforeRead.readbackSources[static_cast<int>(
+              TransferSource::CpuPixelAccess)] +
+              1);
+
+    // 整帧读取走 FrameCapture，与显式逐像素访问分开。
+    tex.MarkGpuModified();
+    const auto beforeFrame = SnapshotTransferStats();
+    (void)tex.GetSoftwarePresentationFrame();
+    const auto afterFrame = SnapshotTransferStats();
+    CHECK(
+        afterFrame
+            .readbackSources[static_cast<int>(TransferSource::FrameCapture)] ==
+        beforeFrame.readbackSources[static_cast<int>(
+            TransferSource::FrameCapture)] +
+            1);
+}
+
+// Phase 4：插件 staging 基址括号——整层基址指针 + 只按矩形标脏/物化，避免
+// 插件写整层前先付一次整层回读。
+TEST_CASE(
+    "staging base write and read rect only touch the requested rectangle") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    constexpr int w = 16;
+    constexpr int h = 8;
+    LocalTexture software(w, h, 0x11);
+    HybridTexture tex(f.Device, &software);
+    REQUIRE(tex.EnsureGpu());
+
+    // GPU 刚整层写过，CPU 镜像尚未物化（插件即将纯覆写一块）。
+    const tTVPRect dest(3, 2, 7, 4);
+    REQUIRE(f.Device.FillRect(*tex.Gpu(), 0, 0, w, h, 0xFF00FF00u, true, 0));
+    tex.MarkGpuModifiedRect(tTVPRect(0, 0, w, h));
+    const TransferStats base = SnapshotTransferStats();
+
+    void *basePtr = tex.BeginCpuWriteBase(dest, false);
+    REQUIRE(basePtr != nullptr);
+    for(int y = dest.top; y < dest.bottom; ++y) {
+        auto *row = static_cast<uint8_t *>(basePtr) +
+            static_cast<size_t>(y) * static_cast<size_t>(tex.GetPitch());
+        for(int x = dest.left; x < dest.right; ++x)
+            PutPixel(row, x, 0xAA, 0xBB, 0xCC, 0xFF);
+    }
+    tex.EndCpuWriteBase();
+
+    const TransferStats afterWrite = SnapshotTransferStats();
+    CHECK(afterWrite.readbacks == base.readbacks); // 纯覆写不读旧内容
+    const auto pending = tex.PendingUploads();
+    REQUIRE(pending.size() == 1);
+    CHECK(SameRect(pending[0], dest.left, dest.top, dest.right, dest.bottom));
+    REQUIRE(tex.EnsureGpu());
+    const TransferStats afterUpload = SnapshotTransferStats();
+    CHECK(afterUpload.uploads == afterWrite.uploads + 1);
+    CHECK(afterUpload.uploadBytes ==
+          afterWrite.uploadBytes +
+              static_cast<long long>(dest.get_width()) * dest.get_height() * 4);
+
+    // 读取矩形 staging：只物化请求的矩形，返回整层基址但不触发整层回读。
+    REQUIRE(f.Device.FillRect(*tex.Gpu(), 0, 0, w, h, 0xFF112233u, true, 0));
+    tex.MarkGpuModifiedRect(tTVPRect(0, 0, w, h));
+    const tTVPRect readRect(2, 1, 6, 5);
+    const TransferStats beforeRead = SnapshotTransferStats();
+    tex.MaterializeCpuReadRect(readRect);
+    const void *readBase = tex.CpuReadBase();
+    REQUIRE(readBase != nullptr);
+    const TransferStats afterRead = SnapshotTransferStats();
+    CHECK(afterRead.readbacks == beforeRead.readbacks + 1);
+    CHECK(afterRead.readbackBytes ==
+          beforeRead.readbackBytes +
+              static_cast<long long>(readRect.get_width()) *
+                  readRect.get_height() * 4);
+    // 请求矩形内是 GPU 新值，矩形外保留旧 CPU 值（未回读）。
+    const auto *row = static_cast<const uint8_t *>(readBase) +
+        static_cast<size_t>(readRect.top) * static_cast<size_t>(tex.GetPitch());
+    CHECK(PixelAt(row, readRect.left) == 0xFF112233u);
+}

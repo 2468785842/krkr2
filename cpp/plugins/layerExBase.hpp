@@ -161,6 +161,13 @@ struct layerExBase_GL {
         reset();
     }
 
+    // レイヤ画素バッファを常時保持する必要がある派生だけ true（LayerExDraw の
+    // blend2d コンテキスト）。LayerExMovie は GPU コピー、LayerExRaster は
+    // メソッド内の staging スコープで取得するので、ここで毎回
+    // GetMainImagePixelBufferForWrite を呼ぶと GPU 常駐レイヤを無駄に
+    // 回読してしまう。
+    virtual bool needsLayerBuffer() const { return false; }
+
     virtual void reset() {
         _width = (GeometryT)_this->GetWidth();
         _height = (GeometryT)_this->GetHeight();
@@ -169,9 +176,12 @@ struct layerExBase_GL {
         // 副本，缓冲照样可写；不要再加"是不是某个渲染后端"的后端判据，否则
         // LayerExRaster/LayerExDraw 会在 GPU 后端下静默不画。见
         // 2026-12-09-issoftware-forwarding.md 的 G7 记录。
-        if(TVPGetRenderManager()->CanAccessLayerPixels()) {
+        _pitch = (PitchT)_this->GetMainImagePixelBufferPitch();
+        if(needsLayerBuffer() &&
+           TVPGetRenderManager()->CanAccessLayerPixels()) {
             _buffer = (BufferT)_this->GetMainImagePixelBufferForWrite();
-            _pitch = (PitchT)_this->GetMainImagePixelBufferPitch();
+        } else {
+            _buffer = nullptr;
         }
         _clipLeft = (GeometryT)_this->GetClipLeft();
         _clipTop = (GeometryT)_this->GetClipTop();

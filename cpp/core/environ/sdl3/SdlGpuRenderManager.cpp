@@ -2018,6 +2018,105 @@ namespace krkr::sdl::gpu {
                     RefuseCpuComposition(method, rctar, "OperateRect");
                 }
             }
+            bool ApplyLightContrast(iTVPTexture2D *target,
+                                    const uint8_t table[256]) override {
+                auto *dst = AsHybrid(target);
+                if(!dst || dst->GetFormat() != TVPTextureFormat::RGBA) {
+                    NoteFallback(FallbackKind::NotHybrid, "ApplyLightContrast");
+                    return false;
+                }
+                if(!gpu) {
+                    ReportDeviceFallback("ApplyLightContrast", "no GPU device");
+                    return false;
+                }
+                if(!dst->EnsureGpu()) {
+                    ReportDeviceFallback("ApplyLightContrast",
+                                         gpu->LastError());
+                    return false;
+                }
+                uint8_t tables[768];
+                for(int i = 0; i < 256; ++i) {
+                    tables[i] = table[i];
+                    tables[256 + i] = table[i];
+                    tables[512 + i] = table[i];
+                }
+                const int w = dst->GetWidth();
+                const int h = dst->GetHeight();
+                if(!gpu->Filter(*dst->Gpu(),
+                                krkr::sdl::gpu::FilterOp::LightContrast, 0, 0,
+                                w, h, tables, 0)) {
+                    ReportDeviceFallback("ApplyLightContrast",
+                                         gpu->LastError());
+                    return false;
+                }
+                MarkGpuDrawRect(dst, tTVPRect(0, 0, w, h));
+                NoteTakeover("ApplyLightContrast");
+                return true;
+            }
+
+            bool ApplyGaussianBlur(iTVPTexture2D *target, int radius,
+                                   const float *weights) override {
+                auto *dst = AsHybrid(target);
+                if(!dst || dst->GetFormat() != TVPTextureFormat::RGBA) {
+                    NoteFallback(FallbackKind::NotHybrid, "ApplyGaussianBlur");
+                    return false;
+                }
+                if(!gpu) {
+                    ReportDeviceFallback("ApplyGaussianBlur", "no GPU device");
+                    return false;
+                }
+                if(!dst->EnsureGpu()) {
+                    ReportDeviceFallback("ApplyGaussianBlur", gpu->LastError());
+                    return false;
+                }
+                if(!gpu->GaussianBlur(*dst->Gpu(), radius, weights)) {
+                    ReportDeviceFallback("ApplyGaussianBlur", gpu->LastError());
+                    return false;
+                }
+                MarkGpuDrawRect(
+                    dst, tTVPRect(0, 0, dst->GetWidth(), dst->GetHeight()));
+                NoteTakeover("ApplyGaussianBlur");
+                return true;
+            }
+
+            // 9-patch：九区拉伸/拷贝全部在 GPU 上完成（见 Device::Patch9）。
+            bool Copy9Patch(iTVPTexture2D *dstTex, iTVPTexture2D *srcTex,
+                            tjs_int srcWidth, tjs_int srcHeight,
+                            tjs_int dstWidth, tjs_int dstHeight,
+                            const tTVPRect &scale) override {
+                auto *dst = AsHybrid(dstTex);
+                auto *src = AsHybrid(srcTex);
+                if(!dst || !src || dst->GetFormat() != TVPTextureFormat::RGBA ||
+                   src->GetFormat() != TVPTextureFormat::RGBA) {
+                    NoteFallback(FallbackKind::NotHybrid, "Copy9Patch");
+                    return false;
+                }
+                if(!gpu) {
+                    ReportDeviceFallback("Copy9Patch", "no GPU device");
+                    return false;
+                }
+                if(!dst->EnsureGpu() || !src->EnsureGpu()) {
+                    ReportDeviceFallback("Copy9Patch", gpu->LastError());
+                    return false;
+                }
+                krkr::sdl::gpu::Patch9Geometry geometry;
+                geometry.SrcWidth = static_cast<int>(srcWidth);
+                geometry.SrcHeight = static_cast<int>(srcHeight);
+                geometry.DstWidth = static_cast<int>(dstWidth);
+                geometry.DstHeight = static_cast<int>(dstHeight);
+                geometry.ScaleLeft = static_cast<int>(scale.left);
+                geometry.ScaleTop = static_cast<int>(scale.top);
+                geometry.ScaleRight = static_cast<int>(scale.right);
+                geometry.ScaleBottom = static_cast<int>(scale.bottom);
+                if(!gpu->Patch9(*dst->Gpu(), *src->Gpu(), geometry)) {
+                    ReportDeviceFallback("Copy9Patch", gpu->LastError());
+                    return false;
+                }
+                MarkGpuDrawRect(dst, tTVPRect(0, 0, dstWidth, dstHeight));
+                NoteTakeover("Copy9Patch");
+                return true;
+            }
+
             // t40：预判一次 OperateRect。**复用同一份派发**：把查询标记打开后
             // 调自己的 OperateRect，Try* 会在落笔前 return true、软件出口直接
             // 返回；回退类别由 NoteFallback 记进 Query()。
@@ -3771,9 +3870,14 @@ namespace krkr::sdl::gpu {
                 // 模式逐字复刻 ImageOps::resizeNearest 的 double 映射，
                 // 与软件逐字节相同。
                 ResampledSource resampled;
+                // 翻转（倒置源矩形）用绝对值算源尺寸：否则 sh 为负会让
+                // nearestScaled 误判成"需要缩放"，把同尺寸翻转吞成
+                // NothingToDraw。
+                const int rawSrcW = std::abs(rcsrc.right - rcsrc.left);
+                const int rawSrcH = std::abs(rcsrc.bottom - rcsrc.top);
                 const bool nearestScaled = StretchTypeValue() == 0 &&
-                    (rdst.get_width() != rcsrc.get_width() ||
-                     rdst.get_height() != rcsrc.get_height());
+                    (rdst.get_width() != rawSrcW ||
+                     rdst.get_height() != rawSrcH);
                 if(NeedsWeightedScale(rdst, rcsrc) || nearestScaled) {
                     const ResampleOutcome outcome = TryGpuWeightedResample(
                         method, tar, textures[0].first, rdst, rcsrc, resampled);

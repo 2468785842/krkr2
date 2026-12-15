@@ -197,3 +197,28 @@ game-compat 测量记录加迁移期提示。
 - t32 同步 t27–t31 最终结果到 `render-presentation.md`（基线 `5b5b8e11…`/498/170 cases、SD 跨尺寸与
   17 类拒绝分类、tslm 门限、imageops/window_perf、--lead=180、低优遗留 L1/L2/kKinds）与本 note（落地
   表、验证证据、限制）；docs/README 与 .agents/README 索引状态更新为 t29 PASS/t31 pass。
+
+## 10. 2026-12-15 Phase 0/2–6（GPU 常驻与 CPU 供给收敛，本地）
+
+- Phase 0：`TransferSource`/`TransferSourceScope` 归因，`TransferStats` 增加来源数组与供给矩形计数，
+  `FormatGpuStats` 追加 `uploadSources=`/`readbackSources=`；呈现、字形图集、文字合成、CPU 像素访问
+  与帧捕获均按来源记账。
+- Phase 2：`Texture` CPU 镜像惰性化（`EnsurePixels`/`HasCpuMirror`），`HybridTexture` 删除 1MB
+  阈值、全尺寸释放镜像；`Update` 整层覆盖不再回读；`GetPoint`/`SetPoint` 1x1 物化；
+  `SnapshotScratch` 分 RGBA/Gray。
+- Phase 3：`Copy9Patch`→`Device::Patch9` + `gpu_patch9.frag`（CPU 九区分支删除，golden 逐字节对拍）；
+  `UDFlip`/`LRFlip` 走 GPU 基础实现 + 自拷贝快照，修正倒置源矩形最近邻缩放误判；`Layer.light`
+  查表 GPU 化（`FilterOp::LightContrast` op 11）；`Layer.gaussianBlur`→`gpu_gauss.frag` 两趟。
+- Phase 4：新增 `iTVPTexture2D` staging 基址接口与 `tTJSNI_BaseLayer` 的
+  `BeginMainImagePixelBufferWrite`/`EndMainImagePixelBufferWrite`/`GetMainImagePixelBufferRect`、
+  `tTVPMainImageWriteScope`；迁移 `LayerExImage`、`LayerExAreaAverage`、`shrinkCopy`、`AlphaMovie`、
+  `layerExBTOA`、`layerExBase_GL`/`layerExMovie`/`LayerExRaster` 与 motionplayer
+  `loadPSBResourceToLayer`/debug rect/`captureCanvas`（GPU→GPU Copy）；`layerExDraw` blend2d 保留为
+  显式 CPU 边界。
+- Phase 5：`tTVPGlyphAtlas` 支持 RGBA `FullColored` 页（独立 RGBA 图集，按 Identity 缓存）；
+  `InternalBlendText` 彩色字形优先命中图集；`RepackPage` 改 staging 缓冲 + 分块 `Update` 并归因
+  `GlyphAtlas`；`Consolidate` 字节记账按 1/4 B/px。
+- Phase 6：更新 `docs/subsystems/render-presentation.md` 与决定 note/log（删除 1MB 阈值、CPU 9-patch
+  分支、旧上传归因等过时表述）；新增单测 Copy9Patch golden、GPU 翻转、Layer.light/gaussianBlur 公式、
+  staging 基址/读矩形、RGBA 字形图集。本地 macOS arm64 Release：`ctest` 508/508、0 failed、SKIP 0；
+  Python `game-smoke` 228/228（Python 3.13）。未推送 CI；未重跑真实游戏 steps/tslm 与 Windows/Linux。

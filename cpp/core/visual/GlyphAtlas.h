@@ -48,6 +48,8 @@ struct tTVPGlyphAtlasConfig {
     int sizeLadderBottom = 64;
     //! 显式指定起始页边长（0 = 自适应）；主要给夹具与将来的"首屏估算"用。
     int firstPageSide = 0;
+    //! true = 多色字形（RGBA 页，4 字节/像素）；false = Gray 覆盖率页（R8）。
+    bool FullColored = false;
 };
 
 //---------------------------------------------------------------------------
@@ -179,6 +181,7 @@ private:
     tjs_uint64 _frame = 0;
     int _pageSide = 0; //!< 当前选定的页边长（自适应后固定，t41）
     tjs_uint64 _generation = 1;
+    int _bytesPerPixel = 1;
     tTVPGlyphAtlasStats _stats;
 };
 
@@ -191,8 +194,10 @@ private:
  * 关闭图集（`TVPGlyphAtlasLookup` 直接返回 false，调用方走单纹理回退）。
  */
 tTVPGlyphAtlas *TVPGetGlyphAtlas();
+//! 多色字形（RGBA）专用图集：与 Gray 图集分开管理，键同为 Identity。
+tTVPGlyphAtlas *TVPGetGlyphAtlasRGBA();
 
-//! 字形进图集；返回 false 表示该走单纹理回退（图集关闭 / 多色 / 放不下）。
+//! 字形进图集；返回 false 表示该走单纹理回退（图集关闭 / 放不下）。
 bool TVPGlyphAtlasLookup(tTVPCharacterData *data, tTVPGlyphAtlasRegion &out);
 
 //! 整清：字体重映射、Unmap、低内存、最小化、设备 Reset 都要调用（幂等）。

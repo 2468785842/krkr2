@@ -1601,15 +1601,6 @@ public:
         if(currentFrame.rgba.empty())
             return frame;
 
-        // Write straight into the CPU image; the GPU backend keeps the image
-        // in a texture only, so there is nothing to write there.
-        auto *pixels =
-            static_cast<tjs_uint8 *>(src->GetMainImagePixelBufferForWrite());
-        const tjs_int pitch = src->GetMainImagePixelBufferPitch();
-        if(!pixels || pitch == 0)
-            TVPThrowExceptionMessage(
-                TJS_W("AlphaMovie requires a software render manager "
-                      "(layer image is not in CPU memory)"));
         const long left = std::max(0L, static_cast<long>(left_));
         const long top = std::max(0L, static_cast<long>(top_));
         const long copyWidth =
@@ -1620,6 +1611,18 @@ public:
                      static_cast<long>(currentFrame.frameHeight));
         if(copyWidth <= 0 || copyHeight <= 0)
             return frame;
+        // 解码帧整块覆盖目标矩形：staging 只按这块矩形标脏，不必回读旧帧。
+        tTVPMainImageWriteScope scope(
+            src,
+            tTVPRect(static_cast<tjs_int>(left), static_cast<tjs_int>(top),
+                     static_cast<tjs_int>(left + copyWidth),
+                     static_cast<tjs_int>(top + copyHeight)),
+            false);
+        auto *pixels = static_cast<tjs_uint8 *>(scope.Buffer);
+        const tjs_int pitch = src->GetMainImagePixelBufferPitch();
+        if(!pixels || pitch == 0)
+            TVPThrowExceptionMessage(
+                TJS_W("AlphaMovie cannot access the layer image buffer"));
         for(long y = 0; y < copyHeight; y++) {
             std::memcpy(pixels + (top + y) * pitch + left * 4,
                         currentFrame.rgba.data() +

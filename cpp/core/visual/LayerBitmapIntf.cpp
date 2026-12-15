@@ -1168,72 +1168,16 @@ bool iTVPBaseBitmap::Copy9Patch(const iTVPBaseBitmap *ref, tTVPRect &margin) {
     if(dw < (w - 2) || dh < (h - 2))
         return false;
 
-    if(!TVPGetRenderManager()->IsSoftware()) {
-        static iTVPRenderMethod *method =
-            TVPGetRenderManager()->GetRenderMethod("Copy");
-        iTVPTexture2D *reftex = GetTexture();
-        tTVPRect rcdest(0, 0, dw, dh);
-        iTVPTexture2D *dsttex =
-            GetTextureForRender(method->IsBlendTarget(), &rcdest);
-        tRenderTexRectArray::Element src_tex;
-        tRenderTexRectArray srctex(&src_tex, 1);
-        src_tex.first = ref->GetTexture();
-        if(margin.top > 0) {
-            src_tex.second.top = 0;
-            src_tex.second.bottom = margin.top;
-            tTVPRect rect(0, 0, 0, margin.top);
-            if(margin.left > 0) { // LT
-                src_tex.second.left = 0;
-                src_tex.second.right = margin.left;
-                rect.left = 0;
-                rect.bottom = margin.left;
-                TVPGetRenderManager()->OperateRect(method, dsttex, reftex, rect,
-                                                   srctex);
-            }
-            if(margin.get_width() > 0) { // T
-                src_tex.second.left = margin.left;
-                src_tex.second.right = margin.right;
-                TVPGetRenderManager()->OperateRect(
-                    method, dsttex, reftex,
-                    tTVPRect(margin.left, 0, dw - margin.right, margin.top),
-                    srctex);
-            }
-            if(margin.right < w) { // RT
-                src_tex.second.left = margin.right;
-                src_tex.second.right = w;
-                TVPGetRenderManager()->OperateRect(
-                    method, dsttex, reftex,
-                    tTVPRect(dw - margin.right, 0, dw, margin.top), srctex);
-            }
-        }
-        if(margin.get_height() > 0) {
-            if(margin.left > 0) { // L
-                src_tex.second.left = 0;
-                src_tex.second.top = margin.top;
-                src_tex.second.right = margin.left;
-                src_tex.second.bottom = margin.bottom;
-                TVPGetRenderManager()->OperateRect(
-                    method, dsttex, reftex,
-                    tTVPRect(0, margin.top, margin.left, dh - margin.bottom),
-                    srctex);
-            }
-            if(margin.get_width() > 0) { // C
-                ;
-            }
-        }
-        return false; // TODO implement universal version
-    }
-
+    // 标记边框的解析要读源位图四边（整数像素扫描）；源是 UI 尺寸的小图，
+    // 读取走显式 CPU 像素物化，真正的九区拉伸/拷贝交给 GPU 管理器完成。
     const auto *src = (const tjs_uint32 *)ref->GetScanLine(0);
     tjs_int pitch = ref->GetPitchBytes() / sizeof(tjs_uint32);
     const auto *srcbottom = (const tjs_uint32 *)ref->GetScanLine(h - 1);
     tTVPRect scale(-1, -1, -1, -1);
     margin = tTVPRect(-1, -1, -1, -1);
-    tTVPARGB<tjs_uint8> hor, ver;
     for(tjs_int x = 1; x < (w - 1); x++) {
         if(scale.left == -1 && (src[x] & 0xff000000) == 0xff000000) {
             scale.left = x;
-            hor = src[x];
         } else if(scale.left != -1 && scale.right == -1 &&
                   (src[x] & 0xff000000) == 0) {
             scale.right = x;
@@ -1253,7 +1197,6 @@ bool iTVPBaseBitmap::Copy9Patch(const iTVPBaseBitmap *ref, tTVPRect &margin) {
     for(tjs_int y = 1; y < (h - 1); y++) {
         if(scale.top == -1 && (src[y * pitch] & 0xff000000) == 0xff000000) {
             scale.top = y;
-            ver = src[y * pitch];
         } else if(scale.top != -1 && scale.bottom == -1 &&
                   (src[y * pitch] & 0xff000000) == 0) {
             scale.bottom = y;
@@ -1275,132 +1218,10 @@ bool iTVPBaseBitmap::Copy9Patch(const iTVPBaseBitmap *ref, tTVPRect &margin) {
        scale.bottom == -1)
         return false;
 
-    const tjs_int src_left_width = scale.left - 1;
-    const tjs_int src_right_width = w - 1 - scale.right;
-    const tjs_int dst_center_width = dw - src_left_width - src_right_width;
-    const tjs_int src_center_width = scale.right - scale.left;
-    const tjs_int src_top_height = scale.top - 1;
-    const tjs_int src_bottom_height = h - 1 - scale.bottom;
-    const tjs_int src_center_height = scale.bottom - scale.top;
-    const tjs_int dst_center_height = dh - src_top_height - src_bottom_height;
-    const tjs_int src_center_step = (src_center_width << 16) / dst_center_width;
-
-    auto *dst = (tjs_uint32 *)GetScanLineForWrite(0);
-    tjs_int dpitch = GetPitchBytes() / sizeof(tjs_uint32);
-    const tjs_uint32 *s1 = src + pitch + 1;
-    const tjs_uint32 *s2 = src + pitch + scale.right;
-    tjs_uint32 *d1 = dst;
-    tjs_uint32 *d2 = dst + src_left_width + dst_center_width;
-    // 上側左右端のコピー
-    for(tjs_int y = 0; y < src_top_height; y++) {
-        memcpy(d1, s1, src_left_width * sizeof(tjs_uint32));
-        memcpy(d2, s2, src_right_width * sizeof(tjs_uint32));
-        d1 += dpitch;
-        s1 += pitch;
-        d2 += dpitch;
-        s2 += pitch;
-    }
-    // 上側中間
-    const tjs_uint32 *s3 = src + pitch + scale.left;
-    tjs_uint32 *d3 = dst + src_left_width;
-    if(src_center_width == 1) { // コピー元の幅が1の時はその色で塗りつぶす
-        for(tjs_int y = 0; y < src_top_height; y++) {
-            TVPFillARGB(d3, dst_center_width, *s3);
-            d3 += dpitch;
-            s3 += pitch;
-        }
-    }
-    // else if( v.r == 0 ) { /* scale */ } else if( v.r == 255 ) { /*
-    // repeate */ } else { /* mirror */}
-    else { // scale
-        for(tjs_int y = 0; y < src_top_height;
-            y++) { // 縦方向はブレンドしないので高速化出来るが……
-            TVPInterpStretchCopy(d3, dst_center_width, s3, s3, 0, 0,
-                                 src_center_step);
-            d3 += dpitch;
-            s3 += pitch;
-        }
-    }
-    // 中間位置
-    // s1 s2 s3 d1 d2 d3 は、中間位置を指しているはず
-    if(src_center_height == 1) {
-        // 中間位置の両端
-        for(tjs_int y = 0; y < dst_center_height; y++) {
-            memcpy(d1, s1, src_left_width * sizeof(tjs_uint32));
-            memcpy(d2, s2, src_right_width * sizeof(tjs_uint32));
-            d1 += dpitch;
-            d2 += dpitch;
-        }
-        // 中間位置の真ん中
-        if(src_center_width == 1) {
-            for(tjs_int y = 0; y < dst_center_height; y++) {
-                TVPFillARGB(d3, dst_center_width, *s3);
-                d3 += dpitch;
-            }
-        } else {
-            for(tjs_int y = 0; y < dst_center_height; y++) {
-                TVPInterpStretchCopy(d3, dst_center_width, s3, s3, 0, 0,
-                                     src_center_step);
-                d3 += dpitch;
-            }
-        }
-    } else {
-        tTVPRect cliprect(0, 0, dw, dh);
-        { // 左側
-            tTVPRect srcrect(1, scale.top, scale.left, scale.bottom);
-            tTVPRect dstrect(0, src_top_height, src_left_width,
-                             (src_top_height + dst_center_height));
-            TVPResampleImage(cliprect, this, dstrect, ref, srcrect,
-                             stSemiFastLinear, 0.0f, bmCopy, 255, false);
-        }
-        { // 中間
-            tTVPRect srcrect(scale.left, scale.top, scale.right, scale.bottom);
-            tTVPRect dstrect(src_left_width, src_top_height,
-                             src_left_width + dst_center_width,
-                             src_top_height + dst_center_height);
-            TVPResampleImage(cliprect, this, dstrect, ref, srcrect,
-                             stSemiFastLinear, 0.0f, bmCopy, 255, false);
-        }
-        { // 右側
-            tTVPRect srcrect(scale.right, scale.top, w - 1, scale.bottom);
-            tTVPRect dstrect(dw - src_right_width, src_top_height, dw,
-                             src_top_height + dst_center_height);
-            TVPResampleImage(cliprect, this, dstrect, ref, srcrect,
-                             stSemiFastLinear, 0.0f, bmCopy, 255, false);
-        }
-    }
-
-    // 下側左右端のコピー
-    s1 = src + pitch * scale.bottom + 1;
-    s2 = src + pitch * scale.bottom + scale.right;
-    d1 = dst + dpitch * (dh - src_bottom_height);
-    d2 = dst + dpitch * (dh - src_bottom_height) + src_left_width +
-        dst_center_width;
-    for(tjs_int y = 0; y < src_bottom_height; y++) {
-        memcpy(d1, s1, src_left_width * sizeof(tjs_uint32));
-        memcpy(d2, s2, src_right_width * sizeof(tjs_uint32));
-        d1 += dpitch;
-        s1 += pitch;
-        d2 += dpitch;
-        s2 += pitch;
-    }
-    // 下側中間
-    s3 = src + pitch * scale.bottom + scale.left;
-    d3 = dst + dpitch * (dh - src_bottom_height) + src_left_width;
-    if(src_center_width == 1) { // コピー元の幅が1の時はその色で塗りつぶす
-        for(tjs_int y = 0; y < src_bottom_height; y++) {
-            TVPFillARGB(d3, dst_center_width, *s3);
-            d3 += dpitch;
-            s3 += pitch;
-        }
-    } else { // scale
-        for(tjs_int y = 0; y < src_bottom_height; y++) {
-            TVPInterpStretchCopy(d3, dst_center_width, s3, s3, 0, 0,
-                                 src_center_step);
-            d3 += dpitch;
-            s3 += pitch;
-        }
-    }
+    iTVPRenderManager *manager = GetRenderManager();
+    if(!manager->Copy9Patch(GetTexture(), ref->GetTexture(), w, h, dw, dh,
+                            scale))
+        return false;
     return true;
 }
 //---------------------------------------------------------------------------
@@ -4505,40 +4326,6 @@ bool iTVPBaseBitmap::DoBoxBlurForAlpha(const tTVPRect &rect,
     return InternalDoBoxBlur(rect, area, true);
 }
 //---------------------------------------------------------------------------
-void tTVPBaseBitmap::UDFlip(const tTVPRect &rect) {
-    // up-down flip for given rectangle
-
-    if(rect.left < 0 || rect.top < 0 || rect.right > (tjs_int)GetWidth() ||
-       rect.bottom > (tjs_int)GetHeight())
-        TVPThrowExceptionMessage(TVPSrcRectOutOfBitmap);
-
-    tjs_int h = (rect.bottom - rect.top) / 2;
-    tjs_int w = rect.right - rect.left;
-    tjs_int pitch = GetPitchBytes();
-    auto *l1 = (tjs_uint8 *)GetScanLineForWrite(rect.top);
-    auto *l2 = (tjs_uint8 *)GetScanLineForWrite(rect.bottom - 1);
-
-    if(Is32BPP()) {
-        // 32bpp
-        l1 += rect.left * sizeof(tjs_uint32);
-        l2 += rect.left * sizeof(tjs_uint32);
-        while(h--) {
-            TVPSwapLine32((tjs_uint32 *)l1, (tjs_uint32 *)l2, w);
-            l1 += pitch;
-            l2 -= pitch;
-        }
-    } else {
-        // 8bpp
-        l1 += rect.left;
-        l2 += rect.left;
-        while(h--) {
-            TVPSwapLine8(l1, l2, w);
-            l1 += pitch;
-            l2 -= pitch;
-        }
-    }
-}
-
 void iTVPBaseBitmap::UDFlip(const tTVPRect &rect) {
     // up-down flip for given rectangle
 
@@ -4556,35 +4343,6 @@ void iTVPBaseBitmap::UDFlip(const tTVPRect &rect) {
         rect, tRenderTexRectArray(src_tex));
 }
 //---------------------------------------------------------------------------
-void tTVPBaseBitmap::LRFlip(const tTVPRect &rect) {
-    // left-right flip
-    if(rect.left < 0 || rect.top < 0 || rect.right > (tjs_int)GetWidth() ||
-       rect.bottom > (tjs_int)GetHeight())
-        TVPThrowExceptionMessage(TVPSrcRectOutOfBitmap);
-
-    tjs_int h = rect.bottom - rect.top;
-    tjs_int w = rect.right - rect.left;
-
-    tjs_int pitch = GetPitchBytes();
-    auto *line = (tjs_uint8 *)GetScanLineForWrite(rect.top);
-
-    if(Is32BPP()) {
-        // 32bpp
-        line += rect.left * sizeof(tjs_uint32);
-        while(h--) {
-            TVPReverse32((tjs_uint32 *)line, w);
-            line += pitch;
-        }
-    } else {
-        // 8bpp
-        line += rect.left;
-        while(h--) {
-            TVPReverse8(line, w);
-            line += pitch;
-        }
-    }
-}
-
 void iTVPBaseBitmap::LRFlip(const tTVPRect &rect) {
     // left-right flip
     if(rect.left < 0 || rect.top < 0 || rect.right > (tjs_int)GetWidth() ||

@@ -395,7 +395,7 @@ namespace layer_ex_image {
      * The clipped BGRA span of a layer, for writing. The image only lives in
      * the texture when a GPU render manager is active (layerExRaster policy).
      */
-    Pixels RequireWritablePixels(tTJSNI_Layer *layer) {
+    Pixels RequireWritablePixels(tTJSNI_Layer *layer, void *base) {
         Pixels px;
         if(!layer || !layer->GetHasImage())
             TVPThrowExceptionMessage(
@@ -420,15 +420,12 @@ namespace layer_ex_image {
             px.width = px.height = 0;
             return px;
         }
-        BYTE *base =
-            static_cast<BYTE *>(layer->GetMainImagePixelBufferForWrite());
         const long pitch =
             static_cast<long>(layer->GetMainImagePixelBufferPitch());
         if(!base || pitch == 0)
             TVPThrowExceptionMessage(
-                TJS_W("layerExImage requires a software render manager "
-                      "(layer image is not in CPU memory)"));
-        px.buffer = base + top * pitch + left * 4;
+                TJS_W("layerExImage cannot access the layer image buffer"));
+        px.buffer = static_cast<BYTE *>(base) + top * pitch + left * 4;
         px.pitch = pitch;
         px.width = width;
         px.height = height;
@@ -463,45 +460,64 @@ public:
                reinterpret_cast<iTJSNativeInstance **>(&layer))))
             TVPThrowExceptionMessage(TJS_W("layerExImage: not a Layer"));
         native = layer;
-        pixels = layer_ex_image::RequireWritablePixels(layer);
-    }
-
-    // ルックアップテーブル反映（TJS には出力しない内部処理）
-    void lut(layer_ex_image::BYTE *pLut) {
-        layer_ex_image::ApplyLut(pixels, pLut);
+        pixels = Pixels{};
     }
 
     /** 明度とコントラスト */
     void light(int brightness, int contrast) {
-        layer_ex_image::Light(pixels, brightness, contrast);
-        redraw();
+        runClipped([&](const Pixels &px) {
+            layer_ex_image::Light(px, brightness, contrast);
+        });
     }
 
     /** 色相と彩度 */
     void colorize(int hue, int sat, double blend) {
-        layer_ex_image::Colorize(pixels, hue, sat, blend);
-        redraw();
+        runClipped([&](const Pixels &px) {
+            layer_ex_image::Colorize(px, hue, sat, blend);
+        });
     }
 
     /** 色相と彩度と輝度調整 */
     void modulate(int hue, int saturation, int luminance) {
-        layer_ex_image::Modulate(pixels, hue, saturation, luminance);
-        redraw();
+        runClipped([&](const Pixels &px) {
+            layer_ex_image::Modulate(px, hue, saturation, luminance);
+        });
     }
 
     /** ノイズ追加 */
     void noise(int level) {
-        layer_ex_image::Noise(pixels, level);
-        redraw();
+        runClipped([&](const Pixels &px) { layer_ex_image::Noise(px, level); });
     }
 
     /** グレースケールのホワイトノイズ生成 */
     void generateWhiteNoise() {
-        layer_ex_image::GenerateWhiteNoise(pixels);
-        redraw();
+        runClipped(
+            [&](const Pixels &px) { layer_ex_image::GenerateWhiteNoise(px); });
     }
 
 private:
+    template <typename Fn>
+    void runClipped(Fn &&fn) {
+        if(!native)
+            TVPThrowExceptionMessage(TJS_W("layerExImage: not a Layer"));
+        const tTVPRect clip(static_cast<tjs_int>(native->GetClipLeft()),
+                            static_cast<tjs_int>(native->GetClipTop()),
+                            static_cast<tjs_int>(native->GetClipLeft() +
+                                                 native->GetClipWidth()),
+                            static_cast<tjs_int>(native->GetClipTop() +
+                                                 native->GetClipHeight()));
+        {
+            tTVPMainImageWriteScope scope(native, clip, true);
+            Pixels px =
+                layer_ex_image::RequireWritablePixels(native, scope.Buffer);
+            if(px.width > 0 && px.height > 0) {
+                pixels = px;
+                fn(px);
+            }
+        }
+        redraw();
+    }
+
     void redraw() {
         const tTVPRect rc(static_cast<tjs_int>(native->GetClipLeft()),
                           static_cast<tjs_int>(native->GetClipTop()),

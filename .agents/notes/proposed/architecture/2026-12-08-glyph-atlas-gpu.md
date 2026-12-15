@@ -1,10 +1,11 @@
 # 文字合成上 GPU：字形图集与算子接管设计
 
-Status: proposed（图集已落地，剩余真实游戏采帧/收敛估计）
+Status: proposed（图集已落地，含 Gray 与 RGBA 多色页；剩余真实游戏采帧/收敛估计）
 
 > **2026-12-15 现状**：GPU 唯一后端已落地（t22），软件渲染管理器删除；单测里以软件管理器为
 > oracle 的图集/文字断言已迁到 golden 字节（t16/t17），软件侧对照数字只作历史。图集默认开与
-> 小页策略不变；剩余仍是真实游戏采帧与收敛估计。见
+> 小页策略不变；Phase 5 增补 RGBA `FullColored` 字形页（独立 RGBA 图集，按 Identity 缓存），
+> `RepackPage` 改临时缓冲 + 分块 `Update` 归因 `GlyphAtlas`。剩余仍是真实游戏采帧与收敛估计。见
 > [GPU 唯一渲染后端：决定与落地结果](../../implemented/architecture/2026-12-14-gpu-only-renderer-decision.md)。
 
 实现落点、接缝核对与逐像素验收工具记在 [同名过程记录](2026-12-08-glyph-atlas-gpu.log.md)。

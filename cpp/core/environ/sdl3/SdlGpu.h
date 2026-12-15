@@ -43,6 +43,8 @@ namespace krkr::sdl::gpu {
     const char *UploadOriginName(UploadOrigin origin);
     constexpr int kUploadOriginCount = static_cast<int>(UploadOrigin::Count);
 
+    // 传输来源归因见 visual/RenderManager.h 的 krkr::render::TransferSource。
+
     struct TransferStats {
         // 尺寸分档上界：16KB / 64KB / 256KB / 1MB / 4MB，最后一档是 >=4MB。
         // 目的是把"还剩多少次整层搬运"从次数细化到尺寸：字形级传输落在前两
@@ -80,6 +82,14 @@ namespace krkr::sdl::gpu {
         long long supplyUploadMaxItems = 0;
         long long uploadBuckets[BucketCount] = {};
         long long readbackBuckets[BucketCount] = {};
+        // 按触发来源拆分（Phase 0，见 TransferSource）。
+        long long uploadSources[krkr::render::kTransferSourceCount] = {};
+        long long uploadSourceBytes[krkr::render::kTransferSourceCount] = {};
+        long long readbackSources[krkr::render::kTransferSourceCount] = {};
+        long long readbackSourceBytes[krkr::render::kTransferSourceCount] = {};
+        // 单次矩形上传的字节数（用于说明 DataSupply 供应上传的实际粒度）。
+        long long supplyUploadRectCount = 0;
+        long long supplyUploadRectBytes = 0;
     };
 
     // ---- P6 传输批量化（t3）----
@@ -327,6 +337,18 @@ namespace krkr::sdl::gpu {
     // 单纹理"读目标 + 整数运算"算子（sdl3/shaders/gpu_filter.frag），
     // 对应 RenderManager.cpp 注册的同名方法。逐位复刻 tvpgl.cpp 的整数写法；
     // 定点表（TVPDivTable / TVPRecipTable256_16 / gamma 表）原样上传。
+    // Copy9Patch 的几何（源/目标尺寸与由标记边框解析出的可拉伸区域）。
+    struct Patch9Geometry {
+        int SrcWidth = 0;
+        int SrcHeight = 0;
+        int DstWidth = 0;
+        int DstHeight = 0;
+        int ScaleLeft = 0;
+        int ScaleTop = 0;
+        int ScaleRight = 0;
+        int ScaleBottom = 0;
+    };
+
     enum class FilterOp {
         DoGrayScale, // DoGrayScale
         AdjustGamma, // AdjustGamma（tTVPGLGammaAdjustTempData 原表）
@@ -340,7 +362,10 @@ namespace krkr::sdl::gpu {
         // 趟（6/7）。
         GrayConstColorAlphaBlend = 8,
         GrayConstColorAlphaBlendD = 9,
-        GrayConstColorAlphaBlendA = 10
+        GrayConstColorAlphaBlendA = 10,
+        // Layer.light(brightness, contrast)：用 CPU 按精确 double 算式生成的
+        // 256 项查表替换 RGB，保留 alpha（避免 GPU 浮点与 double 差 1）。
+        LightContrast = 11
     };
 
     class Device;
@@ -426,6 +451,9 @@ namespace krkr::sdl::gpu {
         void *GpuHandle() const { return GpuTexture; }
         // 真正发生过的整张上传次数（单测用来断言"回读不再触发上传"）。
         [[nodiscard]] int UploadCount() const { return Uploads; }
+        // GPU-only 纹理默认不分配 CPU 镜像（Pixels 为空）；只有确实发生
+        // CPU 读写/整帧下载时才惰性分配。
+        [[nodiscard]] bool HasCpuMirror() const { return !Pixels.empty(); }
         // t23/F5：GPU 副本存在且内容有效（上传/批量提交成功）。批量供给上传失败
         // 后 GpuValid 被清掉，上层（HybridTexture::EnsureGpu 早退 / GpuCurrent
         // / GpuPresentationHandle）必须据此触发整层重传，不能把陈旧内容当最新。
@@ -446,6 +474,7 @@ namespace krkr::sdl::gpu {
             GpuValid = false;
             CpuValid = true;
         }
+        void EnsurePixels();
 
         Device *Owner;
         std::vector<uint8_t> Pixels;
@@ -524,11 +553,21 @@ namespace krkr::sdl::gpu {
         // 作废，下次使用整层重传）。缓存失效（窗口合成、图集等）由调用方负责。
         void NotifyCpuDirectWrite() { MarkCpuModified(); }
         uint32_t GetPoint(int x, int y) override {
-            EnsureCpu();
+            render::TransferSourceScope scope(
+                render::TransferSource::CpuPixelAccess, true);
+            EnsureCpuRect(tTVPRect(x, y, x + 1, y + 1));
             return Software->GetPoint(x, y);
         }
         void SetPoint(int x, int y, uint32_t clr) override {
-            EnsureCpu();
+            render::TransferSourceScope scope(
+                render::TransferSource::CpuPixelAccess, true);
+            if(cpuMissing) {
+                if(Software->AllocCpuPixels()) {
+                    cpuMissing = false;
+                    gpuNewer.Add(0, 0, static_cast<int>(Width),
+                                 static_cast<int>(Height));
+                }
+            }
             MarkCpuModifiedRect(tTVPRect(x, y, x + 1, y + 1));
             Software->SetPoint(x, y, clr);
         }
@@ -537,6 +576,8 @@ namespace krkr::sdl::gpu {
         krkr::render::TextureFrame GetPresentationFrame() override;
         // 需要 CPU 像素的消费者（无头宿主、截图）用它拿软件帧。
         krkr::render::TextureFrame GetSoftwarePresentationFrame() override {
+            render::TransferSourceScope scope(
+                render::TransferSource::FrameCapture, true);
             EnsureCpu();
             return Software->GetPresentationFrame();
         }
@@ -583,6 +624,11 @@ namespace krkr::sdl::gpu {
         // 现在仍会保证 CPU 镜像已分配（否则写指针是空的），只是不下载内容。
         void BeginCpuWrite(const tTVPRect &rc, bool materialize = true);
         void EndCpuWrite();
+        void *BeginCpuWriteBase(const tTVPRect &rc,
+                                bool materialize = true) override;
+        void EndCpuWriteBase() override;
+        void MaterializeCpuReadRect(const tTVPRect &rc) override;
+        const void *CpuReadBase() override;
         // 只物化 rc 这块矩形（GPU→CPU），其他待回读区域保持不动。
         void EnsureCpuRect(const tTVPRect &rc);
         // GPU 权威托管：GPU 副本最新期间允许释放 CPU 镜像，需要 CPU 像素时
@@ -836,6 +882,16 @@ namespace krkr::sdl::gpu {
         // 否则四舍六入五取偶）与软件逐位一致。失败返回 false。
         bool BoxBlur(Texture &dst, Texture &src, int sx, int sy, int sw, int sh,
                      int dx, int dy, int kw, int kh);
+
+        // 9-patch：按 geometry 把 src 的九块区域拉伸/拷贝到 dst。水平拉伸按
+        // TVPInterpStretchCopy、纵向中间区按 TVPResampleImage(stSemiFastLinear)
+        // 逐位复刻原 CPU 实现；全部在 GPU 上完成。失败返回 false。
+        bool Patch9(Texture &dst, Texture &src, const Patch9Geometry &geometry);
+
+        // Layer.gaussianBlur(radius, sigma)：可分离两趟 float 卷积，逐通道按
+        // CPU 实现的循环顺序累加并截断/钳制；weights 是 2*radius+1 个归一化
+        // 系数（CPU 侧生成）。
+        bool GaussianBlur(Texture &dst, int radius, const float *weights);
 
         // Filter/BoxBlur 用到的常驻表（按需上传；失败返回 nullptr）。
         const Texture *DivTable();

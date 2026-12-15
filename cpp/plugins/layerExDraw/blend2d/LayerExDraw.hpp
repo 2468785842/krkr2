@@ -1051,6 +1051,8 @@ protected:
  */
 class LayerExDraw : public layerExBase_GL {
 protected:
+    bool needsLayerBuffer() const override { return true; }
+
     // 情報保持用
     GeometryT width, height;
     BufferT buffer;

@@ -5,8 +5,9 @@ Status: proposed（历史记录，原位保留供源码/工具注释引用）
 > **最终结果（2026-12-15，t19 落地）**：软件渲染管理器已删除，`IsSoftwareBackend()`、
 > `TVPIsSoftwareRenderManager`、`TVPGetSoftwareRenderManager`、`SoftwarePassthrough` 随之删除；
 > **`IsSoftware()` 保留为纯语义查询**（唯一 GPU 管理器恒 true："CPU 读是否同步且权威"），
-> `IsGpuComposited()`/`CanAccessLayerPixels()` 也恒 true。9-patch 等仍经 `IsSoftware()` 走 CPU
-> 分支，S4 退出期回收不再是活动项。本页的 G7 事实与影响面清单保留为历史依据；决定与落地见
+> `IsGpuComposited()`/`CanAccessLayerPixels()` 也恒 true。2026-12-15 Phase 3 起 9-patch 绘制改为
+> GPU `Device::Patch9`（标记解析仍读源位图边缘），不再走 `IsSoftware()` 的 CPU 九区分支；S4
+> 退出期回收与 S6 9-patch 均已收口。本页的 G7 事实与影响面清单保留为历史依据；决定与落地见
 > [GPU 唯一渲染后端：决定与落地结果](../../implemented/architecture/2026-12-14-gpu-only-renderer-decision.md)。
 
 > **现状（2026-12-13）**：G7 已落地且**值未翻转**——`IsSoftware()` 仍如实报 true，拆的是

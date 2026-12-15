@@ -33,6 +33,12 @@ namespace {
             static_cast<unsigned>(side), TVPTextureFormat::Gray);
     }
 
+    iTVPTexture2D *DefaultRgbaPageFactory(int side) {
+        return TVPGetRenderManager()->CreateTexture2D(
+            nullptr, 0, static_cast<unsigned>(side),
+            static_cast<unsigned>(side), TVPTextureFormat::RGBA);
+    }
+
     // 判断空闲区域 r 能否放下 w×h；能放就切出左上角 (w,h)，把剩余部分拆成两条
     // 继续挂在空闲表里（右条 + 下条），尽量不浪费。
     bool SplitFreeRect(std::vector<tTVPRect> &free, std::size_t index, int w,
@@ -54,6 +60,7 @@ namespace {
 tTVPGlyphAtlas::tTVPGlyphAtlas(tTVPGlyphAtlasConfig config,
                                PageFactory factory) :
     _config(config), _factory(factory ? factory : &DefaultPageFactory) {
+    _bytesPerPixel = _config.FullColored ? 4 : 1;
     if(_config.maxPageSide <= 0)
         _config.maxPageSide = 1024;
     if(_config.largePageSide < _config.maxPageSide)
@@ -226,8 +233,9 @@ std::size_t tTVPGlyphAtlas::AddPage(int needSide) {
             continue;
         if(_stats.pages >= static_cast<tjs_uint64>(_config.maxPages))
             break;
-        const std::size_t pageBytes =
-            static_cast<std::size_t>(side) * static_cast<std::size_t>(side);
+        const std::size_t pageBytes = static_cast<std::size_t>(side) *
+            static_cast<std::size_t>(side) *
+            static_cast<std::size_t>(_bytesPerPixel);
         if(_stats.bytes + pageBytes > _config.budgetBytes) {
             // 这一档放不进预算，但更小的页可能放得进，继续试下一档。
             downgraded = true;
@@ -256,15 +264,19 @@ std::size_t tTVPGlyphAtlas::AddPage(int needSide) {
 
 //---------------------------------------------------------------------------
 bool tTVPGlyphAtlas::Consolidate(int needW, int needH) {
+    krkr::render::TransferSourceScope transferSource(
+        krkr::render::TransferSource::GlyphAtlas);
     const int gutter = _config.gutter;
-    const auto slot_bytes = [gutter](const tTVPRect &glyph) {
+    const auto slot_bytes = [this, gutter](const tTVPRect &glyph) {
         return static_cast<std::size_t>(glyph.get_width() + gutter * 2) *
-            static_cast<std::size_t>(glyph.get_height() + gutter * 2);
+            static_cast<std::size_t>(glyph.get_height() + gutter * 2) *
+            static_cast<std::size_t>(_bytesPerPixel);
     };
 
     // ① 存活负载（含 gutter）+ 新字形 + 25% 余量。
-    std::size_t payload =
-        static_cast<std::size_t>(needW) * static_cast<std::size_t>(needH);
+    std::size_t payload = static_cast<std::size_t>(needW) *
+        static_cast<std::size_t>(needH) *
+        static_cast<std::size_t>(_bytesPerPixel);
     std::size_t live = 0;
     for(const Entry &entry : _entries) {
         if(!entry.Identity)
@@ -284,7 +296,8 @@ bool tTVPGlyphAtlas::Consolidate(int needW, int needH) {
     std::size_t bestBytes = static_cast<std::size_t>(-1);
     for(int side = std::max(16, _config.sizeLadderBottom);
         side <= _config.maxPageSide; side *= 2) {
-        const std::size_t pageBytes = static_cast<std::size_t>(side) * side;
+        const std::size_t pageBytes = static_cast<std::size_t>(side) * side *
+            static_cast<std::size_t>(_bytesPerPixel);
         int k = static_cast<int>((target + pageBytes - 1) / pageBytes);
         if(k < 1)
             k = 1;
@@ -361,27 +374,30 @@ bool tTVPGlyphAtlas::Consolidate(int needW, int needH) {
 
     // ④ 搬像素（旧页还在，读得到），再换页表。
     std::vector<tjs_uint8> buffer;
+    const auto pageFormat =
+        _config.FullColored ? TVPTextureFormat::RGBA : TVPTextureFormat::Gray;
     for(const Move &move : moves) {
         Entry &entry = _entries[move.entry];
         const int glyphW = entry.Glyph.get_width();
         const int glyphH = entry.Glyph.get_height();
+        const int rowBytes = glyphW * _bytesPerPixel;
         const Page &src = _pages[entry.Page];
-        buffer.resize(static_cast<std::size_t>(glyphW) * glyphH);
+        buffer.resize(static_cast<std::size_t>(rowBytes) * glyphH);
         for(int y = 0; y < glyphH; ++y) {
             const auto *row =
                 static_cast<const tjs_uint8 *>(src.Texture->GetScanLineForRead(
                     static_cast<tjs_uint>(entry.Glyph.top + y)));
-            std::memcpy(buffer.data() + static_cast<std::size_t>(y) * glyphW,
-                        row + entry.Glyph.left,
-                        static_cast<std::size_t>(glyphW));
+            std::memcpy(buffer.data() + static_cast<std::size_t>(y) * rowBytes,
+                        row + entry.Glyph.left * _bytesPerPixel,
+                        static_cast<std::size_t>(rowBytes));
         }
         const tTVPRect dest(move.slot.left + gutter, move.slot.top + gutter,
                             move.slot.left + gutter + glyphW,
                             move.slot.top + gutter + glyphH);
-        fresh[move.page].Texture->Update(buffer.data(), TVPTextureFormat::Gray,
-                                         glyphW, dest);
+        fresh[move.page].Texture->Update(buffer.data(), pageFormat, rowBytes,
+                                         dest);
         _stats.uploadBytes +=
-            static_cast<tjs_uint64>(glyphW) * static_cast<tjs_uint64>(glyphH);
+            static_cast<tjs_uint64>(rowBytes) * static_cast<tjs_uint64>(glyphH);
         entry.Page = move.page;
         entry.Glyph = dest;
         ++fresh[move.page].Live;
@@ -390,7 +406,8 @@ bool tTVPGlyphAtlas::Consolidate(int needW, int needH) {
     // ⑤ 释放旧页，换上新页表。
     std::size_t oldBytes = 0;
     for(Page &page : _pages) {
-        oldBytes += static_cast<std::size_t>(page.Side) * page.Side;
+        oldBytes += static_cast<std::size_t>(page.Side) * page.Side *
+            static_cast<std::size_t>(_bytesPerPixel);
         if(page.Texture)
             page.Texture->Release();
     }
@@ -481,12 +498,24 @@ bool tTVPGlyphAtlas::RepackPage(std::size_t pageIndex) {
             return false; // 装不下就别动，保持原状
     }
 
-    // 落地：搬像素（同一张页纹理内部搬，逐字形走临时行缓冲）+ 更新条目矩形。
+    // 落地：先把所有要移动的字形像素读进临时缓冲，再逐块 Update 到新位置
+    // （同一页内的自搬运不能边读边写；同时走 Update/queued staging 避免整页
+    // CPU 脏上传，并把上传记到 GlyphAtlas 归因）。先读后写也避免重叠区域互相
+    // 覆盖。
     page.Shelves = scratch.Shelves;
     page.Free = scratch.Free;
     page.ShelfY = scratch.ShelfY;
     bool moved = false;
-    std::vector<tjs_uint8> buffer;
+    krkr::render::TransferSourceScope transferSource(
+        krkr::render::TransferSource::GlyphAtlas);
+    const auto pageFormat =
+        _config.FullColored ? TVPTextureFormat::RGBA : TVPTextureFormat::Gray;
+    struct Pending {
+        std::vector<tjs_uint8> bytes;
+        tTVPRect dest;
+    };
+    std::vector<Pending> pending;
+    pending.reserve(live.size());
     for(std::size_t i = 0; i < live.size(); ++i) {
         Entry &entry = _entries[live[i]];
         const int newLeft = targets[i].left + gutter;
@@ -496,25 +525,27 @@ bool tTVPGlyphAtlas::RepackPage(std::size_t pageIndex) {
         moved = true;
         const int glyphW = entry.Glyph.get_width();
         const int glyphH = entry.Glyph.get_height();
-        buffer.resize(static_cast<std::size_t>(glyphW) * glyphH);
+        const int rowBytes = glyphW * _bytesPerPixel;
+        Pending item;
+        item.bytes.resize(static_cast<std::size_t>(rowBytes) * glyphH);
         for(int y = 0; y < glyphH; ++y) {
             const auto *src =
                 static_cast<const tjs_uint8 *>(page.Texture->GetScanLineForRead(
                     static_cast<tjs_uint>(entry.Glyph.top + y)));
-            std::memcpy(buffer.data() + static_cast<std::size_t>(y) * glyphW,
-                        src + entry.Glyph.left,
-                        static_cast<std::size_t>(glyphW));
+            std::memcpy(item.bytes.data() +
+                            static_cast<std::size_t>(y) * rowBytes,
+                        src + entry.Glyph.left * _bytesPerPixel,
+                        static_cast<std::size_t>(rowBytes));
         }
-        for(int y = 0; y < glyphH; ++y) {
-            auto *dst =
-                static_cast<tjs_uint8 *>(page.Texture->GetScanLineForWrite(
-                    static_cast<tjs_uint>(newTop + y)));
-            std::memcpy(dst + newLeft,
-                        buffer.data() + static_cast<std::size_t>(y) * glyphW,
-                        static_cast<std::size_t>(glyphW));
-        }
-        entry.Glyph =
+        item.dest =
             tTVPRect(newLeft, newTop, newLeft + glyphW, newTop + glyphH);
+        pending.push_back(std::move(item));
+        entry.Glyph = pending.back().dest;
+    }
+    for(Pending &item : pending) {
+        page.Texture->Update(item.bytes.data(), pageFormat,
+                             item.dest.get_width() * _bytesPerPixel, item.dest);
+        _stats.uploadBytes += static_cast<tjs_uint64>(item.bytes.size());
     }
     if(moved)
         ++_stats.repacks;
@@ -525,12 +556,15 @@ bool tTVPGlyphAtlas::RepackPage(std::size_t pageIndex) {
 void tTVPGlyphAtlas::CopyGlyphIntoPage(Page &page,
                                        const tTVPCharacterData &glyph,
                                        const tTVPRect &rect) {
+    krkr::render::TransferSourceScope transferSource(
+        krkr::render::TransferSource::GlyphAtlas);
     // 契约（t6）：源缓冲是子图自身的行数据，rc 是页内目标矩形；
     // 纹理自己决定 CPU 镜像/GPU 镜像怎么同步。
-    page.Texture->Update(glyph.GetData(), TVPTextureFormat::Gray, glyph.Pitch,
-                         rect);
-    _stats.uploadBytes +=
-        static_cast<tjs_uint64>(rect.get_width()) * rect.get_height();
+    const auto pageFormat =
+        _config.FullColored ? TVPTextureFormat::RGBA : TVPTextureFormat::Gray;
+    page.Texture->Update(glyph.GetData(), pageFormat, glyph.Pitch, rect);
+    _stats.uploadBytes += static_cast<tjs_uint64>(rect.get_width()) *
+        rect.get_height() * static_cast<tjs_uint64>(_bytesPerPixel);
 }
 
 //---------------------------------------------------------------------------
@@ -543,7 +577,8 @@ bool tTVPGlyphAtlas::Lookup(tTVPCharacterData *data,
     ++_frame;
     // 多色字形（RGBA 数据）与空字形一律不进图集：前者按 8 位灰度算会得到另一种
     // 结果（既有语义：交给软件合成并计数），后者没有可画的东西。
-    if(data->FullColored || data->BlackBoxX == 0 || data->BlackBoxY == 0) {
+    if(data->FullColored != _config.FullColored || data->BlackBoxX == 0 ||
+       data->BlackBoxY == 0) {
         ++_stats.rejected;
         return false;
     }
@@ -681,6 +716,7 @@ bool tTVPGlyphAtlas::Lookup(tTVPCharacterData *data,
 //---------------------------------------------------------------------------
 namespace {
     tTVPGlyphAtlas *gGlyphAtlas = nullptr;
+    tTVPGlyphAtlas *gGlyphAtlasRGBA = nullptr;
 
     // 退出时打一次图集统计（KRKR2_GPU_STATS 下）。这是 C6 的"不静默失效"口径：
     // 页数/条目/命中/淘汰/重打包/降级/上传字节都能看到，收益与抖动可量化。
@@ -708,13 +744,20 @@ namespace {
                      static_cast<unsigned long long>(s.uploadBytes >> 10));
     }
 
-    tTVPGlyphAtlas *CreateGlyphAtlas() {
+    tTVPGlyphAtlas *CreateGlyphAtlas(bool fullColored) {
         tTVPGlyphAtlasConfig config;
+        config.FullColored = fullColored;
         config.budgetBytes = BudgetBytesFromEnv(config.budgetBytes);
         config.maxPages = static_cast<int>(std::max<std::size_t>(
             1, config.budgetBytes >> 20)); // 每页 1MB，预算决定页数
-        std::atexit(&PrintGlyphAtlasStatsAtExit);
-        return new tTVPGlyphAtlas(config, &DefaultPageFactory);
+        static bool atexitRegistered = false;
+        if(!atexitRegistered) {
+            atexitRegistered = true;
+            std::atexit(&PrintGlyphAtlasStatsAtExit);
+        }
+        return new tTVPGlyphAtlas(config,
+                                  fullColored ? &DefaultRgbaPageFactory
+                                              : &DefaultPageFactory);
     }
 } // namespace
 
@@ -749,17 +792,27 @@ bool TVPGlyphAtlasEnabled() {
 
 tTVPGlyphAtlas *TVPGetGlyphAtlas() {
     if(!gGlyphAtlas)
-        gGlyphAtlas = CreateGlyphAtlas();
+        gGlyphAtlas = CreateGlyphAtlas(false);
     return gGlyphAtlas;
+}
+
+tTVPGlyphAtlas *TVPGetGlyphAtlasRGBA() {
+    if(!gGlyphAtlasRGBA)
+        gGlyphAtlasRGBA = CreateGlyphAtlas(true);
+    return gGlyphAtlasRGBA;
 }
 
 bool TVPGlyphAtlasLookup(tTVPCharacterData *data, tTVPGlyphAtlasRegion &out) {
     if(!TVPGlyphAtlasEnabled())
         return false;
+    if(data && data->FullColored)
+        return TVPGetGlyphAtlasRGBA()->Lookup(data, out);
     return TVPGetGlyphAtlas()->Lookup(data, out);
 }
 
 void TVPGlyphAtlasInvalidateAll() {
     if(gGlyphAtlas)
         gGlyphAtlas->InvalidateAll();
+    if(gGlyphAtlasRGBA)
+        gGlyphAtlasRGBA->InvalidateAll();
 }

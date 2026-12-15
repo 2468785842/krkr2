@@ -1917,8 +1917,11 @@ namespace motion {
             layer->SetImageSize(static_cast<tjs_uint>(width),
                                 static_cast<tjs_uint>(height));
 
-            auto *dstPixels = reinterpret_cast<std::uint8_t *>(
-                layer->GetMainImagePixelBufferForWrite());
+            // 整层零填充后逐像素解码：纯覆写，staging 不需要先回读旧图层。
+            tTVPMainImageWriteScope writeScope(
+                layer, tTVPRect(0, 0, width, height), false);
+            auto *dstPixels =
+                reinterpret_cast<std::uint8_t *>(writeScope.Buffer);
             const auto pitch = layer->GetMainImagePixelBufferPitch();
             if(!dstPixels || pitch <= 0) {
                 return false;

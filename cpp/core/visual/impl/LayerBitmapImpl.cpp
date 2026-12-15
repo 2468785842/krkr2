@@ -912,22 +912,39 @@ bool tTVPNativeBaseBitmap::InternalBlendText(tTVPCharacterData *data,
         method->SetParameterOpa(opa_id, fullOpa);
         const tjs_uint glyph_w = data->BlackBoxX;
         const tjs_uint glyph_h = data->BlackBoxY;
-        if(!_CharacterTextureRGBA ||
-           _CharacterTextureRGBA->GetFormat() != TVPTextureFormat::RGBA ||
-           _CharacterTextureRGBA->GetInternalWidth() < glyph_w ||
-           _CharacterTextureRGBA->GetInternalHeight() < glyph_h) {
-            if(_CharacterTextureRGBA)
-                _CharacterTextureRGBA->Release();
-            _CharacterTextureRGBA = GetRenderManager()->CreateTexture2D(
-                nullptr, data->Pitch, glyph_w, glyph_h, TVPTextureFormat::RGBA,
-                RENDER_CREATE_TEXTURE_FLAG_NO_COMPRESS);
+        // 多色字形也走图集（RGBA 页，按 Identity 缓存）：同一字形第二次绘制
+        // 不再逐帧上传整块 RGBA。图集关闭/放不下时退回单纹理。
+        const bool forceSingleTexture =
+            krkr::sdl::EnvSwitchEnabled("KRKR2_GLYPH_SINGLE_TEXTURE", false);
+        tTVPGlyphSourceLookup resolved;
+        if(!forceSingleTexture)
+            resolved = TVPResolveGlyphSource(data);
+        if(resolved.Texture) {
+            pTexSrc = resolved.Texture;
+            glyph_source = resolved.SourceRect;
+        } else {
+            if(!_CharacterTextureRGBA ||
+               _CharacterTextureRGBA->GetFormat() != TVPTextureFormat::RGBA ||
+               _CharacterTextureRGBA->GetInternalWidth() < glyph_w ||
+               _CharacterTextureRGBA->GetInternalHeight() < glyph_h) {
+                if(_CharacterTextureRGBA)
+                    _CharacterTextureRGBA->Release();
+                _CharacterTextureRGBA = GetRenderManager()->CreateTexture2D(
+                    nullptr, data->Pitch, glyph_w, glyph_h,
+                    TVPTextureFormat::RGBA,
+                    RENDER_CREATE_TEXTURE_FLAG_NO_COMPRESS);
+            }
+            {
+                krkr::render::TransferSourceScope transferSource(
+                    krkr::render::TransferSource::TextCompose);
+                _CharacterTextureRGBA->Update(
+                    data->GetData(), TVPTextureFormat::RGBA, data->Pitch,
+                    tTVPRect(0, 0, glyph_w, glyph_h));
+            }
+            pTexSrc = _CharacterTextureRGBA;
+            glyph_source.Page = tTVPRect(0, 0, static_cast<tjs_int>(glyph_w),
+                                         static_cast<tjs_int>(glyph_h));
         }
-        _CharacterTextureRGBA->Update(data->GetData(), TVPTextureFormat::RGBA,
-                                      data->Pitch,
-                                      tTVPRect(0, 0, glyph_w, glyph_h));
-        pTexSrc = _CharacterTextureRGBA;
-        glyph_source.Page = tTVPRect(0, 0, static_cast<tjs_int>(glyph_w),
-                                     static_cast<tjs_int>(glyph_h));
     } else if(fastGPURoute && dtdata->bltmode == bmAlphaOnAlpha &&
               dtdata->opa > 0) {
         // 快速路径（alpha 图层 + 硬件后端）的命中计数，随 KRKR2_GPU_STATS
@@ -977,8 +994,13 @@ bool tTVPNativeBaseBitmap::InternalBlendText(tTVPCharacterData *data,
                 nullptr, dpitch, w, h, TVPTextureFormat::RGBA,
                 RENDER_CREATE_TEXTURE_FLAG_NO_COMPRESS);
         }
-        _CharacterTextureRGBA->Update(tmp->GetBits(), TVPTextureFormat::RGBA,
-                                      dpitch, tTVPRect(0, 0, w, h));
+        {
+            krkr::render::TransferSourceScope transferSource(
+                krkr::render::TransferSource::TextCompose);
+            _CharacterTextureRGBA->Update(tmp->GetBits(),
+                                          TVPTextureFormat::RGBA, dpitch,
+                                          tTVPRect(0, 0, w, h));
+        }
 
         tmp->Release();
 
@@ -1031,8 +1053,13 @@ bool tTVPNativeBaseBitmap::InternalBlendText(tTVPCharacterData *data,
                 _CharacterTexture = GetRenderManager()->CreateTexture2D(
                     nullptr, pitch, glyph_w, glyph_h, TVPTextureFormat::Gray);
             }
-            _CharacterTexture->Update(data->GetData(), TVPTextureFormat::Gray,
-                                      pitch, tTVPRect(0, 0, glyph_w, glyph_h));
+            {
+                krkr::render::TransferSourceScope transferSource(
+                    krkr::render::TransferSource::TextCompose);
+                _CharacterTexture->Update(data->GetData(),
+                                          TVPTextureFormat::Gray, pitch,
+                                          tTVPRect(0, 0, glyph_w, glyph_h));
+            }
 
             method->SetParameterOpa(opa_id, dtdata->opa);
             method->SetParameterColor4B(clr_id, color);

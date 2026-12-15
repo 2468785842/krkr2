@@ -6,6 +6,40 @@
 #include <stdint.h>
 #include <string>
 
+namespace krkr::render {
+    // 传输来源归因：按"这笔搬运是谁触发的"分类上传与回读，用于把常驻模型下
+    // 剩余的搬运收敛到"供给数据/显式读回"。默认
+    // Engine（未标注的引擎内部路径）； 调用方用 TransferSourceScope
+    // 在自己的作用域里标注。
+    enum class TransferSource {
+        Engine = 0,
+        DataSupply, // 解码/位图/插件资源供给（纹理 Update）
+        GlyphAtlas, // 字形图集页增量上传
+        TextCompose, // 文字位图上传与文字合成路径
+        CpuPixelAccess, // getPixel/mainImageBuffer/扫描线等显式 CPU 像素访问
+        FrameCapture, // 无头帧、截图、存档缩略图等整帧读取
+        Present, // 窗口呈现
+        Count
+    };
+    constexpr int kTransferSourceCount =
+        static_cast<int>(TransferSource::Count);
+    const char *TransferSourceName(TransferSource source);
+    TransferSource CurrentTransferSource();
+    // 作用域内覆盖当前传输来源（构造保存旧值、析构恢复）。
+    class TransferSourceScope {
+    public:
+        explicit TransferSourceScope(TransferSource source,
+                                     bool onlyIfUnset = false);
+        ~TransferSourceScope();
+        TransferSourceScope(const TransferSourceScope &) = delete;
+        TransferSourceScope &operator=(const TransferSourceScope &) = delete;
+
+    private:
+        TransferSource previous;
+        bool changed = false;
+    };
+} // namespace krkr::render
+
 #if 0
 struct _BITMAPINFO;
 //---------------------------------------------------------------------------
@@ -128,6 +162,18 @@ public:
     // virtual tGLTexture* GetTexture() = 0;
     virtual void Update(const void *pixel, TVPTextureFormat::e format,
                         int pitch, const tTVPRect &rc) = 0;
+
+    // 插件/扩展在 CPU 镜像上批量读写时的 staging 接口。默认无操作（非 GPU
+    // 纹理直接走 GetScanLineForWrite/Read）；HybridTexture 用它把一次批量
+    // 落笔收敛成"按矩形物化 + 按矩形标脏"，纯覆写时不必先整层回读。
+    virtual void *BeginCpuWriteBase(const tTVPRect &rc, bool materialize) {
+        (void)rc;
+        (void)materialize;
+        return nullptr;
+    }
+    virtual void EndCpuWriteBase() {}
+    virtual void MaterializeCpuReadRect(const tTVPRect &rc) { (void)rc; }
+    virtual const void *CpuReadBase() { return nullptr; }
     virtual uint32_t GetPoint(int x, int y) = 0;
     virtual void SetPoint(int x, int y, uint32_t clr) = 0;
     virtual bool IsStatic() = 0; // aka. is readonly
@@ -321,6 +367,38 @@ public:
     virtual void OperateRect(iTVPRenderMethod *method, iTVPTexture2D *tar,
                              iTVPTexture2D *reftar, const tTVPRect &rctar,
                              const tRenderTexRectArray &textures) = 0;
+
+    // 9-patch：按已解析出的可拉伸区域 scale 把 src 拉伸/拷贝到 dst。
+    // 返回 false 表示这一笔没有被 GPU 接管（没有 CPU 合成回退）。
+    virtual bool Copy9Patch(iTVPTexture2D *dst, iTVPTexture2D *src,
+                            tjs_int srcWidth, tjs_int srcHeight,
+                            tjs_int dstWidth, tjs_int dstHeight,
+                            const tTVPRect &scale) {
+        (void)dst;
+        (void)src;
+        (void)srcWidth;
+        (void)srcHeight;
+        (void)dstWidth;
+        (void)dstHeight;
+        (void)scale;
+        return false;
+    }
+
+    // Layer.light / Layer.gaussianBlur 的 GPU 实现。table 是 256 项亮度/对比度
+    // 查表（B/G/R 共用），weights 是 2*radius+1 个归一化高斯系数。
+    virtual bool ApplyLightContrast(iTVPTexture2D *target,
+                                    const uint8_t table[256]) {
+        (void)target;
+        (void)table;
+        return false;
+    }
+    virtual bool ApplyGaussianBlur(iTVPTexture2D *target, int radius,
+                                   const float *weights) {
+        (void)target;
+        (void)radius;
+        (void)weights;
+        return false;
+    }
 
     // src x dst -> tar
     virtual void OperateTriangles(iTVPRenderMethod *method, int nTriangles,

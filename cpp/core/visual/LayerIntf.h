@@ -507,6 +507,13 @@ public:
     const void *GetMainImagePixelBuffer() const;
     void *GetMainImagePixelBufferForWrite();
     tjs_int GetMainImagePixelBufferPitch() const;
+    // 插件批量读写用的 staging 接口：按矩形只物化/标脏，纯覆写时
+    // materialize=false 可跳过旧内容回读。
+    void *BeginMainImagePixelBufferWrite(const tTVPRect &rc,
+                                         bool materialize = true);
+    void EndMainImagePixelBufferWrite();
+    // 只物化 rc 这块后返回整层读基址；调用方只能读 rc 内像素。
+    const void *GetMainImagePixelBufferRect(const tTVPRect &rc);
     const void *GetProvinceImagePixelBuffer() const;
     void *GetProvinceImagePixelBufferForWrite();
     tjs_int GetProvinceImagePixelBufferPitch() const;
@@ -1131,6 +1138,19 @@ private:
     friend struct tTransIdleCallback;
 
     tjs_uint64 GetTransTick();
+};
+//---------------------------------------------------------------------------
+
+// 插件批量 CPU 写作的 RAII 括号：Begin 返回整层基址，析构时 End 标脏。
+struct tTVPMainImageWriteScope {
+    tTJSNI_BaseLayer *Layer;
+    void *Buffer;
+    tTVPMainImageWriteScope(tTJSNI_BaseLayer *layer, const tTVPRect &rc,
+                            bool materialize = true);
+    ~tTVPMainImageWriteScope();
+    tTVPMainImageWriteScope(const tTVPMainImageWriteScope &) = delete;
+    tTVPMainImageWriteScope &
+    operator=(const tTVPMainImageWriteScope &) = delete;
 };
 //---------------------------------------------------------------------------
 

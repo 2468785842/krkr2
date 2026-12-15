@@ -694,6 +694,49 @@ iTVPRenderManager *TVPGetRenderManager(const ttstr &name) {
     return mgr;
 }
 
+namespace krkr::render {
+    namespace {
+        thread_local TransferSource gTransferSource = TransferSource::Engine;
+    }
+
+    const char *TransferSourceName(TransferSource source) {
+        switch(source) {
+            case TransferSource::Engine:
+                return "engine";
+            case TransferSource::DataSupply:
+                return "supply";
+            case TransferSource::GlyphAtlas:
+                return "glyphAtlas";
+            case TransferSource::TextCompose:
+                return "text";
+            case TransferSource::CpuPixelAccess:
+                return "cpuPixel";
+            case TransferSource::FrameCapture:
+                return "frameCapture";
+            case TransferSource::Present:
+                return "present";
+            default:
+                return "unknown";
+        }
+    }
+
+    TransferSource CurrentTransferSource() { return gTransferSource; }
+
+    TransferSourceScope::TransferSourceScope(TransferSource source,
+                                             bool onlyIfUnset) :
+        previous(gTransferSource) {
+        if(onlyIfUnset && previous != TransferSource::Engine)
+            return;
+        gTransferSource = source;
+        changed = true;
+    }
+
+    TransferSourceScope::~TransferSourceScope() {
+        if(changed)
+            gTransferSource = previous;
+    }
+} // namespace krkr::render
+
 iTVPRenderManager *TVPGetRenderManager() {
     static iTVPRenderManager *_RenderManager;
     if(!_RenderManager) {

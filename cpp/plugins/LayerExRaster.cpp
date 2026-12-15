@@ -49,11 +49,6 @@ void layerExRaster::copyRaster(tTJSVariant layer, int maxh, int lines,
     if(!srcPixels || srcPitch == 0)
         TVPThrowExceptionMessage(
             TJS_W("copyRaster cannot read the source image"));
-    // The image of the destination layer only exists in the texture when a
-    // GPU render manager is active.
-    if(!_buffer || _pitch == 0)
-        TVPThrowExceptionMessage(
-            TJS_W("copyRaster cannot write the layer image"));
     if(lines <= 0 || cycle <= 0)
         TVPThrowExceptionMessage(
             TJS_W("copyRaster requires positive lines and cycle"));
@@ -63,6 +58,18 @@ void layerExRaster::copyRaster(tTJSVariant layer, int maxh, int lines,
     if(static_cast<tjs_int>(_this->GetImageWidth()) != width ||
        static_cast<tjs_int>(_this->GetImageHeight()) != height)
         return;
+    if(width <= 0 || height <= 0)
+        return;
+
+    // 行ごとに dest の一部だけを上書きする（残した画素は保持）。dest は
+    // CPU 上で読み書きするので、この操作の間だけ staging スコープを開く。
+    tTVPRect destRect(0, 0, width, height);
+    tTVPMainImageWriteScope destScope(_this, destRect, true);
+    auto *destBase = static_cast<tjs_uint8 *>(destScope.Buffer);
+    const auto destPitch = _this->GetMainImagePixelBufferPitch();
+    if(!destBase || destPitch == 0)
+        TVPThrowExceptionMessage(
+            TJS_W("copyRaster cannot write the layer image"));
 
     const double omega = 2.0 * Pi / static_cast<double>(lines);
     const double amplitude = static_cast<double>(maxh);
@@ -80,7 +87,7 @@ void layerExRaster::copyRaster(tTJSVariant layer, int maxh, int lines,
         const auto *srcRow = reinterpret_cast<const tjs_uint32 *>(
             srcPixels + static_cast<ptrdiff_t>(n) * srcPitch);
         auto *destRow = reinterpret_cast<tjs_uint32 *>(
-            _buffer + static_cast<ptrdiff_t>(n) * _pitch);
+            destBase + static_cast<ptrdiff_t>(n) * destPitch);
         if(shift >= 0) {
             destRow += shift;
             const auto count = width - shift;
