@@ -18,10 +18,10 @@ Needs: nothing beyond Python 3. Standard usage::
 
 ``--loader-dir`` loads a specific ``vulkan-1.dll`` / ``libvulkan.so.1`` instead of
 whatever the system would resolve, which is how CI pins the bundled loader.
-The exit code is 0 when at least one device exists (or without
-``--require-device``, also when none exists), 2 when the library cannot be
-loaded, 3 when instance/device creation fails, and 4 when
-``--require-device`` is set but no device was found.
+The exit code is 0 when the requested device conditions are met, 2 when
+the library cannot be loaded, 3 when instance/device enumeration fails,
+and 4 when the required device type or count does not match. Use
+``--require-software`` to require that every enumerated device is a CPU ICD.
 """
 
 import argparse
@@ -75,7 +75,7 @@ class _InstanceCreateInfo(ctypes.Structure):
     ]
 
 
-class _PhysicalDeviceProperties(ctypes.Structure):
+class _PhysicalDevicePropertiesPrefix(ctypes.Structure):
     _fields_ = [
         ("apiVersion", ctypes.c_uint32),
         ("driverVersion", ctypes.c_uint32),
@@ -84,11 +84,21 @@ class _PhysicalDeviceProperties(ctypes.Structure):
         ("deviceType", ctypes.c_int),
         ("deviceName", ctypes.c_char * VK_MAX_PHYSICAL_DEVICE_NAME_SIZE),
         ("pipelineCacheUUID", ctypes.c_ubyte * 16),
-        ("limits", ctypes.c_ubyte * 16),  # only a prefix; we do not read it
+    ]
+
+
+class _PhysicalDeviceProperties(ctypes.Union):
+    # Vulkan writes the entire fixed Vulkan 1.0 struct (824 bytes on x64),
+    # including fields after pipelineCacheUUID. Reserve aligned storage for
+    # the complete write and decode only the prefix used by the probe.
+    _fields_ = [
+        ("prefix", _PhysicalDevicePropertiesPrefix),
+        ("storage", ctypes.c_uint64 * 128),
     ]
 
 
 def _load_library(loader_dir):
+    load = ctypes.WinDLL if os.name == "nt" else ctypes.CDLL
     if loader_dir:
         if os.name == "nt":
             name = os.path.join(loader_dir, "vulkan-1.dll")
@@ -96,7 +106,7 @@ def _load_library(loader_dir):
             name = os.path.join(loader_dir, "libvulkan.1.dylib")
         else:
             name = os.path.join(loader_dir, "libvulkan.so.1")
-        return ctypes.CDLL(name), name
+        return load(name), name
     if os.name == "nt":
         candidates = ("vulkan-1.dll",)
     elif sys.platform == "darwin":
@@ -106,7 +116,7 @@ def _load_library(loader_dir):
     errors = []
     for cand in candidates:
         try:
-            return ctypes.CDLL(cand), cand
+            return load(cand), cand
         except OSError as exc:
             errors.append("%s: %s" % (cand, exc))
     raise OSError("cannot load the Vulkan loader: " + "; ".join(errors))
@@ -171,8 +181,9 @@ def enumerate_devices(loader_dir=None):
                 "vkEnumeratePhysicalDevices failed: %d" % rc)
         found = []
         for index in range(count.value):
-            props = _PhysicalDeviceProperties()
-            lib.vkGetPhysicalDeviceProperties(devices[index], ctypes.pointer(props))
+            storage = _PhysicalDeviceProperties()
+            lib.vkGetPhysicalDeviceProperties(devices[index], ctypes.byref(storage))
+            props = storage.prefix
             api = (props.apiVersion >> 22,
                    (props.apiVersion >> 12) & 0x3FF,
                    props.apiVersion & 0xFFF)
@@ -193,9 +204,13 @@ def main(argv=None):
     parser.add_argument(
         "--loader-dir", default=None,
         help="directory holding the Vulkan loader to load explicitly")
-    parser.add_argument(
+    device_type = parser.add_mutually_exclusive_group()
+    device_type.add_argument(
         "--require-hardware", action="store_true",
         help="exit non-zero unless a non-CPU (hardware) device is enumerated")
+    device_type.add_argument(
+        "--require-software", action="store_true",
+        help="exit non-zero unless all enumerated devices are CPU devices")
     args = parser.parse_args(argv)
 
     try:
@@ -209,12 +224,16 @@ def main(argv=None):
 
     if not devices:
         print("vulkan_device_probe: NO_DEVICE loader=%s" % name)
-        return 4 if args.require_device or args.require_hardware else 0
+        return 4 if (args.require_device or args.require_hardware
+                     or args.require_software) else 0
 
     for device_type, type_name, device_name, api in devices:
         print("vulkan_device_probe: device type=%d (%s) name=\"%s\" vulkan=%s"
               % (device_type, type_name, device_name, api))
     hardware = [d for d in devices if d[0] != VK_PHYSICAL_DEVICE_TYPE_CPU]
+    if args.require_software and hardware:
+        print("vulkan_device_probe: NON_SOFTWARE_DEVICE")
+        return 4
     if args.require_hardware and not hardware:
         print("vulkan_device_probe: NO_HARDWARE_DEVICE (only software Vulkan)")
         return 4

@@ -197,19 +197,31 @@ jobs:
           # ICD json 里的 library_path 指向同目录的 vulkan_lvp.dll，两者一起放进 bin。
           Copy-Item "$mesaX64\lvp_icd.x86_64.json" "$gpu\bin\" -Force
           Copy-Item "$mesaX64\vulkan_lvp.dll" "$gpu\bin\" -Force
-          # 只允许 lavapipe 一个 ICD，避免 runner 上若有其他驱动时结果不可复现。
-          "VK_ICD_FILENAMES=$gpu\bin\lvp_icd.x86_64.json" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
-          "VK_DRIVER_FILES=$gpu\bin\lvp_icd.x86_64.json" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
-          # SDL_GPU 动态加载 vulkan-1.dll；放在 PATH 最前，确保用的是上面这份 loader。
+          $icd = "$gpu\bin\lvp_icd.x86_64.json"
+          $loader = "$gpu\bin\vulkan-1.dll"
+          # Vulkan Loader 会忽略高完整性进程中的 ICD 环境覆盖。托管
+          # Windows runner 使用官方的系统驱动注册路径；非提升进程仍走环境覆盖。
+          $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+          $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+          if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+            $drivers = 'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers'
+            if (-not (Test-Path -LiteralPath $drivers)) {
+              New-Item -Path $drivers -Force | Out-Null
+            }
+            New-ItemProperty -LiteralPath $drivers -Name $icd -PropertyType DWord -Value 0 -Force | Out-Null
+            "KRKR2_TEST_REGISTERED_ICD=$icd" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          }
+          "VK_ICD_FILENAMES=$icd" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          "VK_DRIVER_FILES=$icd" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          "SDL_VULKAN_LIBRARY=$loader" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
           "$gpu\bin" | Out-File $env:GITHUB_PATH -Encoding utf8 -Append
-          Write-Host "software Vulkan ready: loader=$gpu\bin\vulkan-1.dll icd=$gpu\bin\lvp_icd.x86_64.json"
+          Write-Host "software Vulkan ready: loader=$loader icd=$icd"
       - name: Assert a Vulkan device is available (GPU tests must not be skipped)
         shell: pwsh
         run: |
-          # 不跳过的探测：拿不到 Vulkan 设备就让作业失败，而不是让 72 个 GPU 用例
-          # 静默 SKIP 后仍显示绿色。
-          python tools/trace/vulkan_device_probe.py --require-device --loader-dir "$env:RUNNER_TEMP\krkr2-software-vulkan\bin"
-          if ($LASTEXITCODE -ne 0) { throw "no Vulkan device: GPU tests would be skipped" }
+          $env:VK_LOADER_DEBUG = 'error,warn,driver'
+          python tools/trace/vulkan_device_probe.py --require-software --loader-dir "$env:RUNNER_TEMP\krkr2-software-vulkan\bin"
+          if ($LASTEXITCODE -ne 0) { throw "lavapipe Vulkan device preflight failed" }
       - name: Run unit and script contracts
         shell: pwsh
         run: |
@@ -274,6 +286,11 @@ jobs:
         run: |
           python tools/game-smoke/repros/sdl_windows_repro.py out/windows/release/bin/krkr2/krkr2.exe out/native-evidence/windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Remove the test Vulkan driver registration
+        if: always() && env.KRKR2_TEST_REGISTERED_ICD != ''
+        shell: pwsh
+        run: |
+          Remove-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers' -Name $env:KRKR2_TEST_REGISTERED_ICD -ErrorAction Stop
       - uses: actions/upload-artifact@v4
         if: always()
         with:

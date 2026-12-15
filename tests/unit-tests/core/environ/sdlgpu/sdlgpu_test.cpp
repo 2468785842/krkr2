@@ -5293,6 +5293,36 @@ TEST_CASE("wrong texture count and empty/reversed target rects record a "
         CHECK(record.method == "ApplyColorMap");
         CHECK(record.kind == "geometry");
     }
+    {
+        INFO("Copy with two source textures");
+        auto *method = f.Hardware->GetRenderMethod("Copy", nullptr);
+        REQUIRE(method != nullptr);
+        std::pair<iTVPTexture2D *, tTVPRect> textures[] = {
+            { &src, full }, { &dst, full }
+        };
+        const auto before = FallbackCount("geometry");
+        CHECK(RunSwallowingRefusal([&] {
+            f.Hardware->OperateRect(method, &dst, &dst, full,
+                                    tRenderTexRectArray(textures));
+        }));
+        CHECK(FallbackCount("geometry") == before + 1);
+        CHECK(LastSoftwareComposition().kind == "geometry");
+    }
+    {
+        INFO("DoGrayScale with an empty source rectangle");
+        auto *method = f.Hardware->GetRenderMethod("DoGrayScale", nullptr);
+        REQUIRE(method != nullptr);
+        std::pair<iTVPTexture2D *, tTVPRect> textures[] = {
+            { &src, tTVPRect(0, 0, 0, H) }
+        };
+        const auto before = FallbackCount("geometry");
+        CHECK(RunSwallowingRefusal([&] {
+            f.Hardware->OperateRect(method, &dst, &dst, full,
+                                    tRenderTexRectArray(textures));
+        }));
+        CHECK(FallbackCount("geometry") == before + 1);
+        CHECK(LastSoftwareComposition().kind == "geometry");
+    }
     // RemoveOpacity 需要 1 张 Gray 源：0 张 → geometry。
     {
         iTVPRenderMethod *method =

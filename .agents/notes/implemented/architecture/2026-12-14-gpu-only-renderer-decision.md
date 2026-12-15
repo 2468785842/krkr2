@@ -85,6 +85,12 @@ Status: implemented（2026-12-15 迁移落地；最终树 t29 验收 PASS 7/7、
   （不是 CPU 合成）；`KRKR2_GPU_PRESENT=1` 可选开 SDL_GPU swapchain（失败硬退出），但未在该平台
   验证。平台验收前不得声明四平台 GPU 呈现完成。真实设备故障只用 `KRKR2_GPU_FORCE_UNAVAILABLE=1`
   模拟（`KRKR2_GPU_PRESENT_FORCE_FAIL=1` 为呈现失败诊断注入）。
+- `dev@47dbe61` 的托管 Windows 作业编译成功，设备探测在 `vkCreateInstance` 返回 `-9` 后退出。
+  Mesa 26.3.1 压缩包的散列与 CI 锁定值一致，ICD 的静态导入均为 Windows 系统 DLL。
+  Vulkan Loader 对高完整性进程忽略 ICD 环境覆盖。Windows 步骤为提升权限的 runner 补充
+  `HKLM\SOFTWARE\Khronos\Vulkan\Drivers` 注册，并让 SDL 与 Python 探测使用同一份 loader。
+  门禁要求枚举结果全部为软件 Vulkan。修改后仍需在 Windows runner 复验。
+  [Windows 驱动发现与权限说明](https://github.com/KhronosGroup/Vulkan-Loader/blob/vulkan-sdk-1.4.350.0/docs/LoaderDriverInterface.md#driver-discovery-on-windows)
 - **彩色字形（已知边界，t23/F7）**：`GlyphNeedsSoftwareCompose`（`numcolor>256`，RGBA 源）保留
   `TVPNoteTextFallbackToSoftware()` 计数后显式拒绝（五要素日志 + `std::runtime_error`），无 CPU
   合成/软件管理器回落；需新增 GPU 着色器/语义，本轮未实现。真实游戏若用到会抛错，是否立项由
@@ -101,10 +107,9 @@ Status: implemented（2026-12-15 迁移落地；最终树 t29 验收 PASS 7/7、
 - `scene_matrix` 9 个方法无 live scene；`AlphaBlend_SD` 只有算子级证据；`copy9Patch` 仍走 CPU 分支。
 - 插件（`layerExRaster`/`shrinkCopy`/`layerExImage`/`AlphaMovie`）通过 CPU 镜像缓冲工作，算法单测
   覆盖；GPU 后端下的真实游戏/场景验收未单列。
-- **低优先遗留（t31 review 低优，不影响通过）**：`TryGpuSdBlend` 对非 SD 的 2 纹理调用 guard 仍无
-  分类（`TryGpuCopy` 直接转发，非标准调用形状）；`TryGpuFilter` 源矩形零尺寸仍记 `scale`（可改
-  `geometry`）；`takeover_probe_test.cpp` 的 `kKinds` 汇总数组未含 `device`/`alias`（测试辅助）。
-  `device` 类别无自然故障设备单测，以代码审查 + `[gpu] 设备失败` 日志路径核对。
+- GPU 拒绝分类继续覆盖非 SD 方法的双纹理调用和滤镜的空源矩形（均为 `geometry`）。
+  `takeover_probe_test.cpp` 统计包含 `device` / `alias`，逐次核对预判前后计数及实际绘制的类别增量。
+  `device` 类别仍无自然故障设备单测。
 - **工具限制**：`imageops_repro.py --capture` 需 `KRKR2_ENABLE_UI_TEST_DRIVER=ON` 测试构建（t29 按
   captain 口径记工具限制，Release 以非 capture 单配置 exit 0 为证据）；`run_steps tslm` 不带
   `--hash-set hash_mac` 因 macOS 字体栈 golden 在 `dialog` 失败（既有事实）。`text_parity` 默认

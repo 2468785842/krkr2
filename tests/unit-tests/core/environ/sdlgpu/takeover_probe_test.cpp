@@ -91,7 +91,8 @@ namespace {
         "geometry",     "noColor",           "noOpacity",
         "flip",         "areaScale",         "transSwitch",
         "transVariant", "transParam",        "freeGeom",
-        "warpAlpha",    "blendColorDropped", "stencilUnavailable"
+        "warpAlpha",    "blendColorDropped", "stencilUnavailable",
+        "device",       "alias",
     };
     long long TotalFallbacks(iTVPRenderManager *manager) {
         using namespace krkr::sdl::gpu;
@@ -153,6 +154,7 @@ TEST_CASE("WillTakeOver agrees with what the next real draw does") {
         REQUIRE(dst != nullptr);
 
         // ① 先问
+        const auto beforeProbe = TotalFallbacks(f.Hardware);
         const TakeOverProbe probe =
             WillTakeOver(f.Hardware, method, dst, rctar, src, rcsrc);
         INFO("probe.willTakeOver=" << probe.willTakeOver
@@ -169,7 +171,7 @@ TEST_CASE("WillTakeOver agrees with what the next real draw does") {
         if(expectFallback)
             CHECK(std::string(probe.fallback) == expectFallback);
         // 预判本身不能污染任何计数。
-        CHECK(TotalFallbacks(f.Hardware) == TotalFallbacks(f.Hardware));
+        CHECK(TotalFallbacks(f.Hardware) == beforeProbe);
 
         if(!drawForReal) {
             // 这条几何在**软件侧会触发引擎断言**（RenderManager.cpp 的
@@ -183,6 +185,9 @@ TEST_CASE("WillTakeOver agrees with what the next real draw does") {
         }
         // ② 再真画
         const long long before = TotalFallbacks(f.Hardware);
+        CHECK(before == beforeProbe);
+        const long long beforeKind =
+            std::strlen(probe.fallback) ? FallbackCount(probe.fallback) : 0;
         std::pair<iTVPTexture2D *, tTVPRect> textures[1] = { { src, rcsrc } };
         krkr::sdl::gpu::RunSwallowingRefusal([&] {
             f.Hardware->OperateRect(method, dst, dst, rctar,
@@ -197,7 +202,7 @@ TEST_CASE("WillTakeOver agrees with what the next real draw does") {
             // 软件"，例如 KRKR2_GPU_COPY 关闭时的 1:1 混合）。
             CHECK(after == before + 1);
             if(expectFallback)
-                CHECK(FallbackCount(expectFallback) >= 1);
+                CHECK(FallbackCount(expectFallback) == beforeKind + 1);
         }
         dst->Release();
         src->Release();
@@ -276,6 +281,7 @@ TEST_CASE("WillTakeOver agrees with what the next real draw does") {
             dstBytes.data(), dstW * 4, static_cast<unsigned>(dstW),
             static_cast<unsigned>(dstH), TVPTextureFormat::RGBA, 0);
         REQUIRE(dst != nullptr);
+        const auto beforeProbe = TotalFallbacks(f.Hardware);
         const TakeOverProbe probe =
             WillTakeOver(f.Hardware, method, dst, rctar, src, rcsrc);
         INFO("probe.willTakeOver=" << probe.willTakeOver
@@ -289,6 +295,9 @@ TEST_CASE("WillTakeOver agrees with what the next real draw does") {
             !probe.willTakeOver || std::strlen(probe.fallback) == 0;
         CHECK(consistent);
         const long long before = TotalFallbacks(f.Hardware);
+        CHECK(before == beforeProbe);
+        const long long beforeKind =
+            std::strlen(probe.fallback) ? FallbackCount(probe.fallback) : 0;
         std::pair<iTVPTexture2D *, tTVPRect> textures[1] = { { src, rcsrc } };
         krkr::sdl::gpu::RunSwallowingRefusal([&] {
             f.Hardware->OperateRect(method, dst, dst, rctar,
@@ -301,7 +310,7 @@ TEST_CASE("WillTakeOver agrees with what the next real draw does") {
             CHECK(delta == 0); // 静默走软件
         else {
             CHECK(delta == 1);
-            CHECK(FallbackCount(probe.fallback) >= 1);
+            CHECK(FallbackCount(probe.fallback) == beforeKind + 1);
             if(expectedWhenFallback)
                 CHECK(std::string(probe.fallback) == expectedWhenFallback);
         }

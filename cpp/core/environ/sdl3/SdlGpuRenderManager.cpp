@@ -1992,6 +1992,13 @@ namespace krkr::sdl::gpu {
                 // 一样 是一致性修正，不是可选加速）。
                 if(TryGpuColorMap(method, tar, rctar, textures))
                     return;
+                // 未接管的双源调用缺少合适的算子形状。保留各路径已记录的
+                // 具体拒绝类别，例如 SD 的别名或着色器的参数错误。
+                if(method && textures.size() == 2 &&
+                   IsSupportedName(method->GetName()) &&
+                   gLastRefusedKind == FallbackKind::KindCount) {
+                    NoteFallback(FallbackKind::Geometry, method->GetName());
+                }
                 // 走到这里说明这一笔没能接管。如果它是带 color/alpha_threshold
                 // 的一笔，软件侧不认识这两个参数、回退会**静默丢掉**它们（画面
                 // 与"带颜色的期望"不同），必须记一类回退让它可见。
@@ -3424,6 +3431,10 @@ namespace krkr::sdl::gpu {
                     }
                     const int sw = rcsrc.right - rcsrc.left;
                     const int sh = rcsrc.bottom - rcsrc.top;
+                    if(sw == 0 || sh == 0) {
+                        NoteFallback(FallbackKind::Geometry, name);
+                        return false;
+                    }
                     if(sw != dw || sh != dh) {
                         NoteFallback(FallbackKind::Scale, name);
                         return false;
