@@ -222,3 +222,31 @@ game-compat 测量记录加迁移期提示。
   分支、旧上传归因等过时表述）；新增单测 Copy9Patch golden、GPU 翻转、Layer.light/gaussianBlur 公式、
   staging 基址/读矩形、RGBA 字形图集。本地 macOS arm64 Release：`ctest` 508/508、0 failed、SKIP 0；
   Python `game-smoke` 228/228（Python 3.13）。未推送 CI；未重跑真实游戏 steps/tslm 与 Windows/Linux。
+
+## 11. 2026-12-15 tslm 基准排查与 golden 重采
+
+- 交付 `217bffd` 后按要求跑 nekopara-vol0 基准发现 `opening-room` 哈希不符；用户明确 nekopara
+  使用 motionplayer、动画本身有已知问题，画面 hash 非权威，只以 tslm 为准。
+- 在 tslm 上同样复现：`opening` 期望 `600f7ffe…` 实际 `eca6239c…`，与 t29 基线截图整屏
+  `max_delta=1`（约 26% 像素）；临时回退 `217bffd` 到父提交 `4951486` 仍同样失败，排除了本次
+  Phase 0/2–6 提交。继续定位：只把 `gpu_blend2.frag` 的 `AlphaBlend_d` 分支恢复成 `8ee644f`
+  的旧公式（无 `opa==255` 早退）后，tslm 13/13 通过且 `opening`/`dialog` 精确命中旧 golden；
+  即差异来自 `4951486` 将 GPU `AlphaBlend_d` 对齐 tvpgl 的三个早退（旧 GPU 管线在源不透明时按
+  `alphaBlend` 舍入，整屏最多差 1）。该修正与 tvpgl 及 65536 对表单测一致，属于有意的正确性
+  修正，旧 tslm golden 是修正前的陈旧值。
+- 按 `tools/game-smoke/games/tslm/README.md` 的流程把 `hash_mac` 临时置空，连续两次运行
+  `run_steps.py tslm --hash-set hash_mac`（`out/gpu-next/tslm-regen1/2`）：两次 13/13、hash 相同
+  （opening `eca6239c8fe510762b6a8de2150ec7f7f7a6d0912eca417c040d43370d0cffda`、dialog
+  `03e7058d2649023f7411c2ef70251bd77a480851f0e3e4e8c8047194ec93cdec`）、三张 BMP
+  `pixel_diff --threshold 0` 全部 `max_delta=0`；回填 `steps.json` 的 `hash_mac`（`hash` Windows
+  字段未重采）后 13/13 通过。
+- tslm 基准（`gpu_authority_probe.py --config hardware --hash-set hash_mac`，`out/gpu-next/phase6-tslm-bench2`）：
+  13/13 通过、exit 0；`uploads=253`、`uploadBytes=285212672`（272MB）、`readbacks=437`、
+  `readbackKB=1129875`、`rectUploads=9`、`rectReadbacks=4`、`snapshots=2758`、
+  `localUploads=0`、`fenceWaits=437`、`presentUploads=0`、`fallback total=0`、`compose=0`、
+  `takeover=9`、`families unknown substitutionReadbacks=437`、`cpuMutationReuploads=9`。
+  历史 t29 tslm stats 为 `uploads=253`/272MB、`readbacks=431`/1144373KB、`rectReadbacks=107`，
+  uploads/整层首传不变，矩形回读 107→4；`cpuMutationReuploads=9` 是 t29 已有的 unknown 桶
+  基线，因此 `--strict` 仍会因该历史计数失败（非本次回归），基准命令不带 `--strict` 验收。
+- nekopara 的 `opening-room` hash 差异同样由该 `AlphaBlend_d` 修正引起，但该游戏使用
+  motionplayer，按用户要求不作为权威 hash 基准。

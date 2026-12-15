@@ -33,14 +33,17 @@ python tools/game-smoke/core/run_steps.py tslm --engine <krkr2> \
 |---|---|---|---|
 | Windows（当前，微软雅黑） | `Microsoft YaHei UI` / `Microsoft YaHei` | `d66abe91…`（= 本文件默认 `hash`） | `323935136908875092` |
 | Windows（2026-12-12 之前，黑体） | `SimHei` | `a14bba9b…`（旧值，已作废） | `4587837566035753839` |
-| macOS | 内置 `NotoSansCJK-Regular.ttc` 的 Noto CJK 面 | `8608802e…`（= `hash_mac`） | `4897082180839023005` |
+| macOS | 内置 `NotoSansCJK-Regular.ttc` 的 Noto CJK 面 | `03e7058d…`（= `hash_mac`，2026-12-15 重采） | 待重采（旧 `4897082180839023005`） |
 
 Windows 落到哪个面由引擎决定：`cpp/core/visual/FontImpl.cpp` 的 `TVPInitFontNames` 在 WIN32
 分支按候选顺序 `msyh.ttf → msyh.ttc → simhei.ttf` 取第一个能枚举到的（`d6b04635` 起补了
 `.ttc`；此前只试 `msyh.ttf`/`simhei.ttf`，而本机雅黑只有 `msyh.ttc`，于是一律落到 `SimHei`），
 非 WIN32 平台则落到内置 `NotoSansCJK-Regular.ttc`；游戏脚本写的是 `main/default.tjs` 里的
 `kag.chDefaultFace = "ＭＳ ゴシック"`，两边都不装这个面，于是各自回退。
-`opening` 检查点是纯画面、没有引擎文字，两平台/两字体都是 `600f7ffe…`，所以那套值各列相同。
+`opening` 检查点是纯画面、没有引擎文字，历史两平台/两字体都是 `600f7ffe…`；2026-12-15 因
+`AlphaBlend_d` 早退修正（GPU 对齐 tvpgl，整屏最多差 1）macOS 重采为 `eca6239c…`，Windows
+`hash` 字段仍是旧值、需在 Windows 上用同一引擎重采后才能更新（macOS `hash_mac` 与旧值不同
+是预期，不再与 Windows `hash` 共用）。
 
 **Windows 黄金值因字体栈变化重采过两次（都在 2026-12-12）**：先按 `SimHei` 采成
 `a14bba9b…`（t29），引擎补上 `msyh.ttc` 候选、默认面变成微软雅黑后（`d6b04635`）再采成
@@ -63,7 +66,8 @@ python tools/game-smoke/core/run_steps.py tslm --engine <krkr2> \
 （krkr2.exe sha256 前缀 `1AC11A1D8121`）`Font.getList(0)` 从 1 项 `SimHei` 变成
 `Microsoft YaHei UI` / `Microsoft YaHei`；`dialog` 变为 `d66abe91…`、整帧
 `323935136908875092`，两次运行哈希相同、检查点 BMP `max_delta=0`，13/13 步通过；
-`opening` 仍是 `600f7ffe…`（无文字，不受字体影响），`hash_mac` 未动。
+`opening` 当时仍是 `600f7ffe…`（无文字，不受字体影响），`hash_mac` 未动；2026-12-15
+`AlphaBlend_d` 早退修正后 `hash_mac` 的 opening 重采为 `eca6239c…`（见下一节说明）。
 
 **macOS 侧本轮没有机器，未实跑**：`hash_mac` 取自 2026-12-09 的 macOS arm64 记录，本轮只验证了
 「同一 Windows 构建 + 内置 Noto 能同时复现 `8608802e…` 与 `4897082180839023005`」。
@@ -91,7 +95,8 @@ python3 tools/game-smoke/core/pixel_diff.py \
 2026-12-08 在 **macOS** 上按上述流程重采（独立构建目录 `out/macos/team-verify`，记录时二进制
 sha256 前缀 `29e2cd3b`，连跑两次哈希与像素均一致；重建后二进制 `d3a3cc44` 复跑同一黄金值仍然
 通过，说明重采值不是单次构建的偶然产物）：`opening` 未变（`600f7ffe…`），`dialog` 在 macOS
-字体栈下为 `8608802e…`——该值现在就是 `hash_mac`（见上一节）。同轮的历史双后端画面差：
+字体栈下为 `8608802e…`——该值当时就是 `hash_mac`；2026-12-15 重采后 macOS `hash_mac` 为 `03e7058d…`
+（见上一节说明）。同轮的历史双后端画面差：
 `opening` `max_delta=1`、超阈 0；`dialog` `max_delta=2`、超阈 440/921600（0.048%）——属已知的
 `AlphaBlend` 管线 `/255` 与软件 `>>8` 舍入差；软件后端与 GPU 路径的 `hash_gpu` 字段现已作废
 （保持 `null`），当前 GPU-only 回归用 `hash_mac` 与重复运行逐字节一致。

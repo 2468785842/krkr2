@@ -319,8 +319,8 @@ D24S8。macOS M3 上模板自检通过；其他平台需复跑。
   重传（t23/F5 有失败注入单测，13 assertions），不会误用陈旧 GPU 内容。
 - **CPU 镜像按需释放**：`dropCpuPixels=true` 默认（`KRKR2_GPU_DROP_CPU` 已作废）；GPU 落笔后
   **所有尺寸**的镜像都释放（1MB 阈值已删除），CPU 读时按需下载/按矩形重建（`[gpu-mirror]
-  dropped/rebuilt`，`KRKR2_GPU_STATS=1` 时打印）。镜像不是权威，只是读缓存；`Update` 供给路径在
-  整层覆盖时走 `coversWhole` 直接分配镜像，不先回读旧内容。
+  dropped/rebuilt`，`KRKR2_GPU_STATS=1` 时打印）。镜像不是权威，只是读缓存；`Update` 供给路径
+  仍按矩形（整层或局部）写入并走供给上传批，不整层重传。
 - **无头延迟下载**（t2）：`HeadlessHost.cpp` 在交帧时只冻结 GPU 快照并递增 `frame.serial`，请求帧
   状态/哈希/截图时才 `DownloadFrame()`；两次观察之间合并（coalesced），观察粒度不改变
   `(serial, hash)` 序列。`presentUploads` 只统计窗口软件帧上传（GPU 呈现路径为 0）。
@@ -365,13 +365,13 @@ t31 review pass（t27 修 SD 跨尺寸、t30 修拒绝分类 F1–F6）。默认
 | 启动 | `renderer=hardware: GPU compositing and GPU pixel authority are the only mode (device is created by the composition path; CPU only decodes/supplies resources and reads pixels on demand).`；单一共享设备 |
 | `ctest` | 498/498 passed、0 failed、**SKIP 0**（35.96 s）；`-R sdlgpu` 6/6（聚合 170 cases/9004 assertions × 6 seed） |
 | integration runtime | 9/9（`pixel-authority-runtime`、`windowex-lifetime-runtime`、`glyph-clip-runtime`、`fillcolor-opa-runtime`、`sd-transition-runtime`、`universal-transition-runtime`、`extrans-trans-runtime`、`video-overlay-runtime`、`text-clip-alpha-runtime`） |
-| steps 默认档 | 10/10（t29 共 2 默认 + 1 stats 三次）；检查点 `opening-room` `hash_mac = ebeef6aa…` 断言命中；三次截帧 BMP sha 与 t1 基线逐字节相同（`shot-5`/`checkpoint-7`=`ad08089d…`，`shot-9`=`00e614a0…`）；`pixel_diff --threshold 0` 三张全 `max_delta=0`/超阈 0 |
+| steps 默认档 | 10/10（t29 共 2 默认 + 1 stats 三次）；检查点 `opening-room` `hash_mac = ebeef6aa…` 断言命中；三次截帧 BMP sha 与 t1 基线逐字节相同（`shot-5`/`checkpoint-7`=`ad08089d…`，`shot-9`=`00e614a0…`）；`pixel_diff --threshold 0` 三张全 `max_delta=0`/超阈 0。**历史 t29 值**：2026-12-15 `AlphaBlend_d` 早退修正后 nekopara 的 `ebeef6aa…` 与 t1 截图不再命中；nekopara 使用 motionplayer 动画，画面 hash 非权威，当前回归基准以 tslm（`eca6239c…`/`03e7058d…`）为准 |
 | motion | 默认档与带已作废 `KRKR2_GPU_STRICT=1` 环境的一次运行（开关不再读取，结果与默认相同）各 `--repeat 2` 均 PASS；5 姿态 pose sha 与 t8 基线相同；`[gpu-fallback] summary total=0 compose=0`；`refusing CPU composition` 0 行 |
 | window_parity | blend-matrix/stretch-matrix/nekopara-vol0 三场景 reference 与 window 均 `max_delta=0`/超阈 0 PASS（同 GPU 后端两次运行对比） |
 | `[gpu-stats]` 默认档 | `uploads=136596`、`bytes=12626MB`、`readbacks=69396`、`rectReadbacks=67824`、整层回读 1572、`readbackKB=2006109`、`snapshots=228805`、`snapshotAllocs=1`、`presentUploads=0`、`fenceWaits=69395`、`cpuSyncRequests=69395`、`fallbackSyncRequests=0`、`localUploads=33`、`rectUploads=0`、`supplyUploadBatches=33/items=33/KB=9`、`[gpu-fallback] summary total=0 compose=0`、`families` 各族全 0（含 `sd:0,0,0,0,0`） |
 | 整层上传来源 | `firstuse:136596/12929413KB,cpuauthority:0/0KB,snapshot:0/0KB,draw:5/192KB,rendertarget:0/0KB`：全部资源供给首传，无 CPU 权威重传/快照重传/渲染目标重传 |
 | 镜像 | `[gpu-mirror]` dropped 7 / rebuilt 5（`KRKR2_GPU_STATS=1` steps） |
-| 真实游戏 tslm | `text_parity.py` 默认参数 exit 0（6 样本 `max_delta=0`/超阈 0、`serial_a==serial_b`、`tier=gpu`、takeover 含 `ConstAlphaBlend_SD`/`_SD_d`）；`run_steps tslm --hash-set hash_mac` 13/13（opening `600f7ffe…`、dialog `8608802e…` 检查点 asserted）；`refusing=0`、`total=0 compose=0`、`families sd:0,0,0,0,0`；另跑 stats：`uploads=253/272MB`、`wholeUploadOrigins=firstuse:244/276465KB,cpuauthority:0/0KB,snapshot:0/0KB,draw:4/192KB,rendertarget:0/0KB`（不带 `--hash-set` 时 `dialog` 因 macOS 字体栈 golden 失败，属既有事实） |
+| 真实游戏 tslm | `text_parity.py` 默认参数 exit 0（6 样本 `max_delta=0`/超阈 0、`serial_a==serial_b`、`tier=gpu`、takeover 含 `ConstAlphaBlend_SD`/`_SD_d`）；`run_steps tslm --hash-set hash_mac` 13/13（2026-12-15 因 `AlphaBlend_d` 早退修正重采：opening `eca6239c…`、dialog `03e7058d…`；旧值 `600f7ffe…`/`8608802e…` 是修正前 GPU 管线差 1 的结果）；`refusing=0`、`total=0 compose=0`、`families sd:0,0,0,0,0`；另跑 stats：`uploads=253/272MB`、`wholeUploadOrigins=firstuse:244/276465KB,cpuauthority:0/0KB,snapshot:0/0KB,draw:4/192KB,rendertarget:0/0KB`（不带 `--hash-set` 时 `dialog` 因 macOS 字体栈 golden 失败，属既有事实） |
 | 其他场景 | `imageops_repro.py` 非 capture 单配置 exit 0、passed=true；`window_perf.py` 单 `gpu` 档 exit 0（120 帧 wall_min 2.912s/cpu_min 0.880s，240 帧 5.125s/1.190s，slope 18.44ms/帧 wall、2.58 cpu；仅记录） |
 | 耗时（仅记录） | 默认档 `durationS` 74.02/74.15（中位 74.09、min 74.02；stats 73.45；loadavg 4.61–7.09） |
 | 错误路径 | `KRKR2_GPU_FORCE_UNAVAILABLE=1` 无头与桌面宿主均退出 1 + 明确错误（不建 CPU 合成、不建设备）；传 `--renderer=software` 或 `--renderer=hardware` 退出 2（`Unknown argument`）；`KRKR2_GPU_PRESENT_FORCE_FAIL=1` 窗口启动 stderr `GPU presentation unavailable: forced by KRKR2_GPU_PRESENT_FORCE_FAIL` + 退出 1，正常窗口 `presenter=sdlgpu(metal)` 退出 0（t23/F8）；`scene_matrix.py --check` exit 0 |
@@ -604,14 +604,21 @@ t29 最终字节验收 PASS 7/7、t31 review 通过。本轮未重跑真实游�
   标题 crossfade 后对话文本约 150 帧才出现，60 帧时前 3 个采样区域仍空白、会被 `min_text_pixels`
   判据直接判失败；`--lead` 仍可覆盖，C1 判据/阈值未改；`tools/trace/README.md` 记录了该默认值及理由。
 - **2026-12-15 Phase 0/2–6（本地验证，未推送 CI）**：传输归因（`uploadSources`/`readbackSources`）、
-  惰性 GPU-only `Texture` CPU 镜像与全尺寸镜像释放、`Update` 整层覆盖不回读、`Copy9Patch`/翻转/
-  `Layer.light`/`Layer.gaussianBlur` GPU 化、插件与 motionplayer 矩形 staging、Gray/RGBA 字形
-  图集与重打包 staging 已落地。本地 macOS arm64 Release：`ctest` **508/508**、0 failed、SKIP 0；
-  Python `game-smoke` 单测 228/228（Python 3.13）。`colored-glyph-runtime`、`pixel-authority-runtime`
+  惰性 GPU-only `Texture` CPU 镜像与全尺寸镜像释放、`Copy9Patch`/翻转/`Layer.light`/
+  `Layer.gaussianBlur` GPU 化、插件与 motionplayer 矩形 staging、Gray/RGBA 字形图集与重打包
+  staging 已落地。本地 macOS arm64 Release：`ctest` **508/508**、0 failed、SKIP 0；Python
+  `game-smoke` 单测 228/228（Python 3.13）。`colored-glyph-runtime`、`pixel-authority-runtime`
   等 10 条 integration runtime 均通过；新增单测 `Copy9Patch stretches a gradient patch byte-exactly`
   （CPU 录制的 golden 逐字节对比）、`GPU light contrast and gaussian blur match the CPU formula`、
   `Layer bitmap flips stay on the GPU and match the scanline swap`、staging 基址/读矩形、RGBA 字形
-  图集。未重跑真实游戏 steps/tslm（无游戏副本）与 Windows/Linux CI。
+  图集。tslm 基准（`gpu_authority_probe.py --config hardware --hash-set hash_mac`）13/13 通过，
+  `uploads=253`/`272MB`、`readbacks=437`/`1129875KB`、`rectUploads=9`、`rectReadbacks=4`、
+  `snapshots=2758`、`fallback total=0`、`compose=0`、`takeover=9`；与 t29 基线
+  （`uploads=253`/`272MB`、`readbacks=431`/`1144373KB`、`rectReadbacks=107`）相比上传不变、
+  矩形回读 107→4，未知桶的 9 次 CPU 修改重传为历史已有（t29 同值）。tslm golden 的 macOS
+  `hash_mac` 因 `4951486` 的 `AlphaBlend_d` 早退修正而重采（旧 golden 是修正前 GPU 管线差 1
+  的产物）；Windows `hash` 字段尚未重采。未重跑 nekopara（motionplayer 动画问题导致画面 hash
+  非权威）、Windows/Linux CI。
 - **独立 `platform` 范围**：`texture_presentation_tests` 覆盖带 padding/负 pitch 的行访问、压缩行
   回调、替换源所有权与析构释放；与输入、帧推进、帧钩子、主线程消息及渲染配置同属 `platform`
   独立范围（具体注册数用 `ctest -N -L platform` 查看）。

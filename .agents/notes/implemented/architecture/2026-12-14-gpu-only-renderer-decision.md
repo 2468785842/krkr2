@@ -79,9 +79,8 @@ Status: implemented（2026-12-15 迁移落地；最终树 t29 验收 PASS 7/7、
   `LayerBitmapImpl.cpp` 各上传点与 `HybridTexture` 的默认供给/读回均已归因。
 - **Phase 2（GPU 常驻 + CPU 按需镜像）**：`Texture` 的 CPU 镜像改为惰性分配
   （`EnsurePixels()`/`HasCpuMirror()`，CPU-only 快照/暂存不再预占整块缓冲）；`HybridTexture` 删除
-  1MB `kDropCpuMinBytes` 阈值，GPU 权威下所有尺寸都释放 CPU 镜像；`Update` 整层覆盖走 `coversWhole`
-  直接分配镜像、不先回读旧内容；`GetPoint`/`SetPoint` 按 1x1 矩形物化，`SnapshotScratch` 分离
-  RGBA/Gray 暂存。
+  1MB `kDropCpuMinBytes` 阈值，GPU 权威下所有尺寸都释放 CPU 镜像；`Update` 按矩形供给上传；
+  `GetPoint`/`SetPoint` 按 1x1 矩形物化，`SnapshotScratch` 分离 RGBA/Gray 暂存。
 - **Phase 3（引擎 CPU 算子 GPU 化）**：`Copy9Patch` 的九区绘制迁到 `Device::Patch9` +
   `gpu_patch9.frag`（横向 `TVPInterpStretchCopy`、纵向 `BilinearWeight` 两趟截断，权重 CPU 生成；
   旧 CPU 九区分支删除）；`UDFlip`/`LRFlip` 统一走 GPU 基础实现，`Device::CopyRect` 对自拷贝翻转先
@@ -123,7 +122,8 @@ Status: implemented（2026-12-15 迁移落地；最终树 t29 验收 PASS 7/7、
   BMP sha 与 t1 基线逐字节相同（`ad08089d…`×2、`00e614a0…`）；`pixel_diff --threshold 0` 全 0/0。
 - 真实游戏 tslm（t29）：`text_parity` 默认参数 exit 0（6 样本 `max_delta=0`、`serial_a==serial_b`、
   `tier=gpu`、takeover 含 `ConstAlphaBlend_SD`/`_SD_d`）；`run_steps tslm --hash-set hash_mac`
-  13/13（opening `600f7ffe…`、dialog `8608802e…` asserted）；`refusing=0`、`total=0 compose=0`、
+  13/13（旧值 opening `600f7ffe…`、dialog `8608802e…` asserted；2026-12-15 因 `AlphaBlend_d`
+  早退修正重采为 opening `eca6239c…`、dialog `03e7058d…`）；`refusing=0`、`total=0 compose=0`、
   `families sd:0,0,0,0,0`；stats `uploads=253/272MB`、`cpuauthority:0/0KB`。`t26` 的 crossfade 显式
   拒绝阻断项已由 t27 消除（跨尺寸 over）；`tslm` 不带 `hash_mac` 时 `dialog` 因 macOS 字体栈
   golden 失败，属既有事实、不是门限。imageops 非 capture 单配置 exit 0；window_perf 单 `gpu` 档
