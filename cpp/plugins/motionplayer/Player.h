@@ -151,6 +151,10 @@ namespace motion {
         void setAllplaying(bool v) { _allplaying = v; }
         bool getPlaying() const;
         bool getAllplaying() const;
+        [[nodiscard]] double getClipClock() const { return _clipClock; }
+        void setClipClock(double v) { _clipClock = v; }
+        [[nodiscard]] bool getClipPlaying() const { return _clipPlaying; }
+        void resetEmoteControlsForPlay();
         // Aligned to EmotePlayer::get_animating (emoteplayerclass.cpp:821-833):
         // difference timelines (flags & 2) do NOT keep the player animating;
         // running main timelines, control tweens and transform tweens do.
@@ -854,6 +858,11 @@ namespace motion {
         double _cameraTargetX = 0, _cameraTargetY = 0, _cameraTargetZ = 0;
         bool _speed = true; // Aligned to libkrkr2.so +1093: bool flag
         double _frameTickCount = 0.0;
+        // krkrsdl3 EmotePlayer 的 clockPassed/_playing：只随播放推进并可在
+        // 主 clip 的 lastTime 结束后停下；与 timeline/controlTick 分离。
+        double _clipClock = 0.0;
+        bool _clipPlaying = false;
+        bool _stopped = false;
         tjs_int _maskMode = 0; // libkrkr2.so +1148
         std::uint32_t _colorWeightPacked = 0xFF808080u; // libkrkr2.so +1156
         bool _independentLayerInherit = false; // libkrkr2.so +1097

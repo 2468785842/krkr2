@@ -438,6 +438,7 @@ namespace motion::detail {
                 return;
             }
 
+            snapshot.hasVariableList = true;
             snapshot.variableLabels.clear();
             snapshot.variableRanges.clear();
             snapshot.variableFrames.clear();

@@ -215,6 +215,9 @@ namespace motion::detail {
         tTJSVariant moduleValue;
         std::vector<std::string> mainTimelineLabels;
         std::vector<std::string> diffTimelineLabels;
+        // metadata.variableList 是否有实际条目（区别于 controlBindings
+        // 追加到 variableLabels 的标签）；参考 prepareFrame 的树 tick 只看它。
+        bool hasVariableList = false;
         std::vector<std::string> variableLabels;
         std::unordered_map<std::string, bool> loopTimelines;
         std::unordered_map<std::string, double> timelineLoopTimes;
@@ -462,6 +465,14 @@ namespace motion::detail {
         return runtime.isEmoteMode ||
             (runtime.activeMotion &&
              !runtime.activeMotion->variableLabels.empty());
+    }
+
+    // krkrsdl3 EmotePlayer::progress/prepareFrame: 只有 metadata.variableList
+    // 非空时树 tick 才固定为 0、body 时间轴冻结；type=1 但没有 variableList
+    // 的 PSB 仍按 clockPassed 播放（之前 isEmoteMode 一并冻结会把动画定在 0
+    // 帧）。
+    inline bool emoteUsesVariableTimeline(const PlayerRuntime &runtime) {
+        return runtime.activeMotion && runtime.activeMotion->hasVariableList;
     }
 
     // Timeline loop wrap aligned to libkrkr2.so Player_progress_inner

@@ -118,6 +118,14 @@ namespace motion {
 
         void setProgress(double v) { _progress = v; }
         [[nodiscard]] double getProgress() const { return _progress; }
+        [[nodiscard]] bool getPlaying() const { return _player.getPlaying(); }
+        [[nodiscard]] bool getAllplaying() const {
+            return _player.getAllplaying();
+        }
+        [[nodiscard]] double getTickCount() const {
+            return _player.getClipClock();
+        }
+        void setTickCount(double v) { _player.setClipClock(v); }
 
         void setModified(bool v) { _modified = v; }
         [[nodiscard]] bool getModified() const { return _modified; }

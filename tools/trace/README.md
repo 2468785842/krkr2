@@ -103,8 +103,9 @@ python tools/trace/text_parity.py --engine <krkr2> --game-root <副本>/tslm \
 | `hardware-copy1` | 1 | 0 | 与 t1 GPU 权威档（`hardware-copy1`）同名同口径的对照档 |
 | `hardware-copy1-resize` | 1 | 1 | 尺寸变化写时复制在 GPU 上做（resize 档） |
 
-`KRKR2_GPU_STATS=1` 每档都设（不设就没有两类退出汇总行）。`KRKR2_GPU_RESIZE_COPY` 仍会影响
-传输量（默认 0），所以 `hardware-copy1` 永远钉 0，要看打开该开关的效果显式跑
+`KRKR2_GPU_STATS=1` 每档都设（不设就没有两类退出汇总行）。引擎的
+`KRKR2_GPU_RESIZE_COPY` 自 2026-12-16 起默认开启；probe 为了与历史 t29 量测可比，仍把
+`hardware`/`hardware-copy1` 显式钉 0，要看关闭/开启的区别分别跑 `hardware` 与
 `hardware-copy1-resize`。`--config software` 已删除（t9，GPU 是唯一渲染后端），也不再有
 `--renderer` 传参。
 

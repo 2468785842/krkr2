@@ -96,3 +96,39 @@ Status: proposed（四类症状已在 windows-debug 真实运行中分层：眨�
 4. `_varList` 种子按参照改 0（`seedEmoteVariableDefaultsLike_sdl3` 对齐 `emotefile.cpp:1061` 的 `0.0f`）
    并让 `motionplayer_varlist_seed_tests` 转绿；同步 `MOTIONPLAYER_PSB_STRUCT.md`。
 5. `probe.py` 的截图写出的是 BMP 内容配 `.png` 扩展名，入库前要先改名再 `bmp_to_png`。
+
+## 2026-12-16 续修（GPU 遮罩 + 参考对齐）
+
+按用户反馈“下半身部分消失、腮红短暂变浓又恢复”继续对齐 `krkrsdl3@c774f5e` 的
+`emoteplayer`，本地修改（未推送 CI）：
+
+- **遮罩 GPU 化**：`applyMotionAlphaMaskLike_0x6AF104` 主路径改走
+  `iTVPRenderManager::MaskAlpha` → `Device::MaskAlpha` + `gpu_motionmask.frag`；
+  复合模板（`stencilType & 4`）按参考 `SetMask`/`GLRenderBackend` 的
+  `maskColor.a < 0.5` 二值裁剪（alpha < 128 → 0，否则保留 dst alpha），不再使用
+  libkrkr2 的 case 5/6 union/提亮公式；非双驻留/非 RGBA 保留 CPU 兜底。
+- **腮红/控制轨结束回弹**：`preProgressPlayingTimelinesLike_0x671764` 先前在
+  `applyEvalResultPostProcessLike_0x67CC9C` 采样最后一帧/写回 base 之前就把结束的
+  主 timeline 从 `playingTimelineLabels` 移除，导致 timeline 设过的变量（如
+  `face_cheek`）在结束瞬间弹回 base。现在结束主轨保留到后处理按 `lastTime` 采样并
+  按 `blend` 写回 base 后再移除。
+- **时间轨/变量语义**：`emoteParameterTick` 只 clamp/线性映射，不再按
+  `discretization` 截断整数；emote 的 `setVariable` 除 selectorControl 外统一走
+  base tween/immediate（不再按 controllerBindings 分桶导致 `face_eye_open`/
+  `face_talk`/物理变量变成无操作或二值跳变），selector 递归 option 使用同一
+  time/easing；`play()` 前清空旧 timeline、变量过渡、控制器/眨眼状态并从默认变量
+  重新 seed；新增 `_stopped` 停止门；`playing`/`allplaying`/`tickCount` 在
+  EmotePlayer 上暴露，`playing`/`animating` 按主 clip 的 `clockPassed/_playing` 语义。
+- **tick/帧选择**：只有 `metadata.variableList` 非空时 body 时间轴才冻结为 0
+  （type=1 无 variableList 的 PSB 用 playback clock）；`selectEmoteNodeFrames` 的
+  末尾空帧回退改为在任意 `current empty && next == null` 时保留最后 eligible
+  layout/blank/shape 帧；motion 节点补 2→0 / 3→0 末尾 tick clamp。
+- **物理 lane/顺序**：物理输出改走 control-only `writeEvalOutputValueLike`，不再写
+  base 参与下帧 timeline 混合；先采样锚点→更新物理→重同步参数→重新求值几何，使
+  摆动同帧生效。
+
+验证：本地 `motionplayer` 三个测试目标全过（61+4+8 cases），`sdlgpu_tests` 新增
+“GPU motion mask matches CPU alpha composition”“texture resize keeps the overlap
+on the GPU by default”；resize 默认切到 GPU 拷贝后 tslm `hash_mac` 13/13 通过。
+未验证：真实 nekopara 下半身/腮红逐帧画面（无原版逐帧对照）；#7 物理锚点 UV
+中心/模型缩放、#9 Motion.Player speed/tick 类型、#12–#13 hit-test 仍待后续。

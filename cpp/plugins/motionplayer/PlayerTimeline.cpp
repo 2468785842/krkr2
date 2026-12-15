@@ -485,6 +485,11 @@ namespace motion {
 
         ensureMotionLoaded();
         commitRequestedMotionLike_0x6B2380();
+        if(_runtime->activeMotion && detail::isEmoteLikeMotion(*_runtime)) {
+            // krkrsdl3 EmotePlayer::play: resetControls() 清掉旧 timeline、
+            // 变量过渡、眨眼与控制器状态，再从默认变量重新开始。
+            resetEmoteControlsForPlay();
+        }
         initNonEmoteMotionLike_0x6B365C(static_cast<std::uint32_t>(flags));
         if(_runtime->activeMotion && _runtime->timelines.empty()) {
             detail::primeTimelineStates(_runtime->timelines,
@@ -561,7 +566,51 @@ namespace motion {
         // no "start every primary clip" fallback.
 
         _allplaying = !_runtime->playingTimelineLabels.empty();
+        if(_runtime->activeMotion && detail::isEmoteLikeMotion(*_runtime)) {
+            _clipClock = 0.0;
+            _clipPlaying = true;
+            _stopped = false;
+        }
         return started;
+    }
+
+    void Player::resetEmoteControlsForPlay() {
+        if(_runtime) {
+            for(auto &[_, state] : _runtime->timelines) {
+                state.playing = false;
+                state.flags = 0;
+                state.currentTime = 0.0;
+                state.blendRatio = 1.0;
+                state.blendAnimator = {};
+                state.controlBlend.reset();
+                state.controlInitialValues.clear();
+                state.blendAutoStop = false;
+                state.controlInitialized = false;
+                state.controlLastAppliedTime = 0.0;
+                state.controlFrameCursor.clear();
+                state.controlTrackValues.clear();
+                state.controlTrackAnimators.clear();
+                state.wasPlaying = false;
+            }
+            _runtime->playingTimelineLabels.clear();
+        }
+        _variableAnimators.clear();
+        clearControllerAnimatorStateLike_0x671228();
+        _evalResultValues.clear();
+        _evalResultList.clear();
+        _evalResultListIndex.clear();
+        _mirrorPositiveCache.clear();
+        _mirrorNegativeCache.clear();
+        _eyeBlinkStates.clear();
+        _variableValues.clear();
+        resetTransformTweens();
+        _bustOuterForce = {};
+        _hairOuterForce = {};
+        _partsOuterForce = {};
+        _clipClock = 0.0;
+        _clipPlaying = false;
+        _stopped = false;
+        _emoteDirty = true;
     }
 
     tjs_error Player::playCompat(tTJSVariant *result, tjs_int numparams,
@@ -771,6 +820,8 @@ namespace motion {
         // Timeline state is left intact; TJS polls `playing` for edge-triggered
         // stop detection and may still inspect the final motion pose afterward.
         self->_allplaying = false;
+        self->_clipPlaying = false;
+        self->_stopped = true;
 
         if(result) {
             *result = tTJSVariant(true);

@@ -893,6 +893,13 @@ namespace krkr::sdl::gpu {
         // 系数（CPU 侧生成）。
         bool GaussianBlur(Texture &dst, int radius, const float *weights);
 
+        // motionplayer/emoteplayer 遮罩 alpha 合成：只改 dst 的 alpha，公式
+        // 逐条复刻原 CPU 实现（itemFlags 1/2/5/6 + threshold/stencil
+        // 两种模式）。
+        bool MaskAlpha(Texture &dst, Texture &src, int dstX, int dstY, int srcX,
+                       int srcY, int width, int height, int threshold,
+                       int flags, int stencilType);
+
         // Filter/BoxBlur 用到的常驻表（按需上传；失败返回 nullptr）。
         const Texture *DivTable();
         const Texture *RecipTable();

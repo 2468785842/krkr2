@@ -1033,9 +1033,11 @@ namespace krkr::sdl::gpu {
                             "(t20).\n");
                     }
                 }
-                // 保留尺寸变化时的对照配置，待窗口与传输验收后再切换。
+                // 改尺寸的 keepimage 写时复制默认走 GPU 重叠区拷贝；
+                // KRKR2_GPU_RESIZE_COPY=0 仅保留作诊断对照（会退回 CPU
+                // 行拷贝）。
                 resizeCopy =
-                    krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_RESIZE_COPY", false);
+                    krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_RESIZE_COPY", true);
                 // 设了 KRKR2_GPU_STATS 就无条件注册回退汇总：即使一条回退都
                 // 没有，也要打出 total=0，否则"没有输出"和"没跑到"分不清。
                 if(krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_STATS", false))
@@ -1983,7 +1985,7 @@ namespace krkr::sdl::gpu {
                 // AlphaToAdditiveAlpha / AdditiveAlphaToAlpha / DoGrayScale /
                 // BoxBlur*）：与 AlphaBlend_d 一样是一致性能力，不受
                 // KRKR2_GPU_COPY 开关限制。
-                if(TryGpuFilter(method, tar, rctar, textures))
+                if(TryGpuFilter(method, tar, reftar, rctar, textures))
                     return;
                 // 文字合成（ApplyColorMap 族 / RemoveOpacity）：源是 8bit
                 // 覆盖率纹理，不受 KRKR2_GPU_COPY 开关限制（和 AlphaBlend_d
@@ -2076,6 +2078,40 @@ namespace krkr::sdl::gpu {
                 MarkGpuDrawRect(
                     dst, tTVPRect(0, 0, dst->GetWidth(), dst->GetHeight()));
                 NoteTakeover("ApplyGaussianBlur");
+                return true;
+            }
+
+            bool MaskAlpha(iTVPTexture2D *dstTex, iTVPTexture2D *srcTex,
+                           const tTVPRect &dstRect, const tTVPRect &srcRect,
+                           int threshold, int flags, int stencilType) override {
+                auto *dst = AsHybrid(dstTex);
+                auto *src = AsHybrid(srcTex);
+                if(!dst || !src || dst->GetFormat() != TVPTextureFormat::RGBA ||
+                   src->GetFormat() != TVPTextureFormat::RGBA) {
+                    NoteFallback(FallbackKind::NotHybrid, "MotionAlphaMask");
+                    return false;
+                }
+                if(!gpu) {
+                    ReportDeviceFallback("MotionAlphaMask", "no GPU device");
+                    return false;
+                }
+                if(!dst->EnsureGpu() || !src->EnsureGpu()) {
+                    ReportDeviceFallback("MotionAlphaMask", gpu->LastError());
+                    return false;
+                }
+                const int width = dstRect.get_width();
+                const int height = dstRect.get_height();
+                if(width <= 0 || height <= 0)
+                    return true;
+                if(!gpu->MaskAlpha(*dst->Gpu(), *src->Gpu(), dstRect.left,
+                                   dstRect.top, srcRect.left, srcRect.top,
+                                   width, height, threshold, flags,
+                                   stencilType)) {
+                    ReportDeviceFallback("MotionAlphaMask", gpu->LastError());
+                    return false;
+                }
+                MarkGpuDrawRect(dst, dstRect);
+                NoteTakeover("MotionAlphaMask");
                 return true;
             }
 
@@ -3491,7 +3527,7 @@ namespace krkr::sdl::gpu {
             // 专门路径，但 ApplySelf 断言 rctar 尺寸 == rcsrc 尺寸；翻转交给
             // 软件并记 Flip）。缩放记 Scale。
             bool TryGpuFilter(iTVPRenderMethod *method, iTVPTexture2D *tar,
-                              const tTVPRect &rctar,
+                              iTVPTexture2D *reftar, const tTVPRect &rctar,
                               const tRenderTexRectArray &textures) {
                 if(!method)
                     return false;
@@ -3531,7 +3567,11 @@ namespace krkr::sdl::gpu {
                 }
                 // 软件对 ApplySelf / AdjustGamma / DoBoxBlur 都断言目标矩形与源
                 // 矩形同尺寸；0 纹理的 RemoveConstOpacity 没有源矩形。
-                if(!fillOnly && textures.size() != 1) {
+                // ApplySelf 族（DoGrayScale / AdjustGamma* / *AlphaToAlpha）
+                // 的软件调用点传空纹理数组，源由 reftar + rctar 充当（旧
+                // OperateRect 的 case 0：DoRender(tar, rctar, ..., reftar,
+                // rctar)）。
+                if(!fillOnly && textures.size() > 1) {
                     NoteFallback(FallbackKind::Geometry, name);
                     return false;
                 }
@@ -3548,8 +3588,9 @@ namespace krkr::sdl::gpu {
                 krkr::sdl::gpu::HybridTexture *src = nullptr;
                 tTVPRect rcsrc;
                 if(!fillOnly) {
-                    src = AsHybrid(textures[0].first);
-                    rcsrc = textures[0].second;
+                    src = AsHybrid(textures.size() == 1 ? textures[0].first
+                                                        : reftar);
+                    rcsrc = textures.size() == 1 ? textures[0].second : rctar;
                     if(!src || src->GetFormat() != TVPTextureFormat::RGBA) {
                         NoteFallback(FallbackKind::NotHybrid, name);
                         return false;
@@ -3726,8 +3767,17 @@ namespace krkr::sdl::gpu {
                 if(!method)
                     return false;
                 // 无源的透明度调整由 TryGpuFilter
-                // 接管，不能在这里误报几何回退。
-                if(method->GetName() == "RemoveConstOpacity")
+                // 接管，不能在这里误报几何回退；0 纹理的 ApplySelf 族
+                // （DoGrayScale / AdjustGamma* / *AlphaToAlpha）同理，源由
+                // reftar + rctar 充当。
+                const std::string &methodName = method->GetName();
+                const bool selfApplyFilter = methodName == "DoGrayScale" ||
+                    methodName == "AdjustGamma" ||
+                    methodName == "AdjustGamma_a" ||
+                    methodName == "AlphaToAdditiveAlpha" ||
+                    methodName == "AdditiveAlphaToAlpha";
+                if(methodName == "RemoveConstOpacity" ||
+                   (selfApplyFilter && textures.size() == 0))
                     return false;
                 // SD 类方法要两个纹理，先单独处理；其余路径都只吃一个源纹理。
                 if(textures.size() == 2)
@@ -4076,8 +4126,9 @@ namespace krkr::sdl::gpu {
             bool gpuAuthority = false;
             // 是否允许释放 CPU 镜像（HybridTexture::SetGpuAuthority）。
             bool dropCpuPixels = false;
-            // 尺寸变化的写时复制是否在 GPU 上做（KRKR2_GPU_RESIZE_COPY）。
-            bool resizeCopy = false;
+            // 尺寸变化的写时复制是否在 GPU 上做（KRKR2_GPU_RESIZE_COPY，
+            // 默认开启；=0 仅作诊断退回 CPU 行拷贝）。
+            bool resizeCopy = true;
         };
 
         iTVPRenderManager *Create() { return new GpuRenderManager(); }

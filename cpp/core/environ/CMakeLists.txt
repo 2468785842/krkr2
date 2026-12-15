@@ -121,7 +121,10 @@ set(SDLGPU_SHADER_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_univtrans.frag
     ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_area.frag
     ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_warp.vert
-    ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_warp.frag)
+    ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_warp.frag
+    ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_patch9.frag
+    ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_gauss.frag
+    ${CMAKE_CURRENT_LIST_DIR}/sdl3/shaders/gpu_motionmask.frag)
 if(KRKR2_SDLGPU_SHADERS)
 add_custom_command(
     OUTPUT ${SDLGPU_GEN_DIR}/GpuShaders.h

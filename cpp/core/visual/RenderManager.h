@@ -400,6 +400,21 @@ public:
         return false;
     }
 
+    // motionplayer/emoteplayer 的逐像素遮罩 alpha 合成（原 CPU 实现见
+    // PlayerRenderInternal.cpp 的 applyMotionAlphaMaskLike）。只改 dst alpha。
+    virtual bool MaskAlpha(iTVPTexture2D *dst, iTVPTexture2D *src,
+                           const tTVPRect &dstRect, const tTVPRect &srcRect,
+                           int threshold, int flags, int stencilType) {
+        (void)dst;
+        (void)src;
+        (void)dstRect;
+        (void)srcRect;
+        (void)threshold;
+        (void)flags;
+        (void)stencilType;
+        return false;
+    }
+
     // src x dst -> tar
     virtual void OperateTriangles(iTVPRenderMethod *method, int nTriangles,
                                   iTVPTexture2D *target, iTVPTexture2D *reftar,

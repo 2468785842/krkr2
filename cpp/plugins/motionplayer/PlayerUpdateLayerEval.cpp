@@ -340,10 +340,11 @@ namespace motion::internal {
                 }
                 current = i;
             }
-            if(current == static_cast<int>(frames->size()) - 1 &&
-               !psbDictionaryValue(
-                   resolveFrameDictionaryLike(frames, current, rootLayerList),
-                   "content")) {
+            const auto currentFrame = current >= 0
+                ? resolveFrameDictionaryLike(frames, current, rootLayerList)
+                : nullptr;
+            if(currentFrame && !psbDictionaryValue(currentFrame, "content") &&
+               next < 0) {
                 for(int i = current - 1; i >= 0; --i) {
                     const auto content = psbDictionaryValue(
                         resolveFrameDictionaryLike(frames, i, rootLayerList),
@@ -456,8 +457,46 @@ namespace motion::internal {
 
         const NodeTransformOrder transformOrder =
             readNodeTransformOrder(node.psbNode);
+
+        // krkrsdl3 emotenoderef::progress: motion 节点在时间轴末尾的
+        // 2→0 / 3→0 终止键上冻结 tick，避免越过终止帧/空帧。
+        double motionTime = currentTime;
+        if(!isEmoteMode) {
+            const auto frameTypeAt = [&](int index) -> int {
+                if(index < 0 || index >= static_cast<int>(frames->size())) {
+                    return -1;
+                }
+                const auto frame =
+                    resolveFrameDictionaryLike(frames, index, rootLayerList);
+                if(!frame) {
+                    return -1;
+                }
+                return static_cast<int>(
+                    psbDictionaryNumber(frame, "type").value_or(-1.0));
+            };
+            const auto frameTimeAt = [&](int index) -> double {
+                if(index < 0 || index >= static_cast<int>(frames->size())) {
+                    return 0.0;
+                }
+                const auto frame =
+                    resolveFrameDictionaryLike(frames, index, rootLayerList);
+                return frame ? psbDictionaryNumber(frame, "time").value_or(0.0)
+                             : 0.0;
+            };
+            const int count = static_cast<int>(frames->size());
+            const int lastType = frameTypeAt(count - 1);
+            const int previousType = count > 1 ? frameTypeAt(count - 2) : -1;
+            if(count == 2 && previousType == 2 && lastType == 0) {
+                motionTime = frameTimeAt(0);
+            } else if(count > 1 && previousType == 2 && lastType == 0) {
+                motionTime = std::min(motionTime, frameTimeAt(count - 2));
+            } else if(count > 1 && previousType == 3 && lastType == 0) {
+                motionTime = std::min(motionTime, frameTimeAt(count - 2));
+            }
+        }
+
         const double selectionTime =
-            frameSelectionTimeLike_0x6B7E44(node, currentTime);
+            frameSelectionTimeLike_0x6B7E44(node, motionTime);
         if(isEmoteMode) {
             const auto [current, next] = selectEmoteNodeFrames(
                 node, frames, selectionTime, rootLayerList);
@@ -764,11 +803,12 @@ namespace motion {
         const auto *layerList = _runtime->activeMotion
             ? &_runtime->activeMotion->layerList
             : nullptr;
-        // 参考 sdl3 emoteplayerclass::progress：有 metadata 变量时 body motion
-        // 用 tick=0， 表情/口/眼由 variable+parameter 驱动，避免 body
-        // 时间轴与变量打架导致卡顿/错位。
+        // 参考 sdl3 emoteplayerclass::progress：只有 metadata.variableList
+        // 非空时 body motion 才用 tick=0， 表情/口/眼由 variable+parameter
+        // 驱动；type=1 但无 variableList 的 PSB 仍按播放时钟推进。
         const bool emoteLike = detail::isEmoteLikeMotion(*_runtime);
-        const bool freezeBodyTimeline = emoteLike;
+        const bool freezeBodyTimeline =
+            detail::emoteUsesVariableTimeline(*_runtime);
         for(size_t i = 1; i < nodes.size(); ++i) {
             auto &node = nodes[i];
 

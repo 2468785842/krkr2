@@ -192,3 +192,20 @@ Status: implemented（2026-12-15 迁移落地；最终树 t29 验收 PASS 7/7、
   [完全 GPU 后端计划](../../archived/architecture/2026-12-11-full-gpu-backend-plan.md)、
   [GPU 合成转正判定](../../archived/architecture/2026-12-09-gpu-composite-flip-decision.md)、
   [GPU 权威契约](../../archived/architecture/2026-12-13-gpu-authority-contract.md)
+
+## 2026-12-16 resize 默认 GPU 拷贝与 motionplayer 遮罩 GPU 化
+
+- `KRKR2_GPU_RESIZE_COPY` 默认改为开（`=0` 仅保留 CPU `CpuTexture2D` 行拷贝做诊断），
+  `sdlgpu_tests` 新增 “texture resize keeps the overlap on the GPU by default”，校验默认
+  改尺寸路径无 CPU 回读且重叠区逐字节保留；`gpu_authority_probe.py` 的档位仍显式钉
+  `RESIZE=0` 以保持历史量测可比，详见 `docs/subsystems/render-presentation.md` 的开关表。
+- motionplayer/emoteplayer 的 `applyMotionAlphaMaskLike_0x6AF104` 主路径迁到
+  `iTVPRenderManager::MaskAlpha` / `Device::MaskAlpha` + `gpu_motionmask.frag`；复合模板
+ 蒙版按 krkrsdl3 `SetMask` 语义二值裁剪（alpha < 128），其余模式保留旧 CPU 整数公式；
+  非双驻留/非 RGBA 才回退 CPU。
+- 同步修 emote 运行/动画逻辑：timeline 结束帧 final sample 后写回 base、`play()` 复位
+  控制轨/变量/眨眼、`stop()` 停止门、仅 variableList 非空才冻结 body tick、末尾多空帧
+  帧选择、物理输出 control-only + 同帧二次求值、参数值不再按 discretization 截断、
+  emote `setVariable` 走 base tween/selector 递归，以及 EmotePlayer 暴露
+  `playing`/`allplaying`/`tickCount`。详情与剩余项见
+  `.agents/notes/proposed/game-compat/2026-12-11-motionplayer-emote-animation-repro.md`。

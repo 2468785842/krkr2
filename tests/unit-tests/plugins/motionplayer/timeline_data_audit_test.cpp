@@ -224,6 +224,22 @@ TEST_CASE("E-mote terminal empty keys hide icons and retain shape geometry",
     const auto lastShape = select(shape, 8);
     CHECK(lastShape.visible);
     CHECK(lastShape.debugActiveIndex == 1);
+
+    // Multiple trailing empty keys: reference selectEmoteNodeFrames keeps the
+    // last eligible layout/blank/shape frame while `next` has no content, not
+    // only when the empty key is the very last list element.
+    auto layout = std::make_shared<PSB::PSBDictionary>();
+    auto layoutFrames = std::make_shared<PSB::PSBList>(3);
+    layoutFrames->push_back(frame(2, 2, "layout"));
+    layoutFrames->push_back(frame(6, 0, nullptr));
+    layoutFrames->push_back(frame(9, 0, nullptr));
+    layout->emplace("frameList", layoutFrames);
+    motion::detail::MotionNode layoutNode;
+    layoutNode.psbNode = layout;
+    layoutNode.nodeType = motion::LayerTypeLayout;
+    const auto betweenEmpties = select(layoutNode, 7);
+    CHECK(betweenEmpties.visible);
+    CHECK(betweenEmpties.debugActiveIndex == 0);
 }
 
 TEST_CASE("E-mote variable transitions retarget and survive restore",

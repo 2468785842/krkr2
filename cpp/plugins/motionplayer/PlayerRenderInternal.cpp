@@ -1089,56 +1089,73 @@ namespace motion::internal::render_detail {
             return true;
         }
 
-        const bool thresholdMaskMode = playerStencilType == 0;
-        for(int y = 0; y < height; ++y) {
-            auto *dstRow = static_cast<std::uint8_t *>(
-                dstBmp->GetScanLineForWrite(dstY + y));
-            const auto *srcRow = static_cast<const std::uint8_t *>(
-                srcBmp->GetScanLine(srcY + y));
-            for(int x = 0; x < width; ++x) {
-                auto *dstPixel = dstRow + (dstX + x) * 4;
-                const auto *srcPixel = srcRow + (srcX + x) * 4;
-                const auto srcAlpha = static_cast<int>(srcPixel[3]);
-                auto &dstAlpha = dstPixel[3];
-                switch(itemFlags) {
-                    case 1:
-                        if(thresholdMaskMode) {
-                            if(srcAlpha < threshold) {
-                                dstAlpha = 0;
-                            }
-                        } else {
-                            dstAlpha = static_cast<std::uint8_t>(
-                                (static_cast<int>(dstAlpha) * srcAlpha) / 255);
-                        }
-                        break;
-                    case 2:
-                        if(thresholdMaskMode) {
-                            if(srcAlpha >= threshold) {
-                                dstAlpha = 0;
-                            }
-                        } else {
-                            dstAlpha = static_cast<std::uint8_t>(
-                                ((255 - srcAlpha) *
-                                 static_cast<int>(dstAlpha)) /
-                                255);
-                        }
-                        break;
-                    case 5:
-                    case 6:
-                        if(thresholdMaskMode) {
-                            if(srcAlpha >= threshold) {
-                                dstAlpha = 255;
-                            }
-                        } else {
-                            dstAlpha = static_cast<std::uint8_t>(
-                                srcAlpha +
-                                ((255 - srcAlpha) *
-                                 static_cast<int>(dstAlpha)) /
+        iTVPRenderManager *manager = TVPGetRenderManager();
+        iTVPTexture2D *dstTexture =
+            dstBmp->GetTextureForRender(true, &overlapRect);
+        iTVPTexture2D *srcTexture = srcBmp->GetTexture();
+        const tTVPRect dstRect(dstX, dstY, dstX + width, dstY + height);
+        const tTVPRect srcRect(srcX, srcY, srcX + width, srcY + height);
+        const bool gpuMasked = manager && dstTexture && srcTexture &&
+            manager->MaskAlpha(dstTexture, srcTexture, dstRect, srcRect,
+                               threshold, itemFlags, playerStencilType);
+        if(!gpuMasked) {
+            // 非双驻留/非 RGBA 图层的兜底：保持原 CPU 逐像素公式。
+            const bool thresholdMaskMode = playerStencilType == 0;
+            for(int y = 0; y < height; ++y) {
+                auto *dstRow = static_cast<std::uint8_t *>(
+                    dstBmp->GetScanLineForWrite(dstY + y));
+                const auto *srcRow = static_cast<const std::uint8_t *>(
+                    srcBmp->GetScanLine(srcY + y));
+                for(int x = 0; x < width; ++x) {
+                    auto *dstPixel = dstRow + (dstX + x) * 4;
+                    const auto *srcPixel = srcRow + (srcX + x) * 4;
+                    const auto srcAlpha = static_cast<int>(srcPixel[3]);
+                    auto &dstAlpha = dstPixel[3];
+                    if((itemFlags & 4) != 0) {
+                        // krkrsdl3 emoteplayer 的复合蒙版：二值裁剪（alpha<128
+                        // 丢弃像素），不是 libkrkr2 的 union/multiply 公式。
+                        if(srcAlpha < 128)
+                            dstAlpha = 0;
+                        continue;
+                    }
+                    switch(itemFlags) {
+                        case 1:
+                            if(thresholdMaskMode) {
+                                if(srcAlpha < threshold)
+                                    dstAlpha = 0;
+                            } else {
+                                dstAlpha = static_cast<std::uint8_t>(
+                                    (static_cast<int>(dstAlpha) * srcAlpha) /
                                     255);
-                        }
-                        break;
-                    default:
-                        break;
+                            }
+                            break;
+                        case 2:
+                            if(thresholdMaskMode) {
+                                if(srcAlpha >= threshold)
+                                    dstAlpha = 0;
+                            } else {
+                                dstAlpha = static_cast<std::uint8_t>(
+                                    ((255 - srcAlpha) *
+                                     static_cast<int>(dstAlpha)) /
+                                    255);
+                            }
+                            break;
+                        case 5:
+                        case 6:
+                            if(thresholdMaskMode) {
+                                if(srcAlpha >= threshold)
+                                    dstAlpha = 255;
+                            } else {
+                                dstAlpha = static_cast<std::uint8_t>(
+                                    srcAlpha +
+                                    ((255 - srcAlpha) *
+                                     static_cast<int>(dstAlpha)) /
+                                        255);
+                            }
+                            break;
+                        default:
+                            break;
+                    }
                 }
             }
         }

@@ -114,6 +114,10 @@ namespace krkr::sdl::gpu {
             return Blend(kGpuGaussFragMsl, kGpuGaussFragSpirv,
                          kGpuGaussFragSpirvSize);
         }
+        ShaderBlob MotionMaskFragmentBlob() {
+            return Blend(kGpuMotionMaskFragMsl, kGpuMotionMaskFragSpirv,
+                         kGpuMotionMaskFragSpirvSize);
+        }
         ShaderBlob WarpVertexBlob() {
             return Blend(kGpuWarpVertMsl, kGpuWarpVertSpirv,
                          kGpuWarpVertSpirvSize);
@@ -6606,6 +6610,158 @@ namespace krkr::sdl::gpu {
             dst.MarkGpuModified();
         return submitted;
     }
+
+    bool Device::MaskAlpha(Texture &dst, Texture &src, int dstX, int dstY,
+                           int srcX, int srcY, int width, int height,
+                           int threshold, int flags, int stencilType) {
+        if(!Valid()) {
+            lastError = "device is not created";
+            return false;
+        }
+        if(dst.GetFormat() != TVPTextureFormat::RGBA ||
+           src.GetFormat() != TVPTextureFormat::RGBA) {
+            lastError = "MaskAlpha needs RGBA textures";
+            return false;
+        }
+        if(width <= 0 || height <= 0) {
+            lastError = "MaskAlpha needs a non-empty rect";
+            return false;
+        }
+        if(dstX < 0 || dstY < 0 || srcX < 0 || srcY < 0 ||
+           dstX + width > static_cast<int>(dst.GetWidth()) ||
+           dstY + height > static_cast<int>(dst.GetHeight()) ||
+           srcX + width > static_cast<int>(src.GetWidth()) ||
+           srcY + height > static_cast<int>(src.GetHeight())) {
+            lastError = "MaskAlpha rect out of bounds";
+            return false;
+        }
+        if(!dst.Upload() || !src.Upload()) {
+            lastError = "MaskAlpha texture upload failed";
+            return false;
+        }
+        auto *dev = static_cast<SDL_GPUDevice *>(device);
+
+        const bool selfMask = &src == &dst;
+        Texture *dstSnapshot = nullptr;
+        Texture *srcTexture = &src;
+        int dstBaseX = 0;
+        int dstBaseY = 0;
+        if(selfMask) {
+            dstSnapshot =
+                MakeSnapshot(*this, dst, BlendRegion{ 0, 0, 0, 0 }, lastError);
+            if(!dstSnapshot)
+                return false;
+            srcTexture = dstSnapshot;
+            dstBaseX = dstX;
+            dstBaseY = dstY;
+        } else {
+            dstSnapshot = MakeSnapshot(*this, dst,
+                                       BlendRegion{ dstX, dstY, width, height },
+                                       lastError);
+            if(!dstSnapshot)
+                return false;
+        }
+
+        SDL_GPUShader *vs = CreateShader(dev, SDL_GPU_SHADERSTAGE_VERTEX,
+                                         VertexBlob(), 0, lastError);
+        const ShaderBlob fsBlob = MotionMaskFragmentBlob();
+        SDL_GPUShaderCreateInfo fsInfo{};
+        fsInfo.num_samplers = 2;
+        fsInfo.num_uniform_buffers = 2;
+        fsInfo.code_size = fsBlob.size;
+        fsInfo.code = static_cast<const Uint8 *>(fsBlob.code);
+        fsInfo.entrypoint = fsBlob.entrypoint;
+        fsInfo.format = fsBlob.format;
+        fsInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+        SDL_GPUShader *fs = SDL_CreateGPUShader(dev, &fsInfo);
+        if(!vs || !fs) {
+            if(vs)
+                SDL_ReleaseGPUShader(dev, vs);
+            if(fs)
+                SDL_ReleaseGPUShader(dev, fs);
+            return false;
+        }
+        SDL_GPUGraphicsPipelineCreateInfo pipe{};
+        pipe.vertex_shader = vs;
+        pipe.fragment_shader = fs;
+        pipe.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        pipe.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        pipe.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        pipe.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+        SDL_GPUColorTargetDescription color{};
+        color.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        color.blend_state.enable_blend = false;
+        pipe.target_info.color_target_descriptions = &color;
+        pipe.target_info.num_color_targets = 1;
+        SDL_GPUGraphicsPipeline *pipeline =
+            SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+        SDL_ReleaseGPUShader(dev, vs);
+        SDL_ReleaseGPUShader(dev, fs);
+        if(!pipeline) {
+            lastError =
+                std::string("pipeline(motionmask) failed: ") + SDL_GetError();
+            return false;
+        }
+        SDL_GPUSamplerCreateInfo si{};
+        si.min_filter = SDL_GPU_FILTER_NEAREST;
+        si.mag_filter = SDL_GPU_FILTER_NEAREST;
+        si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+        si.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        si.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        SDL_GPUSampler *sampler = SDL_CreateGPUSampler(dev, &si);
+        if(!sampler) {
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            return false;
+        }
+        SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+        if(!cmd) {
+            SDL_ReleaseGPUSampler(dev, sampler);
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            return false;
+        }
+        const int params0[4] = { dstX, dstY, srcX, srcY };
+        const int params1[4] = { dstBaseX, dstBaseY, threshold,
+                                 flags | (stencilType << 8) };
+        SDL_PushGPUFragmentUniformData(cmd, 0, params0, sizeof(params0));
+        SDL_PushGPUFragmentUniformData(cmd, 1, params1, sizeof(params1));
+        SDL_GPUTextureSamplerBinding bindings[2];
+        bindings[0].texture =
+            static_cast<SDL_GPUTexture *>(srcTexture->GpuHandle());
+        bindings[0].sampler = sampler;
+        bindings[1].texture =
+            static_cast<SDL_GPUTexture *>(dstSnapshot->GpuHandle());
+        bindings[1].sampler = sampler;
+        SDL_GPUColorTargetInfo targetInfo{};
+        targetInfo.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
+        targetInfo.load_op = SDL_GPU_LOADOP_LOAD;
+        targetInfo.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass *pass =
+            SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
+        SDL_GPUViewport viewport{ static_cast<float>(dstX),
+                                  static_cast<float>(dstY),
+                                  static_cast<float>(width),
+                                  static_cast<float>(height),
+                                  0.0f,
+                                  1.0f };
+        SDL_SetGPUViewport(pass, &viewport);
+        SDL_Rect scissor{ dstX, dstY, width, height };
+        SDL_SetGPUScissor(pass, &scissor);
+        SDL_BindGPUGraphicsPipeline(pass, pipeline);
+        SDL_BindGPUFragmentSamplers(pass, 0, bindings, 2);
+        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        SDL_EndGPURenderPass(pass);
+        const bool submitted = SubmitWithPendingUploads(cmd);
+        if(!submitted)
+            lastError =
+                std::string("motionmask submit failed: ") + SDL_GetError();
+        SDL_ReleaseGPUSampler(dev, sampler);
+        SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+        if(submitted)
+            dst.MarkGpuModified();
+        return submitted;
+    }
+
 } // namespace krkr::sdl::gpu
 
 namespace krkr::sdl::gpu {

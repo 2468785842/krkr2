@@ -215,6 +215,11 @@ namespace motion {
     }
 
     bool Player::getPlaying() const {
+        // krkrsdl3 EmotePlayer::playing 是主 clip 的播放状态；timeline 的
+        // 聚合状态是独立的 allplaying（见 getAllplaying）。
+        if(_runtime && detail::isEmoteLikeMotion(*_runtime)) {
+            return _clipPlaying;
+        }
         // Player_getPlaying @ 0x6D9794: return byte player+1099.
         static int traceCount = 0;
         if(_runtime && detail::logoChainTraceEnabled(_runtime->activeMotion) &&
@@ -252,8 +257,8 @@ namespace motion {
                              why, _allplaying ? 1 : 0,
                              hasActiveTransformTweens() ? 1 : 0, playing);
         };
-        if(hasActiveTransformTweens()) {
-            logState("tweens");
+        if(_clipPlaying || hasActiveTransformTweens()) {
+            logState(_clipPlaying ? "clip" : "tweens");
             return true;
         }
         // controlsAnimating(): variable/controller tweens and unfinished

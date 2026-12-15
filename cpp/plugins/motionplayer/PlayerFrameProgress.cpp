@@ -742,7 +742,16 @@ namespace motion {
                 state.wasPlaying = false;
             }
 
-            if(state.playing && keepPlaying) {
+            // krkrsdl3 updateTimelineControl 在移除已结束的主轨之前，仍用
+            // lastTime 采最后一帧并把终值按 blend 写回 base。这里先保留标签
+            // 给 applyEvalResultPostProcessLike 做终值采样/写回，再由它移除；
+            // 否则 timeline 设过的变量（如 face_cheek 腮红）在结束瞬间弹回
+            // base，表现为亮一下又恢复。
+            const bool keepForFinalSample = !keepPlaying && binding &&
+                detail::isEmoteLikeMotion(*_runtime) && !binding->loops() &&
+                binding->lastTime >= 0.0 &&
+                state.currentTime >= binding->lastTime;
+            if((state.playing && keepPlaying) || keepForFinalSample) {
                 _runtime->playingTimelineLabels[writeIndex++] = label;
             }
         }
@@ -1142,8 +1151,9 @@ namespace motion {
             if(label.empty()) {
                 return;
             }
-            _variableValues[label] = value;
-            writeEvalResultValueLike_0x6C4668(label, value);
+            // krkrsdl3 updatePhysics 只写 controlVariables；摆动输出不能
+            // 写回 base，否则下一帧 timeline 混合/脚本 getVariable 会累积漂移。
+            writeEvalOutputValueLike_0x6C4668(label, value);
             _emoteDirty = true;
         });
     }
@@ -1195,6 +1205,9 @@ namespace motion {
     }
 
     void Player::frameProgress(double dt) {
+        if(_stopped) {
+            return;
+        }
         // Aligned to libkrkr2.so Player_progress_inner (0x6C106C):
         // _speed is a bool flag (play/pause). When false, skip progress
         // entirely.
@@ -1314,7 +1327,7 @@ namespace motion {
     void Player::progressEmoteLike_sdl3(double deltaMs,
                                         iTJSDispatch2 *objthis) {
         ensureMotionLoaded();
-        if(!_runtime) {
+        if(!_runtime || _stopped) {
             return;
         }
 
@@ -1342,6 +1355,13 @@ namespace motion {
             _frameLoopTime += dtFrames;
             _loopTime += dtFrames;
             _frameTickCount += dtFrames;
+            if(_clipPlaying) {
+                _clipClock += dtFrames;
+                if(_cachedTotalFrames > 0.0 &&
+                   _clipClock > _cachedTotalFrames) {
+                    _clipPlaying = false;
+                }
+            }
             preProgressPlayingTimelinesLike_0x671764(dtFrames, nullptr);
 
             stepEmoteVariableAnimators(dtFrames);
@@ -1387,16 +1407,22 @@ namespace motion {
             _syncActive = _syncWaiting && _allplaying;
         }
 
-        _clampedEvalTime = 0.0;
+        // 参考 prepareFrame: tick = _varList.empty() ? clockPassed : 0。
+        // 无 variableList 的 emote PSB 仍须推进 body 时间轴。
+        _clampedEvalTime =
+            detail::emoteUsesVariableTimeline(*_runtime) ? 0.0 : _clipClock;
         if(!_runtime->nodes.empty()) {
             // Script setCoord/setScale/setRotate transitions feed the layer
             // evaluation below, same as the reference's updateTransMat before
             // its render pass.
             applyTransformTweens();
             updateLayersEmoteLike_sdl3();
-            // Swing variables feed the next layer evaluation, so integrate
-            // right after this frame's transforms are known.
+            // 参考顺序：先按当前控制值采样锚点，再更新物理，最后用物理输出
+            // 重新求值几何；物理输出只进 control lane（同一帧生效、不写
+            // base）。
             updateSwingPhysics(dtFrames);
+            syncParameterEntriesFromVariablesLike_sdl3();
+            updateLayersEmoteLike_sdl3();
         }
         calcBounds();
         dispatchPendingMotionEvents(objthis);

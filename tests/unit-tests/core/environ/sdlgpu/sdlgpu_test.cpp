@@ -6235,6 +6235,52 @@ TEST_CASE(
           additive);
 }
 
+TEST_CASE("Filter self-apply ops accept the zero-texture engine form") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    constexpr int w = 13, h = 9;
+    const std::vector<uint8_t> pixels = filterPixels(w, h);
+    const tTVPRect rect(0, 0, w, h);
+    // LayerBitmapIntf 的 DoGrayScale / AdjustGamma* / Convert*AlphaToAlpha
+    // 走 OperateRect(..., tRenderTexRectArray())：源由 reftar + rctar 充当。
+    // 这条零纹理调用形态必须与带 1 张同图源纹理的结果一致。
+    const std::vector<uint8_t> additive =
+        oracleConvert(pixels, w, h, TVPConvertAlphaToAdditiveAlpha);
+    const tTVPGLGammaAdjustData gamma =
+        gammaData(0.6f, 0, 255, 1.7f, 0, 255, 0.6f, 0, 255);
+    struct Case {
+        const char *name;
+        std::vector<uint8_t> input;
+        std::vector<uint8_t> want;
+        const tTVPGLGammaAdjustData *gamma;
+    };
+    const std::vector<Case> cases = {
+        { "DoGrayScale", pixels, oracleConvert(pixels, w, h, TVPDoGrayScale),
+          nullptr },
+        { "AlphaToAdditiveAlpha", pixels,
+          oracleConvert(pixels, w, h, TVPConvertAlphaToAdditiveAlpha),
+          nullptr },
+        { "AdditiveAlphaToAlpha", additive,
+          oracleConvert(additive, w, h, TVPConvertAdditiveAlphaToAlpha),
+          nullptr },
+        { "AdjustGamma", pixels, oracleGamma(pixels, w, h, gamma, false),
+          &gamma },
+        { "AdjustGamma_a", pixels, oracleGamma(pixels, w, h, gamma, true),
+          &gamma },
+    };
+    for(const auto &c : cases) {
+        INFO(c.name);
+        const std::vector<uint8_t> hw =
+            runFilter(f.Hardware, c.name, c.input, w, h, rect, false, c.gamma,
+                      nullptr, -1);
+        CHECK(hw == c.want);
+        CHECK(TakenOverOnGpu(c.name));
+    }
+}
+
 TEST_CASE("AdjustGamma uploads the software gamma table and matches tvpgl") {
     using namespace krkr::sdl::gpu;
     ManagerFixture f;
@@ -7641,6 +7687,142 @@ TEST_CASE("Copy9Patch stretches a gradient patch byte-exactly") {
         golden::Bytes("patch9/gradient_24x24", pixels);
     REQUIRE(pixels.size() == want.size());
     CHECK(pixels == want);
+}
+
+TEST_CASE("GPU motion mask matches CPU alpha composition") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    constexpr int sw = 7, sh = 6;
+    constexpr int dw = 11, dh = 9;
+    std::vector<uint8_t> mask(static_cast<size_t>(sw) * sh * 4u);
+    for(int y = 0; y < sh; ++y) {
+        for(int x = 0; x < sw; ++x) {
+            const size_t i = (static_cast<size_t>(y) * sw + x) * 4u;
+            mask[i + 0] = static_cast<uint8_t>(x * 17 + y * 7);
+            mask[i + 1] = static_cast<uint8_t>(x * 11 + y * 23);
+            mask[i + 2] = static_cast<uint8_t>(x * 5 + y * 31);
+            const int pattern[] = { 0, 63, 64, 127, 128, 200, 255 };
+            mask[i + 3] = static_cast<uint8_t>(pattern[(x + y) % 7]);
+        }
+    }
+    std::vector<uint8_t> dst(static_cast<size_t>(dw) * dh * 4u);
+    for(int y = 0; y < dh; ++y) {
+        for(int x = 0; x < dw; ++x) {
+            const size_t i = (static_cast<size_t>(y) * dw + x) * 4u;
+            dst[i + 0] = static_cast<uint8_t>(200 - x * 3);
+            dst[i + 1] = static_cast<uint8_t>(50 + y * 11);
+            dst[i + 2] = static_cast<uint8_t>(x * 9 + 7);
+            dst[i + 3] = static_cast<uint8_t>(20 + (x * 13 + y * 3) % 230);
+        }
+    }
+    const tTVPRect dstRect(1, 1, 1 + sw, 1 + sh);
+    const tTVPRect srcRect(0, 0, sw, sh);
+    const std::vector<uint8_t> dstOriginal = dst;
+
+    const auto run = [&](int threshold, int flags, int stencilType) {
+        std::vector<uint8_t> dstInput = dstOriginal;
+        std::vector<uint8_t> maskInput = mask;
+        iTVPTexture2D *dstTex = f.Hardware->CreateTexture2D(
+            dstInput.data(), dw * 4, dw, dh, TVPTextureFormat::RGBA, 0);
+        iTVPTexture2D *srcTex = f.Hardware->CreateTexture2D(
+            maskInput.data(), sw * 4, sw, sh, TVPTextureFormat::RGBA, 0);
+        REQUIRE(dstTex != nullptr);
+        REQUIRE(srcTex != nullptr);
+        REQUIRE(f.Hardware->MaskAlpha(dstTex, srcTex, dstRect, srcRect,
+                                      threshold, flags, stencilType));
+        std::vector<uint8_t> out(static_cast<size_t>(dw) * dh * 4u);
+        for(int y = 0; y < dh; ++y) {
+            const auto *row = static_cast<const uint8_t *>(
+                dstTex->GetScanLineForRead(static_cast<tjs_uint>(y)));
+            REQUIRE(row != nullptr);
+            std::memcpy(out.data() + static_cast<size_t>(y) * dw * 4u, row,
+                        static_cast<size_t>(dw) * 4u);
+        }
+        dstTex->Release();
+        srcTex->Release();
+
+        for(int y = 0; y < dh; ++y) {
+            for(int x = 0; x < dw; ++x) {
+                const size_t di = (static_cast<size_t>(y) * dw + x) * 4u;
+                for(int c = 0; c < 3; ++c)
+                    CHECK(out[di + c] == dstOriginal[di + c]);
+                int expectedAlpha = dstOriginal[di + 3];
+                if(x >= 1 && x < 1 + sw && y >= 1 && y < 1 + sh) {
+                    const size_t si =
+                        (static_cast<size_t>(y - 1) * sw + (x - 1)) * 4u;
+                    const int sa = mask[si + 3];
+                    const int da = dstOriginal[di + 3];
+                    if((flags & 4) != 0) {
+                        expectedAlpha = sa < 128 ? 0 : da;
+                    } else if(flags == 1) {
+                        expectedAlpha = stencilType == 0
+                            ? (sa < threshold ? 0 : da)
+                            : (da * sa) / 255;
+                    } else if(flags == 2) {
+                        expectedAlpha = stencilType == 0
+                            ? (sa >= threshold ? 0 : da)
+                            : ((255 - sa) * da) / 255;
+                    } else if(flags == 5 || flags == 6) {
+                        expectedAlpha = stencilType == 0
+                            ? (sa >= threshold ? 255 : da)
+                            : sa + ((255 - sa) * da) / 255;
+                    }
+                }
+                CHECK(static_cast<int>(out[di + 3]) == expectedAlpha);
+            }
+        }
+    };
+
+    run(64, 5, 0); // composite stencil mask, threshold half
+    run(64, 5, 10); // composite stencil mask ignores mode/threshold
+    run(64, 1, 0);
+    run(64, 1, 10);
+    run(64, 2, 10);
+    run(64, 6, 10);
+}
+
+TEST_CASE("texture resize keeps the overlap on the GPU by default") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    constexpr int sw = 8, sh = 8;
+    constexpr int dw = 10, dh = 6;
+    std::vector<uint8_t> input(static_cast<size_t>(sw) * sh * 4u);
+    for(int y = 0; y < sh; ++y) {
+        for(int x = 0; x < sw; ++x) {
+            const size_t i = (static_cast<size_t>(y) * sw + x) * 4u;
+            input[i + 0] = static_cast<uint8_t>(x * 17 + 3);
+            input[i + 1] = static_cast<uint8_t>(y * 13 + 5);
+            input[i + 2] = static_cast<uint8_t>(x * 7 + y * 11);
+            input[i + 3] = static_cast<uint8_t>(100 + x + y);
+        }
+    }
+    const std::vector<uint8_t> original = input;
+    iTVPTexture2D *src = f.Hardware->CreateTexture2D(
+        input.data(), sw * 4, sw, sh, TVPTextureFormat::RGBA, 0);
+    REQUIRE(src != nullptr);
+    const TransferStats before = SnapshotTransferStats();
+    iTVPTexture2D *copy = f.Hardware->CreateTexture2D(dw, dh, src);
+    const TransferStats after = SnapshotTransferStats();
+    REQUIRE(copy != nullptr);
+    CHECK(after.readbacks == before.readbacks);
+    CHECK(after.readbackBytes == before.readbackBytes);
+
+    for(int y = 0; y < std::min(sh, dh); ++y) {
+        const auto *row = static_cast<const uint8_t *>(
+            copy->GetScanLineForRead(static_cast<tjs_uint>(y)));
+        REQUIRE(row != nullptr);
+        CHECK(std::memcmp(row,
+                          original.data() + static_cast<size_t>(y) * sw * 4u,
+                          static_cast<size_t>(std::min(sw, dw)) * 4u) == 0);
+    }
+    copy->Release();
+    src->Release();
 }
 
 TEST_CASE("GPU light contrast and gaussian blur match the CPU formula") {

@@ -166,7 +166,7 @@ GPU-only 落地后只保留渲染/诊断相关的活开关；已删除或作废�
 | `KRKR2_GLYPH_ATLAS_MB` | 4 | 图集预算；Gray/RGBA 页分别按实际页字节（R8 1B/px、RGBA 4B/px）计预算 |
 | `KRKR2_GLYPH_SINGLE_TEXTURE` | 关 | 强制跳过图集页解析，用于单纹理回退对拍 |
 | `KRKR2_GPU_WARP_ALPHA` | **开** | 非预乘 `AlphaBlend` 的任意几何两趟路径默认放开；`=0` 仅作诊断退回（退回时记 `warpAlpha` 拒绝） |
-| `KRKR2_GPU_RESIZE_COPY` | 关 | `SetSize` 的 keepimage 写时复制在 GPU 上做重叠区 1:1 拷贝；默认等尺寸走 GPU、改尺寸走 CPU 重建 |
+| `KRKR2_GPU_RESIZE_COPY` | **开**（`=0` 仅作诊断） | `SetSize` 的 keepimage 写时复制在 GPU 上做重叠区 1:1 拷贝；默认等尺寸/改尺寸都走 GPU，`=0` 退回 CPU `CpuTexture2D` 行拷贝做对照 |
 | `KRKR2_GPU_MOTION_STENCIL` | 关 | 允许 motionplayer 在自检通过时试用模板路径；默认保留精确图层合成（模板路径与精确路径不等价，见下） |
 | `KRKR2_CAPTURE_OVERLAY` | 关 | 截图包含宿主叠加层（视频/光标） |
 | `KRKR2_CAPTURE`、`KRKR2_CAPTURE_REFERENCE`、`KRKR2_CAPTURE_FRAMES`、`KRKR2_CAPTURE_SIZE`、`KRKR2_AUTOKEY`、`KRKR2_AUTOCLICK` | 未设置 | 值型变量，不做布尔归一化；仅截帧/合成输入钩子使用 |
@@ -213,6 +213,11 @@ GPU-only 落地后只保留渲染/诊断相关的活开关；已删除或作废�
   跨尺寸 over 与别名规则见[双源 SD 混合](#双源-sd-混合constalphablend_sd与跨尺寸-overt27t30)。
 - 拒绝分类自 t27/t30 起覆盖 `device`/`alias`（`FallbackKind` 17 类），各 `Try*` 的几何/参数/格式/
   设备失败不再落到 `unspecified`（见[回退类别](#回退类别gpu-fallback)）。
+- 单纹理整数算子（`DoGrayScale`/`AdjustGamma`/`AdjustGamma_a`/`AlphaToAdditiveAlpha`/
+  `AdditiveAlphaToAlpha`）同时接受引擎的零纹理 ApplySelf 调用形态：
+  `OperateRect(method, tar, reftar, rctar, tRenderTexRectArray())` 时源取 `reftar` + `rctar`
+  （与旧软件 `OperateRect` 的 0 纹理分支一致），`TryGpuCopy` 对这类零纹理调用不记几何回退。
+  回归用例：`sdlgpu_tests` 的 “Filter self-apply ops accept the zero-texture engine form”。
 - Gray（8bpp）目标的 `FillMask`/`ConstColorAlphaBlend*` 由 GPU 接管（`TryGpuFill` +
   `FilterOp::GrayConstColorAlphaBlend*`，`gpu_filter.frag` 的 R8 分支，目标快照按格式复用）。
   多色字形（`FullColored`）是 RGBA 源，`InternalBlendText` 按 `bltmode` 选择
@@ -324,7 +329,7 @@ D24S8。macOS M3 上模板自检通过；其他平台需复跑。
 - **无头延迟下载**（t2）：`HeadlessHost.cpp` 在交帧时只冻结 GPU 快照并递增 `frame.serial`，请求帧
   状态/哈希/截图时才 `DownloadFrame()`；两次观察之间合并（coalesced），观察粒度不改变
   `(serial, hash)` 序列。`presentUploads` 只统计窗口软件帧上传（GPU 呈现路径为 0）。
-- `KRKR2_GPU_RESIZE_COPY` 仍可选开 resize 时的 GPU 侧写时复制；默认等尺寸走 GPU 拷贝、改尺寸走重建。
+- `KRKR2_GPU_RESIZE_COPY` 默认开启：等尺寸与改尺寸的 keepimage 写时复制都在 GPU 上做重叠区拷贝；`=0` 仅保留作 CPU 重建的诊断对照。`gpu_authority_probe.py` 的 `hardware`/`hardware-copy1` 档为了与历史 t29 量测可比仍显式钉 `RESIZE=0`。
 - `fenceWaits`/`cpuSyncRequests` 统计等待与同步请求；`fallbackSyncRequests=0`（无回退括号上下文）。
 
 ### `[gpu-stats]` 的计数口径
@@ -533,6 +538,12 @@ GPU 合成"；唯一 GPU 管理器恒为 true；`IsSoftware()` 也恒为 true（
   `KRKR2_GLYPH_ATLAS=0` 退回每字形一张纹理），方案与淘汰策略见
   [字形图集方案](../../.agents/notes/proposed/architecture/2026-12-08-glyph-atlas-gpu.md)。
 - **`RemoveConstOpacity`** 的无源矩形调用由单纹理滤镜处理，跳过复制路径的几何拒绝计数。
+- **motionplayer/emoteplayer 遮罩**：`applyMotionAlphaMaskLike_0x6AF104` 的逐像素 alpha 合成已迁到
+  `Device::MaskAlpha` + `gpu_motionmask.frag`（`iTVPRenderManager::MaskAlpha`）；复合模板蒙版
+  (`stencilType & 4`) 按 krkrsdl3 `SetMask` 语义在蒙版 alpha < 128 时二值裁剪，其余 1/2/5/6
+  公式与旧 CPU 整数运算一致；仅非双驻留/非 RGBA 时保留 CPU 兜底。`KRKR2_GPU_STATS` 归因
+  `MotionAlphaMask` 接管。resize 默认 GPU 拷贝回归在 `sdlgpu_tests`：
+  “texture resize keeps the overlap on the GPU by default”与“GPU motion mask matches CPU alpha composition”。
 - **9-patch**：`copy9Patch` 的九区绘制在 GPU（`Device::Patch9` + `gpu_patch9.frag`），标记边框解析
   仍读源位图边缘；9 个无 live scene 方法见上。
 - **本轮只在 macOS arm64 Metal 验证**；其他平台见[阶段与平台证据](#阶段与平台证据)。
@@ -564,6 +575,7 @@ spirv-cross 给 MSL 分配的索引，两边改动要一起看。当前对应关
 | `gpu_filter.frag` | 查表 = 0/1、`uAux`=2、`uDst`=3、`uSrc`=4 | `BlurParams`=0、`Params`=1、`RectParams`=2、`SrcParams`=3 |
 | `gpu_patch9.frag` | `uSrc`=0、`uWX`=1、`uWY`=2 | `Slot0`=0、`Slot1`=1、`Slot2`=2 |
 | `gpu_gauss.frag` | `uSrc`=0、`uWeights`=1 | `Params`=0 |
+| `gpu_motionmask.frag` | `uSrc`=0（蒙版层）、`uDst`=1（目标快照） | `Slot0`=0（`dstX/dstY/srcX/srcY`）、`Slot1`=1（`dstBaseX/dstBaseY/threshold/flags\|stencilType<<8`） |
 
 Windows（Vulkan）上历史实测通过；GPU-only 当前树只在 macOS 复跑。
 

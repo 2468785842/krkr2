@@ -474,6 +474,11 @@ NCB_REGISTER_SUBCLASS_DELAY(EmotePlayer) {
     NCB_PROPERTY(opengl, getOpengl, setOpengl);
     NCB_PROPERTY_RO(animating, getAnimating);
     NCB_PROPERTY_RO(playCallback, getPlayCallback);
+    // krkrsdl3 EmotePlayer 的公开状态：playing 是主 clip 播放状态，
+    // allplaying 是聚合状态，tickCount 是 clockPassed（帧）。
+    NCB_PROPERTY_RO(playing, getPlaying);
+    NCB_PROPERTY_RO(allplaying, getAllplaying);
+    NCB_PROPERTY(tickCount, getTickCount, setTickCount);
 
     // Methods
     NCB_METHOD(create);
@@ -880,6 +885,11 @@ NCB_REGISTER_CLASS(D3DEmotePlayer) {
     NCB_PROPERTY(opengl, getOpengl, setOpengl);
     NCB_PROPERTY_RO(animating, getAnimating);
     NCB_PROPERTY_RO(playCallback, getPlayCallback);
+    // krkrsdl3 EmotePlayer 的公开状态：playing 是主 clip 播放状态，
+    // allplaying 是聚合状态，tickCount 是 clockPassed（帧）。
+    NCB_PROPERTY_RO(playing, getPlaying);
+    NCB_PROPERTY_RO(allplaying, getAllplaying);
+    NCB_PROPERTY(tickCount, getTickCount, setTickCount);
 
     // Methods
     NCB_METHOD(create);

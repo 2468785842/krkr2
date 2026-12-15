@@ -55,9 +55,9 @@ namespace {
         if(range == 0.0 || entry.rangeScale == 0.0) {
             return 0.0;
         }
-        double value = entry.discretization
-            ? static_cast<double>(static_cast<int>(rawValue))
-            : rawValue;
+        // krkrsdl3 emotephysics.h emoteParameterTick：只做值域 clamp 后线性
+        // 映射，不按 PSB 的 discretization 截断整数；否则脚本过渡会台阶式跳变。
+        double value = rawValue;
         const double lo = std::min(entry.rangeBegin, entry.rangeEnd);
         const double hi = std::max(entry.rangeBegin, entry.rangeEnd);
         value = std::clamp(value, lo, hi);
@@ -384,6 +384,42 @@ namespace motion {
             : decltype(activeMotion->controllerBindings.find(key)){};
         const bool hasBinding =
             activeMotion && bindingIt != activeMotion->controllerBindings.end();
+        const bool emoteLike = _runtime && detail::isEmoteLikeMotion(*_runtime);
+        const bool isSelector = activeMotion &&
+            activeMotion->selectorControls.find(key) !=
+                activeMotion->selectorControls.end();
+
+        if(emoteLike && activeMotion && !isSelector) {
+            // krkrsdl3 EmotePlayer::setVariable：除 selectorControl 外，所有
+            // 名字都直接改 base（time>0 时先建/重定向 tween），不按
+            // controllerBindings 分桶/黑箱处理。旧的二进制 controller 分桶
+            // 会让脚本对白/眼/腮红/身体变量的 setVariable 变成无操作或二值
+            // 跳变。
+            const auto duration = static_cast<float>(transition);
+            const auto target = static_cast<float>(value);
+            const auto base = _variableValues.find(key);
+            const auto current = base != _variableValues.end()
+                ? static_cast<float>(base->second)
+                : 0.0f;
+            if(std::isfinite(duration) && duration > 0.0f &&
+               std::isfinite(target) && std::isfinite(current)) {
+                auto &state = _variableAnimators[key];
+                state = {};
+                state.currentValue = current;
+                state.startValue = current;
+                state.targetValue = target;
+                state.duration = duration;
+                const auto weight = static_cast<float>(easeWeight);
+                state.weight = std::isfinite(weight) ? weight : 1.0f;
+                state.progress = 0.0f;
+                state.active = true;
+            } else {
+                _variableAnimators.erase(key);
+                writeEvalResultValueLike_0x6C4668(key, value);
+            }
+            _emoteDirty = true;
+            return;
+        }
 
         if(hasBinding) {
             const auto queueControllerStateLikeBinary =
@@ -464,6 +500,30 @@ namespace motion {
                             eraseControllerAnimatorStateLike_0x671228(key);
                             writeEvalResultValueLike_0x6C4668(
                                 key, static_cast<double>(selectedIndex));
+
+                            if(emoteLike) {
+                                // krkrsdl3 selectorControl：同一 time/easing
+                                // 递归设置各 option 的 on/off 值，不做
+                                // |Δ|/range 的时长缩放。
+                                int optionIndex = 0;
+                                for(const auto &option :
+                                    selectorIt->second.options) {
+                                    if(option.label.empty()) {
+                                        ++optionIndex;
+                                        continue;
+                                    }
+                                    const double targetValue =
+                                        optionIndex == selectedIndex
+                                        ? option.onValue
+                                        : option.offValue;
+                                    setVariableResolvedWeightLike_0x671228(
+                                        option.label, targetValue, transition,
+                                        easeWeight);
+                                    ++optionIndex;
+                                }
+                                _emoteDirty = true;
+                                return;
+                            }
 
                             const double resolvedEaseWeight = easeWeight;
                             int optionIndex = 0;
