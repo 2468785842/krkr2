@@ -27,6 +27,45 @@
 
 namespace motion::detail {
 
+    // krkrsdl3 c774f5e, plugins/emoteplayer/emoterunner.cpp: timelineValue.
+    std::optional<double>
+    TimelineControlTrack::sample(double time, double initialValue) const {
+        const TimelineControlFrame *current = nullptr;
+        const TimelineControlFrame *next = nullptr;
+        double previous = initialValue;
+        for(const auto &frame : frames) {
+            if(frame.time > time) {
+                next = &frame;
+                break;
+            }
+            if(current && current->hasContent) {
+                previous = current->value;
+            }
+            current = &frame;
+        }
+        if(!current) {
+            return std::nullopt;
+        }
+        if(!current->hasContent) {
+            if(current == &frames.back()) {
+                for(auto it = frames.rbegin(); it != frames.rend(); ++it) {
+                    if(it->hasContent) {
+                        return it->value;
+                    }
+                }
+            }
+            return std::nullopt;
+        }
+        if(!instantVariable && next && next->time > current->time + 1.0) {
+            const double ratio =
+                (time - current->time) / (next->time - current->time - 1.0);
+            return previous +
+                (current->value - previous) * emoteEase(ratio, current->easing);
+        }
+        return current->value;
+    }
+
+
     namespace {
 
         std::mutex &snapshotRegistryMutex() {
@@ -615,31 +654,31 @@ namespace motion::detail {
                                     dictionaryNumber(frameDic, { "type" })
                                         .value_or(0.0));
                                 frame.isTypeZero = type == 0;
-                                if(!frame.isTypeZero) {
-                                    const auto contentDic =
-                                        std::dynamic_pointer_cast<
-                                            const PSB::PSBDictionary>(
-                                            (*frameDic)["content"]);
-                                    if(contentDic) {
-                                        frame.value = static_cast<float>(
-                                            dictionaryNumber(contentDic,
-                                                             { "value" })
-                                                .value_or(0.0));
-                                        frame.easingWeight =
-                                            timelineControlEaseWeightLike_0x66FC5C(
-                                                dictionaryNumber(contentDic,
-                                                                 { "easing" })
-                                                    .value_or(0.0));
-                                    }
+                                const auto contentDic =
+                                    std::dynamic_pointer_cast<
+                                        const PSB::PSBDictionary>(
+                                        (*frameDic)["content"]);
+                                if(contentDic) {
+                                    frame.hasContent = true;
+                                    frame.value = static_cast<float>(
+                                        dictionaryNumber(contentDic,
+                                                         { "value" })
+                                            .value_or(0.0));
+                                    frame.easing = dictionaryNumber(
+                                                       contentDic, { "easing" })
+                                                       .value_or(0.0);
+                                    frame.easingWeight =
+                                        timelineControlEaseWeightLike_0x66FC5C(
+                                            frame.easing);
                                 }
+                                derivedLastTime =
+                                    std::max(derivedLastTime,
+                                             std::ceil(frame.time) - 1.0);
                                 track.frames.push_back(std::move(frame));
                             }
                         }
 
                         if(!track.frames.empty()) {
-                            derivedLastTime = std::max(
-                                derivedLastTime,
-                                std::ceil(track.frames.back().time) - 1.0);
                             binding.tracks.push_back(std::move(track));
                         }
                     }

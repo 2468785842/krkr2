@@ -451,6 +451,7 @@ NCB_REGISTER_SUBCLASS_DELAY(EmotePlayer) {
     NCB_PROPERTY(priorDraw, getPriorDraw, setPriorDraw);
     NCB_PROPERTY(frameLastTime, getFrameLastTime, setFrameLastTime);
     NCB_PROPERTY(frameLoopTime, getFrameLoopTime, setFrameLoopTime);
+    NCB_PROPERTY(speed, getSpeed, setSpeed);
     NCB_PROPERTY(loopTime, getLoopTime, setLoopTime);
     NCB_PROPERTY(processedMeshVerticesNum, getProcessedMeshVerticesNum,
                  setProcessedMeshVerticesNum);
@@ -522,16 +523,19 @@ NCB_REGISTER_SUBCLASS_DELAY(EmotePlayer) {
     NCB_METHOD(getLoopTimeline);
     NCB_METHOD(getTimelineTotalFrameCount);
     NCB_METHOD(play);
-    NCB_METHOD(playTimeline);
+    NCB_METHOD_RAW_CALLBACK(playTimeline, &EmotePlayer::playTimelineCompat, 0);
     NCB_METHOD(isTimelinePlaying);
-    NCB_METHOD(getTimelinePlaying);
-    NCB_METHOD(stopTimeline);
+    NCB_METHOD_RAW_CALLBACK(getTimelinePlaying,
+                            &EmotePlayer::getTimelinePlayingCompat, 0);
+    NCB_METHOD_RAW_CALLBACK(stopTimeline, &EmotePlayer::stopTimelineCompat, 0);
     NCB_METHOD(setTimeline);
     NCB_METHOD_RAW_CALLBACK(setTimelineBlendRatio,
                             &EmotePlayer::setTimelineBlendRatioCompat, 0);
     NCB_METHOD(getTimelineBlendRatio);
-    NCB_METHOD(fadeInTimeline);
-    NCB_METHOD(fadeOutTimeline);
+    NCB_METHOD_RAW_CALLBACK(fadeInTimeline, &EmotePlayer::fadeInTimelineCompat,
+                            0);
+    NCB_METHOD_RAW_CALLBACK(fadeOutTimeline,
+                            &EmotePlayer::fadeOutTimelineCompat, 0);
     NCB_METHOD(getPlayingTimelineInfoList);
     NCB_METHOD(skip);
     NCB_METHOD(addPlayCallback);
@@ -856,6 +860,7 @@ NCB_REGISTER_CLASS(D3DEmotePlayer) {
     NCB_PROPERTY(priorDraw, getPriorDraw, setPriorDraw);
     NCB_PROPERTY(frameLastTime, getFrameLastTime, setFrameLastTime);
     NCB_PROPERTY(frameLoopTime, getFrameLoopTime, setFrameLoopTime);
+    NCB_PROPERTY(speed, getSpeed, setSpeed);
     NCB_PROPERTY(loopTime, getLoopTime, setLoopTime);
     NCB_PROPERTY(processedMeshVerticesNum, getProcessedMeshVerticesNum,
                  setProcessedMeshVerticesNum);
@@ -920,16 +925,19 @@ NCB_REGISTER_CLASS(D3DEmotePlayer) {
     NCB_METHOD(getLoopTimeline);
     NCB_METHOD(getTimelineTotalFrameCount);
     NCB_METHOD(play);
-    NCB_METHOD(playTimeline);
+    NCB_METHOD_RAW_CALLBACK(playTimeline, &EmotePlayer::playTimelineCompat, 0);
     NCB_METHOD(isTimelinePlaying);
-    NCB_METHOD(getTimelinePlaying);
-    NCB_METHOD(stopTimeline);
+    NCB_METHOD_RAW_CALLBACK(getTimelinePlaying,
+                            &EmotePlayer::getTimelinePlayingCompat, 0);
+    NCB_METHOD_RAW_CALLBACK(stopTimeline, &EmotePlayer::stopTimelineCompat, 0);
     NCB_METHOD(setTimeline);
     NCB_METHOD_RAW_CALLBACK(setTimelineBlendRatio,
                             &EmotePlayer::setTimelineBlendRatioCompat, 0);
     NCB_METHOD(getTimelineBlendRatio);
-    NCB_METHOD(fadeInTimeline);
-    NCB_METHOD(fadeOutTimeline);
+    NCB_METHOD_RAW_CALLBACK(fadeInTimeline, &EmotePlayer::fadeInTimelineCompat,
+                            0);
+    NCB_METHOD_RAW_CALLBACK(fadeOutTimeline,
+                            &EmotePlayer::fadeOutTimelineCompat, 0);
     NCB_METHOD(getPlayingTimelineInfoList);
     NCB_METHOD(skip);
     NCB_METHOD(skipToSync);

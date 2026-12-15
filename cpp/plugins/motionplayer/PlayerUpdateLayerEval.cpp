@@ -311,44 +311,65 @@ namespace motion::internal {
         }
 
         double frameSelectionTimeLike_0x6B7E44(const detail::MotionNode &node,
-                                               double currentTime,
-                                               bool isEmoteMode) {
-            // sub_6B64AC/sub_6B7E44 read node+8->value when the node is
-            // parameterized; otherwise they use the Player timeline time.
+                                               double currentTime) {
             if(node.parameterizeIndex >= 0 && node.parameterEntry != nullptr) {
                 return node.parameterEntry->value;
             }
-            // 参考 sdl3/emotefile.cpp emotenode::progress（不编译）：
-            // 2 帧且 type=2/0 的节点在 motion 路径下锁定首帧 time。
-            if(isEmoteMode && node.psbNode) {
-                const auto frames =
-                    psbDictionaryList(node.psbNode, "frameList");
-                if(frames && frames->size() == 2) {
-                    const auto frame0 =
-                        std::dynamic_pointer_cast<const PSB::PSBDictionary>(
-                            (*frames)[0]);
-                    const auto frame1 =
-                        std::dynamic_pointer_cast<const PSB::PSBDictionary>(
-                            (*frames)[1]);
-                    if(frame0 && frame1) {
-                        const int type0 = static_cast<int>(
-                            psbDictionaryNumber(frame0, "type").value_or(0.0));
-                        const int type1 = static_cast<int>(
-                            psbDictionaryNumber(frame1, "type").value_or(0.0));
-                        if(type0 == 2 && type1 == 0) {
-                            return psbDictionaryNumber(frame0, "time")
-                                .value_or(0.0);
-                        }
+            return currentTime;
+        }
+
+        // krkrsdl3 c774f5e, plugins/emoteplayer/emoteframeselect.h.
+        std::pair<int, int> selectEmoteNodeFrames(
+            const detail::MotionNode &node,
+            const std::shared_ptr<PSB::PSBList> &frames, double time,
+            const std::vector<std::shared_ptr<const PSB::PSBDictionary>>
+                *rootLayerList) {
+            int current = -1;
+            int next = -1;
+            for(int i = 0; i < static_cast<int>(frames->size()); ++i) {
+                const auto frame =
+                    resolveFrameDictionaryLike(frames, i, rootLayerList);
+                if(!frame) {
+                    continue;
+                }
+                if(psbDictionaryNumber(frame, "time").value_or(0.0) > time) {
+                    if(psbDictionaryValue(frame, "content")) {
+                        next = i;
                     }
+                    break;
+                }
+                current = i;
+            }
+            if(current == static_cast<int>(frames->size()) - 1 &&
+               !psbDictionaryValue(
+                   resolveFrameDictionaryLike(frames, current, rootLayerList),
+                   "content")) {
+                for(int i = current - 1; i >= 0; --i) {
+                    const auto content = psbDictionaryValue(
+                        resolveFrameDictionaryLike(frames, i, rootLayerList),
+                        "content");
+                    if(!content) {
+                        continue;
+                    }
+                    const auto src = psbDictionaryString(content, "src");
+                    if(node.nodeType == 1 || !(*content)["src"] ||
+                       src == "layout" || src == "clip" ||
+                       src.rfind("blank/", 0) == 0 ||
+                       src.rfind("src/blank/", 0) == 0 ||
+                       src.rfind("shape/", 0) == 0 ||
+                       src.rfind("src/shape/", 0) == 0) {
+                        current = i;
+                    }
+                    break;
                 }
             }
-            return currentTime;
+            return { current, next };
         }
 
         bool initializeNodeTimelineSlotsLike_0x6B64AC(
             detail::MotionNode &node,
             const std::shared_ptr<PSB::PSBList> &frames, double currentTime,
-            const NodeTransformOrder &transformOrder, bool isEmoteMode,
+            const NodeTransformOrder &transformOrder,
             const std::vector<std::shared_ptr<const PSB::PSBDictionary>>
                 *rootLayerList) {
             if(!frames || frames->size() == 0) {
@@ -360,7 +381,7 @@ namespace motion::internal {
             }
 
             const double selectionTime =
-                frameSelectionTimeLike_0x6B7E44(node, currentTime, isEmoteMode);
+                frameSelectionTimeLike_0x6B7E44(node, currentTime);
             const int activeIndex =
                 initialFrameIndexForTime(frames, selectionTime, rootLayerList);
             node.activeSlotIndex = 0;
@@ -436,38 +457,56 @@ namespace motion::internal {
         const NodeTransformOrder transformOrder =
             readNodeTransformOrder(node.psbNode);
         const double selectionTime =
-            frameSelectionTimeLike_0x6B7E44(node, currentTime, isEmoteMode);
-        if(node.activeSlot().frameIndex < 0 &&
-           node.otherSlot().frameIndex < 0) {
-            initializeNodeTimelineSlotsLike_0x6B64AC(
-                node, frames, currentTime, transformOrder, isEmoteMode,
-                rootLayerList);
-        }
+            frameSelectionTimeLike_0x6B7E44(node, currentTime);
+        if(isEmoteMode) {
+            const auto [current, next] = selectEmoteNodeFrames(
+                node, frames, selectionTime, rootLayerList);
+            if(current != node.activeSlot().frameIndex ||
+               next != node.otherSlot().frameIndex) {
+                populateClipSlotFromFrameLike_0x6926B4(
+                    node, frames, current, transformOrder, node.activeSlot(),
+                    rootLayerList);
+                populateClipSlotFromFrameLike_0x6926B4(
+                    node, frames, next, transformOrder, node.otherSlot(),
+                    rootLayerList);
+                auto &active = node.activeSlot();
+                active.crossfading = !active.done && !node.otherSlot().done &&
+                    (active.frameType != 2 || node.otherSlot().frameType == 2);
+                node.flags |= 0x01;
+                node.hasTimelineEvalRatio = false;
+            }
+        } else {
+            if(node.activeSlot().frameIndex < 0 &&
+               node.otherSlot().frameIndex < 0) {
+                initializeNodeTimelineSlotsLike_0x6B64AC(
+                    node, frames, currentTime, transformOrder, rootLayerList);
+            }
 
-        const int lastForwardFrameIndex = static_cast<int>(frames->size()) - 2;
-        while(node.otherSlot().frameIndex >= 0 &&
-              node.activeSlot().frameIndex < lastForwardFrameIndex &&
-              selectionTime >= node.otherSlot().clipStartTime) {
-            node.activeSlotIndex ^= 1;
-            const int nextIndex = node.activeSlot().frameIndex + 1;
-            populateClipSlotFromFrameLike_0x6926B4(
-                node, frames, nextIndex, transformOrder, node.otherSlot(),
-                rootLayerList);
-            node.flags |= 0x01;
-            node.hasTimelineEvalRatio = false;
-        }
+            const int lastForwardFrameIndex =
+                static_cast<int>(frames->size()) - 2;
+            while(node.otherSlot().frameIndex >= 0 &&
+                  node.activeSlot().frameIndex < lastForwardFrameIndex &&
+                  selectionTime >= node.otherSlot().clipStartTime) {
+                node.activeSlotIndex ^= 1;
+                const int nextIndex = node.activeSlot().frameIndex + 1;
+                populateClipSlotFromFrameLike_0x6926B4(
+                    node, frames, nextIndex, transformOrder, node.otherSlot(),
+                    rootLayerList);
+                node.flags |= 0x01;
+                node.hasTimelineEvalRatio = false;
+            }
 
-        while(node.activeSlot().frameIndex > 0 &&
-              selectionTime < node.activeSlot().clipStartTime) {
-            const int previousIndex = node.activeSlot().frameIndex - 1;
-            node.activeSlotIndex ^= 1;
-            populateClipSlotFromFrameLike_0x6926B4(
-                node, frames, previousIndex, transformOrder, node.activeSlot(),
-                rootLayerList);
-            node.flags |= 0x01;
-            node.hasTimelineEvalRatio = false;
+            while(node.activeSlot().frameIndex > 0 &&
+                  selectionTime < node.activeSlot().clipStartTime) {
+                const int previousIndex = node.activeSlot().frameIndex - 1;
+                node.activeSlotIndex ^= 1;
+                populateClipSlotFromFrameLike_0x6926B4(
+                    node, frames, previousIndex, transformOrder,
+                    node.activeSlot(), rootLayerList);
+                node.flags |= 0x01;
+                node.hasTimelineEvalRatio = false;
+            }
         }
-
         FrameContentState state = frameStateFromNodeSlots(node, selectionTime);
         if(!state.debugEvaluated) {
             markNodeNoActiveFrame(node);
@@ -480,13 +519,12 @@ namespace motion::internal {
 
     MOTIONPLAYER_NOINLINE bool
     evaluateTimelineLike_0x699AE4(detail::MotionNode &node, bool dirtyArg,
-                                  double currentTime, bool isEmoteMode) {
+                                  double currentTime, bool) {
         const bool dirty = dirtyArg || node.flags != 0;
         auto &active = node.activeSlot();
         auto &other = node.otherSlot();
 
-        currentTime =
-            frameSelectionTimeLike_0x6B7E44(node, currentTime, isEmoteMode);
+        currentTime = frameSelectionTimeLike_0x6B7E44(node, currentTime);
 
         if(active.done) {
             return dirty;
@@ -692,16 +730,18 @@ namespace motion {
         // getVariable()/setVariable() TJS API. The binding to child Players
         // happens implicitly when child Players re-evaluate their timelines.
         if(_runtime->activeMotion) {
-            const auto &varFrames = _runtime->activeMotion->variableFrames;
-            for(const auto &[label, frames] : varFrames) {
-                if(frames.empty())
-                    continue;
-                // User-set value takes precedence
-                if(_variableValues.find(label) != _variableValues.end())
-                    continue;
-                // Default: use first frame value
-                writeEvalResultValueLike_0x6C4668(label, 0,
-                                                  frames.front().value);
+            if(!detail::isEmoteLikeMotion(*_runtime)) {
+                const auto &varFrames = _runtime->activeMotion->variableFrames;
+                for(const auto &[label, frames] : varFrames) {
+                    if(frames.empty())
+                        continue;
+                    // User-set value takes precedence
+                    if(_variableValues.find(label) != _variableValues.end())
+                        continue;
+                    // Default: use first frame value
+                    writeEvalResultValueLike_0x6C4668(label, 0,
+                                                      frames.front().value);
+                }
             }
             // Aligned to sub_6C4668: refresh parameter entries directly. This
             // intentionally does not call public setVariable() on child
@@ -819,7 +859,7 @@ namespace motion {
             // sub_699AE4 只写 transform payload；可见性在 delta+继承链（sdl3
             // isNeedDraw）。
             const double selectionTime =
-                frameSelectionTimeLike_0x6B7E44(node, nodeEvalTime, emoteLike);
+                frameSelectionTimeLike_0x6B7E44(node, nodeEvalTime);
             populateDeltaStateFromFrameState(
                 node.delta, frameStateFromNodeSlots(node, selectionTime));
 

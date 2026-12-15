@@ -287,20 +287,26 @@ namespace motion {
             }
             const auto &state = it->second;
             if(state.blendAnimator.active ||
-               !state.blendAnimator.queue.empty()) {
+               !state.blendAnimator.queue.empty() ||
+               (state.controlBlend.armed &&
+                !state.controlBlend.done(_frameTickCount))) {
                 return true;
             }
             if(!state.playing) {
                 continue;
             }
-            const bool diff = motion != nullptr &&
-                std::find(motion->diffTimelineLabels.begin(),
-                          motion->diffTimelineLabels.end(),
-                          label) != motion->diffTimelineLabels.end();
-            if(!diff) {
-                logState("main");
-                return true;
+            if(state.flags & 2) {
+                continue;
             }
+            if(motion && detail::isEmoteLikeMotion(*_runtime)) {
+                const auto binding = motion->timelineControlByLabel.find(label);
+                if(binding != motion->timelineControlByLabel.end() &&
+                   binding->second.lastTime < 0.0) {
+                    continue;
+                }
+            }
+            logState("main");
+            return true;
         }
         logState("diffonly");
         return false;
@@ -1739,13 +1745,21 @@ namespace motion {
     tTJSVariant Player::serialize() {
         ensureMotionLoaded();
 
+        const bool saveControls = detail::isEmoteLikeMotion(*_runtime);
         std::vector<std::pair<std::string, tTJSVariant>> variables;
         std::unordered_set<std::string> seenVariables;
         if(_runtime->activeMotion) {
             for(const auto &label : _runtime->activeMotion->variableLabels) {
                 seenVariables.insert(label);
-                variables.emplace_back(label,
-                                       getVariable(detail::widen(label)));
+                if(saveControls) {
+                    const auto base = _variableValues.find(label);
+                    variables.emplace_back(
+                        label,
+                        base != _variableValues.end() ? base->second : 0.0);
+                } else {
+                    variables.emplace_back(label,
+                                           getVariable(detail::widen(label)));
+                }
             }
         }
         for(const auto &[label, value] : _variableValues) {
@@ -1754,15 +1768,34 @@ namespace motion {
             }
         }
 
-        return detail::makeDictionary({
+        std::vector<std::pair<std::string, tTJSVariant>> fields{
             { "chara", _chara },
             { "motion", _motionKey },
             { "tickcount", getTickCount() },
             { "speed", _speed },
             { "outline", tTJSVariant(_outline) },
             { "variables", detail::makeDictionary(variables) },
-            { "timelines", getPlayingTimelineInfoList() },
-        });
+            { "timelines",
+              detail::makeArray(
+                  timelineInfoVariants(*_runtime, saveControls)) },
+        };
+        if(saveControls && !_variableAnimators.empty()) {
+            std::vector<std::pair<std::string, tTJSVariant>> animators;
+            for(const auto &[label, state] : _variableAnimators) {
+                animators.emplace_back(label,
+                                       detail::makeDictionary({
+                                           { "current", state.currentValue },
+                                           { "from", state.startValue },
+                                           { "to", state.targetValue },
+                                           { "duration", state.duration },
+                                           { "progress", state.progress },
+                                           { "weight", state.weight },
+                                       }));
+            }
+            fields.emplace_back("variableAnimators",
+                                detail::makeDictionary(animators));
+        }
+        return detail::makeDictionary(fields);
     }
 
     void Player::unserialize(tTJSVariant data) {
@@ -1810,6 +1843,44 @@ namespace motion {
             }
         }
 
+        const bool restoreControls = detail::isEmoteLikeMotion(*_runtime);
+        if(restoreControls) {
+            _variableAnimators.clear();
+            if(getObjectProperty(data, TJS_W("variableAnimators"), value) &&
+               value.Type() == tvtObject && value.AsObjectNoAddRef()) {
+                DictionaryEnumerator callback;
+                tTJSVariantClosure closure(&callback, nullptr);
+                auto *dictionary = value.AsObjectNoAddRef();
+                dictionary->EnumMembers(TJS_IGNOREPROP, &closure, dictionary);
+                for(const auto &[label, stored] : callback.entries) {
+                    const auto number = [&](const tjs_char *name,
+                                            float fallback) {
+                        tTJSVariant field;
+                        return getObjectProperty(stored, name, field)
+                            ? static_cast<float>(field.AsReal())
+                            : fallback;
+                    };
+                    VariableAnimatorState state;
+                    state.duration = number(TJS_W("duration"), 0.0f);
+                    state.progress = number(TJS_W("progress"), 1.0f);
+                    if(!std::isfinite(state.duration) ||
+                       state.duration <= 0.0f ||
+                       !std::isfinite(state.progress) ||
+                       state.progress < 0.0f || state.progress >= 1.0f) {
+                        continue;
+                    }
+                    state.currentValue = number(TJS_W("current"), 0.0f);
+                    state.startValue =
+                        number(TJS_W("from"), state.currentValue);
+                    state.targetValue = number(TJS_W("to"), state.currentValue);
+                    state.weight = number(TJS_W("weight"), 1.0f);
+                    state.active = true;
+                    _variableAnimators.emplace(detail::narrow(label),
+                                               std::move(state));
+                }
+            }
+        }
+
         if(getObjectProperty(data, TJS_W("timelines"), value) &&
            value.Type() == tvtObject && value.AsObjectNoAddRef() != nullptr) {
             ensureMotionLoaded();
@@ -1817,8 +1888,7 @@ namespace motion {
                 detail::primeTimelineStates(_runtime->timelines,
                                             *_runtime->activeMotion);
             }
-            _runtime->playingTimelineLabels.clear();
-
+            stopTimeline(ttstr());
             const auto count = getObjectCount(value);
             for(tjs_int index = 0; index < count; ++index) {
                 tTJSVariant item;
@@ -1840,6 +1910,9 @@ namespace motion {
                     continue;
                 }
 
+                if(it->second.playing) {
+                    continue;
+                }
                 it->second.playing = true;
                 _runtime->playingTimelineLabels.push_back(key);
                 it->second.controlInitialized = false;
@@ -1849,11 +1922,10 @@ namespace motion {
                 it->second.controlTrackAnimators.clear();
 
                 tTJSVariant flagsValue;
-                if(getObjectProperty(item, TJS_W("flags"), flagsValue) &&
-                   flagsValue.Type() != tvtVoid) {
-                    it->second.flags =
-                        timelineChannelFlags(key, flagsValue.AsInteger());
-                }
+                getObjectProperty(item, TJS_W("flags"), flagsValue);
+                it->second.flags = timelineChannelFlags(
+                    key,
+                    flagsValue.Type() == tvtVoid ? 0 : flagsValue.AsInteger());
 
                 tTJSVariant currentTimeValue;
                 if(getObjectProperty(item, TJS_W("currentTime"),
@@ -1867,6 +1939,57 @@ namespace motion {
                                      blendRatioValue) &&
                    blendRatioValue.Type() != tvtVoid) {
                     it->second.blendRatio = blendRatioValue.AsReal();
+                }
+                if(restoreControls) {
+                    auto &state = it->second;
+                    tTJSVariant initial;
+                    if(getObjectProperty(item, TJS_W("initialVariables"),
+                                         initial) &&
+                       initial.Type() == tvtObject &&
+                       initial.AsObjectNoAddRef() != nullptr) {
+                        DictionaryEnumerator callback;
+                        tTJSVariantClosure closure(&callback, nullptr);
+                        auto *dictionary = initial.AsObjectNoAddRef();
+                        dictionary->EnumMembers(TJS_IGNOREPROP, &closure,
+                                                dictionary);
+                        for(const auto &[label, stored] : callback.entries) {
+                            state.controlInitialValues.emplace(
+                                detail::narrow(label), stored.AsReal());
+                        }
+                    } else if(!(state.flags & 2)) {
+                        // Older saves contain the base pose and the local time.
+                        if(const auto binding =
+                               _runtime->activeMotion->timelineControlByLabel
+                                   .find(key);
+                           binding !=
+                           _runtime->activeMotion->timelineControlByLabel
+                               .end()) {
+                            for(const auto &track : binding->second.tracks) {
+                                if(const auto base =
+                                       _variableValues.find(track.label);
+                                   base != _variableValues.end()) {
+                                    state.controlInitialValues.emplace(
+                                        track.label, base->second);
+                                }
+                            }
+                        }
+                    }
+
+                    tTJSVariant blend;
+                    if(getObjectProperty(item, TJS_W("blend"), blend) &&
+                       blend.Type() == tvtObject && blend.AsObjectNoAddRef()) {
+                        const auto read = [&](const tjs_char *name) {
+                            tTJSVariant number;
+                            return getObjectProperty(blend, name, number)
+                                ? number.AsReal()
+                                : 0.0;
+                        };
+                        state.controlBlend.set(
+                            read(TJS_W("from")), read(TJS_W("to")),
+                            read(TJS_W("start")), read(TJS_W("duration")),
+                            read(TJS_W("easing")));
+                        state.blendAutoStop = read(TJS_W("autoStop")) != 0.0;
+                    }
                 }
             }
         }

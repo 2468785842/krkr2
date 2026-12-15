@@ -10,12 +10,16 @@
 //
 // This case checks the values the runtime actually receives from the sample.
 //
+#include <algorithm>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
 
-#include "Player.h"
+#include "EmotePlayer.h"
+#include "PlayerInternal.h"
 #include "RuntimeSupport.h"
 #include "test_config.h"
 
@@ -26,7 +30,8 @@ namespace {
 
 TEST_CASE("timeline control data is populated from the sample",
           "[motionplayer][timeline][data]") {
-    const auto snapshot = motion::detail::loadMotionSnapshot(kSamplePsb, 742877301);
+    const auto snapshot =
+        motion::detail::loadMotionSnapshot(kSamplePsb, 742877301);
     REQUIRE(snapshot);
 
     const auto allLabels = [&] {
@@ -40,6 +45,7 @@ TEST_CASE("timeline control data is populated from the sample",
     std::size_t withBinding = 0;
     std::size_t withTracks = 0;
     std::size_t withFrames = 0;
+    std::size_t withAuthoredKeys = 0;
     for(const auto &label : allLabels) {
         INFO("timeline = " << label);
         CAPTURE(label.size());
@@ -64,12 +70,17 @@ TEST_CASE("timeline control data is populated from the sample",
         }
         ++withTracks;
         std::size_t frames = 0;
+        bool authored = false;
         for(const auto &track : binding.tracks) {
             frames += track.frames.size();
+            authored |=
+                std::any_of(track.frames.begin(), track.frames.end(),
+                            [](const auto &frame) { return frame.hasContent; });
         }
         if(frames > 0) {
             ++withFrames;
         }
+        withAuthoredKeys += authored;
     }
 
     CAPTURE(allLabels.size(), withBinding, withTracks, withFrames);
@@ -79,4 +90,189 @@ TEST_CASE("timeline control data is populated from the sample",
     CHECK(withBinding == allLabels.size());
     CHECK(withTracks == allLabels.size());
     CHECK(withFrames == allLabels.size());
+    CHECK(withAuthoredKeys == allLabels.size());
+}
+
+TEST_CASE("E-mote timeline samples keys irrespective of the progress step",
+          "[motionplayer][timeline]") {
+    auto snapshot = std::make_shared<motion::detail::MotionSnapshot>();
+    // Select the E-mote control path without seeding the test output as a
+    // script-owned base variable.
+    snapshot->variableLabels = { "model" };
+    snapshot->mainTimelineLabels = { "pose" };
+    snapshot->diffTimelineLabels = { "breathing" };
+
+    auto &pose = snapshot->timelineControlByLabel["pose"];
+    pose.lastTime = 10.0;
+    pose.tracks = {
+        { "driven",
+          false,
+          { { 0, false, 10, 1, true, 0 }, { 11, true, 0, 1, false, 0 } } },
+    };
+
+    auto &breathing = snapshot->timelineControlByLabel["breathing"];
+    breathing.loopBegin = 2.0;
+    breathing.loopEnd = 6.0;
+    breathing.tracks = {
+        { "driven",
+          true,
+          { { 2, false, 3, 1, true, 0 },
+            { 5, true, 0, 1, false, 0 },
+            { 6, true, 0, 1, false, 0 } } },
+    };
+
+    motion::Player player;
+    player.loadFromSnapshot(snapshot);
+    player.playTimeline("breathing", 0);
+    player.playTimeline("pose", 0);
+    player.setTimelineBlendRatio("pose", 0.5);
+    const double msPerFrame = 1000.0 / 60.0;
+
+    CHECK(player.getTimelinePlaying(ttstr()));
+    SECTION("one step") { player.progressMsLike_0x6D2A54(4 * msPerFrame); }
+    SECTION("four steps") {
+        for(int i = 0; i < 4; ++i) {
+            player.progressMsLike_0x6D2A54(msPerFrame);
+        }
+    }
+
+    // Main pose reaches 4 at local tick 4, blended at half strength.
+    // The instant difference key contributes 3 regardless of start order.
+    CHECK(player.getVariable("driven") == Catch::Approx(5.0));
+    player.progressMsLike_0x6D2A54(msPerFrame);
+    CHECK(player.getVariable("driven") ==
+          Catch::Approx(2.5)); // interior empty key
+    player.progressMsLike_0x6D2A54(msPerFrame);
+    CHECK(player.getVariable("driven") ==
+          Catch::Approx(6.0)); // wrapped to tick 2
+    player.progressMsLike_0x6D2A54(4 * msPerFrame);
+    CHECK_FALSE(player.getTimelinePlaying("pose"));
+    CHECK(player.getVariable("driven") == Catch::Approx(5.0)); // committed base
+    CHECK(player.getTimelinePlaying("breathing"));
+}
+
+TEST_CASE("E-mote fade retargets from the current ratio and survives restore",
+          "[motionplayer][timeline]") {
+    auto snapshot = std::make_shared<motion::detail::MotionSnapshot>();
+    snapshot->variableLabels = { "model" };
+    snapshot->diffTimelineLabels = { "breathing" };
+    auto &binding = snapshot->timelineControlByLabel["breathing"];
+    binding.loopBegin = 1.0;
+    binding.loopEnd = 4.0;
+
+    motion::Player player;
+    player.loadFromSnapshot(snapshot);
+    player.playTimeline("breathing", 0);
+    player.fadeOutTimeline("breathing", 4.0, 1.0);
+    const double msPerFrame = 1000.0 / 60.0;
+    player.progressMsLike_0x6D2A54(msPerFrame);
+    CHECK(player.getTimelineBlendRatio("breathing") == Catch::Approx(0.9375));
+    player.setTimelineBlendRatio("breathing", 1.0, 2.0);
+    CHECK(player.animatingLike_0x824());
+    player.progressMsLike_0x6D2A54(msPerFrame);
+    CHECK(player.getTimelineBlendRatio("breathing") == Catch::Approx(0.96875));
+
+    auto saved = player.serialize();
+    motion::Player restored;
+    restored.loadFromSnapshot(snapshot);
+    restored.unserialize(saved);
+    restored.progressMsLike_0x6D2A54(msPerFrame);
+    CHECK(restored.getTimelineBlendRatio("breathing") == Catch::Approx(1.0));
+    CHECK_FALSE(restored.animatingLike_0x824());
+    restored.fadeOutTimeline("breathing");
+    restored.progressMsLike_0x6D2A54(0.0);
+    CHECK_FALSE(restored.getTimelinePlaying(ttstr()));
+}
+
+TEST_CASE("E-mote terminal empty keys hide icons and retain shape geometry",
+          "[motionplayer][timeline]") {
+    const auto frame = [](int time, int type, const char *src) {
+        auto key = std::make_shared<PSB::PSBDictionary>();
+        key->emplace("time", std::make_shared<PSB::PSBNumber>(time));
+        key->emplace("type", std::make_shared<PSB::PSBNumber>(type));
+        if(src) {
+            auto content = std::make_shared<PSB::PSBDictionary>();
+            content->emplace("src", std::make_shared<PSB::PSBString>(src));
+            key->emplace("content", content);
+        }
+        return key;
+    };
+    auto layer = std::make_shared<PSB::PSBDictionary>();
+    auto frames = std::make_shared<PSB::PSBList>(3);
+    frames->push_back(frame(2, 2, "src/sheet/first"));
+    frames->push_back(frame(6, 2, "src/sheet/second"));
+    frames->push_back(frame(8, 0, nullptr));
+    layer->emplace("frameList", frames);
+
+    motion::detail::MotionNode icon;
+    icon.psbNode = layer;
+    const auto select = [](motion::detail::MotionNode &node, double time) {
+        return motion::internal::advanceNodeFrameSelectionLike_0x6926B4(
+            node, time, true);
+    };
+    CHECK_FALSE(select(icon, 1).visible);
+    const auto interpolated = select(icon, 4);
+    CHECK(interpolated.visible);
+    CHECK(interpolated.debugInterpolated);
+    CHECK(interpolated.debugInterpT == Catch::Approx(0.5));
+    CHECK_FALSE(select(icon, 8).visible);
+    CHECK(select(icon, 6).src == "src/sheet/second");
+
+    motion::detail::MotionNode shape;
+    shape.psbNode = layer;
+    shape.nodeType = motion::LayerTypeShape;
+    const auto lastShape = select(shape, 8);
+    CHECK(lastShape.visible);
+    CHECK(lastShape.debugActiveIndex == 1);
+}
+
+TEST_CASE("E-mote variable transitions retarget and survive restore",
+          "[motionplayer][timeline]") {
+    auto snapshot = std::make_shared<motion::detail::MotionSnapshot>();
+    snapshot->variableLabels = { "amount" };
+    motion::Player player;
+    player.loadFromSnapshot(snapshot);
+    player.setVariable("amount", 2);
+    player.setVariable("amount", 10, 4, 1);
+    const double msPerFrame = 1000.0 / 60.0;
+    player.progressMsLike_0x6D2A54(2 * msPerFrame);
+    CHECK(player.getVariable("amount") == Catch::Approx(4.0));
+
+    player.setVariable("amount", 10, 2);
+    player.progressMsLike_0x6D2A54(msPerFrame);
+    CHECK(player.getVariable("amount") == Catch::Approx(7.0));
+    auto saved = player.serialize();
+    motion::Player restored;
+    restored.loadFromSnapshot(snapshot);
+    restored.unserialize(saved);
+    restored.progressMsLike_0x6D2A54(msPerFrame);
+    CHECK(restored.getVariable("amount") == Catch::Approx(10.0));
+    CHECK_FALSE(restored.animatingLike_0x824());
+
+    restored.setVariable("amount", 12, 2);
+    restored.skip();
+    CHECK(restored.getVariable("amount") == Catch::Approx(12.0));
+}
+
+TEST_CASE("E-mote speed controls milliseconds per frame",
+          "[motionplayer][timeline]") {
+    auto snapshot = std::make_shared<motion::detail::MotionSnapshot>();
+    snapshot->variableLabels = { "model" };
+    const auto module = motion::detail::makeDictionary({});
+    motion::detail::registerModuleSnapshot(module, snapshot);
+    motion::EmotePlayer player(motion::ResourceManager{});
+    player.setModule(module);
+    motion::detail::unregisterModuleSnapshot(module);
+
+    CHECK(player.getSpeed() == Catch::Approx(1000.0 / 60.0));
+    player.setSpeed(20.0);
+    player.progress(40.0);
+    CHECK(player.getFrameLoopTime() == Catch::Approx(2.0));
+
+    const auto saved = player.serialize();
+    player.setSpeed(0.0);
+    player.progress(40.0);
+    CHECK(player.getFrameLoopTime() == Catch::Approx(2.0));
+    player.unserialize(saved);
+    CHECK(player.getSpeed() == Catch::Approx(20.0));
 }

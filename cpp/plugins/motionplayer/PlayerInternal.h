@@ -377,7 +377,8 @@ namespace motion {
         }
 
         inline std::vector<tTJSVariant>
-        timelineInfoVariants(const detail::PlayerRuntime &runtime) {
+        timelineInfoVariants(const detail::PlayerRuntime &runtime,
+                             bool saveControls = false) {
             std::vector<tTJSVariant> items;
             for(const auto &label : runtime.playingTimelineLabels) {
                 const auto it = runtime.timelines.find(label);
@@ -386,7 +387,7 @@ namespace motion {
                 }
                 const auto &state = it->second;
 
-                items.push_back(detail::makeDictionary({
+                std::vector<std::pair<std::string, tTJSVariant>> fields{
                     { "label", detail::widen(label) },
                     { "flags", static_cast<tjs_int>(state.flags) },
                     { "loop", state.loop },
@@ -394,7 +395,28 @@ namespace motion {
                     { "currentTime", state.currentTime },
                     { "totalFrames", state.totalFrames },
                     { "blendRatio", state.blendRatio },
-                }));
+                };
+                if(saveControls) {
+                    std::vector<std::pair<std::string, tTJSVariant>> initial;
+                    for(const auto &[key, value] : state.controlInitialValues) {
+                        initial.emplace_back(key, value);
+                    }
+                    fields.emplace_back("initialVariables",
+                                        detail::makeDictionary(initial));
+                    if(state.controlBlend.armed) {
+                        fields.emplace_back(
+                            "blend",
+                            detail::makeDictionary({
+                                { "from", state.controlBlend.from },
+                                { "to", state.controlBlend.to },
+                                { "start", state.controlBlend.start },
+                                { "duration", state.controlBlend.duration },
+                                { "easing", state.controlBlend.easing },
+                                { "autoStop", state.blendAutoStop },
+                            }));
+                    }
+                }
+                items.push_back(detail::makeDictionary(fields));
             }
             return items;
         }

@@ -3,6 +3,10 @@
 Status: proposed（四类症状已在 windows-debug 真实运行中分层：眨眼未复现；口型/身体静止归因于脚本未
 启动时间线；下半身未进入画面、type=12 蒙版差异只到静态假设，仍待 A/B 定位）
 
+> 2026-12-15 接续。`dev@47dbe61` 已包含变量默认值修复（`efc9991`）。本轮按
+> `krkrsdl3@c774f5e` 对齐控制轨逐帧采样、主轨终值和差分叠加，并补充空节点帧行为。
+> 第 4 项的 0 值实现已存在，完整引擎复验及真实立绘的蒙版 A/B 仍待进行。下面保留原采集结果。
+>
 > 证据目录 `out/motion-repro/`（忽略，不入库）。采集脚本 `probe.py`，引擎侧只读开关
 > `KRKR2_MOTION_TRACE_TL/TLST/NODES`，脚本侧每帧 TJS eval 读 `EmotePlayer`。
 > 前置与采集口径见 [nekopara-motion-runtime](2026-12-06-nekopara-motion-runtime.md)。

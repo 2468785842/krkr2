@@ -112,6 +112,10 @@ namespace motion {
 
         [[nodiscard]] bool getAnimating() const;
 
+        // krkrsdl3 EmotePlayer.speed is the number of milliseconds per frame.
+        void setSpeed(double v) { _speedRatio = v; }
+        [[nodiscard]] double getSpeed() const { return _speedRatio; }
+
         void setProgress(double v) { _progress = v; }
         [[nodiscard]] double getProgress() const { return _progress; }
 
@@ -189,6 +193,22 @@ namespace motion {
                                                      tjs_int numparams,
                                                      tTJSVariant **param,
                                                      iTJSDispatch2 *objthis);
+        static tjs_error playTimelineCompat(tTJSVariant *, tjs_int numparams,
+                                            tTJSVariant **param,
+                                            iTJSDispatch2 *objthis);
+        static tjs_error stopTimelineCompat(tTJSVariant *, tjs_int numparams,
+                                            tTJSVariant **param,
+                                            iTJSDispatch2 *objthis);
+        static tjs_error getTimelinePlayingCompat(tTJSVariant *result,
+                                                  tjs_int numparams,
+                                                  tTJSVariant **param,
+                                                  iTJSDispatch2 *objthis);
+        static tjs_error fadeInTimelineCompat(tTJSVariant *, tjs_int numparams,
+                                              tTJSVariant **param,
+                                              iTJSDispatch2 *objthis);
+        static tjs_error fadeOutTimelineCompat(tTJSVariant *, tjs_int numparams,
+                                               tTJSVariant **param,
+                                               iTJSDispatch2 *objthis);
         double getVariable(ttstr label);
         tTJSVariant getVariableFrameList(ttstr label);
 
@@ -227,8 +247,10 @@ namespace motion {
                                    double ease = 0.0,
                                    tTJSVariant stopWhenBlended = tTJSVariant());
         double getTimelineBlendRatio(ttstr label);
-        void fadeInTimeline(ttstr label, double duration, tjs_int flags);
-        void fadeOutTimeline(ttstr label, double duration, tjs_int flags);
+        void fadeInTimeline(ttstr label, double duration = 0.0,
+                            double easing = 0.0);
+        void fadeOutTimeline(ttstr label, double duration = 0.0,
+                             double easing = 0.0);
         tTJSVariant getPlayingTimelineInfoList();
 
         void setTimeline(ttstr label, bool loop);
@@ -380,6 +402,8 @@ namespace motion {
         double _partsScale = 1.0;
         double _bustScale = 1.0;
         double _bodyScale = 1.0;
+        static constexpr double DefaultSpeedRatio = 1000.0 / 60.0;
+        double _speedRatio = DefaultSpeedRatio;
         double _progress = 0.0;
         bool _modified = false;
         bool _drawVisible = true;

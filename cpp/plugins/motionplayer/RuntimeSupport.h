@@ -10,6 +10,7 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -21,6 +22,7 @@
 #include "tjs.h"
 #include "psbfile/PSBFile.h"
 #include "BlinkControl.h"
+#include "EmoteTween.h"
 #include "PhysicsControl.h"
 #include "MotionNode.h"
 
@@ -94,6 +96,8 @@ namespace motion::detail {
         bool isTypeZero = true;
         float value = 0.0f;
         double easingWeight = 1.0;
+        bool hasContent = false;
+        double easing = 0.0;
     };
 
     struct TimelineControlTrack {
@@ -102,6 +106,8 @@ namespace motion::detail {
         // set when label is present in instantVariableList (player+0x4F8).
         bool instantVariable = false;
         std::vector<TimelineControlFrame> frames;
+
+        std::optional<double> sample(double time, double initialValue) const;
     };
 
     struct TimelineControlBinding {
@@ -110,6 +116,8 @@ namespace motion::detail {
         double loopEnd = -1.0;
         double lastTime = -1.0;
         std::vector<TimelineControlTrack> tracks;
+
+        bool loops() const { return loopBegin >= 0.0 && loopEnd > loopBegin; }
     };
 
     struct TimelineControlKeyframe {
@@ -178,6 +186,16 @@ namespace motion::detail {
         std::vector<TimelineControlAnimatorState> controlTrackAnimators;
         TimelineControlAnimatorState blendAnimator;
         bool blendAutoStop = false;
+        EmoteTween controlBlend;
+        std::unordered_map<std::string, double> controlInitialValues;
+
+        std::optional<double>
+        sampleControlTrack(const TimelineControlTrack &track) const {
+            const auto it = controlInitialValues.find(track.label);
+            return track.sample(currentTime,
+                                it != controlInitialValues.end() ? it->second
+                                                                 : 0.0);
+        }
     };
 
     // Aligned to libkrkr2.so Player_dispatchEvents (0x6C4490):

@@ -453,8 +453,10 @@ namespace motion {
         [[nodiscard]] int timelineChannelFlags(const std::string &label,
                                                int flags) const;
         double getTimelineBlendRatio(ttstr label);
-        void fadeInTimeline(ttstr label, double duration, tjs_int flags);
-        void fadeOutTimeline(ttstr label, double duration, tjs_int flags);
+        void fadeInTimeline(ttstr label, double duration = 0.0,
+                            double easing = 0.0);
+        void fadeOutTimeline(ttstr label, double duration = 0.0,
+                             double easing = 0.0);
         tTJSVariant getPlayingTimelineInfoList();
 
         // Selector
@@ -727,6 +729,7 @@ namespace motion {
             bool inclusiveEnd);
         void applyTimelineControlFrameCrossingLike_0x67CD20(
             const std::unordered_map<std::string, double> &prevTimes);
+        void stepEmoteVariableAnimators(double frames);
         void stepTimelineControlAnimatorsLike_0x67D01C(double dt);
         void stepTimelineBlendAnimatorsLike_0x67D01C(double dt);
         void setTimelineBlendLike_0x6735AC(const std::string &label,

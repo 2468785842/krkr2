@@ -24,6 +24,14 @@
 
 ---
 
+## E-mote 控制轨与关键帧
+
+`progressEmoteLike_sdl3` 按当前局部帧采样 PSB 的控制轨。主轨使用播放开始时的基础变量作第一段插值起点，按混合比例写入控制值。差分轨在主轨之后叠加。每帧从基础变量重新求值，有限主轨结束时把终值按混合比例写回基础变量。瞬时轨直接取关键帧值，内部空帧暂停该轨的贡献，末尾空帧保留上一有内容关键帧的值。循环按 `loopBegin` / `loopEnd` 取余，淡入淡出从当前混合值重新插值。
+
+E-mote 的图层槽按当前帧选择有效内容。到达末尾空帧后，贴图层停止显示，布局和碰撞形状保留最后有效几何。插值结果仍交给现有的变换、几何与 RenderManager 绘制流程。眨眼读取合成后的控制值，并把结果写入当帧控制值。
+
+脚本为普通变量设置过渡时，从当前基础值重新插值，再叠加时间线控制。`EmotePlayer.speed` 以毫秒/帧计，默认 60 fps。存档保留变量过渡、速度及运行中时间线的起始变量和混合参数，旧存档缺少起始变量时使用其恢复后的基础值。该行为参照 [krkrsdl3 c774f5e 的控制轨](https://github.com/krkrsdl3/krkrsdl3/blob/c774f5e5a34a2aea1a6435bfd479f20109157fab/plugins/emoteplayer/emoterunner.cpp) 和 [图层关键帧选择](https://github.com/krkrsdl3/krkrsdl3/blob/c774f5e5a34a2aea1a6435bfd479f20109157fab/plugins/emoteplayer/emoteframeselect.h)。
+
 ## 1. 脚本入口与 C++ 映射（当前代码）
 
 ### 1.1 共同脚本行为

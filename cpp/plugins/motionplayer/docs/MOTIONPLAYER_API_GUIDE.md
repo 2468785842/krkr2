@@ -272,9 +272,11 @@ var mgr = new MotionResourceManager(kag);  // 包装 Motion.ResourceManager
 | `getTimelinePlaying` / `isTimelinePlaying` | `(name="")` | 是否播放中 |
 | `getLoopTimeline` / `isLoopTimeline` | `(name)` | 是否循环 Timeline |
 | `getTimelineTotalFrameCount` | `(name)` | 总帧数 |
-| `setTimelineBlendRatio` | `(name, ratio)` **NCB 仅 2 参** | 差分混合比；脚本 `_playTimeline` 还传 `time, easing` → **见歧义** |
-| `fadeInTimeline` / `fadeOutTimeline` | `(name, duration, flags?)` | 淡入/淡出 |
+| `setTimelineBlendRatio` | `(name, ratio, time = 0, easing = 0, stopWhenBlended = false)` | 从当前混合比例过渡到指定比例 |
+| `fadeInTimeline` / `fadeOutTimeline` | `(name, duration = 0, easing = 0)` | 淡入/淡出 |
 | `getPlayingTimelineInfoList` | `()` | `[{label, flags, blendRatio}, …]` |
+
+E-mote 时间线的 `time` 和 `duration` 以帧计。正 `easing` 使起段加速，负值使末段减速，0 为线性。
 | `setTimeline` | `(label, loop)` | KrKr2 映射为 `playTimeline(label, 0)`，语义 **不完整** |
 
 **脚本封装 `_playTimeline`（`AffineSourceMotion.tjs`）：**
@@ -568,8 +570,7 @@ Player::draw → renderToLayer / renderToSeparateLayerAdaptor / renderToD3DAdapt
 |----|------|
 | `TimelinePlayFlagDifference` vs `TimelinePlayFlagSequential` | manual 与 C++ 命名不同；脚本用 **整数 1/3** |
 | `startWind` 五参含义 | manual / C++ 头 / AffineSourceMotion 三套描述；**以游戏 wind 字典为准** |
-| `setTimelineBlendRatio` 参数个数 | 脚本 5 参；NCB 2 参；time/easing **可能未完全移植** |
-| `Player.speed` | C++ 为 **bool**（`_speed`）；MTN 脚本写 `+elm.speed` 数值 → 非零即 true |
+| `Player.speed` / `EmotePlayer.speed` | `Player.speed` 是布尔播放开关。E-mote 的速度以毫秒/帧计，默认 60 fps。 |
 | `getRot/getScale/getColor` | 返回常量，非实时值 |
 | `queing` vs `queuing` | 属性名保留原版 typo `queing` |
 | `EmotePlayer.create` | 名为 create，实为 **reset** |
@@ -601,7 +602,7 @@ Player::draw → renderToLayer / renderToSeparateLayerAdaptor / renderToD3DAdapt
 | EmotePlayer progress | `progressMsLike` → `updateLayersEmoteLike_sdl3`；与 sdl3 **架构不同** |
 | `Motion.Player` progress | `progressCompatMethod`。**注意**：早前记载的"`isEmoteLikeMotion` 分支"是被证伪的说法，不要再当作设计依据 |
 | 渲染 draw / visible / stencil | ⏳ 部分；可能出现 `draw=n` |
-| Timeline blend | 混合比可设；**`setTimelineBlendRatio` 只注册 2 参**，脚本传的 `time`/`easing` 被静默丢弃（见 §7.1） |
+| Timeline blend | `setTimelineBlendRatio` 支持过渡时长、缓动及完成后停止 |
 | eyeControl / 眨眼 | ✅ emote 分支已推进控制器桶并同步眨眼（commit `5445302`） |
 | 立绘子层统计（`getLayerGetterList`） | ⏳ 已注册，运行期读回未测量 |
 | MTN 全量 Motion | ⏳ Phase 2 |

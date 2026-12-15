@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <stdexcept>
 
@@ -281,6 +282,7 @@ namespace motion {
         copy->_partsScale = _partsScale;
         copy->_bustScale = _bustScale;
         copy->_bodyScale = _bodyScale;
+        copy->_speedRatio = _speedRatio;
         copy->_progress = _progress;
         copy->_modified = _modified;
         copy->_drawVisible = _drawVisible;
@@ -366,10 +368,28 @@ namespace motion {
         _modified = true;
     }
 
-    tTJSVariant EmotePlayer::serialize() { return _player.serialize(); }
+    tTJSVariant EmotePlayer::serialize() {
+        auto data = _player.serialize();
+        auto *dictionary = data.AsObjectNoAddRef();
+        const tTJSVariant speed(_speedRatio);
+        dictionary->PropSet(TJS_MEMBERENSURE, TJS_W("speedRatio"), nullptr,
+                            &speed, dictionary);
+        return data;
+    }
 
     void EmotePlayer::unserialize(tTJSVariant data) {
         _player.unserialize(data);
+        if(data.Type() == tvtObject) {
+            auto *dictionary = data.AsObjectNoAddRef();
+            tTJSVariant speed;
+            if(dictionary &&
+               TJS_SUCCEEDED(dictionary->PropGet(TJS_MEMBERMUSTEXIST,
+                                                 TJS_W("speedRatio"), nullptr,
+                                                 &speed, dictionary)) &&
+               speed.Type() != tvtVoid) {
+                _speedRatio = speed.AsReal();
+            }
+        }
         _modified = true;
     }
 
@@ -748,33 +768,107 @@ namespace motion {
     }
 
     void EmotePlayer::fadeInTimeline(ttstr label, double duration,
-                                     tjs_int flags) {
-        // 参考 sdl3：零时长 fadeIn 等价于 playTimeline
-        if(duration <= 0.0) {
-            G_PluginLog.debug(
-                "EmotePlayer::fadeInTimeline({}, {}): zero-duration "
-                "→ playTimeline",
-                label.AsU8String(), duration);
-            playTimeline(label, flags);
-            return;
-        }
-        _player.fadeInTimeline(label, duration, flags);
+                                     double easing) {
+        _player.fadeInTimeline(label, duration, easing);
         _modified = true;
     }
 
     void EmotePlayer::fadeOutTimeline(ttstr label, double duration,
-                                      tjs_int flags) {
-        // 参考 sdl3：零时长 fadeOut 等价于 stopTimeline
-        if(duration <= 0.0) {
-            G_PluginLog.debug(
-                "EmotePlayer::fadeOutTimeline({}, {}): zero-duration "
-                "→ stopTimeline",
-                label.AsU8String(), duration);
-            stopTimeline(label);
-            return;
-        }
-        _player.fadeOutTimeline(label, duration, flags);
+                                      double easing) {
+        _player.fadeOutTimeline(label, duration, easing);
         _modified = true;
+    }
+
+    namespace {
+        // krkrsdl3 c774f5e, plugins/emoteplayer/emoteplayer.cpp: controlCall.
+        double optionalTimelineNumber(tjs_int count, tTJSVariant **args,
+                                      int i) {
+            return count > i && args[i] && args[i]->Type() != tvtVoid
+                ? args[i]->AsReal()
+                : 0.0;
+        }
+
+        ttstr optionalTimelineLabel(tjs_int count, tTJSVariant **args) {
+            return count > 0 && args[0] && args[0]->Type() != tvtVoid
+                ? ttstr(*args[0])
+                : ttstr();
+        }
+
+        tjs_error
+        fadeTimeline(tjs_int count, tTJSVariant **args, iTJSDispatch2 *objthis,
+                     void (EmotePlayer::*fade)(ttstr, double, double)) {
+            auto *self = ncbInstanceAdaptor<EmotePlayer>::GetNativeInstance(
+                objthis, true);
+            if(!self) {
+                return TJS_E_INVALIDOBJECT;
+            }
+            if(count < 1 || !args[0]) {
+                return TJS_E_BADPARAMCOUNT;
+            }
+            (self->*fade)(ttstr(*args[0]),
+                          optionalTimelineNumber(count, args, 1),
+                          optionalTimelineNumber(count, args, 2));
+            return TJS_S_OK;
+        }
+    } // namespace
+
+    tjs_error EmotePlayer::fadeInTimelineCompat(tTJSVariant *, tjs_int count,
+                                                tTJSVariant **args,
+                                                iTJSDispatch2 *objthis) {
+        return fadeTimeline(count, args, objthis, &EmotePlayer::fadeInTimeline);
+    }
+
+    tjs_error EmotePlayer::fadeOutTimelineCompat(tTJSVariant *, tjs_int count,
+                                                 tTJSVariant **args,
+                                                 iTJSDispatch2 *objthis) {
+        return fadeTimeline(count, args, objthis,
+                            &EmotePlayer::fadeOutTimeline);
+    }
+
+    tjs_error EmotePlayer::playTimelineCompat(tTJSVariant *, tjs_int count,
+                                              tTJSVariant **args,
+                                              iTJSDispatch2 *objthis) {
+        auto *self =
+            ncbInstanceAdaptor<EmotePlayer>::GetNativeInstance(objthis, true);
+        if(!self) {
+            return TJS_E_INVALIDOBJECT;
+        }
+        if(count < 1 || !args[0]) {
+            return TJS_E_BADPARAMCOUNT;
+        }
+        const auto flags = count > 1 && args[1] && args[1]->Type() != tvtVoid
+            ? args[1]->AsInteger()
+            : 0;
+        self->playTimeline(ttstr(*args[0]), static_cast<tjs_int>(flags));
+        return TJS_S_OK;
+    }
+
+    tjs_error EmotePlayer::stopTimelineCompat(tTJSVariant *, tjs_int count,
+                                              tTJSVariant **args,
+                                              iTJSDispatch2 *objthis) {
+        auto *self =
+            ncbInstanceAdaptor<EmotePlayer>::GetNativeInstance(objthis, true);
+        if(!self) {
+            return TJS_E_INVALIDOBJECT;
+        }
+        self->stopTimeline(optionalTimelineLabel(count, args));
+        return TJS_S_OK;
+    }
+
+    tjs_error EmotePlayer::getTimelinePlayingCompat(tTJSVariant *result,
+                                                    tjs_int count,
+                                                    tTJSVariant **args,
+                                                    iTJSDispatch2 *objthis) {
+        auto *self =
+            ncbInstanceAdaptor<EmotePlayer>::GetNativeInstance(objthis, true);
+        if(!self) {
+            return TJS_E_INVALIDOBJECT;
+        }
+        if(result) {
+            *result =
+                self->getTimelinePlaying(optionalTimelineLabel(count, args));
+        }
+        return TJS_S_OK;
     }
 
     tTJSVariant EmotePlayer::getPlayingTimelineInfoList() {
@@ -955,10 +1049,8 @@ namespace motion {
     void EmotePlayer::addPlayCallback() { _playCallback = true; }
 
     void EmotePlayer::skip() {
-        // libkrkr2.so sub_66EB8C；参考 sdl3 skipToSync（不编译）
-        G_PluginLog.debug("EmotePlayer::skip(): delegating to skipToSync() "
-                          "(参考 sdl3/emoteplayerclass.cpp，不编译)");
-        skipToSync();
+        _player.skip();
+        _modified = true;
     }
 
     void EmotePlayer::skipToSync() {
@@ -976,17 +1068,22 @@ namespace motion {
 
     void EmotePlayer::progress(double dt) {
         KRKR2_ZONE("motion.progress");
+        if(!std::isfinite(_speedRatio) || _speedRatio <= 0.0 ||
+           !std::isfinite(dt)) {
+            return;
+        }
         if(dt < 0.0 || dt > 60000.0) {
             G_PluginLog.warn(
                 "EmotePlayer::progress({}): clamping abnormal dt to 0", dt);
             dt = 0.0;
         }
         _progress += dt;
+        const double adjusted = (dt * DefaultSpeedRatio) / _speedRatio;
         if(motionProfile()) {
             addProgressProfile(
-                timeMs([&] { _player.progressMsLike_0x6D2A54(dt); }));
+                timeMs([&] { _player.progressMsLike_0x6D2A54(adjusted); }));
         } else {
-            _player.progressMsLike_0x6D2A54(dt);
+            _player.progressMsLike_0x6D2A54(adjusted);
         }
         _modified = true;
     }

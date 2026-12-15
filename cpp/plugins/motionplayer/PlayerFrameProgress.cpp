@@ -150,6 +150,14 @@ namespace motion {
         auto &state = timelineIt->second;
         state.label = label;
         state.blendAutoStop = autoStop;
+        if(detail::isEmoteLikeMotion(*_runtime)) {
+            const double tick = _frameTickCount;
+            state.controlBlend.set(state.blendRatio, value, tick, transition,
+                                   ease);
+            state.blendRatio = state.controlBlend.value(tick);
+            _emoteDirty = true;
+            return;
+        }
         const float targetValue = static_cast<float>(value);
         const float easeWeight =
             static_cast<float>(timelineBlendEaseWeightLike_0x6735AC(ease));
@@ -181,6 +189,23 @@ namespace motion {
             state.blendAnimator.targetValue = state.blendAnimator.currentValue;
         }
         _emoteDirty = true;
+    }
+
+    void Player::stepEmoteVariableAnimators(double frames) {
+        for(auto it = _variableAnimators.begin();
+            it != _variableAnimators.end();) {
+            auto &state = it->second;
+            double value = state.currentValue;
+            const bool active =
+                stepQueuedAnimatorLike_0x67D01C(state, frames, value);
+            writeEvalResultValueLike_0x6C4668(it->first, value);
+            _emoteDirty = true;
+            if(active) {
+                ++it;
+            } else {
+                it = _variableAnimators.erase(it);
+            }
+        }
     }
 
     void Player::stepTimelineControlAnimatorsLike_0x67D01C(double dt) {
@@ -371,11 +396,10 @@ namespace motion {
         }
 
         if(activeMotion) {
-            // Retail updateTimelineControl rebuilds the control value from the
-            // base every frame: main channels interpolate toward the sampled
-            // track value, difference channels add on top. Nothing here writes
-            // _variableValues, so a driven value can never feed itself back
-            // (t18: head_LR drifted to -19.96 over 600 frames).
+            const bool sampleControls = detail::isEmoteLikeMotion(*_runtime);
+            // Rebuild from the base each frame. Blend the main channels
+            // first, then add the difference channels so their values cannot
+            // accumulate across frames.
             for(int difference = 0; difference < 2; ++difference) {
                 for(const auto &timelineLabel :
                     _runtime->playingTimelineLabels) {
@@ -399,9 +423,19 @@ namespace motion {
                     for(size_t trackIndex = 0;
                         trackIndex < binding.tracks.size(); ++trackIndex) {
                         const auto &track = binding.tracks[trackIndex];
-                        if(track.instantVariable || track.frames.empty() ||
-                           trackIndex >= state.controlTrackValues.size()) {
-                            continue;
+                        double trackValue;
+                        if(sampleControls) {
+                            const auto value = state.sampleControlTrack(track);
+                            if(!value) {
+                                continue;
+                            }
+                            trackValue = *value;
+                        } else {
+                            if(track.instantVariable || track.frames.empty() ||
+                               trackIndex >= state.controlTrackValues.size()) {
+                                continue;
+                            }
+                            trackValue = state.controlTrackValues[trackIndex];
                         }
                         auto it = outputs.find(track.label);
                         if(it == outputs.end()) {
@@ -410,8 +444,6 @@ namespace motion {
                                               baseOrCurrent(track.label))
                                      .first;
                         }
-                        const double trackValue = static_cast<double>(
-                            state.controlTrackValues[trackIndex]);
                         if(difference) {
                             it->second += trackValue * ratio;
                         } else {
@@ -419,6 +451,55 @@ namespace motion {
                         }
                     }
                 }
+            }
+
+            if(sampleControls) {
+                auto &labels = _runtime->playingTimelineLabels;
+                labels.erase(
+                    std::remove_if(
+                        labels.begin(), labels.end(),
+                        [&](const std::string &label) {
+                            const auto bindingIt =
+                                activeMotion->timelineControlByLabel.find(
+                                    label);
+                            if(bindingIt ==
+                               activeMotion->timelineControlByLabel.end()) {
+                                return false;
+                            }
+                            const auto timelineIt =
+                                _runtime->timelines.find(label);
+                            if(timelineIt == _runtime->timelines.end()) {
+                                return true;
+                            }
+                            auto &state = timelineIt->second;
+                            const auto &binding = bindingIt->second;
+                            const bool finished = !binding.loops() &&
+                                binding.lastTime >= 0.0 &&
+                                state.currentTime >= binding.lastTime;
+                            if(finished && !(state.flags & 2)) {
+                                for(const auto &track : binding.tracks) {
+                                    if(const auto value =
+                                           state.sampleControlTrack(track)) {
+                                        auto &base =
+                                            _variableValues[track.label];
+                                        base +=
+                                            (*value - base) * state.blendRatio;
+                                    }
+                                }
+                            }
+                            if(!finished &&
+                               !(state.blendAutoStop &&
+                                 state.controlBlend.done(_frameTickCount))) {
+                                return false;
+                            }
+                            state.playing = false;
+                            state.wasPlaying = false;
+                            state.controlBlend.reset();
+                            state.controlInitialValues.clear();
+                            _runtime->pendingEvents.push_back({ 1, label, {} });
+                            return true;
+                        }),
+                    labels.end());
             }
         }
 
@@ -506,6 +587,23 @@ namespace motion {
                         state.playing = false;
                         keepPlaying = false;
                     }
+                }
+            } else if(detail::isEmoteLikeMotion(*_runtime)) {
+                state.currentTime += dt;
+                const double begin = binding->loopBegin;
+                const double end = binding->loopEnd;
+                if(binding->loops()) {
+                    if(state.currentTime >= end) {
+                        state.currentTime = begin +
+                            std::fmod(state.currentTime - begin, end - begin);
+                    }
+                } else if(binding->lastTime >= 0.0) {
+                    state.currentTime =
+                        std::min(state.currentTime, binding->lastTime);
+                }
+                if(state.controlBlend.armed) {
+                    state.blendRatio =
+                        state.controlBlend.value(_frameTickCount);
                 }
             } else {
                 const auto stepInternalRoute = [this, &state,
@@ -863,8 +961,8 @@ namespace motion {
         for(size_t i = 0; i < activeMotion->eyeBlinkControls.size(); ++i) {
             const auto &binding = activeMotion->eyeBlinkControls[i];
             double value = 0.0;
-            if(const auto it = _variableValues.find(binding.label);
-               it != _variableValues.end()) {
+            if(const auto it = _evalResultValues.find(binding.label);
+               it != _evalResultValues.end()) {
                 value = it->second;
             } else {
                 value = getVariable(detail::widen(binding.label));
@@ -882,8 +980,7 @@ namespace motion {
             if(!changed) {
                 continue;
             }
-            _variableValues[binding.label] = value;
-            writeEvalResultValueLike_0x6C4668(binding.label, value);
+            writeEvalOutputValueLike_0x6C4668(binding.label, value);
             _emoteDirty = true;
         }
     }
@@ -1078,6 +1175,22 @@ namespace motion {
         _scaleTweenX.duration = 0.0;
         _scaleTweenY.duration = 0.0;
         _rotTween.duration = 0.0;
+        if(detail::isEmoteLikeMotion(*_runtime)) {
+            for(const auto &[label, state] : _variableAnimators) {
+                writeEvalResultValueLike_0x6C4668(label, state.targetValue);
+            }
+            _variableAnimators.clear();
+            for(const auto &label : _runtime->playingTimelineLabels) {
+                if(auto it = _runtime->timelines.find(label);
+                   it != _runtime->timelines.end() &&
+                   it->second.controlBlend.armed) {
+                    auto &state = it->second;
+                    state.controlBlend.duration = 0.0;
+                    state.blendRatio = state.controlBlend.to;
+                }
+            }
+            progressEmoteLike_sdl3(0.0, nullptr);
+        }
         _emoteDirty = true;
     }
 
@@ -1111,6 +1224,9 @@ namespace motion {
         // happens before controller stepping inside Player_progress.
         std::unordered_map<std::string, double> prevTimes;
         preProgressPlayingTimelinesLike_0x671764(actualDelta, &prevTimes);
+        if(actualDelta > 0.0) {
+            stepEmoteVariableAnimators(actualDelta);
+        }
 
         double remainingControllerStep = actualDelta;
         const auto stepControllerBucket = [this](auto &bucket,
@@ -1210,7 +1326,7 @@ namespace motion {
         }
 
         _runtime->pendingEvents.clear();
-        if(deltaMs < 0.0 || deltaMs > 60000.0) {
+        if(!std::isfinite(deltaMs) || deltaMs < 0.0 || deltaMs > 60000.0) {
             deltaMs = 0.0;
         }
 
@@ -1227,6 +1343,8 @@ namespace motion {
             _loopTime += dtFrames;
             _frameTickCount += dtFrames;
             preProgressPlayingTimelinesLike_0x671764(dtFrames, nullptr);
+
+            stepEmoteVariableAnimators(dtFrames);
 
             // Same bucketed controller stepping as frameProgress(): timeline
             // controls and setVariable() transitions live in these buckets and
@@ -1330,7 +1448,7 @@ namespace motion {
             return;
         }
         ensureMotionLoaded();
-        if(deltaMs < 0 || deltaMs > 60000) {
+        if(!std::isfinite(deltaMs) || deltaMs < 0 || deltaMs > 60000) {
             deltaMs = 0;
         }
 

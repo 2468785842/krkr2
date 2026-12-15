@@ -7,6 +7,7 @@
 |---|---|---|
 | [colorcard/KrKr2Emulator_Tutorial](https://github.com/colorcard/KrKr2Emulator_Tutorial) | 面向本项目的教程，可帮助理解目录、KAG 和媒体链路 | 教程将 SDL2 描述为输入层；当前本地清单无 SDL 依赖，tvpsdl.cpp 未见 SDL 调用，必须以本地实现复核。 |
 | [Kirikiri SDL 项目](https://github.com/krkrsdl2/krkrsdl2) · [项目说明](https://krkrsdl2.github.io/krkrsdl2/en/) | 基于 Kirikiri 2/Z 的同生态移植；可研究平台层、draw device 和构建分层 | 项目说明明确不支持未经修改的商业游戏，不能直接作为本模拟器的兼容承诺。 |
+| [krkrsdl3/krkrsdl3](https://github.com/krkrsdl3/krkrsdl3/tree/c774f5e5a34a2aea1a6435bfd479f20109157fab) | `plugins/motionPlayer.cpp` 加载 `emoteplayer.dll`。`plugins/emoteplayer/emotefile.cpp`、`emoterunner.cpp` 与 `emoteframeselect.h` 是本仓库 E-mote 控制轨和关键帧求值的行为参考。 | 保留本仓库的类、绑定和 RenderManager；许可见 [上游 LICENSE](https://github.com/krkrsdl3/krkrsdl3/blob/c774f5e5a34a2aea1a6435bfd479f20109157fab/LICENSE)，含 W.Dee 与贡献者版权及 krkrsdl3 补充条款。 |
 | [Wamsoft 系统架构](https://wamsoft.github.io/krkrz_dev/en/specification/system/) | Kirikiri Z 衍生实现的文档；介绍 SDL3 GENERIC、原生 Windows 和静态库形态共享核心 | 文档属于该实现，非当前仓库现状；可参考“共用语义核心、分开平台绑定”，不能直接替换本项目渲染协议。 |
 | [clevebitr/Krkr2Next](https://github.com/clevebitr/Krkr2Next) | 相关 Android 二开，README 描述 Kotlin/Compose 壳、C++ 核心及 EGL/GLES3 | Android 专用方案；可研究 bridge/engine_api 和宿主生命周期，不能推定跨桌面可复用或已经完整移除全部依赖。 |
 | [OWCramer/KiriKit](https://github.com/OWCramer/KiriKit) | README 明确说明使用 krkr2 核心和独立环境、Metal、音视频及宿主胶水 | 聚焦 Apple 平台；可参考壳与合成器分离，不能直接当作跨平台方案。 |

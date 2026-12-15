@@ -64,6 +64,9 @@ namespace motion {
 
     bool Player::getTimelinePlaying(ttstr label) {
         ensureMotionLoaded();
+        if(label.IsEmpty()) {
+            return !_runtime->playingTimelineLabels.empty();
+        }
         const auto key = detail::narrow(label);
         if(const auto it = _runtime->timelines.find(key);
            it != _runtime->timelines.end()) {
@@ -257,25 +260,25 @@ namespace motion {
             return;
         }
 
-        // flags only records how the timeline was started.  The reference
-        // player ignores it for playback (krkrsdl3 emoteplayerclass.cpp:731)
-        // and KAG passes TimelinePlayFlagParallel=1 on every call
-        // (system/AffineSourceMotion.tjs); clearing the list here stopped the
-        // previous timeline on each call and left a single one running.
-        if(!label.IsEmpty()) {
-            if(std::find(_runtime->playingTimelineLabels.begin(),
-                         _runtime->playingTimelineLabels.end(),
-                         key) == _runtime->playingTimelineLabels.end()) {
-                _runtime->playingTimelineLabels.push_back(key);
-            }
+        const bool sampleControls = detail::isEmoteLikeMotion(*_runtime);
+        auto &playing = _runtime->playingTimelineLabels;
+        const auto previous = std::find(playing.begin(), playing.end(), key);
+        if(sampleControls && previous != playing.end()) {
+            // The reference removes and re-appends a restarted channel.
+            playing.erase(previous);
+            playing.push_back(key);
+        } else if(previous == playing.end()) {
+            playing.push_back(key);
         }
 
-        // Retail startTimeline: playing.flags = flags | 1 | (diff ? 2 : 0).
+        // krkrsdl3 c774f5e: emoteengine::startTimeline.
         it->second.flags = timelineChannelFlags(key, flags);
         it->second.playing = true;
         it->second.currentTime = 0.0;
         it->second.blendRatio = 1.0;
         it->second.blendAnimator = {};
+        it->second.controlBlend.reset();
+        it->second.controlInitialValues.clear();
         it->second.blendAutoStop = false;
         it->second.controlInitialized = false;
         it->second.controlLastAppliedTime = 0.0;
@@ -285,8 +288,20 @@ namespace motion {
         if(const auto controlIt =
                _runtime->activeMotion->timelineControlByLabel.find(key);
            controlIt != _runtime->activeMotion->timelineControlByLabel.end()) {
-            resetTimelineControlStateLike_0x671A50(it->second,
-                                                   controlIt->second, 0.0);
+            if(sampleControls) {
+                if(!(it->second.flags & 2)) {
+                    for(const auto &track : controlIt->second.tracks) {
+                        if(const auto base = _variableValues.find(track.label);
+                           base != _variableValues.end()) {
+                            it->second.controlInitialValues.emplace(
+                                track.label, base->second);
+                        }
+                    }
+                }
+            } else {
+                resetTimelineControlStateLike_0x671A50(it->second,
+                                                       controlIt->second, 0.0);
+            }
         }
         _allplaying = !_runtime->playingTimelineLabels.empty();
         if(traceTl) {
@@ -315,6 +330,8 @@ namespace motion {
                 state.playing = false;
                 state.blendRatio = 1.0;
                 state.blendAnimator = {};
+                state.controlBlend.reset();
+                state.controlInitialValues.clear();
                 state.blendAutoStop = false;
                 state.controlInitialized = false;
                 state.controlFrameCursor.clear();
@@ -328,6 +345,8 @@ namespace motion {
                 it->second.playing = false;
                 it->second.blendRatio = 1.0;
                 it->second.blendAnimator = {};
+                it->second.controlBlend.reset();
+                it->second.controlInitialValues.clear();
                 it->second.blendAutoStop = false;
                 it->second.controlInitialized = false;
                 it->second.controlFrameCursor.clear();
@@ -397,11 +416,6 @@ namespace motion {
         }
 
         const auto key = detail::narrow(label);
-        auto &state = _runtime->timelines[key];
-        state.label = key;
-        // Retail setTimelineBlendRatio is a retargeted tween: keep the current
-        // blend and fade to ratio over `time` (frames). Dropping time/ease made
-        // the script's "0 then fade in" sequence impossible to apply.
         setTimelineBlendLike_0x6735AC(key, stop, ratio, time, ease);
     }
 
@@ -414,7 +428,7 @@ namespace motion {
         return 1.0;
     }
 
-    void Player::fadeInTimeline(ttstr label, double duration, tjs_int flags) {
+    void Player::fadeInTimeline(ttstr label, double duration, double easing) {
         const auto key = detail::narrow(label);
         const bool alreadyPlaying =
             std::find(_runtime->playingTimelineLabels.begin(),
@@ -426,16 +440,20 @@ namespace motion {
             playTimeline(label, timelineChannelFlags(key, 0) & 2 ? 3 : 1);
             setTimelineBlendLike_0x6735AC(key, false, 0.0, 0.0, 0.0);
         }
-        setTimelineBlendLike_0x6735AC(key, false, 1.0, duration, 0.0);
+        setTimelineBlendLike_0x6735AC(key, false, 1.0, duration, easing);
     }
 
-    void Player::fadeOutTimeline(ttstr label, double duration, tjs_int) {
+    void Player::fadeOutTimeline(ttstr label, double duration, double easing) {
+        if(duration <= 0.0 && !detail::isEmoteLikeMotion(*_runtime)) {
+            stopTimeline(label);
+            return;
+        }
         if(std::getenv("KRKR2_MOTION_TRACE_TL")) {
             G_PluginLog.warn("TL fadeOut label={} duration={:.2f}",
                              detail::narrow(label), duration);
         }
         setTimelineBlendLike_0x6735AC(detail::narrow(label), true, 0.0,
-                                      duration, 0.0);
+                                      duration, easing);
     }
 
     tTJSVariant Player::getPlayingTimelineInfoList() {
@@ -494,6 +512,12 @@ namespace motion {
 
         const bool chainMode = (flags & PlayFlagChain) != 0;
         const auto playOne = [&](const std::string &timelineLabel) {
+            if(!chainMode && detail::isEmoteLikeMotion(*_runtime) &&
+               _runtime->activeMotion->timelineControlByLabel.count(
+                   timelineLabel)) {
+                playTimeline(detail::widen(timelineLabel), flags);
+                return;
+            }
             auto &state = _runtime->timelines[timelineLabel];
             state.label = timelineLabel;
             state.flags = timelineChannelFlags(timelineLabel, flags);
@@ -639,6 +663,12 @@ namespace motion {
         // because the binary always stores the new motion state.
         const bool chainMode = (flags & PlayFlagChain) != 0;
         const auto playOne = [&](const std::string &timelineLabel) {
+            if(!chainMode && detail::isEmoteLikeMotion(*self->_runtime) &&
+               self->_runtime->activeMotion->timelineControlByLabel.count(
+                   timelineLabel)) {
+                self->playTimeline(detail::widen(timelineLabel), flags);
+                return;
+            }
             auto &state = self->_runtime->timelines[timelineLabel];
             state.label = timelineLabel;
             state.flags = self->timelineChannelFlags(timelineLabel, flags);

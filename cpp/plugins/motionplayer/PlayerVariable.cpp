@@ -540,6 +540,30 @@ namespace motion {
             }
         }
 
+        const auto duration = static_cast<float>(transition);
+        const auto target = static_cast<float>(value);
+        const auto base = _variableValues.find(key);
+        const auto current = base != _variableValues.end()
+            ? static_cast<float>(base->second)
+            : 0.0f;
+        if(detail::isEmoteLikeMotion(*_runtime) && std::isfinite(duration) &&
+           duration > 0.0f && std::isfinite(target) && std::isfinite(current)) {
+            // krkrsdl3 c774f5e, emoteengine::setVariable: retarget from the
+            // script's base value, before timeline contributions are applied.
+            auto &state = _variableAnimators[key];
+            state = {};
+            state.currentValue = current;
+            state.startValue = current;
+            state.targetValue = target;
+            state.duration = duration;
+            const auto weight = static_cast<float>(easeWeight);
+            state.weight = std::isfinite(weight) ? weight : 1.0f;
+            state.progress = 0.0f;
+            state.active = true;
+            _emoteDirty = true;
+            return;
+        }
+
         // Aligned to Player_setVariable (0x671228): labels without a controller
         // binding bypass animator queues and write the eval map immediately.
         _variableAnimators.erase(key);
@@ -550,7 +574,7 @@ namespace motion {
     void Player::setVariable(ttstr label, double value, double transition,
                              double ease) {
         const auto key = detail::narrow(label);
-        if(key.empty()) {
+        if(key.empty() || !std::isfinite(value)) {
             return;
         }
 
@@ -590,6 +614,14 @@ namespace motion {
         }
 
         if(!_runtime->activeMotion) {
+            return 0.0;
+        }
+
+        if(detail::isEmoteLikeMotion(*_runtime)) {
+            if(const auto it = _evalResultValues.find(key);
+               it != _evalResultValues.end()) {
+                return it->second;
+            }
             return 0.0;
         }
 
