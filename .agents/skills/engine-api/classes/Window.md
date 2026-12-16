@@ -1,7 +1,7 @@
 # Window
 <!-- 由 tools/gen-api-docs.py 生成，勿手改；补充请写 overrides/{cls}.md -->
 
-- 源码：cpp/core/visual/window/WindowIntf.cpp, cpp/core/visual/window/WindowImpl.cpp
+- 源码：cpp/core/visual/window/WindowImpl.cpp, cpp/core/visual/window/WindowIntf.cpp
 - 状态一栏默认“未验证”，只有 overrides 明确给出时才改变。
 
 共 89 个成员：方法 48，属性 40，构造函数 1。

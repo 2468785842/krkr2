@@ -1114,8 +1114,7 @@ namespace krkr::sdl::gpu {
                 const GpuMethodSchemaRow *row = FindMethodSchema(name);
                 if(!row) {
                     // 与软件实现同语义：未注册的名字报一行并返回 nullptr。
-                    krkr::render::ReportUnsupportedOperation(name,
-                                                                 GetName());
+                    krkr::render::ReportUnsupportedOperation(name, GetName());
                     return nullptr;
                 }
                 // t18：方法原型由 GPU 侧 schema 自持，不再向软件管理器取。
@@ -1384,10 +1383,11 @@ namespace krkr::sdl::gpu {
 
             // ---- G4：任意四边形的透视顶点绘制 ---------------------------
             //
-            // 软件在"四边形不是轴对齐矩形"时走 krkr::imageops::WarpPerspective：
-            // 解出源四边形 → 目标四边形的单应映射并求逆，对 clip 内每个像素用
-            // double 反投影求源位置再采样（四边形外继续外推，越界采到 0），
-            // 最后把整块 clip 交给渲染方法做 1:1 合成。
+            // 软件在"四边形不是轴对齐矩形"时走
+            // krkr::imageops::WarpPerspective： 解出源四边形 →
+            // 目标四边形的单应映射并求逆，对 clip 内每个像素用 double
+            // 反投影求源位置再采样（四边形外继续外推，越界采到 0）， 最后把整块
+            // clip 交给渲染方法做 1:1 合成。
             //
             // GPU 侧用同一张单应映射：顶点是 clip 矩形的四角，每个顶点带源像素
             // 索引空间的齐次坐标 (u*d, v*d, d)，片元做透视除法并按软件的 1/32
@@ -1435,7 +1435,7 @@ namespace krkr::sdl::gpu {
                             static_cast<float>(points[i].y - y));
                     };
                     return krkr::imageops::Quad{ point(0), point(1), point(2),
-                                              point(3) };
+                                                 point(3) };
                 };
                 const auto from = local(src, sampleX, sampleY);
                 const auto to = local(dst, original.left, original.top);
@@ -2613,8 +2613,9 @@ namespace krkr::sdl::gpu {
             // ---- 权重重采样（StretchType=2 Linear / 3 Cubic）--------------
             //
             // 软件基准是 RenderManager.cpp 的软件 OperateRect：先把目标矩形裁到
-            // 目标纹理范围、按比例收缩源矩形，再 krkr::imageops::Resize 到一张目标
-            // 尺寸的临时纹理，最后用同一个渲染方法 DoRender。这里复刻同一条流水
+            // 目标纹理范围、按比例收缩源矩形，再 krkr::imageops::Resize
+            // 到一张目标 尺寸的临时纹理，最后用同一个渲染方法
+            // DoRender。这里复刻同一条流水
             // 线：裁剪与软件逐算式相同，重采样用软件同一份系数生成（Q11
             // 定点）， 之后再走既有的 1:1 混合/拷贝路径。
 

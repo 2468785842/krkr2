@@ -9,7 +9,7 @@
 ## Plugins.getList
 
 - 类型：方法，static
-- 源码：`cpp/core/plugin/PluginImpl.cpp:360`（BEGIN 在 :343）
+- 源码：`cpp/core/plugin/PluginImpl.cpp:356`（BEGIN 在 :339）
 - 状态：未验证
 - 签名（手册）：`getList()`
 - 与原版差异：无记录
@@ -17,7 +17,7 @@
 ## Plugins.link
 
 - 类型：方法，static
-- 源码：`cpp/core/plugin/PluginImpl.cpp:322`（BEGIN 在 :311）
+- 源码：`cpp/core/plugin/PluginImpl.cpp:318`（BEGIN 在 :307）
 - 状态：未验证
 - 签名（手册）：`link(name)`
 - 与原版差异：无记录
@@ -25,7 +25,7 @@
 ## Plugins.unlink
 
 - 类型：方法，static
-- 源码：`cpp/core/plugin/PluginImpl.cpp:339`（BEGIN 在 :326）
+- 源码：`cpp/core/plugin/PluginImpl.cpp:335`（BEGIN 在 :322）
 - 状态：未验证
 - 签名（手册）：`unlink(name)`
 - 与原版差异：无记录

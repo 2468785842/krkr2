@@ -233,13 +233,12 @@ void TVPLoadPVRv3(void *formatdata, void *callbackdata,
     switch((PVR3TexturePixelFormat)hdr.pixelFormat) {
         case PVR3TexturePixelFormat::PVRTC2BPP_RGB:
         case PVR3TexturePixelFormat::PVRTC2BPP_RGBA:
-            krkr::render::DecodePVRTC(psrc, pitch / 4, hdr.height, pixel,
-                                          true);
+            krkr::render::DecodePVRTC(psrc, pitch / 4, hdr.height, pixel, true);
             break;
         case PVR3TexturePixelFormat::PVRTC4BPP_RGB:
         case PVR3TexturePixelFormat::PVRTC4BPP_RGBA:
             krkr::render::DecodePVRTC(psrc, pitch / 4, hdr.height, pixel,
-                                          false);
+                                      false);
             break;
         case PVR3TexturePixelFormat::ETC1:
         case PVR3TexturePixelFormat::ETC2_RGB:
