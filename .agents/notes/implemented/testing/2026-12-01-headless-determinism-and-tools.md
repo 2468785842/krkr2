@@ -16,7 +16,7 @@ Status: implemented
 - 虚拟时钟放在 `krkr::virtualclock`，各平台 `TVPGetRoughTickCount32()` 先问它；定时器线程在虚拟模式下挂起，
   `TVPAdvanceVirtualTimers()` 每帧在引擎线程按原语义扫描到期项；`-contfreq` 限速线程不启动。
 - 空音频用 `tTVPAudioRendererNull`：无设备，采纳第一个流的格式后按宿主毫秒拉取并丢弃，播放在虚拟时间推进。
-- 工具链全部放 `tools/game-smoke/`，不引第三方包：Python 客户端库、手写 stdio MCP 服务、双引擎逐帧对拍。
+- 工具链全部放 `tests/smoke/`，不引第三方包：Python 客户端库、手写 stdio MCP 服务、双引擎逐帧对拍。
 
 当前协议、状态字段与确定性行为见[无头宿主与控制协议](../../../../docs/subsystems/headless-host.md)，
 本记录只保留决定与证据。

@@ -1,7 +1,7 @@
 # E-mote 贴图世界坐标：数据结构与实现
 
 > **文档索引：** [`README.md`](README.md)  
-> **样例资产：** [`tests/data/emote/e-mote3.0バニラパジャマa.json`](../../../../tests/data/emote/e-mote3.0バニラパジャマa.json)  
+> **样例资产：** [`tests/unit/data/emote/e-mote3.0バニラパジャマa.json`](../../../../tests/unit/data/emote/e-mote3.0バニラパジャマa.json)
 > **相关文档：**  
 > - [`MOTIONPLAYER_PSB_STRUCT.md`](MOTIONPLAYER_PSB_STRUCT.md) — PSB/JSON 字段字典  
 > - [`MOTIONPLAYER_MATRIX_PIPELINE.md`](MOTIONPLAYER_MATRIX_PIPELINE.md) — 矩阵叠乘与 draw 调用链  
@@ -149,7 +149,7 @@ inline bool isStructuralSource(const std::string &src) {
 **结构源不参与存储解析（2026-12-03）：** `layout`、`blank/...`、`motion/...`、`shape/...`
 都不是文件名。`blank/32:32:16:16` 里的参数冒号会让 `TVPGetPlacedPath` 把 `blank/32`
 当成介质名并抛 `Not supported media type "blank/32"`
-（`cpp/core/base/StorageIntf.cpp:167`）；一旦从 `player.draw()` 里抛出去，整帧渲染中断，
+（`cpp/core/storage/StorageIntf.cpp:167`）；一旦从 `player.draw()` 里抛出去，整帧渲染中断，
 游戏侧只在 `AffineSourceMotion.drawAffine` 留下一条脚本异常日志，立绘静默消失。
 
 覆盖范围要按实际调用点理解，**不是三个文件都判结构源**：
@@ -415,7 +415,7 @@ _player.draw(target);
 
 | 手段 | 用途 |
 |------|------|
-| [`e-mote3.0バニラパジャマa.json`](../../../../tests/data/emote/e-mote3.0バニラパジャマa.json) | 对照 PSB 字段与树结构 |
+| [`e-mote3.0バニラパジャマa.json`](../../../../tests/unit/data/emote/e-mote3.0バニラパジャマa.json) | 对照 PSB 字段与树结构 |
 | `KRKR2_MOTION_DEBUG_RECT=1` | 查看渲染项数量、画布尺寸与裁剪拒绝原因（注意会额外画红块） |
 | `motionplayer-dll` 单测 | 加载 PSB 回归 |
 | `tests/test_files/render/motionplayer_render.tjs` | 端到端渲染 |

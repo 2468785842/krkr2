@@ -4,10 +4,10 @@ Copies the self-authored fixture into a fresh work directory, runs the checks
 below and prints one line per check. Exit code 0 only when every check passes.
 """
 
-# Path bootstrap: this file lives in a subdirectory of tools/game-smoke.
+# Path bootstrap: imports from tests/smoke; this file lives in tools/trace.
 import sys as _sys
 import pathlib as _pathlib
-_ROOT = _pathlib.Path(__file__).resolve().parents[1] / "game-smoke"
+_ROOT = _pathlib.Path(__file__).resolve().parents[2] / "tests" / "smoke"
 for _sub in ("core", "repros", "drivers/win32", "drivers/x11"):
     _p = str(_ROOT / _sub)
     if _p not in _sys.path:
@@ -19,7 +19,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-FIXTURE = Path(__file__).resolve().parents[1] / "game-smoke" / "core" / "fixtures" / "headless" / "startup.tjs"
+FIXTURE = Path(__file__).resolve().parents[2] / "tests" / "smoke" / "core" / "fixtures" / "headless" / "startup.tjs"
 
 
 class Client:

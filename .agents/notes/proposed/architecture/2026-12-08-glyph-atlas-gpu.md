@@ -11,7 +11,7 @@ Status: proposed（图集已落地，含 Gray 与 RGBA 多色页；剩余真实�
 实现落点、接缝核对与逐像素验收工具记在 [同名过程记录](2026-12-08-glyph-atlas-gpu.log.md)。
 
 > **现状（2026-12-13）**：B0/B1a/B2 全部落地，图集页、装箱、淘汰与**子矩形增量上传**都在
-> （`cpp/core/visual/GlyphAtlas.{h,cpp}` + `cpp/core/environ/sdl3/SdlGpu.h` 的
+> （`cpp/core/visual/GlyphAtlas.{h,cpp}` + `cpp/core/visual/backend/sdlgpu/SdlGpu.h` 的
 > `UpdateMirror`/`UploadRect`，提交 `dfe85f12`/`e299646a`/`c6eca558`/`6f8b4c00`）。
 > 页尺寸自 t41 起是"小页起步 + 按需整合"，盈亏点从 ~1400 字形降到 **~30–50 字形**；
 > G10 的结论是默认值翻为开，**已由 `55cc9800` 执行**（两个后端都开，`KRKR2_GLYPH_ATLAS=0`
@@ -26,13 +26,13 @@ Status: proposed（图集已落地，含 Gray 与 RGBA 多色页；剩余真实�
 
 | 项 | 事实（位置） |
 |---|---|
-| 绘制入口 | 已经不是"CPU 逐字形写图层"：`tTVPNativeBaseBitmap::InternalBlendText` 每字形建一张 `Gray` 纹理并调 `OperateRect`（`cpp/core/visual/impl/LayerBitmapImpl.cpp:775`、`:860-870`、`:900-905`） |
+| 绘制入口 | 已经不是"CPU 逐字形写图层"：`tTVPNativeBaseBitmap::InternalBlendText` 每字形建一张 `Gray` 纹理并调 `OperateRect`（`cpp/core/visual/layer/LayerBitmapImpl.cpp:775`、`:860-870`、`:900-905`） |
 | 源纹理 | 单个静态共享 `_CharacterTexture`（Gray），每字形整张 `Update`（同文件 `:863-870`）；RGBA 变体 `_CharacterTextureRGBA` 只服务 `bmAlphaOnAlpha && opa>0` 的快速路径（`:798-844`） |
-| 算子 | `ApplyColorMap`/`_d`/`_a`、`RemoveOpacity`、`AlphaBlend_a` 全未接管，`OperateRect` 直接 `soft->OperateRect(...)`（`cpp/core/environ/sdl3/SdlGpuRenderManager.cpp:96-108`） |
-| 软件回退 | 软件 `DoRender` 逐行 `GetScanLineForWrite` 写目标图层（`cpp/core/visual/RenderManager.cpp:1004-1020`、`:3053`），目标就是该图层的混合包装 |
+| 算子 | `ApplyColorMap`/`_d`/`_a`、`RemoveOpacity`、`AlphaBlend_a` 全未接管，`OperateRect` 直接 `soft->OperateRect(...)`（`cpp/core/visual/backend/sdlgpu/SdlGpuRenderManager.cpp:96-108`） |
+| 软件回退 | 软件 `DoRender` 逐行 `GetScanLineForWrite` 写目标图层（`cpp/core/visual/render/RenderManager.cpp:1004-1020`、`:3053`），目标就是该图层的混合包装 |
 | 图层缓存 | `TVPFontCache` 是 LRU：键 `tTVPFontAndCharacterData`，1300 项/100（低内存），`FindAndTouch` 前移、`ChopLast` 淘汰（`LayerBitmapImpl.cpp:224-227`、`cpp/core/tjs2/tjsHashSearch.h:576`） |
-| 字形位图 | FreeType `FT_RENDER_MODE_NORMAL`（256 级灰）或 MONO 归一到 256，`Gray=256`；定位全整数像素（`cpp/core/visual/FreeType.cpp:435`、`:469`、`:501`、`cpp/core/visual/FreeType.h:66`） |
-| 整层上传 | `HybridTexture::EnsureGpu` 只有整张上传，触发条件只有 `GpuDirty==false`，无脏矩形；回读把它清零（`cpp/core/environ/sdl3/SdlGpu.cpp` 的 `HybridTexture::EnsureGpu` / `SyncToSoftware`） |
+| 字形位图 | FreeType `FT_RENDER_MODE_NORMAL`（256 级灰）或 MONO 归一到 256，`Gray=256`；定位全整数像素（`cpp/core/visual/font/FreeType.cpp:435`、`:469`、`:501`、`cpp/core/visual/font/FreeType.h:66`） |
+| 整层上传 | `HybridTexture::EnsureGpu` 只有整张上传，触发条件只有 `GpuDirty==false`，无脏矩形；回读把它清零（`cpp/core/visual/backend/sdlgpu/SdlGpu.cpp` 的 `HybridTexture::EnsureGpu` / `SyncToSoftware`） |
 
 ## 阶段划分
 
@@ -71,10 +71,10 @@ Status: proposed（图集已落地，含 Gray 与 RGBA 多色页；剩余真实�
 
 - 位图来源不变（256 级灰、整数定位、无 LCD 亚像素、无 fractional origin），图集只做搬运：1 texel 对 1 像素、
   nearest、无滤波，因此与软件路径位图逐字节相同。
-- 合成必须逐值复刻（`cpp/core/visual/gl/blend_functor_c.h`）：
+- 合成必须逐值复刻（`cpp/core/visual/render/blend/blend_functor_c.h`）：
   - `ApplyColorMap`：`out = d + ((c - d) * s >> 8)`，逐通道、算术右移（`:805-816`）。
   - `ApplyColorMap_d`：`sopa = TVPOpacityOnOpacityTable[s*256+da]`、`da' = TVPNegativeMulTable[s*256+da]`，
-    再走同一 lerp（`:870-884`）。两张 256×256 表由**浮点公式**生成（`cpp/core/visual/tvpgl.cpp:224-250`），
+    再走同一 lerp（`:870-884`）。两张 256×256 表由**浮点公式**生成（`cpp/core/visual/render/tvpgl.cpp:224-250`），
     不是闭式整数，必须把现有表原样上传成两张常驻 R8 纹理，不在 shader 里重算。
   - `ApplyColorMap_a`：`tmp = (s*color_lane)>>8` 的预乘色，`sopa = (s<<8) - ((s<<8)>>8)`，再走
     `premulalpha_blend_a_ca`：`dopa = da+sopa-(da*sopa>>8); dopa -= dopa>>8;`
@@ -94,10 +94,10 @@ Status: proposed（图集已落地，含 Gray 与 RGBA 多色页；剩余真实�
 | `LayerBitmapImpl.cpp:775` `InternalBlendText` | 源改为 `TVPGlyphAtlasLookup(data)` 返回 `{page, rect}`，`tRenderTexRectArray` 传子矩形；保留旧单纹理分支作回退 |
 | 同文件 `:908` `InternalDrawText` | 裁剪后的 `srect` 平移到图集坐标（`rect.left + srect.left`），这是最容易错的几何换算 |
 | 同文件 `:234` `TVPClearFontCache` / `TVPMapPrerenderedFont` / `TVPUnmapPrerenderedFont` | 加图集整清钩子 |
-| `cpp/core/visual/CharacterData.h:21` | 加 `Identity`（+8 字节/字形） |
+| `cpp/core/visual/font/CharacterData.h:21` | 加 `Identity`（+8 字节/字形） |
 | `SdlGpuRenderManager.cpp:96` `OperateRect` | 前插 `TryGpuApplyColorMap`，成功即 `MarkGpuModified()` 并跳过软件；失败计数 |
 | `SdlGpuRenderManager.cpp:127` `Wrap` | 只包装 `RGBA`，文字源是 `Gray`：新增惰性 `GrayTexture`（CPU 权威 + R8 镜像 + 子矩形 `Update`），只给被 GPU 算子引用的 Gray 纹理用 |
-| `cpp/core/environ/sdl3/SdlGpu.cpp` 的 `Texture::Update` | 只接受 `RGBA`，R8 需要独立上传路径与 `SDL_GPU_TEXTUREFORMAT_R8_UNORM` 纹理 |
+| `cpp/core/visual/backend/sdlgpu/SdlGpu.cpp` 的 `Texture::Update` | 只接受 `RGBA`，R8 需要独立上传路径与 `SDL_GPU_TEXTUREFORMAT_R8_UNORM` 纹理 |
 
 ## 失败与回退
 
@@ -123,9 +123,9 @@ Status: proposed（图集已落地，含 Gray 与 RGBA 多色页；剩余真实�
 ```sh
 B=out/macos/debug/bin/krkr2/krkr2.app/Contents/MacOS/krkr2; G=out/game-smoke/tslm/games/tslm
 ctest --test-dir out/macos/debug -R 'GlyphAtlas|ApplyColorMap|RemoveOpacity|AlphaBlend_a' --output-on-failure --no-tests=error
-KRKR2_GPU_COPY=1 python3 tools/game-smoke/core/run_steps.py tslm --engine $B --game-root $G --engine-arg=--renderer=software --output-dir out/game-steps/t5-sw
-KRKR2_GPU_COPY=1 KRKR2_GPU_STATS=1 python3 tools/game-smoke/core/run_steps.py tslm --engine $B --game-root $G --engine-arg=--renderer=hardware --output-dir out/game-steps/t5-hw
-python3 tools/game-smoke/core/pixel_diff.py out/game-steps/t5-sw out/game-steps/t5-hw --threshold 1
+KRKR2_GPU_COPY=1 python3 tests/smoke/core/run_steps.py tslm --engine $B --game-root $G --engine-arg=--renderer=software --output-dir out/game-steps/t5-sw
+KRKR2_GPU_COPY=1 KRKR2_GPU_STATS=1 python3 tests/smoke/core/run_steps.py tslm --engine $B --game-root $G --engine-arg=--renderer=hardware --output-dir out/game-steps/t5-hw
+python3 tests/smoke/core/pixel_diff.py out/game-steps/t5-sw out/game-steps/t5-hw --threshold 1
 ```
 
 ## 完成条件
@@ -198,7 +198,7 @@ C1 口径：五个组合的 `savedata/text-clip.bmp` **逐字节相同**；`glyp
 
 | 项 | 内容 | 结果 |
 |---|---|---|
-| 谁改 | renderer，`cpp/core/environ/sdl3/SdlGpu.h` 的 `HybridTexture::Update` | `c6eca558` |
+| 谁改 | renderer，`cpp/core/visual/backend/sdlgpu/SdlGpu.h` 的 `HybridTexture::Update` | `c6eca558` |
 | 改哪一行 | 原来只有 `EnsureCpu(); MarkCpuModified(); Software->Update(...)`；补上"若 GPU 副本已分配则按矩形增量上传" | 新增 `Texture::UpdateMirror`（只写镜像、不改 `GpuValid`）与 `Texture::UploadRect`（从镜像按矩形增量上传） |
 | 判据 | 图集开与关的上传字节落到同量级（≥90% 下降） | 1024x1024 Gray 页 + 4 次 40x40 插入：`full uploads +0 / local uploads +4 / local bytes +6400`，对比旧行为 4×1MB |
 | 落地后 | 默认值从 `!IsGpuComposited()` 改回 `true` | **未做**：见下面"最终结论" |

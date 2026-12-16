@@ -1,5 +1,5 @@
-#include "base/UtilStreams.h"
-#include "storage/impl/ArchiveFilename.h"
+#include "UtilStreams.h"
+#include "ArchiveFilename.h"
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
@@ -10,7 +10,7 @@
 #include <bzlib.h>
 #endif
 
-#include "storage/impl/ArchiveHandleCache.h"
+#include "ArchiveHandleCache.h"
 
 #ifndef NOUNCRYPT
 #define NOUNCRYPT

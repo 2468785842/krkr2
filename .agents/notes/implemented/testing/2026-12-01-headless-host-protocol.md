@@ -4,7 +4,7 @@ Status: implemented
 
 ## 问题
 
-游戏验收原先只有窗口路径：`tools/game-smoke/` 装 `AfterStartup.tjs` 钩子、轮询
+游戏验收原先只有窗口路径：`tests/smoke/` 装 `AfterStartup.tjs` 钩子、轮询
 `out/` 下的状态文件、按真实时间等待，再靠窗口截图或 KAG `snapshotLayer` 存图。
 单次 smoke 以秒计，AI 每轮迭代都在等真实时间，也无法逐帧比较两个后端的画面。
 
@@ -25,13 +25,13 @@ Status: implemented
 
 | 位置 | 职责 |
 |---|---|
-| `cpp/core/environ/headless/HeadlessHost.{h,cpp}` | `HeadlessWindow`、会话、全速帧循环、`HostOps` 实现 |
-| `cpp/core/environ/control/`（传输、命令表、状态探查） | 2026-12-09 起从 headless 目录拆出，见 [控制通道解绑](../architecture/2026-12-09-headless-control-decoupling.md) |
-| `cpp/core/environ/sdl3/NativeServices.cpp` | 窗口工厂、视频呈现、模态绘制与截图按模式分派 |
-| `cpp/core/environ/launch/LaunchOptions.*`、`DesktopLaunch.*` | `--headless`、`--rpc=stdio`、`--frames N`（四个开关现已互不隐含） |
+| `cpp/core/host/headless/HeadlessHost.{h,cpp}` | `HeadlessWindow`、会话、全速帧循环、`HostOps` 实现 |
+| `cpp/core/host/control/`（传输、命令表、状态探查） | 2026-12-09 起从 headless 目录拆出，见 [控制通道解绑](../architecture/2026-12-09-headless-control-decoupling.md) |
+| `cpp/core/host/sdl3/NativeServices.cpp` | 窗口工厂、视频呈现、模态绘制与截图按模式分派 |
+| `cpp/core/host/launch/LaunchOptions.*`、`DesktopLaunch.*` | `--headless`、`--rpc=stdio`、`--frames N`（四个开关现已互不隐含） |
 | `cpp/core/log/TVPInitLog.*` | `TVPRedirectLogsToStderr()`，避免日志污染协议流 |
 | `platforms/{windows,linux,macos}/main.cpp` | 按解析结果选择无头或 SDL3 运行 |
-| `tools/game-smoke/core/fixtures/headless/startup.tjs` | 自编场景：命名图层、嵌套、隐藏图层、点击记录 |
+| `tests/smoke/core/fixtures/headless/startup.tjs` | 自编场景：命名图层、嵌套、隐藏图层、点击记录 |
 | `tools/trace/headless_probe.py` | 16 项协议与状态检查 |
 
 关键实现事实：
@@ -89,7 +89,7 @@ run B: [9761233516774706051 × 5]
 吞吐：同一场景 1000 帧 0.16–0.22 秒（约 4600–6400 fps）；SDL 宿主循环因每帧最多等
 16 ms，上限约 62 fps。
 
-无回归：用 `tools/game-smoke/repros/fixtures/sdl-host/startup.tjs` 启动 SDL3 宿主，窗口正常创建，
+无回归：用 `tests/smoke/repros/fixtures/sdl-host/startup.tjs` 启动 SDL3 宿主，窗口正常创建，
 场景记录到 `ready` 与 `resize:320:240` 后由测试脚本主动终止。
 不建窗口的脚本两条路径都以 0 退出且不打印错误（`Application->IsTarminate()` 已置位）。
 

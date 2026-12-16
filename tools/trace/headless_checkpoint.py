@@ -26,7 +26,7 @@ import sys
 import time
 from pathlib import Path
 
-_ROOT = Path(__file__).resolve().parents[1] / "game-smoke"
+_ROOT = Path(__file__).resolve().parents[2] / "tests" / "smoke"
 for _sub in ("core", "repros", "drivers/win32", "drivers/x11"):
     _p = str(_ROOT / _sub)
     if _p not in sys.path:

@@ -1,22 +1,22 @@
 # 游戏与交互测试
 
-工具位于 `tools/game-smoke/`，需要 Python 3.11 或更新版本。
+工具位于 `tests/smoke/`，需要 Python 3.11 或更新版本。
 真实游戏验证使用独立副本（引擎会把 `savedata/` 写进游戏目录）；公共 CI 使用可分发的自制场景，
 不提交商业素材、脚本或存档。本文是流程与命令的唯一权威：协议细节见
 [无头宿主与控制协议](../subsystems/headless-host.md)，数据集格式见
-[tools/game-smoke/games](../../tools/game-smoke/games/README.md)。
+[tests/smoke/games](../../tests/smoke/games/README.md)。
 
 ## 三条入口
 
 ```sh
 # 1) 真实游戏：准备独立副本 → 跑 steps → PNG + 剧情位置 + 帧哈希
-python tools/game-smoke/core/run_game.py <game-id> --source <游戏安装目录或解包目录>
+python tests/smoke/core/run_game.py <game-id> --source <游戏安装目录或解包目录>
 
 # 2) 同一份 steps 在另一个引擎上重跑并逐步对拍（第一处不同即停，退 1）
-python tools/game-smoke/core/run_game.py <game-id> --source <安装目录> --diff <另一个 krkr2>
+python tests/smoke/core/run_game.py <game-id> --source <安装目录> --diff <另一个 krkr2>
 
 # 3) 已有副本只跑步骤 / 协议冒烟
-python tools/game-smoke/core/run_steps.py <game-id> --engine <krkr2> \
+python tests/smoke/core/run_steps.py <game-id> --engine <krkr2> \
     --game-root out/game-smoke/<game-id>/games/<game_dir>
 python tools/trace/headless_probe.py --engine <krkr2> --output-dir out/headless
 ```
@@ -59,7 +59,7 @@ python tools/trace/headless_probe.py --engine <krkr2> --output-dir out/headless
 区域字节哈希绑定**引擎版本 + 字体面 + 缩放**，不跨平台通用：同一 `dialog` 检查点上，
 macOS 用内置 Noto CJK 得 `03e7058d…`（2026-12-15 因 `AlphaBlend_d` 早退修正重采），Windows 旧 `hash` 为 `d66abe91…`，2026-12-12 之前的
 Windows 构建（黑体）则是 `a14bba9b…`。逐平台取值与重采记录见
-[tslm 场景说明](../../tools/game-smoke/games/tslm/README.md)；跨字体面/跨平台比较用
+[tslm 场景说明](../../tests/smoke/games/tslm/README.md)；跨字体面/跨平台比较用
 `pixel_diff.py` 而不是字节哈希。
 
 所以 `run_steps.py` 默认**拒绝**在含存档的副本上运行，并给出可操作提示；`run_game.py` 与
@@ -82,13 +82,13 @@ GPU 是唯一渲染后端（见[纹理呈现 · 架构决定](../subsystems/rend
 
 ```sh
 # 默认档（不传 --renderer；macOS 选 hash_mac 黄金）跑两次，逐字节对比
-python tools/game-smoke/core/run_steps.py nekopara-vol0 --engine <krkr2> \
+python tests/smoke/core/run_steps.py nekopara-vol0 --engine <krkr2> \
     --game-root out/game-smoke/nekopara-vol0/games/NEKOPARA-Vol.0 \
     --output-dir out/game-steps/run1 --hash-set hash_mac --purge-savedata
-python tools/game-smoke/core/run_steps.py nekopara-vol0 --engine <krkr2> \
+python tests/smoke/core/run_steps.py nekopara-vol0 --engine <krkr2> \
     --game-root out/game-smoke/nekopara-vol0/games/NEKOPARA-Vol.0 \
     --output-dir out/game-steps/run2 --hash-set hash_mac --purge-savedata
-python tools/game-smoke/core/pixel_diff.py out/game-steps/run1 out/game-steps/run2 --threshold 0
+python tests/smoke/core/pixel_diff.py out/game-steps/run1 out/game-steps/run2 --threshold 0
 ```
 
 `--windowed` 让同一条 `steps` 跑在真实窗口里（默认无头）：帧推进仍由命令驱动，用于验证
@@ -112,8 +112,8 @@ python tools/game-smoke/core/pixel_diff.py out/game-steps/run1 out/game-steps/ru
 可按单场景另行对拍（见
 [当前实测基线](../subsystems/render-presentation.md#2026-12-15-当前实测基线默认配置macos-arm64)）。
 
-单元测试侧的 CPU oracle 也已固化为 golden：`tests/unit-tests/golden/`（141 个 `.bin`）、
-`tests/unit-tests/support/golden.h`（`KRKR2_GOLDEN_RECORD=1` 仅测试内录制）与
+单元测试侧的 CPU oracle 也已固化为 golden：`tests/unit/golden/`（141 个 `.bin`）、
+`tests/unit/support/golden.h`（`KRKR2_GOLDEN_RECORD=1` 仅测试内录制）与
 `support/cpu_texture.*`（测试专用纯 CPU 纹理）；机制与覆盖见
 [验证与剩余边界](../subsystems/render-presentation.md#验证与剩余边界)。
 
@@ -122,7 +122,7 @@ tslm 的历史双后端测量（2026-12-08，独立构建 `out/macos/team-verify
 `KRKR2_GPU_COPY`"的硬件逐字节一致（`max_delta=0`）；开启 GPU 拷贝后 `opening` 步 `max_delta=1`、
 超阈 0，`dialog` 步 `max_delta=2`、超阈 440/921600（0.048%），属已知的 `AlphaBlend` 管线 `/255`
 与软件 `>>8` 舍入差。`KRKR2_GPU_COPY` 与软件后端现已删除，该段只作历史；重采流程见
-[games/tslm](../../tools/game-smoke/games/tslm/README.md)。
+[games/tslm](../../tests/smoke/games/tslm/README.md)。
 
 ### 窗口呈现对拍（有头）
 
@@ -133,7 +133,7 @@ tslm 的历史双后端测量（2026-12-08，独立构建 `out/macos/team-verify
 ```sh
 python tools/trace/window_parity.py \
     --engine <krkr2> \
-    --game tools/game-smoke/repros/fixtures/blend-matrix \
+    --game tests/smoke/repros/fixtures/blend-matrix \
     --output-dir out/window-parity/blend-matrix --frames 30 --repeat 2
 ```
 
@@ -160,7 +160,7 @@ python tools/trace/window_parity.py \
 
 - 截帧钩子只有 `KRKR2_CAPTURE`、`KRKR2_CAPTURE_REFERENCE`、`KRKR2_CAPTURE_SIZE`、
   `KRKR2_CAPTURE_FRAMES` 四个变量，外加合成输入 `KRKR2_AUTOKEY`/`KRKR2_AUTOCLICK`
-  （源码在 `cpp/core/environ/sdl3/SdlHost.cpp`）。`KRKR2_CAPTURE` 存在时宿主启用虚拟时钟，
+  （源码在 `cpp/core/host/sdl3/SdlHost.cpp`）。`KRKR2_CAPTURE` 存在时宿主启用虚拟时钟，
   动画与淡入只取决于帧号，两次运行才可比。
 - **有窗口的宿主截完帧不会退出**，所以工具等两份 BMP 大小稳定后自行结束进程；报告里每次
   运行记 `stopped`（`tool` = 工具停止，`self` = 进程自己先退出），退出码不代表游戏正常退出。
@@ -185,10 +185,10 @@ python tools/trace/window_parity.py \
 
 转场专用的 `ConstAlphaBlend_SD` 族不能放进静态场景：crossfade 只在过渡图层被再次完成时
 推进，而 TJS 的每帧钩子在虚拟时钟下不触发。它们由
-`python3 tools/game-smoke/repros/sd_transition_probe.py --engine <krkr2> --output-dir out/sd-transition`
+`python3 tests/smoke/repros/sd_transition_probe.py --engine <krkr2> --output-dir out/sd-transition`
 经 RPC 逐帧 `step` + `update()` 驱动（已注册 ctest `sd-transition-runtime`），同时核对两次运行
 的像素（`max_delta<=1`、超阈 0）与**证据分级**——只有像素一致不足以证明覆盖（未接管会显式
-拒绝，但仍需接管行自证走的是 GPU 路径）。分级沿用 `tools/game-smoke/core/backend_evidence.py`：
+拒绝，但仍需接管行自证走的是 GPU 路径）。分级沿用 `tests/smoke/core/backend_evidence.py`：
 日志出现 `[gpu] 接管 ConstAlphaBlend_SD*`（或文字快速路径 `[text] fast-path`）记 gpu 级；
 引擎自己记录 `[text] route=…` 路径选择时记 route 级（工具内部名 `software`，仅文字路径诊断，不是渲染后端选择）；
 两者都没有判失败。默认**不**硬要求接管，只有 `--require-gpu` 才要求至少一侧给出 GPU 接管证据
@@ -207,10 +207,10 @@ reference 0/0、window 20/198；当前 GPU 唯一后端见当前基线）。
 
 ```sh
 # 1) 一条命令：生成素材（无需 ffmpeg）+ 同后端两次截帧 + 颜色/位置断言
-python3 tools/game-smoke/repros/video_overlay_repro.py --engine <krkr2> --output-dir out/video-overlay
+python3 tests/smoke/repros/video_overlay_repro.py --engine <krkr2> --output-dir out/video-overlay
 
 # 2) 走 window_parity，用视频专用门限
-python3 tools/game-smoke/core/raw_yv12_avi.py --out <game>/colors.avi   # 夹具需要 colors.avi
+python3 tests/smoke/core/raw_yv12_avi.py --out <game>/colors.avi   # 夹具需要 colors.avi
 python3 tools/trace/window_parity.py --engine <krkr2> --game <game> \
     --output-dir out/video-overlay-wp --frames 60 --env KRKR2_CAPTURE_OVERLAY=1 \
     --window-max-delta 80 --window-max-ratio 0.01
@@ -237,9 +237,9 @@ Linear 采样"，SDL_Renderer 呈现路径是 SDL 逐 texel 转换后插值，�
 ## steps.json 动作
 
 `run_steps.py` 按 `games/<id>/steps.json` 执行；格式骨架与每个动作的参数见
-[tools/game-smoke/games/template.json](../../tools/game-smoke/games/template.json)，
+[tests/smoke/games/template.json](../../tests/smoke/games/template.json)，
 写入规则（断言优先、检查点回填、`engine_args` 固定引擎侧参数）见
-[games/README.md](../../tools/game-smoke/games/README.md)。支持：
+[games/README.md](../../tests/smoke/games/README.md)。支持：
 
 | 动作 | 参数 | 说明 |
 |---|---|---|
@@ -276,7 +276,7 @@ settle 步骤（`{"action":"step","frames":90}`），否则第一次点击会被
 
 没有可点图层时用 `eval` 起步：编译剧本型游戏（`KAGEnvPlayer`）的标题页是自绘面板，
 无头下没有可命中图层，而 `scn/*.ks.scn` 只有从 XP3 归档启动才解析。已验证模板见
-[games/nekopara-vol0](../../tools/game-smoke/games/nekopara-vol0/README.md)：
+[games/nekopara-vol0](../../tests/smoke/games/nekopara-vol0/README.md)：
 
 ```json
 { "action": "step", "frames": 240 },
@@ -307,7 +307,7 @@ python tools/trace/headless_determinism.py --engine <krkr2> --output-dir out/det
 ### 真实游戏冒烟
 
 运行时调试的默认入口是
-`python tools/game-smoke/core/run_game.py <game-id> --source <安装目录>`：它准备独立副本、
+`python tests/smoke/core/run_game.py <game-id> --source <安装目录>`：它准备独立副本、
 按 `games/<id>/steps.json` 驱动无头宿主、把引擎软件帧转成 PNG 并打印剧情位置与帧哈希。
 `run_steps.py` 只接受带 `smoke-manifest.json` 的副本，避免引擎把 `savedata/` 写进原始安装；
 `--allow-original-game` 显式放行。
@@ -316,8 +316,8 @@ python tools/trace/headless_determinism.py --engine <krkr2> --output-dir out/det
 不按秒等待，而是用协议推进固定帧数并回报剧情位置与帧哈希。
 
 ```sh
-python tools/game-smoke/core/headless_game_smoke.py prepare D:/games/example out/game-smoke/run-01
-python tools/game-smoke/core/headless_game_smoke.py run <krkr2> out/game-smoke/run-01 --seconds 25 \
+python tests/smoke/core/headless_game_smoke.py prepare D:/games/example out/game-smoke/run-01
+python tests/smoke/core/headless_game_smoke.py run <krkr2> out/game-smoke/run-01 --seconds 25 \
     --engine-arg=-smoke-cli=测试=a=b --probe-engine-args \
     --record out/game-smoke/run-01-recording.json
 ```
@@ -351,7 +351,7 @@ stdout 污染协议流；客户端不排空 stderr 时，游戏刷日志会把�
 `text` 属于"有则更好"：判断进度应优先用 `storage`/`line`、图层树和帧哈希。
 
 『ネコぱら Vol.0』（KAG EX 3.27 + KAGEnvPlayer，1280×720）记录在
-[`games/nekopara-vol0`](../../tools/game-smoke/games/nekopara-vol0/README.md)：剧本是编译过的
+[`games/nekopara-vol0`](../../tests/smoke/games/nekopara-vol0/README.md)：剧本是编译过的
 `scn/*.ks.scn`，只有从 XP3 归档启动（`inXP3archivePacked=1`）才走 `KAGEnvPlayer`；
 `steps.json` 用两个 `eval` 把 `world_object.playerExecMode` 补成 1 并调用
 `kag.process("start.ks","*start")`，正篇首场景渲染立绘后以区域哈希做检查点。这组步骤只覆盖
@@ -380,7 +380,7 @@ stdout 污染协议流；客户端不排空 stderr 时，游戏刷日志会把�
 
 ### 测试库
 
-`tools/game-smoke/core/krkr2_headless/` 是协议的 Python 封装，不依赖引擎头文件或显示服务器：
+`tests/smoke/core/krkr2_headless/` 是协议的 Python 封装，不依赖引擎头文件或显示服务器：
 
 ```python
 from krkr2_headless import HeadlessClient
@@ -400,15 +400,15 @@ with HeadlessClient(exe, game, seed=0) as client:
 `wait_stable`/`quit`，以及在图层树上工作的 `find_layer`（累加父级偏移得到窗口坐标）、
 `layer_names`、`wait_for_layer`、`click_layer`。`Recording` 把命令序列连同每步的帧哈希
 存成 JSON，`replay` 重放并在第一处不一致时报出步骤。
-命令单元测试：`python -m unittest tests/python/game-smoke/test_headless_client.py`。
+命令单元测试：`python -m unittest tests/python/smoke/test_headless_client.py`。
 
 ### MCP 服务
 
-`tools/game-smoke/core/krkr2_mcp.py` 是 stdio 上的 MCP 服务，把工具调用翻译成引擎协议。
+`tests/smoke/core/krkr2_mcp.py` 是 stdio 上的 MCP 服务，把工具调用翻译成引擎协议。
 它自己启动引擎子进程，只走本机管道，不额外依赖任何包：
 
 ```sh
-python tools/game-smoke/core/krkr2_mcp.py --engine <krkr2> [--game PATH] [--seed N]
+python tests/smoke/core/krkr2_mcp.py --engine <krkr2> [--game PATH] [--seed N]
 ```
 
 工具为 `krkr2_start`/`step`/`state`/`layers`/`hit`/`click`/`key`/`wait_text`/
@@ -443,8 +443,8 @@ python tools/trace/headless_diff.py \
 在已有完整游戏目录之外准备全新目录：
 
 ```powershell
-python tools/game-smoke/core/game_smoke.py prepare D:/games/example out/game-smoke/run-01
-python tools/game-smoke/core/game_smoke.py run out/windows/debug/bin/krkr2/krkr2.exe out/game-smoke/run-01 --seconds 25 --launch-style game --probe-engine-args
+python tests/smoke/core/game_smoke.py prepare D:/games/example out/game-smoke/run-01
+python tests/smoke/core/game_smoke.py run out/windows/debug/bin/krkr2/krkr2.exe out/game-smoke/run-01 --seconds 25 --launch-style game --probe-engine-args
 ```
 
 `prepare` 复制 XP3 和兼容 patch，不复制 savedata，记录 SHA256，安装自编 `AfterStartup.tjs`。
@@ -468,7 +468,7 @@ python tools/game-smoke/core/game_smoke.py run out/windows/debug/bin/krkr2/krkr2
 ## 当前桌面宿主验收
 
 桌面探针覆盖 Windows（`sdl_windows_repro.py`）与 Linux（X11/Wayland 的 `sdl_*_repro.py`）；
-macOS 目前没有原生输入/窗口驱动（见 [drivers/macos](../../tools/game-smoke/drivers/macos/README.md)），
+macOS 目前没有原生输入/窗口驱动（见 [drivers/macos](../../tests/smoke/drivers/macos/README.md)），
 有头验收需人工操作，或改用无头协议的范围。Android 见 [Android SDL3 宿主](../subsystems/android-sdl3.md)。
 使用全新输出目录，记录实际 exe 和场景 SHA256、构建 scope、UI 驱动开关及退出状态。
 游戏副本心跳只证明相应脚本阶段仍运行，不证明完整剧情或正常退出。
@@ -476,7 +476,7 @@ macOS 目前没有原生输入/窗口驱动（见 [drivers/macos](../../tools/ga
 Windows 使用系统输入、菜单、文件对话框和真实窗口截图：
 
 ```powershell
-python tools/game-smoke/repros/sdl_windows_repro.py out/windows/debug/bin/krkr2/krkr2.exe out/game-smoke/native-windows-01
+python tests/smoke/repros/sdl_windows_repro.py out/windows/debug/bin/krkr2/krkr2.exe out/game-smoke/native-windows-01
 ```
 
 该工具使用自制场景和 Win32 SendInput，验证切焦、最小化恢复、菜单、消息框、文件选择、
@@ -541,14 +541,14 @@ macOS Debug 产物为 `tools/bin/mac/dbg/xp3`，`xp3 -o <输出根> a.xp3` 会�
    可直接看出“哪个变量是 void / 哪个成员读空”。
 5. 让两个后端跑到同一剧情位置（用 `POS` 行对齐，不要按时间对齐），对同一段日志做
    `diff <(grep '关键字' a.log) <(grep '关键字' b.log)`；第一处数值/类型分叉就是候选差异。
-6. 把分叉收敛成 `tests/tjs/` 下的最小自检用例（先确认 TJS2 语义），修 Ciallang 语言/
+6. 把分叉收敛成 `tests/unit/core/tjs2/` 下的最小自检用例（先确认 TJS2 语义），修 Ciallang 语言/
    标准库/桥接实现并补回归；不要用“游戏特例”或改游戏资源绕过。
    若两侧数据一致但 Ciallang 仍异常，再转向宿主事件、对象生命周期或图层时序。
 
 本轮实例：同一 `[佐奈 ...]` 标签在 TJS2 日志为 `_disp=Integer:1`、setter 收到
 `v=Integer:4/5`，Ciallang 为 `_disp=void`、setter 收到 `v=void`，由此收敛出
 “类静态成员未沿基类链解析”；另一处 `getPropInfo` 缺名返回 void 被读成 Integer 1，
-收敛出“隐式 void 返回漏补”。两处都先写成 `tests/tjs/` 用例再修实现。
+收敛出“隐式 void 返回漏补”。两处都先写成 `tests/unit/core/tjs2/` 用例再修实现。
 
 
 ### 不指定脚本/函数的最小差分抓取
@@ -634,7 +634,7 @@ Ciallang 通过“类对象/`new` 回落路径”与宿主桥接（`CiallangRunt
 ImageOps 自制场景使用正式 Layer 与插件（GPU-only 单一 `hardware` 配置，不传 `--renderer`）：
 
 ```sh
-python tools/game-smoke/repros/imageops_repro.py /path/to/krkr2 out/game-smoke/imageops-01
+python tests/smoke/repros/imageops_repro.py /path/to/krkr2 out/game-smoke/imageops-01
 ```
 
 检查缩放、模糊、仿射和透视结果、导出的图层及正常退出。`--capture` 仍需

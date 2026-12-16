@@ -9,19 +9,20 @@ KrKr2 是 C++17 的跨平台吉里吉里运行环境。项目概览见[中文 RE
 | 位置 | 职责 |
 |---|---|
 | `cpp/core/tjs2/` | TJS2 编译、字节码、值、对象、原生绑定与执行 |
-| `cpp/core/base/` | 脚本公共头/实现入口、事件、KAG、系统启动；部分存储实现仍在此目录 |
-| `cpp/core/script/` | 脚本管理器实现；公共头 `base/ScriptMgnIntf.h` 暂留 base |
-| `cpp/core/io/` · `storage/` · `archive/` | 文件后端、存储、XP3/ZIP/7z/TAR 与工具专用存储 |
-| `cpp/core/input/` | 无图形后端依赖的共享虚拟按键状态 |
+| `cpp/core/script/` | 脚本管理器（`ScriptMgnIntf.*`）与 KAG 解析（`kag/KAGParserEx.*`） |
+| `cpp/core/system/` · `message/` | 系统启动与 System 接口、消息目录/本地化与版本 |
+| `cpp/core/storage/` · `io/` · `archive/` | 存储与文本编码/流、文件后端、XP3/ZIP/7z/TAR 归档 |
+| `cpp/core/event/` · `input/` | 共享事件/帧推进/消息队列与虚拟输入状态 |
 | `cpp/core/imageops/` | 独立 CPU 图像算法、变换求解与标准线程调度，无 OpenCV 生产依赖 |
-| `cpp/core/visual/` | Layer/Bitmap、字体、渲染、混合、转场、窗口接口 |
-| `cpp/core/environ/` | SDL3 宿主、平台实现、启动/配置/资源与窗口生命周期 |
+| `cpp/core/visual/` | Layer/Bitmap、字体、渲染与混合、转场、纹理编解码、窗口接口与 SDL_GPU 后端（`backend/sdlgpu/`） |
+| `cpp/core/host/` | SDL3 宿主、平台服务、启动/配置/资源、可写目录、headless/control 与窗口生命周期（组合根） |
 | `cpp/core/sound/` · `movie/` | 音频、视频、FFmpeg 集成 |
 | `cpp/core/plugin/` · `cpp/plugins/` | 插件协议、ncbind、内建插件与 motionplayer |
+| `cpp/core/common/` · `utils/` · `log/` | 跨模块公共声明/PCH、通用工具、日志 |
 | `platforms/` | Windows/Linux/macOS/Android 启动与打包 |
 | `cpp/third_party/` | 随仓库编译的第三方源码（当前为 libbpg） |
 | `vcpkg/` · `cmake/` | overlay ports、平台依赖与构建辅助 |
-| `tests/` · `tools/` | Catch2/语料与验证工具；目录分工和用法入口见 [tools/README.md](tools/README.md) |
+| `tests/` · `tools/` | `tests/unit`（Catch2、语料与共享 helper）、`tests/smoke`（回归与探针）、`tests/python/smoke`（Python 单测）；`tools/` 为验证工具，入口见 [tests/README.md](tests/README.md)、[tools/README.md](tools/README.md) |
 
 目录与模块依赖的细节见[当前架构](docs/architecture.md)。
 
@@ -73,7 +74,7 @@ review、格式化、文档与 note 收尾是交付的固定环节：动手前�
 对照原版 exe 的任务才读 `tools/reference-exe/README.md`；该目录工具不参与 CI 与日常开发，
 只用游戏副本、原目录只读。布局与签名从 `external/krkrz`（git submodule）读取，不手填、不靠逆向反推。
 日志、截图、dump、临时脚本放在忽略的 `out/`，notes 保留必要摘要和定位信息。
-真实游戏调试走无头协议：`python tools/game-smoke/core/run_game.py <game-id> --source <安装目录>`，
+真实游戏调试走无头协议：`python tests/smoke/core/run_game.py <game-id> --source <安装目录>`，
 不要对原始安装目录启动，也不要截桌面点坐标。
 
 ## 隐私约束（提交前必检）
@@ -93,7 +94,7 @@ review、格式化、文档与 note 收尾是交付的固定环节：动手前�
   不写死本机绝对路径；JSON 用例里的 `{game_root}` 占位符由运行器展开。
 - note 与报告记录事实时可直接写路径结构，但用户名段必须替换为 `<...>` 占位符。
 - 提交前自查：`git grep -in -E '(users[\\/][^\\/]+|[a-z]:\\\\|/home/|/Users/)'`，
-  逐条确认无真实用户名；`tests/python/game-smoke/test_trace_tools.py` 的用例断言会拦住已污染的 case。
+  逐条确认无真实用户名；`tests/python/smoke/test_trace_tools.py` 的用例断言会拦住已污染的 case。
 - 已进入历史的泄露按"改写历史 + 强推"处理需单独评估影响面，不能只改工作树就当作已修复。
 
 ## 构建与验证
@@ -109,7 +110,7 @@ ctest --test-dir out/windows/debug --output-on-failure --no-tests=error
 ```
 
 - C++ 使用仓库 `.clang-format`，仅格式化修改文件，CI 使用 clang-format 20。
-- 测试源文件在各 `tests/unit-tests/**/CMakeLists.txt` 用 `krkr2_add_catch2_tests` 登记，Catch2 经 `catch_discover_tests` 注册；放入目录不会自动成为测试。命名、目录与 scope 规则见 [tests/README.md](tests/README.md)。
+- 测试源文件在各 `tests/unit/**/CMakeLists.txt` 用 `krkr2_add_catch2_tests` 登记，Catch2 经 `catch_discover_tests` 注册；放入目录不会自动成为测试。共享入口/配置头在 `tests/unit/support/`，静态语料在 `tests/unit/data/`；命名、目录与 scope 规则见 [tests/README.md](tests/README.md)。
 - 环境阻塞应给出实际命令和错误，不自行修改全局工具链或下载无关依赖。只修改文档可做链接、路径与 diff 检查，无需触发完整依赖构建。
 
 ## 性能剖析（Tracy）
@@ -135,17 +136,17 @@ ctest --test-dir out/windows/debug --output-on-failure --no-tests=error
 | 改动 | 入口及约束 |
 |---|---|
 | TJS/字节码/绑定 | `tjs2/tjsInterface.h`、`tjsVariant.h`、`tjsNative.h`；保持 dispatch flags、objthis、错误码及 AddRef/Release 契约 |
-| 脚本加载 | `script/ScriptMgnIntf.cpp`、`base/ScriptMgnIntf.h`、`base/impl/ScriptMgnImpl.*`；检查源码/表达式/字节码、文件名行号、上下文与异常 |
+| 脚本加载 | `script/ScriptMgnIntf.cpp`、`script/ScriptMgnIntf.h`、`script/kag/KAGParserEx.*`；检查源码/表达式/字节码、文件名行号、上下文与异常 |
 | 文件/归档 | `io/IFileBackend.*`、`io/FileBackendRegistry.*`、`storage/impl/`；保持路径规范化、查找顺序、流所有权及移动端资源访问 |
-| 窗口/输入 | `visual/impl/WindowImpl.*`、`event/EventIntf.*`、`environ/sdl3/SdlHost.*`；坐标、DPI、IME、事件顺序及销毁期回调 |
-| 图像/渲染 | `visual/RenderManager.*`、`environ/sdl3/SdlGpu*`、`visual/blend/`、`visual/texturecodec/`、`LayerBitmap*`；GPU 唯一后端、pitch、裁剪、alpha、混合/插值、纹理寿命及读回 |
+| 窗口/输入 | `visual/window/WindowImpl.*`、`event/EventIntf.*`、`host/sdl3/SdlHost.*`；坐标、DPI、IME、事件顺序及销毁期回调 |
+| 图像/渲染 | `visual/render/RenderManager.*`、`visual/backend/sdlgpu/SdlGpu*`、`visual/render/blend/`、`visual/image/texturecodec/`、`visual/layer/LayerBitmap*`；GPU 唯一后端、pitch、裁剪、alpha、混合/插值、纹理寿命及读回 |
 | 视频/音频 | `movie/ffmpeg/`、`sound/`；时间基、线程、暂停恢复、设备及资源释放 |
-| 插件 | `core/plugin/ncbind.*`、`plugins/tp_stub.h` 及插件注册；保持导出接口和原生实例身份 |
+| 插件 | `plugin/ncbind.*`、`plugins/tp_stub.h` 及插件注册；保持导出接口和原生实例身份 |
 | 构建/依赖 | 根及模块 CMake、vcpkg 清单/配置/overlay；区分目标依赖与配置期依赖，不把 PRIVATE 当作静态库依赖隔离保证 |
-| 性能剖析/插桩 | `core/common/Krkr2Profile.h` 的 zone 宏、命名与开销约束；`KRKR2_ENABLE_TRACY` 只在选开构建成立，见[性能剖析](#性能剖析tracy) |
-| 工具/脚本用法 | 先看 [tools/README.md](tools/README.md) 与各目录 README 的 Role/Lifecycle/Platform/Needs 四行，再读对应命令表；真实游戏运行与 `steps.json` 见[游戏与交互测试](docs/guides/game-testing.md)，不要按记忆猜路径 |
+| 性能剖析/插桩 | `common/Krkr2Profile.h` 的 zone 宏、命名与开销约束；`KRKR2_ENABLE_TRACY` 只在选开构建成立，见[性能剖析](#性能剖析tracy) |
+| 工具/脚本用法 | 先看 [tools/README.md](tools/README.md)、[tests/smoke/README.md](tests/smoke/README.md) 与各目录 README 的 Role/Lifecycle/Platform/Needs 四行，再读对应命令表；真实游戏运行与 `steps.json` 见[游戏与交互测试](docs/guides/game-testing.md)，不要按记忆猜路径 |
 
-路径表中的 `base/` 等均相对 `cpp/core/`。现有子模块文档优先补充局部细节，不重复维护整份项目说明。
+路径表中的 `script/`、`host/` 等均相对 `cpp/core/`。现有子模块文档优先补充局部细节，不重复维护整份项目说明。
 
 ## 后端精简约束
 

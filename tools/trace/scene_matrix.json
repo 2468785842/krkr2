@@ -2,84 +2,84 @@
   "version": 1,
   "description": "混合方法覆盖矩阵：哪些场景覆盖了哪些图层混合方法，哪些仍是空白。由 tools/trace/scene_matrix.py 校验：dispatch 名来自 RenderManager.cpp 的 Info[bm*].Init，场景覆盖由 blend-matrix 夹具的 CELLS 表按 LayerIntf.cpp 的 BltImage 映射推导。",
   "sources": {
-    "dispatch": "cpp/core/visual/RenderManager.cpp",
-    "blt_image": "cpp/core/visual/LayerIntf.cpp",
-    "layer_types": "cpp/core/visual/drawable.h",
-    "unit_tests": "tests/unit-tests/core/environ/sdlgpu/sdlgpu_test.cpp"
+    "dispatch": "cpp/core/visual/render/RenderManager.cpp",
+    "blt_image": "cpp/core/visual/layer/LayerIntf.cpp",
+    "layer_types": "cpp/core/visual/render/drawable.h",
+    "unit_tests": "tests/unit/core/visual/backend/sdlgpu/sdlgpu_test.cpp"
   },
   "unimplemented_dispatch": [
     "bmAddAlphaOnAlpha"
   ],
   "scenes": {
     "blend-matrix": {
-      "path": "tools/game-smoke/repros/fixtures/blend-matrix",
+      "path": "tests/smoke/repros/fixtures/blend-matrix",
       "scene_file": "startup.tjs",
       "kind": "fixture",
-      "runner": "python3 tools/trace/window_parity.py --engine <krkr2> --game tools/game-smoke/repros/fixtures/blend-matrix --output-dir out/window-parity/blend-matrix --frames 30",
+      "runner": "python3 tools/trace/window_parity.py --engine <krkr2> --game tests/smoke/repros/fixtures/blend-matrix --output-dir out/window-parity/blend-matrix --frames 30",
       "covers_by": "CELLS 表（draw 类型、目的类型、holdAlpha、opacity）",
       "description": "静态 66 格混合网格：每种图层混合类型一格，另有在 alpha / 加算 alpha / PsNormal 目的上的嵌套格，用目的类型与 holdAlpha 走到 _d/_a/_HDA 变体。自制，无商业素材，虚拟时钟下逐帧确定。"
     },
     "tslm": {
-      "path": "tools/game-smoke/games/tslm",
+      "path": "tests/smoke/games/tslm",
       "scene_file": "steps.json",
       "kind": "game-data",
-      "runner": "python3 tools/game-smoke/core/run_steps.py tslm --engine <krkr2> --game-root <已准备副本> --output-dir out/game-steps/base-sw",
+      "runner": "python3 tests/smoke/core/run_steps.py tslm --engine <krkr2> --game-root <已准备副本> --output-dir out/game-steps/base-sw",
       "covers_by": null,
       "description": "真实游戏（KAG3）：标题、立绘、对白文字与转场，主要走 AlphaBlend/Copy/ApplyColorMap；未逐方法核对，画面级对拍用 run_steps.py + pixel_diff.py 或 window_parity.py。"
     },
     "nekopara-vol0": {
-      "path": "tools/game-smoke/games/nekopara-vol0",
+      "path": "tests/smoke/games/nekopara-vol0",
       "scene_file": "steps.json",
       "kind": "game-data",
-      "runner": "python3 tools/game-smoke/core/run_game.py nekopara-vol0 --source <安装目录>",
+      "runner": "python3 tests/smoke/core/run_game.py nekopara-vol0 --source <安装目录>",
       "covers_by": null,
       "description": "真实游戏（KAG EX + KAGEnvPlayer）：进入正篇首场景后以区域哈希做检查点；未逐方法核对。"
     },
     "sabbat": {
-      "path": "tools/game-smoke/games/sabbat",
+      "path": "tests/smoke/games/sabbat",
       "scene_file": "steps.json",
       "kind": "game-data",
-      "runner": "python3 tools/game-smoke/core/run_game.py sabbat --source <安装目录>",
+      "runner": "python3 tests/smoke/core/run_game.py sabbat --source <安装目录>",
       "covers_by": null,
       "description": "真实游戏：立绘定义文本编码与画面检查点；未逐方法核对。"
     },
     "imageops": {
-      "path": "tools/game-smoke/repros/fixtures/imageops",
+      "path": "tests/smoke/repros/fixtures/imageops",
       "scene_file": "startup.tjs",
       "kind": "fixture",
-      "runner": "python3 tools/game-smoke/repros/imageops_repro.py <krkr2> out/game-smoke/imageops-01",
+      "runner": "python3 tests/smoke/repros/imageops_repro.py <krkr2> out/game-smoke/imageops-01",
       "covers_by": null,
       "description": "透视/缩放/仿射等图像算法与 getPixel 契约；混合只用到 AlphaBlend。"
     },
     "text": {
-      "path": "tools/game-smoke/repros/fixtures/text",
+      "path": "tests/smoke/repros/fixtures/text",
       "scene_file": "startup.tjs",
       "kind": "fixture",
-      "runner": "python3 tools/game-smoke/repros/textstream_repro.py <krkr2> out/game-smoke/text-01",
+      "runner": "python3 tests/smoke/repros/textstream_repro.py <krkr2> out/game-smoke/text-01",
       "covers_by": null,
       "description": "提交文本与候选 UI 契约；文字合成走 ApplyColorMap 系列，但没有像素级窗口对拍。"
     },
     "sdl-desktop": {
-      "path": "tools/game-smoke/repros/fixtures/sdl-desktop",
+      "path": "tests/smoke/repros/fixtures/sdl-desktop",
       "scene_file": "startup.tjs",
       "kind": "fixture",
-      "runner": "python3 tools/game-smoke/repros/sdl_windows_repro.py <krkr2> out/game-smoke/native-windows-01",
+      "runner": "python3 tests/smoke/repros/sdl_windows_repro.py <krkr2> out/game-smoke/native-windows-01",
       "covers_by": null,
       "description": "桌面窗口/输入契约（Windows 原生探针）；画面主要是 ltOpaque 色块与点击反馈。"
     },
     "sd-transition": {
-      "path": "tools/game-smoke/repros/fixtures/sd-transition",
+      "path": "tests/smoke/repros/fixtures/sd-transition",
       "scene_file": "startup.tjs",
       "kind": "fixture+driver",
-      "runner": "python3 tools/game-smoke/repros/sd_transition_probe.py --engine <krkr2> --output-dir out/sd-transition --frames 100",
+      "runner": "python3 tests/smoke/repros/sd_transition_probe.py --engine <krkr2> --output-dir out/sd-transition --frames 100",
       "covers_by": "TRANS_CELLS 表（目的图层类型）+ RPC 逐帧 update 驱动；静态脚本无法推进转场",
       "description": "转场 SD 路径：三个同尺寸 holder，各自一个 crossfade，按目的图层类型分别派发 ConstAlphaBlend_SD/_SD_a/_SD_d；驱动脚本同时核对像素与 [gpu] 接管 日志。"
     },
     "universal-transition": {
-      "path": "tools/game-smoke/repros/fixtures/universal-transition",
+      "path": "tests/smoke/repros/fixtures/universal-transition",
       "scene_file": "startup.tjs",
       "kind": "fixture+driver",
-      "runner": "python3 tools/game-smoke/repros/universal_transition_probe.py --engine <krkr2> --output-dir out/universal-transition",
+      "runner": "python3 tests/smoke/repros/universal_transition_probe.py --engine <krkr2> --output-dir out/universal-transition",
       "covers_by": "UNIVERSAL_CELLS 表（目的图层类型 x vague）+ RPC 逐帧 update() 驱动；scene_matrix.py 目前不解析该表，覆盖声明由驱动脚本的 [gpu] 接管 断言与像素门限兜底",
       "description": "通用转场：tTVPUniversalTransHandler（\"universal\"）派发 UnivTransBlend/_d/_a；3 种目的类型 x vague=64（switch）/1024（lerp），rule 图像运行时生成；驱动同时核对 frame 与 window 两组像素、[gpu] 接管 与 [gpu-fallback] summary。"
     }

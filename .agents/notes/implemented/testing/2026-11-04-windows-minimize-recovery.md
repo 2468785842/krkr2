@@ -5,7 +5,7 @@ Status: implemented
 ## 范围与实现
 
 基于 `e763c05`，本轮 dirty 仅修改探针、测试、工作流与文档，没有修改生产 C++。
-`tools/game-smoke/repros/focus_repro.py --minimize` 使用独立场景，不创建普通切焦用的辅助窗口。
+`tests/smoke/repros/focus_repro.py --minimize` 使用独立场景，不创建普通切焦用的辅助窗口。
 `win32_input.py` 通过 ShowWindowAsync 请求 OS 最小化/恢复，并等待 IsIconic 状态变化；
 标题栏操作前临时置顶自有引擎窗口（NOACTIVATE），仍要求实际命中与 SendInput 后的前台 HWND 确认。
 
@@ -15,7 +15,7 @@ Status: implemented
 随后检查迟到的原生 A-up、组件 A-up 与旧触点结束不会产生多余回调，新的原生 A 键和 GLView 拖动正常。
 普通切焦期间的输入抑制仍由默认模式单独检查，不能用本场景替代。
 
-`base/impl/SystemImpl.cpp` 以 REMOVE_POST 替换同类激活事件并在分发时检查当前状态，
+`system/impl/SystemImpl.cpp` 以 REMOVE_POST 替换同类激活事件并在分发时检查当前状态，
 因此接受仅一次 activate，或依次 deactivate、activate；缺失恢复通知、重复、逆序通知均失败。
 生产队列、动画泵及音频行为没有调整。
 
@@ -35,9 +35,9 @@ app=ON、tests=ON、scope=full、管理 UI=ON、测试驱动=ON，源目录匹�
 
 ```powershell
 cmake --build out/windows/engine-config-check --target krkr2
-python tools/game-smoke/repros/focus_repro.py out/windows/engine-config-check/bin/krkr2/krkr2.exe out/ui-game-smoke/native-minimize-08 --minimize --us-keyboard-layout
-python -m unittest discover -s tests/python/game-smoke -p 'test_*.py' -v
-python -m py_compile tools/game-smoke/repros/focus_repro.py tools/game-smoke/drivers/win32/win32_input.py tools/game-smoke/core/frame_pixels.py
+python tests/smoke/repros/focus_repro.py out/windows/engine-config-check/bin/krkr2/krkr2.exe out/ui-game-smoke/native-minimize-08 --minimize --us-keyboard-layout
+python -m unittest discover -s tests/python/smoke -p 'test_*.py' -v
+python -m py_compile tests/smoke/repros/focus_repro.py tests/smoke/drivers/win32/win32_input.py tests/smoke/core/frame_pixels.py
 python scripts/check_core_module_deps.py
 git diff --check
 ```

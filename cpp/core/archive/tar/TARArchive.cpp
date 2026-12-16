@@ -1,8 +1,8 @@
-#include "storage/impl/ArchiveFilename.h"
+#include "ArchiveFilename.h"
 #include <algorithm>
 #include <memory>
 
-#include "storage/impl/ArchiveHandleCache.h"
+#include "ArchiveHandleCache.h"
 
 //---------------------------------------------------------------------------
 // tar archive

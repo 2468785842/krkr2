@@ -12,11 +12,11 @@
 #endif
 
 #include "tjsString.h"
-#include "environ/headless/HeadlessHost.h"
-#include "environ/sdl3/SdlHost.h"
+#include "headless/HeadlessHost.h"
+#include "sdl3/SdlHost.h"
 #include "log/TVPInitLog.h"
 
-#include "environ/launch/DesktopLaunch.h"
+#include "launch/DesktopLaunch.h"
 
 namespace {
     // Debug CRT 断言默认弹模态框；自动化运行（smoke 脚本、CI、重定向日志）

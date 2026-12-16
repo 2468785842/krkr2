@@ -16,10 +16,10 @@ order and prints the first divergences. Exit code 1 means the event streams
 diverged. Exit code 2 means an input had no trace events.
 """
 
-# Path bootstrap: this file lives in a subdirectory of tools/game-smoke.
+# Path bootstrap: imports from tests/smoke; this file lives in tools/trace.
 import sys as _sys
 import pathlib as _pathlib
-_ROOT = _pathlib.Path(__file__).resolve().parents[1] / "game-smoke"
+_ROOT = _pathlib.Path(__file__).resolve().parents[2] / "tests" / "smoke"
 for _sub in ("core", "repros", "drivers/win32", "drivers/x11"):
     _p = str(_ROOT / _sub)
     if _p not in _sys.path:

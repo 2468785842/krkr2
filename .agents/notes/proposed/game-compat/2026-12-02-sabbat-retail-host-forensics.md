@@ -54,8 +54,8 @@ Ghidra/rea 已定位正版 `motionplayer.dll`（运行时基址 `0x42D0000`）�
 → `title.ks:35 distinct=8958`（标题），START/LOAD/CONTINUE/SYSTEM/EXIT 菜单、五人立绘与 logo 全部正确。
 
 KAGEx 特性已移植 `multiLineTagEnabled` 与 `paramMacros`/`pmacro`/`erasepmacro`
-（`cpp/core/kag/KAGParserEx.*`）；只有编译与整机回归，**未做功能级自测**——
-RPC 的 `eval` 拿不到语句上下文，需要仓内的 Catch2 用例（`tests/unit-tests` 下暂无 kag 目录）。
+（`cpp/core/script/kag/KAGParserEx.*`）；只有编译与整机回归，**未做功能级自测**——
+RPC 的 `eval` 拿不到语句上下文，需要仓内的 Catch2 用例（`tests/unit` 下暂无 kag 目录）。
 
 ## 2026-12-03：进入正片前的四处引擎修复
 
@@ -99,7 +99,7 @@ RPC 的 `eval` 拿不到语句上下文，需要仓内的 Catch2 用例（`tests
 
 1. 用正版做 oracle：把同一场景的 `kag.fore` 图层树/消息层/`conductor` 状态导出来，和上面卡点逐项比。
 2. 在引擎侧实现 `CanLoadPlugin` 的文件可见性，让自制工程不依赖零售 `plugin/`。
-3. 为 `KAGParserEx` 新增 `tests/unit-tests/core/kag/` 用例，逐 tag 断言多行标签与参数宏。
+3. 为 `KAGParserEx` 新增 `tests/unit/core/script/kag/` 用例，逐 tag 断言多行标签与参数宏。
 
 ## 证据入口
 

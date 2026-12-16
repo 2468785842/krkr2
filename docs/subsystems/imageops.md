@@ -13,7 +13,7 @@ CPU 图像操作统一通过 `cpp/core/imageops/ImageOps.h`。`core_imageops` �
 
 | 调用方 | 操作 |
 |---|---|
-| `visual/RenderManager.cpp` | blur、四种 resize、仿射与透视输出 |
+| `visual/render/RenderManager.cpp` | blur、四种 resize、仿射与透视输出 |
 | `plugins/layerExDraw/blend2d/LayerExDraw.cpp` | 使用原 blend2d 绘制，无 OpenCV 引用 |
 
 视图借用调用方内存，支持 Gray8/RGBA8、裁剪起点、未对齐地址和非紧密正向 pitch；
@@ -88,7 +88,7 @@ ctest --test-dir out/imageops-reference --output-on-failure --no-tests=error
 
 额外注册 `image_ops_reference_test.cpp` 中原有 16 项逐字节对照，默认 7 项仍全部运行。
 `image_ops_generate_golden` 只链接 OpenCV，不链接 ImageOps；其 stdout 经 clang-format 20 格式化后
-对应 `tests/unit-tests/core/imageops/image_ops_golden.h`；用例头 `image_ops_cases.h` 与它同目录，生成来历见该头文件顶部注释。勿使用新实现生成自己的期望结果。
+对应 `tests/unit/core/imageops/image_ops_golden.h`；用例头 `image_ops_cases.h` 与它同目录，生成来历见该头文件顶部注释。勿使用新实现生成自己的期望结果。
 
 `image_ops_benchmark 1` / `image_ops_benchmark 3` 同进程交替比较原 OpenCV 调用和 ImageOps，
 预热后每项三轮、每轮 100 次，输出原始 JSON；包括分配和矩阵求解，并非整帧性能。

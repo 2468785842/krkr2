@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / ".docs-cache"
 
 # 输出含中文；Windows 的 cp1252 控制台上不重配编码会抛 UnicodeEncodeError。
-sys.path.insert(0, str(ROOT / "tools" / "game-smoke" / "core"))
+sys.path.insert(0, str(ROOT / "tests" / "smoke" / "core"))
 from console_io import ensure_utf8_console  # noqa: E402
 
 # key → (仓库 URL, 缓存子目录, 说明, 是否只取树不取 blob)

@@ -8,8 +8,8 @@ Status: implemented
 
 ## 实现与语义
 
-- `visual/RenderHost.h`、`RenderSettings.h`、`RenderCapabilities.h` 只使用标准 C++，
-  配置/平台/TJS 适配集中在 `environ/RenderHost.cpp`。两套核心渲染器不再直接包含
+- `visual/render/RenderHost.h`、`RenderSettings.h`、`RenderCapabilities.h` 只使用标准 C++，
+  配置/平台/TJS 适配集中在 `host/app/RenderHost.cpp`。两套核心渲染器不再直接包含
   Application、Platform、ConfigManager、Locale、WindowImpl 或 RenderUtils；依赖守卫禁止重新引入。
 - 原 GetValue 读取缺省值会写回配置，Individual 读取还保留既有全局/游戏回退求值顺序。
   因此各键继续按原调用时机读取，不创建全量快照，不重写配置回退机制。

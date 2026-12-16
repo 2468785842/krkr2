@@ -36,21 +36,10 @@ target_sources(${PROJECT_NAME} PRIVATE
 
 target_include_directories(${PROJECT_NAME} PUBLIC
     ${KRKR2CORE_PATH}/
-    ${KRKR2CORE_PATH}/base
-    ${KRKR2CORE_PATH}/base/impl
-    ${KRKR2CORE_PATH}/event
-    ${KRKR2CORE_PATH}/event/impl
-    ${KRKR2CORE_PATH}/sysinit
-    ${KRKR2CORE_PATH}/sysinit/impl
-    ${KRKR2CORE_PATH}/kag
-    ${KRKR2CORE_PATH}/environ
-    ${KRKR2CORE_PATH}/msg
-    ${KRKR2CORE_PATH}/extension
-    ${KRKR2CORE_PATH}/sound
-    ${KRKR2CORE_PATH}/sound/backend
-    ${KRKR2CORE_PATH}/tjs2
-    ${KRKR2CORE_PATH}/utils
-    ${KRKR2CORE_PATH}/visual
+    ${KRKR2CORE_API_INCLUDE_DIRS}
+    ${KRKR2CORE_PATH}/plugin
+    ${KRKR2CORE_PATH}/plugin/extension
+    ${KRKR2CORE_PATH}/movie/player
 )
 
 add_definitions(-D__STDC_CONSTANT_MACROS -DTJS_TEXT_OUT_CRLF)

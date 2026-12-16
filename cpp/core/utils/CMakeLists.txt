@@ -10,7 +10,6 @@ set(UTILS_SOURCE_FILES
     ${UTILS_PATH}/MiscUtility.cpp
     ${UTILS_PATH}/PadIntf.cpp
     ${UTILS_PATH}/Random.cpp
-    ${UTILS_PATH}/RealFFT_Default.cpp
     ${UTILS_PATH}/ThreadIntf.cpp
     ${UTILS_PATH}/TickCount.cpp
     ${UTILS_PATH}/TimerIntf.cpp
@@ -30,7 +29,6 @@ set(UTILS_SOURCE_FILES
 
 set(UTILS_HEADERS_DIR
     ${UTILS_PATH}/
-    ${UTILS_PATH}/iconv/
     ${UTILS_PATH}/impl/
 )
 

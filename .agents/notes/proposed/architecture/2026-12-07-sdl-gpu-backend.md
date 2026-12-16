@@ -19,14 +19,14 @@ CPU 内存用，脚本和插件直接读写扫描线；而 SDL_GPU 只接受各�
 
 | 项 | 事实 | 证据 |
 |---|---|---|
-| 当前后端 | 只注册 `"software"`，`"opengl"` 配置被静默改写成 software | `cpp/core/visual/RenderManager.cpp`、`cpp/core/environ/RenderHost.cpp` |
+| 当前后端 | 只注册 `"software"`，`"opengl"` 配置被静默改写成 software | `cpp/core/visual/render/RenderManager.cpp`、`cpp/core/host/app/RenderHost.cpp` |
 | 旧 GL 后端 | 4855 行源码在树但不参与编译 | `cpp/core/visual/ogl/RenderManager_ogl.cpp` 不在 `visual/CMakeLists.txt` 源码表 |
-| 后端接口 | `iTVPRenderManager` 纯虚，但混入 GL 语义（GL 混合枚举、`SetBlendFuncSeparate`、`CompileRenderMethod(..., glsl_script, ...)`） | `cpp/core/visual/RenderManager.h` |
+| 后端接口 | `iTVPRenderManager` 纯虚，但混入 GL 语义（GL 混合枚举、`SetBlendFuncSeparate`、`CompileRenderMethod(..., glsl_script, ...)`） | `cpp/core/visual/render/RenderManager.h` |
 | 绘制原语 | `OperateRect` / `OperateTriangles` / `OperatePerspective` | 同上 |
-| 混合/插值 | 32 种混合、20 种插值，其中 14 种是 Photoshop 风格 | `cpp/core/visual/LayerBitmapIntf.h` |
+| 混合/插值 | 32 种混合、20 种插值，其中 14 种是 Photoshop 风格 | `cpp/core/visual/layer/LayerBitmapIntf.h` |
 | 模板 | `BeginStencil` / `EndStencil` | `RenderManager.h` |
 | 像素访问 | `GetScanLineForRead` 默认返回 nullptr；软件纹理返回 CPU 指针 | `RenderManager.h`、`RenderManager.cpp` |
-| 呈现 | `TextureFrame = variant<RGBAFrame, OpenGLFrame>`，SDL 宿主只接受 `RGBAFrame`，否则抛异常 | `cpp/core/visual/TexturePresentation.h`、`cpp/core/environ/sdl3/SdlHost.cpp` |
+| 呈现 | `TextureFrame = variant<RGBAFrame, OpenGLFrame>`，SDL 宿主只接受 `RGBAFrame`，否则抛异常 | `cpp/core/visual/render/TexturePresentation.h`、`cpp/core/host/sdl3/SdlHost.cpp` |
 | 插件 | motionplayer 直接 `GetScanLineForWrite` 写像素 | `cpp/plugins/motionplayer/SourceCache.cpp` |
 | SDL 版本 | 3.4.8，`SDL_gpu.h` 181KB | vcpkg |
 
@@ -315,7 +315,7 @@ Gray 覆盖率纹理，走独立着色器 `gpu_colormap.frag`；两张 256x256 �
 `HybridTexture` 的状态位拆成 GpuValid/CpuValid 后，回读一次不再触发下一次
 整层上传：tslm 13 步全程 uploads 1529→904、bytes 4851MB→2688MB（同一构建、
 `KRKR2_GPU_STATS=1`，退出时有 `[gpu-stats] summary` 汇总行）。engine 级对拍
-用 `tools/game-smoke/repros/fixtures/text-clip`（`root.drawText` 打在 ltOpaque
+用 `tests/smoke/repros/fixtures/text-clip`（`root.drawText` 打在 ltOpaque
 根层 → bmAlpha → ApplyColorMap）：软硬两后端导出的图层 BMP `max_delta=0`。
 `ApplyColorMap_d/_a` 与 `RemoveOpacity` 目前只有单测证据——需要"文字画在带
 alpha 的图层上 / opa==0"的夹具才能做引擎级验证。

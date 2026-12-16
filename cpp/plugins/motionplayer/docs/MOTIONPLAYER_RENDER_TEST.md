@@ -2,7 +2,7 @@
 
 > **文档索引：** [`README.md`](README.md)  
 > **版本：** 2026-06-08  
-> **夹具：** `tests/data/emote/e-mote3.0バニラパジャマa.psb`（decrypt seed `742877301`）  
+> **夹具：** `tests/unit/data/emote/e-mote3.0バニラパジャマa.psb`（decrypt seed `742877301`）
 > **一键脚本：** `tests/test_files/render/run.sh`（该脚本不在仓库中，仅历史记录）\
 > **可见性日志字段：** [`MOTIONPLAYER_DRAW_VISIBILITY.md`](MOTIONPLAYER_DRAW_VISIBILITY.md)  
 > **矩阵 / lim：** [`MOTIONPLAYER_MATRIX_PIPELINE.md`](MOTIONPLAYER_MATRIX_PIPELINE.md)、[`MOTIONPLAYER_TVP_COORDINATES.md`](MOTIONPLAYER_TVP_COORDINATES.md)
@@ -18,8 +18,8 @@
 | `tests/test_files/render/startup.tjs` | 最小 Emote 可见性调试（1280×720 窗口，单帧 `progress`+`draw`） |
 | `tests/test_files/render/run.sh` | 编译 / 启动 / 单测封装 |
 | `tests/test_files/render/krkr_render.log` | 默认重定向的 KrKr2 标准输出（含 SDL_Log） |
-| `tests/data/emote/*.psb` | PSB 夹具 |
-| `tests/unit-tests/plugins/motionplayer-dll` | C++ 离屏 `drawToBitmap` 回归 |
+| `tests/unit/data/emote/*.psb` | PSB 夹具 |
+| `tests/unit/plugins/motionplayer-dll` | C++ 离屏 `drawToBitmap` 回归 |
 
 **首次使用前：**
 
@@ -41,7 +41,7 @@ cmake --build out/macos/debug --target krkr2 motionplayer-dll
 产物：
 
 - 可执行：`out/macos/debug/bin/krkr2/krkr2.app/Contents/MacOS/krkr2`
-- 单测：`out/macos/debug/tests/unit-tests/plugins/motionplayer-dll`
+- 单测：`out/macos/debug/tests/unit/plugins/motionplayer-dll`
 
 **调试开关（运行时环境变量，无需重编）：**
 
@@ -141,7 +141,7 @@ cd tests/test_files/render && /path/to/krkr2.app/Contents/MacOS/krkr2 \
 ## 4. C++ 离屏单元测试（无窗口）
 
 ```bash
-out/macos/debug/tests/unit-tests/plugins/motionplayer-dll \
+out/macos/debug/tests/unit/plugins/motionplayer-dll \
   "motionplayer drawToBitmap alpha bbox regression" -s
 ```
 
@@ -149,19 +149,19 @@ out/macos/debug/tests/unit-tests/plugins/motionplayer-dll \
 |------|------|
 | `motionplayer drawToBitmap alpha bbox regression` | PSB `screenSize` 800×1080 离屏，统计非透明像素与 bbox |
 | `motionplayer drawToBitmap produces visible pixels` | 仅 INFO `visiblePixels` |
-| `motionplayer minimal chain via TJS script` | 执行 `tests/data/emote/motionplayer_render.tjs` |
+| `motionplayer minimal chain via TJS script` | 执行 `tests/unit/data/emote/motionplayer_render.tjs` |
 
 **SKIP：** `visiblePixels=0` 表示矩阵/tess 路径仍无输出；修好后用 `-s` 看 `bbox=`，必要时更新用例内 `kMinVisiblePixels` 等常量。
 
 **E-mote 变量种子（`emote_varlist_seed_test.cpp`，独立目标 `motionplayer_varlist_seed_tests`，
 标签 `[varlist-zero-seed]`，**已知失败**，不并入 blink 套件）：** 用真实夹具
-`tests/data/emote/e-mote3.0バニラパジャマa.psb` 走 `Player::loadFromSnapshot`，断言 `variableList`
+`tests/unit/data/emote/e-mote3.0バニラパジャマa.psb` 走 `Player::loadFromSnapshot`，断言 `variableList`
 的 14 个标签 `getVariable == 0`。依据是参照 `krkrsdl3@78ed499 plugins/emoteplayer/emotefile.cpp:1050-1062`
 把 `_varList` 的每个 key 插成 `0.0f`；`variableList` 是「带标签的量程表」（`face_eye_open`：
 `-10 驚き … 0 通常 … 10 閉じ … 30 特殊1`），不是关键帧序列，首项不是默认值。
 
 ```sh
-out/windows/debug/tests/unit-tests/plugins/motionplayer/motionplayer_varlist_seed_tests.exe
+out/windows/debug/tests/unit/plugins/motionplayer/motionplayer_varlist_seed_tests.exe
 ```
 
 **读 `KRKR2_MOTION_TRACE_TLST` 的 `tlparam` 时：** 打印的是归一化刻度

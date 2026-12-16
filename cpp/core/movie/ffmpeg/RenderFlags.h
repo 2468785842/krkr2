@@ -68,7 +68,7 @@
 
 NS_KRMOVIE_BEGIN
 
-namespace RenderManager {
+namespace RenderFlags {
 
     unsigned int GetFlagsColorMatrix(unsigned int color_matrix, unsigned width,
                                      unsigned height);
@@ -83,6 +83,6 @@ namespace RenderManager {
 
     std::string GetStereoModeInvert(const std::string &mode);
 
-} // namespace RenderManager
+} // namespace RenderFlags
 
 NS_KRMOVIE_END

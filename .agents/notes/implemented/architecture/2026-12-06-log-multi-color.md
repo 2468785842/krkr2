@@ -50,7 +50,7 @@ spdlog 的 pattern 每行只能表达一个 `%^...%$` 色段，颜色固定取�
 
 - `cmake --build --preset "Windows Debug Build"`：通过（应用、工具与全部测试目标）。
 - `ctest --test-dir out/windows/debug --output-on-failure --no-tests=error`：
-  207 项通过；`tests/unit-tests/core/log/log_format_test.cpp` 6 个用例，用
+  207 项通过；`tests/unit/core/log/log_format_test.cpp` 6 个用例，用
   `pattern_formatter` 对照 trace..critical 的纯文本、校验剥掉转义后文本不变、
   critical 背景色、`TVPColorize` 开关，以及按类别取色与未登记类别的默认色。
 - `-loglevel=engine:error` 的 headless 实跑里 `[engine]` 行全部被过滤、`[core]`

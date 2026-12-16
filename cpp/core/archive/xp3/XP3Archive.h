@@ -10,7 +10,7 @@
 //---------------------------------------------------------------------------
 #pragma once
 
-#include "base/StorageIntf.h"
+#include "StorageIntf.h"
 
 #include <atomic>
 
@@ -85,7 +85,7 @@ TJS_EXP_FUNC_DEF(void, TVPSetXP3ArchiveContentFilter,
 // 重打包（XP3 → 7z 容器）**丢弃**保护位：7z 的 File
 // 条目没有对应字段，而重打包是按 "存储字节"透传内容，重标 protected
 // 只会骗过读路径。这条决定同时被 XP3ArchiveRepack.cpp（static_assert）与
-// tests/unit-tests/core/archive/
+// tests/unit/core/archive/
 // xp3_protected_test.cpp（STATIC_REQUIRE）锁住；改语义必须同时改这两处与警告文案。
 inline constexpr bool TVPXP3RepackDropsProtectionBit = true;
 

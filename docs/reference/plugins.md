@@ -62,7 +62,7 @@
 两个转场插件按本仓库接口从 krkrsdl3 移植内建，不再是独立 DLL。来源提交均为
 krkrsdl3 `c774f5e`（`out/ref/krkrsdl3`，构建清单 `cmake/cmake_plugins.txt`），
 只用于确认语义；代码按 `cpp/core/plugin/ncbind`、`TJS_W` 宽字符和本仓库
-`cpp/core/visual/TransIntf.h` 重写接入，没有把 krkrsdl3 的 core 头拷进仓库。
+`cpp/core/visual/transition/TransIntf.h` 重写接入，没有把 krkrsdl3 的 core 头拷进仓库。
 
 | 模块 | 注册名（`NCB_MODULE_NAME`） | 转场名 | 来源文件 | 许可 |
 |:--|:--|:--|:--|:--|
@@ -78,7 +78,7 @@ krkrsdl3 `c774f5e`（`out/ref/krkrsdl3`，构建清单 `cmake/cmake_plugins.txt`
 
 - krkrsdl3 的 `TVPTrans.h` → `TransIntf.h`（`TVPAddTransHandlerProvider` /
   `TVPRemoveTransHandlerProvider` / `TVPFindTransHandlerProvider` 签名相同）；
-- `TVPMsg.h` → `msg/MsgIntf.h`（`TVPThrowExceptionMessage`、`TVPFormatMessage`）；
+- `TVPMsg.h` → `message/MsgIntf.h`（`TVPThrowExceptionMessage`、`TVPFormatMessage`）；
 - `TVPFont.h` / `TVPStorage.h`：extrans.cpp 原本 include 但未使用，直接去掉；
 - `TJS_N(...)` 窄字符串统一改为 `TJS_W(...)`（两个目录共 133 处）；
 - 本仓库 `iTVPScanLineProvider` 把 `GetScanLine` / `GetScanLineForWrite` /
@@ -86,7 +86,7 @@ krkrsdl3 `c774f5e`（`out/ref/krkrsdl3`，构建清单 `cmake/cmake_plugins.txt`
   两个目录各带一份同内容的 `TransScanLine.h`，用 `TVPTransGetScanLine*` /
   `TVPTransGetPitchBytes` 自由函数把原调用形映射到 `iTVPTexture2D` 的
   `GetScanLineForRead` / `GetScanLineForWrite` / `GetPitch`，转场本体保持逐行对应；
-- `ripple.cpp` 的 SSE2 分派改用本仓库 `environ/DetectCPU.h`（`TVPGetCPUType`），
+- `ripple.cpp` 的 SSE2 分派改用本仓库 `system/DetectCPU.h`（`TVPGetCPUType`），
   非 x86 / 非 MSVC 自动回落到 C 版本；
 - extNagano 自带的两个 rule 图像 provider（`3duniversal.cpp` 的
   `tRuleScanLineProvider`、`imagewipe.cpp` 的 `tTVPImageWipeLayerScanLineProvider`）
@@ -112,7 +112,7 @@ sleft, stop, swidth, sheight, clear=void)`，只覆盖这个方法，不宣称�
 快照流程，保留其整数透明度运算规则，没有引入 AGPL 项目代码。
 
 启用 `KRKR2_ENABLE_PSBFILE_SMOKE=ON` 时同时注册 `layer-alpha-runtime`，
-运行 `tools/game-smoke/repros/layer_alpha.py` 的合成像素测试（需要显示服务）。
+运行 `tests/smoke/repros/layer_alpha.py` 的合成像素测试（需要显示服务）。
 覆盖透明度端点、部分透明、clip、clear、负坐标、源边界、极值坐标、重叠/共享、
 预乘颜色、错误参数与修改标志。真实游戏验收另记于活动 note。
 
@@ -135,6 +135,6 @@ buffer 为空时按 `LayerExRaster.cpp` 的现行做法抛异常。算法单测�
 `NCB_ATTACH_CLASS_WITH_HOOK` 挂到 `Layer`（每个方法调用前 `reset()` 重新取缓冲）；
 `AlphaMovie` 是独立类，用 `NCB_REGISTER_CLASS` 注册为全局 `AlphaMovie`。
 
-单测见 `tests/unit-tests/plugins/layer_ports/`：`shrink_copy_test.cpp`（尺寸/像素）、
+单测见 `tests/unit/plugins/layer_ports/`：`shrink_copy_test.cpp`（尺寸/像素）、
 `layer_ex_image_test.cpp`（light/lut 数值）、`alpha_movie_test.cpp`（`make_amv_fixture.py`
 用标准 JPEG Annex K Huffman 表合成 16×16 DC-only `.amv` 夹具后 `open`/解码）。

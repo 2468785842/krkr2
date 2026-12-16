@@ -16,8 +16,6 @@ class IAESound;
 
 class IAEPacketizer;
 
-class IAudioCallback;
-
 class IAEClockCallback;
 
 class CAEStreamInfo;
@@ -229,10 +227,6 @@ public:
      * audio (more than 5.1)
      */
     virtual bool HasHDAudioChannelCount() { return true; }
-
-    virtual void RegisterAudioCallback(IAudioCallback *pCallback) {}
-
-    virtual void UnregisterAudioCallback(IAudioCallback *pCallback) {}
 
     /**
      * Returns true if AudioEngine supports specified quality level

@@ -63,6 +63,6 @@ G_CoreLog.warn("missing {} ({})", TVPColorize(name, TVPLogColor::Yellow), reason
 
 ## 验证
 
-`tests/unit-tests/core/log/log_format_test.cpp` 用 `pattern_formatter` 对照纯文本、
+`tests/unit/core/log/log_format_test.cpp` 用 `pattern_formatter` 对照纯文本、
 检查剥掉转义后文本不变、各级别与类别色码。终端里的实际观感需要人工在控制台跑一次；
 CTest 的 stdout 是管道，只覆盖纯文本路径。

@@ -1,13 +1,13 @@
 # Single source of truth mapping KRKR2_TEST_SCOPE to test directories.
 # Every test directory mirrors the cpp/ module it covers; see tests/README.md.
 set(KRKR2_TEST_DIRS_config
-    core/environ/host
-    core/environ/locale
-    core/environ/resources
+    core/host/services
+    core/host/locale
+    core/host/resources
 )
 set(KRKR2_TEST_DIRS_launch
-    core/environ/launch
-    core/environ/settings
+    core/host/launch
+    core/host/settings
 )
 set(KRKR2_TEST_DIRS_strings
     core/tjs2
@@ -24,19 +24,20 @@ set(KRKR2_TEST_DIRS_platform
     core/visual
 )
 set(KRKR2_TEST_DIRS_full
-    core/environ/sdlgpu
+    core/visual/backend/sdlgpu
     core/archive
-    core/base
-    core/environ/host
-    core/environ/launch
-    core/environ/locale
-    core/environ/resources
-    core/environ/settings
+    core/storage/text
+    core/utils
+    core/host/services
+    core/host/launch
+    core/host/locale
+    core/host/resources
+    core/host/settings
     core/event
     core/imageops
     core/input
     core/log
-    core/msg
+    core/message
     core/movie
     core/semantics
     core/tjs2
@@ -56,17 +57,17 @@ function(krkr2_add_test_directories scope)
 
     set(dirs ${KRKR2_TEST_DIRS_${scope}})
     if(scope STREQUAL "platform" AND KRKR2_BUILD_APP)
-        list(APPEND dirs core/environ/launch core/environ/settings)
+        list(APPEND dirs core/host/launch core/host/settings)
     endif()
 
     foreach(dir IN LISTS dirs)
-        add_subdirectory("${KRKR2_TESTS_DIR}/unit-tests/${dir}"
-            "${CMAKE_BINARY_DIR}/tests/unit-tests/${dir}")
+        add_subdirectory("${KRKR2_TESTS_DIR}/unit/${dir}"
+            "${CMAKE_BINARY_DIR}/tests/unit/${dir}")
     endforeach()
 
     # The static link closure only exists when the application libraries are built.
     if(KRKR2_BUILD_APP AND scope MATCHES "^(full|platform|archives)$")
-        add_subdirectory("${CMAKE_SOURCE_DIR}/tests/unit-tests/core/archive/libarchive"
-            "${CMAKE_BINARY_DIR}/tests/unit-tests/core/archive/libarchive")
+        add_subdirectory("${CMAKE_SOURCE_DIR}/tests/unit/core/archive/libarchive"
+            "${CMAKE_BINARY_DIR}/tests/unit/core/archive/libarchive")
     endif()
 endfunction()

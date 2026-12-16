@@ -31,10 +31,6 @@
 #include "tjsConfig.h"
 #include "ncbind.hpp"
 
-#ifdef TVP_SUPPORT_KPI
-#include "kmp_pi.h"
-#endif
-
 #include "FilePathUtil.h"
 #include "Application.h"
 #include "SysInitImpl.h"

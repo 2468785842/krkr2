@@ -55,7 +55,7 @@
    `win32dialog` 只剩一个签名和返回值都改过的 `messageBox`。
 2. **`windowEx` 名称齐全但行为基本为空**：`minimize`/`maximize`/`showRestore` 直接
    `return TJS_S_OK`，`maximized` 恒 true、`minimized` 恒 false、`getDoubleClickTime` 恒 -1，
-   20 余个扩展事件依赖的窗口消息通道在引擎侧是空函数（`cpp/core/visual/WindowLayer.h:85`）。
+   20 余个扩展事件依赖的窗口消息通道在引擎侧是空函数（`cpp/core/visual/window/WindowLayer.h:85`）。
 3. **写回语义丢失**：`varfile` 的 `close()` 不再 `PropSet` 回父对象，对 `var://` 的写入被丢弃
    （`cpp/plugins/varfile.cpp:127-134`）；`saveStruct` 输出固定 UTF-16 且把 null 写成
    `nullptr`（`cpp/plugins/saveStruct.cpp:177`），生成的 struct 文件无法再被 `(const)` 载入。
@@ -186,7 +186,7 @@ wamsoft 组织无对应仓库；`krkrz_old` 的 `drawdevice` 是 GDI 双缓冲�
 | setClientRect | 反算边框后 `SetWindowPos` | 未注册 |
 | bringTo/sendToBack | `SetWindowPos` 支持 topmost/bottom/其它窗口 | 只解析参数（`:623-649`） |
 | setWindowIcon/resetWindowIcon | `ExtractIconW` + `WM_SETICON` | 空实现（`:386-396`） |
-| 20 余个 `onMinimize/onMove/onResizing/onWindowsMessageHook…` | `onMessage` 逐消息分发（`main.cpp:739-907`） | `regist()` 为空（`:709`），引擎侧 `RegisterWindowMessageReceiver` 是空函数（`cpp/core/visual/WindowLayer.h:85`）→ 永不触发 |
+| 20 余个 `onMinimize/onMove/onResizing/onWindowsMessageHook…` | `onMessage` 逐消息分发（`main.cpp:739-907`） | `regist()` 为空（`:709`），引擎侧 `RegisterWindowMessageReceiver` 是空函数（`cpp/core/visual/window/WindowLayer.h:85`）→ 永不触发 |
 | setOverlayBitmap(layer) | 子窗口 + `CreateDIBSection` + `BitBlt` | 校验后返回 true，不绘制（`:900-908`） |
 | MenuItem.popupEx | `TrackPopupMenuEx`，返回被选项 | `TJS_S_OK`（`:1185-1188`） |
 | registerHotKey / registerDeviceChange / acquireImeControl / setWindowCornerPreference | 真实 Win32/DWM | 未注册 |
@@ -256,7 +256,7 @@ GPU 后端：`layerExBase_GL` 的 `_buffer` 经 `CanAccessLayerPixels()` + `GetM
 - 不抛异常：上游 `_getTime` 在文件不存在时抛 `"cannot open : "`（`out/upstream/fstat/Main.cpp:227`），
   本地丢弃返回值恒 `TJS_S_OK`（`main.cpp:227,245`），靠异常判存在性的脚本失效。
 - 时间戳语义：上游 FILETIME→毫秒，本地 `st_*` 全为秒，POSIX 下 `ctime` 是 inode 变更时间；
-  符号链接用 `stat()` 跟随，无 `lstat` 等价物（`cpp/core/environ/platform/Platform_linux.cpp:274-282`）。
+  符号链接用 `stat()` 跟随，无 `lstat` 等价物（`cpp/core/host/platform/Platform_linux.cpp:274-282`）。
 - `dirlistEx` 的 `attrib` 直接塞 `fs::permissions()`（`main.cpp:573`），POSIX 位与
   `FILE_ATTRIBUTE_*` 完全不同，判定目录必错；`ctime`/`atime` 复用 `mtime`。
 - `moveFile` 用复制+删除且删除无条件执行（`:425-426`），复制失败也会删源文件。
@@ -271,21 +271,21 @@ GPU 后端：`layerExBase_GL` 的 `_buffer` 经 `CanAccessLayerPixels()` + `GetM
 上游 `FindFirstFile` 保留原始大小写；目录项不补 `/`（上游 `Main.cpp:56-60` 会补）；
 跳过 `.`/`..`（上游随通配符返回）；目录不存在时本地返回空数组（`FileMedia.cpp:131`），
 上游抛 `"Directory not found."`。原始大小写其实已保存在 `tTVPLocalFileInfo.NativeName`
-（`cpp/core/base/impl/StorageImpl.h:23-34`），改 `dirlist.cpp` 即可修正。
+（`cpp/core/storage/impl/StorageImpl.h:23-34`），改 `dirlist.cpp` 即可修正。
 
 ### 部分等价
 
 #### KAGParserEx
 
 本地 `cpp/plugins/KAGParser/kagparserex.cpp` 只有 8 行（模块名 + 空回调），是**占位桩**；
-功能由内建 `cpp/core/kag/KAGParser.cpp`（2569 行）承担，`cpp/core/script/ScriptMgnIntf.cpp:511`
+功能由内建 `cpp/core/script/kag/KAGParserEx.cpp`（2569 行）承担，`cpp/core/script/ScriptMgnIntf.cpp:511`
 无条件注册全局 `KAGParser`。桩不注册同名类，故无 API 冲突；但模块名已被标记 registered
 （`ncbind.cpp:16-17,25`），以后真去加载外部 `KAGParserEx.dll` 会被直接跳过。
 
 相对上游 `61d5f1e` 缺失：`hasLabel`、`paramMacros` 属性、`pmacro`/`erasepmacro` 系统标签、
 `multiLineTagEnabled` 多行标签、`getNextTag` 返回字典的 `taglist` 数组。
 `emb` 的 `escape` 判定方式也变了：上游用 `val.operator bool()`（`KAGParser.cpp:2111-2112`），
-本地按字面比较 `"false"`/`"0"`（`kag/KAGParser.cpp:1798-1800`），行为在显式传 `true` 时相反。
+本地按字面比较 `"false"`/`"0"`（`script/kag/KAGParserEx.cpp:1798-1800`），行为在显式传 `true` 时相反。
 
 #### saveStruct
 
@@ -297,7 +297,7 @@ GPU 后端：`layerExBase_GL` 的 `_buffer` 经 `CanAccessLayerPixels()` + `GetM
   生成的文件不是合法 TJS2 表达式。
 - 字符串只转义 `"` 和 `\`（`:50-68`），键名同样，含控制字符的字符串会破坏输出。
 - `Array.toStructString` 直接返回 `ms.GetInternalBuffer()` 未写终止符（`:304`），
-  `tTVPMemoryStream::Write` 不追加 `\0`（`cpp/core/storage/impl/MemoryStream.cpp:76-106`），按 C 字符串读取会越界；
+  `tTVPMemoryStream::Write` 不追加 `\0`（`cpp/core/archive/base/MemoryStream.cpp:76-106`），按 C 字符串读取会越界；
   Dictionary 版本补了 `\0`（`:357`），两处不一致。
 
 另有默认换行值从 LF(1) 变 CRLF(0)、octet 十六进制大小写与尾随空格、real 用十进制而非十六进制浮点等文本级差异。
@@ -317,9 +317,9 @@ GPU 后端：`layerExBase_GL` 的 `_buffer` 经 `CanAccessLayerPixels()` + `GetM
 
 - **左右分割 α 失效**：上游逐像素把右半字节写进 alpha（`layerExMovie.cpp:369-381`）；
   本地只把 `movieWidth /= 2`（`cpp/plugins/layerExMovie.cpp:185-187`），采样矩形只覆盖左半
-  （`:265-270`），并用 `CopyColor`（复制 RGB、保留目标 alpha，`cpp/core/visual/blend/blend_functor_c.h:161-166`），
+  （`:265-270`），并用 `CopyColor`（复制 RGB、保留目标 alpha，`cpp/core/visual/render/blend/blend_functor_c.h:161-166`），
   所以 `alpha=true` 实际退化为不透明。同时 `AddVideoPicture` 只接受 `RENDER_FMT_YUV420P`
-  （`cpp/core/movie/ffmpeg/KRMovieLayer.cpp:69-94`），VP9/WebM alpha 同样不支持。
+  （`cpp/core/movie/player/KRMovieLayer.cpp:69-94`），VP9/WebM alpha 同样不支持。
 - 未知扩展名不再抛异常（上游 `ParseVideoType` 抛，本地交给 FFmpeg 探测）。
 - 新增音频输出（上游只 `MSPID_PrimaryVideo`，静音）。
 - 播放完成回调改为 `PostUserMessage`（`:284`），`onStopMovie` 时序后移。
@@ -327,8 +327,8 @@ GPU 后端：`layerExBase_GL` 的 `_buffer` 经 `CanAccessLayerPixels()` + `GetM
 #### layerExPerspective（`perspective.dll`）
 
 API 名与 13 参签名等价。实现从 AGG 2.x CPU 光栅换成渲染管线：
-`TVPImageOps::PerspectiveTransform` 解 8×8 线性方程（`cpp/core/imageops/ImageOps_native.cpp:1330-1349`），
-旧 GL 片元反投影路径已随 `RenderManager_ogl.cpp` 删除；当前用 `TVPImageOps::PerspectiveTransform` 解矩阵，再经 `TVPGetRenderManager()->GetRenderMethod("PerspectiveAlphaBlend_a")` 提交给渲染管线（GPU 唯一后端下的顶点管线）。差异：无边缘抗锯齿（AGG 有 scanline cover，本地依赖 MSAA，未启用，推断）、
+`krkr::imageops::PerspectiveTransform` 解 8×8 线性方程（`cpp/core/imageops/ImageOps_native.cpp:1330-1349`），
+旧 GL 片元反投影路径已随 `RenderManager_ogl.cpp` 删除；当前用 `krkr::imageops::PerspectiveTransform` 解矩阵，再经 `TVPGetRenderManager()->GetRenderMethod("PerspectiveAlphaBlend_a")` 提交给渲染管线（GPU 唯一后端下的顶点管线）。差异：无边缘抗锯齿（AGG 有 scanline cover，本地依赖 MSAA，未启用，推断）、
 矩阵 float vs AGG double（推断大尺度透视误差略增）、`LayerExBase` 原生类不再注册、AGG 版权日志不再输出、
 方法不可卸载。
 
@@ -344,7 +344,7 @@ API 名与 13 参签名等价。实现从 AGG 2.x CPU 光栅换成渲染管线�
 上游三条路径（本地可访问→`AddFontResourceEx`；`extract`→临时文件；否则 `AddFontMemResourceEx`），
 本地只有一条：`TVPEnumFontsProc`（`cpp/plugins/addFont.cpp:22-24`），且完全不读第二个参数。
 返回值含义从“GDI 注册结果”变成“FreeType 枚举到的 face 数”。作用域从进程私有 GDI 字体变成
-引擎全局字体表（`cpp/core/visual/FontImpl.cpp:120-129`），进程内永久有效且无卸载回调。
+引擎全局字体表（`cpp/core/visual/font/FontImpl.cpp:120-129`），进程内永久有效且无卸载回调。
 跳过不可缩放字体的行为也与上游不同（`FontImpl.cpp:76`）。
 
 #### scriptsEx
@@ -385,7 +385,7 @@ wamsoft 无对应仓库，参照只有示例 `xp3dec`/`xp3enc`。本地是上游
   存储访问从 `ITSSStorageProvider` 换成 `TVPCreateStream`。仅注册顺序（`push_back` 追加、
   查找从尾部反向，`cpp/core/sound/WaveIntf.cpp:732-766`）与格式元数据填充有差；插件从未调用
   `TVPUnregisterWaveDecoderCreator`（`:738`），creator 在卸载后悬空。
-- **getabout**：一行 `System.getAboutString` 转发 `TVPGetAboutString`（`cpp/core/msg/impl/Version.cpp:22-35`），
+- **getabout**：一行 `System.getAboutString` 转发 `TVPGetAboutString`（`cpp/core/message/impl/Version.cpp:22-35`），
   与 `windowEx.cpp:1526` 重复注册同名函数，`TJS_MEMBERENSURE` 覆盖写不报错，行为相同。
 - **LayerExBase**：`NI_LayerExBase` 与上游等价（多一个 `inited` 守卫、`unInit` 挂 atexit、去 `windows.h`），
   但本地没有注册它的使用者（`layerExPerspective.cpp` 里使用它的 `tPerspectiveCopy` 未注册，
@@ -405,7 +405,7 @@ SDL3 跨平台移植，`plugins/` 下的代码已去掉大量 Win32/DirectX 依�
 
 | 模块 | 实际作用（据源码） | 参考文件 | 依赖 | 优先级 |
 |---|---|---|---|---|
-| extrans | 7 种转场 wave/mosaic/turn/rotatezoom/rotatevanish/rotateswap/ripple，用 `transhandler.h` + provider 注册 | `plugins/extrans/`（16 文件 533KB） | 无（本地已有 `TVPAddTransHandlerProvider`，`cpp/core/visual/TransIntf.cpp:289`） | **已实现（2026-12-11）** |
+| extrans | 7 种转场 wave/mosaic/turn/rotatezoom/rotatevanish/rotateswap/ripple，用 `transhandler.h` + provider 注册 | `plugins/extrans/`（16 文件 533KB） | 无（本地已有 `TVPAddTransHandlerProvider`，`cpp/core/visual/transition/TransIntf.cpp:289`） | **已实现（2026-12-11）** |
 | extNagano | 12 种转场：3duniversal/blurfade/scanline/zoomfade/rgbfade/spin/flutter/book/imagewipe/honeyturn/morphing/multiripple；已去 tp_stub | `plugins/extNagano/`（26 文件 199KB） | 同上 | **已实现（2026-12-11）** |
 | AlphaMovie | `.amv` 带 alpha 视频：自解 JPEG（内建 IJG 表）+ zlib，逐帧写 Layer；API 为 `open/play/stop/isPlaying/clear/showNextImage/setPosition/setNextMovieFile` + `frame/loop/numOfFrame/…` | `plugins/AlphaMovie.cpp`（2089 行） | zlib（已有） | **已实现（2026-12-11）** |
 | util_generic | `Digest.sha256` 等小工具；krkrsdl3 注释称部分游戏的 `patch.tjs` 会用它算资源键 | `plugins/util_generic.cpp`（94 行） | sha256 实现 | **已实现（2026-12-01）** |
@@ -426,7 +426,7 @@ SDL3 跨平台移植，`plugins/` 下的代码已去掉大量 Win32/DirectX 依�
 | DrawDeviceD2D / DrawDeviceD3D | Direct2D / D3D 绘制设备 + D3DEmotePlayer | `plugins/DrawDeviceD2D/`、`DrawDeviceD3D/` | Windows 专属 | 不需要 |
 | wuvorbis / wuopus / wuffmpeg | Vorbis / Opus / FFmpeg 音频解码插件 | `plugins/wu*.cpp` | — | 不需要（引擎已内建同级实现） |
 
-关于 `wu*`：本地 `cpp/core/sound/VorbisWaveDecoder.cpp:316` 直接定义 `OpusWaveDecoder`，
+关于 `wu*`：本地 `cpp/core/sound/codec/VorbisWaveDecoder.cpp:316` 直接定义 `OpusWaveDecoder`，
 `FFWaveDecoder.cpp` 覆盖 FFmpeg，`TVPCreateWaveDecoder` 从注册表尾部反向查找
 （`cpp/core/sound/WaveIntf.cpp:750-766`），三者能力已与插件等价。
 
@@ -475,7 +475,7 @@ CxImage 5.99c、`extNagano` 是 Ghidra 重建的双许可（吉里吉里 + GPL�
   `DecodeAndConvertToRGBA`）原样搬运，仅把 `TJS_N` 换成 `TJS_W`。
 - `cpp/plugins/extrans/`：来源 krkrsdl3 `plugins/extrans/` @c774f5e（extrans.cpp、wave、mosaic、turn、rotatetrans、
   rotatebase、ripple、turntrans_table 及对应头文件）。原为吉里吉里2 内建 extrans（krkrz/SamplePlugin 同源，W.Dee），
-  吉里吉里许可。`turntrans_table.cpp` 常量表逐字节保留；ripple 的 SSE2 分派改用本仓库 `environ/DetectCPU.h`，
+  吉里吉里许可。`turntrans_table.cpp` 常量表逐字节保留；ripple 的 SSE2 分派改用本仓库 `system/DetectCPU.h`，
   非 x86 自动回落 C 版本。
 - `cpp/plugins/extNagano/`：来源 krkrsdl3 `plugins/extNagano/` @c774f5e（13 个源文件 + common.h）。原 DLL
   （extNagano.dll 1.2.4.726，2006，ヤマモト / Shun / chiyoclone.net / シノハラ）是吉里吉里许可与 GPL 的双许可；
@@ -489,8 +489,8 @@ CxImage 5.99c、`extNagano` 是 Ghidra 重建的双许可（吉里吉里 + GPL�
 2. **注册面收缩**：把上游的 `NCB_METHOD`/`NCB_PROPERTY` 注释掉（`windowEx.cpp:962-982`）
    会让脚本读到 `undefined` 或抛 member not found，与“存在但无效”是两种不同的失败模式。
 3. **事件通道缺失**：`WindowLayer::RegisterWindowMessageReceiver` 是空函数
-   （`cpp/core/visual/WindowLayer.h:85`），`tTVPWindowMessage` 已被注释
-   （`cpp/core/visual/impl/WindowImpl.h:25-33`）。受影响的不只 windowEx，还包括 Pad 扩展事件、
+   （`cpp/core/visual/window/WindowLayer.h:85`），`tTVPWindowMessage` 已被注释
+   （`cpp/core/visual/window/WindowImpl.h:25-33`）。受影响的不只 windowEx，还包括 Pad 扩展事件、
    覆盖层与任何依赖窗口消息的插件。
 4. **平台假设残留**：`wchar_t == char16_t`（`psdfile/psdclass.cpp:184`）、固定 UTF-16 输出
    （`saveStruct.cpp:32-46`）、`"\\"` 拼路径（`fstat/main.cpp:914`）。这些在 Windows 上测不出来。
@@ -523,16 +523,16 @@ CxImage 5.99c、`extNagano` 是 Ghidra 重建的双许可（吉里吉里 + GPL�
 
 | 设施 | 位置 | 可服务的插件 |
 |---|---|---|
-| SDL3 窗口/输入/显示器 | `cpp/core/environ/sdl3/SdlHost.cpp` | windowEx、win32dialog |
-| SDL3 原生对话框（文件/输入/消息/菜单） | `cpp/core/environ/sdl3/NativeDialogs.h` | win32dialog、windowEx 的 popupEx |
+| SDL3 窗口/输入/显示器 | `cpp/core/host/sdl3/SdlHost.cpp` | windowEx、win32dialog |
+| SDL3 原生对话框（文件/输入/消息/菜单） | `cpp/core/host/sdl3/NativeDialogs.h` | win32dialog、windowEx 的 popupEx |
 | GTK3 原生对话框（Linux） | `vcpkg.json` 的 `native-dialogs` 特性 | win32dialog |
-| FreeType 字体光栅化 | `cpp/core/visual/FreeTypeFontRasterizer.cpp` | TextRender、addFont |
+| FreeType 字体光栅化 | `cpp/core/visual/font/FreeTypeFontRasterizer.cpp` | TextRender、addFont |
 | FFmpeg | `cpp/core/movie/ffmpeg/` | layerExMovie |
 | ImageOps（透视/仿射/缩放） | `cpp/core/imageops/ImageOps.h:75-84` | layerExPerspective |
-| 图层/位图原生访问 | `cpp/core/visual/LayerIntf.h:508-513,760-768,981-983` | layerEx* 全系 |
+| 图层/位图原生访问 | `cpp/core/visual/layer/LayerIntf.h:508-513,760-768,981-983` | layerEx* 全系 |
 | 音频可见缓冲 | `cpp/core/sound/backend/WaveImpl.cpp:3516-3562` | getSample、fftgraph |
-| 存储/流抽象 | `cpp/core/storage/impl/CreateStream.cpp`、`cpp/core/base/StorageIntf.h:479` | varfile、fstat、csvParser、steam 的 `steam://` |
-| JSON 解析 | nlohmann-json（`cpp/core/environ/locale/LocaleFormat.cpp:3`） | json |
+| 存储/流抽象 | `cpp/core/storage/impl/CreateStream.cpp`、`cpp/core/storage/StorageIntf.h:479` | varfile、fstat、csvParser、steam 的 `steam://` |
+| JSON 解析 | nlohmann-json（`cpp/core/host/locale/LocaleFormat.cpp:3`） | json |
 | zlib/md5 导出 | `cpp/core/plugin/PluginImpl.cpp:186-225` | saveStruct 如要压缩、fstat 的 getMD5HashString |
 
 ### 建议新增
@@ -560,9 +560,9 @@ SDL3 + GTK3 已覆盖对话框，增加依赖与收益不匹配。
    Pad 扩展事件、覆盖层共同的前置条件。
 3. **显示器与环境信息**：`SDL_GetDisplays`/`SDL_GetDisplayBounds`/`SDL_GetDisplayUsableBounds`/
    `SDL_GetGlobalMouseState`/`SDL_WarpMouseGlobal`，用于 `System.getDisplayMonitors` 等。
-4. **`lstat` 与纳秒时间戳**：`cpp/core/environ/Platform.h:60-70` 只提供 `TVP_stat`，
+4. **`lstat` 与纳秒时间戳**：`cpp/core/host/platform/Platform.h:60-70` 只提供 `TVP_stat`，
    fstat 的符号链接与毫秒精度需要扩展。
-5. **存储媒体扩展点**：`steam://` 需要 `TVPRegisterStorageMedia`（`cpp/core/base/StorageIntf.cpp:479`）
+5. **存储媒体扩展点**：`steam://` 需要 `TVPRegisterStorageMedia`（`cpp/core/storage/StorageIntf.cpp:479`）
    加一套 `tTJSBinaryStream` 实现。
 6. **卸载**：要么让 `Plugins.unlink` 真调用 ncbind 的 Unregist，要么明确文档化为不支持卸载，
    并让各插件按“进程级永久注册”来设计（这也是 xp3filter/wutcwf 当前的实际假设）。
@@ -592,7 +592,7 @@ motionplayer 的 PSB 元数据层级、`transformOrder`、timeline `lastTime`、
   （单测只覆盖不依赖引擎的纯函数层）。
 - `layerExBTOA` 其余 7 个方法在真实图层上的像素结果（尤其 province 与 `overwrapRect`）。
 - motionplayer 修复后的 emote 路径（变量/时间线/五官）需要能解析的 E-mote PSB；
-  仓库自带的 `tests/data/emote/e-mote3.0バニラパジャマa.psb` 目前 `psbfile` 解析失败，
+  仓库自带的 `tests/unit/data/emote/e-mote3.0バニラパジャマa.psb` 目前 `psbfile` 解析失败，
   原因未定位。
 - windowEx 的空实现是否被某些游戏实际调用（缺窗口事件时游戏可能根本不走这些 API）。
 - `psd://` 图层流在真实 PSD 上的表现，以及 16bit PSD 的字节序分支。

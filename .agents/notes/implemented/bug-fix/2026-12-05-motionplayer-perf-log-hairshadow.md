@@ -73,15 +73,15 @@ note 后的 `volume-cap` 兜底。
 `envPlayerConvertEnabled` 打开。解包成目录运行会退回 `[next storage=00_01.ks]` 的开发路径并
 报 `Cannot open storage 00_01.ks`。
 
-无头复现已按 `tools/game-smoke` 规范落库：
+无头复现已按 `tests/smoke` 规范落库：
 
-- 数据：`tools/game-smoke/games/nekopara-vol0/{manifest.json,steps.json,README.md}`
+- 数据：`tests/smoke/games/nekopara-vol0/{manifest.json,steps.json,README.md}`
   （`game_dir` 为 `NEKOPARA-Vol.0`，登记 `data.xp3`、`patch.xp3` 的 SHA256）。
-- 跑法：`python tools/game-smoke/core/run_game.py nekopara-vol0 --source <安装目录>`；
+- 跑法：`python tests/smoke/core/run_game.py nekopara-vol0 --source <安装目录>`；
   工具参数一律命令行（`--game-root`/`--games-dir`），`KRKR_GAMES_DIR` 只是兜底。
 - 执行器补了 `eval`、`text` 动作（本作需要两次 `eval` 才能进入正篇），并把 `quit` 分支改成
   先取 `frame_hash` 再 `quit`（引擎收到 quit 后可能立刻关通道，原顺序会拿 BrokenPipe 报假失败）。
-- 一条命令入口 `tools/game-smoke/core/run_game.py`：准备副本 → 跑 steps → BMP 转 PNG
+- 一条命令入口 `tests/smoke/core/run_game.py`：准备副本 → 跑 steps → BMP 转 PNG
   （`core/bmp_image.py`，纯标准库，3.9 可用）→ 打印剧情位置/帧哈希/产物。
 - 规则变成工具行为：`core/private_copy.py` 是唯一的副本判定，`run_steps.py`、
   `run_game.py`、`headless_game_smoke.py run`、`krkr2_mcp.py`、`headless_checkpoint.py`、
@@ -128,7 +128,7 @@ note 后的 `volume-cap` 兜底。
    `cpp/`、`platforms/` 已无解析（`UIContractDriver.cpp` 于 34ec292 删除），从
    `imageops_repro.py`、`video_repro.py` 移除；`interaction_smoke.py` 的组件输入改为在报告里写
    `warnings` 说明驱动已不存在。
-4. **trace 测试**：新增 `tests/python/game-smoke/test_trace_tools.py`（12 例），覆盖
+4. **trace 测试**：新增 `tests/python/smoke/test_trace_tools.py`（12 例），覆盖
    `diff_exec_trace` 的解析/归一化、`headless_diff.describe_difference`、
    `headless_compare.layer_diff`、`headless_checkpoint` 与 `headless_playthrough` 的纯函数；
    `headless_probe`/`headless_mcp_probe`/`headless_determinism` 需起引擎，仍只由 ctest integration 覆盖。

@@ -74,9 +74,6 @@ tjs_uint8 TVP_GUID_KSDATAFORMAT_SUBTYPE_IEEE_FLOAT[16] = {
 };
 //---------------------------------------------------------------------------
 
-#include "DetectCPU.h"
-// #include "tvpgl_ia32_intf.h"
-
 //---------------------------------------------------------------------------
 // CPU specific optimized routine prototypes
 //---------------------------------------------------------------------------
@@ -85,11 +82,6 @@ extern void (*PCMConvertLoopInt16ToFloat32)(void *dest, const void *src,
 
 extern void (*PCMConvertLoopFloat32ToInt16)(void *dest, const void *src,
                                             size_t numsamples);
-
-#if 0
-extern void PCMConvertLoopInt16ToFloat32_sse(void * __restrict dest, const void * __restrict src, size_t numsamples);
-extern void PCMConvertLoopFloat32ToInt16_sse(void * __restrict dest, const void * __restrict src, size_t numsamples);
-#endif
 
 //---------------------------------------------------------------------------
 // Wave format convertion routines
@@ -104,19 +96,7 @@ static void TVPConvertFloatPCMTo16bits(tjs_int16 *output, const float *input,
 
     if(!downmix) {
         tjs_int total = channels * count;
-#if 0
-        bool use_sse =
-                (TVPCPUType & TVP_CPU_HAS_MMX) &&
-                (TVPCPUType & TVP_CPU_HAS_SSE) &&
-                (TVPCPUType & TVP_CPU_HAS_CMOV);
-
-        if(use_sse)
-            PCMConvertLoopFloat32ToInt16_sse(output, input, total);
-        else
-            PCMConvertLoopFloat32ToInt16(output, input, total);
-#else
         PCMConvertLoopFloat32ToInt16(output, input, total);
-#endif
     } else {
         float nc = 32768.0f / (float)channels;
         while(count--) {
@@ -329,20 +309,7 @@ static void TVPConvertIntegerPCMToFloat(float *output, const void *input,
         tjs_int total = channels * count;
 
         if(validbits == 16) {
-#if 0
-            // most popular
-            bool use_sse =
-                    (TVPCPUType & TVP_CPU_HAS_MMX) &&
-                    (TVPCPUType & TVP_CPU_HAS_SSE) &&
-                    (TVPCPUType & TVP_CPU_HAS_CMOV);
-
-            if(use_sse)
-                PCMConvertLoopInt16ToFloat32_sse(output, p, total);
-            else
-                PCMConvertLoopInt16ToFloat32(output, p, total);
-#else
             PCMConvertLoopInt16ToFloat32(output, p, total);
-#endif
         } else {
             // generic
             tjs_uint16 mask = ~((1 << (16 - validbits)) - 1);

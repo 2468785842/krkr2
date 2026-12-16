@@ -18,14 +18,14 @@ Windows、macOS、Android 的新改动仍需对应 CI；此前通过的商业游
 | FreeType | `core/visual/FreeTypeFontRasterizer.cpp`；默认压缩字体、内嵌 PNG 字形能力保留 |
 | JPEG、PNG、WebP、JXR、libbpg | `core/visual/Load*` 与 `GraphicsLoaderIntf.cpp`；任意游戏素材都可能使用，保留格式支持 |
 | xxHash、LZ4 | `RenderManager.cpp` 的纹理/像素缓存；xxHash 虽为 inline 调用，头文件依赖仍然有效 |
-| Vorbis、OpusFile、Opus、Ogg | `sound/VorbisWaveDecoder.cpp` 同时实现 Vorbis/Opus 解码；保留解码，移除未使用的 Vorbis 编码链接 |
+| Vorbis、OpusFile、Opus、Ogg | `sound/codec/VorbisWaveDecoder.cpp` 同时实现 Vorbis/Opus 解码；保留解码，移除未使用的 Vorbis 编码链接 |
 | OpenAL | `sound/backend/WaveMixer.cpp` 的音频设备；Android 还有 Oboe/miniaudio 路径，不能把这些视为无人使用的重复库 |
-| 7zip | 7z 归档读取和 `environ/XP3ArchiveRepack.cpp` 的重打包；不能因有 libarchive 就直接删除 |
-| libarchive、unrar | `base/UtilStreams.cpp`，实际编译目标是 `core_storage`；保留格式与解包接口，依赖归属已收回实际消费者 |
+| 7zip | 7z 归档读取和 `archive/xp3/XP3ArchiveRepack.cpp` 的重打包；不能因有 libarchive 就直接删除 |
+| libarchive、unrar | `storage/UtilStreams.cpp`，实际编译目标是 `core_storage`；保留格式与解包接口，依赖归属已收回实际消费者 |
 | XML、zlib、bzip2、liblzma、LZ4、zstd | libarchive 导入目标自身的传递依赖；不再靠 `base` 或配置模块偶然链接 |
 | nlohmann-json | 语言 JSON 与控制通道，见[宿主资源、语言与可写目录](host-resources.md) |
 | Blend2D/AsmJit | `plugins/layerExDraw` 的唯一绘制后端（所有平台，含 Windows）；旧 GDI+ 实现已删除。是插件能力，不是遗留的 Cocos 依赖 |
-| GLEW/OpenGL | 已清理：源码无 GL include 或 `gl*` 调用；`cpp/core/visual/CMakeLists.txt` 的 GLEW/OpenGL/GLES/EGL 链接已删除，`vcpkg.json` 相应清单项已移除；`visual/gl/`、`visual/ogl/` 已改名为 `visual/blend/`、`visual/texturecodec/`。macOS 现有 FFmpeg 仍可能传递链接 OpenGL.framework，不能据此声明最终产物完全无 GL 传递依赖（见 [纹理呈现](render-presentation.md#visual-构建依赖)） |
+| GLEW/OpenGL | 已清理：源码无 GL include 或 `gl*` 调用；`cpp/core/visual/CMakeLists.txt` 的 GLEW/OpenGL/GLES/EGL 链接已删除，`vcpkg.json` 相应清单项已移除；`visual/gl/`、`visual/ogl/` 已改名为 `visual/render/blend/`、`visual/image/texturecodec/`。macOS 现有 FFmpeg 仍可能传递链接 OpenGL.framework，不能据此声明最终产物完全无 GL 传递依赖（见 [纹理呈现](render-presentation.md#visual-构建依赖)） |
 | SDL3 | 独立桌面窗口、输入、手柄及宿主服务 |
 | GTK3 及其传递依赖 | Linux SDL3 的原生菜单、模态窗口与文件对话框；Windows 使用系统服务，不安装 GTK |
 | Cocos、GLFW、TIFF 等旧宿主闭包 | 历史行：Cocos 宿主已删除，macOS/Android 现用 SDL3 宿主；"仍使用"状态已过时，依赖清单以当前 CMake 为准（见[桌面运行时](native-runtime.md)、[macOS](macos-sdl3.md)、[Android](android-sdl3.md)） |
@@ -52,7 +52,7 @@ Windows/Apple 有 CNG/CommonCrypto 时读取自制 XAR 的 XML TOC；当前 Linu
 没有 XAR 必需的 MD5/SHA1 后端，因此返回“不支持”，这是原配置边界，不能仅凭装有 LibXml2 就声称支持 XAR。
 
 2026-12-06 后续：`uchardet` 已从 `vcpkg.json` 与 `core_base_module` 移除。
-`base/TextStream.cpp` 的统计检测换成 `base/TextEncoding.cpp` 的确定性检测（BOM、严格校验、
+`storage/text/TextStream.cpp` 的统计检测换成 `storage/text/TextEncoding.cpp` 的确定性检测（BOM、严格校验、
 候选打分），依赖只需已有的 Boost.Locale；规则与边界见[文本编码识别](text-encoding.md)。
 
 ## 实际测量SDK 数值来自 vcpkg 文件所有权清单，包含静态库、头文件、工具、许可证和构建辅助文件，
@@ -90,7 +90,7 @@ LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null xvfb-run -a \
 
 本轮 Linux 完整构建与 **121 项 CTest** 通过。新增编码探针通过真实 Layer 检查 WebP 有损、无损和 alpha，
 通过真实 OpenAL PCM 的 440 Hz 分量验证 Ogg/Vorbis 播放；默认 WAV 首缓冲探针保持原样。
-格式样本均为自制，见 `tools/game-smoke/repros/fixtures/codecs/`。静态归档消费者加入应用测试，依赖审计脚本当时加入 Python CI。
+格式样本均为自制，见 `tests/smoke/repros/fixtures/codecs/`。静态归档消费者加入应用测试，依赖审计脚本当时加入 Python CI。
 当时的原生 CI 同时保存 SDK 审计 JSON，供不同平台复查实际安装闭包。
 
 ## 下一批优先级

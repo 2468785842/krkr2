@@ -10,7 +10,7 @@ Status: implemented
 `input/InputModifiers.h/.cpp` 提供标准 C++ 的虚拟键常量与 `legacyShiftFlags(const KeyState&)`。
 读取当前状态但不消耗按下标记，保持 Shift=1、Alt=2、Ctrl=4、左键=8、右键=16。
 旧实现明确省略中键，本批不改变它，也不把事件的 repeat/double-click 位混入快照。
-引擎导出移到 `base/impl/SystemImpl.cpp`，声明、ABI、原有事件调用方不变；
+引擎导出移到 `system/impl/SystemImpl.cpp`，声明、ABI、原有事件调用方不变；
 编译期断言核对引擎标志位，Cocos 适配器核对六个共享 VK 值。
 System 与 environ 已有 core_input 链接，无新域依赖或第三方库。
 

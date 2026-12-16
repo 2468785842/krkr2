@@ -55,19 +55,19 @@ Needs: Python 3.11+、`krkr2`（`headless_diff.py` 等双引擎对拍需要两�
 ## 与其它目录的分工
 
 - 协议客户端 `krkr2_headless/`、`steps.json` 执行器与观测格式定义都在
-  [game-smoke/core](../game-smoke/core/README.md)，本目录只放"探测与比较"，不复制实现。
+  [tests/smoke/core](../../tests/smoke/core/README.md)，本目录只放"探测与比较"，不复制实现。
 - 跨后端对照的场景与删除条件见 [migration](../migration/README.md)；
   对拍用的事件字段（`C/R/N/B`）与本仓库 `TJS_TRACE_EXEC` 一致。
 - ctest 只注册了 `headless_probe`/`headless_determinism`/`headless_mcp_probe` 三个
   （`CMakeLists.txt` 的 integration 组），且需要 `KRKR2_ENABLE_HEADLESS_SMOKE=ON`；
-  其余脚本的纯逻辑由 `tests/python/game-smoke/test_trace_tools.py` 与
+  其余脚本的纯逻辑由 `tests/python/smoke/test_trace_tools.py` 与
   `test_window_parity.py` 覆盖，不做引擎级集成。
 
 ```sh
 python tools/trace/headless_probe.py --engine <krkr2> --output-dir out/headless
 python tools/trace/headless_diff.py --left <a> --right <b> --game <副本>/tslm --frames 300
 python tools/trace/window_parity.py --engine <krkr2> \
-    --game tools/game-smoke/repros/fixtures/blend-matrix \
+    --game tests/smoke/repros/fixtures/blend-matrix \
     --output-dir out/window-parity/blend-matrix --frames 30 --repeat 2
 python tools/trace/scene_matrix.py --check
 python tools/trace/text_parity.py --engine <krkr2> --game-root <副本>/tslm \
@@ -92,7 +92,7 @@ python tools/trace/text_parity.py --engine <krkr2> --game-root <副本>/tslm \
 
 `text_parity.py` 默认等候标题层出现后再步进 90 帧，可用 `--start-delay` 调整；`--lead` 默认 180 帧（点 start 后先推进的帧数，t30 记录）：tslm 的标题 crossfade 后对话文本要 ~150 帧才出现，60 帧时前 3 个采样区域还是空白、会被 `min_text_pixels` 判据直接判失败；需要别的时序仍可用 `--lead` 覆盖。
 `--gpu-stats` 开启引擎统计。对白图片不提供字形接管证据，另用
-`tools/game-smoke/repros/text_clip_alpha_repro.py --require-gpu` 核实。
+`tests/smoke/repros/text_clip_alpha_repro.py --require-gpu` 核实。
 
 档位（全部显式赋值，**父 shell 的值一个都不继承**；旧 `KRKR2_GPU_COPY`/`AUTHORITY`/`DROP_CPU`
 /`WARP_ALPHA` 已被引擎忽略，保留传参只为档名与历史报告对照）：
@@ -127,7 +127,7 @@ python3 tools/trace/gpu_authority_probe.py --merge \
 
 窗口对拍的用法与边界（需要桌面会话、宿主截帧后不退出、Retina 下窗口像素翻倍）见
 [游戏与交互测试 §窗口呈现对拍](../../docs/guides/game-testing.md#窗口呈现对拍有头)，
-场景覆盖情况见 `scene_matrix.json` 与 `tools/game-smoke/repros/fixtures/blend-matrix`。
+场景覆盖情况见 `scene_matrix.json` 与 `tests/smoke/repros/fixtures/blend-matrix`。
 窗口对拍在 macOS 固定走 SDL_GPU 呈现（`KRKR2_GPU_PRESENT` 忽略并提示，`KRKR2_GPU_PRESENT_FORCE_FAIL=1`
 可验证呈现失败 exit 1）；非 macOS 默认 SDL_Renderer 贴帧、`KRKR2_GPU_PRESENT=1` 选开（未验证）。
 夹具先复制到 `<output-dir>/scene-<label>` 再运行并断言仓库树不被污染（夹具带 `.gitignore`）。

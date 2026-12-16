@@ -39,7 +39,7 @@ CI 显式设置 `BUILD_TOOLS=OFF`、`KRKR2_ENABLE_SCRIPT_SMOKE=ON` 运行普通�
   菜单保留脚本对象，选择结果经引擎输入事件队列返回；普通按钮、勾选、可见性和禁用状态均由真实控件处理。
 - 控制台经统一日志输出（格式、级别与颜色见[日志输出](logging.md)）；Windows 另外安装原生调试器日志观察器。
   文件复制、外部 URL 打开和 PVRTC 解码也有独立实现，不依赖空桩或旧宿主单例。
-- 两平台共享 `visual/PVRTCDecoder.cpp` 的原有 2/4 bpp 解码算法和许可，保留既有像素行为。
+- 两平台共享 `visual/image/PVRTCDecoder.cpp` 的原有 2/4 bpp 解码算法和许可，保留既有像素行为。
   来源见[上游参考](../reference/upstream.md)。Linux 早期试用的现代 PowerVR 解码器已移除，
   不再保留两套算法或已发现的低位颜色差异。
 - 打包保留字体、语言、图标和许可；排除 Cocos 管理 UI 的 `img/`、`out_ui/`。
@@ -50,9 +50,9 @@ CI 显式设置 `BUILD_TOOLS=OFF`、`KRKR2_ENABLE_SCRIPT_SMOKE=ON` 运行普通�
 ```sh
 ctest --test-dir out/linux/release -N
 xvfb-run -a ctest --test-dir out/linux/release --output-on-failure --no-tests=error
-python3 tools/game-smoke/core/cli_smoke.py out/linux/release/bin/krkr2/krkr2 --host=sdl3
+python3 tests/smoke/core/cli_smoke.py out/linux/release/bin/krkr2/krkr2 --host=sdl3
 LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null xvfb-run -a \
-  python3 tools/game-smoke/repros/imageops_repro.py out/linux/release/bin/krkr2/krkr2 \
+  python3 tests/smoke/repros/imageops_repro.py out/linux/release/bin/krkr2/krkr2 \
   out/native-evidence/imageops
 ```
 
@@ -83,8 +83,8 @@ CI 在 Ubuntu 24.04 和 Windows 2022 构建两份 Release 包，商业游戏素�
 
 ## 平台实现布局
 
-`cpp/core/environ/Platform.h` 保留统一系统接口，系统实现位于
-`platform/Platform_windows.cpp`、`platform/Platform_linux.cpp` 和 `platform/Platform_macos.mm`（均相对 `cpp/core/environ/`）。
+`cpp/core/host/platform/Platform.h` 保留统一系统接口，系统实现位于
+`platform/Platform_windows.cpp`、`platform/Platform_linux.cpp` 和 `platform/Platform_macos.mm`（均相对 `cpp/core/host/`）。
 SDL 公共窗口、输入和呈现逻辑保留在 `sdl3/SdlHost.cpp`，公共接线保留在
 `sdl3/NativeServices.cpp`；平台目录 `sdl3/windows/`、`sdl3/linux/` 分别实现
 `HostServices.cpp`（可执行文件路径、可写配置目录和平台日志初始化）与 `NativeHost.cpp`（菜单和文件对话框）。

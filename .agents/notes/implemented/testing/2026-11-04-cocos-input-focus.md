@@ -53,7 +53,7 @@ job `126387751412` 已成功。Release、ENABLE_TESTS=ON、BUILD_TOOLS=OFF，
 
 ## Windows 原生焦点探针补验
 
-接续 `69d0c37`；`4e0c432` 增加独立的 `tools/game-smoke/repros/fixtures/focus/startup.tjs`、
+接续 `69d0c37`；`4e0c432` 增加独立的 `tests/smoke/repros/fixtures/focus/startup.tjs`、
 `focus_repro.py` 与 `win32_input.py`，不修改生产 C++。
 Windows UI 测试驱动仍默认关闭，手动 `pointer_contracts=true` 模式同时运行第三个场景。
 
@@ -69,8 +69,8 @@ A 键也通过 SendInput；触摸 begin/move/end 仍经 GLView，而不是物理
 先验证完整回调与新确认，最后要求正常退出、未强停；截图只来自 Cocos 帧缓冲。
 
 ```sh
-python -m unittest discover -s tests/python/game-smoke -p 'test_*.py' -v
-python -m py_compile tools/game-smoke/repros/focus_repro.py tools/game-smoke/drivers/win32/win32_input.py
+python -m unittest discover -s tests/python/smoke -p 'test_*.py' -v
+python -m py_compile tests/smoke/repros/focus_repro.py tests/smoke/drivers/win32/win32_input.py
 /tmp/krkr-dev-tools/bin/actionlint -shellcheck= .github/workflows/build-windows.yml
 git diff --check
 ```

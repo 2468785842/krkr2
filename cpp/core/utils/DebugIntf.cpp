@@ -27,7 +27,7 @@
 #endif // ENABLE_DEBUGGER
 
 #include "Application.h"
-#include "impl/SystemControl.h"
+#include "SystemControl.h"
 
 //---------------------------------------------------------------------------
 // global variables

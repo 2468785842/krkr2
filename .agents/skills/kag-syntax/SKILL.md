@@ -29,7 +29,7 @@ KAG3 是用 TJS 写的应用，不是引擎的一部分。引擎只负责解析 
 1. 本技能的三个子文件。
 2. KAG3 手册，本地缓存在 `.docs-cache/krkr2doc/docs/kag3doc/contents/`（由 `python tools/fetch-docs.py` 下载）。标签的参数表在 `Tags.html`；宏在 `Macro.html`；子程序在 `SubRoutine.html`；变量在 `Var.html`；TJS 与 KAG 的关系在 `TJSTips.html`。手册是日文原版。
 3. 标准 KAG3 的系统脚本，缓存 在 `.docs-cache/kag3/data/system/`，提交 `1f3ab30`。标签的实际行为看 `MainWindow.tjs` 的 `getHandlers()`；流程看 `Conductor.tjs`；插件基类看 `Plugin.tjs`。
-4. 引擎的解析逻辑 `cpp/core/kag/KAGParserEx.cpp`。宏、`if`/`ignore`、`jump`/`call`/`return` 和 `[iscript]` 都在这里处理。
+4. 引擎的解析逻辑 `cpp/core/script/kag/KAGParserEx.cpp`。宏、`if`/`ignore`、`jump`/`call`/`return` 和 `[iscript]` 都在这里处理。
 5. 真实项目的脚本（`games-local/<项目>/system/`，不入库）。只用来了解项目自己的扩展，不作为标准依据。
 
 ## 最小复现

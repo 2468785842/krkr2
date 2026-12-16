@@ -1,0 +1,131 @@
+#ifdef _MSC_VER
+#include <windows.h>
+#endif
+
+#include "TVPLog.h"
+#include <thread>
+#include "VideoOverlayProtocol.h"
+
+extern "C" {
+#include "libavcodec/avcodec.h"
+#include "libavformat/avformat.h"
+#include "libavfilter/avfilter.h"
+}
+
+#include "krffmpeg.h"
+#include "MsgIntf.h"
+#include "StorageIntf.h"
+#include "VideoOvlImpl.h"
+#include "KRMoviePlayer.h"
+#include "KRMovieLayer.h"
+
+#include "HostDecls.h"
+
+void GetVideoOverlayObject(tTJSNI_VideoOverlay *callbackwin, IStream *stream,
+                           const tjs_char *streamname, const tjs_char *type,
+                           uint64_t size, iTVPVideoOverlay **out) {
+    *out = new KRMovie::MoviePlayerOverlay;
+
+    if(*out)
+        static_cast<KRMovie::MoviePlayerOverlay *>(*out)->BuildGraph(
+            callbackwin, stream, streamname, type, size);
+}
+
+void GetVideoLayerObject(tTJSNI_VideoOverlay *callbackwin, IStream *stream,
+                         const tjs_char *streamname, const tjs_char *type,
+                         uint64_t size, iTVPVideoOverlay **out) {
+    *out = new KRMovie::MoviePlayerLayer;
+
+    if(*out)
+        static_cast<KRMovie::MoviePlayerLayer *>(*out)->BuildGraph(
+            callbackwin, stream, streamname, type, size);
+}
+
+void GetMixingVideoOverlayObject(tTJSNI_VideoOverlay *callbackwin,
+                                 IStream *stream, const tjs_char *streamname,
+                                 const tjs_char *type, uint64_t size,
+                                 iTVPVideoOverlay **out) {
+    *out = new KRMovie::MoviePlayerOverlay;
+
+    if(*out)
+        static_cast<KRMovie::MoviePlayerOverlay *>(*out)->BuildGraph(
+            callbackwin, stream, streamname, type, size);
+}
+
+void GetMFVideoOverlayObject(tTJSNI_VideoOverlay *callbackwin, IStream *stream,
+                             const tjs_char *streamname, const tjs_char *type,
+                             uint64_t size, iTVPVideoOverlay **out) {
+    *out = new KRMovie::MoviePlayerOverlay;
+
+    if(*out)
+        static_cast<KRMovie::MoviePlayerOverlay *>(*out)->BuildGraph(
+            callbackwin, stream, streamname, type, size);
+}
+
+static int AVReadFunc(void *opaque, uint8_t *buf, int buf_size) {
+    auto *stream = (TJS::tTJSBinaryStream *)opaque;
+    return stream->Read(buf, buf_size);
+}
+
+static int64_t AVSeekFunc(void *opaque, int64_t offset, int whence) {
+    auto *stream = (TJS::tTJSBinaryStream *)opaque;
+    switch(whence) {
+        case AVSEEK_SIZE:
+            return stream->GetSize();
+        default:
+            return stream->Seek(offset, whence & 0xFF);
+    }
+}
+
+bool TVPCheckIsVideoFile(const char *uri) {
+    TVPInitLibAVCodec();
+    std::unique_ptr<tTJSBinaryStream> stream{};
+    try {
+        tTJSBinaryStream *rawStream = TVPCreateStream(uri, TJS_BS_READ);
+        if(!rawStream) {
+            G_CoreLog.error("TVPCreateStream returned nullptr for {}", uri);
+            return false;
+        }
+        stream.reset(rawStream);
+    } catch(eTJSError &e) {
+        G_CoreLog.error("Error opening video file: {}", e.what());
+        return false;
+    }
+
+    int bufSize = 32 * 1024;
+    if(stream->GetSize() < bufSize) {
+        return false;
+    }
+    AVIOContext *pIOCtx = avio_alloc_context(
+        (unsigned char *)av_malloc(bufSize + AVPROBE_PADDING_SIZE),
+        bufSize, // internal Buffer and its size
+        false, // bWriteable (1=true,0=false)
+        stream.get(), // user data ; will be passed to our callback
+                      // functions
+        AVReadFunc,
+        nullptr, // Write callback function (not used in this example)
+        AVSeekFunc);
+    if(!pIOCtx) {
+        return false;
+    }
+    AVInputFormat *fmt = nullptr;
+    av_probe_input_buffer2(pIOCtx, &fmt, uri, nullptr, 0, 0);
+    bool ret = false;
+    if(fmt) {
+        AVFormatContext *ic = avformat_alloc_context();
+        ic->interrupt_callback.callback = nullptr;
+        ic->interrupt_callback.opaque = nullptr;
+        ic->pb = pIOCtx;
+        if(avformat_open_input(&ic, "", fmt, nullptr) == 0) {
+            if(avformat_find_stream_info(ic, nullptr) == 0) {
+                int vid = av_find_best_stream(ic, AVMEDIA_TYPE_VIDEO, -1, -1,
+                                              nullptr, 0);
+                if(vid >= 0)
+                    ret = true;
+            }
+        }
+        avformat_free_context(ic);
+    }
+    av_free(pIOCtx);
+    return ret;
+}

@@ -13,7 +13,7 @@
 #define TVP_IMAGEOPS_SSE2 1
 #endif
 
-namespace TVPImageOps {
+namespace krkr::imageops {
     namespace detail {
         int Channels(PixelFormat format) {
             switch(format) {
@@ -481,4 +481,4 @@ namespace TVPImageOps {
         }
         throw std::invalid_argument("ImageOps: unsupported interpolation");
     }
-} // namespace TVPImageOps
+} // namespace krkr::imageops

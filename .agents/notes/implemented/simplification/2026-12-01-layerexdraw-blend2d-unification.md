@@ -14,7 +14,7 @@ Blend2D（`blend2d/`）。两套实现的脚本 API 相同但能力差距很大�
 确认的 Blend2D 侧缺陷：
 
 1. `_drawPath` 的 `bounds` 从未赋值，`updateRect` 收到零面积矩形；
-   `tTJSNI_BaseLayer::Update`（`cpp/core/visual/LayerIntf.cpp:6347`）经
+   `tTJSNI_BaseLayer::Update`（`cpp/core/visual/layer/LayerIntf.cpp:6347`）经
    `TVPIntersectRect` 得到空交集直接 return。除 `clear()` 外所有绘制都不触发图层刷新。
 2. `draw()` 中 `context->setStrokeOptions` 被注释，只有线宽生效；
    `lineJoin` 映射后又被 `pen->strokeOptions.join = (LineJoin)(tjs_int)var` 覆盖成
@@ -81,7 +81,7 @@ Blend2D（`blend2d/`）。两套实现的脚本 API 相同但能力差距很大�
   --no-tests=error` → 111/111 通过。
 - `python scripts/check_core_module_deps.py` → 通过。
 - 真实游戏：`<GAME_ROOT>`（`tslm` 样本）经
-  `tools/game-smoke/core/game_smoke.py prepare` 复制到 `out/game-smoke/layerex-01`
+  `tests/smoke/core/game_smoke.py prepare` 复制到 `out/game-smoke/layerex-01`
   （只改这份副本的 `AfterStartup.tjs`，使其每次请求都写 KAG 快照）。
   - 确认该游戏走 layerExDraw：`data.xp3` 内含 `Plugins.link("layerExDraw.dll")` 与
     KAG `drawTextToLayer` 中的 `typeof lay.drawPathString != "undefined"` 分支；
@@ -109,7 +109,7 @@ Blend2D（`blend2d/`）。两套实现的脚本 API 相同但能力差距很大�
   `drawImage` 绘制记录矢量图是近似。
 - `drawImage` 加载图片走 Blend2D 内置编解码器（BMP/JPEG/PNG/QOI），GIF/TIFF/ICO/WMF/EMF
   不可用。引擎自带解码器尚未接入（代码内已有 TODO 注释）。
-  引擎原生格式表见 `cpp/core/visual/GraphicsLoaderIntf.cpp:169-207`：BMP/DIB、PNG、
+  引擎原生格式表见 `cpp/core/visual/loader/GraphicsLoaderIntf.cpp:169-207`：BMP/DIB、PNG、
   JPEG/JIF、TLG/TLG5/TLG6、WebP、JXR、BPG、PVR。接入引擎能补上 TLG 系列、WebP、JXR、
   BPG、PVR、DIB，但**补不上 GIF/TIFF/ICO**——引擎同样不支持这些。
   接入有两条路线：`TVPLoadGraphic`（`GraphicsLoaderIntf.cpp:1878`，约 15 行，但会经图形

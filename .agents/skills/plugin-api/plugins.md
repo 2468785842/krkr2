@@ -61,7 +61,7 @@
 
 **名字写错不会报错，而是悄悄退化成 `crossfade`。** 引擎找不到对应的转场时，只在第一次显示一条警告
 `[Warning] Cannot find transition handler: <名字>`，然后用 `crossfade` 代替
-（`cpp/core/visual/TransIntf.cpp:322-343`）。实测 `[trans method="Wave"]`（大写 W）就是这样：
+（`cpp/core/visual/transition/TransIntf.cpp:322-343`）。实测 `[trans method="Wave"]`（大写 W）就是这样：
 `wave` 才是注册的名字，`Wave` 触发了警告并改用 `crossfade`。
 
 所以不能用"脚本没有报错"来判断转场名是否正确，要在日志里找这条警告。

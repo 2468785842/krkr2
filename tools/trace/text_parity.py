@@ -12,7 +12,7 @@
   2. 对话文本出现（dialog_text 非空），且文字区域里有足够多的非背景像素，
      避免"两边都是空白"这种假通过（这是空白帧判据，不区分文字与背景图）。
   3. 文字区域 max_delta <= --max-delta，且差值超过 --count-threshold 的像素数为 0。
-  4. 证据分级（t44，见 tools/game-smoke/core/backend_evidence.py）：
+  4. 证据分级（t44，见 tests/smoke/core/backend_evidence.py）：
      - 硬件侧 stderr 出现 `[gpu] 接管 <文字算子>` → 证据级别 gpu，可以声称 GPU 分支自证；
      - 没有接管行，但引擎记录了 `[text] route=…`（软件路径选择）→ 证据级别 software，
        像素判据照样生效，只是不能声称覆盖了 GPU 分支（CPU-only 的 CI 就是这种情况）；
@@ -37,10 +37,10 @@ import os
 import sys
 from pathlib import Path
 
-# 路径引导：本文件在 tools/trace 下，公共客户端与像素工具在 game-smoke/core。
-_TOOLS = Path(__file__).resolve().parents[1]
-for _sub in ("game-smoke/core", "trace"):
-    _path = str(_TOOLS / _sub)
+# 路径引导：本文件在 tools/trace 下，公共客户端与像素工具在 tests/smoke/core。
+_REPO = Path(__file__).resolve().parents[2]
+_TOOLS = _REPO / "tools"
+for _path in (str(_REPO / "tests" / "smoke" / "core"), str(_TOOLS / "trace")):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
@@ -50,7 +50,7 @@ from krkr2_headless import HeadlessClient, HeadlessError  # noqa: E402
 from console_io import ensure_utf8_console  # noqa: E402
 from private_copy import check_private_copy  # noqa: E402
 
-# 文字合成相关的方法名，取自 cpp/core/visual/impl/LayerBitmapImpl.cpp 的
+# 文字合成相关的方法名，取自 cpp/core/visual/layer/LayerBitmapImpl.cpp 的
 # InternalBlendText：默认路径 ApplyColorMap，_d/_a 变体，alpha 层上的
 # RemoveOpacity，以及 GPU 快速路径的 AlphaBlend_a。
 TEXT_METHODS = (

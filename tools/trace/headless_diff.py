@@ -14,10 +14,10 @@ Exits 0 when every compared frame matches, 1 on the first divergence, 2 when a
 side fails to start.
 """
 
-# Path bootstrap: this file lives in a subdirectory of tools/game-smoke.
+# Path bootstrap: imports from tests/smoke; this file lives in tools/trace.
 import sys as _sys
 import pathlib as _pathlib
-_ROOT = _pathlib.Path(__file__).resolve().parents[1] / "game-smoke"
+_ROOT = _pathlib.Path(__file__).resolve().parents[2] / "tests" / "smoke"
 for _sub in ("core", "repros", "drivers/win32", "drivers/x11"):
     _p = str(_ROOT / _sub)
     if _p not in _sys.path:

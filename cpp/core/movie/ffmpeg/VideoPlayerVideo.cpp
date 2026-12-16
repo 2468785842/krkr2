@@ -14,7 +14,7 @@ extern "C" {
 #include "RenderFlags.h"
 
 NS_KRMOVIE_BEGIN
-using namespace RenderManager;
+using namespace RenderFlags;
 
 class CDVDMsgVideoCodecChange : public CDVDMsg {
 public:

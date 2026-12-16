@@ -8,9 +8,9 @@
 // 模板能力（StencilCapability / StencilCompare）与纯 CPU 权威标记都在 sdl3 后端
 // 的**声明型**头里（不拉 SDL 头）。其它宿主没有这个后端时 HasStencil 恒 false，
 // 插件按"无模板能力"回退精确路径。
-#if __has_include("sdl3/SdlGpuRenderManager.h")
-#include "sdl3/SdlGpuRenderManager.h"
-#include "sdl3/EnvSwitch.h"
+#if __has_include("SdlGpuRenderManager.h")
+#include "SdlGpuRenderManager.h"
+#include "EnvSwitch.h"
 #define KRKR2_MOTION_HAVE_SDLGPU_CAPABILITY 1
 #endif
 

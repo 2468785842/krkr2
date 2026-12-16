@@ -29,7 +29,7 @@ Player（`motion/body_parts/...` 这类交叉引用）只在 `!emoteLikePrepare`
 - 子 Player 每帧补一次 `syncParameterEntriesFromVariablesLike_sdl3()`。
 
 验证：正篇角色完整入画，比例位置与正常立绘一致（修复前 1.8 倍、头部被裁）；仓库样例
-`tests/data/emote/e-mote3.0バニラパジャマa.psb` 从 0 个图标项变为 28 个。
+`tests/unit/data/emote/e-mote3.0バニラパジャマa.psb` 从 0 个图标项变为 28 个。
 
 ## 二、参数表来源与 `parameterize` 索引
 
@@ -108,7 +108,7 @@ stash 本修复的两份文件构建 baseline）三次抓帧落在完全相同�
 ## 四、测试与命令（更正过期数字）
 
 - `motionplayer_blink_tests` 实际是 **37 个用例 / 413 个断言**（旧记录的 18/18 不成立）。
-  直接运行 `out/windows/debug/tests/unit-tests/plugins/motionplayer/motionplayer_blink_tests.exe`。
+  直接运行 `out/windows/debug/tests/unit/plugins/motionplayer/motionplayer_blink_tests.exe`。
 - `ctest -R motionplayer` 匹配不到用例：测试按 Catch2 **逐用例名**注册，二进制名不是用例名
   （加 `--no-tests=error` 时 exit 8）。正确用法是按序号：`ctest -I 155,191`（blink，37 个）
   与 `ctest -I 151,154`（snapshot，4 个）。

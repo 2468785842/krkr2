@@ -5,7 +5,7 @@ Status: implemented
 ## 问题与证据
 
 在 `1fddb56` 加资源/XML 拆分的 dirty 工作区，用 Windows Debug 普通构建运行
-`tools/game-smoke/repros/imageops_repro.py`。`KRKR2_ENABLE_UI_TEST_DRIVER=OFF`；
+`tests/smoke/repros/imageops_repro.py`。`KRKR2_ENABLE_UI_TEST_DRIVER=OFF`；
 桌面实际编译定义 `KRKR2_USE_COCOS_UI=0`（旧 cache 的 ON 条目不代表当前目录变量和编译命令）。
 
 软件场景正常退出，OpenGL 场景在 ready 前以 `0xC0000005` 退出。
@@ -39,7 +39,7 @@ PDB SHA-256 为 `8a8dabe4f3bccfc00f3c1227ab729894e1dd7740e535d9684b9fafcd7bedb4d
 
 ## 实现
 
-- `visual/RenderManager.cpp` 的内建注册器显式引用软件与 OpenGL 工厂。
+- `visual/render/RenderManager.cpp` 的内建注册器显式引用软件与 OpenGL 工厂。
   `ogl/RenderManager_ogl.cpp` 提供实际创建函数，避免依赖静态对象被偶然拉入最终链接。
   注册时不创建管理器或访问 GL context。
 - `impl/LayerBitmapImpl.h` 的 Bitmap 从 nullptr 开始，派生构造失败时可安全展开。

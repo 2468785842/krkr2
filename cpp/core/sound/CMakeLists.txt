@@ -4,26 +4,24 @@ project(core_sound_module LANGUAGES CXX)
 set(SOUND_PATH ${CMAKE_CURRENT_LIST_DIR})
 set(SOUND_SOURCE_FILES
     ${SOUND_PATH}/CDDAIntf.cpp
-    ${SOUND_PATH}/FFWaveDecoder.cpp
-    ${SOUND_PATH}/MathAlgorithms.cpp
     ${SOUND_PATH}/MIDIIntf.cpp
-    ${SOUND_PATH}/PhaseVocoderDSP.cpp
-    ${SOUND_PATH}/PhaseVocoderFilter.cpp
     ${SOUND_PATH}/SoundBufferBaseIntf.cpp
-    ${SOUND_PATH}/VorbisWaveDecoder.cpp
-    ${SOUND_PATH}/WaveFormatConverter.cpp
-#    ${SOUND_PATH}/WaveFormatConverter_SSE.cpp
     ${SOUND_PATH}/WaveIntf.cpp
     ${SOUND_PATH}/WaveLoopManager.cpp
     ${SOUND_PATH}/WaveSegmentQueue.cpp
-#    ${SOUND_PATH}/xmmlib.cpp
+
+    ${SOUND_PATH}/codec/FFWaveDecoder.cpp
+    ${SOUND_PATH}/codec/VorbisWaveDecoder.cpp
+    ${SOUND_PATH}/codec/WaveFormatConverter.cpp
+
+    ${SOUND_PATH}/dsp/MathAlgorithms.cpp
+    ${SOUND_PATH}/dsp/PhaseVocoderDSP.cpp
+    ${SOUND_PATH}/dsp/PhaseVocoderFilter.cpp
+    ${SOUND_PATH}/dsp/RealFFT.cpp
 
     ${SOUND_PATH}/backend/CDDAImpl.cpp
     ${SOUND_PATH}/backend/MIDIImpl.cpp
     ${SOUND_PATH}/backend/SoundBufferBaseImpl.cpp
-#    ${SOUND_PATH}/backend/tvpsnd.c
-    ${SOUND_PATH}/backend/tvpsnd.cpp
-#    ${SOUND_PATH}/backend/tvpsnd.idl
     ${SOUND_PATH}/backend/WaveImpl.cpp
     ${SOUND_PATH}/backend/WaveMixer.cpp
     ${SOUND_PATH}/backend/WaveMixerConverter.cpp
@@ -32,6 +30,8 @@ set(SOUND_SOURCE_FILES
 set(SOUND_HEADERS_DIR
     ${SOUND_PATH}/
     ${SOUND_PATH}/backend
+    ${SOUND_PATH}/codec
+    ${SOUND_PATH}/dsp
 )
 
 if(ANDROID)
@@ -49,6 +49,7 @@ krkr2_target_include_environ_headers(${PROJECT_NAME})
 target_include_directories(${PROJECT_NAME} PRIVATE
     ${KRKR2_CORE_DIR}/movie
     ${KRKR2_CORE_DIR}/movie/ffmpeg
+    ${KRKR2_CORE_DIR}/movie/player
 )
 
 find_package(Vorbis CONFIG REQUIRED)

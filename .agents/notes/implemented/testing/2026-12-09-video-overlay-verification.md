@@ -22,9 +22,9 @@ t8 的全量回归里视频叠加层拿不到可判读数据：`KRKR2_CAPTURE` �
 | 能力 | 实现 |
 |---|---|
 | 截帧含 overlay | `KRKR2_CAPTURE_OVERLAY`（默认关）：软件路径在 renderer 目标纹理上按同一 letterbox 比例补画 `video->picture` 与虚拟光标；GPU 路径在 `CaptureGpu` 的 `PresentHandleInto` 之后复用 `DrawVideoGpu`/`DrawCursorGpu`（目标换成离屏 RGBA8） |
-| 不依赖 Timer 的夹具 | `tools/game-smoke/repros/fixtures/video-overlay/startup.tjs`：启动即 `open+play`，无 Timer |
-| 无 ffmpeg 的素材 | `tools/game-smoke/core/raw_yv12_avi.py`：现场写 raw YV12 AVI，左半/右半各一色，便于断言"画在哪、什么颜色" |
-| 一条命令验证 | `tools/game-smoke/repros/video_overlay_repro.py`（已注册 ctest `video-overlay-runtime`） |
+| 不依赖 Timer 的夹具 | `tests/smoke/repros/fixtures/video-overlay/startup.tjs`：启动即 `open+play`，无 Timer |
+| 无 ffmpeg 的素材 | `tests/smoke/core/raw_yv12_avi.py`：现场写 raw YV12 AVI，左半/右半各一色，便于断言"画在哪、什么颜色" |
+| 一条命令验证 | `tests/smoke/repros/video_overlay_repro.py`（已注册 ctest `video-overlay-runtime`） |
 | 走窗口对拍 | `window_parity.py --env KRKR2_CAPTURE_OVERLAY=1 --window-max-delta 80 --window-max-ratio 0.01` |
 
 ## 手工容器格式的坑（按规范直觉推理会错）

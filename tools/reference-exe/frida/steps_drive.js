@@ -1,6 +1,6 @@
 // steps_drive.js — 通用 steps.json 执行器（原版 exe 侧）。
 //
-// 同一个 steps.json 既驱动本仓库引擎（tools/game-smoke/core/run_steps.py），
+// 同一个 steps.json 既驱动本仓库引擎（tests/smoke/core/run_steps.py），
 // 也驱动原版 exe（tools/reference-exe/frida/steps_run.py）。本文件只做原版侧执行：
 // 捕获插件导出表取 TVPExecuteExpression，在消息泵线程上按步骤跑 TJS。
 //
@@ -14,7 +14,7 @@ var exporter = null, fns = { exec: null, alloc: null };
 var pumpTid = 0, pending = null, hooking = {};
 var cfg = (typeof __CFG__ === 'object' && __CFG__) ? __CFG__ : {};
 var allSteps = Array.isArray(cfg.steps) ? cfg.steps : [];
-// 步骤级过滤，与 tools/game-smoke/core/run_steps.py 同一字段语义：
+// 步骤级过滤，与 tests/smoke/core/run_steps.py 同一字段语义：
 // `only` 为 "engine" 的步骤只在仓库引擎执行（例如只有本引擎需要的 E-mote 解密种子），
 // "reference" 的只在原版执行；缺省两侧都跑。
 var steps = allSteps.filter(function(s){

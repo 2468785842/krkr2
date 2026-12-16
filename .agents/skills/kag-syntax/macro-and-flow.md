@@ -22,10 +22,10 @@
 - **`&` 开头的属性值**：按 TJS 式求值。`[t n=&(1+2)]` 时 `mp.n` 为 3（实测）。
 - 宏可以嵌套，但不能引用它自己（手册）。
 - **宏内不能有标签行**（`*label`）。实测写了会报错，脚本停在宏定义处；
-  判定位置在 `cpp/core/kag/KAGParserEx.cpp:1123-1124`。
+  判定位置在 `cpp/core/script/kag/KAGParserEx.cpp:1123-1124`。
 - `[erasemacro name=...]` 删除宏。
 
-宏是在引擎里展开的，不是在 KAG3 的脚本里。依据：`cpp/core/kag/KAGParserEx.cpp:1624-1644`
+宏是在引擎里展开的，不是在 KAG3 的脚本里。依据：`cpp/core/script/kag/KAGParserEx.cpp:1624-1644`
 把 `macro`、`endmacro`、`erasemacro` 列为引擎直接处理的特殊标签。
 
 ## 标签
@@ -34,7 +34,7 @@
 
 - `|` 后面是页面名，用于栞（存档）和「既読」（已读）记录。带页面名的标签是可以存档的位置。
 - `[jump]` 和 `[call]` 的 `target` 指向 `*` 后面的名字，包含 `*`。
-- 引擎扫描到标签行时记录当前位置。依据：`cpp/core/kag/KAGParserEx.cpp:1121-1133`。
+- 引擎扫描到标签行时记录当前位置。依据：`cpp/core/script/kag/KAGParserEx.cpp:1121-1133`。
 - 宏内不能有标签行，见上一节。
 
 ## 跳转与子程序
@@ -57,7 +57,7 @@
 | `[return]` | 从子程序返回，弹出调用栈 |
 | `[return storage=... target=...]` | 不回到调用处，而是回到指定位置 |
 
-依据：手册 `SubRoutine.html`；`cpp/core/kag/KAGParserEx.cpp:1960`（`jump`）、`:1991`（`call`）、`:2025`（`return`）。
+依据：手册 `SubRoutine.html`；`cpp/core/script/kag/KAGParserEx.cpp:1960`（`jump`）、`:1991`（`call`）、`:2025`（`return`）。
 
 手册里要特别注意的几点：
 
@@ -82,7 +82,7 @@
 ```
 
 - `if`、`elsif`、`ignore` 的 `exp` 都是**必填**。省略 `exp` 时引擎报语法错误
-  `Syntax error.'[' match to ']' ...`。依据：`cpp/core/kag/KAGParserEx.cpp:1768-1769`；实测。
+  `Syntax error.'[' match to ']' ...`。依据：`cpp/core/script/kag/KAGParserEx.cpp:1768-1769`；实测。
 - `ignore` 是 `if` 的反义：`exp` 为真时跳过中间的内容，为假时执行（实测）。
 - 这两组标签由引擎处理，不经过 KAG3 的标签处理函数。
 
@@ -99,7 +99,7 @@
 - 所以在 `exp` 里直接写没有传入的属性名会出错。例如 `[eval exp="typeof loop"]` 抛出
   `Member "loop" does not exist`（实测）。读标签属性要通过处理函数的 `elm`，读宏属性要通过 `mp`。
 - `exp` 里可以写多条语句，用 `;` 或逗号分隔都可以（实测）。
-- `[iscript]` 的内容由引擎切出来，再交给 KAG3 执行。依据：`cpp/core/kag/KAGParserEx.cpp:1155-1173`
+- `[iscript]` 的内容由引擎切出来，再交给 KAG3 执行。依据：`cpp/core/script/kag/KAGParserEx.cpp:1155-1173`
   识别 `[iscript]` 到 `[endscript]`；`MainWindow.tjs:2614-2627` 的 `onConductorScript` 执行它。
 - **`[iscript]` 的内容必须从下一行开始。** 写成一行 `[iscript]f.m=6;[endscript]` 会出错，
   连它前面的标签都不能正常执行（实测）。正确写法：

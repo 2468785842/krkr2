@@ -140,7 +140,7 @@ python3.13 external/Ciallang/tests/run_tjs_tests.py --engine out/macos/ciallang-
 - 宿主构建目录 `out/macos/ciallang`：Debug、full scope、`ENABLE_TESTS=ON`、
   `KRKR2_ENABLE_CIALLLANG=ON`。SDK 构建目录 `out/macos/ciallang-sdk` 带 CLI 与测试。
 - 无头对拍：`headless_playthrough.py play/replay`、`headless_compare.py`、
-  `tools/game-smoke/core/headless_game_smoke.py prepare/run`。
+  `tests/smoke/core/headless_game_smoke.py prepare/run`。
 - 真实游戏副本一律由 `prepare` 生成；原始 `~/Documents/tslm` 不改。
 
 

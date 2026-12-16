@@ -25,7 +25,7 @@ Status: implemented — 虚拟条目与模块名归一生效；动态链接已�
 
 ### 2. 虚拟存储条目
 
-`cpp/core/base/StorageIntf.{h,cpp}` 新增 `TVPRegisterVirtualStorageFile` /
+`cpp/core/storage/StorageIntf.{h,cpp}` 新增 `TVPRegisterVirtualStorageFile` /
 `TVPIsVirtualStorageFile` / `TVPGetVirtualStorageFilesAt` / `TVPClearVirtualStorageFiles`。
 表是通用设施，不含插件语义：键为规范化并小写后的全名，锁用独立临界区。
 

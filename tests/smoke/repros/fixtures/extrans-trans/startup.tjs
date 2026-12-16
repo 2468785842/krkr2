@@ -1,0 +1,122 @@
+// No commercial scripts or assets.
+//
+// The scene only builds the geometry: one band per transition name, each a
+// same-size holder (ltOpaque destination) with a solid-colour transitioning
+// layer and a hidden solid-colour transition source. The driver
+// (tests/smoke/repros/extrans_trans_repro.py) links the two plugin modules
+// over RPC, starts every transition with a per-name option table, steps frames
+// and re-updates the layers, then screenshots. A name that fails to register
+// raises from beginTransition; a band that never changes means the provider's
+// Process() never produced pixels.
+//
+// Geometry follows sd-transition: destination, layer and source are the same
+// size and the target rect starts at (0,0) for every band.
+
+const WIDTH = 240;
+const BAND_H = 60;
+
+// [transition name] — every provider registered by extrans.dll and extNagano.dll.
+// Parsed by tests/smoke/repros/extrans_trans_repro.py (TRANS_NAMES).
+const TRANS_NAMES = [
+    ["wave"],
+    ["mosaic"],
+    ["turn"],
+    ["rotatezoom"],
+    ["rotatevanish"],
+    ["rotateswap"],
+    ["ripple"],
+    ["3duniversal"],
+    ["blurfade"],
+    ["scanline"],
+    ["zoomfade"],
+    ["rgbfade"],
+    ["spin"],
+    ["flutter"],
+    ["book"],
+    ["imagewipe"],
+    ["honeyturn"],
+    ["morphing"],
+    ["multiripple"]
+];
+
+const HEIGHT = BAND_H * TRANS_NAMES.count;
+
+global.layers = [];
+global.transitions = [];
+global.bandLayers = [];   // [index] -> [tl, ts] per band
+
+global.win = new Window();
+win.caption = "Krkr2 extrans / extNagano transitions";
+win.setSize(WIDTH, HEIGHT);
+win.visible = true;
+
+global.root = new Layer(win, null);
+root.setSize(WIDTH, HEIGHT);
+root.setImageSize(WIDTH, HEIGHT);
+root.type = ltOpaque;
+root.visible = true;
+layers.add(root);
+root.colorRect(0, 0, WIDTH, HEIGHT, 0x101820, 255);
+
+const SRC1_COLOR = 0x2050e0;
+const SRC2_COLOR = 0xe05020;
+
+for(var i = 0; i < TRANS_NAMES.count; ++i) {
+    var top = i * BAND_H;
+
+    var holder = new Layer(win, root);      // destination the band blends into
+    holder.left = 0;
+    holder.top = top;
+    holder.setSize(WIDTH, BAND_H);
+    holder.setImageSize(WIDTH, BAND_H);
+    holder.type = ltOpaque;
+    holder.visible = true;
+    layers.add(holder);
+
+    var tl = new Layer(win, holder);        // the transitioning layer
+    tl.left = 0;
+    tl.top = 0;
+    tl.setSize(WIDTH, BAND_H);
+    tl.setImageSize(WIDTH, BAND_H);
+    tl.type = ltOpaque;
+    tl.visible = true;
+    layers.add(tl);
+    tl.colorRect(0, 0, WIDTH, BAND_H, SRC1_COLOR, 255);
+
+    var ts = new Layer(win, holder);        // transition source, never drawn
+    ts.setSize(WIDTH, BAND_H);
+    ts.setImageSize(WIDTH, BAND_H);
+    ts.visible = false;
+    layers.add(ts);
+    ts.colorRect(0, 0, WIDTH, BAND_H, SRC2_COLOR, 255);
+    bandLayers.add([tl, ts]);
+}
+
+// Per-name option tables, as two parallel arrays (TRANS_NAMES order). `time` is
+// mandatory for every handler; ripple also validates rwidth/maxdrift. Rule-less
+// defaults are used for the rest so the smoke only checks "provider runs and
+// writes pixels", not visual fidelity.
+global.transNames = [];
+global.transOptions = [];
+for(var i = 0; i < TRANS_NAMES.count; ++i) {
+    var transName = TRANS_NAMES[i][0];
+    var opt = new Dictionary();
+    opt["time"] = 4000;
+    if(transName == "ripple") { opt["rwidth"] = 32; opt["maxdrift"] = 16; }
+    // 3duniversal / imagewipe require a rule image; any layer object works.
+    if(transName == "3duniversal" || transName == "imagewipe")
+        opt["rule"] = bandLayers[i][1];
+    transNames.add(transName);
+    transOptions.add(opt);
+}
+
+// The driver calls this once per band after Plugins.link.
+global.startOne = function(index, name) {
+    var tl = bandLayers[index][0];
+    var ts = bandLayers[index][1];
+    tl.beginTransition(name, false, ts, transOptions[index]);
+    transitions.add(tl);
+    return true;
+};
+
+    // 3duniversal / imagewipe require a rule image; any layer object works.

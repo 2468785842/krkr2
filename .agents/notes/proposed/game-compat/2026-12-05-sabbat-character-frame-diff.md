@@ -95,7 +95,7 @@ Status: proposed
 - **例外**：`patch.xp3` 有 6 个**扁平同名但字节不同**的 TLG（めぐる `1503`/`0_1503`，
   太一 `747`/`893`/`0_747`/`0_893`），loose 树无副本；`patch2/3/4.xp3` 无 fgimage 条目。
 - **归属：资产/打包问题，不是引擎查找顺序问题。** 引擎 auto path 语义与 upstream 一致
-  （后注册覆盖先注册：`cpp/core/base/StorageIntf.cpp:884-981` 的 `TVPRebuildAutoPathTable` 按
+  （后注册覆盖先注册：`cpp/core/storage/StorageIntf.cpp:884-981` 的 `TVPRebuildAutoPathTable` 按
   `TVPAutoPathList` 顺序登记，`cpp/core/tjs2/tjsHashSearch.h:232-257` 同 key 覆盖）。零售按
   `../../../../games-local/sabbat`（后注册优先）、`:221-223`
   （`Storages.tjs` 先行）、`:225-226`（patch 在其后）命中 `archive://patch.xp3/<名>`
@@ -113,11 +113,11 @@ Status: proposed
 - **现象**：窗口模式每 3.6 s 打印一次 `Rebuilding Auto Path Table`，`found` 由 49299 涨到
   183820，45 s 仍未过启动画面；headless 只重建一次且 `0ms`。
 - **机制**：应用失焦触发 `OnCompact(TVP_COMPACT_LEVEL_DEACTIVATE)`
-  （`cpp/core/environ/Application.cpp:786-805`）清空自动路径表
-  （`cpp/core/base/StorageIntf.cpp:770-777`），下次查找整表重建；而裸名解析依赖的递归扫描
+  （`cpp/core/host/app/Application.cpp:786-805`）清空自动路径表
+  （`cpp/core/storage/StorageIntf.cpp:770-777`），下次查找整表重建；而裸名解析依赖的递归扫描
   `TVPAddNestedAutoPathEntries` 每次要遍历整棵 47886 文件，单次 3.6 s。清一次扫一遍，游戏
   永远走不出启动阶段。
-- **修复**：递归扫描结果按目录缓存（`cpp/core/base/StorageIntf.cpp:829-880`）。运行期目录
+- **修复**：递归扫描结果按目录缓存（`cpp/core/storage/StorageIntf.cpp:829-880`）。运行期目录
   内容不变，故缓存无需失效。单次重建降到 511 ms。
 - **验证**：窗口模式恢复 ATTENTION → 标题（五角色 E-mote）→ START → 正片；推进后日志出现
   `秀明a_1017` / `秀明a_1876` / `秀明a_1785` 与对应 `_0_` 差分图，与 headless 一致，无错误；
@@ -187,11 +187,11 @@ out/windows/debug/bin/krkr2/krkr2.exe --game games-local/sabbat -readencoding=Sh
 
 ## 十、2026-12-06 无头 game-smoke 回归
 
-新增 `tools/game-smoke/games/sabbat/` 数据条目（解包树形态），一条命令跑通「启动 → 标题 →
+新增 `tests/smoke/games/sabbat/` 数据条目（解包树形态），一条命令跑通「启动 → 标题 →
 START → `001.共通－オナニーマスター.ks` `*chapter11:107`」，22 步全过、退出码 0：
 
 ```sh
-python tools/game-smoke/core/run_game.py sabbat --source games-local/sabbat
+python tests/smoke/core/run_game.py sabbat --source games-local/sabbat
 ```
 
 - 位置（`world_object.player.*`，`eval` 记进报告）：`5 → 29 → 53 → 107`，
@@ -214,7 +214,7 @@ python tools/game-smoke/core/run_game.py sabbat --source games-local/sabbat
 | 仅 `-readencoding=Shift_JIS` | 立绘正常 |
 | 两者都有（12-05 驱动口径） | 立绘正常 |
 
-即 `cpp/core/base/TextStream.cpp:50-63` 的 uchardet 自动识别对本作至少一个文本素材判定错误，
+即 `cpp/core/storage/text/TextStream.cpp:50-63` 的 uchardet 自动识别对本作至少一个文本素材判定错误，
 图层建出来但没有像素。该参数不是「只给原版 exe」的口径：解包树无 BOM 时同样需要，当时写进
 `steps.json` 的 `engine_args`。待查：具体哪个文件被误判（候选 `fgimage/８－秀明/*_info.txt` 一类），
 以及误判是否影响其他立绘与贴图。
@@ -241,6 +241,6 @@ python tools/game-smoke/core/run_game.py sabbat --source games-local/sabbat
 - `run_steps.py` 透传 `steps.json` 的 `engine_args`、落盘 `engine.err.log`；`wait_layer` 超时改判失败
   （此前静默通过，后续点击落空才报错）。
 - `krkr2_headless.client.__exit__` 容忍显式 `quit` 之后的 `OSError`（此前会把整轮结果变成 traceback）。
-- 单测 86 项通过：`python -m unittest discover -s tests/python/game-smoke -p "test_*.py"`。
+- 单测 86 项通过：`python -m unittest discover -s tests/python/smoke -p "test_*.py"`。
 
 仍未覆盖：存读档、标签页、音频、E-mote 与 002–008 号剧本（与第九节一致）。

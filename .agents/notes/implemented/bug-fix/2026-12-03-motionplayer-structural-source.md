@@ -14,7 +14,7 @@ Not supported media type "blank/32"
 ```
 
 无头 stdio 复现（`out/game-compat/emote-scene/`，链接 `emoteplayer.dll` + `psbfile.dll`，
-用仓库自带样本 `tests/data/emote/e-mote3.0バニラパジャマa.psb`，seed 742877301）：
+用仓库自带样本 `tests/unit/data/emote/e-mote3.0バニラパジャマa.psb`，seed 742877301）：
 修复前 `drawOk=0 / drawFail=60`，`firstError = Not supported media type "blank/32"`，
 呈现帧哈希 60 帧不变、截图为纯色。
 
@@ -28,7 +28,7 @@ PSB 的帧内容 `src` 除了图片名还有结构源：`layout`、`blank/w:h:ox
 `TVPGetPlacedPath`（`PlayerRenderInternal.cpp:242`、`SourceCache.cpp:231`）解析时，
 `blank/32:32:16:16` 里的冒号让存储层把 `blank/32` 当成介质名，
 `tTVPStorageMediaManager::GetMediaRecord` 直接抛
-（`cpp/core/base/StorageIntf.cpp:167`）。异常从 `player.draw()` 冒到脚本，
+（`cpp/core/storage/StorageIntf.cpp:167`）。异常从 `player.draw()` 冒到脚本，
 游戏侧在 `AffineSourceMotion.drawAffine` 捕获后只写日志，表现为立绘静默丢失。
 
 对照：`layout`、`src/body_parts/...` 不含冒号，只是“找不到文件”，不会抛。
@@ -46,7 +46,7 @@ PSB 的帧内容 `src` 除了图片名还有结构源：`layout`、`blank/w:h:ox
   （`TVPGetPlacedPath`、`TVPIsExistentStorage`）包 try/catch。
   探测只回答“有没有这个文件”，不应因为介质名不认识而打断整帧；
   `psb://` 也只有在 psbfile 链接后才存在。
-- `tests/unit-tests/plugins/motionplayer/source_classification_test.cpp`：两组用例固定判定。
+- `tests/unit/plugins/motionplayer/source_classification_test.cpp`：两组用例固定判定。
 
 ## 验证
 
@@ -62,6 +62,6 @@ PSB 的帧内容 `src` 除了图片名还有结构源：`layout`、`blank/w:h:ox
    `MOTIONPLAYER_DRAW_VISIBILITY.md` 已列为独立问题；本修复不声称解决它，
    也无法用它证明立绘已可见。
 2. 游戏里角色立绘仍不出画：`Layer.loadImages("*.psb")` 报
-   `Image Load Error /Invalid image`（`cpp/core/visual/GraphicsLoaderIntf.cpp:90`），
+   `Image Load Error /Invalid image`（`cpp/core/visual/loader/GraphicsLoaderIntf.cpp:90`），
    全仓库没有为 `.psb` 注册图像解码器（`cpp/plugins/psbfile` 只提供 `PSBFile` 与 `psb://` 介质）。
 3. 未按参考实现解析 `blank/w:h:ox:oy` 的尺寸与原点，结构节点在布局里的 lim 精度仍是后续项。

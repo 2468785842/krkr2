@@ -1,9 +1,9 @@
 """Exercise the MCP server end to end over stdio."""
 
-# Path bootstrap: this file lives in a subdirectory of tools/game-smoke.
+# Path bootstrap: imports from tests/smoke; this file lives in tools/trace.
 import sys as _sys
 import pathlib as _pathlib
-_ROOT = _pathlib.Path(__file__).resolve().parents[1] / "game-smoke"
+_ROOT = _pathlib.Path(__file__).resolve().parents[2] / "tests" / "smoke"
 for _sub in ("core", "repros", "drivers/win32", "drivers/x11"):
     _p = str(_ROOT / _sub)
     if _p not in _sys.path:
@@ -15,8 +15,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-FIXTURE = Path(__file__).resolve().parents[1] / 'game-smoke' / 'core' / 'fixtures' / 'headless' / 'startup.tjs'
-MCP = Path(__file__).resolve().parents[1] / 'game-smoke' / 'core' / 'krkr2_mcp.py'
+FIXTURE = Path(__file__).resolve().parents[2] / 'tests' / 'smoke' / 'core' / 'fixtures' / 'headless' / 'startup.tjs'
+MCP = Path(__file__).resolve().parents[2] / 'tests' / 'smoke' / 'core' / 'krkr2_mcp.py'
 
 
 def main():
@@ -141,4 +141,3 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
-

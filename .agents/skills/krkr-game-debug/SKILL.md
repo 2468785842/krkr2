@@ -11,7 +11,7 @@ description: 在隔离副本上以无头宿主 + JSON-RPC 推进真实游戏与�
 ## 0. 先跑这个
 
 ```sh
-python tools/game-smoke/core/run_game.py <game-id> --source <游戏安装目录>
+python tests/smoke/core/run_game.py <game-id> --source <游戏安装目录>
 ```
 
 一条命令：准备独立副本 → 按 `games/<id>/steps.json` 跑无头宿主 → 输出 PNG、剧情位置、帧哈希。
@@ -32,7 +32,7 @@ python tools/game-smoke/core/run_game.py <game-id> --source <游戏安装目录>
       引擎会把 `savedata/` 写进游戏目录，对原始安装运行会覆盖玩家的设置存档。
 - [ ] **观测走协议**：`state`（图层树）、`text`（剧情位置）、`screenshot`（引擎帧）、
       `hit`、`eval`。不用桌面截图、不用坐标点击窗口。
-- [ ] **游戏数据进 `tools/game-smoke/games/<id>/`**：`manifest.json`（归档 SHA256）、
+- [ ] **游戏数据进 `tests/smoke/games/<id>/`**：`manifest.json`（归档 SHA256）、
       `steps.json`、`README.md`。脚本放 `out/` 只是一次性调试，不能当交付。
 - [ ] **证据说清范围**：无头帧是软件帧，证明脚本状态与渲染管线，不证明窗口、菜单、
       对话框、IME、音频；这些另用 `repros/` + `drivers/` 的原生路径。
@@ -56,7 +56,7 @@ python tools/game-smoke/core/run_game.py <game-id> --source <游戏安装目录>
 
 自绘 UI（`KAGEnvPlayer` 型标题页）在无头下没有可命中图层，点击不会推进；用 `eval` 走脚本入口，
 模板与判据见[游戏与交互测试](../../../docs/guides/game-testing.md)与
-[`games/nekopara-vol0`](../../../tools/game-smoke/games/nekopara-vol0/README.md)。
+[`games/nekopara-vol0`](../../../tests/smoke/games/nekopara-vol0/README.md)。
 
 两条容易踩的前提：编译剧本 `scn/*.ks.scn` 只有从 XP3 归档启动才解析（解包目录会让
 `inXP3archivePacked=0`，正篇起不来）；`world_object.playerExecMode` 在 `Config.tjs` 之前就

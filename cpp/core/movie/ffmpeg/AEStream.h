@@ -13,8 +13,6 @@ NS_KRMOVIE_BEGIN
 /**
  * Callback interafce for VideoPlayer clock needed by AE for sync
  */
-class IAudioCallback;
-
 class IAEClockCallback {
 public:
     virtual double GetClock() = 0;
@@ -231,22 +229,6 @@ public:
      * Sets the resamplling on/ff
      */
     virtual void SetResampleMode(int mode) {}
-
-    /**
-     * Registers the audio callback to call with each block of data,
-     * this is used by Audio Visualizations
-     * @warning Currently the callbacks require stereo float data in
-     * blocks of 512 samples, any deviation from this may crash XBMC,
-     * or cause junk to be rendered
-     * @param pCallback The callback
-     */
-    //  virtual void RegisterAudioCallback(IAudioCallback* pCallback)
-    //  = 0;
-
-    /**
-     * Unregisters the current audio callback
-     */
-    //  virtual void UnRegisterAudioCallback() = 0;
 
     /**
      * Fade the volume level over the specified time

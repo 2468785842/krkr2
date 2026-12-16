@@ -31,7 +31,7 @@ Status: implemented
 cmake --build out/windows/engine-config-check --target ffmpeg
 ctest --test-dir out/windows/engine-config-check -N -R "^init ffmpeg$"
 ctest --test-dir out/windows/engine-config-check -R "^init ffmpeg$" --output-on-failure --no-tests=error
-out/windows/engine-config-check/tests/unit-tests/core/movie/ffmpeg.exe "init ffmpeg" --reporter console
+out/windows/engine-config-check/tests/unit/core/movie/ffmpeg.exe "init ffmpeg" --reporter console
 python scripts/check_core_module_deps.py
 ```
 

@@ -3,7 +3,7 @@
 #include "ncbind.hpp"
 #include "tjs.h"
 #include "DrawDevice.h"
-#include "visual/WindowIntf.h"
+#include "WindowIntf.h"
 // #include "simplebinder/simplebinder.hpp"
 // using SimpleBinder::BindUtil;
 

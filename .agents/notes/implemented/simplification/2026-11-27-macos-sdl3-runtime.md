@@ -7,7 +7,7 @@ Status: implemented
 `1833e8079186342a749f48f27adff681eadaad92` 的无 Cocos 桌面分支仅允许 Windows/Linux。
 macOS 被根配置和 vcpkg supports 显式拒绝，旧入口和平台实现已经删除。
 本轮基于该提交的 dirty 工作区实现，脚本后端保持默认 TJS2。
-参考同仓库 `c494ea0:cpp/core/environ/apple/macos/platform.mm`（沿用仓库许可），
+参考同仓库 `c494ea0:cpp/core/host/apple/macos/platform.mm`（沿用仓库许可），
 只迁移系统接口，不恢复旧 Cocos/GLFW/UI 依赖。
 
 用户要求清理两个 codex 分支：远端 `codex/ciallang-runtime` 与

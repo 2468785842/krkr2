@@ -8,10 +8,10 @@
 2026-12-14 用户确认、2026-12-15 迁移完成（最终树 t29 PASS 7/7、t31 review pass；完整门限复验见
 [当前实测基线](#2026-12-15-当前实测基线默认配置macos-arm64)）：
 
-- **渲染后端只有 GPU**：`cpp/core/environ/sdl3/SdlGpuRenderManager.cpp` 只注册 `hardware`；
+- **渲染后端只有 GPU**：`cpp/core/visual/backend/sdlgpu/SdlGpuRenderManager.cpp` 只注册 `hardware`；
   `settings::Renderer` 与 `--renderer` 已删除（传 `--renderer=...` 按未知参数退出 2）；
   `tTVPSoftwareRenderManager`、`TVPGetSoftwareRenderManager`、`TVPIsSoftwareRenderManager`、
-  `IsSoftwareBackend` 与 `SoftwarePassthrough` 已删除。`cpp/core/visual/RenderManager.cpp` 只保留
+  `IsSoftwareBackend` 与 `SoftwarePassthrough` 已删除。`cpp/core/visual/render/RenderManager.cpp` 只保留
   位图/纹理基类、渲染管理器基类与注册表（5190→716 行）。
 - **CPU 只做命令提交与资源供给**：解码/字体光栅化输出、上传数据、渲染方法与参数（`GpuMethodPrototype`
   自持）、目标/源与矩形、位图存储（`tTVPBitmap`/`CpuTexture2D`）；混合、重采样、滤镜等算子运算
@@ -39,8 +39,8 @@
 - **文字/字形上传收敛**：Gray 与 RGBA（`FullColored`）字形各有一份页式图集，按
   `tTVPCharacterData::Identity` 缓存，重复字形不再逐帧上传；页重打包走 staging 缓冲 + 分块
   `Update`（归因 `GlyphAtlas`），不整页回读/重传。
-- **GPU 不可用即失败**：两个宿主在启动期调用 `krkr::renderhost::RequireGpuBackend()`
-  （`cpp/core/environ/RenderHost.cpp`）；设备/着色器不可用打印错误并以退出码 1 结束，不回落 CPU
+- **GPU 不可用即失败**：两个宿主在启动期调用 `krkr::render::RequireGpuBackend()`
+  （`cpp/core/host/app/RenderHost.cpp`）；设备/着色器不可用打印错误并以退出码 1 结束，不回落 CPU
   合成。`KRKR2_GPU_FORCE_UNAVAILABLE=1` 是走同一条错误路径的模拟入口。
 - **落地记录**见 [GPU 唯一渲染后端：决定与落地结果](../../.agents/notes/implemented/architecture/2026-12-14-gpu-only-renderer-decision.md)，
   过程与审计记录见[同名过程记录](../../.agents/notes/implemented/architecture/2026-12-14-gpu-only-renderer-decision.log.md)；
@@ -49,8 +49,8 @@
 
 ## 画面描述与所有权
 
-`visual/RenderManager.h` 的 `iTVPTexture2D::GetPresentationFrame()` 返回
-`visual/TexturePresentation.h` 中不依赖 Cocos/TJS 的画面描述（`TextureFrame` 只有 `RGBAFrame` 与
+`visual/render/RenderManager.h` 的 `iTVPTexture2D::GetPresentationFrame()` 返回
+`visual/render/TexturePresentation.h` 中不依赖 Cocos/TJS 的画面描述（`TextureFrame` 只有 `RGBAFrame` 与
 `SdlGpuFrame` 两种）：
 
 - `RGBAFrame` 借用 RGBA 字节、物理宽高与带符号行距；可提供行读取回调，供半高去重行直接上传。
@@ -58,7 +58,7 @@
 - `SdlGpuFrame` 借用 `SDL_GPUTexture*` 与创建它的 `SDL_GPUDevice*`，宽高为物理尺寸，宿主不得释放
   该纹理。SDL_GPU 的纹理属于创建它的设备，所以真正的零拷贝要求源纹理与宿主命令缓冲同设备；
   全进程只有一台 `SDL_GPUDevice`，见[共享设备与多窗口](#共享设备与多窗口)。
-- `CpuTexture2D`（`cpp/core/environ/sdl3/CpuTexture2D.h`，header-only）是 GPU 管理器自持的 CPU
+- `CpuTexture2D`（`cpp/core/visual/backend/sdlgpu/CpuTexture2D.h`，header-only）是 GPU 管理器自持的 CPU
   镜像纹理（RGBA/Gray、静态像素引用 vs 自持位图、写时复制/裁剪、`DropCpuPixels`/`AllocCpuPixels`）；
   它不实现渲染管理器、不注册为后端。`CreateTexture2D` 把 RGBA/Gray 的 `CpuTexture2D` 用
   `HybridTexture` 包装（GPU 可用时），失去设备时退回纯 CPU 纹理。
@@ -71,11 +71,11 @@
 
 ## 渲染器注册与启动
 
-- 唯一后端工厂是 `hardware`：`cpp/core/environ/sdl3/SdlGpuRenderManager.cpp` 的
+- 唯一后端工厂是 `hardware`：`cpp/core/visual/backend/sdlgpu/SdlGpuRenderManager.cpp` 的
   `RegisterRenderManager()` 调用 `TVPRegisterRenderManager("hardware", Create)`；
-  `cpp/core/environ/RenderHost.cpp` 在窗口/脚本引擎启动前注册并固定返回 `"hardware"`。
-- `TVPGetRenderManager()`（`cpp/core/visual/RenderManager.cpp`）不再按名字选后端，只走
-  `krkr::renderhost::RendererName()`；名字注册表 API 保留给测试/内部使用。
+  `cpp/core/host/app/RenderHost.cpp` 在窗口/脚本引擎启动前注册并固定返回 `"hardware"`。
+- `TVPGetRenderManager()`（`cpp/core/visual/render/RenderManager.cpp`）不再按名字选后端，只走
+  `krkr::render::RendererName()`；名字注册表 API 保留给测试/内部使用。
 - `RendererName()` 在 `!Supported()`（无着色器二进制/平台）、`KRKR2_GPU_FORCE_UNAVAILABLE=1`、
   或视频已初始化但 `AcquireSharedDevice()` 失败时打印
   `renderer=hardware: GPU device is not available: … refusing to fall back to CPU composition.`
@@ -92,7 +92,7 @@
 
 ## SDL_GPU 呈现（macOS 固定开启）
 
-呈现路径由 `cpp/core/environ/sdl3/SdlHost.cpp` 的 `GpuPresentRequested()` 决定；它与渲染后端独立，
+呈现路径由 `cpp/core/host/sdl3/SdlHost.cpp` 的 `GpuPresentRequested()` 决定；它与渲染后端独立，
 只决定"如何把已由 GPU 合成的帧贴到窗口"（t23/F8）：
 
 - **macOS（Cocoa 视频驱动）**：固定走 SDL_GPU swapchain，**没有 SDL_Renderer 逃生口**。
@@ -119,7 +119,7 @@
   缩放居中规则与 `SDL_LOGICAL_PRESENTATION_LETTERBOX` 一致）、窗口↔图层坐标换算
   （`LayerPoint`/`WindowPoint` 自行换算；**输入映射用逻辑坐标 `SDL_GetWindowSize`**——SDL 鼠标/
   触摸事件是 points，Retina 2x 下与 `SDL_GetWindowSizeInPixels` 差一倍，混用会让点击偏移；
-  纯函数与单测在 `cpp/core/environ/sdl3/WindowMapping.h`、`window_mapping_test.cpp`）、视频叠加层
+  纯函数与单测在 `cpp/core/host/sdl3/WindowMapping.h`、`window_mapping_test.cpp`）、视频叠加层
   与虚拟光标（视频帧先经 `SDL_ConvertPixelsAndColorspace` 转 RGBA 再上传，BT.601 limited 系数与
   SDL_Renderer 的 YUV 着色器相同；光标预生成带透明边缘的小 RGBA 纹理按 alpha 叠加，几何与
   `SDL_RenderLines` 一致）。
@@ -141,8 +141,8 @@
   窗口呈现对拍的判据、命令与视频叠加层例外见
   [游戏与交互测试](../guides/game-testing.md#窗口呈现对拍有头)。
 
-所有布尔开关共用同一套取值语义（`cpp/core/environ/sdl3/EnvSwitch.h`，单测在
-`tests/unit-tests/core/environ/sdlgpu/sdlgpu_test.cpp`）：
+所有布尔开关共用同一套取值语义（`cpp/core/common/EnvSwitch.h`，单测在
+`tests/unit/core/visual/backend/sdlgpu/sdlgpu_test.cpp`）：
 
 | 取值 | 含义 |
 |---|---|
@@ -174,7 +174,7 @@ GPU-only 落地后只保留渲染/诊断相关的活开关；已删除或作废�
 已删除或作废的旧开关（**不要写成当前可用**）：
 
 - `--renderer` / `settings::Renderer` / `Renderer::Software`：已删除；旧值按未知参数退出 2。
-  对应地 `RenderSettings.h` 只剩 `SoftwareTexture`（解码/位图存储用），没有后端选择。
+  对应地 `host/settings/RenderSettings.h` 只剩 `SoftwareTexture`（解码/位图存储用），没有后端选择。
 - `KRKR2_GPU_COPY`、`KRKR2_GPU_AUTHORITY`：读取即忽略并打印一行 obsolete 提示；GPU 合成与
   GPU 像素权威是唯一行为，不存在"把权威放回 CPU"的模式。
 - `KRKR2_GPU_DROP_CPU`：读取即忽略并打印 obsolete 提示；CPU 镜像释放/按需重建是默认行为（t20）。
@@ -195,7 +195,7 @@ GPU-only 落地后只保留渲染/诊断相关的活开关；已删除或作废�
 
 软件管理器删除后，方法对象、参数 id 与参数值由 GPU 管理器自持（t18）：
 
-- `cpp/core/environ/sdl3/SdlGpuRenderManager.cpp` 的 `kGpuMethodSchema` 覆盖 **62 个唯一名字**
+- `cpp/core/visual/backend/sdlgpu/SdlGpuRenderManager.cpp` 的 `kGpuMethodSchema` 覆盖 **62 个唯一名字**
   （原 `RenderManager.cpp` 的 42 处 `RegisterRenderMethod` + 25 处 `REGISER_BLEND_4` 注册项
   归并为 62 个名字）；`GpuMethodPrototype` 按 profile 返回与旧软件方法类逐名一致的参数 id，并按
   软件语义保存参数值（`opa`/`color`、`AdjustGamma` 定点表、`UnivTransBlend` 的 phase/vague/
@@ -238,7 +238,7 @@ GPU-only 落地后只保留渲染/诊断相关的活开关；已删除或作废�
 ### 缩放（StretchType）的接管范围
 
 `Layer.stretchCopy` 的 `StretchType`（`Nearest=0, Area=1, Linear=2, Cubic=3`）四条路径都在 GPU 上
-重采样（`TryGpuWeightedResample`，`cpp/core/environ/sdl3/shaders/gpu_resize.frag`）：
+重采样（`TryGpuWeightedResample`，`cpp/core/visual/backend/sdlgpu/shaders/gpu_resize.frag`）：
 
 | 类型 | GPU 行为 |
 |---|---|
@@ -248,7 +248,7 @@ GPU-only 落地后只保留渲染/诊断相关的活开关；已删除或作废�
 
 权重与偏移在 CPU 侧用与 `cpp/core/imageops/ImageOps_native.cpp` 同一份生成代码算成 Q11 定点，
 `gpu_resize.frag` 只做加权求和（cubic 的浮点前缀与整数尾部分支按行内字节下标逐位复刻）。
-单测以 golden 字节与 `TVPImageOps::Resize` 为参照，11 组几何逐通道差 0；管理器级用
+单测以 golden 字节与 `krkr::imageops::Resize` 为参照，11 组几何逐通道差 0；管理器级用
 `TakenOverOnGpu`/`WeightedResampleDrawCount` 正证据避免"两边都走软件"的假通过。
 
 ## 回退类别（`[gpu-fallback]`）
@@ -441,9 +441,9 @@ CPU 帧上传这种同一设备内的传输：
 
 | 用途 | 设备来源 | 位置 |
 |---|---|---|
-| 引擎合成（纹理、命令缓冲、混合） | `AcquireSharedDevice()` 借用的共享设备 | `cpp/core/environ/sdl3/SdlGpuRenderManager.cpp` |
-| 窗口呈现（swapchain、视频、光标） | 同一台共享设备 | `cpp/core/environ/sdl3/SdlHost.cpp` |
-| 启动探测 | 同一台共享设备（不再另建） | `cpp/core/environ/RenderHost.cpp` |
+| 引擎合成（纹理、命令缓冲、混合） | `AcquireSharedDevice()` 借用的共享设备 | `cpp/core/visual/backend/sdlgpu/SdlGpuRenderManager.cpp` |
+| 窗口呈现（swapchain、视频、光标） | 同一台共享设备 | `cpp/core/host/sdl3/SdlHost.cpp` |
+| 启动探测 | 同一台共享设备（不再另建） | `cpp/core/host/app/RenderHost.cpp` |
 
 所有权与寿命：
 
@@ -494,7 +494,7 @@ rc1=rc2=rctar=(0,0,1280,720)）自 t27 起接管，t26 的显式拒绝阻断项�
   需要额外源快照，按 `alias` 显式拒绝并记入已知边界。
 - 零尺寸矩形记 `geometry`、仅倒置记 `flip`、两源矩形尺寸不等记 `geometry`、目标与源尺寸不同记
   `scale`、缺 opacity 记 `noOpacity`、设备失败记 `device`（均不再 `unspecified`）。
-- 用例（`tests/unit-tests/core/environ/sdlgpu/sdlgpu_test.cpp`，t27 +2、t30 +7）：跨尺寸接管、非零
+- 用例（`tests/unit/core/visual/backend/sdlgpu/sdlgpu_test.cpp`，t27 +2、t30 +7）：跨尺寸接管、非零
   偏移 + 不同 rc1/rc2 原点、`_a`/`_d` 大 over、over 别名与 `dst==src1` 拒绝、非 RGBA 拒绝、
   零尺寸/翻转/尺寸不等/错误纹理数/NoColor/NoOpacity/自拷贝分类；对拍基准为 tvpgl oracle
   （`TVPConstAlphaBlend_SD*`），不新增 golden 文件。
@@ -509,7 +509,7 @@ rc1=rc2=rctar=(0,0,1280,720)）自 t27 起接管，t26 的显式拒绝阻断项�
 
 ### 文字快速路径与能力查询
 
-`iTVPRenderManager::IsGpuComposited()`（`cpp/core/visual/RenderManager.h`）回答"这一笔能否交给
+`iTVPRenderManager::IsGpuComposited()`（`cpp/core/visual/render/RenderManager.h`）回答"这一笔能否交给
 GPU 合成"；唯一 GPU 管理器恒为 true；`IsSoftware()` 也恒为 true（CPU 读同步且权威的语义查询，
 不代表存在软件后端，见 [IsSoftware() 转发的影响面](../../.agents/notes/proposed/architecture/2026-12-09-issoftware-forwarding.md)
 的最终说明）。`LayerBitmapImpl.cpp` 的 `fastGPURoute` 使用 `IsGpuComposited()` 并要求
@@ -532,7 +532,7 @@ GPU 合成"；唯一 GPU 管理器恒为 true；`IsSoftware()` 也恒为 true（
 - **`SdlGpuFrame` 的尺寸已核对**：`SdlHost.cpp` 消费帧时除 `device` 外还比较 `width/height` 与源
   纹理，不一致就退回软件帧并记日志（`1d0c1c9`）。
 - **`gpu_warp.frag`** 在接近半格的采样点使用定点逆矩阵校正，双三次插值与软件共用
-  `TVPImageOps::CubicWarpTable()` 的 32×32 相位、4×4 Q15 权重；非预乘透明混合两趟路径默认开启
+  `krkr::imageops::CubicWarpTable()` 的 32×32 相位、4×4 Q15 权重；非预乘透明混合两趟路径默认开启
   （`KRKR2_GPU_WARP_ALPHA=0` 可诊断退回）。
 - **字形图集默认开启**（Gray 与 RGBA `FullColored` 各一份页式图集，小页起步 + 按需整合、增量上传；
   `KRKR2_GLYPH_ATLAS=0` 退回每字形一张纹理），方案与淘汰策略见
@@ -550,9 +550,9 @@ GPU 合成"；唯一 GPU 管理器恒为 true；`IsSoftware()` 也恒为 true（
 
 ## 着色器生成与 descriptor set 约定
 
-着色器在构建期由 `cpp/core/environ/sdl3/gen_shaders.py` 编成 SPIR-V 与 MSL 后内嵌，运行时不依赖
+着色器在构建期由 `cpp/core/visual/backend/sdlgpu/gen_shaders.py` 编成 SPIR-V 与 MSL 后内嵌，运行时不依赖
 glslang/spirv-cross。工具来自 vcpkg 的 `glslang`（host + `tools`）与 `spirv-cross`，查找在
-`cpp/core/environ/CMakeLists.txt`；manifest 模式不设置 `VCPKG_HOST_TRIPLET`，宿主工具落在默认宿主
+`cpp/core/host/CMakeLists.txt`；manifest 模式不设置 `VCPKG_HOST_TRIPLET`，宿主工具落在默认宿主
 三元组目录，提示路径还按 `vcpkg_installed/*/tools` 补齐。缺少工具时生成空桩、`Supported()` 为假，
 启动期的 `RequireGpuBackend()` 直接报错退出（GPU-only 下不再退回软件）。
 
@@ -583,7 +583,7 @@ Windows（Vulkan）上历史实测通过；GPU-only 当前树只在 macOS 复跑
 
 当前验证（2026-12-15 后续补齐，macOS arm64 Release）：`ctest` 502/502、SKIP 0；`-R sdlgpu` 6/6
 （171 cases/9136 assertions）；10 条 integration runtime（新增 `colored-glyph-runtime` 与 Gray R8
-单测）；Python `tests/python/game-smoke` 228/228；Windows 托管 CI 的 golden 换行、UTF-8 解码与
+单测）；Python `tests/python/smoke` 228/228；Windows 托管 CI 的 golden 换行、UTF-8 解码与
 lavapipe 时延问题已修复（`colored-glyph-runtime` 与 Gray R8 用例随 macOS 本地复跑，Windows 待本轮
 CI 复验）。此前基线（最终引擎 `5b5b8e11…`，macOS arm64 Release）的 `ctest` 498/498、`-R sdlgpu`
 6/6（170 cases/9004 assertions）、9 条 integration runtime、steps 10/10 + 检查点 + 3 BMP sha、
@@ -594,8 +594,8 @@ t29 最终字节验收 PASS 7/7、t31 review 通过。本轮未重跑真实游�
 代码路径以单测与 `colored-glyph-runtime` 覆盖。
 
 - **golden 固化**（t16/t17）：原先以软件渲染管理器为 CPU oracle 的测试参考值存入
-  `tests/unit-tests/golden/`（141 个 `.bin`，约 2.0MB；t27/t30 未新增 golden 文件）；测试机制为
-  `tests/unit-tests/support/golden.h` 的 `golden::Bytes(AutoName(tag), …)`（`KRKR2_GOLDEN_RECORD=1`
+  `tests/unit/golden/`（141 个 `.bin`，约 2.0MB；t27/t30 未新增 golden 文件）；测试机制为
+  `tests/unit/support/golden.h` 的 `golden::Bytes(AutoName(tag), …)`（`KRKR2_GOLDEN_RECORD=1`
   仅测试内录制，目录由 `KRKR2_GOLDEN_DIR` 指定）与 `support/cpu_texture.{h,cpp}`（测试专用纯 CPU
   纹理，替代软件管理器的非双驻留纹理）。sdlgpu 测试的 golden 覆盖 takeover_triangle、
   warp_snapshot_reuse、f1_coverage、sdlgpu_test、pixel_authority 等；t27/t30 新增的 SD 用例以
@@ -665,7 +665,7 @@ CPU 侧只保留以下辅助职责（**不是渲染后端**）：
    证据。
 5. **低优先遗留（t31 review 低优，不影响通过）**：`TryGpuSdBlend` 对非 SD 的 2 纹理调用 guard
    仍无分类（`TryGpuCopy` 直接转发，属非标准调用形状）；`TryGpuFilter` 源矩形零尺寸仍记 `scale`
-   （可改 `geometry`）；`tests/unit-tests/core/environ/sdlgpu/takeover_probe_test.cpp` 的 `kKinds`
+   （可改 `geometry`）；`tests/unit/core/visual/backend/sdlgpu/takeover_probe_test.cpp` 的 `kKinds`
    汇总数组未含 `device`/`alias`（测试辅助，不影响产品计数）。`device` 类别无自然故障设备单测，
    通过代码审查 + `[gpu] 设备失败` 日志路径核对；几何/翻转分类有单测覆盖。
 6. **未验证平台 / 非 macOS 呈现阻断项**（t23/F8）：Windows/Linux/Android 未在 GPU-only 当前树
@@ -682,7 +682,7 @@ CPU 侧只保留以下辅助职责（**不是渲染后端**）：
 
 ## 最终窗口截图
 
-`environ/FrameCapture.h` 提供 `TVPCaptureHostFrame(path, completion)`，头文件仅使用标准 C++。
+`host/app/FrameCapture.h` 提供 `TVPCaptureHostFrame(path, completion)`，头文件仅使用标准 C++。
 历史实现中，Cocos 宿主在 `environ/cocos2d/CocosFrameCapture.cpp` 沿用后端原有帧边界和异步保存
 完成通知（该目录已删除）。自制场景驱动必须等待本轮唯一序号的保存回执，截图包含窗口/UI，不能以
 Layer BMP 代替。模态呈现当时由 `environ/cocos2d/CocosModalFrame.cpp` 接入 Cocos，帧钩子、绘制和
@@ -690,9 +690,9 @@ Layer BMP 代替。模态呈现当时由 `environ/cocos2d/CocosModalFrame.cpp` �
 
 ## 渲染配置与宿主服务
 
-`visual/RenderSettings.h` 定义标准 C++ 配置读取接口、纹理存储枚举与旧纹理上限策略；
-`visual/RenderHost.h` 声明配置、内存压力、日志、提示框与本地化服务。
-具体适配在 `environ/RenderHost.cpp`，渲染器不再直接包含配置管理器、Platform 或 WindowImpl。
+`visual/render/TextureStorageSettings.h` 定义标准 C++ 配置读取接口、纹理存储枚举与旧纹理上限策略；
+`visual/render/RenderHost.h` 声明配置、内存压力、日志、提示框与本地化服务。
+具体适配在 `host/app/RenderHost.cpp`，渲染器不再直接包含配置管理器、Platform 或 WindowImpl。
 
 配置管理器读取缺省值时会写回配置，因此各键仍在原调用时机按需读取，不生成全量快照。
 `--software-texture` 的存储枚举仍被解析但 GPU-only 下不改变纹理布局（见已知限制 2）；
@@ -715,9 +715,9 @@ GPU-only 下 `imageops_repro.py` 只有单一 `hardware` 配置（t23/F2 删除�
 
 `core_visual_module` 直接声明 FreeType、PNG、WebP、JXR、libjpeg-turbo、lz4 等依赖；Cocos 的直接
 引用已移除。GPU-only 收尾已完成 GL 清理（t3/前序批次）：`cpp/core/visual/CMakeLists.txt` 不再
-链接 GLEW/OpenGL 与 GLES/EGL，`visual/gl/` 与 `visual/ogl/` 已改名为 `visual/blend/` 与
-`visual/texturecodec/` 并同步 CMake/包含；全树无 `gl*` 调用与 `SDL_GL_*`。`vcpkg.json` 已剔除
-GLEW/OpenGL 清单项。内置字体通过 `environ/PackagedAsset.h` 同步访问宿主资源。
+链接 GLEW/OpenGL 与 GLES/EGL，`visual/gl/` 与 `visual/ogl/` 已改名为 `visual/render/blend/` 与
+`visual/image/texturecodec/` 并同步 CMake/包含；全树无 `gl*` 调用与 `SDL_GL_*`。`vcpkg.json` 已剔除
+GLEW/OpenGL 清单项。内置字体通过 `host/services/PackagedAsset.h` 同步访问宿主资源。
 PVRv3 加载继续使用引擎已有的文件头，CPU 的 PVRTC 解码通过宿主调用原有解码器。
 TJS 的虚拟屏幕继续报告 2048×2048，桌面原点为 (0, 0)。
 
@@ -727,7 +727,7 @@ TJS 的虚拟屏幕继续报告 2048×2048，桌面原点为 (0, 0)。
 
 ## 视频覆盖层
 
-`movie/VideoPresentation.h` 定义同步借用的紧密排列 YUV420P 三平面和以左上为原点的目标矩形。
+`visual/video/VideoPresentation.h` 定义同步借用的紧密排列 YUV420P 三平面和以左上为原点的目标矩形。
 FFmpeg 播放器负责帧队列、PTS、跳帧与脚本回调。当前 SDL3 宿主负责视频叠加层呈现：
 SDL_GPU 呈现模式下这条路径是「CPU 转 RGBA → GPU 纹理 → `PresentInto` 叠加」，与主画面共用
 letterbox 变换；SDL_Renderer 呈现模式下由宿主平台层上传/绘制。播放和停止控制画面 Sprite 的
@@ -740,7 +740,7 @@ Linux 测试构建可用 FFmpeg 生成 YUV420P 双彩图，驱动 TJS 覆盖层�
 
 ```sh
 LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null xvfb-run -a \
-  python tools/game-smoke/repros/video_repro.py out/linux/release/bin/krkr2/krkr2 out/linux/video-runtime
+  python tests/smoke/repros/video_repro.py out/linux/release/bin/krkr2/krkr2 out/linux/video-runtime
 ```
 
 跨平台构建、截图采样和复测结果见[视频呈现实施记录](../../.agents/notes/implemented/simplification/2026-11-22-video-presentation-boundary.md)。

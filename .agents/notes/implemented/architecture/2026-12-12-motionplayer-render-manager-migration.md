@@ -23,7 +23,7 @@ G8 的落地记录（[完全 GPU 后端计划](../../archived/architecture/2026-
 （`Disabled=0`、`Never=1`、`LessEqual=4`、`Always=8`）。设计期写的"1=ALWAYS、8=LEQUAL"是错的
 （那是另一套枚举），照那个传会把裁剪传成全通过——症状是"遮罩完全不起作用"，而不是报错。
 
-**已知的陈旧引用**：`tools/game-smoke/repros/motion_sla_baseline.py` 的 docstring 仍写本页在
+**已知的陈旧引用**：`tests/smoke/repros/motion_sla_baseline.py` 的 docstring 仍写本页在
 `proposed/` 下的旧路径（`tools/` 不在文档同步的范围），下次改那个脚本时一并更新。
 
 ## 现状事实（迁移前的代码结构，供回溯）
@@ -33,7 +33,7 @@ G8 的落地记录（[完全 GPU 后端计划](../../archived/architecture/2026-
 | 裸 GL 头 | `cpp/plugins/motionplayer/PrivateMotionGLL.cpp:19-23`、`PlayerRenderTargets.cpp:19-23`（两份逐字相同：`#if __EMSCRIPTEN__` → `GLES2/gl2.h`，`#elif !KRKR2_WASMTIME_HEADLESS` → `ogl/ogl_common.h`）；非 headless 构建下插件传递依赖 GLEW（`cpp/core/visual/CMakeLists.txt:107-108`） |
 | 裸 GL 调用 | 共 **36 处**（两份各 18，非 34）：GLL `:204-210`（7）、`:226-240`（10）、`:251`（1）；D3D `:533-539`（7）、`:557-571`（10）、`:582`（1） |
 | `IsSoftware()` 调用点 | 直接调用 **8 处**（骨架前：GLL `172/212/231/259`、`PlayerRenderTargets.cpp:463/543/562/592`）+ 1 处封装（`PlayerRenderInternal.cpp:574`，`isAccurateSlaRenderEnabled`）。骨架把两个 `select*` 里的各 1 处收敛进共享选择器（`PlayerRenderInternal.cpp:587/645`），模板三函数里的 6 处未动 |
-| GPU 方法名 | `*_color`/`*_AlphaTest` 共 10 个名字（`PrivateMotionGLL.cpp:146-167`、`PlayerRenderTargets.cpp:432-456`）在全仓库**没有任何注册**：软件只注册 62 个名字，`GetRenderMethod(name)` 查不到即 `krkr::renderhost::ReportUnsupportedOperation(name, GetName())` 并返回 `nullptr`（`cpp/core/visual/RenderManager.cpp:2544-2559`） |
+| GPU 方法名 | `*_color`/`*_AlphaTest` 共 10 个名字（`PrivateMotionGLL.cpp:146-167`、`PlayerRenderTargets.cpp:432-456`）在全仓库**没有任何注册**：软件只注册 62 个名字，`GetRenderMethod(name)` 查不到即 `krkr::render::ReportUnsupportedOperation(name, GetName())` 并返回 `nullptr`（`cpp/core/visual/render/RenderManager.cpp:2544-2559`） |
 | `hardware` 下的实际行为 | `IsSoftware()` 如实转发软件管理器（`SdlGpuRenderManager.cpp:310`；同一处 `:316` 把 `IsGpuComposited()` 覆盖为 true），所以两个 `select*RenderMethod` 恒走软件分支；模板三函数先调 `BeginStencil`/`EndStencil`（`:349-352` 转发软件，基类空实现 `RenderManager.h:281-282`），再因 `IsSoftware()` 为真跳过裸 GL。即**今天 hardware 下模板完全不生效**，也没有 GL 上下文被触碰 |
 | 模板缓冲 | SDL_GPU 后端所有渲染通道都只带颜色附件（`SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr)`：`SdlGpu.cpp:513/924/1088/1416/1682/1936/2525/2767`），没有深度/模板纹理 |
 | 几何绘制 | 两条路径都经 `OperateTriangles`（`PrivateMotionGLL.cpp:363/416`、`PlayerRenderTargets.cpp:598/651`），每个四边形 2 个三角形、逐格调用；`hardware` 下只有轴对齐矩形被接管，其余回退软件 |

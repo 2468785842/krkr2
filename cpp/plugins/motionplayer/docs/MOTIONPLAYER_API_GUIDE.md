@@ -127,12 +127,12 @@ MultiCache（如 `a.psb:b.psb`）由 `splitStorage` 解析，C++ 侧 `EmotePlaye
 
 | 项 | 值 |
 |----|-----|
-| **导出 JSON** | [`tests/data/emote/e-mote3.0バニラパジャマa.json`](../../../../tests/data/emote/e-mote3.0バニラパジャマa.json)（**非**运行时格式） |
+| **导出 JSON** | [`tests/unit/data/emote/e-mote3.0バニラパジャマa.json`](../../../../tests/unit/data/emote/e-mote3.0バニラパジャマa.json)（**非**运行时格式） |
 | **运行时 PSB** | 同目录同名 `.psb` |
 | **字段字典** | [`MOTIONPLAYER_PSB_STRUCT.md`](MOTIONPLAYER_PSB_STRUCT.md) |
 | **贴图世界坐标** | [`MOTIONPLAYER_TEXTURE_WORLD_COORDS.md`](MOTIONPLAYER_TEXTURE_WORLD_COORDS.md) |
 | **C++ 入口** | `ResourceManager::load` → `loadPSBVariant` → `loadPSBFile`（`RuntimeSupport.cpp:1302-1312`） |
-| **单测** | `tests/unit-tests/plugins/motionplayer-dll.cpp` |
+| **单测** | `tests/unit/plugins/motionplayer-dll.cpp` |
 
 **临时调试：** `emoteplayerclass.cpp` 中 `kEmoteDebugDrawRedSquare` 的做法属于上游 sdl3
 参考实现。本仓库的对应手段是环境变量 `KRKR2_MOTION_DEBUG_RECT=1`，它会在目标 Layer
@@ -618,7 +618,7 @@ Player::draw → renderToLayer / renderToSeparateLayerAdaptor / renderToD3DAdapt
 **验证建议：**
 
 - 实机：NEKOPARA Vol.0（见 PLAN §1.4）
-- 单元测试：`tests/unit-tests/plugins/motionplayer-render.cpp`
+- 单元测试：`tests/unit/plugins/motionplayer-render.cpp`
 - 贴图 golden：`tools/psb-export` + `tools/visual-test`
 
 ### 7.4 勿混淆的概念

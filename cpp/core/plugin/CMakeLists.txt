@@ -12,6 +12,8 @@ set(PLUGIN_HEADERS_DIR
         ${PLUGIN_PATH}/
 )
 
+add_subdirectory(extension)
+
 add_library(${PROJECT_NAME} STATIC ${PLUGIN_SOURCE_FILES})
 target_include_directories(${PROJECT_NAME} PUBLIC ${PLUGIN_HEADERS_DIR})
 krkr2_target_link_foundation(${PROJECT_NAME} PUBLIC)

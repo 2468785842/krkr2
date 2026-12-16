@@ -4,7 +4,7 @@ Status: implemented
 
 ## 问题
 
-控制通道原先写在无头宿主里：`cpp/core/environ/headless/HeadlessControl.{h,cpp}`
+控制通道原先写在无头宿主里：`cpp/core/host/headless/HeadlessControl.{h,cpp}`
 是传输，`HeadlessHost.cpp` 里的 `Session::Dispatch` 是命令表，`HeadlessState.cpp`
 是引擎状态探查。命令行上 `--rpc=stdio`、`--frames N`、`--seed N` 都强制隐含
 `--headless`，于是想用真实窗口调试时只能放弃 RPC，想用 RPC 就没有窗口、
@@ -12,7 +12,7 @@ Status: implemented
 
 ## 决定
 
-- 传输、命令表、宿主实现分成三层，放进 `cpp/core/environ/control/`：
+- 传输、命令表、宿主实现分成三层，放进 `cpp/core/host/control/`：
   `ControlChannel`（stdio 上的 JSON-RPC 2.0）、`DispatchCommand()`（两种宿主共用的
   方法表）、`HostOps`（宿主动作：推进帧、退出、目标窗口、帧快照、截图、指针位置）。
   `ControlState` 提供图层树、命中测试、文本查询、表达式求值与帧哈希。
@@ -29,14 +29,14 @@ Status: implemented
 
 | 文件 | 职责 |
 |---|---|
-| `cpp/core/environ/control/ControlChannel.{h,cpp}` | stdio 传输、JSON-RPC 信封、后台收行 |
-| `cpp/core/environ/control/ControlCommands.{h,cpp}` | `HostOps` 与两种宿主共用的方法表 |
-| `cpp/core/environ/control/ControlState.{h,cpp}` | 原 `HeadlessState` 的图层树/命中/文本/求值/帧哈希 |
-| `cpp/core/environ/headless/HeadlessHost.cpp` | 无头宿主实现 `HostOps`；控制循环改用 `control::Channel` |
-| `cpp/core/environ/sdl3/SdlHost.cpp` | 窗口宿主实现 `HostOps`；`Session::paused` 只处理事件；`ControlBridge` 步进与帧快照 |
-| `cpp/core/environ/launch/LaunchOptions.{h,cpp}`、`DesktopLaunch.{h,cpp}` | 四个开关独立解析；`RunOptions` 取代 `HeadlessLaunch` |
+| `cpp/core/host/control/ControlChannel.{h,cpp}` | stdio 传输、JSON-RPC 信封、后台收行 |
+| `cpp/core/host/control/ControlCommands.{h,cpp}` | `HostOps` 与两种宿主共用的方法表 |
+| `cpp/core/host/control/ControlState.{h,cpp}` | 原 `HeadlessState` 的图层树/命中/文本/求值/帧哈希 |
+| `cpp/core/host/headless/HeadlessHost.cpp` | 无头宿主实现 `HostOps`；控制循环改用 `control::Channel` |
+| `cpp/core/host/sdl3/SdlHost.cpp` | 窗口宿主实现 `HostOps`；`Session::paused` 只处理事件；`ControlBridge` 步进与帧快照 |
+| `cpp/core/host/launch/LaunchOptions.{h,cpp}`、`DesktopLaunch.{h,cpp}` | 四个开关独立解析；`RunOptions` 取代 `HeadlessLaunch` |
 | `platforms/{windows,linux,macos}/main.cpp` | 按 `run.headless` 选宿主，其余参数一并传入 |
-| `tools/game-smoke/core/krkr2_headless/client.py` | 默认追加 `--headless`，新增 `windowed=True` |
+| `tests/smoke/core/krkr2_headless/client.py` | 默认追加 `--headless`，新增 `windowed=True` |
 
 旧文件 `headless/HeadlessControl.*`、`headless/HeadlessState.*` 已删除，逻辑整体迁入
 `control/`；`DispatchCommand` 与 `HeadlessHost.cpp` 原 `Session::Dispatch` 逐方法对应，

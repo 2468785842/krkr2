@@ -3,7 +3,7 @@
 #include "ImageOps.h"
 #include <functional>
 
-namespace TVPImageOps {
+namespace krkr::imageops {
     // 模块内部共享校验；公共视图与所有权实现不依赖后端头文件。
     namespace detail {
         int Channels(PixelFormat format);
@@ -23,4 +23,4 @@ namespace TVPImageOps {
         AxisFilter BuildCubicAxis(int from, int to);
         AxisFilter BuildLinearAxis(int from, int to, bool vertical);
     } // namespace detail
-} // namespace TVPImageOps
+} // namespace krkr::imageops

@@ -403,7 +403,7 @@ def render_status(classes):
 
 
 def main(argv=None):
-    sys.path.insert(0, str(ROOT / "tools" / "game-smoke" / "core"))
+    sys.path.insert(0, str(ROOT / "tests" / "smoke" / "core"))
     from console_io import ensure_utf8_console
     ensure_utf8_console()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

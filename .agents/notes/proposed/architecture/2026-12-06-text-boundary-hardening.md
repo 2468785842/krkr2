@@ -44,17 +44,17 @@ IME 缺失。内部全面 UTF-8 的取舍见[编码审计](2026-12-06-utf8-inter
 
 替换的站点：
 
-- `TVPRemoveFile`/`TVPRemoveFolder`（`cpp/core/base/impl/StorageImpl.cpp`）。原实现用
+- `TVPRemoveFile`/`TVPRemoveFolder`（`cpp/core/storage/impl/StorageImpl.cpp`）。原实现用
   `remove()`/`unlink()`；`unlink()` 对目录在任何平台都不成立，顺带修正。
-- `_fileopen`（`StorageImpl.cpp`、`cpp/core/base/UtilStreams.cpp`）——`TVPSaveStreamToFile`
+- `_fileopen`（`StorageImpl.cpp`、`cpp/core/storage/UtilStreams.cpp`）——`TVPSaveStreamToFile`
   与解包落盘路径。
 - 归档解包读入 `tTVPUnpackArchive::Prepare` 与 libarchive 分支（`UtilStreams.cpp`）。
 - 7z 落盘（`cpp/core/archive/7z/7zArchive.cpp`）。
 - 控制台日志文件（`cpp/core/utils/DebugIntf.cpp`）。
-- 删除无调用者的 `dlopen`/`dlsym` 垫片（`cpp/core/environ/platform/Platform_windows.cpp`）；
+- 删除无调用者的 `dlopen`/`dlsym` 垫片（`cpp/core/host/platform/Platform_windows.cpp`）；
   确认过全仓无 `dlopen`/`dlsym` 引用，仓库也没有二进制插件加载路径。
 
-新增 `tests/unit-tests/core/base/utf8_file_test.cpp`：在 `krkr2-测试-编码` 临时目录里往返
+新增 `tests/unit/core/utils/utf8_file_test.cpp`：在 `krkr2-测试-编码` 临时目录里往返
 写读、删文件、删空目录、不存在路径不崩。
 
 验证：`cmake --build --preset "Windows Debug Build"` 通过；
@@ -71,7 +71,7 @@ IME 缺失。内部全面 UTF-8 的取舍见[编码审计](2026-12-06-utf8-inter
   `TVPSetClipboardBackend`/`TVPGetClipboardBackend`。
 - `cpp/core/utils/impl/ClipboardImpl.cpp` 做 UTF-8↔`ttstr` 转换后转调后端；无后端时
   保持"无剪贴板"的旧行为，无头宿主因此不受影响。
-- `cpp/core/environ/ClipboardBackend.{h,cpp}` 用 SDL3 的
+- `cpp/core/host/platform/ClipboardBackend.{h,cpp}` 用 SDL3 的
   `SDL_HasClipboardText`/`SDL_GetClipboardText`/`SDL_SetClipboardText` 实现，
   在 `SdlHost.cpp` 里紧跟 `TVPInitNativeDialogBackend()` 安装。
 
@@ -87,7 +87,7 @@ IME 缺失。内部全面 UTF-8 的取舍见[编码审计](2026-12-06-utf8-inter
 ## 转换器统一（阶段 1，已实施并验证）
 
 原状：`cpp/core/tjs2/tjsConfig.cpp` 的 `TJS_wcstombs` 按 16 位码元逐个编码，代理对变成
-两段 3 字节的 WTF-8；`TJS_mbstowcs` 拒收 4 字节 UTF-8。`cpp/core/base/CharacterSet.cpp`
+两段 3 字节的 WTF-8；`TJS_mbstowcs` 拒收 4 字节 UTF-8。`cpp/core/storage/text/CharacterSet.cpp`
 另有一套实现，同样截断补充平面字符。后果：交给 SDL/剪贴板/ffmpeg 的 UTF-8 不是严格编码，
 对方按严格模式解码得到 U+FFFD。
 
@@ -101,7 +101,7 @@ IME 缺失。内部全面 UTF-8 的取舍见[编码审计](2026-12-06-utf8-inter
 - `TJS_wcstombs` 合并代理对后编码；孤立代理仍走 WTF-8。
 - `TVPWideCharToUtf8String`/`TVPUtf8ToWideCharString` 保留原签名，转调上述函数。
 
-验证：`tests/unit-tests/core/tjs2/tjs_string_test.cpp` 新增 4 个用例（4 字节往返、
+验证：`tests/unit/core/tjs2/tjs_string_test.cpp` 新增 4 个用例（4 字节往返、
 4 字节解码成代理对、孤立代理 WTF-8 往返、过长/越界 UTF-8 被拒绝）。
 `ctest` 224/224 通过。端到端剪贴板与中文目录启动脚本均通过。
 
@@ -110,7 +110,7 @@ IME 缺失。内部全面 UTF-8 的取舍见[编码审计](2026-12-06-utf8-inter
 字形链路原来以 `tjs_char`（16 位）传字符码，补充平面字符被拆成两个代理码元：
 `TextRender` 直接抛 `unexpected character: surrogate pair`，绘制与测量按两字计算。
 
-- 新增 `cpp/core/visual/CharacterCode.h`：`tTVPCharCode`（32 位标量）与
+- 新增 `cpp/core/visual/font/CharacterCode.h`：`tTVPCharCode`（32 位标量）与
   `TVPNextCodePoint`，代理对合并、孤立代理按原值返回。
 - `tTVPFontAndCharacterData::Character` 加宽到 `tTVPCharCode`；FreeType 的
   `GetGlyph*FromCharcode`、`GetOulineData`、`LoadGlyphSlotFromCharcode`、
@@ -146,7 +146,7 @@ A=16、ああ=64，即补充平面字符按一个字计宽。
 
 ## 端到端回归
 
-`python tools/game-smoke/core/run_game.py sabbat --source games-local/sabbat --fresh
+`python tests/smoke/core/run_game.py sabbat --source games-local/sabbat --fresh
 --output-dir out/smoke-utf8-sabbat`：22 步全部通过（`passed=True`，`failed=0`），
 检查点 region 哈希 `f3324e5cc24295d96046ad44bc41abd3404e98b0101243e110f5bada345b10b1`
 与 `steps.json` 期望一致，帧哈希 `2786980743623322070` 与 2026-12-06 记录相同。

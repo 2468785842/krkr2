@@ -33,7 +33,7 @@ Status: implemented（2026-12-15 迁移落地；最终树 t29 验收 PASS 7/7、
 | 删除软件渲染管理器（t19） | `RenderManager.cpp` 5190→716 行：删除 CPU 纹理家族、18 个软件方法类、`tTVPSoftwareRenderManager` 本体与 `TVPGetSoftwareRenderManager`/`TVPIsSoftwareRenderManager`/`IsSoftwareBackend`/`_totalVMemSize`；`IsSoftware()` 保留为纯语义查询（唯一 GPU 管理器恒 true）；`SoftwarePassthrough` 更名 `GpuRenderManager` |
 | motion 接管（t8/t12） | 最近邻缩放按 `ImageOps::resizeNearest` 的 double 算式生成 Q11 系数并默认接管（`KRKR2_GPU_SCALED_RECT` 删除）；非预乘 `AlphaBlend` 顶点两趟路径默认放开（`KRKR2_GPU_WARP_ALPHA=0` 仅诊断）；motionplayer 不再取软件方法对象；默认精确路径，`KRKR2_GPU_MOTION_STENCIL=1` 才选模板（模板路径与精确路径不等价，只作对拍入口） |
 | GPU 唯一像素权威（t20） | `dropCpuPixels=true` 默认；CPU 镜像在 GPU 落笔后释放、CPU 读时按需下载重建（`[gpu-mirror]`）；`KRKR2_GPU_DROP_CPU` 读取即忽略；`wholeUploadOrigins.cpuauthority=0`、`presentUploads=0`。2026-12-15 Phase 2 起改为所有尺寸都释放（删除 1MB 阈值），`Texture` 懒分配 CPU 镜像，`Update` 整层覆盖不回读 |
-| 测试与工具（t9/t16/t17） | runtime 用例改为同 GPU 后端重复确定性 + 脚本 golden 常量；`tests/` 与 `tools/` 的 `--renderer=software` 归零；`gpu_authority_probe.py` 只剩三个同后端档；`window_parity.py` 两侧都跑 GPU；CPU oracle 固化为 `tests/unit-tests/golden/`（141 个 `.bin`，约 2.0MB；`KRKR2_GOLDEN_RECORD=1` 仅测试内录制）+ `support/cpu_texture.*` |
+| 测试与工具（t9/t16/t17） | runtime 用例改为同 GPU 后端重复确定性 + 脚本 golden 常量；`tests/` 与 `tools/` 的 `--renderer=software` 归零；`gpu_authority_probe.py` 只剩三个同后端档；`window_parity.py` 两侧都跑 GPU；CPU oracle 固化为 `tests/unit/golden/`（141 个 `.bin`，约 2.0MB；`KRKR2_GOLDEN_RECORD=1` 仅测试内录制）+ `support/cpu_texture.*` |
 | 呈现与清理（t23/t24） | macOS 呈现固定 SDL_GPU（`KRKR2_GPU_PRESENT` 忽略+提示），呈现初始化失败 stderr+`std::exit(1)`、不回退 SDL_Renderer；`KRKR2_GPU_PRESENT_FORCE_FAIL=1` 诊断注入；删死回读批 API/计数、`KRKR2_DBG_UP`；`GpuUploadValid()` 失败重传单测；`imageops_repro.py` 单一 `hardware` 配置（删 `--renderer`/`--profiles`/`--software-texture`）、workflow 移入 lavapipe；`window_perf.py` 单一 `gpu` 档、`text_parity.py` 两次运行 `gpu-a`/`gpu-b`；`cli_smoke.py`/`window_parity.py` 夹具临时副本运行、夹具补 `.gitignore`、删 savedata 日志；新文件入 index；t24 review pass |
 | SD 跨尺寸与拒绝分类（t27/t30） | `Device::BlendWithOverRect` 支持 dst/src1/over 三纹理尺寸互不相同，src1 按 rc1、over 按 rc2 各自取源（over 先按 rc2 快照到绘制矩形尺寸），约束与软件 `TransBlt` 一致（等尺寸/不缩放/不翻转/不越界）；tslm crossfade 的 `ConstAlphaBlend_SD` 不再拒绝。`FallbackKind` 新增 `device`/`alias`（17 类），`ReportDeviceFallback` 打印 `[gpu] 设备失败 <name>：<lastError>`；各 `Try*` 几何/参数/格式/设备失败补齐分类（不再 `unspecified`）；别名 `dst==src2`/`src1==src2` 支持、`dst==src1` 记 `alias` 拒绝；+9 条 SD/分类用例；`text_parity` 默认 `--lead` 60→180；t31 review pass |
 | 文档与索引（t6/t25/t32） | 本 note 与 `render-presentation.md` 从"迁移期"落为现状；t25 同步 t23 后现状（呈现固定/硬失败、删回读批与 `--profiles`、非 macOS 呈现阻断项、F7 已知边界、工具标签与夹具副本）；t32 同步 t27–t31 最终结果（基线 `5b5b8e11…`、t29 PASS 7/7、t31 review pass、SD 跨尺寸/拒绝分类、低优遗留）；索引、技能、工具 README 同步 |
@@ -49,12 +49,12 @@ Status: implemented（2026-12-15 迁移落地；最终树 t29 验收 PASS 7/7、
   （其余），RGBA 源整字形上传；负 opacity 的 bmAlphaOnAlpha 与 krkrz 一样不绘制。修复
   `DrawGlyph` 读取 `glyph[7]` 位图后被 `glyph[8]` numcolor 覆盖同一 variant 的既有 bug（改用
   独立的 `bitmapValue`）。删除已无用的 `cpp/core/visual/TextComposeRoute.h` 与
-  `tests/unit-tests/core/visual/text_compose_route_test.cpp`。
+  `tests/unit/core/visual/text_compose_route_test.cpp`。
 - **AlphaBlend_d 早退对齐**：彩色字形集成用例暴露出 GPU `AlphaBlend_d`（opa=255）没有复刻
   `TVPAlphaBlend_d` 的三个早退（srcA==0 目标不变、srcA==255 目标=源、dstA==0 目标=源），源比目标亮
   时会比软件少 1。gpu_blend2.frag case 23 补齐早退；扩展 `AlphaBlend_d replaces the pixel when
   the source is opaque` 与 65536 对表测试的期望函数。
-- **Windows CI**：新增根 `.gitattributes` 把 `tests/unit-tests/golden/**` 标成 binary（Windows
+- **Windows CI**：新增根 `.gitattributes` 把 `tests/unit/golden/**` 标成 binary（Windows
   `core.autocrlf=true` 检出会把含 0x0A 的 golden 转成 CRLF，尺寸差 1）；工具/复现脚本读取引擎日志
   与子进程输出统一 `encoding="utf-8", errors="replace"`；`universal-transition-runtime` TIMEOUT
   300→900（Windows lavapipe 实测超 300s，Linux 约 20s），探针每轮向 stderr 打 `[run]`。
@@ -65,7 +65,7 @@ Status: implemented（2026-12-15 迁移落地；最终树 t29 验收 PASS 7/7、
 - **测试**：新增 `Gray (R8) targets take over FillMask and ConstColorAlphaBlend*`（f1_coverage）与
   `colored-glyph-runtime`（`fixtures/colored-glyph` + `colored_glyph_repro.py`，覆盖 ltAlpha/
   ltAddAlpha/ltOpaque 三种 DrawFace 与 AlphaBlend 接管日志）。macOS arm64 Release 本地复跑：
-  `ctest` 502/502、`-R sdlgpu` 6/6（171 cases/9136 assertions）、`tests/python/game-smoke`
+  `ctest` 502/502、`-R sdlgpu` 6/6（171 cases/9136 assertions）、`tests/python/smoke`
   228/228；真实游戏 steps/tslm 门限本轮未复跑（没有游戏副本），以单测与 `colored-glyph-runtime`
   覆盖。
 

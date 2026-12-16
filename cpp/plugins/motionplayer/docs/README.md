@@ -1,7 +1,7 @@
 # MotionPlayer 文档索引
 
 > **代码路径：** `cpp/plugins/motionplayer/`
-> **样本：** [`tests/data/emote/e-mote3.0バニラパジャマa.json`](../../../../tests/data/emote/e-mote3.0バニラパジャマa.json)（同名 `.psb` 的运行时格式）
+> **样本：** [`tests/unit/data/emote/e-mote3.0バニラパジャマa.json`](../../../../tests/unit/data/emote/e-mote3.0バニラパジャマa.json)（同名 `.psb` 的运行时格式）
 > **官方 API 伪代码：** [`../manual.tjs`](../manual.tjs)（日文）
 > **与正版 DLL 的差异：** [motionplayer 接口面差异](../../../../.agents/notes/proposed/game-compat/2026-12-01-motionplayer-api-diff.md)（缺口清单、已补项与阻塞）
 

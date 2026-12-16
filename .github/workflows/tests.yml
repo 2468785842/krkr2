@@ -75,7 +75,7 @@ jobs:
         run: |
           ctest --test-dir out/linux/release -N
           xvfb-run -a ctest --test-dir out/linux/release --output-on-failure --no-tests=error
-          python3 tools/game-smoke/core/cli_smoke.py out/linux/release/bin/krkr2/krkr2 --host=sdl3
+          python3 tests/smoke/core/cli_smoke.py out/linux/release/bin/krkr2/krkr2 --host=sdl3
       # Linux 侧能拿到的 SDL_GPU 证据只有**软件 Vulkan**（Mesa lavapipe）：托管 runner 没有
       # GPU 驱动，CI 里也起不了真显卡。这一步把它做成可复核的门禁，并明确标注证据等级：
       # 它证明"SDL_GPU 的 Vulkan 路径在真实 Vulkan 实现上跑得通、用例没有被跳过"，
@@ -93,7 +93,7 @@ jobs:
           xvfb-run -a ctest --test-dir out/linux/release -R 'sdlgpu' --output-on-failure --no-tests=error
           # t23/F2：imageops 探针也走 GPU-only（没有 --renderer 选项），放到
           # lavapipe 环境里跑——它与 sdlgpu 用例共用同一台软件 Vulkan 设备。
-          xvfb-run -a python3 tools/game-smoke/repros/imageops_repro.py \
+          xvfb-run -a python3 tests/smoke/repros/imageops_repro.py \
             out/linux/release/bin/krkr2/krkr2 out/native-evidence/imageops
           # GPU 用例在没设备时 SKIP 而不是失败；软件 Vulkan 装好后这里必须是 0。
           xvfb-run -a ctest --test-dir out/linux/release -R 'sdlgpu' --output-on-failure 2>&1 | tee /tmp/sdlgpu.log
@@ -104,7 +104,7 @@ jobs:
       - name: Summarize sdlgpu skip reasons (Linux)
         run: |
           # 同 Windows 作业：把 skip 原因与计数写进 job summary，别让「全绿」掩盖未覆盖。
-          exe=out/linux/release/tests/unit-tests/core/environ/sdlgpu/sdlgpu_tests
+          exe=out/linux/release/tests/unit/core/visual/backend/sdlgpu/sdlgpu_tests
           if [ ! -x "$exe" ]; then
             echo "::warning::sdlgpu_tests missing; skip summary not collected"
             exit 0
@@ -229,7 +229,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --test-dir out/windows/release --output-on-failure --no-tests=error 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\ctest-output.log"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/game-smoke/core/cli_smoke.py out/windows/release/bin/krkr2/krkr2.exe --host=sdl3
+          python tests/smoke/core/cli_smoke.py out/windows/release/bin/krkr2/krkr2.exe --host=sdl3
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Report skipped GPU tests
         shell: pwsh
@@ -255,7 +255,7 @@ jobs:
           # 「绿着但没测到」要能一眼看见：把聚合运行的 skip 原因与计数打印出来并写进
           # job summary。有 skip 不失败（模板用例在部分设备上本来就该跳过），但会给出
           # 显式告警，避免把「443 全绿」当成模板路径已验收。
-          $exe = 'out/windows/release/tests/unit-tests/core/environ/sdlgpu/sdlgpu_tests.exe'
+          $exe = 'out/windows/release/tests/unit/core/visual/backend/sdlgpu/sdlgpu_tests.exe'
           if (-not (Test-Path $exe)) {
             Write-Host "::warning::sdlgpu_tests.exe missing; skip summary not collected"
             exit 0
@@ -276,7 +276,7 @@ jobs:
       - name: Verify native Windows interaction evidence
         shell: pwsh
         run: |
-          python -m unittest discover -s tests/python/game-smoke -p test_sdl_windows_repro.py -v
+          python -m unittest discover -s tests/python/smoke -p test_sdl_windows_repro.py -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # 真实窗口、菜单和文件对话框探针需要可交互桌面会话；托管 runner 上
       # UI Automation 无法稳定抓到模态框，因此保持显式开启。
@@ -284,7 +284,7 @@ jobs:
         if: inputs.native_interaction
         shell: pwsh
         run: |
-          python tools/game-smoke/repros/sdl_windows_repro.py out/windows/release/bin/krkr2/krkr2.exe out/native-evidence/windows
+          python tests/smoke/repros/sdl_windows_repro.py out/windows/release/bin/krkr2/krkr2.exe out/native-evidence/windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Remove the test Vulkan driver registration
         if: always() && env.KRKR2_TEST_REGISTERED_ICD != ''
@@ -327,7 +327,7 @@ jobs:
         run: |
           ctest --test-dir out/macos/release -N
           ctest --test-dir out/macos/release --output-on-failure --no-tests=error
-          python3 tools/game-smoke/core/cli_smoke.py out/macos/release/bin/krkr2/krkr2.app/Contents/MacOS/krkr2 --host=sdl3
+          python3 tests/smoke/core/cli_smoke.py out/macos/release/bin/krkr2/krkr2.app/Contents/MacOS/krkr2 --host=sdl3
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -388,11 +388,11 @@ jobs:
           $engine = 'out/windows/release/bin/krkr2/krkr2.exe'
           $fixtures = @('stretch-matrix', 'text-clip-alpha', 'blend-matrix', 'sd-transition')
           foreach ($name in $fixtures) {
-            python tools/trace/window_parity.py --engine $engine --game "tools/game-smoke/repros/fixtures/$name" --output-dir "out/gpu-evidence/$name" --frames 30 --repeat 2
+            python tools/trace/window_parity.py --engine $engine --game "tests/smoke/repros/fixtures/$name" --output-dir "out/gpu-evidence/$name" --frames 30 --repeat 2
             if ($LASTEXITCODE -ne 0) { throw "window_parity (software vs hardware) failed: $name" }
             $env:KRKR2_GPU_COPY = '1'
             $env:KRKR2_GPU_STATS = '1'
-            python tools/trace/window_parity.py --engine $engine --game "tools/game-smoke/repros/fixtures/$name" --output-dir "out/gpu-evidence/$name-gpucopy" --frames 30 --repeat 2
+            python tools/trace/window_parity.py --engine $engine --game "tests/smoke/repros/fixtures/$name" --output-dir "out/gpu-evidence/$name-gpucopy" --frames 30 --repeat 2
             $code = $LASTEXITCODE
             Remove-Item Env:KRKR2_GPU_COPY
             Remove-Item Env:KRKR2_GPU_STATS
@@ -420,7 +420,7 @@ jobs:
         run: |
           # 真实游戏证据要求一份本机游戏副本；runner 上没有时这一步不跑并在日志里写明，
           # 不用自制夹具冒充真实游戏证据。
-          python tools/game-smoke/core/run_game.py tslm --source "$env:KRKR2_TSLM_GAME_ROOT" --engine out/windows/release/bin/krkr2/krkr2.exe --fresh
+          python tests/smoke/core/run_game.py tslm --source "$env:KRKR2_TSLM_GAME_ROOT" --engine out/windows/release/bin/krkr2/krkr2.exe --fresh
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Note the missing real-game gate
         if: ${{ vars.KRKR2_TSLM_GAME_ROOT == '' }}

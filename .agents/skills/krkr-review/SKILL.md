@@ -33,7 +33,7 @@ git diff @{u} -- <file>
 | 视频/音频 | 时间基、线程、暂停恢复、设备与资源释放 |
 | 插件 | 导出接口、原生实例身份 |
 | 构建/依赖 | 目标依赖与配置期依赖分开，PRIVATE 不保证静态库隔离 |
-| 测试 | 新用例登记到 `tests/unit-tests/**/CMakeLists.txt` 的 `krkr2_add_catch2_tests`；只放文件不会注册 |
+| 测试 | 新用例登记到 `tests/unit/**/CMakeLists.txt` 的 `krkr2_add_catch2_tests`；只放文件不会注册 |
 
 固定要单独指出的三类：
 

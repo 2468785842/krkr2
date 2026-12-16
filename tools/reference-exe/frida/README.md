@@ -470,7 +470,7 @@ plugin_call   495 次调用（另有 495 条返回码）
 
 两侧都已推进到标题附近，候选甚至覆盖了更多方法（`storeAutoLabel`、`onConductorLabel`、
 `checkSkipToLabel` 等），**仍然没有 `callLabel`**。方法本身在候选里是存在的
-（`cpp/core/kag/KAGParserEx.cpp`），所以这不是"没实现"，而是这条流程没有被走到。
+（`cpp/core/script/kag/KAGParserEx.cpp`），所以这不是"没实现"，而是这条流程没有被走到。
 
 定位线索：原版的调用点是 `data/system/MainWindow.tjs:5874` 的
 `conductor.callLabel(label); // 実行開始`，即"开始执行场景"。下一步应查该函数在
@@ -648,7 +648,7 @@ krkr2 在 headless 下正常启动到标题（exit 0，`out/krkr2_loose2.out`）
 
 观察边界对齐：原版探针钩的是 `TVPCreateIStream` / `TVPCreateTextStreamForRead`
 的**导出壳**，只能看到插件发起的打开；因此把 krkr2 的打点也从 `TVPCreateStream`
-挪到这两个入口（`cpp/core/base/impl/StorageImpl.cpp`、`cpp/core/base/TextStream.cpp`）。
+挪到这两个入口（`cpp/core/storage/impl/StorageImpl.cpp`、`cpp/core/storage/text/TextStream.cpp`）。
 
 归一化（`cases/l1_startup.json`）：剥 `archive://data.xp3/`、两边各自的项目目录前缀，
 小写、连续重复折叠，丢弃 `*.xp3>`（归档索引枚举）与 `.tjs`（引擎内部脚本加载，
@@ -776,7 +776,7 @@ krkr2 在 headless 下正常启动到标题（exit 0，`out/krkr2_loose2.out`）
 ### 为什么需要自驱动
 
 原版是 GUI exe，`run.py` 没有 `step`。光调 `kag.process("start.ks","*start")` 进不去正篇，
-必须像 `tools/game-smoke/games/nekopara-vol1/README.md` 那样连续点击推进对话。
+必须像 `tests/smoke/games/nekopara-vol1/README.md` 那样连续点击推进对话。
 `emote_drive.js` 因此自己捕获插件导出表（`V2Link` → exporter），取
 `TVPExecuteExpression`，在**消息泵线程**上按阶段执行 TJS；`TVPExecuteExpression`
 不能从 Frida 定时器线程直接调。
@@ -791,8 +791,8 @@ krkr2 在 headless 下正常启动到标题（exit 0，`out/krkr2_loose2.out`）
 
 ### 一份 steps.json 驱动两侧
 
-`tools/game-smoke/games/<id>/steps.json` 不区分引擎：同一份既能喂
-`tools/game-smoke/core/run_steps.py`（本仓库），也能喂
+`tests/smoke/games/<id>/steps.json` 不区分引擎：同一份既能喂
+`tests/smoke/core/run_steps.py`（本仓库），也能喂
 `tools/reference-exe/frida/steps_run.py`（原版 exe）。后者把每个 action 翻译成
 `steps_drive.js` 里的 TJS 调用，在消息泵线程上顺序执行。
 
@@ -830,7 +830,7 @@ python tools/reference-exe/frida/run.py --game-dir out/refgame/<GAME> \
 
 # 3) 本仓库侧：同一段流程
 KRKR2_MOTION_STATE_DUMP=out/emote_cand.jsonl \
-    python tools/game-smoke/core/run_game.py <game-id> --source "<GAME_ROOT>"
+    python tests/smoke/core/run_game.py <game-id> --source "<GAME_ROOT>"
 
 # 4) 比对
 python tools/reference-exe/frida/emotediff.py \

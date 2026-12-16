@@ -40,6 +40,6 @@ Windows x64 Release、Vulkan、`out/windows/team-gpu`：
 
 - 单进程随机顺序六个种子（20261209/4/5/7/8/12）全部通过：`87 cases | 86 passed | 1 skipped`，
   退出码 0（修复前 12 个种子里 5 个访问违例）。
-- `tests/unit-tests/core/environ/sdlgpu/CMakeLists.txt` 把回归口径固化为六条
+- `tests/unit/core/visual/backend/sdlgpu/CMakeLists.txt` 把回归口径固化为六条
   `sdlgpu_single_process*` ctest 条目。
 - 未验证：非 Windows 平台；Android/Linux 的 INFO 子系统生命周期未实测。

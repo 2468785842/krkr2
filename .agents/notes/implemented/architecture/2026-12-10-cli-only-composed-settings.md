@@ -10,11 +10,11 @@ argparse 解析后构造一个由多个类型化设置类组合而成的唯一 `
 
 实现：
 
-- 新增 `cpp/core/environ/settings/`：`Settings` 聚合 `LaunchSettings`、`RunSettings`、
+- 新增 `cpp/core/host/settings/`：`Settings` 聚合 `LaunchSettings`、`RunSettings`、
   `RenderSettings`、`FontSettings`、`LocaleSettings`、`PerformanceSettings` 和
   Android 专属 `AndroidSettings`。默认值在字段初始化器中，活动对象由
   `ScopedSettings` / `RequireSettings()` 提供。
-- 新增 `cpp/core/environ/launch/cli/`：`ArgumentSplit` 拆出 `--` 后和单横线引擎参数；
+- 新增 `cpp/core/host/launch/cli/`：`ArgumentSplit` 拆出 `--` 后和单横线引擎参数；
   `SettingsArguments` 用一张 descriptor 表同时注册 argparse、构造 Settings 和生成
   `--list-settings`；`LaunchParser` 对外只暴露 `Parse()`。
 - 删除 `ConfigManager/` 下的 Global/Individual 配置管理器、JSON 偏好格式、默认值表和
@@ -30,7 +30,7 @@ argparse 解析后构造一个由多个类型化设置类组合而成的唯一 `
 - Android 设置页改为读取 JNI schema、保存到启动器私有 SharedPreferences，启动时
   拼成一级 CLI 参数；不再调用引擎 JSON 读写。
 - 合并 `feat-msg-i18n` 的嵌入消息表；保留 `--language` 作为 `--user-language` 的
-  校验别名，宿主用 `Settings.locale.userLanguage` 初始化 `tvp::i18n::SetLanguage`。
+  校验别名，宿主用 `Settings.locale.userLanguage` 初始化 `krkr::i18n::SetLanguage`。
 - 文档、CLI smoke、Python 工具、CTest scope 与历史 launch 提案同步更新。
 
 ## 验证证据
@@ -39,8 +39,8 @@ argparse 解析后构造一个由多个类型化设置类组合而成的唯一 `
 - `config` scope：17/17 通过。
 - `platform` scope：56/56 通过。
 - 完整应用 + full tests（macOS arm64 Debug，app ON，scope full）：297/297 通过。
-- `python3 tools/game-smoke/core/cli_smoke.py <krkr2>`：16 项通过。
-- `/opt/homebrew/bin/python3.13 -m unittest discover -s tests/python/game-smoke -p 'test_*.py'`：
+- `python3 tests/smoke/core/cli_smoke.py <krkr2>`：16 项通过。
+- `/opt/homebrew/bin/python3.13 -m unittest discover -s tests/python/smoke -p 'test_*.py'`：
   214 项通过。
 - `clang-format 20.1.0` 已格式化修改的 C/C++ 文件；`git diff --check` 通过。
 - `--help`、`--list-settings` 与未知 `--set` 的退出码/输出已由真实二进制 smoke 覆盖。

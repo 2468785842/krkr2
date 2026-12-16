@@ -1,6 +1,6 @@
 # 文本编码识别
 
-文本流读入后由 `cpp/core/base/TextEncoding.cpp` 决定编码，`TextStream.cpp` 只负责按结果
+文本流读入后由 `cpp/core/storage/text/TextEncoding.cpp` 决定编码，`TextStream.cpp` 只负责按结果
 解码。引擎只认实际会用到的几种：UTF-8、UTF-16、UTF-32、cp932、gb18030、big5、euc-kr、
 windows-1252；不再依赖统计式检测库（`uchardet` 已从清单移除）。
 
@@ -39,11 +39,11 @@ warn 记录；正常判定只在 debug 级别记录文件名与编码。
 转换只有一份实现：`cpp/core/tjs2/tjsConfig.cpp` 的 `TJS_wcstombs`/`TJS_mbstowcs`。
 代理对编成 4 字节 UTF-8，孤立代理按 WTF-8 三字节往返（`charAt`/`substr` 能产出孤立代理），
 过长编码与超过 U+10FFFF 的序列直接拒绝而不是截断。
-`cpp/core/base/CharacterSet.cpp` 的 `TVPWideCharToUtf8String`/`TVPUtf8ToWideCharString`
+`cpp/core/storage/text/CharacterSet.cpp` 的 `TVPWideCharToUtf8String`/`TVPUtf8ToWideCharString`
 保留原签名，内部委托给这两个函数，因此交给 SDL3、剪贴板、ffmpeg 的字节可以直接按严格
 UTF-8 解码。
 
-字形链路另有一套按码点的表示：`cpp/core/visual/CharacterCode.h` 的 `tTVPCharCode` 是 32 位
+字形链路另有一套按码点的表示：`cpp/core/visual/font/CharacterCode.h` 的 `tTVPCharCode` 是 32 位
 标量，`TVPNextCodePoint` 负责合并代理对。绘制、字宽测量与字符缓存都用它，所以补充平面
 字符按一个字处理；脚本可见的 `String.length` 与 `onKeyPress` 仍按 16 位码元。
 
@@ -53,7 +53,7 @@ UTF-8 解码。
   `cp932`。
 - `-readencoding=Shift_JIS` 仍是强制手段：整局按该编码解非 BOM 文本，用于个别素材仍判错
   的场合。用了它之后粘性默认不再学习。
-- 验证：`tests/unit-tests/core/base/text_encoding_test.cpp` 覆盖 BOM 优先级、ASCII/UTF-8、
+- 验证：`tests/unit/core/storage/text/text_encoding_test.cpp` 覆盖 BOM 优先级、ASCII/UTF-8、
   无 BOM UTF-16、cp932（含"大段 ASCII + 少量日文"）、GBK/Big5 简体繁体区分、EUC-KR、
   强制编码与粘性默认、二进制回退。
 

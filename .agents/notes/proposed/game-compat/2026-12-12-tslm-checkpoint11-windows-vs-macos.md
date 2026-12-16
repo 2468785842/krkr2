@@ -30,14 +30,14 @@ Status: proposed
 
 ```sh
 # 默认（Windows 字体表 = SimHei）
-python tools/game-smoke/core/run_steps.py tslm --engine <krkr2> \
+python tests/smoke/core/run_steps.py tslm --engine <krkr2> \
     --game-root <副本>/games/tslm --purge-savedata --output-dir out/t28/run1
 # 同一场景换字体（复现 macOS 那条路径）
-python tools/game-smoke/core/run_steps.py tslm --engine <krkr2> \
+python tests/smoke/core/run_steps.py tslm --engine <krkr2> \
     --game-root <副本>/games/tslm --purge-savedata --output-dir out/t28/run-noto \
     --engine-arg=--default-font=<repo>/assets/NotoSansCJK-Regular.ttc
 # 取默认配置的整帧哈希（hash_set 的黄金值为 null，故不拦失败）
-python tools/game-smoke/core/run_steps.py tslm --engine <krkr2> \
+python tests/smoke/core/run_steps.py tslm --engine <krkr2> \
     --game-root <副本>/games/tslm --purge-savedata --output-dir out/t28/run-simhei \
     --hash-set hash_gpu
 ```
@@ -58,7 +58,7 @@ software 与 hardware 的检查点 BMP 也 `max_delta=0` ⇒ 与本轮 GPU 路�
 - **运行时字体事实**（无头 RPC `eval`）：`kag.chDefaultFace = "ＭＳ ゴシック"`（`main/default.tjs:56`
   赋值）；`(new Font()).getList(0)` 默认配置返回 **1 项 = `SimHei`**，加 `--default-font` 后返回
   **9 项 Noto CJK 面、无 SimHei**。
-- **代码路径**：`cpp/core/visual/FontImpl.cpp:196-236` 的 `TVPInitFontNames` 先试
+- **代码路径**：`cpp/core/visual/font/FontImpl.cpp:196-236` 的 `TVPInitFontNames` 先试
   `settings.font.defaultFont`，WIN32 分支只试 `file://./c/Windows/Fonts/msyh.ttf` 与
   `simhei.ttf` 并 `break`；本机 `msyh` 只有 `msyh.ttc`（19 704 352 B），没有 `.ttf`，于是落到
   `simhei.ttf`。非 WIN32 平台跳过该分支，落到内置 `NotoSansCJK-Regular.ttc`。

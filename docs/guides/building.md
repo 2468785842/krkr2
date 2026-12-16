@@ -102,7 +102,7 @@ vcpkg 选择 foundation/tests/archives features；基础依赖仍含 Boost.Local
 启用 `BUILD_TOOLS=ON` 并构建 `archive_tests xp3` 时，再添加 XP3 所有权回归及解包 smoke。
 独立归档测试也登记在默认 full 测试中；它们提供测试宿主回调，不能证明完整引擎事件或 UI 已隔离。
 
-测试语料由 `tests/unit-tests/core/archive/make_fixtures.py` 在构建期生成，覆盖存储/deflate、UTF-8 名称、
+测试语料由 `tests/unit/core/archive/make_fixtures.py` 在构建期生成，覆盖存储/deflate、UTF-8 名称、
 小文件的 ZIP64 本地头、TAR、随机访问、归档持有、拒绝/异常输入释放和退出后归还句柄。
 这不是大于 4 GiB、全部 ZIP 压缩方法、CP932、加密或真实游戏验收。
 非法名称会报告错误并抛异常，修复了原转换长度查询只截断前缀的问题；没有替换 TJS 编码转换器。
@@ -139,7 +139,7 @@ Desktop 启动层另有 `KRKR2_TEST_SCOPE=launch`，只构建 C++17 参数/路�
 
 ```sh
 ctest --test-dir out/macos/debug -R '^sdlgpu_single_process$' --output-on-failure --no-tests=error
-out/macos/debug/tests/unit-tests/core/environ/sdlgpu/sdlgpu_tests --order rand --rng-seed 7
+out/macos/debug/tests/unit/core/visual/backend/sdlgpu/sdlgpu_tests --order rand --rng-seed 7
 ```
 
 full 范围的 `ffmpeg` 目标测试真实 FFmpeg 初始化、codec/demuxer/filter 注册及重复调用，
@@ -209,7 +209,7 @@ macOS 用同名预设 `macos-tracy`（`out/macos/tracy`）。`profile` 的 tracy
 ```sh
 T=out/macos/tracy/vcpkg_installed/arm64-osx/tools/tracy
 $T/tracy-capture -f -o out/tracy/x.tracy -s 60 &
-python tools/game-smoke/core/run_steps.py <id> --engine out/macos/tracy/bin/krkr2/krkr2.app/Contents/MacOS/krkr2 \
+python tests/smoke/core/run_steps.py <id> --engine out/macos/tracy/bin/krkr2/krkr2.app/Contents/MacOS/krkr2 \
     --game-root out/game-smoke/<id>/games/<dir>
 pkill -f tracy-capture
 $T/tracy-csvexport out/tracy/x.tracy > out/tracy/x.csv

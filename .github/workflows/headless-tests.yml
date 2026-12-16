@@ -3,7 +3,7 @@ name: Headless foundation tests
 on:
   push:
     branches: [main, dev]
-    paths: ['cpp/core/**', 'cpp/plugins/**', 'tests/**', 'tools/xp3/**', 'tools/game-smoke/**', 'tools/gen-api-docs.py', 'tools/fetch-docs.py', 'scripts/tests/**', 'cmake/**', 'CMakeLists.txt', 'vcpkg*.json', 'vcpkg/**', '.agents/skills/engine-api/**', '.github/workflows/headless-tests.yml']
+    paths: ['cpp/core/**', 'cpp/plugins/**', 'tests/**', 'tools/xp3/**', 'tools/gen-api-docs.py', 'tools/fetch-docs.py', 'scripts/tests/**', 'cmake/**', 'CMakeLists.txt', 'vcpkg*.json', 'vcpkg/**', '.agents/skills/engine-api/**', '.github/workflows/headless-tests.yml']
   pull_request:
     branches: [main, dev]
   workflow_dispatch:
@@ -203,7 +203,7 @@ jobs:
           cmake --build out/launch --target launch_tests settings_tests --parallel 4
           ctest --test-dir out/launch -N
           ctest --test-dir out/launch --output-on-failure --no-tests=error
-          python -m unittest discover -s tests/python/game-smoke -p "test_*.py" -v
+          python -m unittest discover -s tests/python/smoke -p "test_*.py" -v
       - uses: actions/upload-artifact@v4
         if: always()
         with:

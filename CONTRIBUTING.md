@@ -76,7 +76,7 @@ cmake --build --preset "windows-tracy"
 # capture first, then start the engine; headless mode uses a virtual clock, so frame
 # time contains no window waits
 tracy-capture -f -o out/tracy/mp.tracy -s 150
-python tools/game-smoke/core/run_game.py <game-id> --source <install-dir> \
+python tests/smoke/core/run_game.py <game-id> --source <install-dir> \
     --engine out/windows/tracy/bin/krkr2/krkr2.exe
 
 # statistics: the default export includes child time, -e reports self time

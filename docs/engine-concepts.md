@@ -17,9 +17,9 @@
 
 ```text
 platforms/<平台>/main.cpp                 进程入口
-  └─ environ/launch/DesktopLaunch.cpp     命令行、游戏目标解析、退出码
-      └─ environ/sdl3/SdlHost.cpp         SDL3 窗口、输入、帧循环、呈现、平台服务
-          └─ cpp/core                    TJS2 / 脚本 / base / visual / storage / archive / sound / movie / plugin
+  └─ host/launch/DesktopLaunch.cpp     命令行、游戏目标解析、退出码
+      └─ host/sdl3/SdlHost.cpp         SDL3 窗口、输入、帧循环、呈现、平台服务
+          └─ cpp/core                    TJS2 / 脚本 / 事件 / 宿主 / visual / storage / archive / sound / movie / plugin
               └─ 游戏存储                startup.tjs、kag3/、*.ks、图片音频、data.xp3
 ```
 
@@ -29,13 +29,13 @@ platforms/<平台>/main.cpp                 进程入口
 ## 启动链路
 
 1. `platforms/linux|windows|macos/main.cpp` 进入 `DesktopLaunch`。目标解析规则在
-   [LaunchTarget.cpp](../cpp/core/environ/launch/LaunchTarget.cpp)：
+   [LaunchTarget.cpp](../cpp/core/host/launch/LaunchTarget.cpp)：
    - 传入目录：优先散装 `startup.tjs`，否则 `data.xp3`；
    - 传入归档：必须能在根目录找到 `startup.tjs`（`TVPCheckArchive`），否则拒绝启动。
 2. 宿主在归档校验前安装本地资源、可写目录和平台服务（见[当前架构](architecture.md)与
    [桌面运行时](subsystems/native-runtime.md)）。
 3. `SdlHost::Run` 调用 `Application->StartApplication(path)`。
-4. [Application.cpp](../cpp/core/environ/Application.cpp) 中的启动顺序：
+4. [Application.cpp](../cpp/core/host/app/Application.cpp) 中的启动顺序：
    `TVPInitScriptEngine`（创建 tTJS、执行内建常量脚本、注册原生类）→ 字体与文件后端 →
    `TVPInitEngineArchiveCreators`（ZIP、7z、TAR、XP3）→ `TVPInitializeBaseSystems` →
    `tvpLoadPlugins` → `TVPSystemInit`（`TVPBeforeSystemInit` 设置当前目录、data path）→
@@ -55,8 +55,8 @@ platforms/<平台>/main.cpp                 进程入口
 ## 虚拟文件系统
 
 这是最容易凭直觉猜错的部分。实现集中在
-[StorageIntf.cpp](../cpp/core/base/StorageIntf.cpp)、
-[StorageImpl.cpp](../cpp/core/base/impl/StorageImpl.cpp) 和
+[StorageIntf.cpp](../cpp/core/storage/StorageIntf.cpp)、
+[StorageImpl.cpp](../cpp/core/storage/impl/StorageImpl.cpp) 和
 [CreateStream.cpp](../cpp/core/storage/impl/CreateStream.cpp)。
 
 ### 存储名 vs 本地名
@@ -83,7 +83,7 @@ platforms/<平台>/main.cpp                 进程入口
 `Storages.addAutoPath` 的参数必须以 `/` 或 `>` 结尾：目录形如 `extra/`，
 归档形如 `patch.xp3>`。当前目录变化会清空缓存并让自动路径表重建。
 
-自动路径表的登记粒度两侧不同（`cpp/core/base/StorageIntf.cpp:884-981` 的
+自动路径表的登记粒度两侧不同（`cpp/core/storage/StorageIntf.cpp:884-981` 的
 `TVPRebuildAutoPathTable`）：
 
 - **归档**：只登记该前缀下的**直接子项**，不递归（`:906-944`）。
@@ -96,7 +96,7 @@ platforms/<平台>/main.cpp                 进程入口
 变成「每次失焦都全树重扫」。运行期目录内容不变，是该缓存可以不失效的前提；如果将来支持运行时
 增删散文件，需要同时提供失效入口。
 
-**失焦会清空自动路径缓存**：`cpp/core/environ/Application.cpp:786-805` 的 `OnDeactivate`
+**失焦会清空自动路径缓存**：`cpp/core/host/app/Application.cpp:786-805` 的 `OnDeactivate`
 派发 `TVP_COMPACT_LEVEL_DEACTIVATE`，`StorageIntf.cpp:770-777` 的清缓存回调据此丢掉
 `TVPAutoPathCache` 与 `TVPAutoPathTable` 并复位 `AutoPathTableInit`，下次查找整表重建。
 因此**重建成本直接决定窗口模式能否正常启动**——重建过慢时游戏会一直卡在启动阶段
@@ -130,7 +130,7 @@ platforms/<平台>/main.cpp                 进程入口
 
 ### 文本编码
 
-[TextStream.cpp](../cpp/core/base/TextStream.cpp) 先看 BOM：UTF-8、UTF-16LE/BE、
+[TextStream.cpp](../cpp/core/storage/text/TextStream.cpp) 先看 BOM：UTF-8、UTF-16LE/BE、
 UTF-32LE/BE 都能识别；没有 BOM 时当前默认按 UTF-8 解码。`.tjs` 和 `.ks` 可能是
 UTF-16LE 或旧编码，不要用只按 UTF-8 解码的脚本去改工程文件；先确认真实编码再转码。
 
@@ -171,13 +171,13 @@ UTF-16LE 或旧编码，不要用只按 UTF-8 解码的脚本去改工程文件�
 
 ## 窗口、图层与渲染
 
-- `Window` 原生类对应 `iWindowLayer`（[WindowLayer.h](../cpp/core/visual/WindowLayer.h)），
+- `Window` 原生类对应 `iWindowLayer`（[WindowLayer.h](../cpp/core/visual/window/WindowLayer.h)），
   生产实现是 SDL3 宿主。窗口尺寸、缩放、全屏、关闭否决、焦点都在这层。
 - `Layer` 是图层树：`Layer` 可挂到 `Window` 或父 `Layer`，持有 `Bitmap`；
   绘制类型包括 `ltOpaque`、`ltAlpha`、`ltAdditive`、`ltSubtractive` 以及一组
-  Photoshop 混合模式（[drawable.h](../cpp/core/visual/drawable.h)）。
-- 渲染后端只有 SDL_GPU（`hardware`），由 `cpp/core/environ/sdl3/SdlGpuRenderManager.cpp`
-  注册；软件渲染管理器与 `--renderer` 选择已删除（`cpp/core/visual/RenderManager.cpp`
+  Photoshop 混合模式（[drawable.h](../cpp/core/visual/render/drawable.h)）。
+- 渲染后端只有 SDL_GPU（`hardware`），由 `cpp/core/visual/backend/sdlgpu/SdlGpuRenderManager.cpp`
+  注册；软件渲染管理器与 `--renderer` 选择已删除（`cpp/core/visual/render/RenderManager.cpp`
   只保留基类与注册表）。CPU 只做命令提交与资源供给，未接管算子显式拒绝；没有 OpenGL 渲染路径，
   也没有 OpenGL 链接依赖。宿主呈现：macOS 固定 SDL_GPU swapchain；非 macOS 默认 SDL_Renderer
   贴 GPU 合成帧（`KRKR2_GPU_PRESENT=1` 可选开 SDL_GPU，未验证）。
@@ -225,7 +225,7 @@ UTF-16LE 或旧编码，不要用只按 UTF-8 解码的脚本去改工程文件�
 ## 平台与宿主边界
 
 - `cpp/core` 不直接依赖 Win32/Cocoa/GTK；平台差异由 `platforms/` 和
-  `environ/sdl3/<平台>/` 的 HostServices 提供（菜单、文件对话框、剪贴板、IME、资源根、配置路径）。
+  `host/sdl3/<平台>/` 的 HostServices 提供（菜单、文件对话框、剪贴板、IME、资源根、配置路径）。
 - 桌面渲染后端只有 GPU（SDL_GPU `hardware`）；`--renderer` 已删除，传入按未知参数退出 2，
   GPU 不可用时明确报错并以退出码 1 终止（见[桌面命令行](subsystems/desktop-cli.md) 与
   [纹理呈现](subsystems/render-presentation.md#架构决定gpu-唯一渲染后端)）。
@@ -246,7 +246,7 @@ UTF-16LE 或旧编码，不要用只按 UTF-8 解码的脚本去改工程文件�
 | 有自动 `patch.xp3` 加载 | 没有通用自动扫描；只有 `patch.tjs`/`AfterStartup.tjs` | `ScriptMgnIntf.cpp` |
 | TJS2 就是 JavaScript | 独立语言，类和闭包语义不同 | `tjs2/` |
 | `Window`/`Layer` 是 UI 框架 | 是窗口与图层绘制原语，控件由 KAG 组合 | `visual/` |
-| 启动入口在 `cpp/core` | 入口在 `platforms/`，经 `environ/launch` 进宿主 | `platforms/` |
+| 启动入口在 `cpp/core` | 入口在 `platforms/`，经 `host/launch` 进宿主 | `platforms/` |
 | 还有 OpenGL 渲染路径 | 只有 SDL_GPU `hardware` 后端；GL 链接/源码已移除 | `RenderManager.cpp`、`SdlGpuRenderManager.cpp` |
 | 编译和单测过了就兼容游戏 | 不等价；需要真实游戏或自制 KAG/媒体样本验收 | [游戏验证范围](reference/game-compatibility.md) |
 
@@ -254,13 +254,13 @@ UTF-16LE 或旧编码，不要用只按 UTF-8 解码的脚本去改工程文件�
 
 | 想了解 | 先读 |
 |---|---|
-| 进程怎么起来、参数怎么解析 | `platforms/*/main.cpp`、`environ/launch/DesktopLaunch.cpp`、`environ/launch/cli/LaunchParser.cpp`、`environ/settings/Settings.h` |
-| 窗口/输入/帧循环 | `environ/sdl3/SdlHost.cpp`、`core/event/FrameStep.*` |
-| 脚本加载与启动 | `script/ScriptMgnIntf.cpp`、`sysinit/impl/SysInitImpl.cpp` |
-| 存储与归档 | `base/StorageIntf.cpp`、`storage/impl/`、`archive/` |
+| 进程怎么起来、参数怎么解析 | `platforms/*/main.cpp`、`host/launch/DesktopLaunch.cpp`、`host/launch/cli/LaunchParser.cpp`、`host/settings/Settings.h` |
+| 窗口/输入/帧循环 | `host/sdl3/SdlHost.cpp`、`core/event/FrameStep.*` |
+| 脚本加载与启动 | `script/ScriptMgnIntf.cpp`、`system/impl/SysInitImpl.cpp` |
+| 存储与归档 | `storage/StorageIntf.cpp`、`storage/impl/`、`archive/` |
 | TJS2 编译与执行 | `tjs2/`（词法/语法/字节码/解释器） |
-| 图层与渲染 | `visual/LayerIntf.h`、`visual/RenderManager.cpp` |
-| KAG 标签解析 | `kag/KAGParser.cpp` |
+| 图层与渲染 | `visual/layer/LayerIntf.h`、`visual/render/RenderManager.cpp` |
+| KAG 标签解析 | `script/kag/KAGParserEx.cpp` |
 | 插件绑定 | `plugin/ncbind.cpp`、`plugin/PluginImpl.cpp` |
 
 概念清楚后，具体改动仍需按 [AGENTS.md](../AGENTS.md) 的约束读接口、调用方、实现和测试，

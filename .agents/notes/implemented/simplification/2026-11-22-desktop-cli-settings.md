@@ -13,7 +13,7 @@ Android 构建按移动平台打包原有选择器和设置页面。
 
 ## 验证
 
-- 生产改动 `c9277c6`。本地 `launch_tests` 10 项及 `tools/game-smoke` Python 49 项全部通过。
+- 生产改动 `c9277c6`。本地 `launch_tests` 10 项及 `tests/smoke` Python 49 项全部通过。
   foundation 依赖检查、actionlint、clang-format 和 diff 检查通过。
 - [Linux 完整应用](https://github.com/2468785842/krkr2/actions/runs/45026362299)使用
   `sdl3_host_contract=true` 及 `imageops_contracts=true`，通过 15 项正式 CLI 检查、SDL3 自制场景、17 项 Cocos 回归、自制视频及 8 套图像配置。

@@ -13,10 +13,10 @@ Status: implemented
 `System.exit()` 与"关掉最后一个窗口"都会在帧更新内部直接结束进程：
 
 ```
-tTVPApplication::Run()                      cpp/core/environ/Application.cpp
-  → TVPSystemUninit()                       cpp/core/sysinit/SysInitIntf.cpp
-  → TVPExitApplication(code)                cpp/core/environ/Application.cpp
-  → exit(code)                              cpp/core/environ/platform/Platform_macos.mm
+tTVPApplication::Run()                      cpp/core/host/app/Application.cpp
+  → TVPSystemUninit()                       cpp/core/system/SysInitIntf.cpp
+  → TVPExitApplication(code)                cpp/core/host/app/Application.cpp
+  → exit(code)                              cpp/core/host/platform/Platform_macos.mm
 ```
 
 `TVPUpdateEngineFrame()` 会调用 `Application->Run()`，所以 `krkr::sdl::Run()` 的
@@ -37,7 +37,7 @@ Android 的 `SDL_EVENT_TERMINATING`（`session->ending`）与异常提前抛出�
 
 `AcquireSharedDevice()` 首次创建成功后登记
 `TVPAddAtExitHandler(TVP_ATEXIT_PRI_CLEANUP, ResetSharedDeviceAtExit)`
-（`cpp/core/environ/sdl3/SdlGpu.cpp`）。选 at-exit 而不是让宿主显式调用：
+（`cpp/core/visual/backend/sdlgpu/SdlGpu.cpp`）。选 at-exit 而不是让宿主显式调用：
 
 - 创建与销毁在同一个模块里闭环，新增宿主不会出现"忘了调"的漏点；
 - 引擎的退出方式不止一种（`System.exit`、关窗、异常、Android 生命周期），

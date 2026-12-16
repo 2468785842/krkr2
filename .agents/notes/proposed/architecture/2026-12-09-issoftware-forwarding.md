@@ -18,7 +18,7 @@ Status: proposed（历史记录，原位保留供源码/工具注释引用）
 > 的不对称（已知瑕疵，本轮保留现状）。因此本页留在 `proposed/`：决定已实施，技术债与
 > 两个未做的步骤仍是活动项。
 
-`cpp/core/environ/sdl3/SdlGpuRenderManager.cpp` 的 `SoftwarePassthrough::IsSoftware()` 转发给软件管理器，
+`cpp/core/visual/backend/sdlgpu/SdlGpuRenderManager.cpp` 的 `SoftwarePassthrough::IsSoftware()` 转发给软件管理器，
 于是 `TVPIsSoftwareRenderManager()` 在 `renderer=hardware` 下恒为真。这条语义决定的不只是文字：
 全仓的 `IsSoftware()` / `TVPIsSoftwareRenderManager()` 分支都按"软件"走。本记录枚举影响面、给出决策
 （保留转发，不翻、不删），并写清技术债与触发条件。
@@ -81,11 +81,11 @@ hardware 后端把两件事混在一个布尔里，导致除 #1 之外的 #2~#9 
 
 ## 2026-12-11 落地：#1 的行为与证据
 
-实现：`cpp/core/visual/RenderManager.h` 的 `IsSoftware()` 默认实现不动，新增
+实现：`cpp/core/visual/render/RenderManager.h` 的 `IsSoftware()` 默认实现不动，新增
 `IsGpuComposited()`（默认 `!IsSoftware()`，注释写明"报真不代表像素权威搬去 GPU"）；
 `SdlGpuRenderManager.cpp` 的 `IsSoftware()` 仍转发软件管理器、`IsGpuComposited()` 显式覆写为真；
 `LayerBitmapImpl.cpp` 的 `fastGPURoute = KRKR2_GPU_TEXT_FAST && IsGpuComposited()`，
-开关走 `environ/sdl3/EnvSwitch.h`（默认关）。单测断言 hardware 上 `IsSoftware()==true` 且
+开关走 `common/EnvSwitch.h`（默认关）。单测断言 hardware 上 `IsSoftware()==true` 且
 `IsGpuComposited()==true`、software 两者皆假。
 
 默认配置（text-clip-alpha 夹具，逐字形走引擎文字）：两后端 reference/window `max_delta=0`、
@@ -97,9 +97,9 @@ reason=text-fast-path-disabled(KRKR2_GPU_TEXT_FAST)`，同时仍有 `[gpu] 接�
 bbox `[53,44,180,199]`，repeat 0。
 
 根因是 **RGB 双预乘**，不是"目标 alpha 语义"：快速路径先 `TVPConvertAlphaToAdditiveAlpha`，
-`AlphaBlend_a` 内部又做一次 `alpha_to_premulalpha`（`cpp/core/visual/tvpgl.cpp:708-728` →
-`TVPAddAlphaBlend_a_d/_a`，`cpp/core/visual/tvpgl.h:115-179`），RGB 被乘两遍覆盖率；两条路径**都**改写目标
-alpha、只是公式不同（慢路径 `ApplyColorMap_d` 走 sopa 表，`cpp/core/visual/tvpgl.cpp:5722`），实测差异全在 RGB。
+`AlphaBlend_a` 内部又做一次 `alpha_to_premulalpha`（`cpp/core/visual/render/tvpgl.cpp:708-728` →
+`TVPAddAlphaBlend_a_d/_a`，`cpp/core/visual/render/tvpgl.h:115-179`），RGB 被乘两遍覆盖率；两条路径**都**改写目标
+alpha、只是公式不同（慢路径 `ApplyColorMap_d` 走 sopa 表，`cpp/core/visual/render/tvpgl.cpp:5722`），实测差异全在 RGB。
 另：`AlphaBlend_a` 与 `PerspectiveAlphaBlend_a` 在引擎里注册成同一个方法实例（名字被后者覆盖，
 `RenderManager.cpp:2972-2977`），所以快速路径的绘制在管理器中显示为 `PerspectiveAlphaBlend_a`；
 本轮**没有**把这个名字从 `KRKR2_GPU_COPY` 放开——那会同时改 layerExPerspective 的默认路径。
@@ -262,7 +262,7 @@ G7 若改语义，这 4 行是第一个要同步改的对照面——它们现�
 |---|---|---|
 | `Bitmap.getPixel`（`BitmapIntf.cpp:241-250`） | `tTJSNI_Bitmap::GetPixel` → `iTVPBaseBitmap::GetPoint`（`LayerBitmapIntf.cpp:166-171`）→ `iTVPTexture2D::GetPoint` → `HybridTexture::GetPoint` → `EnsureCpu()` | 纹理层按需物化，与 `IsSoftware()` 无关；**但没有任何夹具**（`git grep getPixel -- tools/ tests/` 只有 `sdlgpu_test.cpp:173` 的纹理级 `GetPoint`） |
 | `Layer.mainImageBuffer` / `mainImageBufferForWrite` / `mainImageBufferPitch`（`LayerIntf.cpp:11397/11411/11426`） | `GetMainImagePixelBuffer*`（`LayerIntf.cpp:2996-3015`）→ `MainImage->GetScanLine*` → 同上物化 | 同上 |
-| 存档缩略图 | 本仓库没有引擎侧 thumbnail API：游戏/夹具都是 `Layer.saveLayerImage` 落 BMP（`tools/game-smoke/core/AfterStartup.tjs:30` 的 `smoke-frame.bmp`；`imageops`/`text-clip`/`fillcolor-opa` 夹具各自的 bmp） | 等价于 `saveLayerImage` 的证据链 |
+| 存档缩略图 | 本仓库没有引擎侧 thumbnail API：游戏/夹具都是 `Layer.saveLayerImage` 落 BMP（`tests/smoke/core/AfterStartup.tjs:30` 的 `smoke-frame.bmp`；`imageops`/`text-clip`/`fillcolor-opa` 夹具各自的 bmp） | 等价于 `saveLayerImage` 的证据链 |
 | `Layer.saveLayerImage`（`LayerIntf.cpp:2690`） | 直接写 `MainImage`（CPU 权威对象）→ `GetScanLine` | 不经 `IsSoftware()`，但 `MainImage` 的内容被 #8b/#8d 决定 |
 | 9-patch（`Layer.copy9Patch`） | 见 #9：脚本可见返回值 + 只画左边与上边 | 今天走 CPU 分支，无覆盖 |
 
@@ -338,7 +338,7 @@ G7 若改语义，这 4 行是第一个要同步改的对照面——它们现�
 `Layer.copyRaster` 是 `layerExRaster` 插件挂在 `Layer` 上的方法，它直接写
 `mainImageBufferForWrite` 拿到的缓冲，拿不到就抛 `copyRaster cannot write the layer image`。
 用 `Plugins.link("layerExRaster.dll")` 的临时夹具（放在 `out/`，因为
-`tools/game-smoke/repros/fixtures/` 不在 G7 的 inScope）在 32×32 图层上把一张
+`tests/smoke/repros/fixtures/` 不在 G7 的 inScope）在 32×32 图层上把一张
 "黑底 + (8,8) 起 16×16 绿块"的源整幅拷过去再 `saveLayerImage`：
 
 | 二进制 | software | hardware |
@@ -351,7 +351,7 @@ G7 若改语义，这 4 行是第一个要同步改的对照面——它们现�
 探针脚本正文见本节末尾（临时目录，跑完即删）。
 
 **已知瑕疵**：三个查询 `IsSoftware()` / `IsGpuComposited()` / `GetName()` **不是 const**
-（`const iTVPRenderManager*` 上调不动），而它们的既有覆写在 `cpp/core/environ/sdl3/`，
+（`const iTVPRenderManager*` 上调不动），而它们的既有覆写在 `cpp/core/host/sdl3/`，
 改签名要动 renderer 的热点文件、并发成本高于收益，所以本轮只有新增的
 `CanAccessLayerPixels()` 是 const。等 sdl3 那两个覆写顺手 const 化时回填一次即可，
 不作为任何任务的判据。
@@ -364,7 +364,7 @@ G7 若改语义，这 4 行是第一个要同步改的对照面——它们现�
 
 ### 2026-12-12 t31 复核：t11 的选择集已全绿
 
-t11 收口时唯一红项是 `tests/unit-tests/core/environ/sdlgpu/sdlgpu_test.cpp:2331` 的
+t11 收口时唯一红项是 `tests/unit/core/visual/backend/sdlgpu/sdlgpu_test.cpp:2331` 的
 `R8 textures accept arbitrary sub-rect updates`——当时 renderer 在途的 `UploadRect`
 增量路径不写 CPU 镜像。现在 t12 已落地（`c6eca558`）：拆成
 `Texture::UpdateMirror`（只写 CPU 镜像、不动 `GpuValid`）+ `Texture::UploadRect`

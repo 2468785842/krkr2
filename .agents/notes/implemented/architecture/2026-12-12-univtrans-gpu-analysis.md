@@ -10,7 +10,7 @@ G2 的技术分析与落地记录（[完全 GPU 后端计划](../../archived/arc
 三个名字 `UnivTransBlend` / `_d` / `_a` 都在 GPU 上接管，lerp 路径与 `vague < 512` 的 switch
 阈值路径都做了；派发在 `SdlGpuRenderManager::TryGpuUnivTrans`，按方法名选变体，**不在**
 `IsSupportedName` / `LookupDstBlend` 两张表里（这两张表回答的是双采样混合算子）。着色器是
-`cpp/core/environ/sdl3/shaders/gpu_univtrans.frag`，`BlendTable` 由 CPU 侧用软件同一个
+`cpp/core/visual/backend/sdlgpu/shaders/gpu_univtrans.frag`，`BlendTable` 由 CPU 侧用软件同一个
 `TVPInitUnivTransBlendTable` 生成后上传成 R8 256x1，不在着色器里重算。
 
 | 变体 | 语义 | 落地 |
@@ -20,7 +20,7 @@ G2 的技术分析与落地记录（[完全 GPU 后端计划](../../archived/arc
 | switch 路径（`vague < 512`） | 按规则阈值在 src1/src2 之间选择并处理过渡带 | 提交 `c5b246ca` |
 
 证据：算子级以 `tvpgl` 的 `TVPUnivTransBlend*` 为 oracle 逐字节对拍（三次"oracle 转绿"的提交）；
-场景级 `sd-transition-runtime`（`tests/unit-tests/core/visual/CMakeLists.txt` 注册）在全量
+场景级 `sd-transition-runtime`（`tests/unit/core/visual/CMakeLists.txt` 注册）在全量
 `ctest`（443 个用例）里通过。门槛以外的引用面：tslm 的转场走 `ConstAlphaBlend_SD*`，不经过这里，
 所以引擎级覆盖靠 `sd-transition` 夹具。
 
@@ -36,7 +36,7 @@ G2 的技术分析与落地记录（[完全 GPU 后端计划](../../archived/arc
 - 表只在写 `phase` 时重算（写 `vague` 不重算），接管复刻了同一时序；改参数写入顺序会改变过渡帧。
 - 首版失败与 G4b/G4c 的残差定位见[过程记录](2026-12-12-univtrans-gpu-analysis.log.md)。
 
-## 软件语义（`cpp/core/visual/RenderManager.cpp` 的 `tTVPRenderMethod_UnivTransBlt`）
+## 软件语义（`cpp/core/visual/render/RenderManager.cpp` 的 `tTVPRenderMethod_UnivTransBlt`）
 
 三个方法名共用同一套渲染方法类，只是 `Func`/`FuncSwitch`/`FuncInitTable` 三组函数指针不同：
 
@@ -83,7 +83,7 @@ GPU 侧接管时必须像 `AdjustGamma`/`DoBoxBlur` 那样补 `QueryParameterInt
    有 207 行阈值分支，当时的建议是"先只接管 lerp、switch 路径按回退计数"；实际两条都接管了，
    switch 路径的拒绝仍记 `transSwitch`，保持可见。
 5. **几何**：接管要求四个 rect 同尺寸（软件有 assert），否则记回退。
-6. **验收**：`tools/game-smoke/repros/fixtures/sd-transition` 两后端对拍；单测以
+6. **验收**：`tests/smoke/repros/fixtures/sd-transition` 两后端对拍；单测以
    `TVPUnivTransBlend_c` 等为 oracle 逐字节比对，并断言 `TakenOverOnGpu`。
    注意 tslm 的转场走 `ConstAlphaBlend_SD*`，不经过这里，所以引擎级覆盖要靠
    `sd-transition` 夹具或 `UnivTransBlend` 的真实调用点（`TransIntf.cpp:849/929`）。

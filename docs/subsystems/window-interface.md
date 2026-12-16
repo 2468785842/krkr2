@@ -25,12 +25,12 @@
 
 ## 边界
 
-- `cpp/core/visual/WindowLayer.h` 承载 `iWindowLayer`、修饰键别名和方向常量，
+- `cpp/core/visual/window/WindowLayer.h` 承载 `iWindowLayer`、修饰键别名和方向常量，
   包含已有 `WindowIntf.h`，不包含 Cocos 或控制台 UI。
   消息接收器注册枚举移至 `WindowIntf.h`，枚举值保持不变。
 - 历史实现中 `environ/impl/TVPWindow.h` 保留 `TVPWindowLayer`、Cocos ScrollView、输入适配及窗口管理实现（该目录已删除）；
-  `visual/impl/WindowImpl.cpp` 和 `BasicDrawDevice.cpp` 改为包含通用接口，窗口层现由 SDL3 宿主实现。
-- `movie/VideoPresentation.h` 声明窗口视频呈现工厂。历史 Cocos 版本位于 `TVPWindow.cpp`（已删除），
+  `visual/window/WindowImpl.cpp` 和 `BasicDrawDevice.cpp` 改为包含通用接口，窗口层现由 SDL3 宿主实现。
+- `visual/video/VideoPresentation.h` 声明窗口视频呈现工厂。历史 Cocos 版本位于 `TVPWindow.cpp`（已删除），
   由宿主把视频节点挂到主图层区域并注册帧回调；工厂当时要求 Cocos 窗口，传入其他后端的窗口会抛出 `std::bad_cast`。
 - 原接口中的空实现及既有限制原样迁移；本批不宣称补齐全屏、位置、触摸查询等功能。
   当前接口仍依赖 TJS/WindowIntf，并非完全独立的宿主 API。
@@ -39,7 +39,7 @@
 
 ## 验证方法
 
-真实交互使用自制 [窗口场景](../../tools/game-smoke/repros/fixtures/interaction/README.md)，
+真实交互使用自制 [窗口场景](../../tests/smoke/repros/fixtures/interaction/README.md)，
 通过原脚本入口、原游戏菜单/文件选择与消息框、原关闭事件运行。
 脚本请求文件仅负责打开对话框和发起 close；不能伪造用户点击或成功返回值。
 控制器要求实际菜单事件、确认/取消返回值、选中文件名及关闭回调，空运行不能通过。
@@ -53,9 +53,9 @@
 节点排序与指针坐标的 Cocos 对照用例已随 Cocos port 删除，见[桌面运行时](native-runtime.md)；
 当前 full 范围不再登记这些用例，也不以它们证明窗口坐标或层级顺序。
 
-`tools/game-smoke/repros/pointer_windows_repro.py` 通过显式测试驱动创建真实双 Window，
+`tests/smoke/repros/pointer_windows_repro.py` 通过显式测试驱动创建真实双 Window，
 检查切窗、隐藏和失效后的输入归属及局部坐标。正常切窗与隐藏回退会恢复目标 Cocos 节点的原点；
-管理 overlay 的动画仍使用原入口。运行方法和软件 OpenGL 边界见[交互场景](../../tools/game-smoke/drivers/win32/README.md#交互场景用法)。
+管理 overlay 的动画仍使用原入口。运行方法和软件 OpenGL 边界见[交互场景](../../tests/smoke/drivers/win32/README.md#交互场景用法)。
 
 ## 后续已拆分的边界
 
@@ -64,9 +64,9 @@
 
 `event/PostUpdateEvent.h/.cpp` 保存唯一的 post-update 回调，供普通帧和模态绘制共同调用。
 原头文件内部链接变量会造成跨编译单元的注册不可见，已有双单元实验及三个回归用例。
-`environ/HostFrame.h` 提供普通帧、嵌套消息处理和模态绘制三个入口，见[帧循环](#帧循环)。
+`host/app/HostFrame.h` 提供普通帧、嵌套消息处理和模态绘制三个入口，见[帧循环](#帧循环)。
 
-`environ/HostLifecycle.h` 提供前台、后台引擎通知，不含 Cocos/TJS 类型。
+`host/app/HostLifecycle.h` 提供前台、后台引擎通知，不含 Cocos/TJS 类型。
 Cocos AppDelegate 先通知引擎，再启停动画；引擎的音量、混音锁、compact 与 System 事件顺序未变。
 连续激活事件沿用原队列合并与分发时状态核对，不保证快速切换的每一边沿都通知脚本。
 此接口不拥有平台事件泵、GL context 或窗口销毁，不改变旧 `OnExit` 的接线与退出次序。

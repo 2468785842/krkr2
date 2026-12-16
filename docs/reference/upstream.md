@@ -48,7 +48,7 @@
 
 ## 本轮代码来源
 
-`cpp/core/visual/PVRTCDecoder.cpp` 保留 cocos2d-x 4.0 中 `cocos/base/pvr.cpp` 的
+`cpp/core/visual/image/PVRTCDecoder.cpp` 保留 cocos2d-x 4.0 中 `cocos/base/pvr.cpp` 的
 Imagination Technologies PVRTC 2/4 bpp 解码器，来源提交
 `e3438ed3fd10a304b7ca2cd3dad9b29fead818d2`。只去除 Cocos 头文件并增加 RenderHost 入口；
 版权和上游许可随 `assets/licenses/PVRTCDecoder.txt` 打包。独立构建的端点/输出边界回归

@@ -20,7 +20,7 @@ Status: proposed
 ## 复现（无头协议）
 
 ```sh
-python tools/game-smoke/core/run_game.py nekopara-vol0 --source <GAME_ROOT> \
+python tests/smoke/core/run_game.py nekopara-vol0 --source <GAME_ROOT> \
     --engine <krkr2> --fresh --unstrict-archives
 # exit 1，报告里 step 1 失败：engine closed the channel（无头通道随启动脚本结束而关闭）
 ```
@@ -55,7 +55,7 @@ python tools/game-smoke/core/run_game.py nekopara-vol0 --source <GAME_ROOT> \
    **执行**了它。对照实验：正常脚本打印 `[Information] control-ok-reached`；`var x = ;` 打印引擎
    自己的 `Syntax error (syntax error) at startup.tjs(1)` 与 `Startup script failed before
    Initialize fallback`——与本消息完全不同。
-4. **消息来自游戏文件**：全仓 `cpp/` 与消息目录（`cpp/core/msg/script/*`）都搜不到
+4. **消息来自游戏文件**：全仓 `cpp/` 与消息目录（`cpp/core/message/script/*`）都搜不到
    `corrupted execution file`；该字符串只出现在这份字节码的常量池（连同 `System`、`inform`）。
 5. **与本轮 GPU 改动无关**：本轮前基线 `0609a157`（exe sha256 `5E6A7EF0…`）、`f3030206`
    （`83D6607C…`）、HEAD+未提交改动三个构建，无头直跑与 `run_game.py` 结果逐字一致；
@@ -85,7 +85,7 @@ python tools/game-smoke/core/run_game.py nekopara-vol0 --source <GAME_ROOT> \
 3. 同一构建跑 `run_game.py tslm` 时 checkpoint 11 区域哈希不符（当时期望 `8608802e…`，实测
    `a14bba9b…`，其余 10 步通过）。现已查明是**字体面不同**：`8608802e…` 是 macOS（内置 Noto CJK）
    的值，现在是 `hash_mac`；Windows 当时的 `a14bba9b…` 是黑体时代的值，WIN32 字体候选补上
-   `msyh.ttc` 之后 Windows 已重采为 `d66abe91…`（`tools/game-smoke/games/tslm/README.md` 里按
+   `msyh.ttc` 之后 Windows 已重采为 `d66abe91…`（`tests/smoke/games/tslm/README.md` 里按
    平台/字体面分列）。与本次诊断无关。
 
 ## 复跑与证据位置

@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """Check that two headless runs of the same input produce the same frames.
 
-The fixture at tools/game-smoke/headless/deterministic deliberately mixes the
+The fixture at tests/smoke/headless/deterministic deliberately mixes the
 three wall-clock sources: Math.random, Math.RandomGenerator and a TJS Timer.
 Any one of them leaking real time shows up as a frame-hash difference here.
 
     headless_determinism.py --engine <krkr2> --output-dir out/determinism
 """
 
-# Path bootstrap: this file lives in a subdirectory of tools/game-smoke.
+# Path bootstrap: imports from tests/smoke; this file lives in tools/trace.
 import sys as _sys
 import pathlib as _pathlib
-_ROOT = _pathlib.Path(__file__).resolve().parents[1] / "game-smoke"
+_ROOT = _pathlib.Path(__file__).resolve().parents[2] / "tests" / "smoke"
 for _sub in ("core", "repros", "drivers/win32", "drivers/x11"):
     _p = str(_ROOT / _sub)
     if _p not in _sys.path:
@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from krkr2_headless import HeadlessClient  # noqa: E402
 
-FIXTURE = (Path(__file__).resolve().parents[1] / "game-smoke" / "core" / "fixtures" / "headless" / "deterministic" /
+FIXTURE = (Path(__file__).resolve().parents[2] / "tests" / "smoke" / "core" / "fixtures" / "headless" / "deterministic" /
            "startup.tjs")
 
 # Stepping in small increments with a 50 ms timer makes the timer fire on

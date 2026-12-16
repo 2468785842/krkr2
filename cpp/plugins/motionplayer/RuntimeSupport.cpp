@@ -1372,7 +1372,7 @@ namespace motion::detail {
     // eyes that are enabled and opt into blinking; those are the ones the
     // per-frame blink state machine drives.
     // --- Swing physics rules -------------------------------------------------
-    // Field names follow the PSB sample tests/data/emote/*.json and the
+    // Field names follow the PSB sample tests/unit/data/emote/*.json and the
     // reference readers (emotefile.cpp bustControl/uniControl constructors).
     namespace {
         std::shared_ptr<const PSB::PSBDictionary>

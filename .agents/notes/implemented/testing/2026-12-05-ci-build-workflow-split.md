@@ -80,7 +80,7 @@ kernel.org 镜像预取 2 份、macOS 降级 CMake 2 份，另有 `lukka/get-cma
 修正：四个复用文件改名为顶层 `build-<平台>.yml`，入口 `uses:` 同步更新；
 同时删除只为绕过根 `.gitignore` 的 `/**/build/` 规则而存在的 `.github/workflows/.gitignore`（内容 `!build`）。
 
-同一次 run 的 `headless-tests.yml` 另有真失败：`tests/python/game-smoke/test_resources.py` 三个
+同一次 run 的 `headless-tests.yml` 另有真失败：`tests/python/smoke/test_resources.py` 三个
 retirement 用例仍按旧签名调用 `assets.sync(..., retired)`，而本轮已把 `sync()` 收成四参数：
 `TypeError: sync() takes 4 positional arguments but 5 were given`。retirement 功能整体下线，
 三个用例随之删除，`test_resources.py` 保留 mode switch 与路径校验四个用例。

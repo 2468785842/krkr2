@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run a game-smoke steps.json against the ORIGINAL exe under Frida.
 
-One steps.json drives both sides: `tools/game-smoke/core/run_steps.py` for this
+One steps.json drives both sides: `tests/smoke/core/run_steps.py` for this
 repository's engine, and this script for the reference exe. Semantics of every
 action match run_steps.py; the original side executes them through TJS
 (`TVPExecuteExpression`) inside `steps_drive.js`.
@@ -22,7 +22,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-GAMES = REPO / "tools" / "game-smoke" / "games"
+GAMES = REPO / "tests" / "smoke" / "games"
 
 
 def load_steps(game_id: str) -> dict:
@@ -34,7 +34,7 @@ def load_steps(game_id: str) -> dict:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("game", help="tools/game-smoke/games/<id>")
+    ap.add_argument("game", help="tests/smoke/games/<id>")
     ap.add_argument("--source", required=True, help="installed game directory")
     ap.add_argument("--game-copy", default=None,
                     help="working copy (default out/refgame/<source basename>)")

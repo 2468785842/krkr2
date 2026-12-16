@@ -30,7 +30,7 @@ KAG3 的标签清单以官方手册为准：`.docs-cache/krkr2doc/docs/kag3doc/c
 ## 由引擎直接处理的结构标签
 
 下面这些标签不经过 `MainWindow.tjs` 的处理函数，由引擎的 `KAGParser` 直接处理。
-依据：`cpp/core/kag/KAGParserEx.cpp:1624-1644` 的特殊标签表，以及 `:1155-1173` 的 `[iscript]` 扫描。
+依据：`cpp/core/script/kag/KAGParserEx.cpp:1624-1644` 的特殊标签表，以及 `:1155-1173` 的 `[iscript]` 扫描。
 
 | 标签 | 作用 |
 |---|---|
@@ -271,4 +271,4 @@ KAG3 的标签清单以官方手册为准：`.docs-cache/krkr2doc/docs/kag3doc/c
 - 宏体内用 `mp` 读取传入的属性：`mp.name`。未传入的属性读出来是 `void`，`typeof mp.missing` 得到 `"undefined"`。
 - 属性名只能用小写半角英文字母，大写不能正常工作（手册 `Macro.html` 的 Note）。
 - 宏可以嵌套，但不能在宏里引用它自己。
-- 宏内不能出现标签行（`*label`）。实测写了会报错，脚本停在该宏定义处；判定位置在 `cpp/core/kag/KAGParserEx.cpp:1123-1124`。
+- 宏内不能出现标签行（`*label`）。实测写了会报错，脚本停在该宏定义处；判定位置在 `cpp/core/script/kag/KAGParserEx.cpp:1123-1124`。

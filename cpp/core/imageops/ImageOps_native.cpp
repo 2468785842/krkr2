@@ -219,7 +219,7 @@ direct,
 #include <emmintrin.h>
 #endif
 
-namespace TVPImageOps {
+namespace krkr::imageops {
     namespace {
         std::atomic<int> threadCount{ 0 };
         int rounded(double v) {
@@ -1449,4 +1449,4 @@ namespace TVPImageOps {
                                 Interpolation mode) {
         return warp(src, width, height, from, to, mode, true);
     }
-} // namespace TVPImageOps
+} // namespace krkr::imageops

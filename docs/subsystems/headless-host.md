@@ -24,7 +24,7 @@ krkr2 --game /games/example --headless --frames 600 --script-backend=ciallang
 虚拟时钟、固定随机源，引擎只在命令到来时推进；无头宿主即使不给 `--seed` 也使用种子 0。
 参数解析与错误码见[桌面命令行](desktop-cli.md)。
 
-无头模式复用 SDL3 宿主的平台服务（`environ/sdl3/*/HostServices`、`Platform_*.cpp`、
+无头模式复用 SDL3 宿主的平台服务（`host/sdl3/*/HostServices`、`Platform_*.cpp`、
 语言 JSON 与本地资源），只是不初始化 SDL 视频子系统、不创建 `SDL_Window`、
 不启动帧间等待。因此它不是第二个宿主实现，而是同一入口下的一个模式。
 
@@ -85,7 +85,7 @@ krkr2 --game /games/example --headless --frames 600 --script-backend=ciallang
 ## 控制协议
 
 换行分隔的 JSON-RPC 2.0：一行一条消息，`id` 可省略（通知，不应答）。
-传输、命令表与宿主实现分三层（`cpp/core/environ/control/`）：`Channel` 只负责按行收发
+传输、命令表与宿主实现分三层（`cpp/core/host/control/`）：`Channel` 只负责按行收发
 与 JSON-RPC 信封，`DispatchCommand()` 是两种宿主共用的方法表，`HostOps` 是宿主提供的
 动作（推进几帧、截图给谁、作用于哪个窗口）。因此换命名管道或 Unix socket 只需替换
 `Channel` 的读写，换宿主只需实现 `HostOps`，方法语义都不变。
@@ -124,7 +124,7 @@ krkr2 --game /games/example --headless --frames 600 --script-backend=ciallang
 `order`、`enabled`、`hasImage`、可选 `hint`、`children`。
 深度与节点数都有上限，避免异常场景让单次响应无界。
 
-数据来自引擎侧 `tTJSNI_BaseLayer`（`cpp/core/visual/LayerIntf.h`），不经过脚本，
+数据来自引擎侧 `tTJSNI_BaseLayer`（`cpp/core/visual/layer/LayerIntf.h`），不经过脚本，
 所以不依赖游戏是否把图层暴露给 TJS。
 
 两个局限必须明确：
@@ -147,7 +147,7 @@ alpha 通道，所以自绘的实心可点区域要显式设 `hitThreshold = 0` 
 python tools/trace/headless_probe.py --engine <krkr2> --output-dir out/headless-probe
 ```
 
-探针复制自编场景 `tools/game-smoke/core/fixtures/headless/startup.tjs` 到独立目录，检查窗口、
+探针复制自编场景 `tests/smoke/core/fixtures/headless/startup.tjs` 到独立目录，检查窗口、
 嵌套图层树、可见性、帧呈现、命中测试、图层改动影响画面、截图、点击到达脚本、
 场景静止、表达式求值、文本查询与正常退出。
 

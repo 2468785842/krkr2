@@ -4,7 +4,7 @@ Status: implemented
 
 ## 问题
 
-`base/TextStream.cpp` 用 uchardet 对无 BOM 文本做统计检测。它判错时不抛错：
+`storage/text/TextStream.cpp` 用 uchardet 对无 BOM 文本做统计检测。它判错时不抛错：
 `boost::locale::conv::to_utf` 默认 `skip`，非法字节被丢掉，于是脚本读进来的字符串
 已经是坏的，表现成"图层建出来但没有像素"这类比特位级别的症状。
 
@@ -22,12 +22,12 @@ sabbat 解包树在不传 `-readencoding=Shift_JIS` 时立绘不显示（业绩�
   （46 KB，16 假名/34 汉字）、`main/imagedressmap.txt`、`fgimage/*/*_info.txt`
   （cp932 与 gb18030 都能严格解码）。新检测器对它们全部给出 cp932 且置信。
 - 规格判据来自原版行为：上游 TVP 的 `TextStream_mbstowcs` 按 sjis→utf8→gbk 顺序试解
-  并进程级缓存（`git show 4b0aa475^:cpp/core/base/TextStream.cpp`），本来就是确定性
+  并进程级缓存（`git show 4b0aa475^:cpp/core/storage/text/TextStream.cpp`），本来就是确定性
   选择，不用统计模型。
 
 ## 决定
 
-- 新增 `cpp/core/base/TextEncoding.{h,cpp}`：BOM（UTF-32 先于 UTF-16）→ 强制编码 →
+- 新增 `cpp/core/storage/text/TextEncoding.{h,cpp}`：BOM（UTF-32 先于 UTF-16）→ 强制编码 →
   无 BOM UTF-16 的 NUL 分布 → 纯 ASCII → 严格 UTF-8 → 候选表严格解码 + 打分。
   候选为 cp932 / gb18030 / big5 / euc-kr / windows-1252，用 `conv::stop` 解码，
   非法序列直接淘汰。
@@ -44,7 +44,7 @@ sabbat 解包树在不传 `-readencoding=Shift_JIS` 时立绘不显示（业绩�
 
 - `cmake --build --preset "Windows Debug Build"`：通过（应用、工具、测试）。
 - `ctest --test-dir out/windows/debug --output-on-failure --no-tests=error`：
-  217 项通过。新增 `tests/unit-tests/core/base/text_encoding_test.cpp` 10 个用例，
+  217 项通过。新增 `tests/unit/core/storage/text/text_encoding_test.cpp` 10 个用例，
   覆盖 BOM 优先级（含 UTF-32LE 的 `FF FE 00 00`）、ASCII/UTF-8、无 BOM UTF-16、
   cp932（含"大段 ASCII + 少量日文"）、GBK/Big5 简繁区分、EUC-KR、强制编码与粘性
   默认、二进制回退。

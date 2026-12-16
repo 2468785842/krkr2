@@ -29,7 +29,7 @@ Python 控制器与资源等共 10 项测试通过，交互本身由下述实际
 （提交 `1528ea01d2749b4ef65e97f79cffa6135fe13c4d`）的
 `cocos/2d/CCNode.h`，保留上游 MIT 许可/版权。
 
-`tests/unit-tests/core/environ/NodeOrderTest.cpp` 在 full 测试范围验证
+`tests/unit/core/environ/NodeOrderTest.cpp` 在 full 测试范围验证
 UI 先加入但应在游戏之上、负 z、同层顺序及重新排序，不创建 GL 窗口；不进入独立 launch 测试闭包。
 
 截图还暴露出共享 UI 的已有布局缺陷：偏好/菜单行的内部根节点按父坐标放置却使用了中心锚点；
@@ -61,7 +61,7 @@ close veto 保留窗口及随后接受关闭。原生消息框通过 Windows 输
 
 ```sh
 ctest --test-dir out/windows/engine-config-check -R "cocos window|desktop|runtime|Adreno|launch_cli_smoke" --output-on-failure --no-tests=error
-python -m unittest discover -s tests/python/game-smoke -p "test_*.py"
+python -m unittest discover -s tests/python/smoke -p "test_*.py"
 python scripts/check_core_module_deps.py
 ```
 
@@ -81,7 +81,7 @@ Python 共 10 项通过。`tslm-b2-off` 私有副本运行 25 秒通过，36 个
 ```sh
 cmake -S . -B out/windows/debug -DKRKR2_ENABLE_UI_TEST_DRIVER=OFF
 cmake --build out/windows/debug --target krkr2
-python tools/game-smoke/core/game_smoke.py run out/windows/debug/bin/krkr2/krkr2.exe out/ui-game-smoke/tslm-b2-on --seconds 25 --launch-style game --probe-engine-args
+python tests/smoke/core/game_smoke.py run out/windows/debug/bin/krkr2/krkr2.exe out/ui-game-smoke/tslm-b2-on --seconds 25 --launch-style game --probe-engine-args
 ```
 
 以上命令使用已准备的本地私有副本和本机 MSVC 开发环境；报告目录不可直接复用于下一次运行。

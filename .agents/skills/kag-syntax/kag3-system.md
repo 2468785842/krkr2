@@ -10,12 +10,12 @@ KAG3 是用 TJS 写的应用，不在引擎的 C++ 里。引擎提供 `KAGParser
 
 | 层 | 位置 | 负责 |
 |---|---|---|
-| 引擎 | `cpp/core/kag/KAGParserEx.cpp` | 读 `.ks` 文件；展开宏；处理 `if`/`ignore`、`jump`/`call`/`return`；切出 `[iscript]` 的内容 |
+| 引擎 | `cpp/core/script/kag/KAGParserEx.cpp` | 读 `.ks` 文件；展开宏；处理 `if`/`ignore`、`jump`/`call`/`return`；切出 `[iscript]` 的内容 |
 | Conductor | `Conductor.tjs` | 循环取下一个标签，交给对应的处理函数 |
 | KAGWindow | `MainWindow.tjs` | 每个标签的实际处理；图层、声音、栞 |
 
 - **`.ks` 不是 TJS。** 不能用 `Scripts.execStorage` 直接执行，必须经过 `KAGParser`。
-- 引擎直接处理的标签清单在 `cpp/core/kag/KAGParserEx.cpp:1624-1644`，共 16 个：
+- 引擎直接处理的标签清单在 `cpp/core/script/kag/KAGParserEx.cpp:1624-1644`，共 16 个：
   `if`、`elsif`、`else`、`endif`、`ignore`、`endignore`、`emb`、`macro`、`endmacro`、`macropop`、
   `erasemacro`、`pmacro`、`erasepmacro`、`jump`、`call`、`return`。
 - `[iscript]` 到 `[endscript]` 的内容也由引擎切出来（`KAGParserEx.cpp:1155-1173`），再交给 KAG3 执行。
@@ -198,7 +198,7 @@ BGM 和音效有单独的简写规则（`.docs-cache/kagex/Bgm.html`、`Se.html`
 
 **krkr2 对 KAGEX 有一处专门的兼容处理**：`KAGParser` 在每个标签的属性字典上加了一个隐藏成员 `taglist`。
 KAGEX 用它区分"带参数的标签"和"只有名字的标签"，缺了它会拒绝创建图层对象。
-依据：`cpp/core/kag/KAGParserEx.cpp:1414-1423`。该成员是隐藏的，脚本用 `for-in` 遍历属性时看不到它。
+依据：`cpp/core/script/kag/KAGParserEx.cpp:1414-1423`。该成员是隐藏的，脚本用 `for-in` 遍历属性时看不到它。
 
 遇到 KAGEX 相关的问题时：
 

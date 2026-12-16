@@ -21,7 +21,8 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/cpp/core/common
     ${CMAKE_SOURCE_DIR}/cpp/core/utils
     ${CMAKE_SOURCE_DIR}/cpp/core/archive/xp3
-    ${CMAKE_SOURCE_DIR}/cpp/core/environ
+    ${CMAKE_SOURCE_DIR}/cpp/core/host
+    ${CMAKE_SOURCE_DIR}/cpp/core/host/platform
     ${KRKR2_CORE_API_INCLUDE_DIRS}
 )
 

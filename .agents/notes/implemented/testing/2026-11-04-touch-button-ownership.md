@@ -7,7 +7,7 @@ Status: implemented
 基线 `01a509b` 的 `TVPWindow.h` 含 `static tTVPMouseButton _mouseBtn;`，
 MainScene.cpp 和 TVPWindow.cpp 分别写读自己的副本；首批修正为 `d648dff`。
 改成单个全局变量仍会让多个窗口/设备互相覆盖。
-从原头文件逐字提取声明，包含真实 `tvpinputdefs.h`，用两个编译单元分别设置右键和读取按钮：
+从原头文件逐字提取声明，包含真实 `InputDefinitions.h`，用两个编译单元分别设置右键和读取按钮：
 
 ```sh
 c++ -std=c++17 -Icpp/core/visual -Icpp/core/tjs2 out/linux/touch-button-baseline-01/writer.cpp out/linux/touch-button-baseline-01/reader.cpp -o out/linux/touch-button-baseline-01/baseline
@@ -85,7 +85,7 @@ Windows ImageOps 仍在配置依赖，尚无失败结论，不把整条工作流
 
 ### Windows 真实组件回调补验（2026-11-04）
 
-基于 `73cb801` 的本地 dirty 改动，新增 `tools/game-smoke/repros/pointer_repro.py` 和
+基于 `73cb801` 的本地 dirty 改动，新增 `tests/smoke/repros/pointer_repro.py` 和
 GLView 跨帧触摸驱动，真实 TJS Window 记录 down/up/click，不直接调用脚本回调。
 独立报告的通过范围是回调契约，不能替代文件/菜单完整回归或物理设备验证。
 
@@ -109,8 +109,8 @@ exe SHA256 `1bf355b3e918dd9defe3c022ced2ef013d358d76d756976b5e30116a4f76af1c`。
 `pointer-probe-local-build.log`、`pointer-fix-final-build.log`。
 
 ```powershell
-python tools/game-smoke/repros/pointer_repro.py out/windows/engine-config-check/bin/krkr2/krkr2.exe out/ui-game-smoke/pointer-contract-03
-python -m unittest discover -s tests/python/game-smoke
+python tests/smoke/repros/pointer_repro.py out/windows/engine-config-check/bin/krkr2/krkr2.exe out/ui-game-smoke/pointer-contract-03
+python -m unittest discover -s tests/python/smoke
 ctest --test-dir out/windows/engine-config-check -N -R '^cocos (window|pointer|focus)'
 ctest --test-dir out/windows/engine-config-check --output-on-failure --no-tests=error -R '^cocos (window|pointer|focus)'
 python scripts/check_core_module_deps.py

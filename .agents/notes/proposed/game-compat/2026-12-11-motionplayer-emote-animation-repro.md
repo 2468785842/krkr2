@@ -59,7 +59,7 @@ Status: proposed（四类症状已在 windows-debug 真实运行中分层：眨�
 
 ## 单测复现（独立目标，已知失败）
 
-`tests/unit-tests/plugins/motionplayer/emote_varlist_seed_test.cpp`（`[varlist-zero-seed]`）：
+`tests/unit/plugins/motionplayer/emote_varlist_seed_test.cpp`（`[varlist-zero-seed]`）：
 真实夹具 `e-mote3.0バニラパジャマa.psb`，`Player::loadFromSnapshot` 后断言 14 个 `variableList`
 标签 `getVariable == 0`。参照 `emotefile.cpp:1050-1062` 把 `_varList` 每个 key 插成 `0.0f`；
 我方 `seedEmoteVariableDefaultsLike_sdl3`（`PlayerCore.cpp:946-963`）用 `variableFrames.front().value`
@@ -231,4 +231,4 @@ Nekopara 开场连续帧无 GPU fallback。仍未完成精确移植的剩余项�
   限定变量表驱动的子动画、无参数顶层布局和双空键后，布局透传父级可见性，
   叶子进入绘制队列，`paintBox=[521,640,759,1268]`，腰部缺口消失。
 - 证据见本机 `out/tall.bmp` 与 `out/verified.bmp`。合成边界用例见
-  `tests/unit-tests/plugins/motionplayer/timeline_data_audit_test.cpp`。
+  `tests/unit/plugins/motionplayer/timeline_data_audit_test.cpp`。

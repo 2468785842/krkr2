@@ -1,6 +1,6 @@
 # MotionPlayer 头部 / 头发 / 五官渐进修复指南
 
-> **黄金样本：** [`tests/data/emote/e-mote3.0バニラパジャマa.json`](../../../../tests/data/emote/e-mote3.0バニラパジャマa.json)（同名 `.psb`）  
+> **黄金样本：** [`tests/unit/data/emote/e-mote3.0バニラパジャマa.json`](../../../../tests/unit/data/emote/e-mote3.0バニラパジャマa.json)（同名 `.psb`）
 > **索引：** [README.md](README.md)  
 > **相关：** [MOTIONPLAYER_PSB_STRUCT.md](MOTIONPLAYER_PSB_STRUCT.md)、[MOTIONPLAYER_PROGRESS.md](MOTIONPLAYER_PROGRESS.md)、[MOTIONPLAYER_DRAW_VISIBILITY.md](MOTIONPLAYER_DRAW_VISIBILITY.md)
 
@@ -530,7 +530,7 @@ flowchart LR
 
 ## 9. 验收命令与已知坑
 
-- 单测直接跑二进制：`out/windows/debug/tests/unit-tests/plugins/motionplayer/motionplayer_blink_tests.exe`
+- 单测直接跑二进制：`out/windows/debug/tests/unit/plugins/motionplayer/motionplayer_blink_tests.exe`
   （**37 用例 / 413 断言**）。
 - `ctest -R motionplayer` **匹配不到用例**：测试按 Catch2 逐用例名注册，二进制名不是用例名；
   默认只打印 `No tests were found!!!`（加 `--no-tests=error` 才 exit 8）。按序号用

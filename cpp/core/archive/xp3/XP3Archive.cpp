@@ -10,12 +10,12 @@
 //---------------------------------------------------------------------------
 
 #include "XP3Archive.h"
-#include "storage/impl/ArchiveHandleCache.h"
+#include "ArchiveHandleCache.h"
 
-#include "base/UtilStreams.h"
-#include "event/EventIntf.h"
-#include "msg/MsgIntf.h"
-#include "sysinit/SysInitIntf.h"
+#include "UtilStreams.h"
+#include "EventIntf.h"
+#include "MsgIntf.h"
+#include "SysInitIntf.h"
 #include "utils/DebugIntf.h"
 
 #include <zlib.h>

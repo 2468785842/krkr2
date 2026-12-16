@@ -6,7 +6,7 @@
 #include <memory>
 #include <vector>
 
-namespace TVPImageOps {
+namespace krkr::imageops {
 
     enum class PixelFormat { Gray8 = 1, RGBA8 = 4 };
     enum class Interpolation { Nearest = 0, Area = 1, Linear = 2, Cubic = 3 };
@@ -110,4 +110,4 @@ namespace TVPImageOps {
                                 const Quad &destinationPoints,
                                 Interpolation mode);
 
-} // namespace TVPImageOps
+} // namespace krkr::imageops

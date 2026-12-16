@@ -90,7 +90,7 @@ git submodule update --init --recursive external/Ciallang   # 同上
    `tools/trace/diff_exec_trace.py`），输出报告 JSON；退出码 0=一致、1=有差异、2=输入不可用。
 7. 每条差异归入且只归入一类：真差异 / 观察边界 / 传输限制 / 环境噪声。
 8. 只有真差异进根因分析：先 `external/krkrz` 源码，再 Ghidra 对照，最后才用 dbgx64。
-9. 修复后把 case 入库（`cases/`），接进 ctest 与 `tests/python/game-smoke/test_trace_tools.py`，
+9. 修复后把 case 入库（`cases/`），接进 ctest 与 `tests/python/smoke/test_trace_tools.py`，
    更新 `queue.md`。
 
 工具分工：Frida 是默认观测手段（`frida/run.py`、`probe_eval.js`、`m1_storage.js`、

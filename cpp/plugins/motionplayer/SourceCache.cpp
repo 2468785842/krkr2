@@ -12,7 +12,7 @@
 #include "LayerIntf.h"
 #include "PlayerInternal.h"
 #include "RenderManager.h"
-#include "sdl3/SdlGpuRenderManager.h"
+#include "SdlGpuRenderManager.h"
 #include "ResourceManager.h"
 #include "ScriptMgnIntf.h"
 #include "StorageIntf.h"

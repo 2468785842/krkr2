@@ -3,7 +3,6 @@ project(core_movie_module LANGUAGES CXX)
 
 set(MOVIE_PATH ${CMAKE_CURRENT_LIST_DIR})
 set(MOVIE_SOURCE_FILES
-
     ${MOVIE_PATH}/ffmpeg/AEChannelInfo.cpp
     ${MOVIE_PATH}/ffmpeg/AEFactory.cpp
     ${MOVIE_PATH}/ffmpeg/AEStreamInfo.cpp
@@ -18,20 +17,17 @@ set(MOVIE_SOURCE_FILES
     ${MOVIE_PATH}/ffmpeg/Demux.cpp
     ${MOVIE_PATH}/ffmpeg/DemuxFFmpeg.cpp
     ${MOVIE_PATH}/ffmpeg/DemuxPacket.cpp
-    ${MOVIE_PATH}/ffmpeg/FactoryCodec.cpp
     ${MOVIE_PATH}/ffmpeg/FFmpegInit.cpp
+    ${MOVIE_PATH}/ffmpeg/FactoryCodec.cpp
     ${MOVIE_PATH}/ffmpeg/InputStream.cpp
-    ${MOVIE_PATH}/ffmpeg/krffmpeg.cpp
-    ${MOVIE_PATH}/ffmpeg/KRMovieLayer.cpp
-    ${MOVIE_PATH}/ffmpeg/KRMoviePlayer.cpp
     ${MOVIE_PATH}/ffmpeg/Message.cpp
     ${MOVIE_PATH}/ffmpeg/MessageQueue.cpp
     ${MOVIE_PATH}/ffmpeg/ProcessInfo.cpp
     ${MOVIE_PATH}/ffmpeg/RenderFlags.cpp
     ${MOVIE_PATH}/ffmpeg/StreamInfo.cpp
     ${MOVIE_PATH}/ffmpeg/Thread.cpp
-    ${MOVIE_PATH}/ffmpeg/Timer.cpp
     ${MOVIE_PATH}/ffmpeg/TimeUtils.cpp
+    ${MOVIE_PATH}/ffmpeg/Timer.cpp
     ${MOVIE_PATH}/ffmpeg/VideoCodec.cpp
     ${MOVIE_PATH}/ffmpeg/VideoCodecFFmpeg.cpp
     ${MOVIE_PATH}/ffmpeg/VideoPlayer.cpp
@@ -39,11 +35,15 @@ set(MOVIE_SOURCE_FILES
     ${MOVIE_PATH}/ffmpeg/VideoPlayerVideo.cpp
     ${MOVIE_PATH}/ffmpeg/VideoReferenceClock.cpp
     ${MOVIE_PATH}/ffmpeg/VideoRenderer.cpp
+    ${MOVIE_PATH}/player/KRMovieLayer.cpp
+    ${MOVIE_PATH}/player/KRMoviePlayer.cpp
+    ${MOVIE_PATH}/player/krffmpeg.cpp
 )
 
 set(MOVIE_HEADERS_DIR
     ${MOVIE_PATH}/
     ${MOVIE_PATH}/ffmpeg
+    ${MOVIE_PATH}/player
 )
 
 add_library(${PROJECT_NAME} STATIC ${MOVIE_SOURCE_FILES})

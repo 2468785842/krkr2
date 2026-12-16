@@ -19,7 +19,7 @@ Status: implemented
      而 e-mote 3 把这些列表直接放在 `metadata` 下，`metadata/base` 只有 `chara`/`motion`。
    - 证据：参考 `emotefile.cpp:979-981`（base 只取 chara/motion）与
      `emotefile.cpp:732,1043,1052,1076`（variableList/timelineControl/eyeControl 取自 metadata）；
-     样本 `tests/data/emote/e-mote3.0バニラパジャマa.json` 的 `metadata.base` 仅 `chara`/`motion`，
+     样本 `tests/unit/data/emote/e-mote3.0バニラパジャマa.json` 的 `metadata.base` 仅 `chara`/`motion`，
      `metadata.variableList` 有 24 项。
    - 修复：新增 `motion::detail::resolveControlMetadataSource(metadata, base)`，
      按“metadata 是否带控制列表”选层级，缺列表时回退 `metadata/base`。
@@ -47,7 +47,7 @@ Status: implemented
 
 ```
 cmd /c ""D:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" >nul && cmake --build out\windows\debug --target motionplayer_snapshot_tests -- -j 2"
-out\windows\debug\tests\unit-tests\plugins\motionplayer\motionplayer_snapshot_tests.exe
+out\windows\debug\tests\unit\plugins\motionplayer\motionplayer_snapshot_tests.exe
 ```
 
 结果：`All tests passed (4 assertions in 4 test cases)`。
@@ -73,7 +73,7 @@ metadata 无列表时仍取 base、缺 metadata 返回空）。
 
 ## 已知数据问题
 
-`tests/data/emote/e-mote3.0バニラパジャマa.psb`（5.3 MB，PSB version 2）当前
+`tests/unit/data/emote/e-mote3.0バニラパジャマa.psb`（5.3 MB，PSB version 2）当前
 `psbfile` 解析失败：`failed to load psb stream: PSB array count width exceeds 32 bits`
 （`cpp/plugins/psbfile/PSBValue.h:204-207`）。因此未能用该样本做快照级回归，
 单测改为直接构造 `PSBDictionary` 验证层级策略。该 PSB 是否需要 E-mote 解密种子、

@@ -4,7 +4,7 @@ Status: proposed
 
 ## 问题与当前边界
 
-窗口首批已提取 `visual/WindowLayer.h`，Cocos 窗口实现仍在 environ；
+窗口首批已提取 `visual/window/WindowLayer.h`，Cocos 窗口实现仍在 environ；
 视频通过专用适配器借用 Cocos 节点。当前 dirty 实现和已验证范围见
 [窗口接口](../../../../docs/subsystems/window-interface.md)。
 这只完成 B2 的窗口接口子批次，输入、主循环及生命周期仍与现有宿主相关。
@@ -61,7 +61,7 @@ CDB 附加轮退出 0，无访问冲突标记或 dump。full 配置实际注册�
 
 ## 生命周期子批次
 
-`environ/HostLifecycle.h` 提供不含 Cocos/TJS 类型的前台/后台通知。
+`host/app/HostLifecycle.h` 提供不含 Cocos/TJS 类型的前台/后台通知。
 Cocos AppDelegate 在通知引擎后再启停动画，保持原顺序；Application 中音量、混音锁、
 compact 和 System 事件排队未改变，没有提前接线旧 `OnExit` 或更改销毁顺序。
 

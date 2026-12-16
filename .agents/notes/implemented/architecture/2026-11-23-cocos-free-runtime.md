@@ -18,7 +18,7 @@ Status: implemented
   游戏运行与 `TVPSystemUninit`，AppDelegate 只在未安装时补装。
 - 平台服务按平台编译：Linux GTK3 菜单/输入/消息/文件选择，Windows 原生 Win32 实现；
   `NativeDialogs.h` 统一声明轮询与关闭入口，公共帧循环不再判断操作系统。
-- PVRTC 统一为两平台共享的 `visual/PVRTCDecoder.cpp`（来源与许可见[上游参考](../../../../docs/reference/upstream.md)），
+- PVRTC 统一为两平台共享的 `visual/image/PVRTCDecoder.cpp`（来源与许可见[上游参考](../../../../docs/reference/upstream.md)），
   删除 Linux 早期试用的现代 PowerVR 解码器与两套算法并存。
 - 打包只接受通过闭包检查的普通 Release，按资源清单输出文件哈希、源码身份、动态依赖与压缩包哈希。
 

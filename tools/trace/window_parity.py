@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run one scene twice on the GPU backend and compare captured window/reference frames (t9: GPU-only).
 
-The host reads these capture variables (`cpp/core/environ/sdl3/SdlHost.cpp`):
+The host reads these capture variables (`cpp/core/host/sdl3/SdlHost.cpp`):
 
     KRKR2_CAPTURE=<path>            window frame, BMP at the window pixel size
     KRKR2_CAPTURE_REFERENCE=<path>  engine software frame at the layer size
@@ -24,7 +24,7 @@ parity gates documented in `docs/guides/game-testing.md`:
                over --count-threshold <= --window-max-ratio.
 
     python3 tools/trace/window_parity.py --engine out/macos/debug/bin/krkr2/krkr2.app/Contents/MacOS/krkr2 \\
-        --game tools/game-smoke/repros/fixtures/blend-matrix \\
+        --game tests/smoke/repros/fixtures/blend-matrix \\
         --output-dir out/window-parity/blend-matrix --frames 30
 
 Both frames are compared to the other backend's frame of the same kind, and the
@@ -69,7 +69,7 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "game-smoke" / "core"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "smoke" / "core"))
 import pixel_diff  # noqa: E402
 from console_io import ensure_utf8_console  # noqa: E402
 

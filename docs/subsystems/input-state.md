@@ -68,7 +68,7 @@ Windows 原生切焦探针已通过真实前台窗口切换与 A 键 SendInput �
 一秒脚本请求暂停、迟到抬起隔离和新输入检查，恢复前后的填充层中心 RGB 均为 `(48,64,80)`。
 该场景使用已安装的英文布局，不代表 IME、音视频恢复或移动端 surface 验收。
 多游戏窗口与系统切焦组合、其他平台焦点及最小化仍需分别验收，
-用法见[原生焦点探针](../../tools/game-smoke/drivers/win32/README.md#交互场景用法)。
+用法见[原生焦点探针](../../tests/smoke/drivers/win32/README.md#交互场景用法)。
 
 ## 修饰键快照
 
@@ -78,7 +78,7 @@ Windows 原生切焦探针已通过真实前台窗口切换与 A 键 SendInput �
 `InputModifiers.h` 同时声明这六类键的标准虚拟键码，不依赖 Cocos、TJS 或系统头。
 
 引擎导出 `TVPGetCurrentShiftKeyState()` 的实现已从 `MainScene.cpp` 移到
-`base/impl/SystemImpl.cpp`，委托共享逻辑；公共声明及现有 Cocos 事件调用方不变。
+`system/impl/SystemImpl.cpp`，委托共享逻辑；公共声明及现有 Cocos 事件调用方不变。
 编译期断言核对共享位值与引擎定义，Cocos 适配器也核对共享虚拟键码。
 
 ## 指针坐标
@@ -111,7 +111,7 @@ OS 高 DPI、多显示器及物理设备仍需单独验收。
 平台范围有 5 项 UTF-8 解码与 3 项 UTF-16 编码测试；full 范围另用真实 Cocos 的旧转换函数对照所有合法标量与
 10,000 组任意字节输入，不将纯解码测试计为 IME 或设备输入验收。
 Windows 的 `text_repro.py` 通过原生 VK_PACKET 和组件 UTF-8 分发核对真实 TJS 回调，
-用法见[提交文本探针](../../tools/game-smoke/drivers/win32/README.md#交互场景用法)。
+用法见[提交文本探针](../../tests/smoke/drivers/win32/README.md#交互场景用法)。
 共享编解码器不定义 IME preedit、候选窗或按键路由；Android 的接线见[输入桥](android-input.md)。
 
 历史 Cocos 桌面的字符回调使用 32 位码点；overlay port #12 曾修复旧强转为 char16_t
@@ -148,7 +148,7 @@ Cocos 的 IME delegate 由游戏窗口共享。非活动窗口的模式变化只
 
 Cocos 仍承担键码转换、OS/窗口坐标与 DPI、IME、触摸判定及 TJS 事件排队；
 共享模块处理虚拟状态、修饰位和图层局部坐标规则，尚未完成全部输入后端替换。
-`tests/unit-tests/core/input/input_state_test.cpp` 的十项测试在 full/platform 范围登记，
+`tests/unit/core/input/input_state_test.cpp` 的十项测试在 full/platform 范围登记，
 覆盖标记消费、释放、重复、鼠标短点、键码边界和失焦时的批量释放。
 `input_modifiers_test.cpp` 另覆盖全部 64 种键盘/鼠标组合、快照不消耗标记以及批量释放后的快照。
 `input_cancellation_test.cpp` 的 3 项检查键/鼠标分类、模拟映射及 32 种物理/模拟按钮组合。
@@ -157,7 +157,7 @@ Cocos 仍承担键码转换、OS/窗口坐标与 DPI、IME、触摸判定及 TJS
 
 交互工具的 `--keyboard-probe` 在 Cocos EventDispatcher 投递分开的 A 键按下和抬起，
 等待真实 Window 回调记录查询值；它不等同于操作系统键盘设备测试。
-用法见[交互场景](../../tools/game-smoke/repros/fixtures/interaction/README.md)。
+用法见[交互场景](../../tests/smoke/repros/fixtures/interaction/README.md)。
 独立的 `pointer_repro.py` 经 GLView 分帧触摸操作核对真实 TJS Window 回调，
 覆盖拖动取消、双指右键短点及隐藏/显示后的旧触点隔离；它不替代 OS 或物理设备验收。
 `pointer_windows_repro.py` 另以两个真实 TJS Window 标记回调来源，检查切窗取消、
@@ -165,4 +165,4 @@ Cocos 仍承担键码转换、OS/窗口坐标与 DPI、IME、触摸判定及 TJS
 `BringToFront` 和隐藏后的回退会将目标节点恢复到原点，避免窗口仍停在屏幕外。
 Windows 手动工作流的
 `native_interaction=true` 可在显式驱动构建上运行这两个探针，说明及证据边界见
-[交互场景](../../tools/game-smoke/drivers/win32/README.md#交互场景用法)。
+[交互场景](../../tests/smoke/drivers/win32/README.md#交互场景用法)。

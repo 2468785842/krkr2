@@ -6,7 +6,7 @@ Status: implemented
 
 ## Windows 本轮验证
 
-本批同时修正 `sysinit/impl/SysInitImpl.cpp` 的两处旧行为：初始化清空参数库存时，
+本批同时修正 `system/impl/SysInitImpl.cpp` 的两处旧行为：初始化清空参数库存时，
 重放初始化前设置的参数；区分本地项目目录与存在的归档文件，避免给散装目录追加归档分隔符。
 `TVPGetCommandLine` 查询接口、更新后项优先及参数代数更新仍保留。
 

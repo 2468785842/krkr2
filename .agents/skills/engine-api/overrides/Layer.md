@@ -13,7 +13,7 @@
   与 `100 + marginL(8)` 一致。**y 的变化没有验证**：那次实测里读取到的 y 前后都是 58，
   不能说明 y 是否移动过。
 - 证据：`.agents/skills/kag-syntax` 的验证记录；边距定义在 `krkrz/kag3` 的 `MessageLayer.tjs:239`；
-  源码 `cpp/core/visual/LayerIntf.cpp`。
+  源码 `cpp/core/visual/layer/LayerIntf.cpp`。
 - 待确认：需要单独测 `Layer.setPos` 的四个参数，确认 y、width、height 的行为后再改成"已验证"。
 - 与原版差异：无记录。
 

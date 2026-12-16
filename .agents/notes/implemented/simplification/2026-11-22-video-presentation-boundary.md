@@ -7,7 +7,7 @@ Status: implemented
 
 ## 实现
 
-- `movie/VideoPresentation.h` 提供紧密排列的 YUV420P 借用帧、目标矩形、两层显隐控制和窗口呈现工厂。
+- `visual/video/VideoPresentation.h` 提供紧密排列的 YUV420P 借用帧、目标矩形、两层显隐控制和窗口呈现工厂。
 - 游戏覆盖层和管理媒体预览共用 Cocos 适配。游戏由窗口节点定时回调，预览由自己的更新循环交帧。
   适配器持有呈现节点引用，销毁时解绑并注销调度。窗口传入空指针或已没有 form 时只解绑旧呈现。
 - 保留原有 Cocos YUVSprite 的上传、坐标换算和混色。FFmpeg 播放器继续管理帧队列、PTS、跳帧及脚本事件。

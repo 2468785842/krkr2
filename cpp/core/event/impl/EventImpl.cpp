@@ -11,7 +11,7 @@
 #include "tjsCommHead.h"
 
 #include "EventImpl.h"
-#include "impl/SystemControl.h"
+#include "SystemControl.h"
 #include "ThreadIntf.h"
 #include "TickCount.h"
 #include "TimerIntf.h"

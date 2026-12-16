@@ -10,7 +10,7 @@
 #include "Application.h"
 #include "LayerBitmapIntf.h"
 #include <algorithm>
-#include "movie/ffmpeg/KRMovieLayer.h"
+#include "KRMovieLayer.h"
 
 #define NCB_MODULE_NAME TJS_W("layerExMovie.dll")
 

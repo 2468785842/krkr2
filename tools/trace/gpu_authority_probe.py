@@ -2,7 +2,7 @@
 """GPU 权威改造的传输/回退计数探针——一次运行给出可对比的 JSON。
 
 给定引擎、游戏副本与 `steps` id，按 `--config` 选渲染后端跑一次
-`tools/game-smoke/core/run_steps.py`，再从它落下的 `engine.err.log` 里解析两组
+`tests/smoke/core/run_steps.py`，再从它落下的 `engine.err.log` 里解析两组
 进程退出汇总：
 
   * `[gpu-stats] summary uploads=… bytes=…MB static=… snapshots=… snapshotUs=…
@@ -78,9 +78,10 @@ import sys
 import time
 from pathlib import Path
 
-_ROOT = _pathlib.Path(__file__).resolve().parents[1]
-for _sub in ("game-smoke/core",):
-    _p = str(_ROOT / _sub)
+_REPO_ROOT = _pathlib.Path(__file__).resolve().parents[2]
+_SMOKE_ROOT = _REPO_ROOT / "tests" / "smoke"
+for _sub in ("core",):
+    _p = str(_SMOKE_ROOT / _sub)
     if _p not in _sys.path:
         _sys.path.insert(0, _p)
 
@@ -88,8 +89,8 @@ from console_io import ensure_utf8_console  # noqa: E402
 from private_copy import PRIVATE_COPY_MARKER  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-RUN_STEPS = REPO_ROOT / "tools" / "game-smoke" / "core" / "run_steps.py"
-GAMES_DIR = REPO_ROOT / "tools" / "game-smoke" / "games"
+RUN_STEPS = _SMOKE_ROOT / "core" / "run_steps.py"
+GAMES_DIR = _SMOKE_ROOT / "games"
 DEFAULT_RUNS_ROOT = REPO_ROOT / "out" / "team" / "gpu-authority" / "runs"
 
 SCHEMA = "gpu-authority-probe/1"
@@ -506,7 +507,7 @@ def switch_label(probe):
 def probe(args):
     steps, manifest = load_game_steps(args.game)
     if steps is None:
-        print(f"usage: 没有 tools/game-smoke/games/{args.game}/steps.json，"
+        print(f"usage: 没有 tests/smoke/games/{args.game}/steps.json，"
               f"--game 要传 steps id", file=sys.stderr)
         return 2
     root, source = resolve_game_root(args.game_root, args.games_dir, manifest, args.game)
@@ -768,7 +769,7 @@ def built_parser():
     parser.add_argument("--engine", default=None,
                         help="krkr2 可执行文件（也可给 krkr2.app 目录）")
     parser.add_argument("--game", default=None,
-                        help="steps id，对应 tools/game-smoke/games/<id>/")
+                        help="steps id，对应 tests/smoke/games/<id>/")
     parser.add_argument("--game-root", default=None,
                         help="游戏独立副本目录（必须含 smoke-manifest.json）")
     parser.add_argument("--games-dir", default=None,

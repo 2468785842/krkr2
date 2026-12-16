@@ -14,9 +14,6 @@
 
 #include "PluginIntf.h"
 
-#ifdef TVP_SUPPORT_KPI
-#include "kmp_pi.h"
-#endif
 #if 0
 
 //---------------------------------------------------------------------------
@@ -39,9 +36,6 @@ struct iTVPFunctionExporter
 
 
 //---------------------------------------------------------------------------
-struct ITSSModule;
-struct IWaveUnpacker;
-struct ITSSStorageProvider;
 extern "C"
 {
     iTVPFunctionExporter * __stdcall TVPGetFunctionExporter();
@@ -50,33 +44,10 @@ extern "C"
     typedef HRESULT (_stdcall * tTVPV2LinkProc)(iTVPFunctionExporter *);
     typedef HRESULT (_stdcall * tTVPV2UnlinkProc)();
 
-    // TSS
-    typedef HRESULT (_stdcall * tTVPGetModuleInstanceProc)(ITSSModule **out,
-        ITSSStorageProvider *provider, IStream * config, HWND mainwin);
-    typedef ULONG (_stdcall * tTVPGetModuleThreadModelProc)();
-    typedef HRESULT (_stdcall * tTVPShowConfigWindowProc)(HWND parentwin,
-        IStream * storage );
-    typedef ULONG (_stdcall * tTVPCanUnloadNowProc)();
-
-#ifdef TVP_SUPPORT_OLD_WAVEUNPACKER
-    // WaveUnpacker
-    typedef HRESULT (_stdcall * tTVPCreateWaveUnpackerProc)(IStream *storage,long size,
-        char *name,IWaveUnpacker **out); // old WaveUnpacker stuff
-#endif
 }
 //---------------------------------------------------------------------------
 
 //---------------------------------------------------------------------------
-struct ITSSWaveDecoder;
-extern ITSSWaveDecoder * TVPSearchAvailTSSWaveDecoder(const ttstr & storage, const ttstr & extension);
-#ifdef TVP_SUPPORT_OLD_WAVEUNPACKER
-class IWaveUnpacker;
-extern IWaveUnpacker * TVPSearchAvailWaveUnpacker(const ttstr & storage, IStream **stream);
-#endif
-#ifdef TVP_SUPPORT_KPI
-extern void * TVPSearchAvailKMPWaveDecoder(const ttstr & storage, KMPMODULE ** module,
-    SOUNDINFO * info);
-#endif
 extern void TVPAddExportFunction(const tjs_char *name, void *ptr);
 extern void TVPAddExportFunction(const char *name, void *ptr);
 TJS_EXP_FUNC_DEF(void, TVPThrowPluginUnboundFunctionError, (const char *funcname));

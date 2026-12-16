@@ -2,7 +2,7 @@
 
 ## 本地资源读取
 
-`cpp/core/environ/resources/LocalAssetReader.*` 是只依赖 C++17 的本地资源读取器。
+`cpp/core/host/resources/LocalAssetReader.*` 是只依赖 C++17 的本地资源读取器。
 它按构造时给定的资源根顺序查找相对文件名；绝对文件名直接访问本地文件，不追加资源根。
 不把工作目录隐式加入查找路径，目录不算文件。二进制和空文件均可读取。
 文件在调用同步字节回调前关闭；回调返回后字节失效，回调抛出的异常正常向上传递。
@@ -22,8 +22,8 @@ Linux SDL3 入口在 CLI 解析完成后、XP3 校验前，通过 `host/LocalHos
 `--user-language`（或别名 `--language`），其次系统语言；缺文件时只尝试一次英文，
 缺少文本返回键名。语言字典不是用户偏好配置，也不会被运行时写回。
 
-引擎消息 key/symbol 清单在 `cpp/core/msg/script/catalog.json`，英文原文在
-`cpp/core/msg/script/locales/en_us.json`，其他语言放在同一目录；构建期由
+引擎消息 key/symbol 清单在 `cpp/core/message/script/catalog.json`，英文原文在
+`cpp/core/message/script/locales/en_us.json`，其他语言放在同一目录；构建期由
 `create_messages.py` 生成嵌入二进制的 `TVPMessages.i18n.inc`，运行时不读取语言文件。
 key 使用 `<audience>.<domain>.<subject>` 小写点号格式，`err.*` 和 `ui.*` 要求翻译，
 `log.*` 保持英文。`assets/locale/` 是遗留 UI 字典，不再作为引擎消息来源。

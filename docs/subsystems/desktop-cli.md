@@ -103,7 +103,7 @@ out/linux/release/bin/krkr2/krkr2 --game /path/to/game
 cmake -S . -B out/launch-tests -G Ninja -DCMAKE_BUILD_TYPE=Debug -DKRKR2_BUILD_APP=OFF -DBUILD_TOOLS=OFF -DENABLE_TESTS=ON -DKRKR2_TEST_SCOPE=launch
 cmake --build out/launch-tests --target launch_tests
 ctest --test-dir out/launch-tests --output-on-failure --no-tests=error
-python tools/game-smoke/core/cli_smoke.py /path/to/krkr2
+python tests/smoke/core/cli_smoke.py /path/to/krkr2
 ```
 
 `cli_smoke.py` 的 GPU-unavailable 检查在临时副本上运行 `blend-matrix` 夹具并断言夹具目录不被

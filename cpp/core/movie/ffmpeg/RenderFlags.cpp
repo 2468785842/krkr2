@@ -24,7 +24,7 @@
 #include <map>
 
 NS_KRMOVIE_BEGIN
-namespace RenderManager {
+namespace RenderFlags {
 
     unsigned int GetFlagsColorMatrix(unsigned int color_matrix, unsigned width,
                                      unsigned height) {
@@ -137,5 +137,5 @@ namespace RenderManager {
         else
             return res;
     }
-} // namespace RenderManager
+} // namespace RenderFlags
 NS_KRMOVIE_END

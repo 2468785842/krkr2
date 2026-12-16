@@ -1,9 +1,9 @@
 set(KRKR2_TESTS_DIR "${CMAKE_CURRENT_LIST_DIR}/..")
-set(KRKR2_TEST_DATA_DIR "${KRKR2_TESTS_DIR}/data")
+set(KRKR2_TEST_DATA_DIR "${KRKR2_TESTS_DIR}/unit/data")
 
 # Shared entry point for suites that need engine logging or the locale fallback.
 # Suites that need neither link Catch2::Catch2WithMain instead of ENGINE_MAIN.
-set(KRKR2_TEST_ENGINE_MAIN "${KRKR2_TESTS_DIR}/support/catch_main.cpp")
+set(KRKR2_TEST_ENGINE_MAIN "${KRKR2_TESTS_DIR}/unit/support/catch_main.cpp")
 
 # krkr2_add_catch2_tests(<target> [ENGINE_MAIN] [TEST_PREFIX <prefix>]
 #     SOURCES <source>... [LIBRARIES <target>...] [INCLUDES <dir>...]

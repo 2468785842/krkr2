@@ -11,7 +11,7 @@ Status: partially superseded — CLI-only settings implemented
 
 | 项 | 状态 |
 |---|---|
-| 参数解析 | 已实现，argparse + 组合式 `Settings`（`cpp/core/environ/launch/cli/`、`cpp/core/environ/settings/`） |
+| 参数解析 | 已实现，argparse + 组合式 `Settings`（`cpp/core/host/launch/cli/`、`cpp/core/host/settings/`） |
 | 平台入口 | 已实现，`platforms/{windows,linux,macos,android}/main.cpp` 调 `PrepareDesktopLaunch` |
 | 目标解析 | 已实现，散装 `startup.tjs` 优先，否则 `data.xp3` |
 | `LaunchOptionsAdapter::apply()` | 未实现，源码无该符号 |

@@ -6,7 +6,7 @@
 #include "VideoPlayerAudio.h"
 #include "DemuxPacket.h"
 #include "InputStream.h"
-#include "krmovie.h"
+#include "VideoOverlayProtocol.h"
 #include "TimeUtils.h"
 #include "tjsConfig.h"
 #include "Application.h"
