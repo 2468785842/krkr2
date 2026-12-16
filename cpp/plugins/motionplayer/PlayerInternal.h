@@ -610,6 +610,11 @@ namespace motion {
             std::array<std::uint32_t, 4> packedColors{ 0xFF808080u, 0xFF808080u,
                                                        0xFF808080u,
                                                        0xFF808080u };
+            // Per-frame mesh bp (sdl3 emoteframe::hasbp/bp); default grid
+            // when the frame carries no bp.
+            std::array<float, 32> meshControlPoints =
+                detail::kDefaultMeshControlPoints;
+            bool hasMeshControlPoints = false;
             BezierCurve ccc; // mask 0x800: color curve control
             BezierCurve acc; // mask 0x1000: angle curve control
             BezierCurve zcc; // mask 0x2000: zoom curve control
@@ -1105,6 +1110,32 @@ namespace motion {
                     state.occ = parseBezierCurve(occDict);
             }
 
+            // mesh.bp: reference sdl3 emoteframe parses content.mesh.bp
+            // unconditionally (independent of mask); missing/empty bp means the
+            // default unit grid. Without this the meshTransform nodes (body
+            // sway / face deformation) always fall back to affine and physics
+            // animation appears frozen.
+            if(auto meshDict = psbDictionaryValue(content, "mesh")) {
+                if(auto bpList = psbDictionaryList(meshDict, "bp");
+                   bpList && bpList->size() == 32) {
+                    std::array<float, 32> mesh{};
+                    bool ok = true;
+                    for(int i = 0; i < 32; ++i) {
+                        const auto value = psbNumberValue((*bpList)[i]);
+                        if(!value) {
+                            ok = false;
+                            break;
+                        }
+                        mesh[static_cast<size_t>(i)] =
+                            static_cast<float>(*value);
+                    }
+                    if(ok) {
+                        state.meshControlPoints = mesh;
+                        state.hasMeshControlPoints = true;
+                    }
+                }
+            }
+
             // "cc" position curve (sub_692AB0 at 0x693580, slot+296)
             // Used by sub_69A4D4 to ease position interpolation t value.
             // Check done AFTER per-property curves, gated by slot+25
@@ -1451,6 +1482,18 @@ namespace motion {
             // FlipX/FlipY: not interpolated, use slot A value
             // (sub_699AE4 copies directly from clip slot, no lerp)
 
+            // Mesh bp interpolation: sdl3 interpolates all 32 control points
+            // linearly when either key has bp; the other frame contributes its
+            // default unit grid.
+            if(slotA.hasMeshControlPoints || slotB.hasMeshControlPoints) {
+                state.hasMeshControlPoints = true;
+                for(size_t mi = 0; mi < state.meshControlPoints.size(); ++mi) {
+                    state.meshControlPoints[mi] = static_cast<float>(
+                        lerp(slotA.meshControlPoints[mi],
+                             slotB.meshControlPoints[mi], t));
+                }
+            }
+
             // Use src from slot A (or B if A is empty)
             if(state.src.empty() && !slotB.src.empty()) {
                 state.src = slotB.src;
@@ -1636,6 +1679,11 @@ namespace motion {
             detail::MotionNode &node, double currentTime, bool isEmoteMode,
             const std::vector<std::shared_ptr<const PSB::PSBDictionary>>
                 *rootLayerList = nullptr);
+
+        bool isEmptyRootLayout(
+            const detail::MotionNode &node,
+            const std::vector<std::shared_ptr<const PSB::PSBDictionary>>
+                *rootLayerList);
 
         bool evaluateTimelineLike_0x699AE4(detail::MotionNode &node,
                                            bool dirtyArg, double currentTime,

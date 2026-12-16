@@ -275,13 +275,19 @@ namespace motion {
             return false;
         };
 
+        // 参考 krkrsdl3 emotemotionref::getTickByIdx 读的是 refTop（根玩家）的
+        // 控制变量，不是子 Player 自己的默认值。子 Player 的 _variableValues
+        // 是独立 seed 的 0，若先查它会把父级 timeline/脚本驱动值遮住，表现为
+        // 五官/身体/物理参数永远停在 30（neutral）。所以按 root → child 的顺序
+        // 查控制 lane，再查 base。
+        std::vector<const Player *> chain;
         for(const Player *player = this; player != nullptr;
             player = player->_parentPlayer) {
+            chain.push_back(player);
+        }
+        for(auto it = chain.rbegin(); it != chain.rend(); ++it) {
+            const Player *player = *it;
             double value = 0.0;
-            // Retail getTickByIdx asks the control lane first and falls back to
-            // the base variables (getControlVariable then getTickByName). The
-            // control lane holds base + absolute timeline contribution, so
-            // parameter ticks follow the driven value instead of the raw base.
             if(findValue(player->_evalResultValues, value) ||
                findValue(player->_variableValues, value)) {
                 return value;

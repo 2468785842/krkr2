@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "tjs.h" // tTJSVariant, iTJSDispatch2 for TJS↔Native bridge (node+1912, node+2296)
@@ -37,6 +38,16 @@ namespace motion {
 namespace motion::detail {
 
     struct MotionParameterEntry;
+
+    // sdl3 emotefile.h emoteframe::bp 的默认单位网格（4x4 控制点）。
+    inline constexpr std::array<float, 32> kDefaultMeshControlPoints = {
+        0.0f,      0.0f,      0.333333f, 0.0f,      0.666667f, 0.0f,
+        1.0f,      0.0f,      0.0f,      0.333333f, 0.333333f, 0.333333f,
+        0.666667f, 0.333333f, 1.0f,      0.333333f, 0.0f,      0.666667f,
+        0.333333f, 0.666667f, 0.666667f, 0.666667f, 1.0f,      0.666667f,
+        0.0f,      1.0f,      0.333333f, 1.0f,      0.666667f, 1.0f,
+        1.0f,      1.0f
+    };
 
     struct MotionNode {
         // Identity (from PSB, set once during tree build)
@@ -104,8 +115,29 @@ namespace motion::detail {
         // For meshType=1: 16 × 2 floats (Bezier patch 4×4 control grid) = 32
         // floats. For meshType=2: (divX+1)*(divY+1)*2 floats (grid mesh). Built
         // by sub_6BC4F0 vertex computation.
-        std::vector<float> meshControlPoints; // node+2024
+        std::vector<float>
+            meshControlPoints; // node+2024: 32 bp 或 tessellated world grid
         std::vector<float> meshControlPointsPrev; // node+2048 (previous frame)
+        // 持久化归一化 bp（每帧 geometry 会把 meshControlPoints 改成
+        // 世界坐标网格；下一帧 Phase2 的网格变形/骨骼链仍需要原始 32 点 bp）。
+        std::vector<float> meshBpControlPoints;
+        // 精确 sdl3 曲面链求值结果（emote 节点每帧由
+        // updateEmoteSurfaceGeometry 填充，绘制/物理锚点共用）。
+        bool sdl3MeshActive = false;
+        bool sdl3GeometryValid = false;
+        std::vector<std::string> stencilCompositeMaskLayerList;
+        // sdl3 maskTarget 语义：本节点祖先 type12 引用的蒙版节点
+        // (runtime 指针, nodeIndex)。每帧由 updateEmoteSurfaceGeometry 重算。
+        std::vector<std::pair<const void *, int>> sdl3MaskRefs;
+        // sdl3 shape/icon 命中网格（local pixel 坐标；shape 节点由
+        // updateEmoteSurfaceGeometry 生成，图标复用
+        // meshControlPoints/vertices）。
+        bool sdl3ShapeValid = false;
+        int sdl3ShapeType = 2;
+        std::vector<float> sdl3ShapePoints;
+        std::vector<std::uint32_t> sdl3ShapeIndices;
+        double sdl3AnchorX = 0.0;
+        double sdl3AnchorY = 0.0;
 
         // emoteEdit PSB dict reference (node+1980, sub_6B3C78 at 0x6B3D48)
         std::shared_ptr<const PSB::PSBDictionary> emoteEditDict;
@@ -143,6 +175,12 @@ namespace motion::detail {
             int frameIndex = -1; // cached frameList index for this slot
             int frameType =
                 0; // frame["type"]: 0 invisible, 2 static, 3 interpolate
+
+            // Frame mesh bp (sdl3 emoteframe::hasbp/bp): per-frame
+            // interpolation of 4x4 Bezier control points for body/face
+            // deformation. Frames without bp carry the neutral default grid.
+            std::array<float, 32> meshControlPoints = kDefaultMeshControlPoints;
+            bool hasMeshControlPoints = false;
 
             // Source (slot+36)
             std::string src;

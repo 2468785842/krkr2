@@ -315,6 +315,7 @@ namespace motion::detail {
         // Aligned to libkrkr2.so player+696: internal render layer consumed by
         // sub_6CE7D8 / sub_6CE938 style post-draw update.
         tTJSVariant internalRenderLayer;
+        tTJSVariant sdl3MaskAccumLayer;
         // Reusable work layer for sub_6C4E28-style per-item local clipping.
         tTJSVariant scratchWorkLayer;
         std::array<double, 6> drawAffineMatrix{ 1.0, 0.0, 0.0, 1.0, 0.0, 0.0 };
@@ -417,6 +418,8 @@ namespace motion::detail {
             int meshType = 0;
             std::vector<float> meshPoints;
             std::vector<float> localMeshPoints;
+            // sdl3 精确遮罩：上游 type12 祖先引用的 (runtime, nodeIndex)
+            std::vector<std::pair<const void *, int>> sdl3MaskRefs;
             int layerId = 0;
             int layerId2 = 0;
             PreparedRenderItem *parentItem =

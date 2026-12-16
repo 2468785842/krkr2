@@ -470,10 +470,12 @@ namespace motion {
                 auto localMeshPoints =
                     buildMeshPoints(item.localMeshPoints, 0.0f, 0.0f);
                 if(item.meshType == 1) {
-                    targetLayer->BezierPatchCopy(
-                        localMeshPoints.data(), item.meshDivX, item.meshDivY,
-                        srcImage, sourceRect, motionStretchType(),
-                        _clearEnabled);
+                    // PlayerUpdateGeometry 已把 32 点 Bezier control net 细分为
+                    // meshDivX*meshDivY world-space 网格；直接按网格拷贝，不能
+                    // 把网格当 4x4 控制点再采样（会退化并让 GPU warp 拒绝）。
+                    targetLayer->MeshCopy(localMeshPoints.data(), item.meshDivX,
+                                          item.meshDivY, srcImage, sourceRect,
+                                          motionStretchType(), _clearEnabled);
 #if defined(KRKR2_WASMTIME_HEADLESS)
                     recordPostDrawCandidate(
                         targetLayerObject,
@@ -580,9 +582,9 @@ namespace motion {
             auto localMeshPoints =
                 buildMeshPoints(item.meshPoints, offsetX, offsetY);
             if(item.meshType == 1) {
-                candidateLayer->BezierPatchCopy(
-                    localMeshPoints.data(), item.meshDivX, item.meshDivY,
-                    source.image, sourceRect, motionStretchType(), true);
+                candidateLayer->MeshCopy(localMeshPoints.data(), item.meshDivX,
+                                         item.meshDivY, source.image,
+                                         sourceRect, motionStretchType(), true);
                 recordPostDrawCandidate(
                     candidateLayerObject,
                     "Player::executeLayerRenderCommands.accurateSla.item."
@@ -1025,7 +1027,7 @@ namespace motion {
                                 "beforeOperateBezierPatch",
                                 "before");
 #endif
-                            renderLayer->OperateBezierPatch(
+                            renderLayer->OperateMesh(
                                 worldMeshPoints.data(), item.meshDivX,
                                 item.meshDivY, source.image, sourceRect,
                                 blendMode, opa, motionStretchType(),

@@ -486,6 +486,7 @@ namespace motion {
         // sdl3/emoteplayerclass.cpp::progress + emotemotion::progress(0) 路径。
         void progressEmoteLike_sdl3(double deltaMs, iTJSDispatch2 *objthis);
         void updateLayersEmoteLike_sdl3();
+        void updateEmoteSurfaceGeometry();
         void dispatchPendingMotionEvents(iTJSDispatch2 *objthis);
         void setParentPlayerLike_0x6B1ABC(Player *parentPlayer) {
             _parentPlayer = parentPlayer;

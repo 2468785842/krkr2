@@ -1132,9 +1132,66 @@ namespace motion {
                 }
                 const auto &node =
                     player._runtime->nodes[static_cast<size_t>(index)];
-                _physics.setAnchor(
-                    label,
-                    { node.accumulated.posX, node.accumulated.posY, 0.0 });
+                // krkrsdl3 emoteengine::recordPhysicsAnchor 用
+                // evaluateSurfaceChain(renderMethod, 0.5, 0.5) 采样节点曲面
+                // 中心，而不是节点 translation (accumulated.pos)。对带 bp 的
+                // 网格节点，中心还要经过 Bezier patch；对普通四边形则取四个
+                // 顶点中心。直接用 translation 会把锚点偏到 origin/父级
+                // 旋转之前的位置，导致头发/胸部摆动相位和幅度漂移。
+                double ax = node.accumulated.posX;
+                double ay = node.accumulated.posY;
+                const auto &v = node.vertices;
+                if(node.sdl3GeometryValid) {
+                    // 精确 sdl3 物理采样：evaluateSurfaceChain(chain,0.5,0.5)
+                    // 的模型空间中心（根节点按 1/modelScale 归一化，不受展示
+                    // 用 setScale 缩放影响）。
+                    ax = node.sdl3AnchorX;
+                    ay = node.sdl3AnchorY;
+                } else if(v[0] != 0.0f || v[1] != 0.0f || v[2] != 0.0f ||
+                          v[3] != 0.0f || node.accumulated.m11 != 0.0) {
+                    ax =
+                        (static_cast<double>(v[0]) + v[2] + v[4] + v[6]) * 0.25;
+                    ay =
+                        (static_cast<double>(v[1]) + v[3] + v[5] + v[7]) * 0.25;
+                }
+                if(!node.sdl3GeometryValid && node.meshType == 1 &&
+                   node.meshDivX >= 2 && node.meshDivY >= 2 &&
+                   node.meshControlPoints.size() >=
+                       static_cast<size_t>(node.meshDivX * node.meshDivY * 2)) {
+                    const double fx = 0.5 * (node.meshDivX - 1);
+                    const double fy = 0.5 * (node.meshDivY - 1);
+                    const int x0 = static_cast<int>(std::floor(fx));
+                    const int y0 = static_cast<int>(std::floor(fy));
+                    const int x1 = std::min(x0 + 1, node.meshDivX - 1);
+                    const int y1 = std::min(y0 + 1, node.meshDivY - 1);
+                    const double tx = fx - x0;
+                    const double ty = fy - y0;
+                    auto gridPoint = [&](int gx, int gy) {
+                        const size_t o =
+                            (static_cast<size_t>(gy) * node.meshDivX +
+                             static_cast<size_t>(gx)) *
+                            2;
+                        return std::pair<double, double>{
+                            node.meshControlPoints[o],
+                            node.meshControlPoints[o + 1]
+                        };
+                    };
+                    const auto p00 = gridPoint(x0, y0);
+                    const auto p10 = gridPoint(x1, y0);
+                    const auto p01 = gridPoint(x0, y1);
+                    const auto p11 = gridPoint(x1, y1);
+                    const double topX =
+                        p00.first + (p10.first - p00.first) * tx;
+                    const double topY =
+                        p00.second + (p10.second - p00.second) * tx;
+                    const double botX =
+                        p01.first + (p11.first - p01.first) * tx;
+                    const double botY =
+                        p01.second + (p11.second - p01.second) * tx;
+                    ax = topX + (botX - topX) * ty;
+                    ay = topY + (botY - topY) * ty;
+                }
+                _physics.setAnchor(label, { ax, ay, 0.0 });
             }
             for(const auto &node : player._runtime->nodes) {
                 if(node.nodeType != 3) {

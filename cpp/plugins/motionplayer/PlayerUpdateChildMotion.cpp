@@ -225,6 +225,15 @@ namespace motion {
                     bool hasAngle = false;
                     double computedAngle = 0.0;
                     const double dofst = mn.activeSlot().motionDofst;
+                    // angleMode==0 表示该子 motion 没有独立角度控制：子 root
+                    // 必须继承父节点的累积角度/矩阵。原先 computedAngle 保持
+                    // 0， 矩阵传播只按 -parentAngle 旋转后把子 root 的
+                    // delta.angle 留成
+                    // 0，子节点（下半身/头部等）因此丢掉父级旋转（例如 开场立绘
+                    // ±20° 倾斜），位置也随 parentAngle 偏移。
+                    if(angleMode == 0) {
+                        computedAngle = mn.accumulated.angle;
+                    }
 
                     // Dual-slot crossfade angle interpolation
                     // (0x6BE85C..0x6BEC9C) When crossfading between two clip
@@ -523,6 +532,13 @@ namespace motion {
                         // bone state. Emote mode is not used in web port.
 
                         // === Angle → child (0x6BEAA8..0x6BEB08) ===
+                        if(!hasAngle && angleMode == 0) {
+                            if(cr.delta.angle != computedAngle) {
+                                cr.delta.angle = computedAngle;
+                                cr.delta.dirty = true;
+                            }
+                            hasAngle = true;
+                        }
                         if(hasAngle) {
                             if(child._runtime->isEmoteMode) {
                                 // Emote mode: normalize angle [0,360), set

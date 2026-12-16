@@ -240,6 +240,25 @@ TEST_CASE("E-mote terminal empty keys hide icons and retain shape geometry",
     const auto betweenEmpties = select(layoutNode, 7);
     CHECK(betweenEmpties.visible);
     CHECK(betweenEmpties.debugActiveIndex == 0);
+
+    layoutNode.parentIndex = 0;
+    using motion::internal::isEmptyRootLayout;
+    CHECK_FALSE(isEmptyRootLayout(layoutNode, nullptr));
+    auto empty = std::make_shared<PSB::PSBDictionary>();
+    auto keys = std::make_shared<PSB::PSBList>(2);
+    keys->push_back(frame(0, 0, nullptr));
+    keys->push_back(frame(61, 0, nullptr));
+    empty->emplace("frameList", keys);
+    layoutNode.psbNode = empty;
+    CHECK(isEmptyRootLayout(layoutNode, nullptr));
+    layoutNode.parameterizeIndex = 0;
+    CHECK_FALSE(isEmptyRootLayout(layoutNode, nullptr));
+    layoutNode.parameterizeIndex = -1;
+    layoutNode.parentIndex = 1;
+    CHECK_FALSE(isEmptyRootLayout(layoutNode, nullptr));
+    icon.psbNode = empty;
+    icon.parentIndex = 0;
+    CHECK_FALSE(isEmptyRootLayout(icon, nullptr));
 }
 
 TEST_CASE("E-mote variable transitions retarget and survive restore",

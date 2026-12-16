@@ -132,3 +132,103 @@ Status: proposed（四类症状已在 windows-debug 真实运行中分层：眨�
 on the GPU by default”；resize 默认切到 GPU 拷贝后 tslm `hash_mac` 13/13 通过。
 未验证：真实 nekopara 下半身/腮红逐帧画面（无原版逐帧对照）；#7 物理锚点 UV
 中心/模型缩放、#9 Motion.Player speed/tick 类型、#12–#13 hit-test 仍待后续。
+
+## 2026-12-16 二次定位：对比 sdl3 emoteplayer 后发现的真实断点
+
+用户复验仍报“动画/物理动画没有、下半身缺失、腮红一闪一闪”。逐条对照
+`krkrsdl3@c774f5e plugins/emoteplayer/{emotefile.cpp,emoterunner.cpp,emotegeometry.h}`
+后用运行时 trace 定位到以下断点并修复（本地，未提交）：
+
+1. **子 Player 参数被自己的 seed 0 遮住**：sdl3 只有单棵树，所有节点读 `refTop`
+   的 controlVariables；我方 nodeType=3/4 会建子 `Player`，`seedEmoteVariableDefaultsLike_sdl3`
+   给每个子 Player 也 seed 了 `_variableValues=0`。`initialParameterRawValueLike_0x6B1ABC`
+   先查自身再查父级，导致 `head_parts/頬/目` 等子 Player 的 body_UD/hair_*/face_cheek
+   永远读回 0（neutral 30），timeline/物理/腮红全部失效。改为按 root→child 查
+   control lane/base（`PlayerVariable.cpp`）。
+2. **子 motion render item 重复追加两次**：`appendChildEntriesAtCurrentNode` 调
+   `prepareRenderItems`（内部已 append/sort）后又直接 `appendPreparedRenderItems`，
+   611→232 prepared、493→191 accurate，重复拷贝/透明度与腮红叠加、性能翻倍。
+3. **frame mesh.bp 完全没解析**：`FrameContentState` 没有 `mesh` 字段，sdl3
+   `emoteframe` 的 `hasbp/bp[32]`（含默认单位网格）没进节点；所有 meshTransform
+   节点退化为无网格。新增 frame 解析、32 点线性插值、默认网格、跨帧持久 bp。
+4. **mesh 网格坐标空间错误**：`PlayerUpdateGeometry` 把 world 坐标当 u,v 送入
+   归一化 Bezier，产生 1e20/NaN；且把上一帧 tessellated grid（而非 bp）当下一帧
+   控制网。改为 normalized uv→evalBP→world、持久 `meshBpControlPoints`、
+   parent cascade 用 bp 重新映射；`meshType=1` 渲染改走 `MeshCopy`（网格已细分，
+   不能再按 4x4 控制点 `BezierPatchCopy`）。
+5. **meshSyncChildMask=8 导致 child deform 门永远关**：`sub_69AE74_meshDeform`
+   旧条件 `(meshFlags & 1)==0` 在真实 PSB（值 8）直接 return；改为以 bp 存在为准，
+   body/head 变形才能作用到子节点。
+6. **结构源被当可绘制图片**：blank/layout/shape/motion 在 sdl3 是 `isIcon=false`，
+   我方 `hasOwnSource` 当图片并送进 Affine/MeshCopy；导致 blank mesh driver 触发
+   GPU `Copy` warp（NaN/退化）崩溃。`PlayerRenderItems` 的 `hasOwnSource` 与
+   `shouldRenderAccurateSlaItem` 排除 structural source。
+7. **angleMode==0 子 root 丢父旋转**：`PlayerUpdateChildMotion` 只在 hasAngle 时写
+   `cr.delta.angle`，angleMode=0 时子 root 角残留 0；补继承父累积角度。
+
+验证（本地 macOS arm64 Release）：全量 ctest **511/511**；motionplayer 三个目标
+61+4+8 cases 全过；nekopara-vol0 自定义连续帧能稳定推进且无 GPU 拒绝；
+`face_eye_mabuta` mesh 点已为有限屏幕坐标（此前 1e20/NaN）。仍未逐点证明
+type=12 遮罩在真实 PSB 的 sdl3 mask-target 语义等价；现有 `applyMotionAlphaMaskLike`
+仍未被真实 PSB 触发（blank type12 无 source + visibleAncestor=-1），需后续单独移植。
+
+## 2026-12-16 精确移植 sdl3 曲面链与 GPU 网格路径
+
+按用户要求改为 sdl3 原版算法，而不再继续修子 Player 近似：
+
+1. `cpp/plugins/motionplayer/Sdl3Surface.h` 移植
+   `krkrsdl3/plugins/emoteplayer/emotegeometry.h` 的 `emoteRender` 栈
+   求值（`buildMotionLinear` 的 inheritMask/transformOrder、layout/icon/
+   blank 曲面映射、Bezier bp 评估、`evaluateSurfaceChain`、
+   `buildSubdivMesh`/`buildRectCorners`）；2D 仿射替代 glm。
+2. `PlayerUpdateGeometry.cpp::updateEmoteSurfaceGeometry()` 在
+   `updateLayersEmoteLike_sdl3` 末尾为每个节点建立完整祖先栈（跨 child Player
+   时跳过 synthetic root，由 parent Player 的 owner node 接续），按 sdl3 链
+   覆盖 emote icon 的 corners/mesh 网格；物理锚点用同一链在 (0.5,0.5) 的
+   中心（根节点按 1/modelScale 归一化），并覆盖旧 accumulated/sub_69AE74 几何。
+3. 修正 `FrameContentState` 的 src gating 导致的 layout/blank 识别：
+   nodeType2/空 src 判为 layout(type3)；`blank/w:h:ox:oy`（含 `src/blank/`）
+   在栈入口解析宽高/origin，避免 type2/type1 祖先除零崩溃。
+4. 修正 MeshCopy 链路：`PrivateMotionGLL` 与 direct `PlayerRenderExecute`
+   的 meshType=1 直接使用已细分的网格点，不再用 BezierPatch 重新采样网格；
+   在 `SdlGpu` 增加 `WarpMeshCopy`，一次上传顶点/一次 draw 绘制整个三角形
+   网格（sdl3 DrawMesh 等价），并通过 `iTVPRenderManager::MeshCopy` 接入
+   `LayerIntf::MeshCopy`。此前逐格 AffineBlt 会产生上万笔 GPU 提交，整帧
+   丢失/五官消失（探索期用 `KRKR2_FORCE_AFFINE`/逐项调试确认）。
+5. 对 evaluated chain 恰好为仿射的帧跳过网格细分，直接四角 AffineCopy
+   （与 sdl3 GPU 结果一致，减少静止帧数千笔提交）。
+
+验证：`ctest` 511/511；`run_steps.py tslm --hash-set hash_mac` 13/13；
+probe 头部/身体极端变形（head_UD=±30）输出完整角色且不再空白；
+Nekopara 开场连续帧无 GPU fallback。仍未完成精确移植的剩余项：sdl3 单树
+`renderMethod` 的 type12 maskTarget/SetMask 路径、无内容父节点子树的
+`isNeedDraw=false` 但继续递归语义（部分由当前继续递归保留）、以及 sdl3
+命中测试 shape/mesh 顶点共享；现有 `applyMotionAlphaMaskLike` 仍需后续接入。
+
+## 2026-12-17 补齐 type12 遮罩与命中几何
+
+- MotionNode 保存 `stencilCompositeMaskLayerList`（NodeTree 构建时填充）和每帧从
+  祖先曲面栈解析出的 `sdl3MaskRefs`（type12 marker 的 runtime + 掩码节点 index）。
+  PreparedRenderItem 携带该列表；accurate SLA 路径在全部候选图层渲染完成后，
+  对受遮罩的 icon 调用 `applyMotionAlphaMaskLike`（threshold=128、flags=4，
+  GPU 走 `gpu_motionmask.frag` 的 sdl3 alpha<128 丢弃语义）。
+- shape 节点按 sdl3 `buildShapeMesh` 在曲面链上生成命中网格：point/circle 为
+  64 段扇面，rect/quad 在有 bp 时 8×8 细分、否则四角；存到 MotionNode
+  `sdl3ShapePoints/Indices`，`hitTestMotionNodeShape` 使用 sdl3 的三角形
+  包含判定（含边、退化跳过、NaN/Inf 拒绝）。
+- 验证：`ctest` 511/511；tslm `hash_mac` 13/13；probe/Nekopara 无 fallback；
+  眼白 mask 路径实际进入 applyMotionAlphaMaskLike。
+- 多个 mask layer 先按 source-over alpha 合成到统一的隐藏 mask target
+  layer（`OperationMode omAlpha`），再一次性做 alpha<128 裁剪，等价于 sdl3
+  `ClearTarget` → 逐个 `maskLayer->draw(maskTarget)` → `SetMask`。
+
+## 2026-12-16 子动画空布局导致缺图
+
+- 隔离 PSB 无头复现，`setScale(0.5)`、绘制矩阵 `[1.2,0,0,1.2,640,612]`，画布扩高到 1080。
+  原版截图腰带下方有衣料，我方露出背景。macOS 未取 Windows 原版字段。
+- `PlayerUpdateLayerEval.cpp` 第 0 帧选中顶层布局的空键，0 和 61 两键均无内容。
+  修复前布局 `visible=false`，叶子虽有源路径但 `active=false`。
+  限定变量表驱动的子动画、无参数顶层布局和双空键后，布局透传父级可见性，
+  叶子进入绘制队列，`paintBox=[521,640,759,1268]`，腰部缺口消失。
+- 证据见本机 `out/tall.bmp` 与 `out/verified.bmp`。合成边界用例见
+  `tests/unit-tests/plugins/motionplayer/timeline_data_audit_test.cpp`。

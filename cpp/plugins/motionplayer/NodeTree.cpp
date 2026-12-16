@@ -417,6 +417,7 @@ namespace motion::detail {
                 if(!label || label->value.empty()) {
                     continue;
                 }
+                node.stencilCompositeMaskLayerList.push_back(label->value);
                 auto it = runtime.nodeLabelMap.find(label->value);
                 if(it == runtime.nodeLabelMap.end()) {
                     continue;

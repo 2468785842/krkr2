@@ -65,6 +65,23 @@ namespace motion {
         // (krkrsdl3 emoteplayerclass.cpp:673-686, 963-973), so the figure is
         // drawn once at that scale.  Inverting the linear part here shrank the
         // stand by 1/dam^2 (stand zoom 1.8 -> 0.278x instead of 0.9x).
+        if(std::getenv("KRKR2_DEBUG_SETTERS")) {
+            static std::array<double, 6> last{ -999, -999, -999,
+                                               -999, -999, -999 };
+            if(matrix != last) {
+                last = matrix;
+                std::fprintf(
+                    stderr,
+                    "[dbg-setter] setDrawAffine [%.3f,%.3f,%.3f,%.3f,"
+                    "%.2f,%.2f] path=%s\n",
+                    matrix[0], matrix[1], matrix[2], matrix[3], matrix[4],
+                    matrix[5],
+                    nativeInstance->_runtime &&
+                            nativeInstance->_runtime->activeMotion
+                        ? nativeInstance->_runtime->activeMotion->path.c_str()
+                        : "?");
+            }
+        }
         nativeInstance->_runtime->drawAffineMatrix = matrix;
         const auto motionPath =
             nativeInstance->_runtime && nativeInstance->_runtime->activeMotion

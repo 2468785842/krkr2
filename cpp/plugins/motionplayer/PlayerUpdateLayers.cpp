@@ -38,6 +38,9 @@ namespace motion {
         updateLayersPhase3_ShapeAABB();
         updateLayersPhase3_ShapeGeometry();
         updateLayersPhase3_MotionSubNode(currentTime);
+        // krkrsdl3 emotegeometry: 每个 icon 的顶点由其完整 renderMethod 祖先栈
+        // （子 motion 的父节点、layout/blank/Bezier bp 曲面）按 UV 求值。
+        updateEmoteSurfaceGeometry();
         logEmoteFirstEvalDiagnosticsOnce();
         // KRKR2_MOTION_DEBUG_RECT: dump the whole node tree once per motion
         // instead of ten nodes every twenty frames. The per-frame variant was

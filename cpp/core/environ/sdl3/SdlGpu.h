@@ -864,6 +864,13 @@ namespace krkr::sdl::gpu {
                       int sampleW, int sampleH, int opacity = 255,
                       bool finalTarget = true);
 
+        // sdl3 DrawMesh-equivalent textured triangle-list copy for a
+        // tessellated mesh grid (dst-local pixel coordinates + source texture
+        // pixels).
+        bool WarpMeshCopy(Texture &dst, Texture &src, const tTVPRect &dstClip,
+                          const tTVPRect &srcRect, const tTVPPointD *points,
+                          int divX, int divY, bool linear);
+
         // 两张 256x256 定点表按需常驻上传（R8）。混合与文字两条路径都要采样，
         // 失败返回 false（调用方拒绝并记账，不能静默用错表）。
         bool EnsureLookupTables();

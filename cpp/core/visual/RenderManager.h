@@ -415,6 +415,24 @@ public:
         return false;
     }
 
+    // MeshCopy 的 GPU 三角形网格拷贝（motionplayer/emoteplayer 网格）。
+    // points 为目标纹理本地坐标的 divX*divY 网格；false 表示回退逐格
+    // AffineBlt。
+    virtual bool MeshCopy(iTVPTexture2D *dst, iTVPTexture2D *src,
+                          const tTVPRect &dstClip, const tTVPRect &srcRect,
+                          const tTVPPointD *points, int divX, int divY,
+                          bool linear) {
+        (void)dst;
+        (void)src;
+        (void)dstClip;
+        (void)srcRect;
+        (void)points;
+        (void)divX;
+        (void)divY;
+        (void)linear;
+        return false;
+    }
+
     // src x dst -> tar
     virtual void OperateTriangles(iTVPRenderMethod *method, int nTriangles,
                                   iTVPTexture2D *target, iTVPTexture2D *reftar,

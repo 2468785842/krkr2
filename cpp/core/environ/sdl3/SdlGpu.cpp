@@ -4499,6 +4499,275 @@ namespace krkr::sdl::gpu {
         return submitted;
     }
 
+    bool Device::WarpMeshCopy(Texture &dst, Texture &src,
+                              const tTVPRect &dstClip, const tTVPRect &srcRect,
+                              const tTVPPointD *points, int divX, int divY,
+                              bool linear) {
+        if(!Valid()) {
+            lastError = "device is not created";
+            return false;
+        }
+        if(!points || divX < 2 || divY < 2 ||
+           src.GetFormat() != TVPTextureFormat::RGBA ||
+           dst.GetFormat() != TVPTextureFormat::RGBA) {
+            return false;
+        }
+        const int dstW = static_cast<int>(dst.GetWidth());
+        const int dstH = static_cast<int>(dst.GetHeight());
+        const int srcW = static_cast<int>(src.GetWidth());
+        const int srcH = static_cast<int>(src.GetHeight());
+        if(dstW <= 0 || dstH <= 0 || srcW <= 0 || srcH <= 0) {
+            return false;
+        }
+        const int clipX = std::max(0, dstClip.left);
+        const int clipY = std::max(0, dstClip.top);
+        const int clipR = std::min(dstW, dstClip.right);
+        const int clipB = std::min(dstH, dstClip.bottom);
+        if(clipR <= clipX || clipB <= clipY) {
+            return true;
+        }
+        const int clipW = clipR - clipX;
+        const int clipH = clipB - clipY;
+        if(!src.Upload() || !dst.Upload()) {
+            lastError = "mesh texture upload failed";
+            return false;
+        }
+        const int cellsX = divX - 1;
+        const int cellsY = divY - 1;
+        const size_t vertexCount =
+            static_cast<size_t>(cellsX) * static_cast<size_t>(cellsY) * 6u;
+        constexpr int kStride = 5 * static_cast<int>(sizeof(float));
+        if(vertexCount == 0 || vertexCount > 6000000u) {
+            return false;
+        }
+        const size_t vertexBytes = vertexCount * static_cast<size_t>(kStride);
+        std::vector<float> vertices;
+        vertices.reserve(vertexCount * 5u);
+        const double srcLeft = static_cast<double>(srcRect.left);
+        const double srcTop = static_cast<double>(srcRect.top);
+        const double srcWidth =
+            static_cast<double>(srcRect.right - srcRect.left);
+        const double srcHeight =
+            static_cast<double>(srcRect.bottom - srcRect.top);
+        auto point = [&](int gx, int gy) {
+            return points[static_cast<size_t>(gy) * divX +
+                          static_cast<size_t>(gx)];
+        };
+        auto sourceCoord = [&](int gx, int gy) {
+            return std::pair<float, float>{
+                static_cast<float>(srcLeft +
+                                   srcWidth * static_cast<double>(gx) / cellsX),
+                static_cast<float>(srcTop +
+                                   srcHeight * static_cast<double>(gy) / cellsY)
+            };
+        };
+        auto pushVertex = [&](int gx, int gy) {
+            const auto p = point(gx, gy);
+            const auto uv = sourceCoord(gx, gy);
+            vertices.push_back(static_cast<float>(p.x));
+            vertices.push_back(static_cast<float>(p.y));
+            vertices.push_back(uv.first);
+            vertices.push_back(uv.second);
+            vertices.push_back(1.0f);
+        };
+        for(int gy = 0; gy < cellsY; ++gy) {
+            for(int gx = 0; gx < cellsX; ++gx) {
+                pushVertex(gx, gy);
+                pushVertex(gx + 1, gy);
+                pushVertex(gx, gy + 1);
+                pushVertex(gx + 1, gy);
+                pushVertex(gx + 1, gy + 1);
+                pushVertex(gx, gy + 1);
+            }
+        }
+
+        auto *dev = static_cast<SDL_GPUDevice *>(device);
+        if(!warpVertices || warpVertexBytes < vertexBytes) {
+            if(warpVertices)
+                SDL_ReleaseGPUBuffer(
+                    dev, static_cast<SDL_GPUBuffer *>(warpVertices));
+            SDL_GPUBufferCreateInfo bi{};
+            bi.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+            bi.size = static_cast<Uint32>(vertexBytes);
+            warpVertices = SDL_CreateGPUBuffer(dev, &bi);
+            warpVertexBytes =
+                warpVertices ? static_cast<uint32_t>(vertexBytes) : 0;
+            if(!warpVertices) {
+                lastError =
+                    std::string("mesh vertex buffer failed: ") + SDL_GetError();
+                return false;
+            }
+        }
+        if(!warpUpload || warpUploadBytes < vertexBytes) {
+            if(warpUpload)
+                SDL_ReleaseGPUTransferBuffer(
+                    dev, static_cast<SDL_GPUTransferBuffer *>(warpUpload));
+            SDL_GPUTransferBufferCreateInfo ti{};
+            ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+            ti.size = static_cast<Uint32>(vertexBytes);
+            warpUpload = SDL_CreateGPUTransferBuffer(dev, &ti);
+            warpUploadBytes =
+                warpUpload ? static_cast<uint32_t>(vertexBytes) : 0;
+            if(!warpUpload) {
+                lastError = std::string("mesh transfer buffer failed: ") +
+                    SDL_GetError();
+                return false;
+            }
+        }
+        auto &cached = warpPipelines[0];
+        if(!cached) {
+            const ShaderBlob vsBlob = WarpVertexBlob();
+            SDL_GPUShaderCreateInfo vsInfo{};
+            vsInfo.code_size = vsBlob.size;
+            vsInfo.code = static_cast<const Uint8 *>(vsBlob.code);
+            vsInfo.entrypoint = vsBlob.entrypoint;
+            vsInfo.format = vsBlob.format;
+            vsInfo.stage = SDL_GPU_SHADERSTAGE_VERTEX;
+            vsInfo.num_samplers = 0;
+            vsInfo.num_uniform_buffers = 1;
+            SDL_GPUShader *vs = SDL_CreateGPUShader(dev, &vsInfo);
+            const ShaderBlob fsBlob = WarpFragmentBlob();
+            SDL_GPUShaderCreateInfo fsInfo{};
+            fsInfo.code_size = fsBlob.size;
+            fsInfo.code = static_cast<const Uint8 *>(fsBlob.code);
+            fsInfo.entrypoint = fsBlob.entrypoint;
+            fsInfo.format = fsBlob.format;
+            fsInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+            fsInfo.num_samplers = 3;
+            fsInfo.num_uniform_buffers = 3;
+            SDL_GPUShader *fs = SDL_CreateGPUShader(dev, &fsInfo);
+            if(!vs || !fs) {
+                if(vs)
+                    SDL_ReleaseGPUShader(dev, vs);
+                if(fs)
+                    SDL_ReleaseGPUShader(dev, fs);
+                lastError =
+                    std::string("mesh shader failed: ") + SDL_GetError();
+                return false;
+            }
+            SDL_GPUGraphicsPipelineCreateInfo pipe{};
+            pipe.vertex_shader = vs;
+            pipe.fragment_shader = fs;
+            pipe.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+            pipe.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+            pipe.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+            pipe.rasterizer_state.front_face =
+                SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+            SDL_GPUVertexBufferDescription vb{};
+            vb.slot = 0;
+            vb.pitch = static_cast<Uint32>(kStride);
+            vb.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+            SDL_GPUVertexAttribute attrs[2]{};
+            attrs[0].location = 0;
+            attrs[0].buffer_slot = 0;
+            attrs[0].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
+            attrs[0].offset = 0;
+            attrs[1].location = 1;
+            attrs[1].buffer_slot = 0;
+            attrs[1].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
+            attrs[1].offset = 2 * sizeof(float);
+            pipe.vertex_input_state.vertex_buffer_descriptions = &vb;
+            pipe.vertex_input_state.num_vertex_buffers = 1;
+            pipe.vertex_input_state.vertex_attributes = attrs;
+            pipe.vertex_input_state.num_vertex_attributes = 2;
+            SDL_GPUColorTargetDescription col{};
+            col.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+            pipe.target_info.color_target_descriptions = &col;
+            pipe.target_info.num_color_targets = 1;
+            cached = SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+            SDL_ReleaseGPUShader(dev, vs);
+            SDL_ReleaseGPUShader(dev, fs);
+            if(!cached) {
+                lastError =
+                    std::string("mesh pipeline failed: ") + SDL_GetError();
+                return false;
+            }
+        }
+        if(!warpSampler) {
+            SDL_GPUSamplerCreateInfo si{};
+            si.min_filter = SDL_GPU_FILTER_NEAREST;
+            si.mag_filter = SDL_GPU_FILTER_NEAREST;
+            si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+            si.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+            si.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+            si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+            warpSampler = SDL_CreateGPUSampler(dev, &si);
+            if(!warpSampler) {
+                lastError = "mesh sampler failed";
+                return false;
+            }
+        }
+        SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+        if(!cmd) {
+            lastError = "mesh command buffer failed";
+            return false;
+        }
+        void *mapped = SDL_MapGPUTransferBuffer(
+            dev, static_cast<SDL_GPUTransferBuffer *>(warpUpload), true);
+        if(!mapped) {
+            SDL_CancelGPUCommandBuffer(cmd);
+            lastError = "mesh map failed";
+            return false;
+        }
+        std::memcpy(mapped, vertices.data(), vertexBytes);
+        SDL_UnmapGPUTransferBuffer(
+            dev, static_cast<SDL_GPUTransferBuffer *>(warpUpload));
+        SDL_GPUTransferBufferLocation from{};
+        from.transfer_buffer = static_cast<SDL_GPUTransferBuffer *>(warpUpload);
+        from.offset = 0;
+        SDL_GPUBufferRegion to{};
+        to.buffer = static_cast<SDL_GPUBuffer *>(warpVertices);
+        to.offset = 0;
+        to.size = static_cast<Uint32>(vertexBytes);
+        SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+        SDL_UploadToGPUBuffer(copy, &from, &to, true);
+        SDL_EndGPUCopyPass(copy);
+
+        const float targetSize[4] = { static_cast<float>(dstW),
+                                      static_cast<float>(dstH), 0.0f, 0.0f };
+        SDL_PushGPUVertexUniformData(cmd, 0, targetSize, sizeof(targetSize));
+        const int32_t warpBounds[8] = { 0, 0, srcW, srcH, 0, 0, 0, 0 };
+        SDL_PushGPUFragmentUniformData(cmd, 0, warpBounds, sizeof(warpBounds));
+        WarpTransform zeroTransform{};
+        SDL_PushGPUFragmentUniformData(cmd, 1, &zeroTransform,
+                                       sizeof(zeroTransform));
+        const float params[4] = { linear ? 1.0f : 0.0f, 0.0f, 255.0f, 0.0f };
+        SDL_PushGPUFragmentUniformData(cmd, 2, params, sizeof(params));
+
+        SDL_GPUColorTargetInfo targetInfo{};
+        targetInfo.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
+        targetInfo.load_op = SDL_GPU_LOADOP_LOAD;
+        targetInfo.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass *pass = BeginColorPass(cmd, targetInfo, false);
+        SDL_GPUViewport viewport{
+            0.0f, 0.0f, static_cast<float>(dstW), static_cast<float>(dstH),
+            0.0f, 1.0f
+        };
+        SDL_SetGPUViewport(pass, &viewport);
+        SDL_Rect scissor{ clipX, clipY, clipW, clipH };
+        SDL_SetGPUScissor(pass, &scissor);
+        SDL_BindGPUGraphicsPipeline(pass, cached);
+        SDL_GPUBufferBinding binding{};
+        binding.buffer = static_cast<SDL_GPUBuffer *>(warpVertices);
+        binding.offset = 0;
+        SDL_BindGPUVertexBuffers(pass, 0, &binding, 1);
+        SDL_GPUTextureSamplerBinding texel[3]{};
+        texel[0].texture = static_cast<SDL_GPUTexture *>(src.GpuHandle());
+        texel[1].texture = static_cast<SDL_GPUTexture *>(src.GpuHandle());
+        texel[2].texture = static_cast<SDL_GPUTexture *>(src.GpuHandle());
+        for(auto &slot : texel)
+            slot.sampler = warpSampler;
+        SDL_BindGPUFragmentSamplers(pass, 0, texel, 3);
+        SDL_DrawGPUPrimitives(pass, static_cast<Uint32>(vertexCount), 1, 0, 0);
+        SDL_EndGPURenderPass(pass);
+        const bool submitted = SubmitWithPendingUploads(cmd);
+        if(!submitted)
+            lastError = std::string("mesh submit failed: ") + SDL_GetError();
+        if(submitted)
+            dst.MarkGpuModified();
+        return submitted;
+    }
+
     bool Device::ResampleArea(Texture &dst, Texture &src, int sx, int sy,
                               int sw, int sh, int dw, int dh) {
         if(!Valid()) {

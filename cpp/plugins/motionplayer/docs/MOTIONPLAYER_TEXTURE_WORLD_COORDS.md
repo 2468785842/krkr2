@@ -335,6 +335,11 @@ for (auto ch : children)
 
 ## 5. 实例：追踪「下半身」贴图的世界坐标
 
+定位缺图时先检查祖先的可见性。对于由变量表驱动的 E-mote 子动画，
+若顶层布局未绑定参数，且仅含两个无 `content` 的 `type=0` 键，
+`PlayerUpdateLayerEval.cpp` 中的 `isEmptyRootLayout` 将其识别为空容器。
+布局自身保持 `active=false`，子层继承父级的可见性。隐藏的父级仍会隐藏整个分支。
+
 ### 5.1 叶子节点（只有 `src`，无 `coord`）
 
 ```json

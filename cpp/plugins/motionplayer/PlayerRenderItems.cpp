@@ -358,8 +358,10 @@ namespace motion {
             child->_runtime->preparedRenderItems.clear();
             // The child owns its node tree; its items only exist after its own
             // prepare pass, so append alone always yielded an empty list.
+            // prepareRenderItems 已经清空并 append/sort 子 Player 的清单；再调
+            // 一次 appendPreparedRenderItems 会把整棵子树的 render item
+            // 重复追加（之前 debug items 493 里有成对重复的 source/bbox）。
             child->prepareRenderItems(false);
-            child->appendPreparedRenderItems();
             child->_runtime->drawAffineMatrix = savedChildDrawAffine;
             auto &childEntries = child->_runtime->preparedRenderItems;
             if(childEntries.empty()) {
@@ -557,8 +559,13 @@ namespace motion {
                     }
                 }
             }
-            const bool hasOwnSource =
-                node.hasSource && !node.interpolatedCache.src.empty();
+            // blank/layout/shape/motion 是结构源，不是可绘制 icon：sdl3
+            // checkDrawStatus 对它们 isIcon=false，draw() 直接跳过。若当图片
+            // 源处理，meshTransform 变形驱动节点会被送进 MeshCopy/AffineBlt
+            // 并因 bp 网格坐标问题触发 NaN/拒绝。
+            const bool hasOwnSource = node.hasSource &&
+                !node.interpolatedCache.src.empty() &&
+                !isStructuralSource(node.interpolatedCache.src);
             const bool needsGroupEntry =
                 requiredGroupNodeIndices.find(static_cast<int>(i)) !=
                 requiredGroupNodeIndices.end();
@@ -638,9 +645,12 @@ namespace motion {
                 entry.coordinateMode = node.coordinateMode;
                 entry.objTriPriority = node.objTriPriority;
                 entry.visibleAncestorIndex = node.visibleAncestorIndex;
-                entry.meshType = node.meshType;
+                entry.meshType = emoteLikePrepare
+                    ? (node.sdl3MeshActive ? 1 : 0)
+                    : node.meshType;
                 entry.meshDivX = node.meshDivX;
                 entry.meshDivY = node.meshDivY;
+                entry.sdl3MaskRefs = node.sdl3MaskRefs;
                 // 参考 sdl3 emotenode::progress（emotefile.cpp:1359-1414、
                 // 1526-1568）：到底是网格变形还是仿射四边形，由当前帧有没有
                 // 贝塞尔控制点（`mesh.bp`，sdl3 的 frame->hasbp → isNeedBp）
@@ -924,6 +934,55 @@ namespace motion {
             // Path B drawFlag.
             _runtime->nodes[i].drawnThisFrame = true;
 
+            if(std::getenv("KRKR2_DEBUG_ITEMS") &&
+               entry.sourceKey.find("src/") == 0) {
+                static std::string dbgPath;
+                const std::string path = _runtime->activeMotion
+                    ? _runtime->activeMotion->path
+                    : std::string();
+                static bool dumper = false;
+                static std::string dumpedPath;
+                static int dbgItemCount = 0;
+                static bool dbgRootOnce = false;
+                if(path.find("時雨") != std::string::npos && !dbgRootOnce) {
+                    dbgRootOnce = true;
+                    const auto &r0 = _runtime->nodes[0];
+                    const auto &ric = r0.interpolatedCache;
+                    std::fprintf(
+                        stderr,
+                        "[dbg-root] path=%s dam=[%.3f,%.3f,%.3f,%.3f,"
+                        "%.2f,%.2f] rootAcc(pos=%.1f,%.1f sc=%.3f,%.3f "
+                        "m=%.3f,%.3f,%.3f,%.3f) rootCache(pos=%.1f,"
+                        "%.1f sc=%.3f,%.3f ang=%.1f)\n",
+                        path.c_str(), dam[0], dam[1], dam[2], dam[3], dam[4],
+                        dam[5], r0.accumulated.posX, r0.accumulated.posY,
+                        r0.accumulated.scaleX, r0.accumulated.scaleY,
+                        r0.accumulated.m11, r0.accumulated.m12,
+                        r0.accumulated.m21, r0.accumulated.m22, ric.x, ric.y,
+                        ric.scaleX, ric.scaleY, ric.angle);
+                }
+                if(path.find("時雨") != std::string::npos &&
+                   dbgItemCount < 80) {
+                    ++dbgItemCount;
+                    dumpedPath = path;
+                    std::fprintf(
+                        stderr,
+                        "[dbg-item] path=%s node=%d label=%s src=%s "
+                        "draw=%d slotDone=%d mesh=%d div=%dx%d "
+                        "paint=[%.1f,%.1f,%.1f,%.1f] opa=%d blend=%d "
+                        "maskRefs=%zu\n",
+                        path.c_str(), entry.nodeIndex, node.layerName.c_str(),
+                        entry.sourceKey.c_str(), entry.drawFlag ? 1 : 0,
+                        node.activeSlot().done ? 1 : 0, entry.meshType,
+                        entry.meshDivX, entry.meshDivY, entry.paintBox[0],
+                        entry.paintBox[1], entry.paintBox[2], entry.paintBox[3],
+                        entry.opacity, entry.blendMode,
+                        entry.sdl3MaskRefs.size());
+                    dumper = true;
+                }
+                (void)dbgPath;
+                (void)dumper;
+            }
             entries.push_back(std::move(entry));
         }
 

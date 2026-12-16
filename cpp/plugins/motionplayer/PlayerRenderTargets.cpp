@@ -1,4 +1,5 @@
 // PlayerRenderTargets.cpp — Layer/SLA/D3D render targets and post-draw update
+#include <map>
 // Split from PlayerRender.cpp for maintainability.
 //
 #include "PlayerRenderInternal.h"
@@ -283,6 +284,7 @@ namespace motion {
             return (item.blendMode & 0xF) != 6 && !item.skipFlag0 &&
                 !item.rawFlag16 && item.opacity != 0 &&
                 !item.sourceKey.empty() &&
+                !isStructuralSource(item.sourceKey) &&
                 !(skipEnv.active && skipEnv.matches(item.sourceKey));
         }
 
@@ -959,6 +961,13 @@ namespace motion {
         int renderedItems = 0;
         int debugItems = 0, debugSkipClip = 0, debugSkipNoLayer = 0,
             debugSkipNoSource = 0, debugSkipCopy = 0;
+        struct RenderedSlaLayer {
+            iTJSDispatch2 *object = nullptr;
+            RenderClipRect clip;
+            int nodeIndex = 0;
+        };
+        std::map<std::pair<const void *, int>, RenderedSlaLayer>
+            renderedSlaLayers;
         // Snapshot the diagnostic switch once for the whole prepare pass; the
         // per-item loop below must not re-evaluate the environment.
         const auto &skipSrcEnv = skipSourceEnv();
@@ -1049,9 +1058,9 @@ namespace motion {
                           item.meshDivY >= 2 && !item.meshPoints.empty()) {
                     auto localMeshPoints =
                         buildMeshPoints(item.meshPoints, offsetX, offsetY);
-                    itemLayer->BezierPatchCopy(
-                        localMeshPoints.data(), item.meshDivX, item.meshDivY,
-                        sourceImage, sourceRect, motionStretchType(), true);
+                    itemLayer->MeshCopy(localMeshPoints.data(), item.meshDivX,
+                                        item.meshDivY, sourceImage, sourceRect,
+                                        motionStretchType(), true);
                     copied = true;
                 } else if(item.meshType == 2 && item.meshDivX >= 2 &&
                           item.meshDivY >= 2 && !item.meshPoints.empty()) {
@@ -1087,6 +1096,11 @@ namespace motion {
             itemLayer->SetType(layerType);
             itemLayer->SetVisible(true);
             itemLayer->SetOpacity(std::clamp(item.opacity, 0, 255));
+            renderedSlaLayers[{
+                item.nativeLifetimeOwner != nullptr
+                    ? static_cast<const void *>(item.nativeLifetimeOwner)
+                    : static_cast<const void *>(_runtime.get()),
+                item.nodeIndex }] = { itemLayerObject, clip, item.nodeIndex };
             ++renderedItems;
 
 #if defined(KRKR2_WASMTIME_HEADLESS)
@@ -1103,13 +1117,82 @@ namespace motion {
                 item.opacity, item.sourceKey);
         }
 
+        // sdl3 maskTarget/SetMask: icons whose render stack inherited a type12
+        // stencilCompositeMaskLayerList are clipped by the union of the mask
+        // layers (mask alpha < 128 discarded). Layers are already rendered in
+        // their final local coordinates, so apply the mask on the candidate
+        // image after all item layers exist.
+        std::map<std::pair<const void *, int>, int> maskedItemCounts;
+        for(auto &item : _runtime->preparedRenderItems) {
+            if(item.sdl3MaskRefs.empty() || !item.hasOwnSource) {
+                continue;
+            }
+            const void *ownerKey = item.nativeLifetimeOwner != nullptr
+                ? static_cast<const void *>(item.nativeLifetimeOwner)
+                : static_cast<const void *>(_runtime.get());
+            const auto dstIt =
+                renderedSlaLayers.find({ ownerKey, item.nodeIndex });
+            if(dstIt == renderedSlaLayers.end() || !dstIt->second.object) {
+                continue;
+            }
+            const auto &dst = dstIt->second;
+            const int dstWidth = dst.clip.right - dst.clip.left;
+            const int dstHeight = dst.clip.bottom - dst.clip.top;
+            if(dstWidth <= 0 || dstHeight <= 0) {
+                continue;
+            }
+            // sdl3 draws all referenced mask layers into one cleared mask
+            // target (source-over alpha), then draws the icon with SetMask
+            // (cutoff alpha < 0.5 = 128). Accumulate the already-rendered
+            // mask layers into a temporary hidden layer, then cut once.
+            bool hasMaskSource = false;
+            iTJSDispatch2 *maskAccumObject = ensureReusableLayerObject(
+                _runtime->sdl3MaskAccumLayer, layerTreeOwner, targetLayerObject,
+                ltAlpha, false);
+            auto *maskAccumLayer = resolveNativeLayer(maskAccumObject);
+            if(maskAccumObject && maskAccumLayer &&
+               prepareLayerForRender(maskAccumObject, dstWidth, dstHeight,
+                                     0x00000000)) {
+                maskAccumLayer->SetVisible(false);
+                for(const auto &ref : item.sdl3MaskRefs) {
+                    const auto maskIt = renderedSlaLayers.find(ref);
+                    if(maskIt == renderedSlaLayers.end() ||
+                       !maskIt->second.object) {
+                        continue;
+                    }
+                    const auto &maskLayer = maskIt->second;
+                    auto *maskSource = resolveNativeLayer(maskLayer.object);
+                    auto *maskImage =
+                        maskSource ? maskSource->GetMainImage() : nullptr;
+                    if(!maskImage || maskImage->GetWidth() <= 0 ||
+                       maskImage->GetHeight() <= 0) {
+                        continue;
+                    }
+                    const tTVPRect maskRect(0, 0, maskImage->GetWidth(),
+                                            maskImage->GetHeight());
+                    maskAccumLayer->OperateRect(
+                        maskLayer.clip.left - dst.clip.left,
+                        maskLayer.clip.top - dst.clip.top, maskImage, maskRect,
+                        omAlpha, 255);
+                    hasMaskSource = true;
+                }
+            }
+            if(maskAccumObject && maskAccumLayer && hasMaskSource) {
+                applyMotionAlphaMaskLike_0x6AF104(
+                    dst.object, 0, 0, maskAccumObject, 0, 0, dstWidth,
+                    dstHeight, 128, 5, 4, motionPath, _clampedEvalTime,
+                    dst.nodeIndex, item.nodeIndex);
+                ++maskedItemCounts[{ ownerKey, item.nodeIndex }];
+            }
+        }
         if(auto *agg = detail::motionDebugAggregate()) {
-            agg->note("accurate",
-                      fmt::format(
-                          "items={} rendered={} skipClip={} skipNoLayer={} "
-                          "skipNoSource={} skipCopy={}",
-                          debugItems, renderedItems, debugSkipClip,
-                          debugSkipNoLayer, debugSkipNoSource, debugSkipCopy));
+            agg->note(
+                "accurate",
+                fmt::format("items={} rendered={} skipClip={} skipNoLayer={} "
+                            "skipNoSource={} skipCopy={} masked={}",
+                            debugItems, renderedItems, debugSkipClip,
+                            debugSkipNoLayer, debugSkipNoSource, debugSkipCopy,
+                            static_cast<int>(maskedItemCounts.size())));
         }
         detail::logoChainTraceLogf(
             motionPath, "sla.accurate.rendered", "0x6C9CA8", _clampedEvalTime,
@@ -1288,8 +1371,8 @@ namespace motion {
                 operateD3DAffine(method, targetTexture, targetRect, item,
                                  sourceTexture);
             } else if(item.meshType == 1) {
-                const auto meshPoints = tessellateBezierPatch(
-                    item.meshPoints, item.meshDivX, item.meshDivY, 0.5, 0.5);
+                const auto meshPoints =
+                    buildOffsetMeshPoints(item.meshPoints, 0.5, 0.5);
                 operateD3DMesh(method, targetTexture, targetRect, item,
                                sourceTexture, meshPoints);
             } else if(item.meshType == 2) {

@@ -14,6 +14,8 @@ namespace motion::internal {
             state.frameType = slot.frameIndex >= 0 ? slot.frameType : frameType;
             state.src = slot.src;
             state.srcList = slot.srcList;
+            state.meshControlPoints = slot.meshControlPoints;
+            state.hasMeshControlPoints = slot.hasMeshControlPoints;
             state.x = slot.x;
             state.y = slot.y;
             state.z = slot.z;
@@ -76,6 +78,15 @@ namespace motion::internal {
                                            const FrameContentState &state) {
             node.interpolatedCache.src = state.src;
             node.interpolatedCache.srcList = state.srcList;
+            if(state.hasMeshControlPoints) {
+                node.meshControlPoints.assign(state.meshControlPoints.begin(),
+                                              state.meshControlPoints.end());
+                node.meshBpControlPoints.assign(state.meshControlPoints.begin(),
+                                                state.meshControlPoints.end());
+            } else {
+                node.meshControlPoints.clear();
+                node.meshBpControlPoints.clear();
+            }
             node.interpolatedCache.width = state.width;
             node.interpolatedCache.height = state.height;
             node.interpolatedCache.opacity = state.opacity;
@@ -441,6 +452,26 @@ namespace motion::internal {
         }
     } // namespace
 
+    bool isEmptyRootLayout(
+        const detail::MotionNode &node,
+        const std::vector<std::shared_ptr<const PSB::PSBDictionary>>
+            *rootLayerList) {
+        if(node.nodeType != LayerTypeLayout || node.parentIndex != 0 ||
+           node.parameterizeIndex >= 0)
+            return false;
+        const auto frames = psbDictionaryList(node.psbNode, "frameList");
+        if(!frames || frames->size() != 2)
+            return false;
+        for(int i = 0; i < 2; ++i) {
+            const auto frame =
+                resolveFrameDictionaryLike(frames, i, rootLayerList);
+            if(!frame || psbDictionaryNumber(frame, "type") != 0 ||
+               psbDictionaryValue(frame, "content"))
+                return false;
+        }
+        return true;
+    }
+
     MOTIONPLAYER_NOINLINE FrameContentState
     advanceNodeFrameSelectionLike_0x6926B4(
         detail::MotionNode &node, double currentTime, bool isEmoteMode,
@@ -601,7 +632,14 @@ namespace motion::internal {
 
         FrameContentState state =
             frameStateFromClipSlot(active, true, node.currentFrameType);
-        if(ratio > 0.0) {
+        // krkrsdl3 emotenoderef::checkDrawStatus: nextframe != nullptr 且
+        // (frame->type != 2 || nextframe->type == 2) 时总是走插值分支；
+        // isNeedBp = frame->hasbp || nextframe->hasbp，即使 ratio 恰为 0 也
+        // 保持 mesh 模式（当前帧取默认单位网格）。只在 ratio>0 时才调用
+        // interpolateSlots 会让“当前帧无 bp、下一帧有 bp”的边界帧在 mesh
+        // 与 affine 之间跳变，眼皮/眉/口/鼻在帧边界闪断。
+        if(ratio > 0.0 ||
+           active.hasMeshControlPoints != other.hasMeshControlPoints) {
             FrameContentState next = frameStateFromClipSlot(
                 other, !other.done, node.currentFrameType);
             if(next.src.empty()) {
@@ -922,8 +960,12 @@ namespace motion {
                 const bool copiedDirty = node.accumulated.dirty;
                 node.accumulated.active = false;
                 node.accumulated.dirty = copiedDirty ? true : (node.flags != 0);
-                node.accumulated.visible =
-                    node.accumulated.visible && node.delta.visibleOverride;
+                // E-mote 子动画的顶层布局可能只有首尾两个空键。
+                // 布局自身不绘制，子层仍继承父级的可见性。
+                node.accumulated.visible = parent.accumulated.visible &&
+                    (node.delta.visibleOverride ||
+                     (_parentPlayer && freezeBodyTimeline &&
+                      internal::isEmptyRootLayout(node, layerList)));
                 node.accumulated.m11 = parent.accumulated.m11;
                 node.accumulated.m21 = parent.accumulated.m21;
                 node.accumulated.m12 = parent.accumulated.m12;

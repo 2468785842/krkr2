@@ -4851,6 +4851,26 @@ void tTJSNI_BaseLayer::MeshCopy(const tTVPPointD *points, tjs_int divx,
         FillRect(ClipRect, NeutralColor);
     }
 
+    // 整张网格一次提交到 GPU（sdl3 DrawMesh 等价路径）。旧的逐格 AffineBlt
+    // 在大网格/多 icon 时会提交上万笔命令导致帧丢失。
+    if(MainImage && src) {
+        auto *mgr = TVPGetRenderManager();
+        if(mgr) {
+            iTVPTexture2D *dstTex =
+                MainImage->GetTextureForRender(false, &ClipRect);
+            iTVPTexture2D *srcTex = src->GetTexture();
+            if(dstTex && srcTex &&
+               mgr->MeshCopy(dstTex, srcTex, ClipRect, srcrect, points, divx,
+                             divy, type != stNearest)) {
+                ImageModified = true;
+                tTVPRect updaterect = ClipRect;
+                updaterect.add_offsets(ImageLeft, ImageTop);
+                Update(updaterect);
+                return;
+            }
+        }
+    }
+
     const double srcLeft = static_cast<double>(srcrect.left);
     const double srcTop = static_cast<double>(srcrect.top);
     const double srcWidth = static_cast<double>(srcrect.right - srcrect.left);

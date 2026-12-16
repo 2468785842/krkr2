@@ -2009,6 +2009,13 @@ namespace motion {
     // store the coord animator payload on Player and keep root x/y in sync.
     void Player::setEmoteCoord(double x, double y, double transition,
                                double ease) {
+        if(std::getenv("KRKR2_DEBUG_SETTERS") && _runtime &&
+           _runtime->activeMotion &&
+           _runtime->activeMotion->path.find("時雨") != std::string::npos) {
+            std::fprintf(
+                stderr, "[dbg-setter2] setCoord path=%s x=%.1f y=%.1f t=%.1f\n",
+                _runtime->activeMotion->path.c_str(), x, y, transition);
+        }
         _emoteCoordState.x = x;
         _emoteCoordState.y = y;
         _emoteCoordState.transition = transition;
@@ -2030,6 +2037,13 @@ namespace motion {
     // the wrapper multiplies baseScale * userScale, then forwards the final
     // scalar plus transition/ease to the inner Player scale animator.
     void Player::setEmoteScale(double scale, double transition, double ease) {
+        if(std::getenv("KRKR2_DEBUG_SETTERS") && _runtime &&
+           _runtime->activeMotion &&
+           _runtime->activeMotion->path.find("時雨") != std::string::npos) {
+            std::fprintf(
+                stderr, "[dbg-setter2] setScale path=%s s=%.3f t=%.1f\n",
+                _runtime->activeMotion->path.c_str(), scale, transition);
+        }
         _emoteScaleState.value = scale;
         _emoteScaleState.transition = transition;
         _emoteScaleState.ease = ease;

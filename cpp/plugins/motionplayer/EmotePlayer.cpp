@@ -430,6 +430,10 @@ namespace motion {
     // Aligned to libkrkr2.so sub_5301EC: delegates to Player's coordAnimator
     void EmotePlayer::setCoord(double x, double y, double transition,
                                double ease) {
+        if(std::getenv("KRKR2_DEBUG_SETTERS")) {
+            std::fprintf(stderr, "[dbg-setter] setCoord x=%.1f y=%.1f t=%.1f\n",
+                         x, y, transition);
+        }
         _coordX = x;
         _coordY = y;
         _player.setEmoteCoord(x, y, transition, ease);
@@ -459,6 +463,10 @@ namespace motion {
 
     // Aligned to libkrkr2.so sub_530260: finalScale = baseScale * userScale
     void EmotePlayer::setScale(double s, double transition, double ease) {
+        if(std::getenv("KRKR2_DEBUG_SETTERS")) {
+            std::fprintf(stderr, "[dbg-setter] setScale s=%.3f t=%.1f\n", s,
+                         transition);
+        }
         _userScale = static_cast<float>(s);
         const double finalScale =
             static_cast<double>(_baseScale) * static_cast<double>(_userScale);

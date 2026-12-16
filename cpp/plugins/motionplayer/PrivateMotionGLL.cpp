@@ -546,16 +546,11 @@ namespace {
                             method, targetTexture, clipRect, item,
                             sourceTexture, xOffset, yOffset);
                         break;
-                    case 1: {
-                        const auto meshPoints =
-                            tessellateBezierPatchLike_0x6DD56C(item, xOffset,
-                                                               yOffset);
-                        operatePrivateMotionGLLMeshLike_0x6DD56C(
-                            method, targetTexture, clipRect, item,
-                            sourceTexture, meshPoints);
-                        break;
-                    }
+                    case 1:
                     case 2: {
+                        // 精确 sdl3 曲面链已在 PlayerUpdateGeometry 生成
+                        // (div+1)^2 网格；与 meshType=2 一样直接按网格点绘制，
+                        // 不能再把网格当前 4x4 控制点做一次 Bezier 细分。
                         const auto meshPoints = offsetMeshPointsLike_0x6DD56C(
                             item, xOffset, yOffset);
                         operatePrivateMotionGLLMeshLike_0x6DD56C(

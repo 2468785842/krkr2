@@ -153,6 +153,8 @@ namespace {
         slot.frameType = s.frameType;
         slot.src = s.src;
         slot.srcList = s.srcList;
+        slot.meshControlPoints = s.meshControlPoints;
+        slot.hasMeshControlPoints = s.hasMeshControlPoints;
         slot.x = s.x;
         slot.y = s.y;
         slot.z = s.z;
@@ -362,9 +364,12 @@ namespace {
     // coordinates then maps back to world pixel space.
     inline void sub_69AE74_meshDeform(const motion::detail::MotionNode &parent,
                                       motion::detail::MotionNode &node) {
-        if(parent.meshType != 1 || (parent.meshFlags & 1) == 0 ||
-           !parent.accumulated.active || !parent.hasSource ||
-           parent.meshControlPoints.empty())
+        // krkrsdl3 emoteSurfaceEvaluator: 父节点只要带 Bezier bp，就会沿
+        // renderMethod 链变形所有子节点的顶点。PSB 的 meshSyncChildMask
+        // 常见值是 8（bit0 为 0），旧的 (meshFlags & 1) 门会把所有真实角色
+        // 的 body/head 网格变形直接跳过；这里以 bp 是否存在为准。
+        if(parent.meshType != 1 || !parent.accumulated.active ||
+           !parent.hasSource || parent.meshBpControlPoints.size() < 32)
             return;
         const double slotOX = parent.activeSlot().ox;
         const double slotOY = parent.activeSlot().oy;
@@ -396,8 +401,8 @@ namespace {
 
         float defX = static_cast<float>(normX);
         float defY = static_cast<float>(normY);
-        if(parent.meshControlPoints.size() >= 32) {
-            evalBezierPatch(parent.meshControlPoints.data(), defX, defY, defX,
+        if(parent.meshBpControlPoints.size() >= 32) {
+            evalBezierPatch(parent.meshBpControlPoints.data(), defX, defY, defX,
                             defY);
         }
         node.accumulated.posX = static_cast<double>(defX) * pw - totalOX;
@@ -408,9 +413,9 @@ namespace {
         }
 
         if((parent.meshFlags & 2) != 0 && (node.inheritFlags & 0x10) != 0 &&
-           parent.meshControlPoints.size() >= 32) {
+           parent.meshBpControlPoints.size() >= 32) {
             const float eps = 0.0001f;
-            const float *mp = parent.meshControlPoints.data();
+            const float *mp = parent.meshBpControlPoints.data();
             float x1, y1, x2, y2, x3, y3, x4, y4;
             evalBezierPatch(mp, defX - eps, defY, x1, y1);
             evalBezierPatch(mp, defX + eps, defY, x2, y2);
@@ -424,9 +429,9 @@ namespace {
         }
 
         if((parent.meshFlags & 4) != 0 && (node.inheritFlags & 0x60) != 0 &&
-           parent.meshControlPoints.size() >= 32) {
+           parent.meshBpControlPoints.size() >= 32) {
             const float eps = 0.0001f;
-            const float *mp = parent.meshControlPoints.data();
+            const float *mp = parent.meshBpControlPoints.data();
             float x1, y1, x2, y2, x3, y3, x4, y4;
             evalBezierPatch(mp, defX - eps, defY, x1, y1);
             evalBezierPatch(mp, defX + eps, defY, x2, y2);

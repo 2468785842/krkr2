@@ -2081,6 +2081,28 @@ namespace krkr::sdl::gpu {
                 return true;
             }
 
+            bool MeshCopy(iTVPTexture2D *dstTex, iTVPTexture2D *srcTex,
+                          const tTVPRect &dstClip, const tTVPRect &srcRect,
+                          const tTVPPointD *points, int divX, int divY,
+                          bool linear) override {
+                auto *dst = AsHybrid(dstTex);
+                auto *src = AsHybrid(srcTex);
+                if(!dst || !src || dst->GetFormat() != TVPTextureFormat::RGBA ||
+                   src->GetFormat() != TVPTextureFormat::RGBA || !gpu) {
+                    return false;
+                }
+                if(!dst->EnsureGpu() || !src->EnsureGpu()) {
+                    return false;
+                }
+                if(!gpu->WarpMeshCopy(*dst->Gpu(), *src->Gpu(), dstClip,
+                                      srcRect, points, divX, divY, linear)) {
+                    return false;
+                }
+                MarkGpuDrawRect(dst, dstClip);
+                NoteTakeover("MotionMeshCopy");
+                return true;
+            }
+
             bool MaskAlpha(iTVPTexture2D *dstTex, iTVPTexture2D *srcTex,
                            const tTVPRect &dstRect, const tTVPRect &srcRect,
                            int threshold, int flags, int stencilType) override {

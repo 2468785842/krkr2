@@ -10,8 +10,54 @@
 using namespace motion::internal;
 
 namespace {
+    bool pointInSdl3Mesh(const std::vector<float> &points,
+                         const std::vector<std::uint32_t> &indices, double x,
+                         double y) {
+        if(!std::isfinite(x) || !std::isfinite(y)) {
+            return false;
+        }
+        const auto edge = [](double ax, double ay, double bx, double by,
+                             double px, double py) {
+            return (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+        };
+        for(size_t i = 0; i + 2 < indices.size(); i += 3) {
+            const std::uint32_t ia = indices[i];
+            const std::uint32_t ib = indices[i + 1];
+            const std::uint32_t ic = indices[i + 2];
+            if((ia + 1u) * 2u > points.size() ||
+               (ib + 1u) * 2u > points.size() ||
+               (ic + 1u) * 2u > points.size()) {
+                continue;
+            }
+            const double ax = points[ia * 2u];
+            const double ay = points[ia * 2u + 1u];
+            const double bx = points[ib * 2u];
+            const double by = points[ib * 2u + 1u];
+            const double cx = points[ic * 2u];
+            const double cy = points[ic * 2u + 1u];
+            const double area = edge(ax, ay, bx, by, cx, cy);
+            if(!std::isfinite(area) || area == 0.0 ||
+               x < std::min({ ax, bx, cx }) || x > std::max({ ax, bx, cx }) ||
+               y < std::min({ ay, by, cy }) || y > std::max({ ay, by, cy })) {
+                continue;
+            }
+            const double ab = edge(ax, ay, bx, by, x, y);
+            const double bc = edge(bx, by, cx, cy, x, y);
+            const double ca = edge(cx, cy, ax, ay, x, y);
+            if((ab >= 0.0 && bc >= 0.0 && ca >= 0.0) ||
+               (ab <= 0.0 && bc <= 0.0 && ca <= 0.0)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     bool hitTestMotionNodeShape(const motion::detail::MotionNode &node,
                                 double x, double y) {
+        if(node.sdl3ShapeValid) {
+            return pointInSdl3Mesh(node.sdl3ShapePoints, node.sdl3ShapeIndices,
+                                   x, y);
+        }
         motion::detail::HitData hit{};
         hit.type = node.shapeGeomType;
         for(size_t i = 0;
