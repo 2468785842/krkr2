@@ -13,6 +13,7 @@
 #include "psbfile/PSBFile.h"
 #include "psbfile/resources/ImageMetadata.h"
 #include "test_config.h"
+#include "UtilStreams.h"
 
 TEST_CASE("read psbfile ezsave.pimg") {
     PSB::PSBFile f;
@@ -239,4 +240,51 @@ TEST_CASE("texture index parsing preserves digit and overflow behavior",
     REQUIRE_FALSE(parse("tex999999999999999999999"));
     REQUIRE_FALSE(parse("tex-without-digits"));
     REQUIRE_FALSE(parse("other123"));
+}
+
+TEST_CASE("PSB v4 reads extra chunks alongside empty regular tables") {
+    // Three empty name arrays, one extra resource as root, empty string
+    // and chunk tables, then an extra chunk at relative offset one.
+    std::vector<std::uint8_t> bytes(56);
+    bytes[0] = 'P';
+    bytes[1] = 'S';
+    bytes[2] = 'B';
+    bytes[4] = 4;
+    bytes[8] = bytes[12] = 56;
+    bytes[36] = 65;
+    bytes[16] = 67;
+    bytes[20] = bytes[24] = 70;
+    bytes[28] = 73;
+    bytes[32] = 86;
+    bytes[44] = 76;
+    bytes[48] = 80;
+    bytes[52] = 84;
+    bytes.insert(bytes.end(),
+                 {
+                     13, 0,  12, 13, 0,  12, 13, 0,  12, 0x22, 0, 13, 0, 12, 13,
+                     0,  12, 13, 0,  12, 13, 1,  13, 1,  13,   1, 13, 1, 0,  42,
+                 });
+    PSB::PSBFile file;
+    auto load = [&] {
+        tTVPMemoryStream stream(bytes.data(),
+                                static_cast<tjs_uint>(bytes.size()));
+        return file.loadPSBStream(&stream);
+    };
+    REQUIRE(load());
+    REQUIRE(file.extraResources.size() == 1);
+    REQUIRE(file.extraResources.front()->data ==
+            std::vector<std::uint8_t>{ 42 });
+
+    SECTION("reject nonempty zero-width arrays") {
+        bytes[68] = 1;
+        REQUIRE_FALSE(load());
+    }
+    SECTION("reject out-of-range extra table") {
+        bytes[44] = 87;
+        REQUIRE_FALSE(load());
+    }
+    SECTION("reject unsupported versions") {
+        bytes[4] = 5;
+        REQUIRE_FALSE(load());
+    }
 }

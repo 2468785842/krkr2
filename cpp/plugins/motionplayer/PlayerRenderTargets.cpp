@@ -436,7 +436,9 @@ namespace motion {
                 case 4:
                     return "PsScreenBlend";
                 default:
-                    return alphaOpAdd ? "AlphaBlend_a" : "AlphaBlend";
+                    // captureCanvas copies RGBA into a layer. AlphaBlend keeps
+                    // the cleared target alpha at zero, hiding the drawn RGB.
+                    return alphaOpAdd ? "AlphaBlend_a" : "AlphaBlend_d";
             }
         }
 

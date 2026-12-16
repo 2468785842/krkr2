@@ -209,6 +209,9 @@ namespace PSB {
             stream->ReadBuffer(&count, n);
             entryLength = stream->ReadI8LE() -
                 static_cast<std::uint32_t>(PSBObjType::NumberN8);
+            // Empty tables can use NumberN8 (zero bytes per entry).
+            if(count == 0 && entryLength == 0)
+                return;
             if(entryLength < 1 || entryLength > 4 ||
                stream->GetPosition() > stream->GetSize() ||
                count >

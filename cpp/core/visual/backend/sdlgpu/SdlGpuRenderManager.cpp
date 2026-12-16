@@ -1515,7 +1515,7 @@ namespace krkr::sdl::gpu {
             //     空间不同，需要目标像素参与，走下面的"先 warp 到暂存纹理、再用
             //     双采样整数混合合成"两趟路径（见 WarpCompositeOf）。
             static bool FallbackAlphaName(const std::string &name) {
-                return name == "AlphaBlend";
+                return name == "AlphaBlend" || name == "AlphaBlend_d";
             }
 
             // 任意几何上的非预乘 AlphaBlend：软件（RenderManager.cpp 的
@@ -1543,6 +1543,11 @@ namespace krkr::sdl::gpu {
                 if(krkr::sdl::ReadEnvSwitch("KRKR2_GPU_WARP_ALPHA") ==
                    krkr::sdl::EnvSwitchState::Off)
                     return false;
+                // 透明画布需要同时写回目标 alpha，复用矩形路径的合成算子。
+                if(name == "AlphaBlend_d") {
+                    op = krkr::sdl::gpu::DstBlendOp::AlphaBlendD;
+                    return true;
+                }
                 if(name == "AlphaBlend") {
                     op = krkr::sdl::gpu::DstBlendOp::AlphaBlend;
                     return true;

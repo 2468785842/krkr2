@@ -1,0 +1,31 @@
+{
+  "id": "psb-v4-01",
+  "seed": 123,
+  "engine_args": [],
+  "steps": [
+    {"action": "step", "frames": 150},
+    {"action": "screenshot", "name": "boot"},
+    {"action": "click", "x": 960, "y": 540, "times": 18, "frames": 35},
+    {"action": "expect_position", "storage": "title.ks", "min_line": 35},
+    {"action": "screenshot", "name": "title"},
+    {"action": "eval", "script": "kag.fore.base.children[0].getMaskPixel(960,540)"},
+    {"action": "click_layer", "name": "start"},
+    {"action": "step", "frames": 200},
+    {"action": "expect_position", "storage": "start.ks", "min_line": 32},
+    {"action": "eval", "script": "int world_object.player.cur"},
+    {"action": "screenshot", "name": "page-0"},
+    {"action": "click", "x": 950, "y": 840, "times": 3, "frames": 35},
+    {"action": "eval", "script": "int world_object.player.cur"},
+    {"action": "screenshot", "name": "page-1"},
+    {"action": "click", "x": 950, "y": 840, "times": 3, "frames": 35},
+    {"action": "eval", "script": "int world_object.player.cur"},
+    {"action": "screenshot", "name": "page-2"},
+    {"action": "click", "x": 950, "y": 840, "times": 3, "frames": 35},
+    {"action": "eval", "script": "int world_object.player.cur"},
+    {"action": "screenshot", "name": "page-3"},
+    {"action": "click", "x": 950, "y": 840, "times": 3, "frames": 35},
+    {"action": "eval", "script": "int world_object.player.cur"},
+    {"action": "screenshot", "name": "page-4"},
+    {"action": "quit"}
+  ]
+}

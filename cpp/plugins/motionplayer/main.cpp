@@ -227,13 +227,10 @@ NCB_REGISTER_CLASS(Player) {
     NCB_PROPERTY(processedMeshVerticesNum, getProcessedMeshVerticesNum,
                  setProcessedMeshVerticesNum);
     NCB_PROPERTY_RO(playing, getPlaying);
-    // Re-partition (t6): `queuing`/`directEdit`/`variableKeys` are the retail
-    // EmotePlayer's members; Player only carries `varibleKeys` (below).
     NCB_PROPERTY(selectorEnabled, getSelectorEnabled, setSelectorEnabled);
-    // The retail motionplayer exposes this misspelled alias and Sabbat of the
-    // Witch reads it for the non-emote branch
-    // (system/MotionAffineSourceLayer.tjs:778, marked "XXX typo on the plugin
-    // side" there). Keep it spelled as shipped.
+    NCB_PROPERTY_RO(variableKeys, getVariableKeys);
+    // varibleKeys 是旧版插件的拼写错误。已有 MTN 脚本依赖此名称，必须与
+    // 正确拼写 variableKeys 同时保留，不要删除或改名。
     NCB_PROPERTY_RO(varibleKeys, getVariableKeys);
     NCB_PROPERTY_RO(allplaying, getAllplaying);
     NCB_PROPERTY(syncWaiting, getSyncWaiting, setSyncWaiting);
@@ -353,14 +350,10 @@ NCB_REGISTER_CLASS(Player) {
     // plumbing
     // (playTimeline/stopTimeline/fade*/getTimeline*/getMainTimelineLabelList/
     // getDiffTimelineLabelList/getLoopTimeline/getPlayingTimelineInfoList/
-    // getVariableFrameList/variableKeys) is EmotePlayer-only there.
+    // getVariableFrameList) is EmotePlayer-only there.
     NCB_METHOD_RAW_CALLBACK(setVariable, &Player::setVariableCompatMethod, 0);
     NCB_METHOD(getVariable);
     NCB_METHOD(getVariableRange);
-    // `varibleKeys` (the retail's own misspelling) is registered once, above in
-    // the properties block. It used to be registered a second time here, which
-    // ncbind tolerated but was an unintended duplicate (review R-03). The name
-    // is intentionally left misspelled to match the original surface.
 
     // Selector
     NCB_METHOD(isSelectorTarget);

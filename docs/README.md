@@ -26,7 +26,7 @@
 
 | 文档 | 内容 |
 |---|---|
-| [PSBFile](subsystems/psbfile.md) | 文件/Octet 加载、资源介质、格式边界与合成测试 |
+| [PSBFile](subsystems/psbfile.md) | 文件/Octet 加载、v4 扩展资源表、格式边界与合成测试 |
 | [Windows 桌面宿主](subsystems/windows-sdl3.md) | 原生平台服务及游戏验证边界 |
 | [桌面命令行](subsystems/desktop-cli.md) | 游戏启动、引擎设置及错误退出码 |
 | [日志输出](subsystems/logging.md) | 行格式、级别过滤、多色判定与重定向边界 |

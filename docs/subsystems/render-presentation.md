@@ -165,7 +165,7 @@ GPU-only 落地后只保留渲染/诊断相关的活开关；已删除或作废�
 | `KRKR2_GLYPH_ATLAS` | **开**（`=0` 是逃生口） | 页式字形图集，见下 |
 | `KRKR2_GLYPH_ATLAS_MB` | 4 | 图集预算；Gray/RGBA 页分别按实际页字节（R8 1B/px、RGBA 4B/px）计预算 |
 | `KRKR2_GLYPH_SINGLE_TEXTURE` | 关 | 强制跳过图集页解析，用于单纹理回退对拍 |
-| `KRKR2_GPU_WARP_ALPHA` | **开** | 非预乘 `AlphaBlend` 的任意几何两趟路径默认放开；`=0` 仅作诊断退回（退回时记 `warpAlpha` 拒绝） |
+| `KRKR2_GPU_WARP_ALPHA` | **开** | 非预乘 `AlphaBlend` 和 `AlphaBlend_d` 的任意几何两趟路径默认放开，后者同时更新目标透明度，供 Motion 透明画布使用；`=0` 仅作诊断退回（退回时记 `warpAlpha` 拒绝） |
 | `KRKR2_GPU_RESIZE_COPY` | **开**（`=0` 仅作诊断） | `SetSize` 的 keepimage 写时复制在 GPU 上做重叠区 1:1 拷贝；默认等尺寸/改尺寸都走 GPU，`=0` 退回 CPU `CpuTexture2D` 行拷贝做对照 |
 | `KRKR2_GPU_MOTION_STENCIL` | 关 | 允许 motionplayer 在自检通过时试用模板路径；默认保留精确图层合成（模板路径与精确路径不等价，见下） |
 | `KRKR2_CAPTURE_OVERLAY` | 关 | 截图包含宿主叠加层（视频/光标） |

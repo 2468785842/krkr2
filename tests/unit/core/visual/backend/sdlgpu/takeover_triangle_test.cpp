@@ -349,7 +349,8 @@ namespace {
     runQuadAlphaBlend(iTVPRenderManager *mgr, bool isSoftware,
                       const std::vector<uint8_t> &srcBytes, int srcW, int srcH,
                       int dstW, int dstH, std::vector<uint8_t> dstInit,
-                      const tTVPPointD quad4[4], int opacity) {
+                      const tTVPPointD quad4[4], int opacity,
+                      const char *methodName = "AlphaBlend") {
         // 软件纹理的 CreateTexture2D(pixel, ...) 是"引用调用方缓冲"，不拷贝：
         // 目标初值必须按值传进来（每个后端各一份可写副本），否则后一次运行
         // 会读到上一次已经画过的内容。
@@ -362,7 +363,7 @@ namespace {
             dstInit.data(), dstW * 4, static_cast<unsigned>(dstW),
             static_cast<unsigned>(dstH), TVPTextureFormat::RGBA, 0);
         REQUIRE(dst != nullptr);
-        iTVPRenderMethod *method = mgr->GetRenderMethod("AlphaBlend", nullptr);
+        iTVPRenderMethod *method = mgr->GetRenderMethod(methodName, nullptr);
         REQUIRE(method != nullptr);
         const int opaId = method->EnumParameterID("opacity");
         if(opaId >= 0)
@@ -497,3 +498,19 @@ TEST_CASE("quad Copy is a pure overwrite and does not read the target back") {
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
+
+TEST_CASE("AlphaBlend_d writes coverage on a transparent rotated canvas") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    EnvGuard guard("KRKR2_GPU_WARP_ALPHA", "1");
+    const tTVPPointD quad[4] = { { 4, 2 }, { 30, 4 }, { 2, 28 }, { 28, 30 } };
+    const std::vector<uint8_t> src(16 * 16 * 4, 255);
+    const std::vector<uint8_t> dst(32 * 32 * 4, 0);
+    const auto pixels = runQuadAlphaBlend(f.Hardware, false, src, 16, 16, 32,
+                                          32, dst, quad, 255, "AlphaBlend_d");
+    REQUIRE(TakenOverOnGpu("AlphaBlend_d"));
+    CHECK(pixels[(16 * 32 + 16) * 4 + 3] == 255);
+    CHECK(pixels[3] == 0);
+}

@@ -469,8 +469,8 @@ namespace PSB {
             return false;
         }
 
-        if(_header.version < 1 || _header.version > 3) {
-            G_PluginLog.critical("not support psb file format version > 3");
+        if(_header.version < 1 || _header.version > 4) {
+            G_PluginLog.critical("unsupported PSB version {}", _header.version);
             return false;
         }
 
@@ -528,12 +528,13 @@ namespace PSB {
         resources.reserve(chunkLengths.value.size());
 
         if(_header.version >= 4) {
-            stream->SetPosition(_header.offsetExtraChunkOffsets);
+            seekChecked(stream, _header.offsetExtraChunkData, 0);
+            seekChecked(stream, _header.offsetExtraChunkOffsets);
             extraChunkOffsets = PSB::PSBArray(
                 stream->ReadI8LE() -
                     static_cast<std::uint8_t>(PSB::PSBObjType::ArrayN1) + 1,
                 stream);
-            stream->SetPosition(_header.offsetExtraChunkLengths);
+            seekChecked(stream, _header.offsetExtraChunkLengths);
             extraChunkLengths = PSB::PSBArray(
                 stream->ReadI8LE() -
                     static_cast<std::uint8_t>(PSB::PSBObjType::ArrayN1) + 1,

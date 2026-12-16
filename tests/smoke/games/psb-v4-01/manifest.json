@@ -1,0 +1,15 @@
+{
+  "id": "psb-v4-01",
+  "game_dir": "psb-v4-01",
+  "engine": "KAG3",
+  "resolution": [
+    1920,
+    1080
+  ],
+  "archives": [
+    {
+      "path": "data.xp3",
+      "sha256": "76b7df4e562728eb37c08a366fbfe1232dca8cfaa87ce5a3b4dc71598ba957ec"
+    }
+  ]
+}
