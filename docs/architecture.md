@@ -69,8 +69,7 @@ Android 的 Material 启动器使用同一参数和配置接口，游戏在独�
 
 - 一方头文件（`cpp/`、`platforms/`、`tests/`、`tools/` 下）统一用 `#pragma once`，不再写
   `#ifndef`/`#define`/`#endif` 组合。三方源码（`cpp/third_party/`、`cpp/plugins/psdfile/psdparse/`、
-  `cpp/core/utils/md5.*`）、编码表 C 源（`cpp/core/utils/encoding/*.c`）和 C 头保持原样，含
-  `platforms/windows/resource.h` 这类资源编译器输入。
+  `cpp/core/utils/md5.*`）和 C 头保持原样，含 `platforms/windows/resource.h` 这类资源编译器输入。
 - 共享预编译头是 `cpp/core/common/pch_core.h`，只聚合稳定、无生成头、无平台服务头的内容
   （当前为 `tjsCommHead.h`）。不要为了省编译时间把 `MsgIntf.h`、`StorageIntf.h` 之类塞进去：
   `_USE_MATH_DEFINES`、`NOMINMAX`、`TVPPS_USE_OVERLAY_TABLE` 依赖"定义在首个 include 之前"，

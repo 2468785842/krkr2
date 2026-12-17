@@ -230,8 +230,12 @@ if(KRKR2_BUILD_APP)
     if(ANDROID)
         add_library(${PROJECT_NAME} SHARED platforms/android/cpp/main.cpp)
     elseif(MACOS)
-        add_executable(${PROJECT_NAME} MACOSX_BUNDLE platforms/macos/main.cpp)
+        set_source_files_properties(platforms/macos/krkr2.icns PROPERTIES
+            MACOSX_PACKAGE_LOCATION Resources)
+        add_executable(${PROJECT_NAME} MACOSX_BUNDLE
+            platforms/macos/main.cpp platforms/macos/krkr2.icns)
         set_target_properties(${PROJECT_NAME} PROPERTIES
+            MACOSX_BUNDLE_ICON_FILE krkr2.icns
             MACOSX_BUNDLE_GUI_IDENTIFIER "org.krkr2.runtime"
             MACOSX_BUNDLE_BUNDLE_NAME "KrKr2")
     elseif(LINUX)

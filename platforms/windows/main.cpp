@@ -58,8 +58,8 @@ int main() {
 
     LocalFree(wargv);
     std::unique_ptr<krkr::host::LocalServices> nativeServices;
-    const int launch = krkr::launch::PrepareDesktopLaunch(
-        argc, argv_ptrs.data(), [&](krkr::launch::DesktopHost) {
+    const int launch =
+        krkr::launch::PrepareDesktopLaunch(argc, argv_ptrs.data(), [&] {
             nativeServices = krkr::sdl::CreateHostServices();
         });
     if(launch >= 0)

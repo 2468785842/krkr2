@@ -115,14 +115,23 @@
 | 非 macOS 未设置或关闭 `KRKR2_GPU_PRESENT` | SDL_Renderer 贴 GPU 合成帧（默认；**未验证/阻断项**） |
 | SDL_GPU 呈现初始化失败 | error 日志 + stderr + exit 1（不回退 SDL_Renderer） |
 
-- GPU 呈现模式没有 `SDL_Renderer`，依赖它的能力由宿主自带实现：等比留边（`Device::PresentInto`，
-  缩放居中规则与 `SDL_LOGICAL_PRESENTATION_LETTERBOX` 一致）、窗口↔图层坐标换算
+- GPU 呈现模式没有 `SDL_Renderer`，依赖它的能力由宿主自带实现：等比留边（`Device::PresentIntoPass`，
+  缩放居中规则与 `SDL_LOGICAL_PRESENTATION_LETTERBOX` 一致；`PresentInto` 保留为带
+  Begin/End pass 的兼容包装）、窗口↔图层坐标换算
   （`LayerPoint`/`WindowPoint` 自行换算；**输入映射用逻辑坐标 `SDL_GetWindowSize`**——SDL 鼠标/
   触摸事件是 points，Retina 2x 下与 `SDL_GetWindowSizeInPixels` 差一倍，混用会让点击偏移；
   纯函数与单测在 `cpp/core/host/sdl3/WindowMapping.h`、`window_mapping_test.cpp`）、视频叠加层
   与虚拟光标（视频帧先经 `SDL_ConvertPixelsAndColorspace` 转 RGBA 再上传，BT.601 limited 系数与
   SDL_Renderer 的 YUV 着色器相同；光标预生成带透明边缘的小 RGBA 纹理按 alpha 叠加，几何与
-  `SDL_RenderLines` 一致）。
+  `SDL_RenderLines` 一致）。窗口主呈现只开一个 render pass：清屏、主画面、视频、虚拟光标与 FPS
+  叠加都在同一个 pass 内完成，结束时提交一次命令缓冲。
+- `--show-fps`（presence-only 布尔开关，`settings.render.showFps` 默认关）的窗口叠加层：SDL_Renderer
+  路径临时设置 render scale 为当前值的 2 倍后直接调用 `SDL_RenderDebugText`，画完恢复；SDL_GPU 路径由
+  离屏 RGBA32 surface 和 `SDL_CreateSoftwareRenderer` 画同一份
+  调试字体，`SDL_FlushRenderer` 后用 copy pass 上传独立纹理，再在呈现 pass 中用现有 alpha 混合
+  present 管线画一个窗口左上角的 2 倍尺寸（16×16 字体）最近邻 quad，不进入 letterbox 裁剪。数值约每
+  0.5 秒按成功呈现的窗口帧
+  更新，只有整数变化才重画/重传并触发窗口重绘；窗口截帧与引擎软件帧不包含该叠加层。
 - 引擎交来的帧有两种：同一共享设备上的 `SdlGpuFrame` 时**不复制**——呈现前先对双驻留源纹理
   `EnsureGpu()` 把脏矩形 flush 上去，直接采样它的 `SDL_GPUTexture*`（`SdlHost::UpdateDrawBuffer`
   的 `SdlGpuFrame` 分支）；`RGBAFrame`、跨设备或尺寸不符的帧退回软件帧呈现（打可见日志
@@ -168,13 +177,14 @@ GPU-only 落地后只保留渲染/诊断相关的活开关；已删除或作废�
 | `KRKR2_GPU_WARP_ALPHA` | **开** | 非预乘 `AlphaBlend` 和 `AlphaBlend_d` 的任意几何两趟路径默认放开，后者同时更新目标透明度，供 Motion 透明画布使用；`=0` 仅作诊断退回（退回时记 `warpAlpha` 拒绝） |
 | `KRKR2_GPU_RESIZE_COPY` | **开**（`=0` 仅作诊断） | `SetSize` 的 keepimage 写时复制在 GPU 上做重叠区 1:1 拷贝；默认等尺寸/改尺寸都走 GPU，`=0` 退回 CPU `CpuTexture2D` 行拷贝做对照 |
 | `KRKR2_GPU_MOTION_STENCIL` | 关 | 允许 motionplayer 在自检通过时试用模板路径；默认保留精确图层合成（模板路径与精确路径不等价，见下） |
-| `KRKR2_CAPTURE_OVERLAY` | 关 | 截图包含宿主叠加层（视频/光标） |
+| `KRKR2_CAPTURE_OVERLAY` | 关 | 截图包含宿主叠加层（视频/光标；不含 FPS） |
 | `KRKR2_CAPTURE`、`KRKR2_CAPTURE_REFERENCE`、`KRKR2_CAPTURE_FRAMES`、`KRKR2_CAPTURE_SIZE`、`KRKR2_AUTOKEY`、`KRKR2_AUTOCLICK` | 未设置 | 值型变量，不做布尔归一化；仅截帧/合成输入钩子使用 |
 
 已删除或作废的旧开关（**不要写成当前可用**）：
 
 - `--renderer` / `settings::Renderer` / `Renderer::Software`：已删除；旧值按未知参数退出 2。
-  对应地 `host/settings/RenderSettings.h` 只剩 `SoftwareTexture`（解码/位图存储用），没有后端选择。
+  对应地 `host/settings/RenderSettings.h` 只剩 `SoftwareTexture`（解码/位图存储用，兼容保留）与
+  `showFps`，没有后端选择。
 - `KRKR2_GPU_COPY`、`KRKR2_GPU_AUTHORITY`：读取即忽略并打印一行 obsolete 提示；GPU 合成与
   GPU 像素权威是唯一行为，不存在"把权威放回 CPU"的模式。
 - `KRKR2_GPU_DROP_CPU`：读取即忽略并打印 obsolete 提示；CPU 镜像释放/按需重建是默认行为（t20）。
@@ -729,7 +739,7 @@ TJS 的虚拟屏幕继续报告 2048×2048，桌面原点为 (0, 0)。
 
 `visual/video/VideoPresentation.h` 定义同步借用的紧密排列 YUV420P 三平面和以左上为原点的目标矩形。
 FFmpeg 播放器负责帧队列、PTS、跳帧与脚本回调。当前 SDL3 宿主负责视频叠加层呈现：
-SDL_GPU 呈现模式下这条路径是「CPU 转 RGBA → GPU 纹理 → `PresentInto` 叠加」，与主画面共用
+SDL_GPU 呈现模式下这条路径是「CPU 转 RGBA → GPU 纹理 → 单 pass 内 `PresentIntoPass` 叠加」，与主画面共用
 letterbox 变换；SDL_Renderer 呈现模式下由宿主平台层上传/绘制。播放和停止控制画面 Sprite 的
 显隐，脚本 `visible` 控制其根节点。
 

@@ -63,24 +63,26 @@ G_CoreLog.warn("missing {} ({})", TVPColorize(name, TVPLogColor::Yellow), reason
 
 ## 文件日志
 
-桌面运行时可在启动时开启文件记录。诊断一次问题时，建议指定一个新的空目录，避免把以前运行的日志一起打包。
+桌面运行时默认开启文件记录；`--log-file` 作为显式开关保留。诊断一次问题时，建议指定一个新的空目录，
+避免把以前运行的日志一起打包。
 
 ```sh
 krkr2 --game /games/example --log-dir ./logs/run-01 --export-logs ./run-01.zip
-krkr2 --game /games/example --headless --frames 600 --log-file --log-max-size 20 --log-max-files 3
+krkr2 --game /games/example --headless --frames 600 --log-max-size 20 --log-max-files 3
 ```
 
 | 参数 | 行为 |
 |---|---|
-| `--log-file` | 从引擎日志目录初始化时开始写入，默认位于游戏数据目录 |
+| `--log-file` | 兼容保留的显式开关；桌面默认已开启，无需传入 |
 | `--log-dir DIR` | 指定本地目录并开启写入，相对路径按启动时工作目录解析 |
 | `--log-max-size MB` | 每个文件的轮转阈值，单位 MiB，默认 10，范围 1–1024 |
 | `--log-max-files N` | 保留的历史文件数，默认 5，范围 1–100，不含当前文件 |
 | `--export-logs FILE.zip` | 开启记录，退出时创建新的诊断包，目标文件不能已存在 |
 
-单独设置大小或份数不会开启文件记录。原有 `-forcelog=yes` 追加到现有文件，
+桌面入口默认向引擎传入 `-forcelog=yes`；单独设置大小或份数只调整已开启日志的轮转参数。
+原有 `-forcelog=yes` 追加到现有文件，
 `-forcelog=clear` 清除当前文件与配置范围内的轮转文件后开始写入。
-默认仍由 `Debug.startLogToFile()` 或错误处理触发。可用 `-logerror=no` 禁止错误时自动开启，
+显式使用脚本 `Debug.startLogToFile()` 或错误处理仍可触发/恢复写入。可用 `-logerror=no` 禁止错误时自动开启，
 或用 `-logerror=clear` 在因错误首次开启时清理。已在记录时重复调用不会再次截断。
 
 `cpp/core/utils/DebugIntf.cpp` 保留脚本日志队列、回调、宿主控制台事件和

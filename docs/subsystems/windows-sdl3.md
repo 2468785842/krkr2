@@ -17,8 +17,8 @@ ctest --test-dir out/windows/debug --output-on-failure --no-tests=error
 out/windows/debug/bin/krkr2/krkr2.exe --game D:/games/example
 ```
 
-输出目录为 `out/windows/debug/bin/krkr2/`。默认宿主为 SDL3，也接受显式
-`--host=sdl3`；其他宿主名称返回 2。`--renderer` 已删除（传入退出 2）；渲染后端固定为 SDL_GPU
+输出目录为 `out/windows/debug/bin/krkr2/`。桌面只有一个 SDL3 宿主，不提供 `--host`
+（传入 `--host=...` 按未知参数退出 2）。`--renderer` 已删除（传入退出 2）；渲染后端固定为 SDL_GPU
 （Vulkan）。呈现默认由 SDL_Renderer 贴 GPU 合成帧；`KRKR2_GPU_PRESENT=1` 可选开 SDL_GPU swapchain
 （失败即 stderr + 退出 1）；非 macOS 的 GPU 呈现尚未在 GPU-only 当前树验证，登记为待验证阻断项
 （见[纹理呈现](render-presentation.md#sdl_gpu-呈现macos-固定开启)）；不建立 Cocos/GL 回退。

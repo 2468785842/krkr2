@@ -19,7 +19,8 @@ out/linux/release/bin/krkr2/krkr2 --game /path/to/game
 
 标准预设默认开启完整通用测试和工具，UI 测试驱动默认关闭。
 CI 显式设置 `BUILD_TOOLS=OFF`、`KRKR2_ENABLE_SCRIPT_SMOKE=ON` 运行普通应用及脚本验收。
-程序默认选择 SDL3；显式 `--host=cocos` 会报错。使用独立安装目录可确认未复用旧 Cocos SDK。
+桌面只有一个 SDL3 宿主，不再提供 `--host`；传入 `--host=...` 按未知参数退出 2。
+使用独立安装目录可确认未复用旧 Cocos SDK。
 公共 `engine` feature 不含 Cocos；Linux 额外选择 `native-dialogs` 引入 GTK3。旧宿主和网络崩溃上传已删除。
 
 ## 宿主实现与边界
@@ -50,7 +51,7 @@ CI 显式设置 `BUILD_TOOLS=OFF`、`KRKR2_ENABLE_SCRIPT_SMOKE=ON` 运行普通�
 ```sh
 ctest --test-dir out/linux/release -N
 xvfb-run -a ctest --test-dir out/linux/release --output-on-failure --no-tests=error
-python3 tests/smoke/core/cli_smoke.py out/linux/release/bin/krkr2/krkr2 --host=sdl3
+python3 tests/smoke/core/cli_smoke.py out/linux/release/bin/krkr2/krkr2
 LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null xvfb-run -a \
   python3 tests/smoke/repros/imageops_repro.py out/linux/release/bin/krkr2/krkr2 \
   out/native-evidence/imageops

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="800" viewBox="0 0 800 800" fill="none" stroke-linejoin="round" stroke-linecap="round"><rect width="100%" height="100%" fill="white"/><g transform="translate(5 69) rotate(-7 260 256)" stroke="#F66899"><path id="g0-stem" stroke-width="64" d="M163 65 C189 169 127 328 155 443"/>
+<path id="g0-arm" stroke-width="58" d="M366 199 C327 207 203 324 149 339"/>
+<path id="g0-leg" stroke-width="60" d="M208 302 C282 330 331 425 401 434"/>
+</g><g transform="translate(239 217) rotate(5 260 256)" stroke="#68BCF6"><path id="g1-stem" stroke-width="66" d="M159 60 C144 208 177 354 150 451"/>
+<path id="g1-arm" stroke-width="60" d="M383 184 C320 208 232 302 153 327"/>
+<path id="g1-leg" stroke-width="62" d="M216 296 C280 343 335 421 399 419"/>
+</g><defs><mask id="m0" maskUnits="userSpaceOnUse" x="0" y="0" width="800" height="800"><g transform="translate(5 69) rotate(-7 260 256)" stroke="white"><path id="mask-g0-stem" stroke-width="64" d="M163 65 C189 169 127 328 155 443"/>
+<path id="mask-g0-arm" stroke-width="58" d="M366 199 C327 207 203 324 149 339"/>
+<path id="mask-g0-leg" stroke-width="60" d="M208 302 C282 330 331 425 401 434"/>
+</g></mask></defs><defs><mask id="m1" maskUnits="userSpaceOnUse" x="0" y="0" width="800" height="800"><g transform="translate(239 217) rotate(5 260 256)" stroke="white"><path id="mask-g1-stem" stroke-width="66" d="M159 60 C144 208 177 354 150 451"/>
+<path id="mask-g1-arm" stroke-width="60" d="M383 184 C320 208 232 302 153 327"/>
+<path id="mask-g1-leg" stroke-width="62" d="M216 296 C280 343 335 421 399 419"/>
+</g></mask></defs><g mask="url(#m0)"><rect width="800" height="800" mask="url(#m1)" fill="#BB94E2" opacity=".72"/></g></svg>

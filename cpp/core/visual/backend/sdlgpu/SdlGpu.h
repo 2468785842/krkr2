@@ -824,6 +824,15 @@ namespace krkr::sdl::gpu {
                          PresentFilter filter = PresentFilter::Nearest,
                          bool blend = false);
 
+        // 在调用方已经开启的 render pass 里画一个呈现 quad，不自行开始或
+        // 结束 pass。target 提供目标格式，管线仍按 (format, blend) 缓存；
+        // PresentInto 是它加一对 Begin/EndGPURenderPass 的兼容包装。
+        bool PresentIntoPass(void *renderPass, void *sourceTexture,
+                             const PresentTarget &target,
+                             const PresentRect &dst, const PresentRect &clip,
+                             PresentFilter filter = PresentFilter::Nearest,
+                             bool blend = false);
+
         // 等价于 PresentInto(..., RGBA8, dst = clip, 不混合)：离屏 RGBA8 目标
         // （截帧）的快捷入口。
         bool PresentHandleInto(void *commandBuffer, void *sourceTexture,

@@ -87,7 +87,7 @@ def run(engine, delay_library, parent, codec="wav", webp=False):
               "codec": codec, "webp_checked": webp,
               "worker_delay_ms": 150, "forced_stop": False, "passed": False}
     with (root / "process.log").open("wb") as log:
-        process = subprocess.Popen([str(engine), "--host=sdl3", "--game", str(root)],
+        process = subprocess.Popen([str(engine), "--game", str(root)],
                                    env=env, cwd=engine.parent, stdout=log, stderr=subprocess.STDOUT)
         try:
             report["exit_code"] = process.wait(timeout=20)

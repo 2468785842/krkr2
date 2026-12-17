@@ -212,9 +212,16 @@ public final class LauncherActivity extends AppCompatActivity {
             if (fields.length < 4) {
                 continue;
             }
-            arguments.add(fields[1]);
-            arguments.add(getPreferences(MODE_PRIVATE)
-                    .getString(SETTING_PREFIX + fields[0], fields[3]));
+            String value = getPreferences(MODE_PRIVATE)
+                    .getString(SETTING_PREFIX + fields[0], fields[3]);
+            if (fields[2].equals("bool")) {
+                if (value.equals("true") || value.equals("1")) {
+                    arguments.add(fields[1]);
+                }
+            } else {
+                arguments.add(fields[1]);
+                arguments.add(value);
+            }
         }
         arguments.addAll(engineArguments(savedArguments()));
         return arguments;
@@ -246,13 +253,19 @@ public final class LauncherActivity extends AppCompatActivity {
 
     private void addSetting(LinearLayout group, String key, String allowed, String value) {
         String name = settingLabel(key);
-        if (allowed.equals("0|1")) {
+        if (allowed.equals("0|1") || allowed.equals("bool")) {
+            boolean booleanFlag = allowed.equals("bool");
             SwitchMaterial toggle = new SwitchMaterial(this);
             toggle.setText(name);
             toggle.setMinHeight(dp(48));
-            toggle.setChecked(value.equals("1"));
+            toggle.setChecked(booleanFlag
+                    ? (value.equals("true") || value.equals("1"))
+                    : value.equals("1"));
             toggle.setOnCheckedChangeListener((button, checked) -> {
-                if (!saveSetting(key, checked ? "1" : "0")) {
+                String saved = booleanFlag
+                        ? (checked ? "true" : "false")
+                        : (checked ? "1" : "0");
+                if (!saveSetting(key, saved)) {
                     showSettings();
                 }
             });

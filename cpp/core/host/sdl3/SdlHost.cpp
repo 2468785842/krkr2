@@ -317,6 +317,142 @@ namespace krkr::sdl {
             return static_cast<tTVPMouseButton>(it - buttonKeys.begin());
         }
 
+        // FPS 叠加层在窗口左上角的固定几何与颜色；SDL_Renderer 直接画，
+        // SDL_GPU 先把同一份文字画进离屏 surface，再上传成纹理。
+        constexpr int kFpsOverlayWidth = 256;
+        constexpr int kFpsOverlayHeight = 32;
+        constexpr int kFpsOverlayScale = 2;
+        constexpr float kFpsOverlayBackgroundX = 4.0f;
+        constexpr float kFpsOverlayBackgroundY = 4.0f;
+        constexpr float kFpsOverlayBackgroundHeight = 16.0f;
+        constexpr float kFpsOverlayTextX = 8.0f;
+        constexpr float kFpsOverlayTextY = 8.0f;
+        constexpr Uint8 kFpsOverlayColorR = 57;
+        constexpr Uint8 kFpsOverlayColorG = 255;
+        constexpr Uint8 kFpsOverlayColorB = 20;
+
+        // GPU 呈现路径的 FPS 叠加层。用 SDL 自带的软件 renderer 在离屏
+        // RGBA32 surface 上用 SDL_RenderDebugText 生成文字与透明底，再在
+        // 呈现命令缓冲的 copy pass 里上传到独立纹理；呈现时只多一个
+        // alpha 混合 quad。不依赖窗口的 SDL_Renderer，也不触碰引擎纹理。
+        struct GpuFpsOverlay {
+            SDL_Surface *surface = nullptr;
+            SDL_Renderer *renderer = nullptr;
+            SDL_GPUTexture *texture = nullptr;
+            SDL_GPUTransferBuffer *transfer = nullptr;
+
+            bool Create(SDL_GPUDevice *dev) {
+                if(!dev)
+                    return false;
+                surface = SDL_CreateSurface(kFpsOverlayWidth, kFpsOverlayHeight,
+                                            SDL_PIXELFORMAT_RGBA32);
+                if(!surface)
+                    return false;
+                renderer = SDL_CreateSoftwareRenderer(surface);
+                if(!renderer)
+                    return false;
+                SDL_GPUTextureCreateInfo ti{};
+                ti.type = SDL_GPU_TEXTURETYPE_2D;
+                ti.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+                ti.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+                ti.width = kFpsOverlayWidth;
+                ti.height = kFpsOverlayHeight;
+                ti.layer_count_or_depth = 1;
+                ti.num_levels = 1;
+                ti.sample_count = SDL_GPU_SAMPLECOUNT_1;
+                texture = SDL_CreateGPUTexture(dev, &ti);
+                if(!texture)
+                    return false;
+                SDL_GPUTransferBufferCreateInfo bi{};
+                bi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+                bi.size = static_cast<Uint32>(kFpsOverlayWidth) *
+                    static_cast<Uint32>(kFpsOverlayHeight) * 4u;
+                transfer = SDL_CreateGPUTransferBuffer(dev, &bi);
+                return transfer != nullptr;
+            }
+
+            void Destroy(SDL_GPUDevice *dev) {
+                if(dev && transfer)
+                    SDL_ReleaseGPUTransferBuffer(dev, transfer);
+                transfer = nullptr;
+                if(dev && texture)
+                    SDL_ReleaseGPUTexture(dev, texture);
+                texture = nullptr;
+                // renderer 引用 surface，先销毁 renderer。
+                if(renderer)
+                    SDL_DestroyRenderer(renderer);
+                renderer = nullptr;
+                if(surface)
+                    SDL_DestroySurface(surface);
+                surface = nullptr;
+            }
+
+            bool Render(unsigned fps) {
+                if(!renderer || !surface)
+                    return false;
+                char text[32];
+                std::snprintf(text, sizeof(text), "FPS: %u", fps);
+                const float textWidth = static_cast<float>(
+                    std::strlen(text) * SDL_DEBUG_TEXT_FONT_CHARACTER_SIZE);
+                if(!SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0) ||
+                   !SDL_RenderClear(renderer))
+                    return false;
+                const SDL_FRect background{
+                    kFpsOverlayBackgroundX, kFpsOverlayBackgroundY,
+                    textWidth + (kFpsOverlayTextX - kFpsOverlayBackgroundX) * 2,
+                    kFpsOverlayBackgroundHeight
+                };
+                if(!SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255) ||
+                   !SDL_RenderFillRect(renderer, &background) ||
+                   !SDL_SetRenderDrawColor(renderer, kFpsOverlayColorR,
+                                           kFpsOverlayColorG, kFpsOverlayColorB,
+                                           255) ||
+                   !SDL_RenderDebugText(renderer, kFpsOverlayTextX,
+                                        kFpsOverlayTextY, text))
+                    return false;
+                // 对 surface 的软件 renderer 没有窗口，SDL_RenderPresent 会
+                // 失败；SDL_FlushRenderer 才是把命令落到 surface 的调用。
+                return SDL_FlushRenderer(renderer);
+            }
+
+            bool Upload(SDL_GPUDevice *dev, SDL_GPUCommandBuffer *cmd) {
+                if(!dev || !cmd || !surface || !surface->pixels || !texture ||
+                   !transfer)
+                    return false;
+                const Uint32 rowBytes =
+                    static_cast<Uint32>(kFpsOverlayWidth) * 4u;
+                // 调用方已回收上一帧 fence，因此这里不需要 cycle。
+                void *mapped = SDL_MapGPUTransferBuffer(dev, transfer, false);
+                if(!mapped)
+                    return false;
+                const auto *src = static_cast<const Uint8 *>(surface->pixels);
+                auto *dst = static_cast<Uint8 *>(mapped);
+                for(int y = 0; y < kFpsOverlayHeight; ++y)
+                    std::memcpy(
+                        dst + static_cast<std::size_t>(y) * rowBytes,
+                        src + static_cast<std::size_t>(y) * surface->pitch,
+                        rowBytes);
+                SDL_UnmapGPUTransferBuffer(dev, transfer);
+
+                // copy pass 必须在呈现的 render pass 开始之前结束。
+                SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+                if(!copy)
+                    return false;
+                SDL_GPUTextureTransferInfo source{};
+                source.transfer_buffer = transfer;
+                source.pixels_per_row = kFpsOverlayWidth;
+                source.rows_per_layer = kFpsOverlayHeight;
+                SDL_GPUTextureRegion destination{};
+                destination.texture = texture;
+                destination.w = kFpsOverlayWidth;
+                destination.h = kFpsOverlayHeight;
+                destination.d = 1;
+                SDL_UploadToGPUTexture(copy, &source, &destination, false);
+                SDL_EndGPUCopyPass(copy);
+                return true;
+            }
+        };
+
         class Window;
         void PumpFrame();
         Window *focusedWindow = nullptr;
@@ -457,6 +593,12 @@ namespace krkr::sdl {
             std::vector<std::uint8_t> gpuUploadStaging;
             // 上一帧已提交、尚未等到完成：覆盖或释放它用过的纹理之前必须先等。
             void *gpuPendingFence = nullptr;
+            // FPS 叠加层（仅 showFps && gpuMode 时分配）：文字 surface 的内容
+            // 只在整数变化时重画，pending 表示下一次有效呈现前需要先上传。
+            GpuFpsOverlay gpuFps;
+            bool fpsOverlayPending = false;
+            bool fpsOverlayHasContent = false;
+            bool fpsOverlayErrorLogged = false;
             // 虚拟光标：软件后端用 SDL_RenderLines，GPU 模式预生成一张带透明
             // 边缘的小 RGBA 纹理再按 alpha 叠上去。
             std::unique_ptr<krkr::sdl::gpu::Texture> cursorTexture;
@@ -483,15 +625,15 @@ namespace krkr::sdl {
             bool dirty = true, closePending = false;
             const bool wayland = UsesWayland();
             const bool android = UsesAndroid();
-#ifdef __ANDROID__
-            int requestedLeft = 0, requestedTop = 0;
             const std::shared_ptr<const settings::Settings> active =
                 settings::CurrentSettings();
-            const bool showFps = active && active->android.showFps;
-            const float cursorScale = std::clamp(
-                active ? active->android.cursorScale : 0.5f, 0.0f, 1.0f);
+            const bool showFps = active && active->render.showFps;
             Uint64 fpsSample = SDL_GetTicksNS();
             unsigned framesPresented = 0, displayedFps = 0;
+#ifdef __ANDROID__
+            int requestedLeft = 0, requestedTop = 0;
+            const float cursorScale = std::clamp(
+                active ? active->android.cursorScale : 0.5f, 0.0f, 1.0f);
 #endif
             bool drawableCommitPending = wayland;
             bool programClosing = false;
@@ -593,9 +735,19 @@ namespace krkr::sdl {
                     renderer.reset(SDL_CreateRenderer(window.get(), driver));
                     check(renderer != nullptr);
                 }
+                if(showFps && gpuMode) {
+                    auto *dev =
+                        static_cast<SDL_GPUDevice *>(gpuDevice->Handle());
+                    if(gpuFps.Create(dev) && gpuFps.Render(0)) {
+                        fpsOverlayPending = true;
+                    } else {
+                        G_CoreLog.error("FPS overlay unavailable: {}",
+                                        SDL_GetError());
+                        gpuFps.Destroy(dev);
+                    }
+                }
                 SetPaintBoxSize(layerWidth, layerHeight);
 #ifdef __ANDROID__
-                const auto active = settings::CurrentSettings();
                 SetUseMouseKey(active && active->android.virtualMouse);
 #endif
                 krkr::launch::CaptureLogWindow(window.get());
@@ -1250,25 +1402,70 @@ namespace krkr::sdl {
                 }
             }
 
-            void Present(bool swap = true) {
-#ifdef __ANDROID__
-                if(showFps && swap) {
-                    const auto now = SDL_GetTicksNS();
-                    const auto elapsed = now - fpsSample;
-                    if(elapsed >= SDL_NS_PER_SECOND) {
-                        displayedFps =
-                            framesPresented * SDL_NS_PER_SECOND / elapsed;
-                        framesPresented = 0;
-                        fpsSample = now;
-                        dirty = true;
-                    }
+            void DrawFpsSoftware() {
+                char text[32];
+                std::snprintf(text, sizeof(text), "FPS: %u", displayedFps);
+                const float textWidth = static_cast<float>(
+                    std::strlen(text) * SDL_DEBUG_TEXT_FONT_CHARACTER_SIZE);
+                const SDL_FRect background{
+                    kFpsOverlayBackgroundX, kFpsOverlayBackgroundY,
+                    textWidth + (kFpsOverlayTextX - kFpsOverlayBackgroundX) * 2,
+                    kFpsOverlayBackgroundHeight
+                };
+                float previousScaleX = 1.0f, previousScaleY = 1.0f;
+                check(SDL_GetRenderScale(renderer.get(), &previousScaleX,
+                                         &previousScaleY));
+                check(SDL_SetRenderScale(
+                    renderer.get(),
+                    previousScaleX * static_cast<float>(kFpsOverlayScale),
+                    previousScaleY * static_cast<float>(kFpsOverlayScale)));
+                check(SDL_SetRenderDrawColor(renderer.get(), 0, 0, 0, 255));
+                check(SDL_RenderFillRect(renderer.get(), &background));
+                check(SDL_SetRenderDrawColor(renderer.get(), kFpsOverlayColorR,
+                                             kFpsOverlayColorG,
+                                             kFpsOverlayColorB, 255));
+                check(SDL_RenderDebugText(renderer.get(), kFpsOverlayTextX,
+                                          kFpsOverlayTextY, text));
+                check(SDL_SetRenderScale(renderer.get(), previousScaleX,
+                                         previousScaleY));
+            }
+
+            void TickFps(bool swap) {
+                if(!showFps || !swap)
+                    return;
+                const Uint64 now = SDL_GetTicksNS();
+                const Uint64 elapsed = now - fpsSample;
+                if(elapsed < SDL_NS_PER_SECOND / 2)
+                    return;
+                const unsigned fps = static_cast<unsigned>(
+                    framesPresented * SDL_NS_PER_SECOND / elapsed);
+                framesPresented = 0;
+                fpsSample = now;
+                if(fps == displayedFps)
+                    return;
+                displayedFps = fps;
+                // 即使引擎没有新画面，数值变化也要触发一次窗口重绘；这在
+                // !dirty 提前返回之前执行。
+                dirty = true;
+                if(!gpuMode)
+                    return;
+                if(gpuFps.Render(fps)) {
+                    fpsOverlayPending = true;
+                } else if(!fpsOverlayErrorLogged) {
+                    fpsOverlayErrorLogged = true;
+                    G_CoreLog.error("FPS overlay update failed: {}",
+                                    SDL_GetError());
                 }
-#endif
+            }
+
+            void Present(bool swap = true) {
+                TickFps(swap);
                 if(!Live() || !visible || minimized || !dirty)
                     return;
                 if(gpuMode) {
                     KRKR2_ZONE("engine.present.gpu");
-                    PresentGpu(swap);
+                    if(PresentGpu(swap) && swap && showFps)
+                        ++framesPresented;
                     return;
                 }
                 KRKR2_ZONE("engine.present.sdl");
@@ -1312,22 +1509,13 @@ namespace krkr::sdl {
                     }
                     check(SDL_SetRenderClipRect(renderer.get(), nullptr));
                 }
-#ifdef __ANDROID__
                 if(showFps && swap) {
-                    check(SDL_SetRenderDrawColor(renderer.get(), 0, 0, 0, 255));
-                    const SDL_FRect background{ 0, 0, 88, 14 };
-                    check(SDL_RenderFillRect(renderer.get(), &background));
-                    check(SDL_SetRenderDrawColor(renderer.get(), 255, 255, 255,
-                                                 255));
-                    check(SDL_RenderDebugTextFormat(renderer.get(), 3, 3,
-                                                    "%u FPS", displayedFps));
+                    DrawFpsSoftware();
                 }
-#endif
                 if(swap) {
                     check(SDL_RenderPresent(renderer.get()));
-#ifdef __ANDROID__
-                    ++framesPresented;
-#endif
+                    if(showFps)
+                        ++framesPresented;
                 }
                 // Mesa may have acquired the previous Wayland buffer before
                 // the resize. Commit again with the newly allocated buffer.
@@ -1447,8 +1635,17 @@ namespace krkr::sdl {
                     const float scale =
                         std::min(static_cast<float>(ww) / layerWidth,
                                  static_cast<float>(wh) / layerHeight);
-                    DrawVideoGpu(cmd, present, box, scale);
-                    DrawCursorGpu(cmd, present, box, scale);
+                    SDL_GPUColorTargetInfo overlayInfo{};
+                    overlayInfo.texture = target;
+                    overlayInfo.load_op = SDL_GPU_LOADOP_LOAD;
+                    overlayInfo.store_op = SDL_GPU_STOREOP_STORE;
+                    SDL_GPURenderPass *overlayPass =
+                        SDL_BeginGPURenderPass(cmd, &overlayInfo, 1, nullptr);
+                    if(overlayPass) {
+                        DrawVideoGpu(overlayPass, present, box, scale);
+                        DrawCursorGpu(overlayPass, present, box, scale);
+                        SDL_EndGPURenderPass(overlayPass);
+                    }
                 }
                 SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
                 SDL_GPUTextureRegion region{};
@@ -1493,11 +1690,14 @@ namespace krkr::sdl {
                 if(!gpuDevice)
                     return;
                 RetireGpuFrame();
+                auto *dev = static_cast<SDL_GPUDevice *>(gpuDevice->Handle());
+                gpuFps.Destroy(dev);
+                fpsOverlayPending = false;
+                fpsOverlayHasContent = false;
                 gpuSourceLease.Reset();
                 gpuSourceTexture = nullptr;
                 gpuUpload.reset();
                 cursorTexture.reset();
-                auto *dev = static_cast<SDL_GPUDevice *>(gpuDevice->Handle());
                 if(dev && gpuMode && window)
                     SDL_ReleaseWindowFromGPUDevice(dev, window.get());
                 gpuDevice = nullptr;
@@ -1706,7 +1906,7 @@ namespace krkr::sdl {
                 };
             }
 
-            void DrawVideoGpu(void *cmd,
+            void DrawVideoGpu(void *pass,
                               const krkr::sdl::gpu::PresentTarget &target,
                               const SDL_Rect &box, float scale) {
                 if(box.w <= 0 || box.h <= 0)
@@ -1722,8 +1922,8 @@ namespace krkr::sdl {
                     const auto &bounds = video->bounds;
                     // SDL 纹理默认线性缩放；软件后端的视频纹理没有显式改过
                     // 缩放方式，这里跟随，边界像素才与软件后端一致。
-                    gpuDevice->PresentInto(
-                        cmd, video->gpuPicture->GpuHandle(), target,
+                    gpuDevice->PresentIntoPass(
+                        pass, video->gpuPicture->GpuHandle(), target,
                         MapLayerRect(box, scale, bounds.x, bounds.y, bounds.w,
                                      bounds.h),
                         clip, krkr::sdl::gpu::PresentFilter::Linear, false);
@@ -1732,7 +1932,7 @@ namespace krkr::sdl {
 
             // 虚拟光标：软件路径用 SDL_RenderLines 画两条白线，这里生成一张
             // 带透明边缘的小纹理再按 alpha 叠加。几何与软件路径一致。
-            void DrawCursorGpu(void *cmd,
+            void DrawCursorGpu(void *pass,
                                const krkr::sdl::gpu::PresentTarget &target,
                                const SDL_Rect &box, float scale) {
                 if(!showKeyboardCursor || MouseCursorState != mcsVisible ||
@@ -1800,16 +2000,18 @@ namespace krkr::sdl {
                 }
                 const krkr::sdl::gpu::PresentRect clip{ box.x, box.y, box.w,
                                                         box.h };
-                gpuDevice->PresentInto(
-                    cmd, cursorTexture->GpuHandle(), target,
+                gpuDevice->PresentIntoPass(
+                    pass, cursorTexture->GpuHandle(), target,
                     MapLayerRect(box, scale, float(originX), float(originY),
                                  float(width), float(height)),
                     clip, krkr::sdl::gpu::PresentFilter::Nearest, true);
             }
 
-            // GPU 呈现：清屏 + 主画面（letterbox）+ 视频叠加层 + 虚拟光标，
-            // 提交 swapchain。没有源帧时也提交一帧纯黑，避免窗口停在未定义
-            // 内容上（白屏）。
+            // GPU 呈现：单个 render pass 完成清屏 + 主画面（letterbox）+
+            // 视频叠加层 + 虚拟光标 + FPS，提交 swapchain。没有源帧时也提交
+            // 一帧纯黑，避免窗口停在未定义内容上（白屏）。文字纹理的更新走
+            // render pass 之前的 copy pass；拿不到 swapchain 或尺寸为 0 时
+            // 整帧跳过，不消耗待上传的文字。
             bool PresentGpu(bool swap) {
                 auto *dev = static_cast<SDL_GPUDevice *>(gpuDevice->Handle());
                 if(!dev)
@@ -1824,61 +2026,93 @@ namespace krkr::sdl {
                     gpu::SubmitWithPendingUploads(cmd);
                     return false;
                 }
-                if(target) {
-                    SDL_GPUColorTargetInfo clearInfo{};
-                    clearInfo.texture = target;
-                    clearInfo.load_op = SDL_GPU_LOADOP_CLEAR;
-                    clearInfo.store_op = SDL_GPU_STOREOP_STORE;
-                    clearInfo.clear_color =
-                        SDL_FColor{ 0.0f, 0.0f, 0.0f, 1.0f };
-                    SDL_GPURenderPass *rp =
-                        SDL_BeginGPURenderPass(cmd, &clearInfo, 1, nullptr);
-                    SDL_EndGPURenderPass(rp);
-                    // 交换链是物理像素：这里的 letterbox 与输入映射用的
-                    // 逻辑尺寸是两套空间，不能互换。
-                    int ww = 0, wh = 0;
-                    SDL_GetWindowSizeInPixels(window.get(), &ww, &wh);
-                    if(ww > 0 && wh > 0) {
-                        const auto box = Letterbox(ww, wh);
-                        const float scale =
-                            std::min(static_cast<float>(ww) / layerWidth,
-                                     static_cast<float>(wh) / layerHeight);
-                        // swapchain 的格式由驱动决定（Metal 上是 B8G8R8A8），
-                        // 管线必须按它创建，不能写死 RGBA8。
-                        const auto format =
-                            SDL_GetGPUSwapchainTextureFormat(dev, window.get());
-                        // 自证一次：真的拿到 swapchain 并按其格式建了管线，
-                        // 便于在没有截图工具的环境里确认 GPU 呈现生效。
-                        static bool announced = false;
-                        if(!announced) {
-                            announced = true;
-                            G_CoreLog.info("sdlgpu present: swapchain "
-                                           "format={} size={}x{}",
-                                           static_cast<int>(format), ww, wh);
-                        }
-                        const krkr::sdl::gpu::PresentTarget present{
-                            target, static_cast<unsigned>(format)
-                        };
-                        if(gpuSourceTexture) {
-                            const krkr::sdl::gpu::PresentRect rect{
-                                box.x, box.y, box.w, box.h
-                            };
-                            gpuDevice->PresentInto(
-                                cmd, gpuSourceTexture, present, rect, rect,
-                                krkr::sdl::gpu::PresentFilter::Nearest, false);
-                        }
-                        DrawVideoGpu(cmd, present, box, scale);
-                        DrawCursorGpu(cmd, present, box, scale);
+                if(!target) {
+                    gpu::SubmitWithPendingUploads(cmd);
+                    return false;
+                }
+                // 交换链是物理像素：这里的 letterbox 与输入映射用的逻辑
+                // 尺寸是两套空间，不能互换。
+                int ww = 0, wh = 0;
+                SDL_GetWindowSizeInPixels(window.get(), &ww, &wh);
+                if(ww <= 0 || wh <= 0) {
+                    gpu::SubmitWithPendingUploads(cmd);
+                    return false;
+                }
+                const bool drawFps =
+                    showFps && swap && gpuFps.texture && gpuFps.renderer;
+                bool uploadedFps = false;
+                if(drawFps && fpsOverlayPending) {
+                    if(gpuFps.Upload(dev, cmd)) {
+                        uploadedFps = true;
+                    } else if(!fpsOverlayErrorLogged) {
+                        fpsOverlayErrorLogged = true;
+                        G_CoreLog.error("FPS overlay upload failed: {}",
+                                        SDL_GetError());
                     }
                 }
+                // swapchain 的格式由驱动决定（Metal 上是 B8G8R8A8），管线必须
+                // 按它创建，不能写死 RGBA8。
+                const auto format =
+                    SDL_GetGPUSwapchainTextureFormat(dev, window.get());
+                // 自证一次：真的拿到 swapchain 并按其格式建了管线，
+                // 便于在没有截图工具的环境里确认 GPU 呈现生效。
+                static bool announced = false;
+                if(!announced) {
+                    announced = true;
+                    G_CoreLog.info("sdlgpu present: swapchain "
+                                   "format={} size={}x{}",
+                                   static_cast<int>(format), ww, wh);
+                }
+                const krkr::sdl::gpu::PresentTarget present{
+                    target, static_cast<unsigned>(format)
+                };
+                const auto box = Letterbox(ww, wh);
+                const float scale =
+                    std::min(static_cast<float>(ww) / layerWidth,
+                             static_cast<float>(wh) / layerHeight);
+                SDL_GPUColorTargetInfo clearInfo{};
+                clearInfo.texture = target;
+                clearInfo.load_op = SDL_GPU_LOADOP_CLEAR;
+                clearInfo.store_op = SDL_GPU_STOREOP_STORE;
+                clearInfo.clear_color = SDL_FColor{ 0.0f, 0.0f, 0.0f, 1.0f };
+                SDL_GPURenderPass *rp =
+                    SDL_BeginGPURenderPass(cmd, &clearInfo, 1, nullptr);
+                if(!rp) {
+                    gpu::SubmitWithPendingUploads(cmd);
+                    return false;
+                }
+                if(gpuSourceTexture) {
+                    const krkr::sdl::gpu::PresentRect rect{ box.x, box.y, box.w,
+                                                            box.h };
+                    gpuDevice->PresentIntoPass(
+                        rp, gpuSourceTexture, present, rect, rect,
+                        krkr::sdl::gpu::PresentFilter::Nearest, false);
+                }
+                DrawVideoGpu(rp, present, box, scale);
+                DrawCursorGpu(rp, present, box, scale);
+                if(drawFps && (fpsOverlayHasContent || uploadedFps)) {
+                    // FPS 固定在整个窗口的左上角，不跟随图层 letterbox 裁剪。
+                    const krkr::sdl::gpu::PresentRect dst{
+                        0, 0, kFpsOverlayWidth * kFpsOverlayScale,
+                        kFpsOverlayHeight * kFpsOverlayScale
+                    };
+                    const krkr::sdl::gpu::PresentRect clip{ 0, 0, ww, wh };
+                    gpuDevice->PresentIntoPass(
+                        rp, gpuFps.texture, present, dst, clip,
+                        krkr::sdl::gpu::PresentFilter::Nearest, true);
+                }
+                SDL_EndGPURenderPass(rp);
                 // 拿到 fence 但不当场等：下一帧开始时再回收，既保证资源寿命
                 // 又不会把呈现变成同步阻塞。
                 SDL_GPUFence *fence =
                     gpu::SubmitAndAcquireFenceWithPendingUploads(cmd);
                 if(!fence)
                     return false;
+                if(uploadedFps) {
+                    fpsOverlayPending = false;
+                    fpsOverlayHasContent = true;
+                }
                 gpuPendingFence = fence;
-                (void)swap;
                 dirty = false;
                 return true;
             }

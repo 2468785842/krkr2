@@ -60,6 +60,9 @@ def package(build, output):
             raise ValueError("Empty runtime resource selection")
         resources = root / "krkr2.app/Contents/Resources" if macos else root / "Resources"
         source_resources = binary.parent.parent / "Resources" if macos else binary.parent / "Resources"
+        if macos:
+            # CMake adds the bundle icon separately from the shared assets.
+            selected.append("krkr2.icns")
         for resource_name in selected:
             path = Path(resource_name)
             if path.is_absolute() or ".." in path.parts:

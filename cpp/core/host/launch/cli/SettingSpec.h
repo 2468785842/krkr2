@@ -18,6 +18,8 @@ namespace krkr::launch {
         std::string_view help;
         std::function<void(settings::Settings &, std::string_view)> apply;
         std::function<std::string(const settings::Settings &)> read;
+        // presence-only 的布尔开关：不接受 =值，schema 的 accepted 输出 bool。
+        bool booleanFlag = false;
     };
 
     const std::vector<SettingSpec> &SettingSpecs();

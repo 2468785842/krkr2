@@ -22,10 +22,8 @@ def main():
     sys.dont_write_bytecode = True
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("engine", type=Path)
-    parser.add_argument("--host", choices=("sdl3",))
     options = parser.parse_args()
     engine = options.engine.resolve(strict=True)
-    host_args = [f"--host={options.host}"] if options.host else []
     fixture_module = Path(__file__).resolve().parents[3] / "tools" / "xp3" / "smoke_test.py"
     spec = importlib.util.spec_from_file_location("xp3_smoke_fixture", fixture_module)
     fixture = importlib.util.module_from_spec(spec)
@@ -60,7 +58,7 @@ def main():
             (["--config", "future.json"], 2, "Unknown argument: --config"),
         ]
         for args, expected_code, message in cases:
-            result = subprocess.run([str(engine), *host_args, *args], cwd=engine.parent, env=env,
+            result = subprocess.run([str(engine), *args], cwd=engine.parent, env=env,
                                     capture_output=True, encoding="utf-8", errors="replace", timeout=15)
             output = result.stdout + result.stderr
             if result.returncode != expected_code or message not in output:
@@ -90,7 +88,7 @@ def main():
             shutil.copytree(gpu_fixture, gpu_copy,
                             ignore=shutil.ignore_patterns("savedata"))
             result = subprocess.run(
-                [str(engine), *host_args, "--headless", "--game", str(gpu_copy),
+                [str(engine), "--headless", "--game", str(gpu_copy),
                  "--frames", "1"],
                 cwd=engine.parent, env=env_gpu, capture_output=True,
                 encoding="utf-8", errors="replace", timeout=120)
@@ -107,8 +105,7 @@ def main():
             raise AssertionError(("fixture directory was polluted by savedata",
                                   str(gpu_fixture / "savedata")))
         gpu_checks = 1
-    host_label = f" ({options.host})" if options.host else ""
-    print(f"{len(cases)} runtime CLI help/error checks passed{host_label}; "
+    print(f"{len(cases)} runtime CLI help/error checks passed; "
           f"GPU-unavailable checks: {gpu_checks}")
 
 

@@ -13,11 +13,11 @@
 namespace krkr::launch {
     namespace {
         void addFlag(argparse::ArgumentParser &parser, const char *name,
-                     const char *help) {
+                     const char *help, bool defaultValue = false) {
             parser.add_argument(name)
                 .nargs(0)
                 .implicit_value(true)
-                .default_value(false)
+                .default_value(defaultValue)
                 .help(help);
         }
 
@@ -33,8 +33,6 @@ namespace krkr::launch {
                 "Game directory or archive");
             parser.add_argument("--xp3").metavar("PATH").help(
                 "Game archive (equivalent to --game)");
-            parser.add_argument("--host").metavar("NAME").help(
-                "Desktop host; only sdl3 is supported");
             parser.add_argument("--script-backend")
                 .metavar("NAME")
                 .help("Script backend: tjs2 (default) or ciallang");
@@ -50,7 +48,9 @@ namespace krkr::launch {
                 .help("Stop after N frames");
             parser.add_argument("--seed").metavar("N").help(
                 "Run deterministically with this seed");
-            addFlag(parser, "--log-file", "Write a rotating UTF-8 engine log");
+            addFlag(parser, "--log-file",
+                    "Write a rotating UTF-8 engine log (enabled by default)",
+                    true);
             parser.add_argument("--log-dir")
                 .metavar("DIR")
                 .help("Write logs in DIR");
@@ -142,8 +142,7 @@ namespace krkr::launch {
         }
     } // namespace
 
-    settings::Settings Parse(const std::vector<std::string> &arguments,
-                             settings::DesktopHost defaultHost) {
+    settings::Settings Parse(const std::vector<std::string> &arguments) {
         auto split = SplitRawArguments(arguments);
         std::vector<std::string> tokens{ "krkr2" };
         tokens.insert(tokens.end(), split.parserArguments.begin(),
@@ -159,7 +158,6 @@ namespace krkr::launch {
         }
 
         settings::Settings settings;
-        settings.launch.host = defaultHost;
         settings.launch.engineOptions = std::move(split.engineOptions);
         BuildSettings(parser, settings);
         if(parser.is_used("--language"))
@@ -170,13 +168,6 @@ namespace krkr::launch {
         settings.launch.listSettings = parser.get<bool>("--list-settings");
         settings.run.headless = parser.get<bool>("--headless");
         settings.run.virtualClock = parser.get<bool>("--virtual-clock");
-
-        if(parser.is_used("--host")) {
-            const auto host = readOption(parser, "--host");
-            if(host != "sdl3")
-                throw std::invalid_argument("Unknown desktop host: " + host);
-            settings.launch.host = settings::DesktopHost::SDL3;
-        }
 
         if(parser.is_used("--game"))
             setGame(settings, readOption(parser, "--game"));

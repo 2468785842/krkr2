@@ -11,6 +11,7 @@ TEST_CASE("composed settings keep live defaults", "[settings]") {
     const Settings settings;
     // t5：渲染后端只有 GPU，RenderSettings 不再有 renderer 选择项。
     REQUIRE(settings.render.softwareTexture == SoftwareTexture::None);
+    REQUIRE_FALSE(settings.render.showFps);
     REQUIRE(settings.font.defaultFont.empty());
     REQUIRE_FALSE(settings.font.forceDefaultFont);
     REQUIRE(settings.locale.userLanguage.empty());
@@ -22,7 +23,6 @@ TEST_CASE("composed settings keep live defaults", "[settings]") {
     REQUIRE_FALSE(settings.run.virtualClock);
     REQUIRE_FALSE(settings.run.seed.has_value());
 #ifdef __ANDROID__
-    REQUIRE_FALSE(settings.android.showFps);
     REQUIRE(settings.android.fpsLimit == 60);
     REQUIRE(settings.android.keepScreenAlive);
     REQUIRE_FALSE(settings.android.virtualMouse);

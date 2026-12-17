@@ -75,7 +75,7 @@ jobs:
         run: |
           ctest --test-dir out/linux/release -N
           xvfb-run -a ctest --test-dir out/linux/release --output-on-failure --no-tests=error
-          python3 tests/smoke/core/cli_smoke.py out/linux/release/bin/krkr2/krkr2 --host=sdl3
+          python3 tests/smoke/core/cli_smoke.py out/linux/release/bin/krkr2/krkr2
       # Linux 侧能拿到的 SDL_GPU 证据只有**软件 Vulkan**（Mesa lavapipe）：托管 runner 没有
       # GPU 驱动，CI 里也起不了真显卡。这一步把它做成可复核的门禁，并明确标注证据等级：
       # 它证明"SDL_GPU 的 Vulkan 路径在真实 Vulkan 实现上跑得通、用例没有被跳过"，
@@ -229,7 +229,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --test-dir out/windows/release --output-on-failure --no-tests=error 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\ctest-output.log"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tests/smoke/core/cli_smoke.py out/windows/release/bin/krkr2/krkr2.exe --host=sdl3
+          python tests/smoke/core/cli_smoke.py out/windows/release/bin/krkr2/krkr2.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Report skipped GPU tests
         shell: pwsh
@@ -327,7 +327,7 @@ jobs:
         run: |
           ctest --test-dir out/macos/release -N
           ctest --test-dir out/macos/release --output-on-failure --no-tests=error
-          python3 tests/smoke/core/cli_smoke.py out/macos/release/bin/krkr2/krkr2.app/Contents/MacOS/krkr2 --host=sdl3
+          python3 tests/smoke/core/cli_smoke.py out/macos/release/bin/krkr2/krkr2.app/Contents/MacOS/krkr2
       - uses: actions/upload-artifact@v4
         if: always()
         with:

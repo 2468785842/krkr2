@@ -51,29 +51,24 @@ TEST_CASE("desktop engine options preserve values and order", "[launch]") {
     const auto settings =
         Parse({ "-loglevel", "warn", "--game", "game", "--", "-debug",
                 "-name=a=b", "-empty=", "-debug=no" });
-    REQUIRE(settings.launch.engineOptions.size() == 5);
+    REQUIRE(settings.launch.engineOptions.size() == 6);
     REQUIRE(settings.launch.engineOptions[0].name == "-loglevel");
     REQUIRE(settings.launch.engineOptions[0].value == "warn");
     REQUIRE(settings.launch.engineOptions[1].value == "yes");
     REQUIRE(settings.launch.engineOptions[2].value == "a=b");
     REQUIRE(settings.launch.engineOptions[3].value.empty());
     REQUIRE(settings.launch.engineOptions[4].value == "no");
-    REQUIRE(Parse({ "--loglevel=error" }).launch.engineOptions[0].value ==
+    REQUIRE(settings.launch.engineOptions[5].name == "-forcelog");
+    REQUIRE(settings.launch.engineOptions[5].value == "yes");
+    REQUIRE(Parse({ "--loglevel=error" }).launch.engineOptions[1].value ==
             "error");
 }
 
-TEST_CASE("desktop launch selects SDL3 explicitly", "[launch]") {
-    REQUIRE(Parse({ "--game", "demo" }).launch.host == DesktopHost::SDL3);
-    for(const auto &args : std::vector<std::vector<std::string>>{
-            { "--host=notahost", "demo" },
-            { "--host=unknown", "demo" },
-            { "--host=notahost", "--host=sdl3", "demo" },
-            { "demo", "--", "--host=sdl3" } })
-        REQUIRE_THROWS_AS(Parse(args), std::invalid_argument);
-    const auto sdl = Parse({ "--game", "demo", "--host=sdl3" });
-    REQUIRE(sdl.launch.host == DesktopHost::SDL3);
-    REQUIRE(sdl.launch.game->u8string() == "demo");
-    REQUIRE(sdl.launch.engineOptions.empty());
+TEST_CASE("desktop launch has no host selector", "[launch]") {
+    for(const char *removed :
+        { "--host", "--host=sdl3", "--host=cocos", "--host=unknown" })
+        REQUIRE_THROWS_AS(Parse({ removed, "demo" }), std::invalid_argument);
+    REQUIRE(HelpText().find("--host") == std::string::npos);
 }
 
 TEST_CASE("desktop settings are first-class typed options", "[launch]") {
@@ -89,8 +84,10 @@ TEST_CASE("desktop settings are first-class typed options", "[launch]") {
     REQUIRE(parsed.performance.softwareDrawThread == 2);
     REQUIRE(parsed.render.softwareTexture ==
             krkr::settings::SoftwareTexture::Lz4);
-    REQUIRE(parsed.launch.engineOptions.size() == 1);
+    REQUIRE(parsed.launch.engineOptions.size() == 2);
     REQUIRE(parsed.launch.engineOptions.front().value == "legacy");
+    REQUIRE(parsed.launch.engineOptions.back().name == "-forcelog");
+    REQUIRE(parsed.launch.engineOptions.back().value == "yes");
     REQUIRE(Parse({ "--list-settings" }).launch.listSettings);
     REQUIRE(Parse({ "--default-font=" }).font.defaultFont.empty());
 
@@ -144,18 +141,23 @@ TEST_CASE("desktop launch parses headless, control and deterministic modes",
 TEST_CASE("desktop launch forwards the script backend choice", "[launch]") {
     const auto ciallang =
         Parse({ "demo", "--script-backend=ciallang", "--", "-debug" });
-    REQUIRE(ciallang.launch.engineOptions.size() == 2);
+    REQUIRE(ciallang.launch.engineOptions.size() == 3);
     REQUIRE(ciallang.launch.engineOptions.front().name == "-debug");
-    REQUIRE(ciallang.launch.engineOptions.back().name == "-scriptbackend");
-    REQUIRE(ciallang.launch.engineOptions.back().value == "ciallang");
+    REQUIRE(ciallang.launch.engineOptions[1].name == "-scriptbackend");
+    REQUIRE(ciallang.launch.engineOptions[1].value == "ciallang");
+    REQUIRE(ciallang.launch.engineOptions.back().name == "-forcelog");
+    REQUIRE(ciallang.launch.engineOptions.back().value == "yes");
     REQUIRE(ciallang.launch.scriptBackend ==
             krkr::settings::ScriptBackend::Ciallang);
 
     const auto tjs2 = Parse({ "--script-backend", "tjs2", "demo" });
-    REQUIRE(tjs2.launch.engineOptions.size() == 1);
+    REQUIRE(tjs2.launch.engineOptions.size() == 2);
     REQUIRE(tjs2.launch.engineOptions[0].value == "tjs2");
+    REQUIRE(tjs2.launch.engineOptions[1].name == "-forcelog");
+    REQUIRE(tjs2.launch.engineOptions[1].value == "yes");
 
-    REQUIRE(Parse({ "demo" }).launch.engineOptions.empty());
+    REQUIRE(Parse({ "demo" }).launch.engineOptions.size() == 1);
+    REQUIRE(Parse({ "demo" }).launch.engineOptions[0].name == "-forcelog");
 
     for(const char *invalid :
         { "--script-backend", "--script-backend=", "--script-backend=java",
@@ -175,10 +177,27 @@ TEST_CASE("help and schema are generated from the same parser", "[launch]") {
     REQUIRE_THROWS_AS(Parse({ "game", "--renderer=hardware" }),
                       std::invalid_argument);
 #ifdef __ANDROID__
-    REQUIRE(schema.find("--show-fps") != std::string::npos);
-#else
-    REQUIRE(schema.find("--show-fps") == std::string::npos);
+    REQUIRE(schema.find("fps_limit\t--fps-limit") != std::string::npos);
 #endif
+}
+
+TEST_CASE("show fps is a cross-platform boolean render flag", "[launch]") {
+    const auto schema = ListSettings();
+    REQUIRE(schema.find("show_fps\t--show-fps\tbool\tfalse") !=
+            std::string::npos);
+    const auto help = HelpText();
+    REQUIRE(help.find("--show-fps") != std::string::npos);
+
+    REQUIRE_FALSE(Parse({ "demo" }).render.showFps);
+    REQUIRE(Parse({ "demo", "--show-fps" }).render.showFps);
+    REQUIRE(Parse({ "--show-fps", "demo" }).render.showFps);
+
+    for(const char *invalid :
+        { "--show-fps=0", "--show-fps=1", "--show-fps=false", "--show-fps=true",
+          "--show-fps=" })
+        REQUIRE_THROWS_AS(Parse({ "demo", invalid }), std::invalid_argument);
+    REQUIRE_THROWS_AS(Parse({ "demo", "--show-fps", "1" }),
+                      std::invalid_argument);
 }
 
 TEST_CASE("desktop language alias wins over user language", "[launch][i18n]") {
@@ -208,6 +227,14 @@ TEST_CASE("desktop log options validate rotation and enable capture",
     REQUIRE(Parse({ "--log-file", "-forcelog=clear" })
                 .launch.engineOptions.back()
                 .value == "clear");
+    const auto defaults = Parse({ "game" });
+    REQUIRE(defaults.launch.engineOptions.size() == 1);
+    REQUIRE(defaults.launch.engineOptions.front().name == "-forcelog");
+    REQUIRE(defaults.launch.engineOptions.front().value == "yes");
+    const auto explicitLog = Parse({ "--log-file", "game" });
+    REQUIRE(explicitLog.launch.engineOptions.size() == 1);
+    REQUIRE(explicitLog.launch.engineOptions.front().name == "-forcelog");
+    REQUIRE(explicitLog.launch.engineOptions.front().value == "yes");
     for(auto arg :
         { "--log-max-files=0", "--log-max-files=101", "--log-max-size=1025",
           "--log-max-size=foo", "--export-logs=game.xp3" })

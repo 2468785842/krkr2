@@ -9,16 +9,13 @@ struct SDL_GPUDevice;
 struct SDL_Window;
 
 namespace krkr::launch {
-    using settings::DefaultDesktopHost;
-    using settings::DesktopHost;
-
     // -1: continue runtime startup; 0: help/schema printed; 2: invalid
-    // invocation. Called after parsing the host and before archive validation
+    // invocation. Called after parsing arguments and before archive validation
     // can read configuration. The caller retains ownership of the installed
     // services.
-    using PrepareHost = std::function<void(settings::DesktopHost)>;
+    using PrepareServices = std::function<void()>;
     int PrepareDesktopLaunch(int argc, char **argv,
-                             const PrepareHost &prepareHost = {});
+                             const PrepareServices &prepareServices = {});
     const std::string &DesktopTarget();
     bool ValidateDesktopArchive();
     void CaptureLogGpu(SDL_GPUDevice *device);

@@ -8,5 +8,6 @@ namespace krkr::settings {
     // 等辅助工作，`software` 管理器不再注册为可渲染后端（t5）。
     struct RenderSettings {
         SoftwareTexture softwareTexture = SoftwareTexture::None;
+        bool showFps = false;
     };
 } // namespace krkr::settings

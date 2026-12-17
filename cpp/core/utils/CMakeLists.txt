@@ -16,9 +16,6 @@ set(UTILS_SOURCE_FILES
     ${UTILS_PATH}/VelocityTracker.cpp
     ${UTILS_PATH}/VirtualClock.cpp
 
-    ${UTILS_PATH}/encoding/gbk2unicode.c
-    ${UTILS_PATH}/encoding/jis2unicode.c
-
     ${UTILS_PATH}/impl/ClipboardImpl.cpp
     ${UTILS_PATH}/impl/DebugImpl.cpp
     ${UTILS_PATH}/impl/PadImpl.cpp

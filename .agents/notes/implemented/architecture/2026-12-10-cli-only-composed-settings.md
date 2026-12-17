@@ -51,3 +51,8 @@ argparse 解析后构造一个由多个类型化设置类组合而成的唯一 `
 Java SharedPreferences 拼参和 argparse vcpkg 端口需要在对应平台 CI 复核。
 历史 `.agents` 报告与旧提案中的 `--set`/JSON 配置记录保留为历史证据，不代表当前实现。
 `feat-msg-i18n` 已合并后删除。
+
+2026-12-17 后续：`--show-fps` 已从 Android 专属参数移为全平台共享的 presence-only
+布尔开关（`settings.render.showFps` 默认关闭），SDL_Renderer 与 SDL_GPU 呈现路径均支持；
+`--log-file` 默认开启文件日志；其余 Android 参数仍仅在 Android 注册。详见
+[全平台 FPS 叠加层与遗留编码表清理](2026-12-17-fps-overlay-and-encoding-cleanup.md)。

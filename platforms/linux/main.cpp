@@ -14,10 +14,11 @@ int main(int argc, char **argv) {
     logging.log_level = TVPExtractLogLevelFromArgv(argc, argv);
     TVPInitLogging(logging);
     std::unique_ptr<krkr::host::LocalServices> services;
-    const auto prepare = [&](krkr::launch::DesktopHost) {
+    const auto prepareServices = [&] {
         services = krkr::sdl::CreateHostServices();
     };
-    const int status = krkr::launch::PrepareDesktopLaunch(argc, argv, prepare);
+    const int status =
+        krkr::launch::PrepareDesktopLaunch(argc, argv, prepareServices);
     if(status >= 0)
         return status;
 

@@ -43,7 +43,7 @@ namespace krkr::launch {
     } // namespace
 
     int PrepareDesktopLaunch(int argc, char **argv,
-                             const PrepareHost &prepareHost) {
+                             const PrepareServices &prepareServices) {
         target.clear();
         launchError.clear();
         exitCode = 0;
@@ -74,8 +74,8 @@ namespace krkr::launch {
             desktopSettings =
                 std::make_shared<const settings::Settings>(std::move(options));
             settings::SetActiveSettings(desktopSettings);
-            if(prepareHost)
-                prepareHost(desktopSettings->launch.host);
+            if(prepareServices)
+                prepareServices();
             for(const auto &option : desktopSettings->launch.engineOptions)
                 TVPSetCommandLine(ttstr(option.name).c_str(),
                                   ttstr(option.value));

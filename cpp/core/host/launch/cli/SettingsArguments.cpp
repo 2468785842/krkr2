@@ -176,21 +176,22 @@ namespace krkr::launch {
                       return std::string(
                           textureName(settings.render.softwareTexture));
                   } },
+                { "show_fps", "--show-fps", "", "bool",
+                  "Show the frame rate overlay",
+                  [](settings::Settings &settings, std::string_view text) {
+                      settings.render.showFps = text == "true";
+                  },
+                  [](const settings::Settings &settings) {
+                      return std::string(settings.render.showFps ? "true"
+                                                                 : "false");
+                  },
+                  true },
             };
 
 #ifdef __ANDROID__
             specs.insert(
                 specs.end(),
-                { { "showfps", "--show-fps", "0|1", "0|1",
-                    "Show the frame rate overlay",
-                    [](settings::Settings &settings, std::string_view text) {
-                        settings.android.showFps =
-                            parseBool(text, "--show-fps");
-                    },
-                    [](const settings::Settings &settings) {
-                        return boolText(settings.android.showFps);
-                    } },
-                  { "fps_limit", "--fps-limit", "N", "positive integer",
+                { { "fps_limit", "--fps-limit", "N", "positive integer",
                     "Frame rate limit in frames per second",
                     [](settings::Settings &settings, std::string_view text) {
                         settings.android.fpsLimit =
@@ -239,16 +240,31 @@ namespace krkr::launch {
     }
 
     void RegisterSettingsArguments(argparse::ArgumentParser &parser) {
-        for(const auto &spec : SettingSpecs())
+        for(const auto &spec : SettingSpecs()) {
+            if(spec.booleanFlag) {
+                parser.add_argument(std::string(spec.flag))
+                    .nargs(0)
+                    .implicit_value(true)
+                    .default_value(false)
+                    .help(std::string(spec.help));
+                continue;
+            }
             parser.add_argument(std::string(spec.flag))
                 .append()
                 .metavar(std::string(spec.valueName))
                 .help(std::string(spec.help));
+        }
     }
 
     void BuildSettings(const argparse::ArgumentParser &parser,
                        settings::Settings &settings) {
         for(const auto &spec : SettingSpecs()) {
+            if(spec.booleanFlag) {
+                spec.apply(settings,
+                           parser.get<bool>(std::string(spec.flag)) ? "true"
+                                                                    : "false");
+                continue;
+            }
             if(!parser.is_used(std::string(spec.flag)))
                 continue;
             const auto values =

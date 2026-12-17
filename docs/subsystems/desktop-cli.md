@@ -17,13 +17,15 @@ krkr2 --game /games/example --headless --frames 600
 krkr2 --game /games/example --headless --frames 600 --seed 7
 krkr2 --game /games/example --virtual-clock --frames 600
 krkr2 --game /games/example --log-dir ./logs --export-logs ./report.zip
+krkr2 --game /games/example --show-fps
 krkr2 --game /games/example --rpc=stdio
 krkr2 --game /games/example --headless --rpc=stdio
 krkr2 --list-settings
 krkr2 --help
 ```
 
-`--log-file` 开启文件日志，`--log-dir` 和 `--export-logs` 也会自动开启。轮转限制和诊断包内容见[日志输出](logging.md)。
+桌面运行时默认开启文件日志，`--log-file` 作为显式开关保留；`--log-dir` 和 `--export-logs`
+同样写入文件。轮转限制和诊断包内容见[日志输出](logging.md)。
 
 路径含空格时加引号。入口将参数转换为 UTF-8 交给共享解析器。
 `--game=PATH`、`--xp3=PATH` 也可使用，只允许一个目标。
@@ -65,12 +67,14 @@ memusage	--memory-usage	unlimited|high|medium|low	unlimited
 user_language	--user-language	locale code or empty	(空)
 software_draw_thread	--software-draw-thread	integer from 0 to 8	0
 software_compress_tex	--software-texture	none|halfline|lz4|lz4+tlg5	none
+show_fps	--show-fps	bool	false
 ```
 
 `renderer`/`--renderer` 已随软件渲染后端删除；传入 `--renderer=...` 按未知参数退出 2。
+`--host` 已随多宿主选择代码删除，桌面只有 SDL3 宿主；传入 `--host=...` 按未知参数退出 2。
 `--software-draw-thread` 与 `--software-texture` 仍被 CLI 接受并在 `--list-settings` 中列出，
 但 GPU-only 下不再影响渲染（线程数无消费者、纹理存储统一普通位图），属兼容保留项。
-（Android 构建在表末追加 `show_fps`/`fps_limit`/`keep_screen_alive`/`virtual_mouse`/`vcursor_scale`；
+（Android 构建在表末追加 `fps_limit`/`keep_screen_alive`/`virtual_mouse`/`vcursor_scale`；
 以 `--list-settings` 实际输出为准。）
 
 支持的一级设置参数：
@@ -83,12 +87,20 @@ software_compress_tex	--software-texture	none|halfline|lz4|lz4+tlg5	none
 | `--user-language` | locale code 或空串 | 界面语言；空串跟随系统 |
 | `--software-draw-thread` | `0..8` | 兼容保留；当前无渲染消费者 |
 | `--software-texture` | `none\|halfline\|lz4\|lz4+tlg5` | 兼容保留；当前纹理存储统一普通位图 |
+| `--show-fps` | `bool`（无值开关） | 出现即开启窗口左上角荧光绿 FPS 叠加层；默认关闭 |
 
-Android 额外提供 `--show-fps`、`--fps-limit`、`--keep-screen-alive`、
+Android 额外提供 `--fps-limit`、`--keep-screen-alive`、
 `--virtual-mouse`、`--vcursor-scale`；桌面端不注册这些参数。
 `--language` 是 `--user-language` 的兼容别名，不出现在 `--list-settings` 的 schema 中。
 
-同一设置参数重复出现时，最后一个值生效。设置只在当前进程生效，不写回任何文件。
+`--show-fps` 是 presence-only 布尔开关，不带值；直接传 `--show-fps`，不再接受 `--show-fps=1`/`=0`
+这类数字写法。它用 SDL 自带的调试字体约每 0.5 秒按成功呈现的窗口帧更新一次，字体按 2 倍（16×16）绘制，
+数值和背景使用固定左上角位置。SDL_Renderer 呈现临时调整并恢复 render scale 后直接绘制；SDL_GPU 呈现
+先用离屏软件 surface 生成文字，再上传为纹理，在呈现的 render pass 里按最近邻放大、alpha 混合画一个
+quad。叠加层只出现在真实窗口呈现中，不写入引擎纹理，不影响无头运行、引擎软件帧、帧哈希和
+`KRKR2_CAPTURE` 截帧。
+
+同一值型设置参数重复出现时，最后一个值生效；`--show-fps` 这类布尔开关出现即开启。设置只在当前进程生效，不写回任何文件。
 旧 `GlobalPreference.json` / `Kirikiroid2Preference.json` 不再读取、迁移或生成。
 `--set` 与 OGL/`GL_*` 兼容参数已删除。
 

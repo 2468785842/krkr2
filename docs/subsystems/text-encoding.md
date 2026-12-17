@@ -3,6 +3,8 @@
 文本流读入后由 `cpp/core/storage/text/TextEncoding.cpp` 决定编码，`TextStream.cpp` 只负责按结果
 解码。引擎只认实际会用到的几种：UTF-8、UTF-16、UTF-32、cp932、gb18030、big5、euc-kr、
 windows-1252；不再依赖统计式检测库（`uchardet` 已从清单移除）。
+旧 `cpp/core/utils/encoding/` 下的 GBK/JIS 到 Unicode 查表没有调用者，已删除；外部编码转换统一由
+Boost.Locale 完成。
 
 ## 判定顺序
 

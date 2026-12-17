@@ -103,7 +103,7 @@ Cocos 的 `MainScene::update` 调用 `TVPUpdateEngineFrame`。普通帧依次推
 
 ## Linux SDL3 窗口契约
 
-SDL3 宿主使用正式的 `krkr2 --host=sdl3 --game PATH` 启动，沿用生产 `Window`、`Layer`
+SDL3 宿主使用正式的 `krkr2 --game PATH` 启动，沿用生产 `Window`、`Layer`
 和 `System` 事件。每个 TJS 窗口有自己的 SDL 窗口和呈现目标（macOS 固定 SDL_GPU swapchain；
 非 macOS 默认 SDL_Renderer 贴帧，可选开 SDL_GPU）。
 

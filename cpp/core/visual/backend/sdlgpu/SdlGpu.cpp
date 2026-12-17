@@ -7244,6 +7244,32 @@ namespace krkr::sdl::gpu {
             return false;
         if(!EnsurePresentResources(target.format, blend))
             return false;
+        auto *cmd = static_cast<SDL_GPUCommandBuffer *>(commandBuffer);
+        SDL_GPUColorTargetInfo targetInfo{};
+        targetInfo.texture = static_cast<SDL_GPUTexture *>(target.texture);
+        targetInfo.load_op = SDL_GPU_LOADOP_LOAD;
+        targetInfo.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass *pass =
+            SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
+        if(!pass)
+            return false;
+        const bool drawn = PresentIntoPass(pass, sourceTexture, target, dst,
+                                           clip, filter, blend);
+        SDL_EndGPURenderPass(pass);
+        return drawn;
+    }
+
+    bool Device::PresentIntoPass(void *renderPass, void *sourceTexture,
+                                 const PresentTarget &target,
+                                 const PresentRect &dst,
+                                 const PresentRect &clip, PresentFilter filter,
+                                 bool blend) {
+        if(!Valid() || !renderPass || !sourceTexture)
+            return false;
+        if(dst.w <= 0 || dst.h <= 0)
+            return false;
+        if(!EnsurePresentResources(target.format, blend))
+            return false;
         void *pipeline = nullptr;
         for(const auto &entry : presentPipelines)
             if(entry.format == target.format && entry.blend == blend)
@@ -7251,18 +7277,12 @@ namespace krkr::sdl::gpu {
         if(!pipeline)
             return false;
 
-        auto *cmd = static_cast<SDL_GPUCommandBuffer *>(commandBuffer);
+        auto *pass = static_cast<SDL_GPURenderPass *>(renderPass);
         SDL_GPUTextureSamplerBinding binding{};
         binding.texture = static_cast<SDL_GPUTexture *>(sourceTexture);
         binding.sampler = static_cast<SDL_GPUSampler *>(
             filter == PresentFilter::Linear ? presentLinearSampler
                                             : presentSampler);
-        SDL_GPUColorTargetInfo targetInfo{};
-        targetInfo.texture = static_cast<SDL_GPUTexture *>(target.texture);
-        targetInfo.load_op = SDL_GPU_LOADOP_LOAD;
-        targetInfo.store_op = SDL_GPU_STOREOP_STORE;
-        SDL_GPURenderPass *pass =
-            SDL_BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
         const SDL_GPUViewport viewport{ static_cast<float>(dst.x),
                                         static_cast<float>(dst.y),
                                         static_cast<float>(dst.w),
@@ -7282,7 +7302,6 @@ namespace krkr::sdl::gpu {
             pass, static_cast<SDL_GPUGraphicsPipeline *>(pipeline));
         SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
         SDL_DrawGPUPrimitives(pass, 6, 1, 0, 0);
-        SDL_EndGPURenderPass(pass);
         return true;
     }
 

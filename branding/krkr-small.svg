@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" viewBox="0 0 1280 800" fill="none" stroke-linejoin="round" stroke-linecap="round"><rect width="100%" height="100%" fill="white"/><g transform="translate(-65 137)" stroke="#F66899"><path id="g0-stem" stroke-width="64" d="M163 65 C189 169 127 328 155 443"/>
+<path id="g0-arm" stroke-width="58" d="M366 199 C327 207 203 324 149 339"/>
+<path id="g0-leg" stroke-width="60" d="M208 302 C282 330 331 425 401 434"/>
+</g><g transform="translate(370 138) rotate(-3 50 340)" stroke="#F66899"><path id="g2-stem" stroke-width="60" d="M48 211 C61 276 41 392 48 443"/>
+<path id="g2-arm" stroke-width="58" d="M51 338 C87 249 142 201 213 218"/>
+</g><g transform="translate(532 150)" stroke="#68BCF6"><path id="g1-stem" stroke-width="66" d="M159 60 C144 208 177 354 150 451"/>
+<path id="g1-arm" stroke-width="60" d="M383 184 C320 208 232 302 153 327"/>
+<path id="g1-leg" stroke-width="62" d="M216 296 C280 343 335 421 399 419"/>
+</g><g transform="translate(974 141) rotate(4 50 340)" stroke="#68BCF6"><path id="g3-stem" stroke-width="60" d="M48 211 C61 276 41 392 48 443"/>
+<path id="g3-arm" stroke-width="58" d="M51 338 C87 237 142 201 213 201"/>
+</g></svg>
