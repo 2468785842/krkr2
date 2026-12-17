@@ -45,7 +45,11 @@
 - **待验证** [environ 平台拆分](notes/proposed/testing/2026-11-26-environ-platform-validation.md)：Windows 前台焦点超时，Linux 交互未跑。
 - **待验证** [Android 提交文本](notes/proposed/bug-fix/2026-11-04-android-text-encoding.md)：最小 TJS 场景与真机回调未记录。
 - **待实施（计划已写）** [OpenMP 目标归属](notes/proposed/architecture/2026-11-25-openmp-target-scope.md)：先把 OpenMP 依赖移到真正编译 `ThreadImpl.cpp` 的 target，补任务/异常契约测试后再决定保留或替换实现。
-- **待决策（实测与方案已写）** [nekopara-vol0 运行期性能调查](notes/proposed/performance/2026-12-17-nekopara-vol0-profiling-optimization.md)：Motion 曲面求值占约四分之一 CPU，GPU 快照约 174 次/帧；已记录启动期定时器跳变、RSS 锯齿和仅 Apple 框架栈的少量 leaks，待按优先级实施并 A/B。
+- **已完成（实现与 A/B 已归档）** [nekopara-vol0 运行期性能调查与优化](notes/implemented/performance/2026-12-17-nekopara-vol0-profiling-optimization.md)：Motion 求值器缓存/临时缓冲复用、GPU 快照与 blend2 同命令缓冲合批、TVPTimer 逻辑时钟纪元；同机正常推进墙钟降约 21.9%，4440 帧 RSS 峰值降约 7.1 MiB、首次回落低点降约 53.8 MiB。
+- **已完成（第二轮与复采已归档）** [nekopara-vol0 第二轮优化](notes/implemented/performance/2026-12-17-nekopara-vol0-optimization-round2.md)（基线栈见[优化后复采](notes/implemented/performance/2026-12-17-nekopara-vol0-optimized-runtime-profile.md)）：Motion 求值器原始缓冲与完整输入签名几何缓存、整目标 ping-pong、参数绑定去分配。再次降低正常推进墙钟约 4.1%，Motion progress 约再降 22%，快照减少 4481 次/约298 MiB；后续跨调用合批见下条。
+- **已完成** [Area 权重缓存与帧内 GPU 命令合批](notes/implemented/performance/2026-12-17-gpu-draw-batch.md)：含两组无头场景的 CPU、RSS 与提交次数对照。
+- **已完成** [渲染通道合并与管线缓存](notes/implemented/performance/2026-12-17-gpu-render-pass.md)：同目标连续绘制与设备级管线复用，含两款游戏有头、无头对照。
+- **已完成** [图层像素逐行上传与读回](notes/implemented/performance/2026-12-17-gpu-direct-transfer.md)：整层与脏区直接写传输缓冲，包含有头、无头性能与常驻内存对照。
 
 **GPU-only 迁移已完成**（2026-12-15；最终树 t29 最终字节验收 PASS 7/7、t31 review pass，引擎
 `5b5b8e11…`；t27/t30 修复 tslm crossfade 的 SD 跨尺寸混合与拒绝分类）：

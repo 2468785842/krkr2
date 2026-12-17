@@ -16,4 +16,9 @@ namespace krkr::virtualclock {
     void Advance(std::uint32_t ms);
 
     [[nodiscard]] std::uint32_t Now();
+
+    // Increments whenever Enable() starts a new clock epoch. Consumers that
+    // cache a clock origin (such as the TVPTimer wheel) use this to distinguish
+    // a legitimate tick wrap from a real/virtual clock switch.
+    [[nodiscard]] std::uint64_t Generation();
 } // namespace krkr::virtualclock

@@ -1,0 +1,260 @@
+{
+  "date": "2026-12-17",
+  "source_commit": "fa6feb0d9c85b94c8fb11c3eccd1da765d2837ec",
+  "state": "dirty working tree",
+  "reference_commit": "fa6feb0d9c85b94c8fb11c3eccd1da765d2837ec",
+  "scope": "同一工作区两份 Release 快照。A 为 1280×720、seed 0、840 帧，B 为 1920×1080、seed 123、1400 帧。两者按各自 steps.json 的 step、click、click_layer、eval 推进，再追加 600 帧。阶段边界与末尾取整帧哈希。空存档副本，旧新交替各三次，数组按各自运行顺序记录。",
+  "environment": {
+    "os": "macOS 26.5.1 arm64",
+    "cpu": "Apple M3",
+    "compiler": "Apple clang 17.0.0",
+    "cmake": "4.1.1",
+    "build": "Release, SDL_GPU Metal, headless, Tracy OFF, KRKR2_GPU_STATS=1",
+    "before_sha256": "8df7cbb3f5da889caa3c11ed17c9113e0ffcb27ba3f77c39aaf9c31fedbf1894",
+    "after_sha256": "4c2760ee6a675f7feb54d14017444607ad1553fc74bf1da8d080a9122ae9c98f"
+  },
+  "commands": [
+    "cmake --build out/macos/release --target krkr2 sdlgpu_tests -j 6",
+    "ctest --test-dir out/macos/release -R 'area weights reuse|draw batches preserve|sdlgpu_single_process' --output-on-failure --no-tests=error",
+    "cd out/pair && bash bench <LABEL> <ENGINE>",
+    "python3.13 tests/smoke/core/run_steps.py <GAME> --engine <ENGINE> --game-root <GAME_ROOT> --output-dir <OUTPUT> <HASH_OPTIONS>",
+    "python3.13 tests/smoke/core/run_game.py <GAME> --source <GAME_ROOT> --engine <ENGINE> --output-dir <OUTPUT>"
+  ],
+  "limits": "bench 和 bench.py 为本机忽略目录下的驱动，要求独立游戏副本。墙钟到末次推进为止，CPU 为子进程 user+system（含退出与 ps 采样），RSS 取 macOS ru_maxrss。批次数仅含参与合批的路径。A 的动态全帧哈希在基线自身也不稳定，区域验收使用 --hash-set hash_mac。B 的内存峰值波动较大。未覆盖窗口、其它平台与长期运行。",
+  "results": {
+    "A": {
+      "before": {
+        "wall_s": [
+          43.627,
+          43.28,
+          43.275
+        ],
+        "cpu_s": [
+          42.876,
+          42.83,
+          42.859
+        ],
+        "last600_ms_per_frame": [
+          41.04,
+          40.593,
+          40.703
+        ],
+        "peak_rss_MiB": [
+          642.0,
+          644.594,
+          644.5
+        ],
+        "end_rss_MiB": [
+          641.969,
+          644.578,
+          644.484
+        ],
+        "uploads": [
+          375,
+          375,
+          375
+        ],
+        "readbacks": [
+          88,
+          88,
+          88
+        ],
+        "snapshots": [
+          275299,
+          275196,
+          275084
+        ]
+      },
+      "after": {
+        "wall_s": [
+          37.157,
+          37.041,
+          37.289
+        ],
+        "cpu_s": [
+          33.903,
+          34.361,
+          34.251
+        ],
+        "last600_ms_per_frame": [
+          34.742,
+          34.413,
+          34.905
+        ],
+        "peak_rss_MiB": [
+          657.484,
+          660.422,
+          660.516
+        ],
+        "end_rss_MiB": [
+          657.469,
+          660.391,
+          660.5
+        ],
+        "batchDraws": [
+          489436,
+          489430,
+          489482
+        ],
+        "batchSubmits": [
+          83496,
+          83496,
+          83496
+        ],
+        "areaHits": [
+          2,
+          2,
+          2
+        ],
+        "areaMisses": [
+          2,
+          2,
+          2
+        ],
+        "uploads": [
+          375,
+          375,
+          375
+        ],
+        "readbacks": [
+          88,
+          88,
+          88
+        ],
+        "snapshots": [
+          275061,
+          275086,
+          275069
+        ]
+      },
+      "fallback": 0
+    },
+    "B": {
+      "before": {
+        "wall_s": [
+          11.763,
+          10.082,
+          10.035
+        ],
+        "cpu_s": [
+          11.185,
+          10.97,
+          10.941
+        ],
+        "last600_ms_per_frame": [
+          1.017,
+          1.013,
+          1.157
+        ],
+        "peak_rss_MiB": [
+          1848.859,
+          1606.859,
+          1587.984
+        ],
+        "end_rss_MiB": [
+          1847.469,
+          1604.297,
+          1585.453
+        ],
+        "uploads": [
+          317,
+          317,
+          317
+        ],
+        "readbacks": [
+          133,
+          133,
+          133
+        ],
+        "snapshots": [
+          27883,
+          27883,
+          27883
+        ]
+      },
+      "after": {
+        "wall_s": [
+          10.127,
+          8.974,
+          8.878
+        ],
+        "cpu_s": [
+          8.942,
+          8.611,
+          8.541
+        ],
+        "last600_ms_per_frame": [
+          0.912,
+          0.965,
+          0.88
+        ],
+        "peak_rss_MiB": [
+          1880.312,
+          1670.516,
+          1701.984
+        ],
+        "end_rss_MiB": [
+          1878.734,
+          1652.125,
+          1699.688
+        ],
+        "batchDraws": [
+          57239,
+          57239,
+          57239
+        ],
+        "batchSubmits": [
+          6215,
+          6215,
+          6215
+        ],
+        "areaHits": [
+          2035,
+          2035,
+          2035
+        ],
+        "areaMisses": [
+          257,
+          257,
+          257
+        ],
+        "uploads": [
+          317,
+          317,
+          317
+        ],
+        "readbacks": [
+          133,
+          133,
+          133
+        ],
+        "snapshots": [
+          27883,
+          27883,
+          27883
+        ]
+      },
+      "fallback": 0
+    },
+    "checks": {
+      "gpu": "182 cases × 6, 12226 assertions per run",
+      "python_trace_tools": 44,
+      "A": {
+        "hash_mac_passed": false,
+        "before_region_prefixes": [
+          "5b22a1f2",
+          "171e8d44",
+          "d73c9e33",
+          "c9a95e3f"
+        ],
+        "after_region_prefix": "c9a95e3f",
+        "golden_prefix": "ebeef6aa",
+        "matching_bmp_sha256": "9b75ba32aa2b01e78a291716fe76a7211cb89859dfe37127f0da64980f283800"
+      },
+      "B": {
+        "steps_passed": 24,
+        "final_hash": "14518414509201310327"
+      }
+    }
+  }
+}

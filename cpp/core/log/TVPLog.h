@@ -5,6 +5,7 @@
 
 #include <fmt/format.h>
 
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -30,6 +31,13 @@ void TVPLog(TVPLogLevel level, const char *category, const std::string &message,
             bool preserveDebugFile = false);
 void TVPRegisterLogSink(std::unique_ptr<ITVPSink> sink);
 void TVPUnregisterAllLogSinks();
+
+// 内存日志历史：TVPLog 用 spdlog 的 log_msg 记录最近日志（含仅写文件的
+// Debug 消息），并按默认 pattern 格式化。重要日志为 Warn 及以上级别。
+std::string TVPGetRecentLogText(std::size_t maxCount);
+std::string TVPGetImportantLogText();
+void TVPReplayLogHistoryToFile(std::size_t recentCount);
+void TVPClearLogHistory();
 
 // 类别登记：TVP_DEFINE_LOG_CATEGORY 构造时登记名字与颜色，多色日志行按类别
 // 取色。同名重复登记保留第一次的颜色，未登记的类别使用默认色。

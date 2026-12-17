@@ -2,17 +2,33 @@
 #include "tjsCommHead.h"
 #include "TVPTimer.h"
 #include "TickCount.h"
+#include "VirtualClock.h"
 
 struct tTVPTimerImpl {
     tTVPTimerImpl *Prev = nullptr, *Next = nullptr;
+    tTVPTimerImpl *AllPrev = nullptr, *AllNext = nullptr;
     TVPTimer *pTimer = nullptr;
-    uint32_t Index;
+    uint32_t Index = 0;
+    bool Scheduled = false;
+    bool RequeueOnClockReset = false;
 
-    ~tTVPTimerImpl() {
+    ~tTVPTimerImpl();
+
+    void UnlinkWheel() {
         if(Prev)
             Prev->Next = Next;
         if(Next)
             Next->Prev = Prev;
+        Prev = Next = nullptr;
+        Scheduled = false;
+    }
+
+    void UnregisterAll() {
+        if(AllPrev)
+            AllPrev->AllNext = AllNext;
+        if(AllNext)
+            AllNext->AllPrev = AllPrev;
+        AllPrev = AllNext = nullptr;
     }
 
     void SetTimer(TVPTimer *p) { pTimer = p; }
@@ -29,6 +45,13 @@ struct tTVPTimerImpl {
 
     void Set(int idx);
 
+    void Schedule(int idx);
+
+    [[nodiscard]] bool IsArmed() const {
+        return pTimer && pTimer->event_ && pTimer->enabled_ &&
+            pTimer->interval_ > 0;
+    }
+
     void Add(tTVPTimerImpl *p) {
         p->Next = Next;
         Next = p;
@@ -40,6 +63,8 @@ struct tTVPTimerImpl {
 
 static tTVPTimerImpl _timer_v1[256], _timer_v2[64], _timer_v3[64],
     _timer_v4[64], _timer_v5[64];
+static tTVPTimerImpl _allTimers;
+static tTVPTimerImpl _processedTimer;
 
 static struct t_timer_idx {
     union {
@@ -53,8 +78,57 @@ static struct t_timer_idx {
         uint32_t _idx;
     };
 
-    t_timer_idx(uint32_t idx) : _idx(idx) {}
-} _timer_idx(TVPGetRoughTickCount32());
+    t_timer_idx() : _idx(0) {}
+} _timer_idx;
+
+static bool _timer_clock_ready = false;
+static uint64_t _timer_clock_epoch = 0;
+
+static void SyncClockEpoch() {
+    const uint64_t epoch = krkr::virtualclock::Generation();
+    if(_timer_clock_ready && _timer_clock_epoch == epoch)
+        return;
+
+    // A clock epoch change invalidates every absolute bucket index. Detach all
+    // live timers, re-base the wheel at the new clock origin, then arm the
+    // timers that were armed before as if newly scheduled. This also covers
+    // the first use after virtualclock::Enable() replaced the wall clock.
+    for(tTVPTimerImpl *p = _allTimers.AllNext; p;) {
+        tTVPTimerImpl *next = p->AllNext;
+        p->RequeueOnClockReset = p->Scheduled && p->IsArmed();
+        p->UnlinkWheel();
+        p = next;
+    }
+    for(auto &head : _timer_v1)
+        head.Prev = head.Next = nullptr;
+    for(auto &head : _timer_v2)
+        head.Prev = head.Next = nullptr;
+    for(auto &head : _timer_v3)
+        head.Prev = head.Next = nullptr;
+    for(auto &head : _timer_v4)
+        head.Prev = head.Next = nullptr;
+    for(auto &head : _timer_v5)
+        head.Prev = head.Next = nullptr;
+    _processedTimer.Prev = _processedTimer.Next = nullptr;
+
+    _timer_idx._idx = TVPGetRoughTickCount32();
+    _timer_clock_ready = true;
+    _timer_clock_epoch = epoch;
+
+    for(tTVPTimerImpl *p = _allTimers.AllNext; p;) {
+        tTVPTimerImpl *next = p->AllNext;
+        if(p->RequeueOnClockReset) {
+            p->RequeueOnClockReset = false;
+            p->Schedule(p->pTimer->GetInterval());
+        }
+        p = next;
+    }
+}
+
+tTVPTimerImpl::~tTVPTimerImpl() {
+    UnlinkWheel();
+    UnregisterAll();
+}
 
 void tTVPTimerImpl::Set() {
     int interval = pTimer->GetInterval();
@@ -62,6 +136,12 @@ void tTVPTimerImpl::Set() {
 }
 
 void tTVPTimerImpl::Set(int idx) {
+    SyncClockEpoch();
+    Schedule(idx);
+}
+
+void tTVPTimerImpl::Schedule(int idx) {
+    Scheduled = true;
     idx += _timer_idx._idx_v1;
     Index = idx;
     if(idx < 256) {
@@ -91,8 +171,6 @@ void tTVPTimerImpl::Set(int idx) {
     _timer_v5[idx].Add(this);
 }
 
-static tTVPTimerImpl _processedTimer;
-
 void tTVPTimerImpl::FireNext() {
     tTVPTimerImpl *p = Next;
     if(!p)
@@ -107,6 +185,7 @@ void tTVPTimerImpl::FireNext() {
 }
 
 void TVPTimer::ProgressAllTimer() {
+    SyncClockEpoch();
     uint32_t curTick = TVPGetRoughTickCount32();
     int past = curTick - _timer_idx._idx;
     for(int i = 0; i < past; ++i) {
@@ -178,6 +257,11 @@ void TVPTimer::ProgressAllTimer() {
 TVPTimer::TVPTimer() : event_(nullptr), interval_(1000), enabled_(true) {
     impl_ = new tTVPTimerImpl;
     impl_->pTimer = this;
+    impl_->AllPrev = &_allTimers;
+    impl_->AllNext = _allTimers.AllNext;
+    if(_allTimers.AllNext)
+        _allTimers.AllNext->AllPrev = impl_;
+    _allTimers.AllNext = impl_;
 }
 
 TVPTimer::~TVPTimer() {

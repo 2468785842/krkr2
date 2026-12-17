@@ -663,6 +663,45 @@ TEST_CASE("unobserved deferred frames coalesce into one download") {
     CHECK(SnapshotTransferStats().readbacks == before.readbacks + 2);
 }
 
+TEST_CASE(
+    "direct layer transfers respect padded rows without a second mirror") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    for(bool gray : { false, true }) {
+        INFO("gray=" << gray);
+        constexpr int w = 7, h = 5;
+        const int bpp = gray ? 1 : 4;
+        const int pitch = w * bpp + 9;
+        std::vector<uint8_t> data(h * pitch, 0xcd);
+        auto *software =
+            test_support::MakeCpuTextureStatic(data.data(), pitch, w, h, gray);
+        REQUIRE(software);
+        HybridTexture tex(f.Device, software);
+        software->Release();
+        for(int y = 0; y < h; ++y)
+            std::memset(data.data() + y * pitch, 10 + y, w * bpp);
+        REQUIRE(tex.EnsureGpu());
+        CHECK_FALSE(tex.Gpu()->HasCpuMirror());
+        const tTVPRect rect(2, 1, 5, 4);
+        for(int y = rect.top; y < rect.bottom; ++y)
+            std::memset(data.data() + y * pitch + rect.left * bpp, 60 + y,
+                        rect.get_width() * bpp);
+        tex.MarkCpuModifiedRect(rect);
+        REQUIRE(tex.EnsureGpu());
+        CHECK_FALSE(tex.Gpu()->HasCpuMirror());
+        const auto expected = data;
+        for(int y = 0; y < h; ++y)
+            std::memset(data.data() + y * pitch, 0, w * bpp);
+        tex.MarkGpuModified();
+        REQUIRE(tex.SyncToSoftware());
+        CHECK(data == expected);
+        CHECK_FALSE(tex.Gpu()->HasCpuMirror());
+    }
+}
+
 // P6/t3：资源供给上传（解码输出/插件位图）不再逐块提交，同帧多块共享一个
 // transfer buffer、一次提交。计数是 [gpu-stats] 的对外口径，改这里等于同时
 // 验证诊断数字。
@@ -696,6 +735,8 @@ TEST_CASE("supply uploads share one transfer buffer per flush") {
     CHECK(after.supplyUploadBatches == before.supplyUploadBatches + 1);
     CHECK(after.supplyUploadItems == before.supplyUploadItems + 2);
     CHECK(after.supplyUploadMaxItems >= 2);
+    CHECK_FALSE(a.Gpu()->HasCpuMirror());
+    CHECK_FALSE(b.Gpu()->HasCpuMirror());
 
     // 像素真的上去了：把 GPU 副本拷到独立纹理再回读（与绘制消费者的视角）。
     Texture probe(f.Device, 16, 8, nullptr, 16 * 4, false);

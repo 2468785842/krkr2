@@ -11,9 +11,7 @@
 #include "TVPPlatform.h"
 #include "tjsCommHead.h"
 
-#include <deque>
 #include <algorithm>
-#include <ctime>
 #include "DebugIntf.h"
 #include "TVPLog.h"
 #include "MsgIntf.h"
@@ -34,48 +32,24 @@
 //---------------------------------------------------------------------------
 // global variables
 //---------------------------------------------------------------------------
-struct tTVPLogItem {
-    ttstr Log;
-    ttstr Time;
-
-    tTVPLogItem(const ttstr &log, const ttstr &time) {
-        Log = log;
-        Time = time;
-    }
-};
-
-static std::deque<tTVPLogItem> *TVPLogDeque = nullptr;
 static tjs_uint TVPLogMaxLines = 2048;
 
 bool TVPAutoLogToFileOnError = true;
 bool TVPAutoClearLogOnError = false;
 static std::recursive_mutex TVPLogMutex;
 static tjs_uint TVPLogToFileRollBack = 100;
-static ttstr *TVPImportantLogs = nullptr;
 static ttstr TVPLogLocation;
 ttstr TVPNativeLogLocation;
 //---------------------------------------------------------------------------
 
 //---------------------------------------------------------------------------
-static bool TVPLogObjectsInitialized = false;
+static bool TVPLogSystemShutdown = false;
 
-static void TVPEnsureLogObjects() {
-    if(TVPLogObjectsInitialized)
-        return;
-    TVPLogObjectsInitialized = true;
-
-    TVPLogDeque = new std::deque<tTVPLogItem>();
-    TVPImportantLogs = new ttstr();
-}
-
-//---------------------------------------------------------------------------
 static void TVPDestroyLogObjects() {
     std::lock_guard lock(TVPLogMutex);
     TVPStopFileLog();
-    if(TVPLogDeque)
-        delete TVPLogDeque, TVPLogDeque = nullptr;
-    if(TVPImportantLogs)
-        delete TVPImportantLogs, TVPImportantLogs = nullptr;
+    TVPClearLogHistory();
+    TVPLogSystemShutdown = true;
 }
 
 //---------------------------------------------------------------------------
@@ -210,43 +184,14 @@ static void TVPRemoveLoggingHandler(tTJSVariantClosure clo) {
 // TVPAddLog
 //---------------------------------------------------------------------------
 void TVPAddLog(const ttstr &line, bool appendtoimportant) {
-    // add a line to the log.
-    // exceeded lines over TVPLogMaxLines are eliminated.
+    // add a line to the unified log.
     std::unique_lock lock(TVPLogMutex);
-
-    TVPEnsureLogObjects();
-    if(!TVPLogDeque)
+    if(TVPLogSystemShutdown)
         return; // log system is shuttingdown
-    if(!TVPImportantLogs)
-        return; // log system is shuttingdown
-
-    tjs_char timebuf[40]{};
-    const auto timer = std::time(nullptr);
-    std::tm local{};
-#if defined(TVP_PLATFORM_WINDOWS)
-    localtime_s(&local, &timer);
-#else
-    localtime_r(&timer, &local);
-#endif
-    TJS_strftime(timebuf, 39, TJS_W("%H:%M:%S"), &local);
-    TVPLogDeque->emplace_back(line, ttstr(timebuf));
-
-    if(appendtoimportant) {
-#ifdef TJS_TEXT_OUT_CRLF
-        *TVPImportantLogs +=
-            ttstr(timebuf) + TJS_W(" ! ") + line + TJS_W("\r\n");
-#else
-        *TVPImportantLogs += ttstr(timebuf) + TJS_W(" ! ") + line + TJS_W("\n");
-#endif
-    }
-    while(TVPLogDeque->size() >= TVPLogMaxLines + 100) {
-        auto i = TVPLogDeque->begin();
-        TVPLogDeque->erase(i, i + 100);
-    }
 
     const auto level =
         appendtoimportant ? TVPLogLevel::Warn : TVPLogLevel::Info;
-    // Debug 的文件记录独立于控制台级别过滤。
+    // Debug 的文件记录与内存历史独立于控制台级别过滤。
     TVPLog(level, TVPEngineLog().category(), line.AsU8String(), true);
     lock.unlock();
 
@@ -266,9 +211,9 @@ void TVPAddImportantLog(const ttstr &line) { TVPAddLog(line, true); }
 //---------------------------------------------------------------------------
 ttstr TVPGetImportantLog() {
     std::lock_guard lock(TVPLogMutex);
-    if(!TVPImportantLogs)
+    if(TVPLogSystemShutdown)
         return {};
-    return *TVPImportantLogs;
+    return ttstr(TVPGetImportantLogText());
 }
 //---------------------------------------------------------------------------
 
@@ -279,51 +224,9 @@ ttstr TVPGetImportantLog() {
 //---------------------------------------------------------------------------
 ttstr TVPGetLastLog(tjs_uint n) {
     std::lock_guard lock(TVPLogMutex);
-    TVPEnsureLogObjects();
-    if(!TVPLogDeque)
-        return TJS_W(""); // log system is shuttingdown
-
-    tjs_uint len = 0;
-    auto size = (tjs_uint)TVPLogDeque->size();
-    if(n > size)
-        n = size;
-    if(n == 0)
+    if(TVPLogSystemShutdown)
         return {};
-    auto i = TVPLogDeque->end();
-    i -= n;
-    tjs_uint c;
-    for(c = 0; c < n; c++, i++) {
-#ifdef TJS_TEXT_OUT_CRLF
-        len += i->Time.GetLen() + 1 + i->Log.GetLen() + 2;
-#else
-        len += i->Time.GetLen() + 1 + i->Log.GetLen() + 1;
-#endif
-    }
-
-    ttstr buf((tTJSStringBufferLength)len);
-    tjs_char *p = buf.Independ();
-
-    i = TVPLogDeque->end();
-    i -= n;
-    for(c = 0; c < n; c++) {
-        TJS_strcpy(p, i->Time.c_str());
-        p += i->Time.GetLen();
-        *p = TJS_W(' ');
-        p++;
-        TJS_strcpy(p, i->Log.c_str());
-        p += i->Log.GetLen();
-#ifdef TJS_TEXT_OUT_CRLF
-        *p = TJS_W('\r');
-        p++;
-        *p = TJS_W('\n');
-        p++;
-#else
-        *p = TJS_W('\n');
-        p++;
-#endif
-        i++;
-    }
-    return buf;
+    return ttstr(TVPGetRecentLogText(n));
 }
 //---------------------------------------------------------------------------
 
@@ -332,8 +235,7 @@ ttstr TVPGetLastLog(tjs_uint n) {
 //---------------------------------------------------------------------------
 void TVPStartLogToFile(bool clear) {
     std::lock_guard lock(TVPLogMutex);
-    TVPEnsureLogObjects();
-    if(!TVPImportantLogs)
+    if(TVPLogSystemShutdown)
         return; // log system is shuttingdown
 
     if(TVPIsFileLogEnabled() || TVPNativeLogLocation.IsEmpty())
@@ -354,12 +256,7 @@ void TVPStartLogToFile(bool clear) {
            std::filesystem::u8path(TVPNativeLogLocation.AsU8String()), clear,
            options))
         return;
-    if(!TVPImportantLogs->IsEmpty())
-        TVPWriteFileLog(TVPLogLevel::Warn, "engine",
-                        TVPImportantLogs->AsU8String());
-    const auto history = TVPGetLastLog(TVPLogToFileRollBack);
-    if(!history.IsEmpty())
-        TVPWriteFileLog(TVPLogLevel::Info, "engine", history.AsU8String());
+    TVPReplayLogHistoryToFile(TVPLogToFileRollBack);
     TVPFlushFileLog();
 }
 //---------------------------------------------------------------------------

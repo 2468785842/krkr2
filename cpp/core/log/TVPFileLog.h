@@ -1,6 +1,7 @@
 #pragma once
 #include "TVPLog.h"
 #include <filesystem>
+#include <spdlog/details/log_msg.h>
 #include <vector>
 
 struct TVPFileLogOptions {
@@ -12,6 +13,8 @@ bool TVPStartFileLog(const std::filesystem::path &directory, bool clear,
                      TVPFileLogOptions options = {});
 void TVPWriteFileLog(TVPLogLevel level, const char *category,
                      const std::string &message);
+// 按记录自身的时间、线程、级别和类别写入，供内存日志回放。
+void TVPWriteFileLogRecord(const spdlog::details::log_msg &message);
 void TVPFlushFileLog();
 void TVPStopFileLog();
 bool TVPIsFileLogEnabled();

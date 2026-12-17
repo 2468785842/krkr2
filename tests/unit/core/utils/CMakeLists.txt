@@ -2,3 +2,9 @@
 krkr2_add_catch2_tests(utf8_file_tests
     SOURCES utf8_file_test.cpp
     INCLUDES ${CMAKE_SOURCE_DIR}/cpp/core/utils)
+
+krkr2_add_catch2_tests(timer_wheel_tests ENGINE_MAIN
+    SOURCES timer_wheel_test.cpp
+    LIBRARIES krkr2core
+    INCLUDES ${CMAKE_SOURCE_DIR}/cpp/core/utils
+             ${CMAKE_SOURCE_DIR}/cpp/core/utils/impl)

@@ -6,11 +6,16 @@
 #include "FrameStep.h"
 #include "RenderManager.h"
 #include "TVPTimer.h"
+#include "SdlGpu.h"
 
 void TVPUpdateEngineFrame() {
     KRKR2_ZONE("engine.frame");
-    krkr::event::UpdateFrame([] { Application->Run(); },
-                             iTVPTexture2D::RecycleProcess);
+    krkr::event::UpdateFrame(
+        [] {
+            krkr::sdl::gpu::DrawBatchScope batch;
+            Application->Run();
+        },
+        iTVPTexture2D::RecycleProcess);
     KRKR2_FRAME_END();
 }
 

@@ -141,6 +141,27 @@ void TVPWriteFileLog(TVPLogLevel level, const char *category,
         log.fail(e);
     }
 }
+void TVPWriteFileLogRecord(const spdlog::details::log_msg &record) {
+    if(!enabled.load())
+        return;
+    auto &log = state();
+    std::lock_guard lock(log.mutex);
+    if(!log.sink)
+        return;
+    try {
+        const auto payload =
+            std::string(record.payload.data(), record.payload.size());
+        const auto text = plainText(payload);
+        spdlog::details::log_msg message(
+            record.time, record.source, record.logger_name, record.level, text);
+        message.thread_id = record.thread_id;
+        log.sink->log(message);
+        if(record.level >= spdlog::level::err)
+            log.flush();
+    } catch(const std::exception &e) {
+        log.fail(e);
+    }
+}
 void TVPFlushFileLog() {
     auto &log = state();
     std::lock_guard lock(log.mutex);

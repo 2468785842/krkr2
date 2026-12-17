@@ -113,97 +113,169 @@ namespace motion::sdl3 {
         }
     }
 
+    struct SurfaceLinearMatrix {
+        double a = 1.0;
+        double b = 0.0;
+        double c = 0.0;
+        double d = 1.0;
+    };
+
+    // Evaluates many (u,v) samples against the same renderMethod chain. The
+    // per-surface linear transforms depend only on the surface and inherit
+    // mask, not on the grid coordinate: cache them across vertices and reuse
+    // the points scratch across calls. One evaluator must finish before the
+    // next one starts on the same thread (the scratch is intentionally shared
+    // to keep steady-state mesh building allocation-free).
+    class SurfaceChainEvaluator {
+    public:
+        explicit SurfaceChainEvaluator(const std::vector<SurfaceEntry> &chain) :
+            chain_(chain.data()), count_(chain.size()) {
+            auto &caches = Caches();
+            caches.resize(count_);
+            for(auto &cache : caches)
+                cache.ready = 0;
+        }
+
+        void evaluate(float u, float v, float &outX, float &outY) const {
+            if(count_ == 0) {
+                outX = 0.0f;
+                outY = 0.0f;
+                return;
+            }
+            auto &storage = Points();
+            const size_t pointCapacity = count_ * 2 + 1;
+            if(storage.size() < pointCapacity)
+                storage.resize(pointCapacity);
+            SurfacePoint *points = storage.data();
+            size_t pointCount = 0;
+            uint32_t geometryMask = 0x1F0u;
+            double transX = 0.0;
+            double transY = 0.0;
+            for(int i = static_cast<int>(count_) - 1; i >= 0; --i) {
+                const SurfaceEntry &surface = chain_[static_cast<size_t>(i)];
+                const bool innermost = i == static_cast<int>(count_) - 1;
+                if(innermost || surface.type == 1) {
+                    float bx = u;
+                    float by = v;
+                    if(surface.type != 3) {
+                        const float lastU = innermost
+                            ? u
+                            : static_cast<float>((transY + surface.originY) /
+                                                 (surface.height != 0.0f
+                                                      ? surface.height
+                                                      : 1.0f));
+                        const float lastV = innermost
+                            ? v
+                            : static_cast<float>((transX + surface.originX) /
+                                                 (surface.width != 0.0f
+                                                      ? surface.width
+                                                      : 1.0f));
+                        if(surface.type == 1) {
+                            evalBezierSurface(surface.controlPts.data(), lastU,
+                                              lastV, bx, by);
+                        } else {
+                            bx = lastV;
+                            by = lastU;
+                        }
+                        bx = bx * surface.width - surface.originX -
+                            surface.currOx;
+                        by = by * surface.height - surface.originY -
+                            surface.currOy;
+                    }
+                    SurfacePoint point;
+                    point.x = static_cast<double>(bx) - transX;
+                    point.y = static_cast<double>(by) - transY;
+                    point.inheritMask = geometryMask;
+                    points[pointCount++] = point;
+                }
+                transX = 0.0;
+                transY = 0.0;
+                uint32_t previousMask = 0;
+                SurfaceLinearMatrix matrix;
+                for(size_t pi = 0; pi < pointCount; ++pi) {
+                    SurfacePoint &point = points[pi];
+                    const uint32_t mask =
+                        (i == 0 || innermost) ? 0x1F0u : point.inheritMask;
+                    if(pi == 0 || mask != previousMask) {
+                        matrix = linearFor(static_cast<size_t>(i), mask);
+                        previousMask = mask;
+                    }
+                    const double ox = matrix.a * point.x + matrix.b * point.y;
+                    const double oy = matrix.c * point.x + matrix.d * point.y;
+                    point.x = ox;
+                    point.y = oy;
+                    point.inheritMask &= surface.currInheritMask;
+                    transX += point.x;
+                    transY += point.y;
+                }
+                const double posX = surface.currCoordx;
+                const double posY = surface.currCoordy;
+                if(pointCount != 0 &&
+                   points[pointCount - 1].inheritMask == 0x1F0u) {
+                    points[pointCount - 1].x += posX;
+                    points[pointCount - 1].y += posY;
+                } else {
+                    points[pointCount++] = SurfacePoint{ posX, posY, 0x1F0u };
+                }
+                transX += posX;
+                transY += posY;
+                geometryMask &= surface.currInheritMask;
+            }
+            outX = static_cast<float>(transX);
+            outY = static_cast<float>(transY);
+        }
+
+    private:
+        struct MatrixCache {
+            std::array<SurfaceLinearMatrix, 32> matrices{};
+            uint32_t ready = 0;
+        };
+
+        static std::vector<MatrixCache> &Caches() {
+            thread_local std::vector<MatrixCache> caches;
+            return caches;
+        }
+
+        static std::vector<SurfacePoint> &Points() {
+            thread_local std::vector<SurfacePoint> points;
+            return points;
+        }
+
+        const SurfaceLinearMatrix &linearFor(size_t index,
+                                             uint32_t mask) const {
+            const uint32_t key = (mask >> 4) & 0x1Fu;
+            const uint32_t bit = 1u << key;
+            auto &cache = Caches()[index];
+            if((cache.ready & bit) == 0) {
+                auto &matrix = cache.matrices[key];
+                buildMotionLinear(chain_[index], key << 4, matrix.a, matrix.b,
+                                  matrix.c, matrix.d);
+                cache.ready |= bit;
+            }
+            return cache.matrices[key];
+        }
+
+        const SurfaceEntry *chain_;
+        size_t count_;
+    };
+
     inline void evaluateSurfaceChain(const std::vector<SurfaceEntry> &chain,
                                      float u, float v, float &outX,
                                      float &outY) {
-        if(chain.empty()) {
-            outX = 0.0f;
-            outY = 0.0f;
-            return;
-        }
-        std::vector<SurfacePoint> points;
-        points.reserve(chain.size() + 1);
-        uint32_t geometryMask = 0x1F0u;
-        double transX = 0.0;
-        double transY = 0.0;
-        for(int i = static_cast<int>(chain.size()) - 1; i >= 0; --i) {
-            const SurfaceEntry &surface = chain[static_cast<size_t>(i)];
-            const bool innermost = i == static_cast<int>(chain.size()) - 1;
-            if(innermost || surface.type == 1) {
-                float bx = u;
-                float by = v;
-                if(surface.type != 3) {
-                    const float lastU = innermost
-                        ? u
-                        : static_cast<float>(
-                              (transY + surface.originY) /
-                              (surface.height != 0.0f ? surface.height : 1.0f));
-                    const float lastV = innermost
-                        ? v
-                        : static_cast<float>(
-                              (transX + surface.originX) /
-                              (surface.width != 0.0f ? surface.width : 1.0f));
-                    if(surface.type == 1) {
-                        evalBezierSurface(surface.controlPts.data(), lastU,
-                                          lastV, bx, by);
-                    } else {
-                        bx = lastV;
-                        by = lastU;
-                    }
-                    bx = bx * surface.width - surface.originX - surface.currOx;
-                    by = by * surface.height - surface.originY - surface.currOy;
-                }
-                SurfacePoint point;
-                point.x = static_cast<double>(bx) - transX;
-                point.y = static_cast<double>(by) - transY;
-                point.inheritMask = geometryMask;
-                points.push_back(point);
-            }
-            transX = 0.0;
-            transY = 0.0;
-            uint32_t previousMask = 0;
-            double mA = 1.0, mB = 0.0, mC = 0.0, mD = 1.0;
-            for(auto &point : points) {
-                const uint32_t mask =
-                    (i == 0 || innermost) ? 0x1F0u : point.inheritMask;
-                if(&point == &points.front() || mask != previousMask) {
-                    buildMotionLinear(surface, mask, mA, mB, mC, mD);
-                    previousMask = mask;
-                }
-                const double ox = mA * point.x + mB * point.y;
-                const double oy = mC * point.x + mD * point.y;
-                point.x = ox;
-                point.y = oy;
-                point.inheritMask &= surface.currInheritMask;
-                transX += point.x;
-                transY += point.y;
-            }
-            const double posX = surface.currCoordx;
-            const double posY = surface.currCoordy;
-            if(!points.empty() && points.back().inheritMask == 0x1F0u) {
-                points.back().x += posX;
-                points.back().y += posY;
-            } else {
-                points.push_back(SurfacePoint{ posX, posY, 0x1F0u });
-            }
-            transX += posX;
-            transY += posY;
-            geometryMask &= surface.currInheritMask;
-        }
-        outX = static_cast<float>(transX);
-        outY = static_cast<float>(transY);
+        SurfaceChainEvaluator(chain).evaluate(u, v, outX, outY);
     }
 
     // sdl3 buildRectMesh corner UVs: {texX, texY} mapped to evaluator (u=texY,
     // v=texX). Our corner order is TL, TR, BR, BL.
     inline void buildRectCorners(const std::vector<SurfaceEntry> &chain,
                                  std::array<float, 8> &outCorners) {
+        SurfaceChainEvaluator evaluator(chain);
         const float tex[4][2] = {
             { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 1.0f, 1.0f }, { 0.0f, 1.0f }
         };
         for(int ci = 0; ci < 4; ++ci) {
             float x = 0.0f, y = 0.0f;
-            evaluateSurfaceChain(chain, tex[ci][1], tex[ci][0], x, y);
+            evaluator.evaluate(tex[ci][1], tex[ci][0], x, y);
             outCorners[static_cast<size_t>(ci) * 2] = x;
             outCorners[static_cast<size_t>(ci) * 2 + 1] = y;
         }
@@ -213,6 +285,7 @@ namespace motion::sdl3 {
     // x; row gy to texture y. Returns vertex count per axis = div+1.
     inline void buildSubdivMesh(const std::vector<SurfaceEntry> &chain, int div,
                                 std::vector<float> &outPoints) {
+        SurfaceChainEvaluator evaluator(chain);
         div = std::clamp(div, 1, 254);
         const int n = div + 1;
         outPoints.resize(static_cast<size_t>(n) * n * 2u);
@@ -222,7 +295,7 @@ namespace motion::sdl3 {
                 const float tx =
                     static_cast<float>(gx) / static_cast<float>(div);
                 float x = 0.0f, y = 0.0f;
-                evaluateSurfaceChain(chain, ty, tx, x, y);
+                evaluator.evaluate(ty, tx, x, y);
                 const size_t o =
                     (static_cast<size_t>(gy) * n + static_cast<size_t>(gx)) *
                     2u;

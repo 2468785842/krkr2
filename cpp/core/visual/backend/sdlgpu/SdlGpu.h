@@ -8,6 +8,7 @@
 // glslang + spirv-cross 生成 SPIR-V/DXIL 后再接入，见
 // .agents/notes/archived/architecture/2026-12-07-sdl-gpu-backend.md。
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -45,7 +46,20 @@ namespace krkr::sdl::gpu {
 
     // 传输来源归因见 visual/RenderManager.h 的 krkr::render::TransferSource。
 
+    // 仅在宿主帧内合并连续绘制。帧外设备调用维持同步提交语义。
+    class DrawBatchScope {
+    public:
+        DrawBatchScope();
+        ~DrawBatchScope();
+        DrawBatchScope(const DrawBatchScope &) = delete;
+        DrawBatchScope &operator=(const DrawBatchScope &) = delete;
+    };
+
     struct TransferStats {
+        long long areaHits = 0, areaMisses = 0;
+        long long batchDraws = 0, batchSubmits = 0;
+        long long passStarts = 0, passReuses = 0;
+        long long pipelineHits = 0, pipelineBuilds = 0;
         // 尺寸分档上界：16KB / 64KB / 256KB / 1MB / 4MB，最后一档是 >=4MB。
         // 目的是把"还剩多少次整层搬运"从次数细化到尺寸：字形级传输落在前两
         // 档，1280x720 的整层（3.5MB）落在最后两档。
@@ -94,7 +108,7 @@ namespace krkr::sdl::gpu {
 
     // ---- P6 传输批量化（t3）----
     //
-    // 资源供给上传（解码输出、首用纹理、插件位图）按批提交：多块矩形共享一个
+    // 资源供给增量上传（解码输出、字形图集、插件位图）按批提交：多块矩形共享一个
     // transfer buffer、一次 command buffer、一次提交；提交前自动落盘（见
     // SubmitWithPendingUploads），保证"上传先于使用它的绘制"这条顺序不变。
     // 只做合并，不做缓存/旁路：数据每次都真的搬，计数照旧（NoteUpload 在
@@ -103,7 +117,7 @@ namespace krkr::sdl::gpu {
     // t23/F4：同帧回读批（BeginReadbackBatch/EndReadbackBatch/FlushReadbackBatch
     // 与 readbackBatch* 计数）已删除——t14 关闭 CPU 合成出口后没有调用方打开它，
     // 默认场景 readbackBatches 恒为 0；回读走 SyncRects 的逐块/同纹理多矩形路径
-    // （DownloadRects/DownloadRect）。（供给批在默认场景平均批量≈1。
+    // （DownloadRows）。供给批在默认场景平均批量≈1。
     void FlushPendingUploads();
     [[nodiscard]] bool UploadBatchPending();
     // 诊断/单测（t23/F5）：让下一次供给上传批提交失败一次，用来验证失败后
@@ -371,11 +385,12 @@ namespace krkr::sdl::gpu {
 
     class Device;
 
-    // GPU 纹理：CPU 镜像是权威数据，GPU 纹理按需上传。
-    //
-    // 这样脚本与插件（Layer.getPixel、motionplayer 等）继续读写扫描线，
-    // 同步只发生在「CPU 改过」或「需要上 GPU 绘制」时。
+    // GPU 纹理可按需分配 CPU 镜像。HybridTexture 直接在软件行与传输
+    // 缓冲间复制像素；原生纹理的读写与显式下载仍可使用内部镜像。
     class Texture final : public iTVPTexture2D {
+        friend class Device;
+        friend class HybridTexture;
+
     public:
         // format 目前支持 RGBA（4 字节/像素）与 Gray（1
         // 字节/像素，文字覆盖率）。
@@ -429,11 +444,12 @@ namespace krkr::sdl::gpu {
         // 行。镜像必须**已经**被 UpdateMirror 更新过（否则传上去的是旧内容）。
         // 要求 GPU 副本已存在且内容有效（否则返回 false，调用方退回整张上传）。
         bool UploadRect(const tTVPRect &rc);
-        // 资源供给的增量上传入批（t3）：只把这块从镜像拷进本帧共享的 staging
+        // 资源供给的增量上传入批（t3）：直接从输入行拷进本帧共享的 staging
         // buffer，真正的 GPU 拷贝由 FlushPendingUploads() 一次提交完成。
         // 返回 false 表示不能入批（没有 GPU 副本/尺寸非法），调用方退回同步
         // 的 UploadRect()。
-        bool QueueSupplyUploadRect(const tTVPRect &rc);
+        bool QueueSupplyUploadRect(const tTVPRect &rc, const void *pixels,
+                                   int pitch);
         // 批量提交完成后由 flush 调用：这块的 GPU 副本已是最新。
         void CommitBatchedUpload() {
             GpuValid = true;
@@ -476,6 +492,10 @@ namespace krkr::sdl::gpu {
             CpuValid = true;
         }
         void EnsurePixels();
+        // 传入软件纹理时直接使用其行接口，避免再维护一份整图镜像。
+        bool UploadRows(const tTVPRect &rc, iTVPTexture2D *software);
+        bool DownloadRows(const tTVPRect *rects, size_t count,
+                          iTVPTexture2D *software);
 
         Device *Owner;
         std::vector<uint8_t> Pixels;
@@ -525,16 +545,9 @@ namespace krkr::sdl::gpu {
         std::vector<tTVPRect> rects;
     };
 
-    // 双驻留纹理：软件纹理保持权威，GPU 副本按需生成。
-    //
-    // 引擎和插件始终通过 iTVPTexture2D 的 CPU 接口访问像素，所以软件副本
-    // 不能丢；GPU 副本只在参与 GPU 绘制时才上传，绘制结果通过
-    // SyncToSoftware() 回写。
-    //
-    // 两个方向都不再按整层搬，而是按**脏矩形**：cpuNewer 是"软件副本比 GPU
-    // 副本新"的矩形（上传用），gpuNewer 是"GPU 副本比软件副本新"的矩形（回读
-    // 用）。二者互斥——写 CPU 之前一定先按矩形回读过。只有"拿不到矩形"的入口
-    // （插件直写扫描线、整张 Update、GPU 整张绘制）才退回整层语义。
+    // 双驻留纹理：cpuNewer 记录软件行中需要上传的矩形，gpuNewer
+    // 记录 GPU 上需要按需读回的矩形。整层上传成功或 GPU 绘制后可以
+    // 释放独占的软件像素，访问时再分配。覆盖写入不需要回读旧像素。
     class HybridTexture final : public iTVPTexture2D {
     public:
         HybridTexture(Device &device, iTVPTexture2D *software);
@@ -663,7 +676,6 @@ namespace krkr::sdl::gpu {
         }
         // 把 rc 这块矩形从 GPU 读回软件副本；成功返回 true。
         bool SyncRects(const tTVPRect *rects, size_t count);
-        bool CopyDownloadedRect(const tTVPRect &clipped);
         // 把 rc 这块矩形从软件副本上传到 GPU 副本（不做整层上传）。
         bool UploadRectFromSoftware(const tTVPRect &rc);
         // 把 rc 按纹理范围裁剪成半开矩形；空返回 false。
@@ -1049,12 +1061,25 @@ namespace krkr::sdl::gpu {
                                           bool stencilOn);
         bool CopyRegion(Texture &dst, Texture &src, int sx, int sy, int dx,
                         int dy, int w, int h);
+        Texture *PingPongScratch(int w, int h);
+        void EncodeCopyRegion(SDL_GPUCommandBuffer *cmd, Texture &dst,
+                              Texture &src, int sx, int sy, int dx, int dy,
+                              int w, int h);
         bool Blend2Draw(Texture &dst, Texture &snapshot, Texture *src,
                         int opCode, int opacity, uint32_t color,
                         const BlendRegion &region, uint32_t sourceColor = 0,
-                        int alphaThreshold = -1);
+                        int alphaThreshold = -1,
+                        SDL_GPUCommandBuffer *externalCmd = nullptr);
         SDL_GPUGraphicsPipeline *blendPipeline = nullptr;
-        SDL_GPUSampler *blendSampler = nullptr;
+        SDL_GPUSampler *NearestSampler();
+        SDL_GPUSampler *nearestSampler = nullptr;
+        // 模板状态动态变化，不进入以下固定变体缓存。
+        static constexpr size_t rectModes =
+            static_cast<size_t>(BlendMode::Lighten) + 1;
+        SDL_GPUGraphicsPipeline *rectPipelines[rectModes][2]{};
+        SDL_GPUGraphicsPipeline *fillPipelines[2][2][2]{};
+        SDL_GPUGraphicsPipeline *areaHorizontal = nullptr;
+        SDL_GPUGraphicsPipeline *areaVertical = nullptr;
         bool EnsurePresentResources(unsigned format, bool blend);
 
         void *device = nullptr;
@@ -1088,6 +1113,14 @@ namespace krkr::sdl::gpu {
         std::unique_ptr<Texture> snapshotScratchGray;
         int snapshotScratchGrayWidth = 0;
         int snapshotScratchGrayHeight = 0;
+        // 整目标 destination-reading blend 的 ping-pong 目标池（按精确尺寸
+        // 复用）。渲染到 spare 后交换两张纹理的 GPU 句柄，省掉整张拷贝。
+        struct PingPongScratchEntry {
+            int width = 0;
+            int height = 0;
+            std::unique_ptr<Texture> texture;
+        };
+        std::vector<PingPongScratchEntry> pingPongScratch;
         // 权重重采样暂存纹理与权重表（RGBA32F，见 ResampleWeighted）。
         std::unique_ptr<Texture> resampleScratch;
         int resampleScratchWidth = 0;
@@ -1128,14 +1161,19 @@ namespace krkr::sdl::gpu {
         bool univTransTableValid = false;
         void *resampleWeights = nullptr; // SDL_GPUTexture*
         int resampleWeightsWidth = 0;
-        // Area 缩放的两张抽头表（RGBA32F，[抽头][目标列]：R=源下标、
-        // G=权重）。X 表宽 dw、Y 表宽 dh，高 = 抽头数；尺寸变了就重建。
-        void *areaWeightsX = nullptr;
-        int areaWeightsXWidth = 0;
-        int areaWeightsXHeight = 0;
-        void *areaWeightsY = nullptr;
-        int areaWeightsYWidth = 0;
-        int areaWeightsYHeight = 0;
+        // X/Y 分池，查找 Y 时不能淘汰本次绘制已经选中的 X。
+        struct AreaWeight {
+            SDL_GPUTexture *texture = nullptr;
+            int source = 0, target = 0, taps = 0;
+            bool integer = false;
+        };
+        struct AreaCache {
+            std::array<AreaWeight, 8> entries{};
+            size_t next = 0;
+        };
+        AreaCache areaX, areaY;
+        AreaWeight *GetAreaWeight(AreaCache &cache, int source, int target,
+                                  bool integer);
         std::string lastError;
     };
 

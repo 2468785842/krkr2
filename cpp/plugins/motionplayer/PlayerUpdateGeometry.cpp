@@ -5,7 +5,53 @@
 #include "CameraOffset.h"
 #include "Sdl3Surface.h"
 
+#include <algorithm>
+#include <cstring>
+
 namespace motion {
+    namespace {
+        // FNV-1a over the exact bit patterns that affect owned-icon surface
+        // mesh evaluation. Includes the chain topology and all transform /
+        // control-net inputs so cache hits cannot reuse a stale geometry.
+        std::uint64_t
+        hashSdl3MeshInputs(const std::vector<sdl3::SurfaceEntry> &chain,
+                           int div) {
+            std::uint64_t hash = 14695981039346656037ull;
+            const auto mixBytes = [&hash](const void *data, size_t bytes) {
+                const auto *p = static_cast<const std::uint8_t *>(data);
+                for(size_t i = 0; i < bytes; ++i) {
+                    hash ^= p[i];
+                    hash *= 1099511628211ull;
+                }
+            };
+            const auto mixU32 = [&mixBytes](std::uint32_t value) {
+                mixBytes(&value, sizeof(value));
+            };
+            const auto mixFloat = [&mixBytes](float value) {
+                mixBytes(&value, sizeof(value));
+            };
+            mixU32(static_cast<std::uint32_t>(div));
+            mixU32(static_cast<std::uint32_t>(chain.size()));
+            for(const auto &entry : chain) {
+                mixU32(static_cast<std::uint32_t>(entry.type));
+                for(const float value :
+                    { entry.width, entry.height, entry.originX, entry.originY,
+                      entry.currCoordx, entry.currCoordy, entry.currCoordz,
+                      entry.currAngle, entry.currZx, entry.currZy, entry.currSx,
+                      entry.currSy, entry.currOx, entry.currOy }) {
+                    mixFloat(value);
+                }
+                mixU32(entry.currInheritMask);
+                for(const int order : entry.transformOrder)
+                    mixU32(static_cast<std::uint32_t>(order));
+                if(entry.type == 1)
+                    mixBytes(entry.controlPts.data(),
+                             entry.controlPts.size() * sizeof(float));
+            }
+            return hash;
+        }
+    } // namespace
+
     void Player::updateLayersPhase3_CameraConstraint() {
         auto &nodes = _runtime->nodes;
         // --- sub_6BC000: Camera constraint (nodeType=9) ---
@@ -896,10 +942,8 @@ namespace motion {
             sdl3::SurfaceEntry e;
             const auto &ic = node.interpolatedCache;
             const bool hasBp = node.meshBpControlPoints.size() >= 32;
-            std::string src = node.activeSlot().src;
-            if(src.empty()) {
-                src = ic.src;
-            }
+            const std::string &activeSrc = node.activeSlot().src;
+            const std::string &src = activeSrc.empty() ? ic.src : activeSrc;
             // libkrkr2-derived frame parsing gates "src" on nodeType, so
             // layout nodes can arrive with empty src; PSB nodeType 2 is the
             // layout container tier. Empty/motion/layout/clip/type12 all map
@@ -934,34 +978,49 @@ namespace motion {
             // "src/blank/") as the surface rectangle. Our resource lookup
             // returns zero for blank sources, which makes a type2/type1
             // ancestor surface collapse every descendant's local geometry.
-            if(src.find("blank/") != std::string::npos) {
-                const size_t slash = src.find("blank/");
-                const std::string spec = src.substr(slash + 6);
-                double values[4] = { 0.0, 0.0, 0.0, 0.0 };
-                size_t start = 0;
-                int count = 0;
-                while(count < 4 && start <= spec.size()) {
-                    const size_t colon = spec.find(':', start);
-                    const std::string tok = spec.substr(
-                        start,
-                        colon == std::string::npos ? std::string::npos
-                                                   : colon - start);
-                    try {
-                        values[count] = std::stod(tok);
-                    } catch(...) {
-                        break;
+            const size_t blankSlash = src.find("blank/");
+            if(blankSlash != std::string::npos) {
+                if(!node.sdl3BlankRectValid || node.sdl3BlankRectKey != src) {
+                    node.sdl3BlankRectKey = src;
+                    node.sdl3BlankRectValid = true;
+                    node.sdl3BlankRectCached = false;
+                    const std::string spec = src.substr(blankSlash + 6);
+                    double values[4] = { 0.0, 0.0, 0.0, 0.0 };
+                    size_t start = 0;
+                    int count = 0;
+                    while(count < 4 && start <= spec.size()) {
+                        const size_t colon = spec.find(':', start);
+                        const std::string tok = spec.substr(
+                            start,
+                            colon == std::string::npos ? std::string::npos
+                                                       : colon - start);
+                        try {
+                            values[count] = std::stod(tok);
+                        } catch(...) {
+                            break;
+                        }
+                        ++count;
+                        if(colon == std::string::npos) {
+                            break;
+                        }
+                        start = colon + 1;
                     }
-                    ++count;
-                    if(colon == std::string::npos) {
-                        break;
+                    if(count == 4) {
+                        node.sdl3BlankRectWidth = static_cast<float>(values[0]);
+                        node.sdl3BlankRectHeight =
+                            static_cast<float>(values[1]);
+                        node.sdl3BlankRectOriginX =
+                            static_cast<float>(values[2]);
+                        node.sdl3BlankRectOriginY =
+                            static_cast<float>(values[3]);
+                        node.sdl3BlankRectCached = true;
                     }
-                    start = colon + 1;
                 }
-                if(count == 4) {
-                    e.width = static_cast<float>(values[0]);
-                    e.height = static_cast<float>(values[1]);
-                    e.originX = static_cast<float>(values[2]);
-                    e.originY = static_cast<float>(values[3]);
+                if(node.sdl3BlankRectCached) {
+                    e.width = node.sdl3BlankRectWidth;
+                    e.height = node.sdl3BlankRectHeight;
+                    e.originX = node.sdl3BlankRectOriginX;
+                    e.originY = node.sdl3BlankRectOriginY;
                 }
             }
             if(e.type == 1 && (e.width <= 0.0f || e.height <= 0.0f) &&
@@ -1040,6 +1099,12 @@ namespace motion {
             infos.emplace_back(player, index);
         };
 
+        static const bool debugItems =
+            std::getenv("KRKR2_DEBUG_ITEMS") != nullptr;
+        std::vector<sdl3::SurfaceEntry> chain;
+        std::vector<std::pair<const Player *, int>> infos;
+        chain.reserve(16);
+        infos.reserve(16);
         for(size_t ni = 1; ni < nodes.size(); ++ni) {
             auto &node = nodes[ni];
             node.sdl3MaskRefs.clear();
@@ -1047,10 +1112,8 @@ namespace motion {
                 node.sdl3GeometryValid = false;
                 continue;
             }
-            std::vector<sdl3::SurfaceEntry> chain;
-            std::vector<std::pair<const Player *, int>> infos;
-            chain.reserve(16);
-            infos.reserve(16);
+            chain.clear();
+            infos.clear();
             appendAncestors(appendAncestors, this, static_cast<int>(ni), chain,
                             infos);
             if(chain.empty()) {
@@ -1085,10 +1148,10 @@ namespace motion {
                     }
                     const auto &maskNode =
                         owner->_runtime->nodes[static_cast<size_t>(it->second)];
-                    std::string maskSrc = maskNode.activeSlot().src;
-                    if(maskSrc.empty()) {
-                        maskSrc = maskNode.interpolatedCache.src;
-                    }
+                    const std::string &maskActive = maskNode.activeSlot().src;
+                    const std::string &maskSrc = maskActive.empty()
+                        ? maskNode.interpolatedCache.src
+                        : maskActive;
                     if(maskSrc.empty() || isStructuralSource(maskSrc)) {
                         continue;
                     }
@@ -1108,24 +1171,28 @@ namespace motion {
             // with the player's placement/rotation but root scale fixed to
             // 1/modelScale (display setScale is not part of physics inertia;
             // the game PSB metadata scale is 1.0).
-            std::vector<sdl3::SurfaceEntry> anchorChain = chain;
-            if(!anchorChain.empty()) {
-                anchorChain[0].currZx = 1.0f;
-                anchorChain[0].currZy = 1.0f;
-                anchorChain[0].currSx = 0.0f;
-                anchorChain[0].currSy = 0.0f;
-            }
-            sdl3::evaluateSurfaceChain(anchorChain, 0.5f, 0.5f, centerX,
-                                       centerY);
+            sdl3::SurfaceEntry &anchorRoot = chain.front();
+            const float savedZx = anchorRoot.currZx;
+            const float savedZy = anchorRoot.currZy;
+            const float savedSx = anchorRoot.currSx;
+            const float savedSy = anchorRoot.currSy;
+            anchorRoot.currZx = 1.0f;
+            anchorRoot.currZy = 1.0f;
+            anchorRoot.currSx = 0.0f;
+            anchorRoot.currSy = 0.0f;
+            sdl3::evaluateSurfaceChain(chain, 0.5f, 0.5f, centerX, centerY);
+            anchorRoot.currZx = savedZx;
+            anchorRoot.currZy = savedZy;
+            anchorRoot.currSx = savedSx;
+            anchorRoot.currSy = savedSy;
             node.sdl3AnchorX = centerX;
             node.sdl3AnchorY = centerY;
             node.sdl3GeometryValid = true;
 
-            std::string src = node.activeSlot().src;
-            if(src.empty()) {
-                src = node.interpolatedCache.src;
-            }
-            if(std::getenv("KRKR2_DEBUG_ITEMS") && _runtime->activeMotion &&
+            const std::string &activeSrc = node.activeSlot().src;
+            const std::string &src =
+                activeSrc.empty() ? node.interpolatedCache.src : activeSrc;
+            if(debugItems && _runtime->activeMotion &&
                _runtime->activeMotion->path.find("時雨") != std::string::npos &&
                (node.layerName == "■スカート" || node.layerName == "■胴体" ||
                 node.layerName == "■腕R")) {
@@ -1154,6 +1221,7 @@ namespace motion {
             }
             const bool isSdl3Shape = node.nodeType == 1 ||
                 src.rfind("shape/", 0) == 0 || src.rfind("src/shape/", 0) == 0;
+            int shapeGridDiv = 0;
             if(isSdl3Shape) {
                 node.sdl3ShapeValid = false;
                 node.sdl3ShapePoints.clear();
@@ -1171,7 +1239,8 @@ namespace motion {
                 if(node.sdl3ShapeType == 0 || node.sdl3ShapeType == 1) {
                     // sdl3 buildShapeMesh: 64-segment ellipse / point marker.
                     float cx = 0.0f, cy = 0.0f;
-                    sdl3::evaluateSurfaceChain(chain, 0.5f, 0.5f, cx, cy);
+                    sdl3::SurfaceChainEvaluator evaluator(chain);
+                    evaluator.evaluate(0.5f, 0.5f, cx, cy);
                     node.sdl3ShapePoints.push_back(cx);
                     node.sdl3ShapePoints.push_back(cy);
                     constexpr int segments = 64;
@@ -1182,7 +1251,7 @@ namespace motion {
                         const float v =
                             static_cast<float>(0.5 + 0.5 * std::cos(angle));
                         float x = 0.0f, y = 0.0f;
-                        sdl3::evaluateSurfaceChain(chain, u, v, x, y);
+                        evaluator.evaluate(u, v, x, y);
                         node.sdl3ShapePoints.push_back(x);
                         node.sdl3ShapePoints.push_back(y);
                         node.sdl3ShapeIndices.push_back(0u);
@@ -1203,6 +1272,7 @@ namespace motion {
                     }
                     if(hasBp) {
                         sdl3::buildSubdivMesh(chain, 8, node.sdl3ShapePoints);
+                        shapeGridDiv = 8;
                         const int n = 9;
                         for(int gy = 0; gy < 8; ++gy) {
                             for(int gx = 0; gx < 8; ++gx) {
@@ -1247,66 +1317,98 @@ namespace motion {
                 if(div > 254) {
                     div = 254;
                 }
-                std::vector<float> points;
-                sdl3::buildSubdivMesh(chain, div, points);
-                node.meshControlPoints = std::move(points);
-                node.meshDivX = div + 1;
-                node.meshDivY = div + 1;
-                node.sdl3MeshActive = true;
-                const int n = div + 1;
-                auto grid = [&](int gx, int gy) {
-                    const size_t o = (static_cast<size_t>(gy) * n +
-                                      static_cast<size_t>(gx)) *
-                        2u;
-                    return std::pair<float, float>{
-                        node.meshControlPoints[o], node.meshControlPoints[o + 1]
+                const std::uint64_t signature = hashSdl3MeshInputs(chain, div);
+                if(node.sdl3MeshCacheValid &&
+                   node.sdl3MeshCacheSignature == signature &&
+                   node.sdl3MeshCacheDivision == div) {
+                    std::copy(node.sdl3MeshCacheVertices.begin(),
+                              node.sdl3MeshCacheVertices.end(), node.vertices);
+                    node.meshDivX = node.sdl3MeshCacheDivX;
+                    node.meshDivY = node.sdl3MeshCacheDivY;
+                    node.sdl3MeshActive = node.sdl3MeshCacheActive;
+                    if(node.sdl3MeshCacheActive) {
+                        node.meshControlPoints = node.sdl3MeshCachePoints;
+                    } else {
+                        node.meshControlPoints.clear();
+                    }
+                } else {
+                    if(shapeGridDiv == div)
+                        node.meshControlPoints = node.sdl3ShapePoints;
+                    else
+                        sdl3::buildSubdivMesh(chain, div,
+                                              node.meshControlPoints);
+                    node.meshDivX = div + 1;
+                    node.meshDivY = div + 1;
+                    node.sdl3MeshActive = true;
+                    const int n = div + 1;
+                    auto grid = [&](int gx, int gy) {
+                        const size_t o = (static_cast<size_t>(gy) * n +
+                                          static_cast<size_t>(gx)) *
+                            2u;
+                        return std::pair<float, float>{
+                            node.meshControlPoints[o],
+                            node.meshControlPoints[o + 1]
+                        };
                     };
-                };
-                const auto tl = grid(0, 0);
-                const auto tr = grid(div, 0);
-                const auto br = grid(div, div);
-                const auto bl = grid(0, div);
-                node.vertices[0] = tl.first;
-                node.vertices[1] = tl.second;
-                node.vertices[2] = tr.first;
-                node.vertices[3] = tr.second;
-                node.vertices[4] = br.first;
-                node.vertices[5] = br.second;
-                node.vertices[6] = bl.first;
-                node.vertices[7] = bl.second;
-                // Default/neutral control nets make the evaluated patch
-                // affine; the 4-corner AffineCopy is pixel-identical then and
-                // avoids expanding hundreds of cells into thousands of
-                // per-cell triangle draws (Layer MeshCopy does not have
-                // sdl3's single-DrawMesh GPU path yet).
-                bool deformed = false;
-                for(int gy = 0; gy <= div && !deformed; ++gy) {
-                    const double v = static_cast<double>(gy) / div;
-                    for(int gx = 0; gx <= div; ++gx) {
-                        const double u = static_cast<double>(gx) / div;
-                        const double topX =
-                            tl.first + (tr.first - tl.first) * u;
-                        const double topY =
-                            tl.second + (tr.second - tl.second) * u;
-                        const double botX =
-                            bl.first + (br.first - bl.first) * u;
-                        const double botY =
-                            bl.second + (br.second - bl.second) * u;
-                        const double ex = topX + (botX - topX) * v;
-                        const double ey = topY + (botY - topY) * v;
-                        const auto gp = grid(gx, gy);
-                        if(std::fabs(gp.first - ex) > 0.02 ||
-                           std::fabs(gp.second - ey) > 0.02) {
-                            deformed = true;
-                            break;
+                    const auto tl = grid(0, 0);
+                    const auto tr = grid(div, 0);
+                    const auto br = grid(div, div);
+                    const auto bl = grid(0, div);
+                    node.vertices[0] = tl.first;
+                    node.vertices[1] = tl.second;
+                    node.vertices[2] = tr.first;
+                    node.vertices[3] = tr.second;
+                    node.vertices[4] = br.first;
+                    node.vertices[5] = br.second;
+                    node.vertices[6] = bl.first;
+                    node.vertices[7] = bl.second;
+                    // Default/neutral control nets make the evaluated patch
+                    // affine; the 4-corner AffineCopy is pixel-identical then
+                    // and avoids expanding hundreds of cells into thousands
+                    // of per-cell triangle draws.
+                    bool deformed = false;
+                    for(int gy = 0; gy <= div && !deformed; ++gy) {
+                        const double v = static_cast<double>(gy) / div;
+                        for(int gx = 0; gx <= div; ++gx) {
+                            const double u = static_cast<double>(gx) / div;
+                            const double topX =
+                                tl.first + (tr.first - tl.first) * u;
+                            const double topY =
+                                tl.second + (tr.second - tl.second) * u;
+                            const double botX =
+                                bl.first + (br.first - bl.first) * u;
+                            const double botY =
+                                bl.second + (br.second - bl.second) * u;
+                            const double ex = topX + (botX - topX) * v;
+                            const double ey = topY + (botY - topY) * v;
+                            const auto gp = grid(gx, gy);
+                            if(std::fabs(gp.first - ex) > 0.02 ||
+                               std::fabs(gp.second - ey) > 0.02) {
+                                deformed = true;
+                                break;
+                            }
                         }
                     }
-                }
-                if(!deformed) {
-                    node.meshControlPoints.clear();
-                    node.meshDivX = 0;
-                    node.meshDivY = 0;
-                    node.sdl3MeshActive = false;
+                    if(!deformed) {
+                        node.meshControlPoints.clear();
+                        node.meshDivX = 0;
+                        node.meshDivY = 0;
+                        node.sdl3MeshActive = false;
+                    }
+                    node.sdl3MeshCacheValid = true;
+                    node.sdl3MeshCacheSignature = signature;
+                    node.sdl3MeshCacheDivision = div;
+                    node.sdl3MeshCacheActive = node.sdl3MeshActive;
+                    node.sdl3MeshCacheDivX = node.meshDivX;
+                    node.sdl3MeshCacheDivY = node.meshDivY;
+                    std::copy(std::begin(node.vertices),
+                              std::end(node.vertices),
+                              node.sdl3MeshCacheVertices.begin());
+                    if(node.sdl3MeshActive) {
+                        node.sdl3MeshCachePoints = node.meshControlPoints;
+                    } else {
+                        node.sdl3MeshCachePoints.clear();
+                    }
                 }
             } else {
                 std::array<float, 8> corners{};

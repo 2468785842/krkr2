@@ -1,0 +1,365 @@
+{
+  "date": "2026-12-17",
+  "source_commit": "fa6feb0d9c85b94c8fb11c3eccd1da765d2837ec",
+  "reference_commit": "fa6feb0d9c85b94c8fb11c3eccd1da765d2837ec",
+  "state": "dirty working tree",
+  "scope": "同一工作树上传改动前后各两轮。A 为 1280×720、seed 0、840 帧，B 为 1920×1080、seed 123、1400 帧。按 steps.json 执行 step、click、click_layer、eval，首场景后再推进 600 帧。均用独立空存档副本。首场景与末尾取引擎帧哈希，有头另取末尾 target=window BMP。真实窗口与无头均用虚拟时钟。",
+  "environment": {
+    "os": "macOS 26.5.1 arm64",
+    "cpu": "Apple M3",
+    "compiler": "Apple clang 17.0.0",
+    "cmake": "4.1.1",
+    "build": "Release, Metal, Tracy OFF, KRKR2_GPU_STATS=1",
+    "sha256": {
+      "old": "4c2760ee6a675f7feb54d14017444607ad1553fc74bf1da8d080a9122ae9c98f",
+      "new": "3bba9d07a66611c4fc913b6b30fa9811c125839bc2171e8b05268961e340224f",
+      "B_window_old": "8be477ac66bfdca28f0346a950f21c9cfac4984789bccac8f6ac0f5640d6201a",
+      "B_window_new": "b100cd26167e9e1e369c540bcd66c34fe0ec1d335ee451dfc7ce474752fe48a9"
+    }
+  },
+  "commands": [
+    "cmake --build out/macos/release --target krkr2 sdlgpu_tests -j 6",
+    "ctest --test-dir out/macos/release -R 'direct layer transfers|supply uploads share|sdlgpu_single_process' --output-on-failure --no-tests=error",
+    "ctest --test-dir out/macos/release -R '.*-runtime$' --output-on-failure --no-tests=error",
+    "cd out/pair && bash bench <LABEL> <ENGINE>",
+    "cd out/pair && bash windowA <LABEL> <ENGINE>",
+    "cd out/pair && bash windowB <LABEL> <WINDOW_TEST_ENGINE>",
+    "cd out/pair && bash timing",
+    "cd out/pair && python3.13 repeat.py && bash onlyb trepeat timerepeat/timed.app/Contents/MacOS/krkr2",
+    "cd out/pair && bash addtests"
+  ],
+  "results": {
+    "a_headless": {
+      "old": [
+        {
+          "wall_s": 37.08,
+          "cpu_s": 33.833,
+          "ms_frame": 34.605,
+          "peak_MiB": 660.8,
+          "rss_MiB": 659.62,
+          "end_MiB": 660.78,
+          "uploads": 375,
+          "upload_KiB": 60000,
+          "reads": 88,
+          "frame_hash": "15920959281984268829",
+          "first_mark_s": 0.755,
+          "scene_hash": "5288060988892907381"
+        },
+        {
+          "wall_s": 37.766,
+          "cpu_s": 35.014,
+          "ms_frame": 35.367,
+          "peak_MiB": 659.94,
+          "rss_MiB": 658.66,
+          "end_MiB": 659.91,
+          "uploads": 375,
+          "upload_KiB": 60000,
+          "reads": 88,
+          "frame_hash": "15920959281984268829",
+          "first_mark_s": 0.788,
+          "scene_hash": "5288060988892907381"
+        }
+      ],
+      "new": [
+        {
+          "wall_s": 36.99,
+          "cpu_s": 34.377,
+          "ms_frame": 34.543,
+          "peak_MiB": 536.28,
+          "rss_MiB": 534.47,
+          "end_MiB": 535.66,
+          "uploads": 375,
+          "upload_KiB": 60000,
+          "reads": 88,
+          "frame_hash": "15920959281984268829",
+          "first_mark_s": 0.78,
+          "scene_hash": "5288060988892907381"
+        },
+        {
+          "wall_s": 37.056,
+          "cpu_s": 34.181,
+          "ms_frame": 34.602,
+          "peak_MiB": 538.45,
+          "rss_MiB": 536.66,
+          "end_MiB": 537.83,
+          "uploads": 375,
+          "upload_KiB": 60000,
+          "reads": 88,
+          "frame_hash": "8102565089383277310",
+          "first_mark_s": 0.762,
+          "scene_hash": "5288060988892907381"
+        }
+      ]
+    },
+    "a_window": {
+      "old": [
+        {
+          "wall_s": 49.977,
+          "cpu_s": 57.355,
+          "ms_frame": 47.632,
+          "peak_MiB": 694.73,
+          "rss_MiB": 693.16,
+          "end_MiB": 466.69,
+          "uploads": 375,
+          "upload_KiB": 60000,
+          "reads": 101,
+          "frame_hash": "8433408322462206966",
+          "first_mark_s": 2.313,
+          "scene_hash": "2967156955107559396",
+          "bmp": "fcb2d0141419b68633a8d89398f35ca1aec5bc628930fa4f2f58af04a0909167"
+        },
+        {
+          "wall_s": 48.877,
+          "cpu_s": 56.27,
+          "ms_frame": 45.905,
+          "peak_MiB": 720.45,
+          "rss_MiB": 695.56,
+          "end_MiB": 696.67,
+          "uploads": 375,
+          "upload_KiB": 60000,
+          "reads": 103,
+          "frame_hash": "5136348652931368699",
+          "first_mark_s": 2.286,
+          "scene_hash": "1573845251671283571",
+          "bmp": "998495bba72174a47a7a31ec26f0ed4c72a07900ff3441e66aa47539c08bc9d3"
+        }
+      ],
+      "new": [
+        {
+          "wall_s": 49.797,
+          "cpu_s": 57.152,
+          "ms_frame": 46.863,
+          "peak_MiB": 578.19,
+          "rss_MiB": 553.29,
+          "end_MiB": 554.41,
+          "uploads": 375,
+          "upload_KiB": 60000,
+          "reads": 103,
+          "frame_hash": "15699314434103763427",
+          "first_mark_s": 2.286,
+          "scene_hash": "10189767005008257109",
+          "bmp": "a7c1c6ce1557960d2b3a2e4ee52f3f00fcafdd6999de4ccfdc6678d37ccb6c60"
+        },
+        {
+          "wall_s": 48.509,
+          "cpu_s": 55.742,
+          "ms_frame": 44.713,
+          "peak_MiB": 578.02,
+          "rss_MiB": 553.02,
+          "end_MiB": 554.23,
+          "uploads": 375,
+          "upload_KiB": 60000,
+          "reads": 103,
+          "frame_hash": "17599864011130086167",
+          "first_mark_s": 2.274,
+          "scene_hash": "16841485678311057451",
+          "bmp": "eff4a4681cf9049830fbf28198f3daab48268dff09677f505db1d6ddeb704dd7"
+        }
+      ]
+    },
+    "b_headless": {
+      "old": [
+        {
+          "wall_s": 9.029,
+          "cpu_s": 8.656,
+          "ms_frame": 0.898,
+          "peak_MiB": 1942.31,
+          "rss_MiB": 1918.34,
+          "end_MiB": 1940.8,
+          "uploads": 317,
+          "upload_KiB": 2000746,
+          "reads": 133,
+          "frame_hash": "14518414509201310327",
+          "first_mark_s": 1.278,
+          "scene_hash": "16776524522873308511"
+        },
+        {
+          "wall_s": 8.946,
+          "cpu_s": 8.61,
+          "ms_frame": 0.897,
+          "peak_MiB": 2314.72,
+          "rss_MiB": 2300.98,
+          "end_MiB": 2297.41,
+          "uploads": 317,
+          "upload_KiB": 2000746,
+          "reads": 133,
+          "frame_hash": "14518414509201310327",
+          "first_mark_s": 1.302,
+          "scene_hash": "16776524522873308511"
+        }
+      ],
+      "new": [
+        {
+          "wall_s": 9.948,
+          "cpu_s": 8.719,
+          "ms_frame": 0.93,
+          "peak_MiB": 1644.73,
+          "rss_MiB": 1613.45,
+          "end_MiB": 1642.33,
+          "uploads": 317,
+          "upload_KiB": 2000746,
+          "reads": 133,
+          "frame_hash": "14518414509201310327",
+          "first_mark_s": 2.183,
+          "scene_hash": "16776524522873308511"
+        },
+        {
+          "wall_s": 8.994,
+          "cpu_s": 8.575,
+          "ms_frame": 0.907,
+          "peak_MiB": 1619.8,
+          "rss_MiB": 1588.93,
+          "end_MiB": 1617.27,
+          "uploads": 317,
+          "upload_KiB": 2000746,
+          "reads": 133,
+          "frame_hash": "14518414509201310327",
+          "first_mark_s": 1.25,
+          "scene_hash": "16776524522873308511"
+        }
+      ]
+    },
+    "b_window": {
+      "old": [
+        {
+          "wall_s": 25.499,
+          "cpu_s": 12.244,
+          "ms_frame": 5.737,
+          "peak_MiB": 1924.09,
+          "rss_MiB": 1892.24,
+          "end_MiB": 1892.27,
+          "uploads": 319,
+          "upload_KiB": 2001650,
+          "reads": 137,
+          "frame_hash": "4088340061215807531",
+          "first_mark_s": 3.069,
+          "scene_hash": "5345166982917778771",
+          "bmp": "a800293ee15e15aa847d0e516fc10777bcd5308d5345c6bcdb83903b10c23eb7"
+        },
+        {
+          "wall_s": 24.344,
+          "cpu_s": 11.833,
+          "ms_frame": 5.735,
+          "peak_MiB": 1899.47,
+          "rss_MiB": 1763.88,
+          "end_MiB": 1749.33,
+          "uploads": 319,
+          "upload_KiB": 2001650,
+          "reads": 137,
+          "frame_hash": "4088340061215807531",
+          "first_mark_s": 1.912,
+          "scene_hash": "5345166982917778771",
+          "bmp": "a800293ee15e15aa847d0e516fc10777bcd5308d5345c6bcdb83903b10c23eb7"
+        }
+      ],
+      "new": [
+        {
+          "wall_s": 25.006,
+          "cpu_s": 12.02,
+          "ms_frame": 5.74,
+          "peak_MiB": 1871.06,
+          "rss_MiB": 1642.62,
+          "end_MiB": 1625.34,
+          "uploads": 319,
+          "upload_KiB": 2001650,
+          "reads": 137,
+          "frame_hash": "4088340061215807531",
+          "first_mark_s": 2.625,
+          "scene_hash": "5345166982917778771",
+          "bmp": "a800293ee15e15aa847d0e516fc10777bcd5308d5345c6bcdb83903b10c23eb7"
+        },
+        {
+          "wall_s": 24.357,
+          "cpu_s": 12.094,
+          "ms_frame": 5.733,
+          "peak_MiB": 1760.25,
+          "rss_MiB": 1577.8,
+          "end_MiB": 1577.73,
+          "uploads": 319,
+          "upload_KiB": 2001650,
+          "reads": 137,
+          "frame_hash": "4088340061215807531",
+          "first_mark_s": 1.927,
+          "scene_hash": "5345166982917778771",
+          "bmp": "a800293ee15e15aa847d0e516fc10777bcd5308d5345c6bcdb83903b10c23eb7"
+        }
+      ]
+    },
+    "timing_B_prev": {
+      "whole": {
+        "calls": 97,
+        "thread_cpu_ms": 62.572,
+        "wall_ms": 64.125
+      },
+      "rect": {
+        "calls": 220,
+        "thread_cpu_ms": 165.984,
+        "wall_ms": 165.925
+      },
+      "read": {
+        "calls": 95,
+        "thread_cpu_ms": 366.664,
+        "wall_ms": 370.476
+      }
+    },
+    "timing_B_updated": {
+      "whole": {
+        "calls": 97,
+        "thread_cpu_ms": 31.494,
+        "wall_ms": 32.035
+      },
+      "rect": {
+        "calls": 220,
+        "thread_cpu_ms": 211.456,
+        "wall_ms": 222.294
+      },
+      "read": {
+        "calls": 95,
+        "thread_cpu_ms": 363.762,
+        "wall_ms": 363.743
+      }
+    },
+    "timing_B_repeat": {
+      "whole": {
+        "calls": 97,
+        "thread_cpu_ms": 33.748,
+        "wall_ms": 35.073
+      },
+      "rect": {
+        "calls": 220,
+        "thread_cpu_ms": 67.447,
+        "wall_ms": 68.39
+      },
+      "read": {
+        "calls": 95,
+        "thread_cpu_ms": 340.833,
+        "wall_ms": 340.809
+      }
+    },
+    "timing_A_prev": {
+      "whole": {
+        "calls": 375,
+        "thread_cpu_ms": 24.3,
+        "wall_ms": 24.332
+      },
+      "read": {
+        "calls": 79,
+        "thread_cpu_ms": 98.183,
+        "wall_ms": 98.166
+      }
+    },
+    "timing_A_repeat": {
+      "whole": {
+        "calls": 375,
+        "thread_cpu_ms": 18.95,
+        "wall_ms": 19.101
+      },
+      "read": {
+        "calls": 79,
+        "thread_cpu_ms": 94.14,
+        "wall_ms": 94.123
+      }
+    }
+  },
+  "limits": "本机驱动、测试程序与临时插桩仅在忽略目录内。B 有头两版均额外链接调用 TVPSetModalDialogsSuppressed(true) 的测试对象，绕过启动提示，不验证原生对话框。wall_s 从创建客户端到最后一次推进结束，cpu_s 为进程及采样子进程 user+system，含退出、末帧观察等。ms_frame 为最后 600 帧平均墙钟毫秒。peak_MiB 取 ru_maxrss，rss_MiB 为追加阶段每 100 帧采集的六个进程 RSS 的中位数，end_MiB 为该阶段尾值。系统内存压力和窗口调度会影响结果，旧版 A 第一轮有头和第二轮无头末尾与试验编译短时重叠。A 窗口动画帧有波动。未覆盖其它平台与长期运行。 timing_A（只到第 840 帧）、timing_B（到第 2000 帧）是额外无头单次插桩，prev 为旧版、updated 为每次申请临时缓冲的中间试验、repeat 为最终首传临时缓冲和脏区复用方案。whole 从 EnsureCpu 之后到整层上传函数返回，rect 为 UploadRectFromSoftware，read 为 SyncRects，记录调用线程 CPU 和墙钟，计时结束后写日志。"
+}

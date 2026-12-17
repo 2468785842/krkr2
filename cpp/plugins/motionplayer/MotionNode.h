@@ -138,6 +138,27 @@ namespace motion::detail {
         std::vector<std::uint32_t> sdl3ShapeIndices;
         double sdl3AnchorX = 0.0;
         double sdl3AnchorY = 0.0;
+        // Last owned-icon surface mesh result. Later phases overwrite
+        // meshControlPoints/vertices each frame, so the cache owns a copy and
+        // restores it only when the complete chain state is bit-identical.
+        bool sdl3MeshCacheValid = false;
+        std::uint64_t sdl3MeshCacheSignature = 0;
+        int sdl3MeshCacheDivision = -1;
+        bool sdl3MeshCacheActive = false;
+        int sdl3MeshCacheDivX = 0;
+        int sdl3MeshCacheDivY = 0;
+        std::array<float, 8> sdl3MeshCacheVertices{};
+        std::vector<float> sdl3MeshCachePoints;
+        // Parsed "blank/w:h:ox:oy" surface rectangle, cached by source text.
+        // Frame interpolation can rewrite the active source, so equality of
+        // the original string is the invalidation key.
+        mutable std::string sdl3BlankRectKey;
+        mutable bool sdl3BlankRectValid = false;
+        mutable bool sdl3BlankRectCached = false;
+        mutable float sdl3BlankRectWidth = 0.0f;
+        mutable float sdl3BlankRectHeight = 0.0f;
+        mutable float sdl3BlankRectOriginX = 0.0f;
+        mutable float sdl3BlankRectOriginY = 0.0f;
 
         // emoteEdit PSB dict reference (node+1980, sub_6B3C78 at 0x6B3D48)
         std::shared_ptr<const PSB::PSBDictionary> emoteEditDict;

@@ -493,6 +493,19 @@ class GpuAuthorityProbeTest(unittest.TestCase):
                "uploadSizes=lt16k:15134,16-64k:192,ge4m:0 "
                "readbackSizes=lt16k:29408,1m-4m:3227,ge4m:0")
 
+    def test_area_cache_and_draw_batch_counts(self):
+        old = gpu_authority_probe.parse_stats_summary([self.SUMMARY])
+        current = gpu_authority_probe.parse_stats_summary([
+            self.SUMMARY + " areaHits=0 areaMisses=2 batchDraws=33 batchSubmits=2"
+            " passStarts=5 passReuses=4 pipelineHits=7 pipelineBuilds=3"
+        ])
+        for key, value in (("areaHits", 0), ("areaMisses", 2),
+                           ("batchDraws", 33), ("batchSubmits", 2),
+                           ("passStarts", 5), ("passReuses", 4),
+                           ("pipelineHits", 7), ("pipelineBuilds", 3)):
+            self.assertIsNone(old[key])
+            self.assertEqual(current[key], value)
+
     def test_stats_summary_keeps_the_last_line_and_canonical_fields(self):
         stats = gpu_authority_probe.parse_stats_summary([
             "[gpu-stats] uploads=200 bytes=3MB static=0 1280x720",

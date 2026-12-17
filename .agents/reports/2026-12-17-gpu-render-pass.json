@@ -1,0 +1,394 @@
+{
+  "date": "2026-12-17",
+  "source_commit": "fa6feb0d9c85b94c8fb11c3eccd1da765d2837ec",
+  "reference_commit": "fa6feb0d9c85b94c8fb11c3eccd1da765d2837ec",
+  "state": "dirty working tree",
+  "scope": "同一工作树渲染通道与管线缓存改动前后各两轮。A 为 1280×720、seed 0、840 帧，B 为 1920×1080、seed 123、1400 帧。按 steps.json 执行 step、click、click_layer、eval，首场景后再推进 600 帧。均用独立空存档副本。首场景与末尾取引擎帧哈希，有头另取末尾 target=window BMP。真实窗口与无头均用虚拟时钟。",
+  "environment": {
+    "os": "macOS 26.5.1 arm64",
+    "cpu": "Apple M3",
+    "compiler": "Apple clang 17.0.0",
+    "cmake": "4.1.1",
+    "build": "Release, Metal, Tracy OFF, KRKR2_GPU_STATS=1",
+    "sha256": {
+      "old": "3bba9d07a66611c4fc913b6b30fa9811c125839bc2171e8b05268961e340224f",
+      "new": "c1501d5b11ee98ea4cb3868d82a5df57afead3aad07e03faf2e70e4dad0ed63b",
+      "B_window_old": "b100cd26167e9e1e369c540bcd66c34fe0ec1d335ee451dfc7ce474752fe48a9",
+      "B_window_new": "2f7fd73e71283940816f10974234ce95ac4cf04c42adcbd9bdad69e832e7b891"
+    }
+  },
+  "commands": [
+    "cmake --build out/macos/release --target krkr2 sdlgpu_tests -j 6",
+    "ctest --test-dir out/macos/release -R 'draw pass reuse|Area pipeline cache|sdlgpu_single_process' --output-on-failure --no-tests=error",
+    "ctest --test-dir out/macos/release -R '.*-runtime$' --output-on-failure --no-tests=error",
+    "cd out/pair && bash bench <LABEL> <ENGINE>",
+    "cd out/pair && bash windowA <LABEL> <ENGINE>",
+    "cd out/pair && bash windowB <LABEL> <WINDOW_TEST_ENGINE>",
+    "python3.13 -m unittest discover -s tests/python/smoke -p test_trace_tools.py"
+  ],
+  "results": {
+    "a_headless": {
+      "old": [
+        {
+          "wall_s": 36.99,
+          "cpu_s": 34.377,
+          "ms_frame": 34.543,
+          "peak_MiB": 536.28,
+          "rss_MiB": 534.47,
+          "end_MiB": 535.66,
+          "uploads": 375,
+          "upload_KiB": 60000,
+          "reads": 88,
+          "frame_hash": "15920959281984268829",
+          "first_mark_s": 0.78,
+          "scene_hash": "5288060988892907381"
+        },
+        {
+          "wall_s": 37.056,
+          "cpu_s": 34.181,
+          "ms_frame": 34.602,
+          "peak_MiB": 538.45,
+          "rss_MiB": 536.66,
+          "end_MiB": 537.83,
+          "uploads": 375,
+          "upload_KiB": 60000,
+          "reads": 88,
+          "frame_hash": "8102565089383277310",
+          "first_mark_s": 0.762,
+          "scene_hash": "5288060988892907381"
+        }
+      ],
+      "new": [
+        {
+          "wall_s": 36.357,
+          "cpu_s": 28.014,
+          "ms_frame": 34.043,
+          "peak_MiB": 534.33,
+          "rss_MiB": 533.12,
+          "end_MiB": 534.3,
+          "uploads": 375,
+          "upload_KiB": 60000,
+          "reads": 88,
+          "frame_hash": "15920959281984268829",
+          "first_mark_s": 0.737,
+          "scene_hash": "5288060988892907381",
+          "passStarts": 161770,
+          "passReuses": 7726,
+          "pipelineBuilds": 4,
+          "pipelineHits": 97718
+        },
+        {
+          "wall_s": 37.081,
+          "cpu_s": 28.291,
+          "ms_frame": 34.855,
+          "peak_MiB": 538.34,
+          "rss_MiB": 536.44,
+          "end_MiB": 537.62,
+          "uploads": 375,
+          "upload_KiB": 60000,
+          "reads": 88,
+          "frame_hash": "15920959281984268829",
+          "first_mark_s": 0.742,
+          "scene_hash": "5288060988892907381",
+          "passStarts": 161769,
+          "passReuses": 7714,
+          "pipelineBuilds": 4,
+          "pipelineHits": 97705
+        }
+      ]
+    },
+    "a_window": {
+      "old": [
+        {
+          "wall_s": 49.797,
+          "cpu_s": 57.152,
+          "ms_frame": 46.863,
+          "peak_MiB": 578.19,
+          "rss_MiB": 553.29,
+          "end_MiB": 554.41,
+          "uploads": 375,
+          "upload_KiB": 60000,
+          "reads": 103,
+          "frame_hash": "15699314434103763427",
+          "first_mark_s": 2.286,
+          "scene_hash": "10189767005008257109",
+          "bmp": "a7c1c6ce1557960d2b3a2e4ee52f3f00fcafdd6999de4ccfdc6678d37ccb6c60"
+        },
+        {
+          "wall_s": 48.509,
+          "cpu_s": 55.742,
+          "ms_frame": 44.713,
+          "peak_MiB": 578.02,
+          "rss_MiB": 553.02,
+          "end_MiB": 554.23,
+          "uploads": 375,
+          "upload_KiB": 60000,
+          "reads": 103,
+          "frame_hash": "17599864011130086167",
+          "first_mark_s": 2.274,
+          "scene_hash": "16841485678311057451",
+          "bmp": "eff4a4681cf9049830fbf28198f3daab48268dff09677f505db1d6ddeb704dd7"
+        }
+      ],
+      "new": [
+        {
+          "wall_s": 48.561,
+          "cpu_s": 55.574,
+          "ms_frame": 45.672,
+          "peak_MiB": 551.48,
+          "rss_MiB": 549.66,
+          "end_MiB": 449.92,
+          "uploads": 375,
+          "upload_KiB": 60000,
+          "reads": 105,
+          "frame_hash": "3663416726654766595",
+          "first_mark_s": 2.308,
+          "scene_hash": "6390928782592202459",
+          "bmp": "fac1b69024ef30e99e7364effa2d64a9a483d45d2883f4729e143465d4ced5ac",
+          "passStarts": 161774,
+          "passReuses": 7711,
+          "pipelineBuilds": 4,
+          "pipelineHits": 97707
+        },
+        {
+          "wall_s": 47.986,
+          "cpu_s": 55.055,
+          "ms_frame": 44.962,
+          "peak_MiB": 552.39,
+          "rss_MiB": 549.67,
+          "end_MiB": 451.03,
+          "uploads": 375,
+          "upload_KiB": 60000,
+          "reads": 112,
+          "frame_hash": "15920959281984268829",
+          "first_mark_s": 2.272,
+          "scene_hash": "5288060988892907381",
+          "bmp": "d0af24e9dc1d6c6f91ddd2e2654dda26a97e9d989e00aa6c19a17f89755f28a2",
+          "passStarts": 161766,
+          "passReuses": 7694,
+          "pipelineBuilds": 4,
+          "pipelineHits": 97682
+        }
+      ]
+    },
+    "b_headless": {
+      "old": [
+        {
+          "wall_s": 9.948,
+          "cpu_s": 8.719,
+          "ms_frame": 0.93,
+          "peak_MiB": 1644.73,
+          "rss_MiB": 1613.45,
+          "end_MiB": 1642.33,
+          "uploads": 317,
+          "upload_KiB": 2000746,
+          "reads": 133,
+          "frame_hash": "14518414509201310327",
+          "first_mark_s": 2.183,
+          "scene_hash": "16776524522873308511"
+        },
+        {
+          "wall_s": 8.994,
+          "cpu_s": 8.575,
+          "ms_frame": 0.907,
+          "peak_MiB": 1619.8,
+          "rss_MiB": 1588.93,
+          "end_MiB": 1617.27,
+          "uploads": 317,
+          "upload_KiB": 2000746,
+          "reads": 133,
+          "frame_hash": "14518414509201310327",
+          "first_mark_s": 1.25,
+          "scene_hash": "16776524522873308511"
+        }
+      ],
+      "new": [
+        {
+          "wall_s": 9.825,
+          "cpu_s": 7.998,
+          "ms_frame": 0.822,
+          "peak_MiB": 1772.12,
+          "rss_MiB": 1759.05,
+          "end_MiB": 1759.12,
+          "uploads": 317,
+          "upload_KiB": 2000746,
+          "reads": 133,
+          "frame_hash": "14518414509201310327",
+          "first_mark_s": 2.308,
+          "scene_hash": "16776524522873308511",
+          "passStarts": 11230,
+          "passReuses": 3602,
+          "pipelineBuilds": 7,
+          "pipelineHits": 14360
+        },
+        {
+          "wall_s": 8.777,
+          "cpu_s": 7.985,
+          "ms_frame": 0.84,
+          "peak_MiB": 1746.83,
+          "rss_MiB": 1666.9,
+          "end_MiB": 1666.95,
+          "uploads": 317,
+          "upload_KiB": 2000746,
+          "reads": 133,
+          "frame_hash": "14518414509201310327",
+          "first_mark_s": 1.276,
+          "scene_hash": "16776524522873308511",
+          "passStarts": 11230,
+          "passReuses": 3602,
+          "pipelineBuilds": 7,
+          "pipelineHits": 14360
+        }
+      ]
+    },
+    "b_window": {
+      "old": [
+        {
+          "wall_s": 25.006,
+          "cpu_s": 12.02,
+          "ms_frame": 5.74,
+          "peak_MiB": 1871.06,
+          "rss_MiB": 1642.62,
+          "end_MiB": 1625.34,
+          "uploads": 319,
+          "upload_KiB": 2001650,
+          "reads": 137,
+          "frame_hash": "4088340061215807531",
+          "first_mark_s": 2.625,
+          "scene_hash": "5345166982917778771",
+          "bmp": "a800293ee15e15aa847d0e516fc10777bcd5308d5345c6bcdb83903b10c23eb7"
+        },
+        {
+          "wall_s": 24.357,
+          "cpu_s": 12.094,
+          "ms_frame": 5.733,
+          "peak_MiB": 1760.25,
+          "rss_MiB": 1577.8,
+          "end_MiB": 1577.73,
+          "uploads": 319,
+          "upload_KiB": 2001650,
+          "reads": 137,
+          "frame_hash": "4088340061215807531",
+          "first_mark_s": 1.927,
+          "scene_hash": "5345166982917778771",
+          "bmp": "a800293ee15e15aa847d0e516fc10777bcd5308d5345c6bcdb83903b10c23eb7"
+        }
+      ],
+      "new": [
+        {
+          "wall_s": 25.14,
+          "cpu_s": 11.371,
+          "ms_frame": 5.735,
+          "peak_MiB": 1559.03,
+          "rss_MiB": 1495.04,
+          "end_MiB": 1495.08,
+          "uploads": 319,
+          "upload_KiB": 2001650,
+          "reads": 137,
+          "frame_hash": "4088340061215807531",
+          "first_mark_s": 2.745,
+          "scene_hash": "5345166982917778771",
+          "bmp": "a800293ee15e15aa847d0e516fc10777bcd5308d5345c6bcdb83903b10c23eb7",
+          "passStarts": 11471,
+          "passReuses": 3838,
+          "pipelineBuilds": 7,
+          "pipelineHits": 14838
+        },
+        {
+          "wall_s": 24.337,
+          "cpu_s": 11.278,
+          "ms_frame": 5.732,
+          "peak_MiB": 1975.19,
+          "rss_MiB": 1942.16,
+          "end_MiB": 1942.2,
+          "uploads": 319,
+          "upload_KiB": 2001650,
+          "reads": 137,
+          "frame_hash": "4088340061215807531",
+          "first_mark_s": 1.874,
+          "scene_hash": "5345166982917778771",
+          "bmp": "a800293ee15e15aa847d0e516fc10777bcd5308d5345c6bcdb83903b10c23eb7",
+          "passStarts": 11471,
+          "passReuses": 3838,
+          "pipelineBuilds": 7,
+          "pipelineHits": 14838
+        }
+      ]
+    }
+  },
+  "limits": "本机驱动、测试程序与临时插桩仅在忽略目录内。B 有头两版均额外链接调用 TVPSetModalDialogsSuppressed(true) 的测试对象，绕过启动提示，不验证原生对话框。wall_s 从创建客户端到最后一次推进结束，cpu_s 为进程及采样子进程 user+system，含退出、末帧观察等。ms_frame 为最后 600 帧平均墙钟毫秒。peak_MiB 取 ru_maxrss，rss_MiB 为追加阶段每 100 帧采集的六个进程 RSS 的中位数，end_MiB 为该阶段尾值。系统内存压力和窗口调度会影响结果，前后分时采集，每组两轮，非交错运行。A 窗口动画帧有波动。未覆盖其它平台与长期运行。",
+  "averages": {
+    "a_headless": {
+      "old": {
+        "wall_s": 37.023,
+        "cpu_s": 34.279,
+        "ms_frame": 34.5725,
+        "peak_MiB": 537.365,
+        "rss_MiB": 535.565,
+        "end_MiB": 536.745
+      },
+      "new": {
+        "wall_s": 36.719,
+        "cpu_s": 28.1525,
+        "ms_frame": 34.449,
+        "peak_MiB": 536.335,
+        "rss_MiB": 534.78,
+        "end_MiB": 535.96
+      }
+    },
+    "a_window": {
+      "old": {
+        "wall_s": 49.153,
+        "cpu_s": 56.447,
+        "ms_frame": 45.788,
+        "peak_MiB": 578.105,
+        "rss_MiB": 553.155,
+        "end_MiB": 554.32
+      },
+      "new": {
+        "wall_s": 48.2735,
+        "cpu_s": 55.3145,
+        "ms_frame": 45.317,
+        "peak_MiB": 551.935,
+        "rss_MiB": 549.665,
+        "end_MiB": 450.475
+      }
+    },
+    "b_headless": {
+      "old": {
+        "wall_s": 9.471,
+        "cpu_s": 8.647,
+        "ms_frame": 0.9185,
+        "peak_MiB": 1632.265,
+        "rss_MiB": 1601.19,
+        "end_MiB": 1629.8
+      },
+      "new": {
+        "wall_s": 9.301,
+        "cpu_s": 7.9915,
+        "ms_frame": 0.831,
+        "peak_MiB": 1759.475,
+        "rss_MiB": 1712.975,
+        "end_MiB": 1713.035
+      }
+    },
+    "b_window": {
+      "old": {
+        "wall_s": 24.6815,
+        "cpu_s": 12.057,
+        "ms_frame": 5.7365,
+        "peak_MiB": 1815.655,
+        "rss_MiB": 1610.21,
+        "end_MiB": 1601.535
+      },
+      "new": {
+        "wall_s": 24.7385,
+        "cpu_s": 11.3245,
+        "ms_frame": 5.7335,
+        "peak_MiB": 1767.11,
+        "rss_MiB": 1718.6,
+        "end_MiB": 1718.64
+      }
+    }
+  }
+}

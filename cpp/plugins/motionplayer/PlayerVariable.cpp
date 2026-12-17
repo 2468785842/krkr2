@@ -6,6 +6,7 @@
 #include "ncbind.hpp"
 
 #include <algorithm>
+#include <string_view>
 
 using namespace motion::internal;
 
@@ -41,14 +42,6 @@ namespace {
         return parts;
     }
 
-    bool parameterIdMatchesLabelLike_0x6D0BF4(
-        const motion::detail::MotionParameterEntry &entry,
-        const ParameterLabelParts &parts) {
-        return !entry.id.empty() &&
-            (entry.id == parts.full ||
-             (!parts.suffix.empty() && entry.id == parts.suffix));
-    }
-
     double normalizeParameterValueLike_0x6B1718(
         const motion::detail::MotionParameterEntry &entry, double rawValue) {
         const double range = entry.rangeEnd - entry.rangeBegin;
@@ -64,11 +57,16 @@ namespace {
         return (value - entry.rangeBegin) * entry.rangeScale;
     }
 
-    void bindParameterEntriesLike_0x6C4668(
+    void bindParameterEntriesViewLike_0x6C4668(
         std::vector<motion::detail::MotionParameterEntry> &entries,
-        const ParameterLabelParts &parts, int mode, double rawValue) {
+        std::string_view full, std::string_view suffix, int mode,
+        double rawValue) {
         for(auto &entry : entries) {
-            if(!parameterIdMatchesLabelLike_0x6D0BF4(entry, parts)) {
+            if(entry.id.empty()) {
+                continue;
+            }
+            const std::string_view id(entry.id);
+            if(id != full && (suffix.empty() || id != suffix)) {
                 continue;
             }
             entry.value = normalizeParameterValueLike_0x6B1718(entry, rawValue);
@@ -302,25 +300,34 @@ namespace motion {
         if(!_runtime || label.empty()) {
             return;
         }
-
-        const auto parts = splitParameterLabelLike_0x6D0BF4(label);
-        bindParameterEntriesLike_0x6C4668(_runtime->parameterEntries, parts,
-                                          mode, value);
-
-        for(auto &node : _runtime->nodes) {
-            if(node.nodeType == 3) {
-                if(auto *child = node.getChildPlayer()) {
-                    child->bindParameterValueLike_0x6C4668(label, mode, value);
-                }
-            } else if(node.nodeType == 4) {
-                for(int i = 0; i < node.getParticleCount(); ++i) {
-                    if(auto *child = node.getParticleChild(i)) {
-                        child->bindParameterValueLike_0x6C4668(label, mode,
-                                                               value);
+        const std::string_view full(label);
+        std::string_view suffix;
+        const size_t scopePos = full.rfind("::");
+        if(scopePos != std::string_view::npos) {
+            suffix = full.substr(scopePos + 2);
+        } else {
+            const size_t slashPos = full.rfind('/');
+            if(slashPos != std::string_view::npos) {
+                suffix = full.substr(slashPos + 1);
+            }
+        }
+        const auto bindTree = [&](auto &&self, Player *player) -> void {
+            if(!player || !player->_runtime) {
+                return;
+            }
+            bindParameterEntriesViewLike_0x6C4668(
+                player->_runtime->parameterEntries, full, suffix, mode, value);
+            for(auto &node : player->_runtime->nodes) {
+                if(node.nodeType == 3) {
+                    self(self, node.getChildPlayer());
+                } else if(node.nodeType == 4) {
+                    for(int i = 0; i < node.getParticleCount(); ++i) {
+                        self(self, node.getParticleChild(i));
                     }
                 }
             }
-        }
+        };
+        bindTree(bindTree, this);
     }
 
     void Player::syncParameterEntriesFromVariablesLike_sdl3() {

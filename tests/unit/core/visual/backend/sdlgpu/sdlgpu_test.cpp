@@ -4333,6 +4333,123 @@ TEST_CASE("area resampling matches krkr::imageops::Resize(Area)") {
     }
 }
 
+TEST_CASE("area weights reuse cropped axes but distinguish rounding modes") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    CHECK(areaResampleMaxDelta(f.Device, kAreaCases[0]) == 0);
+    const auto first = SnapshotTransferStats();
+    CHECK(areaResampleMaxDelta(f.Device, kAreaCases[1]) == 0);
+    CHECK(SnapshotTransferStats().areaHits == first.areaHits + 2);
+    // X 仍是 8→4，但 Y 非整数倍使两轴都改用浮点权重。
+    const AreaCase mixed{ "mixed", 8, 7, 0, 0, 8, 7, 4, 3 };
+    CHECK(areaResampleMaxDelta(f.Device, mixed) == 0);
+    CHECK(SnapshotTransferStats().areaMisses == first.areaMisses + 2);
+    CHECK(areaResampleMaxDelta(f.Device, kAreaCases[0]) == 0);
+    CHECK(SnapshotTransferStats().areaHits == first.areaHits + 4);
+}
+
+TEST_CASE("draw batches preserve order across readback and scope exit") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    LocalTexture soft(4, 4, std::vector<uint8_t>(64, 0));
+    HybridTexture dst(f.Device, &soft);
+    REQUIRE(dst.EnsureGpu());
+    LocalTexture copySoft(4, 4, std::vector<uint8_t>(64, 0));
+    HybridTexture copy(f.Device, &copySoft);
+    REQUIRE(copy.EnsureGpu());
+    const auto before = SnapshotTransferStats();
+    {
+        DrawBatchScope batch;
+        REQUIRE(f.Device.FillRect(*dst.Gpu(), 0, 0, 4, 4, 0xff112233));
+        REQUIRE(f.Device.FillRect(*dst.Gpu(), 1, 1, 2, 2, 0xff445566));
+        REQUIRE(f.Device.CopyRect(*copy.Gpu(), *dst.Gpu(), 0, 0, 4, 4, 0, 0, 4,
+                                  4, true, false, false));
+        copy.MarkGpuModified();
+        dst.MarkGpuModified();
+        CHECK(SnapshotTransferStats().batchSubmits == before.batchSubmits);
+        REQUIRE(dst.SyncToSoftware());
+        CHECK(SnapshotTransferStats().batchSubmits == before.batchSubmits + 1);
+        auto *row = static_cast<const uint8_t *>(dst.GetScanLineForRead(1));
+        REQUIRE(row[0] == 0x33);
+        REQUIRE(row[4] == 0x66);
+        for(int i = 0; i < 33; ++i)
+            REQUIRE(f.Device.FillRect(*dst.Gpu(), 0, 0, 4, 4, 0xff000000u + i));
+        dst.MarkGpuModified();
+        CHECK(SnapshotTransferStats().batchSubmits == before.batchSubmits + 2);
+    }
+    CHECK(SnapshotTransferStats().batchSubmits == before.batchSubmits + 3);
+    REQUIRE(dst.SyncToSoftware());
+    REQUIRE(copy.SyncToSoftware());
+    CHECK(static_cast<const uint8_t *>(copy.GetScanLineForRead(1))[4] == 0x66);
+    CHECK(static_cast<const uint8_t *>(dst.GetScanLineForRead(0))[0] == 32);
+}
+
+TEST_CASE("draw pass reuse preserves pixels across clears and target changes") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    LocalTexture a(4, 4, std::vector<uint8_t>(64, 0));
+    LocalTexture b(4, 4, std::vector<uint8_t>(64, 0x77));
+    HybridTexture dst(f.Device, &a), src(f.Device, &b);
+    REQUIRE(dst.EnsureGpu());
+    REQUIRE(src.EnsureGpu());
+    const auto start = SnapshotTransferStats();
+    DrawBatchScope batch;
+    REQUIRE(f.Device.FillRect(*dst.Gpu(), 0, 0, 4, 4, 0xff112233));
+    REQUIRE(f.Device.FillRect(*dst.Gpu(), 1, 0, 1, 1, 0xff445566));
+    REQUIRE(f.Device.FillRect(*dst.Gpu(), 2, 0, 1, 1, 0xff778899));
+    for(int y = 0; y < 2; ++y)
+        REQUIRE(f.Device.CopyRect(*dst.Gpu(), *src.Gpu(), 0, 0, 1, 1, 3, y, 1,
+                                  1, false, false, false));
+    const auto merged = SnapshotTransferStats();
+    CHECK(merged.passStarts == start.passStarts + 1);
+    CHECK(merged.passReuses == start.passReuses + 4);
+    CHECK(merged.pipelineBuilds == start.pipelineBuilds + 2);
+    CHECK(merged.pipelineHits == start.pipelineHits + 2);
+    REQUIRE(f.Device.FillRect(*src.Gpu(), 0, 0, 1, 1, 0xff010203));
+    REQUIRE(f.Device.FillRect(*src.Gpu(), 0, 0, 4, 4, 0xffabcdef));
+    CHECK(SnapshotTransferStats().passStarts == merged.passStarts + 2);
+    dst.MarkGpuModified();
+    src.MarkGpuModified();
+    REQUIRE(dst.SyncToSoftware());
+    auto *row = static_cast<const uint8_t *>(dst.GetScanLineForRead(0));
+    CHECK(row[0] == 0x33);
+    CHECK(row[4] == 0x66);
+    CHECK(row[8] == 0x99);
+    CHECK(row[12] == 0x77);
+    CHECK(row[15] == 0xff);
+    REQUIRE(f.Device.FillRect(*src.Gpu(), 1, 0, 1, 1, 0xff445566));
+    CHECK(SnapshotTransferStats().passStarts == merged.passStarts + 3);
+    src.MarkGpuModified();
+    REQUIRE(src.SyncToSoftware());
+    row = static_cast<const uint8_t *>(src.GetScanLineForRead(0));
+    CHECK(row[0] == 0xef);
+    CHECK(row[4] == 0x66);
+}
+
+TEST_CASE("Area pipeline cache follows device lifetime") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    const auto start = SnapshotTransferStats();
+    REQUIRE(areaResampleMaxDelta(f.Device, kAreaCases[0]) == 0);
+    REQUIRE(areaResampleMaxDelta(f.Device, kAreaCases[0]) == 0);
+    CHECK(SnapshotTransferStats().pipelineHits == start.pipelineHits + 2);
+    f.Device.Reset();
+    REQUIRE(f.Device.Create());
+    REQUIRE(areaResampleMaxDelta(f.Device, kAreaCases[0]) == 0);
+    CHECK(SnapshotTransferStats().pipelineBuilds == start.pipelineBuilds + 4);
+}
+
 TEST_CASE("hardware manager takes over Area stretch resampling") {
     using namespace krkr::sdl::gpu;
     ManagerFixture f;

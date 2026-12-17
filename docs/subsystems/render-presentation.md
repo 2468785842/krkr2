@@ -320,7 +320,7 @@ D24S8。macOS M3 上模板自检通过；其他平台需复跑。
 同步；整层只在首传、括号外写扫描线（插件直写安全网）、矩形失效/镜像已释放兜底时发生。当前实现：
 
 - **按需物化与回读**：`HybridTexture::EnsureCpuRect` 按矩形下载；回读走 `SyncRects` 的逐块/同纹理
-  多矩形路径（`DownloadRects`/`DownloadRect`），失败退回逐块重试。插件 staging 接口
+  多矩形路径（`Texture::DownloadRows`），失败退回逐块重试。插件 staging 接口
   `BeginCpuWriteBase`/`EndCpuWriteBase`/`MaterializeCpuReadRect`/`CpuReadBase` 让整层基址写只按
   矩形物化/标脏，纯覆写（`materialize=false`）不读旧像素；`GetMainImagePixelBufferRect` 只物化
   调用方声明的源矩形。**同帧回读批已删除**（t23/F4）：
@@ -332,6 +332,28 @@ D24S8。macOS M3 上模板自检通过；其他平台需复跑。
   `supplyUploadBatches/Items/KB/MaxItems`）；顺序保持"上传先于使用它的绘制"。默认场景平均批量≈1
   （最大的首传尚未批量）。上传批失败后 `Texture::GpuUploadValid()` 为假，下一次 `EnsureGpu` 会整层
   重传（t23/F5 有失败注入单测，13 assertions），不会误用陈旧 GPU 内容。
+- **图层上传与读回**：`SdlGpu.cpp` 中 `HybridTexture::EnsureGpu` 的整层首传和
+  `UploadRectFromSoftware` 的脏区改写共用 `Texture::UploadRows`。按软件纹理逐行读接口与矩形左偏移，
+  直接写入紧凑映射的 SDL 上传缓冲，不再保留线程整图中转区。图层首传后交 SDL 安全回收，
+  仅在后续脏区更新时为该纹理保留可轮换的上传缓冲，避免动画反复分配。
+  资源供给入批时直接按输入 pitch 拷到共享 staging，不能入批时才走镜像回退。原生纹理（如视频）
+  自身的上传缓冲仍保留并轮换。`HybridTexture::SyncRects` 经 `DownloadRows` 把下载结果直接写到
+  软件纹理对应行，不覆盖矩形外的 CPU 新像素。显式下载帧或直接读取 GPU 纹理仍可按需建立镜像。
+  这些改动减少 CPU 复制与常驻分配，传输计数仍按实际 GPU 上传、读回的矩形面积统计。
+- **帧内绘制合批**：`cpp/core/host/app/HostFrame.cpp` 在 `Application->Run()` 外建立
+  `DrawBatchScope`。`SdlGpu.cpp` 在同一线程、同一设备上按原顺序将连续的填充、矩形复制和无模板
+  双采样混合录入同一个命令缓冲，每批最多 32 次操作。同一目标上的连续无模板填充和着色器矩形复制
+  可沿用同一个 render pass，每次重新设置视口、裁剪和绘制参数。全屏清除另起通道，后续绘制可沿用。
+  切换目标、原样拷贝、快照、模板操作、目标销毁或提交批次时结束通道。
+  换设备、供给上传批实际提交、其它独立提交（含读回、呈现）、设备重置及最外层作用域退出时
+  提交已完成的批次。帧外调用仍立即提交。延迟提交失败会记录 SDL 错误，先前已返回的绘制调用
+  无法同步报告该失败。
+- **绘制管线缓存**：设备按灰度目标、混合开关与 alpha 写入缓存填充管线，按混合模式与 alpha
+  写入缓存矩形复制管线。动态模板状态绕过这两组缓存。Area 水平和垂直管线成对创建成功后保留。
+  最近邻采样器在设备内共享，重置设备时释放缓存资源。
+- **Area 权重缓存**：`Device::GetAreaWeight` 按轴各保留 8 张不可变纹理，键为源长度、目标长度和
+  两轴共同决定的整数倍模式。裁剪原点由着色器处理。命中跳过 CPU 建表与上传，未命中在上传成功后
+  轮换替换，由 SDL 延迟回收旧纹理。换表无需等待全设备空闲。中间浮点暂存纹理扩容仍会等待。
 - **CPU 镜像按需释放**：`dropCpuPixels=true` 默认（`KRKR2_GPU_DROP_CPU` 已作废）；GPU 落笔后
   **所有尺寸**的镜像都释放（1MB 阈值已删除），CPU 读时按需下载/按矩形重建（`[gpu-mirror]
   dropped/rebuilt`，`KRKR2_GPU_STATS=1` 时打印）。镜像不是权威，只是读缓存；`Update` 供给路径
@@ -353,7 +375,12 @@ D24S8。macOS M3 上模板自检通过；其他平台需复跑。
 | `readbacks` / `readbackKB` | 全部回读调用与字节 |
 | `rectReadbacks` / `rectReadbackKB` | 其中"只搬子矩形"的次数与字节 |
 | `uploadSizes` / `readbackSizes` | 按尺寸分档：<16KB、16–64KB、64–256KB、256KB–1MB、1–4MB、≥4MB |
-| `snapshots` / `snapshotKB` / `snapshotUs` / `fullSnapshots` / `fullSnapshotKB` / `snapshotAllocs` | 目标快照次数、字节、CPU 提交耗时、整张快照数/字节、快照纹理分配次数 |
+| `areaHits` / `areaMisses` | Area 按轴查表命中与未命中次数，每次成功重采样查两轴；独立权重纹理上传不计入图层上传量 |
+| `passStarts` / `passReuses` | 无模板清屏、填充和着色器矩形复制新开与沿用渲染通道的次数，仅统计上述路径 |
+| `pipelineHits` / `pipelineBuilds` | 上述填充、矩形复制与 Area 管线缓存命中和构建数，Area 每对计两次，不含模板和双采样混合 |
+| `batchDraws` / `batchSubmits` | 进入绘制批的操作数与这些批次的提交尝试数，不含独立命令缓冲 |
+| `snapshots` / `snapshotKB` / `snapshotUs` / `fullSnapshots` / `fullSnapshotKB` / `snapshotAllocs` | 目标快照次数、字节、`MakeSnapshot` 内 CPU 计时（独立路径含自身提交，合批路径只计拷贝编码、提交计入共享批次）、整张快照数/字节、快照纹理分配次数 |
+| `pingPongBlends` | 整目标 destination-reading blend 直接渲染到同尺寸 spare 并交换 GPU 句柄、因而未调用 `MakeSnapshot` 的次数 |
 | `localUploads` / `localKB` | 字形图集等局部 `Update` 的增量上传；与整层/矩形两类不可相加 |
 | `uploadSources` / `readbackSources` | 按 `TransferSource` 归因的上传/回读次数与字节（`name:count/KB,...`） |
 | `presentUploads` | 窗口软件帧上传次数（GPU 呈现路径应为 0） |
@@ -536,6 +563,15 @@ GPU 合成"；唯一 GPU 管理器恒为 true；`IsSoftware()` 也恒为 true（
 `Rect2.zw`，`gpu_blend2.frag` 用 `abs(srcExtent)/dstExt` 算源采样步长；目标 UV 仍按快照纹理
 尺寸换算。用 `textureSize(uDst)` 代替矩形尺寸会把源采到左上角一小块——历史定位见
 [macOS SDL_GPU 稳定化过程记录（archived）](../../.agents/notes/archived/architecture/2026-12-09-macos-gpu-stability.log.md)。
+
+`BlendWithDst`、`BlendWithOverRect` 与 `FillWithDstBlend` 在无模板时把目标区域快照的 GPU copy pass
+和随后双采样混合的 render pass 编进同一个 command buffer，帧内可继续追加后续操作；排队的供给上传先独立落盘，
+保证快照拷贝看到最新的目标内容。模板激活的路径仍分开提交（临时模板管线要等提交后才能释放）。
+合批只减少命令缓冲提交，`snapshots` 次数与拷贝字节不变，快照纹理池和着色器结果也不变。
+当 `BlendWithDst`（无 `over`、无 alpha 阈值丢弃）或 `FillWithDstBlend` 覆盖**整个** RGBA 目标且无模板时，
+改为渲染到同尺寸 ping-pong spare（按精确尺寸保留最多 4 个），绘制入批成功（帧外则提交成功）后交换两张纹理的 GPU 句柄：
+`dst` 保留原逻辑尺寸/CPU 镜像状态，spare 持有旧目标供下一次整目标重写复用。这样省掉一次整目标快照
+拷贝，`pingPongBlends` 计数增加，`snapshots`/`snapshotKB` 不增加；局部矩形和带阈值丢弃的路径仍走快照。
 
 其它已知边界（不修，但不沉默）：
 

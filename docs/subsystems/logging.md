@@ -85,11 +85,15 @@ krkr2 --game /games/example --headless --frames 600 --log-max-size 20 --log-max-
 显式使用脚本 `Debug.startLogToFile()` 或错误处理仍可触发/恢复写入。可用 `-logerror=no` 禁止错误时自动开启，
 或用 `-logerror=clear` 在因错误首次开启时清理。已在记录时重复调用不会再次截断。
 
-`cpp/core/utils/DebugIntf.cpp` 保留脚本日志队列、回调、宿主控制台事件和
-`Debug.logLocation`。开启文件时把重要日志和最近 100 条记录分别回放到文件，
-两段可能包含同一条重要消息。回放不会再次触发脚本事件。普通分类遵循
-`--loglevel` 过滤，脚本 Debug 消息即使被控制台过滤仍写入已开启的文件。
-直接写 stdout、stderr 或 Logcat 的第三方输出不在收集范围内。
+内存日志历史由 `cpp/core/log/TVPLog.cpp` 用 spdlog 的 `log_msg` 与
+`ringbuffer_sink` 记录最近 2048 条日志，并按 `TVPDefaultLogPattern()` 格式化后提供给 `Debug.getLastLog()`
+与 `System.getAboutString()` 的附加日志；Warn 及以上级别单独保留最近 2048 条
+作为重要日志。`cpp/core/utils/DebugIntf.cpp` 只保留脚本回调、宿主控制台事件和
+`Debug.logLocation`，不再自行拼时间或级别标记。开启文件时按记录自身的时间、
+线程、级别和类别回放重要日志与最近 100 条记录，同一记录只写一次，回放不会再次
+触发脚本事件。普通分类遵循 `--loglevel` 过滤，脚本 Debug 消息即使被控制台过滤
+仍写入已开启的文件和历史。直接写 stdout、stderr 或 Logcat 的第三方输出不在
+收集范围内。
 
 `cpp/core/log/TVPFileLog.cpp` 用 UTF-8 纯文本写入 `krkr.console.log`，
 轮转文件从 `krkr.console.1.log` 开始编号。追加时遇到旧版 UTF-16LE BOM，

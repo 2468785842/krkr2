@@ -40,7 +40,7 @@
 | [共享输入状态](subsystems/input-state.md) | 虚拟键、修饰键、指针坐标与提交文本 |
 | [Android SDL3 宿主](subsystems/android-sdl3.md) | Material 启动器、设置、游戏导入与 APK 构建 |
 | [Android 输入桥](subsystems/android-input.md) | 当前 SDL3 文本接线与旧输入桥的历史验证 |
-| [纹理呈现](subsystems/render-presentation.md) | GPU 唯一渲染后端、CPU 保留职责与 17 类拒绝语义、SDL_GPU 合成/呈现（macOS 固定、非 macOS 阻断项）、方法 schema 与双源 SD 跨尺寸、显式物化与 CPU 镜像、供给上传批、模板自检、传输计数（`[gpu-stats]`）、当前基线（`5b5b8e11…`）与历史测量、宿主截图与视频覆盖层 |
+| [纹理呈现](subsystems/render-presentation.md) | GPU 唯一渲染后端、CPU 保留职责与 17 类拒绝语义、SDL_GPU 合成/呈现（macOS 固定、非 macOS 阻断项）、方法 schema 与双源 SD 跨尺寸、显式物化与 CPU 镜像、图层逐行传输、供给上传批、帧内绘制合批与渲染通道合并、管线与 Area 权重缓存、模板自检、传输计数（`[gpu-stats]`）、当前基线（`5b5b8e11…`）与历史测量、宿主截图与视频覆盖层 |
 | [ImageOps](subsystems/imageops.md) | CPU 图像契约、独立测试与微基准 |
 | [macOS 桌面宿主](subsystems/macos-sdl3.md) | SDL3/Cocoa、Metal 呈现、AppKit 对话框和构建运行 |
 

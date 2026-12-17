@@ -1,6 +1,6 @@
-# nekopara-vol0 运行期调用栈、内存与优化方案调查
+# nekopara-vol0 运行期调用栈、内存与优化实施
 
-Status: proposed
+Status: implemented
 
 ## 范围与构建身份
 
@@ -94,32 +94,57 @@ Release `17bdc5a8…` 无采样器附加，持续 4440 帧（240 标题 + 480 + 
 没有一条经过 `krkr2` 引擎帧。结论限定为“未发现引擎代码可达的明确泄漏栈”；Apple 框架根环是否可消不算
 本项目缺陷，leaks 也不覆盖所有非 malloc/内核资源。该诊断模式把物理 footprint 抬到约 963 MB且改变帧哈希，
 只能用于泄漏可达性，不能拿这些 RSS/哈希做性能基线。
-
-## 优化顺序与验收建议
-
-1. **Motion 几何求值（最高优先，风险低到中）。** 在 [Sdl3Surface.h](../../../../cpp/plugins/motionplayer/Sdl3Surface.h)
-   引入每帧每节点构建一次的链求值器：按 `(surface, mask)` 预计算 2×2 线性矩阵（含 sin/cos）与条件项，网格
-   内层只查表做向量乘加；`SurfacePoint` 用可复用 scratch/定长小缓冲，避免每个顶点 malloc/free。再在
-   [PlayerUpdateGeometry.cpp](../../../../cpp/plugins/motionplayer/PlayerUpdateGeometry.cpp) 缓存每节点的 surface
-   类型/尺寸/blank 解析结果与祖先拓扑，复用 `chain/infos` 和锚点求值（勿每节点复制 `anchorChain`/字符串）。
-   `buildSubdivMesh` 独占 25.43% 全段样本（稳态 26.79%），但只能把其中可消除的分配、重复矩阵/三角和元数据
-   作为收益上界，必须扣掉仍需做的向量和 Bezier 运算；先落这些等价改造，再量收益。
-2. **仿射/未变化网格早退（第二批次）。** 在不改变 0.02 判定结果的前提下先由控制网/状态判断是否仿射，避免
-   “先全量展开再丢弃”；shape 与 ownIcon 若用同一网格只求一次；为节点缓存几何签名，仅状态变化才重算。
-   收益取决于本场景实际变形节点比例，先加计数/Tracy 子 zone 再决定是否值得。
-3. **GPU 双采样快照与 blend2（最高收益潜力，风险高）。** 先按 blend 方法名加计数，确认 167,948 次 L4061
-   blend2 和 198,778 次 snapshot 的头部来源；对连续写同一目标、需要读旧目标像素的算子，评估 ping-pong
-   目标（读 scratch、写另一张，省每次整区拷贝）或合批；能用固定管线/单次 shader 表达的不要走双采样。
-   保留局部 region、opacity、alpha 阈值、读回与 GPU-only 契约，禁止以软件回退换速度。验收看 snapshot
-   次数/字节/提交耗时与 `render.gpu.blend2`、驱动线程 self 同降，单看 GPU 时间不够。
-4. **定时器初值与虚拟时钟纪元（低风险启动优化）。** 把 `_timer_idx` 改为首次使用时或时钟切换时按当前
-   虚拟/真实 tick 初始化，并让切换前登记的 timer 重新落桶；不要简单改 headless 起始值为真实 uptime，
-   那会把墙钟依赖带进确定性。验收需覆盖虚拟时钟、真实时钟、一次性/周期 timer；目标消除标题阶段约 3.3 s
-   一次性 CPU，稳态帧率收益为零。当前根因是源码推断，先记录首个 `ProgressAllTimer` 的 `past` 复验。
-5. **内存只做有栈归因的减峰。** 目前无引擎泄漏证据，不盲目调 TJS GC 阈值。先复用第 1 项的临时缓冲并
-   去掉每帧字符串/拓扑重建，观察峰值 387 MB、稳态锯齿是否降低；若仍高，再用 Allocations 的存活栈归因
-   到具体缓存并设上限，验收包含长时 3600+ 帧不单调上涨。
-
-建议实施时从干净/冻结的 Release 快照重新采同场景基线与 A/B（固定 seed、帧数、无 `MALLOC_STACK_LOGGING`）；
-保留同机同构建的相对占比。功能门限至少包含 `motionplayer` 单测、首场景截图/区域哈希或同构建像素 diff、
-GPU fallback 仍为 0、leak 栈无引擎帧；这些是待实施验收项，本轮未修改源码、未验证任何优化后的收益。
+## 已实施的优化
+- **Motion 几何求值**（[Sdl3Surface.h](../../../../cpp/plugins/motionplayer/Sdl3Surface.h)、
+  [PlayerUpdateGeometry.cpp](../../../../cpp/plugins/motionplayer/PlayerUpdateGeometry.cpp)、
+  [MotionNode.h](../../../../cpp/plugins/motionplayer/MotionNode.h)）：新增 `SurfaceChainEvaluator`，对同一
+  renderMethod 链按 `(surface, 5-bit mask)` 缓存线性矩阵（含 sin/cos），`SurfacePoint` 与矩阵缓存按线程复用；
+  `buildSubdivMesh` / `buildRectCorners` 每次只构建一个求值器，圆/点 shape 的 65 个采样共享一个求值器。
+  `updateEmoteSurfaceGeometry` 复用 `chain/infos`，锚点求值临时改根再恢复而不再复制整条 `anchorChain`，
+  source 只持有引用，`blank/w:h:ox:oy` 按 source 文本缓存解析结果，网格直接复用节点缓冲，shape 的
+  8×8 网格在 ownIcon 同 div 时复用。**未实施**控制网仿射早退和控制网/状态签名脏缓存，留作下一批。
+- **GPU 双采样合批**（[SdlGpu.cpp](../../../../cpp/core/visual/backend/sdlgpu/SdlGpu.cpp)、
+  [SdlGpu.h](../../../../cpp/core/visual/backend/sdlgpu/SdlGpu.h)）：`BlendWithDst`、`BlendWithOverRect`、
+  `FillWithDstBlend` 在无模板时先落盘待处理供给上传，再在**同一个 command buffer** 内编码目标区域
+  GPU copy pass 与 `Blend2Draw` render pass，只提交一次；失败取消，模板路径保留原两次提交。快照池与
+  次数/字节未变；`snapshotUs` 只计 `MakeSnapshot` 内耗时（合批时不重复计共享提交），口径已同步
+  [纹理呈现](../../../../docs/subsystems/render-presentation.md)。
+- **定时器纪元**（[TVPTimer.cpp](../../../../cpp/core/utils/impl/TVPTimer.cpp)、
+  [VirtualClock.cpp](../../../../cpp/core/utils/VirtualClock.cpp)）：`_timer_idx` 不再在静态初始化时
+  读取真实时钟；`VirtualClock::Generation()` 在每次 `Enable()` 递增。TVPTimer 首次使用时按当前 tick
+  初始化，纪元变化时清空旧桶、把纪元前已登记且已武装的 timer 按原间隔重新落桶，未武装者不会误触发。
+- **内存减峰**：主要来自上述临时缓冲、字符串/锚点副本和节点网格缓冲复用，以及 GPU 每笔少一个短命
+  command buffer；没有用改 GC 阈值或强制释放掩盖增长。
+## 同机 A/B 复测
+基线为干净 `fa6feb0d` 的 Release 快照（SHA-256 `5c942c4b7766…`），优化版为含以上改动的 Release
+（`87a2fcbd12c8…`），同机同 seed、无 `MALLOC_STACK_LOGGING`，每轮独立 purge savedata。
+| 测量 | 基线 | 优化后 | 变化 |
+|---|---:|---:|---:|
+| 两轮正常推进到 `opening-late` 再额外 300 帧的墙钟 | 43.770 / 43.421 s | 34.052 / 34.082 s | 均值 43.596→34.067 s，**-21.9%** |
+| 其中标题 240 帧墙钟 | 均值 4.507 s | 均值 0.769 s | 少约 3.74 s（-82.9%） |
+| `KRKR2_MOTION_PROFILE=1` 的 avg_progress / avg_draw | 8.603 / 3.668 ms | 6.754 / 3.505 ms | progress **-21.5%**，draw -4.4% |
+| `KRKR2_GPU_STATS=1` 到额外 300 帧的墙钟 | 46.171 s | 35.699 s | **-22.7%**；均 exit 0 |
+| 内置 `snapshotUs` | 7,073,662 µs | 1,273,427 µs | 只作旁证：合批后提交计时归入共享批次 |
+| 持续 4440 帧 RSS | 2 次运行均 exit 0 | 同左 | 见下 |
+`KRKR2_GPU_STATS=1` 的优化版 `snapshots=198762`、`snapshotKB=18576960`、`snapshotAllocs=1`、
+`[gpu-fallback] summary total=0 compose=0`；快照次数/字节与基线的 `198778` / `18573305` 基本相同
+（场景动画存在既有进程间不确定性），合批收益是少提交而非省拷贝。最终 Release 用官方
+`run_steps.py nekopara-vol0 --hash-set hash_gpu --purge-savedata` 复跑 10/10、exit 0、墙钟 20.87 s，
+首场景双立绘/对话框正常。
+长时内存（`ps` RSS，4440 帧）：基线标题 377.2 MiB、首场景 637.5 MiB，稳态峰值 **659.06 MiB**
+（额外 3360 帧），到额外 3420 帧回落到 556.86 MiB，最终 557.70 MiB，墙钟 217.256 s。优化版标题
+379.1 MiB、首场景 640.0 MiB，稳态峰值 **651.94 MiB**（额外 1980 帧），提前到额外 2040 帧回落到
+503.02 MiB，最终 513.75 MiB，墙钟 189.480 s（-12.8%）。峰值降 7.13 MiB（-1.1%，幅度小），首次
+回落后的低点降 53.84 MiB（-9.7%）、终值降 43.95 MiB（-7.9%），且回收早约 1380 帧。此前调查的
+387→97 MB 是另一构建的绝对值，且本机工作树在两次调查之间已有其他提交，只比较这组同基线 A/B。
+## 验证、边界与后续
+- 最终格式化后构建 exit 0；`timer_wheel_tests` 16 断言/2 用例、`motionplayer_blink_tests`
+  6519 断言/63 用例（新增随机多层链逐位对拍旧求值器及 div=2/5/8 网格）、`sdlgpu_tests`
+  12154 断言/180 用例全部通过。新增用例已登记于各自 `CMakeLists.txt` 并经 `ctest -N` 查到。
+- 现有场景的 `opening_hash` / `opening_late_hash` 在重复的基线进程与重复的优化版进程之间都会变化
+  （例如基线两次 `opening_hash` 已不同），属于既有非确定性；因此不拿旧绝对帧哈希作回归门限。
+  本次用同场景墙钟、内置计数、RSS 和单测/截图验证，GPU 算子像素正确性由 180 个设备用例覆盖。
+- **未验证**：真实窗口呈现/音频设备、完整剧情、Windows/Linux/Android 构建；模板激活的 blend2
+  仍走原两提交路径，未做 ping-pong 目标，因而 snapshot 次数/字节未降，流式多笔合批也未做。
+  本轮未重跑 MallocStackLogging 泄漏扫描；内存结果是一次长运行 A/B，峰值小幅下降与回收后低点/
+  终值下降应分开看，不能把 RSS 回落直接称为修复了某个泄漏。
