@@ -75,6 +75,6 @@
     "ui.dialog.patch_failed": "补丁失败，请更新patch.tjs",
     "ui.dialog.browse_patch_lib": "浏览补丁库",
     "ui.dialog.error_title": "发生错误",
-    "ui.error.out_of_memory": "内存不足"
+    "ui.error.out_of_memory": "内存不足（若经常出现此问题，可以试着在选项里限制内存用量）"
   }
 }

@@ -9,7 +9,7 @@
 ## Math.Math（构造函数）
 
 - 类型：构造函数
-- 源码：`cpp/core/tjs2/tjsMath.cpp:118`（BEGIN 在 :114）
+- 源码：`cpp/core/tjs2/tjsMath.cpp:119`（BEGIN 在 :115）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -17,7 +17,7 @@
 ## Math.abs
 
 - 类型：方法，static
-- 源码：`cpp/core/tjs2/tjsMath.cpp:131`（BEGIN 在 :120）
+- 源码：`cpp/core/tjs2/tjsMath.cpp:132`（BEGIN 在 :121）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -25,7 +25,7 @@
 ## Math.acos
 
 - 类型：方法，static
-- 源码：`cpp/core/tjs2/tjsMath.cpp:144`（BEGIN 在 :133）
+- 源码：`cpp/core/tjs2/tjsMath.cpp:145`（BEGIN 在 :134）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -33,7 +33,7 @@
 ## Math.asin
 
 - 类型：方法，static
-- 源码：`cpp/core/tjs2/tjsMath.cpp:157`（BEGIN 在 :146）
+- 源码：`cpp/core/tjs2/tjsMath.cpp:158`（BEGIN 在 :147）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -41,7 +41,7 @@
 ## Math.atan
 
 - 类型：方法，static
-- 源码：`cpp/core/tjs2/tjsMath.cpp:170`（BEGIN 在 :159）
+- 源码：`cpp/core/tjs2/tjsMath.cpp:171`（BEGIN 在 :160）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -49,7 +49,7 @@
 ## Math.atan2
 
 - 类型：方法，static
-- 源码：`cpp/core/tjs2/tjsMath.cpp:183`（BEGIN 在 :172）
+- 源码：`cpp/core/tjs2/tjsMath.cpp:184`（BEGIN 在 :173）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -57,7 +57,7 @@
 ## Math.ceil
 
 - 类型：方法，static
-- 源码：`cpp/core/tjs2/tjsMath.cpp:196`（BEGIN 在 :185）
+- 源码：`cpp/core/tjs2/tjsMath.cpp:197`（BEGIN 在 :186）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -65,7 +65,7 @@
 ## Math.cos
 
 - 类型：方法，static
-- 源码：`cpp/core/tjs2/tjsMath.cpp:367`（BEGIN 在 :356）
+- 源码：`cpp/core/tjs2/tjsMath.cpp:368`（BEGIN 在 :357）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -73,7 +73,7 @@
 ## Math.exp
 
 - 类型：方法，static
-- 源码：`cpp/core/tjs2/tjsMath.cpp:209`（BEGIN 在 :198）
+- 源码：`cpp/core/tjs2/tjsMath.cpp:210`（BEGIN 在 :199）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -81,7 +81,7 @@
 ## Math.floor
 
 - 类型：方法，static
-- 源码：`cpp/core/tjs2/tjsMath.cpp:222`（BEGIN 在 :211）
+- 源码：`cpp/core/tjs2/tjsMath.cpp:223`（BEGIN 在 :212）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -89,7 +89,7 @@
 ## Math.log
 
 - 类型：方法，static
-- 源码：`cpp/core/tjs2/tjsMath.cpp:235`（BEGIN 在 :224）
+- 源码：`cpp/core/tjs2/tjsMath.cpp:236`（BEGIN 在 :225）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -97,7 +97,7 @@
 ## Math.max
 
 - 类型：方法，static
-- 源码：`cpp/core/tjs2/tjsMath.cpp:283`（BEGIN 在 :250）
+- 源码：`cpp/core/tjs2/tjsMath.cpp:284`（BEGIN 在 :251）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -105,7 +105,7 @@
 ## Math.min
 
 - 类型：方法，static
-- 源码：`cpp/core/tjs2/tjsMath.cpp:320`（BEGIN 在 :285）
+- 源码：`cpp/core/tjs2/tjsMath.cpp:321`（BEGIN 在 :286）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -113,7 +113,7 @@
 ## Math.pow
 
 - 类型：方法，static
-- 源码：`cpp/core/tjs2/tjsMath.cpp:248`（BEGIN 在 :237）
+- 源码：`cpp/core/tjs2/tjsMath.cpp:249`（BEGIN 在 :238）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -121,7 +121,7 @@
 ## Math.random
 
 - 类型：方法，static
-- 源码：`cpp/core/tjs2/tjsMath.cpp:328`（BEGIN 在 :322）
+- 源码：`cpp/core/tjs2/tjsMath.cpp:329`（BEGIN 在 :323）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -129,7 +129,7 @@
 ## Math.round
 
 - 类型：方法，static
-- 源码：`cpp/core/tjs2/tjsMath.cpp:341`（BEGIN 在 :330）
+- 源码：`cpp/core/tjs2/tjsMath.cpp:342`（BEGIN 在 :331）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -137,7 +137,7 @@
 ## Math.sin
 
 - 类型：方法，static
-- 源码：`cpp/core/tjs2/tjsMath.cpp:354`（BEGIN 在 :343）
+- 源码：`cpp/core/tjs2/tjsMath.cpp:355`（BEGIN 在 :344）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -145,7 +145,7 @@
 ## Math.sqrt
 
 - 类型：方法，static
-- 源码：`cpp/core/tjs2/tjsMath.cpp:380`（BEGIN 在 :369）
+- 源码：`cpp/core/tjs2/tjsMath.cpp:381`（BEGIN 在 :370）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -153,7 +153,7 @@
 ## Math.tan
 
 - 类型：方法，static
-- 源码：`cpp/core/tjs2/tjsMath.cpp:393`（BEGIN 在 :382）
+- 源码：`cpp/core/tjs2/tjsMath.cpp:394`（BEGIN 在 :383）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -161,7 +161,7 @@
 ## Math.E
 
 - 类型：属性，static
-- 源码：`cpp/core/tjs2/tjsMath.cpp:403`（BEGIN 在 :396）
+- 源码：`cpp/core/tjs2/tjsMath.cpp:404`（BEGIN 在 :397）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -169,7 +169,7 @@
 ## Math.LN10
 
 - 类型：属性，static
-- 源码：`cpp/core/tjs2/tjsMath.cpp:433`（BEGIN 在 :426）
+- 源码：`cpp/core/tjs2/tjsMath.cpp:434`（BEGIN 在 :427）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -177,7 +177,7 @@
 ## Math.LN2
 
 - 类型：属性，static
-- 源码：`cpp/core/tjs2/tjsMath.cpp:442`（BEGIN 在 :435）
+- 源码：`cpp/core/tjs2/tjsMath.cpp:443`（BEGIN 在 :436）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -185,7 +185,7 @@
 ## Math.LOG10E
 
 - 类型：属性，static
-- 源码：`cpp/core/tjs2/tjsMath.cpp:423`（BEGIN 在 :416）
+- 源码：`cpp/core/tjs2/tjsMath.cpp:424`（BEGIN 在 :417）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -193,7 +193,7 @@
 ## Math.LOG2E
 
 - 类型：属性，static
-- 源码：`cpp/core/tjs2/tjsMath.cpp:413`（BEGIN 在 :406）
+- 源码：`cpp/core/tjs2/tjsMath.cpp:414`（BEGIN 在 :407）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -201,7 +201,7 @@
 ## Math.PI
 
 - 类型：属性，static
-- 源码：`cpp/core/tjs2/tjsMath.cpp:451`（BEGIN 在 :444）
+- 源码：`cpp/core/tjs2/tjsMath.cpp:452`（BEGIN 在 :445）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -209,7 +209,7 @@
 ## Math.SQRT1_2
 
 - 类型：属性，static
-- 源码：`cpp/core/tjs2/tjsMath.cpp:461`（BEGIN 在 :454）
+- 源码：`cpp/core/tjs2/tjsMath.cpp:462`（BEGIN 在 :455）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -217,7 +217,7 @@
 ## Math.SQRT2
 
 - 类型：属性，static
-- 源码：`cpp/core/tjs2/tjsMath.cpp:471`（BEGIN 在 :464）
+- 源码：`cpp/core/tjs2/tjsMath.cpp:472`（BEGIN 在 :465）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录

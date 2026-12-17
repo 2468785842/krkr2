@@ -9,7 +9,7 @@
 ## System.System（构造函数）
 
 - 类型：构造函数
-- 源码：`cpp/core/system/SystemIntf.cpp:104`（BEGIN 在 :100）
+- 源码：`cpp/core/system/SystemIntf.cpp:103`（BEGIN 在 :99）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -17,7 +17,7 @@
 ## System.addContinuousHandler
 
 - 类型：方法，static
-- 源码：`cpp/core/system/SystemIntf.cpp:180`（BEGIN 在 :167）
+- 源码：`cpp/core/system/SystemIntf.cpp:177`（BEGIN 在 :164）
 - 状态：未验证
 - 签名（手册）：`addContinuousHandler(callback)`
 - 与原版差异：无记录
@@ -25,7 +25,7 @@
 ## System.assignMessage
 
 - 类型：方法，static
-- 源码：`cpp/core/system/SystemIntf.cpp:304`（BEGIN 在 :288）
+- 源码：`cpp/core/system/SystemIntf.cpp:301`（BEGIN 在 :285）
 - 状态：未验证
 - 签名（手册）：`assignMessage(id, msg)`
 - 与原版差异：无记录
@@ -33,7 +33,7 @@
 ## System.clearGraphicCache
 
 - 类型：方法，static
-- 源码：`cpp/core/system/SystemIntf.cpp:221`（BEGIN 在 :215）
+- 源码：`cpp/core/system/SystemIntf.cpp:218`（BEGIN 在 :212）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -49,7 +49,7 @@
 ## System.createUUID
 
 - 类型：方法，static
-- 源码：`cpp/core/system/SystemIntf.cpp:286`（BEGIN 在 :259）
+- 源码：`cpp/core/system/SystemIntf.cpp:283`（BEGIN 在 :256）
 - 状态：未验证
 - 签名（手册）：`createUUID()`
 - 与原版差异：无记录
@@ -57,7 +57,7 @@
 ## System.doCompact
 
 - 类型：方法，static
-- 源码：`cpp/core/system/SystemIntf.cpp:318`（BEGIN 在 :306）
+- 源码：`cpp/core/system/SystemIntf.cpp:315`（BEGIN 在 :303）
 - 状态：未验证
 - 签名（手册）：`doCompact(level=clAll)`
 - 与原版差异：无记录
@@ -73,7 +73,7 @@
 ## System.exit
 
 - 类型：方法，static
-- 源码：`cpp/core/system/SystemIntf.cpp:134`（BEGIN 在 :122）
+- 源码：`cpp/core/system/SystemIntf.cpp:133`（BEGIN 在 :121）
 - 状态：未验证
 - 签名（手册）：`exit()`
 - 源码还读取了第 1 到第 1 个参数（手册的签名里没有）；是否可用未验证，用前先读源码
@@ -116,7 +116,7 @@
 ## System.inputString
 
 - 类型：方法，static
-- 源码：`cpp/core/system/SystemIntf.cpp:165`（BEGIN 在 :136）
+- 源码：`cpp/core/system/SystemIntf.cpp:162`（BEGIN 在 :135）
 - 状态：未验证
 - 签名（手册）：`inputString(caption, prompt, initialString)`
 - 与原版差异：无记录
@@ -140,7 +140,7 @@
 ## System.removeContinuousHandler
 
 - 类型：方法，static
-- 源码：`cpp/core/system/SystemIntf.cpp:196`（BEGIN 在 :183）
+- 源码：`cpp/core/system/SystemIntf.cpp:193`（BEGIN 在 :180）
 - 状态：未验证
 - 签名（手册）：`removeContinuousHandler(callback)`
 - 与原版差异：无记录
@@ -180,7 +180,7 @@
 ## System.terminate
 
 - 类型：方法，static
-- 源码：`cpp/core/system/SystemIntf.cpp:120`（BEGIN 在 :110）
+- 源码：`cpp/core/system/SystemIntf.cpp:119`（BEGIN 在 :109）
 - 状态：未验证
 - 签名（手册）：`terminate()`
 - 源码还读取了第 1 到第 1 个参数（手册的签名里没有）；是否可用未验证，用前先读源码
@@ -189,7 +189,7 @@
 ## System.toActualColor
 
 - 类型：方法，static
-- 源码：`cpp/core/system/SystemIntf.cpp:213`（BEGIN 在 :199）
+- 源码：`cpp/core/system/SystemIntf.cpp:210`（BEGIN 在 :196）
 - 状态：未验证
 - 签名（手册）：`toActualColor(color)`
 - 与原版差异：无记录
@@ -197,7 +197,7 @@
 ## System.touchImages
 
 - 类型：方法，static
-- 源码：`cpp/core/system/SystemIntf.cpp:257`（BEGIN 在 :224）
+- 源码：`cpp/core/system/SystemIntf.cpp:254`（BEGIN 在 :221）
 - 状态：未验证
 - 签名（手册）：`touchImages(storages, limitbytes=0, timeout=0)`
 - 与原版差异：无记录
@@ -253,7 +253,7 @@
 ## System.drawThreadNum
 
 - 类型：属性，static
-- 源码：`cpp/core/system/SystemIntf.cpp:418`（BEGIN 在 :412）
+- 源码：`cpp/core/system/SystemIntf.cpp:415`（BEGIN 在 :409）
 - 状态：未验证
 - 属性（手册）：Systemクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -261,7 +261,7 @@
 ## System.eventDisabled
 
 - 类型：属性，static
-- 源码：`cpp/core/system/SystemIntf.cpp:356`（BEGIN 在 :350）
+- 源码：`cpp/core/system/SystemIntf.cpp:353`（BEGIN 在 :347）
 - 状态：未验证
 - 属性（手册）：Systemクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -269,7 +269,7 @@
 ## System.exeBits
 
 - 类型：属性，static
-- 源码：`cpp/core/system/SystemIntf.cpp:442`（BEGIN 在 :430）
+- 源码：`cpp/core/system/SystemIntf.cpp:439`（BEGIN 在 :427）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -293,7 +293,7 @@
 ## System.exitOnNoWindowStartup
 
 - 类型：属性，static
-- 源码：`cpp/core/system/SystemIntf.cpp:466`（BEGIN 在 :460）
+- 源码：`cpp/core/system/SystemIntf.cpp:463`（BEGIN 在 :457）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -301,7 +301,7 @@
 ## System.exitOnWindowClose
 
 - 类型：属性，static
-- 源码：`cpp/core/system/SystemIntf.cpp:404`（BEGIN 在 :398）
+- 源码：`cpp/core/system/SystemIntf.cpp:401`（BEGIN 在 :395）
 - 状态：未验证
 - 属性（手册）：Systemクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -309,7 +309,7 @@
 ## System.graphicCacheLimit
 
 - 类型：属性，static
-- 源码：`cpp/core/system/SystemIntf.cpp:370`（BEGIN 在 :364）
+- 源码：`cpp/core/system/SystemIntf.cpp:367`（BEGIN 在 :361）
 - 状态：未验证
 - 属性（手册）：Systemクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -317,7 +317,7 @@
 ## System.osBits
 
 - 类型：属性，static
-- 源码：`cpp/core/system/SystemIntf.cpp:452`（BEGIN 在 :445）
+- 源码：`cpp/core/system/SystemIntf.cpp:449`（BEGIN 在 :442）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -325,7 +325,7 @@
 ## System.osName
 
 - 类型：属性，static
-- 源码：`cpp/core/system/SystemIntf.cpp:390`（BEGIN 在 :383）
+- 源码：`cpp/core/system/SystemIntf.cpp:387`（BEGIN 在 :380）
 - 状态：未验证
 - 属性（手册）：Systemクラスのプロパティ (読み出し専用)
 - 与原版差异：无记录
@@ -341,7 +341,7 @@
 ## System.platformName
 
 - 类型：属性，static
-- 源码：`cpp/core/system/SystemIntf.cpp:380`（BEGIN 在 :373）
+- 源码：`cpp/core/system/SystemIntf.cpp:377`（BEGIN 在 :370）
 - 状态：未验证
 - 属性（手册）：Systemクラスのプロパティ (読み出し専用)
 - 与原版差异：无记录
@@ -349,7 +349,7 @@
 ## System.processorNum
 
 - 类型：属性，static
-- 源码：`cpp/core/system/SystemIntf.cpp:428`（BEGIN 在 :421）
+- 源码：`cpp/core/system/SystemIntf.cpp:425`（BEGIN 在 :418）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -397,7 +397,7 @@
 ## System.versionInformation
 
 - 类型：属性，static
-- 源码：`cpp/core/system/SystemIntf.cpp:342`（BEGIN 在 :335）
+- 源码：`cpp/core/system/SystemIntf.cpp:339`（BEGIN 在 :332）
 - 状态：未验证
 - 属性（手册）：Systemクラスのプロパティ (読み出し専用)
 - 与原版差异：无记录
@@ -405,7 +405,7 @@
 ## System.versionString
 
 - 类型：属性，static
-- 源码：`cpp/core/system/SystemIntf.cpp:332`（BEGIN 在 :325）
+- 源码：`cpp/core/system/SystemIntf.cpp:329`（BEGIN 在 :322）
 - 状态：未验证
 - 属性（手册）：Systemクラスのプロパティ (読み出し専用)
 - 与原版差异：无记录

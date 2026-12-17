@@ -98,4 +98,7 @@ TEST_CASE("embedded UI messages cover dialog labels in both languages") {
     REQUIRE(krkr::i18n::Get("ui.dialog.ok") == "OK");
     REQUIRE(krkr::i18n::Get("ui.dialog.cancel") == "Cancel");
     REQUIRE(krkr::i18n::Get("ui.dialog.browse_patch_lib") == "Patch Lib");
+    REQUIRE(krkr::i18n::Get("ui.error.out_of_memory") ==
+            "Insufficent Memory\nIf this error occured frequently, you can try "
+            "limit memory usage in preference.");
 }

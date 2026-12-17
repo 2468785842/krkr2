@@ -354,6 +354,6 @@
     "ui.dialog.patch_failed": "Patch fail, please update patch.tjs",
     "ui.dialog.browse_patch_lib": "Patch Lib",
     "ui.dialog.error_title": "Error Occured",
-    "ui.error.out_of_memory": "Insufficent Memory"
+    "ui.error.out_of_memory": "Insufficent Memory\nIf this error occured frequently, you can try limit memory usage in preference."
   }
 }

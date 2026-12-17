@@ -34,7 +34,7 @@
 // these functions invalidate the mathmarical error
 // (other exceptions, like divide-by-zero error, are not to be caught
 // here)
-#if defined(TVP_PLATFORM_WINDOWS) && !defined(__GNUC__)
+#if defined(TVP_PLATFORM_WINDOWS) && !defined(__GNUC__) && !defined(_MSC_VER)
 #ifndef TJS_NO_MASK_MATHERR
 int _USERENTRY _matherr(struct _exception *e) { return 1; }
 int _USERENTRY _matherrl(struct _exception *e) { return 1; }
