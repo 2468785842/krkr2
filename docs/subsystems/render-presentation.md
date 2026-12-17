@@ -349,8 +349,20 @@ D24S8。macOS M3 上模板自检通过；其他平台需复跑。
   提交已完成的批次。帧外调用仍立即提交。延迟提交失败会记录 SDL 错误，先前已返回的绘制调用
   无法同步报告该失败。
 - **绘制管线缓存**：设备按灰度目标、混合开关与 alpha 写入缓存填充管线，按混合模式与 alpha
-  写入缓存矩形复制管线。动态模板状态绕过这两组缓存。Area 水平和垂直管线成对创建成功后保留。
-  最近邻采样器在设备内共享，重置设备时释放缓存资源。
+  写入缓存矩形复制管线；色彩映射、motion 遮罩、权重重采样、RGBA/R8 滤镜（无模板）、高斯模糊
+  和 BoxBlur 的 F32/R8 管线也按设备缓存。动态模板状态绕过这些缓存并在提交后释放临时管线。
+  Area 水平和垂直管线成对创建成功后保留。最近邻采样器在设备内共享，重置设备时释放全部缓存资源。
+  重采样权重表按源/目标尺寸与模式缓存，键不变时跳过 CPU 建表与上传；高斯权重表按半径重建、
+  内容不变时跳过上传，其两趟中间纹理按尺寸复用。
+- **临时纹理回收**：`cpp/core/host/app/HostFrame.cpp` 在每个引擎帧结束后调用
+  `AdvanceSharedScratchEpoch`。`Device::AdvanceScratchEpoch` 每 30 帧检查一次，释放连续
+  180 帧未使用的快照、重采样、整目标 ping-pong、Area、BoxBlur、模板和高斯暂存纹理；
+  SDL 延迟销毁在途资源，不需要等待 GPU。`scratchReaps` 记录释放次数，下一次需求按需重建。
+- **网格几何顶点缓存**：`WarpMeshCopy` 按 float 化后的网格点、源矩形和网格尺寸查找设备级 LRU
+  （最多 1024 项，专用顶点缓冲上限 16 MiB）。首次出现的几何仍经共享顶点/上传缓冲绘制；第二次
+  出现才升级为专用 GPU 顶点缓冲；之后命中时跳过顶点生成和上传，并把绘制编入当前命令缓冲批次。
+  逐帧变化的网格不会创建专用 GPU 缓冲。淘汰的专用缓冲进入空闲池按容量复用，池总占用超限才
+  释放；淘汰条目或设备重置前先提交已引用旧缓冲的绘制。
 - **Area 权重缓存**：`Device::GetAreaWeight` 按轴各保留 8 张不可变纹理，键为源长度、目标长度和
   两轴共同决定的整数倍模式。裁剪原点由着色器处理。命中跳过 CPU 建表与上传，未命中在上传成功后
   轮换替换，由 SDL 延迟回收旧纹理。换表无需等待全设备空闲。中间浮点暂存纹理扩容仍会等待。
@@ -377,10 +389,13 @@ D24S8。macOS M3 上模板自检通过；其他平台需复跑。
 | `uploadSizes` / `readbackSizes` | 按尺寸分档：<16KB、16–64KB、64–256KB、256KB–1MB、1–4MB、≥4MB |
 | `areaHits` / `areaMisses` | Area 按轴查表命中与未命中次数，每次成功重采样查两轴；独立权重纹理上传不计入图层上传量 |
 | `passStarts` / `passReuses` | 无模板清屏、填充和着色器矩形复制新开与沿用渲染通道的次数，仅统计上述路径 |
-| `pipelineHits` / `pipelineBuilds` | 上述填充、矩形复制与 Area 管线缓存命中和构建数，Area 每对计两次，不含模板和双采样混合 |
+| `pipelineHits` / `pipelineBuilds` | 填充、矩形复制、Area（每对计两次）、色彩映射、motion 遮罩、权重重采样、滤镜、高斯模糊与 BoxBlur 的管线缓存命中和构建数；不含模板和双采样混合 |
 | `batchDraws` / `batchSubmits` | 进入绘制批的操作数与这些批次的提交尝试数，不含独立命令缓冲 |
 | `snapshots` / `snapshotKB` / `snapshotUs` / `fullSnapshots` / `fullSnapshotKB` / `snapshotAllocs` | 目标快照次数、字节、`MakeSnapshot` 内 CPU 计时（独立路径含自身提交，合批路径只计拷贝编码、提交计入共享批次）、整张快照数/字节、快照纹理分配次数 |
 | `pingPongBlends` | 整目标 destination-reading blend 直接渲染到同尺寸 spare 并交换 GPU 句柄、因而未调用 `MakeSnapshot` 的次数 |
+| `meshCacheHits` / `meshCacheMisses` / `meshCachePromotions` / `meshCacheEvictions` | 网格几何重复出现次数、首次出现次数、升级为专用顶点缓冲的次数与被 LRU 淘汰的条目数 |
+| `meshCacheKB` / `meshCachePeakKB` / `meshLastVertexKB` | 当前与峰值专用顶点缓冲占用、最近一次未命中/升级生成的顶点字节数（诊断） |
+| `scratchReaps` | 空闲临时/快照纹理池释放次数 |
 | `localUploads` / `localKB` | 字形图集等局部 `Update` 的增量上传；与整层/矩形两类不可相加 |
 | `uploadSources` / `readbackSources` | 按 `TransferSource` 归因的上传/回读次数与字节（`name:count/KB,...`） |
 | `presentUploads` | 窗口软件帧上传次数（GPU 呈现路径应为 0） |

@@ -60,6 +60,14 @@ namespace krkr::sdl::gpu {
         long long batchDraws = 0, batchSubmits = 0;
         long long passStarts = 0, passReuses = 0;
         long long pipelineHits = 0, pipelineBuilds = 0;
+        long long meshCacheHits = 0, meshCacheMisses = 0;
+        long long meshCacheEvictions = 0;
+        long long meshCachePromotions = 0;
+        long long scratchReaps = 0;
+        // 当前网格缓存占用、历史峰值与最近一次未命中生成的顶点字节数（诊断）。
+        long long meshCacheBytes = 0;
+        long long meshCachePeakBytes = 0;
+        long long meshLastVertexBytes = 0;
         // 尺寸分档上界：16KB / 64KB / 256KB / 1MB / 4MB，最后一档是 >=4MB。
         // 目的是把"还剩多少次整层搬运"从次数细化到尺寸：字形级传输落在前两
         // 档，1280x720 的整层（3.5MB）落在最后两档。
@@ -1048,6 +1056,10 @@ namespace krkr::sdl::gpu {
 
         void *Handle() const { return device; }
 
+        // 推进设备帧纪元。空闲超过阈值的临时/快照纹理池会被释放，容量在
+        // 后续需求到来时按需重建。由宿主在每个引擎帧结束调用，单测可直接调用。
+        void AdvanceScratchEpoch();
+
     private:
         // 按 (目标格式, 是否混合) 缓存呈现管线；sampler 共用。
         struct PresentPipeline {
@@ -1119,6 +1131,7 @@ namespace krkr::sdl::gpu {
             int width = 0;
             int height = 0;
             std::unique_ptr<Texture> texture;
+            uint64_t lastUsed = 0;
         };
         std::vector<PingPongScratchEntry> pingPongScratch;
         // 权重重采样暂存纹理与权重表（RGBA32F，见 ResampleWeighted）。
@@ -1174,6 +1187,67 @@ namespace krkr::sdl::gpu {
         AreaCache areaX, areaY;
         AreaWeight *GetAreaWeight(AreaCache &cache, int source, int target,
                                   bool integer);
+        // 重采样、色彩映射、遮罩、模糊等算子的设备级管线缓存（无模板变体）。
+        void ReleaseOperatorResources(SDL_GPUDevice *dev);
+        SDL_GPUGraphicsPipeline *colorMapPipeline = nullptr;
+        SDL_GPUGraphicsPipeline *resizePipeline = nullptr;
+        SDL_GPUGraphicsPipeline *maskAlphaPipeline = nullptr;
+        SDL_GPUGraphicsPipeline *filterPipelines[2]{};
+        SDL_GPUGraphicsPipeline *gaussianPipeline = nullptr;
+        SDL_GPUGraphicsPipeline *boxBlurPipelineF32 = nullptr;
+        SDL_GPUGraphicsPipeline *boxBlurPipelineR8 = nullptr;
+        // 高斯模糊的两趟中间纹理（RGBA8）与一维权重表（RGBA32F）。
+        // 中间纹理按尺寸只增不减复用；权重表宽度必须等于 2*radius+1，
+        // 半径变化时重建。
+        SDL_GPUTexture *gaussianScratch = nullptr;
+        int gaussianScratchWidth = 0;
+        int gaussianScratchHeight = 0;
+        SDL_GPUTexture *gaussianWeights = nullptr;
+        int gaussianWeightsWidth = 0;
+        std::vector<float> gaussianWeightsData;
+        // 最近一次上传到 resampleWeights 的系数生成参数；键不变时跳过生成
+        // 与权重表上传。
+        int resampleWeightSw = 0;
+        int resampleWeightSh = 0;
+        int resampleWeightDw = 0;
+        int resampleWeightDh = 0;
+        int resampleWeightMode = -1;
+        // 临时/快照纹理池的回收纪元。
+        uint64_t scratchEpoch = 1;
+        uint64_t snapshotScratchUsed = 0;
+        uint64_t snapshotScratchGrayUsed = 0;
+        uint64_t resampleScratchUsed = 0;
+        uint64_t areaScratchUsed = 0;
+        uint64_t blurScratchUsed = 0;
+        uint64_t stencilTextureUsed = 0;
+        uint64_t gaussianScratchUsed = 0;
+        uint64_t gaussianWeightsUsed = 0;
+        // 网格顶点 GPU 缓存：键为 float 化后的网格点、源矩形与网格尺寸，
+        // 值是该顶点数据的专用 GPU 缓冲。命中时不再生成顶点、也不再上传。
+        struct MeshGeometryEntry {
+            uint64_t hash = 0;
+            std::vector<float> points;
+            int srcLeft = 0;
+            int srcTop = 0;
+            int srcRight = 0;
+            int srcBottom = 0;
+            int divX = 0;
+            int divY = 0;
+            SDL_GPUBuffer *buffer = nullptr;
+            uint32_t bytes = 0;
+            uint64_t lastUsed = 0;
+        };
+        std::vector<MeshGeometryEntry> meshGeometryCache;
+        uint64_t meshGeometryBytes = 0;
+        uint64_t meshGeometryClock = 0;
+        struct MeshBufferSlot {
+            SDL_GPUBuffer *buffer = nullptr;
+            uint32_t bytes = 0;
+            uint64_t lastUsed = 0;
+        };
+        std::vector<MeshBufferSlot> meshFreeBuffers;
+        uint64_t meshFreeBytes = 0;
+        void TrimMeshGeometryCache();
         std::string lastError;
     };
 
@@ -1191,4 +1265,6 @@ namespace krkr::sdl::gpu {
     std::string SharedDeviceLastError();
     // 释放共享设备的 SDL 句柄：内部先等 GPU 空闲。
     void ResetSharedDevice();
+    // 通知共享设备推进一个引擎帧纪元，用于回收空闲的临时纹理池。
+    void AdvanceSharedScratchEpoch();
 } // namespace krkr::sdl::gpu

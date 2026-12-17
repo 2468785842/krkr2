@@ -12,8 +12,11 @@ void TVPUpdateEngineFrame() {
     KRKR2_ZONE("engine.frame");
     krkr::event::UpdateFrame(
         [] {
-            krkr::sdl::gpu::DrawBatchScope batch;
-            Application->Run();
+            {
+                krkr::sdl::gpu::DrawBatchScope batch;
+                Application->Run();
+            }
+            krkr::sdl::gpu::AdvanceSharedScratchEpoch();
         },
         iTVPTexture2D::RecycleProcess);
     KRKR2_FRAME_END();

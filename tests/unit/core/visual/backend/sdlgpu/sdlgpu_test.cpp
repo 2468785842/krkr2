@@ -2934,15 +2934,16 @@ namespace {
         REQUIRE(dst.SyncToSoftware());
 
         // oracle：软件 Resize 直接读源纹理的同一块矩形（pitch 是整幅纹理的）。
-        krkr::imageops::ImageBuffer expected(c.dw, c.dh,
-                                          krkr::imageops::PixelFormat::RGBA8);
+        krkr::imageops::ImageBuffer expected(
+            c.dw, c.dh, krkr::imageops::PixelFormat::RGBA8);
         const int pitch = c.texW * 4;
         const uint8_t *sdata = srcPixels.data() + c.sy * pitch + c.sx * 4;
         krkr::imageops::Resize(
             { sdata, c.sw, c.sh, pitch, krkr::imageops::PixelFormat::RGBA8 },
             expected.view(),
-            mode == ResampleMode::Cubic ? krkr::imageops::Interpolation::Cubic
-                                        : krkr::imageops::Interpolation::Linear);
+            mode == ResampleMode::Cubic
+                ? krkr::imageops::Interpolation::Cubic
+                : krkr::imageops::Interpolation::Linear);
         int maxDelta = 0;
         for(int y = 0; y < c.dh; ++y) {
             const auto *got =
@@ -4243,7 +4244,8 @@ TEST_CASE(
 // 软件 resizeArea 有两条数值路径：整数倍缩小（逐块整数累加，2x2 特例是
 // (sum+2)>>2，其余 rounded(float(sum) * 1/(sx*sy))）与非整数倍的 areaAxis
 // 变长权重（逐行 Σx 后乘行权重再 Σy，最后 rounded()）。两条都必须逐位复刻，
-// 所以下面按几何分组，oracle 直接调 krkr::imageops::Resize(Interpolation::Area)。
+// 所以下面按几何分组，oracle 直接调
+// krkr::imageops::Resize(Interpolation::Area)。
 // ---------------------------------------------------------------------------
 namespace {
     // Area 缩放用例：源纹理 texW x texH 里的 (sx,sy,sw,sh) 缩到 dw x dh。
@@ -4271,7 +4273,8 @@ namespace {
         { "height only shrink", 8, 9, 0, 0, 8, 9, 8, 4 },
     };
 
-    // Device::ResampleArea 与软件 krkr::imageops::Resize(Area) 的逐通道最大差值。
+    // Device::ResampleArea 与软件 krkr::imageops::Resize(Area)
+    // 的逐通道最大差值。
     int areaResampleMaxDelta(krkr::sdl::gpu::Device &device,
                              const AreaCase &c) {
         using namespace krkr::sdl::gpu;
@@ -4292,8 +4295,8 @@ namespace {
 
         // oracle：软件 Resize(Area) 直接读源纹理的同一块矩形（pitch 是整幅纹理
         // 的）。软件的整数倍/非整数倍分支由同一入口按尺寸自行选择。
-        krkr::imageops::ImageBuffer expected(c.dw, c.dh,
-                                          krkr::imageops::PixelFormat::RGBA8);
+        krkr::imageops::ImageBuffer expected(
+            c.dw, c.dh, krkr::imageops::PixelFormat::RGBA8);
         const int pitch = c.texW * 4;
         const uint8_t *sdata = srcPixels.data() + c.sy * pitch + c.sx * 4;
         krkr::imageops::Resize(
@@ -8068,4 +8071,154 @@ TEST_CASE("GPU light contrast and gaussian blur match the CPU formula") {
         CHECK(got == want);
         tex->Release();
     }
+}
+
+TEST_CASE(
+    "mesh geometry cache skips repeated vertex uploads and batches hits") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    constexpr int kSize = 8;
+    std::vector<uint8_t> srcPixels(static_cast<size_t>(kSize) * kSize * 4u);
+    for(int y = 0; y < kSize; ++y) {
+        for(int x = 0; x < kSize; ++x) {
+            const size_t i =
+                (static_cast<size_t>(y) * kSize + static_cast<size_t>(x)) * 4u;
+            srcPixels[i] = static_cast<uint8_t>(x * 24);
+            srcPixels[i + 1] = static_cast<uint8_t>(y * 24);
+            srcPixels[i + 2] = static_cast<uint8_t>((x + y) * 12);
+            srcPixels[i + 3] = 255;
+        }
+    }
+    Texture src(f.Device, kSize, kSize, srcPixels.data(), kSize * 4, true);
+    Texture dst(f.Device, kSize, kSize, nullptr, 0, true);
+    std::array<tTVPPointD, 9> points{};
+    for(int gy = 0; gy < 3; ++gy) {
+        for(int gx = 0; gx < 3; ++gx) {
+            points[static_cast<size_t>(gy) * 3 + static_cast<size_t>(gx)] = {
+                static_cast<double>(gx) * 4.0, static_cast<double>(gy) * 4.0
+            };
+        }
+    }
+    const tTVPRect clip(0, 0, kSize, kSize);
+    const tTVPRect srcRect(0, 0, kSize, kSize);
+    const auto start = SnapshotTransferStats();
+    REQUIRE(f.Device.WarpMeshCopy(dst, src, clip, srcRect, points.data(), 3, 3,
+                                  false));
+    REQUIRE(dst.Download());
+    std::vector<uint8_t> first(static_cast<size_t>(kSize) * kSize * 4u);
+    for(int y = 0; y < kSize; ++y)
+        std::memcpy(first.data() + static_cast<size_t>(y) * kSize * 4u,
+                    dst.GetScanLineForRead(static_cast<tjs_uint>(y)),
+                    static_cast<size_t>(kSize) * 4u);
+    const auto afterFirst = SnapshotTransferStats();
+    CHECK(afterFirst.meshCacheMisses == start.meshCacheMisses + 1);
+    CHECK(afterFirst.meshCacheHits == start.meshCacheHits);
+    // 第二次出现才升级为专用 GPU 缓冲，因此仍走独立提交；第三次起命中
+    // 已存在的缓冲，可编进帧内命令批次。
+    REQUIRE(f.Device.WarpMeshCopy(dst, src, clip, srcRect, points.data(), 3, 3,
+                                  false));
+    CHECK(SnapshotTransferStats().meshCacheHits == start.meshCacheHits + 1);
+    CHECK(SnapshotTransferStats().meshCachePromotions ==
+          start.meshCachePromotions + 1);
+    {
+        DrawBatchScope batch;
+        REQUIRE(f.Device.WarpMeshCopy(dst, src, clip, srcRect, points.data(), 3,
+                                      3, false));
+        const auto afterThird = SnapshotTransferStats();
+        CHECK(afterThird.meshCacheHits == start.meshCacheHits + 2);
+        CHECK(afterThird.meshCacheMisses == start.meshCacheMisses + 1);
+        CHECK(afterThird.batchDraws == start.batchDraws + 1);
+    }
+    REQUIRE(dst.Download());
+    std::vector<uint8_t> second(static_cast<size_t>(kSize) * kSize * 4u);
+    for(int y = 0; y < kSize; ++y)
+        std::memcpy(second.data() + static_cast<size_t>(y) * kSize * 4u,
+                    dst.GetScanLineForRead(static_cast<tjs_uint>(y)),
+                    static_cast<size_t>(kSize) * 4u);
+    CHECK(first == second);
+    // 改变任意一个网格点后必须重新生成并上传。
+    points[4].x += 0.25;
+    REQUIRE(f.Device.WarpMeshCopy(dst, src, clip, srcRect, points.data(), 3, 3,
+                                  false));
+    CHECK(SnapshotTransferStats().meshCacheMisses == start.meshCacheMisses + 2);
+}
+
+TEST_CASE("operator pipelines are reused across repeated draws") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    constexpr int kSize = 8;
+    std::vector<uint8_t> pixels(static_cast<size_t>(kSize) * kSize * 4u);
+    std::vector<uint8_t> gray(static_cast<size_t>(kSize) * kSize);
+    for(size_t i = 0; i < pixels.size(); i += 4) {
+        pixels[i] = static_cast<uint8_t>(i);
+        pixels[i + 1] = static_cast<uint8_t>(i * 3);
+        pixels[i + 2] = static_cast<uint8_t>(i * 7);
+        pixels[i + 3] = 255;
+    }
+    for(size_t i = 0; i < gray.size(); ++i)
+        gray[i] = static_cast<uint8_t>(i * 5);
+    Texture dst(f.Device, kSize, kSize, pixels.data(), kSize * 4, true);
+    Texture src(f.Device, kSize, kSize, pixels.data(), kSize * 4, true);
+    Texture mask(f.Device, kSize, kSize, gray.data(), kSize, false,
+                 TVPTextureFormat::Gray);
+    BlendRegion region;
+    region.x = 0;
+    region.y = 0;
+    region.w = kSize;
+    region.h = kSize;
+
+    auto start = SnapshotTransferStats();
+    REQUIRE(f.Device.ColorMap(dst, mask, ColorMapOp::ApplyColorMap, 0x80ffffff,
+                              255, region));
+    REQUIRE(f.Device.ColorMap(dst, mask, ColorMapOp::ApplyColorMap, 0x80ffffff,
+                              255, region));
+    CHECK(SnapshotTransferStats().pipelineBuilds == start.pipelineBuilds + 1);
+    CHECK(SnapshotTransferStats().pipelineHits == start.pipelineHits + 1);
+
+    start = SnapshotTransferStats();
+    REQUIRE(f.Device.MaskAlpha(dst, src, 0, 0, 0, 0, kSize, kSize, 0, 0, 0));
+    REQUIRE(f.Device.MaskAlpha(dst, src, 0, 0, 0, 0, kSize, kSize, 0, 0, 0));
+    CHECK(SnapshotTransferStats().pipelineBuilds == start.pipelineBuilds + 1);
+    CHECK(SnapshotTransferStats().pipelineHits == start.pipelineHits + 1);
+
+    Texture small(f.Device, 4, 4, nullptr, 0, true);
+    start = SnapshotTransferStats();
+    REQUIRE(f.Device.ResampleWeighted(small, src, 0, 0, kSize, kSize, 4, 4,
+                                      ResampleMode::Linear));
+    REQUIRE(f.Device.ResampleWeighted(small, src, 0, 0, kSize, kSize, 4, 4,
+                                      ResampleMode::Linear));
+    CHECK(SnapshotTransferStats().pipelineBuilds == start.pipelineBuilds + 1);
+    CHECK(SnapshotTransferStats().pipelineHits == start.pipelineHits + 1);
+}
+
+TEST_CASE("idle scratch textures are reclaimed after the idle window") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    constexpr int kSize = 8;
+    std::vector<uint8_t> pixels(static_cast<size_t>(kSize) * kSize * 4u, 0x80);
+    for(size_t i = 3; i < pixels.size(); i += 4)
+        pixels[i] = 255;
+    Texture dst(f.Device, kSize, kSize, pixels.data(), kSize * 4, true);
+    Texture src(f.Device, kSize, kSize, pixels.data(), kSize * 4, true);
+    BlendRegion region;
+    region.w = 4;
+    region.h = 4;
+    REQUIRE(f.Device.BlendWithDst(dst, src, DstBlendOp::AlphaBlend, 255, 0,
+                                  nullptr, region));
+    CHECK(f.Device.HasSnapshotScratch());
+    Texture small(f.Device, 4, 4, nullptr, 0, true);
+    REQUIRE(f.Device.ResampleArea(small, src, 0, 0, kSize, kSize, 4, 4));
+    CHECK(f.Device.HasAreaScratch());
+    const auto start = SnapshotTransferStats();
+    for(int i = 0; i < 300; ++i)
+        f.Device.AdvanceScratchEpoch();
+    CHECK(SnapshotTransferStats().scratchReaps > start.scratchReaps);
+    CHECK_FALSE(f.Device.HasSnapshotScratch());
+    CHECK_FALSE(f.Device.HasAreaScratch());
 }
