@@ -45,6 +45,7 @@
 - **待验证** [environ 平台拆分](notes/proposed/testing/2026-11-26-environ-platform-validation.md)：Windows 前台焦点超时，Linux 交互未跑。
 - **待验证** [Android 提交文本](notes/proposed/bug-fix/2026-11-04-android-text-encoding.md)：最小 TJS 场景与真机回调未记录。
 - **待实施（计划已写）** [OpenMP 目标归属](notes/proposed/architecture/2026-11-25-openmp-target-scope.md)：先把 OpenMP 依赖移到真正编译 `ThreadImpl.cpp` 的 target，补任务/异常契约测试后再决定保留或替换实现。
+- **待决策（实测与方案已写）** [nekopara-vol0 运行期性能调查](notes/proposed/performance/2026-12-17-nekopara-vol0-profiling-optimization.md)：Motion 曲面求值占约四分之一 CPU，GPU 快照约 174 次/帧；已记录启动期定时器跳变、RSS 锯齿和仅 Apple 框架栈的少量 leaks，待按优先级实施并 A/B。
 
 **GPU-only 迁移已完成**（2026-12-15；最终树 t29 最终字节验收 PASS 7/7、t31 review pass，引擎
 `5b5b8e11…`；t27/t30 修复 tslm crossfade 的 SD 跨尺寸混合与拒绝分类）：
