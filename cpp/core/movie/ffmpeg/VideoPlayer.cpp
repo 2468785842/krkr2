@@ -1,3 +1,4 @@
+#include "TVPPlatform.h"
 #include "VideoPlayer.h"
 #include <cmath>
 #include <algorithm>
@@ -613,7 +614,7 @@ void BasePlayer::Process() {
                 }
             }
 
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
 #undef SendMessage
 #endif
             if(m_CurrentAudio.inited)

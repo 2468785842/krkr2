@@ -8,6 +8,7 @@
 //---------------------------------------------------------------------------
 // Utilities for Debugging
 //---------------------------------------------------------------------------
+#include "TVPPlatform.h"
 #include "tjsCommHead.h"
 
 #include <deque>
@@ -222,7 +223,7 @@ void TVPAddLog(const ttstr &line, bool appendtoimportant) {
     tjs_char timebuf[40]{};
     const auto timer = std::time(nullptr);
     std::tm local{};
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
     localtime_s(&local, &timer);
 #else
     localtime_r(&timer, &local);

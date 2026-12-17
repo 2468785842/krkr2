@@ -25,7 +25,7 @@ out/macos/debug/bin/krkr2/krkr2.app/Contents/MacOS/krkr2 --game /path/to/game/da
 支持目录或 XP3 的 CLI 入口，与其他桌面平台相同；直接双击 `.app` 不会打开游戏选择器。
 `--help` 和 `--list-settings` 可在无窗口环境使用。
 Release 使用 `macos-release`，产物位于 `out/macos/release/bin/krkr2/krkr2.app`。
-`package_native_runtime.py` 支持生成保留 `.app` 布局、资源和第三方许可的 macOS ZIP；
+`package_native_runtime.py` 支持生成保留 `.app` 布局、应用图标和第三方许可的 macOS ZIP；
 没有签名、公证或安装器流程。
 
 FFmpeg overlay 在 macOS 禁止 XCB 自动探测，防止偶然链接 Homebrew 的 Linux 窗口库。
@@ -38,8 +38,11 @@ FFmpeg overlay 在 macOS 禁止 XCB 自动探测，防止偶然链接 Homebrew �
 - `cpp/core/host/platform/Platform_macos.mm` 提供文件时间、Mach 内存统计、语言和平台接口，
   从 Git 基线 `c494ea0` 的同仓库 macOS 实现迁移并修正目录创建和内存统计。
 - 根 `CMakeLists.txt` 将 `platforms/macos/krkr2.icns` 放入应用包 Resources 并设置 `CFBundleIconFile`，更新方式见[图标母版](../../branding/README.md)。
-- `cpp/core/host/sdl3/macos/HostServices.mm` 从 `.app/Contents/Resources` 读取资源；
-  可写目录为用户 `Library/Application Support/krkr2`；不再写入偏好 JSON，游戏存档仍由游戏路径规则决定。
+- `cpp/core/host/sdl3/macos/HostServices.mm` 只确定可写目录
+  （用户 `Library/Application Support/krkr2`）；不读取 `.app/Contents/Resources` 中的字体或语言资源，
+  不再写入偏好 JSON，游戏存档仍由游戏路径规则决定。字体由 CoreText 查询系统字族文件
+  （优先 PingFang SC、Hiragino Sans GB 等，见[系统字体](host-resources.md#系统字体)），文案来自内嵌消息表；
+  Resources 目录只保留应用图标 `krkr2.icns`。
 - `NativeHost.mm` 提供 AppKit 菜单、打开/保存面板、消息框和文本输入框。
   菜单持有脚本对象直到原生菜单关闭，之后将点击交给引擎事件队列；取消不触发动作。
 - 窗口、指针、键盘、文本提交、视口缩放和视频呈现复用 `sdl3/SdlHost.cpp`。

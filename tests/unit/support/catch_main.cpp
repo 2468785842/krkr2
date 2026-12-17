@@ -1,3 +1,4 @@
+#include "TVPPlatform.h"
 #include <catch2/catch_session.hpp>
 
 #include "log/TVPInitLog.h"
@@ -11,13 +12,13 @@ TJS::ttstr TVPGetMessageByLocale(const std::string &key) {
 }
 #endif
 
-#if defined(_WIN32)
+#if defined(TVP_PLATFORM_WINDOWS)
 #include <cstdlib>
 #include <crtdbg.h>
 #endif
 
 int main(int argc, char *argv[]) {
-#if defined(_WIN32)
+#if defined(TVP_PLATFORM_WINDOWS)
     // Keep CRT failures visible to CTest without blocking unattended runs on
     // a modal report dialog. Assertions and abort still fail the process.
     _set_error_mode(_OUT_TO_STDERR);

@@ -22,9 +22,6 @@
  * THE SOFTWARE.
  */
 #include <math.h>
-#ifdef EMSCRIPTEN
-#include <emscripten.h>
-#endif
 
 #include <libavutil/opt.h>
 #include <libavcodec/avcodec.h>
@@ -35,10 +32,8 @@
    - USE_PRED : support of animations 
 */
    
-#ifndef EMSCRIPTEN
 #define USE_RGB48 /* support all pixel formats */
 //#define DEBUG
-#endif
 
 #if !defined(DEBUG)
 #define NDEBUG
@@ -1907,7 +1902,6 @@ void bpg_decoder_close(BPGDecoderContext *s)
 
 void bpg_decoder_free_extension_data(BPGExtensionData *first_md)
 {
-#ifndef EMSCRIPTEN
     BPGExtensionData *md, *md_next;
     
     for(md = first_md; md != NULL; md = md_next) {
@@ -1915,10 +1909,8 @@ void bpg_decoder_free_extension_data(BPGExtensionData *first_md)
         av_free(md->buf);
         av_free(md);
     }
-#endif
 }
 
-#ifndef EMSCRIPTEN
 void bpg_decoder_keep_extension_data(BPGDecoderContext *s, int enable)
 {
     s->keep_extension_data = enable;
@@ -1955,4 +1947,3 @@ int bpg_decoder_get_info_from_buf(BPGImageInfo *p,
         *pfirst_md = h->first_md;
     return 0;
 }
-#endif

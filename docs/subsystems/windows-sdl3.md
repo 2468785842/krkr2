@@ -40,11 +40,12 @@ CMake 在配置前选择 `engine`、`sdl3` 等 manifest features；旧 `cocos`�
 - `cpp/core/host/sdl3/windows/NativeHost.cpp`：Windows 原生文件对话框、弹出菜单及调试器日志。
 - `cpp/core/host/platform/Platform_windows.cpp`：Windows 系统服务；独立模式通过 SDL3 原生消息框保留自定义按钮文本和返回索引。
 - `cpp/core/visual/image/PVRTCDecoder.cpp`：独立保留原来的 2/4 bpp 解码算法，来源和许可位于
-  `assets/licenses/PVRTCDecoder.txt`；GPU-only 下仍保留压缩图像读取能力。
+  `licenses/PVRTCDecoder.txt`；GPU-only 下仍保留压缩图像读取能力。
 
 可写目录为 `%LOCALAPPDATA%/<可执行文件名>/`；不再创建或读取 `.preference/` 下的偏好 JSON。
-字体、语言等通过 LocalAssetReader 从程序旁的 `Resources` 读取；不打包 Cocos 管理界面的
-`img/`、`out_ui/`。未使用的旧 minizip 写入器不进入此构建；正式归档读取器保持原实现。
+字体使用 Windows 系统字体候选（微软雅黑优先、黑体兜底），界面文案来自内嵌消息表；
+运行时不读取程序旁的 `Resources`，也不打包字体或语言资源。未使用的旧 minizip 写入器不进入此构建；
+正式归档读取器保持原实现。
 PSBFile 清除了未使用的 Cocos RapidJSON 头文件引用。
 
 ## 原生交互验证

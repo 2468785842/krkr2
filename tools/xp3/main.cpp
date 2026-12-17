@@ -1,3 +1,4 @@
+#include "TVPPlatform.h"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -41,7 +42,7 @@ void extractArchive(const std::string &file, const std::string &destDir) {
     const tjs_uint count = arc->GetCount();
     for(tjs_int i = 0; i < count; i++) {
         ttstr name = arc->GetName(i);
-#ifndef _WIN32
+#if !defined(TVP_PLATFORM_WINDOWS)
         name.Replace(TJS_W('\\'), TJS_W('/'), true);
 #endif
         // 与引擎读路径同一条提示（[archive] 前缀）：受保护条目在没有解码器时是
@@ -57,7 +58,7 @@ void extractArchive(const std::string &file, const std::string &destDir) {
             i) };
         const ttstr &destFile = ttstr{ destDir } + name;
 
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
         fs::path destFilePath = fs::u8path(destFile.AsU8String());
 #else
         fs::path destFilePath = fs::path(destFile.AsU8String());
@@ -90,7 +91,7 @@ std::string normalizePath(const std::string &path) {
 
     // 1. 展开 ~ -> 用户主目录
     if(expanded[0] == '~') {
-#if defined(_WIN32)
+#if defined(TVP_PLATFORM_WINDOWS)
         const char *home = std::getenv("USERPROFILE");
 #else
         const char *home = std::getenv("HOME");
@@ -100,7 +101,7 @@ std::string normalizePath(const std::string &path) {
         }
     }
 
-#if defined(_WIN32)
+#if defined(TVP_PLATFORM_WINDOWS)
     // 处理类似 %APPDATA% 的路径
     size_t start = expanded.find('%');
     while(start != std::string::npos) {

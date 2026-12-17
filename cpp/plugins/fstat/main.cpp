@@ -1,3 +1,4 @@
+#include "TVPPlatform.h"
 #include <string>
 #include <vector>
 #include <filesystem>
@@ -17,7 +18,7 @@ using namespace std;
 #include "log/TVPLog.h"
 #define NCB_MODULE_NAME TJS_W("fstat.dll")
 
-#ifndef _WIN32
+#if !defined(TVP_PLATFORM_WINDOWS)
 #define FILE_ATTRIBUTE_READONLY 0x0001
 #define FILE_ATTRIBUTE_HIDDEN 0x0002
 #define FILE_ATTRIBUTE_SYSTEM 0x0004
@@ -57,7 +58,7 @@ namespace helper {
         // 1. 构建搜索路径列表
         if(!searchpath.empty()) {
             // 分隔符 Windows: ; Linux/macOS: :
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
             char delimiter = ';';
 #else
             char delimiter = ':';
@@ -72,7 +73,7 @@ namespace helper {
             // 使用系统 PATH 环境变量
             const char *env_path = std::getenv("PATH");
             if(env_path) {
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
                 char delimiter = ';';
 #else
                 char delimiter = ':';

@@ -80,3 +80,22 @@ TEST_CASE("key-based TJS formatter accepts std::string arguments") {
         TVPFormatMessageByKey("err.storage.open_failed", value).AsU8String() ==
         "无法打开存储 \"data.xp3\"");
 }
+
+TEST_CASE("embedded UI messages cover dialog labels in both languages") {
+    krkr::i18n::SetLanguage("zh_cn");
+    REQUIRE(krkr::i18n::Get("ui.dialog.ok") == "OK");
+    REQUIRE(krkr::i18n::Get("ui.dialog.cancel") == "取消");
+    REQUIRE(krkr::i18n::Get("ui.dialog.retry") == "重试");
+    REQUIRE(krkr::i18n::Get("ui.dialog.yes") == "是");
+    REQUIRE(krkr::i18n::Get("ui.dialog.no") == "否");
+    REQUIRE(krkr::i18n::Get("ui.dialog.patch_failed") ==
+            "补丁失败，请更新patch.tjs");
+    REQUIRE(krkr::i18n::Get("ui.dialog.browse_patch_lib") == "浏览补丁库");
+    REQUIRE(krkr::i18n::Get("ui.dialog.error_title") == "发生错误");
+    REQUIRE(krkr::i18n::Get("ui.error.out_of_memory") ==
+            "内存不足（若经常出现此问题，可以试着在选项里限制内存用量）");
+    krkr::i18n::SetLanguage("en_us");
+    REQUIRE(krkr::i18n::Get("ui.dialog.ok") == "OK");
+    REQUIRE(krkr::i18n::Get("ui.dialog.cancel") == "Cancel");
+    REQUIRE(krkr::i18n::Get("ui.dialog.browse_patch_lib") == "Patch Lib");
+}

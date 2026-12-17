@@ -8,12 +8,13 @@
 //---------------------------------------------------------------------------
 // TJS Math class implementation
 //---------------------------------------------------------------------------
+#include "TVPPlatform.h"
 #include "tjsCommHead.h"
 
 #include "tjsMath.h"
 #include <ctime>
 
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
 #include <corecrt_math_defines.h>
 #ifndef TJS_NO_MASK_MATHERR
 #include <cfloat>
@@ -33,7 +34,7 @@
 // these functions invalidate the mathmarical error
 // (other exceptions, like divide-by-zero error, are not to be caught
 // here)
-#if defined(__WIN32__) && !defined(__GNUC__)
+#if defined(TVP_PLATFORM_WINDOWS) && !defined(__GNUC__)
 #ifndef TJS_NO_MASK_MATHERR
 int _USERENTRY _matherr(struct _exception *e) { return 1; }
 int _USERENTRY _matherrl(struct _exception *e) { return 1; }

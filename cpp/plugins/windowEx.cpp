@@ -2,11 +2,12 @@
 // Created by Li_Dong on 2024/12/9.
 // source code url: https://github.com/wamsoft/windowEx
 //
+#include "TVPPlatform.h"
 #include <cstdint>
 
 typedef unsigned long DWORD;
 
-#if !defined(_WIN64) && !defined(_WIN32)
+#if !defined(TVP_PLATFORM_WINDOWS)
 typedef unsigned long ULONG_PTR;
 #else
 #include <windows.h>
@@ -22,7 +23,7 @@ typedef unsigned long ULONG_PTR;
 #include "WindowImpl.h"
 
 #define NCB_MODULE_NAME TJS_W("windowEx.dll")
-#ifndef _WIN32
+#if !defined(TVP_PLATFORM_WINDOWS)
 #define WM_NULL 0x0000
 #define WM_CREATE 0x0001
 #define WM_DESTROY 0x0002
@@ -1202,7 +1203,7 @@ return obj;
 ;
 // Note: MIIM_TYPE is replaced by MIIM_BITMAP, MIIM_FTYPE, and
 // MIIM_STRING.
-#ifndef _WIN32
+#if !defined(TVP_PLATFORM_WINDOWS)
 #define HBMMENU_CALLBACK -1
 #define HBMMENU_SYSTEM 1
 #define HBMMENU_MBAR_RESTORE 2

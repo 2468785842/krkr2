@@ -2,7 +2,6 @@
 // Split out for maintainability.
 //
 #include "PlayerInternal.h"
-#include "MotionTraceWeb.h"
 
 using namespace motion::internal;
 

@@ -1,3 +1,4 @@
+#include "TVPPlatform.h"
 #include "WaveMixerConverter.h"
 
 #include "DebugIntf.h"
@@ -49,7 +50,7 @@ void waveMixerAudioLogf(const char *fmt, ...) {
     TVPAddImportantLog(ttstr(buf));
 }
 
-#ifndef __ANDROID__
+#if !defined(TVP_PLATFORM_ANDROID)
 
 ITVPAudioConverter *CreateTVPAudioConverter(TVPAudioSampleFormat srcFmt,
                                             uint32_t srcCh, uint32_t srcRate,

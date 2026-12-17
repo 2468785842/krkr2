@@ -42,8 +42,10 @@ adb install -r platforms/android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
 默认 APK 包含 arm64-v8a 与 x86_64，最低 Android 9（API 28）。Gradle 校验 SDL
-发布包的 SHA-512 并提取与原生库版本匹配的 Java 层，区域设置和默认字体直接从 APK
-资源读取。GitHub Actions 的 **Android runtime** 可分别构建并检查两个 ABI。
+发布包的 SHA-512 并提取与原生库版本匹配的 Java 层。APK 不再打包字体或语言 JSON：
+界面文案来自内嵌消息表，默认字体从 `/system/fonts` 的 Noto Sans CJK / Droid Sans Fallback /
+Roboto 候选读取（见[系统字体](host-resources.md#系统字体)）。GitHub Actions 的 **Android runtime**
+可分别构建并检查两个 ABI。
 
 旧输入与存储实现参考仓库 `c494ea0` 中的
 `platforms/android/app/java/org/tvp/kirikiri2/` 和

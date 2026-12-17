@@ -13,6 +13,7 @@
         Loop Tuner 2 (a GUI loop-point editor)
 */
 
+#include "TVPPlatform.h"
 #include "tjsCommHead.h"
 
 #include <algorithm>
@@ -54,7 +55,7 @@ const int TVPWaveLoopLinkGiveUpCount = 10;
 #define TJS_HOST_IS_BIG_ENDIAN 0
 #endif
 
-#ifdef __WIN32__
+#if defined(TVP_PLATFORM_WINDOWS)
 // for assembler compatibility
 #pragma pack(push, 1)
 #endif
@@ -100,7 +101,7 @@ struct tTVPPCM24 {
     }
 };
 
-#ifdef __WIN32__
+#if defined(TVP_PLATFORM_WINDOWS)
 #pragma pack(pop)
 #endif
 //---------------------------------------------------------------------------

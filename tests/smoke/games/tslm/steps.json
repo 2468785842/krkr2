@@ -12,7 +12,7 @@
     { "action": "key", "code": "return", "times": 6, "frames": 30 },
     { "action": "expect_position", "storage": "１.ks", "min_line": 1 },
     { "action": "step", "frames": 120 },
-    { "action": "checkpoint", "name": "dialog", "region": [0.1, 0.6, 0.8, 0.3], "hash": "d66abe91b3b8541ce42755c2315b7ff8be226d8b1286ce36e0d63b03bdcfed3f", "hash_mac": "03e7058d2649023f7411c2ef70251bd77a480851f0e3e4e8c8047194ec93cdec", "hash_gpu": null },
+    { "action": "checkpoint", "name": "dialog", "region": [0.1, 0.6, 0.8, 0.3], "hash": "d66abe91b3b8541ce42755c2315b7ff8be226d8b1286ce36e0d63b03bdcfed3f", "hash_mac": "d81f12a1397e343bbddb37b4a65d13d69bff3b9d286fef3b3948f428eda498f6", "hash_gpu": null },
     { "action": "screenshot", "name": "dialog" },
     { "action": "quit" }
   ]

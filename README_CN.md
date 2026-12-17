@@ -36,4 +36,15 @@ krkr2 --list-settings
 
 ## 许可证
 
-MIT 许可证，详见 [LICENSE](LICENSE)。
+KrKr2 自身代码采用 MIT 许可证，详见 [LICENSE](LICENSE)。
+
+KrKr2 是源自 KiriKiri / KiriKiri Z（krkrz）生态的独立运行时。来自这些上游项目或基于其改写的
+文件仍遵循原始 BSD 风格许可证与版权声明，完整文本保存在
+[licenses/krkrz.txt](licenses/krkrz.txt)。移植的插件与第三方组件保留各自的许可证，列在
+[licenses/](licenses/) 目录及对应源文件头部（例如源自 OpenCV 的图像操作、PVRTCDecoder 与
+xxHash）。
+
+SDL3、FreeType、FFmpeg 等构建/运行依赖不在 MIT 许可证覆盖范围内；发布包会在
+`third-party-licenses/` 中附带这些依赖的许可声明。发布包同时包含根目录
+[LICENSE](LICENSE)、[licenses](licenses/) 目录以及上述依赖声明。本项目不包含游戏内容，
+请用户自行合法获取游戏。

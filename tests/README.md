@@ -45,9 +45,9 @@ tests/
 ## 登记
 
 ```cmake
-krkr2_add_catch2_tests(locale_format_tests
-    SOURCES locale_format_test.cpp
-    LIBRARIES core_locale)
+krkr2_add_catch2_tests(writable_storage_tests
+    SOURCES writable_storage_test.cpp
+    LIBRARIES core_host_services)
 ```
 
 - 需要引擎日志或 locale 回退的套件加 `ENGINE_MAIN`，使用 `unit/support/catch_main.cpp`；
@@ -64,14 +64,14 @@ krkr2_add_catch2_tests(locale_format_tests
 
 `KRKR2_TEST_SCOPE` 与目录的映射只在 `test_scopes.cmake` 维护，根 CMakeLists 和
 `tests/CMakeLists.txt` 都通过 `krkr2_add_test_directories()` 使用同一张表。
-下表目录按 `test_scopes.cmake`。`full` 为 2026-12-16 重构后本机 Windows Debug 复测值；其余隔离
-scope 沿用重构前记录，改动登记后需用对应 scope 的 `ctest -N` 重新核对：
+下表目录按 `test_scopes.cmake`。`config` 为本机 macOS 实测值，其余隔离 scope 沿用历史记录，
+改动登记后需用对应 scope 的 `ctest -N` 重新核对；`full` 以实际注册为准：
 
 | scope | 测试目录 | 用例数 |
 |---|---|---|
-| `full`（默认） | 全部目录 + `core/archive/libarchive`（仅应用构建） | 512 |
+| `full`（默认） | 全部目录 + `core/archive/libarchive`（仅应用构建） | 以本机 `ctest -N` 为准 |
 | `platform` | `core/event`、`core/input`、`core/visual`（应用构建另加 `core/host/launch`、`core/host/settings`） | 56 ※ |
-| `config` | `core/host/services`、`core/host/locale`、`core/host/resources` | 17 ※ |
+| `config` | `core/host/services` | 5 |
 | `launch` | `core/host/launch`、`core/host/settings` | 15 ※ |
 | `imageops` | `core/imageops` | 7 ※（加 `KRKR2_IMAGEOPS_OPENCV_REFERENCE` 后另 16 项） |
 | `archives` | `core/archive` | 9 ※（构建 `xp3` 时含 `xp3_tool_smoke`） |
@@ -86,15 +86,15 @@ scope 沿用重构前记录，改动登记后需用对应 scope 的 `ctest -N` �
 `ctest -N`（列出）与 `ctest --output-on-failure --no-tests=error`（执行），
 **没有任何数字比较断言**——CI 不会拦住条数漂移，数字一律以本机 `ctest -N` 为准。
 
-`full` = 512 的取法（2026-12-16 记录，Windows Debug，构建目录用文档约定的 `out/windows/debug`；
+`full` 用例数的取法（Windows Debug，构建目录用文档约定的 `out/windows/debug`；
 条数只与下面这些开关有关，与目录名无关）：
 
 ```sh
 cmake --preset windows-debug -B out/windows/debug -DENABLE_TESTS=ON
-ctest --test-dir out/windows/debug -N | Select-String 'Total Tests'   # → 512
+ctest --test-dir out/windows/debug -N | Select-String 'Total Tests'
 ```
 
-该数字成立的前置条件：`ENABLE_TESTS=ON`、`KRKR2_BUILD_APP=ON`、`BUILD_TOOLS=ON`、
+`full` 登记范围成立的前置条件：`ENABLE_TESTS=ON`、`KRKR2_BUILD_APP=ON`、`BUILD_TOOLS=ON`、
 `KRKR2_TEST_SCOPE=full`（默认）、`KRKR2_ENABLE_*_SMOKE` 系列（script / psbfile /
 headless / x11）全部保持默认 `OFF`。`KRKR2_ENABLE_UI_TEST_DRIVER` 不参与用例登记，
 不影响条数。任何一项变化都会改数字：关掉 `KRKR2_BUILD_APP` 会同时去掉

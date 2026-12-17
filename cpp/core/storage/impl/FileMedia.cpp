@@ -1,9 +1,10 @@
+#include "TVPPlatform.h"
 #include "tjsCommHead.h"
 
 #include <functional>
 #include <sys/stat.h>
 
-#ifdef WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
 #include <filesystem>
 #include <system_error>
 #else
@@ -12,12 +13,11 @@
 
 #include "IFileBackend.h"
 #include "MsgIntf.h"
-#include "TVPPlatform.h"
 #include "Platform.h"
 #include "StorageImpl.h"
 #include "SysInitIntf.h"
 
-#ifdef WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
 #include <io.h>
 #endif
 
@@ -127,7 +127,7 @@ tTJSBinaryStream *tTVPFileMedia::Open(const ttstr &name, tjs_uint32 flags) {
 }
 
 //---------------------------------------------------------------------------
-#ifdef WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
 // The ANSI dirent shim the build ships converts paths and entry names through
 // the C locale, so every non-ASCII character becomes '?' unless a UTF-8 locale
 // is installed. Character material in Japanese games lives in folders such as
@@ -166,7 +166,7 @@ void TVPGetLocalFileListAt(
     const ttstr &name,
     const std::function<void(const ttstr &, tTVPLocalFileInfo *)> &cb) {
     std::string folder(name.AsU8String());
-#ifdef WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
     for(auto &entry : TVPListLocalDirEntries(folder)) {
         if(entry.Name.size() <= 2 && (entry.Name == "." || entry.Name == ".."))
             continue;
@@ -271,7 +271,7 @@ void tTVPFileMedia::GetLocallyAccessibleName(ttstr &name) {
 
     const tjs_char *ptr = name.c_str();
 
-#ifdef WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
     if(TJS_strncmp(ptr, TJS_W("./"), 2)) {
         // differs from "./",
         // this may be a UNC file name.

@@ -14,4 +14,4 @@ python branding/export.py
 
 Windows 的 `platforms/windows/game.rc` 引用 `res/game.ico`。macOS 由根 CMake 将
 `platforms/macos/krkr2.icns` 放入应用包。Android 沿用五档 `mipmap-*/ic_launcher.png`。
-通用的 `assets/krkr2.png` 随运行时资源分发，Linux 可将其用作快捷方式图标。
+运行时不随包分发通用图标资源；Linux 可直接使用 `branding/krkr.png` 或从矢量母版导出图标。

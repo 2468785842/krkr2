@@ -3,7 +3,6 @@
 //
 #include "PlayerRenderInternal.h"
 #include "Krkr2Profile.h"
-#include "MotionTraceWeb.h"
 #include "ncbind.hpp"
 
 using namespace motion::internal;
@@ -149,9 +148,6 @@ namespace motion {
         iTJSDispatch2 *paramObj = (arg && arg->Type() == tvtObject)
             ? arg->AsObjectNoAddRef()
             : nullptr;
-#if defined(KRKR2_WASMTIME_HEADLESS)
-        detail::MotionTraceRenderDrawScope renderTrace(this, arg, paramObj);
-#endif
         const auto logDrawMatrix = [&](const char *route) {
             if(!_runtime) {
                 return;
@@ -169,9 +165,6 @@ namespace motion {
         };
 
         if(!paramObj) {
-#if defined(KRKR2_WASMTIME_HEADLESS)
-            renderTrace.setRoute("no_target");
-#endif
             detail::logoChainTraceLogf(motionPath, "drawCompat.dispatch",
                                        "0x6D5FB8", _clampedEvalTime,
                                        "route=no-param");
@@ -185,10 +178,6 @@ namespace motion {
                 ncbInstanceAdaptor<D3DAdaptor>::GetNativeInstance(paramObj,
                                                                   false);
             if(d3dAdaptor) {
-#if defined(KRKR2_WASMTIME_HEADLESS)
-                renderTrace.recordTargetCheckD3D(true);
-                renderTrace.setRoute("d3d_adaptor");
-#endif
                 detail::logoChainTraceCheck(
                     motionPath, "drawCompat.dispatch", "0x6D5FB8",
                     _clampedEvalTime, "D3DAdaptor -> Player_drawD3D",
@@ -199,9 +188,6 @@ namespace motion {
                 renderToD3DAdaptor(d3dAdaptor);
                 return;
             }
-#if defined(KRKR2_WASMTIME_HEADLESS)
-            renderTrace.recordTargetCheckD3D(false);
-#endif
         }
 
         // Step 2: Check if param is SLA.
@@ -214,10 +200,6 @@ namespace motion {
                 ncbInstanceAdaptor<SeparateLayerAdaptor>::GetNativeInstance(
                     paramObj, false);
             if(sla) {
-#if defined(KRKR2_WASMTIME_HEADLESS)
-                renderTrace.recordTargetCheckSLA(true);
-                renderTrace.setRoute("separate_layer_adaptor");
-#endif
                 if(auto *agg = detail::motionDebugAggregate()) {
                     auto *native =
                         motion::internal::render_detail::resolveNativeLayer(
@@ -245,9 +227,6 @@ namespace motion {
                 renderToSeparateLayerAdaptor(paramObj);
                 return;
             }
-#if defined(KRKR2_WASMTIME_HEADLESS)
-            renderTrace.recordTargetCheckSLA(false);
-#endif
         }
 
         // Step 3: ordinary render-list path. Android does not dispatch plain
@@ -256,9 +235,6 @@ namespace motion {
         // a copied target variant to Player_renderToCanvas_guess @ 0x6C7440.
         ensureMotionLoaded();
         if(!_runtime || !_runtime->activeMotion) {
-#if defined(KRKR2_WASMTIME_HEADLESS)
-            renderTrace.setRoute("no_motion");
-#endif
             detail::logoChainTraceLogf(motionPath, "drawCompat.dispatch",
                                        "0x6D5FB8", _clampedEvalTime,
                                        "route=no-motion");
@@ -266,13 +242,7 @@ namespace motion {
         }
 
         const bool prepareOk = prepareRenderItems();
-#if defined(KRKR2_WASMTIME_HEADLESS)
-        renderTrace.recordPrepareResult(prepareOk);
-#endif
         if(!prepareOk) {
-#if defined(KRKR2_WASMTIME_HEADLESS)
-            renderTrace.setRoute("prepare_empty");
-#endif
             G_PluginLog.warn(
                 "Player::drawCompat: prepareRenderItems returned empty for "
                 "path={} nodes={}",
@@ -285,14 +255,8 @@ namespace motion {
             return;
         }
 
-#if defined(KRKR2_WASMTIME_HEADLESS)
-        renderTrace.recordBranchAfterPrepare(_d3dDrawMode);
-#endif
         if(_d3dDrawMode) {
             const bool ok = renderViaSharedD3DAdaptor(paramObj);
-#if defined(KRKR2_WASMTIME_HEADLESS)
-            renderTrace.setRoute(ok ? "shared_d3d_after_prepare" : "failed");
-#endif
             detail::logoChainTraceCheck(
                 motionPath, "drawCompat.dispatch", "0x6D5FB8", _clampedEvalTime,
                 "prepareRenderItems -> shared D3D render path",
@@ -314,9 +278,6 @@ namespace motion {
         }
 
         applyPreparedRenderItemTranslateOffsets();
-#if defined(KRKR2_WASMTIME_HEADLESS)
-        renderTrace.recordApplyTranslateOffset();
-#endif
         if(auto *agg = detail::motionDebugAggregate()) {
             auto *native =
                 motion::internal::render_detail::resolveNativeLayer(paramObj);
@@ -334,22 +295,10 @@ namespace motion {
         tTJSVariant targetCopy;
         targetCopy = *arg;
         const bool rendered = renderToCanvasLike_0x6C7440(&targetCopy, true);
-#if defined(KRKR2_WASMTIME_HEADLESS)
-        renderTrace.recordRenderToCanvas(rendered);
-#endif
         const bool internalAssignRequested =
             rendered && _needsInternalAssignImages;
         const bool updated = rendered && updateLayerAfterDrawLike_0x6CE7D8(arg);
-#if defined(KRKR2_WASMTIME_HEADLESS)
-        if(rendered) {
-            renderTrace.recordUpdateLayerAfterDraw(internalAssignRequested,
-                                                   updated);
-        }
-#endif
         const bool ok = rendered && updated;
-#if defined(KRKR2_WASMTIME_HEADLESS)
-        renderTrace.setRoute(ok ? "ordinary_layer" : "failed");
-#endif
         detail::logoChainTraceCheck(
             motionPath, "drawCompat.dispatch", "0x6D5FB8", _clampedEvalTime,
             "prepareRenderItems -> applyTranslateOffset -> "

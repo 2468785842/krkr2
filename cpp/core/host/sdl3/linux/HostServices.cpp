@@ -17,7 +17,6 @@ namespace krkr::sdl {
         writable = krkr::host::LinuxWritableDirectory(
             executable.u8string(), environment("XDG_CONFIG_HOME"),
             environment("HOME"));
-        return std::make_unique<krkr::host::LocalServices>(
-            executable.parent_path() / "Resources", writable);
+        return std::make_unique<krkr::host::LocalServices>(writable);
     }
 } // namespace krkr::sdl

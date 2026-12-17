@@ -22,7 +22,6 @@
 #include "Random.h"
 #include "ScriptMgnIntf.h"
 #include "DebugIntf.h"
-#include "locale/LocaleConfigManager.h"
 #include "Platform.h"
 
 #include <fmt/format.h>
@@ -146,10 +145,8 @@ tTJSNC_System::tTJSNC_System() : inherited(TJS_W("System")) {
         // return false if the user selects "cancel", otherwise return
         // true. implement in each platform.
         std::vector<ttstr> btns;
-        btns.emplace_back(
-            LocaleConfigManager::GetInstance()->GetText("msgbox_ok"));
-        btns.emplace_back(
-            LocaleConfigManager::GetInstance()->GetText("cancel"));
+        btns.emplace_back(krkr::i18n::GetTjs("ui.dialog.ok"));
+        btns.emplace_back(krkr::i18n::GetTjs("ui.dialog.cancel"));
         int ret = TVPShowSimpleInputBox(value, caption, prompt, btns);
         bool b = ret == 0; // the left button clicked
 

@@ -1,3 +1,4 @@
+#include "TVPPlatform.h"
 #include <catch2/catch_test_macros.hpp>
 
 // t15：FillARGB 的物化路径回归（给 t12 的修复补一条**会真的变红**的钉子）。
@@ -240,7 +241,7 @@ TEST_CASE("FillARGB is not classified as a pure overwrite, Copy still is") {
 // ---------------------------------------------------------------------------
 namespace {
     void SetStrictEnv(const char *value) {
-#if defined(_WIN32)
+#if defined(TVP_PLATFORM_WINDOWS)
         _putenv_s("KRKR2_GPU_STRICT", value ? value : "");
 #else
         if(value)

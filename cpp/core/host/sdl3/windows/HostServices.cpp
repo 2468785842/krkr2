@@ -27,7 +27,6 @@ namespace krkr::sdl {
         CoTaskMemFree(local);
         writable = (root / executable.stem()).generic_u8string();
         krkr::host::SetConsoleListener(TVPConsoleLog);
-        return std::make_unique<krkr::host::LocalServices>(
-            executable.parent_path() / "Resources", writable);
+        return std::make_unique<krkr::host::LocalServices>(writable);
     }
 } // namespace krkr::sdl

@@ -12,12 +12,13 @@
 //      确认第一个成功者胜出、后面的候选不再尝试（与改动前 `break`
 //      的语义一致）。
 //
-// 非 Windows 平台没有这条候选表（macOS/Linux 走内置 Noto），整个文件退化成一个
-// 占位用例，避免平台无关的目标链接失败。
+// 非 Windows 平台没有这条候选表（macOS/Linux/Android 走 SystemFonts_* 的
+// 系统字体发现），整个文件退化成一个占位用例，避免平台无关的目标链接失败。
 
+#include "TVPPlatform.h"
 #include <catch2/catch_test_macros.hpp>
 
-#if defined(_WIN32)
+#if defined(TVP_PLATFORM_WINDOWS)
 
 #include <algorithm>
 #include <cstring>
@@ -167,7 +168,7 @@ TEST_CASE("windows text font selection keeps the YaHei-first order",
 
 TEST_CASE("windows text font candidates are a WIN32-only path",
           "[text][font]") {
-    // macOS/Linux 走内置 NotoSansCJK，没有这张候选表；本任务不动它们的路径。
+    // macOS/Linux/Android 使用平台系统字体发现，没有这张候选表。
     SUCCEED("WIN32-only fixture");
 }
 

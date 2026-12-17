@@ -10,6 +10,8 @@
 //---------------------------------------------------------------------------
 #pragma once
 
+#include "TVPPlatform.h"
+
 #include <vector>
 #include "tjsVariant.h"
 #include "tjsString.h"
@@ -38,7 +40,7 @@ namespace TJS {
     // multi-threading support )
     //---------------------------------------------------------------------------
     /*
-    #ifdef __WIN32__
+    #if defined(TVP_PLATFORM_WINDOWS)
     #include <Windows.h>
 
     // we assume that sizeof(tjs_uint) is 4 on TJS2/win32.
@@ -537,7 +539,7 @@ namespace TJS {
             }
 
             T &operator*() {
-#if (defined(WIN32) || defined(_WIN32)) && defined(_DEBUG)
+#if (defined(TVP_PLATFORM_WINDOWS)) && defined(_DEBUG)
                 if(end())
                     throw;
 #endif
@@ -545,7 +547,7 @@ namespace TJS {
             }
 
             T *operator->() {
-#if (defined(WIN32) || defined(_WIN32)) && defined(_DEBUG)
+#if (defined(TVP_PLATFORM_WINDOWS)) && defined(_DEBUG)
                 if(end())
                     throw;
 #endif

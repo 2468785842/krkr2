@@ -1,3 +1,4 @@
+#include "TVPPlatform.h"
 #include <catch2/catch_test_macros.hpp>
 #include "TVPFileLog.h"
 #include "TVPLogLevelConfig.h"
@@ -91,7 +92,7 @@ TEST_CASE("diagnostic ZIP includes only closed logs and the manifest",
         archive_read_new(), archive_read_free);
     auto *r = reader.get();
     archive_read_support_format_zip(r);
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
     REQUIRE(archive_read_open_filename_w(r, zip.c_str(), 10240) == ARCHIVE_OK);
 #else
     REQUIRE(archive_read_open_filename(r, zip.c_str(), 10240) == ARCHIVE_OK);

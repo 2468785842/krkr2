@@ -3,7 +3,6 @@
 //
 #include "PlayerInternal.h"
 #include "Krkr2Profile.h"
-#include "MotionTraceWeb.h"
 
 using namespace motion::internal;
 
@@ -1055,13 +1054,7 @@ namespace motion {
 
     bool Player::prepareRenderItems(bool inheritedFlag18) {
         KRKR2_ZONE("render.items.prepare");
-#if defined(KRKR2_WASMTIME_HEADLESS)
-        detail::motionTraceRenderPrepareEnter(this);
-#endif
         if(!_runtime) {
-#if defined(KRKR2_WASMTIME_HEADLESS)
-            detail::motionTraceRenderPrepareLeave(this, false);
-#endif
             return false;
         }
 
@@ -1090,9 +1083,6 @@ namespace motion {
             return &_runtime->nodes[static_cast<size_t>(nodeIndex)];
         };
 
-#if defined(KRKR2_WASMTIME_HEADLESS)
-        detail::motionTraceRenderBuildItemsEnter(this);
-#endif
         appendPreparedRenderItems();
         std::vector<double> beforeSortKeys;
         beforeSortKeys.reserve(_runtime->preparedRenderItems.size());
@@ -1243,9 +1233,6 @@ namespace motion {
             }
             entry.parentItem = it->second;
         }
-#if defined(KRKR2_WASMTIME_HEADLESS)
-        detail::motionTraceRenderBuildItemsLeave(this);
-#endif
 
         if(detail::logoSnapshotMarkEnabledForPath(motionPath) &&
            motionPath.find("m2logo.mtn") != std::string::npos &&
@@ -1275,20 +1262,11 @@ namespace motion {
         }
         _renderItemInheritedFlag18 = savedInheritedFlag18;
         const bool ok = !_runtime->preparedRenderItems.empty();
-#if defined(KRKR2_WASMTIME_HEADLESS)
-        detail::motionTraceRenderPrepareLeave(this, ok);
-#endif
         return ok;
     }
 
     void Player::applyPreparedRenderItemTranslateOffsets() {
-#if defined(KRKR2_WASMTIME_HEADLESS)
-        detail::motionTraceRenderApplyTranslateEnter(this);
-#endif
         if(!_runtime) {
-#if defined(KRKR2_WASMTIME_HEADLESS)
-            detail::motionTraceRenderApplyTranslateLeave(this);
-#endif
             return;
         }
 
@@ -1393,9 +1371,6 @@ namespace motion {
                     "Player_applyTranslateOffset added more than cameraOffset");
             }
         }
-#if defined(KRKR2_WASMTIME_HEADLESS)
-        detail::motionTraceRenderApplyTranslateLeave(this);
-#endif
     }
 
 } // namespace motion

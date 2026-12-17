@@ -21,7 +21,7 @@
 拆出的 krkr2 运行时，含 `plugins/motionplayer/`（`EmotePlayer.cpp`、`PlayerCore.cpp`、
 `PlayerRender.cpp`、`PlayerUpdateLayers.cpp` 等）。
 
-- **许可：GPL-3.0-or-later**，与本仓库 KiriKiri 系 BSD 许可不兼容。**只作行为参考**：
+- **许可：GPL-3.0-or-later**，与本项目 MIT 许可及 KiriKiri 系上游 BSD 许可不兼容。**只作行为参考**：
   读其矩阵/时间线/渲染链路的处理方式，不复制代码、不搬运文件。
 - **不可整目录替换**：该插件由 AetherKiri 主仓以 submodule 消费，依赖宿主提供的
   `KRKR2_ENGINE_ABI_INCLUDE_DIR`、`engine_gpu_bridge.h` 等 ABI 头与 Godot 渲染桥，
@@ -51,5 +51,5 @@
 `cpp/core/visual/image/PVRTCDecoder.cpp` 保留 cocos2d-x 4.0 中 `cocos/base/pvr.cpp` 的
 Imagination Technologies PVRTC 2/4 bpp 解码器，来源提交
 `e3438ed3fd10a304b7ca2cd3dad9b29fead818d2`。只去除 Cocos 头文件并增加 RenderHost 入口；
-版权和上游许可随 `assets/licenses/PVRTCDecoder.txt` 打包。独立构建的端点/输出边界回归
+版权和上游许可随 `licenses/PVRTCDecoder.txt` 打包。独立构建的端点/输出边界回归
 不等于所有 PVRTC 纹理的像素验收。

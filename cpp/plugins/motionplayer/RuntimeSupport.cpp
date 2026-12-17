@@ -14,10 +14,6 @@
 #include <sstream>
 #include <unordered_set>
 
-#ifdef EMSCRIPTEN
-#include <emscripten.h>
-#endif
-
 #include "StorageIntf.h"
 #include "psbfile/PSBMediaRegistry.h"
 #include "tjsArray.h"
@@ -146,26 +142,6 @@ namespace motion::detail {
         }
 
         bool logoTraceQueryEnabled() {
-#ifdef EMSCRIPTEN
-            return EM_ASM_INT({
-                       try {
-                           if(typeof window != = 'undefined' &&
-                                  window.__KRKR_TRACE_LOGO_CHAIN__) {
-                               return 1;
-                           }
-                           const params =
-                               new URLSearchParams(window.location.search);
-                           const traceParam = params.get('trace') || "";
-                           if(params.has('traceLogoChain')) {
-                               return 1;
-                           }
-                           return traceParam == = 'logo' || traceParam ==
-                               = 'logo-chain' || traceParam == = '1';
-                       } catch(e) {
-                           return 0;
-                       }
-                   }) != 0;
-#else
             // libkrkr2.so (Android original) has no logo chain trace feature.
             // Verified via IDA Pro MCP:
             //   - No "tracelogochain" / "snaplogo" / "logoChain*" strings in
@@ -181,36 +157,13 @@ namespace motion::detail {
             //     libkrkr2.so ever issues a sub_90DA50(L"-tracelogochain", _)
             //     call. Introducing one here would add a call-site that does
             //     not exist in the original binary.
-            //
-            // The whole logoChainTrace* subsystem (added in commit 0830b84)
-            // is a pure-logging local debug path, preserved on the EMSCRIPTEN
-            // side only. For non-EMSCRIPTEN builds the aligned behavior is to
-            // never enable it.
             return false;
-#endif
         }
 
         bool logoSnapshotQueryEnabled() {
-#ifdef EMSCRIPTEN
-            return EM_ASM_INT({
-                       try {
-                           const params =
-                               new URLSearchParams(window.location.search);
-                           const snapParam = params.get('snap') || "";
-                           const traceParam = params.get('trace') || "";
-                           return snapParam == = '1' || snapParam ==
-                               = 'logo' || traceParam ==
-                               = 'snap' || traceParam == = 'logo-snap';
-                       } catch(e) {
-                           return 0;
-                       }
-                   }) != 0;
-#else
             // Same rationale as logoTraceQueryEnabled above: verified absent
-            // from libkrkr2.so, non-EMSCRIPTEN builds stay aligned by never
-            // enabling the snapshot feature.
+            // from libkrkr2.so; never enable the snapshot feature.
             return false;
-#endif
         }
 
         LogoChainTraceSession &

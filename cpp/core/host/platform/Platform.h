@@ -1,4 +1,6 @@
 #pragma once
+
+#include "TVPPlatform.h"
 #include "HostDecls.h"
 #include "tjsCommHead.h"
 #include <string>
@@ -21,7 +23,7 @@ std::vector<std::string> TVPGetDriverPath();
 std::vector<std::string> TVPGetAppStoragePath();
 std::string TVPGetCurrentLanguage();
 
-#ifdef __ANDROID__
+#if defined(TVP_PLATFORM_ANDROID)
 // Android asset and storage roots; defined in Platform_android.cpp and used by
 // the font enumeration in visual/FontImpl.cpp.
 ttstr Android_GetInternalStoragePath();

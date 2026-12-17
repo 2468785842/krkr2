@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TVPPlatform.h"
+
 #include "AndroidSettings.h"
 #include "FontSettings.h"
 #include "LaunchSettings.h"
@@ -19,7 +21,7 @@ namespace krkr::settings {
         FontSettings font;
         LocaleSettings locale;
         PerformanceSettings performance;
-#ifdef __ANDROID__
+#if defined(TVP_PLATFORM_ANDROID)
         AndroidSettings android;
 #endif
     };

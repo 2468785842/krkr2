@@ -4,7 +4,6 @@
 
 #include "tjsCommHead.h"
 #include "Platform.h"
-#include "locale/LocaleConfigManager.h"
 #include "settings/Settings.h"
 #if KRKR2_ENABLE_SDL3_HOST
 #include <SDL3/SDL.h>

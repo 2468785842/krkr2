@@ -2,8 +2,6 @@
 # Every test directory mirrors the cpp/ module it covers; see tests/README.md.
 set(KRKR2_TEST_DIRS_config
     core/host/services
-    core/host/locale
-    core/host/resources
 )
 set(KRKR2_TEST_DIRS_launch
     core/host/launch
@@ -30,8 +28,6 @@ set(KRKR2_TEST_DIRS_full
     core/utils
     core/host/services
     core/host/launch
-    core/host/locale
-    core/host/resources
     core/host/settings
     core/event
     core/imageops

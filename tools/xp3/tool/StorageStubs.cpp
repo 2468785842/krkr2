@@ -1,3 +1,4 @@
+#include "TVPPlatform.h"
 #include "tjsCommHead.h"
 
 #include "IFileBackend.h"
@@ -38,11 +39,11 @@ static bool TVP_stat_impl(const char *name, tTVP_stat &s) {
         return false;
     s.st_mode = static_cast<uint16_t>(t.st_mode);
     s.st_size = static_cast<uint64_t>(t.st_size);
-#if defined(__APPLE__)
+#if defined(TVP_PLATFORM_MACOS)
     s.st_atime = static_cast<uint64_t>(t.st_atimespec.tv_sec);
     s.st_mtime = static_cast<uint64_t>(t.st_mtimespec.tv_sec);
     s.st_ctime = static_cast<uint64_t>(t.st_ctimespec.tv_sec);
-#elif defined(_WIN32)
+#elif defined(TVP_PLATFORM_WINDOWS)
     s.st_atime = static_cast<uint64_t>(t.st_atime);
     s.st_mtime = static_cast<uint64_t>(t.st_mtime);
     s.st_ctime = static_cast<uint64_t>(t.st_ctime);

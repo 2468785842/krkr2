@@ -5,6 +5,11 @@ Status: implemented
 > 2026-12-17 生命周期同步：本调查已闭环，随 motionplayer / 游戏兼容专题移入
 > `implemented/game-compat/`；未采纳的可选强化与未验证范围仍保留在正文。
 
+> **后续（2026-12-17）**：`assets/` 与随包 Noto 字体已删除，非 Windows 平台改用系统字体
+> （macOS 经 CoreText 解析，本机落到 Hiragino Sans GB）。macOS `hash_mac` 的 `dialog` 重采为
+> `d81f12a1…`、整帧 `2804717715244668692`，`opening` 仍为 `eca6239c…`，13/13 通过。
+> 见[移除随包资源记录](../simplification/2026-12-17-remove-bundled-assets.md)。
+
 > 历史命令：`--renderer` 与软件渲染后端已于 2026-12-15 删除，下文含 `--renderer=software` 的命令
 > 仅作历史复现记录；当前实现见[纹理呈现 · 架构决定](../../../../docs/subsystems/render-presentation.md#架构决定gpu-唯一渲染后端)。
 

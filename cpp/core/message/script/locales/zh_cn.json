@@ -66,6 +66,15 @@
     "err.script.page_error": "线程访问了不存在的内存页，系统无法加载该页（例如网络连接中断）",
     "err.script.unknown_event": "未知事件名：\"{0}\"",
     "ui.about.download_page": "下载页面：{0}",
-    "ui.archive.select_xp3": "选择 XP3 文件或文件夹"
+    "ui.archive.select_xp3": "选择 XP3 文件或文件夹",
+    "ui.dialog.ok": "OK",
+    "ui.dialog.cancel": "取消",
+    "ui.dialog.retry": "重试",
+    "ui.dialog.yes": "是",
+    "ui.dialog.no": "否",
+    "ui.dialog.patch_failed": "补丁失败，请更新patch.tjs",
+    "ui.dialog.browse_patch_lib": "浏览补丁库",
+    "ui.dialog.error_title": "发生错误",
+    "ui.error.out_of_memory": "内存不足"
   }
 }

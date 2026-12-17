@@ -380,13 +380,13 @@ t31 review pass（t27 修 SD 跨尺寸、t30 修拒绝分类 F1–F6）。默认
 | 启动 | `renderer=hardware: GPU compositing and GPU pixel authority are the only mode (device is created by the composition path; CPU only decodes/supplies resources and reads pixels on demand).`；单一共享设备 |
 | `ctest` | 498/498 passed、0 failed、**SKIP 0**（35.96 s）；`-R sdlgpu` 6/6（聚合 170 cases/9004 assertions × 6 seed） |
 | integration runtime | 9/9（`pixel-authority-runtime`、`windowex-lifetime-runtime`、`glyph-clip-runtime`、`fillcolor-opa-runtime`、`sd-transition-runtime`、`universal-transition-runtime`、`extrans-trans-runtime`、`video-overlay-runtime`、`text-clip-alpha-runtime`） |
-| steps 默认档 | 10/10（t29 共 2 默认 + 1 stats 三次）；检查点 `opening-room` `hash_mac = ebeef6aa…` 断言命中；三次截帧 BMP sha 与 t1 基线逐字节相同（`shot-5`/`checkpoint-7`=`ad08089d…`，`shot-9`=`00e614a0…`）；`pixel_diff --threshold 0` 三张全 `max_delta=0`/超阈 0。**历史 t29 值**：2026-12-15 `AlphaBlend_d` 早退修正后 nekopara 的 `ebeef6aa…` 与 t1 截图不再命中；nekopara 使用 motionplayer 动画，画面 hash 非权威，当前回归基准以 tslm（`eca6239c…`/`03e7058d…`）为准 |
+| steps 默认档 | 10/10（t29 共 2 默认 + 1 stats 三次）；检查点 `opening-room` `hash_mac = ebeef6aa…` 断言命中；三次截帧 BMP sha 与 t1 基线逐字节相同（`shot-5`/`checkpoint-7`=`ad08089d…`，`shot-9`=`00e614a0…`）；`pixel_diff --threshold 0` 三张全 `max_delta=0`/超阈 0。**历史 t29 值**：2026-12-15 `AlphaBlend_d` 早退修正后 nekopara 的 `ebeef6aa…` 与 t1 截图不再命中；nekopara 使用 motionplayer 动画，画面 hash 非权威，当前回归基准以 tslm（`eca6239c…`/`d81f12a1…`，2026-12-17 系统字体栈）为准 |
 | motion | 默认档与带已作废 `KRKR2_GPU_STRICT=1` 环境的一次运行（开关不再读取，结果与默认相同）各 `--repeat 2` 均 PASS；5 姿态 pose sha 与 t8 基线相同；`[gpu-fallback] summary total=0 compose=0`；`refusing CPU composition` 0 行 |
 | window_parity | blend-matrix/stretch-matrix/nekopara-vol0 三场景 reference 与 window 均 `max_delta=0`/超阈 0 PASS（同 GPU 后端两次运行对比） |
 | `[gpu-stats]` 默认档 | `uploads=136596`、`bytes=12626MB`、`readbacks=69396`、`rectReadbacks=67824`、整层回读 1572、`readbackKB=2006109`、`snapshots=228805`、`snapshotAllocs=1`、`presentUploads=0`、`fenceWaits=69395`、`cpuSyncRequests=69395`、`fallbackSyncRequests=0`、`localUploads=33`、`rectUploads=0`、`supplyUploadBatches=33/items=33/KB=9`、`[gpu-fallback] summary total=0 compose=0`、`families` 各族全 0（含 `sd:0,0,0,0,0`） |
 | 整层上传来源 | `firstuse:136596/12929413KB,cpuauthority:0/0KB,snapshot:0/0KB,draw:5/192KB,rendertarget:0/0KB`：全部资源供给首传，无 CPU 权威重传/快照重传/渲染目标重传 |
 | 镜像 | `[gpu-mirror]` dropped 7 / rebuilt 5（`KRKR2_GPU_STATS=1` steps） |
-| 真实游戏 tslm | `text_parity.py` 默认参数 exit 0（6 样本 `max_delta=0`/超阈 0、`serial_a==serial_b`、`tier=gpu`、takeover 含 `ConstAlphaBlend_SD`/`_SD_d`）；`run_steps tslm --hash-set hash_mac` 13/13（2026-12-15 因 `AlphaBlend_d` 早退修正重采：opening `eca6239c…`、dialog `03e7058d…`；旧值 `600f7ffe…`/`8608802e…` 是修正前 GPU 管线差 1 的结果）；`refusing=0`、`total=0 compose=0`、`families sd:0,0,0,0,0`；另跑 stats：`uploads=253/272MB`、`wholeUploadOrigins=firstuse:244/276465KB,cpuauthority:0/0KB,snapshot:0/0KB,draw:4/192KB,rendertarget:0/0KB`（不带 `--hash-set` 时 `dialog` 因 macOS 字体栈 golden 失败，属既有事实） |
+| 真实游戏 tslm | `text_parity.py` 默认参数 exit 0（6 样本 `max_delta=0`/超阈 0、`serial_a==serial_b`、`tier=gpu`、takeover 含 `ConstAlphaBlend_SD`/`_SD_d`）；`run_steps tslm --hash-set hash_mac` 13/13（2026-12-15 因 `AlphaBlend_d` 早退修正重采 opening `eca6239c…`、dialog `03e7058d…`；2026-12-17 移除内置 Noto 后 macOS 系统字体栈重采 dialog `d81f12a1…`，opening 不变；`600f7ffe…`/`8608802e…` 是更早的 GPU 管线差 1 旧值）；`refusing=0`、`total=0 compose=0`、`families sd:0,0,0,0,0`；另跑 stats：`uploads=253/272MB`、`wholeUploadOrigins=firstuse:244/276465KB,cpuauthority:0/0KB,snapshot:0/0KB,draw:4/192KB,rendertarget:0/0KB`（不带 `--hash-set` 时 `dialog` 因 macOS 字体栈 golden 失败，属既有事实） |
 | 其他场景 | `imageops_repro.py` 非 capture 单配置 exit 0、passed=true；`window_perf.py` 单 `gpu` 档 exit 0（120 帧 wall_min 2.912s/cpu_min 0.880s，240 帧 5.125s/1.190s，slope 18.44ms/帧 wall、2.58 cpu；仅记录） |
 | 耗时（仅记录） | 默认档 `durationS` 74.02/74.15（中位 74.09、min 74.02；stats 73.45；loadavg 4.61–7.09） |
 | 错误路径 | `KRKR2_GPU_FORCE_UNAVAILABLE=1` 无头与桌面宿主均退出 1 + 明确错误（不建 CPU 合成、不建设备）；传 `--renderer=software` 或 `--renderer=hardware` 退出 2（`Unknown argument`）；`KRKR2_GPU_PRESENT_FORCE_FAIL=1` 窗口启动 stderr `GPU presentation unavailable: forced by KRKR2_GPU_PRESENT_FORCE_FAIL` + 退出 1，正常窗口 `presenter=sdlgpu(metal)` 退出 0（t23/F8）；`scene_matrix.py --check` exit 0 |
@@ -727,7 +727,7 @@ GPU-only 下 `imageops_repro.py` 只有单一 `hardware` 配置（t23/F2 删除�
 引用已移除。GPU-only 收尾已完成 GL 清理（t3/前序批次）：`cpp/core/visual/CMakeLists.txt` 不再
 链接 GLEW/OpenGL 与 GLES/EGL，`visual/gl/` 与 `visual/ogl/` 已改名为 `visual/render/blend/` 与
 `visual/image/texturecodec/` 并同步 CMake/包含；全树无 `gl*` 调用与 `SDL_GL_*`。`vcpkg.json` 已剔除
-GLEW/OpenGL 清单项。内置字体通过 `host/services/PackagedAsset.h` 同步访问宿主资源。
+GLEW/OpenGL 清单项。默认字体由 `visual/font/SystemFonts_*` 发现系统字体，不再读取随包资源。
 PVRv3 加载继续使用引擎已有的文件头，CPU 的 PVRTC 解码通过宿主调用原有解码器。
 TJS 的虚拟屏幕继续报告 2048×2048，桌面原点为 (0, 0)。
 

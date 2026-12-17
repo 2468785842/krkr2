@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TVPPlatform.h"
+
 #include <cstdio>
 #include <filesystem>
 #include <system_error>
@@ -10,7 +12,7 @@
 inline FILE *TVPOpenUtf8File(const char *utf8Path, const char *mode) {
     if(!utf8Path || !mode)
         return nullptr;
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
     const auto widePath = std::filesystem::u8path(utf8Path).wstring();
     std::wstring wideMode;
     for(const char *p = mode; *p; ++p)
@@ -28,7 +30,7 @@ inline bool TVPRemoveUtf8Path(const char *utf8Path) {
     if(!utf8Path)
         return false;
     std::error_code ec;
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
     const bool removed =
         std::filesystem::remove(std::filesystem::u8path(utf8Path), ec);
 #else

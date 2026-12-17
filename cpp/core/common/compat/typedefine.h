@@ -1,19 +1,18 @@
 #pragma once
+
+#include "TVPPlatform.h"
 #include <stdint.h>
 
-// 平台检测宏
-#if defined(_WIN32) || defined(_WIN64)
-#define TARGET_WINDOWS 1
+#if defined(TVP_PLATFORM_WINDOWS)
 #include <windows.h>
 #else
-#define TARGET_WINDOWS 0
 #include "tjsTypes.h"
 #include <sys/types.h>
 #endif
 
 /* 公共宏定义 */
 // 仅在非Windows或未定义时声明MAX_PATH
-#if !TARGET_WINDOWS || !defined(MAX_PATH)
+#if !defined(TVP_PLATFORM_WINDOWS) || !defined(MAX_PATH)
 #define MAX_PATH 260
 #endif
 
@@ -22,7 +21,7 @@
 #endif
 
 /* 仅定义Windows原生API未提供的类型 */
-#if !TARGET_WINDOWS
+#if !defined(TVP_PLATFORM_WINDOWS)
 
 /* ========== 类型定义部分 ========== */
 typedef int32_t LONG;
@@ -111,5 +110,3 @@ typedef int64_t INT64;
 
 // 浮点类型
 typedef float REAL;
-
-#undef TARGET_WINDOWS

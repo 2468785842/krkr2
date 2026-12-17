@@ -1,10 +1,11 @@
+#include "TVPPlatform.h"
 #include "LocalFileStream.h"
 
 #include "MsgIntf.h"
 
 #include <cstring>
 
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
 #include <io.h>
 #define TVP_fseek64 _fseeki64
 #define TVP_ftell64 _ftelli64

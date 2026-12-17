@@ -110,7 +110,6 @@ android {
     sourceSets {
         main {
             java.srcDir(sdlSources)
-            assets.srcDir('../../../assets')
         }
     }
 

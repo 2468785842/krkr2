@@ -1,3 +1,4 @@
+#include "TVPPlatform.h"
 #include "SettingsArguments.h"
 
 #include <charconv>
@@ -127,7 +128,7 @@ namespace krkr::launch {
                 { "default_font", "--default-font", "PATH",
                   "font path or empty",
                   "Default font path; empty uses the "
-                  "packaged/default font",
+                  "system default font",
                   [](settings::Settings &settings, std::string_view text) {
                       settings.font.defaultFont = std::string(text);
                   },
@@ -188,7 +189,7 @@ namespace krkr::launch {
                   true },
             };
 
-#ifdef __ANDROID__
+#if defined(TVP_PLATFORM_ANDROID)
             specs.insert(
                 specs.end(),
                 { { "fps_limit", "--fps-limit", "N", "positive integer",

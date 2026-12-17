@@ -2,7 +2,6 @@
 // Split from Player.cpp for maintainability.
 //
 #include "PlayerInternal.h"
-#include "MotionTraceWeb.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -319,7 +318,6 @@ namespace motion {
     }
 
     void Player::updateLayers() {
-        detail::motionTraceRecordUpdatePlayer(this);
         auto &nodes = _runtime->nodes;
         if(nodes.empty())
             return;

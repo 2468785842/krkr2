@@ -59,7 +59,7 @@ krkr2_add_catch2_tests(glyph_atlas_tests
         "${CMAKE_SOURCE_DIR}/tests/unit/support")
 
 # t30：WIN32 系统字体候选（msyh.ttc 覆盖）与「雅黑优先、黑体兜底」的选择语义。
-# 非 Windows 上退化成占位用例（macOS/Linux 走内置 Noto，路径不同）。
+# 非 Windows 上退化成占位用例（macOS/Linux/Android 走系统字体发现，路径不同）。
 krkr2_add_catch2_tests(font_candidates_tests
     SOURCES font_candidates_test.cpp
     LIBRARIES krkr2core

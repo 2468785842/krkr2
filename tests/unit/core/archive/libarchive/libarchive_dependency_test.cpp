@@ -1,3 +1,4 @@
+#include "TVPPlatform.h"
 #include <catch2/catch_test_macros.hpp>
 #include <archive.h>
 #include <archive_entry.h>
@@ -73,7 +74,7 @@ TEST_CASE("libarchive imported target preserves compression and XML closure") {
     // verify that boundary explicitly instead of assuming XML implies XAR.
     Archive reader(archive_read_new(), archive_read_free);
     const int xarSupport = archive_read_support_format_xar(reader.get());
-#if defined(_WIN32) || defined(__APPLE__)
+#if defined(TVP_PLATFORM_WINDOWS) || defined(TVP_PLATFORM_MACOS)
     REQUIRE(xarSupport == ARCHIVE_OK);
 #else
     REQUIRE((xarSupport == ARCHIVE_OK || xarSupport == ARCHIVE_WARN));

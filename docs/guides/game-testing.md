@@ -54,10 +54,10 @@ python tools/trace/headless_probe.py --engine <krkr2> --output-dir out/headless
 | 副本 | `dialog` 检查点 | 结果 |
 |---|---|---|
 | 含存档（`data999.ksd`/`datasc.ksd`/`datasu.ksd`/`savecheck`） | `3e47340c…` | 第 11 步失败 |
-| 删掉 `savedata/` | `03e7058d…`（macOS 字体栈，2026-12-15 重采；Windows 旧 `hash` 仍为 `d66abe91…`） | 13/13 通过 |
+| 删掉 `savedata/` | `d81f12a1…`（macOS 系统字体栈，2026-12-17 重采；Windows 旧 `hash` 仍为 `d66abe91…`） | 13/13 通过 |
 
 区域字节哈希绑定**引擎版本 + 字体面 + 缩放**，不跨平台通用：同一 `dialog` 检查点上，
-macOS 用内置 Noto CJK 得 `03e7058d…`（2026-12-15 因 `AlphaBlend_d` 早退修正重采），Windows 旧 `hash` 为 `d66abe91…`，2026-12-12 之前的
+macOS 用系统字体栈得 `d81f12a1…`（2026-12-17 移除内置 Noto 后重采；此前内置 Noto 的历史值为 `03e7058d…`），Windows 旧 `hash` 为 `d66abe91…`，2026-12-12 之前的
 Windows 构建（黑体）则是 `a14bba9b…`。逐平台取值与重采记录见
 [tslm 场景说明](../../tests/smoke/games/tslm/README.md)；跨字体面/跨平台比较用
 `pixel_diff.py` 而不是字节哈希。
@@ -105,9 +105,10 @@ python tests/smoke/core/pixel_diff.py out/game-steps/run1 out/game-steps/run2 --
 软件后端实时产生新值，断言哪个字段由 `--hash-set` 决定；缺字段时该检查点只记录，需要断言先补字段。
 字节哈希只在同一构建、同一字体栈/平台内可比（换字体面/跨平台比较用 `pixel_diff.py`）；不要用
 帧哈希判断混合路径：GPU 管线舍入与软件定点公式可能差 1~2 个灰阶，只有"拷贝类"操作才可用哈希
-相等断言。**画面 hash 的权威基准用 tslm**（不依赖 motionplayer）：2026-12-15 `AlphaBlend_d`
-早退对齐 tvpgl 后 macOS 重采 `opening = eca6239c…`、`dialog = 03e7058d…`，13/13 通过；旧值
-`600f7ffe…`/`8608802e…` 是修正前 GPU 管线的 1 灰阶差。nekopara-vol0 使用 motionplayer 动画，
+相等断言。**画面 hash 的权威基准用 tslm**（不依赖 motionplayer）：2026-12-17 移除内置字体后，
+macOS 系统字体栈重采 `opening = eca6239c…`、`dialog = d81f12a1…`，13/13 通过。历史值：
+`600f7ffe…`/`8608802e…` 是 `AlphaBlend_d` 早退修正前 GPU 管线的 1 灰阶差，
+`03e7058d…` 是 2026-12-15 内置 Noto 字体的修正后值。nekopara-vol0 使用 motionplayer 动画，
 画面 hash 不作为权威判据（其旧 `opening-room = ebeef6aa…` 与 t1 截图不再作为当前回归门限），
 可按单场景另行对拍（见
 [当前实测基线](../subsystems/render-presentation.md#2026-12-15-当前实测基线默认配置macos-arm64)）。

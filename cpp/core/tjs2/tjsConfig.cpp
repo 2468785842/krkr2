@@ -9,6 +9,7 @@
 // configuration
 //---------------------------------------------------------------------------
 
+#include "TVPPlatform.h"
 #include "tjsCommHead.h"
 #include <clocale>
 
@@ -17,7 +18,7 @@
 #include "TVPLog.h"
 #include "tjsEncoding.h"
 
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
 #include <float.h>
 #define isfinite _finite
 #else
@@ -240,7 +241,7 @@ namespace TJS {
         // debugger, or the program may cause an unhandled debugger
         // breakpoint exception.
 
-#if defined(__WIN32__)
+#if defined(TVP_PLATFORM_WINDOWS)
 #if defined(_M_IX86)
 #ifdef __BORLANDC__
         __emit__(0xcc); // int 3 (Raise debugger breakpoint exception)
@@ -258,7 +259,7 @@ namespace TJS {
 //---------------------------------------------------------------------------
 // FPU control
 //---------------------------------------------------------------------------
-#if defined(__WIN32__) && !defined(__GNUC__)
+#if defined(TVP_PLATFORM_WINDOWS) && !defined(__GNUC__)
     static unsigned int TJSDefaultFPUCW = 0;
     static unsigned int TJSNewFPUCW = 0;
     static unsigned int TJSDefaultMMCW = 0;
@@ -267,7 +268,7 @@ namespace TJS {
 
     // FPUáOð}XN
     void TJSSetFPUE() {
-#if defined(__WIN32__) && !defined(__GNUC__)
+#if defined(TVP_PLATFORM_WINDOWS) && !defined(__GNUC__)
         if(!TJSFPUInit) {
             TJSFPUInit = true;
 #if defined(_M_X64)
@@ -294,7 +295,7 @@ namespace TJS {
         //	_fpreset();
         _control87(TJSNewFPUCW, 0xffff);
 #endif
-#endif // defined(__WIN32__) && !defined(__GNUC__)
+#endif // defined(TVP_PLATFORM_WINDOWS) && !defined(__GNUC__)
     }
 
     int TJS_strcmp(const tjs_char *src, const tjs_char *dst) {

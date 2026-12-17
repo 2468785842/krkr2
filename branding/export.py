@@ -47,7 +47,6 @@ def main():
     res = platforms / "android/app/src/main/res"
     for density, size in zip(("m", "h", "xh", "xxh", "xxxh"), (48, 72, 96, 144, 192)):
         tile(size).save(res / f"mipmap-{density}dpi/ic_launcher.png")
-    icon(512).save(ROOT / "assets/krkr2.png")
 
 
 if __name__ == "__main__":

@@ -1,3 +1,4 @@
+#include "TVPPlatform.h"
 #include "tjsCommHead.h"
 
 #include "GraphicsLoaderIntf.h"
@@ -77,7 +78,7 @@ bool TVPAcceptSaveAsJXR(void *formatdata, const ttstr &type,
 }
 // jxrlib を使うバージョンでは書き込みがうまくできていない
 // #define TVP_JPEG_XR_USE_WIN_CODEC
-#if defined(WIN32) && defined(TVP_JPEG_XR_USE_WIN_CODEC)
+#if defined(TVP_PLATFORM_WINDOWS) && defined(TVP_JPEG_XR_USE_WIN_CODEC)
 // Windows 組み込み機能で JPEG XR を開く場合はこちら
 #include <wincodec.h>
 #include <wincodecsdk.h>

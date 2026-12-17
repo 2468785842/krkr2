@@ -1,12 +1,8 @@
 #pragma once
 
 #include "PlayerInternal.h"
-#include "MotionTraceWeb.h"
 #include "ncbind.hpp" // ncbInstanceAdaptor<Player>::CreateAdaptor for TJS bridge
 #include "tjsArray.h" // TJSCreateArrayObject, TJSGetArrayElementCount
-#ifdef __EMSCRIPTEN__
-#include <wasm_simd128.h>
-#endif
 
 #if defined(__clang__) || defined(__GNUC__)
 #define MOTIONPLAYER_NOINLINE __attribute__((noinline))

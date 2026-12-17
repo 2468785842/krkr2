@@ -1,3 +1,4 @@
+#include "TVPPlatform.h"
 #include "ControlChannel.h"
 
 #include <cerrno>
@@ -9,7 +10,7 @@
 #include <string>
 #include <utility>
 
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
 #include <fcntl.h>
 #include <io.h>
 #else
@@ -27,7 +28,7 @@ namespace krkr::control {
         }
 
         void PrepareStdin() {
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
             // Text mode would turn every '\n' into "\r\n" inside the payload.
             _setmode(_fileno(stdin), _O_BINARY);
             _setmode(_fileno(stdout), _O_BINARY);
@@ -37,7 +38,7 @@ namespace krkr::control {
         // Raw descriptor reads keep the reader thread independent of the
         // iostream objects, whose lifetime ends with the process.
         std::ptrdiff_t ReadStdin(char *buffer, std::size_t size) {
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
             return _read(_fileno(stdin), buffer, static_cast<unsigned>(size));
 #else
             return ::read(STDIN_FILENO, buffer, size);
@@ -45,7 +46,7 @@ namespace krkr::control {
         }
 
         bool ReadInterrupted(std::ptrdiff_t result) {
-#ifndef _WIN32
+#if !defined(TVP_PLATFORM_WINDOWS)
             return result < 0 && errno == EINTR;
 #else
             (void)result;

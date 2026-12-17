@@ -1,3 +1,4 @@
+#include "TVPPlatform.h"
 #include "FontImpl.h"
 #include <ft2build.h>
 #include FT_TRUETYPE_IDS_H
@@ -8,6 +9,9 @@
 #include "MsgIntf.h"
 #include <map>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <limits>
 #include <memory>
 #include "Application.h"
 #include "Platform.h"
@@ -17,10 +21,11 @@
 #define M_PI 3.14159265358979323846
 #endif
 
-#include "PackagedAsset.h"
 #include "StorageImpl.h"
 #include "BinaryStream.h"
 #include "FontSystem.h"
+#include "StringUtil.h"
+#include "SystemFonts.h"
 
 tTJSHashTable<ttstr, TVPFontNamePathInfo, tTVPttstrHash> TVPFontNames;
 static ttstr TVPResolvedDefaultFontName;
@@ -75,9 +80,9 @@ void TVPReleaseFontLibrary() {
     }
 }
 //---------------------------------------------------------------------------
-static int TVPInternalEnumFonts(
-    const FT_Byte *pBuf, int buflen, const ttstr &FontPath,
-    const std::function<tTJSBinaryStream *(TVPFontNamePathInfo *)> &getter) {
+static int TVPInternalEnumFonts(const FT_Byte *pBuf, int buflen,
+                                const ttstr &FontPath,
+                                const std::string &NativePath = {}) {
     unsigned int faceCount = 0;
     FT_Face fontface;
     FT_Error error =
@@ -137,8 +142,7 @@ static int TVPInternalEnumFonts(
                 }
                 TVPFontNamePathInfo info;
                 info.Path = FontPath;
-                info.Index = j;
-                info.Getter = getter;
+                info.NativePath = NativePath;
                 TVPFontNames.Add(fontname, info);
                 addCount = 1;
             }
@@ -146,8 +150,7 @@ static int TVPInternalEnumFonts(
                 ttstr fontname((tjs_nchar *)fontface->family_name);
                 TVPFontNamePathInfo info;
                 info.Path = FontPath;
-                info.Index = i;
-                info.Getter = getter;
+                info.NativePath = NativePath;
                 TVPFontNames.Add(fontname, info);
             }
             ++faceCount;
@@ -177,10 +180,34 @@ int TVPEnumFontsProc(const ttstr &FontPath) {
     buf.resize(bufflen);
     Stream->ReadBuffer(&buf.front(), bufflen);
     delete Stream;
-    return TVPInternalEnumFonts(&buf.front(), bufflen, FontPath, nullptr);
+    return TVPInternalEnumFonts(&buf.front(), bufflen, FontPath);
 }
 
-#if defined(WIN32)
+// 系统字体由平台 API 返回原生绝对路径，大小写以文件系统实际文件为准。
+// 这里直接用原生文件流读取，不经过 TVP 存储层的小写归一化与查找。
+static int TVPEnumSystemFontFile(const std::string &path) {
+    std::ifstream input(std::filesystem::u8path(path),
+                        std::ios::binary | std::ios::ate);
+    if(!input)
+        return 0;
+    const auto length = input.tellg();
+    if(length <= 0 ||
+       static_cast<std::uintmax_t>(length) >
+           static_cast<std::uintmax_t>(std::numeric_limits<int>::max()))
+        return 0;
+    std::vector<FT_Byte> buf(static_cast<std::size_t>(length));
+    input.seekg(0);
+    if(!input.read(reinterpret_cast<char *>(buf.data()),
+                   static_cast<std::streamsize>(buf.size())))
+        return 0;
+    ttstr fontPath;
+    if(!TVPEncodeUTF8ToUTF16(fontPath, path))
+        return 0;
+    return TVPInternalEnumFonts(buf.data(), static_cast<int>(buf.size()),
+                                fontPath, path);
+}
+
+#if defined(TVP_PLATFORM_WINDOWS)
 //---------------------------------------------------------------------------
 //! WIN32 系统字体候选，**顺序即优先级**：微软雅黑优先、黑体兜底。
 //!
@@ -222,20 +249,13 @@ tTJSBinaryStream *TVPCreateFontStream(const ttstr &fontname) {
         if(!info)
             return nullptr;
     }
-    if(info->Getter) {
-        return info->Getter(info);
+    if(!info->NativePath.empty()) {
+        ttstr nativePath;
+        if(!TVPEncodeUTF8ToUTF16(nativePath, info->NativePath))
+            return nullptr;
+        return new tTVPLocalFileStream(nativePath, nativePath, TJS_BS_READ);
     }
     return TVPCreateBinaryStreamForRead(info->Path, TJS_W(""));
-}
-
-static tTJSBinaryStream *TVPOpenPackagedFont(TVPFontNamePathInfo *info) {
-    auto stream = std::make_unique<tTVPMemoryStream>();
-    TVPReadPackagedAsset(info->Path.AsU8String(),
-                         [&](const unsigned char *bytes, std::size_t size) {
-                             stream->WriteBuffer(bytes, size);
-                         });
-    stream->SetPosition(0);
-    return stream.release();
 }
 
 //---------------------------------------------------------------------------
@@ -245,7 +265,7 @@ void TVPInitFontNames() {
     if(TVPFontNamesInit)
         return;
     TVPFontNamesInit = true;
-#ifdef __ANDROID__
+#if defined(TVP_PLATFORM_ANDROID)
     std::vector<ttstr> pathlist = Android_GetExternalStoragePath();
 #endif
     do {
@@ -262,7 +282,7 @@ void TVPInitFontNames() {
             break;
         if(TVPEnumFontsProc(TVPGetAppPath() + "default.otc"))
             break;
-#if defined(__ANDROID__)
+#if defined(TVP_PLATFORM_ANDROID)
         int fontCount = 0;
         for(const ttstr &path : pathlist) {
             fontCount += TVPEnumFontsProc(path + "/default.ttf");
@@ -274,28 +294,26 @@ void TVPInitFontNames() {
 
         if(TVPEnumFontsProc(Android_GetInternalStoragePath() + "/default.ttf"))
             break;
-#elif defined(WIN32)
+#elif defined(TVP_PLATFORM_WINDOWS)
         // 候选顺序：雅黑（.ttf 旧包装 / .ttc 现行包装）→ 黑体兜底。
         // 只试第一个"真的枚举出字体"的候选，与改动前 break 的语义一致。
         if(TVPFindFirstWin32Font(TVPGetWin32FontCandidates(), nullptr))
             break;
 #endif
 
-        { // from internal storage
-            const char bundledFont[] = "NotoSansCJK-Regular.ttc";
-            int fontCount = 0;
-            const bool found = TVPReadPackagedAsset(
-                bundledFont, [&](const unsigned char *bytes, std::size_t size) {
-                    fontCount = TVPInternalEnumFonts(bytes, size, bundledFont,
-                                                     TVPOpenPackagedFont);
-                });
-            if(!found) {
-                G_CoreLog.critical("can't found internal font file!");
-                exit(-1);
-            }
-            if(fontCount)
+#if !defined(TVP_PLATFORM_WINDOWS)
+        // 没有随包字体：使用平台系统字体（macOS CoreText / Linux fontconfig /
+        // Android /system/fonts 候选）。
+        bool found = false;
+        for(const std::string &path : TVPGetSystemFontFiles()) {
+            if(TVPEnumSystemFontFile(path) > 0) {
+                found = true;
                 break;
+            }
         }
+        if(found)
+            break;
+#endif
     } while(false);
     if(TVPFontNames.GetCount() > 0) {
         // set default fontface name
@@ -310,7 +328,7 @@ void TVPInitFontNames() {
                 list.emplace_back(name);
             }
         };
-#ifdef __ANDROID__
+#if defined(TVP_PLATFORM_ANDROID)
         TVPGetLocalFileListAt(Android_GetInternalStoragePath() + "/fonts",
                               lister);
         for(const ttstr &path : pathlist) {
@@ -325,9 +343,12 @@ void TVPInitFontNames() {
     }
 
     if(TVPResolvedDefaultFontName.IsEmpty()) {
+        G_CoreLog.error(
+            "No usable font found; pass --default-font or install a system "
+            "font");
         TVPShowSimpleMessageBox(
-            ("Could not found any font.\nPlease ensure that at "
-             "least \"default.ttf\" exists"),
+            ("Could not find any usable font.\nPlease specify --default-font "
+             "or install a system font."),
             "Exception Occured");
     }
 

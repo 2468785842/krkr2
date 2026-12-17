@@ -23,7 +23,7 @@ Windows、macOS、Android 的新改动仍需对应 CI；此前通过的商业游
 | 7zip | 7z 归档读取和 `archive/xp3/XP3ArchiveRepack.cpp` 的重打包；不能因有 libarchive 就直接删除 |
 | libarchive、unrar | `storage/UtilStreams.cpp`，实际编译目标是 `core_storage`；保留格式与解包接口，依赖归属已收回实际消费者 |
 | XML、zlib、bzip2、liblzma、LZ4、zstd | libarchive 导入目标自身的传递依赖；不再靠 `base` 或配置模块偶然链接 |
-| nlohmann-json | 语言 JSON 与控制通道，见[宿主资源、语言与可写目录](host-resources.md) |
+| nlohmann-json | 宿主控制通道 JSON；语言消息已编译进二进制，见[宿主可写目录、语言与字体](host-resources.md) |
 | Blend2D/AsmJit | `plugins/layerExDraw` 的唯一绘制后端（所有平台，含 Windows）；旧 GDI+ 实现已删除。是插件能力，不是遗留的 Cocos 依赖 |
 | GLEW/OpenGL | 已清理：源码无 GL include 或 `gl*` 调用；`cpp/core/visual/CMakeLists.txt` 的 GLEW/OpenGL/GLES/EGL 链接已删除，`vcpkg.json` 相应清单项已移除；`visual/gl/`、`visual/ogl/` 已改名为 `visual/render/blend/`、`visual/image/texturecodec/`。macOS 现有 FFmpeg 仍可能传递链接 OpenGL.framework，不能据此声明最终产物完全无 GL 传递依赖（见 [纹理呈现](render-presentation.md#visual-构建依赖)） |
 | SDL3 | 独立桌面窗口、输入、手柄及宿主服务 |

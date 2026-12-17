@@ -19,7 +19,7 @@ Windows/Linux/macOS/Android 入口 → SDL3 宿主 / 原生平台服务
 
 `platforms/windows/main.cpp`、`platforms/linux/main.cpp` 和 `platforms/macos/main.cpp` 经
 `cpp/core/host/launch/DesktopLaunch.cpp` 解析命令行，在归档校验前通过
-`cpp/core/host/sdl3/<平台>/HostServices.cpp`（macOS 为 `.mm`） 安装本地资源与配置服务，
+`cpp/core/host/sdl3/<平台>/HostServices.cpp`（macOS 为 `.mm`） 安装可写目录与平台服务，
 再进入 `cpp/core/host/sdl3/SdlHost.cpp`。
 无目标时显示错误；`--help` 和 `--list-settings` 不创建游戏窗口。
 Android 的 Material 启动器使用同一参数和配置接口，游戏在独立 SDL3 进程内运行。
@@ -33,7 +33,7 @@ Android 的 Material 启动器使用同一参数和配置接口，游戏在独�
 - `cpp/plugins/`：内建插件；`cpp/third_party/`：随仓库编译的第三方源码（当前为 libbpg）。
 - `external/`：上游 Git 子模块；当前为 `external/Ciallang`，检出后由 `tjs2` 的 CMake 直接构建，
   与 TJS2 一起链入同一二进制，运行时用 `--script-backend=ciallang` 选择（见 [桌面命令行](subsystems/desktop-cli.md)）。
-- `platforms/`：各平台应用入口、打包资源和 Android 工程；不属于 `cpp/` 库源码。
+- `platforms/`：各平台应用入口、平台图标/清单和 Android 工程；不属于 `cpp/` 库源码。
 
 ## 模块与依赖
 
@@ -56,10 +56,12 @@ Android 的 Material 启动器使用同一参数和配置接口，游戏在独�
   SDL_GPU 实现与着色器在 `visual/backend/sdlgpu/`。motionplayer 经渲染管理器合成。
 - `imageops/` 使用独立 CPU 图像算法与标准 C++17 行任务，生产依赖不含 OpenCV。
 - `event/FrameStep.*` 与 `MainThreadMessageQueue.*` 处理共享帧推进和消息；队列由宿主持有并驱动。
-- `host/` 集中 SDL3 宿主与平台服务：`host/resources/` 提供本地资源读取，`host/settings/` 保存唯一组合式设置对象，
-  `host/launch/` 与 `host/launch/cli/` 解析命令行并用 argparse 构造设置，`host/locale/` 只解析语言 JSON，
-  `host/services/` 提供可写目录、宿主服务与打包资源安装；`host/app/` 负责启动与帧生命周期，
+- `host/` 集中 SDL3 宿主与平台服务：`host/settings/` 保存唯一组合式设置对象，
+  `host/launch/` 与 `host/launch/cli/` 解析命令行并用 argparse 构造设置，
+  `host/services/` 提供可写目录与宿主服务安装；`host/app/` 负责启动与帧生命周期，
   `host/platform/` 保存各平台系统接口，`host/control/` 与 `host/headless/` 承载控制通道与无头宿主。
+- 界面和引擎文案全部来自 `message/` 的内嵌语言表；字体由 `visual/font/SystemFonts_*` 发现系统字体，
+  运行时不读取 `Resources/` 或随包 `assets/`（见[宿主可写目录、语言与字体](subsystems/host-resources.md)）。
 - Windows 使用 Win32 原生菜单/文件对话框与 SDL3 消息框，Linux 使用 GTK3，macOS 使用 AppKit；没有旧游戏管理器 UI。
 - `sound/` 和 `movie/ffmpeg/` 保留正式音视频实现；`plugin/`、`cpp/plugins/` 保留原生插件注册与行为。
 - `io/`（`local/`、`packaged/`）、`storage/`（`text/`、`impl/`）和 `archive/` 保持文件后端、存储介质和归档职责；
@@ -79,6 +81,9 @@ Android 的 Material 启动器使用同一参数和配置接口，游戏在独�
 - 函数声明放在拥有实现的模块头里，调用方 include 该头，不在 `.cpp` 里写 `extern`。
   只有调用方无法包含实现方头（会造成模块反向依赖）时才放进 `cpp/core/common/HostDecls.h`，
   并在该头注释里写明原因。`common/` 由 `krkr2core` 以 INTERFACE 形式导出，插件与 `tools/` 同样可见。
+- 平台检测统一使用 `cpp/core/common/TVPPlatform.h` 的 `TVP_PLATFORM_*` 宏（Windows、macOS、Linux、
+  Android、iOS、POSIX、BSD），不在各模块直接判断编译器平台宏。当前不提供 WASM/Emscripten 目标，
+  已移除相关条件分支与 `WASMTIME` 诊断代码。
 - 本地重声明会掩盖签名漂移：未编译的 `visual/legacy/TVPSysFont.cpp` 里 `TVPGetDefaultFontName`
   返回 `const tjs_char *`，与 `visual/font/FontImpl.h` 的 `const ttstr &` 不一致。
 

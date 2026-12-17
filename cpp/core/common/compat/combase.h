@@ -1,8 +1,10 @@
 #pragma once
+
+#include "TVPPlatform.h"
 #include "typedefine.h"
 #include <cstdint>
 
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
 #include <objidl.h>
 #endif
 
@@ -30,7 +32,7 @@ struct IID {
 #endif
 
 #ifndef STDMETHODCALLTYPE
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
 #define STDMETHODCALLTYPE __stdcall
 #else
 #define STDMETHODCALLTYPE

@@ -11,8 +11,7 @@ def verify(apk, abi, readelf):
     ndk_machine = {"arm64-v8a": "AArch64", "x86_64": "Advanced Micro Devices X86-64"}
     with zipfile.ZipFile(apk) as package, tempfile.TemporaryDirectory() as directory:
         entries = set(package.namelist())
-        required = {"classes.dex", "AndroidManifest.xml", "assets/locale/en_us.json",
-                    "assets/NotoSansCJK-Regular.ttc"}
+        required = {"classes.dex", "AndroidManifest.xml"}
         if required - entries:
             raise ValueError(f"APK missing {sorted(required - entries)}")
         libraries = {entry for entry in entries if entry.startswith("lib/") and entry.endswith(".so")}
@@ -50,7 +49,7 @@ def verify(apk, abi, readelf):
                        if re.match(r"\s*\d+:\s+\S+\s+\d+\s+", line) and " UND " not in line}
             if missing := exported.get(path.name, set()) - defined:
                 raise ValueError(f"{path.name} missing exports {sorted(missing)}")
-        print(f"{apk}: {abi}, {len(libraries)} native libraries, assets and JNI exports verified")
+        print(f"{apk}: {abi}, {len(libraries)} native libraries and JNI exports verified")
 
 
 if __name__ == "__main__":

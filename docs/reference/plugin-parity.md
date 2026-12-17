@@ -453,7 +453,8 @@ SDL3 跨平台移植，`plugins/` 下的代码已去掉大量 Win32/DirectX 依�
 5. 用 krkrsdl3 的 `json`、`win32dialog`、`textrender` 替换本地桩/残缺实现。
 6. `sqlite3` + `xp3_vfs` 视游戏样本需要再评估。
 
-引入前必须逐文件核对许可：仓库根 `LICENSE` 是吉里吉里许可（BSD 风格，保留版权声明即可再分发），
+引入前必须逐文件核对许可：仓库根 `LICENSE` 是 KrKr2 自身的 MIT 许可；来自吉里吉里/KiriKiri Z 的
+文件仍遵循 `licenses/krkrz.txt` 中的上游 BSD 风格许可（保留版权声明即可再分发），
 但部分文件带独立来源——`AlphaMovie.cpp` 含 IJG JPEG/CxImage 代码、`LayerExImage.cpp` 源自
 CxImage 5.99c、`extNagano` 是 Ghidra 重建的双许可（吉里吉里 + GPL）。按本仓库
 [外部参考](upstream.md) 的约定，引用时记录来源提交、文件与原许可。
@@ -532,7 +533,7 @@ CxImage 5.99c、`extNagano` 是 Ghidra 重建的双许可（吉里吉里 + GPL�
 | 图层/位图原生访问 | `cpp/core/visual/layer/LayerIntf.h:508-513,760-768,981-983` | layerEx* 全系 |
 | 音频可见缓冲 | `cpp/core/sound/backend/WaveImpl.cpp:3516-3562` | getSample、fftgraph |
 | 存储/流抽象 | `cpp/core/storage/impl/CreateStream.cpp`、`cpp/core/storage/StorageIntf.h:479` | varfile、fstat、csvParser、steam 的 `steam://` |
-| JSON 解析 | nlohmann-json（`cpp/core/host/locale/LocaleFormat.cpp:3`） | json |
+| JSON 解析 | nlohmann-json（`cpp/core/host/control/ControlChannel.cpp`） | json |
 | zlib/md5 导出 | `cpp/core/plugin/PluginImpl.cpp:186-225` | saveStruct 如要压缩、fstat 的 getMD5HashString |
 
 ### 建议新增

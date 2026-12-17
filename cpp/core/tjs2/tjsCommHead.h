@@ -14,7 +14,9 @@
 */
 #pragma once
 
-#ifdef __WIN32__
+#include "TVPPlatform.h"
+
+#if defined(TVP_PLATFORM_WINDOWS)
 #define _CRT_SECURE_NO_WARNINGS
 #define WIN32_LEAN_AND_MEAN
 // #include "targetver.h"

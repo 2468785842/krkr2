@@ -16,7 +16,8 @@ Status: implemented
 - 默认测试只依赖 Catch2；原实时对照保存在默认关闭的 `KRKR2_IMAGEOPS_OPENCV_REFERENCE` 开关中，
   可选 generator/benchmark 只用于开发验证。
 - 移植来源为 OpenCV 4.7.0 提交 `725e440d278aca07d35a5e8963ef990572b07316`，许可与修改说明见
-  [UPSTREAM](../../../../cpp/core/imageops/UPSTREAM.md)，五份许可复制到 `assets/licenses/imageops/`。
+  [UPSTREAM](../../../../cpp/core/imageops/UPSTREAM.md)，五份许可保存在 `licenses/imageops/`
+  （2026-12-17 随 `assets/` 移除从 `assets/licenses/imageops/` 迁入）。
 - 固定样本由只链接 OpenCV 的生成器产出，共 3,096 组，覆盖四种 resize、blur、两种 warp、
   通道数、短行尾部、极端轴形状、奇偶/超视图核、奇异变换与零边界；默认测试分别以 1/3 线程校验，
   另查源不变、padding 与前后保护区。

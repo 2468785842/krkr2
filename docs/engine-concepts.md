@@ -231,7 +231,7 @@ UTF-16LE 或旧编码，不要用只按 UTF-8 解码的脚本去改工程文件�
   [纹理呈现](subsystems/render-presentation.md#架构决定gpu-唯一渲染后端)）。
 - Android 的 Material 启动器是独立进程，游戏在另一个 SDL3 进程里运行；不要假设启动器和游戏共享
   TJS 状态。
-- 设置与资源路径见[宿主资源、语言与可写目录](subsystems/host-resources.md)；
+- 设置与资源路径见[宿主可写目录、语言与字体](subsystems/host-resources.md)；
   恢复其他平台要接新宿主，不能照搬旧实现。
 
 ## AI 常见误解速查

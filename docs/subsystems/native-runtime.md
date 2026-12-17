@@ -25,7 +25,7 @@ CI 显式设置 `BUILD_TOOLS=OFF`、`KRKR2_ENABLE_SCRIPT_SMOKE=ON` 运行普通�
 
 ## 宿主实现与边界
 
-- 启动入口 `platforms/linux/main.cpp` 经`sdl3/linux/HostServices.cpp` 工厂，在归档校验之前安装本地资源和配置服务，
+- 启动入口 `platforms/linux/main.cpp` 经`sdl3/linux/HostServices.cpp` 工厂，在归档校验之前安装可写目录服务，
   SDL3 宿主驱动生产帧循环、窗口、键盘、鼠标、文本输入和视频呈现。
 - **渲染后端只有 GPU**（SDL_GPU `hardware`）：SDL3 宿主注册唯一工厂，`settings::Renderer` 与
   `--renderer` 已删除，软件渲染管理器与 `SoftwarePassthrough` 已删除；CPU 只做命令提交、资源供给
@@ -43,8 +43,9 @@ CI 显式设置 `BUILD_TOOLS=OFF`、`KRKR2_ENABLE_SCRIPT_SMOKE=ON` 运行普通�
 - 两平台共享 `visual/image/PVRTCDecoder.cpp` 的原有 2/4 bpp 解码算法和许可，保留既有像素行为。
   来源见[上游参考](../reference/upstream.md)。Linux 早期试用的现代 PowerVR 解码器已移除，
   不再保留两套算法或已发现的低位颜色差异。
-- 打包保留字体、语言、图标和许可；排除 Cocos 管理 UI 的 `img/`、`out_ui/`。
-  本程序从命令行选择游戏，不包含旧管理器界面。
+- 运行时不随包分发字体、语言字典或通用图标，字体来自 Linux fontconfig 找到的系统字体，文案来自内嵌
+  消息表；发布包只保留应用入口/平台图标、根 MIT `LICENSE`、`licenses/` 中的上游与第三方许可，以及
+  vcpkg 依赖的 `third-party-licenses/`。本程序从命令行选择游戏，不包含旧 Cocos 管理界面。
 
 ## 验证
 
@@ -72,8 +73,8 @@ Vulkan）下运行该探针。Linux X11 原生窗口/对话框与 KAG 存读档�
 python3 scripts/package_native_runtime.py out/linux/release out/native-packages
 ```
 
-打包器只接受 Release 构建；按当前资源清单打包，
-排除旧构建目录残留。压缩包含程序、选中资源、许可、每个文件的 SHA256、源码版本/dirty 状态
+打包器只接受 Release 构建，不再读取资源清单或复制构建目录里残留的 `Resources/`。压缩包含程序、
+平台图标（macOS `.icns`）、根 `LICENSE`、`licenses/` 与依赖许可、每个文件的 SHA256、源码版本/dirty 状态
 和动态依赖清单；旁边另有压缩包 SHA256。Linux 输出 tar.gz，Windows 输出 zip。
 系统动态库不随包分发，运行环境需安装清单中的库；Linux glibc 不能低于构建主机。
 CI 在 Ubuntu 24.04 和 Windows 2022 构建两份 Release 包，商业游戏素材/存档不进入 CI 或发布包。

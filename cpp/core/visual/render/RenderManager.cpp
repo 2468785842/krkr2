@@ -1,3 +1,4 @@
+#include "TVPPlatform.h"
 #include <cmath>
 #include <cstring>
 #include <cstdlib>
@@ -64,7 +65,7 @@ struct tTVPLayerBitmapMemoryRecord {
 };
 #pragma pack(pop)
 
-#ifdef WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
 // #define CHECK_MEM_OVERRUN
 #define PAGE_NOACCESS 0x01
 #define PAGE_READWRITE 0x04
@@ -77,7 +78,7 @@ static void *TVPAllocBitmapBits(tjs_uint size, tjs_uint width,
     if(size == 0)
         return nullptr;
 
-#if defined(WIN32) && defined(CHECK_MEM_OVERRUN)
+#if defined(TVP_PLATFORM_WINDOWS) && defined(CHECK_MEM_OVERRUN)
     {
         tjs_uint8 *ptr;
         size += sizeof(tTVPLayerBitmapMemoryRecord);
@@ -136,7 +137,7 @@ static void *TVPAllocBitmapBits(tjs_uint size, tjs_uint width,
 //---------------------------------------------------------------------------
 static void TVPFreeBitmapBits(void *ptr) {
     if(ptr) {
-#if defined(WIN32) && defined(CHECK_MEM_OVERRUN)
+#if defined(TVP_PLATFORM_WINDOWS) && defined(CHECK_MEM_OVERRUN)
         tjs_uint8 *p = ((tjs_uint8 *)ptr) - sizeof(tTVPLayerBitmapMemoryRecord);
         tTVPLayerBitmapMemoryRecord *hdr = (tTVPLayerBitmapMemoryRecord *)p;
         DWORD old;

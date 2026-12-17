@@ -15,6 +15,7 @@
 // 夹具由 make_fixtures.py 生成（flags=0x80000000 的明文与密文各一份）。
 //
 
+#include "TVPPlatform.h"
 #include <catch2/catch_test_macros.hpp>
 
 #include "headless_runtime.h"
@@ -89,7 +90,7 @@ namespace {
     };
 
     void setMode(const char *value) {
-#if defined(_WIN32)
+#if defined(TVP_PLATFORM_WINDOWS)
         _putenv_s(TVP_XP3_PROTECTED_ENV, value ? value : "");
 #else
         if(value)

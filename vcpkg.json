@@ -133,10 +133,8 @@
       ]
     },
     "config": {
-      "description": "Locale JSON and native host resources without the game runtime",
-      "dependencies": [
-        "nlohmann-json"
-      ]
+      "description": "Writable storage host services without the game runtime",
+      "dependencies": []
     },
     "imageops": {
       "description": "CPU image operations without the runtime or window backend",

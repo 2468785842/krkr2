@@ -10,6 +10,8 @@
 //---------------------------------------------------------------------------
 #pragma once
 
+#include "TVPPlatform.h"
+
 #include "tvpfontstruc.h"
 #include "ComplexRect.h"
 
@@ -78,7 +80,7 @@ public:
     [[nodiscard]] const BitmapInfomation *GetBitmapInfomation() const {
         return BitmapInfo;
     }
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
     const TVPBITMAPINFO *GetBITMAPINFO() const {
         return BitmapInfo->GetBITMAPINFO();
     }

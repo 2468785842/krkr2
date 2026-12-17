@@ -1,3 +1,4 @@
+#include "TVPPlatform.h"
 #include "Colorizer.h"
 
 #include <atomic>
@@ -5,7 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 
-#if defined(_WIN32)
+#if defined(TVP_PLATFORM_WINDOWS)
 #include <io.h>
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -24,7 +25,7 @@ namespace {
         return noColor != nullptr && noColor[0] != '\0';
     }
 
-#if defined(_WIN32)
+#if defined(TVP_PLATFORM_WINDOWS)
     bool EnableVirtualTerminal(FILE *stream) {
         const intptr_t raw = _get_osfhandle(_fileno(stream));
         if(raw == -1)

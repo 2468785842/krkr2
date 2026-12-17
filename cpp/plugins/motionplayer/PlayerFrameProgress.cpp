@@ -3,7 +3,6 @@
 //
 #include "MotionStateDump.h"
 #include "PlayerInternal.h"
-#include "MotionTraceWeb.h"
 #include "ncbind.hpp"
 
 using namespace motion::internal;
@@ -1563,7 +1562,6 @@ namespace motion {
         }
 
         self->ensureMotionLoaded();
-        detail::MotionTraceProgressScope motionTraceScope(self, objthis);
 
         double delta = 0.0;
         if(numparams > 0 && param[0] && param[0]->Type() != tvtVoid) {

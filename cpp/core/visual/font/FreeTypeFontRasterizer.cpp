@@ -1,8 +1,9 @@
 
+#include "TVPPlatform.h"
 #include "FreeTypeFontRasterizer.h"
 #include "LayerBitmapIntf.h"
 #include "FreeType.h"
-#if _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
 #include <corecrt_math_defines.h>
 #else
 #ifndef _USE_MATH_DEFINES

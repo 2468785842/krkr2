@@ -1,6 +1,8 @@
 
 #pragma once
 
+#include "TVPPlatform.h"
+
 #include <string>
 #include <stdlib.h>
 
@@ -57,7 +59,7 @@ inline ttstr ExtractFileDir(const ttstr &path) {
 #if 0
     wchar_t drive[_MAX_DRIVE];
     wchar_t dir[_MAX_DIR];
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
     _wsplitpath_s(path.c_str(), drive, _MAX_DRIVE, dir,_MAX_DIR, nullptr, 0, nullptr, 0 );
 #else
     wsplitpath(path.c_str(), drive, dir, nullptr, nullptr );
@@ -75,7 +77,7 @@ inline ttstr ExtractFileDir(const ttstr &path) {
 inline std::wstring ExtractFilePath(const std::wstring& path) {
     wchar_t drive[MAX_PATH];
     wchar_t dir[MAX_PATH];
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
     _wsplitpath_s(path.c_str(), drive, _MAX_DRIVE, dir, _MAX_DIR, nullptr, 0, nullptr, 0);
 #else
     wsplitpath(path.c_str(), drive, dir, nullptr, nullptr );
@@ -89,7 +91,7 @@ inline std::wstring ChangeFileExt( const std::wstring& path, const std::wstring&
     wchar_t drive[_MAX_DRIVE];
     wchar_t dir[_MAX_DIR];
     wchar_t fname[_MAX_FNAME];
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
     _wsplitpath_s( path.c_str(), drive, _MAX_DRIVE, dir, _MAX_DIR, fname, _MAX_FNAME, nullptr, 0 );
 #else
     wsplitpath( path.c_str(), drive, dir, fname, nullptr );
@@ -99,7 +101,7 @@ inline std::wstring ChangeFileExt( const std::wstring& path, const std::wstring&
 inline std::wstring ExtractFileName( const std::wstring& path ) {
     wchar_t fname[_MAX_FNAME];
     wchar_t ext[_MAX_EXT];
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
     _wsplitpath_s( path.c_str(), nullptr, 0, nullptr, 0, fname, _MAX_FNAME, ext, _MAX_EXT );
 #else
     wsplitpath( path.c_str(), nullptr, nullptr, fname, ext );
@@ -107,7 +109,7 @@ inline std::wstring ExtractFileName( const std::wstring& path ) {
     return std::wstring( fname ) + std::wstring( ext );
 }
 inline std::wstring ExpandUNCFileName( const std::wstring& path ) {
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
     std::wstring result;
     DWORD InfoSize = 0;
     if( ERROR_MORE_DATA == WNetGetUniversalName( path.c_str(), UNIVERSAL_NAME_INFO_LEVEL, nullptr, &InfoSize) ) {

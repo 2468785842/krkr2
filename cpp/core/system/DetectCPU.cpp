@@ -9,6 +9,7 @@
 //---------------------------------------------------------------------------
 // CPU idetification / features detection routine
 //---------------------------------------------------------------------------
+#include "TVPPlatform.h"
 #include "tjsCommHead.h"
 
 #include "cpu_types.h"
@@ -140,7 +141,7 @@ void TVPDetectCPU() {
         return;
     TVPCPUChecked = true;
 
-#if defined(__APPLE__) && defined(__aarch64__)
+#if defined(TVP_PLATFORM_MACOS) && defined(__aarch64__)
     // Apple Silicon
     TVPCPUFeatures |= TVP_CPU_FAMILY_ARM | TVP_CPU_HAS_NEON;
 #endif

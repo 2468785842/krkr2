@@ -1,3 +1,4 @@
+#include "TVPPlatform.h"
 #include "SdlGpu.h"
 
 #include "GpuShaders.h"
@@ -51,7 +52,7 @@ namespace krkr::sdl::gpu {
         };
 
         ShaderBlob Blend(const void *msl, const void *spirv, size_t spirvSize) {
-#if defined(__APPLE__)
+#if defined(TVP_PLATFORM_MACOS)
             // spirv-cross 输出的入口名固定为 main0。
             return { msl, std::strlen(static_cast<const char *>(msl)),
                      SDL_GPU_SHADERFORMAT_MSL, "main0" };
@@ -129,7 +130,7 @@ namespace krkr::sdl::gpu {
         }
 
         SDL_GPUShaderFormat DeviceShaderFormats() {
-#if defined(__APPLE__)
+#if defined(TVP_PLATFORM_MACOS)
             return SDL_GPU_SHADERFORMAT_MSL;
 #else
             return SDL_GPU_SHADERFORMAT_SPIRV;

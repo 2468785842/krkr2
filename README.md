@@ -37,4 +37,18 @@ krkr2 --list-settings
 
 ## License
 
-MIT License. See [LICENSE](LICENSE) for details.
+KrKr2's own code is released under the MIT License; see [LICENSE](LICENSE).
+
+KrKr2 is an independent runtime derived from the KiriKiri / KiriKiri Z (krkrz)
+ecosystem. Files originating from or adapted from those upstream projects remain
+under their original BSD-style license and copyright notices, preserved in
+[licenses/krkrz.txt](licenses/krkrz.txt). Ported plugins and third-party
+components keep their own licenses, listed in [licenses/](licenses/) and in the
+corresponding source-file headers (for example OpenCV-derived image operations,
+PVRTCDecoder and xxHash).
+
+Build and runtime dependencies such as SDL3, FreeType and FFmpeg are not covered
+by the MIT License; their notices are distributed under
+`third-party-licenses/` in release packages. Release packages contain
+[LICENSE](LICENSE), the [licenses](licenses/) directory and those dependency
+notices. Game content is not included and must be obtained legally by the user.

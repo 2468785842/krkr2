@@ -3,10 +3,7 @@
 #include <utility>
 
 namespace krkr::host {
-    LocalServices::LocalServices(const std::filesystem::path &resourceDirectory,
-                                 std::string writableDirectory) :
-        resources(std::make_shared<assets::LocalAssetReader>(
-            std::vector<std::filesystem::path>{ resourceDirectory })),
+    LocalServices::LocalServices(std::string writableDirectory) :
         storage(std::make_shared<LocalWritableStorage>(
             std::move(writableDirectory))) {}
 } // namespace krkr::host

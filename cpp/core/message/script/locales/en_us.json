@@ -345,6 +345,15 @@
     "log.graphics.window_already_missing": "Window already missing",
     "log.graphics.window_has_already_primary_layer": "Window has already primary layer",
     "log.graphics.window_has_no_layer": "Window has no layer",
-    "err.storage.write_failed": "Write failed"
+    "err.storage.write_failed": "Write failed",
+    "ui.dialog.ok": "OK",
+    "ui.dialog.cancel": "Cancel",
+    "ui.dialog.retry": "Retry",
+    "ui.dialog.yes": "Yes",
+    "ui.dialog.no": "No",
+    "ui.dialog.patch_failed": "Patch fail, please update patch.tjs",
+    "ui.dialog.browse_patch_lib": "Patch Lib",
+    "ui.dialog.error_title": "Error Occured",
+    "ui.error.out_of_memory": "Insufficent Memory"
   }
 }

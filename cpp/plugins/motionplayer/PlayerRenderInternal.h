@@ -21,9 +21,6 @@ namespace motion::internal::render_detail {
         return linear ? stFastLinear : stNearest;
     }
 
-#if defined(KRKR2_WASMTIME_HEADLESS)
-    extern "C" void TVPResetSoftwareAffineDiagnosticsForWasmtime();
-#endif
 
     bool getLayerClassDispatchVariantLike_0x5CB08C(tTJSVariant &layerClassVar);
     tjs_error callLayerOperateAffineLike_0x6C7440(

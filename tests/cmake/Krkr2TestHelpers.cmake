@@ -25,6 +25,8 @@ function(krkr2_add_catch2_tests target)
 
     add_executable(${target} ${sources})
     target_link_libraries(${target} PRIVATE ${catch2_main} ${ARG_LIBRARIES})
+    # 平台检测统一走 cpp/core/common/TVPPlatform.h；叶子测试可能不链接 krkr2core。
+    target_include_directories(${target} PRIVATE ${CMAKE_SOURCE_DIR}/cpp/core/common)
     if(ARG_INCLUDES)
         target_include_directories(${target} PRIVATE ${ARG_INCLUDES})
     endif()

@@ -10,10 +10,12 @@
 /*---------------------------------------------------------------------------*/
 #pragma once
 
+#include "TVPPlatform.h"
+
 #include <cstdint>
 #include <stddef.h> // ptrdiff_t
 
-#if !defined(_WIN32)
+#if !defined(TVP_PLATFORM_WINDOWS)
 #include <sys/types.h>
 #endif
 
@@ -69,7 +71,7 @@ typedef ptrdiff_t tjs_offset;
 #define TJS_HOST_IS_BIG_ENDIAN 0
 #define TJS_HOST_IS_LITTLE_ENDIAN 1
 
-#if defined(_WIN32)
+#if defined(TVP_PLATFORM_WINDOWS)
 
 #define TJS_I64_VAL(x) ((tjs_int64)(x##i64))
 #define TJS_UI64_VAL(x) ((tjs_uint64)(x##i64))

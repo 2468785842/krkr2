@@ -1376,6 +1376,42 @@
     {
       "symbol": "TVPWriteError",
       "key": "err.storage.write_failed"
+    },
+    {
+      "symbol": "TVPUiDialogOk",
+      "key": "ui.dialog.ok"
+    },
+    {
+      "symbol": "TVPUiDialogCancel",
+      "key": "ui.dialog.cancel"
+    },
+    {
+      "symbol": "TVPUiDialogRetry",
+      "key": "ui.dialog.retry"
+    },
+    {
+      "symbol": "TVPUiDialogYes",
+      "key": "ui.dialog.yes"
+    },
+    {
+      "symbol": "TVPUiDialogNo",
+      "key": "ui.dialog.no"
+    },
+    {
+      "symbol": "TVPUiDialogPatchFailed",
+      "key": "ui.dialog.patch_failed"
+    },
+    {
+      "symbol": "TVPUiDialogBrowsePatchLib",
+      "key": "ui.dialog.browse_patch_lib"
+    },
+    {
+      "symbol": "TVPUiDialogErrorTitle",
+      "key": "ui.dialog.error_title"
+    },
+    {
+      "symbol": "TVPUiErrorOutOfMemory",
+      "key": "ui.error.out_of_memory"
     }
   ]
 }

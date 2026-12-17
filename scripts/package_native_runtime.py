@@ -1,4 +1,4 @@
-"""Package a Release runtime, resources, licenses and dependency manifest."""
+"""Package a Release runtime, platform icon, licenses and dependency manifest."""
 import argparse
 import hashlib
 import json
@@ -36,8 +36,14 @@ def package(build, output):
         root = Path(temporary) / package_name
         root.mkdir()
         if macos:
-            shutil.copytree(binary.parents[2], root / "krkr2.app",
+            app_source = binary.parents[2]
+            shutil.copytree(app_source, root / "krkr2.app",
                             ignore=shutil.ignore_patterns("Resources"))
+            # 旧构建目录可能残留已删除的字体/语言资源；发布包只带应用图标。
+            resources = root / "krkr2.app/Contents/Resources"
+            resources.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(app_source / "Contents/Resources/krkr2.icns",
+                         resources / "krkr2.icns")
         else:
             shutil.copy2(binary, root / executable)
         if windows:
@@ -53,24 +59,8 @@ def package(build, output):
                     shutil.copy2(dll, root / dll.name)
                     nested = subprocess.check_output(["dumpbin", "/DEPENDENTS", str(dll)], text=True, errors="replace")
                     pending.extend(re.findall(r"\S+\.dll", nested, re.I))
-        # Package only the current manifest, excluding stale files from a build
-        # directory previously configured with another host or resource set.
-        selected = (build / "runtime-assets-selected.txt").read_text().splitlines()
-        if not selected:
-            raise ValueError("Empty runtime resource selection")
-        resources = root / "krkr2.app/Contents/Resources" if macos else root / "Resources"
-        source_resources = binary.parent.parent / "Resources" if macos else binary.parent / "Resources"
-        if macos:
-            # CMake adds the bundle icon separately from the shared assets.
-            selected.append("krkr2.icns")
-        for resource_name in selected:
-            path = Path(resource_name)
-            if path.is_absolute() or ".." in path.parts:
-                raise ValueError(f"Invalid resource path: {resource_name}")
-            target = resources / path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source_resources / path, target)
         shutil.copy2(source / "LICENSE", root / "LICENSE")
+        shutil.copytree(source / "licenses", root / "licenses")
         sdk_match = re.search(r"^VCPKG_INSTALLED_DIR:[^=]+=(.+)$", cache, re.M)
         if not sdk_match:
             raise ValueError("Missing SDK path for dependency licenses")
@@ -84,9 +74,9 @@ def package(build, output):
             "KrKr2 SDL3 native runtime (software renderer)\n"
             f"Run: {'./krkr2.app/Contents/MacOS/krkr2' if macos else './' + executable} --game /path/to/game\n" +
             ("Keep the complete .app bundle together. Cocos is not required.\n" if macos else
-             "Keep Resources beside the executable. Cocos is not required.\n") +
+             "No additional runtime resource directory is required. Cocos is not required.\n") +
             "Install the OS libraries listed in runtime-dependencies.txt; they are not bundled.\n"
-            "Third-party notices are included under third-party-licenses and Resources/licenses.\n"
+            "Third-party notices are included under third-party-licenses and licenses.\n"
             "Linux binaries require the build host's glibc version or newer. Windows requires the MSVC runtime.\n"
             "Game assets and saves are not included.\n", encoding="utf-8")
         files = {str(path.relative_to(root)).replace("\\", "/"):

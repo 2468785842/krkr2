@@ -9,6 +9,7 @@
 // TJS2 Script Managing
 //---------------------------------------------------------------------------
 
+#include "TVPPlatform.h"
 #include "tjsCommHead.h"
 
 #include "tjs.h"
@@ -53,7 +54,6 @@
 #include "Extension.h"
 #include "MsgIntf.h"
 #include "Platform.h"
-#include "locale/LocaleConfigManager.h"
 
 //---------------------------------------------------------------------------
 // Script system initialization script
@@ -901,15 +901,12 @@ void TVPExecuteStartupScript() {
     }
 
     if(!strPatchError.IsEmpty()) {
-        ttstr msg =
-            LocaleConfigManager::GetInstance()->GetText("startup_patch_fail");
+        ttstr msg = krkr::i18n::GetTjs("ui.dialog.patch_failed");
         msg += "\n";
         msg += strPatchError;
         std::vector<ttstr> btns;
-        btns.emplace_back(
-            LocaleConfigManager::GetInstance()->GetText("msgbox_ok"));
-        btns.emplace_back(
-            LocaleConfigManager::GetInstance()->GetText("browse_patch_lib"));
+        btns.emplace_back(krkr::i18n::GetTjs("ui.dialog.ok"));
+        btns.emplace_back(krkr::i18n::GetTjs("ui.dialog.browse_patch_lib"));
         if(TVPShowSimpleMessageBox(msg, TVPGetPackageVersionString(), btns) ==
            1) {
             TVPOpenPatchLibUrl();
@@ -1268,7 +1265,8 @@ void TVPShowScriptException(eTJSScriptError &e) {
                     e.GetBlockNoAddRef()->SrcPosToLine(e.GetPosition()) -
                     e.GetBlockNoAddRef()->GetLineOffset();
 
-#if defined(WIN32) && defined(_DEBUG) && !defined(ENABLE_DEBUGGER)
+#if defined(TVP_PLATFORM_WINDOWS) && defined(_DEBUG) &&                        \
+    !defined(ENABLE_DEBUGGER)
                 // デバッガ実行されている時、Visual Studio
                 // で行ジャンプする時の指定をデバッグ出力に出して、break
                 // で停止する

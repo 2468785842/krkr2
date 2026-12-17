@@ -1,3 +1,4 @@
+#include "TVPPlatform.h"
 #include "settings/Settings.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -22,7 +23,7 @@ TEST_CASE("composed settings keep live defaults", "[settings]") {
     REQUIRE_FALSE(settings.run.control);
     REQUIRE_FALSE(settings.run.virtualClock);
     REQUIRE_FALSE(settings.run.seed.has_value());
-#ifdef __ANDROID__
+#if defined(TVP_PLATFORM_ANDROID)
     REQUIRE(settings.android.fpsLimit == 60);
     REQUIRE(settings.android.keepScreenAlive);
     REQUIRE_FALSE(settings.android.virtualMouse);

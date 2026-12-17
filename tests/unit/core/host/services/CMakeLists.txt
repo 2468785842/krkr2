@@ -5,5 +5,5 @@ krkr2_add_catch2_tests(writable_storage_tests
 
 krkr2_add_catch2_tests(host_services_tests
     SOURCES host_services_test.cpp
-    LIBRARIES core_host_services core_host_assets
+    LIBRARIES core_host_services
     INCLUDES "${KRKR2CORE_PATH}/host/services")

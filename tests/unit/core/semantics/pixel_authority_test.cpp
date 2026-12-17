@@ -29,6 +29,7 @@
 // 并写明原因（同进程顺序执行时看到的是明确的
 // skip，而不是拿错后端算出来的期望值）。
 
+#include "TVPPlatform.h"
 #include <catch2/catch_test_macros.hpp>
 
 #include "cpu_texture.h"
@@ -259,7 +260,7 @@ namespace {
     // 设置进程环境变量：开关在管理器构造时读取（EnvSwitch.h），所以必须在
     // 第一次取管理器之前设好。
     void SetEnv(const char *name, const char *value) {
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
         _putenv_s(name, value ? value : "");
 #else
         if(value)

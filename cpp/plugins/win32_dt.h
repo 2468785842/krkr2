@@ -5,7 +5,9 @@
 //
 
 #pragma once
-#ifndef _WIN32
+
+#include "TVPPlatform.h"
+#if !defined(TVP_PLATFORM_WINDOWS)
 typedef void *PVOID;
 typedef PVOID HANDLE;
 typedef HANDLE HMENU;

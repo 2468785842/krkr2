@@ -1,8 +1,8 @@
 #pragma once
 #include "tjs.h"
 #include "tjsHashSearch.h"
-#include <functional>
 #include <freetype/freetype.h>
+#include <string>
 
 const FT_Library TVPGetFontLibrary();
 void TVPReleaseFontLibrary();
@@ -25,8 +25,8 @@ class FontSystem;
 FontSystem *TVPEnsureFontSystemInitialized();
 struct TVPFontNamePathInfo {
     ttstr Path;
-    std::function<tTJSBinaryStream *(TVPFontNamePathInfo *)> Getter;
-    int Index{};
+    // 非空时按 UTF-8 原生文件系统路径直接打开，绕过存储层的大小写归一化。
+    std::string NativePath;
 };
 TVPFontNamePathInfo *TVPFindFont(const ttstr &name);
 

@@ -1,3 +1,4 @@
+#include "TVPPlatform.h"
 #include <catch2/catch_test_macros.hpp>
 
 // t42：接管预判的**三角/透视形状**与**输入硬化**。
@@ -315,14 +316,14 @@ namespace {
         std::string old;
 
         static void Set(const char *k, const char *v) {
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
             _putenv_s(k, v);
 #else
             setenv(k, v, 1);
 #endif
         }
         static void Unset(const char *k) {
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
             _putenv_s(k, "");
 #else
             unsetenv(k);

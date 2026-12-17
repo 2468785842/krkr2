@@ -33,17 +33,23 @@ python tests/smoke/core/run_steps.py tslm --engine <krkr2> \
 |---|---|---|---|
 | Windows（当前，微软雅黑） | `Microsoft YaHei UI` / `Microsoft YaHei` | `d66abe91…`（= 本文件默认 `hash`） | `323935136908875092` |
 | Windows（2026-12-12 之前，黑体） | `SimHei` | `a14bba9b…`（旧值，已作废） | `4587837566035753839` |
-| macOS | 内置 `NotoSansCJK-Regular.ttc` 的 Noto CJK 面 | `03e7058d…`（= `hash_mac`，2026-12-15 重采） | 待重采（旧 `4897082180839023005`） |
+| macOS（当前，系统字体） | CoreText 解析的系统字族（本机 PingFangUI 无法被 FreeType 打开，落到 Hiragino Sans GB） | `d81f12a1…`（= `hash_mac`，2026-12-17 重采） | `2804717715244668692`（2026-12-17） |
+| macOS（2026-12-17 之前，内置 Noto） | `NotoSansCJK-Regular.ttc` 的 Noto CJK 面 | `03e7058d…`（旧值，已作废） | `4897082180839023005`（旧值） |
 
-Windows 落到哪个面由引擎决定：`cpp/core/visual/font/FontImpl.cpp` 的 `TVPInitFontNames` 在 WIN32
+Windows 落到哪个面由引擎决定：`cpp/core/visual/font/FontImpl.cpp` 的 `TVPInitFontNames` 在 Windows
 分支按候选顺序 `msyh.ttf → msyh.ttc → simhei.ttf` 取第一个能枚举到的（`d6b04635` 起补了
 `.ttc`；此前只试 `msyh.ttf`/`simhei.ttf`，而本机雅黑只有 `msyh.ttc`，于是一律落到 `SimHei`），
-非 WIN32 平台则落到内置 `NotoSansCJK-Regular.ttc`；游戏脚本写的是 `main/default.tjs` 里的
-`kag.chDefaultFace = "ＭＳ ゴシック"`，两边都不装这个面，于是各自回退。
+其他平台则使用 CoreText / fontconfig / `/system/fonts` 发现的系统字体；游戏脚本写的是
+`main/default.tjs` 里的 `kag.chDefaultFace = "ＭＳ ゴシック"`，两边都不装这个面，于是各自回退。
 `opening` 检查点是纯画面、没有引擎文字，历史两平台/两字体都是 `600f7ffe…`；2026-12-15 因
 `AlphaBlend_d` 早退修正（GPU 对齐 tvpgl，整屏最多差 1）macOS 重采为 `eca6239c…`，Windows
 `hash` 字段仍是旧值、需在 Windows 上用同一引擎重采后才能更新（macOS `hash_mac` 与旧值不同
 是预期，不再与 Windows `hash` 共用）。
+
+2026-12-17 移除随包 Noto 字体后，macOS 改用系统字体栈：同一 Release 构建连跑两次 `dialog` 均为
+`d81f12a1…`（整帧 `2804717715244668692`），检查点 BMP `max_delta=0`，13/13 步通过；`opening`
+仍为 `eca6239c…`。启动日志显示私有 `PingFangUI.ttc` 被 FreeType 拒绝（error 2），随后加载可用的
+系统字族 `Hiragino Sans GB`。Windows 的系统字体候选与 `hash` 未变。
 
 **Windows 黄金值因字体栈变化重采过两次（都在 2026-12-12）**：先按 `SimHei` 采成
 `a14bba9b…`（t29），引擎补上 `msyh.ttc` 候选、默认面变成微软雅黑后（`d6b04635`）再采成
@@ -69,14 +75,11 @@ python tests/smoke/core/run_steps.py tslm --engine <krkr2> \
 `opening` 当时仍是 `600f7ffe…`（无文字，不受字体影响），`hash_mac` 未动；2026-12-15
 `AlphaBlend_d` 早退修正后 `hash_mac` 的 opening 重采为 `eca6239c…`（见下一节说明）。
 
-**macOS 侧本轮没有机器，未实跑**：`hash_mac` 取自 2026-12-09 的 macOS arm64 记录，本轮只验证了
-「同一 Windows 构建 + 内置 Noto 能同时复现 `8608802e…` 与 `4897082180839023005`」。
+**历史记录**：`8608802e…` / `4897082180839023005` 是内置 Noto 时期 macOS 的旧值，已随字体资产
+移除作废；当前基准见上表。
 
-备选强化（**不设为默认**）：如果在 `engine_args` 里固定
-`--default-font=<repo>/assets/NotoSansCJK-Regular.ttc`，两平台都落到同一套 Noto 面，可以共用
-`8608802e…` / `4897082180839023005` 一套黄金值（2026-12-12 在 Windows 上实测 13/13 通过）。
-代价是**测的不是用户在该平台实际看到的字体栈**：字体枚举/回退本身出问题时这条检查不会报，
-所以只在需要跨平台共用一份值时启用，并把上面的「每平台一套」说明一起改掉。
+备选强化（历史）：曾经用 `--default-font` 固定仓库内置的 Noto 文件让两平台共用一套哈希；该资产已
+删除，现在如需固定字体请传入用户自己的字体文件，并自行重采对应平台的黄金值。
 
 ### 重采黄金值
 
@@ -95,8 +98,9 @@ python3 tests/smoke/core/pixel_diff.py \
 2026-12-08 在 **macOS** 上按上述流程重采（独立构建目录 `out/macos/team-verify`，记录时二进制
 sha256 前缀 `29e2cd3b`，连跑两次哈希与像素均一致；重建后二进制 `d3a3cc44` 复跑同一黄金值仍然
 通过，说明重采值不是单次构建的偶然产物）：`opening` 未变（`600f7ffe…`），`dialog` 在 macOS
-字体栈下为 `8608802e…`——该值当时就是 `hash_mac`；2026-12-15 重采后 macOS `hash_mac` 为 `03e7058d…`
-（见上一节说明）。同轮的历史双后端画面差：
+字体栈下为 `8608802e…`——该值当时就是 `hash_mac`；2026-12-15 重采后 macOS `hash_mac` 曾为
+`03e7058d…`；2026-12-17 移除内置 Noto、改用系统字体后重采为 `d81f12a1…`，`opening` 仍为
+`eca6239c…`。同轮的历史双后端画面差：
 `opening` `max_delta=1`、超阈 0；`dialog` `max_delta=2`、超阈 440/921600（0.048%）——属已知的
 `AlphaBlend` 管线 `/255` 与软件 `>>8` 舍入差；软件后端与 GPU 路径的 `hash_gpu` 字段现已作废
 （保持 `null`），当前 GPU-only 回归用 `hash_mac` 与重复运行逐字节一致。

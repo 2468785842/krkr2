@@ -1,3 +1,4 @@
+#include "TVPPlatform.h"
 #include <catch2/catch_test_macros.hpp>
 #include "skip_summary_listener.hpp"
 
@@ -2479,7 +2480,7 @@ namespace {
     // 的就是 getenv 读的 CRT 环境，而 SetEnvironmentVariable 只改进程环境块，
     // 在 MSVC 下 getenv 可能看不到（这会让 Windows 上的用例静默测不到东西）。
     void SetTestEnvVar(const char *name, const char *value) {
-#if defined(_WIN32)
+#if defined(TVP_PLATFORM_WINDOWS)
         // _putenv_s 声明在 <stdlib.h>（本文件已含 <cstdlib>）：value 传 ""
         // 表示删除该变量。
         _putenv_s(name, value ? value : "");

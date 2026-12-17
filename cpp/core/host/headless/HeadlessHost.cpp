@@ -15,7 +15,6 @@
 #include <vector>
 
 #include "Application.h"
-#include "locale/LocaleConfigManager.h"
 #include "services/WritableStorage.h"
 #include "settings/Settings.h"
 #include "EventIntf.h"
@@ -38,7 +37,6 @@
 #include "WindowIntf.h"
 #include "WindowLayer.h"
 #include "log/TVPInitLog.h"
-#include "resources/LocalAssetReader.h"
 
 #include "Determinism.h"
 #include "HostDecls.h"
@@ -502,9 +500,6 @@ namespace krkr::headless {
             TVPRedirectLogsToStderr();
         try {
             Session host;
-            if(!krkr::assets::CurrentReader())
-                throw std::logic_error(
-                    "Headless host resources are not initialized");
             krkr::host::RequireWritableStorage();
             // GPU 是唯一渲染后端（t5）：设备不可用就在这里失败，退出码非零，
             // 不进脚本引擎、也不创建 CPU 合成后端。
@@ -526,8 +521,6 @@ namespace krkr::headless {
                                                 ? TVPGetCurrentLanguage()
                                                 : configuredLanguage);
                 }
-                LocaleConfigManager::GetInstance()->Initialize(
-                    TVPGetCurrentLanguage());
                 Application->StartApplication(ttstr(game));
 
                 if(host.Live()) {

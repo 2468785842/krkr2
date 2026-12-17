@@ -4,9 +4,7 @@ project(core_environ_module LANGUAGES CXX)
 set(HOST_PATH ${CMAKE_CURRENT_LIST_DIR})
 set(SDLGPU_PATH ${KRKR2_CORE_DIR}/visual/backend/sdlgpu)
 
-add_subdirectory(resources)
 add_subdirectory(settings)
-add_subdirectory(locale)
 add_subdirectory(services)
 add_subdirectory(launch)
 
@@ -163,9 +161,7 @@ krkr2_target_include_base_headers(${PROJECT_NAME})
 krkr2_target_include_environ_headers(${PROJECT_NAME})
 target_link_libraries(${PROJECT_NAME} PRIVATE
     core_input
-    core_host_assets
     core_settings
-    core_locale
     core_host_services
     core_launch
     # GPU 权重重采样与软件 Resize 共用同一份系数生成（krkr::imageops::

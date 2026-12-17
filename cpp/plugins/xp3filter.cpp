@@ -1,3 +1,4 @@
+#include "TVPPlatform.h"
 #include "ncbind.hpp"
 #include "XP3Archive.h"
 #include "SystemIntf.h"
@@ -508,7 +509,7 @@ TVPXP3ArchiveExtractionFilterWrapper(tTVPXP3ExtractionFilterInfo *info,
         tTJSVariant FileName(info->FileName);
         tTJSVariant *vars[] = { &FileHash,   &Offset,   &Buffer,
                                 &BufferSize, &FileName, ctx };
-#if defined(WIN32) && defined(CHECK_CXDEC)
+#if defined(TVP_PLATFORM_WINDOWS) && defined(CHECK_CXDEC)
         unsigned char *pBackup = new unsigned char[info->BufferSize],
                       *pBuffer = (unsigned char *)info->Buffer;
         memcpy(pBackup, info->Buffer, info->BufferSize);
@@ -516,7 +517,7 @@ TVPXP3ArchiveExtractionFilterWrapper(tTVPXP3ExtractionFilterInfo *info,
         decoder->ManagedDecoder.FuncCall(0, nullptr, nullptr, nullptr,
                                          sizeof(vars) / sizeof(vars[0]), vars,
                                          nullptr);
-#if defined(WIN32) && defined(CHECK_CXDEC)
+#if defined(TVP_PLATFORM_WINDOWS) && defined(CHECK_CXDEC)
         cxdec_decode(&dec_callback, info->FileHash, info->Offset, pBackup,
                      info->BufferSize);
         for(int i = 0; i < info->BufferSize; ++i) {

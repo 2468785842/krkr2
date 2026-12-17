@@ -1,3 +1,4 @@
+#include "TVPPlatform.h"
 #include "XP3ArchiveRepack.h"
 #include <map>
 #include <functional>
@@ -22,7 +23,7 @@ extern "C" {
 #include "DetectCPU.h"
 #include <set>
 
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
 #include <io.h>
 #else
 #include <unistd.h>
@@ -41,7 +42,8 @@ static_assert(
     TVPXP3RepackDropsProtectionBit,
     "XP3ArchiveRepack 丢保护位的决定变了：请同步 DoConv 的提示与单测");
 
-#if defined(__APPLE__) || defined(__MACH__) || defined(__FreeBSD__)
+#if defined(TVP_PLATFORM_MACOS) || defined(TVP_PLATFORM_IOS) ||                \
+    defined(TVP_PLATFORM_BSD)
 #define lseek64 lseek
 #endif
 
@@ -98,7 +100,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE Seek(Int64 offset, UInt32 seekOrigin,
                                    UInt64 *newPosition) noexcept override {
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
         int64_t pos = _lseeki64(fp, offset, seekOrigin);
 #else
         int64_t pos = lseek64(fp, offset, seekOrigin);

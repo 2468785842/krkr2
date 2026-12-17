@@ -1,3 +1,4 @@
+#include "TVPPlatform.h"
 #include "TVPLogArchive.h"
 #include <archive.h>
 #include <archive_entry.h>
@@ -54,7 +55,7 @@ void TVPExportLogArchive(const fs::path &output,
             throw std::bad_alloc();
         auto *w = writer.get();
         check(w, archive_write_set_format_zip(w));
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
         check(w, archive_write_open_filename_w(w, temp.c_str()));
 #else
         check(w, archive_write_open_filename(w, temp.c_str()));

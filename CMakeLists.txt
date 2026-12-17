@@ -186,9 +186,7 @@ if(NOT KRKR2_BUILD_APP AND (NOT ENABLE_TESTS OR NOT KRKR2_TEST_SCOPE STREQUAL "f
         add_subdirectory(cpp/core/input)
     endif()
     if(ENABLE_TESTS AND KRKR2_TEST_SCOPE STREQUAL "config")
-        add_subdirectory(cpp/core/host/resources)
         add_subdirectory(cpp/core/host/settings)
-        add_subdirectory(cpp/core/host/locale)
         add_subdirectory(cpp/core/host/services)
     endif()
     if(ENABLE_TESTS AND KRKR2_TEST_SCOPE STREQUAL "launch")
@@ -273,22 +271,6 @@ if(KRKR2_BUILD_APP)
     endif()
     if(ANDROID)
         add_subdirectory(platforms/android/cpp)
-    else()
-        find_package(Python REQUIRED COMPONENTS Interpreter)
-        set(GAME_RES_FOLDER "${CMAKE_CURRENT_SOURCE_DIR}/assets")
-        include(cmake/RuntimeAssets.cmake)
-        if(MACOS)
-            set(KRKR2_RESOURCE_DESTINATION "$<TARGET_BUNDLE_CONTENT_DIR:krkr2>/Resources")
-        else()
-            set(KRKR2_RESOURCE_DESTINATION "$<TARGET_FILE_DIR:krkr2>/Resources")
-        endif()
-        add_custom_target(sync_sdl3_resources ALL
-            COMMAND ${Python_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/scripts/sync_runtime_assets.py"
-                --source "${GAME_RES_FOLDER}" --destination "${KRKR2_RESOURCE_DESTINATION}"
-                --all "${CMAKE_CURRENT_BINARY_DIR}/runtime-assets-all.txt"
-                --selected "${CMAKE_CURRENT_BINARY_DIR}/runtime-assets-selected.txt"
-            VERBATIM)
-        add_dependencies(${PROJECT_NAME} sync_sdl3_resources)
     endif()
 endif() # KRKR2_BUILD_APP
 

@@ -1,43 +1,56 @@
-# 宿主资源、语言与消息
+# 宿主可写目录、语言与字体
 
-## 本地资源读取
-
-`cpp/core/host/resources/LocalAssetReader.*` 是只依赖 C++17 的本地资源读取器。
-它按构造时给定的资源根顺序查找相对文件名；绝对文件名直接访问本地文件，不追加资源根。
-不把工作目录隐式加入查找路径，目录不算文件。二进制和空文件均可读取。
-文件在调用同步字节回调前关闭；回调返回后字节失效，回调抛出的异常正常向上传递。
-
-`ScopedReader` 在宿主线程安装、恢复读取器。其他线程取得的 shared_ptr 保持读取器存活，
-每次查询使用一个完整的读取器快照。
-Linux SDL3 入口在 CLI 解析完成后、XP3 校验前，通过 `host/LocalHostServices.*`
-安装本地资源和可写目录。资源根为 `/proc/self/exe` 指向的实际程序所在目录下的
-`Resources`。作用域覆盖归档校验、脚本启动、主循环和引擎清理。
-
-`TVPHostFileExists` / `TVPReadPackagedAsset` 定义在通用模块的 `resources/HostAssets.cpp`。
-未初始化提供器属于宿主接线错误，入口抛出 logic_error，不返回伪造的空资源。
-
-## 语言资源与嵌入消息
-
-`assets/locale/<语言>.json` 的字符串字典由 `locale/LocaleFormat.*` 解析，优先使用
-`--user-language`（或别名 `--language`），其次系统语言；缺文件时只尝试一次英文，
-缺少文本返回键名。语言字典不是用户偏好配置，也不会被运行时写回。
-
-引擎消息 key/symbol 清单在 `cpp/core/message/script/catalog.json`，英文原文在
-`cpp/core/message/script/locales/en_us.json`，其他语言放在同一目录；构建期由
-`create_messages.py` 生成嵌入二进制的 `TVPMessages.i18n.inc`，运行时不读取语言文件。
-key 使用 `<audience>.<domain>.<subject>` 小写点号格式，`err.*` 和 `ui.*` 要求翻译，
-`log.*` 保持英文。`assets/locale/` 是遗留 UI 字典，不再作为引擎消息来源。
-`--language` 与 `--user-language` 都影响本进程语言；找不到语言表时回退 `en_us`。
+运行时不携带 `assets/` 或程序旁的 `Resources/` 资源目录。字体、界面文案和图标分别由系统字体、
+内嵌消息表与各平台原生资源提供；旧构建目录里残留的 `Resources/` 不会被读取或打包。
 
 ## 可写目录
 
-`host/WritableStorage.*` 只提供存档和运行期数据所需的可写目录，不读写偏好 JSON。
+`host/services/WritableStorage.*` 只提供存档和运行期数据所需的可写目录，不读写偏好 JSON。
 驱动层用 `WritableStorage` 接口在宿主线程安装/恢复提供器；其他线程通过
-`RequireWritableStorage()` 获取完整快照。未安装提供器时抛出 logic_error。
+`RequireWritableStorage()` 获取完整快照。未安装提供器时抛出 `logic_error`。
 
 Linux 目录为 `$XDG_CONFIG_HOME/<实际可执行文件名>/`，未设置 XDG 时使用
 `$HOME/.config/<实际可执行文件名>/`。显式为空的 XDG 沿用旧规则；两个环境变量均缺失时报错。
-本地存储使用 UTF-8 文件名。桌面入口在 CLI/XP3 目标校验之前安装资源与可写目录服务。
+桌面入口在 CLI/XP3 目标校验之前通过 `host/sdl3/<平台>/HostServices.*` 安装可写目录服务，
+作用域覆盖归档校验、脚本启动、主循环和引擎清理。Windows 为
+`%LOCALAPPDATA%/<可执行文件名>/`，macOS 为 `Library/Application Support/krkr2`。
+
+## 嵌入语言与消息
+
+所有界面与引擎消息都编译进二进制，运行时不读取语言 JSON。
+key/symbol 清单在 `cpp/core/message/script/catalog.json`，英文原文在
+`cpp/core/message/script/locales/en_us.json`，其他语言放在同一目录；构建期由
+`create_messages.py` 生成 `TVPMessages.decl.h` 与 `TVPMessages.i18n.inc`，并检查缺失键与参数个数。
+
+`log.*` 保持英文。玩家可见的 `err.*` 与 `ui.*` 提供中文翻译，缺失时回退英文，再回退 key。
+`--user-language`（别名 `--language`）或系统语言选择当前表；对话框按钮、补丁失败提示和内存不足
+提示使用 `ui.dialog.*` / `ui.error.out_of_memory`，与引擎异常消息共用同一份内嵌表。
+
+## 系统字体
+
+`cpp/core/visual/font/FontImpl.cpp` 的 `TVPInitFontNames()` 按以下顺序取第一个能枚举出字的来源：
+
+1. `--default-font` 指定的字体文件；
+2. 程序目录下的 `default.ttf` / `default.ttc` / `default.otf` / `default.otc`（Android 还检查
+   外部/内部存储的 `default.ttf`）；
+3. Windows 系统字体候选：微软雅黑 `msyh.ttf` → `msyh.ttc` → 黑体 `simhei.ttf`；
+4. 其他平台的系统字体发现函数 `TVPGetSystemFontFiles()`：
+   - macOS（`SystemFonts_macos.cpp`，CoreText）：按系统默认面优先级解析字族文件路径，
+     `PingFang SC` → `Hiragino Sans GB` → `Hiragino Sans` → `Heiti SC` → `STHeiti` →
+     `Songti SC` → `Arial Unicode MS` → `Helvetica`，跳过 FreeType 打不开的候选；
+   - Linux（`SystemFonts_linux.cpp`，fontconfig）：用拉丁、日文假名/汉字、中文、韩文探针字符集
+     对可缩放 `sans-serif` 排序取候选，系统没有覆盖字体时追加通用 `sans-serif` 兜底；
+   - Android（`SystemFonts_android.cpp`）：依次尝试 `/system/fonts`（以及 `/product/fonts`）的
+     Noto Sans CJK、Droid Sans Fallback、Roboto 常规字体。
+5. 最后扫描程序目录（Android 另含外部/内部存储）下的 `fonts/` 目录补充可选字体。
+
+系统字体路径由平台 API 以原生文件系统大小写返回，枚举与后续 FreeType 打开均走 UTF-8 原生文件流
+（`TVPFontNamePathInfo::NativePath`），不经过 TVP 存储层的小写归一化与大小写无关查找；因此在区分
+大小写的 macOS/Linux 文件系统上也不会因路径大小写丢失字体。Windows 与 `--default-font` 等用户路径
+仍沿用原存储路径规则。
+
+找不到任何可用字体时记录错误日志并弹出提示，要求指定 `--default-font` 或安装系统字体；不再有内置
+字体兜底，也不会因缺少随包字体调用 `exit(-1)`。
 
 ## 已删除的偏好配置
 
@@ -55,5 +68,6 @@ cmake --build out/config-tests --parallel 4
 ctest --test-dir out/config-tests --output-on-failure --no-tests=error
 ```
 
-该范围覆盖语言 JSON、资源读取、可写目录和宿主服务安装/恢复，不配置 TJS、窗口、图像或媒体模块。
-引擎消息表测试位于 `core/msg`，随 `full` scope 运行。
+该范围只构建可写目录与宿主服务（当前 5 项测试），不配置 TJS、字体、JSON、窗口、图像或媒体模块，
+也不安装 nlohmann-json。字体与消息的回归分别在 `font_candidates_tests`、
+`font_system_bootstrap_tests`、`msg_i18n_tests` 与脚本渲染用例中覆盖。

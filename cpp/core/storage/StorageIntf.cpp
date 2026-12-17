@@ -8,6 +8,7 @@
 //---------------------------------------------------------------------------
 // Universal Storage System
 //---------------------------------------------------------------------------
+#include "TVPPlatform.h"
 #include "tjsCommHead.h"
 
 #include <algorithm>
@@ -262,7 +263,7 @@ ttstr tTVPStorageMediaManager::NormalizeStorageName(const ttstr &name,
     //   media name is: /^[A-Za-z]+:/
     pa = pb = tmp.Independ();
     while(*pa) {
-#ifdef WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
         if(*pa == TJS_W(':'))
             break;
 #else

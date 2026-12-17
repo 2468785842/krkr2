@@ -3,7 +3,6 @@
 //
 #include "PlayerRenderInternal.h"
 #include "Krkr2Profile.h"
-#include "MotionTraceWeb.h"
 #include "PrivateMotionGLL.h"
 #include "SourceCache.h"
 
@@ -14,20 +13,10 @@ namespace motion {
     bool Player::buildRenderCommands(tjs_int canvasWidth,
                                      tjs_int canvasHeight) {
         KRKR2_ZONE("render.cmd.build");
-#if defined(KRKR2_WASMTIME_HEADLESS)
-        detail::motionTraceRenderBuildCommandsEnter(
-            this, static_cast<int>(canvasWidth),
-            static_cast<int>(canvasHeight));
-#endif
         // Equivalent to sub_6D5164 @ 0x6D5178's `player+544` null gate —
         // the port has no explicit +544 mirror, so an absent runtime is
         // the canonical "no render list yet" signal.
         if(!_runtime) {
-#if defined(KRKR2_WASMTIME_HEADLESS)
-            detail::motionTraceRenderBuildCommandsLeave(
-                this, static_cast<int>(canvasWidth),
-                static_cast<int>(canvasHeight));
-#endif
             return false;
         }
 
@@ -196,11 +185,6 @@ namespace motion {
             _runtime->preparedRenderItemsTopLevel.size(),
             _runtime->preparedRenderItemsGroup.size());
         const bool ok = !_runtime->preparedRenderItems.empty();
-#if defined(KRKR2_WASMTIME_HEADLESS)
-        detail::motionTraceRenderBuildCommandsLeave(
-            this, static_cast<int>(canvasWidth),
-            static_cast<int>(canvasHeight));
-#endif
         return ok;
     }
 
@@ -211,10 +195,6 @@ namespace motion {
         if(!renderLayerObject || !_runtime || !_runtime->activeMotion) {
             return false;
         }
-#if defined(KRKR2_WASMTIME_HEADLESS)
-        detail::MotionTraceRenderExecuteScope renderTrace(
-            this, renderLayerObject, skipUpdate);
-#endif
         const auto motionPath = _runtime->activeMotion->path;
 
         auto *renderLayer = resolveNativeLayer(renderLayerObject);
@@ -269,31 +249,6 @@ namespace motion {
         }
 
         using PreparedRenderItem = detail::PlayerRuntime::PreparedRenderItem;
-#if defined(KRKR2_WASMTIME_HEADLESS)
-        const auto recordPostDrawCandidate = [&](iTJSDispatch2 *layerObject,
-                                                 const char *samplePoint) {
-            detail::motionTraceRecordPostDrawLayerCandidate(this, layerObject,
-                                                            samplePoint);
-        };
-        const auto directItemCoversRenderTarget =
-            [&](const PreparedRenderItem &item) {
-                if(!renderLayer)
-                    return false;
-                float minX = item.corners[0];
-                float maxX = item.corners[0];
-                float minY = item.corners[1];
-                float maxY = item.corners[1];
-                for(size_t i = 2; i + 1 < item.corners.size(); i += 2) {
-                    minX = std::min(minX, item.corners[i]);
-                    maxX = std::max(maxX, item.corners[i]);
-                    minY = std::min(minY, item.corners[i + 1]);
-                    maxY = std::max(maxY, item.corners[i + 1]);
-                }
-                return minX <= 0.0f && minY <= 0.0f &&
-                    maxX >= static_cast<float>(renderLayer->GetWidth()) &&
-                    maxY >= static_cast<float>(renderLayer->GetHeight());
-            };
-#endif
 
         tTJSVariant layerClassObject;
         if(!getLayerClassDispatchVariantLike_0x5CB08C(layerClassObject)) {
@@ -457,11 +412,6 @@ namespace motion {
                     buildAffineTrianglePoints(item.localCorners, 0.0f, 0.0f);
                 targetLayer->AffineCopy(localPts.data(), srcImage, sourceRect,
                                         motionStretchType(), _clearEnabled);
-#if defined(KRKR2_WASMTIME_HEADLESS)
-                recordPostDrawCandidate(
-                    targetLayerObject,
-                    "Player::executeLayerRenderCommands.item.afterAffineCopy");
-#endif
             } else {
                 if(item.localMeshPoints.empty() || item.meshDivX < 2 ||
                    item.meshDivY < 2) {
@@ -476,22 +426,10 @@ namespace motion {
                     targetLayer->MeshCopy(localMeshPoints.data(), item.meshDivX,
                                           item.meshDivY, srcImage, sourceRect,
                                           motionStretchType(), _clearEnabled);
-#if defined(KRKR2_WASMTIME_HEADLESS)
-                    recordPostDrawCandidate(
-                        targetLayerObject,
-                        "Player::executeLayerRenderCommands.item."
-                        "afterBezierPatchCopy");
-#endif
                 } else if(item.meshType == 2) {
                     targetLayer->MeshCopy(localMeshPoints.data(), item.meshDivX,
                                           item.meshDivY, srcImage, sourceRect,
                                           motionStretchType(), _clearEnabled);
-#if defined(KRKR2_WASMTIME_HEADLESS)
-                    recordPostDrawCandidate(
-                        targetLayerObject,
-                        "Player::executeLayerRenderCommands.item."
-                        "afterMeshCopy");
-#endif
                 } else {
                     return false;
                 }
@@ -505,104 +443,6 @@ namespace motion {
                 _clearEnabled ? 1 : 0);
             return true;
         };
-#if defined(KRKR2_WASMTIME_HEADLESS)
-        auto renderAccurateSlaPostDrawCandidateLike_0x6C9CA8 =
-            [&](PreparedRenderItem &item, const ResolvedSourceObject &source,
-                const tTVPRect &sourceRect) -> bool {
-            if(!detail::motionTraceIsAccurateSlaRenderActive() ||
-               !renderLayer || !source.image) {
-                return false;
-            }
-
-            // libkrkr2.so sub_6C9CA8 clips item+184..196 to the target
-            // Layer, then sizes the tracked Layer to right-left/bottom-top
-            // before calling affineCopy/meshCopy/bezierPatchCopy on it.
-            float clipLeft = std::max(item.paintBox[0], 0.0f);
-            float clipTop = std::max(item.paintBox[1], 0.0f);
-            float clipRight = std::min(
-                item.paintBox[2], static_cast<float>(renderLayer->GetWidth()));
-            float clipBottom = std::min(
-                item.paintBox[3], static_cast<float>(renderLayer->GetHeight()));
-            if(!item.corners.empty()) {
-                float minX = item.corners[0];
-                float maxX = item.corners[0];
-                float minY = item.corners[1];
-                float maxY = item.corners[1];
-                for(size_t i = 2; i + 1 < item.corners.size(); i += 2) {
-                    minX = std::min(minX, item.corners[i]);
-                    maxX = std::max(maxX, item.corners[i]);
-                    minY = std::min(minY, item.corners[i + 1]);
-                    maxY = std::max(maxY, item.corners[i + 1]);
-                }
-                clipLeft = std::max(clipLeft, std::floor(minX));
-                clipTop = std::max(clipTop, std::floor(minY));
-                clipRight = std::min(clipRight, std::ceil(maxX));
-                clipBottom = std::min(clipBottom, std::ceil(maxY));
-            }
-            if(clipRight <= clipLeft || clipBottom <= clipTop) {
-                return false;
-            }
-            const int clipWidth = static_cast<int>(clipRight - clipLeft);
-            const int clipHeight = static_cast<int>(clipBottom - clipTop);
-            // libkrkr2.so sub_6C9CA8 sizes the SLA item layer and invokes
-            // affineCopy(clear=1) before this pass writes the final layer
-            // type, so the checkpoint helper must start from the ltAlpha
-            // transparent-white neutral color, not a stale reused type color.
-            int layerWidth = clipWidth;
-            int layerHeight = clipHeight;
-            if(layerWidth <= 0 || layerHeight <= 0) {
-                return false;
-            }
-
-            iTJSDispatch2 *candidateLayerObject = ensureLeafItemLayer(item);
-            auto *candidateLayer = resolveNativeLayer(candidateLayerObject);
-            if(!candidateLayerObject || !candidateLayer ||
-               !prepareLayerForRender(candidateLayerObject, layerWidth,
-                                      layerHeight, 0x00FFFFFFu)) {
-                return false;
-            }
-
-            const float offsetX = -0.5f - clipLeft;
-            const float offsetY = -0.5f - clipTop;
-            if(item.meshType == 0) {
-                const auto localPts =
-                    buildAffineTrianglePoints(item.corners, offsetX, offsetY);
-                candidateLayer->AffineCopy(localPts.data(), source.image,
-                                           sourceRect, motionStretchType(),
-                                           true);
-                recordPostDrawCandidate(candidateLayerObject,
-                                        "Player::executeLayerRenderCommands."
-                                        "accurateSla.item.afterAffineCopy");
-                return true;
-            }
-            if(item.meshPoints.empty() || item.meshDivX < 2 ||
-               item.meshDivY < 2) {
-                return false;
-            }
-            auto localMeshPoints =
-                buildMeshPoints(item.meshPoints, offsetX, offsetY);
-            if(item.meshType == 1) {
-                candidateLayer->MeshCopy(localMeshPoints.data(), item.meshDivX,
-                                         item.meshDivY, source.image,
-                                         sourceRect, motionStretchType(), true);
-                recordPostDrawCandidate(
-                    candidateLayerObject,
-                    "Player::executeLayerRenderCommands.accurateSla.item."
-                    "afterBezierPatchCopy");
-                return true;
-            }
-            if(item.meshType == 2) {
-                candidateLayer->MeshCopy(localMeshPoints.data(), item.meshDivX,
-                                         item.meshDivY, source.image,
-                                         sourceRect, motionStretchType(), true);
-                recordPostDrawCandidate(candidateLayerObject,
-                                        "Player::executeLayerRenderCommands."
-                                        "accurateSla.item.afterMeshCopy");
-                return true;
-            }
-            return false;
-        };
-#endif
         auto chooseItemOutputLayerObject =
             [&](PreparedRenderItem &item) -> iTJSDispatch2 * {
             const bool preferLeafLayer = (item.stencilComposite & 4) == 0;
@@ -932,21 +772,6 @@ namespace motion {
                     const tTVPRect sourceRect(0, 0, source.width,
                                               source.height);
                     std::string branch("direct.operateAffine");
-#if defined(KRKR2_WASMTIME_HEADLESS)
-                    const auto emitDirectProbe =
-                        [&](const char *samplePoint, const char *phase,
-                            const char *executionMethod = "native-direct-call",
-                            iTJSDispatch2 *sourceArgObject = nullptr,
-                            tTJSNI_BaseLayer *sourceArgLayer = nullptr,
-                            const char *sourceArgClass = nullptr) {
-                            emitDirectExecuteDiagnostics(
-                                this, samplePoint, phase, branch.c_str(),
-                                executionMethod, item, renderLayer,
-                                std::shared_ptr<tTVPBaseBitmap>{},
-                                sourceArgObject, sourceArgLayer, sourceArgClass,
-                                blendMode, opa, motionStretchType());
-                        };
-#endif
                     if(item.meshType == 0) {
                         if(!source.layerObject || !source.layer) {
                             detail::logoChainTraceCheck(
@@ -965,18 +790,8 @@ namespace motion {
                                 "failed");
                             continue;
                         }
-#if defined(KRKR2_WASMTIME_HEADLESS)
-#endif
                         const auto worldPts = buildAffineTrianglePoints(
                             item.corners, -0.5f, -0.5f);
-#if defined(KRKR2_WASMTIME_HEADLESS)
-                        TVPResetSoftwareAffineDiagnosticsForWasmtime();
-                        emitDirectProbe("Player::executeLayerRenderCommands."
-                                        "direct.beforeOperateAffine",
-                                        "before", "tjs-funcall-operateAffine",
-                                        source.layerObject, source.layer,
-                                        "Layer");
-#endif
                         const tjs_error operateResult =
                             callLayerOperateAffineLike_0x6C7440(
                                 layerClassObject, renderLayerObject,
@@ -993,25 +808,6 @@ namespace motion {
                                 "sub_6C7440 direct affine dispatch failed");
                             continue;
                         }
-#if defined(KRKR2_WASMTIME_HEADLESS)
-                        if(detail::motionTraceIsAccurateSlaRenderActive()) {
-                            if(!renderAccurateSlaPostDrawCandidateLike_0x6C9CA8(
-                                   item, source, sourceRect)) {
-                                recordPostDrawCandidate(
-                                    directItemCoversRenderTarget(item)
-                                        ? renderLayerObject
-                                        : source.layerObject,
-                                    "Player::executeLayerRenderCommands.direct."
-                                    "afterOperateAffine."
-                                    "accurateSlaCandidateFallback");
-                            }
-                        }
-                        emitDirectProbe("Player::executeLayerRenderCommands."
-                                        "direct.afterOperateAffine",
-                                        "after", "tjs-funcall-operateAffine",
-                                        source.layerObject, source.layer,
-                                        "Layer");
-#endif
                     } else {
                         if(item.meshPoints.empty() || item.meshDivX < 2 ||
                            item.meshDivY < 2) {
@@ -1021,42 +817,18 @@ namespace motion {
                             buildMeshPoints(item.meshPoints, -0.5f, -0.5f);
                         if(item.meshType == 1) {
                             branch = "direct.operateBezierPatch";
-#if defined(KRKR2_WASMTIME_HEADLESS)
-                            emitDirectProbe(
-                                "Player::executeLayerRenderCommands.direct."
-                                "beforeOperateBezierPatch",
-                                "before");
-#endif
                             renderLayer->OperateMesh(
                                 worldMeshPoints.data(), item.meshDivX,
                                 item.meshDivY, source.image, sourceRect,
                                 blendMode, opa, motionStretchType(),
                                 _clearEnabled);
-#if defined(KRKR2_WASMTIME_HEADLESS)
-                            emitDirectProbe(
-                                "Player::executeLayerRenderCommands.direct."
-                                "afterOperateBezierPatch",
-                                "after");
-#endif
                         } else if(item.meshType == 2) {
                             branch = "direct.operateMesh";
-#if defined(KRKR2_WASMTIME_HEADLESS)
-                            emitDirectProbe(
-                                "Player::executeLayerRenderCommands.direct."
-                                "beforeOperateMesh",
-                                "before");
-#endif
                             renderLayer->OperateMesh(
                                 worldMeshPoints.data(), item.meshDivX,
                                 item.meshDivY, source.image, sourceRect,
                                 blendMode, opa, motionStretchType(),
                                 _clearEnabled);
-#if defined(KRKR2_WASMTIME_HEADLESS)
-                            emitDirectProbe(
-                                "Player::executeLayerRenderCommands.direct."
-                                "afterOperateMesh",
-                                "after");
-#endif
                         } else {
                             continue;
                         }
@@ -1163,9 +935,6 @@ namespace motion {
                 "renderLayer.Update(false) size={}x{}", renderLayer->GetWidth(),
                 renderLayer->GetHeight());
         }
-#if defined(KRKR2_WASMTIME_HEADLESS)
-        renderTrace.setResult(true);
-#endif
         return true;
     }
 

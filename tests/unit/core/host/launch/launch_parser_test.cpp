@@ -1,3 +1,4 @@
+#include "TVPPlatform.h"
 #include "launch/LaunchTarget.h"
 #include "launch/cli/LaunchParser.h"
 
@@ -176,7 +177,7 @@ TEST_CASE("help and schema are generated from the same parser", "[launch]") {
     // 传进来必须按"未知选项"失败，而不是被静默忽略。
     REQUIRE_THROWS_AS(Parse({ "game", "--renderer=hardware" }),
                       std::invalid_argument);
-#ifdef __ANDROID__
+#if defined(TVP_PLATFORM_ANDROID)
     REQUIRE(schema.find("fps_limit\t--fps-limit") != std::string::npos);
 #endif
 }

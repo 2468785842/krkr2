@@ -30,9 +30,8 @@ Linux Release 构建的系统依赖、FFmpeg 安装和实际运行验收见
 
 `KRKR2_ENABLE_PCH` 默认 ON，为能包含 `tjsCommHead.h` 的 C++ core/plugin 目标启用共享预编译头；混合 C/C++ 和 Objective-C++ 目标暂不启用。若某平台编译器对 PCH 有兼容问题，可用 `-DKRKR2_ENABLE_PCH=OFF` 回退。
 
-`KRKR2_TEST_SCOPE=config` 可单独构建可写目录、宿主服务、语言回退和本地资源读取的 17 项测试，
-只选择 nlohmann-json/Catch2 依赖。完整命令见
-[宿主资源、语言与可写目录](../subsystems/host-resources.md#独立验证)。
+`KRKR2_TEST_SCOPE=config` 可单独构建可写目录与宿主服务的 5 项测试，只选择 Catch2 依赖。
+完整命令见[宿主可写目录、语言与字体](../subsystems/host-resources.md#独立验证)。
 
 Windows 应用使用 `windows-debug` 或 `windows-release`；
 原生交互、真实游戏验收和打包见[Windows 桌面宿主](../subsystems/windows-sdl3.md)。
@@ -43,8 +42,9 @@ Windows 应用使用 `windows-debug` 或 `windows-release`；
 显式传入 `-DVCPKG_MANIFEST_INSTALL=OFF` 仍可用于已准备好 SDK 的特殊验证，
 此时新增的 nlohmann-json 等不会自动安装，缺包不能靠设置查找路径代替安装。
 
-复用旧输出目录时，资源同步只按当前资源清单清理不在清单内的文件，
-清单外的自定义文件与空目录均保留。发布包名称统一为 `krkr2-<平台>-<架构>`。
+构建不再同步或清理程序旁的 `Resources/`；旧输出目录里可能残留已删除的 `assets/` 副本，
+运行时不读取它们，发布打包也只用平台图标与 `licenses/`。发布包名称统一为
+`krkr2-<平台>-<架构>`。
 
 若全新环境报 `find_package(FFMPEG)` 找不到包，先检查是否设置了 `VCPKG_ROOT` 或显式指定
 `CMAKE_TOOLCHAIN_FILE`，并保持 `VCPKG_MANIFEST_INSTALL=ON`（默认）。未接入 vcpkg 时，

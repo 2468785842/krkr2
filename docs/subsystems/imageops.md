@@ -7,7 +7,7 @@ CPU 图像操作统一通过 `cpp/core/imageops/ImageOps.h`。`core_imageops` �
 实现 Area/Cubic resize、box blur、仿射/透视、矩阵求解及同步行调度。
 后者提取改写自 OpenCV 4.7.0 的相关算法，已移除 Mat、HAL、IPP、OpenCL 与 OpenMP 框架。
 来源提交、修改范围及 BSD/Apache-2.0 许可见 [来源说明](../../cpp/core/imageops/UPSTREAM.md)。
-原版权/许可同时保存在源码旁和 `assets/licenses/imageops/`，随现有桌面/Android 资源规则分发。
+原版权/许可同时保存在源码旁和 `licenses/imageops/`，随发布包与 `licenses/` 一起分发。
 
 ## 消费者与内存契约
 

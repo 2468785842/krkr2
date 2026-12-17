@@ -59,8 +59,6 @@ set(KRKR2_CORE_API_INCLUDE_DIRS
     ${KRKR2_CORE_DIR}/host/services
     ${KRKR2_CORE_DIR}/host/launch
     ${KRKR2_CORE_DIR}/host/control
-    ${KRKR2_CORE_DIR}/host/locale
-    ${KRKR2_CORE_DIR}/host/resources
     ${KRKR2_CORE_DIR}/host/headless
     ${KRKR2_CORE_DIR}/host/sdl3
     ${KRKR2_CORE_DIR}/visual
@@ -91,8 +89,6 @@ set(KRKR2_CORE_HOST_INCLUDE_DIRS
     ${KRKR2_CORE_DIR}/host/settings
     ${KRKR2_CORE_DIR}/host/launch
     ${KRKR2_CORE_DIR}/host/control
-    ${KRKR2_CORE_DIR}/host/locale
-    ${KRKR2_CORE_DIR}/host/resources
     ${KRKR2_CORE_DIR}/host/headless
     ${KRKR2_CORE_DIR}/host/sdl3
 )

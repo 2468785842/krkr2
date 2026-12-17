@@ -81,7 +81,7 @@ show_fps	--show-fps	bool	false
 
 | 参数 | 值域 | 说明 |
 |---|---|---|
-| `--default-font` | 路径或空串 | 默认字体；空串使用内置字体 |
+| `--default-font` | 路径或空串 | 默认字体；空串使用平台系统默认字体 |
 | `--force-default-font` | `0\|1` | 忽略游戏字体名，强制默认字体 |
 | `--memory-usage` | `unlimited\|high\|medium\|low` | 限制引擎内存用量 |
 | `--user-language` | locale code 或空串 | 界面语言；空串跟随系统 |

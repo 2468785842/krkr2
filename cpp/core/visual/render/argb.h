@@ -10,10 +10,12 @@
 //---------------------------------------------------------------------------
 #pragma once
 
+#include "TVPPlatform.h"
+
 #include "tjsTypes.h"
 #include "tvpgl.h"
 //---------------------------------------------------------------------------
-#ifdef __WIN32__
+#if defined(TVP_PLATFORM_WINDOWS)
 // for assembler compatibility
 #pragma pack(push, 1)
 #endif
@@ -175,7 +177,7 @@ struct tTVPARGB_AA : public tTVPARGB<base_type> {
 };
 
 //---------------------------------------------------------------------------
-#ifdef __WIN32__
+#if defined(TVP_PLATFORM_WINDOWS)
 // for assembler compatibility
 #pragma pack(pop)
 #endif

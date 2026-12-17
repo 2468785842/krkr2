@@ -1,7 +1,8 @@
+#include "TVPPlatform.h"
 #include "WaveMixer.h"
 #include "tjsCommHead.h"
 
-#ifdef __APPLE__
+#if defined(TVP_PLATFORM_MACOS) || defined(TVP_PLATFORM_IOS)
 #include <OpenAL/al.h>
 #include <OpenAL/alc.h>
 #else
@@ -9,7 +10,7 @@
 #include <AL/alext.h>
 #endif
 
-#ifdef __ANDROID__
+#if defined(TVP_PLATFORM_ANDROID)
 #include "oboe/Oboe.h"
 #endif
 
@@ -363,7 +364,7 @@ void tTVPSoundBuffer::FillBuffer(uint8_t *out, int len) {
     }
 }
 
-#ifdef __ANDROID__
+#if defined(TVP_PLATFORM_ANDROID)
 
 class tTVPAudioRendererOboe : public iTVPAudioRenderer,
                               public oboe::AudioStreamCallback {
@@ -800,7 +801,7 @@ static iTVPAudioRenderer *CreateAudioRenderer() {
         return silent;
     }
     iTVPAudioRenderer *renderer = nullptr;
-#ifdef __ANDROID__
+#if defined(TVP_PLATFORM_ANDROID)
     renderer = new tTVPAudioRendererOboe;
     if(renderer->Init())
         return renderer;

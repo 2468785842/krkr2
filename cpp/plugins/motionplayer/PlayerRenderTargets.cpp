@@ -4,7 +4,6 @@
 //
 #include "PlayerRenderInternal.h"
 #include "Krkr2Profile.h"
-#include "MotionTraceWeb.h"
 #include "PrivateMotionGLL.h"
 #include "RenderManager.h"
 #include "SourceCache.h"
@@ -1105,11 +1104,6 @@ namespace motion {
                 item.nodeIndex }] = { itemLayerObject, clip, item.nodeIndex };
             ++renderedItems;
 
-#if defined(KRKR2_WASMTIME_HEADLESS)
-            detail::motionTraceRecordPostDrawLayerCandidate(
-                this, itemLayerObject,
-                "Player::renderAccurateSla_0x6C9CA8.item.afterCopy");
-#endif
             detail::logoChainTraceLogf(
                 motionPath, "sla.accurate.item", "0x6C9CA8", _clampedEvalTime,
                 "nodeIndex={} layerId={} clip=[{},{},{},{}] meshType={} "
@@ -1690,31 +1684,8 @@ namespace motion {
                 static_cast<unsigned>(canvasHeight));
         }
 
-#if defined(KRKR2_WASMTIME_HEADLESS)
-        struct AccurateSlaRenderTraceScope {
-            Player *player = nullptr;
-            iTJSDispatch2 *target = nullptr;
-            bool active = false;
-            AccurateSlaRenderTraceScope(Player *p, iTJSDispatch2 *t,
-                                        bool enabled) :
-                player(p), target(t), active(enabled) {
-                if(active) {
-                    detail::motionTraceBeginAccurateSlaRender(player, target);
-                }
-            }
-            ~AccurateSlaRenderTraceScope() {
-                if(active) {
-                    detail::motionTraceEndAccurateSlaRender(player, target);
-                }
-            }
-        } accurateSlaRenderTrace{ this, renderTarget, accurateSla };
-#endif
 
         if(accurateSla) {
-#if defined(KRKR2_WASMTIME_HEADLESS)
-            detail::MotionTraceRenderExecuteScope renderTrace(
-                this, targetLayerObject, false);
-#endif
             if(!renderAccurateSlaLike_0x6C9CA8(sla, slaObject,
                                                targetLayerObject, canvasWidth,
                                                canvasHeight)) {
@@ -1732,9 +1703,6 @@ namespace motion {
             detail::logoChainTraceLogf(
                 motionPath, "sla.accurate.end", "0x6CE938", _clampedEvalTime,
                 "target={}", static_cast<const void *>(targetLayerObject));
-#if defined(KRKR2_WASMTIME_HEADLESS)
-            renderTrace.setResult(true);
-#endif
         } else if(!renderMotionFrameToTarget(renderTarget, canvasWidth,
                                              canvasHeight, "0x6DE738")) {
             detail::logoChainTraceSummary(
@@ -1819,30 +1787,6 @@ namespace motion {
     }
 
     bool Player::updateLayerAfterDrawLike_0x6CE7D8(tTJSVariant *target) {
-#if defined(KRKR2_WASMTIME_HEADLESS)
-        iTJSDispatch2 *rawProbeLayerObject =
-            target ? tryResolveLayerDispatch(*target) : nullptr;
-        if(!rawProbeLayerObject && target && target->Type() == tvtObject) {
-            rawProbeLayerObject = target->AsObjectNoAddRef();
-        }
-        detail::motionTraceRenderImageCheckpoint(
-            this, rawProbeLayerObject, "updateLayerAfterDraw_pre",
-            "Player::updateLayerAfterDraw_0x6CE7D8.enter.after-target-resolve");
-        detail::motionTraceLayerRawProbe(this, rawProbeLayerObject,
-                                         "updateLayerAfterDraw_0x6CE7D8.enter");
-        struct UpdateLayerAfterDrawTraceLeave {
-            Player *player;
-            iTJSDispatch2 *layerObject;
-            ~UpdateLayerAfterDrawTraceLeave() {
-                detail::motionTraceRenderImageCheckpoint(
-                    player, layerObject, "updateLayerAfterDraw_post",
-                    "Player::updateLayerAfterDraw_0x6CE7D8.leave.before-"
-                    "return");
-                detail::motionTraceLayerRawProbe(
-                    player, layerObject, "updateLayerAfterDraw_0x6CE7D8.leave");
-            }
-        } updateLayerAfterDrawTraceLeave{ this, rawProbeLayerObject };
-#endif
         if(!_needsInternalAssignImages) {
             return true;
         }
@@ -1870,13 +1814,6 @@ namespace motion {
             const bool ok = TJS_SUCCEEDED(renderLayerObject->FuncCall(
                 0, TJS_W("assignImages"), nullptr, nullptr, 1, args,
                 renderLayerObject));
-#if defined(KRKR2_WASMTIME_HEADLESS)
-            if(ok) {
-                detail::motionTraceRecordPostDrawLayerCandidate(
-                    this, renderLayerObject,
-                    "Player::updateLayerAfterDraw_0x6CE7D8.afterAssignImages");
-            }
-#endif
             detail::logoChainTraceCheck(
                 motionPath, "post.assignImages", "0x6CE7D8", _clampedEvalTime,
                 "internal render layer assignImages(original target variant)",

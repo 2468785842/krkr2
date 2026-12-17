@@ -146,7 +146,6 @@ cpp/plugins/motionplayer/            (51 个 .cpp/.h，约 2.4 万行)
 │   ├── BlinkControl.h/.cpp    34/56    # 眨眼控制
 │   ├── PhysicsControl.h/.cpp 349/105   # 物理控制（无仿真）
 │   ├── MotionNodeBridge.cpp       96
-│   ├── MotionTraceWeb.h/.cpp 111/236   # 追踪网
 │   └── docs/                           # 本文档、API 指南、progress 对照
 ```
 

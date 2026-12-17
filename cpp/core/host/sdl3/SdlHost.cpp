@@ -1,3 +1,4 @@
+#include "TVPPlatform.h"
 #include "SdlHost.h"
 #include "SdlGamepads.h"
 #include "EnvSwitch.h"
@@ -5,7 +6,6 @@
 #include "SdlGpu.h"
 #include "WindowMapping.h"
 #include "NativeDialogs.h"
-#include "resources/LocalAssetReader.h"
 
 #include <SDL3/SDL.h>
 
@@ -16,7 +16,6 @@
 #include "WaveMixer.h"
 #include "tjsMath.h"
 #include "Application.h"
-#include "locale/LocaleConfigManager.h"
 #include "services/WritableStorage.h"
 #include "settings/Settings.h"
 #include "DialogBackend.h"
@@ -176,7 +175,7 @@ namespace krkr::sdl {
                                             "0", SDL_HINT_OVERRIDE));
                 check(SDL_SetHintWithPriority(SDL_HINT_MOUSE_TOUCH_EVENTS, "0",
                                               SDL_HINT_OVERRIDE));
-#ifdef __ANDROID__
+#if defined(TVP_PLATFORM_ANDROID)
                 // Receive lifecycle events before the SDL loop waits for
                 // resume.
                 SDL_SetHint(SDL_HINT_ANDROID_BLOCK_ON_PAUSE, "0");
@@ -630,7 +629,7 @@ namespace krkr::sdl {
             const bool showFps = active && active->render.showFps;
             Uint64 fpsSample = SDL_GetTicksNS();
             unsigned framesPresented = 0, displayedFps = 0;
-#ifdef __ANDROID__
+#if defined(TVP_PLATFORM_ANDROID)
             int requestedLeft = 0, requestedTop = 0;
             const float cursorScale = std::clamp(
                 active ? active->android.cursorScale : 0.5f, 0.0f, 1.0f);
@@ -747,7 +746,7 @@ namespace krkr::sdl {
                     }
                 }
                 SetPaintBoxSize(layerWidth, layerHeight);
-#ifdef __ANDROID__
+#if defined(TVP_PLATFORM_ANDROID)
                 SetUseMouseKey(active && active->android.virtualMouse);
 #endif
                 krkr::launch::CaptureLogWindow(window.get());
@@ -895,7 +894,7 @@ namespace krkr::sdl {
                     GetSize(w, h);
             }
             void SetPosition(tjs_int x, tjs_int y) override {
-#ifdef __ANDROID__
+#if defined(TVP_PLATFORM_ANDROID)
                 requestedLeft = x;
                 requestedTop = y;
 #else
@@ -905,7 +904,7 @@ namespace krkr::sdl {
             void SetLeft(tjs_int x) override { SetPosition(x, GetTop()); }
             void SetTop(tjs_int y) override { SetPosition(GetLeft(), y); }
             tjs_int GetLeft() const override {
-#ifdef __ANDROID__
+#if defined(TVP_PLATFORM_ANDROID)
                 return requestedLeft;
 #else
                 int x;
@@ -914,7 +913,7 @@ namespace krkr::sdl {
 #endif
             }
             tjs_int GetTop() const override {
-#ifdef __ANDROID__
+#if defined(TVP_PLATFORM_ANDROID)
                 return requestedTop;
 #else
                 int y;
@@ -1492,7 +1491,7 @@ namespace krkr::sdl {
                                                     nullptr, &video->bounds));
                     }
                     if(showKeyboardCursor && MouseCursorState == mcsVisible) {
-#ifdef __ANDROID__
+#if defined(TVP_PLATFORM_ANDROID)
                         const float size = 6.0f + cursorScale * 18.0f;
 #else
                         constexpr float size = 12.0f;
@@ -1872,7 +1871,7 @@ namespace krkr::sdl {
                         renderer.get(), video->picture.get(), nullptr, &dst));
                 }
                 if(showKeyboardCursor && MouseCursorState == mcsVisible) {
-#ifdef __ANDROID__
+#if defined(TVP_PLATFORM_ANDROID)
                     const float size = 6.0f + cursorScale * 18.0f;
 #else
                     constexpr float size = 12.0f;
@@ -1938,7 +1937,7 @@ namespace krkr::sdl {
                 if(!showKeyboardCursor || MouseCursorState != mcsVisible ||
                    box.w <= 0 || box.h <= 0)
                     return;
-#ifdef __ANDROID__
+#if defined(TVP_PLATFORM_ANDROID)
                 const float size = 6.0f + cursorScale * 18.0f;
 #else
                 constexpr float size = 12.0f;
@@ -2236,7 +2235,7 @@ namespace krkr::sdl {
                             UpdatePresentation();
                         }
                         break;
-#ifdef __ANDROID__
+#if defined(TVP_PLATFORM_ANDROID)
                     case SDL_EVENT_WILL_ENTER_BACKGROUND:
                         SetFocused(false);
                         break;
@@ -2898,7 +2897,7 @@ namespace krkr::sdl {
             bool controlMode = false;
             long long frameCount = 0;
             int exitCode = 0;
-#ifdef __ANDROID__
+#if defined(TVP_PLATFORM_ANDROID)
             bool background = false;
             Uint64 frameInterval = 0;
             Uint64 nextFrame = 0;
@@ -3015,7 +3014,7 @@ namespace krkr::sdl {
 #endif
             SDL_Event event;
             std::vector<Gamepads::Transition> padTransitions;
-#ifdef __ANDROID__
+#if defined(TVP_PLATFORM_ANDROID)
             const auto start = SDL_GetTicksNS();
             const auto remaining =
                 session->nextFrame > start ? session->nextFrame - start : 0;
@@ -3032,7 +3031,7 @@ namespace krkr::sdl {
 #endif
             if(SDL_WaitEventTimeout(&event, timeout)) {
                 do {
-#ifdef __ANDROID__
+#if defined(TVP_PLATFORM_ANDROID)
                     if(event.type == SDL_EVENT_TERMINATING) {
                         session->ending = true;
                         return;
@@ -3076,7 +3075,7 @@ namespace krkr::sdl {
                             [keyboardFocus](const auto &window) {
                                 return window->Owns(keyboardFocus);
                             });
-#ifdef __ANDROID__
+#if defined(TVP_PLATFORM_ANDROID)
             const bool foreground = active && !session->background;
 #else
             const bool foreground = active;
@@ -3092,7 +3091,7 @@ namespace krkr::sdl {
             // 一帧只由 step 命令带来，与无头宿主同一套时间线。
             if(session->paused)
                 return;
-#ifdef __ANDROID__
+#if defined(TVP_PLATFORM_ANDROID)
             const auto frame = SDL_GetTicksNS();
             if(session->background || frame < session->nextFrame)
                 return;
@@ -3289,9 +3288,6 @@ namespace krkr::sdl {
             Session host;
             // The desktop entry installs native providers before CLI archive
             // validation. Keep that same scope for configuration and cleanup.
-            if(!krkr::assets::CurrentReader())
-                throw std::logic_error(
-                    "SDL3 host resources are not initialized");
             krkr::host::RequireWritableStorage();
             // GPU 是唯一渲染后端（t5）：设备不可用在启动阶段失败（非零退出），
             // 不回落 CPU 合成。
@@ -3313,9 +3309,7 @@ namespace krkr::sdl {
                                                 ? TVPGetCurrentLanguage()
                                                 : configuredLanguage);
                 }
-                LocaleConfigManager::GetInstance()->Initialize(
-                    TVPGetCurrentLanguage());
-#ifdef __ANDROID__
+#if defined(TVP_PLATFORM_ANDROID)
                 const auto &android = settings::RequireSettings()->android;
                 host.frameInterval =
                     SDL_NS_PER_SECOND / std::max(1, android.fpsLimit);
@@ -3417,7 +3411,7 @@ namespace krkr::sdl {
                     TVPUpdateEngineFrame();
             } catch(const std::exception &error) {
                 std::fprintf(stderr, "krkr2: %s\n", error.what());
-#ifdef __ANDROID__
+#if defined(TVP_PLATFORM_ANDROID)
                 ShowMessage(error.what(), "KrKr2", {});
 #endif
             }
@@ -3426,7 +3420,7 @@ namespace krkr::sdl {
             TVPSystemUninit();
         } catch(const std::exception &error) {
             std::fprintf(stderr, "krkr2: %s\n", error.what());
-#ifdef __ANDROID__
+#if defined(TVP_PLATFORM_ANDROID)
             ShowMessage(error.what(), "KrKr2", {});
 #endif
             result = 1;

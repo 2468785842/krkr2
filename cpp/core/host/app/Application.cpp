@@ -1,8 +1,9 @@
+#include "TVPPlatform.h"
 #include "tjsCommHead.h"
 
 #include <algorithm>
 #include <cstdio>
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
 #include <windows.h>
 #else
 #include <unistd.h>
@@ -39,7 +40,6 @@
 #include "Platform.h"
 #include "EventIntf.h"
 #include <thread>
-#include "locale/LocaleConfigManager.h"
 #include "StorageIntf.h"
 #include "EngineArchiveInit.h"
 #include "EnvironFileBackendInit.h"
@@ -131,16 +131,14 @@ void TVPCheckMemory() {
 
 int TVPShowSimpleMessageBox(const ttstr &text, const ttstr &caption) {
     std::vector<ttstr> normal;
-    normal.emplace_back(
-        LocaleConfigManager::GetInstance()->GetText("msgbox_ok"));
+    normal.emplace_back(krkr::i18n::GetTjs("ui.dialog.ok"));
     return TVPShowSimpleMessageBox(text, caption, normal);
 }
 
 int TVPShowSimpleMessageBoxYesNo(const ttstr &text, const ttstr &caption) {
     std::vector<ttstr> normal;
-    LocaleConfigManager *mgr = LocaleConfigManager::GetInstance();
-    normal.emplace_back(mgr->GetText("msgbox_yes"));
-    normal.emplace_back(mgr->GetText("msgbox_no"));
+    normal.emplace_back(krkr::i18n::GetTjs("ui.dialog.yes"));
+    normal.emplace_back(krkr::i18n::GetTjs("ui.dialog.no"));
     return TVPShowSimpleMessageBox(text, caption, normal);
 }
 
@@ -310,11 +308,10 @@ bool tTVPApplication::StartApplication(ttstr path) {
     ArgC = 0;
     ArgV = nullptr;
     TVPTerminateCode = 0;
-    LocaleConfigManager *mgr = LocaleConfigManager::GetInstance();
-    _retry = mgr->GetText("retry");
-    _cancel = mgr->GetText("cancel");
-    _msg = mgr->GetText("err_no_memory");
-    _title = mgr->GetText("err_occured");
+    _retry = std::string(krkr::i18n::Get("ui.dialog.retry"));
+    _cancel = std::string(krkr::i18n::Get("ui.dialog.cancel"));
+    _msg = std::string(krkr::i18n::Get("ui.error.out_of_memory"));
+    _title = std::string(krkr::i18n::Get("ui.dialog.error_title"));
     TVPNativeProjectDir = path;
 
     CheckConsole();
@@ -498,9 +495,9 @@ void tTVPApplication::BringToFront() {
 namespace {
     // stderr 是否被重定向到文件/管道：重定向时没有交互读者，不能弹模态框。
     bool CanShowErrorDialog() {
-#if defined(__ANDROID__)
+#if defined(TVP_PLATFORM_ANDROID)
         return true;
-#elif defined(_WIN32)
+#elif defined(TVP_PLATFORM_WINDOWS)
         const HANDLE handle = ::GetStdHandle(STD_ERROR_HANDLE);
         if(handle == INVALID_HANDLE_VALUE || handle == nullptr)
             return false;

@@ -8,19 +8,19 @@
 //---------------------------------------------------------------------------
 // Universal Storage System
 //---------------------------------------------------------------------------
+#include "TVPPlatform.h"
 #include "tjsCommHead.h"
 
 // must before with Platform.h because marco will replece `st_atime` symbol!
 #include <fcntl.h>
 #include <filesystem>
 #include <sys/stat.h>
-#ifndef _WIN32
+#if !defined(TVP_PLATFORM_WINDOWS)
 #include <unistd.h>
 #endif
 
 #include "IFileBackend.h"
 #include "MsgIntf.h"
-#include "TVPPlatform.h"
 
 #include "StorageImpl.h"
 #include "SysInitIntf.h"
@@ -43,7 +43,7 @@
 
 #include "spdlog/spdlog.h"
 
-#ifdef WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
 #include <io.h>
 // posix io api
 inline unsigned int lseek64(int fileHandle, __int64 offset, int origin) {
@@ -57,14 +57,15 @@ inline unsigned int lseek64(int fileHandle, __int64 offset, int origin) {
 #define lseek64 lseek
 #endif
 
-#if defined(__APPLE__) || defined(__MACH__) || defined(__FreeBSD__)
+#if defined(TVP_PLATFORM_MACOS) || defined(TVP_PLATFORM_IOS) ||                \
+    defined(TVP_PLATFORM_BSD)
 #define lseek64 lseek
 #endif
 
 void TVPListDir(const std::string &u8folder,
                 std::function<void(const std::string &, int)> cb) {
 
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
     // ---------------- Windows 分支 ----------------
     namespace fs = std::filesystem;
 
@@ -135,7 +136,7 @@ void TVPPreNormalizeStorageName(ttstr &name) {
     tjs_int namelen = name.GetLen();
     if(namelen == 0)
         return;
-#ifdef WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
     if(namelen >= 2) {
         if((name[0] >= TJS_W('a') && name[0] <= TJS_W('z') ||
             name[0] >= TJS_W('A') && name[0] <= TJS_W('Z')) &&
@@ -369,11 +370,11 @@ tTVPLocalFileStream::tTVPLocalFileStream(const ttstr &origname,
             rw |= O_RDWR;
             break;
     }
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
     rw |= O_BINARY;
 #endif
 
-#ifdef _WIN32
+#if defined(TVP_PLATFORM_WINDOWS)
     std::wstring wpath(reinterpret_cast<const wchar_t *>(localname.c_str()),
                        localname.GetLen());
     Handle = _wopen(wpath.c_str(), rw, 0666);
@@ -571,7 +572,7 @@ HRESULT STDMETHODCALLTYPE tTVPIStreamAdapter::QueryInterface(REFIID riid,
     if(!ppvObject)
         return E_INVALIDARG;
 
-#ifndef _WIN32
+#if !defined(TVP_PLATFORM_WINDOWS)
     // 非 Windows 的 COM 兼容层只提供接口类型，使用标准接口 ID。
     static constexpr IID IID_IUnknown{
         0, 0, 0, { 0xc0, 0, 0, 0, 0, 0, 0, 0x46 }

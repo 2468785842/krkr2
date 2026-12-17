@@ -2,7 +2,6 @@
 
 #include "LayerBitmapIntf.h"
 #include "MsgIntf.h"
-#include "MotionTraceWeb.h"
 #include "PlayerInternal.h"
 #include "PlayerRenderInternal.h"
 #include "RenderManager.h"
@@ -15,12 +14,6 @@
 #include <deque>
 #include <memory>
 #include <vector>
-
-#if defined(__EMSCRIPTEN__)
-// G8：本文件不再直接调用 GL。模板与混合都经渲染管理器（HasStencil /
-// BeginStencil / SetStencilState / EndStencil、OperateTriangles），所以
-// GLES2/gl2.h 与 ogl/ogl_common.h 的包含一并删除。
-#endif
 
 using namespace motion::internal;
 using namespace motion::internal::render_detail;
@@ -460,13 +453,6 @@ namespace {
             ParentRectToChildRect(rect);
             SetFace(dfAuto);
 
-#if defined(KRKR2_WASMTIME_HEADLESS)
-            motion::detail::motionTracePrivateMotionGLLDraw(
-                this, static_cast<int>(_renderQueueLike_0x6DDBD8.size()),
-                rect.left, rect.top, rect.right, rect.bottom, targetRect.left,
-                targetRect.top, targetRect.right, targetRect.bottom,
-                visiblecheck);
-#endif
 
             CurrentDrawTarget = target;
             auto resetTarget = [&] { CurrentDrawTarget = nullptr; };

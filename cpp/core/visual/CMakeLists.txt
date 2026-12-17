@@ -74,6 +74,14 @@ set(VISUAL_HEADERS_DIR
     ${VISUAL_PATH}/video
 )
 
+if(APPLE)
+    list(APPEND VISUAL_SOURCE_FILES ${VISUAL_PATH}/font/SystemFonts_macos.cpp)
+elseif(ANDROID)
+    list(APPEND VISUAL_SOURCE_FILES ${VISUAL_PATH}/font/SystemFonts_android.cpp)
+elseif(LINUX)
+    list(APPEND VISUAL_SOURCE_FILES ${VISUAL_PATH}/font/SystemFonts_linux.cpp)
+endif()
+
 add_library(${PROJECT_NAME} STATIC ${VISUAL_SOURCE_FILES})
 target_include_directories(${PROJECT_NAME} PUBLIC ${VISUAL_HEADERS_DIR})
 krkr2_target_link_foundation(${PROJECT_NAME} PUBLIC)
@@ -87,6 +95,15 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 target_link_libraries(${PROJECT_NAME} PRIVATE libbpg)
 
 find_package(Freetype REQUIRED)
+if(APPLE)
+    find_library(CORETEXT_FRAMEWORK CoreText REQUIRED)
+    find_library(COREFOUNDATION_FRAMEWORK CoreFoundation REQUIRED)
+    target_link_libraries(${PROJECT_NAME} PRIVATE
+        ${CORETEXT_FRAMEWORK} ${COREFOUNDATION_FRAMEWORK})
+elseif(LINUX)
+    find_package(Fontconfig REQUIRED)
+    target_link_libraries(${PROJECT_NAME} PRIVATE Fontconfig::Fontconfig)
+endif()
 find_package(PNG REQUIRED)
 find_package(WebP CONFIG REQUIRED)
 find_package(xxHash CONFIG REQUIRED)

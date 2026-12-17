@@ -18,6 +18,7 @@
 // 由设备回答，伪造成本高而证据价值低。
 //
 
+#include "TVPPlatform.h"
 #include <cstdlib>
 #include <string>
 
@@ -32,7 +33,7 @@ namespace {
     // 也必须改 CRT 那一份。POSIX 用 setenv/unsetenv；Windows 用 _putenv_s——
     // SetEnvironmentVariable 只改进程环境块，MSVC 下 getenv 可能看不到。
     void SetTestEnvVar(const char *name, const char *value) {
-#if defined(_WIN32)
+#if defined(TVP_PLATFORM_WINDOWS)
         _putenv_s(name, value ? value : "");
 #else
         if(value)
