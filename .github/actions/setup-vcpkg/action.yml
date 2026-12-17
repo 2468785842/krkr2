@@ -21,7 +21,7 @@ inputs:
     description: 缓存 vcpkg 已验证源码下载目录
     default: 'true'
   prefetch_gnu_tools:
-    description: 从 kernel.org 镜像预取带 sha512 校验的 gperf 与 gettext 源码包
+    description: 从 GNU 镜像预取带 sha512 校验的 gperf 与 gettext 源码包
     default: 'false'
 
 runs:
@@ -110,15 +110,28 @@ runs:
         & $nuget setapikey "$env:NUGET_API_KEY" -Source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-    - name: Prefetch GNU tools from stable HTTPS mirror
+    - name: Prefetch GNU tools from HTTPS mirrors
       if: inputs.prefetch_gnu_tools == 'true' && runner.os == 'Linux'
       shell: bash
       run: |
         mkdir -p "$VCPKG_ROOT/downloads"
-        curl --fail --silent --show-error --location --retry 3 --connect-timeout 15 --max-time 180 \
-          https://mirrors.kernel.org/gnu/gperf/gperf-3.3.tar.gz -o "$VCPKG_ROOT/downloads/gperf-3.3.tar.gz"
-        curl --fail --silent --show-error --location --retry 3 --connect-timeout 15 --max-time 180 \
-          https://mirrors.kernel.org/gnu/gettext/gettext-0.22.5.tar.gz -o "$VCPKG_ROOT/downloads/gettext-0.22.5.tar.gz"
         cd "$VCPKG_ROOT/downloads"
-        echo '246b75b8ce7d77d6a8725cd15f1cf2e68da404812573af1d5bf32dbe6ad4228f48757baefc77bcb1f5597c2397043c04d31d8a04ab507bfa7a80f85e1ab6045f  gperf-3.3.tar.gz' | sha512sum -c -
-        echo 'd8b22d7fba10052a2045f477f0a5b684d932513bdb3b295c22fbd9dfc2a9d8fccd9aefd90692136c62897149aa2f7d1145ce6618aa1f0be787cb88eba5bc09be  gettext-0.22.5.tar.gz' | sha512sum -c -
+        prefetch() {
+          local path="$1" digest="$2" file="${1##*/}" mirror
+          if [[ -f "$file" ]] && echo "$digest  $file" | sha512sum -c --status; then
+            return 0
+          fi
+          for mirror in https://ftp.gnu.org/gnu https://mirrors.kernel.org/gnu https://ftpmirror.gnu.org; do
+            if curl --fail --silent --show-error --location --proto '=https' --connect-timeout 15 --max-time 180 \
+                "$mirror/$path" -o "$file.part" &&
+                echo "$digest  $file.part" | sha512sum -c -; then
+              mv "$file.part" "$file"
+              return 0
+            fi
+            rm -f "$file.part"
+          done
+          echo "::error::Could not fetch and verify $file"
+          return 1
+        }
+        prefetch gperf/gperf-3.3.tar.gz 246b75b8ce7d77d6a8725cd15f1cf2e68da404812573af1d5bf32dbe6ad4228f48757baefc77bcb1f5597c2397043c04d31d8a04ab507bfa7a80f85e1ab6045f
+        prefetch gettext/gettext-0.22.5.tar.gz d8b22d7fba10052a2045f477f0a5b684d932513bdb3b295c22fbd9dfc2a9d8fccd9aefd90692136c62897149aa2f7d1145ce6618aa1f0be787cb88eba5bc09be

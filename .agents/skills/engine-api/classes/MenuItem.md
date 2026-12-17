@@ -1,7 +1,7 @@
 # MenuItem
 <!-- 由 tools/gen-api-docs.py 生成，勿手改；补充请写 overrides/{cls}.md -->
 
-- 源码：cpp/core/visual/window/MenuItemIntf.cpp, cpp/core/visual/window/MenuItemImpl.cpp
+- 源码：cpp/core/visual/window/MenuItemImpl.cpp, cpp/core/visual/window/MenuItemIntf.cpp
 - 状态一栏默认“未验证”，只有 overrides 明确给出时才改变。
 
 共 22 个成员：方法 6，属性 15，构造函数 1。

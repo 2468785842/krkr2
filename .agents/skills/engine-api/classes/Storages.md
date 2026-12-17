@@ -65,7 +65,7 @@
 ## Storages.getLocalName
 
 - 类型：方法，static
-- 源码：`cpp/core/storage/impl/StorageImpl.cpp:1012`（BEGIN 在 :1000）
+- 源码：`cpp/core/storage/impl/StorageImpl.cpp:1020`（BEGIN 在 :1008）
 - 状态：未验证
 - 签名（手册）：`getLocalName(path)`
 - 与原版差异：无记录
@@ -97,7 +97,7 @@
 ## Storages.searchCD
 
 - 类型：方法，static
-- 源码：`cpp/core/storage/impl/StorageImpl.cpp:996`（BEGIN 在 :987）
+- 源码：`cpp/core/storage/impl/StorageImpl.cpp:1004`（BEGIN 在 :995）
 - 状态：未验证
 - 签名（手册）：`searchCD(volume)`
 - 与原版差异：无记录
@@ -105,7 +105,7 @@
 ## Storages.selectFile
 
 - 类型：方法，static
-- 源码：`cpp/core/storage/impl/StorageImpl.cpp:1029`（BEGIN 在 :1016）
+- 源码：`cpp/core/storage/impl/StorageImpl.cpp:1037`（BEGIN 在 :1024）
 - 状态：未验证
 - 签名（手册）：`selectFile(params)`
 - 与原版差异：无记录

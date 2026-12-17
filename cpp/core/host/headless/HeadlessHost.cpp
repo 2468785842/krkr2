@@ -523,8 +523,8 @@ namespace krkr::headless {
                     const auto configuredLanguage =
                         settings::RequireSettings()->locale.userLanguage;
                     krkr::i18n::SetLanguage(configuredLanguage.empty()
-                                               ? TVPGetCurrentLanguage()
-                                               : configuredLanguage);
+                                                ? TVPGetCurrentLanguage()
+                                                : configuredLanguage);
                 }
                 LocaleConfigManager::GetInstance()->Initialize(
                     TVPGetCurrentLanguage());

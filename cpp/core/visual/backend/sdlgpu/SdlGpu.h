@@ -282,7 +282,8 @@ namespace krkr::sdl::gpu {
                          bool allowFlip = false);
 
     // 权重重采样模式，对应引擎 StretchType 的 2（Linear）与 3（Cubic）。
-    // 系数与软件 krkr::imageops::Resize 同一份生成代码，所以缩放结果与软件同值。
+    // 系数与软件 krkr::imageops::Resize
+    // 同一份生成代码，所以缩放结果与软件同值。
     // G4：任意四边形/透视绘制（gpu_warp.vert/frag）。四边形的形状由单应映射
     // 带进来：四个顶点是目标上**裁剪矩形**的四角，每个顶点带源像素索引空间的
     // 齐次坐标；片元里 齐次.xy / 齐次.z 完成透视除法并手动复刻软件
@@ -1004,12 +1005,13 @@ namespace krkr::sdl::gpu {
                               ResampleMode mode);
 
         // Area（StretchType=1 / stFastLinear）缩放：把 src 的 (sx,sy,sw,sh)
-        // 按软件 krkr::imageops::Resize(Interpolation::Area) 的 resizeArea 缩小到
-        // dst 的 (0,0,dw,dh)。两个方向都必须缩小（sw>=dw && sh>=dh）——软件
-        // 只要有一个方向放大就退化成 Linear 的 FilterAxis，那条路走
-        // ResampleWeighted(Linear)。权重与源下标在 CPU 侧用软件同一套算式
-        // 生成后上传成 RGBA32F 抽头表，着色器只做加权求和与软件同款取整。
-        // 失败返回 false（调用方拒绝并记账）。
+        // 按软件 krkr::imageops::Resize(Interpolation::Area) 的 resizeArea
+        // 缩小到 dst 的 (0,0,dw,dh)。两个方向都必须缩小（sw>=dw &&
+        // sh>=dh）——软件 只要有一个方向放大就退化成 Linear 的
+        // FilterAxis，那条路走 ResampleWeighted(Linear)。权重与源下标在 CPU
+        // 侧用软件同一套算式 生成后上传成 RGBA32F
+        // 抽头表，着色器只做加权求和与软件同款取整。 失败返回
+        // false（调用方拒绝并记账）。
         bool ResampleArea(Texture &dst, Texture &src, int sx, int sy, int sw,
                           int sh, int dw, int dh);
 

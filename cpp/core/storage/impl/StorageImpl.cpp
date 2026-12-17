@@ -566,15 +566,23 @@ tTVPIStreamAdapter::tTVPIStreamAdapter(tTJSBinaryStream *ref) {
 //---------------------------------------------------------------------------
 tTVPIStreamAdapter::~tTVPIStreamAdapter() { delete Stream; }
 //---------------------------------------------------------------------------
-extern "C" const IID IID_IUnknown;
-extern "C" const IID IID_IStream;
-extern "C" const IID IID_ISequentialStream;
-
 HRESULT STDMETHODCALLTYPE tTVPIStreamAdapter::QueryInterface(REFIID riid,
                                                              void **ppvObject) {
     if(!ppvObject)
         return E_INVALIDARG;
 
+#ifndef _WIN32
+    // 非 Windows 的 COM 兼容层只提供接口类型，使用标准接口 ID。
+    static constexpr IID IID_IUnknown{
+        0, 0, 0, { 0xc0, 0, 0, 0, 0, 0, 0, 0x46 }
+    };
+    static constexpr IID IID_ISequentialStream{
+        0x0c733a30, 0x2a1c, 0x11ce, { 0xad, 0xe5, 0, 0xaa, 0, 0x44, 0x77, 0x3d }
+    };
+    static constexpr IID IID_IStream{
+        0x0000000c, 0, 0, { 0xc0, 0, 0, 0, 0, 0, 0, 0x46 }
+    };
+#endif
     *ppvObject = nullptr;
     if(!memcmp(&riid, &IID_IUnknown, 16))
         *ppvObject = reinterpret_cast<IUnknown *>(this);

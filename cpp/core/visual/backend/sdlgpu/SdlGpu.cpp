@@ -3902,7 +3902,7 @@ namespace krkr::sdl::gpu {
         // 整数倍放大时 t 恰好是 0，权重退化成 (2048, 0)——软件行为如此
         // （stretch-matrix 里 up-2x 的 area 列与 nearest 列逐像素相同）。
         krkr::imageops::AxisFilter MakeAreaUpscaleAxis(int from, int to,
-                                                    bool vertical) {
+                                                       bool vertical) {
             krkr::imageops::AxisFilter filter;
             filter.taps.resize(static_cast<std::size_t>(to));
             const double scale = 1. / (double(to) / from);
@@ -4033,8 +4033,9 @@ namespace krkr::sdl::gpu {
             lastError = "resample rect out of bounds";
             return false;
         }
-        // 系数生成与软件 krkr::imageops::Resize 是同一份实现（MakeAxisFilter）。
-        // vertical 只影响 Linear 的边界处理：水平按 OpenCV 的 xmin/xmax 钳制，
+        // 系数生成与软件 krkr::imageops::Resize
+        // 是同一份实现（MakeAxisFilter）。 vertical 只影响 Linear
+        // 的边界处理：水平按 OpenCV 的 xmin/xmax 钳制，
         // 垂直保留可为负的外推行号（行下标由 WriteAxisRow 钳制）。
         const auto interpolation = mode == ResampleMode::Cubic
             ? krkr::imageops::Interpolation::Cubic
@@ -4045,12 +4046,14 @@ namespace krkr::sdl::gpu {
             ? MakeNearestAxisFilter(sw, dw)
             : (mode == ResampleMode::AreaUpscale
                    ? MakeAreaUpscaleAxis(sw, dw, false)
-                   : krkr::imageops::MakeAxisFilter(sw, dw, interpolation, false));
+                   : krkr::imageops::MakeAxisFilter(sw, dw, interpolation,
+                                                    false));
         const krkr::imageops::AxisFilter filterY = mode == ResampleMode::Nearest
             ? MakeNearestAxisFilter(sh, dh)
             : (mode == ResampleMode::AreaUpscale
                    ? MakeAreaUpscaleAxis(sh, dh, true)
-                   : krkr::imageops::MakeAxisFilter(sh, dh, interpolation, true));
+                   : krkr::imageops::MakeAxisFilter(sh, dh, interpolation,
+                                                    true));
         auto *dev = static_cast<SDL_GPUDevice *>(device);
         const int width = std::max(dw, dh);
         std::vector<float> table(
