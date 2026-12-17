@@ -347,7 +347,7 @@ namespace krkr::sdl::gpu {
         if(scratchEpoch % 30 != 0 || !device)
             return;
         constexpr uint64_t kIdleFrames = 180;
-        const auto idle = [this](uint64_t used) {
+        const auto idle = [this, kIdleFrames](uint64_t used) {
             return used != 0 && scratchEpoch - used > kIdleFrames;
         };
         TransferStats &stats = Transfers();
