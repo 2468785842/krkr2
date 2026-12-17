@@ -25,6 +25,7 @@
 #include "StorageImpl.h"
 #include "EventIntf.h"
 #include "Platform.h"
+#include "launch/DesktopLaunch.h"
 #include "VirtualClock.h"
 #include "NativeDialogs.h"
 #include "TVPDialog.h"
@@ -192,7 +193,7 @@ void TVPControlAdDialog(int, int, int) { /*pass*/ }
 void TVPExitApplication(int code) {
     // clear some static data for memory leak detect
     TVPDeliverCompactEvent(TVP_COMPACT_LEVEL_MAX);
-    exit(code);
+    exit(krkr::launch::FinishDesktopLaunch(code));
 }
 
 void TVPForceSwapBuffer() { /* pass */ }

@@ -4,6 +4,8 @@
 
 #include <argparse/argparse.hpp>
 
+#include <algorithm>
+#include <charconv>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -48,6 +50,19 @@ namespace krkr::launch {
                 .help("Stop after N frames");
             parser.add_argument("--seed").metavar("N").help(
                 "Run deterministically with this seed");
+            addFlag(parser, "--log-file", "Write a rotating UTF-8 engine log");
+            parser.add_argument("--log-dir")
+                .metavar("DIR")
+                .help("Write logs in DIR");
+            parser.add_argument("--log-max-size")
+                .metavar("MB")
+                .help("Log rotation size in MiB (1-1024)");
+            parser.add_argument("--log-max-files")
+                .metavar("N")
+                .help("Keep N rotated logs (1-100)");
+            parser.add_argument("--export-logs")
+                .metavar("ZIP")
+                .help("Write a new diagnostic ZIP after shutdown");
             parser.add_argument("--loglevel")
                 .metavar("LEVEL")
                 .help("Forward a log level to the engine");
@@ -172,6 +187,50 @@ namespace krkr::launch {
 
         if(parser.is_used("--script-backend"))
             addScriptBackend(settings, readOption(parser, "--script-backend"));
+
+        auto &launch = settings.launch;
+        if(parser.is_used("--log-dir")) {
+            auto dir = readOption(parser, "--log-dir");
+            if(dir.empty())
+                throw std::invalid_argument("Empty log directory");
+            launch.engineOptions.push_back(
+                { "-log-dir",
+                  std::filesystem::absolute(std::filesystem::u8path(dir))
+                      .generic_u8string() });
+        }
+        for(const char *option : { "--log-max-size", "--log-max-files" }) {
+            if(!parser.is_used(option))
+                continue;
+            const auto text = readOption(parser, option);
+            unsigned value = 0;
+            const unsigned limit =
+                std::string(option) == "--log-max-size" ? 1024 : 100;
+            const auto end = text.data() + text.size();
+            const auto parsed = std::from_chars(text.data(), end, value);
+            if(parsed.ec != std::errc{} || parsed.ptr != end || !value ||
+               value > limit)
+                throw std::invalid_argument(std::string("Invalid ") + option);
+            launch.engineOptions.push_back(
+                { option + 1, std::to_string(value) });
+        }
+        if(parser.is_used("--export-logs")) {
+            auto zip =
+                std::filesystem::u8path(readOption(parser, "--export-logs"));
+            if(zip.extension() != ".zip")
+                throw std::invalid_argument("Expected a .zip output path");
+            launch.logArchive = std::filesystem::absolute(zip);
+        }
+        if(parser.get<bool>("--log-file") || parser.is_used("--log-dir") ||
+           launch.logArchive) {
+            const bool clear =
+                std::any_of(launch.engineOptions.begin(),
+                            launch.engineOptions.end(), [](const auto &option) {
+                                return option.name == "-forcelog" &&
+                                    option.value == "clear";
+                            });
+            launch.engineOptions.push_back(
+                { "-forcelog", clear ? "clear" : "yes" });
+        }
 
         if(parser.is_used("--loglevel")) {
             const auto level = readOption(parser, "--loglevel");

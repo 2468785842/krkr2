@@ -190,3 +190,26 @@ TEST_CASE("desktop language alias wins over user language", "[launch][i18n]") {
     REQUIRE_THROWS_AS(Parse({ "--language=" }), std::invalid_argument);
     REQUIRE_THROWS_AS(Parse({ "--language=zh cn" }), std::invalid_argument);
 }
+
+TEST_CASE("desktop log options validate rotation and enable capture",
+          "[launch]") {
+    const auto settings =
+        Parse({ "--log-dir=日志", "--log-max-size=2", "--log-max-files=4",
+                "--export-logs=run.zip", "game" });
+    REQUIRE(settings.launch.logArchive->filename() == "run.zip");
+    const auto &opts = settings.launch.engineOptions;
+    REQUIRE(opts.size() == 4);
+    REQUIRE(opts[0].name == "-log-dir");
+    REQUIRE(std::filesystem::u8path(opts[0].value).is_absolute());
+    REQUIRE(opts[1].value == "2");
+    REQUIRE(opts[2].value == "4");
+    REQUIRE(opts[3].name == "-forcelog");
+    REQUIRE(opts[3].value == "yes");
+    REQUIRE(Parse({ "--log-file", "-forcelog=clear" })
+                .launch.engineOptions.back()
+                .value == "clear");
+    for(auto arg :
+        { "--log-max-files=0", "--log-max-files=101", "--log-max-size=1025",
+          "--log-max-size=foo", "--export-logs=game.xp3" })
+        REQUIRE_THROWS_AS(Parse({ arg }), std::invalid_argument);
+}

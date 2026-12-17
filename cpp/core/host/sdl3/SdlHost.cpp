@@ -38,6 +38,7 @@
 #include "TextInput.h"
 #include "TickCount.h"
 #include "TVPLog.h"
+#include "launch/DesktopLaunch.h"
 #include "log/TVPInitLog.h"
 #include "VelocityTracker.h"
 #include "WindowImpl.h"
@@ -582,7 +583,7 @@ namespace krkr::sdl {
                                      "GPU presentation unavailable: %s\n",
                                      why.c_str());
                         std::fflush(stderr);
-                        std::exit(1);
+                        std::exit(krkr::launch::FinishDesktopLaunch(1));
                     }
                 }
                 if(!gpuMode) {
@@ -597,6 +598,7 @@ namespace krkr::sdl {
                 const auto active = settings::CurrentSettings();
                 SetUseMouseKey(active && active->android.virtualMouse);
 #endif
+                krkr::launch::CaptureLogWindow(window.get());
                 if(!gpuMode)
                     G_CoreLog.info("SDL3 video={}, renderer={}",
                                    SDL_GetCurrentVideoDriver(),

@@ -1,4 +1,5 @@
 #include "TVPLog.h"
+#include "TVPFileLog.h"
 #include "TVPLogLevelConfig.h"
 
 #include <cstring>
@@ -52,11 +53,14 @@ TVPLogColor TVPLogCategoryColor(const std::string_view name) {
     return kUnknownCategoryColor;
 }
 
-void TVPLog(TVPLogLevel level, const char *category,
-            const std::string &message) {
+void TVPLog(TVPLogLevel level, const char *category, const std::string &message,
+            bool preserveDebugFile) {
     if(!category)
         category = "core";
-    if(!TVPIsLogEnabled(level, category))
+    const bool enabled = TVPIsLogEnabled(level, category);
+    if(enabled || preserveDebugFile)
+        TVPWriteFileLog(level, category, message);
+    if(!enabled)
         return;
 
     for(const auto &sink : TVPLogSinks()) {

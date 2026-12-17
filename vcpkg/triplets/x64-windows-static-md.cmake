@@ -1,0 +1,5 @@
+set(VCPKG_TARGET_ARCHITECTURE x64)
+set(VCPKG_CRT_LINKAGE dynamic)
+set(VCPKG_LIBRARY_LINKAGE static)
+# spdlog 的库和使用方必须采用一致的原生宽路径 ABI。
+set(SPDLOG_WCHAR_FILENAMES ON)

@@ -16,11 +16,14 @@ krkr2 --game /games/example --language zh_cn
 krkr2 --game /games/example --headless --frames 600
 krkr2 --game /games/example --headless --frames 600 --seed 7
 krkr2 --game /games/example --virtual-clock --frames 600
+krkr2 --game /games/example --log-dir ./logs --export-logs ./report.zip
 krkr2 --game /games/example --rpc=stdio
 krkr2 --game /games/example --headless --rpc=stdio
 krkr2 --list-settings
 krkr2 --help
 ```
+
+`--log-file` 开启文件日志，`--log-dir` 和 `--export-logs` 也会自动开启。轮转限制和诊断包内容见[日志输出](logging.md)。
 
 路径含空格时加引号。入口将参数转换为 UTF-8 交给共享解析器。
 `--game=PATH`、`--xp3=PATH` 也可使用，只允许一个目标。

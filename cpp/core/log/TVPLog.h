@@ -26,8 +26,8 @@ struct ITVPSink {
     virtual ~ITVPSink() = default;
 };
 
-void TVPLog(TVPLogLevel level, const char *category,
-            const std::string &message);
+void TVPLog(TVPLogLevel level, const char *category, const std::string &message,
+            bool preserveDebugFile = false);
 void TVPRegisterLogSink(std::unique_ptr<ITVPSink> sink);
 void TVPUnregisterAllLogSinks();
 

@@ -1,4 +1,5 @@
 #include "Platform.h"
+#include "launch/DesktopLaunch.h"
 #include "VirtualClock.h"
 #include <SDL3/SDL.h>
 #include <cstdio>
@@ -268,7 +269,7 @@ void TVPExitApplication(int code) {
     // 	TVPReleaseFontLibrary();
     // 	delete ::Application;
     // 	TVPMainScene::GetInstance()->removeFromParent();
-    exit(code);
+    exit(krkr::launch::FinishDesktopLaunch(code));
 }
 
 //

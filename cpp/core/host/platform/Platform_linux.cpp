@@ -6,6 +6,7 @@
 #include <sys/time.h>
 #include "EventIntf.h"
 #include "Platform.h"
+#include "launch/DesktopLaunch.h"
 #include "TVPDialog.h"
 #include "VirtualClock.h"
 #include <boost/locale/encoding_utf.hpp>
@@ -312,7 +313,7 @@ tjs_uint32 TVPGetRoughTickCount32() {
 void TVPExitApplication(int code) {
     // clear some static data for memory leak detect
     TVPDeliverCompactEvent(TVP_COMPACT_LEVEL_MAX);
-    exit(code);
+    exit(krkr::launch::FinishDesktopLaunch(code));
 }
 
 bool TVPCheckStartupArg() { return false; }

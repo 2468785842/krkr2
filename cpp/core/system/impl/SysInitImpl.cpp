@@ -564,7 +564,10 @@ static void TVPInitProgramArgumentsAndDataPath(bool stop_after_datapath_got) {
         TVPAddImportantLog(TVPFormatMessage(TVPInfoDataPath, TVPDataPath));
 
         // set log output directory
-        TVPSetLogLocation(TVPNativeDataPath);
+        tTJSVariant logDir;
+        TVPSetLogLocation(TVPGetCommandLine(TJS_W("-log-dir"), &logDir)
+                              ? ttstr(logDir)
+                              : TVPNativeDataPath);
         TVPApplyProgramLogLevelOption();
 
         // increment TVPCommandLineArgumentGeneration

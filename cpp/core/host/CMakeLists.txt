@@ -173,6 +173,15 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     core_imageops
 )
 
+find_package(Git QUIET)
+set(log_revision "unknown")
+if(Git_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
+    execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --short HEAD
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE log_revision
+        OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+endif()
+set_source_files_properties(launch/DesktopLaunch.cpp PROPERTIES COMPILE_DEFINITIONS
+    "KRKR2_LOG_BUILD=\"$<CONFIG>\";KRKR2_LOG_ARCH=\"${CMAKE_SYSTEM_PROCESSOR}\";KRKR2_LOG_REVISION=\"${log_revision}\"")
 find_package(nlohmann_json CONFIG REQUIRED)
 target_link_libraries(${PROJECT_NAME} PRIVATE nlohmann_json::nlohmann_json)
 krkr2_target_link_foundation(${PROJECT_NAME} PUBLIC)

@@ -18,6 +18,7 @@ namespace krkr::settings {
         DesktopHost host = DefaultDesktopHost;
         std::optional<ScriptBackend> scriptBackend;
         std::optional<std::string> logLevel;
+        std::optional<std::filesystem::path> logArchive;
         std::vector<EngineOption> engineOptions;
         bool help = false;
         bool listSettings = false;

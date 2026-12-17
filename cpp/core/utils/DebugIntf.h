@@ -18,7 +18,6 @@
 //---------------------------------------------------------------------------
 extern bool TVPAutoLogToFileOnError;
 extern bool TVPAutoClearLogOnError;
-extern bool TVPLoggingToFile;
 
 extern void TVPSetOnLog(void (*func)(const ttstr &line));
 

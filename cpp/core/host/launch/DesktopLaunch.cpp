@@ -5,6 +5,13 @@
 #include "tjsCommHead.h"
 #include "SysInitIntf.h"
 #include "log/TVPInitLog.h"
+#include "log/TVPFileLog.h"
+#include "log/TVPLogArchive.h"
+#include "TVPVersion.h"
+#include <SDL3/SDL.h>
+#include <mutex>
+#include <nlohmann/json.hpp>
+#include <chrono>
 #include "tjsString.h"
 
 #include <cstdio>
@@ -19,6 +26,10 @@ int TVPCheckArchive(const ttstr &localname);
 namespace krkr::launch {
     namespace {
         std::string target;
+        std::string engineVersion;
+        std::mutex diagnosticsMutex;
+        nlohmann::json renderer;
+        std::chrono::steady_clock::time_point started;
         int exitCode = 0;
         std::string launchError;
         std::shared_ptr<const settings::Settings> desktopSettings;
@@ -68,6 +79,11 @@ namespace krkr::launch {
             for(const auto &option : desktopSettings->launch.engineOptions)
                 TVPSetCommandLine(ttstr(option.name).c_str(),
                                   ttstr(option.value));
+            if(desktopSettings->launch.logArchive) {
+                renderer = nlohmann::json::object();
+                engineVersion = TVPGetVersionString().AsU8String();
+                started = std::chrono::steady_clock::now();
+            }
             if(!ValidateDesktopArchive())
                 return exitCode;
             return -1;
@@ -75,6 +91,68 @@ namespace krkr::launch {
             fail(error.what());
             return exitCode;
         }
+    }
+
+    // 在资源仍有效时读取白名单字段；退出打包时 SDL 设备可能已销毁。
+    void CaptureLogGpu(SDL_GPUDevice *device) {
+        if(!desktopSettings || !desktopSettings->launch.logArchive)
+            return;
+        std::lock_guard lock(diagnosticsMutex);
+        auto props = SDL_GetGPUDeviceProperties(device);
+        renderer["backend"] = SDL_GetGPUDeviceDriver(device);
+        renderer["gpu"] =
+            SDL_GetStringProperty(props, SDL_PROP_GPU_DEVICE_NAME_STRING, "");
+        renderer["driver"] = SDL_GetStringProperty(
+            props, SDL_PROP_GPU_DEVICE_DRIVER_VERSION_STRING, "");
+    }
+
+    void CaptureLogWindow(SDL_Window *window) {
+        if(!desktopSettings || !desktopSettings->launch.logArchive)
+            return;
+        std::lock_guard lock(diagnosticsMutex);
+        int w = 0, h = 0;
+        if(SDL_GetWindowSizeInPixels(window, &w, &h))
+            renderer["window_pixels"] = { w, h };
+        if(const auto *mode =
+               SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window)))
+            renderer["display_pixels"] = { mode->w, mode->h };
+    }
+
+    int FinishDesktopLaunch(int result) {
+        if(!desktopSettings || !desktopSettings->launch.logArchive)
+            return result;
+        const auto &settings = *desktopSettings;
+        try {
+            using namespace std::chrono;
+            const auto elapsed =
+                duration_cast<milliseconds>(steady_clock::now() - started);
+            nlohmann::json manifest = {
+                { "schema", 1 },
+                { "engine", engineVersion },
+                { "platform", SDL_GetPlatform() },
+                { "build", KRKR2_LOG_BUILD },
+                { "arch", KRKR2_LOG_ARCH },
+                { "revision", KRKR2_LOG_REVISION },
+                { "sdl", SDL_GetVersion() },
+                { "pointer_bits", sizeof(void *) * 8 },
+                { "host", settings.run.headless ? "headless" : "sdl3" },
+                { "elapsed_ms", elapsed.count() },
+                { "exit_code", result },
+                { "level", settings.launch.logLevel.value_or("default") }
+            };
+            {
+                std::lock_guard lock(diagnosticsMutex);
+                manifest["renderer"] = renderer;
+            }
+            TVPExportLogArchive(
+                *settings.launch.logArchive, TVPFinishFileLog(),
+                manifest.dump(2, ' ', false,
+                              nlohmann::json::error_handler_t::replace));
+        } catch(const std::exception &error) {
+            std::fprintf(stderr, "krkr2 log export: %s\n", error.what());
+            return result ? result : 1;
+        }
+        return result;
     }
 
     const std::string &DesktopTarget() { return target; }

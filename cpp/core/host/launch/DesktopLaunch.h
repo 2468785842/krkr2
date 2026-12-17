@@ -5,6 +5,9 @@
 #include <functional>
 #include <string>
 
+struct SDL_GPUDevice;
+struct SDL_Window;
+
 namespace krkr::launch {
     using settings::DefaultDesktopHost;
     using settings::DesktopHost;
@@ -18,6 +21,9 @@ namespace krkr::launch {
                              const PrepareHost &prepareHost = {});
     const std::string &DesktopTarget();
     bool ValidateDesktopArchive();
+    void CaptureLogGpu(SDL_GPUDevice *device);
+    void CaptureLogWindow(SDL_Window *window);
+    int FinishDesktopLaunch(int result);
     int DesktopExitCode();
     const std::string &DesktopLaunchError();
 

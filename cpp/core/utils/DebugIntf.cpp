@@ -16,7 +16,8 @@
 #include "DebugIntf.h"
 #include "TVPLog.h"
 #include "MsgIntf.h"
-#include "Utf8File.h"
+#include "TVPFileLog.h"
+#include <mutex>
 #include "TVPVersion.h"
 #include "StorageIntf.h"
 #include "SysInitIntf.h"
@@ -47,7 +48,7 @@ static tjs_uint TVPLogMaxLines = 2048;
 
 bool TVPAutoLogToFileOnError = true;
 bool TVPAutoClearLogOnError = false;
-bool TVPLoggingToFile = false;
+static std::recursive_mutex TVPLogMutex;
 static tjs_uint TVPLogToFileRollBack = 100;
 static ttstr *TVPImportantLogs = nullptr;
 static ttstr TVPLogLocation;
@@ -68,6 +69,8 @@ static void TVPEnsureLogObjects() {
 
 //---------------------------------------------------------------------------
 static void TVPDestroyLogObjects() {
+    std::lock_guard lock(TVPLogMutex);
+    TVPStopFileLog();
     if(TVPLogDeque)
         delete TVPLogDeque, TVPLogDeque = nullptr;
     if(TVPImportantLogs)
@@ -203,147 +206,12 @@ static void TVPRemoveLoggingHandler(tTJSVariantClosure clo) {
 //---------------------------------------------------------------------------
 
 //---------------------------------------------------------------------------
-// log stream holder
-//---------------------------------------------------------------------------
-class tTVPLogStreamHolder {
-    FILE *Stream;
-    bool Alive;
-    bool OpenFailed;
-
-public:
-    tTVPLogStreamHolder() {
-        Stream = nullptr;
-        Alive = true;
-        OpenFailed = false;
-    }
-
-    ~tTVPLogStreamHolder() {
-        if(Stream)
-            fclose(Stream);
-        Alive = false;
-    }
-
-private:
-    void Open(const tjs_nchar *mode);
-
-public:
-    void Clear(); // clear log stream
-    void Log(const ttstr &text); // log given text
-
-    void Reopen() {
-        if(Stream)
-            fclose(Stream);
-        Stream = nullptr;
-        Alive = false;
-        OpenFailed = false;
-    } // reopen log stream
-
-} static TVPLogStreamHolder;
-
-//---------------------------------------------------------------------------
-void tTVPLogStreamHolder::Open(const tjs_nchar *mode) {
-    if(OpenFailed)
-        return; // no more try
-
-    try {
-        ttstr filename;
-        if(TVPLogLocation.GetLen() == 0) {
-            Stream = nullptr;
-            OpenFailed = true;
-        } else {
-            // no log location specified
-            filename = TVPNativeLogLocation + TJS_W("/krkr.console.log");
-            TVPEnsureDataPathDirectory();
-            std::string _filename = filename.AsU8String();
-            Stream = TVPOpenUtf8File(_filename.c_str(), mode);
-            if(!Stream)
-                OpenFailed = true;
-        }
-
-        if(Stream) {
-            fseek(Stream, 0, SEEK_END);
-            if(ftell(Stream) == 0) {
-                // write BOM
-                // TODO: 32-bit unicode support
-                fwrite(TJS_N("\xff\xfe"), 1, 2,
-                       Stream); // indicate unicode text
-            }
-
-#ifdef TJS_TEXT_OUT_CRLF
-            ttstr separator(TVPSeparatorCRLF);
-#else
-            ttstr separator(TVPSeparatorCR);
-#endif
-            Log(separator);
-
-            static tjs_char timebuf[80];
-
-            tm *struct_tm;
-            time_t timer;
-            timer = time(&timer);
-
-            struct_tm = localtime(&timer);
-            TJS_strftime(timebuf, 79, TJS_W("%#c"), struct_tm);
-
-            Log(ttstr(TJS_W("Logging to ")) + ttstr(filename) +
-                TJS_W(" started on ") + timebuf);
-        }
-    } catch(...) {
-        OpenFailed = true;
-    }
-}
-
-//---------------------------------------------------------------------------
-void tTVPLogStreamHolder::Clear() {
-    // clear log text
-    if(Stream)
-        fclose(Stream);
-
-    Open(TJS_N("wb"));
-}
-
-//---------------------------------------------------------------------------
-void tTVPLogStreamHolder::Log(const ttstr &text) {
-    if(!Stream)
-        Open(TJS_N("ab"));
-
-    try {
-        if(Stream) {
-            size_t len = text.GetLen() * sizeof(tjs_char);
-            if(len != fwrite(text.c_str(), 1, len, Stream)) {
-                // cannot write
-                fclose(Stream);
-                OpenFailed = true;
-                return;
-            }
-#ifdef TJS_TEXT_OUT_CRLF
-            fwrite(TJS_W("\r\n"), 1, 2 * sizeof(tjs_char), Stream);
-#else
-            fwrite(TJS_W("\n"), 1, 1 * sizeof(tjs_char), Stream);
-#endif
-
-            // flush
-            fflush(Stream);
-        }
-    } catch(...) {
-        try {
-            if(Stream)
-                fclose(Stream);
-        } catch(...) {
-        }
-
-        OpenFailed = true;
-    }
-}
-//---------------------------------------------------------------------------
-
-//---------------------------------------------------------------------------
 // TVPAddLog
 //---------------------------------------------------------------------------
 void TVPAddLog(const ttstr &line, bool appendtoimportant) {
     // add a line to the log.
     // exceeded lines over TVPLogMaxLines are eliminated.
-    // this function is not thread-safe ...
+    std::unique_lock lock(TVPLogMutex);
 
     TVPEnsureLogObjects();
     if(!TVPLogDeque)
@@ -351,22 +219,16 @@ void TVPAddLog(const ttstr &line, bool appendtoimportant) {
     if(!TVPImportantLogs)
         return; // log system is shuttingdown
 
-    static time_t prevlogtime = 0;
-    static ttstr prevtimebuf;
-    static tjs_char timebuf[40];
-
-    tm *struct_tm;
-    time_t timer;
-    timer = time(&timer);
-
-    if(prevlogtime != timer) {
-        struct_tm = localtime(&timer);
-        TJS_strftime(timebuf, 39, TJS_W("%H:%M:%S"), struct_tm);
-        prevlogtime = timer;
-        prevtimebuf = timebuf;
-    }
-
-    TVPLogDeque->emplace_back(line, prevtimebuf);
+    tjs_char timebuf[40]{};
+    const auto timer = std::time(nullptr);
+    std::tm local{};
+#ifdef _WIN32
+    localtime_s(&local, &timer);
+#else
+    localtime_r(&timer, &local);
+#endif
+    TJS_strftime(timebuf, 39, TJS_W("%H:%M:%S"), &local);
+    TVPLogDeque->emplace_back(line, ttstr(timebuf));
 
     if(appendtoimportant) {
 #ifdef TJS_TEXT_OUT_CRLF
@@ -381,28 +243,17 @@ void TVPAddLog(const ttstr &line, bool appendtoimportant) {
         TVPLogDeque->erase(i, i + 100);
     }
 
-    // FIXME: need fix get timebuf
-    // FIXME: remove prefix `2` log message: 2 xxxx
-    //    tjs_int timebuflen = (tjs_int)TJS_strlen(timebuf);
-    ttstr buf((tTJSStringBufferLength)(/*timebuflen + 1 +*/ line.GetLen()));
-    tjs_char *p = buf.Independ();
-    //    TJS_strcpy(p, timebuf);
-    //    p += timebuflen;
-    *p = TJS_W(' ');
-    p++;
-    TJS_strcpy(p, line.c_str());
+    const auto level =
+        appendtoimportant ? TVPLogLevel::Warn : TVPLogLevel::Info;
+    // Debug 的文件记录独立于控制台级别过滤。
+    TVPLog(level, TVPEngineLog().category(), line.AsU8String(), true);
+    lock.unlock();
+
+    // 保留脚本和宿主控制台约定的前导空格，回调期间不持有缓存锁。
+    const ttstr buf = ttstr(TJS_W(" ")) + line;
     if(TVPOnLog)
         TVPOnLog(buf);
-
     Application->PrintConsole(buf, appendtoimportant);
-
-    if(TVPLoggingToFile)
-        TVPLogStreamHolder.Log(buf);
-
-    if(appendtoimportant)
-        G_EngineLog.warn(line.AsU8String());
-    else
-        G_EngineLog.info(line.AsU8String());
 }
 
 //---------------------------------------------------------------------------
@@ -413,6 +264,7 @@ void TVPAddImportantLog(const ttstr &line) { TVPAddLog(line, true); }
 
 //---------------------------------------------------------------------------
 ttstr TVPGetImportantLog() {
+    std::lock_guard lock(TVPLogMutex);
     if(!TVPImportantLogs)
         return {};
     return *TVPImportantLogs;
@@ -425,6 +277,7 @@ ttstr TVPGetImportantLog() {
 // '\n'/'\r\n' )
 //---------------------------------------------------------------------------
 ttstr TVPGetLastLog(tjs_uint n) {
+    std::lock_guard lock(TVPLogMutex);
     TVPEnsureLogObjects();
     if(!TVPLogDeque)
         return TJS_W(""); // log system is shuttingdown
@@ -477,36 +330,36 @@ ttstr TVPGetLastLog(tjs_uint n) {
 // TVPStartLogToFile
 //---------------------------------------------------------------------------
 void TVPStartLogToFile(bool clear) {
+    std::lock_guard lock(TVPLogMutex);
     TVPEnsureLogObjects();
     if(!TVPImportantLogs)
         return; // log system is shuttingdown
 
-    if(TVPLoggingToFile)
-        return; // already logging
-    if(clear)
-        TVPLogStreamHolder.Clear();
-
-    // log last lines
-
-    TVPLogStreamHolder.Log(*TVPImportantLogs);
-
-#ifdef TJS_TEXT_OUT_CRLF
-    ttstr separator(
-        TJS_W("\r\n") TJS_W("--------------------------------------------------"
-                            "----------------------------\r\n"));
-#else
-    ttstr separator(TJS_W("\n")
-                        TJS_W("------------------------------------------"
-                              "------------------------------------\n"));
-#endif
-
-    TVPLogStreamHolder.Log(separator);
-
-    ttstr content = TVPGetLastLog(TVPLogToFileRollBack);
-    TVPLogStreamHolder.Log(content);
-
-    //
-    TVPLoggingToFile = true;
+    if(TVPIsFileLogEnabled() || TVPNativeLogLocation.IsEmpty())
+        return;
+    TVPFileLogOptions options;
+    tTJSVariant value;
+    if(TVPGetCommandLine(TJS_W("-log-max-size"), &value)) {
+        const auto mb = static_cast<tjs_int>(value);
+        if(mb > 0 && mb <= 1024)
+            options.maxBytes = size_t(mb) * 1024 * 1024;
+    }
+    if(TVPGetCommandLine(TJS_W("-log-max-files"), &value)) {
+        const auto count = static_cast<tjs_int>(value);
+        if(count >= 0 && count <= 100)
+            options.backups = count;
+    }
+    if(!TVPStartFileLog(
+           std::filesystem::u8path(TVPNativeLogLocation.AsU8String()), clear,
+           options))
+        return;
+    if(!TVPImportantLogs->IsEmpty())
+        TVPWriteFileLog(TVPLogLevel::Warn, "engine",
+                        TVPImportantLogs->AsU8String());
+    const auto history = TVPGetLastLog(TVPLogToFileRollBack);
+    if(!history.IsEmpty())
+        TVPWriteFileLog(TVPLogLevel::Info, "engine", history.AsU8String());
+    TVPFlushFileLog();
 }
 //---------------------------------------------------------------------------
 
@@ -516,7 +369,7 @@ void TVPStartLogToFile(bool clear) {
 void TVPOnError() {
     if(TVPAutoLogToFileOnError)
         TVPStartLogToFile(TVPAutoClearLogOnError);
-    // TVPOnErrorHook();
+    TVPFlushFileLog();
 }
 //---------------------------------------------------------------------------
 
@@ -524,6 +377,7 @@ void TVPOnError() {
 // TVPSetLogLocation
 //---------------------------------------------------------------------------
 void TVPSetLogLocation(const ttstr &loc) {
+    std::lock_guard lock(TVPLogMutex);
     TVPLogLocation = TVPNormalizeStorageName(loc);
 
     ttstr native = TVPGetLocallyAccessibleName(TVPLogLocation);
@@ -537,20 +391,15 @@ void TVPSetLogLocation(const ttstr &loc) {
             TVPNativeLogLocation += TJS_W("/");
     }
 
-    TVPLogStreamHolder.Reopen();
+    const bool resume = TVPIsFileLogEnabled();
+    TVPStopFileLog();
 
     // check force logging option
     tTJSVariant val;
-    if(TVPGetCommandLine(TJS_W("-forcelog"), &val)) {
-        ttstr str(val);
-        if(str == TJS_W("yes")) {
-            TVPLoggingToFile = false;
-            TVPStartLogToFile(false);
-        } else if(str == TJS_W("clear")) {
-            TVPLoggingToFile = false;
-            TVPStartLogToFile(true);
-        }
-    }
+    const ttstr force =
+        TVPGetCommandLine(TJS_W("-forcelog"), &val) ? ttstr(val) : ttstr();
+    if(resume || force == TJS_W("yes") || force == TJS_W("clear"))
+        TVPStartLogToFile(force == TJS_W("clear"));
     if(TVPGetCommandLine(TJS_W("-logerror"), &val)) {
         ttstr str(val);
         if(str == TJS_W("no")) {

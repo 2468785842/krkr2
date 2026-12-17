@@ -4,6 +4,7 @@ project(core_log LANGUAGES CXX)
 set(LOG_PATH ${CMAKE_CURRENT_LIST_DIR})
 set(CORE_LOG_SOURCE_FILES
     ${LOG_PATH}/TVPLog.cpp
+    ${LOG_PATH}/TVPFileLog.cpp
     ${LOG_PATH}/SpdlogSink.cpp
     ${LOG_PATH}/TVPInitLog.cpp
     ${LOG_PATH}/TVPLogFormatter.cpp

@@ -70,7 +70,9 @@ runs:
       shell: pwsh
       run: |
         New-Item -ItemType Directory -Force out/triplets | Out-Null
-        Copy-Item "$env:VCPKG_ROOT/triplets/${{ inputs.triplet }}.cmake" out/triplets/
+        $triplet = "vcpkg/triplets/${{ inputs.triplet }}.cmake"
+        if (!(Test-Path $triplet)) { $triplet = "$env:VCPKG_ROOT/triplets/${{ inputs.triplet }}.cmake" }
+        Copy-Item $triplet out/triplets/
         Add-Content out/triplets/${{ inputs.triplet }}.cmake 'set(VCPKG_BUILD_TYPE release)'
 
     - name: Restore verified source downloads

@@ -11,6 +11,7 @@
 #include "GlyphAtlas.h"
 #include "tjsCommHead.h"
 #include "SysInitIntf.h"
+#include "launch/DesktopLaunch.h"
 
 #include <SDL3/SDL.h>
 
@@ -433,6 +434,8 @@ namespace krkr::sdl::gpu {
         if(!shared.videoPinned && SDL_InitSubSystem(SDL_INIT_VIDEO)) {
             shared.videoPinned = true;
         }
+        krkr::launch::CaptureLogGpu(
+            static_cast<SDL_GPUDevice *>(shared.device->Handle()));
         ++shared.createCount;
         // 只登记一次；CLEANUP 优先级在排序后最后执行，保证此时其它清理
         // （含窗口与纹理）都已完成。

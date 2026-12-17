@@ -27,7 +27,9 @@ int main(int argc, char **argv) {
         options.control = run.control;
         options.frames = run.frames;
         options.seed = static_cast<std::uint32_t>(run.seed.value_or(0));
-        return krkr::headless::Run(krkr::launch::DesktopTarget(), options);
+        return krkr::launch::FinishDesktopLaunch(
+            krkr::headless::Run(krkr::launch::DesktopTarget(), options));
     }
-    return krkr::sdl::Run(krkr::launch::DesktopTarget(), run);
+    return krkr::launch::FinishDesktopLaunch(
+        krkr::sdl::Run(krkr::launch::DesktopTarget(), run));
 }

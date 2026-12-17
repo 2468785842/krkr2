@@ -14,6 +14,10 @@ target_include_directories(${PROJECT_NAME} INTERFACE
 
 add_subdirectory(tjs2)
 add_subdirectory(log)
+# 只有完整运行时需要 ZIP 导出，独立工具保留轻量 core_log。
+find_package(LibArchive REQUIRED)
+target_sources(core_log PRIVATE log/TVPLogArchive.cpp)
+target_link_libraries(core_log PRIVATE LibArchive::LibArchive)
 add_subdirectory(io)
 add_subdirectory(input)
 add_subdirectory(message)
