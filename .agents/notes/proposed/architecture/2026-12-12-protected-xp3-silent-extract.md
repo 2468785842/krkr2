@@ -108,7 +108,7 @@ TVPInitializeStartupScript`，但**晚于** `Initialize()` 与 `TVPExecuteUserCo
 
 ## 7. 与 t20 note 的关系
 
-需要在 [t20 的诊断 note](../game-compat/2026-12-12-nekopara-vol0-protected-archive-startup.md) 的
+需要在 [t20 的诊断 note](../../implemented/game-compat/2026-12-12-nekopara-vol0-protected-archive-startup.md) 的
 「附带发现 1」处加一句指向本 note（结论已由「建议另立任务」升级为「方案已定、待实现」）；t20 的
 判定结论（该副本不能用于真实游戏对拍）不变。
 

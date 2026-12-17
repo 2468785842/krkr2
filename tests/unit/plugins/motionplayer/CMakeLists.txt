@@ -8,11 +8,11 @@ krkr2_add_catch2_tests(motionplayer_blink_tests ENGINE_MAIN
     LIBRARIES krkr2plugin krkr2core
     INCLUDES "${TEST_CONFIG_DIR}" "${CMAKE_SOURCE_DIR}/cpp/plugins/motionplayer")
 
-# Known-failing reproduction (do not fold into motionplayer_blink_tests): the
-# reference seeds every "variableList" entry to 0.0f (krkrsdl3@78ed499
-# plugins/emoteplayer/emotefile.cpp:1050-1062); ours seeds from the first
-# frameList entry of the labelled range table. See
-# .agents/notes/proposed/game-compat/2026-12-11-motionplayer-emote-animation-repro.md.
+# Regression coverage for the reference seeding rule: every "variableList"
+# entry seeds to 0.0f (krkrsdl3@78ed499 plugins/emoteplayer/emotefile.cpp:1050-1062).
+# It originally reproduced our first-frameList-entry seeding from the labelled
+# range table. See
+# .agents/notes/implemented/game-compat/2026-12-11-motionplayer-emote-animation-repro.md.
 krkr2_add_catch2_tests(motionplayer_varlist_seed_tests ENGINE_MAIN
     SOURCES emote_varlist_seed_test.cpp timeline_play_lookup_test.cpp timeline_data_audit_test.cpp
     LIBRARIES krkr2plugin krkr2core

@@ -208,4 +208,4 @@ Status: implemented（2026-12-15 迁移落地；最终树 t29 验收 PASS 7/7、
   帧选择、物理输出 control-only + 同帧二次求值、参数值不再按 discretization 截断、
   emote `setVariable` 走 base tween/selector 递归，以及 EmotePlayer 暴露
   `playing`/`allplaying`/`tickCount`。详情与剩余项见
-  `.agents/notes/proposed/game-compat/2026-12-11-motionplayer-emote-animation-repro.md`。
+  `.agents/notes/implemented/game-compat/2026-12-11-motionplayer-emote-animation-repro.md`。

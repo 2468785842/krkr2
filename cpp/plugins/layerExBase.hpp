@@ -175,7 +175,8 @@ struct layerExBase_GL {
         // （CanAccessLayerPixels()）：hardware 后端的 CPU 镜像是按需物化的权威
         // 副本，缓冲照样可写；不要再加"是不是某个渲染后端"的后端判据，否则
         // LayerExRaster/LayerExDraw 会在 GPU 后端下静默不画。见
-        // 2026-12-09-issoftware-forwarding.md 的 G7 记录。
+        // archived/architecture/2026-12-09-issoftware-forwarding.md
+        // 的 G7 记录。
         _pitch = (PitchT)_this->GetMainImagePixelBufferPitch();
         if(needsLayerBuffer() &&
            TVPGetRenderManager()->CanAccessLayerPixels()) {

@@ -4,7 +4,7 @@ Status: archived（历史路线评估；SDL_GPU 方案已落地并成为唯一�
 
 > 2026-12-15：SDL_GPU（Vulkan/Metal）已成为唯一渲染后端并完成 GPU-only 迁移，本文只作选型历史。
 
-配套提案：[SDL_GPU 渲染后端](../../proposed/architecture/2026-12-07-sdl-gpu-backend.md)。本文只回答"如果走 Vulkan，
+配套历史记录：[SDL_GPU 渲染后端](../../archived/architecture/2026-12-07-sdl-gpu-backend.md)。本文只回答"如果走 Vulkan，
 该用原生还是抽象库，macOS 怎么办"。
 
 ## 结论

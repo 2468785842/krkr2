@@ -88,7 +88,7 @@ python tests/smoke/core/game_smoke.py run out/windows/debug/bin/krkr2/krkr2.exe 
 构建仍有原有插件的格式化参数等警告，不视作零警告构建，也不据此比较发布包体或链接耗时。
 
 早先中间构建发生过一次访问冲突，根因尚未定位，后续通过结果不关闭该问题；
-失败构建身份、证据和下一步集中维护在[访问冲突 note](../../proposed/bug-fix/2026-11-03-ui-contract-access-violation.md)。
+失败构建身份、证据和下一步集中维护在[访问冲突 note](../../archived/bug-fix/2026-11-03-ui-contract-access-violation.md)。
 重复交互调试的第三次菜单点击因两个可见同名节点被驱动拒绝，也不作为完整通过报告。
 
 本记录阶段完整 Debug 的 ffmpeg 测试目标曾链接失败；随后初始化测试的链接和实际用例已通过，见

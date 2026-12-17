@@ -17,7 +17,7 @@ G8 的落地记录（[完全 GPU 后端计划](../../archived/architecture/2026-
 | 判据结果 | `motion_sla_baseline` 探针 exit 0、两后端逐字节相同、`blendColorDropped` **归零**；`[gpu-fallback]` 只剩 `scale methods: AlphaBlend` 与 `notHybrid methods: Copy` |
 
 `IsSoftware()` 在本插件只剩一处读：`PlayerRenderInternal.cpp` 的 `[motion-stencil] isSoftware=`
-日志字段（引擎侧读行见[语义拆分记录](../../proposed/architecture/2026-12-09-issoftware-forwarding.md)）。
+日志字段（引擎侧读行见[语义拆分记录](../../archived/architecture/2026-12-09-issoftware-forwarding.md)）。
 
 **一个必须记住的接口细节**：模板比较一律用命名枚举 `StencilCompare`，编号是 **SDL 的**
 （`Disabled=0`、`Never=1`、`LessEqual=4`、`Always=8`）。设计期写的"1=ALWAYS、8=LEQUAL"是错的

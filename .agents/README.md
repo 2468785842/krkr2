@@ -38,18 +38,13 @@
 
 ## 进行中
 
-- **待验证** [字形图集](notes/proposed/architecture/2026-12-08-glyph-atlas-gpu.md)：页式图集与子矩形增量上传已落地、默认值开；oracle 已迁 golden；缺真实游戏采帧与“一次跳到目标档”的收敛估计。
-- **历史（原位保留）** [IsSoftware() 三类查询拆分](notes/proposed/architecture/2026-12-09-issoftware-forwarding.md)：G7 查询拆分；`IsSoftware()` 保留为纯查询恒 true，`IsSoftwareBackend()`/转发已删（t19）；路径被源码/工具注释引用。
+- **待实施（计划已写）** [字形图集](notes/proposed/architecture/2026-12-08-glyph-atlas-gpu.md)：图集与增量上传已落地、默认开；计划补 Gray/RGBA 可观测统计、真实游戏采帧验收与收敛估计。
+- **待实施（计划已写）** [文本编码边界加固](notes/proposed/architecture/2026-12-06-text-boundary-hardening.md)：阶段 1/2/3/4a 已落地；计划收口跨平台写盘/剪贴板/TextRender 验证，新增组串状态模型并接入需自绘平台的叠加显示。
+- **待实施（计划已写）** [输入/主循环/生命周期契约](notes/proposed/architecture/2026-11-03-platform-contracts.md)：按 SDL3 当前架构固定行为矩阵，抽取无后端生命周期状态机，收口输入取消、帧暂停恢复与关闭顺序。
 - **进行中** [Ciallang 后端](notes/proposed/architecture/2026-11-25-ciallang-tjs-runtime.md)：背景层 0x0 与转场源层残留；存读档、音视频、正常退出未验证。
-- **受阻** [正版 Sabbat 宿主](notes/proposed/game-compat/2026-12-02-sabbat-retail-host-forensics.md)：两条路线待选，需先打出 `data.xp3`。
-- **进行中** [Sabbat 归档格式](notes/proposed/game-compat/2026-12-01-sabbat-xmoe-xp3-format.md)：单字节 XOR 与 256 次 adler 试探尚未动态证实。
-- **进行中** [motionplayer 接口面](notes/proposed/game-compat/2026-12-01-motionplayer-api-diff.md)：缺带 mesh 素材的运行轨迹，控制网填充顺序未定。
-- **待调查** [文件交互后访问冲突](notes/proposed/bug-fix/2026-11-03-ui-contract-access-violation.md)：缺该构建的异常栈与 dump，根因未知。
-- **待调查** [散装资源查找](notes/proposed/bug-fix/2026-11-03-loose-game-resource-lookup.md)：根因未知，需自制最小用例。
-- **待验收** [PSBFile 与 Linux 启动](notes/proposed/bug-fix/2026-11-06-psbfile-linux-launch.md)：游戏正常退出与完整剧情未验收。
 - **待验证** [environ 平台拆分](notes/proposed/testing/2026-11-26-environ-platform-validation.md)：Windows 前台焦点超时，Linux 交互未跑。
 - **待验证** [Android 提交文本](notes/proposed/bug-fix/2026-11-04-android-text-encoding.md)：最小 TJS 场景与真机回调未记录。
-- **待决策** [OpenMP 目标归属](notes/proposed/architecture/2026-11-25-openmp-target-scope.md)：契约测试后再选迁移方案。
+- **待实施（计划已写）** [OpenMP 目标归属](notes/proposed/architecture/2026-11-25-openmp-target-scope.md)：先把 OpenMP 依赖移到真正编译 `ThreadImpl.cpp` 的 target，补任务/异常契约测试后再决定保留或替换实现。
 
 **GPU-only 迁移已完成**（2026-12-15；最终树 t29 最终字节验收 PASS 7/7、t31 review pass，引擎
 `5b5b8e11…`；t27/t30 修复 tslm crossfade 的 SD 跨尺寸混合与拒绝分类）：
@@ -64,10 +59,31 @@
 [macOS GPU 稳定化](notes/archived/architecture/2026-12-09-macos-gpu-stability.md)；以及选型期的
 [Vulkan 路线评估](notes/archived/architecture/2026-12-07-vulkan-backend-audit.md) 与
 [B3 影响面评估](notes/archived/architecture/2026-12-08-b3-impact.md)。
+实施期历史记录 [SDL_GPU 渲染后端计划](notes/archived/architecture/2026-12-07-sdl-gpu-backend.md)
+与 [IsSoftware() 转发影响面](notes/archived/architecture/2026-12-09-issoftware-forwarding.md)
+也已移入 `archived/architecture/`，源码、测试与文档中的注释路径已同步。
+[启动层 launch.json / 适配器提案](notes/archived/architecture/2026-11-03-launch-layer.md)
+同样已归档；现行启动方式只有桌面 CLI，见[桌面命令行](../docs/subsystems/desktop-cli.md)。
+2026-12-17 另将四篇历史 bug-fix 调查移入 `archived/bug-fix/`，不再作为活动任务：
+[PSBFile 与 Linux 启动崩溃](notes/archived/bug-fix/2026-11-06-psbfile-linux-launch.md)（修复保留为历史证据，完整验收不跟踪）、
+[完整散装游戏标题资源查找失败](notes/archived/bug-fix/2026-11-03-loose-game-resource-lookup.md)（根因未定位）、
+[文件交互后的访问冲突](notes/archived/bug-fix/2026-11-03-ui-contract-access-violation.md)（根因未定位）、
+[Android glib 安装路径](notes/archived/bug-fix/2026-11-03-android-glib-install-path.md)（未复现、方案未验证）。
 
 本轮（2026-12-11 起）已完成并移出 `proposed/` 的两个专题，按历史查 `notes/implemented/`：
 [UnivTransBlend 上 GPU（G2）](notes/implemented/architecture/2026-12-12-univtrans-gpu-analysis.md)、
 [motionplayer 迁移到渲染管理器（G8）](notes/implemented/architecture/2026-12-12-motionplayer-render-manager-migration.md)。
 两篇都带同名 `.log.md` 保留设计期清单与残差定位。
+
+**motionplayer / 游戏兼容专题已结项**（2026-12-17，全部移入 `notes/implemented/game-compat/`）：
+[motionplayer 接口面差异](notes/implemented/game-compat/2026-12-01-motionplayer-api-diff.md)、
+[Sabbat X'moe 归档格式](notes/implemented/game-compat/2026-12-01-sabbat-xmoe-xp3-format.md)、
+[正版 Sabbat 宿主取证](notes/implemented/game-compat/2026-12-02-sabbat-retail-host-forensics.md)、
+[Sabbat 人物帧差](notes/implemented/game-compat/2026-12-05-sabbat-character-frame-diff.md)、
+[NEKOPARA motion 运行时](notes/implemented/game-compat/2026-12-06-nekopara-motion-runtime.md)、
+[motionplayer E-mote 动画复现](notes/implemented/game-compat/2026-12-11-motionplayer-emote-animation-repro.md)、
+[NEKOPARA 受保护归档启动诊断](notes/implemented/game-compat/2026-12-12-nekopara-vol0-protected-archive-startup.md)、
+[tslm checkpoint 11 字体哈希](notes/implemented/game-compat/2026-12-12-tslm-checkpoint11-windows-vs-macos.md)。
+正文中的未验证范围、已知差距与后续线索保留为能力边界，不再作为活动任务。
 
 其余提案按需浏览 `notes/proposed/architecture/`，文件已存在不等于已实现。

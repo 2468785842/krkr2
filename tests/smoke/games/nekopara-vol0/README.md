@@ -51,5 +51,5 @@ python tests/smoke/core/run_steps.py nekopara-vol0 --engine <krkr2> \
   Windows 侧仍用默认的 `hash`（待 Windows GPU-only 复跑）。
 - 带 `plugin/` 的副本在首场景就会显示ショコラ・バニラ立绘（423 层、232 个渲染项）；
   当前立绘尺寸/位置/动画的调查记录见
-  [2026-12-06 note](../../../../.agents/notes/proposed/game-compat/2026-12-06-nekopara-motion-runtime.md)。
+  [2026-12-06 note](../../../../.agents/notes/implemented/game-compat/2026-12-06-nekopara-motion-runtime.md)。
 - 完整的立绘需要在 `emote.xp3` 存在时才有；本 manifest 未登记它的哈希。

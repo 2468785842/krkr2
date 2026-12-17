@@ -12,7 +12,7 @@ Status: archived（S1–S3 已交付；S4 由 GPU-only 删除批完成；保留�
 [纹理呈现](../../../../docs/subsystems/render-presentation.md)；逐阶段命令、测量史与证据链见
 [过程记录](2026-12-13-gpu-authority-contract.log.md)；缺口清单见
 [完全 GPU 后端计划（archived）](../../archived/architecture/2026-12-11-full-gpu-backend-plan.md)，语义拆分见
-[IsSoftware() 转发的影响面](../../proposed/architecture/2026-12-09-issoftware-forwarding.md)，转正数据见
+[IsSoftware() 转发的影响面](../../archived/architecture/2026-12-09-issoftware-forwarding.md)，转正数据见
 [GPU 合成转正判定（archived）](../../archived/architecture/2026-12-09-gpu-composite-flip-decision.md)。
 
 基线：`HEAD c697b72` + dirty 工作树；最终字节 `krkr2` sha256 `5c6c6641…`（Release、full scope、

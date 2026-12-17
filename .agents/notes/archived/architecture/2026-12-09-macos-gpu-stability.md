@@ -88,7 +88,7 @@ GPU 合成仍不优于软件与当前默认，**因此不翻转 `KRKR2_GPU_COPY`
 4. **`IsSoftware()` 转发保留**：`hardware` 向引擎报告自己是软件，13 处分支里 12 处仍按软件走
    （只有文字快速路径改用 `IsGpuComposited()`）。motionplayer 的裸 GL 调用与
    `InternalComplete2_GPU`/9-patch 的"GPU 持有权威像素"语义是翻转转发前的阻断项，
-   影响面与决策见 [IsSoftware() 转发的影响面](../../proposed/architecture/2026-12-09-issoftware-forwarding.md)。
+   影响面与决策见 [IsSoftware() 转发的影响面](../../archived/architecture/2026-12-09-issoftware-forwarding.md)。
 5. **模板/渲染目标切换未实现**：`Begin/EndStencil`、`SetRenderTarget` 转发软件；要接管需先重做
    GPU 权威模型与 motionplayer 的方法集，本轮明确不做。
 6. **三角形/透视只接管了轴对齐部分**：旋转、任意四边形与真正的透视变换仍整条回退软件（软件用 double 逐像素映射，GPU 只有 float，逐位对齐不成立）。

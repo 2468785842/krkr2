@@ -1,6 +1,10 @@
 # 启动层：launch.json、适配器与移动端 Intent 提案
 
-Status: partially superseded — CLI-only settings implemented
+Status: archived（仅桌面 CLI-only 部分已实现；launch.json、适配器与移动端 Intent 未实施且不再跟踪）
+
+> 2026-12-17 归档：本提案移入 `archived/architecture/`，不再作为活动任务或实现依据。
+> 现行启动语法、设置与错误码以[桌面命令行](../../../../docs/subsystems/desktop-cli.md)为准；
+> `launch.json` / `--config` 不再计划，`LaunchOptionsAdapter`、移动端 Intent 与 `--version` 等仅保留为历史提案。
 
 桌面 CLI（L1）已实现：`LaunchOptions`、`Parse`/`ResolveTarget`、`PrepareDesktopLaunch`
 与 `--game`/`--xp3`/位置参数/一级设置参数/`--list-settings`/`--headless`/`--frames`/`--seed`/`--rpc=stdio`。`--set` 与偏好 JSON 已删除。

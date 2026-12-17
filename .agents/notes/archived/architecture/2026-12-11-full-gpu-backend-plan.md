@@ -232,6 +232,6 @@ F1–F8 逐项有证据；C1–C6 在已验证平台全绿；`ctest` 与单进�
 - 逐条实测、复跑命令与环境事实：[过程记录](2026-12-11-full-gpu-backend-plan.log.md)
 - 转场语义与 G2/G4c：[UnivTransBlend 分析](../../implemented/architecture/2026-12-12-univtrans-gpu-analysis.md)
 - 文字与字形图集：[字形图集方案](../../proposed/architecture/2026-12-08-glyph-atlas-gpu.md)
-- 语义拆分：[IsSoftware() 转发的影响面](../../proposed/architecture/2026-12-09-issoftware-forwarding.md)
+- 语义拆分：[IsSoftware() 转发的影响面](../../archived/architecture/2026-12-09-issoftware-forwarding.md)
 - motionplayer 迁移：[迁移结果与遗留](../../implemented/architecture/2026-12-12-motionplayer-render-manager-migration.md)
 - 转正判定：[GPU 合成转正判定](2026-12-09-gpu-composite-flip-decision.md)

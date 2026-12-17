@@ -38,4 +38,4 @@ Status: archived
 桌面 CLI 与设置见[桌面命令行](../../../../docs/subsystems/desktop-cli.md)，
 宿主与平台布局见[桌面运行时](../../../../docs/subsystems/native-runtime.md)，
 Cocos 删除过程见[桌面收敛记录](../../implemented/architecture/2026-11-25-desktop-only-cocos-removal.md)，
-未实现的 `launch.json`/适配器提案见[启动层提案](../../proposed/architecture/2026-11-03-launch-layer.md)。
+未实现的 `launch.json`/适配器提案见[启动层提案](../../archived/architecture/2026-11-03-launch-layer.md)（已归档）。

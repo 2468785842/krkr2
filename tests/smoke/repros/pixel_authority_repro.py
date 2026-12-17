@@ -1,7 +1,7 @@
 """pixel-authority 夹具的驱动：把 getPixel / mainImageBuffer* / copy9Patch 的
 脚本可见结果钉成回归判据（G7 语义拆分的前置证据网）。
 
-背景：`.agents/notes/proposed/architecture/2026-12-09-issoftware-forwarding.md` 的
+背景：`.agents/notes/archived/architecture/2026-12-09-issoftware-forwarding.md` 的
 「2026-12-12 全量复核」一节记着这三条出口在 G7 之前没有任何夹具；C++ 侧已有
 `tests/unit/core/semantics/pixel_authority_test.cpp` 的引擎级夹具，本脚本补的是
 **脚本层**（TJS 真的调用 Bitmap.setPixel/getPixel、Layer.mainImageBuffer*、

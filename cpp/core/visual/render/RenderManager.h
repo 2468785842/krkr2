@@ -307,10 +307,10 @@ public:
                                                unsigned int flags = 0);
 
     // ------------------------------------------------------------------
-    // 三个刻意分开的查询（G7，见 2026-12-09-issoftware-forwarding.md 的
-    // 「2026-12-12 全量复核」）：以前这三件事挤在一个 IsSoftware() 里，
-    // hardware 后端报「我是软件」既能挡住 GPU 权威完成路径，又让人误以为
-    // 它不能合成、也不能读像素。现在：
+    // 三个刻意分开的查询（G7，见 archived/architecture 下的
+    // 2026-12-09-issoftware-forwarding.md「2026-12-12 全量复核」）：
+    // 以前这三件事挤在一个 IsSoftware() 里，hardware 后端报「我是软件」既能
+    // 挡住 GPU 权威完成路径，又让人误以为它不能合成、也不能读像素。现在：
     //
     //   IsGpuComposited()    这一笔合成能不能交给 GPU（回答"算在哪"）
     //   IsSoftware()         CPU 读是否同步且权威（回答"像素权威在哪"）

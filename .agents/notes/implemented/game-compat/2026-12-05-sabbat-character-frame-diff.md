@@ -1,6 +1,9 @@
 # Sabbat of the Witch 人物渲染差异：对拍方案与已证伪的前提
 
-Status: proposed
+Status: implemented
+
+> 2026-12-17 结项：motionplayer / 游戏兼容专题移入 `implemented/game-compat/`，不再作为活动任务；
+> 正文保留的未验证范围与后续线索仍有效，作为能力边界。
 
 > 历史命令：`--renderer` 与软件渲染后端已于 2026-12-15 删除，下文含 `--renderer=software` 的命令
 > 仅作历史复现记录；当前实现见[纹理呈现 · 架构决定](../../../../docs/subsystems/render-presentation.md#架构决定gpu-唯一渲染后端)。

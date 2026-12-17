@@ -6,7 +6,7 @@
 // 依赖 directx-dxc，而后者只支持 Windows 与 Linux x64，macOS 无法安装。因此
 // 当前只提供 Metal 后端可用的 MSL 源码；Windows/Linux/Android 需要离线用
 // glslang + spirv-cross 生成 SPIR-V/DXIL 后再接入，见
-// .agents/notes/proposed/architecture/2026-12-07-sdl-gpu-backend.md。
+// .agents/notes/archived/architecture/2026-12-07-sdl-gpu-backend.md。
 
 #include <cstdint>
 #include <memory>

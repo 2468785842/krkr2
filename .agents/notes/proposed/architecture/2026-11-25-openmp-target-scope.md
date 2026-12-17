@@ -1,6 +1,6 @@
 # OpenMP 选项没有传到实际任务执行目标
 
-Status: proposed
+Status: proposed（归属错误已确认，待按实施计划修复）
 
 ## 现象与证据
 
@@ -24,3 +24,44 @@ SDK/源码审计证据由 `scripts/audit_dependencies.py` 保存于 `out/depende
 
 不能仅删除 find_package 让 pragma 静默变串行，也不能仅开启并行后把线程内异常/数据竞争留给游戏。
 完成条件为对应契约测试、实际编译/链接闭包、软件图像像素、异常路径及同机性能证据。
+
+## 实施计划（2026-12-17）
+
+目标：先修正“启用选项落在聚合 INTERFACE、唯一含 pragma 的 TU 没吃到”的归属错误，再用契约测试决定保留
+OpenMP 还是替换为可控的标准线程实现。两步分开提交，避免把构建修复和调度重写绑在一起。
+
+### O1 固化任务契约与基线
+
+- 在 `tests/unit/core/utils/` 新增任务执行测试，并登记进 full/platform 范围；当前没有
+  `TVPExecThreadTask` 的直接单测。至少断言：
+  - `numThreads=0/1/2/多线程` 的调用次数与索引集合分别明确（0 不调用、1 只在索引 0 调用一次；
+    多线程每个索引恰好一次、无越界）；请求数大于硬件线程数和 `TVPGetThreadNum()` 上限时行为确定。
+  - 任务函数抛异常时：不终止进程、已启动索引都收敛后再向调用线程重新抛出首个异常（可观察原异常类型/消息），
+    不允许异常穿过 OpenMP 并行区；若决定不支持异常，必须先改接口契约为不抛出并更新调用方，不能留 `std::terminate`。
+  - 任务内再次调用 `TVPExecThreadTask` 不饿死/不死锁；并行度与 `TVPGetThreadNum()` 的运行时覆盖一致。
+- 在 Linux/GCC 上记录 `compile_commands.json` 归属基线、PSD ON 的软件图像/渲染像素与 CPU 场景耗时；
+  性能数据标明 Release/Debug、CPU、线程数与固定 seed，存 `out/` 并在本 note 记摘要。
+
+### O2 修正编译/链接归属（推荐先落地）
+
+- 从 `cpp/core/CMakeLists.txt` 的 `krkr2core INTERFACE` 移除 OpenMP 的查找、编译选项与链接传播；
+  其他确实需要并行支持的 target 若存在，各自声明私有依赖，不用全局污染代替。
+- 在 `cpp/core/utils/CMakeLists.txt` 为真正编译 `utils/impl/ThreadImpl.cpp` 的 `core_utils_module`
+  查找并 **PRIVATE** 链接 `OpenMP::OpenMP_CXX`/编译选项；保持非 OpenMP 平台与 Apple 现状，显式选择实现，
+  不让 pragma 在未启用时静默退化为串行。
+- 核对 Linux/GCC 的 `compile_commands.json`：`ThreadImpl.cpp` 含启用参数，其他无关 TU 不再被迫带
+  `-fopenmp`；检查最终可执行文件的链接闭包含对应运行库，Android/Windows 至少完成配置/编译，缺环境处标明。
+
+### O3 异常安全与实现取舍
+
+- 若保留 OpenMP：在 `TVPExecThreadTask` 内按索引捕获 `std::exception_ptr`，并行区只写独立槽位，
+  结束后在调用线程重抛；索引 0 单线程路径保持同样异常语义。
+- 若目标平台要求去 OpenMP：抽出无 TJS/渲染依赖的标准线程任务层（固定工作线程或按请求唤醒，不依赖渲染管理器），
+  核对嵌套调用与线程上限，直接替换 `ThreadImpl.cpp` 的 OpenMP 分支。此项依赖 O1 基线，作为独立后续提交；
+  在决定前不删除 `find_package` 让现有并行静默消失。
+
+### 验证与完成条件
+
+- 跑新增任务契约测试、core/utils 相关单测、同机像素与 CPU 场景对比；结果不劣于基线，差异需有解释。
+- 记录 Linux/GCC 实际编译与链接闭包；Windows/MSVC、Android 未实际验证的范围保持写明。
+- 满足原完成条件（契约、真实目标归属、像素、异常、性能）后，把决定与实际命令写入本 note 及构建文档。

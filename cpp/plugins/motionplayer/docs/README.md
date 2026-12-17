@@ -3,7 +3,7 @@
 > **代码路径：** `cpp/plugins/motionplayer/`
 > **样本：** [`tests/unit/data/emote/e-mote3.0バニラパジャマa.json`](../../../../tests/unit/data/emote/e-mote3.0バニラパジャマa.json)（同名 `.psb` 的运行时格式）
 > **官方 API 伪代码：** [`../manual.tjs`](../manual.tjs)（日文）
-> **与正版 DLL 的差异：** [motionplayer 接口面差异](../../../../.agents/notes/proposed/game-compat/2026-12-01-motionplayer-api-diff.md)（缺口清单、已补项与阻塞）
+> **与正版 DLL 的差异：** [motionplayer 接口面差异](../../../../.agents/notes/implemented/game-compat/2026-12-01-motionplayer-api-diff.md)（缺口清单、已补项与阻塞）
 
 KrKr2 把原版 `motionplayer.dll` + `emoteplayer.dll` 合并为一个静态插件，同时支持
 E-mote 立绘（`.psb`）与 Motion 场景（`.mtn`）。本页只做索引，实现细节在各专题文档。

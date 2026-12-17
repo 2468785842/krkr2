@@ -1,6 +1,9 @@
 # 魔女的夜宴（X'moe 汉化）归档格式逆推与解包
 
-Status: proposed（进行中，交接用）
+Status: implemented
+
+> 2026-12-17 结项：motionplayer / 游戏兼容专题移入 `implemented/game-compat/`，不再作为活动任务；
+> 正文保留的未验证范围与后续线索仍有效，作为能力边界。
 
 > 历史命令：`--renderer` 与软件渲染后端已于 2026-12-15 删除，下文含 `--renderer=software` 的命令
 > 仅作历史复现记录；当前实现见[纹理呈现 · 架构决定](../../../../docs/subsystems/render-presentation.md#架构决定gpu-唯一渲染后端)。
@@ -136,7 +139,7 @@ out\windows\debug\bin\krkr2\krkr2.exe --game out\sabbat-loose --headless --frame
    跑通该游戏需要实现“变体头部 + Yuzu 名 + 单字节 XOR + adlr 校验”，或先用
    解包目录作为松散数据目录做行为对照。
 3. **motionplayer 对照**：已完成接口面差异统计，见
-   `proposed/game-compat/2026-12-01-motionplayer-api-diff.md`（正版 439 个标识符 /
+   `implemented/game-compat/2026-12-01-motionplayer-api-diff.md`（正版 439 个标识符 /
    我们 285 个 / 共有 169 个；正版独有类 `BezierPatch`、`LayerMeshSupport`、
    `LayerSetter`、`PSBValueClass`）。下一步是把 `rea function` 指向正版 dll 的对应
    过程，确认同名成员的签名与语义，而不是只比名字。

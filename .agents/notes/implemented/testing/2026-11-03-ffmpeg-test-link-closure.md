@@ -48,7 +48,7 @@ python scripts/check_core_module_deps.py
 也不宣称消除了 movie 的全部宿主依赖。
 通过结果仅覆盖注册和重复初始化，不代表解码、网络、音画同步、真实播放或完整测试套件通过。
 窗口和媒体整体边界见[当前架构](../../../../docs/architecture.md)，
-后续[访问冲突调查](../../proposed/bug-fix/2026-11-03-ui-contract-access-violation.md)仍未关闭。
+后续[访问冲突调查](../../archived/bug-fix/2026-11-03-ui-contract-access-violation.md)已归档，根因仍未定位。
 
 后续输入/帧钩子接入后，完整配置再次实际链接 FFmpeg 测试并运行 10 项定向 CTest，全部通过；
 本次新产物、冷链接日志及排除旧产物结果的说明见[接续验证](2026-11-03-platform-contracts-and-sdl3-probe.md)。

@@ -1,7 +1,9 @@
 # motionplayer E-mote 眨眼/口型/摆动与下半身：运行时复现与分层
 
-Status: proposed（四类症状已在 windows-debug 真实运行中分层：眨眼未复现；口型/身体静止归因于脚本未
-启动时间线；下半身未进入画面、type=12 蒙版差异只到静态假设，仍待 A/B 定位）
+Status: implemented
+
+> 2026-12-17 结项：motionplayer / 游戏兼容专题移入 `implemented/game-compat/`，不再作为活动任务；
+> 正文保留的未验证范围、已知差距与后续线索仍有效，作为能力边界。
 
 > 2026-12-15 接续。`dev@47dbe61` 已包含变量默认值修复（`efc9991`）。本轮按
 > `krkrsdl3@c774f5e` 对齐控制轨逐帧采样、主轨终值和差分叠加，并补充空节点帧行为。

@@ -1,8 +1,9 @@
 # NEKOPARA Vol.0 / Vol.1：立绘缩放、锯齿、贴片位置、每帧成本与两条 E-mote 路径
 
-Status: proposed（重影、tween、initPhysics 脚本规则、时间线启动集合、首帧根旋转单位、
-loop2 控制采样已修并回归；仍开放：t33 场景推进（cur=18 点击等待）、位置偏移/锯齿、
-Vol.1 落地、TJS 字节码兼容、D3D 路径与相机端到端）
+Status: implemented
+
+> 2026-12-17 结项：motionplayer / 游戏兼容专题移入 `implemented/game-compat/`，不再作为活动任务；
+> 正文保留的未验证范围、已知差距与后续线索仍有效，作为能力边界。
 
 > 历史过程（逐轮实验、被推翻的假设、Tracy 明细、回归转录）在同目录
 > `2026-12-06-nekopara-motion-runtime.log.md`，默认不加载。本文只留当前有效结论与入口；
@@ -184,4 +185,3 @@ loader 抛 `TJSByteCodeBroken`。实测更正：TJS2 头是 `"TJS2" + "100\0" + 
 §6 实现顺序草案 · §7 两条路径 · §8 采集口径 · §9 Vol.1 实测与缺口 · §10 工程陷阱 · §11 复现命令 ·
 §12 勘误 · §13 复核发现 R-01..R-15 · §14–§16 Tracy · §17 顺带发现 · §18 绘制链路 · §19 tween ·
 §20 initPhysics · §21 重影全过程（21.1/21.3/21.5 含作废标注）· §22 相机/开关/单测/clone · 回归转录。
-

@@ -1,6 +1,9 @@
 # 无头启动真实游戏 nekopara-vol0 报 `corrupted execution file`：受保护归档的明文哨兵
 
-Status: proposed
+Status: implemented
+
+> 2026-12-17 结项：motionplayer / 游戏兼容专题移入 `implemented/game-compat/`，不再作为活动任务；
+> 本文的诊断结论与副本限制仍然有效，未被本次结项改变。
 
 > 历史命令：`--renderer` 与软件渲染后端已于 2026-12-15 删除，下文含 `--renderer=software` 的命令
 > 仅作历史复现记录；当前实现见[纹理呈现 · 架构决定](../../../../docs/subsystems/render-presentation.md#架构决定gpu-唯一渲染后端)。
@@ -75,7 +78,7 @@ python tests/smoke/core/run_game.py nekopara-vol0 --source <GAME_ROOT> \
 1. `cpp/core/archive/xp3/XP3Archive.cpp:25` 的 `TVPAllowExtractProtectedStorage` 默认 `true`，
    读到 `TVP_XP3_FILE_PROTECTED` 条目时**直通密文**而不报「不支持受保护归档」，于是这类副本
    会静默拿到垃圾字节（本副本靠明文哨兵才显形）。**方案与实现见
-   [受保护 XP3 条目的静默放行](../architecture/2026-12-12-protected-xp3-silent-extract.md)**：
+   [受保护 XP3 条目的静默放行](../../proposed/architecture/2026-12-12-protected-xp3-silent-extract.md)**：
    默认 `warn`（`KRKR2_XP3_PROTECTED=warn`）会把"无解码器时按存储字节返回"打成一行可诊断日志，
    `reject` 是显式严格开关；`tools/xp3` 的默认行为未改（只打 warning，不拒绝）；
    **引擎内解密不在本轮范围**，所以本副本"能不能跑"仍未变。

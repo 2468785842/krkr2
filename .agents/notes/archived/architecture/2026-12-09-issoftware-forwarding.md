@@ -1,8 +1,9 @@
 # IsSoftware() 转发的影响面与文字快速分支去留
 
-Status: proposed（历史记录，原位保留供源码/工具注释引用）
+Status: archived（历史记录，已由 GPU 唯一渲染后端决定收口）
 
-> **最终结果（2026-12-15，t19 落地）**：软件渲染管理器已删除，`IsSoftwareBackend()`、
+> **最终结果（2026-12-15，t19 落地）**：本文移入 `archived/architecture/` 保留，仍供源码/工具注释引用。
+> 软件渲染管理器已删除，`IsSoftwareBackend()`、
 > `TVPIsSoftwareRenderManager`、`TVPGetSoftwareRenderManager`、`SoftwarePassthrough` 随之删除；
 > **`IsSoftware()` 保留为纯语义查询**（唯一 GPU 管理器恒 true："CPU 读是否同步且权威"），
 > `IsGpuComposited()`/`CanAccessLayerPixels()` 也恒 true。2026-12-15 Phase 3 起 9-patch 绘制改为
@@ -10,13 +11,13 @@ Status: proposed（历史记录，原位保留供源码/工具注释引用）
 > 退出期回收与 S6 9-patch 均已收口。本页的 G7 事实与影响面清单保留为历史依据；决定与落地见
 > [GPU 唯一渲染后端：决定与落地结果](../../implemented/architecture/2026-12-14-gpu-only-renderer-decision.md)。
 
-> **现状（2026-12-13）**：G7 已落地且**值未翻转**——`IsSoftware()` 仍如实报 true，拆的是
+> **历史快照（2026-12-13，已被顶部最终结果取代）**：G7 已落地且**值未翻转**——`IsSoftware()` 仍如实报 true，拆的是
 > `IsSoftwareBackend()` / `IsGpuComposited()` / `IsSoftware()` / `CanAccessLayerPixels()` 四问
 > （S1–S3、S7）。读行 **16 → 13**；G8 落地后插件侧只剩 `PlayerRenderInternal.cpp` 的
 > `[motion-stencil] isSoftware=` 日志字段一处，引擎侧 4 处不变。**仍未做**：S4 退出期回收
 > （唯一会改变行为的一步）、S6 9-patch（判据未定，见下）、`IsSoftware()` 系三方法非 const
 > 的不对称（已知瑕疵，本轮保留现状）。因此本页留在 `proposed/`：决定已实施，技术债与
-> 两个未做的步骤仍是活动项。
+> 两个未做的步骤仍是当时的活动项，随后已随软件后端删除一并收口。
 
 `cpp/core/visual/backend/sdlgpu/SdlGpuRenderManager.cpp` 的 `SoftwarePassthrough::IsSoftware()` 转发给软件管理器，
 于是 `TVPIsSoftwareRenderManager()` 在 `renderer=hardware` 下恒为真。这条语义决定的不只是文字：

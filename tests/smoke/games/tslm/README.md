@@ -27,7 +27,7 @@ python tests/smoke/core/run_steps.py tslm --engine <krkr2> \
 
 **字节哈希跨平台不通用**，它绑定的是「引擎版本 + 选中字体面 + 缩放」。同一段文字在不同平台
 落到不同字体面，区域字节就不同，这与渲染对不对无关（实测见
-`../../../../.agents/notes/proposed/game-compat/2026-12-12-tslm-checkpoint11-windows-vs-macos.md`）：
+`../../../../.agents/notes/implemented/game-compat/2026-12-12-tslm-checkpoint11-windows-vs-macos.md`）：
 
 | 平台 | 默认字体面 | `dialog` 区域哈希 | `dialog` 整帧哈希 |
 |---|---|---|---|

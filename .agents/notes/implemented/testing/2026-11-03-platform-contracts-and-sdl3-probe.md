@@ -6,7 +6,7 @@ Status: implemented
 
 基于 `0f163a2` 加当前工作区改动，Windows x64、MSVC 19.44、Debug。
 完整 B2 仍未完成，活动边界及输入前后基线见[后续契约](../../proposed/architecture/2026-11-03-platform-contracts.md)。
-本记录只描述已实现子批次，不替代[原访问冲突调查](../../proposed/bug-fix/2026-11-03-ui-contract-access-violation.md)。
+本记录只描述已实现子批次，不替代[原访问冲突调查](../../archived/bug-fix/2026-11-03-ui-contract-access-violation.md)。
 
 - `core_input` 接管原 512 项共享状态，保留 current 查询也消费按下标记、释放保留未读标记等行为。
 - `PostUpdateEvent.cpp` 保存唯一回调，修复原内部链接存储在跨编译单元间不可见的问题。

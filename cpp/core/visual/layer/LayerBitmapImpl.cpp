@@ -845,7 +845,7 @@ bool tTVPNativeBaseBitmap::InternalBlendText(tTVPCharacterData *data,
     // “像素权威在 CPU 吗”（hardware 后端如实报是），前者只回答“这一笔能不能
     // 交给 GPU 合成”。拆开之后快速路径才可能被执行；IsSoftware() 与
     // LayerIntf 的 IsGPU 分支保持原语义（见
-    // .agents/notes/proposed/architecture/2026-12-09-issoftware-forwarding.md）。
+    // .agents/notes/archived/architecture/2026-12-09-issoftware-forwarding.md）。
     //
     // 但快速路径默认**关闭**（KRKR2_GPU_TEXT_FAST=1 才开）：它与慢路径的像素
     // 不等价。快速路径先用 TVPConvertAlphaToAdditiveAlpha 把字形转成 additive

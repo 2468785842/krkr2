@@ -521,7 +521,7 @@ rc1=rc2=rctar=(0,0,1280,720)）自 t27 起接管，t26 的显式拒绝阻断项�
 
 `iTVPRenderManager::IsGpuComposited()`（`cpp/core/visual/render/RenderManager.h`）回答"这一笔能否交给
 GPU 合成"；唯一 GPU 管理器恒为 true；`IsSoftware()` 也恒为 true（CPU 读同步且权威的语义查询，
-不代表存在软件后端，见 [IsSoftware() 转发的影响面](../../.agents/notes/proposed/architecture/2026-12-09-issoftware-forwarding.md)
+不代表存在软件后端，见 [IsSoftware() 转发的影响面](../../.agents/notes/archived/architecture/2026-12-09-issoftware-forwarding.md)
 的最终说明）。`LayerBitmapImpl.cpp` 的 `fastGPURoute` 使用 `IsGpuComposited()` 并要求
 `KRKR2_GPU_TEXT_FAST=1`（默认关）。
 

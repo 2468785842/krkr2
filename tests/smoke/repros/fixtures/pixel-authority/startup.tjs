@@ -2,7 +2,7 @@
 //
 // 目的（G7 前置）：把 getPixel / Layer.mainImageBuffer* / Layer.copy9Patch 的**脚本可见**
 // 结果落成可对拍的事实。背景见
-// .agents/notes/proposed/architecture/2026-12-09-issoftware-forwarding.md 的
+// .agents/notes/archived/architecture/2026-12-09-issoftware-forwarding.md 的
 // 「2026-12-12 全量复核」一节：这三条出口在 G7 之前没有任何夹具，IsSoftware() 语义一改就没
 // 有回归网——本夹具与 `tests/unit/core/semantics/pixel_authority_test.cpp` 现已覆盖。
 //

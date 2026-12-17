@@ -1,6 +1,9 @@
 # motionplayer 与正版 plugin/motionplayer.dll 的接口面差异
 
-Status: proposed
+Status: implemented
+
+> 2026-12-17 结项：motionplayer / 游戏兼容专题移入 `implemented/game-compat/`，不再作为活动任务；
+> 正文保留的未验证范围、接口缺口与后续线索仍有效，作为能力边界。
 
 ## 问题
 

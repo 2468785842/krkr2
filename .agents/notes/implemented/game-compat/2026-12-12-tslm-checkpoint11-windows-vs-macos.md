@@ -1,6 +1,9 @@
 # tslm checkpoint 11 区域哈希与 macOS 黄金值不符：字体栈差异，不是渲染缺陷
 
-Status: proposed
+Status: implemented
+
+> 2026-12-17 生命周期同步：本调查已闭环，随 motionplayer / 游戏兼容专题移入
+> `implemented/game-compat/`；未采纳的可选强化与未验证范围仍保留在正文。
 
 > 历史命令：`--renderer` 与软件渲染后端已于 2026-12-15 删除，下文含 `--renderer=software` 的命令
 > 仅作历史复现记录；当前实现见[纹理呈现 · 架构决定](../../../../docs/subsystems/render-presentation.md#架构决定gpu-唯一渲染后端)。

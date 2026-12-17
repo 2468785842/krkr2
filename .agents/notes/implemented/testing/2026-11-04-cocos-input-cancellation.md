@@ -14,7 +14,7 @@ Status: implemented
   原生/IME 回调可在窗口建立前或最后一个窗口销毁后到达；现在无当前窗口时忽略字符，
   存在窗口时保持原 UTF-8 → UTF-16 与逐 UTF-16 单元的 OnKeyPress 分发。
 
-这不是[既往访问冲突](../../proposed/bug-fix/2026-11-03-ui-contract-access-violation.md)的根因结论；
+这不是[既往访问冲突](../../archived/bug-fix/2026-11-03-ui-contract-access-violation.md)的根因结论；
 没有原异常栈，不关联这两处防护与历史故障。
 
 ## 验证

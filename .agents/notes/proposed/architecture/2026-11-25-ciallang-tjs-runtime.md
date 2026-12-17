@@ -156,6 +156,6 @@ python3.13 external/Ciallang/tests/run_tjs_tests.py --engine out/macos/ciallang-
 
 - 像素/图层差分与检查点报告：`out/cap-03`、`out/game-smoke/headless-backend-*`。
 - 构建身份：宿主 `out/macos/ciallang`、SDK `out/macos/ciallang-sdk`。
-- 与正版 DLL、Sabbat 相关的对照记录见[游戏兼容表](../../../../docs/reference/game-compatibility.md)与 game-compat 下的 note。
+- 与正版 DLL、Sabbat 相关的对照记录见[游戏兼容表](../../../../docs/reference/game-compatibility.md)与 `implemented/game-compat/` 下的 note。
 
 逐日过程、每轮测量与失败记录在[同目录日志](2026-11-25-ciallang-tjs-runtime.log.md)，默认不加载。

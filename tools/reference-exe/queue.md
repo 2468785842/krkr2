@@ -6,19 +6,13 @@
 
 ## 进行中
 
-| 优先级 | 任务 | case | 阻塞 | 来源 |
-|---|---|---|---|---|
-| 高 | `--gdi` 与 `--script` 同进程共存：一边抓帧一边执行 TJS | 待建 | `run.py` 两者分支互斥 | `notes/proposed/game-compat/2026-12-05` 第九节 |
-| 高 | 打通原版到指定剧情行（`loadBookMark(0)` 返回 `system error`） | 待建 | 同上；CONTINUE 为禁用态 | 同上 |
+当前没有活动任务。原 motionplayer / 游戏兼容条目于 2026-12-17 随专题结项关闭，
+结论与能力边界见 [.agents/README.md](../../.agents/README.md)「motionplayer / 游戏兼容专题已结项」。
 
 ## 待办（来自已有 note 的未验证项）
 
-| 优先级 | 任务 | 依据 |
-|---|---|---|
-| 高 | 存读档往返：`.bmp` 后缀而非 `.ksd`，两侧往返一致性 | `2026-12-05` 第四节 |
-| 高 | E-mote 时间线推进与眨眼：flags 重解 → 步进动画器 → 眨眼 | `2026-12-06-nekopara` 第五节 |
-| 中 | `patch.xp3` 6 个同名 TLG 的查找顺序（字节差 0.038%–0.111%） | `2026-12-05` 第七节 |
-| 中 | 文本编码判定回归锁定（已由确定性检测取代 uchardet） | `2026-12-06` 第十节 |
+当前没有从活动 note 派生的待办。上述专题中保留的未验证范围与后续线索仍记录在对应
+`notes/implemented/game-compat/` note 正文，不再作为原版对照队列的任务。
 
 ## 已知观察边界（不要当 bug 修）
 
@@ -36,3 +30,4 @@
 | `queue.md` 建立 | 本文件 |
 | `frida/cases/` → `cases/` | 3 个用例已迁移；`frida/README.md`、`frida/diff.py` 引用已同步 |
 | 修 `doctor.py` Ghidra 回退误写 `results[-1]` | 现在正确报 `ok Ghidra` |
+| motionplayer / 游戏兼容专题结项 | 2026-12-17：原进行中、待办条目统一关闭；8 篇主 note 与 6 篇过程记录移入 `notes/implemented/game-compat/` |
