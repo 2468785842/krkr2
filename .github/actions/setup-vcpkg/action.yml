@@ -14,6 +14,9 @@ inputs:
   clone_filter:
     description: git clone 的附加过滤参数
     default: ''
+  nuget_mode:
+    description: NuGet binary cache mode (readwrite, read, off)
+    default: 'readwrite'
   nuget_api_key:
     description: GitHub Packages 的 NuGet 源密钥；为空时跳过全部二进制缓存配置，按源码构建
     default: ''
@@ -88,7 +91,7 @@ runs:
       shell: bash
       env:
         NUGET_API_KEY: ${{ inputs.nuget_api_key }}
-        CACHE_MODE: ${{ vars.VCPKG_NUGET_MODE == 'off' && 'off' || github.event_name == 'pull_request' && 'read' || vars.VCPKG_NUGET_MODE || 'readwrite' }}
+        CACHE_MODE: ${{ inputs.nuget_mode == 'off' && 'off' || github.event_name == 'pull_request' && 'read' || inputs.nuget_mode || 'readwrite' }}
         TRIPLET: ${{ inputs.triplet }}
       run: |
         if [[ "$RUNNER_OS" == Windows ]]; then

@@ -41,6 +41,7 @@ jobs:
           vcpkg_root: ${{ runner.temp }}/krkr2-vcpkg
           clone_filter: --filter=blob:none
           nuget_api_key: ${{ secrets.NUGET_API_KEY }}
+          nuget_mode: ${{ vars.VCPKG_NUGET_MODE }}
           cache_downloads: 'false'
       - name: Build and check APK
         env:

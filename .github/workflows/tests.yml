@@ -57,6 +57,7 @@ jobs:
           vcpkg_root: ${{ github.workspace }}/out/vcpkg-tool
           triplet: x64-linux
           nuget_api_key: ${{ secrets.NUGET_API_KEY }}
+          nuget_mode: ${{ vars.VCPKG_NUGET_MODE }}
           prefetch_gnu_tools: 'true'
       - name: Set up sccache for trusted pushes with external storage
         if: github.event_name == 'push' && vars.CI_SCCACHE == 'true'
@@ -168,6 +169,7 @@ jobs:
           vcpkg_root: ${{ github.workspace }}/out/vcpkg-tool
           triplet: x64-windows-static-md
           nuget_api_key: ${{ secrets.NUGET_API_KEY }}
+          nuget_mode: ${{ vars.VCPKG_NUGET_MODE }}
           cache_downloads: 'false'
       - name: Set up sccache for trusted pushes with external storage
         if: github.event_name == 'push' && vars.CI_SCCACHE == 'true'
@@ -358,6 +360,7 @@ jobs:
           vcpkg_root: ${{ github.workspace }}/out/vcpkg-tool
           triplet: arm64-osx
           nuget_api_key: ${{ secrets.NUGET_API_KEY }}
+          nuget_mode: ${{ vars.VCPKG_NUGET_MODE }}
       - name: Set up sccache for trusted pushes with external storage
         if: github.event_name == 'push' && vars.CI_SCCACHE == 'true'
         uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
@@ -425,6 +428,7 @@ jobs:
           vcpkg_root: ${{ github.workspace }}/out/vcpkg-tool
           triplet: x64-windows-static-md
           nuget_api_key: ${{ secrets.NUGET_API_KEY }}
+          nuget_mode: ${{ vars.VCPKG_NUGET_MODE }}
           cache_downloads: 'false'
       - name: Configure and build Release with tests
         shell: pwsh
