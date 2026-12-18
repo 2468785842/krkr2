@@ -1,4 +1,4 @@
-name: macOS
+name: Native CI
 
 on:
   push:
@@ -17,6 +17,7 @@ on:
       - 'vcpkg.json'
       - 'vcpkg-configuration.json'
       - '.github/workflows/**'
+      - '.github/actions/**'
   pull_request:
     branches: [main, dev]
     paths:
@@ -33,10 +34,17 @@ on:
       - 'vcpkg.json'
       - 'vcpkg-configuration.json'
       - '.github/workflows/**'
+      - '.github/actions/**'
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform to build and package
+        type: choice
+        default: all
+        options: [all, linux, windows, macos, android]
 
 concurrency:
-  group: macos-${{ github.event.pull_request.number || github.ref }}
+  group: native-${{ inputs.platform || 'all' }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -46,14 +54,17 @@ jobs:
   format-check:
     uses: ./.github/workflows/code-format-check.yml
 
-  test:
+  desktop:
+    if: inputs.platform != 'android'
     needs: format-check
     uses: ./.github/workflows/tests.yml
     with:
-      platform: macos
+      platform: ${{ inputs.platform || 'all' }}
+      package: true
     secrets: inherit
 
-  build:
-    needs: test
-    uses: ./.github/workflows/build-macos.yml
+  android:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'android'
+    needs: format-check
+    uses: ./.github/workflows/build-android.yml
     secrets: inherit

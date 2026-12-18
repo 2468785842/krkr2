@@ -2,10 +2,7 @@
 
 <p align="center">
   <img src="branding/krkr.png" width="224" alt="KrKr2"><br>
-  <a href="https://github.com/2468785842/krkr2/actions/workflows/linux.yml"><img src="https://img.shields.io/github/actions/workflow/status/2468785842/krkr2/linux.yml?branch=main&label=linux&logo=linux&logoColor=white" alt="Linux CI"></a>
-  <a href="https://github.com/2468785842/krkr2/actions/workflows/windows.yml"><img src="https://img.shields.io/github/actions/workflow/status/2468785842/krkr2/windows.yml?branch=main&label=windows" alt="Windows CI"></a>
-  <a href="https://github.com/2468785842/krkr2/actions/workflows/macos.yml"><img src="https://img.shields.io/github/actions/workflow/status/2468785842/krkr2/macos.yml?branch=main&label=macos&logo=apple&logoColor=white" alt="macOS CI"></a>
-  <a href="https://github.com/2468785842/krkr2/actions/workflows/android.yml"><img src="https://img.shields.io/github/actions/workflow/status/2468785842/krkr2/android.yml?branch=main&label=android&logo=android&logoColor=white" alt="Android CI"></a>
+  <a href="https://github.com/2468785842/krkr2/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/2468785842/krkr2/ci.yml?branch=main&label=CI&logo=github&logoColor=white" alt="Native CI"></a>
 </p>
 
 用 C++17 实现的跨平台吉里吉里（T Visual Presenter）游戏运行环境。当前构建使用 SDL3，渲染后端只有 SDL_GPU（CPU 只做命令提交、资源供给与按需读像素）。

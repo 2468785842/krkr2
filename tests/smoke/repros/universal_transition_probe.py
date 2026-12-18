@@ -16,18 +16,18 @@ steps frames over the RPC channel and calls `<layer>.update()` on every frame,
 like the SD probe.
 
 It answers what the unit tests cannot:
-  * pixels: software vs hardware (KRKR2_GPU_COPY=1) must match byte for byte
+  * pixels: independent GPU runs must match byte for byte
     (max_delta=0) in both the engine frame (reference group) and the presented
     window (window group);
   * coverage: the hardware log must announce `[gpu] 接管 UnivTransBlend`,
     `..._d` and `..._a`, and the `[gpu-fallback]` summary must not report
     transSwitch / transVariant / transParam;
-  * determinism: `--repeat N` re-runs each side and requires identical frames.
+  * determinism: `--repeat N` re-runs each capture and requires identical frames.
 
 Coverage caveat: at the default frame count the switch and lerp formulas
 coincide for this fixture's rule values (they all fall inside the soft band), so
 the pixel comparison proves the universal handler ran, the GPU took the method
-over and the result matches software; it does NOT isolate the switch formula
+over and the result is reproducible; it does NOT isolate the switch formula
 from the lerp formula. Those formulas stay covered by the sdlgpu unit tests.
 
     python3 tests/smoke/repros/universal_transition_probe.py \
@@ -147,10 +147,10 @@ def judge(results, comparisons, determinism, require_gpu, max_delta):
     notes = []
     for result in results:
         if "unavailable" in result:
-            notes.append(f"{result['tag']}：不可用（{result['unavailable']}）")
+            failures.append(f"{result['tag']}：不可用（{result['unavailable']}）")
             continue
         if result["tier"] is None:
-            notes.append(
+            failures.append(
                 f"{result['tag']}：没有路径证据（既没有 [gpu] 接管 "
                 f"UnivTransBlend* 行，也不是 software 后端），该次不计入")
             continue
@@ -172,9 +172,10 @@ def judge(results, comparisons, determinism, require_gpu, max_delta):
                     f"{result['tag']}：GPU 接管行缺少 {missing}"
                     f"（实际 {result['takeover']}）")
     if not evidence:
-        failures.append("两侧都没有提供路径证据：无法判断转场是否执行过")
-    if evidence and not comparisons:
-        notes.append("没有跨后端像素对比（只跑一侧，或另一侧不可用）")
+        failures.append("没有可用的路径证据：无法判断转场是否执行过")
+    for kind in KINDS:
+        if kind not in comparisons:
+            failures.append(f"{kind} 缺少独立运行的像素对比")
     if require_gpu and not any(tier == "gpu" for _, tier, _ in evidence):
         failures.append("--require-gpu 生效，但没有任何一侧给出 GPU 接管证据"
                         "（这台机器可能没有可用的 GPU 路径）")
@@ -192,7 +193,9 @@ def judge(results, comparisons, determinism, require_gpu, max_delta):
                 f"over={comparison['over_threshold']}/"
                 f"{comparison['total']} bbox={comparison['bbox']}")
     for name, item in sorted(determinism.items()):
-        if not item["byte_equal"]:
+        if "error" in item:
+            failures.append(f"{name} 重复对比失败：{item['error']}")
+        elif not item["byte_equal"]:
             failures.append(
                 f"重复运行不一致：{name} max_delta={item['max_delta']} "
                 f"over={item['over_threshold']} bbox={item['bbox']}")
@@ -213,7 +216,7 @@ def main(argv=None):
                         help="maximum allowed per-channel delta (this fixture "
                              "is byte-exact by design)")
     parser.add_argument("--repeat", type=int, default=2,
-                        help="runs per side and kind; >1 checks determinism")
+                        help="runs per kind (minimum two for determinism)")
     parser.add_argument("--require-gpu", action="store_true",
                         help="require at least one side to show GPU takeover "
                              "evidence (GPU CI; CPU-only CI is expected to fail)")
@@ -243,51 +246,33 @@ def main(argv=None):
     os.environ["KRKR2_GPU_STATS"] = "1"
 
     methods = set(EXPECTED)
-    # t9：GPU 唯一后端——同一后端跑两遍，跨"侧"对比变成 GPU 重复确定性门限；
-    # 像素门限仍用脚本里的 golden（EXPECTED 接管集合、--max-delta 阈值）。
-    wanted = ("gpu", "gpu-repeat")
+    # GPU 是唯一后端。每种输出独立启动至少两次，所有后续截图与首轮比较。
     untracked_before = repo_untracked()
     results = []
-    for side in wanted:
-        for repeat in range(args.repeat):
-            for kind in KINDS:
-                tag = f"{side}-{kind}-r{repeat + 1}"
-                # 慢环境里 ctest 超时时能看到停在哪一轮；正常输出仍只在收尾打印。
-                print(f"[run] {tag}", file=sys.stderr, flush=True)
-                try:
-                    results.append(run(engine, output_dir, tag, "hardware", kind,
-                                       args.frames, args.seed, methods))
-                except (HeadlessError, OSError) as error:
-                    results.append({"tag": tag, "renderer": "hardware",
-                                    "kind": kind,
-                                    "unavailable": str(error).splitlines()[0]})
-
     comparisons = {}
-    if len(wanted) == 2:
-        for kind in KINDS:
-            left = next((r for r in results
-                         if r["tag"].startswith("gpu-") and r["kind"] == kind
-                         and "screenshot" in r), None)
-            right = next((r for r in results
-                          if r["tag"].startswith("gpu-repeat-")
-                          and r["kind"] == kind and "screenshot" in r), None)
-            if left is not None and right is not None:
-                comparisons[kind] = pixel_diff.compare(
-                    left["screenshot"], right["screenshot"], args.threshold)
-
     determinism = {}
-    for renderer in wanted:
+    first = {}
+    for repeat in range(max(2, args.repeat)):
         for kind in KINDS:
-            shots = [r for r in results
-                     if r["renderer"] == renderer and r["kind"] == kind
-                     and "screenshot" in r]
-            if len(shots) >= 2:
-                item = pixel_diff.compare(shots[0]["screenshot"],
-                                          shots[1]["screenshot"], 0)
-                item["byte_equal"] = (
-                    "error" not in item and item["max_delta"] == 0
-                    and item["over_threshold"] == 0)
-                determinism[f"{renderer}-{kind}"] = item
+            tag = f"gpu-{kind}-r{repeat + 1}"
+            print(f"[run] {tag}", file=sys.stderr, flush=True)
+            try:
+                result = run(engine, output_dir, tag, "hardware", kind,
+                             args.frames, args.seed, methods)
+            except (HeadlessError, OSError) as error:
+                results.append({"tag": tag, "renderer": "hardware",
+                                "kind": kind, "unavailable": str(error)})
+                continue
+            results.append(result)
+            if repeat == 0:
+                first[kind] = result["screenshot"]
+            elif kind in first:
+                item = pixel_diff.compare(first[kind], result["screenshot"],
+                                          args.threshold)
+                if repeat == 1:
+                    comparisons[kind] = item
+                determinism[tag] = dict(item, byte_equal=(
+                    "error" not in item and item["max_delta"] == 0))
 
     failures, evidence, notes = judge(results, comparisons, determinism,
                                       args.require_gpu, args.max_delta)

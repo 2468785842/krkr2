@@ -52,7 +52,7 @@ CMake 只查找依赖，不会根据本仓库清单自动安装。仅安装 `ffm
 本项目使用 `vcpkg/ports/ffmpeg` 中的 FFmpeg 3.3.9 与配套补丁/查找模块，应按清单构建，
 不要直接替换为系统最新版的头文件和库。Linux 还需要 Yasm、Bison、Autoconf/Automake、
 Libtool 和窗口系统开发文件；系统依赖清单写在 `.github/actions/setup-toolchain/action.yml`，
-由 `.github/workflows/build-<平台>.yml` 与 `.github/workflows/tests.yml` 共用。
+由 `.github/workflows/build-android.yml` 与 `.github/workflows/tests.yml` 共用。
 
 macOS 的 `.app` 资源布局、Metal 呈现和 AppKit 接线见 [macOS 桌面宿主](../subsystems/macos-sdl3.md)。
 
@@ -171,15 +171,11 @@ ctest --test-dir out/platform-tests --output-on-failure --no-tests=error
 Linux CI 的原生窗口/对话框 X11 验收脚本（切焦、XTest 虚拟键鼠、窗口外拖动、关闭否决）已移除；
 这些场景不再由公共 CI 覆盖，也不能用 CTest 结果替代物理设备、IME 或窗口交互验收。
 
-桌面 CI 按平台拆成四个入口：`linux.yml`、`windows.yml`、`macos.yml`、`android.yml`，
-每个都在自己的提交里按顺序执行 `format-check` → `test` → `build`，徽章因此能反映单平台状态
-（GitHub 与 shields 都不支持只引用某个 job 的徽章，`workflow_call` 调用也不会产生独立 run，
-所以平台必须各自触发）。测试与构建步骤分别复用在 `tests.yml` 和 `build-<平台>.yml` 里
-（四个平台构建各占一个顶层文件，GitHub 不支持子目录里的可复用工作流）：
-Linux/Windows/macOS 的 `test` 跑 CTest 与脚本验收（Windows 另含原生窗口探针），`build` 只构建和打包、
-不跑任何测试；Android 只有 `format-check` → `build`。
-整套流程可手动触发，例如 `gh workflow run macos.yml --ref dev`；只想跑某一阶段时用
-`gh workflow run tests.yml --ref dev -f platform=linux`。
+推送和 PR 共用 `ci.yml`，通过一次格式检查后并行运行三套桌面作业和 Android 双 ABI 构建。
+桌面作业在 `tests.yml` 内只编译一次 Release，先用 `package_native_runtime.py` 审计并暂存干净的发布包，
+再用同一构建执行全部测试。仅当该平台通过时上传发布包，测试证据在失败时也上传。
+手动分发 `gh workflow run ci.yml --ref dev -f platform=macos` 可选单平台，默认全部。
+只测不打包可用 `gh workflow run tests.yml --ref dev -f platform=linux`。
 Linux job 用 Xvfb 运行 CTest 与 CPU 图像算法探针（不再传 `--renderer`）；
 Windows job 检查原生窗口交互；macOS job 只做构建、CTest 与 CLI 校验，
 窗口与 AppKit 对话框验收仍需本机执行，范围见 [macOS 桌面宿主](../subsystems/macos-sdl3.md)。
@@ -187,6 +183,19 @@ Windows job 检查原生窗口交互；macOS job 只做构建、CTest 与 CLI �
 构建与测试 job 用 vcpkg 自带的 NuGet 二进制缓存（`VCPKG_BINARY_SOURCES` 指向
 GitHub Packages 的 `nuget.pkg.github.com` 源）复用已编译依赖；仓库未配置
 `NUGET_API_KEY` 时整段缓存配置被跳过，直接按源码构建。
+
+PR 只读 NuGet。推送默认读写，桌面 triplet 的小包探测若明确返回计费限额，当前作业改为只读以保留部分命中并避免重复上传。
+仓库变量 `VCPKG_NUGET_MODE` 可设为 `readwrite`、`read` 或 `off`。额度耗尽时可用 `off` 避免等待下载，恢复后再启用。
+此开关只控制二进制源，已有源码下载缓存不变。
+
+有独立 Redis 存储时，在仓库机密 `SCCACHE_REDIS` 中设置受信任的 Redis 连接地址，
+再设置仓库变量 `CI_SCCACHE=true`。只有桌面推送作业会启用 sccache，编译对象不写入 Actions Cache。
+未配置时直接编译。检查作业末尾的 sccache 统计，确认命中率。
+
+`nuget-review.yml` 只输出关联仓库的版本统计。用有读包权限的 gh 账户执行
+`python scripts/nuget_inventory.py "$(gh repo view --json nameWithOwner --jq .nameWithOwner)"`
+可在本地列出复核候选。每包保留最近三个 vcpkg 版本和最近 30 天创建的版本，忽略未关联包和其他仓库。
+创建时间不能证明最近没有使用，清理前还需核对 main、dev 和发布分支各 triplet 使用的 ABI。工具只读。
 
 ## 编译提速的基线
 

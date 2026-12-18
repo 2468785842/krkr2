@@ -3,6 +3,10 @@ name: Tests
 on:
   workflow_call:
     inputs:
+      package:
+        description: Stage Release before tests and publish only on success
+        type: boolean
+        default: false
       platform:
         type: string
         default: all
@@ -54,14 +58,27 @@ jobs:
           triplet: x64-linux
           nuget_api_key: ${{ secrets.NUGET_API_KEY }}
           prefetch_gnu_tools: 'true'
+      - name: Set up sccache for trusted pushes with external storage
+        if: github.event_name == 'push' && vars.CI_SCCACHE == 'true'
+        uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
       - name: Configure and build ordinary application for testing
+        env:
+          SCCACHE_REDIS: ${{ github.event_name == 'push' && vars.CI_SCCACHE == 'true' && secrets.SCCACHE_REDIS || '' }}
         run: |
+          if [[ -n "$SCCACHE_REDIS" ]]; then
+            export CMAKE_C_COMPILER_LAUNCHER=sccache CMAKE_CXX_COMPILER_LAUNCHER=sccache
+          else
+            unset SCCACHE_REDIS
+          fi
           cmake --preset 'linux-release' -DBUILD_TOOLS=OFF -DKRKR2_ENABLE_SCRIPT_SMOKE=ON \
             -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
             -DVCPKG_INSTALLED_DIR="$PWD/out/native-sdk" \
             -DVCPKG_OVERLAY_TRIPLETS="$PWD/out/triplets" \
             -DVCPKG_INSTALL_OPTIONS=--clean-after-build
           cmake --build --preset 'linux-release' --parallel 2
+      - name: Stage audited Release runtime
+        if: inputs.package
+        run: python3 scripts/package_native_runtime.py out/linux/release out/native-packages
       # GPU 是唯一渲染后端：托管 runner 没有 GPU 驱动，整轮 ctest 里的 runtime 用例也会启动
       # 引擎，因此必须在跑测试前装好软件 Vulkan（Mesa lavapipe）并固定 ICD。
       - name: Install software Vulkan (lavapipe) for GPU backend
@@ -90,13 +107,13 @@ jobs:
             echo "::error::expected --require-hardware to fail on software Vulkan"
             exit 1
           fi
-          xvfb-run -a ctest --test-dir out/linux/release -R 'sdlgpu' --output-on-failure --no-tests=error
           # t23/F2：imageops 探针也走 GPU-only（没有 --renderer 选项），放到
           # lavapipe 环境里跑——它与 sdlgpu 用例共用同一台软件 Vulkan 设备。
           xvfb-run -a python3 tests/smoke/repros/imageops_repro.py \
             out/linux/release/bin/krkr2/krkr2 out/native-evidence/imageops
           # GPU 用例在没设备时 SKIP 而不是失败；软件 Vulkan 装好后这里必须是 0。
-          xvfb-run -a ctest --test-dir out/linux/release -R 'sdlgpu' --output-on-failure 2>&1 | tee /tmp/sdlgpu.log
+          set -o pipefail
+          xvfb-run -a ctest --test-dir out/linux/release -R 'sdlgpu' --output-on-failure --no-tests=error 2>&1 | tee /tmp/sdlgpu.log
           if grep -q '\*\*\*Skipped' /tmp/sdlgpu.log; then
             echo "::error::GPU tests were skipped: software Vulkan is not in effect"
             exit 1
@@ -122,6 +139,12 @@ jobs:
             echo "::warning::depth-stencil 用例被跳过：本次运行没有覆盖模板路径（不得写成模板已验收）"
           fi
       - uses: actions/upload-artifact@v4
+        if: success() && inputs.package
+        with:
+          name: linux-release
+          path: out/native-packages/**
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: linux-test-evidence
@@ -146,12 +169,27 @@ jobs:
           triplet: x64-windows-static-md
           nuget_api_key: ${{ secrets.NUGET_API_KEY }}
           cache_downloads: 'false'
+      - name: Set up sccache for trusted pushes with external storage
+        if: github.event_name == 'push' && vars.CI_SCCACHE == 'true'
+        uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
       - name: Configure and build independent Release application for testing
         shell: pwsh
+        env:
+          SCCACHE_REDIS: ${{ github.event_name == 'push' && vars.CI_SCCACHE == 'true' && secrets.SCCACHE_REDIS || '' }}
         run: |
+          if ($env:SCCACHE_REDIS) {
+            $env:CMAKE_C_COMPILER_LAUNCHER = 'sccache'
+            $env:CMAKE_CXX_COMPILER_LAUNCHER = 'sccache'
+          }
           cmake --preset 'windows-release' -DBUILD_TOOLS=OFF -DKRKR2_ENABLE_SCRIPT_SMOKE=ON "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_OVERLAY_TRIPLETS=$env:GITHUB_WORKSPACE/out/triplets" -DVCPKG_INSTALL_OPTIONS=--clean-after-build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build --preset 'windows-release' --parallel 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Stage audited Release runtime
+        if: inputs.package
+        shell: pwsh
+        run: |
+          python scripts/package_native_runtime.py out/windows/release out/native-packages
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # GPU 用例在没有可用 SDL_GPU 设备时会 SKIP 而不是失败（本机无 GPU 的
       # 开发者仍要能跑其余测试），所以下面两步只是让"没测到 GPU"在每次运行里
@@ -292,6 +330,12 @@ jobs:
         run: |
           Remove-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers' -Name $env:KRKR2_TEST_REGISTERED_ICD -ErrorAction Stop
       - uses: actions/upload-artifact@v4
+        if: success() && inputs.package
+        with:
+          name: windows-release
+          path: out/native-packages/**
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: windows-test-evidence
@@ -314,8 +358,18 @@ jobs:
           vcpkg_root: ${{ github.workspace }}/out/vcpkg-tool
           triplet: arm64-osx
           nuget_api_key: ${{ secrets.NUGET_API_KEY }}
+      - name: Set up sccache for trusted pushes with external storage
+        if: github.event_name == 'push' && vars.CI_SCCACHE == 'true'
+        uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
       - name: Configure and build ordinary application for testing
+        env:
+          SCCACHE_REDIS: ${{ github.event_name == 'push' && vars.CI_SCCACHE == 'true' && secrets.SCCACHE_REDIS || '' }}
         run: |
+          if [[ -n "$SCCACHE_REDIS" ]]; then
+            export CMAKE_C_COMPILER_LAUNCHER=sccache CMAKE_CXX_COMPILER_LAUNCHER=sccache
+          else
+            unset SCCACHE_REDIS
+          fi
           cmake --preset 'macos-release' -DBUILD_TOOLS=OFF -DKRKR2_ENABLE_SCRIPT_SMOKE=ON \
             -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
             -DVCPKG_TARGET_TRIPLET=arm64-osx \
@@ -323,11 +377,20 @@ jobs:
             -DVCPKG_OVERLAY_TRIPLETS="$PWD/out/triplets" \
             -DVCPKG_INSTALL_OPTIONS=--clean-after-build
           cmake --build --preset 'macos-release' --parallel 2
+      - name: Stage audited Release runtime
+        if: inputs.package
+        run: python3 scripts/package_native_runtime.py out/macos/release out/native-packages
       - name: Run unit and script contracts
         run: |
           ctest --test-dir out/macos/release -N
           ctest --test-dir out/macos/release --output-on-failure --no-tests=error
           python3 tests/smoke/core/cli_smoke.py out/macos/release/bin/krkr2/krkr2.app/Contents/MacOS/krkr2
+      - uses: actions/upload-artifact@v4
+        if: success() && inputs.package
+        with:
+          name: macos-release
+          path: out/native-packages/**
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:

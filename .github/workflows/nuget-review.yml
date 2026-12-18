@@ -1,0 +1,22 @@
+name: NuGet version review
+on:
+  push:
+    branches: [dev]
+    paths: [scripts/nuget_inventory.py]
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: read
+jobs:
+  inventory:
+    if: github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Count versions for manual review without publishing package names
+        env:
+          GH_TOKEN: ${{ secrets.NUGET_API_KEY || github.token }}
+        run: python3 scripts/nuget_inventory.py "$GITHUB_REPOSITORY" --summary
