@@ -1,0 +1,11 @@
+[package]
+name = "krkr-launcher"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+launcher-core = { path = "../core" }
+gpui = { version = "0.2.2", features = ["runtime_shaders"] }
+rfd = "0.15"
+directories = "6"

@@ -1,3 +1,4 @@
+#include "launch/LauncherEvents.h"
 #include "TVPPlatform.h"
 #include "tjsCommHead.h"
 
@@ -359,15 +360,19 @@ bool tTVPApplication::StartApplication(ttstr path) {
         // start image load thread
         image_load_thread_->Resume();
 
-        TVPInitializeStartupScript();
+        krkr::launch::Event("storage_ready");
+        TVPInitializeStartupScript(
+            [] { krkr::launch::Event("script_started"); });
         _project_startup = true;
     } catch(const EAbort &) {
         // nothing to do
     } catch(const Exception &exception) {
+        krkr::launch::Event("error");
         TVPOnError();
         if(!TVPSystemUninitCalled)
             ShowException(exception.what());
     } catch(const TJS::eTJSScriptError &e) {
+        krkr::launch::Event("error");
         TVPOnError();
         if(!TVPSystemUninitCalled) {
             ttstr msg;
@@ -389,6 +394,7 @@ bool tTVPApplication::StartApplication(ttstr path) {
             ShowException(msg);
         }
     } catch(const TJS::eTJS &e) {
+        krkr::launch::Event("error");
         TVPOnError();
         if(!TVPSystemUninitCalled)
             ShowException(e.getMessage());
@@ -542,10 +548,12 @@ void tTVPApplication::Run() {
         // nothing to do
 #if !(defined(_MSC_VER) && defined(_DEBUG))
     } catch(const Exception &exception) {
+        krkr::launch::Event("error");
         TVPOnError();
         if(!TVPSystemUninitCalled)
             ShowException(exception.what());
     } catch(const TJS::eTJSScriptError &e) {
+        krkr::launch::Event("error");
         TVPOnError();
         if(!TVPSystemUninitCalled) {
             ttstr msg;
@@ -567,6 +575,7 @@ void tTVPApplication::Run() {
             ShowException(msg);
         }
     } catch(const TJS::eTJS &e) {
+        krkr::launch::Event("error");
         TVPOnError();
         if(!TVPSystemUninitCalled)
             ShowException(e.getMessage());
@@ -624,6 +633,8 @@ void tTVPApplication::HandleIdle(MSG &) {
 #endif
 void tTVPApplication::SetTitle(const ttstr &caption) {
     title_ = caption;
+    if(caption != TVPKirikiri)
+        krkr::launch::Title(caption.AsU8String());
 #if 0
 	if( windows_list_.size() > 0 ) {
 		windows_list_[0]->SetCaption( caption );

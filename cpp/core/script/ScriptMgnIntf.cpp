@@ -870,7 +870,7 @@ void TVPOpenPatchLibUrl();
 //---------------------------------------------------------------------------
 // TVPExecuteStartupScript
 //---------------------------------------------------------------------------
-void TVPExecuteStartupScript() {
+void TVPExecuteStartupScript(void (*onStart)()) {
     ttstr strPatchError;
     try {
         ttstr patch = TVPGetAppPath() + "patch.tjs";
@@ -922,6 +922,10 @@ void TVPExecuteStartupScript() {
         try {
             iTJSTextReadStream *stream = TVPCreateTextStreamForRead(place, "");
             stream->Destruct();
+            if(onStart) {
+                onStart();
+                onStart = nullptr;
+            }
             TVPExecuteStorage(TVPStartupScriptName);
             TVPStartupSuccess = true;
         } catch(...) {
@@ -972,6 +976,10 @@ void TVPExecuteStartupScript() {
         if(!TVPStartupSuccess) {
             // try direct execute initialize.tjs to compatible for
             // some patch
+            if(onStart) {
+                onStart();
+                onStart = nullptr;
+            }
             TVPExecuteStorage(TJS_W("system/Initialize.tjs"));
             TVPStartupSuccess = true;
         }
@@ -1319,10 +1327,10 @@ void TVPShowScriptException(eTJSScriptError &e) {
 //---------------------------------------------------------------------------
 // TVPInitializeStartupScript
 //---------------------------------------------------------------------------
-void TVPInitializeStartupScript() {
+void TVPInitializeStartupScript(void (*onStart)()) {
     TVPStartObjectHashMap();
 
-    TVPExecuteStartupScript();
+    TVPExecuteStartupScript(onStart);
     if(TVPTerminateOnNoWindowStartup && TVPGetWindowCount() == 0) {
         // no window is created and main window is invisible
         Application->Terminate();

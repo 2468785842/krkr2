@@ -7,4 +7,7 @@ if(TARGET krkr2)
     add_test(NAME launch_cli_smoke
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/smoke/core/cli_smoke.py $<TARGET_FILE:krkr2>)
     set_tests_properties(launch_cli_smoke PROPERTIES TIMEOUT 180)
+    add_test(NAME launcher_probe_smoke
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/smoke/core/launcher_probe.py $<TARGET_FILE:krkr2>)
+    set_tests_properties(launcher_probe_smoke PROPERTIES TIMEOUT 180)
 endif()

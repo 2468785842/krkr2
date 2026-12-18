@@ -241,3 +241,23 @@ TEST_CASE("desktop log options validate rotation and enable capture",
           "--log-max-size=foo", "--export-logs=game.xp3" })
         REQUIRE_THROWS_AS(Parse({ arg }), std::invalid_argument);
 }
+
+TEST_CASE("desktop launcher modes preserve realtime defaults", "[launch]") {
+    auto events = Parse({ "--game", "fixture", "--launcher-events=stdio" });
+    REQUIRE(events.launch.launcherEvents);
+    CHECK_FALSE(events.run.control);
+    CHECK_FALSE(events.run.virtualClock);
+    CHECK_FALSE(events.run.headless);
+    CHECK(Parse({ "--game", "fixture", "--probe" }).launch.probe);
+    CHECK(Parse({ "--game", "fixture", "--probe-image=2" }).launch.probeImage ==
+          2);
+    for(auto mode : { "--rpc=stdio", "--launcher-events=stdio", "--headless",
+                      "--seed=1", "--probe-image=1" })
+        CHECK_THROWS_AS(Parse({ "--game", "fixture", "--probe", mode }),
+                        std::invalid_argument);
+    CHECK_THROWS_AS(Parse({ "--game", "fixture", "--launcher-events=stdio",
+                            "--rpc=stdio" }),
+                    std::invalid_argument);
+    CHECK_THROWS_AS(Parse({ "--game", "fixture", "--probe-image=10" }),
+                    std::invalid_argument);
+}

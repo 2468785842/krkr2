@@ -1,0 +1,587 @@
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    fs::{self, File},
+    io::{Read, Seek, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use uuid::Uuid;
+use wait_timeout::ChildExt;
+mod artwork;
+mod run;
+pub use run::Session;
+pub use uuid::Uuid as Id;
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+#[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Title {
+    pub custom: Option<String>,
+    pub runtime: Option<String>,
+    pub detected: Option<String>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Game {
+    pub id: Uuid,
+    pub path: PathBuf,
+    #[serde(default)]
+    pub entry: Option<String>,
+    #[serde(default)]
+    pub title: Title,
+    #[serde(default)]
+    pub favorite: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_slot: Option<usize>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub added_at: u64,
+    #[serde(default)]
+    pub last_played: Option<u64>,
+    #[serde(default)]
+    pub play_time_seconds: u64,
+    #[serde(default)]
+    pub play_count: u64,
+    #[serde(default)]
+    pub last_status: Option<String>,
+    #[serde(default)]
+    pub fingerprint: Value,
+    #[serde(default)]
+    pub probe: Value,
+    #[serde(default)]
+    pub missing: bool,
+    #[serde(default)]
+    pub history: Vec<Value>,
+    #[serde(flatten)]
+    extra: HashMap<String, Value>,
+}
+impl Game {
+    pub fn display_title(&self) -> String {
+        [
+            &self.title.custom,
+            &self.title.runtime,
+            &self.title.detected,
+        ]
+        .into_iter()
+        .flatten()
+        .find(|s| !s.trim().is_empty())
+        .cloned()
+        .unwrap_or_else(|| {
+            self.path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        })
+    }
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct GameLibrary {
+    pub version: u32,
+    #[serde(default)]
+    pub games: Vec<Game>,
+    #[serde(default)]
+    pub folders: Vec<PathBuf>,
+    #[serde(flatten)]
+    extra: HashMap<String, Value>,
+}
+impl GameLibrary {
+    pub fn search(&self, key: &str) -> Vec<&Game> {
+        let key = key.to_lowercase();
+        self.games
+            .iter()
+            .filter(|g| g.display_title().to_lowercase().contains(&key))
+            .collect()
+    }
+    pub fn favorites(&self) -> Vec<&Game> {
+        self.games.iter().filter(|g| g.favorite).collect()
+    }
+    pub fn recent(&self) -> Vec<&Game> {
+        let mut games: Vec<_> = self
+            .games
+            .iter()
+            .filter(|g| g.last_played.is_some())
+            .collect();
+        games.sort_by_key(|g| std::cmp::Reverse(g.last_played));
+        games
+    }
+    fn validate(&self) -> Result<()> {
+        ensure!(self.version == 1, "unsupported library version");
+        let mut ids = HashSet::new();
+        let mut paths = HashSet::new();
+        for g in &self.games {
+            ensure!(
+                ids.insert(g.id) && g.path.is_absolute() && paths.insert(&g.path),
+                "invalid installation"
+            )
+        }
+        Ok(())
+    }
+}
+pub trait LibraryStorage {
+    fn load(&self) -> Result<GameLibrary>;
+    fn save(&mut self, data: &GameLibrary) -> Result<()>;
+}
+fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    let parent = path.parent().context("missing parent")?;
+    fs::create_dir_all(parent)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    tmp.write_all(bytes)?;
+    tmp.flush()?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path)?;
+    #[cfg(unix)]
+    File::open(parent)?.sync_all()?;
+    Ok(())
+}
+pub struct JsonStorage {
+    root: PathBuf,
+    _lock: File,
+}
+impl JsonStorage {
+    pub fn open(root: PathBuf) -> Result<Self> {
+        fs::create_dir_all(&root)?;
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(root.join("library.lock"))?;
+        lock.try_lock().context("library already open")?;
+        let store = Self { root, _lock: lock };
+        if let Some((_, bytes, false)) = store.valid()? {
+            atomic(&store.root.join("library.json"), &bytes)?;
+        }
+        Ok(store)
+    }
+    fn valid(&self) -> Result<Option<(GameLibrary, Vec<u8>, bool)>> {
+        let mut damaged = false;
+        for name in ["library.json", "library.json.bak"] {
+            let path = self.root.join(name);
+            if !path.try_exists()? {
+                continue;
+            }
+            let bytes = fs::read(path)?;
+            if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
+                if let Some(version) = value.get("version") {
+                    ensure!(version == 1, "unsupported library version")
+                }
+                if let Ok(data) = serde_json::from_value::<GameLibrary>(value)
+                    && data.validate().is_ok()
+                {
+                    return Ok(Some((data, bytes, name == "library.json")));
+                }
+            }
+            damaged = true;
+        }
+        ensure!(!damaged, "library damaged; restore a valid backup");
+        Ok(None)
+    }
+}
+impl LibraryStorage for JsonStorage {
+    fn load(&self) -> Result<GameLibrary> {
+        Ok(self.valid()?.map(|x| x.0).unwrap_or(GameLibrary {
+            version: 1,
+            games: vec![],
+            folders: vec![],
+            extra: HashMap::new(),
+        }))
+    }
+    fn save(&mut self, data: &GameLibrary) -> Result<()> {
+        data.validate()?;
+        let bytes = serde_json::to_vec_pretty(data)?;
+        match self.valid()? {
+            Some((_, old, true)) => atomic(&self.root.join("library.json.bak"), &old)?,
+            None => atomic(&self.root.join("library.json.bak"), &bytes)?,
+            _ => {}
+        }
+        atomic(&self.root.join("library.json"), &bytes)
+    }
+}
+pub struct Store {
+    disk: JsonStorage,
+    library: GameLibrary,
+    engine: PathBuf,
+    by_id: HashMap<Uuid, usize>,
+    by_path: HashMap<PathBuf, Uuid>,
+}
+impl Store {
+    pub fn open(root: PathBuf, engine: PathBuf) -> Result<Self> {
+        ensure!(engine.is_absolute() && engine.is_file(), "engine missing");
+        let disk = JsonStorage::open(root)?;
+        let library = disk.load()?;
+        let mut store = Self {
+            disk,
+            library,
+            engine,
+            by_id: HashMap::new(),
+            by_path: HashMap::new(),
+        };
+        let mut changed = false;
+        for (i, g) in store.library.games.iter_mut().enumerate() {
+            store.by_id.insert(g.id, i);
+            store.by_path.insert(g.path.clone(), g.id);
+            if g.last_status.as_deref() == Some("running") {
+                changed = true;
+                g.last_status = Some("interrupted".into());
+                if let Some(run) = g.history.last_mut().filter(|r| r.is_object()) {
+                    run["status"] = json!("interrupted")
+                }
+            }
+        }
+        if changed {
+            store.disk.save(&store.library)?
+        }
+        Ok(store)
+    }
+    pub fn favorites_only(&self) -> Result<bool> {
+        let path = self.disk.root.join("settings.json");
+        if !path.try_exists()? {
+            return Ok(false);
+        }
+        let value: Value = serde_json::from_reader(File::open(path)?)?;
+        ensure!(value["version"] == 1, "unsupported settings version");
+        Ok(value["favorites_only"].as_bool().unwrap_or(false))
+    }
+    pub fn set_favorites_only(&mut self, enabled: bool) -> Result<()> {
+        self.favorites_only()?;
+        let path = self.disk.root.join("settings.json");
+        let mut value: Value = if path.try_exists()? {
+            serde_json::from_reader(File::open(&path)?)?
+        } else {
+            json!({"version":1})
+        };
+        value["favorites_only"] = json!(enabled);
+        atomic(&path, &serde_json::to_vec_pretty(&value)?)
+    }
+    pub fn library(&self) -> &GameLibrary {
+        &self.library
+    }
+    pub fn edit(&mut self, id: Uuid, change: impl FnOnce(&mut Game)) -> Result<()> {
+        let i = *self.by_id.get(&id).context("missing game")?;
+        let mut next = self.library.clone();
+        change(&mut next.games[i]);
+        ensure!(
+            next.games[i].id == id && next.games[i].path == self.library.games[i].path,
+            "identity change"
+        );
+        self.disk.save(&next)?;
+        self.library = next;
+        Ok(())
+    }
+    pub fn remove(&mut self, id: Uuid) -> Result<()> {
+        let mut next = self.library.clone();
+        next.games.retain(|g| g.id != id);
+        self.replace(next)
+    }
+    fn replace(&mut self, next: GameLibrary) -> Result<()> {
+        if serde_json::to_value(&next)? == serde_json::to_value(&self.library)? {
+            return Ok(());
+        }
+        self.disk.save(&next)?;
+        self.by_id.clear();
+        self.by_path.clear();
+        for (i, g) in next.games.iter().enumerate() {
+            self.by_id.insert(g.id, i);
+            self.by_path.insert(g.path.clone(), g.id);
+        }
+        self.library = next;
+        Ok(())
+    }
+    pub fn relocate(&mut self, id: Uuid, path: &Path) -> Result<()> {
+        let path = path.canonicalize()?;
+        let mut next = self.library.clone();
+        let g = &mut next.games[*self.by_id.get(&id).context("missing game")?];
+        g.path = path;
+        g.missing = false;
+        g.probe = Value::Null;
+        g.entry = None;
+        g.fingerprint = Value::Null;
+        g.title.detected = None;
+        self.replace(next)
+    }
+    pub fn scan(
+        &mut self,
+        root: &Path,
+        force: bool,
+        manual: bool,
+        cancel: &AtomicBool,
+        progress: impl Fn(usize, usize),
+    ) -> Result<usize> {
+        ensure!(!root.is_symlink(), "symlink");
+        let root = root.canonicalize()?;
+        let mut todo = vec![root.clone()];
+        let mut paths = vec![];
+        while let Some(dir) = todo.pop() {
+            ensure!(!cancel.load(Ordering::Relaxed), "cancelled");
+            if manual || dir.is_file() {
+                paths.push(dir);
+                continue;
+            }
+            let mut children = vec![];
+            let mut hit = false;
+            for item in fs::read_dir(&dir)? {
+                ensure!(!cancel.load(Ordering::Relaxed), "cancelled");
+                let item = item?;
+                let ty = item.file_type()?;
+                let name = item.file_name().to_string_lossy().to_lowercase();
+                if ty.is_dir()
+                    && !matches!(
+                        name.as_str(),
+                        "cache" | "savedata" | "save" | "launcher-data" | ".git"
+                    )
+                {
+                    children.push(item.path())
+                }
+                if ty.is_file() && matches!(name.as_str(), "startup.tjs" | "data.xp3") {
+                    hit = true
+                }
+            }
+            if hit {
+                paths.push(dir.clone());
+                children.retain(|p| !p.file_name().unwrap().eq_ignore_ascii_case("data"))
+            }
+            todo.extend(children);
+        }
+        paths.sort();
+        let mut next = self.library.clone();
+        if !manual && root.is_dir() && !next.folders.contains(&root) {
+            next.folders.push(root.clone());
+        }
+        let mut calls = 0;
+        let seen: HashSet<_> = paths.iter().collect();
+        for g in &mut next.games {
+            if !manual
+                && g.path.starts_with(&root)
+                && !seen.contains(&g.path)
+                && (!g.path.try_exists()? || g.path.is_dir())
+            {
+                g.missing = true
+            }
+        }
+        for (batch, chunk) in paths.chunks(2).enumerate() {
+            progress(batch * 2, paths.len());
+            let results = std::thread::scope(|scope| {
+                let tasks: Vec<_> = chunk
+                    .iter()
+                    .map(|path| {
+                        let id = self.by_path.get(path).copied().unwrap_or_else(Uuid::new_v4);
+                        let cache = self.disk.root.join(format!("cache/probes/{id}.json"));
+                        let engine = &self.engine;
+                        scope.spawn(move || (id, probe(engine, path, &cache, force, cancel)))
+                    })
+                    .collect();
+                tasks
+                    .into_iter()
+                    .map(|t| t.join().map_err(|_| anyhow::anyhow!("probe panic")))
+                    .collect::<Result<Vec<_>>>()
+            })?;
+            for (path, (id, response)) in chunk.iter().zip(results) {
+                let (result, called) = response.unwrap_or_else(|e| {
+                    (
+                        json!({"v":1,"status":"failed","warnings":[e.to_string()],"evidence":[]}),
+                        true,
+                    )
+                });
+                calls += usize::from(called);
+                let game = if let Some(i) = self.by_id.get(&id) {
+                    &mut next.games[*i]
+                } else {
+                    next.games.push(serde_json::from_value(
+                        json!({"id":id,"path":path,"added_at":now()}),
+                    )?);
+                    next.games.last_mut().unwrap()
+                };
+                if result["status"] == "failed" {
+                    game.probe = result;
+                    continue;
+                }
+                game.entry = result["target"].as_str().map(String::from);
+                game.title.detected = result["metadata"]["title"].as_str().map(String::from);
+                game.fingerprint = result["fingerprint"].clone();
+                game.probe = result;
+                game.missing = false;
+                if let Err(e) = self.thumbnail(game, called, cancel) {
+                    game.probe["warnings"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(json!(e.to_string()));
+                }
+            }
+        }
+        ensure!(!cancel.load(Ordering::Relaxed), "cancelled");
+        progress(paths.len(), paths.len());
+        self.replace(next)?;
+        Ok(calls)
+    }
+}
+fn stamp(path: &Path) -> Result<Value> {
+    let mut list = vec![];
+    let record = |p: &Path| -> Result<Value> {
+        let m = p.symlink_metadata()?;
+        Ok(json!([p, m.len(), m.modified()?]))
+    };
+    if path.is_file() {
+        list.push(record(path)?)
+    }
+    let dir = if path.is_dir() {
+        path
+    } else {
+        path.parent().context("missing parent")?
+    };
+    {
+        for item in fs::read_dir(dir)? {
+            let p = item?.path();
+            let n = p.file_name().unwrap().to_string_lossy().to_lowercase();
+            if matches!(n.as_str(), "startup.tjs" | "config.tjs" | "data.xp3")
+                || n.starts_with("patch")
+            {
+                list.push(record(&p)?)
+            }
+        }
+    }
+    for p in artwork::loose_images(dir)? {
+        list.push(record(&p)?);
+    }
+    if path.is_dir() && !path.join("system").is_symlink() {
+        for n in ["system/Config.tjs", "system/config.tjs"] {
+            let p = path.join(n);
+            if p.is_file() {
+                list.push(record(&p)?)
+            }
+        }
+    }
+    list.sort_by_cached_key(Value::to_string);
+    Ok(json!([2, path, list]))
+}
+fn probe(
+    engine: &Path,
+    path: &Path,
+    cache: &Path,
+    force: bool,
+    cancel: &AtomicBool,
+) -> Result<(Value, bool)> {
+    let key = json!([
+        3,
+        stamp(path)?,
+        engine.metadata()?.modified()?,
+        std::env::var("KRKR2_XP3_PROTECTED").as_deref() == Ok("reject")
+    ]);
+    if !force
+        && let Ok(bytes) = fs::read(cache)
+        && let Ok(v) = serde_json::from_slice::<Value>(&bytes)
+        && v["key"] == key
+        && valid_probe(&v["result"])
+    {
+        return Ok((v["result"].clone(), false));
+    }
+    let mut output = tempfile::tempfile()?;
+    invoke(engine, path, "--probe", &output, cancel)?;
+    ensure!(output.metadata()?.len() <= 65536, "oversized probe");
+    output.rewind()?;
+    let result: Value = serde_json::from_reader(output)?;
+    ensure!(valid_probe(&result), "invalid probe protocol");
+    if !result["warnings"].as_array().unwrap().iter().any(|w| {
+        matches!(
+            w.as_str(),
+            Some("timeout" | "cancelled" | "unreadable" | "permission_denied")
+        )
+    }) {
+        atomic(
+            cache,
+            &serde_json::to_vec(&json!({"key":key,"result":result}))?,
+        )?;
+    }
+    Ok((result, true))
+}
+fn invoke(
+    engine: &Path,
+    path: &Path,
+    mode: &str,
+    output: &File,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    ensure!(!cancel.load(Ordering::Relaxed), "cancelled");
+    let mut child = Command::new(engine)
+        .arg("--game")
+        .arg(path)
+        .arg(mode)
+        .stdout(output.try_clone()?)
+        .stderr(Stdio::null())
+        .spawn()?;
+    let start = Instant::now();
+    loop {
+        if cancel.load(Ordering::Relaxed) || start.elapsed() > Duration::from_secs(10) {
+            let _ = child.kill();
+            child.wait()?;
+            anyhow::bail!("cancelled or timed out")
+        }
+        if let Some(status) = child.wait_timeout(Duration::from_millis(40))? {
+            ensure!(status.success(), "probe failed");
+            break;
+        }
+    }
+    Ok(())
+}
+fn valid_probe(v: &Value) -> bool {
+    v["v"] == 1
+        && matches!(
+            v["status"].as_str(),
+            Some("confirmed" | "probable" | "invalid" | "unknown")
+        )
+        && v["warnings"].is_array()
+        && v["evidence"].is_array()
+}
+
+impl Store {
+    fn config(&self, id: Uuid) -> Result<Value> {
+        ensure!(self.by_id.contains_key(&id), "missing game");
+        let path = self.disk.root.join(format!("games/{id}/config.json"));
+        if !path.try_exists()? {
+            return Ok(json!({"version":1}));
+        }
+        let value: Value = serde_json::from_reader(File::open(path)?)?;
+        ensure!(value["version"] == 1, "unsupported game config");
+        Ok(value)
+    }
+    pub fn confirm_playable(&mut self, id: Uuid, confirmed: bool) -> Result<()> {
+        let mut config = self.config(id)?;
+        let g = &self.library.games[self.by_id[&id]];
+        config["playable"] = json!(confirmed);
+        config["engine_version"] = g
+            .history
+            .last()
+            .map(|r| r["version"].clone())
+            .unwrap_or_default();
+        config["fingerprint"] = g.fingerprint.clone();
+        atomic(
+            &self.disk.root.join(format!("games/{id}/config.json")),
+            &serde_json::to_vec_pretty(&config)?,
+        )
+    }
+    pub fn playability(&self, id: Uuid) -> Result<&'static str> {
+        let config = self.config(id)?;
+        let g = &self.library.games[self.by_id[&id]];
+        if config["playable"] != true {
+            return Ok("未确认");
+        }
+        if config["fingerprint"] != g.fingerprint
+            || g.history
+                .last()
+                .is_some_and(|r| r["version"] != config["engine_version"])
+        {
+            return Ok("版本变化，待重验");
+        }
+        Ok("已确认可玩")
+    }
+}

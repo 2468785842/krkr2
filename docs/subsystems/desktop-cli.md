@@ -3,6 +3,8 @@
 Windows/Linux/macOS 默认使用 SDL3。Android 设置页共用同一份 CLI 参数 schema。
 旧 Cocos 宿主与游戏管理界面已删除，脚本菜单及对话框使用原生平台服务。
 
+静态扫描 `--probe`、候选图 `--probe-image=ID` 和实时事件 `--launcher-events=stdio` 见[离线启动器](offline-launcher.md)。
+
 ## 使用
 
 ```sh

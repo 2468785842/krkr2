@@ -1,3 +1,4 @@
+#include "launch/LauncherEvents.h"
 #include "TVPPlatform.h"
 #include "SdlHost.h"
 #include "SdlGamepads.h"
@@ -866,6 +867,8 @@ namespace krkr::sdl {
             const char *GetCaption() override { return caption.c_str(); }
             void SetCaption(const std::string &value) override {
                 check(SDL_SetWindowTitle(window.get(), value.c_str()));
+                if(Main())
+                    krkr::launch::Title(value);
                 caption = value;
             }
             void SetWidth(tjs_int w) override { SetSize(w, height); }
@@ -1250,6 +1253,8 @@ namespace krkr::sdl {
                         SetVisible(false);
                         return;
                     }
+                    if(!programClosing && Main())
+                        krkr::launch::Event("user_close");
                     auto *owner = native->GetOwnerNoAddRef();
                     owner->Invalidate(0, nullptr, nullptr, owner);
                 }
@@ -1513,6 +1518,7 @@ namespace krkr::sdl {
                 }
                 if(swap) {
                     check(SDL_RenderPresent(renderer.get()));
+                    ReportFrame();
                     if(showFps)
                         ++framesPresented;
                 }
@@ -1706,6 +1712,13 @@ namespace krkr::sdl {
             // 一帧开始前等上一帧的呈现提交完成。
             void RetirePresent() { RetireGpuFrame(); }
 
+            bool reportedFrame = false;
+            void ReportFrame() {
+                if(!reportedFrame && Main()) {
+                    reportedFrame = true;
+                    krkr::launch::Event("first_frame");
+                }
+            }
             // 等上一帧的 GPU 提交完成。覆盖 GPU 纹理内容、替换/释放纹理，或
             // 松开引擎给的源纹理之前都要先调用；没有在途帧时是空操作。
             bool RetireGpuFrame() {
@@ -1718,6 +1731,8 @@ namespace krkr::sdl {
                     return false;
                 const bool done = SDL_WaitForGPUFences(dev, true, &pending, 1);
                 SDL_ReleaseGPUFence(dev, pending);
+                if(done)
+                    ReportFrame();
                 return done;
             }
 

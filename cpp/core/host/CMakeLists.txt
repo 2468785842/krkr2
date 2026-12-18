@@ -16,6 +16,9 @@ add_library(${PROJECT_NAME} STATIC
     platform/DialogBackend.cpp
     platform/ClipboardBackend.cpp
     app/SystemControl.cpp
+    launch/GameProbe.cpp
+    launch/ProbeTitle.cpp
+    launch/LauncherEvents.cpp
     launch/DesktopLaunch.cpp
     control/ControlChannel.cpp
     control/ControlCommands.cpp
@@ -178,6 +181,11 @@ if(Git_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
 endif()
 set_source_files_properties(launch/DesktopLaunch.cpp PROPERTIES COMPILE_DEFINITIONS
     "KRKR2_LOG_BUILD=\"$<CONFIG>\";KRKR2_LOG_ARCH=\"${CMAKE_SYSTEM_PROCESSOR}\";KRKR2_LOG_REVISION=\"${log_revision}\"")
+find_package(ZLIB REQUIRED)
+find_package(Boost COMPONENTS locale REQUIRED NO_MODULE)
+find_path(PICOSHA2_INCLUDE_DIR picosha2.h REQUIRED)
+target_include_directories(${PROJECT_NAME} PRIVATE ${PICOSHA2_INCLUDE_DIR})
+target_link_libraries(${PROJECT_NAME} PRIVATE ZLIB::ZLIB Boost::locale)
 find_package(nlohmann_json CONFIG REQUIRED)
 target_link_libraries(${PROJECT_NAME} PRIVATE nlohmann_json::nlohmann_json)
 krkr2_target_link_foundation(${PROJECT_NAME} PUBLIC)

@@ -77,7 +77,7 @@ TJS_EXP_FUNC_DEF(void, TVPExecuteBytecode,
                   tTJSVariant *result = nullptr,
                   const tjs_char *name = nullptr));
 
-extern void TVPExecuteStartupScript();
+extern void TVPExecuteStartupScript(void (*onStart)() = nullptr);
 
 TJS_EXP_FUNC_DEF(void, TVPCreateMessageMapFile, (const ttstr &filename));
 
@@ -111,7 +111,7 @@ extern bool TVPProcessUnhandledException(eTJS &e);
 //---------------------------------------------------------------------------
 // TVPInitializeStartupScript
 //---------------------------------------------------------------------------
-extern void TVPInitializeStartupScript();
+extern void TVPInitializeStartupScript(void (*onStart)() = nullptr);
 
 extern bool TVPCheckProcessLog();
 

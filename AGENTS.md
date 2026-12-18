@@ -22,6 +22,7 @@ KrKr2 是 C++17 的跨平台吉里吉里运行环境。项目概览见[中文 RE
 | `platforms/` | Windows/Linux/macOS/Android 启动与打包 |
 | `cpp/third_party/` | 随仓库编译的第三方源码（当前为 libbpg） |
 | `vcpkg/` · `cmake/` | overlay ports、平台依赖与构建辅助 |
+| `launcher/` | 桌面 GPUI 与 Rust 游戏库、扫描和子进程管理，见[离线启动器](docs/subsystems/offline-launcher.md) |
 | `tests/` · `tools/` | `tests/unit`（Catch2、语料与共享 helper）、`tests/smoke`（回归与探针）、`tests/python/smoke`（Python 单测）；`tools/` 为验证工具，入口见 [tests/README.md](tests/README.md)、[tools/README.md](tools/README.md) |
 
 目录与模块依赖的细节见[当前架构](docs/architecture.md)。

@@ -1,5 +1,7 @@
 #include "DesktopLaunch.h"
 #include "LaunchTarget.h"
+#include "GameProbe.h"
+#include "LauncherEvents.h"
 #include "cli/LaunchParser.h"
 
 #include "tjsCommHead.h"
@@ -15,6 +17,10 @@
 #include "tjsString.h"
 
 #include <cstdio>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 #include <exception>
 #include <filesystem>
 #include <memory>
@@ -35,6 +41,8 @@ namespace krkr::launch {
         std::shared_ptr<const settings::Settings> desktopSettings;
 
         void fail(const std::string &message) {
+            Event("error");
+            FinishEvents();
             exitCode = 2;
             launchError = message;
             std::fprintf(stderr, "krkr2: %s\n", message.c_str());
@@ -66,10 +74,30 @@ namespace krkr::launch {
                 std::fputs(Usage(), stderr);
                 return exitCode;
             }
-            // Archive validation below logs, and control mode owns stdout from
-            // here on. Redirect before anything can write a startup line.
-            if(options.run.control)
+            // 探测在设置、服务和归档挂载之前返回。
+            if(options.launch.probe) {
+                std::string entry = "startup.tjs";
+                for(const auto &option : options.launch.engineOptions)
+                    if(option.name == "-startup")
+                        entry = option.value;
+                auto image = options.launch.probeImage;
+                auto output = Probe(*options.launch.game, entry, {}, image);
+                if(image) {
+#ifdef _WIN32
+                    _setmode(_fileno(stdout), _O_BINARY);
+#endif
+                    if(output.empty() ||
+                       std::fwrite(output.data(), 1, output.size(), stdout) !=
+                           output.size())
+                        return 2;
+                } else
+                    std::puts(output.c_str());
+                return 0;
+            }
+            if(options.run.control || options.launch.launcherEvents)
                 TVPRedirectLogsToStderr();
+            if(options.launch.launcherEvents)
+                StartEvents(TVPGetVersionString().AsU8String());
             target = ResolveTarget(*options.launch.game).generic_u8string();
             desktopSettings =
                 std::make_shared<const settings::Settings>(std::move(options));
@@ -119,6 +147,7 @@ namespace krkr::launch {
     }
 
     int FinishDesktopLaunch(int result) {
+        FinishEvents();
         if(!desktopSettings || !desktopSettings->launch.logArchive)
             return result;
         const auto &settings = *desktopSettings;

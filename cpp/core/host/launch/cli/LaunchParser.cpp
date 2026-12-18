@@ -27,6 +27,14 @@ namespace krkr::launch {
                 .implicit_value(true)
                 .default_value(false)
                 .help("Show this help without opening a window");
+            parser.add_argument("--probe-image")
+                .metavar("ID")
+                .help("Write one probe image to stdout");
+            addFlag(parser, "--probe",
+                    "Inspect game without executing scripts");
+            parser.add_argument("--launcher-events")
+                .metavar("stdio")
+                .help("Real-time launcher events");
             addFlag(parser, "--list-settings",
                     "List the command-line settings schema and exits");
             parser.add_argument("--game").metavar("PATH").help(
@@ -242,6 +250,29 @@ namespace krkr::launch {
         if(parser.is_used("--seed"))
             settings.run.seed = parseSeed(readOption(parser, "--seed"));
 
+        if(parser.is_used("--probe-image")) {
+            auto id = readOption(parser, "--probe-image");
+            if(id.size() != 1 || id[0] < '1' || id[0] > '9' ||
+               parser.get<bool>("--probe"))
+                throw std::invalid_argument(
+                    "Expected image ID 1..9 without --probe");
+            launch.probeImage = id[0] - '0';
+        }
+        launch.probe = launch.probeImage || parser.get<bool>("--probe");
+        launch.launcherEvents = parser.is_used("--launcher-events");
+        if(launch.probe || launch.launcherEvents) {
+            if(!launch.game || settings.run.control || settings.run.headless ||
+               settings.run.virtualClock || parser.is_used("--frames") ||
+               parser.is_used("--seed") || launch.help || launch.listSettings ||
+               launch.logArchive)
+                throw std::invalid_argument("Launcher mode needs a game and "
+                                            "conflicts with runtime controls");
+            if(launch.launcherEvents &&
+               (launch.probe ||
+                readOption(parser, "--launcher-events") != "stdio"))
+                throw std::invalid_argument(
+                    "Expected --launcher-events=stdio without --probe");
+        }
         return settings;
     }
 

@@ -1,0 +1,113 @@
+"""Synthetic, read-only launcher protocol checks. No installed games needed."""
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import zlib
+
+
+def main(engine):
+    sys.dont_write_bytecode = True
+    source = Path(__file__).resolve().parents[3] / "tools/xp3/smoke_test.py"
+    spec = importlib.util.spec_from_file_location("fixture", source)
+    fixture = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fixture)
+    header = fixture.archive(False)[0][:11]
+    chunk = fixture.chunk
+
+    def packed(entries, compressed, chain=False):
+        content = bytearray()
+        index = bytearray()
+        for name, data in entries:
+            blob = zlib.compress(data) if compressed else data
+            info = struct.pack("<IQQH", 0, len(data), len(blob), len(name))
+            info += name.encode("utf-16-le")
+            segm = struct.pack("<IQQQ", compressed, 19 + len(content), len(data), len(blob))
+            content.extend(blob)
+            index.extend(chunk(b"File", chunk(b"info", info) + chunk(b"segm", segm)))
+        start = 19 + len(content)
+        if chain:
+            content.extend(struct.pack("<BQQ", 128, 0, start + 17))
+        if compressed:
+            blob = zlib.compress(index)
+            content.extend(struct.pack("<BQQ", 1, len(blob), len(index)) + blob)
+        else:
+            content.extend(struct.pack("<BQ", 0, len(index)) + index)
+        return header + struct.pack("<Q", start) + content
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory) / "合成 テスト"
+        root.mkdir()
+
+        def probe(path, *args):
+            cmd = [engine, "--game", path, "--probe", *args]
+            result = subprocess.run(cmd, capture_output=True, check=True, timeout=15)
+            assert len(result.stdout.splitlines()) == 1, result
+            row = json.loads(result.stdout)
+            assert row["v"] == 1 and "Loading startup script" not in str(result.stderr)
+            return row
+
+        assert probe(root)["status"] == "unknown"
+        archive = root / "data.xp3"
+        archive.write_bytes(fixture.archive(True)[0])
+        assert probe(root)["status"] == "probable"
+        config = '// System.title="bad";\n;System.title="あいうえお";'
+        files = [("startup.tjs", b"abc"), ("system/Config.tjs", config.encode("utf-16")),
+                 ("img/title.png", b"menu"), ("img/titlebg.png", b"png sample"),
+                 ("img/mainmenu.png", b"buttons"), ("cover.jpg", b"cover")]
+        for compressed in (False, True):
+            archive.write_bytes(packed(files, compressed, compressed))
+            result = probe(root)
+            assert result["status"] == "confirmed", result
+            assert result["target"] == "data.xp3"
+            assert result["metadata"]["title"] == "あいうえお", result
+            assert result["fingerprint"]["entry_hash"] == hashlib.sha256(b"abc").hexdigest()
+            encoded = b"".join(struct.pack("<I", len(n)) + n.lower().encode() +
+                               struct.pack("<Q", len(data)) for n, data in sorted(files))
+            assert result["fingerprint"]["index_hash"] == hashlib.sha256(encoded).hexdigest()
+            image = subprocess.check_output([engine, "--game", root, "--probe-image=1"], timeout=15)
+            assert image == b"png sample"
+
+        layout = "type,キャラ,layer,7,9,40,30\r\ntype,start,button,1,1,2,2".encode("utf-16")
+        archive.write_bytes(packed([("ui/title.csv", layout),
+                                    ("ui/title@背景%base.png", b"base"),
+                                    ("ui/title@キャラ%layer.png", b"art"),
+                                    ("ui/title@start%button;normal.png", b"menu")], True))
+        base, art = probe(root)["metadata"]["images"]
+        assert base["group"] == art["group"] and art["offset"] == [7, 9]
+        archive.write_bytes(packed([(f"title_bg{i}.png", bytes([i])) for i in range(9)], False))
+        assert len(probe(root)["metadata"]["images"]) == 9
+        assert subprocess.check_output([engine, "--game", root, "--probe-image=9"], timeout=15) == bytes([8])
+        archive.write_bytes(packed(files, True))
+        embedded = root / "embedded.bin"
+        embedded.write_bytes(b"MZ" + bytes(14) + packed(files, True))
+        assert probe(embedded)["metadata"]["title"] == "あいうえお"
+        loose = root / "startup.tjs"
+        loose.write_text('var a = [1]; a.saveStruct("marker.txt");')
+        before = list(root.iterdir())
+        assert probe(root)["target"] == "."
+        assert probe(archive)["target"] == "data.xp3"
+        assert probe(root)["target"] == "."
+        assert probe(root, "-startup=other.tjs")["status"] == "probable"
+        assert list(root.iterdir()) == before
+        assert not (root / "marker.txt").exists()
+        for text, title in [('/* System.title="bad"; */ System.title="a\\"b";', 'a"b'),
+                            ('System.title="a" + b;', None),
+                            ('System.title="a"; System.title="b";', None)]:
+            (root / "Config.tjs").write_text(text, encoding="utf-8")
+            assert probe(root)["metadata"].get("title") == title
+        for data, warning in [(packed([("../startup.tjs", b"a")], False), "unsafe_path"),
+                              (packed(files, True)[:-3], "corrupt_index"),
+                              (header + struct.pack("<QBQQ", 19, 128, 0, 19), "corrupt_index"),
+                              (header + struct.pack("<QBQQ", 19, 1, 1, 2**32), "limit_exceeded")]:
+            archive.write_bytes(data)
+            assert warning in probe(archive)["warnings"]
+    print("Launcher probe fixtures passed")
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]).resolve(strict=True))
