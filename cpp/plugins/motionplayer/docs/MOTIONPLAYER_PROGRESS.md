@@ -208,7 +208,10 @@ AnchorNode。`prepareRenderItems` / `appendPreparedRenderItems` 同样拆成可�
 `KRKR2_MOTION_STATE_DUMP` 的参考 schema 未改。
 
 计划缓存/版本（P0-B）、物理锚点依赖闭包与相机预遍拆分（P0-D）、结果版本与跳过
-（P0-C）尚未实施，见 `.agents/notes/proposed/architecture/2026-12-19-motionplayer-flat-evaluation.md`。
+（P0-C）尚未完整实施，见 `.agents/notes/proposed/architecture/2026-12-19-motionplayer-flat-evaluation.md`。
+当前已有 `EvaluationGeneration{topology,resource,physicsRules}` 与按根子树指纹缓存的
+`MotionEvaluationPlan` 骨架（稳定帧 `plan_topology_rebuilds=0`，资源重建只计
+`plan_resource_rebinds`；`[motion-stats]` 输出 `plan_*` 五项），计划尚未被调度器消费。
 
 ---
 
