@@ -309,23 +309,37 @@ namespace motion {
                 suffix = full.substr(slashPos + 1);
             }
         }
-        const auto bindTree = [&](auto &&self, Player *player) -> void {
+        // Preserve the previous recursive pre-order walk with an explicit
+        // stack: bind this Player's entries, then each motion/particle child
+        // completely in node order.
+        std::vector<Player *> pendingPlayers;
+        pendingPlayers.push_back(this);
+        while(!pendingPlayers.empty()) {
+            Player *player = pendingPlayers.back();
+            pendingPlayers.pop_back();
             if(!player || !player->_runtime) {
-                return;
+                continue;
             }
             bindParameterEntriesView(player->_runtime->parameterEntries, full,
                                      suffix, mode, value);
+            std::vector<Player *> children;
             for(auto &node : player->_runtime->nodes) {
                 if(node.nodeType == 3) {
-                    self(self, node.getChildPlayer());
+                    if(auto *child = node.getChildPlayer()) {
+                        children.push_back(child);
+                    }
                 } else if(node.nodeType == 4) {
                     for(int i = 0; i < node.getParticleCount(); ++i) {
-                        self(self, node.getParticleChild(i));
+                        if(auto *child = node.getParticleChild(i)) {
+                            children.push_back(child);
+                        }
                     }
                 }
             }
-        };
-        bindTree(bindTree, this);
+            for(auto it = children.rbegin(); it != children.rend(); ++it) {
+                pendingPlayers.push_back(*it);
+            }
+        }
     }
 
     void Player::syncParameterEntriesFromVariables() {

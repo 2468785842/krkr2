@@ -1115,21 +1115,31 @@ namespace motion {
         // every level. Sample the child trees too, otherwise no anchor is ever
         // available and the swing integrators are skipped, leaving body_UD /
         // body_LR / hair_* at their defaults.
-        const auto sampleAnchors = [this](const Player &player,
-                                          const auto &self) -> void {
+        // Explicit pre-order DFS: sample the Player's own anchors first, then
+        // its motion children in node order. Pushing children in reverse keeps
+        // the original depth-first "last writer wins" label order without
+        // recursing through Player::sampleAnchors.
+        std::vector<const Player *> pendingAnchorPlayers;
+        pendingAnchorPlayers.push_back(this);
+        while(!pendingAnchorPlayers.empty()) {
+            const Player *player = pendingAnchorPlayers.back();
+            pendingAnchorPlayers.pop_back();
+            if(!player || !player->_runtime) {
+                continue;
+            }
             krkr::frame_stats::MotionCallGuard anchorGuard(
-                krkr::frame_stats::MotionCallKind::AnchorSample, &player);
+                krkr::frame_stats::MotionCallKind::AnchorSample, player);
             if(_physics.anchorBaseLayers().empty()) {
-                return;
+                continue;
             }
             const auto &anchorCache =
-                player._runtime->ensurePhysicsAnchorCache(_physics);
+                player->_runtime->ensurePhysicsAnchorCache(_physics);
             for(const auto &hit : anchorCache.hits) {
                 const auto &label =
                     anchorCache.labels[static_cast<size_t>(hit.ruleIndex)];
                 const int index = hit.nodeIndex;
                 const auto &node =
-                    player._runtime->nodes[static_cast<size_t>(index)];
+                    player->_runtime->nodes[static_cast<size_t>(index)];
                 // krkrsdl3 emoteengine::recordPhysicsAnchor 用
                 // evaluateSurfaceChain(renderMethod, 0.5, 0.5) 采样节点曲面
                 // 中心，而不是节点 translation (accumulated.pos)。对带 bp 的
@@ -1191,20 +1201,21 @@ namespace motion {
                 }
                 _physics.setAnchor(label, { ax, ay, 0.0 });
             }
-            for(int index : player._runtime->motionSubNodeIndices) {
+            const auto &indices = player->_runtime->motionSubNodeIndices;
+            for(auto it = indices.rbegin(); it != indices.rend(); ++it) {
+                const int index = *it;
                 if(index < 0 ||
                    static_cast<size_t>(index) >=
-                       player._runtime->nodes.size()) {
+                       player->_runtime->nodes.size()) {
                     continue;
                 }
                 const auto &childNode =
-                    player._runtime->nodes[static_cast<size_t>(index)];
+                    player->_runtime->nodes[static_cast<size_t>(index)];
                 if(auto *child = childNode.getChildPlayer()) {
-                    self(*child, self);
+                    pendingAnchorPlayers.push_back(child);
                 }
             }
-        };
-        sampleAnchors(*this, sampleAnchors);
+        }
 
         _physics.update(frames, [this](const std::string &label, double value) {
             if(label.empty()) {

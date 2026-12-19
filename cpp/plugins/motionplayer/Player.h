@@ -790,6 +790,9 @@ namespace motion {
         void updateLayers();
         bool prepareRenderItems(bool inheritedFlag18 = false);
         void appendPreparedRenderItems();
+        Player *continueAppendPreparedRenderItems();
+        bool finishPreparedRenderItems(bool savedInheritedFlag18);
+        bool runRenderPreparation(bool inheritedFlag18, bool appendOnly);
         void applyPreparedRenderItemTranslateOffsets();
         bool buildRenderCommands(tjs_int canvasWidth, tjs_int canvasHeight);
         bool executeLayerRenderCommands(iTJSDispatch2 *renderLayerObject,

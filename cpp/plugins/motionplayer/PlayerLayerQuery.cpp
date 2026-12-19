@@ -637,45 +637,42 @@ namespace motion {
             return false;
         }
 
-        auto findNodeRecursive =
-            [&](auto &&self, Player *player) -> const detail::MotionNode * {
+        std::vector<const Player *> pendingPlayers;
+        pendingPlayers.push_back(this);
+        while(!pendingPlayers.empty()) {
+            const Player *player = pendingPlayers.back();
+            pendingPlayers.pop_back();
             if(!player || !player->_runtime) {
-                return nullptr;
+                continue;
             }
-
             if(const auto it = player->_runtime->nodeLabelMap.find(key);
                it != player->_runtime->nodeLabelMap.end()) {
                 const auto index = it->second;
                 if(index >= 0 &&
                    index < static_cast<int>(player->_runtime->nodes.size())) {
-                    return &player->_runtime->nodes[static_cast<size_t>(index)];
+                    return hitTestMotionNodeShape(
+                        player->_runtime->nodes[static_cast<size_t>(index)], x,
+                        y);
                 }
             }
-
-            for(auto &node : player->_runtime->nodes) {
+            std::vector<const Player *> children;
+            for(const auto &node : player->_runtime->nodes) {
                 if(node.nodeType == 3) {
                     if(auto *child = node.getChildPlayer()) {
-                        if(const auto *found = self(self, child)) {
-                            return found;
-                        }
+                        children.push_back(child);
                     }
                 } else if(node.nodeType == 4) {
                     const int particleCount = node.getParticleCount();
                     for(int i = 0; i < particleCount; ++i) {
                         if(auto *child = node.getParticleChild(i)) {
-                            if(const auto *found = self(self, child)) {
-                                return found;
-                            }
+                            children.push_back(child);
                         }
                     }
                 }
             }
-
-            return nullptr;
-        };
-
-        if(const auto *node = findNodeRecursive(findNodeRecursive, this)) {
-            return hitTestMotionNodeShape(*node, x, y);
+            for(auto it = children.rbegin(); it != children.rend(); ++it) {
+                pendingPlayers.push_back(*it);
+            }
         }
         return false;
     }

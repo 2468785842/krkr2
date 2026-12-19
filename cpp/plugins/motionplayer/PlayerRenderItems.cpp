@@ -49,210 +49,283 @@ namespace {
 namespace motion {
 
     void Player::calcBounds() {
-        krkr::frame_stats::MotionCallGuard recursionGuard(
-            krkr::frame_stats::MotionCallKind::CalcBounds, this);
-        // Equivalent to sub_6D5164 @ 0x6D5178's `player+544` null gate —
-        // without a loaded motion there is no render list to measure.
-        if(!_runtime || !_runtime->activeMotion) {
-            _boundsMinX = 0.0;
-            _boundsMinY = 0.0;
-            _boundsMaxX = 0.0;
-            _boundsMaxY = 0.0;
-            return;
-        }
-        PrepareRenderPlayerScope selfScope(this);
-        if(!selfScope.active()) {
-            return;
-        }
+        // Bounds merging used to recurse through child Players. This is the
+        // same post-order walk with explicit frames; each frame keeps the
+        // original active-scope entry until the child completes.
+        struct BoundsFrame {
+            Player *player = nullptr;
+            std::unique_ptr<krkr::frame_stats::MotionCallGuard> guard;
+            bool haveBounds = false;
+            bool scopeInserted = false;
+            size_t cursor = 1;
+            bool insideParticle = false;
+            int particleIndex = 0;
+        };
 
-        _boundsMinX = 1e308;
-        _boundsMinY = 1e308;
-        _boundsMaxX = -1e308;
-        _boundsMaxY = -1e308;
-
-        bool haveBounds = false;
-        auto mergeBounds = [&](double minX, double minY, double maxX,
-                               double maxY) {
+        auto mergeBounds = [](BoundsFrame &frame, double minX, double minY,
+                              double maxX, double maxY) {
+            Player &player = *frame.player;
             if(minX > maxX || minY > maxY) {
                 return;
             }
-            if(!haveBounds) {
-                _boundsMinX = minX;
-                _boundsMinY = minY;
-                _boundsMaxX = maxX;
-                _boundsMaxY = maxY;
-                haveBounds = true;
+            if(!frame.haveBounds) {
+                player._boundsMinX = minX;
+                player._boundsMinY = minY;
+                player._boundsMaxX = maxX;
+                player._boundsMaxY = maxY;
+                frame.haveBounds = true;
                 return;
             }
-            if(minX < _boundsMinX)
-                _boundsMinX = minX;
-            if(minY < _boundsMinY)
-                _boundsMinY = minY;
-            if(maxX > _boundsMaxX)
-                _boundsMaxX = maxX;
-            if(maxY > _boundsMaxY)
-                _boundsMaxY = maxY;
+            if(minX < player._boundsMinX)
+                player._boundsMinX = minX;
+            if(minY < player._boundsMinY)
+                player._boundsMinY = minY;
+            if(maxX > player._boundsMaxX)
+                player._boundsMaxX = maxX;
+            if(maxY > player._boundsMaxY)
+                player._boundsMaxY = maxY;
         };
 
-        for(auto &node : _runtime->nodes) {
-            node.bounds[0] = 1.0f;
-            node.bounds[1] = 1.0f;
-            node.bounds[2] = -1.0f;
-            node.bounds[3] = -1.0f;
-
-            // Aligned to Player_calcBounds @ 0x6C40B0 (libkrkr2.so):
-            //   v30 = 1 << nodeType
-            //   v31 = completionType ? 0x1449 : 0x1441
-            //   if ((v31 & v30) == 0 || !*(BYTE*)(node+200)) skip
-            // The actual native gate is the Path A nodeType mask PLUS
-            // renderTreeFlag200 (node+0xC8) — NOT drawFlag (Path B) and
-            // NOT drawnThisFrame (node+1944, set by sub_6C2334 but not
-            // read here). Port's previous drawFlag/drawnThisFrame reads
-            // were both proxies; this is the authoritative gate.
-            //
-            // NOTE: libkrkr2's calcBounds also has (a) a slot-done byte
-            // gate at node+536*slot+344 and (b) recursive handling for
-            // nodeType=3 sub-players (0x6C4048) and nodeType=4 particles
-            // (0x6C3F08). Port's simplified structure doesn't model those
-            // yet; hasSource is the current placeholder for "this node
-            // has its own geometry to contribute to the bbox".
-            const int visBitmaskCalc = _completionType ? 0x1449 : 0x1441;
-            if(((1 << node.nodeType) & visBitmaskCalc) == 0 ||
-               !node.renderTreeFlag200) {
-                continue;
+        std::vector<BoundsFrame> stack;
+        const auto enterPlayer = [&](Player *player) -> bool {
+            BoundsFrame frame;
+            frame.player = player;
+            frame.guard = std::make_unique<krkr::frame_stats::MotionCallGuard>(
+                krkr::frame_stats::MotionCallKind::CalcBounds, player);
+            // Equivalent to sub_6D5164 @ 0x6D5178's `player+544` null gate —
+            // without a loaded motion there is no render list to measure.
+            if(!player->_runtime || !player->_runtime->activeMotion) {
+                player->_boundsMinX = 0.0;
+                player->_boundsMinY = 0.0;
+                player->_boundsMaxX = 0.0;
+                player->_boundsMaxY = 0.0;
+                return false;
             }
-            if(!node.hasSource) {
-                continue;
+            if(!gActivePrepareRenderPlayers.insert(player).second) {
+                return false;
             }
+            frame.scopeInserted = true;
 
-            bool haveNodeBounds = false;
-            double minX = 0.0;
-            double minY = 0.0;
-            double maxX = 0.0;
-            double maxY = 0.0;
-            auto extendPoint = [&](double x, double y) {
+            player->_boundsMinX = 1e308;
+            player->_boundsMinY = 1e308;
+            player->_boundsMaxX = -1e308;
+            player->_boundsMaxY = -1e308;
+
+            for(auto &node : player->_runtime->nodes) {
+                node.bounds[0] = 1.0f;
+                node.bounds[1] = 1.0f;
+                node.bounds[2] = -1.0f;
+                node.bounds[3] = -1.0f;
+
+                // Aligned to Player_calcBounds @ 0x6C40B0 (libkrkr2.so):
+                //   v30 = 1 << nodeType
+                //   v31 = completionType ? 0x1449 : 0x1441
+                //   if ((v31 & v30) == 0 || !*(BYTE*)(node+200)) skip
+                // The actual native gate is the Path A nodeType mask PLUS
+                // renderTreeFlag200 (node+0xC8) — NOT drawFlag (Path B) and
+                // NOT drawnThisFrame (node+1944, set by sub_6C2334 but not
+                // read here). Port's previous drawFlag/drawnThisFrame reads
+                // were both proxies; this is the authoritative gate.
+                //
+                // NOTE: libkrkr2's calcBounds also has (a) a slot-done byte
+                // gate at node+536*slot+344 and (b) recursive handling for
+                // nodeType=3 sub-players (0x6C4048) and nodeType=4 particles
+                // (0x6C3F08). Port's simplified structure doesn't model those
+                // yet; hasSource is the current placeholder for "this node
+                // has its own geometry to contribute to the bbox".
+                const int visBitmaskCalc =
+                    player->_completionType ? 0x1449 : 0x1441;
+                if(((1 << node.nodeType) & visBitmaskCalc) == 0 ||
+                   !node.renderTreeFlag200) {
+                    continue;
+                }
+                if(!node.hasSource) {
+                    continue;
+                }
+
+                bool haveNodeBounds = false;
+                double minX = 0.0;
+                double minY = 0.0;
+                double maxX = 0.0;
+                double maxY = 0.0;
+                auto extendPoint = [&](double x, double y) {
+                    if(!haveNodeBounds) {
+                        minX = maxX = x;
+                        minY = maxY = y;
+                        haveNodeBounds = true;
+                        return;
+                    }
+                    if(x < minX)
+                        minX = x;
+                    if(y < minY)
+                        minY = y;
+                    if(x > maxX)
+                        maxX = x;
+                    if(y > maxY)
+                        maxY = y;
+                };
+
+                if(!node.meshControlPoints.empty()) {
+                    for(size_t pi = 0; pi + 1 < node.meshControlPoints.size();
+                        pi += 2) {
+                        extendPoint(node.meshControlPoints[pi],
+                                    node.meshControlPoints[pi + 1]);
+                    }
+                } else if(node.clipW > 0.0 || node.clipH > 0.0) {
+                    for(int ci = 0; ci < 4; ++ci) {
+                        extendPoint(node.vertices[ci * 2],
+                                    node.vertices[ci * 2 + 1]);
+                    }
+                } else {
+                    extendPoint(node.vertexPosX, node.vertexPosY);
+                }
+
                 if(!haveNodeBounds) {
-                    minX = maxX = x;
-                    minY = maxY = y;
-                    haveNodeBounds = true;
-                    return;
+                    continue;
                 }
-                if(x < minX)
-                    minX = x;
-                if(y < minY)
-                    minY = y;
-                if(x > maxX)
-                    maxX = x;
-                if(y > maxY)
-                    maxY = y;
-            };
 
-            if(!node.meshControlPoints.empty()) {
-                for(size_t pi = 0; pi + 1 < node.meshControlPoints.size();
-                    pi += 2) {
-                    extendPoint(node.meshControlPoints[pi],
-                                node.meshControlPoints[pi + 1]);
-                }
-            } else if(node.clipW > 0.0 || node.clipH > 0.0) {
-                for(int ci = 0; ci < 4; ++ci) {
-                    extendPoint(node.vertices[ci * 2],
-                                node.vertices[ci * 2 + 1]);
-                }
-            } else {
-                extendPoint(node.vertexPosX, node.vertexPosY);
+                const std::array<float, 4> expectedBounds = {
+                    static_cast<float>(std::floor(minX)),
+                    static_cast<float>(std::floor(minY)),
+                    static_cast<float>(std::ceil(maxX)),
+                    static_cast<float>(std::ceil(maxY))
+                };
+                node.bounds[0] = expectedBounds[0];
+                node.bounds[1] = expectedBounds[1];
+                node.bounds[2] = expectedBounds[2];
+                node.bounds[3] = expectedBounds[3];
+                mergeBounds(frame, node.bounds[0], node.bounds[1],
+                            node.bounds[2], node.bounds[3]);
             }
 
-            if(!haveNodeBounds) {
+            frame.cursor = 1;
+            if(detail::isEmoteLikeMotion(*player->_runtime)) {
+                frame.cursor = player->_runtime->nodes.size();
+            }
+            stack.push_back(std::move(frame));
+            return true;
+        };
+
+        if(!enterPlayer(this)) {
+            return;
+        }
+        while(!stack.empty()) {
+            bool pushedChild = false;
+            {
+                BoundsFrame &frame = stack.back();
+                Player &player = *frame.player;
+                auto &nodes = player._runtime->nodes;
+                while(!pushedChild) {
+                    if(frame.insideParticle) {
+                        auto &node = nodes[frame.cursor];
+                        const int particleCount = node.getParticleCount();
+                        if(frame.particleIndex >= particleCount) {
+                            frame.insideParticle = false;
+                            frame.particleIndex = 0;
+                            ++frame.cursor;
+                            continue;
+                        }
+                        auto *child =
+                            node.getParticleChild(frame.particleIndex++);
+                        if(!child) {
+                            continue;
+                        }
+                        if(enterPlayer(child)) {
+                            pushedChild = true;
+                        } else {
+                            mergeBounds(frame, child->_boundsMinX,
+                                        child->_boundsMinY, child->_boundsMaxX,
+                                        child->_boundsMaxY);
+                        }
+                        continue;
+                    }
+                    if(frame.cursor >= nodes.size()) {
+                        break;
+                    }
+                    auto &node = nodes[frame.cursor];
+                    if(node.nodeType == 3) {
+                        frame.cursor += 1;
+                        if(auto *child = node.getChildPlayer()) {
+                            if(gActivePrepareRenderPlayers.count(child) != 0) {
+                                continue;
+                            }
+                            if(enterPlayer(child)) {
+                                pushedChild = true;
+                            } else {
+                                mergeBounds(frame, child->_boundsMinX,
+                                            child->_boundsMinY,
+                                            child->_boundsMaxX,
+                                            child->_boundsMaxY);
+                            }
+                        }
+                    } else if(node.nodeType == 4) {
+                        if(node.getParticleCount() == 0) {
+                            ++frame.cursor;
+                        } else {
+                            frame.insideParticle = true;
+                            frame.particleIndex = 0;
+                        }
+                    } else {
+                        ++frame.cursor;
+                    }
+                }
+            }
+            if(pushedChild) {
                 continue;
             }
-
-            const std::array<float, 4> expectedBounds = {
-                static_cast<float>(std::floor(minX)),
-                static_cast<float>(std::floor(minY)),
-                static_cast<float>(std::ceil(maxX)),
-                static_cast<float>(std::ceil(maxY))
-            };
-            node.bounds[0] = expectedBounds[0];
-            node.bounds[1] = expectedBounds[1];
-            node.bounds[2] = expectedBounds[2];
-            node.bounds[3] = expectedBounds[3];
-            mergeBounds(node.bounds[0], node.bounds[1], node.bounds[2],
-                        node.bounds[3]);
-        }
-
-        for(size_t ni = 1; ni < _runtime->nodes.size(); ++ni) {
-            auto &node = _runtime->nodes[ni];
-            if(detail::isEmoteLikeMotion(*_runtime)) {
-                break;
+            // Frame complete: apply the same zero fallback, release the
+            // cycle scope, then merge the child's bounds into its parent.
+            BoundsFrame &finished = stack.back();
+            Player *completed = finished.player;
+            if(!finished.haveBounds) {
+                completed->_boundsMinX = 0.0;
+                completed->_boundsMinY = 0.0;
+                completed->_boundsMaxX = 0.0;
+                completed->_boundsMaxY = 0.0;
             }
-            if(node.nodeType == 3) {
-                if(auto *child = node.getChildPlayer()) {
-                    if(gActivePrepareRenderPlayers.count(child) != 0) {
-                        continue;
-                    }
-                    PrepareRenderPlayerScope childScope(child);
-                    if(!childScope.active()) {
-                        continue;
-                    }
-                    child->calcBounds();
-                    mergeBounds(child->_boundsMinX, child->_boundsMinY,
-                                child->_boundsMaxX, child->_boundsMaxY);
-                }
-            } else if(node.nodeType == 4) {
-                const int particleCount = node.getParticleCount();
-                for(int pi = 0; pi < particleCount; ++pi) {
-                    if(auto *child = node.getParticleChild(pi)) {
-                        child->calcBounds();
-                        mergeBounds(child->_boundsMinX, child->_boundsMinY,
-                                    child->_boundsMaxX, child->_boundsMaxY);
-                    }
-                }
+            if(finished.scopeInserted) {
+                gActivePrepareRenderPlayers.erase(completed);
             }
-        }
-
-        if(!haveBounds) {
-            _boundsMinX = 0.0;
-            _boundsMinY = 0.0;
-            _boundsMaxX = 0.0;
-            _boundsMaxY = 0.0;
+            stack.pop_back();
+            if(!stack.empty()) {
+                mergeBounds(stack.back(), completed->_boundsMinX,
+                            completed->_boundsMinY, completed->_boundsMaxX,
+                            completed->_boundsMaxY);
+            }
         }
     }
 
-    void Player::appendPreparedRenderItems() {
-        krkr::frame_stats::MotionCallGuard recursionGuard(
-            krkr::frame_stats::MotionCallKind::AppendPreparedRenderItems, this);
-        // sub_6D5164 @ 0x6D5178: the first instruction of the libkrkr2.so
-        // build+sort wrapper is `if (!*(DWORD*)(player+544)) return 0;`.
-        // Port has no explicit `player+544` mirror; the equivalent gate
-        // is a null activeMotion, since without a loaded motion there is
-        // no render list to build.
-        if(!_runtime || !_runtime->activeMotion) {
-            return;
+    Player *Player::continueAppendPreparedRenderItems() {
+        auto &state = _runtime->renderPrepareState;
+        if(state.finished) {
+            return nullptr;
         }
-        PrepareRenderPlayerScope selfScope(this);
-        if(!selfScope.active()) {
-            return;
+        if(!state.initialized) {
+            state = {};
+            if(!_runtime || !_runtime->activeMotion ||
+               !gActivePrepareRenderPlayers.insert(this).second) {
+                state.finished = true;
+                return nullptr;
+            }
+            state.scopeInserted = true;
+            // Aligned to sub_6C2334 top: clear every node's drawnThisFrame
+            // (node+1944) before rebuilding mainList, so downstream consumers
+            // like calcBounds see only nodes that entered this frame's list.
+            for(auto &node : _runtime->nodes) {
+                node.drawnThisFrame = false;
+            }
+            state.initialized = true;
         }
 
-        // Aligned to sub_6C2334 top: clear every node's drawnThisFrame
-        // (node+1944) before rebuilding mainList, so downstream consumers
-        // like calcBounds see only nodes that entered this frame's list.
-        for(auto &node : _runtime->nodes) {
-            node.drawnThisFrame = false;
-        }
-
-        const bool inheritedFlag18 = _renderItemInheritedFlag18;
         auto &entries = _runtime->preparedRenderItems;
-        const auto &nodes = _runtime->nodes;
+        auto &nodes = _runtime->nodes;
         bool emoteLikePrepare = detail::isEmoteLikeMotion(*_runtime);
+        const bool inheritedFlag18 = _renderItemInheritedFlag18;
         // 与 updateLayersPhase3_Visibility 一致：emote 须含 nodeType
         // 11（icon/口型）。
         const int bitmask = emoteLikePrepare ? 6153 : 6145;
         const auto &dam = _runtime->drawAffineMatrix;
-        std::unordered_set<int> requiredGroupNodeIndices;
-        // 参考 sdl3（不编译）：子 motion 节点在子 Player 的 nodeList
-        // merged child preparedRenderItems keep foreign nodeIndex values and
-        // must not be indexed through this player's nodes[] vector.
+        auto &requiredGroupNodeIndices = state.requiredGroupNodeIndices;
         const auto isLocalPreparedItem =
             [runtime = _runtime.get()](
                 const detail::PlayerRuntime::PreparedRenderItem &entry)
@@ -268,7 +341,6 @@ namespace motion {
             }
             return &nodes[static_cast<size_t>(nodeIndex)];
         };
-
         auto climbVisibleAncestorChain = [&](int startNodeIndex, auto &&visit) {
             int ancestorIndex = startNodeIndex;
             for(int guard = 0; ancestorIndex >= 0 && guard < 256; ++guard) {
@@ -285,82 +357,15 @@ namespace motion {
                 ancestorIndex = nextIndex;
             }
         };
-
-        auto appendChildEntriesAtCurrentNode = [&](Player *child,
-                                                   bool nodePriorDraw,
-                                                   const detail::MotionNode
-                                                       &parentNode) {
-            if(!child || !child->_runtime) {
-                return;
-            }
-            if(gActivePrepareRenderPlayers.count(child) != 0) {
-                G_PluginLog.warn(
-                    "appendPreparedRenderItems: skip cyclic child Player "
-                    "motion={}",
-                    child->_runtime->activeMotion
-                        ? child->_runtime->activeMotion->path
-                        : std::string("<none>"));
-                return;
-            }
-            child->_renderItemInheritedFlag18 =
-                _renderItemInheritedFlag18 || nodePriorDraw;
-            const auto savedChildDrawAffine = child->_runtime->drawAffineMatrix;
-            // Child items are built in the child motion's own space. Composing
-            // the "motion/..." node's accumulated transform here was tried and
-            // pushed the head group further out (it is already folded into the
-            // child root), so the screen affine stays as-is until the child
-            // root transform is calibrated against the reference.
-            child->_runtime->drawAffineMatrix = dam;
-            child->_runtime->preparedRenderItems.clear();
-            // The child owns its node tree; its items only exist after its own
-            // prepare pass, so append alone always yielded an empty list.
-            // prepareRenderItems 已经清空并 append/sort 子 Player 的清单；再调
-            // 一次 appendPreparedRenderItems 会把整棵子树的 render item
-            // 重复追加（之前 debug items 493 里有成对重复的 source/bbox）。
-            child->prepareRenderItems(false);
-            child->_runtime->drawAffineMatrix = savedChildDrawAffine;
-            auto &childEntries = child->_runtime->preparedRenderItems;
-            if(childEntries.empty()) {
-                return;
-            }
-            entries.insert(entries.end(),
-                           std::make_move_iterator(childEntries.begin()),
-                           std::make_move_iterator(childEntries.end()));
-            if(auto *agg = detail::motionDebugAggregate()) {
-                const auto &childAcc = child->_runtime->nodes.empty()
-                    ? detail::MotionNode::AccumulatedState{}
-                    : child->_runtime->nodes[0].accumulated;
-                const auto &first = childEntries.front();
-                agg->note(
-                    "merge " + parentNode.interpolatedCache.src.substr(0, 40),
-                    fmt::format(
-                        "nodePos=({:.1f},{:.1f}) "
-                        "nodeM=[{:.3f},{:.3f},{:.3f},{:.3f}] "
-                        "childRootPos=({:.1f},{:.1f}) n={} "
-                        "firstBox=[{:.1f},{:.1f},{:.1f},{:.1f}] "
-                        "firstSrc={}",
-                        parentNode.accumulated.posX,
-                        parentNode.accumulated.posY, parentNode.accumulated.m11,
-                        parentNode.accumulated.m12, parentNode.accumulated.m21,
-                        parentNode.accumulated.m22, childAcc.posX,
-                        childAcc.posY, static_cast<int>(childEntries.size()),
-                        first.paintBox[0], first.paintBox[1], first.paintBox[2],
-                        first.paintBox[3], first.sourceKey.substr(0, 40)));
-            }
-            childEntries.clear();
-        };
-
         auto transformPoint = [&](float x, float y) -> tTVPPointD {
             return { dam[0] * static_cast<double>(x) +
                          dam[2] * static_cast<double>(y) + dam[4],
                      dam[1] * static_cast<double>(x) +
                          dam[3] * static_cast<double>(y) + dam[5] };
         };
-
         constexpr std::array<float, 4> kInvalidPreparedPaintBox = { 1.0f, 1.0f,
                                                                     -1.0f,
                                                                     -1.0f };
-
         auto restoreNativeFieldLifetime =
             [&](detail::PlayerRuntime::PreparedRenderItem &entry) {
                 entry.nativeLifetimeOwner = _runtime.get();
@@ -371,11 +376,6 @@ namespace motion {
                 if(it == _runtime->renderItemNativeFieldLifetimeByNode.end()) {
                     return;
                 }
-                // libkrkr2.so 0x6C2334 does not blanket-initialize item+20,
-                // item+21, or item+216..228 on every population path. The
-                // local item object is reconstructed each frame, so restore
-                // the native field lifetime explicitly before 0x6C4E28 writes
-                // the subset reached by this frame's branches.
                 entry.rawFlag20 = it->second.rawFlag20;
                 entry.rawFlag21 = it->second.rawFlag21;
                 entry.clipRect = it->second.clipRect;
@@ -383,7 +383,6 @@ namespace motion {
                 entry.localCorners = it->second.localCorners;
                 entry.localMeshPoints = it->second.localMeshPoints;
             };
-
         auto updatePaintBox =
             [](detail::PlayerRuntime::PreparedRenderItem &entry, double x,
                double y, bool firstPoint) {
@@ -403,70 +402,120 @@ namespace motion {
                     entry.paintBox[3] = fy;
             };
 
-        for(size_t i = 0; i < nodes.size(); ++i) {
-            auto &node = _runtime->nodes[i];
-            if(!node.accumulated.active)
-                continue;
-            if(!node.forceVisible && (((1 << node.nodeType) & bitmask) == 0)) {
-                continue;
-            }
-            if(!node.hasSource || node.interpolatedCache.src.empty())
-                continue;
+        if(!state.firstPassDone) {
+            for(size_t i = 0; i < nodes.size(); ++i) {
+                auto &node = _runtime->nodes[i];
+                if(!node.accumulated.active)
+                    continue;
+                if(!node.forceVisible &&
+                   (((1 << node.nodeType) & bitmask) == 0)) {
+                    continue;
+                }
+                if(!node.hasSource || node.interpolatedCache.src.empty())
+                    continue;
 
-            // libkrkr2.so sub_6C2334 (0x6C2334):
-            // leaf items always take node+1952->1904 as their parent item
-            // pointer, allocating that synthetic ancestor item on demand even
-            // when the ancestor itself has no source-backed render item.
-            if(node.visibleAncestorIndex >= 0 &&
-               node.visibleAncestorIndex != node.index &&
-               tryGetLocalNode(node.visibleAncestorIndex) != nullptr) {
-                requiredGroupNodeIndices.insert(node.visibleAncestorIndex);
+                // libkrkr2.so sub_6C2334 (0x6C2334):
+                // leaf items always take node+1952->1904 as their parent item
+                // pointer, allocating that synthetic ancestor item on demand
+                // even when the ancestor itself has no source-backed render
+                // item.
+                if(node.visibleAncestorIndex >= 0 &&
+                   node.visibleAncestorIndex != node.index &&
+                   tryGetLocalNode(node.visibleAncestorIndex) != nullptr) {
+                    requiredGroupNodeIndices.insert(node.visibleAncestorIndex);
+                }
+
+                if(const detail::MotionNode *ancestorNode =
+                       tryGetLocalNode(node.visibleAncestorIndex)) {
+                    climbVisibleAncestorChain(
+                        ancestorNode->visibleAncestorIndex,
+                        [&](int ancestorIndex,
+                            const detail::MotionNode &ancestor) {
+                            const bool isSpecialCompositeParent =
+                                ancestor.nodeType == 12 &&
+                                (ancestor.stencilType & 4) != 0;
+                            if(isSpecialCompositeParent) {
+                                requiredGroupNodeIndices.insert(ancestorIndex);
+                            }
+                        });
+                }
             }
 
-            if(const detail::MotionNode *ancestorNode =
-                   tryGetLocalNode(node.visibleAncestorIndex)) {
-                climbVisibleAncestorChain(
-                    ancestorNode->visibleAncestorIndex,
-                    [&](int ancestorIndex, const detail::MotionNode &ancestor) {
-                        const bool isSpecialCompositeParent =
-                            ancestor.nodeType == 12 &&
-                            (ancestor.stencilType & 4) != 0;
-                        if(isSpecialCompositeParent) {
-                            requiredGroupNodeIndices.insert(ancestorIndex);
-                        }
-                    });
+
+            state.firstPassDone = true;
+        }
+
+        auto requestChildPrepare = [&](Player *child, bool nodePriorDraw,
+                                       size_t nodeIndex) -> Player * {
+            if(!child || !child->_runtime) {
+                return nullptr;
+            }
+            if(gActivePrepareRenderPlayers.count(child) != 0) {
+                G_PluginLog.warn(
+                    "appendPreparedRenderItems: skip cyclic child Player "
+                    "motion={}",
+                    child->_runtime->activeMotion
+                        ? child->_runtime->activeMotion->path
+                        : std::string("<none>"));
+                return nullptr;
+            }
+            child->_renderItemInheritedFlag18 =
+                _renderItemInheritedFlag18 || nodePriorDraw;
+            state.savedChildDrawAffine = child->_runtime->drawAffineMatrix;
+            child->_runtime->drawAffineMatrix = dam;
+            child->_runtime->preparedRenderItems.clear();
+            state.pendingChild = child;
+            state.pendingNodeIndex = nodeIndex;
+            state.awaitingChild = true;
+            return child;
+        };
+
+        if(state.awaitingChild) {
+            Player *child = state.pendingChild;
+            state.awaitingChild = false;
+            state.pendingChild = nullptr;
+            if(child && child->_runtime) {
+                child->_runtime->drawAffineMatrix = state.savedChildDrawAffine;
+                auto &childEntries = child->_runtime->preparedRenderItems;
+                if(!childEntries.empty()) {
+                    const auto &parentNode = nodes[state.pendingNodeIndex];
+                    entries.insert(
+                        entries.end(),
+                        std::make_move_iterator(childEntries.begin()),
+                        std::make_move_iterator(childEntries.end()));
+                    if(auto *agg = detail::motionDebugAggregate()) {
+                        const auto &childAcc = child->_runtime->nodes.empty()
+                            ? detail::MotionNode::AccumulatedState{}
+                            : child->_runtime->nodes[0].accumulated;
+                        const auto &first = childEntries.front();
+                        agg->note(
+                            "merge " +
+                                parentNode.interpolatedCache.src.substr(0, 40),
+                            fmt::format(
+                                "nodePos=({:.1f},{:.1f}) "
+                                "nodeM=[{:.3f},{:.3f},{:.3f},{:.3f}] "
+                                "childRootPos=({:.1f},{:.1f}) n={} "
+                                "firstBox=[{:.1f},{:.1f},{:.1f},{:.1f}] "
+                                "firstSrc={}",
+                                parentNode.accumulated.posX,
+                                parentNode.accumulated.posY,
+                                parentNode.accumulated.m11,
+                                parentNode.accumulated.m12,
+                                parentNode.accumulated.m21,
+                                parentNode.accumulated.m22, childAcc.posX,
+                                childAcc.posY,
+                                static_cast<int>(childEntries.size()),
+                                first.paintBox[0], first.paintBox[1],
+                                first.paintBox[2], first.paintBox[3],
+                                first.sourceKey.substr(0, 40)));
+                    }
+                    childEntries.clear();
+                }
             }
         }
 
-        for(size_t i = 0; i < nodes.size(); ++i) {
+        auto buildOwnEntry = [&](size_t i) -> void {
             const auto &node = nodes[i];
-            if(!node.accumulated.active)
-                continue;
-            if(!_preview) {
-                // E-mote PSBs keep their image leaves in child motions:
-                // "motion/body_parts/..." is a nodeType 3 node whose child
-                // Player holds the icons. Skipping the merge (the earlier
-                // "single tree walk" reading of the sdl3 reference) left the
-                // list with structure nodes only, whose paint boxes are empty,
-                // so every item was clipped away and nothing drew.
-                // KRKR2_MOTION_DISABLE_CHILD_MERGE keeps the old behaviour for
-                // A/B runs.
-                static const bool mergeChildMotions =
-                    std::getenv("KRKR2_MOTION_DISABLE_CHILD_MERGE") == nullptr;
-                if(mergeChildMotions) {
-                    if(node.nodeType == 3) {
-                        appendChildEntriesAtCurrentNode(
-                            node.getChildPlayer(), node.priorDraw != 0, node);
-                    } else if(node.nodeType == 4) {
-                        const int particleCount = node.getParticleCount();
-                        for(int pi = 0; pi < particleCount; ++pi) {
-                            appendChildEntriesAtCurrentNode(
-                                node.getParticleChild(pi), node.priorDraw != 0,
-                                node);
-                        }
-                    }
-                }
-            }
             // blank/layout/shape/motion 是结构源，不是可绘制 icon：sdl3
             // checkDrawStatus 对它们 isIcon=false，draw() 直接跳过。若当图片
             // 源处理，meshTransform 变形驱动节点会被送进 MeshCopy/AffineBlt
@@ -481,10 +530,10 @@ namespace motion {
                 !node.forceVisible && (((1 << node.nodeType) & bitmask) == 0);
             if(!needsGroupEntry && !node.forceVisible &&
                (((1 << node.nodeType) & bitmask) == 0)) {
-                continue;
+                return;
             }
             if(!hasOwnSource && !needsGroupEntry)
-                continue;
+                return;
 
             detail::PlayerRuntime::PreparedRenderItem entry;
             entry.nodeIndex = static_cast<int>(i);
@@ -683,89 +732,138 @@ namespace motion {
             _runtime->nodes[i].drawnThisFrame = true;
 
             entries.push_back(std::move(entry));
-        }
+        };
 
-        if(entries.empty()) {
-            return;
-        }
-
-        std::unordered_map<int, size_t> entryIndexByNode;
-        entryIndexByNode.reserve(entries.size());
-        for(size_t i = 0; i < entries.size(); ++i) {
-            if(isLocalPreparedItem(entries[i])) {
-                entryIndexByNode.emplace(entries[i].nodeIndex, i);
+        static const bool mergeChildMotions =
+            std::getenv("KRKR2_MOTION_DISABLE_CHILD_MERGE") == nullptr;
+        while(true) {
+            if(state.nodeIndex >= nodes.size()) {
+                break;
             }
-        }
-
-        auto unionPaintBox =
-            [](detail::PlayerRuntime::PreparedRenderItem &parent,
-               const detail::PlayerRuntime::PreparedRenderItem &child) {
-                if(child.paintBox[2] < child.paintBox[0] ||
-                   child.paintBox[3] < child.paintBox[1]) {
-                    return;
+            if(state.insideParticle) {
+                auto &node = nodes[state.nodeIndex];
+                const int particleCount = node.getParticleCount();
+                if(state.particleIndex >= particleCount) {
+                    state.insideParticle = false;
+                    state.particleIndex = 0;
+                    state.nodeChildrenReady = false;
+                    buildOwnEntry(state.nodeIndex);
+                    ++state.nodeIndex;
+                    continue;
                 }
-                if(parent.paintBox[2] < parent.paintBox[0] ||
-                   parent.paintBox[3] < parent.paintBox[1]) {
-                    parent.paintBox = child.paintBox;
-                    return;
+                auto *child = node.getParticleChild(state.particleIndex++);
+                if(!child) {
+                    continue;
                 }
-                parent.paintBox[0] =
-                    std::min(parent.paintBox[0], child.paintBox[0]);
-                parent.paintBox[1] =
-                    std::min(parent.paintBox[1], child.paintBox[1]);
-                parent.paintBox[2] =
-                    std::max(parent.paintBox[2], child.paintBox[2]);
-                parent.paintBox[3] =
-                    std::max(parent.paintBox[3], child.paintBox[3]);
-            };
-
-        for(const auto &childEntry : entries) {
-            if(!isLocalPreparedItem(childEntry)) {
+                if(auto *request = requestChildPrepare(
+                       child, node.priorDraw != 0, state.nodeIndex)) {
+                    return request;
+                }
                 continue;
             }
-            for(int ancestorIndex = childEntry.visibleAncestorIndex;
-                ancestorIndex >= 0;) {
-                if(!tryGetLocalNode(ancestorIndex)) {
-                    break;
+            if(state.nodeChildrenReady) {
+                state.nodeChildrenReady = false;
+                buildOwnEntry(state.nodeIndex);
+                ++state.nodeIndex;
+                continue;
+            }
+            auto &node = nodes[state.nodeIndex];
+            if(!node.accumulated.active) {
+                ++state.nodeIndex;
+                continue;
+            }
+            if(!_preview && mergeChildMotions) {
+                if(node.nodeType == 3) {
+                    if(auto *child = node.getChildPlayer()) {
+                        if(auto *request = requestChildPrepare(
+                               child, node.priorDraw != 0, state.nodeIndex)) {
+                            state.nodeChildrenReady = true;
+                            return request;
+                        }
+                    }
+                } else if(node.nodeType == 4) {
+                    if(node.getParticleCount() > 0) {
+                        state.insideParticle = true;
+                        state.particleIndex = 0;
+                        continue;
+                    }
                 }
-                const auto parentIt = entryIndexByNode.find(ancestorIndex);
-                if(parentIt == entryIndexByNode.end()) {
-                    break;
+            }
+            buildOwnEntry(state.nodeIndex);
+            ++state.nodeIndex;
+        }
+        if(!entries.empty()) {
+            std::unordered_map<int, size_t> entryIndexByNode;
+            entryIndexByNode.reserve(entries.size());
+            for(size_t i = 0; i < entries.size(); ++i) {
+                if(isLocalPreparedItem(entries[i])) {
+                    entryIndexByNode.emplace(entries[i].nodeIndex, i);
                 }
-                auto &parentEntry = entries[parentIt->second];
-                if(!isLocalPreparedItem(parentEntry)) {
-                    break;
+            }
+
+            auto unionPaintBox =
+                [](detail::PlayerRuntime::PreparedRenderItem &parent,
+                   const detail::PlayerRuntime::PreparedRenderItem &child) {
+                    if(child.paintBox[2] < child.paintBox[0] ||
+                       child.paintBox[3] < child.paintBox[1]) {
+                        return;
+                    }
+                    if(parent.paintBox[2] < parent.paintBox[0] ||
+                       parent.paintBox[3] < parent.paintBox[1]) {
+                        parent.paintBox = child.paintBox;
+                        return;
+                    }
+                    parent.paintBox[0] =
+                        std::min(parent.paintBox[0], child.paintBox[0]);
+                    parent.paintBox[1] =
+                        std::min(parent.paintBox[1], child.paintBox[1]);
+                    parent.paintBox[2] =
+                        std::max(parent.paintBox[2], child.paintBox[2]);
+                    parent.paintBox[3] =
+                        std::max(parent.paintBox[3], child.paintBox[3]);
+                };
+
+            for(const auto &childEntry : entries) {
+                if(!isLocalPreparedItem(childEntry)) {
+                    continue;
                 }
-                const detail::MotionNode *ancestorNode =
-                    tryGetLocalNode(parentEntry.nodeIndex);
-                if(!ancestorNode) {
-                    break;
+                for(int ancestorIndex = childEntry.visibleAncestorIndex;
+                    ancestorIndex >= 0;) {
+                    if(!tryGetLocalNode(ancestorIndex)) {
+                        break;
+                    }
+                    const auto parentIt = entryIndexByNode.find(ancestorIndex);
+                    if(parentIt == entryIndexByNode.end()) {
+                        break;
+                    }
+                    auto &parentEntry = entries[parentIt->second];
+                    if(!isLocalPreparedItem(parentEntry)) {
+                        break;
+                    }
+                    const detail::MotionNode *ancestorNode =
+                        tryGetLocalNode(parentEntry.nodeIndex);
+                    if(!ancestorNode) {
+                        break;
+                    }
+                    unionPaintBox(parentEntry, childEntry);
+                    const int nextAncestorIndex =
+                        ancestorNode->visibleAncestorIndex;
+                    if(nextAncestorIndex == ancestorIndex) {
+                        break;
+                    }
+                    ancestorIndex = nextAncestorIndex;
                 }
-                unionPaintBox(parentEntry, childEntry);
-                const int nextAncestorIndex =
-                    ancestorNode->visibleAncestorIndex;
-                if(nextAncestorIndex == ancestorIndex) {
-                    break;
-                }
-                ancestorIndex = nextAncestorIndex;
             }
         }
+        if(state.scopeInserted) {
+            gActivePrepareRenderPlayers.erase(this);
+            state.scopeInserted = false;
+        }
+        state.finished = true;
+        return nullptr;
     }
 
-    bool Player::prepareRenderItems(bool inheritedFlag18) {
-        krkr::frame_stats::MotionCallGuard recursionGuard(
-            krkr::frame_stats::MotionCallKind::PrepareRenderItems, this);
-        KRKR2_ZONE("render.items.prepare");
-        if(!_runtime) {
-            return false;
-        }
-
-        const bool savedInheritedFlag18 = _renderItemInheritedFlag18;
-        _renderItemInheritedFlag18 = inheritedFlag18;
-        _runtime->preparedRenderItems.clear();
-        // Merged child-player items carry nodeIndex into the child's nodes[]
-        // vector. Never dereference those indices against this player's
-        // nodes[].
+    bool Player::finishPreparedRenderItems(bool savedInheritedFlag18) {
         const auto isLocalPreparedItem =
             [runtime = _runtime.get()](
                 const detail::PlayerRuntime::PreparedRenderItem &entry)
@@ -781,8 +879,6 @@ namespace motion {
             }
             return &_runtime->nodes[static_cast<size_t>(nodeIndex)];
         };
-
-        appendPreparedRenderItems();
         // Aligned to sub_6D4F00 (0x6D4F00): compare render-item sort key.
         std::stable_sort(
             _runtime->preparedRenderItems.begin(),
@@ -908,9 +1004,95 @@ namespace motion {
             entry.parentItem = it->second;
         }
 
+
         _renderItemInheritedFlag18 = savedInheritedFlag18;
         const bool ok = !_runtime->preparedRenderItems.empty();
         return ok;
+    }
+
+    bool Player::runRenderPreparation(bool inheritedFlag18, bool appendOnly) {
+        struct Frame {
+            Player *player = nullptr;
+            bool fullPrepare = true;
+            bool savedInheritedFlag18 = false;
+            std::unique_ptr<krkr::frame_stats::MotionCallGuard> prepareGuard;
+            std::unique_ptr<krkr::frame_stats::MotionCallGuard> appendGuard;
+            bool appendDone = false;
+            bool result = false;
+        };
+        std::vector<Frame> stack;
+        const auto pushFrame = [&](Player *player, bool full, bool inherited) {
+            Frame frame;
+            frame.player = player;
+            frame.fullPrepare = full;
+            if(full) {
+                frame.prepareGuard =
+                    std::make_unique<krkr::frame_stats::MotionCallGuard>(
+                        krkr::frame_stats::MotionCallKind::PrepareRenderItems,
+                        player);
+                frame.savedInheritedFlag18 = player->_renderItemInheritedFlag18;
+                player->_renderItemInheritedFlag18 = inherited;
+                player->_runtime->preparedRenderItems.clear();
+            }
+            frame.appendGuard = std::make_unique<
+                krkr::frame_stats::MotionCallGuard>(
+                krkr::frame_stats::MotionCallKind::AppendPreparedRenderItems,
+                player);
+            player->_runtime->renderPrepareState = {};
+            stack.push_back(std::move(frame));
+        };
+        if(appendOnly) {
+            if(!_runtime) {
+                krkr::frame_stats::MotionCallGuard guard(
+                    krkr::frame_stats::MotionCallKind::
+                        AppendPreparedRenderItems,
+                    this);
+                return false;
+            }
+            pushFrame(this, false, _renderItemInheritedFlag18);
+        } else {
+            if(!_runtime) {
+                krkr::frame_stats::MotionCallGuard guard(
+                    krkr::frame_stats::MotionCallKind::PrepareRenderItems,
+                    this);
+                return false;
+            }
+            pushFrame(this, true, inheritedFlag18);
+        }
+        while(!stack.empty()) {
+            const size_t index = stack.size() - 1;
+            if(!stack[index].appendDone) {
+                Player *child =
+                    stack[index].player->continueAppendPreparedRenderItems();
+                if(child) {
+                    pushFrame(child, true, false);
+                    continue;
+                }
+                stack[index].appendGuard.reset();
+                stack[index].appendDone = true;
+                if(stack[index].fullPrepare) {
+                    stack[index].result =
+                        stack[index].player->finishPreparedRenderItems(
+                            stack[index].savedInheritedFlag18);
+                }
+                continue;
+            }
+            const bool result = stack[index].result;
+            stack.pop_back();
+            if(stack.empty()) {
+                return result;
+            }
+        }
+        return false;
+    }
+
+    void Player::appendPreparedRenderItems() {
+        (void)runRenderPreparation(_renderItemInheritedFlag18, true);
+    }
+
+    bool Player::prepareRenderItems(bool inheritedFlag18) {
+        KRKR2_ZONE("render.items.prepare");
+        return runRenderPreparation(inheritedFlag18, false);
     }
 
     void Player::applyPreparedRenderItemTranslateOffsets() {

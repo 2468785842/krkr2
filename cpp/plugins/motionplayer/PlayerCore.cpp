@@ -315,20 +315,33 @@ namespace motion {
     }
 
     bool Player::getAllplaying() const {
-        krkr::frame_stats::MotionCallGuard statsGuard(
-            krkr::frame_stats::MotionCallKind::GetAllplaying, this);
         // Player_getAllplaying @ 0x6CCE34: child Motion players can keep the
         // aggregate playing state true after the owner-level flag is clear.
-        if(_runtime) {
-            for(const auto &node : _runtime->nodes) {
+        std::vector<const Player *> pendingPlayers;
+        pendingPlayers.push_back(this);
+        while(!pendingPlayers.empty()) {
+            const Player *player = pendingPlayers.back();
+            pendingPlayers.pop_back();
+            krkr::frame_stats::MotionCallGuard statsGuard(
+                krkr::frame_stats::MotionCallKind::GetAllplaying, player);
+            if(!player) {
+                continue;
+            }
+            if(player->_allplaying) {
+                return true;
+            }
+            if(!player->_runtime) {
+                continue;
+            }
+            for(auto it = player->_runtime->nodes.rbegin();
+                it != player->_runtime->nodes.rend(); ++it) {
+                const auto &node = *it;
                 if(auto *child = node.getChildPlayer()) {
-                    if(child->getAllplaying()) {
-                        return true;
-                    }
+                    pendingPlayers.push_back(child);
                 }
             }
         }
-        return _allplaying;
+        return false;
     }
 
     // Aligned to libkrkr2.so Player_getRootX (0x6D98A8) / Player_setRootX

@@ -28,7 +28,8 @@
 
 namespace motion {
     class SourceCache;
-}
+    class Player;
+} // namespace motion
 
 namespace motion::detail {
 
@@ -358,6 +359,25 @@ namespace motion::detail {
         PhysicsAnchorCache physicsAnchorCache;
         const PhysicsAnchorCache &
         ensurePhysicsAnchorCache(const EmotePhysics &anchors);
+        // Suspended state for the flattened prepareRenderItems /
+        // appendPreparedRenderItems scheduler. One Player owns at most one
+        // active prepare pass; a child Player swaps in its own runtime state.
+        struct RenderPrepareState {
+            bool initialized = false;
+            bool scopeInserted = false;
+            bool firstPassDone = false;
+            bool awaitingChild = false;
+            bool insideParticle = false;
+            bool nodeChildrenReady = false;
+            bool finished = false;
+            size_t nodeIndex = 0;
+            int particleIndex = 0;
+            Player *pendingChild = nullptr;
+            size_t pendingNodeIndex = 0;
+            std::array<double, 6> savedChildDrawAffine{};
+            std::unordered_set<int> requiredGroupNodeIndices;
+        };
+        RenderPrepareState renderPrepareState;
         // Per-process stable diagnostic identity (creation order), used by
         // opt-in tree/random/evaluation traces and child state dumps.
         std::uint64_t debugPlayerId = 0;

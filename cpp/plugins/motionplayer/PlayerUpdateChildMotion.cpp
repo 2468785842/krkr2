@@ -5,27 +5,44 @@
 
 namespace motion {
     bool Player::hasPhysicsAnchor(const detail::EmotePhysics &anchors) const {
-        krkr::frame_stats::MotionCallGuard recursionGuard(
-            krkr::frame_stats::MotionCallKind::HasPhysicsAnchor, this);
         if(!_runtime) {
+            krkr::frame_stats::MotionCallGuard recursionGuard(
+                krkr::frame_stats::MotionCallKind::HasPhysicsAnchor, this);
             return false;
         }
         if(anchors.anchorBaseLayers().empty()) {
+            krkr::frame_stats::MotionCallGuard recursionGuard(
+                krkr::frame_stats::MotionCallKind::HasPhysicsAnchor, this);
             return false;
         }
-        const auto &anchorCache = _runtime->ensurePhysicsAnchorCache(anchors);
-        if(!anchorCache.hits.empty()) {
-            return true;
-        }
-        for(int index : _runtime->motionSubNodeIndices) {
-            if(index < 0 ||
-               static_cast<size_t>(index) >= _runtime->nodes.size()) {
+        std::vector<const Player *> pending;
+        pending.push_back(this);
+        while(!pending.empty()) {
+            const Player *player = pending.back();
+            pending.pop_back();
+            krkr::frame_stats::MotionCallGuard recursionGuard(
+                krkr::frame_stats::MotionCallKind::HasPhysicsAnchor, player);
+            if(!player || !player->_runtime) {
                 continue;
             }
-            const auto &node = _runtime->nodes[static_cast<size_t>(index)];
-            auto *child = node.getChildPlayer();
-            if(child && child->hasPhysicsAnchor(anchors)) {
+            const auto &anchorCache =
+                player->_runtime->ensurePhysicsAnchorCache(anchors);
+            if(!anchorCache.hits.empty()) {
                 return true;
+            }
+            const auto &indices = player->_runtime->motionSubNodeIndices;
+            for(auto it = indices.rbegin(); it != indices.rend(); ++it) {
+                const int index = *it;
+                if(index < 0 ||
+                   static_cast<size_t>(index) >=
+                       player->_runtime->nodes.size()) {
+                    continue;
+                }
+                const auto &node =
+                    player->_runtime->nodes[static_cast<size_t>(index)];
+                if(auto *child = node.getChildPlayer()) {
+                    pending.push_back(child);
+                }
             }
         }
         return false;
