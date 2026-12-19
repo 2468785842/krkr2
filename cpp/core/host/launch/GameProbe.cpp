@@ -381,7 +381,7 @@ namespace krkr::launch {
             auto wanted = normalize(entry);
             check(wanted.find('/') == std::string::npos, "unsafe_path");
             check(!fs::is_symlink(input), "unsafe_path");
-            auto target = ResolveTarget(input);
+            auto target = fs::absolute(input).lexically_normal();
             bool loose = fs::is_directory(target);
             check(!fs::is_symlink(target), "unsafe_path");
             result["target"] = loose ? "." : target.filename().u8string();
@@ -394,13 +394,13 @@ namespace krkr::launch {
                 result["fingerprint"]
                       [name == wanted ? "entry_hash" : "config_hash"] =
                           picosha2::hash256_hex_string(bytes);
-                if(name != wanted) {
-                    auto title = ProbeTitle(bytes);
-                    if(!title.empty())
-                        titles.insert(title);
-                }
+                auto title = ProbeTitle(bytes);
+                if(!title.empty())
+                    titles.insert(title);
             };
             if(loose) {
+                check(fs::is_regular_file(target / "startup.tjs"),
+                      "entry_missing");
                 for(auto name : { entry, std::string("Config.tjs"),
                                   std::string("config.tjs"),
                                   std::string("system/Config.tjs"),
@@ -429,6 +429,11 @@ namespace krkr::launch {
                 }
             } else {
                 index.archive(target);
+                check(std::any_of(index.files.begin(), index.files.end(),
+                                  [](const auto &item) {
+                                      return item.first == "startup.tjs";
+                                  }),
+                      "entry_missing");
                 if(index.filtered)
                     warn("unsupported_filter");
                 for(auto &[name, asset] : index.scripts) {

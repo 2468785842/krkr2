@@ -3,25 +3,18 @@ package org.github.krkr2;
 import android.content.Intent;
 import android.os.Bundle;
 import android.text.InputType;
-import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
 
-import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.ViewModelProvider;
 
-import com.google.android.material.appbar.MaterialToolbar;
-import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
-import com.google.android.material.progressindicator.LinearProgressIndicator;
 import com.google.android.material.snackbar.Snackbar;
-import com.google.android.material.switchmaterial.SwitchMaterial;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 
@@ -31,53 +24,38 @@ import java.util.Arrays;
 import java.util.List;
 
 public final class LauncherActivity extends AppCompatActivity {
-    private static final String STATE_SETTINGS = "settings";
     private static final String ARGUMENTS = "engineArguments";
     private static final String SETTING_PREFIX = "setting_";
 
     private GameLibrary library;
+    LauncherSettings settings;
 
     private final ActivityResultLauncher<android.net.Uri> folderPicker =
             registerForActivityResult(new ActivityResultContracts.OpenDocumentTree(), uri -> {
                 if (uri != null) {
-                    library.importGame(uri, true);
+                    library.addScanPath(uri);
                 }
             });
 
-    private final ActivityResultLauncher<String[]> archivePicker =
-            registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
-                if (uri != null) {
-                    library.importGame(uri, false);
-                }
-            });
-
-    private LinearLayout root;
-    private LinearLayout content;
-    private boolean inSettings;
     private boolean launching;
-    private OnBackPressedCallback backToLibrary;
+    final MutableLiveData<String> recent = new MutableLiveData<>();
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        library = new ViewModelProvider(this).get(GameLibrary.class);
-        backToLibrary = new OnBackPressedCallback(false) {
-            @Override
-            public void handleOnBackPressed() {
-                showLibrary();
-            }
-        };
-        getOnBackPressedDispatcher().addCallback(this, backToLibrary);
-        if (state != null && state.getBoolean(STATE_SETTINGS)) {
-            showSettings();
-        } else {
-            showLibrary();
+        try {
+            settings = new LauncherSettings(new File(getFilesDir(), "settings.json"),
+                    getPreferences(MODE_PRIVATE).getAll());
+        } catch (Exception failure) {
+            new MaterialAlertDialogBuilder(this).setTitle(R.string.error)
+                    .setMessage(R.string.settings_invalid)
+                    .setPositiveButton(android.R.string.ok, (dialog, which) -> finish())
+                    .setOnCancelListener(dialog -> finish()).show();
+            return;
         }
-        library.busy().observe(this, busy -> {
-            if (!inSettings) {
-                showLibrary();
-            }
-        });
+        library = new ViewModelProvider(this).get(GameLibrary.class);
+        recent.setValue(getPreferences(MODE_PRIVATE).getString("recentPath", null));
+        LibraryScreenKt.installLibrary(this, library);
         library.error().observe(this, error -> {
             if (error != null) {
                 library.clearError();
@@ -92,106 +70,43 @@ public final class LauncherActivity extends AppCompatActivity {
         launching = false;
     }
 
-    @Override
-    protected void onSaveInstanceState(Bundle state) {
-        state.putBoolean(STATE_SETTINGS, inSettings);
-        super.onSaveInstanceState(state);
+    void addScanPath() {
+        folderPicker.launch(null);
     }
 
-    private MaterialToolbar page(int title, boolean settings) {
-        inSettings = settings;
-        backToLibrary.setEnabled(settings);
-        root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        MaterialToolbar toolbar = new MaterialToolbar(this);
-        toolbar.setTitle(title);
-        root.addView(toolbar);
-
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(20), dp(8), dp(20), dp(20));
-        scroll.addView(content);
-        root.addView(scroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        setContentView(root);
-        return toolbar;
-    }
-
-    private void showLibrary() {
-        MaterialToolbar toolbar = page(R.string.games, false);
-        toolbar.getMenu().add(R.string.settings).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
-        toolbar.setOnMenuItemClickListener(item -> {
-            showSettings();
-            return true;
-        });
-
-        boolean busy = Boolean.TRUE.equals(library.busy().getValue());
-        addButton(content, getString(R.string.import_directory), !busy,
-                () -> folderPicker.launch(null));
-        addButton(content, getString(R.string.import_archive), !busy,
-                () -> archivePicker.launch(new String[]{"*/*"}));
-        addButton(content, getString(R.string.open_path), !busy, this::openPath);
-
-        if (busy) {
-            LinearProgressIndicator progress = new LinearProgressIndicator(this);
-            progress.setIndeterminate(true);
-            content.addView(progress, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            content.addView(label(getString(R.string.importing)));
-        }
-        List<File> games = library.entries();
-        if (games.isEmpty() && !busy) {
-            content.addView(label(getString(R.string.no_games)));
-        }
-        for (File game : games) {
-            addButton(content, game.getName(), !busy, () -> play(game.getAbsolutePath()));
-        }
-    }
-
-    private void openPath() {
-        TextInputLayout input = field(R.string.local_path, rememberedPath(), false);
-        var dialog = new MaterialAlertDialogBuilder(this).setTitle(R.string.open_path)
-                .setView(padded(input))
-                .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.play, null).show();
-        dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
-                .setOnClickListener(view -> {
-                    String path = input.getEditText().getText().toString();
-                    if (play(path)) {
-                        getPreferences(MODE_PRIVATE).edit().putString("localPath", path).apply();
-                        dialog.dismiss();
-                    }
-                });
-    }
-
-    private String rememberedPath() {
-        return getPreferences(MODE_PRIVATE).getString("localPath", "");
-    }
-
-    private boolean play(String path) {
+    boolean play(String path, String detectedEntry) {
         if (launching) {
             return false;
         }
         try {
-            ArrayList<String> arguments = new ArrayList<>(Arrays.asList("--game", path));
-            arguments.addAll(buildArguments());
+            LauncherSettings config = settings.forGame(path);
+            String entry = config.read("launchFile", "");
+            if (entry.isEmpty()) entry = detectedEntry;
+            String target = path;
+            if (!entry.isEmpty()) {
+                File selected = new File(path, entry);
+                if (!GameLibrary.validName(entry) || !selected.isFile()) {
+                    showError(getString(R.string.cannot_open, entry));
+                    return false;
+                }
+                target = selected.getAbsolutePath();
+            }
+            ArrayList<String> arguments = new ArrayList<>(Arrays.asList("--game", target));
+            boolean script = entry.toLowerCase(java.util.Locale.ROOT).endsWith(".tjs");
+            arguments.addAll(buildArguments(config, script ? entry : ""));
             String[] argv = arguments.toArray(new String[0]);
             EngineSettings.checkLaunch(argv);
             launching = true;
             startActivity(new Intent(this, GameActivity.class)
                     .putExtra(GameActivity.EXTRA_ARGUMENTS, argv));
+            getPreferences(MODE_PRIVATE).edit().putString("recentPath", path).apply();
+            recent.setValue(path);
             return true;
-        } catch (RuntimeException failure) {
+        } catch (Exception failure) {
             launching = false;
             showError(failure.getMessage());
             return false;
         }
-    }
-
-    private String savedArguments() {
-        return getPreferences(MODE_PRIVATE).getString(ARGUMENTS, "");
     }
 
     private static List<String> engineArguments(String text) {
@@ -205,15 +120,14 @@ public final class LauncherActivity extends AppCompatActivity {
         return arguments;
     }
 
-    private List<String> buildArguments() {
+    private List<String> buildArguments(LauncherSettings config, String script) {
         ArrayList<String> arguments = new ArrayList<>();
         for (String row : EngineSettings.schema()) {
             String[] fields = row.split("\t", -1);
             if (fields.length < 4) {
                 continue;
             }
-            String value = getPreferences(MODE_PRIVATE)
-                    .getString(SETTING_PREFIX + fields[0], fields[3]);
+            String value = config.read(SETTING_PREFIX + fields[0], fields[3]);
             if (fields[2].equals("bool")) {
                 if (value.equals("true") || value.equals("1")) {
                     arguments.add(fields[1]);
@@ -223,101 +137,36 @@ public final class LauncherActivity extends AppCompatActivity {
                 arguments.add(value);
             }
         }
-        arguments.addAll(engineArguments(savedArguments()));
+        List<String> extra = engineArguments(config.read(ARGUMENTS, ""));
+        if (!script.isEmpty()) {
+            extra.removeIf(arg -> arg.startsWith("-startup="));
+            extra.add("-startup=" + script);
+        }
+        arguments.addAll(extra);
         return arguments;
     }
 
-    private void showSettings() {
-        MaterialToolbar toolbar = page(R.string.settings, true);
-        toolbar.getMenu().add(R.string.back).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
-        toolbar.setOnMenuItemClickListener(item -> {
-            showLibrary();
-            return true;
-        });
+    boolean saveSetting(LauncherSettings config, String key, String value) {
+        return saveOption(config, SETTING_PREFIX + key, value);
+    }
 
+    boolean saveOption(LauncherSettings config, String key, String value) {
         try {
-            for (String row : EngineSettings.schema()) {
-                String[] fields = row.split("\t", -1);
-                if (fields.length < 4) {
-                    continue;
-                }
-                String value = getPreferences(MODE_PRIVATE)
-                        .getString(SETTING_PREFIX + fields[0], fields[3]);
-                addSetting(content, fields[0], fields[2], value);
-            }
-            addButton(content, getString(R.string.engine_arguments), true, this::editArguments);
-        } catch (RuntimeException failure) {
+            config.save(key, value);
+        } catch (Exception failure) {
             showError(failure.getMessage());
+            return false;
         }
-    }
-
-    private void addSetting(LinearLayout group, String key, String allowed, String value) {
-        String name = settingLabel(key);
-        if (allowed.equals("0|1") || allowed.equals("bool")) {
-            boolean booleanFlag = allowed.equals("bool");
-            SwitchMaterial toggle = new SwitchMaterial(this);
-            toggle.setText(name);
-            toggle.setMinHeight(dp(48));
-            toggle.setChecked(booleanFlag
-                    ? (value.equals("true") || value.equals("1"))
-                    : value.equals("1"));
-            toggle.setOnCheckedChangeListener((button, checked) -> {
-                String saved = booleanFlag
-                        ? (checked ? "true" : "false")
-                        : (checked ? "1" : "0");
-                if (!saveSetting(key, saved)) {
-                    showSettings();
-                }
-            });
-            group.addView(toggle, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        } else {
-            String display = value.isEmpty() ? getString(R.string.empty_value) : value;
-            MaterialButton button = addButton(group, name + " · " + display, true, null);
-            button.setTag(value);
-            button.setOnClickListener(view -> {
-                String current = (String) button.getTag();
-                if (allowed.contains("|")) {
-                    String[] choices = allowed.split("\\|");
-                    new MaterialAlertDialogBuilder(this).setTitle(name)
-                            .setSingleChoiceItems(choices, Arrays.asList(choices).indexOf(current),
-                                    (dialog, index) -> {
-                                        if (saveSetting(key, choices[index])) {
-                                            button.setTag(choices[index]);
-                                            button.setText(name + " · " + choices[index]);
-                                        }
-                                        dialog.dismiss();
-                                    })
-                            .setNegativeButton(android.R.string.cancel, null).show();
-                } else {
-                    editText(name, allowed, current, false, updated -> {
-                        if (!saveSetting(key, updated)) {
-                            return false;
-                        }
-                        button.setTag(updated);
-                        button.setText(name + " · " + (updated.isEmpty()
-                                ? getString(R.string.empty_value) : updated));
-                        return true;
-                    });
-                }
-            });
-        }
-    }
-
-    private boolean saveSetting(String key, String value) {
-        getPreferences(MODE_PRIVATE).edit()
-                .putString(SETTING_PREFIX + key, value).apply();
-        Snackbar.make(root, R.string.saved, Snackbar.LENGTH_SHORT).show();
+        Snackbar.make(findViewById(android.R.id.content), R.string.saved, Snackbar.LENGTH_SHORT).show();
         return true;
     }
 
-    private void editArguments() {
+    void editArguments(LauncherSettings config) {
         editText(getString(R.string.engine_arguments), getString(R.string.engine_arguments_hint),
-                savedArguments(), true, value -> {
+                config.read(ARGUMENTS, ""), true, value -> {
                     try {
                         EngineSettings.checkLaunch(engineArguments(value).toArray(new String[0]));
-                        getPreferences(MODE_PRIVATE).edit().putString(ARGUMENTS, value).apply();
-                        return true;
+                        return saveOption(config, ARGUMENTS, value);
                     } catch (RuntimeException failure) {
                         showError(failure.getMessage());
                         return false;
@@ -325,11 +174,11 @@ public final class LauncherActivity extends AppCompatActivity {
                 });
     }
 
-    private interface SaveText {
+    interface SaveText {
         boolean save(String value);
     }
 
-    private void editText(String title, String description, String value,
+    void editText(String title, String description, String value,
                           boolean multiline, SaveText save) {
         TextInputLayout input = field(0, value, multiline);
         var dialog = new MaterialAlertDialogBuilder(this).setTitle(title).setMessage(description)
@@ -368,36 +217,16 @@ public final class LauncherActivity extends AppCompatActivity {
         return wrapper;
     }
 
-    private MaterialButton addButton(LinearLayout group, String text, boolean enabled, Runnable action) {
-        MaterialButton button = new MaterialButton(this, null,
-                com.google.android.material.R.attr.materialButtonOutlinedStyle);
-        button.setText(text);
-        button.setEnabled(enabled);
-        if (action != null) {
-            button.setOnClickListener(view -> action.run());
-        }
-        group.addView(button, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        return button;
-    }
-
-    private TextView label(String text) {
-        TextView label = new TextView(this);
-        label.setText(text);
-        label.setPadding(0, dp(12), 0, dp(12));
-        return label;
-    }
-
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    private String settingLabel(String key) {
+    String settingLabel(String key) {
         int id = getResources().getIdentifier("setting_" + key, "string", getPackageName());
         return id == 0 ? key : getString(id);
     }
 
-    private void showError(String error) {
+    void showError(String error) {
         new MaterialAlertDialogBuilder(this).setTitle(R.string.error).setMessage(error)
                 .setPositiveButton(android.R.string.ok, null).show();
     }

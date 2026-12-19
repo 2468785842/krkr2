@@ -156,7 +156,8 @@
     "cli": {
       "description": "Command-line parser used by the runtime and launch tests",
       "dependencies": [
-        "argparse"
+        "argparse",
+        "zlib"
       ]
     }
   },

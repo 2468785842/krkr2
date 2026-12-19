@@ -30,7 +30,7 @@ platforms/<平台>/main.cpp                 进程入口
 
 1. `platforms/linux|windows|macos/main.cpp` 进入 `DesktopLaunch`。目标解析规则在
    [LaunchTarget.cpp](../cpp/core/host/launch/LaunchTarget.cpp)：
-   - 传入目录：优先散装 `startup.tjs`，否则 `data.xp3`；
+   - 传入目录：优先散装 `startup.tjs`，否则扫描根级 XP3，选择根索引含 `startup.tjs` 的归档（`data.xp3` 优先）；
    - 传入归档：必须能在根目录找到 `startup.tjs`（`TVPCheckArchive`），否则拒绝启动。
 2. 宿主在归档校验前安装本地资源、可写目录和平台服务（见[当前架构](architecture.md)与
    [桌面运行时](subsystems/native-runtime.md)）。

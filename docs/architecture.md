@@ -46,7 +46,7 @@ Android 的 Material 启动器使用同一参数和配置接口，游戏在独�
   `utils/` 与 `log/` 提供通用工具和日志实现。
 - `input/` 保存共享虚拟键、修饰键、坐标和文本状态；OS 输入、IME 与事件排队由 SDL3 宿主负责。
 - `visual/window/WindowLayer.h` 是窗口接口；`host/sdl3/SdlHost.cpp` 实现生产窗口、输入、帧循环和视频呈现
-  （macOS 固定 SDL_GPU 呈现；非 macOS 默认 SDL_Renderer 贴 GPU 合成帧，GPU 呈现未验证）。
+  （macOS 与 Android 固定 SDL_GPU 呈现；Windows/Linux 默认 SDL_Renderer 贴 GPU 合成帧，GPU 呈现未验证）。
 - 唯一渲染后端是 SDL_GPU 的 `hardware` 工厂（`cpp/core/visual/backend/sdlgpu/SdlGpuRenderManager.cpp` 注册，
   `cpp/core/host/app/RenderHost.cpp` 启动时注册并固定返回 `"hardware"`）；`cpp/core/visual/render/RenderManager.cpp`
   只保留位图/纹理基类、渲染管理器基类与注册表（软件渲染管理器、`--renderer` 与 `settings::Renderer`

@@ -104,8 +104,8 @@ Cocos 的 `MainScene::update` 调用 `TVPUpdateEngineFrame`。普通帧依次推
 ## Linux SDL3 窗口契约
 
 SDL3 宿主使用正式的 `krkr2 --game PATH` 启动，沿用生产 `Window`、`Layer`
-和 `System` 事件。每个 TJS 窗口有自己的 SDL 窗口和呈现目标（macOS 固定 SDL_GPU swapchain；
-非 macOS 默认 SDL_Renderer 贴帧，可选开 SDL_GPU）。
+和 `System` 事件。每个 TJS 窗口有自己的 SDL 窗口和呈现目标（macOS 与 Android 固定 SDL_GPU swapchain；
+Windows/Linux 默认 SDL_Renderer 贴帧，可选开 SDL_GPU）。
 
 - 原生尺寸变化触发 `onResize`，画布保持宽高比。脚本 `setZoom(n, d)` 以主图层大小为基准调整原生客户区，
   并保留约分后的比例。位置、尺寸限制、边框、置顶、焦点开关和全屏请求使用 SDL 窗口 API。

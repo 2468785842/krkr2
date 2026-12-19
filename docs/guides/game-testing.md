@@ -125,6 +125,26 @@ tslm 的历史双后端测量（2026-12-08，独立构建 `out/macos/team-verify
 与软件 `>>8` 舍入差。`KRKR2_GPU_COPY` 与软件后端现已删除，该段只作历史；重采流程见
 [games/tslm](../../tests/smoke/games/tslm/README.md)。
 
+### 窗口逐帧统计
+
+设置 `KRKR2_FRAME_STATS=1` 后运行窗口版或 `run_steps.py --windowed`，每次窗口宿主完成
+引擎更新和呈现尝试后向 stderr 写一行 `[frame-stats]`。默认关闭。控制模式下暂停等命令
+不产生统计行。实现见 `cpp/core/host/sdl3/SdlHost.cpp` 和 `cpp/core/common/FrameDiagnostics.h`。
+
+- `frame` 为宿主帧号，`engine_steps` 为引擎更新入口次数。`events`、`continuous`、
+  `window_updates` 分别数事件派发、连续事件派发和窗口更新派发的入口，不数单个回调。
+- `progress` 合计 EmotePlayer 和 Player 的推进调用，`player_api` 是其中 Player 脚本入口的次数。
+  `distinct` 按本帧对象地址去重，`max_dt` 为最大传入时间步（毫秒）。`frame_progress` 是
+  内部 frameProgress 入口次数，`child_steps` 统计有父对象的调用，`zero_child_steps` 是其中 dt 为零的调用。
+- `players`、`children` 数 Player 构造及其中带父对象的构造。`trees` 数建树入口，
+  `built_nodes` 累加正常建树结束的节点数（含根）。`nodes` 为 Phase 2 遍历的非根节点次数，
+  `grids`、`vertices` 只数实际细分求值的网格及顶点，`mesh_hits` 数图标网格缓存命中。
+- `*_us` 是窗口主线程墙钟微秒数。引擎更新、动画推进、选帧、几何、绘制等区间有嵌套，
+  递归建树也会重复计入子调用。`present_us` 只计窗口 Present，上一帧栅栏回收在其外。
+  `submit_us`、`wait_us`、`acquire_us` 分别是 SDL GPU 提交、显式等待、获取交换链纹理的
+  调用耗时，可能在更新或呈现内发生，不能相加推算帧耗时或 GPU 硬件执行时间。
+  计时、对象去重和日志有开销，统计用于定位调用量和耗时分布。
+
 ### 窗口呈现对拍（有头）
 
 无头对拍只覆盖引擎的软件帧；**窗口呈现**（swapchain、留边、缩放）要靠宿主的截帧钩子，

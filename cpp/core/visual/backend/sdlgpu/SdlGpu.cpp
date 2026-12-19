@@ -1,3 +1,4 @@
+#include "FrameDiagnostics.h"
 #include "TVPPlatform.h"
 #include "SdlGpu.h"
 
@@ -81,7 +82,8 @@ namespace krkr::sdl::gpu {
             EndDrawPass();
             draws.count = 0;
             ++Transfers().batchSubmits;
-            if(SDL_SubmitGPUCommandBuffer(cmd))
+            if(krkr::frame_stats::Measure(&krkr::frame_stats::Counters::submit,
+                                          SDL_SubmitGPUCommandBuffer, cmd))
                 return true;
             SDL_LogError(SDL_LOG_CATEGORY_GPU, "draw batch submit failed: %s",
                          SDL_GetError());
@@ -497,7 +499,8 @@ namespace krkr::sdl::gpu {
             auto *dev = static_cast<SDL_GPUDevice *>(device);
             // 缓存的呈现资源可能还被在途命令缓冲引用：必须等 GPU 空闲再释放，
             // 否则 Metal/Vulkan 会读到已销毁的 pipeline/sampler。
-            SDL_WaitForGPUIdle(dev);
+            krkr::frame_stats::Measure(&krkr::frame_stats::Counters::wait,
+                                       SDL_WaitForGPUIdle, dev);
             if(blurScratch)
                 SDL_ReleaseGPUTexture(
                     dev, static_cast<SDL_GPUTexture *>(blurScratch));
@@ -866,7 +869,8 @@ namespace krkr::sdl::gpu {
             return false;
         }
         ++Transfers().fenceWaits;
-        SDL_WaitForGPUFences(dev, true, &fence, 1);
+        krkr::frame_stats::Measure(&krkr::frame_stats::Counters::wait,
+                                   SDL_WaitForGPUFences, dev, true, &fence, 1);
         SDL_ReleaseGPUFence(dev, fence);
 
         bool ok = false;
@@ -1353,7 +1357,9 @@ namespace krkr::sdl::gpu {
         bool ok = false;
         if(fence) {
             ++Transfers().fenceWaits;
-            const bool ready = SDL_WaitForGPUFences(dev, true, &fence, 1);
+            const bool ready = krkr::frame_stats::Measure(
+                &krkr::frame_stats::Counters::wait, SDL_WaitForGPUFences, dev,
+                true, &fence, 1);
             SDL_ReleaseGPUFence(dev, fence);
             void *mapped = ready
                 ? SDL_MapGPUTransferBuffer(dev, readback, false)
@@ -1426,7 +1432,9 @@ namespace krkr::sdl::gpu {
         bool ok = false;
         if(fence) {
             ++Transfers().fenceWaits;
-            SDL_WaitForGPUFences(dev, true, &fence, 1);
+            krkr::frame_stats::Measure(&krkr::frame_stats::Counters::wait,
+                                       SDL_WaitForGPUFences, dev, true, &fence,
+                                       1);
             SDL_ReleaseGPUFence(dev, fence);
             void *mapped = SDL_MapGPUTransferBuffer(dev, readback, false);
             if(mapped) {
@@ -1587,7 +1595,9 @@ namespace krkr::sdl::gpu {
         bool ok = false;
         if(fence) {
             ++Transfers().fenceWaits;
-            SDL_WaitForGPUFences(dev, true, &fence, 1);
+            krkr::frame_stats::Measure(&krkr::frame_stats::Counters::wait,
+                                       SDL_WaitForGPUFences, dev, true, &fence,
+                                       1);
             SDL_ReleaseGPUFence(dev, fence);
             void *mapped = SDL_MapGPUTransferBuffer(dev, readback, false);
             if(mapped) {
@@ -2247,7 +2257,9 @@ namespace krkr::sdl::gpu {
                 }
                 SDL_EndGPUCopyPass(copy);
                 // 原始提交：走包装会递归回本函数。
-                ok = SDL_SubmitGPUCommandBuffer(cmd) != 0;
+                ok = krkr::frame_stats::Measure(
+                         &krkr::frame_stats::Counters::submit,
+                         SDL_SubmitGPUCommandBuffer, cmd) != 0;
             }
         }
         if(staging)
@@ -2278,7 +2290,8 @@ namespace krkr::sdl::gpu {
         FlushDraws();
         if(!cmd)
             return false;
-        return SDL_SubmitGPUCommandBuffer(cmd);
+        return krkr::frame_stats::Measure(&krkr::frame_stats::Counters::submit,
+                                          SDL_SubmitGPUCommandBuffer, cmd);
     }
 
     SDL_GPUFence *
@@ -2288,7 +2301,9 @@ namespace krkr::sdl::gpu {
         FlushDraws();
         if(!cmd)
             return nullptr;
-        return SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        return krkr::frame_stats::Measure(
+            &krkr::frame_stats::Counters::submit,
+            SDL_SubmitGPUCommandBufferAndAcquireFence, cmd);
     }
 
     TransferStats SnapshotTransferStats() {
@@ -4089,7 +4104,8 @@ namespace krkr::sdl::gpu {
         }
         auto *dev = static_cast<SDL_GPUDevice *>(device);
         if(areaScratch) {
-            SDL_WaitForGPUIdle(dev);
+            krkr::frame_stats::Measure(&krkr::frame_stats::Counters::wait,
+                                       SDL_WaitForGPUIdle, dev);
             SDL_ReleaseGPUTexture(dev,
                                   static_cast<SDL_GPUTexture *>(areaScratch));
             areaScratch = nullptr;
@@ -7835,7 +7851,9 @@ namespace krkr::sdl::gpu {
         bool ok = false;
         if(fence) {
             ++Transfers().fenceWaits;
-            SDL_WaitForGPUFences(dev, true, &fence, 1);
+            krkr::frame_stats::Measure(&krkr::frame_stats::Counters::wait,
+                                       SDL_WaitForGPUFences, dev, true, &fence,
+                                       1);
             SDL_ReleaseGPUFence(dev, fence);
             ok = true;
         } else {

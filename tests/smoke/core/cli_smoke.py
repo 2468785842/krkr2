@@ -50,7 +50,7 @@ def main():
             (["--game"], 2, "Too few arguments for '--game'"),
             (["--game", str(root / "missing")], 2, "not a regular file"),
             (["--game", str(root)], 2, "needs startup.tjs or data.xp3"),
-            (["--game", str(invalid)], 2, "No startup.tjs"),
+            (["--game", str(invalid)], 2, "Cannot open or recognize game archive"),
             (["--game", str(no_startup)], 2, "No startup.tjs"),
             ([str(no_startup)], 2, "No startup.tjs"),
             (["--unknown"], 2, "Unknown argument: --unknown"),

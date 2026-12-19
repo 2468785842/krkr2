@@ -7,9 +7,11 @@
 ## 桌面构建
 
 当前支持 Windows/Linux/macOS，正式应用统一使用 SDL3 宿主；渲染后端只有 SDL_GPU（`hardware`），
-CPU 只做命令提交、资源供给与按需读像素。呈现 macOS 固定走 SDL_GPU swapchain（失败硬退出，无
-SDL_Renderer 回退）；其他平台默认 SDL_Renderer 贴帧、可用 `KRKR2_GPU_PRESENT=1` 选开 SDL_GPU
-（未验证，见[纹理呈现](../subsystems/render-presentation.md)）。
+CPU 只做命令提交、资源供给与按需读像素。呈现 macOS 和 Android 固定走 SDL_GPU swapchain（失败硬退出，无
+SDL_Renderer 回退）；Windows/Linux 默认 SDL_Renderer 贴帧、可用 `KRKR2_GPU_PRESENT=1` 选开 SDL_GPU
+（未验证，见[纹理呈现](../subsystems/render-presentation.md)）。着色器构建需要宿主 glslang；非 macOS
+只生成 SPIR-V 并跳过 `spirv-cross`，只有 macOS 需要宿主 `spirv-cross` 生成 MSL。工具缺失或着色器
+编译失败会直接中止构建。
 
 工具链清单见 [CONTRIBUTING.md 的前置条件](../../CONTRIBUTING.md#prerequisites)，环境变量见
 [同一文档的环境变量表](../../CONTRIBUTING.md#environment-variables)。

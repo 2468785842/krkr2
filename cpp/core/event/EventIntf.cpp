@@ -9,6 +9,7 @@
 // Script/Window Event Handling and Dispatching / System Idle Event
 // Delivering
 //---------------------------------------------------------------------------
+#include "FrameDiagnostics.h"
 #include "tjsCommHead.h"
 
 #include <algorithm>
@@ -489,6 +490,8 @@ static bool _TVPDeliverAllEvents() {
 
 //---------------------------------------------------------------------------
 void TVPDeliverAllEvents() {
+    if(auto *stats = krkr::frame_stats::current)
+        ++stats->events;
     bool r;
 
     if(!TVPEventInterrupting) {
@@ -611,6 +614,8 @@ void TVPRemoveWindowUpdate(tTJSNI_BaseWindow *window) {
 // TVPDeliverWindowUpdateEvents
 //---------------------------------------------------------------------------
 void TVPDeliverWindowUpdateEvents() {
+    if(auto *stats = krkr::frame_stats::current)
+        ++stats->windowUpdates;
     if(TVPWindowUpdateEventsDelivering)
         return; // does not allow re-entering
     TVPWindowUpdateEventsDelivering = true;
@@ -781,6 +786,8 @@ void TVPRemoveContinuousEventHook(tTVPContinuousEventCallbackIntf *cb) {
 //---------------------------------------------------------------------------
 static void _TVPDeliverContinuousEvent() // internal
 {
+    if(auto *stats = krkr::frame_stats::current)
+        ++stats->continuous;
     TVPStartTickCount();
     tjs_uint64 tick = TVPGetTickCount();
 

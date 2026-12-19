@@ -31,7 +31,8 @@ krkr2 --help
 
 路径含空格时加引号。入口将参数转换为 UTF-8 交给共享解析器。
 `--game=PATH`、`--xp3=PATH` 也可使用，只允许一个目标。
-目录优先使用散装 `startup.tjs`，否则使用 `data.xp3`；显式归档沿用原读取器检查根启动脚本。
+目录优先使用散装 `startup.tjs`，否则扫描根级所有 XP3（`data.xp3` 优先）并选择根索引含
+`startup.tjs` 的归档；显式归档沿用原读取器检查根启动脚本。
 patch 搜索顺序和存档路径继续由引擎处理，不解包合并游戏。
 
 `--script-backend=NAME` 选择本次进程使用的脚本后端：`tjs2`（默认）或 `ciallang`。
@@ -96,7 +97,12 @@ Android 额外提供 `--fps-limit`、`--keep-screen-alive`、
 `--language` 是 `--user-language` 的兼容别名，不出现在 `--list-settings` 的 schema 中。
 
 `--show-fps` 是 presence-only 布尔开关，不带值；直接传 `--show-fps`，不再接受 `--show-fps=1`/`=0`
-这类数字写法。它用 SDL 自带的调试字体约每 0.5 秒按成功呈现的窗口帧更新一次，字体按 2 倍（16×16）绘制，
+这类数字写法。窗口左上角约每 0.5 秒更新一次，例如 `FPS:24 UPS:60 3.2ms`。
+`FPS` 是每秒成功呈现的窗口帧数（含叠加层重绘），`UPS` 是每秒完成的引擎更新次数，
+`ms` 是一次 `TVPUpdateEngineFrame()` 的平均耗时。静止画面也可以持续更新引擎。
+更新耗时不含宿主等待事件、回收上一帧呈现及本轮窗口呈现，不能直接取倒数当作实际帧率。
+
+SDL 自带的调试字体按 2 倍（16×16）绘制，
 数值和背景使用固定左上角位置。SDL_Renderer 呈现临时调整并恢复 render scale 后直接绘制；SDL_GPU 呈现
 先用离屏软件 surface 生成文字，再上传为纹理，在呈现的 render pass 里按最近邻放大、alpha 混合画一个
 quad。叠加层只出现在真实窗口呈现中，不写入引擎纹理，不影响无头运行、引擎软件帧、帧哈希和

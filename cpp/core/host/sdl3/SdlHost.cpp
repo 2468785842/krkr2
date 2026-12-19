@@ -1,6 +1,8 @@
+#include "FrameDiagnostics.h"
 #include "launch/LauncherEvents.h"
 #include "TVPPlatform.h"
 #include "SdlHost.h"
+#include "FrameRates.h"
 #include "SdlGamepads.h"
 #include "EnvSwitch.h"
 #include "Krkr2Profile.h"
@@ -109,12 +111,15 @@ namespace krkr::sdl {
         // 不回落 CPU 合成/软件呈现）：
         //   * macOS(Cocoa)：呈现固定走 SDL_GPU swapchain，**没有** SDL_Renderer
         //     逃生口；KRKR2_GPU_PRESENT 旧实验开关读取即忽略（只提示一次）。
+        //   * Android：固定走 SDL_GPU Vulkan swapchain。
         //   * 其他平台：SDL_GPU swapchain 尚未验证，默认仍是 SDL_Renderer 呈现
         //     （只影响“怎么把已合成的帧贴到窗口”，引擎合成仍是 GPU-only，
         //     由启动期 RequireGpuBackend 强制）；KRKR2_GPU_PRESENT=1 可显式选开
         //     SDL_GPU 呈现，失败时同样硬失败、不回落。该平台默认差异登记为
         //     GPU-only 决定下的待验证阻断项（见 t23 报告）。
         bool GpuPresentRequested() {
+            if(UsesAndroid())
+                return true;
             if(UsesCocoa()) {
                 if(krkr::sdl::ReadEnvSwitch("KRKR2_GPU_PRESENT") !=
                    krkr::sdl::EnvSwitchState::Unset) {
@@ -387,11 +392,9 @@ namespace krkr::sdl {
                 surface = nullptr;
             }
 
-            bool Render(unsigned fps) {
+            bool Render(const char *text) {
                 if(!renderer || !surface)
                     return false;
-                char text[32];
-                std::snprintf(text, sizeof(text), "FPS: %u", fps);
                 const float textWidth = static_cast<float>(
                     std::strlen(text) * SDL_DEBUG_TEXT_FONT_CHARACTER_SIZE);
                 if(!SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0) ||
@@ -458,10 +461,16 @@ namespace krkr::sdl {
         Window *focusedWindow = nullptr;
         Window *modalWindow = nullptr;
 
+        // Android 的 Activity 只有一个
+        // Surface。脚本窗口保留各自的帧和输入状态。
+        struct AndroidSurface {
+            std::weak_ptr<SDL_Window> native;
+            std::vector<Window *> visible;
+        };
+
         class Window final : public iWindowLayer,
                              public std::enable_shared_from_this<Window> {
-            using WindowPtr =
-                std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)>;
+            using WindowPtr = std::shared_ptr<SDL_Window>;
             using RendererPtr =
                 std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)>;
             using TexturePtr =
@@ -581,7 +590,8 @@ namespace krkr::sdl {
 
             tTJSNI_Window *native;
             Gamepads &gamepads;
-            WindowPtr window{ nullptr, SDL_DestroyWindow };
+            AndroidSurface &surface;
+            WindowPtr window;
             RendererPtr renderer{ nullptr, SDL_DestroyRenderer };
             // GPU 呈现模式：窗口由 SDL_GPU 独占，此时 renderer 为空。
             bool gpuMode = false;
@@ -625,11 +635,12 @@ namespace krkr::sdl {
             bool dirty = true, closePending = false;
             const bool wayland = UsesWayland();
             const bool android = UsesAndroid();
+            // Android 的原生 Surface 始终全屏，脚本窗口各自从窗口模式开始。
+            bool scriptFullScreen = false;
             const std::shared_ptr<const settings::Settings> active =
                 settings::CurrentSettings();
             const bool showFps = active && active->render.showFps;
-            Uint64 fpsSample = SDL_GetTicksNS();
-            unsigned framesPresented = 0, displayedFps = 0;
+            FrameRates rates{ SDL_GetTicksNS() };
 #if defined(TVP_PLATFORM_ANDROID)
             int requestedLeft = 0, requestedTop = 0;
             const float cursorScale = std::clamp(
@@ -661,32 +672,59 @@ namespace krkr::sdl {
             bool rotating = false;
             tTVPBorderStyle borderStyle = bsSizeable;
 
-        public:
-            ~Window() override { ShutdownGpu(); }
+            bool Front() const {
+                return !android ||
+                    (!surface.visible.empty() &&
+                     surface.visible.back() == this);
+            }
 
-            Window(tTJSNI_Window *owner, Gamepads &pads) :
-                native(owner), gamepads(pads) {
+            void RemoveFromSurface() {
+                auto &stack = surface.visible;
+                stack.erase(std::remove(stack.begin(), stack.end(), this),
+                            stack.end());
+            }
+
+            void SelectSurface(bool show) {
+                bool wasFront = Front();
+                RemoveFromSurface();
+                if(show)
+                    surface.visible.push_back(this);
+                if((show || wasFront) && !surface.visible.empty()) {
+                    auto *next = surface.visible.back();
+                    auto flags = SDL_GetWindowFlags(window.get());
+                    next->minimized = flags & SDL_WINDOW_MINIMIZED;
+                    next->dirty = true;
+                    next->SetFocused(flags & SDL_WINDOW_INPUT_FOCUS);
+                }
+            }
+
+        public:
+            ~Window() override {
+                if(android)
+                    RemoveFromSurface();
+                ShutdownGpu();
+            }
+
+            Window(tTJSNI_Window *owner, Gamepads &pads,
+                   AndroidSurface &activity) :
+                native(owner), gamepads(pads), surface(activity) {
                 SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE |
                     SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY;
                 if(android)
-                    flags |= SDL_WINDOW_FULLSCREEN;
-                window.reset(
-                    SDL_CreateWindow(caption.c_str(), width, height, flags));
-                check(window != nullptr);
-                // Android, Wayland and Cocoa use GPU presentation to upload
-                // the engine's CPU-rendered frames.
-                const char *driver = "software";
-                if(UsesCocoa())
-                    driver = "metal";
-                else if(wayland)
-                    driver = "opengles2,opengl";
-                else if(android)
-                    driver = "opengles2";
-                // 呈现（t23/F8，GPU-only 决定第 5 条）：请求 SDL_GPU 呈现时，
-                // 设备/窗口认领失败 = 明确错误 + 抛错（宿主以非零码退出），
-                // **不再**静默退回 SDL_Renderer（软件呈现路径）。只有非 macOS
-                // 的默认配置（未请求 SDL_GPU 呈现，见 GpuPresentRequested）才走
-                // SDL_Renderer 呈现窗口；引擎合成仍是 GPU-only。
+                    flags |= SDL_WINDOW_FULLSCREEN | SDL_WINDOW_VULKAN;
+                if(android)
+                    window = surface.native.lock();
+                const bool reuse = bool(window);
+                if(!reuse) {
+                    window.reset(
+                        SDL_CreateWindow(caption.c_str(), width, height, flags),
+                        SDL_DestroyWindow);
+                    check(window != nullptr);
+                    if(android)
+                        surface.native = window;
+                }
+                // Android 和 Cocoa 直接呈现共享 GPU 设备的合成帧。
+                // 请求 GPU 呈现后，设备或窗口认领失败时不回退。
                 if(GpuPresentRequested()) {
                     auto *shared = krkr::sdl::gpu::AcquireSharedDevice();
                     // 诊断/单测注入（与 KRKR2_GPU_FORCE_UNAVAILABLE 同风格）：
@@ -694,9 +732,10 @@ namespace krkr::sdl {
                     const bool forcedFail = krkr::sdl::EnvSwitchEnabled(
                         "KRKR2_GPU_PRESENT_FORCE_FAIL", false);
                     if(!forcedFail && shared &&
-                       SDL_ClaimWindowForGPUDevice(
-                           static_cast<SDL_GPUDevice *>(shared->Handle()),
-                           window.get())) {
+                       (reuse ||
+                        SDL_ClaimWindowForGPUDevice(
+                            static_cast<SDL_GPUDevice *>(shared->Handle()),
+                            window.get()))) {
                         gpuDevice = shared;
                         gpuMode = true;
                         // 句柄与 [gpu] shared ... 那行相同，用来核对引擎
@@ -729,16 +768,15 @@ namespace krkr::sdl {
                     }
                 }
                 if(!gpuMode) {
-                    // 仅非 macOS 的默认路径（GpuPresentRequested()==false）：
-                    // SDL_Renderer 只负责把已合成的帧贴到窗口（不是 CPU
-                    // 合成）。
+                    const char *driver =
+                        wayland ? "opengles2,opengl" : "software";
                     renderer.reset(SDL_CreateRenderer(window.get(), driver));
                     check(renderer != nullptr);
                 }
                 if(showFps && gpuMode) {
                     auto *dev =
                         static_cast<SDL_GPUDevice *>(gpuDevice->Handle());
-                    if(gpuFps.Create(dev) && gpuFps.Render(0)) {
+                    if(gpuFps.Create(dev) && gpuFps.Render(rates.text)) {
                         fpsOverlayPending = true;
                     } else {
                         G_CoreLog.error("FPS overlay unavailable: {}",
@@ -766,7 +804,7 @@ namespace krkr::sdl {
             SDL_WindowID Id() const { return SDL_GetWindowID(window.get()); }
 #endif
             bool Owns(SDL_Window *candidate) const {
-                return candidate && candidate == window.get();
+                return Front() && candidate && candidate == window.get();
             }
             std::unique_ptr<video::Presentation>
             CreateVideoPresentation(video::FrameCallback onFrame) {
@@ -828,6 +866,11 @@ namespace krkr::sdl {
                 bottom = last.y;
             }
             void BringToFront() override {
+                if(android) {
+                    if(visible)
+                        SelectSurface(true);
+                    return;
+                }
                 check(SDL_RaiseWindow(window.get()));
             }
             void ShowWindowAsModal() override {
@@ -860,8 +903,12 @@ namespace krkr::sdl {
             void SetVisible(bool value) override {
                 if(visible == value)
                     return;
-                check(value ? SDL_ShowWindow(window.get())
-                            : SDL_HideWindow(window.get()));
+                if(!android || (value && surface.visible.empty()) ||
+                   (!value && Front() && surface.visible.size() == 1))
+                    check(value ? SDL_ShowWindow(window.get())
+                                : SDL_HideWindow(window.get()));
+                if(android)
+                    SelectSurface(value);
                 UpdateVisibility(value);
             }
             const char *GetCaption() override { return caption.c_str(); }
@@ -974,10 +1021,12 @@ namespace krkr::sdl {
                 if(style < bsNone || style > bsSizeToolWin)
                     TVPThrowExceptionMessage(
                         TJS_W("Invalid window border style"));
-                check(SDL_SetWindowBordered(window.get(), style != bsNone));
-                check(SDL_SetWindowResizable(window.get(),
-                                             style == bsSizeable ||
-                                                 style == bsSizeToolWin));
+                if(!android) {
+                    check(SDL_SetWindowBordered(window.get(), style != bsNone));
+                    check(SDL_SetWindowResizable(window.get(),
+                                                 style == bsSizeable ||
+                                                     style == bsSizeToolWin));
+                }
                 borderStyle = style;
             }
             tTVPBorderStyle GetBorderStyle() const override {
@@ -991,10 +1040,15 @@ namespace krkr::sdl {
                     SDL_WINDOW_ALWAYS_ON_TOP;
             }
             void SetFullScreenMode(bool enabled) override {
-                check(SDL_SetWindowFullscreen(window.get(), enabled));
+                if(android)
+                    scriptFullScreen = enabled;
+                else
+                    check(SDL_SetWindowFullscreen(window.get(), enabled));
                 dirty = true;
             }
             bool GetFullScreenMode() const override {
+                if(android)
+                    return scriptFullScreen;
                 return SDL_GetWindowFlags(window.get()) & SDL_WINDOW_FULLSCREEN;
             }
             void SetFocusable(bool enabled) override {
@@ -1174,6 +1228,8 @@ namespace krkr::sdl {
                     if(!SDL_CursorVisible())
                         SDL_ShowCursor();
                 }
+                if(android)
+                    SelectSurface(false);
                 native = nullptr;
                 for(const auto &video : videos) {
                     video->advance = {};
@@ -1407,8 +1463,7 @@ namespace krkr::sdl {
             }
 
             void DrawFpsSoftware() {
-                char text[32];
-                std::snprintf(text, sizeof(text), "FPS: %u", displayedFps);
+                const char *text = rates.text;
                 const float textWidth = static_cast<float>(
                     std::strlen(text) * SDL_DEBUG_TEXT_FONT_CHARACTER_SIZE);
                 const SDL_FRect background{
@@ -1434,26 +1489,17 @@ namespace krkr::sdl {
                                          previousScaleY));
             }
 
+            void RecordUpdate(Uint64 elapsed) { rates.RecordUpdate(elapsed); }
+
             void TickFps(bool swap) {
-                if(!showFps || !swap)
+                if(!showFps || !swap || !rates.Sample(SDL_GetTicksNS()))
                     return;
-                const Uint64 now = SDL_GetTicksNS();
-                const Uint64 elapsed = now - fpsSample;
-                if(elapsed < SDL_NS_PER_SECOND / 2)
-                    return;
-                const unsigned fps = static_cast<unsigned>(
-                    framesPresented * SDL_NS_PER_SECOND / elapsed);
-                framesPresented = 0;
-                fpsSample = now;
-                if(fps == displayedFps)
-                    return;
-                displayedFps = fps;
                 // 即使引擎没有新画面，数值变化也要触发一次窗口重绘；这在
                 // !dirty 提前返回之前执行。
                 dirty = true;
                 if(!gpuMode)
                     return;
-                if(gpuFps.Render(fps)) {
+                if(gpuFps.Render(rates.text)) {
                     fpsOverlayPending = true;
                 } else if(!fpsOverlayErrorLogged) {
                     fpsOverlayErrorLogged = true;
@@ -1464,12 +1510,12 @@ namespace krkr::sdl {
 
             void Present(bool swap = true) {
                 TickFps(swap);
-                if(!Live() || !visible || minimized || !dirty)
+                if(!Live() || !Front() || !visible || minimized || !dirty)
                     return;
                 if(gpuMode) {
                     KRKR2_ZONE("engine.present.gpu");
                     if(PresentGpu(swap) && swap && showFps)
-                        ++framesPresented;
+                        ++rates.presented;
                     return;
                 }
                 KRKR2_ZONE("engine.present.sdl");
@@ -1520,7 +1566,7 @@ namespace krkr::sdl {
                     check(SDL_RenderPresent(renderer.get()));
                     ReportFrame();
                     if(showFps)
-                        ++framesPresented;
+                        ++rates.presented;
                 }
                 // Mesa may have acquired the previous Wayland buffer before
                 // the resize. Commit again with the newly allocated buffer.
@@ -1668,7 +1714,9 @@ namespace krkr::sdl {
                     gpu::SubmitAndAcquireFenceWithPendingUploads(cmd);
                 bool saved = false;
                 if(fence) {
-                    SDL_WaitForGPUFences(dev, true, &fence, 1);
+                    krkr::frame_stats::Measure(
+                        &krkr::frame_stats::Counters::wait,
+                        SDL_WaitForGPUFences, dev, true, &fence, 1);
                     SDL_ReleaseGPUFence(dev, fence);
                     void *mapped = SDL_MapGPUTransferBuffer(dev, rb, false);
                     if(mapped) {
@@ -1703,7 +1751,7 @@ namespace krkr::sdl {
                 gpuSourceTexture = nullptr;
                 gpuUpload.reset();
                 cursorTexture.reset();
-                if(dev && gpuMode && window)
+                if(dev && gpuMode && window && window.use_count() == 1)
                     SDL_ReleaseWindowFromGPUDevice(dev, window.get());
                 gpuDevice = nullptr;
                 gpuMode = false;
@@ -1729,7 +1777,9 @@ namespace krkr::sdl {
                 auto *dev = static_cast<SDL_GPUDevice *>(gpuDevice->Handle());
                 if(!dev)
                     return false;
-                const bool done = SDL_WaitForGPUFences(dev, true, &pending, 1);
+                const bool done = krkr::frame_stats::Measure(
+                    &krkr::frame_stats::Counters::wait, SDL_WaitForGPUFences,
+                    dev, true, &pending, 1);
                 SDL_ReleaseGPUFence(dev, pending);
                 if(done)
                     ReportFrame();
@@ -1829,7 +1879,9 @@ namespace krkr::sdl {
                     // 换尺寸才可能撞上在途命令缓冲；每帧都换的话这里会等到
                     // GPU 空闲，正常播放只在首帧发生一次。
                     if(track.gpuPicture && !RetireGpuFrame())
-                        SDL_WaitForGPUIdle(dev);
+                        krkr::frame_stats::Measure(
+                            &krkr::frame_stats::Counters::wait,
+                            SDL_WaitForGPUIdle, dev);
                     track.gpuPicture =
                         std::make_unique<krkr::sdl::gpu::Texture>(
                             *gpuDevice, w, h, nullptr, 0, true);
@@ -2035,8 +2087,10 @@ namespace krkr::sdl {
                 if(!cmd)
                     return false;
                 SDL_GPUTexture *target = nullptr;
-                if(!SDL_AcquireGPUSwapchainTexture(cmd, window.get(), &target,
-                                                   nullptr, nullptr)) {
+                if(!krkr::frame_stats::Measure(
+                       &krkr::frame_stats::Counters::acquire,
+                       SDL_AcquireGPUSwapchainTexture, cmd, window.get(),
+                       &target, nullptr, nullptr)) {
                     gpu::SubmitWithPendingUploads(cmd);
                     return false;
                 }
@@ -2188,7 +2242,7 @@ namespace krkr::sdl {
             }
 
             void Handle(const SDL_Event &event) {
-                if(!Live())
+                if(!Live() || !Front())
                     return;
                 const auto id = SDL_GetWindowID(window.get());
                 switch(event.type) {
@@ -2204,7 +2258,7 @@ namespace krkr::sdl {
                         break;
                     case SDL_EVENT_WINDOW_SHOWN:
                     case SDL_EVENT_WINDOW_HIDDEN:
-                        if(event.window.windowID == id)
+                        if(!android && event.window.windowID == id)
                             UpdateVisibility(
                                 !(SDL_GetWindowFlags(window.get()) &
                                   SDL_WINDOW_HIDDEN));
@@ -2388,7 +2442,7 @@ namespace krkr::sdl {
             }
 
             void SetFocused(bool active) {
-                active = active && GetFormEnabled() && !minimized;
+                active = active && Front() && GetFormEnabled() && !minimized;
                 if(focused == active)
                     return;
                 if(active && focusedWindow && focusedWindow != this)
@@ -2903,6 +2957,7 @@ namespace krkr::sdl {
         struct Session {
             VideoSubsystem video;
             Gamepads gamepads;
+            AndroidSurface surface;
             std::vector<std::shared_ptr<Window>> windows;
             bool startedWindow = false;
             bool foreground = false;
@@ -2911,6 +2966,7 @@ namespace krkr::sdl {
             bool paused = false;
             bool controlMode = false;
             long long frameCount = 0;
+            bool measureUpdates = false;
             int exitCode = 0;
 #if defined(TVP_PLATFORM_ANDROID)
             bool background = false;
@@ -3011,7 +3067,53 @@ namespace krkr::sdl {
             krkr::control::Frame frame;
         };
 
+        struct WindowFrameStats {
+            std::optional<frame_stats::Counters> sample;
+            frame_stats::Counters *previous = frame_stats::current;
+
+            WindowFrameStats() {
+                static const bool enabled =
+                    EnvSwitchEnabled("KRKR2_FRAME_STATS", false);
+                if(enabled)
+                    frame_stats::current = &sample.emplace();
+            }
+            ~WindowFrameStats() { frame_stats::current = previous; }
+
+            void Report(long long frame) const {
+                if(!sample)
+                    return;
+                const auto &s = *sample;
+                std::fprintf(
+                    stderr,
+                    "[frame-stats] frame=%lld update_us=%.0f present_us=%.0f "
+                    "event_wait_us=%.0f "
+                    "engine_steps=%u player_api=%u events=%u continuous=%u "
+                    "window_updates=%u "
+                    "progress=%u distinct=%zu max_dt=%.3f progress_us=%.0f "
+                    "draw=%u draw_us=%.0f "
+                    "players=%u children=%u frame_progress=%u child_steps=%u "
+                    "zero_child_steps=%u "
+                    "trees=%u built_nodes=%u tree_us=%.0f selection_passes=%u "
+                    "nodes=%u selection_us=%.0f "
+                    "geometry_us=%.0f grids=%u vertices=%u mesh_hits=%u "
+                    "submits=%u submit_us=%.0f waits=%u wait_us=%.0f "
+                    "acquire_us=%.0f\n",
+                    frame, s.update.ns / 1e3, s.present.ns / 1e3,
+                    s.eventWait.ns / 1e3, s.engineSteps, s.playerApi, s.events,
+                    s.continuous, s.windowUpdates, s.progress.calls,
+                    s.progressed.size(), s.maxDelta, s.progress.ns / 1e3,
+                    s.draw.calls, s.draw.ns / 1e3, s.players, s.children,
+                    s.frameProgress, s.childProgress, s.zeroChildProgress,
+                    s.tree.calls, s.builtNodes, s.tree.ns / 1e3,
+                    s.selection.calls, s.nodes, s.selection.ns / 1e3,
+                    s.geometry.ns / 1e3, s.grids, s.vertices, s.meshHits,
+                    s.submit.calls, s.submit.ns / 1e3, s.wait.calls,
+                    s.wait.ns / 1e3, s.acquire.ns / 1e3);
+            }
+        };
+
         void PumpFrame() {
+            WindowFrameStats diagnostics;
             PumpNativeDialogs();
             auto &windows = session->windows;
 #if KRKR2_ENABLE_UI_TEST_DRIVER
@@ -3044,7 +3146,9 @@ namespace krkr::sdl {
             const int timeout =
                 session->controlMode && !session->paused ? 0 : 16;
 #endif
-            if(SDL_WaitEventTimeout(&event, timeout)) {
+            if(krkr::frame_stats::Measure(
+                   &krkr::frame_stats::Counters::eventWait,
+                   SDL_WaitEventTimeout, &event, timeout)) {
                 do {
 #if defined(TVP_PLATFORM_ANDROID)
                     if(event.type == SDL_EVENT_TERMINATING) {
@@ -3062,6 +3166,8 @@ namespace krkr::sdl {
                             [](const auto &window) { return window->Main(); });
                         if(modalWindow)
                             modalWindow->RequestClose();
+                        else if(!session->surface.visible.empty())
+                            session->surface.visible.back()->RequestClose();
                         else if(main != windows.end())
                             (*main)->RequestClose();
                         else if(focusedWindow)
@@ -3124,14 +3230,21 @@ namespace krkr::sdl {
                 TVPAdvanceVirtualTimers();
                 TVPAdvanceNullAudio(1000 / 60);
             }
-            TVPUpdateEngineFrame();
+            const auto updateStart =
+                session->measureUpdates ? SDL_GetTicksNS() : 0;
+            frame_stats::Measure(&frame_stats::Counters::update,
+                                 TVPUpdateEngineFrame);
             ++session->frameCount;
             const auto now = SDL_GetTicksNS();
             const auto snapshot = windows;
             for(const auto &window : snapshot) {
+                if(session->measureUpdates)
+                    window->RecordUpdate(now - updateStart);
                 window->TickVideos(now);
+                frame_stats::Timer timer(&frame_stats::Counters::present);
                 window->Present();
             }
+            diagnostics.Report(session->frameCount);
             // 验证钩子：KRKR2_CAPTURE=<路径> 时，绘制若干帧后截一帧。
             {
                 static const char *capturePath = std::getenv("KRKR2_CAPTURE");
@@ -3274,7 +3387,8 @@ namespace krkr::sdl {
     bool Active() { return session != nullptr; }
 
     iWindowLayer *CreateGameWindow(tTJSNI_Window *owner) {
-        auto window = std::make_shared<Window>(owner, session->gamepads);
+        auto window = std::make_shared<Window>(owner, session->gamepads,
+                                               session->surface);
         session->windows.push_back(window);
         session->startedWindow = true;
         return window.get();
@@ -3301,6 +3415,7 @@ namespace krkr::sdl {
         int result = 1;
         try {
             Session host;
+            host.measureUpdates = settings::RequireSettings()->render.showFps;
             // The desktop entry installs native providers before CLI archive
             // validation. Keep that same scope for configuration and cleanup.
             krkr::host::RequireWritableStorage();

@@ -32,6 +32,7 @@ int TVPCheckArchive(const ttstr &localname);
 namespace krkr::launch {
     namespace {
         std::string target;
+        std::string looseEntry;
         std::string engineVersion;
         std::mutex diagnosticsMutex;
         nlohmann::json renderer;
@@ -53,6 +54,7 @@ namespace krkr::launch {
     int PrepareDesktopLaunch(int argc, char **argv,
                              const PrepareServices &prepareServices) {
         target.clear();
+        looseEntry = "startup.tjs";
         launchError.clear();
         exitCode = 0;
         desktopSettings.reset();
@@ -98,7 +100,22 @@ namespace krkr::launch {
                 TVPRedirectLogsToStderr();
             if(options.launch.launcherEvents)
                 StartEvents(TVPGetVersionString().AsU8String());
-            target = ResolveTarget(*options.launch.game).generic_u8string();
+            auto resolved = ResolveTarget(*options.launch.game);
+#if defined(__ANDROID__)
+            // An explicitly selected loose script is passed as both --game
+            // and -startup. Mount its parent, even beside a data.xp3.
+            if(std::filesystem::is_regular_file(resolved)) {
+                for(const auto &option : options.launch.engineOptions) {
+                    if(option.name == "-startup" &&
+                       option.value == resolved.filename().u8string()) {
+                        looseEntry = option.value;
+                        resolved = resolved.parent_path() / "";
+                        break;
+                    }
+                }
+            }
+#endif
+            target = resolved.generic_u8string();
             desktopSettings =
                 std::make_shared<const settings::Settings>(std::move(options));
             settings::SetActiveSettings(desktopSettings);
@@ -205,12 +222,19 @@ namespace krkr::launch {
             if(std::filesystem::is_directory(std::filesystem::u8path(target))) {
                 // Recheck after parsing, before scheduling the game.
                 if(std::filesystem::is_regular_file(
-                       std::filesystem::u8path(target) / "startup.tjs"))
+                       std::filesystem::u8path(target) /
+                       std::filesystem::u8path(looseEntry)))
                     return true;
-            } else if(TVPCheckArchive(ttstr(target)) == 1) {
-                return true;
+            } else {
+                const int status = TVPCheckArchive(ttstr(target));
+                if(status == 1)
+                    return true;
+                if(status == 0) {
+                    fail("Cannot open or recognize game archive: " + target);
+                    return false;
+                }
             }
-            fail("No startup.tjs in launch target: " + target);
+            fail("No " + looseEntry + " in launch target: " + target);
         } catch(const std::exception &error) {
             fail(error.what());
         } catch(...) {

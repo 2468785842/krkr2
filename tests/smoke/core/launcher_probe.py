@@ -54,14 +54,17 @@ def main(engine):
         assert probe(root)["status"] == "unknown"
         archive = root / "data.xp3"
         archive.write_bytes(fixture.archive(True)[0])
-        assert probe(root)["status"] == "probable"
+        missing_startup = probe(root)
+        assert missing_startup["status"] == "unknown", missing_startup
+        assert "entry_missing" in missing_startup["warnings"], missing_startup
         config = '// System.title="bad";\n;System.title="あいうえお";'
         files = [("startup.tjs", b"abc"), ("system/Config.tjs", config.encode("utf-16")),
                  ("img/title.png", b"menu"), ("img/titlebg.png", b"png sample"),
                  ("img/mainmenu.png", b"buttons"), ("cover.jpg", b"cover")]
         for compressed in (False, True):
             archive.write_bytes(packed(files, compressed, compressed))
-            result = probe(root)
+            assert probe(root)["status"] == "unknown"
+            result = probe(archive)
             assert result["status"] == "confirmed", result
             assert result["target"] == "data.xp3"
             assert result["metadata"]["title"] == "あいうえお", result
@@ -69,19 +72,41 @@ def main(engine):
             encoded = b"".join(struct.pack("<I", len(n)) + n.lower().encode() +
                                struct.pack("<Q", len(data)) for n, data in sorted(files))
             assert result["fingerprint"]["index_hash"] == hashlib.sha256(encoded).hexdigest()
-            image = subprocess.check_output([engine, "--game", root, "--probe-image=1"], timeout=15)
+            image = subprocess.check_output([engine, "--game", archive, "--probe-image=1"], timeout=15)
             assert image == b"png sample"
 
+        archive.write_bytes(packed([("sub/startup.tjs", b""), ("cover.jpg", b"invalid")], False))
+        assert probe(archive)["metadata"] == {}
+        assert not subprocess.check_output([engine, "--game", archive, "--probe-image=1"], timeout=15)
+        alternate = root.parent / "alternate-archives"
+        alternate.mkdir()
+        (alternate / "patch.xp3").write_bytes(packed(
+            [("system/Config.tjs", config.encode("utf-16"))], True))
+        (alternate / "game.xp3").write_bytes(packed(files, False))
+        assert probe(alternate)["status"] == "unknown"
+        selected = probe(alternate / "game.xp3")
+        assert selected["status"] == "confirmed", selected
+        assert selected["target"] == "game.xp3", selected
+        assert selected["metadata"]["title"] == "あいうえお", selected
+        startup_title = root.parent / "startup-title"
+        startup_title.mkdir()
+        (startup_title / "game.xp3").write_bytes(packed(
+            [("startup.tjs", 'System.title = "起動タイトル";'.encode("utf-8"))],
+            False))
+        titled = probe(startup_title / "game.xp3")
+        assert titled["status"] == "confirmed", titled
+        assert titled["metadata"]["title"] == "起動タイトル", titled
+
         layout = "type,キャラ,layer,7,9,40,30\r\ntype,start,button,1,1,2,2".encode("utf-16")
-        archive.write_bytes(packed([("ui/title.csv", layout),
+        archive.write_bytes(packed([("startup.tjs", b""), ("ui/title.csv", layout),
                                     ("ui/title@背景%base.png", b"base"),
                                     ("ui/title@キャラ%layer.png", b"art"),
                                     ("ui/title@start%button;normal.png", b"menu")], True))
-        base, art = probe(root)["metadata"]["images"]
+        base, art = probe(archive)["metadata"]["images"]
         assert base["group"] == art["group"] and art["offset"] == [7, 9]
-        archive.write_bytes(packed([(f"title_bg{i}.png", bytes([i])) for i in range(9)], False))
-        assert len(probe(root)["metadata"]["images"]) == 9
-        assert subprocess.check_output([engine, "--game", root, "--probe-image=9"], timeout=15) == bytes([8])
+        archive.write_bytes(packed([("startup.tjs", b"")] + [(f"title_bg{i}.png", bytes([i])) for i in range(9)], False))
+        assert len(probe(archive)["metadata"]["images"]) == 9
+        assert subprocess.check_output([engine, "--game", archive, "--probe-image=9"], timeout=15) == bytes([8])
         archive.write_bytes(packed(files, True))
         embedded = root / "embedded.bin"
         embedded.write_bytes(b"MZ" + bytes(14) + packed(files, True))

@@ -1,6 +1,7 @@
 #include "ProbeTitle.h"
 #include "../../storage/text/TextEncoding.h"
 #include <boost/locale/encoding.hpp>
+#include <boost/locale/encoding_utf.hpp>
 #include <string_view>
 namespace krkr::launch {
     namespace {
@@ -108,6 +109,26 @@ namespace krkr::launch {
             return {};
         try {
             auto begin = bytes.data() + detected.bomSize;
+            // Some native conversion backends do not expose UTF-16 as a code
+            // page.
+            if(detected.charset == "UTF-16LE" ||
+               detected.charset == "UTF-16BE") {
+                const auto length = bytes.size() - detected.bomSize;
+                if(length % 2)
+                    return {};
+                const bool little = detected.charset == "UTF-16LE";
+                std::u16string units;
+                units.reserve(length / 2);
+                for(size_t i = 0; i < length; i += 2) {
+                    auto low =
+                        static_cast<unsigned char>(begin[i + (little ? 0 : 1)]);
+                    auto high =
+                        static_cast<unsigned char>(begin[i + (little ? 1 : 0)]);
+                    units.push_back(static_cast<char16_t>(low | (high << 8)));
+                }
+                return boost::locale::conv::utf_to_utf<char>(
+                    units, boost::locale::conv::stop);
+            }
             return boost::locale::conv::to_utf<char>(
                 begin, bytes.data() + bytes.size(), detected.charset,
                 boost::locale::conv::stop);

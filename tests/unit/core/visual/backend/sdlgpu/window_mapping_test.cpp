@@ -1,7 +1,9 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include "sdl3/FrameRates.h"
 #include "sdl3/WindowMapping.h"
+#include <string_view>
 
 // 图层 1280x720、窗口逻辑 1280x692（macOS 上窗口被菜单栏挤掉 28pt，物理
 // 2560x1384）时：scale = min(1280/1280, 692/720) = 0.9611，offY = 0，
@@ -106,4 +108,23 @@ TEST_CASE("Retina physical pixels do not affect input mapping") {
     REQUIRE(wrong.x == Catch::Approx(307.0f).margin(1.0f));
     REQUIRE(wrong.y == Catch::Approx(180.0f).margin(1.0f));
     REQUIRE(wrong.x < logical.x / 2.0f);
+}
+
+TEST_CASE("Window rates separate engine updates from presentation", "[fps]") {
+    krkr::sdl::FrameRates rates{ 100 };
+    // 静止画面也能推进引擎。采样窗口未满时保留计数。
+    rates.RecordUpdate(1500000);
+    REQUIRE_FALSE(rates.Sample(500000099));
+    rates.RecordUpdate(2000000);
+    REQUIRE(rates.Sample(500000100));
+    REQUIRE(std::string_view(rates.text) == "FPS:0 UPS:4 1.8ms");
+
+    // 仅重绘窗口不会新增引擎更新。跨过采样间隔时使用实际经过时间。
+    rates.presented = 3;
+    REQUIRE(rates.Sample(1500000100));
+    REQUIRE(std::string_view(rates.text) == "FPS:3 UPS:0 0.0ms");
+    rates.presented = 3;
+    REQUIRE_FALSE(rates.Sample(2500000100));
+    REQUIRE(rates.Sample(3000000100));
+    REQUIRE(std::string_view(rates.text) == "FPS:0 UPS:0 0.0ms");
 }

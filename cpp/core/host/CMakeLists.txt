@@ -81,26 +81,41 @@ endif()
 # 以保留 SDL3 / SDLGPU 依赖与生成规则；独立 sdlgpu 目标留待后续。
 # ---------------------------------------------------------------------------
 set(SDLGPU_GEN_DIR ${CMAKE_CURRENT_BINARY_DIR}/gen/sdlgpu)
-set(VCPKG_HOST_TOOLS
-    ${VCPKG_INSTALLED_DIR}/${VCPKG_HOST_TRIPLET}/tools
-    ${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/tools)
+set(SDLGPU_TOOL_ROOTS)
+if(DEFINED VCPKG_HOST_TRIPLET AND NOT VCPKG_HOST_TRIPLET STREQUAL "")
+    list(APPEND SDLGPU_TOOL_ROOTS
+        ${VCPKG_INSTALLED_DIR}/${VCPKG_HOST_TRIPLET}/tools)
+endif()
 if(VCPKG_INSTALLED_DIR)
-    file(GLOB SDLGPU_TOOL_ROOTS LIST_DIRECTORIES true CONFIGURE_DEPENDS
-        ${VCPKG_INSTALLED_DIR}/*/tools)
-    list(APPEND VCPKG_HOST_TOOLS ${SDLGPU_TOOL_ROOTS})
+    # The vcpkg toolchain does not always export VCPKG_HOST_TRIPLET in
+    # manifest mode. glslang is a host dependency, so it is only installed
+    # under the host triplet's tools regardless of the target triplet.
+    file(GLOB SDLGPU_INSTALLED_TOOL_ROOTS LIST_DIRECTORIES true
+        CONFIGURE_DEPENDS ${VCPKG_INSTALLED_DIR}/*/tools)
+    list(APPEND SDLGPU_TOOL_ROOTS ${SDLGPU_INSTALLED_TOOL_ROOTS})
 endif()
 find_program(GLSLANG_VALIDATOR
     NAMES glslangValidator glslangValidator.exe
-    HINTS ${VCPKG_HOST_TOOLS} PATH_SUFFIXES glslang)
-find_program(SPIRV_CROSS
-    NAMES spirv-cross spirv-cross.exe
-    HINTS ${VCPKG_HOST_TOOLS} PATH_SUFFIXES spirv-cross)
-if(GLSLANG_VALIDATOR AND SPIRV_CROSS AND EXISTS "${GLSLANG_VALIDATOR}"
-   AND EXISTS "${SPIRV_CROSS}")
-    set(KRKR2_SDLGPU_SHADERS 1)
-else()
-    set(KRKR2_SDLGPU_SHADERS 0)
+    HINTS ${SDLGPU_TOOL_ROOTS} PATH_SUFFIXES glslang NO_CMAKE_FIND_ROOT_PATH)
+if(NOT EXISTS "${GLSLANG_VALIDATOR}")
+    message(FATAL_ERROR "SDL_GPU requires a host glslangValidator")
 endif()
+if(APPLE)
+    find_program(SPIRV_CROSS
+        NAMES spirv-cross spirv-cross.exe
+        HINTS ${SDLGPU_TOOL_ROOTS} PATH_SUFFIXES spirv-cross
+        NO_CMAKE_FIND_ROOT_PATH)
+    if(NOT EXISTS "${SPIRV_CROSS}")
+        message(FATAL_ERROR
+            "macOS SDL_GPU requires a host spirv-cross executable")
+    endif()
+    set(SDLGPU_SHADER_ARGS --spirv-cross ${SPIRV_CROSS})
+else()
+    # Vulkan and Android consume SPIR-V directly. Never run a target-side
+    # spirv-cross executable on the build host to produce unused MSL.
+    set(SDLGPU_SHADER_ARGS --spirv-only)
+endif()
+set(KRKR2_SDLGPU_SHADERS 1)
 target_compile_definitions(${PROJECT_NAME}
     PRIVATE KRKR2_SDLGPU_SHADERS=${KRKR2_SDLGPU_SHADERS})
 
@@ -123,13 +138,12 @@ set(SDLGPU_SHADER_SOURCES
     ${SDLGPU_PATH}/shaders/gpu_patch9.frag
     ${SDLGPU_PATH}/shaders/gpu_gauss.frag
     ${SDLGPU_PATH}/shaders/gpu_motionmask.frag)
-if(KRKR2_SDLGPU_SHADERS)
 add_custom_command(
     OUTPUT ${SDLGPU_GEN_DIR}/GpuShaders.h
     COMMAND ${Python3_EXECUTABLE}
             ${SDLGPU_PATH}/gen_shaders.py
             --glslang ${GLSLANG_VALIDATOR}
-            --spirv-cross ${SPIRV_CROSS}
+            ${SDLGPU_SHADER_ARGS}
             --source ${SDLGPU_PATH}/shaders
             --workdir ${SDLGPU_GEN_DIR}/work
             --output ${SDLGPU_GEN_DIR}/GpuShaders.h
@@ -138,21 +152,6 @@ add_custom_command(
     COMMENT "Generating sdlgpu shader blobs")
 add_custom_target(sdlgpu_shaders DEPENDS ${SDLGPU_GEN_DIR}/GpuShaders.h)
 add_dependencies(${PROJECT_NAME} sdlgpu_shaders)
-else()
-    set(SDLGPU_STUB "")
-    foreach(prefix kGpuVert kGpuSolidFrag kGpuTextureFrag kGpuRectVert
-            kGpuBlend2Frag kGpuFillFrag kGpuColorMapFrag kGpuResizeFrag
-            kGpuFilterFrag kGpuUnivTransFrag kGpuAreaFrag kGpuWarpVert
-            kGpuWarpFrag)
-        string(APPEND SDLGPU_STUB
-            "static const unsigned char ${prefix}Spirv[1] = {0};\n"
-            "static const unsigned long ${prefix}SpirvSize = 0;\n"
-            "static const char ${prefix}Msl[] = \"\";\n")
-    endforeach()
-    file(WRITE ${SDLGPU_GEN_DIR}/GpuShaders.h
-         "// generated stub: shader toolchain unavailable\n#pragma once\n"
-         "#define KRKR2_SDLGPU_SHADERS_AVAILABLE 0\n${SDLGPU_STUB}")
-endif()
 target_include_directories(${PROJECT_NAME} PRIVATE ${SDLGPU_GEN_DIR})
 
 target_include_directories(${PROJECT_NAME}

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""把 GLSL 编成 SPIR-V 与 MSL，并生成内嵌字节数组头文件。
+"""把 GLSL 编成 SPIR-V（macOS 另编 MSL），并生成内嵌字节数组头文件。
 
-构建期执行，运行时不依赖任何着色器工具链。SPIR-V 给 Vulkan，MSL 给 Metal；
-D3D12 需要 DXIL，只能在装有 dxc 的 Windows 构建上生成，见生成的宏。
+构建期执行，运行时不依赖任何着色器工具链。SPIR-V 给 Vulkan/Android，
+MSL 只给 Metal。任何工具缺失或转换失败都直接中止构建，不生成 stub 头文件。
 """
 
 import argparse
@@ -62,39 +62,22 @@ def emit_string(name, text):
     return "static const char %s[] =\n%s;" % (name, parts)
 
 
-def write_stub(output, reason):
-    """工具链在构建期不可用时生成空着色器头，让 hardware 整体退回软件。"""
-    blocks = [
-        "// generated stub: %s" % reason,
-        "#pragma once",
-        "#define KRKR2_SDLGPU_SHADERS_AVAILABLE 0",
-        "",
-    ]
-    for _, _, prefix in SHADERS:
-        blocks.append("static const unsigned char %sSpirv[1] = {0};" % prefix)
-        blocks.append("static const unsigned long %sSpirvSize = 0;" % prefix)
-        blocks.append('static const char %sMsl[] = "";' % prefix)
-    os.makedirs(os.path.dirname(output) or ".", exist_ok=True)
-    with open(output, "w", encoding="utf-8") as fh:
-        fh.write("\n".join(blocks) + "\n")
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--glslang", required=True)
-    ap.add_argument("--spirv-cross", required=True)
+    mode = ap.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--spirv-cross")
+    mode.add_argument("--spirv-only", action="store_true")
     ap.add_argument("--source", required=True)
     ap.add_argument("--output", required=True)
     ap.add_argument("--workdir", required=True)
     args = ap.parse_args()
 
-    for tool in (args.glslang, args.spirv_cross):
+    tools = [args.glslang] if args.spirv_only else [
+        args.glslang, args.spirv_cross]
+    for tool in tools:
         if not os.path.isfile(tool):
-            sys.stderr.write(
-                "shader tool missing (%s); generating stub header\n" % tool)
-            write_stub(args.output,
-                       "shader toolchain unavailable at build time")
-            return
+            ap.error("missing host shader compiler: " + tool)
 
     os.makedirs(args.workdir, exist_ok=True)
     blocks = []
@@ -106,24 +89,22 @@ def main():
 
             run([args.glslang, "-V", "--target-env", "vulkan1.0",
                  "-S", stage, "-o", spv, src])
-            run([args.spirv_cross, spv, "--msl", "--msl-version", "20100",
-                 "--output", msl])
-
             with open(spv, "rb") as fh:
                 spv_data = fh.read()
-            with open(msl, "r", encoding="utf-8") as fh:
-                msl_text = fh.read()
+            if not spv_data.startswith(b"\x03\x02\x23\x07"):
+                raise SystemExit("Invalid SPIR-V: " + source)
+            msl_text = ""
+            if not args.spirv_only:
+                run([args.spirv_cross, spv, "--msl", "--msl-version", "20100",
+                     "--output", msl])
+                with open(msl, "r", encoding="utf-8") as fh:
+                    msl_text = fh.read()
 
             blocks.append(emit_array(prefix + "Spirv", spv_data))
             blocks.append(emit_string(prefix + "Msl", msl_text))
     except OSError as error:
-        # 跨编译时 vcpkg 可能只给目标三元组装了 spirv-cross；那是目标架构的
-        # 二进制，在构建机上执行会报 Exec format error。按“工具不可用”降级，
-        # 不要把它当成着色器编译失败。
-        sys.stderr.write(
-            "shader tool failed (%s); generating stub header\n" % error)
-        write_stub(args.output, "shader toolchain unusable on this host")
-        return
+        sys.stderr.write("shader tool failed: %s\n" % error)
+        raise SystemExit(1)
 
     os.makedirs(os.path.dirname(args.output) or ".", exist_ok=True)
     with open(args.output, "w", encoding="utf-8") as fh:

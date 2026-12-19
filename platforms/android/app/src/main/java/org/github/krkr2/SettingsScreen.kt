@@ -1,0 +1,239 @@
+package org.github.krkr2
+
+import android.provider.DocumentsContract
+import java.io.File
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.runtime.livedata.observeAsState
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+
+private data class Setting(val key: String, val allowed: String, val default: String) {
+    val hint = when (key) {
+        "default_font" -> R.string.hint_font
+        "user_language" -> R.string.hint_language
+        "software_draw_thread" -> R.string.hint_threads
+        "fps_limit" -> R.string.hint_fps
+        "vcursor_scale" -> R.string.hint_scale
+        else -> null
+    }
+
+    @Composable
+    fun display(value: String): String = when {
+        value.isEmpty() -> stringResource(R.string.empty_value)
+        key == "memusage" -> when (value) {
+            "unlimited" -> stringResource(R.string.memory_unlimited)
+            "high" -> stringResource(R.string.memory_high)
+            "medium" -> stringResource(R.string.memory_medium)
+            "low" -> stringResource(R.string.memory_low)
+            else -> value
+        }
+        key == "software_compress_tex" && value == "none" -> stringResource(R.string.texture_none)
+        key == "software_compress_tex" && value == "halfline" -> stringResource(R.string.texture_halfline)
+        else -> value
+    }
+
+    val group = when (key) {
+        "show_fps", "fps_limit", "keep_screen_alive" -> R.string.group_display
+        "default_font", "force_default_font", "user_language" -> R.string.group_font
+        else -> R.string.group_advanced
+    }
+}
+
+@Composable
+internal fun SettingsScreen(activity: LauncherActivity, library: GameLibrary, modifier: Modifier,
+                            game: File?) {
+    val config = remember(game) {
+        runCatching { if (game == null) activity.settings else activity.settings.forGame(game.path) }
+            .getOrNull()
+    }
+    if (config == null) {
+        Text(stringResource(R.string.settings_invalid), modifier)
+        return
+    }
+    val groups = remember {
+        EngineSettings.schema().mapNotNull {
+            val fields = it.split('\t')
+            if (fields.size < 4) null else Setting(fields[0], fields[2], fields[3])
+        }.groupBy { it.group }
+    }
+    Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
+        if (game == null) ScanFolders(activity, library)
+        else GameOptions(activity, config, game)
+        key(config.independent) {
+            for (group in listOf(R.string.group_display, R.string.group_font, R.string.group_advanced)) {
+                val options = groups[group].orEmpty()
+                if (options.isEmpty() && group != R.string.group_advanced) continue
+                Text(stringResource(group), Modifier.padding(12.dp, 10.dp),
+                    style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+                    Column {
+                        options.forEachIndexed { index, option ->
+                            if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.surface)
+                            SettingRow(activity, config, option)
+                        }
+                        if (group == R.string.group_advanced) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.surface)
+                            SettingLine(stringResource(R.string.engine_arguments), { activity.editArguments(config) }) {
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingLine(label: String, click: () -> Unit, trailing: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = click).heightIn(min = 62.dp)
+        .padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        trailing()
+    }
+}
+
+@Composable
+private fun SettingRow(activity: LauncherActivity, config: LauncherSettings, option: Setting) {
+    val label = activity.settingLabel(option.key)
+    var value by remember { mutableStateOf(config.read("setting_" + option.key, option.default)) }
+    var choosing by remember { mutableStateOf(false) }
+    fun save(next: String): Boolean {
+        if (next == value) return true
+        if (!activity.saveSetting(config, option.key, next)) return false
+        value = next
+        return true
+    }
+    val toggle = option.allowed == "bool" || option.allowed == "0|1"
+    val checked = value == "1" || value == "true"
+    SettingLine(label, {
+        when {
+            toggle -> save(if (checked) "0" else "1")
+            '|' in option.allowed -> choosing = true
+            else -> {
+                val hint = option.hint?.let { activity.getString(it) } ?: option.allowed
+                activity.editText(label, hint, value, false) { save(it) }
+            }
+        }
+    }) {
+        if (toggle) Switch(checked, null)
+        else {
+            Text(option.display(value),
+                Modifier.widthIn(max = 140.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.primary)
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+        }
+    }
+    if (choosing) AlertDialog(
+        onDismissRequest = { choosing = false },
+        title = { Text(label) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                for (choice in option.allowed.split('|')) {
+                    SettingLine(option.display(choice), { if (save(choice)) choosing = false }) {
+                        RadioButton(choice == value, null)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton({ choosing = false }) { Text(stringResource(android.R.string.cancel)) }
+        }
+    )
+}
+
+@Composable
+private fun ScanFolders(activity: LauncherActivity, library: GameLibrary) {
+    val snapshot by library.index().observeAsState()
+    val folders = remember(snapshot) { snapshot?.folderUris().orEmpty() }
+    val busy by library.busy().observeAsState(false)
+    val found by library.found().observeAsState(0)
+    Text(stringResource(R.string.scan_paths), Modifier.padding(12.dp, 10.dp),
+        style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.fillMaxWidth()) {
+            for (uri in folders.keys) {
+                val path = DocumentsContract.getTreeDocumentId(uri)
+                val name = path.substringAfterLast('/').substringAfterLast(':').ifEmpty { path }
+                Row(Modifier.padding(start = 18.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(vertical = 12.dp)) {
+                        Text(name, style = MaterialTheme.typography.titleMedium)
+                        if (path != name) Text(path, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    IconButton({ library.removeFolder(uri) }, enabled = !busy) {
+                        Icon(Icons.Default.Delete, stringResource(R.string.remove_folder),
+                            Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = MaterialTheme.colorScheme.surface)
+            }
+            TextButton(activity::addScanPath, Modifier.padding(horizontal = 6.dp), enabled = snapshot != null && !busy) {
+                Icon(Icons.Default.Add, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.add_scan_path))
+            }
+            if (busy) Text(stringResource(R.string.importing, found), Modifier.padding(16.dp, 8.dp))
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+}
+
+@Composable
+private fun GameOptions(activity: LauncherActivity, config: LauncherSettings, game: File) {
+    var choosing by remember { mutableStateOf(false) }
+    var selected by remember(config.independent) { mutableStateOf(config.read("launchFile", "")) }
+    Text(stringResource(if (config.independent) R.string.independent else R.string.follow_global),
+        color = MaterialTheme.colorScheme.primary)
+    if (config.independent) TextButton({
+        try {
+            config.reset()
+        } catch (failure: Exception) {
+            activity.showError(failure.message)
+        }
+    }) { Text(stringResource(R.string.reset_game)) }
+    SettingLine(stringResource(R.string.launch_file), { choosing = true }) {
+        Text(selected.ifEmpty { stringResource(R.string.empty_value) },
+            Modifier.widthIn(max = 160.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+    }
+    if (choosing) {
+        val choices = remember(game) {
+            listOf("") + game.listFiles().orEmpty().filter {
+                it.isFile && it.extension.lowercase() in setOf("xp3", "xp", "tjs")
+            }.map { it.name }.sorted()
+        }
+        AlertDialog(onDismissRequest = { choosing = false },
+            title = { Text(stringResource(R.string.launch_file)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    for (name in choices) {
+                        SettingLine(name.ifEmpty { stringResource(R.string.empty_value) }, {
+                            if (selected == name || activity.saveOption(config, "launchFile", name)) {
+                                selected = name
+                                choosing = false
+                            }
+                        }) { RadioButton(selected == name, null) }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton({ choosing = false }) { Text(stringResource(android.R.string.cancel)) }
+            })
+    }
+}

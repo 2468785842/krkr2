@@ -1,29 +1,77 @@
 # Android SDL3 宿主
 
-Android 应用使用原生 Material 3 启动器和设置页，游戏由独立进程中的 SDL3 Activity
-运行。SDL3 宿主合成只走 SDL_GPU；Android 呈现默认经 SDL_Renderer（OpenGL ES）贴已由 GPU 合成的帧
-（`KRKR2_GPU_PRESENT=1` 可选开 SDL_GPU swapchain；非 macOS 的 GPU 呈现尚未验收，属 GPU-only 阻断项）。
+Android 应用使用 Kotlin、Jetpack Compose 和 Material 3 构建游戏库，设置页按引擎参数分组，游戏由独立进程中的 SDL3 Activity
+运行。SDL3 宿主合成只走 SDL_GPU；Android 窗口默认固定走 SDL_GPU 的 Vulkan swapchain 呈现
+（`KRKR2_GPU_PRESENT` 不改变该路径；呈现初始化失败直接非零退出，没有 SDL_Renderer 回退）。
 SDL 的 Android
 Surface、触摸、物理键盘、IME 和手柄事件接入共享宿主。
 
+## 游戏库
+
+[LibraryScreen.kt](../../platforms/android/app/src/main/java/org/github/krkr2/LibraryScreen.kt)
+提供游戏库、收藏和设置三个页面。主题在同目录的 `ui/theme/Color.kt` 和 `Theme.kt`
+定义亮色与深色，跟随系统切换。启动器使用 Android 字符串资源，支持英语、简体中文、
+日语和韩语，跟随系统语言。设置中的「引擎语言」只传递给游戏进程。
+游戏库右上角「＋」、空首页和全局设置的「添加扫描路径」都打开系统目录选择器。
+全局设置列出已授权的扫描路径，可多次添加。删除路径会释放授权并隐藏对应条目，
+保留原目录、本地副本和存档。重新添加同一目录可继续使用已有副本。
+
+扫描时显示当前已发现的游戏数，读取元数据时显示进度和总数。首页按文件夹分组，
+重叠路径下的游戏优先归入更深的目录。文件夹右侧刷新按钮只重新扫描该来源目录。
+点击文件夹名旁的下拉箭头可切换「全部」「已排除」「未排除」，默认显示未排除。
+游戏名右侧的「⋮」菜单提供收藏和排除操作。排除后从收藏页和最近游玩隐藏，保留收藏标记。
+可立即撤销，或在「已排除」下通过同一菜单恢复。游戏库标题旁显示总数，游戏库和收藏页顶部均可按封面筛选。
+收藏页为空时只显示居中的空心收藏图标，不显示点击收藏的说明文字。
+
+扫描结果持久化到应用私有 `files/library.json`（分组、游戏路径、默认入口、标题和封面/背景图路径），
+重启应用直接加载 JSON，不自动重扫或重新探测。升级后只有已授权目录而尚无索引时显示空目录列表，
+由用户点击文件夹右侧刷新按钮再扫描；扫描完成后原子替换索引。封面和背景图在缓存目录
+`cache/probes/v3/`，缺失时仍保留标题并绘制占位图。
+
 ## 启动游戏
 
-- **导入游戏目录**通过系统文件选择器复制目录内容。含有 `startup.tjs` 或
-  `data.xp3` 的目录可以启动。同目录里的补丁、散装资源和存档会一起复制。
-- **导入游戏归档**将选中的单文件存为独立游戏目录中的 `data.xp3`。依赖同目录
-  文件的游戏使用目录导入。引擎在启动时验证归档及根 `startup.tjs`。
-- **打开本地路径**接受应用可读的绝对路径，也保留上次输入。导入的游戏保存于
-  应用内部 `files/games/`，副本与来源目录各自保存后续改动。
+- **添加扫描路径**保留系统授予的目录读取权限；重启时只加载持久化索引，用户点击刷新时才重扫该目录。
+  递归查找含散装 `startup.tjs` 或根级候选 `*.xp3`、`*.xp` 的目录，跳过 cache、savedata、save、launcher-data、.git。
+- 首次发现候选时先暂存入口脚本和候选包，逐个传给 C++ 探针。任一候选包含根
+  `startup.tjs`，或存在散装 `startup.tjs`，才认定为游戏；否则丢弃暂存副本并继续查找子目录。
+  确认入口后补齐其余资源，再将游戏发布到应用私有 `files/games/`，保留补丁、散装资源和存档；同一文档 ID 复用已有副本。
+  按文档提供方和文档 ID 去重，同一游戏的现有副本不会被重扫覆盖，来源更新也不会自动同步。
+  库内扫描时跳过符号链接和已命中游戏的 data 子目录。
 - 游戏中按系统返回键遵循脚本的关闭询问。后台切换取消活动输入，由共享宿主营
-  理游戏帧和音量。Android SDL3 支持一个游戏窗口。
+  理游戏帧和音量。Android SDL3 只创建一个原生窗口，多个脚本窗口共享 Vulkan 交换链。
+  最后显示或置顶的脚本窗口负责呈现和输入，隐藏或关闭后恢复上一层。
+  Android 原生窗口保持全屏。每个脚本窗口的 `fullScreen` 初始为 false，边框样式单独记录。
+  脚本显式进入全屏后仍执行 `WindowImpl.cpp` 的 `FullScreenGuard`，退出后恢复窗口属性设置。
+
+[GameScanner.kt](../../platforms/android/app/src/main/java/org/github/krkr2/GameScanner.kt)
+通过 [Settings.cpp](../../platforms/android/cpp/Settings.cpp) 调用与[桌面启动器](offline-launcher.md#引擎协议-v1)
+相同的 `krkr::launch::Probe`。不执行脚本。每次调用只检查传入的目录或单个归档。Android 优先传入含散装 `startup.tjs` 的目录，
+其次按 `data.xp3` 优先、文件名排序尝试根级 `.xp3` 和 `.xp`，跳过 patch、savedata、bgm 等资源包及其数字分卷。
+选中首个根含 `startup.tjs` 的目标后，用同一目标提取图片并作为默认启动项。找不到入口就跳过该目录。
+搜索、列表和最近游玩使用探针从入口/Config 脚本提取的静态标题，缺失时用路径末段兜底。
+合并 XP3 候选和游戏根、bgimage、image、system、title 下的 PNG、JPEG、WebP，
+按桌面命名规则和面积分别选择横图和竖图。最近游玩优先横图，无竖图时列表也使用横图。
+常规候选都无法读取时尝试 title 图片，仍无图片时绘制山景。缓存位于应用缓存目录 `probes/v3/`，按路径、大小和修改时间区分，
+标记 `confirmed`；标题同时写入 `library.json` 供重启后直接显示。
+XP3 分层标题按同组背景、角色和标志顺序合成。Android 暂不采集运行时标题。单图限制为 16 MiB、3200 万像素。
+
+「继续游戏」按当前设置重新启动最近路径，进度由游戏自身的存读档机制恢复。
 
 ## 设置与命令行
 
 设置页通过 JNI 读取 [桌面 CLI](desktop-cli.md) `--list-settings` 的同一份参数 schema，
-显示开关、枚举、数值、路径与语言。设置保存在 Android 启动器自己的私有偏好中，
-启动游戏时转换成一级 CLI 参数（如 `--fps-limit=60`；`--renderer` 已删除，Android 的 GPU 呈现
-尚未验收），
-不再写入引擎偏好 JSON。设置页的「引擎参数」使用和桌面 `-- -name=value`
+显示开关、枚举、数值、路径与语言。应用私有目录 `files/settings.json` 与桌面共用 v1 的
+`{"version":1,"favorites_only":false}`，切换收藏或游戏库会更新筛选偏好。
+Android 专有的 `setting_<id>` 字符串和 `engineArguments` 保存在可选的 `android` 对象中。
+文件不存在时从旧偏好迁移，保存保留未知字段，拒绝覆盖损坏或未知版本的文件。
+收藏、排除和最近路径仍在应用私有偏好中。启动时将设置转为一级 CLI 参数。
+游戏库中点击游戏名旁的「⋮」并选择「游戏设置」打开单款设置。默认跟随全局配置，首次保存实际改动时将全局引擎选项复制到
+`files/launcher-data/games/<id>/config.json`。恢复跟随全局会删除独立配置。
+「启动文件」可选择游戏根目录的 TJS、XP3 或 XP，自动模式优先散装 `startup.tjs`，其次含
+`startup.tjs` 的 `data.xp3`，再按文件名选择其他含 `startup.tjs` 的根级 XP3。
+卡片和「继续游戏」使用同一份配置。
+
+设置页的「引擎参数」使用和桌面 `-- -name=value`
 相同的解析规则，每行一个参数。以空格分隔的内容仍属于同一个值。
 游戏进程使用与桌面共用的目标解析、归档校验和参数入口。
 
@@ -46,6 +94,12 @@ adb install -r platforms/android/app/build/outputs/apk/debug/app-debug.apk
 界面文案来自内嵌消息表，默认字体从 `/system/fonts` 的 Noto Sans CJK / Droid Sans Fallback /
 Roboto 候选读取（见[系统字体](host-resources.md#系统字体)）。GitHub Actions 的 **Android runtime**
 可分别构建并检查两个 ABI。
+
+Android 构建要求宿主 `glslangValidator`；着色器只生成 SPIR-V，跳过 Metal 的 `spirv-cross`
+转换。工具缺失或任一着色器编译失败会直接中止构建，不再生成 `KRKR2_SDLGPU_SHADERS_AVAILABLE=0`
+的空桩头文件。宿主 `glslang` 从 vcpkg 宿主工具目录查找（manifest 模式未导出宿主三元组时枚举
+`vcpkg_installed/*/tools`），不在目标三元组（如 Android）下查找 `spirv-cross`。
+Windows/Linux 构建同样使用 SPIR-V-only，只有 macOS 需要宿主 `spirv-cross` 生成 MSL。
 
 旧输入与存储实现参考仓库 `c494ea0` 中的
 `platforms/android/app/java/org/tvp/kirikiri2/` 和

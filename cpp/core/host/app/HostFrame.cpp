@@ -1,4 +1,5 @@
 #include "HostFrame.h"
+#include "FrameDiagnostics.h"
 
 #include "Krkr2Profile.h"
 #include "tjsCommHead.h"
@@ -10,6 +11,8 @@
 
 void TVPUpdateEngineFrame() {
     KRKR2_ZONE("engine.frame");
+    if(auto *stats = krkr::frame_stats::current)
+        ++stats->engineSteps;
     krkr::event::UpdateFrame(
         [] {
             {

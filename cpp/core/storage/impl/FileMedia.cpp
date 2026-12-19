@@ -339,8 +339,11 @@ void tTVPFileMedia::GetLocallyAccessibleName(ttstr &name) {
             ++ptr_end;
         if(ptr_end == ptr)
             break;
+#if !defined(TVP_PLATFORM_ANDROID)
         const tjs_char *ptr_cur = ptr;
-        tTJSNarrowStringHolder walker(ttstr(ptr, ptr_end - ptr).c_str());
+#endif
+        ttstr component(ptr, ptr_end - ptr);
+        tTJSNarrowStringHolder walker(component.c_str());
         while(*ptr_end && *ptr_end == TJS_W('/'))
             ++ptr_end;
         ptr = ptr_end;
@@ -358,14 +361,17 @@ void tTVPFileMedia::GetLocallyAccessibleName(ttstr &name) {
                 }
             }
             closedir(dirp);
-            if(!found) {
-                newname += ptr_cur;
-                break;
-            }
-        } else {
-            newname += ptr_cur;
-            break;
+            if(found)
+                continue;
         }
+#if defined(TVP_PLATFORM_ANDROID)
+        // Android permits traversal of /data and /data/user without listing
+        // them. Resume case matching once we reach the app-private directory.
+        newname += component;
+#else
+        newname += ptr_cur;
+        break;
+#endif
     }
 
 #endif

@@ -48,7 +48,7 @@ Release builds use the same presets and paths with `Release` instead of `Debug`,
 ./platforms/android/gradlew -p ./platforms/android assembleDebug
 ```
 
-The APK lands in `platforms/android/app/build/outputs/apk/debug/app-debug.apk`. SDK/NDK setup and the launcher are described in [Android SDL3 host](docs/subsystems/android-sdl3.md) (Chinese).
+The APK lands in `platforms/android/app/build/outputs/apk/debug/app-*.apk`. SDK/NDK setup and the launcher are described in [Android SDL3 host](docs/subsystems/android-sdl3.md) (Chinese).
 
 ## Script smoke tests
 

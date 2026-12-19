@@ -32,7 +32,7 @@ GPUI 开启 runtime_shaders。已有本机 Cargo 缓存时可加 `--offline`。
 - **开始游戏**为每款游戏保留独立进程，切换选择不影响运行。左栏绿点显示运行状态。
   同一条目只能启动一次。确认「结束游戏」会强制终止选中的进程，未保存进度可能丢失。
   游戏自行退出后恢复启动按钮。关闭启动器前需先退出运行中的游戏。
-- **扫描目录**递归筛选含 startup.tjs 或 data.xp3 的目录，跳过目录链接、常用存档和缓存目录。
+- **扫描目录**递归筛选含 startup.tjs 或候选 .xp3、.xp 包的目录，跳过目录链接、常用存档和缓存目录。
   父目录命中时跳过其 data 子目录。单独的资源包不会自动收录，其他归档可用**添加 XP3**手动选取。
   两个探测进程并发，取消会回收子进程。单条**重扫**强制刷新，可处理同大小同时间的替换。
 - **改名**后输入或粘贴文字，回车保存，留空恢复自动标题，Esc 取消。标题依次采用手动、稳定运行标题、
@@ -67,18 +67,21 @@ GPUI 开启 runtime_shaders。已有本机 Cargo 缓存时可加 `--offline`。
 
 ```sh
 krkr2 --game "<GAME_ROOT>" --probe
-krkr2 --game "<GAME_ROOT>" --probe-image=1
+krkr2 --game "<GAME_ROOT>/data.xp3" --probe-image=1
 krkr2 --game "<GAME_ROOT>" --launcher-events=stdio
 ```
 
 探测返回一行 UTF-8 JSON，包含 v、status、target、entry、evidence、warnings、metadata，
 可选 fingerprint。目录目标为点，文件目标为文件名。退出码 0 表示得到结论，非零表示调用失败。
-confirmed 只表示存在入口，probable 表示有目标但缺少指定入口，invalid 表示损坏或不支持，
-unknown 表示缺少依据或达到限制。无法读取不推断为加密。Rust 拒绝未知协议主版本。
+confirmed 只表示存在入口，直接传入归档时缺少入口返回 probable，目录找不到入口或 XP3 判定依据
+返回 unknown（带 `entry_missing`），invalid 表示损坏或不支持；unknown 也用于达到限制。
+无法读取不推断为加密。Rust 拒绝未知协议主版本。
 缓存键含探测版本、路径、引擎修改时间及相关文件的大小和修改时间。
 
-- 目录先选 startup.tjs，再选 data.xp3。单文件直接检查。可用 `-startup=文件名` 改变查找名，
-  不改变目录选择顺序。只读标准 XP3 和 MZ 前 64 MiB 内按 16 字节对齐的包头。
+- 启动器先选散装 startup.tjs，否则枚举根级 .xp3 和 .xp，跳过 patch、savedata、bgm 等资源包，优先 `data.xp3`，再按文件名
+  选择第一个根含 startup.tjs 的归档；找不到入口目录探测失败（unknown + `entry_missing`）。
+  探针只检查传入的目录或单个归档，不枚举相邻文件。提图和启动沿用选中的目标。
+  只读标准 XP3 和 MZ 前 64 MiB 内按 16 字节对齐的包头。
   索引输入、解压各累计至多 64 MiB，最多 4096 段、20 万条，每进程限时 10 秒。不挂载补丁、不调用游戏过滤器。
 - 结构 SHA-256 按规范化 UTF-8 名、原始大小排序，串联小端 u32 名长、名称和小端 u64 大小。
   松散目录只计入口和根目录、system 下的 Config.tjs。可读入口和配置各最多读 1 MiB。

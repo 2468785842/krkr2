@@ -2,6 +2,8 @@ import java.security.MessageDigest
 
 plugins {
     id 'com.android.application' version '8.7.3'
+    id 'org.jetbrains.kotlin.android' version '2.1.0'
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.1.0'
 }
 
 def runtimeAbis = providers.gradleProperty('krkr2.androidAbis')
@@ -79,9 +81,6 @@ android {
         targetSdk 34
         versionCode Integer.parseInt(new Date().format('yyyyMMddHH'))
         versionName '1.5.0'
-        ndk {
-            abiFilters(*runtimeAbis)
-        }
         externalNativeBuild {
             cmake {
                 targets 'krkr2', 'krkr2_settings'
@@ -113,16 +112,46 @@ android {
         }
     }
 
+    buildFeatures { compose true }
+    kotlinOptions { jvmTarget = '17' }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
+    }
+
+    splits {
+        abi {
+            enable = true
+            reset()
+            include(*runtimeAbis)
+            universalApk = runtimeAbis.size() > 1
+        }
+    }
+
+    applicationVariants.configureEach { variant ->
+        variant.outputs.configureEach {
+            def ver = defaultConfig.versionName
+            def abi = filters.find { it.filterType == "ABI" }?.identifier ?: "all"
+            outputFileName = "${rootProject.name}-$ver-${abi}.apk"
+        }
     }
 }
 
 tasks.named('preBuild').configure { dependsOn(prepareSdlJava) }
 
 dependencies {
+    implementation 'androidx.compose.ui:ui-tooling-preview'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+    implementation platform('androidx.compose:compose-bom:2024.12.01')
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.material:material-icons-core'
+    implementation 'androidx.compose.runtime:runtime-livedata'
+    implementation 'androidx.activity:activity-compose:1.9.3'
+    implementation 'io.coil-kt:coil-compose:2.7.0'
     implementation 'com.google.android.material:material:1.12.0'
     implementation 'androidx.activity:activity:1.9.3'
     implementation 'androidx.documentfile:documentfile:1.0.1'
+    debugImplementation 'androidx.compose.ui:ui-tooling'
 }

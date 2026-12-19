@@ -66,6 +66,17 @@ pub struct Game {
     extra: HashMap<String, Value>,
 }
 impl Game {
+    fn launch_target(&self) -> PathBuf {
+        if let Some(entry) = &self.entry
+            && Path::new(entry).file_name() == Some(entry.as_ref())
+            && archive_candidate(&entry.to_lowercase())
+            && self.path.is_dir()
+        {
+            return self.path.join(entry);
+        }
+        self.path.clone()
+    }
+
     pub fn display_title(&self) -> String {
         [
             &self.title.custom,
@@ -343,13 +354,15 @@ impl Store {
                 {
                     children.push(item.path())
                 }
-                if ty.is_file() && matches!(name.as_str(), "startup.tjs" | "data.xp3") {
+                if ty.is_file() && (name == "startup.tjs" || archive_candidate(&name)) {
                     hit = true
                 }
             }
             if hit {
                 paths.push(dir.clone());
-                children.retain(|p| !p.file_name().unwrap().eq_ignore_ascii_case("data"))
+                if dir.join("startup.tjs").is_file() {
+                    children.retain(|p| !p.file_name().unwrap().eq_ignore_ascii_case("data"))
+                }
             }
             todo.extend(children);
         }
@@ -394,6 +407,12 @@ impl Store {
                     )
                 });
                 calls += usize::from(called);
+                if !manual && result["status"] != "confirmed" && result["status"] != "failed" {
+                    if let Some(i) = self.by_id.get(&id) {
+                        next.games[*i].missing = true;
+                    }
+                    continue;
+                }
                 let game = if let Some(i) = self.by_id.get(&id) {
                     &mut next.games[*i]
                 } else {
@@ -425,6 +444,67 @@ impl Store {
         Ok(calls)
     }
 }
+fn archive_candidate(name: &str) -> bool {
+    let Some(stem) = name
+        .strip_suffix(".xp3")
+        .or_else(|| name.strip_suffix(".xp"))
+    else {
+        return false;
+    };
+    let base = stem
+        .trim_end_matches(|c: char| c.is_ascii_digit())
+        .trim_end_matches(['-', '_']);
+    !matches!(
+        base,
+        "patch" | "savedata" | "bgm" | "music" | "voice" | "sound" | "movie" | "se"
+    )
+}
+
+fn targets(path: &Path) -> Result<Vec<PathBuf>> {
+    if !path.is_dir() {
+        return Ok(vec![path.to_owned()]);
+    }
+    let mut archives = Vec::new();
+    for item in fs::read_dir(path)? {
+        let item = item?;
+        if item.file_type()?.is_file()
+            && archive_candidate(&item.file_name().to_string_lossy().to_lowercase())
+        {
+            archives.push(item.path());
+        }
+    }
+    archives.sort_by_cached_key(|p| {
+        let name = p.file_name().unwrap().to_string_lossy().to_lowercase();
+        (name != "data.xp3", name, p.clone())
+    });
+    if archives.is_empty() || path.join("startup.tjs").is_file() {
+        archives.insert(0, path.to_owned());
+    }
+    Ok(archives)
+}
+
+#[test]
+fn scan_orders_targets_and_excludes_resource_packs() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path();
+    for name in [
+        "PATCH02.XP3",
+        "bgm.xp",
+        "voice_001.xp3",
+        "savedata.xp3",
+        "a.XP",
+        "data.xp3",
+        "startup.tjs",
+    ] {
+        fs::write(dir.join(name), [])?;
+    }
+    assert_eq!(
+        targets(dir)?,
+        [dir.to_owned(), dir.join("data.xp3"), dir.join("a.XP")]
+    );
+    Ok(())
+}
+
 fn stamp(path: &Path) -> Result<Value> {
     let mut list = vec![];
     let record = |p: &Path| -> Result<Value> {
@@ -444,6 +524,7 @@ fn stamp(path: &Path) -> Result<Value> {
             let p = item?.path();
             let n = p.file_name().unwrap().to_string_lossy().to_lowercase();
             if matches!(n.as_str(), "startup.tjs" | "config.tjs" | "data.xp3")
+                || archive_candidate(&n)
                 || n.starts_with("patch")
             {
                 list.push(record(&p)?)
@@ -462,7 +543,7 @@ fn stamp(path: &Path) -> Result<Value> {
         }
     }
     list.sort_by_cached_key(Value::to_string);
-    Ok(json!([2, path, list]))
+    Ok(json!([3, path, list]))
 }
 fn probe(
     engine: &Path,
@@ -485,12 +566,18 @@ fn probe(
     {
         return Ok((v["result"].clone(), false));
     }
-    let mut output = tempfile::tempfile()?;
-    invoke(engine, path, "--probe", &output, cancel)?;
-    ensure!(output.metadata()?.len() <= 65536, "oversized probe");
-    output.rewind()?;
-    let result: Value = serde_json::from_reader(output)?;
-    ensure!(valid_probe(&result), "invalid probe protocol");
+    let mut result = Value::Null;
+    for target in targets(path)? {
+        let mut output = tempfile::tempfile()?;
+        invoke(engine, &target, "--probe", &output, cancel)?;
+        ensure!(output.metadata()?.len() <= 65536, "oversized probe");
+        output.rewind()?;
+        result = serde_json::from_reader(output)?;
+        ensure!(valid_probe(&result), "invalid probe protocol");
+        if result["status"] == "confirmed" {
+            break;
+        }
+    }
     if !result["warnings"].as_array().unwrap().iter().any(|w| {
         matches!(
             w.as_str(),

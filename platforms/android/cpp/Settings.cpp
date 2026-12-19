@@ -1,4 +1,5 @@
 #include "JniStrings.h"
+#include "launch/GameProbe.h"
 #include "launch/LaunchTarget.h"
 #include "launch/cli/LaunchParser.h"
 
@@ -49,5 +50,26 @@ Java_org_github_krkr2_EngineSettings_checkLaunch(JNIEnv *env, jclass,
             krkr::launch::ResolveTarget(*settings.launch.game);
     } catch(const std::exception &error) {
         report(env, error);
+    }
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_org_github_krkr2_EngineSettings_probe(JNIEnv *env, jclass, jstring path,
+                                           jint image) {
+    try {
+        const auto bytes =
+            krkr::launch::Probe(std::filesystem::u8path(FromJava(env, path)),
+                                "startup.tjs", {}, image);
+        if(bytes.empty() || bytes.size() > 16 * 1024 * 1024)
+            return nullptr;
+        const auto size = static_cast<jsize>(bytes.size());
+        auto result = env->NewByteArray(size);
+        if(result)
+            env->SetByteArrayRegion(
+                result, 0, size, reinterpret_cast<const jbyte *>(bytes.data()));
+        return result;
+    } catch(const std::exception &error) {
+        report(env, error);
+        return nullptr;
     }
 }

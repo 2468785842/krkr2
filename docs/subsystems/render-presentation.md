@@ -90,7 +90,7 @@
   按 alpha 语义改覆盖率（`_c` 保持、`_d` 向 255 混合、`_a` 饱和加算）。彩色字形
   （`numcolor>256`，RGBA 源）按 DrawFace 走 `AlphaBlend_d`/`AlphaBlend_a`/`AlphaBlend`。
 
-## SDL_GPU 呈现（macOS 固定开启）
+## SDL_GPU 呈现（macOS、Android 固定开启）
 
 呈现路径由 `cpp/core/host/sdl3/SdlHost.cpp` 的 `GpuPresentRequested()` 决定；它与渲染后端独立，
 只决定"如何把已由 GPU 合成的帧贴到窗口"（t23/F8）：
@@ -98,7 +98,9 @@
 - **macOS（Cocoa 视频驱动）**：固定走 SDL_GPU swapchain，**没有 SDL_Renderer 逃生口**。
   `KRKR2_GPU_PRESENT` 在 macOS 上读取即忽略并打印一行提示
   `KRKR2_GPU_PRESENT is obsolete and ignored on macOS: SDL_GPU presentation is the only mode (t23/F8)`。
-- **非 macOS**：默认仍由 SDL_Renderer 贴已由 GPU 合成的帧（只影响呈现，不是 CPU 合成；引擎合成仍由
+- **Android（android 视频驱动）**：固定走 SDL_GPU 的 Vulkan swapchain，窗口带 `SDL_WINDOW_VULKAN`，
+  不需要 `KRKR2_GPU_PRESENT`，呈现初始化失败同样硬退出；只生成 SPIR-V，不依赖 `spirv-cross`。
+- **Windows/Linux**：默认仍由 SDL_Renderer 贴已由 GPU 合成的帧（只影响呈现，不是 CPU 合成；引擎合成仍由
   启动期 `RequireGpuBackend()` 强制 GPU-only）；`KRKR2_GPU_PRESENT=1` 可显式选开 SDL_GPU swapchain。
   **非 macOS 的 GPU 呈现未在 GPU-only 当前树验证，默认 SDL_Renderer 贴帧登记为 GPU-only 决定的
   待验证阻断项**（t23/F8）。
@@ -111,8 +113,9 @@
 | 情况 | 呈现路径 |
 |---|---|
 | macOS（无论 `KRKR2_GPU_PRESENT`） | SDL_GPU swapchain（唯一；旧开关忽略并提示） |
-| 非 macOS 设 `KRKR2_GPU_PRESENT=1` | SDL_GPU swapchain（按平台选开；失败硬退出） |
-| 非 macOS 未设置或关闭 `KRKR2_GPU_PRESENT` | SDL_Renderer 贴 GPU 合成帧（默认；**未验证/阻断项**） |
+| Android（无论 `KRKR2_GPU_PRESENT`） | SDL_GPU Vulkan swapchain（唯一；失败硬退出） |
+| Windows/Linux 设 `KRKR2_GPU_PRESENT=1` | SDL_GPU swapchain（按平台选开；失败硬退出） |
+| Windows/Linux 未设置或关闭 `KRKR2_GPU_PRESENT` | SDL_Renderer 贴 GPU 合成帧（默认；**未验证/阻断项**） |
 | SDL_GPU 呈现初始化失败 | error 日志 + stderr + exit 1（不回退 SDL_Renderer） |
 
 - GPU 呈现模式没有 `SDL_Renderer`，依赖它的能力由宿主自带实现：等比留边（`Device::PresentIntoPass`，
@@ -130,8 +133,9 @@
   离屏 RGBA32 surface 和 `SDL_CreateSoftwareRenderer` 画同一份
   调试字体，`SDL_FlushRenderer` 后用 copy pass 上传独立纹理，再在呈现 pass 中用现有 alpha 混合
   present 管线画一个窗口左上角的 2 倍尺寸（16×16 字体）最近邻 quad，不进入 letterbox 裁剪。数值约每
-  0.5 秒按成功呈现的窗口帧
-  更新，只有整数变化才重画/重传并触发窗口重绘；窗口截帧与引擎软件帧不包含该叠加层。
+  0.5 秒按宿主单调时钟统计成功呈现率、引擎更新率与平均更新耗时
+  （见 [桌面命令行](desktop-cli.md) 和 `cpp/core/host/sdl3/FrameRates.h`）。
+  只有显示文字变化才重画并重传叠加层、触发窗口重绘；窗口截帧与引擎软件帧不包含该叠加层。
 - 引擎交来的帧有两种：同一共享设备上的 `SdlGpuFrame` 时**不复制**——呈现前先对双驻留源纹理
   `EnsureGpu()` 把脏矩形 flush 上去，直接采样它的 `SDL_GPUTexture*`（`SdlHost::UpdateDrawBuffer`
   的 `SdlGpuFrame` 分支）；`RGBAFrame`、跨设备或尺寸不符的帧退回软件帧呈现（打可见日志
@@ -165,7 +169,7 @@ GPU-only 落地后只保留渲染/诊断相关的活开关；已删除或作废�
 
 | 开关 | 默认 | 当前行为 |
 |---|---|---|
-| `KRKR2_GPU_PRESENT` | macOS 忽略（固定开）；非 macOS 关 | macOS 读取即忽略并提示（固定 SDL_GPU 呈现）；非 macOS `=1` 选开 SDL_GPU swapchain，默认由 SDL_Renderer 贴 GPU 合成帧（待验证/阻断项） |
+| `KRKR2_GPU_PRESENT` | macOS 忽略（固定开）；Android 固定开；Windows/Linux 关 | macOS 读取即忽略并提示，Android 固定 SDL_GPU Vulkan swapchain；Windows/Linux `=1` 选开 SDL_GPU swapchain，默认由 SDL_Renderer 贴 GPU 合成帧（待验证/阻断项） |
 | `KRKR2_GPU_PRESENT_FORCE_FAIL` | 关 | 诊断注入：强制 SDL_GPU 呈现初始化失败，验证 error + stderr + exit 1 路径 |
 | `KRKR2_GPU_STATS` | 关 | 打印 `[gpu]`/`[gpu-stats]`/`[gpu-fallback]`/`[gpu-mirror]`/`[glyph-atlas]`/`[motion-stencil]` 等自证与汇总行；计数本身无条件累加 |
 | `KRKR2_GPU_DEBUG` | 关 | SDL_GPU 验证层 |
@@ -611,11 +615,13 @@ GPU 合成"；唯一 GPU 管理器恒为 true；`IsSoftware()` 也恒为 true（
 
 ## 着色器生成与 descriptor set 约定
 
-着色器在构建期由 `cpp/core/visual/backend/sdlgpu/gen_shaders.py` 编成 SPIR-V 与 MSL 后内嵌，运行时不依赖
-glslang/spirv-cross。工具来自 vcpkg 的 `glslang`（host + `tools`）与 `spirv-cross`，查找在
-`cpp/core/host/CMakeLists.txt`；manifest 模式不设置 `VCPKG_HOST_TRIPLET`，宿主工具落在默认宿主
-三元组目录，提示路径还按 `vcpkg_installed/*/tools` 补齐。缺少工具时生成空桩、`Supported()` 为假，
-启动期的 `RequireGpuBackend()` 直接报错退出（GPU-only 下不再退回软件）。
+着色器在构建期由 `cpp/core/visual/backend/sdlgpu/gen_shaders.py` 编成 SPIR-V，macOS 另编 MSL 后内嵌，
+运行时不依赖 glslang/spirv-cross。宿主 `glslang` 来自 vcpkg，macOS 另需宿主 `spirv-cross`；查找在
+`cpp/core/host/CMakeLists.txt`：优先宿主三元组目录；manifest 模式未导出宿主三元组时枚举
+`vcpkg_installed/*/tools`，`glslang` 作为 host 依赖只出现在宿主三元组目录。Windows、Linux、
+Android 传 `--spirv-only`，不查找也不执行 `spirv-cross`，因此不会跨编译误用目标架构的
+Android `spirv-cross`；只有 macOS 才查找并运行 `spirv-cross`。工具缺失、命令失败或 SPIR-V
+校验失败直接中止构建，不再生成空桩头文件；运行期 `KRKR2_SDLGPU_SHADERS_AVAILABLE` 必须为 1。
 
 生成的 MSL 按 8000 字节分块写成相邻字符串字面量：MSVC 单个字面量上限 16380 字节（C2026），
 整段写会编译失败。

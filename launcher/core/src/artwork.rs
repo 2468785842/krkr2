@@ -297,7 +297,7 @@ impl Store {
     }
     pub(super) fn thumbnail(&self, game: &Game, refresh: bool, cancel: &AtomicBool) -> Result<()> {
         let id = game.id;
-        let path = &game.path;
+        let path = &game.launch_target();
         let dst = self
             .disk
             .root

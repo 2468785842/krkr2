@@ -128,7 +128,7 @@ impl Store {
                 g.history.drain(..g.history.len() - 32);
             }
         })?;
-        let path = &self.library.games[self.by_id[&id]].path;
+        let path = self.library.games[self.by_id[&id]].launch_target();
         let mut child = match Command::new(&self.engine)
             .arg("--game")
             .arg(path)

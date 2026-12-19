@@ -14,7 +14,7 @@
 | 文档 | 内容 |
 |---|---|
 | [构建与验证](guides/building.md) | 平台预设、独立构建、测试范围与测量方法 |
-| [游戏与交互测试](guides/game-testing.md) | 隔离样本、TJS 插装、截图、事件与退出验证 |
+| [游戏与交互测试](guides/game-testing.md) | 隔离样本、TJS 插装、截图、窗口逐帧统计、事件与退出验证 |
 
 ## 架构决定
 
@@ -29,7 +29,7 @@
 | [PSBFile](subsystems/psbfile.md) | 文件/Octet 加载、v4 扩展资源表、格式边界与合成测试 |
 | [Windows 桌面宿主](subsystems/windows-sdl3.md) | 原生平台服务及游戏验证边界 |
 | [桌面离线启动器](subsystems/offline-launcher.md) | GPUI、JSON 游戏库、只读探测与实时事件 |
-| [桌面命令行](subsystems/desktop-cli.md) | 游戏启动、引擎设置及错误退出码 |
+| [桌面命令行](subsystems/desktop-cli.md) | 游戏启动、引擎设置、FPS 与更新耗时、错误退出码 |
 | [日志输出](subsystems/logging.md) | 行格式、级别过滤、控制台重定向、文件轮转与诊断 ZIP 导出 |
 | [文本编码识别](subsystems/text-encoding.md) | BOM 优先级、候选打分、粘性默认与已知边界 |
 | [无头宿主与控制协议](subsystems/headless-host.md) | 无窗口运行、全速帧推进、图层树状态与可单独启用的 JSON-RPC 通道 |
@@ -39,7 +39,7 @@
 | [桌面运行时](subsystems/native-runtime.md) | SDL3 独立构建、平台实现布局、原生对话框、资源与依赖验证 |
 | [窗口接口](subsystems/window-interface.md) | 通用窗口接口与可选 KAG 按钮导航 |
 | [共享输入状态](subsystems/input-state.md) | 虚拟键、修饰键、指针坐标与提交文本 |
-| [Android SDL3 宿主](subsystems/android-sdl3.md) | Material 启动器、设置、游戏导入与 APK 构建 |
+| [Android SDL3 宿主](subsystems/android-sdl3.md) | Compose 游戏库、收藏、设置、游戏导入与 APK 构建 |
 | [Android 输入桥](subsystems/android-input.md) | 当前 SDL3 文本接线与旧输入桥的历史验证 |
 | [纹理呈现](subsystems/render-presentation.md) | GPU 唯一渲染后端、CPU 保留职责与 17 类拒绝语义、SDL_GPU 合成/呈现（macOS 固定、非 macOS 阻断项）、方法 schema 与双源 SD 跨尺寸、显式物化与 CPU 镜像、图层逐行传输、供给上传批、帧内绘制合批与渲染通道合并、算子管线复用、临时纹理回收、网格顶点缓存、Area 权重缓存、模板自检、传输计数（`[gpu-stats]`）、当前基线（`5b5b8e11…`）与历史测量、宿主截图与视频覆盖层 |
 | [ImageOps](subsystems/imageops.md) | CPU 图像契约、独立测试与微基准 |
