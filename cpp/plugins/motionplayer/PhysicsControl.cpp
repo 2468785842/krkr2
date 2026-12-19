@@ -2,8 +2,76 @@
 // Physics helpers that cannot live inline in PhysicsControl.h.
 //
 #include "PhysicsControl.h"
+#include "MotionEvaluationTrace.h"
+#include "fmt/format.h"
 
 namespace motion::detail {
+
+    void EmotePhysics::appendDebugState(std::string &out) const {
+        const auto vec = [](const PhysicsVec3 &v) {
+            return fmt::format("[{:.17g},{:.17g},{:.17g}]", v.x, v.y, v.z);
+        };
+        out += fmt::format(
+            "\"physics\":{{\"remainder\":{:.17g},\"wind\":{},\"windStart\":{:."
+            "17g},"
+            "\"windGoal\":{:.17g},\"windSpeed\":{:.17g},\"windMin\":{:.17g},"
+            "\"windMax\":{:.17g},\"windRemainder\":{:.17g},\"windRandom\":{},"
+            "\"busts\":[",
+            remainder_, wind_ ? 1 : 0, windStart_, windGoal_, windSpeed_,
+            windMin_, windMax_, windRemainder_, windRandom_);
+        for(size_t i = 0; i < busts_.size(); ++i) {
+            const auto &b = busts_[i];
+            if(i)
+                out += ",";
+            out += fmt::format(
+                "{{\"base\":\"{}\",\"lr\":\"{}\",\"ud\":\"{}\","
+                "\"anchor\":[{}],\"available\":{},\"initialized\":{},"
+                "\"p\":{},\"v\":{}}}",
+                traceEscape(b.rule.baseLayer), traceEscape(b.rule.varLr),
+                traceEscape(b.rule.varUd), vec(b.anchor.current),
+                b.anchor.available ? 1 : 0, b.anchor.initialized ? 1 : 0,
+                vec(b.p), vec(b.velocity));
+        }
+        out += "],\"chains\":[";
+        for(size_t i = 0; i < chains_.size(); ++i) {
+            const auto &c = chains_[i];
+            if(i)
+                out += ",";
+            out += fmt::format(
+                "{{\"base\":\"{}\",\"lr\":\"{}\",\"lrm\":\"{}\",\"ud\":\"{}\","
+                "\"hair\":{},\"available\":{},\"initialized\":{},"
+                "\"anchor\":{},\"phase\":{:.17g},\"bend\":{:.17g},\"p\":[",
+                traceEscape(c.rule.baseLayer), traceEscape(c.rule.varLr),
+                traceEscape(c.rule.varLrm), traceEscape(c.rule.varUd),
+                c.hair ? 1 : 0, c.anchor.available ? 1 : 0,
+                c.anchor.initialized ? 1 : 0, vec(c.anchor.current), c.phase,
+                c.bend);
+            for(size_t j = 0; j < c.p.size(); ++j) {
+                if(j)
+                    out += ",";
+                out += vec(c.p[j]);
+            }
+            out += "],\"v\":[";
+            for(size_t j = 0; j < c.velocity.size(); ++j) {
+                if(j)
+                    out += ",";
+                out += vec(c.velocity[j]);
+            }
+            out += "]}";
+        }
+        out += "],\"gusts\":[";
+        bool firstGust = true;
+        for(const auto &gust : gusts_) {
+            if(!gust.active)
+                continue;
+            if(!firstGust)
+                out += ",";
+            firstGust = false;
+            out +=
+                fmt::format("[{:.17g},{:.17g}]", gust.position, gust.strength);
+        }
+        out += "]}";
+    }
 
     double EmotePhysics::response(double displacement) {
         // Reference: atan(displacement * 1.15 * angle) / angle with

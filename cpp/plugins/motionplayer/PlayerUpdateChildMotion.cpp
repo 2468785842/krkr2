@@ -5,6 +5,8 @@
 
 namespace motion {
     bool Player::hasPhysicsAnchor(const detail::EmotePhysics &anchors) const {
+        krkr::frame_stats::MotionCallGuard recursionGuard(
+            krkr::frame_stats::MotionCallKind::HasPhysicsAnchor, this);
         if(!_runtime) {
             return false;
         }
@@ -30,6 +32,7 @@ namespace motion {
     }
 
     void Player::updateLayersPhase3_MotionSubNode(double currentTime) {
+        detail::MotionPhaseGuard phaseGuard("layers.motionSubNode");
         auto &nodes = _runtime->nodes;
         // Motion sub-node processing — aligned to sub_6BE0C0 (0x6BE0C0).
         // For each nodeType=3 (Motion) node, create/manage child Player
@@ -72,6 +75,10 @@ namespace motion {
                 // variants, then goes to LABEL_3 (next loop iteration),
                 // SKIPPING frameProgress/updateLayers.
                 if(motionNode.activeSlot().done) {
+                    detail::MotionPhaseGuard slotDonePhase(
+                        "layers.motionSubNode.slotDone");
+                    detail::MotionSlotGuard slotGuard(
+                        motionNode.activeSlot().src);
                     // Binary cleanup at 0x6BE328..0x6BE354:
                     // 1. child._allplaying = false (player+1099)
                     // 2. sub_6C0DE8(child+1296) — resets timeline keyframe
@@ -685,6 +692,9 @@ namespace motion {
                     (motionNode.flags & 0x01) != 0 || child._queuing ||
                     child._noUpdateYet;
                 if(emoteLike) {
+                    krkr::frame_stats::MotionCallGuard stepGuard(
+                        krkr::frame_stats::MotionCallKind::MotionSubNodeStep,
+                        &child);
                     // Sub-motions are loaded once in buildNodeTree(); here we
                     // only advance the child so its parameters (face_eye_open
                     // / face_talk / body_UD ...) and node transforms refresh
@@ -705,6 +715,9 @@ namespace motion {
                     child.updateLayers();
                     child._physicsAnchorPass = savedAnchorPass;
                 } else if(runChildStep) {
+                    krkr::frame_stats::MotionCallGuard stepGuard(
+                        krkr::frame_stats::MotionCallKind::MotionSubNodeStep,
+                        &child);
                     child.frameProgress(_frameLastTime);
                     auto *savedAnchorPass = child._physicsAnchorPass;
                     child._physicsAnchorPass = _physicsAnchorPass;

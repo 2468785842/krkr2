@@ -8,3 +8,9 @@ krkr2_add_catch2_tests(timer_wheel_tests ENGINE_MAIN
     LIBRARIES krkr2core
     INCLUDES ${CMAKE_SOURCE_DIR}/cpp/core/utils
              ${CMAKE_SOURCE_DIR}/cpp/core/utils/impl)
+
+krkr2_add_catch2_tests(random_determinism_tests ENGINE_MAIN
+    SOURCES random_determinism_test.cpp
+    LIBRARIES krkr2core
+    INCLUDES ${CMAKE_SOURCE_DIR}/cpp/core/utils
+             ${CMAKE_SOURCE_DIR}/cpp/core/utils/impl)

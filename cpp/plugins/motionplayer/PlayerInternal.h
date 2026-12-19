@@ -5,6 +5,7 @@
 #pragma once
 
 #include "Player.h"
+#include "MotionEvaluationTrace.h"
 
 #include <algorithm>
 #include <array>

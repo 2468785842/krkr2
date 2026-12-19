@@ -41,6 +41,25 @@ void TVPPushEnvironNoise(const void *buf, tjs_int bufsize) {
 }
 
 //---------------------------------------------------------------------------
+void TVPResetRandomSeedPool(tjs_uint32 seed) {
+    // SplitMix64 expansion: every seed (including 0) produces a non-zero,
+    // process-independent pool. The pool stays static in deterministic mode
+    // because TVPPushEnvironNoise ignores new environment noise.
+    std::uint64_t state =
+        0x9E3779B97F4A7C15ull ^ static_cast<std::uint64_t>(seed);
+    for(tjs_uint8 &byte : TVPRandomSeedPool) {
+        state += 0x9E3779B97F4A7C15ull;
+        std::uint64_t z = state;
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+        z ^= z >> 31;
+        byte = static_cast<tjs_uint8>(z >> 56);
+    }
+    TVPRandomSeedPoolPos = 0;
+    TVPRandomSeedAtom = 0;
+}
+
+//---------------------------------------------------------------------------
 void TVPGetRandomBits128(void *dest) {
     // retrieve random bits
 

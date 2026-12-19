@@ -297,7 +297,9 @@ namespace motion {
         void modifyRoot(tTJSVariant data);
         void debugPrint();
 
-        double random();
+        double random(const char *site = "unknown");
+        void debugDumpChildStateTree();
+        void debugAppendEvaluationState(std::string &out, int depth) const;
 
         // Load from a pre-loaded snapshot (used by EmotePlayer.setModule)
         // Aligned to libkrkr2.so: EmoteObject_init (sub_67DBAC) sets Player's
@@ -1063,6 +1065,13 @@ namespace motion {
         // sub_6BA7B8 calls its "random" method to get [0.0, 1.0) doubles.
         // Created via TJS eval "new Math.RandomGenerator()" during init.
         tTJSVariant _tjsRandomGenerator; // player+992
+
+        // Diagnostic RNG accounting: total draws, last value and an FNV-1a
+        // hash of the IEEE-754 bit patterns. Used by the P0-0 child state
+        // dump to compare shared-generator draw sequences.
+        std::uint64_t _debugRandomDraws = 0;
+        std::uint64_t _debugRandomHash = 1469598103934665603ull;
+        double _debugRandomLast = 0.0;
 
         // Aligned to libkrkr2.so player+1012:
         // - written from Player_playImpl / load-motion result path

@@ -108,6 +108,9 @@ namespace motion::detail {
             return anchorBaseLayers_;
         }
         bool needsAnchor(const std::string &label) const;
+        // Diagnostic JSON fragment ("physics":{...}) for the opt-in child
+        // state dump; does not affect integration.
+        void appendDebugState(std::string &out) const;
 
         void beginAnchors();
         void setAnchor(const std::string &label, PhysicsVec3 p);

@@ -49,6 +49,8 @@ namespace {
 namespace motion {
 
     void Player::calcBounds() {
+        krkr::frame_stats::MotionCallGuard recursionGuard(
+            krkr::frame_stats::MotionCallKind::CalcBounds, this);
         // Equivalent to sub_6D5164 @ 0x6D5178's `player+544` null gate —
         // without a loaded motion there is no render list to measure.
         if(!_runtime || !_runtime->activeMotion) {
@@ -217,6 +219,8 @@ namespace motion {
     }
 
     void Player::appendPreparedRenderItems() {
+        krkr::frame_stats::MotionCallGuard recursionGuard(
+            krkr::frame_stats::MotionCallKind::AppendPreparedRenderItems, this);
         // sub_6D5164 @ 0x6D5178: the first instruction of the libkrkr2.so
         // build+sort wrapper is `if (!*(DWORD*)(player+544)) return 0;`.
         // Port has no explicit `player+544` mirror; the equivalent gate
@@ -749,6 +753,8 @@ namespace motion {
     }
 
     bool Player::prepareRenderItems(bool inheritedFlag18) {
+        krkr::frame_stats::MotionCallGuard recursionGuard(
+            krkr::frame_stats::MotionCallKind::PrepareRenderItems, this);
         KRKR2_ZONE("render.items.prepare");
         if(!_runtime) {
             return false;

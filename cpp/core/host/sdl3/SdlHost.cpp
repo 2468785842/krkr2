@@ -3082,33 +3082,7 @@ namespace krkr::sdl {
             void Report(long long frame) const {
                 if(!sample)
                     return;
-                const auto &s = *sample;
-                std::fprintf(
-                    stderr,
-                    "[frame-stats] frame=%lld update_us=%.0f present_us=%.0f "
-                    "event_wait_us=%.0f "
-                    "engine_steps=%u player_api=%u events=%u continuous=%u "
-                    "window_updates=%u "
-                    "progress=%u distinct=%zu max_dt=%.3f progress_us=%.0f "
-                    "draw=%u draw_us=%.0f "
-                    "players=%u children=%u frame_progress=%u child_steps=%u "
-                    "zero_child_steps=%u "
-                    "trees=%u built_nodes=%u tree_us=%.0f selection_passes=%u "
-                    "nodes=%u selection_us=%.0f "
-                    "geometry_us=%.0f grids=%u vertices=%u mesh_hits=%u "
-                    "submits=%u submit_us=%.0f waits=%u wait_us=%.0f "
-                    "acquire_us=%.0f\n",
-                    frame, s.update.ns / 1e3, s.present.ns / 1e3,
-                    s.eventWait.ns / 1e3, s.engineSteps, s.playerApi, s.events,
-                    s.continuous, s.windowUpdates, s.progress.calls,
-                    s.progressed.size(), s.maxDelta, s.progress.ns / 1e3,
-                    s.draw.calls, s.draw.ns / 1e3, s.players, s.children,
-                    s.frameProgress, s.childProgress, s.zeroChildProgress,
-                    s.tree.calls, s.builtNodes, s.tree.ns / 1e3,
-                    s.selection.calls, s.nodes, s.selection.ns / 1e3,
-                    s.geometry.ns / 1e3, s.grids, s.vertices, s.meshHits,
-                    s.submit.calls, s.submit.ns / 1e3, s.wait.calls,
-                    s.wait.ns / 1e3, s.acquire.ns / 1e3);
+                krkr::frame_stats::ReportCounters(stderr, frame, *sample);
             }
         };
 

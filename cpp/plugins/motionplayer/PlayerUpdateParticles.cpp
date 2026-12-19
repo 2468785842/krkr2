@@ -5,6 +5,7 @@
 
 namespace motion {
     void Player::updateLayersPhase3_ParticleEmitter() {
+        detail::MotionPhaseGuard phaseGuard("layers.particleEmitter");
         auto &nodes = _runtime->nodes;
         // --- sub_6BEDD0: Particle emitter state (nodeType=6) ---
         // Aligned to 0x6BEDD0. Only when !isEmoteMode.
@@ -224,6 +225,7 @@ namespace motion {
     }
 
     void Player::updateLayersPhase3_ParticleSystem(double currentTime) {
+        detail::MotionPhaseGuard phaseGuard("layers.particleSystem");
         // --- sub_6BF0DC: Particle system (nodeType=4) ---
         // Fully aligned to libkrkr2.so 0x6BF0DC (~800 lines decompiled).
         // Velocity stored on child Player _cameraVelocityX/Y/Z
@@ -454,7 +456,9 @@ namespace motion {
                             double freq0 = 60.0 / prtFmin;
                             double freq1 = 60.0 / prtF;
                             if(freq0 != freq1)
-                                freq0 = freq0 + (freq1 - freq0) * random();
+                                freq0 = freq0 +
+                                    (freq1 - freq0) *
+                                        random("particle.emitter.freq0");
                             pn.emitterTimerAccum = freq0;
                         }
                         // Timer loop (0x6BF698..0x6BF6F8)
@@ -463,7 +467,9 @@ namespace motion {
                             double freq0 = 60.0 / prtFmin;
                             double freq1 = 60.0 / prtF;
                             if(freq0 != freq1)
-                                freq0 = freq0 + (freq1 - freq0) * random();
+                                freq0 = freq0 +
+                                    (freq1 - freq0) *
+                                        random("particle.emitter.freq1");
                             pn.emitterTimerAccum += freq0;
                             ++emitCount;
                         }
@@ -483,7 +489,7 @@ namespace motion {
                         // Binary checks node+44 (flags byte, v173) not
                         // particleInheritAngle.
                         if(pn.flags) {
-                            double r = random();
+                            double r = random("particle.emitter.emitCount");
                             emitCount = static_cast<int>(prtFmin +
                                                          (prtF - prtFmin) * r);
                         }
@@ -520,7 +526,8 @@ namespace motion {
 
                         // Random selection from srcList (0x6BF87C: v86 =
                         // random() * v85)
-                        int idx = static_cast<int>(random() * srcListCount);
+                        int idx = static_cast<int>(
+                            random("particle.emitter.srcIndex") * srcListCount);
                         if(idx >= srcListCount)
                             idx = srcListCount - 1;
                         const std::string &selectedSrc = srcList[idx];
@@ -620,16 +627,18 @@ namespace motion {
                             // Uniform box (0x6BFB88..0x6BFBCC)
                             // Binary RNG order: r1→offX (v110→v168), r2→offY
                             // (v167) (0x6BFB88)
-                            double r1 = random();
-                            offY = random() * 32.0 - 16.0; // r2→offY (v167)
+                            double r1 = random("particle.offsetX");
+                            offY = random("particle.offsetY") * 32.0 -
+                                16.0; // r2→offY (v167)
                             offX = r1 * 32.0 - 16.0; // r1→offX (v168)
                             if(has3D)
-                                offZ = random() * 32.0 - 16.0;
+                                offZ = random("particle.offsetZ") * 32.0 - 16.0;
                         } else if(flyDir == 1) {
                             // 3D sphere (0x6BFAE4..0x6BFB78)
                             if(has3D) {
-                                double r1 = random(), r2 = random(),
-                                       r3 = random();
+                                double r1 = random("particle.sphere.r1"),
+                                       r2 = random("particle.sphere.r2"),
+                                       r3 = random("particle.sphere.r3");
                                 double phi = r2 * 2.0 * PI;
                                 double theta = r1 * 2.0 * PI;
                                 double radius = std::cbrt(r3) * 16.0;
@@ -639,8 +648,11 @@ namespace motion {
                                 offZ = radius * std::sin(phi);
                             } else {
                                 // 2D disk (0x6BFC14..0x6BFC48)
-                                double angle2d = random() * 2.0 * PI;
-                                double radius = std::sqrt(random()) * 16.0;
+                                double angle2d =
+                                    random("particle.disk.angle") * 2.0 * PI;
+                                double radius =
+                                    std::sqrt(random("particle.disk.radius")) *
+                                    16.0;
                                 offX = std::cos(angle2d) * radius;
                                 offY = radius * std::sin(angle2d);
                             }
@@ -679,7 +691,8 @@ namespace motion {
                         double speed = pn.activeSlot().prtVmin;
                         if(speed != pn.activeSlot().prtV)
                             speed = speed +
-                                (pn.activeSlot().prtV - speed) * random();
+                                (pn.activeSlot().prtV - speed) *
+                                    random("particle.speed");
 
                         // 3e. Direction based on particleFlyDirection
                         // (0x6BFCEC..0x6BFDE8) Binary uses node+2180
@@ -727,7 +740,9 @@ namespace motion {
                         double range = pn.activeSlot().prtRange;
                         double spreadRandom = -range;
                         if(range != -range)
-                            spreadRandom = (range + range) * random() - range;
+                            spreadRandom =
+                                (range + range) * random("particle.spread") -
+                                range;
                         double totalAngle =
                             direction + spreadRandom * PI / 180.0;
                         double dirRad = totalAngle;
@@ -794,7 +809,8 @@ namespace motion {
                             double aMax = pn.activeSlot().prtA;
                             double prtAngle = aMin;
                             if(aMin != aMax)
-                                prtAngle = aMin + (aMax - aMin) * random();
+                                prtAngle = aMin +
+                                    (aMax - aMin) * random("particle.angle");
                             // Binary uses PARENT flipX/Y for sign
                             // (0x6BFFD8..0x6BFFE0)
                             double childAngle = -prtAngle;
@@ -842,7 +858,8 @@ namespace motion {
                             double zoom = pn.activeSlot().prtZmin;
                             if(zoom != pn.activeSlot().prtZ)
                                 zoom = zoom +
-                                    (pn.activeSlot().prtZ - zoom) * random();
+                                    (pn.activeSlot().prtZ - zoom) *
+                                        random("particle.zoom");
                             if(cr.accumulated.scaleX != zoom ||
                                cr.accumulated.scaleY != zoom) {
                                 cr.accumulated.dirty = true;
@@ -975,6 +992,9 @@ namespace motion {
                     // Aligned to libkrkr2.so particle-child step at 0x6BEF58+:
                     // binary does not lazy-build the child tree here; the tree
                     // was already built when the child's play/onFindMotion ran.
+                    krkr::frame_stats::MotionCallGuard stepGuard(
+                        krkr::frame_stats::MotionCallKind::ParticleChildStep,
+                        child);
                     child->frameProgress(_frameLastTime);
                     if(!child->_runtime->nodes.empty()) {
                         auto *savedAnchorPass = child->_physicsAnchorPass;

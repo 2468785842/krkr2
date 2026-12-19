@@ -13,6 +13,10 @@ namespace motion {
     // Aligned to libkrkr2.so Player_updateLayers (0x6BB33C).
     // Operates on persistent MotionNode deque instead of re-walking PSB tree.
     void Player::evaluateEmoteLayers() {
+        krkr::frame_stats::MotionCallGuard recursionGuard(
+            krkr::frame_stats::MotionCallKind::EvaluateEmoteLayers, this);
+        if(auto *stats = krkr::frame_stats::current)
+            krkr::frame_stats::NoteEvaluationPass(stats->motion.currentPass);
         auto &nodes = _runtime->nodes;
         if(nodes.empty()) {
             return;
@@ -308,6 +312,9 @@ namespace motion {
     }
 
     void Player::updateLayers() {
+        krkr::frame_stats::MotionCallGuard recursionGuard(
+            krkr::frame_stats::MotionCallKind::UpdateLayers, this);
+        detail::MotionPhaseGuard phaseGuard("updateLayers");
         auto &nodes = _runtime->nodes;
         if(nodes.empty())
             return;

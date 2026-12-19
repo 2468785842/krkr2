@@ -11,6 +11,7 @@
 
 void TVPUpdateEngineFrame() {
     KRKR2_ZONE("engine.frame");
+    ++krkr::frame_stats::engineFrame;
     if(auto *stats = krkr::frame_stats::current)
         ++stats->engineSteps;
     krkr::event::UpdateFrame(

@@ -11,11 +11,30 @@ namespace motion {
     // flags: PlayFlagForce(1)=force reload, PlayFlagStealth(16)=set stealth
     // fields only.
     void Player::onFindMotion(ttstr name, int flags) {
+        if(auto *stats = krkr::frame_stats::current)
+            ++stats->findMotionCalls;
+        const size_t nodesBefore = _runtime ? _runtime->nodes.size() : 0;
+        const std::uint64_t shapeBefore =
+            _runtime ? detail::playerTreeShape(*_runtime) : 0;
+        const std::string traceSlot = detail::narrow(name);
+        const auto traceEnd = [&](const char *detailText) {
+            auto &trace = detail::MotionEvaluationTrace::instance();
+            if(trace.enabled()) {
+                trace.treeEvent(
+                    "onFindMotion", _runtime ? _runtime->debugPlayerId : 0,
+                    _runtime ? _runtime->debugParentPlayerId : 0,
+                    detail::currentMotionPhase(), traceSlot, flags, nodesBefore,
+                    _runtime ? _runtime->nodes.size() : 0, shapeBefore,
+                    _runtime ? detail::playerTreeShape(*_runtime) : 0,
+                    detail::narrow(_motionKey), detailText);
+            }
+        };
         // PlayFlagStealth (0x10): store as stealth motion, don't load
         // Binary: if ((flags & 0x10) && !player->project) { player->motionKey =
         // name; return; }
         if((flags & PlayFlagStealth) && _project.Type() == tvtVoid) {
             _stealthMotion = name;
+            traceEnd("stealth");
             return;
         }
 
@@ -24,6 +43,7 @@ namespace motion {
         // motion key differs from the stored key.
         if(_runtime && _runtime->activeMotion && _motionKey == name &&
            (flags & (PlayFlagForce | PlayFlagAsCan)) == 0) {
+            traceEnd("unchanged");
             return;
         }
 
@@ -75,12 +95,16 @@ namespace motion {
                     resolveMotion(*_runtime, name, &_resourceManagerNative);
             }
         }
+        bool reloaded = false;
         if(snapshot) {
             activateMotion(*_runtime, snapshot);
             _motionKey = name;
             _project = snapshot->moduleValue;
             syncVariableKeysFromActiveMotion();
             initNonEmoteMotion(static_cast<std::uint32_t>(flags));
+            reloaded = true;
+            if(auto *stats = krkr::frame_stats::current)
+                ++stats->findMotionReloads;
         }
 
         // After loading, prime timelines and start playback.
@@ -125,6 +149,7 @@ namespace motion {
             // stealthMotion is consumed — binary nulls it after use
             _stealthMotion = ttstr();
         }
+        traceEnd(reloaded ? "reloaded" : "no-snapshot");
     }
 
     // Aligned to libkrkr2.so Player_initVariables (0x6CD750). Called
@@ -191,6 +216,8 @@ namespace motion {
         if(!_runtime) {
             return;
         }
+        const size_t nodesBefore = _runtime->nodes.size();
+        const std::uint64_t shapeBefore = detail::playerTreeShape(*_runtime);
         detail::ensureRootNode(*_runtime);
         for(size_t i = 1; i < _runtime->nodes.size(); ++i) {
             auto &node = _runtime->nodes[i];
@@ -198,6 +225,18 @@ namespace motion {
             _resourceManagerNative.releaseLayerId(node.layerId2);
         }
         detail::resetNodeTreeKeepRoot(*_runtime);
+        if(auto *stats = krkr::frame_stats::current)
+            ++stats->treeResets;
+        auto &trace = detail::MotionEvaluationTrace::instance();
+        if(trace.enabled()) {
+            trace.treeEvent("resetNodeTreeKeepRoot", _runtime->debugPlayerId,
+                            _runtime->debugParentPlayerId,
+                            detail::currentMotionPhase(),
+                            detail::currentMotionSlot(), 0, nodesBefore,
+                            _runtime->nodes.size(), shapeBefore,
+                            detail::playerTreeShape(*_runtime), "",
+                            "resetNodeTreeForBuild");
+        }
     }
 
     void Player::inheritChildPlayerState(detail::MotionNode &node) {

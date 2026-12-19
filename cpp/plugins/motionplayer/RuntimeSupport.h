@@ -358,6 +358,10 @@ namespace motion::detail {
         PhysicsAnchorCache physicsAnchorCache;
         const PhysicsAnchorCache &
         ensurePhysicsAnchorCache(const EmotePhysics &anchors);
+        // Per-process stable diagnostic identity (creation order), used by
+        // opt-in tree/random/evaluation traces and child state dumps.
+        std::uint64_t debugPlayerId = 0;
+        std::uint64_t debugParentPlayerId = 0;
 
         // Native render-item fields from the anonymous 0x1B0 item built by
         // libkrkr2.so 0x6C2334 and consumed in-place by 0x6C4E28 / 0x6C7440.
@@ -519,6 +523,12 @@ namespace motion::detail {
 
     void ensureRootNode(PlayerRuntime &runtime);
     void resetNodeTreeKeepRoot(PlayerRuntime &runtime);
+
+    // Diagnostic topology fingerprint: node count, indices, parent links,
+    // node types, labels and mesh topology. Resource/content changes that
+    // leave the tree shape intact keep this value unchanged.
+    std::uint64_t playerTreeShape(const PlayerRuntime &runtime);
+    std::uint64_t nextPlayerDebugId();
     std::shared_ptr<PlayerRuntime> makePlayerRuntime();
 
     std::string narrow(const ttstr &value);

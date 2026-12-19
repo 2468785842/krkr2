@@ -5,6 +5,7 @@
 #include "RuntimeSupport.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstring>
@@ -1598,6 +1599,37 @@ namespace motion::detail {
         }
         cache.valid = true;
         return cache;
+    }
+
+    std::uint64_t nextPlayerDebugId() {
+        static std::atomic<std::uint64_t> next{ 1 };
+        return next.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    std::uint64_t playerTreeShape(const PlayerRuntime &runtime) {
+        std::uint64_t hash = 1469598103934665603ull;
+        const auto mix = [&hash](std::uint64_t value) {
+            hash ^= value;
+            hash *= 1099511628211ull;
+        };
+        const auto mixString = [&mix](const std::string &value) {
+            mix(value.size());
+            for(const unsigned char ch : value) {
+                mix(ch);
+            }
+        };
+        mix(runtime.nodes.size());
+        for(const auto &node : runtime.nodes) {
+            mix(static_cast<std::uint64_t>(node.index));
+            mix(static_cast<std::uint64_t>(node.parentIndex));
+            mix(static_cast<std::uint64_t>(node.nodeType));
+            mix(static_cast<std::uint64_t>(node.meshType));
+            mix(static_cast<std::uint64_t>(node.meshDivX));
+            mix(static_cast<std::uint64_t>(node.meshDivY));
+            mixString(node.layerName);
+            mix(node.getChildPlayer() != nullptr ? 1u : 0u);
+        }
+        return hash;
     }
 
     void resetNodeTreeKeepRoot(PlayerRuntime &runtime) {

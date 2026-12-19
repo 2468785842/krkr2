@@ -2,6 +2,7 @@
 // Split from PlayerRender.cpp for maintainability.
 //
 #include "FrameDiagnostics.h"
+#include "MotionChildStateDump.h"
 #include "MotionStateDump.h"
 #include "PlayerInternal.h"
 #include "ncbind.hpp"
@@ -969,7 +970,7 @@ namespace motion {
                 value = getVariable(detail::widen(binding.label));
             }
 
-            const double unit = random();
+            const double unit = random("blink");
             const bool wasBlinking = _eyeBlinkStates[i].blinking;
             const bool changed =
                 detail::advanceEyeBlink(binding.blink, _eyeBlinkStates[i],
@@ -1063,6 +1064,9 @@ namespace motion {
     }
 
     void Player::updateSwingPhysics(double frames) {
+        krkr::frame_stats::MotionCallGuard statsGuard(
+            krkr::frame_stats::MotionCallKind::UpdateSwingPhysics, this);
+        detail::MotionPhaseGuard phaseGuard("advance.physics");
         const auto *activeMotion =
             _runtime ? _runtime->activeMotion.get() : nullptr;
         if(!activeMotion) {
@@ -1113,6 +1117,8 @@ namespace motion {
         // body_LR / hair_* at their defaults.
         const auto sampleAnchors = [this](const Player &player,
                                           const auto &self) -> void {
+            krkr::frame_stats::MotionCallGuard anchorGuard(
+                krkr::frame_stats::MotionCallKind::AnchorSample, &player);
             if(_physics.anchorBaseLayers().empty()) {
                 return;
             }
@@ -1258,6 +1264,9 @@ namespace motion {
     }
 
     void Player::frameProgress(double dt) {
+        krkr::frame_stats::MotionCallGuard recursionGuard(
+            krkr::frame_stats::MotionCallKind::FrameProgress, this);
+        detail::MotionPhaseGuard phaseGuard("frameProgress");
         if(auto *stats = krkr::frame_stats::current) {
             ++stats->frameProgress;
             if(_parentPlayer) {
@@ -1385,6 +1394,9 @@ namespace motion {
     }
 
     void Player::advanceEmoteFrame(double deltaMs, iTJSDispatch2 *objthis) {
+        krkr::frame_stats::MotionCallGuard recursionGuard(
+            krkr::frame_stats::MotionCallKind::AdvanceEmoteFrame, this);
+        detail::MotionPhaseGuard phaseGuard("advance.prelude");
         ensureMotionLoaded();
         if(!_runtime || _stopped) {
             return;
@@ -1484,25 +1496,45 @@ namespace motion {
                                motion->partsRules);
                 _physicsMotion = motion;
             }
-            if((motion && !_physicsDisabled && !_physics.empty()) ||
-               _cameraVelocityX || _cameraVelocityY || _cameraVelocityZ) {
+            const bool hasPhysics =
+                motion && !_physicsDisabled && !_physics.empty();
+            const bool hasCamera =
+                _cameraVelocityX || _cameraVelocityY || _cameraVelocityZ;
+            if(hasPhysics || hasCamera) {
+                using krkr::frame_stats::EvaluationPass;
+                const EvaluationPass pass = hasPhysics && hasCamera
+                    ? EvaluationPass::PhysicsAnchorAndCamera
+                    : (hasPhysics ? EvaluationPass::PhysicsAnchor
+                                  : EvaluationPass::CameraPrepass);
                 auto *savedAnchorPass = _physicsAnchorPass;
-                _physicsAnchorPass =
-                    (motion && !_physicsDisabled && !_physics.empty())
-                    ? &_physics
-                    : nullptr;
-                evaluateEmoteLayers();
+                _physicsAnchorPass = hasPhysics ? &_physics : nullptr;
+                {
+                    krkr::frame_stats::EvaluationPassGuard passGuard(pass);
+                    detail::MotionPhaseGuard prepassPhase("advance.prepass");
+                    evaluateEmoteLayers();
+                }
                 _physicsAnchorPass = savedAnchorPass;
                 updateSwingPhysics(dtFrames);
                 syncParameterEntriesFromVariables();
             }
-            evaluateEmoteLayers();
+            {
+                krkr::frame_stats::EvaluationPassGuard passGuard(
+                    krkr::frame_stats::EvaluationPass::Final);
+                detail::MotionPhaseGuard finalPhase("advance.final");
+                evaluateEmoteLayers();
+            }
         }
+        detail::MotionPhaseGuard boundsPhase("advance.bounds");
         calcBounds();
+        detail::MotionPhaseGuard eventsPhase("advance.events");
         dispatchPendingMotionEvents(objthis);
 
         _allplaying = !_runtime->playingTimelineLabels.empty();
         _syncActive = _syncWaiting && _allplaying;
+
+        if(!_parentPlayer) {
+            debugDumpChildStateTree();
+        }
 
         if(dump.enabled()) {
             std::string params;
@@ -1622,6 +1654,288 @@ namespace motion {
             *result = tTJSVariant(self->getProgressCompat());
         }
         return TJS_S_OK;
+    }
+
+    namespace {
+        template <typename Map>
+        std::string debugSortedNumberMap(const Map &values) {
+            std::vector<const typename Map::value_type *> ordered;
+            ordered.reserve(values.size());
+            for(const auto &entry : values) {
+                ordered.push_back(&entry);
+            }
+            std::sort(ordered.begin(), ordered.end(),
+                      [](const auto *a, const auto *b) {
+                          return a->first < b->first;
+                      });
+            std::string out = "[";
+            bool first = true;
+            for(const auto *entry : ordered) {
+                if(!first) {
+                    out += ",";
+                }
+                first = false;
+                out += fmt::format("[\"{}\",{:.17g}]",
+                                   detail::traceEscape(entry->first),
+                                   static_cast<double>(entry->second));
+            }
+            out += "]";
+            return out;
+        }
+
+        std::string debugFloatVector(const std::vector<float> &values) {
+            std::string out = "[";
+            for(size_t i = 0; i < values.size(); ++i) {
+                if(i) {
+                    out += ",";
+                }
+                out += fmt::format("{:.9g}", values[i]);
+            }
+            out += "]";
+            return out;
+        }
+
+        std::string debugIntVector(const std::vector<int> &values) {
+            std::string out = "[";
+            for(size_t i = 0; i < values.size(); ++i) {
+                if(i) {
+                    out += ",";
+                }
+                out += std::to_string(values[i]);
+            }
+            out += "]";
+            return out;
+        }
+
+        std::string
+        debugAnimator(const detail::TimelineControlAnimatorState &state) {
+            return fmt::format(
+                "{{\"active\":{},\"current\":{:.9g},\"start\":{:.9g},"
+                "\"target\":{:.9g},\"progress\":{:.9g},\"duration\":{:.9g},"
+                "\"weight\":{:.9g},\"queue\":{}}}",
+                state.active ? 1 : 0, state.currentValue, state.startValue,
+                state.targetValue, state.progress, state.duration, state.weight,
+                state.queue.size());
+        }
+    } // namespace
+
+    void Player::debugDumpChildStateTree() {
+        auto &dump = detail::MotionChildStateDump::instance();
+        if(!dump.enabledAt(krkr::frame_stats::engineFrame)) {
+            return;
+        }
+        struct Entry {
+            const Player *player;
+            int depth;
+        };
+        std::vector<Entry> stack;
+        stack.push_back({ this, 0 });
+        std::unordered_set<const Player *> visited;
+        while(!stack.empty()) {
+            const auto entry = stack.back();
+            stack.pop_back();
+            if(!entry.player || !visited.insert(entry.player).second) {
+                continue;
+            }
+            std::string out;
+            entry.player->debugAppendEvaluationState(out, entry.depth);
+            dump.line(out);
+            if(!entry.player->_runtime) {
+                continue;
+            }
+            std::vector<Entry> children;
+            for(const auto &node : entry.player->_runtime->nodes) {
+                if(node.nodeType == 3) {
+                    if(auto *child = node.getChildPlayer()) {
+                        children.push_back({ child, entry.depth + 1 });
+                    }
+                } else if(node.nodeType == 4) {
+                    const int count = node.getParticleCount();
+                    for(int i = 0; i < count; ++i) {
+                        if(auto *child = node.getParticleChild(i)) {
+                            if(child != entry.player) {
+                                children.push_back({ child, entry.depth + 1 });
+                            }
+                        }
+                    }
+                }
+            }
+            for(auto it = children.rbegin(); it != children.rend(); ++it) {
+                stack.push_back(*it);
+            }
+        }
+    }
+
+    void Player::debugAppendEvaluationState(std::string &out, int depth) const {
+        using detail::traceEscape;
+        const auto *runtime = _runtime.get();
+        if(!runtime) {
+            out += fmt::format("\"frame\":{},\"player\":0,\"depth\":{}",
+                               krkr::frame_stats::engineFrame, depth);
+            return;
+        }
+        const char *motionPath =
+            runtime->activeMotion ? runtime->activeMotion->path.c_str() : "";
+        out += fmt::format(
+            "\"frame\":{},\"player\":{},\"parent\":{},\"depth\":{},"
+            "\"motion\":\"{}\",",
+            krkr::frame_stats::engineFrame, runtime->debugPlayerId,
+            runtime->debugParentPlayerId, depth, traceEscape(motionPath));
+        out += fmt::format(
+            "\"time\":{{\"tick\":{:.17g},\"last\":{:.17g},"
+            "\"frameLoop\":{:.17g},\"loop\":{:.17g},\"clamped\":{:.17g},"
+            "\"clipClock\":{:.17g},\"clipPlaying\":{},\"allplaying\":{},"
+            "\"speed\":{},\"queuing\":{},\"noUpdateYet\":{},\"dirty\":{},"
+            "\"stopped\":{}}},"
+            "\"random\":{{\"draws\":{},\"hash\":\"{:016x}\",\"last\":{:.17g}}}"
+            ",",
+            _frameTickCount, _frameLastTime, _frameLoopTime, _loopTime,
+            _clampedEvalTime, _clipClock, _clipPlaying ? 1 : 0,
+            _allplaying ? 1 : 0, _speed ? 1 : 0, _queuing ? 1 : 0,
+            _noUpdateYet ? 1 : 0, _emoteDirty ? 1 : 0, _stopped ? 1 : 0,
+            _debugRandomDraws, _debugRandomHash, _debugRandomLast);
+        out += "\"variables\":" + debugSortedNumberMap(_variableValues) + ",";
+        out +=
+            "\"evalResults\":" + debugSortedNumberMap(_evalResultValues) + ",";
+        out += "\"parameters\":[";
+        bool first = true;
+        for(const auto &entry : runtime->parameterEntries) {
+            if(entry.id.empty()) {
+                continue;
+            }
+            if(!first) {
+                out += ",";
+            }
+            first = false;
+            out += fmt::format(
+                "{{\"id\":\"{}\",\"value\":{:.17g},\"mode\":{},"
+                "\"discrete\":{},\"range\":[{:.17g},{:.17g},{:.17g}]}}",
+                traceEscape(entry.id), entry.value, entry.mode,
+                entry.discretization ? 1 : 0, entry.rangeBegin, entry.rangeEnd,
+                entry.rangeScale);
+        }
+        out += "],";
+        std::vector<const detail::TimelineState *> timelines;
+        timelines.reserve(runtime->timelines.size());
+        for(const auto &[label, state] : runtime->timelines) {
+            (void)label;
+            timelines.push_back(&state);
+        }
+        std::sort(
+            timelines.begin(), timelines.end(),
+            [](const auto *a, const auto *b) { return a->label < b->label; });
+        out += "\"playingTimelines\":[";
+        for(size_t i = 0; i < runtime->playingTimelineLabels.size(); ++i) {
+            if(i) {
+                out += ",";
+            }
+            out += "\"" + traceEscape(runtime->playingTimelineLabels[i]) + "\"";
+        }
+        out += "],\"timelines\":[";
+        for(size_t i = 0; i < timelines.size(); ++i) {
+            const auto &state = *timelines[i];
+            if(i) {
+                out += ",";
+            }
+            out += fmt::format(
+                "{{\"label\":\"{}\",\"playing\":{},\"wasPlaying\":{},"
+                "\"currentTime\":{:.17g},\"totalFrames\":{:.17g},"
+                "\"blend\":{:.17g},\"flags\":{},\"loop\":{},"
+                "\"controlInitialized\":{},\"controlLastApplied\":{:.17g},"
+                "\"cursor\":{},\"trackValues\":{},\"blendAnimator\":{},"
+                "\"controlBlend\":{{\"armed\":{},\"value\":{:.17g},"
+                "\"from\":{:.17g},\"to\":{:.17g},\"start\":{:.17g},"
+                "\"duration\":{:.17g}}}}}",
+                traceEscape(state.label), state.playing ? 1 : 0,
+                state.wasPlaying ? 1 : 0, state.currentTime, state.totalFrames,
+                state.blendRatio, state.flags, state.loop ? 1 : 0,
+                state.controlInitialized ? 1 : 0, state.controlLastAppliedTime,
+                debugIntVector(state.controlFrameCursor),
+                debugFloatVector(state.controlTrackValues),
+                debugAnimator(state.blendAnimator),
+                state.controlBlend.armed ? 1 : 0,
+                state.controlBlend.value(_frameTickCount),
+                state.controlBlend.from, state.controlBlend.to,
+                state.controlBlend.start, state.controlBlend.duration);
+        }
+        out += "],";
+        _physics.appendDebugState(out);
+        out += ",";
+        out += fmt::format(
+            "\"physicsFlags\":{{\"disabled\":{},\"fromScript\":{},"
+            "\"anchorPass\":{},\"cameraVelocity\":[{:.17g},{:.17g},{:.17g}],"
+            "\"cameraPos\":[{:.17g},{:.17g},{:.17g}],\"cameraAngle\":{:.17g},"
+            "\"hasCamera\":{},\"cameraActive\":{}}},\"nodes\":[",
+            _physicsDisabled ? 1 : 0, _physicsRulesFromScript ? 1 : 0,
+            _physicsAnchorPass != nullptr ? 1 : 0, _cameraVelocityX,
+            _cameraVelocityY, _cameraVelocityZ, _cameraPosX, _cameraPosY,
+            _cameraPosZ, _cameraAngle, _hasCamera ? 1 : 0,
+            _cameraActive ? 1 : 0);
+        for(size_t i = 0; i < runtime->nodes.size(); ++i) {
+            const auto &node = runtime->nodes[i];
+            if(i) {
+                out += ",";
+            }
+            out += fmt::format(
+                "{{\"i\":{},\"parent\":{},\"type\":{},\"label\":\"{}\","
+                "\"flags\":{},\"deltaDirty\":{},\"accDirty\":{},"
+                "\"acc\":{{\"visible\":{},\"active\":{},\"pos\":[{:.17g},{:."
+                "17g},{:.17g}],"
+                "\"angle\":{:.17g},\"scale\":[{:.17g},{:.17g}],"
+                "\"m\":[{:.17g},{:.17g},{:.17g},{:.17g}],\"opacity\":{},"
+                "\"blend\":{}}},\"delta\":{{\"visible\":{},\"active\":{},"
+                "\"pos\":[{:.17g},{:.17g},{:.17g}],\"angle\":{:.17g},"
+                "\"scale\":[{:.17g},{:.17g}]}},"
+                "\"surface\":{{\"valid\":{},\"active\":{},\"anchor\":[{:.17g},{"
+                ":.17g}],"
+                "\"clip\":[{:.17g},{:.17g},{:.17g},{:.17g}]}}}}",
+                node.index, node.parentIndex, node.nodeType,
+                traceEscape(node.layerName), static_cast<unsigned>(node.flags),
+                node.delta.dirty ? 1 : 0, node.accumulated.dirty ? 1 : 0,
+                node.accumulated.visible ? 1 : 0,
+                node.accumulated.active ? 1 : 0, node.accumulated.posX,
+                node.accumulated.posY, node.accumulated.posZ,
+                node.accumulated.angle, node.accumulated.scaleX,
+                node.accumulated.scaleY, node.accumulated.m11,
+                node.accumulated.m12, node.accumulated.m21,
+                node.accumulated.m22, node.accumulated.opacity,
+                node.accumulated.blendMode, node.delta.visibleOverride ? 1 : 0,
+                node.delta.activeOverride ? 1 : 0, node.delta.posX,
+                node.delta.posY, node.delta.posZ, node.delta.angle,
+                node.delta.scaleX, node.delta.scaleY,
+                node.surfaceGeometryValid ? 1 : 0,
+                node.surfaceMeshActive ? 1 : 0, node.surfaceAnchorX,
+                node.surfaceAnchorY, node.clipW, node.clipH, node.originX,
+                node.originY);
+        }
+        out += "],\"blink\":[";
+        const auto *activeMotion = runtime->activeMotion.get();
+        for(size_t i = 0; i < _eyeBlinkStates.size(); ++i) {
+            const auto &state = _eyeBlinkStates[i];
+            if(i) {
+                out += ",";
+            }
+            const std::string label =
+                activeMotion && i < activeMotion->eyeBlinkControls.size()
+                ? activeMotion->eyeBlinkControls[i].label
+                : std::string();
+            out += fmt::format(
+                "{{\"label\":\"{}\",\"started\":{},\"blinking\":{},"
+                "\"lastTick\":{:.17g},\"wait\":{:.17g}}}",
+                traceEscape(label), state.started ? 1 : 0,
+                state.blinking ? 1 : 0, state.lastTick, state.waitInterval);
+        }
+        out += "],\"events\":[";
+        for(size_t i = 0; i < runtime->pendingEvents.size(); ++i) {
+            const auto &event = runtime->pendingEvents[i];
+            if(i) {
+                out += ",";
+            }
+            out += fmt::format("{{\"type\":{},\"p1\":\"{}\",\"p2\":\"{}\"}}",
+                               event.type, traceEscape(event.param1),
+                               traceEscape(event.param2));
+        }
+        out += "]";
     }
 
 } // namespace motion

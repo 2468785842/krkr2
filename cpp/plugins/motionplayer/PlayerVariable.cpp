@@ -293,6 +293,8 @@ namespace motion {
 
     void Player::bindParameterValue(const std::string &label, int mode,
                                     double value) {
+        krkr::frame_stats::MotionCallGuard recursionGuard(
+            krkr::frame_stats::MotionCallKind::BindParameterValue, this);
         if(!_runtime || label.empty()) {
             return;
         }

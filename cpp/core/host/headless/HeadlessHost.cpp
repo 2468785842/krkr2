@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -39,6 +40,8 @@
 #include "log/TVPInitLog.h"
 
 #include "Determinism.h"
+#include "EnvSwitch.h"
+#include "FrameDiagnostics.h"
 #include "HostDecls.h"
 #include "Platform.h"
 #include "control/ControlChannel.h"
@@ -327,17 +330,35 @@ namespace krkr::headless {
                 return modal ? modal : Main();
             }
 
+            struct FrameStats {
+                std::optional<frame_stats::Counters> sample;
+                frame_stats::Counters *previous = frame_stats::current;
+
+                FrameStats() {
+                    static const bool enabled =
+                        krkr::sdl::EnvSwitchEnabled("KRKR2_FRAME_STATS", false);
+                    if(enabled)
+                        frame_stats::current = &sample.emplace();
+                }
+                ~FrameStats() { frame_stats::current = previous; }
+            };
+
             void PumpFrame() {
                 if(ending)
                     return;
+                FrameStats diagnostics;
                 // The engine only ever observes the virtual clock, so a frame
                 // is exactly one step of game time no matter how long the host
                 // took to run it. Timers and audio follow the same step.
                 krkr::virtualclock::Advance(kFrameStepMs);
                 TVPAdvanceVirtualTimers();
                 TVPAdvanceNullAudio(kFrameStepMs);
-                TVPUpdateEngineFrame();
+                frame_stats::Measure(&frame_stats::Counters::update,
+                                     TVPUpdateEngineFrame);
                 ++frameCount;
+                if(diagnostics.sample)
+                    frame_stats::ReportCounters(stderr, frameCount,
+                                                *diagnostics.sample);
                 windows.erase(std::remove_if(windows.begin(), windows.end(),
                                              [](const auto &window) {
                                                  return !window->Live();

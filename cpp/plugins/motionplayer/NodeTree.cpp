@@ -4,6 +4,7 @@
 //
 
 #include "FrameDiagnostics.h"
+#include "MotionEvaluationTrace.h"
 #include "NodeTree.h"
 #include "MotionNode.h"
 #include "RuntimeSupport.h"
@@ -359,6 +360,20 @@ namespace motion::detail {
                        motion::Player *ownerPlayer, int parentCompletionType) {
 
         krkr::frame_stats::Timer treeTimer(&krkr::frame_stats::Counters::tree);
+        const size_t nodesBefore = runtime.nodes.size();
+        const std::uint64_t shapeBefore = playerTreeShape(runtime);
+        const auto traceEnd = [&](const char *detailText) {
+            auto &trace = MotionEvaluationTrace::instance();
+            if(trace.enabled()) {
+                trace.treeEvent(
+                    "buildNodeTree", runtime.debugPlayerId,
+                    runtime.debugParentPlayerId, currentMotionPhase(),
+                    currentMotionSlot().empty() ? clipLabel
+                                                : currentMotionSlot(),
+                    0, nodesBefore, runtime.nodes.size(), shapeBefore,
+                    playerTreeShape(runtime), clipLabel, detailText);
+            }
+        };
         ensureRootNode(runtime);
         runtime.nodes.front().index = 0;
         runtime.nodes.front().parentIndex = -1;
@@ -389,6 +404,7 @@ namespace motion::detail {
         }
 
         if(!layerList || layerList->empty()) {
+            traceEnd("empty-layer-list");
             return;
         }
 
@@ -440,6 +456,7 @@ namespace motion::detail {
         G_PluginLog.debug(
             "buildNodeTree: clipLabel='{}', rootLayers={}, {} nodes built",
             clipLabel, layerList->size(), runtime.nodes.size());
+        traceEnd("built");
     }
 
 } // namespace motion::detail

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 #include <stdexcept>
 
 #include "PlayerInternal.h"
@@ -171,6 +172,10 @@ namespace motion {
     Player::Player(ResourceManager rm, Player *parentPlayer) :
         _runtime(detail::makePlayerRuntime()),
         _resourceManagerNative(std::move(rm)), _parentPlayer(parentPlayer) {
+        _runtime->debugPlayerId = detail::nextPlayerDebugId();
+        _runtime->debugParentPlayerId = parentPlayer && parentPlayer->_runtime
+            ? parentPlayer->_runtime->debugPlayerId
+            : 0;
         if(auto *stats = krkr::frame_stats::current) {
             ++stats->players;
             if(parentPlayer)
@@ -310,6 +315,8 @@ namespace motion {
     }
 
     bool Player::getAllplaying() const {
+        krkr::frame_stats::MotionCallGuard statsGuard(
+            krkr::frame_stats::MotionCallKind::GetAllplaying, this);
         // Player_getAllplaying @ 0x6CCE34: child Motion players can keep the
         // aggregate playing state true after the owner-level flag is clear.
         if(_runtime) {
@@ -1451,7 +1458,8 @@ namespace motion {
     // player+992 is initialized once via "new Math.RandomGenerator()"
     // (sub_6A88CC at 0x6A8988). Child Players inherit the same object from
     // parent (sub_6CED30 at 0x6CED30: a1+992 = a2).
-    double Player::random() {
+    double Player::random(const char *site) {
+        double value = 0.0;
         if(_tjsRandomGenerator.Type() == tvtObject) {
             iTJSDispatch2 *obj = _tjsRandomGenerator.AsObjectNoAddRef();
             if(obj) {
@@ -1460,10 +1468,22 @@ namespace motion {
                 tjs_error hr = obj->FuncCall(0, TJS_W("random"), &hint, &result,
                                              0, nullptr, obj);
                 if(TJS_SUCCEEDED(hr))
-                    return static_cast<double>(result);
+                    value = static_cast<double>(result);
             }
         }
-        return 0.0;
+        ++_debugRandomDraws;
+        _debugRandomLast = value;
+        std::uint64_t bits = 0;
+        static_assert(sizeof(bits) == sizeof(value), "double must be 64-bit");
+        std::memcpy(&bits, &value, sizeof(bits));
+        _debugRandomHash ^= bits;
+        _debugRandomHash *= 1099511628211ull;
+        if(auto &trace = detail::MotionEvaluationTrace::instance();
+           trace.enabled() && trace.randomEnabled()) {
+            trace.randomDraw(_runtime ? _runtime->debugPlayerId : 0, site,
+                             _debugRandomDraws, value);
+        }
+        return value;
     }
 
     namespace {

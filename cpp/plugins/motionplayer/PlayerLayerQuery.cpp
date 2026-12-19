@@ -620,6 +620,8 @@ namespace motion {
 
 
     bool Player::hitTestLayer(ttstr name, double x, double y) {
+        krkr::frame_stats::MotionCallGuard recursionGuard(
+            krkr::frame_stats::MotionCallKind::HitTestLayer, this);
         ensureMotionLoaded();
         if(!_runtime || !_runtime->activeMotion) {
             return false;

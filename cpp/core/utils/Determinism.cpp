@@ -1,4 +1,6 @@
+#include "tjsCommHead.h"
 #include "Determinism.h"
+#include "Random.h"
 
 namespace krkr::determinism {
     namespace {
@@ -9,6 +11,7 @@ namespace krkr::determinism {
     void Enable(std::uint32_t value) {
         enabled = true;
         seed = value;
+        TVPResetRandomSeedPool(value);
     }
 
     bool Enabled() { return enabled; }
