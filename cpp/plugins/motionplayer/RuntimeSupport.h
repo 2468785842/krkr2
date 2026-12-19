@@ -295,6 +295,12 @@ namespace motion::detail {
         std::uint64_t physicsRules = 0;
     };
 
+    enum class EvaluationResultKind : std::uint8_t {
+        Invalid = 0,
+        AnchorOnly = 1,
+        Final = 2,
+    };
+
     struct MotionEvaluationPlanEntry {
         std::uint64_t playerId = 0;
         int parentEntry = -1;
@@ -419,6 +425,8 @@ namespace motion::detail {
         };
         RenderPrepareState renderPrepareState;
         EvaluationGeneration evaluationGeneration;
+        EvaluationResultKind evaluationResultKind =
+            EvaluationResultKind::Invalid;
         std::shared_ptr<MotionEvaluationPlan> evaluationPlan;
         std::uint64_t lastTreeShapeAtBuild = 0;
         // Per-process stable diagnostic identity (creation order), used by

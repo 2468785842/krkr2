@@ -427,6 +427,23 @@ namespace motion {
                 if(stack[index].evaluateEmoteLayers) {
                     player->evaluateEmoteLayersPostSubNode(
                         stack[index].currentTime);
+                    if(player->_runtime) {
+                        const auto kind =
+                            krkr::frame_stats::current &&
+                                krkr::frame_stats::current->motion.currentPass !=
+                                    krkr::frame_stats::EvaluationPass::Final
+                            ? detail::EvaluationResultKind::AnchorOnly
+                            : detail::EvaluationResultKind::Final;
+                        if(player->_runtime->evaluationResultKind != kind) {
+                            player->_runtime->evaluationResultKind = kind;
+                            if(auto *stats = krkr::frame_stats::current) {
+                                if(kind == detail::EvaluationResultKind::Final)
+                                    ++stats->resultFinal;
+                                else
+                                    ++stats->resultAnchorOnly;
+                            }
+                        }
+                    }
                     stack[index].stage = 99;
                 } else {
                     player->updateLayersPhase3_ParticleEmitter();

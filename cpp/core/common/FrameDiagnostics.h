@@ -79,6 +79,7 @@ namespace krkr::frame_stats {
         unsigned treeResets = 0, findMotionCalls = 0, findMotionReloads = 0;
         unsigned planBuilds = 0, planHits = 0, planTopologyRebuilds = 0;
         unsigned planResourceRebinds = 0, planRuleUpdates = 0;
+        unsigned resultInvalid = 0, resultAnchorOnly = 0, resultFinal = 0;
         double maxDelta = 0;
         std::unordered_set<const void *> progressed;
         MotionCounters motion;
@@ -279,7 +280,8 @@ namespace krkr::frame_stats {
             "eval_physics_anchor_and_camera=%u tree_resets=%u find_motion=%u "
             "find_motion_reloads=%u plan_builds=%u plan_hits=%u "
             "plan_topology_rebuilds=%u plan_resource_rebinds=%u "
-            "plan_rule_updates=%u\n",
+            "plan_rule_updates=%u result_invalid=%u result_anchor_only=%u "
+            "result_final=%u\n",
             frame, m.entries,
             m.calls[static_cast<unsigned>(MotionCallKind::FrameProgress)],
             m.calls[static_cast<unsigned>(MotionCallKind::UpdateLayers)],
@@ -309,7 +311,8 @@ namespace krkr::frame_stats {
                 EvaluationPass::PhysicsAnchorAndCamera)],
             s.treeResets, s.findMotionCalls, s.findMotionReloads,
             s.planBuilds, s.planHits, s.planTopologyRebuilds,
-            s.planResourceRebinds, s.planRuleUpdates);
+            s.planResourceRebinds, s.planRuleUpdates, s.resultInvalid,
+            s.resultAnchorOnly, s.resultFinal);
         std::fflush(out);
     }
 } // namespace krkr::frame_stats
