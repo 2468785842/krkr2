@@ -519,3 +519,27 @@ TEST_CASE("emote source geometry is consumed and restored on the next pass",
     REQUIRE(node.originY == 9);
     REQUIRE_FALSE(node.sourceGeometryRefreshed);
 }
+
+TEST_CASE("tree shape fingerprint tracks topology but not geometry fields",
+          "[motionplayer][plan]") {
+    auto runtime = motion::detail::makePlayerRuntime();
+    motion::detail::resetNodeTreeKeepRoot(*runtime);
+    motion::detail::MotionNode child;
+    child.index = 1;
+    child.parentIndex = 0;
+    child.nodeType = 3;
+    child.layerName = "child";
+    runtime->nodes.push_back(child);
+    const auto base = motion::detail::playerTreeShape(*runtime);
+    runtime->nodes[1].meshType = 1;
+    runtime->nodes[1].meshDivX = 8;
+    runtime->nodes[1].meshDivY = 4;
+    runtime->nodes[1].clipW = 100.0;
+    REQUIRE(motion::detail::playerTreeShape(*runtime) == base);
+
+    runtime->nodes[1].layerName = "renamed";
+    REQUIRE(motion::detail::playerTreeShape(*runtime) != base);
+    runtime->nodes[1].layerName = "child";
+    runtime->nodes[1].parentIndex = -1;
+    REQUIRE(motion::detail::playerTreeShape(*runtime) != base);
+}

@@ -48,6 +48,7 @@
 
 - 后续追加 P0-B 骨架：`EvaluationGeneration` 三版本、`MotionEvaluationPlan`（条目含稳定 Player id/parent/depth/edge，shape/resourceStamp/physicsStamp），`ensureMotionEvaluationPlan()` 在根 `advanceEmoteFrame` 调用；`[motion-stats]` 增 plan_* 五项。380 帧探针 trace/state/BMP 仍与基线一致；计划仅构建/计数，尚未被调度器消费，故 P0-B 未完成。
 - 计划 shape 指纹只保留拓扑字段（index/parent/nodeType/label/child presence），移除会随几何阶段变化的 meshType/meshDivX/meshDivY。复测 `out/p0b2-stateprobe`：frame 375 初始 build 2，frame 376 首帧 MotionSubNode 真结构固定后 rebuild 2，frame 377–380 每帧 hits 2 / topology_rebuilds 0 / resource_rebinds 2（每帧 20 次 force reload 只计 resource）；state 与基线逐字节一致，trace 因 shape 指纹字段改变而与旧基线不同。
+- 新增单测 `tree shape fingerprint tracks topology but not geometry fields`：几何运行字段变化不改 shape，label/parent 变化改 shape（3 断言通过）。
 
 - P0-B（执行计划缓存/拓扑 resource physicsRules 版本）、P0-D（锚点独立依赖闭包、相机预遍语义拆分）、P0-C（Final/AnchorOnly 结果版本与变化跳过）尚未开始；提案仍为 proposed。
 - A1–A6 未按提案拆成六个独立提交（本轮合并为 A1–A4、A5–A6），且未新增 A1–A6 专用单测/阶段 trace；目前以 79 项已有单测与 380 帧无头 trace/state/BMP 对拍、无头 1740 帧对拍为证据。
