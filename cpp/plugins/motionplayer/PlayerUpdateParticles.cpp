@@ -802,13 +802,15 @@ namespace motion {
                                 childAngle = prtAngle;
 
                             if(pn.particleInheritAngle) {
-                                // Binary: v154 = dirRad + PI; if(!flipX) v154 =
-                                // dirRad; then childAngle += v154 * 360 /
+                                // Binary: directionAngleRad = dirRad + PI;
+                                // if(!flipX) directionAngleRad = dirRad; then
+                                // childAngle += directionAngleRad * 360 /
                                 // (2*PI) (0x6BFFEC..0x6C0008)
-                                double v154 = dirRad + PI;
+                                double directionAngleRad = dirRad + PI;
                                 if(!pn.accumulated.flipX)
-                                    v154 = dirRad;
-                                childAngle += v154 * 360.0 / (2.0 * PI);
+                                    directionAngleRad = dirRad;
+                                childAngle +=
+                                    directionAngleRad * 360.0 / (2.0 * PI);
                             }
                             while(childAngle < 0.0)
                                 childAngle += 360.0;
@@ -975,7 +977,10 @@ namespace motion {
                     // was already built when the child's play/onFindMotion ran.
                     child->frameProgress(_frameLastTime);
                     if(!child->_runtime->nodes.empty()) {
+                        auto *savedAnchorPass = child->_physicsAnchorPass;
+                        child->_physicsAnchorPass = _physicsAnchorPass;
                         child->updateLayers();
+                        child->_physicsAnchorPass = savedAnchorPass;
                     }
                 }
             }

@@ -64,41 +64,7 @@ namespace motion {
         // (krkrsdl3 emoteplayerclass.cpp:673-686, 963-973), so the figure is
         // drawn once at that scale.  Inverting the linear part here shrank the
         // stand by 1/dam^2 (stand zoom 1.8 -> 0.278x instead of 0.9x).
-        if(std::getenv("KRKR2_DEBUG_SETTERS")) {
-            static std::array<double, 6> last{ -999, -999, -999,
-                                               -999, -999, -999 };
-            if(matrix != last) {
-                last = matrix;
-                std::fprintf(
-                    stderr,
-                    "[dbg-setter] setDrawAffine [%.3f,%.3f,%.3f,%.3f,"
-                    "%.2f,%.2f] path=%s\n",
-                    matrix[0], matrix[1], matrix[2], matrix[3], matrix[4],
-                    matrix[5],
-                    nativeInstance->_runtime &&
-                            nativeInstance->_runtime->activeMotion
-                        ? nativeInstance->_runtime->activeMotion->path.c_str()
-                        : "?");
-            }
-        }
         nativeInstance->_runtime->drawAffineMatrix = matrix;
-        const auto motionPath =
-            nativeInstance->_runtime && nativeInstance->_runtime->activeMotion
-            ? nativeInstance->_runtime->activeMotion->path
-            : std::string{};
-        const bool isIdentity = matrix[0] == 1.0 && matrix[1] == 0.0 &&
-            matrix[2] == 0.0 && matrix[3] == 1.0 && matrix[4] == 0.0 &&
-            matrix[5] == 0.0;
-        detail::logoChainTraceLogf(
-            motionPath, "setDrawAffine", "0x6D4F14",
-            nativeInstance->_clampedEvalTime,
-            "numparams={} matrix=[{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f}] "
-            "nonIdentityFlag={} routeSource={}",
-            numparams, matrix[0], matrix[1], matrix[2], matrix[3], matrix[4],
-            matrix[5], isIdentity ? 0 : 1,
-            (numparams >= 6)
-                ? "six-params"
-                : ((numparams == 1) ? "matrix-object" : "invalid"));
         return TJS_S_OK;
     }
 
@@ -148,26 +114,7 @@ namespace motion {
         iTJSDispatch2 *paramObj = (arg && arg->Type() == tvtObject)
             ? arg->AsObjectNoAddRef()
             : nullptr;
-        const auto logDrawMatrix = [&](const char *route) {
-            if(!_runtime) {
-                return;
-            }
-            detail::logoChainTraceLogf(
-                motionPath, "drawCompat.matrix", "0x6D5FB8", _clampedEvalTime,
-                "route={} "
-                "drawAffine=[{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f}] "
-                "cameraOffset=({:.3f},{:.3f}) "
-                "sampleExpectedYuzu=[1,0,0,1,960,540]",
-                route ? route : "", _runtime->drawAffineMatrix[0],
-                _runtime->drawAffineMatrix[1], _runtime->drawAffineMatrix[2],
-                _runtime->drawAffineMatrix[3], _runtime->drawAffineMatrix[4],
-                _runtime->drawAffineMatrix[5], _cameraOffsetX, _cameraOffsetY);
-        };
-
         if(!paramObj) {
-            detail::logoChainTraceLogf(motionPath, "drawCompat.dispatch",
-                                       "0x6D5FB8", _clampedEvalTime,
-                                       "route=no-param");
             return;
         }
 
@@ -178,12 +125,6 @@ namespace motion {
                 ncbInstanceAdaptor<D3DAdaptor>::GetNativeInstance(paramObj,
                                                                   false);
             if(d3dAdaptor) {
-                detail::logoChainTraceCheck(
-                    motionPath, "drawCompat.dispatch", "0x6D5FB8",
-                    _clampedEvalTime, "D3DAdaptor -> Player_drawD3D",
-                    "D3DAdaptor -> Player_drawD3D", true,
-                    "drawCompat D3D routing mismatch");
-                logDrawMatrix("d3d");
                 _d3dDrawMode = true;
                 renderToD3DAdaptor(d3dAdaptor);
                 return;
@@ -218,12 +159,6 @@ namespace motion {
                                            _runtime->preparedRenderItems.size())
                                      : -1));
                 }
-                detail::logoChainTraceCheck(
-                    motionPath, "drawCompat.dispatch", "0x6D5FB8",
-                    _clampedEvalTime, "SeparateLayerAdaptor -> Player_DrawSLA",
-                    "SeparateLayerAdaptor -> Player_DrawSLA", true,
-                    "drawCompat SLA routing mismatch");
-                logDrawMatrix("sla");
                 renderToSeparateLayerAdaptor(paramObj);
                 return;
             }
@@ -235,9 +170,6 @@ namespace motion {
         // a copied target variant to Player_renderToCanvas_guess @ 0x6C7440.
         ensureMotionLoaded();
         if(!_runtime || !_runtime->activeMotion) {
-            detail::logoChainTraceLogf(motionPath, "drawCompat.dispatch",
-                                       "0x6D5FB8", _clampedEvalTime,
-                                       "route=no-motion");
             return;
         }
 
@@ -247,24 +179,13 @@ namespace motion {
                 "Player::drawCompat: prepareRenderItems returned empty for "
                 "path={} nodes={}",
                 motionPath, _runtime ? _runtime->nodes.size() : 0);
-            detail::logoChainTraceCheck(
-                motionPath, "drawCompat.dispatch", "0x6D5FB8", _clampedEvalTime,
-                "prepareRenderItems should produce a render list",
-                "prepareRenderItems returned false", false,
-                "drawCompat ordinary path stopped before renderToCanvas");
             return;
         }
 
         if(_d3dDrawMode) {
             const bool ok = renderViaSharedD3DAdaptor(paramObj);
-            detail::logoChainTraceCheck(
-                motionPath, "drawCompat.dispatch", "0x6D5FB8", _clampedEvalTime,
-                "prepareRenderItems -> shared D3D render path",
-                ok ? "shared_d3d" : "shared_d3d_failed", ok,
-                "drawCompat shared D3D path failed");
-            logDrawMatrix(ok ? "shared_d3d" : "shared_d3d_failed");
             // G8：D3D 路径在「这一帧有遮罩项但没有模板能力」时会拒绝绘制
-            // （见 renderItemsToD3DTextureLike_0x6ADFBC），此时必须落到下面的
+            // （见 renderItemsToD3DTexture），此时必须落到下面的
             // 普通路径（逐项真实图层合成，等价精确路径），不能就地返回——
             // 否则这一帧什么都不画。
             if(ok) {
@@ -294,18 +215,9 @@ namespace motion {
         }
         tTJSVariant targetCopy;
         targetCopy = *arg;
-        const bool rendered = renderToCanvasLike_0x6C7440(&targetCopy, true);
-        const bool internalAssignRequested =
-            rendered && _needsInternalAssignImages;
-        const bool updated = rendered && updateLayerAfterDrawLike_0x6CE7D8(arg);
-        const bool ok = rendered && updated;
-        detail::logoChainTraceCheck(
-            motionPath, "drawCompat.dispatch", "0x6D5FB8", _clampedEvalTime,
-            "prepareRenderItems -> applyTranslateOffset -> "
-            "renderToCanvas(copy(target)) -> updateLayerAfterDraw(target)",
-            ok ? "render_to_canvas" : "render_to_canvas_failed", ok,
-            "drawCompat ordinary render path failed");
-        logDrawMatrix(ok ? "render_to_canvas" : "render_to_canvas_failed");
+        if(renderToTargetCanvas(&targetCopy, true)) {
+            updateTargetAfterDraw(arg);
+        }
     }
 
 } // namespace motion

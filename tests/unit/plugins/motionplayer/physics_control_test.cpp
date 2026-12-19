@@ -11,7 +11,9 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include "FrameDiagnostics.h"
 #include "PhysicsControl.h"
+#include "Player.h"
 #include "RuntimeSupport.h"
 
 using motion::detail::BustRule;
@@ -329,4 +331,32 @@ TEST_CASE("disabled physics rules never publish", "[motionplayer][physics]") {
     int writes = 0;
     physics.update(2.0, [&writes](const std::string &, double) { ++writes; });
     CHECK(writes == 0);
+}
+
+TEST_CASE("Only enabled swing rules require a steady-state anchor pass",
+          "[motionplayer][physics][passes]") {
+    motion::Player player;
+    auto *runtime =
+        const_cast<motion::detail::PlayerRuntime *>(player.runtime());
+    REQUIRE(runtime);
+    runtime->nodes.emplace_back();
+    runtime->activeMotion = std::make_shared<motion::detail::MotionSnapshot>();
+    unsigned expected = 1;
+    SECTION("no rules") {}
+    SECTION("disabled rule") {
+        runtime->activeMotion->bustRules.emplace_back().enabled = false;
+    }
+    SECTION("enabled rule") {
+        runtime->activeMotion->bustRules.emplace_back().enabled = true;
+        expected = 2;
+    }
+    player.advanceEmoteFrame(16.0, nullptr);
+    krkr::frame_stats::Counters counters;
+    struct RestoreCounters {
+        krkr::frame_stats::Counters *previous = krkr::frame_stats::current;
+        ~RestoreCounters() { krkr::frame_stats::current = previous; }
+    } restore;
+    krkr::frame_stats::current = &counters;
+    player.advanceEmoteFrame(16.0, nullptr);
+    CHECK(counters.selection.calls == expected);
 }

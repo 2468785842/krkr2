@@ -14,7 +14,7 @@
 
 | 顺序 | 检查项 | 异常表现 | 进入 |
 |------|--------|----------|------|
-| 1 | `emote init diag: parameter table empty` | 有 | 先修 `loadMotionParameterTableLike_sdl3`（Phase 0） |
+| 1 | `emote init diag: parameter table empty` | 有 | 先修 `loadMotionParameterTable`（Phase 0） |
 | 2 | `emote first eval ... face=[... draw=n]` 且 `目`/`口`/`眉` 全 `src=n` | 有 | **Phase 2**（子 motion 未 merge 进 prepare） |
 | 3 | 有轮廓+头发，但脸在胸口 / y 明显偏低 | 有 | **Phase 1**（`□頭部調整_le` / `首傾き設定` 矩阵链） |
 | 4 | 五官可见但闭眼/半闭/口型错 | 有 | **Phase 3**（`eyeControl` / `parameterize` 帧时间） |
@@ -94,12 +94,12 @@ flowchart TB
 | `eyebrowControl[0]` | `face_eyebrow` | 多段 `edge` + `node` 二维索引 | 同上 |
 | `mouthControl[0]` | `face_mouth` / `face_talk` | `talkLabel` | `applyEvalResultPostProcess` 已同步 talk |
 | `hairControl[]` ×4 | `hair_UD_*` / `hair_LR_*` | `baseLayer`: `center_fronthair` 等 | `setVariable` type=1 → 物理组，**无仿真** |
-| `clampControl` | `head_UD/LR` 等 | ±30 | `applyClampControlsLike_0x67C8A8` 已有 |
+| `clampControl` | `head_UD/LR` 等 | ±30 | `applyClampControls` 已有 |
 | `instantVariableList` | `face_eye_open`, `face_eyebrow`, `face_mouth` | 离散帧，无渐变 | Timeline 轨道标记 `instantVariable` |
 
 ### 2.4 参数表加载优先级
 
-`loadMotionParameterTableLike_sdl3` 现在**只解析当前 clip 自己的 `parameter[]`**，
+`loadMotionParameterTable` 现在**只解析当前 clip 自己的 `parameter[]`**，
 不存在任何跨 clip 兜底（对照 sdl3 `emotefile.cpp:1879-1892`：每个 clip 仅解析自己的
 `_rootData["parameter"]`）。取值顺序是：
 
@@ -210,10 +210,10 @@ flowchart TD
 
 ```
 EmotePlayer.progress(dt)
-  → progressEmoteLike_sdl3
+  → advanceEmoteFrame
       → applyEvalResultPostProcess（clamp、face_talk→talk）
-      → syncParameterEntriesFromVariablesLike_sdl3
-      → updateLayersEmoteLike_sdl3
+      → syncParameterEntriesFromVariables
+      → evaluateEmoteLayers
           → Phase1 变量 / 参数表
           → Phase2 节点求值（parameterize 节点用 entry.value 作帧时间）
           → Phase3_Visibility
@@ -379,7 +379,7 @@ dam 下重算稳定；子 root 的 `delta` 是赋值语义，Phase2 每帧重建
 | 任务 | 说明 |
 |------|------|
 | **有界 child merge** | 在 `PlayerRenderItems::prepareRenderItems` 中，对 `src` 匹配 `motion/face_parts/` 或子树根 clip 为 `目L`/`目R`/`口パク`/`眉L` 的 nodeType=3 调用 `appendChildEntriesAtCurrentNode` |
-| **子 parameter 同步** | `bindParameterValueLike_0x6C4668` 递归子 Player；`progress` 后保证 `face_parts` 内 `parameterize` 节点拿到父级 `face_*` 值 |
+| **子 parameter 同步** | `bindParameterValue` 递归子 Player；`progress` 后保证 `face_parts` 内 `parameterize` 节点拿到父级 `face_*` 值 |
 | **z 序** | 合并时保留子项 `objTriPriority`；`目影L` 应在 `瞳L` 之下（JSON 树顺序 + priority） |
 
 **验收：**
@@ -400,7 +400,7 @@ dam 下重算稳定；子 root 的 `delta` 是赋值语义，Phase2 每帧重建
 |------|-----------|----------|
 | **移植 `updateEyeControl`** | `eyeControl[0].edge` + `node` | 将 `face_eye_open` 数值映射到 `目L/目R/目影L/R` 等层的 **帧时间**（非仅 `parameterize` 索引） |
 | **眉控** | `eyebrowControl[0]` | 同上，驱动 `眉DL`、`眉影l_le` 等 |
-| **instant 变量** | `instantVariableList` | `frameSelectionTimeLike_0x6B7E44` 对已标 `instantVariable` 的轨道禁用插值 |
+| **instant 变量** | `instantVariableList` | `frameSelectionTime` 对已标 `instantVariable` 的轨道禁用插值 |
 | **口型** | `mouthControl` + `face_parts/口_*` | 确认 `face_mouth=0` 时选中 `口_基礎` 首帧；`face_talk` 驱动 `口パク` motion |
 
 **对照 JSON 的具体期望（基线 face_eye_open=0）：**
@@ -448,7 +448,7 @@ dam 下重算稳定；子 root 的 `delta` 是赋值语义，Phase2 每帧重建
 
 | 日志 | 含义 | 行动 |
 |------|------|------|
-| `parameter table empty` | 未加载 `parameter[]` | 查 `loadMotionParameterTableLike_sdl3`、clip 是否 `全体構造` |
+| `parameter table empty` | 未加载 `parameter[]` | 查 `loadMotionParameterTable`、clip 是否 `全体構造` |
 | `emote first eval ... face=[... draw=n]` | 五官层未进绘制 | Phase 2 merge / visibility |
 | `emptySrc=N` | parameterize 节点无贴图 | 帧时间 / `face_*` 变量 / 子 motion 未 play |
 | `hidden=N` | `drawFlag` 或 visible 链关闭 | `stencilType`、`Phase3_Visibility` |
@@ -470,8 +470,8 @@ player.progress(0);
 |------|------|
 | `PlayerRenderItems.cpp` | `prepareRenderItems` — 统计含 `目`/`髪` 的 entry 数 |
 | `PlayerUpdateChildMotion.cpp` | `label_18` — 子 Player 是否 `runChildStep` |
-| `PlayerVariable.cpp` | `syncParameterEntriesFromVariablesLike_sdl3` |
-| `PlayerFrameProgress.cpp` | `applyEvalResultPostProcessLike_0x67CC9C` |
+| `PlayerVariable.cpp` | `syncParameterEntriesFromVariables` |
+| `PlayerFrameProgress.cpp` | `applyEvalResultPostProcess` |
 
 ---
 
@@ -502,9 +502,9 @@ flowchart LR
 
 | 主题 | 路径 |
 |------|------|
-| 参数表 / 变量种子 | `PlayerCore.cpp` — `loadMotionParameterTableLike_sdl3`、`clipLevelParameterizeIndex`、`seedEmoteVariableDefaultsLike_sdl3` |
+| 参数表 / 变量种子 | `PlayerCore.cpp` — `loadMotionParameterTable`、`clipLevelParameterizeIndex`、`seedEmoteVariableDefaults` |
 | 子 motion | `PlayerUpdateChildMotion.cpp` — `updateLayersPhase3_MotionSubNode` |
-| 帧时间 / parameterize | `PlayerUpdateLayerEval.cpp` — `frameSelectionTimeLike_0x6B7E44` |
+| 帧时间 / parameterize | `PlayerUpdateLayerEval.cpp` — `frameSelectionTime` |
 | 渲染项 | `PlayerRenderItems.cpp` — `appendPreparedRenderItems`（mesh→仿射回退 `:647-664`、`corners` 回填 `:700-710`） |
 | draw 拷贝 / skipCopy | `PlayerRenderTargets.cpp` — `renderAccurateSla_0x6C9CA8` 拷贝分支 `:1043-1076` |
 | 控制器元数据 | `RuntimeSupport.cpp` — `collectControlMetadata` |
@@ -521,7 +521,7 @@ flowchart LR
 | 2026-06-08 | 初版：对照 `e-mote3.0バニラパジャマa.json` 拆分 Phase 0–5 |
 | 2026-06-08 | 增补 §0 快速诊断、§2.5 JSON 摘录、§2.6 根因图、Phase 2 白名单伪代码 |
 | 2026-06-08 | **Phase 2 首版实现：** `RuntimeSupport.h::shouldBoundedMergeEmoteChildPrepare`；`PlayerRenderItems.cpp` 有界 merge；`PlayerUpdateChildMotion.cpp` 子 Player 步进 |
-| 2026-06-08 | **根因补丁：** `updateLayersEmoteLike_sdl3` 补全 VertexComputation/Shape 等 Phase3（此前 prepare 无有效 corners，merge 不可见） |
+| 2026-06-08 | **根因补丁：** `evaluateEmoteLayers` 补全 VertexComputation/Shape 等 Phase3（此前 prepare 无有效 corners，merge 不可见） |
 | 2026-12-04 | 子 motion 合并改为默认开启；`setDrawAffineTranslateMatrix` 只对 2×2 线性部分取逆 |
 | 2026-12-04 | 参数表只取当前 clip（删 preferred/largest 兜底）；不再给无 clip 级 `parameterize` 的 clip 编造默认索引；越界改为隐藏节点而非抛异常（§2.4） |
 | 2026-12-05 | **五官不显示真因修复：** draw 阶段网格几何不可用时回退仿射、`bounds` 回退补填 `corners`（§3.4）；新增 §3.5 说明「画布外 clip reject」属 dam 动画期正确结果 |

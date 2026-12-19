@@ -129,23 +129,23 @@ TEST_CASE("E-mote timeline samples keys irrespective of the progress step",
     const double msPerFrame = 1000.0 / 60.0;
 
     CHECK(player.getTimelinePlaying(ttstr()));
-    SECTION("one step") { player.progressMsLike_0x6D2A54(4 * msPerFrame); }
+    SECTION("one step") { player.advanceByMilliseconds(4 * msPerFrame); }
     SECTION("four steps") {
         for(int i = 0; i < 4; ++i) {
-            player.progressMsLike_0x6D2A54(msPerFrame);
+            player.advanceByMilliseconds(msPerFrame);
         }
     }
 
     // Main pose reaches 4 at local tick 4, blended at half strength.
     // The instant difference key contributes 3 regardless of start order.
     CHECK(player.getVariable("driven") == Catch::Approx(5.0));
-    player.progressMsLike_0x6D2A54(msPerFrame);
+    player.advanceByMilliseconds(msPerFrame);
     CHECK(player.getVariable("driven") ==
           Catch::Approx(2.5)); // interior empty key
-    player.progressMsLike_0x6D2A54(msPerFrame);
+    player.advanceByMilliseconds(msPerFrame);
     CHECK(player.getVariable("driven") ==
           Catch::Approx(6.0)); // wrapped to tick 2
-    player.progressMsLike_0x6D2A54(4 * msPerFrame);
+    player.advanceByMilliseconds(4 * msPerFrame);
     CHECK_FALSE(player.getTimelinePlaying("pose"));
     CHECK(player.getVariable("driven") == Catch::Approx(5.0)); // committed base
     CHECK(player.getTimelinePlaying("breathing"));
@@ -165,22 +165,22 @@ TEST_CASE("E-mote fade retargets from the current ratio and survives restore",
     player.playTimeline("breathing", 0);
     player.fadeOutTimeline("breathing", 4.0, 1.0);
     const double msPerFrame = 1000.0 / 60.0;
-    player.progressMsLike_0x6D2A54(msPerFrame);
+    player.advanceByMilliseconds(msPerFrame);
     CHECK(player.getTimelineBlendRatio("breathing") == Catch::Approx(0.9375));
     player.setTimelineBlendRatio("breathing", 1.0, 2.0);
-    CHECK(player.animatingLike_0x824());
-    player.progressMsLike_0x6D2A54(msPerFrame);
+    CHECK(player.isAnimationActive());
+    player.advanceByMilliseconds(msPerFrame);
     CHECK(player.getTimelineBlendRatio("breathing") == Catch::Approx(0.96875));
 
     auto saved = player.serialize();
     motion::Player restored;
     restored.loadFromSnapshot(snapshot);
     restored.unserialize(saved);
-    restored.progressMsLike_0x6D2A54(msPerFrame);
+    restored.advanceByMilliseconds(msPerFrame);
     CHECK(restored.getTimelineBlendRatio("breathing") == Catch::Approx(1.0));
-    CHECK_FALSE(restored.animatingLike_0x824());
+    CHECK_FALSE(restored.isAnimationActive());
     restored.fadeOutTimeline("breathing");
-    restored.progressMsLike_0x6D2A54(0.0);
+    restored.advanceByMilliseconds(0.0);
     CHECK_FALSE(restored.getTimelinePlaying(ttstr()));
 }
 
@@ -207,8 +207,7 @@ TEST_CASE("E-mote terminal empty keys hide icons and retain shape geometry",
     motion::detail::MotionNode icon;
     icon.psbNode = layer;
     const auto select = [](motion::detail::MotionNode &node, double time) {
-        return motion::internal::advanceNodeFrameSelectionLike_0x6926B4(
-            node, time, true);
+        return motion::internal::advanceNodeFrameSelection(node, time, true);
     };
     CHECK_FALSE(select(icon, 1).visible);
     const auto interpolated = select(icon, 4);
@@ -270,19 +269,19 @@ TEST_CASE("E-mote variable transitions retarget and survive restore",
     player.setVariable("amount", 2);
     player.setVariable("amount", 10, 4, 1);
     const double msPerFrame = 1000.0 / 60.0;
-    player.progressMsLike_0x6D2A54(2 * msPerFrame);
+    player.advanceByMilliseconds(2 * msPerFrame);
     CHECK(player.getVariable("amount") == Catch::Approx(4.0));
 
     player.setVariable("amount", 10, 2);
-    player.progressMsLike_0x6D2A54(msPerFrame);
+    player.advanceByMilliseconds(msPerFrame);
     CHECK(player.getVariable("amount") == Catch::Approx(7.0));
     auto saved = player.serialize();
     motion::Player restored;
     restored.loadFromSnapshot(snapshot);
     restored.unserialize(saved);
-    restored.progressMsLike_0x6D2A54(msPerFrame);
+    restored.advanceByMilliseconds(msPerFrame);
     CHECK(restored.getVariable("amount") == Catch::Approx(10.0));
-    CHECK_FALSE(restored.animatingLike_0x824());
+    CHECK_FALSE(restored.isAnimationActive());
 
     restored.setVariable("amount", 12, 2);
     restored.skip();

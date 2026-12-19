@@ -245,7 +245,7 @@ namespace motion {
                     resourceManager->releaseLayerId(runtime.nodes[i].layerId2);
                 }
             }
-            detail::resetNodeTreeKeepRootLike_0x6B56F8(runtime);
+            detail::resetNodeTreeKeepRoot(runtime);
             runtime.parameterEntries.clear();
             runtime.parameterEntryById.clear();
             runtime.defaultParameterEntry = {};
@@ -1675,7 +1675,7 @@ namespace motion {
         // slots, then Player_evaluateTimeline (0x699AE4) consumes those slots
         // and writes node runtime state. These are intentionally non-inline in
         // PlayerUpdateLayers.cpp so native LLDB can hook the 0x699AE4 boundary.
-        FrameContentState advanceNodeFrameSelectionLike_0x6926B4(
+        FrameContentState advanceNodeFrameSelection(
             detail::MotionNode &node, double currentTime, bool isEmoteMode,
             const std::vector<std::shared_ptr<const PSB::PSBDictionary>>
                 *rootLayerList = nullptr);
@@ -1685,9 +1685,9 @@ namespace motion {
             const std::vector<std::shared_ptr<const PSB::PSBDictionary>>
                 *rootLayerList);
 
-        bool evaluateTimelineLike_0x699AE4(detail::MotionNode &node,
-                                           bool dirtyArg, double currentTime,
-                                           bool isEmoteMode);
+        bool evaluateTimeline(detail::MotionNode &node, bool dirtyArg,
+                              double currentTime,
+                              const FrameContentState &state);
 
 
         // -----------------------------------------------------------------

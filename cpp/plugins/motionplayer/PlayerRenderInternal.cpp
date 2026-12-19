@@ -19,12 +19,11 @@
 
 using namespace motion::internal;
 
-
 namespace motion::internal::render_detail {
 
     tTJSNI_BaseLayer *resolveNativeLayer(iTJSDispatch2 *layerObject);
 
-    bool getLayerClassDispatchVariantLike_0x5CB08C(tTJSVariant &layerClassVar) {
+    bool getLayerClassDispatchVariant(tTJSVariant &layerClassVar) {
         iTJSDispatch2 *global = TVPGetScriptDispatch();
         if(!global) {
             return false;
@@ -38,11 +37,13 @@ namespace motion::internal::render_detail {
         return ok;
     }
 
-    tjs_error callLayerOperateAffineLike_0x6C7440(
-        const tTJSVariant &layerClassObject, iTJSDispatch2 *renderLayerObject,
-        const tTVPPointD *points, const tTJSVariant &sourceObject,
-        const tTVPRect &sourceRect, tTVPBlendOperationMode blendMode,
-        tjs_int opacity, tTVPBBStretchType type) {
+    tjs_error callLayerOperateAffine(const tTJSVariant &layerClassObject,
+                                     iTJSDispatch2 *renderLayerObject,
+                                     const tTVPPointD *points,
+                                     const tTJSVariant &sourceObject,
+                                     const tTVPRect &sourceRect,
+                                     tTVPBlendOperationMode blendMode,
+                                     tjs_int opacity, tTVPBBStretchType type) {
         if(!renderLayerObject || !points ||
            layerClassObject.Type() != tvtObject ||
            !layerClassObject.AsObjectNoAddRef()) {
@@ -83,15 +84,6 @@ namespace motion::internal::render_detail {
         return layerClassObject.AsObjectNoAddRef()->FuncCall(
             0, TJS_W("operateAffine"), &operateAffineHint, nullptr, 15, args,
             renderLayerObject);
-    }
-
-    std::array<int, 4> unpackPackedRgba(std::uint32_t packedColor) {
-        return {
-            static_cast<int>(packedColor & 0xFFu),
-            static_cast<int>((packedColor >> 8) & 0xFFu),
-            static_cast<int>((packedColor >> 16) & 0xFFu),
-            static_cast<int>((packedColor >> 24) & 0xFFu),
-        };
     }
 
     iTJSDispatch2 *
@@ -257,8 +249,7 @@ namespace motion::internal::render_detail {
 
         tTJSVariant layerClassVar;
         iTJSDispatch2 *created = nullptr;
-        const bool haveLayerClass =
-            getLayerClassDispatchVariantLike_0x5CB08C(layerClassVar);
+        const bool haveLayerClass = getLayerClassDispatchVariant(layerClassVar);
         if(haveLayerClass) {
             tTJSVariant ownerVar(layerTreeOwnerObject, layerTreeOwnerObject);
             tTJSVariant parentVar = parentLayerObject
@@ -421,8 +412,7 @@ namespace motion::internal::render_detail {
         return summary;
     }
 
-    tTVPBlendOperationMode
-    resolveBlendOperationModeLike_0x6C7440(int rawBlendMode) {
+    tTVPBlendOperationMode resolveBlendOperationMode(int rawBlendMode) {
         // libkrkr2.so 0x6C7440 does not pass the raw item blend flag through to
         // operateRect. It first maps the low 4 bits to the final TVP blend
         // operation mode: 1->0xE, 2/5->0xF, 3->0x10, 4->0x11, and the raw 0 /
@@ -443,7 +433,7 @@ namespace motion::internal::render_detail {
         }
     }
 
-    bool shouldUseDirectRenderPathLike_0x6C7440(
+    bool shouldUseDirectRenderPath(
         const motion::detail::PlayerRuntime::PreparedRenderItem &item,
         bool clearEnabled) {
         const unsigned lowNibble =
@@ -499,13 +489,12 @@ namespace motion::internal::render_detail {
             // the main Window size, not from the destination Layer size.
             const int width = static_cast<int>(TVPMainWindow->GetWidth());
             const int height = static_cast<int>(TVPMainWindow->GetHeight());
-            const auto halfLike_0x6D5FB8 = [](int value) {
+            const auto half = [](int value) {
                 return (value >= 0 ? value : value + 1) >> 1;
             };
             tTJSVariant window(windowObject, windowObject);
-            s_sharedAdaptor->initializeLike_0x6ADB10(window, width, height,
-                                                     halfLike_0x6D5FB8(width),
-                                                     halfLike_0x6D5FB8(height));
+            s_sharedAdaptor->initialize(window, width, height, half(width),
+                                        half(height));
         }
         s_sharedAdaptor->setVisible(true);
         return s_sharedAdaptor.get();
@@ -513,8 +502,7 @@ namespace motion::internal::render_detail {
 
     bool computeRenderClipRect(
         const motion::detail::PlayerRuntime::PreparedRenderItem &entry,
-        int canvasWidth, int canvasHeight, RenderClipRect &out,
-        std::string *failureReason) {
+        int canvasWidth, int canvasHeight, RenderClipRect &out) {
         (void)canvasWidth;
         (void)canvasHeight;
         // sub_6C4E28 writes the render item's own paint/viewport bounds to
@@ -535,18 +523,6 @@ namespace motion::internal::render_detail {
         }
 
         if(!(clipLeft < clipRight && clipTop < clipBottom)) {
-            if(failureReason) {
-                *failureReason = fmt::format(
-                    "invalid_intersection "
-                    "paintBox=[{:.3f},{:.3f},{:.3f},{:.3f}] viewport={}",
-                    entry.paintBox[0], entry.paintBox[1], entry.paintBox[2],
-                    entry.paintBox[3],
-                    entry.hasViewport
-                        ? fmt::format("[{:.3f},{:.3f},{:.3f},{:.3f}]",
-                                      entry.viewport[0], entry.viewport[1],
-                                      entry.viewport[2], entry.viewport[3])
-                        : std::string("<invalid default>"));
-            }
             return false;
         }
 
@@ -554,9 +530,6 @@ namespace motion::internal::render_detail {
         out.top = static_cast<int>(floorf(clipTop));
         out.right = static_cast<int>(ceilf(clipRight));
         out.bottom = static_cast<int>(ceilf(clipBottom));
-        if(failureReason) {
-            failureReason->clear();
-        }
         return out.left < out.right && out.top < out.bottom;
     }
 
@@ -939,14 +912,13 @@ namespace motion::internal::render_detail {
                      targetTag, counts[0], counts[1], counts[2]);
     }
 
-
     tTVPRect localRectFromItem(
         const motion::detail::PlayerRuntime::PreparedRenderItem &item) {
         return tTVPRect(0, 0, item.clipRect[2] - item.clipRect[0],
                         item.clipRect[3] - item.clipRect[1]);
     }
 
-    void persistNativeRenderItemFieldLifetimeLike_0x6C4E28(
+    void persistNativeRenderItemFieldLifetime(
         motion::detail::PlayerRuntime::PreparedRenderItem &item) {
         auto *owner = item.nativeLifetimeOwner;
         if(!owner) {
@@ -993,12 +965,10 @@ namespace motion::internal::render_detail {
         return true;
     }
 
-    bool applyMotionAlphaMaskLike_0x6AF104(
-        iTJSDispatch2 *dstLayerObject, int dstX, int dstY,
-        iTJSDispatch2 *srcLayerObject, int srcX, int srcY, int width,
-        int height, int threshold, int playerStencilType, int itemFlags,
-        const std::string &motionPath, double frameTime, int dstNodeIndex,
-        int srcNodeIndex) {
+    bool applyMotionAlphaMask(iTJSDispatch2 *dstLayerObject, int dstX, int dstY,
+                              iTJSDispatch2 *srcLayerObject, int srcX, int srcY,
+                              int width, int height, int threshold,
+                              int playerStencilType, int itemFlags) {
         auto *dstLayer = resolveNativeLayer(dstLayerObject);
         auto *srcLayer = resolveNativeLayer(srcLayerObject);
         if(!dstLayer || !srcLayer || !dstLayer->GetHasImage() ||
@@ -1141,16 +1111,7 @@ namespace motion::internal::render_detail {
             }
         }
 
-        motion::detail::logoChainTraceLogf(
-            motionPath, "execute.mask", "0x6AF104", frameTime,
-            "dstNode={} srcNode={} itemFlags={} playerStencilType={} "
-            "threshold={} requested=[{},{},{},{}] overlap=[{},{},{},{}]",
-            dstNodeIndex, srcNodeIndex, itemFlags, playerStencilType, threshold,
-            requestedRect.left, requestedRect.top, requestedRect.right,
-            requestedRect.bottom, overlapRect.left, overlapRect.top,
-            overlapRect.right, overlapRect.bottom);
         return true;
     }
-
 
 } // namespace motion::internal::render_detail

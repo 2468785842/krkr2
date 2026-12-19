@@ -8,7 +8,7 @@
   2. 带遮罩项的帧有据可查：`[motion-stencil] refs=… capability=0
      capabilityCompiled=1 route=accurate`，两种遮罩形态 `refs=[1]` 与 `refs=[3]`
      都要出现（本机 HasStencil()==false，所以带遮罩的帧整帧走
-     `renderAccurateSlaLike_0x6C9CA8` 精确路径，不做事后补救）；
+     `renderAccurateSla` 精确路径，不做事后补救）；
   3. 直写呈现链路的**结构性证据**：`[motion-cpudirect] capture → notify →
      update … captures=N notifies=N updates=N`，三个计数必须相等且 >0；
   4. 夹具不再依赖时钟层：每个静态姿态只有 1 个不同哈希（t25 时代是 2 个，

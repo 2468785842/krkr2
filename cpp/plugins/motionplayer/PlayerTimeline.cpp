@@ -299,8 +299,7 @@ namespace motion {
                     }
                 }
             } else {
-                resetTimelineControlStateLike_0x671A50(it->second,
-                                                       controlIt->second, 0.0);
+                resetTimelineControlState(it->second, controlIt->second, 0.0);
             }
         }
         _allplaying = !_runtime->playingTimelineLabels.empty();
@@ -416,7 +415,7 @@ namespace motion {
         }
 
         const auto key = detail::narrow(label);
-        setTimelineBlendLike_0x6735AC(key, stop, ratio, time, ease);
+        setTimelineBlend(key, stop, ratio, time, ease);
     }
 
     double Player::getTimelineBlendRatio(ttstr label) {
@@ -438,9 +437,9 @@ namespace motion {
             // 3 (parallel|difference) only for difference timelines; main
             // timelines stay 1. playTimeline normalizes the channel bit again.
             playTimeline(label, timelineChannelFlags(key, 0) & 2 ? 3 : 1);
-            setTimelineBlendLike_0x6735AC(key, false, 0.0, 0.0, 0.0);
+            setTimelineBlend(key, false, 0.0, 0.0, 0.0);
         }
-        setTimelineBlendLike_0x6735AC(key, false, 1.0, duration, easing);
+        setTimelineBlend(key, false, 1.0, duration, easing);
     }
 
     void Player::fadeOutTimeline(ttstr label, double duration, double easing) {
@@ -452,8 +451,7 @@ namespace motion {
             G_PluginLog.warn("TL fadeOut label={} duration={:.2f}",
                              detail::narrow(label), duration);
         }
-        setTimelineBlendLike_0x6735AC(detail::narrow(label), true, 0.0,
-                                      duration, easing);
+        setTimelineBlend(detail::narrow(label), true, 0.0, duration, easing);
     }
 
     tTJSVariant Player::getPlayingTimelineInfoList() {
@@ -461,7 +459,7 @@ namespace motion {
         return detail::makeArray(timelineInfoVariants(*_runtime));
     }
 
-    bool Player::playMotionLike_0x6B2284(ttstr label, tjs_int flags) {
+    bool Player::playMotion(ttstr label, tjs_int flags) {
         if(!_runtime->activeMotion && _project.Type() == tvtObject) {
             if(const auto snapshot = detail::lookupModuleSnapshot(_project)) {
                 activateMotion(*_runtime, snapshot);
@@ -469,7 +467,7 @@ namespace motion {
             }
         }
 
-        auto commitRequestedMotionLike_0x6B2380 = [&]() {
+        auto commitRequestedMotion = [&]() {
             if(label.IsEmpty() || !_runtime->activeMotion) {
                 return;
             }
@@ -484,13 +482,13 @@ namespace motion {
         };
 
         ensureMotionLoaded();
-        commitRequestedMotionLike_0x6B2380();
+        commitRequestedMotion();
         if(_runtime->activeMotion && detail::isEmoteLikeMotion(*_runtime)) {
             // krkrsdl3 EmotePlayer::play: resetControls() 清掉旧 timeline、
             // 变量过渡、眨眼与控制器状态，再从默认变量重新开始。
             resetEmoteControlsForPlay();
         }
-        initNonEmoteMotionLike_0x6B365C(static_cast<std::uint32_t>(flags));
+        initNonEmoteMotion(static_cast<std::uint32_t>(flags));
         if(_runtime->activeMotion && _runtime->timelines.empty()) {
             detail::primeTimelineStates(_runtime->timelines,
                                         *_runtime->activeMotion);
@@ -499,8 +497,8 @@ namespace motion {
         if(!label.IsEmpty() && !_runtime->activeMotion) {
             setMotion(label);
             ensureMotionLoaded();
-            commitRequestedMotionLike_0x6B2380();
-            initNonEmoteMotionLike_0x6B365C(static_cast<std::uint32_t>(flags));
+            commitRequestedMotion();
+            initNonEmoteMotion(static_cast<std::uint32_t>(flags));
             if(_runtime->activeMotion && _runtime->timelines.empty()) {
                 detail::primeTimelineStates(_runtime->timelines,
                                             *_runtime->activeMotion);
@@ -595,7 +593,7 @@ namespace motion {
             _runtime->playingTimelineLabels.clear();
         }
         _variableAnimators.clear();
-        clearControllerAnimatorStateLike_0x671228();
+        clearControllerAnimatorState();
         _evalResultValues.clear();
         _evalResultList.clear();
         _evalResultListIndex.clear();
@@ -647,7 +645,7 @@ namespace motion {
             }
         }
 
-        auto commitRequestedMotionLike_0x6B2380 = [&]() {
+        auto commitRequestedMotion = [&]() {
             if(label.IsEmpty() || !self->_runtime->activeMotion) {
                 return;
             }
@@ -667,9 +665,8 @@ namespace motion {
         // Player_initVariables (0x6CD750) before setting any playing state.
         // No lazy gate exists in the binary.
         self->ensureMotionLoaded();
-        commitRequestedMotionLike_0x6B2380();
-        self->initNonEmoteMotionLike_0x6B365C(
-            static_cast<std::uint32_t>(flags));
+        commitRequestedMotion();
+        self->initNonEmoteMotion(static_cast<std::uint32_t>(flags));
         if(self->_runtime->activeMotion && self->_runtime->timelines.empty()) {
             detail::primeTimelineStates(self->_runtime->timelines,
                                         *self->_runtime->activeMotion);
@@ -678,9 +675,8 @@ namespace motion {
         if(!label.IsEmpty() && !self->_runtime->activeMotion) {
             self->setMotion(label);
             self->ensureMotionLoaded();
-            commitRequestedMotionLike_0x6B2380();
-            self->initNonEmoteMotionLike_0x6B365C(
-                static_cast<std::uint32_t>(flags));
+            commitRequestedMotion();
+            self->initNonEmoteMotion(static_cast<std::uint32_t>(flags));
             if(self->_runtime->activeMotion &&
                self->_runtime->timelines.empty()) {
                 detail::primeTimelineStates(self->_runtime->timelines,
@@ -763,27 +759,6 @@ namespace motion {
         // leaves the playing set empty (startTimeline would return).
 
         self->_allplaying = !self->_runtime->playingTimelineLabels.empty();
-
-        if(self->_runtime->activeMotion &&
-           detail::logoChainTraceEnabled(self->_runtime->activeMotion)) {
-            std::string playingLabels;
-            for(const auto &timelineLabel :
-                self->_runtime->playingTimelineLabels) {
-                if(!playingLabels.empty()) {
-                    playingLabels += ",";
-                }
-                playingLabels += timelineLabel;
-            }
-            detail::logoChainTraceLogf(
-                self->_runtime->activeMotion->path, "playCompat", "0x6B2284",
-                self->_clampedEvalTime,
-                "label={} flags={} started={} timelineCount={} "
-                "playingLabels={} allplaying={}",
-                detail::narrow(label), flags, started ? 1 : 0,
-                self->_runtime->timelines.size(),
-                playingLabels.empty() ? std::string("<none>") : playingLabels,
-                self->_allplaying ? 1 : 0);
-        }
 
         if(result) {
             *result = tTJSVariant(started);

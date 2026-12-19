@@ -14,12 +14,12 @@ namespace motion {
 
     class SeparateLayerAdaptor;
 
-    struct PrivateMotionGLLPackedPointLike_0x6DF33C {
+    struct PrivateMotionGLLPackedPoint {
         float x = 0.0f;
         float y = 0.0f;
     };
 
-    struct PrivateMotionGLLRenderItemInputLike_0x6DE738 {
+    struct PrivateMotionGLLRenderItemInput {
         std::int32_t opacity = 0;
         std::uint8_t stencilMaskRef = 0;
         std::uint8_t stencilWriteRef = 0;
@@ -30,22 +30,20 @@ namespace motion {
         std::array<std::uint32_t, 4> packedColors{};
         std::array<std::int32_t, 4> sourceRect{};
         iTVPTexture2D *sourceTexture = nullptr;
-        std::vector<PrivateMotionGLLPackedPointLike_0x6DF33C> points;
+        std::vector<PrivateMotionGLLPackedPoint> points;
     };
 
-    iTJSDispatch2 *ensurePrivateMotionGLLLike_0x6D5948(
-        SeparateLayerAdaptor &sla, const tTJSVariant &ownerVariant,
-        const tTJSVariant &targetLayerVariant, iTJSDispatch2 *targetLayerObject,
-        int canvasWidth, int canvasHeight);
+    iTJSDispatch2 *ensurePrivateMotionGLL(SeparateLayerAdaptor &sla,
+                                          const tTJSVariant &ownerVariant,
+                                          const tTJSVariant &targetLayerVariant,
+                                          iTJSDispatch2 *targetLayerObject,
+                                          int canvasWidth, int canvasHeight);
 
-    tTJSNI_BaseLayer *
-    resolvePrivateMotionGLLNativeLike_0x6DE24C(iTJSDispatch2 *object);
+    tTJSNI_BaseLayer *resolvePrivateMotionGLLNative(iTJSDispatch2 *object);
 
-    void clearPrivateMotionGLLRenderQueueLike_0x6DE738(iTJSDispatch2 *object);
-    void appendPrivateMotionGLLRenderItemLike_0x6DE738(
-        iTJSDispatch2 *object,
-        const PrivateMotionGLLRenderItemInputLike_0x6DE738 &item);
-    std::size_t
-    privateMotionGLLRenderQueueSizeLike_0x6DE738(iTJSDispatch2 *object);
+    void clearPrivateMotionGLLRenderQueue(iTJSDispatch2 *object);
+    void appendPrivateMotionGLLRenderItem(
+        iTJSDispatch2 *object, const PrivateMotionGLLRenderItemInput &item);
+    std::size_t privateMotionGLLRenderQueueSize(iTJSDispatch2 *object);
 
 } // namespace motion

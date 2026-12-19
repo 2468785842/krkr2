@@ -28,15 +28,6 @@ namespace {
         return packedColors;
     }
 
-    inline std::array<int, 4> unpackPackedRgba(std::uint32_t packedColor) {
-        return {
-            static_cast<int>(packedColor & 0xFFu),
-            static_cast<int>((packedColor >> 8) & 0xFFu),
-            static_cast<int>((packedColor >> 16) & 0xFFu),
-            static_cast<int>((packedColor >> 24) & 0xFFu),
-        };
-    }
-
     template <typename StateT>
     inline void populateTimelinePayloadFromFrameState(
         StateT &localState, const motion::internal::FrameContentState &state) {

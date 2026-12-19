@@ -51,7 +51,7 @@ namespace motion {
         _variableKeys.Clear();
         _variableValues.clear();
         _variableAnimators.clear();
-        clearControllerAnimatorStateLike_0x671228();
+        clearControllerAnimatorState();
         _evalResultValues.clear();
         _evalResultList.clear();
         _evalResultListIndex.clear();

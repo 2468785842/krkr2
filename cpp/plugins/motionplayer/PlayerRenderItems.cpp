@@ -44,15 +44,6 @@ namespace {
         return packedColors;
     }
 
-    inline std::array<int, 4> unpackPackedRgba(std::uint32_t packedColor) {
-        return {
-            static_cast<int>(packedColor & 0xFFu),
-            static_cast<int>((packedColor >> 8) & 0xFFu),
-            static_cast<int>((packedColor >> 16) & 0xFFu),
-            static_cast<int>((packedColor >> 24) & 0xFFu),
-        };
-    }
-
 } // anonymous namespace
 
 namespace motion {
@@ -71,9 +62,6 @@ namespace motion {
         if(!selfScope.active()) {
             return;
         }
-        const auto motionPath = _runtime && _runtime->activeMotion
-            ? _runtime->activeMotion->path
-            : std::string{};
 
         _boundsMinX = 1e308;
         _boundsMinY = 1e308;
@@ -188,35 +176,6 @@ namespace motion {
             node.bounds[3] = expectedBounds[3];
             mergeBounds(node.bounds[0], node.bounds[1], node.bounds[2],
                         node.bounds[3]);
-            if(detail::logoChainTraceEnabled(_runtime->activeMotion)) {
-                const std::array<float, 4> actualBounds = { node.bounds[0],
-                                                            node.bounds[1],
-                                                            node.bounds[2],
-                                                            node.bounds[3] };
-                bool ok = true;
-                for(size_t bi = 0; bi < expectedBounds.size(); ++bi) {
-                    if(std::fabs(expectedBounds[bi] - actualBounds[bi]) >
-                       0.01f) {
-                        ok = false;
-                        break;
-                    }
-                }
-                detail::logoChainTraceCheck(
-                    motionPath, "calcBounds.node", "0x6C3D04", _clampedEvalTime,
-                    fmt::format("from=minmax({:.3f},{:.3f},{:.3f},{:.3f}) "
-                                "exp=[{:.3f},{:.3f},{:.3f},{:.3f}]",
-                                minX, minY, maxX, maxY, expectedBounds[0],
-                                expectedBounds[1], expectedBounds[2],
-                                expectedBounds[3]),
-                    fmt::format("nodeIndex={} label={} "
-                                "act=[{:.3f},{:.3f},{:.3f},{:.3f}]",
-                                node.index,
-                                node.layerName.empty() ? std::string("<root>")
-                                                       : node.layerName,
-                                actualBounds[0], actualBounds[1],
-                                actualBounds[2], actualBounds[3]),
-                    ok, "Player_calcBounds produced an unexpected node AABB");
-            }
         }
 
         for(size_t ni = 1; ni < _runtime->nodes.size(); ++ni) {
@@ -255,11 +214,6 @@ namespace motion {
             _boundsMaxX = 0.0;
             _boundsMaxY = 0.0;
         }
-        detail::logoChainTraceLogf(
-            motionPath, "calcBounds.player", "0x6C3D04", _clampedEvalTime,
-            "playerBounds=({:.3f},{:.3f},{:.3f},{:.3f}) haveBounds={}",
-            _boundsMinX, _boundsMinY, _boundsMaxX, _boundsMaxY,
-            haveBounds ? 1 : 0);
     }
 
     void Player::appendPreparedRenderItems() {
@@ -286,7 +240,6 @@ namespace motion {
         const bool inheritedFlag18 = _renderItemInheritedFlag18;
         auto &entries = _runtime->preparedRenderItems;
         const auto &nodes = _runtime->nodes;
-        const auto motionPath = _runtime->activeMotion->path;
         bool emoteLikePrepare = detail::isEmoteLikeMotion(*_runtime);
         // 与 updateLayersPhase3_Visibility 一致：emote 须含 nodeType
         // 11（icon/口型）。
@@ -390,14 +343,6 @@ namespace motion {
                         first.paintBox[0], first.paintBox[1], first.paintBox[2],
                         first.paintBox[3], first.sourceKey.substr(0, 40)));
             }
-            detail::logoChainTraceLogf(motionPath, "prepare.childMerge",
-                                       "0x6C2334/0x6D4F00", _clampedEvalTime,
-                                       "childMotionPath={} appendedAtNode={} "
-                                       "parentTotalAfterInsert={}",
-                                       child->_runtime->activeMotion
-                                           ? child->_runtime->activeMotion->path
-                                           : std::string("<none>"),
-                                       childEntries.size(), entries.size());
             childEntries.clear();
         };
 
@@ -459,50 +404,10 @@ namespace motion {
             if(!node.accumulated.active)
                 continue;
             if(!node.forceVisible && (((1 << node.nodeType) & bitmask) == 0)) {
-                if(detail::logoSnapshotMarkEnabledForPath(motionPath) &&
-                   motionPath.find("m2logo.mtn") != std::string::npos &&
-                   _clampedEvalTime >= 43.0 && _clampedEvalTime <= 50.0 &&
-                   (node.index == 18 || node.index == 19)) {
-                    std::fprintf(
-                        stderr,
-                        "SNAPPREPCAND frame=%.3f nodeIndex=%d label=%s "
-                        "phase=maskReject forceVisible=%d nodeType=%d "
-                        "bitmask=0x%x hasSource=%d currentSrc=%s drawFlag=%d "
-                        "visibleAncestorIndex=%d\n",
-                        _clampedEvalTime, node.index,
-                        node.layerName.empty() ? "<none>"
-                                               : node.layerName.c_str(),
-                        node.forceVisible, node.nodeType, bitmask,
-                        node.hasSource ? 1 : 0,
-                        node.interpolatedCache.src.empty()
-                            ? "<none>"
-                            : node.interpolatedCache.src.c_str(),
-                        node.drawFlag ? 1 : 0, node.visibleAncestorIndex);
-                }
                 continue;
             }
             if(!node.hasSource || node.interpolatedCache.src.empty())
                 continue;
-
-            if(detail::logoSnapshotMarkEnabledForPath(motionPath) &&
-               motionPath.find("m2logo.mtn") != std::string::npos &&
-               _clampedEvalTime >= 43.0 && _clampedEvalTime <= 50.0 &&
-               (node.index == 18 || node.index == 19)) {
-                std::fprintf(stderr,
-                             "SNAPPREPCAND frame=%.3f nodeIndex=%d label=%s "
-                             "phase=accept forceVisible=%d nodeType=%d "
-                             "bitmask=0x%x hasSource=%d currentSrc=%s "
-                             "drawFlag=%d visibleAncestorIndex=%d\n",
-                             _clampedEvalTime, node.index,
-                             node.layerName.empty() ? "<none>"
-                                                    : node.layerName.c_str(),
-                             node.forceVisible, node.nodeType, bitmask,
-                             node.hasSource ? 1 : 0,
-                             node.interpolatedCache.src.empty()
-                                 ? "<none>"
-                                 : node.interpolatedCache.src.c_str(),
-                             node.drawFlag ? 1 : 0, node.visibleAncestorIndex);
-            }
 
             // libkrkr2.so sub_6C2334 (0x6C2334):
             // leaf items always take node+1952->1904 as their parent item
@@ -645,11 +550,11 @@ namespace motion {
                 entry.objTriPriority = node.objTriPriority;
                 entry.visibleAncestorIndex = node.visibleAncestorIndex;
                 entry.meshType = emoteLikePrepare
-                    ? (node.sdl3MeshActive ? 1 : 0)
+                    ? (node.surfaceMeshActive ? 1 : 0)
                     : node.meshType;
                 entry.meshDivX = node.meshDivX;
                 entry.meshDivY = node.meshDivY;
-                entry.sdl3MaskRefs = node.sdl3MaskRefs;
+                entry.surfaceMaskRefs = node.surfaceMaskRefs;
                 // 参考 sdl3 emotenode::progress（emotefile.cpp:1359-1414、
                 // 1526-1568）：到底是网格变形还是仿射四边形，由当前帧有没有
                 // 贝塞尔控制点（`mesh.bp`，sdl3 的 frame->hasbp → isNeedBp）
@@ -767,221 +672,12 @@ namespace motion {
                 }
             }
 
-            if(detail::logoChainTraceEnabled(_runtime->activeMotion)) {
-                const auto motionPath = _runtime->activeMotion->path;
-                const std::array<float, 8> expectedCorners = {
-                    static_cast<float>(
-                        dam[0] * static_cast<double>(node.vertices[0]) +
-                        dam[2] * static_cast<double>(node.vertices[1]) +
-                        dam[4]),
-                    static_cast<float>(
-                        dam[1] * static_cast<double>(node.vertices[0]) +
-                        dam[3] * static_cast<double>(node.vertices[1]) +
-                        dam[5]),
-                    static_cast<float>(
-                        dam[0] * static_cast<double>(node.vertices[2]) +
-                        dam[2] * static_cast<double>(node.vertices[3]) +
-                        dam[4]),
-                    static_cast<float>(
-                        dam[1] * static_cast<double>(node.vertices[2]) +
-                        dam[3] * static_cast<double>(node.vertices[3]) +
-                        dam[5]),
-                    static_cast<float>(
-                        dam[0] * static_cast<double>(node.vertices[4]) +
-                        dam[2] * static_cast<double>(node.vertices[5]) +
-                        dam[4]),
-                    static_cast<float>(
-                        dam[1] * static_cast<double>(node.vertices[4]) +
-                        dam[3] * static_cast<double>(node.vertices[5]) +
-                        dam[5]),
-                    static_cast<float>(
-                        dam[0] * static_cast<double>(node.vertices[6]) +
-                        dam[2] * static_cast<double>(node.vertices[7]) +
-                        dam[4]),
-                    static_cast<float>(
-                        dam[1] * static_cast<double>(node.vertices[6]) +
-                        dam[3] * static_cast<double>(node.vertices[7]) + dam[5])
-                };
-                const auto effectiveColor =
-                    unpackPackedRgba(entry.packedColors[0]);
-                detail::logoChainTraceLogf(
-                    motionPath, "prepare.item", "0x6C2334", _clampedEvalTime,
-                    "nodeIndex={} src={} blend={} opacity={} "
-                    "packedColor=[0x{:08x},0x{:08x},0x{:08x},0x{:08x}] "
-                    "effectiveColor=[{},{},{},{}] meshType={} meshDiv=({},{}) "
-                    "sortKey={:.3f} coordinateMode={} objTriPriority={} "
-                    "layerId=({}, {}) nodeDrawFlag={} maskRef={} "
-                    "itemDrawFlag={} visibleAncestorIndex={} slotDone={} "
-                    "frameType={} stencilBase={} stencilType={}",
-                    entry.nodeIndex,
-                    entry.sourceKey.empty() ? std::string("<none>")
-                                            : entry.sourceKey,
-                    entry.blendMode, entry.opacity, entry.packedColors[0],
-                    entry.packedColors[1], entry.packedColors[2],
-                    entry.packedColors[3], effectiveColor[0], effectiveColor[1],
-                    effectiveColor[2], effectiveColor[3], entry.meshType,
-                    entry.meshDivX, entry.meshDivY, entry.sortKey,
-                    entry.coordinateMode, entry.objTriPriority, entry.layerId,
-                    entry.layerId2, node.drawFlag ? 1 : 0,
-                    node.stencilCompositeMaskReferenced ? 1 : 0,
-                    entry.drawFlag ? 1 : 0, entry.visibleAncestorIndex,
-                    node.activeSlot().done ? 1 : 0, node.currentFrameType,
-                    node.stencilTypeBase, node.stencilType);
-                bool cornersOk = node.clipW <= 0.0 && node.clipH <= 0.0;
-                if(!cornersOk) {
-                    cornersOk = true;
-                    for(size_t ci = 0; ci < expectedCorners.size(); ++ci) {
-                        if(std::fabs(entry.corners[ci] - expectedCorners[ci]) >
-                           0.01f) {
-                            cornersOk = false;
-                            break;
-                        }
-                    }
-                }
-                detail::logoChainTraceCheck(
-                    motionPath, "prepare.corners", "0x6C2334", _clampedEvalTime,
-                    fmt::format("drawAffine*vertices "
-                                "exp=[{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f}"
-                                ",{:.3f},{:.3f}]",
-                                expectedCorners[0], expectedCorners[1],
-                                expectedCorners[2], expectedCorners[3],
-                                expectedCorners[4], expectedCorners[5],
-                                expectedCorners[6], expectedCorners[7]),
-                    fmt::format(
-                        "nodeIndex={} "
-                        "act=[{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},"
-                        "{:.3f}]",
-                        entry.nodeIndex, entry.corners[0], entry.corners[1],
-                        entry.corners[2], entry.corners[3], entry.corners[4],
-                        entry.corners[5], entry.corners[6], entry.corners[7]),
-                    cornersOk,
-                    "PreparedRenderItem corners diverged from drawAffineMatrix "
-                    "* node.vertices");
-                detail::logoChainTraceCheck(
-                    motionPath, "prepare.paintBox", "0x6C2334",
-                    _clampedEvalTime,
-                    fmt::format("paintBox from transformed geometry "
-                                "exp=[{:.3f},{:.3f},{:.3f},{:.3f}]",
-                                entry.paintBox[0], entry.paintBox[1],
-                                entry.paintBox[2], entry.paintBox[3]),
-                    fmt::format(
-                        "nodeIndex={} act=[{:.3f},{:.3f},{:.3f},{:.3f}]",
-                        entry.nodeIndex, entry.paintBox[0], entry.paintBox[1],
-                        entry.paintBox[2], entry.paintBox[3]),
-                    true,
-                    "PreparedRenderItem paintBox diverged from transformed "
-                    "geometry");
-                detail::logoChainTraceCheck(
-                    motionPath, "prepare.viewport", "0x6C2334",
-                    _clampedEvalTime,
-                    entry.hasViewport
-                        ? fmt::format("parent shapeAABB chain "
-                                      "exp=[{:.3f},{:.3f},{:.3f},{:.3f}]",
-                                      entry.viewport[0], entry.viewport[1],
-                                      entry.viewport[2], entry.viewport[3])
-                        : std::string(
-                              "parent shapeAABB chain exp=<invalid default>"),
-                    entry.hasViewport
-                        ? fmt::format(
-                              "nodeIndex={} act=[{:.3f},{:.3f},{:.3f},{:.3f}]",
-                              entry.nodeIndex, entry.viewport[0],
-                              entry.viewport[1], entry.viewport[2],
-                              entry.viewport[3])
-                        : fmt::format("nodeIndex={} act=<invalid default>",
-                                      entry.nodeIndex),
-                    true,
-                    "PreparedRenderItem viewport propagation diverged from "
-                    "parent clip chain");
-            }
-
-            if(detail::logoSnapshotMarkEnabledForPath(motionPath) &&
-               motionPath.find("m2logo.mtn") != std::string::npos &&
-               _clampedEvalTime >= 43.0 && _clampedEvalTime <= 50.0 &&
-               (entry.nodeIndex == 14 || entry.nodeIndex == 15 ||
-                entry.nodeIndex == 19 ||
-                (entry.nodeIndex >= 20 && entry.nodeIndex <= 29))) {
-                std::fprintf(
-                    stderr,
-                    "SNAPPREP frame=%.3f nodeIndex=%d source=%s "
-                    "hasOwnSource=%d groupOnly=%d rawFlags=[%d,%d,%d,%d] "
-                    "priorDraw=%d inherited18=%d sortKey=%.3f "
-                    "coordinateMode=%d objTriPriority=%d "
-                    "visibleAncestorIndex=%d drawFlag=%d opacity=%d "
-                    "paintBox=[%.1f,%.1f,%.1f,%.1f] viewport=%s\n",
-                    _clampedEvalTime, entry.nodeIndex,
-                    entry.sourceKey.empty() ? "<none>"
-                                            : entry.sourceKey.c_str(),
-                    entry.hasOwnSource ? 1 : 0, entry.groupOnly ? 1 : 0,
-                    entry.rawFlag16 ? 1 : 0, entry.skipFlag0 ? 1 : 0,
-                    entry.skipFlag1 ? 0 : 1, entry.drawFlag ? 1 : 0,
-                    node.priorDraw, inheritedFlag18 ? 1 : 0, entry.sortKey,
-                    entry.coordinateMode, entry.objTriPriority,
-                    entry.visibleAncestorIndex, entry.drawFlag ? 1 : 0,
-                    entry.opacity, entry.paintBox[0], entry.paintBox[1],
-                    entry.paintBox[2], entry.paintBox[3],
-                    entry.hasViewport
-                        ? fmt::format("[{:.1f},{:.1f},{:.1f},{:.1f}]",
-                                      entry.viewport[0], entry.viewport[1],
-                                      entry.viewport[2], entry.viewport[3])
-                              .c_str()
-                        : "<invalid>");
-            }
-
             // Aligned to sub_6C2334 mainList enqueue: this node is now in
             // the Path A render list; mark it so downstream consumers
             // (e.g. calcBounds) can distinguish Path A presence from the
             // Path B drawFlag.
             _runtime->nodes[i].drawnThisFrame = true;
 
-            if(std::getenv("KRKR2_DEBUG_ITEMS") &&
-               entry.sourceKey.find("src/") == 0) {
-                static std::string dbgPath;
-                const std::string path = _runtime->activeMotion
-                    ? _runtime->activeMotion->path
-                    : std::string();
-                static bool dumper = false;
-                static std::string dumpedPath;
-                static int dbgItemCount = 0;
-                static bool dbgRootOnce = false;
-                if(path.find("時雨") != std::string::npos && !dbgRootOnce) {
-                    dbgRootOnce = true;
-                    const auto &r0 = _runtime->nodes[0];
-                    const auto &ric = r0.interpolatedCache;
-                    std::fprintf(
-                        stderr,
-                        "[dbg-root] path=%s dam=[%.3f,%.3f,%.3f,%.3f,"
-                        "%.2f,%.2f] rootAcc(pos=%.1f,%.1f sc=%.3f,%.3f "
-                        "m=%.3f,%.3f,%.3f,%.3f) rootCache(pos=%.1f,"
-                        "%.1f sc=%.3f,%.3f ang=%.1f)\n",
-                        path.c_str(), dam[0], dam[1], dam[2], dam[3], dam[4],
-                        dam[5], r0.accumulated.posX, r0.accumulated.posY,
-                        r0.accumulated.scaleX, r0.accumulated.scaleY,
-                        r0.accumulated.m11, r0.accumulated.m12,
-                        r0.accumulated.m21, r0.accumulated.m22, ric.x, ric.y,
-                        ric.scaleX, ric.scaleY, ric.angle);
-                }
-                if(path.find("時雨") != std::string::npos &&
-                   dbgItemCount < 80) {
-                    ++dbgItemCount;
-                    dumpedPath = path;
-                    std::fprintf(
-                        stderr,
-                        "[dbg-item] path=%s node=%d label=%s src=%s "
-                        "draw=%d slotDone=%d mesh=%d div=%dx%d "
-                        "paint=[%.1f,%.1f,%.1f,%.1f] opa=%d blend=%d "
-                        "maskRefs=%zu\n",
-                        path.c_str(), entry.nodeIndex, node.layerName.c_str(),
-                        entry.sourceKey.c_str(), entry.drawFlag ? 1 : 0,
-                        node.activeSlot().done ? 1 : 0, entry.meshType,
-                        entry.meshDivX, entry.meshDivY, entry.paintBox[0],
-                        entry.paintBox[1], entry.paintBox[2], entry.paintBox[3],
-                        entry.opacity, entry.blendMode,
-                        entry.sdl3MaskRefs.size());
-                    dumper = true;
-                }
-                (void)dbgPath;
-                (void)dumper;
-            }
             entries.push_back(std::move(entry));
         }
 
@@ -1061,9 +757,6 @@ namespace motion {
         const bool savedInheritedFlag18 = _renderItemInheritedFlag18;
         _renderItemInheritedFlag18 = inheritedFlag18;
         _runtime->preparedRenderItems.clear();
-        const auto motionPath = _runtime->activeMotion
-            ? _runtime->activeMotion->path
-            : std::string{};
         // Merged child-player items carry nodeIndex into the child's nodes[]
         // vector. Never dereference those indices against this player's
         // nodes[].
@@ -1084,11 +777,6 @@ namespace motion {
         };
 
         appendPreparedRenderItems();
-        std::vector<double> beforeSortKeys;
-        beforeSortKeys.reserve(_runtime->preparedRenderItems.size());
-        for(const auto &item : _runtime->preparedRenderItems) {
-            beforeSortKeys.push_back(item.sortKey);
-        }
         // Aligned to sub_6D4F00 (0x6D4F00): compare render-item sort key.
         std::stable_sort(
             _runtime->preparedRenderItems.begin(),
@@ -1097,26 +785,6 @@ namespace motion {
                const detail::PlayerRuntime::PreparedRenderItem &rhs) {
                 return lhs.sortKey < rhs.sortKey;
             });
-        if(detail::logoChainTraceEnabled(_runtime->activeMotion)) {
-            std::ostringstream beforeSort;
-            std::ostringstream afterSort;
-            for(size_t i = 0; i < beforeSortKeys.size(); ++i) {
-                if(i)
-                    beforeSort << ",";
-                beforeSort << beforeSortKeys[i];
-            }
-            for(size_t i = 0; i < _runtime->preparedRenderItems.size(); ++i) {
-                if(i)
-                    afterSort << ",";
-                afterSort << _runtime->preparedRenderItems[i].sortKey;
-            }
-            detail::logoChainTraceLogf(
-                motionPath, "prepare.sort", "0x6D5164/0x6D4F00",
-                _clampedEvalTime,
-                "itemCount={} sortKeysBefore=[{}] sortKeysAfter=[{}]",
-                _runtime->preparedRenderItems.size(), beforeSort.str(),
-                afterSort.str());
-        }
 
         std::unordered_map<int, detail::PlayerRuntime::PreparedRenderItem *>
             entryPtrByNode;
@@ -1234,32 +902,6 @@ namespace motion {
             entry.parentItem = it->second;
         }
 
-        if(detail::logoSnapshotMarkEnabledForPath(motionPath) &&
-           motionPath.find("m2logo.mtn") != std::string::npos &&
-           _clampedEvalTime >= 43.0 && _clampedEvalTime <= 50.0) {
-            for(size_t i = 0; i < _runtime->preparedRenderItems.size(); ++i) {
-                const auto &item = _runtime->preparedRenderItems[i];
-                if(!(item.nodeIndex == 14 || item.nodeIndex == 15 ||
-                     item.nodeIndex == 19 ||
-                     (item.nodeIndex >= 20 && item.nodeIndex <= 29))) {
-                    continue;
-                }
-                std::fprintf(
-                    stderr,
-                    "SNAPPREPORDER frame=%.3f order=%zu nodeIndex=%d source=%s "
-                    "groupOnly=%d topLevel=%d groupList=%d selfSeed=%d "
-                    "sortKey=%.3f visibleAncestorIndex=%d parentNodeIndex=%d "
-                    "childCount=%zu coordinateMode=%d objTriPriority=%d\n",
-                    _clampedEvalTime, i, item.nodeIndex,
-                    item.sourceKey.empty() ? "<none>" : item.sourceKey.c_str(),
-                    item.groupOnly ? 1 : 0, item.topLevelList ? 1 : 0,
-                    item.groupList ? 1 : 0, item.selfSeedChildList ? 1 : 0,
-                    item.sortKey, item.visibleAncestorIndex,
-                    item.parentItem ? item.parentItem->nodeIndex : -1,
-                    item.childItems.size(), item.coordinateMode,
-                    item.objTriPriority);
-            }
-        }
         _renderItemInheritedFlag18 = savedInheritedFlag18;
         const bool ok = !_runtime->preparedRenderItems.empty();
         return ok;
@@ -1275,14 +917,7 @@ namespace motion {
         // Root position is already baked into node state during updateLayers.
         const double ofsX = static_cast<double>(_cameraOffsetX);
         const double ofsY = static_cast<double>(_cameraOffsetY);
-        const auto motionPath = _runtime->activeMotion
-            ? _runtime->activeMotion->path
-            : std::string{};
         for(auto &entry : _runtime->preparedRenderItems) {
-            const auto beforeCorners = entry.corners;
-            const auto beforePaintBox = entry.paintBox;
-            const auto beforeViewport = entry.viewport;
-            const auto beforeMeshPoints = entry.meshPoints;
             for(size_t ci = 0; ci < entry.corners.size(); ci += 2) {
                 entry.corners[ci] = static_cast<float>(
                     static_cast<double>(entry.corners[ci]) + ofsX);
@@ -1312,63 +947,6 @@ namespace motion {
                     static_cast<double>(entry.meshPoints[pi]) + ofsX);
                 entry.meshPoints[pi + 1] = static_cast<float>(
                     static_cast<double>(entry.meshPoints[pi + 1]) + ofsY);
-            }
-            if(detail::logoChainTraceEnabled(_runtime->activeMotion)) {
-                bool ok = true;
-                for(size_t ci = 0; ci < entry.corners.size(); ci += 2) {
-                    if(std::fabs((entry.corners[ci] - beforeCorners[ci]) -
-                                 static_cast<float>(ofsX)) > 0.01f ||
-                       std::fabs(
-                           (entry.corners[ci + 1] - beforeCorners[ci + 1]) -
-                           static_cast<float>(ofsY)) > 0.01f) {
-                        ok = false;
-                        break;
-                    }
-                }
-                if(ok && entry.hasViewport) {
-                    for(size_t vi = 0; vi < entry.viewport.size(); vi += 2) {
-                        if(std::fabs((entry.viewport[vi] - beforeViewport[vi]) -
-                                     static_cast<float>(ofsX)) > 0.01f ||
-                           std::fabs((entry.viewport[vi + 1] -
-                                      beforeViewport[vi + 1]) -
-                                     static_cast<float>(ofsY)) > 0.01f) {
-                            ok = false;
-                            break;
-                        }
-                    }
-                }
-                if(ok) {
-                    for(size_t pi = 0; pi + 1 < entry.meshPoints.size();
-                        pi += 2) {
-                        if(std::fabs(
-                               (entry.meshPoints[pi] - beforeMeshPoints[pi]) -
-                               static_cast<float>(ofsX)) > 0.01f ||
-                           std::fabs((entry.meshPoints[pi + 1] -
-                                      beforeMeshPoints[pi + 1]) -
-                                     static_cast<float>(ofsY)) > 0.01f) {
-                            ok = false;
-                            break;
-                        }
-                    }
-                }
-                detail::logoChainTraceCheck(
-                    motionPath, "prepare.translate", "0x6D5264",
-                    _clampedEvalTime,
-                    fmt::format("cameraOffset=({:.3f},{:.3f}) applied to "
-                                "corners/paintBox/viewport/mesh",
-                                ofsX, ofsY),
-                    fmt::format(
-                        "nodeIndex={} beforeCorner0=({:.3f},{:.3f}) "
-                        "afterCorner0=({:.3f},{:.3f}) "
-                        "beforePaintBox=[{:.3f},{:.3f},{:.3f},{:.3f}] "
-                        "afterPaintBox=[{:.3f},{:.3f},{:.3f},{:.3f}]",
-                        entry.nodeIndex, beforeCorners[0], beforeCorners[1],
-                        entry.corners[0], entry.corners[1], beforePaintBox[0],
-                        beforePaintBox[1], beforePaintBox[2], beforePaintBox[3],
-                        entry.paintBox[0], entry.paintBox[1], entry.paintBox[2],
-                        entry.paintBox[3]),
-                    ok,
-                    "Player_applyTranslateOffset added more than cameraOffset");
             }
         }
     }

@@ -119,7 +119,7 @@ draw()                    →  解析目标 Layer 画布尺寸（queryLayerCanva
 `motion/head_parts/…` 引用的子 Player 里。`PlayerRenderItems.cpp` 曾对
 `isEmoteLikeMotion()` 为真的 PSB 跳过 `nodeType == 3` **与 `nodeType == 4`（粒子）**
 子项的合并，结果是渲染列表里 0 个图标项、所有 paintBox 都是 `[1,1,-1,-1]`，
-`computeAccurateSlaClipLike_0x6C9CA8` 逐项判空，一条子层都不创建。2026-12-04 起
+`computeAccurateSlaClip` 逐项判空，一条子层都不创建。2026-12-04 起
 合并改为**默认执行**（仅 `_preview` 跳过），可用 `KRKR2_MOTION_DISABLE_CHILD_MERGE`
 复现旧行为。细节见
 [`.agents/notes/implemented/bug-fix/2026-12-04-motionplayer-child-motion-merge.md`](../../../../.agents/notes/implemented/bug-fix/2026-12-04-motionplayer-child-motion-merge.md)。
@@ -171,7 +171,7 @@ draw()                    →  解析目标 Layer 画布尺寸（queryLayerCanva
 | 现象 | 先查 |
 |---|---|
 | 完全没画出来 | `PlayerRenderItems.cpp` 的渲染项数量；`preparedRenderItems` 是否为空 → 见 §2.7.2 子 motion 合并 |
-| 渲染项有但被裁光 | paintBox 是否为 `[1,1,-1,-1]`；`computeAccurateSlaClipLike_0x6C9CA8` 的逐项判空 |
+| 渲染项有但被裁光 | paintBox 是否为 `[1,1,-1,-1]`；`computeAccurateSlaClip` 的逐项判空 |
 | 立绘过大/过小、头部出框 | `drawAffineMatrix` 的取逆方式（`PlayerDrawDispatch.cpp:61-77`），见 [MATRIX_PIPELINE §4.2](MOTIONPLAYER_MATRIX_PIPELINE.md) |
 | 五官缺失 | 参数表来源 clip（[HEAD_FACE_FIX §2.4](MOTIONPLAYER_HEAD_FACE_FIX.md)）、`motion/face_parts/*` 子节点 `parameterize` 越界 |
 | 五官/身体整体漂移 | 参数表是否误取 `頭部変形基礎`（15 条）而非 active clip（9 条） |

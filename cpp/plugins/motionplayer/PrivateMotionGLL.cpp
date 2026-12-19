@@ -20,19 +20,18 @@ using namespace motion::internal::render_detail;
 
 namespace {
 
-    tjs_uint32 g_PrivateMotionGLL_ClassID_Like_0x6DD284 =
-        static_cast<tjs_uint32>(-1);
+    tjs_uint32 g_PrivateMotionGLL_ClassID = static_cast<tjs_uint32>(-1);
 
-    const tjs_char *privateMotionGLLClassNameLike_0x6DD284() {
+    const tjs_char *privateMotionGLLClassName() {
         return TJS_W("__Private_Motion_GLLayer");
     }
 
-    struct OwnerResolutionLike_0x800438 {
+    struct OwnerResolution {
         tTJSVariantClosure closure;
         iTVPLayerTreeOwner *layerTreeOwner = nullptr;
     };
 
-    struct PrivateMotionGLLRenderItemLike_0x6DE738 {
+    struct PrivateMotionGLLRenderItem {
         std::uint64_t pointsBegin = 0; // item+0; heap-owned in native
         std::uint64_t pointsEnd = 0; // item+8
         std::uint64_t pointsCapacity = 0; // item+16
@@ -53,31 +52,29 @@ namespace {
     };
 
     static_assert(
-        sizeof(PrivateMotionGLLRenderItemLike_0x6DE738) == 88,
+        sizeof(PrivateMotionGLLRenderItem) == 88,
         "PrivateMotionGLL render item must mirror native 88-byte items");
 
-    static_assert(sizeof(motion::PrivateMotionGLLPackedPointLike_0x6DF33C) == 8,
+    static_assert(sizeof(motion::PrivateMotionGLLPackedPoint) == 8,
                   "PrivateMotionGLL points mirror native packed float pairs");
 
-    std::uint64_t storeNativePointerLike_0x6DE738(const void *ptr) {
+    std::uint64_t storeNativePointer(const void *ptr) {
         return static_cast<std::uint64_t>(
             reinterpret_cast<std::uintptr_t>(ptr));
     }
 
     template <typename T>
-    T *loadNativePointerLike_0x6DE738(std::uint64_t ptr) {
+    T *loadNativePointer(std::uint64_t ptr) {
         return reinterpret_cast<T *>(static_cast<std::uintptr_t>(ptr));
     }
 
-    void cleanupRenderItemLike_0x6DDE80(
-        PrivateMotionGLLRenderItemLike_0x6DE738 &item) {
-        if(auto *texture = loadNativePointerLike_0x6DE738<iTVPTexture2D>(
-               item.sourceTexture)) {
+    void cleanupRenderItem(PrivateMotionGLLRenderItem &item) {
+        if(auto *texture =
+               loadNativePointer<iTVPTexture2D>(item.sourceTexture)) {
             texture->Release();
             item.sourceTexture = 0;
         }
-        if(auto *points =
-               loadNativePointerLike_0x6DE738<void>(item.pointsBegin)) {
+        if(auto *points = loadNativePointer<void>(item.pointsBegin)) {
             operator delete(points);
             item.pointsBegin = 0;
             item.pointsEnd = 0;
@@ -85,8 +82,7 @@ namespace {
         }
     }
 
-    tTVPRect sourceRectLike_0x6DD56C(
-        const PrivateMotionGLLRenderItemLike_0x6DE738 &item) {
+    tTVPRect getSourceRect(const PrivateMotionGLLRenderItem &item) {
         return tTVPRect(
             static_cast<std::int32_t>(item.sourceRect0 & 0xffffffffu),
             static_cast<std::int32_t>((item.sourceRect0 >> 32) & 0xffffffffu),
@@ -94,25 +90,23 @@ namespace {
             static_cast<std::int32_t>((item.sourceRect1 >> 32) & 0xffffffffu));
     }
 
-    const motion::PrivateMotionGLLPackedPointLike_0x6DF33C *
-    pointsBeginLike_0x6DD56C(
-        const PrivateMotionGLLRenderItemLike_0x6DE738 &item) {
-        return loadNativePointerLike_0x6DE738<
-            motion::PrivateMotionGLLPackedPointLike_0x6DF33C>(item.pointsBegin);
+    const motion::PrivateMotionGLLPackedPoint *
+    packedPointsBegin(const PrivateMotionGLLRenderItem &item) {
+        return loadNativePointer<motion::PrivateMotionGLLPackedPoint>(
+            item.pointsBegin);
     }
 
-    std::size_t pointCountLike_0x6DD56C(
-        const PrivateMotionGLLRenderItemLike_0x6DE738 &item) {
+    std::size_t packedPointCount(const PrivateMotionGLLRenderItem &item) {
         if(item.pointsEnd < item.pointsBegin) {
             return 0;
         }
         return static_cast<std::size_t>(
             (item.pointsEnd - item.pointsBegin) /
-            sizeof(motion::PrivateMotionGLLPackedPointLike_0x6DF33C));
+            sizeof(motion::PrivateMotionGLLPackedPoint));
     }
 
-    unsigned int packedColorWithOpacityLike_0x6DD56C(
-        const PrivateMotionGLLRenderItemLike_0x6DE738 &item) {
+    unsigned int
+    packedColorWithOpacity(const PrivateMotionGLLRenderItem &item) {
         const auto rgb = item.color0 == 0xff808080u
             ? 0x00ffffffu
             : (item.color0 & 0x00ffffffu);
@@ -122,8 +116,7 @@ namespace {
     // 现有方法名（全仓库没有 *_color* / *_AlphaTest 这些名字）。t8 给这些
     // 对象挂了 color / alpha_threshold 两个可选参数，插件按
     // EnumParameterID(...) 查询能力，而不是按名字后缀区分。
-    const char *
-    blendMethodNameForPrivateMotionGLLLike_0x6DD56C(int blendLowNibble) {
+    const char *blendMethodNameForPrivateMotionGLL(int blendLowNibble) {
         switch(blendLowNibble) {
             case 1:
                 return "PsAddBlend";
@@ -139,7 +132,7 @@ namespace {
         }
     }
 
-    iTVPRenderMethod *selectPrivateMotionGLLRenderMethodLike_0x6DD56C(
+    iTVPRenderMethod *selectPrivateMotionGLLRenderMethod(
         int blendLowNibble, unsigned int color, bool alphaTest, int opacity,
         iTVPTexture2D *target, const tTVPRect &clipRect,
         const tTVPPointD *quad4, iTVPTexture2D *source,
@@ -149,13 +142,12 @@ namespace {
         // 被接管；会回退的笔用软件方法对象（否则软件侧静默丢参数）。
         return selectMotionBlendMethod(
             TVPGetRenderManager(),
-            blendMethodNameForPrivateMotionGLLLike_0x6DD56C(blendLowNibble),
-            color, alphaTest, opacity, target, clipRect, quad4, source,
-            sourceRect);
+            blendMethodNameForPrivateMotionGLL(blendLowNibble), color,
+            alphaTest, opacity, target, clipRect, quad4, source, sourceRect);
     }
 
-    int privateMotionGLLStencilNeededLike_0x6DD56C(
-        const std::deque<PrivateMotionGLLRenderItemLike_0x6DE738> &items) {
+    int privateMotionGLLStencilNeeded(
+        const std::deque<PrivateMotionGLLRenderItem> &items) {
         int count = 0;
         for(const auto &item : items) {
             if(item.stencilRefFromItem22 || item.stencilRefFromItem23) {
@@ -165,12 +157,12 @@ namespace {
         return count;
     }
 
-    std::array<tTVPPointD, 6> affineTargetQuadLike_0x6DD56C(
-        const PrivateMotionGLLRenderItemLike_0x6DE738 &item, double xOffset,
-        double yOffset) {
+    std::array<tTVPPointD, 6>
+    affineTargetQuad(const PrivateMotionGLLRenderItem &item, double xOffset,
+                     double yOffset) {
         std::array<tTVPPointD, 6> out{};
-        const auto *points = pointsBeginLike_0x6DD56C(item);
-        if(!points || pointCountLike_0x6DD56C(item) < 3) {
+        const auto *points = packedPointsBegin(item);
+        if(!points || packedPointCount(item) < 3) {
             return out;
         }
         const tTVPPointD p0{ points[0].x + xOffset, points[0].y + yOffset };
@@ -181,8 +173,7 @@ namespace {
         return out;
     }
 
-    std::array<tTVPPointD, 6>
-    affineSourceQuadLike_0x6DD56C(const tTVPRect &sourceRect) {
+    std::array<tTVPPointD, 6> affineSourceQuad(const tTVPRect &sourceRect) {
         const double left = sourceRect.left;
         const double top = sourceRect.top;
         const double right = sourceRect.right;
@@ -197,12 +188,12 @@ namespace {
         } };
     }
 
-    std::vector<tTVPPointD> offsetMeshPointsLike_0x6DD56C(
-        const PrivateMotionGLLRenderItemLike_0x6DE738 &item, double xOffset,
-        double yOffset) {
+    std::vector<tTVPPointD>
+    offsetMeshPoints(const PrivateMotionGLLRenderItem &item, double xOffset,
+                     double yOffset) {
         std::vector<tTVPPointD> out;
-        const auto *points = pointsBeginLike_0x6DD56C(item);
-        const auto count = pointCountLike_0x6DD56C(item);
+        const auto *points = packedPointsBegin(item);
+        const auto count = packedPointCount(item);
         if(!points) {
             return out;
         }
@@ -213,12 +204,12 @@ namespace {
         return out;
     }
 
-    std::vector<tTVPPointD> tessellateBezierPatchLike_0x6DD56C(
-        const PrivateMotionGLLRenderItemLike_0x6DE738 &item, double xOffset,
-        double yOffset) {
+    std::vector<tTVPPointD>
+    tessellateRenderPatch(const PrivateMotionGLLRenderItem &item,
+                          double xOffset, double yOffset) {
         std::vector<tTVPPointD> out;
-        const auto *points = pointsBeginLike_0x6DD56C(item);
-        const auto count = pointCountLike_0x6DD56C(item);
+        const auto *points = packedPointsBegin(item);
+        const auto count = packedPointCount(item);
         if(!points || count < 16 || item.meshDivX < 2 || item.meshDivY < 2) {
             return out;
         }
@@ -259,16 +250,17 @@ namespace {
         return out;
     }
 
-    bool operatePrivateMotionGLLAffineLike_0x6DD56C(
-        iTVPRenderMethod *method, iTVPTexture2D *targetTexture,
-        const tTVPRect &targetRect,
-        const PrivateMotionGLLRenderItemLike_0x6DE738 &item,
-        iTVPTexture2D *sourceTexture, double xOffset, double yOffset) {
-        if(pointCountLike_0x6DD56C(item) < 3) {
+    bool operatePrivateMotionGLLAffine(iTVPRenderMethod *method,
+                                       iTVPTexture2D *targetTexture,
+                                       const tTVPRect &targetRect,
+                                       const PrivateMotionGLLRenderItem &item,
+                                       iTVPTexture2D *sourceTexture,
+                                       double xOffset, double yOffset) {
+        if(packedPointCount(item) < 3) {
             return false;
         }
-        auto dst = affineTargetQuadLike_0x6DD56C(item, xOffset, yOffset);
-        auto src = affineSourceQuadLike_0x6DD56C(sourceRectLike_0x6DD56C(item));
+        auto dst = affineTargetQuad(item, xOffset, yOffset);
+        auto src = affineSourceQuad(getSourceRect(item));
         tRenderTexQuadArray::Element srcTex[] = { tRenderTexQuadArray::Element(
             sourceTexture, src.data()) };
         TVPGetRenderManager()->OperateTriangles(
@@ -277,10 +269,9 @@ namespace {
         return true;
     }
 
-    bool operatePrivateMotionGLLMeshLike_0x6DD56C(
+    bool operatePrivateMotionGLLMesh(
         iTVPRenderMethod *method, iTVPTexture2D *targetTexture,
-        const tTVPRect &targetRect,
-        const PrivateMotionGLLRenderItemLike_0x6DE738 &item,
+        const tTVPRect &targetRect, const PrivateMotionGLLRenderItem &item,
         iTVPTexture2D *sourceTexture,
         const std::vector<tTVPPointD> &meshPoints) {
         if(item.meshDivX < 2 || item.meshDivY < 2 ||
@@ -289,7 +280,7 @@ namespace {
             return false;
         }
 
-        const auto sourceRect = sourceRectLike_0x6DD56C(item);
+        const auto sourceRect = getSourceRect(item);
         const double srcW = sourceRect.get_width();
         const double srcH = sourceRect.get_height();
         for(int y = 0; y < item.meshDivY - 1; ++y) {
@@ -332,8 +323,7 @@ namespace {
         return true;
     }
 
-    OwnerResolutionLike_0x800438
-    requireOwnerClosureLike_0x800438(const tTJSVariant &ownerVariant) {
+    OwnerResolution requireOwnerClosure(const tTJSVariant &ownerVariant) {
         if(ownerVariant.Type() != tvtObject ||
            !ownerVariant.AsObjectNoAddRef()) {
             TVPThrowExceptionMessage(
@@ -365,9 +355,9 @@ namespace {
         return { closure, layerTreeOwner };
     }
 
-    tTJSNI_BaseLayer *resolveTargetLayerNativeOrNullLike_0x800438(
-        const tTJSVariant &targetLayerVariant,
-        iTJSDispatch2 *targetLayerObject) {
+    tTJSNI_BaseLayer *
+    resolveTargetLayerNativeOrNull(const tTJSVariant &targetLayerVariant,
+                                   iTJSDispatch2 *targetLayerObject) {
         if(targetLayerVariant.Type() != tvtObject ||
            !targetLayerVariant.AsObjectNoAddRef() || !targetLayerObject) {
             return nullptr;
@@ -383,19 +373,16 @@ namespace {
         return layer;
     }
 
-    class tTJSNI_PrivateMotionGLLLayerLike_0x800438 final
-        : public tTJSNI_Layer {
+    class tTJSNI_PrivateMotionGLLLayer final : public tTJSNI_Layer {
     public:
-        tTJSNI_PrivateMotionGLLLayerLike_0x800438() {
+        tTJSNI_PrivateMotionGLLLayer() {
             // __Private_Motion_GLLayer::CreateNativeInstance @ 0x6DD430
             // runs the base Layer constructor path that allocates the default
             // alpha image/clip before storing the private render queue.
             AllocateImage();
         }
 
-        ~tTJSNI_PrivateMotionGLLLayerLike_0x800438() override {
-            ClearRenderQueueLike_0x6DE738();
-        }
+        ~tTJSNI_PrivateMotionGLLLayer() override { ClearRenderQueue(); }
 
         tjs_error Construct(tjs_int numparams, tTJSVariant **param,
                             iTJSDispatch2 *tjs_obj) override {
@@ -403,12 +390,12 @@ namespace {
                 return TJS_E_BADPARAMCOUNT;
             }
 
-            auto owner = requireOwnerClosureLike_0x800438(*param[0]);
+            auto owner = requireOwnerClosure(*param[0]);
             iTJSDispatch2 *targetObject = param[1]->Type() == tvtObject
                 ? param[1]->AsObjectNoAddRef()
                 : nullptr;
-            auto *parentLayer = resolveTargetLayerNativeOrNullLike_0x800438(
-                *param[1], targetObject);
+            auto *parentLayer =
+                resolveTargetLayerNativeOrNull(*param[1], targetObject);
 
             if(parentLayer && parentLayer == this) {
                 TVPThrowExceptionMessage(TVPCannotSetParentSelf);
@@ -474,8 +461,7 @@ namespace {
 
             auto *mgr = TVPGetRenderManager();
             mgr->SetRenderTarget(targetTexture);
-            const int stencilRefs = privateMotionGLLStencilNeededLike_0x6DD56C(
-                _renderQueueLike_0x6DDBD8);
+            const int stencilRefs = privateMotionGLLStencilNeeded(_renderQueue);
             const bool stencilEnabled = stencilRefs > 0;
             const bool stencilCapability = MotionStencilCapability(mgr);
             motionStencilTraceLog(
@@ -494,10 +480,9 @@ namespace {
             const double xOffset = static_cast<double>(x) - 0.5;
             const double yOffset = static_cast<double>(y) - 0.5;
 
-            for(const auto &item : _renderQueueLike_0x6DDBD8) {
+            for(const auto &item : _renderQueue) {
                 auto *sourceTexture =
-                    loadNativePointerLike_0x6DE738<iTVPTexture2D>(
-                        item.sourceTexture);
+                    loadNativePointer<iTVPTexture2D>(item.sourceTexture);
                 if(!sourceTexture) {
                     break;
                 }
@@ -505,18 +490,17 @@ namespace {
                 // p0/p1/p2/p3 同序；网格项形状在 operate*Mesh 里逐格生成，这里
                 // 传 nullptr（保守：不请求 colour）。
                 const std::array<tTVPPointD, 6> dstQuad =
-                    affineTargetQuadLike_0x6DD56C(item, xOffset, yOffset);
+                    affineTargetQuad(item, xOffset, yOffset);
                 const tTVPPointD probeQuad[4] = { dstQuad[0], dstQuad[1],
                                                   dstQuad[2], dstQuad[5] };
-                const bool probeShapeKnown = item.geometryType == 0 &&
-                    pointCountLike_0x6DD56C(item) >= 3;
-                auto *method = selectPrivateMotionGLLRenderMethodLike_0x6DD56C(
-                    item.blendMode & 0x0f,
-                    packedColorWithOpacityLike_0x6DD56C(item),
+                const bool probeShapeKnown =
+                    item.geometryType == 0 && packedPointCount(item) >= 3;
+                auto *method = selectPrivateMotionGLLRenderMethod(
+                    item.blendMode & 0x0f, packedColorWithOpacity(item),
                     item.stencilRefFromItem22 != 0,
                     static_cast<int>(item.opacity), targetTexture, clipRect,
                     probeShapeKnown ? probeQuad : nullptr, sourceTexture,
-                    sourceRectLike_0x6DD56C(item));
+                    getSourceRect(item));
                 if(!method) {
                     continue;
                 }
@@ -528,7 +512,7 @@ namespace {
                     stencilEnabled);
                 switch(item.geometryType) {
                     case 0:
-                        operatePrivateMotionGLLAffineLike_0x6DD56C(
+                        operatePrivateMotionGLLAffine(
                             method, targetTexture, clipRect, item,
                             sourceTexture, xOffset, yOffset);
                         break;
@@ -537,11 +521,11 @@ namespace {
                         // 精确 sdl3 曲面链已在 PlayerUpdateGeometry 生成
                         // (div+1)^2 网格；与 meshType=2 一样直接按网格点绘制，
                         // 不能再把网格当前 4x4 控制点做一次 Bezier 细分。
-                        const auto meshPoints = offsetMeshPointsLike_0x6DD56C(
-                            item, xOffset, yOffset);
-                        operatePrivateMotionGLLMeshLike_0x6DD56C(
-                            method, targetTexture, clipRect, item,
-                            sourceTexture, meshPoints);
+                        const auto meshPoints =
+                            offsetMeshPoints(item, xOffset, yOffset);
+                        operatePrivateMotionGLLMesh(method, targetTexture,
+                                                    clipRect, item,
+                                                    sourceTexture, meshPoints);
                         break;
                     }
                     default:
@@ -557,34 +541,34 @@ namespace {
             resetTarget();
         }
 
-        void ClearRenderQueueLike_0x6DE738() {
+        void ClearRenderQueue() {
             // Player_RenderMotionFrame @ 0x6DE738 clears the deque rooted at
             // native this+824 before appending the current frame's 88-byte
             // render commands.
-            for(auto &item : _renderQueueLike_0x6DDBD8) {
-                cleanupRenderItemLike_0x6DDE80(item);
+            for(auto &item : _renderQueue) {
+                cleanupRenderItem(item);
             }
-            _renderQueueLike_0x6DDBD8.clear();
+            _renderQueue.clear();
         }
 
-        void AppendRenderItemLike_0x6DE738(
-            const motion::PrivateMotionGLLRenderItemInputLike_0x6DE738 &input) {
-            PrivateMotionGLLRenderItemLike_0x6DE738 item;
+        void
+        AppendRenderItem(const motion::PrivateMotionGLLRenderItemInput &input) {
+            PrivateMotionGLLRenderItem item;
             struct OperatorDelete {
                 void operator()(void *ptr) const { operator delete(ptr); }
             };
             std::unique_ptr<void, OperatorDelete> pointsOwner;
             if(!input.points.empty()) {
                 const auto bytes = input.points.size() *
-                    sizeof(motion::PrivateMotionGLLPackedPointLike_0x6DF33C);
+                    sizeof(motion::PrivateMotionGLLPackedPoint);
                 auto *points =
-                    static_cast<motion::PrivateMotionGLLPackedPointLike_0x6DF33C
-                                    *>(operator new(bytes));
+                    static_cast<motion::PrivateMotionGLLPackedPoint *>(
+                        operator new(bytes));
                 std::memcpy(points, input.points.data(), bytes);
                 pointsOwner.reset(points);
-                item.pointsBegin = storeNativePointerLike_0x6DE738(points);
-                item.pointsEnd = storeNativePointerLike_0x6DE738(
-                    points + input.points.size());
+                item.pointsBegin = storeNativePointer(points);
+                item.pointsEnd =
+                    storeNativePointer(points + input.points.size());
                 item.pointsCapacity = item.pointsEnd;
             }
             item.opacity = static_cast<std::uint32_t>(input.opacity);
@@ -609,11 +593,10 @@ namespace {
                  << 32);
             if(input.sourceTexture) {
                 input.sourceTexture->AddRef();
-                item.sourceTexture =
-                    storeNativePointerLike_0x6DE738(input.sourceTexture);
+                item.sourceTexture = storeNativePointer(input.sourceTexture);
             }
             try {
-                _renderQueueLike_0x6DDBD8.push_back(item);
+                _renderQueue.push_back(item);
                 pointsOwner.release();
             } catch(...) {
                 if(input.sourceTexture) {
@@ -623,29 +606,25 @@ namespace {
             }
         }
 
-        std::size_t RenderQueueSizeLike_0x6DE738() const {
-            return _renderQueueLike_0x6DDBD8.size();
-        }
+        std::size_t RenderQueueSize() const { return _renderQueue.size(); }
 
     private:
         // sub_6DD430 zeroes native +824..+904 and initializes this deque via
         // sub_6DDBD8(..., 0). The default std::deque construction gives the
         // same source-level lifetime: constructed after base Layer, destroyed
         // before tTJSNI_Layer/tTJSNI_BaseLayer.
-        std::deque<PrivateMotionGLLRenderItemLike_0x6DE738>
-            _renderQueueLike_0x6DDBD8;
+        std::deque<PrivateMotionGLLRenderItem> _renderQueue;
     };
 
-    tTJSNI_PrivateMotionGLLLayerLike_0x800438 *
-    resolvePrivateMotionGLLNativeInternalLike_0x6DE24C(iTJSDispatch2 *object) {
+    tTJSNI_PrivateMotionGLLLayer *
+    resolvePrivateMotionGLLNativeInternal(iTJSDispatch2 *object) {
         if(!object ||
-           g_PrivateMotionGLL_ClassID_Like_0x6DD284 ==
-               static_cast<tjs_uint32>(-1)) {
+           g_PrivateMotionGLL_ClassID == static_cast<tjs_uint32>(-1)) {
             return nullptr;
         }
-        tTJSNI_PrivateMotionGLLLayerLike_0x800438 *layer = nullptr;
+        tTJSNI_PrivateMotionGLLLayer *layer = nullptr;
         if(TJS_FAILED(object->NativeInstanceSupport(
-               TJS_NIS_GETINSTANCE, g_PrivateMotionGLL_ClassID_Like_0x6DD284,
+               TJS_NIS_GETINSTANCE, g_PrivateMotionGLL_ClassID,
                reinterpret_cast<iTJSNativeInstance **>(&layer))) ||
            !layer) {
             return nullptr;
@@ -653,23 +632,21 @@ namespace {
         return layer;
     }
 
-    tjs_error PrivateMotionGLL_constructorLike_0x6DE24C(
-        tTJSVariant * /*result*/, tjs_int numparams, tTJSVariant **param,
-        iTJSDispatch2 *objthis) {
-        auto *self =
-            resolvePrivateMotionGLLNativeInternalLike_0x6DE24C(objthis);
+    tjs_error PrivateMotionGLL_constructor(tTJSVariant * /*result*/,
+                                           tjs_int numparams,
+                                           tTJSVariant **param,
+                                           iTJSDispatch2 *objthis) {
+        auto *self = resolvePrivateMotionGLLNativeInternal(objthis);
         if(!self) {
             return TJS_E_NATIVECLASSCRASH;
         }
         return self->Construct(numparams, param, objthis);
     }
 
-    tjs_error PrivateMotionGLL_setSizeLike_0x6DE2E0(tTJSVariant * /*result*/,
-                                                    tjs_int numparams,
-                                                    tTJSVariant **param,
-                                                    iTJSDispatch2 *objthis) {
-        auto *self =
-            resolvePrivateMotionGLLNativeInternalLike_0x6DE24C(objthis);
+    tjs_error PrivateMotionGLL_setSize(tTJSVariant * /*result*/,
+                                       tjs_int numparams, tTJSVariant **param,
+                                       iTJSDispatch2 *objthis) {
+        auto *self = resolvePrivateMotionGLLNativeInternal(objthis);
         if(!self) {
             return TJS_E_NATIVECLASSCRASH;
         }
@@ -681,10 +658,9 @@ namespace {
         return TJS_S_OK;
     }
 
-    tjs_error PrivateMotionGLL_getVisibleLike_0x6DE46C(tTJSVariant *result,
-                                                       iTJSDispatch2 *objthis) {
-        auto *self =
-            resolvePrivateMotionGLLNativeInternalLike_0x6DE24C(objthis);
+    tjs_error PrivateMotionGLL_getVisible(tTJSVariant *result,
+                                          iTJSDispatch2 *objthis) {
+        auto *self = resolvePrivateMotionGLLNativeInternal(objthis);
         if(!self) {
             return TJS_E_NATIVECLASSCRASH;
         }
@@ -694,10 +670,9 @@ namespace {
         return TJS_S_OK;
     }
 
-    tjs_error PrivateMotionGLL_setVisibleLike_0x6DE4EC(const tTJSVariant *param,
-                                                       iTJSDispatch2 *objthis) {
-        auto *self =
-            resolvePrivateMotionGLLNativeInternalLike_0x6DE24C(objthis);
+    tjs_error PrivateMotionGLL_setVisible(const tTJSVariant *param,
+                                          iTJSDispatch2 *objthis) {
+        auto *self = resolvePrivateMotionGLLNativeInternal(objthis);
         if(!self) {
             return TJS_E_NATIVECLASSCRASH;
         }
@@ -705,11 +680,9 @@ namespace {
         return TJS_S_OK;
     }
 
-    tjs_error
-    PrivateMotionGLL_getAbsoluteLike_0x6DE5C8(tTJSVariant *result,
-                                              iTJSDispatch2 *objthis) {
-        auto *self =
-            resolvePrivateMotionGLLNativeInternalLike_0x6DE24C(objthis);
+    tjs_error PrivateMotionGLL_getAbsolute(tTJSVariant *result,
+                                           iTJSDispatch2 *objthis) {
+        auto *self = resolvePrivateMotionGLLNativeInternal(objthis);
         if(!self) {
             return TJS_E_NATIVECLASSCRASH;
         }
@@ -719,11 +692,9 @@ namespace {
         return TJS_S_OK;
     }
 
-    tjs_error
-    PrivateMotionGLL_setAbsoluteLike_0x6DE64C(const tTJSVariant *param,
-                                              iTJSDispatch2 *objthis) {
-        auto *self =
-            resolvePrivateMotionGLLNativeInternalLike_0x6DE24C(objthis);
+    tjs_error PrivateMotionGLL_setAbsolute(const tTJSVariant *param,
+                                           iTJSDispatch2 *objthis) {
+        auto *self = resolvePrivateMotionGLLNativeInternal(objthis);
         if(!self) {
             return TJS_E_NATIVECLASSCRASH;
         }
@@ -731,59 +702,51 @@ namespace {
         return TJS_S_OK;
     }
 
-    class tTJSNC_PrivateMotionGLLLayerLike_0x6DD284 final
-        : public tTJSNativeClass {
+    class tTJSNC_PrivateMotionGLLLayer final : public tTJSNativeClass {
     public:
-        tTJSNC_PrivateMotionGLLLayerLike_0x6DD284() :
-            tTJSNativeClass(privateMotionGLLClassNameLike_0x6DD284()) {
-            const tjs_char *className =
-                privateMotionGLLClassNameLike_0x6DD284();
-            g_PrivateMotionGLL_ClassID_Like_0x6DD284 =
-                TJSRegisterNativeClass(className);
-            SetClassID(g_PrivateMotionGLL_ClassID_Like_0x6DD284);
+        tTJSNC_PrivateMotionGLLLayer() :
+            tTJSNativeClass(privateMotionGLLClassName()) {
+            const tjs_char *className = privateMotionGLLClassName();
+            g_PrivateMotionGLL_ClassID = TJSRegisterNativeClass(className);
+            SetClassID(g_PrivateMotionGLL_ClassID);
 
             TJSNativeClassRegisterNCM(
                 this, className,
-                TJSCreateNativeClassConstructor(
-                    PrivateMotionGLL_constructorLike_0x6DE24C),
+                TJSCreateNativeClassConstructor(PrivateMotionGLL_constructor),
                 className, nitMethod);
             TJSNativeClassRegisterNCM(
                 this, TJS_W("setSize"),
-                TJSCreateNativeClassMethod(
-                    PrivateMotionGLL_setSizeLike_0x6DE2E0),
-                className, nitMethod);
+                TJSCreateNativeClassMethod(PrivateMotionGLL_setSize), className,
+                nitMethod);
             TJSNativeClassRegisterNCM(
                 this, TJS_W("visible"),
-                TJSCreateNativeClassProperty(
-                    PrivateMotionGLL_getVisibleLike_0x6DE46C,
-                    PrivateMotionGLL_setVisibleLike_0x6DE4EC),
+                TJSCreateNativeClassProperty(PrivateMotionGLL_getVisible,
+                                             PrivateMotionGLL_setVisible),
                 className, nitProperty);
             TJSNativeClassRegisterNCM(
                 this, TJS_W("absolute"),
-                TJSCreateNativeClassProperty(
-                    PrivateMotionGLL_getAbsoluteLike_0x6DE5C8,
-                    PrivateMotionGLL_setAbsoluteLike_0x6DE64C),
+                TJSCreateNativeClassProperty(PrivateMotionGLL_getAbsolute,
+                                             PrivateMotionGLL_setAbsolute),
                 className, nitProperty);
         }
 
     protected:
         tTJSNativeInstance *CreateNativeInstance() override {
-            return new tTJSNI_PrivateMotionGLLLayerLike_0x800438();
+            return new tTJSNI_PrivateMotionGLLLayer();
         }
     };
 
-    tTJSNC_PrivateMotionGLLLayerLike_0x6DD284 *
-    privateMotionGLLClassDispatchLike_0x6D5948() {
+    tTJSNC_PrivateMotionGLLLayer *privateMotionGLLClassDispatch() {
         // Player_ResolveSLATarget @ 0x6D5948 guards qword_1AB8578, initialized
         // by PrivateMotionGLL_CreateClass @ 0x6DD284, then reuses it forever.
-        static auto *klass = new tTJSNC_PrivateMotionGLLLayerLike_0x6DD284();
+        static auto *klass = new tTJSNC_PrivateMotionGLLLayer();
         return klass;
     }
 
-    iTJSDispatch2 *createPrivateLayerObjectWithNativeClassLike_0x800438(
+    iTJSDispatch2 *createPrivateLayerObjectWithNativeClass(
         const tTJSVariant &ownerVariant,
         const tTJSVariant &targetLayerVariant) {
-        auto *layerClass = privateMotionGLLClassDispatchLike_0x6D5948();
+        auto *layerClass = privateMotionGLLClassDispatch();
         iTJSDispatch2 *created = nullptr;
         tTJSVariant ownerArg(ownerVariant);
         tTJSVariant targetArg(targetLayerVariant);
@@ -797,20 +760,20 @@ namespace {
     }
 
     iTJSDispatch2 *
-    createPrivateLayerObjectLike_0x800438(const tTJSVariant &ownerVariant,
-                                          const tTJSVariant &targetLayerVariant,
-                                          iTJSDispatch2 *targetLayerObject) {
-        requireOwnerClosureLike_0x800438(ownerVariant);
-        if(!resolveTargetLayerNativeOrNullLike_0x800438(targetLayerVariant,
-                                                        targetLayerObject)) {
+    createPrivateLayerObject(const tTJSVariant &ownerVariant,
+                             const tTJSVariant &targetLayerVariant,
+                             iTJSDispatch2 *targetLayerObject) {
+        requireOwnerClosure(ownerVariant);
+        if(!resolveTargetLayerNativeOrNull(targetLayerVariant,
+                                           targetLayerObject)) {
             TVPThrowExceptionMessage(TVPSpecifyLayer);
         }
 
-        return createPrivateLayerObjectWithNativeClassLike_0x800438(
-            ownerVariant, targetLayerVariant);
+        return createPrivateLayerObjectWithNativeClass(ownerVariant,
+                                                       targetLayerVariant);
     }
 
-    void invalidateObjectVariantLike_0x6AC27C(tTJSVariant &value) {
+    void invalidateObjectVariant(tTJSVariant &value) {
         if(value.Type() == tvtObject && value.AsObjectNoAddRef()) {
             auto closure = value.AsObjectClosureNoAddRef();
             if(closure.Object) {
@@ -824,10 +787,11 @@ namespace {
 
 namespace motion {
 
-    iTJSDispatch2 *ensurePrivateMotionGLLLike_0x6D5948(
-        SeparateLayerAdaptor &sla, const tTJSVariant &ownerVariant,
-        const tTJSVariant &targetLayerVariant, iTJSDispatch2 *targetLayerObject,
-        int canvasWidth, int canvasHeight) {
+    iTJSDispatch2 *ensurePrivateMotionGLL(SeparateLayerAdaptor &sla,
+                                          const tTJSVariant &ownerVariant,
+                                          const tTJSVariant &targetLayerVariant,
+                                          iTJSDispatch2 *targetLayerObject,
+                                          int canvasWidth, int canvasHeight) {
         if(!targetLayerObject || canvasWidth <= 0 || canvasHeight <= 0) {
             return nullptr;
         }
@@ -837,12 +801,12 @@ namespace motion {
                 sla._privateTarget.Clear();
             }
 
-            iTJSDispatch2 *created = createPrivateLayerObjectLike_0x800438(
+            iTJSDispatch2 *created = createPrivateLayerObject(
                 ownerVariant, targetLayerVariant, targetLayerObject);
             sla._privateTarget = tTJSVariant(created, created);
             created->Release();
 
-            if(auto *layer = resolvePrivateMotionGLLNativeLike_0x6DE24C(
+            if(auto *layer = resolvePrivateMotionGLLNative(
                    sla._privateTarget.AsObjectNoAddRef())) {
                 // Player_ResolveSLATarget @ 0x6D5948 performs these writes
                 // immediately after the newly created object is stored in
@@ -850,14 +814,13 @@ namespace motion {
                 layer->SetAbsoluteOrderIndex(sla.getAbsolute());
                 layer->SetVisible(true);
             }
-            sla.trackManagedTargetLike_0x6AC410(sla._privateTarget, 0);
+            sla.trackManagedTarget(sla._privateTarget, 0);
         }
 
         iTJSDispatch2 *layerObject = sla.getPrivateRenderTargetObject();
-        auto *privateLayer =
-            resolvePrivateMotionGLLNativeLike_0x6DE24C(layerObject);
+        auto *privateLayer = resolvePrivateMotionGLLNative(layerObject);
         if(!layerObject || !privateLayer) {
-            invalidateObjectVariantLike_0x6AC27C(sla._privateTarget);
+            invalidateObjectVariant(sla._privateTarget);
             return nullptr;
         }
 
@@ -865,7 +828,7 @@ namespace motion {
         // PrivateMotionGLL native instance is fetched from SLA+40.
         privateLayer->SetSize(canvasWidth, canvasHeight);
         if(auto *agg = detail::motionDebugAggregate()) {
-            auto *targetNative = resolveTargetLayerNativeOrNullLike_0x800438(
+            auto *targetNative = resolveTargetLayerNativeOrNull(
                 targetLayerVariant, targetLayerObject);
             agg->note("gll",
                       fmt::format(
@@ -886,32 +849,26 @@ namespace motion {
         return layerObject;
     }
 
-    tTJSNI_BaseLayer *
-    resolvePrivateMotionGLLNativeLike_0x6DE24C(iTJSDispatch2 *object) {
-        return resolvePrivateMotionGLLNativeInternalLike_0x6DE24C(object);
+    tTJSNI_BaseLayer *resolvePrivateMotionGLLNative(iTJSDispatch2 *object) {
+        return resolvePrivateMotionGLLNativeInternal(object);
     }
 
-    void clearPrivateMotionGLLRenderQueueLike_0x6DE738(iTJSDispatch2 *object) {
-        if(auto *layer =
-               resolvePrivateMotionGLLNativeInternalLike_0x6DE24C(object)) {
-            layer->ClearRenderQueueLike_0x6DE738();
+    void clearPrivateMotionGLLRenderQueue(iTJSDispatch2 *object) {
+        if(auto *layer = resolvePrivateMotionGLLNativeInternal(object)) {
+            layer->ClearRenderQueue();
         }
     }
 
-    void appendPrivateMotionGLLRenderItemLike_0x6DE738(
-        iTJSDispatch2 *object,
-        const PrivateMotionGLLRenderItemInputLike_0x6DE738 &item) {
-        if(auto *layer =
-               resolvePrivateMotionGLLNativeInternalLike_0x6DE24C(object)) {
-            layer->AppendRenderItemLike_0x6DE738(item);
+    void appendPrivateMotionGLLRenderItem(
+        iTJSDispatch2 *object, const PrivateMotionGLLRenderItemInput &item) {
+        if(auto *layer = resolvePrivateMotionGLLNativeInternal(object)) {
+            layer->AppendRenderItem(item);
         }
     }
 
-    std::size_t
-    privateMotionGLLRenderQueueSizeLike_0x6DE738(iTJSDispatch2 *object) {
-        if(auto *layer =
-               resolvePrivateMotionGLLNativeInternalLike_0x6DE24C(object)) {
-            return layer->RenderQueueSizeLike_0x6DE738();
+    std::size_t privateMotionGLLRenderQueueSize(iTJSDispatch2 *object) {
+        if(auto *layer = resolvePrivateMotionGLLNativeInternal(object)) {
+            return layer->RenderQueueSize();
         }
         return 0;
     }

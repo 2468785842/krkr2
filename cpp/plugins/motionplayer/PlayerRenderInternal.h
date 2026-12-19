@@ -21,14 +21,14 @@ namespace motion::internal::render_detail {
         return linear ? stFastLinear : stNearest;
     }
 
-
-    bool getLayerClassDispatchVariantLike_0x5CB08C(tTJSVariant &layerClassVar);
-    tjs_error callLayerOperateAffineLike_0x6C7440(
-        const tTJSVariant &layerClassObject, iTJSDispatch2 *renderLayerObject,
-        const tTVPPointD *points, const tTJSVariant &sourceObject,
-        const tTVPRect &sourceRect, tTVPBlendOperationMode blendMode,
-        tjs_int opacity, tTVPBBStretchType type);
-    std::array<int, 4> unpackPackedRgba(std::uint32_t packedColor);
+    bool getLayerClassDispatchVariant(tTJSVariant &layerClassVar);
+    tjs_error callLayerOperateAffine(const tTJSVariant &layerClassObject,
+                                     iTJSDispatch2 *renderLayerObject,
+                                     const tTVPPointD *points,
+                                     const tTJSVariant &sourceObject,
+                                     const tTVPRect &sourceRect,
+                                     tTVPBlendOperationMode blendMode,
+                                     tjs_int opacity, tTVPBBStretchType type);
     iTJSDispatch2 *
     resolvePrimaryLayerObject(iTJSDispatch2 *layerTreeOwnerObject);
     iTJSDispatch2 *resolveMainWindowOwnerObject();
@@ -57,12 +57,11 @@ namespace motion::internal::render_detail {
                                int height, tjs_uint32 clearColor);
     std::string summarizeLayerChildren(tTJSNI_BaseLayer *layer,
                                        int maxChildren = 12);
-    bool shouldUseDirectRenderPathLike_0x6C7440(
+    bool shouldUseDirectRenderPath(
         const motion::detail::PlayerRuntime::PreparedRenderItem &item,
         bool clearEnabled);
 
-    tTVPBlendOperationMode
-    resolveBlendOperationModeLike_0x6C7440(int rawBlendMode);
+    tTVPBlendOperationMode resolveBlendOperationMode(int rawBlendMode);
 
     std::array<tTVPPointD, 3>
     buildAffineTrianglePoints(const std::array<float, 8> &corners,
@@ -82,24 +81,21 @@ namespace motion::internal::render_detail {
 
     bool computeRenderClipRect(
         const motion::detail::PlayerRuntime::PreparedRenderItem &item,
-        int renderWidth, int renderHeight, RenderClipRect &out,
-        std::string *failureReason = nullptr);
+        int renderWidth, int renderHeight, RenderClipRect &out);
     bool isAccurateSlaRenderEnabled();
 
     tTVPRect localRectFromItem(
         const motion::detail::PlayerRuntime::PreparedRenderItem &item);
 
-    void persistNativeRenderItemFieldLifetimeLike_0x6C4E28(
+    void persistNativeRenderItemFieldLifetime(
         motion::detail::PlayerRuntime::PreparedRenderItem &item);
     bool clearLayerAlphaOutsideRect(tTJSNI_BaseLayer *layer,
                                     const tTVPRect &outerRect,
                                     const tTVPRect &innerRect);
-    bool applyMotionAlphaMaskLike_0x6AF104(
-        iTJSDispatch2 *dstLayerObject, int dstX, int dstY,
-        iTJSDispatch2 *srcLayerObject, int srcX, int srcY, int width,
-        int height, int threshold, int playerStencilType, int itemFlags,
-        const std::string &motionPath, double frameTime, int dstNodeIndex,
-        int srcNodeIndex);
+    bool applyMotionAlphaMask(iTJSDispatch2 *dstLayerObject, int dstX, int dstY,
+                              iTJSDispatch2 *srcLayerObject, int srcX, int srcY,
+                              int width, int height, int threshold,
+                              int playerStencilType, int itemFlags);
     void emitDirectExecuteDiagnostics(
         motion::Player *player, const char *samplePoint, const char *probePhase,
         const char *branch, const char *executionMethod,

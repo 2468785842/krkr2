@@ -1,6 +1,7 @@
 // PlayerCore.cpp — Constructor, setMotion, serialize, core properties
 // Split from Player.cpp for maintainability.
 //
+#include "FrameDiagnostics.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -21,7 +22,7 @@ namespace {
         return value;
     }
 
-    std::uint32_t swapPackedRbLike_0x6CD710(std::uint32_t packedColor) {
+    std::uint32_t swapPackedRb(std::uint32_t packedColor) {
         return (packedColor & 0xFF00FF00u) | ((packedColor >> 16) & 0xFFu) |
             ((packedColor & 0xFFu) << 16);
     }
@@ -30,7 +31,7 @@ namespace {
 namespace motion {
 
     std::unordered_map<std::string, Player::VariableAnimatorState> *
-    Player::controllerAnimatorBucketLike_0x671228(int type) {
+    Player::controllerAnimatorBucket(int type) {
         switch(type) {
             case 4:
                 return &_type4ControllerAnimators;
@@ -48,7 +49,7 @@ namespace motion {
     }
 
     const std::unordered_map<std::string, Player::VariableAnimatorState> *
-    Player::controllerAnimatorBucketLike_0x671228(int type) const {
+    Player::controllerAnimatorBucket(int type) const {
         switch(type) {
             case 4:
                 return &_type4ControllerAnimators;
@@ -66,7 +67,7 @@ namespace motion {
     }
 
     Player::VariableAnimatorState *
-    Player::findControllerAnimatorStateLike_0x671228(const std::string &label) {
+    Player::findControllerAnimatorState(const std::string &label) {
         const auto findInBucket =
             [&label](auto &bucket) -> VariableAnimatorState * {
             if(const auto it = bucket.find(label); it != bucket.end()) {
@@ -91,8 +92,7 @@ namespace motion {
     }
 
     const Player::VariableAnimatorState *
-    Player::findControllerAnimatorStateLike_0x671228(
-        const std::string &label) const {
+    Player::findControllerAnimatorState(const std::string &label) const {
         const auto findInBucket =
             [&label](const auto &bucket) -> const VariableAnimatorState * {
             if(const auto it = bucket.find(label); it != bucket.end()) {
@@ -116,8 +116,7 @@ namespace motion {
         return findInBucket(_type7ControllerAnimators);
     }
 
-    void Player::eraseControllerAnimatorStateLike_0x671228(
-        const std::string &label) {
+    void Player::eraseControllerAnimatorState(const std::string &label) {
         _type4ControllerAnimators.erase(label);
         _type5ControllerAnimators.erase(label);
         _type6ControllerAnimators.erase(label);
@@ -125,7 +124,7 @@ namespace motion {
         _type8ControllerAnimators.erase(label);
     }
 
-    void Player::clearControllerAnimatorStateLike_0x671228() {
+    void Player::clearControllerAnimatorState() {
         _type4ControllerAnimators.clear();
         _type5ControllerAnimators.clear();
         _type6ControllerAnimators.clear();
@@ -138,17 +137,15 @@ namespace motion {
             return;
         }
         _selectorEnabled = v;
-        syncSelectorControlsLike_0x670D1C();
+        syncSelectorControls();
     }
 
     tjs_int Player::getColorWeight() const {
-        return static_cast<tjs_int>(
-            swapPackedRbLike_0x6CD710(_colorWeightPacked));
+        return static_cast<tjs_int>(swapPackedRb(_colorWeightPacked));
     }
 
     void Player::setColorWeight(tjs_int v) {
-        _colorWeightPacked =
-            swapPackedRbLike_0x6CD710(static_cast<std::uint32_t>(v));
+        _colorWeightPacked = swapPackedRb(static_cast<std::uint32_t>(v));
     }
 
     tjs_int Player::getMaskMode() const { return _maskMode; }
@@ -174,6 +171,11 @@ namespace motion {
     Player::Player(ResourceManager rm, Player *parentPlayer) :
         _runtime(detail::makePlayerRuntime()),
         _resourceManagerNative(std::move(rm)), _parentPlayer(parentPlayer) {
+        if(auto *stats = krkr::frame_stats::current) {
+            ++stats->players;
+            if(parentPlayer)
+                ++stats->children;
+        }
         using ResourceManagerAdaptor = ncbInstanceAdaptor<ResourceManager>;
         if(auto *dispatch = ResourceManagerAdaptor::CreateAdaptor(
                new ResourceManager(_resourceManagerNative))) {
@@ -221,20 +223,10 @@ namespace motion {
             return _clipPlaying;
         }
         // Player_getPlaying @ 0x6D9794: return byte player+1099.
-        static int traceCount = 0;
-        if(_runtime && detail::logoChainTraceEnabled(_runtime->activeMotion) &&
-           traceCount < 80) {
-            ++traceCount;
-            detail::logoChainTraceLogf(
-                _runtime->activeMotion->path, "getPlaying", "0x6D9794",
-                _clampedEvalTime, "value={} timelineCount={} playingLabels={}",
-                _allplaying ? 1 : 0, _runtime->timelines.size(),
-                _runtime->playingTimelineLabels.size());
-        }
         return _allplaying;
     }
 
-    bool Player::animatingLike_0x824() const {
+    bool Player::isAnimationActive() const {
         static const bool traceAnim =
             std::getenv("KRKR2_MOTION_TRACE_ANIM") != nullptr;
         const auto logState = [&](const char *why) {
@@ -320,35 +312,14 @@ namespace motion {
     bool Player::getAllplaying() const {
         // Player_getAllplaying @ 0x6CCE34: child Motion players can keep the
         // aggregate playing state true after the owner-level flag is clear.
-        static int traceCount = 0;
         if(_runtime) {
             for(const auto &node : _runtime->nodes) {
                 if(auto *child = node.getChildPlayer()) {
                     if(child->getAllplaying()) {
-                        if(detail::logoChainTraceEnabled(
-                               _runtime->activeMotion) &&
-                           traceCount < 80) {
-                            ++traceCount;
-                            detail::logoChainTraceLogf(
-                                _runtime->activeMotion->path, "getAllplaying",
-                                "0x6CCE34", _clampedEvalTime,
-                                "value=1 reason=child nodeIndex={} "
-                                "localPlaying={} labels={}",
-                                node.index, _allplaying ? 1 : 0,
-                                _runtime->playingTimelineLabels.size());
-                        }
                         return true;
                     }
                 }
             }
-        }
-        if(_runtime && detail::logoChainTraceEnabled(_runtime->activeMotion) &&
-           traceCount < 80) {
-            ++traceCount;
-            detail::logoChainTraceLogf(
-                _runtime->activeMotion->path, "getAllplaying", "0x6CCE34",
-                _clampedEvalTime, "value={} reason=local labels={}",
-                _allplaying ? 1 : 0, _runtime->playingTimelineLabels.size());
         }
         return _allplaying;
     }
@@ -406,7 +377,7 @@ namespace motion {
         _variableKeys.Clear();
         _variableValues.clear();
         _variableAnimators.clear();
-        clearControllerAnimatorStateLike_0x671228();
+        clearControllerAnimatorState();
         // A new motion starts from its own authored transform; a tween left
         // over from the previous one would keep overwriting the root delta.
         resetTransformTweens();
@@ -508,14 +479,14 @@ namespace motion {
         _variableKeys.Clear();
         _variableValues.clear();
         _variableAnimators.clear();
-        clearControllerAnimatorStateLike_0x671228();
+        clearControllerAnimatorState();
         _evalResultValues.clear();
         _evalResultList.clear();
         _evalResultListIndex.clear();
         _mirrorPositiveCache.clear();
         _mirrorNegativeCache.clear();
         if(ensureMotionLoaded()) {
-            initNonEmoteMotionLike_0x6B365C(0);
+            initNonEmoteMotion(0);
         }
     }
 
@@ -578,7 +549,7 @@ namespace motion {
         self->_variableKeys.Clear();
         self->_variableValues.clear();
         if(self->ensureMotionLoaded()) {
-            self->initNonEmoteMotionLike_0x6B365C(0);
+            self->initNonEmoteMotion(0);
         }
 
         return TJS_S_OK;
@@ -648,7 +619,7 @@ namespace motion {
         return false;
     }
 
-    void Player::initNonEmoteMotionLike_0x6B365C(std::uint32_t playFlags) {
+    void Player::initNonEmoteMotion(std::uint32_t playFlags) {
         if(!_runtime || !_runtime->activeMotion) {
             return;
         }
@@ -656,14 +627,14 @@ namespace motion {
         // 走同一初始化路径。
         if(_runtime->isEmoteMode ||
            !_runtime->activeMotion->variableLabels.empty()) {
-            initEmoteMotionLike_0x6B3A8C(playFlags);
+            initEmoteMotion(playFlags);
             return;
         }
 
         const auto *clip = selectActiveClip();
         _runtime->activeClip = clip;
 
-        resetNodeTreeForBuildLike_0x6B56F8();
+        resetNodeTreeForBuild();
         _runtime->parameterEntries.clear();
         _runtime->parameterEntryById.clear();
         _runtime->defaultParameterEntry = {};
@@ -683,15 +654,15 @@ namespace motion {
             if(auto parameterizeObject =
                    std::dynamic_pointer_cast<const PSB::PSBDictionary>(
                        parameterizeValue)) {
-                appendParameterEntryLike_0x6B1718(parameterizeObject);
-                finalizeParameterTableLike_0x6B1ECC();
+                appendParameterEntry(parameterizeObject);
+                finalizeParameterTable();
                 if(!_runtime->parameterEntries.empty()) {
                     _runtime->defaultParameterEntryIndex = 0;
                     _runtime->defaultParameterEntryPtr =
                         &_runtime->parameterEntries.front();
                 }
             } else {
-                parseParameterListLike_0x6B202C((*motionObject)["parameter"]);
+                parseParameterList((*motionObject)["parameter"]);
                 if(auto numeric = std::dynamic_pointer_cast<PSB::PSBNumber>(
                        parameterizeValue)) {
                     int index = 0;
@@ -727,8 +698,8 @@ namespace motion {
 
         buildNodeTree();
         initVariables();
-        seedEmoteVariableDefaultsLike_sdl3();
-        syncParameterEntriesFromVariablesLike_sdl3();
+        seedEmoteVariableDefaults();
+        syncParameterEntriesFromVariables();
         logEmoteInitDiagnosticsOnce();
 
         if((playFlags & PlayFlagChain) == 0) {
@@ -740,7 +711,7 @@ namespace motion {
         _allplaying = true;
     }
 
-    void Player::initEmoteMotionLike_0x6B3A8C(std::uint32_t playFlags) {
+    void Player::initEmoteMotion(std::uint32_t playFlags) {
         if(!_runtime || !_runtime->activeMotion) {
             return;
         }
@@ -748,7 +719,7 @@ namespace motion {
         const auto *clip = selectActiveClip();
         _runtime->activeClip = clip;
 
-        resetNodeTreeForBuildLike_0x6B56F8();
+        resetNodeTreeForBuild();
         _runtime->defaultParameterEntry = {};
         _runtime->defaultParameterEntryPtr = nullptr;
         _runtime->defaultParameterEntryIndex = -1;
@@ -783,7 +754,7 @@ namespace motion {
         }
 
         if(_runtime->parameterEntries.empty()) {
-            loadMotionParameterTableLike_sdl3();
+            loadMotionParameterTable();
         }
 
         buildNodeTree();
@@ -793,7 +764,7 @@ namespace motion {
         // parameterizeIndex = -1，按时间轴取帧（emotefile.cpp:1276-1280）。
         //
         // 之前这里无条件使用 defaultParameterEntryIndex，而
-        // loadMotionParameterTableLike_sdl3 在该情形下擅自把索引设成 0，
+        // loadMotionParameterTable 在该情形下擅自把索引设成 0，
         // 于是 layout/stencil/type=3 容器全被绑到参数表首项（head_UD），
         // 容器帧时间跟随头部位移参数，2 帧占位节点被插值到终止帧的变换上，
         // face_mouth/face_eyebrow 等五官容器因此在后续帧漂出层框被裁剪。
@@ -814,8 +785,8 @@ namespace motion {
             }
         }
         initVariables();
-        seedEmoteVariableDefaultsLike_sdl3();
-        syncParameterEntriesFromVariablesLike_sdl3();
+        seedEmoteVariableDefaults();
+        syncParameterEntriesFromVariables();
         logEmoteInitDiagnosticsOnce();
 
         if((playFlags & PlayFlagChain) == 0) {
@@ -827,10 +798,9 @@ namespace motion {
         _allplaying = true;
 
         if(_runtime->nodes.size() <= 1) {
-            G_PluginLog.warn(
-                "Player::initEmoteMotionLike_0x6B3A8C: node tree empty for "
-                "{} — check clip.layer[] index resolution (C-1)",
-                _runtime->activeMotion->path);
+            G_PluginLog.warn("Player::initEmoteMotion: node tree empty for "
+                             "{} — check clip.layer[] index resolution (C-1)",
+                             _runtime->activeMotion->path);
         }
     }
 
@@ -860,7 +830,7 @@ namespace motion {
         return std::nullopt;
     }
 
-    void Player::loadMotionParameterTableLike_sdl3() {
+    void Player::loadMotionParameterTable() {
         if(!_runtime || !_runtime->activeMotion) {
             return;
         }
@@ -875,8 +845,8 @@ namespace motion {
             if(auto parameterizeObject =
                    std::dynamic_pointer_cast<const PSB::PSBDictionary>(
                        parameterizeValue)) {
-                appendParameterEntryLike_0x6B1718(parameterizeObject);
-                finalizeParameterTableLike_0x6B1ECC();
+                appendParameterEntry(parameterizeObject);
+                finalizeParameterTable();
                 if(!_runtime->parameterEntries.empty()) {
                     _runtime->defaultParameterEntryIndex = 0;
                     _runtime->defaultParameterEntryPtr =
@@ -885,7 +855,7 @@ namespace motion {
                 return true;
             }
 
-            parseParameterListLike_0x6B202C((*obj)["parameter"]);
+            parseParameterList((*obj)["parameter"]);
             if(_runtime->parameterEntries.empty()) {
                 return false;
             }
@@ -954,7 +924,7 @@ namespace motion {
         }
     }
 
-    void Player::seedEmoteVariableDefaultsLike_sdl3() {
+    void Player::seedEmoteVariableDefaults() {
         if(!_runtime || !_runtime->activeMotion) {
             return;
         }
@@ -1240,10 +1210,10 @@ namespace motion {
 
         _variableKeys = detail::makeArray(
             detail::stringsToVariants(_runtime->activeMotion->variableLabels));
-        syncSelectorControlsLike_0x670D1C();
+        syncSelectorControls();
     }
 
-    void Player::syncSelectorControlsLike_0x670D1C() {
+    void Player::syncSelectorControls() {
         const auto *activeMotion = _runtime->activeMotion.get();
         if(!activeMotion) {
             return;
@@ -1254,7 +1224,7 @@ namespace motion {
                 return;
             }
             _variableAnimators.erase(label);
-            eraseControllerAnimatorStateLike_0x671228(label);
+            eraseControllerAnimatorState(label);
             _variableValues.erase(label);
             _evalResultValues.erase(label);
             removeEvalResultSlotLike_Reset(label);
@@ -1281,8 +1251,7 @@ namespace motion {
         _emoteDirty = true;
     }
 
-    const detail::TimelineState *
-    Player::primaryTimelineStateLike_0x66F80C() const {
+    const detail::TimelineState *Player::primaryTimelineState() const {
         if(!_runtime->activeMotion) {
             return nullptr;
         }
@@ -1311,13 +1280,13 @@ namespace motion {
             : nullptr;
     }
 
-    void Player::resetControllerStateLike_0x66EB8C() {
+    void Player::resetControllerState() {
         // Aligned to libkrkr2.so sub_66EB8C:
         // the binary performs a broad controller/reset sweep after wrapper-side
         // setMirror(). Keep the local reset focused on runtime controller
         // state, eval sinks, and root-node dirty propagation.
         _variableAnimators.clear();
-        clearControllerAnimatorStateLike_0x671228();
+        clearControllerAnimatorState();
         _evalResultValues.clear();
         _evalResultList.clear();
         _evalResultListIndex.clear();
@@ -1334,7 +1303,7 @@ namespace motion {
         }
 
         if(_selectorEnabled) {
-            syncSelectorControlsLike_0x670D1C();
+            syncSelectorControls();
         }
         _emoteDirty = true;
     }
@@ -2009,13 +1978,6 @@ namespace motion {
     // store the coord animator payload on Player and keep root x/y in sync.
     void Player::setEmoteCoord(double x, double y, double transition,
                                double ease) {
-        if(std::getenv("KRKR2_DEBUG_SETTERS") && _runtime &&
-           _runtime->activeMotion &&
-           _runtime->activeMotion->path.find("時雨") != std::string::npos) {
-            std::fprintf(
-                stderr, "[dbg-setter2] setCoord path=%s x=%.1f y=%.1f t=%.1f\n",
-                _runtime->activeMotion->path.c_str(), x, y, transition);
-        }
         _emoteCoordState.x = x;
         _emoteCoordState.y = y;
         _emoteCoordState.transition = transition;
@@ -2037,13 +1999,6 @@ namespace motion {
     // the wrapper multiplies baseScale * userScale, then forwards the final
     // scalar plus transition/ease to the inner Player scale animator.
     void Player::setEmoteScale(double scale, double transition, double ease) {
-        if(std::getenv("KRKR2_DEBUG_SETTERS") && _runtime &&
-           _runtime->activeMotion &&
-           _runtime->activeMotion->path.find("時雨") != std::string::npos) {
-            std::fprintf(
-                stderr, "[dbg-setter2] setScale path=%s s=%.3f t=%.1f\n",
-                _runtime->activeMotion->path.c_str(), scale, transition);
-        }
         _emoteScaleState.value = scale;
         _emoteScaleState.transition = transition;
         _emoteScaleState.ease = ease;
@@ -2291,7 +2246,7 @@ namespace motion {
 
         _rootFlipX = mirror;
         _mirrorEvalEnabled = mirror;
-        resetControllerStateLike_0x66EB8C();
+        resetControllerState();
     }
 
     void Player::setEmoteMeshDivisionRatio(double v) {
@@ -2438,6 +2393,5 @@ namespace motion {
                              : 0,
                          _runtime->timelines.size());
     }
-
 
 } // namespace motion

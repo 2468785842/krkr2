@@ -66,11 +66,11 @@ TEST_CASE("variableList entries seed to 0 like the reference _varList",
     SECTION("play path keeps the 0 default") {
         motion::Player player;
         player.loadFromSnapshot(snapshot);
-        REQUIRE(player.playMotionLike_0x6B2284(
-            ttstr(snapshot->mainTimelineLabels.empty()
-                      ? std::string()
-                      : snapshot->mainTimelineLabels.front()),
-            motion::PlayFlagForce));
+        REQUIRE(
+            player.playMotion(ttstr(snapshot->mainTimelineLabels.empty()
+                                        ? std::string()
+                                        : snapshot->mainTimelineLabels.front()),
+                              motion::PlayFlagForce));
         for(const char *label : labels) {
             INFO("label = " << label);
             CHECK(player.getVariable(label) == Catch::Approx(0.0).margin(1e-9));

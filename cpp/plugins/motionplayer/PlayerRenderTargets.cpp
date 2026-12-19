@@ -163,8 +163,9 @@ namespace motion {
             return out;
         }
 
-        bool shouldQueuePrivateMotionGLLRenderItemLike_0x6DE738(
-            const PreparedRenderItem &item, bool preview) {
+        bool
+        shouldQueuePrivateMotionGLLRenderItem(const PreparedRenderItem &item,
+                                              bool preview) {
             if((item.blendMode & 0xF) == 6 || item.skipFlag0 ||
                item.rawFlag16 || item.opacity == 0) {
                 return false;
@@ -175,8 +176,8 @@ namespace motion {
             return !item.sourceKey.empty();
         }
 
-        int privateMotionGLLOpacityLike_0x6DE738(const PreparedRenderItem &item,
-                                                 bool preview) {
+        int privateMotionGLLOpacity(const PreparedRenderItem &item,
+                                    bool preview) {
             int opacity = item.opacity;
             if(preview) {
                 opacity = opacity >= 0 ? opacity / 2 : (opacity + 1) / 2;
@@ -184,9 +185,9 @@ namespace motion {
             return opacity;
         }
 
-        void populatePrivateMotionGLLPointsLike_0x6DE738(
+        void populatePrivateMotionGLLPoints(
             const PreparedRenderItem &item,
-            PrivateMotionGLLRenderItemInputLike_0x6DE738 &queueItem) {
+            PrivateMotionGLLRenderItemInput &queueItem) {
             if(item.meshType == 0) {
                 queueItem.points = {
                     { item.corners[0], item.corners[1] },
@@ -211,7 +212,7 @@ namespace motion {
             return rgb | (static_cast<unsigned int>(opacity) << 24u);
         }
 
-        tTVPLayerType accurateSlaLayerTypeLike_0x6C9CA8(int rawBlendMode) {
+        tTVPLayerType accurateSlaLayerType(int rawBlendMode) {
             switch(rawBlendMode & 0x0F) {
                 case 1:
                     return ltPsAdditive;
@@ -277,9 +278,8 @@ namespace motion {
             return env;
         }
 
-        bool
-        shouldRenderAccurateSlaItemLike_0x6C9CA8(const PreparedRenderItem &item,
-                                                 const SkipSourceEnv &skipEnv) {
+        bool shouldRenderAccurateSlaItem(const PreparedRenderItem &item,
+                                         const SkipSourceEnv &skipEnv) {
             return (item.blendMode & 0xF) != 6 && !item.skipFlag0 &&
                 !item.rawFlag16 && item.opacity != 0 &&
                 !item.sourceKey.empty() &&
@@ -287,16 +287,13 @@ namespace motion {
                 !(skipEnv.active && skipEnv.matches(item.sourceKey));
         }
 
-        bool shouldRenderAccurateSlaItemLike_0x6C9CA8(
-            const PreparedRenderItem &item) {
-            return shouldRenderAccurateSlaItemLike_0x6C9CA8(item,
-                                                            skipSourceEnv());
+        bool shouldRenderAccurateSlaItem(const PreparedRenderItem &item) {
+            return shouldRenderAccurateSlaItem(item, skipSourceEnv());
         }
 
-        bool computeAccurateSlaClipLike_0x6C9CA8(const PreparedRenderItem &item,
-                                                 int canvasWidth,
-                                                 int canvasHeight,
-                                                 RenderClipRect &out) {
+        bool computeAccurateSlaClip(const PreparedRenderItem &item,
+                                    int canvasWidth, int canvasHeight,
+                                    RenderClipRect &out) {
             float clipLeft = std::max(item.paintBox[0], 0.0f);
             float clipTop = std::max(item.paintBox[1], 0.0f);
             float clipRight =
@@ -340,8 +337,8 @@ namespace motion {
         }
 
         iTJSDispatch2 *
-        resolveLayerWindowObjectLike_0x6CE19C(iTJSDispatch2 *targetLayerObject,
-                                              tTJSVariant &ownerStorage) {
+        resolveLayerWindowObject(iTJSDispatch2 *targetLayerObject,
+                                 tTJSVariant &ownerStorage) {
             ownerStorage.Clear();
             if(!targetLayerObject) {
                 return nullptr;
@@ -356,8 +353,7 @@ namespace motion {
                 : nullptr;
         }
 
-        bool setLayerSizeLike_0x6CE19C(iTJSDispatch2 *layerObject, int width,
-                                       int height) {
+        bool setLayerSize(iTJSDispatch2 *layerObject, int width, int height) {
             if(!layerObject || width <= 0 || height <= 0) {
                 return false;
             }
@@ -368,9 +364,9 @@ namespace motion {
                 0, TJS_W("setSize"), nullptr, nullptr, 2, args, layerObject));
         }
 
-        bool piledCopyLayerLike_0x6CE938(iTJSDispatch2 *destinationObject,
-                                         iTJSDispatch2 *sourceObject, int width,
-                                         int height) {
+        bool piledCopyLayer(iTJSDispatch2 *destinationObject,
+                            iTJSDispatch2 *sourceObject, int width,
+                            int height) {
             auto *destination = resolveNativeLayer(destinationObject);
             auto *source = resolveNativeLayer(sourceObject);
             if(!destination || !source || width <= 0 || height <= 0) {
@@ -381,7 +377,7 @@ namespace motion {
             return true;
         }
 
-        iTJSDispatch2 *ensureAccurateSlaStateLayerLike_0x6C6B48(
+        iTJSDispatch2 *ensureAccurateSlaStateLayer(
             tTJSVariant &slot, iTJSDispatch2 *layerTreeOwnerObject,
             iTJSDispatch2 *parentLayerObject, tTVPLayerType layerType) {
             if(!parentLayerObject && layerTreeOwnerObject) {
@@ -458,8 +454,7 @@ namespace motion {
                 sourceRect);
         }
 
-        bool markStencilMaskChainLike_0x6ADFBC(PreparedRenderItem *item,
-                                               std::uint8_t ref) {
+        bool markStencilMaskChain(PreparedRenderItem *item, std::uint8_t ref) {
             if(!item) {
                 return false;
             }
@@ -485,8 +480,7 @@ namespace motion {
             return hasDrawableMaskTarget;
         }
 
-        int
-        assignStencilRefsLike_0x6ADFBC(std::vector<PreparedRenderItem> &items) {
+        int assignStencilRefs(std::vector<PreparedRenderItem> &items) {
             for(auto &item : items) {
                 item.stencilMaskRef = 0;
                 item.stencilWriteRef = 0;
@@ -503,7 +497,7 @@ namespace motion {
                 }
                 const auto ref = static_cast<std::uint8_t>(++stencilCount);
                 item.stencilWriteRef = ref;
-                if(!markStencilMaskChainLike_0x6ADFBC(item.parentItem, ref)) {
+                if(!markStencilMaskChain(item.parentItem, ref)) {
                     item.stencilWriteRef = 0;
                 }
             }
@@ -581,9 +575,8 @@ namespace motion {
             return true;
         }
 
-        bool
-        shouldSkipD3DRenderItemLike_0x6ADFBC(const PreparedRenderItem &item,
-                                             bool preview) {
+        bool shouldSkipD3DRenderItem(const PreparedRenderItem &item,
+                                     bool preview) {
             if((item.blendMode & 0xF) == 6) {
                 return true;
             }
@@ -637,35 +630,10 @@ namespace motion {
         return true;
     }
 
-
     iTJSDispatch2 *Player::resolveSeparateLayerRenderTarget(
         SeparateLayerAdaptor *sla, int &canvasWidth, int &canvasHeight) {
         canvasWidth = 0;
         canvasHeight = 0;
-        const auto motionPath = _runtime && _runtime->activeMotion
-            ? _runtime->activeMotion->path
-            : std::string{};
-        auto traceResolveFailure = [&](const char *reason,
-                                       const tTJSVariant &target,
-                                       iTJSDispatch2 *targetLayerObject) {
-            iTJSDispatch2 *targetObject = nullptr;
-            iTJSDispatch2 *targetObjThis = nullptr;
-            if(target.Type() == tvtObject && target.AsObjectNoAddRef()) {
-                const auto closure = target.AsObjectClosureNoAddRef();
-                targetObject = closure.Object;
-                targetObjThis = closure.ObjThis;
-            }
-            detail::logoChainTraceLogf(
-                motionPath, "sla.resolveTarget.fail", "0x6D5948",
-                _clampedEvalTime,
-                "reason={} targetType={} targetObject={} targetObjThis={} "
-                "targetLayer={} canvas={}x{}",
-                reason ? reason : "<unknown>", static_cast<int>(target.Type()),
-                static_cast<const void *>(targetObject),
-                static_cast<const void *>(targetObjThis),
-                static_cast<const void *>(targetLayerObject), canvasWidth,
-                canvasHeight);
-        };
         if(!sla) {
             return nullptr;
         }
@@ -680,24 +648,18 @@ namespace motion {
         iTJSDispatch2 *targetLayerObject =
             tryResolveLayerDispatch(originalTargetLayer);
         if(!targetLayerObject) {
-            traceResolveFailure("no-target-layer", originalTargetLayer,
-                                targetLayerObject);
             return nullptr;
         }
 
         if(!queryLayerCanvasSize(targetLayerObject, canvasWidth,
                                  canvasHeight)) {
-            traceResolveFailure("no-canvas-size", originalTargetLayer,
-                                targetLayerObject);
             return nullptr;
         }
 
-        iTJSDispatch2 *renderTarget = ensurePrivateMotionGLLLike_0x6D5948(
+        iTJSDispatch2 *renderTarget = ensurePrivateMotionGLL(
             *sla, originalOwnerLayer, originalTargetLayer, targetLayerObject,
             canvasWidth, canvasHeight);
         if(!renderTarget) {
-            traceResolveFailure("ensure-private-target-failed",
-                                originalTargetLayer, targetLayerObject);
             return nullptr;
         }
 
@@ -706,43 +668,31 @@ namespace motion {
 
     bool Player::renderMotionFrameToTarget(iTJSDispatch2 *renderTargetObject,
                                            tjs_int canvasWidth,
-                                           tjs_int canvasHeight,
-                                           const char *traceFunc) {
+                                           tjs_int canvasHeight) {
         if(!renderTargetObject || canvasWidth <= 0 || canvasHeight <= 0) {
             return false;
         }
-        auto *renderLayer =
-            resolvePrivateMotionGLLNativeLike_0x6DE24C(renderTargetObject);
+        auto *renderLayer = resolvePrivateMotionGLLNative(renderTargetObject);
         if(!renderLayer) {
             return false;
         }
 
-        clearPrivateMotionGLLRenderQueueLike_0x6DE738(renderTargetObject);
-        const auto motionPath = _runtime && _runtime->activeMotion
-            ? _runtime->activeMotion->path
-            : std::string{};
-        detail::logoChainTraceLogf(
-            motionPath, "sla.renderMotionFrame", "0x6DE738", _clampedEvalTime,
-            "target={} canvas={}x{} route={}",
-            static_cast<const void *>(renderTargetObject), canvasWidth,
-            canvasHeight, traceFunc ? traceFunc : "0x6DE738");
+        clearPrivateMotionGLLRenderQueue(renderTargetObject);
 
         // Player_ResolveSLATarget @ 0x6D5948 owns PrivateMotionGLL sizing;
         // Player_RenderMotionFrame @ 0x6DE738 only emits render commands.
         buildRenderCommands(canvasWidth, canvasHeight);
         if(_runtime && _runtime->sourceCacheNative) {
             for(const auto &item : _runtime->preparedRenderItems) {
-                if(!shouldQueuePrivateMotionGLLRenderItemLike_0x6DE738(
-                       item, _preview)) {
+                if(!shouldQueuePrivateMotionGLLRenderItem(item, _preview)) {
                     continue;
                 }
                 auto *sourceTexture =
                     _runtime->sourceCacheNative->loadRenderSourceTextureByName(
                         detail::widen(item.sourceKey), item.srcRef,
                         item.blendMode, item.packedColors);
-                PrivateMotionGLLRenderItemInputLike_0x6DE738 queueItem;
-                queueItem.opacity =
-                    privateMotionGLLOpacityLike_0x6DE738(item, _preview);
+                PrivateMotionGLLRenderItemInput queueItem;
+                queueItem.opacity = privateMotionGLLOpacity(item, _preview);
                 queueItem.stencilMaskRef = item.stencilMaskRef;
                 queueItem.stencilWriteRef = item.stencilWriteRef;
                 queueItem.blendMode = item.blendMode;
@@ -759,15 +709,9 @@ namespace motion {
                     };
                     queueItem.sourceTexture = sourceTexture;
                 }
-                populatePrivateMotionGLLPointsLike_0x6DE738(item, queueItem);
-                appendPrivateMotionGLLRenderItemLike_0x6DE738(
-                    renderTargetObject, queueItem);
+                populatePrivateMotionGLLPoints(item, queueItem);
+                appendPrivateMotionGLLRenderItem(renderTargetObject, queueItem);
             }
-            detail::logoChainTraceLogf(
-                motionPath, "sla.renderMotionFrame.queue", "0x6DE738",
-                _clampedEvalTime, "queuedItems={}",
-                privateMotionGLLRenderQueueSizeLike_0x6DE738(
-                    renderTargetObject));
         }
         // Player_DrawSLA @ 0x6D5658 calls Player_RenderMotionFrame @ 0x6DE738
         // only to populate the private +824 queue; Layer_UpdateRect @ 0x800F4C
@@ -775,17 +719,15 @@ namespace motion {
         return true;
     }
 
-    bool Player::renderAccurateSlaLike_0x6C9CA8(
-        SeparateLayerAdaptor *sla, iTJSDispatch2 *slaObject,
-        iTJSDispatch2 *targetLayerObject, tjs_int canvasWidth,
-        tjs_int canvasHeight) {
+    bool Player::renderAccurateSla(SeparateLayerAdaptor *sla,
+                                   iTJSDispatch2 *slaObject,
+                                   iTJSDispatch2 *targetLayerObject,
+                                   tjs_int canvasWidth, tjs_int canvasHeight) {
         if(!sla || !slaObject || !targetLayerObject || canvasWidth <= 0 ||
            canvasHeight <= 0 || !_runtime || !_runtime->activeMotion ||
            !_runtime->sourceCacheNative) {
             return false;
         }
-
-        const auto motionPath = _runtime->activeMotion->path;
 
         buildRenderCommands(canvasWidth, canvasHeight);
 
@@ -799,12 +741,12 @@ namespace motion {
             explicit AccurateSlaStateScope(SeparateLayerAdaptor *value) :
                 sla(value) {
                 if(sla) {
-                    sla->beginAccurateRenderPassLike_0x6C9CA8();
+                    sla->beginAccurateRenderPass();
                 }
             }
             ~AccurateSlaStateScope() {
                 if(sla) {
-                    sla->endAccurateRenderPassLike_0x6C9CA8();
+                    sla->endAccurateRenderPass();
                 }
             }
         } stateScope(sla);
@@ -825,7 +767,7 @@ namespace motion {
                          true };
             }
 
-            NativeSLAPayloadLike_0x6DCD0C payload;
+            NativeSLAPayload payload;
             payload.type = static_cast<tjs_int>(layerType);
             payload.visible = true;
             payload.key = detail::widen(item.sourceKey);
@@ -835,7 +777,7 @@ namespace motion {
                                item.viewport[0], item.viewport[1],
                                item.viewport[2], item.viewport[3] };
             bool createdOrChanged = false;
-            tTJSVariant layerVariant = sla->resolveRenderLayerNodeLike_0x6C6B48(
+            tTJSVariant layerVariant = sla->resolveRenderLayerNode(
                 static_cast<tjs_uint32>(stateLayerId), payload, slaObject,
                 createdOrChanged);
 
@@ -845,7 +787,7 @@ namespace motion {
             }
 
             item.rawFlag20 = true;
-            persistNativeRenderItemFieldLifetimeLike_0x6C4E28(item);
+            persistNativeRenderItemFieldLifetime(item);
             item.leafLayer = layerVariant;
             return { layerObject, createdOrChanged };
         };
@@ -932,7 +874,7 @@ namespace motion {
                         item.paintBox[3], item.hasViewport ? 1 : 0,
                         item.viewport[0], item.viewport[1], item.viewport[2],
                         item.viewport[3],
-                        shouldRenderAccurateSlaItemLike_0x6C9CA8(item) ? 1 : 0);
+                        shouldRenderAccurateSlaItem(item) ? 1 : 0);
                 }
             }
             int structural = 0, image = 0;
@@ -976,8 +918,7 @@ namespace motion {
             if(!itemPtr) {
                 continue;
             }
-            if(!shouldRenderAccurateSlaItemLike_0x6C9CA8(*itemPtr,
-                                                         skipSrcEnv)) {
+            if(!shouldRenderAccurateSlaItem(*itemPtr, skipSrcEnv)) {
                 if(auto *agg = detail::motionDebugAggregate();
                    agg && itemPtr->sourceKey.rfind("src/face", 0) == 0) {
                     agg->note("reject " + itemPtr->sourceKey.substr(0, 48),
@@ -995,17 +936,15 @@ namespace motion {
             ++debugItems;
 
             RenderClipRect clip;
-            if(!computeAccurateSlaClipLike_0x6C9CA8(
-                   item, static_cast<int>(canvasWidth),
-                   static_cast<int>(canvasHeight), clip)) {
+            if(!computeAccurateSlaClip(item, static_cast<int>(canvasWidth),
+                                       static_cast<int>(canvasHeight), clip)) {
                 ++debugSkipClip;
                 continue;
             }
 
             const int clipWidth = clip.right - clip.left;
             const int clipHeight = clip.bottom - clip.top;
-            const auto layerType =
-                accurateSlaLayerTypeLike_0x6C9CA8(item.blendMode);
+            const auto layerType = accurateSlaLayerType(item.blendMode);
             const auto itemLayerResult =
                 ensureAccurateSlaItemLayer(item, layerType);
             auto *itemLayerObject = itemLayerResult.object;
@@ -1036,8 +975,7 @@ namespace motion {
                     sourceLayer ? sourceLayer->GetMainImage() : nullptr;
                 if(!sourceImage || sourceImage->GetWidth() <= 0 ||
                    sourceImage->GetHeight() <= 0 ||
-                   !setLayerSizeLike_0x6CE19C(itemLayerObject, clipWidth,
-                                              clipHeight)) {
+                   !setLayerSize(itemLayerObject, clipWidth, clipHeight)) {
                     ++debugSkipNoSource;
                     continue;
                 }
@@ -1103,14 +1041,6 @@ namespace motion {
                     : static_cast<const void *>(_runtime.get()),
                 item.nodeIndex }] = { itemLayerObject, clip, item.nodeIndex };
             ++renderedItems;
-
-            detail::logoChainTraceLogf(
-                motionPath, "sla.accurate.item", "0x6C9CA8", _clampedEvalTime,
-                "nodeIndex={} layerId={} clip=[{},{},{},{}] meshType={} "
-                "type={} opacity={} source={}",
-                item.nodeIndex, item.layerId, clip.left, clip.top, clip.right,
-                clip.bottom, item.meshType, static_cast<int>(layerType),
-                item.opacity, item.sourceKey);
         }
 
         // sdl3 maskTarget/SetMask: icons whose render stack inherited a type12
@@ -1120,7 +1050,7 @@ namespace motion {
         // image after all item layers exist.
         std::map<std::pair<const void *, int>, int> maskedItemCounts;
         for(auto &item : _runtime->preparedRenderItems) {
-            if(item.sdl3MaskRefs.empty() || !item.hasOwnSource) {
+            if(item.surfaceMaskRefs.empty() || !item.hasOwnSource) {
                 continue;
             }
             const void *ownerKey = item.nativeLifetimeOwner != nullptr
@@ -1143,14 +1073,14 @@ namespace motion {
             // mask layers into a temporary hidden layer, then cut once.
             bool hasMaskSource = false;
             iTJSDispatch2 *maskAccumObject = ensureReusableLayerObject(
-                _runtime->sdl3MaskAccumLayer, layerTreeOwner, targetLayerObject,
-                ltAlpha, false);
+                _runtime->surfaceMaskAccumLayer, layerTreeOwner,
+                targetLayerObject, ltAlpha, false);
             auto *maskAccumLayer = resolveNativeLayer(maskAccumObject);
             if(maskAccumObject && maskAccumLayer &&
                prepareLayerForRender(maskAccumObject, dstWidth, dstHeight,
                                      0x00000000)) {
                 maskAccumLayer->SetVisible(false);
-                for(const auto &ref : item.sdl3MaskRefs) {
+                for(const auto &ref : item.surfaceMaskRefs) {
                     const auto maskIt = renderedSlaLayers.find(ref);
                     if(maskIt == renderedSlaLayers.end() ||
                        !maskIt->second.object) {
@@ -1174,10 +1104,8 @@ namespace motion {
                 }
             }
             if(maskAccumObject && maskAccumLayer && hasMaskSource) {
-                applyMotionAlphaMaskLike_0x6AF104(
-                    dst.object, 0, 0, maskAccumObject, 0, 0, dstWidth,
-                    dstHeight, 128, 5, 4, motionPath, _clampedEvalTime,
-                    dst.nodeIndex, item.nodeIndex);
+                applyMotionAlphaMask(dst.object, 0, 0, maskAccumObject, 0, 0,
+                                     dstWidth, dstHeight, 128, 5, 4);
                 ++maskedItemCounts[{ ownerKey, item.nodeIndex }];
             }
         }
@@ -1190,11 +1118,6 @@ namespace motion {
                             debugSkipNoLayer, debugSkipNoSource, debugSkipCopy,
                             static_cast<int>(maskedItemCounts.size())));
         }
-        detail::logoChainTraceLogf(
-            motionPath, "sla.accurate.rendered", "0x6C9CA8", _clampedEvalTime,
-            "targetLayer={} canvas={}x{} renderedItems={}",
-            static_cast<const void *>(targetLayerObject), canvasWidth,
-            canvasHeight, renderedItems);
         return true;
     }
 
@@ -1214,18 +1137,13 @@ namespace motion {
         ensureMotionLoaded();
         if(!_runtime->activeMotion)
             return false;
-        const auto motionPath = _runtime->activeMotion->path;
-        detail::logoChainTraceLogf(
-            motionPath, "draw.d3d", "0x6D5B90", _clampedEvalTime,
-            "adaptorSize={}x{} route=D3DAdaptor_renderFromPlayer",
-            adaptor->getWidth(), adaptor->getHeight());
 
         prepareRenderItems();
         applyPreparedRenderItemTranslateOffsets();
-        return renderFromPlayerLike_0x6ADE24(adaptor);
+        return renderFromPlayer(adaptor);
     }
 
-    bool Player::renderFromPlayerLike_0x6ADE24(D3DAdaptor *adaptor) {
+    bool Player::renderFromPlayer(D3DAdaptor *adaptor) {
         if(!adaptor || adaptor->getWidth() <= 0 || adaptor->getHeight() <= 0) {
             return false;
         }
@@ -1240,10 +1158,10 @@ namespace motion {
         if(adaptor->getClearEnabled()) {
             adaptor->clearTargetTexture();
         }
-        return renderItemsToD3DTextureLike_0x6ADFBC(adaptor);
+        return renderItemsToD3DTexture(adaptor);
     }
 
-    bool Player::renderItemsToD3DTextureLike_0x6ADFBC(D3DAdaptor *adaptor) {
+    bool Player::renderItemsToD3DTexture(D3DAdaptor *adaptor) {
         if(!adaptor || !_runtime || !_runtime->activeMotion ||
            !_runtime->sourceCacheNative) {
             return false;
@@ -1262,8 +1180,7 @@ namespace motion {
         if(!_preview) {
             // Mirrors 0x6ADFBC's non-preview prepass: clear item+22/+23,
             // assign stencil refs, then operate on the freshly clipped items.
-            stencilRefs =
-                assignStencilRefsLike_0x6ADFBC(_runtime->preparedRenderItems);
+            stencilRefs = assignStencilRefs(_runtime->preparedRenderItems);
         }
         const bool stencilEnabled = stencilRefs > 0;
         auto *renderManager = TVPGetRenderManager();
@@ -1284,18 +1201,8 @@ namespace motion {
             ~StencilGuard() { EndMotionStencilFrame(manager, enabled); }
         } stencilGuard{ renderManager, stencilEnabled };
 
-        const auto motionPath = _runtime->activeMotion->path;
-        detail::logoChainTraceLogf(motionPath, "draw.d3d.renderItemsToTexture",
-                                   "0x6ADFBC", _clampedEvalTime,
-                                   "target={} targetRect=[0,0,{},{}] items={} "
-                                   "preview={} stencilRefs={}",
-                                   static_cast<const void *>(targetTexture),
-                                   width, height,
-                                   _runtime->preparedRenderItems.size(),
-                                   _preview ? 1 : 0, stencilRefs);
-
         for(auto &item : _runtime->preparedRenderItems) {
-            if(shouldSkipD3DRenderItemLike_0x6ADFBC(item, _preview)) {
+            if(shouldSkipD3DRenderItem(item, _preview)) {
                 continue;
             }
 
@@ -1384,9 +1291,8 @@ namespace motion {
         return true;
     }
 
-    bool
-    Player::renderToCanvasLike_0x6C7440(tTJSVariant *target,
-                                        bool willCallUpdateLayerAfterDraw) {
+    bool Player::renderToTargetCanvas(tTJSVariant *target,
+                                      bool willCallUpdateLayerAfterDraw) {
         KRKR2_ZONE("motion.draw.canvas");
         if(!target) {
             return false;
@@ -1396,18 +1302,12 @@ namespace motion {
         if(!_runtime || !_runtime->activeMotion) {
             return false;
         }
-        const auto motionPath = _runtime->activeMotion->path;
 
         iTJSDispatch2 *resolvedLayerObject = tryResolveLayerDispatch(*target);
         if(!resolvedLayerObject && target->Type() == tvtObject) {
             resolvedLayerObject = target->AsObjectNoAddRef();
         }
         if(!resolvedLayerObject) {
-            detail::logoChainTraceCheck(
-                motionPath, "draw.renderToCanvas", "0x6C7440", _clampedEvalTime,
-                "target variant should resolve to a Layer object",
-                "target did not resolve", false,
-                "Player_renderToCanvas_guess could not resolve target variant");
             return false;
         }
 
@@ -1425,12 +1325,6 @@ namespace motion {
 
         const bool useInternalRenderLayer =
             _needsInternalAssignImages && willCallUpdateLayerAfterDraw;
-        detail::logoChainTraceLogf(
-            motionPath, "draw.renderToCanvas", "0x6C7440", _clampedEvalTime,
-            "targetLayerCanvas={}x{} willCallUpdateLayerAfterDraw={} "
-            "needsInternalAssignImages={} useInternalRenderLayer={}",
-            canvasWidth, canvasHeight, willCallUpdateLayerAfterDraw ? 1 : 0,
-            _needsInternalAssignImages ? 1 : 0, useInternalRenderLayer ? 1 : 0);
 
         iTJSDispatch2 *renderLayerObject = resolvedLayerObject;
         if(useInternalRenderLayer) {
@@ -1465,10 +1359,6 @@ namespace motion {
 
         _runtime->lastCanvas =
             tTJSVariant(resolvedLayerObject, resolvedLayerObject);
-        detail::logoChainTraceSummary(
-            motionPath, "renderToCanvasLike_0x6C7440", _clampedEvalTime,
-            useInternalRenderLayer ? "internalRenderLayer=1"
-                                   : "internalRenderLayer=0");
         return true;
     }
 
@@ -1481,7 +1371,6 @@ namespace motion {
         if(!_runtime || !_runtime->activeMotion) {
             return false;
         }
-        const auto motionPath = _runtime->activeMotion->path;
 
         tTJSVariant target(layerObject, layerObject);
         iTJSDispatch2 *resolvedLayerObject = layerObject;
@@ -1500,53 +1389,24 @@ namespace motion {
         if(canvasWidth <= 0 || canvasHeight <= 0) {
             return false;
         }
-        detail::logoChainTraceLogf(
-            motionPath, "draw.layer", "0x6C7440/0x6CE7D8", _clampedEvalTime,
-            "targetLayerCanvas={}x{} skipUpdate={} "
-            "needsInternalAssignImages={}",
-            canvasWidth, canvasHeight, skipUpdate ? 1 : 0,
-            _needsInternalAssignImages ? 1 : 0);
 
         prepareRenderItems();
         applyPreparedRenderItemTranslateOffsets();
 
         const bool needsInternalAssignBeforeRender =
             _needsInternalAssignImages && !skipUpdate;
-        if(!renderToCanvasLike_0x6C7440(&target, !skipUpdate)) {
+        if(!renderToTargetCanvas(&target, !skipUpdate)) {
             return false;
         }
 
         if(!skipUpdate) {
             if(needsInternalAssignBeforeRender) {
-                updateLayerAfterDrawLike_0x6CE7D8(&target);
+                updateTargetAfterDraw(&target);
             } else if(auto *layer = resolveNativeLayer(resolvedLayerObject)) {
-                if(detail::logoSnapshotMarkEnabledForPath(motionPath) &&
-                   motionPath.find("m2logo.mtn") != std::string::npos &&
-                   _clampedEvalTime >= 30.0 && _clampedEvalTime <= 50.0) {
-                    std::fprintf(stderr,
-                                 "SNAPLAYER phase=beforeUpdate frame=%.3f %s\n",
-                                 _clampedEvalTime,
-                                 summarizeLayerChildren(layer).c_str());
-                }
                 layer->Update(false);
-                detail::logoChainTraceLogf(
-                    motionPath, "post.layer", "0x6CE7D8", _clampedEvalTime,
-                    "targetLayer.Update(false) size={}x{}", layer->GetWidth(),
-                    layer->GetHeight());
-                if(detail::logoSnapshotMarkEnabledForPath(motionPath) &&
-                   motionPath.find("m2logo.mtn") != std::string::npos &&
-                   _clampedEvalTime >= 30.0 && _clampedEvalTime <= 50.0) {
-                    std::fprintf(stderr,
-                                 "SNAPLAYER phase=afterUpdate frame=%.3f %s\n",
-                                 _clampedEvalTime,
-                                 summarizeLayerChildren(layer).c_str());
-                }
             }
         }
 
-        detail::logoChainTraceSummary(
-            motionPath, "renderToLayer", _clampedEvalTime,
-            skipUpdate ? "skipUpdate=1" : "skipUpdate=0");
         return true;
     }
 
@@ -1569,7 +1429,6 @@ namespace motion {
         if(!_runtime->activeMotion) {
             return false;
         }
-        const auto motionPath = _runtime->activeMotion->path;
 
         int canvasWidth = 0;
         int canvasHeight = 0;
@@ -1592,76 +1451,8 @@ namespace motion {
             }
         }
         if(!renderTarget) {
-            detail::logoChainTraceSummary(
-                motionPath, "renderToSeparateLayerAdaptor", _clampedEvalTime,
-                "fail=resolveSeparateLayerRenderTarget");
             return false;
         }
-        detail::logoChainTraceLogf(
-            motionPath, "draw.sla", "0x6D5658", _clampedEvalTime,
-            "ownerLayer={} targetCanvas={}x{} accurate={} route={}",
-            static_cast<const void *>(ownerLayer), canvasWidth, canvasHeight,
-            accurateSla ? 1 : 0,
-            accurateSla ? "0x6C9CA8 -> 0x6CE938"
-                        : "Player_RenderMotionFrame -> Layer_UpdateRect");
-        detail::logoChainTraceLogf(
-            motionPath, "sla.resolveTarget", "0x6D5948", _clampedEvalTime,
-            "targetLayer={} privateTarget={} absolute={} canvas={}x{} "
-            "targetName={} targetType={} targetFace={} targetChildren={} "
-            "targetParent={} targetParentType={} "
-            "privateType={} privateFace={} privateParent={} "
-            "privateParentType={}",
-            static_cast<const void *>(targetLayerObject),
-            static_cast<const void *>(renderTarget), sla->getAbsolute(),
-            canvasWidth, canvasHeight,
-            resolveNativeLayer(targetLayerObject)
-                ? resolveNativeLayer(targetLayerObject)->GetName().AsU8String()
-                : std::string("<not-layer>"),
-            resolveNativeLayer(targetLayerObject)
-                ? static_cast<int>(
-                      resolveNativeLayer(targetLayerObject)->GetType())
-                : -1,
-            resolveNativeLayer(targetLayerObject)
-                ? static_cast<int>(
-                      resolveNativeLayer(targetLayerObject)->GetFace())
-                : -1,
-            resolveNativeLayer(targetLayerObject)
-                ? static_cast<int>(
-                      resolveNativeLayer(targetLayerObject)->GetCount())
-                : -1,
-            resolveNativeLayer(targetLayerObject)
-                ? static_cast<const void *>(
-                      resolveNativeLayer(targetLayerObject)->GetParent())
-                : nullptr,
-            resolveNativeLayer(targetLayerObject) &&
-                    resolveNativeLayer(targetLayerObject)->GetParent()
-                ? static_cast<int>(resolveNativeLayer(targetLayerObject)
-                                       ->GetParent()
-                                       ->GetType())
-                : -1,
-            resolvePrivateMotionGLLNativeLike_0x6DE24C(renderTarget)
-                ? static_cast<int>(
-                      resolvePrivateMotionGLLNativeLike_0x6DE24C(renderTarget)
-                          ->GetType())
-                : -1,
-            resolvePrivateMotionGLLNativeLike_0x6DE24C(renderTarget)
-                ? static_cast<int>(
-                      resolvePrivateMotionGLLNativeLike_0x6DE24C(renderTarget)
-                          ->GetFace())
-                : -1,
-            resolvePrivateMotionGLLNativeLike_0x6DE24C(renderTarget)
-                ? static_cast<const void *>(
-                      resolvePrivateMotionGLLNativeLike_0x6DE24C(renderTarget)
-                          ->GetParent())
-                : nullptr,
-            resolvePrivateMotionGLLNativeLike_0x6DE24C(renderTarget) &&
-                    resolvePrivateMotionGLLNativeLike_0x6DE24C(renderTarget)
-                        ->GetParent()
-                ? static_cast<int>(
-                      resolvePrivateMotionGLLNativeLike_0x6DE24C(renderTarget)
-                          ->GetParent()
-                          ->GetType())
-                : -1);
 
         prepareRenderItems();
         applyPreparedRenderItemTranslateOffsets();
@@ -1673,8 +1464,7 @@ namespace motion {
         {
             int stencilRefs = 0;
             if(!_preview) {
-                stencilRefs = assignStencilRefsLike_0x6ADFBC(
-                    _runtime->preparedRenderItems);
+                stencilRefs = assignStencilRefs(_runtime->preparedRenderItems);
             }
             const bool stencilCapability =
                 MotionStencilCapability(TVPGetRenderManager());
@@ -1684,47 +1474,19 @@ namespace motion {
                 static_cast<unsigned>(canvasHeight));
         }
 
-
         if(accurateSla) {
-            if(!renderAccurateSlaLike_0x6C9CA8(sla, slaObject,
-                                               targetLayerObject, canvasWidth,
-                                               canvasHeight)) {
-                detail::logoChainTraceSummary(
-                    motionPath, "renderToSeparateLayerAdaptor",
-                    _clampedEvalTime, "fail=renderAccurateSlaLike_0x6C9CA8");
+            if(!renderAccurateSla(sla, slaObject, targetLayerObject,
+                                  canvasWidth, canvasHeight)) {
                 return false;
             }
-            detail::logoChainTraceLogf(
-                motionPath, "sla.accurate.begin", "0x6C9CA8", _clampedEvalTime,
-                "target={} canvas={}x{}",
-                static_cast<const void *>(targetLayerObject), canvasWidth,
-                canvasHeight);
             updateAccurateSLAAfterDraw(targetLayerObject);
-            detail::logoChainTraceLogf(
-                motionPath, "sla.accurate.end", "0x6CE938", _clampedEvalTime,
-                "target={}", static_cast<const void *>(targetLayerObject));
         } else if(!renderMotionFrameToTarget(renderTarget, canvasWidth,
-                                             canvasHeight, "0x6DE738")) {
-            detail::logoChainTraceSummary(
-                motionPath, "renderToSeparateLayerAdaptor", _clampedEvalTime,
-                "fail=renderMotionFrameToTarget");
+                                             canvasHeight)) {
             return false;
         } else if(auto *renderLayer =
-                      resolvePrivateMotionGLLNativeLike_0x6DE24C(
-                          renderTarget)) {
+                      resolvePrivateMotionGLLNative(renderTarget)) {
             renderLayer->Update(false);
-            detail::logoChainTraceLogf(
-                motionPath, "sla.updateRect", "0x800F4C", _clampedEvalTime,
-                "renderTarget.Update(false) size={}x{} ownerLayer={}",
-                renderLayer->GetWidth(), renderLayer->GetHeight(),
-                static_cast<const void *>(ownerLayer));
         } else {
-            detail::logoChainTraceCheck(
-                motionPath, "sla.updateRect", "0x800F4C", _clampedEvalTime,
-                "renderTarget should expose a native layer for Update(false)",
-                "renderTarget native layer missing", false,
-                "Player_RenderMotionFrame finished but SLA target lacked a "
-                "native layer");
         }
 
         iTJSDispatch2 *lastCanvasObject =
@@ -1780,19 +1542,13 @@ namespace motion {
             }
         }
         _runtime->lastCanvas = tTJSVariant(lastCanvasObject, lastCanvasObject);
-        detail::logoChainTraceSummary(
-            motionPath, "renderToSeparateLayerAdaptor", _clampedEvalTime,
-            accurateSla ? "accurate=1" : "accurate=0");
         return true;
     }
 
-    bool Player::updateLayerAfterDrawLike_0x6CE7D8(tTJSVariant *target) {
+    bool Player::updateTargetAfterDraw(tTJSVariant *target) {
         if(!_needsInternalAssignImages) {
             return true;
         }
-        const auto motionPath = _runtime && _runtime->activeMotion
-            ? _runtime->activeMotion->path
-            : std::string{};
 
         _needsInternalAssignImages = false;
         if(!target || !_runtime) {
@@ -1814,18 +1570,8 @@ namespace motion {
             const bool ok = TJS_SUCCEEDED(renderLayerObject->FuncCall(
                 0, TJS_W("assignImages"), nullptr, nullptr, 1, args,
                 renderLayerObject));
-            detail::logoChainTraceCheck(
-                motionPath, "post.assignImages", "0x6CE7D8", _clampedEvalTime,
-                "internal render layer assignImages(original target variant)",
-                ok ? "assignImages(target)" : "assignImages(failed)", ok,
-                "sub_6CE7D8 failed to assign internal render layer to target");
             return ok;
         } catch(...) {
-            detail::logoChainTraceCheck(
-                motionPath, "post.assignImages", "0x6CE7D8", _clampedEvalTime,
-                "internal render layer assignImages(original target variant)",
-                "assignImages(threw)", false,
-                "sub_6CE7D8 threw while assigning internal render layer");
             return false;
         }
     }
@@ -1835,21 +1581,15 @@ namespace motion {
             return !_needsInternalAssignImages;
         }
         tTJSVariant target(targetLayerObject, targetLayerObject);
-        return updateLayerAfterDrawLike_0x6CE7D8(&target);
+        return updateTargetAfterDraw(&target);
     }
 
     bool Player::updateAccurateSLAAfterDraw(iTJSDispatch2 *targetLayerObject) {
         if(!targetLayerObject) {
             return false;
         }
-        const auto motionPath = _runtime && _runtime->activeMotion
-            ? _runtime->activeMotion->path
-            : std::string{};
 
         if(!_needsInternalAssignImages) {
-            detail::logoChainTraceLogf(motionPath, "post.sla.accurate",
-                                       "0x6CE938", _clampedEvalTime,
-                                       "needsInternalAssignImages=0");
             return true;
         }
 
@@ -1857,17 +1597,12 @@ namespace motion {
         int canvasHeight = 0;
         if(!queryLayerCanvasSize(targetLayerObject, canvasWidth,
                                  canvasHeight)) {
-            detail::logoChainTraceCheck(
-                motionPath, "post.sla.accurate", "0x6CE938", _clampedEvalTime,
-                "target layer width/height should be readable before piledCopy",
-                "target-size=0", false,
-                "sub_6CE938 failed to query target Layer width/height");
             return false;
         }
 
         tTJSVariant ownerStorage;
-        iTJSDispatch2 *layerTreeOwner = resolveLayerWindowObjectLike_0x6CE19C(
-            targetLayerObject, ownerStorage);
+        iTJSDispatch2 *layerTreeOwner =
+            resolveLayerWindowObject(targetLayerObject, ownerStorage);
         if(!layerTreeOwner) {
             layerTreeOwner = resolveMainWindowOwnerObject();
         }
@@ -1876,33 +1611,16 @@ namespace motion {
             _runtime->internalRenderLayer, layerTreeOwner, targetLayerObject,
             static_cast<tTVPLayerType>(ltAlpha), false);
         if(!internalLayerObject ||
-           !setLayerSizeLike_0x6CE19C(internalLayerObject, canvasWidth,
-                                      canvasHeight)) {
-            detail::logoChainTraceCheck(
-                motionPath, "post.sla.accurate", "0x6CE19C/0x6CE938",
-                _clampedEvalTime,
-                "player+696 internal Layer should exist and match target size",
-                "internal-layer-setup-failed", false,
-                "sub_6CE19C failed to create/size the internal render layer");
+           !setLayerSize(internalLayerObject, canvasWidth, canvasHeight)) {
             return false;
         }
 
         try {
-            const bool ok = piledCopyLayerLike_0x6CE938(
-                internalLayerObject, targetLayerObject, canvasWidth,
-                canvasHeight);
-            detail::logoChainTraceCheck(
-                motionPath, "post.sla.accurate", "0x6CE938", _clampedEvalTime,
-                fmt::format("internalLayer.piledCopy(0,0,target,0,0,{},{})",
-                            canvasWidth, canvasHeight),
-                ok ? "piledCopy" : "piledCopy-failed", ok,
-                "sub_6CE938 accurate SLA post-copy diverged");
+            const bool ok =
+                piledCopyLayer(internalLayerObject, targetLayerObject,
+                               canvasWidth, canvasHeight);
             return ok;
         } catch(...) {
-            detail::logoChainTraceCheck(
-                motionPath, "post.sla.accurate", "0x6CE938", _clampedEvalTime,
-                "internalLayer.piledCopy should not throw", "piledCopy-threw",
-                false, "sub_6CE938 threw while copying target into player+696");
             return false;
         }
     }

@@ -34,11 +34,10 @@ namespace motion {
         }
 
         auto *obj = new D3DAdaptor();
-        obj->initializeLike_0x6ADB10(*param[0],
-                                     static_cast<int>(param[1]->AsInteger()),
-                                     static_cast<int>(param[2]->AsInteger()),
-                                     static_cast<int>(param[3]->AsInteger()),
-                                     static_cast<int>(param[4]->AsInteger()));
+        obj->initialize(*param[0], static_cast<int>(param[1]->AsInteger()),
+                        static_cast<int>(param[2]->AsInteger()),
+                        static_cast<int>(param[3]->AsInteger()),
+                        static_cast<int>(param[4]->AsInteger()));
         G_PluginLog.warn("D3DAdaptor::factory OK, w={} h={} center=({}, {})",
                          obj->_width, obj->_height, obj->_centerX,
                          obj->_centerY);
@@ -121,7 +120,7 @@ namespace motion {
         if(!dst || dstPitch <= 0)
             return TJS_S_OK;
 
-        copyTargetTextureRowsForCaptureLike_0x6AD92C(dst, dstPitch);
+        copyTargetTextureRowsForCapture(dst, dstPitch);
 
         // G8：捕获是"直写 CPU 像素"。顺序固定：
         //   capture → 纹理侧 CPU 权威（NotifyCpuDirectWrite 等价）→ Layer/合成
@@ -184,9 +183,8 @@ namespace motion {
                          tRenderTexRectArray());
     }
 
-    bool
-    D3DAdaptor::copyTargetTextureRowsForCaptureLike_0x6AD92C(std::uint8_t *dst,
-                                                             tjs_int dstPitch) {
+    bool D3DAdaptor::copyTargetTextureRowsForCapture(std::uint8_t *dst,
+                                                     tjs_int dstPitch) {
         if(!dst || dstPitch <= 0 || _width <= 0 || _height <= 0) {
             return false;
         }
@@ -223,9 +221,8 @@ namespace motion {
         return true;
     }
 
-    void D3DAdaptor::initializeLike_0x6ADB10(const tTJSVariant &window,
-                                             int width, int height, int centerX,
-                                             int centerY) {
+    void D3DAdaptor::initialize(const tTJSVariant &window, int width,
+                                int height, int centerX, int centerY) {
         _window = window;
         _width = width;
         _height = height;

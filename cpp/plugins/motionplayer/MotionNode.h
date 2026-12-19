@@ -123,42 +123,44 @@ namespace motion::detail {
         std::vector<float> meshBpControlPoints;
         // 精确 sdl3 曲面链求值结果（emote 节点每帧由
         // updateEmoteSurfaceGeometry 填充，绘制/物理锚点共用）。
-        bool sdl3MeshActive = false;
-        bool sdl3GeometryValid = false;
+        bool surfaceMeshActive = false;
+        bool surfaceGeometryValid = false;
         std::vector<std::string> stencilCompositeMaskLayerList;
         // sdl3 maskTarget 语义：本节点祖先 type12 引用的蒙版节点
         // (runtime 指针, nodeIndex)。每帧由 updateEmoteSurfaceGeometry 重算。
-        std::vector<std::pair<const void *, int>> sdl3MaskRefs;
+        std::vector<std::pair<const void *, int>> surfaceMaskRefs;
         // sdl3 shape/icon 命中网格（local pixel 坐标；shape 节点由
         // updateEmoteSurfaceGeometry 生成，图标复用
         // meshControlPoints/vertices）。
-        bool sdl3ShapeValid = false;
-        int sdl3ShapeType = 2;
-        std::vector<float> sdl3ShapePoints;
-        std::vector<std::uint32_t> sdl3ShapeIndices;
-        double sdl3AnchorX = 0.0;
-        double sdl3AnchorY = 0.0;
+        bool surfaceShapeValid = false;
+        int surfaceShapeType = 2;
+        std::vector<float> surfaceShapePoints;
+        std::vector<std::uint32_t> surfaceShapeIndices;
+        bool surfaceShapeCacheValid = false;
+        std::uint64_t surfaceShapeCacheSignature = 0;
+        double surfaceAnchorX = 0.0;
+        double surfaceAnchorY = 0.0;
         // Last owned-icon surface mesh result. Later phases overwrite
         // meshControlPoints/vertices each frame, so the cache owns a copy and
         // restores it only when the complete chain state is bit-identical.
-        bool sdl3MeshCacheValid = false;
-        std::uint64_t sdl3MeshCacheSignature = 0;
-        int sdl3MeshCacheDivision = -1;
-        bool sdl3MeshCacheActive = false;
-        int sdl3MeshCacheDivX = 0;
-        int sdl3MeshCacheDivY = 0;
-        std::array<float, 8> sdl3MeshCacheVertices{};
-        std::vector<float> sdl3MeshCachePoints;
+        bool surfaceMeshCacheValid = false;
+        std::uint64_t surfaceMeshCacheSignature = 0;
+        int surfaceMeshCacheDivision = -1;
+        bool surfaceMeshCacheActive = false;
+        int surfaceMeshCacheDivX = 0;
+        int surfaceMeshCacheDivY = 0;
+        std::array<float, 8> surfaceMeshCacheVertices{};
+        std::vector<float> surfaceMeshCachePoints;
         // Parsed "blank/w:h:ox:oy" surface rectangle, cached by source text.
         // Frame interpolation can rewrite the active source, so equality of
         // the original string is the invalidation key.
-        mutable std::string sdl3BlankRectKey;
-        mutable bool sdl3BlankRectValid = false;
-        mutable bool sdl3BlankRectCached = false;
-        mutable float sdl3BlankRectWidth = 0.0f;
-        mutable float sdl3BlankRectHeight = 0.0f;
-        mutable float sdl3BlankRectOriginX = 0.0f;
-        mutable float sdl3BlankRectOriginY = 0.0f;
+        mutable std::string surfaceBlankRectKey;
+        mutable bool surfaceBlankRectValid = false;
+        mutable bool surfaceBlankRectCached = false;
+        mutable float surfaceBlankRectWidth = 0.0f;
+        mutable float surfaceBlankRectHeight = 0.0f;
+        mutable float surfaceBlankRectOriginX = 0.0f;
+        mutable float surfaceBlankRectOriginY = 0.0f;
 
         // emoteEdit PSB dict reference (node+1980, sub_6B3C78 at 0x6B3D48)
         std::shared_ptr<const PSB::PSBDictionary> emoteEditDict;

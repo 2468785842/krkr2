@@ -10,9 +10,9 @@
 using namespace motion::internal;
 
 namespace {
-    bool pointInSdl3Mesh(const std::vector<float> &points,
-                         const std::vector<std::uint32_t> &indices, double x,
-                         double y) {
+    bool pointInSurfaceMesh(const std::vector<float> &points,
+                            const std::vector<std::uint32_t> &indices, double x,
+                            double y) {
         if(!std::isfinite(x) || !std::isfinite(y)) {
             return false;
         }
@@ -54,9 +54,9 @@ namespace {
 
     bool hitTestMotionNodeShape(const motion::detail::MotionNode &node,
                                 double x, double y) {
-        if(node.sdl3ShapeValid) {
-            return pointInSdl3Mesh(node.sdl3ShapePoints, node.sdl3ShapeIndices,
-                                   x, y);
+        if(node.surfaceShapeValid) {
+            return pointInSurfaceMesh(node.surfaceShapePoints,
+                                      node.surfaceShapeIndices, x, y);
         }
         motion::detail::HitData hit{};
         hit.type = node.shapeGeomType;

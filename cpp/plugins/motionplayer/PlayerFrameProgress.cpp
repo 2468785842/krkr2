@@ -1,6 +1,7 @@
 // PlayerFrameProgress.cpp — frameProgress timeline/control stepping
 // Split from PlayerRender.cpp for maintainability.
 //
+#include "FrameDiagnostics.h"
 #include "MotionStateDump.h"
 #include "PlayerInternal.h"
 #include "ncbind.hpp"
@@ -10,8 +11,7 @@ using namespace motion::internal;
 namespace {
 
     template <typename AnimatorState>
-    bool stepQueuedAnimatorLike_0x67D01C(AnimatorState &state, double dt,
-                                         double &outValue) {
+    bool stepQueuedAnimator(AnimatorState &state, double dt, double &outValue) {
         double remaining = std::max(dt, 0.0);
 
         while(remaining > 0.0) {
@@ -65,7 +65,7 @@ namespace {
         return state.active || !state.queue.empty();
     }
 
-    double timelineBlendEaseWeightLike_0x6735AC(double ease) {
+    double timelineBlendEaseWeight(double ease) {
         if(ease == 0.0) {
             return 1.0;
         }
@@ -97,9 +97,10 @@ namespace {
 
 namespace motion {
 
-    void Player::scheduleTimelineControlAnimatorLike_0x671A50(
-        detail::TimelineState &state, size_t trackIndex, float value,
-        double transition, double easeWeight) {
+    void Player::scheduleTimelineControlAnimator(detail::TimelineState &state,
+                                                 size_t trackIndex, float value,
+                                                 double transition,
+                                                 double easeWeight) {
         if(trackIndex >= state.controlTrackAnimators.size()) {
             state.controlTrackAnimators.resize(trackIndex + 1);
         }
@@ -134,9 +135,9 @@ namespace motion {
         }
     }
 
-    void Player::setTimelineBlendLike_0x6735AC(const std::string &label,
-                                               bool autoStop, double value,
-                                               double transition, double ease) {
+    void Player::setTimelineBlend(const std::string &label, bool autoStop,
+                                  double value, double transition,
+                                  double ease) {
         if(!_runtime || label.empty()) {
             return;
         }
@@ -159,7 +160,7 @@ namespace motion {
         }
         const float targetValue = static_cast<float>(value);
         const float easeWeight =
-            static_cast<float>(timelineBlendEaseWeightLike_0x6735AC(ease));
+            static_cast<float>(timelineBlendEaseWeight(ease));
 
         if(transition <= 0.0) {
             state.blendAnimator.queue.clear();
@@ -195,9 +196,8 @@ namespace motion {
             it != _variableAnimators.end();) {
             auto &state = it->second;
             double value = state.currentValue;
-            const bool active =
-                stepQueuedAnimatorLike_0x67D01C(state, frames, value);
-            writeEvalResultValueLike_0x6C4668(it->first, value);
+            const bool active = stepQueuedAnimator(state, frames, value);
+            writeEvalResultValue(it->first, value);
             _emoteDirty = true;
             if(active) {
                 ++it;
@@ -207,7 +207,7 @@ namespace motion {
         }
     }
 
-    void Player::stepTimelineControlAnimatorsLike_0x67D01C(double dt) {
+    void Player::stepTimelineControlAnimators(double dt) {
         for(const auto &label : _runtime->playingTimelineLabels) {
             const auto timelineIt = _runtime->timelines.find(label);
             if(timelineIt == _runtime->timelines.end()) {
@@ -221,7 +221,7 @@ namespace motion {
                     trackIndex < state.controlTrackValues.size()
                     ? static_cast<double>(state.controlTrackValues[trackIndex])
                     : 0.0;
-                const bool stillAnimating = stepQueuedAnimatorLike_0x67D01C(
+                const bool stillAnimating = stepQueuedAnimator(
                     state.controlTrackAnimators[trackIndex], dt, steppedValue);
                 if(trackIndex >= state.controlTrackValues.size()) {
                     state.controlTrackValues.resize(trackIndex + 1, 0.0f);
@@ -235,7 +235,7 @@ namespace motion {
         }
     }
 
-    void Player::stepTimelineBlendAnimatorsLike_0x67D01C(double dt) {
+    void Player::stepTimelineBlendAnimators(double dt) {
         for(const auto &label : _runtime->playingTimelineLabels) {
             const auto timelineIt = _runtime->timelines.find(label);
             if(timelineIt == _runtime->timelines.end()) {
@@ -244,8 +244,8 @@ namespace motion {
 
             auto &state = timelineIt->second;
             double steppedBlend = state.blendRatio;
-            const bool stillAnimating = stepQueuedAnimatorLike_0x67D01C(
-                state.blendAnimator, dt, steppedBlend);
+            const bool stillAnimating =
+                stepQueuedAnimator(state.blendAnimator, dt, steppedBlend);
             state.blendRatio = steppedBlend;
             if(stillAnimating) {
                 _emoteDirty = true;
@@ -253,7 +253,7 @@ namespace motion {
         }
     }
 
-    void Player::refreshFixedControllerEvalOutputsLike_0x67D01C() {
+    void Player::refreshFixedControllerEvalOutputs() {
         const auto *activeMotion = _runtime->activeMotion.get();
         if(!activeMotion) {
             return;
@@ -265,15 +265,13 @@ namespace motion {
             }
 
             double value = 0.0;
-            const auto *bucket =
-                controllerAnimatorBucketLike_0x671228(binding.type);
+            const auto *bucket = controllerAnimatorBucket(binding.type);
             if(bucket != nullptr) {
                 if(const auto it = bucket->find(binding.label);
                    it != bucket->end()) {
                     value = static_cast<double>(it->second.currentValue);
                 } else if(const auto *state =
-                              findControllerAnimatorStateLike_0x671228(
-                                  binding.label)) {
+                              findControllerAnimatorState(binding.label)) {
                     value = static_cast<double>(state->currentValue);
                 } else if(const auto it = _variableValues.find(binding.label);
                           it != _variableValues.end()) {
@@ -288,11 +286,11 @@ namespace motion {
                 value = getVariable(detail::widen(binding.label));
             }
 
-            writeEvalResultValueLike_0x6C4668(binding.label, value);
+            writeEvalResultValue(binding.label, value);
         }
     }
 
-    void Player::applyClampControlsLike_0x67C8A8() {
+    void Player::applyClampControls() {
         const auto *activeMotion = _runtime->activeMotion.get();
         if(!activeMotion) {
             return;
@@ -367,17 +365,17 @@ namespace motion {
             double lrFinal = binding.minValue + range * (lrNorm + 1.0) * 0.5;
             const double udFinal =
                 binding.minValue + range * (udNorm + 1.0) * 0.5;
-            if(shouldMirrorEvalLabelLike_0x67C6B0(binding.varLr)) {
+            if(shouldMirrorEvalLabel(binding.varLr)) {
                 lrFinal = -lrFinal;
             }
             // Derived controls stay in the control lane; the base variables
             // must keep whatever the script set.
-            writeEvalOutputValueLike_0x6C4668(binding.varLr, lrFinal);
-            writeEvalOutputValueLike_0x6C4668(binding.varUd, udFinal);
+            writeEvalOutputValue(binding.varLr, lrFinal);
+            writeEvalOutputValue(binding.varUd, udFinal);
         }
     }
 
-    void Player::applyEvalResultPostProcessLike_0x67CC9C() {
+    void Player::applyEvalResultPostProcess() {
         const auto *activeMotion =
             _runtime ? _runtime->activeMotion.get() : nullptr;
         // Seed with the value produced earlier this frame (script setVariable,
@@ -504,13 +502,13 @@ namespace motion {
 
         for(const auto &[label, outputValue] : outputs) {
             double value = outputValue;
-            if(shouldMirrorEvalLabelLike_0x67C6B0(label)) {
+            if(shouldMirrorEvalLabel(label)) {
                 value = -value;
             }
-            writeEvalOutputValueLike_0x6C4668(label, value);
+            writeEvalOutputValue(label, value);
         }
 
-        applyClampControlsLike_0x67C8A8();
+        applyClampControls();
 
         // mouthControl talkLabel：face_talk 变化时同步到 talk 变量（口型）
         if(activeMotion) {
@@ -530,15 +528,14 @@ namespace motion {
                     activeMotion->fixedControllerOutputs) {
                     if(binding.type == 6 && binding.role == "talkLabel" &&
                        !binding.label.empty()) {
-                        writeEvalResultValueLike_0x6C4668(binding.label,
-                                                          faceTalk);
+                        writeEvalResultValue(binding.label, faceTalk);
                     }
                 }
             }
         }
     }
 
-    void Player::preProgressPlayingTimelinesLike_0x671764(
+    void Player::preProgressPlayingTimelines(
         double dt, std::unordered_map<std::string, double> *prevTimes) {
         if(dt <= 0.0) {
             return;
@@ -618,9 +615,8 @@ namespace motion {
                     if(state.blendAnimator.active ||
                        !state.blendAnimator.queue.empty()) {
                         double steppedBlend = state.blendRatio;
-                        const bool blendAnimating =
-                            stepQueuedAnimatorLike_0x67D01C(
-                                state.blendAnimator, routeDt, steppedBlend);
+                        const bool blendAnimating = stepQueuedAnimator(
+                            state.blendAnimator, routeDt, steppedBlend);
                         state.blendRatio = steppedBlend;
                         if(blendAnimating) {
                             _emoteDirty = true;
@@ -647,10 +643,9 @@ namespace motion {
 
                         double steppedValue = static_cast<double>(
                             state.controlTrackValues[trackIndex]);
-                        const bool trackAnimating =
-                            stepQueuedAnimatorLike_0x67D01C(
-                                state.controlTrackAnimators[trackIndex],
-                                routeDt, steppedValue);
+                        const bool trackAnimating = stepQueuedAnimator(
+                            state.controlTrackAnimators[trackIndex], routeDt,
+                            steppedValue);
                         state.controlTrackValues[trackIndex] =
                             static_cast<float>(steppedValue);
                         if(trackAnimating) {
@@ -667,13 +662,13 @@ namespace motion {
 
                 if(!state.controlInitialized ||
                    state.controlFrameCursor.size() != binding->tracks.size()) {
-                    resetTimelineControlStateLike_0x671A50(
-                        state, *binding, std::max(state.currentTime, 0.0));
+                    resetTimelineControlState(state, *binding,
+                                              std::max(state.currentTime, 0.0));
                 }
 
                 if(loopBegin < 0.0) {
-                    applyTimelineControlWindowLike_0x669E1C(
-                        state, *binding, state.currentTime + dt, true);
+                    applyTimelineControlWindow(state, *binding,
+                                               state.currentTime + dt, true);
                     stepInternalRoute(dt);
 
                     const bool blendAnimatorPending =
@@ -696,19 +691,18 @@ namespace motion {
                             // applyTimelineControlWindow sets currentTime to
                             // loopEnd; without wrapping, remaining never drops.
                             state.currentTime = loopBegin;
-                            resetTimelineControlStateLike_0x671A50(
-                                state, *binding, loopBegin);
+                            resetTimelineControlState(state, *binding,
+                                                      loopBegin);
                             remaining -= std::min(remaining, 1.0);
                             continue;
                         }
-                        applyTimelineControlWindowLike_0x669E1C(state, *binding,
-                                                                loopEnd, false);
+                        applyTimelineControlWindow(state, *binding, loopEnd,
+                                                   false);
                         remaining -= segment;
                         state.currentTime = loopBegin;
-                        resetTimelineControlStateLike_0x671A50(state, *binding,
-                                                               loopBegin);
+                        resetTimelineControlState(state, *binding, loopBegin);
                     }
-                    applyTimelineControlWindowLike_0x669E1C(
+                    applyTimelineControlWindow(
                         state, *binding, state.currentTime + remaining, true);
                     stepInternalRoute(remaining);
 
@@ -720,8 +714,8 @@ namespace motion {
                         keepPlaying = false;
                     }
                 } else {
-                    applyTimelineControlWindowLike_0x669E1C(
-                        state, *binding, state.currentTime + dt, true);
+                    applyTimelineControlWindow(state, *binding,
+                                               state.currentTime + dt, true);
                     stepInternalRoute(dt);
 
                     const bool blendAnimatorPending =
@@ -757,7 +751,7 @@ namespace motion {
         _runtime->playingTimelineLabels.resize(writeIndex);
     }
 
-    void Player::resetTimelineControlStateLike_0x671A50(
+    void Player::resetTimelineControlState(
         detail::TimelineState &state,
         const detail::TimelineControlBinding &binding, double time) {
         state.controlFrameCursor.assign(binding.tracks.size(), -1);
@@ -809,20 +803,19 @@ namespace motion {
                 // Both main and difference channels are sampled per frame into
                 // the control values; the base variables are never touched by
                 // timeline playback (retail updateTimelineControl).
-                scheduleTimelineControlAnimatorLike_0x671A50(
-                    state, trackIndex, frame.value, transition,
-                    frame.easingWeight);
+                scheduleTimelineControlAnimator(state, trackIndex, frame.value,
+                                                transition, frame.easingWeight);
             } else {
-                setVariableResolvedWeightLike_0x671228(
-                    track.label, static_cast<double>(frame.value), transition,
-                    frame.easingWeight);
+                setVariableResolvedWeight(track.label,
+                                          static_cast<double>(frame.value),
+                                          transition, frame.easingWeight);
             }
         }
         state.controlInitialized = true;
         state.controlLastAppliedTime = time;
     }
 
-    void Player::applyTimelineControlWindowLike_0x669E1C(
+    void Player::applyTimelineControlWindow(
         detail::TimelineState &state,
         const detail::TimelineControlBinding &binding, double targetTime,
         bool inclusiveEnd) {
@@ -867,11 +860,11 @@ namespace motion {
                     const double transition =
                         std::max(followingFrame.time - targetTime - 1.0, 0.0);
                     if(!track.instantVariable) {
-                        scheduleTimelineControlAnimatorLike_0x671A50(
+                        scheduleTimelineControlAnimator(
                             state, trackIndex, nextFrame.value, transition,
                             nextFrame.easingWeight);
                     } else {
-                        setVariableResolvedWeightLike_0x671228(
+                        setVariableResolvedWeight(
                             track.label, static_cast<double>(nextFrame.value),
                             transition, nextFrame.easingWeight);
                     }
@@ -887,7 +880,7 @@ namespace motion {
         state.controlLastAppliedTime = targetTime;
     }
 
-    void Player::applyTimelineControlFrameCrossingLike_0x67CD20(
+    void Player::applyTimelineControlFrameCrossing(
         const std::unordered_map<std::string, double> &prevTimes) {
         const auto *activeMotion = _runtime->activeMotion.get();
         if(!activeMotion) {
@@ -914,8 +907,8 @@ namespace motion {
             if(rewound) {
                 // Aligned to sub_671A50: re-seek per-track cursors using the
                 // timeline time before the current crossing scan.
-                resetTimelineControlStateLike_0x671A50(state, binding,
-                                                       std::max(prevTime, 0.0));
+                resetTimelineControlState(state, binding,
+                                          std::max(prevTime, 0.0));
             }
 
             for(size_t trackIndex = 0; trackIndex < binding.tracks.size();
@@ -934,11 +927,11 @@ namespace motion {
                     const auto &frame = track.frames[nextIndex];
                     if(!frame.isTypeZero) {
                         if(track.instantVariable) {
-                            setVariableResolvedWeightLike_0x671228(
+                            setVariableResolvedWeight(
                                 track.label, static_cast<double>(frame.value),
                                 frame.time, frame.easingWeight);
                         } else {
-                            scheduleTimelineControlAnimatorLike_0x671A50(
+                            scheduleTimelineControlAnimator(
                                 state, trackIndex, frame.value, frame.time,
                                 frame.easingWeight);
                         }
@@ -988,7 +981,7 @@ namespace motion {
             if(!changed) {
                 continue;
             }
-            writeEvalOutputValueLike_0x6C4668(binding.label, value);
+            writeEvalOutputValue(binding.label, value);
             _emoteDirty = true;
         }
     }
@@ -1140,12 +1133,12 @@ namespace motion {
                 double ax = node.accumulated.posX;
                 double ay = node.accumulated.posY;
                 const auto &v = node.vertices;
-                if(node.sdl3GeometryValid) {
+                if(node.surfaceGeometryValid) {
                     // 精确 sdl3 物理采样：evaluateSurfaceChain(chain,0.5,0.5)
                     // 的模型空间中心（根节点按 1/modelScale 归一化，不受展示
                     // 用 setScale 缩放影响）。
-                    ax = node.sdl3AnchorX;
-                    ay = node.sdl3AnchorY;
+                    ax = node.surfaceAnchorX;
+                    ay = node.surfaceAnchorY;
                 } else if(v[0] != 0.0f || v[1] != 0.0f || v[2] != 0.0f ||
                           v[3] != 0.0f || node.accumulated.m11 != 0.0) {
                     ax =
@@ -1153,7 +1146,7 @@ namespace motion {
                     ay =
                         (static_cast<double>(v[1]) + v[3] + v[5] + v[7]) * 0.25;
                 }
-                if(!node.sdl3GeometryValid && node.meshType == 1 &&
+                if(!node.surfaceGeometryValid && node.meshType == 1 &&
                    node.meshDivX >= 2 && node.meshDivY >= 2 &&
                    node.meshControlPoints.size() >=
                        static_cast<size_t>(node.meshDivX * node.meshDivY * 2)) {
@@ -1209,7 +1202,7 @@ namespace motion {
             }
             // krkrsdl3 updatePhysics 只写 controlVariables；摆动输出不能
             // 写回 base，否则下一帧 timeline 混合/脚本 getVariable 会累积漂移。
-            writeEvalOutputValueLike_0x6C4668(label, value);
+            writeEvalOutputValue(label, value);
             _emoteDirty = true;
         });
     }
@@ -1243,7 +1236,7 @@ namespace motion {
         _rotTween.duration = 0.0;
         if(detail::isEmoteLikeMotion(*_runtime)) {
             for(const auto &[label, state] : _variableAnimators) {
-                writeEvalResultValueLike_0x6C4668(label, state.targetValue);
+                writeEvalResultValue(label, state.targetValue);
             }
             _variableAnimators.clear();
             for(const auto &label : _runtime->playingTimelineLabels) {
@@ -1255,12 +1248,20 @@ namespace motion {
                     state.blendRatio = state.controlBlend.to;
                 }
             }
-            progressEmoteLike_sdl3(0.0, nullptr);
+            advanceEmoteFrame(0.0, nullptr);
         }
         _emoteDirty = true;
     }
 
     void Player::frameProgress(double dt) {
+        if(auto *stats = krkr::frame_stats::current) {
+            ++stats->frameProgress;
+            if(_parentPlayer) {
+                ++stats->childProgress;
+                if(dt == 0.0)
+                    ++stats->zeroChildProgress;
+            }
+        }
         if(_stopped) {
             return;
         }
@@ -1292,7 +1293,7 @@ namespace motion {
         // Aligned to Player_preProgress (0x671764): timeline advancement
         // happens before controller stepping inside Player_progress.
         std::unordered_map<std::string, double> prevTimes;
-        preProgressPlayingTimelinesLike_0x671764(actualDelta, &prevTimes);
+        preProgressPlayingTimelines(actualDelta, &prevTimes);
         if(actualDelta > 0.0) {
             stepEmoteVariableAnimators(actualDelta);
         }
@@ -1302,9 +1303,9 @@ namespace motion {
                                                  double controllerDt) {
             for(auto &[label, state] : bucket) {
                 double steppedValue = state.currentValue;
-                const bool stillAnimating = stepQueuedAnimatorLike_0x67D01C(
-                    state, controllerDt, steppedValue);
-                writeEvalResultValueLike_0x6C4668(label, steppedValue);
+                const bool stillAnimating =
+                    stepQueuedAnimator(state, controllerDt, steppedValue);
+                writeEvalResultValue(label, steppedValue);
                 if(stillAnimating) {
                     _emoteDirty = true;
                 }
@@ -1319,11 +1320,11 @@ namespace motion {
             stepControllerBucket(_type6ControllerAnimators, controllerDt);
             stepControllerBucket(_type8ControllerAnimators, controllerDt);
             stepControllerBucket(_type7ControllerAnimators, controllerDt);
-            refreshFixedControllerEvalOutputsLike_0x67D01C();
+            refreshFixedControllerEvalOutputs();
             remainingControllerStep -= controllerDt;
         }
 
-        applyEvalResultPostProcessLike_0x67CC9C();
+        applyEvalResultPostProcess();
 
         // Reference order: controllers advance first, then updateEyeControl
         // rewrites the eye variables the layers read later in this frame.
@@ -1357,7 +1358,6 @@ namespace motion {
         _syncActive = _syncWaiting && _allplaying;
     }
 
-
     void Player::dispatchPendingMotionEvents(iTJSDispatch2 *objthis) {
         if(!_runtime || _runtime->pendingEvents.empty() || !objthis) {
             return;
@@ -1380,8 +1380,7 @@ namespace motion {
         _runtime->pendingEvents.clear();
     }
 
-    void Player::progressEmoteLike_sdl3(double deltaMs,
-                                        iTJSDispatch2 *objthis) {
+    void Player::advanceEmoteFrame(double deltaMs, iTJSDispatch2 *objthis) {
         ensureMotionLoaded();
         if(!_runtime || _stopped) {
             return;
@@ -1418,7 +1417,7 @@ namespace motion {
                     _clipPlaying = false;
                 }
             }
-            preProgressPlayingTimelinesLike_0x671764(dtFrames, nullptr);
+            preProgressPlayingTimelines(dtFrames, nullptr);
 
             stepEmoteVariableAnimators(dtFrames);
 
@@ -1431,9 +1430,9 @@ namespace motion {
                                                      double controllerDt) {
                 for(auto &[label, state] : bucket) {
                     double steppedValue = state.currentValue;
-                    const bool stillAnimating = stepQueuedAnimatorLike_0x67D01C(
-                        state, controllerDt, steppedValue);
-                    writeEvalResultValueLike_0x6C4668(label, steppedValue);
+                    const bool stillAnimating =
+                        stepQueuedAnimator(state, controllerDt, steppedValue);
+                    writeEvalResultValue(label, steppedValue);
                     if(stillAnimating) {
                         _emoteDirty = true;
                     }
@@ -1447,16 +1446,16 @@ namespace motion {
                 stepControllerBucket(_type6ControllerAnimators, controllerDt);
                 stepControllerBucket(_type8ControllerAnimators, controllerDt);
                 stepControllerBucket(_type7ControllerAnimators, controllerDt);
-                refreshFixedControllerEvalOutputsLike_0x67D01C();
+                refreshFixedControllerEvalOutputs();
                 remainingControllerStep -= controllerDt;
             }
         }
         // progress(0) 也须 face_talk→talk 与 clamp；否则口型 parameter 不刷新。
-        applyEvalResultPostProcessLike_0x67CC9C();
+        applyEvalResultPostProcess();
         // Blink rewrites the eye variables, so parameters must be re-synced
         // before the layer evaluation below.
         applyEyeBlink();
-        syncParameterEntriesFromVariablesLike_sdl3();
+        syncParameterEntriesFromVariables();
 
         if(_queuing) {
             _allplaying = !_runtime->playingTimelineLabels.empty();
@@ -1472,13 +1471,28 @@ namespace motion {
             // evaluation below, same as the reference's updateTransMat before
             // its render pass.
             applyTransformTweens();
-            updateLayersEmoteLike_sdl3();
-            // 参考顺序：先按当前控制值采样锚点，再更新物理，最后用物理输出
-            // 重新求值几何；物理输出只进 control lane（同一帧生效、不写
-            // base）。
-            updateSwingPhysics(dtFrames);
-            syncParameterEntriesFromVariablesLike_sdl3();
-            updateLayersEmoteLike_sdl3();
+            // Camera integration in the pre-loop has per-pass side effects.
+            // Sync the motion's rule set here so a rule-less motion is not
+            // mistaken for a pending physics update on every frame.
+            const auto *motion = _runtime->activeMotion.get();
+            if(motion && motion != _physicsMotion && !_physicsRulesFromScript) {
+                _physics.reset(motion->bustRules, motion->hairRules,
+                               motion->partsRules);
+                _physicsMotion = motion;
+            }
+            if((motion && !_physicsDisabled && !_physics.empty()) ||
+               _cameraVelocityX || _cameraVelocityY || _cameraVelocityZ) {
+                auto *savedAnchorPass = _physicsAnchorPass;
+                _physicsAnchorPass =
+                    (motion && !_physicsDisabled && !_physics.empty())
+                    ? &_physics
+                    : nullptr;
+                evaluateEmoteLayers();
+                _physicsAnchorPass = savedAnchorPass;
+                updateSwingPhysics(dtFrames);
+                syncParameterEntriesFromVariables();
+            }
+            evaluateEmoteLayers();
         }
         calcBounds();
         dispatchPendingMotionEvents(objthis);
@@ -1524,9 +1538,9 @@ namespace motion {
         }
     }
 
-    void Player::progressMsLike_0x6D2A54(double deltaMs) {
+    void Player::advanceByMilliseconds(double deltaMs) {
         if(_runtime && detail::isEmoteLikeMotion(*_runtime)) {
-            progressEmoteLike_sdl3(deltaMs, nullptr);
+            advanceEmoteFrame(deltaMs, nullptr);
             return;
         }
         ensureMotionLoaded();
@@ -1571,11 +1585,19 @@ namespace motion {
             delta = 0;
         }
 
+        krkr::frame_stats::Timer progressTimer(
+            &krkr::frame_stats::Counters::progress);
+        if(auto *stats = krkr::frame_stats::current) {
+            ++stats->playerApi;
+            stats->progressed.insert(self);
+            if(delta > stats->maxDelta)
+                stats->maxDelta = delta;
+        }
         // e-mote：走 sdl3 参考实现，不用 AI 反编译的 frameProgress+全量 phase3
         // 管线。 必须在 ensureMotionLoaded 之后判定（variableLabels 来自
         // activeMotion）。
         if(detail::isEmoteLikeMotion(*self->_runtime)) {
-            self->progressEmoteLike_sdl3(delta, objthis);
+            self->advanceEmoteFrame(delta, objthis);
             if(result) {
                 *result = tTJSVariant(self->getProgressCompat());
             }
@@ -1584,45 +1606,11 @@ namespace motion {
 
         self->_runtime->pendingEvents.clear();
         self->frameProgress(delta * kMotionFramesPerMillisecond);
-        const auto motionPath = self->_runtime && self->_runtime->activeMotion
-            ? self->_runtime->activeMotion->path
-            : std::string{};
-        detail::logoChainTraceCheck(
-            motionPath, "progressCompat.dt", "0x6D2A98", self->_clampedEvalTime,
-            fmt::format("dt_ms*60/1000={:.6f}",
-                        delta * kMotionFramesPerMillisecond),
-            fmt::format("dt_frames={:.6f}", self->_frameLastTime),
-            std::fabs(self->_frameLastTime -
-                      delta * kMotionFramesPerMillisecond) < 0.000001,
-            "progressCompat dt(ms)->frame conversion diverged from 0x6D2A98");
 
         if(!self->_runtime->nodes.empty()) {
-            detail::logoChainTraceLogf(
-                motionPath, "progressCompat.update", "0x6D2A98",
-                self->_clampedEvalTime,
-                "timelineCurrentTime={:.3f} pendingEvents={} nodes={}",
-                self->_clampedEvalTime, self->_runtime->pendingEvents.size(),
-                self->_runtime->nodes.size());
             self->updateLayers();
         }
         self->calcBounds();
-
-        if(detail::logoSnapshotMarkEnabledForPath(motionPath) &&
-           motionPath.find("m2logo.mtn") != std::string::npos &&
-           self->_clampedEvalTime >= 0.0 && self->_clampedEvalTime <= 60.0) {
-            std::fprintf(stderr,
-                         "SNAPTIME motion=%s frame=%.3f playing=%d nodes=%zu\n",
-                         motionPath.c_str(), self->_clampedEvalTime,
-                         self->_allplaying ? 1 : 0,
-                         self->_runtime ? self->_runtime->nodes.size() : 0);
-        }
-
-        if(detail::logoSnapshotMarkEnabledForPath(motionPath) &&
-           motionPath.find("m2logo.mtn") != std::string::npos &&
-           self->_clampedEvalTime >= 30.0 && self->_clampedEvalTime <= 50.0) {
-            std::fprintf(stderr, "SHOTMARK motion=%s frame=%.3f\n",
-                         motionPath.c_str(), self->_clampedEvalTime);
-        }
 
         self->dispatchPendingMotionEvents(objthis);
 

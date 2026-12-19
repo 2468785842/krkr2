@@ -69,11 +69,11 @@ namespace motion {
         bool hasTargetTexture() const { return _targetTexture != nullptr; }
         bool ensureTargetTexture();
         void clearTargetTexture();
-        bool copyTargetTextureRowsForCaptureLike_0x6AD92C(std::uint8_t *dst,
-                                                          tjs_int dstPitch);
+        bool copyTargetTextureRowsForCapture(std::uint8_t *dst,
+                                             tjs_int dstPitch);
 
-        void initializeLike_0x6ADB10(const tTJSVariant &window, int width,
-                                     int height, int centerX, int centerY);
+        void initialize(const tTJSVariant &window, int width, int height,
+                        int centerX, int centerY);
 
         void clearBuffer();
 

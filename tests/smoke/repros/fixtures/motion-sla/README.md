@@ -9,7 +9,7 @@ Needs: 仓库样本 `tests/unit/data/emote/e-mote3.0バニラパジャマa.psb`�
 
 `startup.tjs` 是一个最小 headless 场景：背景层 + 捕获目标层 + 1×1 时钟层，
 用 `Motion.D3DAdaptor` 把 `Motion.EmotePlayer` 画进捕获目标层。这条链正是带遮罩项
-的那条渲染路径（`renderItemsToD3DTextureLike_0x6ADFBC` → `assignStencilRefsLike_0x6ADFBC`
+的那条渲染路径（`renderItemsToD3DTexture` → `assignStencilRefs`
 → 模板三函数），也是 G8 要换掉的那批裸 GL 调用所在。
 
 探针在运行时把 `@PSB_PATH@` 替换成 `--psb` 传入的绝对路径，所以夹具本身不含任何

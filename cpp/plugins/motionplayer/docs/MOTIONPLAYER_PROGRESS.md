@@ -14,11 +14,11 @@
 
 | 作废表述 | 更正 |
 |----------|------|
-| sdl3 存在与 KrKr2 同构的 **progress 双路径分流**（`progressEmoteLike_sdl3` vs 全量） | ❌ sdl3 **只有** `EmotePlayer::progress` 一个入口；内部分支是 `_varList.size()>0`，**无** `Player` / `frameProgress` / `updateLayers` |
+| sdl3 存在与 KrKr2 同构的 **progress 双路径分流**（`advanceEmoteFrame` vs 全量） | ❌ sdl3 **只有** `EmotePlayer::progress` 一个入口；内部分支是 `_varList.size()>0`，**无** `Player` / `frameProgress` / `updateLayers` |
 | E-mote **必须**靠 `isEmoteLikeMotion` 做 progress 策略路由 | ❌ `isEmoteLikeMotion` 是 KrKr2 **内部启发式**（见 §2.3），用于 eval/updateLayers 等细节；**不是** sdl3/原版 API 的必备架构 |
 | NEKOPARA **卡死/killed** 根因 = 子 Player 每帧全量 `updateLayers` | ❌ **未证实**；属代码结构推断 + 日志联想，**不能**作为设计依据 |
 | 日志 `emoteMode=0` ⇒ 走错 progress 路径 / 不是 emote | ❌ 仅表示 PSB 根 `type!=1`；**不能**单独推导路径或故障原因 |
-| 脚本 E-mote 走 `progressCompatMethod` | ❌ 生产路径是 `Motion.EmotePlayer.progress` → `progressMsLike_0x6D2A54`（见 §1.2） |
+| 脚本 E-mote 走 `progressCompatMethod` | ❌ 生产路径是 `Motion.EmotePlayer.progress` → `advanceByMilliseconds`（见 §1.2） |
 
 **维护原则：** sdl3 仅作 **emotefile 树 + tick 语义** 的只读参考；KrKr2 反编译 `Player` 管线与之 **架构不同**，不宜用「必须分流否则卡死」概括。
 
@@ -26,7 +26,24 @@
 
 ## E-mote 控制轨与关键帧
 
-`progressEmoteLike_sdl3` 按当前局部帧采样 PSB 的控制轨。主轨使用播放开始时的基础变量作第一段插值起点，按混合比例写入控制值。差分轨在主轨之后叠加。每帧从基础变量重新求值，有限主轨结束时把终值按混合比例写回基础变量。瞬时轨直接取关键帧值，内部空帧暂停该轨的贡献，末尾空帧保留上一有内容关键帧的值。循环按 `loopBegin` / `loopEnd` 取余，淡入淡出从当前混合值重新插值。
+`PlayerUpdateLayerEval.cpp` 的 Phase 2 选帧后，delta 和时间线求值共用当前节点的
+`FrameContentState`，避免重复复制曲线与来源列表。时间线仍独立计算插值比例，
+将插值结果写到临时状态，保留原始选帧数据供跟踪使用。无有效帧时从活动槽取回变换。
+每次 Phase 2 遍历使用独立的临时状态，节点之间只复用容器容量，不保留上一个节点的数据引用。
+E-mote 选帧保留遍历时找到的当前帧字典，
+仅在活动槽或下一槽的帧索引变化、需要重新填槽时读取变换顺序。
+
+`PlayerUpdateGeometry.cpp` 每次重新求形状顶点，圆形、8×8 网格和四边形的三角形索引
+分别有 192、384、6 项，同一拓扑复用索引。`EmoteSurface.h` 按线程保留曲面链的矩阵和点缓冲，
+每次构造求值器都清空当前链的矩阵有效位，缩短链时保留容量。曲面逐点结果由
+`../../../../tests/unit/plugins/motionplayer/emote_surface_test.cpp` 逐位对照。
+
+物理更新前的那一遍图层遍历带有 `_physicsAnchorPass`：曲面阶段只计算 `EmotePhysics`
+声明的锚点中心，已初始化的纯非锚点子动画在该遍跳过；最终一遍仍完整刷新所有子动画。
+未初始化的子 Player、排队中的子动画和节点换帧标记不走跳过路径。形状点也按完整曲面链
+输入签名缓存，链变换、继承位或控制点改变时才重算。
+
+`advanceEmoteFrame` 按当前局部帧采样 PSB 的控制轨。主轨使用播放开始时的基础变量作第一段插值起点，按混合比例写入控制值。差分轨在主轨之后叠加。每帧从基础变量重新求值，有限主轨结束时把终值按混合比例写回基础变量。瞬时轨直接取关键帧值，内部空帧暂停该轨的贡献，末尾空帧保留上一有内容关键帧的值。循环按 `loopBegin` / `loopEnd` 取余，淡入淡出从当前混合值重新插值。
 
 E-mote 的图层槽按当前帧选择有效内容。到达末尾空帧后，贴图层停止显示，布局和碰撞形状保留最后有效几何。插值结果仍交给现有的变换、几何与 RenderManager 绘制流程。眨眼读取合成后的控制值，并把结果写入当帧控制值。
 
@@ -53,19 +70,10 @@ AffineSourceMotion.sync()
 
 | 脚本类 | C++ 链 | 说明 |
 |--------|--------|------|
-| **`Motion.EmotePlayer`**（立绘，`AffineSourceMotion`） | `EmotePlayer::progress` → **`Player::progressMsLike_0x6D2A54`** | **生产主路径** |
+| **`Motion.EmotePlayer`**（立绘，`AffineSourceMotion`） | `EmotePlayer::progress` → **`Player::advanceByMilliseconds`** | **生产主路径** |
 | **`Motion.Player`**（MTN / KAG） | `Player::progressCompatMethod` | 含 `isEmoteLikeMotion` 分支（见 §3.2） |
 
-**`progressMsLike_0x6D2A54`（当前实现，以代码为准）：**
-
-```
-ensureMotionLoaded
-frameProgress(delta_ms * 60/1000)
-updateLayersEmoteLike_sdl3()    // 非全量 updateLayers()
-calcBounds
-```
-
-`progressMsLike` 内曾注释掉的 `isEmoteLikeMotion → progressEmoteLike_sdl3` **分流未启用**。
+两条入口都可以进入 `advanceEmoteFrame`。其中 `advanceByMilliseconds` 在入口检查当前运行时，`progressCompatMethod` 在加载动作后检查，详见 §3。
 
 ---
 
@@ -101,7 +109,7 @@ if (_currentfile->_metadata->_varList.size() > 0) {
 }
 ```
 
-KrKr2 的 `isEmoteLikeMotion` **近似** sdl3 的「有 variableList」这一 **数据条件**，用于在 **Player 反编译架构** 里调整 eval/updateLayers 行为（例如 Phase2 非 parameter 节点 `nodeEvalTime=0`、`updateLayers()` 内选用 `updateLayersEmoteLike_sdl3`）。
+KrKr2 的 `isEmoteLikeMotion` **近似** sdl3 的「有 variableList」这一 **数据条件**，用于在 **Player 反编译架构** 里调整 eval/updateLayers 行为（例如 Phase2 非 parameter 节点 `nodeEvalTime=0`、`updateLayers()` 内选用 `evaluateEmoteLayers`）。
 
 ### 2.3 它不是什么
 
@@ -133,34 +141,33 @@ flowchart TD
 
 ```
 ensureMotionLoaded
-if (isEmoteLikeMotion) → progressEmoteLike_sdl3   // 仅 Player 脚本入口
+if (isEmoteLikeMotion) → advanceEmoteFrame
 else → frameProgress + updateLayers() 全量 + calcBounds + dispatchEvents
 ```
 
 立绘脚本 **通常不用** 此入口（见 §1.2）。
 
-### 3.3 KrKr2 `Motion.EmotePlayer` — `progressMsLike`（生产）
+### 3.3 KrKr2 `Motion.EmotePlayer` — `advanceByMilliseconds`（生产）
 
-```
-frameProgress(dt)
-updateLayersEmoteLike_sdl3()
-calcBounds
-```
+`PlayerFrameProgress.cpp` 中的 `advanceByMilliseconds` 对已识别的 E-mote 动作调用 `advanceEmoteFrame(deltaMs, nullptr)`。
+其余动作加载后按毫秒换算时间步，依次执行 `frameProgress`、有节点时的 `updateLayers` 和 `calcBounds`。
 
-与 `progressEmoteLike_sdl3` **不是同一条链**；二者都调用 `updateLayersEmoteLike_sdl3`，但 **frameProgress 是否全量、Timeline/控制器步进** 与 `progressEmoteLike` 有差异，需以代码 diff 为准，不宜笼统写「已对齐 sdl3」。
+`advanceEmoteFrame` 在物理规则生效时先采样锚点，执行 `updateSwingPhysics` 并同步控制参数，然后完整求值图层。
+无有效物理规则且相机速度为零时只做最终求值。曲面链的求值器位于 [EmoteSurface.h](../EmoteSurface.h)，
+`PlayerUpdateGeometry.cpp` 用 `computeMeshCacheKey` 和 `computeShapeCacheKey` 判断能否复用曲面数据。
 
 ### 3.4 `updateLayers` 与轻量变体
 
 `Player::updateLayers()` 内部：
 
 ```
-if (isEmoteLikeMotion) → updateLayersEmoteLike_sdl3()
+if (isEmoteLikeMotion) → evaluateEmoteLayers()
 else → Phase1/2 + 全量 Phase3（Vertex/Particle/Shape/…）
 ```
 
 | 函数 | Phase3 |
 |------|--------|
-| `updateLayersEmoteLike_sdl3` | 仅 Visibility + 受限 MotionSubNode 等 |
+| `evaluateEmoteLayers` | 相机约束、顶点、可见性、形状、子动画和曲面求值 |
 | 全量 `updateLayers` | Camera、VertexComputation、Particle、Anchor… |
 
 这是 **updateLayers 实现选择**，不等于 progress 层「必须两套公开 API」。
@@ -173,7 +180,7 @@ else → Phase1/2 + 全量 Phase3（Vertex/Particle/Shape/…）
 |------|------|-------------------------------|
 | 墙钟 | `clockPassed += mstime/speedRatio` | `frameProgress` / `preProgressPlayingTimelines` |
 | 有 varList 时 body tick | `progress(0)` | `_clampedEvalTime=0`、`nodeEvalTime=0`（Phase2）等 |
-| 口/眼帧 | `getTickByIdx` / parameter | `parameterEntries` + `syncParameterEntriesFromVariablesLike_sdl3` |
+| 口/眼帧 | `getTickByIdx` / parameter | `parameterEntries` + `syncParameterEntriesFromVariables` |
 | 眨眼 | `updateEyeControl` | **待完整移植**（PLAN F-10） |
 
 **注意：** KrKr2 `Player._speed` 为 **bool**，与 sdl3 `speedRatio`（默认 20）**不等价**；时间倍率需单独对照游戏脚本。
@@ -197,8 +204,8 @@ else → Phase1/2 + 全量 Phase3（Vertex/Particle/Shape/…）
 |------|------|
 | sdl3 参考 progress | `out/upstream/krkrsdl3/plugins/emoteplayer/emoteplayerclass.cpp` — `EmotePlayer::progress` |
 | sdl3 树 | `out/upstream/krkrsdl3/plugins/emoteplayer/emotefile.cpp` — `emotemotion::progress` |
-| Emote 生产 progress | `EmotePlayer.cpp` → `PlayerFrameProgress.cpp` — `progressMsLike_0x6D2A54` |
-| Player progress | `PlayerFrameProgress.cpp` — `progressCompatMethod` / `progressEmoteLike_sdl3` / `frameProgress` |
+| Emote 生产 progress | `EmotePlayer.cpp` → `PlayerFrameProgress.cpp` — `advanceByMilliseconds` |
+| Player progress | `PlayerFrameProgress.cpp` — `progressCompatMethod` / `advanceEmoteFrame` / `frameProgress` |
 | updateLayers | `PlayerUpdateLayers.cpp` |
 | 启发式 | `RuntimeSupport.h` — `isEmoteLikeMotion` |
 | 脚本 | `data/system/AffineSourceMotion.tjs` |
@@ -213,4 +220,4 @@ else → Phase1/2 + 全量 Phase3（Vertex/Particle/Shape/…）
 | 日期 | 说明 |
 |------|------|
 | 2026-05-27 | 初版（含已作废的「卡死根因 / 必须分流」叙述） |
-| 2026-05-28 | **勘误：** 区分 EmotePlayer vs Player 入口；撤回卡死根因与 sdl3「双路径」等价说法；以当前 `progressMsLike` 代码为准 |
+| 2026-05-28 | **勘误：** 区分 EmotePlayer vs Player 入口；撤回卡死根因与 sdl3「双路径」等价说法；以当前 `advanceByMilliseconds` 代码为准 |

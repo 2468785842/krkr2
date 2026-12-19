@@ -10,7 +10,7 @@ using namespace motion::internal;
 
 namespace {
 
-    void invalidateObjectVariantLike_0x6AC27C(tTJSVariant &value) {
+    void invalidateObjectVariant(tTJSVariant &value) {
         if(value.Type() == tvtObject && value.AsObjectNoAddRef()) {
             auto closure = value.AsObjectClosureNoAddRef();
             if(closure.Object) {
@@ -20,8 +20,7 @@ namespace {
         value.Clear();
     }
 
-    tTJSVariant
-    separateLayerOwnerLike_0x6C69D4(const tTJSVariant &targetLayer) {
+    tTJSVariant separateLayerOwner(const tTJSVariant &targetLayer) {
         tTJSVariant targetCopy(targetLayer);
         tTJSVariant owner;
         if(targetCopy.Type() != tvtObject || !targetCopy.AsObjectNoAddRef()) {
@@ -68,8 +67,8 @@ namespace {
         return tryResolveLayerDispatch(value);
     }
 
-    bool getIntegerPropertyLike_0x6AC410(iTJSDispatch2 *object,
-                                         const tjs_char *name, tjs_int &out) {
+    bool getIntegerProperty(iTJSDispatch2 *object, const tjs_char *name,
+                            tjs_int &out) {
         out = 0;
         if(!object) {
             return false;
@@ -84,8 +83,8 @@ namespace {
         return true;
     }
 
-    void setIntegerPropertyLike_0x6AC410(iTJSDispatch2 *object,
-                                         const tjs_char *name, tjs_int value) {
+    void setIntegerProperty(iTJSDispatch2 *object, const tjs_char *name,
+                            tjs_int value) {
         if(!object) {
             return;
         }
@@ -93,8 +92,7 @@ namespace {
         object->PropSet(TJS_MEMBERENSURE, name, nullptr, &variant, object);
     }
 
-    void callSetSizeLike_0x6AC410(iTJSDispatch2 *object, tjs_int width,
-                                  tjs_int height) {
+    void callSetSize(iTJSDispatch2 *object, tjs_int width, tjs_int height) {
         if(!object) {
             return;
         }
@@ -105,8 +103,8 @@ namespace {
                          object);
     }
 
-    void callAssignImagesLike_0x6AC410(iTJSDispatch2 *target,
-                                       const tTJSVariant &sourceVariant) {
+    void callAssignImages(iTJSDispatch2 *target,
+                          const tTJSVariant &sourceVariant) {
         if(!target) {
             return;
         }
@@ -116,16 +114,14 @@ namespace {
                          target);
     }
 
-    iTJSDispatch2 *
-    createLayerNodeObjectLike_0x6C6B48(iTJSDispatch2 *ownerObject,
-                                       const tTJSVariant &targetLayer) {
+    iTJSDispatch2 *createLayerNodeObject(iTJSDispatch2 *ownerObject,
+                                         const tTJSVariant &targetLayer) {
         if(!ownerObject) {
             return nullptr;
         }
 
         tTJSVariant layerClassVar;
-        if(!render_detail::getLayerClassDispatchVariantLike_0x5CB08C(
-               layerClassVar) ||
+        if(!render_detail::getLayerClassDispatchVariant(layerClassVar) ||
            layerClassVar.Type() != tvtObject ||
            !layerClassVar.AsObjectNoAddRef()) {
             return nullptr;
@@ -148,52 +144,46 @@ namespace {
 
 namespace motion {
 
-    NativeSLAPayloadLike_0x6DCD0C
-    NativeSLAPayloadLike_0x6DCD0C::fromLayerVariant(const tTJSVariant &layer,
-                                                    tjs_uint32 ordinal) {
-        NativeSLAPayloadLike_0x6DCD0C payload;
+    NativeSLAPayload
+    NativeSLAPayload::fromLayerVariant(const tTJSVariant &layer,
+                                       tjs_uint32 ordinal) {
+        NativeSLAPayload payload;
         payload.layerVariant = layer;
         payload.flags = static_cast<tjs_int>(ordinal);
         if(auto *object = resolveAssignableLayer(layer)) {
             tjs_int value = 0;
-            if(getIntegerPropertyLike_0x6AC410(object, TJS_W("type"), value)) {
+            if(getIntegerProperty(object, TJS_W("type"), value)) {
                 payload.type = value;
             }
-            if(getIntegerPropertyLike_0x6AC410(object, TJS_W("visible"),
-                                               value)) {
+            if(getIntegerProperty(object, TJS_W("visible"), value)) {
                 payload.visible = value != 0;
             }
-            if(getIntegerPropertyLike_0x6AC410(object, TJS_W("left"), value)) {
+            if(getIntegerProperty(object, TJS_W("left"), value)) {
                 payload.affine[0] = static_cast<float>(value);
             }
-            if(getIntegerPropertyLike_0x6AC410(object, TJS_W("top"), value)) {
+            if(getIntegerProperty(object, TJS_W("top"), value)) {
                 payload.affine[1] = static_cast<float>(value);
             }
-            if(getIntegerPropertyLike_0x6AC410(object, TJS_W("width"), value)) {
+            if(getIntegerProperty(object, TJS_W("width"), value)) {
                 payload.affine[2] = static_cast<float>(value);
             }
-            if(getIntegerPropertyLike_0x6AC410(object, TJS_W("height"),
-                                               value)) {
+            if(getIntegerProperty(object, TJS_W("height"), value)) {
                 payload.affine[3] = static_cast<float>(value);
             }
         }
         return payload;
     }
 
-    bool NativeSLAPayloadLike_0x6DCD0C::compatibleWithLike_0x6DCB2C(
-        const NativeSLAPayloadLike_0x6DCD0C &other) const {
+    bool NativeSLAPayload::compatibleWith(const NativeSLAPayload &other) const {
         return type == other.type && visible == other.visible &&
             key == other.key && flags == other.flags &&
             affine == other.affine && vertices == other.vertices &&
             uvs == other.uvs && color == other.color && origin == other.origin;
     }
 
-    NativeSLAOrderedMapLike_0x6C6B48::~NativeSLAOrderedMapLike_0x6C6B48() {
-        clear(false);
-    }
+    NativeSLAOrderedMap::~NativeSLAOrderedMap() { clear(false); }
 
-    NativeSLANodeLike_0x6DCD0C &
-    NativeSLAOrderedMapLike_0x6C6B48::ensure(tjs_uint32 ordinal) {
+    NativeSLANode &NativeSLAOrderedMap::ensure(tjs_uint32 ordinal) {
         auto [it, inserted] = _nodes.try_emplace(ordinal);
         if(inserted) {
             it->second.ordinal = ordinal;
@@ -201,17 +191,16 @@ namespace motion {
         return it->second;
     }
 
-    void NativeSLAOrderedMapLike_0x6C6B48::erase(iterator it) {
+    void NativeSLAOrderedMap::erase(iterator it) {
         if(it != _nodes.end()) {
             _nodes.erase(it);
         }
     }
 
-    void NativeSLAOrderedMapLike_0x6C6B48::clear(bool invalidateObjects) {
+    void NativeSLAOrderedMap::clear(bool invalidateObjects) {
         for(auto &entry : _nodes) {
             if(invalidateObjects) {
-                invalidateObjectVariantLike_0x6AC27C(
-                    entry.second.payload.layerVariant);
+                invalidateObjectVariant(entry.second.payload.layerVariant);
             } else {
                 entry.second.payload.layerVariant.Clear();
             }
@@ -219,8 +208,7 @@ namespace motion {
         _nodes.clear();
     }
 
-    void NativeSLAOrderedMapLike_0x6C6B48::swapWith(
-        NativeSLAOrderedMapLike_0x6C6B48 &other) {
+    void NativeSLAOrderedMap::swapWith(NativeSLAOrderedMap &other) {
         if(this == &other) {
             return;
         }
@@ -228,8 +216,7 @@ namespace motion {
     }
 
     SeparateLayerAdaptor::SeparateLayerAdaptor(tTJSVariant targetLayer) :
-        _owner(separateLayerOwnerLike_0x6C69D4(targetLayer)),
-        _targetLayer(targetLayer) {}
+        _owner(separateLayerOwner(targetLayer)), _targetLayer(targetLayer) {}
 
     SeparateLayerAdaptor::~SeparateLayerAdaptor() {
         clearPrivateRenderState();
@@ -249,14 +236,13 @@ namespace motion {
             : nullptr;
     }
 
-    void SeparateLayerAdaptor::trackManagedTargetLike_0x6AC410(
-        const tTJSVariant &target, tjs_uint32 ordinal) {
+    void SeparateLayerAdaptor::trackManagedTarget(const tTJSVariant &target,
+                                                  tjs_uint32 ordinal) {
         if(target.Type() != tvtObject || !target.AsObjectNoAddRef()) {
             return;
         }
         auto &node = _managedTargets.ensure(ordinal);
-        node.payload =
-            NativeSLAPayloadLike_0x6DCD0C::fromLayerVariant(target, ordinal);
+        node.payload = NativeSLAPayload::fromLayerVariant(target, ordinal);
     }
 
     void SeparateLayerAdaptor::clearPrivateRenderState() {
@@ -264,7 +250,7 @@ namespace motion {
         // tTJSVariant: when vt==tvtObject it invalidates that object, clears
         // the variant slot, then invalidates and clears the +64/+72 list.
         if(_privateTarget.Type() == tvtObject) {
-            invalidateObjectVariantLike_0x6AC27C(_privateTarget);
+            invalidateObjectVariant(_privateTarget);
         } else {
             _privateTarget.Clear();
         }
@@ -277,20 +263,20 @@ namespace motion {
 
     void SeparateLayerAdaptor::clear() { clearPrivateRenderState(); }
 
-    void SeparateLayerAdaptor::beginAccurateRenderPassLike_0x6C9CA8() {
+    void SeparateLayerAdaptor::beginAccurateRenderPass() {
         _managedTargets.swapWith(_assignTargets);
         _managedTargets.clear(true);
         _assignSequence = 0;
     }
 
-    tTJSVariant SeparateLayerAdaptor::resolveRenderLayerNodeLike_0x6C6B48(
-        tjs_uint32 ordinal, const NativeSLAPayloadLike_0x6DCD0C &sourcePayload,
+    tTJSVariant SeparateLayerAdaptor::resolveRenderLayerNode(
+        tjs_uint32 ordinal, const NativeSLAPayload &sourcePayload,
         iTJSDispatch2 *objthis, bool &createdOrChanged) {
-        return resolveLayerNodeLike_0x6C6B48(ordinal, sourcePayload, objthis,
-                                             createdOrChanged);
+        return resolveLayerNode(ordinal, sourcePayload, objthis,
+                                createdOrChanged);
     }
 
-    void SeparateLayerAdaptor::endAccurateRenderPassLike_0x6C9CA8() {
+    void SeparateLayerAdaptor::endAccurateRenderPass() {
         _assignTargets.clear(true);
     }
 
@@ -323,8 +309,8 @@ namespace motion {
                                             nullptr, result, ownerObjThis);
     }
 
-    tTJSVariant SeparateLayerAdaptor::resolveLayerNodeLike_0x6C6B48(
-        tjs_uint32 ordinal, const NativeSLAPayloadLike_0x6DCD0C &sourcePayload,
+    tTJSVariant SeparateLayerAdaptor::resolveLayerNode(
+        tjs_uint32 ordinal, const NativeSLAPayload &sourcePayload,
         iTJSDispatch2 *objthis, bool &createdOrChanged) {
         createdOrChanged = true;
         auto &active = _managedTargets.ensure(ordinal);
@@ -343,7 +329,7 @@ namespace motion {
         if(active.payload.layerVariant.Type() != tvtObject ||
            !active.payload.layerVariant.AsObjectNoAddRef()) {
             if(iTJSDispatch2 *created =
-                   createLayerNodeObjectLike_0x6C6B48(objthis, _targetLayer)) {
+                   createLayerNodeObject(objthis, _targetLayer)) {
                 active.payload.layerVariant = tTJSVariant(created, created);
                 created->Release();
             }
@@ -351,18 +337,19 @@ namespace motion {
 
         if(iTJSDispatch2 *object =
                resolveAssignableLayer(active.payload.layerVariant)) {
-            setIntegerPropertyLike_0x6AC410(
+            setIntegerProperty(
                 object, TJS_W("absolute"),
                 static_cast<tjs_int>(_absolute + _assignSequence));
             ++_assignSequence;
-            setIntegerPropertyLike_0x6AC410(object, TJS_W("hitThreshold"), 256);
+            setIntegerProperty(object, TJS_W("hitThreshold"), 256);
         }
 
         return active.payload.layerVariant;
     }
 
-    tjs_error SeparateLayerAdaptor::assignFromAdaptorLike_0x6AC410(
-        const SeparateLayerAdaptor &source, iTJSDispatch2 *objthis) {
+    tjs_error
+    SeparateLayerAdaptor::assignFromAdaptor(const SeparateLayerAdaptor &source,
+                                            iTJSDispatch2 *objthis) {
         // sub_6AC410 first swaps the destination's two native list slots
         // (+64/+72 and +112/+120), then walks the source +64/+72 list.
         _managedTargets.swapWith(_assignTargets);
@@ -380,7 +367,7 @@ namespace motion {
             }
 
             bool createdOrChanged = false;
-            tTJSVariant targetVariant = resolveLayerNodeLike_0x6C6B48(
+            tTJSVariant targetVariant = resolveLayerNode(
                 ordinal, sourcePayload, objthis, createdOrChanged);
             (void)createdOrChanged;
             iTJSDispatch2 *targetLayerObject =
@@ -389,15 +376,13 @@ namespace motion {
                 continue;
             }
 
-            callAssignImagesLike_0x6AC410(targetLayerObject, sourceVariant);
+            callAssignImages(targetLayerObject, sourceVariant);
 
             tjs_int width = 0;
             tjs_int height = 0;
-            getIntegerPropertyLike_0x6AC410(sourceLayerObject, TJS_W("width"),
-                                            width);
-            getIntegerPropertyLike_0x6AC410(sourceLayerObject, TJS_W("height"),
-                                            height);
-            callSetSizeLike_0x6AC410(targetLayerObject, width, height);
+            getIntegerProperty(sourceLayerObject, TJS_W("width"), width);
+            getIntegerProperty(sourceLayerObject, TJS_W("height"), height);
+            callSetSize(targetLayerObject, width, height);
 
             tjs_int absolute = 0;
             tjs_int visible = 0;
@@ -405,30 +390,19 @@ namespace motion {
             tjs_int type = 0;
             tjs_int left = 0;
             tjs_int top = 0;
-            getIntegerPropertyLike_0x6AC410(sourceLayerObject,
-                                            TJS_W("absolute"), absolute);
-            getIntegerPropertyLike_0x6AC410(sourceLayerObject, TJS_W("visible"),
-                                            visible);
-            getIntegerPropertyLike_0x6AC410(sourceLayerObject, TJS_W("opacity"),
-                                            opacity);
-            getIntegerPropertyLike_0x6AC410(sourceLayerObject, TJS_W("type"),
-                                            type);
-            getIntegerPropertyLike_0x6AC410(sourceLayerObject, TJS_W("left"),
-                                            left);
-            getIntegerPropertyLike_0x6AC410(sourceLayerObject, TJS_W("top"),
-                                            top);
+            getIntegerProperty(sourceLayerObject, TJS_W("absolute"), absolute);
+            getIntegerProperty(sourceLayerObject, TJS_W("visible"), visible);
+            getIntegerProperty(sourceLayerObject, TJS_W("opacity"), opacity);
+            getIntegerProperty(sourceLayerObject, TJS_W("type"), type);
+            getIntegerProperty(sourceLayerObject, TJS_W("left"), left);
+            getIntegerProperty(sourceLayerObject, TJS_W("top"), top);
 
             (void)absolute;
-            setIntegerPropertyLike_0x6AC410(targetLayerObject, TJS_W("visible"),
-                                            visible);
-            setIntegerPropertyLike_0x6AC410(targetLayerObject, TJS_W("opacity"),
-                                            opacity);
-            setIntegerPropertyLike_0x6AC410(targetLayerObject, TJS_W("type"),
-                                            type);
-            setIntegerPropertyLike_0x6AC410(targetLayerObject, TJS_W("left"),
-                                            left);
-            setIntegerPropertyLike_0x6AC410(targetLayerObject, TJS_W("top"),
-                                            top);
+            setIntegerProperty(targetLayerObject, TJS_W("visible"), visible);
+            setIntegerProperty(targetLayerObject, TJS_W("opacity"), opacity);
+            setIntegerProperty(targetLayerObject, TJS_W("type"), type);
+            setIntegerProperty(targetLayerObject, TJS_W("left"), left);
+            setIntegerProperty(targetLayerObject, TJS_W("top"), top);
         }
 
         _assignTargets.clear(true);
@@ -459,8 +433,7 @@ namespace motion {
         }
 
         if(sourceAdaptor) {
-            return nativeInstance->assignFromAdaptorLike_0x6AC410(
-                *sourceAdaptor, objthis);
+            return nativeInstance->assignFromAdaptor(*sourceAdaptor, objthis);
         }
 
         return TJS_S_OK;

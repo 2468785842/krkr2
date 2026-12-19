@@ -22,9 +22,6 @@ namespace motion {
 
         _runtime->preparedRenderItemsTopLevel.clear();
         _runtime->preparedRenderItemsGroup.clear();
-        const auto motionPath = _runtime->activeMotion
-            ? _runtime->activeMotion->path
-            : std::string{};
         for(auto &entry : _runtime->preparedRenderItems) {
             // libkrkr2.so sub_6C4E28 works in-place on the render item list
             // built by sub_6C2334. It does not blanket-clear +20/+21 or
@@ -37,7 +34,6 @@ namespace motion {
             entry.executedDirect = false;
 
             RenderClipRect clipRect;
-            std::string clipFailureReason;
             const bool drawableGate = entry.drawFlag && !entry.rawFlag16;
             if(!entry.drawFlag) {
                 // libkrkr2.so sub_6C4E28 only materializes item+21 and
@@ -47,23 +43,8 @@ namespace motion {
                 // the restored +21/+216..228 values intact.
             } else if(!drawableGate ||
                       !computeRenderClipRect(entry, canvasWidth, canvasHeight,
-                                             clipRect, &clipFailureReason)) {
+                                             clipRect)) {
                 entry.rawFlag21 = false;
-                detail::logoChainTraceCheck(
-                    motionPath, "renderItem.clip", "0x6C4E28", _clampedEvalTime,
-                    fmt::format(
-                        "paintBox∩viewport exp "
-                        "paintBox=[{:.3f},{:.3f},{:.3f},{:.3f}] viewport={}",
-                        entry.paintBox[0], entry.paintBox[1], entry.paintBox[2],
-                        entry.paintBox[3],
-                        entry.hasViewport
-                            ? fmt::format("[{:.3f},{:.3f},{:.3f},{:.3f}]",
-                                          entry.viewport[0], entry.viewport[1],
-                                          entry.viewport[2], entry.viewport[3])
-                            : std::string("<invalid default>")),
-                    fmt::format("nodeIndex={} act=<invalid:{}>",
-                                entry.nodeIndex, clipFailureReason),
-                    false, "sub_6C4E28 produced an invalid local clip rect");
             } else {
                 entry.rawFlag21 = true;
                 entry.clipRect = { clipRect.left, clipRect.top, clipRect.right,
@@ -87,57 +68,9 @@ namespace motion {
                         entry.meshPoints[pi + 1] - 0.5f -
                         static_cast<float>(clipRect.top));
                 }
-
-                std::array<float, 8> expectedLocalCorners{};
-                bool cornersOk = true;
-                for(size_t ci = 0; ci < entry.corners.size(); ci += 2) {
-                    expectedLocalCorners[ci] = entry.corners[ci] - 0.5f -
-                        static_cast<float>(clipRect.left);
-                    expectedLocalCorners[ci + 1] = entry.corners[ci + 1] -
-                        0.5f - static_cast<float>(clipRect.top);
-                    if(std::fabs(expectedLocalCorners[ci] -
-                                 entry.localCorners[ci]) > 0.01f ||
-                       std::fabs(expectedLocalCorners[ci + 1] -
-                                 entry.localCorners[ci + 1]) > 0.01f) {
-                        cornersOk = false;
-                    }
-                }
-                detail::logoChainTraceCheck(
-                    motionPath, "renderItem.clip", "0x6C4E28", _clampedEvalTime,
-                    fmt::format("paintBox∩viewport exp=[{},{},{},{}]",
-                                clipRect.left, clipRect.top, clipRect.right,
-                                clipRect.bottom),
-                    fmt::format("nodeIndex={} act=[{},{},{},{}]",
-                                entry.nodeIndex, entry.clipRect[0],
-                                entry.clipRect[1], entry.clipRect[2],
-                                entry.clipRect[3]),
-                    true,
-                    "sub_6C4E28 clip rect diverged from expected intersection");
-                detail::logoChainTraceCheck(
-                    motionPath, "renderItem.localCorners", "0x6C4E28",
-                    _clampedEvalTime,
-                    fmt::format(
-                        "corners-0.5-clipOrigin "
-                        "exp=[{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},"
-                        "{:.3f}]",
-                        expectedLocalCorners[0], expectedLocalCorners[1],
-                        expectedLocalCorners[2], expectedLocalCorners[3],
-                        expectedLocalCorners[4], expectedLocalCorners[5],
-                        expectedLocalCorners[6], expectedLocalCorners[7]),
-                    fmt::format("nodeIndex={} "
-                                "act=[{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f}"
-                                ",{:.3f},{:.3f}]",
-                                entry.nodeIndex, entry.localCorners[0],
-                                entry.localCorners[1], entry.localCorners[2],
-                                entry.localCorners[3], entry.localCorners[4],
-                                entry.localCorners[5], entry.localCorners[6],
-                                entry.localCorners[7]),
-                    cornersOk,
-                    "sub_6C4E28 local corner translation diverged from "
-                    "clip-local expectation");
             }
 
-            persistNativeRenderItemFieldLifetimeLike_0x6C4E28(entry);
+            persistNativeRenderItemFieldLifetime(entry);
             if(entry.groupList) {
                 _runtime->preparedRenderItemsGroup.push_back(&entry);
             }
@@ -145,49 +78,10 @@ namespace motion {
                 _runtime->preparedRenderItemsTopLevel.push_back(&entry);
             }
         }
-        if(detail::logoSnapshotMarkEnabledForPath(motionPath) &&
-           motionPath.find("m2logo.mtn") != std::string::npos &&
-           _clampedEvalTime >= 43.0 && _clampedEvalTime <= 50.0) {
-            for(size_t i = 0; i < _runtime->preparedRenderItems.size(); ++i) {
-                const auto &item = _runtime->preparedRenderItems[i];
-                if(!(item.nodeIndex == 14 || item.nodeIndex == 15 ||
-                     item.nodeIndex == 19 ||
-                     (item.nodeIndex >= 20 && item.nodeIndex <= 29))) {
-                    continue;
-                }
-                std::fprintf(
-                    stderr,
-                    "SNAPCMD frame=%.3f order=%zu nodeIndex=%d source=%s "
-                    "groupOnly=%d topLevel=%d groupList=%d "
-                    "rawFlags=[%d,%d,%d,%d,%d,%d] parentNodeIndex=%d "
-                    "hasRenderParent=%d childCount=%zu layerId=(%d,%d) "
-                    "clipRect=[%d,%d,%d,%d] opacity=%d blend=%d\n",
-                    _clampedEvalTime, i, item.nodeIndex,
-                    item.sourceKey.empty() ? "<none>" : item.sourceKey.c_str(),
-                    item.groupOnly ? 1 : 0, item.topLevelList ? 1 : 0,
-                    item.groupList ? 1 : 0, item.rawFlag16 ? 1 : 0,
-                    item.skipFlag0 ? 1 : 0, item.skipFlag1 ? 0 : 1,
-                    item.drawFlag ? 1 : 0, item.rawFlag20 ? 1 : 0,
-                    item.rawFlag21 ? 1 : 0,
-                    item.parentItem ? item.parentItem->nodeIndex
-                                    : item.visibleAncestorIndex,
-                    item.parentItem ? 1 : 0, item.childItems.size(),
-                    item.layerId, item.layerId2, item.clipRect[0],
-                    item.clipRect[1], item.clipRect[2], item.clipRect[3],
-                    item.opacity, item.blendMode);
-            }
-        }
 
-        detail::logoChainTraceLogf(
-            motionPath, "renderItem.count", "0x6C4E28", _clampedEvalTime,
-            "canvas={}x{} preparedItems={} topLevelList={} groupList={}",
-            canvasWidth, canvasHeight, _runtime->preparedRenderItems.size(),
-            _runtime->preparedRenderItemsTopLevel.size(),
-            _runtime->preparedRenderItemsGroup.size());
         const bool ok = !_runtime->preparedRenderItems.empty();
         return ok;
     }
-
 
     bool Player::executeLayerRenderCommands(iTJSDispatch2 *renderLayerObject,
                                             bool skipUpdate) {
@@ -195,12 +89,10 @@ namespace motion {
         if(!renderLayerObject || !_runtime || !_runtime->activeMotion) {
             return false;
         }
-        const auto motionPath = _runtime->activeMotion->path;
 
         auto *renderLayer = resolveNativeLayer(renderLayerObject);
         if(!renderLayer) {
-            renderLayer =
-                resolvePrivateMotionGLLNativeLike_0x6DE24C(renderLayerObject);
+            renderLayer = resolvePrivateMotionGLLNative(renderLayerObject);
         }
         iTJSDispatch2 *scratchOwner = resolveMainWindowOwnerObject();
         iTJSDispatch2 *scratchParent = resolveMainWindowPrimaryLayerObject();
@@ -216,47 +108,14 @@ namespace motion {
         if(scratchParent && !resolveNativeLayer(scratchParent)) {
             scratchParent = renderLayerObject;
         }
-        detail::logoChainTraceLogf(
-            motionPath, "execute.setup.pre", "0x6C7440", _clampedEvalTime,
-            "renderLayer={} scratchOwner={} scratchParent={} "
-            "renderLayerNative={} scratchParentNative={}",
-            static_cast<const void *>(renderLayerObject),
-            static_cast<const void *>(scratchOwner),
-            static_cast<const void *>(scratchParent),
-            static_cast<const void *>(renderLayer),
-            static_cast<const void *>(resolveNativeLayer(scratchParent)));
-        detail::logoChainTraceLogf(
-            motionPath, "execute.begin", "0x6C7440", _clampedEvalTime,
-            "renderItems={} topLevelItems={} groupItems={} renderLayer={} "
-            "scratchOwner={} scratchParent={} skipUpdate={}",
-            _runtime->preparedRenderItems.size(),
-            _runtime->preparedRenderItemsTopLevel.size(),
-            _runtime->preparedRenderItemsGroup.size(),
-            static_cast<const void *>(renderLayer),
-            static_cast<const void *>(scratchOwner),
-            static_cast<const void *>(scratchParent), skipUpdate ? 1 : 0);
-        int snapshotCopyOrder = 0;
         if(!renderLayer) {
-            detail::logoChainTraceCheck(
-                motionPath, "execute.setup", "0x6C7440", _clampedEvalTime,
-                "renderLayer should resolve before executeLayerRenderCommands",
-                fmt::format("renderLayer={}",
-                            static_cast<const void *>(renderLayer)),
-                false,
-                "SLA/Layer backend could not resolve native layers before "
-                "copy");
             return false;
         }
 
         using PreparedRenderItem = detail::PlayerRuntime::PreparedRenderItem;
 
         tTJSVariant layerClassObject;
-        if(!getLayerClassDispatchVariantLike_0x5CB08C(layerClassObject)) {
-            detail::logoChainTraceCheck(
-                motionPath, "execute.layerClass", "0x6C7440", _clampedEvalTime,
-                "Layer class dispatch should resolve before operateAffine",
-                "global.Layer unavailable", false,
-                "sub_6C7440 could not resolve Layer class dispatch");
+        if(!getLayerClassDispatchVariant(layerClassObject)) {
             return false;
         }
 
@@ -269,7 +128,7 @@ namespace motion {
             tjs_int height = 0;
         };
 
-        auto resolveSourceObjectLike_0x6C1B70 =
+        auto resolveSourceObject =
             [&](const PreparedRenderItem &item) -> ResolvedSourceObject {
             ResolvedSourceObject resolved;
             if(item.sourceKey.empty() || !_runtime->sourceCacheNative) {
@@ -296,13 +155,6 @@ namespace motion {
                     static_cast<tjs_int>(resolved.image->GetHeight());
             }
 
-            detail::logoChainTraceLogf(
-                motionPath, "execute.source", "0x6C1B70/0x6A7BA8",
-                _clampedEvalTime,
-                "source={} sourceObject={} nativeLayer={} image={}x{}",
-                item.sourceKey, static_cast<const void *>(resolved.layerObject),
-                static_cast<const void *>(resolved.layer), resolved.width,
-                resolved.height);
             return resolved;
         };
 
@@ -337,7 +189,7 @@ namespace motion {
                 return nullptr;
             }
             item.rawFlag20 = true;
-            persistNativeRenderItemFieldLifetimeLike_0x6C4E28(item);
+            persistNativeRenderItemFieldLifetime(item);
 
             setObjectIntProperty(layerObject, TJS_W("absolute"),
                                  state.absolute);
@@ -367,7 +219,7 @@ namespace motion {
         auto renderItemSourceToLayer =
             [&](PreparedRenderItem &item, iTJSDispatch2 *targetLayerObject,
                 tTJSNI_BaseLayer *targetLayer, iTVPBaseBitmap *srcImage,
-                const tTVPRect &sourceRect, const char *branch) -> bool {
+                const tTVPRect &sourceRect) -> bool {
             if(!targetLayerObject || !targetLayer) {
                 return false;
             }
@@ -383,29 +235,6 @@ namespace motion {
             if(!srcImage || srcImage->GetWidth() <= 0 ||
                srcImage->GetHeight() <= 0) {
                 return true;
-            }
-            if(detail::logoSnapshotMarkEnabledForPath(motionPath) &&
-               motionPath.find("m2logo.mtn") != std::string::npos &&
-               _clampedEvalTime >= 30.0 && _clampedEvalTime <= 50.0) {
-                std::fprintf(
-                    stderr,
-                    "SNAPGEOM phase=leafSource frame=%.3f nodeIndex=%d "
-                    "source=%s meshType=%d layerSize=%dx%d "
-                    "sourceRect=[%d,%d,%d,%d] clipRect=[%d,%d,%d,%d] "
-                    "worldCorners=[%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f] "
-                    "localCorners=[%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f]\n",
-                    _clampedEvalTime, item.nodeIndex,
-                    item.sourceKey.empty() ? "<none>" : item.sourceKey.c_str(),
-                    item.meshType, clipWidth, clipHeight, sourceRect.left,
-                    sourceRect.top, sourceRect.right, sourceRect.bottom,
-                    item.clipRect[0], item.clipRect[1], item.clipRect[2],
-                    item.clipRect[3], item.corners[0], item.corners[1],
-                    item.corners[2], item.corners[3], item.corners[4],
-                    item.corners[5], item.corners[6], item.corners[7],
-                    item.localCorners[0], item.localCorners[1],
-                    item.localCorners[2], item.localCorners[3],
-                    item.localCorners[4], item.localCorners[5],
-                    item.localCorners[6], item.localCorners[7]);
             }
             if(item.meshType == 0) {
                 const auto localPts =
@@ -434,13 +263,6 @@ namespace motion {
                     return false;
                 }
             }
-            detail::logoChainTraceLogf(
-                motionPath, "execute.layerSource", "0x6C7440", _clampedEvalTime,
-                "branch={} nodeIndex={} clipRect=[{},{},{},{}] layer={}x{} "
-                "clearEnabled={}",
-                branch, item.nodeIndex, item.clipRect[0], item.clipRect[1],
-                item.clipRect[2], item.clipRect[3], clipWidth, clipHeight,
-                _clearEnabled ? 1 : 0);
             return true;
         };
         auto chooseItemOutputLayerObject =
@@ -457,9 +279,9 @@ namespace motion {
             }
             return nullptr;
         };
-        auto computeTargetLayerClipLike_0x6C7440 =
-            [&](const PreparedRenderItem &item, RenderClipRect &outRect,
-                bool &hasViewportClip) -> bool {
+        auto computeTargetLayerClip = [&](const PreparedRenderItem &item,
+                                          RenderClipRect &outRect,
+                                          bool &hasViewportClip) -> bool {
             hasViewportClip = false;
             if(item.hasViewport && item.viewport[2] >= item.viewport[0] &&
                item.viewport[3] >= item.viewport[1]) {
@@ -497,12 +319,11 @@ namespace motion {
             };
             return true;
         };
-        auto applyTargetLayerClipLike_0x6C7440 =
-            [&](const PreparedRenderItem &item,
-                RenderClipRect &outRect) -> bool {
+        auto applyTargetLayerClip =
+            [&](const PreparedRenderItem &item) -> bool {
+            RenderClipRect outRect;
             bool hasViewportClip = false;
-            if(!computeTargetLayerClipLike_0x6C7440(item, outRect,
-                                                    hasViewportClip)) {
+            if(!computeTargetLayerClip(item, outRect, hasViewportClip)) {
                 return false;
             }
 
@@ -517,13 +338,6 @@ namespace motion {
                 renderLayer->ResetClip();
             }
 
-            const auto &actualClip = renderLayer->GetClip();
-            outRect = {
-                actualClip.left,
-                actualClip.top,
-                actualClip.right,
-                actualClip.bottom,
-            };
             return true;
         };
 
@@ -538,7 +352,7 @@ namespace motion {
             }
             const bool hasChildren = !item.childItems.empty();
             const bool useDirectRenderPath =
-                shouldUseDirectRenderPathLike_0x6C7440(item, _clearEnabled) &&
+                shouldUseDirectRenderPath(item, _clearEnabled) &&
                 !hasChildren && item.parentItem == nullptr && !item.skipFlag0 &&
                 !item.rawFlag16 && !(_preview && item.skipFlag1) &&
                 item.opacity > 0;
@@ -554,42 +368,21 @@ namespace motion {
                 }
             }
 
-            auto source = resolveSourceObjectLike_0x6C1B70(item);
+            auto source = resolveSourceObject(item);
             const bool hasSourceBitmap =
                 source.image && source.width > 0 && source.height > 0;
             if(!hasSourceBitmap && item.childItems.empty()) {
-                detail::logoChainTraceCheck(
-                    motionPath, "execute.source", "0x6C7440", _clampedEvalTime,
-                    "resolved source object should exist with positive image "
-                    "size",
-                    fmt::format("nodeIndex={} source={} object={} image={}x{}",
-                                item.nodeIndex, item.sourceKey,
-                                static_cast<const void *>(source.layerObject),
-                                source.width, source.height),
-                    false,
-                    "sub_6C1B70 could not resolve a drawable source object");
                 return false;
             }
 
             const tTVPRect sourceRect(0, 0, hasSourceBitmap ? source.width : 0,
                                       hasSourceBitmap ? source.height : 0);
-            if(hasSourceBitmap) {
-                detail::logoChainTraceCheck(
-                    motionPath, "execute.srcRect", "0x6C7440", _clampedEvalTime,
-                    fmt::format("full texture rect exp=[0,0,{},{}]",
-                                source.width, source.height),
-                    fmt::format("nodeIndex={} act=[{},{},{},{}]",
-                                item.nodeIndex, sourceRect.left, sourceRect.top,
-                                sourceRect.right, sourceRect.bottom),
-                    true,
-                    "sub_6C7440 source rect was not the full texture bounds");
-            }
 
             if(useDirectRenderPath) {
                 RenderClipRect directTargetRect;
                 bool hasViewportClip = false;
-                if(!computeTargetLayerClipLike_0x6C7440(item, directTargetRect,
-                                                        hasViewportClip)) {
+                if(!computeTargetLayerClip(item, directTargetRect,
+                                           hasViewportClip)) {
                     return false;
                 }
                 item.executedDirect = true;
@@ -608,20 +401,11 @@ namespace motion {
             iTJSDispatch2 *leafLayerObject = ensureLeafItemLayer(item);
             auto *leafLayer = resolveNativeLayer(leafLayerObject);
             if(!leafLayerObject || !leafLayer) {
-                detail::logoChainTraceCheck(
-                    motionPath, "execute.workLayer", "0x6C7440",
-                    _clampedEvalTime,
-                    "leaf layer should resolve for buffered item path",
-                    fmt::format("nodeIndex={} leafLayer={}", item.nodeIndex,
-                                static_cast<const void *>(leafLayer)),
-                    false,
-                    "sub_6C7440 could not allocate the per-item leaf layer");
                 return false;
             }
 
             if(!renderItemSourceToLayer(item, leafLayerObject, leafLayer,
-                                        source.image, sourceRect,
-                                        "item.leaf.affineCopy")) {
+                                        source.image, sourceRect)) {
                 return false;
             }
             item.leafBuilt = true;
@@ -639,14 +423,6 @@ namespace motion {
             iTJSDispatch2 *composedLayerObject = ensureComposedItemLayer(item);
             auto *composedLayer = resolveNativeLayer(composedLayerObject);
             if(!composedLayerObject || !composedLayer) {
-                detail::logoChainTraceCheck(
-                    motionPath, "execute.workLayer", "0x6C7440",
-                    _clampedEvalTime,
-                    "composed layer should resolve for parent item path",
-                    fmt::format("nodeIndex={} composedLayer={}", item.nodeIndex,
-                                static_cast<const void *>(composedLayer)),
-                    false,
-                    "sub_6C7440 could not allocate the composed output layer");
                 return false;
             }
 
@@ -683,13 +459,12 @@ namespace motion {
                     if(childWidth <= 0 || childHeight <= 0) {
                         continue;
                     }
-                    applyMotionAlphaMaskLike_0x6AF104(
-                        composedLayerObject,
-                        child.builtRect[0] - item.clipRect[0],
-                        child.builtRect[1] - item.clipRect[1],
-                        childMaskLayerObject, 0, 0, childWidth, childHeight, 64,
-                        playerStencilType, item.stencilComposite, motionPath,
-                        _clampedEvalTime, item.nodeIndex, child.nodeIndex);
+                    applyMotionAlphaMask(composedLayerObject,
+                                         child.builtRect[0] - item.clipRect[0],
+                                         child.builtRect[1] - item.clipRect[1],
+                                         childMaskLayerObject, 0, 0, childWidth,
+                                         childHeight, 64, playerStencilType,
+                                         item.stencilComposite);
                     continue;
                 }
 
@@ -702,7 +477,7 @@ namespace motion {
                 }
                 const auto childLocalRect = localRectFromItem(child);
                 const auto childBlendMode =
-                    resolveBlendOperationModeLike_0x6C7440(child.blendMode);
+                    resolveBlendOperationMode(child.blendMode);
                 const auto childOpacity =
                     static_cast<tjs_int>(std::clamp(child.opacity, 0, 255));
                 if(childOpacity <= 0) {
@@ -725,9 +500,7 @@ namespace motion {
             }
             auto &item = *itemPtr;
 
-            const auto blendMode =
-                resolveBlendOperationModeLike_0x6C7440(item.blendMode);
-            const auto effectiveColor = unpackPackedRgba(item.packedColors[0]);
+            const auto blendMode = resolveBlendOperationMode(item.blendMode);
             const auto opa =
                 static_cast<tjs_int>(std::clamp(item.opacity, 0, 255));
             if(opa <= 0) {
@@ -743,15 +516,9 @@ namespace motion {
             if(item.rawFlag16) {
                 continue;
             }
-            RenderClipRect targetLayerClip;
-            if(!applyTargetLayerClipLike_0x6C7440(item, targetLayerClip)) {
+            if(!applyTargetLayerClip(item)) {
                 continue;
             }
-            detail::logoChainTraceLogf(
-                motionPath, "execute.setClip", "0x6C7440", _clampedEvalTime,
-                "nodeIndex={} targetClip=[{},{},{},{}]", item.nodeIndex,
-                targetLayerClip.left, targetLayerClip.top,
-                targetLayerClip.right, targetLayerClip.bottom);
             if(_preview && item.skipFlag1) {
                 continue;
             }
@@ -764,48 +531,24 @@ namespace motion {
 
             try {
                 if(item.executedDirect) {
-                    auto source = resolveSourceObjectLike_0x6C1B70(item);
+                    auto source = resolveSourceObject(item);
                     if(!source.image || source.width <= 0 ||
                        source.height <= 0) {
                         continue;
                     }
                     const tTVPRect sourceRect(0, 0, source.width,
                                               source.height);
-                    std::string branch("direct.operateAffine");
                     if(item.meshType == 0) {
                         if(!source.layerObject || !source.layer) {
-                            detail::logoChainTraceCheck(
-                                motionPath, "execute.directSourceLayer",
-                                "0x6948E8/0x6C7440", _clampedEvalTime,
-                                "direct affine source should be cached as "
-                                "Layer",
-                                fmt::format(
-                                    "nodeIndex={} source={} object={} layer={}",
-                                    item.nodeIndex, item.sourceKey,
-                                    static_cast<const void *>(
-                                        source.layerObject),
-                                    static_cast<const void *>(source.layer)),
-                                false,
-                                "sub_6C1B70 direct affine source object setup "
-                                "failed");
                             continue;
                         }
                         const auto worldPts = buildAffineTrianglePoints(
                             item.corners, -0.5f, -0.5f);
-                        const tjs_error operateResult =
-                            callLayerOperateAffineLike_0x6C7440(
-                                layerClassObject, renderLayerObject,
-                                worldPts.data(), source.object, sourceRect,
-                                blendMode, opa, motionStretchType());
+                        const tjs_error operateResult = callLayerOperateAffine(
+                            layerClassObject, renderLayerObject,
+                            worldPts.data(), source.object, sourceRect,
+                            blendMode, opa, motionStretchType());
                         if(TJS_FAILED(operateResult)) {
-                            detail::logoChainTraceCheck(
-                                motionPath, "execute.directOperateAffine",
-                                "0x6C7440", _clampedEvalTime,
-                                "FuncCall(\"operateAffine\") should succeed",
-                                fmt::format("nodeIndex={} hr={}",
-                                            item.nodeIndex, operateResult),
-                                false,
-                                "sub_6C7440 direct affine dispatch failed");
                             continue;
                         }
                     } else {
@@ -816,14 +559,12 @@ namespace motion {
                         auto worldMeshPoints =
                             buildMeshPoints(item.meshPoints, -0.5f, -0.5f);
                         if(item.meshType == 1) {
-                            branch = "direct.operateBezierPatch";
                             renderLayer->OperateMesh(
                                 worldMeshPoints.data(), item.meshDivX,
                                 item.meshDivY, source.image, sourceRect,
                                 blendMode, opa, motionStretchType(),
                                 _clearEnabled);
                         } else if(item.meshType == 2) {
-                            branch = "direct.operateMesh";
                             renderLayer->OperateMesh(
                                 worldMeshPoints.data(), item.meshDivX,
                                 item.meshDivY, source.image, sourceRect,
@@ -832,41 +573,6 @@ namespace motion {
                         } else {
                             continue;
                         }
-                    }
-                    detail::logoChainTraceLogf(
-                        motionPath, "execute.copy", "0x6C7440",
-                        _clampedEvalTime,
-                        "branch={} nodeIndex={} clipRect=[{},{},{},{}] "
-                        "dirtyRect=[{},{},{},{}] blendMode={} opacity={} "
-                        "packedColor=[0x{:08x},0x{:08x},0x{:08x},0x{:08x}] "
-                        "effectiveColor=[{},{},{},{}] visibleAncestorIndex={} "
-                        "clearEnabled={} renderPath=direct workLayer=0x0 "
-                        "renderLayer={}x{}",
-                        branch, item.nodeIndex, item.clipRect[0],
-                        item.clipRect[1], item.clipRect[2], item.clipRect[3],
-                        item.dirtyRect[0], item.dirtyRect[1], item.dirtyRect[2],
-                        item.dirtyRect[3], item.blendMode, opa,
-                        item.packedColors[0], item.packedColors[1],
-                        item.packedColors[2], item.packedColors[3],
-                        effectiveColor[0], effectiveColor[1], effectiveColor[2],
-                        effectiveColor[3], item.visibleAncestorIndex,
-                        _clearEnabled ? 1 : 0, renderLayer->GetWidth(),
-                        renderLayer->GetHeight());
-                    if(detail::logoSnapshotMarkEnabledForPath(motionPath) &&
-                       motionPath.find("m2logo.mtn") != std::string::npos &&
-                       _clampedEvalTime >= 30.0 && _clampedEvalTime <= 50.0) {
-                        std::fprintf(
-                            stderr,
-                            "SNAPCOPY order=%d frame=%.3f nodeIndex=%d "
-                            "source=%s branch=%s clipRect=[%d,%d,%d,%d] "
-                            "opacity=%d blend=%d\n",
-                            snapshotCopyOrder++, _clampedEvalTime,
-                            item.nodeIndex,
-                            item.sourceKey.empty() ? "<none>"
-                                                   : item.sourceKey.c_str(),
-                            branch.c_str(), item.clipRect[0], item.clipRect[1],
-                            item.clipRect[2], item.clipRect[3], opa,
-                            item.blendMode);
                     }
                     continue;
                 }
@@ -881,45 +587,6 @@ namespace motion {
                 renderLayer->OperateRect(item.clipRect[0], item.clipRect[1],
                                          outputLayer->GetMainImage(), localRect,
                                          blendMode, opa);
-                detail::logoChainTraceLogf(
-                    motionPath, "execute.copy", "0x6C7440", _clampedEvalTime,
-                    "branch={} nodeIndex={} clipRect=[{},{},{},{}] "
-                    "dirtyRect=[{},{},{},{}] blendMode={} opacity={} "
-                    "packedColor=[0x{:08x},0x{:08x},0x{:08x},0x{:08x}] "
-                    "effectiveColor=[{},{},{},{}] visibleAncestorIndex={} "
-                    "clearEnabled={} renderPath=buffered outputLayer={}x{} "
-                    "renderLayer={}x{} childCount={} phase={}",
-                    item.composedBuilt ? "buffered.operateRect.composed"
-                                       : "buffered.operateRect.leaf",
-                    item.nodeIndex, item.clipRect[0], item.clipRect[1],
-                    item.clipRect[2], item.clipRect[3], item.dirtyRect[0],
-                    item.dirtyRect[1], item.dirtyRect[2], item.dirtyRect[3],
-                    item.blendMode, opa, item.packedColors[0],
-                    item.packedColors[1], item.packedColors[2],
-                    item.packedColors[3], effectiveColor[0], effectiveColor[1],
-                    effectiveColor[2], effectiveColor[3],
-                    item.visibleAncestorIndex, _clearEnabled ? 1 : 0,
-                    localRect.get_width(), localRect.get_height(),
-                    renderLayer->GetWidth(), renderLayer->GetHeight(),
-                    item.childItems.size(), 0);
-                if(detail::logoSnapshotMarkEnabledForPath(motionPath) &&
-                   motionPath.find("m2logo.mtn") != std::string::npos &&
-                   _clampedEvalTime >= 30.0 && _clampedEvalTime <= 50.0) {
-                    const char *snapBranch = item.composedBuilt
-                        ? "buffered.operateRect.composed"
-                        : "buffered.operateRect.leaf";
-                    std::fprintf(
-                        stderr,
-                        "SNAPCOPY order=%d frame=%.3f nodeIndex=%d source=%s "
-                        "branch=%s clipRect=[%d,%d,%d,%d] opacity=%d blend=%d "
-                        "childCount=%zu phase=%d\n",
-                        snapshotCopyOrder++, _clampedEvalTime, item.nodeIndex,
-                        item.sourceKey.empty() ? "<none>"
-                                               : item.sourceKey.c_str(),
-                        snapBranch, item.clipRect[0], item.clipRect[1],
-                        item.clipRect[2], item.clipRect[3], opa, item.blendMode,
-                        item.childItems.size(), 0);
-                }
             } catch(const eTJS &) {
             } catch(...) {
             }
@@ -930,10 +597,6 @@ namespace motion {
         renderLayer->ResetClip();
         if(!skipUpdate) {
             renderLayer->Update(false);
-            detail::logoChainTraceLogf(
-                motionPath, "execute.update", "0x6C7440", _clampedEvalTime,
-                "renderLayer.Update(false) size={}x{}", renderLayer->GetWidth(),
-                renderLayer->GetHeight());
         }
         return true;
     }

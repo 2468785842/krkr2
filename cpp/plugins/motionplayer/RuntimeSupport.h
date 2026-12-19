@@ -31,14 +31,6 @@ namespace motion {
 }
 
 namespace motion::detail {
-    // KRKR2_MOTION_SUBNODE_DIAG: log each type=3 sub-motion node once
-    // (src, child player, resolved motion, child node count).
-    inline bool subNodeDiagEnabled() {
-        static const bool on =
-            std::getenv("KRKR2_MOTION_SUBNODE_DIAG") != nullptr;
-        return on;
-    }
-
 
     struct VariableFrameInfo {
         std::string label;
@@ -315,7 +307,7 @@ namespace motion::detail {
         // Aligned to libkrkr2.so player+696: internal render layer consumed by
         // sub_6CE7D8 / sub_6CE938 style post-draw update.
         tTJSVariant internalRenderLayer;
-        tTJSVariant sdl3MaskAccumLayer;
+        tTJSVariant surfaceMaskAccumLayer;
         // Reusable work layer for sub_6C4E28-style per-item local clipping.
         tTJSVariant scratchWorkLayer;
         std::array<double, 6> drawAffineMatrix{ 1.0, 0.0, 0.0, 1.0, 0.0, 0.0 };
@@ -419,7 +411,7 @@ namespace motion::detail {
             std::vector<float> meshPoints;
             std::vector<float> localMeshPoints;
             // sdl3 精确遮罩：上游 type12 祖先引用的 (runtime, nodeIndex)
-            std::vector<std::pair<const void *, int>> sdl3MaskRefs;
+            std::vector<std::pair<const void *, int>> surfaceMaskRefs;
             int layerId = 0;
             int layerId2 = 0;
             PreparedRenderItem *parentItem =
@@ -520,8 +512,8 @@ namespace motion::detail {
         return time >= totalFrames ? totalFrames : time;
     }
 
-    void ensureRootNodeLike_0x6CED30(PlayerRuntime &runtime);
-    void resetNodeTreeKeepRootLike_0x6B56F8(PlayerRuntime &runtime);
+    void ensureRootNode(PlayerRuntime &runtime);
+    void resetNodeTreeKeepRoot(PlayerRuntime &runtime);
     std::shared_ptr<PlayerRuntime> makePlayerRuntime();
 
     std::string narrow(const ttstr &value);
@@ -594,12 +586,6 @@ namespace motion::detail {
     void stepTimelines(std::unordered_map<std::string, TimelineState> &states,
                        double dt, std::vector<MotionEvent> *events = nullptr);
 
-    bool logoChainTraceEnabled();
-    bool logoChainTraceEnabledForPath(const std::string &motionPath);
-    bool logoChainTraceEnabled(const std::shared_ptr<MotionSnapshot> &snapshot);
-    bool logoSnapshotMarkEnabled();
-    bool logoSnapshotMarkEnabledForPath(const std::string &motionPath);
-
     // Collapses per-frame/per-item diagnostics into one line per key, emitted
     // when the motion ends or the player goes away. Per-frame logging under
     // KRKR2_MOTION_DEBUG_RECT produced thousands of interleaved lines that
@@ -630,30 +616,6 @@ namespace motion::detail {
     // Null unless KRKR2_MOTION_DEBUG_RECT is set, so call sites stay one line
     // and build no strings when the switch is off.
     MotionDebugAggregate *motionDebugAggregate();
-
-    void resetLogoChainTraceSession(const std::string &motionPath);
-    void logoChainTraceLog(const std::string &motionPath, const char *stage,
-                           const char *func, double frameTime,
-                           const std::string &message);
-    void logoChainTraceCheck(const std::string &motionPath, const char *stage,
-                             const char *func, double frameTime,
-                             const std::string &expected,
-                             const std::string &actual, bool ok,
-                             const std::string &likelyRootCause = {});
-    void logoChainTraceSummary(const std::string &motionPath, const char *func,
-                               double frameTime, const std::string &note = {});
-
-    template <typename... Args>
-    inline void
-    logoChainTraceLogf(const std::string &motionPath, const char *stage,
-                       const char *func, double frameTime,
-                       fmt::format_string<Args...> format, Args &&...args) {
-        if(!logoChainTraceEnabledForPath(motionPath)) {
-            return;
-        }
-        logoChainTraceLog(motionPath, stage, func, frameTime,
-                          fmt::format(format, std::forward<Args>(args)...));
-    }
 
     // Scan PSB layer tree for action/sync events between prevTime and newTime.
     // Aligned to libkrkr2.so: updateLayers queues events during tree

@@ -158,7 +158,7 @@ namespace motion {
         // Aligned to EmotePlayer::get_animating (emoteplayerclass.cpp:821-833):
         // difference timelines (flags & 2) do NOT keep the player animating;
         // running main timelines, control tweens and transform tweens do.
-        [[nodiscard]] bool animatingLike_0x824() const;
+        [[nodiscard]] bool isAnimationActive() const;
 
         void setSyncWaiting(bool v) { _syncWaiting = v; }
         bool getSyncWaiting() const { return _syncWaiting; }
@@ -481,14 +481,14 @@ namespace motion {
                                                     tTJSVariant **param,
                                                     iTJSDispatch2 *objthis);
         void onFindMotion(ttstr name, int flags = 0);
-        bool playMotionLike_0x6B2284(ttstr label, tjs_int flags);
-        void progressMsLike_0x6D2A54(double deltaMs);
+        bool playMotion(ttstr label, tjs_int flags);
+        void advanceByMilliseconds(double deltaMs);
         // sdl3/emoteplayerclass.cpp::progress + emotemotion::progress(0) 路径。
-        void progressEmoteLike_sdl3(double deltaMs, iTJSDispatch2 *objthis);
-        void updateLayersEmoteLike_sdl3();
+        void advanceEmoteFrame(double deltaMs, iTJSDispatch2 *objthis);
+        void evaluateEmoteLayers();
         void updateEmoteSurfaceGeometry();
         void dispatchPendingMotionEvents(iTJSDispatch2 *objthis);
-        void setParentPlayerLike_0x6B1ABC(Player *parentPlayer) {
+        void setParentPlayer(Player *parentPlayer) {
             _parentPlayer = parentPlayer;
         }
         // Aligned to libkrkr2.so 0x681CAC: motion property as raw callback
@@ -681,21 +681,21 @@ namespace motion {
         // Internal node-construction hook used by detail::buildNodeTree().
         // Not registered to TJS; keeps child Player init ordering aligned with
         // Player_initNodeFields case 3 (0x6B3C78).
-        void inheritChildPlayerStateLike_0x6B3C78(detail::MotionNode &node);
+        void inheritChildPlayerState(detail::MotionNode &node);
 
     private:
         bool ensureMotionLoaded();
         // Aligned to libkrkr2.so Player_initNonEmoteMotion (0x6B365C).
         // This is the native/LLDB init_motion stage boundary.
-        void initNonEmoteMotionLike_0x6B365C(std::uint32_t playFlags);
+        void initNonEmoteMotion(std::uint32_t playFlags);
         // Aligned to libkrkr2.so Player_initEmoteMotion: emote (type=1) path
         // still runs buildNodeTree + initVariables before draw/progress.
-        void initEmoteMotionLike_0x6B3A8C(std::uint32_t playFlags);
-        void seedEmoteVariableDefaultsLike_sdl3();
-        void syncParameterEntriesFromVariablesLike_sdl3();
+        void initEmoteMotion(std::uint32_t playFlags);
+        void seedEmoteVariableDefaults();
+        void syncParameterEntriesFromVariables();
         void logEmoteInitDiagnosticsOnce();
         void logEmoteFirstEvalDiagnosticsOnce();
-        void loadMotionParameterTableLike_sdl3();
+        void loadMotionParameterTable();
         // 参考 sdl3 emotemotion 构造（emotefile.cpp:1896-1916）：clip 级
         // `parameterize` 的数值是“把该索引传播给本 clip 未标注节点”的开关。
         // 没有它时未标注节点按时间轴取帧。
@@ -704,7 +704,7 @@ namespace motion {
         // Aligned to libkrkr2.so Player_buildNodeTree (0x6B51F0). Called
         // eagerly from play/onFindMotion paths; the binary has no lazy gate.
         void buildNodeTree();
-        void resetNodeTreeForBuildLike_0x6B56F8();
+        void resetNodeTreeForBuild();
         // Aligned to libkrkr2.so Player_initVariables (0x6CD750). Writes the
         // Player+1296 std::vector<LabelEntry> from PSB content["variable"].
         // Currently a placeholder; real implementation lands with the
@@ -718,62 +718,57 @@ namespace motion {
                               motion::Player *ownerPlayer,
                               int parentCompletionType);
         void syncVariableKeysFromActiveMotion();
-        void syncSelectorControlsLike_0x670D1C();
-        const detail::TimelineState *primaryTimelineStateLike_0x66F80C() const;
-        void preProgressPlayingTimelinesLike_0x671764(
+        void syncSelectorControls();
+        const detail::TimelineState *primaryTimelineState() const;
+        void preProgressPlayingTimelines(
             double dt, std::unordered_map<std::string, double> *prevTimes);
-        void resetTimelineControlStateLike_0x671A50(
-            detail::TimelineState &state,
-            const detail::TimelineControlBinding &binding, double time);
-        void scheduleTimelineControlAnimatorLike_0x671A50(
-            detail::TimelineState &state, size_t trackIndex, float value,
-            double transition, double easeWeight);
-        void applyTimelineControlWindowLike_0x669E1C(
+        void
+        resetTimelineControlState(detail::TimelineState &state,
+                                  const detail::TimelineControlBinding &binding,
+                                  double time);
+        void scheduleTimelineControlAnimator(detail::TimelineState &state,
+                                             size_t trackIndex, float value,
+                                             double transition,
+                                             double easeWeight);
+        void applyTimelineControlWindow(
             detail::TimelineState &state,
             const detail::TimelineControlBinding &binding, double targetTime,
             bool inclusiveEnd);
-        void applyTimelineControlFrameCrossingLike_0x67CD20(
+        void applyTimelineControlFrameCrossing(
             const std::unordered_map<std::string, double> &prevTimes);
         void stepEmoteVariableAnimators(double frames);
-        void stepTimelineControlAnimatorsLike_0x67D01C(double dt);
-        void stepTimelineBlendAnimatorsLike_0x67D01C(double dt);
-        void setTimelineBlendLike_0x6735AC(const std::string &label,
-                                           bool autoStop, double value,
-                                           double transition, double ease);
-        void refreshFixedControllerEvalOutputsLike_0x67D01C();
-        void setVariableResolvedWeightLike_0x671228(const std::string &key,
-                                                    double value,
-                                                    double transition,
-                                                    double easeWeight);
-        void resetControllerStateLike_0x66EB8C();
-        void applyEvalResultPostProcessLike_0x67CC9C();
-        void applyClampControlsLike_0x67C8A8();
-        bool shouldMirrorEvalLabelLike_0x67C6B0(const std::string &label);
-        double &ensureEvalResultSlotLike_0x686944(const std::string &label);
+        void stepTimelineControlAnimators(double dt);
+        void stepTimelineBlendAnimators(double dt);
+        void setTimelineBlend(const std::string &label, bool autoStop,
+                              double value, double transition, double ease);
+        void refreshFixedControllerEvalOutputs();
+        void setVariableResolvedWeight(const std::string &key, double value,
+                                       double transition, double easeWeight);
+        void resetControllerState();
+        void applyEvalResultPostProcess();
+        void applyClampControls();
+        bool shouldMirrorEvalLabel(const std::string &label);
+        double &ensureEvalResultSlot(const std::string &label);
         void removeEvalResultSlotLike_Reset(const std::string &label);
-        detail::MotionParameterEntry *appendParameterEntryLike_0x6B1718(
+        detail::MotionParameterEntry *appendParameterEntry(
             const std::shared_ptr<const PSB::PSBDictionary> &dic);
-        bool parseParameterListLike_0x6B202C(
-            const std::shared_ptr<PSB::IPSBValue> &value);
-        void finalizeParameterTableLike_0x6B1ECC();
-        double
-        initialParameterRawValueLike_0x6B1ABC(const std::string &id) const;
-        void bindParameterValueLike_0x6C4668(const std::string &label, int mode,
-                                             double value);
-        void writeEvalResultValueLike_0x6C4668(const std::string &label,
-                                               double value);
-        void writeEvalResultValueLike_0x6C4668(const std::string &label,
-                                               int mode, double value);
+        bool parseParameterList(const std::shared_ptr<PSB::IPSBValue> &value);
+        void finalizeParameterTable();
+        double initialParameterRawValue(const std::string &id) const;
+        void bindParameterValue(const std::string &label, int mode,
+                                double value);
+        void writeEvalResultValue(const std::string &label, double value);
+        void writeEvalResultValue(const std::string &label, int mode,
+                                  double value);
         // Control lane write (retail controlVariables): updates the eval store
         // and parameter bindings but leaves the script-facing base variables
         // (_variableValues) untouched. Derived values (timeline contribution,
         // clamp controls) must go through this so they are rebuilt from the
         // base every frame instead of feeding themselves.
-        void writeEvalOutputValueLike_0x6C4668(const std::string &label,
-                                               double value);
+        void writeEvalOutputValue(const std::string &label, double value);
         bool renderToLayer(iTJSDispatch2 *layerObject, bool skipUpdate = false);
-        bool renderToCanvasLike_0x6C7440(tTJSVariant *target,
-                                         bool willCallUpdateLayerAfterDraw);
+        bool renderToTargetCanvas(tTJSVariant *target,
+                                  bool willCallUpdateLayerAfterDraw);
         bool renderToSeparateLayerAdaptor(iTJSDispatch2 *slaObject);
         bool renderToD3DAdaptor(D3DAdaptor *adaptor);
         bool renderViaSharedD3DAdaptor(iTJSDispatch2 *targetLayerObject);
@@ -782,13 +777,11 @@ namespace motion {
                                          int &canvasWidth, int &canvasHeight);
         bool renderMotionFrameToTarget(iTJSDispatch2 *renderTargetObject,
                                        tjs_int canvasWidth,
-                                       tjs_int canvasHeight,
-                                       const char *traceFunc);
-        bool renderAccurateSlaLike_0x6C9CA8(SeparateLayerAdaptor *sla,
-                                            iTJSDispatch2 *slaObject,
-                                            iTJSDispatch2 *targetLayerObject,
-                                            tjs_int canvasWidth,
-                                            tjs_int canvasHeight);
+                                       tjs_int canvasHeight);
+        bool renderAccurateSla(SeparateLayerAdaptor *sla,
+                               iTJSDispatch2 *slaObject,
+                               iTJSDispatch2 *targetLayerObject,
+                               tjs_int canvasWidth, tjs_int canvasHeight);
         const detail::MotionClip *selectActiveClip() const;
         const std::vector<std::string> &activeSourceCandidates() const;
         void calcBounds();
@@ -799,14 +792,15 @@ namespace motion {
         bool buildRenderCommands(tjs_int canvasWidth, tjs_int canvasHeight);
         bool executeLayerRenderCommands(iTJSDispatch2 *renderLayerObject,
                                         bool skipUpdate);
-        bool updateLayerAfterDrawLike_0x6CE7D8(tTJSVariant *target);
+        bool updateTargetAfterDraw(tTJSVariant *target);
         bool updateLayerAfterDraw(iTJSDispatch2 *targetLayerObject);
         bool updateAccurateSLAAfterDraw(iTJSDispatch2 *targetLayerObject);
-        bool renderFromPlayerLike_0x6ADE24(D3DAdaptor *adaptor);
-        bool renderItemsToD3DTextureLike_0x6ADFBC(D3DAdaptor *adaptor);
+        bool renderFromPlayer(D3DAdaptor *adaptor);
+        bool renderItemsToD3DTexture(D3DAdaptor *adaptor);
         // updateLayers sub-phases (aligned to libkrkr2.so sub-functions)
         void updateLayersPhase1_PreLoop(double currentTime);
         void updateLayersPhase2_MainLoop(double currentTime);
+        bool hasPhysicsAnchor(const detail::EmotePhysics &anchors) const;
         void updateLayersPhase3_CameraConstraint(); // sub_6BC000
         void updateLayersPhase3_VertexComputation(); // sub_6BC4F0
         void updateLayersPhase3_Visibility(); // sub_6BD8DC
@@ -957,17 +951,20 @@ namespace motion {
         detail::EmotePhysics _physics;
         // Motion the integrators were built for; reset when it changes.
         const detail::MotionSnapshot *_physicsMotion = nullptr;
+        // Non-null only for the anchor-sampling pass before physics updates.
+        // Surface geometry beyond the requested anchors is rebuilt by the
+        // final pass of the same tick.
+        const detail::EmotePhysics *_physicsAnchorPass = nullptr;
         std::unordered_map<std::string, VariableAnimatorState> *
-        controllerAnimatorBucketLike_0x671228(int type);
+        controllerAnimatorBucket(int type);
         const std::unordered_map<std::string, VariableAnimatorState> *
-        controllerAnimatorBucketLike_0x671228(int type) const;
+        controllerAnimatorBucket(int type) const;
         VariableAnimatorState *
-        findControllerAnimatorStateLike_0x671228(const std::string &label);
-        const VariableAnimatorState *findControllerAnimatorStateLike_0x671228(
-            const std::string &label) const;
-        void
-        eraseControllerAnimatorStateLike_0x671228(const std::string &label);
-        void clearControllerAnimatorStateLike_0x671228();
+        findControllerAnimatorState(const std::string &label);
+        const VariableAnimatorState *
+        findControllerAnimatorState(const std::string &label) const;
+        void eraseControllerAnimatorState(const std::string &label);
+        void clearControllerAnimatorState();
         std::unordered_map<std::string, double> _evalResultValues;
         struct EvalResultEntry {
             std::string label;

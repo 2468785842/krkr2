@@ -10,7 +10,7 @@
 
 namespace motion {
 
-    struct NativeSLAPayloadLike_0x6DCD0C {
+    struct NativeSLAPayload {
         tTJSVariant layerVariant;
         tjs_int type = 0;
         bool visible = true;
@@ -22,30 +22,27 @@ namespace motion {
         std::array<float, 8> color{};
         std::array<float, 2> origin{};
 
-        static NativeSLAPayloadLike_0x6DCD0C
-        fromLayerVariant(const tTJSVariant &layer, tjs_uint32 ordinal);
-        bool compatibleWithLike_0x6DCB2C(
-            const NativeSLAPayloadLike_0x6DCD0C &other) const;
+        static NativeSLAPayload fromLayerVariant(const tTJSVariant &layer,
+                                                 tjs_uint32 ordinal);
+        bool compatibleWith(const NativeSLAPayload &other) const;
     };
 
-    struct NativeSLANodeLike_0x6DCD0C {
+    struct NativeSLANode {
         tjs_uint32 ordinal = 0;
-        NativeSLAPayloadLike_0x6DCD0C payload;
+        NativeSLAPayload payload;
     };
 
-    class NativeSLAOrderedMapLike_0x6C6B48 {
+    class NativeSLAOrderedMap {
     public:
-        using Map = std::map<tjs_uint32, NativeSLANodeLike_0x6DCD0C>;
+        using Map = std::map<tjs_uint32, NativeSLANode>;
         using iterator = Map::iterator;
         using const_iterator = Map::const_iterator;
 
-        NativeSLAOrderedMapLike_0x6C6B48() = default;
-        ~NativeSLAOrderedMapLike_0x6C6B48();
+        NativeSLAOrderedMap() = default;
+        ~NativeSLAOrderedMap();
 
-        NativeSLAOrderedMapLike_0x6C6B48(
-            const NativeSLAOrderedMapLike_0x6C6B48 &) = delete;
-        NativeSLAOrderedMapLike_0x6C6B48 &
-        operator=(const NativeSLAOrderedMapLike_0x6C6B48 &) = delete;
+        NativeSLAOrderedMap(const NativeSLAOrderedMap &) = delete;
+        NativeSLAOrderedMap &operator=(const NativeSLAOrderedMap &) = delete;
 
         iterator begin() { return _nodes.begin(); }
         iterator end() { return _nodes.end(); }
@@ -53,14 +50,14 @@ namespace motion {
         const_iterator end() const { return _nodes.end(); }
         bool empty() const { return _nodes.empty(); }
 
-        NativeSLANodeLike_0x6DCD0C &ensure(tjs_uint32 ordinal);
+        NativeSLANode &ensure(tjs_uint32 ordinal);
         iterator find(tjs_uint32 ordinal) { return _nodes.find(ordinal); }
         const_iterator find(tjs_uint32 ordinal) const {
             return _nodes.find(ordinal);
         }
         void erase(iterator it);
         void clear(bool invalidateObjects);
-        void swapWith(NativeSLAOrderedMapLike_0x6C6B48 &other);
+        void swapWith(NativeSLAOrderedMap &other);
 
     private:
         Map _nodes;
@@ -100,12 +97,12 @@ namespace motion {
         tTJSVariant getPrivateRenderTarget() const;
         iTJSDispatch2 *getPrivateRenderTargetObject() const;
         void clear();
-        void beginAccurateRenderPassLike_0x6C9CA8();
-        tTJSVariant resolveRenderLayerNodeLike_0x6C6B48(
-            tjs_uint32 ordinal,
-            const NativeSLAPayloadLike_0x6DCD0C &sourcePayload,
-            iTJSDispatch2 *objthis, bool &createdOrChanged);
-        void endAccurateRenderPassLike_0x6C9CA8();
+        void beginAccurateRenderPass();
+        tTJSVariant
+        resolveRenderLayerNode(tjs_uint32 ordinal,
+                               const NativeSLAPayload &sourcePayload,
+                               iTJSDispatch2 *objthis, bool &createdOrChanged);
+        void endAccurateRenderPass();
         static tjs_error assignCompat(tTJSVariant *result, tjs_int numparams,
                                       tTJSVariant **param,
                                       iTJSDispatch2 *objthis);
@@ -115,23 +112,22 @@ namespace motion {
                                          iTJSDispatch2 *objthis);
 
     private:
-        friend iTJSDispatch2 *ensurePrivateMotionGLLLike_0x6D5948(
-            SeparateLayerAdaptor &sla, const tTJSVariant &ownerVariant,
-            const tTJSVariant &targetLayerVariant,
-            iTJSDispatch2 *targetLayerObject, int canvasWidth,
-            int canvasHeight);
+        friend iTJSDispatch2 *
+        ensurePrivateMotionGLL(SeparateLayerAdaptor &sla,
+                               const tTJSVariant &ownerVariant,
+                               const tTJSVariant &targetLayerVariant,
+                               iTJSDispatch2 *targetLayerObject,
+                               int canvasWidth, int canvasHeight);
 
-        void trackManagedTargetLike_0x6AC410(const tTJSVariant &target,
-                                             tjs_uint32 ordinal);
+        void trackManagedTarget(const tTJSVariant &target, tjs_uint32 ordinal);
         void clearPrivateRenderState();
         void clearNativeListsForDtor();
-        tjs_error
-        assignFromAdaptorLike_0x6AC410(const SeparateLayerAdaptor &source,
-                                       iTJSDispatch2 *objthis);
-        tTJSVariant resolveLayerNodeLike_0x6C6B48(
-            tjs_uint32 ordinal,
-            const NativeSLAPayloadLike_0x6DCD0C &sourcePayload,
-            iTJSDispatch2 *objthis, bool &createdOrChanged);
+        tjs_error assignFromAdaptor(const SeparateLayerAdaptor &source,
+                                    iTJSDispatch2 *objthis);
+        tTJSVariant resolveLayerNode(tjs_uint32 ordinal,
+                                     const NativeSLAPayload &sourcePayload,
+                                     iTJSDispatch2 *objthis,
+                                     bool &createdOrChanged);
 
         // Native SeparateLayerAdaptor layout from libkrkr2.so:
         // +0 owner variant, +20 targetLayer variant, +40 private target
@@ -140,8 +136,8 @@ namespace motion {
         tTJSVariant _owner;
         tTJSVariant _targetLayer;
         tTJSVariant _privateTarget;
-        NativeSLAOrderedMapLike_0x6C6B48 _managedTargets;
-        NativeSLAOrderedMapLike_0x6C6B48 _assignTargets;
+        NativeSLAOrderedMap _managedTargets;
+        NativeSLAOrderedMap _assignTargets;
         tjs_int _absolute = 0;
         tjs_int _assignSequence = 0;
     };

@@ -1,39 +1,40 @@
 // PlayerUpdateGeometry.cpp — updateLayers geometry, visibility, camera, and
 // shape phases Split from PlayerUpdateLayers.cpp for maintainability.
 //
+#include "FrameDiagnostics.h"
 #include "PlayerUpdateLayersInternal.h"
 #include "CameraOffset.h"
-#include "Sdl3Surface.h"
+#include "EmoteSurface.h"
 
 #include <algorithm>
 #include <cstring>
 
 namespace motion {
     namespace {
-        // FNV-1a over the exact bit patterns that affect owned-icon surface
-        // mesh evaluation. Includes the chain topology and all transform /
-        // control-net inputs so cache hits cannot reuse a stale geometry.
+        // FNV-1a over the exact bit patterns that affect surface evaluation.
+        // Includes the chain topology and all transform / control-net inputs
+        // so geometry and shape cache hits cannot reuse stale output.
         std::uint64_t
-        hashSdl3MeshInputs(const std::vector<sdl3::SurfaceEntry> &chain,
-                           int div) {
-            std::uint64_t hash = 14695981039346656037ull;
-            const auto mixBytes = [&hash](const void *data, size_t bytes) {
+        computeMeshCacheKey(const std::vector<surface::SurfaceEntry> &chain,
+                            int div) {
+            std::uint64_t cacheKey = 14695981039346656037ull;
+            const auto mixBytes = [&cacheKey](const void *data, size_t bytes) {
                 const auto *p = static_cast<const std::uint8_t *>(data);
                 for(size_t i = 0; i < bytes; ++i) {
-                    hash ^= p[i];
-                    hash *= 1099511628211ull;
+                    cacheKey ^= p[i];
+                    cacheKey *= 1099511628211ull;
                 }
             };
-            const auto mixU32 = [&mixBytes](std::uint32_t value) {
+            const auto mixUint32 = [&mixBytes](std::uint32_t value) {
                 mixBytes(&value, sizeof(value));
             };
             const auto mixFloat = [&mixBytes](float value) {
                 mixBytes(&value, sizeof(value));
             };
-            mixU32(static_cast<std::uint32_t>(div));
-            mixU32(static_cast<std::uint32_t>(chain.size()));
+            mixUint32(static_cast<std::uint32_t>(div));
+            mixUint32(static_cast<std::uint32_t>(chain.size()));
             for(const auto &entry : chain) {
-                mixU32(static_cast<std::uint32_t>(entry.type));
+                mixUint32(static_cast<std::uint32_t>(entry.type));
                 for(const float value :
                     { entry.width, entry.height, entry.originX, entry.originY,
                       entry.currCoordx, entry.currCoordy, entry.currCoordz,
@@ -41,14 +42,25 @@ namespace motion {
                       entry.currSy, entry.currOx, entry.currOy }) {
                     mixFloat(value);
                 }
-                mixU32(entry.currInheritMask);
+                mixUint32(entry.currInheritMask);
                 for(const int order : entry.transformOrder)
-                    mixU32(static_cast<std::uint32_t>(order));
+                    mixUint32(static_cast<std::uint32_t>(order));
                 if(entry.type == 1)
                     mixBytes(entry.controlPts.data(),
                              entry.controlPts.size() * sizeof(float));
             }
-            return hash;
+            return cacheKey;
+        }
+
+        std::uint64_t
+        computeShapeCacheKey(const std::vector<surface::SurfaceEntry> &chain,
+                             int shapeType, int gridDiv) {
+            std::uint64_t cacheKey = computeMeshCacheKey(chain, gridDiv);
+            cacheKey ^= static_cast<std::uint64_t>(shapeType);
+            cacheKey *= 1099511628211ull;
+            cacheKey ^= static_cast<std::uint64_t>(gridDiv);
+            cacheKey *= 1099511628211ull;
+            return cacheKey;
         }
     } // namespace
 
@@ -208,7 +220,6 @@ namespace motion {
             auto &vn = nodes[vi];
             const int parentIdx = vn.parentIndex >= 0 ? vn.parentIndex : 0;
             auto &parentNode = nodes[parentIdx];
-            const int slotIdx = 0; // current slot index
 
             if(vn.hasSource) {
                 refreshSourceGeometryFromSourceName(vn, _runtime->activeMotion,
@@ -498,56 +509,6 @@ namespace motion {
                             static_cast<float>(fy + m21 * cw + m22 * ch);
                         vn.vertices[6] = static_cast<float>(fx + m12 * ch);
                         vn.vertices[7] = static_cast<float>(fy + m22 * ch);
-                        if(detail::logoChainTraceEnabled(
-                               _runtime->activeMotion)) {
-                            const auto motionPath =
-                                _runtime->activeMotion->path;
-                            const std::array<float, 8> expectedVertices = {
-                                static_cast<float>(fx),
-                                static_cast<float>(fy),
-                                static_cast<float>(fx + m11 * cw),
-                                static_cast<float>(fy + m21 * cw),
-                                static_cast<float>(fx + m11 * cw + m12 * ch),
-                                static_cast<float>(fy + m21 * cw + m22 * ch),
-                                static_cast<float>(fx + m12 * ch),
-                                static_cast<float>(fy + m22 * ch)
-                            };
-                            bool ok = true;
-                            for(size_t vi = 0; vi < expectedVertices.size();
-                                ++vi) {
-                                if(std::fabs(vn.vertices[vi] -
-                                             expectedVertices[vi]) > 0.01f) {
-                                    ok = false;
-                                    break;
-                                }
-                            }
-                            detail::logoChainTraceCheck(
-                                motionPath, "updateLayers.phase3.vertices",
-                                "0x6BC4F0", _clampedEvalTime,
-                                fmt::format(
-                                    "pos=({:.3f},{:.3f}) clip=({:.3f},{:.3f}) "
-                                    "m=({:.6f},{:.6f},{:.6f},{:.6f}) "
-                                    "exp=[{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:"
-                                    ".3f},{:.3f},{:.3f}]",
-                                    fx, fy, cw, ch, m11, m12, m21, m22,
-                                    expectedVertices[0], expectedVertices[1],
-                                    expectedVertices[2], expectedVertices[3],
-                                    expectedVertices[4], expectedVertices[5],
-                                    expectedVertices[6], expectedVertices[7]),
-                                fmt::format("src={} "
-                                            "act=[{:.3f},{:.3f},{:.3f},{:.3f},{"
-                                            ":.3f},{:.3f},{:.3f},{:.3f}]",
-                                            vn.interpolatedCache.src.empty()
-                                                ? std::string("<none>")
-                                                : vn.interpolatedCache.src,
-                                            vn.vertices[0], vn.vertices[1],
-                                            vn.vertices[2], vn.vertices[3],
-                                            vn.vertices[4], vn.vertices[5],
-                                            vn.vertices[6], vn.vertices[7]),
-                                ok,
-                                "sub_6BC4F0 vertex output diverged from "
-                                "expected corners");
-                        }
                     }
 
                     // forceVisible TJS property writing (0x6BD38C..0x6BD72C)
@@ -816,30 +777,6 @@ namespace motion {
                     sn.shapeAABB[3] = pc.shapeAABB[3];
             }
             sn.parentClipIndex = static_cast<int>(si);
-
-            if(detail::logoSnapshotMarkEnabledForPath(
-                   _runtime->activeMotion->path) &&
-               _runtime->activeMotion->path.find("m2logo.mtn") !=
-                   std::string::npos &&
-               _clampedEvalTime >= 43.0 && _clampedEvalTime <= 50.0 &&
-               sn.index == 18) {
-                std::fprintf(
-                    stderr,
-                    "SNAPSHAPE frame=%.3f nodeIndex=%d label=%s "
-                    "slotOxOy=(%.3f,%.3f) interpOxOy=(%.3f,%.3f) "
-                    "clipOrigin=(%.3f,%.3f) accumPos=(%.3f,%.3f,%.3f) "
-                    "m=(%.6f,%.6f,%.6f,%.6f) shapeAABB=[%.3f,%.3f,%.3f,%.3f] "
-                    "parentClipIndex=%d\n",
-                    _clampedEvalTime, sn.index,
-                    sn.layerName.empty() ? "<none>" : sn.layerName.c_str(),
-                    sn.activeSlot().ox, sn.activeSlot().oy,
-                    sn.interpolatedCache.ox, sn.interpolatedCache.oy,
-                    sn.clipOriginX, sn.clipOriginY, sn.accumulated.posX,
-                    sn.accumulated.posY, sn.accumulated.posZ,
-                    sn.accumulated.m11, sn.accumulated.m12, sn.accumulated.m21,
-                    sn.accumulated.m22, sn.shapeAABB[0], sn.shapeAABB[1],
-                    sn.shapeAABB[2], sn.shapeAABB[3], sn.parentClipIndex);
-            }
         }
     }
 
@@ -903,20 +840,28 @@ namespace motion {
         }
     }
 
-
     // Exact krkrsdl3 emote surface-chain geometry. Replaces libkrkr2's
     // accumulated/sub_69AE74 approximation for emote icons: every icon's
     // corners/mesh are evaluated from its complete ancestor renderMethod stack
     // (layout/blank/Bezier bp surfaces, including parent nodes of child
     // motions), and the same stack center supplies the physics anchor.
     void Player::updateEmoteSurfaceGeometry() {
+        krkr::frame_stats::Timer geometryTimer(
+            &krkr::frame_stats::Counters::geometry);
+        const auto buildGrid = [](const auto &chain, int div, auto &points) {
+            surface::buildSubdivMesh(chain, div, points);
+            if(auto *stats = krkr::frame_stats::current) {
+                ++stats->grids;
+                stats->vertices += static_cast<unsigned>(points.size() / 2);
+            }
+        };
         auto &nodes = _runtime->nodes;
         if(nodes.empty() || !detail::isEmoteLikeMotion(*_runtime)) {
             return;
         }
 
         auto makeRootEntry = [](const detail::MotionNode &root) {
-            sdl3::SurfaceEntry e;
+            surface::SurfaceEntry e;
             const auto &ic = root.interpolatedCache;
             e.type = 3;
             e.currCoordx = static_cast<float>(ic.x);
@@ -938,8 +883,8 @@ namespace motion {
         };
 
         auto makeNodeEntry = [&nodes](const detail::MotionNode &node,
-                                      const sdl3::SurfaceEntry *limitEntry) {
-            sdl3::SurfaceEntry e;
+                                      const surface::SurfaceEntry *limitEntry) {
+            surface::SurfaceEntry e;
             const auto &ic = node.interpolatedCache;
             const bool hasBp = node.meshBpControlPoints.size() >= 32;
             const std::string &activeSrc = node.activeSlot().src;
@@ -980,10 +925,11 @@ namespace motion {
             // ancestor surface collapse every descendant's local geometry.
             const size_t blankSlash = src.find("blank/");
             if(blankSlash != std::string::npos) {
-                if(!node.sdl3BlankRectValid || node.sdl3BlankRectKey != src) {
-                    node.sdl3BlankRectKey = src;
-                    node.sdl3BlankRectValid = true;
-                    node.sdl3BlankRectCached = false;
+                if(!node.surfaceBlankRectValid ||
+                   node.surfaceBlankRectKey != src) {
+                    node.surfaceBlankRectKey = src;
+                    node.surfaceBlankRectValid = true;
+                    node.surfaceBlankRectCached = false;
                     const std::string spec = src.substr(blankSlash + 6);
                     double values[4] = { 0.0, 0.0, 0.0, 0.0 };
                     size_t start = 0;
@@ -1006,21 +952,22 @@ namespace motion {
                         start = colon + 1;
                     }
                     if(count == 4) {
-                        node.sdl3BlankRectWidth = static_cast<float>(values[0]);
-                        node.sdl3BlankRectHeight =
+                        node.surfaceBlankRectWidth =
+                            static_cast<float>(values[0]);
+                        node.surfaceBlankRectHeight =
                             static_cast<float>(values[1]);
-                        node.sdl3BlankRectOriginX =
+                        node.surfaceBlankRectOriginX =
                             static_cast<float>(values[2]);
-                        node.sdl3BlankRectOriginY =
+                        node.surfaceBlankRectOriginY =
                             static_cast<float>(values[3]);
-                        node.sdl3BlankRectCached = true;
+                        node.surfaceBlankRectCached = true;
                     }
                 }
-                if(node.sdl3BlankRectCached) {
-                    e.width = node.sdl3BlankRectWidth;
-                    e.height = node.sdl3BlankRectHeight;
-                    e.originX = node.sdl3BlankRectOriginX;
-                    e.originY = node.sdl3BlankRectOriginY;
+                if(node.surfaceBlankRectCached) {
+                    e.width = node.surfaceBlankRectWidth;
+                    e.height = node.surfaceBlankRectHeight;
+                    e.originX = node.surfaceBlankRectOriginX;
+                    e.originY = node.surfaceBlankRectOriginY;
                 }
             }
             if(e.type == 1 && (e.width <= 0.0f || e.height <= 0.0f) &&
@@ -1055,7 +1002,7 @@ namespace motion {
         // owner motion node in the parent Player supplies the parent chain.
         auto appendAncestors =
             [&](auto &&self, const Player *player, int index,
-                std::vector<sdl3::SurfaceEntry> &chain,
+                std::vector<surface::SurfaceEntry> &chain,
                 std::vector<std::pair<const Player *, int>> &infos) -> void {
             if(!player || !player->_runtime) {
                 return;
@@ -1093,23 +1040,28 @@ namespace motion {
                 parentIndex = 0;
             }
             self(self, player, parentIndex, chain, infos);
-            const sdl3::SurfaceEntry *limit =
+            const surface::SurfaceEntry *limit =
                 chain.empty() ? nullptr : &chain.back();
             chain.push_back(makeNodeEntry(node, limit));
             infos.emplace_back(player, index);
         };
 
-        static const bool debugItems =
-            std::getenv("KRKR2_DEBUG_ITEMS") != nullptr;
-        std::vector<sdl3::SurfaceEntry> chain;
+        std::vector<surface::SurfaceEntry> chain;
         std::vector<std::pair<const Player *, int>> infos;
         chain.reserve(16);
         infos.reserve(16);
         for(size_t ni = 1; ni < nodes.size(); ++ni) {
             auto &node = nodes[ni];
-            node.sdl3MaskRefs.clear();
+            // The pre-physics pass only needs the surface centers requested
+            // by the integrators. Reuse the already rendered mesh/shape data
+            // for every other node until the final pass of this tick.
+            if(_physicsAnchorPass &&
+               !_physicsAnchorPass->needsAnchor(node.layerName)) {
+                continue;
+            }
+            node.surfaceMaskRefs.clear();
             if(node.activeSlot().done && !node.hasSource) {
-                node.sdl3GeometryValid = false;
+                node.surfaceGeometryValid = false;
                 continue;
             }
             chain.clear();
@@ -1117,7 +1069,7 @@ namespace motion {
             appendAncestors(appendAncestors, this, static_cast<int>(ni), chain,
                             infos);
             if(chain.empty()) {
-                node.sdl3GeometryValid = false;
+                node.surfaceGeometryValid = false;
                 continue;
             }
             // sdl3 emotenoderef::progress: a type12 node with a
@@ -1158,10 +1110,10 @@ namespace motion {
                     const auto ref = std::make_pair(
                         static_cast<const void *>(owner->_runtime.get()),
                         it->second);
-                    if(std::find(node.sdl3MaskRefs.begin(),
-                                 node.sdl3MaskRefs.end(),
-                                 ref) == node.sdl3MaskRefs.end()) {
-                        node.sdl3MaskRefs.push_back(ref);
+                    if(std::find(node.surfaceMaskRefs.begin(),
+                                 node.surfaceMaskRefs.end(),
+                                 ref) == node.surfaceMaskRefs.end()) {
+                        node.surfaceMaskRefs.push_back(ref);
                     }
                 }
             }
@@ -1171,7 +1123,7 @@ namespace motion {
             // with the player's placement/rotation but root scale fixed to
             // 1/modelScale (display setScale is not part of physics inertia;
             // the game PSB metadata scale is 1.0).
-            sdl3::SurfaceEntry &anchorRoot = chain.front();
+            surface::SurfaceEntry &anchorRoot = chain.front();
             const float savedZx = anchorRoot.currZx;
             const float savedZy = anchorRoot.currZy;
             const float savedSx = anchorRoot.currSx;
@@ -1180,123 +1132,122 @@ namespace motion {
             anchorRoot.currZy = 1.0f;
             anchorRoot.currSx = 0.0f;
             anchorRoot.currSy = 0.0f;
-            sdl3::evaluateSurfaceChain(chain, 0.5f, 0.5f, centerX, centerY);
+            surface::evaluateSurfaceChain(chain, 0.5f, 0.5f, centerX, centerY);
             anchorRoot.currZx = savedZx;
             anchorRoot.currZy = savedZy;
             anchorRoot.currSx = savedSx;
             anchorRoot.currSy = savedSy;
-            node.sdl3AnchorX = centerX;
-            node.sdl3AnchorY = centerY;
-            node.sdl3GeometryValid = true;
+            node.surfaceAnchorX = centerX;
+            node.surfaceAnchorY = centerY;
+            node.surfaceGeometryValid = true;
+            if(_physicsAnchorPass) {
+                continue;
+            }
 
             const std::string &activeSrc = node.activeSlot().src;
             const std::string &src =
                 activeSrc.empty() ? node.interpolatedCache.src : activeSrc;
-            if(debugItems && _runtime->activeMotion &&
-               _runtime->activeMotion->path.find("時雨") != std::string::npos &&
-               (node.layerName == "■スカート" || node.layerName == "■胴体" ||
-                node.layerName == "■腕R")) {
-                static int dbgGeo = 0;
-                if(dbgGeo < 12) {
-                    ++dbgGeo;
-                    std::fprintf(stderr,
-                                 "[dbg-geo] label=%s oldv0=(%.1f,%.1f) "
-                                 "oldv4=(%.1f,%.1f) accPos=(%.1f,%.1f) "
-                                 "accM=(%.3f,%.3f,%.3f,%.3f) "
-                                 "newv0=(%.1f,%.1f) newv4=(%.1f,%.1f)\n",
-                                 node.layerName.c_str(), node.vertices[0],
-                                 node.vertices[1], node.vertices[4],
-                                 node.vertices[5], node.accumulated.posX,
-                                 node.accumulated.posY, node.accumulated.m11,
-                                 node.accumulated.m12, node.accumulated.m21,
-                                 node.accumulated.m22, node.vertices[0],
-                                 node.vertices[1], node.vertices[4],
-                                 node.vertices[5]);
-                }
-            }
             const bool ownIcon = node.hasSource && !node.activeSlot().done &&
                 !src.empty() && !isStructuralSource(src);
             if(node.hasSource && !isStructuralSource(src)) {
                 node.drawFlag = ownIcon;
             }
-            const bool isSdl3Shape = node.nodeType == 1 ||
+            const bool isSurfaceShape = node.nodeType == 1 ||
                 src.rfind("shape/", 0) == 0 || src.rfind("src/shape/", 0) == 0;
             int shapeGridDiv = 0;
-            if(isSdl3Shape) {
-                node.sdl3ShapeValid = false;
-                node.sdl3ShapePoints.clear();
-                node.sdl3ShapeIndices.clear();
+            if(isSurfaceShape) {
+                // 三种拓扑的索引数互异，只有切换拓扑时才需要重建索引。
+                auto &indices = node.surfaceShapeIndices;
                 if(src.rfind("shape/point", 0) != std::string::npos ||
                    src.rfind("src/shape/point", 0) != std::string::npos) {
-                    node.sdl3ShapeType = 0;
+                    node.surfaceShapeType = 0;
                 } else if(src.find("shape/circle") != std::string::npos) {
-                    node.sdl3ShapeType = 1;
+                    node.surfaceShapeType = 1;
                 } else if(src.find("shape/quad") != std::string::npos) {
-                    node.sdl3ShapeType = 3;
+                    node.surfaceShapeType = 3;
                 } else {
-                    node.sdl3ShapeType = 2;
+                    node.surfaceShapeType = 2;
                 }
-                if(node.sdl3ShapeType == 0 || node.sdl3ShapeType == 1) {
-                    // sdl3 buildShapeMesh: 64-segment ellipse / point marker.
-                    float cx = 0.0f, cy = 0.0f;
-                    sdl3::SurfaceChainEvaluator evaluator(chain);
-                    evaluator.evaluate(0.5f, 0.5f, cx, cy);
-                    node.sdl3ShapePoints.push_back(cx);
-                    node.sdl3ShapePoints.push_back(cy);
-                    constexpr int segments = 64;
-                    for(int si = 0; si < segments; ++si) {
-                        const double angle = si * 6.28318530718 / segments;
-                        const float u =
-                            static_cast<float>(0.5 + 0.5 * std::sin(angle));
-                        const float v =
-                            static_cast<float>(0.5 + 0.5 * std::cos(angle));
-                        float x = 0.0f, y = 0.0f;
-                        evaluator.evaluate(u, v, x, y);
-                        node.sdl3ShapePoints.push_back(x);
-                        node.sdl3ShapePoints.push_back(y);
-                        node.sdl3ShapeIndices.push_back(0u);
-                        node.sdl3ShapeIndices.push_back(
-                            static_cast<std::uint32_t>(si + 1));
-                        node.sdl3ShapeIndices.push_back(
-                            static_cast<std::uint32_t>((si + 1) % segments +
-                                                       1));
-                    }
-                    node.sdl3ShapeValid = true;
-                } else {
-                    bool hasBp = false;
+                bool hasBp = false;
+                if(node.surfaceShapeType >= 2) {
                     for(const auto &entry : chain) {
                         if(entry.type == 1) {
                             hasBp = true;
                             break;
                         }
                     }
-                    if(hasBp) {
-                        sdl3::buildSubdivMesh(chain, 8, node.sdl3ShapePoints);
+                }
+                const int gridDiv = hasBp ? 8 : 0;
+                const std::uint64_t signature =
+                    computeShapeCacheKey(chain, node.surfaceShapeType, gridDiv);
+                if(node.surfaceShapeCacheValid &&
+                   node.surfaceShapeCacheSignature == signature) {
+                    shapeGridDiv = gridDiv;
+                } else {
+                    node.surfaceShapeValid = false;
+                    node.surfaceShapePoints.clear();
+                    if(node.surfaceShapeType == 0 ||
+                       node.surfaceShapeType == 1) {
+                        // sdl3 buildShapeMesh: 64-segment ellipse / point
+                        // marker.
+                        float cx = 0.0f, cy = 0.0f;
+                        surface::SurfaceChainEvaluator evaluator(chain);
+                        evaluator.evaluate(0.5f, 0.5f, cx, cy);
+                        node.surfaceShapePoints.push_back(cx);
+                        node.surfaceShapePoints.push_back(cy);
+                        constexpr int segments = 64;
+                        const bool rebuild = indices.size() != segments * 3;
+                        if(rebuild)
+                            indices.resize(segments * 3);
+                        for(int si = 0; si < segments; ++si) {
+                            const double angle = si * 6.28318530718 / segments;
+                            const float u =
+                                static_cast<float>(0.5 + 0.5 * std::sin(angle));
+                            const float v =
+                                static_cast<float>(0.5 + 0.5 * std::cos(angle));
+                            float x = 0.0f, y = 0.0f;
+                            evaluator.evaluate(u, v, x, y);
+                            node.surfaceShapePoints.push_back(x);
+                            node.surfaceShapePoints.push_back(y);
+                            if(rebuild) {
+                                indices[3 * si] = 0;
+                                indices[3 * si + 1] = si + 1;
+                                indices[3 * si + 2] = (si + 1) % segments + 1;
+                            }
+                        }
+                    } else if(hasBp) {
+                        buildGrid(chain, 8, node.surfaceShapePoints);
                         shapeGridDiv = 8;
-                        const int n = 9;
-                        for(int gy = 0; gy < 8; ++gy) {
-                            for(int gx = 0; gx < 8; ++gx) {
-                                const std::uint32_t i0 =
-                                    static_cast<std::uint32_t>(gy * n + gx);
-                                const std::uint32_t i1 = i0 + 1u;
-                                const std::uint32_t i2 =
-                                    static_cast<std::uint32_t>((gy + 1) * n +
-                                                               gx);
-                                const std::uint32_t i3 = i2 + 1u;
-                                node.sdl3ShapeIndices.insert(
-                                    node.sdl3ShapeIndices.end(),
-                                    { i0, i1, i2, i1, i3, i2 });
+                        if(indices.size() != 8 * 8 * 6) {
+                            indices.clear();
+                            indices.reserve(8 * 8 * 6);
+                            const int n = 9;
+                            for(int gy = 0; gy < 8; ++gy) {
+                                for(int gx = 0; gx < 8; ++gx) {
+                                    const std::uint32_t i0 =
+                                        static_cast<std::uint32_t>(gy * n + gx);
+                                    const std::uint32_t i1 = i0 + 1u;
+                                    const std::uint32_t i2 =
+                                        static_cast<std::uint32_t>(
+                                            (gy + 1) * n + gx);
+                                    const std::uint32_t i3 = i2 + 1u;
+                                    indices.insert(indices.end(),
+                                                   { i0, i1, i2, i1, i3, i2 });
+                                }
                             }
                         }
                     } else {
                         std::array<float, 8> corners{};
-                        sdl3::buildRectCorners(chain, corners);
-                        node.sdl3ShapePoints.assign(corners.begin(),
-                                                    corners.end());
-                        node.sdl3ShapeIndices = { 0u, 1u, 2u, 0u, 2u, 3u };
+                        surface::buildRectCorners(chain, corners);
+                        node.surfaceShapePoints.assign(corners.begin(),
+                                                       corners.end());
+                        if(indices.size() != 6)
+                            indices = { 0u, 1u, 2u, 0u, 2u, 3u };
                     }
-                    node.sdl3ShapeValid = true;
+                    node.surfaceShapeCacheValid = true;
+                    node.surfaceShapeCacheSignature = signature;
                 }
+                node.surfaceShapeValid = true;
             }
             if(!ownIcon) {
                 continue;
@@ -1317,29 +1268,31 @@ namespace motion {
                 if(div > 254) {
                     div = 254;
                 }
-                const std::uint64_t signature = hashSdl3MeshInputs(chain, div);
-                if(node.sdl3MeshCacheValid &&
-                   node.sdl3MeshCacheSignature == signature &&
-                   node.sdl3MeshCacheDivision == div) {
-                    std::copy(node.sdl3MeshCacheVertices.begin(),
-                              node.sdl3MeshCacheVertices.end(), node.vertices);
-                    node.meshDivX = node.sdl3MeshCacheDivX;
-                    node.meshDivY = node.sdl3MeshCacheDivY;
-                    node.sdl3MeshActive = node.sdl3MeshCacheActive;
-                    if(node.sdl3MeshCacheActive) {
-                        node.meshControlPoints = node.sdl3MeshCachePoints;
+                const std::uint64_t signature = computeMeshCacheKey(chain, div);
+                if(node.surfaceMeshCacheValid &&
+                   node.surfaceMeshCacheSignature == signature &&
+                   node.surfaceMeshCacheDivision == div) {
+                    if(auto *stats = krkr::frame_stats::current)
+                        ++stats->meshHits;
+                    std::copy(node.surfaceMeshCacheVertices.begin(),
+                              node.surfaceMeshCacheVertices.end(),
+                              node.vertices);
+                    node.meshDivX = node.surfaceMeshCacheDivX;
+                    node.meshDivY = node.surfaceMeshCacheDivY;
+                    node.surfaceMeshActive = node.surfaceMeshCacheActive;
+                    if(node.surfaceMeshCacheActive) {
+                        node.meshControlPoints = node.surfaceMeshCachePoints;
                     } else {
                         node.meshControlPoints.clear();
                     }
                 } else {
                     if(shapeGridDiv == div)
-                        node.meshControlPoints = node.sdl3ShapePoints;
+                        node.meshControlPoints = node.surfaceShapePoints;
                     else
-                        sdl3::buildSubdivMesh(chain, div,
-                                              node.meshControlPoints);
+                        buildGrid(chain, div, node.meshControlPoints);
                     node.meshDivX = div + 1;
                     node.meshDivY = div + 1;
-                    node.sdl3MeshActive = true;
+                    node.surfaceMeshActive = true;
                     const int n = div + 1;
                     auto grid = [&](int gx, int gy) {
                         const size_t o = (static_cast<size_t>(gy) * n +
@@ -1393,36 +1346,35 @@ namespace motion {
                         node.meshControlPoints.clear();
                         node.meshDivX = 0;
                         node.meshDivY = 0;
-                        node.sdl3MeshActive = false;
+                        node.surfaceMeshActive = false;
                     }
-                    node.sdl3MeshCacheValid = true;
-                    node.sdl3MeshCacheSignature = signature;
-                    node.sdl3MeshCacheDivision = div;
-                    node.sdl3MeshCacheActive = node.sdl3MeshActive;
-                    node.sdl3MeshCacheDivX = node.meshDivX;
-                    node.sdl3MeshCacheDivY = node.meshDivY;
+                    node.surfaceMeshCacheValid = true;
+                    node.surfaceMeshCacheSignature = signature;
+                    node.surfaceMeshCacheDivision = div;
+                    node.surfaceMeshCacheActive = node.surfaceMeshActive;
+                    node.surfaceMeshCacheDivX = node.meshDivX;
+                    node.surfaceMeshCacheDivY = node.meshDivY;
                     std::copy(std::begin(node.vertices),
                               std::end(node.vertices),
-                              node.sdl3MeshCacheVertices.begin());
-                    if(node.sdl3MeshActive) {
-                        node.sdl3MeshCachePoints = node.meshControlPoints;
+                              node.surfaceMeshCacheVertices.begin());
+                    if(node.surfaceMeshActive) {
+                        node.surfaceMeshCachePoints = node.meshControlPoints;
                     } else {
-                        node.sdl3MeshCachePoints.clear();
+                        node.surfaceMeshCachePoints.clear();
                     }
                 }
             } else {
                 std::array<float, 8> corners{};
-                sdl3::buildRectCorners(chain, corners);
+                surface::buildRectCorners(chain, corners);
                 for(int ci = 0; ci < 8; ++ci) {
                     node.vertices[ci] = corners[static_cast<size_t>(ci)];
                 }
                 node.meshControlPoints.clear();
                 node.meshDivX = 0;
                 node.meshDivY = 0;
-                node.sdl3MeshActive = false;
+                node.surfaceMeshActive = false;
             }
         }
     }
-
 
 } // namespace motion

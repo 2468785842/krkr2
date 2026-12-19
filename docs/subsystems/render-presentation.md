@@ -599,7 +599,7 @@ GPU 合成"；唯一 GPU 管理器恒为 true；`IsSoftware()` 也恒为 true（
   `KRKR2_GLYPH_ATLAS=0` 退回每字形一张纹理），方案与淘汰策略见
   [字形图集方案](../../.agents/notes/proposed/architecture/2026-12-08-glyph-atlas-gpu.md)。
 - **`RemoveConstOpacity`** 的无源矩形调用由单纹理滤镜处理，跳过复制路径的几何拒绝计数。
-- **motionplayer/emoteplayer 遮罩**：`applyMotionAlphaMaskLike_0x6AF104` 的逐像素 alpha 合成已迁到
+- **motionplayer/emoteplayer 遮罩**：`applyMotionAlphaMask` 的逐像素 alpha 合成已迁到
   `Device::MaskAlpha` + `gpu_motionmask.frag`（`iTVPRenderManager::MaskAlpha`）；复合模板蒙版
   (`stencilType & 4`) 按 krkrsdl3 `SetMask` 语义在蒙版 alpha < 128 时二值裁剪，其余 1/2/5/6
   公式与旧 CPU 整数运算一致；仅非双驻留/非 RGBA 时保留 CPU 兜底。`KRKR2_GPU_STATS` 归因

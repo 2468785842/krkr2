@@ -478,10 +478,10 @@ public:
     void playTimeline(ttstr label, tjs_int flags);
 
     // 播放 / 步进
-    bool playMotionLike_0x6B2284(ttstr label, tjs_int flags);
-    void progressMsLike_0x6D2A54(double deltaMs);
-    void progressEmoteLike_sdl3(double deltaMs, iTJSDispatch2* objthis);
-    void updateLayersEmoteLike_sdl3();
+    bool playMotion(ttstr label, tjs_int flags);
+    void advanceByMilliseconds(double deltaMs);
+    void advanceEmoteFrame(double deltaMs, iTJSDispatch2* objthis);
+    void evaluateEmoteLayers();
     void frameProgress(double dt_frames);
     void updateLayers();
 
@@ -516,14 +516,14 @@ class D3DEmotePlayer : public EmotePlayer {};
 
 | 脚本类 | C++ 入口 | 当前行为（2026-05-28） |
 |--------|----------|------------------------|
-| `Motion.EmotePlayer` | `EmotePlayer::progress` → **`progressMsLike_0x6D2A54`** | `frameProgress` + **`updateLayersEmoteLike_sdl3`** + `calcBounds` |
-| `Motion.Player` | **`progressCompatMethod`** | 若 `isEmoteLikeMotion` → `progressEmoteLike_sdl3`；否则 `frameProgress` + 全量 `updateLayers` |
+| `Motion.EmotePlayer` | `EmotePlayer::progress` → **`advanceByMilliseconds`** | 已识别的 E-mote 动作进入 `advanceEmoteFrame` |
+| `Motion.Player` | **`progressCompatMethod`** | 若 `isEmoteLikeMotion` → `advanceEmoteFrame`；否则 `frameProgress` + 全量 `updateLayers` |
 
-立绘生产路径（`AffineSourceMotion`）走 **EmotePlayer → progressMsLike**，**不经过** `progressCompatMethod`。
+立绘生产路径（`AffineSourceMotion`）走 **EmotePlayer → advanceByMilliseconds**，**不经过** `progressCompatMethod`。
 
-**sdl3 参考：** 仅有一个 `EmotePlayer::progress`，内部用 `_varList.size()>0` 决定传给树的 `tick`（0 vs `clockPassed`）；**无** KrKr2 式 `progressEmoteLike` / `frameProgress` 函数对。详见 [`MOTIONPLAYER_PROGRESS.md`](MOTIONPLAYER_PROGRESS.md) §0 勘误。
+**sdl3 参考：** 仅有一个 `EmotePlayer::progress`，内部用 `_varList.size()>0` 决定传给树的 `tick`（0 vs `clockPassed`）；**无** KrKr2 式 `advanceEmoteFrame` / `frameProgress` 函数对。详见 [`MOTIONPLAYER_PROGRESS.md`](MOTIONPLAYER_PROGRESS.md) §0 勘误。
 
-**`updateLayers()`：** 内部若 `isEmoteLikeMotion` 则调用 `updateLayersEmoteLike_sdl3`（跳过部分 Phase3），否则走全量 Phase3；这是 **layer 更新实现选择**，不等于必须在 progress 层维护两套公开 API。
+**`updateLayers()`：** 内部若 `isEmoteLikeMotion` 则调用 `evaluateEmoteLayers`（跳过部分 Phase3），否则走全量 Phase3；这是 **layer 更新实现选择**，不等于必须在 progress 层维护两套公开 API。
 
 ### 5.5 渲染栈（KrKr2）
 
@@ -599,7 +599,7 @@ Player::draw → renderToLayer / renderToSeparateLayerAdaptor / renderToD3DAdapt
 | 插件注册 / ResourceManager load | ✅ 基本可用 |
 | EmotePlayer play MultiCache / pass() | ✅ 已修复（PLAN §11） |
 | TJS 注册面（类/成员/常量） | ✅ 与原版差集已收敛（缺失=4 且均为解析器假阳性；错挂=0） |
-| EmotePlayer progress | `progressMsLike` → `updateLayersEmoteLike_sdl3`；与 sdl3 **架构不同** |
+| EmotePlayer progress | `advanceByMilliseconds` → `advanceEmoteFrame` → `evaluateEmoteLayers`；与 sdl3 **架构不同** |
 | `Motion.Player` progress | `progressCompatMethod`。**注意**：早前记载的"`isEmoteLikeMotion` 分支"是被证伪的说法，不要再当作设计依据 |
 | 渲染 draw / visible / stencil | ⏳ 部分；可能出现 `draw=n` |
 | Timeline blend | `setTimelineBlendRatio` 支持过渡时长、缓动及完成后停止 |
@@ -639,11 +639,11 @@ Player::draw → renderToLayer / renderToSeparateLayerAdaptor / renderToD3DAdapt
 |------|----------|----------|
 | 加载 PSB | `ResourceManager.load` | `ResourceManager::load` → `loadMotionSnapshot` |
 | 创建立绘 | `new Motion.EmotePlayer(rm)` | `EmotePlayer::EmotePlayer` |
-| 每帧更新 | `player.progress(ms)` | **`EmotePlayer::progress` → `progressMsLike_0x6D2A54`**（非 `progressCompatMethod`） |
+| 每帧更新 | `player.progress(ms)` | **`EmotePlayer::progress` → `advanceByMilliseconds`**（非 `progressCompatMethod`） |
 | 绘制 | `player.draw(adaptor)` | `EmotePlayer::draw` → `Player::draw` |
 | 表情变量 | `setVariable` | `Player::setVariable` + animators |
 | 差分脸 | `playTimeline` + blend | `PlayerTimeline.cpp` |
-| 场景 Motion | `Motion.Player.play` | `playMotionLike_0x6B2284` |
+| 场景 Motion | `Motion.Player.play` | `playMotion` |
 | Hit 测试 | `contains("hit_bust", x, y)` | `Player::hitTestLayer` |
 
 ---

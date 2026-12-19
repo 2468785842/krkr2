@@ -61,7 +61,6 @@ namespace motion::detail {
         return current->value;
     }
 
-
     namespace {
 
         std::mutex &snapshotRegistryMutex() {
@@ -76,30 +75,6 @@ namespace motion::detail {
                                       std::shared_ptr<MotionSnapshot>>
                 registry;
             return registry;
-        }
-
-        struct LogoChainTraceSession {
-            std::uint64_t sequence = 0;
-            std::string motionPath;
-            std::string motionName;
-            std::string firstBadStage;
-            std::string firstBadExpected;
-            std::string firstBadActual;
-            std::string upstreamLastGoodStage;
-            std::string likelyRootCause;
-            bool summaryEmitted = false;
-        };
-
-        std::mutex &logoTraceMutex() {
-            static std::mutex mutex;
-            return mutex;
-        }
-
-        std::unordered_map<std::string, LogoChainTraceSession> &
-        logoTraceSessions() {
-            static std::unordered_map<std::string, LogoChainTraceSession>
-                sessions;
-            return sessions;
         }
 
         std::string lowercase(std::string value) {
@@ -128,61 +103,6 @@ namespace motion::detail {
             const auto suffixLen = std::strlen(suffix);
             return value.size() >= suffixLen &&
                 value.compare(value.size() - suffixLen, suffixLen, suffix) == 0;
-        }
-
-        std::string basename(const std::string &value) {
-            const auto slash = value.find_last_of("/\\");
-            return slash == std::string::npos ? value : value.substr(slash + 1);
-        }
-
-        bool isTargetLogoMotionPath(const std::string &motionPath) {
-            const auto lowered = lowercase(motionPath);
-            return lowered.find("yuzulogo.mtn") != std::string::npos ||
-                lowered.find("m2logo.mtn") != std::string::npos;
-        }
-
-        bool logoTraceQueryEnabled() {
-            // libkrkr2.so (Android original) has no logo chain trace feature.
-            // Verified via IDA Pro MCP:
-            //   - No "tracelogochain" / "snaplogo" / "logoChain*" strings in
-            //     either UTF-8 or UTF-16LE encoding (ida-search-string skill
-            //     scan across all segments).
-            //   - EmoteObject_init at 0x67DBAC (the PSB load entry) contains
-            //     zero spdlog/LOGGER calls and zero conditional-trace branches
-            //     in its full 1632-byte body.
-            //   - libkrkr2.so's only command-line query helper is sub_90DA50
-            //     (the equivalent of the named-arg TVPGetCommandLine). The
-            //     string pool contains -forcelog / -lowpri / -laxtimer as
-            //     query targets, but not -tracelogochain, so no function in
-            //     libkrkr2.so ever issues a sub_90DA50(L"-tracelogochain", _)
-            //     call. Introducing one here would add a call-site that does
-            //     not exist in the original binary.
-            return false;
-        }
-
-        bool logoSnapshotQueryEnabled() {
-            // Same rationale as logoTraceQueryEnabled above: verified absent
-            // from libkrkr2.so; never enable the snapshot feature.
-            return false;
-        }
-
-        LogoChainTraceSession &
-        ensureLogoTraceSessionLocked(const std::string &motionPath) {
-            auto &session = logoTraceSessions()[lowercase(motionPath)];
-            if(session.motionPath != motionPath) {
-                session = {};
-                session.motionPath = motionPath;
-                session.motionName = basename(motionPath);
-            }
-            if(session.motionName.empty()) {
-                session.motionName = basename(motionPath);
-            }
-            return session;
-        }
-
-        std::string frameLabel(double frameTime) {
-            return std::isfinite(frameTime) ? fmt::format("{:.3f}", frameTime)
-                                            : "n/a";
         }
 
         bool looksLikeStoragePath(const std::string &value) {
@@ -364,7 +284,7 @@ namespace motion::detail {
             }
         }
 
-        double timelineControlEaseWeightLike_0x66FC5C(double easing) {
+        double timelineControlEaseWeight(double easing) {
             if(easing > 0.0) {
                 return easing + 1.0;
             }
@@ -622,8 +542,7 @@ namespace motion::detail {
                                                        contentDic, { "easing" })
                                                        .value_or(0.0);
                                     frame.easingWeight =
-                                        timelineControlEaseWeightLike_0x66FC5C(
-                                            frame.easing);
+                                        timelineControlEaseWeight(frame.easing);
                                 }
                                 derivedLastTime =
                                     std::max(derivedLastTime,
@@ -1635,7 +1554,7 @@ namespace motion::detail {
         return base ? base : metadata;
     }
 
-    void ensureRootNodeLike_0x6CED30(PlayerRuntime &runtime) {
+    void ensureRootNode(PlayerRuntime &runtime) {
         if(!runtime.nodes.empty()) {
             runtime.nodes.front().index = 0;
             runtime.nodes.front().parentIndex = -1;
@@ -1647,8 +1566,8 @@ namespace motion::detail {
         runtime.nodes.emplace_back(std::move(root));
     }
 
-    void resetNodeTreeKeepRootLike_0x6B56F8(PlayerRuntime &runtime) {
-        ensureRootNodeLike_0x6CED30(runtime);
+    void resetNodeTreeKeepRoot(PlayerRuntime &runtime) {
+        ensureRootNode(runtime);
         auto &root = runtime.nodes.front();
         root.index = 0;
         root.parentIndex = -1;
@@ -1664,7 +1583,7 @@ namespace motion::detail {
         auto runtime = std::make_shared<PlayerRuntime>();
         runtime->defaultParameterEntry.rangeScale = 1.0;
         runtime->defaultParameterEntry.mode = 0;
-        ensureRootNodeLike_0x6CED30(*runtime);
+        ensureRootNode(*runtime);
         return runtime;
     }
 
@@ -1783,11 +1702,6 @@ namespace motion::detail {
         snapshot->file = file;
         snapshot->root = root;
         snapshot->moduleValue = root->toTJSVal();
-        if(logoChainTraceEnabled(snapshot)) {
-            resetLogoChainTraceSession(snapshot->path);
-            logoChainTraceLogf(snapshot->path, "snapshot.load", "PSB parse",
-                               -1.0, "path={} phase=begin", snapshot->path);
-        }
         appendResourceAlias(*snapshot, path);
         appendResourceAlias(*snapshot, TVPExtractStorageName(path));
         PSB::registerRootResources({ path, TVPExtractStorageName(path) },
@@ -1799,101 +1713,6 @@ namespace motion::detail {
         resolveClipLayerReferences(*snapshot);
         collectControlMetadata(*snapshot);
         collectRootResources(root, *snapshot);
-        if(logoChainTraceEnabled(snapshot)) {
-            const auto rootParameterList =
-                dictionaryList(snapshot->root, { "parameter" });
-            const auto rootParameterizeValue =
-                (*snapshot->root)["parameterize"];
-            const auto contentNode =
-                navigateDictionaryPath(snapshot->root, "content");
-            const auto contentParameterList = contentNode
-                ? dictionaryList(contentNode, { "parameter" })
-                : nullptr;
-            const auto contentParameterizeValue = contentNode
-                ? (*contentNode)["parameterize"]
-                : std::shared_ptr<PSB::IPSBValue>{};
-            const auto describeValue =
-                [](const std::shared_ptr<PSB::IPSBValue> &value)
-                -> std::string {
-                if(!value)
-                    return "<none>";
-                if(std::dynamic_pointer_cast<PSB::PSBList>(value))
-                    return "list";
-                if(std::dynamic_pointer_cast<PSB::PSBDictionary>(value))
-                    return "dict";
-                if(std::dynamic_pointer_cast<PSB::PSBString>(value))
-                    return "string";
-                if(std::dynamic_pointer_cast<PSB::PSBNumber>(value))
-                    return "number";
-                if(std::dynamic_pointer_cast<PSB::PSBBool>(value))
-                    return "bool";
-                return "other";
-            };
-            logoChainTraceLogf(
-                snapshot->path, "snapshot.parsed", "PSB parse", -1.0,
-                "path={} clipCount={} mainLabels={} sourceCount={} "
-                "resourceAliases={} variableCount={} controllerBindings={} "
-                "fixedControllerOutputs={} selectorControls={} "
-                "timelineControls={} instantVariables={} clampControls={} "
-                "mirrorMatches={} rootParameterCount={} rootParameterize={} "
-                "contentParameterCount={} contentParameterize={}",
-                snapshot->path, snapshot->clipList.size(),
-                joinStrings(snapshot->mainTimelineLabels),
-                snapshot->sourceCandidates.size(),
-                joinStrings(snapshot->resourceAliases),
-                snapshot->variableLabels.size(),
-                snapshot->controllerBindings.size(),
-                snapshot->fixedControllerOutputs.size(),
-                snapshot->selectorControls.size(),
-                snapshot->timelineControlByLabel.size(),
-                snapshot->instantVariableLabels.size(),
-                snapshot->clampControls.size(),
-                snapshot->mirrorVariableMatchList.size(),
-                rootParameterList ? rootParameterList->size() : 0,
-                describeValue(rootParameterizeValue),
-                contentParameterList ? contentParameterList->size() : 0,
-                describeValue(contentParameterizeValue));
-            for(const auto &[resourcePath, resource] :
-                snapshot->resourcesByPath) {
-                if(!hasSuffix(resourcePath, "/pixel") &&
-                   !hasSuffix(resourcePath, "/pal")) {
-                    continue;
-                }
-                const auto iconPath = hasSuffix(resourcePath, "/pixel")
-                    ? resourcePath.substr(0, resourcePath.size() - 6)
-                    : resourcePath.substr(0, resourcePath.size() - 4);
-                const auto iconNode =
-                    navigateDictionaryPath(snapshot->root, iconPath);
-                const auto width = iconNode
-                    ? dictionaryNumber(iconNode, { "width", "truncated_width" })
-                          .value_or(0.0)
-                    : 0.0;
-                const auto height = iconNode
-                    ? dictionaryNumber(iconNode,
-                                       { "height", "truncated_height" })
-                          .value_or(0.0)
-                    : 0.0;
-                const auto originX = iconNode
-                    ? dictionaryNumber(iconNode, { "originX" }).value_or(0.0)
-                    : 0.0;
-                const auto originY = iconNode
-                    ? dictionaryNumber(iconNode, { "originY" }).value_or(0.0)
-                    : 0.0;
-                const auto compress = iconNode
-                    ? dictionaryString(iconNode, { "compress" }).value_or("raw")
-                    : std::string("raw");
-                const bool hasPal =
-                    snapshot->resourcesByPath.find(iconPath + "/pal") !=
-                    snapshot->resourcesByPath.end();
-                logoChainTraceLogf(
-                    snapshot->path, "snapshot.resource", "PSB parse", -1.0,
-                    "resource={} width={:.0f} height={:.0f} "
-                    "origin=({:.3f},{:.3f}) hasPal={} isRL={} bytes={}",
-                    resourcePath, width, height, originX, originY,
-                    hasPal ? 1 : 0, lowercase(compress) == "rl" ? 1 : 0,
-                    resource ? resource->data.size() : 0);
-            }
-        }
         registerModuleSnapshot(snapshot->moduleValue, snapshot);
         return snapshot;
     }
@@ -2052,11 +1871,6 @@ namespace motion::detail {
         }
     }
 
-    bool logoChainTraceEnabled() {
-        static const bool enabled = logoTraceQueryEnabled();
-        return enabled;
-    }
-
     void MotionDebugAggregate::note(const std::string &key, std::string detail,
                                     const std::string &motionPath) {
         auto &entry = _entries[key];
@@ -2106,120 +1920,6 @@ namespace motion::detail {
         }
         static MotionDebugAggregate aggregate;
         return &aggregate;
-    }
-
-    bool logoSnapshotMarkEnabled() {
-        static const bool enabled = logoSnapshotQueryEnabled();
-        return enabled;
-    }
-
-    bool logoChainTraceEnabledForPath(const std::string &motionPath) {
-        return logoChainTraceEnabled() && isTargetLogoMotionPath(motionPath);
-    }
-
-    bool logoSnapshotMarkEnabledForPath(const std::string &motionPath) {
-        return logoSnapshotMarkEnabled() && isTargetLogoMotionPath(motionPath);
-    }
-
-    bool
-    logoChainTraceEnabled(const std::shared_ptr<MotionSnapshot> &snapshot) {
-        return snapshot && logoChainTraceEnabledForPath(snapshot->path);
-    }
-
-    void resetLogoChainTraceSession(const std::string &motionPath) {
-        if(!logoChainTraceEnabledForPath(motionPath)) {
-            return;
-        }
-        std::lock_guard lock(logoTraceMutex());
-        auto &session = ensureLogoTraceSessionLocked(motionPath);
-        session = {};
-        session.motionPath = motionPath;
-        session.motionName = basename(motionPath);
-    }
-
-    void logoChainTraceLog(const std::string &motionPath, const char *stage,
-                           const char *func, const double frameTime,
-                           const std::string &message) {
-        if(!logoChainTraceEnabledForPath(motionPath)) {
-            return;
-        }
-        std::lock_guard lock(logoTraceMutex());
-        auto &session = ensureLogoTraceSessionLocked(motionPath);
-        ++session.sequence;
-        G_PluginLog.warn("CHAIN SEQ={} stage={} func={} motion={} frame={} {}",
-                         session.sequence, stage, func, session.motionName,
-                         frameLabel(frameTime), message);
-    }
-
-    void logoChainTraceCheck(const std::string &motionPath, const char *stage,
-                             const char *func, const double frameTime,
-                             const std::string &expected,
-                             const std::string &actual, const bool ok,
-                             const std::string &likelyRootCause) {
-        if(!logoChainTraceEnabledForPath(motionPath)) {
-            return;
-        }
-
-        std::lock_guard lock(logoTraceMutex());
-        auto &session = ensureLogoTraceSessionLocked(motionPath);
-        ++session.sequence;
-        G_PluginLog.warn(
-            "CHAIN SEQ={} stage={} func={} motion={} frame={} exp={} "
-            "act={} ok={}",
-            session.sequence, stage, func, session.motionName,
-            frameLabel(frameTime), expected, actual, ok ? 1 : 0);
-
-        if(ok) {
-            if(session.firstBadStage.empty()) {
-                session.upstreamLastGoodStage = stage;
-            }
-            return;
-        }
-
-        if(session.firstBadStage.empty()) {
-            session.firstBadStage = stage;
-            session.firstBadExpected = expected;
-            session.firstBadActual = actual;
-            session.likelyRootCause = likelyRootCause;
-        }
-    }
-
-    void logoChainTraceSummary(const std::string &motionPath, const char *func,
-                               const double frameTime,
-                               const std::string &note) {
-        if(!logoChainTraceEnabledForPath(motionPath)) {
-            return;
-        }
-
-        std::lock_guard lock(logoTraceMutex());
-        auto &session = ensureLogoTraceSessionLocked(motionPath);
-        if(session.summaryEmitted) {
-            return;
-        }
-        session.summaryEmitted = true;
-
-        const auto firstBadStage = session.firstBadStage.empty()
-            ? std::string("none")
-            : session.firstBadStage;
-        const auto expected = session.firstBadExpected.empty()
-            ? std::string("all_logged_stages_ok")
-            : session.firstBadExpected;
-        const auto actual = session.firstBadActual.empty()
-            ? std::string("all_logged_stages_ok")
-            : session.firstBadActual;
-        const auto upstream = session.upstreamLastGoodStage.empty()
-            ? std::string("none")
-            : session.upstreamLastGoodStage;
-        const auto rootCause = session.likelyRootCause.empty()
-            ? std::string("not_detected_in_logged_fields")
-            : session.likelyRootCause;
-
-        G_PluginLog.warn("CHAIN SUMMARY func={} motion={} frame={} "
-                         "first_bad_stage={} expected={} actual={} "
-                         "upstream_last_good_stage={} likely_root_cause={}{}{}",
-                         func, session.motionName, frameLabel(frameTime),
-                         firstBadStage, expected, actual, upstream, rootCause,
-                         note.empty() ? "" : " note=", note);
     }
 
     // Scan PSB layer tree for action/sync events between prevTime and newTime.

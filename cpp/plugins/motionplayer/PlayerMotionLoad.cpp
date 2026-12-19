@@ -80,7 +80,7 @@ namespace motion {
             _motionKey = name;
             _project = snapshot->moduleValue;
             syncVariableKeysFromActiveMotion();
-            initNonEmoteMotionLike_0x6B365C(static_cast<std::uint32_t>(flags));
+            initNonEmoteMotion(static_cast<std::uint32_t>(flags));
         }
 
         // After loading, prime timelines and start playback.
@@ -187,21 +187,20 @@ namespace motion {
         }
     }
 
-    void Player::resetNodeTreeForBuildLike_0x6B56F8() {
+    void Player::resetNodeTreeForBuild() {
         if(!_runtime) {
             return;
         }
-        detail::ensureRootNodeLike_0x6CED30(*_runtime);
+        detail::ensureRootNode(*_runtime);
         for(size_t i = 1; i < _runtime->nodes.size(); ++i) {
             auto &node = _runtime->nodes[i];
             _resourceManagerNative.releaseLayerId(node.layerId1);
             _resourceManagerNative.releaseLayerId(node.layerId2);
         }
-        detail::resetNodeTreeKeepRootLike_0x6B56F8(*_runtime);
+        detail::resetNodeTreeKeepRoot(*_runtime);
     }
 
-    void
-    Player::inheritChildPlayerStateLike_0x6B3C78(detail::MotionNode &node) {
+    void Player::inheritChildPlayerState(detail::MotionNode &node) {
         if(auto *child = node.getChildPlayer()) {
             child->_resourceManagerNative = _resourceManagerNative;
             child->_tjsRandomGenerator = _tjsRandomGenerator;
@@ -211,7 +210,7 @@ namespace motion {
                        ? _runtime->activeMotion->moduleValue
                        : tTJSVariant{});
             if(child->_runtime) {
-                detail::ensureRootNodeLike_0x6CED30(*child->_runtime);
+                detail::ensureRootNode(*child->_runtime);
                 auto &root = child->_runtime->nodes.front();
                 root.coordinateMode = node.coordinateMode;
                 for(int i = 0; i < 4; ++i) {
@@ -233,7 +232,7 @@ namespace motion {
             return;
         }
 
-        resetNodeTreeForBuildLike_0x6B56F8();
+        resetNodeTreeForBuild();
 
         std::string clipLabel;
         const auto *clip = _runtime->activeClip != nullptr
@@ -241,23 +240,6 @@ namespace motion {
             : selectActiveClip();
         if(clip != nullptr) {
             clipLabel = clip->label;
-        }
-
-        if(_runtime->activeMotion &&
-           detail::logoSnapshotMarkEnabledForPath(
-               _runtime->activeMotion->path) &&
-           _runtime->activeMotion->path.find("m2logo.mtn") !=
-               std::string::npos) {
-            std::fprintf(stderr,
-                         "SNAPCLIP motion=%s motionKey=%s clipLabel=%s "
-                         "playing=%s clipCount=%zu\n",
-                         _runtime->activeMotion->path.c_str(),
-                         detail::narrow(_motionKey).c_str(),
-                         clipLabel.empty() ? "<none>" : clipLabel.c_str(),
-                         _runtime->playingTimelineLabels.empty()
-                             ? "<none>"
-                             : _runtime->playingTimelineLabels.front().c_str(),
-                         _runtime->activeMotion->clipList.size());
         }
 
         detail::buildNodeTree(*_runtime, *_runtime->activeMotion, clipLabel,
@@ -287,34 +269,6 @@ namespace motion {
                     _emoteRotState.value * 180.0 / 3.14159265358979323846;
             }
             root.delta.dirty = true;
-        }
-
-        if(detail::logoChainTraceEnabled(_runtime->activeMotion)) {
-            const auto &motionPath = _runtime->activeMotion->path;
-            detail::logoChainTraceLogf(
-                motionPath, "buildNodeTree", "0x6B51F0", _clampedEvalTime,
-                "clipLabel={} rootLayers={} nodeCount={}",
-                clipLabel.empty() ? std::string("<root>") : clipLabel,
-                _runtime->activeMotion->layerList.size(),
-                _runtime->nodes.size());
-            for(const auto &node : _runtime->nodes) {
-                const bool hasStencilTypeKey = node.psbNode &&
-                    static_cast<bool>((*node.psbNode)["stencilType"]);
-                detail::logoChainTraceLogf(
-                    motionPath, "buildNodeTree.node", "0x6B51F0",
-                    _clampedEvalTime,
-                    "nodeIndex={} label={} type={} parent={} hasSource={} "
-                    "meshType={} inheritFlags=0x{:x} parameterizeIndex={} "
-                    "objTriPriority={} parentClipIndex={} stencilType={} "
-                    "hasStencilTypeKey={}",
-                    node.index,
-                    node.layerName.empty() ? std::string("<root>")
-                                           : node.layerName,
-                    node.nodeType, node.parentIndex, node.hasSource ? 1 : 0,
-                    node.meshType, node.inheritFlags, node.parameterizeIndex,
-                    node.objTriPriority, node.parentClipIndex, node.stencilType,
-                    hasStencilTypeKey ? 1 : 0);
-            }
         }
     }
 

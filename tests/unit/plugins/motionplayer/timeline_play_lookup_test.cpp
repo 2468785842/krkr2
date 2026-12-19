@@ -30,11 +30,10 @@ TEST_CASE("every declared timeline label can actually be played",
     motion::Player player;
     player.loadFromSnapshot(snapshot);
     player.setSpeed(true);
-    REQUIRE(player.playMotionLike_0x6B2284(
-        ttstr(snapshot->mainTimelineLabels.empty()
-                  ? std::string()
-                  : snapshot->mainTimelineLabels.front()),
-        motion::PlayFlagForce));
+    REQUIRE(player.playMotion(ttstr(snapshot->mainTimelineLabels.empty()
+                                        ? std::string()
+                                        : snapshot->mainTimelineLabels.front()),
+                              motion::PlayFlagForce));
 
     std::size_t checked = 0;
     const auto playAll = [&](const std::vector<std::string> &labels) {

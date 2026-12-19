@@ -13,7 +13,7 @@
 #include <utility>
 #include <vector>
 
-namespace motion::sdl3 {
+namespace motion::surface {
 
     struct SurfaceEntry {
         int type =
@@ -131,9 +131,15 @@ namespace motion::sdl3 {
         explicit SurfaceChainEvaluator(const std::vector<SurfaceEntry> &chain) :
             chain_(chain.data()), count_(chain.size()) {
             auto &caches = Caches();
-            caches.resize(count_);
-            for(auto &cache : caches)
-                cache.ready = 0;
+            // 深浅链交替时保留已分配的矩阵，仅清除本次会访问的有效位。
+            if(caches.size() < count_)
+                caches.resize(count_);
+            for(size_t i = 0; i < count_; ++i)
+                caches.data()[i].ready = 0;
+            auto &storage = Points();
+            const size_t pointCapacity = count_ * 2 + 1;
+            if(storage.size() < pointCapacity)
+                storage.resize(pointCapacity);
         }
 
         void evaluate(float u, float v, float &outX, float &outY) const {
@@ -142,11 +148,8 @@ namespace motion::sdl3 {
                 outY = 0.0f;
                 return;
             }
-            auto &storage = Points();
-            const size_t pointCapacity = count_ * 2 + 1;
-            if(storage.size() < pointCapacity)
-                storage.resize(pointCapacity);
-            SurfacePoint *points = storage.data();
+            auto *caches = Caches().data();
+            SurfacePoint *points = Points().data();
             size_t pointCount = 0;
             uint32_t geometryMask = 0x1F0u;
             double transX = 0.0;
@@ -191,17 +194,17 @@ namespace motion::sdl3 {
                 transX = 0.0;
                 transY = 0.0;
                 uint32_t previousMask = 0;
-                SurfaceLinearMatrix matrix;
+                const SurfaceLinearMatrix *matrix = nullptr;
                 for(size_t pi = 0; pi < pointCount; ++pi) {
                     SurfacePoint &point = points[pi];
                     const uint32_t mask =
                         (i == 0 || innermost) ? 0x1F0u : point.inheritMask;
                     if(pi == 0 || mask != previousMask) {
-                        matrix = linearFor(static_cast<size_t>(i), mask);
+                        matrix = &linearFor(caches[i], surface, mask);
                         previousMask = mask;
                     }
-                    const double ox = matrix.a * point.x + matrix.b * point.y;
-                    const double oy = matrix.c * point.x + matrix.d * point.y;
+                    const double ox = matrix->a * point.x + matrix->b * point.y;
+                    const double oy = matrix->c * point.x + matrix->d * point.y;
                     point.x = ox;
                     point.y = oy;
                     point.inheritMask &= surface.currInheritMask;
@@ -227,7 +230,7 @@ namespace motion::sdl3 {
 
     private:
         struct MatrixCache {
-            std::array<SurfaceLinearMatrix, 32> matrices{};
+            SurfaceLinearMatrix matrices[32];
             uint32_t ready = 0;
         };
 
@@ -241,14 +244,14 @@ namespace motion::sdl3 {
             return points;
         }
 
-        const SurfaceLinearMatrix &linearFor(size_t index,
-                                             uint32_t mask) const {
+        static const SurfaceLinearMatrix &linearFor(MatrixCache &cache,
+                                                    const SurfaceEntry &surface,
+                                                    uint32_t mask) {
             const uint32_t key = (mask >> 4) & 0x1Fu;
             const uint32_t bit = 1u << key;
-            auto &cache = Caches()[index];
             if((cache.ready & bit) == 0) {
                 auto &matrix = cache.matrices[key];
-                buildMotionLinear(chain_[index], key << 4, matrix.a, matrix.b,
+                buildMotionLinear(surface, key << 4, matrix.a, matrix.b,
                                   matrix.c, matrix.d);
                 cache.ready |= bit;
             }
@@ -289,20 +292,16 @@ namespace motion::sdl3 {
         div = std::clamp(div, 1, 254);
         const int n = div + 1;
         outPoints.resize(static_cast<size_t>(n) * n * 2u);
+        float *dest = outPoints.data();
         for(int gy = 0; gy <= div; ++gy) {
             const float ty = static_cast<float>(gy) / static_cast<float>(div);
             for(int gx = 0; gx <= div; ++gx) {
                 const float tx =
                     static_cast<float>(gx) / static_cast<float>(div);
-                float x = 0.0f, y = 0.0f;
-                evaluator.evaluate(ty, tx, x, y);
-                const size_t o =
-                    (static_cast<size_t>(gy) * n + static_cast<size_t>(gx)) *
-                    2u;
-                outPoints[o] = x;
-                outPoints[o + 1] = y;
+                evaluator.evaluate(ty, tx, dest[0], dest[1]);
+                dest += 2;
             }
         }
     }
 
-} // namespace motion::sdl3
+} // namespace motion::surface

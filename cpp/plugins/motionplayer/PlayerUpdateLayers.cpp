@@ -12,7 +12,7 @@ namespace motion {
     // --- updateLayers: 3-phase pipeline ---
     // Aligned to libkrkr2.so Player_updateLayers (0x6BB33C).
     // Operates on persistent MotionNode deque instead of re-walking PSB tree.
-    void Player::updateLayersEmoteLike_sdl3() {
+    void Player::evaluateEmoteLayers() {
         auto &nodes = _runtime->nodes;
         if(nodes.empty()) {
             return;
@@ -322,12 +322,9 @@ namespace motion {
         if(nodes.empty())
             return;
         if(detail::isEmoteLikeMotion(*_runtime)) {
-            updateLayersEmoteLike_sdl3();
+            evaluateEmoteLayers();
             return;
         }
-        const auto motionPath = _runtime && _runtime->activeMotion
-            ? _runtime->activeMotion->path
-            : std::string{};
         const double currentTime = _clampedEvalTime;
 
         // Keep legacy diagnostic scratch in sync with node count. The native
@@ -341,65 +338,6 @@ namespace motion {
 
         updateLayersPhase1_PreLoop(currentTime);
         updateLayersPhase2_MainLoop(currentTime);
-        if(detail::logoChainTraceEnabled(_runtime->activeMotion)) {
-            const auto &root = nodes[0];
-            detail::logoChainTraceLogf(
-                motionPath, "updateLayers.phase1", "0x6BB33C", currentTime,
-                "rootPos=({:.3f},{:.3f},{:.3f}) "
-                "cameraVel=({:.3f},{:.3f},{:.3f}) damping={:.6f} "
-                "variableCount={}",
-                root.accumulated.posX, root.accumulated.posY,
-                root.accumulated.posZ, _cameraVelocityX, _cameraVelocityY,
-                _cameraVelocityZ, _cameraDamping, _variableValues.size());
-            for(const auto &[label, value] : _variableValues) {
-                detail::logoChainTraceLogf(
-                    motionPath, "updateLayers.phase1.var", "0x6BB33C",
-                    currentTime, "label={} value={:.6f}", label, value);
-            }
-            for(const auto &node : nodes) {
-                const auto &ic = node.interpolatedCache;
-                const auto &ac = node.accumulated;
-                const auto &ls = node.localState;
-                const bool hasParent = node.parentIndex >= 0 &&
-                    node.parentIndex < static_cast<int>(nodes.size());
-                const auto &pc = hasParent ? nodes[node.parentIndex].accumulated
-                                           : nodes[0].accumulated;
-                detail::logoChainTraceLogf(
-                    motionPath, "updateLayers.phase2.node", "0x6BB33C",
-                    currentTime,
-                    "nodeIndex={} label={} type={} parent={} src={} "
-                    "inherit=0x{:x} indep={} "
-                    "interp[x={:.3f},y={:.3f},ox={:.3f},oy={:.3f},w={:.3f},h={:"
-                    ".3f},opacity={:.6f},angle={:.3f},scale=({:.6f},{:.6f}),"
-                    "slant=({:.6f},{:.6f}),flip=({},{}) blend={}] "
-                    "local[pos=({:.3f},{:.3f},{:.3f}),angle={:.3f},scale=({:."
-                    "6f},{:.6f}),slant=({:.6f},{:.6f}),flip=({},{}) "
-                    "opacity={},blend={}] "
-                    "parentAccum[pos=({:.3f},{:.3f},{:.3f}),scale=({:.6f},{:."
-                    "6f}),slant=({:.6f},{:.6f}),matrix=({:.6f},{:.6f},{:.6f},{:"
-                    ".6f}),opacity={},blend={}] "
-                    "accum[pos=({:.3f},{:.3f},{:.3f}),scale=({:.6f},{:.6f}),"
-                    "slant=({:.6f},{:.6f}),matrix=({:.6f},{:.6f},{:.6f},{:.6f})"
-                    ",opacity={},blend={},active={},visible={}]",
-                    node.index,
-                    node.layerName.empty() ? std::string("<root>")
-                                           : node.layerName,
-                    node.nodeType, node.parentIndex,
-                    ic.src.empty() ? std::string("<none>") : ic.src,
-                    node.inheritFlags, _independentLayerInherit ? 1 : 0, ic.x,
-                    ic.y, ic.ox, ic.oy, ic.width, ic.height, ic.opacity,
-                    ic.angle, ic.scaleX, ic.scaleY, ic.slantX, ic.slantY,
-                    ic.flipX ? 1 : 0, ic.flipY ? 1 : 0, ic.blendMode, ls.posX,
-                    ls.posY, ls.posZ, ls.angle, ls.scaleX, ls.scaleY, ls.slantX,
-                    ls.slantY, ls.flipX ? 1 : 0, ls.flipY ? 1 : 0, ls.opacity,
-                    ls.blendMode, pc.posX, pc.posY, pc.posZ, pc.scaleX,
-                    pc.scaleY, pc.slantX, pc.slantY, pc.m11, pc.m12, pc.m21,
-                    pc.m22, pc.opacity, pc.blendMode, ac.posX, ac.posY, ac.posZ,
-                    ac.scaleX, ac.scaleY, ac.slantX, ac.slantY, ac.m11, ac.m12,
-                    ac.m21, ac.m22, ac.opacity, ac.blendMode, ac.active ? 1 : 0,
-                    ac.visible ? 1 : 0);
-            }
-        }
 
         // === PHASE 3: Post-loop processing ===
         // Call order matches libkrkr2.so Player_updateLayers

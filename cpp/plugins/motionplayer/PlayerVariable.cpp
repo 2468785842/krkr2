@@ -11,7 +11,7 @@
 using namespace motion::internal;
 
 namespace {
-    float variableEaseWeightLike_0x671228(double ease) {
+    float variableEaseWeight(double ease) {
         if(ease > 0.0) {
             return static_cast<float>(ease + 1.0);
         }
@@ -26,8 +26,7 @@ namespace {
         std::string suffix;
     };
 
-    ParameterLabelParts
-    splitParameterLabelLike_0x6D0BF4(const std::string &label) {
+    ParameterLabelParts splitParameterLabel(const std::string &label) {
         ParameterLabelParts parts;
         parts.full = label;
         const auto scopePos = label.rfind("::");
@@ -42,8 +41,9 @@ namespace {
         return parts;
     }
 
-    double normalizeParameterValueLike_0x6B1718(
-        const motion::detail::MotionParameterEntry &entry, double rawValue) {
+    double
+    normalizeParameterValue(const motion::detail::MotionParameterEntry &entry,
+                            double rawValue) {
         const double range = entry.rangeEnd - entry.rangeBegin;
         if(range == 0.0 || entry.rangeScale == 0.0) {
             return 0.0;
@@ -57,7 +57,7 @@ namespace {
         return (value - entry.rangeBegin) * entry.rangeScale;
     }
 
-    void bindParameterEntriesViewLike_0x6C4668(
+    void bindParameterEntriesView(
         std::vector<motion::detail::MotionParameterEntry> &entries,
         std::string_view full, std::string_view suffix, int mode,
         double rawValue) {
@@ -69,13 +69,13 @@ namespace {
             if(id != full && (suffix.empty() || id != suffix)) {
                 continue;
             }
-            entry.value = normalizeParameterValueLike_0x6B1718(entry, rawValue);
+            entry.value = normalizeParameterValue(entry, rawValue);
             entry.mode = mode;
         }
     }
 
-    std::optional<double> parameterPsbNumberLike_0x6B1718(
-        const std::shared_ptr<PSB::IPSBValue> &value) {
+    std::optional<double>
+    parameterPsbNumber(const std::shared_ptr<PSB::IPSBValue> &value) {
         if(auto number = std::dynamic_pointer_cast<PSB::PSBNumber>(value)) {
             switch(number->numberType) {
                 case PSB::PSBNumberType::Float:
@@ -95,15 +95,15 @@ namespace {
         return std::nullopt;
     }
 
-    std::optional<double> parameterDictionaryNumberLike_0x6B1718(
+    std::optional<double> parameterDictionaryNumber(
         const std::shared_ptr<const PSB::PSBDictionary> &dic, const char *key) {
         if(!dic) {
             return std::nullopt;
         }
-        return parameterPsbNumberLike_0x6B1718((*dic)[key]);
+        return parameterPsbNumber((*dic)[key]);
     }
 
-    std::string parameterDictionaryStringLike_0x6B1718(
+    std::string parameterDictionaryString(
         const std::shared_ptr<const PSB::PSBDictionary> &dic, const char *key) {
         if(!dic) {
             return {};
@@ -114,7 +114,7 @@ namespace {
         return {};
     }
 
-    bool parameterDictionaryBoolLike_0x6B1718(
+    bool parameterDictionaryBool(
         const std::shared_ptr<const PSB::PSBDictionary> &dic, const char *key) {
         if(!dic) {
             return false;
@@ -123,7 +123,7 @@ namespace {
                std::dynamic_pointer_cast<PSB::PSBBool>((*dic)[key])) {
             return boolean->value;
         }
-        if(auto number = parameterPsbNumberLike_0x6B1718((*dic)[key])) {
+        if(auto number = parameterPsbNumber((*dic)[key])) {
             return *number != 0.0;
         }
         return false;
@@ -132,7 +132,7 @@ namespace {
 } // anonymous namespace
 
 namespace motion {
-    bool Player::shouldMirrorEvalLabelLike_0x67C6B0(const std::string &label) {
+    bool Player::shouldMirrorEvalLabel(const std::string &label) {
         if(!_mirrorEvalEnabled || label.empty() || !_runtime->activeMotion) {
             return false;
         }
@@ -155,8 +155,7 @@ namespace motion {
         return matched;
     }
 
-    double &
-    Player::ensureEvalResultSlotLike_0x686944(const std::string &label) {
+    double &Player::ensureEvalResultSlot(const std::string &label) {
         if(const auto it = _evalResultListIndex.find(label);
            it != _evalResultListIndex.end()) {
             return it->second->value;
@@ -177,26 +176,24 @@ namespace motion {
         }
     }
 
-    detail::MotionParameterEntry *Player::appendParameterEntryLike_0x6B1718(
+    detail::MotionParameterEntry *Player::appendParameterEntry(
         const std::shared_ptr<const PSB::PSBDictionary> &dic) {
         if(!_runtime || !dic) {
             return nullptr;
         }
 
         detail::MotionParameterEntry entry;
-        entry.id = parameterDictionaryStringLike_0x6B1718(dic, "id");
-        entry.discretization =
-            parameterDictionaryBoolLike_0x6B1718(dic, "discretization");
+        entry.id = parameterDictionaryString(dic, "id");
+        entry.discretization = parameterDictionaryBool(dic, "discretization");
         entry.rangeBegin =
-            parameterDictionaryNumberLike_0x6B1718(dic, "rangeBegin")
-                .value_or(0.0);
-        entry.rangeEnd = parameterDictionaryNumberLike_0x6B1718(dic, "rangeEnd")
-                             .value_or(0.0);
+            parameterDictionaryNumber(dic, "rangeBegin").value_or(0.0);
+        entry.rangeEnd =
+            parameterDictionaryNumber(dic, "rangeEnd").value_or(0.0);
 
         const double range = entry.rangeEnd - entry.rangeBegin;
         double division = 0.0;
         if(const auto explicitDivision =
-               parameterDictionaryNumberLike_0x6B1718(dic, "division")) {
+               parameterDictionaryNumber(dic, "division")) {
             division = *explicitDivision;
         } else {
             division = range;
@@ -207,15 +204,15 @@ namespace motion {
         entry.rangeScale =
             (range != 0.0 && division > 0.0) ? division / range : 0.0;
         entry.mode = 0;
-        entry.value = normalizeParameterValueLike_0x6B1718(
-            entry, initialParameterRawValueLike_0x6B1ABC(entry.id));
+        entry.value =
+            normalizeParameterValue(entry, initialParameterRawValue(entry.id));
 
         _runtime->parameterEntries.push_back(std::move(entry));
         return &_runtime->parameterEntries.back();
     }
 
-    bool Player::parseParameterListLike_0x6B202C(
-        const std::shared_ptr<PSB::IPSBValue> &value) {
+    bool
+    Player::parseParameterList(const std::shared_ptr<PSB::IPSBValue> &value) {
         if(!_runtime || !value) {
             return false;
         }
@@ -229,13 +226,13 @@ namespace motion {
                                            list->size());
         for(const auto &item : *list) {
             auto dic = std::dynamic_pointer_cast<PSB::PSBDictionary>(item);
-            appendParameterEntryLike_0x6B1718(dic);
+            appendParameterEntry(dic);
         }
-        finalizeParameterTableLike_0x6B1ECC();
+        finalizeParameterTable();
         return true;
     }
 
-    void Player::finalizeParameterTableLike_0x6B1ECC() {
+    void Player::finalizeParameterTable() {
         if(!_runtime) {
             return;
         }
@@ -249,13 +246,12 @@ namespace motion {
         }
     }
 
-    double
-    Player::initialParameterRawValueLike_0x6B1ABC(const std::string &id) const {
+    double Player::initialParameterRawValue(const std::string &id) const {
         if(id.empty()) {
             return 0.0;
         }
 
-        const auto parts = splitParameterLabelLike_0x6D0BF4(id);
+        const auto parts = splitParameterLabel(id);
         const auto findValue =
             [&parts](const std::unordered_map<std::string, double> &values,
                      double &out) -> bool {
@@ -295,8 +291,8 @@ namespace motion {
         return 0.0;
     }
 
-    void Player::bindParameterValueLike_0x6C4668(const std::string &label,
-                                                 int mode, double value) {
+    void Player::bindParameterValue(const std::string &label, int mode,
+                                    double value) {
         if(!_runtime || label.empty()) {
             return;
         }
@@ -315,8 +311,8 @@ namespace motion {
             if(!player || !player->_runtime) {
                 return;
             }
-            bindParameterEntriesViewLike_0x6C4668(
-                player->_runtime->parameterEntries, full, suffix, mode, value);
+            bindParameterEntriesView(player->_runtime->parameterEntries, full,
+                                     suffix, mode, value);
             for(auto &node : player->_runtime->nodes) {
                 if(node.nodeType == 3) {
                     self(self, node.getChildPlayer());
@@ -330,7 +326,7 @@ namespace motion {
         bindTree(bindTree, this);
     }
 
-    void Player::syncParameterEntriesFromVariablesLike_sdl3() {
+    void Player::syncParameterEntriesFromVariables() {
         if(!_runtime) {
             return;
         }
@@ -338,8 +334,8 @@ namespace motion {
             if(entry.id.empty()) {
                 continue;
             }
-            const double raw = initialParameterRawValueLike_0x6B1ABC(entry.id);
-            entry.value = normalizeParameterValueLike_0x6B1718(entry, raw);
+            const double raw = initialParameterRawValue(entry.id);
+            entry.value = normalizeParameterValue(entry, raw);
             entry.mode = 1;
         }
         for(auto &node : _runtime->nodes) {
@@ -355,24 +351,22 @@ namespace motion {
         }
     }
 
-    void Player::writeEvalResultValueLike_0x6C4668(const std::string &label,
-                                                   double value) {
-        writeEvalResultValueLike_0x6C4668(label, 0, value);
+    void Player::writeEvalResultValue(const std::string &label, double value) {
+        writeEvalResultValue(label, 0, value);
     }
 
-    void Player::writeEvalResultValueLike_0x6C4668(const std::string &label,
-                                                   int mode, double value) {
+    void Player::writeEvalResultValue(const std::string &label, int mode,
+                                      double value) {
         if(label.empty()) {
             return;
         }
-        ensureEvalResultSlotLike_0x686944(label) = value;
+        ensureEvalResultSlot(label) = value;
         _variableValues[label] = value;
         _evalResultValues[label] = value;
-        bindParameterValueLike_0x6C4668(label, mode, value);
+        bindParameterValue(label, mode, value);
     }
 
-    void Player::writeEvalOutputValueLike_0x6C4668(const std::string &label,
-                                                   double value) {
+    void Player::writeEvalOutputValue(const std::string &label, double value) {
         if(label.empty()) {
             return;
         }
@@ -382,15 +376,14 @@ namespace motion {
         // baseVariables every frame). Writing the derived value into
         // _variableValues made the timeline contribution feed itself on the
         // next frame and drift the driven parameter (t18).
-        ensureEvalResultSlotLike_0x686944(label) = value;
+        ensureEvalResultSlot(label) = value;
         _evalResultValues[label] = value;
-        bindParameterValueLike_0x6C4668(label, 0, value);
+        bindParameterValue(label, 0, value);
     }
 
-    void Player::setVariableResolvedWeightLike_0x671228(const std::string &key,
-                                                        double value,
-                                                        double transition,
-                                                        double easeWeight) {
+    void Player::setVariableResolvedWeight(const std::string &key, double value,
+                                           double transition,
+                                           double easeWeight) {
         const auto *activeMotion = _runtime->activeMotion.get();
         const auto bindingIt = activeMotion
             ? activeMotion->controllerBindings.find(key)
@@ -428,7 +421,7 @@ namespace motion {
                 state.active = true;
             } else {
                 _variableAnimators.erase(key);
-                writeEvalResultValueLike_0x6C4668(key, value);
+                writeEvalResultValue(key, value);
             }
             _emoteDirty = true;
             return;
@@ -451,8 +444,7 @@ namespace motion {
                         state.progress = 1.0f;
                         state.duration = 0.0f;
                         state.weight = static_cast<float>(requestedEaseWeight);
-                        writeEvalResultValueLike_0x6C4668(targetKey,
-                                                          requestedValue);
+                        writeEvalResultValue(targetKey, requestedValue);
                         return;
                     }
 
@@ -471,8 +463,7 @@ namespace motion {
                         static_cast<float>(requestedTransition),
                         static_cast<float>(requestedEaseWeight),
                     });
-                    writeEvalResultValueLike_0x6C4668(targetKey,
-                                                      state.currentValue);
+                    writeEvalResultValue(targetKey, state.currentValue);
                 };
 
             const auto queueControllerLikeBinary =
@@ -510,8 +501,8 @@ namespace motion {
                             activeMotion->selectorControls.find(key);
                         if(selectorIt != activeMotion->selectorControls.end()) {
                             const int selectedIndex = static_cast<int>(value);
-                            eraseControllerAnimatorStateLike_0x671228(key);
-                            writeEvalResultValueLike_0x6C4668(
+                            eraseControllerAnimatorState(key);
+                            writeEvalResultValue(
                                 key, static_cast<double>(selectedIndex));
 
                             if(emoteLike) {
@@ -529,7 +520,7 @@ namespace motion {
                                         optionIndex == selectedIndex
                                         ? option.onValue
                                         : option.offValue;
-                                    setVariableResolvedWeightLike_0x671228(
+                                    setVariableResolvedWeight(
                                         option.label, targetValue, transition,
                                         easeWeight);
                                     ++optionIndex;
@@ -578,14 +569,14 @@ namespace motion {
                             return;
                         }
                     }
-                    auto *bucket = controllerAnimatorBucketLike_0x671228(
-                        bindingIt->second.type);
+                    auto *bucket =
+                        controllerAnimatorBucket(bindingIt->second.type);
                     if(!bucket) {
                         _emoteDirty = true;
                         return;
                     }
                     auto &state = (*bucket)[key];
-                    ensureEvalResultSlotLike_0x686944(key);
+                    ensureEvalResultSlot(key);
                     queueControllerLikeBinary(state, value, transition,
                                               easeWeight);
                     _emoteDirty = true;
@@ -593,15 +584,15 @@ namespace motion {
                 }
                 case 6: {
                     if(bindingIt->second.role == "label") {
-                        eraseControllerAnimatorStateLike_0x671228(key);
+                        eraseControllerAnimatorState(key);
                         const double directValue =
                             static_cast<double>(static_cast<int>(value));
-                        writeEvalResultValueLike_0x6C4668(key, directValue);
+                        writeEvalResultValue(key, directValue);
                         _emoteDirty = true;
                         return;
                     }
                     auto &state = _type6ControllerAnimators[key];
-                    ensureEvalResultSlotLike_0x686944(key);
+                    ensureEvalResultSlot(key);
                     queueControllerLikeBinary(state, value, transition,
                                               easeWeight);
                     _emoteDirty = true;
@@ -640,7 +631,7 @@ namespace motion {
         // Aligned to Player_setVariable (0x671228): labels without a controller
         // binding bypass animator queues and write the eval map immediately.
         _variableAnimators.erase(key);
-        writeEvalResultValueLike_0x6C4668(key, value);
+        writeEvalResultValue(key, value);
         _emoteDirty = true;
     }
 
@@ -660,8 +651,8 @@ namespace motion {
                                   key, value, transition, ease));
         }
 
-        setVariableResolvedWeightLike_0x671228(
-            key, value, transition, variableEaseWeightLike_0x671228(ease));
+        setVariableResolvedWeight(key, value, transition,
+                                  variableEaseWeight(ease));
 
         if(dump.enabled()) {
             std::string mem;
@@ -848,7 +839,7 @@ namespace motion {
         const int mode = (numparams >= 3 && param[2])
             ? static_cast<int>(param[2]->AsInteger())
             : 0;
-        self->writeEvalResultValueLike_0x6C4668(key, mode, param[1]->AsReal());
+        self->writeEvalResultValue(key, mode, param[1]->AsReal());
         self->_emoteDirty = true;
         return TJS_S_OK;
     }

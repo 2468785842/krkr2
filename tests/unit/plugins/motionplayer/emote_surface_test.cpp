@@ -6,11 +6,11 @@
 #include <random>
 #include <vector>
 
-#include "Sdl3Surface.h"
+#include "EmoteSurface.h"
 
 namespace {
-    using motion::sdl3::SurfaceEntry;
-    using motion::sdl3::SurfacePoint;
+    using motion::surface::SurfaceEntry;
+    using motion::surface::SurfacePoint;
 
     bool SameFloatBits(float a, float b) {
         std::uint32_t ab = 0, bb = 0;
@@ -52,7 +52,7 @@ namespace {
                               (transX + surface.originX) /
                               (surface.width != 0.0f ? surface.width : 1.0f));
                     if(surface.type == 1) {
-                        motion::sdl3::evalBezierSurface(
+                        motion::surface::evalBezierSurface(
                             surface.controlPts.data(), lastU, lastV, bx, by);
                     } else {
                         bx = lastV;
@@ -75,8 +75,8 @@ namespace {
                 const uint32_t mask =
                     (i == 0 || innermost) ? 0x1F0u : point.inheritMask;
                 if(&point == &points.front() || mask != previousMask) {
-                    motion::sdl3::buildMotionLinear(surface, mask, mA, mB, mC,
-                                                    mD);
+                    motion::surface::buildMotionLinear(surface, mask, mA, mB,
+                                                       mC, mD);
                     previousMask = mask;
                 }
                 const double ox = mA * point.x + mB * point.y;
@@ -153,7 +153,7 @@ TEST_CASE("cached surface evaluator matches the per-sample oracle",
         std::vector<SurfaceEntry> chain;
         for(int i = 0; i < depth; ++i)
             chain.push_back(randomEntry(rng, i));
-        motion::sdl3::SurfaceChainEvaluator evaluator(chain);
+        motion::surface::SurfaceChainEvaluator evaluator(chain);
         for(int gy = 0; gy <= 8; ++gy) {
             for(int gx = 0; gx <= 8; ++gx) {
                 const float u = static_cast<float>(gy) / 8.0f;
@@ -163,7 +163,7 @@ TEST_CASE("cached surface evaluator matches the per-sample oracle",
                 float fx = 0.0f, fy = 0.0f;
                 referenceEvaluate(chain, u, v, rx, ry);
                 evaluator.evaluate(u, v, ex, ey);
-                motion::sdl3::evaluateSurfaceChain(chain, u, v, fx, fy);
+                motion::surface::evaluateSurfaceChain(chain, u, v, fx, fy);
                 INFO("depth=" << depth << " u=" << u << " v=" << v);
                 CHECK(SameFloatBits(ex, rx));
                 CHECK(SameFloatBits(ey, ry));
@@ -183,7 +183,7 @@ TEST_CASE("cached subdiv and corner meshes stay bit-exact",
             chain.push_back(randomEntry(rng, i));
         for(int div : { 2, 5, 8 }) {
             std::vector<float> got;
-            motion::sdl3::buildSubdivMesh(chain, div, got);
+            motion::surface::buildSubdivMesh(chain, div, got);
             const int n = div + 1;
             REQUIRE(got.size() == static_cast<size_t>(n * n * 2));
             size_t o = 0;
@@ -203,7 +203,7 @@ TEST_CASE("cached subdiv and corner meshes stay bit-exact",
             }
         }
         std::array<float, 8> corners{};
-        motion::sdl3::buildRectCorners(chain, corners);
+        motion::surface::buildRectCorners(chain, corners);
         const float uv[4][2] = {
             { 0.0f, 0.0f }, { 0.0f, 1.0f }, { 1.0f, 1.0f }, { 1.0f, 0.0f }
         };

@@ -3,6 +3,7 @@
 // Aligned to libkrkr2.so sub_6B4A6C (0x6B4A6C).
 //
 
+#include "FrameDiagnostics.h"
 #include "NodeTree.h"
 #include "MotionNode.h"
 #include "RuntimeSupport.h"
@@ -316,7 +317,7 @@ namespace motion::detail {
                     delete childNative;
                 }
                 if(ownerPlayer) {
-                    ownerPlayer->inheritChildPlayerStateLike_0x6B3C78(node);
+                    ownerPlayer->inheritChildPlayerState(node);
                 }
             } else if(node.nodeType == 4) {
                 // Aligned to sub_6B3C78 case 4 (0x6B45D8..0x6B45E4):
@@ -353,7 +354,8 @@ namespace motion::detail {
                        motion::ResourceManager *resourceManager,
                        motion::Player *ownerPlayer, int parentCompletionType) {
 
-        ensureRootNodeLike_0x6CED30(runtime);
+        krkr::frame_stats::Timer treeTimer(&krkr::frame_stats::Counters::tree);
+        ensureRootNode(runtime);
         runtime.nodes.front().index = 0;
         runtime.nodes.front().parentIndex = -1;
 
@@ -429,6 +431,8 @@ namespace motion::detail {
             }
         }
 
+        if(auto *stats = krkr::frame_stats::current)
+            stats->builtNodes += static_cast<unsigned>(runtime.nodes.size());
         G_PluginLog.debug(
             "buildNodeTree: clipLabel='{}', rootLayers={}, {} nodes built",
             clipLabel, layerList->size(), runtime.nodes.size());

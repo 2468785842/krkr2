@@ -240,7 +240,7 @@ A: 单测直接 `drawToBitmap`，`lim` = PSB `screenSize`（800×1080）；窗�
 | 优先级 | 目标 | 可自动化 |
 |--------|------|----------|
 | P0 | `motionplayer-dll`：`drawToBitmap` 离屏回归不挂死、有可见像素统计 | ✅ |
-| P0 | `motionplayer-render`：`progressMsLike` + `prepareRenderItems` 在超时内返回 | ✅ |
+| P0 | `motionplayer-render`：`advanceByMilliseconds` + `prepareRenderItems` 在超时内返回 | ✅ |
 | P1 | 快照加载后节点树 / render item 数量合理 | ✅ |
 | P2 | 像素级 golden（与参考帧比对） | ⚠️ 需 `tools/psb-export` + visual-test |
 | P3 | 完整 TJS `EmotePlayer.draw` + KAG 窗口 | ⚠️ 本目录 `run.sh run` |
@@ -253,7 +253,7 @@ A: 单测直接 `drawToBitmap`，`lim` = PSB `screenSize`（800×1080）；窗�
 flowchart LR
     A[PSB load] --> B[play / onFindMotion]
     B --> C[buildNodeTree]
-    C --> D[progressMsLike / emotenode progress]
+    C --> D[advanceByMilliseconds / emotenode progress]
     D --> E[prepareRenderItems / drawToBitmap]
     E --> F[Layer 像素]
 ```
@@ -261,7 +261,7 @@ flowchart LR
 | 阶段 | 无 GL 可测 | 本仓库入口 |
 |------|------------|------------|
 | 解析 + 建树 | ✅ | `motionplayer-dll`、`motionplayer-render.cpp` |
-| Emote 步进 | ✅ | `EmotePlayer::progress` → `progressMsLike` |
+| Emote 步进 | ✅ | `EmotePlayer::progress` → `advanceByMilliseconds` |
 | 像素输出 | 需离屏位图 | `motionplayer-dll` `drawToBitmap*` |
 
 ### 9.3 技术选型

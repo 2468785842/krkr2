@@ -80,9 +80,9 @@ namespace {
         return copy;
     }
 
-    void applyPackedCornerTintLike_0x6A7518(
-        tTVPBaseBitmap &bitmap,
-        const std::array<std::uint32_t, 4> &packedColors, bool halfAlphaBlend) {
+    void applyPackedCornerTint(tTVPBaseBitmap &bitmap,
+                               const std::array<std::uint32_t, 4> &packedColors,
+                               bool halfAlphaBlend) {
         const auto c0 = packedColors[0];
         const auto c1 = packedColors[1];
         const auto c2 = packedColors[2];
@@ -169,9 +169,9 @@ namespace {
         }
     }
 
-    ttstr resolveMotionSourcePathLike_0x6948E8(
-        const motion::detail::MotionSnapshot &snapshot,
-        const std::string &source) {
+    ttstr
+    resolveRenderSourcePath(const motion::detail::MotionSnapshot &snapshot,
+                            const std::string &source) {
         if(source.empty() || motion::internal::isStructuralSource(source)) {
             return {};
         }
@@ -400,8 +400,8 @@ namespace {
         return layerObject;
     }
 
-    bool assignBitmapToLayerLike_0x6948E8(tTJSNI_BaseLayer *sourceLayer,
-                                          const iTVPBaseBitmap &src) {
+    bool assignBitmapToLayer(tTJSNI_BaseLayer *sourceLayer,
+                             const iTVPBaseBitmap &src) {
         if(!sourceLayer || src.GetWidth() <= 0 || src.GetHeight() <= 0) {
             return false;
         }
@@ -566,8 +566,7 @@ namespace motion {
             ensureLayerObject(entry.sourceObject, owner, parentLayer, false);
         auto *sourceLayer = resolveNativeLayer(sourceLayerObject);
         if(!sourceLayerObject || !sourceLayer || !entry.backingBitmap ||
-           !assignBitmapToLayerLike_0x6948E8(sourceLayer,
-                                             *entry.backingBitmap)) {
+           !assignBitmapToLayer(sourceLayer, *entry.backingBitmap)) {
             entry.sourceObject.Clear();
             return entry.rawSource;
         }
@@ -724,8 +723,8 @@ namespace motion {
 
         std::shared_ptr<tTVPBaseBitmap> baseBitmap;
         if(_runtime && _runtime->activeMotion) {
-            const auto path = resolveMotionSourcePathLike_0x6948E8(
-                *_runtime->activeMotion, key);
+            const auto path =
+                resolveRenderSourcePath(*_runtime->activeMotion, key);
             baseBitmap = loadGraphicBitmap(path);
             if(!baseBitmap) {
                 baseBitmap = loadPsbBitmap(*_runtime->activeMotion, key);
@@ -744,8 +743,8 @@ namespace motion {
                                         packedColors[2], packedColors[3]);
         if(needsTint) {
             entry.backingBitmap = cloneBitmap32(*baseBitmap);
-            applyPackedCornerTintLike_0x6A7518(*entry.backingBitmap,
-                                               packedColors, useHalfAlphaTint);
+            applyPackedCornerTint(*entry.backingBitmap, packedColors,
+                                  useHalfAlphaTint);
         } else {
             entry.backingBitmap = baseBitmap;
         }

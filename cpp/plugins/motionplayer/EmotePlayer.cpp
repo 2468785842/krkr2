@@ -5,6 +5,7 @@
 // Player(1496b)
 //
 
+#include "FrameDiagnostics.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -208,7 +209,7 @@ namespace motion {
         // animating; difference timelines (flags & 2) do not. Treating a
         // looping difference timeline as animating stalled the KAG message
         // wait (canSync) at 01_01.ks line 581.
-        return _player.animatingLike_0x824();
+        return _player.isAnimationActive();
     }
 
 
@@ -430,10 +431,6 @@ namespace motion {
     // Aligned to libkrkr2.so sub_5301EC: delegates to Player's coordAnimator
     void EmotePlayer::setCoord(double x, double y, double transition,
                                double ease) {
-        if(std::getenv("KRKR2_DEBUG_SETTERS")) {
-            std::fprintf(stderr, "[dbg-setter] setCoord x=%.1f y=%.1f t=%.1f\n",
-                         x, y, transition);
-        }
         _coordX = x;
         _coordY = y;
         _player.setEmoteCoord(x, y, transition, ease);
@@ -463,10 +460,6 @@ namespace motion {
 
     // Aligned to libkrkr2.so sub_530260: finalScale = baseScale * userScale
     void EmotePlayer::setScale(double s, double transition, double ease) {
-        if(std::getenv("KRKR2_DEBUG_SETTERS")) {
-            std::fprintf(stderr, "[dbg-setter] setScale s=%.3f t=%.1f\n", s,
-                         transition);
-        }
         _userScale = static_cast<float>(s);
         const double finalScale =
             static_cast<double>(_baseScale) * static_cast<double>(_userScale);
@@ -1014,14 +1007,12 @@ namespace motion {
         _player.setFrameLoopTime(0.0);
         _player.setSpeed(true);
 
-        const bool started =
-            _player.playMotionLike_0x6B2284(clipLookupLabel, flags);
+        const bool started = _player.playMotion(clipLookupLabel, flags);
         if(!started && !label.IsEmpty() && clipLookupLabel != label) {
             G_PluginLog.debug(
                 "EmotePlayer::play: clipLookup={} failed; retry playLabel={}",
                 clipLookupLabel.AsU8String(), label.AsU8String());
-            const bool retryStarted =
-                _player.playMotionLike_0x6B2284(label, flags);
+            const bool retryStarted = _player.playMotion(label, flags);
             _player.setAllplaying(true);
             _modified = true;
             return retryStarted;
@@ -1034,6 +1025,7 @@ namespace motion {
 
     void EmotePlayer::draw(tTJSVariant target) {
         KRKR2_ZONE("motion.draw");
+        krkr::frame_stats::Timer drawTimer(&krkr::frame_stats::Counters::draw);
         if(motionProfile()) {
             recordDrawProfile(timeMs([&] { _player.draw(target); }));
         } else {
@@ -1076,6 +1068,13 @@ namespace motion {
 
     void EmotePlayer::progress(double dt) {
         KRKR2_ZONE("motion.progress");
+        krkr::frame_stats::Timer progressTimer(
+            &krkr::frame_stats::Counters::progress);
+        if(auto *stats = krkr::frame_stats::current) {
+            stats->progressed.insert(this);
+            if(dt > stats->maxDelta)
+                stats->maxDelta = dt;
+        }
         if(!std::isfinite(_speedRatio) || _speedRatio <= 0.0 ||
            !std::isfinite(dt)) {
             return;
@@ -1089,9 +1088,9 @@ namespace motion {
         const double adjusted = (dt * DefaultSpeedRatio) / _speedRatio;
         if(motionProfile()) {
             addProgressProfile(
-                timeMs([&] { _player.progressMsLike_0x6D2A54(adjusted); }));
+                timeMs([&] { _player.advanceByMilliseconds(adjusted); }));
         } else {
-            _player.progressMsLike_0x6D2A54(adjusted);
+            _player.advanceByMilliseconds(adjusted);
         }
         _modified = true;
     }
