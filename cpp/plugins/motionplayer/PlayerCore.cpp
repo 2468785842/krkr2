@@ -1717,6 +1717,8 @@ namespace motion {
             if(readPhysicsRulesFromObject(metadata, busts, hair, parts) &&
                (!busts.empty() || !hair.empty() || !parts.empty())) {
                 _physics.reset(busts, hair, parts);
+                if(_runtime)
+                    ++_runtime->evaluationGeneration.physicsRules;
                 // Keep the script rules from being replaced by the motion's
                 // own on the next updateSwingPhysics().
                 _physicsMotion = nullptr;
@@ -1741,6 +1743,8 @@ namespace motion {
         }
         _physics.reset(activeMotion->bustRules, activeMotion->hairRules,
                        activeMotion->partsRules);
+        if(_runtime)
+            ++_runtime->evaluationGeneration.physicsRules;
         _physicsMotion = activeMotion;
         _physicsRulesFromScript = false;
         _bustOuterForce = {};

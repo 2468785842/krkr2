@@ -824,6 +824,7 @@ namespace motion {
         void updateLayersPreSubNode(double currentTime);
         void updateLayersPostSubNode(double currentTime);
         bool runLayerTaskScheduler(bool startEvaluateEmoteLayers);
+        void ensureMotionEvaluationPlan();
 
     public:
         // Non-owning read access to the internal runtime for offline tooling.

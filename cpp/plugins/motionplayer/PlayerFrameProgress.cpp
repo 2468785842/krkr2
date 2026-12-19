@@ -1075,6 +1075,8 @@ namespace motion {
         if(activeMotion != _physicsMotion && !_physicsRulesFromScript) {
             _physics.reset(activeMotion->bustRules, activeMotion->hairRules,
                            activeMotion->partsRules);
+            if(_runtime)
+                ++_runtime->evaluationGeneration.physicsRules;
             _physicsMotion = activeMotion;
         }
         if(_physics.empty()) {
@@ -1404,6 +1406,104 @@ namespace motion {
         _runtime->pendingEvents.clear();
     }
 
+    void Player::ensureMotionEvaluationPlan() {
+        if(!_runtime) {
+            return;
+        }
+        struct Item {
+            const Player *player = nullptr;
+            int parentEntry = -1;
+            int depth = 0;
+            int edge = 0;
+        };
+        std::vector<detail::MotionEvaluationPlanEntry> entries;
+        std::vector<Item> stack;
+        stack.push_back({ this, -1, 0, 0 });
+        std::uint64_t shape = 1469598103934665603ull;
+        std::uint64_t resourceStamp = 1469598103934665603ull;
+        std::uint64_t physicsStamp = 1469598103934665603ull;
+        const auto mix = [](std::uint64_t &hash, std::uint64_t value) {
+            hash ^= value;
+            hash *= 1099511628211ull;
+        };
+        while(!stack.empty()) {
+            const Item item = stack.back();
+            stack.pop_back();
+            if(!item.player || !item.player->_runtime) {
+                continue;
+            }
+            const int entryIndex = static_cast<int>(entries.size());
+            entries.push_back({ item.player->_runtime->debugPlayerId,
+                                item.parentEntry, item.depth, item.edge });
+            mix(shape, item.player->_runtime->debugPlayerId);
+            mix(shape, static_cast<std::uint64_t>(item.parentEntry + 1));
+            mix(shape, static_cast<std::uint64_t>(item.depth));
+            mix(shape, static_cast<std::uint64_t>(item.edge));
+            mix(shape, detail::playerTreeShape(*item.player->_runtime));
+            mix(resourceStamp,
+                item.player->_runtime->evaluationGeneration.resource);
+            mix(physicsStamp,
+                item.player->_runtime->evaluationGeneration.physicsRules);
+            std::vector<Item> children;
+            for(const auto &node : item.player->_runtime->nodes) {
+                if(node.nodeType == 3) {
+                    if(auto *child = node.getChildPlayer()) {
+                        children.push_back(
+                            { child, entryIndex, item.depth + 1, 1 });
+                    }
+                } else if(node.nodeType == 4) {
+                    const int count = node.getParticleCount();
+                    for(int i = 0; i < count; ++i) {
+                        if(auto *child = node.getParticleChild(i)) {
+                            children.push_back(
+                                { child, entryIndex, item.depth + 1, 2 });
+                        }
+                    }
+                }
+            }
+            for(auto it = children.rbegin(); it != children.rend(); ++it) {
+                stack.push_back(*it);
+            }
+        }
+        auto &plan = _runtime->evaluationPlan;
+        auto *stats = krkr::frame_stats::current;
+        if(!plan) {
+            plan = std::make_shared<detail::MotionEvaluationPlan>();
+            plan->entries = std::move(entries);
+            plan->shape = shape;
+            plan->resourceStamp = resourceStamp;
+            plan->physicsStamp = physicsStamp;
+            plan->generation = _runtime->evaluationGeneration;
+            if(stats)
+                ++stats->planBuilds;
+            return;
+        }
+        if(plan->shape != shape) {
+            plan->entries = std::move(entries);
+            plan->shape = shape;
+            plan->resourceStamp = resourceStamp;
+            plan->physicsStamp = physicsStamp;
+            plan->generation = _runtime->evaluationGeneration;
+            if(stats) {
+                ++stats->planBuilds;
+                ++stats->planTopologyRebuilds;
+            }
+            return;
+        }
+        if(stats)
+            ++stats->planHits;
+        if(plan->resourceStamp != resourceStamp) {
+            plan->resourceStamp = resourceStamp;
+            if(stats)
+                ++stats->planResourceRebinds;
+        }
+        if(plan->physicsStamp != physicsStamp) {
+            plan->physicsStamp = physicsStamp;
+            if(stats)
+                ++stats->planRuleUpdates;
+        }
+    }
+
     void Player::advanceEmoteFrame(double deltaMs, iTJSDispatch2 *objthis) {
         krkr::frame_stats::MotionCallGuard recursionGuard(
             krkr::frame_stats::MotionCallKind::AdvanceEmoteFrame, this);
@@ -1412,6 +1512,7 @@ namespace motion {
         if(!_runtime || _stopped) {
             return;
         }
+        ensureMotionEvaluationPlan();
 
         auto &dump = detail::MotionStateDump::instance();
         const int dumpFrame = dump.nextFrame();
@@ -1505,6 +1606,8 @@ namespace motion {
             if(motion && motion != _physicsMotion && !_physicsRulesFromScript) {
                 _physics.reset(motion->bustRules, motion->hairRules,
                                motion->partsRules);
+                if(_runtime)
+                    ++_runtime->evaluationGeneration.physicsRules;
                 _physicsMotion = motion;
             }
             const bool hasPhysics =

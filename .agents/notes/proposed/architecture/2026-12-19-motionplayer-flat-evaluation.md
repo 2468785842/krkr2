@@ -19,6 +19,7 @@ Status: proposed
 - P0-0 建树来源：稳定帧每帧 10 次 `onFindMotion(flags=1)` 全来自 MotionSubNode 的 10 个 type=3 子 Player（两个根各 5 个），经 init 的 2 次 reset + build 形成 20 reset/10 build/48 节点；重建后 shape 连续 180 帧不变，属于 resource 重载而非 topology 变化，满足 P0-B 入口条件。真实 Player 最大深度 4（含根），32 个 Player。
 - P0-A 已落地 A1–A6：锚点/物理锚点、参数绑定、getAllplaying、calcBounds、hitTestLayer 全改显式遍历；render items prepare/append 为可挂起状态机；updateLayers/evaluateEmoteLayers/MotionSubNode/ParticleSystem 使用局部显式任务栈，保留父帧续体、子序、anchorPass 恢复与清理。380 帧无头探针 trace/state/BMP 与 P0-0 逐字节一致，调用计数相同，最大调用栈深 12→9，Player 深度仍 4；79 项 motionplayer 单测通过。
 - 未做：A1–A6 拆成六个提交（本轮为 A1–A4、A5–A6 两个提交）、A 阶段新定向单测（暂复用已有 79 项与探针对拍）、P0-B 版本化拓扑计划、P0-D 锚点依赖闭包/相机预遍、P0-C 结果版本与变化跳过。真实窗口 A 阶段复跑见 `out/p0a-windowA`；其余仅 Windows x64 Debug。
+- 后续补充：`PlayerRuntime` 已有 `EvaluationGeneration{topology,resource,physicsRules}` 与基于 root 子树结构与内容指纹的 `MotionEvaluationPlan` 缓存骨架；reset 递增 resource、build 后 shape 变化递增 topology、物理规则 reset 递增 physicsRules，`[motion-stats]` 增加 plan_builds/plan_hits/plan_topology_rebuilds/plan_resource_rebinds/plan_rule_updates。调度器尚未消费该计划，P0-B 仍只完成版本与缓存骨架；P0-D/P0-C 未做。
 
 ## 已核对的现状
 

@@ -456,6 +456,12 @@ namespace motion::detail {
         G_PluginLog.debug(
             "buildNodeTree: clipLabel='{}', rootLayers={}, {} nodes built",
             clipLabel, layerList->size(), runtime.nodes.size());
+        const std::uint64_t shapeAfterBuild = playerTreeShape(runtime);
+        if(runtime.lastTreeShapeAtBuild != 0 &&
+           runtime.lastTreeShapeAtBuild != shapeAfterBuild) {
+            ++runtime.evaluationGeneration.topology;
+        }
+        runtime.lastTreeShapeAtBuild = shapeAfterBuild;
         traceEnd("built");
     }
 

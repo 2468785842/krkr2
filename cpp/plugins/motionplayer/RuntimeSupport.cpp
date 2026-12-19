@@ -1633,6 +1633,7 @@ namespace motion::detail {
     }
 
     void resetNodeTreeKeepRoot(PlayerRuntime &runtime) {
+        ++runtime.evaluationGeneration.resource;
         ensureRootNode(runtime);
         auto &root = runtime.nodes.front();
         root.index = 0;

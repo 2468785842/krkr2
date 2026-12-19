@@ -46,6 +46,8 @@
 
 ## 未实施与边界
 
+- 后续追加 P0-B 骨架：`EvaluationGeneration` 三版本、`MotionEvaluationPlan`（条目含稳定 Player id/parent/depth/edge，shape/resourceStamp/physicsStamp），`ensureMotionEvaluationPlan()` 在根 `advanceEmoteFrame` 调用；`[motion-stats]` 增 plan_* 五项。380 帧探针 trace/state/BMP 仍与基线一致；计划仅构建/计数，尚未被调度器消费，故 P0-B 未完成。
+
 - P0-B（执行计划缓存/拓扑 resource physicsRules 版本）、P0-D（锚点独立依赖闭包、相机预遍语义拆分）、P0-C（Final/AnchorOnly 结果版本与变化跳过）尚未开始；提案仍为 proposed。
 - A1–A6 未按提案拆成六个独立提交（本轮合并为 A1–A4、A5–A6），且未新增 A1–A6 专用单测/阶段 trace；目前以 79 项已有单测与 380 帧无头 trace/state/BMP 对拍、无头 1740 帧对拍为证据。
 - 本日志测量为 Windows x64 Debug；未验证 Release/Tracy、Linux/macOS/Android 或真实音频/完整剧情。

@@ -289,6 +289,28 @@ namespace motion::detail {
         const EmotePhysics *savedChildAnchorPass = nullptr;
     };
 
+    struct EvaluationGeneration {
+        std::uint64_t topology = 0;
+        std::uint64_t resource = 0;
+        std::uint64_t physicsRules = 0;
+    };
+
+    struct MotionEvaluationPlanEntry {
+        std::uint64_t playerId = 0;
+        int parentEntry = -1;
+        int depth = 0;
+        int edge = 0; // 0=root, 1=motion child, 2=particle child
+    };
+
+    struct MotionEvaluationPlan {
+        EvaluationGeneration generation;
+        std::uint64_t shape = 0;
+        std::uint64_t resourceStamp = 0;
+        std::uint64_t physicsStamp = 0;
+        std::vector<MotionEvaluationPlanEntry> entries;
+        std::uint64_t shapeAtLastBuild = 0;
+    };
+
     struct PlayerRuntime {
         std::unordered_map<std::string, std::shared_ptr<MotionSnapshot>>
             motionsByKey;
@@ -396,6 +418,9 @@ namespace motion::detail {
             std::unordered_set<int> requiredGroupNodeIndices;
         };
         RenderPrepareState renderPrepareState;
+        EvaluationGeneration evaluationGeneration;
+        std::shared_ptr<MotionEvaluationPlan> evaluationPlan;
+        std::uint64_t lastTreeShapeAtBuild = 0;
         // Per-process stable diagnostic identity (creation order), used by
         // opt-in tree/random/evaluation traces and child state dumps.
         std::uint64_t debugPlayerId = 0;
