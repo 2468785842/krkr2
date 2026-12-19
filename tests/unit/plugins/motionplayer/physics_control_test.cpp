@@ -543,3 +543,28 @@ TEST_CASE("tree shape fingerprint tracks topology but not geometry fields",
     runtime->nodes[1].parentIndex = -1;
     REQUIRE(motion::detail::playerTreeShape(*runtime) != base);
 }
+
+TEST_CASE("tree build bumps topology generation only on real shape change",
+          "[motionplayer][plan]") {
+    auto runtime = motion::detail::makePlayerRuntime();
+    const auto layer = [](const char *label) {
+        auto d = std::make_shared<PSB::PSBDictionary>();
+        d->emplace("label", std::make_shared<PSB::PSBString>(label));
+        return d;
+    };
+    motion::detail::MotionSnapshot one;
+    one.layerList.push_back(layer("a"));
+    motion::detail::resetNodeTreeKeepRoot(*runtime);
+    motion::detail::buildNodeTree(*runtime, one, "");
+    const auto top0 = runtime->evaluationGeneration.topology;
+    const auto res0 = runtime->evaluationGeneration.resource;
+    motion::detail::resetNodeTreeKeepRoot(*runtime);
+    CHECK(runtime->evaluationGeneration.resource == res0 + 1);
+    motion::detail::buildNodeTree(*runtime, one, "");
+    CHECK(runtime->evaluationGeneration.topology == top0);
+    motion::detail::MotionSnapshot two = one;
+    two.layerList.push_back(layer("b"));
+    motion::detail::resetNodeTreeKeepRoot(*runtime);
+    motion::detail::buildNodeTree(*runtime, two, "");
+    CHECK(runtime->evaluationGeneration.topology == top0 + 1);
+}
