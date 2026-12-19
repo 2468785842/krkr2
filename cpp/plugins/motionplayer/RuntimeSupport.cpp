@@ -1623,9 +1623,6 @@ namespace motion::detail {
             mix(static_cast<std::uint64_t>(node.index));
             mix(static_cast<std::uint64_t>(node.parentIndex));
             mix(static_cast<std::uint64_t>(node.nodeType));
-            mix(static_cast<std::uint64_t>(node.meshType));
-            mix(static_cast<std::uint64_t>(node.meshDivX));
-            mix(static_cast<std::uint64_t>(node.meshDivY));
             mixString(node.layerName);
             mix(node.getChildPlayer() != nullptr ? 1u : 0u);
         }
