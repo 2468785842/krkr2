@@ -46,6 +46,8 @@
 
 ## 未实施与边界
 
+- 验证阻塞记录：round 8–9 期间工作区并发改动使 `cpp/core/host/sdl3/SdlHost.cpp` 引用未声明的 `gpuMode`/`renderer`/`texture`（与 MotionPlayer 无关），`cmake --build --preset windows-debug --target krkr2` exit 2，MotionPlayer 测试目标无法重编译；待主机改动恢复后才继续新增验证。已有 80 项 MotionPlayer 单测与窗口/无头基线证据来自此前可构建树。
+
 - 后续追加 P0-B 骨架：`EvaluationGeneration` 三版本、`MotionEvaluationPlan`（条目含稳定 Player id/parent/depth/edge，shape/resourceStamp/physicsStamp），`ensureMotionEvaluationPlan()` 在根 `advanceEmoteFrame` 调用；`[motion-stats]` 增 plan_* 五项。380 帧探针 trace/state/BMP 仍与基线一致；计划仅构建/计数，尚未被调度器消费，故 P0-B 未完成。
 - 计划 shape 指纹只保留拓扑字段（index/parent/nodeType/label/child presence），移除会随几何阶段变化的 meshType/meshDivX/meshDivY。复测 `out/p0b2-stateprobe`：frame 375 初始 build 2，frame 376 首帧 MotionSubNode 真结构固定后 rebuild 2，frame 377–380 每帧 hits 2 / topology_rebuilds 0 / resource_rebinds 2（每帧 20 次 force reload 只计 resource）；state 与基线逐字节一致，trace 因 shape 指纹字段改变而与旧基线不同。
 - 新增单测 `tree shape fingerprint tracks topology but not geometry fields`：几何运行字段变化不改 shape，label/parent 变化改 shape（3 断言通过）。
