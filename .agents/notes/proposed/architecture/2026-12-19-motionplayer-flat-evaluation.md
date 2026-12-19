@@ -12,6 +12,14 @@ Status: proposed
 
 基线从当前工作树开始：HEAD `d092aa1f` 上还有未提交的 motionplayer 优化（锚点绑定缓存、源几何刷新复用、`perNodeEvalData` 清理等），它们不是 P0 工作。先冻结为可追溯的源码与二进制身份（独立提交，或记录 diff 哈希与 SHA-256），再开展调查和 A/B。
 
+## 实施进展（2026-12-19）
+
+- 基线冻结 `a9b7dc64`；P0-0 观测/确定性修复 `451d6bc9`；A1–A4 `b5a19f90`；A5–A6 `f2f63712`。完整证据见 [实施日志](2026-12-19-motionplayer-flat-evaluation.log.md)。
+- P0-0：RNG 不一致根因是 `Determinism::Enable` 前已有启动噪声写入 `TVPRandomSeedPool`，而 Enable 未重置池；修复为按 seed 重建池后，同 seed 两次真实窗口 900 帧 trace/BMP 与两次无头 1740 帧 trace/state/BMP 全部逐字节一致。`KRKR2_FRAME_STATS` 现覆盖窗口与无头，新增 `[motion-stats]` 与 `KRKR2_MOTION_TRACE`、`KRKR2_MOTION_CHILD_STATE`（子 Player 全状态）。
+- P0-0 建树来源：稳定帧每帧 10 次 `onFindMotion(flags=1)` 全来自 MotionSubNode 的 10 个 type=3 子 Player（两个根各 5 个），经 init 的 2 次 reset + build 形成 20 reset/10 build/48 节点；重建后 shape 连续 180 帧不变，属于 resource 重载而非 topology 变化，满足 P0-B 入口条件。真实 Player 最大深度 4（含根），32 个 Player。
+- P0-A 已落地 A1–A6：锚点/物理锚点、参数绑定、getAllplaying、calcBounds、hitTestLayer 全改显式遍历；render items prepare/append 为可挂起状态机；updateLayers/evaluateEmoteLayers/MotionSubNode/ParticleSystem 使用局部显式任务栈，保留父帧续体、子序、anchorPass 恢复与清理。380 帧无头探针 trace/state/BMP 与 P0-0 逐字节一致，调用计数相同，最大调用栈深 12→9，Player 深度仍 4；79 项 motionplayer 单测通过。
+- 未做：A1–A6 拆成六个提交（本轮为 A1–A4、A5–A6 两个提交）、A 阶段新定向单测（暂复用已有 79 项与探针对拍）、P0-B 版本化拓扑计划、P0-D 锚点依赖闭包/相机预遍、P0-C 结果版本与变化跳过。真实窗口 A 阶段复跑见 `out/p0a-windowA`；其余仅 Windows x64 Debug。
+
 ## 已核对的现状
 
 - 生产入口 `EmotePlayer::progress` 经 `advanceByMilliseconds` 进入 `advanceEmoteFrame`；`Player.progress` 走 `progressCompatMethod`，另有 `frameProgress`、`updateLayers`、`skip` 等直接入口。[PlayerFrameProgress.cpp](../../../../cpp/plugins/motionplayer/PlayerFrameProgress.cpp) 的 `advanceEmoteFrame` 先做时间线/变量动画/控制器/眨眼/参数同步；有物理规则或相机速度时先执行预遍 `evaluateEmoteLayers`，再 `updateSwingPhysics` 和参数同步，最后完整执行第二遍 `evaluateEmoteLayers`。

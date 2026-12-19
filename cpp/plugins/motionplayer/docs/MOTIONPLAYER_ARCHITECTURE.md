@@ -338,3 +338,20 @@ Motion.ResourceManager.setEmotePSBDecryptFunc(func);
 
 - **结构真源：** `PlayerMotionLoad.cpp` + `MotionNode.h` / `PlayerInternal.h` > 导出 JSON > [`MOTIONPLAYER_PSB_STRUCT.md`](MOTIONPLAYER_PSB_STRUCT.md) > 本文档 §5–§6。上游 sdl3 的 `emotefile.h` 只作对照。
 - API 行为以 [`MOTIONPLAYER_API_GUIDE.md`](MOTIONPLAYER_API_GUIDE.md) 为准；架构变更请同步更新本文档 §2–§5。
+
+## 12. 求值调度与诊断（2026-12-19）
+
+- `Player::updateLayers` / `evaluateEmoteLayers` 用调用栈上的局部显式任务栈调度
+  MotionSubNode（type=3）与 ParticleSystem（type=4）子 Player；子帧的
+  `updateLayers` 在主调度器内压栈/恢复，父帧通过 `MotionSubNodeStepState` /
+  `ParticleSystemStepState` 保存游标、粒子下标、pending child 与 `_physicsAnchorPass`。
+- `prepareRenderItems` / `appendPreparedRenderItems` 用可挂起帧
+  （`PlayerRuntime::renderPrepareState`）处理子 Player，保持 render item 插入位置、
+  child affine 恢复、stable_sort、parentItem/childItems 链接与 native field lifetime。
+- 查询/写回路径（锚点采样、`hasPhysicsAnchor`、`bindParameterValue`、
+  `getAllplaying`、`calcBounds`、`hitTestLayer`）均为显式栈/遍历，不再依赖 C++ 递归。
+- 逐帧调用/深度计数见 `FrameDiagnostics.h` 的 `MotionCallGuard` 与 `[motion-stats]`；
+  建树归因、随机抽取与全子 Player 状态分别由 `KRKR2_MOTION_TRACE`、
+  `KRKR2_MOTION_CHILD_STATE` 导出，`KRKR2_MOTION_STATE_DUMP` 保持不变。
+- 不改变稳定段既有计数：每帧仍有 10 次 MotionSubNode 触发的 `onFindMotion`
+  force reload（20 reset/10 build/48 节点）；P0-B 计划缓存尚未实施。

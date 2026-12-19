@@ -164,6 +164,13 @@ python tools/trace/headless_probe.py --engine <krkr2> --output-dir out/headless-
 跑同一组 20 个 `step`，帧哈希逐帧一致，且窗口模式两次运行也一致；`state`/`hit`/`screenshot`
 给出同一图层树与命中结果。
 
+FrameStats（`KRKR2_FRAME_STATS=1`）现在同时覆盖无头与 SDL3 窗口宿主：每次引擎更新后
+向 stderr 写 `[frame-stats]` 与 `[motion-stats]` 两行，后者记录 MotionPlayer 的调用数、
+最大/直方图深度、重复进入、按 EvaluationPass 的图层求值与建树计数；实现共用
+`FrameDiagnostics.h` 的 `ReportCounters`。无头 seed 0 同输入重复运行现在也固定
+`Math.RandomGenerator`/`System.createUUID()` 的环境噪声池（`Determinism::Enable`
+按 seed 重置池）。
+
 真实游戏核对（『天神乱漫』KAG3，1280×720）：600 帧无头运行退出码 0；声明页 → 标题 →
 点 START → 对话的 `storage:line` 从 `custom.ks:53` 走到 `１.ks:28`，截图与真实窗口一致；
 录下 24 步交互后由两个独立进程同步推进，逐帧哈希完全一致。该游戏的 KAG 变体不提供

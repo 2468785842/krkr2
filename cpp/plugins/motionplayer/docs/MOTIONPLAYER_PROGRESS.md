@@ -186,6 +186,32 @@ else → Phase1/2 + 全量 Phase3（Vertex/Particle/Shape/…）
 
 ---
 
+## 3.5 显式求值任务栈与诊断（2026-12-19）
+
+`updateLayers` / `evaluateEmoteLayers` 现在用一个局部 `LayerTaskFrame` 栈代替
+Player 间 C++ 递归：父帧保存 MotionSubNode / ParticleSystem 的节点游标、粒子下标、
+待恢复的 `_physicsAnchorPass`；子 `frameProgress` 后把子 `updateLayers` 压入同一栈，
+完成后回到父帧继续 `updateEmoteSurfaceGeometry` 或 ParticleEmitter → ParticleSystem →
+AnchorNode。`prepareRenderItems` / `appendPreparedRenderItems` 同样拆成可挂起的帧
+（`PlayerRuntime::renderPrepareState` 保存本节点构造游标与 pending child），恢复前还原
+子 Player 的 drawAffine、合并 child items、清空 child list。锚点采样/物理锚点判断、
+`bindParameterValue`、`getAllplaying`、`calcBounds`、`hitTestLayer` 也已改为显式遍历；
+物理 60 Hz 固定步、事件派发与稳定段每帧 10 次 `onFindMotion` 重载保持原计数。
+
+诊断（默认关闭，不改变求解）：`KRKR2_FRAME_STATS=1` 在窗口与无头宿主逐帧输出既有
+`[frame-stats]` 和新增 `[motion-stats]`（调用次数、最大/直方图深度、重复进入、
+按 pass 求值、tree reset/findMotion 计数）；`KRKR2_MOTION_TRACE=<file>` 写 JSONL
+建树事件（frame/稳定 Player id/parent/phase/slot/flags/节点数/shape 指纹/前后 detail），
+`KRKR2_MOTION_TRACE_RANDOM=1` 追加随机抽取；`KRKR2_MOTION_CHILD_STATE=<file>` 逐帧
+导出根与全部子 Player 的时间线、变量、参数、物理积分器、节点、眨眼与随机计数。
+`KRKR2_MOTION_CHILD_STATE_FROM` / `_TO` 可限定 1 基 engine frame 区间。
+`KRKR2_MOTION_STATE_DUMP` 的参考 schema 未改。
+
+计划缓存/版本（P0-B）、物理锚点依赖闭包与相机预遍拆分（P0-D）、结果版本与跳过
+（P0-C）尚未实施，见 `.agents/notes/proposed/architecture/2026-12-19-motionplayer-flat-evaluation.md`。
+
+---
+
 ## 4. 时间语义参考（sdl3 → KrKr2 可对齐的片段）
 
 | 概念 | sdl3 | KrKr2 中常见映射（分散在多处） |
@@ -233,3 +259,4 @@ else → Phase1/2 + 全量 Phase3（Vertex/Particle/Shape/…）
 |------|------|
 | 2026-05-27 | 初版（含已作废的「卡死根因 / 必须分流」叙述） |
 | 2026-05-28 | **勘误：** 区分 EmotePlayer vs Player 入口；撤回卡死根因与 sdl3「双路径」等价说法；以当前 `advanceByMilliseconds` 代码为准 |
+| 2026-12-19 | 记录 Player 间显式任务栈、render items 状态机、P0-0 诊断与确定性随机池；P0-B/D/C 仍待实施 |
