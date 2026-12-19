@@ -48,19 +48,34 @@ namespace motion {
         return false;
     }
 
-    void Player::updateLayersPhase3_MotionSubNode(double currentTime) {
+    Player *
+    Player::advanceMotionSubNodeStep(detail::MotionSubNodeStepState &state,
+                                     double currentTime) {
         detail::MotionPhaseGuard phaseGuard("layers.motionSubNode");
         auto &nodes = _runtime->nodes;
         // Motion sub-node processing — aligned to sub_6BE0C0 (0x6BE0C0).
         // For each nodeType=3 (Motion) node, create/manage child Player
         // instance. Only runs when !isEmoteMode (0x6BE104).
         if(_runtime->isEmoteMode)
-            return;
-
-        for(size_t i = 1; i < nodes.size(); ++i) {
+            return nullptr;
+        if(state.pendingChild) {
+            Player *pending = state.pendingChild;
+            state.pendingChild = nullptr;
+            if(state.nodeIndex > 0 && state.nodeIndex <= nodes.size()) {
+                auto &parentNode = nodes[state.nodeIndex - 1];
+                if(parentNode.getChildPlayer() == pending) {
+                    pending->_physicsAnchorPass = state.savedChildAnchorPass;
+                }
+            }
+            state.savedChildAnchorPass = nullptr;
+        }
+        while(state.nodeIndex < nodes.size()) {
+            const size_t i = state.nodeIndex;
             auto &motionNode = nodes[i];
-            if(motionNode.nodeType != 3)
+            if(motionNode.nodeType != 3) {
+                ++state.nodeIndex;
                 continue;
+            }
 
             // Aligned to libkrkr2.so sub_6BE0C0 (0x6BE204..0x6BE214):
             // parameterMode is parameterEntry->mode (entry+48), using the node
@@ -113,6 +128,7 @@ namespace motion {
                         // label map.
                         child.resetNodeTreeForBuild();
                     }
+                    ++state.nodeIndex;
                     continue; // skip to next iteration — binary goes to
                               // LABEL_3, not advanceChild
                 }
@@ -723,26 +739,31 @@ namespace motion {
                         // No integrator reads this subtree before the final
                         // pass. Its full transform/geometry refresh still
                         // happens there in the same tick.
+                        ++state.nodeIndex;
                         continue;
                     }
                     child._clampedEvalTime = 0.0;
                     child.frameProgress(0.0);
-                    auto *savedAnchorPass = child._physicsAnchorPass;
+                    state.pendingChild = &child;
+                    state.savedChildAnchorPass = child._physicsAnchorPass;
                     child._physicsAnchorPass = _physicsAnchorPass;
-                    child.updateLayers();
-                    child._physicsAnchorPass = savedAnchorPass;
+                    state.nodeIndex = i + 1;
+                    return &child;
                 } else if(runChildStep) {
                     krkr::frame_stats::MotionCallGuard stepGuard(
                         krkr::frame_stats::MotionCallKind::MotionSubNodeStep,
                         &child);
                     child.frameProgress(_frameLastTime);
-                    auto *savedAnchorPass = child._physicsAnchorPass;
+                    state.pendingChild = &child;
+                    state.savedChildAnchorPass = child._physicsAnchorPass;
                     child._physicsAnchorPass = _physicsAnchorPass;
-                    child.updateLayers();
-                    child._physicsAnchorPass = savedAnchorPass;
+                    state.nodeIndex = i + 1;
+                    return &child;
                 }
             }
+            ++state.nodeIndex;
         }
+        return nullptr;
     }
 
 } // namespace motion

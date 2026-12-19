@@ -12,17 +12,7 @@ namespace motion {
     // --- updateLayers: 3-phase pipeline ---
     // Aligned to libkrkr2.so Player_updateLayers (0x6BB33C).
     // Operates on persistent MotionNode deque instead of re-walking PSB tree.
-    void Player::evaluateEmoteLayers() {
-        krkr::frame_stats::MotionCallGuard recursionGuard(
-            krkr::frame_stats::MotionCallKind::EvaluateEmoteLayers, this);
-        if(auto *stats = krkr::frame_stats::current)
-            krkr::frame_stats::NoteEvaluationPass(stats->motion.currentPass);
-        auto &nodes = _runtime->nodes;
-        if(nodes.empty()) {
-            return;
-        }
-        const double currentTime = _clampedEvalTime;
-
+    void Player::evaluateEmoteLayersPreSubNode(double currentTime) {
         updateLayersPhase1_PreLoop(currentTime);
         updateLayersPhase2_MainLoop(currentTime);
         // e-mote 须与全量 Phase3 一致地计算顶点/形状，否则 prepare 的
@@ -33,9 +23,10 @@ namespace motion {
         updateLayersPhase3_CameraNode();
         updateLayersPhase3_ShapeAABB();
         updateLayersPhase3_ShapeGeometry();
-        updateLayersPhase3_MotionSubNode(currentTime);
-        // krkrsdl3 emotegeometry: 每个 icon 的顶点由其完整 renderMethod 祖先栈
-        // （子 motion 的父节点、layout/blank/Bezier bp 曲面）按 UV 求值。
+    }
+
+    void Player::evaluateEmoteLayersPostSubNode(double currentTime) {
+        auto &nodes = _runtime->nodes;
         updateEmoteSurfaceGeometry();
         logEmoteFirstEvalDiagnosticsOnce();
         // KRKR2_MOTION_DEBUG_RECT: dump the whole node tree once per motion
@@ -311,19 +302,9 @@ namespace motion {
         }
     }
 
-    void Player::updateLayers() {
-        krkr::frame_stats::MotionCallGuard recursionGuard(
-            krkr::frame_stats::MotionCallKind::UpdateLayers, this);
-        detail::MotionPhaseGuard phaseGuard("updateLayers");
-        auto &nodes = _runtime->nodes;
-        if(nodes.empty())
-            return;
-        if(detail::isEmoteLikeMotion(*_runtime)) {
-            evaluateEmoteLayers();
-            return;
-        }
-        const double currentTime = _clampedEvalTime;
+    void Player::evaluateEmoteLayers() { runLayerTaskScheduler(true); }
 
+    void Player::updateLayersPreSubNode(double currentTime) {
         updateLayersPhase1_PreLoop(currentTime);
         updateLayersPhase2_MainLoop(currentTime);
 
@@ -338,9 +319,10 @@ namespace motion {
         updateLayersPhase3_CameraNode();
         updateLayersPhase3_ShapeAABB();
         updateLayersPhase3_ShapeGeometry();
-        updateLayersPhase3_MotionSubNode(currentTime);
-        updateLayersPhase3_ParticleEmitter();
-        updateLayersPhase3_ParticleSystem(currentTime);
+    }
+
+    void Player::updateLayersPostSubNode(double currentTime) {
+        auto &nodes = _runtime->nodes;
         updateLayersPhase3_AnchorNode();
         logEmoteFirstEvalDiagnosticsOnce();
 
@@ -361,5 +343,114 @@ namespace motion {
             nodes[ci].accumulated.dirty = false; // node+1504
         }
     }
+
+    namespace {
+        struct LayerTaskFrame {
+            Player *player = nullptr;
+            bool evaluateEmoteLayers = false;
+            bool delegatedToEvaluate = false;
+            int stage = 0;
+            double currentTime = 0.0;
+            std::unique_ptr<krkr::frame_stats::MotionCallGuard> guard;
+            std::unique_ptr<detail::MotionPhaseGuard> phaseGuard;
+            detail::MotionSubNodeStepState subNode;
+            detail::ParticleSystemStepState particle;
+        };
+    } // namespace
+
+    bool Player::runLayerTaskScheduler(bool startEvaluateEmoteLayers) {
+        std::vector<LayerTaskFrame> stack;
+        const auto pushFrame = [&](Player *player, bool evaluate) {
+            LayerTaskFrame frame;
+            frame.player = player;
+            frame.evaluateEmoteLayers = evaluate;
+            frame.guard = std::make_unique<krkr::frame_stats::MotionCallGuard>(
+                evaluate
+                    ? krkr::frame_stats::MotionCallKind::EvaluateEmoteLayers
+                    : krkr::frame_stats::MotionCallKind::UpdateLayers,
+                player);
+            if(evaluate) {
+                if(auto *stats = krkr::frame_stats::current) {
+                    krkr::frame_stats::NoteEvaluationPass(
+                        stats->motion.currentPass);
+                }
+            } else {
+                frame.phaseGuard =
+                    std::make_unique<detail::MotionPhaseGuard>("updateLayers");
+            }
+            const bool hasNodes =
+                player->_runtime && !player->_runtime->nodes.empty();
+            if(!hasNodes) {
+                frame.stage = 99;
+            } else if(!evaluate &&
+                      detail::isEmoteLikeMotion(*player->_runtime)) {
+                // updateLayers() for an emote-like player is exactly the
+                // EvaluateEmoteLayers guard/phase wrapped around
+                // evaluateEmoteLayers(). Keep both guards active while the
+                // evaluate task runs.
+                frame.delegatedToEvaluate = true;
+                frame.stage = 100;
+            } else {
+                frame.currentTime = player->_clampedEvalTime;
+                if(evaluate) {
+                    player->evaluateEmoteLayersPreSubNode(frame.currentTime);
+                } else {
+                    player->updateLayersPreSubNode(frame.currentTime);
+                }
+                frame.stage = 1;
+            }
+            stack.push_back(std::move(frame));
+        };
+
+        pushFrame(this, startEvaluateEmoteLayers);
+        while(!stack.empty()) {
+            const size_t index = stack.size() - 1;
+            if(stack[index].stage == 100) {
+                Player *player = stack[index].player;
+                stack[index].stage = 101;
+                pushFrame(player, true);
+                continue;
+            }
+            if(stack[index].stage == 1) {
+                Player *player = stack[index].player;
+                Player *child = player->advanceMotionSubNodeStep(
+                    stack[index].subNode, stack[index].currentTime);
+                if(child) {
+                    pushFrame(child, false);
+                    continue;
+                }
+                stack[index].stage = 2;
+                continue;
+            }
+            if(stack[index].stage == 2) {
+                Player *player = stack[index].player;
+                if(stack[index].evaluateEmoteLayers) {
+                    player->evaluateEmoteLayersPostSubNode(
+                        stack[index].currentTime);
+                    stack[index].stage = 99;
+                } else {
+                    player->updateLayersPhase3_ParticleEmitter();
+                    stack[index].stage = 3;
+                }
+                continue;
+            }
+            if(stack[index].stage == 3) {
+                Player *player = stack[index].player;
+                Player *child = player->advanceParticleSystemStep(
+                    stack[index].particle, stack[index].currentTime);
+                if(child) {
+                    pushFrame(child, false);
+                    continue;
+                }
+                player->updateLayersPostSubNode(stack[index].currentTime);
+                stack[index].stage = 99;
+                continue;
+            }
+            stack.pop_back();
+        }
+        return true;
+    }
+
+    void Player::updateLayers() { runLayerTaskScheduler(false); }
 
 } // namespace motion

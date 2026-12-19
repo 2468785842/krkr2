@@ -812,11 +812,18 @@ namespace motion {
         void updateLayersPhase3_CameraNode(); // sub_6BDA28
         void updateLayersPhase3_ShapeAABB(); // sub_6BDCC0
         void updateLayersPhase3_ShapeGeometry(); // sub_6BDE94
-        void updateLayersPhase3_MotionSubNode(double currentTime); // sub_6BE0C0
+        Player *advanceMotionSubNodeStep(detail::MotionSubNodeStepState &state,
+                                         double currentTime); // sub_6BE0C0
         void updateLayersPhase3_ParticleEmitter(); // sub_6BEDD0
-        void
-        updateLayersPhase3_ParticleSystem(double currentTime); // sub_6BF0DC
+        Player *
+        advanceParticleSystemStep(detail::ParticleSystemStepState &state,
+                                  double currentTime); // sub_6BF0DC
         void updateLayersPhase3_AnchorNode(); // sub_6C0528
+        void evaluateEmoteLayersPreSubNode(double currentTime);
+        void evaluateEmoteLayersPostSubNode(double currentTime);
+        void updateLayersPreSubNode(double currentTime);
+        void updateLayersPostSubNode(double currentTime);
+        bool runLayerTaskScheduler(bool startEvaluateEmoteLayers);
 
     public:
         // Non-owning read access to the internal runtime for offline tooling.

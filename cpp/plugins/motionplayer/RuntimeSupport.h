@@ -271,6 +271,24 @@ namespace motion::detail {
         bool flag124 = true;
     };
 
+    // Suspended continuation for the MotionSubNode phase. The scheduler
+    // stores it in its own task frame; children run updateLayers on the same
+    // explicit stack instead of recursing from the parent Player.
+    struct MotionSubNodeStepState {
+        size_t nodeIndex = 1;
+        Player *pendingChild = nullptr;
+        const EmotePhysics *savedChildAnchorPass = nullptr;
+    };
+
+    struct ParticleSystemStepState {
+        size_t nodeIndex = 1;
+        bool inChildPass = false;
+        int particleIndex = 0;
+        int particleCount = 0;
+        Player *pendingChild = nullptr;
+        const EmotePhysics *savedChildAnchorPass = nullptr;
+    };
+
     struct PlayerRuntime {
         std::unordered_map<std::string, std::shared_ptr<MotionSnapshot>>
             motionsByKey;

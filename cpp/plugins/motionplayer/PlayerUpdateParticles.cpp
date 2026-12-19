@@ -224,7 +224,9 @@ namespace motion {
         }
     }
 
-    void Player::updateLayersPhase3_ParticleSystem(double currentTime) {
+    Player *
+    Player::advanceParticleSystemStep(detail::ParticleSystemStepState &state,
+                                      double currentTime) {
         detail::MotionPhaseGuard phaseGuard("layers.particleSystem");
         // --- sub_6BF0DC: Particle system (nodeType=4) ---
         // Fully aligned to libkrkr2.so 0x6BF0DC (~800 lines decompiled).
@@ -232,15 +234,55 @@ namespace motion {
         // (player+784/792/800). frameProgress + updateLayersPhase1_PreLoop
         // auto-applies velocity+damping.
         if(_runtime->isEmoteMode)
-            return;
+            return nullptr;
         auto &nodes = _runtime->nodes;
         const double dt = _frameLastTime;
         constexpr double PI = 3.14159265358979323846;
-
-        for(size_t pi = 1; pi < nodes.size(); ++pi) {
+        if(state.pendingChild) {
+            state.pendingChild->_physicsAnchorPass = state.savedChildAnchorPass;
+            state.pendingChild = nullptr;
+            state.savedChildAnchorPass = nullptr;
+        }
+        while(state.nodeIndex < nodes.size()) {
+            const size_t pi = state.nodeIndex;
             auto &pn = nodes[pi];
-            if(pn.nodeType != 4)
+            if(state.inChildPass) {
+                const int meshParentIdx = pn.meshCombineEnabled
+                    ? static_cast<int>(pi)
+                    : pn.visibleAncestorIndex;
+                while(state.particleIndex < state.particleCount) {
+                    auto *child = pn.getParticleChild(state.particleIndex++);
+                    if(!child || !child->_runtime) {
+                        continue;
+                    }
+                    child->_zFactor = _zFactor;
+                    if(!child->_runtime->nodes.empty()) {
+                        auto &cr = child->_runtime->nodes[0];
+                        cr.parentClipIndex = pn.parentClipIndex;
+                        cr.visibleAncestorIndex = meshParentIdx;
+                        cr.forceVisible = pn.forceVisible;
+                    }
+                    krkr::frame_stats::MotionCallGuard stepGuard(
+                        krkr::frame_stats::MotionCallKind::ParticleChildStep,
+                        child);
+                    child->frameProgress(_frameLastTime);
+                    if(!child->_runtime->nodes.empty()) {
+                        state.pendingChild = child;
+                        state.savedChildAnchorPass = child->_physicsAnchorPass;
+                        child->_physicsAnchorPass = _physicsAnchorPass;
+                        return child;
+                    }
+                }
+                state.inChildPass = false;
+                state.particleIndex = 0;
+                state.particleCount = 0;
+                ++state.nodeIndex;
                 continue;
+            }
+            if(pn.nodeType != 4) {
+                ++state.nodeIndex;
+                continue;
+            }
 
             // Binary flow: BLOCK 1 (child position update) runs BEFORE the
             // LABEL_64 activity check. The activity check only gates BLOCK 2
@@ -920,6 +962,7 @@ namespace motion {
                             goto physics_step;
                         // emitCount > 1: skip physics this frame, advance to
                         // next node. Next frame will create another particle.
+                        ++state.nodeIndex;
                         continue;
                     } // end creation block
                 }
@@ -971,41 +1014,13 @@ namespace motion {
                 }
             }
 
-            // Pass 2: Step each remaining child (0x6C1984..0x6C1A3C)
-            // Binary at 0x6C1960: mesh combine parent propagation.
-            {
-                const int meshParentIdx = pn.meshCombineEnabled
-                    ? static_cast<int>(pi)
-                    : pn.visibleAncestorIndex;
-                const int pCount2 = pn.getParticleCount();
-                for(int ci = 0; ci < pCount2; ++ci) {
-                    auto *child = pn.getParticleChild(ci);
-                    if(!child || !child->_runtime)
-                        continue;
-                    child->_zFactor = _zFactor;
-                    if(!child->_runtime->nodes.empty()) {
-                        auto &cr = child->_runtime->nodes[0];
-                        cr.parentClipIndex = pn.parentClipIndex;
-                        cr.visibleAncestorIndex = meshParentIdx;
-                        cr.forceVisible = pn.forceVisible;
-                    }
-                    // Aligned to libkrkr2.so particle-child step at 0x6BEF58+:
-                    // binary does not lazy-build the child tree here; the tree
-                    // was already built when the child's play/onFindMotion ran.
-                    krkr::frame_stats::MotionCallGuard stepGuard(
-                        krkr::frame_stats::MotionCallKind::ParticleChildStep,
-                        child);
-                    child->frameProgress(_frameLastTime);
-                    if(!child->_runtime->nodes.empty()) {
-                        auto *savedAnchorPass = child->_physicsAnchorPass;
-                        child->_physicsAnchorPass = _physicsAnchorPass;
-                        child->updateLayers();
-                        child->_physicsAnchorPass = savedAnchorPass;
-                    }
-                }
-            }
-        } // for each nodeType==4
-    }
+            state.inChildPass = true;
+            state.particleCount = pn.getParticleCount();
+            state.particleIndex = 0;
+            continue;
+        }
 
+        return nullptr;
+    }
 
 } // namespace motion
