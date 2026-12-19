@@ -1111,17 +1111,17 @@ namespace motion {
         // every level. Sample the child trees too, otherwise no anchor is ever
         // available and the swing integrators are skipped, leaving body_UD /
         // body_LR / hair_* at their defaults.
-        std::function<void(const Player &)> sampleAnchors;
-        sampleAnchors = [this, &sampleAnchors](const Player &player) {
-            for(const auto &[label, index] : player._runtime->nodeLabelMap) {
-                if(!_physics.needsAnchor(label)) {
-                    continue;
-                }
-                if(index < 0 ||
-                   static_cast<size_t>(index) >=
-                       player._runtime->nodes.size()) {
-                    continue;
-                }
+        const auto sampleAnchors = [this](const Player &player,
+                                          const auto &self) -> void {
+            if(_physics.anchorBaseLayers().empty()) {
+                return;
+            }
+            const auto &anchorCache =
+                player._runtime->ensurePhysicsAnchorCache(_physics);
+            for(const auto &hit : anchorCache.hits) {
+                const auto &label =
+                    anchorCache.labels[static_cast<size_t>(hit.ruleIndex)];
+                const int index = hit.nodeIndex;
                 const auto &node =
                     player._runtime->nodes[static_cast<size_t>(index)];
                 // krkrsdl3 emoteengine::recordPhysicsAnchor 用
@@ -1185,16 +1185,20 @@ namespace motion {
                 }
                 _physics.setAnchor(label, { ax, ay, 0.0 });
             }
-            for(const auto &node : player._runtime->nodes) {
-                if(node.nodeType != 3) {
+            for(int index : player._runtime->motionSubNodeIndices) {
+                if(index < 0 ||
+                   static_cast<size_t>(index) >=
+                       player._runtime->nodes.size()) {
                     continue;
                 }
-                if(auto *child = node.getChildPlayer()) {
-                    sampleAnchors(*child);
+                const auto &childNode =
+                    player._runtime->nodes[static_cast<size_t>(index)];
+                if(auto *child = childNode.getChildPlayer()) {
+                    self(*child, self);
                 }
             }
         };
-        sampleAnchors(*this);
+        sampleAnchors(*this, sampleAnchors);
 
         _physics.update(frames, [this](const std::string &label, double value) {
             if(label.empty()) {

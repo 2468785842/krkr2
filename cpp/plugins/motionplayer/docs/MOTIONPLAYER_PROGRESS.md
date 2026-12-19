@@ -33,10 +33,22 @@
 E-mote 选帧保留遍历时找到的当前帧字典，
 仅在活动槽或下一槽的帧索引变化、需要重新填槽时读取变换顺序。
 
-`PlayerUpdateGeometry.cpp` 每次重新求形状顶点，圆形、8×8 网格和四边形的三角形索引
+`PlayerUpdateLayerEval.cpp` 在 Phase 2 更新图标尺寸和原点。如果选帧有效、快照存在，
+且插值源和活动槽指向同一个非空资源，`PlayerUpdateGeometry.cpp` 的顶点阶段直接使用这次结果。
+`sourceGeometryRefreshed` 在每次选帧前重置，顶点阶段读取后立即清除。缺帧、换源或时间线
+没有更新时，顶点阶段仍按活动槽查询。两阶段之间的相机约束只改变累计位置。
+
+`PlayerUpdateGeometry.cpp` 计算形状顶点时，圆形、8×8 网格和四边形的三角形索引
 分别有 192、384、6 项，同一拓扑复用索引。`EmoteSurface.h` 按线程保留曲面链的矩阵和点缓冲，
 每次构造求值器都清空当前链的矩阵有效位，缩短链时保留容量。曲面逐点结果由
 `../../../../tests/unit/plugins/motionplayer/emote_surface_test.cpp` 逐位对照。
+
+物理规则更新时，`PhysicsControl.cpp` 只为有效规则建立有序、去重的锚点标签表。
+`RuntimeSupport.cpp` 的 `ensurePhysicsAnchorCache` 按标签表匹配本树的 `nodeLabelMap`，
+同名节点使用最后登记的索引。追加节点、重建树或更换标签集合都会重新匹配。
+`NodeTree.cpp` 按建树顺序记录类型 3 的子动画节点索引，遍历时再取得当前子播放器。
+`PlayerFrameProgress.cpp` 仍按深度优先顺序采样，同名锚点按访问顺序覆盖。
+缓存只记录绑定关系，每次推进仍重新计算坐标，保留 60 Hz 固定步和零步时的控制输出。
 
 物理更新前的那一遍图层遍历带有 `_physicsAnchorPass`：曲面阶段只计算 `EmotePhysics`
 声明的锚点中心，已初始化的纯非锚点子动画在该遍跳过；最终一遍仍完整刷新所有子动画。

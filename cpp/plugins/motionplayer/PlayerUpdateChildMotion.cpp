@@ -8,15 +8,19 @@ namespace motion {
         if(!_runtime) {
             return false;
         }
-        for(const auto &node : _runtime->nodes) {
-            if(!node.layerName.empty() && anchors.needsAnchor(node.layerName)) {
-                return true;
-            }
+        if(anchors.anchorBaseLayers().empty()) {
+            return false;
         }
-        for(const auto &node : _runtime->nodes) {
-            if(node.nodeType != 3) {
+        const auto &anchorCache = _runtime->ensurePhysicsAnchorCache(anchors);
+        if(!anchorCache.hits.empty()) {
+            return true;
+        }
+        for(int index : _runtime->motionSubNodeIndices) {
+            if(index < 0 ||
+               static_cast<size_t>(index) >= _runtime->nodes.size()) {
                 continue;
             }
+            const auto &node = _runtime->nodes[static_cast<size_t>(index)];
             auto *child = node.getChildPlayer();
             if(child && child->hasPhysicsAnchor(anchors)) {
                 return true;

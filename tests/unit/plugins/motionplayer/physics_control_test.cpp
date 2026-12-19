@@ -12,6 +12,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "FrameDiagnostics.h"
+#include "NodeTree.h"
 #include "PhysicsControl.h"
 #include "Player.h"
 #include "RuntimeSupport.h"
@@ -359,4 +360,162 @@ TEST_CASE("Only enabled swing rules require a steady-state anchor pass",
     krkr::frame_stats::current = &counters;
     player.advanceEmoteFrame(16.0, nullptr);
     CHECK(counters.selection.calls == expected);
+}
+
+TEST_CASE("anchor cache follows node and rule changes",
+          "[motionplayer][physics]") {
+    auto runtime = motion::detail::makePlayerRuntime();
+    motion::detail::resetNodeTreeKeepRoot(*runtime);
+    const auto layer = [](const char *label) {
+        auto d = std::make_shared<PSB::PSBDictionary>();
+        d->emplace("label", std::make_shared<PSB::PSBString>(label));
+        return d;
+    };
+    const auto build = [&](std::initializer_list<const char *> labels) {
+        motion::detail::MotionSnapshot snapshot;
+        for(const char *label : labels)
+            snapshot.layerList.push_back(layer(label));
+        motion::detail::buildNodeTree(*runtime, snapshot, "");
+    };
+    EmotePhysics anchors;
+    const std::vector<ChainRule> noChains;
+    const auto rules = [&](std::initializer_list<const char *> labels) {
+        std::vector<BustRule> busts;
+        for(const char *label : labels)
+            busts.push_back(makeBust(label, "lr", "ud"));
+        anchors.reset(busts, noChains, noChains);
+    };
+    const auto expectHits =
+        [&](std::initializer_list<std::pair<int, int>> expected) {
+            const auto &hits = runtime->ensurePhysicsAnchorCache(anchors).hits;
+            REQUIRE(hits.size() == expected.size());
+            size_t pos = 0;
+            for(const auto &[ruleIndex, nodeIndex] : expected) {
+                CHECK(hits[pos].ruleIndex == ruleIndex);
+                CHECK(hits[pos].nodeIndex == nodeIndex);
+                ++pos;
+            }
+        };
+    rules({ "a", "b" });
+    build({ "a", "a", "b" });
+    CHECK(runtime->nodes.size() == 4);
+    CHECK(runtime->nodeLabelMap.at("a") == 2);
+    expectHits({ { 0, 2 }, { 1, 3 } });
+    build({ "a", "b", "c" });
+    expectHits({ { 0, 4 }, { 1, 5 } });
+    motion::detail::resetNodeTreeKeepRoot(*runtime);
+    build({ "c", "b", "a" });
+    CHECK(runtime->nodes.size() == 4);
+    expectHits({ { 0, 3 }, { 1, 2 } });
+    rules({ "a", "c" });
+    expectHits({ { 0, 3 }, { 1, 1 } });
+    rules({ "", "a", "a" });
+    const std::vector<std::string> uniqueLabels{ "", "a" };
+    CHECK(anchors.anchorBaseLayers() == uniqueLabels);
+    CHECK(anchors.needsAnchor(""));
+    expectHits({ { 1, 3 } });
+}
+
+TEST_CASE("anchors keep the last position without advancing on zero steps",
+          "[motionplayer][physics]") {
+    const auto read = [](EmotePhysics &physics, double frames) {
+        double lr = 0.0;
+        physics.update(frames, [&](const auto &name, double value) {
+            if(name == "lr")
+                lr = value;
+        });
+        return lr;
+    };
+    const std::vector<ChainRule> noChains;
+    EmotePhysics zero, stepped, control;
+    for(auto *physics : { &zero, &stepped, &control }) {
+        physics->reset({ makeBust("body", "lr", "ud") }, noChains, noChains);
+        physics->beginAnchors();
+        physics->setAnchor("body", PhysicsVec3{ 0.0, 0.0, 0.0 });
+        read(*physics, 0.0);
+    }
+    for(auto *physics : { &zero, &stepped }) {
+        physics->beginAnchors();
+        physics->setAnchor("body", PhysicsVec3{ -40.0, 0.0, 0.0 });
+        physics->setAnchor("body", PhysicsVec3{ 30.0, 0.0, 0.0 });
+    }
+    control.beginAnchors();
+    control.setAnchor("body", PhysicsVec3{ 30.0, 0.0, 0.0 });
+    const double immediate = read(zero, 0.0);
+    const double controlOut = read(control, 0.0);
+    const double directTwo = read(stepped, 2.0);
+    const double afterZeroTwo = read(zero, 2.0);
+    CHECK(immediate == Catch::Approx(controlOut));
+    CHECK(afterZeroTwo == Catch::Approx(directTwo));
+    CHECK(directTwo != Catch::Approx(immediate));
+}
+
+TEST_CASE("emote source geometry is consumed and restored on the next pass",
+          "[motionplayer][emote]") {
+    using namespace motion;
+    using namespace motion::detail;
+    using Dictionary = PSB::PSBDictionary;
+    using List = PSB::PSBList;
+    auto num = [](int value) {
+        return std::make_shared<PSB::PSBNumber>(value);
+    };
+    auto str = [](const char *value) {
+        return std::make_shared<PSB::PSBString>(value);
+    };
+
+    auto geometry = std::make_shared<Dictionary>();
+    geometry->emplace("width", num(120));
+    geometry->emplace("height", num(80));
+    geometry->emplace("originX", num(17));
+    geometry->emplace("originY", num(9));
+
+    auto icon = std::make_shared<Dictionary>();
+    icon->emplace("test", geometry);
+    auto group = std::make_shared<Dictionary>();
+    group->emplace("icon", icon);
+    auto sourceMap = std::make_shared<Dictionary>();
+    sourceMap->emplace("group", group);
+    auto root = std::make_shared<Dictionary>();
+    root->emplace("source", sourceMap);
+
+    auto content = std::make_shared<Dictionary>();
+    content->emplace("src", str("src/group/test"));
+    auto frame = std::make_shared<Dictionary>();
+    frame->emplace("time", num(0));
+    frame->emplace("type", num(2));
+    frame->emplace("content", content);
+    auto frames = std::make_shared<List>(1);
+    frames->push_back(frame);
+    auto layer = std::make_shared<Dictionary>();
+    layer->emplace("type", num(0));
+    layer->emplace("frameList", frames);
+    auto snapshot = std::make_shared<MotionSnapshot>();
+    snapshot->root = root;
+    snapshot->layerList.push_back(layer);
+    Player player;
+    auto *runtime = const_cast<PlayerRuntime *>(player.runtime());
+    REQUIRE(runtime);
+    runtime->isEmoteMode = true;
+    runtime->activeMotion = snapshot;
+    motion::detail::resetNodeTreeKeepRoot(*runtime);
+    motion::detail::buildNodeTree(*runtime, *snapshot, "");
+    REQUIRE(runtime->nodes.size() == 2);
+    player.evaluateEmoteLayers();
+    auto &node = runtime->nodes.back();
+    REQUIRE(node.clipW == 120);
+    REQUIRE(node.clipH == 80);
+    REQUIRE(node.originX == 17);
+    REQUIRE(node.originY == 9);
+    REQUIRE_FALSE(node.sourceGeometryRefreshed);
+    node.clipW = -1;
+    node.clipH = -2;
+    node.originX = -3;
+    node.originY = -4;
+    node.sourceGeometryRefreshed = true;
+    player.evaluateEmoteLayers();
+    REQUIRE(node.clipW == 120);
+    REQUIRE(node.clipH == 80);
+    REQUIRE(node.originX == 17);
+    REQUIRE(node.originY == 9);
+    REQUIRE_FALSE(node.sourceGeometryRefreshed);
 }

@@ -342,6 +342,22 @@ namespace motion::detail {
         // player+24. Populated during recursive build with last-write-wins
         // assignment, queried by sub_6F2228 equivalent.
         std::map<std::string, int> nodeLabelMap;
+        std::vector<int> motionSubNodeIndices;
+        // 锚点缓存按规则标签比较，节点树改动时主动失效。
+        // 子播放器按索引动态获取，不能跨运行时复用缓存。
+        struct PhysicsAnchorCache {
+            struct Hit {
+                int ruleIndex = 0;
+                int nodeIndex = 0;
+            };
+            std::vector<std::string> labels;
+            std::vector<Hit> hits;
+            bool valid = false;
+            void invalidate() noexcept { valid = false; }
+        };
+        PhysicsAnchorCache physicsAnchorCache;
+        const PhysicsAnchorCache &
+        ensurePhysicsAnchorCache(const EmotePhysics &anchors);
 
         // Native render-item fields from the anonymous 0x1B0 item built by
         // libkrkr2.so 0x6C2334 and consumed in-place by 0x6C4E28 / 0x6C7440.
@@ -433,17 +449,6 @@ namespace motion::detail {
         std::unordered_map<int, RenderItemNativeFieldLifetime>
             renderItemNativeFieldLifetimeByNode;
 
-        // Legacy local scratch for old diagnostics. libkrkr2.so player+384 is
-        // the parameter table initialized by Player_initNonEmoteMotion
-        // (0x6B365C), not per-node storage; node+8 resolves into
-        // parameterEntries via MotionNode::parameterizeIndex.
-        struct PerNodeEvalData {
-            double
-                padding[5] = {}; // offsets 0-39 (unused in our current scope)
-            double evalTime = 0.0;
-            int dirtyFlag = 0;
-        };
-        std::vector<PerNodeEvalData> perNodeEvalData;
         // Aligned to libkrkr2.so Player_playImpl (0x6B2284):
         // PSB root "type" field: 0=non-emote (motion), 1=emote
         bool isEmoteMode = false;

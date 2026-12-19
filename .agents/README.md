@@ -38,6 +38,7 @@
 
 ## 进行中
 
+- **待实施（计划已写，先做 P0-0）** [MotionPlayer 扁平化求值与变化跳过](notes/proposed/architecture/2026-12-19-motionplayer-flat-evaluation.md)：先冻结基线并调查 RNG 确定性、稳定场景每帧 10 次建树与真实递归深度，再分 A1–A6 去递归、缓存计划、分离物理锚点/相机预遍并做最终结果跳过；保留 Vulkan 窗口 900 帧强制回归与无头 1740 帧补充分析两套验收。
 - **待实施（计划已写）** [字形图集](notes/proposed/architecture/2026-12-08-glyph-atlas-gpu.md)：图集与增量上传已落地、默认开；计划补 Gray/RGBA 可观测统计、真实游戏采帧验收与收敛估计。
 - **待实施（计划已写）** [文本编码边界加固](notes/proposed/architecture/2026-12-06-text-boundary-hardening.md)：阶段 1/2/3/4a 已落地；计划收口跨平台写盘/剪贴板/TextRender 验证，新增组串状态模型并接入需自绘平台的叠加显示。
 - **待实施（计划已写）** [输入/主循环/生命周期契约](notes/proposed/architecture/2026-11-03-platform-contracts.md)：按 SDL3 当前架构固定行为矩阵，抽取无后端生命周期状态机，收口输入取消、帧暂停恢复与关闭顺序。

@@ -858,6 +858,7 @@ namespace motion {
         FrameContentState state;
         for(size_t i = 1; i < nodes.size(); ++i) {
             auto &node = nodes[i];
+            node.sourceGeometryRefreshed = false;
 
             double nodeEvalTime = currentTime;
             if(freezeBodyTimeline && node.parameterizeIndex < 0) {
@@ -914,6 +915,11 @@ namespace motion {
 
             refreshSourceGeometryFromSourceName(node, _runtime->activeMotion,
                                                 node.interpolatedCache.src);
+            // 相机约束只改位置，同一遍顶点计算可复用相同源的尺寸和原点。
+            node.sourceGeometryRefreshed = state.debugEvaluated &&
+                _runtime->activeMotion && node.hasSource &&
+                !node.interpolatedCache.src.empty() &&
+                node.interpolatedCache.src == node.activeSlot().src;
 
             // Player_updateLayers clears node+1584 after evaluateTimeline but
             // keeps the active/visible override bytes intact.

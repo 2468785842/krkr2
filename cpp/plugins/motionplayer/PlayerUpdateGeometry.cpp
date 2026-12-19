@@ -221,7 +221,9 @@ namespace motion {
             const int parentIdx = vn.parentIndex >= 0 ? vn.parentIndex : 0;
             auto &parentNode = nodes[parentIdx];
 
-            if(vn.hasSource) {
+            const bool wasSourceGeometryRefreshed = vn.sourceGeometryRefreshed;
+            vn.sourceGeometryRefreshed = false;
+            if(vn.hasSource && !wasSourceGeometryRefreshed) {
                 refreshSourceGeometryFromSourceName(vn, _runtime->activeMotion,
                                                     vn.activeSlot().src);
             }

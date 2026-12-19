@@ -1566,6 +1566,40 @@ namespace motion::detail {
         runtime.nodes.emplace_back(std::move(root));
     }
 
+    const PlayerRuntime::PhysicsAnchorCache &
+    PlayerRuntime::ensurePhysicsAnchorCache(const EmotePhysics &anchors) {
+        auto &cache = physicsAnchorCache;
+        const auto &ruleLabels = anchors.anchorBaseLayers();
+        if(cache.valid && cache.labels == ruleLabels) {
+            return cache;
+        }
+
+        cache.valid = false;
+        cache.labels = ruleLabels;
+        cache.hits.clear();
+        auto rule = cache.labels.cbegin();
+        const auto ruleEnd = cache.labels.cend();
+        for(const auto &entry : nodeLabelMap) {
+            while(rule != ruleEnd && *rule < entry.first) {
+                ++rule;
+            }
+            if(rule == ruleEnd) {
+                break;
+            }
+            if(*rule == entry.first) {
+                const int index = entry.second;
+                if(index >= 0 && static_cast<size_t>(index) < nodes.size()) {
+                    const int ruleIndex =
+                        static_cast<int>(rule - cache.labels.cbegin());
+                    cache.hits.push_back({ ruleIndex, index });
+                }
+                ++rule;
+            }
+        }
+        cache.valid = true;
+        return cache;
+    }
+
     void resetNodeTreeKeepRoot(PlayerRuntime &runtime) {
         ensureRootNode(runtime);
         auto &root = runtime.nodes.front();
@@ -1576,6 +1610,8 @@ namespace motion::detail {
                                 runtime.nodes.end());
         }
         runtime.nodeLabelMap.clear();
+        runtime.motionSubNodeIndices.clear();
+        runtime.physicsAnchorCache.invalidate();
         runtime.renderItemNativeFieldLifetimeByNode.clear();
     }
 

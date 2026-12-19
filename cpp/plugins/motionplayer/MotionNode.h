@@ -71,6 +71,7 @@ namespace motion::detail {
         void *tjsLayerObject = nullptr; // non-owning reference
         int transformOrder[4] = { 0, 1, 2, 3 }; // node+84..96
         bool hasSource = false; // has any frame with non-empty src
+        bool sourceGeometryRefreshed = false;
         std::string layerName; // "label" from PSB
         int meshType = 0; // "meshTransform" from PSB (node+2000)
         int meshFlags = 0; // "meshSyncChildMask" from PSB (node+2004)

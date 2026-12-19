@@ -19,13 +19,6 @@ namespace motion {
         }
         const double currentTime = _clampedEvalTime;
 
-        if(_runtime->perNodeEvalData.size() != nodes.size()) {
-            _runtime->perNodeEvalData.resize(nodes.size());
-        }
-        for(size_t ni = 0; ni < nodes.size(); ++ni) {
-            _runtime->perNodeEvalData[ni].evalTime = currentTime;
-        }
-
         updateLayersPhase1_PreLoop(currentTime);
         updateLayersPhase2_MainLoop(currentTime);
         // e-mote 须与全量 Phase3 一致地计算顶点/形状，否则 prepare 的
@@ -312,9 +305,6 @@ namespace motion {
             nodes[ci].flags &= ~0x01;
             nodes[ci].accumulated.dirty = false;
         }
-        for(auto &evalData : _runtime->perNodeEvalData) {
-            evalData.dirtyFlag = 0;
-        }
     }
 
     void Player::updateLayers() {
@@ -326,15 +316,6 @@ namespace motion {
             return;
         }
         const double currentTime = _clampedEvalTime;
-
-        // Keep legacy diagnostic scratch in sync with node count. The native
-        // node+8 path is parameterEntries; do not use this as player+384.
-        if(_runtime->perNodeEvalData.size() != nodes.size()) {
-            _runtime->perNodeEvalData.resize(nodes.size());
-        }
-        for(size_t ni = 0; ni < nodes.size(); ++ni) {
-            _runtime->perNodeEvalData[ni].evalTime = _clampedEvalTime;
-        }
 
         updateLayersPhase1_PreLoop(currentTime);
         updateLayersPhase2_MainLoop(currentTime);
@@ -371,11 +352,6 @@ namespace motion {
         for(size_t ci = 1; ci < nodes.size(); ++ci) {
             nodes[ci].flags &= ~0x01; // node+44
             nodes[ci].accumulated.dirty = false; // node+1504
-        }
-
-        // Clear legacy local scratch flags.
-        for(auto &evalData : _runtime->perNodeEvalData) {
-            evalData.dirtyFlag = 0;
         }
     }
 

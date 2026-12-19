@@ -155,6 +155,10 @@ namespace motion::detail {
             // 7=shapeAABB, 9=camConstraint, 10=anchor, 12=stencilComposite
             if(auto v = nodeTreePsbNumber(psbNode, "type"))
                 node.nodeType = static_cast<int>(*v);
+            runtime.physicsAnchorCache.invalidate();
+            if(node.nodeType == 3) {
+                runtime.motionSubNodeIndices.push_back(node.index);
+            }
 
             // "coordinate" → coordinateMode (node+24)
             if(auto v = nodeTreePsbNumber(psbNode, "coordinate"))

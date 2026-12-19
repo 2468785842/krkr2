@@ -104,6 +104,9 @@ namespace motion::detail {
                    const std::vector<ChainRule> &hair,
                    const std::vector<ChainRule> &parts);
         bool empty() const { return busts_.empty() && chains_.empty(); }
+        const std::vector<std::string> &anchorBaseLayers() const {
+            return anchorBaseLayers_;
+        }
         bool needsAnchor(const std::string &label) const;
 
         void beginAnchors();
@@ -356,6 +359,7 @@ namespace motion::detail {
 
         std::vector<Bust> busts_;
         std::vector<Chain> chains_;
+        std::vector<std::string> anchorBaseLayers_;
         double remainder_ = 0.0;
         bool wind_ = false;
         double windStart_ = 0.0, windGoal_ = 0.0, windSpeed_ = 0.0;

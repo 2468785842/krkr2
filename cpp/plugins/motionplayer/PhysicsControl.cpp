@@ -17,6 +17,7 @@ namespace motion::detail {
                              const std::vector<ChainRule> &parts) {
         busts_.clear();
         chains_.clear();
+        anchorBaseLayers_.clear();
         remainder_ = 0.0;
         stopWind();
         windRandom_ = 0x9E3779B9u;
@@ -48,20 +49,23 @@ namespace motion::detail {
         };
         add(hair, true);
         add(parts, false);
+
+        anchorBaseLayers_.reserve(busts_.size() + chains_.size());
+        for(const auto &bust : busts_) {
+            anchorBaseLayers_.push_back(bust.rule.baseLayer);
+        }
+        for(const auto &chain : chains_) {
+            anchorBaseLayers_.push_back(chain.rule.baseLayer);
+        }
+        std::sort(anchorBaseLayers_.begin(), anchorBaseLayers_.end());
+        anchorBaseLayers_.erase(
+            std::unique(anchorBaseLayers_.begin(), anchorBaseLayers_.end()),
+            anchorBaseLayers_.end());
     }
 
     bool EmotePhysics::needsAnchor(const std::string &label) const {
-        for(const auto &b : busts_) {
-            if(b.rule.baseLayer == label) {
-                return true;
-            }
-        }
-        for(const auto &c : chains_) {
-            if(c.rule.baseLayer == label) {
-                return true;
-            }
-        }
-        return false;
+        return std::binary_search(anchorBaseLayers_.begin(),
+                                  anchorBaseLayers_.end(), label);
     }
 
     void EmotePhysics::beginAnchors() {
