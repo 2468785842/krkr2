@@ -212,6 +212,8 @@ AnchorNode。`prepareRenderItems` / `appendPreparedRenderItems` 同样拆成可�
 当前已有 `EvaluationGeneration{topology,resource,physicsRules}` 与按根子树指纹缓存的
 `MotionEvaluationPlan` 骨架（稳定帧 `plan_topology_rebuilds=0`，资源重建只计
 `plan_resource_rebinds`；`[motion-stats]` 输出 `plan_*` 五项），计划尚未被调度器消费。
+另有 `EvaluationResultKind{Invalid,AnchorOnly,Final}` 结果状态骨架，按当前
+`EvaluationPass` 在 Evaluate 任务结束时记账（`result_*` 计数）；输入版本与跳过尚未实现。
 
 ---
 
