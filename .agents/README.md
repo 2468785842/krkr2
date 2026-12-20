@@ -38,6 +38,7 @@
 
 ## 进行中
 
+- **已完成（本机验证；跨平台构建与真实发布待验）** [KRKR2 2.0.0 版本、构建信息与诊断/发布链路](notes/implemented/architecture/2026-12-20-release-2.0.0-preview.md)：统一 `vcpkg.json` 版本源、CMake 构建信息与 `--version`/`--build-info`；文件日志构建头与诊断包 schema 2；桌面/Android 启动器「关于与反馈」、本地诊断导出与英文 Issue 表单；手动 2.0.0 发布工作流与 `release_assets.py`。Windows 受影响 86 项 CTest、Rust 12 项与 Android 5 项诊断单测通过；Linux/macOS/Android 设备与真实发布未跑。
 - **待实施（计划已写，先做 P0-0）** [MotionPlayer 扁平化求值与变化跳过](notes/proposed/architecture/2026-12-19-motionplayer-flat-evaluation.md)：先冻结基线并调查 RNG 确定性、稳定场景每帧 10 次建树与真实递归深度，再分 A1–A6 去递归、缓存计划、分离物理锚点/相机预遍并做最终结果跳过；保留 Vulkan 窗口 900 帧强制回归与无头 1740 帧补充分析两套验收。
 - **待实施（计划已写）** [字形图集](notes/proposed/architecture/2026-12-08-glyph-atlas-gpu.md)：图集与增量上传已落地、默认开；计划补 Gray/RGBA 可观测统计、真实游戏采帧验收与收敛估计。
 - **待实施（计划已写）** [文本编码边界加固](notes/proposed/architecture/2026-12-06-text-boundary-hardening.md)：阶段 1/2/3/4a 已落地；计划收口跨平台写盘/剪贴板/TextRender 验证，新增组串状态模型并接入需自绘平台的叠加显示。

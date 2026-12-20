@@ -19,6 +19,11 @@ Current builds use SDL3 with software presentation.
 | macOS | arm64 | SDL3 |
 | Android | arm64-v8a, x86_64 | SDL3 with a Material 3 launcher |
 
+## Releases
+
+Upcoming preview: `2.0.0-preview.1` (in development, not yet published).
+See the [GitHub Releases](https://github.com/2468785842/krkr2/releases) index for release notes and downloads.
+
 ## Run a game
 
 ```sh
@@ -31,6 +36,7 @@ krkr2 --list-settings
 
 - Build, test and style: [CONTRIBUTING.md](CONTRIBUTING.md)
 - Architecture and subsystem guides (Chinese): [docs/README.md](docs/README.md)
+- [Logging](docs/subsystems/logging.md): log schema 2, build query flags, and privacy constraints.
 
 ## License
 

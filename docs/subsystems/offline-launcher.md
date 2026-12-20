@@ -49,16 +49,38 @@ GPUI 开启 runtime_shaders。已有本机 Cargo 缓存时可加 `--offline`。
 
 | 文件 | 用途 |
 |---|---|
-| settings.json | 收藏筛选偏好 |
+| settings.json | 收藏筛选偏好与界面语言（`language`） |
 | library.json、library.json.bak | v1 游戏列表、标题、收藏、标签、探测摘要、累计时间、每项最近 32 次运行及上一份有效库 |
 | games/&lt;uuid&gt;/config.json | 手动可玩确认及其引擎版本、指纹 |
 | games/&lt;uuid&gt;/cover.webp、background.webp | 用户选定的封面和背景 |
 | cache/probes、cache/thumbnails | 可删除并重扫生成的探测 JSON、WebP 及缓存标记 |
+| logs/&lt;uuid&gt;/krkr.console*.log | 每次运行独立的引擎日志，供查看与诊断导出 |
 
 启动器持有 library.lock 独占文件锁。单个 Store 串行处理修改，扫描线程只更新各自的缓存，
 整批结束后提交库，运行中每 30 秒结算时间。先写同目录临时文件并同步到磁盘，再原子替换。
 主库损坏或缺失且备份有效时自动恢复。两份均损坏或版本不支持时停止写入，先另存现有文件，
 再用已知有效的 v1 备份恢复 library.json。不要在启动器运行时修改文件。运行中断留下的 running 在下次打开时记为 interrupted。
+
+## 关于、诊断与反馈
+
+主界面右下角的「关于与反馈」打开独立页面，入口与 Android 启动器保持相同的信息结构：
+
+- **版本信息**：显示来自 `vcpkg.json` 的当前产品或预览版本；「构建信息」调用引擎
+  `--build-info` 并展示 `version`、`commit`、配置、宿主/目标平台、编译器、C++ 标准、
+  CMake、NDK 等信息；「检查更新」和「更新日志」打开仓库 Releases 页。
+- **诊断**：「查看日志」打开启动器的 `logs/` 目录；「导出诊断报告」先提示日志可能含本机
+  路径、用户名或游戏文本，确认后选择 ZIP 目标并打包最近一次运行的
+  `krkr.console.log` 与轮转文件（只接受当前会话目录下规范的 `krkr.console.log` /
+  `krkr.console.N.log`，不递归收集其他文件）；`manifest.json` 的 `build` 为引擎
+  `--build-info` 结果，并记录版本、平台、架构、日志清单与导出时间。「复制环境信息」
+  生成英文 Markdown 摘要并写入剪贴板。
+- **反馈**：Bug、兼容性问题、崩溃三类模板链接使用英语标题前缀、标签和仓库
+  `.github/ISSUE_TEMPLATE/` 表单；预填正文包含英文环境摘要及用户主动检查诊断包的提示。
+  反馈说明始终为英语，页面其余文字跟随语言切换。
+
+启动器为每次运行准备独立的 `logs/<uuid>/` 目录并通过 `--log-dir` 传给引擎；即使游戏
+异常退出，只要日志已写入磁盘，仍可打开日志目录或从「导出诊断报告」打包现有日志。
+诊断信息只保存在本机，不会自动上传。
 
 ## 引擎协议 v1
 

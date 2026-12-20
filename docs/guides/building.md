@@ -58,6 +58,39 @@ Libtool 和窗口系统开发文件；系统依赖清单写在 `.github/actions/
 
 macOS 的 `.app` 资源布局、Metal 呈现和 AppKit 接线见 [macOS 桌面宿主](../subsystems/macos-sdl3.md)。
 
+## 产品版本与构建信息
+
+产品版本唯一来源是仓库根 `vcpkg.json` 的 `version-string`（当前为 `2.0.0-preview.1`；后续按 `2.0.0-preview.2` → `2.0.0-rc.1` → `2.0.0` 递增）。CMake、C++ Core、Android Gradle、Rust Launcher 与发布工作流都从该来源读取，不再在各平台硬编码产品版本；Rust Cargo 包保留自身包版本，对外展示统一取自这里。
+
+- **版本生成**：`python tools/generate_version.py --output-dir DIR` 读取 `vcpkg.json`，在 `DIR` 下生成 `version.json`、`Version.cmake`、`Version.hpp`、`krkr2/Version.hpp`。它们都是构建期生成物，不提交 Git；内容未变时不重写，避免无意义重配置与增量构建失效。
+- **版本校验与渠道**：版本串为 `major.minor.patch` 加可选 `-<prerelease>`，`minor` 与 `patch` 限制在 0–99，数字标识不允许前导零。`version.json` 固定提供：`version`（完整产品版本串）、`version_code`（由版本推导并限制在 `2026123124..2100000000` 的整数，供 Android `versionCode` 与更新比较；同一基线正式版大于预发布版，预发布序号递增）、`channel`（由后缀推导：无后缀为 `stable`，`preview.N` 为 `preview`，`rc.N` 为 `rc`，`N` 为 1–1999，未知后缀校验失败）、`tag`（发布标签，严格等于 `v<version>`，如 `v2.0.0-preview.1`，CI 校验 tag 与版本一致）。`Version.cmake` 供 CMake 读取，`Version.hpp` 供 C++ Core 使用，Android Gradle 与 Rust Launcher 读取 `version.json`。
+- **编译信息**：编译环境不进入 Python 版本生成。CMake 在构建目录配置生成 `generated/krkr2/BuildInfo.hpp`（由 `cmake/BuildInfo.hpp.in` 渲染）并由 `cmake/generate_build_info.py` 生成 `BuildInfoGit.hpp`；自定义目标 `krkr2_build_info_refresh` 在每次构建时刷新 Git commit 与 dirty 标记，内容未变时不重写文件。构建配置与 LTO 通过目标范围的编译宏传入，其余字段来自 CMake 配置期采集：宿主/目标 OS 与架构、ABI、编译器与版本、CMake 版本与生成器、C++ 标准与标准库、Android NDK/API、MSVC 工具集与 Windows SDK、Apple SDK/部署目标、CI build ID/run attempt，以及 Sanitizer/SIMD 等编译特性。未采集构建时间。
+- **隐私与生成物**：生成头文件只包含白名单字段，不得嵌入机器名、用户名、源码路径、完整编译参数或环境变量；生成物全部留在构建目录，不入库。
+
+### 版本文件生成
+
+产品版本唯一来源是根 `vcpkg.json` 的 `version-string`。生成工具为 `tools/generate_version.py`：
+
+```sh
+python tools/generate_version.py --output-dir <DIR>
+```
+
+`--output-dir` 指定生成目录；`--manifest` 可覆盖默认的根 `vcpkg.json`。工具在目标目录生成 `version.json`（字段为 `version`、`version_code`、`channel`、`tag`）、`Version.cmake`、`Version.hpp` 与 `krkr2/Version.hpp`；内容未变化时不会重写文件，生成物不提交 Git。
+
+CMake 配置阶段生成 `BuildInfo.hpp`，每次构建刷新 `BuildInfoGit.hpp`。版本与构建信息只携带产品版本和经过白名单筛选的构建配置，不嵌入机器名、用户名、源码绝对路径、完整编译参数或环境变量。
+
+### 版本与构建信息查询
+
+运行时可显式查询版本和构建信息：
+
+```sh
+<krkr2-executable> --version
+<krkr2-executable> --build-info
+```
+
+`--version` 输出版本信息，`--build-info` 输出构建信息。两者在启动早期解析，输出后立即以成功状态退出，不进入窗口创建、游戏加载或正常运行时初始化流程；输出同样遵守上述隐私约束。
+
+
 ## 仅构建 XP3 解包工具
 
 在 MSVC x64 开发环境执行（Linux 去掉 WINDOWS 并选择对应 triplet）：
@@ -272,3 +305,33 @@ MSVC 的采样栈依赖 exe 旁的 PDB，profile 构建已把 `COMPILE_PDB_OUTPU
 桌面构建需要通过命令行提供游戏目标，使用 `krkr2 --list-settings` 查看设置项和可接受的值。
 Android 启动器从同一份设置清单生成 Material 界面，详见 [Android SDL3 宿主](../subsystems/android-sdl3.md)。
 [桌面命令行](../subsystems/desktop-cli.md) · [管理界面资源边界](../subsystems/management-ui.md) · [视频覆盖层像素探针](../subsystems/render-presentation.md#视频覆盖层)
+
+## 发布工作流（仅手动）
+
+`.github/workflows/release.yml` 仅通过 GitHub Actions 的手动 `workflow_dispatch` 触发，不配置 `push`、`pull_request`、`schedule` 或标签推送自动触发。并发组为 `release-${{ github.ref }}` 且 `cancel-in-progress: false`。
+
+### 手动输入
+
+| 输入 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---|---|---|
+| `publish` | boolean | 否 | `false` | 所有构建与测试通过后是否发布 GitHub Release |
+| `confirm_tag` | string | 否 | 空字符串 | `publish` 为 `true` 时必须填写，且必须与 `version.json` 生成的 tag 完全一致 |
+
+### 依赖、secrets 与权限
+
+- 只有 `publish: true`、`confirm_tag` 与生成 tag 一致、Android APK 已签名且仓库为 workflow 指定的 canonical repository（当前为 `2468785842/krkr2`）时，发布任务才会运行；任一条件不满足会跳过或失败。
+- `publish: true` 时以下 Android 签名 secrets 必须齐全：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。`publish: false` 且未配置这些 secret 时会生成未签名 APK 作为 dry-run，并记录警告。
+- `KRKR2_SYMBOL_ARCHIVE_KEY` 无论是否发布都必须配置：prepare 步骤以它是否为空生成 `has-symbol-key`，为空时验证失败；它用于加密各平台的私有调试符号包，避免上传未加密符号。
+- `NUGET_API_KEY` 非空时启用 Mono/NuGet 相关安装路径；`VCPKG_NUGET_MODE` 是工作流引用的仓库变量，传给打包步骤的 `nuget_mode`。
+- `GITHUB_TOKEN` 由 GitHub Actions 自动提供。顶层权限为 `contents: read`；发布任务提升为 `contents: write` 与 `actions: read`。仓库策略或分支保护若进一步限制，相关步骤会失败。
+- 运行器为 `ubuntu-24.04`。
+
+### 注意事项
+
+- 触发前先将待发布提交推送到 GitHub 上的目标 ref；本地未提交或未推送的改动不会进入运行。
+- 发布前会检查必需资产（Android arm64-v8a APK、Windows x86_64 ZIP、Linux x86_64 tar.gz、macOS arm64 ZIP、`SHA256SUMS.txt` 与 `release-notes.md`），并拒绝包含私有符号/调试文件（名称含 `symbol`、`.pdb`、`.debug`、`.dsym` 或 `.enc`）的发布包；同名 tag 或 GitHub Release 已存在时也会失败。
+- 发布工作流不替代本地构建、测试与代码审查；触发前先完成对应验证，发布后不要把 secret 值写入输入、提交记录或公开日志。
+
+### 发布资产工具
+
+`tools/release_assets.py` 由工作流分阶段调用，子命令包括 `validate`、`asset-name`、`android-symbols`、`encrypt-dir` 与 `collect`；具体参数以 `.github/workflows/release.yml` 为准。该工具负责发布版本/标签校验、资产命名、符号包预处理与发布资产汇集，不负责编译、测试或 secret 管理。

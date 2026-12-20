@@ -77,7 +77,13 @@ def main(engine):
 
         archive.write_bytes(packed([("sub/startup.tjs", b""), ("cover.jpg", b"invalid")], False))
         assert probe(archive)["metadata"] == {}
-        assert not subprocess.check_output([engine, "--game", archive, "--probe-image=1"], timeout=15)
+        missing_image = subprocess.run(
+            [engine, "--game", archive, "--probe-image=1"],
+            stdout=subprocess.PIPE,
+            timeout=15,
+        )
+        assert missing_image.returncode == 2
+        assert missing_image.stdout == b""
         alternate = root.parent / "alternate-archives"
         alternate.mkdir()
         (alternate / "patch.xp3").write_bytes(packed(

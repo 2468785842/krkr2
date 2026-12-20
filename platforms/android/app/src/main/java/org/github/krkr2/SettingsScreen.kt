@@ -54,7 +54,7 @@ private data class Setting(val key: String, val allowed: String, val default: St
 
 @Composable
 internal fun SettingsScreen(activity: LauncherActivity, library: GameLibrary, modifier: Modifier,
-                            game: File?) {
+                            game: File?, onOpenAbout: () -> Unit = {}) {
     val config = remember(game) {
         runCatching { if (game == null) activity.settings else activity.settings.forGame(game.path) }
             .getOrNull()
@@ -94,6 +94,16 @@ internal fun SettingsScreen(activity: LauncherActivity, library: GameLibrary, mo
                 }
                 Spacer(Modifier.height(12.dp))
             }
+        }
+        if (game == null) {
+            Text(stringResource(R.string.about_feedback), Modifier.padding(12.dp, 10.dp),
+                style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+                SettingLine(stringResource(R.string.about_feedback), onOpenAbout) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
         }
     }
 }

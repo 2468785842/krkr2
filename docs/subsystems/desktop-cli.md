@@ -24,6 +24,8 @@ krkr2 --game /games/example --rpc=stdio
 krkr2 --game /games/example --headless --rpc=stdio
 krkr2 --list-settings
 krkr2 --help
+krkr2 --version
+krkr2 --build-info
 ```
 
 桌面运行时默认开启文件日志，`--log-file` 作为显式开关保留；`--log-dir` 和 `--export-logs`
@@ -54,6 +56,9 @@ patch 搜索顺序和存档路径继续由引擎处理，不解包合并游戏�
 
 参数或目标无效时返回 2，写 stderr，并在创建游戏窗口前结束。
 `--help` 和 `--list-settings` 返回 0，不安装宿主服务或创建窗口。
+`--version` 只输出产品版本号，`--build-info` 输出单行纯 JSON（字段与隐私约束见
+[日志输出](logging.md#诊断包-schema-2-与构建信息)）；两者在启动早期解析，输出后返回 0，
+不创建窗口、加载游戏或初始化运行时服务。
 
 `--` 后仅接受吉里吉里 `-name` / `-name=value`，省略值等同 `yes`；保留空值、第二个等号和顺序。
 未知双横线选项明确拒绝。

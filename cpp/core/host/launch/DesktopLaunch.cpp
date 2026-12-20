@@ -10,6 +10,8 @@
 #include "log/TVPFileLog.h"
 #include "log/TVPLogArchive.h"
 #include "TVPVersion.h"
+#include <krkr2/BuildInfo.hpp>
+#include <krkr2/Version.hpp>
 #include <SDL3/SDL.h>
 #include <mutex>
 #include <nlohmann/json.hpp>
@@ -69,6 +71,25 @@ namespace krkr::launch {
             }
             if(options.launch.listSettings) {
                 std::fputs(ListSettings().c_str(), stdout);
+                return 0;
+            }
+            if(options.launch.version) {
+                const auto version = krkr2::build::Version;
+                if(std::fwrite(version.data(), 1, version.size(), stdout) !=
+                       version.size() ||
+                   std::fputc('\n', stdout) == EOF)
+                    return 2;
+                return 0;
+            }
+            if(options.launch.buildInfo) {
+#ifdef _WIN32
+                _setmode(_fileno(stdout), _O_BINARY);
+#endif
+                const auto info = krkr2::build::Json();
+                if(std::fwrite(info.data(), 1, info.size(), stdout) !=
+                       info.size() ||
+                   std::fputc('\n', stdout) == EOF)
+                    return 2;
                 return 0;
             }
             if(!options.launch.game) {
@@ -172,13 +193,15 @@ namespace krkr::launch {
             using namespace std::chrono;
             const auto elapsed =
                 duration_cast<milliseconds>(steady_clock::now() - started);
+            const nlohmann::json build =
+                nlohmann::json::parse(krkr2::build::Json());
             nlohmann::json manifest = {
-                { "schema", 1 },
+                { "schema", 2 },
                 { "engine", engineVersion },
                 { "platform", SDL_GetPlatform() },
-                { "build", KRKR2_LOG_BUILD },
-                { "arch", KRKR2_LOG_ARCH },
-                { "revision", KRKR2_LOG_REVISION },
+                { "build", build },
+                { "arch", build.at("target_arch") },
+                { "revision", build.at("commit") },
                 { "sdl", SDL_GetVersion() },
                 { "pointer_bits", sizeof(void *) * 8 },
                 { "host", settings.run.headless ? "headless" : "sdl3" },

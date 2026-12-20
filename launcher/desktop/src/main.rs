@@ -1,3 +1,4 @@
+mod about;
 use gpui::{prelude::*, *};
 use launcher_core::{Id, Session, Store};
 use rfd::{AsyncFileDialog, AsyncMessageDialog, MessageButtons, MessageDialogResult};
@@ -11,54 +12,52 @@ use std::{
     time::Duration,
 };
 
+macro_rules! format_i18n {
+    ($template:expr $(, $arg:expr)* $(,)?) => {{
+        let mut rendered = $template.to_string();
+        $(
+            rendered = rendered.replacen("{}", &$arg.to_string(), 1);
+        )*
+        rendered
+    }};
+}
+
 fn label(code: &str) -> &str {
     match code {
-        "confirmed" => "已找到入口",
-        "probable" => "可能是游戏",
-        "unknown" => "未确定",
-        "failed" => "探测失败",
-        "invalid" => "不支持或已损坏",
-        "loose_startup" => "目录脚本",
-        "xp3_entry" => "XP3 内含启动脚本",
-        "xp3_index" => "XP3 索引",
-        "entry_missing" => "找不到入口",
-        "unsupported_filter" => "需要过滤器",
-        "unreadable" => "读取失败",
-        "permission_denied" => "无权限",
-        "unsafe_path" => "路径不安全",
-        "corrupt_index" => "索引损坏",
-        "limit_exceeded" => "超过探测限制",
-        "unsupported_format" => "格式不支持",
-        "user_exit" => "用户关闭",
-        "exited" => "正常退出",
-        "abnormal" => "异常退出",
-        "interrupted" => "运行中断",
-        "launch_failed" => "启动失败",
-        "started" => "已启动",
-        "storage_ready" => "存储就绪",
-        "script_started" => "启动脚本",
-        "first_frame" => "已呈现首帧",
-        "error" => "运行出错",
+        "confirmed" => tr().label_confirmed,
+        "probable" => tr().label_probable,
+        "unknown" => tr().label_unknown,
+        "failed" => tr().label_failed,
+        "invalid" => tr().label_invalid,
+        "loose_startup" => tr().label_loose_startup,
+        "xp3_entry" => tr().label_xp3_entry,
+        "xp3_index" => tr().label_xp3_index,
+        "entry_missing" => tr().label_entry_missing,
+        "unsupported_filter" => tr().label_unsupported_filter,
+        "unreadable" => tr().label_unreadable,
+        "permission_denied" => tr().label_permission_denied,
+        "unsafe_path" => tr().label_unsafe_path,
+        "corrupt_index" => tr().label_corrupt_index,
+        "limit_exceeded" => tr().label_limit_exceeded,
+        "unsupported_format" => tr().label_unsupported_format,
+        "user_exit" => tr().label_user_exit,
+        "exited" => tr().label_exited,
+        "abnormal" => tr().label_abnormal,
+        "interrupted" => tr().label_interrupted,
+        "launch_failed" => tr().label_launch_failed,
+        "started" => tr().label_started,
+        "storage_ready" => tr().label_storage_ready,
+        "script_started" => tr().label_script_started,
+        "first_frame" => tr().label_first_frame,
+        "error" => tr().label_error,
         other => other,
     }
 }
 fn age(seconds: Option<u64>) -> String {
-    let Some(seconds) = seconds else {
-        return "—".into();
-    };
-    let elapsed = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-        .saturating_sub(seconds);
-    match elapsed {
-        0..60 => "刚刚".into(),
-        60..3600 => format!("{} 分钟前", elapsed / 60),
-        3600..86400 => format!("{} 小时前", elapsed / 3600),
-        _ => format!("{} 天前", elapsed / 86400),
-    }
+    current_lang().age(seconds)
 }
 struct LibraryView {
+    about: about::AboutState,
     selected: Option<Id>,
 
     collapsed: HashSet<usize>,
@@ -120,7 +119,7 @@ impl LibraryView {
             Play(id) if self.sessions.get(&id).is_some_and(Session::stopping) => return,
             Play(id) if self.sessions.contains_key(&id) => Stop(id),
             Remove(id) | Move(id) if self.sessions.contains_key(&id) => {
-                self.message = "请先结束该游戏".into();
+                self.message = tr().msg_stop_first.into();
                 cx.notify();
                 return;
             }
@@ -161,10 +160,8 @@ impl LibraryView {
             let selection = match action {
                 Stop(_) => {
                     let answer = AsyncMessageDialog::new()
-                        .set_title(format!("结束《{title}》？"))
-                        .set_description(
-                            "将强制结束该游戏，未保存的进度可能丢失。其他游戏将继续运行。",
-                        )
+                        .set_title(format_i18n!(tr().confirm_stop_title, title))
+                        .set_description(tr().confirm_stop_desc)
                         .set_buttons(MessageButtons::OkCancel)
                         .show()
                         .await;
@@ -172,7 +169,7 @@ impl LibraryView {
                 }
                 Remove(_) => {
                     let answer = AsyncMessageDialog::new()
-                        .set_description("从游戏库移除？游戏文件会保留。")
+                        .set_description(tr().confirm_remove_desc)
                         .set_buttons(MessageButtons::OkCancel)
                         .show()
                         .await;
@@ -308,9 +305,9 @@ impl LibraryView {
                 let cancel = self.cancel.clone();
                 let progress = self.progress.clone();
                 self.message = if matches!(action, RefreshArtwork) {
-                    "正在更新封面…"
+                    tr().scanning_artwork
                 } else {
-                    "正在查找游戏…"
+                    tr().scanning_games
                 }
                 .into();
                 self.editing = None;
@@ -326,7 +323,7 @@ impl LibraryView {
                                 progress[0].store(i, Ordering::Relaxed);
                                 store.scan(p, false, true, &cancel, |_, _| {}).map(|_| ())
                             })
-                            .map(|_| "封面已更新".to_string())
+                            .map(|_| tr().artwork_updated.to_string())
                     } else {
                         let path = path.expect("scan selection");
                         store
@@ -340,7 +337,7 @@ impl LibraryView {
                                     progress[1].store(total, Ordering::Relaxed);
                                 },
                             )
-                            .map(|calls| format!("扫描完成 · 探测 {calls} 次"))
+                            .map(|calls| format_i18n!(tr().scan_done, calls))
                     };
                     (store, result)
                 });
@@ -485,7 +482,7 @@ impl LibraryView {
                         .to_string_lossy()
                         .into_owned()
                 })
-                .unwrap_or_else(|| "其他游戏".into());
+                .unwrap_or_else(|| tr().other_games.into());
             let key = if folder.is_some() { index } else { usize::MAX };
             let closed = self.collapsed.contains(&key);
             list = list.child(
@@ -559,7 +556,7 @@ impl LibraryView {
                     .py_3()
                     .text_center()
                     .cursor_pointer()
-                    .child("＋  添加文件夹")
+                    .child(tr().add_folder)
                     .on_click(cx.listener(|v, _, _, cx| v.action(LibraryAction::Scan, cx))),
             )
             .child(list)
@@ -569,11 +566,16 @@ impl LibraryView {
                     .text_color(rgb(0xaabbcf))
                     .child(self.message.clone()),
             )
-            .child(div().text_xs().text_color(rgb(0x9bb0c9)).child(format!(
-                "{} 款游戏   ·   {} 款运行中",
-                lib.games.len(),
-                self.sessions.len()
-            )));
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(0x9bb0c9))
+                    .child(format_i18n!(
+                        tr().games_summary,
+                        lib.games.len(),
+                        self.sessions.len()
+                    )),
+            );
         let mut hero = div()
             .relative()
             .flex_1()
@@ -648,11 +650,11 @@ impl LibraryView {
                 }))
                 .hover(|s| s.opacity(0.9))
                 .child(if stopping {
-                    "正在结束…"
+                    tr().stopping
                 } else if running.is_some() {
-                    "■  结束游戏"
+                    tr().stop_game
                 } else {
-                    "▶  开始游戏"
+                    tr().start_game
                 })
                 .on_click(cx.listener(move |v, _, _, cx| v.action(LibraryAction::Play(id), cx)));
             hero = hero.child(
@@ -676,7 +678,7 @@ impl LibraryView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child("添加文件夹，扫描本地游戏")
+                .child(tr().add_folder_hint)
         }
         div()
             .flex()
@@ -687,8 +689,8 @@ impl LibraryView {
             .child(hero)
     }
 }
-impl Render for LibraryView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl LibraryView {
+    fn render_library(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use LibraryAction::*;
         if !self.management && self.store.is_some() {
             return div()
@@ -699,17 +701,14 @@ impl Render for LibraryView {
                 .child(self.home(cx));
         }
         let button = |label: &'static str, index: usize, action: LibraryAction| {
+            let primary = matches!(action, Play(_));
             div()
                 .id((label, index))
                 .cursor_pointer()
                 .rounded_md()
                 .px_3()
                 .py_1()
-                .bg(rgb(if label == "启动" {
-                    0x176454
-                } else {
-                    0x334155
-                }))
+                .bg(rgb(if primary { 0x176454 } else { 0x334155 }))
                 .hover(|s| s.bg(rgb(0x427c78)))
                 .child(label)
                 .on_click(cx.listener(move |view, _, _, cx| view.action(action, cx)))
@@ -723,13 +722,13 @@ impl Render for LibraryView {
             .bg(rgb(0x111827))
             .text_color(rgb(0xf1f5f9))
             .p_6()
-            .child(div().text_2xl().child("KrKr2   /   游戏库"))
+            .child(div().text_2xl().child(tr().library_heading))
             .child(
                 div()
                     .my_3()
                     .text_sm()
                     .text_color(rgb(0xfcd095))
-                    .child("仅启动可信游戏。运行脚本可使用应用拥有的权限。"),
+                    .child(tr().warn_trust),
             )
             .child(self.message.clone());
         if let Some(store) = &self.store {
@@ -738,45 +737,45 @@ impl Render for LibraryView {
                     .flex()
                     .gap_2()
                     .my_3()
-                    .child(button("扫描目录", 0, Scan))
-                    .child(button("添加 XP3", 0, Add))
+                    .child(button(tr().scan_folder, 0, Scan))
+                    .child(button(tr().add_xp3, 0, Add))
                     .child(button(
                         if self.searching {
-                            "清除搜索"
+                            tr().clear_search
                         } else {
-                            "搜索"
+                            tr().search
                         },
                         0,
                         Search,
                     ))
                     .child(button(
                         if self.recent {
-                            "按路径"
+                            tr().path_sort
                         } else {
-                            "最近游玩"
+                            tr().recent_sort
                         },
                         0,
                         Recent,
                     ))
                     .child(button(
                         if self.favorites {
-                            "显示全部"
+                            tr().show_all
                         } else {
-                            "只看收藏"
+                            tr().favorites_only
                         },
                         0,
                         Filter,
                     )),
             );
             if store.library().games.is_empty() {
-                page = page.child(
-                    div()
-                        .p_6()
-                        .child("选择游戏目录开始离线扫描。扫描不会运行脚本。"),
-                )
+                page = page.child(div().p_6().child(tr().empty_library))
             }
             if self.searching {
-                page = page.child(div().py_2().child(format!("搜索 › {}▏", self.query)))
+                page = page.child(
+                    div()
+                        .py_2()
+                        .child(format_i18n!(tr().search_prefix, self.query)),
+                )
             }
             let mut games = store.library().search(&self.query);
             if self.recent {
@@ -824,14 +823,18 @@ impl Render for LibraryView {
                     )
                 }
                 let title = if self.editing == Some(id) {
-                    format!("改名 › {}▏  回车保存，留空恢复", self.text)
+                    format_i18n!(tr().rename_prefix, self.text)
                 } else {
                     g.display_title()
                 };
                 let status = if g.missing {
-                    "失联"
+                    tr().status_missing
                 } else {
-                    label(g.probe["status"].as_str().unwrap_or("待重扫"))
+                    label(
+                        g.probe["status"]
+                            .as_str()
+                            .unwrap_or(tr().status_pending_rescan),
+                    )
                 };
                 let mut facts = vec![status];
                 for field in ["evidence", "warnings"] {
@@ -839,19 +842,19 @@ impl Render for LibraryView {
                         facts.extend(values.iter().filter_map(|v| v.as_str()).map(label));
                     }
                 }
-                let details = format!(
-                    "{}   ·   {} 次  {} 分钟   ·   {}",
+                let details = format_i18n!(
+                    tr().details_template,
                     facts.join(" · "),
                     g.play_count,
                     g.play_time_seconds / 60,
-                    label(g.last_status.as_deref().unwrap_or("尚未运行"))
+                    label(g.last_status.as_deref().unwrap_or(tr().status_unrun))
                 );
                 let duplicate = g.fingerprint["index_hash"]
                     .as_str()
                     .and_then(|hash| counts.get(hash))
                     .is_some_and(|n| *n > 1);
                 let details = if duplicate {
-                    format!("{details} · 结构相似")
+                    format!("{details}{}", tr().duplicate_suffix)
                 } else {
                     details
                 };
@@ -862,25 +865,29 @@ impl Render for LibraryView {
                     .text_sm()
                     .child(button(
                         if self.sessions.contains_key(&id) {
-                            "结束游戏"
+                            tr().btn_stop_game
                         } else {
-                            "启动"
+                            tr().btn_play
                         },
                         i,
                         Play(id),
                     ))
-                    .child(button("详情", i, Details(id)))
+                    .child(button(tr().btn_details, i, Details(id)))
                     .child(button(
-                        if g.favorite { "取消收藏" } else { "收藏" },
+                        if g.favorite {
+                            tr().btn_unfavorite
+                        } else {
+                            tr().btn_favorite
+                        },
                         i,
                         Favorite(id),
                     ))
-                    .child(button("改名", i, Rename(id)))
-                    .child(button("换图", i, Cover(id)))
-                    .child(button("清图", i, Clear(id)))
-                    .child(button("重扫", i, Retry(id)))
-                    .child(button("定位", i, Move(id)))
-                    .child(button("移除", i, Remove(id)));
+                    .child(button(tr().btn_rename, i, Rename(id)))
+                    .child(button(tr().btn_cover, i, Cover(id)))
+                    .child(button(tr().btn_clear, i, Clear(id)))
+                    .child(button(tr().btn_rescan, i, Retry(id)))
+                    .child(button(tr().btn_move, i, Move(id)))
+                    .child(button(tr().btn_remove, i, Remove(id)));
                 page = page.child(
                     row.child(
                         div()
@@ -899,7 +906,7 @@ impl Render for LibraryView {
                     ),
                 );
                 if self.details == Some(id) {
-                    let playable = store.playability(id).unwrap_or("配置读取失败");
+                    let playable = store.playability(id).unwrap_or(tr().playable_error);
                     let mut panel = div()
                         .p_4()
                         .mb_3()
@@ -908,17 +915,17 @@ impl Render for LibraryView {
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(format!(
-                            "入口 {}  ·  {}  ·  历史正常退出 {} 次",
-                            g.entry.as_deref().unwrap_or("未知"),
+                        .child(format_i18n!(
+                            tr().entry_summary,
+                            g.entry.as_deref().unwrap_or(tr().label_unknown),
                             playable,
                             g.history
                                 .iter()
                                 .filter(|r| r["status"] == "exited" || r["status"] == "user_exit")
                                 .count()
                         ))
-                        .child(format!(
-                            "运行标题 {}  ·  静态标题 {}",
+                        .child(format_i18n!(
+                            tr().title_summary,
                             g.title.runtime.as_deref().unwrap_or("—"),
                             g.title.detected.as_deref().unwrap_or("—")
                         ))
@@ -926,10 +933,14 @@ impl Render for LibraryView {
                             div()
                                 .flex()
                                 .gap_2()
-                                .child(button("换背景", i, Background(id)))
-                                .child(button("清除背景", i, ResetBackground(id)))
-                                .child(button("确认可玩", i, SetPlayable(id, true)))
-                                .child(button("取消确认", i, SetPlayable(id, false))),
+                                .child(button(tr().btn_change_bg, i, Background(id)))
+                                .child(button(tr().btn_clear_bg, i, ResetBackground(id)))
+                                .child(button(tr().btn_confirm_playable, i, SetPlayable(id, true)))
+                                .child(button(
+                                    tr().btn_unconfirm_playable,
+                                    i,
+                                    SetPlayable(id, false),
+                                )),
                         );
                     let bg = store.background(id);
                     if bg.exists() {
@@ -953,8 +964,16 @@ impl Render for LibraryView {
                                         .flex()
                                         .gap_1()
                                         .text_sm()
-                                        .child(button("作封面", slot, Candidate(id, slot, false)))
-                                        .child(button("作背景", slot, Candidate(id, slot, true))),
+                                        .child(button(
+                                            tr().btn_make_cover,
+                                            slot,
+                                            Candidate(id, slot, false),
+                                        ))
+                                        .child(button(
+                                            tr().btn_make_bg,
+                                            slot,
+                                            Candidate(id, slot, true),
+                                        )),
                                 ),
                         );
                     }
@@ -981,7 +1000,7 @@ impl Render for LibraryView {
                         self.progress[0].load(Ordering::Relaxed),
                         self.progress[1].load(Ordering::Relaxed)
                     ))
-                    .child(button("取消", 0, Cancel)),
+                    .child(button(tr().btn_cancel, 0, Cancel)),
             )
         }
         page
@@ -1024,14 +1043,14 @@ fn main() {
             },
             move |window, cx| {
                 cx.new(move |cx| {
-                    window.set_window_title("KrKr2 · 离线游戏库");
+                    window.set_window_title(tr().app_title);
                     let focus = cx.focus_handle();
                     focus.focus(window);
                     let weak = cx.weak_entity();
                     window.on_window_should_close(cx, move |_, cx| {
                         weak.update(cx, |view: &mut LibraryView, cx| {
                             if !view.sessions.is_empty() {
-                                view.message = "请先结束运行中的游戏".into();
+                                view.message = tr().close_running.into();
                                 cx.notify();
                                 return false;
                             }
@@ -1047,6 +1066,7 @@ fn main() {
                     let favorites = store.favorites_only().unwrap_or_default();
                     let refresh = !store.outdated_artwork().is_empty();
                     let mut view = LibraryView {
+                        about: Default::default(),
                         selected: None,
                         collapsed: Default::default(),
                         sessions: Default::default(),
@@ -1075,4 +1095,51 @@ fn main() {
         .unwrap();
         cx.activate(true);
     });
+}
+impl Render for LibraryView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.about.open {
+            about::render(self, cx).into_any_element()
+        } else {
+            let library = self.render_library(window, cx).into_any_element();
+            let entry = about::entry_button(cx).into_any_element();
+            gpui::div()
+                .relative()
+                .w_full()
+                .h_full()
+                .child(library)
+                .child(entry)
+                .into_any_element()
+        }
+    }
+}
+
+static CURRENT_LANGUAGE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(255);
+
+fn current_lang() -> launcher_core::Lang {
+    use std::sync::atomic::Ordering;
+    let raw = CURRENT_LANGUAGE.load(Ordering::Relaxed);
+    if raw == 255 {
+        let detected = launcher_core::Lang::detect();
+        set_current_lang(detected);
+        detected
+    } else if raw == 1 {
+        launcher_core::Lang::EnUs
+    } else {
+        launcher_core::Lang::ZhCn
+    }
+}
+
+fn set_current_lang(lang: launcher_core::Lang) {
+    use std::sync::atomic::Ordering;
+    let raw = if matches!(lang, launcher_core::Lang::EnUs) {
+        1
+    } else {
+        0
+    };
+    CURRENT_LANGUAGE.store(raw, Ordering::Relaxed);
+}
+
+fn tr() -> launcher_core::i18n::Text {
+    current_lang().text()
 }

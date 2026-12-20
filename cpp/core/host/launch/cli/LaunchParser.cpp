@@ -3,6 +3,7 @@
 #include "SettingsArguments.h"
 
 #include <argparse/argparse.hpp>
+#include <krkr2/Version.hpp>
 
 #include <algorithm>
 #include <charconv>
@@ -37,6 +38,9 @@ namespace krkr::launch {
                 .help("Real-time launcher events");
             addFlag(parser, "--list-settings",
                     "List the command-line settings schema and exits");
+            addFlag(parser, "--version", "Print the KRKR2 version and exit");
+            addFlag(parser, "--build-info",
+                    "Print KRKR2 build information as JSON and exit");
             parser.add_argument("--game").metavar("PATH").help(
                 "Game directory or archive");
             parser.add_argument("--xp3").metavar("PATH").help(
@@ -156,7 +160,8 @@ namespace krkr::launch {
         tokens.insert(tokens.end(), split.parserArguments.begin(),
                       split.parserArguments.end());
 
-        argparse::ArgumentParser parser("krkr2", "1.5.0",
+        argparse::ArgumentParser parser("krkr2",
+                                        std::string(krkr2::build::Version),
                                         argparse::default_arguments::none);
         configureParser(parser);
         try {
@@ -174,6 +179,8 @@ namespace krkr::launch {
 
         settings.launch.help = parser.get<bool>("--help");
         settings.launch.listSettings = parser.get<bool>("--list-settings");
+        settings.launch.version = parser.get<bool>("--version");
+        settings.launch.buildInfo = parser.get<bool>("--build-info");
         settings.run.headless = parser.get<bool>("--headless");
         settings.run.virtualClock = parser.get<bool>("--virtual-clock");
 
@@ -264,7 +271,7 @@ namespace krkr::launch {
             if(!launch.game || settings.run.control || settings.run.headless ||
                settings.run.virtualClock || parser.is_used("--frames") ||
                parser.is_used("--seed") || launch.help || launch.listSettings ||
-               launch.logArchive)
+               launch.version || launch.buildInfo || launch.logArchive)
                 throw std::invalid_argument("Launcher mode needs a game and "
                                             "conflicts with runtime controls");
             if(launch.launcherEvents &&
@@ -277,7 +284,8 @@ namespace krkr::launch {
     }
 
     std::string HelpText() {
-        argparse::ArgumentParser parser("krkr2", "1.5.0",
+        argparse::ArgumentParser parser("krkr2",
+                                        std::string(krkr2::build::Version),
                                         argparse::default_arguments::none);
         configureParser(parser);
         return parser.help().str();

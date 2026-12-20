@@ -7,6 +7,10 @@ on:
         description: Stage Release before tests and publish only on success
         type: boolean
         default: false
+      release_artifacts:
+        description: Stage versioned Release packages and encrypted debug symbols for the release workflow
+        type: boolean
+        default: false
       platform:
         type: string
         default: all
@@ -71,14 +75,18 @@ jobs:
           else
             unset SCCACHE_REDIS
           fi
-          cmake --preset 'linux-release' -DBUILD_TOOLS=OFF -DKRKR2_ENABLE_SCRIPT_SMOKE=ON \
+          extra=()
+          if [[ '${{ inputs.release_artifacts }}' == 'true' ]]; then
+            extra+=('-DCMAKE_C_FLAGS_RELEASE=-O2 -DNDEBUG -g' '-DCMAKE_CXX_FLAGS_RELEASE=-O2 -DNDEBUG -g')
+          fi
+          cmake --preset 'linux-release' "${extra[@]}" -DBUILD_TOOLS=OFF -DKRKR2_ENABLE_SCRIPT_SMOKE=ON \
             -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
             -DVCPKG_INSTALLED_DIR="$PWD/out/native-sdk" \
             -DVCPKG_OVERLAY_TRIPLETS="$PWD/out/triplets" \
             -DVCPKG_INSTALL_OPTIONS=--clean-after-build
           cmake --build --preset 'linux-release' --parallel 2
       - name: Stage audited Release runtime
-        if: inputs.package
+        if: inputs.package && !inputs.release_artifacts
         run: python3 scripts/package_native_runtime.py out/linux/release out/native-packages
       # GPU 是唯一渲染后端：托管 runner 没有 GPU 驱动，整轮 ctest 里的 runtime 用例也会启动
       # 引擎，因此必须在跑测试前装好软件 Vulkan（Mesa lavapipe）并固定 ICD。
@@ -139,12 +147,35 @@ jobs:
           if echo "$lines" | grep -q 'depth-stencil-unavailable: [1-9]'; then
             echo "::warning::depth-stencil 用例被跳过：本次运行没有覆盖模板路径（不得写成模板已验收）"
           fi
+      - name: Stage versioned release package and debug symbols
+        if: inputs.release_artifacts
+        run: |
+          python3 tools/generate_version.py --output-dir out/generated/version
+          python3 tools/release_assets.py desktop \
+            --platform linux --arch x86_64 \
+            --build-dir out/linux/release \
+            --version-json out/generated/version/version.json \
+            --public-dir out/native-packages \
+            --symbols-dir out/release-symbols \
+            --commit "$GITHUB_SHA"
+      - name: Encrypt private debug symbols
+        if: inputs.release_artifacts
+        env:
+          KRKR2_SYMBOL_ARCHIVE_KEY: ${{ secrets.KRKR2_SYMBOL_ARCHIVE_KEY }}
+        run: python3 tools/release_assets.py encrypt-dir --directory out/release-symbols --remove-input
       - uses: actions/upload-artifact@v4
         if: success() && inputs.package
         with:
           name: linux-release
           path: out/native-packages/**
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: success() && inputs.release_artifacts
+        with:
+          name: linux-release-symbols
+          path: out/release-symbols/*.enc
+          if-no-files-found: error
+          retention-days: 90
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -183,12 +214,19 @@ jobs:
             $env:CMAKE_C_COMPILER_LAUNCHER = 'sccache'
             $env:CMAKE_CXX_COMPILER_LAUNCHER = 'sccache'
           }
-          cmake --preset 'windows-release' -DBUILD_TOOLS=OFF -DKRKR2_ENABLE_SCRIPT_SMOKE=ON "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_OVERLAY_TRIPLETS=$env:GITHUB_WORKSPACE/out/triplets" -DVCPKG_INSTALL_OPTIONS=--clean-after-build
+          $extra = @()
+          if ('${{ inputs.release_artifacts }}' -eq 'true') {
+            $extra = @(
+              '-DCMAKE_C_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /Zi',
+              '-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /Zi'
+            )
+          }
+          cmake --preset 'windows-release' @extra -DBUILD_TOOLS=OFF -DKRKR2_ENABLE_SCRIPT_SMOKE=ON "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_OVERLAY_TRIPLETS=$env:GITHUB_WORKSPACE/out/triplets" -DVCPKG_INSTALL_OPTIONS=--clean-after-build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build --preset 'windows-release' --parallel 4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Stage audited Release runtime
-        if: inputs.package
+        if: inputs.package && !inputs.release_artifacts
         shell: pwsh
         run: |
           python scripts/package_native_runtime.py out/windows/release out/native-packages
@@ -331,12 +369,35 @@ jobs:
         shell: pwsh
         run: |
           Remove-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers' -Name $env:KRKR2_TEST_REGISTERED_ICD -ErrorAction Stop
+      - name: Stage versioned release package and debug symbols
+        if: inputs.release_artifacts
+        shell: pwsh
+        run: |
+          python tools/generate_version.py --output-dir out/generated/version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/release_assets.py desktop --platform windows --arch x86_64 --build-dir out/windows/release --version-json out/generated/version/version.json --public-dir out/native-packages --symbols-dir out/release-symbols --commit $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Encrypt private debug symbols
+        if: inputs.release_artifacts
+        shell: pwsh
+        env:
+          KRKR2_SYMBOL_ARCHIVE_KEY: ${{ secrets.KRKR2_SYMBOL_ARCHIVE_KEY }}
+        run: |
+          python tools/release_assets.py encrypt-dir --directory out/release-symbols --remove-input
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: success() && inputs.package
         with:
           name: windows-release
           path: out/native-packages/**
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: success() && inputs.release_artifacts
+        with:
+          name: windows-release-symbols
+          path: out/release-symbols/*.enc
+          if-no-files-found: error
+          retention-days: 90
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -373,7 +434,11 @@ jobs:
           else
             unset SCCACHE_REDIS
           fi
-          cmake --preset 'macos-release' -DBUILD_TOOLS=OFF -DKRKR2_ENABLE_SCRIPT_SMOKE=ON \
+          extra=()
+          if [[ '${{ inputs.release_artifacts }}' == 'true' ]]; then
+            extra+=('-DCMAKE_C_FLAGS_RELEASE=-O2 -DNDEBUG -g' '-DCMAKE_CXX_FLAGS_RELEASE=-O2 -DNDEBUG -g')
+          fi
+          cmake --preset 'macos-release' "${extra[@]}" -DBUILD_TOOLS=OFF -DKRKR2_ENABLE_SCRIPT_SMOKE=ON \
             -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
             -DVCPKG_TARGET_TRIPLET=arm64-osx \
             -DVCPKG_INSTALLED_DIR="$PWD/out/native-sdk" \
@@ -381,19 +446,42 @@ jobs:
             -DVCPKG_INSTALL_OPTIONS=--clean-after-build
           cmake --build --preset 'macos-release' --parallel 2
       - name: Stage audited Release runtime
-        if: inputs.package
+        if: inputs.package && !inputs.release_artifacts
         run: python3 scripts/package_native_runtime.py out/macos/release out/native-packages
       - name: Run unit and script contracts
         run: |
           ctest --test-dir out/macos/release -N
           ctest --test-dir out/macos/release --output-on-failure --no-tests=error
           python3 tests/smoke/core/cli_smoke.py out/macos/release/bin/krkr2/krkr2.app/Contents/MacOS/krkr2
+      - name: Stage versioned release package and debug symbols
+        if: inputs.release_artifacts
+        run: |
+          python3 tools/generate_version.py --output-dir out/generated/version
+          python3 tools/release_assets.py desktop \
+            --platform macos --arch arm64 \
+            --build-dir out/macos/release \
+            --version-json out/generated/version/version.json \
+            --public-dir out/native-packages \
+            --symbols-dir out/release-symbols \
+            --commit "$GITHUB_SHA"
+      - name: Encrypt private debug symbols
+        if: inputs.release_artifacts
+        env:
+          KRKR2_SYMBOL_ARCHIVE_KEY: ${{ secrets.KRKR2_SYMBOL_ARCHIVE_KEY }}
+        run: python3 tools/release_assets.py encrypt-dir --directory out/release-symbols --remove-input
       - uses: actions/upload-artifact@v4
         if: success() && inputs.package
         with:
           name: macos-release
           path: out/native-packages/**
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: success() && inputs.release_artifacts
+        with:
+          name: macos-release-symbols
+          path: out/release-symbols/*.enc
+          if-no-files-found: error
+          retention-days: 90
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -1,0 +1,143 @@
+#pragma once
+
+#include <string>
+#include <string_view>
+
+#include <krkr2/BuildInfoGit.hpp>
+#include <krkr2/Version.hpp>
+#include <nlohmann/json.hpp>
+
+namespace krkr2::build::detail {
+
+    inline std::string_view StandardLibraryName() {
+#if defined(_MSVC_STL_VERSION) || defined(_CPPLIB_VER)
+        return "msvc";
+#elif defined(_LIBCPP_VERSION)
+        return "libc++";
+#elif defined(__GLIBCXX__)
+        return "libstdc++";
+#else
+        return "unknown";
+#endif
+    }
+
+    inline std::string_view SanitizerName() {
+#if defined(__SANITIZE_ADDRESS__)
+        return "address";
+#elif defined(__SANITIZE_THREAD__)
+        return "thread";
+#elif defined(__SANITIZE_MEMORY__)
+        return "memory";
+#elif defined(__SANITIZE_UNDEFINED__)
+        return "undefined";
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+        return "address";
+#elif __has_feature(hwaddress_sanitizer)
+        return "hwaddress";
+#elif __has_feature(thread_sanitizer)
+        return "thread";
+#elif __has_feature(memory_sanitizer)
+        return "memory";
+#elif __has_feature(undefined_behavior_sanitizer)
+        return "undefined";
+#else
+        return "unknown";
+#endif
+#else
+        return "unknown";
+#endif
+    }
+
+    inline std::string_view SimdName() {
+#if defined(__AVX512F__)
+        return "avx512f";
+#elif defined(__AVX2__)
+        return "avx2";
+#elif defined(__AVX__)
+        return "avx";
+#elif defined(__SSE4_2__)
+        return "sse4.2";
+#elif defined(__SSE4_1__)
+        return "sse4.1";
+#elif defined(__SSSE3__)
+        return "ssse3";
+#elif defined(__SSE3__)
+        return "sse3";
+#elif defined(__SSE2__) || defined(_M_X64)
+        return "sse2";
+#elif defined(__SSE__)
+        return "sse";
+#elif defined(__ARM_FEATURE_SVE)
+        return "sve";
+#elif defined(__ARM_NEON) || defined(__ARM_NEON__) || defined(_M_ARM64)
+        return "neon";
+#elif defined(__riscv_vector)
+        return "rvv";
+#elif defined(__wasm_simd128__)
+        return "wasm_simd128";
+#elif defined(__VSX__)
+        return "vsx";
+#elif defined(__ALTIVEC__)
+        return "altivec";
+#else
+        return "unknown";
+#endif
+    }
+
+} // namespace krkr2::build::detail
+
+namespace krkr2::build {
+
+    inline std::string Json() {
+        nlohmann::json data = nlohmann::json::object();
+
+        data["version"] = std::string(Version);
+        data["commit"] = std::string(Commit);
+        data["dirty"] = Dirty;
+#ifdef KRKR2_BUILD_CONFIGURATION
+        data["configuration"] = KRKR2_BUILD_CONFIGURATION;
+#else
+        data["configuration"] = "unknown";
+#endif
+        data["host_os"] = R"KRKR2(@CMAKE_HOST_SYSTEM_NAME@)KRKR2";
+        data["host_arch"] = R"KRKR2(@CMAKE_HOST_SYSTEM_PROCESSOR@)KRKR2";
+        data["target_os"] = R"KRKR2(@CMAKE_SYSTEM_NAME@)KRKR2";
+        data["target_arch"] = R"KRKR2(@CMAKE_SYSTEM_PROCESSOR@)KRKR2";
+        data["abi"] = R"KRKR2(@CMAKE_ANDROID_ARCH_ABI@)KRKR2";
+        data["compiler"] = R"KRKR2(@CMAKE_CXX_COMPILER_ID@)KRKR2";
+        data["compiler_version"] = R"KRKR2(@CMAKE_CXX_COMPILER_VERSION@)KRKR2";
+#ifdef _MSVC_LANG
+        data["cpp_standard"] = static_cast<long>((_MSVC_LANG / 100) % 100);
+#else
+        data["cpp_standard"] = static_cast<long>((__cplusplus / 100) % 100);
+#endif
+        data["standard_library"] = std::string(detail::StandardLibraryName());
+        data["cmake_version"] = R"KRKR2(@CMAKE_VERSION@)KRKR2";
+        data["generator"] = R"KRKR2(@CMAKE_GENERATOR@)KRKR2";
+        data["ndk_version"] = R"KRKR2(@CMAKE_ANDROID_NDK_VERSION@)KRKR2";
+#ifdef __ANDROID__
+        data["android_api"] = R"KRKR2(@CMAKE_SYSTEM_VERSION@)KRKR2";
+#else
+        data["android_api"] = "";
+#endif
+        data["msvc_toolset"] = R"KRKR2(@MSVC_TOOLSET_VERSION@)KRKR2";
+        data["windows_sdk"] =
+            R"KRKR2(@CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION@)KRKR2";
+        data["apple_sdk"] = R"KRKR2(@KRKR2_APPLE_SDK@)KRKR2";
+        data["deployment_target"] =
+            R"KRKR2(@CMAKE_OSX_DEPLOYMENT_TARGET@)KRKR2";
+        data["build_id"] = R"KRKR2(@KRKR2_BUILD_ID@)KRKR2";
+        data["run_attempt"] = R"KRKR2(@KRKR2_RUN_ATTEMPT@)KRKR2";
+#ifdef KRKR2_BUILD_LTO
+        data["lto"] = KRKR2_BUILD_LTO;
+#else
+        data["lto"] = 0;
+#endif
+        data["sanitizer"] = std::string(detail::SanitizerName());
+        data["simd"] = std::string(detail::SimdName());
+
+        return data.dump();
+    }
+
+} // namespace krkr2::build

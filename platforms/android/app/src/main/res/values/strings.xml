@@ -79,4 +79,26 @@
     <string name="game_actions">Actions for %1$s</string>
     <string name="favorite_game">Add to favorites</string>
     <string name="unfavorite">Remove from favorites</string>
-</resources>
+    <string name="about_feedback">About &amp; Feedback</string>
+    <string name="version_info">Version info</string>
+    <string name="build_information">Build Information</string>
+    <string name="check_updates">Check for updates</string>
+    <string name="changelog">Changelog</string>
+    <string name="diagnostics">Diagnostics</string>
+    <string name="view_logs">View Logs</string>
+    <string name="export_diagnostic_report">Export Diagnostic Report</string>
+    <string name="copy_environment">Copy Environment Information</string>
+    <string name="feedback">Feedback</string>
+    <string name="report_bug">Report a Bug</string>
+    <string name="report_compatibility">Report a Compatibility Issue</string>
+    <string name="report_crash">Report a Crash</string>
+    <string name="github_issues">GitHub Issues</string>
+    <string name="diagnostic_privacy_warning">Diagnostic reports are shared manually and are never uploaded automatically. Review the report before sharing: logs may contain local file paths, game text, or personal information. Never include game assets, saves, account details, or other private data.</string>
+    <string name="diagnostic_privacy_short">Local export only. Review the report before sharing manually.</string>
+    <string name="export">Export</string>
+    <string name="diagnostics_exported">Diagnostic report saved. Review it before sharing manually.</string>
+    <string name="diagnostics_export_failed">Could not export diagnostic report: %1$s</string>
+    <string name="no_logs">No session logs are available yet.</string>
+    <string name="copy_environment_done">Environment information copied. Review it before sharing.</string>
+    <string name="environment_information">Environment Information</string>
+    <string name="open_link_failed">Could not open the link.</string></resources>

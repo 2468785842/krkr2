@@ -79,4 +79,26 @@
     <string name="game_actions">%1$s の操作</string>
     <string name="favorite_game">お気に入りに追加</string>
     <string name="unfavorite">お気に入りから削除</string>
-</resources>
+    <string name="about_feedback">情報とフィードバック</string>
+    <string name="version_info">バージョン情報</string>
+    <string name="build_information">ビルド情報</string>
+    <string name="check_updates">アップデートを確認</string>
+    <string name="changelog">変更履歴</string>
+    <string name="diagnostics">診断</string>
+    <string name="view_logs">ログを表示</string>
+    <string name="export_diagnostic_report">診断レポートをエクスポート</string>
+    <string name="copy_environment">環境情報をコピー</string>
+    <string name="feedback">フィードバック</string>
+    <string name="report_bug">バグを報告</string>
+    <string name="report_compatibility">互換性の問題を報告</string>
+    <string name="report_crash">クラッシュを報告</string>
+    <string name="github_issues">GitHub Issues</string>
+    <string name="diagnostic_privacy_warning">診断レポートは手動でのみ共有され、自動アップロードは行われません。共有前に内容を確認してください。ログにはローカルパス、ゲームのテキスト、個人情報が含まれる場合があります。ゲーム素材、セーブデータ、アカウント情報、その他の個人データを含めないでください。</string>
+    <string name="diagnostic_privacy_short">ローカルへのエクスポートのみ。手動共有前に内容を確認してください。</string>
+    <string name="export">エクスポート</string>
+    <string name="diagnostics_exported">診断レポートを保存しました。手動共有前に内容を確認してください。</string>
+    <string name="diagnostics_export_failed">診断レポートをエクスポートできませんでした: %1$s</string>
+    <string name="no_logs">セッションログはまだありません。</string>
+    <string name="copy_environment_done">環境情報をコピーしました。共有前に内容を確認してください。</string>
+    <string name="environment_information">環境情報</string>
+    <string name="open_link_failed">リンクを開けませんでした。</string></resources>

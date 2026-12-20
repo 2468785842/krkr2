@@ -18,7 +18,9 @@ target_include_directories(${PROJECT_NAME} PUBLIC ${LOG_PATH})
 
 find_package(fmt CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
+find_package(nlohmann_json CONFIG REQUIRED)
 target_link_libraries(${PROJECT_NAME} PUBLIC fmt::fmt)
 # Several consumers include spdlog headers directly. They must use the same
 # compiled-library mode as the sink implementation to avoid duplicate symbols.
 target_link_libraries(${PROJECT_NAME} PUBLIC spdlog::spdlog)
+target_link_libraries(${PROJECT_NAME} PRIVATE nlohmann_json::nlohmann_json)

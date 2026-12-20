@@ -128,7 +128,11 @@ TEST_CASE("file replay keeps record metadata and avoids duplicate lines",
     TVPReplayLogHistoryToFile(100);
     TVPStopFileLog();
 
-    const std::string replayed = read(session.file);
+    std::string replayed = read(session.file);
+    const std::string bannerEnd = "=======================================\n";
+    const auto bannerEndPos = replayed.find(bannerEnd);
+    REQUIRE(bannerEndPos != std::string::npos);
+    replayed.erase(0, bannerEndPos + bannerEnd.size());
     CHECK(std::count(replayed.begin(), replayed.end(), '\n') == 2);
     CHECK(replayed.find(" --- [engine] : before file") != std::string::npos);
     const std::size_t warn = replayed.find(" --- [engine] : warn before file");
@@ -148,6 +152,9 @@ TEST_CASE("file replay keeps record metadata and avoids duplicate lines",
     TVPWriteFileLogRecord(message);
     TVPStopFileLog();
 
-    CHECK(read(session.file) ==
+    const std::string written = read(session.file);
+    const auto writtenBannerEnd = written.find(bannerEnd);
+    REQUIRE(writtenBannerEnd != std::string::npos);
+    CHECK(written.substr(writtenBannerEnd + bannerEnd.size()) ==
           std::string(expected.data(), expected.data() + expected.size()));
 }

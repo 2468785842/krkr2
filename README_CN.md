@@ -18,6 +18,11 @@
 | macOS | arm64 | SDL3 |
 | Android | arm64-v8a、x86_64 | SDL3 + Material 3 启动器 |
 
+## 发布
+
+计划中的预览版本：`2.0.0-preview.1`（开发中，尚未发布）。
+发布说明与下载入口见 [GitHub Releases](https://github.com/2468785842/krkr2/releases) 索引。
+
 ## 运行游戏
 
 ```sh
@@ -30,6 +35,7 @@ krkr2 --list-settings
 
 - 构建、测试与格式要求：[CONTRIBUTING.md](CONTRIBUTING.md)（英文）
 - 架构与子系统文档：[docs/README.md](docs/README.md)
+- [日志](docs/subsystems/logging.md)：文件日志 schema 2、版本与构建信息查询及隐私约束。
 
 ## 许可证
 

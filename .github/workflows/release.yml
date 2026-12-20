@@ -1,0 +1,344 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a GitHub Release after all builds and tests pass
+        type: boolean
+        default: false
+      confirm_tag:
+        description: Exact tag from version.json required when publish is true
+        type: string
+        required: false
+        default: ""
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      version_code: ${{ steps.version.outputs.version_code }}
+      channel: ${{ steps.version.outputs.channel }}
+      tag: ${{ steps.version.outputs.tag }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Generate product version
+        run: python3 tools/generate_version.py --output-dir out/generated/version
+      - name: Check clean checkout
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::Release workflow requires a clean checkout"
+            exit 1
+          fi
+      - name: Validate release version and safe guards
+        id: version
+        env:
+          PUBLISH: ${{ inputs.publish }}
+          CONFIRM_TAG: ${{ inputs.confirm_tag }}
+          RELEASE_REF: ${{ github.ref }}
+          REPOSITORY: ${{ github.repository }}
+          HAS_SYMBOL_KEY: ${{ secrets.KRKR2_SYMBOL_ARCHIVE_KEY != '' }}
+          HAS_ANDROID_SIGNING: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
+        run: |
+          python3 tools/release_assets.py validate             --version-json out/generated/version/version.json             --ref "$RELEASE_REF"             --repository "$REPOSITORY"             --publish "$PUBLISH"             --confirm-tag "$CONFIRM_TAG"             --has-symbol-key "$HAS_SYMBOL_KEY"             --has-android-signing "$HAS_ANDROID_SIGNING"             --github-output "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: krkr2-version
+          path: out/generated/version/version.json
+          if-no-files-found: error
+          retention-days: 7
+
+  desktop:
+    needs: prepare
+    uses: ./.github/workflows/tests.yml
+    with:
+      platform: all
+      package: true
+      release_artifacts: true
+    secrets: inherit
+
+  android:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    outputs:
+      signed: ${{ steps.sign.outputs.signed }}
+    env:
+      VCPKG_MAX_CONCURRENCY: 4
+      CMAKE_BUILD_PARALLEL_LEVEL: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;28.0.13004108" "cmake;3.31.1"
+      - name: Install toolchain
+        uses: ./.github/actions/setup-toolchain
+        with:
+          cmake_version: ""
+          apt_packages: bison yasm nasm autoconf automake libtool pkg-config
+          install_mono: ${{ secrets.NUGET_API_KEY != '' }}
+      - name: Prepare vcpkg
+        uses: ./.github/actions/setup-vcpkg
+        with:
+          vcpkg_root: ${{ runner.temp }}/krkr2-vcpkg
+          clone_filter: --filter=blob:none
+          nuget_api_key: ${{ secrets.NUGET_API_KEY }}
+          nuget_mode: ${{ vars.VCPKG_NUGET_MODE }}
+          cache_downloads: "false"
+      - name: Generate product version
+        run: python3 tools/generate_version.py --output-dir out/generated/version
+      - name: Build and test Release APK
+        env:
+          KRKR2_ABI: arm64-v8a
+        run: |
+          bash platforms/android/gradlew -p platforms/android --no-daemon --max-workers=4             "-Pkrkr2.androidAbis=$KRKR2_ABI" :app:testReleaseUnitTest :app:assembleRelease
+      - name: Locate and validate release APK
+        id: apk
+        run: |
+          set -euo pipefail
+          apk=$(find platforms/android/app/build/outputs/apk/release -type f -name "*.apk" | sort | head -n 1)
+          if [ -z "$apk" ]; then
+            echo "::error::No release APK was produced"
+            exit 1
+          fi
+          echo "apk=$apk" >> "$GITHUB_OUTPUT"
+          ndk_bin="$ANDROID_HOME/ndk/28.0.13004108/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          python3 scripts/check_android_runtime_apk.py "$apk" arm64-v8a "$ndk_bin/llvm-readelf"
+      - name: Sign and stage release APK
+        id: sign
+        env:
+          APK: ${{ steps.apk.outputs.apk }}
+          PUBLISH: ${{ needs.prepare.outputs.publish }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          asset=$(python3 tools/release_assets.py asset-name             --version-json out/generated/version/version.json             --platform android --arch arm64-v8a)
+          mkdir -p out/release-assets
+          final="out/release-assets/$asset"
+          if [[ -z "${ANDROID_KEYSTORE_BASE64:-}" || -z "${ANDROID_KEYSTORE_PASSWORD:-}" || -z "${ANDROID_KEY_ALIAS:-}" || -z "${ANDROID_KEY_PASSWORD:-}" ]]; then
+            if [[ "${PUBLISH:-false}" == "true" ]]; then
+              echo "::error::Android release signing secrets are required before publishing"
+              exit 1
+            fi
+            cp "$APK" "$final"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Android signing secrets are not configured; dry-run APK is unsigned."
+            exit 0
+          fi
+          keystore="$(mktemp "$RUNNER_TEMP/krkr2-release-keystore.XXXXXX")"
+          aligned="$RUNNER_TEMP/krkr2-release-aligned.apk"
+          signed="$RUNNER_TEMP/krkr2-release-signed.apk"
+          trap 'rm -f "$keystore" "$aligned" "$signed"' EXIT
+          chmod 600 "$keystore"
+          printf "%s" "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -f -p 4 "$APK" "$aligned"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign             --ks "$keystore"             --ks-key-alias "$ANDROID_KEY_ALIAS"             --ks-pass env:ANDROID_KEYSTORE_PASSWORD             --key-pass env:ANDROID_KEY_PASSWORD             --out "$signed" "$aligned"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$signed"
+          cp "$signed" "$final"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+      - name: Archive Android debug symbols
+        run: |
+          python3 tools/release_assets.py android-symbols             --version-json out/generated/version/version.json             --arch arm64-v8a             --output-dir out/release-symbols             --commit "$GITHUB_SHA"
+      - name: Encrypt private debug symbols
+        env:
+          KRKR2_SYMBOL_ARCHIVE_KEY: ${{ secrets.KRKR2_SYMBOL_ARCHIVE_KEY }}
+        run: python3 tools/release_assets.py encrypt-dir --directory out/release-symbols --remove-input
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-release
+          path: out/release-assets/*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-release-symbols
+          path: out/release-symbols/*.enc
+          if-no-files-found: error
+          retention-days: 90
+
+  package:
+    needs:
+      - prepare
+      - desktop
+      - android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: krkr2-version
+          path: out/incoming/version
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-release
+          path: out/incoming/android-release
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-release
+          path: out/incoming/windows-release
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-release
+          path: out/incoming/linux-release
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-release
+          path: out/incoming/macos-release
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-release-symbols
+          path: out/incoming/android-release-symbols
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-release-symbols
+          path: out/incoming/windows-release-symbols
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-release-symbols
+          path: out/incoming/linux-release-symbols
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-release-symbols
+          path: out/incoming/macos-release-symbols
+      - name: Build versioned release bundle
+        run: |
+          python3 tools/release_assets.py collect             --version-json out/incoming/version/version.json             --input-dir out/incoming             --public-dir out/release-assets             --symbols-dir out/release-symbols             --commit "$GITHUB_SHA"             --repository "$GITHUB_REPOSITORY"             --run-id "$GITHUB_RUN_ID"             --server-url "$GITHUB_SERVER_URL"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: krkr2-release-${{ needs.prepare.outputs.version }}
+          path: out/release-assets/**
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: krkr2-${{ needs.prepare.outputs.version }}-symbols-encrypted
+          path: out/release-symbols/**
+          if-no-files-found: error
+          retention-days: 90
+
+  publish:
+    needs:
+      - prepare
+      - package
+      - android
+    if: needs.prepare.outputs.publish == 'true' && needs.android.outputs.signed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: krkr2-release-${{ needs.prepare.outputs.version }}
+          path: out/release-assets
+      - name: Verify release guardrails
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          CONFIRM_TAG: ${{ inputs.confirm_tag }}
+          REPOSITORY: ${{ github.repository }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          version = os.environ["VERSION"]
+          tag = os.environ["TAG"]
+          confirm = os.environ["CONFIRM_TAG"].strip()
+          repository = os.environ["REPOSITORY"]
+          if not tag or tag != confirm:
+              raise SystemExit("confirm_tag must exactly match the generated tag")
+          if repository != "2468785842/krkr2":
+              raise SystemExit("Publishing is only allowed from the canonical repository")
+          assets = sorted(path.name for path in Path("out/release-assets").iterdir() if path.is_file())
+          required = {
+              f"krkr2-{version}-android-arm64-v8a.apk",
+              f"krkr2-{version}-windows-x86_64.zip",
+              f"krkr2-{version}-linux-x86_64.tar.gz",
+              f"krkr2-{version}-macos-arm64.zip",
+              "SHA256SUMS.txt",
+              "release-notes.md",
+          }
+          missing = sorted(required - set(assets))
+          if missing:
+              raise SystemExit(f"Missing release bundle files: {', '.join(missing)}")
+          forbidden = [name for name in assets if any(token in name.lower() for token in ("symbol", ".pdb", ".debug", ".dsym", ".enc"))]
+          if forbidden:
+              raise SystemExit(f"Private symbol files must not be published: {', '.join(forbidden)}")
+          PY
+      - name: Check tag and release do not already exist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          refs=$(gh api --paginate "repos/$REPOSITORY/git/matching-refs/tags/$TAG" --jq ".[].ref")
+          if grep -Fxq "refs/tags/$TAG" <<< "$refs"; then
+            echo "::error::Tag already exists: $TAG"
+            exit 1
+          fi
+          releases=$(gh api --paginate "repos/$REPOSITORY/releases?per_page=100" --jq ".[].tag_name")
+          if grep -Fxq "$TAG" <<< "$releases"; then
+            echo "::error::Release already exists for tag: $TAG"
+            exit 1
+          fi
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+          COMMIT: ${{ github.sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          assets=()
+          for name in             "krkr2-${VERSION}-android-arm64-v8a.apk"             "krkr2-${VERSION}-windows-x86_64.zip"             "krkr2-${VERSION}-linux-x86_64.tar.gz"             "krkr2-${VERSION}-macos-arm64.zip"             "SHA256SUMS.txt"; do
+            path="out/release-assets/$name"
+            if [ ! -f "$path" ]; then
+              echo "::error::Missing release asset: $name"
+              exit 1
+            fi
+            assets+=("$path")
+          done
+          flags=()
+          if [ "$PRERELEASE" = "true" ]; then
+            flags+=(--prerelease)
+          else
+            flags+=(--latest)
+          fi
+          gh release create "$TAG" "${assets[@]}"             --repo "$REPOSITORY"             --target "$COMMIT"             --title "KRKR2 $VERSION"             --notes-file out/release-assets/release-notes.md             "${flags[@]}"

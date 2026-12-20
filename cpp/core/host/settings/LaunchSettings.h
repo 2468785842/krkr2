@@ -21,5 +21,7 @@ namespace krkr::settings {
         bool launcherEvents = false;
         bool help = false;
         bool listSettings = false;
+        bool buildInfo = false;
+        bool version = false;
     };
 } // namespace krkr::settings

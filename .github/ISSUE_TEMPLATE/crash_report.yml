@@ -1,0 +1,102 @@
+name: Crash Report
+description: Report a crash, abnormal exit, or fatal error in KRKR2
+title: "[Crash] "
+labels:
+  - crash
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for crashes and abnormal exits. Include the exit reason or error text if available.
+        Before attaching diagnostics, review the archive and remove game assets, save files, and personal data.
+  - type: textarea
+    id: description
+    attributes:
+      label: Crash Description
+      description: Describe the crash clearly and concisely. Include any error message shown to the user.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: exit_information
+    attributes:
+      label: Exit Information
+      description: |
+        Include the exit code, abnormal-exit reason, or any faulting module or stack trace you can see.
+        On Android, include ApplicationExitInfo details if available.
+  - type: input
+    id: game_title
+    attributes:
+      label: Game title (optional)
+  - type: input
+    id: game_version
+    attributes:
+      label: Game version (optional)
+  - type: input
+    id: krkr2_version
+    attributes:
+      label: KRKR2 version
+      placeholder: e.g. 2.0.0-preview.1
+    validations:
+      required: true
+  - type: input
+    id: git_commit
+    attributes:
+      label: Git commit
+      placeholder: e.g. a7f39bc
+  - type: dropdown
+    id: operating_system
+    attributes:
+      label: Operating system
+      options:
+        - Windows
+        - Linux
+        - macOS
+        - Android
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: architecture
+    attributes:
+      label: Architecture
+      placeholder: e.g. x86_64, arm64, arm64-v8a
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU
+      placeholder: e.g. NVIDIA GeForce RTX 3060
+  - type: input
+    id: graphics_backend
+    attributes:
+      label: Graphics backend
+      placeholder: e.g. SDL_GPU (Vulkan), SDL_GPU (Metal)
+  - type: dropdown
+    id: configuration
+    attributes:
+      label: Configuration
+      options:
+        - Release
+        - Debug
+        - RelWithDebInfo
+        - Unknown
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: |
+        Attach the diagnostic archive if available.
+        Please review the archive before uploading.
+        Do not include game assets, save files, or personal data.
+      placeholder: Drag and drop the diagnostic archive here.

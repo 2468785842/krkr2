@@ -1,3 +1,4 @@
+import groovy.json.JsonSlurper
 import java.security.MessageDigest
 
 plugins {
@@ -13,6 +14,35 @@ if (!runtimeAbis || runtimeAbis.any { !['arm64-v8a', 'x86_64'].contains(it) }) {
     throw new GradleException('krkr2.androidAbis must contain arm64-v8a and/or x86_64')
 }
 
+// The product version and Android version code come only from vcpkg.json via
+// tools/generate_version.py so the APK cannot drift from the runtime version.
+def repositoryRoot = rootProject.projectDir.parentFile.parentFile
+// Reading these through providers.fileContents makes them configuration-cache inputs:
+// editing vcpkg.json or the generator must invalidate a cached configuration instead of
+// keeping a stale versionName/versionCode for the next APK build.
+providers.fileContents(layout.projectDirectory.file('../../../vcpkg.json')).asText.get()
+providers.fileContents(layout.projectDirectory.file('../../../tools/generate_version.py')).asText.get()
+def pythonExecutable = providers.environmentVariable('PYTHON').orElse(
+        System.getProperty('os.name').toLowerCase(Locale.ROOT).contains('windows') ? 'python' : 'python3')
+def generatedVersionDir = layout.buildDirectory.dir('generated/version')
+def versionRun = providers.exec {
+    workingDir repositoryRoot
+    commandLine pythonExecutable.get(),
+            new File(repositoryRoot, 'tools/generate_version.py').absolutePath,
+            '--output-dir', generatedVersionDir.get().asFile.absolutePath
+}
+versionRun.result.get()
+def versionFile = generatedVersionDir.get().file('version.json').asFile
+if (!versionFile.isFile()) {
+    throw new GradleException('tools/generate_version.py did not write version.json')
+}
+def versionInfo = new JsonSlurper().parse(versionFile, 'UTF-8')
+def productVersion = versionInfo.version?.toString()?.trim()
+def productVersionCode = versionInfo.version_code instanceof Number
+        ? ((Number) versionInfo.version_code).intValue() : versionInfo.version_code?.toString()?.toInteger()
+if (!productVersion || productVersionCode == null || productVersionCode <= 0) {
+    throw new GradleException('version.json must contain version and a positive version_code')
+}
 // SDL's Java glue must match the native port pinned in vcpkg-configuration.json.
 def sdlRelease = 'release-3.4.8'
 def sdlSha512 = 'df5a323af7ac366661a3c0e887969c72584d232f3cc211419d59b0487b620b6b2859d4549c9e8df002ee489290062e466fcfddf7edc0872a37b1f2845e81c0f3'
@@ -79,8 +109,8 @@ android {
         applicationId 'org.github.krkr2'
         minSdk 28
         targetSdk 34
-        versionCode Integer.parseInt(new Date().format('yyyyMMddHH'))
-        versionName '1.5.0'
+        versionCode productVersionCode
+        versionName productVersion
         externalNativeBuild {
             cmake {
                 targets 'krkr2', 'krkr2_settings'

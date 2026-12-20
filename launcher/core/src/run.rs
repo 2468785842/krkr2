@@ -117,6 +117,7 @@ impl Store {
         );
         let start = Instant::now();
         let run = Uuid::new_v4();
+        let log_dir = crate::diagnostics::prepare_run_log_dir(&self.disk.root, run)?;
         self.edit(id, |g| {
             g.last_status = Some("running".into());
             g.last_played = Some(now());
@@ -133,6 +134,8 @@ impl Store {
             .arg("--game")
             .arg(path)
             .arg("--launcher-events=stdio")
+            .arg("--log-dir")
+            .arg(&log_dir)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

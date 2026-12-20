@@ -102,6 +102,12 @@ krkr2 --game /games/example --headless --frames 600 --log-max-size 20 --log-max-
 Windows 的 x64 静态库配置启用 `SPDLOG_WCHAR_FILENAMES`，使用自定义 triplet
 时也需让 spdlog 库和调用方采用一致的宽路径 ABI。
 
+每次 `TVPStartFileLog` 开始写入时，会在当前日志文件开头写入统一构建信息头：
+首行是 `================ KRKR2 ================`，随后是 Version、Git Commit、
+Build ID、Configuration、Target、Build Host、Compiler、C++ Standard、CMake 与 NDK
+（后几项仅在对应字段非空时输出），以一行 39 个 `=` 结束。内容来自
+`krkr2::build::Json()` 与生成的产品版本；追加、清除后重新开启都会写入当时的构建信息。
+
 ## 诊断包
 
 桌面 SDL3 和 headless 在运行结束或通过 `TVPExitApplication` 退出时关闭文件，
@@ -109,7 +115,7 @@ Windows 的 x64 静态库配置启用 `SPDLOG_WCHAR_FILENAMES`，使用自定义
 压缩同步发生在退出阶段。导出失败向 stderr 报错并保留已有非零退出码，
 原退出码为 0 时改为 1。进程被强杀或引擎尚未开启日志就失败时无法保证生成诊断包。
 
-- `manifest.json` 记录引擎版本、配置时的 Git 修订、平台与架构、构建配置、
+- `manifest.json` 记录引擎版本、平台、架构、`build` 构建信息对象、
   SDL 版本、宿主模式、耗时、退出码和日志等级参数。设备或窗口已创建时还记录
   GPU 名称、驱动、后端以及可用的窗口和显示器像素尺寸。
 - `logs/` 只收录最后一个日志目录下的当前文件和配置范围内的轮转文件，
@@ -127,3 +133,22 @@ CTest 的 stdout 是管道，只覆盖纯文本路径。
 `tests/unit/core/log/file_log_test.cpp` 覆盖多线程写入、级别过滤、旧文件迁移、
 打开失败后重试、轮转与 ZIP 解压核对。桌面参数边界见
 `tests/unit/core/host/launch/launch_parser_test.cpp`。
+
+## 诊断包 schema 2 与构建信息
+
+引擎 `--export-logs` 生成的 `manifest.json` 使用 schema 2：顶层 `build` 字段从旧版的
+字符串改为对象，内容与 `--build-info` 的平面 JSON 一致（版本、Git commit/dirty、
+构建配置、宿主与目标 OS/架构、ABI、编译器及版本、CMake、C++ 标准与标准库、
+NDK/API、Windows/Apple SDK、LTO/Sanitizer/SIMD 等）；顶层的 `engine`、`platform`、
+`arch`、`revision` 等兼容字段保留。读取端应先用 `schema` 判断版本，再按对象解析
+`build`，不要把旧版的字符串格式当作当前格式。Rust 桌面启动器与 Android 启动器的
+本地诊断包沿用 schema 1，并在 `build` 字段携带同一平面 JSON 对象。
+
+构建信息只包含白名单字段，不包含机器名、用户名、用户主目录、源码绝对路径、完整
+编译参数或环境变量，也不应写入会暴露安装位置或账号的标识；新增字段前需先确认它
+属于可公开的构建事实。**分享前请检查日志与诊断包正文**：其中可能含有本机路径、
+用户名或游戏文本，启动器在手动导出和打开 Issue 前都会提示用户检查。
+
+宿主在正常启动前识别 `--version` 与 `--build-info`：前者只输出版本号，后者输出
+纯 JSON 构建信息；两者随后以成功状态立即退出，不进入窗口创建、游戏加载或正常
+运行时初始化流程。命令行输出同样遵守上述隐私约束。

@@ -82,6 +82,7 @@ private fun LibraryScreen(activity: LauncherActivity, library: GameLibrary) {
     var searching by rememberSaveable { mutableStateOf(false) }
     var filter by rememberSaveable { mutableIntStateOf(0) }
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    var about by rememberSaveable { mutableStateOf(false) }
     val selected = games?.firstOrNull { it.file.path == editing }
     val tabs = listOf(R.string.library, R.string.favorites, R.string.preferences)
     val icons = listOf(Icons.AutoMirrored.Filled.List, Icons.Default.Favorite, Icons.Default.Settings)
@@ -95,24 +96,30 @@ private fun LibraryScreen(activity: LauncherActivity, library: GameLibrary) {
             }
         }
         editing = null
+        about = false
         tab = index
         query = ""
         searching = false
         filter = 0
     }
-    BackHandler(selected != null || searching || tab != 0) {
-        if (selected != null) editing = null else select(if (searching) tab else 0)
+    BackHandler(selected != null || searching || tab != 0 || about) {
+        when {
+            selected != null -> editing = null
+            about -> about = false
+            else -> select(if (searching) tab else 0)
+        }
     }
-    val showControls = selected == null && tab != 2 && !games.isNullOrEmpty()
+    val showControls = selected == null && !about && tab != 2 && !games.isNullOrEmpty()
     Scaffold(
         snackbarHost = { SnackbarHost(notices) },
         topBar = {
             TopAppBar(navigationIcon = {
-                if (selected != null) IconButton({ editing = null }) {
+                if (selected != null || about) IconButton({ if (about) about = false else editing = null }) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
                 }
             }, title = {
-                if (selected != null) Text(selected.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (about) Text(stringResource(R.string.about_feedback), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                else if (selected != null) Text(selected.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 else if (searching) {
                     val focus = remember { FocusRequester() }
                     LaunchedEffect(Unit) { focus.requestFocus() }
@@ -143,7 +150,7 @@ private fun LibraryScreen(activity: LauncherActivity, library: GameLibrary) {
             })
         },
         bottomBar = {
-            if (selected == null) NavigationBar {
+            if (selected == null && !about) NavigationBar {
                 tabs.forEachIndexed { index, title ->
                     NavigationBarItem(tab == index, { select(index) },
                         icon = { Icon(icons[index], null) }, label = { Text(stringResource(title)) })
@@ -152,8 +159,10 @@ private fun LibraryScreen(activity: LauncherActivity, library: GameLibrary) {
         }
     ) { padding ->
         val body = Modifier.fillMaxSize().padding(padding)
-        if (selected != null || tab == 2) {
-            key(selected?.file) { SettingsScreen(activity, library, body, selected?.file) }
+        if (about) {
+            AboutScreen(activity, body)
+        } else if (selected != null || tab == 2) {
+            key(selected?.file) { SettingsScreen(activity, library, body, selected?.file) { about = true } }
         } else {
             val visible = remember(games, favorites, excluded, tab, filter, query) {
                 games.orEmpty().filter {

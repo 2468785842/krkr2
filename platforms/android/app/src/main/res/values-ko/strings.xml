@@ -79,4 +79,26 @@
     <string name="game_actions">%1$s 메뉴</string>
     <string name="favorite_game">즐겨찾기에 추가</string>
     <string name="unfavorite">즐겨찾기에서 삭제</string>
-</resources>
+    <string name="about_feedback">정보 및 피드백</string>
+    <string name="version_info">버전 정보</string>
+    <string name="build_information">빌드 정보</string>
+    <string name="check_updates">업데이트 확인</string>
+    <string name="changelog">변경 로그</string>
+    <string name="diagnostics">진단</string>
+    <string name="view_logs">로그 보기</string>
+    <string name="export_diagnostic_report">진단 보고서 내보내기</string>
+    <string name="copy_environment">환경 정보 복사</string>
+    <string name="feedback">피드백</string>
+    <string name="report_bug">버그 신고</string>
+    <string name="report_compatibility">호환성 문제 신고</string>
+    <string name="report_crash">충돌 신고</string>
+    <string name="github_issues">GitHub 이슈</string>
+    <string name="diagnostic_privacy_warning">진단 보고서는 수동으로만 공유되며 자동으로 업로드되지 않습니다. 공유하기 전에 내용을 확인하세요. 로그에는 로컬 파일 경로, 게임 텍스트 또는 개인 정보가 포함될 수 있습니다. 게임 에셋, 저장 파일, 계정 정보 또는 기타 개인 데이터를 포함하지 마세요.</string>
+    <string name="diagnostic_privacy_short">로컬에만 내보냅니다. 수동으로 공유하기 전에 보고서를 확인하세요.</string>
+    <string name="export">내보내기</string>
+    <string name="diagnostics_exported">진단 보고서를 저장했습니다. 수동으로 공유하기 전에 확인하세요.</string>
+    <string name="diagnostics_export_failed">진단 보고서를 내보낼 수 없습니다: %1$s</string>
+    <string name="no_logs">아직 세션 로그가 없습니다.</string>
+    <string name="copy_environment_done">환경 정보를 복사했습니다. 공유하기 전에 확인하세요.</string>
+    <string name="environment_information">환경 정보</string>
+    <string name="open_link_failed">링크를 열 수 없습니다.</string></resources>

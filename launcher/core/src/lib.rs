@@ -13,7 +13,10 @@ use std::{
 use uuid::Uuid;
 use wait_timeout::ChildExt;
 mod artwork;
+pub mod diagnostics;
+pub mod i18n;
 mod run;
+pub use i18n::Lang;
 pub use run::Session;
 pub use uuid::Uuid as Id;
 

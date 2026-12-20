@@ -3,6 +3,8 @@
 #include "TVPFileLog.h"
 #include "TVPLogLevelConfig.h"
 #include "TVPLogArchive.h"
+#include <krkr2/BuildInfo.hpp>
+#include <krkr2/Version.hpp>
 #include <archive.h>
 #include <archive_entry.h>
 #include <chrono>
@@ -50,13 +52,18 @@ TEST_CASE("file logging handles migration, append, clear and retries",
     REQUIRE(read(s.file).find(first) == 0);
     REQUIRE(read(s.file).find("second") != std::string::npos);
     REQUIRE(TVPStartFileLog(s.root, true));
-    REQUIRE(read(s.file).empty());
+    const auto cleared = read(s.file);
+    REQUIRE(cleared.rfind("================ KRKR2", 0) == 0);
+    REQUIRE(cleared.find("second") == std::string::npos);
+    REQUIRE(cleared.find("测试 日本語") == std::string::npos);
 }
 
 TEST_CASE("file logging serializes concurrent writers and bounds rotations",
           "[log]") {
     LogSession s;
     REQUIRE(TVPStartFileLog(s.root, false));
+    const auto initial = read(s.file);
+    const auto headerLines = std::count(initial.begin(), initial.end(), '\n');
     std::vector<std::thread> producers;
     for(int i = 0; i < 4; ++i)
         producers.emplace_back([] {
@@ -67,7 +74,7 @@ TEST_CASE("file logging serializes concurrent writers and bounds rotations",
         thread.join();
     TVPFlushFileLog();
     auto text = read(s.file);
-    REQUIRE(std::count(text.begin(), text.end(), '\n') == 400);
+    REQUIRE(std::count(text.begin(), text.end(), '\n') == headerLines + 400);
     REQUIRE(TVPStartFileLog(s.root, true, { 256, 2 }));
     for(int j = 0; j < 30; ++j)
         TVPWriteFileLog(TVPLogLevel::Info, "engine", std::to_string(j));
@@ -85,8 +92,10 @@ TEST_CASE("diagnostic ZIP includes only closed logs and the manifest",
     TVPWriteFileLog(TVPLogLevel::Info, "engine", "example");
     auto files = TVPFinishFileLog();
     auto zip = s.root / "export.zip";
-    TVPExportLogArchive(zip, files, "{}");
-    REQUIRE_THROWS(TVPExportLogArchive(zip, files, "{}"));
+    const std::string manifest =
+        R"({"schema":2,"build":{"version":"test","compiler":"Clang","compiler_version":"19.0.0"}})";
+    TVPExportLogArchive(zip, files, manifest);
+    REQUIRE_THROWS(TVPExportLogArchive(zip, files, manifest));
     REQUIRE_FALSE(fs::exists(s.root / "export.zip.tmp"));
     std::unique_ptr<archive, decltype(&archive_read_free)> reader(
         archive_read_new(), archive_read_free);
@@ -108,8 +117,30 @@ TEST_CASE("diagnostic ZIP includes only closed logs and the manifest",
     }
     REQUIRE(status == ARCHIVE_EOF);
     REQUIRE(content.size() == 2);
-    REQUIRE(content.at("manifest.json") == "{}");
+    REQUIRE(content.at("manifest.json") == manifest);
     REQUIRE(content.at("logs/krkr.console.log") == read(s.file));
+}
+
+TEST_CASE("file log header records generated build metadata", "[log]") {
+    LogSession s;
+    REQUIRE(TVPStartFileLog(s.root, true));
+    TVPStopFileLog();
+    const auto content = read(s.file);
+    REQUIRE(content.rfind("================ KRKR2 ================\n", 0) == 0);
+    REQUIRE(content.find("Version          " +
+                         std::string(krkr2::build::Version)) !=
+            std::string::npos);
+    for(const char *label :
+        { "Git Commit       ", "Build ID         ", "Configuration    ",
+          "Target           ", "Build Host       ", "Compiler         ",
+          "C++ Standard     ", "CMake            " })
+        CHECK(content.find(label) != std::string::npos);
+    CHECK(content.find("Compiler         unknown") == std::string::npos);
+    CHECK(content.find("=======================================\n") !=
+          std::string::npos);
+    const auto info = krkr2::build::Json();
+    CHECK(info.front() == '{');
+    CHECK(info.back() == '}');
 }
 
 TEST_CASE("Debug capture survives filtering without duplicate lines", "[log]") {
@@ -126,5 +157,9 @@ TEST_CASE("Debug capture survives filtering without duplicate lines", "[log]") {
     REQUIRE(text.find("hidden") == std::string::npos);
     REQUIRE(text.find("debug capture") != std::string::npos);
     REQUIRE(text.find("important") != std::string::npos);
-    REQUIRE(std::count(text.begin(), text.end(), '\n') == 2);
+    const std::string bannerEnd = "=======================================\n";
+    const auto bannerEndPos = text.find(bannerEnd);
+    REQUIRE(bannerEndPos != std::string::npos);
+    const auto payload = text.substr(bannerEndPos + bannerEnd.size());
+    REQUIRE(std::count(payload.begin(), payload.end(), '\n') == 2);
 }

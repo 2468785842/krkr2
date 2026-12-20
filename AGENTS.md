@@ -21,7 +21,7 @@ KrKr2 是 C++17 的跨平台吉里吉里运行环境。项目概览见[中文 RE
 | `cpp/core/common/` · `utils/` · `log/` | 跨模块公共声明/PCH、通用工具、日志 |
 | `platforms/` | Windows/Linux/macOS/Android 启动与打包 |
 | `cpp/third_party/` | 随仓库编译的第三方源码（当前为 libbpg） |
-| `vcpkg/` · `cmake/` | overlay ports、平台依赖与构建辅助 |
+| `vcpkg/` · `cmake/` · `vcpkg.json` | overlay ports、平台依赖与构建辅助；根 `vcpkg.json` 是产品版本唯一来源，`tools/generate_version.py --output-dir DIR` 生成 `version.json`/`Version.cmake`/`Version.hpp`，CMake 生成编译信息，见[产品版本与构建信息](docs/guides/building.md#产品版本与构建信息) |
 | `launcher/` | 桌面 GPUI 与 Rust 游戏库、扫描和子进程管理，见[离线启动器](docs/subsystems/offline-launcher.md) |
 | `tests/` · `tools/` | `tests/unit`（Catch2、语料与共享 helper）、`tests/smoke`（回归与探针）、`tests/python/smoke`（Python 单测）；`tools/` 为验证工具，入口见 [tests/README.md](tests/README.md)、[tools/README.md](tools/README.md) |
 
@@ -144,6 +144,7 @@ ctest --test-dir out/windows/debug --output-on-failure --no-tests=error
 | 视频/音频 | `movie/ffmpeg/`、`sound/`；时间基、线程、暂停恢复、设备及资源释放 |
 | 插件 | `plugin/ncbind.*`、`plugins/tp_stub.h` 及插件注册；保持导出接口和原生实例身份 |
 | 构建/依赖 | 根及模块 CMake、vcpkg 清单/配置/overlay；区分目标依赖与配置期依赖，不把 PRIVATE 当作静态库依赖隔离保证 |
+| 版本/构建信息 | 唯一来源为根 `vcpkg.json` 的 `version-string`；`tools/generate_version.py --output-dir DIR` 生成 `version.json`、`Version.cmake`、`Version.hpp`，契约字段为 `version`/`version_code`/`channel`/`tag`，编译环境由 CMake 生成 `BuildInfo.hpp`。不得嵌入机器名、用户名、源码路径、完整编译参数或环境变量，生成物不提交 Git；见[产品版本与构建信息](docs/guides/building.md#产品版本与构建信息) |
 | 性能剖析/插桩 | `common/Krkr2Profile.h` 的 zone 宏、命名与开销约束；`KRKR2_ENABLE_TRACY` 只在选开构建成立，见[性能剖析](#性能剖析tracy) |
 | 工具/脚本用法 | 先看 [tools/README.md](tools/README.md)、[tests/smoke/README.md](tests/smoke/README.md) 与各目录 README 的 Role/Lifecycle/Platform/Needs 四行，再读对应命令表；真实游戏运行与 `steps.json` 见[游戏与交互测试](docs/guides/game-testing.md)，不要按记忆猜路径 |
 

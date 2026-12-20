@@ -30,6 +30,7 @@ def main():
     spec.loader.exec_module(fixture)
     with tempfile.TemporaryDirectory(prefix="krkr2-cli-") as directory:
         root = Path(directory)
+        import json
         env = dict(os.environ)
         # Exercise native storage before XP3 validation without writing to
         # the developer's normal preference directory.
@@ -67,6 +68,31 @@ def main():
                 raise AssertionError("Error/help invocation entered graphical startup")
             if expected_code == 0 and (root / "config").exists():
                 raise AssertionError("SDL3 help/settings invocation created a preference directory")
+        info_run = subprocess.run(
+            [str(engine), "--build-info"], cwd=engine.parent, env=env,
+            capture_output=True, encoding="utf-8", errors="replace", timeout=15)
+        try:
+            build_info = json.loads(info_run.stdout)
+        except json.JSONDecodeError as error:
+            raise AssertionError(("--build-info must emit pure JSON",
+                                  info_run.returncode, info_run.stdout,
+                                  info_run.stderr)) from error
+        if (info_run.returncode != 0 or info_run.stderr or
+                not isinstance(build_info, dict) or not build_info):
+            raise AssertionError(("invalid --build-info output", info_run.returncode,
+                                  info_run.stdout, info_run.stderr))
+        if any(isinstance(value, (dict, list))
+               for value in build_info.values()):
+            raise AssertionError(("--build-info must be a flat JSON object",
+                                  build_info))
+        version_run = subprocess.run(
+            [str(engine), "--version"], cwd=engine.parent, env=env,
+            capture_output=True, encoding="utf-8", errors="replace", timeout=15)
+        if (version_run.returncode != 0 or version_run.stderr or
+                version_run.stdout.strip() != str(build_info.get("version"))):
+            raise AssertionError(("--version must match build info",
+                                  version_run.returncode, version_run.stdout,
+                                  version_run.stderr, build_info.get("version")))
         if list(root.rglob("*Preference.json")):
             raise AssertionError("CLI created a preference JSON file")
         if (root / "config").exists() and list((root / "config").rglob(".preference")):

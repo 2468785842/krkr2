@@ -26,6 +26,8 @@ TEST_CASE("desktop launch accepts explicit and positional UTF-8 paths",
     REQUIRE_FALSE(Parse({}).launch.game);
     REQUIRE(Parse({ "--help" }).launch.help);
     REQUIRE(Parse({ "-h" }).launch.help);
+    REQUIRE(Parse({ "--build-info" }).launch.buildInfo);
+    REQUIRE(Parse({ "--version" }).launch.version);
 }
 
 TEST_CASE("desktop launch rejects ambiguous and malformed arguments",
@@ -70,6 +72,8 @@ TEST_CASE("desktop launch has no host selector", "[launch]") {
         { "--host", "--host=sdl3", "--host=cocos", "--host=unknown" })
         REQUIRE_THROWS_AS(Parse({ removed, "demo" }), std::invalid_argument);
     REQUIRE(HelpText().find("--host") == std::string::npos);
+    REQUIRE(HelpText().find("--build-info") != std::string::npos);
+    REQUIRE(HelpText().find("--version") != std::string::npos);
 }
 
 TEST_CASE("desktop settings are first-class typed options", "[launch]") {

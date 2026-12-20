@@ -135,7 +135,20 @@ endif()
 
 set(APP_NAME krkr2)
 
-project(${APP_NAME})
+# Product version is sourced exclusively from vcpkg.json.
+find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+set(KRKR2_GENERATED_DIR "${CMAKE_BINARY_DIR}/generated")
+execute_process(
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/generate_version.py"
+    --output-dir "${KRKR2_GENERATED_DIR}"
+    --manifest "${CMAKE_SOURCE_DIR}/vcpkg.json"
+  RESULT_VARIABLE KRKR2_VERSION_GENERATE_RESULT
+)
+if(NOT KRKR2_VERSION_GENERATE_RESULT EQUAL 0)
+  message(FATAL_ERROR "Failed to generate version metadata")
+endif()
+include("${KRKR2_GENERATED_DIR}/Version.cmake")
+project(${APP_NAME} VERSION ${KRKR2_VERSION_MAJOR}.${KRKR2_VERSION_MINOR}.${KRKR2_VERSION_PATCH})
 if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Windows|Linux|Darwin|Android)$")
     message(FATAL_ERROR "Only Windows, Linux, macOS and Android are currently supported")
 endif()
@@ -158,6 +171,31 @@ if(APPLE)
     set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 endif()
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+
+include("${CMAKE_SOURCE_DIR}/cmake/Krkr2BuildInfo.cmake")
+set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/vcpkg.json"
+    "${CMAKE_SOURCE_DIR}/tools/generate_version.py"
+)
+
+krkr2_generate_build_info()
+
+function(krkr2_finalize_build_info_targets)
+    foreach(_krkr2_build_info_target IN ITEMS core_launch core_log core_environ_module log_format_tests krkr2_settings)
+        if(TARGET ${_krkr2_build_info_target})
+            target_include_directories(${_krkr2_build_info_target} PRIVATE "${KRKR2_GENERATED_DIR}")
+        endif()
+    endforeach()
+    if(TARGET core_environ_module)
+        target_compile_definitions(core_environ_module PRIVATE
+            KRKR2_BUILD_CONFIGURATION="$<CONFIG>"
+            KRKR2_BUILD_LTO=$<IF:$<BOOL:${CMAKE_INTERPROCEDURAL_OPTIMIZATION}>,1,0>
+        )
+        add_dependencies(core_environ_module krkr2_build_info_refresh)
+    endif()
+endfunction()
+cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL krkr2_finalize_build_info_targets)
 
 set(KRKR2CORE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cpp/core)
 set(KRKR2PLUGIN_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cpp/plugins)

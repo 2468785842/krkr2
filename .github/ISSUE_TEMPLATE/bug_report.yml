@@ -1,0 +1,101 @@
+name: Bug Report
+description: Report a bug in KRKR2
+title: "[Bug] "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve KRKR2. Provide a clear description and the exact steps needed to reproduce the issue.
+        Before attaching diagnostics, review the archive and remove game assets, save files, and personal data.
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: Describe the issue clearly and concisely.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: expected_behavior
+    attributes:
+      label: Expected Behavior
+      description: What did you expect to happen?
+    validations:
+      required: true
+  - type: textarea
+    id: actual_behavior
+    attributes:
+      label: Actual Behavior
+      description: What happened instead?
+    validations:
+      required: true
+  - type: input
+    id: game_title
+    attributes:
+      label: Game title (optional)
+      description: Required only if the bug is specific to a game.
+  - type: input
+    id: game_version
+    attributes:
+      label: Game version (optional)
+  - type: input
+    id: krkr2_version
+    attributes:
+      label: KRKR2 version
+      placeholder: e.g. 2.0.0-preview.1
+    validations:
+      required: true
+  - type: input
+    id: git_commit
+    attributes:
+      label: Git commit
+      placeholder: e.g. a7f39bc
+  - type: dropdown
+    id: operating_system
+    attributes:
+      label: Operating system
+      options:
+        - Windows
+        - Linux
+        - macOS
+        - Android
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: architecture
+    attributes:
+      label: Architecture
+      placeholder: e.g. x86_64, arm64, arm64-v8a
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU
+      placeholder: e.g. NVIDIA GeForce RTX 3060
+  - type: input
+    id: graphics_backend
+    attributes:
+      label: Graphics backend
+      placeholder: e.g. SDL_GPU (Vulkan), SDL_GPU (Metal), OpenGL ES
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: |
+        Attach the diagnostic archive if available.
+        Please review the archive before uploading.
+        Do not include game assets, save files, or personal data.
+      placeholder: Drag and drop the diagnostic archive here.

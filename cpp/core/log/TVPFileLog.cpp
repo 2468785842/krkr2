@@ -1,11 +1,16 @@
 #include "TVPFileLog.h"
 #include "TVPInitLog.h"
+#include <krkr2/BuildInfo.hpp>
+#include <krkr2/Version.hpp>
+#include <nlohmann/json.hpp>
 #include <spdlog/sinks/rotating_file_sink.h>
 #include <spdlog/details/periodic_worker.h>
 #include <atomic>
+#include <cstdio>
 #include <fstream>
 #include <mutex>
-#include <cstdio>
+#include <string_view>
+#include <utility>
 
 namespace {
     namespace fs = std::filesystem;
@@ -43,6 +48,102 @@ namespace {
 #else
         return path.u8string();
 #endif
+    }
+
+    std::string jsonField(const nlohmann::json &info, const char *key) {
+        if(!info.is_object())
+            return {};
+        const auto it = info.find(key);
+        if(it == info.end() || it->is_null())
+            return {};
+        if(it->is_string())
+            return it->get<std::string>();
+        if(it->is_primitive())
+            return it->dump();
+        return {};
+    }
+
+    void appendPart(std::string &result, std::string_view part) {
+        if(part.empty())
+            return;
+        if(!result.empty())
+            result.push_back(' ');
+        result.append(part.data(), part.size());
+    }
+
+    void appendHeaderRow(std::string &header, std::string_view label,
+                         std::string_view value) {
+        header.append(label.data(), label.size());
+        if(label.size() < 17)
+            header.append(17 - label.size(), ' ');
+        else
+            header.push_back(' ');
+        header.append(value.data(), value.size());
+        header.push_back('\n');
+    }
+
+    std::string buildLogHeader() {
+        const auto info =
+            nlohmann::json::parse(krkr2::build::Json(), nullptr, false);
+        const auto field = [&info](const char *key) {
+            return jsonField(info, key);
+        };
+        std::string version(krkr2::build::Version);
+        if(version.empty())
+            version = field("version");
+        const auto commit = field("commit");
+        const auto buildId = field("build_id");
+        const auto configuration = field("configuration");
+        std::string target;
+        appendPart(target, field("target_os"));
+        appendPart(target, field("target_arch"));
+        std::string host;
+        appendPart(host, field("host_os"));
+        appendPart(host, field("host_arch"));
+        std::string compiler;
+        appendPart(compiler, field("compiler"));
+        appendPart(compiler, field("compiler_version"));
+        std::string standard = field("cpp_standard");
+        if(!standard.empty() && standard.front() >= '0' &&
+           standard.front() <= '9') {
+            std::string digits;
+            for(const char value : standard) {
+                if(value < '0' || value > '9') {
+                    digits.clear();
+                    break;
+                }
+                digits.push_back(value);
+            }
+            if(!digits.empty())
+                standard = "C++" + digits;
+        }
+        const auto cmake = field("cmake_version");
+        const auto ndk = field("ndk_version");
+
+        std::string header = "================ KRKR2 ================\n";
+        appendHeaderRow(header, "Version",
+                        version.empty() ? "unknown" : version);
+        appendHeaderRow(header, "Git Commit",
+                        commit.empty() ? "unknown" : commit);
+        appendHeaderRow(header, "Build ID",
+                        buildId.empty() ? "unknown" : buildId);
+        appendHeaderRow(header, "Configuration",
+                        configuration.empty() ? "unknown" : configuration);
+        header.push_back('\n');
+        if(!target.empty())
+            appendHeaderRow(header, "Target", target);
+        if(!host.empty())
+            appendHeaderRow(header, "Build Host", host);
+        if(!compiler.empty())
+            appendHeaderRow(header, "Compiler", compiler);
+        if(!standard.empty())
+            appendHeaderRow(header, "C++ Standard", standard);
+        if(!cmake.empty())
+            appendHeaderRow(header, "CMake", cmake);
+        if(!ndk.empty())
+            appendHeaderRow(header, "NDK", ndk);
+        header += "=======================================\n";
+        return header;
     }
 
     std::string plainText(const std::string &text) {
@@ -98,6 +199,14 @@ bool TVPStartFileLog(const fs::path &directory, bool clear,
                                         std::to_string(i));
                 fs::rename(path, legacy);
             }
+        }
+        {
+            std::ofstream header(path, std::ios::binary | std::ios::app);
+            header.exceptions(std::ios::failbit | std::ios::badbit);
+            const auto text = buildLogHeader();
+            header.write(text.data(),
+                         static_cast<std::streamsize>(text.size()));
+            header.close();
         }
         auto sink = std::make_unique<Sink>(filename(path), options.maxBytes,
                                            options.backups);

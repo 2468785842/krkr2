@@ -1,11 +1,21 @@
 package org.github.krkr2;
 
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
+import android.graphics.Typeface;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
@@ -19,7 +29,12 @@ import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
+import java.util.Locale;
 import java.util.Arrays;
 import java.util.List;
 
@@ -34,6 +49,15 @@ public final class LauncherActivity extends AppCompatActivity {
             registerForActivityResult(new ActivityResultContracts.OpenDocumentTree(), uri -> {
                 if (uri != null) {
                     library.addScanPath(uri);
+                }
+            });
+
+    private String pendingDiagnosticsJson = "{}";
+
+    private final ActivityResultLauncher<String> diagnosticsSaver =
+            registerForActivityResult(new ActivityResultContracts.CreateDocument("application/zip"), uri -> {
+                if (uri != null) {
+                    writeDiagnostics(uri);
                 }
             });
 
@@ -229,5 +253,168 @@ public final class LauncherActivity extends AppCompatActivity {
     void showError(String error) {
         new MaterialAlertDialogBuilder(this).setTitle(R.string.error).setMessage(error)
                 .setPositiveButton(android.R.string.ok, null).show();
+    }
+
+    EnvironmentSnapshot environmentSnapshot() {
+        String json;
+        try {
+            json = EngineSettings.nativeGetBuildInfo();
+        } catch (RuntimeException | LinkageError failure) {
+            json = "{}";
+        }
+        String architecture = Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : "";
+        ExitInfo exit = AndroidExitDiagnostics.INSTANCE.latestGameExit(this, ":game");
+        return LauncherDiagnosticsKt.environmentSnapshot(
+                json, architecture, "Not available", "SDL_GPU", "SDL3", "Release", exit);
+    }
+
+    String environmentSummary() {
+        return LauncherDiagnosticsKt.toEnglishSummary(environmentSnapshot(), true);
+    }
+
+    void showBuildInfo() {
+        showTextDialog(getString(R.string.build_information), environmentSummary());
+    }
+
+    void showLogs() {
+        LogPreview preview = LauncherDiagnosticsKt.loadLogPreview(getFilesDir(), 32768);
+        if (preview == null) {
+            showTextDialog(getString(R.string.view_logs), getString(R.string.no_logs));
+            return;
+        }
+        File directory = LauncherDiagnosticsKt.findLatestLogDirectory(getFilesDir());
+        List<File> logs = directory == null
+                ? new ArrayList<>()
+                : LauncherDiagnosticsKt.findConsoleLogFiles(directory);
+        String path = logs.isEmpty() ? preview.getFileName() : logs.get(logs.size() - 1).getAbsolutePath();
+        showTextDialog(getString(R.string.view_logs) + " - " + preview.getFileName(),
+                path + "\n\n" + preview.getContent());
+    }
+
+    void copyEnvironmentInfo() {
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (clipboard == null) {
+            return;
+        }
+        clipboard.setPrimaryClip(ClipData.newPlainText(
+                getString(R.string.environment_information), environmentSummary()));
+        Toast.makeText(this, R.string.copy_environment_done, Toast.LENGTH_LONG).show();
+    }
+
+    void exportDiagnostics() {
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.export_diagnostic_report)
+                .setMessage(R.string.diagnostic_privacy_warning)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.export, (dialog, which) -> beginDiagnosticsExport())
+                .show();
+    }
+
+    private void beginDiagnosticsExport() {
+        File directory = LauncherDiagnosticsKt.findLatestLogDirectory(getFilesDir());
+        if (directory == null) {
+            showError(getString(R.string.no_logs));
+            return;
+        }
+        ExitInfo exit = AndroidExitDiagnostics.INSTANCE.latestGameExit(this, ":game");
+        pendingDiagnosticsJson = LauncherDiagnosticsKt.exitDetailsJson(exit);
+        String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
+        diagnosticsSaver.launch("krkr2-diagnostics-" + stamp + ".zip");
+    }
+
+    private void writeDiagnostics(Uri destination) {
+        File directory = LauncherDiagnosticsKt.findLatestLogDirectory(getFilesDir());
+        if (directory == null) {
+            showError(getString(R.string.no_logs));
+            return;
+        }
+        File temporary = new File(getCacheDir(), "diagnostics-export.zip");
+        String details = pendingDiagnosticsJson;
+        new Thread(() -> {
+            try {
+                if (temporary.exists() && !temporary.delete()) {
+                    throw new IOException("Unable to replace temporary report");
+                }
+                EngineSettings.nativeExportDiagnostics(
+                        directory.getAbsolutePath(), temporary.getAbsolutePath(), details);
+                try (FileInputStream input = new FileInputStream(temporary);
+                     java.io.OutputStream output = getContentResolver().openOutputStream(destination, "w")) {
+                    if (output == null) {
+                        throw new IOException("Unable to open destination");
+                    }
+                    byte[] buffer = new byte[16384];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) {
+                        output.write(buffer, 0, count);
+                    }
+                    output.flush();
+                }
+                runOnUiThread(() -> Toast.makeText(
+                        this, R.string.diagnostics_exported, Toast.LENGTH_LONG).show());
+            } catch (Exception | LinkageError failure) {
+                String reason = failure.getMessage();
+                if (reason == null || reason.isEmpty()) {
+                    reason = failure.getClass().getSimpleName();
+                }
+                final String message = reason;
+                runOnUiThread(() -> showError(getString(R.string.diagnostics_export_failed, message)));
+            } finally {
+                if (temporary.exists()) {
+                    temporary.delete();
+                }
+            }
+        }, "diagnostics-export").start();
+    }
+
+    void openBugIssue() {
+        openIssue(GithubFeedback.INSTANCE.getBug());
+    }
+
+    void openCompatibilityIssue() {
+        openIssue(GithubFeedback.INSTANCE.getCompatibility());
+    }
+
+    void openCrashIssue() {
+        openIssue(GithubFeedback.INSTANCE.getCrash());
+    }
+
+    private void openIssue(GithubFeedback.IssueTarget target) {
+        ExitInfo exit = AndroidExitDiagnostics.INSTANCE.latestGameExit(this, ":game");
+        String url = GithubFeedback.INSTANCE.issueUrl(
+                target, environmentSummary(), exit,
+                "https://github.com/2468785842/krkr2/blob/master/.github/ISSUE_TEMPLATE");
+        openUrl(url);
+    }
+
+    void openGithubIssues() {
+        openUrl(GithubFeedback.ISSUES_URL);
+    }
+
+    void openReleases() {
+        openUrl(GithubFeedback.RELEASES_URL);
+    }
+
+    private void openUrl(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (ActivityNotFoundException failure) {
+            showError(getString(R.string.open_link_failed));
+        }
+    }
+
+    private void showTextDialog(String title, String message) {
+        TextView text = new TextView(this);
+        text.setText(message);
+        text.setTextIsSelectable(true);
+        text.setTypeface(Typeface.MONOSPACE);
+        int padding = Math.round(20 * getResources().getDisplayMetrics().density);
+        text.setPadding(padding, padding, padding, padding);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(text);
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(title)
+                .setView(scroll)
+                .setPositiveButton(android.R.string.ok, null)
+                .show();
     }
 }

@@ -78,4 +78,26 @@
     <string name="game_actions">%1$s 的更多操作</string>
     <string name="favorite_game">添加收藏</string>
     <string name="unfavorite">取消收藏</string>
-</resources>
+    <string name="about_feedback">关于与反馈</string>
+    <string name="version_info">版本信息</string>
+    <string name="build_information">构建信息</string>
+    <string name="check_updates">检查更新</string>
+    <string name="changelog">更新日志</string>
+    <string name="diagnostics">诊断</string>
+    <string name="view_logs">查看日志</string>
+    <string name="export_diagnostic_report">导出诊断报告</string>
+    <string name="copy_environment">复制环境信息</string>
+    <string name="feedback">反馈</string>
+    <string name="report_bug">报告问题</string>
+    <string name="report_compatibility">报告兼容性问题</string>
+    <string name="report_crash">报告崩溃</string>
+    <string name="github_issues">GitHub 问题</string>
+    <string name="diagnostic_privacy_warning">诊断报告仅由你手动分享，绝不会自动上传。分享前请检查内容：日志可能包含本地文件路径、游戏文本或个人信息。请勿包含游戏资源、存档、账号信息或其他隐私数据。</string>
+    <string name="diagnostic_privacy_short">仅本地导出。手动分享前请检查报告内容。</string>
+    <string name="export">导出</string>
+    <string name="diagnostics_exported">诊断报告已保存。手动分享前请检查内容。</string>
+    <string name="diagnostics_export_failed">无法导出诊断报告：%1$s</string>
+    <string name="no_logs">暂无会话日志。</string>
+    <string name="copy_environment_done">已复制环境信息。分享前请检查内容。</string>
+    <string name="environment_information">环境信息</string>
+    <string name="open_link_failed">无法打开链接。</string></resources>

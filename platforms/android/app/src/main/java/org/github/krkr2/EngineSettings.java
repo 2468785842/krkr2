@@ -11,4 +11,7 @@ final class EngineSettings {
     static native String[] schema();
     static native byte[] probe(String path, int image);
     static native void checkLaunch(String[] arguments);
+    static native String nativeGetBuildInfo();
+    static native void nativeExportDiagnostics(String logDirectory, String outputZip,
+                                               String detailsJson);
 }
