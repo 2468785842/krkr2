@@ -358,7 +358,7 @@ bool tTVPApplication::StartApplication(ttstr path) {
         CheckDigitizer();
 
         // start image load thread
-        image_load_thread_->Resume();
+        image_load_thread_->Start();
 
         krkr::launch::Event("storage_ready");
         TVPInitializeStartupScript(
@@ -539,6 +539,8 @@ void tTVPApplication::Run() {
             TVPExitApplication(TVPTerminateCode);
         }
         //	TVPBreathe();
+        if(image_load_thread_)
+            image_load_thread_->Pump();
         TVPProcessEngineMessages();
         if(TVPSystemControl)
             TVPSystemControl->SystemWatchTimerTimer();

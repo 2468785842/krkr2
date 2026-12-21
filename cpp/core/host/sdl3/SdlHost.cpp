@@ -1,4 +1,4 @@
-#include "FrameDiagnostics.h"
+#include "GpuDiagnostics.h"
 #include "launch/LauncherEvents.h"
 #include "TVPPlatform.h"
 #include "SdlHost.h"
@@ -7,6 +7,7 @@
 #include "EnvSwitch.h"
 #include "Krkr2Profile.h"
 #include "SdlGpu.h"
+#include "PresentSnapshot.h"
 #include "WindowMapping.h"
 #include "NativeDialogs.h"
 
@@ -438,7 +439,7 @@ namespace krkr::sdl {
                 SDL_UnmapGPUTransferBuffer(dev, transfer);
 
                 // copy pass 必须在呈现的 render pass 开始之前结束。
-                SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+                SDL_GPUCopyPass *copy = frame_stats::BeginGPUCopyPass(cmd);
                 if(!copy)
                     return false;
                 SDL_GPUTextureTransferInfo source{};
@@ -450,6 +451,8 @@ namespace krkr::sdl {
                 destination.w = kFpsOverlayWidth;
                 destination.h = kFpsOverlayHeight;
                 destination.d = 1;
+                if(auto *stats = frame_stats::current)
+                    stats->gpu.uploadBytes += rowBytes * kFpsOverlayHeight;
                 SDL_UploadToGPUTexture(copy, &source, &destination, false);
                 SDL_EndGPUCopyPass(copy);
                 return true;
@@ -601,8 +604,23 @@ namespace krkr::sdl {
             // 引擎交来 CPU 帧（软件合成或跨设备）时，先上传成 GPU 纹理再呈现。
             std::unique_ptr<krkr::sdl::gpu::Texture> gpuUpload;
             std::vector<std::uint8_t> gpuUploadStaging;
-            // 上一帧已提交、尚未等到完成：覆盖或释放它用过的纹理之前必须先等。
-            void *gpuPendingFence = nullptr;
+            // 同设备上的 GPU 读写按提交顺序执行。每次呈现独立保活源纹理，
+            // 涉及宿主可写上传缓冲或叠加层时仍在复用前排空。
+            struct PendingPresent {
+                SDL_GPUFence *fence = nullptr;
+                render::TextureLease source;
+                bool overlap = false;
+            } pendingPresents[2];
+            unsigned presentHead = 0, presentCount = 0;
+            const bool doublePresent =
+                krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_DOUBLE_PRESENT", false);
+            bool CanOverlapPresent() const {
+                return doublePresent &&
+                    (!presentCount || pendingPresents[presentHead].overlap) &&
+                    dynamic_cast<gpu::HybridTexture *>(lastSource) &&
+                    gpuSourceTexture && !gpuUpload && !showFps &&
+                    videos.empty() && !showKeyboardCursor;
+            }
             // FPS 叠加层（仅 showFps && gpuMode 时分配）：文字 surface 的内容
             // 只在整数变化时重画，pending 表示下一次有效呈现前需要先上传。
             GpuFpsOverlay gpuFps;
@@ -1102,9 +1120,8 @@ namespace krkr::sdl {
                     hybrid->EnsureGpu();
                 }
                 auto presentation = source->GetPresentationFrame();
-                // 覆盖上一帧用过的 GPU 纹理前，先等它执行完。
-                if(gpuMode)
-                    RetireGpuFrame();
+                if(gpuMode && !CanOverlapPresent() && !RetireGpuFrame())
+                    throw std::runtime_error(SDL_GetError());
                 if(std::holds_alternative<render::SdlGpuFrame>(presentation)) {
                     const auto *gpuFrame =
                         std::get_if<render::SdlGpuFrame>(&presentation);
@@ -1169,6 +1186,8 @@ namespace krkr::sdl {
                         return;
                     }
                 }
+                if(!RetireGpuFrame())
+                    throw std::runtime_error(SDL_GetError());
                 gpuSourceLease.Reset();
                 gpuSourceTexture = nullptr;
                 const auto *frame =
@@ -1427,8 +1446,8 @@ namespace krkr::sdl {
             }
             void TickVideos(Uint64 now) {
                 // 视频帧会覆盖上一帧上传过的 GPU 纹理，先等上一帧提交完成。
-                if(gpuMode)
-                    RetireGpuFrame();
+                if(gpuMode && !videos.empty() && !RetireGpuFrame())
+                    return;
                 const auto elapsed = now - std::exchange(lastVideoTick, now);
                 const auto snapshot = videos;
                 for(const auto &video : snapshot)
@@ -1661,7 +1680,8 @@ namespace krkr::sdl {
                     SDL_ReleaseGPUTexture(dev, target);
                     return false;
                 }
-                SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+                SDL_GPUCommandBuffer *cmd =
+                    frame_stats::AcquireGPUCommandBuffer(dev);
                 if(!cmd) {
                     SDL_ReleaseGPUTransferBuffer(dev, rb);
                     SDL_ReleaseGPUTexture(dev, target);
@@ -1672,8 +1692,8 @@ namespace krkr::sdl {
                 clearInfo.load_op = SDL_GPU_LOADOP_CLEAR;
                 clearInfo.store_op = SDL_GPU_STOREOP_STORE;
                 clearInfo.clear_color = SDL_FColor{ 0.0f, 0.0f, 0.0f, 1.0f };
-                SDL_GPURenderPass *rp =
-                    SDL_BeginGPURenderPass(cmd, &clearInfo, 1, nullptr);
+                SDL_GPURenderPass *rp = frame_stats::BeginGPURenderPass(
+                    cmd, &clearInfo, 1, nullptr);
                 SDL_EndGPURenderPass(rp);
                 const auto box = Letterbox(ww, wh);
                 gpuDevice->PresentHandleInto(cmd, gpuSourceTexture, target,
@@ -1686,19 +1706,21 @@ namespace krkr::sdl {
                     const float scale =
                         std::min(static_cast<float>(ww) / layerWidth,
                                  static_cast<float>(wh) / layerHeight);
+                    const auto snapshot = RecordPresent(present, box, scale,
+                                                        false, false, ww, wh);
                     SDL_GPUColorTargetInfo overlayInfo{};
                     overlayInfo.texture = target;
                     overlayInfo.load_op = SDL_GPU_LOADOP_LOAD;
                     overlayInfo.store_op = SDL_GPU_STOREOP_STORE;
                     SDL_GPURenderPass *overlayPass =
-                        SDL_BeginGPURenderPass(cmd, &overlayInfo, 1, nullptr);
+                        frame_stats::BeginGPURenderPass(cmd, &overlayInfo, 1,
+                                                        nullptr);
                     if(overlayPass) {
-                        DrawVideoGpu(overlayPass, present, box, scale);
-                        DrawCursorGpu(overlayPass, present, box, scale);
+                        ReplayPresent(*gpuDevice, overlayPass, snapshot);
                         SDL_EndGPURenderPass(overlayPass);
                     }
                 }
-                SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
+                SDL_GPUCopyPass *cp = frame_stats::BeginGPUCopyPass(cmd);
                 SDL_GPUTextureRegion region{};
                 region.texture = target;
                 region.w = static_cast<Uint32>(ww);
@@ -1708,6 +1730,9 @@ namespace krkr::sdl {
                 down.transfer_buffer = rb;
                 down.pixels_per_row = static_cast<Uint32>(ww);
                 down.rows_per_layer = static_cast<Uint32>(wh);
+                if(auto *stats = frame_stats::current)
+                    stats->gpu.readbackBytes +=
+                        static_cast<unsigned long long>(ww) * wh * 4;
                 SDL_DownloadFromGPUTexture(cp, &region, &down);
                 SDL_EndGPUCopyPass(cp);
                 SDL_GPUFence *fence =
@@ -1715,7 +1740,7 @@ namespace krkr::sdl {
                 bool saved = false;
                 if(fence) {
                     krkr::frame_stats::Measure(
-                        &krkr::frame_stats::Counters::wait,
+                        &krkr::frame_stats::Counters::readbackWait,
                         SDL_WaitForGPUFences, dev, true, &fence, 1);
                     SDL_ReleaseGPUFence(dev, fence);
                     void *mapped = SDL_MapGPUTransferBuffer(dev, rb, false);
@@ -1757,8 +1782,10 @@ namespace krkr::sdl {
                 gpuMode = false;
             }
 
-            // 一帧开始前等上一帧的呈现提交完成。
-            void RetirePresent() { RetireGpuFrame(); }
+            // 帧首回收已完成提交。双帧满时只等待最早一帧。
+            void RetirePresent() {
+                RetireGpuFrame(CanOverlapPresent() ? 1 : 0);
+            }
 
             bool reportedFrame = false;
             void ReportFrame() {
@@ -1767,23 +1794,34 @@ namespace krkr::sdl {
                     krkr::launch::Event("first_frame");
                 }
             }
-            // 等上一帧的 GPU 提交完成。覆盖 GPU 纹理内容、替换/释放纹理，或
-            // 松开引擎给的源纹理之前都要先调用；没有在途帧时是空操作。
-            bool RetireGpuFrame() {
-                auto *pending = static_cast<SDL_GPUFence *>(gpuPendingFence);
-                gpuPendingFence = nullptr;
-                if(!pending)
+            bool RetireGpuFrame(unsigned keep = 0) {
+                if(!presentCount)
                     return true;
                 auto *dev = static_cast<SDL_GPUDevice *>(gpuDevice->Handle());
                 if(!dev)
                     return false;
-                const bool done = krkr::frame_stats::Measure(
-                    &krkr::frame_stats::Counters::wait, SDL_WaitForGPUFences,
-                    dev, true, &pending, 1);
-                SDL_ReleaseGPUFence(dev, pending);
-                if(done)
+                while(presentCount) {
+                    auto &slot = pendingPresents[presentHead];
+                    if(SDL_QueryGPUFence(dev, slot.fence)) {
+                        if(auto *stats = frame_stats::current)
+                            ++stats->presentReady;
+                    } else if(presentCount <= keep) {
+                        break;
+                    } else if(!frame_stats::Measure(
+                                  &frame_stats::Counters::presentWait,
+                                  SDL_WaitForGPUFences, dev, true, &slot.fence,
+                                  1) &&
+                              !SDL_WaitForGPUIdle(dev)) {
+                        return false;
+                    }
+                    SDL_ReleaseGPUFence(dev, slot.fence);
+                    slot.fence = nullptr;
+                    slot.source.Reset();
+                    presentHead ^= 1u;
+                    --presentCount;
                     ReportFrame();
-                return done;
+                }
+                return true;
             }
 
             // 引擎交来 CPU 帧（软件合成、或引擎纹理属于另一个 GPU 设备）时，
@@ -1912,7 +1950,7 @@ namespace krkr::sdl {
             }
 
             // 软件呈现路径的叠加层：视频纹理与虚拟光标。GPU 路径见
-            // DrawVideoGpu/DrawCursorGpu；两边的映射都用 MapLayerRect，保证
+            // RecordVideo/RecordCursor；两边的映射都用 MapLayerRect，保证
             // 叠加层与图层在同一 letterbox 比例下对齐。
             void DrawOverlaySoftware(const SDL_Rect &box, float scale) {
                 const SDL_Rect clip{ 0, 0, box.w, box.h };
@@ -1972,9 +2010,9 @@ namespace krkr::sdl {
                 };
             }
 
-            void DrawVideoGpu(void *pass,
-                              const krkr::sdl::gpu::PresentTarget &target,
-                              const SDL_Rect &box, float scale) {
+            template <typename Emit>
+            void RecordVideo(const Emit &emit, const SDL_Rect &box,
+                             float scale) {
                 if(box.w <= 0 || box.h <= 0)
                     return;
                 // 与软件路径一致：裁剪到图层区域，不出界。
@@ -1988,19 +2026,19 @@ namespace krkr::sdl {
                     const auto &bounds = video->bounds;
                     // SDL 纹理默认线性缩放；软件后端的视频纹理没有显式改过
                     // 缩放方式，这里跟随，边界像素才与软件后端一致。
-                    gpuDevice->PresentIntoPass(
-                        pass, video->gpuPicture->GpuHandle(), target,
-                        MapLayerRect(box, scale, bounds.x, bounds.y, bounds.w,
-                                     bounds.h),
-                        clip, krkr::sdl::gpu::PresentFilter::Linear, false);
+                    emit({ video->gpuPicture->GpuHandle(),
+                           MapLayerRect(box, scale, bounds.x, bounds.y,
+                                        bounds.w, bounds.h),
+                           clip, krkr::sdl::gpu::PresentFilter::Linear,
+                           false });
                 }
             }
 
             // 虚拟光标：软件路径用 SDL_RenderLines 画两条白线，这里生成一张
             // 带透明边缘的小纹理再按 alpha 叠加。几何与软件路径一致。
-            void DrawCursorGpu(void *pass,
-                               const krkr::sdl::gpu::PresentTarget &target,
-                               const SDL_Rect &box, float scale) {
+            template <typename Emit>
+            void RecordCursor(const Emit &emit, const SDL_Rect &box,
+                              float scale) {
                 if(!showKeyboardCursor || MouseCursorState != mcsVisible ||
                    box.w <= 0 || box.h <= 0)
                     return;
@@ -2066,11 +2104,49 @@ namespace krkr::sdl {
                 }
                 const krkr::sdl::gpu::PresentRect clip{ box.x, box.y, box.w,
                                                         box.h };
-                gpuDevice->PresentIntoPass(
-                    pass, cursorTexture->GpuHandle(), target,
-                    MapLayerRect(box, scale, float(originX), float(originY),
-                                 float(width), float(height)),
-                    clip, krkr::sdl::gpu::PresentFilter::Nearest, true);
+                emit({ cursorTexture->GpuHandle(),
+                       MapLayerRect(box, scale, float(originX), float(originY),
+                                    float(width), float(height)),
+                       clip, krkr::sdl::gpu::PresentFilter::Nearest, true });
+            }
+
+            static void ReplayPresent(gpu::Device &device,
+                                      SDL_GPURenderPass *pass,
+                                      const gpu::PresentSnapshot &snapshot) {
+                frame_stats::Timer timer(
+                    &frame_stats::Counters::snapshotReplay);
+                snapshot.Replay([&](const gpu::PresentTarget &target,
+                                    const gpu::PresentCommand &draw) {
+                    if(auto *stats = frame_stats::current)
+                        ++stats->presentCommands;
+                    device.PresentIntoPass(pass, draw.texture, target, draw.dst,
+                                           draw.clip, draw.filter, draw.blend);
+                });
+            }
+
+            gpu::PresentSnapshot RecordPresent(gpu::PresentTarget target,
+                                               const SDL_Rect &box, float scale,
+                                               bool mainImage, bool fps, int ww,
+                                               int wh) {
+                frame_stats::Timer timer(&frame_stats::Counters::snapshotBuild);
+                return gpu::PresentSnapshot(target, [&](const auto &emit) {
+                    if(mainImage && gpuSourceTexture) {
+                        const gpu::PresentRect rect{ box.x, box.y, box.w,
+                                                     box.h };
+                        emit({ gpuSourceTexture, rect, rect,
+                               gpu::PresentFilter::Nearest, false });
+                    }
+                    RecordVideo(emit, box, scale);
+                    RecordCursor(emit, box, scale);
+                    // FPS 使用整个窗口的裁剪区，不受图层留边影响。
+                    if(fps)
+                        emit({ gpuFps.texture,
+                               { 0, 0, kFpsOverlayWidth * kFpsOverlayScale,
+                                 kFpsOverlayHeight * kFpsOverlayScale },
+                               { 0, 0, ww, wh },
+                               gpu::PresentFilter::Nearest,
+                               true });
+                });
             }
 
             // GPU 呈现：单个 render pass 完成清屏 + 主画面（letterbox）+
@@ -2082,8 +2158,12 @@ namespace krkr::sdl {
                 auto *dev = static_cast<SDL_GPUDevice *>(gpuDevice->Handle());
                 if(!dev)
                     return false;
-                RetireGpuFrame();
-                SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+                const bool overlap = CanOverlapPresent();
+                if((presentCount == 2 || !overlap) &&
+                   !RetireGpuFrame(overlap ? 1 : 0))
+                    return false;
+                SDL_GPUCommandBuffer *cmd =
+                    frame_stats::AcquireGPUCommandBuffer(dev);
                 if(!cmd)
                     return false;
                 SDL_GPUTexture *target = nullptr;
@@ -2138,40 +2218,23 @@ namespace krkr::sdl {
                 const float scale =
                     std::min(static_cast<float>(ww) / layerWidth,
                              static_cast<float>(wh) / layerHeight);
+                const auto snapshot = RecordPresent(
+                    present, box, scale, true,
+                    drawFps && (fpsOverlayHasContent || uploadedFps), ww, wh);
                 SDL_GPUColorTargetInfo clearInfo{};
                 clearInfo.texture = target;
                 clearInfo.load_op = SDL_GPU_LOADOP_CLEAR;
                 clearInfo.store_op = SDL_GPU_STOREOP_STORE;
                 clearInfo.clear_color = SDL_FColor{ 0.0f, 0.0f, 0.0f, 1.0f };
-                SDL_GPURenderPass *rp =
-                    SDL_BeginGPURenderPass(cmd, &clearInfo, 1, nullptr);
+                SDL_GPURenderPass *rp = frame_stats::BeginGPURenderPass(
+                    cmd, &clearInfo, 1, nullptr);
                 if(!rp) {
                     gpu::SubmitWithPendingUploads(cmd);
                     return false;
                 }
-                if(gpuSourceTexture) {
-                    const krkr::sdl::gpu::PresentRect rect{ box.x, box.y, box.w,
-                                                            box.h };
-                    gpuDevice->PresentIntoPass(
-                        rp, gpuSourceTexture, present, rect, rect,
-                        krkr::sdl::gpu::PresentFilter::Nearest, false);
-                }
-                DrawVideoGpu(rp, present, box, scale);
-                DrawCursorGpu(rp, present, box, scale);
-                if(drawFps && (fpsOverlayHasContent || uploadedFps)) {
-                    // FPS 固定在整个窗口的左上角，不跟随图层 letterbox 裁剪。
-                    const krkr::sdl::gpu::PresentRect dst{
-                        0, 0, kFpsOverlayWidth * kFpsOverlayScale,
-                        kFpsOverlayHeight * kFpsOverlayScale
-                    };
-                    const krkr::sdl::gpu::PresentRect clip{ 0, 0, ww, wh };
-                    gpuDevice->PresentIntoPass(
-                        rp, gpuFps.texture, present, dst, clip,
-                        krkr::sdl::gpu::PresentFilter::Nearest, true);
-                }
+                ReplayPresent(*gpuDevice, rp, snapshot);
                 SDL_EndGPURenderPass(rp);
-                // 拿到 fence 但不当场等：下一帧开始时再回收，既保证资源寿命
-                // 又不会把呈现变成同步阻塞。
+                // 帧首或复用资源前再回收，提交时不等待。
                 SDL_GPUFence *fence =
                     gpu::SubmitAndAcquireFenceWithPendingUploads(cmd);
                 if(!fence)
@@ -2180,7 +2243,15 @@ namespace krkr::sdl {
                     fpsOverlayPending = false;
                     fpsOverlayHasContent = true;
                 }
-                gpuPendingFence = fence;
+                auto &slot = pendingPresents[(presentHead + presentCount) % 2];
+                slot.fence = fence;
+                slot.overlap = overlap;
+                if(overlap)
+                    slot.source.ResetPresent(*lastSource);
+                ++presentCount;
+                if(auto *stats = frame_stats::current)
+                    stats->presentDepth =
+                        std::max(stats->presentDepth, presentCount);
                 dirty = false;
                 return true;
             }
@@ -3074,8 +3145,10 @@ namespace krkr::sdl {
             WindowFrameStats() {
                 static const bool enabled =
                     EnvSwitchEnabled("KRKR2_FRAME_STATS", false);
-                if(enabled)
+                if(enabled) {
+                    krkr::resource_stats::enabled = true;
                     frame_stats::current = &sample.emplace();
+                }
             }
             ~WindowFrameStats() { frame_stats::current = previous; }
 
@@ -3193,8 +3266,7 @@ namespace krkr::sdl {
             session->nextFrame =
                 std::max(frame, session->nextFrame) + session->frameInterval;
 #endif
-            // 引擎绘制前先等上一帧的呈现提交完成：这样引擎可以原位写回
-            // 纹理（宿主只持呈现引用，不抬 IsIndependent 的引用计数）。
+            // 按窗口回收呈现引用，避免重复提交时超出在途上限。
             for(const auto &window : windows)
                 window->RetirePresent();
             // 截帧模式下时间由宿主步进，与 headless 口径一致：一帧等于一格

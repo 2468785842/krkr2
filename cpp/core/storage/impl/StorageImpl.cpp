@@ -8,6 +8,7 @@
 //---------------------------------------------------------------------------
 // Universal Storage System
 //---------------------------------------------------------------------------
+#include "../common/ResourceDiagnostics.h"
 #include "TVPPlatform.h"
 #include "tjsCommHead.h"
 
@@ -458,6 +459,7 @@ tjs_uint64 tTVPLocalFileStream::Seek(tjs_int64 offset, tjs_int whence) {
 
 //---------------------------------------------------------------------------
 tjs_uint tTVPLocalFileStream::Read(void *buffer, tjs_uint read_size) {
+    krkr::resource_stats::Timer timer(krkr::resource_stats::readNs);
     if(MemBuffer) {
         return MemBuffer->Read(buffer, read_size);
     }

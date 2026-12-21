@@ -69,6 +69,20 @@
 
 这些操作继续在主线程上执行；这里没有新增跨线程上传队列。
 
+## 渲染命令快照
+
+当前快照在 GPU 所属线程内同步消费。它固定两类绘制参数，未覆盖完整帧的所有算子。
+
+- `cpp/core/host/sdl3/SdlHost.cpp` 的 `RecordPresent` 在开始呈现通道前确定主画面、视频、
+  虚拟光标、FPS 的顺序。离屏截图只复用其中的视频和光标叠加。`PresentSnapshot.h` 按值存储
+  目标格式、纹理句柄、目标矩形、裁剪、采样和混合方式，前四条使用内联存储。回放不访问窗口或图层。
+- `cpp/core/visual/backend/sdlgpu/SdlGpu.cpp` 的矩形混合按值捕获源范围、翻转、混合参数、
+  模板引用和采样绑定。实例化路径先把源区域复制到图集，结束复制通道后用 `BlendCommands`
+  固定整批参数，再由 `ReplayBlend` 编码。
+
+快照借用 GPU 句柄，不持有脚本对象。纹理内容、设备的模板附件、管线和图集仍依赖原有的提交顺序
+和资源寿命。不能跨帧缓存或直接交给其他线程。计时见[逐帧统计](../guides/game-testing.md#gpu-命令与传输)。
+
 ## 渲染器注册与启动
 
 - 唯一后端工厂是 `hardware`：`cpp/core/visual/backend/sdlgpu/SdlGpuRenderManager.cpp` 的
@@ -143,9 +157,11 @@
   选开 `KRKR2_GPU_PRESENT` 的默认路径（macOS 固定 `gpuMode=true`；SDL_GPU 呈现初始化失败会直接
   exit 1，不会落到这里）：此时取 `GetSoftwarePresentationFrame()`（按需下载）交 SDL_Renderer，
   该路径会计入 `presentUploads`（macOS 的 GPU 呈现路径为 0）。
-- 每帧提交用 `SDL_SubmitGPUCommandBufferAndAcquireFence` 取 fence 但不当场等待，下一帧开头由
-  `RetireGpuFrame()` 回收；覆盖或释放纹理、放开引擎源纹理之前必须先等它完成。窗口销毁按
-  「等上一帧 fence → 释放本窗口纹理 → `SDL_ReleaseWindowFromGPUDevice` 解绑窗口」顺序回收；
+- 每帧提交用 `SDL_SubmitGPUCommandBufferAndAcquireFence` 取 fence 但不当场等待，帧首由
+  `RetireGpuFrame()` 查询完成状态。默认等上一帧完成再更新。实验开关
+  [双帧呈现](../guides/game-testing.md#双帧呈现)允许同设备 HybridTexture 依提交顺序复用，
+  每个在途槽各持一个呈现引用，完成后按提交顺序释放，不改变引擎写时复制判断。
+  窗口销毁按「排空在途 fence → 释放本窗口纹理 → `SDL_ReleaseWindowFromGPUDevice` 解绑窗口」顺序回收；
   设备本身归全进程所有，不在关窗时销毁。
 - 自证与诊断：第一次拿到 swapchain 时记一行
   `sdlgpu present: swapchain format=<枚举> size=WxH`；窗口创建记
@@ -332,7 +348,7 @@ D24S8。macOS M3 上模板自检通过；其他平台需复跑。
   `FlushReadbackBatch`/`QueueHybridReadback`/`CommitBatchedReadback` 与
   `readbackBatches`/`readbackBatchRects`/`readbackBatchFences` 计数都已移除。
 - **供给上传批**（保留）：`HybridTexture::Update` 的增量供给（解码输出、插件位图、字形图集）入队到
-  线程本地 staging，一个 transfer buffer + 一次提交（`FlushPendingUploads`，
+  线程本地 staging，每批使用一个 transfer buffer（`DrainPendingUploads`，
   `supplyUploadBatches/Items/KB/MaxItems`）；顺序保持"上传先于使用它的绘制"。默认场景平均批量≈1
   （最大的首传尚未批量）。上传批失败后 `Texture::GpuUploadValid()` 为假，下一次 `EnsureGpu` 会整层
   重传（t23/F5 有失败注入单测，13 assertions），不会误用陈旧 GPU 内容。
@@ -346,10 +362,12 @@ D24S8。macOS M3 上模板自检通过；其他平台需复跑。
   这些改动减少 CPU 复制与常驻分配，传输计数仍按实际 GPU 上传、读回的矩形面积统计。
 - **帧内绘制合批**：`cpp/core/host/app/HostFrame.cpp` 在 `Application->Run()` 外建立
   `DrawBatchScope`。`SdlGpu.cpp` 在同一线程、同一设备上按原顺序将连续的填充、矩形复制和无模板
-  双采样混合录入同一个命令缓冲，每批最多 32 次操作。同一目标上的连续无模板填充和着色器矩形复制
+  双采样混合、`ColorMap` 录入同一个命令缓冲，每批最多 32 次操作。同一目标上的连续无模板填充和着色器矩形复制
   可沿用同一个 render pass，每次重新设置视口、裁剪和绘制参数。全屏清除另起通道，后续绘制可沿用。
   切换目标、原样拷贝、快照、模板操作、目标销毁或提交批次时结束通道。
-  换设备、供给上传批实际提交、其它独立提交（含读回、呈现）、设备重置及最外层作用域退出时
+  如果下一笔绘制前有供给上传且同设备已有绘制批，先结束颜色通道，再按顺序追加 copy pass。
+  每个绘制批最多记录 64 块上传，超出剩余容量时先提交绘制再单独上传。纹理销毁会撤销其提交回调，
+  已编码的资源由 SDL 跟踪。显式刷新、换设备、独立上传、其它独立提交（含读回、呈现）、设备重置及最外层作用域退出时
   提交已完成的批次。帧外调用仍立即提交。延迟提交失败会记录 SDL 错误，先前已返回的绘制调用
   无法同步报告该失败。
 - **绘制管线缓存**：设备按灰度目标、混合开关与 alpha 写入缓存填充管线，按混合模式与 alpha
@@ -369,11 +387,25 @@ D24S8。macOS M3 上模板自检通过；其他平台需复跑。
   释放；淘汰条目或设备重置前先提交已引用旧缓冲的绘制。
 - **Area 权重缓存**：`Device::GetAreaWeight` 按轴各保留 8 张不可变纹理，键为源长度、目标长度和
   两轴共同决定的整数倍模式。裁剪原点由着色器处理。命中跳过 CPU 建表与上传，未命中在上传成功后
-  轮换替换，由 SDL 延迟回收旧纹理。换表无需等待全设备空闲。中间浮点暂存纹理扩容仍会等待。
+  轮换替换，由 SDL 延迟回收旧纹理。换表无需等待全设备空闲。
+- **Area 中间纹理**：`Device::AreaScratchHandle` 按目标宽、源高复用 RGBA32F 容量。
+  不足的轴取需求值与旧容量的 9/8（向下取整）中较大者，足够的轴保留原容量。
+  若新面积超过请求面积两倍，改按实际尺寸分配。预留容量分配失败时也按实际尺寸重试。
+  两次都失败则保留原缓存并报错。成功后将旧纹理交给 `SDL_ReleaseGPUTexture` 延迟销毁，
+  扩容不等设备空闲。`ResampleArea` 每次调用内提交两趟命令，水平趟的视口和裁剪保持实际尺寸，
+  垂直趟按纹理容量归一化有效像素中心，见 `shaders/gpu_area.frag`。
 - **CPU 镜像按需释放**：`dropCpuPixels=true` 默认（`KRKR2_GPU_DROP_CPU` 已作废）；GPU 落笔后
-  **所有尺寸**的镜像都释放（1MB 阈值已删除），CPU 读时按需下载/按矩形重建（`[gpu-mirror]
+  普通独占纹理不分尺寸释放镜像，CPU 读时按需下载/按矩形重建（`[gpu-mirror]
   dropped/rebuilt`，`KRKR2_GPU_STATS=1` 时打印）。镜像不是权威，只是读缓存；`Update` 供给路径
   仍按矩形（整层或局部）写入并走供给上传批，不整层重传。
+- **整层清屏后的读像素**：`HybridTexture::FillWhole` 成功后保留清屏值。写入区间外的
+  `GetPoint` 查询界内坐标时直接返回该值（Gray 取低字节），无需分配 CPU 镜像或提交下载。
+  `SyncRects` 按行恢复 Gray 或 RGBA 请求范围，保留行尾填充。CPU 和 GPU 标脏或 `Update` 使值失效，
+  后续读取仍走脏矩形同步，不推测局部绘制的结果。实际 GPU 清屏命令和提交顺序不变。
+- **字形图集页**：`cpp/core/visual/font/GlyphAtlas.cpp` 的 Gray 与 RGBA 页工厂传入
+  `RENDER_CREATE_TEXTURE_FLAG_KEEP_CPU`。SDL_GPU 保留图集页的 CPU 像素，让增量供给和
+  重排复用本地数据，避免上传后下次 `Update` 又下载整页。每个存活页多保留一份像素，
+  逻辑大小为页面积乘每像素 1 或 4 字节，实际分配还包含行对齐。页预算仍按单份逻辑字节计算。
 - **无头延迟下载**（t2）：`HeadlessHost.cpp` 在交帧时只冻结 GPU 快照并递增 `frame.serial`，请求帧
   状态/哈希/截图时才 `DownloadFrame()`；两次观察之间合并（coalesced），观察粒度不改变
   `(serial, hash)` 序列。`presentUploads` 只统计窗口软件帧上传（GPU 呈现路径为 0）。
@@ -405,7 +437,7 @@ D24S8。macOS M3 上模板自检通过；其他平台需复跑。
 | `presentUploads` | 窗口软件帧上传次数（GPU 呈现路径应为 0） |
 | `fenceWaits` / `cpuSyncRequests` / `fallbackSyncRequests` | fence 等待、CPU 同步请求、回退上下文内同步（后者已无回退上下文，应为 0） |
 | `wholeUploadOrigins` | 整层上传来源：`firstuse`/`cpuauthority`/`snapshot`/`draw`/`rendertarget`，各记 次数/字节 |
-| `supplyUploadBatches` / `supplyUploadItems` / `supplyUploadKB` / `supplyUploadMaxItems` | 资源供给上传批的提交数、块数、字节与单批最大块数 |
+| `supplyUploadBatches` / `supplyUploadItems` / `supplyUploadKB` / `supplyUploadMaxItems` | 资源供给上传批数（含并入绘制的批次）、块数、字节与单批最大块数 |
 | `families` | 8 族 + `unknown` 桶的三类指标：`族:fallbackHits,substitutionReadbacks,substitutionReadbackBytes,cpuMutationReuploads,cpuMutationReuploadBytes` |
 
 **口径**：整层上传次数 = `uploads − rectUploads`，整层回读次数 = `readbacks − rectReadbacks`；
@@ -584,9 +616,20 @@ GPU 合成"；唯一 GPU 管理器恒为 true；`IsSoftware()` 也恒为 true（
 [macOS SDL_GPU 稳定化过程记录（archived）](../../.agents/notes/archived/architecture/2026-12-09-macos-gpu-stability.log.md)。
 
 `BlendWithDst`、`BlendWithOverRect` 与 `FillWithDstBlend` 在无模板时把目标区域快照的 GPU copy pass
-和随后双采样混合的 render pass 编进同一个 command buffer，帧内可继续追加后续操作；排队的供给上传先独立落盘，
-保证快照拷贝看到最新的目标内容。模板激活的路径仍分开提交（临时模板管线要等提交后才能释放）。
-合批只减少命令缓冲提交，`snapshots` 次数与拷贝字节不变，快照纹理池和着色器结果也不变。
+和随后双采样混合的 render pass 编进同一个 command buffer，帧内可继续追加后续操作；排队的供给上传先编码。
+`ColorMap` 逐笔复制目标再绘制，重叠字形能读取上一笔的结果。模板激活的路径仍分开提交（临时模板管线要等提交后才能释放）。
+普通合批只减少提交。`BlendWithDst` 还可在批内共享目标快照与颜色通道，减少复制和通道切换。
+首笔须从 RGBA 目标左上角开始，覆盖整宽或整高，且只写局部。为控制预取成本，
+整目标快照上限为 384 KiB，面积最多为首笔的 32 倍。若后续没有可融合的操作，实际复制量会增加。
+
+共享限同目标、无模板、无独立 `over`、非自采样、无翻转的 1:1 混合。每笔检查与当前通道内
+所有已写矩形是否相交。相交、其他绘制、上传、换目标或结束批次都会中断复用。
+`Blend2Draw` 对共享快照使用目标绝对坐标，等量平移源采样原点，仍为每笔保留独立的源区域。
+同批开头使用相同混合参数、源在 RGBA 纹理范围内的连续矩形，与快照共用复制通道，
+按目标坐标复制到设备临时图集。通道关闭时 `gpu_blend_instances.vert` 以每实例六个顶点绘制
+最多 32 个矩形，片元仍用 `gpu_blend2.frag`。参数变化或源不兼容时先绘制已收集实例，
+剩余矩形走逐笔路径。图集参与临时纹理空闲回收。图集每次重新复制，减少绘制次数可能增加复制成本。
+
 当 `BlendWithDst`（无 `over`、无 alpha 阈值丢弃）或 `FillWithDstBlend` 覆盖**整个** RGBA 目标且无模板时，
 改为渲染到同尺寸 ping-pong spare（按精确尺寸保留最多 4 个），绘制入批成功（帧外则提交成功）后交换两张纹理的 GPU 句柄：
 `dst` 保留原逻辑尺寸/CPU 镜像状态，spare 持有旧目标供下一次整目标重写复用。这样省掉一次整目标快照

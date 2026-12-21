@@ -187,3 +187,7 @@ if(TARGET krkr2)
             --output-dir ${CMAKE_BINARY_DIR}/text-clip-alpha)
     set_tests_properties(text-clip-alpha-runtime PROPERTIES TIMEOUT 120 LABELS "integration;visual")
 endif()
+
+krkr2_add_catch2_tests(preload_budget_tests
+    SOURCES preload_budget_test.cpp image_load_policy_test.cpp
+    INCLUDES ${CMAKE_SOURCE_DIR}/cpp/core/visual/loader)

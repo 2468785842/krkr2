@@ -18,7 +18,9 @@
 #include "tvpgl.h"
 #include "EnvSwitch.h"
 #include "CpuTexture2D.h"
+#include "FrameDiagnostics.h"
 #include "SdlGpu.h"
+#include "PresentSnapshot.h"
 #include "SdlGpuRenderManager.h"
 #include "tjs2/tjsString.h"
 #include "golden.h"
@@ -105,6 +107,14 @@ namespace {
             if(ok)
                 SDL_QuitSubSystem(SDL_INIT_VIDEO);
         }
+    };
+
+    struct FrameSample {
+        krkr::frame_stats::Counters counters;
+        krkr::frame_stats::Counters *previous = krkr::frame_stats::current;
+
+        FrameSample() { krkr::frame_stats::current = &counters; }
+        ~FrameSample() { krkr::frame_stats::current = previous; }
     };
 
     // 算子用例共用的设备夹具：无着色器二进制或无视频子系统时给出 SKIP 原因。
@@ -206,6 +216,8 @@ TEST_CASE("SDL_GPU texture round-trips through upload, sampling and readback") {
         }
     }
 
+    FrameSample frame;
+    const auto &sample = frame.counters;
     Texture texture(device, width, height, source.data(), width * 4, true);
     // CPU 镜像与构造参数一致。
     REQUIRE(texture.GetWidth() == width);
@@ -217,6 +229,20 @@ TEST_CASE("SDL_GPU texture round-trips through upload, sampling and readback") {
     std::vector<uint8_t> pixels;
     REQUIRE(device.RenderTexture(texture, pixels));
     REQUIRE(pixels.size() == source.size());
+    CHECK(sample.gpu.renderPasses == 1);
+    CHECK(sample.gpu.draws == 1);
+    CHECK(sample.gpu.copyPasses == 2);
+    CHECK(sample.gpu.uploadBytes == source.size());
+    CHECK(sample.gpu.readbackBytes == source.size());
+    CHECK(sample.gpu.vertexBytes == 0);
+    CHECK(sample.gpu.fenceSubmits == 1);
+    CHECK(sample.readbackWait.calls == 1);
+    CHECK(sample.areaResizeWait.calls == 0);
+    CHECK(sample.gpu.copyBytes == 0);
+    Texture smaller(device, width / 2, height, nullptr, 0, true);
+    REQUIRE(device.CopyOverlap(smaller, texture));
+    CHECK(sample.gpu.copyBytes == source.size() / 2);
+    CHECK(sample.gpu.copyPasses == 3);
     // 全屏三角形 + 最近邻采样 + 同尺寸目标：应逐像素一致。
     REQUIRE(std::memcmp(pixels.data(), source.data(), source.size()) == 0);
 }
@@ -1630,6 +1656,90 @@ TEST_CASE("AlphaBlend_d applies the method opacity to the source alpha once") {
     REQUIRE(packPixel(out255) == 0xD026415Cu); // B=92 G=65 R=38 A=208
 }
 
+TEST_CASE("Disjoint blends share one snapshot and pass until a dependency") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 非均匀目标、不同源及非零源偏移，覆盖两个采样坐标系。
+    std::vector<uint8_t> pixels(8 * 2 * 4);
+    for(size_t i = 0; i < pixels.size(); ++i)
+        pixels[i] = static_cast<uint8_t>(i * 17 + 31);
+    LocalTexture a(8, 2, pixels), b(8, 2, pixels);
+    LocalTexture c(8, 2, std::vector<uint8_t>(64, 170));
+    HybridTexture ref(f.Device, &a), dst(f.Device, &b), src(f.Device, &c);
+    LocalTexture otherPixels(8, 2, pixels);
+    HybridTexture other(f.Device, &otherPixels);
+    REQUIRE(ref.EnsureGpu());
+    REQUIRE(dst.EnsureGpu());
+    REQUIRE(src.EnsureGpu());
+    REQUIRE(other.EnsureGpu());
+
+    enum class End { Disjoint, Overlap, Flip, Fill, Upload, Opacity };
+    End end = End::Disjoint;
+    SECTION("separate rectangles use the same pass") {}
+    SECTION("overlap with the first rectangle needs a new snapshot") {
+        end = End::Overlap;
+    }
+    SECTION("flipped source uses the original sampling path") {
+        end = End::Flip;
+    }
+    SECTION("an intervening fill invalidates the shared snapshot") {
+        end = End::Fill;
+    }
+    SECTION("opacity change ends the instance group") { end = End::Opacity; }
+    SECTION("an intervening upload closes the pass") { end = End::Upload; }
+    auto paint = [&](Texture &target) {
+        auto blend = [&](Texture &source, BlendRegion r) {
+            REQUIRE(f.Device.BlendWithDst(
+                target, source, DstBlendOp::AlphaBlendD,
+                end == End::Opacity && r.y ? 128 : 201, 0, nullptr, r));
+        };
+        blend(*src.Gpu(), { 0, 0, 2, 2 });
+        blend(*other.Gpu(), { 5, 0, 2, 2, 1, 0 });
+        if(end == End::Fill)
+            REQUIRE(f.Device.FillRect(target, 2, 1, 2, 1, 0xff112233, true));
+        if(end == End::Upload) {
+            const uint8_t value[4] = { 22, 33, 44, 55 };
+            REQUIRE(other.Gpu()->QueueSupplyUploadRect(tTVPRect(3, 1, 4, 2),
+                                                       value, 4));
+        }
+        BlendRegion r{ end == End::Overlap ? 1 : 2, 1, 2, 1, 3, 1 };
+        r.flipX = end == End::Flip;
+        blend(*other.Gpu(), r);
+    };
+    paint(*ref.Gpu());
+    ref.MarkGpuModified();
+    REQUIRE(ref.SyncToSoftware());
+    {
+        FrameSample sample;
+        {
+            DrawBatchScope batch;
+            paint(*dst.Gpu());
+        }
+        const auto &gpu = sample.counters.gpu;
+        REQUIRE(gpu.instancedDraws == 1);
+        REQUIRE(sample.counters.blendInstances == gpu.instances);
+        REQUIRE(sample.counters.blendReplay.calls ==
+                (end == End::Disjoint ? 1 : 2));
+        REQUIRE(gpu.instances == (end == End::Disjoint ? 3 : 2));
+        REQUIRE(gpu.draws ==
+                (end == End::Disjoint ? 1 : (end == End::Fill ? 3 : 2)));
+        REQUIRE(gpu.renderPasses ==
+                (end == End::Disjoint ? 1 : (end == End::Fill ? 3 : 2)));
+        REQUIRE(gpu.copyPasses ==
+                ((end == End::Disjoint || end == End::Opacity)
+                     ? 1
+                     : (end == End::Upload ? 3 : 2)));
+    }
+    dst.MarkGpuModified();
+    REQUIRE(dst.SyncToSoftware());
+    for(unsigned y = 0; y < 2; ++y)
+        REQUIRE(std::memcmp(dst.GetScanLineForRead(y),
+                            ref.GetScanLineForRead(y), 32) == 0);
+}
+
 TEST_CASE("BlendWithDst draws a sub-rect region from a smaller source") {
     using namespace krkr::sdl::gpu;
     GpuFixture f;
@@ -2060,6 +2170,79 @@ TEST_CASE("resident lookup tables match the software tables value for value") {
             }
         }
     }
+}
+
+TEST_CASE("ColorMap batches interleaved mask uploads and overlapping draws") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    const uint8_t dst[4] = { 200, 150, 100, 128 };
+    const auto op = ColorMapOp::ApplyColorMap;
+    constexpr uint32_t color = 0xFF4080C8u;
+    const auto first = colorMapPixel(f.Device, op, dst, 160, color, 255);
+    const auto expected =
+        colorMapPixel(f.Device, op, first.data(), 91, color, 255);
+    LocalTexture softDst(1, 1, std::vector<uint8_t>(dst, dst + 4));
+    LocalTexture softMask(1, 1, std::vector<uint8_t>{ 160 },
+                          TVPTextureFormat::Gray);
+    HybridTexture d(f.Device, &softDst);
+    HybridTexture m(f.Device, &softMask);
+    REQUIRE(d.EnsureGpu());
+    REQUIRE(m.EnsureGpu());
+    BlendRegion region;
+    region.w = region.h = 1;
+    const int uploads = m.Gpu()->UploadCount();
+    FrameSample frame;
+    {
+        DrawBatchScope batch;
+        REQUIRE(f.Device.ColorMap(*d.Gpu(), *m.Gpu(), op, color, 255, region));
+        const uint8_t next = 91;
+        REQUIRE(m.Gpu()->QueueSupplyUploadRect(tTVPRect(0, 0, 1, 1), &next, 1));
+        REQUIRE(f.Device.ColorMap(*d.Gpu(), *m.Gpu(), op, color, 255, region));
+        REQUIRE(frame.counters.submit.calls == 0);
+    }
+    REQUIRE(frame.counters.commandAcquire.calls == 1);
+    REQUIRE(frame.counters.submit.calls == 1);
+    REQUIRE(m.Gpu()->UploadCount() == uploads + 1);
+    d.MarkGpuModified();
+    REQUIRE(d.SyncToSoftware());
+    const auto *row = static_cast<const uint8_t *>(d.GetScanLineForRead(0));
+    REQUIRE(std::vector<uint8_t>(row, row + 4) == expected);
+}
+
+TEST_CASE(
+    "A failed mask upload stays invalid after an earlier draw batch commits") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    LocalTexture softDst(1, 1, std::vector<uint8_t>(4, 255));
+    LocalTexture softMask(1, 1, std::vector<uint8_t>{ 160 },
+                          TVPTextureFormat::Gray);
+    HybridTexture d(f.Device, &softDst);
+    HybridTexture m(f.Device, &softMask);
+    REQUIRE(d.EnsureGpu());
+    REQUIRE(m.EnsureGpu());
+    BlendRegion region;
+    region.w = region.h = 1;
+    {
+        DrawBatchScope batch;
+        for(int i = 0; i < 3; ++i) {
+            const uint8_t mask = 90 + i;
+            if(i > 0)
+                REQUIRE(m.Gpu()->QueueSupplyUploadRect(tTVPRect(0, 0, 1, 1),
+                                                       &mask, 1));
+            if(i == 2)
+                SetTestFailNextSupplyUpload(true);
+            const bool drawn =
+                f.Device.ColorMap(*d.Gpu(), *m.Gpu(), ColorMapOp::ApplyColorMap,
+                                  0xFF4080C8u, 255, region);
+            REQUIRE(drawn == (i != 2));
+        }
+    }
+    REQUIRE_FALSE(m.Gpu()->GpuUploadValid());
 }
 
 TEST_CASE("ApplyColorMap composites an 8bit coverage mask like software") {
@@ -4336,6 +4519,35 @@ TEST_CASE("area resampling matches krkr::imageops::Resize(Area)") {
     }
 }
 
+TEST_CASE("Area scratch retains each axis and bounds oversized replacements") {
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    FrameSample frame;
+    const auto &gpu = frame.counters.gpu;
+    auto resize = [&](int width, int height) {
+        const AreaCase c{ "scratch", width * 2, height, 0,         0,
+                          width * 2, height,    width,  height / 2 };
+        REQUIRE(areaResampleMaxDelta(f.Device, c) == 0);
+    };
+    resize(32, 32);
+    resize(33, 24); // 扩宽到 36，保留 32 行
+    resize(36, 32);
+    CHECK(gpu.areaAllocs == 2);
+    resize(24, 34); // 扩高到 36，保留 36 列
+    resize(36, 36);
+    CHECK(gpu.areaAllocs == 3);
+    CHECK(gpu.areaAllocBytes == 16u * (32 * 32 + 36 * 32 + 36 * 36));
+
+    const auto before = gpu.areaAllocBytes;
+    resize(64, 2);
+    resize(2, 64);
+    CHECK(gpu.areaAllocBytes - before == 16u * (64 * 2 + 2 * 64));
+    CHECK(frame.counters.areaResizeWait.calls == 0);
+    CHECK(frame.counters.wait.calls == 0);
+}
+
 TEST_CASE("area weights reuse cropped axes but distinguish rounding modes") {
     using namespace krkr::sdl::gpu;
     GpuFixture f;
@@ -5811,11 +6023,11 @@ TEST_CASE("Gray bitmaps are GPU-resident and fill through the R8 path") {
 
 // ---------------------------------------------------------------------------
 // t20：默认配置下 GPU 是唯一像素权威——大纹理的 CPU 镜像在 GPU 落笔后被
-// 释放；CPU 读像素时按需物化（下载，**不**产生新的上传）；再画一笔也不
+// 释放；CPU 读像素时按需物化（纯色本地恢复，其他内容下载）；再画一笔也不
 // 会因为镜像存在而回传。
 // ---------------------------------------------------------------------------
-TEST_CASE("GPU authority drops CPU mirrors for all sizes by default, rebuild "
-          "is a download") {
+TEST_CASE("GPU authority drops CPU mirrors for all sizes by default, clear "
+          "rebuild avoids downloads") {
     using namespace krkr::sdl::gpu;
     ManagerFixture f;
     if(!f.Ready())
@@ -5841,14 +6053,14 @@ TEST_CASE("GPU authority drops CPU mirrors for all sizes by default, rebuild "
     // GPU 落笔后镜像被释放（默认行为，不再需要 KRKR2_GPU_DROP_CPU）。
     CHECK(hybrid->CpuMirrorDropped());
 
-    // CPU 读像素：按需物化 = 一次回读；上传次数不变（重建不产生上传）。
+    // 纯色可在本地重建，上传和回读次数均不变。
     const void *row = tex->GetScanLineForRead(0);
     REQUIRE(row != nullptr);
     const auto afterRead = SnapshotTransferStats();
     CHECK_FALSE(hybrid->CpuMirrorDropped());
     CHECK(afterRead.uploads == afterFill.uploads);
     CHECK(afterRead.uploadBytes == afterFill.uploadBytes);
-    CHECK(afterRead.readbacks == afterFill.readbacks + 1);
+    CHECK(afterRead.readbacks == afterFill.readbacks);
     CHECK(pixelAt(std::vector<uint8_t>(static_cast<const uint8_t *>(row),
                                        static_cast<const uint8_t *>(row) + 4),
                   0) == 0xFF112233u);
@@ -5878,7 +6090,7 @@ TEST_CASE("GPU authority drops CPU mirrors for all sizes by default, rebuild "
     const auto afterSmallRead = SnapshotTransferStats();
     CHECK_FALSE(smallHybrid->CpuMirrorDropped());
     CHECK(afterSmallRead.uploads == beforeSmallRead.uploads);
-    CHECK(afterSmallRead.readbacks == beforeSmallRead.readbacks + 1);
+    CHECK(afterSmallRead.readbacks == beforeSmallRead.readbacks);
     CHECK(pixelAt(
               std::vector<uint8_t>(static_cast<const uint8_t *>(smallRow),
                                    static_cast<const uint8_t *>(smallRow) + 4),
@@ -8221,4 +8433,42 @@ TEST_CASE("idle scratch textures are reclaimed after the idle window") {
     CHECK(SnapshotTransferStats().scratchReaps > start.scratchReaps);
     CHECK_FALSE(f.Device.HasSnapshotScratch());
     CHECK_FALSE(f.Device.HasAreaScratch());
+}
+
+TEST_CASE(
+    "Present snapshot freezes target, geometry and ordered overlay state") {
+    using namespace krkr::sdl::gpu;
+    int handles[8]{};
+    PresentTarget output{ handles, 42 };
+    PresentRect clip{ 1, 2, 3, 4 };
+    const PresentSnapshot snapshot(output, [&](const auto &emit) {
+        for(int i = 1; i < 8; ++i)
+            emit({ handles + i,
+                   { i, 0, 10, 20 },
+                   clip,
+                   i == 2 ? PresentFilter::Linear : PresentFilter::Nearest,
+                   i > 2 });
+    });
+    output = {};
+    clip = {};
+    for(int pass = 0; pass < 2; ++pass) {
+        int n = 0;
+        snapshot.Replay([&](const PresentTarget &target,
+                            const PresentCommand &draw) {
+            ++n;
+            CHECK(target.texture == &handles[0]);
+            CHECK(target.format == 42);
+            CHECK(draw.texture == &handles[n]);
+            CHECK(draw.dst.x == n);
+            CHECK(draw.clip.w == 3);
+            CHECK(draw.filter ==
+                  (n == 2 ? PresentFilter::Linear : PresentFilter::Nearest));
+            CHECK(draw.blend == (n > 2));
+        });
+        CHECK(n == 7);
+    }
+    const PresentSnapshot empty(output, [](const auto &) {});
+    empty.Replay([](const auto &, const auto &) {
+        FAIL("empty snapshot emitted a draw");
+    });
 }

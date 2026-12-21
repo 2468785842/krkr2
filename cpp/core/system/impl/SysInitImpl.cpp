@@ -32,6 +32,7 @@
 
 #include "BinaryStream.h"
 #include "Application.h"
+#include "GraphicsLoadThread.h"
 #include "MsgIntf.h"
 #include "ApplicationSpecialPath.h"
 #include "TickCount.h"
@@ -361,6 +362,8 @@ void TVPAfterSystemInit() {
 
 //---------------------------------------------------------------------------
 void TVPBeforeSystemUninit() {
+    if(Application && Application->GetAsyncImageLoader())
+        Application->GetAsyncImageLoader()->Shutdown();
     // TVPDumpHWException(); // dump cached hw exceptoin
 }
 

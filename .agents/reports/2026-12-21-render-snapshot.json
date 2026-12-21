@@ -1,0 +1,207 @@
+{
+  "date": "2026-12-21",
+  "source_commit": "2851fd4182c085139520f669a187dc848aded4e0",
+  "reference_commit": "2851fd4182c085139520f669a187dc848aded4e0",
+  "state": "dirty working tree",
+  "environment": {
+    "os": "macOS 26.5.1 arm64",
+    "cpu": "Apple M3",
+    "compiler": "Apple clang 17.0.0",
+    "cmake": "4.1.1",
+    "build": "Release, full, ENABLE_TESTS=ON, KRKR2_ENABLE_UI_TEST_DRIVER=OFF, SDL_GPU Metal, window + headless"
+  },
+  "scope": "第五轮。第四轮工作树基线，新增窗口与矩形混合命令快照后在同机复测。P95 取最近秩，包含启动。",
+  "commands": [
+    "cmake --build out/macos/release -j 8",
+    "ctest --test-dir out/macos/release -N",
+    "ctest --test-dir out/macos/release --output-on-failure --no-tests=error -j 6",
+    "KRKR2_GPU_DOUBLE_PRESENT=1 ctest --test-dir out/macos/release --output-on-failure --no-tests=error -j 6",
+    "python3 tests/smoke/repros/gpu_present.py --engine <engine> --stress",
+    "python3 tests/smoke/repros/video_overlay_repro.py --engine <engine> --output-dir out/video-overlay",
+    "KRKR2_FRAME_STATS=1 <engine> --game <gpu_present.py --stress 生成的 1080p scene 目录> --frames=100",
+    "KRKR2_FRAME_STATS=1 python3 tests/smoke/core/run_game.py <game-id> --fresh --source <GAME_ROOT> --engine <engine> --output-dir <output-dir>"
+  ],
+  "results": {
+    "ctest_default": 553,
+    "ctest_double": 553,
+    "matching_checkpoints": 24,
+    "window_equal_frames": [
+      31,
+      96
+    ],
+    "video_max_delta": 0,
+    "headless_base": {
+      "frames": 1400,
+      "over_50ms": 4,
+      "frame_total_us": {
+        "sum": 5507766.0,
+        "p95": 6875.0
+      },
+      "command_acquire_us": {
+        "sum": 2249596.0,
+        "p95": 5758.0
+      },
+      "present_wait_us": {
+        "sum": 0.0,
+        "p95": 0.0
+      },
+      "gpu_draws": {
+        "sum": 40220.0,
+        "p95": 95.0
+      }
+    },
+    "window_base": {
+      "frames": 100,
+      "over_50ms": 0,
+      "frame_total_us": {
+        "sum": 2308531.0,
+        "p95": 23192.0
+      },
+      "command_acquire_us": {
+        "sum": 715.0,
+        "p95": 12.0
+      },
+      "present_wait_us": {
+        "sum": 526344.0,
+        "p95": 6105.0
+      },
+      "gpu_draws": {
+        "sum": 8300.0,
+        "p95": 83.0
+      }
+    },
+    "headless_final": {
+      "frames": 1400,
+      "over_50ms": 4,
+      "frame_total_us": {
+        "sum": 5528494.0,
+        "p95": 7034.0
+      },
+      "command_acquire_us": {
+        "sum": 2200088.0,
+        "p95": 5718.0
+      },
+      "present_wait_us": {
+        "sum": 0.0,
+        "p95": 0.0
+      },
+      "gpu_draws": {
+        "sum": 40220.0,
+        "p95": 95.0
+      },
+      "present_commands": {
+        "sum": 0.0,
+        "p95": 0.0
+      },
+      "snapshot_build_us": {
+        "sum": 0.0,
+        "p95": 0.0
+      },
+      "snapshot_replay_us": {
+        "sum": 0.0,
+        "p95": 0.0
+      },
+      "blend_commands": {
+        "sum": 24628.0,
+        "p95": 63.0
+      },
+      "blend_instances": {
+        "sum": 703.0,
+        "p95": 0.0
+      },
+      "blend_replay_us": {
+        "sum": 149872.512,
+        "p95": 378.208
+      }
+    },
+    "window_final": {
+      "frames": 100,
+      "over_50ms": 0,
+      "frame_total_us": {
+        "sum": 2287557.0,
+        "p95": 23136.0
+      },
+      "command_acquire_us": {
+        "sum": 721.0,
+        "p95": 12.0
+      },
+      "present_wait_us": {
+        "sum": 517210.0,
+        "p95": 5920.0
+      },
+      "gpu_draws": {
+        "sum": 8300.0,
+        "p95": 83.0
+      },
+      "present_commands": {
+        "sum": 100.0,
+        "p95": 1.0
+      },
+      "snapshot_build_us": {
+        "sum": 6.537,
+        "p95": 0.166
+      },
+      "snapshot_replay_us": {
+        "sum": 344.294,
+        "p95": 3.375
+      },
+      "blend_commands": {
+        "sum": 8000.0,
+        "p95": 80.0
+      },
+      "blend_instances": {
+        "sum": 0.0,
+        "p95": 0.0
+      },
+      "blend_replay_us": {
+        "sum": 68965.364,
+        "p95": 837.499
+      }
+    },
+    "headless_repeat": {
+      "frames": 1400,
+      "over_50ms": 4,
+      "frame_total_us": {
+        "sum": 5551068.0,
+        "p95": 6966.0
+      },
+      "command_acquire_us": {
+        "sum": 2185562.0,
+        "p95": 5638.0
+      },
+      "present_wait_us": {
+        "sum": 0.0,
+        "p95": 0.0
+      },
+      "gpu_draws": {
+        "sum": 40220.0,
+        "p95": 95.0
+      },
+      "present_commands": {
+        "sum": 0.0,
+        "p95": 0.0
+      },
+      "snapshot_build_us": {
+        "sum": 0.0,
+        "p95": 0.0
+      },
+      "snapshot_replay_us": {
+        "sum": 0.0,
+        "p95": 0.0
+      },
+      "blend_commands": {
+        "sum": 24628.0,
+        "p95": 63.0
+      },
+      "blend_instances": {
+        "sum": 703.0,
+        "p95": 0.0
+      },
+      "blend_replay_us": {
+        "sum": 148046.88,
+        "p95": 400.248
+      }
+    }
+  },
+  "limits": "macOS Metal。窗口和无头分测，命令回放只覆盖呈现和矩形混合。未测跨线程移交、GPU 执行时长或输入到显示延迟。"
+}

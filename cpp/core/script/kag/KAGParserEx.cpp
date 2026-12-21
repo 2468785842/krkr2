@@ -10,6 +10,7 @@
 //---------------------------------------------------------------------------
 
 #include "KAGParserEx.h"
+#include "KagImageLookahead.h"
 #include "EventIntf.h"
 #include "ScriptMgnIntf.h"
 #include "tjsDictionary.h"
@@ -423,6 +424,7 @@ void tTJSNI_KAGParser::Invalidate() {
 
 //---------------------------------------------------------------------------
 void tTJSNI_KAGParser::operator=(const tTJSNI_KAGParser &ref) {
+    imageHint.reset();
     // copy Macros
     {
         tTJSVariant src(ref.Macros, ref.Macros);
@@ -751,6 +753,7 @@ void tTJSNI_KAGParser::StoreBoolStackToDic(iTJSDispatch2 *dic,
 
 //---------------------------------------------------------------------------
 void tTJSNI_KAGParser::Restore(iTJSDispatch2 *dic) {
+    imageHint.reset();
     // restore status from "dic"
     tTJSVariant val;
     //	tjs_error er;
@@ -1025,6 +1028,7 @@ void tTJSNI_KAGParser::Rewind() {
 
 //---------------------------------------------------------------------------
 void tTJSNI_KAGParser::BreakConditionAndMacro() {
+    imageHint.reset();
     // break condition state and macro recording
     RecordingMacro = false;
     ExcludeLevel = -1;
@@ -1311,6 +1315,7 @@ void tTJSNI_KAGParser::PushCallStack() {
 
 //---------------------------------------------------------------------------
 void tTJSNI_KAGParser::PopCallStack(const ttstr &storage, const ttstr &label) {
+    imageHint.reset();
     // pop call stack information
     if(CallStack.size() == 0)
         TVPThrowExceptionMessage(TVPKAGCallStackUnderflow);
@@ -1745,6 +1750,10 @@ parse_start:
                     TVP_KAG_STEP_NEXT;
 
                     if(condition && ExcludeLevel == -1) {
+                        if(krkr::kag::predictionEnabled && !LineBufferUsing &&
+                           ProcessSpecialTags && !RecordingMacro && !IfLevel &&
+                           !MacroArgStackDepth && TagLine == multiLine)
+                            ObserveImageTag(tagname, tagstart);
                         AttachTagList();
                         DicObj->AddRef();
                         return DicObj;
@@ -2324,7 +2333,40 @@ parse_start:
 }
 
 //---------------------------------------------------------------------------
-iTJSDispatch2 *tTJSNI_KAGParser::GetNextTag() { return _GetNextTag(); }
+void tTJSNI_KAGParser::ObserveImageTag(const ttstr &tag,
+                                       tjs_int start) noexcept {
+    using namespace krkr::kag;
+    if(imageHint && TagLine == imageHint->line && start == imageHint->column &&
+       (tag == TJS_W("image") || tag == TJS_W("img"))) {
+        imageHint->reached = true;
+        return;
+    }
+    if((tag != TJS_W("p") && tag != TJS_W("l")) || suggestions.size() >= 8)
+        return;
+    const auto next = AfterWait(Lines, LineCount, TagLine, start);
+    if(next.storage.empty())
+        return;
+    try {
+        imageHint = std::make_shared<ImageHint>();
+        imageHint->storage.assign(next.storage);
+        imageHint->line = next.line;
+        imageHint->column = next.column;
+        suggestions.emplace_back(imageHint);
+    } catch(...) {
+        imageHint.reset();
+    }
+}
+
+iTJSDispatch2 *tTJSNI_KAGParser::GetNextTag() {
+    if(imageHint && imageHint->reached)
+        imageHint.reset();
+    auto *result = _GetNextTag();
+    if(imageHint && !imageHint->reached &&
+       (!result || TagLine > imageHint->line ||
+        (TagLine == imageHint->line && CurPos > imageHint->column)))
+        imageHint.reset();
+    return result;
+}
 
 //---------------------------------------------------------------------------
 iTJSDispatch2 *tTJSNI_KAGParser::GetMacroTopNoAddRef() const {

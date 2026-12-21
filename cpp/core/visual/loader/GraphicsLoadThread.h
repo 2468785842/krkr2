@@ -1,112 +1,79 @@
-
 #pragma once
 
-#include <queue>
-#include <vector>
-#include "ThreadIntf.h"
-#include "NativeEventQueue.h"
+#include "../../common/KagImageHint.h"
 #include "GraphicsLoaderIntf.h"
+#include "ImageLoadPolicy.h"
+#include "PreloadBudget.h"
+#include <condition_variable>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <thread>
+#include <vector>
 
-// BaseBitmap
-// を使うとリエントラントではないので、別の構造体に独自にロードする必要がある
 struct tTVPTmpBitmapImage {
     class tTVPBitmap *bmp = nullptr;
-    std::vector<tTVPGraphicMetaInfoPair> *MetaInfo;
+    std::vector<tTVPGraphicMetaInfoPair> *MetaInfo = nullptr;
+    krkr::preload::Reservation preload;
+    std::function<void()> beginPixels;
+    std::atomic_bool cancelled{ false }, ready{ false };
+    ttstr error;
     tTVPTmpBitmapImage();
     ~tTVPTmpBitmapImage();
-    // パレット関連は現状読まない、ファイルに従うのではなく、事前指定方式なので
 };
 
 struct tTVPImageLoadCommand {
-    iTJSDispatch2 *owner_; // send to event
-    class tTJSNI_Bitmap *bmp_; // set bitmap image
+    iTJSDispatch2 *owner_ = nullptr;
+    class tTJSNI_Bitmap *bmp_ = nullptr;
     ttstr path_;
-    tTVPTmpBitmapImage *dest_;
-    ttstr result_;
-    tTVPImageLoadCommand();
+    std::vector<tTVPGraphicHandlerType> handlers;
+    bool primary = false;
+    bool prediction = false;
+    std::weak_ptr<krkr::kag::ImageHint> hint;
+    std::vector<unsigned char> encoded;
+    std::shared_ptr<tTVPTmpBitmapImage> dest_;
+    tTVPImageLoadCommand(iTJSDispatch2 *owner, tTJSNI_Bitmap *bmp,
+                         const ttstr &path);
     ~tTVPImageLoadCommand();
 };
 
-class tTVPAsyncImageLoader : public tTVPThread {
-    /** 読込み要求コマンドのキュー用CS */
-    tTJSCriticalSection CommandQueueCS;
-    /** 読込み済み画像キュー用CS */
-    tTJSCriticalSection ImageQueueCS;
+class tTVPAsyncImageLoader {
+    using Command = tTVPImageLoadCommand;
+    using Image = tTVPTmpBitmapImage;
+    using Lane = krkr::images::Lane;
+    // Main thread owns commands (including TJS references) until ready.
+    krkr::images::Queues<std::unique_ptr<Command>> pending;
+    std::map<ttstr, std::weak_ptr<Image>> demands, preloads;
+    std::vector<std::weak_ptr<krkr::kag::ImageHint>> waiting;
+    const unsigned workerCount, completions, uploadKiB;
+    bool pumping = false;
 
-    /** ロード完了後メインスレッドで処理するためのメッセージキュー */
-    NativeEventQueue<tTVPAsyncImageLoader> EventQueue;
-    /**  読込みスレッドへ読込み要求があったことを伝えるイベント */
-    tTVPThreadEvent PushCommandQueueEvent;
-
-    /** 読込み要求コマンドキュー */
-    std::queue<tTVPImageLoadCommand *> CommandQueue;
-    /** 読込み完了画像キュー */
-    std::queue<tTVPImageLoadCommand *> LoadedQueue;
-
-private:
-    /**
-     * 読込みスレッドからメインスレッドへ読込みが完了したことを通知する
-     */
-    void SendToLoadFinish();
-    /**
-     * 読込み完了した画像をメインスレッドでBitmapへ格納して、イベント通知する
-     */
-    void HandleLoadedImage();
-
-public:
-    /**
-     * 読込みを読込みスレッドに要求する(キューへ入れる)
-     */
-    void PushLoadQueue(iTJSDispatch2 *owner, tTJSNI_Bitmap *bmp,
-                       const ttstr &nname);
-
-    /**
-     * 読込みスレッド実体
-     * キューにコマンドが入るのを待ち、イベントが来たらキューからコマンドを取り出して読込み処理を実行
-     * 読込みが完了したら読込み済み画像キューに入れてメインスレッドへ完了を通知する
-     */
-    void LoadingThread();
-
-    /**
-     * 画像読込み処理
-     */
-    void LoadImageFromCommand(tTVPImageLoadCommand *cmd);
-
-    /**
-     * 読込みスレッドメイン
-     */
-    void Execute() override;
-
-    /**
-     * メインスレッドハンドラ
-     * メインスレッドへのイベント(メッセージ)通知を受ける
-     */
-    void Proc(NativeEvent &ev);
+    std::mutex mutex;
+    std::condition_variable wake;
+    krkr::images::Queues<Command *> work;
+    std::vector<std::thread> workers;
+    bool reading = false;
+    unsigned inFlightDemand = 0;
+    std::atomic_bool stopping{ false };
+    void Worker();
+    void Enqueue(std::unique_ptr<Command> cmd, Lane lane);
+    void Decode(Command &cmd, bool background);
+    void Complete(Command &cmd, bool upload);
+    void ReleaseReader();
+    void PumpPredictions(bool clear);
+    void Suggest(const std::shared_ptr<krkr::kag::ImageHint> &hint);
 
 public:
     tTVPAsyncImageLoader();
-    ~tTVPAsyncImageLoader() override;
-
-    /**
-     読込みスレッドの終了を要求する(終了は待たない)
-     */
-    void ExitRequest();
-
-    /**
-     * 読込み要求
-     * メインスレッドから読込みスレッドへ読込みを要求する。
-     * 読込み前にエラーが発生した場合やキャッシュ上に画像があった場合は要求は行われず
-     * 即座に終了し、onLoaded イベントを発生させる。
-     */
+    ~tTVPAsyncImageLoader();
+    void Start();
+    void Shutdown();
+    void CancelPreloads();
+    void Pump();
+    tTVPBitmap *TakePrediction(const ttstr &name, TJS::tTJSBinaryStream *stream,
+                               std::vector<tTVPGraphicMetaInfoPair> **meta);
+    bool Preload(const ttstr &path,
+                 const std::shared_ptr<krkr::preload::Batch> &batch);
     void LoadRequest(iTJSDispatch2 *owner, tTJSNI_Bitmap *bmp,
                      const ttstr &name);
-
-    /**
-     * 読込みを同期実行する（決定的モード用）
-     * Queues the decoded image and runs the completion handler on this thread
-     * instead of the loader thread, so a load finishes inside the call that
-     * requested it.
-     */
-    void LoadSynchronously(iTJSDispatch2 *owner, tTJSNI_Bitmap *bmp,
-                           const ttstr &nname);
 };

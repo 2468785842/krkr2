@@ -1,0 +1,105 @@
+{
+  "date": "2026-12-21",
+  "source_commit": "2851fd4182c085139520f669a187dc848aded4e0",
+  "reference_commit": "2851fd4182c085139520f669a187dc848aded4e0",
+  "state": "dirty working tree",
+  "environment": {
+    "os": "macOS 26.5.1 arm64",
+    "cpu": "Apple M3",
+    "compiler": "Apple clang 17.0.0",
+    "cmake": "4.1.1",
+    "build": "Release, full, ENABLE_TESTS=ON, KRKR2_ENABLE_UI_TEST_DRIVER=OFF, SDL_GPU Metal, window + headless"
+  },
+  "scope": "第四轮。同机工作树轻载基线，改后同一二进制单帧与双帧对照。",
+  "commands": [
+    "cmake --build out/macos/release -j 8",
+    "ctest --test-dir out/macos/release -N",
+    "ctest --test-dir out/macos/release --output-on-failure --no-tests=error -j 6",
+    "KRKR2_GPU_DOUBLE_PRESENT=1 ctest --test-dir out/macos/release --output-on-failure --no-tests=error -j 6",
+    "python3 tests/smoke/repros/gpu_present.py --engine <engine> --stress",
+    "KRKR2_GPU_DOUBLE_PRESENT=1 KRKR2_FRAME_STATS=1 python3 tests/smoke/core/run_game.py <game-id> --fresh --source <GAME_ROOT> --engine <engine> --output-dir <output-dir>"
+  ],
+  "results": {
+    "ctest_passed_per_mode": 552,
+    "headless_frames": 1400,
+    "matching_checkpoints": 24,
+    "headless_readback_bytes_before_after": [
+      152,
+      152
+    ],
+    "window_equal_capture_frames": [
+      31,
+      96
+    ],
+    "stress_frames_per_mode": 100,
+    "order": [
+      "单帧",
+      "双帧"
+    ],
+    "stress": [
+      {
+        "frame_p95_us": [
+          23076,
+          31210
+        ],
+        "acquire_p95_us": [
+          29,
+          12553
+        ],
+        "present_wait_total_us": [
+          1087505,
+          12800
+        ],
+        "max_rss_kib": [
+          187712,
+          191024
+        ],
+        "depth_two_frames": [
+          0,
+          98
+        ]
+      },
+      {
+        "frame_p95_us": [
+          23187,
+          31212
+        ],
+        "acquire_p95_us": [
+          27,
+          12965
+        ],
+        "present_wait_total_us": [
+          516680,
+          9547
+        ],
+        "max_rss_kib": [
+          187680,
+          190960
+        ],
+        "depth_two_frames": [
+          0,
+          99
+        ]
+      },
+      {
+        "frame_p95_us": [
+          24581,
+          30668
+        ],
+        "acquire_p95_us": [
+          33,
+          11163
+        ],
+        "present_wait_total_us": [
+          541260,
+          17562
+        ],
+        "depth_two_frames": [
+          0,
+          98
+        ]
+      }
+    ]
+  },
+  "limitations": "前两组用 /usr/bin/time -l 测进程峰值 RSS，第二组反序。第三组用仓库探针。未测独立显存和输入到显示延迟。仅 macOS Metal。"
+}

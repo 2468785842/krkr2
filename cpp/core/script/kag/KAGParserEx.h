@@ -14,6 +14,7 @@
 
 #define TVP_KAGPARSER_EX_CLASSNAME TJS_W("KAGParser")
 
+#include "../common/KagImageHint.h"
 #include "tjs.h"
 #include "tjsNative.h"
 #include "tjsArray.h"
@@ -220,6 +221,8 @@ private:
 
     std::vector<tCallStackData> CallStack;
 
+    std::shared_ptr<krkr::kag::ImageHint> imageHint;
+    void ObserveImageTag(const ttstr &tag, tjs_int start) noexcept;
     tTVPScenarioCacheItem *Scenario;
     tTVPScenarioCacheItem::tLine *Lines; // is copied from Scenario
     tjs_int LineCount; // is copied from Scenario
@@ -317,7 +320,10 @@ private:
 public:
     void ClearCallStack();
 
-    void Interrupt() { Interrupted = true; };
+    void Interrupt() {
+        imageHint.reset();
+        Interrupted = true;
+    };
 
     void ResetInterrupt() { Interrupted = false; };
 

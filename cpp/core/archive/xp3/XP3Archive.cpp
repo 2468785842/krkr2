@@ -9,6 +9,7 @@
 // XP3 virtual file system support
 //---------------------------------------------------------------------------
 
+#include "common/ResourceDiagnostics.h"
 #include "XP3Archive.h"
 #include "ArchiveHandleCache.h"
 
@@ -76,6 +77,10 @@ void TVPSetXP3ArchiveExtractionFilter(tTVPXP3ArchiveExtractionFilter filter) {
 //---------------------------------------------------------------------------
 
 static tTVPXP3ArchiveContentFilter TVPXP3ArchiveContentFilter = nullptr;
+
+bool TVPHasXP3Filters() {
+    return TVPXP3ArchiveExtractionFilter || TVPXP3ArchiveContentFilter;
+}
 
 void TVPSetXP3ArchiveContentFilter(tTVPXP3ArchiveContentFilter filter) {
     TVPXP3ArchiveContentFilter = filter;
@@ -260,6 +265,8 @@ void tTVPXP3Archive::ReadIndex(tTJSBinaryStream *st, tjs_int64 off,
 
                     unsigned long destlen = (unsigned long)index_size;
 
+                    krkr::resource_stats::Timer timer(
+                        krkr::resource_stats::xp3Ns);
                     int result =
                         uncompress(/* uncompress from zlib */
                                    (unsigned char *)indexdata, &destlen,
@@ -602,7 +609,7 @@ public:
 
 //---------------------------------------------------------------------------
 class tTVPSegmentData {
-    tjs_int RefCount;
+    std::atomic<tjs_int> RefCount;
     tjs_uint Size;
     tjs_uint8 *Data;
 
@@ -627,6 +634,7 @@ public:
 
             Data = new tjs_uint8[outsize];
             unsigned long destlen = outsize;
+            krkr::resource_stats::Timer timer(krkr::resource_stats::xp3Ns);
             int result = uncompress((unsigned char *)Data, &outsize,
                                     (unsigned char *)indata, insize);
             if(result != Z_OK || destlen != outsize)
@@ -646,11 +654,8 @@ public:
     void AddRef() { RefCount++; }
 
     void Release() {
-        if(RefCount == 1) {
+        if(RefCount.fetch_sub(1) == 1)
             delete this;
-        } else {
-            RefCount--;
-        }
     }
 };
 
@@ -703,7 +708,9 @@ struct tTVPClearSegmentCacheCallback : public tTVPCompactEventCallbackIntf {
     }
 } static TVPClearSegmentCacheCallback;
 
-static bool TVPClearSegmentCacheCallbackInit = false;
+void TVPInitXP3SegmentCacheHook() {
+    TVPAddCompactEventHook(&TVPClearSegmentCacheCallback);
+}
 
 //---------------------------------------------------------------------------
 static tTVPSegmentData *
@@ -724,12 +731,10 @@ TVPSearchFromSegmentCache(const tTVPSegmentCacheSearchData &sdata,
 //---------------------------------------------------------------------------
 static void TVPPushToSegmentCache(const tTVPSegmentCacheSearchData &sdata,
                                   tjs_uint32 hash, tTVPSegmentData *data) {
-    if(!TVPClearSegmentCacheCallbackInit) {
-        TVPAddCompactEventHook(&TVPClearSegmentCacheCallback);
-        TVPClearSegmentCacheCallbackInit = true;
-    }
-
     tTJSCriticalSectionHolder cs_holder(TVPSegmentCacheCS);
+    // The foreground and loader can both miss before either finishes inflate.
+    if(TVPSegmentCache.FindAndTouchWithHash(sdata, hash))
+        return;
 
     tTVPSegmentDataHolder holder(data);
     TVPSegmentCache.AddWithHash(sdata, hash, holder);

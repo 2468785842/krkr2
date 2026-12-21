@@ -127,8 +127,8 @@ tslm 的历史双后端测量（2026-12-08，独立构建 `out/macos/team-verify
 
 ### 窗口逐帧统计
 
-设置 `KRKR2_FRAME_STATS=1` 后运行窗口版或 `run_steps.py --windowed`，每次窗口宿主完成
-引擎更新和呈现尝试后向 stderr 写一行 `[frame-stats]`。默认关闭。控制模式下暂停等命令
+设置 `KRKR2_FRAME_STATS=1` 后，无头宿主每次更新后、窗口宿主每次更新和呈现尝试后
+向 stderr 写一行 `[frame-stats]`。默认关闭。控制模式下暂停等命令
 不产生统计行。实现见 `cpp/core/host/sdl3/SdlHost.cpp` 和 `cpp/core/common/FrameDiagnostics.h`。
 
 - `frame` 为宿主帧号，`engine_steps` 为引擎更新入口次数。`events`、`continuous`、
@@ -139,11 +139,180 @@ tslm 的历史双后端测量（2026-12-08，独立构建 `out/macos/team-verify
 - `players`、`children` 数 Player 构造及其中带父对象的构造。`trees` 数建树入口，
   `built_nodes` 累加正常建树结束的节点数（含根）。`nodes` 为 Phase 2 遍历的非根节点次数，
   `grids`、`vertices` 只数实际细分求值的网格及顶点，`mesh_hits` 数图标网格缓存命中。
-- `*_us` 是窗口主线程墙钟微秒数。引擎更新、动画推进、选帧、几何、绘制等区间有嵌套，
-  递归建树也会重复计入子调用。`present_us` 只计窗口 Present，上一帧栅栏回收在其外。
+- 除下节跨线程资源计时外，`*_us` 是宿主主线程墙钟微秒数。引擎更新、动画推进、选帧、几何、绘制等区间有嵌套，
+  递归建树也会重复计入子调用。`present_us` 只计窗口 Present，帧首回收在其外，呈现内部复用资源的等待在其内。
   `submit_us`、`wait_us`、`acquire_us` 分别是 SDL GPU 提交、显式等待、获取交换链纹理的
   调用耗时，可能在更新或呈现内发生，不能相加推算帧耗时或 GPU 硬件执行时间。
   计时、对象去重和日志有开销，统计用于定位调用量和耗时分布。
+
+#### 资源统计与预加载预算
+
+同一行的 `frame_total_us` 从宿主建立帧采样到开始写统计，窗口模式包括事件等待和上一帧回收，
+无头模式包括虚拟计时器推进。它不含写日志、进程启动或帧外 RPC 的时间。
+`cpp/core/common/ResourceDiagnostics.h` 在首次启用采样后跨线程累计，按完成时间归入下一次输出，
+会包括帧间操作。各计时可能重叠，不能相加推算主线程阻塞时间。
+
+| 字段 | 口径 |
+|---|---|
+| `storage_read_us` | 本地文件流和 stdio 流的 Read 调用，含可能的内存命中 |
+| `xp3_decompress_us` | XP3 压缩索引及数据段的 zlib 解压 |
+| `image_decode_us` | 同步主图、遮罩、异步图片的格式处理器 Load，含内部读取，不含直接纹理加载 |
+| `image_cache_hits` / `image_cache_misses` | 启用缓存时的实际加载查找，排除预加载探查和完成时复查 |
+| `image_cache_limit` / `image_cache_bytes` | 当前图片缓存上限和已记账字节 |
+| `async_queue_size` / `async_pending_bytes` | 等待工作线程的全部图片命令数、已预留且尚未释放的预加载像素字节，均为采样瞬时值 |
+| `preload_duplicates` / `preload_skipped` | 合并的在途预加载数、取消或完成时未入缓存的预加载数及队列达到上限的次数 |
+
+`cpp/core/system/impl/SysInitImpl.cpp` 根据 `-gclim`（MiB 或 auto）设置系统上限，最高 512 MiB。
+`cpp/core/visual/loader/GraphicsLoaderIntf.cpp` 的实际缓存初始关闭，脚本设置
+`System.graphicCacheLimit`（字节，-1 取系统上限，0 关闭）后生效。单图过大时跳过缓存，
+其余插入后从最近最少使用的一端淘汰，缩容立即执行检查。
+
+`System.touchImages(storages, limitbytes, timeout)` 仍异步返回。0 使用当前容量，正数取较小值，
+负数从当前容量扣除其绝对值。每批按 32 位像素累计预留，跨批在途像素另受当前容量限制。
+预留一直保留到主线程处理结果，缩容不强制释放正在解码的内存。该限制不含解码器临时内存、
+行对齐、已缓存图片、普通异步加载和 GPU 纹理。相同规范化路径只保留首个在途预加载，
+最多保留 1024 条，达到上限停止本批入队。超时按单调时钟毫秒计算，0 不限时，
+在入队、开始加载、申请像素和接收结果时检查，不中断正在执行的解码器。
+
+在仓库根使用 Release 构建和 Pillow 运行自制场景，或汇总已有日志。
+
+```sh
+python3 tests/smoke/repros/resource_perf.py --engine <engine> --output-dir out/resource-perf
+python3 tests/smoke/repros/resource_perf.py --log <output-dir>/engine.err.log
+```
+
+自制场景固定种子，分别记录启动至首步、背景轮换、立绘切换、每帧连续加载五张图、淡化转场和图层平移。
+首步含进程和 RPC 开销，不清空操作系统文件缓存。快进和动画只模拟图层负载。
+摘要按最近秩给出 P50/P95/P99（微秒）和超过 50 毫秒的帧数，旧日志回退到 `update_us`。
+峰值队列和字节取帧采样最大值，可能漏掉帧内短峰。macOS 和 Linux 还报告子进程峰值 RSS。
+末尾独立检查跨批去重、超限跳过、预算用尽、缓存命中和预留释放。
+
+#### 异步图片工作线程与交付预算
+
+`cpp/core/visual/loader/GraphicsLoadThread.cpp` 在引擎启动时读取以下环境变量。
+只接受范围内的十进制正整数，其他输入使用默认值。
+
+| 环境变量 | 默认值 | 范围 | 控制项 |
+|---|---:|---:|---|
+| `KRKR2_IMAGE_WORKERS` | 2 | 1～8 | 图片工作线程数，1 走串行解码 |
+| `KRKR2_IMAGE_COMPLETIONS` | 8 | 1～1024 | 每帧最多交付的普通请求与预加载结果总数 |
+| `KRKR2_IMAGE_UPLOAD_KIB` | 8192 | 1～524288 | 每帧普通异步图片预上传额度，单位 KiB |
+
+后台一次只允许一个工作线程访问存储，包含归档读取、XP3 解压和格式探测。多线程模式下，
+内建处理器接收的 `.png` 文件在签名匹配且文件不超过 16 MiB 时读入私有缓冲；
+关闭原流并按队列顺序预留像素后，可并行解码像素。编码缓冲每个线程最多额外占用 16 MiB。
+其他格式、插件和较大文件保持串行。主线程在入队时复制处理器信息，接收结果时修改缓存、
+创建纹理和分派事件。
+
+- `Bitmap.loadAsync` 未命中时优先于排队的 `System.touchImages`。每类按请求顺序交付。
+  同一规范化路径的普通请求共享一次解码，每个接收者获得独立可写像素和自己的回调。
+  普通请求替代同名预加载，避免继承其截止时间或字节限制。清空或缩小缓存会取消旧预加载。
+  已经进入解码的任务允许结束，取消的结果不入缓存。退出时先停止取任务并等待工作线程，再释放脚本对象。
+- 普通请求最多允许工作线程数的两倍独立解码任务已取出且尚未交付首个接收者。
+  主线程在 `tTVPApplication::Run` 中处理结果。按宽 × 高 × 4 计预上传额度，
+  单张超额时允许本帧首张有像素的图片通过，其他有像素的请求顺延。预上传失败保留绘制时按需上传。
+  预加载只写 CPU 缓存。同步加载、缓存命中的立即回调和确定性模式的普通加载不经过该预算。
+  因此额度不限制整帧所有 GPU 传输，也不保证单个脚本回调的耗时。
+- 同一行 `[frame-stats]` 中，`async_merged` 统计合并的普通请求，
+  `async_completed` 统计主线程从两类队列取出的结果（含失败和跳过），
+  `async_upload_bytes` 为成功预上传的逻辑像素字节，`upload_bytes` 为 GPU 路径传输计数。
+  `async_pool_png` 统计私有流 PNG 解码成功次数。多线程 PNG 的原文件读取在解码计时之外。
+
+使用 Pillow 和桌面 Release 引擎运行。第二条命令会打开普通窗口，不传固定 seed 或控制参数，
+以覆盖真实异步回调。探针固定每帧最多两项和 128 KiB，验证超额单图仍能推进。
+
+```sh
+python3 tests/smoke/repros/resource_async.py --engine <engine> --workers 2
+python3 tests/smoke/repros/resource_async.py --engine <engine> --workers 2 --window
+```
+
+无头探针生成 16 张 1024×768 纯色 PNG，从请求发出计时到帧日志出现完整缓存容量，
+包含 RPC、轮询和主线程交付。随后验证一次缓存命中，再发起新批次并退出。
+可用 1、2、4 个线程交错复测，分别指定 `--output-dir` 保留日志。
+
+#### KAG 图片预测加载
+
+设置 `KRKR2_KAG_PREFETCH=1` 开启，默认关闭。脚本须已启用图片缓存。
+该开关用于采用原生 `KAGParser` 或 `KAGParserEx` 的游戏，适合在翻页等待期间准备下一张图。
+启用后可配合 `KRKR2_FRAME_STATS=1` 判断实际命中情况。
+
+- `cpp/core/script/kag/KAGParserEx.cpp` 只在解析器实际返回字面量 `[p]`、`[l]`、
+  `@p` 或 `@l` 时提出候选。`KagImageLookahead.h` 只看同一行紧接的标签，或接下来
+  8 行内跳过空行和分号注释后的第一项。只接受 `image`、`img` 和静态 `storage`，
+  可附带 `layer`、`page`、`visible`、`left`、`top`、`opacity`。
+  支持小写 `.png` 或省略扩展名，后者只尝试同名 PNG。候选文本最多 512 个 UTF-16 码元。
+  不展开宏、不计算条件、不跟随跳转，也不跨越文字、标签行、脚本块或其他指令。
+- 解析器需在等待点停留一个完整引擎帧。同帧或下一帧直接越过的图片不入队。
+  快进处理依据解析器的实际推进，不读取游戏自定义的跳过变量。跳转、切换剧本、读档、
+  赋值、清空和中断使该解析器的旧候选失效，其他解析器和脚本显式预加载不随之取消。
+  队列在主线程帧入口清理，已开始的读取允许返回，PNG 解码到扫描行检查点可以中止。
+- `cpp/core/visual/loader/GraphicsLoadThread.cpp` 优先处理普通请求和显式预加载。
+  有 XP3 过滤器时不启动预测。每帧最多收集 8 个候选，全局最多保留 2 个预测任务，
+  每项从入队起最多保留 10 秒。单项编码数据和解码像素分别不超过 16 MiB，
+  像素同时占用预加载在途预算。只走内建 PNG 处理器。预测结果不会直接写入图片缓存。
+- `GraphicsLoaderIntf.cpp` 仍在正式加载时解析真实扩展名、蒙版和区域图并打开文件。
+  只对默认颜色键、无指定尺寸、无蒙版的普通图片尝试复用。文件字节须与预测时完全一致；
+  未就绪、失效、解码失败或内容变化时，沿用同步加载及其错误处理。命中仍有读取和比对成本。
+
+`[frame-stats]` 中 `kag_queued` 统计入队，`kag_ready` 统计解码就绪，
+`kag_used` 统计正式加载复用，`kag_discarded` 统计清理掉的未使用请求。
+缓存查找未命中也可能复用预测结果。统计按事件发生的帧归集，需跨帧汇总。
+
+```sh
+python3 tests/smoke/repros/kag_prefetch.py --engine <engine>
+python3 tests/smoke/repros/kag_prefetch.py --engine <engine> --benchmark
+```
+
+第一条对照开关两种状态的标签、游标、脚本回调和引擎画面，并检查取消和缓存行为。
+第二条使用自制 1920×1080 PNG，各测 7 次取标签及同步加载所在的 RPC，
+每次清空图片缓存并留出约 100 毫秒等待。结果包含 RPC 往返，不含等待阶段和后续帧呈现。
+
+#### 双帧呈现
+
+窗口默认最多保留一帧。实验性 `KRKR2_GPU_DOUBLE_PRESENT=1` 允许同一窗口最多保留两次呈现提交。
+帧首先查询最早的栅栏，满两帧时至少回收一帧。软件上传、视频、FPS 或虚拟光标路径沿用单帧保护。
+无头模式不走窗口交换链。用以下命令比较窗口截图并额外运行 1080p 连续混合负载。
+
+```sh
+python3 tests/smoke/repros/gpu_present.py --engine <engine> --stress
+```
+
+`KRKR2_FRAME_STATS=1` 下，`present_depth` 为该采样帧各窗口提交后未回收数的最大值，
+没有提交为零。`present_ready` 为查询时已完成的回收数，`present_waits` 和
+`present_wait_us` 为显式等待次数和耗时，已包含在总等待中。`clear_restore_bytes` 为利用
+清屏值在 CPU 恢复的有效字节，含零值，不能直接视为新增节省量。
+同时检查 `acquire_us` 和 `frame_total_us`，等待可能转移到交换链。整帧耗时不等于输入到显示的延迟。
+
+#### GPU 命令与传输
+
+在 `run_game.py` 输出目录的 `engine.err.log` 中筛选 `[frame-stats]`。无头模式不含交换链。
+计数范围为当前线程的帧采样区间，帧外 RPC 截图和取哈希不计入。实现见
+`cpp/core/common/GpuDiagnostics.h`、`cpp/core/visual/backend/sdlgpu/SdlGpu.cpp` 与
+`cpp/core/host/sdl3/SdlHost.cpp`。
+
+- `render_passes`、`copy_passes` 数成功开启的通道，`gpu_draws` 数 SDL 绘制命令。
+  `instanced_draws` 统计实例数大于一的绘制，`instances` 为这些绘制的实例总数。图集复制计入 `copy_bytes`。
+  `draw` 是动画绘制入口。复用通道时一趟可有多次绘制。
+- `present_commands` 记录窗口与离屏叠加回放的绘制条数。`snapshot_build_us` 包含呈现参数整理和
+  必要的光标准备，`snapshot_replay_us` 为通道内编码耗时。无头模式通常没有窗口命令。
+- `blend_commands` 记录普通与实例化矩形混合回放次数，每批算一次。`blend_instances` 只累加
+  实例化路径中的矩形数，包含单矩形批。`blend_replay_us` 计回放编码，不含之前的源复制和后续提交。
+  这些墙钟耗时可能已包含在更新或呈现中，不能与整帧时间相加，也不代表 GPU 执行时间。
+- `command_acquires` 和 `command_acquire_us` 分别记录获取命令缓冲的次数和墙钟耗时。
+  与交换链的 `acquire_us` 分开。队列积压时获取命令缓冲可能阻塞，即使 `wait_us` 为零。
+  批处理会改变等待发生的位置，对比时应同时检查后续帧的回读等待和跨帧总耗时。
+- `submits` 数提交尝试。其中 `draw_batch_submits`、`upload_batch_submits`、`fence_submits`
+  分别是绘制批（可含上传）、独立供给上传批和取栅栏的提交，余量为普通直接提交。
+- `upload_bytes` 为纹理上传，`vertex_bytes` 为独立的顶点缓冲上传，`copy_bytes` 为纹理间
+  直接复制的单份载荷，`readback_bytes` 为下载。按编码时的有效数据量统计，包含随后取消的命令，
+  不含着色器采样、混合读写、行对齐及驱动内部传输，不能据此认定显存带宽饱和。
+- `area_allocs` 与 `area_alloc_bytes` 统计本帧 Area 中间纹理分配成功次数及 RGBA32F 逻辑容量之和，
+  含首建与空闲回收后重建，不代表峰值显存。扩容改用 SDL 延迟回收后，
+  `area_resize_waits` / `area_resize_wait_us` 保留用于与旧日志对照，正常为零。
+- `waits` 和 `wait_us` 包含回读栅栏等待 `readback_waits` / `readback_wait_us`。
+  等待可能涵盖此前排队的工作。分析长帧时同时检查回读尺寸、等待类型和前序提交。
+- 排查重复绘制时另跑一轮逐帧取哈希，比较相邻画面与 `gpu_draws`。取哈希可能引入同步，
+  耗时以不逐帧查询的轮次为准。硬件执行时间需另用平台分析器采集。
 
 ### 窗口呈现对拍（有头）
 

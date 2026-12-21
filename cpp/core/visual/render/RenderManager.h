@@ -147,6 +147,8 @@ public:
     }
 
     virtual TVPTextureFormat::e GetFormat() const = 0;
+    // 可选的主线程预上传。失败时保留按需上传路径。
+    virtual bool PrepareForSampling() { return false; }
     // GPU 权威托管：GPU 副本是最新的时候，允许释放 CPU 像素内存，等真正需要
     // CPU 像素时再整幅物化（下载）。只有独占持有像素内存的实现返回 true。
     virtual bool DropCpuPixels() { return false; }
@@ -281,6 +283,8 @@ public:
 #define RENDER_CREATE_TEXTURE_FLAG_ANY 0
 #define RENDER_CREATE_TEXTURE_FLAG_STATIC 1
 #define RENDER_CREATE_TEXTURE_FLAG_NO_COMPRESS 2
+// 需要反复增量更新和重排的纹理在上传后仍保留 CPU 像素。
+#define RENDER_CREATE_TEXTURE_FLAG_KEEP_CPU 4
     virtual iTVPTexture2D *
     CreateTexture2D(const void *pixel, int pitch, unsigned int w,
                     unsigned int h, TVPTextureFormat::e format,

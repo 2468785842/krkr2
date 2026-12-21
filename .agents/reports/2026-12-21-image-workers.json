@@ -1,0 +1,144 @@
+{
+  "date": "2026-12-21",
+  "source_commit": "2851fd4182c085139520f669a187dc848aded4e0",
+  "reference_commit": "2851fd4182c085139520f669a187dc848aded4e0",
+  "state": "dirty working tree",
+  "scope": "第二轮异步图片。对照为本地第一轮 Release 二进制，均含工作区原有 GPU 改动。",
+  "environment": {
+    "os": "macOS 26.5.1 arm64",
+    "cpu": "Apple M3",
+    "compiler": "Apple clang 17.0.0",
+    "cmake": "4.1.1",
+    "build": "Release, full, ENABLE_TESTS=ON, KRKR2_ENABLE_UI_TEST_DRIVER=OFF, SDL_GPU Metal, headless"
+  },
+  "commands": [
+    "cmake --build out/macos/release -j 8",
+    "ctest --test-dir out/macos/release -N",
+    "ctest --test-dir out/macos/release --output-on-failure --no-tests=error -j 6",
+    "python3 tests/smoke/repros/resource_async.py --engine <engine> --workers <count>",
+    "python3 tests/smoke/repros/resource_async.py --engine <engine> --workers <count> --window",
+    "python3 tests/smoke/repros/resource_perf.py --engine <engine>",
+    "KRKR2_FRAME_STATS=1 python3 tests/smoke/core/run_game.py <game-id> --source <GAME_ROOT> --engine <engine> --output-dir <output-dir>"
+  ],
+  "results": {
+    "ctest_passed": 548,
+    "png_batch_order": [
+      "old:1",
+      "new:2",
+      "new:1",
+      "new:4",
+      "new:4",
+      "new:1",
+      "new:2",
+      "old:1",
+      "new:1",
+      "new:2",
+      "old:1",
+      "new:4"
+    ],
+    "png_batch_ms": {
+      "old:1": [
+        86.02,
+        97.8,
+        92.0
+      ],
+      "new:2": [
+        47.86,
+        49.29,
+        62.65
+      ],
+      "new:1": [
+        83.1,
+        84.38,
+        113.27
+      ],
+      "new:4": [
+        26.39,
+        27.04,
+        34.64
+      ]
+    },
+    "median_ms": {
+      "old:1": 92.0,
+      "new:2": 49.29,
+      "new:1": 84.38,
+      "new:4": 27.04
+    },
+    "png_hash": 3895037781705601667,
+    "window": {
+      "1": {
+        "max_completed": 2,
+        "upload_bytes_on_callback_frames": [
+          262144,
+          262144,
+          262144
+        ],
+        "merged": 1,
+        "skipped": 2
+      },
+      "2": {
+        "max_completed": 2,
+        "upload_bytes_on_callback_frames": [
+          262144,
+          262144,
+          262144
+        ],
+        "merged": 1,
+        "skipped": 2
+      },
+      "8": {
+        "max_completed": 2,
+        "upload_bytes_on_callback_frames": [
+          262144,
+          262144,
+          262144
+        ],
+        "merged": 1,
+        "skipped": 2
+      }
+    },
+    "game_steps_matched": 24,
+    "synthetic_phase_hashes_matched": 6,
+    "previous": {
+      "frames": 1400,
+      "field": "frame_total_us",
+      "over_50ms": 4,
+      "p50": 926.0,
+      "p95": 6985.0,
+      "p99": 22205.0,
+      "storage_read_us": 41974,
+      "xp3_decompress_us": 134218,
+      "image_decode_us": 63080,
+      "image_cache_hits": 18,
+      "image_cache_misses": 50,
+      "preload_duplicates": 0,
+      "preload_skipped": 0,
+      "peak_async_pending_bytes": 0,
+      "peak_async_queue_size": 0,
+      "peak_image_cache_bytes": 13810520
+    },
+    "current": {
+      "frames": 1400,
+      "field": "frame_total_us",
+      "over_50ms": 5,
+      "p50": 835.0,
+      "p95": 7204.0,
+      "p99": 29650.0,
+      "storage_read_us": 38936,
+      "xp3_decompress_us": 128735,
+      "image_decode_us": 60822,
+      "image_cache_hits": 18,
+      "image_cache_misses": 50,
+      "preload_duplicates": 0,
+      "preload_skipped": 0,
+      "async_completed": 0,
+      "async_merged": 0,
+      "async_upload_bytes": 0,
+      "async_pool_png": 0,
+      "peak_async_pending_bytes": 0,
+      "peak_async_queue_size": 0,
+      "peak_image_cache_bytes": 13810520
+    }
+  },
+  "limits": "old 为第一轮，new 为第二轮，冒号后为线程数。纯色 PNG 每种配置三次，含轮询，未清系统缓存。窗口及无头退出另测 1、2、8 线程。真实样本使用同一 PSB v4 仓库步骤，未观测到异步结果交付，无法证明游戏提速。未测 Windows、Linux、Android、第三方格式处理器和线程检测器。"
+}

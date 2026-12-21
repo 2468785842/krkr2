@@ -96,6 +96,8 @@ inline constexpr bool TVPXP3RepackDropsProtectionBit = true;
 
 //---------------------------------------------------------------------------
 extern bool TVPIsXP3Archive(const ttstr &name); // check XP3 archive
+extern bool TVPHasXP3Filters();
+extern void TVPInitXP3SegmentCacheHook();
 extern void TVPClearXP3SegmentCache(); // clear XP3 segment cache
 //---------------------------------------------------------------------------
 struct tTVPXP3ArchiveSegment {

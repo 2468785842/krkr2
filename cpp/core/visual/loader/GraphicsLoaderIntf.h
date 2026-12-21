@@ -463,11 +463,15 @@ extern iTJSDispatch2 *
 TVPMetaInfoPairsToDictionary(std::vector<tTVPGraphicMetaInfoPair> *vec);
 extern void TVPPushGraphicCache(const ttstr &nname, class tTVPBitmap *bmp,
                                 std::vector<tTVPGraphicMetaInfoPair> *meta);
+extern bool TVPIsBuiltinGraphicRouter(const tTVPGraphicHandlerType &handler);
+extern std::vector<tTVPGraphicHandlerType>
+TVPAsyncGraphicHandlers(const ttstr &ext);
 extern tTVPGraphicHandlerType *TVPGetGraphicLoadHandler(const ttstr &ext);
 extern bool TVPCheckImageCache(const ttstr &nname, tTVPBaseBitmap *dest,
                                tTVPGraphicLoadMode mode, tjs_uint dw,
                                tjs_uint dh, tjs_int32 keyidx,
                                iTJSDispatch2 **metainfo);
+extern bool TVPHasCachedDefaultImage(const ttstr &name);
 extern bool TVPHasImageCache(const ttstr &nname, tTVPGraphicLoadMode mode,
                              tjs_uint dw, tjs_uint dh, tjs_int32 keyidx);
 extern void TVPLoadImageHeader(const ttstr &storagename, iTJSDispatch2 **dic);

@@ -30,13 +30,15 @@ namespace {
     iTVPTexture2D *DefaultPageFactory(int side) {
         return TVPGetRenderManager()->CreateTexture2D(
             nullptr, 0, static_cast<unsigned>(side),
-            static_cast<unsigned>(side), TVPTextureFormat::Gray);
+            static_cast<unsigned>(side), TVPTextureFormat::Gray,
+            RENDER_CREATE_TEXTURE_FLAG_KEEP_CPU);
     }
 
     iTVPTexture2D *DefaultRgbaPageFactory(int side) {
         return TVPGetRenderManager()->CreateTexture2D(
             nullptr, 0, static_cast<unsigned>(side),
-            static_cast<unsigned>(side), TVPTextureFormat::RGBA);
+            static_cast<unsigned>(side), TVPTextureFormat::RGBA,
+            RENDER_CREATE_TEXTURE_FLAG_KEEP_CPU);
     }
 
     // 判断空闲区域 r 能否放下 w×h；能放就切出左上角 (w,h)，把剩余部分拆成两条

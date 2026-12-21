@@ -17,6 +17,7 @@ void TVPInitEngineArchiveCreators() {
         return;
     initialized = true;
 
+    TVPInitXP3SegmentCacheHook();
     TVPClearArchiveCreators();
     TVPRegisterArchiveCreator(TVPOpenZIPArchive);
     TVPRegisterArchiveCreator(TVPOpen7ZArchive);

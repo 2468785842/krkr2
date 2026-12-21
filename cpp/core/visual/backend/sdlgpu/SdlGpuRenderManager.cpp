@@ -1050,12 +1050,11 @@ namespace krkr::sdl::gpu {
                                            int flags) override {
                 // t10：CPU 镜像由本后端自持（CpuTexture2D），不再委托软件
                 // 渲染管理器。pixel 非空保持"静态像素引用"语义（不拷贝）。
-                (void)flags;
                 if(pixel) {
                     return Wrap(
                         CpuTexture2D::CreateStatic(pixel, pitch, w, h, format));
                 }
-                return Wrap(new CpuTexture2D(w, h, format));
+                return Wrap(new CpuTexture2D(w, h, format), flags);
             }
             iTVPTexture2D *CreateTexture2D(tTVPBitmap *bmp) override {
                 // 默认存储（SoftwareTexture=None）下旧实现两条分支都是"共享
@@ -2338,7 +2337,8 @@ namespace krkr::sdl::gpu {
             }
 
         private:
-            iTVPTexture2D *Wrap(iTVPTexture2D *base) {
+            iTVPTexture2D *Wrap(iTVPTexture2D *base,
+                                int flags = RENDER_CREATE_TEXTURE_FLAG_ANY) {
                 // RGBA 图层会被 GPU 合成；Gray(8bpp) 是文字覆盖率纹理，
                 // 由 ApplyColorMap 族在 GPU 上采样。其他格式继续走软件。
                 if(!base) {
@@ -2364,7 +2364,9 @@ namespace krkr::sdl::gpu {
                     auto *hybrid =
                         new krkr::sdl::gpu::HybridTexture(*gpu, base);
                     base->Release(); // HybridTexture 已取得自己的引用。
-                    hybrid->SetGpuAuthority(dropCpuPixels);
+                    hybrid->SetGpuAuthority(
+                        dropCpuPixels &&
+                        !(flags & RENDER_CREATE_TEXTURE_FLAG_KEEP_CPU));
                     return hybrid;
                 }
                 return base;

@@ -14,7 +14,7 @@
 | 文档 | 内容 |
 |---|---|
 | [构建与验证](guides/building.md) | 平台预设、独立构建、测试范围与测量方法 |
-| [游戏与交互测试](guides/game-testing.md) | 隔离样本、TJS 插装、截图、窗口逐帧统计、事件与退出验证 |
+| [游戏与交互测试](guides/game-testing.md) | 隔离样本、TJS 插装、截图、[资源统计与预加载预算](guides/game-testing.md#资源统计与预加载预算)、[异步图片工作线程与交付预算](guides/game-testing.md#异步图片工作线程与交付预算)、[KAG 图片预测加载](guides/game-testing.md#kag-图片预测加载)、[双帧呈现](guides/game-testing.md#双帧呈现)、逐帧统计与命令缓冲等待、事件与退出验证 |
 
 ## 架构决定
 
@@ -41,7 +41,7 @@
 | [共享输入状态](subsystems/input-state.md) | 虚拟键、修饰键、指针坐标与提交文本 |
 | [Android SDL3 宿主](subsystems/android-sdl3.md) | Compose 游戏库、收藏、设置、游戏导入、关于与反馈、本地诊断导出与 APK 构建 |
 | [Android 输入桥](subsystems/android-input.md) | 当前 SDL3 文本接线与旧输入桥的历史验证 |
-| [纹理呈现](subsystems/render-presentation.md) | GPU 唯一渲染后端、CPU 保留职责与 17 类拒绝语义、SDL_GPU 合成/呈现（macOS 固定、非 macOS 阻断项）、方法 schema 与双源 SD 跨尺寸、显式物化与 CPU 镜像、图层逐行传输、供给上传批、帧内绘制合批与渲染通道合并、算子管线复用、临时纹理回收、网格顶点缓存、Area 权重缓存、模板自检、传输计数（`[gpu-stats]`）、当前基线（`5b5b8e11…`）与历史测量、宿主截图与视频覆盖层 |
+| [纹理呈现](subsystems/render-presentation.md) | GPU 唯一渲染后端、CPU 保留职责与 17 类拒绝语义、SDL_GPU 合成/呈现（macOS 固定、非 macOS 阻断项）、方法 schema 与双源 SD 跨尺寸、显式物化与 CPU 镜像、清屏值复用与字形图集页保留、图层逐行传输、供给上传批、帧内绘制合批、[渲染命令快照](subsystems/render-presentation.md#渲染命令快照)、混合快照与渲染通道共享、图集实例化绘制、算子管线复用、临时纹理回收、网格顶点缓存、Area 权重与中间纹理容量复用、模板自检、传输计数（`[gpu-stats]`）、[逐帧 GPU 命令与传输](guides/game-testing.md#gpu-命令与传输)、当前基线（`5b5b8e11…`）与历史测量、宿主截图与视频覆盖层 |
 | [ImageOps](subsystems/imageops.md) | CPU 图像契约、独立测试与微基准 |
 | [macOS 桌面宿主](subsystems/macos-sdl3.md) | SDL3/Cocoa、Metal 呈现、AppKit 对话框和构建运行 |
 

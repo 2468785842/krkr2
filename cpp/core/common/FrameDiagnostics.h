@@ -1,4 +1,5 @@
 #pragma once
+#include "ResourceDiagnostics.h"
 
 #include <chrono>
 #include <cstdint>
@@ -68,8 +69,27 @@ namespace krkr::frame_stats {
         unsigned evaluationByPass[kEvaluationPassCount] = {};
     };
 
+    struct GpuCounters {
+        unsigned areaAllocs = 0;
+        unsigned long long areaAllocBytes = 0;
+        unsigned renderPasses = 0, copyPasses = 0, draws = 0;
+        unsigned instancedDraws = 0, instances = 0;
+        unsigned drawBatchSubmits = 0, uploadBatchSubmits = 0, fenceSubmits = 0;
+        unsigned long long uploadBytes = 0, vertexBytes = 0, copyBytes = 0,
+                           readbackBytes = 0;
+    };
+
     struct Counters {
-        Metric update, present, submit, wait, acquire, eventWait;
+        resource_stats::Clock::time_point started =
+            resource_stats::Clock::now();
+        GpuCounters gpu;
+        Metric update, present, submit, wait, commandAcquire, acquire,
+            eventWait;
+        Metric snapshotBuild, snapshotReplay, blendReplay;
+        unsigned presentCommands = 0, blendInstances = 0;
+        Metric readbackWait, areaResizeWait, presentWait;
+        unsigned presentDepth = 0, presentReady = 0;
+        unsigned long long clearRestoreBytes = 0;
         Metric progress, draw, selection, geometry, tree;
         unsigned engineSteps = 0, playerApi = 0;
         unsigned events = 0, continuous = 0, windowUpdates = 0;
@@ -237,7 +257,16 @@ namespace krkr::frame_stats {
     // pass counters go to a separate [motion-stats] line.
     inline void ReportCounters(std::FILE *out, long long frame,
                                const Counters &s) {
+        using namespace resource_stats;
+        const double totalUs =
+            std::chrono::duration<double, std::micro>(Clock::now() - s.started)
+                .count();
         const auto &m = s.motion;
+        const auto &g = s.gpu;
+        const auto waitCalls = s.wait.calls + s.presentWait.calls +
+            s.readbackWait.calls + s.areaResizeWait.calls;
+        const auto waitNs = s.wait.ns + s.presentWait.ns + s.readbackWait.ns +
+            s.areaResizeWait.ns;
         std::fprintf(
             out,
             "[frame-stats] frame=%lld update_us=%.0f present_us=%.0f "
@@ -252,7 +281,27 @@ namespace krkr::frame_stats {
             "nodes=%u selection_us=%.0f "
             "geometry_us=%.0f grids=%u vertices=%u mesh_hits=%u "
             "submits=%u submit_us=%.0f waits=%u wait_us=%.0f "
-            "acquire_us=%.0f\n",
+            "command_acquires=%u command_acquire_us=%.0f "
+            "acquire_us=%.0f render_passes=%u copy_passes=%u gpu_draws=%u "
+            "instanced_draws=%u instances=%u "
+            "draw_batch_submits=%u upload_batch_submits=%u fence_submits=%u "
+            "upload_bytes=%llu vertex_bytes=%llu copy_bytes=%llu "
+            "readback_bytes=%llu readback_waits=%u readback_wait_us=%.0f "
+            "area_resize_waits=%u area_resize_wait_us=%.0f "
+            "area_allocs=%u area_alloc_bytes=%llu frame_total_us=%.0f "
+            "storage_read_us=%.0f xp3_decompress_us=%.0f image_decode_us=%.0f "
+            "image_cache_hits=%llu image_cache_misses=%llu "
+            "async_queue_size=%llu "
+            "async_pending_bytes=%llu preload_duplicates=%llu "
+            "preload_skipped=%llu "
+            "image_cache_limit=%llu image_cache_bytes=%llu "
+            "async_merged=%llu async_completed=%llu async_upload_bytes=%llu "
+            "async_pool_png=%llu kag_queued=%llu kag_ready=%llu kag_used=%llu "
+            "kag_discarded=%llu present_depth=%u present_ready=%u "
+            "present_waits=%u present_wait_us=%.0f clear_restore_bytes=%llu "
+            "present_commands=%u snapshot_build_us=%.3f "
+            "snapshot_replay_us=%.3f blend_instances=%u blend_commands=%u "
+            "blend_replay_us=%.3f\n",
             frame, s.update.ns / 1e3, s.present.ns / 1e3, s.eventWait.ns / 1e3,
             s.engineSteps, s.playerApi, s.events, s.continuous, s.windowUpdates,
             s.progress.calls, s.progressed.size(), s.maxDelta,
@@ -261,7 +310,35 @@ namespace krkr::frame_stats {
             s.tree.calls, s.builtNodes, s.tree.ns / 1e3, s.selection.calls,
             s.nodes, s.selection.ns / 1e3, s.geometry.ns / 1e3, s.grids,
             s.vertices, s.meshHits, s.submit.calls, s.submit.ns / 1e3,
-            s.wait.calls, s.wait.ns / 1e3, s.acquire.ns / 1e3);
+            waitCalls, waitNs / 1e3, s.commandAcquire.calls,
+            s.commandAcquire.ns / 1e3, s.acquire.ns / 1e3, g.renderPasses,
+            g.copyPasses, g.draws, g.instancedDraws, g.instances,
+            g.drawBatchSubmits, g.uploadBatchSubmits, g.fenceSubmits,
+            g.uploadBytes, g.vertexBytes, g.copyBytes, g.readbackBytes,
+            s.readbackWait.calls, s.readbackWait.ns / 1e3,
+            s.areaResizeWait.calls, s.areaResizeWait.ns / 1e3, g.areaAllocs,
+            g.areaAllocBytes, totalUs, readNs.exchange(0) / 1e3,
+            xp3Ns.exchange(0) / 1e3, decodeNs.exchange(0) / 1e3,
+            (unsigned long long)hits.exchange(0),
+            (unsigned long long)misses.exchange(0),
+            (unsigned long long)queued.load(),
+            (unsigned long long)pendingBytes.load(),
+            (unsigned long long)duplicates.exchange(0),
+            (unsigned long long)skipped.exchange(0),
+            (unsigned long long)cacheLimit.load(),
+            (unsigned long long)cacheBytes.load(),
+            (unsigned long long)merged.exchange(0),
+            (unsigned long long)completed.exchange(0),
+            (unsigned long long)uploadBytes.exchange(0),
+            (unsigned long long)poolPng.exchange(0),
+            (unsigned long long)kagQueued.exchange(0),
+            (unsigned long long)kagReady.exchange(0),
+            (unsigned long long)kagUsed.exchange(0),
+            (unsigned long long)kagDiscarded.exchange(0), s.presentDepth,
+            s.presentReady, s.presentWait.calls, s.presentWait.ns / 1e3,
+            s.clearRestoreBytes, s.presentCommands, s.snapshotBuild.ns / 1e3,
+            s.snapshotReplay.ns / 1e3, s.blendInstances, s.blendReplay.calls,
+            s.blendReplay.ns / 1e3);
         std::string depthHistogram;
         AppendHistogram(depthHistogram, m.depthHistogram);
         std::string playerDepthHistogram;

@@ -1,0 +1,271 @@
+{
+  "date": "2026-12-21",
+  "source_commit": "2851fd4182c085139520f669a187dc848aded4e0",
+  "reference_commit": "2851fd4182c085139520f669a187dc848aded4e0",
+  "state": "dirty working tree",
+  "scope": "第三轮 KAG 静态 PNG 预测。相同 Release 工作区、相同引擎二进制，比较 KRKR2_KAG_PREFETCH=0 和 1。前两轮改动和 GPU 工作区改动均保留。",
+  "environment": {
+    "os": "macOS 26.5.1 arm64",
+    "cpu": "Apple M3",
+    "compiler": "Apple clang 17.0.0",
+    "cmake": "4.1.1",
+    "build": "Release, full, ENABLE_TESTS=ON, KRKR2_ENABLE_UI_TEST_DRIVER=OFF, SDL_GPU Metal, headless"
+  },
+  "commands": [
+    "cmake --build out/macos/release -j 8",
+    "ctest --test-dir out/macos/release -N",
+    "ctest --test-dir out/macos/release --output-on-failure --no-tests=error -j 6",
+    "python3 tests/smoke/repros/kag_prefetch.py --engine <engine>",
+    "python3 tests/smoke/repros/kag_prefetch.py --engine <engine> --benchmark",
+    "KRKR2_KAG_PREFETCH=<0或1> KRKR2_FRAME_STATS=1 python3 tests/smoke/core/run_game.py <game-id> --fresh --source <GAME_ROOT> --engine <engine> --output-dir <output-dir>",
+    "KRKR2_KAG_PREFETCH=1 python3 tests/smoke/repros/resource_perf.py --engine <engine>",
+    "KRKR2_KAG_PREFETCH=1 python3 tests/smoke/repros/resource_async.py --engine <engine> --window"
+  ],
+  "results": {
+    "ctest_passed": 552,
+    "game_on": {
+      "frames": 1400,
+      "field": "frame_total_us",
+      "over_50ms": 4,
+      "p50": 817.0,
+      "p95": 7260.0,
+      "p99": 23045.0,
+      "storage_read_us": 49165,
+      "xp3_decompress_us": 127535,
+      "image_decode_us": 63330,
+      "image_cache_hits": 18,
+      "image_cache_misses": 50,
+      "preload_duplicates": 0,
+      "preload_skipped": 0,
+      "async_completed": 0,
+      "async_merged": 0,
+      "async_upload_bytes": 0,
+      "async_pool_png": 0,
+      "peak_async_pending_bytes": 0,
+      "peak_async_queue_size": 0,
+      "peak_image_cache_bytes": 13810520,
+      "kag_queued": 0,
+      "kag_ready": 0,
+      "kag_used": 0,
+      "kag_discarded": 0
+    },
+    "game_off": {
+      "frames": 1400,
+      "field": "frame_total_us",
+      "over_50ms": 5,
+      "p50": 866.0,
+      "p95": 7220.0,
+      "p99": 24377.0,
+      "storage_read_us": 36097,
+      "xp3_decompress_us": 130470,
+      "image_decode_us": 61412,
+      "image_cache_hits": 18,
+      "image_cache_misses": 50,
+      "preload_duplicates": 0,
+      "preload_skipped": 0,
+      "async_completed": 0,
+      "async_merged": 0,
+      "async_upload_bytes": 0,
+      "async_pool_png": 0,
+      "peak_async_pending_bytes": 0,
+      "peak_async_queue_size": 0,
+      "peak_image_cache_bytes": 13810520,
+      "kag_queued": 0,
+      "kag_ready": 0,
+      "kag_used": 0,
+      "kag_discarded": 0
+    },
+    "matching_steps": 24,
+    "game_final_hash": 2642225983447672825,
+    "fixture": {
+      "observations": [
+        [
+          "load",
+          "p",
+          [
+            1,
+            3
+          ]
+        ],
+        [
+          "load",
+          "image",
+          12460591067622216067
+        ],
+        [
+          "inline",
+          "l",
+          [
+            1,
+            3
+          ]
+        ],
+        [
+          "inline",
+          "img",
+          14925517578525189635
+        ],
+        [
+          "change",
+          "p",
+          [
+            1,
+            3
+          ]
+        ],
+        [
+          "change",
+          "image",
+          7924826801896198531
+        ],
+        [
+          "mask",
+          "p",
+          [
+            2,
+            0
+          ]
+        ],
+        [
+          "mask",
+          "image",
+          9265368107660560899
+        ],
+        [
+          "script",
+          "p",
+          [
+            1,
+            3
+          ]
+        ],
+        [
+          "branch",
+          "p",
+          [
+            1,
+            3
+          ]
+        ],
+        [
+          "dynamic",
+          "p",
+          [
+            1,
+            3
+          ]
+        ],
+        [
+          "cancel",
+          "p",
+          [
+            1,
+            3
+          ]
+        ],
+        [
+          "cancel",
+          "p",
+          [
+            1,
+            3
+          ]
+        ],
+        [
+          "cancel",
+          "p",
+          [
+            1,
+            3
+          ]
+        ]
+      ],
+      "counters": {
+        "kag_queued": 7,
+        "kag_ready": 7,
+        "kag_used": 2,
+        "kag_discarded": 5
+      }
+    },
+    "bench": [
+      {
+        "off": {
+          "load_rpc_ms": [
+            28.99,
+            36.457,
+            37.948,
+            39.125,
+            39.329,
+            37.438,
+            37.378
+          ],
+          "hash": 4824137352226661251,
+          "used": 0,
+          "median_ms": 37.438
+        },
+        "on": {
+          "load_rpc_ms": [
+            14.79,
+            20.313,
+            19.683,
+            23.741,
+            21.021,
+            18.364,
+            19.182
+          ],
+          "hash": 4824137352226661251,
+          "used": 7,
+          "median_ms": 19.683
+        }
+      },
+      {
+        "off": {
+          "load_rpc_ms": [
+            30.127,
+            41.575,
+            40.016,
+            38.553,
+            33.296,
+            32.303,
+            34.219
+          ],
+          "hash": 4824137352226661251,
+          "used": 0,
+          "median_ms": 34.219
+        },
+        "on": {
+          "load_rpc_ms": [
+            14.894,
+            18.922,
+            20.353,
+            22.085,
+            22.974,
+            23.582,
+            22.851
+          ],
+          "hash": 4824137352226661251,
+          "used": 7,
+          "median_ms": 22.085
+        }
+      }
+    ],
+    "matching_phases": [
+      "cold",
+      "background",
+      "portrait",
+      "skip",
+      "transition",
+      "animation"
+    ],
+    "window": {
+      "callbacks": [
+        "a:1:0:1310720",
+        "ab:1:0:1310720",
+        "abc:1:0:1376256",
+        "abcd:1:1:0"
+      ],
+      "upload_frames": 3
+    }
+  },
+  "limits": "自制场景使用原生解析器和最小标签分派。两组分别先关后开，各七次 1920×1080 纯色 PNG，统计取标签与同步加载 RPC 往返的墙钟时间，排除等待与呈现，不清系统文件缓存。真实 PSB v4 样本使用仓库步骤和原 seed，两份全新隔离副本。未覆盖其他平台、游戏自定义标签处理、XP3 自定义过滤器或线程检测器。"
+}

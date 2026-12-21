@@ -1,3 +1,4 @@
+#include "../common/ResourceDiagnostics.h"
 #include "TVPPlatform.h"
 #include "LocalFileStream.h"
 
@@ -35,6 +36,7 @@ tjs_uint64 tTVPStdioFileStream::Seek(tjs_int64 offset, tjs_int whence) {
 
 //---------------------------------------------------------------------------
 tjs_uint tTVPStdioFileStream::Read(void *buffer, tjs_uint read_size) {
+    krkr::resource_stats::Timer timer(krkr::resource_stats::readNs);
     if(!File)
         return 0;
     return static_cast<tjs_uint>(fread(buffer, 1, read_size, File));

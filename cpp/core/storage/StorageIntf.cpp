@@ -830,6 +830,7 @@ bool AutoPathTableInit = false;
 
 //---------------------------------------------------------------------------
 static void TVPClearAutoPathCache() {
+    tTJSCriticalSectionHolder lock(TVPCreateStreamCS);
     TVPAutoPathCache.Clear();
     TVPAutoPathTable.Clear();
     AutoPathTableInit = false;
@@ -1065,11 +1066,11 @@ ttstr TVPGetPlacedPath(const ttstr &name) {
     }
 #endif
 
+    // A hit also mutates the LRU while a loader may be resolving a path.
+    tTJSCriticalSectionHolder cs_holder(TVPCreateStreamCS);
     ttstr *incache = TVPAutoPathCache.FindAndTouch(name);
     if(incache)
         return *incache; // found in cache
-
-    tTJSCriticalSectionHolder cs_holder(TVPCreateStreamCS);
 
     ttstr normalized(TVPNormalizeStorageName(name));
 
@@ -1134,6 +1135,7 @@ void TVPClearStorageCaches() {
 //---------------------------------------------------------------------------
 
 void TVPRemoveFromStorageCache(const ttstr &name) {
+    tTJSCriticalSectionHolder lock(TVPCreateStreamCS);
     TVPAutoPathCache.Delete(name);
 }
 

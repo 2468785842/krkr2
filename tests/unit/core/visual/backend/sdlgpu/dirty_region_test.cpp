@@ -598,6 +598,97 @@ TEST_CASE("full GPU clear replaces pending data without uploading it") {
     CHECK(tex.GetPoint(15, 7) == 0xAABBCCDDu);
 }
 
+TEST_CASE("clear point reads avoid fences until CPU or GPU content changes") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    auto *software = new CpuTexture2D(16, 8, TVPTextureFormat::RGBA);
+    HybridTexture tex(f.Device, software);
+    software->Release();
+    tex.SetGpuAuthority(true);
+    REQUIRE(tex.FillWhole(0x80402010u));
+    REQUIRE(tex.CpuMirrorDropped());
+    const auto start = SnapshotTransferStats();
+    CHECK(tex.GetPoint(15, 7) == 0x80402010u);
+    CHECK(tex.CpuMirrorDropped());
+    CHECK(SnapshotTransferStats().fenceWaits == start.fenceWaits);
+
+    const auto *restored =
+        static_cast<const uint8_t *>(tex.GetScanLineForRead(7));
+    REQUIRE(restored);
+    CHECK(PixelAt(restored, 15) == 0x80402010u);
+    CHECK(tex.PendingReadbacks().empty());
+    CHECK(SnapshotTransferStats().readbacks == start.readbacks);
+    REQUIRE(tex.FillWhole(0x80402010u));
+    tex.SetPoint(1, 2, 0xFFEEDDCCu);
+    CHECK(tex.GetPoint(1, 2) == 0xFFEEDDCCu);
+    CHECK(tex.GetPoint(2, 2) == 0x80402010u);
+
+    REQUIRE(tex.FillWhole(0));
+    REQUIRE(f.Device.FillRect(*tex.Gpu(), 3, 4, 1, 1, 0x12345678u));
+    tex.MarkGpuModifiedRect(tTVPRect(3, 4, 4, 5));
+    const auto drawn = SnapshotTransferStats();
+    CHECK(tex.GetPoint(3, 4) == 0x12345678u);
+    CHECK(SnapshotTransferStats().readbackBytes == drawn.readbackBytes + 4);
+
+    REQUIRE(tex.FillWhole(0));
+    const auto cleared = SnapshotTransferStats();
+    auto *row = static_cast<uint8_t *>(tex.GetScanLineForWrite(2));
+    REQUIRE(row != nullptr);
+    CHECK(PixelAt(row, 3) == 0);
+    PutPixel(row, 3, 1, 2, 3, 4);
+    CHECK(tex.GetPoint(3, 2) == 0x04030201u);
+    CHECK(tex.GetPoint(3, 4) == 0);
+    CHECK(SnapshotTransferStats().fenceWaits == cleared.fenceWaits);
+}
+
+TEST_CASE(
+    "atlas pages keep CPU pixels across uploads and invalidate clear values") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    for(auto format : { TVPTextureFormat::Gray, TVPTextureFormat::RGBA }) {
+        auto *page = f.Hardware->CreateTexture2D(
+            nullptr, 0, 16, 8, format, RENDER_CREATE_TEXTURE_FLAG_KEEP_CPU);
+        REQUIRE(page != nullptr);
+        auto *tex = dynamic_cast<HybridTexture *>(page);
+        REQUIRE(tex != nullptr);
+        const int bpp = format == TVPTextureFormat::Gray ? 1 : 4;
+        std::vector<uint8_t> initial(16 * 8 * bpp, 0x33);
+        tex->Update(initial.data(), format, 16 * bpp, tTVPRect(0, 0, 16, 8));
+        REQUIRE(tex->EnsureGpu());
+        CHECK_FALSE(tex->CpuMirrorDropped());
+        const auto before = SnapshotTransferStats();
+        const uint32_t pixel = 0xAB123456u;
+        tex->Update(&pixel, format, 4, tTVPRect(1, 1, 2, 2));
+        FlushPendingUploads();
+        CHECK(tex->GetPoint(0, 0) ==
+              (format == TVPTextureFormat::Gray ? 0x33u : 0x33333333u));
+        REQUIRE(tex->FillWhole(0x12345678u));
+        CHECK(tex->GetPoint(2, 1) ==
+              (format == TVPTextureFormat::Gray ? 0x78u : 0x12345678u));
+        const auto *row =
+            static_cast<const uint8_t *>(tex->GetScanLineForRead(1));
+        REQUIRE(row);
+        CHECK((bpp == 1 ? row[2] : PixelAt(row, 2)) ==
+              (bpp == 1 ? 0x78u : 0x12345678u));
+        CHECK(SnapshotTransferStats().readbacks == before.readbacks);
+        REQUIRE(tex->FillWhole(0));
+        tex->Update(&pixel, format, 4, tTVPRect(3, 2, 4, 3));
+        FlushPendingUploads();
+        REQUIRE(tex->EnsureGpu());
+        CHECK_FALSE(tex->CpuMirrorDropped());
+        CHECK(tex->GetPoint(3, 2) ==
+              (format == TVPTextureFormat::Gray ? 0x56u : pixel));
+        CHECK(tex->GetPoint(0, 0) == 0);
+        CHECK(SnapshotTransferStats().fenceWaits == before.fenceWaits);
+        page->Release();
+    }
+}
+
 TEST_CASE("deferred frame freezes the submitted pixels before layer reuse") {
     using namespace krkr::sdl::gpu;
     GpuFixture f;

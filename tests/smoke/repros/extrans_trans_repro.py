@@ -27,6 +27,7 @@ Exit codes: 0 pass, 1 a transition failed to start or a band never changed,
 """
 import argparse
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -60,7 +61,11 @@ def run(engine, output_dir, frames, seed):
     log = output_dir / "extrans-trans.log"
     shot = output_dir / "extrans-trans.bmp"
     names = read_names((SCENE / "startup.tjs").read_text(encoding="utf-8"))
-    with HeadlessClient(engine, SCENE, seed=seed,
+    # Keep engine-created savedata out of the shared fixture during parallel CTest.
+    scene = output_dir / "scene"
+    scene.mkdir(exist_ok=True)
+    shutil.copyfile(SCENE / "startup.tjs", scene / "startup.tjs")
+    with HeadlessClient(engine, scene.resolve(), seed=seed,
                         stderr_path=str(log)) as client:
         # Plugins.link raises when the module id is unknown; void on success.
         for module in MODULES:

@@ -14,6 +14,12 @@ krkr2_add_catch2_tests(pixel_authority_tests
 
 if(TARGET krkr2)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME kag-prefetch-runtime
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/smoke/repros/kag_prefetch.py
+            --engine $<TARGET_FILE:krkr2>
+            --output-dir ${CMAKE_BINARY_DIR}/kag-prefetch)
+    set_tests_properties(kag-prefetch-runtime PROPERTIES
+        TIMEOUT 120 LABELS "integration;visual;semantics")
     # 同一批出口的**脚本层**回归：驱动 fixtures/pixel-authority，跑
     # software / hardware / hardware+KRKR2_GPU_COPY=1 三轮，判据是脚本打印的
     # getPixel / mainImageBuffer* / copy9Patch 与落盘 BMP 的像素计数，且三轮逐字节一致。
@@ -28,3 +34,7 @@ if(TARGET krkr2)
     set_tests_properties(pixel-authority-runtime PROPERTIES
         TIMEOUT 300 LABELS "integration;visual;semantics")
 endif()
+
+krkr2_add_catch2_tests(kag_image_lookahead_tests
+    SOURCES kag_image_lookahead_test.cpp
+    INCLUDES ${KRKR2CORE_PATH}/script/kag)

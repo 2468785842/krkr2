@@ -337,8 +337,10 @@ namespace krkr::headless {
                 FrameStats() {
                     static const bool enabled =
                         krkr::sdl::EnvSwitchEnabled("KRKR2_FRAME_STATS", false);
-                    if(enabled)
+                    if(enabled) {
+                        krkr::resource_stats::enabled = true;
                         frame_stats::current = &sample.emplace();
+                    }
                 }
                 ~FrameStats() { frame_stats::current = previous; }
             };

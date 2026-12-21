@@ -11,6 +11,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -458,11 +459,8 @@ namespace krkr::sdl::gpu {
         // 的 UploadRect()。
         bool QueueSupplyUploadRect(const tTVPRect &rc, const void *pixels,
                                    int pitch);
-        // 批量提交完成后由 flush 调用：这块的 GPU 副本已是最新。
-        void CommitBatchedUpload() {
-            GpuValid = true;
-            ++Uploads;
-        }
+        // 仅有效 GPU 副本能入队。提交时不能覆盖入队后 CPU 写入导致的失效。
+        void CommitBatchedUpload() { ++Uploads; }
         // 批量提交失败时由 flush 调用：不能让上层误以为已经同步。
         void FailBatchedUpload() { GpuValid = false; }
         // 设备句柄（回读批计算 transfer 尺寸/落盘顺序用）。非内联：Device
@@ -577,6 +575,10 @@ namespace krkr::sdl::gpu {
         uint32_t GetPoint(int x, int y) override {
             render::TransferSourceScope scope(
                 render::TransferSource::CpuPixelAccess, true);
+            // 命中测试只读一个像素，不为已知的整层清屏值重建镜像或等待栅栏。
+            if(clearColor && writeDepth == 0 && x >= 0 && y >= 0 && x < Width &&
+               y < Height)
+                return *clearColor;
             EnsureCpuRect(tTVPRect(x, y, x + 1, y + 1));
             return Software->GetPoint(x, y);
         }
@@ -617,6 +619,7 @@ namespace krkr::sdl::gpu {
         // 从软件副本上传到 GPU。支持 RGBA 与 Gray（R8）；其他格式返回 false，
         // 调用方应当退回软件路径。只上传待上传的脏矩形（没有 GPU 副本时整层）。
         bool EnsureGpu();
+        bool PrepareForSampling() override { return EnsureGpu(); }
         // 只分配 GPU 纹理（不上传镜像），用于 GPU 侧拷贝的目标。
         bool EnsureGpuAllocated();
         bool FillWhole(uint32_t color);
@@ -696,6 +699,8 @@ namespace krkr::sdl::gpu {
         Device *Owner;
         iTVPTexture2D *Software;
         std::unique_ptr<Texture> GpuTexture;
+        // 只由成功的 FillWhole 建立；任意后续局部写也使整层推断失效。
+        std::optional<uint32_t> clearColor;
         // 待上传（软件副本更新）与待回读（GPU 副本更新）的矩形，互斥。
         RectRegion cpuNewer;
         RectRegion gpuNewer;
@@ -1081,8 +1086,12 @@ namespace krkr::sdl::gpu {
                         int opCode, int opacity, uint32_t color,
                         const BlendRegion &region, uint32_t sourceColor = 0,
                         int alphaThreshold = -1,
-                        SDL_GPUCommandBuffer *externalCmd = nullptr);
+                        SDL_GPUCommandBuffer *externalCmd = nullptr,
+                        bool sharedSnapshot = false);
         SDL_GPUGraphicsPipeline *blendPipeline = nullptr;
+        SDL_GPUGraphicsPipeline *instancePipeline = nullptr;
+        std::unique_ptr<Texture> blendAtlas;
+        uint64_t blendAtlasUsed = 0;
         SDL_GPUSampler *NearestSampler();
         SDL_GPUSampler *nearestSampler = nullptr;
         // 模板状态动态变化，不进入以下固定变体缓存。
