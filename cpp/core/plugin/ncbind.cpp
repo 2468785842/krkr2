@@ -28,6 +28,23 @@ bool ncbAutoRegister::LoadModule(const ttstr &_name)
 	return false;
 }
 
+void ncbAutoRegister::UnloadAllModules()
+{
+	for (const ttstr &name : TVPRegisteredPlugins) {
+		auto it = _internal_plugins.find(name);
+		if (it == _internal_plugins.end())
+			continue;
+		for (int line = LINE_COUNT - 1; line >= 0; --line) {
+			for (auto i : it->second.lists[line]) {
+				try { i->Unregist(); } catch (...) {}
+			}
+		}
+	}
+	TVPRegisteredPlugins.clear();
+}
+
+void TVPUnloadInternalPlugins() { ncbAutoRegister::UnloadAllModules(); }
+
 void ncbAutoRegister::EnumModules(const std::function<void(const ttstr &)> &cb)
 {
 	for (const auto & entry : _internal_plugins) {

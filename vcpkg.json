@@ -24,7 +24,15 @@
       "description": "Complete runtime and bundled plugins",
       "dependencies": [
         "7zip",
-        "blend2d",
+        {
+          "name": "blend2d",
+          "platform": "!ios"
+        },
+        {
+          "name": "blend2d",
+          "default-features": false,
+          "platform": "ios"
+        },
         "ffmpeg",
         "freetype",
         "jxrlib",
@@ -65,7 +73,15 @@
           "name": "dirent",
           "platform": "windows"
         },
-        "sdl3-shadercross",
+        {
+          "name": "sdl3-shadercross",
+          "platform": "!ios"
+        },
+        {
+          "name": "spirv-cross",
+          "host": true,
+          "platform": "ios"
+        },
         {
           "name": "glslang",
           "host": true,
@@ -164,5 +180,5 @@
   "default-features": [
     "foundation"
   ],
-  "supports": "windows | linux | osx | android"
+  "supports": "windows | linux | osx | android | ios"
 }

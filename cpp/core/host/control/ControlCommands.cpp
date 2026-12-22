@@ -6,6 +6,7 @@
 #include "InputModifiers.h"
 #include "InputState.h"
 #include "WindowIntf.h"
+#include "ScreenText.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -98,6 +99,25 @@ namespace krkr::control {
         if(method == "text")
             return ScriptText();
 
+        // The characters on screen now (the game's own text), in the order
+        // they were drawn: text, box (x, y, w, h in game pixels), vertical,
+        // which layer.
+        if(method == "screen_text") {
+            nlohmann::json glyphs = nlohmann::json::array();
+            for(const auto &g : TVPScreenTextNow()) {
+                glyphs.push_back({{"t", g.text},
+                                  {"x", g.x},
+                                  {"y", g.y},
+                                  {"w", g.w},
+                                  {"h", g.h},
+                                  {"v", g.vertical},
+                                  {"l", g.layer}});
+            }
+            nlohmann::json result;
+            result["glyphs"] = glyphs;
+            return result;
+        }
+
         if(method == "hit") {
             return HitTest(RequireWindow(ops),
                            static_cast<int>(integer("x", 0)),
@@ -130,6 +150,41 @@ namespace krkr::control {
             nlohmann::json result;
             result["x"] = x;
             result["y"] = y;
+            return result;
+        }
+
+        // A pointer that stays down between commands (touch and hold, drag):
+        // `phase` is "down", "move" or "up". A press that ends without moving
+        // also clicks, as `click` does.
+        if(method == "pointer") {
+            auto *native = RequireWindow(ops);
+            const auto x = static_cast<tjs_int>(integer("x", 0));
+            const auto y = static_cast<tjs_int>(integer("y", 0));
+            const auto phase = params.value("phase", std::string("move"));
+            const auto button =
+                MouseButtonFromName(params.value("button", "left"));
+            if(ops.pointer)
+                ops.pointer(x, y);
+            auto &state = input::sharedState();
+            const auto key = MouseStateKey(button);
+            TVPPostInputEvent(new tTVPOnMouseMoveInputEvent(native, x, y, 0));
+            if(phase == "down") {
+                state.press(key);
+                TVPPostInputEvent(
+                    new tTVPOnMouseDownInputEvent(native, x, y, button, 0));
+            } else if(phase == "up") {
+                state.release(key);
+                TVPPostInputEvent(
+                    new tTVPOnMouseUpInputEvent(native, x, y, button, 0));
+                if(params.value("click", false))
+                    TVPPostInputEvent(new tTVPOnClickInputEvent(native, x, y));
+            } else if(phase != "move") {
+                throw std::runtime_error("phase must be down, move or up");
+            }
+            nlohmann::json result;
+            result["x"] = x;
+            result["y"] = y;
+            result["phase"] = phase;
             return result;
         }
 

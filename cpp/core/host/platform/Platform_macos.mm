@@ -12,6 +12,7 @@
 #include <mach/vm_statistics.h>
 #include <mach/mach_host.h>
 #include <mach/mach_init.h>
+#include <mach/mach.h>
 #include <unistd.h>
 
 #include <sys/stat.h>
@@ -19,8 +20,11 @@
 #include <sys/sysctl.h>
 
 #import <Foundation/Foundation.h>
+#include <TargetConditionals.h>
+#if TARGET_OS_OSX
 #import <Cocoa/Cocoa.h>
 #import <AppKit/AppKit.h>
+#endif
 
 #include "StorageImpl.h"
 #include "EventIntf.h"
@@ -179,19 +183,29 @@ void TVPGetMemoryInfo(TVPMemoryInfo &m) {
 void TVPRelinquishCPU() { sched_yield(); }
 
 void TVPSendToOtherApp(const std::string &filename) {
+#if TARGET_OS_OSX
     [[NSWorkspace sharedWorkspace]
         openURL:[NSURL fileURLWithPath:[NSString
                                            stringWithUTF8String:filename
                                                                     .c_str()]]];
+#else
+    (void)filename; // iOS: the host app decides what to open
+#endif
 }
 
 bool TVPCheckStartupArg() { return false; }
 
 void TVPControlAdDialog(int, int, int) { /*pass*/ }
 
+// Set by a host app that embeds the engine (iOS): ending the game must not
+// end the app. It doesn't return (it throws back to the host's call).
+void (*TVPEmbeddedExitHandler)(int code) = nullptr;
+
 void TVPExitApplication(int code) {
     // clear some static data for memory leak detect
     TVPDeliverCompactEvent(TVP_COMPACT_LEVEL_MAX);
+    if(TVPEmbeddedExitHandler)
+        TVPEmbeddedExitHandler(code);
     exit(code);
 }
 

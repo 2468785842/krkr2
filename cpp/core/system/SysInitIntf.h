@@ -44,6 +44,13 @@ extern void TVPMainWindowClosed(); // called from WindowIntf.cpp,
 extern bool TVPSystemUninitCalled;
 // whether TVPSystemUninit is called or not
 
+// Embedded hosts that open another game in the same process: while set, a
+// shutdown skips the process-exit handlers (they free what lives as long as
+// the process); TVPPrepareSystemRestart clears the "shut down" state before
+// the next start.
+extern bool TVPUninitKeepsProcess;
+extern void TVPPrepareSystemRestart();
+
 //---------------------------------------------------------------------------
 
 //---------------------------------------------------------------------------

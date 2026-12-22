@@ -243,6 +243,12 @@ private:
 public:
     tjs_int GetTextWidth(const ttstr &text);
     tjs_int GetTextHeight(const ttstr &text);
+    /** How far below the drawing point the font's baseline is (the text
+     * on screen: where its characters really are). */
+    tjs_int GetAscentOffsetY() {
+        ApplyFont();
+        return AscentOfsY;
+    }
     double GetEscWidthX(const ttstr &text);
     double GetEscWidthY(const ttstr &text);
     double GetEscHeightX(const ttstr &text);

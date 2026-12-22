@@ -190,6 +190,12 @@ static void TVPDestroyEventQueue() {
     }
 }
 
+// Another game starts in the same process: drop what the last one left.
+void TVPClearEventQueuesForRestart() {
+    TVPDestroyEventQueue();
+    TVPWinUpdateEventQueue.clear();
+}
+
 static tTVPAtExit TVPDestroyEventQueueAtExit(TVP_ATEXIT_PRI_PREPARE,
                                              TVPDestroyEventQueue);
 

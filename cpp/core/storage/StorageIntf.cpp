@@ -828,6 +828,17 @@ tTJSHashTable<ttstr, ttstr, tTJSHashFunc<ttstr>, TVP_AUTO_PATH_HASH_SIZE>
 bool AutoPathTableInit = false;
 
 //---------------------------------------------------------------------------
+static void TVPClearAutoPathCache();
+static void TVPClearArchiveCache();
+// Another game starts in the same process: forget where the last one's files
+// were (its auto paths would otherwise find its scripts first).
+void TVPClearStorageForRestart() {
+    TVPAutoPathList.clear();
+    TVPClearAutoPathCache();
+    TVPClearArchiveCache();
+    TVPClearStorageCaches();
+}
+
 static void TVPClearAutoPathCache() {
     TVPAutoPathCache.Clear();
     TVPAutoPathTable.Clear();

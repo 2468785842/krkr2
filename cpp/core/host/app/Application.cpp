@@ -326,6 +326,10 @@ bool tTVPApplication::StartApplication(ttstr path) {
         // processing object hash map log
 
         TVPProjectDir = TVPNormalizeStorageName(path);
+        {
+            extern void TVPResetAppPath();
+            TVPResetAppPath();
+        }
 
         TVPInitScriptEngine();
         TVPInitFontNames();
@@ -511,7 +515,11 @@ namespace {
     }
 } // namespace
 
+// The last error that ended the game (for a host app to show).
+std::string TVPLastFatalError;
+
 void tTVPApplication::ShowException(const ttstr &e) {
+    TVPLastFatalError = e.AsU8String();
     G_ExceptionLog.error(e.AsU8String());
     // Always mirror fatal errors to stderr for debugger and smoke diagnostics.
     std::fprintf(stderr, "%s\n", e.AsU8String().c_str());
@@ -635,6 +643,16 @@ void tTVPApplication::SetTitle(const ttstr &caption) {
 		::SetConsoleTitle( caption.c_str() );
 	}
 #endif
+}
+
+void tTVPApplication::PrepareRestart() {
+    delete image_load_thread_;
+    image_load_thread_ = nullptr;
+    delete TVPSystemControl;
+    TVPSystemControl = nullptr;
+    tarminate_ = false;
+    _project_startup = false;
+    TVPTerminateCode = 0;
 }
 
 void tTVPApplication::Terminate() {

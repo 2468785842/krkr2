@@ -18,7 +18,14 @@ add_compile_definitions(
 get_filename_component(KRKR2_TOOLCHAIN_NAME "${CMAKE_TOOLCHAIN_FILE}" NAME)
 if(IOS OR KRKR2_TOOLCHAIN_NAME MATCHES "ios"
    OR CMAKE_SYSTEM_NAME STREQUAL "iOS" OR VCPKG_TARGET_TRIPLET MATCHES "ios")
-    message(FATAL_ERROR "iOS is temporarily disabled")
+    # iOS: the engine as a static library for a host app to drive (no
+    # executable of its own; see platforms/ios).
+    set(IOS ON)
+    if(NOT VCPKG_TARGET_TRIPLET)
+        set(VCPKG_TARGET_TRIPLET arm64-ios)
+    endif()
+    set(ENABLE_TESTS OFF CACHE BOOL "" FORCE)
+    set(BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 endif()
 if(ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "Android"
    OR KRKR2_TOOLCHAIN_NAME STREQUAL "android.toolchain.cmake"
@@ -63,6 +70,9 @@ elseif(KRKR2_TARGET_SYSTEM STREQUAL "Linux")
     add_compile_definitions(LINUX)
 elseif(KRKR2_TARGET_SYSTEM STREQUAL "Darwin")
     set(MACOS ON)
+elseif(KRKR2_TARGET_SYSTEM STREQUAL "iOS")
+    set(IOS ON)
+    add_compile_definitions(KRKR2_IOS)
 else()
     message(FATAL_ERROR "Only Windows, Linux, macOS and Android are currently supported")
 endif()
@@ -136,8 +146,8 @@ endif()
 set(APP_NAME krkr2)
 
 project(${APP_NAME})
-if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Windows|Linux|Darwin|Android)$")
-    message(FATAL_ERROR "Only Windows, Linux, macOS and Android are currently supported")
+if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Windows|Linux|Darwin|Android|iOS)$")
+    message(FATAL_ERROR "Only Windows, Linux, macOS, Android and iOS are currently supported")
 endif()
 
 # Profiling-only build: the client is linked into the single runtime executable,
@@ -229,6 +239,10 @@ endif()
 if(KRKR2_BUILD_APP)
     if(ANDROID)
         add_library(${PROJECT_NAME} SHARED platforms/android/cpp/main.cpp)
+    elseif(IOS)
+        add_library(${PROJECT_NAME} STATIC platforms/ios/KofuBridge.cpp)
+        find_package(SDL3 3.4 CONFIG REQUIRED)
+        target_link_libraries(${PROJECT_NAME} PRIVATE SDL3::SDL3)
     elseif(MACOS)
         add_executable(${PROJECT_NAME} MACOSX_BUNDLE platforms/macos/main.cpp)
         set_target_properties(${PROJECT_NAME} PROPERTIES
@@ -269,6 +283,8 @@ if(KRKR2_BUILD_APP)
     endif()
     if(ANDROID)
         add_subdirectory(platforms/android/cpp)
+    elseif(IOS)
+        # The host app bundles the runtime assets.
     else()
         find_package(Python REQUIRED COMPONENTS Interpreter)
         set(GAME_RES_FOLDER "${CMAKE_CURRENT_SOURCE_DIR}/assets")
@@ -287,6 +303,14 @@ if(KRKR2_BUILD_APP)
         add_dependencies(${PROJECT_NAME} sync_sdl3_resources)
     endif()
 endif() # KRKR2_BUILD_APP
+
+# Desktop check of the iOS bridge (platforms/ios): the same C calls the host
+# app makes, run against a game from the command line.
+if(KRKR2_BUILD_APP AND MACOS)
+    add_executable(krkr2_embed_test platforms/ios/EmbedTest.cpp platforms/ios/KofuBridge.cpp)
+    target_link_libraries(krkr2_embed_test PRIVATE krkr2plugin krkr2core)
+    target_compile_definitions(krkr2_embed_test PRIVATE KRKR2_ENABLE_SDL3_HOST=1)
+endif()
 
 if(ENABLE_TESTS AND NOT (IOS OR ANDROID))
     enable_testing()

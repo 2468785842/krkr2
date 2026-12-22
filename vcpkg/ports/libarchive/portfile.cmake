@@ -21,6 +21,9 @@ vcpkg_cmake_configure(
         -DENABLE_CPIO=OFF
         -DENABLE_CAT=OFF
         -DENABLE_UNZIP=OFF
+        # libarchive's own BLAKE2 (RAR5): a system libb2 (e.g. Homebrew's)
+        # would otherwise be picked up without being linked.
+        -DENABLE_LIBB2=OFF
 )
 
 vcpkg_cmake_install()

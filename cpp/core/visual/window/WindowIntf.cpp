@@ -64,6 +64,34 @@ static void TVPUnregisterWindowToList(tTJSNI_Window *window) {
     }
 }
 //---------------------------------------------------------------------------
+// An embedded host closes the game to open another in the same process: its
+// windows close as if the player closed them (their layers and images are
+// freed), and none is left on the list for the next game.
+void TVPCloseAllWindowsForRestart() {
+    extern bool TVPTerminateOnWindowClose;
+    const bool terminate = TVPTerminateOnWindowClose;
+    TVPTerminateOnWindowClose = false;
+    std::vector<tTJSNI_Window *> windows(TVPWindowVector.rbegin(),
+                                         TVPWindowVector.rend());
+    for(auto *window : windows) {
+        if(std::find(TVPWindowVector.begin(), TVPWindowVector.end(), window) ==
+           TVPWindowVector.end())
+            continue;
+        iTJSDispatch2 *owner = window->GetOwnerNoAddRef();
+        if(!owner)
+            continue;
+        owner->AddRef();
+        try {
+            owner->Invalidate(0, nullptr, nullptr, owner);
+        } catch(...) {
+        }
+        owner->Release();
+    }
+    TVPTerminateOnWindowClose = terminate;
+    TVPWindowVector.clear();
+    TVPMainWindow = nullptr;
+}
+//---------------------------------------------------------------------------
 tTJSNI_Window *TVPGetWindowListAt(tjs_int idx) { return TVPWindowVector[idx]; }
 //---------------------------------------------------------------------------
 tjs_int TVPGetWindowCount() { return (tjs_int)TVPWindowVector.size(); }

@@ -37,6 +37,7 @@ set(VISUAL_SOURCE_FILES
     ${VISUAL_PATH}/layer/LayerManager.cpp
     ${VISUAL_PATH}/layer/LayerTreeOwnerImpl.cpp
     ${VISUAL_PATH}/layer/RectItf.cpp
+    ${VISUAL_PATH}/layer/ScreenText.cpp
     ${VISUAL_PATH}/loader/GraphicsLoaderImpl.cpp
     ${VISUAL_PATH}/loader/GraphicsLoaderIntf.cpp
     ${VISUAL_PATH}/loader/GraphicsLoadThread.cpp

@@ -7,7 +7,12 @@
 #import <Cocoa/Cocoa.h>
 
 ttstr TVPGetPlatformName() { return TJS_W("MacOS"); }
-ttstr TVPGetOSName() { return TVPGetPlatformName(); }
+ttstr TVPGetOSName() {
+    // Tests can pose as a phone (game patches pick their phone code by it).
+    if(const char *name = std::getenv("KRKR2_OS_NAME"))
+        return ttstr(name);
+    return TVPGetPlatformName();
+}
 
 namespace {
     NSString *String(const std::string &value) {

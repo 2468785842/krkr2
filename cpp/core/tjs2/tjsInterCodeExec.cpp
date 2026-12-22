@@ -740,6 +740,8 @@ namespace TJS {
                                                  tjs_int numargs,
                                                  tTJSVariant *result,
                                                  tjs_int start_ip) {
+        if(TJSAbortRequested.load(std::memory_order_relaxed))
+            throw eTJSSilent();
         tjs_int num_alloc =
             MaxVariableCount + VariableReserveCount + 1 + MaxFrameCount;
         TJSVariantArrayStackAddRef();

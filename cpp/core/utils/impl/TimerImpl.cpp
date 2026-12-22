@@ -364,6 +364,11 @@ void tTVPTimerThread::Uninit() {
 }
 
 //---------------------------------------------------------------------------
+// An embedded host closes the game to open another: none of its timers may
+// fire again (the thread starts anew with the next game's first timer).
+void TVPStopTimersForRestart() { tTVPTimerThread::Uninit(); }
+
+//---------------------------------------------------------------------------
 static tTVPAtExit TVPTimerThreadUninitAtExit(TVP_ATEXIT_PRI_SHUTDOWN,
                                              tTVPTimerThread::Uninit);
 
