@@ -49,12 +49,14 @@ jobs:
         run: |
           bash platforms/android/gradlew -p platforms/android --no-daemon --max-workers=4 \
             "-Pkrkr2.androidAbis=$KRKR2_ABI" :app:assembleDebug
-          apk=platforms/android/app/build/outputs/apk/debug/app-debug.apk
+          apk=$(find platforms/android/app/build/outputs/apk/debug -maxdepth 1 -type f \
+            -name "krkr2-*-$KRKR2_ABI.apk" -print -quit)
+          test -n "$apk"
           ndk_bin="$ANDROID_HOME/ndk/28.0.13004108/toolchains/llvm/prebuilt/linux-x86_64/bin"
           python scripts/check_android_runtime_apk.py "$apk" "$KRKR2_ABI" "$ndk_bin/llvm-readelf"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
       - uses: actions/upload-artifact@v4
         with:
           name: krkr2-android-${{ matrix.abi }}
-          path: platforms/android/app/build/outputs/apk/debug/app-debug.apk
+          path: platforms/android/app/build/outputs/apk/debug/krkr2-*-${{ matrix.abi }}.apk
           if-no-files-found: error
