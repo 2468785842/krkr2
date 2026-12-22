@@ -5,9 +5,13 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
-from resource_perf import frames
+_HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(_HERE.parent / "core"))
+from console_io import ensure_utf8_console  # noqa: E402
+from resource_perf import frames  # noqa: E402
 
 
 def run(engine, root, mode, count, stress=False):
@@ -58,6 +62,7 @@ System.addContinuousHandler(repaint);
 
 
 def main():
+    ensure_utf8_console()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", type=Path, required=True)
     parser.add_argument("--stress", action="store_true", help="额外跑 1080p 混合负载")

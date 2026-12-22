@@ -9,7 +9,7 @@
 ## AsyncTrigger.AsyncTrigger（构造函数）
 
 - 类型：构造函数
-- 源码：`cpp/core/event/EventIntf.cpp:1106`（BEGIN 在 :1102）
+- 源码：`cpp/core/event/EventIntf.cpp:1113`（BEGIN 在 :1109）
 - 状态：未验证
 - 签名（手册）：`AsyncTrigger(owner, actionname="action")`
 - 与原版差异：无记录
@@ -17,7 +17,7 @@
 ## AsyncTrigger.cancel
 
 - 类型：方法
-- 源码：`cpp/core/event/EventIntf.cpp:1126`（BEGIN 在 :1120）
+- 源码：`cpp/core/event/EventIntf.cpp:1133`（BEGIN 在 :1127）
 - 状态：未验证
 - 签名（手册）：`cancel()`
 - 与原版差异：无记录
@@ -25,7 +25,7 @@
 ## AsyncTrigger.onFire
 
 - 类型：方法
-- 源码：`cpp/core/event/EventIntf.cpp:1147`（BEGIN 在 :1132）
+- 源码：`cpp/core/event/EventIntf.cpp:1154`（BEGIN 在 :1139）
 - 状态：未验证
 - 签名（手册）：`onFire()`
 - 与原版差异：无记录
@@ -33,7 +33,7 @@
 ## AsyncTrigger.trigger
 
 - 类型：方法
-- 源码：`cpp/core/event/EventIntf.cpp:1118`（BEGIN 在 :1112）
+- 源码：`cpp/core/event/EventIntf.cpp:1125`（BEGIN 在 :1119）
 - 状态：未验证
 - 签名（手册）：`trigger()`
 - 与原版差异：无记录
@@ -41,7 +41,7 @@
 ## AsyncTrigger.cached
 
 - 类型：属性
-- 源码：`cpp/core/event/EventIntf.cpp:1169`（BEGIN 在 :1161）
+- 源码：`cpp/core/event/EventIntf.cpp:1176`（BEGIN 在 :1168）
 - 状态：未验证
 - 属性（手册）：AsyncTriggerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -49,7 +49,7 @@
 ## AsyncTrigger.mode
 
 - 类型：属性
-- 源码：`cpp/core/event/EventIntf.cpp:1187`（BEGIN 在 :1179）
+- 源码：`cpp/core/event/EventIntf.cpp:1194`（BEGIN 在 :1186）
 - 状态：未验证
 - 属性（手册）：AsyncTriggerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录

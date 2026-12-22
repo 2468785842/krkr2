@@ -191,7 +191,8 @@ namespace krkr::sdl::gpu {
                                           bool continueBlend = false) {
             if(!DrainPendingUploads(dev))
                 return nullptr;
-            if(draws.device != dev && !FlushDraws(krkr::render_metrics::FlushReason::DeviceChange))
+            if(draws.device != dev &&
+               !FlushDraws(krkr::render_metrics::FlushReason::DeviceChange))
                 return nullptr;
             // 清屏、快照、原样拷贝和模板绘制都不传 loadTarget，必须先结束旧
             // pass。
@@ -1020,8 +1021,8 @@ namespace krkr::sdl::gpu {
         krkr::render_metrics::MeasureFenceWait(
             krkr::render_metrics::FenceReason::SelfTest, [&] {
                 return krkr::frame_stats::Measure(
-                    &krkr::frame_stats::Counters::readbackWait, SDL_WaitForGPUFences,
-                    dev, true, &fence, 1);
+                    &krkr::frame_stats::Counters::readbackWait,
+                    SDL_WaitForGPUFences, dev, true, &fence, 1);
             });
         SDL_ReleaseGPUFence(dev, fence);
 
@@ -7198,55 +7199,56 @@ namespace krkr::sdl::gpu {
 
         // 一趟绘制：push 槽 0..5（Params、Rect、Src、Blur、EvenLo、EvenHi），
         // 绑定 5 个采样器（uDivTable、uRecipTable、uAux、uDst、uSrc）。
-        auto drawPass =
-            [&](SDL_GPUTexture *target, SDL_GPUGraphicsPipeline *pipe, int op,
-                int p0, int p1, int kernel, const float rectParams[4],
-                const float srcParams[4], SDL_GPUTexture *uSrcTexture,
-                SDL_GPUTexture *evenHandle) {
-                SDL_GPUColorTargetInfo targetInfo{};
-                targetInfo.texture = target;
-                targetInfo.load_op = SDL_GPU_LOADOP_DONT_CARE;
-                targetInfo.store_op = SDL_GPU_STOREOP_STORE;
-                SDL_GPURenderPass *pass = frame_stats::BeginGPURenderPass(
-                    cmd, &targetInfo, 1, nullptr);
-                // 槽序 = 着色器 binding = MSL buffer(N)：0 b(Blur)、1
-                // u(Params)、
-                // 2 r(Rect)、3 s(Src)（见 GpuShaders.h 的 main0 签名）。
-                SDL_PushGPUFragmentUniformData(cmd, 0, blur, sizeof(blur));
-                const uint32_t params[4] = { static_cast<uint32_t>(op),
-                                             static_cast<uint32_t>(p0),
-                                             static_cast<uint32_t>(p1),
-                                             static_cast<uint32_t>(kernel) };
-                SDL_PushGPUFragmentUniformData(cmd, 1, params, sizeof(params));
-                SDL_PushGPUFragmentUniformData(cmd, 2, rectParams,
-                                               4 * sizeof(float));
-                SDL_PushGPUFragmentUniformData(cmd, 3, srcParams,
-                                               4 * sizeof(float));
-                // 采样器槽序 = 着色器 binding = MSL texture(N)：0 uDivTable、
-                // 1 uRecipTable、2 uAux（平局表）、3 uDst、4 uSrc。两趟都不读
-                // uDst，绑到源纹理上无害。
-                SDL_GPUTextureSamplerBinding bindings[5];
-                bindings[0].texture = divHandle;
-                bindings[1].texture = recipHandle;
-                bindings[2].texture = evenHandle;
-                bindings[3].texture = uSrcTexture;
-                bindings[4].texture = uSrcTexture;
-                for(auto &binding : bindings)
-                    binding.sampler = sampler;
-                SDL_GPUViewport viewport{ rectParams[0], rectParams[1],
-                                          rectParams[2], rectParams[3],
-                                          0.0f,          1.0f };
-                SDL_SetGPUViewport(pass, &viewport);
-                SDL_Rect scissor{ static_cast<int>(rectParams[0]),
-                                  static_cast<int>(rectParams[1]),
-                                  static_cast<int>(rectParams[2]),
-                                  static_cast<int>(rectParams[3]) };
-                SDL_SetGPUScissor(pass, &scissor);
-                SDL_BindGPUGraphicsPipeline(pass, pipe);
-                SDL_BindGPUFragmentSamplers(pass, 0, bindings, 5);
-                frame_stats::DrawGPUPrimitives(pass, 3, 1, 0, 0);
-                SDL_EndGPURenderPass(pass);
-            };
+        auto drawPass = [&](SDL_GPUTexture *target,
+                            SDL_GPUGraphicsPipeline *pipe, int op, int p0,
+                            int p1, int kernel, const float rectParams[4],
+                            const float srcParams[4],
+                            SDL_GPUTexture *uSrcTexture,
+                            SDL_GPUTexture *evenHandle) {
+            SDL_GPUColorTargetInfo targetInfo{};
+            targetInfo.texture = target;
+            targetInfo.load_op = SDL_GPU_LOADOP_DONT_CARE;
+            targetInfo.store_op = SDL_GPU_STOREOP_STORE;
+            SDL_GPURenderPass *pass =
+                frame_stats::BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
+            // 槽序 = 着色器 binding = MSL buffer(N)：0 b(Blur)、1
+            // u(Params)、
+            // 2 r(Rect)、3 s(Src)（见 GpuShaders.h 的 main0 签名）。
+            SDL_PushGPUFragmentUniformData(cmd, 0, blur, sizeof(blur));
+            const uint32_t params[4] = { static_cast<uint32_t>(op),
+                                         static_cast<uint32_t>(p0),
+                                         static_cast<uint32_t>(p1),
+                                         static_cast<uint32_t>(kernel) };
+            SDL_PushGPUFragmentUniformData(cmd, 1, params, sizeof(params));
+            SDL_PushGPUFragmentUniformData(cmd, 2, rectParams,
+                                           4 * sizeof(float));
+            SDL_PushGPUFragmentUniformData(cmd, 3, srcParams,
+                                           4 * sizeof(float));
+            // 采样器槽序 = 着色器 binding = MSL texture(N)：0 uDivTable、
+            // 1 uRecipTable、2 uAux（平局表）、3 uDst、4 uSrc。两趟都不读
+            // uDst，绑到源纹理上无害。
+            SDL_GPUTextureSamplerBinding bindings[5];
+            bindings[0].texture = divHandle;
+            bindings[1].texture = recipHandle;
+            bindings[2].texture = evenHandle;
+            bindings[3].texture = uSrcTexture;
+            bindings[4].texture = uSrcTexture;
+            for(auto &binding : bindings)
+                binding.sampler = sampler;
+            SDL_GPUViewport viewport{ rectParams[0], rectParams[1],
+                                      rectParams[2], rectParams[3],
+                                      0.0f,          1.0f };
+            SDL_SetGPUViewport(pass, &viewport);
+            SDL_Rect scissor{ static_cast<int>(rectParams[0]),
+                              static_cast<int>(rectParams[1]),
+                              static_cast<int>(rectParams[2]),
+                              static_cast<int>(rectParams[3]) };
+            SDL_SetGPUScissor(pass, &scissor);
+            SDL_BindGPUGraphicsPipeline(pass, pipe);
+            SDL_BindGPUFragmentSamplers(pass, 0, bindings, 5);
+            frame_stats::DrawGPUPrimitives(pass, 3, 1, 0, 0);
+            SDL_EndGPURenderPass(pass);
+        };
         // 水平趟：暂存纹理坐标从 (0,0) 起，源从图层纹理的 (sx,sy) 起。
         const float rectH[4] = { 0.0f, 0.0f, static_cast<float>(sw),
                                  static_cast<float>(sh) };

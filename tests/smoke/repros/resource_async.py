@@ -5,12 +5,16 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import time
 
 from PIL import Image
 
-from resource_perf import HeadlessClient, frames
+_HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(_HERE.parent / "core"))
+from console_io import ensure_utf8_console  # noqa: E402
+from resource_perf import HeadlessClient, frames  # noqa: E402
 
 WINDOW = """
 global.win = new Window();
@@ -123,6 +127,7 @@ def preload_test(engine, root, log):
 
 
 if __name__ == "__main__":
+    ensure_utf8_console()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", required=True, type=Path)
     parser.add_argument("--window", action="store_true")

@@ -1474,8 +1474,8 @@ namespace motion {
     void Player::noteEvaluationInput(detail::EvaluationInputKind kind) {
         if(!_runtime || _runtime->evaluationInProgress) {
             // Evaluation-time writes are derived outputs of the current pass;
-            // a reentrant script callback is handled by the snapshot/fingerprint
-            // boundary below.
+            // a reentrant script callback is handled by the
+            // snapshot/fingerprint boundary below.
             return;
         }
         ++detail::evaluationInputVersion(_runtime->inputVersions, kind);
@@ -1537,8 +1537,7 @@ namespace motion {
                 mix(ch);
             }
         };
-        const auto mixFloatVector = [&](
-                                        const std::vector<float> &values) {
+        const auto mixFloatVector = [&](const std::vector<float> &values) {
             mix(values.size());
             for(const float value : values) {
                 mixFloat(value);
@@ -1548,45 +1547,43 @@ namespace motion {
             return hash;
         }
         const auto mixVariables = [&](const Player &player) {
-                if(!player._runtime) {
-                    return;
-                }
-                std::vector<std::string> keys;
-                keys.reserve(player._variableValues.size());
-                for(const auto &[key, value] : player._variableValues) {
-                    (void)value;
-                    keys.push_back(key);
-                }
-                std::sort(keys.begin(), keys.end());
-                mix(keys.size());
-                for(const auto &key : keys) {
-                    mixString(key);
-                    const auto it = player._variableValues.find(key);
-                    mixDouble(it != player._variableValues.end()
-                                  ? it->second
-                                  : 0.0);
-                }
-                std::vector<std::string> evalKeys;
-                evalKeys.reserve(player._evalResultValues.size());
-                for(const auto &[key, value] : player._evalResultValues) {
-                    (void)value;
-                    evalKeys.push_back(key);
-                }
-                std::sort(evalKeys.begin(), evalKeys.end());
-                mix(evalKeys.size());
-                for(const auto &key : evalKeys) {
-                    mixString(key);
-                    const auto it = player._evalResultValues.find(key);
-                    mixDouble(it != player._evalResultValues.end()
-                                  ? it->second
-                                  : 0.0);
-                }
-                for(const auto &entry : player._runtime->parameterEntries) {
-                    mixString(entry.id);
-                    mixDouble(entry.value);
-                    mix(static_cast<std::uint64_t>(entry.mode));
-                }
-            };
+            if(!player._runtime) {
+                return;
+            }
+            std::vector<std::string> keys;
+            keys.reserve(player._variableValues.size());
+            for(const auto &[key, value] : player._variableValues) {
+                (void)value;
+                keys.push_back(key);
+            }
+            std::sort(keys.begin(), keys.end());
+            mix(keys.size());
+            for(const auto &key : keys) {
+                mixString(key);
+                const auto it = player._variableValues.find(key);
+                mixDouble(it != player._variableValues.end() ? it->second
+                                                             : 0.0);
+            }
+            std::vector<std::string> evalKeys;
+            evalKeys.reserve(player._evalResultValues.size());
+            for(const auto &[key, value] : player._evalResultValues) {
+                (void)value;
+                evalKeys.push_back(key);
+            }
+            std::sort(evalKeys.begin(), evalKeys.end());
+            mix(evalKeys.size());
+            for(const auto &key : evalKeys) {
+                mixString(key);
+                const auto it = player._evalResultValues.find(key);
+                mixDouble(it != player._evalResultValues.end() ? it->second
+                                                               : 0.0);
+            }
+            for(const auto &entry : player._runtime->parameterEntries) {
+                mixString(entry.id);
+                mixDouble(entry.value);
+                mix(static_cast<std::uint64_t>(entry.mode));
+            }
+        };
         // Ancestor variables feed initialParameterRawValue() during prelude;
         // include them so an unbound ancestor edit cannot be skipped.
         for(const Player *ancestor = diagnosticLocalOnly ? nullptr
@@ -1608,7 +1605,8 @@ namespace motion {
         mix(static_cast<std::uint64_t>(_runtime->width));
         mix(static_cast<std::uint64_t>(_runtime->height));
         mix(static_cast<std::uint64_t>(_runtime->pendingEvents.size()));
-        mix(static_cast<std::uint64_t>(_runtime->activeMotion.get() != nullptr));
+        mix(static_cast<std::uint64_t>(_runtime->activeMotion.get() !=
+                                       nullptr));
         if(_runtime->activeMotion) {
             mixString(_runtime->activeMotion->path);
         }
@@ -1665,18 +1663,17 @@ namespace motion {
             mixDouble(state.progress);
             mix(state.queue.size());
         }
-        const auto mixControllerBucket =
-            [&](const auto &bucket) {
-                mix(bucket.size());
-                for(const auto &[label, state] : bucket) {
-                    mixString(label);
-                    mix(static_cast<std::uint64_t>(state.active));
-                    mixDouble(state.currentValue);
-                    mixDouble(state.targetValue);
-                    mixDouble(state.progress);
-                    mix(state.queue.size());
-                }
-            };
+        const auto mixControllerBucket = [&](const auto &bucket) {
+            mix(bucket.size());
+            for(const auto &[label, state] : bucket) {
+                mixString(label);
+                mix(static_cast<std::uint64_t>(state.active));
+                mixDouble(state.currentValue);
+                mixDouble(state.targetValue);
+                mixDouble(state.progress);
+                mix(state.queue.size());
+            }
+        };
         mixControllerBucket(_type4ControllerAnimators);
         mixControllerBucket(_type5ControllerAnimators);
         mixControllerBucket(_type6ControllerAnimators);
@@ -1875,12 +1872,13 @@ namespace motion {
 
     bool Player::canSkipFinalLayerEvaluation() const {
         auto *stats = krkr::frame_stats::current;
-        const auto miss = [stats](unsigned krkr::frame_stats::Counters::*field) {
-            if(stats) {
-                ++(stats->*field);
-            }
-            return false;
-        };
+        const auto miss =
+            [stats](unsigned krkr::frame_stats::Counters::*field) {
+                if(stats) {
+                    ++(stats->*field);
+                }
+                return false;
+            };
         if(!_runtime ||
            _runtime->evaluationResultKind !=
                detail::EvaluationResultKind::Final) {
@@ -1950,8 +1948,8 @@ namespace motion {
             (void)label;
             if(state.playing || state.wasPlaying ||
                state.blendAnimator.active ||
-               !state.blendAnimator.queue.empty() ||
-               state.controlBlend.armed || state.blendAutoStop) {
+               !state.blendAnimator.queue.empty() || state.controlBlend.armed ||
+               state.blendAutoStop) {
                 return miss(&krkr::frame_stats::Counters::skipMissDynamics);
             }
             for(const auto &animator : state.controlTrackAnimators) {
@@ -1985,14 +1983,14 @@ namespace motion {
         };
         const auto collectParticleGroups =
             [](const detail::PlayerRuntime &runtime) {
-            std::vector<int> groups;
-            for(size_t i = 1; i < runtime.nodes.size(); ++i) {
-                if(runtime.nodes[i].nodeType == 4) {
-                    groups.push_back(static_cast<int>(i));
+                std::vector<int> groups;
+                for(size_t i = 1; i < runtime.nodes.size(); ++i) {
+                    if(runtime.nodes[i].nodeType == 4) {
+                        groups.push_back(static_cast<int>(i));
+                    }
                 }
-            }
-            return groups;
-        };
+                return groups;
+            };
         const auto collectMotionSlots =
             [](const detail::PlayerRuntime &runtime) {
                 std::vector<int> slots;
@@ -2005,8 +2003,8 @@ namespace motion {
                 return slots;
             };
         const auto resourceKeyFor =
-            [&mix, &mixString, &kPlanSeed](
-                const std::vector<const Player *> &live) {
+            [&mix, &mixString,
+             &kPlanSeed](const std::vector<const Player *> &live) {
                 std::uint64_t key = kPlanSeed;
                 for(const Player *player : live) {
                     if(!player || !player->_runtime) {
@@ -2053,9 +2051,8 @@ namespace motion {
                     }
                     for(const auto &[label, index] :
                         player->_runtime->nodeLabelMap) {
-                        const auto ruleIt =
-                            std::lower_bound(labels.begin(), labels.end(),
-                                             label);
+                        const auto ruleIt = std::lower_bound(
+                            labels.begin(), labels.end(), label);
                         if(ruleIt == labels.end() || *ruleIt != label) {
                             continue;
                         }
@@ -2066,8 +2063,7 @@ namespace motion {
                         }
                         plan.anchorBindings.push_back(
                             { static_cast<int>(entryIndex), index,
-                              static_cast<int>(
-                                  ruleIt - labels.begin()) });
+                              static_cast<int>(ruleIt - labels.begin()) });
                     }
                 }
             };
@@ -2080,8 +2076,7 @@ namespace motion {
             const auto &plan = *planRef;
             live.reserve(plan.entries.size());
             live.push_back(this);
-            if(plan.entries[0].parentEntry != -1 ||
-               plan.entries[0].edge != 0 ||
+            if(plan.entries[0].parentEntry != -1 || plan.entries[0].edge != 0 ||
                plan.entries[0].treeShape !=
                    detail::playerTreeShape(*_runtime)) {
                 topologyOk = false;
@@ -2093,18 +2088,17 @@ namespace motion {
                     topologyOk = false;
                     break;
                 }
-                const Player *parent = live[static_cast<size_t>(
-                    entry.parentEntry)];
-                if(!parent || !parent->_runtime ||
-                   entry.parentNodeIndex < 1 ||
+                const Player *parent =
+                    live[static_cast<size_t>(entry.parentEntry)];
+                if(!parent || !parent->_runtime || entry.parentNodeIndex < 1 ||
                    static_cast<size_t>(entry.parentNodeIndex) >=
                        parent->_runtime->nodes.size()) {
                     topologyOk = false;
                     break;
                 }
                 const auto &parentNode =
-                    parent->_runtime->nodes[static_cast<size_t>(
-                        entry.parentNodeIndex)];
+                    parent->_runtime
+                        ->nodes[static_cast<size_t>(entry.parentNodeIndex)];
                 const Player *child = parentNode.getChildPlayer();
                 if(parentNode.nodeType != 3 || !child || !child->_runtime ||
                    child->_runtime->debugParentPlayerId !=
@@ -2134,11 +2128,9 @@ namespace motion {
                         if(childEntryIndex <= 0 ||
                            childEntryIndex >=
                                static_cast<int>(plan.entries.size()) ||
-                           plan.entries[static_cast<size_t>(
-                               childEntryIndex)]
+                           plan.entries[static_cast<size_t>(childEntryIndex)]
                                    .parentNodeIndex != slots[s] ||
-                           plan.entries[static_cast<size_t>(
-                               childEntryIndex)]
+                           plan.entries[static_cast<size_t>(childEntryIndex)]
                                    .parentEntry != static_cast<int>(i)) {
                             topologyOk = false;
                             break;
@@ -2156,18 +2148,14 @@ namespace motion {
                 auto &entry = plan.entries[i];
                 const auto &rt = *live[i]->_runtime;
                 if(entry.playerId != rt.debugPlayerId ||
-                   entry.resourceStamp !=
-                       rt.evaluationGeneration.resource) {
+                   entry.resourceStamp != rt.evaluationGeneration.resource) {
                     resourceChanged = true;
                     entry.playerId = rt.debugPlayerId;
-                    entry.resourceStamp =
-                        rt.evaluationGeneration.resource;
+                    entry.resourceStamp = rt.evaluationGeneration.resource;
                 }
-                if(entry.physicsStamp !=
-                   rt.evaluationGeneration.physicsRules) {
+                if(entry.physicsStamp != rt.evaluationGeneration.physicsRules) {
                     physicsChanged = true;
-                    entry.physicsStamp =
-                        rt.evaluationGeneration.physicsRules;
+                    entry.physicsStamp = rt.evaluationGeneration.physicsRules;
                 }
             }
             plan.generation = _runtime->evaluationGeneration;
@@ -2240,8 +2228,7 @@ namespace motion {
                 if(!child || !child->_runtime) {
                     continue;
                 }
-                children.push_back({ child, entryIndex,
-                                     static_cast<int>(ni),
+                children.push_back({ child, entryIndex, static_cast<int>(ni),
                                      item.depth + 1, 1, ordinal++ });
             }
             for(auto it = children.rbegin(); it != children.rend(); ++it) {
@@ -2252,24 +2239,20 @@ namespace motion {
         std::uint64_t topologyKey = kPlanSeed;
         mix(topologyKey, next->entries.size());
         for(const auto &entry : next->entries) {
-            mix(topologyKey,
-                static_cast<std::uint64_t>(entry.parentEntry + 1));
+            mix(topologyKey, static_cast<std::uint64_t>(entry.parentEntry + 1));
             mix(topologyKey, static_cast<std::uint64_t>(entry.depth));
             mix(topologyKey, static_cast<std::uint64_t>(entry.edge));
             mix(topologyKey,
                 static_cast<std::uint64_t>(entry.parentNodeIndex + 1));
-            mix(topologyKey,
-                static_cast<std::uint64_t>(entry.siblingOrdinal));
+            mix(topologyKey, static_cast<std::uint64_t>(entry.siblingOrdinal));
             mix(topologyKey, entry.treeShape);
             mix(topologyKey, entry.motionChildEntries.size());
             for(const int childIndex : entry.motionChildEntries) {
-                mix(topologyKey,
-                    static_cast<std::uint64_t>(childIndex + 1));
+                mix(topologyKey, static_cast<std::uint64_t>(childIndex + 1));
             }
             mix(topologyKey, entry.particleGroupNodeIndices.size());
             for(const int nodeIndex : entry.particleGroupNodeIndices) {
-                mix(topologyKey,
-                    static_cast<std::uint64_t>(nodeIndex + 1));
+                mix(topologyKey, static_cast<std::uint64_t>(nodeIndex + 1));
             }
         }
         next->topologyKey = topologyKey;
@@ -2279,11 +2262,11 @@ namespace motion {
         next->physicsKey = physicsKeyFor(live);
         next->resourceStamp = next->resourceKey;
         next->physicsStamp = next->physicsKey;
-        next->hasParticleGroups = std::any_of(
-            next->entries.begin(), next->entries.end(),
-            [](const detail::MotionEvaluationPlanEntry &entry) {
-                return !entry.particleGroupNodeIndices.empty();
-            });
+        next->hasParticleGroups =
+            std::any_of(next->entries.begin(), next->entries.end(),
+                        [](const detail::MotionEvaluationPlanEntry &entry) {
+                            return !entry.particleGroupNodeIndices.empty();
+                        });
         rebuildAnchorBindings(*next, live);
         next->anchorBindingsTopologyKey = next->topologyKey;
         next->anchorBindingsPhysicsKey = next->physicsKey;
@@ -2423,9 +2406,8 @@ namespace motion {
                     krkr::frame_stats::EvaluationPassGuard passGuard(pass);
                     detail::MotionPhaseGuard prepassPhase("advance.prepass");
                     KRKR2_ZONE("motion.prepass");
-                    runLayerTaskScheduler(true, pass,
-                                          hasPhysics ? &_physics : nullptr,
-                                          plan);
+                    runLayerTaskScheduler(
+                        true, pass, hasPhysics ? &_physics : nullptr, plan);
                 }
                 _physicsAnchorPass = savedAnchorPass;
                 updateSwingPhysics(dtFrames);
@@ -2436,7 +2418,8 @@ namespace motion {
                     krkr::frame_stats::EvaluationPass::Final);
                 detail::MotionPhaseGuard finalPhase("advance.final");
                 KRKR2_ZONE("motion.final");
-                runLayerTaskScheduler(true, krkr::frame_stats::EvaluationPass::Final,
+                runLayerTaskScheduler(true,
+                                      krkr::frame_stats::EvaluationPass::Final,
                                       nullptr, plan);
             }
         }

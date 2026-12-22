@@ -13,8 +13,7 @@ namespace motion {
     // Aligned to libkrkr2.so Player_updateLayers (0x6BB33C).
     // Operates on persistent MotionNode deque instead of re-walking PSB tree.
     void Player::evaluateEmoteLayersPreSubNode(double currentTime) {
-        const bool anchorClosurePass =
-            _runtime &&
+        const bool anchorClosurePass = _runtime &&
             _runtime->activeEvaluationPass ==
                 detail::EvaluationPass::PhysicsAnchor &&
             _runtime->anchorClosureActive &&
@@ -491,15 +490,14 @@ namespace motion {
             }
         };
         const char *skipEnv = std::getenv("KRKR2_MOTION_SKIP_EVAL");
-        const bool skipFinalLayerEval =
-            skipEnv == nullptr || *skipEnv == '\0' ||
-            (std::string(skipEnv) != "0" &&
-             std::string(skipEnv) != "false" &&
+        const bool skipFinalLayerEval = skipEnv == nullptr ||
+            *skipEnv == '\0' ||
+            (std::string(skipEnv) != "0" && std::string(skipEnv) != "false" &&
              std::string(skipEnv) != "off");
-        const auto pushFrame = [&](Player *player, bool evaluate,
-                                   int planEntry,
+        const auto pushFrame = [&](Player *player, bool evaluate, int planEntry,
                                    detail::EvaluationPass framePass,
-                                   const detail::EmotePhysics *frameAnchorRules) {
+                                   const detail::EmotePhysics
+                                       *frameAnchorRules) {
             if(skipFinalLayerEval && evaluate &&
                framePass == detail::EvaluationPass::Final && player) {
                 if(auto *stats = krkr::frame_stats::current) {
@@ -538,8 +536,9 @@ namespace motion {
                     // any prior Final result immediately on entry, before any
                     // phase can run or be aborted.
                     if(framePass != detail::EvaluationPass::Final) {
-                        noteEvaluationResult(*player->_runtime,
-                                             detail::EvaluationResultKind::AnchorOnly);
+                        noteEvaluationResult(
+                            *player->_runtime,
+                            detail::EvaluationResultKind::AnchorOnly);
                     }
                 }
             } else {
@@ -563,16 +562,14 @@ namespace motion {
                 }
             }
             frame.subNode.plan = planned.get();
-            frame.subNode.planEntry =
-                frame.planUsable ? frame.planEntry : -1;
+            frame.subNode.planEntry = frame.planUsable ? frame.planEntry : -1;
             frame.subNode.planUsable = frame.planUsable;
             frame.subNode.planCursor = 0;
             frame.subNode.pendingChildEntry = -1;
             frame.subNode.pass = framePass;
             frame.subNode.anchorRules = frameAnchorRules;
             frame.particle.plan = planned.get();
-            frame.particle.planEntry =
-                frame.planUsable ? frame.planEntry : -1;
+            frame.particle.planEntry = frame.planUsable ? frame.planEntry : -1;
             frame.particle.planUsable = frame.planUsable;
             frame.particle.planCursor = 0;
             frame.particle.pass = framePass;
@@ -638,19 +635,15 @@ namespace motion {
                         stack[index].currentTime);
                     if(player->_runtime) {
                         auto &runtime = *player->_runtime;
-                        if(stack[index].pass ==
-                           detail::EvaluationPass::Final) {
+                        if(stack[index].pass == detail::EvaluationPass::Final) {
                             const bool unchanged =
                                 stack[index].entryVersionsCaptured &&
                                 runtime.inputVersions ==
                                     stack[index].entryVersions &&
-                                runtime.resultEpoch ==
-                                    stack[index].entryEpoch;
+                                runtime.resultEpoch == stack[index].entryEpoch;
                             if(unchanged) {
-                                runtime.resultVersions =
-                                    runtime.inputVersions;
-                                runtime.lastResultEpoch =
-                                    runtime.resultEpoch;
+                                runtime.resultVersions = runtime.inputVersions;
+                                runtime.lastResultEpoch = runtime.resultEpoch;
                                 ++runtime.resultSerial;
                                 saveFingerprint(player);
                                 noteEvaluationResult(
@@ -688,14 +681,12 @@ namespace motion {
                 player->updateLayersPostSubNode(stack[index].currentTime);
                 if(player->_runtime) {
                     auto &runtime = *player->_runtime;
-                    if(stack[index].pass ==
-                       detail::EvaluationPass::Final) {
+                    if(stack[index].pass == detail::EvaluationPass::Final) {
                         const bool unchanged =
                             stack[index].entryVersionsCaptured &&
                             runtime.inputVersions ==
                                 stack[index].entryVersions &&
-                            runtime.resultEpoch ==
-                                stack[index].entryEpoch;
+                            runtime.resultEpoch == stack[index].entryEpoch;
                         if(unchanged) {
                             runtime.resultVersions = runtime.inputVersions;
                             runtime.lastResultEpoch = runtime.resultEpoch;
@@ -706,8 +697,7 @@ namespace motion {
                         } else {
                             runtime.resultFingerprintValid = false;
                             noteEvaluationResult(
-                                runtime,
-                                detail::EvaluationResultKind::Invalid);
+                                runtime, detail::EvaluationResultKind::Invalid);
                         }
                     }
                 }

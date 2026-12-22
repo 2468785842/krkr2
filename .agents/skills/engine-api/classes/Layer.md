@@ -9,7 +9,7 @@
 ## Layer.Layer（构造函数）
 
 - 类型：构造函数
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8168`（BEGIN 在 :8163）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8247`（BEGIN 在 :8242）
 - 状态：未验证
 - 签名（手册）：`Layer(window, parent)`
 - 与原版差异：无记录
@@ -17,7 +17,7 @@
 ## Layer.adjustGamma
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9439`（BEGIN 在 :9406）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9518`（BEGIN 在 :9485）
 - 状态：未验证
 - 签名（手册）：`adjustGamma(rgamma=1.0, rfloor=0, rceil=255, ggamma=1.0, gfloor=0, gceil=255, bgamma=1.0, bfloor=0, bceil=255)`
 - 与原版差异：无记录
@@ -25,7 +25,7 @@
 ## Layer.affineBlend
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9298`（BEGIN 在 :9238）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9377`（BEGIN 在 :9317）
 - 状态：未验证
 - 签名（手册）：`affineBlend(src, sleft, stop, swidth, sheight, affine, A, B, C, D, E, F, opa=255, type=stNearest)`
 - 源码还读取了第 15 到第 15 个参数（手册的签名里没有）；是否可用未验证，用前先读源码
@@ -34,7 +34,7 @@
 ## Layer.affineCopy
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9174`（BEGIN 在 :9104）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9253`（BEGIN 在 :9183）
 - 状态：未验证
 - 签名（手册）：`affineCopy(src, sleft, stop, swidth, sheight, affine, A, B, C, D, E, F, type=stNearest, clear=false)`
 - 与原版差异：无记录
@@ -42,7 +42,7 @@
 ## Layer.affinePile
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9236`（BEGIN 在 :9176）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9315`（BEGIN 在 :9255）
 - 状态：未验证
 - 签名（手册）：`affinePile(src, sleft, stop, swidth, sheight, affine, A, B, C, D, E, F, opa=255, type=stNearest)`
 - 源码还读取了第 15 到第 15 个参数（手册的签名里没有）；是否可用未验证，用前先读源码
@@ -51,7 +51,7 @@
 ## Layer.assignImages
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9759`（BEGIN 在 :9737）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9838`（BEGIN 在 :9816）
 - 状态：未验证
 - 签名（手册）：`assignImages(src)`
 - 与原版差异：无记录
@@ -59,7 +59,7 @@
 ## Layer.beginTransition
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9725`（BEGIN 在 :9692）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9804`（BEGIN 在 :9771）
 - 状态：未验证
 - 签名（手册）：`beginTransition(name, withchildren=true, transsrc=null, options=%[ ])`
 - 与原版差异：无记录
@@ -67,7 +67,7 @@
 ## Layer.blendRect
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8769`（BEGIN 在 :8735）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8848`（BEGIN 在 :8814）
 - 状态：未验证
 - 签名（手册）：`blendRect(dleft, dtop, src, sleft, stop, swidth, sheight, opa=255)`
 - 源码还读取了第 9 到第 9 个参数（手册的签名里没有）；是否可用未验证，用前先读源码
@@ -76,7 +76,7 @@
 ## Layer.bringToBack
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8273`（BEGIN 在 :8265）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8352`（BEGIN 在 :8344）
 - 状态：未验证
 - 签名（手册）：`bringToBack()`
 - 与原版差异：无记录
@@ -84,7 +84,7 @@
 ## Layer.bringToFront
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8283`（BEGIN 在 :8275）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8362`（BEGIN 在 :8354）
 - 状态：未验证
 - 签名（手册）：`bringToFront()`
 - 与原版差异：无记录
@@ -92,7 +92,7 @@
 ## Layer.colorRect
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8564`（BEGIN 在 :8549）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8643`（BEGIN 在 :8628）
 - 状态：未验证
 - 签名（手册）：`colorRect(left, top, width, height, value, opa=255)`
 - 与原版差异：无记录
@@ -100,7 +100,7 @@
 ## Layer.convertType
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9538`（BEGIN 在 :9525）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9617`（BEGIN 在 :9604）
 - 状态：未验证
 - 签名（手册）：`convertType(from)`
 - 与原版差异：无记录
@@ -108,7 +108,7 @@
 ## Layer.copy9Patch
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8816`（BEGIN 在 :8771）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8895`（BEGIN 在 :8850）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -116,7 +116,7 @@
 ## Layer.copyFromBitmapToMainImage
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9814`（BEGIN 在 :9793）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9893`（BEGIN 在 :9872）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -124,7 +124,7 @@
 ## Layer.copyRect
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8697`（BEGIN 在 :8656）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8776`（BEGIN 在 :8735）
 - 状态：未验证
 - 签名（手册）：`copyRect(dleft, dtop, src, sleft, stop, swidth, sheight)`
 - 与原版差异：无记录
@@ -132,7 +132,7 @@
 ## Layer.copyToBitmapFromMainImage
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9790`（BEGIN 在 :9769）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9869`（BEGIN 在 :9848）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -140,7 +140,7 @@
 ## Layer.doBoxBlur
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9404`（BEGIN 在 :9387）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9483`（BEGIN 在 :9466）
 - 状态：未验证
 - 签名（手册）：`doBoxBlur(xblur=1, yblur=1)`
 - 与原版差异：无记录
@@ -148,7 +148,7 @@
 ## Layer.doGrayScale
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9501`（BEGIN 在 :9493）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9580`（BEGIN 在 :9572）
 - 状态：未验证
 - 签名（手册）：`doGrayScale()`
 - 与原版差异：无记录
@@ -156,7 +156,7 @@
 ## Layer.drawGlyph
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8627`（BEGIN 在 :8597）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8706`（BEGIN 在 :8676）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -164,7 +164,7 @@
 ## Layer.drawText
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8595`（BEGIN 在 :8566）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8674`（BEGIN 在 :8645）
 - 状态：未验证
 - 签名（手册）：`drawText(x, y, text, color, opa=255, aa=true, shadowlevel=0, shadowcolor=0x000000, shadowwidth=0, shadowofsx=0, shadowofsy=0)`
 - 与原版差异：无记录
@@ -172,7 +172,7 @@
 ## Layer.dump
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9767`（BEGIN 在 :9761）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9846`（BEGIN 在 :9840）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -180,7 +180,7 @@
 ## Layer.fillRect
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8547`（BEGIN 在 :8535）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8626`（BEGIN 在 :8614）
 - 状态：未验证
 - 签名（手册）：`fillRect(left, top, width, height, value)`
 - 与原版差异：无记录
@@ -188,7 +188,7 @@
 ## Layer.flipLR
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9512`（BEGIN 在 :9503）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9591`（BEGIN 在 :9582）
 - 状态：未验证
 - 签名（手册）：`flipLR()`
 - 与原版差异：无记录
@@ -196,7 +196,7 @@
 ## Layer.flipUD
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9523`（BEGIN 在 :9514）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9602`（BEGIN 在 :9593）
 - 状态：未验证
 - 签名（手册）：`flipUD()`
 - 与原版差异：无记录
@@ -204,7 +204,7 @@
 ## Layer.focus
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9619`（BEGIN 在 :9603）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9698`（BEGIN 在 :9682）
 - 状态：未验证
 - 签名（手册）：`focus(direction=true)`
 - 与原版差异：无记录
@@ -212,7 +212,7 @@
 ## Layer.focusNext
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9655`（BEGIN 在 :9639）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9734`（BEGIN 在 :9718）
 - 状态：未验证
 - 签名（手册）：`focusNext()`
 - 与原版差异：无记录
@@ -220,7 +220,7 @@
 ## Layer.focusPrev
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9637`（BEGIN 在 :9621）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9716`（BEGIN 在 :9700）
 - 状态：未验证
 - 签名（手册）：`focusPrev()`
 - 与原版差异：无记录
@@ -228,7 +228,7 @@
 ## Layer.gaussianBlur
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9489`（BEGIN 在 :9442）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9568`（BEGIN 在 :9521）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -236,7 +236,7 @@
 ## Layer.getLayerAt
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8425`（BEGIN 在 :8397）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8504`（BEGIN 在 :8476）
 - 状态：未验证
 - 签名（手册）：`getLayerAt(x, y, exclude_self=false, get_disabled=false)`
 - 与原版差异：无记录
@@ -244,7 +244,7 @@
 ## Layer.getMainPixel
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8343`（BEGIN 在 :8334）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8422`（BEGIN 在 :8413）
 - 状态：未验证
 - 签名（手册）：`getMainPixel(x, y)`
 - 与原版差异：无记录
@@ -252,7 +252,7 @@
 ## Layer.getMaskPixel
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8364`（BEGIN 在 :8355）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8443`（BEGIN 在 :8434）
 - 状态：未验证
 - 签名（手册）：`getMaskPixel(x, y)`
 - 与原版差异：无记录
@@ -260,7 +260,7 @@
 ## Layer.getProvincePixel
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8385`（BEGIN 在 :8376）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8464`（BEGIN 在 :8455）
 - 状态：未验证
 - 签名（手册）：`getProvincePixel(x, y)`
 - 与原版差异：无记录
@@ -268,7 +268,7 @@
 ## Layer.independMainImage
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8498`（BEGIN 在 :8489）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8577`（BEGIN 在 :8568）
 - 状态：未验证
 - 签名（手册）：`independMainImage(copy=true)`
 - 与原版差异：无记录
@@ -276,7 +276,7 @@
 ## Layer.independProvinceImage
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8510`（BEGIN 在 :8500）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8589`（BEGIN 在 :8579）
 - 状态：未验证
 - 签名（手册）：`independProvinceImage(copy=true)`
 - 与原版差异：无记录
@@ -284,7 +284,7 @@
 ## Layer.light
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8214`（BEGIN 在 :8178）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8293`（BEGIN 在 :8257）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -292,7 +292,7 @@
 ## Layer.loadImages
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8321`（BEGIN 在 :8299）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8400`（BEGIN 在 :8378）
 - 状态：未验证
 - 签名（手册）：`loadImages(image, colorkey=clNone)`
 - 与原版差异：见下方 overrides
@@ -300,7 +300,7 @@
 ## Layer.loadProvinceImage
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8332`（BEGIN 在 :8323）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8411`（BEGIN 在 :8402）
 - 状态：未验证
 - 签名（手册）：`loadProvinceImage(image)`
 - 与原版差异：无记录
@@ -308,7 +308,7 @@
 ## Layer.moveBefore
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8240`（BEGIN 在 :8219）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8319`（BEGIN 在 :8298）
 - 状态：未验证
 - 签名（手册）：`moveBefore(layer)`
 - 与原版差异：无记录
@@ -316,7 +316,7 @@
 ## Layer.moveBehind
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8263`（BEGIN 在 :8242）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8342`（BEGIN 在 :8321）
 - 状态：未验证
 - 签名（手册）：`moveBehind(layer)`
 - 与原版差异：无记录
@@ -324,7 +324,7 @@
 ## Layer.onBeforeFocus
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10326`（BEGIN 在 :10290）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10405`（BEGIN 在 :10369）
 - 状态：未验证
 - 签名（手册）：`onBeforeFocus(layer, blurred, direction)`
 - 与原版差异：无记录
@@ -332,7 +332,7 @@
 ## Layer.onBlur
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10083`（BEGIN 在 :10070）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10162`（BEGIN 在 :10149）
 - 状态：未验证
 - 签名（手册）：`onBlur(focused)`
 - 与原版差异：无记录
@@ -340,7 +340,7 @@
 ## Layer.onClick
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9861`（BEGIN 在 :9847）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9940`（BEGIN 在 :9926）
 - 状态：未验证
 - 签名（手册）：`onClick(x, y)`
 - 与原版差异：无记录
@@ -348,7 +348,7 @@
 ## Layer.onDoubleClick
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9877`（BEGIN 在 :9863）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9956`（BEGIN 在 :9942）
 - 状态：未验证
 - 签名（手册）：`onDoubleClick(x, y)`
 - 与原版差异：无记录
@@ -356,7 +356,7 @@
 ## Layer.onFocus
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10099`（BEGIN 在 :10085）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10178`（BEGIN 在 :10164）
 - 状态：未验证
 - 签名（手册）：`onFocus(focused, direction)`
 - 与原版差异：无记录
@@ -364,7 +364,7 @@
 ## Layer.onHitTest
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9845`（BEGIN 在 :9821）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9924`（BEGIN 在 :9900）
 - 状态：未验证
 - 签名（手册）：`onHitTest(x, y, hit)`
 - 与原版差异：无记录
@@ -372,7 +372,7 @@
 ## Layer.onKeyDown
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10148`（BEGIN 在 :10129）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10227`（BEGIN 在 :10208）
 - 状态：未验证
 - 签名（手册）：`onKeyDown(key, shift, process=true)`
 - 与原版差异：无记录
@@ -380,7 +380,7 @@
 ## Layer.onKeyPress
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10196`（BEGIN 在 :10171）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10275`（BEGIN 在 :10250）
 - 状态：未验证
 - 签名（手册）：`onKeyPress(key, process=true)`
 - 与原版差异：无记录
@@ -388,7 +388,7 @@
 ## Layer.onKeyUp
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10169`（BEGIN 在 :10150）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10248`（BEGIN 在 :10229）
 - 状态：未验证
 - 签名（手册）：`onKeyUp(key, shift, process=true)`
 - 与原版差异：无记录
@@ -396,7 +396,7 @@
 ## Layer.onMouseDown
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9895`（BEGIN 在 :9879）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9974`（BEGIN 在 :9958）
 - 状态：未验证
 - 签名（手册）：`onMouseDown(x, y, button, shift)`
 - 与原版差异：无记录
@@ -404,7 +404,7 @@
 ## Layer.onMouseEnter
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9944`（BEGIN 在 :9932）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10023`（BEGIN 在 :10011）
 - 状态：未验证
 - 签名（手册）：`onMouseEnter()`
 - 与原版差异：无记录
@@ -412,7 +412,7 @@
 ## Layer.onMouseLeave
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9958`（BEGIN 在 :9946）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10037`（BEGIN 在 :10025）
 - 状态：未验证
 - 签名（手册）：`onMouseLeave()`
 - 与原版差异：无记录
@@ -420,7 +420,7 @@
 ## Layer.onMouseMove
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9930`（BEGIN 在 :9915）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10009`（BEGIN 在 :9994）
 - 状态：未验证
 - 签名（手册）：`onMouseMove(x, y, shift)`
 - 与原版差异：无记录
@@ -428,7 +428,7 @@
 ## Layer.onMouseUp
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9913`（BEGIN 在 :9897）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9992`（BEGIN 在 :9976）
 - 状态：未验证
 - 签名（手册）：`onMouseUp(x, y, button, shift)`
 - 与原版差异：无记录
@@ -436,7 +436,7 @@
 ## Layer.onMouseWheel
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10214`（BEGIN 在 :10198）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10293`（BEGIN 在 :10277）
 - 状态：未验证
 - 签名（手册）：`onMouseWheel(shift, delta, x, y)`
 - 与原版差异：无记录
@@ -444,7 +444,7 @@
 ## Layer.onMultiTouch
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10068`（BEGIN 在 :10056）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10147`（BEGIN 在 :10135）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -452,7 +452,7 @@
 ## Layer.onNodeDisabled
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10127`（BEGIN 在 :10115）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10206`（BEGIN 在 :10194）
 - 状态：未验证
 - 签名（手册）：`onNodeDisabled()`
 - 与原版差异：无记录
@@ -460,7 +460,7 @@
 ## Layer.onNodeEnabled
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10113`（BEGIN 在 :10101）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10192`（BEGIN 在 :10180）
 - 状态：未验证
 - 签名（手册）：`onNodeEnabled()`
 - 与原版差异：无记录
@@ -468,7 +468,7 @@
 ## Layer.onPaint
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10340`（BEGIN 在 :10328）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10419`（BEGIN 在 :10407）
 - 状态：未验证
 - 签名（手册）：`onPaint()`
 - 与原版差异：无记录
@@ -476,7 +476,7 @@
 ## Layer.onSearchNextFocusable
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10288`（BEGIN 在 :10253）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10367`（BEGIN 在 :10332）
 - 状态：未验证
 - 签名（手册）：`onSearchNextFocusable(layer)`
 - 与原版差异：无记录
@@ -484,7 +484,7 @@
 ## Layer.onSearchPrevFocusable
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10251`（BEGIN 在 :10216）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10330`（BEGIN 在 :10295）
 - 状态：未验证
 - 签名（手册）：`onSearchPrevFocusable(layer)`
 - 与原版差异：无记录
@@ -492,7 +492,7 @@
 ## Layer.onTouchDown
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9977`（BEGIN 在 :9960）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10056`（BEGIN 在 :10039）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -500,7 +500,7 @@
 ## Layer.onTouchMove
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10015`（BEGIN 在 :9998）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10094`（BEGIN 在 :10077）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -508,7 +508,7 @@
 ## Layer.onTouchRotate
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10054`（BEGIN 在 :10036）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10133`（BEGIN 在 :10115）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -516,7 +516,7 @@
 ## Layer.onTouchScaling
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10034`（BEGIN 在 :10017）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10113`（BEGIN 在 :10096）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -524,7 +524,7 @@
 ## Layer.onTouchUp
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9996`（BEGIN 在 :9979）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10075`（BEGIN 在 :10058）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -532,7 +532,7 @@
 ## Layer.onTransitionCompleted
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10358`（BEGIN 在 :10342）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10437`（BEGIN 在 :10421）
 - 状态：未验证
 - 签名（手册）：`onTransitionCompleted(dest, src)`
 - 与原版差异：无记录
@@ -540,7 +540,7 @@
 ## Layer.operateAffine
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9385`（BEGIN 在 :9300）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9464`（BEGIN 在 :9379）
 - 状态：未验证
 - 签名（手册）：`operateAffine(src, sleft, stop, swidth, sheight, affine, A, B, C, D, E, F, mode=omAuto, opa=255, type=stNearest)`
 - 源码还读取了第 16 到第 16 个参数（手册的签名里没有）；是否可用未验证，用前先读源码
@@ -549,7 +549,7 @@
 ## Layer.operateRect
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8877`（BEGIN 在 :8818）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8956`（BEGIN 在 :8897）
 - 状态：未验证
 - 签名（手册）：`operateRect(dleft, dtop, src, sleft, stop, swidth, sheight, mode=omAuto, opa=255)`
 - 源码还读取了第 10 到第 10 个参数（手册的签名里没有）；是否可用未验证，用前先读源码
@@ -558,7 +558,7 @@
 ## Layer.operateStretch
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9102`（BEGIN 在 :9031）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9181`（BEGIN 在 :9110）
 - 状态：未验证
 - 签名（手册）：`operateStretch(dleft, dtop, dwidth, dheight, src, sleft, stop, swidth, sheight, mode=omAuto, opa=255, type=stNearest)`
 - 源码还读取了第 13 到第 13 个参数（手册的签名里没有）；是否可用未验证，用前先读源码
@@ -567,7 +567,7 @@
 ## Layer.piledCopy
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8654`（BEGIN 在 :8629）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8733`（BEGIN 在 :8708）
 - 状态：未验证
 - 签名（手册）：`piledCopy(dleft, dtop, src, sleft, stop, swidth, sheight)`
 - 与原版差异：无记录
@@ -575,7 +575,7 @@
 ## Layer.pileRect
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8733`（BEGIN 在 :8699）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8812`（BEGIN 在 :8778）
 - 状态：未验证
 - 签名（手册）：`pileRect(dleft, dtop, src, sleft, stop, swidth, sheight, opa=255)`
 - 源码还读取了第 9 到第 9 个参数（手册的签名里没有）；是否可用未验证，用前先读源码
@@ -584,7 +584,7 @@
 ## Layer.releaseCapture
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9586`（BEGIN 在 :9578）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9665`（BEGIN 在 :9657）
 - 状态：未验证
 - 签名（手册）：`releaseCapture()`
 - 与原版差异：无记录
@@ -592,7 +592,7 @@
 ## Layer.releaseTouchCapture
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9601`（BEGIN 在 :9588）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9680`（BEGIN 在 :9667）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -600,7 +600,7 @@
 ## Layer.removeMode
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9675`（BEGIN 在 :9667）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9754`（BEGIN 在 :9746）
 - 状态：未验证
 - 签名（手册）：`removeMode()`
 - 与原版差异：无记录
@@ -608,7 +608,7 @@
 ## Layer.saveLayerImage
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8297`（BEGIN 在 :8285）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8376`（BEGIN 在 :8364）
 - 状态：未验证
 - 签名（手册）：`saveLayerImage(name, type="bmp")`
 - 与原版差异：无记录
@@ -616,7 +616,7 @@
 ## Layer.setAttentionPos
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9690`（BEGIN 在 :9677）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9769`（BEGIN 在 :9756）
 - 状态：未验证
 - 签名（手册）：`setAttentionPos(left, top)`
 - 与原版差异：无记录
@@ -624,7 +624,7 @@
 ## Layer.setClip
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8533`（BEGIN 在 :8512）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8612`（BEGIN 在 :8591）
 - 状态：未验证
 - 签名（手册）：`setClip(left, top, width=void, height=void)`
 - 与原版差异：无记录
@@ -632,7 +632,7 @@
 ## Layer.setCursorPos
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9576`（BEGIN 在 :9565）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9655`（BEGIN 在 :9644）
 - 状态：未验证
 - 签名（手册）：`setCursorPos(x, y)`
 - 与原版差异：无记录
@@ -640,7 +640,7 @@
 ## Layer.setImagePos
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8477`（BEGIN 在 :8469）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8556`（BEGIN 在 :8548）
 - 状态：未验证
 - 签名（手册）：`setImagePos(left, top)`
 - 与原版差异：无记录
@@ -648,7 +648,7 @@
 ## Layer.setImageSize
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8487`（BEGIN 在 :8479）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8566`（BEGIN 在 :8558）
 - 状态：未验证
 - 签名（手册）：`setImageSize(width, height)`
 - 与原版差异：无记录
@@ -656,7 +656,7 @@
 ## Layer.setMainPixel
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8353`（BEGIN 在 :8345）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8432`（BEGIN 在 :8424）
 - 状态：未验证
 - 签名（手册）：`setMainPixel(x, y, color)`
 - 与原版差异：无记录
@@ -664,7 +664,7 @@
 ## Layer.setMaskPixel
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8374`（BEGIN 在 :8366）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8453`（BEGIN 在 :8445）
 - 状态：未验证
 - 签名（手册）：`setMaskPixel(x, y, value)`
 - 与原版差异：无记录
@@ -672,7 +672,7 @@
 ## Layer.setMode
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9665`（BEGIN 在 :9657）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9744`（BEGIN 在 :9736）
 - 状态：未验证
 - 签名（手册）：`setMode()`
 - 与原版差异：无记录
@@ -680,7 +680,7 @@
 ## Layer.setPos
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8449`（BEGIN 在 :8427）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8528`（BEGIN 在 :8506）
 - 状态：部分实现
 - 签名（手册）：`setPos(left, top, width=void, height=void)`
 - 与原版差异：见下方 overrides
@@ -688,7 +688,7 @@
 ## Layer.setProvincePixel
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8395`（BEGIN 在 :8387）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8474`（BEGIN 在 :8466）
 - 状态：未验证
 - 签名（手册）：`setProvincePixel(x, y, value)`
 - 与原版差异：无记录
@@ -696,7 +696,7 @@
 ## Layer.setSize
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8459`（BEGIN 在 :8451）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8538`（BEGIN 在 :8530）
 - 状态：未验证
 - 签名（手册）：`setSize(width, height)`
 - 与原版差异：无记录
@@ -704,7 +704,7 @@
 ## Layer.setSizeToImageSize
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8467`（BEGIN 在 :8461）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8546`（BEGIN 在 :8540）
 - 状态：未验证
 - 签名（手册）：`setSizeToImageSize()`
 - 与原版差异：无记录
@@ -712,7 +712,7 @@
 ## Layer.stopTransition
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9735`（BEGIN 在 :9727）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9814`（BEGIN 在 :9806）
 - 状态：未验证
 - 签名（手册）：`stopTransition()`
 - 与原版差异：无记录
@@ -720,7 +720,7 @@
 ## Layer.stretchBlend
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9029`（BEGIN 在 :8981）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9108`（BEGIN 在 :9060）
 - 状态：未验证
 - 签名（手册）：`stretchBlend(dleft, dtop, dwidth, dheight, src, sleft, stop, swidth, sheight, opa=255, type=stNearest)`
 - 源码还读取了第 12 到第 12 个参数（手册的签名里没有）；是否可用未验证，用前先读源码
@@ -729,7 +729,7 @@
 ## Layer.stretchCopy
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8932`（BEGIN 在 :8879）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9011`（BEGIN 在 :8958）
 - 状态：未验证
 - 签名（手册）：`stretchCopy(dleft, dtop, dwidth, dheight, src, sleft, stop, swidth, sheight, type=stNearest)`
 - 源码还读取了第 11 到第 11 个参数（手册的签名里没有）；是否可用未验证，用前先读源码
@@ -738,7 +738,7 @@
 ## Layer.stretchPile
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:8979`（BEGIN 在 :8934）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9058`（BEGIN 在 :9013）
 - 状态：未验证
 - 签名（手册）：`stretchPile(dleft, dtop, dwidth, dheight, src, sleft, stop, swidth, sheight, opa=255, type=stNearest)`
 - 源码还读取了第 12 到第 12 个参数（手册的签名里没有）；是否可用未验证，用前先读源码
@@ -747,7 +747,7 @@
 ## Layer.update
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9563`（BEGIN 在 :9540）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:9642`（BEGIN 在 :9619）
 - 状态：未验证
 - 签名（手册）：`update(left, top, width, height)`
 - 与原版差异：无记录
@@ -755,7 +755,7 @@
 ## Layer.absolute
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10448`（BEGIN 在 :10440）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10527`（BEGIN 在 :10519）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -763,7 +763,7 @@
 ## Layer.absoluteOrderMode
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10467`（BEGIN 在 :10459）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10546`（BEGIN 在 :10538）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -771,7 +771,7 @@
 ## Layer.attentionLeft
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11142`（BEGIN 在 :11134）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11221`（BEGIN 在 :11213）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -779,7 +779,7 @@
 ## Layer.attentionTop
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11160`（BEGIN 在 :11152）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11239`（BEGIN 在 :11231）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -787,7 +787,7 @@
 ## Layer.cached
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10503`（BEGIN 在 :10495）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10582`（BEGIN 在 :10574）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -795,7 +795,7 @@
 ## Layer.callOnPaint
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11214`（BEGIN 在 :11206）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11293`（BEGIN 在 :11285）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -803,7 +803,7 @@
 ## Layer.children
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10410`（BEGIN 在 :10399）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10489`（BEGIN 在 :10478）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み出し専用)
 - 与原版差异：无记录
@@ -811,7 +811,7 @@
 ## Layer.clipHeight
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10833`（BEGIN 在 :10825）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10912`（BEGIN 在 :10904）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -819,7 +819,7 @@
 ## Layer.clipLeft
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10779`（BEGIN 在 :10771）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10858`（BEGIN 在 :10850）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -827,7 +827,7 @@
 ## Layer.clipTop
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10797`（BEGIN 在 :10789）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10876`（BEGIN 在 :10868）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -835,7 +835,7 @@
 ## Layer.clipWidth
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10815`（BEGIN 在 :10807）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10894`（BEGIN 在 :10886）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -843,7 +843,7 @@
 ## Layer.cursor
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10908`（BEGIN 在 :10897）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10987`（BEGIN 在 :10976）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -851,7 +851,7 @@
 ## Layer.cursorX
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10926`（BEGIN 在 :10918）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11005`（BEGIN 在 :10997）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -859,7 +859,7 @@
 ## Layer.cursorY
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10944`（BEGIN 在 :10936）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11023`（BEGIN 在 :11015）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -867,7 +867,7 @@
 ## Layer.enabled
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11112`（BEGIN 在 :11104）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11191`（BEGIN 在 :11183）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -875,7 +875,7 @@
 ## Layer.face
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10743`（BEGIN 在 :10735）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10822`（BEGIN 在 :10814）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -883,7 +883,7 @@
 ## Layer.focusable
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11016`（BEGIN 在 :11008）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11095`（BEGIN 在 :11087）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -891,7 +891,7 @@
 ## Layer.focused
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11094`（BEGIN 在 :11084）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11173`（BEGIN 在 :11163）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み出し専用)
 - 与原版差异：无记录
@@ -899,7 +899,7 @@
 ## Layer.font
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11227`（BEGIN 在 :11216）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11306`（BEGIN 在 :11295）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み出し専用)
 - 与原版差异：无记录
@@ -907,7 +907,7 @@
 ## Layer.hasImage
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11281`（BEGIN 在 :11273）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11360`（BEGIN 在 :11352）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -915,7 +915,7 @@
 ## Layer.height
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10635`（BEGIN 在 :10627）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10714`（BEGIN 在 :10706）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -923,7 +923,7 @@
 ## Layer.hint
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10962`（BEGIN 在 :10954）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11041`（BEGIN 在 :11033）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -931,7 +931,7 @@
 ## Layer.hitThreshold
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10887`（BEGIN 在 :10879）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10966`（BEGIN 在 :10958）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -939,7 +939,7 @@
 ## Layer.hitType
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10869`（BEGIN 在 :10861）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10948`（BEGIN 在 :10940）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -947,7 +947,7 @@
 ## Layer.holdAlpha
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10761`（BEGIN 在 :10753）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10840`（BEGIN 在 :10832）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -955,7 +955,7 @@
 ## Layer.ignoreHintSensing
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10998`（BEGIN 在 :10990）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11077`（BEGIN 在 :11069）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -963,7 +963,7 @@
 ## Layer.imageHeight
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10707`（BEGIN 在 :10699）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10786`（BEGIN 在 :10778）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -971,7 +971,7 @@
 ## Layer.imageLeft
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10653`（BEGIN 在 :10645）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10732`（BEGIN 在 :10724）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -979,7 +979,7 @@
 ## Layer.imageModified
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10851`（BEGIN 在 :10843）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10930`（BEGIN 在 :10922）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -987,7 +987,7 @@
 ## Layer.imageTop
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10671`（BEGIN 在 :10663）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10750`（BEGIN 在 :10742）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -995,7 +995,7 @@
 ## Layer.imageWidth
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10689`（BEGIN 在 :10681）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10768`（BEGIN 在 :10760）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -1003,7 +1003,7 @@
 ## Layer.imeMode
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11196`（BEGIN 在 :11188）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11275`（BEGIN 在 :11267）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -1011,7 +1011,7 @@
 ## Layer.isPrimary
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10563`（BEGIN 在 :10553）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10642`（BEGIN 在 :10632）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み出し専用)
 - 与原版差异：无记录
@@ -1019,7 +1019,7 @@
 ## Layer.joinFocusChain
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11070`（BEGIN 在 :11062）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11149`（BEGIN 在 :11141）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -1027,7 +1027,7 @@
 ## Layer.left
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10581`（BEGIN 在 :10573）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10660`（BEGIN 在 :10652）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -1035,7 +1035,7 @@
 ## Layer.mainImageBuffer
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11295`（BEGIN 在 :11283）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11374`（BEGIN 在 :11362）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み出し専用)
 - 与原版差异：无记录
@@ -1043,7 +1043,7 @@
 ## Layer.mainImageBufferForWrite
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11310`（BEGIN 在 :11298）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11389`（BEGIN 在 :11377）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み出し専用)
 - 与原版差异：无记录
@@ -1051,7 +1051,7 @@
 ## Layer.mainImageBufferPitch
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11323`（BEGIN 在 :11312）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11402`（BEGIN 在 :11391）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み出し専用)
 - 与原版差异：无记录
@@ -1059,7 +1059,7 @@
 ## Layer.name
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11245`（BEGIN 在 :11237）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11324`（BEGIN 在 :11316）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -1067,7 +1067,7 @@
 ## Layer.neutralColor
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11263`（BEGIN 在 :11255）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11342`（BEGIN 在 :11334）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -1075,7 +1075,7 @@
 ## Layer.nextFocusable
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11052`（BEGIN 在 :11036）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11131`（BEGIN 在 :11115）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み出し専用)
 - 与原版差异：无记录
@@ -1083,7 +1083,7 @@
 ## Layer.nodeEnabled
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11124`（BEGIN 在 :11114）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11203`（BEGIN 在 :11193）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み出し専用)
 - 与原版差异：无记录
@@ -1091,7 +1091,7 @@
 ## Layer.nodeFocusable
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11082`（BEGIN 在 :11072）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11161`（BEGIN 在 :11151）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -1099,7 +1099,7 @@
 ## Layer.nodeVisible
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10515`（BEGIN 在 :10505）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10594`（BEGIN 在 :10584）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み出し専用)
 - 与原版差异：无记录
@@ -1107,7 +1107,7 @@
 ## Layer.opacity
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10533`（BEGIN 在 :10525）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10612`（BEGIN 在 :10604）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -1115,7 +1115,7 @@
 ## Layer.order
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10429`（BEGIN 在 :10421）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10508`（BEGIN 在 :10500）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -1123,7 +1123,7 @@
 ## Layer.parent
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10397`（BEGIN 在 :10378）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10476`（BEGIN 在 :10457）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -1131,7 +1131,7 @@
 ## Layer.prevFocusable
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11034`（BEGIN 在 :11018）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11113`（BEGIN 在 :11097）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み出し専用)
 - 与原版差异：无记录
@@ -1139,7 +1139,7 @@
 ## Layer.provinceImageBuffer
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11337`（BEGIN 在 :11325）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11416`（BEGIN 在 :11404）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み出し専用)
 - 与原版差异：无记录
@@ -1147,7 +1147,7 @@
 ## Layer.provinceImageBufferForWrite
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11352`（BEGIN 在 :11340）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11431`（BEGIN 在 :11419）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み出し専用)
 - 与原版差异：无记录
@@ -1155,7 +1155,7 @@
 ## Layer.provinceImageBufferPitch
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11366`（BEGIN 在 :11355）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11445`（BEGIN 在 :11434）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み出し専用)
 - 与原版差异：无记录
@@ -1163,7 +1163,7 @@
 ## Layer.showParentHint
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10980`（BEGIN 在 :10972）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11059`（BEGIN 在 :11051）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -1171,7 +1171,7 @@
 ## Layer.top
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10599`（BEGIN 在 :10591）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10678`（BEGIN 在 :10670）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -1179,7 +1179,7 @@
 ## Layer.type
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10725`（BEGIN 在 :10717）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10804`（BEGIN 在 :10796）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -1187,7 +1187,7 @@
 ## Layer.useAttention
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11178`（BEGIN 在 :11170）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11257`（BEGIN 在 :11249）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -1195,7 +1195,7 @@
 ## Layer.visible
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10485`（BEGIN 在 :10477）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10564`（BEGIN 在 :10556）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -1203,7 +1203,7 @@
 ## Layer.width
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10617`（BEGIN 在 :10609）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10696`（BEGIN 在 :10688）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -1211,7 +1211,7 @@
 ## Layer.window
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10551`（BEGIN 在 :10535）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:10630`（BEGIN 在 :10614）
 - 状态：未验证
 - 属性（手册）：Layerクラスのプロパティ (読み出し専用)
 - 与原版差异：无记录

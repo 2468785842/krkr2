@@ -9,7 +9,8 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
-from krkr2_headless import HeadlessClient
+from console_io import ensure_utf8_console  # noqa: E402
+from krkr2_headless import HeadlessClient  # noqa: E402
 
 SCENE = """
 global.win = new Window();
@@ -129,6 +130,7 @@ def run(engine, output):
 
 
 if __name__ == "__main__":
+    ensure_utf8_console()
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--engine", type=Path)

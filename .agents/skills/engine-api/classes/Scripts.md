@@ -9,7 +9,7 @@
 ## Scripts.Scripts（构造函数）
 
 - 类型：构造函数
-- 源码：`cpp/core/script/ScriptMgnIntf.cpp:1347`（BEGIN 在 :1344）
+- 源码：`cpp/core/script/ScriptMgnIntf.cpp:1355`（BEGIN 在 :1352）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -17,7 +17,7 @@
 ## Scripts.compileStorage
 
 - 类型：方法，static
-- 源码：`cpp/core/script/ScriptMgnIntf.cpp:1422`（BEGIN 在 :1395）
+- 源码：`cpp/core/script/ScriptMgnIntf.cpp:1430`（BEGIN 在 :1403）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -25,7 +25,7 @@
 ## Scripts.dump
 
 - 类型：方法，static
-- 源码：`cpp/core/script/ScriptMgnIntf.cpp:1485`（BEGIN 在 :1479）
+- 源码：`cpp/core/script/ScriptMgnIntf.cpp:1493`（BEGIN 在 :1487）
 - 状态：未验证
 - 签名（手册）：`dump()`
 - 与原版差异：无记录
@@ -33,7 +33,7 @@
 ## Scripts.dumpStringHeap
 
 - 类型：方法，static
-- 源码：`cpp/core/script/ScriptMgnIntf.cpp:1509`（BEGIN 在 :1503）
+- 源码：`cpp/core/script/ScriptMgnIntf.cpp:1517`（BEGIN 在 :1511）
 - 编译条件：`#ifdef TJS_DEBUG_DUMP_STRING` 之内；条件不成立时这个成员不存在
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
@@ -42,7 +42,7 @@
 ## Scripts.eval
 
 - 类型：方法，static
-- 源码：`cpp/core/script/ScriptMgnIntf.cpp:1477`（BEGIN 在 :1451）
+- 源码：`cpp/core/script/ScriptMgnIntf.cpp:1485`（BEGIN 在 :1459）
 - 状态：未验证
 - 签名（手册）：`eval(expression)`
 - 源码还读取了第 2 到第 4 个参数（手册的签名里没有）；是否可用未验证，用前先读源码
@@ -51,7 +51,7 @@
 ## Scripts.evalStorage
 
 - 类型：方法，static
-- 源码：`cpp/core/script/ScriptMgnIntf.cpp:1393`（BEGIN 在 :1374）
+- 源码：`cpp/core/script/ScriptMgnIntf.cpp:1401`（BEGIN 在 :1382）
 - 状态：未验证
 - 签名（手册）：`evalStorage(storage)`
 - 源码还读取了第 2 到第 3 个参数（手册的签名里没有）；是否可用未验证，用前先读源码
@@ -60,7 +60,7 @@
 ## Scripts.exec
 
 - 类型：方法，static
-- 源码：`cpp/core/script/ScriptMgnIntf.cpp:1449`（BEGIN 在 :1424）
+- 源码：`cpp/core/script/ScriptMgnIntf.cpp:1457`（BEGIN 在 :1432）
 - 状态：未验证
 - 签名（手册）：`exec(script)`
 - 源码还读取了第 2 到第 4 个参数（手册的签名里没有）；是否可用未验证，用前先读源码
@@ -69,7 +69,7 @@
 ## Scripts.execStorage
 
 - 类型：方法，static
-- 源码：`cpp/core/script/ScriptMgnIntf.cpp:1372`（BEGIN 在 :1353）
+- 源码：`cpp/core/script/ScriptMgnIntf.cpp:1380`（BEGIN 在 :1361）
 - 状态：未验证
 - 签名（手册）：`execStorage(storage)`
 - 源码还读取了第 2 到第 3 个参数（手册的签名里没有）；是否可用未验证，用前先读源码
@@ -78,7 +78,7 @@
 ## Scripts.getClassNames
 
 - 类型：方法，static
-- 源码：`cpp/core/script/ScriptMgnIntf.cpp:1571`（BEGIN 在 :1535）
+- 源码：`cpp/core/script/ScriptMgnIntf.cpp:1579`（BEGIN 在 :1543）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -86,7 +86,7 @@
 ## Scripts.getTraceString
 
 - 类型：方法，static
-- 源码：`cpp/core/script/ScriptMgnIntf.cpp:1500`（BEGIN 在 :1487）
+- 源码：`cpp/core/script/ScriptMgnIntf.cpp:1508`（BEGIN 在 :1495）
 - 状态：未验证
 - 签名（手册）：`getTraceString(limit=0)`
 - 与原版差异：无记录
@@ -94,7 +94,7 @@
 ## Scripts.setCallMissing
 
 - 类型：方法，static
-- 源码：`cpp/core/script/ScriptMgnIntf.cpp:1530`（BEGIN 在 :1512）
+- 源码：`cpp/core/script/ScriptMgnIntf.cpp:1538`（BEGIN 在 :1520）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -102,7 +102,7 @@
 ## Scripts.textEncoding
 
 - 类型：属性，static
-- 源码：`cpp/core/script/ScriptMgnIntf.cpp:1588`（BEGIN 在 :1582）
+- 源码：`cpp/core/script/ScriptMgnIntf.cpp:1596`（BEGIN 在 :1590）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录

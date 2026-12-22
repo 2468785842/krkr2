@@ -82,12 +82,10 @@ namespace motion {
                static_cast<size_t>(state.planEntry) <
                    state.plan->entries.size()) {
                 const auto &planEntry =
-                    state.plan->entries[static_cast<size_t>(
-                        state.planEntry)];
+                    state.plan->entries[static_cast<size_t>(state.planEntry)];
                 const auto &childEntries = planEntry.motionChildEntries;
                 while(state.planCursor < childEntries.size()) {
-                    const int candidate =
-                        childEntries[state.planCursor];
+                    const int candidate = childEntries[state.planCursor];
                     if(candidate < 0 ||
                        static_cast<size_t>(candidate) >=
                            state.plan->entries.size()) {
@@ -98,18 +96,15 @@ namespace motion {
                         state.plan->entries[static_cast<size_t>(candidate)]
                             .parentNodeIndex;
                     if(parentNodeIndex < 1 ||
-                       static_cast<size_t>(parentNodeIndex) >=
-                           nodes.size()) {
+                       static_cast<size_t>(parentNodeIndex) >= nodes.size()) {
                         ++state.planCursor;
                         continue;
                     }
-                    if(static_cast<size_t>(parentNodeIndex) <
-                       state.nodeIndex) {
+                    if(static_cast<size_t>(parentNodeIndex) < state.nodeIndex) {
                         ++state.planCursor;
                         continue;
                     }
-                    state.nodeIndex =
-                        static_cast<size_t>(parentNodeIndex);
+                    state.nodeIndex = static_cast<size_t>(parentNodeIndex);
                     childPlanEntry = candidate;
                     break;
                 }

@@ -29,7 +29,6 @@
         "freetype",
         "jxrlib",
         "libarchive",
-        "nlohmann-json",
         "libjpeg-turbo",
         "picosha2",
         "libpng",
@@ -127,6 +126,7 @@
           "default-features": false
         },
         "fmt",
+        "nlohmann-json",
         "oniguruma",
         "spdlog",
         "frozen",

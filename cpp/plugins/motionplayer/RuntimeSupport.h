@@ -348,8 +348,9 @@ namespace motion::detail {
         }
     };
 
-    inline std::uint64_t &evaluationInputVersion(
-        EvaluationInputVersions &versions, EvaluationInputKind kind) noexcept {
+    inline std::uint64_t &
+    evaluationInputVersion(EvaluationInputVersions &versions,
+                           EvaluationInputKind kind) noexcept {
         return versions.values[static_cast<size_t>(kind)];
     }
 

@@ -215,8 +215,7 @@ namespace motion {
 
     void Player::updateLayersPhase3_VertexComputation() {
         auto &nodes = _runtime->nodes;
-        const bool closureActive =
-            _runtime->anchorClosureActive &&
+        const bool closureActive = _runtime->anchorClosureActive &&
             _runtime->anchorClosureMask.size() == nodes.size();
         // --- sub_6BC4F0: Vertex computation ---
         // Aligned to 0x6BC4F0. Full implementation matching decompilation.

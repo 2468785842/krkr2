@@ -700,8 +700,7 @@ namespace krkr::sdl {
                     // 窗口在启动脚本里创建，这里的异常会被脚本管理器捕获
                     // 并继续（最终 exit 0），所以呈现初始化失败必须直接
                     // 以非零码退出。
-                    std::fprintf(stderr,
-                                 "GPU presentation unavailable: %s\n",
+                    std::fprintf(stderr, "GPU presentation unavailable: %s\n",
                                  why.c_str());
                     std::fflush(stderr);
                     std::exit(krkr::launch::FinishDesktopLaunch(1));
@@ -759,8 +758,8 @@ namespace krkr::sdl {
                 y = mouseY;
             }
             void SetCursorPos(tjs_int x, tjs_int y) override {
-                const auto px = WindowPoint(static_cast<float>(x),
-                                            static_cast<float>(y));
+                const auto px =
+                    WindowPoint(static_cast<float>(x), static_cast<float>(y));
                 const float windowX = static_cast<float>(px.x);
                 const float windowY = static_cast<float>(px.y);
                 SDL_WarpMouseInWindow(window.get(), windowX, windowY);
@@ -1587,13 +1586,14 @@ namespace krkr::sdl {
                     } else if(presentCount <= keep) {
                         break;
                     } else {
-                        const bool done = krkr::render_metrics::MeasureFenceWait(
-                            krkr::render_metrics::FenceReason::Retire, [&] {
-                                return frame_stats::Measure(
-                                    &frame_stats::Counters::presentWait,
-                                    SDL_WaitForGPUFences, dev, true,
-                                    &slot.fence, 1);
-                            });
+                        const bool done =
+                            krkr::render_metrics::MeasureFenceWait(
+                                krkr::render_metrics::FenceReason::Retire, [&] {
+                                    return frame_stats::Measure(
+                                        &frame_stats::Counters::presentWait,
+                                        SDL_WaitForGPUFences, dev, true,
+                                        &slot.fence, 1);
+                                });
                         if(!done && !SDL_WaitForGPUIdle(dev))
                             return false;
                     }
@@ -1651,7 +1651,8 @@ namespace krkr::sdl {
                 return gpuUpload->GpuHandle();
             }
 
-            // 视频叠加层：IYUV 三平面 → RGBA → GPU 纹理（BT.601 limited → sRGB）。
+            // 视频叠加层：IYUV 三平面 → RGBA → GPU 纹理（BT.601 limited →
+            // sRGB）。
             void PresentVideoGpu(VideoTrack &track,
                                  const video::Yuv420Frame &frame,
                                  const video::Bounds &bounds) {
@@ -2145,9 +2146,8 @@ namespace krkr::sdl {
                             auto touch = event.tfinger;
                             tjs_int surfaceWidth, surfaceHeight;
                             GetWinSize(surfaceWidth, surfaceHeight);
-                            const auto p =
-                                LayerPoint(touch.x * surfaceWidth,
-                                           touch.y * surfaceHeight);
+                            const auto p = LayerPoint(touch.x * surfaceWidth,
+                                                      touch.y * surfaceHeight);
                             touch.x = p.x;
                             touch.y = p.y;
                             TVPPostInputEvent(new TouchInput(*this, touch));
@@ -2220,10 +2220,9 @@ namespace krkr::sdl {
                 const auto point = krkr::sdl::MapLayerToWindow(
                     static_cast<float>(ww), static_cast<float>(wh), layerWidth,
                     layerHeight, x, y);
-                return input::PointerPixel{
-                    static_cast<std::int32_t>(point.x),
-                    static_cast<std::int32_t>(point.y)
-                };
+                return input::PointerPixel{ static_cast<std::int32_t>(point.x),
+                                            static_cast<std::int32_t>(
+                                                point.y) };
             }
             void UpdateAttentionPoint() {
                 if(!SDL_TextInputActive(window.get()))

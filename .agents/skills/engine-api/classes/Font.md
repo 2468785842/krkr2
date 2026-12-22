@@ -9,7 +9,7 @@
 ## Font.Font（构造函数）
 
 - 类型：构造函数
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11703`（BEGIN 在 :11698）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11782`（BEGIN 在 :11777）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -17,7 +17,7 @@
 ## Font.doUserSelect
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11831`（BEGIN 在 :11806）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11910`（BEGIN 在 :11885）
 - 状态：未验证
 - 签名（手册）：`doUserSelect(flags, caption, prompt, sample)`
 - 与原版差异：无记录
@@ -25,7 +25,7 @@
 ## Font.getEscHeightX
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11772`（BEGIN 在 :11761）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11851`（BEGIN 在 :11840）
 - 状态：未验证
 - 签名（手册）：`getEscHeightX(text)`
 - 与原版差异：无记录
@@ -33,7 +33,7 @@
 ## Font.getEscHeightY
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11785`（BEGIN 在 :11774）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11864`（BEGIN 在 :11853）
 - 状态：未验证
 - 签名（手册）：`getEscHeightY(text)`
 - 与原版差异：无记录
@@ -41,7 +41,7 @@
 ## Font.getEscWidthX
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11746`（BEGIN 在 :11735）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11825`（BEGIN 在 :11814）
 - 状态：未验证
 - 签名（手册）：`getEscWidthX(text)`
 - 与原版差异：无记录
@@ -49,7 +49,7 @@
 ## Font.getEscWidthY
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11759`（BEGIN 在 :11748）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11838`（BEGIN 在 :11827）
 - 状态：未验证
 - 签名（手册）：`getEscWidthY(text)`
 - 与原版差异：无记录
@@ -57,7 +57,7 @@
 ## Font.getGlyphDrawRect
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11804`（BEGIN 在 :11787）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11883`（BEGIN 在 :11866）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -65,7 +65,7 @@
 ## Font.getList
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11860`（BEGIN 在 :11833）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11939`（BEGIN 在 :11912）
 - 状态：未验证
 - 签名（手册）：`getList(flags)`
 - 与原版差异：无记录
@@ -73,7 +73,7 @@
 ## Font.getTextHeight
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11733`（BEGIN 在 :11722）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11812`（BEGIN 在 :11801）
 - 状态：未验证
 - 签名（手册）：`getTextHeight(text)`
 - 与原版差异：无记录
@@ -81,7 +81,7 @@
 ## Font.getTextWidth
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11720`（BEGIN 在 :11709）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11799`（BEGIN 在 :11788）
 - 状态：未验证
 - 签名（手册）：`getTextWidth(text)`
 - 与原版差异：无记录
@@ -89,7 +89,7 @@
 ## Font.mapPrerenderedFont
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11872`（BEGIN 在 :11862）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11951`（BEGIN 在 :11941）
 - 状态：未验证
 - 签名（手册）：`mapPrerenderedFont(fontstorage)`
 - 与原版差异：无记录
@@ -97,7 +97,7 @@
 ## Font.unmapPrerenderedFont
 
 - 类型：方法
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11885`（BEGIN 在 :11874）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11964`（BEGIN 在 :11953）
 - 状态：未验证
 - 签名（手册）：`unmapPrerenderedFont()`
 - 与原版差异：无记录
@@ -105,7 +105,7 @@
 ## Font.angle
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:12015`（BEGIN 在 :12007）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:12094`（BEGIN 在 :12086）
 - 状态：未验证
 - 属性（手册）：Fontクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -113,7 +113,7 @@
 ## Font.bold
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11943`（BEGIN 在 :11935）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:12022`（BEGIN 在 :12014）
 - 状态：未验证
 - 属性（手册）：Fontクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -121,7 +121,7 @@
 ## Font.defaultFaceName
 
 - 类型：属性，static
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:12066`（BEGIN 在 :12058）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:12145`（BEGIN 在 :12137）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -129,7 +129,7 @@
 ## Font.face
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11907`（BEGIN 在 :11899）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11986`（BEGIN 在 :11978）
 - 状态：未验证
 - 属性（手册）：Fontクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -137,7 +137,7 @@
 ## Font.faceIsFileName
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:12035`（BEGIN 在 :12027）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:12114`（BEGIN 在 :12106）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -145,7 +145,7 @@
 ## Font.height
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11925`（BEGIN 在 :11917）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:12004`（BEGIN 在 :11996）
 - 状态：未验证
 - 属性（手册）：Fontクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -153,7 +153,7 @@
 ## Font.italic
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11961`（BEGIN 在 :11953）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:12040`（BEGIN 在 :12032）
 - 状态：未验证
 - 属性（手册）：Fontクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -161,7 +161,7 @@
 ## Font.rasterizer
 
 - 类型：属性，static
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:12049`（BEGIN 在 :12043）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:12128`（BEGIN 在 :12122）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -169,7 +169,7 @@
 ## Font.strikeout
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11979`（BEGIN 在 :11971）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:12058`（BEGIN 在 :12050）
 - 状态：未验证
 - 属性（手册）：Fontクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -177,7 +177,7 @@
 ## Font.underline
 
 - 类型：属性
-- 源码：`cpp/core/visual/layer/LayerIntf.cpp:11997`（BEGIN 在 :11989）
+- 源码：`cpp/core/visual/layer/LayerIntf.cpp:12076`（BEGIN 在 :12068）
 - 状态：未验证
 - 属性（手册）：Fontクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录

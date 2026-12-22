@@ -9,7 +9,10 @@ import tempfile
 import time
 import zlib
 
-from resource_perf import HeadlessClient, frames
+_HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(_HERE.parent / "core"))
+from console_io import ensure_utf8_console  # noqa: E402
+from resource_perf import HeadlessClient, frames  # noqa: E402
 
 STARTUP = """
 global.win = new Window();
@@ -182,6 +185,7 @@ def measure(engine, output, enabled):
 
 
 if __name__ == "__main__":
+    ensure_utf8_console()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, default=Path("out/kag-prefetch"))

@@ -257,8 +257,8 @@ namespace motion {
                     state.planUsable = false;
                 } else {
                     const auto &groups =
-                        state.plan->entries[static_cast<size_t>(
-                            state.planEntry)]
+                        state.plan
+                            ->entries[static_cast<size_t>(state.planEntry)]
                             .particleGroupNodeIndices;
                     while(state.planCursor < groups.size() &&
                           static_cast<size_t>(groups[state.planCursor]) <

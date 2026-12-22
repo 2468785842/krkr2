@@ -825,7 +825,8 @@ namespace motion {
         void updateLayersPreSubNode(double currentTime);
         void updateLayersPostSubNode(double currentTime);
         void evaluateEmoteLayersForPass(
-            detail::EvaluationPass pass, const detail::EmotePhysics *anchorRules,
+            detail::EvaluationPass pass,
+            const detail::EmotePhysics *anchorRules,
             std::shared_ptr<const detail::MotionEvaluationPlan> plan);
         bool runLayerTaskScheduler(
             bool startEvaluateEmoteLayers,
