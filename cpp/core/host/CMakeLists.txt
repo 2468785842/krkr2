@@ -50,6 +50,17 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         sdl3/linux/NativeDialogs.cpp
         sdl3/linux/NativeHost.cpp
     )
+elseif(IOS)
+    # Shares the macOS platform/services code (Foundation only on iOS); the
+    # native menus and dialogs are the host app's (see sdl3/ios/NativeHost.mm).
+    target_sources(${PROJECT_NAME} PRIVATE
+        platform/Platform_macos.mm
+        sdl3/macos/HostServices.mm
+        sdl3/ios/NativeHost.mm
+    )
+    target_compile_options(${PROJECT_NAME} PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
+    find_library(KRKR2_FOUNDATION_FRAMEWORK Foundation REQUIRED)
+    target_link_libraries(${PROJECT_NAME} PRIVATE ${KRKR2_FOUNDATION_FRAMEWORK})
 elseif(APPLE)
     target_sources(${PROJECT_NAME} PRIVATE
         platform/Platform_macos.mm
@@ -139,10 +150,11 @@ add_custom_target(sdlgpu_shaders DEPENDS ${SDLGPU_GEN_DIR}/GpuShaders.h)
 add_dependencies(${PROJECT_NAME} sdlgpu_shaders)
 else()
     set(SDLGPU_STUB "")
-    foreach(prefix kGpuVert kGpuSolidFrag kGpuTextureFrag kGpuRectVert
-            kGpuBlend2Frag kGpuFillFrag kGpuColorMapFrag kGpuResizeFrag
-            kGpuFilterFrag kGpuUnivTransFrag kGpuAreaFrag kGpuWarpVert
-            kGpuWarpFrag)
+    foreach(prefix kGpuVert kGpuPresentVert kGpuSolidFrag kGpuTextureFrag
+            kGpuRectVert kGpuBlend2Frag kGpuFillFrag kGpuColorMapFrag
+            kGpuResizeFrag kGpuFilterFrag kGpuUnivTransFrag kGpuAreaFrag
+            kGpuWarpVert kGpuWarpFrag kGpuPatch9Frag kGpuGaussFrag
+            kGpuMotionMaskFrag)
         string(APPEND SDLGPU_STUB
             "static const unsigned char ${prefix}Spirv[1] = {0};\n"
             "static const unsigned long ${prefix}SpirvSize = 0;\n"

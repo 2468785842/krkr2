@@ -61,8 +61,10 @@ void TVPSystemInit() {
 // TVPSystemUninit : System shutdown, cleanup, etc...
 //---------------------------------------------------------------------------
 static void TVPCauseAtExit();
+static void TVPCausePrepareAtExit();
 
 bool TVPSystemUninitCalled = false;
+bool TVPUninitKeepsProcess = false;
 
 void TVPSystemUninit() {
     if(TVPSystemUninitCalled)
@@ -81,7 +83,19 @@ void TVPSystemUninit() {
 
     TVPAfterSystemUninit();
 
-    TVPCauseAtExit();
+    if(TVPUninitKeepsProcess)
+        TVPCausePrepareAtExit();
+    else
+        TVPCauseAtExit();
+}
+
+extern void TVPResetScriptEngineForRestart();
+extern bool TVPTerminated;
+
+void TVPPrepareSystemRestart() {
+    TVPSystemUninitCalled = false;
+    TVPTerminated = false;
+    TVPResetScriptEngineForRestart();
 }
 //---------------------------------------------------------------------------
 
@@ -124,6 +138,19 @@ void TVPAddAtExitHandler(tjs_int pri, void (*handler)()) {
 }
 
 //---------------------------------------------------------------------------
+// The process goes on (an embedded host opens another game): only the
+// handlers that end the game's own state (events, video, layer extensions)
+// run; they stay registered for the next game.
+static void TVPCausePrepareAtExit() {
+    if(TVPAtExitShutdown || !TVPAtExitInfos)
+        return;
+    std::sort(TVPAtExitInfos->begin(), TVPAtExitInfos->end());
+    for(auto &info : *TVPAtExitInfos) {
+        if(info.Priority <= TVP_ATEXIT_PRI_PREPARE)
+            info.Handler();
+    }
+}
+
 static void TVPCauseAtExit() {
     if(TVPAtExitShutdown)
         return;

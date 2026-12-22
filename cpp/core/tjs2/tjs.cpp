@@ -36,6 +36,8 @@
 #include "tjsRegExp.h"
 
 namespace TJS {
+    std::atomic<bool> TJSAbortRequested{false};
+
 #ifndef TJS_NO_REGEXP
 
     extern iTJSDispatch2 *TJSCreateRegExpClass();

@@ -210,9 +210,15 @@ bool TVPRemoveFolder(const ttstr &name) {
 //---------------------------------------------------------------------------
 // TVPGetAppPath
 //---------------------------------------------------------------------------
+// The game's folder, taken when the game starts (before the project
+// directory turns into "inside its archive"). An embedded host may open
+// several games in one process, so each start sets it again.
+static ttstr TVPAppPathValue;
+void TVPResetAppPath() { TVPAppPathValue = TVPExtractStoragePath(TVPProjectDir); }
 ttstr TVPGetAppPath() {
-    static ttstr apppath(TVPExtractStoragePath(TVPProjectDir));
-    return apppath;
+    if(TVPAppPathValue.IsEmpty())
+        TVPResetAppPath();
+    return TVPAppPathValue;
 }
 //---------------------------------------------------------------------------
 

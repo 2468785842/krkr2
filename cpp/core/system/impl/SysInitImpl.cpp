@@ -638,6 +638,15 @@ void TVPSetCommandLine(const tjs_char *name, const ttstr &value) {
         TVPCommandLineArgumentGeneration = 1;
 }
 
+// Another game starts in the same process (embedded hosts): its options and
+// data folder are worked out again, before the host sets its own options.
+void TVPResetProgramArgumentsForRestart() {
+    TVPProgramArgumentsInit = false;
+    TVPStartupProgramArguments.clear();
+    TVPProgramArguments.clear();
+    TVPDataPathDirectoryEnsured = false;
+}
+
 bool TVPCheckPrintDataPath() { return false; }
 
 bool TVPCheckAbout() { return false; }

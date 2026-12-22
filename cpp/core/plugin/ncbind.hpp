@@ -2132,9 +2132,17 @@ struct ncbAutoRegister {
 			p->Unregist();
 	}
 
-	static void AllRegist()   { for (int line = 0; line < LINE_COUNT; line++) AllRegist(  static_cast<LineT>(line)); }
+	// Builds the plugin lists once (an engine started again in the same
+	// process must not list every plugin twice).
+	static void AllRegist()   {
+		if (!_internal_plugins.empty()) return;
+		for (int line = 0; line < LINE_COUNT; line++) AllRegist(  static_cast<LineT>(line));
+	}
 	static void AllUnregist() { for (int line = 0; line < LINE_COUNT; line++) AllUnregist(static_cast<LineT>(line)); }
 	static bool LoadModule(const ttstr &_name);
+	/// Forget every loaded internal plugin (another game starts in the same
+	/// process: it loads its own, from a clean state).
+	static void UnloadAllModules();
 
 	/// 名乗っているモジュール名（小文字の "xxx.dll"）を列挙する。
 	/// 内部プラグインは実体ファイルを持たないため，登録済みの名前を

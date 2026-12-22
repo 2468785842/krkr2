@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <vector>
 #include "tjsConfig.h"
 #include "tjsVariant.h"
@@ -19,6 +20,10 @@
 #include "tjsMessage.h"
 
 namespace TJS {
+    // Set from another thread (an embedding host giving up on a game stuck in
+    // a script loop): every script function call then throws a silent
+    // exception, which script try/catch blocks don't stop.
+    extern std::atomic<bool> TJSAbortRequested;
 
     //---------------------------------------------------------------------------
     // TJS version

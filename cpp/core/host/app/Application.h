@@ -137,6 +137,9 @@ public:
 	}
 #endif
     void Terminate();
+    // Another game starts in the same process (embedded hosts): forget the
+    // last one's ended state and its helper threads.
+    void PrepareRestart();
     void SetHintHidePause(int v) {}
     void SetShowHint(bool b) {}
     void SetShowMainForm(bool b) {}

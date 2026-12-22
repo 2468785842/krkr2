@@ -85,10 +85,37 @@ ttstr TVPGetPluginModuleId(const ttstr &_name) {
 }
 
 //---------------------------------------------------------------------------
+// Windows plugins this runtime doesn't provide and that games test for
+// (try { Plugins.link(...) } catch, then their own fallback): linking them
+// fails, as a missing plugin does on Windows. Other unknown plugins are only
+// logged, so games that link optional ones unchecked still start.
+static bool TVPIsUnavailablePlugin(const ttstr &name) {
+    // Windows plugins games test for and work without: linking one fails, so
+    // the game's own fallback runs (krkrsteam.dll: Steam releases set
+    // Steam = void and go on without achievements).
+    static const tjs_char *const kUnavailable[] = {TJS_W("gfxeffect.dll"),
+                                                   TJS_W("krkrsteam.dll")};
+    ttstr base = name;
+    const tjs_char *s = base.c_str();
+    for(const tjs_char *p = s; *p; ++p)
+        if(*p == TJS_W('/') || *p == TJS_W('\\'))
+            s = p + 1;
+    ttstr file(s);
+    file.ToLowerCase();
+    for(const tjs_char *entry : kUnavailable)
+        if(file == entry)
+            return true;
+    return false;
+}
+
 void TVPLoadPlugin(const ttstr &name) {
     auto pluginName = name;
     if(TVPLoadInternalPlugin(pluginName)) {
         G_PluginLog.debug("Loading Plugin: {} Success", name.AsU8String());
+    } else if(TVPIsUnavailablePlugin(name)) {
+        G_PluginLog.error("Loading Plugin: {} not available", name.AsU8String());
+        TVPThrowExceptionMessage(
+            (ttstr(TJS_W("Plugin not available: ")) + name).c_str());
     } else {
         G_PluginLog.error("Loading Plugin: {} Failed", name.AsU8String());
     }

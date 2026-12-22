@@ -41,6 +41,7 @@
 #include "FontSystem.h"
 #include "tjsDictionary.h"
 #include "vkdefine.h"
+#include "ScreenText.h"
 #include "RenderManager.h"
 #include <cstdlib>
 #include "FontImpl.h"
@@ -529,6 +530,7 @@ tjs_error tTJSNI_BaseLayer::ConstructResolvedTreeOwnerLike_0x800438(
 //---------------------------------------------------------------------------
 void tTJSNI_BaseLayer::Invalidate() {
     Shutdown = true;
+    TVPScreenTextReset(this);
 
     // stop transition
     StopTransition();
@@ -2280,6 +2282,7 @@ void tTJSNI_BaseLayer::AllocateImage() {
 
 //---------------------------------------------------------------------------
 void tTJSNI_BaseLayer::DeallocateImage() {
+    TVPScreenTextReset(this);
     if(MainImage)
         delete MainImage, MainImage = nullptr;
     if(ProvinceImage)
@@ -2351,6 +2354,7 @@ void tTJSNI_BaseLayer::AssignImages(tTJSNI_BaseLayer *src) {
         InternalSetImageSize(MainImage->GetWidth(), MainImage->GetHeight());
         // adjust position
     }
+    TVPScreenTextCopied(this, src); // its text too
 
     ImageModified = true;
 
@@ -2380,6 +2384,7 @@ void tTJSNI_BaseLayer::AssignMainImageWithUpdate(iTVPBaseBitmap *bmp) {
         InternalSetImageSize(MainImage->GetWidth(), MainImage->GetHeight());
         // adjust position
     }
+    TVPScreenTextReset(this); // a picture now
 
     ImageModified = true;
 
@@ -2782,6 +2787,7 @@ iTJSDispatch2 *tTJSNI_BaseLayer::LoadImages(const ttstr &name,
 
     TVPLoadGraphic(MainImage, name, colorkey, 0, 0, glmNormal, &provincename,
                    &metainfo);
+    TVPScreenTextReset(this); // a picture now
     try {
 
         InternalSetImageSize(MainImage->GetWidth(), MainImage->GetHeight());
@@ -4248,6 +4254,7 @@ bool tTJSNI_BaseLayer::GetBltMethodFromOperationModeAndDrawFace(
 
 //---------------------------------------------------------------------------
 void tTJSNI_BaseLayer::FillRect(const tTVPRect &rect, tjs_uint32 color) {
+    TVPScreenTextCovered(this, rect); // text there is gone
     // fill given rectangle with given "color"
     // this method does not do transparent coloring.
 
@@ -4315,6 +4322,7 @@ void tTJSNI_BaseLayer::FillRect(const tTVPRect &rect, tjs_uint32 color) {
 //---------------------------------------------------------------------------
 void tTJSNI_BaseLayer::ColorRect(const tTVPRect &rect, tjs_uint32 color,
                                  tjs_int opa) {
+    TVPScreenTextCovered(this, rect); // text there is gone
     // color given rectangle with given "color"
 
     tTVPRect destrect;
@@ -4446,8 +4454,27 @@ void tTJSNI_BaseLayer::DrawText(tjs_int x, tjs_int y, const ttstr &text,
                         HoldAlpha, aa, shadowlevel, TVP_REVRGB(shadowcolor),
                         shadowwidth, shadowofsx, shadowofsy, &r);
 
-    if(r.GetCount())
+    if(r.GetCount()) {
         ImageModified = true;
+        // The text on screen (for the player to read and look up): each
+        // character's width, as this font draws it.
+        std::vector<tjs_int> advances(text.GetLen(), 0);
+        const tjs_char *p = text.c_str();
+        for(tjs_int i = 0; i < text.GetLen(); ++i) {
+            tjs_char ch[3] = {p[i], 0, 0};
+            if(p[i] >= 0xD800 && p[i] < 0xDC00 && i + 1 < text.GetLen())
+                ch[1] = p[++i];
+            advances[i] = MainImage->GetTextWidth(ttstr(ch));
+        }
+        // Where the characters really are: on the font's baseline (that far
+        // below `y`), with a Japanese font's usual share above it.
+        const tjs_int size = Font.Height < 0 ? -Font.Height : Font.Height;
+        const bool vertical = Font.Angle == 2700;
+        const tjs_int top = vertical
+            ? y
+            : y + MainImage->GetAscentOffsetY() - size * 88 / 100;
+        TVPScreenTextDrawn(this, x, top, size, vertical, text, advances);
+    }
 
     if(ImageLeft != 0 || ImageTop != 0) {
         r.AddOffsets(ImageLeft, ImageTop);
@@ -4520,6 +4547,9 @@ void tTJSNI_BaseLayer::PiledCopy(tjs_int dx, tjs_int dy, tTJSNI_BaseLayer *src,
     tTVPRect rect;
     if(!ClipDestPointAndSrcRect(dx, dy, rect, srcrect))
         return; // out of the clipping rect
+    // An image copied in over the text there.
+    TVPScreenTextCovered(this, tTVPRect(dx, dy, dx + rect.get_width(),
+                                        dy + rect.get_height()));
 
     src->IncCacheEnabledCount(); // enable cache
     try {
@@ -4560,6 +4590,11 @@ void tTJSNI_BaseLayer::CopyRect(tjs_int dx, tjs_int dy, iTVPBaseBitmap *src,
     tTVPRect rect;
     if(!ClipDestPointAndSrcRect(dx, dy, rect, srcrect))
         return; // out of the clipping rect
+    // An image copied in over the text there (from itself: moved along,
+    // by the script's copyRect).
+    if(src != static_cast<iTVPBaseBitmap *>(MainImage))
+        TVPScreenTextCovered(this, tTVPRect(dx, dy, dx + rect.get_width(),
+                                            dy + rect.get_height()));
 
     switch(DrawFace) {
         case dfAlpha:
@@ -4658,6 +4693,7 @@ void tTJSNI_BaseLayer::StretchCopy(const tTVPRect &destrect,
         std::swap(ur.bottom, ur.top);
     if(!TVPIntersectRect(&ur, ur, ClipRect))
         return; // out of the clipping rectangle
+    TVPScreenTextCovered(this, ur); // an image stretched in over the text
 
     switch(DrawFace) {
         case dfAlpha:
@@ -8648,6 +8684,9 @@ tTJSNC_Layer::tTJSNC_Layer() : tTJSNativeClass(TJS_W("Layer")) {
         rect.bottom += rect.top;
 
         _this->PiledCopy(*param[0], *param[1], src, rect);
+        // The text in the copied part goes along (the game's own text).
+        TVPScreenTextTransfer(_this, tTVPRect((tjs_int)*param[0], (tjs_int)*param[1],
+                              (tjs_int)*param[0] + rect.get_width(), (tjs_int)*param[1] + rect.get_height()), src, rect);
 
         return TJS_S_OK;
     }
@@ -8661,9 +8700,9 @@ tTJSNC_Layer::tTJSNC_Layer() : tTJSNativeClass(TJS_W("Layer")) {
 
         iTVPBaseBitmap *src = nullptr;
         iTVPBaseBitmap *provinceSrc = nullptr;
+        tTJSNI_BaseLayer *srclayer = nullptr;
         tTJSVariantClosure clo = param[2]->AsObjectClosureNoAddRef();
         if(clo.Object) {
-            tTJSNI_BaseLayer *srclayer = nullptr;
             if(TJS_FAILED(clo.Object->NativeInstanceSupport(
                    TJS_NIS_GETINSTANCE, tTJSNC_Layer::ClassID,
                    (iTJSNativeInstance **)&srclayer)))
@@ -8691,6 +8730,9 @@ tTJSNC_Layer::tTJSNC_Layer() : tTJSNativeClass(TJS_W("Layer")) {
         rect.bottom += rect.top;
 
         _this->CopyRect(*param[0], *param[1], src, provinceSrc, rect);
+        // The text in the copied part goes along (the game's own text).
+        TVPScreenTextTransfer(_this, tTVPRect((tjs_int)*param[0], (tjs_int)*param[1],
+                              (tjs_int)*param[0] + rect.get_width(), (tjs_int)*param[1] + rect.get_height()), srclayer, rect);
 
         return TJS_S_OK;
     }
@@ -8727,6 +8769,9 @@ tTJSNC_Layer::tTJSNC_Layer() : tTJSNativeClass(TJS_W("Layer")) {
                         (numparams >= 8 && param[7]->Type() != tvtVoid)
                             ? (tjs_int)*param[7]
                             : 255);
+        // The text in the copied part goes along (the game's own text).
+        TVPScreenTextTransfer(_this, tTVPRect((tjs_int)*param[0], (tjs_int)*param[1],
+                              (tjs_int)*param[0] + rect.get_width(), (tjs_int)*param[1] + rect.get_height()), src, rect);
 
         return TJS_S_OK;
     }
@@ -8763,6 +8808,9 @@ tTJSNC_Layer::tTJSNC_Layer() : tTJSNativeClass(TJS_W("Layer")) {
                          (numparams >= 8 && param[7]->Type() != tvtVoid)
                              ? (tjs_int)*param[7]
                              : 255);
+        // The text in the copied part goes along (the game's own text).
+        TVPScreenTextTransfer(_this, tTVPRect((tjs_int)*param[0], (tjs_int)*param[1],
+                              (tjs_int)*param[0] + rect.get_width(), (tjs_int)*param[1] + rect.get_height()), src, rect);
 
         return TJS_S_OK;
     }
@@ -8822,10 +8870,10 @@ tTJSNC_Layer::tTJSNC_Layer() : tTJSNativeClass(TJS_W("Layer")) {
             return TJS_E_BADPARAMCOUNT;
 
         iTVPBaseBitmap *src = nullptr;
+        tTJSNI_BaseLayer *srclayer = nullptr;
         tTJSVariantClosure clo = param[2]->AsObjectClosureNoAddRef();
         tTVPBlendOperationMode automode = omAlpha;
         if(clo.Object) {
-            tTJSNI_BaseLayer *srclayer = nullptr;
             if(TJS_FAILED(clo.Object->NativeInstanceSupport(
                    TJS_NIS_GETINSTANCE, tTJSNC_Layer::ClassID,
                    (iTJSNativeInstance **)&srclayer)))
@@ -8871,6 +8919,9 @@ tTJSNC_Layer::tTJSNC_Layer() : tTJSNativeClass(TJS_W("Layer")) {
                            (numparams >= 9 && param[8]->Type() != tvtVoid)
                                ? (tjs_int)*param[8]
                                : 255);
+        // The text in the copied part goes along (the game's own text).
+        TVPScreenTextTransfer(_this, tTVPRect((tjs_int)*param[0], (tjs_int)*param[1],
+                              (tjs_int)*param[0] + rect.get_width(), (tjs_int)*param[1] + rect.get_height()), srclayer, rect);
 
         return TJS_S_OK;
     }
@@ -8884,9 +8935,9 @@ tTJSNC_Layer::tTJSNC_Layer() : tTJSNativeClass(TJS_W("Layer")) {
             return TJS_E_BADPARAMCOUNT;
 
         iTVPBaseBitmap *src = nullptr;
+        tTJSNI_BaseLayer *srclayer = nullptr;
         tTJSVariantClosure clo = param[4]->AsObjectClosureNoAddRef();
         if(clo.Object) {
-            tTJSNI_BaseLayer *srclayer = nullptr;
             if(TJS_FAILED(clo.Object->NativeInstanceSupport(
                    TJS_NIS_GETINSTANCE, tTJSNC_Layer::ClassID,
                    (iTJSNativeInstance **)&srclayer)))
@@ -8926,6 +8977,8 @@ tTJSNC_Layer::tTJSNC_Layer() : tTJSNativeClass(TJS_W("Layer")) {
             typeopt = -1.0;
 
         _this->StretchCopy(destrect, src, srcrect, type, typeopt);
+        // The text in the copied part goes along (the game's own text).
+        TVPScreenTextTransfer(_this, destrect, srclayer, srcrect);
 
         return TJS_S_OK;
     }
@@ -9037,10 +9090,10 @@ tTJSNC_Layer::tTJSNC_Layer() : tTJSNativeClass(TJS_W("Layer")) {
             return TJS_E_BADPARAMCOUNT;
 
         iTVPBaseBitmap *src = nullptr;
+        tTJSNI_BaseLayer *srclayer = nullptr;
         tTJSVariantClosure clo = param[4]->AsObjectClosureNoAddRef();
         tTVPBlendOperationMode automode = omAlpha;
         if(clo.Object) {
-            tTJSNI_BaseLayer *srclayer = nullptr;
             if(TJS_FAILED(clo.Object->NativeInstanceSupport(
                    TJS_NIS_GETINSTANCE, tTJSNC_Layer::ClassID,
                    (iTJSNativeInstance **)&srclayer)))
@@ -9096,6 +9149,8 @@ tTJSNC_Layer::tTJSNC_Layer() : tTJSNativeClass(TJS_W("Layer")) {
             mode = automode;
 
         _this->OperateStretch(destrect, src, srcrect, mode, opa, type, typeopt);
+        // The text in the copied part goes along (the game's own text).
+        TVPScreenTextTransfer(_this, destrect, srclayer, srcrect);
 
         return TJS_S_OK;
     }

@@ -604,6 +604,13 @@ void TVPUninitScriptEngine() {
 }
 //---------------------------------------------------------------------------
 
+// Another game starts in the same process: the engine is initialized again.
+void TVPResetScriptEngineForRestart() {
+    TVPScriptEngineUninit = false;
+    TVPScriptEngineInit = false;
+}
+//---------------------------------------------------------------------------
+
 //---------------------------------------------------------------------------
 // TVPRestartScriptEngine
 //---------------------------------------------------------------------------

@@ -525,10 +525,13 @@ private:
             if(local) {
                 TVPGetLocalName(dir);
                 fs::path path(dir.c_str());
-                if(!fs::exists(path) || !fs::is_directory(path)) {
-                    TVPThrowExceptionMessage(TJS_W("Directory not found."));
-                }
-                for(auto &entry : fs::directory_iterator(path)) {
+                // A folder that isn't there lists nothing, as on Windows
+                // (games list their save folder before the first save
+                // creates it).
+                std::error_code missing;
+                const bool listable = fs::is_directory(path, missing);
+                for(auto &entry : listable ? fs::directory_iterator(path)
+                                           : fs::directory_iterator()) {
                     ttstr file = entry.path().filename().string();
                     if((*cb)(array, count, file, &entry))
                         count++;

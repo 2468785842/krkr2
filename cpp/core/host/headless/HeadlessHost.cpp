@@ -47,12 +47,26 @@
 #include "control/ControlCommands.h"
 #include "control/ControlState.h"
 #include "tjsMath.h"
+#include "tjs.h"
 #if KRKR2_ENABLE_SDL3_HOST
 // 无头宿主也用引擎合成设备（renderer=hardware 时），退出时与窗口宿主同样
 // 显式释放那台共享 SDL_GPUDevice。
 #include "EnvSwitch.h"
 #include "SdlGpu.h"
 #endif
+
+extern std::string TVPLastFatalError;
+extern void (*TVPEmbeddedExitHandler)(int code);
+extern void TVPUnloadInternalPlugins();
+extern void TVPClearEventQueuesForRestart();
+extern void TVPCloseAllWindowsForRestart();
+extern void TVPClearStorageForRestart();
+extern void TVPStopTimersForRestart();
+extern void TVPClearScnearioCache();
+extern void TVPClearGraphicCache();
+extern void TVPClearXP3SegmentCache();
+extern void TVPClearFontCache();
+extern void TVPScreenTextClear();
 
 namespace krkr::headless {
     namespace {
@@ -335,9 +349,13 @@ namespace krkr::headless {
                 // The engine only ever observes the virtual clock, so a frame
                 // is exactly one step of game time no matter how long the host
                 // took to run it. Timers and audio follow the same step.
-                krkr::virtualclock::Advance(kFrameStepMs);
-                TVPAdvanceVirtualTimers();
-                TVPAdvanceNullAudio(kFrameStepMs);
+                // (An embedded session runs on the real clock, with real
+                // timers and sound: nothing to advance by hand.)
+                if(krkr::virtualclock::Enabled()) {
+                    krkr::virtualclock::Advance(kFrameStepMs);
+                    TVPAdvanceVirtualTimers();
+                    TVPAdvanceNullAudio(kFrameStepMs);
+                }
                 TVPUpdateEngineFrame();
                 ++frameCount;
                 windows.erase(std::remove_if(windows.begin(), windows.end(),
@@ -481,6 +499,190 @@ namespace krkr::headless {
     } // namespace
 
     bool Active() { return session != nullptr; }
+
+    namespace {
+        std::unique_ptr<Session> embedded;
+        // The game ended (its script quit, or an error ended it): thrown by
+        // the exit handler instead of ending the app.
+        struct EmbeddedEnded {
+            int code;
+        };
+        std::string embeddedError;
+        // Why the game first asked to exit: the engine may catch our signal
+        // and report it again as an "unknown error", which isn't the reason.
+        bool embeddedExiting = false;
+        std::string embeddedExitReason;
+        // A game was started in this process already.
+        bool embeddedRan = false;
+
+        [[noreturn]] void EmbeddedExit(int code) {
+            if(!embeddedExiting) {
+                embeddedExiting = true;
+                embeddedExitReason = TVPLastFatalError;
+            }
+            throw EmbeddedEnded{code};
+        }
+    } // namespace
+
+
+    bool StartEmbedded(const std::string &game, std::uint32_t seed,
+                       std::string &error) {
+        if(embedded) {
+            error = "A game is already running";
+            return false;
+        }
+        // No one can dismiss a native modal box here: log instead (as Run).
+        TVPSetModalDialogsSuppressed(true);
+        embeddedError.clear();
+        TVPLastFatalError.clear();
+        embeddedExiting = false;
+        embeddedExitReason.clear();
+        TVPEmbeddedExitHandler = EmbeddedExit;
+        TVPUninitKeepsProcess = true;
+        TJS::TJSAbortRequested = false;
+        try {
+            // A game played before in this process: start from a clean engine.
+            if(embeddedRan) {
+                TVPStopTimersForRestart();
+                TVPPrepareSystemRestart();
+                TVPUnloadInternalPlugins();
+                TVPCloseAllWindowsForRestart();
+                TVPClearEventQueuesForRestart();
+                TVPClearStorageForRestart();
+                // Caches by file name: the next game has files of the same
+                // names (first.ks, its images).
+                TVPClearScnearioCache();
+                TVPClearGraphicCache();
+                TVPClearXP3SegmentCache();
+                TVPClearFontCache();
+                TVPScreenTextClear();
+                Application->PrepareRestart();
+            }
+            embeddedRan = true;
+            embedded = std::make_unique<Session>();
+            if(!krkr::assets::CurrentReader())
+                throw std::logic_error("Host resources are not initialized");
+            krkr::host::RequireWritableStorage();
+            krkr::render::RequireGpuBackend();
+            session = embedded.get();
+            TVPMainThreadID = std::this_thread::get_id();
+            // A player, unlike the test runs: the real clock and real sound
+            // (games wait for sounds to end, [ws]; the host steps one frame
+            // per display frame, so game time keeps up with real time).
+            (void)seed;
+            {
+                const auto configuredLanguage =
+                    settings::RequireSettings()->locale.userLanguage;
+                krkr::i18n::SetLanguage(configuredLanguage.empty()
+                                            ? TVPGetCurrentLanguage()
+                                            : configuredLanguage);
+            }
+            LocaleConfigManager::GetInstance()->Initialize(
+                TVPGetCurrentLanguage());
+            Application->StartApplication(ttstr(game));
+            if(TJS::TJSAbortRequested) {
+                error = "The game didn't finish starting (its scripts kept "
+                        "running in a loop)";
+                StopEmbedded();
+                return false;
+            }
+            if(!embedded->Live()) {
+                error = Application->IsTarminate()
+                    ? "The game ended at startup"
+                    : "The game opened no window";
+                StopEmbedded();
+                return false;
+            }
+            TVPOnHostForeground();
+            return true;
+        } catch(const EmbeddedEnded &) {
+            // Already shut down by the engine (it showed the error).
+            error = TJS::TJSAbortRequested
+                ? "The game didn't finish starting (its scripts kept running "
+                  "in a loop)"
+                : embeddedExitReason.empty() ? "The game ended at startup"
+                                             : embeddedExitReason;
+            StopEmbedded();
+            return false;
+        } catch(const std::exception &failure) {
+            error = failure.what();
+        } catch(...) {
+            error = "The game could not start";
+        }
+        StopEmbedded();
+        return false;
+    }
+
+    nlohmann::json DispatchEmbedded(const std::string &method,
+                                    const nlohmann::json &params) {
+        if(!embedded)
+            throw std::runtime_error("No game is running");
+        return embedded->Dispatch(method, params);
+    }
+
+    const void *EmbeddedFrame(unsigned &width, unsigned &height,
+                              std::uint64_t &serial) {
+        if(!embedded)
+            return nullptr;
+        auto *target = embedded->Target();
+        if(!target)
+            return nullptr;
+        const auto &frame = target->Frame();
+        if(!frame.Valid())
+            return nullptr;
+        width = frame.width;
+        height = frame.height;
+        serial = frame.serial;
+        return frame.rgba.data();
+    }
+
+    void StepEmbedded(int count) {
+        if(!embedded)
+            return;
+        if(TJS::TJSAbortRequested) {
+            // Given up on (stuck): it ends; the host stops it.
+            if(embeddedError.empty())
+                embeddedError = "The game stopped responding";
+            embedded->ending = true;
+            return;
+        }
+        try {
+            embedded->StepFrames(count);
+        } catch(const EmbeddedEnded &) {
+            // The game quit, or an error ended it (already shut down).
+            embeddedError = embeddedExitReason;
+            embedded->ending = true;
+            embedded->windows.clear();
+        }
+    }
+
+    std::string EmbeddedError() { return embeddedError; }
+
+    bool EmbeddedLive() {
+        return embedded && embedded->Live() && !embedded->ending;
+    }
+
+    void StopEmbedded() {
+        if(!embedded)
+            return;
+        // Scripts run while the game closes (its windows' finalizers).
+        TJS::TJSAbortRequested = false;
+        try {
+            if(!TVPSystemUninitCalled) {
+                if(Application->IsTarminate())
+                    TVPUpdateEngineFrame();
+                TVPCloseAllWindowsForRestart();
+                TVPSystemUninit();
+            }
+            TVPStopTimersForRestart();
+        } catch(...) {
+        }
+        session = nullptr;
+        embedded.reset();
+#if KRKR2_ENABLE_SDL3_HOST
+        krkr::sdl::gpu::ResetSharedDevice();
+#endif
+    }
 
     iWindowLayer *CreateGameWindow(tTJSNI_Window *owner) {
         auto window = std::make_shared<HeadlessWindow>(owner);

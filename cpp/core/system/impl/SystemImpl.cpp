@@ -127,6 +127,18 @@ static void TVPReadRegValue(tTJSVariant &result, const ttstr &key) {
     }
 
     // check whether the key contains root key name
+    // The Windows locale, which games and their patches read to pick a
+    // language: answer as a Japanese PC (games are played in Japanese here).
+    {
+        ttstr lower = key;
+        lower.ToLowerCase();
+        const ttstr tail(TJS_W("control panel\\international\\localename"));
+        if(lower.GetLen() >= tail.GetLen() &&
+           ttstr(lower.c_str() + lower.GetLen() - tail.GetLen()) == tail) {
+            result = ttstr(TJS_W("ja-JP"));
+            return;
+        }
+    }
     // HKEY root = HKEY_CURRENT_USER;
     const tjs_char *key_p = key.c_str();
 
