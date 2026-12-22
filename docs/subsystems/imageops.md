@@ -2,6 +2,8 @@
 
 CPU 图像操作统一通过 `cpp/core/imageops/ImageOps.h`。`core_imageops` 仅依赖 C++17 与系统线程库，
 生产代码和 vcpkg engine/imageops features 均不再依赖 OpenCV；默认测试仅额外需要 Catch2。
+当前生产链路只在 GPU 后端复用本库的系数、查表与单应求解辅助；整像素 `Resize`/`BoxBlur`/
+`WarpAffine`/`WarpPerspective` 作为独立 CPU 库与测试 oracle 保留，不再由引擎合成路径调用。
 
 `ImageOps.cpp` 实现视图校验、输出所有权、Nearest/Linear resize；`ImageOps_native.cpp`
 实现 Area/Cubic resize、box blur、仿射/透视、矩阵求解及同步行调度。
@@ -13,8 +15,13 @@ CPU 图像操作统一通过 `cpp/core/imageops/ImageOps.h`。`core_imageops` �
 
 | 调用方 | 操作 |
 |---|---|
-| `visual/render/RenderManager.cpp` | blur、四种 resize、仿射与透视输出 |
-| `plugins/layerExDraw/blend2d/LayerExDraw.cpp` | 使用原 blend2d 绘制，无 OpenCV 引用 |
+| `cpp/core/visual/backend/sdlgpu/SdlGpu.cpp` | `MakeAxisFilter`/`AxisFilter`（Linear/Cubic 重采样权重）与 `CubicWarpTable`（warp 三次采样表）；Nearest/Area 的索引/取整分支仍按同源公式在 GPU 侧实现 |
+| `cpp/core/visual/backend/sdlgpu/SdlGpuRenderManager.cpp` | `Point`/`Quad`/`PerspectiveTransform` 解算任意四边形/透视单应，供 `gpu_warp.*` 使用 |
+| `tests/unit/core/visual/backend/sdlgpu/sdlgpu_test.cpp` | 把 `Resize`/`BoxBlur` 等当逐字节 CPU oracle，与 GPU 算子对拍 |
+| `tests/unit/core/imageops/` | 独立 CPU 算法测试与固定摘要（golden） |
+
+`Resize`/`BoxBlur`/`WarpAffine`/`WarpPerspective` 的整像素实现当前在 `cpp/` 生产代码中没有调用者；
+`layerExDraw` 使用 blend2d 绘制，不引用 ImageOps。
 
 视图借用调用方内存，支持 Gray8/RGBA8、裁剪起点、未对齐地址和非紧密正向 pitch；
 pitch=0 表示紧密行。四通道按原始字节独立处理，不转换颜色顺序，不预乘或反预乘 alpha。
@@ -75,27 +82,16 @@ ctest --test-dir out/imageops --output-on-failure --no-tests=error
 闭包检查拒绝实际安装的 opencv ports、编译参数和生成链接元数据中的 OpenCV；
 它不代替目标平台完整应用构建或包内动态依赖检查。
 
-## 可选实时对照、样本生成与微基准
+## 历史对照构建（已删除）
 
-仅开发验证时，在独立目录通过 `OpenCV_DIR` 提供原版 4.7.0，默认 vcpkg 清单不安装它：
+早期在独立目录通过 `OpenCV_DIR` 提供原版 4.7.0 的实时对照构建、`image_ops_reference_test.cpp`、
+`image_ops_generate_golden` 与 `image_ops_benchmark 1|3` 已随 OpenCV 移除删除；当前树不再提供
+这些 CMake 选项或目标，默认只构建 `image_ops_tests`（`tests/unit/core/imageops/CMakeLists.txt`
+只登记 `image_ops_test.cpp`）。历史测量保留原配置值：
 
-```sh
-cmake -S . -B out/imageops-reference -G Ninja -DCMAKE_BUILD_TYPE=Release -DKRKR2_BUILD_APP=OFF -DBUILD_TOOLS=OFF -DENABLE_TESTS=ON -DKRKR2_TEST_SCOPE=imageops -DKRKR2_IMAGEOPS_OPENCV_REFERENCE=ON -DKRKR2_BUILD_IMAGEOPS_BENCHMARK=ON -DOpenCV_DIR=/path/to/opencv/lib/cmake/opencv4
-cmake --build out/imageops-reference
-ctest --test-dir out/imageops-reference -N
-ctest --test-dir out/imageops-reference --output-on-failure --no-tests=error
-```
+- [移除测量](../../.agents/reports/imageops-removal-2026-11-20.json)
+- [性能收敛报告](../../.agents/reports/imageops-native-performance-2026-11-20.json)
+- [跨平台验证报告](../../.agents/reports/imageops-native-ci-2026-11-20.json)
 
-额外注册 `image_ops_reference_test.cpp` 中原有 16 项逐字节对照，默认 7 项仍全部运行。
-`image_ops_generate_golden` 只链接 OpenCV，不链接 ImageOps；其 stdout 经 clang-format 20 格式化后
-对应 `tests/unit/core/imageops/image_ops_golden.h`；用例头 `image_ops_cases.h` 与它同目录，生成来历见该头文件顶部注释。勿使用新实现生成自己的期望结果。
-
-`image_ops_benchmark 1` / `image_ops_benchmark 3` 同进程交替比较原 OpenCV 调用和 ImageOps，
-预热后每项三轮、每轮 100 次，输出原始 JSON；包括分配和矩阵求解，并非整帧性能。
-历史报告保留原配置，新报告见[移除测量](../../.agents/reports/imageops-removal-2026-11-20.json)。
-独立实现部分操作仍慢于 OpenCV，不能把依赖移除解释为游戏帧率提升；38 组前后配对测量见[性能收敛报告](../../.agents/reports/imageops-native-performance-2026-11-20.json)。
-（历史验证记录，GPU-only 迁移之前）本轮 Windows/Linux 完整应用构建和自制软件/OpenGL 场景均通过，
-Android ARM64/x86_64 完整 APK 构建及架构/依赖/许可检查通过；三平台独立测试各 7 项/25,403 断言。
-具体 run、产物哈希与范围见[跨平台验证报告](../../.agents/reports/imageops-native-ci-2026-11-20.json)。
-macOS 本轮只验证 ARM64 独立测试，未构建完整应用；Android 未在设备运行。
-真实游戏按用户要求暂不使用，自制场景不等同于真实游戏兼容性结论。
+这些是 GPU-only 迁移前的历史验证，不是当前平台/性能结论；独立实现部分操作仍慢于 OpenCV，
+不能把依赖移除解释为游戏帧率提升。

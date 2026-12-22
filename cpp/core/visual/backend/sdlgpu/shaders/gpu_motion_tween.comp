@@ -1,0 +1,64 @@
+#version 450
+
+layout(local_size_x = 64) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer Jobs {
+    float jobs[];
+};
+
+layout(std430, set = 1, binding = 0) writeonly buffer Values {
+    float values[];
+};
+
+layout(std140, set = 2, binding = 0) uniform Meta {
+    ivec4 meta;
+};
+
+void main() {
+    uint gid = gl_GlobalInvocationID.x;
+    uint count = uint(meta.x);
+    if (gid >= count) {
+        return;
+    }
+
+    uint base = gid * 9u;
+    precise float kind = jobs[base + 0u];
+    if (kind == 3.0) {
+        precise float anchor0 = jobs[base + 1u];
+        precise float anchor1 = jobs[base + 2u];
+        precise float fx = jobs[base + 7u];
+        precise float fy = jobs[base + 8u];
+        precise float clamped = clamp(fx, 0.0, 1.0);
+        precise float powerValue = pow(clamped, fy);
+        precise float weighted = anchor1 * powerValue;
+        precise float result = anchor0 + weighted;
+        values[gid] = result;
+        return;
+    }
+    if (kind == 0.0) {
+        precise float anchor0 = jobs[base + 1u];
+        precise float anchor1 = jobs[base + 2u];
+        precise float anchor2 = jobs[base + 3u];
+        precise float force0 = jobs[base + 4u];
+        precise float fx = jobs[base + 7u];
+        precise float fy = jobs[base + 8u];
+        precise float numerator = force0 - anchor2;
+        precise float ratio = numerator / fx;
+        precise float t = clamp(ratio, 0.0, 1.0);
+        precise float e = fy;
+        precise float exponent = 0.0;
+        if (e >= 0.0) {
+            precise float exponentPlus = 1.0 + e;
+            exponent = exponentPlus;
+        } else {
+            precise float exponentDen = 1.0 - e;
+            precise float exponentDiv = 1.0 / exponentDen;
+            exponent = exponentDiv;
+        }
+        precise float powerValue = pow(t, exponent);
+        precise float span = anchor1 - anchor0;
+        precise float deltaValue = span * powerValue;
+        precise float result = anchor0 + deltaValue;
+        values[gid] = result;
+    }
+}

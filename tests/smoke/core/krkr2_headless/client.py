@@ -26,7 +26,7 @@ class HeadlessClient:
     """
 
     def __init__(self, engine, game, *, seed=None, engine_args=(),
-                 stderr_path=None, windowed=False):
+                 stderr_path=None, windowed=False, env=None):
         self.engine = Path(engine)
         self.game = Path(game)
         arguments = [str(self.engine), "--game", str(self.game), "--rpc=stdio"]
@@ -38,7 +38,7 @@ class HeadlessClient:
             arguments.extend(["--seed", str(seed)])
         arguments.extend(engine_args)
         self._process = subprocess.Popen(
-            arguments, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            arguments, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, encoding="utf-8", bufsize=1)
         self._next_id = 0
         self._stderr_lines = collections.deque(maxlen=STDERR_TAIL_LINES)

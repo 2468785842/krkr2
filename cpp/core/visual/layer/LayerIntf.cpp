@@ -13,6 +13,7 @@
 #endif
 
 #include "tjsCommHead.h"
+#include "FrameDiagnostics.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -50,6 +51,33 @@ extern void TVPMapPrerenderedFont(const tTVPFont &font, const ttstr &storage);
 extern void TVPUnmapPrerenderedFont(const tTVPFont &font);
 
 extern tjs_int TVPGetCursor(const ttstr &name);
+
+namespace {
+    struct LayerRegionStats {
+        std::uint64_t regions = 0;
+        std::uint64_t area = 0;
+    };
+
+    std::uint64_t LayerRectArea(const tTVPRect &rect) {
+        if(rect.is_empty())
+            return 0;
+        const auto width = static_cast<std::uint64_t>(
+            static_cast<std::int64_t>(rect.right) - rect.left);
+        const auto height = static_cast<std::uint64_t>(
+            static_cast<std::int64_t>(rect.bottom) - rect.top);
+        return width * height;
+    }
+
+    LayerRegionStats MeasureLayerComplexRect(const tTVPComplexRect &rects) {
+        LayerRegionStats stats;
+        tTVPComplexRect::tIterator it = rects.GetIterator();
+        while(it.Step()) {
+            ++stats.regions;
+            stats.area += LayerRectArea(*it);
+        }
+        return stats;
+    }
+} // namespace
 
 //---------------------------------------------------------------------------
 // global flags
@@ -6192,7 +6220,18 @@ void tTJSNI_BaseLayer::Update(tTVPComplexRect &rects, bool tempupdate) {
     cr.left = cr.top = 0;
     cr.right = Rect.get_width();
     cr.bottom = Rect.get_height();
+    LayerRegionStats requested;
+    if(krkr::render_metrics::current)
+        requested = MeasureLayerComplexRect(rects);
     rects.And(cr);
+    if(krkr::render_metrics::current) {
+        const LayerRegionStats clipped = MeasureLayerComplexRect(rects);
+        const bool invalid = rects.GetCount() == 0;
+        krkr::render_metrics::RecordLayerUpdate(
+            tempupdate, requested.regions, requested.area, clipped.regions,
+            clipped.area, invalid, invalid ? requested.regions : 0,
+            invalid ? requested.area : 0);
+    }
 
     if(!rects.GetCount())
         return;
@@ -6235,7 +6274,19 @@ void tTJSNI_BaseLayer::Update(const tTVPRect &rect, bool tempupdate) {
     cr.left = cr.top = 0;
     cr.right = Rect.get_width();
     cr.bottom = Rect.get_height();
-    if(!TVPIntersectRect(&cr, cr, rect))
+    const bool valid = TVPIntersectRect(&cr, cr, rect);
+    if(krkr::render_metrics::current) {
+        const std::uint64_t requestedArea = LayerRectArea(rect);
+        if(valid) {
+            krkr::render_metrics::RecordLayerUpdate(
+                tempupdate, 1, requestedArea, 1, LayerRectArea(cr), false, 0,
+                0);
+        } else {
+            krkr::render_metrics::RecordLayerUpdate(
+                tempupdate, 1, requestedArea, 0, 0, true, 1, requestedArea);
+        }
+    }
+    if(!valid)
         return;
 
     InternalUpdate(cr, tempupdate);
@@ -6248,6 +6299,13 @@ void tTJSNI_BaseLayer::Update(bool tempupdate) {
     rect.left = rect.top = 0;
     rect.right = Rect.get_width();
     rect.bottom = Rect.get_height();
+    if(krkr::render_metrics::current) {
+        const std::uint64_t area = LayerRectArea(rect);
+        const bool invalid = rect.is_empty();
+        krkr::render_metrics::RecordLayerUpdate(
+            tempupdate, 1, area, invalid ? 0 : 1, invalid ? 0 : area, invalid,
+            1, invalid ? area : 0);
+    }
     InternalUpdate(rect, tempupdate);
 }
 
@@ -6692,6 +6750,12 @@ void tTJSNI_BaseLayer::CopySelf(iTVPBaseBitmap *dest, tjs_int destx,
     } else {
         if(uer.top <= r.top && uer.bottom >= r.bottom) {
             if(uer.left > r.left && uer.right < r.right) {
+                if(krkr::render_metrics::current) {
+                    const tTVPRect excluded(uer.left, r.top, uer.right,
+                                            r.bottom);
+                    krkr::render_metrics::RecordLayerExcluded(
+                        1, LayerRectArea(excluded));
+                }
                 // split into two
                 tTVPRect r2 = r;
                 r2.right = uer.left;
@@ -6700,10 +6764,18 @@ void tTJSNI_BaseLayer::CopySelf(iTVPBaseBitmap *dest, tjs_int destx,
                 r2.left = uer.right;
                 CopySelfForRect(dest, destx + (r2.left - r.left), desty, r2);
             } else if(r.left >= uer.left && r.right <= uer.right) {
+                if(krkr::render_metrics::current)
+                    krkr::render_metrics::RecordLayerExcluded(1,
+                                                              LayerRectArea(r));
                 ; // nothing to do
             } else if(r.right <= uer.left || r.left >= uer.right) {
                 CopySelfForRect(dest, destx, desty, r);
             } else if(r.right > uer.left && r.right <= uer.right) {
+                if(krkr::render_metrics::current) {
+                    const tTVPRect excluded(uer.left, r.top, r.right, r.bottom);
+                    krkr::render_metrics::RecordLayerExcluded(
+                        1, LayerRectArea(excluded));
+                }
                 tTVPRect r2 = r;
                 r2.right = uer.left;
                 CopySelfForRect(dest, destx, desty, r2);
@@ -7023,6 +7095,7 @@ void tTJSNI_BaseLayer::Draw(tTVPDrawable *target, const tTVPRect &r,
     tTVPRect rect = r;
     if(!TVPIntersectRect(&rect, rect, Rect))
         return; // no intersection
+    krkr::render_metrics::RecordLayerDraw(LayerRectArea(rect));
 
     CurrentDrawTarget = target;
 
@@ -7386,6 +7459,12 @@ void tTJSNI_BaseLayer::DrawCompleted(const tTVPRect &destrect,
 void tTJSNI_BaseLayer::InternalComplete2(tTVPComplexRect &updateregion,
                                          tTVPDrawable *drawable) {
     //--- querying phase
+    if(krkr::render_metrics::current) {
+        const LayerRegionStats completed =
+            MeasureLayerComplexRect(updateregion);
+        krkr::render_metrics::RecordLayerCompleted(completed.regions,
+                                                   completed.area);
+    }
 
     // search ltOpaque, not to draw region behind them.
     if(Manager)

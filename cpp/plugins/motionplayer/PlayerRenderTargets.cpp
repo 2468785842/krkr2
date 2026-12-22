@@ -3,6 +3,7 @@
 // Split from PlayerRender.cpp for maintainability.
 //
 #include "PlayerRenderInternal.h"
+#include "FrameDiagnostics.h"
 #include "Krkr2Profile.h"
 #include "PrivateMotionGLL.h"
 #include "RenderManager.h"
@@ -729,7 +730,12 @@ namespace motion {
             return false;
         }
 
-        buildRenderCommands(canvasWidth, canvasHeight);
+        using namespace krkr::frame_stats;
+        {
+            Timer timer(&Counters::slaCommands);
+            KRKR2_ZONE("motion.draw.sla.commands");
+            buildRenderCommands(canvasWidth, canvasHeight);
+        }
 
         iTJSDispatch2 *layerTreeOwner = resolveMainWindowOwnerObject();
         if(!layerTreeOwner) {
@@ -934,6 +940,7 @@ namespace motion {
             }
             auto &item = *itemPtr;
             ++debugItems;
+            Timer itemTimer(&Counters::slaItem);
 
             RenderClipRect clip;
             if(!computeAccurateSlaClip(item, static_cast<int>(canvasWidth),
@@ -955,6 +962,7 @@ namespace motion {
             }
 
             if(itemLayerResult.createdOrChanged) {
+                Timer copyTimer(&Counters::slaCopy);
                 tTJSVariant sourceObject =
                     _runtime->sourceCacheNative->loadRenderSourceByName(
                         detail::widen(item.sourceKey), item.srcRef,
@@ -1053,6 +1061,7 @@ namespace motion {
             if(item.surfaceMaskRefs.empty() || !item.hasOwnSource) {
                 continue;
             }
+            Timer maskTimer(&Counters::slaMask);
             const void *ownerKey = item.nativeLifetimeOwner != nullptr
                 ? static_cast<const void *>(item.nativeLifetimeOwner)
                 : static_cast<const void *>(_runtime.get());
@@ -1412,6 +1421,19 @@ namespace motion {
 
     bool Player::renderToSeparateLayerAdaptor(iTJSDispatch2 *slaObject) {
         KRKR2_ZONE("motion.draw.sla");
+        using namespace krkr::frame_stats;
+        Timer slaTimer(&Counters::sla);
+        struct SubmissionScope {
+            Counters *stats = current;
+            std::int64_t submit = stats ? stats->submit.ns : 0;
+            std::int64_t wait = stats ? stats->wait.ns : 0;
+            ~SubmissionScope() {
+                if(stats) {
+                    stats->slaSubmitNs += stats->submit.ns - submit;
+                    stats->slaWaitNs += stats->wait.ns - wait;
+                }
+            }
+        } submissions;
         if(!slaObject || !_runtime) {
             return false;
         }
@@ -1454,8 +1476,12 @@ namespace motion {
             return false;
         }
 
-        prepareRenderItems();
-        applyPreparedRenderItemTranslateOffsets();
+        {
+            Timer timer(&Counters::slaPrepare);
+            KRKR2_ZONE("motion.draw.sla.prepare");
+            prepareRenderItems();
+            applyPreparedRenderItemTranslateOffsets();
+        }
 
         // G8：带遮罩项的帧在本机没有模板能力时整帧走下面的精确路径（真实子图层
         // + 图层类型做遮罩）。这里按 D3D 路径同一套规则先分配一次模板 ref，并落
@@ -1479,6 +1505,8 @@ namespace motion {
                                   canvasWidth, canvasHeight)) {
                 return false;
             }
+            Timer timer(&Counters::slaUpdate);
+            KRKR2_ZONE("motion.draw.sla.update");
             updateAccurateSLAAfterDraw(targetLayerObject);
         } else if(!renderMotionFrameToTarget(renderTarget, canvasWidth,
                                              canvasHeight)) {

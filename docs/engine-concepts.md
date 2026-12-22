@@ -179,8 +179,9 @@ UTF-16LE 或旧编码，不要用只按 UTF-8 解码的脚本去改工程文件�
 - 渲染后端只有 SDL_GPU（`hardware`），由 `cpp/core/visual/backend/sdlgpu/SdlGpuRenderManager.cpp`
   注册；软件渲染管理器与 `--renderer` 选择已删除（`cpp/core/visual/render/RenderManager.cpp`
   只保留基类与注册表）。CPU 只做命令提交与资源供给，未接管算子显式拒绝；没有 OpenGL 渲染路径，
-  也没有 OpenGL 链接依赖。宿主呈现：macOS 固定 SDL_GPU swapchain；非 macOS 默认 SDL_Renderer
-  贴 GPU 合成帧（`KRKR2_GPU_PRESENT=1` 可选开 SDL_GPU，未验证）。
+  也没有 OpenGL 链接依赖。宿主呈现统一走 SDL_GPU swapchain（Windows/Linux/Android 为 Vulkan，
+  macOS 为 Metal）；窗口 `SDL_Renderer` 回退与 `KRKR2_GPU_PRESENT` 开关已删除，
+  Windows/Linux/Android 当前树尚未重新验收。
 - `Window` / `Layer` 不是 UI 控件库：没有标准按钮/布局/控件体系；提供图层、命中测试、
   焦点链与 attention 等原语，KAG 的 `MessageLayer`、`ButtonLayer` 在此基础上实现。
 

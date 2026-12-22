@@ -1576,6 +1576,7 @@ namespace motion::detail {
         }
 
         cache.valid = false;
+        cache.closureReady = false;
         cache.labels = ruleLabels;
         cache.hits.clear();
         auto rule = cache.labels.cbegin();
@@ -1631,6 +1632,11 @@ namespace motion::detail {
 
     void resetNodeTreeKeepRoot(PlayerRuntime &runtime) {
         ++runtime.evaluationGeneration.resource;
+        ++evaluationInputVersion(runtime.inputVersions,
+                                 EvaluationInputKind::Resource);
+        ++runtime.resultEpoch;
+        runtime.evaluationResultKind = EvaluationResultKind::Invalid;
+        runtime.resultFingerprintValid = false;
         ensureRootNode(runtime);
         auto &root = runtime.nodes.front();
         root.index = 0;
@@ -1641,6 +1647,7 @@ namespace motion::detail {
         }
         runtime.nodeLabelMap.clear();
         runtime.motionSubNodeIndices.clear();
+        runtime.parameterChildNodeIndices.clear();
         runtime.physicsAnchorCache.invalidate();
         runtime.renderItemNativeFieldLifetimeByNode.clear();
     }

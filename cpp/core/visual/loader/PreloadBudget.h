@@ -13,7 +13,7 @@ namespace krkr::preload {
         if(!requested)
             return capacity;
         if(requested > 0)
-            return std::min(capacity, Bytes(requested));
+            return (std::min)(capacity, Bytes(requested));
         const Bytes reserved = Bytes(0) - Bytes(requested);
         return reserved >= capacity ? 0 : capacity - reserved;
     }

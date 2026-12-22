@@ -3,9 +3,9 @@
 macOS 接入正式 SDL3 宿主，使用 TJS2、生产 Window/Layer、存储和内建插件。
 **渲染后端只有 GPU**（SDL_GPU `metal`）：合成与像素权威由 GPU 承担，CPU 镜像按需物化；未接管
 算子显式拒绝，GPU 不可用时启动报错退出 1。`--renderer` 与软件渲染管理器已删除。
-呈现固定走 SDL_GPU swapchain（没有 SDL_Renderer 回退；`KRKR2_GPU_PRESENT` 读取即忽略并提示，
+呈现固定走 SDL_GPU swapchain（没有 SDL_Renderer 回退与平台选择开关；
 `KRKR2_GPU_PRESENT_FORCE_FAIL=1` 可诊断注入呈现初始化失败 → stderr `GPU presentation unavailable` +
-退出 1），开关与拒绝语义见 [纹理呈现](render-presentation.md#sdl_gpu-呈现macos-固定开启)。
+退出 1），开关与拒绝语义见 [纹理呈现](render-presentation.md#sdl_gpu-呈现windowslinuxmacosandroid-统一)。
 当前本机验收架构为 Apple Silicon arm64，也是本轮唯一复跑平台。
 
 ## 构建和启动
@@ -48,9 +48,9 @@ FFmpeg overlay 在 macOS 禁止 XCB 自动探测，防止偶然链接 Homebrew �
 - 窗口、指针、键盘、文本提交、视口缩放和视频呈现复用 `sdl3/SdlHost.cpp`。
   GPU-only 下 GPU 承担像素权威，CPU 位图（`HybridTexture` 镜像/`CpuTexture2D`）仅按需物化；
   Cocoa 只改变最终呈现驱动。
-- GPU 呈现（macOS 固定开启）没有 `SDL_Renderer`，留边、窗口↔图层坐标换算、视频 YUV→RGBA 上传与
+- macOS 的 SDL_GPU 呈现没有 `SDL_Renderer`，留边、窗口↔图层坐标换算、视频 YUV→RGBA 上传与
   虚拟光标位图都由宿主自带实现；呈现初始化失败直接 error + stderr + exit 1（不回退 SDL_Renderer），
-  见[纹理呈现](render-presentation.md#sdl_gpu-呈现macos-固定开启)，引擎与宿主共用的唯一一台
+  见[纹理呈现](render-presentation.md#sdl_gpu-呈现windowslinuxmacosandroid-统一)，引擎与宿主共用的唯一一台
   SDL_GPUDevice 见[共享设备与多窗口](render-presentation.md#共享设备与多窗口)。
 
 ## 验证范围

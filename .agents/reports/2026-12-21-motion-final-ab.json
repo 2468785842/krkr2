@@ -1,0 +1,181 @@
+{
+  "date": "2026-12-21",
+  "source_commit": "d08ee3a685dfee687ad134ad57ff1ef71ed48c55",
+  "state": "dirty working tree",
+  "reference_commit": "d08ee3a685dfee687ad134ad57ff1ef71ed48c55",
+  "scope": "公开 PSB 单根多层固定姿态，每帧推进并绘制。相同二进制以 KRKR2_MOTION_SKIP_EVAL=0 重复两次，再与 1 比较。两轨每次 80 帧，状态及第 20、80 帧 BMP 一致。另采窗口交替五对，各轮预热只核对帧哈希与尺寸。",
+  "environment": {
+    "os": "Windows-10-10.0.19045-SP0",
+    "cpu": "Intel Core i5-9300H",
+    "compiler": "MSVC 14.44.35207 x64",
+    "cmake": "3.31.6",
+    "build": "Release, Tracy OFF, Vulkan",
+    "display_adapters": [
+      "NVIDIA GeForce GTX 1650 32.0.16.1062",
+      "Intel UHD Graphics 630 31.0.101.2141",
+      "GameViewer Virtual Display Adapter 15.6.5.199"
+    ]
+  },
+  "commands": [
+    "cmake --preset windows-release -DVCPKG_MANIFEST_INSTALL=OFF -DVCPKG_INSTALLED_DIR=<REPO_ROOT>/out/windows/debug/vcpkg_installed",
+    "cmake --build --preset windows-release --target krkr2 -j 6",
+    "python tools/trace/motion_ab.py --engine out/windows/release/bin/krkr2/krkr2.exe --track window --pairs 5 --per-frame --output-dir out/motion-ab/steady",
+    "python tools/trace/motion_ab.py --engine out/windows/release/bin/krkr2/krkr2.exe --track headless --output-dir out/motion-ab/headless-final",
+    "python tools/trace/motion_ab.py --engine out/windows/release/bin/krkr2/krkr2.exe --trace-inputs --output-dir out/motion-ab/inputs-final",
+    "python tools/trace/motion_ab.py --engine out/windows/release/bin/krkr2/krkr2.exe --trace-inputs --output-dir out/motion-ab/leaf-sync"
+  ],
+  "results": {
+    "release_exe_sha256": "86bcf4b43921519f8428ec79cf2ec24b60b49c2284ab5f24f04759550451f3d7",
+    "runner_sha256": "4281661c58596d64cb01da9da6ef3ec0dada6066cf00a1d4455ff974875beb10",
+    "tracked_diff_sha256": "0f2eef5eb1ac557572fb249eb84dc8ed800720f051a3886408c4179e10114ea3",
+    "psb_sha256": "a890e176f4f23fd9de2233972684e54dbdb1dfceb09a460292ebeed6b122c4b5",
+    "seed": 0,
+    "size": [
+      640,
+      480
+    ],
+    "warmup": 20,
+    "sample_frames": [
+      21,
+      80
+    ],
+    "window_and_headless": {
+      "name": "incremental",
+      "mode": "incremental",
+      "shots": {
+        "20": [
+          640,
+          480,
+          1498000800473305646,
+          "7eca9ad852801186c9e8e2e969bdeb7ab46943f3df81d8158be058aefd74789e"
+        ],
+        "80": [
+          640,
+          480,
+          1498000800473305646,
+          "7eca9ad852801186c9e8e2e969bdeb7ab46943f3df81d8158be058aefd74789e"
+        ]
+      },
+      "counters": {
+        "skip_candidates": 960,
+        "skip_layer_hits": 0,
+        "eval_final": 960,
+        "plan_hits": 60,
+        "skip_miss_no_final": 960
+      },
+      "state_sha256": "5fdee96d2082ca503d54e2b75548a4e6ee9b11f0e3c05cc8deb0fd738182b83d",
+      "records": 1280,
+      "dispatches": 0
+    },
+    "window_median_batch_ms": {
+      "full": 774.7218,
+      "incremental": 752.8327
+    },
+    "window_pairs": [
+      {
+        "name": "pair-1-full",
+        "batch_ms": 774.7218,
+        "median_ms": 12.72765,
+        "p95_ms": 15.5306
+      },
+      {
+        "name": "pair-1-incremental",
+        "batch_ms": 750.658,
+        "median_ms": 12.27665,
+        "p95_ms": 14.4152
+      },
+      {
+        "name": "pair-2-incremental",
+        "batch_ms": 860.0861,
+        "median_ms": 14.06245,
+        "p95_ms": 17.4087
+      },
+      {
+        "name": "pair-2-full",
+        "batch_ms": 797.2779,
+        "median_ms": 12.782399999999999,
+        "p95_ms": 16.7087
+      },
+      {
+        "name": "pair-3-full",
+        "batch_ms": 782.6221,
+        "median_ms": 12.842749999999999,
+        "p95_ms": 14.8296
+      },
+      {
+        "name": "pair-3-incremental",
+        "batch_ms": 752.8327,
+        "median_ms": 12.331949999999999,
+        "p95_ms": 14.7856
+      },
+      {
+        "name": "pair-4-incremental",
+        "batch_ms": 761.4692,
+        "median_ms": 12.37275,
+        "p95_ms": 15.1457
+      },
+      {
+        "name": "pair-4-full",
+        "batch_ms": 748.2508,
+        "median_ms": 12.2399,
+        "p95_ms": 14.885
+      },
+      {
+        "name": "pair-5-full",
+        "batch_ms": 758.8576,
+        "median_ms": 12.15905,
+        "p95_ms": 15.7994
+      },
+      {
+        "name": "pair-5-incremental",
+        "batch_ms": 729.942,
+        "median_ms": 12.05795,
+        "p95_ms": 13.4542
+      }
+    ],
+    "followup_headless_trace": {
+      "engine_sha256": "13874e1a46effd510e55c03ab38c675b3085171aecbf891bb335b4df013f5886",
+      "runner_sha256": "561cca86c42d6f5448d57d87bc8107556418cc0c3509f761ac09de329bda689e",
+      "tracked_diff_sha256": "2a3f398ec48a08fc0f0435a67ce5dd20a59791494514689a0c58b08d832214a5",
+      "inputs": {
+        "no_final": 960,
+        "final_invalidations": {
+          "advance.prelude": 780,
+          "advance.prepass": 180
+        },
+        "writes": {
+          "mode_only_1_to_0": 900,
+          "parameter_unattributed": 60
+        }
+      },
+      "records": 1280,
+      "state_sha256": "5fdee96d2082ca503d54e2b75548a4e6ee9b11f0e3c05cc8deb0fd738182b83d"
+    },
+    "leaf_sync_trace": {
+      "engine_sha256": "5488607c685b9b9813ce6cb293db31feec5f84f808a7069e8aa714e367324169",
+      "runner_sha256": "c4b23d69503d24959043edc302b493869f24c5109bc8c36370cc30c0a6c81e1d",
+      "tracked_diff_sha256": "0ce8f301ba987babaeff721301fe55a156d99daa24ddc45128814efb26c4fc10",
+      "inputs": {
+        "no_final": 960,
+        "leaf_misses": 660,
+        "leaf_fingerprint_matches": 0,
+        "leaf_local_comparable": 660,
+        "leaf_local_matches": 0,
+        "after_sync_comparable": 660,
+        "after_sync_full_matches": 0,
+        "after_sync_local_matches": 300,
+        "final_invalidations": {
+          "advance.prelude": 780,
+          "advance.prepass": 180
+        },
+        "writes": {
+          "mode_only_1_to_0": 900,
+          "parameter_unattributed": 60
+        }
+      },
+      "records": 1280,
+      "state_sha256": "5fdee96d2082ca503d54e2b75548a4e6ee9b11f0e3c05cc8deb0fd738182b83d"
+    }
+  },
+  "limits": "计时含本机 RPC 单帧往返和帧哈希，P95 为每轮 60 帧的最近秩。未确认 Vulkan 所选物理设备。无事件派发和跳过命中，样本区间重叠，不能据此推断加速。未测真实场景、其他平台、内存和 GPU 分项。状态含本地资源路径，摘要只用于本机复核。"
+}

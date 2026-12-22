@@ -1,6 +1,8 @@
 #include "GpuDiagnostics.h"
 #include "TVPPlatform.h"
 #include "SdlGpu.h"
+#include "SdlGpuMeshCompute.h"
+#include "MotionMesh.h"
 
 #include "GpuShaders.h"
 
@@ -134,16 +136,18 @@ namespace krkr::sdl::gpu {
                                          const SDL_GPUColorTargetInfo &target) {
             if(draws.pass) {
                 ++Transfers().passReuses;
+                krkr::render_metrics::RecordRenderPassReuse();
                 return draws.pass;
             }
             ++Transfers().passStarts;
             draws.pass =
-                frame_stats::BeginGPURenderPass(cmd, &target, 1, nullptr);
+                frame_stats::BeginGPURenderPass(cmd, &target, 1, nullptr, true);
             draws.target = target.texture;
             return draws.pass;
         }
 
-        bool FlushDraws() {
+        bool FlushDraws(krkr::render_metrics::FlushReason reason =
+                            krkr::render_metrics::FlushReason::Submit) {
             if(!draws.pending)
                 return true;
             auto *cmd = draws.pending;
@@ -153,9 +157,18 @@ namespace krkr::sdl::gpu {
             ++Transfers().batchSubmits;
             if(auto *stats = frame_stats::current)
                 ++stats->gpu.drawBatchSubmits;
-            const bool ok =
-                krkr::frame_stats::Measure(&krkr::frame_stats::Counters::submit,
-                                           SDL_SubmitGPUCommandBuffer, cmd);
+            const bool ok = krkr::render_metrics::MeasureSubmit(
+                krkr::render_metrics::SubmitReason::Draw,
+                [&] {
+                    return krkr::frame_stats::Measure(
+                        &krkr::frame_stats::Counters::submit,
+                        SDL_SubmitGPUCommandBuffer, cmd);
+                },
+                [&](krkr::render_metrics::Counters &metrics) {
+                    ++metrics.batches.flushes;
+                    ++metrics.batches
+                          .flushReasons[static_cast<unsigned>(reason)];
+                });
             for(size_t i = 0; i < draws.uploadCount; ++i) {
                 auto *texture = draws.uploads[i];
                 if(!texture)
@@ -178,7 +191,7 @@ namespace krkr::sdl::gpu {
                                           bool continueBlend = false) {
             if(!DrainPendingUploads(dev))
                 return nullptr;
-            if(draws.device != dev && !FlushDraws())
+            if(draws.device != dev && !FlushDraws(krkr::render_metrics::FlushReason::DeviceChange))
                 return nullptr;
             // 清屏、快照、原样拷贝和模板绘制都不传 loadTarget，必须先结束旧
             // pass。
@@ -196,12 +209,15 @@ namespace krkr::sdl::gpu {
         bool FinishDraw(SDL_GPUCommandBuffer *cmd) {
             if(!draws.depth) {
                 EndDrawPass();
-                return SubmitWithPendingUploads(cmd);
+                return SubmitWithPendingUploads(
+                    cmd, krkr::render_metrics::SubmitReason::Draw);
             }
             draws.pending = cmd;
             ++Transfers().batchDraws;
+            krkr::render_metrics::RecordBatchDraw();
             // 限制单个命令缓冲持有的资源和 uniform 数据量。
-            return ++draws.count < MaxBatchDraws || FlushDraws();
+            return ++draws.count < MaxBatchDraws ||
+                FlushDraws(krkr::render_metrics::FlushReason::BatchFull);
         }
 
         void AbortDraw(SDL_GPUCommandBuffer *cmd) {
@@ -211,7 +227,7 @@ namespace krkr::sdl::gpu {
             }
             // 本次失败前最多编码了暂存快照，不能取消之前已完成的绘制。
             draws.pending = cmd;
-            FlushDraws();
+            FlushDraws(krkr::render_metrics::FlushReason::Abort);
         }
 
         // 着色器由构建期的 gen_shaders.py 生成：SPIR-V 给 Vulkan/Android，
@@ -393,7 +409,7 @@ namespace krkr::sdl::gpu {
     DrawBatchScope::DrawBatchScope() { ++draws.depth; }
     DrawBatchScope::~DrawBatchScope() {
         if(!--draws.depth)
-            FlushDraws();
+            FlushDraws(krkr::render_metrics::FlushReason::ScopeExit);
     }
 
     void Device::ReleaseOperatorResources(SDL_GPUDevice *dev) {
@@ -524,7 +540,7 @@ namespace krkr::sdl::gpu {
     Device::~Device() { Reset(); }
 
     void Device::Reset() {
-        FlushDraws();
+        FlushDraws(krkr::render_metrics::FlushReason::Reset);
         // 常驻查表纹理与快照池都属于这个设备，必须在销毁设备前释放。
         // 快照池尤其容易漏：它只是混合路径内部的暂存纹理，`Owner` 又是同一个
         // Device 对象，所以 Create→Reset→Create 之后旧纹理句柄看起来"还在"，
@@ -593,8 +609,13 @@ namespace krkr::sdl::gpu {
             auto *dev = static_cast<SDL_GPUDevice *>(device);
             // 缓存的呈现资源可能还被在途命令缓冲引用：必须等 GPU 空闲再释放，
             // 否则 Metal/Vulkan 会读到已销毁的 pipeline/sampler。
-            krkr::frame_stats::Measure(&krkr::frame_stats::Counters::wait,
-                                       SDL_WaitForGPUIdle, dev);
+            krkr::render_metrics::MeasureIdleWait([&] {
+                return krkr::frame_stats::Measure(
+                    &krkr::frame_stats::Counters::wait, SDL_WaitForGPUIdle,
+                    dev);
+            });
+            if(meshCompute)
+                ReleaseMeshCompute(meshCompute);
             if(blurScratch)
                 SDL_ReleaseGPUTexture(
                     dev, static_cast<SDL_GPUTexture *>(blurScratch));
@@ -708,6 +729,19 @@ namespace krkr::sdl::gpu {
                 std::string("SDL_CreateGPUDevice failed: ") + SDL_GetError();
             return false;
         }
+        if(krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_MESH", true)) {
+            const auto properties = SDL_GetGPUDeviceProperties(
+                static_cast<SDL_GPUDevice *>(device));
+            krkr::mesh::activeDevices.fetch_add(1, std::memory_order_relaxed);
+            SDL_SetPointerPropertyWithCleanup(
+                properties, "krkr.mesh.active", device,
+                [](void *, void *) {
+                    krkr::mesh::activeDevices.fetch_sub(
+                        1, std::memory_order_relaxed);
+                },
+                nullptr);
+            SDL_SetBooleanProperty(properties, "krkr.mesh.compute", true);
+        }
         return true;
     }
 
@@ -727,8 +761,8 @@ namespace krkr::sdl::gpu {
     // ---------------------------------------------------------------------
     // 共享设备：引擎合成与窗口呈现共用一个 SDL_GPUDevice。
     // 跨设备采样是 SDL 的未定义行为（Metal 上能跑只是"恰好同一个
-    // MTLDevice"），而 macOS 上 renderer=hardware 的默认呈现就是 GPU
-    // swapchain，因此设备必须共享而不是各建一个。
+    // MTLDevice"），而所有平台的窗口呈现都用 GPU swapchain，因此设备必须
+    // 共享而不是各建一个。
     // ---------------------------------------------------------------------
     namespace {
         struct SharedDeviceHolder {
@@ -767,8 +801,18 @@ namespace krkr::sdl::gpu {
             return shared.device;
         if(shared.creationFailed)
             return nullptr;
+        // The Vulkan backend loads its loader through the video subsystem.
+        // Headless/unit callers can reach MotionPlayer compute before any
+        // window initializes video, so pin the subsystem before creating the
+        // device instead of only after it succeeds.
+        if(!shared.videoPinned && SDL_InitSubSystem(SDL_INIT_VIDEO))
+            shared.videoPinned = true;
         if(!shared.device->Create()) {
             shared.creationFailed = true;
+            if(shared.videoPinned) {
+                shared.videoPinned = false;
+                SDL_QuitSubSystem(SDL_INIT_VIDEO);
+            }
             return nullptr;
         }
         // SDL_GPU 设备依赖 VIDEO 子系统：当外部（测试夹具、窗口宿主）把
@@ -777,9 +821,6 @@ namespace krkr::sdl::gpu {
         // 指向已卸载的库（下一次 vk* 调用即访问违例，表现为单进程多用例的
         // 顺序依赖崩溃）。设备存活期间由本模块持有一个 VIDEO 引用，
         // ResetSharedDevice() 销毁设备后再释放。
-        if(!shared.videoPinned && SDL_InitSubSystem(SDL_INIT_VIDEO)) {
-            shared.videoPinned = true;
-        }
         krkr::launch::CaptureLogGpu(
             static_cast<SDL_GPUDevice *>(shared.device->Handle()));
         ++shared.createCount;
@@ -799,6 +840,12 @@ namespace krkr::sdl::gpu {
                      static_cast<const void *>(shared.device->Handle()),
                      shared.createCount);
         return shared.device;
+    }
+
+    Device *CurrentSharedDevice() {
+        auto &shared = Shared();
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        return shared.device->Valid() ? shared.device : nullptr;
     }
 
     int SharedDeviceCreateCount() {
@@ -954,9 +1001,13 @@ namespace krkr::sdl::gpu {
         if(auto *stats = frame_stats::current)
             stats->gpu.readbackBytes += bufInfo.size;
         SDL_DownloadFromGPUTexture(copy, &region, &dst);
+        krkr::render_metrics::RecordDownload(
+            krkr::render_metrics::TransferKind::Texture,
+            static_cast<std::uint64_t>(bytesPerRow) * height);
         SDL_EndGPUCopyPass(copy);
 
-        SDL_GPUFence *fence = SubmitAndAcquireFenceWithPendingUploads(cmd);
+        SDL_GPUFence *fence = SubmitAndAcquireFenceWithPendingUploads(
+            cmd, krkr::render_metrics::SubmitReason::SelfTest);
         if(!fence) {
             lastError = std::string("SDL_SubmitGPUCommandBuffer failed: ") +
                 SDL_GetError();
@@ -966,8 +1017,12 @@ namespace krkr::sdl::gpu {
             return false;
         }
         ++Transfers().fenceWaits;
-        krkr::frame_stats::Measure(&krkr::frame_stats::Counters::readbackWait,
-                                   SDL_WaitForGPUFences, dev, true, &fence, 1);
+        krkr::render_metrics::MeasureFenceWait(
+            krkr::render_metrics::FenceReason::SelfTest, [&] {
+                return krkr::frame_stats::Measure(
+                    &krkr::frame_stats::Counters::readbackWait, SDL_WaitForGPUFences,
+                    dev, true, &fence, 1);
+            });
         SDL_ReleaseGPUFence(dev, fence);
 
         bool ok = false;
@@ -1320,8 +1375,11 @@ namespace krkr::sdl::gpu {
         if(auto *stats = frame_stats::current)
             stats->gpu.uploadBytes += total;
         SDL_UploadToGPUTexture(copy, &src, &dst, false);
+        krkr::render_metrics::RecordUpload(
+            krkr::render_metrics::TransferKind::Texture, total);
         SDL_EndGPUCopyPass(copy);
-        if(!SubmitWithPendingUploads(cmd))
+        if(!SubmitWithPendingUploads(
+               cmd, krkr::render_metrics::SubmitReason::Upload))
             return false;
         GpuValid = true;
         if(software)
@@ -1456,16 +1514,23 @@ namespace krkr::sdl::gpu {
             if(auto *stats = frame_stats::current)
                 stats->gpu.readbackBytes += src.w * bpp * src.h;
             SDL_DownloadFromGPUTexture(copy, &src, &dst);
+            krkr::render_metrics::RecordDownload(
+                krkr::render_metrics::TransferKind::Texture,
+                static_cast<std::uint64_t>(src.w) * src.h * bpp);
         }
         SDL_EndGPUCopyPass(copy);
 
-        SDL_GPUFence *fence = SubmitAndAcquireFenceWithPendingUploads(cmd);
+        SDL_GPUFence *fence = SubmitAndAcquireFenceWithPendingUploads(
+            cmd, krkr::render_metrics::SubmitReason::Readback);
         bool ok = false;
         if(fence) {
             ++Transfers().fenceWaits;
-            const bool ready = krkr::frame_stats::Measure(
-                &krkr::frame_stats::Counters::readbackWait,
-                SDL_WaitForGPUFences, dev, true, &fence, 1);
+            const bool ready = krkr::render_metrics::MeasureFenceWait(
+                krkr::render_metrics::FenceReason::Readback, [&] {
+                    return krkr::frame_stats::Measure(
+                        &krkr::frame_stats::Counters::readbackWait,
+                        SDL_WaitForGPUFences, dev, true, &fence, 1);
+                });
             SDL_ReleaseGPUFence(dev, fence);
             void *mapped = ready
                 ? SDL_MapGPUTransferBuffer(dev, readback, false)
@@ -1534,15 +1599,22 @@ namespace krkr::sdl::gpu {
         if(auto *stats = frame_stats::current)
             stats->gpu.readbackBytes += bi.size;
         SDL_DownloadFromGPUTexture(copy, &src, &dst);
+        krkr::render_metrics::RecordDownload(
+            krkr::render_metrics::TransferKind::Texture,
+            static_cast<std::uint64_t>(Width) * Height * BytesPerPixel());
         SDL_EndGPUCopyPass(copy);
 
-        SDL_GPUFence *fence = SubmitAndAcquireFenceWithPendingUploads(cmd);
+        SDL_GPUFence *fence = SubmitAndAcquireFenceWithPendingUploads(
+            cmd, krkr::render_metrics::SubmitReason::Readback);
         bool ok = false;
         if(fence) {
             ++Transfers().fenceWaits;
-            krkr::frame_stats::Measure(
-                &krkr::frame_stats::Counters::readbackWait,
-                SDL_WaitForGPUFences, dev, true, &fence, 1);
+            krkr::render_metrics::MeasureFenceWait(
+                krkr::render_metrics::FenceReason::Readback, [&] {
+                    return krkr::frame_stats::Measure(
+                        &krkr::frame_stats::Counters::readbackWait,
+                        SDL_WaitForGPUFences, dev, true, &fence, 1);
+                });
             SDL_ReleaseGPUFence(dev, fence);
             void *mapped = SDL_MapGPUTransferBuffer(dev, readback, false);
             if(mapped) {
@@ -1699,15 +1771,22 @@ namespace krkr::sdl::gpu {
         if(auto *stats = frame_stats::current)
             stats->gpu.readbackBytes += bufInfo.size;
         SDL_DownloadFromGPUTexture(copy, &region, &dst);
+        krkr::render_metrics::RecordDownload(
+            krkr::render_metrics::TransferKind::Texture,
+            static_cast<std::uint64_t>(bytesPerRow) * height);
         SDL_EndGPUCopyPass(copy);
 
-        SDL_GPUFence *fence = SubmitAndAcquireFenceWithPendingUploads(cmd);
+        SDL_GPUFence *fence = SubmitAndAcquireFenceWithPendingUploads(
+            cmd, krkr::render_metrics::SubmitReason::Readback);
         bool ok = false;
         if(fence) {
             ++Transfers().fenceWaits;
-            krkr::frame_stats::Measure(
-                &krkr::frame_stats::Counters::readbackWait,
-                SDL_WaitForGPUFences, dev, true, &fence, 1);
+            krkr::render_metrics::MeasureFenceWait(
+                krkr::render_metrics::FenceReason::SelfTest, [&] {
+                    return krkr::frame_stats::Measure(
+                        &krkr::frame_stats::Counters::readbackWait,
+                        SDL_WaitForGPUFences, dev, true, &fence, 1);
+                });
             SDL_ReleaseGPUFence(dev, fence);
             void *mapped = SDL_MapGPUTransferBuffer(dev, readback, false);
             if(mapped) {
@@ -1786,6 +1865,10 @@ namespace krkr::sdl::gpu {
             stats->gpu.copyBytes += static_cast<unsigned long long>(w) * h *
                 (src.GetFormat() == TVPTextureFormat::Gray ? 1 : 4);
         SDL_CopyGPUTextureToTexture(pass, &from, &to, w, h, 1, false);
+        krkr::render_metrics::RecordTextureCopy(
+            w > 0 && h > 0 ? static_cast<std::uint64_t>(w) * h *
+                    (src.GetFormat() == TVPTextureFormat::Gray ? 1 : 4)
+                           : 0);
         SDL_EndGPUCopyPass(pass);
     }
 
@@ -1904,7 +1987,8 @@ namespace krkr::sdl::gpu {
             frame_stats::DrawGPUPrimitives(pass, 3, 1, 0, 0);
             SDL_EndGPURenderPass(pass);
 
-            const bool submitted = SubmitWithPendingUploads(cmd);
+            const bool submitted = SubmitWithPendingUploads(
+                cmd, krkr::render_metrics::SubmitReason::Draw);
             if(!submitted)
                 lastError =
                     std::string("blit submit failed: ") + SDL_GetError();
@@ -2315,7 +2399,7 @@ namespace krkr::sdl::gpu {
     // 显式刷新也覆盖已经编码进绘制批次的上传。
     void FlushPendingUploads() {
         if(draws.uploadCount)
-            FlushDraws();
+            FlushDraws(krkr::render_metrics::FlushReason::PendingUpload);
         DrainPendingUploads(nullptr);
     }
     // 同设备的绘制批次可按原顺序插入上传。复制前须结束颜色 pass。
@@ -2330,7 +2414,7 @@ namespace krkr::sdl::gpu {
         if(append)
             EndDrawPass();
         else
-            FlushDraws();
+            FlushDraws(krkr::render_metrics::FlushReason::PendingUpload);
         const Uint32 totalBytes = static_cast<Uint32>(batch.staging.size());
         if(!dev || totalBytes == 0) {
             batch.items.clear();
@@ -2366,6 +2450,7 @@ namespace krkr::sdl::gpu {
                 ok = false;
             } else {
                 SDL_GPUCopyPass *copy = frame_stats::BeginGPUCopyPass(cmd);
+                auto *renderMetrics = krkr::render_metrics::current;
                 for(const auto &item : batch.items) {
                     SDL_GPUTextureTransferInfo src{};
                     src.transfer_buffer = staging;
@@ -2383,15 +2468,25 @@ namespace krkr::sdl::gpu {
                     if(auto *stats = frame_stats::current)
                         stats->gpu.uploadBytes += item.rowBytes * item.rows;
                     SDL_UploadToGPUTexture(copy, &src, &dst, false);
+                    if(renderMetrics) {
+                        krkr::render_metrics::AddUpload(
+                            *renderMetrics,
+                            krkr::render_metrics::TransferKind::Texture,
+                            static_cast<std::uint64_t>(item.rowBytes) *
+                                item.rows);
+                    }
                 }
                 SDL_EndGPUCopyPass(copy);
                 if(!append) {
                     // 原始提交：走包装会递归回本函数。
                     if(auto *stats = frame_stats::current)
                         ++stats->gpu.uploadBatchSubmits;
-                    ok = krkr::frame_stats::Measure(
-                             &krkr::frame_stats::Counters::submit,
-                             SDL_SubmitGPUCommandBuffer, cmd) != 0;
+                    ok = krkr::render_metrics::MeasureSubmit(
+                        krkr::render_metrics::SubmitReason::Upload, [&] {
+                            return krkr::frame_stats::Measure(
+                                       &krkr::frame_stats::Counters::submit,
+                                       SDL_SubmitGPUCommandBuffer, cmd) != 0;
+                        });
                 }
             }
         }
@@ -2422,28 +2517,34 @@ namespace krkr::sdl::gpu {
         return ok;
     }
 
-    bool SubmitWithPendingUploads(SDL_GPUCommandBuffer *cmd) {
+    bool SubmitWithPendingUploads(SDL_GPUCommandBuffer *cmd,
+                                  render_metrics::SubmitReason reason) {
         FlushPendingUploads();
         // 呈现命令可能已经获取交换链图像，必须提交，不能取消。
-        FlushDraws();
+        FlushDraws(render_metrics::FlushReason::Submit);
         if(!cmd)
             return false;
-        return krkr::frame_stats::Measure(&krkr::frame_stats::Counters::submit,
-                                          SDL_SubmitGPUCommandBuffer, cmd);
+        return krkr::render_metrics::MeasureSubmit(reason, [&] {
+            return krkr::frame_stats::Measure(
+                &krkr::frame_stats::Counters::submit,
+                SDL_SubmitGPUCommandBuffer, cmd);
+        });
     }
 
-    SDL_GPUFence *
-    SubmitAndAcquireFenceWithPendingUploads(SDL_GPUCommandBuffer *cmd) {
+    SDL_GPUFence *SubmitAndAcquireFenceWithPendingUploads(
+        SDL_GPUCommandBuffer *cmd, render_metrics::SubmitReason reason) {
         FlushPendingUploads();
         // 呈现命令可能已经获取交换链图像，必须提交，不能取消。
-        FlushDraws();
+        FlushDraws(render_metrics::FlushReason::Submit);
         if(!cmd)
             return nullptr;
         if(auto *stats = frame_stats::current)
             ++stats->gpu.fenceSubmits;
-        return krkr::frame_stats::Measure(
-            &krkr::frame_stats::Counters::submit,
-            SDL_SubmitGPUCommandBufferAndAcquireFence, cmd);
+        return krkr::render_metrics::MeasureSubmit(reason, [&] {
+            return krkr::frame_stats::Measure(
+                &krkr::frame_stats::Counters::submit,
+                SDL_SubmitGPUCommandBufferAndAcquireFence, cmd);
+        });
     }
 
     TransferStats SnapshotTransferStats() {
@@ -3680,7 +3781,8 @@ namespace krkr::sdl::gpu {
 
         bool submitted = true;
         if(ownCommand) {
-            submitted = SubmitWithPendingUploads(cmd);
+            submitted = SubmitWithPendingUploads(
+                cmd, krkr::render_metrics::SubmitReason::Draw);
             if(!submitted)
                 lastError =
                     std::string("blend2 submit failed: ") + SDL_GetError();
@@ -3751,6 +3853,9 @@ namespace krkr::sdl::gpu {
                     stats->gpu.copyBytes += static_cast<unsigned long long>(w) *
                         h * (src.GetFormat() == TVPTextureFormat::Gray ? 1 : 4);
                 SDL_CopyGPUTextureToTexture(pass, &from, &to, w, h, 1, false);
+                krkr::render_metrics::RecordTextureCopy(
+                    static_cast<std::uint64_t>(w) * h *
+                    (src.GetFormat() == TVPTextureFormat::Gray ? 1 : 4));
                 // 同一通道内继续复制源图集，避免每批再开一个复制通道。
                 if(continueCopy)
                     *continueCopy = pass;
@@ -3764,6 +3869,9 @@ namespace krkr::sdl::gpu {
                     return nullptr;
                 }
             }
+            krkr::render_metrics::RecordSnapshot(
+                static_cast<std::uint64_t>(w) * h *
+                (src.GetFormat() == TVPTextureFormat::Gray ? 1 : 4));
             if(krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_STATS", false)) {
                 UploadStats &stats = Stats();
                 ++stats.snapshots;
@@ -4558,8 +4666,12 @@ namespace krkr::sdl::gpu {
             if(auto *stats = frame_stats::current)
                 stats->gpu.uploadBytes += bi.size;
             SDL_UploadToGPUTexture(copy, &source, &region, false);
+            krkr::render_metrics::RecordUpload(
+                krkr::render_metrics::TransferKind::Texture,
+                static_cast<std::uint64_t>(table.size()) * sizeof(float));
             SDL_EndGPUCopyPass(copy);
-            const bool ok = SubmitWithPendingUploads(cmd);
+            const bool ok = SubmitWithPendingUploads(
+                cmd, krkr::render_metrics::SubmitReason::Upload);
             SDL_ReleaseGPUTransferBuffer(dev, buffer);
             if(!ok) {
                 lastError =
@@ -4755,8 +4867,12 @@ namespace krkr::sdl::gpu {
             if(auto *stats = frame_stats::current)
                 stats->gpu.uploadBytes += bi.size;
             SDL_UploadToGPUTexture(copy, &source, &region, false);
+            krkr::render_metrics::RecordUpload(
+                krkr::render_metrics::TransferKind::Texture,
+                static_cast<std::uint64_t>(table.size()) * sizeof(float));
             SDL_EndGPUCopyPass(copy);
-            const bool ok = SubmitWithPendingUploads(cmd);
+            const bool ok = SubmitWithPendingUploads(
+                cmd, krkr::render_metrics::SubmitReason::Upload);
             SDL_ReleaseGPUTransferBuffer(dev, buffer);
             if(!ok) {
                 lastError =
@@ -4971,7 +5087,8 @@ namespace krkr::sdl::gpu {
         frame_stats::DrawGPUPrimitives(pass, 3, 1, 0, 0);
         SDL_EndGPURenderPass(pass);
 
-        const bool submitted = SubmitWithPendingUploads(cmd);
+        const bool submitted = SubmitWithPendingUploads(
+            cmd, krkr::render_metrics::SubmitReason::Draw);
         if(!submitted)
             lastError = std::string("resize submit failed: ") + SDL_GetError();
         if(submitted)
@@ -5055,7 +5172,8 @@ namespace krkr::sdl::gpu {
                 SDL_ReleaseGPUBuffer(
                     dev, static_cast<SDL_GPUBuffer *>(warpVertices));
             SDL_GPUBufferCreateInfo bi{};
-            bi.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+            bi.usage = SDL_GPU_BUFFERUSAGE_VERTEX |
+                SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
             bi.size = static_cast<Uint32>(kVertexBytes);
             warpVertices = SDL_CreateGPUBuffer(dev, &bi);
             warpVertexBytes = warpVertices ? kVertexBytes : 0;
@@ -5206,8 +5324,7 @@ namespace krkr::sdl::gpu {
             warpSampler = SDL_CreateGPUSampler(dev, &si);
         }
         auto *sampler = warpSampler;
-        auto *cmd =
-            sampler ? frame_stats::AcquireGPUCommandBuffer(dev) : nullptr;
+        auto *cmd = sampler ? AcquireDraw(dev) : nullptr;
         if(!cmd) {
             lastError = "warp command buffer failed";
             return false;
@@ -5216,7 +5333,7 @@ namespace krkr::sdl::gpu {
         void *mapped = SDL_MapGPUTransferBuffer(
             dev, static_cast<SDL_GPUTransferBuffer *>(warpUpload), true);
         if(!mapped) {
-            SDL_CancelGPUCommandBuffer(cmd);
+            AbortDraw(cmd);
             lastError = "warp map failed";
             return false;
         }
@@ -5234,6 +5351,9 @@ namespace krkr::sdl::gpu {
         if(auto *stats = frame_stats::current)
             stats->gpu.vertexBytes += to.size;
         SDL_UploadToGPUBuffer(copy, &from, &to, true);
+        krkr::render_metrics::RecordUpload(
+            krkr::render_metrics::TransferKind::Vertex,
+            static_cast<std::uint64_t>(kVertexBytes));
         SDL_EndGPUCopyPass(copy);
 
         // 顶点槽：目标像素尺寸（窗口坐标 → NDC）。片元槽：采样边界 + clip
@@ -5294,7 +5414,7 @@ namespace krkr::sdl::gpu {
         frame_stats::DrawGPUPrimitives(pass, 6, 1, 0, 0);
         SDL_EndGPURenderPass(pass);
 
-        const bool submitted = SubmitWithPendingUploads(cmd);
+        const bool submitted = FinishDraw(cmd);
         if(!submitted)
             lastError = std::string("warp submit failed: ") + SDL_GetError();
         if(submitted)
@@ -5393,6 +5513,7 @@ namespace krkr::sdl::gpu {
         }
         if(hitEntry) {
             ++Transfers().meshCacheHits;
+            krkr::render_metrics::RecordMeshHit();
             hitEntry->lastUsed = ++meshGeometryClock;
         }
 
@@ -5530,46 +5651,9 @@ namespace krkr::sdl::gpu {
         }
 
         const bool promote = hitEntry != nullptr;
-        if(!promote)
+        if(!promote) {
             ++Transfers().meshCacheMisses;
-        std::vector<float> vertices;
-        vertices.reserve(vertexCount * 5u);
-        const double srcLeft = static_cast<double>(srcRect.left);
-        const double srcTop = static_cast<double>(srcRect.top);
-        const double srcWidth =
-            static_cast<double>(srcRect.right - srcRect.left);
-        const double srcHeight =
-            static_cast<double>(srcRect.bottom - srcRect.top);
-        auto point = [&](int gx, int gy) {
-            return points[static_cast<size_t>(gy) * divX +
-                          static_cast<size_t>(gx)];
-        };
-        auto sourceCoord = [&](int gx, int gy) {
-            return std::pair<float, float>{
-                static_cast<float>(srcLeft +
-                                   srcWidth * static_cast<double>(gx) / cellsX),
-                static_cast<float>(srcTop +
-                                   srcHeight * static_cast<double>(gy) / cellsY)
-            };
-        };
-        auto pushVertex = [&](int gx, int gy) {
-            const auto p = point(gx, gy);
-            const auto uv = sourceCoord(gx, gy);
-            vertices.push_back(static_cast<float>(p.x));
-            vertices.push_back(static_cast<float>(p.y));
-            vertices.push_back(uv.first);
-            vertices.push_back(uv.second);
-            vertices.push_back(1.0f);
-        };
-        for(int gy = 0; gy < cellsY; ++gy) {
-            for(int gx = 0; gx < cellsX; ++gx) {
-                pushVertex(gx, gy);
-                pushVertex(gx + 1, gy);
-                pushVertex(gx, gy + 1);
-                pushVertex(gx + 1, gy);
-                pushVertex(gx + 1, gy + 1);
-                pushVertex(gx, gy + 1);
-            }
+            krkr::render_metrics::RecordMeshMiss();
         }
         SDL_GPUBuffer *dedicated = nullptr;
         uint32_t dedicatedBytes = 0;
@@ -5593,7 +5677,8 @@ namespace krkr::sdl::gpu {
                 meshFreeBuffers.erase(best);
             } else {
                 SDL_GPUBufferCreateInfo bi{};
-                bi.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+                bi.usage = SDL_GPU_BUFFERUSAGE_VERTEX |
+                    SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
                 bi.size = static_cast<Uint32>(vertexBytes);
                 dedicated = SDL_CreateGPUBuffer(dev, &bi);
                 if(!dedicated) {
@@ -5608,7 +5693,8 @@ namespace krkr::sdl::gpu {
                 SDL_ReleaseGPUBuffer(
                     dev, static_cast<SDL_GPUBuffer *>(warpVertices));
             SDL_GPUBufferCreateInfo bi{};
-            bi.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+            bi.usage = SDL_GPU_BUFFERUSAGE_VERTEX |
+                SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
             bi.size = static_cast<Uint32>(vertexBytes);
             warpVertices = SDL_CreateGPUBuffer(dev, &bi);
             warpVertexBytes =
@@ -5633,52 +5719,104 @@ namespace krkr::sdl::gpu {
             }
             dedicated = nullptr;
         };
-        if(!warpUpload || warpUploadBytes < vertexBytes) {
-            if(warpUpload)
-                SDL_ReleaseGPUTransferBuffer(
-                    dev, static_cast<SDL_GPUTransferBuffer *>(warpUpload));
-            SDL_GPUTransferBufferCreateInfo ti{};
-            ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-            ti.size = static_cast<Uint32>(vertexBytes);
-            warpUpload = SDL_CreateGPUTransferBuffer(dev, &ti);
-            warpUploadBytes =
-                warpUpload ? static_cast<uint32_t>(vertexBytes) : 0;
-            if(!warpUpload) {
-                abandonDedicated();
-                lastError = std::string("mesh transfer buffer failed: ") +
-                    SDL_GetError();
-                return false;
-            }
-        }
-        SDL_GPUCommandBuffer *cmd = frame_stats::AcquireGPUCommandBuffer(dev);
+        // 专用缓冲必须提交成功后才能写入缓存。动态网格和普通变形一样，
+        // 在批次内按顺序上传和绘制，上传时轮换共享缓冲。
+        auto *cmd = promote ? frame_stats::AcquireGPUCommandBuffer(dev)
+                            : AcquireDraw(dev);
         if(!cmd) {
             abandonDedicated();
             lastError = "mesh command buffer failed";
             return false;
         }
-        void *mapped = SDL_MapGPUTransferBuffer(
-            dev, static_cast<SDL_GPUTransferBuffer *>(warpUpload), true);
-        if(!mapped) {
-            SDL_CancelGPUCommandBuffer(cmd);
-            abandonDedicated();
-            lastError = "mesh map failed";
-            return false;
+        bool generated = ProduceMesh(meshCompute, dev, cmd, buffer,
+                                     static_cast<Uint32>(vertexBytes), !promote,
+                                     points, divX, divY, srcRect);
+        if(!generated) {
+            std::vector<float> vertices;
+            vertices.reserve(vertexCount * 5u);
+            const double srcLeft = static_cast<double>(srcRect.left);
+            const double srcTop = static_cast<double>(srcRect.top);
+            const double srcWidth =
+                static_cast<double>(srcRect.right - srcRect.left);
+            const double srcHeight =
+                static_cast<double>(srcRect.bottom - srcRect.top);
+            auto point = [&](int gx, int gy) {
+                return points[static_cast<size_t>(gy) * divX +
+                              static_cast<size_t>(gx)];
+            };
+            auto sourceCoord = [&](int gx, int gy) {
+                return std::pair<float, float>{
+                    static_cast<float>(
+                        srcLeft + srcWidth * static_cast<double>(gx) / cellsX),
+                    static_cast<float>(
+                        srcTop + srcHeight * static_cast<double>(gy) / cellsY)
+                };
+            };
+            auto pushVertex = [&](int gx, int gy) {
+                const auto p = point(gx, gy);
+                const auto uv = sourceCoord(gx, gy);
+                vertices.push_back(static_cast<float>(p.x));
+                vertices.push_back(static_cast<float>(p.y));
+                vertices.push_back(uv.first);
+                vertices.push_back(uv.second);
+                vertices.push_back(1.0f);
+            };
+            for(int gy = 0; gy < cellsY; ++gy) {
+                for(int gx = 0; gx < cellsX; ++gx) {
+                    pushVertex(gx, gy);
+                    pushVertex(gx + 1, gy);
+                    pushVertex(gx, gy + 1);
+                    pushVertex(gx + 1, gy);
+                    pushVertex(gx + 1, gy + 1);
+                    pushVertex(gx, gy + 1);
+                }
+            }
+            if(!warpUpload || warpUploadBytes < vertexBytes) {
+                if(warpUpload)
+                    SDL_ReleaseGPUTransferBuffer(
+                        dev, static_cast<SDL_GPUTransferBuffer *>(warpUpload));
+                SDL_GPUTransferBufferCreateInfo ti{};
+                ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+                ti.size = static_cast<Uint32>(vertexBytes);
+                warpUpload = SDL_CreateGPUTransferBuffer(dev, &ti);
+                warpUploadBytes =
+                    warpUpload ? static_cast<uint32_t>(vertexBytes) : 0;
+                if(!warpUpload) {
+                    AbortDraw(cmd);
+                    abandonDedicated();
+                    lastError = std::string("mesh transfer buffer failed: ") +
+                        SDL_GetError();
+                    return false;
+                }
+            }
+            void *mapped = SDL_MapGPUTransferBuffer(
+                dev, static_cast<SDL_GPUTransferBuffer *>(warpUpload), true);
+            if(!mapped) {
+                AbortDraw(cmd);
+                abandonDedicated();
+                lastError = "mesh map failed";
+                return false;
+            }
+            std::memcpy(mapped, vertices.data(), vertexBytes);
+            SDL_UnmapGPUTransferBuffer(
+                dev, static_cast<SDL_GPUTransferBuffer *>(warpUpload));
+            SDL_GPUTransferBufferLocation from{};
+            from.transfer_buffer =
+                static_cast<SDL_GPUTransferBuffer *>(warpUpload);
+            from.offset = 0;
+            SDL_GPUBufferRegion to{};
+            to.buffer = buffer;
+            to.offset = 0;
+            to.size = static_cast<Uint32>(vertexBytes);
+            SDL_GPUCopyPass *copy = frame_stats::BeginGPUCopyPass(cmd);
+            if(auto *stats = frame_stats::current)
+                stats->gpu.vertexBytes += to.size;
+            SDL_UploadToGPUBuffer(copy, &from, &to, !promote);
+            krkr::render_metrics::RecordUpload(
+                krkr::render_metrics::TransferKind::Vertex,
+                static_cast<std::uint64_t>(vertexBytes));
+            SDL_EndGPUCopyPass(copy);
         }
-        std::memcpy(mapped, vertices.data(), vertexBytes);
-        SDL_UnmapGPUTransferBuffer(
-            dev, static_cast<SDL_GPUTransferBuffer *>(warpUpload));
-        SDL_GPUTransferBufferLocation from{};
-        from.transfer_buffer = static_cast<SDL_GPUTransferBuffer *>(warpUpload);
-        from.offset = 0;
-        SDL_GPUBufferRegion to{};
-        to.buffer = buffer;
-        to.offset = 0;
-        to.size = static_cast<Uint32>(vertexBytes);
-        SDL_GPUCopyPass *copy = frame_stats::BeginGPUCopyPass(cmd);
-        if(auto *stats = frame_stats::current)
-            stats->gpu.vertexBytes += to.size;
-        SDL_UploadToGPUBuffer(copy, &from, &to, !promote);
-        SDL_EndGPUCopyPass(copy);
         SDL_PushGPUVertexUniformData(cmd, 0, targetSize, sizeof(targetSize));
         SDL_PushGPUFragmentUniformData(cmd, 0, warpBounds, sizeof(warpBounds));
         SDL_PushGPUFragmentUniformData(cmd, 1, &zeroTransform,
@@ -5687,7 +5825,10 @@ namespace krkr::sdl::gpu {
         SDL_GPURenderPass *pass = BeginColorPass(cmd, targetInfo, false);
         bindAndDraw(pass, buffer);
         SDL_EndGPURenderPass(pass);
-        const bool submitted = SubmitWithPendingUploads(cmd);
+        const bool submitted = promote
+            ? SubmitWithPendingUploads(cmd,
+                                       krkr::render_metrics::SubmitReason::Draw)
+            : FinishDraw(cmd);
         if(!submitted) {
             lastError = std::string("mesh submit failed: ") + SDL_GetError();
             abandonDedicated();
@@ -5739,8 +5880,6 @@ namespace krkr::sdl::gpu {
             Transfers().meshCacheBytes = static_cast<long long>(totalBytes);
             return;
         }
-        // 释放前先把已在批内引用这些缓冲的绘制提交给 SDL，资源销毁才安全。
-        FlushDraws();
         auto *dev = static_cast<SDL_GPUDevice *>(device);
         while((meshGeometryBytes + meshFreeBytes > kByteLimit ||
                meshGeometryCache.size() > kEntryLimit) &&
@@ -5751,6 +5890,8 @@ namespace krkr::sdl::gpu {
                     return lhs.lastUsed < rhs.lastUsed;
                 });
             if(oldest->buffer) {
+                // 仅专用缓冲回池前需要提交。动态网格淘汰的只有 CPU 侧记录。
+                FlushDraws(krkr::render_metrics::FlushReason::TrimCache);
                 // 已提交的绘制结束前该缓冲仍可能被引用，先留在空闲池；
                 // 空闲池超限时才真正释放。
                 meshFreeBuffers.push_back(MeshBufferSlot{
@@ -5948,7 +6089,8 @@ namespace krkr::sdl::gpu {
                  dw, dh, 0.0f, 0.0f, y->taps, 1, roundMode, scale, y->texture,
                  static_cast<SDL_GPUTexture *>(scratch));
 
-        const bool submitted = SubmitWithPendingUploads(cmd);
+        const bool submitted = SubmitWithPendingUploads(
+            cmd, krkr::render_metrics::SubmitReason::Draw);
         if(!submitted)
             lastError = std::string("area submit failed: ") + SDL_GetError();
         if(submitted)
@@ -6117,9 +6259,13 @@ namespace krkr::sdl::gpu {
                         SDL_SetGPUStencilReference(pass, 0xff);
                         frame_stats::DrawGPUPrimitives(pass, 3, 1, 0, 0);
                         SDL_EndGPURenderPass(pass);
-                        drawn = SubmitWithPendingUploads(cmd) != 0;
+                        drawn =
+                            SubmitWithPendingUploads(
+                                cmd,
+                                krkr::render_metrics::SubmitReason::Draw) != 0;
                     } else {
-                        SubmitWithPendingUploads(cmd);
+                        SubmitWithPendingUploads(
+                            cmd, krkr::render_metrics::SubmitReason::Draw);
                     }
                 }
                 SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
@@ -6203,12 +6349,14 @@ namespace krkr::sdl::gpu {
         SDL_GPURenderPass *pass =
             frame_stats::BeginGPURenderPass(cmd, nullptr, 0, &ds);
         if(!pass) {
-            SubmitWithPendingUploads(cmd);
+            SubmitWithPendingUploads(cmd,
+                                     krkr::render_metrics::SubmitReason::Draw);
             lastError = "stencil clear pass failed";
             return false;
         }
         SDL_EndGPURenderPass(pass);
-        if(!SubmitWithPendingUploads(cmd)) {
+        if(!SubmitWithPendingUploads(
+               cmd, krkr::render_metrics::SubmitReason::Draw)) {
             lastError = "stencil clear submit failed";
             return false;
         }
@@ -6600,7 +6748,8 @@ namespace krkr::sdl::gpu {
         frame_stats::DrawGPUPrimitives(pass, 3, 1, 0, 0);
         SDL_EndGPURenderPass(pass);
 
-        const bool submitted = SubmitWithPendingUploads(cmd);
+        const bool submitted = SubmitWithPendingUploads(
+            cmd, krkr::render_metrics::SubmitReason::Draw);
         if(!submitted)
             lastError =
                 std::string("univtrans submit failed: ") + SDL_GetError();
@@ -6888,7 +7037,8 @@ namespace krkr::sdl::gpu {
         frame_stats::DrawGPUPrimitives(pass, 3, 1, 0, 0);
         SDL_EndGPURenderPass(pass);
 
-        const bool submitted = SubmitWithPendingUploads(cmd);
+        const bool submitted = SubmitWithPendingUploads(
+            cmd, krkr::render_metrics::SubmitReason::Draw);
         if(!submitted)
             lastError = std::string("filter submit failed: ") + SDL_GetError();
         if(submitted)
@@ -7116,7 +7266,8 @@ namespace krkr::sdl::gpu {
         drawPass(dstHandle, boxBlurPipelineR8, 7, divScale, divDelta, kh, rectV,
                  srcV, scratchHandle, evenHandle);
 
-        const bool submitted = SubmitWithPendingUploads(cmd);
+        const bool submitted = SubmitWithPendingUploads(
+            cmd, krkr::render_metrics::SubmitReason::Draw);
         if(!submitted)
             lastError =
                 std::string("box blur submit failed: ") + SDL_GetError();
@@ -7230,7 +7381,8 @@ namespace krkr::sdl::gpu {
         frame_stats::DrawGPUPrimitives(pass, 3, 1, 0, 0);
         SDL_EndGPURenderPass(pass);
 
-        const bool submitted = SubmitWithPendingUploads(cmd);
+        const bool submitted = SubmitWithPendingUploads(
+            cmd, krkr::render_metrics::SubmitReason::Draw);
         if(!submitted)
             lastError =
                 std::string("fill alpha submit failed: ") + SDL_GetError();
@@ -7395,8 +7547,11 @@ namespace krkr::sdl::gpu {
             if(auto *stats = frame_stats::current)
                 stats->gpu.uploadBytes += bi.size;
             SDL_UploadToGPUTexture(copy, &source, &region, false);
+            krkr::render_metrics::RecordUpload(
+                krkr::render_metrics::TransferKind::Texture, bytes);
             SDL_EndGPUCopyPass(copy);
-            const bool ok = SubmitWithPendingUploads(cmd);
+            const bool ok = SubmitWithPendingUploads(
+                cmd, krkr::render_metrics::SubmitReason::Upload);
             SDL_ReleaseGPUTransferBuffer(dev, buffer);
             if(!ok) {
                 SDL_ReleaseGPUTexture(dev, texture);
@@ -7692,7 +7847,8 @@ namespace krkr::sdl::gpu {
             frame_stats::DrawGPUPrimitives(pass, 3, 1, 0, 0);
             SDL_EndGPURenderPass(pass);
         }
-        const bool submitted = SubmitWithPendingUploads(cmd);
+        const bool submitted = SubmitWithPendingUploads(
+            cmd, krkr::render_metrics::SubmitReason::Draw);
         if(!submitted)
             lastError = std::string("patch9 submit failed: ") + SDL_GetError();
         SDL_ReleaseGPUSampler(dev, sampler);
@@ -7797,8 +7953,11 @@ namespace krkr::sdl::gpu {
             if(auto *stats = frame_stats::current)
                 stats->gpu.uploadBytes += bi.size;
             SDL_UploadToGPUTexture(copy, &source, &region, false);
+            krkr::render_metrics::RecordUpload(
+                krkr::render_metrics::TransferKind::Texture, bytes);
             SDL_EndGPUCopyPass(copy);
-            const bool uploaded = SubmitWithPendingUploads(upload);
+            const bool uploaded = SubmitWithPendingUploads(
+                upload, krkr::render_metrics::SubmitReason::Upload);
             SDL_ReleaseGPUTransferBuffer(dev, buffer);
             if(!uploaded) {
                 lastError = "gaussian weight upload failed";
@@ -7920,7 +8079,8 @@ namespace krkr::sdl::gpu {
                  static_cast<SDL_GPUTexture *>(dst.GpuHandle()));
         drawPass(static_cast<SDL_GPUTexture *>(dst.GpuHandle()), 1,
                  gaussianScratch);
-        const bool submitted = SubmitWithPendingUploads(cmd);
+        const bool submitted = SubmitWithPendingUploads(
+            cmd, krkr::render_metrics::SubmitReason::Draw);
         if(!submitted)
             lastError =
                 std::string("gaussian submit failed: ") + SDL_GetError();
@@ -8062,7 +8222,8 @@ namespace krkr::sdl::gpu {
         SDL_BindGPUFragmentSamplers(pass, 0, bindings, 2);
         frame_stats::DrawGPUPrimitives(pass, 3, 1, 0, 0);
         SDL_EndGPURenderPass(pass);
-        const bool submitted = SubmitWithPendingUploads(cmd);
+        const bool submitted = SubmitWithPendingUploads(
+            cmd, krkr::render_metrics::SubmitReason::Draw);
         if(!submitted)
             lastError =
                 std::string("motionmask submit failed: ") + SDL_GetError();
@@ -8124,7 +8285,7 @@ namespace krkr::sdl::gpu {
             return false;
         }
 
-        // 呈现不引入插值，与既有 SDL_Renderer 路径的 NEAREST 一致。
+        // 引擎主画面呈现使用最近邻采样，不引入插值。
         SDL_GPUSamplerCreateInfo si{};
         si.min_filter = SDL_GPU_FILTER_NEAREST;
         si.mag_filter = SDL_GPU_FILTER_NEAREST;
@@ -8172,13 +8333,17 @@ namespace krkr::sdl::gpu {
         SDL_EndGPURenderPass(pass);
 
         // 必须等 GPU 执行完才能释放 pipeline/sampler。
-        SDL_GPUFence *fence = SubmitAndAcquireFenceWithPendingUploads(cmd);
+        SDL_GPUFence *fence = SubmitAndAcquireFenceWithPendingUploads(
+            cmd, krkr::render_metrics::SubmitReason::Present);
         bool ok = false;
         if(fence) {
             ++Transfers().fenceWaits;
-            krkr::frame_stats::Measure(&krkr::frame_stats::Counters::wait,
-                                       SDL_WaitForGPUFences, dev, true, &fence,
-                                       1);
+            krkr::render_metrics::MeasureFenceWait(
+                krkr::render_metrics::FenceReason::Present, [&] {
+                    return krkr::frame_stats::Measure(
+                        &krkr::frame_stats::Counters::wait,
+                        SDL_WaitForGPUFences, dev, true, &fence, 1);
+                });
             SDL_ReleaseGPUFence(dev, fence);
             ok = true;
         } else {

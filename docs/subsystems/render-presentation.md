@@ -2,6 +2,11 @@
 
 > 2026-12-15 状态：当前构建 Windows/Linux/macOS/Android SDL3；渲染后端只剩 SDL_GPU（`hardware`）。
 > Cocos 宿主及其专属测试属历史记录；当前运行入口见[桌面运行时](native-runtime.md)。
+>
+> 2026-12-19 核对：架构分层、CPU/GPU 算子清单、插装现状与演进路线见
+> [渲染后端架构与演进路线](render-backend-architecture.md)。本页的“2026-12-15 当前实测基线”“当前验证”
+> 均指 2026-12-15 迁移收尾构建（`5b5b8e11…`），不是 HEAD 或 2026-12-17 优化后的全量基线；
+> 2026-12-17 的专项测量见 `.agents/notes/implemented/performance/` 与 `.agents/reports/2026-12-17-*.json`。
 
 ## 架构决定：GPU 唯一渲染后端
 
@@ -11,31 +16,36 @@
 - **渲染后端只有 GPU**：`cpp/core/visual/backend/sdlgpu/SdlGpuRenderManager.cpp` 只注册 `hardware`；
   `settings::Renderer` 与 `--renderer` 已删除（传 `--renderer=...` 按未知参数退出 2）；
   `tTVPSoftwareRenderManager`、`TVPGetSoftwareRenderManager`、`TVPIsSoftwareRenderManager`、
-  `IsSoftwareBackend` 与 `SoftwarePassthrough` 已删除。`cpp/core/visual/render/RenderManager.cpp` 只保留
-  位图/纹理基类、渲染管理器基类与注册表（5190→716 行）。
+  `IsSoftwareBackend` 与 `SoftwarePassthrough` 已删除。`cpp/core/visual/render/RenderManager.cpp`
+  保留纹理/渲染管理器基类、方法缓存与注册表；旧软件实现主体已删除，仍有 `#if 0` 与待清理 include
+  （见[渲染后端架构与演进路线](render-backend-architecture.md)）。
 - **CPU 只做命令提交与资源供给**：解码/字体光栅化输出、上传数据、渲染方法与参数（`GpuMethodPrototype`
   自持）、目标/源与矩形、位图存储（`tTVPBitmap`/`CpuTexture2D`）；混合、重采样、滤镜等算子运算
   在 GPU 管线完成。CPU 不执行合成，未接管算子显式拒绝（见[回退类别](#回退类别gpu-fallback)）。
 - **GPU 是唯一像素权威**：RGBA/Gray 图层与位图纹理是 `HybridTexture`（GPU 副本 + 按需物化的 CPU
   镜像）；GPU 落笔后**所有尺寸**的 CPU 镜像默认释放（不再有 1MB 阈值），CPU 读时按需下载/按矩形
   重建。读像素只由显式消费触发：`getPixel`/`mainImageBuffer*` 等脚本 API、截图/帧哈希、
-  存档缩略图、插件 CPU 算法边界与直写扫描线的物化；`copy9Patch` 的九区绘制已在 GPU 上完成
-  （仅标记解析读源位图边缘），不再整层物化源/目标。
+  存档缩略图、插件 CPU 算法边界与直写扫描线的物化；`copy9Patch` 的九区绘制已在 GPU 上完成，
+  但标记解析仍用 CPU 读源位图边缘，当前经 `GetScanLine(0)`/`GetScanLine(h-1)` 会触发 CPU 镜像
+  物化（不保证只搬两条边），详见[渲染后端架构与演进路线](render-backend-architecture.md)。
 - **传输归因**：`TransferSource`（`Engine`/`DataSupply`/`GlyphAtlas`/`TextCompose`/`CpuPixelAccess`/
   `FrameCapture`/`Present`）随批量上传与回读记录到 `[gpu-stats]` 的 `uploadSources=`/
   `readbackSources=`，供给上传默认为 `DataSupply`，外层显式归因不会被内层默认值覆盖。
 - **引擎 CPU 算子继续 GPU 化**：`Copy9Patch`（`gpu_patch9.frag`，逐位复刻横向
   `TVPInterpStretchCopy` 与纵向 `BilinearWeight` 重采样）、`UDFlip`/`LRFlip`（自拷贝翻转先拍 GPU
-  快照）、`Layer.light`（CPU 按原 double 公式生成 256 项表，GPU 查表保留 alpha）、
+  快照）、`Layer.light`（内置实现：CPU 按原 double 公式生成 256 项表，GPU 查表保留 alpha；
+  但 `layerExImage` 的同名注册可把它覆盖成 CPU 公式，见架构路线 §2.3）、
   `Layer.gaussianBlur`（`gpu_gauss.frag` 可分离两趟，权重 CPU 生成）；未实现的旧半成品 CPU 支路
   不再保留。
-- **插件与 motionplayer staging**：插件/motionplayer 在已知矩形上的 CPU 读写走
+- **插件与 motionplayer staging（部分路径）**：插件/motionplayer 在已知矩形上的 CPU 读写可走
   `tTVPMainImageWriteScope`（`BeginMainImagePixelBufferWrite`/`EndMainImagePixelBufferWrite`）与
   `GetMainImagePixelBufferRect` 等矩形级 staging 接口（按矩形物化、按矩形标脏）；纯覆写路径
   （解码帧、PSB 载入、motionplayer 捕获/调试方块、AlphaMovie、shrinkCopy 目标等）用
   `materialize=false` 跳过旧内容回读。`layerExMovie` 不再为只读几何信息整层回读，
   `D3DAdaptor::captureCanvas` 走 GPU→GPU 拷贝；`layerExDraw` 的 blend2d 仍需要 CPU 面，作为显式
-  边界。
+  边界。并非所有插件都已矩形 staging：`layerExDraw`（整层写基址）、`extrans`/`extNagano`
+  （逐行扫描线 CPU 转场）与 `Copy9Patch` 边缘解析仍会整层/扫描线物化，清单与路线见
+  [渲染后端架构与演进路线](render-backend-architecture.md)。
 - **文字/字形上传收敛**：Gray 与 RGBA（`FullColored`）字形各有一份页式图集，按
   `tTVPCharacterData::Identity` 缓存，重复字形不再逐帧上传；页重打包走 staging 缓冲 + 分块
   `Update`（归因 `GlyphAtlas`），不整页回读/重传。
@@ -104,46 +114,40 @@
   按 alpha 语义改覆盖率（`_c` 保持、`_d` 向 255 混合、`_a` 饱和加算）。彩色字形
   （`numcolor>256`，RGBA 源）按 DrawFace 走 `AlphaBlend_d`/`AlphaBlend_a`/`AlphaBlend`。
 
-## SDL_GPU 呈现（macOS、Android 固定开启）
+## SDL_GPU 呈现（Windows/Linux/macOS/Android 统一）
 
-呈现路径由 `cpp/core/host/sdl3/SdlHost.cpp` 的 `GpuPresentRequested()` 决定；它与渲染后端独立，
-只决定"如何把已由 GPU 合成的帧贴到窗口"（t23/F8）：
+所有平台固定走 SDL_GPU swapchain（`cpp/core/host/sdl3/SdlHost.cpp` 在窗口创建时调用
+`AcquireSharedDevice()` + `SDL_ClaimWindowForGPUDevice()`）；没有窗口 `SDL_Renderer` 呈现路径，
+也没有平台选择开关。引擎合成仍由启动期 `RequireGpuBackend()` 强制 GPU-only：
 
-- **macOS（Cocoa 视频驱动）**：固定走 SDL_GPU swapchain，**没有 SDL_Renderer 逃生口**。
-  `KRKR2_GPU_PRESENT` 在 macOS 上读取即忽略并打印一行提示
-  `KRKR2_GPU_PRESENT is obsolete and ignored on macOS: SDL_GPU presentation is the only mode (t23/F8)`。
-- **Android（android 视频驱动）**：固定走 SDL_GPU 的 Vulkan swapchain，窗口带 `SDL_WINDOW_VULKAN`，
-  不需要 `KRKR2_GPU_PRESENT`，呈现初始化失败同样硬退出；只生成 SPIR-V，不依赖 `spirv-cross`。
-- **Windows/Linux**：默认仍由 SDL_Renderer 贴已由 GPU 合成的帧（只影响呈现，不是 CPU 合成；引擎合成仍由
-  启动期 `RequireGpuBackend()` 强制 GPU-only）；`KRKR2_GPU_PRESENT=1` 可显式选开 SDL_GPU swapchain。
-  **非 macOS 的 GPU 呈现未在 GPU-only 当前树验证，默认 SDL_Renderer 贴帧登记为 GPU-only 决定的
-  待验证阻断项**（t23/F8）。
-- **SDL_GPU 呈现初始化失败 = 硬失败**：请求 SDL_GPU 呈现时，`AcquireSharedDevice()` 或
-  `SDL_ClaimWindowForGPUDevice()` 失败（含诊断注入 `KRKR2_GPU_PRESENT_FORCE_FAIL=1`）→ 日志
-  `sdlgpu present unavailable: … (GPU presentation is required and SDL_Renderer fallback is removed; t23/F8)`、
-  stderr `GPU presentation unavailable: …`，并直接 `std::exit(1)`；不再退回 SDL_Renderer（窗口在启动
-  脚本里创建，抛异常会被脚本管理器捕获并继续，所以必须直接以非零码退出）。
+- **macOS（Cocoa 视频驱动）**：SDL_GPU `metal` swapchain，着色器为构建期生成的 MSL。
+- **Android（android 视频驱动）**：SDL_GPU Vulkan swapchain，窗口带 `SDL_WINDOW_VULKAN`；
+  只生成 SPIR-V，不依赖 `spirv-cross`。
+- **Windows/Linux**：SDL_GPU Vulkan swapchain（SPIR-V；Windows 不启用 D3D12）。**GPU-only 当前树
+  尚未在 Windows/Linux 硬件重新验证**（已有 Windows 证据是 2026-12-13 迁移期历史，Linux 只有
+  lavapipe 设备级正确性）；代码已统一，但不得据此写成平台验收通过。
+- **SDL_GPU 呈现初始化失败 = 硬失败**：`AcquireSharedDevice()` 或 `SDL_ClaimWindowForGPUDevice()`
+  失败（含诊断注入 `KRKR2_GPU_PRESENT_FORCE_FAIL=1`）→ 日志 `sdlgpu present unavailable: …`、
+  stderr `GPU presentation unavailable: …`，并直接 `std::exit(1)`；没有回退路径（窗口在启动脚本里
+  创建，抛异常会被脚本管理器捕获并继续，所以必须直接以非零码退出）。
 
 | 情况 | 呈现路径 |
 |---|---|
-| macOS（无论 `KRKR2_GPU_PRESENT`） | SDL_GPU swapchain（唯一；旧开关忽略并提示） |
-| Android（无论 `KRKR2_GPU_PRESENT`） | SDL_GPU Vulkan swapchain（唯一；失败硬退出） |
-| Windows/Linux 设 `KRKR2_GPU_PRESENT=1` | SDL_GPU swapchain（按平台选开；失败硬退出） |
-| Windows/Linux 未设置或关闭 `KRKR2_GPU_PRESENT` | SDL_Renderer 贴 GPU 合成帧（默认；**未验证/阻断项**） |
-| SDL_GPU 呈现初始化失败 | error 日志 + stderr + exit 1（不回退 SDL_Renderer） |
+| macOS | SDL_GPU Metal swapchain（唯一） |
+| Android | SDL_GPU Vulkan swapchain（唯一） |
+| Windows/Linux | SDL_GPU Vulkan swapchain（唯一；当前树未重新验证） |
+| SDL_GPU 呈现初始化失败 | error 日志 + stderr + exit 1（无回退） |
 
-- GPU 呈现模式没有 `SDL_Renderer`，依赖它的能力由宿主自带实现：等比留边（`Device::PresentIntoPass`，
+- 窗口呈现没有 `SDL_Renderer`，依赖它的能力由宿主自带实现：等比留边（`Device::PresentIntoPass`，
   缩放居中规则与 `SDL_LOGICAL_PRESENTATION_LETTERBOX` 一致；`PresentInto` 保留为带
   Begin/End pass 的兼容包装）、窗口↔图层坐标换算
   （`LayerPoint`/`WindowPoint` 自行换算；**输入映射用逻辑坐标 `SDL_GetWindowSize`**——SDL 鼠标/
   触摸事件是 points，Retina 2x 下与 `SDL_GetWindowSizeInPixels` 差一倍，混用会让点击偏移；
   纯函数与单测在 `cpp/core/host/sdl3/WindowMapping.h`、`window_mapping_test.cpp`）、视频叠加层
-  与虚拟光标（视频帧先经 `SDL_ConvertPixelsAndColorspace` 转 RGBA 再上传，BT.601 limited 系数与
-  SDL_Renderer 的 YUV 着色器相同；光标预生成带透明边缘的小 RGBA 纹理按 alpha 叠加，几何与
-  `SDL_RenderLines` 一致）。窗口主呈现只开一个 render pass：清屏、主画面、视频、虚拟光标与 FPS
-  叠加都在同一个 pass 内完成，结束时提交一次命令缓冲。
-- `--show-fps`（presence-only 布尔开关，`settings.render.showFps` 默认关）的窗口叠加层：SDL_Renderer
-  路径临时设置 render scale 为当前值的 2 倍后直接调用 `SDL_RenderDebugText`，画完恢复；SDL_GPU 路径由
+  与虚拟光标（视频帧先经 `SDL_ConvertPixelsAndColorspace` 按 BT.601 limited → sRGB 转 RGBA 再上传；
+  光标预生成带透明边缘的小 RGBA 纹理按 alpha 叠加）。窗口主呈现只开一个 render pass：清屏、主画面、
+  视频、虚拟光标与 FPS 叠加都在同一个 pass 内完成，结束时提交一次命令缓冲。
+- `--show-fps`（presence-only 布尔开关，`settings.render.showFps` 默认关）的窗口叠加层：由
   离屏 RGBA32 surface 和 `SDL_CreateSoftwareRenderer` 画同一份
   调试字体，`SDL_FlushRenderer` 后用 copy pass 上传独立纹理，再在呈现 pass 中用现有 alpha 混合
   present 管线画一个窗口左上角的 2 倍尺寸（16×16 字体）最近邻 quad，不进入 letterbox 裁剪。数值约每
@@ -152,11 +156,9 @@
   只有显示文字变化才重画并重传叠加层、触发窗口重绘；窗口截帧与引擎软件帧不包含该叠加层。
 - 引擎交来的帧有两种：同一共享设备上的 `SdlGpuFrame` 时**不复制**——呈现前先对双驻留源纹理
   `EnsureGpu()` 把脏矩形 flush 上去，直接采样它的 `SDL_GPUTexture*`（`SdlHost::UpdateDrawBuffer`
-  的 `SdlGpuFrame` 分支）；`RGBAFrame`、跨设备或尺寸不符的帧退回软件帧呈现（打可见日志
-  `[gpu] 回退 present：…`，只影响呈现像素，不是 CPU 合成）。`gpuMode=false` 只出现在非 macOS 且未
-  选开 `KRKR2_GPU_PRESENT` 的默认路径（macOS 固定 `gpuMode=true`；SDL_GPU 呈现初始化失败会直接
-  exit 1，不会落到这里）：此时取 `GetSoftwarePresentationFrame()`（按需下载）交 SDL_Renderer，
-  该路径会计入 `presentUploads`（macOS 的 GPU 呈现路径为 0）。
+  的 `SdlGpuFrame` 分支）；`RGBAFrame`、跨设备或尺寸不符的帧改取软件帧（打可见日志
+  `[gpu] 回退 present：…`，只影响呈现像素，不是 CPU 合成），再经 `UploadSoftwareFrame` 上传到
+  GPU 纹理并计入 `presentUploads`。所有平台的窗口都走同一套 GPU 呈现路径。
 - 每帧提交用 `SDL_SubmitGPUCommandBufferAndAcquireFence` 取 fence 但不当场等待，帧首由
   `RetireGpuFrame()` 查询完成状态。默认等上一帧完成再更新。实验开关
   [双帧呈现](../guides/game-testing.md#双帧呈现)允许同设备 HybridTexture 依提交顺序复用，
@@ -185,7 +187,6 @@ GPU-only 落地后只保留渲染/诊断相关的活开关；已删除或作废�
 
 | 开关 | 默认 | 当前行为 |
 |---|---|---|
-| `KRKR2_GPU_PRESENT` | macOS 忽略（固定开）；Android 固定开；Windows/Linux 关 | macOS 读取即忽略并提示，Android 固定 SDL_GPU Vulkan swapchain；Windows/Linux `=1` 选开 SDL_GPU swapchain，默认由 SDL_Renderer 贴 GPU 合成帧（待验证/阻断项） |
 | `KRKR2_GPU_PRESENT_FORCE_FAIL` | 关 | 诊断注入：强制 SDL_GPU 呈现初始化失败，验证 error + stderr + exit 1 路径 |
 | `KRKR2_GPU_STATS` | 关 | 打印 `[gpu]`/`[gpu-stats]`/`[gpu-fallback]`/`[gpu-mirror]`/`[glyph-atlas]`/`[motion-stencil]` 等自证与汇总行；计数本身无条件累加 |
 | `KRKR2_GPU_DEBUG` | 关 | SDL_GPU 验证层 |
@@ -196,6 +197,7 @@ GPU-only 落地后只保留渲染/诊断相关的活开关；已删除或作废�
 | `KRKR2_GLYPH_SINGLE_TEXTURE` | 关 | 强制跳过图集页解析，用于单纹理回退对拍 |
 | `KRKR2_GPU_WARP_ALPHA` | **开** | 非预乘 `AlphaBlend` 和 `AlphaBlend_d` 的任意几何两趟路径默认放开，后者同时更新目标透明度，供 Motion 透明画布使用；`=0` 仅作诊断退回（退回时记 `warpAlpha` 拒绝） |
 | `KRKR2_GPU_RESIZE_COPY` | **开**（`=0` 仅作诊断） | `SetSize` 的 keepimage 写时复制在 GPU 上做重叠区 1:1 拷贝；默认等尺寸/改尺寸都走 GPU，`=0` 退回 CPU `CpuTexture2D` 行拷贝做对照 |
+| `KRKR2_GPU_MESH` | **开**（`=0` 仅作诊断） | MotionPlayer 曲面/网格由 `gpu_motion_mesh.comp` 直接写入顶点缓冲；`=0` 退回 CPU 生成顶点再上传 |
 | `KRKR2_GPU_MOTION_STENCIL` | 关 | 允许 motionplayer 在自检通过时试用模板路径；默认保留精确图层合成（模板路径与精确路径不等价，见下） |
 | `KRKR2_CAPTURE_OVERLAY` | 关 | 截图包含宿主叠加层（视频/光标；不含 FPS） |
 | `KRKR2_CAPTURE`、`KRKR2_CAPTURE_REFERENCE`、`KRKR2_CAPTURE_FRAMES`、`KRKR2_CAPTURE_SIZE`、`KRKR2_AUTOKEY`、`KRKR2_AUTOCLICK` | 未设置 | 值型变量，不做布尔归一化；仅截帧/合成输入钩子使用 |
@@ -211,8 +213,7 @@ GPU-only 落地后只保留渲染/诊断相关的活开关；已删除或作废�
 - `KRKR2_GPU_STRICT`：不再读取；严格语义（未接管即拒绝）是唯一行为，`GpuStrictModeEnabled()`
   恒 true（保留查询供诊断/单测）。
 - `KRKR2_GPU_SCALED_RECT`：已删除；最近邻缩放接管默认开启（t12）。
-- `KRKR2_GPU_PRESENT`（macOS）：读取即忽略并打一行提示（macOS 固定 SDL_GPU 呈现）；仅非 macOS
-  仍以 `=1` 作为呈现平台门控（见上）。
+- `KRKR2_GPU_PRESENT`：已删除，不再读取；所有平台固定 SDL_GPU 呈现，没有 SDL_Renderer 呈现模式。
 - `KRKR2_DBG_UP`：上传调试探针已删除（t23/F3）；`[dbg-present]` 等临时探针不在树内。
 - `--software-draw-thread`、`--software-texture`：仍在 CLI schema 与 `--list-settings` 输出中兼容
   接受，但当前渲染没有消费者（线程数设置无读取方；纹理存储统一普通位图，压缩模式不生效）。
@@ -284,8 +285,10 @@ GPU-only 落地后只保留渲染/诊断相关的活开关；已删除或作废�
 ## 回退类别（`[gpu-fallback]`）
 
 GPU-only 下"回退"只有一种结果：**未接管即拒绝**（`[gpu] refusing CPU composition: method=… kind=…
-rect=(…) site=… reason=…` + `std::runtime_error`），没有 CPU 合成落笔。记账按 **17 个类别**
-（t27 加 `device`、t30 加 `alias`）：
+rect=(…) site=… reason=…` + `std::runtime_error`），没有 CPU 合成落笔。枚举登记 **17 个类别**
+（t27 加 `device`、t30 加 `alias`）；其中 `transSwitch`/`transVariant` 已无发射点
+（`TryGpuUnivTrans` 已接管 switch 路径与 `_d`/`_a`，见 §算子覆盖），当前实际可达 15 类，
+保留枚举只为历史统计兼容：
 
 - 每个 `Try*` 拒绝时调用 `NoteFallback(kind, name)`：`[gpu-fallback] summary total=… compose=…`
   的 `total` 是类别计数之和，首次命中打一行 `[gpu] 回退 <方法>：<原因>`，`[gpu-fallback] <类别> methods:`
@@ -311,8 +314,8 @@ rect=(…) site=… reason=…` + `std::runtime_error`），没有 CPU 合成落
 | 几何条件不满足（`MakeBlendRegion` 拒绝、SD 零尺寸/尺寸不等/越界/错误纹理数等） | `geometry` |
 | 取不到 `color` / `opacity` 参数（含 Fill colorBlend 分开判定） | `noColor` / `noOpacity` |
 | 倒置矩形（翻转）不支持组合（含 SD/Filter 的倒置矩形） | `flip` |
-| 通用转场的 `vague < 512` switch 路径被拒 | `transSwitch` |
-| 通用转场 `_d`/`_a` 变体被拒 | `transVariant` |
+| 历史枚举：通用转场的 `vague < 512` switch 路径（已由 `TryGpuUnivTrans` 接管，无发射点） | `transSwitch`（历史） |
+| 历史枚举：通用转场 `_d`/`_a` 变体（已由 `TryGpuUnivTrans` 接管，无发射点） | `transVariant`（历史） |
 | 取不到通用转场的 `vague`/`BlendTable` 参数 | `transParam` |
 | 任意几何的 GPU 顶点绘制拒绝（如奇异透视矩阵） | `freeGeom` |
 | 任意几何上的非预乘 `AlphaBlend`，且 `KRKR2_GPU_WARP_ALPHA=0` 关闭两趟路径 | `warpAlpha` |
@@ -362,7 +365,7 @@ D24S8。macOS M3 上模板自检通过；其他平台需复跑。
   这些改动减少 CPU 复制与常驻分配，传输计数仍按实际 GPU 上传、读回的矩形面积统计。
 - **帧内绘制合批**：`cpp/core/host/app/HostFrame.cpp` 在 `Application->Run()` 外建立
   `DrawBatchScope`。`SdlGpu.cpp` 在同一线程、同一设备上按原顺序将连续的填充、矩形复制和无模板
-  双采样混合、`ColorMap` 录入同一个命令缓冲，每批最多 32 次操作。同一目标上的连续无模板填充和着色器矩形复制
+  双采样混合、`ColorMap`、`WarpQuad` 录入同一个命令缓冲，每批最多 32 次操作。同一目标上的连续无模板填充和着色器矩形复制
   可沿用同一个 render pass，每次重新设置视口、裁剪和绘制参数。全屏清除另起通道，后续绘制可沿用。
   切换目标、原样拷贝、快照、模板操作、目标销毁或提交批次时结束通道。
   如果下一笔绘制前有供给上传且同设备已有绘制批，先结束颜色通道，再按顺序追加 copy pass。
@@ -381,10 +384,13 @@ D24S8。macOS M3 上模板自检通过；其他平台需复跑。
   180 帧未使用的快照、重采样、整目标 ping-pong、Area、BoxBlur、模板和高斯暂存纹理；
   SDL 延迟销毁在途资源，不需要等待 GPU。`scratchReaps` 记录释放次数，下一次需求按需重建。
 - **网格几何顶点缓存**：`WarpMeshCopy` 按 float 化后的网格点、源矩形和网格尺寸查找设备级 LRU
-  （最多 1024 项，专用顶点缓冲上限 16 MiB）。首次出现的几何仍经共享顶点/上传缓冲绘制；第二次
-  出现才升级为专用 GPU 顶点缓冲；之后命中时跳过顶点生成和上传，并把绘制编入当前命令缓冲批次。
-  逐帧变化的网格不会创建专用 GPU 缓冲。淘汰的专用缓冲进入空闲池按容量复用，池总占用超限才
-  释放；淘汰条目或设备重置前先提交已引用旧缓冲的绘制。
+  （最多 1024 项，专用顶点缓冲上限 16 MiB）。未命中时 `SdlGpuMeshCompute.cpp` 在可用设备上把
+  输入写入 storage buffer，并在同一命令缓冲内运行 `gpu_motion_mesh.comp`，直接向
+  `VERTEX | COMPUTE_STORAGE_WRITE` 顶点缓冲输出三角形顶点；不回读 CPU。设备属性
+  `krkr.mesh.compute` 未启用或输入不满足条件时回退 CPU 生成顶点后上传。首次绘制与四边形变形都在批内轮换共享缓冲，
+  先完成顶点写入再绘制。第二次出现时独立提交，成功后升级为专用 GPU 顶点缓冲；之后命中时跳过顶点生成和上传，
+  并把绘制编入当前命令缓冲批次。逐帧变化的网格不会创建专用 GPU 缓冲。淘汰的专用缓冲进入空闲池按容量复用，
+  池总占用超限才释放；专用缓冲回池或设备重置前先提交已引用旧缓冲的绘制。淘汰仅含 CPU 数据的条目无需提交。
 - **Area 权重缓存**：`Device::GetAreaWeight` 按轴各保留 8 张不可变纹理，键为源长度、目标长度和
   两轴共同决定的整数倍模式。裁剪原点由着色器处理。命中跳过 CPU 建表与上传，未命中在上传成功后
   轮换替换，由 SDL 延迟回收旧纹理。换表无需等待全设备空闲。
@@ -483,6 +489,8 @@ t20/t23/t26 逐项相同。t1 的"旧默认档"（`hardware` + `KRKR2_GPU_COPY=0
 174x164×8224、172x141×8042、66x32×7144、66x70×7080、127x32×4057…）：CPU 字体光栅化每帧生成的
 文字尺寸位图的资源供给首传（`firstuse`、`cpuauthority=0`），不是 CPU 镜像权威重传。消除它们需要
 **GPU 文字路径**（字形图集 + GPU 文字合成），留作独立后续任务，本轮不为它设性能目标。
+（2026-12-15 后续补齐已把 Gray 与 RGBA 字形图集默认开启；剩余是统计/真实游戏采样/收敛估计，
+见[字形图集提案](../../.agents/notes/proposed/architecture/2026-12-08-glyph-atlas-gpu.md)。）
 
 ### 历史测量（2026-12-13/14 传输收敛）
 
@@ -514,9 +522,9 @@ t27/t30 修复 tslm crossfade 的跨尺寸 SD 混合并补齐拒绝分类（`dev
 | Linux（WSL + llvmpipe） | 只有设备级软件 Vulkan 正确性证据（`device type=4`、`--require-hardware` 以 4 拒绝）；引擎级对拍未取得 | 未验证当前树 |
 | Android | 未跑 | 未验证 |
 
-**非 macOS 呈现阻断项**（t23/F8）：Windows/Linux/Android 的 SDL_GPU swapchain 未在 GPU-only 当前树
-验证，这些平台默认仍由 SDL_Renderer 贴已由 GPU 合成的帧（不是 CPU 合成）；`KRKR2_GPU_PRESENT=1`
-可按平台选开 SDL_GPU 呈现（失败即硬退出）。平台验收前不得写成"四平台都已 GPU 呈现"。
+**跨平台呈现验证缺口**：代码已统一为所有平台走 SDL_GPU swapchain，并删除窗口 `SDL_Renderer`
+呈现路径与 `KRKR2_GPU_PRESENT` 开关；但 Windows/Linux/Android 的 SDL_GPU 呈现仍未在 GPU-only
+当前树复跑。平台验收前不得写成"四平台都已 GPU 呈现"。
 
 CI 门禁：`.github/workflows/tests.yml` 的 `windows-gpu` 作业与 Linux lavapipe 步骤（t23/F2 已把
 `imageops_repro.py` 移入 lavapipe GPU 步骤并去掉 `--renderer software`）仍未有本轮 CI 复跑记录；
@@ -555,9 +563,8 @@ CPU 帧上传这种同一设备内的传输：
   `[gpu] shared SDL_GPUDevice destroyed (created=1)` 按创建/销毁配对；窗口日志与合成日志里的
   `device=0x…` / `handle=0x…` 与创建那行相同，证明是同一台设备。
 - `SharedDeviceCreateCount()` 返回已创建次数（同一时刻最多一台）。
-- 引擎合成开始后共享设备计数为 1（macOS 固定 GPU 呈现、非 macOS 默认 SDL_Renderer 贴帧都仍由
-  合成使用该设备；启动即失败或尚未开始合成的进程不建设备）；旧的双后端"software 配置 = 0 台
-  设备"已随软件后端删除失效。
+- 引擎合成开始后共享设备计数为 1（引擎合成和所有平台的窗口呈现都使用该设备；启动即失败或
+  尚未开始合成的进程不建设备）；旧的双后端"software 配置 = 0 台设备"已随软件后端删除失效。
 
 ## 合成覆盖率与能力查询
 
@@ -687,7 +694,19 @@ spirv-cross 给 MSL 分配的索引，两边改动要一起看。当前对应关
 | `gpu_gauss.frag` | `uSrc`=0、`uWeights`=1 | `Params`=0 |
 | `gpu_motionmask.frag` | `uSrc`=0（蒙版层）、`uDst`=1（目标快照） | `Slot0`=0（`dstX/dstY/srcX/srcY`）、`Slot1`=1（`dstBaseX/dstBaseY/threshold/flags\|stencilType<<8`） |
 
-Windows（Vulkan）上历史实测通过；GPU-only 当前树只在 macOS 复跑。
+计算着色器的 storage binding 按 SDL_GPU 约定编号：只读 storage buffer 从 set 0 起，读写
+storage buffer 从 set 1 起，uniform 在 set 2。`gen_shaders.py` 对计算着色器生成的 MSL 按
+uniform、只读 storage、读写 storage 顺序重排 buffer 索引，并与
+`SDL_CreateGPUComputePipeline` 声明的数量核对。
+
+| 计算着色器 | 只读 storage（set 0） | 读写 storage（set 1） | uniform（set 2） |
+|---|---|---|---|
+| `gpu_motion_mesh.comp` | `InputData` | `OutputData` | `MotionMeshParams` |
+| `gpu_motion_tween.comp` | `Jobs` | `Values` | `Meta` |
+| `gpu_motion_physics.comp` | `Inputs` | `State`、`Wind`、`Outputs` | `Meta` |
+
+Windows（Vulkan）上历史实测通过；GPU-only 当前树只在 macOS 复跑。2026-12-22 新增的三个 MotionPlayer
+计算着色器另在 Windows x64 Debug、Vulkan（GTX 1650）通过单测，macOS Metal 及其他平台未验证。
 
 ## 验证与剩余边界
 
@@ -704,7 +723,7 @@ t29 最终字节验收 PASS 7/7、t31 review 通过。本轮未重跑真实游�
 代码路径以单测与 `colored-glyph-runtime` 覆盖。
 
 - **golden 固化**（t16/t17）：原先以软件渲染管理器为 CPU oracle 的测试参考值存入
-  `tests/unit/golden/`（141 个 `.bin`，约 2.0MB；t27/t30 未新增 golden 文件）；测试机制为
+  `tests/unit/golden/`（142 个 `.bin`，约 1.64MB；t27/t30 未新增 golden 文件）；测试机制为
   `tests/unit/support/golden.h` 的 `golden::Bytes(AutoName(tag), …)`（`KRKR2_GOLDEN_RECORD=1`
   仅测试内录制，目录由 `KRKR2_GOLDEN_DIR` 指定）与 `support/cpu_texture.{h,cpp}`（测试专用纯 CPU
   纹理，替代软件管理器的非双驻留纹理）。sdlgpu 测试的 golden 覆盖 takeover_triangle、
@@ -757,10 +776,12 @@ CPU 侧只保留以下辅助职责（**不是渲染后端**）：
 - **资源供给**：纹理上传/下载、`CreateTexture2D` 的静态像素/位图引用；
 - **解码**：`GraphicsLoader`/图片解码/字体光栅化（含字形图集页的 CPU 写入）；
 - **脚本回读**：`GetPoint`/扫描线/`mainImageBuffer*`/存档缩略图；
-- **CPU 图像算法**：`ImageOps`（BoxBlur/Resample 等与 CPU 位图操作共用）、tvpgl 的 CPU 函数
-  （脚本 `Bitmap` 直接 blit、`tTVPBaseBitmap::PartialBlt`、插件 `layerExImage`/`shrinkCopy`/
-  `layerExBTOA` 等 CPU 滤镜）、`layerExDraw` 的 blend2d 渲染——均为既有的位图存储/显式像素边界，
-  不新增 CPU 合成路径；插件的 layer 读写走矩形 staging 接口；
+- **CPU 图像算法**：`ImageOps`（整像素实现是独立 CPU 库/测试 oracle；GPU 后端只复用轴系数、
+  Cubic 表与单应求解）、tvpgl 的 CPU 函数（多数混合函数只作测试 oracle；部分仍被 `extrans`、
+  TLG、字体、`layerExImage` 使用）、插件 `layerExImage`/`shrinkCopy`/`layerExBTOA` 等 CPU 滤镜、
+  `layerExDraw` 的 blend2d 渲染——均为既有的位图存储/显式像素边界，不新增引擎 CPU 合成路径。
+  不是所有插件都走矩形 staging：`layerExDraw`、`extrans`/`extNagano` 与 `Copy9Patch` 边缘解析
+  仍会整层/扫描线物化，见[渲染后端架构与演进路线](render-backend-architecture.md)；
 - **纯语义查询**：`IsSoftware()`（true）、`IsGpuComposited()`（true）、`CanAccessLayerPixels()`（true）。
 
 已知限制与遗留：
@@ -775,12 +796,12 @@ CPU 侧只保留以下辅助职责（**不是渲染后端**）：
    证据。
 5. **低优先遗留（t31 review 低优，不影响通过）**：`TryGpuSdBlend` 对非 SD 的 2 纹理调用 guard
    仍无分类（`TryGpuCopy` 直接转发，属非标准调用形状）；`TryGpuFilter` 源矩形零尺寸仍记 `scale`
-   （可改 `geometry`）；`tests/unit/core/visual/backend/sdlgpu/takeover_probe_test.cpp` 的 `kKinds`
-   汇总数组未含 `device`/`alias`（测试辅助，不影响产品计数）。`device` 类别无自然故障设备单测，
-   通过代码审查 + `[gpu] 设备失败` 日志路径核对；几何/翻转分类有单测覆盖。
-6. **未验证平台 / 非 macOS 呈现阻断项**（t23/F8）：Windows/Linux/Android 未在 GPU-only 当前树
-   复跑，GPU swapchain 未验证，默认仍由 SDL_Renderer 贴 GPU 合成帧；`KRKR2_GPU_PRESENT=1` 可按平台
-   选开（失败硬退出）。平台验收前不得声明四平台 GPU 呈现完成。真实 GPU 设备故障只通过
+   （可改 `geometry`）。`device` 类别无自然故障设备单测，通过代码审查 + `[gpu] 设备失败` 日志路径
+   核对；几何/翻转分类有单测覆盖。`takeover_probe_test.cpp` 的 `kKinds` 汇总数组现已含全部类别。
+6. **未验证平台 / 跨平台呈现验证缺口**：Windows/Linux/Android 未在 GPU-only 当前树复跑，SDL_GPU
+   swapchain 未验证；所有平台代码现已统一走 SDL_GPU swapchain，窗口 `SDL_Renderer` 呈现路径与
+   `KRKR2_GPU_PRESENT` 开关已删除（失败即硬退出）。平台验收前不得声明四平台 GPU 呈现完成。
+   真实 GPU 设备故障只通过
    `KRKR2_GPU_FORCE_UNAVAILABLE=1` 模拟入口验证；`KRKR2_GPU_PRESENT_FORCE_FAIL=1` 为呈现失败诊断
    注入。
 7. **工具限制**：`imageops_repro.py --capture` 需 `KRKR2_ENABLE_UI_TEST_DRIVER=ON` 测试构建（t29
@@ -838,10 +859,9 @@ TJS 的虚拟屏幕继续报告 2048×2048，桌面原点为 (0, 0)。
 ## 视频覆盖层
 
 `visual/video/VideoPresentation.h` 定义同步借用的紧密排列 YUV420P 三平面和以左上为原点的目标矩形。
-FFmpeg 播放器负责帧队列、PTS、跳帧与脚本回调。当前 SDL3 宿主负责视频叠加层呈现：
-SDL_GPU 呈现模式下这条路径是「CPU 转 RGBA → GPU 纹理 → 单 pass 内 `PresentIntoPass` 叠加」，与主画面共用
-letterbox 变换；SDL_Renderer 呈现模式下由宿主平台层上传/绘制。播放和停止控制画面 Sprite 的
-显隐，脚本 `visible` 控制其根节点。
+FFmpeg 播放器负责帧队列、PTS、跳帧与脚本回调。当前 SDL3 宿主负责视频叠加层呈现：这条路径是
+「CPU 转 RGBA → GPU 纹理 → 单 pass 内 `PresentIntoPass` 叠加」，与主画面共用 letterbox 变换。
+播放和停止控制画面 Sprite 的显隐，脚本 `visible` 控制其根节点。
 
 游戏内 `VideoOverlay` 的 overlay、mixer 和 MFEVR 路径共用窗口呈现工厂。
 

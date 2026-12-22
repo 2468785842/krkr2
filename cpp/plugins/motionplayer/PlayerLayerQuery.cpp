@@ -150,15 +150,40 @@ namespace {
 
 namespace motion {
     // --- Viewport/display ---
-    void Player::setFlip(bool v) { _runtime->flip = v; }
+    void Player::setFlip(bool v) {
+        if(_runtime->flip != v) {
+            _runtime->flip = v;
+            noteEvaluationInput(detail::EvaluationInputKind::Visibility);
+        }
+    }
 
-    void Player::setOpacity(double v) { _runtime->opacity = v; }
+    void Player::setOpacity(double v) {
+        if(_runtime->opacity != v) {
+            _runtime->opacity = v;
+            noteEvaluationInput(detail::EvaluationInputKind::Visibility);
+        }
+    }
 
-    void Player::setVisible(bool v) { _runtime->visible = v; }
+    void Player::setVisible(bool v) {
+        if(_runtime->visible != v) {
+            _runtime->visible = v;
+            noteEvaluationInput(detail::EvaluationInputKind::Visibility);
+        }
+    }
 
-    void Player::setSlant(double v) { _runtime->slant = v; }
+    void Player::setSlant(double v) {
+        if(_runtime->slant != v) {
+            _runtime->slant = v;
+            noteEvaluationInput(detail::EvaluationInputKind::Geometry);
+        }
+    }
 
-    void Player::setZoom(double v) { _runtime->zoom = v; }
+    void Player::setZoom(double v) {
+        if(_runtime->zoom != v) {
+            _runtime->zoom = v;
+            noteEvaluationInput(detail::EvaluationInputKind::Geometry);
+        }
+    }
 
     // --- members the retail Player registers and this class did not ----------
 
@@ -208,9 +233,15 @@ namespace motion {
     void Player::setSlantY(double v) { setSlant(v); }
     void Player::setAngleDeg(double v) {
         _rotateAngle = v * 3.14159265358979323846 / 180.0;
+        noteEvaluationInput(detail::EvaluationInputKind::Transform);
+        noteEvaluationInput(detail::EvaluationInputKind::Physics);
     }
 
-    void Player::setAngleRad(double v) { _rotateAngle = v; }
+    void Player::setAngleRad(double v) {
+        _rotateAngle = v;
+        noteEvaluationInput(detail::EvaluationInputKind::Transform);
+        noteEvaluationInput(detail::EvaluationInputKind::Physics);
+    }
 
     tTJSVariant Player::getTransformOrder() const {
         if(!_runtime || _runtime->nodes.empty()) {
@@ -234,12 +265,20 @@ namespace motion {
             return;
         }
         auto &order = _runtime->nodes.front().transformOrder;
+        bool changed = false;
         for(int i = 0; i < 4; ++i) {
             tTJSVariant item;
             if(TJS_FAILED(obj->PropGetByNum(0, i, &item, obj))) {
                 return;
             }
-            order[i] = static_cast<int>(item);
+            const int value = static_cast<int>(item);
+            if(order[i] != value) {
+                order[i] = value;
+                changed = true;
+            }
+        }
+        if(changed) {
+            noteEvaluationInput(detail::EvaluationInputKind::Transform);
         }
     }
 
@@ -255,6 +294,7 @@ namespace motion {
             return;
         }
         _runtime->nodes.front().coordinateMode = v;
+        noteEvaluationInput(detail::EvaluationInputKind::Transform);
     }
 
     tjs_error Player::getDefaultTransformOrderStatic(tTJSVariant *result,

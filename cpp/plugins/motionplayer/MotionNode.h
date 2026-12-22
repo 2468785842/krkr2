@@ -17,6 +17,7 @@
 //   node+344, node+880 → clip slot done flags (initialized to 1=done)
 //
 #pragma once
+#include "../../core/common/MotionMesh.h"
 
 #include <array>
 #include <cstdint>
@@ -144,6 +145,7 @@ namespace motion::detail {
         // Last owned-icon surface mesh result. Later phases overwrite
         // meshControlPoints/vertices each frame, so the cache owns a copy and
         // restores it only when the complete chain state is bit-identical.
+        std::shared_ptr<const krkr::mesh::Surface> gpuSurface;
         bool surfaceMeshCacheValid = false;
         std::uint64_t surfaceMeshCacheSignature = 0;
         int surfaceMeshCacheDivision = -1;

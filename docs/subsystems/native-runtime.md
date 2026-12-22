@@ -30,10 +30,10 @@ CI 显式设置 `BUILD_TOOLS=OFF`、`KRKR2_ENABLE_SCRIPT_SMOKE=ON` 运行普通�
 - **渲染后端只有 GPU**（SDL_GPU `hardware`）：SDL3 宿主注册唯一工厂，`settings::Renderer` 与
   `--renderer` 已删除，软件渲染管理器与 `SoftwarePassthrough` 已删除；CPU 只做命令提交、资源供给
   （解码/上传/参数/矩形）与按需读像素，未接管算子显式拒绝。GPU 不可用时启动期报错并以退出码 1
-  终止，不回落 CPU 合成。macOS 与 Android 上呈现固定走 SDL_GPU swapchain（`KRKR2_GPU_PRESENT`
-  读取即忽略或固定开启；呈现初始化失败 stderr+exit 1，不回退 SDL_Renderer）；Windows/Linux 默认由
-  SDL_Renderer 贴 GPU 合成帧，`KRKR2_GPU_PRESENT=1` 可显式选开 SDL_GPU 呈现（尚未在该平台验证，
-  是 GPU-only 阻断项）。开关、能力与计数口径见 [纹理呈现](render-presentation.md)。着色器生成要求
+  终止，不回落 CPU 合成。所有平台统一走 SDL_GPU swapchain（Windows/Linux/Android 为 Vulkan，
+  macOS 为 Metal）；窗口 `SDL_Renderer` 呈现路径与 `KRKR2_GPU_PRESENT` 开关已删除，呈现初始化
+  失败 stderr+exit 1、无回退。Windows/Linux 当前树尚未重新验收（不能写成 GPU 呈现已验证）。
+  开关、能力与计数口径见 [纹理呈现](render-presentation.md)。着色器生成要求
   宿主 glslang，非 macOS 只生成 SPIR-V，macOS 另需 spirv-cross 生成 MSL；工具缺失或生成失败直接
   中止构建，不再生成为空的降级头。旧 OpenGL 渲染器、`visual/gl/`+`visual/ogl/` 与 GL 链接依赖、`ogl_*`/`GL_*`
   设置已全部删除。

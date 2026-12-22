@@ -1,0 +1,218 @@
+#include "MotionCompute.h"
+#include "EmoteTween.h"
+#include "PhysicsControl.h"
+#include "SdlGpu.h"
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <cstdlib>
+
+using namespace motion::detail;
+
+TEST_CASE("motion compute samples sparse transform channels",
+          "[motionplayer][compute][tween]") {
+    EmoteTween x, y, angle, idle;
+    x.set(-8, 17, 2, 12, -0.5);
+    y.set(4, 0, 2);
+    angle.set(90, -30, 2, 12, 2);
+    auto before = motionGpuDispatches();
+    for(double tick : { 0., 7., 14., 25. }) {
+        auto values = sampleTransforms({ &x, &y, &idle, &idle, &angle }, tick);
+        CHECK(values[0] == Catch::Approx(x.value(tick)));
+        CHECK(values[1] == 0.);
+        CHECK(values[4] == Catch::Approx(angle.value(tick)));
+    }
+    if(std::getenv("KRKR2_REQUIRE_MOTION_GPU"))
+        REQUIRE(motionGpuDispatches() > before);
+}
+
+TEST_CASE("motion compute preserves fixed steps and ordered physics writes",
+          "[motionplayer][compute][physics]") {
+    EmotePhysics p;
+    BustRule b;
+    b.gravity = 0;
+    b.friction = 0.25;
+    b.spring = 0.5;
+    b.p = { 4, 0, 0 };
+    ChainRule chain;
+    chain.gravity = 0;
+    chain.frictionX = 0;
+    chain.bendRate = 0.25;
+    chain.segments.resize(2);
+    chain.segments[0].p = { 5, 0, 0 };
+    chain.segments[0].length = 1;
+    chain.segments[1].p = { 8, 0, 0 };
+    chain.segments[1].length = 2;
+    p.reset({ b }, { chain }, { chain });
+    p.setAnchor("", {});
+    auto before = motionGpuDispatches();
+    std::vector<double> values;
+    auto write = [&](const auto &, double v) { values.push_back(v); };
+    p.update(0.5, write);
+    CHECK(motionGpuDispatches() == before);
+    CHECK(values.at(0) == Catch::Approx(p.response(4)));
+    values.clear();
+    p.update(0.5, write);
+    REQUIRE(values.size() == 8);
+    CHECK(values[0] == Catch::Approx(p.response(2.5)));
+    for(size_t start : { 2u, 5u }) {
+        CHECK(values[start] == Catch::Approx(p.response(4)));
+        CHECK(values[start + 1] == Catch::Approx(p.response(6)));
+        CHECK(values[start + 2] == Catch::Approx(p.response(-1)));
+    }
+    if(std::getenv("KRKR2_REQUIRE_MOTION_GPU"))
+        REQUIRE(motionGpuDispatches() == before + 1);
+}
+
+TEST_CASE("queued motion retains float delta before easing",
+          "[motionplayer][compute][tween]") {
+    auto before = motionGpuDispatches();
+    CHECK(sampleQueuedValue(4, 20, 0.5f, 2) == 8);
+    CHECK(sampleQueuedValue(4, 20, 0.25f, 0.5f) == 12);
+    CHECK(sampleQueuedValue(1e8f, 1, 0.5f, 1) == 50000000.f);
+    if(std::getenv("KRKR2_REQUIRE_MOTION_GPU"))
+        REQUIRE(motionGpuDispatches() == before + 3);
+}
+TEST_CASE("motion compute keeps unobserved physics on device until queried",
+          "[motionplayer][compute][physics]") {
+    EmotePhysics p;
+    BustRule b;
+    b.p = { 3, 0, 0 };
+    b.gravity = 0;
+    b.spring = 0;
+    b.friction = 0;
+    b.pv = { 1, 0, 0 };
+    p.reset({ b }, {}, {});
+    p.setAnchor("", {});
+    auto before = motionGpuTransfers();
+    const auto calls = motionGpuDispatches();
+    size_t writes = 0;
+    for(int i = 0; i < 8; ++i)
+        p.update(3, [&](const auto &, double) { ++writes; }, true);
+    auto after = motionGpuTransfers();
+    CHECK(writes == 0);
+    if(std::getenv("KRKR2_REQUIRE_MOTION_GPU")) {
+        CHECK(motionGpuDispatches() == calls + 8);
+        CHECK(after.stateUploads == before.stateUploads + 1);
+        CHECK(after.stateReads == before.stateReads);
+        CHECK(after.channelReads == before.channelReads);
+    }
+    auto sample = [](EmotePhysics &body, double frames) {
+        std::vector<double> out;
+        body.update(frames, [&](const auto &, double v) { out.push_back(v); });
+        return out.at(0);
+    };
+    CHECK(sample(p, 0) == Catch::Approx(p.response(27)));
+    if(std::getenv("KRKR2_REQUIRE_MOTION_GPU")) {
+        CHECK(motionGpuTransfers().channelReads == after.channelReads + 1);
+        CHECK(motionGpuTransfers().stateReads == after.stateReads);
+    }
+    auto fork = p;
+    CHECK(sample(fork, 2) == Catch::Approx(p.response(29)));
+    CHECK(sample(p, 1) == Catch::Approx(p.response(28)));
+    std::string snapshot;
+    p.appendDebugState(snapshot);
+    CHECK(snapshot.find("\"p\":[28,0,0]") != std::string::npos);
+    p.reset({ b }, {}, {});
+    p.setAnchor("", {});
+    CHECK(sample(p, 1) == Catch::Approx(p.response(4)));
+}
+
+TEST_CASE("motion compute late anchors and wind match split steps",
+          "[motionplayer][compute][physics]") {
+    ChainRule c;
+    c.baseLayer = "late";
+    c.segments.resize(3);
+    for(auto &s : c.segments) {
+        s.length = 2;
+        s.p = { 1, 2, 3 };
+    }
+    c.varLr = "x";
+    EmotePhysics a, b;
+    for(auto *p : { &a, &b }) {
+        p->reset({}, { c }, {});
+        p->startWind(-40, 40, 5, 2, 7);
+        p->update(4, [](const auto &, double) { FAIL("unavailable anchor"); });
+        p->setAnchor("late", { 3, 2, 0 });
+    }
+    double x = 0, y = 0;
+    a.update(15, [&](const auto &, double v) { x = v; }, true);
+    for(int i = 0; i < 15; ++i)
+        b.update(1, [&](const auto &, double v) { y = v; }, true);
+    CHECK(x == Catch::Approx(y));
+    std::string left, right;
+    a.appendDebugState(left);
+    b.appendDebugState(right);
+    CHECK(left == right);
+    a.stopWind();
+    left.clear();
+    a.appendDebugState(left);
+    CHECK(left.find("\"gusts\":[]") != std::string::npos);
+}
+
+TEST_CASE("motion compute batches independent queued samples",
+          "[motionplayer][compute][tween]") {
+    float x = 0, y = 0, z = 0;
+    const QueuedSample batch[] = { { 4, 20, .5f, 2, &x },
+                                   { 4, 20, .25f, .5f, &y },
+                                   { 12, -8, .5f, 1, &z } };
+    auto before = motionGpuDispatches();
+    sampleQueuedBatch(batch, 3);
+    CHECK(x == 8);
+    CHECK(y == 12);
+    CHECK(z == 2);
+    if(std::getenv("KRKR2_REQUIRE_MOTION_GPU"))
+        CHECK(motionGpuDispatches() == before + 1);
+}
+
+TEST_CASE("motion compute rotates external forces before integration",
+          "[motionplayer][compute][physics]") {
+    EmotePhysics p;
+    BustRule b;
+    b.gravity = 2;
+    b.friction = 0;
+    p.reset({ b }, {}, {});
+    p.rotation = 1.5707963267948966;
+    p.bustForce = { 3, 0, 4 };
+    p.setAnchor("", {});
+    std::vector<double> values;
+    p.update(1, [&](const auto &, double v) { values.push_back(v); });
+    REQUIRE(values.size() == 2);
+    CHECK(values[0] == Catch::Approx(p.response(2)));
+    CHECK(values[1] == Catch::Approx(p.response(-3)));
+}
+
+TEST_CASE("motion compute recreates device resources after shared reset",
+          "[motionplayer][compute]") {
+    EmotePhysics resident;
+    BustRule rule;
+    rule.p = { 3, 0, 0 };
+    rule.gravity = 0;
+    rule.spring = 0;
+    rule.friction = 0;
+    rule.pv = { 1, 0, 0 };
+    resident.reset({ rule }, {}, {});
+    resident.setAnchor("", {});
+    resident.update(3, [](const auto &, double) {}, true);
+    float first = 0;
+    const QueuedSample beforeReset{ 4, 20, .5f, 2, &first };
+    sampleQueuedBatch(&beforeReset, 1);
+    CHECK(first == 8);
+    const auto dispatchesBefore = motionGpuDispatches();
+    krkr::sdl::gpu::ResetSharedDevice();
+    float second = 0;
+    const QueuedSample afterReset{ 4, 20, .25f, .5f, &second };
+    sampleQueuedBatch(&afterReset, 1);
+    CHECK(second == 12);
+    resident.update(3, [](const auto &, double) {}, true);
+    if(std::getenv("KRKR2_REQUIRE_MOTION_GPU")) {
+        REQUIRE(motionGpuDispatches() == dispatchesBefore + 2);
+        REQUIRE(krkr::sdl::gpu::SharedDeviceCreateCount() >= 2);
+    }
+    EmotePhysics fresh;
+    fresh.reset({ rule }, {}, {});
+    fresh.setAnchor("", {});
+    std::vector<double> values;
+    fresh.update(3, [&](const auto &, double v) { values.push_back(v); });
+    REQUIRE(values.size() == 2);
+    CHECK(values[0] == Catch::Approx(fresh.response(6)));
+}

@@ -10,6 +10,7 @@
 //---------------------------------------------------------------------------
 
 #include "tjsCommHead.h"
+#include "FrameDiagnostics.h"
 
 #include "tjsArray.h"
 #include "LayerManager.h"
@@ -27,6 +28,18 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+
+namespace {
+    std::uint64_t LayerManagerRectArea(const tTVPRect &rect) {
+        if(rect.is_empty())
+            return 0;
+        const auto width = static_cast<std::uint64_t>(
+            static_cast<std::int64_t>(rect.right) - rect.left);
+        const auto height = static_cast<std::uint64_t>(
+            static_cast<std::int64_t>(rect.bottom) - rect.top);
+        return width * height;
+    }
+} // namespace
 
 //---------------------------------------------------------------------------
 // tTVPLayerManager
@@ -1187,6 +1200,23 @@ void tTVPLayerManager::PrimaryMouseWheel(tjs_uint32 shift, tjs_int delta,
 }
 //---------------------------------------------------------------------------
 void tTVPLayerManager::AddUpdateRegion(const tTVPComplexRect &rects) {
+    if(krkr::render_metrics::current) {
+        std::uint64_t redundantRegions = 0;
+        std::uint64_t redundantArea = 0;
+        tTVPComplexRect::tIterator incoming = rects.GetIterator();
+        while(incoming.Step()) {
+            tTVPComplexRect::tIterator existing = UpdateRegion.GetIterator();
+            while(existing.Step()) {
+                tTVPRect intersection;
+                if(TVPIntersectRect(&intersection, *incoming, *existing)) {
+                    ++redundantRegions;
+                    redundantArea += LayerManagerRectArea(intersection);
+                }
+            }
+        }
+        krkr::render_metrics::RecordLayerRedundant(redundantRegions,
+                                                   redundantArea);
+    }
     UpdateRegion.Or(rects);
     if(UpdateRegion.GetCount() > TVP_UPDATE_UNITE_LIMIT)
         UpdateRegion.Unite();
@@ -1195,6 +1225,20 @@ void tTVPLayerManager::AddUpdateRegion(const tTVPComplexRect &rects) {
 //---------------------------------------------------------------------------
 void tTVPLayerManager::AddUpdateRegion(const tTVPRect &rect) {
     // the window is invalidated;
+    if(krkr::render_metrics::current) {
+        std::uint64_t redundantRegions = 0;
+        std::uint64_t redundantArea = 0;
+        tTVPComplexRect::tIterator existing = UpdateRegion.GetIterator();
+        while(existing.Step()) {
+            tTVPRect intersection;
+            if(TVPIntersectRect(&intersection, rect, *existing)) {
+                ++redundantRegions;
+                redundantArea += LayerManagerRectArea(intersection);
+            }
+        }
+        krkr::render_metrics::RecordLayerRedundant(redundantRegions,
+                                                   redundantArea);
+    }
     UpdateRegion.Or(rect);
     NotifyWindowInvalidation();
 }

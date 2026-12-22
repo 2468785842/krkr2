@@ -638,6 +638,12 @@ namespace motion {
             }
 
             if(hasOwnSource && !node.meshControlPoints.empty()) {
+                if(emoteLikePrepare && node.surfaceMeshActive &&
+                   node.gpuSurface && node.surfaceMeshCacheValid &&
+                   node.meshControlPoints == node.surfaceMeshCachePoints) {
+                    entry.gpuProjection.surface = node.gpuSurface;
+                    entry.gpuProjection.affine = dam;
+                }
                 entry.meshPoints.resize(node.meshControlPoints.size());
                 for(size_t pi = 0; pi + 1 < node.meshControlPoints.size();
                     pi += 2) {
@@ -1130,6 +1136,12 @@ namespace motion {
                 entry.viewport[3] = static_cast<float>(
                     static_cast<double>(entry.viewport[3]) + ofsY);
             }
+            auto &projection = entry.gpuProjection;
+            if(projection.translated)
+                projection.surface.reset();
+            projection.cameraX = ofsX;
+            projection.cameraY = ofsY;
+            projection.translated = true;
             for(size_t pi = 0; pi + 1 < entry.meshPoints.size(); pi += 2) {
                 entry.meshPoints[pi] = static_cast<float>(
                     static_cast<double>(entry.meshPoints[pi]) + ofsX);

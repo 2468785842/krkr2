@@ -159,6 +159,7 @@ namespace motion {
         }
 
         _independentLayerInherit = v;
+        noteEvaluationInput(detail::EvaluationInputKind::Transform);
         if(!_runtime) {
             return;
         }
@@ -355,6 +356,9 @@ namespace motion {
         return _hasPendingRootPos ? _pendingRootX : 0.0;
     }
     void Player::setX(double v) {
+        const bool changed = _pendingRootX != v || !_hasPendingRootPos ||
+            (_runtime && !_runtime->nodes.empty() &&
+             _runtime->nodes[0].delta.posX != v);
         _pendingRootX = v;
         _hasPendingRootPos = true;
         if(_runtime && !_runtime->nodes.empty()) {
@@ -363,6 +367,9 @@ namespace motion {
                 root.delta.posX = v;
                 root.delta.dirty = true;
             }
+        }
+        if(changed) {
+            noteEvaluationInput(detail::EvaluationInputKind::Transform);
         }
     }
     // Aligned to libkrkr2.so Player_getRootY (0x6D98B4) / Player_setRootY
@@ -373,6 +380,9 @@ namespace motion {
         return _hasPendingRootPos ? _pendingRootY : 0.0;
     }
     void Player::setY(double v) {
+        const bool changed = _pendingRootY != v || !_hasPendingRootPos ||
+            (_runtime && !_runtime->nodes.empty() &&
+             _runtime->nodes[0].delta.posY != v);
         _pendingRootY = v;
         _hasPendingRootPos = true;
         if(_runtime && !_runtime->nodes.empty()) {
@@ -381,6 +391,9 @@ namespace motion {
                 root.delta.posY = v;
                 root.delta.dirty = true;
             }
+        }
+        if(changed) {
+            noteEvaluationInput(detail::EvaluationInputKind::Transform);
         }
     }
 
@@ -1719,6 +1732,7 @@ namespace motion {
                 _physics.reset(busts, hair, parts);
                 if(_runtime)
                     ++_runtime->evaluationGeneration.physicsRules;
+                noteEvaluationInput(detail::EvaluationInputKind::Physics);
                 // Keep the script rules from being replaced by the motion's
                 // own on the next updateSwingPhysics().
                 _physicsMotion = nullptr;
@@ -1745,6 +1759,7 @@ namespace motion {
                        activeMotion->partsRules);
         if(_runtime)
             ++_runtime->evaluationGeneration.physicsRules;
+        noteEvaluationInput(detail::EvaluationInputKind::Physics);
         _physicsMotion = activeMotion;
         _physicsRulesFromScript = false;
         _bustOuterForce = {};
@@ -2029,6 +2044,7 @@ namespace motion {
             setX(x);
             setY(y);
         }
+        noteEvaluationInput(detail::EvaluationInputKind::Transform);
         _emoteDirty = true;
     }
 
@@ -2057,6 +2073,7 @@ namespace motion {
                 root.delta.dirty = true;
             }
         }
+        noteEvaluationInput(detail::EvaluationInputKind::Transform);
         _emoteDirty = true;
     }
 
@@ -2089,6 +2106,8 @@ namespace motion {
                 root.delta.dirty = true;
             }
         }
+        noteEvaluationInput(detail::EvaluationInputKind::Transform);
+        noteEvaluationInput(detail::EvaluationInputKind::Physics);
         _emoteDirty = true;
     }
 
@@ -2287,17 +2306,35 @@ namespace motion {
     }
 
     void Player::setEmoteMeshDivisionRatio(double v) {
+        if(_emoteMeshDivisionRatio != v) {
+            noteEvaluationInput(detail::EvaluationInputKind::Geometry);
+        }
         _emoteMeshDivisionRatio = v;
         _emoteMeshDivisionRatioDup = v;
     }
 
     // Aligned to libkrkr2.so:
     // sub_681F20: player+1184 = a2
-    void Player::setHairScale(double s) { _hairScale = s; }
+    void Player::setHairScale(double s) {
+        if(_hairScale != s) {
+            noteEvaluationInput(detail::EvaluationInputKind::Physics);
+        }
+        _hairScale = s;
+    }
     // sub_681F28: player+1192 = a2
-    void Player::setPartsScale(double s) { _partsScale = s; }
+    void Player::setPartsScale(double s) {
+        if(_partsScale != s) {
+            noteEvaluationInput(detail::EvaluationInputKind::Physics);
+        }
+        _partsScale = s;
+    }
     // sub_681F30: player+1200 = a2
-    void Player::setBustScale(double s) { _bustScale = s; }
+    void Player::setBustScale(double s) {
+        if(_bustScale != s) {
+            noteEvaluationInput(detail::EvaluationInputKind::Physics);
+        }
+        _bustScale = s;
+    }
 
     // Aligned to D3DEmotePlayer_startWind (0x530680) -> Player_startWind
     // (0x6709AC): normalize amplitude, optionally destroy/rebuild wind
@@ -2339,6 +2376,7 @@ namespace motion {
         // physics engine (emoteplayerclass.cpp startWind).
         _physics.startWind(normalizedMin, normalizedMax, absAmplitude, freqX,
                            freqY);
+        noteEvaluationInput(detail::EvaluationInputKind::Physics);
         _emoteDirty = true;
     }
 
@@ -2346,6 +2384,7 @@ namespace motion {
     void Player::stopWind() {
         _windState = {};
         _physics.stopWind();
+        noteEvaluationInput(detail::EvaluationInputKind::Physics);
         _emoteDirty = true;
     }
 
@@ -2371,6 +2410,7 @@ namespace motion {
         target->y = y;
         target->transition = transition;
         target->ease = ease;
+        noteEvaluationInput(detail::EvaluationInputKind::Physics);
         _emoteDirty = true;
     }
 
@@ -2405,6 +2445,8 @@ namespace motion {
     tTJSVariant Player::getCameraOffset() { return _cameraPosition; }
 
     void Player::setCameraOffset(tTJSVariant offset) {
+        const float previousX = _cameraOffsetX;
+        const float previousY = _cameraOffsetY;
         _cameraPosition = offset;
         // Aligned to libkrkr2.so sub_6D9A38: setCameraOffset(x, y)
         // Stores as float at Player+144/148. NCB passes a Point with x,y.
@@ -2417,6 +2459,9 @@ namespace motion {
                 if(obj->PropGet(0, TJS_W("y"), nullptr, &yv, obj) == TJS_S_OK)
                     _cameraOffsetY = static_cast<float>(yv.AsReal());
             }
+        }
+        if(previousX != _cameraOffsetX || previousY != _cameraOffsetY) {
+            noteEvaluationInput(detail::EvaluationInputKind::Geometry);
         }
     }
 

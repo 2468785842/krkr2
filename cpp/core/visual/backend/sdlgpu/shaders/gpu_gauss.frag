@@ -30,7 +30,8 @@ void main() {
     const int height = p.w;
     const int count = 2 * radius + 1;
     const vec2 srcSize = vec2(float(width), float(height));
-    float sum[4] = float[4](0.0, 0.0, 0.0, 0.0);
+    // 与 CPU 一致，乘法和加法分别舍入。FMA 的末位差异会使每趟截断相差 1。
+    precise vec4 sum = vec4(0.0);
     for(int k = -radius; k <= radius; ++k) {
         ivec2 sp = pos;
         if(vertical == 0)

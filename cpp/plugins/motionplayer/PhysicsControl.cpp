@@ -8,6 +8,12 @@
 namespace motion::detail {
 
     void EmotePhysics::appendDebugState(std::string &out) const {
+        if(resident_) {
+            auto snapshot = *this;
+            snapshot.materialize();
+            snapshot.appendDebugState(out);
+            return;
+        }
         const auto vec = [](const PhysicsVec3 &v) {
             return fmt::format("[{:.17g},{:.17g},{:.17g}]", v.x, v.y, v.z);
         };
@@ -83,6 +89,8 @@ namespace motion::detail {
     void EmotePhysics::reset(const std::vector<BustRule> &busts,
                              const std::vector<ChainRule> &hair,
                              const std::vector<ChainRule> &parts) {
+        resident_.reset();
+        outputs_.clear();
         busts_.clear();
         chains_.clear();
         anchorBaseLayers_.clear();
@@ -173,6 +181,7 @@ namespace motion::detail {
         windGoal_ = goal;
         windSpeed_ =
             (goal > start ? 1.0 : -1.0) * std::min(std::abs(speed), 128.0);
+        restartWind_ = true;
         gusts_ = {};
         windRemainder_ = 0.0;
         windMin_ = std::min(minimum, maximum);
@@ -181,6 +190,7 @@ namespace motion::detail {
 
     void EmotePhysics::stopWind() {
         wind_ = false;
+        restartWind_ = true;
         gusts_ = {};
         windRemainder_ = 0.0;
     }

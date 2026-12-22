@@ -14,8 +14,13 @@ namespace krkr::frame_stats {
     inline SDL_GPURenderPass *
     BeginGPURenderPass(SDL_GPUCommandBuffer *cmd,
                        const SDL_GPUColorTargetInfo *targets, Uint32 count,
-                       const SDL_GPUDepthStencilTargetInfo *depth) {
-        auto *pass = SDL_BeginGPURenderPass(cmd, targets, count, depth);
+                       const SDL_GPUDepthStencilTargetInfo *depth,
+                       bool batch = false) {
+        auto begin = [&] {
+            return SDL_BeginGPURenderPass(cmd, targets, count, depth);
+        };
+        auto *pass = batch ? render_metrics::MeasureBatchRenderPassStart(begin)
+                           : render_metrics::MeasureRenderPass(begin);
         if(current && pass)
             ++current->gpu.renderPasses;
         return pass;
@@ -38,6 +43,7 @@ namespace krkr::frame_stats {
                 current->gpu.instances += instances;
             }
         }
+        render_metrics::RecordDraw(vertices, instances);
         SDL_DrawGPUPrimitives(pass, vertices, instances, firstVertex,
                               firstInstance);
     }

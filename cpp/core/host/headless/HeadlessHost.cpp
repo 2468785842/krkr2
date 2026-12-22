@@ -349,6 +349,10 @@ namespace krkr::headless {
                 if(ending)
                     return;
                 FrameStats diagnostics;
+                static const bool renderMetricsEnabled =
+                    krkr::sdl::EnvSwitchEnabled("KRKR2_RENDER_METRICS", false);
+                krkr::render_metrics::FrameScope renderMetrics(
+                    renderMetricsEnabled);
                 // The engine only ever observes the virtual clock, so a frame
                 // is exactly one step of game time no matter how long the host
                 // took to run it. Timers and audio follow the same step.
@@ -372,6 +376,10 @@ namespace krkr::headless {
                     focused = nullptr;
                 if(windows.empty())
                     ending = true;
+                if(renderMetrics.Active()) {
+                    krkr::render_metrics::ReportCounters(stderr, frameCount,
+                                                         renderMetrics.Data());
+                }
             }
 
             void StepFrames(int count) override {

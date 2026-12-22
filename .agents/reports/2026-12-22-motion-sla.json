@@ -1,0 +1,145 @@
+{
+  "scene": "<GAME>/<SCENE>",
+  "platform": "Windows x64 Release Vulkan",
+  "base": "d08ee3a6 + 工作树改动",
+  "engine_sha256": [
+    "8001be9b7a92c12c12adbe4e513697dc24e2067e9058dfc6b3c033273056b67e",
+    "e3e352246158408873bd6d91ff133e84d6c1d3af0cd1647473fdb07b2b618e26"
+  ],
+  "method": "tools/trace/motion_ab.py replay，均为 incremental。窗口预热 720 帧，批量推进 721–900。统计与状态分别另跑，耗时区间嵌套。",
+  "order": [
+    "旧新",
+    "新旧",
+    "旧新"
+  ],
+  "batch_ms": {
+    "before": [
+      7294.1301,
+      7349.6214,
+      7228.4192
+    ],
+    "after": [
+      6553.1869,
+      6557.2603,
+      6584.0459
+    ]
+  },
+  "mean_per_frame": {
+    "before": {
+      "update_us": 37381.0,
+      "progress_us": 17701.522,
+      "selection_us": 3845.756,
+      "geometry_us": 8911.572,
+      "draw_us": 13675.594,
+      "submit_us": 4230.556,
+      "wait_us": 2399.472,
+      "calls_bind": 2330.178,
+      "bind_us": 1032.839,
+      "sla_us": 13671.944,
+      "sla_prepare_us": 1134.972,
+      "sla_commands_us": 70.056,
+      "sla_items": 64.0,
+      "sla_item_us": 9732.011,
+      "sla_copies": 59.0,
+      "sla_copy_us": 8622.9,
+      "sla_mask_us": 2343.306,
+      "sla_update_us": 0.211,
+      "sla_submit_us": 3265.439,
+      "sla_wait_us": 0.0,
+      "submits": 146.1,
+      "draw_batch_submits": 78.1,
+      "gpu_draws": 424.356,
+      "render_passes": 484.322,
+      "copy_passes": 361.383,
+      "vertex_bytes": 915876,
+      "copy_bytes": 25008181.444,
+      "frame_total_us": 40429.028
+    },
+    "after": {
+      "update_us": 34225.828,
+      "progress_us": 17939.139,
+      "selection_us": 3892.117,
+      "geometry_us": 8925.417,
+      "draw_us": 10259.811,
+      "submit_us": 1755.117,
+      "wait_us": 2410.239,
+      "calls_bind": 2330.178,
+      "bind_us": 1069.122,
+      "sla_us": 10256.544,
+      "sla_prepare_us": 1075.594,
+      "sla_commands_us": 71.233,
+      "sla_items": 64.0,
+      "sla_item_us": 6364.294,
+      "sla_copies": 59.0,
+      "sla_copy_us": 5377.194,
+      "sla_mask_us": 2323.089,
+      "sla_update_us": 0.311,
+      "sla_submit_us": 868.794,
+      "sla_wait_us": 0.0,
+      "submits": 36.978,
+      "draw_batch_submits": 25.756,
+      "gpu_draws": 424.356,
+      "render_passes": 484.322,
+      "copy_passes": 361.383,
+      "vertex_bytes": 915876,
+      "copy_bytes": 25008181.444,
+      "frame_total_us": 37247.328
+    }
+  },
+  "diagnostics": {
+    "window": {
+      "shots": {
+        "720": [
+          1280,
+          720,
+          12658669594999461820,
+          "c96494a04a7ca15b58550e1094e5fc799296271e41efefabee84fe4c320407ba"
+        ],
+        "900": [
+          1280,
+          720,
+          7829292870180716383,
+          "157f7d15574fb88f384c5f53e8d053c2af3051225df2297a2dad383d07f85ea7"
+        ]
+      },
+      "state_sha256": "4cf4219d0299c84fb9dc068f04ff07681efd80f4213795fa3dc3952e8964ab0d",
+      "counters": {
+        "skip_candidates": 5760,
+        "skip_layer_hits": 0,
+        "eval_final": 5760,
+        "plan_hits": 360,
+        "skip_miss_no_final": 5760
+      }
+    },
+    "headless": {
+      "shots": {
+        "840": [
+          1280,
+          720,
+          14146741222857948997,
+          "c91c0c81305bae8ffc9aa3f6bf69e147bbd026488c2962a4240388ebc72445e3"
+        ],
+        "1740": [
+          1280,
+          720,
+          10757611728286981648,
+          "53c82c49dafa245ee15f30da2a3d67a91d75073c1461472b9e10f6c4045f6730"
+        ]
+      },
+      "state_sha256": "c94c8a35017700294c5d9643d0dcdbfb46005f31268c24d6535803f522d539c2",
+      "counters": {
+        "skip_candidates": 28800,
+        "skip_layer_hits": 0,
+        "eval_final": 28800,
+        "plan_hits": 1800,
+        "skip_miss_no_final": 28800
+      }
+    }
+  },
+  "median_ms_per_frame": [
+    40.5229,
+    36.4292
+  ],
+  "median_reduction_percent": 10.1,
+  "limits": "两版在第 720 帧的截图一致，基线区域哈希与历史黄金不同，未修改黄金。仅测本机指定场景。"
+}

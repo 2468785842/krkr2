@@ -1,7 +1,6 @@
 # MotionPlayer 架构概览
 
 > **文档索引：** [`README.md`](README.md)  
-> **文档版本：** 2026-06-08  
 > **代码路径：** `cpp/plugins/motionplayer/`  
 > **样本数据：** [`tests/unit/data/emote/e-mote3.0バニラパジャマa.json`](../../../../tests/unit/data/emote/e-mote3.0バニラパジャマa.json)（由同名 `.psb` 经 `psbfile` 导出，**非运行时格式**）
 > **API 与脚本用法：** [`MOTIONPLAYER_API_GUIDE.md`](MOTIONPLAYER_API_GUIDE.md)  
@@ -25,232 +24,131 @@ MotionPlayer 是 M2 Inc. 为 KiriKiri / TVP 提供的 **Motion / E-mote** 插件
 
 ## 2. 分层架构
 
-```mermaid
-flowchart TB
-    subgraph tjs [TJS2 脚本层]
-        INIT[motion.tjs 加载插件]
-        MRM[MotionResourceManager]
-        ASM[AffineSourceMotion.tjs]
-        GFX[GFX_Motion.tjs / KAG]
-    end
+以 E-mote 立绘为例，先区分三种容易混淆的“层”。
 
-    subgraph ncb [ncbind 绑定层]
-        MAIN[main.cpp]
-        EP[EmotePlayer]
-        PL[Player 同名类]
-        RM[ResourceManager]
-        SLA[SeparateLayerAdaptor]
-    end
+| 层次 | 数据 | 生命周期与用途 |
+|---|---|---|
+| PSB 图层定义 | `layerList`、`children`、`frameList` | 描述动作的层级、关键帧和资源引用 |
+| 动画实例 | 每个 `PlayerRuntime` 的 `nodes` | 建树时生成 `MotionNode`，逐帧更新参数、累积变换和几何 |
+| 引擎显示层 | TVP `Layer` 或适配器提供的绘制目标 | 接收图元，随后参与窗口合成 |
 
-    subgraph core [C++ 核心]
-        EF[PlayerMotionLoad + PSBFile]
-        META[PlayerTimeline / metadata]
-        OBJ[NodeTree / MotionNode]
-        NODE[MotionNode / PlayerInternal]
-        TL[PlayerTimeline / PhysicsControl]
-        REN[PlayerRenderItems + PlayerRenderExecute]
-    end
+一张立绘的多个节点可以共同画到一个目标 Layer。节点还可能只提供变换、形状或蒙版。
+排查时先看节点是否求出了正确位置，再看它是否生成了绘制项，最后确认绘制目标。
 
-    subgraph engine [KrKr2 引擎]
-        LAYER[tTJSNI_BaseLayer]
-        BLIT[AffineBlt / 网格变形]
-    end
+## 3. 源码导航
 
-    INIT --> MRM
-    ASM --> EP
-    GFX --> PL
-    MRM --> RM
-    EP --> RM
-    PL --> RM
-    MAIN --> EP
-    MAIN --> PL
-    RM --> EF
-    EP --> EF
-    EF --> META
-    EF --> OBJ
-    OBJ --> NODE
-    EP --> REN
-    REN --> LAYER
-    LAYER --> BLIT
-```
-
-### 2.1 职责划分
-
-| 层级 | 职责 |
-|------|------|
-| **脚本** | 插件加载、资源引用计数、仿射合成、KAG 标签到 `setVariable` / `playTimeline` 的映射 |
-| **EmotePlayer** | TJS 属性/方法壳；持有运行时状态、当前 motion、时钟 `clockPassed` |
-| **PlayerRuntime** | PSB 解析、节点树构建、变量/Timeline/物理/眨眼更新（`PlayerCore.cpp`、`NodeTree.cpp`） |
-| **PlayerRenderItems** | 节点树遍历、`progress` 求值、渲染项收集、子 motion 合并 |
-| **PlayerRenderExecute** | Bezier 网格细分、`AffineBlt` 三角形贴片 |
-| **psbfile** | `PSBFile` 二进制读表、`readAllObjs` 导出 JSON（调试用） |
-
-> **说明：** 注释中「EmotePlayer 和 Player 是一个玩意」指 KrKr2 当前实现里 **立绘逻辑集中在 `EmotePlayer` + `emotefile`**；原版 Windows 的 `Motion.Player` 是更重的 MTN/子 Player 树实现，本仓库 `Player` 类与 `EmotePlayer` 并列注册，MTN 路径仍在演进中。
-
----
-
-## 3. 源码模块图
-
-> **2026-12-04 校正：** 本节旧版列出的 `emoteplayerclass.*`、`emotefile.h`、
-> `EmoteFileCore.cpp`、`EmoteMetadata.cpp`、`EmoteMotion.cpp`、`EmoteNode.cpp`、
-> `EmoteTimeline.cpp`、`EmotePhysics.cpp`、`EmoteFrame.cpp`、`EmoteInternal.cpp`、
-> `EmoteTVPRenderer.cpp` **在本仓库中均不存在**——那是上游 sdl3 参考实现
-> （工作区 `out/upstream/krkrsdl3/plugins/emoteplayer/`）的文件名。下述模块图已按
-> `cpp/plugins/motionplayer/` 实际 51 个源文件重写。
-
-```
-cpp/plugins/motionplayer/            (51 个 .cpp/.h，约 2.4 万行)
-├── main.cpp                 722    # ncbind：motionplayer.dll / emoteplayer.dll 双模块名注册
-├── Player.h                 796    # Player 类声明
-├── PlayerInternal.h        1766    # 内部数据结构：MotionNode 树、结构源判定、缓存布局
-├── MotionNode.h             464    # 节点/帧数据模型（nodeType、paintBox、parameterize）
-├── NodeTree.h/.cpp       25/391    # 节点树构建与遍历
-│
-├── 加载与资源
-│   ├── PlayerMotionLoad.cpp      302   # PSB/MTN 装载、motion/clip 列表
-│   ├── PlayerResource.cpp         92   # 资源注册
-│   ├── ResourceManager.h/.cpp  58/289  # NCB loadSource 入口；含未防护的 TVPGetPlacedPath
-│   ├── SourceCache.h/.cpp    231/685   # 贴图源缓存与候选生成调用
-│   └── RuntimeSupport.h/.cpp 540/2081  # 通用运行时支撑：路径、日志、仿射、边界
-│
-├── 更新与求值
-│   ├── PlayerCore.cpp           1757   # 主循环、参数表加载（§2.4 的优先级在此）
-│   ├── PlayerFrameProgress.cpp  1063   # frameProgress 全量路径
-│   ├── PlayerUpdateLayers.cpp    200   # updateLayers + 可见性（bitmask）
-│   ├── PlayerUpdateLayersInternal.h 486
-│   ├── PlayerUpdateLayerEval.cpp 1004  # 逐层 eval
-│   ├── PlayerUpdateGeometry.cpp  943   # 变形/网格顶点
-│   ├── PlayerUpdateParticles.cpp 922   # 粒子（nodeType 4）
-│   ├── PlayerUpdateChildMotion.cpp 637 # 子 motion 递进
-│   ├── PlayerUpdateAnchor.cpp    159   # 锚点
-│   └── PlayerVariable.cpp        628   # setVariable/getVariable 与 clamp/eval 后处理
-│
-├── 绘制
-│   ├── PlayerDrawDispatch.cpp    322   # 绘制入口；drawAffineMatrix 取逆（§4.2）
-│   ├── PlayerRenderItems.cpp    1264   # prepareRenderItems、子 motion 合并、逐顶点应用仿射
-│   ├── PlayerRenderTargets.cpp  1688   # 画布尺寸、SLA 子层创建、调试红块
-│   ├── PlayerRenderExecute.cpp  1109   # 实际提交绘制
-│   ├── PlayerRenderInternal.h/.cpp 88/977 # 渲染内部：源解析、探测
-│   ├── PlayerRender.cpp           67   # 渲染薄封装
-│   └── PrivateMotionGLL.h/.cpp  40/908 # SLA 私有 Layer、SetSize、GLL 适配
-│
-├── 适配与周边
-│   ├── EmotePlayer.h/.cpp    269/868   # E-mote 对外播放接口
-│   ├── SeparateLayerAdaptor.h/.cpp 129/407 # SeparateLayerAdaptor
-│   ├── D3DAdaptor.h/.cpp      84/191   # D3D 适配
-│   ├── D3DEmoteModule.h           39
-│   ├── PlayerLayerQuery.cpp      348   # Layer 尺寸/变体查询
-│   ├── PlayerTimeline.cpp        600   # metadata 时间轴
-│   ├── HitTestInternal.h          86
-│   ├── BezierPatch.h/.cpp     58/134   # Bezier 网格求点
-│   ├── BlinkControl.h/.cpp    34/56    # 眨眼控制
-│   ├── PhysicsControl.h/.cpp 349/105   # 物理控制（无仿真）
-│   ├── MotionNodeBridge.cpp       96
-│   └── docs/                           # 本文档、API 指南、progress 对照
-```
-
-依赖：`psbfile`（`PSB::PSBFile`）、`krkr2plugin`、OpenCV（贴图解码）、glm（矩阵）。
-`cpp/third_party/` 不参与本插件。
-
----
+| 追踪对象 | 入口与职责 |
+|---|---|
+| 脚本调用 | [EmotePlayer.cpp](../EmotePlayer.cpp) 包装内部 `Player`，调整时间步并转发绘制请求 |
+| 资源定义 | [ResourceManager.cpp](../ResourceManager.cpp)、[RuntimeSupport.cpp](../RuntimeSupport.cpp) 加载 PSB，建立模块对象与快照的关联 |
+| 播放实例 | [Player.h](../Player.h) 保存播放器控制状态和物理实例，[RuntimeSupport.h](../RuntimeSupport.h) 定义 `MotionSnapshot`、`PlayerRuntime` 和绘制项 |
+| 动作切换 | [PlayerCore.cpp](../PlayerCore.cpp)、[PlayerMotionLoad.cpp](../PlayerMotionLoad.cpp) 选择动作、建树、初始化变量 |
+| 节点状态 | [NodeTree.cpp](../NodeTree.cpp) 构建 [MotionNode](../MotionNode.h)，[PlayerUpdateLayers.cpp](../PlayerUpdateLayers.cpp) 调度求值 |
+| 帧推进 | [PlayerFrameProgress.cpp](../PlayerFrameProgress.cpp) 协调时间轴、控制器、物理、图层和事件 |
+| 绘制 | [PlayerDrawDispatch.cpp](../PlayerDrawDispatch.cpp) 识别目标，[PlayerRenderTargets.cpp](../PlayerRenderTargets.cpp) 执行对应的目标路径 |
 
 ## 4. 运行时数据流
 
-### 4.1 加载
+### 4.1 加载与初始化
 
-```
-ResourceManager::load(path)
-  → emotefile::load(path)
-      → PSBFile::loadPSBFile
-      → emotefile::GenerateAniTree()
-           ├─ spec → isKrkr / colorType
-           ├─ metadata → emotemetadata
-           ├─ object   → map<chara, emoteobject>
-           ├─ screenSize → _limitArea 基准
-           ├─ source   → 贴图/icon 字典
-           └─ 扫描 motion 树计算 syncTime
-  → 返回 file->root() 给 TJS（Dictionary，含 metadata 等）
-```
-
-脚本侧（`AffineSourceMotion`）：
-
-1. `motion_manager.load("xxx.psb")` 得到 `metadata`
-2. `new Motion.EmotePlayer(rm)`，`motionKey` = 放置路径
-3. `chara` / `play(metadata.base.motion)` / `initPhysics(metadata)`
+1. `ResourceManager::load` 调用 `loadPSBVariant`。成功构造快照时返回其 `moduleValue`。
+   若快照加载失败，仍会尝试把 PSB 根对象转换为 TJS 值。因此拿到字典并不能证明动作可播放。
+2. `lookupModuleSnapshot` 按模块对象身份查找快照。沿 `ensureMotionLoaded` 或
+   `onFindMotion` 检查资源和动作选择，当前资源保存在 `_runtime->activeMotion`。
+   `addEmoteFile` 可将附加快照挂到当前资源并合并资源引用。
+3. 播放路径先 `buildNodeTree()`，再 `initVariables()`。建树优先使用选中 clip 的非空
+   `layerList`，否则使用快照的 `layerList`。节点与子实例的组织见第 5 节。
 
 ### 4.2 每帧更新（E-mote）
 
-```
-AffineSourceMotion.drawAffine
-  → setCoord / setScale / setRotate / setVariable…
-  → _player.progress(interval_ms)
-  → _player.draw(SeparateLayerAdaptor | Layer)
-```
+`EmotePlayer::progress(dt)` 的输入单位为毫秒。经 `dt * DefaultSpeedRatio / _speedRatio`
+调整后传给 `Player::advanceByMilliseconds`。以下是已识别为 E-mote 的动作进入
+`advanceEmoteFrame` 后的顺序。其他动作及 `Motion.Player` 的入口见[推进专题](MOTIONPLAYER_PROGRESS.md)。
 
-`EmotePlayer::progress` 核心分支（`PlayerFrameProgress.cpp`）：
-
-| 条件 | 行为 |
-|------|------|
-| 变量表非空（E-mote 立绘） | 更新眼/眉/时间轴控制；motion `progress(0, …)`（时间轴驱动变量，节点 tick 传 0） |
-| 否则（偏 MTN / 无变量表） | `clockPassed` 推进；`progress(clockPassed, …)`；到 `lastTime` 或 `syncTime` 停止 |
-
-### 4.3 绘制
-
-```
-EmotePlayer::draw(layer)
-  → PlayerDrawDispatch::draw
-      ├─ queryLayerCanvasSize（失败回退 activeMotion 尺寸）
-      ├─ PlayerRenderItems::prepareRenderItems（含子 motion 合并）
-      ├─ PlayerRenderExecute：Bezier 网格 + AffineBlt 三角形贴片
-      └─ 逐顶点应用 drawAffineMatrix 后提交到目标 Layer
+```text
+毫秒 × 60 / 1000 → dtFrames
+  → 推进播放时钟、Timeline、变量动画和控制器
+  → 输出后处理、眨眼、参数同步
+  → 应用整体变换补间，检查物理规则，取得求值计划
+  → 按需预求值 → 更新摆动物理 → 再同步参数
+  → Final 最终求值
+  → calcBounds → dispatchPendingMotionEvents
 ```
 
-`SeparateLayerAdaptor` 在 `AffineLayer` 上提供独立子 Layer，避免污染父层像素（`entryOwner` 时引用计数创建）。
+路由与节点时间分开判断。`isEmoteLikeMotion` 选择求值路径。
+`emoteUsesVariableTimeline` 根据实际变量表决定树的求值时间取 0 还是 `_clipClock`。
+取 0 时 Timeline 和控制器仍能推进，参数变化会改变节点姿态。
 
-### 4.4 MultiCache
+### 4.3 物理与相机预求值
 
-路径形如 `a.psb:b.psb` 时，`play` 会对 `cacheData` 中多个 `emotefile` 调用 `addEmoteFile` 交叉挂载，便于双角色共享资源解析。
+| 有启用的物理规则 | 相机速度非零 | Final 之前的求值 |
+|---|---|---|
+| 否 | 否 | 无 |
+| 是 | 否 | `PhysicsAnchor`，可按锚点依赖范围裁剪 |
+| 否 | 是 | `CameraPrepass` |
+| 是 | 是 | `PhysicsAnchorAndCamera`，合并预遍历 |
 
----
+以头发为例，头部在本帧移动后，物理需要先知道发根的新位置。预求值提供锚点，
+`updateSwingPhysics` 采样后更新发链，再用 `writeEvalOutputValue` 写回控制变量。
+参数重新同步后，Final 使用这些值计算本帧头发姿态。预求值不提交绘制。
 
-## 5. 内存对象模型（C++）
+- [PhysicsControl.cpp](../PhysicsControl.cpp) 管理规则、锚点和风。
+  未由脚本提供规则时，动作切换会从快照取得 `bustRules`、`hairRules`、`partsRules`。
+- [EmotePhysics::update](../PhysicsControl.h) 按 60 Hz 固定步积分，单次最多接收 15 帧，
+  小数余量留到下次。胸部使用单点状态，头发和部件使用分段链，按规则处理外力、阻尼和约束。
+- 仅在 `PhysicsAnchor` 且锚点依赖裁剪生效时，预遍历可以省去可见性、形状包围盒和形状几何等工作。
+  联合相机预遍历需要单独判断，不能套用该条件。
 
-与 JSON / PSB 字段的对应关系：
+### 4.4 绘制与合成
 
+1. `EmotePlayer::draw` 转发给 `Player::drawCompat`，按普通 Layer、
+   `SeparateLayerAdaptor` 或 `D3DAdaptor` 选择目标路径。独立层适配器可让立绘在独立目标上合成。
+2. [PlayerRenderItems.cpp](../PlayerRenderItems.cpp) 收集 `PreparedRenderItem`，
+   在父级指定位置合并子 Player 图元。普通节点的 `sortKey` 取 `accumulated.posZ`。
+   `finishPreparedRenderItems` 按键升序稳定排序，相同键保留收集顺序，然后建立
+   `parentItem` / `childItems` 关系。
+3. [PlayerRenderExecute.cpp](../PlayerRenderExecute.cpp) 根据合成路径处理纹理、蒙版和混合，
+   使用局部或世界网格调用 `MeshCopy`、`OperateMesh` 等接口。引擎后端见
+   [渲染与呈现](../../../../docs/subsystems/render-presentation.md)。
+
+父子变换依赖决定节点求值顺序，累积 Z 和合成关系决定画面遮挡。遇到前发被脸挡住时，
+应检查最终图元的排序键、同键插入位置和蒙版关系，单看节点下标无法判断前后。
+
+## 5. 节点组织与遍历
+
+### 5.1 每个 Player 有自己的节点数组
+
+`walkTree` 在建树时递归解析 `children`，支持内联字典和指向根图层列表的索引。
+节点按深度优先顺序追加，父节点先于子节点。下面是示意结构，方括号内为本实例的下标。
+
+```text
+主 Player.nodes
+[0] 根       parentIndex = -1
+[1] 身体     parentIndex = 0
+[2] 头部     parentIndex = 1
+[3] 眼睛     parentIndex = 2   type 3 → 子 Player.nodes
+                                       [0] 根    parentIndex = -1
+                                       [1] 瞳孔  parentIndex = 0
+[4] 特效     parentIndex = 0   type 4 → 多个粒子实例
 ```
-emotefile
-├── _metadata: emotemetadata
-│   ├── base: chara, motion          ← metadata.base
-│   ├── _varList: map<label, float>  ← metadata.variableList（仅 label，初值 0）
-│   ├── _timelineControl[]           ← metadata.timelineControl
-│   ├── _eyeControl / _eyebrowControl
-│   ├── _hairControl / _partsControl / _bustControl
-│   └── _selectorControl / _attrcomp
-├── _objects: map<string, emoteobject*>
-│   └── motion: map<string, emotemotion*>
-│       ├── layer[]: emotenode* 树
-│       ├── nodeList: 扁平列表（遍历用）
-│       ├── parameter[]: emoteVar*（参数化节点）
-│       └── lastTime, syncTime, loopTime
-├── _source: map<string, emotesource*>
-│   └── icon: map<string, emoteicon*>
-└── _screenSize, _stereovisionProfile
-```
 
-**emotenode** 关键字段：
+跨实例定位节点需要同时记录 Player 和节点下标。类型 0 常用于图像，类型 1 表示形状，
+类型 3 引用子动作，类型 4 管理粒子，类型 12 参与蒙版引用。建树还会记录类型 3、4 的
+`parameterChildNodeIndices`，参数绑定时通过这些位置读取当前子实例。
 
-| 字段 | 含义 |
-|------|------|
-| `type` | 节点类型（布局/空白/贴片/模板遮罩等，见 §6.4） |
-| `frameList` | 关键帧序列 |
-| `children` | 子节点 |
-| `label` | 图层名、Hit 名、motion 引用路径 |
-| `meshDivision` | 网格细分密度 → 渲染性能 |
-| `parameterize` | 绑定到 `emoteVar`，由变量驱动帧索引 |
+### 5.2 一次 E-mote 求值如何穿过子实例
 
-**emoteframe.content** 常见键：`coordX/Y/Z`、`angle`、`sx/sy`、`zx/zy`、`opa`、`src`（`layout` / `blank/…` / `motion/…`）、`bp`（32 个 Bezier 控制点）、`mask`。
-
----
+1. **进入父实例**。先执行 Phase 1 同步，再由 [Phase 2](../PlayerUpdateLayerEval.cpp)
+   根据时间或绑定参数定位关键帧，计算局部属性并结合父节点的累积变换。
+   `MotionNode` 用两个 `ClipSlot` 保存帧状态，帧类型 0、2、3 分别代表不可见、静态和插值。
+2. **计算几何**。Phase 3 处理相机约束、顶点、可见性、相机节点、形状包围盒和形状几何。
+   锚点预遍历的裁剪条件见第 4.3 节。
+3. **进入子实例**。`runLayerTaskScheduler` 用显式栈保存父实例的游标和待恢复状态。
+   [子动作](../PlayerUpdateChildMotion.cpp)和[粒子](../PlayerUpdateParticles.cpp)
+   需要更新子 Player 时压栈，子任务结束后恢复父任务。
+4. **回到父实例**。`evaluateEmoteLayersPostSubNode` 调用
+   [updateEmoteSurfaceGeometry](../PlayerUpdateGeometry.cpp) 处理曲面几何。
+   绘制准备另有自己的遍历状态，详见第 12 节。
 
 ## 6. e-mote 3.0 数据格式（索引）
 
@@ -261,17 +159,12 @@ emotefile
 | `e-mote3.0バニラパジャマa.psb` | **运行时**二进制 |
 | `e-mote3.0バニラパジャマa.json` | `psbfile` 导出视图（单测 / diff / 文档） |
 
-| 根键 | C++ 消费处 | 一句话 |
-|------|------------|--------|
-| `metadata` | `emotemetadata` | 变量、Timeline、物理、catalog |
-| `object` | `_objects` | 角色 → motion clip → `layer` 树 |
-| `screenSize` | `_screenSize` | 逻辑画布（样本 800×1080） |
-| `source` | `_source` | 贴图资源与 `pixel` 索引 |
-| `spec` | `GenerateAniTree` | `krkr` / `win` / `common` |
-
-**与 §5 对象模型的对应：** `emotefile` → `emoteobject` → `emotemotion` → `emotenode` 树 + `emoteicon`；`frameList.content` 驱动 `progress` 中的 `renderMethod` 栈。
-
----
+| PSB 根键 | 运行时用途 |
+|---|---|
+| `metadata` | 变量、Timeline、控制器与物理规则 |
+| `object` | 角色、动作、clip 与图层定义 |
+| `screenSize` | 逻辑画布尺寸 |
+| `source` | 纹理和 icon 资源引用 |
 
 ## 7. 脚本集成要点
 
@@ -306,9 +199,7 @@ Motion.ResourceManager.setEmotePSBDecryptFunc(func);
 | **立绘不可见 / 离屏无像素** | [`MOTIONPLAYER_DRAW_VISIBILITY.md`](MOTIONPLAYER_DRAW_VISIBILITY.md)（环境变量调试开关说明） |
 | **矩阵 / TVP 坐标 / 位置偏差** | [`MOTIONPLAYER_TVP_COORDINATES.md`](MOTIONPLAYER_TVP_COORDINATES.md)、[`MOTIONPLAYER_MATRIX_PIPELINE.md`](MOTIONPLAYER_MATRIX_PIPELINE.md) |
 | JSON 结构对照 | `tests/unit/data/emote/e-mote3.0バニラパジャマa.json` |
-| 渲染脚本 | `tests/unit/data/emote/motionplayer_render.tjs` |
-| 单元测试 | `tests/unit/plugins/motionplayer-dll.cpp` |
-| PSB → JSON | `psbfile` 插件 / `tools/psb-export` |
+| 单元测试 | [MotionPlayer 测试目录](../../../../tests/unit/plugins/motionplayer/) |
 
 **绘制调试开关（运行时环境变量，默认全关）：** 本仓库没有 `EMOTE_DRAW_DEBUG` 这类编译宏，
 也没有 `EmoteDrawDebug.h`。可用开关为 `KRKR2_MOTION_DEBUG_RECT`、
@@ -319,14 +210,9 @@ Motion.ResourceManager.setEmotePSBDecryptFunc(func);
 
 ## 9. 实现状态（KrKr2）
 
-| 模块 | 状态 |
-|------|------|
-| PSB 加载 / 动画树 / 变量表 / Timeline 解析 | 较完整 |
-| `progress` + `draw`（TVP 网格） | 可用，性能受 `meshDivision` 影响 |
-| `initPhysics` / 风 / 完整 MTN Player | 部分 TODO |
-| 与原版 Windows D3D 路径 | 未移植；使用 Layer + AffineBlt |
-
----
+当前实现包含 PSB 快照加载、节点求值、摆动物理、适配器分派与网格绘制。
+第 4 节描述 E-mote 路径，完整 MTN 兼容性、物理数值和画面一致性仍需按具体用例验证。
+`D3DAdaptor` 是插件兼容接口，名称不表示启用了独立的 Windows D3D 渲染后端。
 
 ## 10. 相关文档
 
@@ -350,8 +236,63 @@ Motion.ResourceManager.setEmotePSBDecryptFunc(func);
   child affine 恢复、stable_sort、parentItem/childItems 链接与 native field lifetime。
 - 查询/写回路径（锚点采样、`hasPhysicsAnchor`、`bindParameterValue`、
   `getAllplaying`、`calcBounds`、`hitTestLayer`）均为显式栈/遍历，不再依赖 C++ 递归。
+- `NodeTree.cpp` 按建树顺序将类型 3 和 4 的节点位置写入 `parameterChildNodeIndices`，
+  `resetNodeTreeKeepRoot` 同步清空。`PlayerVariable.cpp` 绑定参数时只查这些位置，
+  每次仍从当前节点和粒子数组读取子实例。先按原序取子对象，再反转栈的新增部分，
+  保持深度优先写入顺序。索引不持有 Player 或 TJS 对象。
 - 逐帧调用/深度计数见 `FrameDiagnostics.h` 的 `MotionCallGuard` 与 `[motion-stats]`；
   建树归因、随机抽取与全子 Player 状态分别由 `KRKR2_MOTION_TRACE`、
   `KRKR2_MOTION_CHILD_STATE` 导出，`KRKR2_MOTION_STATE_DUMP` 保持不变。
-- 不改变稳定段既有计数：每帧仍有 10 次 MotionSubNode 触发的 `onFindMotion`
-  force reload（20 reset/10 build/48 节点）；P0-B 计划缓存尚未实施。
+- P0-A 基线的稳定段每帧有 10 次 MotionSubNode 触发的 `onFindMotion`
+  force reload（20 reset/10 build/48 节点）。后续计划缓存和预遍闭包见
+  [求值进展](MOTIONPLAYER_PROGRESS.md)。
+
+## SDL_GPU Compute 计算（动画、物理与网格）
+
+动画补间、物理积分和曲面网格变形共用渲染后端的共享 `SDL_GPUDevice`，由构建期生成的
+计算着色器执行，不再依赖 OpenCL、额外 SDK、CMake 开关或 SDL3 源码补丁。非 macOS 平台内嵌
+SPIR-V，macOS 内嵌 `spirv-cross` 生成的 MSL（见[构建指南](../../../../docs/guides/building.md#motionplayer-的-gpu-计算与网格)）。
+
+- `MotionCompute.cpp` 使用 `gpu_motion_tween.comp` 批量采样根节点位置、缩放和旋转的活动补间；
+  `PlayerFrameProgress.cpp` 通过 `sampleQueuedBatch` 批量插值变量动画、时间线控制轨和队列片段。
+  队列、端点赋值、跨循环分段与写回顺序仍由 CPU 维护，每批上传任务缓冲并同步读回标量结果。
+- 物理使用 `gpu_motion_physics.comp`。`PhysicsControl.h` 保留 60 Hz 固定步累积和锚点准备。
+  每个播放器的 `EmotePhysics::Resident` 持有独立的规则、位置、速度、弯曲相位、风场和随机状态。
+  一次派发推进至多 15 步，同一工作组线程在每步共享阵风，按规则并行、按链段顺序积分；外力旋转、
+  响应曲线和波形同样在计算着色器中完成。每次更新上传锚点、控制量和风场配置。
+- 没有命名输出要发布时（`namedOnly`），播放器只提交物理计算并保留在途 fence，不读取输出缓冲；
+  有命名输出时每次更新同步读取输出缓冲（每条规则三个 float 槽位），按规则顺序写入 CPU 控制变量，
+  供同帧图层求值。`motionGpuTransfers()` 分别统计物理状态上传、完整快照和输出读取次数。
+- 调试快照、共享副本首次分离、切换队列和派发失败恢复时读取完整物理状态。
+  重置规则直接丢弃旧缓冲。提交前失败可恢复到 CPU，提交后读取失败会报错，避免重复积分。
+- 共享设备被 `ResetSharedDevice()` 销毁重建后，缓存的计算管线与缓冲按设备创建代次识别并重建；
+  旧句柄不调用 SDL 释放。
+- 计算着色器使用 GPU float 运算并以 `precise` 抑制不希望的融合收缩；CPU 路径仍是 double。
+  现有单测用近似容差比较插值和物理，曲面网格测试与 CPU 网格逐像素比较。真实游戏像素一致性与
+  各计算着色器在 macOS Metal 上的浮点行为尚未验证。
+- 图层采样、子动画调度、粒子生成与生命周期、事件和脚本查询仍走原路径。标量动画和有命名输出的
+  物理仍会等待 GPU 读取结果。
+- 运行 `motionplayer_blink_tests "[compute]"` 可检查插值、物理和共享设备重建；
+  设置环境变量 `KRKR2_REQUIRE_MOTION_GPU=1` 可要求这些测试观测到实际 GPU 派发。
+
+### SDL_GPU 网格计算
+
+`PlayerUpdateGeometry.cpp` 在曲面缓存未命中时调用 `EmoteSurface.h` 的 `compileSurface`，
+把从内到外的控制网、继承掩码对应的矩阵和偏移编码为不可变 `krkr::mesh::Surface`。
+`PlayerRenderItems.cpp` 随绘制项传递该快照和当前绘制矩阵（`gpuProjection`），
+子播放器合并后仍使用各自的矩阵；`PlayerRenderExecute.cpp` 仅在当次生成局部网格时用
+`MotionMesh.h` 的 `krkr::mesh::DrawScope` 绑定当前 `gpu_motion_mesh.comp` 输入。
+沿用历史局部几何、链深超过 16 层或重复应用相机偏移时，不使用该快照，退回 CPU 展开网格。
+
+`SdlGpuMeshCompute.cpp` 的 `ProduceMesh` 检查设备属性 `krkr.mesh.compute`
+（`KRKR2_GPU_MESH` 默认开，`=0` 关闭），把曲面程序或普通点网格上传到 storage buffer，
+然后把 `gpu_motion_mesh.comp` 直接记录到调用方的命令缓冲：每格输出两个三角形的顶点
+（位置、UV 和 1.0），写入带 `VERTEX | COMPUTE_STORAGE_WRITE` 用途的顶点缓冲。随后同批绘制
+直接读取该缓冲，成功路径不把生成的顶点读回 CPU。首次网格和四边形变形轮换共享顶点缓冲，
+第二次出现升级专用缓冲的缓存策略保持不变。
+
+这里覆盖 `MeshCopy` 的曲面和普通网格路径。CPU 仍生成/保存网格点用于边界、裁剪、缓存判等、
+命中测试和回退；直接 `OperateMesh`、仿射绘制和物理控制量不经过 `ProduceMesh`。
+设备不支持、属性未启用或输入不满足条件时，同一调用回退到 CPU 生成顶点再上传。
+运行 `sdlgpu_tests` 的 `motion surface GPU vertices match CPU mesh pixels` 并设置
+`KRKR2_REQUIRE_GPU_MESH=1` 可要求曲面计算着色器实际派发。

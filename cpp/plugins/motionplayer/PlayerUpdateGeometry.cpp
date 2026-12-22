@@ -1,6 +1,7 @@
 // PlayerUpdateGeometry.cpp — updateLayers geometry, visibility, camera, and
 // shape phases Split from PlayerUpdateLayers.cpp for maintainability.
 //
+#include "Krkr2Profile.h"
 #include "FrameDiagnostics.h"
 #include "PlayerUpdateLayersInternal.h"
 #include "CameraOffset.h"
@@ -214,9 +215,15 @@ namespace motion {
 
     void Player::updateLayersPhase3_VertexComputation() {
         auto &nodes = _runtime->nodes;
+        const bool closureActive =
+            _runtime->anchorClosureActive &&
+            _runtime->anchorClosureMask.size() == nodes.size();
         // --- sub_6BC4F0: Vertex computation ---
         // Aligned to 0x6BC4F0. Full implementation matching decompilation.
         for(size_t vi = 1; vi < nodes.size(); ++vi) {
+            if(closureActive && !_runtime->anchorClosureMask[vi]) {
+                continue;
+            }
             auto &vn = nodes[vi];
             const int parentIdx = vn.parentIndex >= 0 ? vn.parentIndex : 0;
             auto &parentNode = nodes[parentIdx];
@@ -588,6 +595,9 @@ namespace motion {
                 _runtime->timelines.begin(), _runtime->timelines.end(),
                 [](const auto &e) { return e.second.playing; });
             for(size_t di = 1; di < nodes.size(); ++di) {
+                if(closureActive && !_runtime->anchorClosureMask[di]) {
+                    continue;
+                }
                 auto &dn = nodes[di];
                 if(anyPlaying) {
                     dn.deltaPosX = 0;
@@ -848,6 +858,7 @@ namespace motion {
     // (layout/blank/Bezier bp surfaces, including parent nodes of child
     // motions), and the same stack center supplies the physics anchor.
     void Player::updateEmoteSurfaceGeometry() {
+        KRKR2_ZONE("motion.geometry");
         krkr::frame_stats::Timer geometryTimer(
             &krkr::frame_stats::Counters::geometry);
         const auto buildGrid = [](const auto &chain, int div, auto &points) {
@@ -1052,7 +1063,12 @@ namespace motion {
         std::vector<std::pair<const Player *, int>> infos;
         chain.reserve(16);
         infos.reserve(16);
+        const bool closureActive = _runtime->anchorClosureActive &&
+            _runtime->anchorClosureMask.size() == nodes.size();
         for(size_t ni = 1; ni < nodes.size(); ++ni) {
+            if(closureActive && !_runtime->anchorClosureMask[ni]) {
+                continue;
+            }
             auto &node = nodes[ni];
             // The pre-physics pass only needs the surface centers requested
             // by the integrators. Reuse the already rendered mesh/shape data
@@ -1066,10 +1082,27 @@ namespace motion {
                 node.surfaceGeometryValid = false;
                 continue;
             }
-            chain.clear();
-            infos.clear();
-            appendAncestors(appendAncestors, this, static_cast<int>(ni), chain,
-                            infos);
+            // The surface inputs stay fixed during this pass. Retain the
+            // root and the path up to a shared parent, including any owner
+            // chain across Player boundaries. Skipped nodes can leave a gap:
+            // rebuild the path normally if the parent is not on the stack.
+            while(!infos.empty() && infos.back().first == this &&
+                  infos.back().second != node.parentIndex) {
+                infos.pop_back();
+                chain.pop_back();
+            }
+            const bool parentReady = node.parentIndex == 0 ||
+                (!infos.empty() && infos.back().first == this &&
+                 infos.back().second == node.parentIndex);
+            if(parentReady && !chain.empty()) {
+                chain.push_back(makeNodeEntry(node, &chain.back()));
+                infos.emplace_back(this, static_cast<int>(ni));
+            } else {
+                chain.clear();
+                infos.clear();
+                appendAncestors(appendAncestors, this, static_cast<int>(ni),
+                                chain, infos);
+            }
             if(chain.empty()) {
                 node.surfaceGeometryValid = false;
                 continue;
@@ -1350,6 +1383,11 @@ namespace motion {
                         node.meshDivY = 0;
                         node.surfaceMeshActive = false;
                     }
+                    node.gpuSurface = node.surfaceMeshActive &&
+                            krkr::mesh::activeDevices.load(
+                                std::memory_order_relaxed)
+                        ? surface::compileSurface(chain)
+                        : nullptr;
                     node.surfaceMeshCacheValid = true;
                     node.surfaceMeshCacheSignature = signature;
                     node.surfaceMeshCacheDivision = div;

@@ -6,7 +6,6 @@
 </p>
 
 A cross-platform runtime for games made with the **KiriKiri** engine (T Visual Presenter).
-Current builds use SDL3 with software presentation.
 
 **语言 / Language**: [中文](README_CN.md) | English
 

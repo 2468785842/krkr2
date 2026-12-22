@@ -1,0 +1,161 @@
+#version 450
+
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) readonly buffer InputData {
+    float data[];
+} inputData;
+
+layout(set = 1, binding = 0, std430) writeonly buffer OutputData {
+    float data[];
+} outputData;
+
+layout(set = 2, binding = 0, std140) uniform MotionMeshParams {
+    ivec4 meta;
+    vec4 rect;
+};
+
+vec4 basis(float u) {
+    precise float s = 1.0f - u;
+    precise float s2 = s * s;
+    precise float s3 = s2 * s;
+    precise float w1 = 3.0f * s;
+    w1 = w1 * s;
+    w1 = w1 * u;
+    precise float w2 = 3.0f * s;
+    w2 = w2 * u;
+    w2 = w2 * u;
+    precise float u2 = u * u;
+    precise float u3 = u2 * u;
+    precise vec4 result = vec4(s3, w1, w2, u3);
+    return result;
+}
+
+vec2 surfacePoint(int depth, float u, float v) {
+    vec2 points[32];
+    precise vec2 sum = vec2(0.0f);
+    int program = 0;
+
+    for (int stage = 0; stage < depth; ++stage) {
+        const int header = program;
+        const int type = int(inputData.data[header]);
+        const int count = int(inputData.data[header + 1]);
+        program += 11;
+
+        if (inputData.data[header + 2] != 0.0f) {
+            precise vec2 size = vec2(inputData.data[header + 3], inputData.data[header + 4]);
+            precise vec2 origin = vec2(inputData.data[header + 5], inputData.data[header + 6]);
+            precise vec2 uv = vec2(u, v);
+
+            if (stage != 0) {
+                precise float sumYPlusOriginY = sum.y + origin.y;
+                precise float denomY = size.y != 0.0f ? size.y : 1.0f;
+                precise float uvx = sumYPlusOriginY / denomY;
+                precise float sumXPlusOriginX = sum.x + origin.x;
+                precise float denomX = size.x != 0.0f ? size.x : 1.0f;
+                precise float uvy = sumXPlusOriginX / denomX;
+                uv.x = uvx;
+                uv.y = uvy;
+            }
+
+            if (type == 1) {
+                precise vec4 a = basis(uv.x);
+                precise vec4 b = basis(uv.y);
+                uv = vec2(0.0f);
+                for (int i = 0; i < 16; ++i) {
+                    precise float weight = a[i / 4] * b[i % 4];
+                    precise vec2 coefficient = vec2(inputData.data[program + i * 2],
+                                                    inputData.data[program + i * 2 + 1]);
+                    precise vec2 term = coefficient * weight;
+                    uv = uv + term;
+                }
+                program += 32;
+            } else if (type != 3) {
+                uv = uv.yx;
+            }
+
+            if (type != 3) {
+                precise vec2 scaled = uv * size;
+                precise vec2 shifted = scaled - origin;
+                precise vec2 delta = vec2(inputData.data[header + 7], inputData.data[header + 8]);
+                precise vec2 adjusted = shifted - delta;
+                uv = adjusted;
+            }
+
+            precise vec2 relative = uv - sum;
+            points[count - 1] = relative;
+        }
+
+        sum = vec2(0.0f);
+        for (int j = 0; j < count; ++j) {
+            precise vec2 p = points[j];
+            precise float qx = inputData.data[program] * p.x + inputData.data[program + 1] * p.y;
+            precise float qy = inputData.data[program + 2] * p.x + inputData.data[program + 3] * p.y;
+            program += 4;
+            precise vec2 q = vec2(qx, qy);
+            points[j] = q;
+            precise vec2 nextSum = sum + q;
+            sum = nextSum;
+        }
+
+        precise vec2 offset = vec2(inputData.data[header + 9], inputData.data[header + 10]);
+        bool replace = inputData.data[program] != 0.0f;
+        ++program;
+        if (replace) {
+            points[count] = offset;
+        } else {
+            precise vec2 adjustedPoint = points[count - 1] + offset;
+            points[count - 1] = adjustedPoint;
+        }
+        precise vec2 nextSum = sum + offset;
+        sum = nextSum;
+    }
+
+    precise vec2 p = sum;
+    precise float wx = inputData.data[program] * p.x + inputData.data[program + 2] * p.y + inputData.data[program + 4];
+    precise float wy = inputData.data[program + 1] * p.x + inputData.data[program + 3] * p.y + inputData.data[program + 5];
+    precise vec2 world = vec2(wx, wy);
+    precise vec2 worldOffset = vec2(inputData.data[program + 6], inputData.data[program + 7]);
+    precise vec2 translated = world + worldOffset;
+    precise vec2 halfOffset = vec2(0.5f);
+    precise vec2 centered = translated - halfOffset;
+    precise vec2 finalOffset = vec2(inputData.data[program + 8], inputData.data[program + 9]);
+    precise vec2 result = centered - finalOffset;
+    return result;
+}
+
+void main() {
+    const uint invocation = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * gl_NumWorkGroups.x * gl_WorkGroupSize.x;
+    if (meta.w <= 0 || invocation >= uint(meta.w)) {
+        return;
+    }
+
+    const int i = int(invocation);
+    const int cell = i / 6;
+    const int corner = i % 6;
+    const int x = cell % (meta.x - 1) + ((corner == 1 || corner == 3 || corner == 4) ? 1 : 0);
+    const int y = cell / (meta.x - 1) + ((corner == 2 || corner == 4 || corner == 5) ? 1 : 0);
+
+    precise vec2 p;
+    if (meta.z != 0) {
+        precise float u = float(y) / float(meta.y - 1);
+        precise float v = float(x) / float(meta.x - 1);
+        p = surfacePoint(meta.z, u, v);
+    } else {
+        const int gridIndex = y * meta.x + x;
+        p = vec2(inputData.data[gridIndex * 2], inputData.data[gridIndex * 2 + 1]);
+    }
+
+    const int outBase = 5 * i;
+    outputData.data[outBase] = p.x;
+    outputData.data[outBase + 1] = p.y;
+    precise float scaledX = rect.z * float(x);
+    precise float offsetX = scaledX / float(meta.x - 1);
+    precise float outU = rect.x + offsetX;
+    precise float scaledY = rect.w * float(y);
+    precise float offsetY = scaledY / float(meta.y - 1);
+    precise float outV = rect.y + offsetY;
+    outputData.data[outBase + 2] = outU;
+    outputData.data[outBase + 3] = outV;
+    outputData.data[outBase + 4] = 1.0f;
+}

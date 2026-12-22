@@ -1,0 +1,155 @@
+"""MotionPlayer 双进程对照的失败条件与首差定位。"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools/trace"))
+import motion_ab as ab
+
+
+class MotionABTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.left = Path(folder.name) / "a"
+        self.right = Path(folder.name) / "b"
+
+    @staticmethod
+    def row(frame, value=0, depth=0):
+        return json.dumps(dict(frame=frame, player=7, depth=depth, bounds=[0]*4, geometry=[{}],
+                               nodes=[dict(acc=dict(angle=value))])) + "\n"
+
+    def compare(self, left, right):
+        self.left.write_text(left, encoding="utf-8")
+        self.right.write_text(right, encoding="utf-8")
+        return ab.compare_states(self.left, self.right, 1, 2)
+
+    def test_multiple_players(self):
+        rows = self.row(1) + self.row(1, depth=1) + self.row(2)
+        self.assertEqual(self.compare(rows, rows)["records"], 3)
+
+    def test_dispatch_is_distinct_from_root_state(self):
+        event = '{"frame":1,"player":7,"dispatch":0}\n'
+        rows = event + self.row(1) + self.row(2)
+        self.assertEqual(self.compare(rows, rows)["dispatches"], 1)
+        with self.assertRaisesRegex(ValueError, "dispatch"):
+            self.compare(rows, rows.replace('"dispatch":0', '"dispatch":1'))
+
+    def test_first_difference(self):
+        with self.assertRaisesRegex(ValueError, r"frame=2 player=7 .*nodes\[0\].acc.angle"):
+            self.compare(self.row(1) + self.row(2), self.row(1) + self.row(2, 3))
+
+    def test_only_private_motion_prefix_is_normalized(self):
+        row = {"motion": str(self.left.parent / "scene" / "folder" / "a.psb"),
+               "value": -0.0}
+        line = json.dumps(row, separators=(",", ":"), ensure_ascii=False).encode()
+        actual = ab.normalize_motion(line, row, self.left)
+        self.assertTrue(actual.startswith(b'{"motion":"<SCENE>/folder'))
+        self.assertTrue(actual.endswith(b'"value":-0.0}'))
+        self.assertEqual(ab.normalize_motion(line, row, self.left / "other"), line)
+
+    def test_old_dump_is_rejected(self):
+        row = '{"frame":1,"player":7,"depth":0}\n'
+        with self.assertRaisesRegex(ValueError, "extended state"):
+            self.compare(row, row)
+
+    def test_incomplete_or_out_of_order(self):
+        for stream in ("", self.row(1), self.row(2), self.row(1) + self.row(2, depth=1),
+                       self.row(1) + self.row(2) + self.row(1),
+                       self.row(1) + self.row(2).rstrip()):
+            with self.subTest(stream=stream), self.assertRaises(ValueError):
+                self.compare(stream, stream)
+        with self.assertRaisesRegex(ValueError, "unequal"):
+            self.compare(self.row(1) + self.row(2), self.row(1))
+
+    def test_clean_environment(self):
+        with patch.dict(os.environ, {ab.STATE: "old", ab.MODE: "1",
+                                     "KRKR2_FRAME_STATS": "1",
+                                     "KRKR2_MOTION_CHILD_STATE_FROM": "300"}):
+            clean = ab.environment("full", None)
+            self.assertNotIn(ab.STATE, clean)
+            self.assertNotIn("KRKR2_FRAME_STATS", clean)
+            self.assertEqual(clean[ab.MODE], "0")
+            self.assertEqual(os.environ[ab.MODE], "1")
+            traced = ab.environment("incremental", self.left)
+            self.assertNotIn("KRKR2_MOTION_CHILD_STATE_FROM", traced)
+            self.assertEqual(traced[ab.STATE], str(self.left))
+            self.assertEqual(traced[ab.MODE], "1")
+
+    def test_switch_and_stats_coverage(self):
+        line = ("[motion-stats] frame=1 skip_candidates=3 skip_layer_hits=2 "
+                "eval_final=1 plan_hits=1 skip_miss_no_final=0\n")
+        self.left.write_text(line, encoding="utf-8")
+        self.assertEqual(ab.counters(self.left, "incremental", 1, 1)["skip_layer_hits"], 2)
+        with self.assertRaises(ValueError):
+            ab.counters(self.left, "full", 1, 1)
+        with self.assertRaises(ValueError):
+            ab.counters(self.left, "incremental", 1, 2)
+
+    def test_step_rejects_early_exit(self):
+        class Client:
+            def step(self, count):
+                return dict(live=False, frames=count, frame=dict(valid=True))
+        with self.assertRaises(ValueError):
+            ab.step(Client(), 0, 2)
+
+    def test_costs_require_both_streams_and_exclude_warmup(self):
+        frame = ("[frame-stats] frame={} update_us=10 progress_us=5 selection_us=1 "
+                 "geometry_us=2 draw_us=3 submit_us=1 wait_us=0\n")
+        motion = ("[motion-stats] frame={} calls_bind=7 bind_us={} sla_us=3 "
+                  "sla_prepare_us=1 sla_commands_us=0 sla_items=4 sla_item_us=2 "
+                  "sla_copies=2 sla_copy_us=1 sla_mask_us=0 sla_update_us=0 "
+                  "sla_submit_us=1 sla_wait_us=0\n")
+        lines = "".join(frame.format(i) + motion.format(i, value)
+                        for i, value in enumerate((100, 2, 4), 1))
+        self.left.write_text(lines, encoding="utf-8")
+        costs = ab.frame_costs(self.left, 2, 3)
+        self.assertEqual(costs["bind_us"], 3)
+        self.assertEqual(costs["sla_copies"], 2)
+        self.left.write_text(lines.replace(frame.format(2), ""), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            ab.frame_costs(self.left, 2, 3)
+
+    def test_invalidation_requires_adjacent_same_player_write(self):
+        rows = [
+            dict(kind="binding", player=3, old=[10, 1], new=[10, 0]),
+            dict(kind="invalidate", player=3, previous=2, input=3, phase="pre"),
+            dict(kind="sync", player=4, old=[10, 0], new=[10, 1]),
+            dict(kind="invalidate", player=5, previous=2, input=3, phase="pre"),
+            dict(kind="no_final", player=3, leaf=True, matches_last_fingerprint=True),
+        ]
+        self.left.write_text("".join(json.dumps(dict(row, frame=1, seq=i)) + "\n"
+                                     for i, row in enumerate(rows)), encoding="utf-8")
+        result = ab.input_summary(self.left, 1, 1, 1)
+        self.assertEqual(result["writes"], {"mode_only_1_to_0": 1,
+                                            "parameter_unattributed": 1})
+        self.assertEqual(result["final_invalidations"], {"pre": 2})
+        self.assertEqual(result["leaf_misses"], 1)
+        self.assertEqual(result["leaf_fingerprint_matches"], 1)
+        with self.assertRaisesRegex(ValueError, "trace no_final"):
+            ab.input_summary(self.left, 1, 1, 2)
+
+    def test_local_projection_keeps_warmup_and_rejects_stale_serial(self):
+        rows = [
+            dict(kind="fingerprint", frame=1, serial=3, local="a"),
+            dict(kind="no_final", frame=2, serial=3, local="a", leaf=True,
+                 matches_last_fingerprint=False),
+            dict(kind="after_sync", frame=2, serial=3, local="a",
+                 matches_last_fingerprint=True),
+            dict(kind="no_final", frame=3, serial=4, local="a", leaf=True,
+                 matches_last_fingerprint=False),
+        ]
+        self.left.write_text("".join(json.dumps(dict(row, player=1, seq=i)) + "\n"
+                                     for i, row in enumerate(rows)), encoding="utf-8")
+        result = ab.input_summary(self.left, 2, 3, 2)
+        self.assertEqual(result["leaf_misses"], 2)
+        self.assertEqual(result["leaf_local_comparable"], 1)
+        self.assertEqual(result["leaf_local_matches"], 1)
+        self.assertEqual(result["leaf_fingerprint_matches"], 0)
+        self.assertEqual(result["after_sync_comparable"], 1)
+        self.assertEqual(result["after_sync_full_matches"], 1)
+        self.assertEqual(result["after_sync_local_matches"], 1)

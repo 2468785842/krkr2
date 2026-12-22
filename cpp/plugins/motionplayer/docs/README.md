@@ -1,7 +1,7 @@
 # MotionPlayer 文档索引
 
 > **代码路径：** `cpp/plugins/motionplayer/`
-> **样本：** [`tests/unit/data/emote/e-mote3.0バニラパジャマa.json`](../../../../tests/unit/data/emote/e-mote3.0バニラパジャマa.json)（同名 `.psb` 的运行时格式）
+> **样本：** [`tests/unit/data/emote/e-mote3.0バニラパジャマa.json`](../../../../tests/unit/data/emote/e-mote3.0バニラパジャマa.json)（同名 `.psb` 的 JSON 导出视图）
 > **官方 API 伪代码：** [`../manual.tjs`](../manual.tjs)（日文）
 > **与正版 DLL 的差异：** [motionplayer 接口面差异](../../../../.agents/notes/implemented/game-compat/2026-12-01-motionplayer-api-diff.md)（缺口清单、已补项与阻塞）
 
@@ -13,7 +13,7 @@ E-mote 立绘（`.psb`）与 Motion 场景（`.mtn`）。本页只做索引，�
 | 文档 | 权威范围 |
 |---|---|
 | [MOTIONPLAYER_API_GUIDE](MOTIONPLAYER_API_GUIDE.md) | TJS 加载、`Motion.EmotePlayer`/`Motion.Player` API、常量歧义、脚本调用链 |
-| [MOTIONPLAYER_ARCHITECTURE](MOTIONPLAYER_ARCHITECTURE.md) | 分层、C++ 类职责、`emotefile` 对象模型、实现状态 |
+| [MOTIONPLAYER_ARCHITECTURE](MOTIONPLAYER_ARCHITECTURE.md) | PSB 加载与初始化、节点数组与子 Player、物理预遍历、绘制排序与引擎 Layer |
 | [MOTIONPLAYER_PSB_STRUCT](MOTIONPLAYER_PSB_STRUCT.md) | PSB/JSON 字段字典（`metadata`、`layer`、`frameList`、`source` 等） |
 | [MOTIONPLAYER_TEXTURE_WORLD_COORDS](MOTIONPLAYER_TEXTURE_WORLD_COORDS.md) | 贴图世界坐标、`coord`/`blank`/`source.origin`、`progress` 矩阵栈 |
 | [MOTIONPLAYER_PROGRESS](MOTIONPLAYER_PROGRESS.md) | `progress` 入口对照、KrKr2 与 sdl3 的差别、已作废的"双路径/卡死"叙述 |

@@ -81,12 +81,12 @@ GPU 是唯一渲染后端（见[纹理呈现 · 架构决定](../subsystems/rend
 回归用已捕获的 golden 常量/哈希与 `pixel_diff.py` 阈值判断。
 
 ```sh
-# 默认档（不传 --renderer；macOS 选 hash_mac 黄金）跑两次，逐字节对比
-python tests/smoke/core/run_steps.py nekopara-vol0 --engine <krkr2> \
-    --game-root out/game-smoke/nekopara-vol0/games/NEKOPARA-Vol.0 \
+# 默认档（不传 --renderer；macOS 选 hash_mac 黄金）用权威画面场景 tslm 跑两次，逐字节对比
+python tests/smoke/core/run_steps.py tslm --engine <krkr2> \
+    --game-root out/game-smoke/tslm/games/tslm \
     --output-dir out/game-steps/run1 --hash-set hash_mac --purge-savedata
-python tests/smoke/core/run_steps.py nekopara-vol0 --engine <krkr2> \
-    --game-root out/game-smoke/nekopara-vol0/games/NEKOPARA-Vol.0 \
+python tests/smoke/core/run_steps.py tslm --engine <krkr2> \
+    --game-root out/game-smoke/tslm/games/tslm \
     --output-dir out/game-steps/run2 --hash-set hash_mac --purge-savedata
 python tests/smoke/core/pixel_diff.py out/game-steps/run1 out/game-steps/run2 --threshold 0
 ```
@@ -113,7 +113,7 @@ macOS 系统字体栈重采 `opening = eca6239c…`、`dialog = d81f12a1…`，1
 可按单场景另行对拍（见
 [当前实测基线](../subsystems/render-presentation.md#2026-12-15-当前实测基线默认配置macos-arm64)）。
 
-单元测试侧的 CPU oracle 也已固化为 golden：`tests/unit/golden/`（141 个 `.bin`）、
+单元测试侧的 CPU oracle 也已固化为 golden：`tests/unit/golden/`（142 个 `.bin`，约 1.64MB）、
 `tests/unit/support/golden.h`（`KRKR2_GOLDEN_RECORD=1` 仅测试内录制）与
 `support/cpu_texture.*`（测试专用纯 CPU 纹理）；机制与覆盖见
 [验证与剩余边界](../subsystems/render-presentation.md#验证与剩余边界)。
@@ -130,6 +130,14 @@ tslm 的历史双后端测量（2026-12-08，独立构建 `out/macos/team-verify
 设置 `KRKR2_FRAME_STATS=1` 后，无头宿主每次更新后、窗口宿主每次更新和呈现尝试后
 向 stderr 写一行 `[frame-stats]`。默认关闭。控制模式下暂停等命令
 不产生统计行。实现见 `cpp/core/host/sdl3/SdlHost.cpp` 和 `cpp/core/common/FrameDiagnostics.h`。
+
+同帧的 `[motion-stats]` 记录 `calls_bind` 次参数绑定的合计 `bind_us`，以及分层绘制总时长 `sla_us`。
+`sla_prepare_us` 包括绘制项准备与平移，`sla_commands_us` 是命令构建，`sla_item_us` 是逐项处理，
+其中 `sla_copy_us` 包含源获取、图层尺寸调整及复制尝试。`sla_items` 与 `sla_copies` 计进入对应区间的次数。
+`sla_mask_us` 是遮罩处理，`sla_update_us` 是精确路径绘后更新。
+`sla_submit_us`、`sla_wait_us` 是绘制范围内已统计的 GPU 提交与显式等待的主线程耗时，
+和上述区间重叠，不相加，也不能当作 GPU 执行时间。用 [motion_ab.py](../../tools/trace/README.md#motionplayer-最终层跳过对照)
+的 `--costs` 独立采集，避免把状态转储耗时计入推进。
 
 - `frame` 为宿主帧号，`engine_steps` 为引擎更新入口次数。`events`、`continuous`、
   `window_updates` 分别数事件派发、连续事件派发和窗口更新派发的入口，不数单个回调。
@@ -337,14 +345,14 @@ python tools/trace/window_parity.py \
 `window` 组允许亚像素采样边界差异，这是默认判据里唯一的放宽项；`reference` 组不允许放宽，
 否则说明合成公式本身不同。两侧都跑同一个 GPU 后端，跨侧对比因此是**同后端重复确定性**门限；
 `--repeat 2` 也要求同一运行重复的 `max_delta=0`。`--json` 打印完整报告，`--env` 开关会同时作用于
-两次运行（macOS 上 `KRKR2_GPU_PRESENT` 已忽略并提示、呈现固定 SDL_GPU；非 macOS 才用于选开 GPU
-呈现）。当前三场景实测 reference/window 均 `max_delta=0`/超阈 0。
+两次运行（所有平台都走 SDL_GPU 呈现，没有呈现平台选择开关）。当前三场景实测 reference/window
+均 `max_delta=0`/超阈 0（2026-12-15 macOS 证据；Windows/Linux/Android 当前树未重新验收）。
 
-视频叠加层不适用上面两条默认阈值，要单独定阈值：本地探针（96x64 YV12 画面放大 3 倍）实测整窗
+视频叠加层不适用上面两条默认阈值，要单独定阈值：本地历史探针（96x64 YV12 画面放大 3 倍）实测整窗
 `max_delta=61`、超阈 2048/344064（0.6%），差异包围盒是 8 列宽、256 行高的硬边界带。原因是两条
 路径的转换顺序不同——CPU 路径先把整帧 YUV→RGB 再缩放，SDL 路径逐 texel 转换后插值，而颜色空间
-转换是非线性的，放大后硬边一圈必然不同。真实视频没有这种极端硬边，所以这个数字不代表呈现错误；
-但含视频的场景矩阵需要独立阈值，定下来之前视频场景不计入呈现对拍结论。
+转换是非线性的，放大后硬边一圈必然不同。SDL_Renderer 路径已删除，这组数值只作历史记录；真实视频
+没有这种极端硬边，含视频的场景矩阵仍需独立阈值，定下来之前视频场景不计入呈现对拍结论。
 
 工具行为与边界：
 
@@ -360,9 +368,9 @@ python tools/trace/window_parity.py \
   `<output-dir>/scene-<label>` 再启动引擎，跑完断言仓库树没有新增未跟踪文件；
   `fixtures/blend-matrix`、`fixtures/sd-transition` 带 `.gitignore` 兜底 `savedata/`。
   `cli_smoke.py` 的 GPU-unavailable 检查同样复制到临时目录并断言夹具不被污染。
-- **呈现初始化失败**：macOS 上 SDL_GPU 呈现失败（含 `KRKR2_GPU_PRESENT_FORCE_FAIL=1` 注入）会
-  stderr 报 `GPU presentation unavailable` 并直接退出 1，不回落 SDL_Renderer；`KRKR2_GPU_PRESENT`
-  在 macOS 被忽略（提示），仅非 macOS 作为平台门控。
+- **呈现初始化失败**：所有平台上 SDL_GPU 呈现失败（含 `KRKR2_GPU_PRESENT_FORCE_FAIL=1` 注入）会
+  stderr 报 `GPU presentation unavailable` 并直接退出 1，不回落 SDL_Renderer；呈现平台选择开关
+  `KRKR2_GPU_PRESENT` 已删除。
 - 需要能创建窗口的桌面会话（锁屏或纯 SSH 环境无法截帧）；无头对拍用上面的 `run_steps.py`。
 - **合成输入要求窗口有焦点**：`KRKR2_AUTOKEY`/`KRKR2_AUTOCLICK` 只在获得焦点的窗口上生效
   （失焦时宿主 `SetFocused(0)`，`GetWindowActive()` 为假，按键/按钮处理直接返回）。直接
@@ -387,7 +395,7 @@ python tools/trace/window_parity.py \
 **视频叠加层与虚拟光标默认不在截帧里**：`KRKR2_CAPTURE`/`KRKR2_CAPTURE_REFERENCE`
 只重绘引擎图层源纹理（在离屏/呈现目标上重画引擎图层），视频与光标属于宿主叠加层，必须加
 `KRKR2_CAPTURE_OVERLAY=1` 才会一起合成（该开关与其他布尔开关同语义：`0`/`false`/`off`/`no` 与
-空串都算关闭，见 [纹理呈现](../subsystems/render-presentation.md#sdl_gpu-呈现macos-固定开启)的
+空串都算关闭，见 [纹理呈现](../subsystems/render-presentation.md#sdl_gpu-呈现windowslinuxmacosandroid-统一)的
 取值表）——默认关闭，因为打开会改变截帧像素、动到既有对拍基线（历史 tslm 双后端实测默认关时
 reference 0/0、window 20/198；当前 GPU 唯一后端见当前基线）。
 
@@ -406,9 +414,9 @@ python3 tools/trace/window_parity.py --engine <krkr2> --game <game> \
     --window-max-delta 80 --window-max-ratio 0.01
 ```
 
-依据（历史双后端对比口径；software 呈现路径已随软件后端删除）：GPU 呈现是"CPU 先转 RGB 再
-Linear 采样"，SDL_Renderer 呈现路径是 SDL 逐 texel 转换后插值，两者只在颜色分界处的一条窄带里
-不同。2026-12-09 实测（构建 `team-verify-t28`，sha256 前缀
+依据（历史双后端对比口径；software 呈现与 SDL_Renderer 呈现路径均已删除）：GPU 呈现是
+"CPU 先转 RGB 再 Linear 采样"，SDL_Renderer 呈现路径是 SDL 逐 texel 转换后插值，两者只在颜色
+分界处的一条窄带里不同。2026-12-09 实测（构建 `team-verify-t28`，sha256 前缀
 `54d392a3`）：窗口帧 `max_delta=70`、超阈（>1）`2048/294912 = 0.694%`、差异包围盒
 `[380,64,388,320]` 即 **8px 宽竖带**（与 t4 记录的"整窗 0.6%、8 列平滑带、max_delta=61"
 同一现象）；同轮用真实窗口按窗口 id 抓帧的独立观测（5440 红 / 5355 绿样本、
@@ -500,7 +508,9 @@ python tools/trace/headless_determinism.py --engine <krkr2> --output-dir out/det
 `python tests/smoke/core/run_game.py <game-id> --source <安装目录>`：它准备独立副本、
 按 `games/<id>/steps.json` 驱动无头宿主、把引擎软件帧转成 PNG 并打印剧情位置与帧哈希。
 `run_steps.py` 只接受带 `smoke-manifest.json` 的副本，避免引擎把 `savedata/` 写进原始安装；
-`--allow-original-game` 显式放行。
+`--allow-original-game` 显式放行。注意 `run_game.py` 当前没有 `--hash-set`，默认用 `steps.json`
+的历史 `hash` 字段；macOS 上断言当前 TSLM 黄金请用 `run_steps.py --hash-set hash_mac`
+（工具补齐/黄金重采登记在[渲染后端架构与演进路线](../subsystems/render-backend-architecture.md)）。
 
 `headless_game_smoke.py` 是 `game_smoke.py` 的无头对应物：同样先准备隔离副本，但不要钩子、
 不按秒等待，而是用协议推进固定帧数并回报剧情位置与帧哈希。

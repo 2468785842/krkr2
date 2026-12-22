@@ -17,9 +17,12 @@
 
 #include <SDL3/SDL_gpu.h>
 
+#include "FrameDiagnostics.h"
 #include "RenderManager.h"
 
 namespace krkr::sdl::gpu {
+    struct MeshCompute;
+
     // 当前平台是否可能创建 SDL_GPU 设备（不创建，只判断着色器与驱动形态）。
     bool Supported();
 
@@ -134,9 +137,13 @@ namespace krkr::sdl::gpu {
     void SetTestFailNextSupplyUpload(bool fail);
     // 提交前先把排队的供给上传落盘。所有 SDL_SubmitGPUCommandBuffer* 调用点都
     // 应该走这两个包装，否则"排队的上传"可能排在使用它的绘制之后。
-    bool SubmitWithPendingUploads(SDL_GPUCommandBuffer *cmd);
-    SDL_GPUFence *
-    SubmitAndAcquireFenceWithPendingUploads(SDL_GPUCommandBuffer *cmd);
+    bool SubmitWithPendingUploads(SDL_GPUCommandBuffer *cmd,
+                                  render_metrics::SubmitReason reason =
+                                      render_metrics::SubmitReason::Other);
+    SDL_GPUFence *SubmitAndAcquireFenceWithPendingUploads(
+        SDL_GPUCommandBuffer *cmd,
+        render_metrics::SubmitReason reason =
+            render_metrics::SubmitReason::Other);
 
     // 进程级累计值的快照（单测只读）。
     TransferStats SnapshotTransferStats();
@@ -733,8 +740,7 @@ namespace krkr::sdl::gpu {
         int x = 0, y = 0, w = 0, h = 0;
     };
 
-    // 采样方式。引擎画面用最近邻（与 SDL_Renderer 路径显式设置的 NEAREST
-    // 一致），视频叠加层用线性（SDL 纹理默认的缩放方式）。
+    // 采样方式。引擎画面与虚拟光标用最近邻，视频叠加层用线性。
     enum class PresentFilter { Nearest, Linear };
 
     class Device {
@@ -1173,6 +1179,7 @@ namespace krkr::sdl::gpu {
         uint32_t warpVertexBytes = 0;
         void *warpUpload = nullptr; // SDL_GPUTransferBuffer*
         uint32_t warpUploadBytes = 0;
+        MeshCompute *meshCompute = nullptr;
         // BoxBlur 的平局取向表（256x1 R8，按 area 缓存；见 BlurEvenBytes）。
         std::unique_ptr<Texture> evenTable;
         int evenTableArea = 0;
@@ -1261,13 +1268,16 @@ namespace krkr::sdl::gpu {
     };
 
     // 进程内唯一的 SDL_GPUDevice。引擎合成（renderer=hardware）与窗口呈现必须
-    // 共用它：SDL 不允许把 A 设备的纹理采样进 B 设备的命令缓冲，而这种跨设备
-    // 采样在 macOS 上恰好是 renderer=hardware 的默认呈现路径。
+    // 共用它：SDL 不允许把 A 设备的纹理采样进 B 设备的命令缓冲，而所有平台的
+    // 窗口呈现都直接采样 GPU 合成纹理。
     //
     // 所有权：Device 对象由本模块持有、生命周期覆盖整个进程（纹理与窗口可能
     // 持着 Device*，不能随静态析构提前失效）；SDL 句柄由 ResetSharedDevice()
     // 在所有窗口与纹理都释放之后显式销毁。调用方只借指针，不得自己 Reset。
     Device *AcquireSharedDevice();
+    // 当前已创建且有效的共享设备；不会触发创建。跨线程缓存共享设备句柄
+    // 的调用方用它区分“仍是原句柄”与“设备已 Reset/重建”。
+    Device *CurrentSharedDevice();
     // 已创建过的共享 SDL_GPUDevice 个数（0 或 1），验收自证用。
     int SharedDeviceCreateCount();
     // 共享设备创建失败的原因（AcquireSharedDevice 返回 nullptr 时可用）。

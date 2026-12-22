@@ -1,7 +1,8 @@
 # 当前架构与代码导航
 
-核对日期：2026-12-16。当前支持 Windows/Linux/macOS/Android。
-渲染后端是 GPU 唯一后端（SDL_GPU `hardware`；软件渲染管理器已删除），见[纹理呈现](subsystems/render-presentation.md#架构决定gpu-唯一渲染后端)。
+核对日期：2026-12-19。当前支持 Windows/Linux/macOS/Android。
+渲染后端是 GPU 唯一后端（SDL_GPU `hardware`；软件渲染管理器已删除），见[纹理呈现](subsystems/render-presentation.md#架构决定gpu-唯一渲染后端)；
+分层、CPU/GPU 算子边界、插装与演进路线见[渲染后端架构与演进路线](subsystems/render-backend-architecture.md)。
 恢复其他平台需接入新的宿主实现，见[桌面运行时](subsystems/native-runtime.md)。
 历史实现可查 Git 基线 `c494ea0`，不能作为当前构建说明。
 
@@ -46,15 +47,19 @@ Android 的 Material 启动器使用同一参数和配置接口，游戏在独�
   `utils/` 与 `log/` 提供通用工具和日志实现。
 - `input/` 保存共享虚拟键、修饰键、坐标和文本状态；OS 输入、IME 与事件排队由 SDL3 宿主负责。
 - `visual/window/WindowLayer.h` 是窗口接口；`host/sdl3/SdlHost.cpp` 实现生产窗口、输入、帧循环和视频呈现
-  （macOS 与 Android 固定 SDL_GPU 呈现；Windows/Linux 默认 SDL_Renderer 贴 GPU 合成帧，GPU 呈现未验证）。
+  （Windows/Linux/macOS/Android 统一走 SDL_GPU swapchain；窗口 `SDL_Renderer` 回退与
+  `KRKR2_GPU_PRESENT` 开关已删除；Windows/Linux/Android 当前树尚未重新验证）。
 - 唯一渲染后端是 SDL_GPU 的 `hardware` 工厂（`cpp/core/visual/backend/sdlgpu/SdlGpuRenderManager.cpp` 注册，
   `cpp/core/host/app/RenderHost.cpp` 启动时注册并固定返回 `"hardware"`）；`cpp/core/visual/render/RenderManager.cpp`
-  只保留位图/纹理基类、渲染管理器基类与注册表（软件渲染管理器、`--renderer` 与 `settings::Renderer`
-  已删除，见[纹理呈现](subsystems/render-presentation.md#架构决定gpu-唯一渲染后端)）。
+  保留纹理/渲染管理器基类、方法缓存与注册表（软件渲染管理器、`--renderer` 与 `settings::Renderer`
+  已删除，见[纹理呈现](subsystems/render-presentation.md#架构决定gpu-唯一渲染后端)；残留 `#if 0` 与未使用
+  include 的清理见[渲染后端架构与演进路线](subsystems/render-backend-architecture.md)）。
   `visual/render/TexturePresentation.h` 描述借用的像素和行布局。旧 OpenGL 渲染器与 `visual/gl/`、`visual/ogl/`
   目录已移除/改名：CPU 混合算法在 `visual/render/blend/`，纹理编解码在 `visual/image/texturecodec/`，
   SDL_GPU 实现与着色器在 `visual/backend/sdlgpu/`。motionplayer 经渲染管理器合成。
-- `imageops/` 使用独立 CPU 图像算法与标准 C++17 行任务，生产依赖不含 OpenCV。
+- `imageops/` 使用独立 CPU 图像算法与标准 C++17 行任务，生产依赖不含 OpenCV；GPU 后端复用其
+  轴系数、Cubic warp 表与单应求解，整像素 Resize/BoxBlur/Warp 当前是独立库/测试 oracle
+  （见[ImageOps](subsystems/imageops.md)）。
 - `event/FrameStep.*` 与 `MainThreadMessageQueue.*` 处理共享帧推进和消息；队列由宿主持有并驱动。
 - `host/` 集中 SDL3 宿主与平台服务：`host/settings/` 保存唯一组合式设置对象，
   `host/launch/` 与 `host/launch/cli/` 解析命令行并用 argparse 构造设置，

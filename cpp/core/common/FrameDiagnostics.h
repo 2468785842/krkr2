@@ -91,6 +91,9 @@ namespace krkr::frame_stats {
         unsigned presentDepth = 0, presentReady = 0;
         unsigned long long clearRestoreBytes = 0;
         Metric progress, draw, selection, geometry, tree;
+        Metric bind, sla, slaPrepare, slaCommands, slaItem, slaCopy, slaMask,
+            slaUpdate;
+        std::int64_t slaSubmitNs = 0, slaWaitNs = 0;
         unsigned engineSteps = 0, playerApi = 0;
         unsigned events = 0, continuous = 0, windowUpdates = 0;
         unsigned players = 0, children = 0, builtNodes = 0;
@@ -100,6 +103,11 @@ namespace krkr::frame_stats {
         unsigned planBuilds = 0, planHits = 0, planTopologyRebuilds = 0;
         unsigned planResourceRebinds = 0, planRuleUpdates = 0;
         unsigned resultInvalid = 0, resultAnchorOnly = 0, resultFinal = 0;
+        unsigned skipCandidates = 0, skipLayerHits = 0;
+        unsigned skipMissNoFinal = 0, skipMissVersions = 0;
+        unsigned skipMissFingerprint = 0, skipMissDynamics = 0;
+        unsigned skipMissStructure = 0, skipMissSideEffects = 0;
+        unsigned skipMissFlags = 0;
         double maxDelta = 0;
         std::unordered_set<const void *> progressed;
         MotionCounters motion;
@@ -358,7 +366,14 @@ namespace krkr::frame_stats {
             "find_motion_reloads=%u plan_builds=%u plan_hits=%u "
             "plan_topology_rebuilds=%u plan_resource_rebinds=%u "
             "plan_rule_updates=%u result_invalid=%u result_anchor_only=%u "
-            "result_final=%u\n",
+            "result_final=%u skip_candidates=%u skip_layer_hits=%u "
+            "skip_miss_no_final=%u skip_miss_versions=%u "
+            "skip_miss_fingerprint=%u skip_miss_dynamics=%u "
+            "skip_miss_structure=%u skip_miss_side_effects=%u "
+            "skip_miss_flags=%u bind_us=%.0f sla_us=%.0f sla_prepare_us=%.0f "
+            "sla_commands_us=%.0f sla_items=%u sla_item_us=%.0f sla_copies=%u "
+            "sla_copy_us=%.0f sla_mask_us=%.0f sla_update_us=%.0f "
+            "sla_submit_us=%.0f sla_wait_us=%.0f\n",
             frame, m.entries,
             m.calls[static_cast<unsigned>(MotionCallKind::FrameProgress)],
             m.calls[static_cast<unsigned>(MotionCallKind::UpdateLayers)],
@@ -386,10 +401,592 @@ namespace krkr::frame_stats {
                 EvaluationPass::CameraPrepass)],
             m.evaluationByPass[static_cast<unsigned>(
                 EvaluationPass::PhysicsAnchorAndCamera)],
-            s.treeResets, s.findMotionCalls, s.findMotionReloads,
-            s.planBuilds, s.planHits, s.planTopologyRebuilds,
-            s.planResourceRebinds, s.planRuleUpdates, s.resultInvalid,
-            s.resultAnchorOnly, s.resultFinal);
+            s.treeResets, s.findMotionCalls, s.findMotionReloads, s.planBuilds,
+            s.planHits, s.planTopologyRebuilds, s.planResourceRebinds,
+            s.planRuleUpdates, s.resultInvalid, s.resultAnchorOnly,
+            s.resultFinal, s.skipCandidates, s.skipLayerHits, s.skipMissNoFinal,
+            s.skipMissVersions, s.skipMissFingerprint, s.skipMissDynamics,
+            s.skipMissStructure, s.skipMissSideEffects, s.skipMissFlags,
+            s.bind.ns / 1e3, s.sla.ns / 1e3, s.slaPrepare.ns / 1e3,
+            s.slaCommands.ns / 1e3, s.slaItem.calls, s.slaItem.ns / 1e3,
+            s.slaCopy.calls, s.slaCopy.ns / 1e3, s.slaMask.ns / 1e3,
+            s.slaUpdate.ns / 1e3, s.slaSubmitNs / 1e3, s.slaWaitNs / 1e3);
         std::fflush(out);
     }
 } // namespace krkr::frame_stats
+
+// Independent per-frame render counters. Disabled at the host before the
+// first instrumented call; every instrumented hot path checks `current` once.
+namespace krkr::render_metrics {
+    using Clock = std::chrono::steady_clock;
+
+    enum class FlushReason : std::uint8_t {
+        BatchFull,
+        DeviceChange,
+        PendingUpload,
+        Submit,
+        Reset,
+        ScopeExit,
+        TrimCache,
+        Abort,
+        Count,
+    };
+    inline constexpr unsigned kFlushReasonCount =
+        static_cast<unsigned>(FlushReason::Count);
+
+    enum class SubmitReason : std::uint8_t {
+        Draw,
+        Upload,
+        Present,
+        Capture,
+        Readback,
+        SelfTest,
+        Other,
+        Count,
+    };
+    inline constexpr unsigned kSubmitReasonCount =
+        static_cast<unsigned>(SubmitReason::Count);
+
+    enum class FenceReason : std::uint8_t {
+        SelfTest,
+        Readback,
+        Present,
+        Capture,
+        Retire,
+        Other,
+        Count,
+    };
+    inline constexpr unsigned kFenceReasonCount =
+        static_cast<unsigned>(FenceReason::Count);
+
+    enum class TransferKind : std::uint8_t {
+        Texture,
+        Vertex,
+        OtherBuffer,
+    };
+
+    inline const char *FlushReasonKey(FlushReason reason) {
+        static constexpr const char *keys[] = {
+            "batch_full", "device_change", "pending_upload", "submit",
+            "reset",      "scope_exit",    "trim_cache",     "abort",
+        };
+        return keys[static_cast<unsigned>(reason)];
+    }
+
+    inline const char *SubmitReasonKey(SubmitReason reason) {
+        static constexpr const char *keys[] = {
+            "draw",     "upload",    "present", "capture",
+            "readback", "self_test", "other",
+        };
+        return keys[static_cast<unsigned>(reason)];
+    }
+
+    inline const char *FenceReasonKey(FenceReason reason) {
+        static constexpr const char *keys[] = {
+            "self_test", "readback", "present", "capture", "retire", "other",
+        };
+        return keys[static_cast<unsigned>(reason)];
+    }
+
+    struct GpuCounters {
+        unsigned draws = 0;
+        std::uint64_t primitives = 0;
+        unsigned indexedDraws = 0;
+        unsigned copies = 0;
+        std::uint64_t copyBytes = 0;
+        std::uint64_t textureCopyBytes = 0;
+        std::uint64_t bufferCopyBytes = 0;
+        unsigned renderPasses = 0;
+        unsigned renderPassReuses = 0;
+        unsigned snapshots = 0;
+        std::uint64_t snapshotBytes = 0;
+        unsigned meshHits = 0;
+        unsigned meshMisses = 0;
+    };
+
+    struct BatchCounters {
+        unsigned draws = 0;
+        unsigned flushes = 0;
+        unsigned flushReasons[kFlushReasonCount] = {};
+        unsigned passStarts = 0;
+        unsigned passReuses = 0;
+    };
+
+    struct SubmitCounters {
+        unsigned calls = 0;
+        std::int64_t cpuNs = 0;
+        unsigned reasons[kSubmitReasonCount] = {};
+    };
+
+    struct FenceCounters {
+        unsigned waits = 0;
+        std::int64_t waitCpuNs = 0;
+        unsigned reasons[kFenceReasonCount] = {};
+        unsigned idleWaits = 0;
+        std::int64_t idleWaitCpuNs = 0;
+    };
+
+    struct TransferCounters {
+        unsigned textureCalls = 0;
+        std::uint64_t textureBytes = 0;
+        unsigned vertexCalls = 0;
+        std::uint64_t vertexBytes = 0;
+        unsigned otherBufferCalls = 0;
+        std::uint64_t otherBufferBytes = 0;
+    };
+
+    struct LayerCounters {
+        unsigned updates = 0;
+        std::uint64_t regions = 0;
+        std::uint64_t requestedArea = 0;
+        std::uint64_t clippedRegions = 0;
+        std::uint64_t clippedArea = 0;
+        unsigned invalidUpdates = 0;
+        std::uint64_t invalidRegions = 0;
+        std::uint64_t invalidArea = 0;
+        std::uint64_t redundantRegions = 0;
+        std::uint64_t redundantArea = 0;
+        unsigned tempUpdates = 0;
+        std::uint64_t completedRegions = 0;
+        std::uint64_t completedArea = 0;
+        std::uint64_t excludedRegions = 0;
+        std::uint64_t excludedArea = 0;
+        unsigned draws = 0;
+        std::uint64_t drawArea = 0;
+    };
+
+    struct Counters {
+        GpuCounters gpu;
+        BatchCounters batches;
+        SubmitCounters submits;
+        FenceCounters fences;
+        TransferCounters uploads;
+        TransferCounters downloads;
+        LayerCounters layers;
+    };
+
+    inline thread_local Counters *current = nullptr;
+
+    inline void AddDraw(Counters &s, std::uint32_t vertices,
+                        std::uint32_t instances) {
+        ++s.gpu.draws;
+        s.gpu.primitives +=
+            static_cast<std::uint64_t>(vertices / 3) * instances;
+    }
+
+    inline void RecordDraw(std::uint32_t vertices, std::uint32_t instances) {
+        if(current)
+            AddDraw(*current, vertices, instances);
+    }
+
+    inline void RecordIndexedDraw(std::uint32_t indices,
+                                  std::uint32_t instances) {
+        if(!current)
+            return;
+        ++current->gpu.draws;
+        ++current->gpu.indexedDraws;
+        current->gpu.primitives +=
+            static_cast<std::uint64_t>(indices / 3) * instances;
+    }
+
+    inline void RecordTextureCopy(std::uint64_t bytes) {
+        if(!current)
+            return;
+        ++current->gpu.copies;
+        current->gpu.copyBytes += bytes;
+        current->gpu.textureCopyBytes += bytes;
+    }
+
+    inline void RecordBufferCopy(std::uint64_t bytes) {
+        if(!current)
+            return;
+        ++current->gpu.copies;
+        current->gpu.copyBytes += bytes;
+        current->gpu.bufferCopyBytes += bytes;
+    }
+
+    inline void AddTransfer(TransferCounters &t, TransferKind kind,
+                            std::uint64_t bytes) {
+        switch(kind) {
+            case TransferKind::Texture:
+                ++t.textureCalls;
+                t.textureBytes += bytes;
+                break;
+            case TransferKind::Vertex:
+                ++t.vertexCalls;
+                t.vertexBytes += bytes;
+                break;
+            case TransferKind::OtherBuffer:
+                ++t.otherBufferCalls;
+                t.otherBufferBytes += bytes;
+                break;
+        }
+    }
+
+    inline void AddUpload(Counters &s, TransferKind kind, std::uint64_t bytes) {
+        AddTransfer(s.uploads, kind, bytes);
+    }
+
+    inline void RecordUpload(TransferKind kind, std::uint64_t bytes) {
+        if(current)
+            AddUpload(*current, kind, bytes);
+    }
+
+    inline void AddDownload(Counters &s, TransferKind kind,
+                            std::uint64_t bytes) {
+        AddTransfer(s.downloads, kind, bytes);
+    }
+
+    inline void RecordDownload(TransferKind kind, std::uint64_t bytes) {
+        if(current)
+            AddDownload(*current, kind, bytes);
+    }
+
+    inline void RecordSnapshot(std::uint64_t bytes) {
+        if(!current)
+            return;
+        ++current->gpu.snapshots;
+        current->gpu.snapshotBytes += bytes;
+    }
+
+    inline void RecordMeshHit() {
+        if(current)
+            ++current->gpu.meshHits;
+    }
+
+    inline void RecordMeshMiss() {
+        if(current)
+            ++current->gpu.meshMisses;
+    }
+
+    inline void RecordBatchDraw() {
+        if(current)
+            ++current->batches.draws;
+    }
+
+    inline void RecordRenderPassReuse() {
+        if(!current)
+            return;
+        ++current->gpu.renderPassReuses;
+        ++current->batches.passReuses;
+    }
+
+    inline std::int64_t ElapsedNs(Clock::time_point start) {
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(
+                   Clock::now() - start)
+            .count();
+    }
+
+    template <typename Fn, typename OnEnabled>
+    inline auto MeasureSubmit(SubmitReason reason, Fn &&fn,
+                              OnEnabled &&onEnabled) -> decltype(fn()) {
+        Counters *metrics = current;
+        if(!metrics)
+            return fn();
+        onEnabled(*metrics);
+        const Clock::time_point start = Clock::now();
+        auto result = fn();
+        ++metrics->submits.calls;
+        metrics->submits.cpuNs += ElapsedNs(start);
+        ++metrics->submits.reasons[static_cast<unsigned>(reason)];
+        return result;
+    }
+
+    template <typename Fn>
+    inline auto MeasureSubmit(SubmitReason reason, Fn &&fn) -> decltype(fn()) {
+        return MeasureSubmit(reason, std::forward<Fn>(fn), [](Counters &) {});
+    }
+
+    template <typename Fn>
+    inline auto MeasureFenceWait(FenceReason reason, Fn &&fn)
+        -> decltype(fn()) {
+        Counters *metrics = current;
+        if(!metrics)
+            return fn();
+        const Clock::time_point start = Clock::now();
+        auto result = fn();
+        ++metrics->fences.waits;
+        metrics->fences.waitCpuNs += ElapsedNs(start);
+        ++metrics->fences.reasons[static_cast<unsigned>(reason)];
+        return result;
+    }
+
+    template <typename Fn>
+    inline auto MeasureIdleWait(Fn &&fn) -> decltype(fn()) {
+        Counters *metrics = current;
+        if(!metrics)
+            return fn();
+        const Clock::time_point start = Clock::now();
+        auto result = fn();
+        ++metrics->fences.idleWaits;
+        metrics->fences.idleWaitCpuNs += ElapsedNs(start);
+        return result;
+    }
+
+    template <typename Fn>
+    inline auto MeasureRenderPass(Fn &&fn) -> decltype(fn()) {
+        Counters *metrics = current;
+        if(!metrics)
+            return fn();
+        auto result = fn();
+        if(result)
+            ++metrics->gpu.renderPasses;
+        return result;
+    }
+
+    template <typename Fn>
+    inline auto MeasureBatchRenderPassStart(Fn &&fn) -> decltype(fn()) {
+        Counters *metrics = current;
+        if(!metrics)
+            return fn();
+        ++metrics->batches.passStarts;
+        auto result = fn();
+        if(result)
+            ++metrics->gpu.renderPasses;
+        return result;
+    }
+
+    inline void
+    RecordLayerUpdate(bool tempUpdate, std::uint64_t requestedRegions,
+                      std::uint64_t requestedArea, std::uint64_t clippedRegions,
+                      std::uint64_t clippedArea, bool invalid,
+                      std::uint64_t invalidRegions, std::uint64_t invalidArea) {
+        if(!current)
+            return;
+        auto &l = current->layers;
+        ++l.updates;
+        if(tempUpdate)
+            ++l.tempUpdates;
+        l.regions += requestedRegions;
+        l.requestedArea += requestedArea;
+        l.clippedRegions += clippedRegions;
+        l.clippedArea += clippedArea;
+        if(invalid) {
+            ++l.invalidUpdates;
+            l.invalidRegions += invalidRegions;
+            l.invalidArea += invalidArea;
+        }
+    }
+
+    inline void RecordLayerRedundant(std::uint64_t regions,
+                                     std::uint64_t area) {
+        if(!current)
+            return;
+        current->layers.redundantRegions += regions;
+        current->layers.redundantArea += area;
+    }
+
+    inline void RecordLayerCompleted(std::uint64_t regions,
+                                     std::uint64_t area) {
+        if(!current)
+            return;
+        current->layers.completedRegions += regions;
+        current->layers.completedArea += area;
+    }
+
+    inline void RecordLayerExcluded(std::uint64_t regions, std::uint64_t area) {
+        if(!current)
+            return;
+        current->layers.excludedRegions += regions;
+        current->layers.excludedArea += area;
+    }
+
+    inline void RecordLayerDraw(std::uint64_t area) {
+        if(!current)
+            return;
+        ++current->layers.draws;
+        current->layers.drawArea += area;
+    }
+
+    class FrameScope {
+        Counters counters;
+        Counters *previous = nullptr;
+        bool active = false;
+
+    public:
+        explicit FrameScope(bool enabled) {
+            if(enabled) {
+                previous = current;
+                current = &counters;
+                active = true;
+            }
+        }
+
+        ~FrameScope() {
+            if(active)
+                current = previous;
+        }
+
+        FrameScope(const FrameScope &) = delete;
+        FrameScope &operator=(const FrameScope &) = delete;
+
+        bool Active() const { return active; }
+        const Counters &Data() const { return counters; }
+    };
+
+    inline void AppendFlushReasons(std::string &out, const unsigned *counts) {
+        out += "{";
+        for(unsigned i = 0; i < kFlushReasonCount; ++i) {
+            if(i)
+                out += ",";
+            out += "\"";
+            out += FlushReasonKey(static_cast<FlushReason>(i));
+            out += "\":";
+            out += std::to_string(counts[i]);
+        }
+        out += "}";
+    }
+
+    inline void AppendSubmitReasons(std::string &out, const unsigned *counts) {
+        out += "{";
+        for(unsigned i = 0; i < kSubmitReasonCount; ++i) {
+            if(i)
+                out += ",";
+            out += "\"";
+            out += SubmitReasonKey(static_cast<SubmitReason>(i));
+            out += "\":";
+            out += std::to_string(counts[i]);
+        }
+        out += "}";
+    }
+
+    inline void AppendFenceReasons(std::string &out, const unsigned *counts) {
+        out += "{";
+        for(unsigned i = 0; i < kFenceReasonCount; ++i) {
+            if(i)
+                out += ",";
+            out += "\"";
+            out += FenceReasonKey(static_cast<FenceReason>(i));
+            out += "\":";
+            out += std::to_string(counts[i]);
+        }
+        out += "}";
+    }
+
+    inline void AppendTransfer(std::string &out, const char *name,
+                               const TransferCounters &t) {
+        out += "\"";
+        out += name;
+        out += "\":{\"texture_calls\":";
+        out += std::to_string(t.textureCalls);
+        out += ",\"texture_bytes\":";
+        out += std::to_string(t.textureBytes);
+        out += ",\"vertex_calls\":";
+        out += std::to_string(t.vertexCalls);
+        out += ",\"vertex_bytes\":";
+        out += std::to_string(t.vertexBytes);
+        out += ",\"other_buffer_calls\":";
+        out += std::to_string(t.otherBufferCalls);
+        out += ",\"other_buffer_bytes\":";
+        out += std::to_string(t.otherBufferBytes);
+        out += "}";
+    }
+
+    inline void AppendMicros(std::string &out, std::int64_t ns) {
+        const double us = static_cast<double>(ns) / 1000.0;
+        char buffer[32];
+        std::snprintf(buffer, sizeof(buffer), "%.3f", us);
+        out += buffer;
+    }
+
+    inline void ReportCounters(std::FILE *out, long long frame,
+                               const Counters &s) {
+        std::string json;
+        json.reserve(1400);
+        json += "{\"frame\":";
+        json += std::to_string(frame);
+        json += ",\"gpu\":{\"draws\":";
+        json += std::to_string(s.gpu.draws);
+        json += ",\"primitives\":";
+        json += std::to_string(s.gpu.primitives);
+        json += ",\"indexed_draws\":";
+        json += std::to_string(s.gpu.indexedDraws);
+        json += ",\"copies\":";
+        json += std::to_string(s.gpu.copies);
+        json += ",\"copy_bytes\":";
+        json += std::to_string(s.gpu.copyBytes);
+        json += ",\"texture_copy_bytes\":";
+        json += std::to_string(s.gpu.textureCopyBytes);
+        json += ",\"buffer_copy_bytes\":";
+        json += std::to_string(s.gpu.bufferCopyBytes);
+        json += ",\"render_passes\":";
+        json += std::to_string(s.gpu.renderPasses);
+        json += ",\"render_pass_reuses\":";
+        json += std::to_string(s.gpu.renderPassReuses);
+        json += ",\"snapshots\":";
+        json += std::to_string(s.gpu.snapshots);
+        json += ",\"snapshot_bytes\":";
+        json += std::to_string(s.gpu.snapshotBytes);
+        json += ",\"mesh_hits\":";
+        json += std::to_string(s.gpu.meshHits);
+        json += ",\"mesh_misses\":";
+        json += std::to_string(s.gpu.meshMisses);
+        json += "},\"batches\":{\"draws\":";
+        json += std::to_string(s.batches.draws);
+        json += ",\"flushes\":";
+        json += std::to_string(s.batches.flushes);
+        json += ",\"flush_reasons\":";
+        AppendFlushReasons(json, s.batches.flushReasons);
+        json += ",\"pass_starts\":";
+        json += std::to_string(s.batches.passStarts);
+        json += ",\"pass_reuses\":";
+        json += std::to_string(s.batches.passReuses);
+        json += "},\"submits\":{\"calls\":";
+        json += std::to_string(s.submits.calls);
+        json += ",\"cpu_us\":";
+        AppendMicros(json, s.submits.cpuNs);
+        json += ",\"reasons\":";
+        AppendSubmitReasons(json, s.submits.reasons);
+        json += "},\"fences\":{\"waits\":";
+        json += std::to_string(s.fences.waits);
+        json += ",\"wait_cpu_us\":";
+        AppendMicros(json, s.fences.waitCpuNs);
+        json += ",\"reasons\":";
+        AppendFenceReasons(json, s.fences.reasons);
+        json += ",\"idle_waits\":";
+        json += std::to_string(s.fences.idleWaits);
+        json += ",\"idle_wait_cpu_us\":";
+        AppendMicros(json, s.fences.idleWaitCpuNs);
+        json += "},";
+        AppendTransfer(json, "uploads", s.uploads);
+        json += ",";
+        AppendTransfer(json, "downloads", s.downloads);
+        json += ",\"layers\":{\"updates\":";
+        json += std::to_string(s.layers.updates);
+        json += ",\"regions\":";
+        json += std::to_string(s.layers.regions);
+        json += ",\"requested_area\":";
+        json += std::to_string(s.layers.requestedArea);
+        json += ",\"clipped_regions\":";
+        json += std::to_string(s.layers.clippedRegions);
+        json += ",\"clipped_area\":";
+        json += std::to_string(s.layers.clippedArea);
+        json += ",\"invalid_updates\":";
+        json += std::to_string(s.layers.invalidUpdates);
+        json += ",\"invalid_regions\":";
+        json += std::to_string(s.layers.invalidRegions);
+        json += ",\"invalid_area\":";
+        json += std::to_string(s.layers.invalidArea);
+        json += ",\"redundant_regions\":";
+        json += std::to_string(s.layers.redundantRegions);
+        json += ",\"redundant_area\":";
+        json += std::to_string(s.layers.redundantArea);
+        json += ",\"temp_updates\":";
+        json += std::to_string(s.layers.tempUpdates);
+        json += ",\"completed_regions\":";
+        json += std::to_string(s.layers.completedRegions);
+        json += ",\"completed_area\":";
+        json += std::to_string(s.layers.completedArea);
+        json += ",\"excluded_regions\":";
+        json += std::to_string(s.layers.excludedRegions);
+        json += ",\"excluded_area\":";
+        json += std::to_string(s.layers.excludedArea);
+        json += ",\"draws\":";
+        json += std::to_string(s.layers.draws);
+        json += ",\"draw_area\":";
+        json += std::to_string(s.layers.drawArea);
+        json += "}}";
+        std::fprintf(out, "[render-metrics] %s\n", json.c_str());
+        std::fflush(out);
+    }
+} // namespace krkr::render_metrics

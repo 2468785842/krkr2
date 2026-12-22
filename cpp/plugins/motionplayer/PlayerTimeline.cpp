@@ -11,6 +11,7 @@ using namespace motion::internal;
 
 namespace motion {
     void Player::skipToSync() {
+        noteEvaluationInput(detail::EvaluationInputKind::Timeline);
         ensureMotionLoaded();
         if(!_runtime || !_runtime->activeMotion) {
             G_PluginLog.warn("Player::skipToSync(): no active motion");
@@ -232,6 +233,7 @@ namespace motion {
     }
 
     void Player::playTimeline(ttstr label, tjs_int flags) {
+        noteEvaluationInput(detail::EvaluationInputKind::Timeline);
         static const bool traceTl =
             std::getenv("KRKR2_MOTION_TRACE_TL") != nullptr;
         const std::string traceKey = detail::narrow(label);
@@ -318,6 +320,7 @@ namespace motion {
     }
 
     void Player::stopTimeline(ttstr label) {
+        noteEvaluationInput(detail::EvaluationInputKind::Timeline);
         static const bool traceTl =
             std::getenv("KRKR2_MOTION_TRACE_TL") != nullptr;
         const std::string traceBefore = traceTl
@@ -398,6 +401,7 @@ namespace motion {
     void Player::setTimelineBlendRatio(ttstr label, double ratio, double time,
                                        double ease,
                                        tTJSVariant stopWhenBlended) {
+        noteEvaluationInput(detail::EvaluationInputKind::Timeline);
         const bool stop = stopWhenBlended.Type() != tvtVoid &&
             stopWhenBlended.AsInteger() != 0;
         static const bool traceTl =

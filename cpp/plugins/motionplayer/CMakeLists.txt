@@ -32,6 +32,7 @@ target_sources(${PROJECT_NAME}
         RuntimeSupport.cpp
         BlinkControl.cpp
         PhysicsControl.cpp
+        MotionCompute.cpp
         BezierPatch.cpp
         BezierPatchTjs.cpp
         LayerSetter.cpp
@@ -41,7 +42,10 @@ target_sources(${PROJECT_NAME}
         SeparateLayerAdaptor.cpp
 )
 
-target_link_libraries(${PROJECT_NAME} PRIVATE krkr2plugin_api)
+find_package(SDL3 3.4 CONFIG REQUIRED)
+target_link_libraries(${PROJECT_NAME} PRIVATE krkr2plugin_api SDL3::SDL3)
+add_dependencies(${PROJECT_NAME} sdlgpu_shaders)
+target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_BINARY_DIR}/cpp/core/host/gen/sdlgpu)
 
 # G8：模板能力与 StencilCompare 由 sdl3 后端的**声明型**头提供（不拉 SDL 头），
 # 所以把 host/ 加进 include 路径。非 SDL3 宿主没有该实现，HasStencil 恒 false。
@@ -52,4 +56,3 @@ target_include_directories(${PROJECT_NAME} PRIVATE ${KRKR2CORE_PATH}/common)
 if(TARGET krkr2_profile)
     target_link_libraries(${PROJECT_NAME} PRIVATE krkr2_profile)
 endif()
-

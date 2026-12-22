@@ -243,7 +243,42 @@ namespace motion {
             state.pendingChild = nullptr;
             state.savedChildAnchorPass = nullptr;
         }
-        while(state.nodeIndex < nodes.size()) {
+        const auto consumeNode = [&state]() {
+            ++state.nodeIndex;
+            if(state.planUsable) {
+                ++state.planCursor;
+            }
+        };
+        while(true) {
+            if(state.planUsable && !state.inChildPass) {
+                if(!state.plan || state.planEntry < 0 ||
+                   static_cast<size_t>(state.planEntry) >=
+                       state.plan->entries.size()) {
+                    state.planUsable = false;
+                } else {
+                    const auto &groups =
+                        state.plan->entries[static_cast<size_t>(
+                            state.planEntry)]
+                            .particleGroupNodeIndices;
+                    while(state.planCursor < groups.size() &&
+                          static_cast<size_t>(groups[state.planCursor]) <
+                              state.nodeIndex) {
+                        ++state.planCursor;
+                    }
+                    if(state.planCursor >= groups.size()) {
+                        break;
+                    }
+                    const int target = groups[state.planCursor];
+                    if(target < 1 ||
+                       static_cast<size_t>(target) >= nodes.size()) {
+                        ++state.planCursor;
+                        continue;
+                    }
+                    state.nodeIndex = static_cast<size_t>(target);
+                }
+            } else if(state.nodeIndex >= nodes.size()) {
+                break;
+            }
             const size_t pi = state.nodeIndex;
             auto &pn = nodes[pi];
             if(state.inChildPass) {
@@ -276,11 +311,11 @@ namespace motion {
                 state.inChildPass = false;
                 state.particleIndex = 0;
                 state.particleCount = 0;
-                ++state.nodeIndex;
+                consumeNode();
                 continue;
             }
             if(pn.nodeType != 4) {
-                ++state.nodeIndex;
+                consumeNode();
                 continue;
             }
 
@@ -962,7 +997,7 @@ namespace motion {
                             goto physics_step;
                         // emitCount > 1: skip physics this frame, advance to
                         // next node. Next frame will create another particle.
-                        ++state.nodeIndex;
+                        consumeNode();
                         continue;
                     } // end creation block
                 }

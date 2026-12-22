@@ -2,6 +2,7 @@
 // Internal helpers for motionplayer/emoteplayer runtime state.
 //
 #pragma once
+#include "../../core/common/MotionMesh.h"
 
 #include <cstdlib>
 
@@ -23,6 +24,7 @@
 #include "psbfile/PSBFile.h"
 #include "BlinkControl.h"
 #include "EmoteTween.h"
+#include "FrameDiagnostics.h"
 #include "PhysicsControl.h"
 #include "MotionNode.h"
 
@@ -274,10 +276,22 @@ namespace motion::detail {
     // Suspended continuation for the MotionSubNode phase. The scheduler
     // stores it in its own task frame; children run updateLayers on the same
     // explicit stack instead of recursing from the parent Player.
+    using EvaluationPass = krkr::frame_stats::EvaluationPass;
+    struct MotionEvaluationPlan;
+
     struct MotionSubNodeStepState {
         size_t nodeIndex = 1;
         Player *pendingChild = nullptr;
         const EmotePhysics *savedChildAnchorPass = nullptr;
+        // P0-B plan cursor: when planUsable, only the cached motion-child
+        // slots are visited. The runtime gate expressions remain unchanged.
+        const MotionEvaluationPlan *plan = nullptr;
+        int planEntry = -1;
+        size_t planCursor = 0;
+        int pendingChildEntry = -1;
+        bool planUsable = false;
+        EvaluationPass pass = EvaluationPass::Final;
+        const EmotePhysics *anchorRules = nullptr;
     };
 
     struct ParticleSystemStepState {
@@ -287,6 +301,12 @@ namespace motion::detail {
         int particleCount = 0;
         Player *pendingChild = nullptr;
         const EmotePhysics *savedChildAnchorPass = nullptr;
+        const MotionEvaluationPlan *plan = nullptr;
+        int planEntry = -1;
+        size_t planCursor = 0;
+        bool planUsable = false;
+        EvaluationPass pass = EvaluationPass::Final;
+        const EmotePhysics *anchorRules = nullptr;
     };
 
     struct EvaluationGeneration {
@@ -301,20 +321,80 @@ namespace motion::detail {
         Final = 2,
     };
 
+    // P0-C input-version categories. They are independent from transient node
+    // flags and from the sticky legacy _emoteDirty latch. Effective versions
+    // are compared when deciding whether to reuse a completed Final result.
+    enum class EvaluationInputKind : std::uint8_t {
+        Structure = 0,
+        Resource,
+        Timeline,
+        Parameter,
+        Transform,
+        Geometry,
+        Visibility,
+        Physics,
+        Count,
+    };
+    inline constexpr unsigned kEvaluationInputKindCount =
+        static_cast<unsigned>(EvaluationInputKind::Count);
+
+    struct EvaluationInputVersions {
+        std::array<std::uint64_t, kEvaluationInputKindCount> values{};
+        bool operator==(const EvaluationInputVersions &other) const noexcept {
+            return values == other.values;
+        }
+        bool operator!=(const EvaluationInputVersions &other) const noexcept {
+            return !(*this == other);
+        }
+    };
+
+    inline std::uint64_t &evaluationInputVersion(
+        EvaluationInputVersions &versions, EvaluationInputKind kind) noexcept {
+        return versions.values[static_cast<size_t>(kind)];
+    }
+
     struct MotionEvaluationPlanEntry {
+        // Binding fields. playerId/resourceStamp may change without rebuilding
+        // the topology plan (reset+build of the same shape, or a same-shape
+        // child Player replacement).
         std::uint64_t playerId = 0;
         int parentEntry = -1;
         int depth = 0;
-        int edge = 0; // 0=root, 1=motion child, 2=particle child
+        int edge = 0; // 0=root, 1=motion child; particle children are dynamic
+        int parentNodeIndex = -1; // owning type=3 node in the parent Player
+        int siblingOrdinal = 0;
+        std::uint64_t treeShape = 0;
+        std::uint64_t resourceStamp = 0;
+        std::uint64_t physicsStamp = 0;
+        // Ordered motion-child entries (indices into plan.entries). Particle
+        // children are not frozen into the plan; the scheduler enumerates the
+        // live particle array when it inserts dynamic child tasks.
+        std::vector<int> motionChildEntries;
+        std::vector<int> particleGroupNodeIndices;
     };
 
     struct MotionEvaluationPlan {
         EvaluationGeneration generation;
+        // topologyKey folds only structural fields (parent links, node slots,
+        // sibling order, tree shape, particle group indices); player identity
+        // and resource/physics generations live in the other keys.
+        std::uint64_t topologyKey = 0;
+        std::uint64_t resourceKey = 0;
+        std::uint64_t physicsKey = 0;
         std::uint64_t shape = 0;
         std::uint64_t resourceStamp = 0;
         std::uint64_t physicsStamp = 0;
         std::vector<MotionEvaluationPlanEntry> entries;
-        std::uint64_t shapeAtLastBuild = 0;
+        // Physics-rule anchor bindings, rebuilt only when physicsKey changes.
+        struct AnchorBinding {
+            int entryIndex = -1;
+            int nodeIndex = -1;
+            int ruleIndex = -1;
+        };
+        std::vector<AnchorBinding> anchorBindings;
+        std::uint64_t anchorBindingsPhysicsKey = 0;
+        std::uint64_t anchorBindingsTopologyKey = 0;
+        bool hasParticleGroups = false;
     };
 
     struct PlayerRuntime {
@@ -390,6 +470,8 @@ namespace motion::detail {
         // assignment, queried by sub_6F2228 equivalent.
         std::map<std::string, int> nodeLabelMap;
         std::vector<int> motionSubNodeIndices;
+        // Node order across both child kinds. Particle membership stays live.
+        std::vector<int> parameterChildNodeIndices;
         // 锚点缓存按规则标签比较，节点树改动时主动失效。
         // 子播放器按索引动态获取，不能跨运行时复用缓存。
         struct PhysicsAnchorCache {
@@ -399,6 +481,10 @@ namespace motion::detail {
             };
             std::vector<std::string> labels;
             std::vector<Hit> hits;
+            // Unlike hits, geometry needs every occurrence of a label.
+            std::vector<int> closureNodes;
+            std::vector<int> cameraNodes;
+            bool closureReady = false;
             bool valid = false;
             void invalidate() noexcept { valid = false; }
         };
@@ -429,6 +515,22 @@ namespace motion::detail {
             EvaluationResultKind::Invalid;
         std::shared_ptr<MotionEvaluationPlan> evaluationPlan;
         std::uint64_t lastTreeShapeAtBuild = 0;
+        // P0-C input versions and the snapshot consumed by the last completed
+        // Final evaluation.
+        EvaluationInputVersions inputVersions;
+        EvaluationInputVersions resultVersions;
+        std::uint64_t resultEpoch = 0;
+        std::uint64_t lastResultEpoch = 0;
+        std::uint64_t resultSerial = 0;
+        std::uint64_t resultStateFingerprint = 0;
+        bool resultFingerprintValid = false;
+        EvaluationPass activeEvaluationPass = EvaluationPass::Final;
+        const EmotePhysics *activeAnchorRules = nullptr;
+        // P0-D: nodes that the PhysicsAnchor prepass still needs to update for
+        // camera constraints and anchor centers. Empty in Final/full passes.
+        std::vector<std::uint8_t> anchorClosureMask;
+        bool anchorClosureActive = false;
+        bool evaluationInProgress = false;
         // Per-process stable diagnostic identity (creation order), used by
         // opt-in tree/random/evaluation traces and child state dumps.
         std::uint64_t debugPlayerId = 0;
@@ -474,6 +576,8 @@ namespace motion::detail {
         };
 
         struct PreparedRenderItem : NativeRenderItemFields {
+            krkr::mesh::Projection gpuProjection;
+            bool gpuLocalMesh = false;
             int nodeIndex = 0;
             tTJSVariant srcRef;
             std::string sourceKey;

@@ -13,12 +13,39 @@ namespace motion {
     // Aligned to libkrkr2.so Player_updateLayers (0x6BB33C).
     // Operates on persistent MotionNode deque instead of re-walking PSB tree.
     void Player::evaluateEmoteLayersPreSubNode(double currentTime) {
+        const bool anchorClosurePass =
+            _runtime &&
+            _runtime->activeEvaluationPass ==
+                detail::EvaluationPass::PhysicsAnchor &&
+            _runtime->anchorClosureActive &&
+            _runtime->activeAnchorRules != nullptr;
         updateLayersPhase1_PreLoop(currentTime);
+        auto &trace = detail::MotionEvaluationTrace::instance();
+        if(trace.enabled() && _runtime && _runtime->resultSerial &&
+           _runtime->activeEvaluationPass == detail::EvaluationPass::Final &&
+           isEvaluationLeafCandidate()) {
+            trace.rawEvent(
+                "after_sync",
+                fmt::format("\"player\":{},\"serial\":{},\"local\":\"{:016x}\","
+                            "\"matches_last_fingerprint\":{}",
+                            _runtime->debugPlayerId, _runtime->resultSerial,
+                            computeEvaluationStateFingerprint(true),
+                            computeEvaluationStateFingerprint() ==
+                                _runtime->resultStateFingerprint));
+        }
         updateLayersPhase2_MainLoop(currentTime);
         // e-mote 须与全量 Phase3 一致地计算顶点/形状，否则 prepare 的
         // corners/paintBox 无效，child merge（Phase 2）在画面上无变化。
         updateLayersPhase3_CameraConstraint();
         updateLayersPhase3_VertexComputation();
+        if(anchorClosurePass) {
+            // Anchor-only prepass: camera constraint and the closure nodes'
+            // fallback vertex data are all that anchor sampling can observe.
+            // Visibility, AABB, shape geometry and mesh output belong to the
+            // final pass of this tick.
+            updateLayersPhase3_CameraNode();
+            return;
+        }
         updateLayersPhase3_Visibility();
         updateLayersPhase3_CameraNode();
         updateLayersPhase3_ShapeAABB();
@@ -302,8 +329,6 @@ namespace motion {
         }
     }
 
-    void Player::evaluateEmoteLayers() { runLayerTaskScheduler(true); }
-
     void Player::updateLayersPreSubNode(double currentTime) {
         updateLayersPhase1_PreLoop(currentTime);
         updateLayersPhase2_MainLoop(currentTime);
@@ -344,6 +369,61 @@ namespace motion {
         }
     }
 
+    void Player::computeAnchorClosure(const detail::EmotePhysics &rules,
+                                      std::vector<std::uint8_t> &mask) const {
+        if(!_runtime) {
+            mask.clear();
+            return;
+        }
+        const auto &nodes = _runtime->nodes;
+        mask.assign(nodes.size(), 0);
+        if(nodes.empty()) {
+            return;
+        }
+        auto markAncestors = [&nodes, &mask](int index) {
+            while(index > 0 && static_cast<size_t>(index) < nodes.size() &&
+                  !mask[static_cast<size_t>(index)]) {
+                mask[static_cast<size_t>(index)] = 1;
+                index = nodes[static_cast<size_t>(index)].parentIndex;
+            }
+        };
+        _runtime->ensurePhysicsAnchorCache(rules);
+        auto &cache = _runtime->physicsAnchorCache;
+        if(!cache.closureReady) {
+            cache.closureNodes.clear();
+            cache.cameraNodes.clear();
+            for(size_t i = 1; i < nodes.size(); ++i) {
+                if(rules.needsAnchor(nodes[i].layerName)) {
+                    cache.closureNodes.push_back(static_cast<int>(i));
+                }
+                if(nodes[i].nodeType == 9) {
+                    cache.cameraNodes.push_back(static_cast<int>(i));
+                }
+            }
+            cache.closureReady = true;
+        }
+        for(int index : cache.closureNodes) {
+            markAncestors(index);
+        }
+        // Camera activation and child ownership can change without a rebuild.
+        for(int index : cache.cameraNodes) {
+            if(nodes[static_cast<size_t>(index)].accumulated.active) {
+                markAncestors(index);
+            }
+        }
+        for(int index : _runtime->motionSubNodeIndices) {
+            if(index <= 0 || static_cast<size_t>(index) >= nodes.size() ||
+               mask[static_cast<size_t>(index)]) {
+                continue;
+            }
+            if(auto *child = nodes[static_cast<size_t>(index)].getChildPlayer();
+               child && child->hasPhysicsAnchor(rules)) {
+                markAncestors(index);
+            }
+        }
+        mask[0] = 1;
+    }
+
     namespace {
         struct LayerTaskFrame {
             Player *player = nullptr;
@@ -351,19 +431,98 @@ namespace motion {
             bool delegatedToEvaluate = false;
             int stage = 0;
             double currentTime = 0.0;
+            detail::EvaluationPass pass = detail::EvaluationPass::Final;
+            const detail::EmotePhysics *anchorRules = nullptr;
+            int planEntry = -1;
+            bool planUsable = false;
+            detail::EvaluationInputVersions entryVersions;
+            std::uint64_t entryEpoch = 0;
+            bool entryVersionsCaptured = false;
             std::unique_ptr<krkr::frame_stats::MotionCallGuard> guard;
             std::unique_ptr<detail::MotionPhaseGuard> phaseGuard;
             detail::MotionSubNodeStepState subNode;
             detail::ParticleSystemStepState particle;
         };
+
+        void noteEvaluationResult(detail::PlayerRuntime &runtime,
+                                  detail::EvaluationResultKind kind) {
+            if(runtime.evaluationResultKind == kind) {
+                return;
+            }
+            runtime.evaluationResultKind = kind;
+            if(auto *stats = krkr::frame_stats::current) {
+                if(kind == detail::EvaluationResultKind::Final) {
+                    ++stats->resultFinal;
+                } else if(kind == detail::EvaluationResultKind::AnchorOnly) {
+                    ++stats->resultAnchorOnly;
+                } else {
+                    ++stats->resultInvalid;
+                }
+            }
+        }
     } // namespace
 
-    bool Player::runLayerTaskScheduler(bool startEvaluateEmoteLayers) {
+    bool Player::runLayerTaskScheduler(
+        bool startEvaluateEmoteLayers, detail::EvaluationPass startPass,
+        const detail::EmotePhysics *startAnchorRules,
+        std::shared_ptr<const detail::MotionEvaluationPlan> planned) {
+        if(!planned && _runtime) {
+            planned = ensureMotionEvaluationPlan();
+        }
         std::vector<LayerTaskFrame> stack;
-        const auto pushFrame = [&](Player *player, bool evaluate) {
+        const auto saveFingerprint = [](Player *player) {
+            auto &runtime = *player->_runtime;
+            runtime.resultFingerprintValid =
+                player->isEvaluationLeafCandidate();
+            if(!runtime.resultFingerprintValid)
+                return;
+            runtime.resultStateFingerprint =
+                player->computeEvaluationStateFingerprint();
+            // A child can already be inside updateLayers when probing reuse.
+            // Record the save explicitly, independent of evaluationInProgress.
+            auto &trace = detail::MotionEvaluationTrace::instance();
+            if(trace.enabled()) {
+                trace.rawEvent(
+                    "fingerprint",
+                    fmt::format(
+                        "\"player\":{},\"serial\":{},\"local\":\"{:016x}\"",
+                        runtime.debugPlayerId, runtime.resultSerial,
+                        player->computeEvaluationStateFingerprint(true)));
+            }
+        };
+        const char *skipEnv = std::getenv("KRKR2_MOTION_SKIP_EVAL");
+        const bool skipFinalLayerEval =
+            skipEnv == nullptr || *skipEnv == '\0' ||
+            (std::string(skipEnv) != "0" &&
+             std::string(skipEnv) != "false" &&
+             std::string(skipEnv) != "off");
+        const auto pushFrame = [&](Player *player, bool evaluate,
+                                   int planEntry,
+                                   detail::EvaluationPass framePass,
+                                   const detail::EmotePhysics *frameAnchorRules) {
+            if(skipFinalLayerEval && evaluate &&
+               framePass == detail::EvaluationPass::Final && player) {
+                if(auto *stats = krkr::frame_stats::current) {
+                    ++stats->skipCandidates;
+                }
+                if(player->canSkipFinalLayerEvaluation()) {
+                    if(auto *stats = krkr::frame_stats::current) {
+                        ++stats->skipLayerHits;
+                    }
+                    return;
+                }
+            }
             LayerTaskFrame frame;
             frame.player = player;
             frame.evaluateEmoteLayers = evaluate;
+            frame.pass = framePass;
+            frame.anchorRules = frameAnchorRules;
+            if(player && player->_runtime) {
+                frame.entryVersions = player->_runtime->inputVersions;
+                frame.entryEpoch = player->_runtime->resultEpoch;
+                frame.entryVersionsCaptured = true;
+                player->_runtime->evaluationInProgress = true;
+            }
             frame.guard = std::make_unique<krkr::frame_stats::MotionCallGuard>(
                 evaluate
                     ? krkr::frame_stats::MotionCallKind::EvaluateEmoteLayers
@@ -371,12 +530,58 @@ namespace motion {
                 player);
             if(evaluate) {
                 if(auto *stats = krkr::frame_stats::current) {
-                    krkr::frame_stats::NoteEvaluationPass(
-                        stats->motion.currentPass);
+                    stats->motion.currentPass = framePass;
+                    krkr::frame_stats::NoteEvaluationPass(framePass);
+                }
+                if(player->_runtime) {
+                    // A prepass overwrites shared node/timeline state. Revoke
+                    // any prior Final result immediately on entry, before any
+                    // phase can run or be aborted.
+                    if(framePass != detail::EvaluationPass::Final) {
+                        noteEvaluationResult(*player->_runtime,
+                                             detail::EvaluationResultKind::AnchorOnly);
+                    }
                 }
             } else {
                 frame.phaseGuard =
                     std::make_unique<detail::MotionPhaseGuard>("updateLayers");
+            }
+            if(player->_runtime) {
+                player->_runtime->activeEvaluationPass = framePass;
+                player->_runtime->activeAnchorRules = frameAnchorRules;
+                player->_runtime->anchorClosureActive = false;
+                player->_runtime->anchorClosureMask.clear();
+            }
+            if(planned && player->_runtime && planEntry >= 0 &&
+               static_cast<size_t>(planEntry) < planned->entries.size()) {
+                const auto &entry =
+                    planned->entries[static_cast<size_t>(planEntry)];
+                if(entry.treeShape ==
+                   detail::playerTreeShape(*player->_runtime)) {
+                    frame.planEntry = planEntry;
+                    frame.planUsable = true;
+                }
+            }
+            frame.subNode.plan = planned.get();
+            frame.subNode.planEntry =
+                frame.planUsable ? frame.planEntry : -1;
+            frame.subNode.planUsable = frame.planUsable;
+            frame.subNode.planCursor = 0;
+            frame.subNode.pendingChildEntry = -1;
+            frame.subNode.pass = framePass;
+            frame.subNode.anchorRules = frameAnchorRules;
+            frame.particle.plan = planned.get();
+            frame.particle.planEntry =
+                frame.planUsable ? frame.planEntry : -1;
+            frame.particle.planUsable = frame.planUsable;
+            frame.particle.planCursor = 0;
+            frame.particle.pass = framePass;
+            frame.particle.anchorRules = frameAnchorRules;
+            if(framePass == detail::EvaluationPass::PhysicsAnchor &&
+               frameAnchorRules && player->_runtime) {
+                player->computeAnchorClosure(
+                    *frameAnchorRules, player->_runtime->anchorClosureMask);
+                player->_runtime->anchorClosureActive = true;
             }
             const bool hasNodes =
                 player->_runtime && !player->_runtime->nodes.empty();
@@ -402,13 +607,15 @@ namespace motion {
             stack.push_back(std::move(frame));
         };
 
-        pushFrame(this, startEvaluateEmoteLayers);
+        pushFrame(this, startEvaluateEmoteLayers, 0, startPass,
+                  startAnchorRules);
         while(!stack.empty()) {
             const size_t index = stack.size() - 1;
             if(stack[index].stage == 100) {
                 Player *player = stack[index].player;
                 stack[index].stage = 101;
-                pushFrame(player, true);
+                pushFrame(player, true, stack[index].planEntry,
+                          stack[index].pass, stack[index].anchorRules);
                 continue;
             }
             if(stack[index].stage == 1) {
@@ -416,7 +623,9 @@ namespace motion {
                 Player *child = player->advanceMotionSubNodeStep(
                     stack[index].subNode, stack[index].currentTime);
                 if(child) {
-                    pushFrame(child, false);
+                    pushFrame(child, false,
+                              stack[index].subNode.pendingChildEntry,
+                              stack[index].pass, stack[index].anchorRules);
                     continue;
                 }
                 stack[index].stage = 2;
@@ -428,21 +637,37 @@ namespace motion {
                     player->evaluateEmoteLayersPostSubNode(
                         stack[index].currentTime);
                     if(player->_runtime) {
-                        const auto kind =
-                            krkr::frame_stats::current &&
-                                krkr::frame_stats::current->motion.currentPass !=
-                                    krkr::frame_stats::EvaluationPass::Final
-                            ? detail::EvaluationResultKind::AnchorOnly
-                            : detail::EvaluationResultKind::Final;
-                        if(player->_runtime->evaluationResultKind != kind) {
-                            player->_runtime->evaluationResultKind = kind;
-                            if(auto *stats = krkr::frame_stats::current) {
-                                if(kind == detail::EvaluationResultKind::Final)
-                                    ++stats->resultFinal;
-                                else
-                                    ++stats->resultAnchorOnly;
+                        auto &runtime = *player->_runtime;
+                        if(stack[index].pass ==
+                           detail::EvaluationPass::Final) {
+                            const bool unchanged =
+                                stack[index].entryVersionsCaptured &&
+                                runtime.inputVersions ==
+                                    stack[index].entryVersions &&
+                                runtime.resultEpoch ==
+                                    stack[index].entryEpoch;
+                            if(unchanged) {
+                                runtime.resultVersions =
+                                    runtime.inputVersions;
+                                runtime.lastResultEpoch =
+                                    runtime.resultEpoch;
+                                ++runtime.resultSerial;
+                                saveFingerprint(player);
+                                noteEvaluationResult(
+                                    runtime,
+                                    detail::EvaluationResultKind::Final);
+                            } else {
+                                runtime.resultFingerprintValid = false;
+                                noteEvaluationResult(
+                                    runtime,
+                                    detail::EvaluationResultKind::Invalid);
                             }
+                        } else {
+                            noteEvaluationResult(
+                                runtime,
+                                detail::EvaluationResultKind::AnchorOnly);
                         }
+                        player->_runtime->anchorClosureActive = false;
                     }
                     stack[index].stage = 99;
                 } else {
@@ -456,18 +681,65 @@ namespace motion {
                 Player *child = player->advanceParticleSystemStep(
                     stack[index].particle, stack[index].currentTime);
                 if(child) {
-                    pushFrame(child, false);
+                    pushFrame(child, false, -1, stack[index].pass,
+                              stack[index].anchorRules);
                     continue;
                 }
                 player->updateLayersPostSubNode(stack[index].currentTime);
+                if(player->_runtime) {
+                    auto &runtime = *player->_runtime;
+                    if(stack[index].pass ==
+                       detail::EvaluationPass::Final) {
+                        const bool unchanged =
+                            stack[index].entryVersionsCaptured &&
+                            runtime.inputVersions ==
+                                stack[index].entryVersions &&
+                            runtime.resultEpoch ==
+                                stack[index].entryEpoch;
+                        if(unchanged) {
+                            runtime.resultVersions = runtime.inputVersions;
+                            runtime.lastResultEpoch = runtime.resultEpoch;
+                            ++runtime.resultSerial;
+                            saveFingerprint(player);
+                            noteEvaluationResult(
+                                runtime, detail::EvaluationResultKind::Final);
+                        } else {
+                            runtime.resultFingerprintValid = false;
+                            noteEvaluationResult(
+                                runtime,
+                                detail::EvaluationResultKind::Invalid);
+                        }
+                    }
+                }
+                if(player->_runtime) {
+                    player->_runtime->anchorClosureActive = false;
+                }
                 stack[index].stage = 99;
                 continue;
+            }
+            if(stack[index].player && stack[index].player->_runtime) {
+                stack[index].player->_runtime->evaluationInProgress = false;
+                stack[index].player->_runtime->anchorClosureActive = false;
             }
             stack.pop_back();
         }
         return true;
     }
 
-    void Player::updateLayers() { runLayerTaskScheduler(false); }
+    void Player::evaluateEmoteLayersForPass(
+        detail::EvaluationPass pass, const detail::EmotePhysics *anchorRules,
+        std::shared_ptr<const detail::MotionEvaluationPlan> plan) {
+        runLayerTaskScheduler(true, pass, anchorRules, std::move(plan));
+    }
+
+    void Player::evaluateEmoteLayers() {
+        runLayerTaskScheduler(true, detail::EvaluationPass::Final, nullptr,
+                              nullptr);
+    }
+
+    void Player::updateLayers() {
+        runLayerTaskScheduler(false, detail::EvaluationPass::Final, nullptr,
+                              nullptr);
+    }
 
 } // namespace motion

@@ -1,0 +1,220 @@
+{
+  "scene": "<GAME>/<SCENE>",
+  "platform": "Windows x64 Release Vulkan",
+  "base": "d08ee3a6 + 工作树改动",
+  "engine_sha256": [
+    "e3e352246158408873bd6d91ff133e84d6c1d3af0cd1647473fdb07b2b618e26",
+    "a348eecb20b2412cd833c6599ce7f8cf2bc6fc0f898848ad18563f35700444dc"
+  ],
+  "method": "tools/trace/motion_ab.py replay，均为 incremental。窗口预热 720 帧，批量推进 721–900。统计与状态分别另跑，耗时区间嵌套。",
+  "order": [
+    "旧新",
+    "新旧",
+    "旧新"
+  ],
+  "batch_ms": {
+    "before": [
+      6673.989,
+      6600.1675,
+      6591.6282
+    ],
+    "after": [
+      5994.4149,
+      6030.5461,
+      6320.5759
+    ]
+  },
+  "mean_per_frame": {
+    "before": {
+      "update_us": 45664.406,
+      "progress_us": 23831.989,
+      "selection_us": 4800.85,
+      "geometry_us": 12355.156,
+      "draw_us": 13604.611,
+      "submit_us": 2296.706,
+      "wait_us": 4666.617,
+      "calls_bind": 2330.178,
+      "bind_us": 1420.672,
+      "sla_us": 13599.944,
+      "sla_prepare_us": 1477.65,
+      "sla_commands_us": 99.544,
+      "sla_items": 64.0,
+      "sla_item_us": 8472.028,
+      "sla_copies": 59.0,
+      "sla_copy_us": 7143.222,
+      "sla_mask_us": 3057.617,
+      "sla_update_us": 0.483,
+      "sla_submit_us": 1128.767,
+      "sla_wait_us": 0.0,
+      "grids": 83.667,
+      "vertices": 12367.133,
+      "mesh_hits": 0.244,
+      "submits": 36.978,
+      "draw_batch_submits": 25.756,
+      "gpu_draws": 424.356,
+      "render_passes": 484.322,
+      "copy_passes": 361.383,
+      "vertex_bytes": 915876,
+      "copy_bytes": 25008181.444,
+      "frame_total_us": 51106.083
+    },
+    "after": {
+      "update_us": 43277.85,
+      "progress_us": 19814.25,
+      "selection_us": 4891.967,
+      "geometry_us": 8277.433,
+      "draw_us": 13856.872,
+      "submit_us": 2284.367,
+      "wait_us": 1015.894,
+      "calls_bind": 2330.178,
+      "bind_us": 1441.806,
+      "sla_us": 13851.844,
+      "sla_prepare_us": 1438.139,
+      "sla_commands_us": 97.061,
+      "sla_items": 64.0,
+      "sla_item_us": 8623.217,
+      "sla_copies": 59.0,
+      "sla_copy_us": 7280.328,
+      "sla_mask_us": 3130.183,
+      "sla_update_us": 0.317,
+      "sla_submit_us": 1116.894,
+      "sla_wait_us": 0.0,
+      "grids": 83.667,
+      "vertices": 12367.133,
+      "mesh_hits": 0.244,
+      "submits": 36.978,
+      "draw_batch_submits": 25.756,
+      "gpu_draws": 424.356,
+      "render_passes": 484.322,
+      "copy_passes": 361.383,
+      "vertex_bytes": 915876,
+      "copy_bytes": 25008181.444,
+      "frame_total_us": 45060.906
+    }
+  },
+  "diagnostics": {
+    "window": {
+      "shots": {
+        "720": [
+          1280,
+          720,
+          12658669594999461820,
+          "c96494a04a7ca15b58550e1094e5fc799296271e41efefabee84fe4c320407ba"
+        ],
+        "900": [
+          1280,
+          720,
+          7829292870180716383,
+          "157f7d15574fb88f384c5f53e8d053c2af3051225df2297a2dad383d07f85ea7"
+        ]
+      },
+      "state_sha256": "4cf4219d0299c84fb9dc068f04ff07681efd80f4213795fa3dc3952e8964ab0d",
+      "counters": {
+        "skip_candidates": 5760,
+        "skip_layer_hits": 0,
+        "eval_final": 5760,
+        "plan_hits": 360,
+        "skip_miss_no_final": 5760
+      }
+    },
+    "headless": {
+      "shots": {
+        "840": [
+          1280,
+          720,
+          14146741222857948997,
+          "c91c0c81305bae8ffc9aa3f6bf69e147bbd026488c2962a4240388ebc72445e3"
+        ],
+        "1740": [
+          1280,
+          720,
+          10757611728286981648,
+          "53c82c49dafa245ee15f30da2a3d67a91d75073c1461472b9e10f6c4045f6730"
+        ]
+      },
+      "state_sha256": "c94c8a35017700294c5d9643d0dcdbfb46005f31268c24d6535803f522d539c2",
+      "counters": {
+        "skip_candidates": 28800,
+        "skip_layer_hits": 0,
+        "eval_final": 28800,
+        "plan_hits": 1800,
+        "skip_miss_no_final": 28800
+      }
+    }
+  },
+  "seed": 0,
+  "selection": "首轮存在预热帧偏差，整组重测。重测每对均要求双方 720、900 帧哈希与目标一致，900 帧 BMP 一致。首个不匹配即终止该对，计时不参与筛选。",
+  "accepted": [
+    4,
+    5,
+    6
+  ],
+  "attempts": {
+    "a1": {
+      "engine": "after",
+      "ms": 7851.0908,
+      "match": true
+    },
+    "b1": {
+      "engine": "before",
+      "ms": 9150.2131,
+      "match": false
+    },
+    "a2": {
+      "engine": "after",
+      "ms": 7763.6474,
+      "match": false
+    },
+    "b2": {
+      "engine": "before",
+      "ms": 9684.5664,
+      "match": true
+    },
+    "a3": {
+      "engine": "after",
+      "ms": 5109.1216,
+      "match": true
+    },
+    "b3": {
+      "engine": "before",
+      "ms": 9100.2926,
+      "match": true
+    },
+    "a4": {
+      "engine": "after",
+      "ms": 5994.4149,
+      "match": true
+    },
+    "b4": {
+      "engine": "before",
+      "ms": 6673.989,
+      "match": true
+    },
+    "a5": {
+      "engine": "after",
+      "ms": 6030.5461,
+      "match": true
+    },
+    "b5": {
+      "engine": "before",
+      "ms": 6600.1675,
+      "match": true
+    },
+    "a6": {
+      "engine": "after",
+      "ms": 6320.5759,
+      "match": true
+    },
+    "b6": {
+      "engine": "before",
+      "ms": 6591.6282,
+      "match": true
+    }
+  },
+  "median_ms_per_frame": [
+    36.6676,
+    33.503
+  ],
+  "median_reduction_percent": 8.63,
+  "limits": "两版在第 720 帧的截图一致，基线区域哈希与历史黄金不同，未修改黄金。仅测本机指定场景。"
+}

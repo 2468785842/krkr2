@@ -32,6 +32,7 @@ namespace motion {
             entry.leafBuilt = false;
             entry.composedBuilt = false;
             entry.executedDirect = false;
+            entry.gpuLocalMesh = false;
 
             RenderClipRect clipRect;
             const bool drawableGate = entry.drawFlag && !entry.rawFlag16;
@@ -58,6 +59,7 @@ namespace motion {
                         static_cast<float>(clipRect.top);
                 }
 
+                entry.gpuLocalMesh = entry.gpuProjection.surface != nullptr;
                 entry.localMeshPoints.clear();
                 entry.localMeshPoints.reserve(entry.meshPoints.size());
                 for(size_t pi = 0; pi + 1 < entry.meshPoints.size(); pi += 2) {
@@ -248,6 +250,9 @@ namespace motion {
                 }
                 auto localMeshPoints =
                     buildMeshPoints(item.localMeshPoints, 0.0f, 0.0f);
+                krkr::mesh::DrawScope meshScope(
+                    item.gpuLocalMesh ? localMeshPoints.data() : nullptr,
+                    item.gpuProjection, item.clipRect[0], item.clipRect[1]);
                 if(item.meshType == 1) {
                     // PlayerUpdateGeometry 已把 32 点 Bezier control net 细分为
                     // meshDivX*meshDivY world-space 网格；直接按网格拷贝，不能

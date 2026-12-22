@@ -1,6 +1,7 @@
 // PlayerMotionLoad.cpp — motion load, variable init, and node tree build
 // Split out for maintainability.
 //
+#include "Krkr2Profile.h"
 #include "PlayerInternal.h"
 
 using namespace motion::internal;
@@ -11,6 +12,7 @@ namespace motion {
     // flags: PlayFlagForce(1)=force reload, PlayFlagStealth(16)=set stealth
     // fields only.
     void Player::onFindMotion(ttstr name, int flags) {
+        KRKR2_ZONE("motion.find");
         if(auto *stats = krkr::frame_stats::current)
             ++stats->findMotionCalls;
         const size_t nodesBefore = _runtime ? _runtime->nodes.size() : 0;

@@ -38,6 +38,7 @@ namespace motion {
         struct MotionParameterEntry;
         struct MotionSnapshot;
         struct PlayerRuntime;
+        struct EvaluationTestAccess;
         struct TimelineControlBinding;
         struct TimelineState;
 
@@ -823,8 +824,24 @@ namespace motion {
         void evaluateEmoteLayersPostSubNode(double currentTime);
         void updateLayersPreSubNode(double currentTime);
         void updateLayersPostSubNode(double currentTime);
-        bool runLayerTaskScheduler(bool startEvaluateEmoteLayers);
-        void ensureMotionEvaluationPlan();
+        void evaluateEmoteLayersForPass(
+            detail::EvaluationPass pass, const detail::EmotePhysics *anchorRules,
+            std::shared_ptr<const detail::MotionEvaluationPlan> plan);
+        bool runLayerTaskScheduler(
+            bool startEvaluateEmoteLayers,
+            detail::EvaluationPass pass = detail::EvaluationPass::Final,
+            const detail::EmotePhysics *anchorRules = nullptr,
+            std::shared_ptr<const detail::MotionEvaluationPlan> plan = nullptr);
+        std::shared_ptr<const detail::MotionEvaluationPlan>
+        ensureMotionEvaluationPlan();
+        void computeAnchorClosure(const detail::EmotePhysics &rules,
+                                  std::vector<std::uint8_t> &mask) const;
+        void noteEvaluationInput(detail::EvaluationInputKind kind);
+        void invalidateEvaluationResult();
+        std::uint64_t computeEvaluationStateFingerprint(
+            bool diagnosticLocalOnly = false) const;
+        bool isEvaluationLeafCandidate() const;
+        bool canSkipFinalLayerEvaluation() const;
 
     public:
         // Non-owning read access to the internal runtime for offline tooling.
@@ -833,6 +850,7 @@ namespace motion {
         const detail::PlayerRuntime *runtime() const { return _runtime.get(); }
 
     private:
+        friend struct detail::EvaluationTestAccess;
         std::shared_ptr<detail::PlayerRuntime> _runtime;
         ResourceManager _resourceManagerNative;
         Player *_parentPlayer = nullptr; // non-owning, for 0x6B1ABC lookup

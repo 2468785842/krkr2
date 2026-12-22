@@ -1,4 +1,5 @@
 #include "TVPPlatform.h"
+#include "../../../../../../cpp/plugins/motionplayer/EmoteSurface.h"
 #include <catch2/catch_test_macros.hpp>
 #include "skip_summary_listener.hpp"
 
@@ -2764,22 +2765,8 @@ TEST_CASE("Boolean environment switches normalise as documented") {
         REQUIRE(EnvSwitchEnabled("KRKR2_GPU_COPY", true));
     }
 
-    SECTION("呈现开关：显式关闭覆盖 macOS+hardware 的默认开启") {
-        set("KRKR2_GPU_PRESENT", "false");
-        REQUIRE_FALSE(EnvSwitchEnabled("KRKR2_GPU_PRESENT", true));
-        set("KRKR2_GPU_PRESENT", "0");
-        REQUIRE_FALSE(EnvSwitchEnabled("KRKR2_GPU_PRESENT", true));
-        set("KRKR2_GPU_PRESENT", "");
-        REQUIRE(EnvSwitchEnabled("KRKR2_GPU_PRESENT", true));
-        set("KRKR2_GPU_PRESENT", "1");
-        REQUIRE(EnvSwitchEnabled("KRKR2_GPU_PRESENT", false));
-        set("KRKR2_GPU_PRESENT", nullptr);
-        REQUIRE(EnvSwitchEnabled("KRKR2_GPU_PRESENT", true));
-    }
-
     // 其余用例可能读同一批环境变量，收尾恢复干净状态。
     set("KRKR2_GPU_COPY", nullptr);
-    set("KRKR2_GPU_PRESENT", nullptr);
     set("KRKR2_GPU_STATS", nullptr);
     set("KRKR2_GPU_DEBUG", nullptr);
     set("KRKR2_CAPTURE_OVERLAY", nullptr);
@@ -8325,6 +8312,11 @@ TEST_CASE(
                     dst.GetScanLineForRead(static_cast<tjs_uint>(y)),
                     static_cast<size_t>(kSize) * 4u);
     const auto afterFirst = SnapshotTransferStats();
+    if(std::getenv("KRKR2_REQUIRE_GPU_MESH")) {
+        auto *dev = static_cast<SDL_GPUDevice *>(f.Device.Handle());
+        CHECK(SDL_GetNumberProperty(SDL_GetGPUDeviceProperties(dev),
+                                    "krkr.mesh.dispatches", 0) == 1);
+    }
     CHECK(afterFirst.meshCacheMisses == start.meshCacheMisses + 1);
     CHECK(afterFirst.meshCacheHits == start.meshCacheHits);
     // 第二次出现才升级为专用 GPU 缓冲，因此仍走独立提交；第三次起命中
@@ -8352,9 +8344,23 @@ TEST_CASE(
     CHECK(first == second);
     // 改变任意一个网格点后必须重新生成并上传。
     points[4].x += 0.25;
-    REQUIRE(f.Device.WarpMeshCopy(dst, src, clip, srcRect, points.data(), 3, 3,
-                                  false));
-    CHECK(SnapshotTransferStats().meshCacheMisses == start.meshCacheMisses + 2);
+    Texture other(f.Device, kSize, kSize, nullptr, 0, true);
+    {
+        DrawBatchScope batch;
+        const auto before = SnapshotTransferStats();
+        for(auto *target : { &dst, &other }) {
+            REQUIRE(f.Device.WarpMeshCopy(*target, src, clip, srcRect,
+                                          points.data(), 3, 3, false));
+            points[4].x += 2.0;
+        }
+        CHECK(SnapshotTransferStats().batchDraws == before.batchDraws + 2);
+        CHECK(SnapshotTransferStats().meshCacheMisses ==
+              start.meshCacheMisses + 3);
+    }
+    REQUIRE(dst.Download());
+    REQUIRE(other.Download());
+    CHECK(std::memcmp(dst.GetScanLineForRead(4), other.GetScanLineForRead(4),
+                      kSize * 4) != 0);
 }
 
 TEST_CASE("operator pipelines are reused across repeated draws") {
@@ -8471,4 +8477,78 @@ TEST_CASE(
     empty.Replay([](const auto &, const auto &) {
         FAIL("empty snapshot emitted a draw");
     });
+}
+
+TEST_CASE("motion surface GPU vertices match CPU mesh pixels") {
+    using namespace krkr::sdl::gpu;
+    using namespace motion::surface;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    auto *dev = static_cast<SDL_GPUDevice *>(f.Device.Handle());
+    const auto props = SDL_GetGPUDeviceProperties(dev);
+    if(!SDL_GetBooleanProperty(props, "krkr.mesh.compute", false)) {
+        if(std::getenv("KRKR2_REQUIRE_GPU_MESH"))
+            FAIL("No GPU mesh compute");
+        SKIP("GPU mesh compute disabled");
+    }
+    constexpr int n = 32;
+    std::vector<uint8_t> pixels(n * n * 4);
+    for(size_t i = 0; i < pixels.size(); ++i)
+        pixels[i] = static_cast<uint8_t>(i * 43 + i / 128);
+    Texture src(f.Device, n, n, pixels.data(), n * 4, true);
+    std::vector<uint8_t> blank(n * n * 4);
+    Texture gpu(f.Device, n, n, blank.data(), n * 4, true);
+    Texture cpu(f.Device, n, n, blank.data(), n * 4, true);
+    std::vector<SurfaceEntry> chain(3);
+    chain[0].type = 3;
+    chain[0].currCoordx = 4;
+    chain[0].currCoordy = 5;
+    chain[0].currAngle = 4;
+    chain[1].type = 1;
+    chain[1].width = chain[1].height = 24;
+    chain[2].type = 2;
+    chain[2].width = chain[2].height = 24;
+    chain[2].currInheritMask = 0x170u;
+    for(int i = 0; i < 16; ++i) {
+        chain[1].controlPts[2 * i] = (i % 4) / 3.f;
+        chain[1].controlPts[2 * i + 1] = (i / 4) / 3.f;
+    }
+    chain[1].controlPts[10] += 0.2f;
+    krkr::mesh::Projection view;
+    view.surface = compileSurface(chain);
+    REQUIRE(view.surface);
+    view.affine = { 1, 0, 0, 1, 1, 2 };
+    view.cameraX = 0.25;
+    std::vector<float> grid;
+    buildSubdivMesh(chain, 8, grid);
+    std::vector<tTVPPointD> points;
+    for(size_t i = 0; i < grid.size(); i += 2)
+        points.push_back({ (grid[i] + 1.f + 0.25f) - 0.5f - 1.f,
+                           (grid[i + 1] + 2.f) - 0.5f - 2.f });
+    const tTVPRect rect(0, 0, n, n);
+    {
+        krkr::mesh::DrawScope draw(points.data(), view, 1, 2);
+        REQUIRE(f.Device.WarpMeshCopy(gpu, src, rect, rect, points.data(), 9, 9,
+                                      false));
+    }
+    if(!SDL_GetNumberProperty(props, "krkr.surface.dispatches", 0)) {
+        if(std::getenv("KRKR2_REQUIRE_GPU_MESH"))
+            FAIL("GPU surface not dispatched");
+        SKIP("No compatible GPU mesh compute device");
+    }
+    SDL_SetBooleanProperty(props, "krkr.mesh.compute", false);
+    REQUIRE(f.Device.WarpMeshCopy(cpu, src, rect, rect, points.data(), 9, 9,
+                                  false));
+    REQUIRE(cpu.Download());
+    REQUIRE(gpu.Download());
+    int covered = 0;
+    for(int y = 0; y < n; ++y) {
+        const auto *row =
+            static_cast<const uint8_t *>(cpu.GetScanLineForRead(y));
+        REQUIRE(std::memcmp(row, gpu.GetScanLineForRead(y), n * 4) == 0);
+        for(int x = 0; x < n; ++x)
+            covered += row[x * 4 + 3] != 0;
+    }
+    CHECK(covered > 300);
 }

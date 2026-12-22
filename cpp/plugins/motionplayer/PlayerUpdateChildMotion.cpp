@@ -69,11 +69,60 @@ namespace motion {
             }
             state.savedChildAnchorPass = nullptr;
         }
-        while(state.nodeIndex < nodes.size()) {
+        state.pendingChildEntry = -1;
+        const auto consumeNode = [&state]() {
+            ++state.nodeIndex;
+            if(state.planUsable) {
+                ++state.planCursor;
+            }
+        };
+        while(true) {
+            int childPlanEntry = -1;
+            if(state.planUsable && state.plan && state.planEntry >= 0 &&
+               static_cast<size_t>(state.planEntry) <
+                   state.plan->entries.size()) {
+                const auto &planEntry =
+                    state.plan->entries[static_cast<size_t>(
+                        state.planEntry)];
+                const auto &childEntries = planEntry.motionChildEntries;
+                while(state.planCursor < childEntries.size()) {
+                    const int candidate =
+                        childEntries[state.planCursor];
+                    if(candidate < 0 ||
+                       static_cast<size_t>(candidate) >=
+                           state.plan->entries.size()) {
+                        ++state.planCursor;
+                        continue;
+                    }
+                    const int parentNodeIndex =
+                        state.plan->entries[static_cast<size_t>(candidate)]
+                            .parentNodeIndex;
+                    if(parentNodeIndex < 1 ||
+                       static_cast<size_t>(parentNodeIndex) >=
+                           nodes.size()) {
+                        ++state.planCursor;
+                        continue;
+                    }
+                    if(static_cast<size_t>(parentNodeIndex) <
+                       state.nodeIndex) {
+                        ++state.planCursor;
+                        continue;
+                    }
+                    state.nodeIndex =
+                        static_cast<size_t>(parentNodeIndex);
+                    childPlanEntry = candidate;
+                    break;
+                }
+                if(state.planCursor >= childEntries.size()) {
+                    break;
+                }
+            } else if(state.nodeIndex >= nodes.size()) {
+                break;
+            }
             const size_t i = state.nodeIndex;
             auto &motionNode = nodes[i];
             if(motionNode.nodeType != 3) {
-                ++state.nodeIndex;
+                consumeNode();
                 continue;
             }
 
@@ -128,7 +177,7 @@ namespace motion {
                         // label map.
                         child.resetNodeTreeForBuild();
                     }
-                    ++state.nodeIndex;
+                    consumeNode();
                     continue; // skip to next iteration — binary goes to
                               // LABEL_3, not advanceChild
                 }
@@ -739,7 +788,7 @@ namespace motion {
                         // No integrator reads this subtree before the final
                         // pass. Its full transform/geometry refresh still
                         // happens there in the same tick.
-                        ++state.nodeIndex;
+                        consumeNode();
                         continue;
                     }
                     child._clampedEvalTime = 0.0;
@@ -748,6 +797,10 @@ namespace motion {
                     state.savedChildAnchorPass = child._physicsAnchorPass;
                     child._physicsAnchorPass = _physicsAnchorPass;
                     state.nodeIndex = i + 1;
+                    if(state.planUsable) {
+                        ++state.planCursor;
+                    }
+                    state.pendingChildEntry = childPlanEntry;
                     return &child;
                 } else if(runChildStep) {
                     krkr::frame_stats::MotionCallGuard stepGuard(
@@ -758,10 +811,14 @@ namespace motion {
                     state.savedChildAnchorPass = child._physicsAnchorPass;
                     child._physicsAnchorPass = _physicsAnchorPass;
                     state.nodeIndex = i + 1;
+                    if(state.planUsable) {
+                        ++state.planCursor;
+                    }
+                    state.pendingChildEntry = childPlanEntry;
                     return &child;
                 }
             }
-            ++state.nodeIndex;
+            consumeNode();
         }
         return nullptr;
     }

@@ -40,7 +40,12 @@ E-mote 选帧保留遍历时找到的当前帧字典，
 
 `PlayerUpdateGeometry.cpp` 计算形状顶点时，圆形、8×8 网格和四边形的三角形索引
 分别有 192、384、6 项，同一拓扑复用索引。`EmoteSurface.h` 按线程保留曲面链的矩阵和点缓冲，
-每次构造求值器都清空当前链的矩阵有效位，缩短链时保留容量。曲面逐点结果由
+每次构造求值器都清空当前链的矩阵有效位，缩短链时保留容量。
+`PlayerUpdateGeometry.cpp` 在同一次曲面求值中保留相邻节点共有的祖先路径。父节点不在路径上时，
+从根重新构造，跨 Player 保留所属节点，缓存不跨遍。网格按行优先顺序连续取样，每批最多 16 个顶点共用继承掩码和矩阵查找，
+允许跨行。余下顶点先每四个一组处理，方形网格最终只可能剩零个或一个顶点。
+在 SSE2 构建上，贝塞尔曲面每次并行计算四个顶点，各顶点仍按原控制点顺序累加。
+单点和不支持 SSE2 的构建沿用标量计算。曲面逐点结果由
 `../../../../tests/unit/plugins/motionplayer/emote_surface_test.cpp` 逐位对照。
 
 物理规则更新时，`PhysicsControl.cpp` 只为有效规则建立有序、去重的锚点标签表。
@@ -104,8 +109,8 @@ inline bool isEmoteLikeMotion(const PlayerRuntime &runtime) {
 
 | 条件 | 含义 |
 |------|------|
-| `isEmoteMode` | PSB 根 `type == 1` |
-| `variableLabels` 非空 | 解析了 `metadata.base.variableList` |
+| `isEmoteMode` | 运行时的 E-mote 模式标志 |
+| `variableLabels` 非空 | 快照中有变量标签，可能包含控制器补入的标签 |
 
 ### 2.2 与 sdl3 的对应关系（局部、非整架构）
 
@@ -121,7 +126,11 @@ if (_currentfile->_metadata->_varList.size() > 0) {
 }
 ```
 
-KrKr2 的 `isEmoteLikeMotion` **近似** sdl3 的「有 variableList」这一 **数据条件**，用于在 **Player 反编译架构** 里调整 eval/updateLayers 行为（例如 Phase2 非 parameter 节点 `nodeEvalTime=0`、`updateLayers()` 内选用 `evaluateEmoteLayers`）。
+KrKr2 用 `isEmoteLikeMotion` 选择求值路径，用 `emoteUsesVariableTimeline` 判断树的时间。
+后者检查 `activeMotion->hasVariableList`，该标志由 [collectVariableListMetadata](../RuntimeSupport.cpp)
+读到 `variableList` 列表时设置，即使列表为空也会置位。仅由控制器补入标签不会设置该标志。
+例如仅设置 E-mote 模式且没有变量表时，节点仍按 `_clipClock` 推进。
+完整顺序见[架构概览](MOTIONPLAYER_ARCHITECTURE.md)第 4 节。
 
 ### 2.3 它不是什么
 
@@ -168,21 +177,12 @@ else → frameProgress + updateLayers() 全量 + calcBounds + dispatchEvents
 无有效物理规则且相机速度为零时只做最终求值。曲面链的求值器位于 [EmoteSurface.h](../EmoteSurface.h)，
 `PlayerUpdateGeometry.cpp` 用 `computeMeshCacheKey` 和 `computeShapeCacheKey` 判断能否复用曲面数据。
 
-### 3.4 `updateLayers` 与轻量变体
+### 3.4 图层求值入口
 
-`Player::updateLayers()` 内部：
-
-```
-if (isEmoteLikeMotion) → evaluateEmoteLayers()
-else → Phase1/2 + 全量 Phase3（Vertex/Particle/Shape/…）
-```
-
-| 函数 | Phase3 |
-|------|--------|
-| `evaluateEmoteLayers` | 相机约束、顶点、可见性、形状、子动画和曲面求值 |
-| 全量 `updateLayers` | Camera、VertexComputation、Particle、Anchor… |
-
-这是 **updateLayers 实现选择**，不等于 progress 层「必须两套公开 API」。
+`advanceEmoteFrame` 直接向 `runLayerTaskScheduler` 提交按需预遍历和 Final。
+`evaluateEmoteLayers()` 与 `updateLayers()` 也共用这个调度器，前者直接选择 E-mote 求值，
+后者由调度器检查实例的 `isEmoteLikeMotion`，命中时转入 E-mote 求值，否则执行普通更新。
+两条路径都能在处理子实例时挂起并恢复父任务。
 
 ---
 
@@ -202,18 +202,22 @@ AnchorNode。`prepareRenderItems` / `appendPreparedRenderItems` 同样拆成可�
 `[frame-stats]` 和新增 `[motion-stats]`（调用次数、最大/直方图深度、重复进入、
 按 pass 求值、tree reset/findMotion 计数）；`KRKR2_MOTION_TRACE=<file>` 写 JSONL
 建树事件（frame/稳定 Player id/parent/phase/slot/flags/节点数/shape 指纹/前后 detail），
+以及参数变化（binding / sync 的 old、new 均为 [归一化值, 模式]）、输入失效（invalidate）
+与最终结果缺失（no_final）。previous 和 input 分别取 RuntimeSupport.h 中的
+`EvaluationResultKind` 与 `EvaluationInputKind` 枚举值。
 `KRKR2_MOTION_TRACE_RANDOM=1` 追加随机抽取；`KRKR2_MOTION_CHILD_STATE=<file>` 逐帧
 导出根与全部子 Player 的时间线、变量、参数、物理积分器、节点、眨眼与随机计数。
 `KRKR2_MOTION_CHILD_STATE_FROM` / `_TO` 可限定 1 基 engine frame 区间。
 `KRKR2_MOTION_STATE_DUMP` 的参考 schema 未改。
 
-计划缓存/版本（P0-B）、物理锚点依赖闭包与相机预遍拆分（P0-D）、结果版本与跳过
-（P0-C）尚未完整实施，见 `.agents/notes/proposed/architecture/2026-12-19-motionplayer-flat-evaluation.md`。
-当前已有 `EvaluationGeneration{topology,resource,physicsRules}` 与按根子树指纹缓存的
-`MotionEvaluationPlan` 骨架（稳定帧 `plan_topology_rebuilds=0`，资源重建只计
-`plan_resource_rebinds`；`[motion-stats]` 输出 `plan_*` 五项），计划尚未被调度器消费。
-另有 `EvaluationResultKind{Invalid,AnchorOnly,Final}` 结果状态骨架，按当前
-`EvaluationPass` 在 Evaluate 任务结束时记账（`result_*` 计数）；输入版本与跳过尚未实现。
+图层调度器在核对计划条目后使用 `MotionEvaluationPlan`。Final 遍可复用输入版本、
+状态指纹等检查均通过的静态叶播放器结果，`KRKR2_MOTION_SKIP_EVAL=0` 可关闭跳过。
+物理预遍产生的 AnchorOnly 结果不能直接复用为 Final。
+
+`PlayerUpdateLayers.cpp` 的 `computeAnchorClosure` 按树与规则标签懒建索引。
+`PhysicsAnchorCache::hits` 供采样使用，闭包另存全部同名节点，以免漏算几何。
+每遍按相机激活状态和当前子播放器的锚点补齐祖先，遇到已标记的祖先即停止。
+规则标签变化或节点树重建后重新收集索引，掩码仍逐遍清零。
 
 ---
 
@@ -256,6 +260,18 @@ AnchorNode。`prepareRenderItems` / `appendPreparedRenderItems` 同样拆成可�
 > 上行两条 `out/upstream/...` 是**本地检出的上游参考源码**（`out/` 已被 `.gitignore`
 > 忽略），不属于本仓库编译单元。
 
+
+## 6.1 SDL_GPU Compute 计算（2026-12-22）
+
+动画补间、物理积分与曲面网格变形使用共享 `SDL_GPUDevice` 上的 Compute Shader
+（`gpu_motion_tween.comp`、`gpu_motion_physics.comp`、`gpu_motion_mesh.comp`），
+移除 OpenCL 实验、外部显存/信号量互操作、额外 SDK 依赖与 SDL3 overlay 补丁。
+物理常驻状态与风场在设备端按 60 Hz 固定步推进；`EmotePhysics::Resident` 在共享设备
+重建后按创建代次丢弃旧句柄并重建。曲面网格在 `MeshCopy` 未命中时经
+`SdlGpuMeshCompute.cpp::ProduceMesh` 直接写入顶点缓冲，关闭 `KRKR2_GPU_MESH` 或输入
+不满足时回退 CPU 上传。计算着色器以 float 运算并用 `precise` 抑制融合收缩；精度与真实游戏
+画面尚未验收，细节见[模块架构](MOTIONPLAYER_ARCHITECTURE.md#sdl_gpu-compute-计算动画物理与网格)。
+
 ---
 
 ## 7. 修订记录
@@ -265,3 +281,4 @@ AnchorNode。`prepareRenderItems` / `appendPreparedRenderItems` 同样拆成可�
 | 2026-05-27 | 初版（含已作废的「卡死根因 / 必须分流」叙述） |
 | 2026-05-28 | **勘误：** 区分 EmotePlayer vs Player 入口；撤回卡死根因与 sdl3「双路径」等价说法；以当前 `advanceByMilliseconds` 代码为准 |
 | 2026-12-19 | 记录 Player 间显式任务栈、render items 状态机、P0-0 诊断与确定性随机池；P0-B/D/C 仍待实施 |
+| 2026-12-22 | 动画/物理与网格计算迁移到 SDL_GPU Compute Shader，移除 OpenCL 与 SDL3 补丁；网格计算默认开启可回退 CPU |

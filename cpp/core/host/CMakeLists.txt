@@ -29,6 +29,7 @@ add_library(${PROJECT_NAME} STATIC
     sdl3/SdlGamepads.cpp
     ${KRKR2_CORE_DIR}/archive/xp3/XP3ArchiveRepack.cpp
     ${SDLGPU_PATH}/SdlGpu.cpp
+    ${SDLGPU_PATH}/SdlGpuMeshCompute.cpp
     ${SDLGPU_PATH}/SdlGpuRenderManager.cpp
 )
 
@@ -138,7 +139,10 @@ set(SDLGPU_SHADER_SOURCES
     ${SDLGPU_PATH}/shaders/gpu_warp.frag
     ${SDLGPU_PATH}/shaders/gpu_patch9.frag
     ${SDLGPU_PATH}/shaders/gpu_gauss.frag
-    ${SDLGPU_PATH}/shaders/gpu_motionmask.frag)
+    ${SDLGPU_PATH}/shaders/gpu_motionmask.frag
+    ${SDLGPU_PATH}/shaders/gpu_motion_mesh.comp
+    ${SDLGPU_PATH}/shaders/gpu_motion_tween.comp
+    ${SDLGPU_PATH}/shaders/gpu_motion_physics.comp)
 add_custom_command(
     OUTPUT ${SDLGPU_GEN_DIR}/GpuShaders.h
     COMMAND ${Python3_EXECUTABLE}

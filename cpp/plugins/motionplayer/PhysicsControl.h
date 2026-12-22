@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <memory>
 #include <cmath>
 #include <cstdint>
 #include <string>
@@ -122,7 +123,11 @@ namespace motion::detail {
         // Advances `frames` 60 Hz steps and reports every variable the motion
         // should publish this frame.
         template <class Write>
-        void update(double frames, Write write) {
+        void update(double frames, Write sink, bool namedOnly = false) {
+            const auto write = [&](const std::string &name, double value) {
+                if(!namedOnly || !name.empty())
+                    sink(name, value);
+            };
             if(!std::isfinite(frames) || frames < 0.0) {
                 return;
             }
@@ -151,6 +156,35 @@ namespace motion::detail {
                         c.velocity[i] = c.rule.segments[i].pv;
                     }
                 }
+            }
+
+            if((steps || resident_) && gpuAdvance(steps, namedOnly)) {
+                size_t index = 0;
+                const auto publish = [&](const std::string &name,
+                                         size_t channel) {
+                    if(!namedOnly || !name.empty())
+                        sink(name, outputs_[index][channel]);
+                };
+                for(auto &b : busts_) {
+                    if(b.anchor.available) {
+                        publish(b.rule.varLr, 0);
+                        publish(b.rule.varUd, 1);
+                        if(steps)
+                            b.anchor.previous = b.anchor.current;
+                    }
+                    ++index;
+                }
+                for(auto &c : chains_) {
+                    if(c.anchor.available) {
+                        publish(c.rule.varLrm, 0);
+                        publish(c.rule.varLr, 1);
+                        publish(c.rule.varUd, 2);
+                        if(steps)
+                            c.anchor.previous = c.anchor.current;
+                    }
+                    ++index;
+                }
+                return;
             }
 
             for(int step = 0; step < steps; ++step) {
@@ -265,6 +299,12 @@ namespace motion::detail {
         }
 
     private:
+        struct Resident;
+        std::shared_ptr<Resident> resident_;
+        std::vector<std::array<double, 3>> outputs_;
+        bool gpuAdvance(int steps, bool namedOnly);
+        void materialize();
+        bool restartWind_ = false;
         struct Anchor {
             PhysicsVec3 previous, current, origin;
             bool initialized = false;

@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <cmath>
 #include <cstdint>
@@ -103,7 +104,7 @@ namespace {
         outY = static_cast<float>(transY);
     }
 
-    SurfaceEntry randomEntry(std::mt19937 &rng, int depth) {
+    SurfaceEntry randomEntry(std::mt19937 &rng, int depth, bool partial) {
         std::uniform_real_distribution<float> real(-2.0f, 2.0f);
         std::uniform_int_distribution<int> typeDist(1, 3);
         std::uniform_int_distribution<int> bitDist(0, 1);
@@ -127,7 +128,7 @@ namespace {
         entry.currOy = real(rng) * 4.0f;
         uint32_t mask = 0x20007FCu;
         if(depth > 0) {
-            mask = 0x1F0u;
+            mask = partial ? 0u : 0x1F0u;
             for(int bit = 4; bit <= 8; ++bit)
                 if(bitDist(rng))
                     mask |= 1u << bit;
@@ -148,11 +149,13 @@ namespace {
 
 TEST_CASE("cached surface evaluator matches the per-sample oracle",
           "[motionplayer][surface]") {
+    const bool partial = GENERATE(false, true);
+    CAPTURE(partial);
     std::mt19937 rng(0x5D13u);
     for(int depth = 1; depth <= 12; ++depth) {
         std::vector<SurfaceEntry> chain;
         for(int i = 0; i < depth; ++i)
-            chain.push_back(randomEntry(rng, i));
+            chain.push_back(randomEntry(rng, i, partial));
         motion::surface::SurfaceChainEvaluator evaluator(chain);
         for(int gy = 0; gy <= 8; ++gy) {
             for(int gx = 0; gx <= 8; ++gx) {
@@ -176,12 +179,14 @@ TEST_CASE("cached surface evaluator matches the per-sample oracle",
 
 TEST_CASE("cached subdiv and corner meshes stay bit-exact",
           "[motionplayer][surface]") {
+    const bool partial = GENERATE(false, true);
+    CAPTURE(partial);
     std::mt19937 rng(0xC0FFEEu);
     for(int depth = 1; depth <= 8; ++depth) {
         std::vector<SurfaceEntry> chain;
         for(int i = 0; i < depth; ++i)
-            chain.push_back(randomEntry(rng, i));
-        for(int div : { 2, 5, 8 }) {
+            chain.push_back(randomEntry(rng, i, partial));
+        for(int div : { 1, 2, 3, 4, 5, 6, 8, 15, 16 }) {
             std::vector<float> got;
             motion::surface::buildSubdivMesh(chain, div, got);
             const int n = div + 1;

@@ -9,6 +9,7 @@ Needs: Python 3.11+、`krkr2`（`headless_diff.py` 等双引擎对拍需要两�
 
 | 脚本 | 作用 |
 |---|---|
+| [motion_ab.py](motion_ab.py) | MotionPlayer 最终层跳过的双进程对照与计时，见下节 |
 | `headless_probe.py` | 协议与状态：图层树、命中、点击、截图、稳定等待、正常退出 |
 | `headless_determinism.py` | 同种子逐帧一致、定时器计数、不同种子必须改变画面 |
 | `headless_mcp_probe.py` | MCP 服务端到端（工具清单、启动、步进、截图、退出） |
@@ -22,6 +23,29 @@ Needs: Python 3.11+、`krkr2`（`headless_diff.py` 等双引擎对拍需要两�
 | `text_parity.py` | 对话密集场景下只比文字区域的 C1 判据（max_delta≤1 且超阈 0）；证据分级：有 `[gpu] 接管`/`[text] fast-path` 才是 gpu 级，只有 `[text] route=` 记录时降级为 route 级并如实标注，`--require-takeover` 恢复硬门。t23/F9：GPU 唯一后端下两次运行标签为 `gpu-a`/`gpu-b`（同一 GPU 后端，比两次独立运行的自洽/确定性，不是跨后端对照） |
 | `window_perf.py` | 窗口帧耗时/CPU 对照：t23/F9 起只有单一 `gpu` 档（删除了 `software`/`hardware_gpu_copy_*` 假标签与 `KRKR2_GPU_COPY` 钉值；`--frames`/`--repeat` 控制采样） |
 | `gpu_authority_probe.py` | 传输/回退计数探针：按 `--config`（hardware / hardware-copy1 / hardware-copy1-resize）跑一次 `steps`，解析 `[gpu-stats] summary` 与 `[gpu-fallback] summary`，落 JSON；`--merge` 把多份 JSON 汇成基线表 |
+
+### MotionPlayer 最终层跳过对照
+
+若出现大量 `skip_miss_no_final`，加 `--trace-inputs` 在增量诊断轮写出 `incremental/inputs.jsonl`。报告的 `inputs` 核对缺失次数，按阶段统计 Final 失效。仅当同帧同一 Player 的 binding 或 sync 紧邻 invalidate 且序号连续时，才区分值变化与仅模式变化。其余参数失效记为 `parameter_unattributed`。计数表示首次失效前的写入，后续参数仍可能变化。
+
+对缺少 Final 的叶节点，`leaf_misses` 统计候选数，`leaf_fingerprint_matches` 比较当前完整指纹与上次保存值。另按 Player 和结果序号对齐保存、复查两次 fingerprint，`leaf_local_comparable` 统计可对齐次数，`leaf_local_matches` 统计排除祖先变量表与参数表后的匹配次数。仅在追踪时计算局部指纹。相同的局部状态仍可能对应不同的父级输入、预遍覆盖或资源重建，不作为跳过依据。
+
+在 Final 遍第一阶段结束、节点主循环开始前，`after_sync` 再取一次指纹。报告以 `after_sync_comparable` 为分母，用 `after_sync_full_matches` 和 `after_sync_local_matches` 判断参数同步后是否恢复一致。这个位置已经执行相机更新、参数绑定等操作，不能据此跳过整个第一阶段。
+
+先以仓库公开 PSB 运行，输出目录必须尚不存在。Windows 示例使用 Release 和 Vulkan。
+
+```sh
+python tools/trace/motion_ab.py --engine out/windows/release/bin/krkr2/krkr2.exe --output-dir out/motion-check
+python tools/trace/motion_ab.py --engine out/windows/release/bin/krkr2/krkr2.exe --track window --pairs 5 --per-frame --output-dir out/motion-window
+python tools/trace/motion_ab.py --reference-engine <BEFORE> --engine <AFTER> --costs --pairs 5 --output-dir out/motion-builds
+```
+
+- 默认新起三个独立进程，seed 0。Full 和重复对照均用 `KRKR2_MOTION_SKIP_EVAL=0`，Incremental 用 `1`。两侧都保留现有调度、物理预遍裁剪和几何缓存。每个进程单独写状态、日志和两张 BMP。公开夹具固定一个多层姿态，连续回调每帧推进并绘制，前 20 帧预热，统计第 21–80 帧。
+- 加 `--reference-engine` 时用指定基线构建重复两次，再与 `--engine` 对照，两侧均用 `KRKR2_MOTION_SKIP_EVAL=1`，公开夹具统计第 21–200 帧。两个构建都须支持扩展状态。加 `--costs` 在诊断对照后为每侧各起一个进程，仅开启逐帧统计，报告 `mean_per_frame`。字段见[游戏与交互测试](../../docs/guides/game-testing.md#窗口逐帧统计)，两侧均需支持相同计数格式。
+- `KRKR2_MOTION_VERIFY=1` 配合 `KRKR2_MOTION_CHILD_STATE` 写扩展 JSONL。根和子状态增加 bounds 和按节点顺序排列的 geometry，派发前另写 dispatch 记录（0 为 onAction，1 为 onSync），表示尝试派发。默认转储和原版对照格式保持不变。对照按记录顺序严格比较，仅允许 motion 字段的私有副本前缀不同。诊断 ID 分配顺序或内部脏位变化也会报差，需人工区分实现变化和脚本差异。
+- 检查 `report.json` 的 `passed` 和 `skip_exercised`。输出一致且跳过为零只能证明回放一致。需要实际跳过时加 `--require-hits`。缺统计、统计段任一帧缺根状态、引擎提前退出、状态或截图不一致均失败。失败后按首差行号查看两份 JSONL，原始输出含本地路径，只放忽略目录。
+- `--pairs N` 在对照通过后另起 N 对进程，逐对交换运行顺序，关闭本工具诊断。计时轮只核对预热末帧的尺寸和哈希，避免计时前额外读回，统计段结束后再核对 BMP。默认一次 RPC 推进统计段，报告整段墙钟毫秒。`--per-frame` 改为逐帧调用，另报每次运行的帧时中位数和 P95，含 RPC 与帧哈希开销。两种口径分开比较。
+- 真实场景附加 `--profile <GAME> --game-root <GAME_ROOT>`，要求 [run_game.py](../../tests/smoke/core/run_game.py) 生成的带标记副本、匹配 manifest 的归档和 seed 0 的固定步进场景。每轮再隔离并排除 savedata。只回放预热段的 step 和 eval，忽略截图、文本和黄金观察，其他动作拒绝。窗口在 720 帧结束预热，推进到 900 帧。无头在 840 帧结束预热，推进到 1740 帧。首尾截图取引擎输出，无法验证实际显示器呈现。黄金检查仍由原运行器负责。
 
 ### `[gpu-stats]` 的计数口径（探针按这一份解析）
 
@@ -128,6 +152,6 @@ python3 tools/trace/gpu_authority_probe.py --merge \
 窗口对拍的用法与边界（需要桌面会话、宿主截帧后不退出、Retina 下窗口像素翻倍）见
 [游戏与交互测试 §窗口呈现对拍](../../docs/guides/game-testing.md#窗口呈现对拍有头)，
 场景覆盖情况见 `scene_matrix.json` 与 `tests/smoke/repros/fixtures/blend-matrix`。
-窗口对拍在 macOS 固定走 SDL_GPU 呈现（`KRKR2_GPU_PRESENT` 忽略并提示，`KRKR2_GPU_PRESENT_FORCE_FAIL=1`
-可验证呈现失败 exit 1）；非 macOS 默认 SDL_Renderer 贴帧、`KRKR2_GPU_PRESENT=1` 选开（未验证）。
+窗口对拍在所有平台都走 SDL_GPU 呈现（平台选择开关已删除；`KRKR2_GPU_PRESENT_FORCE_FAIL=1` 可验证
+呈现失败 exit 1）；Windows/Linux/Android 的当前树尚未重新验证。
 夹具先复制到 `<output-dir>/scene-<label>` 再运行并断言仓库树不被污染（夹具带 `.gitignore`）。

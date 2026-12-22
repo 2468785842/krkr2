@@ -5,6 +5,7 @@
 // the player's local pixel space (the caller keeps the raw trans.y, no NDC Y
 // flip).
 #pragma once
+#include "../../core/common/MotionMesh.h"
 
 #include <algorithm>
 #include <array>
@@ -12,6 +13,9 @@
 #include <cstdint>
 #include <utility>
 #include <vector>
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#endif
 
 namespace motion::surface {
 
@@ -65,6 +69,34 @@ namespace motion::surface {
         outX = rx;
         outY = ry;
     }
+
+#if defined(__SSE2__) || defined(_M_X64)
+    // Each lane owns one vertex. Keep the scalar basis and summation order.
+    inline void evalBezierFour(const float *cp, float *us, float *vs) {
+        const auto basis = [](__m128 t, __m128 *b) {
+            const auto s = _mm_sub_ps(_mm_set1_ps(1.0f), t);
+            const auto threeS = _mm_mul_ps(_mm_set1_ps(3.0f), s);
+            b[0] = _mm_mul_ps(_mm_mul_ps(s, s), s);
+            b[1] = _mm_mul_ps(_mm_mul_ps(threeS, s), t);
+            b[2] = _mm_mul_ps(_mm_mul_ps(threeS, t), t);
+            b[3] = _mm_mul_ps(_mm_mul_ps(t, t), t);
+        };
+        __m128 bu[4], bv[4];
+        basis(_mm_loadu_ps(us), bu);
+        basis(_mm_loadu_ps(vs), bv);
+        auto x = _mm_setzero_ps(), y = _mm_setzero_ps();
+        for(auto u : bu) {
+            for(auto v : bv) {
+                const auto w = _mm_mul_ps(u, v);
+                x = _mm_add_ps(x, _mm_mul_ps(_mm_set1_ps(cp[0]), w));
+                y = _mm_add_ps(y, _mm_mul_ps(_mm_set1_ps(cp[1]), w));
+                cp += 2;
+            }
+        }
+        _mm_storeu_ps(us, x);
+        _mm_storeu_ps(vs, y);
+    }
+#endif
 
     // buildMotionLinear: apply angle/zoom/slant in transformOrder via
     // left-multiplication, filtered by inheritMask bits
@@ -136,96 +168,134 @@ namespace motion::surface {
                 caches.resize(count_);
             for(size_t i = 0; i < count_; ++i)
                 caches.data()[i].ready = 0;
-            auto &storage = Points();
-            const size_t pointCapacity = count_ * 2 + 1;
-            if(storage.size() < pointCapacity)
-                storage.resize(pointCapacity);
         }
 
         void evaluate(float u, float v, float &outX, float &outY) const {
+            float result[2];
+            evaluateBatch<1>(&u, &v, result);
+            outX = result[0];
+            outY = result[1];
+        }
+
+        // All samples in a batch follow the same mask and point-stack changes.
+        // Keep the scalar accumulation order inside each independent lane.
+        template <size_t N>
+        void evaluateBatch(const float *us, const float *vs,
+                           float *dest) const {
             if(count_ == 0) {
-                outX = 0.0f;
-                outY = 0.0f;
+                std::fill_n(dest, 2 * N, 0.0f);
                 return;
             }
+            struct Batch {
+                std::array<double, N> x, y;
+                uint32_t inheritMask;
+            };
+            thread_local std::vector<Batch> storage;
+            if(storage.size() < count_ * 2 + 1)
+                storage.resize(count_ * 2 + 1);
+            auto *points = storage.data();
             auto *caches = Caches().data();
-            SurfacePoint *points = Points().data();
             size_t pointCount = 0;
             uint32_t geometryMask = 0x1F0u;
-            double transX = 0.0;
-            double transY = 0.0;
+            std::array<double, N> transX{}, transY{};
             for(int i = static_cast<int>(count_) - 1; i >= 0; --i) {
                 const SurfaceEntry &surface = chain_[static_cast<size_t>(i)];
                 const bool innermost = i == static_cast<int>(count_) - 1;
                 if(innermost || surface.type == 1) {
-                    float bx = u;
-                    float by = v;
-                    if(surface.type != 3) {
-                        const float lastU = innermost
-                            ? u
-                            : static_cast<float>((transY + surface.originY) /
-                                                 (surface.height != 0.0f
-                                                      ? surface.height
-                                                      : 1.0f));
-                        const float lastV = innermost
-                            ? v
-                            : static_cast<float>((transX + surface.originX) /
-                                                 (surface.width != 0.0f
-                                                      ? surface.width
-                                                      : 1.0f));
-                        if(surface.type == 1) {
-                            evalBezierSurface(surface.controlPts.data(), lastU,
-                                              lastV, bx, by);
-                        } else {
-                            bx = lastV;
-                            by = lastU;
-                        }
-                        bx = bx * surface.width - surface.originX -
-                            surface.currOx;
-                        by = by * surface.height - surface.originY -
-                            surface.currOy;
-                    }
-                    SurfacePoint point;
-                    point.x = static_cast<double>(bx) - transX;
-                    point.y = static_cast<double>(by) - transY;
+                    auto &point = points[pointCount++];
                     point.inheritMask = geometryMask;
-                    points[pointCount++] = point;
+                    std::array<float, N> xs, ys;
+                    for(size_t lane = 0; lane < N; ++lane) {
+                        xs[lane] = innermost
+                            ? us[lane]
+                            : static_cast<float>(
+                                  (transY[lane] + surface.originY) /
+                                  (surface.height != 0.0f ? surface.height
+                                                          : 1.0f));
+                        ys[lane] = innermost
+                            ? vs[lane]
+                            : static_cast<float>(
+                                  (transX[lane] + surface.originX) /
+                                  (surface.width != 0.0f ? surface.width
+                                                         : 1.0f));
+                    }
+                    if(surface.type == 1) {
+#if defined(__SSE2__) || defined(_M_X64)
+                        if constexpr(N % 4 == 0) {
+                            for(size_t k = 0; k < N; k += 4)
+                                evalBezierFour(surface.controlPts.data(),
+                                               xs.data() + k, ys.data() + k);
+                        } else
+#endif
+                        {
+                            for(size_t lane = 0; lane < N; ++lane)
+                                evalBezierSurface(surface.controlPts.data(),
+                                                  xs[lane], ys[lane], xs[lane],
+                                                  ys[lane]);
+                        }
+                    } else if(surface.type != 3) {
+                        xs.swap(ys);
+                    }
+                    for(size_t lane = 0; lane < N; ++lane) {
+                        float bx = xs[lane], by = ys[lane];
+                        if(surface.type != 3) {
+                            bx = bx * surface.width - surface.originX -
+                                surface.currOx;
+                            by = by * surface.height - surface.originY -
+                                surface.currOy;
+                        }
+
+                        point.x[lane] = static_cast<double>(bx) - transX[lane];
+                        point.y[lane] = static_cast<double>(by) - transY[lane];
+                    }
                 }
-                transX = 0.0;
-                transY = 0.0;
+                transX.fill(0.0);
+                transY.fill(0.0);
                 uint32_t previousMask = 0;
                 const SurfaceLinearMatrix *matrix = nullptr;
                 for(size_t pi = 0; pi < pointCount; ++pi) {
-                    SurfacePoint &point = points[pi];
+                    auto &point = points[pi];
                     const uint32_t mask =
                         (i == 0 || innermost) ? 0x1F0u : point.inheritMask;
                     if(pi == 0 || mask != previousMask) {
                         matrix = &linearFor(caches[i], surface, mask);
                         previousMask = mask;
                     }
-                    const double ox = matrix->a * point.x + matrix->b * point.y;
-                    const double oy = matrix->c * point.x + matrix->d * point.y;
-                    point.x = ox;
-                    point.y = oy;
+                    for(size_t lane = 0; lane < N; ++lane) {
+                        const double x = point.x[lane], y = point.y[lane];
+                        const double ox = matrix->a * x + matrix->b * y;
+                        const double oy = matrix->c * x + matrix->d * y;
+                        point.x[lane] = ox;
+                        point.y[lane] = oy;
+                        transX[lane] += ox;
+                        transY[lane] += oy;
+                    }
                     point.inheritMask &= surface.currInheritMask;
-                    transX += point.x;
-                    transY += point.y;
                 }
                 const double posX = surface.currCoordx;
                 const double posY = surface.currCoordy;
-                if(pointCount != 0 &&
-                   points[pointCount - 1].inheritMask == 0x1F0u) {
-                    points[pointCount - 1].x += posX;
-                    points[pointCount - 1].y += posY;
+                auto &last = points[pointCount - 1];
+                if(last.inheritMask == 0x1F0u) {
+                    for(size_t lane = 0; lane < N; ++lane) {
+                        last.x[lane] += posX;
+                        last.y[lane] += posY;
+                    }
                 } else {
-                    points[pointCount++] = SurfacePoint{ posX, posY, 0x1F0u };
+                    auto &offset = points[pointCount++];
+                    offset.x.fill(posX);
+                    offset.y.fill(posY);
+                    offset.inheritMask = 0x1F0u;
                 }
-                transX += posX;
-                transY += posY;
+                for(size_t lane = 0; lane < N; ++lane) {
+                    transX[lane] += posX;
+                    transY[lane] += posY;
+                }
                 geometryMask &= surface.currInheritMask;
             }
-            outX = static_cast<float>(transX);
-            outY = static_cast<float>(transY);
+            for(size_t lane = 0; lane < N; ++lane) {
+                dest[2 * lane] = static_cast<float>(transX[lane]);
+                dest[2 * lane + 1] = static_cast<float>(transY[lane]);
+            }
         }
 
     private:
@@ -237,11 +307,6 @@ namespace motion::surface {
         static std::vector<MatrixCache> &Caches() {
             thread_local std::vector<MatrixCache> caches;
             return caches;
-        }
-
-        static std::vector<SurfacePoint> &Points() {
-            thread_local std::vector<SurfacePoint> points;
-            return points;
         }
 
         static const SurfaceLinearMatrix &linearFor(MatrixCache &cache,
@@ -293,15 +358,75 @@ namespace motion::surface {
         const int n = div + 1;
         outPoints.resize(static_cast<size_t>(n) * n * 2u);
         float *dest = outPoints.data();
-        for(int gy = 0; gy <= div; ++gy) {
-            const float ty = static_cast<float>(gy) / static_cast<float>(div);
-            for(int gx = 0; gx <= div; ++gx) {
-                const float tx =
-                    static_cast<float>(gx) / static_cast<float>(div);
-                evaluator.evaluate(ty, tx, dest[0], dest[1]);
-                dest += 2;
+        std::array<float, 255> uv;
+        for(int i = 0; i < n; ++i)
+            uv[i] = static_cast<float>(i) / static_cast<float>(div);
+        // Carry partial batches across rows, preserving row-major output.
+        constexpr int batchSize = 16;
+        float us[batchSize], vs[batchSize];
+        int used = 0;
+        for(int gy = 0; gy < n; ++gy) {
+            for(int gx = 0; gx < n; ++gx) {
+                us[used] = uv[gy];
+                vs[used++] = uv[gx];
+                if(used == batchSize) {
+                    evaluator.evaluateBatch<batchSize>(us, vs, dest);
+                    dest += 2 * batchSize;
+                    used = 0;
+                }
             }
         }
+        int k = 0;
+        for(; k + 4 <= used; k += 4) {
+            evaluator.evaluateBatch<4>(us + k, vs + k, dest);
+            dest += 8;
+        }
+        // A square has remainder zero or one modulo four.
+        if(k < used)
+            evaluator.evaluate(us[k], vs[k], dest[0], dest[1]);
+    }
+
+    // Encode the mask-dependent matrices once per chain. Each GPU lane then
+    // evaluates one sample with the same point-stack order as evaluateBatch.
+    inline std::shared_ptr<const krkr::mesh::Surface>
+    compileSurface(const std::vector<SurfaceEntry> &chain) {
+        using krkr::mesh::Surface;
+        if(chain.empty() || chain.size() > Surface::maxDepth)
+            return {};
+        auto result = std::make_shared<Surface>();
+        result->depth = static_cast<int>(chain.size());
+        auto &out = result->stages;
+        std::array<uint32_t, Surface::maxDepth * 2> masks{};
+        size_t count = 0;
+        uint32_t geometry = 0x1F0u;
+        for(size_t i = chain.size(); i-- > 0;) {
+            const auto &m = chain[i];
+            const bool inner = i + 1 == chain.size();
+            const bool push = inner || m.type == 1;
+            if(push)
+                masks[count++] = geometry;
+            // Header, optional 4x4 patch, then one linear matrix per live
+            // point.
+            out.insert(out.end(),
+                       { double(m.type), double(count), double(push), m.width,
+                         m.height, m.originX, m.originY, m.currOx, m.currOy,
+                         m.currCoordx, m.currCoordy });
+            if(m.type == 1)
+                out.insert(out.end(), m.controlPts.begin(), m.controlPts.end());
+            for(size_t j = 0; j < count; ++j) {
+                double a, b, c, d;
+                buildMotionLinear(m, inner || i == 0 ? 0x1F0u : masks[j], a, b,
+                                  c, d);
+                out.insert(out.end(), { a, b, c, d });
+                masks[j] &= m.currInheritMask;
+            }
+            bool split = masks[count - 1] != 0x1F0u;
+            out.push_back(split);
+            if(split)
+                masks[count++] = 0x1F0u;
+            geometry &= m.currInheritMask;
+        }
+        return result;
     }
 
 } // namespace motion::surface

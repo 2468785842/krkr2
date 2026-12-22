@@ -1,0 +1,232 @@
+{
+  "date": "2026-12-22",
+  "source_commit": "d08ee3a685dfee687ad134ad57ff1ef71ed48c55",
+  "state": "dirty working tree",
+  "reference_commit": "d08ee3a685dfee687ad134ad57ff1ef71ed48c55",
+  "scope": "参数绑定索引和工作栈复用。before 已有相同计时插桩，after 还包含绑定优化。两侧都保留现有最终层跳过规则。",
+  "environment": {
+    "os": "Windows-10-10.0.19045-SP0",
+    "cpu": "Intel Core i5-9300H",
+    "build": "Windows x64 Release, Vulkan, Tracy OFF",
+    "compiler": "MSVC 14.44.35207",
+    "cmake": "3.31.6",
+    "before_sha256": "e3487cb6bb59952c0923338586d31b2916d3aaaea30335133250fc3bef9aa96d",
+    "after_sha256": "8001be9b7a92c12c12adbe4e513697dc24e2067e9058dfc6b3c033273056b67e",
+    "seed": 0
+  },
+  "commands": [
+    "cmake --build --preset windows-release --target krkr2 -j 6",
+    "python tools/trace/motion_ab.py --reference-engine <BEFORE> --engine <AFTER> --costs --pairs 5 --track headless --output-dir out/bind-h",
+    "python tools/trace/motion_ab.py --reference-engine <BEFORE> --engine <AFTER> --costs --pairs 5 --track window --output-dir out/bind-w",
+    "python tests/smoke/core/run_game.py <GAME> --source <GAME_ROOT> --engine <AFTER> --output-dir out/bind-game",
+    "python tools/trace/motion_ab.py --reference-engine <BEFORE> --engine <AFTER> --track window --profile <GAME> --game-root <PRIVATE_COPY> --output-dir out/bind-game-w",
+    "python tools/trace/motion_ab.py --reference-engine <BEFORE> --engine <AFTER> --track headless --profile <GAME> --game-root <PRIVATE_COPY> --output-dir out/bind-game-h"
+  ],
+  "results": {
+    "fixture_window": {
+      "frames": [
+        21,
+        200
+      ],
+      "before": {
+        "batch_ms": [
+          3001.0647,
+          3001.5466,
+          3001.0895,
+          3001.7671,
+          3002.0272
+        ],
+        "median_ms": 3001.5466
+      },
+      "after": {
+        "batch_ms": [
+          3001.3071,
+          3015.3944,
+          3001.1958,
+          3001.9561,
+          3002.1603
+        ],
+        "median_ms": 3001.9561
+      },
+      "change_percent": 0.01,
+      "state_sha256": "a53ee2488527b33eeb1151aaa2632846cbc2614045a940dd11875109758a441c",
+      "records": 3200,
+      "bmp_sha256": "7eca9ad852801186c9e8e2e969bdeb7ab46943f3df81d8158be058aefd74789e",
+      "binding_trace_sha256": "95ac110c87f92462aabe7b7501f649d8a9c30660129b246519df65a72b8c5e0e"
+    },
+    "fixture_headless": {
+      "frames": [
+        21,
+        200
+      ],
+      "before": {
+        "batch_ms": [
+          2276.681,
+          2209.0824,
+          2386.5941,
+          2315.1416,
+          2205.3884
+        ],
+        "median_ms": 2276.681
+      },
+      "after": {
+        "batch_ms": [
+          2059.3923,
+          2038.8334,
+          2024.5011,
+          2057.6528,
+          2027.5769
+        ],
+        "median_ms": 2038.8334
+      },
+      "change_percent": -10.45,
+      "state_sha256": "a53ee2488527b33eeb1151aaa2632846cbc2614045a940dd11875109758a441c",
+      "records": 3200,
+      "bmp_sha256": "7eca9ad852801186c9e8e2e969bdeb7ab46943f3df81d8158be058aefd74789e",
+      "binding_trace_sha256": "95ac110c87f92462aabe7b7501f649d8a9c30660129b246519df65a72b8c5e0e"
+    },
+    "fixture_window_costs": {
+      "before": {
+        "update_us": 11602.272,
+        "progress_us": 8413.822,
+        "selection_us": 1693.178,
+        "geometry_us": 2433.461,
+        "draw_us": 2108.25,
+        "submit_us": 1188.411,
+        "wait_us": 4043.217,
+        "calls_bind": 1161.606,
+        "bind_us": 1705.817,
+        "sla_us": 2105.878,
+        "sla_prepare_us": 687.094,
+        "sla_commands_us": 20.806,
+        "sla_items": 31.967,
+        "sla_item_us": 1337.772,
+        "sla_copies": 6.0,
+        "sla_copy_us": 1298.128,
+        "sla_mask_us": 0.0,
+        "sla_update_us": 0.006,
+        "sla_submit_us": 314.128,
+        "sla_wait_us": 0.0
+      },
+      "after": {
+        "update_us": 10850.106,
+        "progress_us": 7664.711,
+        "selection_us": 1807.883,
+        "geometry_us": 2440.567,
+        "draw_us": 2107.161,
+        "submit_us": 1195.717,
+        "wait_us": 4808.489,
+        "calls_bind": 1161.606,
+        "bind_us": 789.811,
+        "sla_us": 2104.994,
+        "sla_prepare_us": 677.744,
+        "sla_commands_us": 20.617,
+        "sla_items": 31.967,
+        "sla_item_us": 1344.461,
+        "sla_copies": 6.0,
+        "sla_copy_us": 1303.172,
+        "sla_mask_us": 0.067,
+        "sla_update_us": 0.022,
+        "sla_submit_us": 310.689,
+        "sla_wait_us": 0.0
+      }
+    },
+    "game_window": {
+      "sample_frames": [
+        721,
+        900
+      ],
+      "state_sha256": "4cf4219d0299c84fb9dc068f04ff07681efd80f4213795fa3dc3952e8964ab0d",
+      "shots": {
+        "720": [
+          1280,
+          720,
+          12658669594999461820,
+          "c96494a04a7ca15b58550e1094e5fc799296271e41efefabee84fe4c320407ba"
+        ],
+        "900": [
+          1280,
+          720,
+          7829292870180716383,
+          "157f7d15574fb88f384c5f53e8d053c2af3051225df2297a2dad383d07f85ea7"
+        ]
+      },
+      "records": 16640
+    },
+    "game_window_costs": {
+      "before": {
+        "update_us": 63401.783,
+        "progress_us": 39751.344,
+        "selection_us": 4459.256,
+        "geometry_us": 10647.678,
+        "draw_us": 16529.072,
+        "submit_us": 5022.606,
+        "wait_us": 7298.306,
+        "calls_bind": 2330.178,
+        "bind_us": 2893.061,
+        "sla_us": 16523.611,
+        "sla_prepare_us": 1289.6,
+        "sla_commands_us": 81.322,
+        "sla_items": 64.0,
+        "sla_item_us": 11869.85,
+        "sla_copies": 59.0,
+        "sla_copy_us": 10519.122,
+        "sla_mask_us": 2828.389,
+        "sla_update_us": 0.167,
+        "sla_submit_us": 3875.0,
+        "sla_wait_us": 0.0
+      },
+      "after": {
+        "update_us": 61982.828,
+        "progress_us": 38137.267,
+        "selection_us": 4455.344,
+        "geometry_us": 10724.106,
+        "draw_us": 16503.622,
+        "submit_us": 4993.189,
+        "wait_us": 6981.422,
+        "calls_bind": 2330.178,
+        "bind_us": 1265.089,
+        "sla_us": 16498.044,
+        "sla_prepare_us": 1320.517,
+        "sla_commands_us": 86.35,
+        "sla_items": 64.0,
+        "sla_item_us": 11781.111,
+        "sla_copies": 59.0,
+        "sla_copy_us": 10429.45,
+        "sla_mask_us": 2831.478,
+        "sla_update_us": 0.389,
+        "sla_submit_us": 3837.139,
+        "sla_wait_us": 0.0
+      }
+    },
+    "game_headless": {
+      "sample_frames": [
+        841,
+        1740
+      ],
+      "state_sha256": "c94c8a35017700294c5d9643d0dcdbfb46005f31268c24d6535803f522d539c2",
+      "shots": {
+        "840": [
+          1280,
+          720,
+          14146741222857948997,
+          "c91c0c81305bae8ffc9aa3f6bf69e147bbd026488c2962a4240388ebc72445e3"
+        ],
+        "1740": [
+          1280,
+          720,
+          10757611728286981648,
+          "53c82c49dafa245ee15f30da2a3d67a91d75073c1461472b9e10f6c4045f6730"
+        ]
+      },
+      "records": 43520
+    },
+    "checkpoint": {
+      "frame": 720,
+      "expected": "c3856cfc2ae34732713f6c900657c8f04ff2f7fe6c272475febb30d028166690",
+      "actual": "1e069bec0d76e2eacf074415fb0c854ea2fddd5216cef34242d08c6795a136b1",
+      "passed": false
+    }
+  },
+  "limits": "命令为复采入口。五对计时、诊断、帧统计分别运行，跨构建实测每轨各跑一次诊断，另用公开样本验证工具的重复对照。公开样本计时含一次 RPC，不能外推游戏帧率。真实窗口开了状态导出，不能作为干净墙钟。GPU 提交是嵌套 CPU 时间。未验证其他平台、完整剧情、实际音频或 GPU 执行耗时。"
+}

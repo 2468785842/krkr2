@@ -1,6 +1,7 @@
 // PlayerUpdateLayerEval.cpp — updateLayers phase1 and phase2 evaluation
 // Split from PlayerUpdateLayers.cpp for maintainability.
 //
+#include "Krkr2Profile.h"
 #include "FrameDiagnostics.h"
 #include "PlayerUpdateLayersInternal.h"
 
@@ -827,8 +828,11 @@ namespace motion {
             // Aligned to sub_6C4668: refresh parameter entries directly. This
             // intentionally does not call public setVariable() on child
             // players.
-            for(const auto &[label, value] : _variableValues) {
-                bindParameterValue(label, 0, value);
+            {
+                KRKR2_ZONE("motion.bind");
+                for(const auto &[label, value] : _variableValues) {
+                    bindParameterValue(label, 0, value);
+                }
             }
             // 参考 sdl3 emotemotion::getTickByIdx（不编译）：每帧从变量表刷新
             // parameter entry，驱动 parameterize 节点（口/眼等）帧选择。
@@ -838,6 +842,7 @@ namespace motion {
 
     // Phase 2: Main node evaluation loop (non-root nodes)
     void Player::updateLayersPhase2_MainLoop(double currentTime) {
+        KRKR2_ZONE("motion.selection");
         krkr::frame_stats::Timer selectionTimer(
             &krkr::frame_stats::Counters::selection);
         auto &nodes = _runtime->nodes;

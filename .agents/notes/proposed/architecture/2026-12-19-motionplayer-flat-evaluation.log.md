@@ -57,3 +57,27 @@
 - P0-B（执行计划缓存/拓扑 resource physicsRules 版本）、P0-D（锚点独立依赖闭包、相机预遍语义拆分）、P0-C（Final/AnchorOnly 结果版本与变化跳过）尚未开始；提案仍为 proposed。
 - A1–A6 未按提案拆成六个独立提交（本轮合并为 A1–A4、A5–A6），且未新增 A1–A6 专用单测/阶段 trace；目前以 79 项已有单测与 380 帧无头 trace/state/BMP 对拍、无头 1740 帧对拍为证据。
 - 本日志测量为 Windows x64 Debug；未验证 Release/Tracy、Linux/macOS/Android 或真实音频/完整剧情。
+
+## 2026-12-20 续作（工作区）
+
+工作区已有计划消费、静态叶跳过和预遍拆分，以上“尚未开始”为此前提交时的状态。
+本轮在 PlayerUpdateLayers.cpp 复用 PhysicsAnchorCache 的失效边界，懒建重名锚点与相机索引，
+复用 hasPhysicsAnchor 查询子树，祖先去重。新增用例覆盖重名、相机开关、换规则与重建。
+Windows x64 Debug 三个 motionplayer 目标构建成功，模块 CTest 89/89 通过。
+同机临时 Catch2 用例（含建树，512 层，每 64 层一个同名目标，连续计算 5000 次闭包）
+优化前 2.186/2.193 s，优化后 0.106/0.105 s。临时基准已移出测试，见 out/motion-bench-body.txt。
+未重跑游戏帧对拍，未测 Release/Tracy 与其他平台，不能据此估计整帧收益。
+
+## Tracy 曲面求值复测（Windows x64）
+
+用 windows-tracy（RelWithDebInfo，Tracy 0.13.1）和隔离副本，窗口 RPC、Vulkan、
+1280×720、seed 0，推进 1020 帧。按 csvexport -u 的 engine.frame 取最后 240 帧。
+out/tracy-motion/{base,batch,shared} 分别记录基线、按行四点批处理、再复用遍内共有祖先路径。
+三次末帧 BMP 相同（610d5cac…）。每帧 motion.geometry 平均 10.137 → 9.365 → 8.378 ms，
+engine.frame 平均 38.558 → 37.910 → 36.322 ms，中位 37.502 → 36.774 → 35.961 ms。
+最终 motion.draw.sla 自身 10.077 ms，motion.selection 3.989 ms。均为 CPU 时间，
+SLA 包含未细分的驱动调用与等待，后续宜拆分绘制和提交。
+
+普通 Release 窗口 781–1260 帧各一次，17.826 → 17.298 秒，26.93 → 27.75 UPS，
+末帧相同（b820e622…）。另跑无头 781–840 帧，1920 条状态逐字节相同（350D2197…），
+第 840 帧 BMP 一致（c91c0c81…）。有后台构建活动，未统计长期波动，未验其他平台。

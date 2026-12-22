@@ -7,6 +7,7 @@ MSL 只给 Metal。任何工具缺失或转换失败都直接中止构建，不�
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 
@@ -28,6 +29,9 @@ SHADERS = [
     ("gpu_patch9.frag", "frag", "kGpuPatch9Frag"),
     ("gpu_gauss.frag", "frag", "kGpuGaussFrag"),
     ("gpu_motionmask.frag", "frag", "kGpuMotionMaskFrag"),
+    ("gpu_motion_mesh.comp", "comp", "kGpuMotionMeshComp"),
+    ("gpu_motion_tween.comp", "comp", "kGpuMotionTweenComp"),
+    ("gpu_motion_physics.comp", "comp", "kGpuMotionPhysicsComp"),
     ("gpu_warp.vert", "vert", "kGpuWarpVert"),
     ("gpu_warp.frag", "frag", "kGpuWarpFrag"),
 ]
@@ -61,6 +65,71 @@ def emit_string(name, text):
               for i in range(0, len(text), MSL_CHUNK_SIZE)] or [""]
     parts = "\n".join('R"msl(%s)msl"' % chunk for chunk in chunks)
     return "static const char %s[] =\n%s;" % (name, parts)
+
+
+_GLSL_BUFFER = re.compile(
+    r"layout\s*\(([^)]*)\)\s*(?:(readonly|writeonly)\s+)?"
+    r"(buffer|uniform)\s+([A-Za-z_]\w*)\s*\{",
+    re.MULTILINE,
+)
+_MSL_KERNEL_BUFFER = re.compile(
+    r"(\b(?:constant|device)\s+)([A-Za-z_]\w*)(\s*&\s*[A-Za-z_]\w*"
+    r"\s*\[\[\s*buffer\(\s*)(\d+)(\s*\)\s*\]\])"
+)
+
+
+def reorder_compute_msl_buffers(source, msl_text):
+    """Match SDL_GPU's Metal compute buffer order.
+
+    SDL_GPU's Metal backend binds uniform buffers first, followed by
+    read-only storage buffers, followed by read-write storage buffers.
+    SPIRV-Cross numbers MSL buffers by first use instead, so compute shaders
+    need their generated indices remapped to the SDL_GPU order.
+    """
+    entries = []
+    for match in _GLSL_BUFFER.finditer(source):
+        layout, qualifier, kind, name = match.groups()
+        set_match = re.search(r"\bset\s*=\s*(\d+)", layout)
+        binding_match = re.search(r"\bbinding\s*=\s*(\d+)", layout)
+        if not set_match or not binding_match:
+            continue
+        readonly = kind == "buffer" and qualifier == "readonly"
+        if kind == "uniform":
+            group = 0
+        elif readonly:
+            group = 1
+        else:
+            group = 2
+        entries.append((group, int(set_match.group(1)),
+                        int(binding_match.group(1)), name))
+    entries.sort()
+    assignment = {name: index for index, (_, _, _, name) in enumerate(entries)}
+    if not assignment:
+        return msl_text
+
+    seen = set()
+
+    def replace(match):
+        type_name = match.group(2)
+        if type_name not in assignment:
+            raise SystemExit(
+                "MSL compute buffer %s is not declared in GLSL" % type_name)
+        index = assignment[type_name]
+        if index in seen:
+            raise SystemExit(
+                "MSL compute buffer %s was assigned twice" % type_name)
+        seen.add(index)
+        return "%s%s%s%d%s" % (match.group(1), type_name, match.group(3),
+                               index, match.group(5))
+
+    remapped = _MSL_KERNEL_BUFFER.sub(replace, msl_text)
+    indices = [int(match.group(4))
+               for match in _MSL_KERNEL_BUFFER.finditer(remapped)]
+    if indices and (seen != set(range(len(assignment))) or
+                    sorted(indices) != list(range(len(assignment)))):
+        raise SystemExit(
+            "MSL compute buffers do not cover the reflected SDL_GPU layout")
+    return remapped
 
 
 def main():
@@ -100,6 +169,10 @@ def main():
                      "--output", msl])
                 with open(msl, "r", encoding="utf-8") as fh:
                     msl_text = fh.read()
+                if stage == "comp":
+                    with open(src, "r", encoding="utf-8") as fh:
+                        msl_text = reorder_compute_msl_buffers(
+                            fh.read(), msl_text)
 
             blocks.append(emit_array(prefix + "Spirv", spv_data))
             blocks.append(emit_string(prefix + "Msl", msl_text))

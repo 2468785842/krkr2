@@ -1,8 +1,9 @@
 # Android SDL3 宿主
 
 Android 应用使用 Kotlin、Jetpack Compose 和 Material 3 构建游戏库，设置页按引擎参数分组，游戏由独立进程中的 SDL3 Activity
-运行。SDL3 宿主合成只走 SDL_GPU；Android 窗口默认固定走 SDL_GPU 的 Vulkan swapchain 呈现
-（`KRKR2_GPU_PRESENT` 不改变该路径；呈现初始化失败直接非零退出，没有 SDL_Renderer 回退）。
+运行。SDL3 宿主合成只走 SDL_GPU；Android 窗口走 SDL_GPU 的 Vulkan swapchain 呈现
+（所有平台统一走 SDL_GPU 呈现并已删除平台选择开关；呈现初始化失败直接非零退出，没有
+SDL_Renderer 回退）。
 SDL 的 Android
 Surface、触摸、物理键盘、IME 和手柄事件接入共享宿主。
 

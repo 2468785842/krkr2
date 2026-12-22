@@ -1,0 +1,399 @@
+#version 450
+
+layout(local_size_x = 16) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer Inputs {
+    float inputs[];
+};
+
+layout(std430, set = 1, binding = 0) buffer State {
+    float state[];
+};
+
+layout(std430, set = 1, binding = 1) buffer Wind {
+    float wind[];
+};
+
+layout(std430, set = 1, binding = 2) writeonly buffer Outputs {
+    float outputs[];
+};
+
+layout(std140, set = 2, binding = 0) uniform Meta {
+    ivec4 meta;
+};
+
+void syncStorage() {
+    memoryBarrierBuffer();
+    barrier();
+    memoryBarrierBuffer();
+}
+
+float fmodNegative(float x, float y) {
+    precise float q = x / y;
+    precise float tq = trunc(q);
+    precise float p = y * tq;
+    precise float r = x - p;
+    return r;
+}
+
+float response(float x) {
+    precise float px = x;
+    precise float angle = 0.039269909262657166;
+    precise float scaled = px * 1.149999976158142;
+    scaled = scaled * angle;
+    precise float a = atan(scaled);
+    precise float r = a / angle;
+    return r;
+}
+
+float randomWind() {
+    uint seed = floatBitsToUint(wind[1]);
+    seed ^= seed << 13u;
+    seed ^= seed >> 17u;
+    seed ^= seed << 5u;
+    wind[1] = uintBitsToFloat(seed);
+    uint mantissa = seed & 0x7fffffu;
+    precise float r = float(mantissa) / 8388608.0;
+    return r;
+}
+
+void advanceWind(float start0, float start1, float speedIn, float delta0In, float delta1In) {
+    precise float s0 = start0;
+    precise float s1 = start1;
+    precise float speed = speedIn;
+    precise float delta0 = delta0In;
+    precise float delta1 = delta1In;
+    precise float remainder = wind[0];
+    precise float absSpeed = abs(speed);
+    remainder = remainder + absSpeed;
+    wind[0] = remainder;
+    while (remainder >= 1.0) {
+        remainder = remainder - 1.0;
+        wind[0] = remainder;
+        precise float spawnRandom = randomWind();
+        if (spawnRandom >= 0.0625) {
+            continue;
+        }
+        for (int i = 0; i < 128; ++i) {
+            uint ui = uint(i);
+            if (wind[258u + ui] == 0.0) {
+                wind[2u + ui] = s0;
+                precise float deltaSpan = delta1 - delta0;
+                precise float strengthRandom = randomWind();
+                precise float strengthOffset = deltaSpan * strengthRandom;
+                precise float strength = delta0 + strengthOffset;
+                wind[130u + ui] = strength;
+                wind[258u + ui] = 1.0;
+                break;
+            }
+        }
+    }
+    for (int i = 0; i < 128; ++i) {
+        uint ui = uint(i);
+        precise float gustActive = wind[258u + ui];
+        if (gustActive != 0.0) {
+            precise float pos = wind[2u + ui];
+            pos = pos + speed;
+            wind[2u + ui] = pos;
+            if (speed > 0.0 ? pos >= s1 : pos <= s1) {
+                wind[258u + ui] = 0.0;
+            }
+        }
+    }
+}
+
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint stride = gl_WorkGroupSize.x;
+    uint count = uint(meta.x);
+    int steps = meta.y;
+    uint cfgBase = count * 14u;
+    precise float cfgStart0 = inputs[cfgBase + 0u];
+    precise float cfgStart1 = inputs[cfgBase + 1u];
+    precise float cfgStart2 = inputs[cfgBase + 2u];
+    precise float cfgDelta0 = inputs[cfgBase + 3u];
+    precise float cfgDelta1 = inputs[cfgBase + 4u];
+    precise float cfgEndX = inputs[cfgBase + 6u];
+    precise float cfgScale = inputs[cfgBase + 12u];
+    precise float cfgAvailable = inputs[cfgBase + 13u];
+
+    if (lane == 0u && cfgScale != 0.0) {
+        wind[0] = 0.0;
+        for (int i = 0; i < 128; ++i) {
+            wind[258u + uint(i)] = 0.0;
+        }
+    }
+
+    precise float cosine = cos(cfgEndX);
+    precise float sine = sin(cfgEndX);
+    precise float negSine = -sine;
+
+    for (int step = 0; step < steps; ++step) {
+        if (lane == 0u && cfgAvailable != 0.0) {
+            advanceWind(cfgStart0, cfgStart1, cfgStart2, cfgDelta0, cfgDelta1);
+        }
+        syncStorage();
+
+        for (uint k = lane; k < count; k += stride) {
+            uint inBase = k * 14u;
+            precise float inAvailable = inputs[inBase + 13u];
+            if (inAvailable == 0.0) {
+                continue;
+            }
+
+            precise float inStartX = inputs[inBase + 0u];
+            precise float inStartY = inputs[inBase + 1u];
+            precise float inStartZ = inputs[inBase + 2u];
+            precise float inDeltaX = inputs[inBase + 3u];
+            precise float inDeltaY = inputs[inBase + 4u];
+            precise float inDeltaZ = inputs[inBase + 5u];
+            precise float inForceX = inputs[inBase + 9u];
+            precise float inForceY = inputs[inBase + 10u];
+            precise float inScale = inputs[inBase + 12u];
+
+            precise float stepPlusOne = float(step) + 1.0;
+            precise float progress = stepPlusOne / float(steps);
+            precise float deltaProgressX = inDeltaX * progress;
+            precise float deltaProgressY = inDeltaY * progress;
+            precise float deltaProgressZ = inDeltaZ * progress;
+            precise float anchorX = inStartX + deltaProgressX;
+            precise float anchorY = inStartY + deltaProgressY;
+            precise float anchorZ = inStartZ + deltaProgressZ;
+            precise float parentX = anchorX;
+            precise float parentY = anchorY;
+            precise float parentZ = anchorZ;
+
+            precise float extX0 = cosine * inForceX;
+            precise float extX1 = sine * inForceY;
+            precise float externalX = extX0 + extX1;
+            precise float extY0 = negSine * inForceX;
+            precise float extY1 = cosine * inForceY;
+            precise float externalY = extY0 + extY1;
+            precise float externalZ = 0.0;
+
+            uint jBase = k * 20u;
+            uint firstIndex = uint(state[jBase + 6u]);
+            uint bodyCount = uint(state[jBase + 7u]);
+            precise float jFx = state[jBase + 8u];
+            precise float jFy = state[jBase + 9u];
+            precise float jSpring = state[jBase + 10u];
+            precise float jBound = state[jBase + 11u];
+            precise float jBend = state[jBase + 12u];
+            precise float jPhase = state[jBase + 13u];
+            precise float jSpeed = state[jBase + 14u];
+            precise float jVertical = state[jBase + 17u];
+
+            for (uint i = 0u; i < bodyCount; ++i) {
+                uint sBase = (firstIndex + i) * 20u;
+                precise float pX = state[sBase + 0u];
+                precise float pY = state[sBase + 1u];
+                precise float pZ = state[sBase + 2u];
+                precise float vX = state[sBase + 3u];
+                precise float vY = state[sBase + 4u];
+                precise float vZ = state[sBase + 5u];
+
+                precise float dX = parentX - pX;
+                precise float dY = parentY - pY;
+                precise float dZ = parentZ - pZ;
+                precise float fX = externalX;
+                precise float fY = externalY;
+                precise float fZ = externalZ;
+
+                if (jVertical < 0.0) {
+                    precise float springDX = dX * jSpring;
+                    precise float springDY = dY * jSpring;
+                    precise float springDZ = dZ * jSpring;
+                    fX = fX + springDX;
+                    fY = fY + springDY;
+                    fZ = fZ + springDZ;
+                } else {
+                    precise float ddX = dX * dX;
+                    precise float ddY = dY * dY;
+                    precise float ddZ = dZ * dZ;
+                    precise float ddSum = ddX + ddY;
+                    ddSum = ddSum + ddZ;
+                    precise float dist = sqrt(ddSum);
+                    precise float sSpring = state[sBase + 10u];
+                    if (dist > sSpring && dist > 1e-9) {
+                        dX = dX / dist;
+                        dY = dY / dist;
+                        dZ = dZ / dist;
+                        precise float extension = dist - sSpring;
+                        if (i == 0u) {
+                            precise float extSpring = extension * jSpring;
+                            precise float springVX = dX * extSpring;
+                            precise float springVY = dY * extSpring;
+                            precise float springVZ = dZ * extSpring;
+                            vX = vX + springVX;
+                            vY = vY + springVY;
+                            vZ = vZ + springVZ;
+                        } else {
+                            precise float extX = dX * extension;
+                            precise float extY = dY * extension;
+                            precise float extZ = dZ * extension;
+                            pX = pX + extX;
+                            pY = pY + extY;
+                            pZ = pZ + extZ;
+                            precise float dotX = vX * dX;
+                            precise float dotY = vY * dY;
+                            precise float dotZ = vZ * dZ;
+                            precise float dotSum = dotX + dotY;
+                            dotSum = dotSum + dotZ;
+                            precise float negDot = -dotSum;
+                            precise float boundDot = negDot * jBound;
+                            precise float dampVX = dX * boundDot;
+                            precise float dampVY = dY * boundDot;
+                            precise float dampVZ = dZ * boundDot;
+                            vX = vX + dampVX;
+                            vY = vY + dampVY;
+                            vZ = vZ + dampVZ;
+                        }
+                    }
+                    if (cfgAvailable != 0.0 && cfgStart0 != cfgStart1) {
+                        for (int g = 0; g < 128; ++g) {
+                            uint ug = uint(g);
+                            precise float windActive = wind[258u + ug];
+                            if (windActive != 0.0) {
+                                precise float windPosition = wind[2u + ug];
+                                precise float windStrength = wind[130u + ug];
+                                precise float windDX = pX - windPosition;
+                                precise float windAbsDX = abs(windDX);
+                                precise float windTwice = windStrength * 2.0;
+                                precise float windRange = abs(windTwice);
+                                if (windAbsDX < windRange) {
+                                    precise float windImpulse = windStrength * cfgStart2;
+                                    fX = fX + windImpulse;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                vX = vX + fX;
+                vY = vY + fY;
+                vZ = vZ + fZ;
+
+                precise float fxComplement = 1.0 - jFx;
+                precise float fyComplement = 1.0 - jFy;
+                precise float dampX = max(0.0, fxComplement);
+                precise float dampY = max(0.0, fyComplement);
+                vX = vX * dampX;
+                vY = vY * dampY;
+
+                precise float nextParentX = pX + vX;
+                precise float nextParentY = pY + vY;
+                precise float nextParentZ = pZ + vZ;
+                parentX = nextParentX;
+                parentY = nextParentY;
+                parentZ = nextParentZ;
+
+                state[sBase + 0u] = nextParentX;
+                state[sBase + 1u] = nextParentY;
+                state[sBase + 2u] = nextParentZ;
+                state[sBase + 3u] = vX;
+                state[sBase + 4u] = vY;
+                state[sBase + 5u] = vZ;
+
+                if (i == 0u && jVertical >= 0.0) {
+                    precise float sSx = state[sBase + 18u];
+                    precise float anchorDeltaX = parentX - anchorX;
+                    precise float primaryArg = anchorDeltaX * sSx;
+                    primaryArg = primaryArg * inScale;
+                    precise float primary = response(primaryArg);
+                    precise float absPrimary = abs(primary);
+                    precise float bendStepNumerator = absPrimary > 28.0 ? 1.0 : -1.0;
+                    precise float bendStep = bendStepNumerator / 32.0;
+                    precise float bendCandidate = jBend + bendStep;
+                    precise float newBend = clamp(bendCandidate, 0.0, 1.0);
+                    state[jBase + 12u] = newBend;
+                    jBend = newBend;
+                    precise float speedBend = jSpeed * newBend;
+                    precise float phaseCandidate = jPhase + speedBend;
+                    precise float newPhase = fmodNegative(phaseCandidate, 6.283185307179586);
+                    state[jBase + 13u] = newPhase;
+                    jPhase = newPhase;
+                }
+            }
+        }
+        syncStorage();
+    }
+
+    for (uint k = lane; k < count; k += stride) {
+        uint inBase = k * 14u;
+        precise float inAvailable = inputs[inBase + 13u];
+        if (inAvailable == 0.0) {
+            continue;
+        }
+        uint jBase = k * 20u;
+        uint firstIndex = uint(state[jBase + 6u]);
+        uint bodyCount = uint(state[jBase + 7u]);
+        precise float jVertical = state[jBase + 17u];
+        uint firstBase = firstIndex * 20u;
+        uint outBase = k * 3u;
+
+        if (jVertical < 0.0) {
+            precise float inEndX = inputs[inBase + 6u];
+            precise float inEndY = inputs[inBase + 7u];
+            precise float inScale = inputs[inBase + 12u];
+            precise float firstPX = state[firstBase + 0u];
+            precise float firstPY = state[firstBase + 1u];
+            precise float jSx = state[jBase + 18u];
+            precise float jSy = state[jBase + 19u];
+            precise float jOffset = state[jBase + 16u];
+
+            precise float outArg0 = firstPX - inEndX;
+            outArg0 = outArg0 * inScale;
+            outArg0 = outArg0 * jSx;
+            outputs[outBase + 0u] = response(outArg0);
+
+            precise float outArg1 = firstPY - inEndY;
+            outArg1 = outArg1 * inScale;
+            outArg1 = outArg1 - jOffset;
+            outArg1 = outArg1 * jSy;
+            outputs[outBase + 1u] = response(outArg1);
+        } else {
+            uint verticalIndex = uint(jVertical);
+            uint lastBase = (firstIndex + bodyCount - 1u) * 20u;
+            uint verticalBase = (firstIndex + verticalIndex) * 20u;
+            precise float jBend = state[jBase + 12u];
+            precise float jPhase = state[jBase + 13u];
+            precise float jVolume = state[jBase + 15u];
+            precise float sinPhase = sin(jPhase);
+            precise float waveBend = sinPhase * jBend;
+            precise float wave = waveBend * jVolume;
+
+            precise float inEndX = inputs[inBase + 6u];
+            precise float inEndY = inputs[inBase + 7u];
+            precise float inScale = inputs[inBase + 12u];
+            precise float jOffset = state[jBase + 16u];
+            precise float firstSx = state[firstBase + 18u];
+            precise float lastSx = state[lastBase + 18u];
+
+            precise float outArg0 = state[firstBase + 0u] - inEndX;
+            outArg0 = outArg0 * firstSx;
+            outArg0 = outArg0 * inScale;
+            precise float outValue0 = response(outArg0) + wave;
+            outputs[outBase + 0u] = outValue0;
+
+            precise float outArg1 = state[lastBase + 0u] - inEndX;
+            outArg1 = outArg1 * lastSx;
+            outArg1 = outArg1 * inScale;
+            precise float outValue1 = response(outArg1) - wave;
+            outputs[outBase + 1u] = outValue1;
+
+            precise float rest = inEndY;
+            for (uint i = 0u; i <= verticalIndex; ++i) {
+                uint bBase = (firstIndex + i) * 20u;
+                precise float nextRest = rest + state[bBase + 10u];
+                rest = nextRest;
+            }
+            precise float verticalSy = state[verticalBase + 19u];
+            precise float outArg2 = state[verticalBase + 1u] - rest;
+            outArg2 = outArg2 + jOffset;
+            outArg2 = outArg2 * verticalSy;
+            outArg2 = outArg2 * inScale;
+            outputs[outBase + 2u] = response(outArg2);
+        }
+    }
+}

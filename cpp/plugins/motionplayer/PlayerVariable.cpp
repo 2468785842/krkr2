@@ -57,10 +57,26 @@ namespace {
         return (value - entry.rangeBegin) * entry.rangeScale;
     }
 
-    void bindParameterEntriesView(
+    void traceParameterChange(const char *kind, std::uint64_t playerId,
+                              const motion::detail::MotionParameterEntry &entry,
+                              double value, int mode) {
+        auto &trace = motion::detail::MotionEvaluationTrace::instance();
+        if(!trace.enabled())
+            return;
+        trace.rawEvent(kind,
+                       fmt::format("\"player\":{},\"id\":\"{}\",\"old\":[{:."
+                                   "17g},{}],\"new\":[{:.17g},{}]",
+                                   playerId,
+                                   motion::detail::traceEscape(entry.id),
+                                   entry.value, entry.mode, value, mode));
+    }
+
+    bool bindParameterEntriesView(
+        std::uint64_t playerId,
         std::vector<motion::detail::MotionParameterEntry> &entries,
         std::string_view full, std::string_view suffix, int mode,
         double rawValue) {
+        bool changed = false;
         for(auto &entry : entries) {
             if(entry.id.empty()) {
                 continue;
@@ -69,9 +85,15 @@ namespace {
             if(id != full && (suffix.empty() || id != suffix)) {
                 continue;
             }
-            entry.value = normalizeParameterValue(entry, rawValue);
+            const double value = normalizeParameterValue(entry, rawValue);
+            if(entry.value != value || entry.mode != mode) {
+                traceParameterChange("binding", playerId, entry, value, mode);
+                changed = true;
+            }
+            entry.value = value;
             entry.mode = mode;
         }
+        return changed;
     }
 
     std::optional<double>
@@ -293,6 +315,7 @@ namespace motion {
 
     void Player::bindParameterValue(const std::string &label, int mode,
                                     double value) {
+        krkr::frame_stats::Timer timer(&krkr::frame_stats::Counters::bind);
         krkr::frame_stats::MotionCallGuard recursionGuard(
             krkr::frame_stats::MotionCallKind::BindParameterValue, this);
         if(!_runtime || label.empty()) {
@@ -313,32 +336,40 @@ namespace motion {
         // stack: bind this Player's entries, then each motion/particle child
         // completely in node order.
         std::vector<Player *> pendingPlayers;
-        pendingPlayers.push_back(this);
-        while(!pendingPlayers.empty()) {
-            Player *player = pendingPlayers.back();
-            pendingPlayers.pop_back();
-            if(!player || !player->_runtime) {
-                continue;
+        Player *player = this;
+        for(;;) {
+            if(bindParameterEntriesView(player->_runtime->debugPlayerId,
+                                        player->_runtime->parameterEntries,
+                                        full, suffix, mode, value)) {
+                player->noteEvaluationInput(
+                    detail::EvaluationInputKind::Parameter);
             }
-            bindParameterEntriesView(player->_runtime->parameterEntries, full,
-                                     suffix, mode, value);
-            std::vector<Player *> children;
-            for(auto &node : player->_runtime->nodes) {
+            // Resolve dispatches in node order, then reverse just the new
+            // suffix for depth-first processing. No allocation for a leaf.
+            const auto siblings = pendingPlayers.size();
+            const auto &runtime = *player->_runtime;
+            for(int index : runtime.parameterChildNodeIndices) {
+                const auto &node = runtime.nodes[static_cast<size_t>(index)];
                 if(node.nodeType == 3) {
                     if(auto *child = node.getChildPlayer()) {
-                        children.push_back(child);
+                        pendingPlayers.push_back(child);
                     }
                 } else if(node.nodeType == 4) {
                     for(int i = 0; i < node.getParticleCount(); ++i) {
                         if(auto *child = node.getParticleChild(i)) {
-                            children.push_back(child);
+                            pendingPlayers.push_back(child);
                         }
                     }
                 }
             }
-            for(auto it = children.rbegin(); it != children.rend(); ++it) {
-                pendingPlayers.push_back(*it);
-            }
+            std::reverse(pendingPlayers.begin() + siblings,
+                         pendingPlayers.end());
+            do {
+                if(pendingPlayers.empty())
+                    return;
+                player = pendingPlayers.back();
+                pendingPlayers.pop_back();
+            } while(!player->_runtime);
         }
     }
 
@@ -346,12 +377,19 @@ namespace motion {
         if(!_runtime) {
             return;
         }
+        bool changed = false;
         for(auto &entry : _runtime->parameterEntries) {
             if(entry.id.empty()) {
                 continue;
             }
             const double raw = initialParameterRawValue(entry.id);
-            entry.value = normalizeParameterValue(entry, raw);
+            const double value = normalizeParameterValue(entry, raw);
+            if(entry.value != value || entry.mode != 1) {
+                traceParameterChange("sync", _runtime->debugPlayerId, entry,
+                                     value, 1);
+                changed = true;
+            }
+            entry.value = value;
             entry.mode = 1;
         }
         for(auto &node : _runtime->nodes) {
@@ -365,6 +403,9 @@ namespace motion {
                         node.parameterizeIndex)];
             }
         }
+        if(changed) {
+            noteEvaluationInput(detail::EvaluationInputKind::Parameter);
+        }
     }
 
     void Player::writeEvalResultValue(const std::string &label, double value) {
@@ -376,10 +417,23 @@ namespace motion {
         if(label.empty()) {
             return;
         }
-        ensureEvalResultSlot(label) = value;
+        auto &slot = ensureEvalResultSlot(label);
+        bool changed = slot != value;
+        slot = value;
+        const auto varIt = _variableValues.find(label);
+        if(varIt == _variableValues.end() || varIt->second != value) {
+            changed = true;
+        }
+        const auto evalIt = _evalResultValues.find(label);
+        if(evalIt == _evalResultValues.end() || evalIt->second != value) {
+            changed = true;
+        }
         _variableValues[label] = value;
         _evalResultValues[label] = value;
         bindParameterValue(label, mode, value);
+        if(changed) {
+            noteEvaluationInput(detail::EvaluationInputKind::Parameter);
+        }
     }
 
     void Player::writeEvalOutputValue(const std::string &label, double value) {
@@ -392,9 +446,18 @@ namespace motion {
         // baseVariables every frame). Writing the derived value into
         // _variableValues made the timeline contribution feed itself on the
         // next frame and drift the driven parameter (t18).
-        ensureEvalResultSlot(label) = value;
+        auto &slot = ensureEvalResultSlot(label);
+        bool changed = slot != value;
+        slot = value;
+        const auto evalIt = _evalResultValues.find(label);
+        if(evalIt == _evalResultValues.end() || evalIt->second != value) {
+            changed = true;
+        }
         _evalResultValues[label] = value;
         bindParameterValue(label, 0, value);
+        if(changed) {
+            noteEvaluationInput(detail::EvaluationInputKind::Parameter);
+        }
     }
 
     void Player::setVariableResolvedWeight(const std::string &key, double value,

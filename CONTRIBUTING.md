@@ -70,6 +70,7 @@ the tree without `#ifdef`s.
 
 ```sh
 # profile build: RelWithDebInfo, executable + PDB in out/windows/tracy/bin/krkr2
+# (macOS has the matching "macos-tracy" preset)
 cmake --preset "windows-tracy"
 cmake --build --preset "windows-tracy"
 
@@ -89,17 +90,19 @@ not forward compatible. Install them with `vcpkg install "tracy[cli-tools]:x64-w
 **outside** this repository (the manifest here switches vcpkg to manifest mode), or open the trace file in
 `tracy-profiler` instead of exporting CSV.
 
-Only the Windows preset is registered today; on Linux or macOS pass the same cache variables to the existing
-preset (`-DKRKR2_ENABLE_TRACY=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo`). The vcpkg feature and the zone macros are
-platform independent, but profiling there has not been verified yet.
+Windows and macOS presets are registered today; on Linux pass the same cache variables to the existing preset
+(`-DKRKR2_ENABLE_TRACY=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo`). The vcpkg feature and the zone macros are
+platform independent, but profiling on Linux has not been verified yet. CI does not build Tracy.
 
-Reading the numbers: `engine.frame` covers exactly one frame, so compare every other zone against it and then
-divide by its count to get the cost per call. A zone with a high share and a high count — for example the
-software rasteriser at tens of blits per draw — is where the pixels are burned, not where the logic is.
+Reading the numbers: `engine.frame` covers one engine update, so compare every other zone against it and then
+divide by its count to get the cost per call. `FrameMark` is emitted before `Present()`, and every zone is CPU
+wall time on the calling thread — not GPU hardware time. A zone with a high share and a high count (for example
+a GPU operator's encode/submit path or motion evaluation) points at the cost to investigate, not necessarily at
+pixels being burned on the GPU.
 
 Rules:
 
-- profile a `RelWithDebInfo` build with the software renderer and a fixed seed; Debug builds distort the ratios
+- profile a `RelWithDebInfo` build with a fixed seed; Debug builds distort the ratios
 - keep the PDB next to the executable, otherwise sampled call stacks are just addresses (the profile preset
   already writes both to `bin/krkr2`)
 - traces, CSVs and PDBs stay in the git-ignored `out/` and are never committed

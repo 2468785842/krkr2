@@ -1,8 +1,10 @@
 // PlayerFrameProgress.cpp — frameProgress timeline/control stepping
 // Split from PlayerRender.cpp for maintainability.
 //
+#include "Krkr2Profile.h"
 #include "FrameDiagnostics.h"
 #include "MotionChildStateDump.h"
+#include "MotionCompute.h"
 #include "MotionStateDump.h"
 #include "PlayerInternal.h"
 #include "ncbind.hpp"
@@ -11,8 +13,18 @@ using namespace motion::internal;
 
 namespace {
 
+    bool extendedMotionDump() {
+        static const bool enabled = [] {
+            const char *value = std::getenv("KRKR2_MOTION_VERIFY");
+            return value && std::string(value) == "1";
+        }();
+        return enabled;
+    }
+
     template <typename AnimatorState>
-    bool stepQueuedAnimator(AnimatorState &state, double dt, double &outValue) {
+    bool stepQueuedAnimator(
+        AnimatorState &state, double dt, double &outValue,
+        std::vector<motion::detail::QueuedSample> *batch = nullptr) {
         double remaining = std::max(dt, 0.0);
 
         while(remaining > 0.0) {
@@ -44,12 +56,15 @@ namespace {
                 state.progress = 1.0f;
             }
 
-            const double ratio = std::pow(
-                std::clamp(static_cast<double>(state.progress), 0.0, 1.0),
-                static_cast<double>(state.weight));
-            state.currentValue = static_cast<float>(
-                state.startValue +
-                (state.targetValue - state.startValue) * ratio);
+            if(state.progress < 1.0f && batch && consume == remaining) {
+                batch->push_back({ state.startValue, state.targetValue,
+                                   state.progress, state.weight,
+                                   &state.currentValue });
+            } else if(state.progress < 1.0f) {
+                state.currentValue = motion::detail::sampleQueuedValue(
+                    state.startValue, state.targetValue, state.progress,
+                    state.weight);
+            }
             remaining -= consume;
 
             if(state.progress >= 1.0f) {
@@ -142,6 +157,7 @@ namespace motion {
         if(!_runtime || label.empty()) {
             return;
         }
+        noteEvaluationInput(detail::EvaluationInputKind::Timeline);
 
         auto timelineIt = _runtime->timelines.find(label);
         if(timelineIt == _runtime->timelines.end()) {
@@ -193,12 +209,19 @@ namespace motion {
     }
 
     void Player::stepEmoteVariableAnimators(double frames) {
+        // Pointers into animator storage remain valid until the ordered
+        // writeback.
+        std::vector<detail::QueuedSample> batch;
+        for(auto &entry : _variableAnimators) {
+            double unused = 0;
+            stepQueuedAnimator(entry.second, frames, unused, &batch);
+        }
+        detail::sampleQueuedBatch(batch.data(), batch.size());
         for(auto it = _variableAnimators.begin();
             it != _variableAnimators.end();) {
             auto &state = it->second;
-            double value = state.currentValue;
-            const bool active = stepQueuedAnimator(state, frames, value);
-            writeEvalResultValue(it->first, value);
+            const bool active = state.active || !state.queue.empty();
+            writeEvalResultValue(it->first, state.currentValue);
             _emoteDirty = true;
             if(active) {
                 ++it;
@@ -216,23 +239,20 @@ namespace motion {
             }
 
             auto &state = timelineIt->second;
-            for(size_t trackIndex = 0;
-                trackIndex < state.controlTrackAnimators.size(); ++trackIndex) {
-                double steppedValue =
-                    trackIndex < state.controlTrackValues.size()
-                    ? static_cast<double>(state.controlTrackValues[trackIndex])
-                    : 0.0;
-                const bool stillAnimating = stepQueuedAnimator(
-                    state.controlTrackAnimators[trackIndex], dt, steppedValue);
-                if(trackIndex >= state.controlTrackValues.size()) {
-                    state.controlTrackValues.resize(trackIndex + 1, 0.0f);
-                }
-                state.controlTrackValues[trackIndex] =
-                    static_cast<float>(steppedValue);
-                if(stillAnimating) {
+            std::vector<detail::QueuedSample> batch;
+            for(auto &animator : state.controlTrackAnimators) {
+                double unused = 0;
+                if(stepQueuedAnimator(animator, dt, unused, &batch))
                     _emoteDirty = true;
-                }
             }
+            detail::sampleQueuedBatch(batch.data(), batch.size());
+            if(state.controlTrackValues.size() <
+               state.controlTrackAnimators.size())
+                state.controlTrackValues.resize(
+                    state.controlTrackAnimators.size());
+            for(size_t i = 0; i < state.controlTrackAnimators.size(); ++i)
+                state.controlTrackValues[i] =
+                    state.controlTrackAnimators[i].currentValue;
         }
     }
 
@@ -541,6 +561,7 @@ namespace motion {
         if(dt <= 0.0) {
             return;
         }
+        bool timelineTouched = false;
 
         const auto *activeMotion = _runtime->activeMotion.get();
         size_t writeIndex = 0;
@@ -561,6 +582,7 @@ namespace motion {
             if(!state.playing) {
                 continue;
             }
+            timelineTouched = true;
 
             state.wasPlaying = true;
             bool keepPlaying = true;
@@ -635,23 +657,22 @@ namespace motion {
                             binding->tracks.size());
                     }
 
-                    for(size_t trackIndex = 0;
-                        trackIndex < binding->tracks.size(); ++trackIndex) {
-                        const auto &track = binding->tracks[trackIndex];
-                        if(track.instantVariable || track.frames.empty()) {
+                    std::vector<detail::QueuedSample> batch;
+                    for(size_t i = 0; i < binding->tracks.size(); ++i) {
+                        const auto &track = binding->tracks[i];
+                        if(track.instantVariable || track.frames.empty())
                             continue;
-                        }
-
-                        double steppedValue = static_cast<double>(
-                            state.controlTrackValues[trackIndex]);
-                        const bool trackAnimating = stepQueuedAnimator(
-                            state.controlTrackAnimators[trackIndex], routeDt,
-                            steppedValue);
-                        state.controlTrackValues[trackIndex] =
-                            static_cast<float>(steppedValue);
-                        if(trackAnimating) {
+                        double unused = 0;
+                        if(stepQueuedAnimator(state.controlTrackAnimators[i],
+                                              routeDt, unused, &batch))
                             _emoteDirty = true;
-                        }
+                    }
+                    detail::sampleQueuedBatch(batch.data(), batch.size());
+                    for(size_t i = 0; i < binding->tracks.size(); ++i) {
+                        const auto &track = binding->tracks[i];
+                        if(!track.instantVariable && !track.frames.empty())
+                            state.controlTrackValues[i] =
+                                state.controlTrackAnimators[i].currentValue;
                     }
                 };
 
@@ -750,6 +771,9 @@ namespace motion {
             }
         }
         _runtime->playingTimelineLabels.resize(writeIndex);
+        if(timelineTouched) {
+            noteEvaluationInput(detail::EvaluationInputKind::Timeline);
+        }
     }
 
     void Player::resetTimelineControlState(
@@ -997,13 +1021,15 @@ namespace motion {
         }
         auto &root = _runtime->nodes[0];
         const double tick = _frameTickCount;
+        const auto values = detail::sampleTransforms(
+            { &_coordTweenX, &_coordTweenY, &_scaleTweenX, &_scaleTweenY,
+              &_rotTween },
+            tick);
         bool changed = false;
 
         if(_coordTweenX.armed || _coordTweenY.armed) {
-            const double x =
-                _coordTweenX.armed ? _coordTweenX.value(tick) : root.delta.posX;
-            const double y =
-                _coordTweenY.armed ? _coordTweenY.value(tick) : root.delta.posY;
+            const double x = _coordTweenX.armed ? values[0] : root.delta.posX;
+            const double y = _coordTweenY.armed ? values[1] : root.delta.posY;
             if(root.delta.posX != x || root.delta.posY != y) {
                 root.delta.posX = x;
                 root.delta.posY = y;
@@ -1015,10 +1041,10 @@ namespace motion {
         }
 
         if(_scaleTweenX.armed || _scaleTweenY.armed) {
-            const double sx = _scaleTweenX.armed ? _scaleTweenX.value(tick)
-                                                 : root.delta.scaleX;
-            const double sy = _scaleTweenY.armed ? _scaleTweenY.value(tick)
-                                                 : root.delta.scaleY;
+            const double sx =
+                _scaleTweenX.armed ? values[2] : root.delta.scaleX;
+            const double sy =
+                _scaleTweenY.armed ? values[3] : root.delta.scaleY;
             if(root.delta.scaleX != sx || root.delta.scaleY != sy) {
                 root.delta.scaleX = sx;
                 root.delta.scaleY = sy;
@@ -1031,7 +1057,7 @@ namespace motion {
             // boundary); `_rotateAngle` mirrors it in radians for physics and
             // getAngleRad() (emoteplayerclass.cpp:842-868 keeps currAngle in
             // degrees and feeds radians to physics).
-            const double angleDegrees = _rotTween.value(tick);
+            const double angleDegrees = values[4];
             _rotateAngle = angleDegrees * 3.14159265358979323846 / 180.0;
             _emoteRotState.value = _rotateAngle;
             if(root.delta.angle != angleDegrees) {
@@ -1043,6 +1069,10 @@ namespace motion {
         if(changed) {
             root.delta.dirty = true;
             _emoteDirty = true;
+            noteEvaluationInput(detail::EvaluationInputKind::Transform);
+            if(_rotTween.armed) {
+                noteEvaluationInput(detail::EvaluationInputKind::Physics);
+            }
         }
     }
 
@@ -1219,15 +1249,20 @@ namespace motion {
             }
         }
 
-        _physics.update(frames, [this](const std::string &label, double value) {
-            if(label.empty()) {
-                return;
-            }
-            // krkrsdl3 updatePhysics 只写 controlVariables；摆动输出不能
-            // 写回 base，否则下一帧 timeline 混合/脚本 getVariable 会累积漂移。
-            writeEvalOutputValue(label, value);
-            _emoteDirty = true;
-        });
+        _physics.update(
+            frames,
+            [this](const std::string &label, double value) {
+                if(label.empty()) {
+                    return;
+                }
+                // krkrsdl3 updatePhysics 只写 controlVariables；摆动输出不能
+                // 写回 base，否则下一帧 timeline 混合/脚本 getVariable
+                // 会累积漂移。
+                writeEvalOutputValue(label, value);
+                _emoteDirty = true;
+            },
+            true);
+        noteEvaluationInput(detail::EvaluationInputKind::Physics);
     }
 
     void Player::skip() {
@@ -1273,6 +1308,8 @@ namespace motion {
             }
             advanceEmoteFrame(0.0, nullptr);
         }
+        noteEvaluationInput(detail::EvaluationInputKind::Timeline);
+        noteEvaluationInput(detail::EvaluationInputKind::Transform);
         _emoteDirty = true;
     }
 
@@ -1389,6 +1426,18 @@ namespace motion {
             return;
         }
         for(const auto &ev : _runtime->pendingEvents) {
+            // Record the attempted callback before script reentry or cleanup.
+            if(extendedMotionDump() && (ev.type == 0 || ev.type == 1)) {
+                auto &dump = detail::MotionChildStateDump::instance();
+                if(dump.enabledAt(krkr::frame_stats::engineFrame)) {
+                    dump.line(fmt::format(
+                        "\"frame\":{},\"player\":{},\"dispatch\":{},"
+                        "\"p1\":\"{}\",\"p2\":\"{}\"",
+                        krkr::frame_stats::engineFrame, _runtime->debugPlayerId,
+                        ev.type, detail::traceEscape(ev.param1),
+                        detail::traceEscape(ev.param2)));
+                }
+            }
             try {
                 if(ev.type == 0) {
                     tTJSVariant p1(detail::widen(ev.param1));
@@ -1406,102 +1455,848 @@ namespace motion {
         _runtime->pendingEvents.clear();
     }
 
-    void Player::ensureMotionEvaluationPlan() {
+    void Player::invalidateEvaluationResult() {
         if(!_runtime) {
             return;
         }
+        ++_runtime->resultEpoch;
+        _runtime->resultFingerprintValid = false;
+        if(_runtime->evaluationResultKind !=
+           detail::EvaluationResultKind::Invalid) {
+            _runtime->evaluationResultKind =
+                detail::EvaluationResultKind::Invalid;
+            if(auto *stats = krkr::frame_stats::current) {
+                ++stats->resultInvalid;
+            }
+        }
+    }
+
+    void Player::noteEvaluationInput(detail::EvaluationInputKind kind) {
+        if(!_runtime || _runtime->evaluationInProgress) {
+            // Evaluation-time writes are derived outputs of the current pass;
+            // a reentrant script callback is handled by the snapshot/fingerprint
+            // boundary below.
+            return;
+        }
+        ++detail::evaluationInputVersion(_runtime->inputVersions, kind);
+        if(_runtime->evaluationResultKind !=
+           detail::EvaluationResultKind::Invalid) {
+            auto &trace = detail::MotionEvaluationTrace::instance();
+            if(trace.enabled()) {
+                trace.rawEvent("invalidate",
+                               fmt::format("\"player\":{},\"previous\":{},"
+                                           "\"input\":{},\"phase\":\"{}\"",
+                                           _runtime->debugPlayerId,
+                                           static_cast<unsigned>(
+                                               _runtime->evaluationResultKind),
+                                           static_cast<unsigned>(kind),
+                                           detail::currentMotionPhase()));
+            }
+        }
+        invalidateEvaluationResult();
+    }
+
+    bool Player::isEvaluationLeafCandidate() const {
+        if(!_runtime) {
+            return false;
+        }
+        for(const auto &node : _runtime->nodes) {
+            if(node.nodeType == 3 || node.nodeType == 4) {
+                return false;
+            }
+            if((node.groundCorrection || node.forceVisible) &&
+               node.tjsLayerObject != nullptr) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    std::uint64_t
+    Player::computeEvaluationStateFingerprint(bool diagnosticLocalOnly) const {
+        constexpr std::uint64_t kSeed = 1469598103934665603ull;
+        constexpr std::uint64_t kPrime = 1099511628211ull;
+        std::uint64_t hash = kSeed;
+        const auto mix = [&](std::uint64_t value) {
+            hash ^= value;
+            hash *= kPrime;
+        };
+        const auto mixDouble = [&](double value) {
+            std::uint64_t bits = 0;
+            std::memcpy(&bits, &value, sizeof(bits));
+            mix(bits);
+        };
+        const auto mixFloat = [&](float value) {
+            std::uint32_t bits = 0;
+            std::memcpy(&bits, &value, sizeof(bits));
+            mix(bits);
+        };
+        const auto mixString = [&](const std::string &value) {
+            mix(value.size());
+            for(const unsigned char ch : value) {
+                mix(ch);
+            }
+        };
+        const auto mixFloatVector = [&](
+                                        const std::vector<float> &values) {
+            mix(values.size());
+            for(const float value : values) {
+                mixFloat(value);
+            }
+        };
+        if(!_runtime) {
+            return hash;
+        }
+        const auto mixVariables = [&](const Player &player) {
+                if(!player._runtime) {
+                    return;
+                }
+                std::vector<std::string> keys;
+                keys.reserve(player._variableValues.size());
+                for(const auto &[key, value] : player._variableValues) {
+                    (void)value;
+                    keys.push_back(key);
+                }
+                std::sort(keys.begin(), keys.end());
+                mix(keys.size());
+                for(const auto &key : keys) {
+                    mixString(key);
+                    const auto it = player._variableValues.find(key);
+                    mixDouble(it != player._variableValues.end()
+                                  ? it->second
+                                  : 0.0);
+                }
+                std::vector<std::string> evalKeys;
+                evalKeys.reserve(player._evalResultValues.size());
+                for(const auto &[key, value] : player._evalResultValues) {
+                    (void)value;
+                    evalKeys.push_back(key);
+                }
+                std::sort(evalKeys.begin(), evalKeys.end());
+                mix(evalKeys.size());
+                for(const auto &key : evalKeys) {
+                    mixString(key);
+                    const auto it = player._evalResultValues.find(key);
+                    mixDouble(it != player._evalResultValues.end()
+                                  ? it->second
+                                  : 0.0);
+                }
+                for(const auto &entry : player._runtime->parameterEntries) {
+                    mixString(entry.id);
+                    mixDouble(entry.value);
+                    mix(static_cast<std::uint64_t>(entry.mode));
+                }
+            };
+        // Ancestor variables feed initialParameterRawValue() during prelude;
+        // include them so an unbound ancestor edit cannot be skipped.
+        for(const Player *ancestor = diagnosticLocalOnly ? nullptr
+                                                         : _parentPlayer;
+            ancestor != nullptr; ancestor = ancestor->_parentPlayer) {
+            mixVariables(*ancestor);
+        }
+        mixVariables(*this);
+        for(const auto &entry : _evalResultList) {
+            mixString(entry.label);
+            mixDouble(entry.value);
+        }
+        mix(static_cast<std::uint64_t>(_runtime->isEmoteMode));
+        mix(static_cast<std::uint64_t>(_runtime->visible));
+        mix(static_cast<std::uint64_t>(_runtime->flip));
+        mixDouble(_runtime->opacity);
+        mixDouble(_runtime->zoom);
+        mixDouble(_runtime->slant);
+        mix(static_cast<std::uint64_t>(_runtime->width));
+        mix(static_cast<std::uint64_t>(_runtime->height));
+        mix(static_cast<std::uint64_t>(_runtime->pendingEvents.size()));
+        mix(static_cast<std::uint64_t>(_runtime->activeMotion.get() != nullptr));
+        if(_runtime->activeMotion) {
+            mixString(_runtime->activeMotion->path);
+        }
+        mixDouble(_frameLastTime);
+        mixDouble(_frameTickCount);
+        mixDouble(_frameLoopTime);
+        mixDouble(_loopTime);
+        mixDouble(_clampedEvalTime);
+        mixDouble(_clipClock);
+        mix(static_cast<std::uint64_t>(_clipPlaying));
+        mix(static_cast<std::uint64_t>(_speed));
+        mix(static_cast<std::uint64_t>(_stopped));
+        mix(static_cast<std::uint64_t>(_queuing));
+        mix(static_cast<std::uint64_t>(_allplaying));
+        mix(static_cast<std::uint64_t>(_noUpdateYet));
+        mix(static_cast<std::uint64_t>(_syncWaiting));
+        mix(static_cast<std::uint64_t>(_syncActive));
+        mixDouble(_zFactor);
+        mix(static_cast<std::uint64_t>(_independentLayerInherit));
+        mix(static_cast<std::uint64_t>(_physicsDisabled));
+        mix(static_cast<std::uint64_t>(_rootFlipX));
+        mixDouble(_rootOffsetX);
+        mixDouble(_rootOffsetY);
+        mixDouble(_rootOffsetZ);
+        mixDouble(_pendingRootX);
+        mixDouble(_pendingRootY);
+        mix(static_cast<std::uint64_t>(_hasPendingRootPos));
+        mixDouble(_cameraVelocityX);
+        mixDouble(_cameraVelocityY);
+        mixDouble(_cameraVelocityZ);
+        mixDouble(_cameraDamping);
+        mixDouble(_cameraOffsetX);
+        mixDouble(_cameraOffsetY);
+        mix(static_cast<std::uint64_t>(_hasCamera));
+        mix(static_cast<std::uint64_t>(_cameraActive));
+        mix(static_cast<std::uint64_t>(_stereovisionActive));
+        mixDouble(_cameraAngle);
+        mixDouble(_cameraPosX);
+        mixDouble(_cameraPosY);
+        mixDouble(_cameraPosZ);
+        mixDouble(_cameraTargetX);
+        mixDouble(_cameraTargetY);
+        mixDouble(_cameraTargetZ);
+        mixDouble(_rotateAngle);
+        mixDouble(_bustScale);
+        mixDouble(_hairScale);
+        mixDouble(_partsScale);
+
+        for(const auto &[label, state] : _variableAnimators) {
+            mixString(label);
+            mix(static_cast<std::uint64_t>(state.active));
+            mixDouble(state.currentValue);
+            mixDouble(state.targetValue);
+            mixDouble(state.progress);
+            mix(state.queue.size());
+        }
+        const auto mixControllerBucket =
+            [&](const auto &bucket) {
+                mix(bucket.size());
+                for(const auto &[label, state] : bucket) {
+                    mixString(label);
+                    mix(static_cast<std::uint64_t>(state.active));
+                    mixDouble(state.currentValue);
+                    mixDouble(state.targetValue);
+                    mixDouble(state.progress);
+                    mix(state.queue.size());
+                }
+            };
+        mixControllerBucket(_type4ControllerAnimators);
+        mixControllerBucket(_type5ControllerAnimators);
+        mixControllerBucket(_type6ControllerAnimators);
+        mixControllerBucket(_type7ControllerAnimators);
+        mixControllerBucket(_type8ControllerAnimators);
+
+        std::vector<std::string> timelineLabels;
+        timelineLabels.reserve(_runtime->timelines.size());
+        for(const auto &[label, state] : _runtime->timelines) {
+            (void)state;
+            timelineLabels.push_back(label);
+        }
+        std::sort(timelineLabels.begin(), timelineLabels.end());
+        mix(timelineLabels.size());
+        for(const auto &label : timelineLabels) {
+            const auto &state = _runtime->timelines.at(label);
+            mixString(label);
+            mixDouble(state.currentTime);
+            mix(static_cast<std::uint64_t>(state.playing));
+            mix(static_cast<std::uint64_t>(state.wasPlaying));
+            mix(static_cast<std::uint64_t>(state.flags));
+            mixDouble(state.blendRatio);
+            mix(static_cast<std::uint64_t>(state.controlInitialized));
+            mixDouble(state.controlLastAppliedTime);
+            mix(state.controlFrameCursor.size());
+            for(const int cursor : state.controlFrameCursor) {
+                mix(cursor);
+            }
+            mix(state.controlTrackValues.size());
+            for(const float value : state.controlTrackValues) {
+                mixFloat(value);
+            }
+            const auto mixAnimator = [&](const auto &animator) {
+                mix(static_cast<std::uint64_t>(animator.active));
+                mix(static_cast<std::uint64_t>(animator.queue.size()));
+                mixFloat(animator.currentValue);
+                mixFloat(animator.startValue);
+                mixFloat(animator.targetValue);
+                mixFloat(animator.progress);
+                mixFloat(animator.duration);
+                mixFloat(animator.weight);
+            };
+            mix(state.controlTrackAnimators.size());
+            for(const auto &animator : state.controlTrackAnimators) {
+                mixAnimator(animator);
+            }
+            mixAnimator(state.blendAnimator);
+            mix(static_cast<std::uint64_t>(state.blendAutoStop));
+            mix(static_cast<std::uint64_t>(state.controlBlend.armed));
+            mixDouble(state.controlBlend.from);
+            mixDouble(state.controlBlend.to);
+            mixDouble(state.controlBlend.start);
+            mixDouble(state.controlBlend.duration);
+            mixDouble(state.controlBlend.easing);
+        }
+        mix(_runtime->playingTimelineLabels.size());
+        for(const auto &label : _runtime->playingTimelineLabels) {
+            mixString(label);
+        }
+
+        for(const auto &node : _runtime->nodes) {
+            mix(static_cast<std::uint64_t>(node.index));
+            mix(static_cast<std::uint64_t>(node.parentIndex));
+            mix(static_cast<std::uint64_t>(node.nodeType));
+            mixString(node.layerName);
+            mix(static_cast<std::uint64_t>(node.coordinateMode));
+            mix(static_cast<std::uint64_t>(node.inheritFlags));
+            mix(static_cast<std::uint64_t>(node.hasSource));
+            mix(static_cast<std::uint64_t>(node.stencilType));
+            mix(static_cast<std::uint64_t>(node.meshType));
+            mix(static_cast<std::uint64_t>(node.meshFlags));
+            mix(static_cast<std::uint64_t>(node.meshDivision));
+            mix(static_cast<std::uint64_t>(node.shapeType));
+            mix(static_cast<std::uint64_t>(node.anchorType));
+            mix(static_cast<std::uint64_t>(node.parameterizeIndex));
+            mix(static_cast<std::uint64_t>(node.flags));
+            mix(static_cast<std::uint64_t>(node.currentFrameType));
+            mix(static_cast<std::uint64_t>(node.priorDraw));
+            mix(static_cast<std::uint64_t>(node.activeSlotIndex));
+            mix(static_cast<std::uint64_t>(node.surfaceGeometryValid));
+            mixDouble(node.surfaceAnchorX);
+            mixDouble(node.surfaceAnchorY);
+            mixDouble(node.clipW);
+            mixDouble(node.clipH);
+            mixDouble(node.originX);
+            mixDouble(node.originY);
+            if(node.parameterEntry) {
+                mixDouble(node.parameterEntry->value);
+                mix(static_cast<std::uint64_t>(node.parameterEntry->mode));
+            } else {
+                mix(0);
+            }
+            const auto mixDelta = [&](const auto &delta) {
+                mix(static_cast<std::uint64_t>(delta.activeOverride));
+                mix(static_cast<std::uint64_t>(delta.visibleOverride));
+                mix(static_cast<std::uint64_t>(delta.flipX));
+                mix(static_cast<std::uint64_t>(delta.flipY));
+                mixDouble(delta.posX);
+                mixDouble(delta.posY);
+                mixDouble(delta.posZ);
+                mixDouble(delta.angle);
+                mixDouble(delta.scaleX);
+                mixDouble(delta.scaleY);
+                mixDouble(delta.slantX);
+                mixDouble(delta.slantY);
+                mix(static_cast<std::uint64_t>(delta.opacity));
+            };
+            const auto mixAccumulated = [&](const auto &accum) {
+                mix(static_cast<std::uint64_t>(accum.active));
+                mix(static_cast<std::uint64_t>(accum.visible));
+                mix(static_cast<std::uint64_t>(accum.flipX));
+                mix(static_cast<std::uint64_t>(accum.flipY));
+                mixDouble(accum.posX);
+                mixDouble(accum.posY);
+                mixDouble(accum.posZ);
+                mixDouble(accum.angle);
+                mixDouble(accum.scaleX);
+                mixDouble(accum.scaleY);
+                mixDouble(accum.slantX);
+                mixDouble(accum.slantY);
+                mix(static_cast<std::uint64_t>(accum.opacity));
+                mix(static_cast<std::uint64_t>(accum.blendMode));
+                mixDouble(accum.m11);
+                mixDouble(accum.m12);
+                mixDouble(accum.m21);
+                mixDouble(accum.m22);
+            };
+            mixDelta(node.delta);
+            mixAccumulated(node.accumulated);
+            const auto mixSlot = [&](const auto &slot) {
+                mix(static_cast<std::uint64_t>(slot.done));
+                mixString(slot.src);
+                mix(slot.srcList.size());
+                for(const auto &src : slot.srcList) {
+                    mixString(src);
+                }
+                mixDouble(slot.x);
+                mixDouble(slot.y);
+                mixDouble(slot.z);
+                mixDouble(slot.ox);
+                mixDouble(slot.oy);
+                mixDouble(slot.width);
+                mixDouble(slot.height);
+                mixDouble(slot.opacity);
+                mixDouble(slot.angle);
+                mixDouble(slot.scaleX);
+                mixDouble(slot.scaleY);
+                mixDouble(slot.slantX);
+                mixDouble(slot.slantY);
+                mix(static_cast<std::uint64_t>(slot.flipX));
+                mix(static_cast<std::uint64_t>(slot.flipY));
+                mix(static_cast<std::uint64_t>(slot.blendMode));
+                mix(static_cast<std::uint64_t>(slot.frameIndex));
+                mix(static_cast<std::uint64_t>(slot.frameType));
+                mixDouble(slot.clipStartTime);
+                mix(static_cast<std::uint64_t>(slot.motionDt));
+                mix(static_cast<std::uint64_t>(slot.motionFlags));
+                mixDouble(slot.motionDofst);
+                mix(static_cast<std::uint64_t>(slot.motionDocmpl));
+                mixDouble(slot.motionTimeOffset);
+                mixString(slot.motionDtgt);
+                mix(static_cast<std::uint64_t>(slot.hasSync));
+                mix(static_cast<std::uint64_t>(slot.crossfading));
+            };
+            mixSlot(node.slots[0]);
+            mixSlot(node.slots[1]);
+            const auto &ic = node.interpolatedCache;
+            mixString(ic.src);
+            mixDouble(ic.width);
+            mixDouble(ic.height);
+            mixDouble(ic.opacity);
+            mixDouble(ic.x);
+            mixDouble(ic.y);
+            mixDouble(ic.z);
+            mixDouble(ic.ox);
+            mixDouble(ic.oy);
+            mixDouble(ic.angle);
+            mixDouble(ic.scaleX);
+            mixDouble(ic.scaleY);
+            mixDouble(ic.slantX);
+            mixDouble(ic.slantY);
+            mix(static_cast<std::uint64_t>(ic.flipX));
+            mix(static_cast<std::uint64_t>(ic.flipY));
+            mix(static_cast<std::uint64_t>(ic.blendMode));
+            for(const auto &color : ic.packedColors) {
+                mix(static_cast<std::uint64_t>(color));
+            }
+            mixFloatVector(node.meshBpControlPoints);
+            mixFloatVector(node.meshControlPoints);
+            for(const float vertex : node.vertices) {
+                mixFloat(vertex);
+            }
+        }
+        return hash;
+    }
+
+    bool Player::canSkipFinalLayerEvaluation() const {
+        auto *stats = krkr::frame_stats::current;
+        const auto miss = [stats](unsigned krkr::frame_stats::Counters::*field) {
+            if(stats) {
+                ++(stats->*field);
+            }
+            return false;
+        };
+        if(!_runtime ||
+           _runtime->evaluationResultKind !=
+               detail::EvaluationResultKind::Final) {
+            auto &trace = detail::MotionEvaluationTrace::instance();
+            if(_runtime && trace.enabled()) {
+                const bool leaf = isEvaluationLeafCandidate();
+                const bool matches = leaf && _runtime->resultSerial != 0 &&
+                    computeEvaluationStateFingerprint() ==
+                        _runtime->resultStateFingerprint;
+                trace.rawEvent(
+                    "no_final",
+                    fmt::format(
+                        "\"player\":{},\"previous\":{},\"phase\":\"{}\","
+                        "\"leaf\":{},\"matches_last_fingerprint\":{},"
+                        "\"serial\":{},\"local\":\"{:016x}\"",
+                        _runtime->debugPlayerId,
+                        static_cast<unsigned>(_runtime->evaluationResultKind),
+                        detail::currentMotionPhase(), leaf, matches,
+                        _runtime->resultSerial,
+                        leaf ? computeEvaluationStateFingerprint(true) : 0));
+            }
+            return miss(&krkr::frame_stats::Counters::skipMissNoFinal);
+        }
+        if(_runtime->inputVersions != _runtime->resultVersions ||
+           _runtime->resultEpoch != _runtime->lastResultEpoch) {
+            return miss(&krkr::frame_stats::Counters::skipMissVersions);
+        }
+        if(!isEvaluationLeafCandidate()) {
+            return miss(&krkr::frame_stats::Counters::skipMissStructure);
+        }
+        if(!_runtime->resultFingerprintValid ||
+           computeEvaluationStateFingerprint() !=
+               _runtime->resultStateFingerprint) {
+            return miss(&krkr::frame_stats::Counters::skipMissFingerprint);
+        }
+        if(_queuing || _noUpdateYet || _stopped || !_speed ||
+           !_runtime->pendingEvents.empty()) {
+            return miss(&krkr::frame_stats::Counters::skipMissFlags);
+        }
+        if(_runtime->anchorClosureActive || _clipPlaying ||
+           hasActiveTransformTweens() || !_physics.empty() ||
+           !_variableAnimators.empty() || _cameraVelocityX != 0.0 ||
+           _cameraVelocityY != 0.0 || _cameraVelocityZ != 0.0 ||
+           _cameraDamping != 1.0) {
+            return miss(&krkr::frame_stats::Counters::skipMissDynamics);
+        }
+        const auto bucketHasMotion = [](const auto &bucket) {
+            for(const auto &[label, state] : bucket) {
+                (void)label;
+                if(state.active || !state.queue.empty()) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        if(bucketHasMotion(_type4ControllerAnimators) ||
+           bucketHasMotion(_type5ControllerAnimators) ||
+           bucketHasMotion(_type6ControllerAnimators) ||
+           bucketHasMotion(_type7ControllerAnimators) ||
+           bucketHasMotion(_type8ControllerAnimators)) {
+            return miss(&krkr::frame_stats::Counters::skipMissDynamics);
+        }
+        if(!_runtime->playingTimelineLabels.empty()) {
+            return miss(&krkr::frame_stats::Counters::skipMissDynamics);
+        }
+        for(const auto &[label, state] : _runtime->timelines) {
+            (void)label;
+            if(state.playing || state.wasPlaying ||
+               state.blendAnimator.active ||
+               !state.blendAnimator.queue.empty() ||
+               state.controlBlend.armed || state.blendAutoStop) {
+                return miss(&krkr::frame_stats::Counters::skipMissDynamics);
+            }
+            for(const auto &animator : state.controlTrackAnimators) {
+                if(animator.active || !animator.queue.empty()) {
+                    return miss(&krkr::frame_stats::Counters::skipMissDynamics);
+                }
+            }
+        }
+        return true;
+    }
+
+    std::shared_ptr<const detail::MotionEvaluationPlan>
+    Player::ensureMotionEvaluationPlan() {
+        KRKR2_ZONE("motion.plan");
+        if(!_runtime) {
+            return nullptr;
+        }
+        constexpr std::uint64_t kPlanSeed = 1469598103934665603ull;
+        constexpr std::uint64_t kPlanPrime = 1099511628211ull;
+        const auto mix = [&kPlanPrime](std::uint64_t &hash,
+                                       std::uint64_t value) {
+            hash ^= value;
+            hash *= kPlanPrime;
+        };
+        const auto mixString = [&mix](std::uint64_t &hash,
+                                      const std::string &value) {
+            mix(hash, value.size());
+            for(const unsigned char ch : value) {
+                mix(hash, ch);
+            }
+        };
+        const auto collectParticleGroups =
+            [](const detail::PlayerRuntime &runtime) {
+            std::vector<int> groups;
+            for(size_t i = 1; i < runtime.nodes.size(); ++i) {
+                if(runtime.nodes[i].nodeType == 4) {
+                    groups.push_back(static_cast<int>(i));
+                }
+            }
+            return groups;
+        };
+        const auto collectMotionSlots =
+            [](const detail::PlayerRuntime &runtime) {
+                std::vector<int> slots;
+                for(size_t i = 1; i < runtime.nodes.size(); ++i) {
+                    const auto &node = runtime.nodes[i];
+                    if(node.nodeType == 3 && node.getChildPlayer() != nullptr) {
+                        slots.push_back(static_cast<int>(i));
+                    }
+                }
+                return slots;
+            };
+        const auto resourceKeyFor =
+            [&mix, &mixString, &kPlanSeed](
+                const std::vector<const Player *> &live) {
+                std::uint64_t key = kPlanSeed;
+                for(const Player *player : live) {
+                    if(!player || !player->_runtime) {
+                        mix(key, 0);
+                        continue;
+                    }
+                    const auto &rt = *player->_runtime;
+                    mix(key, rt.debugPlayerId);
+                    mix(key, rt.evaluationGeneration.resource);
+                    if(rt.activeMotion) {
+                        mixString(key, rt.activeMotion->path);
+                    } else {
+                        mix(key, 0);
+                    }
+                }
+                return key;
+            };
+        const auto physicsKeyFor =
+            [&mix, &kPlanSeed](const std::vector<const Player *> &live) {
+                std::uint64_t key = kPlanSeed;
+                for(const Player *player : live) {
+                    if(!player || !player->_runtime) {
+                        mix(key, 0);
+                        continue;
+                    }
+                    mix(key,
+                        player->_runtime->evaluationGeneration.physicsRules);
+                }
+                return key;
+            };
+        const auto rebuildAnchorBindings =
+            [this](detail::MotionEvaluationPlan &plan,
+                   const std::vector<const Player *> &live) {
+                plan.anchorBindings.clear();
+                if(_physics.empty()) {
+                    return;
+                }
+                const auto &labels = _physics.anchorBaseLayers();
+                for(size_t entryIndex = 0; entryIndex < live.size();
+                    ++entryIndex) {
+                    const Player *player = live[entryIndex];
+                    if(!player || !player->_runtime) {
+                        continue;
+                    }
+                    for(const auto &[label, index] :
+                        player->_runtime->nodeLabelMap) {
+                        const auto ruleIt =
+                            std::lower_bound(labels.begin(), labels.end(),
+                                             label);
+                        if(ruleIt == labels.end() || *ruleIt != label) {
+                            continue;
+                        }
+                        if(index <= 0 ||
+                           static_cast<size_t>(index) >=
+                               player->_runtime->nodes.size()) {
+                            continue;
+                        }
+                        plan.anchorBindings.push_back(
+                            { static_cast<int>(entryIndex), index,
+                              static_cast<int>(
+                                  ruleIt - labels.begin()) });
+                    }
+                }
+            };
+
+        auto &planRef = _runtime->evaluationPlan;
+        auto *stats = krkr::frame_stats::current;
+        std::vector<const Player *> live;
+        bool topologyOk = planRef && !planRef->entries.empty();
+        if(topologyOk) {
+            const auto &plan = *planRef;
+            live.reserve(plan.entries.size());
+            live.push_back(this);
+            if(plan.entries[0].parentEntry != -1 ||
+               plan.entries[0].edge != 0 ||
+               plan.entries[0].treeShape !=
+                   detail::playerTreeShape(*_runtime)) {
+                topologyOk = false;
+            }
+            for(size_t i = 1; topologyOk && i < plan.entries.size(); ++i) {
+                const auto &entry = plan.entries[i];
+                if(entry.parentEntry < 0 ||
+                   entry.parentEntry >= static_cast<int>(i)) {
+                    topologyOk = false;
+                    break;
+                }
+                const Player *parent = live[static_cast<size_t>(
+                    entry.parentEntry)];
+                if(!parent || !parent->_runtime ||
+                   entry.parentNodeIndex < 1 ||
+                   static_cast<size_t>(entry.parentNodeIndex) >=
+                       parent->_runtime->nodes.size()) {
+                    topologyOk = false;
+                    break;
+                }
+                const auto &parentNode =
+                    parent->_runtime->nodes[static_cast<size_t>(
+                        entry.parentNodeIndex)];
+                const Player *child = parentNode.getChildPlayer();
+                if(parentNode.nodeType != 3 || !child || !child->_runtime ||
+                   child->_runtime->debugParentPlayerId !=
+                       parent->_runtime->debugPlayerId ||
+                   detail::playerTreeShape(*child->_runtime) !=
+                       entry.treeShape ||
+                   collectParticleGroups(*child->_runtime) !=
+                       entry.particleGroupNodeIndices) {
+                    topologyOk = false;
+                    break;
+                }
+                live.push_back(child);
+            }
+            if(topologyOk) {
+                // The tree-shape fingerprints guard node identity/order, but
+                // also verify the cached motion slot order explicitly.
+                for(size_t i = 0; topologyOk && i < live.size(); ++i) {
+                    const auto slots = collectMotionSlots(*live[i]->_runtime);
+                    const auto &childEntries =
+                        plan.entries[i].motionChildEntries;
+                    if(slots.size() != childEntries.size()) {
+                        topologyOk = false;
+                        break;
+                    }
+                    for(size_t s = 0; s < slots.size(); ++s) {
+                        const int childEntryIndex = childEntries[s];
+                        if(childEntryIndex <= 0 ||
+                           childEntryIndex >=
+                               static_cast<int>(plan.entries.size()) ||
+                           plan.entries[static_cast<size_t>(
+                               childEntryIndex)]
+                                   .parentNodeIndex != slots[s] ||
+                           plan.entries[static_cast<size_t>(
+                               childEntryIndex)]
+                                   .parentEntry != static_cast<int>(i)) {
+                            topologyOk = false;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        if(topologyOk) {
+            auto &plan = *planRef;
+            bool resourceChanged = false;
+            bool physicsChanged = false;
+            for(size_t i = 0; i < live.size(); ++i) {
+                auto &entry = plan.entries[i];
+                const auto &rt = *live[i]->_runtime;
+                if(entry.playerId != rt.debugPlayerId ||
+                   entry.resourceStamp !=
+                       rt.evaluationGeneration.resource) {
+                    resourceChanged = true;
+                    entry.playerId = rt.debugPlayerId;
+                    entry.resourceStamp =
+                        rt.evaluationGeneration.resource;
+                }
+                if(entry.physicsStamp !=
+                   rt.evaluationGeneration.physicsRules) {
+                    physicsChanged = true;
+                    entry.physicsStamp =
+                        rt.evaluationGeneration.physicsRules;
+                }
+            }
+            plan.generation = _runtime->evaluationGeneration;
+            plan.resourceKey = resourceKeyFor(live);
+            plan.physicsKey = physicsKeyFor(live);
+            if(physicsChanged ||
+               plan.anchorBindingsTopologyKey != plan.topologyKey) {
+                rebuildAnchorBindings(plan, live);
+                plan.anchorBindingsTopologyKey = plan.topologyKey;
+                plan.anchorBindingsPhysicsKey = plan.physicsKey;
+            }
+            if(stats) {
+                ++stats->planHits;
+                if(resourceChanged) {
+                    ++stats->planResourceRebinds;
+                }
+                if(physicsChanged) {
+                    ++stats->planRuleUpdates;
+                }
+            }
+            return planRef;
+        }
+
         struct Item {
             const Player *player = nullptr;
             int parentEntry = -1;
+            int parentNodeIndex = -1;
             int depth = 0;
             int edge = 0;
+            int siblingOrdinal = 0;
         };
-        std::vector<detail::MotionEvaluationPlanEntry> entries;
+        auto next = std::make_shared<detail::MotionEvaluationPlan>();
+        next->entries.clear();
+        live.clear();
         std::vector<Item> stack;
-        stack.push_back({ this, -1, 0, 0 });
-        std::uint64_t shape = 1469598103934665603ull;
-        std::uint64_t resourceStamp = 1469598103934665603ull;
-        std::uint64_t physicsStamp = 1469598103934665603ull;
-        const auto mix = [](std::uint64_t &hash, std::uint64_t value) {
-            hash ^= value;
-            hash *= 1099511628211ull;
-        };
+        stack.push_back({ this, -1, -1, 0, 0, 0 });
         while(!stack.empty()) {
             const Item item = stack.back();
             stack.pop_back();
             if(!item.player || !item.player->_runtime) {
                 continue;
             }
-            const int entryIndex = static_cast<int>(entries.size());
-            entries.push_back({ item.player->_runtime->debugPlayerId,
-                                item.parentEntry, item.depth, item.edge });
-            mix(shape, item.player->_runtime->debugPlayerId);
-            mix(shape, static_cast<std::uint64_t>(item.parentEntry + 1));
-            mix(shape, static_cast<std::uint64_t>(item.depth));
-            mix(shape, static_cast<std::uint64_t>(item.edge));
-            mix(shape, detail::playerTreeShape(*item.player->_runtime));
-            mix(resourceStamp,
-                item.player->_runtime->evaluationGeneration.resource);
-            mix(physicsStamp,
-                item.player->_runtime->evaluationGeneration.physicsRules);
+            const auto &rt = *item.player->_runtime;
+            const int entryIndex = static_cast<int>(next->entries.size());
+            detail::MotionEvaluationPlanEntry entry;
+            entry.playerId = rt.debugPlayerId;
+            entry.parentEntry = item.parentEntry;
+            entry.depth = item.depth;
+            entry.edge = item.edge;
+            entry.parentNodeIndex = item.parentNodeIndex;
+            entry.siblingOrdinal = item.siblingOrdinal;
+            entry.treeShape = detail::playerTreeShape(rt);
+            entry.resourceStamp = rt.evaluationGeneration.resource;
+            entry.physicsStamp = rt.evaluationGeneration.physicsRules;
+            entry.particleGroupNodeIndices = collectParticleGroups(rt);
+            next->entries.push_back(std::move(entry));
+            live.push_back(item.player);
+            if(item.parentEntry >= 0) {
+                next->entries[static_cast<size_t>(item.parentEntry)]
+                    .motionChildEntries.push_back(entryIndex);
+            }
             std::vector<Item> children;
-            for(const auto &node : item.player->_runtime->nodes) {
-                if(node.nodeType == 3) {
-                    if(auto *child = node.getChildPlayer()) {
-                        children.push_back(
-                            { child, entryIndex, item.depth + 1, 1 });
-                    }
-                } else if(node.nodeType == 4) {
-                    const int count = node.getParticleCount();
-                    for(int i = 0; i < count; ++i) {
-                        if(auto *child = node.getParticleChild(i)) {
-                            children.push_back(
-                                { child, entryIndex, item.depth + 1, 2 });
-                        }
-                    }
+            int ordinal = 0;
+            for(size_t ni = 1; ni < rt.nodes.size(); ++ni) {
+                const auto &node = rt.nodes[ni];
+                if(node.nodeType != 3) {
+                    continue;
                 }
+                auto *child = node.getChildPlayer();
+                if(!child || !child->_runtime) {
+                    continue;
+                }
+                children.push_back({ child, entryIndex,
+                                     static_cast<int>(ni),
+                                     item.depth + 1, 1, ordinal++ });
             }
             for(auto it = children.rbegin(); it != children.rend(); ++it) {
                 stack.push_back(*it);
             }
         }
-        auto &plan = _runtime->evaluationPlan;
-        auto *stats = krkr::frame_stats::current;
-        if(!plan) {
-            plan = std::make_shared<detail::MotionEvaluationPlan>();
-            plan->entries = std::move(entries);
-            plan->shape = shape;
-            plan->resourceStamp = resourceStamp;
-            plan->physicsStamp = physicsStamp;
-            plan->generation = _runtime->evaluationGeneration;
-            if(stats)
-                ++stats->planBuilds;
-            return;
+
+        std::uint64_t topologyKey = kPlanSeed;
+        mix(topologyKey, next->entries.size());
+        for(const auto &entry : next->entries) {
+            mix(topologyKey,
+                static_cast<std::uint64_t>(entry.parentEntry + 1));
+            mix(topologyKey, static_cast<std::uint64_t>(entry.depth));
+            mix(topologyKey, static_cast<std::uint64_t>(entry.edge));
+            mix(topologyKey,
+                static_cast<std::uint64_t>(entry.parentNodeIndex + 1));
+            mix(topologyKey,
+                static_cast<std::uint64_t>(entry.siblingOrdinal));
+            mix(topologyKey, entry.treeShape);
+            mix(topologyKey, entry.motionChildEntries.size());
+            for(const int childIndex : entry.motionChildEntries) {
+                mix(topologyKey,
+                    static_cast<std::uint64_t>(childIndex + 1));
+            }
+            mix(topologyKey, entry.particleGroupNodeIndices.size());
+            for(const int nodeIndex : entry.particleGroupNodeIndices) {
+                mix(topologyKey,
+                    static_cast<std::uint64_t>(nodeIndex + 1));
+            }
         }
-        if(plan->shape != shape) {
-            plan->entries = std::move(entries);
-            plan->shape = shape;
-            plan->resourceStamp = resourceStamp;
-            plan->physicsStamp = physicsStamp;
-            plan->generation = _runtime->evaluationGeneration;
-            if(stats) {
-                ++stats->planBuilds;
+        next->topologyKey = topologyKey;
+        next->shape = topologyKey;
+        next->generation = _runtime->evaluationGeneration;
+        next->resourceKey = resourceKeyFor(live);
+        next->physicsKey = physicsKeyFor(live);
+        next->resourceStamp = next->resourceKey;
+        next->physicsStamp = next->physicsKey;
+        next->hasParticleGroups = std::any_of(
+            next->entries.begin(), next->entries.end(),
+            [](const detail::MotionEvaluationPlanEntry &entry) {
+                return !entry.particleGroupNodeIndices.empty();
+            });
+        rebuildAnchorBindings(*next, live);
+        next->anchorBindingsTopologyKey = next->topologyKey;
+        next->anchorBindingsPhysicsKey = next->physicsKey;
+
+        const bool hadPlan = static_cast<bool>(planRef);
+        planRef = std::move(next);
+        if(stats) {
+            ++stats->planBuilds;
+            if(hadPlan) {
                 ++stats->planTopologyRebuilds;
             }
-            return;
         }
-        if(stats)
-            ++stats->planHits;
-        if(plan->resourceStamp != resourceStamp) {
-            plan->resourceStamp = resourceStamp;
-            if(stats)
-                ++stats->planResourceRebinds;
-        }
-        if(plan->physicsStamp != physicsStamp) {
-            plan->physicsStamp = physicsStamp;
-            if(stats)
-                ++stats->planRuleUpdates;
-        }
+        return planRef;
     }
 
     void Player::advanceEmoteFrame(double deltaMs, iTJSDispatch2 *objthis) {
@@ -1512,7 +2307,6 @@ namespace motion {
         if(!_runtime || _stopped) {
             return;
         }
-        ensureMotionEvaluationPlan();
 
         auto &dump = detail::MotionStateDump::instance();
         const int dumpFrame = dump.nextFrame();
@@ -1610,6 +2404,9 @@ namespace motion {
                     ++_runtime->evaluationGeneration.physicsRules;
                 _physicsMotion = motion;
             }
+            // P0-B plan validation observes the physics rules actually used
+            // by this tick, so build/refresh it only after the lazy sync.
+            const auto plan = ensureMotionEvaluationPlan();
             const bool hasPhysics =
                 motion && !_physicsDisabled && !_physics.empty();
             const bool hasCamera =
@@ -1625,7 +2422,10 @@ namespace motion {
                 {
                     krkr::frame_stats::EvaluationPassGuard passGuard(pass);
                     detail::MotionPhaseGuard prepassPhase("advance.prepass");
-                    evaluateEmoteLayers();
+                    KRKR2_ZONE("motion.prepass");
+                    runLayerTaskScheduler(true, pass,
+                                          hasPhysics ? &_physics : nullptr,
+                                          plan);
                 }
                 _physicsAnchorPass = savedAnchorPass;
                 updateSwingPhysics(dtFrames);
@@ -1635,7 +2435,9 @@ namespace motion {
                 krkr::frame_stats::EvaluationPassGuard passGuard(
                     krkr::frame_stats::EvaluationPass::Final);
                 detail::MotionPhaseGuard finalPhase("advance.final");
-                evaluateEmoteLayers();
+                KRKR2_ZONE("motion.final");
+                runLayerTaskScheduler(true, krkr::frame_stats::EvaluationPass::Final,
+                                      nullptr, plan);
             }
         }
         detail::MotionPhaseGuard boundsPhase("advance.bounds");
@@ -1797,9 +2599,10 @@ namespace motion {
             return out;
         }
 
-        std::string debugFloatVector(const std::vector<float> &values) {
+        template <typename Values>
+        std::string debugFloatVector(const Values &values) {
             std::string out = "[";
-            for(size_t i = 0; i < values.size(); ++i) {
+            for(size_t i = 0; i < std::size(values); ++i) {
                 if(i) {
                     out += ",";
                 }
@@ -1975,6 +2778,20 @@ namespace motion {
         out += "],";
         _physics.appendDebugState(out);
         out += ",";
+        if(extendedMotionDump()) {
+            out += fmt::format(
+                "\"bounds\":[{:.17g},{:.17g},{:.17g},{:.17g}],\"geometry\":[",
+                _boundsMinX, _boundsMinY, _boundsMaxX, _boundsMaxY);
+            for(const auto &node : runtime->nodes) {
+                if(&node != &runtime->nodes.front())
+                    out += ",";
+                out += fmt::format(
+                    "{{\"vertices\":{},\"division\":[{},{}],\"mesh\":{}}}",
+                    debugFloatVector(node.vertices), node.meshDivX,
+                    node.meshDivY, debugFloatVector(node.meshControlPoints));
+            }
+            out += "],";
+        }
         out += fmt::format(
             "\"physicsFlags\":{{\"disabled\":{},\"fromScript\":{},"
             "\"anchorPass\":{},\"cameraVelocity\":[{:.17g},{:.17g},{:.17g}],"

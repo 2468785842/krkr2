@@ -19,9 +19,9 @@ out/windows/debug/bin/krkr2/krkr2.exe --game D:/games/example
 
 输出目录为 `out/windows/debug/bin/krkr2/`。桌面只有一个 SDL3 宿主，不提供 `--host`
 （传入 `--host=...` 按未知参数退出 2）。`--renderer` 已删除（传入退出 2）；渲染后端固定为 SDL_GPU
-（Vulkan）。呈现默认由 SDL_Renderer 贴 GPU 合成帧；`KRKR2_GPU_PRESENT=1` 可选开 SDL_GPU swapchain
-（失败即 stderr + 退出 1）；非 macOS 的 GPU 呈现尚未在 GPU-only 当前树验证，登记为待验证阻断项
-（见[纹理呈现](render-presentation.md#sdl_gpu-呈现macos-固定开启)）；不建立 Cocos/GL 回退。
+（Vulkan）。窗口呈现固定走 SDL_GPU swapchain（失败即 stderr + 退出 1），窗口 `SDL_Renderer` 路径与
+`KRKR2_GPU_PRESENT` 开关已删除；当前树尚未在 Windows 重新验证该呈现路径
+（见[纹理呈现](render-presentation.md#sdl_gpu-呈现windowslinuxmacosandroid-统一)）；不建立 Cocos/GL 回退。
 **GPU-only 当前树未在 Windows 复跑**：既有 Windows 证据（Vulkan 合成/呈现、`window_parity`）来自
 2026-12-13 迁移期，需重新验收。游戏目录、归档、引擎参数和临时设置语法沿用
 [桌面命令行](desktop-cli.md)。

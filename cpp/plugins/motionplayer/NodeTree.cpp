@@ -160,6 +160,9 @@ namespace motion::detail {
             if(node.nodeType == 3) {
                 runtime.motionSubNodeIndices.push_back(node.index);
             }
+            if(node.nodeType == 3 || node.nodeType == 4) {
+                runtime.parameterChildNodeIndices.push_back(node.index);
+            }
 
             // "coordinate" → coordinateMode (node+24)
             if(auto v = nodeTreePsbNumber(psbNode, "coordinate"))
@@ -457,9 +460,18 @@ namespace motion::detail {
             "buildNodeTree: clipLabel='{}', rootLayers={}, {} nodes built",
             clipLabel, layerList->size(), runtime.nodes.size());
         const std::uint64_t shapeAfterBuild = playerTreeShape(runtime);
+        const bool structureChanged =
+            runtime.lastTreeShapeAtBuild != shapeAfterBuild;
         if(runtime.lastTreeShapeAtBuild != 0 &&
            runtime.lastTreeShapeAtBuild != shapeAfterBuild) {
             ++runtime.evaluationGeneration.topology;
+        }
+        if(structureChanged) {
+            ++evaluationInputVersion(runtime.inputVersions,
+                                     EvaluationInputKind::Structure);
+            ++runtime.resultEpoch;
+            runtime.evaluationResultKind = EvaluationResultKind::Invalid;
+            runtime.resultFingerprintValid = false;
         }
         runtime.lastTreeShapeAtBuild = shapeAfterBuild;
         traceEnd("built");

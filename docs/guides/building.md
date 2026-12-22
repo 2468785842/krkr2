@@ -6,12 +6,11 @@
 
 ## 桌面构建
 
-当前支持 Windows/Linux/macOS，正式应用统一使用 SDL3 宿主；渲染后端只有 SDL_GPU（`hardware`），
-CPU 只做命令提交、资源供给与按需读像素。呈现 macOS 和 Android 固定走 SDL_GPU swapchain（失败硬退出，无
-SDL_Renderer 回退）；Windows/Linux 默认 SDL_Renderer 贴帧、可用 `KRKR2_GPU_PRESENT=1` 选开 SDL_GPU
-（未验证，见[纹理呈现](../subsystems/render-presentation.md)）。着色器构建需要宿主 glslang；非 macOS
-只生成 SPIR-V 并跳过 `spirv-cross`，只有 macOS 需要宿主 `spirv-cross` 生成 MSL。工具缺失或着色器
-编译失败会直接中止构建。
+当前支持 Windows/Linux/macOS/Android，正式应用统一使用 SDL3 宿主；渲染后端只有 SDL_GPU（`hardware`），
+CPU 只做命令提交、资源供给与按需读像素。所有平台的窗口呈现统一走 SDL_GPU swapchain（失败硬退出，无
+SDL_Renderer 回退；平台选择开关已删除）；Windows/Linux/Android 的当前树运行验证仍见
+[纹理呈现](../subsystems/render-presentation.md)。着色器构建需要宿主 glslang；非 macOS 只生成 SPIR-V
+并跳过 `spirv-cross`，只有 macOS 需要宿主 `spirv-cross` 生成 MSL。工具缺失或着色器编译失败会直接中止构建。
 
 工具链清单见 [CONTRIBUTING.md 的前置条件](../../CONTRIBUTING.md#prerequisites)，环境变量见
 [同一文档的环境变量表](../../CONTRIBUTING.md#environment-variables)。
@@ -57,6 +56,28 @@ Libtool 和窗口系统开发文件；系统依赖清单写在 `.github/actions/
 由 `.github/workflows/build-android.yml` 与 `.github/workflows/tests.yml` 共用。
 
 macOS 的 `.app` 资源布局、Metal 呈现和 AppKit 接线见 [macOS 桌面宿主](../subsystems/macos-sdl3.md)。
+
+### MotionPlayer 的 GPU 计算与网格
+
+动画补间、物理积分和曲面网格变形使用引擎共享 `SDL_GPUDevice` 上的 Compute Shader
+（`gpu_motion_tween.comp`、`gpu_motion_physics.comp`、`gpu_motion_mesh.comp`），随
+`sdlgpu_shaders` 目标一起构建，不需要 OpenCL SDK、额外 CMake 开关或 SDL3 源码补丁。
+非 macOS 平台内嵌 SPIR-V，macOS 同时生成 MSL。
+
+在 MSVC x64 开发环境中运行以下 PowerShell 命令。两个 REQUIRE 变量只用于验收。
+
+```powershell
+cmake --preset windows-debug -DENABLE_TESTS=ON
+cmake --build --preset windows-debug --target sdlgpu_tests motionplayer_blink_tests
+$env:KRKR2_REQUIRE_GPU_MESH = "1"
+$env:KRKR2_REQUIRE_MOTION_GPU = "1"
+ctest --test-dir out/windows/debug -R "motion surface GPU|mesh geometry cache|motion compute|queued motion" --output-on-failure --no-tests=error
+```
+
+运行时 `KRKR2_GPU_MESH=0` 可关闭网格计算路径作对照，退回 CPU 生成顶点后上传。
+计算使用 GPU float 运算，现有单测与 CPU double 路径按容差/像素比较；真实游戏像素一致性和
+macOS Metal 等平台尚未验证。[模块架构](../../cpp/plugins/motionplayer/docs/MOTIONPLAYER_ARCHITECTURE.md#sdl_gpu-compute-计算动画物理与网格)
+列出了仍需同步读取的结果和网格回退边界。
 
 ## 产品版本与构建信息
 
@@ -211,7 +232,7 @@ Linux CI 的原生窗口/对话框 X11 验收脚本（切焦、XTest 虚拟键�
 再用同一构建执行全部测试。仅当该平台通过时上传发布包，测试证据在失败时也上传。
 手动分发 `gh workflow run ci.yml --ref dev -f platform=macos` 可选单平台，默认全部。
 只测不打包可用 `gh workflow run tests.yml --ref dev -f platform=linux`。
-Linux job 用 Xvfb 运行 CTest 与 CPU 图像算法探针（不再传 `--renderer`）；
+Linux job 用 Xvfb 运行 CTest 与 GPU 唯一后端下的 `imageops_repro` 探针（lavapipe；不再传 `--renderer`）；
 Windows job 检查原生窗口交互；macOS job 只做构建、CTest 与 CLI 校验，
 窗口与 AppKit 对话框验收仍需本机执行，范围见 [macOS 桌面宿主](../subsystems/macos-sdl3.md)。
 `platform`、`config`、`imageops`、`launch`、`archives` 等隔离范围仍由 `headless-tests.yml` 单独触发，见下文各独立范围。
@@ -285,11 +306,15 @@ tracy-csvexport out/tracy/mp.tracy > out/tracy/mp-total.csv      # 含子时间
 tracy-csvexport -e out/tracy/mp.tracy > out/tracy/mp-self.csv     # 只算 self time
 ```
 
-当前 zone：`engine.frame`（每帧，同时发 `FrameMark`）、`tvp.AffineBlt`、
-`tvp.OperateTriangles`、`motion.progress` / `motion.draw`、`motion.draw.dispatch` /
-`motion.draw.sla` / `motion.draw.canvas`、`render.items.prepare`、`render.cmd.build`、
-`render.cmd.execute`。判读顺序是先看 `tvp.*` 与 `render.*` 的占比，分清引擎栅格化与插件代码，
-再用调用次数换算每次调用的毫秒成本。
+当前有 32 个 `KRKR2_ZONE` 调用点、22 个名称（另有 `KRKR2_FRAME_END` 一处）：
+`engine.frame`（每帧，同时发 `FrameMark`）、`engine.present.{gpu,sdl}`、
+`render.gpu.{blend2,copyrect,filter,upload,warp,colormap,univtrans,readback,resample,snapshot}`、
+`tvp.AffineBlt`、`motion.progress/draw`、`motion.draw.{dispatch,canvas,sla}`、
+`motion.{plan,prepass,final,find,bind,selection,geometry}`（计划、预遍、最终求值、动作查找、变量绑定、节点选择与曲面几何）、
+`render.items.prepare`、`render.cmd.{build,execute}`。判读顺序是先看 `tvp.*` 与 `render.*`
+的占比，分清引擎栅格化与插件代码，再用调用次数换算每次调用的毫秒成本；这些 zone 都是
+CPU 调用线程墙钟，不是 GPU 硬件时间。完整位置、统计口径与盲区见
+[渲染后端架构与演进路线](../subsystems/render-backend-architecture.md)。
 
 MSVC 的采样栈依赖 exe 旁的 PDB，profile 构建已把 `COMPILE_PDB_OUTPUT_DIRECTORY` 与
 `PDB_OUTPUT_DIRECTORY` 指向 `bin/krkr2`。原始 trace 与 PDB 放 `out/`，不入库。不要用 Debug
