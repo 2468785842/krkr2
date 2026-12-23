@@ -303,7 +303,7 @@ HeadlessHost：延迟取帧、GPU 快照/Download、帧哈希
 | `[gpu-fallback]` / `[gpu] 接管` / `[gpu-mirror]` | 同一统计开关；拒绝/首次接管/镜像日志 | 哪些方法/类别被拒；哪些名字实际接管过；镜像释放/重建 | 拒绝是异常路径；接管只是一次性名字集合；没有成功次数、覆盖像素面积或耗时。 |
 | `[frame-stats]` | `KRKR2_FRAME_STATS=1`；HEAD 的 `SdlHost` 窗口逐帧输出 `update_us/present_us/...`、motion 阶段、submit/wait/acquire | 窗口主线程的阶段墙钟、调用量、motion 节点/网格计数 | 仅窗口宿主（HEAD）；嵌套计时不能相加；`submit_us`/`wait_us` 等为 CPU 调用时间，不是 GPU 执行时间；不覆盖字体/解码/TJS 的独立分解。并行工作树中的无头 `[frame-stats]` 改动未纳入本次基线。 |
 | `FrameRates` / FPS overlay | `showFps` 设置 | 只在开启叠加时计算呈现率/更新率与平均更新耗时 | 只服务屏幕显示，不写 stderr，无头不可用；不是基准工具。 |
-| 场景/算子探针 | `tools/trace/scene_matrix.py`、`gpu_authority_probe.py`、`window_perf.py`、`window_parity.py`、`text_parity.py`、`imageops_repro.py` 等 | 覆盖率静态校验、GPU 权威档计数、窗口/无头对拍、同后端重复性、性能粗测 | `scene_matrix` 是静态解析；9 个方法无 live scene；`gpu_authority_probe` 的 `hardware`/`hardware-copy1` 只差已作废的 `KRKR2_GPU_COPY/AUTHORITY`（引擎读取即忽略，行为相同），且两者仍钉 `KRKR2_GPU_RESIZE_COPY=0`，只有 `hardware-copy1-resize` 与产品默认一致；`window_perf` 只给进程墙钟/CPU 粗测；`window_parity` 杀进程所以拿不到 atexit 汇总；`text_parity` 默认不强制接管证据；`scene_matrix` 的说明仍引用已删除的 `IsSoftware()` 翻转风险。 |
+| 场景/算子探针 | `tools/trace/scene_matrix.py`、`gpu_authority_probe.py`、`window_perf.py`、`window_parity.py`、`text_parity.py`、`imageops_repro.py` 等 | 覆盖率静态校验、GPU 搬运计数、窗口/无头对拍、同后端重复性、性能粗测 | `scene_matrix` 是静态解析；9 个方法无 live scene；`gpu_authority_probe` 三档均按产品默认显式钉 `KRKR2_GPU_RESIZE_COPY=1` 并移除已作废开关，`hardware-copy1`/`hardware-copy1-resize` 仅为历史别名；`window_perf` 只给进程墙钟/CPU 粗测；`window_parity` 杀进程所以拿不到 atexit 汇总；`text_parity` 默认不强制接管证据；`scene_matrix` 的说明仍引用已删除的 `IsSoftware()` 翻转风险。 |
 | 报告与备注 | `.agents/reports/2026-12-17-*.json`、`notes/implemented/performance/` | 同机 A/B 的原始数据、构建指纹与限制 | 四份 12-17 报告都是 `fa6feb0d` 上方 dirty working tree、非严格交错、依赖忽略目录 `out/pair` 的临时脚本/临时插装/xctrace；不是 HEAD 的干净基线，也不是全平台证据。 |
 
 HEAD 上共有 **32 个 `KRKR2_ZONE` 调用点/22 个名称**（另有 `KRKR2_FRAME_END` 一处）：
@@ -333,8 +333,8 @@ upload×2, colormap, univtrans, readback, resample, snapshot}`、`tvp.AffineBlt`
    self-hosted；`KRKR2_ENABLE_HEADLESS_SMOKE` 没有在 workflow 打开；`gpu_authority_probe` /
    `window_perf` 不在 CI；黄金值绑定平台/字体栈，motionplayer 全帧 hash 不稳定。
 6. **工具语义与文档漂移**：`gpu_authority_probe` 的旧配置标签、`window_parity` 的
-   “software vs hardware” 文案与仍设置的 `KRKR2_GPU_COPY=1`、`run_game.py` 默认用历史 `hash`
-   而文档给出当前 `hash_mac`、CI 的 `KRKR2_GPU_COPY=1` 等仍会让“跑过了”与“验证了什么”脱节。
+   “software vs hardware” 文案、CI 仍设置的 `KRKR2_GPU_COPY=1`、`run_game.py` 缺少 `--hash-set`
+   等会让“跑过了”与“验证了什么”脱节（2026-12-23 P0 已修，见 §9）。
    评审发现时 `docs/guides/building.md` zone 列表缺 `render.gpu.*`/`engine.present.*` 且含
    不存在的 `tvp.OperateTriangles`、`docs/subsystems/imageops.md` 还宣传已删除的 OpenCV 参考
    构建，这些不影响构建的文档项已在本轮修正（§9）；工具/CI 项在 P0 跟踪。
@@ -553,6 +553,20 @@ P0 平台/基线/工具真值 ──► P1 观测与性能数据 ──► P2 �
 - 不把试验开关（`KRKR2_GPU_TEXT_FAST`、`KRKR2_GPU_MOTION_STENCIL`）默认打开来“顺便验证”。
 
 ## 9. 本轮同步的文档
+
+### 2026-12-23 P0 工具与 Windows 证据同步
+
+- `gpu_authority_probe.py`：三档按产品默认显式钉 `KRKR2_GPU_RESIZE_COPY=1`，已作废的
+  `KRKR2_GPU_COPY`/`AUTHORITY`/`DROP_CPU` 从环境移除；`hardware-copy1*` 标为历史别名。
+- `window_parity.py` 清理 software/hardware 旧文案；`run_game.py` 新增 `--hash-set`（同时
+  透传给 `--diff` 右侧引擎）；`.github/workflows/tests.yml` 删除已忽略的 `KRKR2_GPU_COPY=1`，
+  Linux 与 `windows-gpu` 作业加入 `scene_matrix.py --check`，Windows 两个 Release 作业启用
+  `KRKR2_ENABLE_HEADLESS_SMOKE=ON`。
+- tslm Windows 黄金按当前 GPU-only 构建重采（opening `eca6239c…`、dialog `dbc8d74d…`）；
+  nekopara-vol0 `opening-room` 重采为 `6958fd36…`；MotionPlayer 真实游戏双轨（窗口 900 /
+  无头 1740）通过；Debug 转场 provider 测试退出期双重 Release 已修；证据与差异统计见
+  [2026-12-23 Windows P0 报告](../../.agents/reports/2026-12-23-windows-gpu-p0.json)，
+  平台证据表同步更新于 [纹理呈现 §阶段与平台证据](render-presentation.md#阶段与平台证据)。
 
 - 新增本页并加入 [开发文档索引](../README.md)；[当前架构](../architecture.md) 增加本页入口。
 - 修正 [纹理呈现](render-presentation.md) 的 2026-12-19 说明：旧“当前实测基线/当前验证”标注为

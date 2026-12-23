@@ -5,6 +5,7 @@
 #include "GlyphAtlas.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -721,29 +722,21 @@ namespace {
     tTVPGlyphAtlas *gGlyphAtlasRGBA = nullptr;
 
     // 退出时打一次图集统计（KRKR2_GPU_STATS 下）。这是 C6 的"不静默失效"口径：
-    // 页数/条目/命中/淘汰/重打包/降级/上传字节都能看到，收益与抖动可量化。
+    // 页数/条目/命中/淘汰/重打包/整合/降级/上传字节都能看到，收益与抖动可量化。
+    // Gray 与 RGBA 图集各自一行，用 kind=gray|rgba 区分。
     void PrintGlyphAtlasStatsAtExit() {
-        if(!gGlyphAtlas)
-            return;
         if(!krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_STATS", false))
             return;
-        const tTVPGlyphAtlasStats &s = gGlyphAtlas->Stats();
-        std::fprintf(stderr,
-                     "[glyph-atlas] pages=%llu entries=%llu bytes=%lluKB "
-                     "hits=%llu misses=%llu inserts=%llu evictions=%llu "
-                     "repacks=%llu downgrades=%llu rejected=%llu "
-                     "upload=%lluKB\n",
-                     static_cast<unsigned long long>(s.pages),
-                     static_cast<unsigned long long>(s.entries),
-                     static_cast<unsigned long long>(s.bytes >> 10),
-                     static_cast<unsigned long long>(s.hits),
-                     static_cast<unsigned long long>(s.misses),
-                     static_cast<unsigned long long>(s.inserts),
-                     static_cast<unsigned long long>(s.evictions),
-                     static_cast<unsigned long long>(s.repacks),
-                     static_cast<unsigned long long>(s.downgrades),
-                     static_cast<unsigned long long>(s.rejected),
-                     static_cast<unsigned long long>(s.uploadBytes >> 10));
+        if(gGlyphAtlas) {
+            const std::string line =
+                FormatGlyphAtlasStatsLine("gray", gGlyphAtlas->Stats());
+            std::fputs(line.c_str(), stderr);
+        }
+        if(gGlyphAtlasRGBA) {
+            const std::string line =
+                FormatGlyphAtlasStatsLine("rgba", gGlyphAtlasRGBA->Stats());
+            std::fputs(line.c_str(), stderr);
+        }
     }
 
     tTVPGlyphAtlas *CreateGlyphAtlas(bool fullColored) {
@@ -762,6 +755,30 @@ namespace {
                                               : &DefaultPageFactory);
     }
 } // namespace
+
+std::string FormatGlyphAtlasStatsLine(const char *kind,
+                                      const tTVPGlyphAtlasStats &s) {
+    const char *label = (kind && *kind) ? kind : "unknown";
+    char buffer[512];
+    std::snprintf(
+        buffer, sizeof(buffer),
+        "[glyph-atlas] kind=%s pages=%llu entries=%llu bytes=%lluKB "
+        "hits=%llu misses=%llu inserts=%llu evictions=%llu repacks=%llu "
+        "consolidations=%llu downgrades=%llu rejected=%llu uploadKB=%llu\n",
+        label, static_cast<unsigned long long>(s.pages),
+        static_cast<unsigned long long>(s.entries),
+        static_cast<unsigned long long>(s.bytes >> 10),
+        static_cast<unsigned long long>(s.hits),
+        static_cast<unsigned long long>(s.misses),
+        static_cast<unsigned long long>(s.inserts),
+        static_cast<unsigned long long>(s.evictions),
+        static_cast<unsigned long long>(s.repacks),
+        static_cast<unsigned long long>(s.consolidations),
+        static_cast<unsigned long long>(s.downgrades),
+        static_cast<unsigned long long>(s.rejected),
+        static_cast<unsigned long long>(s.uploadBytes >> 10));
+    return buffer;
+}
 
 bool TVPGlyphAtlasEnabled() {
     // 显式开关优先：KRKR2_GLYPH_ATLAS=1/0 直接生效，双向语义保留；

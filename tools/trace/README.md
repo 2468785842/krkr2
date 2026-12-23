@@ -106,9 +106,11 @@ python tools/trace/text_parity.py --engine <krkr2> --game-root <副本>/tslm \
 `steps`，主指标是 `uploads`/`uploadBytes`/`readbacks`/`snapshots`/`localUploads`，
 覆盖面指标是 `[gpu-fallback] summary` 的分类计数与 `[gpu] 接管` 的算子名集合。
 
-`--switch KRKR2_GPU_RESIZE_COPY=1` 可重复指定，逐项覆盖档位（旧开关 `KRKR2_GPU_COPY`/
-`KRKR2_GPU_AUTHORITY`/`KRKR2_GPU_DROP_CPU` 在引擎里读取即忽略，保留传参只为历史档名对照）。
-所有档位另固定 `KRKR2_GPU_MOTION_STENCIL=0`，仅在插件模板对拍时显式覆盖。
+`--switch KRKR2_GPU_RESIZE_COPY=0` 等可重复指定，逐项覆盖档位（旧开关 `KRKR2_GPU_COPY`/
+`KRKR2_GPU_AUTHORITY`/`KRKR2_GPU_DROP_CPU` 在引擎里读取即忽略，探针从环境里移除它们，
+不再写入档位；`--switch` 也不再接受它们）。
+所有档位显式钉 `KRKR2_GPU_RESIZE_COPY=1`（产品默认）；`KRKR2_GPU_WARP_ALPHA`/
+`KRKR2_GPU_MOTION_STENCIL` 不写，保持引擎默认（未设置），仅在对照时显式覆盖。
 `--strict` 要求步骤通过、两类汇总行都出现、`[gpu-fallback] total=0`、零回退同步与 `families`
 各族计数为 0（`unknown` 桶允许无回退上下文的显式读回，如请求无头截图；该桶仍计入读回总量）。
 判据通过不代表性能达标。对比时同时看 `compose`、`fenceWaits`、`cpuSyncRequests`、
@@ -118,20 +120,19 @@ python tools/trace/text_parity.py --engine <krkr2> --game-root <副本>/tslm \
 `--gpu-stats` 开启引擎统计。对白图片不提供字形接管证据，另用
 `tests/smoke/repros/text_clip_alpha_repro.py --require-gpu` 核实。
 
-档位（全部显式赋值，**父 shell 的值一个都不继承**；旧 `KRKR2_GPU_COPY`/`AUTHORITY`/`DROP_CPU`
-/`WARP_ALPHA` 已被引擎忽略，保留传参只为档名与历史报告对照）：
+档位（已知开关一律先 pop，**父 shell 的值一个都不继承**；旧 `KRKR2_GPU_COPY`/`AUTHORITY`/
+`DROP_CPU` 已被引擎忽略并移除，`WARP_ALPHA`/`MOTION_STENCIL` 保持引擎默认不写入）：
 
-| `--config` | `KRKR2_GPU_COPY` | `KRKR2_GPU_RESIZE_COPY` | 语义 |
-|---|---|---|---|
-| `hardware` | 0 | 0 | 默认档（旧 COPY/AUTH 开关忽略后行为同 hardware-copy1） |
-| `hardware-copy1` | 1 | 0 | 与 t1 GPU 权威档（`hardware-copy1`）同名同口径的对照档 |
-| `hardware-copy1-resize` | 1 | 1 | 尺寸变化写时复制在 GPU 上做（resize 档） |
+| `--config` | `KRKR2_GPU_RESIZE_COPY` | 语义 |
+|---|---|---|
+| `hardware` | 1 | 产品默认档（尺寸变化写时复制在 GPU 上做） |
+| `hardware-copy1` | 1 | 历史档名别名，当前行为同 `hardware` |
+| `hardware-copy1-resize` | 1 | 历史档名别名，当前行为同 `hardware` |
 
 `KRKR2_GPU_STATS=1` 每档都设（不设就没有两类退出汇总行）。引擎的
-`KRKR2_GPU_RESIZE_COPY` 自 2026-12-16 起默认开启；probe 为了与历史 t29 量测可比，仍把
-`hardware`/`hardware-copy1` 显式钉 0，要看关闭/开启的区别分别跑 `hardware` 与
-`hardware-copy1-resize`。`--config software` 已删除（t9，GPU 是唯一渲染后端），也不再有
-`--renderer` 传参。
+`KRKR2_GPU_RESIZE_COPY` 自 2026-12-16 起默认开启；探针现在与产品默认一致，三档都显式钉 1。
+要做关闭时的诊断对照，传 `--switch KRKR2_GPU_RESIZE_COPY=0`。`--config software` 已删除
+（t9，GPU 是唯一渲染后端），也不再有 `--renderer` 传参。
 
 量测前先清 `savedata/`（`run_steps.py --purge-savedata`），输出目录每次自动唯一；
 游戏目录必须是带 `smoke-manifest.json` 的副本，否则拒绝并退 2。基线落在
@@ -140,8 +141,8 @@ python tools/trace/text_parity.py --engine <krkr2> --game-root <副本>/tslm \
 
 ```sh
 python3 tools/trace/gpu_authority_probe.py --engine <krkr2> --game nekopara-vol0 \
-    --game-root <副本>/NEKOPARA-Vol.0 --config hardware-copy1 \
-    --hash-set hash_mac --output-dir out/team/gpu-authority/baseline/run1/hardware-copy1
+    --game-root <副本>/NEKOPARA-Vol.0 --config hardware \
+    --hash-set hash_mac --output-dir out/team/gpu-authority/baseline/run1/hardware
 python3 tools/trace/gpu_authority_probe.py --merge \
     out/team/gpu-authority/baseline/run2/*/gpu-authority-probe.json
 ```

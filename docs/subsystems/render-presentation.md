@@ -415,7 +415,7 @@ D24S8。macOS M3 上模板自检通过；其他平台需复跑。
 - **无头延迟下载**（t2）：`HeadlessHost.cpp` 在交帧时只冻结 GPU 快照并递增 `frame.serial`，请求帧
   状态/哈希/截图时才 `DownloadFrame()`；两次观察之间合并（coalesced），观察粒度不改变
   `(serial, hash)` 序列。`presentUploads` 只统计窗口软件帧上传（GPU 呈现路径为 0）。
-- `KRKR2_GPU_RESIZE_COPY` 默认开启：等尺寸与改尺寸的 keepimage 写时复制都在 GPU 上做重叠区拷贝；`=0` 仅保留作 CPU 重建的诊断对照。`gpu_authority_probe.py` 的 `hardware`/`hardware-copy1` 档为了与历史 t29 量测可比仍显式钉 `RESIZE=0`。
+- `KRKR2_GPU_RESIZE_COPY` 默认开启：等尺寸与改尺寸的 keepimage 写时复制都在 GPU 上做重叠区拷贝；`=0` 仅保留作 CPU 重建的诊断对照。`gpu_authority_probe.py` 三档现在都按产品默认显式钉 `RESIZE=1`，`hardware-copy1`/`hardware-copy1-resize` 仅作历史别名；要复现关闭对照用 `--switch KRKR2_GPU_RESIZE_COPY=0`。
 - `fenceWaits`/`cpuSyncRequests` 统计等待与同步请求；`fallbackSyncRequests=0`（无回退括号上下文）。
 
 ### `[gpu-stats]` 的计数口径
@@ -518,17 +518,19 @@ t27/t30 修复 tslm crossfade 的跨尺寸 SD 混合并补齐拒绝分类（`dev
 | 平台 | 合成/呈现证据 | 状态 |
 |---|---|---|
 | macOS（arm64） | 2026-12-15 最终树（t29 PASS 7/7、t31 review pass）：ctest 498/498、sdlgpu 6/6、9 条 runtime、默认档 steps 10/10 + 检查点 + 3 BMP sha、tslm `text_parity` 默认 exit 0 + `run_steps --hash-set hash_mac` 13/13、`window_parity` 三场景 0/0、motion 两档、GPU 不可用/呈现失败错误路径、`--renderer` 退出 2 | **已取得（本轮唯一验证平台；t29 最终字节 5b5b8e11…）** |
-| Windows 11 + Vulkan | 2026-12-13 迁移期历史证据：Vulkan 合成与 GPU swapchain 呈现、`window_parity` 9/10 次 `max_delta=0`、C1/C2/C5/C6；**GPU-only 迁移后未复跑** | 历史，未验证当前树 |
+| Windows 10 + GTX 1650 Vulkan | 2026-12-23 当前树（`cb7aee2a` 上方 P0 dirty 工作树，Debug + Release，Vulkan 1.4.341）：`window_parity` 4 夹具 30 帧 × repeat 2 全部 `max_delta=0`；`tslm` Release 无头 13/13（Windows 黄金重采 opening `eca6239c…`/dialog `dbc8d74d…`）；`nekopara-vol0` Debug 8/8（`opening-room` 重采 `6958fd36…`，三份副本一致）；`gpu_authority_probe --config hardware` `[gpu-fallback] total=0 compose=0`；headless 三个探针通过；MotionPlayer 真实游戏双轨（窗口 720→900、无头 840→1740）全量与跳过状态/帧哈希一致；Debug 全量 CTest 582/582（转场 provider 注册测试的双重 Release 已修）。证据见 [报告](../../.agents/reports/2026-12-23-windows-gpu-p0.json) | **已取得当前树硬件 Vulkan 证据（dirty；其他平台待补）** |
+| Windows（迁移期） | 2026-12-13 历史证据：Vulkan 合成与 GPU swapchain 呈现、`window_parity` 9/10 次 `max_delta=0`、C1/C2/C5/C6 | 历史 |
 | Linux（WSL + llvmpipe） | 只有设备级软件 Vulkan 正确性证据（`device type=4`、`--require-hardware` 以 4 拒绝）；引擎级对拍未取得 | 未验证当前树 |
 | Android | 未跑 | 未验证 |
 
 **跨平台呈现验证缺口**：代码已统一为所有平台走 SDL_GPU swapchain，并删除窗口 `SDL_Renderer`
-呈现路径与 `KRKR2_GPU_PRESENT` 开关；但 Windows/Linux/Android 的 SDL_GPU 呈现仍未在 GPU-only
-当前树复跑。平台验收前不得写成"四平台都已 GPU 呈现"。
+呈现路径与 `KRKR2_GPU_PRESENT` 开关；Windows 已取得 2026-12-23 当前树证据，Linux/Android 与
+macOS 当前树仍未复跑。平台验收前不得写成"四平台都已 GPU 呈现"。
 
 CI 门禁：`.github/workflows/tests.yml` 的 `windows-gpu` 作业与 Linux lavapipe 步骤（t23/F2 已把
 `imageops_repro.py` 移入 lavapipe GPU 步骤并去掉 `--renderer software`）仍未有本轮 CI 复跑记录；
-不要把 macOS 结果外推到其他平台。
+`scene_matrix.py --check` 已加入 Linux 与 `windows-gpu` 作业，`KRKR2_GPU_COPY=1` 已移除；
+不要把单机结果外推到其他平台。
 
 ## 共享设备与多窗口
 

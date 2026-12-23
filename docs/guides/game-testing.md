@@ -10,7 +10,7 @@
 
 ```sh
 # 1) 真实游戏：准备独立副本 → 跑 steps → PNG + 剧情位置 + 帧哈希
-python tests/smoke/core/run_game.py <game-id> --source <游戏安装目录或解包目录>
+python tests/smoke/core/run_game.py <game-id> --source <游戏安装目录或解包目录> [--hash-set hash_mac]
 
 # 2) 同一份 steps 在另一个引擎上重跑并逐步对拍（第一处不同即停，退 1）
 python tests/smoke/core/run_game.py <game-id> --source <安装目录> --diff <另一个 krkr2>
@@ -54,10 +54,10 @@ python tools/trace/headless_probe.py --engine <krkr2> --output-dir out/headless
 | 副本 | `dialog` 检查点 | 结果 |
 |---|---|---|
 | 含存档（`data999.ksd`/`datasc.ksd`/`datasu.ksd`/`savecheck`） | `3e47340c…` | 第 11 步失败 |
-| 删掉 `savedata/` | `d81f12a1…`（macOS 系统字体栈，2026-12-17 重采；Windows 旧 `hash` 仍为 `d66abe91…`） | 13/13 通过 |
+| 删掉 `savedata/` | `d81f12a1…`（macOS 系统字体栈，2026-12-17 重采；Windows 旧 `hash` 为 `d66abe91…`，2026-12-23 已重采为 `dbc8d74d…`） | 13/13 通过 |
 
 区域字节哈希绑定**引擎版本 + 字体面 + 缩放**，不跨平台通用：同一 `dialog` 检查点上，
-macOS 用系统字体栈得 `d81f12a1…`（2026-12-17 移除内置 Noto 后重采；此前内置 Noto 的历史值为 `03e7058d…`），Windows 旧 `hash` 为 `d66abe91…`，2026-12-12 之前的
+macOS 用系统字体栈得 `d81f12a1…`（2026-12-17 移除内置 Noto 后重采；此前内置 Noto 的历史值为 `03e7058d…`），Windows `hash` 2026-12-12 至 2026-12-23 为 `d66abe91…`（现为 `dbc8d74d…`），2026-12-12 之前的
 Windows 构建（黑体）则是 `a14bba9b…`。逐平台取值与重采记录见
 [tslm 场景说明](../../tests/smoke/games/tslm/README.md)；跨字体面/跨平台比较用
 `pixel_diff.py` 而不是字节哈希。
@@ -100,14 +100,15 @@ python tests/smoke/core/pixel_diff.py out/game-steps/run1 out/game-steps/run2 --
 `--windowed` 只影响宿主与截图目标，不影响 `steps` 语义。
 
 `--hash-set` 选择检查点用 `steps.json` 里的哪个黄金字段断言（`steps.json` 中已有 `hash`/
-`hash_mac`/`hash_gpu` 等字段）：`hash` 是历史采集字段（原软件合成/其他平台字体栈），`hash_mac`
+`hash_mac`/`hash_gpu` 等字段）；`run_steps.py` 与 `run_game.py`（含 `--diff` 的右侧引擎）都接受
+该参数，默认 `hash`。`hash` 是历史采集字段（原软件合成/其他平台字体栈），`hash_mac`
 是 macOS 默认字体栈采集的黄金，`hash_gpu` 通常为 `null`（只记录不断言）。GPU-only 后不再由
 软件后端实时产生新值，断言哪个字段由 `--hash-set` 决定；缺字段时该检查点只记录，需要断言先补字段。
 字节哈希只在同一构建、同一字体栈/平台内可比（换字体面/跨平台比较用 `pixel_diff.py`）；不要用
 帧哈希判断混合路径：GPU 管线舍入与软件定点公式可能差 1~2 个灰阶，只有"拷贝类"操作才可用哈希
 相等断言。**画面 hash 的权威基准用 tslm**（不依赖 motionplayer）：2026-12-17 移除内置字体后，
 macOS 系统字体栈重采 `opening = eca6239c…`、`dialog = d81f12a1…`，13/13 通过。历史值：
-`600f7ffe…`/`8608802e…` 是 `AlphaBlend_d` 早退修正前 GPU 管线的 1 灰阶差，
+`600f7ffe…`/`8608802e…` 是 `AlphaBlend_d` 早退修正前 GPU 管线的 1 灰阶差（Windows `opening` 于 2026-12-23 重采为 `eca6239c…`），
 `03e7058d…` 是 2026-12-15 内置 Noto 字体的修正后值。nekopara-vol0 使用 motionplayer 动画，
 画面 hash 不作为权威判据（其旧 `opening-room = ebeef6aa…` 与 t1 截图不再作为当前回归门限），
 可按单场景另行对拍（见

@@ -29,7 +29,9 @@
 #include "threadpool11/pool.hpp"
 #endif
 
+#include <exception>
 #include <thread>
+#include <vector>
 
 //---------------------------------------------------------------------------
 // tTVPThread : a wrapper class for thread
@@ -144,14 +146,29 @@ tjs_int TVPGetThreadNum() {
 
 //---------------------------------------------------------------------------
 void TVPExecThreadTask(int numThreads, TVP_THREAD_TASK_FUNC func) {
+    if(numThreads <= 0)
+        return;
     if(numThreads == 1) {
         func(0);
         return;
     }
 #if !defined(USING_THREADPOOL11)
+    // OpenMP 并行区里逃出的异常会 std::terminate。按索引记录首个/全部异常，
+    // 并行区结束后在调用线程按索引顺序重抛，单线程路径保持直接抛出。
+    std::vector<std::exception_ptr> errors(
+        static_cast<std::size_t>(numThreads));
 #pragma omp parallel for schedule(static)
-    for(int i = 0; i < numThreads; ++i)
-        func(i);
+    for(int i = 0; i < numThreads; ++i) {
+        try {
+            func(i);
+        } catch(...) {
+            errors[static_cast<std::size_t>(i)] = std::current_exception();
+        }
+    }
+    for(const std::exception_ptr &error : errors) {
+        if(error)
+            std::rethrow_exception(error);
+    }
 #else
     static threadpool11::Pool pool;
     std::vector<std::future<void>> futures;

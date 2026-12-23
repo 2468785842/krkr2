@@ -1,6 +1,6 @@
 # OpenMP 选项没有传到实际任务执行目标
 
-Status: proposed（归属错误已确认，待按实施计划修复）
+Status: proposed（O1 契约测试、O2 归属修复、O3 异常安全已落地；Linux 编译闭包与同机性能基线待补）
 
 ## 现象与证据
 
@@ -65,3 +65,19 @@ OpenMP 还是替换为可控的标准线程实现。两步分开提交，避免�
 - 跑新增任务契约测试、core/utils 相关单测、同机像素与 CPU 场景对比；结果不劣于基线，差异需有解释。
 - 记录 Linux/GCC 实际编译与链接闭包；Windows/MSVC、Android 未实际验证的范围保持写明。
 - 满足原完成条件（契约、真实目标归属、像素、异常、性能）后，把决定与实际命令写入本 note 及构建文档。
+
+## 2026-12-23 实施记录
+
+- O2：`find_package(OpenMP REQUIRED)` 与 `OpenMP::OpenMP_CXX` 从 `cpp/core/CMakeLists.txt`
+  的 `krkr2core INTERFACE` 移到 `cpp/core/utils/CMakeLists.txt` 的 `core_utils_module`
+  **PRIVATE** 依赖，保留 `if(NOT APPLE)` 条件。Windows Debug 的
+  `out/windows/debug/compile_commands.json` 中 `utils/impl/ThreadImpl.cpp` 已带 `-openmp`，
+  其他域的 TU 不再继承 OpenMP 选项（仅 core_utils_module 的 17 个 TU 带该选项）。
+- O3：`TVPExecThreadTask` 对 `numThreads <= 0` 直接返回、`== 1` 在调用线程执行；OpenMP 并行区
+  按索引捕获 `std::exception_ptr`，收敛后在调用线程按索引顺序重抛，避免异常穿过并行区触发
+  `std::terminate`。`USING_THREADPOOL11` 分支保持原 `future.get()` 语义。
+- O1：新增 `tests/unit/core/utils/thread_task_test.cpp`（登记 `thread_task_tests`），覆盖
+  0/1/2/多索引恰好一次、异常重抛与已启动任务收敛、嵌套调用、`TVPGetThreadNum` 覆盖与上限。
+  Windows x64 Debug：`thread_task_tests.exe` 6 用例 76 断言通过。
+- 未完成：Linux/GCC 的 compile_commands/链接闭包与 PSD ON 像素/耗时基线（本机只有 Windows
+  MSVC），Windows Release 与 Android 未实际验证；原 note 的 O1 性能基线仍未记录。

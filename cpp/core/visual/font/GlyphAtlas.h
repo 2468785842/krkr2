@@ -23,6 +23,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -205,3 +206,8 @@ void TVPGlyphAtlasInvalidateAll();
 
 //! 图集是否启用（`KRKR2_GLYPH_ATLAS`，默认开）。
 bool TVPGlyphAtlasEnabled();
+
+//! 格式化一行 `[glyph-atlas]` 退出统计（含末尾换行），供 stderr
+//! 输出与单测共用， 避免日志字段名与解析口径漂移。
+std::string FormatGlyphAtlasStatsLine(const char *kind,
+                                      const tTVPGlyphAtlasStats &stats);

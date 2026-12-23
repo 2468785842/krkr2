@@ -104,3 +104,10 @@ Status: proposed
   严格拒绝与登记表一致；插装能区分 CPU/传输/GPU 限制且不改变像素；CPU 死代码/依赖风险清除，
   后端结构/资源生命周期可维护、有界；文档、索引与 note 生命周期同步，未验证平台/场景显式列出。
   完成前不宣称“全平台 GPU 呈现完成”“所有算子 live 覆盖”或“性能已提升”。
+
+## 2026-12-23 P0 进展（Windows）
+
+- 已修工具/CI 漂移：`gpu_authority_probe.py` 三档都按产品默认显式钉 `KRKR2_GPU_RESIZE_COPY=1`、移除作废开关并把旧档名标为历史别名；`window_parity.py` 清理 software/hardware 旧文案与 `KRKR2_GPU_COPY` 示例；`run_game.py` 新增并透传 `--hash-set`；`.github/workflows/tests.yml` 删除已忽略的 `KRKR2_GPU_COPY=1`，Linux 与 `windows-gpu` 作业加入 `scene_matrix.py --check`。
+- 当前树 Windows 10 + GTX 1650 Vulkan（`cb7aee2a` 上方 P0 dirty 工作树）已取得：4 个自制夹具 `window_parity` 全部 `max_delta=0` 且重复确定；`tslm` Release 无头 13/13（Windows 黄金 2026-12-23 重采为 opening `eca6239c…`/dialog `dbc8d74d…`）；`gpu_authority_probe --config hardware` `[gpu-fallback] total=0 compose=0`；三个 headless 探针通过。证据见[报告](../../../reports/2026-12-23-windows-gpu-p0.json)。
+- 另修复 Debug CTest `unknown transition names still fall back to crossfade` 退出期崩溃：`trans_provider_registry_test.cpp` 的 `ProviderRef` 缺少移动/拷贝控制，NRVO 未生效时双重 Release 默认 provider，表静态析构访问已释放对象；删除拷贝并加移动构造后通过。MotionPlayer 真实游戏双轨（窗口 900 / 无头 1740）已跑通。
+- 仍未完成：干净提交后的全量重跑（本轮在同一内容上完成验证后提交）、Linux 硬件/lavapipe 与 Android 当前树复跑、macOS 当前树复验、GPU 时间与 P1 观测、P2–P4。

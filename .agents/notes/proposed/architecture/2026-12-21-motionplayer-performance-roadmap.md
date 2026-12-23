@@ -115,3 +115,10 @@ Windows x64 Debug、GTX 1650、Vulkan。原有 12×9、半径 2、σ=1.5 的用�
   `KRKR2_REQUIRE_MOTION_GPU=1 KRKR2_REQUIRE_GPU_MESH=1 ctest --test-dir out/windows/debug -R "motion surface GPU|mesh geometry cache|motion compute|queued motion" --output-on-failure --no-tests=error`
   通过 10/10；`motionplayer_blink_tests` 通过 89 项、33379 个断言；`sdlgpu_tests` 通过 197 项、
   12733 个断言；`KRKR2_GPU_MESH=0` 时网格缓存用例通过、曲面计算用例按预期跳过。
+
+## 2026-12-23 真实场景黄金与当前树基线
+
+- 匹配清单的归档（`data.xp3` `382fd335…`、`patch.xp3` `da6950f5…`）在当前树 Windows x64 Debug + GPU-only 上可进入正篇；`out/p0/nekopara-match*` 与 `nekopara-verified` 三份独立干净副本的检查点哈希均为 `6958fd36…`，`opening-room` 与 `opening` BMP 逐字节一致（`max_delta=0`），步骤 8/8 通过。`opening-room.hash` 已从 2026-12-06 软件渲染旧值 `c3856cfc…` 更新为当前 GPU-only 值并写回 README。
+- 当前帧与迁移 SDL_GPU compute 前的 2026-12-22 帧 `1e069bec…`（`out/geo/adiag/720.bmp`）相比有 72/921600 像素差、`max_delta=85`，其中 7 个在 `opening-room` 区域内（区域 `max_delta=38`），差异集中在立绘边缘，符合 11c20818 的 GPU float 网格/物理精度边界；详细统计见[基线报告](../../../reports/2026-12-23-windows-gpu-p0.json)。尚未做独立视觉审阅，不据此宣称像素闭环。
+- 双轨验收已用最终 Release 二进制（`328d7e18…`）执行 `motion_ab.py --profile nekopara-vol0`：真实窗口 720→900 与无头 840→1740 的 full/repeat/incremental 状态逐字节匹配（A/A 与 A/B 一致），720/840/900/1740 帧哈希与 BMP 哈希一致；`skip_candidates` 仅在 incremental 计数但 `skip_layer_hits=0`，与暂停叶节点跳过的现状一致。结果见 `out/p0/motion-track-window/report.json` 与 `out/p0/motion-track-headless/report.json`。
+- 未覆盖：其他平台；72 像素差异的独立视觉审阅仍待人工确认。

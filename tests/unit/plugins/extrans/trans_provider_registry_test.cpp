@@ -24,6 +24,13 @@ namespace {
     struct ProviderRef {
         iTVPTransHandlerProvider *Pro = nullptr;
 
+        ProviderRef() = default;
+        ProviderRef(const ProviderRef &) = delete;
+        ProviderRef &operator=(const ProviderRef &) = delete;
+        ProviderRef(ProviderRef &&other) noexcept : Pro(other.Pro) {
+            other.Pro = nullptr;
+        }
+
         ~ProviderRef() {
             if(Pro)
                 Pro->Release();

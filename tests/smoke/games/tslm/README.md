@@ -4,7 +4,7 @@
 `steps.json` 是输入序列与区域检查点。
 
 ```sh
-python tests/smoke/core/run_game.py tslm --source games-local/tslm
+python tests/smoke/core/run_game.py tslm --source games-local/tslm   # macOS 加 --hash-set hash_mac
 python tests/smoke/core/run_steps.py tslm --engine <krkr2> \
     --game-root out/game-smoke/tslm/games/tslm
 ```
@@ -31,7 +31,7 @@ python tests/smoke/core/run_steps.py tslm --engine <krkr2> \
 
 | 平台 | 默认字体面 | `dialog` 区域哈希 | `dialog` 整帧哈希 |
 |---|---|---|---|
-| Windows（当前，微软雅黑） | `Microsoft YaHei UI` / `Microsoft YaHei` | `d66abe91…`（= 本文件默认 `hash`） | `323935136908875092` |
+| Windows（当前，微软雅黑，GPU-only 2026-12-23 重采） | `Microsoft YaHei UI` / `Microsoft YaHei` | `dbc8d74d…`（= 本文件默认 `hash`） | `1437515593889481602` |
 | Windows（2026-12-12 之前，黑体） | `SimHei` | `a14bba9b…`（旧值，已作废） | `4587837566035753839` |
 | macOS（当前，系统字体） | CoreText 解析的系统字族（本机 PingFangUI 无法被 FreeType 打开，落到 Hiragino Sans GB） | `d81f12a1…`（= `hash_mac`，2026-12-17 重采） | `2804717715244668692`（2026-12-17） |
 | macOS（2026-12-17 之前，内置 Noto） | `NotoSansCJK-Regular.ttc` 的 Noto CJK 面 | `03e7058d…`（旧值，已作废） | `4897082180839023005`（旧值） |
@@ -42,9 +42,9 @@ Windows 落到哪个面由引擎决定：`cpp/core/visual/font/FontImpl.cpp` 的
 其他平台则使用 CoreText / fontconfig / `/system/fonts` 发现的系统字体；游戏脚本写的是
 `main/default.tjs` 里的 `kag.chDefaultFace = "ＭＳ ゴシック"`，两边都不装这个面，于是各自回退。
 `opening` 检查点是纯画面、没有引擎文字，历史两平台/两字体都是 `600f7ffe…`；2026-12-15 因
-`AlphaBlend_d` 早退修正（GPU 对齐 tvpgl，整屏最多差 1）macOS 重采为 `eca6239c…`，Windows
-`hash` 字段仍是旧值、需在 Windows 上用同一引擎重采后才能更新（macOS `hash_mac` 与旧值不同
-是预期，不再与 Windows `hash` 共用）。
+`AlphaBlend_d` 早退修正（GPU 对齐 tvpgl，整屏最多差 1）macOS 重采为 `eca6239c…`；
+2026-12-23 在 Windows Release + GPU-only 当前树重采同为 `eca6239c…`，`dialog` 重采为
+`dbc8d74d…`（两次独立运行检查点 BMP 逐字节一致），旧 Windows `d66abe91…` 已作废。
 
 2026-12-17 移除随包 Noto 字体后，macOS 改用系统字体栈：同一 Release 构建连跑两次 `dialog` 均为
 `d81f12a1…`（整帧 `2804717715244668692`），检查点 BMP `max_delta=0`，13/13 步通过；`opening`
@@ -70,10 +70,14 @@ python tests/smoke/core/run_steps.py tslm --engine <krkr2> \
 
 2026-12-12 第二次重采（字体栈换成微软雅黑，`d6b04635`）：`out/windows/w-verify` 重建后
 （krkr2.exe sha256 前缀 `1AC11A1D8121`）`Font.getList(0)` 从 1 项 `SimHei` 变成
-`Microsoft YaHei UI` / `Microsoft YaHei`；`dialog` 变为 `d66abe91…`、整帧
+`Microsoft YaHei UI` / `Microsoft YaHei`；当时 `dialog` 为 `d66abe91…`、整帧
 `323935136908875092`，两次运行哈希相同、检查点 BMP `max_delta=0`，13/13 步通过；
 `opening` 当时仍是 `600f7ffe…`（无文字，不受字体影响），`hash_mac` 未动；2026-12-15
-`AlphaBlend_d` 早退修正后 `hash_mac` 的 opening 重采为 `eca6239c…`（见下一节说明）。
+`AlphaBlend_d` 早退修正后 `hash_mac` 的 opening 重采为 `eca6239c…`。2026-12-23 在
+Windows Release（GPU-only 当前树，`cb7aee2a` 上方 P0 工作树）用同一引擎重采：
+`opening = eca6239c…`、`dialog = dbc8d74d…`；同一副本两次独立运行（`--purge-savedata`）
+四张 BMP `pixel_diff --threshold 0` 全部 `max_delta=0`，13/13 步通过，详见
+`.agents/reports/2026-12-23-windows-gpu-p0.json`。
 
 **历史记录**：`8608802e…` / `4897082180839023005` 是内置 Noto 时期 macOS 的旧值，已随字体资产
 移除作废；当前基准见上表。

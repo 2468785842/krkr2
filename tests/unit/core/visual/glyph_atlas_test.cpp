@@ -11,6 +11,7 @@
 #include "cpu_texture.h"
 
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include "CharacterData.h"
@@ -488,4 +489,37 @@ TEST_CASE(
     CHECK_FALSE(grayAtlas.Lookup(glyph, rejected));
     CHECK(grayAtlas.Stats().rejected == 1);
     delete glyph;
+}
+
+// ---------------------------------------------------------------------------
+// A1：退出统计口径由纯函数格式化，Gray/RGBA 共用并带 kind 字段；
+// 字段名与 [gpu-stats] 解析/文档保持一致（consolidations/uploadKB 不再缺项）。
+// ---------------------------------------------------------------------------
+TEST_CASE("GlyphAtlas stats line includes both atlases' counters",
+          "[glyph][GlyphAtlas]") {
+    tTVPGlyphAtlasStats stats;
+    stats.pages = 3;
+    stats.entries = 41;
+    stats.bytes = 768ULL << 10;
+    stats.hits = 1200;
+    stats.misses = 37;
+    stats.inserts = 39;
+    stats.evictions = 4;
+    stats.repacks = 2;
+    stats.consolidations = 1;
+    stats.downgrades = 5;
+    stats.rejected = 6;
+    stats.uploadBytes = 97ULL << 10;
+
+    const std::string gray = FormatGlyphAtlasStatsLine("gray", stats);
+    CHECK(gray ==
+          "[glyph-atlas] kind=gray pages=3 entries=41 bytes=768KB "
+          "hits=1200 misses=37 inserts=39 evictions=4 repacks=2 "
+          "consolidations=1 downgrades=5 rejected=6 uploadKB=97\n");
+
+    stats.consolidations = 0;
+    const std::string rgba = FormatGlyphAtlasStatsLine("rgba", stats);
+    CHECK(rgba.find("kind=rgba") != std::string::npos);
+    CHECK(rgba.find("consolidations=0") != std::string::npos);
+    CHECK(rgba.find("uploadKB=97") != std::string::npos);
 }

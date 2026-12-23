@@ -157,7 +157,8 @@ def run_diff(args, manifest, steps, source, output_dir, left_results, left_engin
     archives, proceed = check_archives(right_root, manifest, args.unstrict_archives)
     if not proceed:
         return 0
-    right_results, right_failures = run_steps(right_engine, right_root, steps, diff_dir)
+    right_results, right_failures = run_steps(right_engine, right_root, steps, diff_dir,
+                                              hash_set=args.hash_set)
     convert_all(diff_dir)
     report = diff_dir / "steps-report.json"
     report.write_text(json.dumps(
@@ -211,6 +212,9 @@ def main():
                              "第一处不同即停并以 1 退出")
     parser.add_argument("--unstrict-archives", action="store_true",
                         help="归档哈希不符也继续运行，并把实际哈希记进报告")
+    parser.add_argument("--hash-set", default="hash",
+                        help="检查点用 steps.json 里的哪个黄金字段（默认 hash；"
+                             "macOS 用 hash_mac，GPU 路径可选 hash_gpu）")
     args = parser.parse_args()
 
     entry_dir = DATA / args.game
@@ -261,12 +265,13 @@ def main():
     output_dir.mkdir(parents=True, exist_ok=True)
     for stale in list(output_dir.glob("*.bmp")) + list(output_dir.glob("*.png")):
         stale.unlink()
-    results, failures = run_steps(engine, root, steps, output_dir)
+    results, failures = run_steps(engine, root, steps, output_dir,
+                                  hash_set=args.hash_set)
     report_path = output_dir / "steps-report.json"
     report_path.write_text(json.dumps(
         {"game": args.game, "game_root": str(root), "source": str(source),
          "archives": archives, "steps": results, "passed": not failures,
-         "failed": len(failures)},
+         "failed": len(failures), "hash_set": args.hash_set},
         ensure_ascii=False, indent=2), encoding="utf-8")
     convert_all(output_dir)
     print(summarize(args.game, root, output_dir, results, failures, report_path))

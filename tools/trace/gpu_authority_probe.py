@@ -16,27 +16,22 @@
 
 配置（`--config`）：
 
-| 取值 | COPY | AUTH | RESIZE | WARP | DROP |
-|---|---|---|---|---|---|---|
-| `hardware` | `hardware` | 0 | 0 | 0 | 0 | 0 |
-| `hardware-copy1` | `hardware` | 1 | 1 | 0 | 0 | 0 |
-| `hardware-copy1-resize` | `hardware` | 1 | 1 | 1 | 0 | 0 |
+| 取值 | RESIZE | 语义 |
+|---|---|---|
+| `hardware` | 1 | 产品默认（尺寸变化写时复制走 GPU）；`KRKR2_GPU_RESIZE_COPY` 显式钉 1 |
+| `hardware-copy1` | 1 | 历史别名，当前行为同 `hardware` |
+| `hardware-copy1-resize` | 1 | 历史别名，当前行为同 `hardware` |
 
-列名对应 `KRKR2_GPU_` 开头的开关：`COPY`=`KRKR2_GPU_COPY`、
-`AUTH`=`KRKR2_GPU_AUTHORITY`、`RESIZE`=`KRKR2_GPU_RESIZE_COPY`、
-`WARP`=`KRKR2_GPU_WARP_ALPHA`、`DROP`=`KRKR2_GPU_DROP_CPU`；
+列名对应仍被引擎读取的 `KRKR2_GPU_` 开关：`RESIZE`=`KRKR2_GPU_RESIZE_COPY`、
+`WARP`=`KRKR2_GPU_WARP_ALPHA`、`MOTION_STENCIL`=`KRKR2_GPU_MOTION_STENCIL`；
 另加 `KRKR2_GPU_STATS=1`（两类汇总行的打印开关，不设就只有周期性上传行、
-没有退出汇总）。t9 之后 `software` 档已删除（GPU 唯一后端），
-`AUTH`/`RESIZE`/`WARP`/`DROP` 照样钉死。
+没有退出汇总）。GPU 是唯一后端后 `KRKR2_GPU_COPY`/`KRKR2_GPU_AUTHORITY`/
+`KRKR2_GPU_DROP_CPU` 已作废（读取即忽略并打印 obsolete 提示），探针会从环境
+里移除它们，不把它们写进档位；`software` 档也已删除。
 
-**这些开关一律显式赋值，父 shell 的值一个都不继承**：先 pop 再按档位写。
-梭口的不是一个开关而是量级——父 shell 里留着 `KRKR2_GPU_RESIZE_COPY=1` 时，
-同一份 steps 在 `hardware-copy1` 档会量出 uploadBytes 17880MB / uploads 89316
-（而不是 30447MB / 225699），两份"同一档"的数字没法比。所以：
-`hardware-copy1` 永远钉 `RESIZE=0`（与 t2 改前基线、t8 验收同口径），
-要看打开该开关的收敛效果就用 `hardware-copy1-resize` 这一档显式测。
-`AUTH` 显式钉成与 `COPY` 同值：引擎里它默认跟随 `KRKR2_GPU_COPY`，钉住之后
-档名与"完成路径是否 GPU 权威"才对得上，父 shell 的 =0/=1 也不会偷偷改语义。
+**量测开关一律显式处理，父 shell 的值一个都不继承**：先 pop 掉全部已知开关，
+再写入档位值；`WARP`/`MOTION_STENCIL` 不写，保持引擎默认（未设置）。这样
+父 shell 里残留的 `KRKR2_GPU_RESIZE_COPY=0` 不会把产品默认档量成诊断对照。
 
 约束（与 `run_steps.py` 同一套副本门禁）：
 
@@ -49,8 +44,8 @@
 
     python3 tools/trace/gpu_authority_probe.py --engine <krkr2> \
         --game nekopara-vol0 --game-root <副本>/NEKOPARA-Vol.0 \
-        --config hardware-copy1 --hash-set hash_mac \
-        --output-dir out/team/gpu-authority/baseline/hardware-copy1
+        --config hardware --hash-set hash_mac \
+        --output-dir out/team/gpu-authority/baseline/hardware
 
 量测本身不改判据：`--ignore-steps-failure` 只在"只取计数、不判像素"时放行
 steps 判据失败（默认失败即退 1，JSON 仍写出）。
@@ -99,32 +94,31 @@ FALLBACK_MARKER = "[gpu-fallback] summary "
 FALLBACK_METHODS_MARKER = "[gpu-fallback] "
 TAKEOVER_MARKER = "[gpu] 接管 "
 
-# config -> (renderer, 档位差分环境变量)。KRKR2_GPU_STATS 对所有 config 都开：
+# config -> 档位差分环境变量。KRKR2_GPU_STATS 对所有 config 都开：
 # 没有它就既没有 [gpu-stats] summary 也没有 [gpu-fallback] summary（见
 # SdlGpu.cpp 的 ArmStatsSummary 与 SdlGpuRenderManager.cpp 的 ArmFallbackSummary）。
 #
-# 三档分别量"GPU 参与面"的三个台阶；第四档 `hardware-copy1-resize` 是显式
-# 打开尺寸变化写时复制的对照档，用来复现 t8 的收敛数字（同一份 steps、同一台
-# 机器：copy1 档 uploadBytes 30447MB → resize 档 17880MB，uploads 225699 →
-# 89316，差一个量级）。
 # t9：GPU 是唯一渲染后端——`software` 档已删除，也不再有 `--renderer` 传参。
-# KRKR2_GPU_COPY / KRKR2_GPU_AUTHORITY 在 t5 之后读取即被忽略，保留档名只为
-# 与历史报告的数字对照（同一份 steps、同一台机器、同一二进制才可比）。
+# t5/t20：KRKR2_GPU_COPY / KRKR2_GPU_AUTHORITY / KRKR2_GPU_DROP_CPU 读取即被忽略，
+# 探针从子进程环境里移除它们，不再写入档位。
+# 产品默认 KRKR2_GPU_RESIZE_COPY=1（尺寸变化写时复制在 GPU 上做），三档都按产品
+# 默认钉 1；`hardware-copy1` / `hardware-copy1-resize` 仅保留为历史档名别名，
+# 同一份 steps、同一台机器、同一二进制下与 `hardware` 量到的是同一行为。
+_PRODUCT_DEFAULT = {"KRKR2_GPU_RESIZE_COPY": "1"}
 CONFIGS = {
-    "hardware": ({"KRKR2_GPU_COPY": "0"}),
-    "hardware-copy1": ({"KRKR2_GPU_COPY": "1"}),
-    "hardware-copy1-resize": ({"KRKR2_GPU_COPY": "1",
-                               "KRKR2_GPU_RESIZE_COPY": "1"}),
+    "hardware": _PRODUCT_DEFAULT,
+    "hardware-copy1": _PRODUCT_DEFAULT,
+    "hardware-copy1-resize": _PRODUCT_DEFAULT,
 }
 
-# 所有档共同钉死为 0 的开关：它们都改变"整层搬运次数/字节"的量级，父 shell 的
-# 值一漏进来量测就不再有可比性（尤其是 KRKR2_GPU_RESIZE_COPY：号称"三轮收敛"
-# 的数字只有在它=1 时才成立，而 t2 的改前基线与 t8 的验收都在它=0 下采）。
-# KRKR2_GPU_AUTHORITY 在引擎里默认跟随 KRKR2_GPU_COPY，这里按档位显式钉成同值，
-# 免得父 shell 的 =0/=1 把"完成路径归属"换掉却不体现在档名上。
-PINNED_ZERO = ("KRKR2_GPU_DROP_CPU", "KRKR2_GPU_RESIZE_COPY",
-               "KRKR2_GPU_WARP_ALPHA", "KRKR2_GPU_MOTION_STENCIL")
-PINNED_SWITCHES = ("KRKR2_GPU_COPY", "KRKR2_GPU_AUTHORITY") + PINNED_ZERO
+# 已作废开关：只从环境里 pop，不写入；引擎读到它们会打印 obsolete 提示。
+OBSOLETE_SWITCHES = ("KRKR2_GPU_COPY", "KRKR2_GPU_AUTHORITY",
+                     "KRKR2_GPU_DROP_CPU")
+# 仍被引擎读取、但产品默认开启（WARP）或关闭（MOTION_STENCIL）的开关：只 pop
+# 不写，避免父 shell 残留值改变量测口径；需要对照时用 --switch 临时覆盖。
+DEFAULT_SWITCHES = ("KRKR2_GPU_WARP_ALPHA", "KRKR2_GPU_MOTION_STENCIL")
+MEASURED_SWITCHES = ("KRKR2_GPU_RESIZE_COPY",) + DEFAULT_SWITCHES
+PINNED_SWITCHES = MEASURED_SWITCHES
 
 # 该 config 必须出现的汇总行。GPU 唯一后端，两类汇总行都必须有。
 REQUIRED_SUMMARIES = {
@@ -468,45 +462,39 @@ def resolve_game_root(game_root, games_dir, manifest, game):
 
 
 def build_environment(config, switches=()):
-    """按档位构造引擎环境：量测相关的开关一律**显式**赋值，不继承父 shell。
+    """按档位构造引擎环境：量测相关的开关一律**显式**处理，不继承父 shell。
 
-    先 pop 掉全部量测开关再按档位赋值。漏一个的后果是量级级的：父 shell 里
-    留着 `KRKR2_GPU_RESIZE_COPY=1` 时 `hardware-copy1` 的 uploadBytes 会从
-    30447MB 掉到 17880MB（uploads 225699→89316），两份"同一档"的数字无法比较。
-    t9：GPU 唯一后端，不再有 `software` 档；其余开关照样钉死。
+    先 pop 掉全部已知开关（含已作废项），再写入产品默认/档位值。漏一个的后果
+    是量级级的：父 shell 里残留 `KRKR2_GPU_RESIZE_COPY=0` 时产品默认档会被量成
+    CPU 行拷贝诊断对照（历史 copy1 档 30447MB vs resize 档 17880MB 的差异）。
+    t9：GPU 唯一后端，不再有 `software` 档。
     """
     extra = CONFIGS[config]
     renderer = "hardware"
     env = dict(os.environ)
-    for name in (*PINNED_SWITCHES, "KRKR2_GPU_STATS"):
+    for name in (*OBSOLETE_SWITCHES, *MEASURED_SWITCHES, "KRKR2_GPU_STATS"):
         env.pop(name, None)
     env["KRKR2_GPU_STATS"] = "1"
-    for name in PINNED_ZERO:
-        env[name] = "0"
     env.update(extra)
-    # 完成路径归属默认跟随 GPU_COPY；显式钉成同值，档名与实际行为才对得上。
-    env["KRKR2_GPU_AUTHORITY"] = extra.get("KRKR2_GPU_COPY", "0")
-    # 覆盖仅影响指定项，保持其余开关不变，便于单变量配对。
+    # 覆盖仅影响指定项（仍保持其余开关为上面的档位/默认值），便于单变量配对。
     overrides = dict(item.split("=", 1) for item in switches)
     env.update(overrides)
     return renderer, {**extra, **overrides}, env
 
 
 def record_environment(env):
-    """JSON 里要留档的量测开关：钉死值与档位差分都在，事后能核对测的是哪一档。"""
-    return {name: env[name] for name in ("KRKR2_GPU_STATS",) + PINNED_SWITCHES
+    """JSON 里要留档的量测开关：档位值与显式覆盖都在，事后能核对测的是哪一档。"""
+    return {name: env[name] for name in ("KRKR2_GPU_STATS",) + MEASURED_SWITCHES
             if name in env}
 
 
-SWITCH_LABELS = (("KRKR2_GPU_COPY", "COPY"), ("KRKR2_GPU_AUTHORITY", "AUTH"),
-                 ("KRKR2_GPU_RESIZE_COPY", "RESIZE"),
+SWITCH_LABELS = (("KRKR2_GPU_RESIZE_COPY", "RESIZE"),
                  ("KRKR2_GPU_WARP_ALPHA", "WARP"),
-                 ("KRKR2_GPU_DROP_CPU", "DROP"),
                  ("KRKR2_GPU_MOTION_STENCIL", "MOTION_STENCIL"))
 
 
 def switch_label(probe):
-    """`COPY=1 AUTH=1 RESIZE=0 WARP=0 DROP=0`：表格里一眼看出这行是哪一档。"""
+    """`RESIZE=1 WARP=— ...`：表格里一眼看出这行是哪一档。"""
     env = probe.get("env", {})
     return " ".join(f"{short}={env.get(name, '—')}"
                     for name, short in SWITCH_LABELS)
@@ -742,7 +730,7 @@ def merge(paths, markdown_out=None):
     # 目录名的字母序无关；同名的重复运行再按输出目录排。
     order = {name: index for index, name in enumerate(CONFIGS)}
     rows.sort(key=lambda row: (order.get(row["config"], len(CONFIGS)), row["config"]))
-    header = ("| 配置 | 开关（COPY/AUTH/RESIZE/WARP/DROP） | steps | uploads | "
+    header = ("| 配置 | 开关（RESIZE/WARP/MOTION_STENCIL） | steps | uploads | "
               "uploadMB | 整层上传 | readbacks | readbackKB | 整层回读 | "
               "按族回读/重传（Top3） | snapshots | snapshotUs | localUploads | "
               "回退合计 | 回退分类 | 接管算子 | 备注 |")
@@ -783,12 +771,12 @@ def built_parser():
     parser.add_argument("--games-dir", default=None,
                         help="含 <game_dir> 的父目录；缺省读 $KRKR_GAMES_DIR")
     parser.add_argument("--config", choices=tuple(CONFIGS), default="hardware",
-                        help="hardware（KRKR2_GPU_COPY=0）| "
-                             "hardware-copy1（=1）；默认 hardware")
+                        help="hardware（产品默认，RESIZE_COPY=1）；"
+                             "hardware-copy1 / hardware-copy1-resize 为历史别名")
     parser.add_argument("--strict", action="store_true",
                         help="校验硬件路径的零回退和零修改后重传，缺计数则失败")
     parser.add_argument("--switch", action="append", default=[], metavar="KEY=0|1",
-                        choices=[f"{key}={value}" for key in PINNED_SWITCHES
+                        choices=[f"{key}={value}" for key in MEASURED_SWITCHES
                                  for value in (0, 1)],
                         help="单独覆盖一个 KRKR2_GPU_* 量测开关，可重复；最终值见 env")
     parser.add_argument("--hash-set", default=None,

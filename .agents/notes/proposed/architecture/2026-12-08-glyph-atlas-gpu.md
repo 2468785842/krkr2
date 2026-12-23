@@ -1,6 +1,6 @@
 # 文字合成上 GPU：字形图集与算子接管设计
 
-Status: proposed（实现本体已完成；仅剩真实游戏采帧与收敛估计，见实施计划）
+Status: proposed（实现本体与 A1 观测已完成；A2 真实游戏采帧与 A3 收敛估计待办）
 
 > 2026-12-15 现状：GPU 唯一后端已落地，软件渲染管理器已删除；软件侧对照数字只作历史。
 > 本 note 的设计推导、逐阶段实现记录、验收数字与陷阱已移入
@@ -62,3 +62,13 @@ Status: proposed（实现本体已完成；仅剩真实游戏采帧与收敛估�
 
 - A1 统计真实可用且两种图集都可见；A2 在至少一个真实游戏的文本场景完成开/关对照与稳定性判断；
   A3 给出数值化 oracle 差距与去留结论。单测通过不等于真实游戏采帧完成，未覆盖平台/字体面明确记录。
+
+## 2026-12-23 A1 实施记录
+
+- `FormatGlyphAtlasStatsLine(kind, stats)` 导出为只读格式化函数，`PrintGlyphAtlasStatsAtExit()`
+  在 `KRKR2_GPU_STATS=1` 时分别输出 `kind=gray` / `kind=rgba` 两行，字段包含
+  pages/entries/bytes/hits/misses/inserts/evictions/repacks/consolidations/downgrades/rejected/uploadKB。
+- 图集所有 `Update`（页首传子矩形、重打包、整合）均处在 `TransferSourceScope(GlyphAtlas)` 内，
+  `[gpu-stats]` 的 `uploadSources` 已按 `GlyphAtlas` 归因；`dirty_region_test.cpp` 覆盖了该归因。
+- 单测 `glyph_atlas_tests` 新增统计行用例（9 用例 5071 断言通过）。A2 真实游戏采帧（开/关对照、
+  命中率/峰值页数/上传字节）与 A3 oracle 收敛估计仍未执行。

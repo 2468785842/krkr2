@@ -8,11 +8,11 @@
     { "action": "click_layer", "name": "start" },
     { "action": "step", "frames": 30 },
     { "action": "expect_position", "storage": "custom.ks", "min_line": 50 },
-    { "action": "checkpoint", "name": "opening", "region": [0.05, 0.05, 0.3, 0.2], "hash": "600f7ffe4353d3b77ae8fce5303ca8b4bb727ae95886768aad51573b7fe3dfb5", "hash_mac": "eca6239c8fe510762b6a8de2150ec7f7f7a6d0912eca417c040d43370d0cffda", "hash_gpu": null },
+    { "action": "checkpoint", "name": "opening", "region": [0.05, 0.05, 0.3, 0.2], "hash": "eca6239c8fe510762b6a8de2150ec7f7f7a6d0912eca417c040d43370d0cffda", "hash_mac": "eca6239c8fe510762b6a8de2150ec7f7f7a6d0912eca417c040d43370d0cffda", "hash_gpu": null },
     { "action": "key", "code": "return", "times": 6, "frames": 30 },
     { "action": "expect_position", "storage": "１.ks", "min_line": 1 },
     { "action": "step", "frames": 120 },
-    { "action": "checkpoint", "name": "dialog", "region": [0.1, 0.6, 0.8, 0.3], "hash": "d66abe91b3b8541ce42755c2315b7ff8be226d8b1286ce36e0d63b03bdcfed3f", "hash_mac": "d81f12a1397e343bbddb37b4a65d13d69bff3b9d286fef3b3948f428eda498f6", "hash_gpu": null },
+    { "action": "checkpoint", "name": "dialog", "region": [0.1, 0.6, 0.8, 0.3], "hash": "dbc8d74d52812f9255b619e59037281ded4aaf1bb11d88534a26cc19de738aab", "hash_mac": "d81f12a1397e343bbddb37b4a65d13d69bff3b9d286fef3b3948f428eda498f6", "hash_gpu": null },
     { "action": "screenshot", "name": "dialog" },
     { "action": "quit" }
   ]

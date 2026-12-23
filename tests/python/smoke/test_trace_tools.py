@@ -637,14 +637,17 @@ class GpuAuthorityProbeTest(unittest.TestCase):
 
     def test_gpu_switch_override_is_local_and_independent(self):
         args = gpu_authority_probe.built_parser().parse_args([
-            "--switch", "KRKR2_GPU_DROP_CPU=1",
-            "--switch", "KRKR2_GPU_AUTHORITY=1"])
+            "--switch", "KRKR2_GPU_WARP_ALPHA=0",
+            "--switch", "KRKR2_GPU_MOTION_STENCIL=1"])
         _, extra, env = gpu_authority_probe.build_environment("hardware", args.switch)
-        self.assertEqual(extra["KRKR2_GPU_DROP_CPU"], "1")
-        self.assertEqual(env["KRKR2_GPU_AUTHORITY"], "1")
-        self.assertEqual(env["KRKR2_GPU_COPY"], "0")
+        self.assertEqual(extra["KRKR2_GPU_WARP_ALPHA"], "0")
+        self.assertEqual(env["KRKR2_GPU_MOTION_STENCIL"], "1")
+        self.assertEqual(env["KRKR2_GPU_RESIZE_COPY"], "1")
+        self.assertNotIn("KRKR2_GPU_COPY", env)
         _, _, default = gpu_authority_probe.build_environment("hardware")
-        self.assertEqual(default["KRKR2_GPU_DROP_CPU"], "0")
+        self.assertEqual(default["KRKR2_GPU_RESIZE_COPY"], "1")
+        self.assertNotIn("KRKR2_GPU_WARP_ALPHA", default)
+        self.assertNotIn("KRKR2_GPU_MOTION_STENCIL", default)
 
     def test_gpu_sync_and_family_counters_preserve_missing_fields(self):
         stats = gpu_authority_probe.parse_stats_summary([
@@ -660,34 +663,34 @@ class GpuAuthorityProbeTest(unittest.TestCase):
         self.assertIsNone(old["fenceWaits"])
         self.assertIsNone(old["families"])
 
-    def test_hardware_config_pins_gpu_copy_instead_of_inheriting_it(self):
-        # 父 shell 里的 KRKR2_GPU_COPY=1 不能漏进"默认 hardware"档，否则两档
-        # 测的是同一件事。
+    def test_hardware_config_matches_product_defaults_instead_of_inheriting(self):
+        # 父 shell 里的旧开关（已作废的 COPY=1、诊断用的 RESIZE=0）都不能漏进
+        # 产品默认档；三档都按产品默认 RESIZE_COPY=1 量测。
         import os
-        saved = os.environ.get("KRKR2_GPU_COPY")
+        saved = {name: os.environ.get(name) for name in
+                 ("KRKR2_GPU_COPY", "KRKR2_GPU_RESIZE_COPY")}
         os.environ["KRKR2_GPU_COPY"] = "1"
+        os.environ["KRKR2_GPU_RESIZE_COPY"] = "0"
         try:
             renderer, extra, env = gpu_authority_probe.build_environment("hardware")
             self.assertEqual(renderer, "hardware")
-            self.assertEqual(env["KRKR2_GPU_COPY"], "0")
-            self.assertEqual(extra, {"KRKR2_GPU_COPY": "0"})
+            self.assertNotIn("KRKR2_GPU_COPY", env)
+            self.assertEqual(env["KRKR2_GPU_RESIZE_COPY"], "1")
+            self.assertEqual(extra, {"KRKR2_GPU_RESIZE_COPY": "1"})
             self.assertEqual(env["KRKR2_GPU_STATS"], "1")
-            renderer, extra, env = gpu_authority_probe.build_environment(
-                "hardware-copy1")
-            self.assertEqual((renderer, env["KRKR2_GPU_COPY"]), ("hardware", "1"))
-            # t9/t23：software 配置随软件后端删除，只剩 GPU 权威档（hardware /
-            # hardware-copy1 / hardware-copy1-resize）；未知档名直接 KeyError。
-            renderer, _, env = gpu_authority_probe.build_environment(
-                "hardware-copy1-resize")
-            self.assertEqual((renderer, env["KRKR2_GPU_COPY"],
-                              env["KRKR2_GPU_RESIZE_COPY"]), ("hardware", "1", "1"))
+            for alias in ("hardware-copy1", "hardware-copy1-resize"):
+                renderer, extra, env = gpu_authority_probe.build_environment(alias)
+                self.assertEqual(renderer, "hardware")
+                self.assertEqual(env["KRKR2_GPU_RESIZE_COPY"], "1")
+                self.assertNotIn("KRKR2_GPU_COPY", env)
             with self.assertRaises(KeyError):
                 gpu_authority_probe.build_environment("software")
         finally:
-            if saved is None:
-                os.environ.pop("KRKR2_GPU_COPY", None)
-            else:
-                os.environ["KRKR2_GPU_COPY"] = saved
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
 
     def test_unique_dir_never_reuses_a_non_empty_output_dir(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -16,7 +16,7 @@ the windowed host does not exit after the capture. This tool runs the pair,
 kills each process once both files stop growing, and then applies the two
 parity gates documented in `docs/guides/game-testing.md`:
 
-    reference  engine software frames (backend independent): C1
+    reference  engine frames at layer size (independent of presentation): C1
                max_delta <= --reference-max-delta and no pixel over the count
                threshold.
     window     presented window frames: C2, which allows sub-pixel sampling on
@@ -27,19 +27,20 @@ parity gates documented in `docs/guides/game-testing.md`:
         --game tests/smoke/repros/fixtures/blend-matrix \\
         --output-dir out/window-parity/blend-matrix --frames 30
 
-Both frames are compared to the other backend's frame of the same kind, and the
-report (`window-parity-report.json`) keeps the two groups separate: windowed
-frames are at window pixel size (on a Retina display that is twice the logical
-size) while reference frames are at layer size.
+Both runs use the same GPU backend (t9: GPU-only, no --renderer); the two runs'
+frames of each kind are compared, and the report (`window-parity-report.json`)
+keeps the two groups separate: windowed frames are at window pixel size (on a
+Retina display that is twice the logical size) while reference frames are at
+layer size.
 
-`--repeat N` runs every backend N times and additionally requires the same
+`--repeat N` runs each side N times and additionally requires the same GPU
 backend to produce identical frames (max_delta 0), which is the precondition
-for any cross-backend number to mean anything.
+for any repeatability number to mean anything.
 
 `KRKR2_AUTOKEY`/`KRKR2_AUTOCLICK` are dropped by the host while the window is not
 focused (`SetFocused(0)` makes `GetWindowActive()` false, so key/button handling
 returns early), so a run that "advances the game" with synthetic input can end up
-capturing the startup screen on both backends and still pass. When `--key`/
+capturing the startup screen on both runs and still pass. When `--key`/
 `--click` is given this tool therefore also runs the same scene without that
 input and compares the window frames: identical frames mean the input had no
 measurable effect and the run is reported as a failure (`input_effect` in the
@@ -139,7 +140,7 @@ def capture_environment(backend, output_dir, frames, size=None, key=None,
     """Environment overrides for one capture run.
 
     `extra` (a list of KEY=VALUE strings) is applied last so a caller can add
-    engine-side switches such as KRKR2_GPU_COPY=1 for both backends.
+    engine-side measurement switches for both runs.
     """
     output_dir = Path(output_dir).resolve()
     env = {
@@ -438,7 +439,7 @@ def main(argv=None):
     parser.add_argument("--env", action="append", default=[],
                         metavar="KEY=VALUE",
                         help="extra engine-side env for both runs "
-                             "(e.g. --env KRKR2_GPU_COPY=1)")
+                             "(e.g. --env KRKR2_GPU_STATS=1)")
     parser.add_argument("--engine-arg", action="append", default=[],
                         help="extra engine argument, repeatable")
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT,
@@ -514,8 +515,8 @@ def main(argv=None):
     runs = {}
     groups = {}
     try:
-        # t9：两侧都跑同一个 GPU 后端（无 --renderer），跨"后端"对比因此变成
-        # GPU 重复确定性门限；reference/window 的 golden 阈值仍然生效。
+        # t9：两侧都跑同一个 GPU 后端（无 --renderer），对比因此是 GPU 重复
+        # 确定性门限；reference/window 的 golden 阈值仍然生效。
         for side in ("left", "right"):
             runs[side] = []
             for attempt in range(args.repeat):
@@ -537,7 +538,7 @@ def main(argv=None):
     groups = parity_report(left, right, args)
 
     # 合成输入在未获焦的窗口上是空操作（宿主 SetFocused(0) 后 HandleKey/Button
-    # 直接返回）；那样两后端都停在启动画面，"一致"就变成假通过。这里跑一份
+    # 直接返回）；那样两侧都停在启动画面，"一致"就变成假通过。这里跑一份
     # 无输入基线，帧完全相同即判定输入没有生效。
     input_effect = None
     if (args.key or args.click) and not args.no_input_check:

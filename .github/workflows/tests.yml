@@ -102,6 +102,7 @@ jobs:
           ctest --test-dir out/linux/release -N
           xvfb-run -a ctest --test-dir out/linux/release --output-on-failure --no-tests=error
           python3 tests/smoke/core/cli_smoke.py out/linux/release/bin/krkr2/krkr2
+          python3 tools/trace/scene_matrix.py --check
       # Linux 侧能拿到的 SDL_GPU 证据只有**软件 Vulkan**（Mesa lavapipe）：托管 runner 没有
       # GPU 驱动，CI 里也起不了真显卡。这一步把它做成可复核的门禁，并明确标注证据等级：
       # 它证明"SDL_GPU 的 Vulkan 路径在真实 Vulkan 实现上跑得通、用例没有被跳过"，
@@ -221,7 +222,7 @@ jobs:
               '-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /Zi'
             )
           }
-          cmake --preset 'windows-release' @extra -DBUILD_TOOLS=OFF -DKRKR2_ENABLE_SCRIPT_SMOKE=ON "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_OVERLAY_TRIPLETS=$env:GITHUB_WORKSPACE/out/triplets" -DVCPKG_INSTALL_OPTIONS=--clean-after-build
+          cmake --preset 'windows-release' @extra -DBUILD_TOOLS=OFF -DKRKR2_ENABLE_SCRIPT_SMOKE=ON -DKRKR2_ENABLE_HEADLESS_SMOKE=ON "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_OVERLAY_TRIPLETS=$env:GITHUB_WORKSPACE/out/triplets" -DVCPKG_INSTALL_OPTIONS=--clean-after-build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build --preset 'windows-release' --parallel 4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -521,7 +522,7 @@ jobs:
       - name: Configure and build Release with tests
         shell: pwsh
         run: |
-          cmake --preset 'windows-release' -DENABLE_TESTS=ON "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_OVERLAY_TRIPLETS=$env:GITHUB_WORKSPACE/out/triplets" -DVCPKG_INSTALL_OPTIONS=--clean-after-build
+          cmake --preset 'windows-release' -DENABLE_TESTS=ON -DKRKR2_ENABLE_HEADLESS_SMOKE=ON "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_OVERLAY_TRIPLETS=$env:GITHUB_WORKSPACE/out/triplets" -DVCPKG_INSTALL_OPTIONS=--clean-after-build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build --preset 'windows-release' --parallel 4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -542,16 +543,11 @@ jobs:
         run: |
           $engine = 'out/windows/release/bin/krkr2/krkr2.exe'
           $fixtures = @('stretch-matrix', 'text-clip-alpha', 'blend-matrix', 'sd-transition')
+          python tools/trace/scene_matrix.py --check
+          if ($LASTEXITCODE -ne 0) { throw "scene_matrix --check failed" }
           foreach ($name in $fixtures) {
             python tools/trace/window_parity.py --engine $engine --game "tests/smoke/repros/fixtures/$name" --output-dir "out/gpu-evidence/$name" --frames 30 --repeat 2
-            if ($LASTEXITCODE -ne 0) { throw "window_parity (software vs hardware) failed: $name" }
-            $env:KRKR2_GPU_COPY = '1'
-            $env:KRKR2_GPU_STATS = '1'
-            python tools/trace/window_parity.py --engine $engine --game "tests/smoke/repros/fixtures/$name" --output-dir "out/gpu-evidence/$name-gpucopy" --frames 30 --repeat 2
-            $code = $LASTEXITCODE
-            Remove-Item Env:KRKR2_GPU_COPY
-            Remove-Item Env:KRKR2_GPU_STATS
-            if ($code -ne 0) { throw "window_parity (GPU_COPY=1) failed: $name" }
+            if ($LASTEXITCODE -ne 0) { throw "window_parity (GPU repeatability) failed: $name" }
           }
       - name: C5/C6 self-proof from the captured logs
         shell: pwsh

@@ -31,6 +31,13 @@ set(UTILS_HEADERS_DIR
 
 add_library(${PROJECT_NAME} STATIC ${UTILS_SOURCE_FILES})
 target_include_directories(${PROJECT_NAME} PUBLIC ${UTILS_HEADERS_DIR})
+
+# OpenMP 只属于真正编译 TVPExecThreadTask 的 core_utils_module：保留 Apple 现状，
+# 其他平台由本目标私有链接，不再经 krkr2core INTERFACE 强迫无关 TU 带 -fopenmp。
+if(NOT APPLE)
+    find_package(OpenMP REQUIRED)
+    target_link_libraries(${PROJECT_NAME} PRIVATE OpenMP::OpenMP_CXX)
+endif()
 krkr2_target_link_foundation(${PROJECT_NAME} PUBLIC)
 krkr2_target_include_base_headers(${PROJECT_NAME})
 krkr2_target_include_environ_headers(${PROJECT_NAME})

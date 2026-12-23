@@ -14,3 +14,9 @@ krkr2_add_catch2_tests(random_determinism_tests ENGINE_MAIN
     LIBRARIES krkr2core
     INCLUDES ${CMAKE_SOURCE_DIR}/cpp/core/utils
              ${CMAKE_SOURCE_DIR}/cpp/core/utils/impl)
+
+krkr2_add_catch2_tests(thread_task_tests ENGINE_MAIN
+    SOURCES thread_task_test.cpp
+    LIBRARIES krkr2core
+    INCLUDES ${CMAKE_SOURCE_DIR}/cpp/core/utils
+             ${CMAKE_SOURCE_DIR}/cpp/core/utils/impl)
