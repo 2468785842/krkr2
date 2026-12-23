@@ -1,4 +1,5 @@
 #pragma once
+#include "EnvSwitch.h"
 #include "ResourceDiagnostics.h"
 
 #include <chrono>
@@ -93,6 +94,10 @@ namespace krkr::frame_stats {
         Metric progress, draw, selection, geometry, tree;
         Metric bind, sla, slaPrepare, slaCommands, slaItem, slaCopy, slaMask,
             slaUpdate;
+        // 5a 前置拆解：slaCopy 内部细分（源获取、尺寸调整、网格点构建、
+        // 复制调用、落属性）。Timer::calls 即对应次数。
+        Metric slaFetch, slaResize, slaMeshBuild, slaCopyCall, slaPost;
+        unsigned slaCopiedItems = 0, slaAffineItems = 0, slaMeshItems = 0;
         std::int64_t slaSubmitNs = 0, slaWaitNs = 0;
         unsigned engineSteps = 0, playerApi = 0;
         unsigned events = 0, continuous = 0, windowUpdates = 0;
@@ -373,7 +378,10 @@ namespace krkr::frame_stats {
             "skip_miss_flags=%u bind_us=%.0f sla_us=%.0f sla_prepare_us=%.0f "
             "sla_commands_us=%.0f sla_items=%u sla_item_us=%.0f sla_copies=%u "
             "sla_copy_us=%.0f sla_mask_us=%.0f sla_update_us=%.0f "
-            "sla_submit_us=%.0f sla_wait_us=%.0f\n",
+            "sla_submit_us=%.0f sla_wait_us=%.0f "
+            "sla_fetch_us=%.0f sla_resize_us=%.0f sla_mesh_build_us=%.0f "
+            "sla_copy_call_us=%.0f sla_post_us=%.0f sla_copied_items=%u "
+            "sla_affine_items=%u sla_mesh_items=%u\n",
             frame, m.entries,
             m.calls[static_cast<unsigned>(MotionCallKind::FrameProgress)],
             m.calls[static_cast<unsigned>(MotionCallKind::UpdateLayers)],
@@ -410,7 +418,10 @@ namespace krkr::frame_stats {
             s.bind.ns / 1e3, s.sla.ns / 1e3, s.slaPrepare.ns / 1e3,
             s.slaCommands.ns / 1e3, s.slaItem.calls, s.slaItem.ns / 1e3,
             s.slaCopy.calls, s.slaCopy.ns / 1e3, s.slaMask.ns / 1e3,
-            s.slaUpdate.ns / 1e3, s.slaSubmitNs / 1e3, s.slaWaitNs / 1e3);
+            s.slaUpdate.ns / 1e3, s.slaSubmitNs / 1e3, s.slaWaitNs / 1e3,
+            s.slaFetch.ns / 1e3, s.slaResize.ns / 1e3, s.slaMeshBuild.ns / 1e3,
+            s.slaCopyCall.ns / 1e3, s.slaPost.ns / 1e3, s.slaCopiedItems,
+            s.slaAffineItems, s.slaMeshItems);
         std::fflush(out);
     }
 } // namespace krkr::frame_stats
@@ -464,6 +475,29 @@ namespace krkr::render_metrics {
         Vertex,
         OtherBuffer,
     };
+
+    enum class OpFamily : std::uint8_t {
+        Fill = 0,
+        Copy,
+        AlphaBlend,
+        SD,
+        Filter,
+        ColorMap,
+        Ps,
+        Warp,
+        Unknown,
+        Count,
+    };
+    inline constexpr unsigned kOpFamilyCount =
+        static_cast<unsigned>(OpFamily::Count);
+
+    inline const char *OpFamilyKey(unsigned index) {
+        static constexpr const char *keys[] = {
+            "fill",     "copy", "alphablend", "sd",      "filter",
+            "colormap", "ps",   "warp",       "unknown",
+        };
+        return index < kOpFamilyCount ? keys[index] : "unknown";
+    }
 
     inline const char *FlushReasonKey(FlushReason reason) {
         static constexpr const char *keys[] = {
@@ -555,6 +589,28 @@ namespace krkr::render_metrics {
         std::uint64_t drawArea = 0;
     };
 
+    struct OpFamilyCounters {
+        unsigned calls[kOpFamilyCount] = {};
+        std::int64_t cpuNs[kOpFamilyCount] = {};
+    };
+
+    struct TimingCounters {
+        std::int64_t snapshotCpuNs = 0;
+        unsigned pipelineBuilds = 0;
+        std::int64_t pipelineBuildCpuNs = 0;
+        std::int64_t uploadCpuNs = 0;
+        std::int64_t readbackCpuNs = 0;
+    };
+
+    struct PresentCounters {
+        unsigned attempts = 0;
+        unsigned presented = 0;
+        std::int64_t acquireNs = 0;
+        std::int64_t intervalNs = 0;
+        std::int64_t maxIntervalNs = 0;
+        unsigned intervals = 0;
+    };
+
     struct Counters {
         GpuCounters gpu;
         BatchCounters batches;
@@ -563,9 +619,98 @@ namespace krkr::render_metrics {
         TransferCounters uploads;
         TransferCounters downloads;
         LayerCounters layers;
+        OpFamilyCounters ops;
+        TimingCounters timing;
+        PresentCounters present;
     };
 
     inline thread_local Counters *current = nullptr;
+
+    // 进程级内存计数：纹理/镜像/字形图集/网格缓存的当前与历史峰值字节。
+    // 只在资源增减处做一次加减，打印仍由 KRKR2_GPU_STATS / KRKR2_RENDER_METRICS
+    // 控制。
+    struct MemoryCounters {
+        long long textureBytes = 0;
+        long long texturePeakBytes = 0;
+        // textureBytes 的子集：直接持有 SDL_GPUTexture 句柄的常驻暂存/权重
+        // 纹理（区域/模糊/高斯/模板/重采样/Area 权重），不经 Texture 类。
+        long long rawTextureBytes = 0;
+        long long rawTexturePeakBytes = 0;
+        long long cpuMirrorBytes = 0;
+        long long cpuMirrorPeakBytes = 0;
+        long long glyphAtlasBytes = 0;
+        long long glyphAtlasPeakBytes = 0;
+        long long meshCacheBytes = 0;
+        long long meshCachePeakBytes = 0;
+        // 进程驻留内存快照：宿主每帧在开启观测时采样，用于补足显存之外的
+        // 进程内存上限；不参与任何渲染逻辑。
+        unsigned long long rssBytes = 0;
+        unsigned long long rssPeakBytes = 0;
+    };
+
+    inline MemoryCounters processMemory;
+
+    inline void AdjustTextureBytes(long long delta) {
+        auto &m = processMemory;
+        m.textureBytes += delta;
+        if(m.textureBytes < 0)
+            m.textureBytes = 0;
+        if(m.textureBytes > m.texturePeakBytes)
+            m.texturePeakBytes = m.textureBytes;
+    }
+
+    inline void AdjustCpuMirrorBytes(long long delta) {
+        auto &m = processMemory;
+        m.cpuMirrorBytes += delta;
+        if(m.cpuMirrorBytes < 0)
+            m.cpuMirrorBytes = 0;
+        if(m.cpuMirrorBytes > m.cpuMirrorPeakBytes)
+            m.cpuMirrorPeakBytes = m.cpuMirrorBytes;
+    }
+
+    inline void AdjustGlyphAtlasBytes(long long delta) {
+        auto &m = processMemory;
+        m.glyphAtlasBytes += delta;
+        if(m.glyphAtlasBytes < 0)
+            m.glyphAtlasBytes = 0;
+        if(m.glyphAtlasBytes > m.glyphAtlasPeakBytes)
+            m.glyphAtlasPeakBytes = m.glyphAtlasBytes;
+    }
+
+    inline void SetMeshCacheBytes(long long bytes) {
+        auto &m = processMemory;
+        m.meshCacheBytes = bytes < 0 ? 0 : bytes;
+        if(m.meshCacheBytes > m.meshCachePeakBytes)
+            m.meshCachePeakBytes = m.meshCacheBytes;
+    }
+
+    inline void AdjustRawTextureBytes(long long delta) {
+        auto &m = processMemory;
+        m.rawTextureBytes += delta;
+        if(m.rawTextureBytes < 0)
+            m.rawTextureBytes = 0;
+        if(m.rawTextureBytes > m.rawTexturePeakBytes)
+            m.rawTexturePeakBytes = m.rawTextureBytes;
+        AdjustTextureBytes(delta);
+    }
+
+    inline void SampleProcessRss(unsigned long long bytes) {
+        if(bytes == 0)
+            return;
+        auto &m = processMemory;
+        m.rssBytes = bytes;
+        if(bytes > m.rssPeakBytes)
+            m.rssPeakBytes = bytes;
+    }
+
+    // 计时机仅在 KRKR2_GPU_STATS 或 KRKR2_RENDER_METRICS 打开时读取时钟；
+    // 关闭时每笔调用只多一次分支/计数。
+    inline bool MetricsTimingEnabled() {
+        static const bool enabled =
+            krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_STATS", false) ||
+            krkr::sdl::EnvSwitchEnabled("KRKR2_RENDER_METRICS", false);
+        return enabled;
+    }
 
     inline void AddDraw(Counters &s, std::uint32_t vertices,
                         std::uint32_t instances) {
@@ -675,6 +820,89 @@ namespace krkr::render_metrics {
         return std::chrono::duration_cast<std::chrono::nanoseconds>(
                    Clock::now() - start)
             .count();
+    }
+
+    inline void RecordOpFamily(unsigned family, std::int64_t ns) {
+        if(!current || family >= kOpFamilyCount)
+            return;
+        ++current->ops.calls[family];
+        current->ops.cpuNs[family] += ns;
+    }
+
+    template <typename Fn>
+    inline auto MeasureSnapshot(Fn &&fn) -> decltype(fn()) {
+        Counters *metrics = current;
+        if(!metrics)
+            return fn();
+        const Clock::time_point start = Clock::now();
+        auto result = fn();
+        metrics->timing.snapshotCpuNs += ElapsedNs(start);
+        return result;
+    }
+
+    template <typename Fn>
+    inline auto MeasureUpload(Fn &&fn) -> decltype(fn()) {
+        Counters *metrics = current;
+        if(!metrics)
+            return fn();
+        const Clock::time_point start = Clock::now();
+        auto result = fn();
+        metrics->timing.uploadCpuNs += ElapsedNs(start);
+        return result;
+    }
+
+    template <typename Fn>
+    inline auto MeasureReadback(Fn &&fn) -> decltype(fn()) {
+        Counters *metrics = current;
+        if(!metrics)
+            return fn();
+        const Clock::time_point start = Clock::now();
+        auto result = fn();
+        metrics->timing.readbackCpuNs += ElapsedNs(start);
+        return result;
+    }
+
+    template <typename Fn>
+    inline auto MeasurePipelineBuild(Fn &&fn) -> decltype(fn()) {
+        Counters *metrics = current;
+        if(metrics)
+            ++metrics->timing.pipelineBuilds;
+        if(!metrics || !MetricsTimingEnabled())
+            return fn();
+        const Clock::time_point start = Clock::now();
+        auto result = fn();
+        metrics->timing.pipelineBuildCpuNs += ElapsedNs(start);
+        return result;
+    }
+
+    inline void RecordPresentAttempt() {
+        if(current)
+            ++current->present.attempts;
+    }
+
+    inline void RecordPresentAcquire(std::int64_t ns) {
+        if(current)
+            current->present.acquireNs += ns;
+    }
+
+    inline void RecordPresentSuccess() {
+        if(!current)
+            return;
+        ++current->present.presented;
+        const std::uint64_t now = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(
+                Clock::now().time_since_epoch())
+                .count());
+        static std::uint64_t lastPresentNs = 0;
+        if(lastPresentNs != 0 && now >= lastPresentNs) {
+            const auto interval =
+                static_cast<std::int64_t>(now - lastPresentNs);
+            current->present.intervalNs += interval;
+            if(interval > current->present.maxIntervalNs)
+                current->present.maxIntervalNs = interval;
+            ++current->present.intervals;
+        }
+        lastPresentNs = now;
     }
 
     template <typename Fn, typename OnEnabled>
@@ -892,8 +1120,8 @@ namespace krkr::render_metrics {
     inline void ReportCounters(std::FILE *out, long long frame,
                                const Counters &s) {
         std::string json;
-        json.reserve(1400);
-        json += "{\"frame\":";
+        json.reserve(2600);
+        json += "{\"schema\":\"render-metrics/1\",\"frame\":";
         json += std::to_string(frame);
         json += ",\"gpu\":{\"draws\":";
         json += std::to_string(s.gpu.draws);
@@ -985,8 +1213,86 @@ namespace krkr::render_metrics {
         json += std::to_string(s.layers.draws);
         json += ",\"draw_area\":";
         json += std::to_string(s.layers.drawArea);
+        json += "},\"ops\":{";
+        for(unsigned i = 0; i < kOpFamilyCount; ++i) {
+            if(i)
+                json += ",";
+            json += "\"";
+            json += OpFamilyKey(i);
+            json += "\":{\"calls\":";
+            json += std::to_string(s.ops.calls[i]);
+            json += ",\"cpu_us\":";
+            AppendMicros(json, s.ops.cpuNs[i]);
+            json += "}";
+        }
+        json += "},\"timing\":{\"snapshot_us\":";
+        AppendMicros(json, s.timing.snapshotCpuNs);
+        json += ",\"pipeline_builds\":";
+        json += std::to_string(s.timing.pipelineBuilds);
+        json += ",\"pipeline_build_us\":";
+        AppendMicros(json, s.timing.pipelineBuildCpuNs);
+        json += ",\"upload_us\":";
+        AppendMicros(json, s.timing.uploadCpuNs);
+        json += ",\"readback_us\":";
+        AppendMicros(json, s.timing.readbackCpuNs);
+        json += "},\"present\":{\"attempts\":";
+        json += std::to_string(s.present.attempts);
+        json += ",\"presented\":";
+        json += std::to_string(s.present.presented);
+        json += ",\"dropped\":";
+        json += std::to_string(s.present.attempts > s.present.presented
+                                   ? s.present.attempts - s.present.presented
+                                   : 0u);
+        json += ",\"acquire_us\":";
+        AppendMicros(json, s.present.acquireNs);
+        json += ",\"intervals\":";
+        json += std::to_string(s.present.intervals);
+        json += ",\"interval_avg_us\":";
+        AppendMicros(json,
+                     s.present.intervals ? s.present.intervalNs /
+                             static_cast<std::int64_t>(s.present.intervals)
+                                         : 0);
+        json += ",\"interval_max_us\":";
+        AppendMicros(json, s.present.maxIntervalNs);
+        json += "},\"memory\":{\"texture_bytes\":";
+        json += std::to_string(processMemory.textureBytes);
+        json += ",\"texture_peak_bytes\":";
+        json += std::to_string(processMemory.texturePeakBytes);
+        json += ",\"raw_texture_bytes\":";
+        json += std::to_string(processMemory.rawTextureBytes);
+        json += ",\"raw_texture_peak_bytes\":";
+        json += std::to_string(processMemory.rawTexturePeakBytes);
+        json += ",\"cpu_mirror_bytes\":";
+        json += std::to_string(processMemory.cpuMirrorBytes);
+        json += ",\"cpu_mirror_peak_bytes\":";
+        json += std::to_string(processMemory.cpuMirrorPeakBytes);
+        json += ",\"glyph_atlas_bytes\":";
+        json += std::to_string(processMemory.glyphAtlasBytes);
+        json += ",\"glyph_atlas_peak_bytes\":";
+        json += std::to_string(processMemory.glyphAtlasPeakBytes);
+        json += ",\"mesh_cache_bytes\":";
+        json += std::to_string(processMemory.meshCacheBytes);
+        json += ",\"mesh_cache_peak_bytes\":";
+        json += std::to_string(processMemory.meshCachePeakBytes);
+        json += ",\"rss_bytes\":";
+        json += std::to_string(processMemory.rssBytes);
+        json += ",\"rss_peak_bytes\":";
+        json += std::to_string(processMemory.rssPeakBytes);
         json += "}}";
         std::fprintf(out, "[render-metrics] %s\n", json.c_str());
+        std::fflush(out);
+    }
+
+    // 每次启用 KRKR2_RENDER_METRICS 的运行写一行头：schema、宿主类型与构建信息
+    // （BuildInfo::Json() 已是合法 JSON
+    // 对象；commit/dirty/version/平台/编译器）。
+    inline void ReportRunHeader(std::FILE *out, const char *host,
+                                const char *buildInfoJson) {
+        std::fprintf(out,
+                     "[render-metrics-run] {\"schema\":\"render-metrics/1\","
+                     "\"type\":\"run\",\"host\":\"%s\",\"build\":%s}\n",
+                     host ? host : "unknown",
+                     buildInfoJson ? buildInfoJson : "{}");
         std::fflush(out);
     }
 } // namespace krkr::render_metrics

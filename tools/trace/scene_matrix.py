@@ -28,6 +28,25 @@ import sys
 from pathlib import Path
 
 MATRIX = "tools/trace/scene_matrix.json"
+REGISTRY = "cpp/core/visual/backend/sdlgpu/GpuOperatorRegistry.cpp"
+
+
+def parse_registry(source):
+    """GpuOperatorRegistry.cpp 的 kGpuOperators 表行（每行一个算子）。"""
+    start = source.find("const GpuOperatorSpec kGpuOperators[] = {")
+    if start < 0:
+        raise MatrixError("cannot find kGpuOperators in " + REGISTRY)
+    end = source.find("};", start)
+    if end < 0:
+        raise MatrixError("unterminated kGpuOperators table in " + REGISTRY)
+    pattern = re.compile(
+        r'\{\s*"([^"]+)",\s*(OpFamily::\w+),\s*(GpuParamProfile::\w+),'
+        r'\s*(GpuParamTransform::\w+),\s*(true|false),\s*(true|false),'
+        r'\s*(DstBlendOp::\w+)\s*\}', re.S)
+    rows = pattern.findall(source[start:end])
+    if not rows:
+        raise MatrixError("kGpuOperators has no parsable rows")
+    return rows
 
 
 class MatrixError(Exception):
@@ -322,6 +341,28 @@ def check(matrix, root):
     for bm in sorted(coverage["skipped"]):
         if bm not in coverage["unimplemented"]:
             problems.append(f"cell with {bm} resolved to no method name")
+
+    # 单一真源：GPU 算子登记表的 62 名必须与矩阵全集一致。测试构造的
+    # 临时根目录没有该文件时跳过；仓库树存在时必须通过。
+    registry_path = Path(root) / REGISTRY
+    if registry_path.is_file():
+        try:
+            rows = parse_registry(read_text(root, REGISTRY))
+        except MatrixError as error:
+            problems.append(str(error))
+        else:
+            names = [row[0] for row in rows]
+            if len(names) != 62:
+                problems.append(
+                    f"operator registry has {len(names)} rows, expected 62")
+            if len(set(names)) != len(names):
+                problems.append("operator registry contains duplicate names")
+            for name in sorted(set(names) - set(methods)):
+                problems.append(
+                    f"operator registry method {name} missing from the matrix")
+            for name in sorted(set(methods) - set(names)):
+                problems.append(
+                    f"matrix method {name} missing from the operator registry")
     return problems
 
 

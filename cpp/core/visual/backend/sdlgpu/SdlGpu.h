@@ -116,6 +116,10 @@ namespace krkr::sdl::gpu {
         // 单次矩形上传的字节数（用于说明 DataSupply 供应上传的实际粒度）。
         long long supplyUploadRectCount = 0;
         long long supplyUploadRectBytes = 0;
+        // P1 累计 CPU 耗时（只在计时开关打开时累加，单位微秒）。
+        long long uploadMicros = 0;
+        long long readbackMicros = 0;
+        long long pipelineBuildMicros = 0;
     };
 
     // ---- P6 传输批量化（t3）----
@@ -207,6 +211,11 @@ namespace krkr::sdl::gpu {
         long long substitutionReadbackBytes[Buckets] = {};
         long long cpuMutationReuploads[Buckets] = {};
         long long cpuMutationReuploadBytes[Buckets] = {};
+        // 每族 OperateRect/Triangles/Perspective 入口调用数与 CPU
+        // 耗时（纳秒）。 调用数无条件累加；耗时只在
+        // KRKR2_GPU_STATS/KRKR2_RENDER_METRICS 下测量。
+        long long opCalls[Buckets] = {};
+        long long opCpuNs[Buckets] = {};
     };
     // 进程级快照（单测与诊断只读）。
     FamilyStats SnapshotFamilyStats();
@@ -221,6 +230,8 @@ namespace krkr::sdl::gpu {
     void SetFallbackFamily(OpFamily family);
     // 记一次软件回退落笔（族由调用方分类）。
     void NoteFallbackFamilyHit(OpFamily family);
+    // 记一次算子入口调用（族由调用方分类；cpuNs<0 表示本次未测量耗时）。
+    void NoteOpFamilyCall(OpFamily family, long long cpuNs);
 
     // 设备与驱动名；失败返回 nullptr。调用方负责 Release。
     // 能直接映射到固定管线混合的运算。Screen 等需要读目标像素的模式不在其中。
@@ -594,7 +605,7 @@ namespace krkr::sdl::gpu {
                 render::TransferSource::CpuPixelAccess, true);
             if(cpuMissing) {
                 if(Software->AllocCpuPixels()) {
-                    cpuMissing = false;
+                    SetCpuMissing(false);
                     gpuNewer.Add(0, 0, static_cast<int>(Width),
                                  static_cast<int>(Height));
                 }
@@ -701,6 +712,22 @@ namespace krkr::sdl::gpu {
                                          tTVPRect &out) const;
         [[nodiscard]] int BytesPerPixel() const {
             return GetFormat() == TVPTextureFormat::Gray ? 1 : 4;
+        }
+        // P1 内存统计：软件镜像只在 cpuMissing=false 时计入 CPU 镜像字节。
+        [[nodiscard]] long long CpuMirrorBytes() const {
+            return static_cast<long long>(Width) *
+                static_cast<long long>(Height) *
+                static_cast<long long>(BytesPerPixel());
+        }
+        void NoteCpuMirror(bool present) const {
+            krkr::render_metrics::AdjustCpuMirrorBytes(
+                present ? CpuMirrorBytes() : -CpuMirrorBytes());
+        }
+        void SetCpuMissing(bool missing) {
+            if(cpuMissing == missing)
+                return;
+            cpuMissing = missing;
+            NoteCpuMirror(!missing);
         }
 
         Device *Owner;
@@ -1195,6 +1222,7 @@ namespace krkr::sdl::gpu {
             SDL_GPUTexture *texture = nullptr;
             int source = 0, target = 0, taps = 0;
             bool integer = false;
+            int width = 0; // 权重纹理宽（列数），用于内存记账
         };
         struct AreaCache {
             std::array<AreaWeight, 8> entries{};

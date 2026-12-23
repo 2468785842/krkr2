@@ -101,9 +101,10 @@ python tests/smoke/core/pixel_diff.py out/game-steps/run1 out/game-steps/run2 --
 
 `--hash-set` 选择检查点用 `steps.json` 里的哪个黄金字段断言（`steps.json` 中已有 `hash`/
 `hash_mac`/`hash_gpu` 等字段）；`run_steps.py` 与 `run_game.py`（含 `--diff` 的右侧引擎）都接受
-该参数，默认 `hash`。`hash` 是历史采集字段（原软件合成/其他平台字体栈），`hash_mac`
-是 macOS 默认字体栈采集的黄金，`hash_gpu` 通常为 `null`（只记录不断言）。GPU-only 后不再由
-软件后端实时产生新值，断言哪个字段由 `--hash-set` 决定；缺字段时该检查点只记录，需要断言先补字段。
+该参数，默认 `hash`。Windows GPU-only 的 `hash` 由当前构建重采（如 tslm、nekopara-vol0）；
+`hash_mac` 是 macOS 默认字体栈采集的黄金，`hash_gpu` 通常为 `null`（只记录不断言）。GPU-only
+后不再由软件后端实时产生新值，断言哪个字段由 `--hash-set` 决定；缺字段时该检查点只记录，
+需要断言先补字段。不同平台/字体栈/渲染实现的结果不保证逐字节相同，跨构建不可共用一份黄金。
 字节哈希只在同一构建、同一字体栈/平台内可比（换字体面/跨平台比较用 `pixel_diff.py`）；不要用
 帧哈希判断混合路径：GPU 管线舍入与软件定点公式可能差 1~2 个灰阶，只有"拷贝类"操作才可用哈希
 相等断言。**画面 hash 的权威基准用 tslm**（不依赖 motionplayer）：2026-12-17 移除内置字体后，
@@ -132,10 +133,38 @@ tslm 的历史双后端测量（2026-12-08，独立构建 `out/macos/team-verify
 向 stderr 写一行 `[frame-stats]`。默认关闭。控制模式下暂停等命令
 不产生统计行。实现见 `cpp/core/host/sdl3/SdlHost.cpp` 和 `cpp/core/common/FrameDiagnostics.h`。
 
+设置 `KRKR2_RENDER_METRICS=1` 时，同一帧另写一行 `[render-metrics]` JSON（`schema=render-metrics/1`），
+并在首次输出前写 `[render-metrics-run]`（含 BuildInfo 的 commit/dirty/平台/编译器）。`memory`
+字段包含纹理（含常驻原始 SDL 暂存/权重纹理的子集 `raw_texture_*`）、CPU 镜像、字形图集、
+网格缓存与进程 RSS（`rss_bytes`/`rss_peak_bytes`）的当前与峰值字节；`[gpu-stats] summary`
+末尾追加对应 `rawTextureKB`/`rawTexturePeakKB`/`rssKB`/`rssPeakKB`。字段与
+`tools/trace/render_metrics.py` 的基线/对比用法见 [tools/trace/README.md](../../tools/trace/README.md#逐帧渲染观测krkr2_render_metrics)。
+窗口宿主在 `KRKR2_FRAME_STATS=1` 下每 0.5s 另写 `[frame-rates] fps=… ups=… update_ms=…`。
+帧统计与渲染观测的计时都是 CPU 墙钟，不代表 GPU 执行时间。
+
+### 外部 GPU 捕获
+
+SDL_GPU 3.4.8 没有 GPU timestamp query API；`timing.*`、`submits.cpu_us`、`fences.wait_cpu_us`
+都只是 CPU 墙钟。需要硬件执行时间或逐 pass 归因时，用外部图形调试器**在窗口宿主**上捕获，
+并同时开启 `KRKR2_RENDER_METRICS=1` 取得可对齐的 CPU 侧帧号与提交计数（配方未在本轮真机验证）：
+
+- **Vulkan（Windows/Linux/Android 调试）**：用 RenderDoc 的 Launch Application 指向
+  `krkr2.exe`，参数与正常窗口运行相同（私有副本、固定 seed/分辨率，先预热再抓稳定段的一帧）。
+  需要校验层时另设 `KRKR2_GPU_DEBUG=1`。导出 GPU 时间线与 `[render-metrics]` 同一帧号对照，
+  不要把硬件时间与 CPU 墙钟相加。
+- **Metal（macOS）**：用 Xcode 的 Metal Frame Capture（附加到运行中的窗口宿主或从 Xcode 启动），
+  捕获稳定段一帧；GPU 时间片与 `timing.pipeline_build_us` 等 CPU 侧提交耗时分开记录。
+- 捕获文件（`.rdc`/`.gputrace`）和导出 CSV 只放忽略的 `out/`；报告写明构建、驱动、分辨率、
+  帧号与是否硬件 Vulkan/Metal。GPU 硬件时间不能从 `present_us`/`submit_us` 反推。
+
 同帧的 `[motion-stats]` 记录 `calls_bind` 次参数绑定的合计 `bind_us`，以及分层绘制总时长 `sla_us`。
 `sla_prepare_us` 包括绘制项准备与平移，`sla_commands_us` 是命令构建，`sla_item_us` 是逐项处理，
 其中 `sla_copy_us` 包含源获取、图层尺寸调整及复制尝试。`sla_items` 与 `sla_copies` 计进入对应区间的次数。
-`sla_mask_us` 是遮罩处理，`sla_update_us` 是精确路径绘后更新。
+`sla_mask_us` 是遮罩处理，`sla_update_us` 是精确路径绘后更新。5a 前置拆解在 `sla_copy_us`
+内另计 `sla_fetch_us`（源缓存加载）、`sla_resize_us`（图层尺寸调整）、`sla_mesh_build_us`
+（网格点构建）、`sla_copy_call_us`（AffineCopy/MeshCopy 调用）、`sla_post_us`（位置/类型/
+可见性/透明度写入），以及 `sla_copied_items`/`sla_affine_items`/`sla_mesh_items` 次数；
+这些是嵌套子区间，不能相加还原 `sla_copy_us`/`sla_item_us`。
 `sla_submit_us`、`sla_wait_us` 是绘制范围内已统计的 GPU 提交与显式等待的主线程耗时，
 和上述区间重叠，不相加，也不能当作 GPU 执行时间。用 [motion_ab.py](../../tools/trace/README.md#motionplayer-最终层跳过对照)
 的 `--costs` 独立采集，避免把状态转储耗时计入推进。
@@ -429,9 +458,11 @@ python3 tools/trace/window_parity.py --engine <krkr2> --game <game> \
 场景选择见 `tools/trace/scene_matrix.json`（`python3 tools/trace/scene_matrix.py --check`
 校验矩阵与引擎派发表、夹具是否一致）：`blend-matrix` 是自制网格，逐格覆盖图层混合方法与
 `_d/_a/_HDA` 变体；真实游戏（`tslm` 等）能给出画面级结论，但没有逐方法覆盖。
-`python3 tools/trace/scene_matrix.py` 打印完整矩阵；当前空白集中在不由图层类型派发的路径——
-文字合成（`ApplyColorMap`/`_d`/`_a`、`RemoveOpacity`）、颜色填充（`ConstColorAlphaBlend` 族）、
-掩码（`CopyMask`/`FillMask`）与转场（`*_SD`、`AlphaBlend_SD`），它们要各自补场景。
+`python3 tools/trace/scene_matrix.py` 打印完整矩阵（含 `GpuOperatorRegistry.cpp` 的 62 个 schema
+名全集校验）；当前 20 个方法无 live scene，集中在不由图层类型派发的路径——文字合成
+（`ApplyColorMap`/`_d`/`_a`、`RemoveOpacity`）、颜色填充（`ConstColorAlphaBlend` 族）、掩码
+（`CopyMask`/`FillMask`）、转场（`*_SD`、`AlphaBlend_SD`）以及直接 `GetRenderMethod` 的
+`FillARGB`/`FillColor`、`AdjustGamma*`、`BoxBlur*`、`DoGrayScale` 等（矩阵 note 写明直接调用者）。
 
 ## steps.json 动作
 
@@ -509,8 +540,8 @@ python tools/trace/headless_determinism.py --engine <krkr2> --output-dir out/det
 `python tests/smoke/core/run_game.py <game-id> --source <安装目录>`：它准备独立副本、
 按 `games/<id>/steps.json` 驱动无头宿主、把引擎软件帧转成 PNG 并打印剧情位置与帧哈希。
 `run_steps.py` 只接受带 `smoke-manifest.json` 的副本，避免引擎把 `savedata/` 写进原始安装；
-`--allow-original-game` 显式放行。注意 `run_game.py` 当前没有 `--hash-set`，默认用 `steps.json`
-的历史 `hash` 字段；macOS 上断言当前 TSLM 黄金请用 `run_steps.py --hash-set hash_mac`
+`--allow-original-game` 显式放行。`run_game.py` 与 `run_steps.py` 都接受 `--hash-set`，默认用
+`steps.json` 的 `hash` 字段；macOS 上断言当前 TSLM 黄金请用 `run_steps.py --hash-set hash_mac`
 （工具补齐/黄金重采登记在[渲染后端架构与演进路线](../subsystems/render-backend-architecture.md)）。
 
 `headless_game_smoke.py` 是 `game_smoke.py` 的无头对应物：同样先准备隔离副本，但不要钩子、

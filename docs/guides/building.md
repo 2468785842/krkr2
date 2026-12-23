@@ -306,10 +306,10 @@ tracy-csvexport out/tracy/mp.tracy > out/tracy/mp-total.csv      # 含子时间
 tracy-csvexport -e out/tracy/mp.tracy > out/tracy/mp-self.csv     # 只算 self time
 ```
 
-当前有 32 个 `KRKR2_ZONE` 调用点、22 个名称（另有 `KRKR2_FRAME_END` 一处）：
-`engine.frame`（每帧，同时发 `FrameMark`）、`engine.present.{gpu,sdl}`、
-`render.gpu.{blend2,copyrect,filter,upload,warp,colormap,univtrans,readback,resample,snapshot}`、
-`tvp.AffineBlt`、`motion.progress/draw`、`motion.draw.{dispatch,canvas,sla}`、
+当前有 47 个 `KRKR2_ZONE` 调用点、34 个名称（另有 `KRKR2_FRAME_END` 一处）：
+`engine.frame`（每帧，同时发 `FrameMark`）、`engine.present.gpu`、
+`render.gpu.{blend2,copyrect,fill,filter,upload,warp,colormap,univtrans,readback,resample,snapshot,pipeline,supply_upload}`、
+`tvp.AffineBlt`、`motion.progress/draw`、`motion.draw.{dispatch,canvas,sla,sla.prepare,sla.commands,sla.update}`、
 `motion.{plan,prepass,final,find,bind,selection,geometry}`（计划、预遍、最终求值、动作查找、变量绑定、节点选择与曲面几何）、
 `render.items.prepare`、`render.cmd.{build,execute}`。判读顺序是先看 `tvp.*` 与 `render.*`
 的占比，分清引擎栅格化与插件代码，再用调用次数换算每次调用的毫秒成本；这些 zone 都是

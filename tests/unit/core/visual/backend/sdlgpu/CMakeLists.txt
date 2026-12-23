@@ -1,5 +1,5 @@
 krkr2_add_catch2_tests(sdlgpu_tests
-    SOURCES sdlgpu_test.cpp window_mapping_test.cpp
+    SOURCES sdlgpu_test.cpp operator_registry_test.cpp window_mapping_test.cpp
             warp_snapshot_reuse_test.cpp
             f1_coverage_test.cpp
             takeover_probe_test.cpp

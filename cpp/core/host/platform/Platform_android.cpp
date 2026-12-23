@@ -89,12 +89,20 @@ tjs_int TVPGetSystemFreeMemory() {
     return static_cast<uint64_t>(info.freeram) * info.mem_unit / (1024 * 1024);
 }
 
-tjs_int TVPGetSelfUsedMemory() {
+unsigned long long TVPGetSelfUsedMemoryBytes() {
     std::ifstream input("/proc/self/statm");
     uint64_t virtualPages = 0, residentPages = 0;
     if(!(input >> virtualPages >> residentPages))
+        return 0;
+    return residentPages *
+        static_cast<unsigned long long>(sysconf(_SC_PAGESIZE));
+}
+
+tjs_int TVPGetSelfUsedMemory() {
+    const unsigned long long bytes = TVPGetSelfUsedMemoryBytes();
+    if(bytes == 0)
         return -1;
-    return residentPages * sysconf(_SC_PAGESIZE) / (1024 * 1024);
+    return static_cast<tjs_int>(bytes / (1024 * 1024));
 }
 
 int TVPShowSimpleMessageBox(const ttstr &text, const ttstr &caption,

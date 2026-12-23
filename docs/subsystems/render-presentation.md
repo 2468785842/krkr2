@@ -188,7 +188,9 @@ GPU-only 落地后只保留渲染/诊断相关的活开关；已删除或作废�
 | 开关 | 默认 | 当前行为 |
 |---|---|---|
 | `KRKR2_GPU_PRESENT_FORCE_FAIL` | 关 | 诊断注入：强制 SDL_GPU 呈现初始化失败，验证 error + stderr + exit 1 路径 |
-| `KRKR2_GPU_STATS` | 关 | 打印 `[gpu]`/`[gpu-stats]`/`[gpu-fallback]`/`[gpu-mirror]`/`[glyph-atlas]`/`[motion-stencil]` 等自证与汇总行；计数本身无条件累加 |
+| `KRKR2_GPU_STATS` | 关 | 打印 `[gpu]`/`[gpu-stats]`/`[gpu-fallback]`/`[gpu-mirror]`/`[glyph-atlas]`/`[motion-stencil]` 等自证与汇总行；计数无条件累加，耗时类字段仅在计时开关下累加。汇总末尾追加每族 `opCalls=`/`opUs=`、传输/管线耗时、`textureKB`/`cpuMirrorKB`/`glyphAtlasKB` 及峰值、`rawTextureKB`（原始 SDL 暂存/权重纹理）与 `rssKB` 及峰值 |
+| `KRKR2_FRAME_STATS` | 关 | 无头与窗口宿主输出 `[frame-stats]`/`[motion-stats]`；窗口另输出 `[frame-rates]` 采样行 |
+| `KRKR2_RENDER_METRICS` | 关 | 输出 `[render-metrics-run]` 运行头与 `[render-metrics]` 逐帧 JSONL（算子族调用/耗时、传输/快照/管线耗时、present/丢帧/帧间隔、纹理/原始纹理/CPU 镜像/图集/网格/RSS 当前/峰值），配合 `tools/trace/render_metrics.py` |
 | `KRKR2_GPU_DEBUG` | 关 | SDL_GPU 验证层 |
 | `KRKR2_GPU_FORCE_UNAVAILABLE` | 关 | 模拟 GPU 不可用，走与真实失败相同的错误路径（退出 1） |
 | `KRKR2_GPU_TEXT_FAST` | 关 | 文字快速路径（RGB 双预乘）对照开关，见[文字快速路径与能力查询](#文字快速路径与能力查询) |
@@ -255,7 +257,7 @@ GPU-only 落地后只保留渲染/诊断相关的活开关；已删除或作废�
   `AlphaBlend_d`/`AlphaBlend_a`/`AlphaBlend`；`DrawGlyph` 不再让 `glyph[8]` 的 numcolor
   覆盖 `glyph[7]` 的位图 variant。`AlphaBlend_d` 的 `opa==255` 早退（源 alpha 0/255、目标 alpha 0）
   与 `tvpgl.cpp` 的 `TVPAlphaBlend_d` 逐条对齐。
-- `tools/trace/scene_matrix.py --check` 通过；矩阵列 51 个方法、9 个无 live scene
+- `tools/trace/scene_matrix.py --check` 通过；评审时矩阵列 51 个方法、9 个无 live scene（2026-12-23 P2 已扩到 62 名，见架构文档 §9）
   （`AlphaBlend_SD`/`AlphaBlend_a`/`ApplyColorMap`/`ApplyColorMap_a`/`ApplyColorMap_d`/
   `ConstColorAlphaBlend`/`CopyMask`/`FillMask`/`RemoveOpacity`）。矩阵标 `blank` 是场景覆盖缺口，
   不等于没有单测（`ApplyColorMap` 族在算子级有大量 golden 断言）。
@@ -416,6 +418,7 @@ D24S8。macOS M3 上模板自检通过；其他平台需复跑。
   状态/哈希/截图时才 `DownloadFrame()`；两次观察之间合并（coalesced），观察粒度不改变
   `(serial, hash)` 序列。`presentUploads` 只统计窗口软件帧上传（GPU 呈现路径为 0）。
 - `KRKR2_GPU_RESIZE_COPY` 默认开启：等尺寸与改尺寸的 keepimage 写时复制都在 GPU 上做重叠区拷贝；`=0` 仅保留作 CPU 重建的诊断对照。`gpu_authority_probe.py` 三档现在都按产品默认显式钉 `RESIZE=1`，`hardware-copy1`/`hardware-copy1-resize` 仅作历史别名；要复现关闭对照用 `--switch KRKR2_GPU_RESIZE_COPY=0`。
+- `KRKR2_RENDER_METRICS=1` 的逐帧 JSONL 与 `[frame-stats]`、`[gpu-stats]` 是互补口径：前者带 schema/运行头、按算子族/内存/呈现分解，后两者给既有脚本与退出汇总；`[render-metrics]` 的 `memory` 覆盖 Texture 的 GPU 纹理（含常驻原始 SDL 暂存/权重纹理子集 `raw_texture_*`）与 CPU 镜像、混合纹理软件镜像、字形图集、网格缓存和进程 RSS（`rss_*`）。一次性临时纹理不计。
 - `fenceWaits`/`cpuSyncRequests` 统计等待与同步请求；`fallbackSyncRequests=0`（无回退括号上下文）。
 
 ### `[gpu-stats]` 的计数口径
@@ -573,7 +576,7 @@ CPU 帧上传这种同一设备内的传输：
 GPU-only 下"覆盖率"指标改为：标准场景 `[gpu-fallback] summary total=0 compose=0`、
 `families` 各族 `fallbackHits=0`、`unknown` 桶只含无回退上下文的显式读回（如无头截图/帧比对的
 整层回读）。未接管场景直接抛错并给出五要素日志，不再有"静默 CPU 合成"路径。`scene_matrix.py --check`
-核对 51 个方法：9 个无 live scene，其余由 blend-matrix/sd-transition 等夹具与单测覆盖。
+核对 62 个方法：20 个无 live scene（含 11 个直接调用/阻塞项与 6 个 blank），其余由 blend-matrix/sd-transition 等夹具与单测覆盖。
 
 ### 双源 SD 混合（`ConstAlphaBlend_SD*`）与跨尺寸 over（t27/t30）
 

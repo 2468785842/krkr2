@@ -11,6 +11,8 @@
 #include "WindowMapping.h"
 #include "NativeDialogs.h"
 
+#include <krkr2/BuildInfo.hpp>
+
 #include <SDL3/SDL.h>
 
 #include "tjsCommHead.h"
@@ -1341,7 +1343,17 @@ namespace krkr::sdl {
             void RecordUpdate(Uint64 elapsed) { rates.RecordUpdate(elapsed); }
 
             void TickFps(bool swap) {
-                if(!showFps || !swap || !rates.Sample(SDL_GetTicksNS()))
+                const bool logRates =
+                    EnvSwitchEnabled("KRKR2_FRAME_STATS", false);
+                if((!showFps && !logRates) || !swap ||
+                   !rates.Sample(SDL_GetTicksNS()))
+                    return;
+                if(logRates) {
+                    std::fprintf(stderr,
+                                 "[frame-rates] fps=%u ups=%u update_ms=%.2f\n",
+                                 rates.fps, rates.ups, rates.updateMs);
+                }
+                if(!showFps)
                     return;
                 // 即使引擎没有新画面，数值变化也要触发一次窗口重绘；这在
                 // !dirty 提前返回之前执行。
@@ -1360,7 +1372,7 @@ namespace krkr::sdl {
                 if(!Live() || !Front() || !visible || minimized || !dirty)
                     return;
                 KRKR2_ZONE("engine.present.gpu");
-                if(PresentGpu(swap) && swap && showFps)
+                if(PresentGpu(swap) && swap)
                     ++rates.presented;
             }
 
@@ -1889,6 +1901,8 @@ namespace krkr::sdl {
             // render pass 之前的 copy pass；拿不到 swapchain 或尺寸为 0 时
             // 整帧跳过，不消耗待上传的文字。
             bool PresentGpu(bool swap) {
+                if(swap)
+                    krkr::render_metrics::RecordPresentAttempt();
                 auto *dev = static_cast<SDL_GPUDevice *>(gpuDevice->Handle());
                 if(!dev)
                     return false;
@@ -1901,10 +1915,18 @@ namespace krkr::sdl {
                 if(!cmd)
                     return false;
                 SDL_GPUTexture *target = nullptr;
-                if(!krkr::frame_stats::Measure(
-                       &krkr::frame_stats::Counters::acquire,
-                       SDL_AcquireGPUSwapchainTexture, cmd, window.get(),
-                       &target, nullptr, nullptr)) {
+                const auto acquireStart = swap
+                    ? krkr::render_metrics::Clock::now()
+                    : krkr::render_metrics::Clock::time_point{};
+                const bool acquired = krkr::frame_stats::Measure(
+                    &krkr::frame_stats::Counters::acquire,
+                    SDL_AcquireGPUSwapchainTexture, cmd, window.get(), &target,
+                    nullptr, nullptr);
+                if(swap) {
+                    krkr::render_metrics::RecordPresentAcquire(
+                        krkr::render_metrics::ElapsedNs(acquireStart));
+                }
+                if(!acquired) {
                     gpu::SubmitWithPendingUploads(
                         cmd, krkr::render_metrics::SubmitReason::Present);
                     return false;
@@ -1992,6 +2014,8 @@ namespace krkr::sdl {
                     stats->presentDepth =
                         std::max(stats->presentDepth, presentCount);
                 dirty = false;
+                if(swap)
+                    krkr::render_metrics::RecordPresentSuccess();
                 return true;
             }
 
@@ -3030,6 +3054,15 @@ namespace krkr::sdl {
                                          }),
                           windows.end());
             if(renderMetrics.Active()) {
+                static bool runHeaderWritten = false;
+                if(!runHeaderWritten) {
+                    runHeaderWritten = true;
+                    const std::string buildInfo = krkr2::build::Json();
+                    krkr::render_metrics::ReportRunHeader(stderr, "sdl3",
+                                                          buildInfo.c_str());
+                }
+                krkr::render_metrics::SampleProcessRss(
+                    TVPGetSelfUsedMemoryBytes());
                 krkr::render_metrics::ReportCounters(
                     stderr, session->frameCount, renderMetrics.Data());
             }
@@ -3114,7 +3147,8 @@ namespace krkr::sdl {
         int result = 1;
         try {
             Session host;
-            host.measureUpdates = settings::RequireSettings()->render.showFps;
+            host.measureUpdates = settings::RequireSettings()->render.showFps ||
+                EnvSwitchEnabled("KRKR2_FRAME_STATS", false);
             // The desktop entry installs native providers before CLI archive
             // validation. Keep that same scope for configuration and cleanup.
             krkr::host::RequireWritableStorage();

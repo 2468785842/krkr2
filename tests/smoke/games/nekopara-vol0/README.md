@@ -48,7 +48,9 @@ python tests/smoke/core/run_steps.py nekopara-vol0 --engine <krkr2> \
   `opening` BMP 均逐字节一致（`max_delta=0`）。上一版 `c3856cfc…` 采自 2026-12-06 迁移期软件
   渲染，已作废；与迁移 SDL_GPU 计算前的 2026-12-22 帧 `1e069bec…` 相比有 72/921600 像素差、
   `max_delta=85`（集中在立绘边缘，见 `.agents/reports/2026-12-23-windows-gpu-p0.json`）。
-  换平台、换构建或换渲染实现时先重采。
+  2026-12-23 重建后的 Windows Release + GPU 唯一后端无头复跑（`run_steps.py --hash-set hash`）
+  同样得到 `6958fd36…`（10/10 通过），与 Debug 一致；此前一次 Release 构建得到的 `1f712a53…`
+  在重建后未复现，不再作为有效值登记。换平台、换构建或换渲染实现时先重采。
 - macOS 值单独登记在 `hash_mac`（2026-12-13，macOS arm64 Release，`ebeef6aa…`），用
   `--hash-set hash_mac` 选；GPU 唯一后端下默认档复跑（t4/t22）一直命中且三次运行逐字节一致。
   Windows 侧用默认的 `hash`（2026-12-23 已按 GPU-only 重采；macOS 侧该字段不再适用）。

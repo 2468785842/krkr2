@@ -12,6 +12,9 @@ namespace krkr::sdl {
         std::uint64_t presented = 0;
         std::uint64_t updates = 0;
         std::uint64_t updateNs = 0;
+        unsigned fps = 0;
+        unsigned ups = 0;
+        double updateMs = 0.0;
         char text[32] = "FPS:0 UPS:0 0.0ms";
 
         void RecordUpdate(std::uint64_t elapsed) {
@@ -31,10 +34,12 @@ namespace krkr::sdl {
                 ? static_cast<unsigned>(std::min<std::uint64_t>(
                       99999, (updateNs / updates + 50000) / 100000))
                 : 0;
+            fps = rate(presented);
+            ups = rate(updates);
+            updateMs = updates ? updateNs / 1e6 / updates : 0.0;
             char next[32]{};
-            std::snprintf(next, sizeof(next), "FPS:%u UPS:%u %u.%ums",
-                          rate(presented), rate(updates), tenths / 10,
-                          tenths % 10);
+            std::snprintf(next, sizeof(next), "FPS:%u UPS:%u %u.%ums", fps, ups,
+                          tenths / 10, tenths % 10);
             start = now;
             presented = updates = updateNs = 0;
             if(std::strcmp(text, next) == 0)

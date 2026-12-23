@@ -18,6 +18,8 @@ struct TVPMemoryInfo { // all in kB
 void TVPGetMemoryInfo(TVPMemoryInfo &m);
 tjs_int TVPGetSystemFreeMemory(); // in MB
 tjs_int TVPGetSelfUsedMemory(); // in MB
+// 进程驻留内存（RSS）字节数；失败返回 0。供渲染观测记录，不参与业务逻辑。
+unsigned long long TVPGetSelfUsedMemoryBytes();
 
 std::vector<std::string> TVPGetDriverPath();
 std::vector<std::string> TVPGetAppStoragePath();

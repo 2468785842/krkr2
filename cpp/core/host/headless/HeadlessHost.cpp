@@ -42,6 +42,8 @@
 #include "Determinism.h"
 #include "EnvSwitch.h"
 #include "FrameDiagnostics.h"
+
+#include <krkr2/BuildInfo.hpp>
 #include "HostDecls.h"
 #include "Platform.h"
 #include "control/ControlChannel.h"
@@ -377,6 +379,15 @@ namespace krkr::headless {
                 if(windows.empty())
                     ending = true;
                 if(renderMetrics.Active()) {
+                    static bool runHeaderWritten = false;
+                    if(!runHeaderWritten) {
+                        runHeaderWritten = true;
+                        const std::string buildInfo = krkr2::build::Json();
+                        krkr::render_metrics::ReportRunHeader(
+                            stderr, "headless", buildInfo.c_str());
+                    }
+                    krkr::render_metrics::SampleProcessRss(
+                        TVPGetSelfUsedMemoryBytes());
                     krkr::render_metrics::ReportCounters(stderr, frameCount,
                                                          renderMetrics.Data());
                 }

@@ -29,9 +29,14 @@ tjs_int TVPGetSystemFreeMemory() {
 }
 
 tjs_int TVPGetSelfUsedMemory() {
-    PROCESS_MEMORY_COUNTERS info;
-    GetProcessMemoryInfo(GetCurrentProcess(), &info, sizeof(info));
-    return info.WorkingSetSize / (1024 * 1024);
+    return static_cast<tjs_int>(TVPGetSelfUsedMemoryBytes() / (1024 * 1024));
+}
+
+unsigned long long TVPGetSelfUsedMemoryBytes() {
+    PROCESS_MEMORY_COUNTERS info{};
+    if(!GetProcessMemoryInfo(GetCurrentProcess(), &info, sizeof(info)))
+        return 0;
+    return static_cast<unsigned long long>(info.WorkingSetSize);
 }
 
 void TVPGetMemoryInfo(TVPMemoryInfo &m) {

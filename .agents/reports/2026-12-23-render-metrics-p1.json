@@ -1,0 +1,68 @@
+{
+  "date": "2026-12-23",
+  "source_commit": "c40af4e2ec5e22c9bcf0e436e21542db01ec3475",
+  "state": "dirty working tree on c40af4e2; P1 closure memory/RSS changes and P2 registry edits uncommitted",
+  "scope": "渲染后端 P1 统一观测的实现与功能验证：逐帧 KRKR2_RENDER_METRICS JSONL（算子族调用/耗时、传输/快照/管线耗时、present/丢帧/帧间隔、内存当前/峰值）、[gpu-stats] 追加字段、[frame-rates] 日志与 render_metrics.py 基线/比较工具。证明新指标在 Windows Debug + 硬件 Vulkan 上产出且旧测试不回归；不宣称性能收益，也不证明 Release/其他平台性能。",
+  "environment": {
+    "os": "Windows 10 家庭中文版 10.0.19045",
+    "cpu": "Intel(R) Core(TM) i5-9300H CPU @ 2.40GHz",
+    "gpu": "NVIDIA GeForce GTX 1650 (Vulkan 1.4.341)",
+    "compiler": "MSVC 19.44.35207 (VS 2022 17.14)",
+    "cmake": "3.31.6",
+    "build": "windows-debug (Debug, ENABLE_TESTS=ON)"
+  },
+  "commands": [
+    "cmake --build --preset windows-debug --target krkr2 sdlgpu_tests",
+    "out/windows/debug/tests/unit/core/visual/backend/sdlgpu/sdlgpu_tests.exe",
+    "out/windows/debug/tests/unit/core/visual/backend/sdlgpu/sdlgpu_tests.exe \"transfer histogram separates layer-sized transfers from small ones\"",
+    "out/windows/debug/tests/unit/core/visual/backend/sdlgpu/sdlgpu_tests.exe \"software fallback hits are counted per operator family\"",
+    "python -m unittest discover -s tests/python/smoke -p test_render_metrics.py",
+    "python -m unittest discover -s tests/python/smoke -p test_trace_tools.py",
+    "KRKR2_RENDER_METRICS=1 KRKR2_GPU_STATS=1 out/windows/debug/bin/krkr2/krkr2.exe --game <FIXTURE_COPY> --headless --frames 30 --seed 0",
+    "python tools/trace/render_metrics.py summarize out/p1/engine3.log --warmup 5 --out out/p1/engine3-base.json",
+    "python tools/trace/render_metrics.py compare out/p1/engine3-base.json out/p1/engine3-base.json",
+    "python tools/trace/window_parity.py --engine out/windows/debug/bin/krkr2/krkr2.exe --game tests/smoke/repros/fixtures/text-clip-alpha --output-dir out/p1/window-present --frames 20 --repeat 1 --env KRKR2_RENDER_METRICS=1"
+  ],
+  "results": {
+    "sdlgpu_tests": "197 test cases, 12735 assertions passed",
+    "updated_gpu_stats_test": "55 assertions passed (old fields kept; opCalls/opUs/uploadUs/readbackUs/pipelineBuildUs/texture*/cpuMirror*/glyphAtlas* appended)",
+    "family_stats_test": "30 assertions passed (opCalls per family)",
+    "python_smoke": "test_render_metrics 5, test_trace_tools 44, test_run_game 19, test_run_steps 17, test_window_parity 27 passed",
+    "headless_metrics_probe": "text-clip-alpha copy: 30 [render-metrics] lines; frame 1 ops fill=1/copy=2/alphablend=1; pipeline_builds=2, pipeline_build_us=2531.6; gpu-stats appended opCalls=fill:7,copy:2,alphablend:1,colormap:8 opUs=fill:17372,copy:1470,alphablend:2310,colormap:7092 uploadUs=1785 pipelineBuildUs=5425 textureKB=12 texturePeakKB=2708 cpuMirrorKB=12 cpuMirrorPeakKB=627",
+    "window_present_probe": "window_parity text-clip-alpha PASS (reference/window max_delta=0); [render-metrics] present attempts=1 presented=1 dropped=0 acquire_us=15166.5",
+    "glyph_atlas_memory_probe": "text-clip-alpha frame 1 glyph_atlas_bytes=12288 peak=12288",
+    "run_header": "[render-metrics-run] contains schema=render-metrics/1, host, BuildInfo commit/dirty/version/platform/compiler",
+    "ctest_windows_debug": "582/582 passed (425.01s)",
+    "motion_sla_breakdown": {
+      "source": "out/p1/nekopara-sla/engine.err.log, nekopara-vol0 Release frames 500-720 (221 frames)",
+      "means_us": {
+        "sla_item_us": 9226.08,
+        "sla_copy_us": 7610.64,
+        "sla_fetch_us": 235.66,
+        "sla_resize_us": 2770.3,
+        "sla_mesh_build_us": 80.06,
+        "sla_copy_call_us": 4458.14,
+        "sla_post_us": 49.45
+      },
+      "means_counts": {
+        "sla_copied_items": 57.49,
+        "sla_affine_items": 7.42,
+        "sla_mesh_items": 50.08
+      },
+      "note": "nested sub-intervals; after 5a instrumentation the nekopara Release opening-room hash was 1f712a53… vs Debug golden 6958fd36…, so cross-build hash reuse is invalid"
+    },
+    "additional_tests_after_5a": "motionplayer_blink_tests 89 cases/33367 assertions passed; test_motion_ab 12 passed; rebuilt gpu stats histogram test 55 assertions passed",
+    "closure": {
+      "gpu_stats_memory_test": "59 assertions passed (updated key list incl. rawTextureKB/rawTexturePeakKB/rssKB/rssPeakKB)",
+      "render_metrics_memory_test": "render metrics memory report includes raw textures and RSS: 13 assertions passed",
+      "python_smoke_after_closure": "test_render_metrics 6, test_trace_tools passed, test_window_parity 27 passed",
+      "headless_metrics_probe_after_closure": "raw_texture_bytes=83552 raw_texture_peak_bytes=83552, rss_bytes=108228608, rss_peak_bytes=108228608 (text-clip-alpha frame 1 sample)",
+      "ctest_windows_debug_after_closure": "583/583 passed (430.35s)",
+      "release_nekopara_run": "Release GPU-only headless nekopara-vol0 steps 10/10 passed with default hash; opening-room=6958fd36d9a4532c498d56bd4f9ae54c5ea94289da73a92ef67beb5acb819258; earlier 1f712a53... from previous Release build did not reproduce after rebuild",
+      "release_baseline_file": ".agents/reports/2026-12-23-render-metrics-p1-baseline-release.json",
+      "release_baseline_summary": "840 frames, warmup 60, 780 included; mean texture_peak_bytes=138657704 (p50 191755076, raw_texture_peak p50 29543616), cpu_mirror_peak mean=35668449, glyph_atlas_peak p95=32768, mesh_cache_peak p95=3696000, rss_peak mean=339921962 (p50 413163520), ops fill mean=747.06us / alphablend mean=2674.51us, snapshot mean=646.04us, submit/fence hold CPU wall-clock only",
+      "new_docs": "game-testing.md external GPU capture recipe (Vulkan RenderDoc/Metal Xcode capture; not run this round); raw texture/RSS fields documented in architecture/render-presentation/tools README"
+    }
+  },
+  "limits": "Dirty working tree on c40af4e2; P1 closure validated Debug 583/583 and Release nekopara 10/10 + 840-frame dirty-tree baseline (warmup 60). Still missing GPU hardware time, precise drop scheduling semantics (present.dropped = attempts - presented), one-shot transient raw textures/SDL internal buffers in memory, other platforms verification, and clean-commit baseline. Release/Debug opening-room now both 6958fd36...; earlier Release 1f712a53... did not reproduce after rebuild. P2 registry/matrix/warp-alias work is in same working tree; see P2 report. Not a performance improvement claim."
+}

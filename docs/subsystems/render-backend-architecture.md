@@ -22,7 +22,7 @@
 | CPU 职责 | 资源解码/字体光栅化与字形图集、位图容器、GPU 上传/回读、按需像素 API、参数/权重/查表/单应矩阵生成、插件与 motionplayer 的 CPU 像素边界，以及测试 oracle。 |
 | CPU 算子 | `imageops` 的整像素 Resize/BoxBlur/Warp 已不在引擎生产链路，仅测试/独立库使用；生产只复用系数表、`CubicWarpTable`、`PerspectiveTransform` 等辅助。`tvpgl`/`blend`、`layerExDraw`、`extrans`/`extNagano`、`layerExImage` 等仍有脚本可达到的 CPU 像素路径，属于需要单独登记和验收的插件/兼容边界。 |
 | GPU 算子 | 62 个唯一方法名由 `kGpuMethodSchema` 承认，按 `TryGpu*` 顺序派发到固定管线、复制通道或 17 个图形着色器；另有 3 个计算着色器承担 MotionPlayer 补间、物理与网格变形；目标读取型混合最多、约束最细（41 个 op code、快照/乒乓、SD 跨尺寸、模板）。 |
-| 插装 | 32 个 Tracy zone 调用点/22 个名称，全部是 CPU 侧区间；`KRKR2_GPU_STATS=1` 在进程退出打一份汇总（传输、快照、批处理、缓存、拒绝/族、来源）；`KRKR2_FRAME_STATS=1` 在 HEAD 仅窗口宿主逐帧输出。没有 GPU 硬件时间、逐算子成功计数/耗时、显存与 RSS 总量。 |
+| 插装 | 评审时 32 个 Tracy zone 调用点/22 个名称，全部是 CPU 侧区间；`KRKR2_GPU_STATS=1` 在进程退出打一份汇总（传输、快照、批处理、缓存、拒绝/族、来源）；`KRKR2_FRAME_STATS=1` 在 HEAD 仅窗口宿主逐帧输出。2026-12-23 P1 已补逐帧 `KRKR2_RENDER_METRICS`、每族成功调用/CPU 耗时、原始纹理/RSS 与帧率日志，仍无 GPU 硬件时间；见 §9。 |
 | 验证边界 | 当前树没有全平台复验。最新全量门限是 2026-12-15 的 macOS arm64/Metal 构建；12-17 是四份 dirty working tree 的同机专项 A/B。所有平台代码现已统一为 SDL_GPU 呈现（窗口 `SDL_Renderer` 路径与 `KRKR2_GPU_PRESENT` 开关已删除），但 Windows/Linux/Android 的 GPU-only 当前树与 SDL_GPU 呈现都未取得运行证据。 |
 | 路线顺序 | P0 基线真值与平台闭环 → P1 统一观测/性能数据 → P2 算子语义单一真源与覆盖补齐 → P3 CPU 边界与死代码/依赖清理 → P4 拆分布局、统一帧编码与资源生命周期收口。 |
 
@@ -264,7 +264,8 @@ HeadlessHost：延迟取帧、GPU 快照/Download、帧哈希
 - **目标读取与别名**：`BlendWithDst`/`BlendWithOverRect`/`FillWithDstBlend`/`Filter`/`WarpQuad`
   （预乘 alpha）依赖快照；整目标 RGBA、无 `over`/threshold/模板的 blend 走 ping-pong。
   SD 的 `dst==src1` 明确拒绝为 `alias`；UnivTrans/ColorMap 拒绝与目标别名；CopyRect 自翻转
-  先拍快照；但 warp 顶点路径未显式检查 `dst==src`，需要在 P2 验证/补守卫。
+  先拍快照；warp 顶点路径（`PrepareWarpQuad`）自 2026-12-23 P2 起也显式拒绝 `dst==src`
+  （`alias`，目标像素不变），见 §9。
 - **模板**：`Device::StencilCapable()` 用 NEVER 测试小画布做设备自检；Metal 用 D32S8，
   其余 D24S8；附件按尺寸复用并清 0；模板激活时绕过设备级缓存、临时建管线，并在提交后释放。
   motionplayer 模板路径默认关（`KRKR2_GPU_MOTION_STENCIL`），因带遮罩姿态与精确路径不等价；
@@ -280,15 +281,17 @@ HeadlessHost：延迟取帧、GPU 快照/Download、帧哈希
 
 ### 3.5 覆盖缺口（现状）
 
-- `scene_matrix.json` 只登记 **51 个方法、9 个无 live scene**：
+- 评审时 `scene_matrix.json` 只登记 51 个方法、9 个无 live scene（2026-12-23 P2 已扩到 62 名，
+  见 §9；以下为评审时缺口记录）：
   `AlphaBlend_a`、`ApplyColorMap`、`ApplyColorMap_d`、`ApplyColorMap_a`、`RemoveOpacity`、
   `AlphaBlend_SD`、`ConstColorAlphaBlend`、`FillMask`、`CopyMask`。这些多数有算子级/单测证据，
   但“没有 live scene”说明画面级回归未能覆盖它们。
-- 62 个 schema 名字中还有 11 个根本不在 `scene_matrix.json`：`FillARGB`、`FillColor`、
+- 评审时 62 个 schema 名字中还有 11 个根本不在 `scene_matrix.json`：`FillARGB`、`FillColor`、
   `RemoveConstOpacity`、`AdjustGamma`、`AdjustGamma_a`、`PerspectiveAlphaBlend_a`、
   `AlphaToAdditiveAlpha`、`AdditiveAlphaToAlpha`、`DoGrayScale`、`BoxBlur`、`BoxBlurAlpha`。
-- `AlphaBlend_SD` 没有引擎调用点；`scene_matrix` 的 51 个名字是历史覆盖集合，不等价于
-  “62 个全覆盖”。P2 要把 schema、场景矩阵、单测和 shader/op code 对齐到一张可检查的登记表。
+- `AlphaBlend_SD` 没有引擎调用点；评审时 `scene_matrix` 的 51 个名字是历史覆盖集合，不等价于
+  “62 个全覆盖”。P2 已开始把 schema、场景矩阵、单测和 shader/op code 对齐到一张可检查的
+  登记表（§9）；62 名虽已入矩阵，仍有 20 名无 live scene 解释缺口待补。
 - 设备失败路径没有自然的故障设备单测（只有注入/模拟入口）；`notHybrid Copy` 曾在一次
   资源生命周期试跑中出现两次未复现拒绝，作为待调查风险保留。
 
@@ -298,32 +301,36 @@ HeadlessHost：延迟取帧、GPU 快照/Download、帧哈希
 
 | 机制 | 位置/开关 | 能回答的问题 | 口径与限制 |
 |---|---|---|---|
-| Tracy zone | `cpp/core/common/Krkr2Profile.h`，`KRKR2_ENABLE_TRACY=ON`，`windows-tracy`/`macos-tracy` 预设 | 每帧/算子分支在**调用线程**上花了多少 CPU 时间；22 个名称、32 个调用点 | 仅 CPU 区间；`engine.frame`/`FrameMark` 不含 `Present()`；没有 GPU 时间戳；预设只覆盖 Windows/macOS，CI 不构建 Tracy。 |
-| `[gpu-stats]` 汇总 | `KRKR2_GPU_STATS=1`，`SdlGpu.cpp` 的 `FormatGpuStats`，退出时 `atexit` | 上传/回读次数、字节与尺寸分档、整层来源、供给批、快照/乒乓、批处理、pass 复用、管线命中/构建、Area/网格/临时纹理、fence 等待、传输来源与族、fallback 族 | 进程级累计，只在正常退出打印；失败/被杀进程丢汇总；`snapshot*` 计数只在 env 打开时累加（与“计数无条件累加”的旧文档不一致）；`bytes` 以整数 MiB 打印；没有逐算子成功计数/时间。 |
+| Tracy zone | `cpp/core/common/Krkr2Profile.h`，`KRKR2_ENABLE_TRACY=ON`，`windows-tracy`/`macos-tracy` 预设 | 每帧/算子分支在**调用线程**上花了多少 CPU 时间；34 个名称、47 个调用点（P1 增 `render.gpu.fill`/`pipeline`/`supply_upload`） | 仅 CPU 区间；`engine.frame`/`FrameMark` 不含 `Present()`；没有 GPU 时间戳；预设只覆盖 Windows/macOS，CI 不构建 Tracy。 |
+| `[gpu-stats]` 汇总 | `KRKR2_GPU_STATS=1`，`SdlGpu.cpp` 的 `FormatGpuStats`，退出时 `atexit` | 原有传输/快照/批处理/管线/族/fallback 字段，加上 P1 末尾追加的每族 `opCalls`/`opUs`、`uploadUs`/`readbackUs`/`pipelineBuildUs`、纹理/镜像/图集/原始暂存与权重/进程 RSS 当前与峰值 KB（`rawTextureKB`/`rssKB` 等） | 进程级累计，只在正常退出打印；失败/被杀进程丢汇总；快照计数/字节已改无条件累加，耗时类仅在计时开关打开时累加；`bytes` 以整数 MiB 打印；常驻原始 SDL 暂存/权重纹理计入 `textureKB` 并在 `rawTextureKB` 给出子集，进程 RSS 在打印/逐帧采样时更新。 |
 | `[gpu-fallback]` / `[gpu] 接管` / `[gpu-mirror]` | 同一统计开关；拒绝/首次接管/镜像日志 | 哪些方法/类别被拒；哪些名字实际接管过；镜像释放/重建 | 拒绝是异常路径；接管只是一次性名字集合；没有成功次数、覆盖像素面积或耗时。 |
-| `[frame-stats]` | `KRKR2_FRAME_STATS=1`；HEAD 的 `SdlHost` 窗口逐帧输出 `update_us/present_us/...`、motion 阶段、submit/wait/acquire | 窗口主线程的阶段墙钟、调用量、motion 节点/网格计数 | 仅窗口宿主（HEAD）；嵌套计时不能相加；`submit_us`/`wait_us` 等为 CPU 调用时间，不是 GPU 执行时间；不覆盖字体/解码/TJS 的独立分解。并行工作树中的无头 `[frame-stats]` 改动未纳入本次基线。 |
-| `FrameRates` / FPS overlay | `showFps` 设置 | 只在开启叠加时计算呈现率/更新率与平均更新耗时 | 只服务屏幕显示，不写 stderr，无头不可用；不是基准工具。 |
-| 场景/算子探针 | `tools/trace/scene_matrix.py`、`gpu_authority_probe.py`、`window_perf.py`、`window_parity.py`、`text_parity.py`、`imageops_repro.py` 等 | 覆盖率静态校验、GPU 搬运计数、窗口/无头对拍、同后端重复性、性能粗测 | `scene_matrix` 是静态解析；9 个方法无 live scene；`gpu_authority_probe` 三档均按产品默认显式钉 `KRKR2_GPU_RESIZE_COPY=1` 并移除已作废开关，`hardware-copy1`/`hardware-copy1-resize` 仅为历史别名；`window_perf` 只给进程墙钟/CPU 粗测；`window_parity` 杀进程所以拿不到 atexit 汇总；`text_parity` 默认不强制接管证据；`scene_matrix` 的说明仍引用已删除的 `IsSoftware()` 翻转风险。 |
+| `[frame-stats]` / `[motion-stats]` / `[render-metrics]` | `KRKR2_FRAME_STATS=1`、`KRKR2_RENDER_METRICS=1`；窗口与无头宿主逐帧输出 | `update_us/present_us/...`、motion 阶段、submit/wait/acquire；render-metrics 输出带 schema/运行头的 JSONL（算子族/耗时/内存/present） | 嵌套计时不能相加；`submit_us`/`wait_us` 等为 CPU 调用时间，不是 GPU 执行时间；不覆盖字体/解码/TJS 的独立分解。 |
+| `FrameRates` / FPS overlay | `showFps` 与 `KRKR2_FRAME_STATS` 设置 | `showFps` 绘制叠加层；开启 `KRKR2_FRAME_STATS` 时每次 0.5s 采样另写 `[frame-rates] fps/ups/update_ms` | 采样只在窗口有更新/呈现时推进；仍不是基准工具。 |
+| 场景/算子探针 | `tools/trace/scene_matrix.py`、`gpu_authority_probe.py`、`window_perf.py`、`window_parity.py`、`text_parity.py`、`imageops_repro.py` 等 | 覆盖率静态校验、GPU 搬运计数、窗口/无头对拍、同后端重复性、性能粗测 | `scene_matrix` 是静态解析并核对 `GpuOperatorRegistry.cpp` 的 62 名全集；20 个方法无 live scene 或为直接/阻塞项（见矩阵 note）；`gpu_authority_probe` 三档均按产品默认显式钉 `KRKR2_GPU_RESIZE_COPY=1` 并移除已作废开关，`hardware-copy1`/`hardware-copy1-resize` 仅为历史别名；`window_perf` 只给进程墙钟/CPU 粗测；`window_parity` 杀进程所以拿不到 atexit 汇总；`text_parity` 默认不强制接管证据；`scene_matrix` 的说明仍引用已删除的 `IsSoftware()` 翻转风险。 |
 | 报告与备注 | `.agents/reports/2026-12-17-*.json`、`notes/implemented/performance/` | 同机 A/B 的原始数据、构建指纹与限制 | 四份 12-17 报告都是 `fa6feb0d` 上方 dirty working tree、非严格交错、依赖忽略目录 `out/pair` 的临时脚本/临时插装/xctrace；不是 HEAD 的干净基线，也不是全平台证据。 |
 
-HEAD 上共有 **32 个 `KRKR2_ZONE` 调用点/22 个名称**（另有 `KRKR2_FRAME_END` 一处）：
-`engine.frame`、`engine.present.gpu/sdl`、`render.gpu.{blend2×5, warp×2, filter×3, copyrect×3,
-upload×2, colormap, univtrans, readback, resample, snapshot}`、`tvp.AffineBlt`、
-`motion.progress/draw`、`motion.draw.dispatch/canvas/sla`、`render.items.prepare`、
-`render.cmd.build/execute`。其中没有独立的 `render.gpu.fill`、普通矩形复制、供给上传、管线构建
-或整帧呈现的细粒度 zone；`render.gpu.upload` 只覆盖两个特定分支，不是所有 `EnsureGpu`。
+当前共有 **47 个 `KRKR2_ZONE` 调用点/34 个名称**（另有 `KRKR2_FRAME_END` 一处）：
+`engine.frame`、`engine.present.gpu`、`render.gpu.{blend2×5, warp×2, filter×3, copyrect×3,
+upload×2, colormap, univtrans, readback, resample, snapshot, fill×4, pipeline, supply_upload}`、
+`tvp.AffineBlt`、`motion.progress/draw`、`motion.draw.{dispatch,canvas,sla,sla.prepare,
+sla.commands,sla.update}`、`motion.{plan,prepass,final,find,bind,selection,geometry}`、
+`render.items.prepare`、`render.cmd.{build,execute}`。2026-12-23 P1 已补 fill/管线构建/供给上传和
+对应命名表；`render.gpu.upload` 仍只覆盖两个特定分支，不是所有 `EnsureGpu`。
 
-### 4.2 测量盲区
+### 4.2 测量盲区（2026-12-23 P1 已缓解部分见 §9）
 
 1. **没有 GPU 硬件时间**：SDL_GPU 3.4.8 头文件没有 timestamp query API，仓库也未使用；所有
    `snapshotUs`、`submit_us`、`wait_us`、`acquire_us`、`present_us` 都是 CPU 墙钟。CPU 与
-   GPU/驱动工作的比例只能靠外部捕获或系统采样推断。
+   GPU/驱动工作的比例只能靠外部捕获或系统采样推断；外部捕获配方见
+   [游戏与交互测试 §外部 GPU 捕获](../../guides/game-testing.md#外部-gpu-捕获)。
 2. **逐算子归因是失败加权且不完整**：`families=` 只保留拒绝、回退触发的回读、CPU 改脏重传；
    正常路径没有每族调用次数/覆盖面积/耗时，`[gpu] 接管` 只记一次性名字。`SetFallbackFamily`
    没有生产调用者，很多回读/重传落入 `unknown`。
-3. **生命周期与内存不可见**：`GetRenderStat` 返回 false，`GetTextureStat` 只是 CPU 字节；没有
-   纹理/临时池/权重/网格/暂存/CPU 镜像/字形图集的当前与峰值字节，也没有 RSS 采样。近期报告
-   的 RSS 来自忽略目录脚本，且本机高内存压力下 1.6–2.2 GiB 波动明显。
+3. **生命周期与内存不可见（P1 已补进程级快照）**：`GetRenderStat` 返回 false，`GetTextureStat`
+   只是 CPU 字节；P1 新增的 `render-metrics`/`[gpu-stats]` 给出 `Texture` 类纹理、常驻原始
+   SDL 暂存/权重纹理、CPU 镜像、字形图集、网格缓存与进程 RSS 的当前/峰值字节（不区分预算
+   归属，一次性临时纹理仍不计）。本机高内存压力下 RSS 本身有 1.6–2.2 GiB 波动，绝对值需同机
+   同时段对比。
 4. **呈现路径最弱**：有 swapchain/window 的像素对拍，但没有呈现延迟、交换链等待、丢帧、
    frame pacing、resize/recreate 分布；`FrameRates` 只给 overlay。评审提交时 Windows/Linux 默认
    路径的整帧回读与 SDL_Renderer 上传没有被当作正式性能路径测量；后续虽已统一 SDL_GPU 呈现，
@@ -339,7 +346,7 @@ upload×2, colormap, univtrans, readback, resample, snapshot}`、`tvp.AffineBlt`
    不存在的 `tvp.OperateTriangles`、`docs/subsystems/imageops.md` 还宣传已删除的 OpenCV 参考
    构建，这些不影响构建的文档项已在本轮修正（§9）；工具/CI 项在 P0 跟踪。
 
-### 4.3 建议的目标观测模型（提案）
+### 4.3 建议的目标观测模型（提案；2026-12-23 P1 已落地部分见 §9）
 
 - **保持 `[gpu-stats] summary` 兼容**：已有字段/顺序/含义不改，新增字段追加在末尾并在单测中
   锁定；缺字段的旧日志在探针里保持 `null` 而非 0。快照等计数要么无条件累加，要么在文档和
@@ -376,7 +383,7 @@ upload×2, colormap, univtrans, readback, resample, snapshot}`、`tvp.AffineBlt`
 | 应修 | **`[gpu-stats]` 的“无条件计数”不成立，`families=`/`compose` 的语义已滞后** | `SdlGpu.cpp:3519-3541` 快照计数只在 `KRKR2_GPU_STATS` 内递增，`pingPongBlends` 却无条件；`SdlGpu.h:209-215` 的族统计只有拒绝路径在写，生产 `SetFallbackFamily` 无调用者；`compose` 统计算被拒绝的 CPU 合成请求，不是 CPU 工作量；`SoftwareCompositionCount` 名字会误导后续分析。 |
 | 应修 | **没有 GPU 硬件时间、逐算子成功计数/时间或内存遥测；现有 zone 不足以支撑下一轮性能决策** | §4；32 个 zone/22 名称均为 CPU 区间，缺 fill/copy/供给/管线/呈现；`[gpu-stats]` 退出时打印、被杀即丢；12-17 优化只能通过外部采样和临时计时定位成本。 |
 | 应修 | **后端是两个巨石且与宿主耦合，手写契约多，下一轮功能/性能改动风险高** | `SdlGpu.cpp` 8,056 行、`SdlGpuRenderManager.cpp` 4,280 行、`SdlGpu.h` 1,270 行；两者编入 `core_environ_module`，`SdlGpu.cpp` 还 include 字体/启动/atexit；schema、`LookupDstBlend`、`IsSupportedName`、`BlendOpCode`、两组族分类各自维护；着色器/UNORM/绑定顺序与 MSL 首次使用手动同步。 |
-| 应修 | **算子覆盖不能被“62 个 schema 名 / 17 类拒绝”的表面完整度代表** | `scene_matrix` 只有 51 名、9 个无 live scene，且 11 个 schema 名不在矩阵；`AlphaBlend_SD` 无引擎调用；warp 无 `dst==src` 显式守卫；`TryGpuFilter` 源零尺寸分类、`TryGpuSdBlend` 非 SD 两纹理调用等低优先缺口仍在；设备故障只有注入/代码审查，没有自然失败单测。 |
+| 应修 | **算子覆盖不能被“62 个 schema 名 / 17 类拒绝”的表面完整度代表** | 评审时 `scene_matrix` 只有 51 名、9 个无 live scene，且 11 个 schema 名不在矩阵；`AlphaBlend_SD` 无引擎调用；warp 无 `dst==src` 显式守卫；`TryGpuFilter` 源零尺寸分类、`TryGpuSdBlend` 非 SD 两纹理调用等低优先缺口仍在；设备故障只有注入/代码审查，没有自然失败单测。2026-12-23 P2 已补登记表、62 名矩阵全集与 warp alias 守卫（§9），其余仍待办。 |
 | 应修 | **CPU-only 插件/自定义转场绕过 GPU-only 严格性且文档未完整登记** | `layerExDraw` 整层取写基址（`LayerExDraw.hpp:1054`、`layerExBase.hpp:173-188`）；`extrans`/`extNagano` 扫描线 CPU 写（`TransScanLine.h:26-53`）；`Copy9Patch` 用 `GetScanLine(0/h-1)` 触发整层物化；`layerExImage` 的 `light` 覆盖内置 `Layer.light` 取决于加载顺序（`LayerExImage.cpp:467-471,558-565`、`packinone.cpp:17-18`、`LayerIntf.cpp:8178-8214`）。文档只称“插件走矩形 staging/内置 light 走 GPU”，与这些路径不符。 |
 | 应修 | **评审发现时文档/测试工具存在多处“当前”漂移，会把读者和 CI 带错方向** | 修复前 `imageops.md` 消费者表仍列 `RenderManager.cpp`/`layerExDraw`；`building.md` zone 列表过期；`render-presentation.md` 仍写 141 个 golden、716 行、`kKinds` 缺 `device`/`alias` 并称“GPU 文字路径”待做，`transSwitch`/`transVariant` 表与已接管实现矛盾；`gpu_authority_probe` 旧配置与 `resize=0` 固定、`window_parity` 旧标签、`run_game.py` 默认历史 hash、CI `KRKR2_GPU_COPY=1` 均过期。本轮已修可安全同步的文档项（§9）；工具/CI/代码注释及其余文档在 P0/P3 跟踪。 |
 | 应修 | **CPU 侧大量死代码与残留依赖扩大维护面，也掩盖当前真实路由** | `LayerBitmapIntf.cpp` 27 个顶层 `#if 0` 块约 3,124 行；`RenderManager.cpp` 旧位图块/死宏/未使用 include 约 140 行；`core_visual` 仍声明 FFmpeg swscale/xxHash/lz4 却无活跃引用（需先验证传递消费者）；`tvpgl`/`ResampleImage`/`blend` 整块编入并初始化，但其中部分只剩 oracle 角色；`SdlGpu.h` 顶部、`RenderManager.h` 末尾等注释仍写软件/旧平台。 |
@@ -449,7 +456,7 @@ upload×2, colormap, univtrans, readback, resample, snapshot}`、`tvp.AffineBlt`
 开销/选开可测；新增字段有解析/缺省单测；旧 `[gpu-stats]` 解析与测试保持通过；性能报告命令
 能在仓库内重跑，原始 trace 留 `out/`，汇总数据按模板入库。
 
-### P2 — 算子语义单一真源、覆盖与拒绝收口
+### P2 — 算子语义单一真源、覆盖与拒绝收口（2026-12-23 开始落地）
 
 **目标**：让 62 个方法名、shader/op code、支持的几何/格式、拒绝类别、测试/场景证据由一份
 可检查登记表连接，而不是靠人手同步多处字符串。
@@ -576,6 +583,59 @@ P0 平台/基线/工具真值 ──► P1 观测与性能数据 ──► P2 �
   更新 [构建与验证](../guides/building.md) 的 Tracy zone 清单与 Android/探针措辞；
   修正顶层英文 README 与 CONTRIBUTING 的软件呈现/软件渲染器旧句。
 - 新增路线提案记录，并在 `.agents/README.md` 的活动清单登记；本页不承载逐项测量原始数据。
+
+### 2026-12-23 P1 统一观测落地
+
+- 逐帧通道：`KRKR2_RENDER_METRICS=1` 在无头与 SDL3 宿主输出 `[render-metrics-run]` 运行头
+  （schema、宿主与 BuildInfo）和 `[render-metrics]` JSONL（`schema=render-metrics/1`）。在既有
+  GPU/批处理/提交/fence/传输/图层计数基础上新增：
+  `ops`（fill/copy/alphablend/sd/filter/colormap/ps/warp/unknown 的入口调用数与 CPU 耗时）、
+  `timing`（快照/管线构建/上传/回读 CPU 耗时与管线构建次数）、
+  `present`（attempts/presented/dropped、acquire、帧间隔均值/最大值；无头为 0）、
+  `memory`（纹理/CPU 镜像/字形图集/网格缓存当前与峰值字节）。
+- `[gpu-stats] summary` 末尾追加 `opCalls=`/`opUs=`/`uploadUs=`/`readbackUs=`/`pipelineBuildUs=`/
+  `textureKB=`/`texturePeakKB=`/`cpuMirrorKB=`/`cpuMirrorPeakKB=`/`glyphAtlasKB=`/`glyphAtlasPeakKB=`；
+  既有字段与顺序不变。快照次数/字节改为无条件累加（耗时仍受计时开关控制）；新增计时仅在
+  `KRKR2_GPU_STATS` 或 `KRKR2_RENDER_METRICS` 打开时读取时钟。
+- 新增 `tools/trace/render_metrics.py`（`summarize` 保存 warmup 排除后的 mean/min/max/p50/p95
+  基线 JSON；`compare` 输出共同指标相对变化表）与 Python 单测；窗口 `KRKR2_FRAME_STATS=1`
+  输出 `[frame-rates]` 采样行。Tracy 补 `render.gpu.fill`、`render.gpu.pipeline`、
+  `render.gpu.supply_upload`（47 个调用点/34 个名称，文档清单同步）。
+- 2026-12-23 收尾：`memory` 与 `[gpu-stats]` 追加 `raw_texture_*`/`rawTextureKB`（常驻原始
+  SDL 暂存/权重纹理，作为 `texture_*` 的子集）与 `rss_*`/`rssKB`（进程驻留内存，宿主每帧在
+  观测开启时采样；Windows 用 `GetProcessMemoryInfo`，Linux/Android 读 `/proc/self/statm`，
+  macOS 用 `task_info`）。新增字段在 sdlgpu 单测与 `test_render_metrics` 有解析/断言；外部
+  GPU 捕获（Vulkan RenderDoc / Metal Xcode Frame Capture）配方写入
+  [游戏与交互测试](../../guides/game-testing.md)。无头 `KRKR2_RENDER_METRICS=1` 实测已出现
+  `raw_texture_bytes`/`rss_bytes`，Release `nekopara-vol0` 840 帧基线汇总见
+  [2026-12-23 render metrics P1 Release 基线](../../../reports/2026-12-23-render-metrics-p1-baseline-release.json)
+  （dirty 树，warmup 60；不是干净提交基线）。
+- 仍存在：`present.dropped` 为尝试减成功数（含换链失败，不等于掉帧策略计数）；提交→fence
+  只给 CPU 墙钟，无 GPU 硬件时间；一次性临时原始纹理（自检/探针/Patch9 临时表）与 SDL 内部
+  缓冲不计入内存项；其他平台实测与干净提交基线待补（Release/Debug 的 `opening-room` 重建后
+  同为 `6958fd36…`，此前 Release 的 `1f712a53…` 未能复现，不再作为构建差异依据）。
+
+### 2026-12-23 P2 登记表与场景矩阵全集（首段）
+
+- 新增 `cpp/core/visual/backend/sdlgpu/GpuOperatorRegistry.h/.cpp` 作为 62 个渲染方法名的唯一
+  登记表：每行含族、参数 `GpuParamProfile`/`GpuParamTransform`、`gpuSupported`、
+  `hasDstBlend`/`DstBlendOp`。`SdlGpuRenderManager.cpp` 的 `kGpuMethodSchema`、`LookupDstBlend`、
+  `IsSupportedName` 和两份重复族分类改为调用登记表；`SdlGpu.cpp` 的 41 项 `BlendOpCode` 映射
+  移入登记表（`GpuDstBlendOpCode`）：59 个可接管名字、33 个 DstBlend 名、35 个需要
+  color/alpha_threshold 参数的名字、41 个 OP 编码，均由单测断言。
+- `tools/trace/scene_matrix.json` 补齐 11 个此前未入矩阵的 schema 名（`FillARGB`/`FillColor`、
+  `RemoveConstOpacity`、`AdjustGamma*`、`PerspectiveAlphaBlend_a`、`AlphaToAdditiveAlpha`/
+  `AdditiveAlphaToAlpha`、`DoGrayScale`、`BoxBlur*`），共 62 名；均为 `dispatch:false` 并写明
+  直接调用者与未覆盖原因。仍有 20 名无 live scene（6 blank、3 blocked、11 直接调用）。
+  `scene_matrix.py --check` 同时解析 `GpuOperatorRegistry.cpp` 并断言矩阵与登记表 62 名一致。
+- 新增 `tests/unit/core/visual/backend/sdlgpu/operator_registry_test.cpp`（3 用例、856 断言）
+  与矩阵解析单测；`sdlgpu_tests` 全量 202 用例、17751 断言通过，`scene_matrix.py --check`
+  通过；Debug 全量 CTest 587/587（282.44s），Release `krkr2` 重建通过。另补 warp `dst==src`
+  别名守卫（`FallbackKind::Alias`），断言拒绝且目标像素不变。
+- 仍待 P2 后续：20 个无 live scene 的夹具或正式 `unit-only` 理由；每名至少正向+拒绝/边界
+  证据；`TryGpuFilter` 源零尺寸与 `TryGpuSdBlend` 非 SD 两纹理明细；stencil+批/Reset/设备失败
+  注入；`notHybrid Copy` 调查；`KRKR2_GPU_TEXT_FAST`/`KRKR2_GPU_MOTION_STENCIL`/`AlphaBlend_SD`
+  去留；shader 采样器/uniform 反射或构建期校验。
 
 ## 10. 参考与入口
 

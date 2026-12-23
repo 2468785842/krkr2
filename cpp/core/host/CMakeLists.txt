@@ -28,6 +28,7 @@ add_library(${PROJECT_NAME} STATIC
     sdl3/SdlHost.cpp
     sdl3/SdlGamepads.cpp
     ${KRKR2_CORE_DIR}/archive/xp3/XP3ArchiveRepack.cpp
+    ${SDLGPU_PATH}/GpuOperatorRegistry.cpp
     ${SDLGPU_PATH}/SdlGpu.cpp
     ${SDLGPU_PATH}/SdlGpuMeshCompute.cpp
     ${SDLGPU_PATH}/SdlGpuRenderManager.cpp

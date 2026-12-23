@@ -111,3 +111,17 @@ Status: proposed
 - 当前树 Windows 10 + GTX 1650 Vulkan（`cb7aee2a` 上方 P0 dirty 工作树）已取得：4 个自制夹具 `window_parity` 全部 `max_delta=0` 且重复确定；`tslm` Release 无头 13/13（Windows 黄金 2026-12-23 重采为 opening `eca6239c…`/dialog `dbc8d74d…`）；`gpu_authority_probe --config hardware` `[gpu-fallback] total=0 compose=0`；三个 headless 探针通过。证据见[报告](../../../reports/2026-12-23-windows-gpu-p0.json)。
 - 另修复 Debug CTest `unknown transition names still fall back to crossfade` 退出期崩溃：`trans_provider_registry_test.cpp` 的 `ProviderRef` 缺少移动/拷贝控制，NRVO 未生效时双重 Release 默认 provider，表静态析构访问已释放对象；删除拷贝并加移动构造后通过。MotionPlayer 真实游戏双轨（窗口 900 / 无头 1740）已跑通。
 - 仍未完成：干净提交后的全量重跑（本轮在同一内容上完成验证后提交）、Linux 硬件/lavapipe 与 Android 当前树复跑、macOS 当前树复验、GPU 时间与 P1 观测、P2–P4。
+
+## 2026-12-23 P1 进展（统一观测）
+
+- 已落地逐帧 `KRKR2_RENDER_METRICS`（schema/运行头 + 算子族调用/耗时、快照/管线/上传/回读耗时、present/帧间隔、纹理/镜像/图集/网格内存）与 `tools/trace/render_metrics.py`（warmup 排除、p50/p95、基线/比较），并扩充 `[gpu-stats]` 末尾字段与 `[frame-rates]` 日志。
+- 验证：`sdlgpu_tests` 197 例 12735 断言、`motionplayer_blink_tests` 89 例 33367 断言、Python `test_render_metrics` 与 trace 工具通过；无头/窗口实测产出 ops/timing/memory/present 字段。收尾后重新构建全部 Debug 目标并跑全量 CTest（结果见 P1 报告）。
+- 收尾（2026-12-23）：新增 `raw_texture_*`/`rawTextureKB`（常驻原始 SDL 暂存/权重纹理，计入纹理总量）与 `rss_*`/`rssKB`（Windows/Linux/Android/macOS 进程驻留内存，宿主在观测开启时每帧采样），sdlgpu 单测与 `test_render_metrics` 增补解析断言；`game-testing.md` 增补 Vulkan RenderDoc / Metal Xcode Frame Capture 外部捕获配方（未在本轮真机验证）。Release `nekopara-vol0` 无头 840 帧（warmup 60，dirty 树）基线存 [P1 Release 基线](../../../reports/2026-12-23-render-metrics-p1-baseline-release.json)。重建后的 Release 与 Debug `opening-room` 实测同为 `6958fd36…`，此前 Release 的 `1f712a53…` 未复现，已从游戏 README 的差异说明中更正。
+- 仍缺：GPU 硬件时间（SDL_GPU 无 timestamp API，需外部捕获）、`present.dropped` 精确掉帧口径、一次性临时原始纹理与 SDL 内部缓冲计入、其他平台实测与干净提交基线，以及 P2–P4。
+
+## 2026-12-23 P2 进展（算子登记表与场景矩阵全集）
+
+- 新增 `GpuOperatorRegistry.h/.cpp` 作为 62 名唯一登记表（族、profile/transform、`gpuSupported`、DstBlendOp）与 41 项 shader op 编码；`SdlGpuRenderManager.cpp` 的 schema/`LookupDstBlend`/`IsSupportedName`/两份族分类、`SdlGpu.cpp` 的 `BlendOpCode` 改由登记表驱动。
+- `scene_matrix.json` 补齐 11 个此前未入矩阵的 schema 名，`scene_matrix.py --check` 增加登记表 62 名全集校验；当前 62 名、20 个无 live scene（6 blank、3 blocked、11 直接调用）。
+- 新增 `operator_registry_test.cpp`（3 用例/856 断言）、warp `dst==src` alias 守卫及回归用例；Debug `sdlgpu_tests` 全量 202 例/17751 断言、`test_trace_tools`、`scene_matrix.py --check` 通过；Debug 全量 CTest 587/587（282.44s），Release `krkr2` 重建通过。详见 [P2 报告](../../../reports/2026-12-23-render-operator-registry-p2.json)。
+- P2 仍待：20 个无 live scene 的夹具/unit-only 理由、每名正向+拒绝/边界证据、`TryGpuFilter` 源零尺寸与 `TryGpuSdBlend` 非 SD 两纹理明细、stencil+批/Reset/设备失败注入、`notHybrid Copy`、三个实验开关/方法去留、shader 槽位反射校验。

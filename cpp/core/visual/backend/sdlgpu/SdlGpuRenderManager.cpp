@@ -8,6 +8,7 @@
 #include "EnvSwitch.h"
 #include "Krkr2Profile.h"
 #include "SdlGpu.h"
+#include "GpuOperatorRegistry.h"
 #include "RenderHost.h"
 #include "imageops/ImageOps.h"
 // tTVPGLGammaAdjustTempData：AdjustGamma* 的定点表按软件生成的原样上传。
@@ -28,6 +29,39 @@
 
 namespace krkr::sdl::gpu {
     namespace {
+        // 每次 OperateRect/Triangles/Perspective 入口记一次族调用与 CPU 耗时。
+        // 调用数无条件累加；时钟只在 KRKR2_GPU_STATS / KRKR2_RENDER_METRICS
+        // 打开时读取。
+        class OpFamilyTimer {
+            OpFamily family;
+            bool timing = false;
+            krkr::render_metrics::Clock::time_point start{};
+
+        public:
+            explicit OpFamilyTimer(OpFamily value) : family(value) {
+                timing = krkr::render_metrics::current != nullptr ||
+                    krkr::render_metrics::MetricsTimingEnabled();
+                if(timing)
+                    start = krkr::render_metrics::Clock::now();
+            }
+
+            ~OpFamilyTimer() {
+                long long ns = -1;
+                if(timing)
+                    ns = krkr::render_metrics::ElapsedNs(start);
+                NoteOpFamilyCall(family, ns);
+                if(timing) {
+                    const unsigned index = family == OpFamily::Count
+                        ? krkr::render_metrics::kOpFamilyCount - 1
+                        : static_cast<unsigned>(family);
+                    krkr::render_metrics::RecordOpFamily(index, ns);
+                }
+            }
+
+            OpFamilyTimer(const OpFamilyTimer &) = delete;
+            OpFamilyTimer &operator=(const OpFamilyTimer &) = delete;
+        };
+
         // GPU 唯一后端下的拒绝分类统计：几何/缩放四类 + 颜色/透明度/翻转
         // 三类 + Area 缩放一类（G3 之后它只在"Area 缩放的 GPU 重采样失败"时
         // 增长，正常为 0）+ 通用转场三类（switch 路径、_d/_a 变体、参数
@@ -59,8 +93,8 @@ namespace krkr::sdl::gpu {
                                 // 带模板的绘制不能装作有模板
             Device, // t27：GPU 设备/上传/快照/提交失败（不是几何或参数拒绝，
                     // 不能落到 kind=unspecified）
-            Alias, // t30：SD 混合 dst==src1（读写的同一张纹理，需要额外源快照）
-                   // 暂不支持，显式拒绝
+            Alias, // t30：SD 混合 dst==src1 或 warp dst==src（读写同一张纹理，
+                   // 需要额外源快照）暂不支持，显式拒绝
             KindCount
         };
         static constexpr int kFallbackKindCount =
@@ -148,9 +182,8 @@ namespace krkr::sdl::gpu {
                 case FallbackKind::Device:
                     return "GPU 设备操作失败（上传/快照/提交），不能接管";
                 case FallbackKind::Alias:
-                    return "SD 混合的 dst 与 src1 "
-                           "是同一张纹理（需要额外源快照），"
-                           "暂不支持";
+                    return "绘制目标与采样源是同一张纹理（SD dst==src1 或 "
+                           "warp dst==src，需要额外源快照），暂不支持";
                 default:
                     return "未知原因";
             }
@@ -235,31 +268,10 @@ namespace krkr::sdl::gpu {
             return true;
         }
 
-        // 与 GpuRenderManager::ClassifyOpFamily 同一份分类（那是 static
-        // 成员， 自由函数这里需要一份等价实现；两处必须一致）。
+        // 算子族唯一来源：GpuOperatorRegistry（warp 入口单独标 Warp）。
         krkr::sdl::gpu::OpFamily
         ClassifyCompositionFamily(const std::string &name, bool warpPath) {
-            using krkr::sdl::gpu::OpFamily;
-            if(warpPath)
-                return OpFamily::Warp;
-            if(name.rfind("Ps", 0) == 0)
-                return OpFamily::Ps;
-            if(name == "FillARGB" || name == "FillColor" || name == "FillMask")
-                return OpFamily::Fill;
-            if(name == "Copy" || name == "CopyColor" || name == "CopyMask" ||
-               name == "CopyOpaqueImage")
-                return OpFamily::Copy;
-            if(name.find("_SD") != std::string::npos)
-                return OpFamily::SD;
-            if(name == "ApplyColorMap" || name == "ApplyColorMap_d" ||
-               name == "ApplyColorMap_a" || name == "RemoveOpacity")
-                return OpFamily::ColorMap;
-            if(name == "DoGrayScale" || name == "AdjustGamma" ||
-               name == "AdjustGamma_a" || name == "AlphaToAdditiveAlpha" ||
-               name == "AdditiveAlphaToAlpha" || name == "RemoveConstOpacity" ||
-               name == "BoxBlur" || name == "BoxBlurAlpha")
-                return OpFamily::Filter;
-            return OpFamily::AlphaBlend;
+            return GpuFamilyForOperator(name, warpPath);
         }
 
         [[noreturn]] void RefuseCpuComposition(iTVPRenderMethod *method,
@@ -464,149 +476,10 @@ namespace krkr::sdl::gpu {
 
         // ---- t18：GPU 侧方法原型/参数 schema ----
         //
-        // 软件管理器的 tTVPRenderMethod_* 类同时回答两件事：方法结构（哪些参数
-        // 存在、id 是多少）与参数值（含 AdjustGamma 的定点表、UnivTrans 的
-        // 混合表等变换）。t18 把这两件事搬到 GPU 侧：下面这张表按
-        // RenderManager.cpp 的注册表（42 处 RegisterRenderMethod + 25 处
-        // REGISER_BLEND_4，去重后 62 个名字）逐名列出 profile/transform，
-        // GpuMethodPrototype 按软件方法类的语义自持参数值，不再向软件管理器
-        // 取原型。
-        //
-        // id 必须逐类与软件实现一致：引擎多处 `static int id =
-        // method->EnumParameterID(...)` 会把 id 跨方法对象缓存（t12 的
-        // StretchType 镜像问题就是同一类陷阱）。
-        enum class GpuParamProfile {
-            NONE, // 无参数：Copy/CopyColor/CopyMask/DirectCopy/ConstAlphaBlend_SD*
-            OPA0, // opacity=0：RemoveOpacity/FillMask/RemoveConstOpacity/Blt
-                  // 全族
-            COLOR0, // color=0：FillARGB/FillColor
-            COLOR_OPA1, // color=0、opacity=1：ConstColorAlphaBlend 全族
-            OPA_COLOR, // opacity=0、color=1：ApplyColorMap 全族
-            UNIV, // phase=0、vague=1、blendTable=2：UnivTransBlend 全族
-            GAMMA, // gammaAdjustData=0：AdjustGamma 全族
-            AREA, // area_left/top/right/bottom=0..3：BoxBlur 全族
-        };
-        enum class GpuParamTransform {
-            None,
-            AdjustGamma, // SetParameterPtr 走 TVPInitGammaAdjustTempData
-            UnivTransBlend, // phase 写入时 TVPInitUnivTransBlendTable*
-            UnivTransBlend_d,
-            UnivTransBlend_a,
-        };
-        struct GpuMethodSchemaRow {
-            const char *name;
-            GpuParamProfile profile;
-            GpuParamTransform transform;
-        };
-        const GpuMethodSchemaRow kGpuMethodSchema[] = {
-            { "ApplyColorMap", GpuParamProfile::OPA_COLOR,
-              GpuParamTransform::None },
-            { "ApplyColorMap_d", GpuParamProfile::OPA_COLOR,
-              GpuParamTransform::None },
-            { "ApplyColorMap_a", GpuParamProfile::OPA_COLOR,
-              GpuParamTransform::None },
-            { "RemoveOpacity", GpuParamProfile::OPA0, GpuParamTransform::None },
-            { "FillARGB", GpuParamProfile::COLOR0, GpuParamTransform::None },
-            { "FillColor", GpuParamProfile::COLOR0, GpuParamTransform::None },
-            { "FillMask", GpuParamProfile::OPA0, GpuParamTransform::None },
-            { "ConstColorAlphaBlend", GpuParamProfile::COLOR_OPA1,
-              GpuParamTransform::None },
-            { "ConstColorAlphaBlend_d", GpuParamProfile::COLOR_OPA1,
-              GpuParamTransform::None },
-            { "ConstColorAlphaBlend_a", GpuParamProfile::COLOR_OPA1,
-              GpuParamTransform::None },
-            { "RemoveConstOpacity", GpuParamProfile::OPA0,
-              GpuParamTransform::None },
-            { "Copy", GpuParamProfile::NONE, GpuParamTransform::None },
-            { "CopyColor", GpuParamProfile::NONE, GpuParamTransform::None },
-            { "CopyMask", GpuParamProfile::NONE, GpuParamTransform::None },
-            { "CopyOpaqueImage", GpuParamProfile::NONE,
-              GpuParamTransform::None },
-            { "ConstAlphaBlend", GpuParamProfile::OPA0,
-              GpuParamTransform::None },
-            { "ConstAlphaBlend_a", GpuParamProfile::OPA0,
-              GpuParamTransform::None },
-            { "ConstAlphaBlend_d", GpuParamProfile::OPA0,
-              GpuParamTransform::None },
-            { "AdjustGamma", GpuParamProfile::GAMMA,
-              GpuParamTransform::AdjustGamma },
-            { "AdjustGamma_a", GpuParamProfile::GAMMA,
-              GpuParamTransform::AdjustGamma },
-            { "ConstAlphaBlend_SD", GpuParamProfile::OPA0,
-              GpuParamTransform::None },
-            { "ConstAlphaBlend_SD_a", GpuParamProfile::OPA0,
-              GpuParamTransform::None },
-            { "ConstAlphaBlend_SD_d", GpuParamProfile::OPA0,
-              GpuParamTransform::None },
-            { "AlphaBlend_SD", GpuParamProfile::OPA0, GpuParamTransform::None },
-            { "UnivTransBlend_d", GpuParamProfile::UNIV,
-              GpuParamTransform::UnivTransBlend_d },
-            { "UnivTransBlend_a", GpuParamProfile::UNIV,
-              GpuParamTransform::UnivTransBlend_a },
-            { "UnivTransBlend", GpuParamProfile::UNIV,
-              GpuParamTransform::UnivTransBlend },
-            { "AlphaBlend_d", GpuParamProfile::OPA0, GpuParamTransform::None },
-            { "AlphaBlend_a", GpuParamProfile::OPA0, GpuParamTransform::None },
-            { "PerspectiveAlphaBlend_a", GpuParamProfile::OPA0,
-              GpuParamTransform::None },
-            { "AdditiveAlphaBlend_a", GpuParamProfile::OPA0,
-              GpuParamTransform::None },
-            { "AlphaToAdditiveAlpha", GpuParamProfile::NONE,
-              GpuParamTransform::None },
-            { "AdditiveAlphaToAlpha", GpuParamProfile::NONE,
-              GpuParamTransform::None },
-            { "DoGrayScale", GpuParamProfile::NONE, GpuParamTransform::None },
-            { "BoxBlur", GpuParamProfile::AREA, GpuParamTransform::None },
-            { "BoxBlurAlpha", GpuParamProfile::AREA, GpuParamTransform::None },
-            { "AlphaBlend", GpuParamProfile::OPA0, GpuParamTransform::None },
-            { "AddBlend", GpuParamProfile::OPA0, GpuParamTransform::None },
-            { "SubBlend", GpuParamProfile::OPA0, GpuParamTransform::None },
-            { "MulBlend", GpuParamProfile::OPA0, GpuParamTransform::None },
-            { "MulBlend_HDA", GpuParamProfile::OPA0, GpuParamTransform::None },
-            { "ColorDodgeBlend", GpuParamProfile::OPA0,
-              GpuParamTransform::None },
-            { "DarkenBlend", GpuParamProfile::OPA0, GpuParamTransform::None },
-            { "LightenBlend", GpuParamProfile::OPA0, GpuParamTransform::None },
-            { "ScreenBlend", GpuParamProfile::OPA0, GpuParamTransform::None },
-            { "AdditiveAlphaBlend", GpuParamProfile::OPA0,
-              GpuParamTransform::None },
-            { "PsAlphaBlend", GpuParamProfile::OPA0, GpuParamTransform::None },
-            { "PsAddBlend", GpuParamProfile::OPA0, GpuParamTransform::None },
-            { "PsSubBlend", GpuParamProfile::OPA0, GpuParamTransform::None },
-            { "PsMulBlend", GpuParamProfile::OPA0, GpuParamTransform::None },
-            { "PsScreenBlend", GpuParamProfile::OPA0, GpuParamTransform::None },
-            { "PsOverlayBlend", GpuParamProfile::OPA0,
-              GpuParamTransform::None },
-            { "PsHardLightBlend", GpuParamProfile::OPA0,
-              GpuParamTransform::None },
-            { "PsSoftLightBlend", GpuParamProfile::OPA0,
-              GpuParamTransform::None },
-            { "PsColorDodgeBlend", GpuParamProfile::OPA0,
-              GpuParamTransform::None },
-            { "PsColorDodge5Blend", GpuParamProfile::OPA0,
-              GpuParamTransform::None },
-            { "PsColorBurnBlend", GpuParamProfile::OPA0,
-              GpuParamTransform::None },
-            { "PsLightenBlend", GpuParamProfile::OPA0,
-              GpuParamTransform::None },
-            { "PsDarkenBlend", GpuParamProfile::OPA0, GpuParamTransform::None },
-            { "PsDiffBlend", GpuParamProfile::OPA0, GpuParamTransform::None },
-            { "PsDiff5Blend", GpuParamProfile::OPA0, GpuParamTransform::None },
-            { "PsExclusionBlend", GpuParamProfile::OPA0,
-              GpuParamTransform::None },
-        };
-
-        const GpuMethodSchemaRow *FindMethodSchema(const char *name) {
-            if(!name)
-                return nullptr;
-            for(const GpuMethodSchemaRow &row : kGpuMethodSchema) {
-                if(std::strcmp(row.name, name) == 0)
-                    return &row;
-            }
-            return nullptr;
-        }
-
-        // 软件方法原型的 GPU 侧替代：只有结构（EnumParameterID）与参数值，
+        // 参数 profile/transform、62 名 schema 与名字分类已收口到
+        // GpuOperatorRegistry.cpp（唯一真源）；GpuMethodPrototype
+        // 只按注册项构造。 软件方法原型的 GPU
+        // 侧替代：只有结构（EnumParameterID）与参数值，
         // 不再持有软件方法对象。参数语义逐类对齐 RenderManager.cpp：
         //   * opa/color 的默认值与"忽略 id 写入"的行为同 tTVPRenderMethod_*；
         //   * AdjustGamma 在 SetParameterPtr 时生成定点表，查询返回转换后的表；
@@ -614,7 +487,7 @@ namespace krkr::sdl::gpu {
         //     生成（vague 不重算，与软件一致），查询返回该表。
         class GpuMethodPrototype final : public iTVPRenderMethod {
         public:
-            explicit GpuMethodPrototype(const GpuMethodSchemaRow *row) :
+            explicit GpuMethodPrototype(const GpuOperatorSpec *row) :
                 profile(row->profile), transform(row->transform) {
                 SetName(row->name);
             }
@@ -1110,7 +983,7 @@ namespace krkr::sdl::gpu {
                 const auto it = gpuMethods.find(std::string(name));
                 if(it != gpuMethods.end())
                     return it->second;
-                const GpuMethodSchemaRow *row = FindMethodSchema(name);
+                const GpuOperatorSpec *row = FindGpuOperator(name);
                 if(!row) {
                     // 与软件实现同语义：未注册的名字报一行并返回 nullptr。
                     krkr::render::ReportUnsupportedOperation(name, GetName());
@@ -1128,15 +1001,13 @@ namespace krkr::sdl::gpu {
                 if(!method || !name)
                     return method;
                 const std::string key(name);
-                krkr::sdl::gpu::DstBlendOp op;
                 // 只有"能被双采样着色器接管"的家族才有意义：Ps* 全族（含
-                // AlphaBlend_a 等 _a 变体、ConstAlphaBlend 系列）由
-                // LookupDstBlend 决定；AlphaBlend / AdditiveAlphaBlend 在
+                // AlphaBlend_a 等 _a 变体、ConstAlphaBlend 系列）由注册表
+                // hasDstBlend 决定；AlphaBlend / AdditiveAlphaBlend 在
                 // TryGpuCopy 里也会切到双采样。
                 // Add/Darken/Lighten 在 opa==255 走固定管线、没有对应算子，
                 // 不注册这两个参数（EnumParameterID 如实返回 -1）。
-                const bool blendParams = LookupDstBlend(key, op) ||
-                    key == "AlphaBlend" || key == "AdditiveAlphaBlend";
+                const bool blendParams = GpuOperatorNeedsBlendParams(key);
                 // 同一个名字只建一个 GpuRenderMethod：参数值要在多次
                 // GetRenderMethod 之间保留（插件每帧先写参数再绘制）。
                 const auto it = gpuMethods.find(key);
@@ -1661,6 +1532,12 @@ namespace krkr::sdl::gpu {
                     NoteFallback(FallbackKind::NotHybrid, name);
                     return false;
                 }
+                // 同一张纹理既当采样源又当渲染目标在 Vulkan/Metal 上是未定义
+                // 行为（软件先 warp 到临时图再写入）：显式交回软件并归类。
+                if(dstTex == srcHybrid) {
+                    NoteFallback(FallbackKind::Alias, name);
+                    return false;
+                }
                 // 裁剪：软件渲染的是 rcclip 大小的临时图，只有它与目标相交的
                 // 部分真正写进去。
                 const int dstW = static_cast<int>(dstTex->GetWidth());
@@ -1958,6 +1835,10 @@ namespace krkr::sdl::gpu {
             void OperateRect(iTVPRenderMethod *method, iTVPTexture2D *tar,
                              iTVPTexture2D *reftar, const tTVPRect &rctar,
                              const tRenderTexRectArray &textures) override {
+                const OpFamily opFamily = method
+                    ? ClassifyCompositionFamily(method->GetName(), false)
+                    : OpFamily::Count;
+                OpFamilyTimer opTimer(opFamily);
                 gLastRefusedKind = FallbackKind::KindCount;
                 gLastRefusedMethod.clear();
                 // 哪些笔必须先问 GPU：
@@ -2292,6 +2173,7 @@ namespace krkr::sdl::gpu {
                              iTVPTexture2D *target, iTVPTexture2D *reftar,
                              const tTVPRect &rcclip, const tTVPPointD *pttar,
                              const tRenderTexQuadArray &textures) override {
+                OpFamilyTimer opTimer(OpFamily::Warp);
                 gLastRefusedKind = FallbackKind::KindCount;
                 gLastRefusedMethod.clear();
                 if(TryRectTriangles(method, nTriangles, target, reftar, rcclip,
@@ -2320,6 +2202,7 @@ namespace krkr::sdl::gpu {
                                iTVPTexture2D *target, iTVPTexture2D *reftar,
                                const tTVPRect &rcclip, const tTVPPointD *pttar,
                                const tRenderTexQuadArray &textures) override {
+                OpFamilyTimer opTimer(OpFamily::Warp);
                 gLastRefusedKind = FallbackKind::KindCount;
                 gLastRefusedMethod.clear();
                 // 不再有"轴对齐矩形快路径"：软件自己的矩形分支对四点布局
@@ -2376,37 +2259,10 @@ namespace krkr::sdl::gpu {
                 return dynamic_cast<krkr::sdl::gpu::HybridTexture *>(t);
             }
 
-            // 算子族分类（t27 §3.5 的八族；t28 的按族计数用同一份判据）。
-            //
-            // Warp 不看方法名：整条顶点管线（OperateTriangles/Perspective）都算
-            // Warp 族——它回退的原因是"几何路径没搬到 GPU"，不是某个混合算子。
-            // 其余按方法名归类；认不出来的混合一律归 AlphaBlend（回退类别里
-            // 也确实是混合没接管），不新造族。
+            // 算子族分类统一走 GpuOperatorRegistry（warp 入口单独标 Warp）。
             static krkr::sdl::gpu::OpFamily
             ClassifyOpFamily(const std::string &name, bool warpPath) {
-                using krkr::sdl::gpu::OpFamily;
-                if(warpPath)
-                    return OpFamily::Warp;
-                if(name.rfind("Ps", 0) == 0)
-                    return OpFamily::Ps;
-                if(name == "FillARGB" || name == "FillColor" ||
-                   name == "FillMask")
-                    return OpFamily::Fill;
-                if(name == "Copy" || name == "CopyColor" ||
-                   name == "CopyMask" || name == "CopyOpaqueImage")
-                    return OpFamily::Copy;
-                if(name.find("_SD") != std::string::npos)
-                    return OpFamily::SD;
-                if(name == "ApplyColorMap" || name == "ApplyColorMap_d" ||
-                   name == "ApplyColorMap_a" || name == "RemoveOpacity")
-                    return OpFamily::ColorMap;
-                if(name == "DoGrayScale" || name == "AdjustGamma" ||
-                   name == "AdjustGamma_a" || name == "AlphaToAdditiveAlpha" ||
-                   name == "AdditiveAlphaToAlpha" ||
-                   name == "RemoveConstOpacity" || name == "BoxBlur" ||
-                   name == "BoxBlurAlpha")
-                    return OpFamily::Filter;
-                return OpFamily::AlphaBlend;
+                return GpuFamilyForOperator(name, warpPath);
             }
 
             // GPU 绘制落笔之后标脏：只标这次真正写到的矩形。
@@ -2494,72 +2350,10 @@ namespace krkr::sdl::gpu {
             }
 
 
-            // 渲染方法名到 GPU 双采样算子的映射。名字全部取自
-            // cpp/core/visual/RenderManager.cpp 里真实注册的方法表：注册用
-            // REGISER_BLEND_4 时非 _o 路径用的是 *_HDA 那一支，因此这里对应
-            // 的算子都按"保目标 alpha"的软件语义实现。
+            // 名字→DstBlendOp 已收口到 GpuOperatorRegistry（单一真源）。
             static bool LookupDstBlend(const std::string &name,
                                        krkr::sdl::gpu::DstBlendOp &op) {
-                using krkr::sdl::gpu::DstBlendOp;
-                static const struct {
-                    const char *name;
-                    DstBlendOp op;
-                } kTable[] = {
-                    { "ScreenBlend", DstBlendOp::Screen },
-                    { "MulBlend", DstBlendOp::MulBlend },
-                    { "MulBlend_HDA", DstBlendOp::MulBlendHda },
-                    { "SubBlend", DstBlendOp::SubBlend },
-                    { "ColorDodgeBlend", DstBlendOp::ColorDodgeBlend },
-                    { "PsAlphaBlend", DstBlendOp::PsAlpha },
-                    { "PsAddBlend", DstBlendOp::PsAdd },
-                    { "PsSubBlend", DstBlendOp::PsSub },
-                    { "PsMulBlend", DstBlendOp::PsMul },
-                    { "PsScreenBlend", DstBlendOp::PsScreen },
-                    { "PsLightenBlend", DstBlendOp::PsLighten },
-                    { "PsDarkenBlend", DstBlendOp::PsDarken },
-                    { "PsDiffBlend", DstBlendOp::PsDiff },
-                    { "PsSoftLightBlend", DstBlendOp::PsSoftLight },
-                    { "PsColorDodgeBlend", DstBlendOp::PsColorDodge },
-                    { "PsColorBurnBlend", DstBlendOp::PsColorBurn },
-                    { "PsOverlayBlend", DstBlendOp::PsOverlay },
-                    { "PsHardLightBlend", DstBlendOp::PsHardLight },
-                    { "PsColorDodge5Blend", DstBlendOp::PsColorDodge5 },
-                    { "PsDiff5Blend", DstBlendOp::PsDiff5 },
-                    { "PsExclusionBlend", DstBlendOp::PsExclusion },
-                    { "CopyOpaqueImage", DstBlendOp::CopyOpaque },
-                    { "CopyMask", DstBlendOp::CopyMask },
-                    // 目标 alpha 修正类（sopa 表 + 改写目标 alpha）
-                    { "ConstAlphaBlend_d", DstBlendOp::ConstAlphaBlendD },
-                    { "ConstAlphaBlend_a", DstBlendOp::ConstAlphaBlendA },
-                    { "ConstAlphaBlend_SD", DstBlendOp::ConstAlphaBlendSd },
-                    { "ConstAlphaBlend_SD_a", DstBlendOp::ConstAlphaBlendSdA },
-                    { "ConstAlphaBlend_SD_d", DstBlendOp::ConstAlphaBlendSdD },
-                    // AlphaBlend_SD：软件侧是 tTVPRenderMethod_BltWithOpa_SD
-                    // （RenderManager.cpp 注册于 "AlphaBlend_SD"），即
-                    // **单纹理 Blt**：PartialFill 调
-                    // FuncWithOpa(dst, dst, src, w, opa)，也就是拿目标行当
-                    // src1、传入纹理当 src2，走 TVPConstAlphaBlend_SD —— 与
-                    // ConstAlphaBlend_SD*（TransBlt，拿两个纹理）不是一套 ABI。
-                    // 因此这里归到"读目标的单源单采样算子"（与 AlphaBlend_d
-                    // 同类），由 TryGpuCopy 的 dstBlend 分支用目标快照实现；
-                    // 不能进 IsSdBlend，否则会把 textures[1] 当成目标操作数，
-                    // 与软件（忽略 textures[1]、读目标）结果不同，
-                    // 而且软件侧那一路还会踩 BaseBlt 的 _tar==_dst 断言。
-                    { "AlphaBlend_SD", DstBlendOp::AlphaBlendSd },
-                    { "AlphaBlend_a", DstBlendOp::AlphaBlendA },
-                    { "PerspectiveAlphaBlend_a", DstBlendOp::AlphaBlendA },
-                    { "AdditiveAlphaBlend_a", DstBlendOp::AdditiveAlphaBlendA },
-                    // bmCopy 带不透明度（opa<255）时引擎选的名字。opa==255 走
-                    // Copy/CopyColor，不会落到这里，所以不需要额外分支。
-                    { "ConstAlphaBlend", DstBlendOp::ConstAlphaBlend },
-                };
-                for(const auto &e : kTable) {
-                    if(name == e.name) {
-                        op = e.op;
-                        return true;
-                    }
-                }
-                return false;
+                return GpuDstBlendForOperator(name, op);
             }
 
             // SD 类方法（TransBlt + ConstAlphaBlend_SD*）在软件侧拿两个纹理：
@@ -2571,29 +2365,10 @@ namespace krkr::sdl::gpu {
                     op == DstBlendOp::ConstAlphaBlendSdD;
             }
 
-            // GPU 侧"打算接管"的方法名集合：只有这些名字的几何/参数拒绝才计入
-            // 回退统计。完全没实现的算子（UnivTransBlend、FillARGB 之外的
-            // 填充等）不算回退——那是"未支持"，由 scene_matrix 如实标注，
-            // 混进回退统计只会掩盖真正的阻断点。
+            // GPU 侧"打算接管"的方法名集合已并入 GpuOperatorRegistry 的
+            // gpuSupported 字段；拒绝统计只计入这些名字。
             static bool IsSupportedName(const std::string &name) {
-                if(name == "AlphaBlend_d" || name == "FillARGB" ||
-                   name == "FillColor" || name == "ConstAlphaBlend" ||
-                   name == "FillMask" || name == "ConstColorAlphaBlend" ||
-                   name == "ConstColorAlphaBlend_d" ||
-                   name == "ConstColorAlphaBlend_a" || name == "Copy" ||
-                   name == "CopyColor" || name == "AlphaBlend" ||
-                   name == "AdditiveAlphaBlend" || name == "AddBlend" ||
-                   name == "DarkenBlend" || name == "LightenBlend" ||
-                   name == "ScreenBlend" || name == "ApplyColorMap" ||
-                   name == "ApplyColorMap_d" || name == "ApplyColorMap_a" ||
-                   name == "RemoveOpacity" || name == "RemoveConstOpacity" ||
-                   name == "AdjustGamma" || name == "AdjustGamma_a" ||
-                   name == "AlphaToAdditiveAlpha" ||
-                   name == "AdditiveAlphaToAlpha" || name == "DoGrayScale" ||
-                   name == "BoxBlur" || name == "BoxBlurAlpha")
-                    return true;
-                krkr::sdl::gpu::DstBlendOp op;
-                return LookupDstBlend(name, op);
+                return GpuOperatorSupported(name);
             }
 
             // 取渲染方法的 opacity。各方法类的参数 id 不统一，必须走
@@ -2987,6 +2762,7 @@ namespace krkr::sdl::gpu {
                         // R8 没有独立的 alpha 通道：整个字节就是覆盖率，等价于
                         // 用 maskValue 填满该通道（与 FillARGB 的 R8
                         // 管线一致）。
+                        KRKR2_ZONE("render.gpu.fill");
                         if(!gpu->FillRect(
                                *dst->Gpu(), rctar.left, rctar.top, w, h,
                                static_cast<uint32_t>(maskValue & 0xff), true,
@@ -2994,8 +2770,12 @@ namespace krkr::sdl::gpu {
                             ReportDeviceFallback(name, gpu->LastError());
                             return false;
                         }
-                    } else if(!gpu->FillAlphaRect(*dst->Gpu(), rctar.left,
-                                                  rctar.top, w, h, maskValue)) {
+                    } else if([&] {
+                                  KRKR2_ZONE("render.gpu.fill");
+                                  return !gpu->FillAlphaRect(
+                                      *dst->Gpu(), rctar.left, rctar.top, w, h,
+                                      maskValue);
+                              }()) {
                         ReportDeviceFallback(name, gpu->LastError());
                         return false;
                     }
@@ -3124,11 +2904,13 @@ namespace krkr::sdl::gpu {
                     return true;
                 }
                 if(whole) {
+                    KRKR2_ZONE("render.gpu.fill");
                     if(!dst->FillWhole(colour)) {
                         ReportDeviceFallback(name, gpu->LastError());
                         return false;
                     }
                 } else {
+                    KRKR2_ZONE("render.gpu.fill");
                     if(!dst->EnsureGpu() ||
                        !gpu->FillRect(*dst->Gpu(), rctar.left, rctar.top, w, h,
                                       colour, argbFill, 0)) {

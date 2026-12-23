@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "FrameDiagnostics.h"
 #include "RenderManager.h"
 #include "EnvSwitch.h"
 
@@ -93,6 +94,9 @@ void tTVPGlyphAtlas::DropAllPages() {
     _entries.clear();
     _byIdentity.clear();
     _holes.clear();
+    if(_stats.bytes)
+        krkr::render_metrics::AdjustGlyphAtlasBytes(
+            -static_cast<long long>(_stats.bytes));
     _stats.pages = 0;
     _stats.entries = 0;
     _stats.bytes = 0;
@@ -256,6 +260,8 @@ std::size_t tTVPGlyphAtlas::AddPage(int needSide) {
         _pages.push_back(std::move(page));
         ++_stats.pages;
         _stats.bytes += pageBytes;
+        krkr::render_metrics::AdjustGlyphAtlasBytes(
+            static_cast<long long>(pageBytes));
         if(downgraded)
             ++_stats.downgrades;
         if(_pageSide == 0)
@@ -416,6 +422,8 @@ bool tTVPGlyphAtlas::Consolidate(int needW, int needH) {
     }
     _pages = std::move(fresh);
     _stats.bytes = _stats.bytes - oldBytes + bestBytes;
+    krkr::render_metrics::AdjustGlyphAtlasBytes(
+        static_cast<long long>(bestBytes) - static_cast<long long>(oldBytes));
     _stats.pages = static_cast<tjs_uint64>(bestK);
     _pageSide = bestSide;
     ++_stats.consolidations;
@@ -629,8 +637,11 @@ bool tTVPGlyphAtlas::Lookup(tTVPCharacterData *data,
                 // 新页都放不下（needW/needH 超过页边长）→ 放弃这一页
                 Page &page = _pages.back();
                 if(page.Texture) {
-                    _stats.bytes -=
+                    const std::size_t pageBytes =
                         static_cast<std::size_t>(page.Side) * page.Side;
+                    _stats.bytes -= pageBytes;
+                    krkr::render_metrics::AdjustGlyphAtlasBytes(
+                        -static_cast<long long>(pageBytes));
                     page.Texture->Release();
                 }
                 _pages.pop_back();

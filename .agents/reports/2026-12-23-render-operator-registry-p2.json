@@ -1,0 +1,56 @@
+{
+  "date": "2026-12-23",
+  "source_commit": "c40af4e2ec5e22c9bcf0e436e21542db01ec3475",
+  "state": "dirty working tree (P1 closure + P2 first slice uncommitted)",
+  "scope": "渲染后端 P2 首段：GpuOperatorRegistry 单一算子登记表、62 名 scene_matrix 全集校验、warp dst==src 别名守卫；附带 P1 收尾（raw texture/RSS 内存字段、外部捕获配方、Release 基线、全量 CTest）。不宣称性能改善或覆盖缺口已清完。",
+  "environment": {
+    "os": "Windows 10 家庭中文版 10.0.19045",
+    "cpu": "Intel(R) Core(TM) i5-9300H CPU @ 2.40GHz",
+    "gpu": "NVIDIA GeForce GTX 1650 (Vulkan 1.4.341)",
+    "compiler": "MSVC 19.44.35230 (VS 2022 17.14)",
+    "cmake": "4.4.2",
+    "build": "windows-debug (Debug, ENABLE_TESTS=ON) + windows-release (release krkr2)"
+  },
+  "changes": {
+    "registry_files": [
+      "cpp/core/visual/backend/sdlgpu/GpuOperatorRegistry.h",
+      "cpp/core/visual/backend/sdlgpu/GpuOperatorRegistry.cpp"
+    ],
+    "registry_counts": {
+      "methods": 62,
+      "supported": 59,
+      "dstBlendNames": 33,
+      "blendParamNames": 35,
+      "dstBlendOpCodes": 41
+    },
+    "refactor": "SdlGpuRenderManager.cpp 的 kGpuMethodSchema/LookupDstBlend/IsSupportedName/两份族分类改为调用登记表；SdlGpu.cpp 的 BlendOpCode 映射委托 GpuDstBlendOpCode；core_environ_module 增加 GpuOperatorRegistry.cpp",
+    "scene_matrix": "scene_matrix.json 扩为 62 名（新增 11 个此前未入矩阵的 schema 名，标注直接调用者与未覆盖原因）；scene_matrix.py 解析 GpuOperatorRegistry.cpp 的 kGpuOperators 并断言 62 名全集一致",
+    "warp_alias": "PrepareWarpQuad 在格式检查后拒绝 dst==src（FallbackKind::Alias），目标像素不变；更新 Alias 日志原因文本",
+    "tests": [
+      "tests/unit/core/visual/backend/sdlgpu/operator_registry_test.cpp（3 用例/856 断言）",
+      "tests/unit/core/visual/backend/sdlgpu/sdlgpu_test.cpp 新增 warp alias 用例",
+      "tests/python/smoke/test_trace_tools.py 新增 registry 解析用例"
+    ],
+    "p1_closure_reference": ".agents/reports/2026-12-23-render-metrics-p1.json"
+  },
+  "commands": [
+    "cmake --build --preset windows-debug -j 12",
+    "out/windows/debug/tests/unit/core/visual/backend/sdlgpu/sdlgpu_tests.exe",
+    "out/windows/debug/tests/unit/core/visual/backend/sdlgpu/sdlgpu_tests.exe \"[operator-registry]\"",
+    "out/windows/debug/tests/unit/core/visual/backend/sdlgpu/sdlgpu_tests.exe \"warp rejects a destination/source texture alias\"",
+    "python tools/trace/scene_matrix.py --check",
+    "python -m unittest discover -s tests/python/smoke -p test_trace_tools.py"
+  ],
+  "results": {
+    "sdlgpu_tests_full": "202 test cases, 17751 assertions passed (new operator registry + warp alias tests included)",
+    "operator_registry_tests": "3 test cases, 856 assertions passed",
+    "warp_alias_test": "passed (4132 assertions; refusal kind=alias, WarpDrawCount unchanged, target unchanged)",
+    "family_stats_test": "30 assertions passed",
+    "scene_matrix_check": "passed; 62 methods, 20 without live scene (6 blank, 3 blocked, 11 direct-call entries); registry kGpuOperators==62 matches matrix",
+    "python_test_trace_tools": "passed (includes operator registry parse test)",
+    "full_ctest": "587/587 passed (282.44s; includes new registry/alias/memory tests)",
+    "p1_closure_ctest": "583/583 passed before P2 registry changes (430.35s); see P1 report",
+    "release_build": "windows-release krkr2 rebuilt successfully after registry refactor"
+  },
+  "limits": "dirty working tree; P2 仅完成登记表/矩阵全集/warp alias 首段。仍待：20 个无 live scene 的夹具或正式 unit-only 理由；62 名每个正向+拒绝/边界证据；TryGpuFilter 源零尺寸分类、TryGpuSdBlend 非 SD 两纹理明细、stencil+批/Reset live 纹理/线程与设备创建失败测试、notHybrid Copy 调查；KRKR2_GPU_TEXT_FAST/KRKR2_GPU_MOTION_STENCIL/AlphaBlend_SD 去留；shader 采样器/uniform 反射或构建期校验；其他平台未验证。"
+}

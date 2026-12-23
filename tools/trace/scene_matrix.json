@@ -461,6 +461,94 @@
       "unit": null,
       "note": "ltAddAlpha 目的（加算 alpha）；只经 tTVPUniversalTransHandler 派发，需要逐帧驱动（见 universal_transition_probe.py）",
       "used_by": "tTVPUniversalTransHandler::Blend（TransIntf.cpp），ltAddAlpha 目的；vague>=512 走 lerp、<512 走 switch 阈值分支"
+    },
+    "FillARGB": {
+      "dispatch": false,
+      "family": "fill",
+      "scene": null,
+      "unit": null,
+      "note": "纯色四通道填充（FillARGB/FillColor 直接 GetRenderMethod）；无 bm* 分派入口，当前场景未覆盖，sdlgpu_test 有 profile/像素用例",
+      "used_by": "LayerBitmapIntf.cpp（FillRect/FillColor）与 motionplayer D3DAdaptor.cpp 直接调用"
+    },
+    "FillColor": {
+      "dispatch": false,
+      "family": "fill",
+      "scene": null,
+      "unit": null,
+      "note": "保留目标 alpha 的颜色填充；直接 GetRenderMethod，当前场景未覆盖",
+      "used_by": "LayerBitmapIntf.cpp iTVPBaseBitmap::FillColor 直接调用"
+    },
+    "RemoveConstOpacity": {
+      "dispatch": false,
+      "family": "filter",
+      "scene": null,
+      "unit": null,
+      "note": "单纹理常量不透明度修正；直接 GetRenderMethod，当前场景未覆盖",
+      "used_by": "LayerBitmapIntf.cpp 直接调用"
+    },
+    "AdjustGamma": {
+      "dispatch": false,
+      "family": "filter",
+      "scene": null,
+      "unit": null,
+      "note": "Gamma 调整（RGBA 目标）；直接 GetRenderMethod，当前场景未覆盖",
+      "used_by": "LayerBitmapIntf.cpp iTVPBaseBitmap::AdjustGamma 直接调用"
+    },
+    "AdjustGamma_a": {
+      "dispatch": false,
+      "family": "filter",
+      "scene": null,
+      "unit": null,
+      "note": "Gamma 调整（alpha 目标变体）；直接 GetRenderMethod，当前场景未覆盖",
+      "used_by": "LayerBitmapIntf.cpp iTVPBaseBitmap::AdjustGamma 直接调用"
+    },
+    "PerspectiveAlphaBlend_a": {
+      "dispatch": false,
+      "family": "blend",
+      "scene": null,
+      "unit": null,
+      "note": "任意四边形透视 alpha 混合；由 layerExPerspective 插件直接调用，无场景夹具",
+      "used_by": "cpp/plugins/layerExPerspective.cpp 直接调用"
+    },
+    "AlphaToAdditiveAlpha": {
+      "dispatch": false,
+      "family": "filter",
+      "scene": null,
+      "unit": null,
+      "note": "alpha→加算 alpha 格式转换；直接 GetRenderMethod，当前场景未覆盖",
+      "used_by": "LayerBitmapIntf.cpp 直接调用"
+    },
+    "AdditiveAlphaToAlpha": {
+      "dispatch": false,
+      "family": "filter",
+      "scene": null,
+      "unit": null,
+      "note": "加算 alpha→alpha 格式转换；直接 GetRenderMethod，当前场景未覆盖",
+      "used_by": "LayerBitmapIntf.cpp 直接调用"
+    },
+    "DoGrayScale": {
+      "dispatch": false,
+      "family": "filter",
+      "scene": null,
+      "unit": null,
+      "note": "灰度化（Layer.DoGrayScale / 图像函数）；直接 GetRenderMethod，当前场景未覆盖",
+      "used_by": "LayerBitmapIntf.cpp iTVPBaseBitmap::DoGrayScale 直接调用"
+    },
+    "BoxBlur": {
+      "dispatch": false,
+      "family": "filter",
+      "scene": null,
+      "unit": null,
+      "note": "BoxBlur（无 alpha 目标）；LayerBitmapIntf.cpp 直接调用，当前场景未覆盖",
+      "used_by": "LayerBitmapIntf.cpp iTVPBaseBitmap::BoxBlur 直接调用"
+    },
+    "BoxBlurAlpha": {
+      "dispatch": false,
+      "family": "filter",
+      "scene": null,
+      "unit": null,
+      "note": "BoxBlur（带 alpha 目标）；LayerBitmapIntf.cpp 直接调用，当前场景未覆盖",
+      "used_by": "LayerBitmapIntf.cpp iTVPBaseBitmap::BoxBlur 直接调用"
     }
   }
 }

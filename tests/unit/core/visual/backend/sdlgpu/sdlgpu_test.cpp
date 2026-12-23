@@ -8,6 +8,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -2111,10 +2112,20 @@ TEST_CASE(
     // 汇总行的格式：既有字段一个不少，新字段追加在末尾，档位名固定有序。
     const std::string line = FormatGpuStats();
     INFO("stats line: " << line);
-    for(const char *key :
-        { "uploads=", "bytes=", "static=", "snapshots=", "snapshotKB=",
-          "snapshotUs=", "fullSnapshots=", "fullSnapshotKB=", "snapshotAllocs=",
-          "readbacks=", "readbackKB=", "uploadSizes=", "readbackSizes=" }) {
+    for(const char *key : { "uploads=",        "bytes=",
+                            "static=",         "snapshots=",
+                            "snapshotKB=",     "snapshotUs=",
+                            "fullSnapshots=",  "fullSnapshotKB=",
+                            "snapshotAllocs=", "readbacks=",
+                            "readbackKB=",     "uploadSizes=",
+                            "readbackSizes=",  "opCalls=",
+                            "opUs=",           "uploadUs=",
+                            "readbackUs=",     "pipelineBuildUs=",
+                            "textureKB=",      "texturePeakKB=",
+                            "cpuMirrorKB=",    "cpuMirrorPeakKB=",
+                            "glyphAtlasKB=",   "glyphAtlasPeakKB=",
+                            "rawTextureKB=",   "rawTexturePeakKB=",
+                            "rssKB=",          "rssPeakKB=" }) {
         INFO("key=" << key);
         CHECK(line.find(key) != std::string::npos);
     }
@@ -2126,6 +2137,43 @@ TEST_CASE(
     // 文本里的 uploads 计数与结构化快照同源。
     CHECK(line.find("uploads=" + std::to_string(layer.uploads)) !=
           std::string::npos);
+}
+
+TEST_CASE("render metrics memory report includes raw textures and RSS") {
+    using namespace krkr::render_metrics;
+    const long long rawBase = processMemory.rawTextureBytes;
+    const long long textureBase = processMemory.textureBytes;
+    AdjustRawTextureBytes(4096);
+    CHECK(processMemory.rawTextureBytes == rawBase + 4096);
+    CHECK(processMemory.textureBytes == textureBase + 4096);
+    SampleProcessRss(123456789ULL);
+    CHECK(processMemory.rssBytes == 123456789ULL);
+    CHECK(processMemory.rssPeakBytes >= 123456789ULL);
+
+    Counters counters{};
+    std::FILE *out = std::tmpfile();
+    REQUIRE(out != nullptr);
+    ReportCounters(out, 7, counters);
+    std::rewind(out);
+    std::string json;
+    char buffer[1024];
+    for(std::size_t got;
+        (got = std::fread(buffer, 1, sizeof(buffer), out)) > 0;)
+        json.append(buffer, got);
+    std::fclose(out);
+    INFO(json);
+    CHECK(json.find("\"schema\":\"render-metrics/1\"") != std::string::npos);
+    CHECK(json.find("\"frame\":7") != std::string::npos);
+    CHECK(json.find("\"raw_texture_bytes\":" +
+                    std::to_string(processMemory.rawTextureBytes)) !=
+          std::string::npos);
+    CHECK(json.find("\"raw_texture_peak_bytes\":") != std::string::npos);
+    CHECK(json.find("\"rss_bytes\":123456789") != std::string::npos);
+    CHECK(json.find("\"rss_peak_bytes\":") != std::string::npos);
+
+    AdjustRawTextureBytes(-4096);
+    CHECK(processMemory.rawTextureBytes == rawBase);
+    CHECK(processMemory.textureBytes == textureBase);
 }
 
 TEST_CASE("resident lookup tables match the software tables value for value") {
@@ -3915,6 +3963,42 @@ TEST_CASE("warp blending operators stay byte exact or fall back visibly") {
         checkWarpExact(f, c);
         CHECK(WarpDrawCount() == draws + 1);
     }
+}
+
+TEST_CASE("warp rejects a destination/source texture alias", "[sdlgpu]") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    std::vector<uint8_t> pixels(32u * 32u * 4u, 0x80);
+    iTVPTexture2D *tex = f.Hardware->CreateTexture2D(
+        pixels.data(), 32 * 4, 32, 32, TVPTextureFormat::RGBA, 0);
+    REQUIRE(tex != nullptr);
+    auto *method = f.Hardware->GetRenderMethod("Copy", nullptr);
+    REQUIRE(method != nullptr);
+    const tTVPPointD quad[4] = {
+        { 0.0, 0.0 }, { 32.0, 0.0 }, { 0.0, 32.0 }, { 32.0, 32.0 }
+    };
+    const tTVPRect clip(0, 0, 32, 32);
+    tRenderTexQuadArray::Element element[1] = { tRenderTexQuadArray::Element(
+        tex, quad) };
+    const long long aliasBefore = FallbackCount("alias");
+    const long long warpBefore = WarpDrawCount();
+    RunSwallowingRefusal([&] {
+        f.Hardware->OperatePerspective(method, 1, tex, tex, clip, quad,
+                                       tRenderTexQuadArray(element));
+    });
+    CHECK(FallbackCount("alias") == aliasBefore + 1);
+    CHECK(WarpDrawCount() == warpBefore);
+    for(int y = 0; y < 32; ++y) {
+        const auto *row =
+            static_cast<const uint8_t *>(tex->GetScanLineForRead(y));
+        REQUIRE(row != nullptr);
+        for(int x = 0; x < 32 * 4; ++x)
+            CHECK(row[x] == 0x80);
+    }
+    tex->Release();
 }
 
 TEST_CASE("warp source bounds match the software rcsrc convention") {

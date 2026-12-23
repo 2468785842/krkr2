@@ -92,11 +92,17 @@ tjs_int TVPGetSystemFreeMemory() {
     return (info.freeram * info.mem_unit) / (1024 * 1024); // 转换为 MB
 }
 
-tjs_int TVPGetSelfUsedMemory() {
+unsigned long long TVPGetSelfUsedMemoryBytes() {
     std::ifstream statm{ "/proc/self/statm" };
-    tjs_int pages = 0;
-    statm >> pages; // 第一个字段是总内存页数
-    return (pages * sysconf(_SC_PAGESIZE)) / (1024 * 1024); // 转换为 MB
+    unsigned long long virtualPages = 0, residentPages = 0;
+    if(!(statm >> virtualPages >> residentPages))
+        return 0;
+    return residentPages *
+        static_cast<unsigned long long>(sysconf(_SC_PAGESIZE));
+}
+
+tjs_int TVPGetSelfUsedMemory() {
+    return static_cast<tjs_int>(TVPGetSelfUsedMemoryBytes() / (1024 * 1024));
 }
 
 std::string TVPGetPackageVersionString() { return "linux"; }

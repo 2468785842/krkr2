@@ -236,18 +236,23 @@ std::vector<std::string> TVPGetAppStoragePath() {
     return ret;
 }
 
-tjs_int TVPGetSelfUsedMemory() {
+unsigned long long TVPGetSelfUsedMemoryBytes() {
     mach_task_basic_info info{};
     mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
 
     kern_return_t kr = task_info(mach_task_self(), MACH_TASK_BASIC_INFO,
                                  (task_info_t)&info, &count);
     if(kr != KERN_SUCCESS) {
-        return -1;
+        return 0;
     }
+    return static_cast<unsigned long long>(info.resident_size);
+}
 
-    // 返回驻留内存大小（字节转换为MB）
-    return info.resident_size / (1024 * 1024);
+tjs_int TVPGetSelfUsedMemory() {
+    const unsigned long long bytes = TVPGetSelfUsedMemoryBytes();
+    if(bytes == 0)
+        return -1;
+    return static_cast<tjs_int>(bytes / (1024 * 1024));
 }
 
 std::string TVPGetCurrentLanguage() {

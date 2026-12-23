@@ -289,6 +289,20 @@ class SceneMatrixTest(unittest.TestCase):
         self.assertEqual(scene_matrix.TRANS_METHODS["ltAddAlpha"],
                          "ConstAlphaBlend_SD_a")
 
+    def test_operator_registry_rows_are_parsed(self):
+        rows = scene_matrix.parse_registry(
+            'const GpuOperatorSpec kGpuOperators[] = {\n'
+            '        { "Copy", OpFamily::Copy, GpuParamProfile::NONE,\n'
+            '          GpuParamTransform::None, true, false,\n'
+            '          DstBlendOp::Screen },\n'
+            '};\n')
+        self.assertEqual(rows, [("Copy", "OpFamily::Copy",
+                                 "GpuParamProfile::NONE",
+                                 "GpuParamTransform::None", "true", "false",
+                                 "DstBlendOp::Screen")])
+        with self.assertRaises(scene_matrix.MatrixError):
+            scene_matrix.parse_registry("no table")
+
     def test_blocked_entry_needs_a_reason_and_is_not_coverage(self):
         with tempfile.TemporaryDirectory() as tmp:
             matrix = self.matrix()

@@ -1,6 +1,7 @@
 #include "GpuDiagnostics.h"
 #include "TVPPlatform.h"
 #include "SdlGpu.h"
+#include "GpuOperatorRegistry.h"
 #include "SdlGpuMeshCompute.h"
 #include "MotionMesh.h"
 
@@ -15,6 +16,7 @@
 #include "GlyphAtlas.h"
 #include "tjsCommHead.h"
 #include "SysInitIntf.h"
+#include "Platform.h"
 #include "launch/DesktopLaunch.h"
 
 #include <SDL3/SDL.h>
@@ -40,12 +42,97 @@ extern tjs_uint16 TVPRecipTable256_16[256];
 
 namespace krkr::sdl::gpu {
     static bool DrainPendingUploads(SDL_GPUDevice *nextDraw);
+
+    // 直接持有 SDL_GPUTexture 句柄的常驻暂存/权重纹理的字节口径。权重/浮点
+    // 暂存是 RGBA32F（16B/px），高斯中间纹理与 probe 目标为 RGBA8（4B/px），
+    // 深度/模板附件按实际格式 4 或 8B/px。Texture 类管理的纹理由它自己记账。
+    constexpr int kWeightRows = 4;
+    inline long long RawTexelTextureBytes(SDL_GPUTextureFormat format,
+                                          int width, int height) {
+        const long long bpp = format == SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT
+            ? 16
+            : format == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM ? 4
+            : (format == SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT ||
+               format == SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT)
+            ? (format == SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT ? 8 : 4)
+            : 4;
+        return bpp * static_cast<long long>(width) * height;
+    }
+    inline long long RawScratchBytes(int width, int height, int bpp) {
+        return static_cast<long long>(width) * height * bpp;
+    }
+
     namespace {
         std::atomic<bool> g_failNextSupplyUpload{ false };
     }
 
     namespace {
         TransferStats &Transfers();
+        void NoteUploadMicros(long long micros);
+        void NoteReadbackMicros(long long micros);
+        void NotePipelineBuildMicros(long long micros);
+
+        // P1：上传/回读/管线构建的 CPU 耗时只在计时开关打开时读取时钟。
+        class TransferTimingScope {
+            bool upload;
+            bool timing;
+            std::chrono::steady_clock::time_point start{};
+
+        public:
+            explicit TransferTimingScope(bool isUpload) :
+                upload(isUpload),
+                timing(krkr::render_metrics::current != nullptr ||
+                       krkr::render_metrics::MetricsTimingEnabled()) {
+                if(timing)
+                    start = std::chrono::steady_clock::now();
+            }
+
+            ~TransferTimingScope() {
+                if(!timing)
+                    return;
+                const long long ns =
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        std::chrono::steady_clock::now() - start)
+                        .count();
+                if(upload)
+                    NoteUploadMicros(ns / 1000);
+                else
+                    NoteReadbackMicros(ns / 1000);
+                if(auto *metrics = krkr::render_metrics::current) {
+                    if(upload)
+                        metrics->timing.uploadCpuNs += ns;
+                    else
+                        metrics->timing.readbackCpuNs += ns;
+                }
+            }
+
+            TransferTimingScope(const TransferTimingScope &) = delete;
+            TransferTimingScope &
+            operator=(const TransferTimingScope &) = delete;
+        };
+
+        SDL_GPUGraphicsPipeline *CreateGraphicsPipelineMeasured(
+            SDL_GPUDevice *dev, const SDL_GPUGraphicsPipelineCreateInfo *info) {
+            KRKR2_ZONE("render.gpu.pipeline");
+            const bool timing = krkr::render_metrics::current != nullptr ||
+                krkr::render_metrics::MetricsTimingEnabled();
+            const auto start = timing ? std::chrono::steady_clock::now()
+                                      : std::chrono::steady_clock::time_point{};
+            auto *pipeline = SDL_CreateGPUGraphicsPipeline(dev, info);
+            if(auto *metrics = krkr::render_metrics::current)
+                ++metrics->timing.pipelineBuilds;
+            if(timing) {
+                const long long ns =
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        std::chrono::steady_clock::now() - start)
+                        .count();
+                NotePipelineBuildMicros(ns / 1000);
+                if(auto *metrics = krkr::render_metrics::current)
+                    metrics->timing.pipelineBuildCpuNs += ns;
+            }
+            return pipeline;
+        }
+
         // 同一目标的连续填充和矩形绘制可延续颜色 pass。取出编码期间，不能由
         // 内层上传或读回路径提前提交仍在录制的命令。
         constexpr unsigned MaxBatchDraws = 32;
@@ -428,12 +515,16 @@ namespace krkr::sdl::gpu {
         releasePipeline(boxBlurPipelineF32);
         releasePipeline(boxBlurPipelineR8);
         if(gaussianScratch) {
+            krkr::render_metrics::AdjustRawTextureBytes(-RawScratchBytes(
+                gaussianScratchWidth, gaussianScratchHeight, 4));
             SDL_ReleaseGPUTexture(dev, gaussianScratch);
             gaussianScratch = nullptr;
         }
         gaussianScratchWidth = 0;
         gaussianScratchHeight = 0;
         if(gaussianWeights) {
+            krkr::render_metrics::AdjustRawTextureBytes(
+                -RawScratchBytes(gaussianWeightsWidth, 1, 16));
             SDL_ReleaseGPUTexture(dev, gaussianWeights);
             gaussianWeights = nullptr;
         }
@@ -494,6 +585,8 @@ namespace krkr::sdl::gpu {
             pingPongScratch.end());
         auto *dev = static_cast<SDL_GPUDevice *>(device);
         if(areaScratch && idle(areaScratchUsed)) {
+            krkr::render_metrics::AdjustRawTextureBytes(
+                -RawScratchBytes(areaScratchWidth, areaScratchHeight, 16));
             SDL_ReleaseGPUTexture(dev,
                                   static_cast<SDL_GPUTexture *>(areaScratch));
             areaScratch = nullptr;
@@ -503,6 +596,8 @@ namespace krkr::sdl::gpu {
             ++stats.scratchReaps;
         }
         if(blurScratch && idle(blurScratchUsed)) {
+            krkr::render_metrics::AdjustRawTextureBytes(
+                -RawScratchBytes(blurScratchWidth, blurScratchHeight, 16));
             SDL_ReleaseGPUTexture(dev,
                                   static_cast<SDL_GPUTexture *>(blurScratch));
             blurScratch = nullptr;
@@ -512,6 +607,9 @@ namespace krkr::sdl::gpu {
             ++stats.scratchReaps;
         }
         if(stencilTexture && idle(stencilTextureUsed)) {
+            const SDL_GPUTextureFormat format = DepthStencilFormat();
+            krkr::render_metrics::AdjustRawTextureBytes(
+                -RawTexelTextureBytes(format, stencilWidth, stencilHeight));
             SDL_ReleaseGPUTexture(
                 dev, static_cast<SDL_GPUTexture *>(stencilTexture));
             stencilTexture = nullptr;
@@ -521,6 +619,8 @@ namespace krkr::sdl::gpu {
             ++stats.scratchReaps;
         }
         if(gaussianScratch && idle(gaussianScratchUsed)) {
+            krkr::render_metrics::AdjustRawTextureBytes(-RawScratchBytes(
+                gaussianScratchWidth, gaussianScratchHeight, 4));
             SDL_ReleaseGPUTexture(dev, gaussianScratch);
             gaussianScratch = nullptr;
             gaussianScratchWidth = 0;
@@ -529,6 +629,8 @@ namespace krkr::sdl::gpu {
             ++stats.scratchReaps;
         }
         if(gaussianWeights && idle(gaussianWeightsUsed)) {
+            krkr::render_metrics::AdjustRawTextureBytes(
+                -RawScratchBytes(gaussianWeightsWidth, 1, 16));
             SDL_ReleaseGPUTexture(dev, gaussianWeights);
             gaussianWeights = nullptr;
             gaussianWeightsWidth = 0;
@@ -552,10 +654,16 @@ namespace krkr::sdl::gpu {
         lookupTableAllocs = 0;
         // 模板附件也是本设备的纹理：Reset 后旧句柄不能再用（否则下一次
         // BeginStencil 会拿已销毁的附件去开渲染通道）。
-        if(stencilTexture && device) {
-            SDL_ReleaseGPUTexture(
-                static_cast<SDL_GPUDevice *>(device),
-                static_cast<SDL_GPUTexture *>(stencilTexture));
+        if(stencilTexture) {
+            if(device) {
+                krkr::render_metrics::AdjustRawTextureBytes(
+                    -RawTexelTextureBytes(DepthStencilFormat(), stencilWidth,
+                                          stencilHeight));
+                SDL_ReleaseGPUTexture(
+                    static_cast<SDL_GPUDevice *>(device),
+                    static_cast<SDL_GPUTexture *>(stencilTexture));
+            }
+            stencilTexture = nullptr;
         }
         stencilTexture = nullptr;
         stencilWidth = stencilHeight = 0;
@@ -617,14 +725,20 @@ namespace krkr::sdl::gpu {
             });
             if(meshCompute)
                 ReleaseMeshCompute(meshCompute);
-            if(blurScratch)
+            if(blurScratch) {
+                krkr::render_metrics::AdjustRawTextureBytes(
+                    -RawScratchBytes(blurScratchWidth, blurScratchHeight, 16));
                 SDL_ReleaseGPUTexture(
                     dev, static_cast<SDL_GPUTexture *>(blurScratch));
-            blurScratch = nullptr;
-            if(areaScratch)
+                blurScratch = nullptr;
+            }
+            if(areaScratch) {
+                krkr::render_metrics::AdjustRawTextureBytes(
+                    -RawScratchBytes(areaScratchWidth, areaScratchHeight, 16));
                 SDL_ReleaseGPUTexture(
                     dev, static_cast<SDL_GPUTexture *>(areaScratch));
-            areaScratch = nullptr;
+                areaScratch = nullptr;
+            }
             areaScratchWidth = 0;
             areaScratchHeight = 0;
             auto releasePipeline = [dev](SDL_GPUGraphicsPipeline *&pipeline) {
@@ -680,14 +794,21 @@ namespace krkr::sdl::gpu {
             warpUpload = nullptr;
             warpUploadBytes = 0;
             for(auto *cache : { &areaX, &areaY }) {
-                for(auto &entry : cache->entries)
-                    if(entry.texture)
+                for(auto &entry : cache->entries) {
+                    if(entry.texture) {
+                        krkr::render_metrics::AdjustRawTextureBytes(
+                            -RawScratchBytes(entry.width, entry.taps, 16));
                         SDL_ReleaseGPUTexture(dev, entry.texture);
+                    }
+                }
                 *cache = {};
             }
-            if(resampleWeights)
+            if(resampleWeights) {
+                krkr::render_metrics::AdjustRawTextureBytes(
+                    -RawScratchBytes(resampleWeightsWidth, kWeightRows, 16));
                 SDL_ReleaseGPUTexture(
                     dev, static_cast<SDL_GPUTexture *>(resampleWeights));
+            }
             resampleWeights = nullptr;
             resampleWeightsWidth = 0;
             for(const auto &entry : presentPipelines)
@@ -925,7 +1046,7 @@ namespace krkr::sdl::gpu {
         pipe.target_info.num_color_targets = 1;
 
         SDL_GPUGraphicsPipeline *pipeline =
-            SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+            CreateGraphicsPipelineMeasured(dev, &pipe);
         SDL_ReleaseGPUShader(dev, vs);
         SDL_ReleaseGPUShader(dev, fs);
         if(!pipeline) {
@@ -1114,6 +1235,8 @@ namespace krkr::sdl::gpu {
         Pixels.assign(static_cast<size_t>(Width) * static_cast<size_t>(Height) *
                           static_cast<size_t>(BytesPerPixel()),
                       0);
+        krkr::render_metrics::AdjustCpuMirrorBytes(
+            static_cast<long long>(Pixels.size()));
     }
 
     Texture::~Texture() {
@@ -1128,6 +1251,17 @@ namespace krkr::sdl::gpu {
         // 否则批里的 Texture*/GPU 句柄会悬垂（flush 之后立刻丢弃也无害）。
         if(UploadBatchPending())
             FlushPendingUploads();
+        if(GpuTexture) {
+            krkr::render_metrics::AdjustTextureBytes(
+                -static_cast<long long>(Width) *
+                static_cast<long long>(Height) *
+                static_cast<long long>(BytesPerPixel()));
+        }
+        if(!Pixels.empty()) {
+            krkr::render_metrics::AdjustCpuMirrorBytes(
+                -static_cast<long long>(Pixels.size()));
+            Pixels.clear();
+        }
         auto *dev = static_cast<SDL_GPUDevice *>(Owner->Handle());
         if(dev) {
             if(GpuTexture)
@@ -1236,6 +1370,11 @@ namespace krkr::sdl::gpu {
         info.num_levels = 1;
         info.sample_count = SDL_GPU_SAMPLECOUNT_1;
         GpuTexture = SDL_CreateGPUTexture(dev, &info);
+        if(GpuTexture) {
+            krkr::render_metrics::AdjustTextureBytes(
+                static_cast<long long>(Width) * static_cast<long long>(Height) *
+                static_cast<long long>(BytesPerPixel()));
+        }
         return GpuTexture != nullptr;
     }
 
@@ -1291,6 +1430,7 @@ namespace krkr::sdl::gpu {
     }
 
     bool Texture::UploadRows(const tTVPRect &rc, iTVPTexture2D *software) {
+        TransferTimingScope timingScope(true);
         auto *dev = static_cast<SDL_GPUDevice *>(Owner->Handle());
         if(!dev || !GpuTexture)
             return false;
@@ -1459,6 +1599,7 @@ namespace krkr::sdl::gpu {
 
     bool Texture::DownloadRows(const tTVPRect *rects, size_t count,
                                iTVPTexture2D *software) {
+        TransferTimingScope timingScope(false);
         if(UploadBatchPending())
             FlushPendingUploads(); // 读 GPU 前先把排队的供给上传落盘
         auto *dev = static_cast<SDL_GPUDevice *>(Owner->Handle());
@@ -1568,6 +1709,7 @@ namespace krkr::sdl::gpu {
     }
 
     bool Texture::Download() {
+        TransferTimingScope timingScope(false);
         if(UploadBatchPending())
             FlushPendingUploads(); // 读 GPU 前先把排队的供给上传落盘
         auto *dev = static_cast<SDL_GPUDevice *>(Owner->Handle());
@@ -1672,11 +1814,11 @@ namespace krkr::sdl::gpu {
         pipe.target_info.color_target_descriptions = &color;
         pipe.target_info.num_color_targets = 1;
         SDL_GPUGraphicsPipeline *pipeline =
-            SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+            CreateGraphicsPipelineMeasured(dev, &pipe);
         SDL_ReleaseGPUShader(dev, vs);
         SDL_ReleaseGPUShader(dev, fs);
         if(!pipeline) {
-            lastError = std::string("SDL_CreateGPUGraphicsPipeline(textured) "
+            lastError = std::string("CreateGraphicsPipelineMeasured(textured) "
                                     "failed: ") +
                 SDL_GetError();
             return false;
@@ -1937,11 +2079,11 @@ namespace krkr::sdl::gpu {
             pipe.target_info.num_color_targets = 1;
 
             SDL_GPUGraphicsPipeline *pipeline =
-                SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+                CreateGraphicsPipelineMeasured(dev, &pipe);
             SDL_ReleaseGPUShader(dev, vs);
             SDL_ReleaseGPUShader(dev, fs);
             if(!pipeline) {
-                lastError = std::string("SDL_CreateGPUGraphicsPipeline(blit) "
+                lastError = std::string("CreateGraphicsPipelineMeasured(blit) "
                                         "failed: ") +
                     SDL_GetError();
                 return false;
@@ -2116,9 +2258,12 @@ namespace krkr::sdl::gpu {
                       static_cast<tjs_int>(software->GetHeight())),
         Owner(&device), Software(software) {
         Software->AddRef();
+        NoteCpuMirror(!cpuMissing);
     }
 
     HybridTexture::~HybridTexture() {
+        if(!cpuMissing)
+            NoteCpuMirror(false);
         cpuNewer.Clear();
         gpuNewer.Clear();
         bracketRects.Clear();
@@ -2155,11 +2300,7 @@ namespace krkr::sdl::gpu {
             std::fprintf(stderr, "[gpu-stats] summary %s\n",
                          FormatGpuStats().c_str());
         }
-        void NoteSnapshotAllocation() {
-            if(!krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_STATS", false))
-                return;
-            ++Stats().snapshotAllocs;
-        }
+        void NoteSnapshotAllocation() { ++Stats().snapshotAllocs; }
 
         void ArmStatsSummary() {
             static bool armed = false;
@@ -2203,6 +2344,18 @@ namespace krkr::sdl::gpu {
         TransferStats &Transfers() {
             static TransferStats stats;
             return stats;
+        }
+        void NoteUploadMicros(long long micros) {
+            if(micros > 0)
+                Transfers().uploadMicros += micros;
+        }
+        void NoteReadbackMicros(long long micros) {
+            if(micros > 0)
+                Transfers().readbackMicros += micros;
+        }
+        void NotePipelineBuildMicros(long long micros) {
+            if(micros > 0)
+                Transfers().pipelineBuildMicros += micros;
         }
         // 局部（子矩形）上传：与整层搬运分开记，界面上能看出"图集插入还剩下
         // 多少字节"。
@@ -2354,6 +2507,14 @@ namespace krkr::sdl::gpu {
         ++Families().fallbackHits[FamilyIndex(family)];
     }
 
+    void NoteOpFamilyCall(OpFamily family, long long cpuNs) {
+        FamilyStats &stats = Families();
+        const int index = FamilyIndex(family);
+        ++stats.opCalls[index];
+        if(cpuNs >= 0)
+            stats.opCpuNs[index] += cpuNs;
+    }
+
     std::string FormatFamilyStats() {
         const FamilyStats stats = SnapshotFamilyStats();
         std::string text;
@@ -2408,6 +2569,7 @@ namespace krkr::sdl::gpu {
         PendingUploadBatch &batch = UploadBatchState();
         if(batch.items.empty() || batch.flushing)
             return true;
+        KRKR2_ZONE("render.gpu.supply_upload");
         SDL_GPUDevice *dev = batch.device;
         const bool append = nextDraw == dev && draws.depth && draws.pending &&
             draws.device == dev &&
@@ -2555,6 +2717,7 @@ namespace krkr::sdl::gpu {
     }
 
     std::string FormatGpuStats() {
+        krkr::render_metrics::SampleProcessRss(TVPGetSelfUsedMemoryBytes());
         const TransferStats transfer = SnapshotTransferStats();
         const UploadStats &stats = Stats();
         std::string text = "uploads=" + std::to_string(transfer.uploads) +
@@ -2647,6 +2810,44 @@ namespace krkr::sdl::gpu {
             std::to_string(transfer.meshCachePeakBytes / 1024) +
             " meshLastVertexKB=" +
             std::to_string(transfer.meshLastVertexBytes / 1024);
+        // P1：每族入口调用/CPU 耗时、传输/管线构建耗时与内存峰值。全部追加在
+        // 末尾，既有字段/顺序保持不变。
+        const FamilyStats families = SnapshotFamilyStats();
+        text += " opCalls=";
+        for(int i = 0; i < FamilyStats::Buckets; ++i) {
+            if(i)
+                text += ',';
+            const OpFamily family =
+                i < kOpFamilyCount ? static_cast<OpFamily>(i) : OpFamily::Count;
+            text += OpFamilyName(family);
+            text += ':' + std::to_string(families.opCalls[i]);
+        }
+        text += " opUs=";
+        for(int i = 0; i < FamilyStats::Buckets; ++i) {
+            if(i)
+                text += ',';
+            const OpFamily family =
+                i < kOpFamilyCount ? static_cast<OpFamily>(i) : OpFamily::Count;
+            text += OpFamilyName(family);
+            text += ':' + std::to_string(families.opCpuNs[i] / 1000);
+        }
+        text += " uploadUs=" + std::to_string(transfer.uploadMicros) +
+            " readbackUs=" + std::to_string(transfer.readbackMicros) +
+            " pipelineBuildUs=" + std::to_string(transfer.pipelineBuildMicros);
+        const auto &mem = krkr::render_metrics::processMemory;
+        text += " textureKB=" + std::to_string(mem.textureBytes / 1024) +
+            " texturePeakKB=" + std::to_string(mem.texturePeakBytes / 1024) +
+            " cpuMirrorKB=" + std::to_string(mem.cpuMirrorBytes / 1024) +
+            " cpuMirrorPeakKB=" +
+            std::to_string(mem.cpuMirrorPeakBytes / 1024) +
+            " glyphAtlasKB=" + std::to_string(mem.glyphAtlasBytes / 1024) +
+            " glyphAtlasPeakKB=" +
+            std::to_string(mem.glyphAtlasPeakBytes / 1024) +
+            " rawTextureKB=" + std::to_string(mem.rawTextureBytes / 1024) +
+            " rawTexturePeakKB=" +
+            std::to_string(mem.rawTexturePeakBytes / 1024) +
+            " rssKB=" + std::to_string(mem.rssBytes / 1024) +
+            " rssPeakKB=" + std::to_string(mem.rssPeakBytes / 1024);
         return text;
     }
 
@@ -2801,7 +3002,7 @@ namespace krkr::sdl::gpu {
                 writeOutOfRect = true;
                 return;
             }
-            cpuMissing = false;
+            SetCpuMissing(false);
             gpuNewer.Add(0, 0, static_cast<int>(Width),
                          static_cast<int>(Height));
         }
@@ -2837,7 +3038,7 @@ namespace krkr::sdl::gpu {
                 writeOutOfRect = true; // 拿不到镜像：让 End 退回整层
                 return;
             }
-            cpuMissing = false;
+            SetCpuMissing(false);
         }
         if(!gpuNewer.Intersects(clipped))
             return;
@@ -3082,7 +3283,7 @@ namespace krkr::sdl::gpu {
         if(cpuMissing) {
             if(!Software->AllocCpuPixels())
                 return;
-            cpuMissing = false;
+            SetCpuMissing(false);
             // 刚分配出来的镜像是未定义内容：整层都要从 GPU 物化。
             gpuNewer.Add(0, 0, static_cast<int>(Width),
                          static_cast<int>(Height));
@@ -3132,7 +3333,7 @@ namespace krkr::sdl::gpu {
         // 镜像；需要 CPU 像素时再按矩形物化（不再有 1MB 阈值）。
         if(!Software->DropCpuPixels())
             return false;
-        cpuMissing = true;
+        SetCpuMissing(true);
         // 镜像被释放了：每个像素都只能从 GPU 物化。
         gpuNewer.Add(0, 0, static_cast<int>(Width), static_cast<int>(Height));
         if(krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_STATS", false)) {
@@ -3155,7 +3356,7 @@ namespace krkr::sdl::gpu {
             return true;
         if(!Software->AllocCpuPixels())
             return false;
-        cpuMissing = false;
+        SetCpuMissing(false);
         gpuNewer.Add(0, 0, static_cast<int>(Width), static_cast<int>(Height));
         return true;
     }
@@ -3211,7 +3412,7 @@ namespace krkr::sdl::gpu {
         if(cpuMissing) {
             if(!Software->AllocCpuPixels())
                 return false;
-            cpuMissing = false;
+            SetCpuMissing(false);
             gpuNewer.Add(0, 0, static_cast<int>(Width),
                          static_cast<int>(Height));
         }
@@ -3360,7 +3561,7 @@ namespace krkr::sdl::gpu {
             pipe.target_info.color_target_descriptions = &color;
             pipe.target_info.num_color_targets = 1;
             ApplyStencilState(pipe);
-            pipeline = SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+            pipeline = CreateGraphicsPipelineMeasured(dev, &pipe);
             SDL_ReleaseGPUShader(dev, vs);
             SDL_ReleaseGPUShader(dev, fs);
             if(!pipeline) {
@@ -3445,95 +3646,8 @@ namespace krkr::sdl::gpu {
 
 namespace krkr::sdl::gpu {
     namespace {
-        // DstBlendOp → 着色器里 u.op 的取值。必须与 gpu_blend2.frag 的
-        // switch 分支一一对应。
-        int BlendOpCode(DstBlendOp op) {
-            switch(op) {
-                case DstBlendOp::Screen:
-                    return 0;
-                case DstBlendOp::MulBlend:
-                    return 1;
-                case DstBlendOp::MulBlendHda:
-                    return 2;
-                case DstBlendOp::SubBlend:
-                    return 19;
-                case DstBlendOp::ColorDodgeBlend:
-                    return 20;
-                case DstBlendOp::PsAlpha:
-                    return 3;
-                case DstBlendOp::PsAdd:
-                    return 4;
-                case DstBlendOp::PsSub:
-                    return 5;
-                case DstBlendOp::PsMul:
-                    return 6;
-                case DstBlendOp::PsScreen:
-                    return 7;
-                case DstBlendOp::PsLighten:
-                    return 8;
-                case DstBlendOp::PsDarken:
-                    return 9;
-                case DstBlendOp::PsDiff:
-                    return 10;
-                case DstBlendOp::PsSoftLight:
-                    return 11;
-                case DstBlendOp::PsColorDodge:
-                    return 12;
-                case DstBlendOp::PsColorBurn:
-                    return 13;
-                case DstBlendOp::PsOverlay:
-                    return 14;
-                case DstBlendOp::PsHardLight:
-                    return 15;
-                case DstBlendOp::PsColorDodge5:
-                    return 16;
-                case DstBlendOp::PsDiff5:
-                    return 17;
-                case DstBlendOp::PsExclusion:
-                    return 18;
-                case DstBlendOp::CopyOpaque:
-                    return 21;
-                case DstBlendOp::CopyMask:
-                    return 22;
-                case DstBlendOp::ConstAlphaBlendD:
-                    return 25;
-                case DstBlendOp::ConstAlphaBlendA:
-                    return 26;
-                case DstBlendOp::ConstAlphaBlendSd:
-                    return 27;
-                case DstBlendOp::ConstAlphaBlendSdA:
-                    return 28;
-                case DstBlendOp::ConstAlphaBlendSdD:
-                    return 29;
-                case DstBlendOp::AlphaBlendSd:
-                    return 30;
-                case DstBlendOp::AlphaBlendA:
-                    return 31;
-                case DstBlendOp::AdditiveAlphaBlendA:
-                    return 32;
-                case DstBlendOp::ConstColorAlphaBlend:
-                    return 33;
-                case DstBlendOp::ConstColorAlphaBlendD:
-                    return 34;
-                case DstBlendOp::ConstColorAlphaBlendA:
-                    return 35;
-                case DstBlendOp::AlphaBlend:
-                    return 36;
-                case DstBlendOp::AdditiveAlphaBlend:
-                    return 37;
-                case DstBlendOp::AlphaBlendD:
-                    return 23;
-                case DstBlendOp::AddBlendOpa:
-                    return 40;
-                case DstBlendOp::DarkenBlendOpa:
-                    return 41;
-                case DstBlendOp::LightenBlendOpa:
-                    return 42;
-                case DstBlendOp::ConstAlphaBlend:
-                    return 43;
-            }
-            return 0;
-        }
+        // DstBlendOp → 着色器 u.op 的取值统一在 GpuOperatorRegistry。
+        int BlendOpCode(DstBlendOp op) { return GpuDstBlendOpCode(op); }
     } // namespace
 
     // 双采样混合的公共绘制。src 为 nullptr 时是纯色修正
@@ -3636,7 +3750,7 @@ namespace krkr::sdl::gpu {
             pipe.target_info.num_color_targets = 1;
             // G7b：模板激活时把当前状态写进管线；不激活时完全不动 pipe。
             stencilOn = ApplyStencilState(pipe);
-            pipeline = SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+            pipeline = CreateGraphicsPipelineMeasured(dev, &pipe);
             SDL_ReleaseGPUShader(dev, vs);
             SDL_ReleaseGPUShader(dev, fs);
             if(!pipeline) {
@@ -3870,25 +3984,28 @@ namespace krkr::sdl::gpu {
                     return nullptr;
                 }
             }
+            const long long snapshotBytes = static_cast<long long>(w) *
+                static_cast<long long>(h) *
+                (src.GetFormat() == TVPTextureFormat::Gray ? 1 : 4);
             krkr::render_metrics::RecordSnapshot(
-                static_cast<std::uint64_t>(w) * h *
-                (src.GetFormat() == TVPTextureFormat::Gray ? 1 : 4));
-            if(krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_STATS", false)) {
-                UploadStats &stats = Stats();
-                ++stats.snapshots;
-                const long long bytes = static_cast<long long>(w) *
-                    static_cast<long long>(h) *
-                    (src.GetFormat() == TVPTextureFormat::Gray ? 1 : 4);
-                stats.snapshotBytes += bytes;
-                if(w == static_cast<int>(src.GetWidth()) &&
-                   h == static_cast<int>(src.GetHeight())) {
-                    ++stats.snapshotFullCount;
-                    stats.snapshotFullBytes += bytes;
-                }
-                stats.snapshotMicros +=
+                static_cast<std::uint64_t>(snapshotBytes));
+            // 计数无条件累加；CPU 耗时只在计时开关打开时读取时钟。
+            UploadStats &stats = Stats();
+            ++stats.snapshots;
+            stats.snapshotBytes += snapshotBytes;
+            if(w == static_cast<int>(src.GetWidth()) &&
+               h == static_cast<int>(src.GetHeight())) {
+                ++stats.snapshotFullCount;
+                stats.snapshotFullBytes += snapshotBytes;
+            }
+            if(krkr::render_metrics::MetricsTimingEnabled()) {
+                const long long micros =
                     std::chrono::duration_cast<std::chrono::microseconds>(
                         std::chrono::steady_clock::now() - started)
                         .count();
+                stats.snapshotMicros += micros;
+                if(auto *metrics = krkr::render_metrics::current)
+                    metrics->timing.snapshotCpuNs += micros * 1000;
             }
             return scratch;
         }
@@ -4294,7 +4411,7 @@ namespace krkr::sdl::gpu {
             // pipe，与旧行为 逐位相同）。
             ApplyStencilState(pipe);
 
-            pipeline = SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+            pipeline = CreateGraphicsPipelineMeasured(dev, &pipe);
             SDL_ReleaseGPUShader(dev, vs);
             SDL_ReleaseGPUShader(dev, fs);
             if(!pipeline) {
@@ -4531,12 +4648,17 @@ namespace krkr::sdl::gpu {
 
         // ResampleArea 在返回前已提交两趟命令。SDL 在在途引用结束后
         // 才销毁旧纹理，无需等待整个设备空闲。分配失败则保留旧缓存。
-        if(areaScratch)
+        if(areaScratch) {
+            krkr::render_metrics::AdjustRawTextureBytes(
+                -RawScratchBytes(areaScratchWidth, areaScratchHeight, 16));
             SDL_ReleaseGPUTexture(dev,
                                   static_cast<SDL_GPUTexture *>(areaScratch));
+        }
         areaScratch = fresh;
         areaScratchWidth = static_cast<int>(info.width);
         areaScratchHeight = static_cast<int>(info.height);
+        krkr::render_metrics::AdjustRawTextureBytes(
+            RawScratchBytes(areaScratchWidth, areaScratchHeight, 16));
         if(auto *stats = frame_stats::current) {
             ++stats->gpu.areaAllocs;
             stats->gpu.areaAllocBytes += 16ULL * info.width * info.height;
@@ -4551,8 +4673,8 @@ namespace krkr::sdl::gpu {
         // RGBA32F 只是搬运格式，取样器用 NEAREST 就不需要 filterable 支持。
         constexpr SDL_GPUTextureFormat kWeightFormat =
             SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
-        // 4 行：0 = X 权重、1 = X 偏移、2 = Y 权重、3 = Y 偏移。
-        constexpr int kWeightRows = 4;
+        // 4 行：0 = X 权重、1 = X 偏移、2 = Y 权重、3 = Y 偏移
+        // （kWeightRows 在文件顶部定义，供记账与表布局共用）。
 
         // 把一维滤波表写进表数组的一行。offsets 为真时写偏移，否则写权重。
         // 偏移在这里按源尺寸钳制（软件在取样时钳制，等价）；Linear 的后两个
@@ -4605,6 +4727,8 @@ namespace krkr::sdl::gpu {
             }
             if(!texture || textureWidth < width) {
                 if(texture) {
+                    krkr::render_metrics::AdjustRawTextureBytes(
+                        -RawScratchBytes(textureWidth, kWeightRows, 16));
                     SDL_ReleaseGPUTexture(
                         dev, static_cast<SDL_GPUTexture *>(texture));
                     texture = nullptr;
@@ -4626,6 +4750,8 @@ namespace krkr::sdl::gpu {
                         SDL_GetError();
                     return false;
                 }
+                krkr::render_metrics::AdjustRawTextureBytes(
+                    RawScratchBytes(width, kWeightRows, 16));
                 textureWidth = width;
             }
             SDL_GPUTransferBufferCreateInfo bi{};
@@ -4913,9 +5039,14 @@ namespace krkr::sdl::gpu {
         // 只发布上传成功的不可变纹理。SDL 延迟销毁在途资源，无需等整个设备。
         auto &slot = cache.entries[cache.next];
         cache.next = (cache.next + 1) % cache.entries.size();
-        if(slot.texture)
+        if(slot.texture) {
+            krkr::render_metrics::AdjustRawTextureBytes(
+                -RawScratchBytes(slot.width, slot.taps, 16));
             SDL_ReleaseGPUTexture(dev, slot.texture);
-        slot = { texture, source, target, taps, integer };
+        }
+        slot = { texture, source, target, taps, integer, width };
+        krkr::render_metrics::AdjustRawTextureBytes(
+            RawScratchBytes(width, taps, 16));
         return &slot;
     }
 
@@ -5033,7 +5164,7 @@ namespace krkr::sdl::gpu {
             col.blend_state.enable_blend = false;
             pipe.target_info.color_target_descriptions = &col;
             pipe.target_info.num_color_targets = 1;
-            resizePipeline = SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+            resizePipeline = CreateGraphicsPipelineMeasured(dev, &pipe);
             SDL_ReleaseGPUShader(dev, vs);
             SDL_ReleaseGPUShader(dev, fs);
             if(!resizePipeline) {
@@ -5301,7 +5432,7 @@ namespace krkr::sdl::gpu {
             pipe.target_info.num_color_targets = 1;
             if(stencilOn)
                 ApplyStencilState(pipe);
-            pipeline = SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+            pipeline = CreateGraphicsPipelineMeasured(dev, &pipe);
             if(stencilOn)
                 temporary.reset(pipeline);
             else
@@ -5579,7 +5710,7 @@ namespace krkr::sdl::gpu {
             col.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
             pipe.target_info.color_target_descriptions = &col;
             pipe.target_info.num_color_targets = 1;
-            cached = SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+            cached = CreateGraphicsPipelineMeasured(dev, &pipe);
             SDL_ReleaseGPUShader(dev, vs);
             SDL_ReleaseGPUShader(dev, fs);
             if(!cached) {
@@ -5867,6 +5998,8 @@ namespace krkr::sdl::gpu {
            gauge.meshCachePeakBytes)
             gauge.meshCachePeakBytes =
                 static_cast<long long>(meshGeometryBytes + meshFreeBytes);
+        krkr::render_metrics::SetMeshCacheBytes(
+            static_cast<long long>(meshGeometryBytes + meshFreeBytes));
         TrimMeshGeometryCache();
         dst.MarkGpuModified();
         return true;
@@ -5879,6 +6012,8 @@ namespace krkr::sdl::gpu {
         if(totalBytes <= kByteLimit &&
            meshGeometryCache.size() <= kEntryLimit) {
             Transfers().meshCacheBytes = static_cast<long long>(totalBytes);
+            krkr::render_metrics::SetMeshCacheBytes(
+                static_cast<long long>(totalBytes));
             return;
         }
         auto *dev = static_cast<SDL_GPUDevice *>(device);
@@ -5917,6 +6052,8 @@ namespace krkr::sdl::gpu {
         }
         Transfers().meshCacheBytes =
             static_cast<long long>(meshGeometryBytes + meshFreeBytes);
+        krkr::render_metrics::SetMeshCacheBytes(
+            static_cast<long long>(meshGeometryBytes + meshFreeBytes));
     }
 
     bool Device::ResampleArea(Texture &dst, Texture &src, int sx, int sy,
@@ -6008,7 +6145,7 @@ namespace krkr::sdl::gpu {
                 col.blend_state.enable_blend = false;
                 pipe.target_info.color_target_descriptions = &col;
                 pipe.target_info.num_color_targets = 1;
-                return SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+                return CreateGraphicsPipelineMeasured(dev, &pipe);
             };
             SDL_GPUGraphicsPipeline *pipeF32 = (vs && fs)
                 ? makePipeline(SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT)
@@ -6225,7 +6362,7 @@ namespace krkr::sdl::gpu {
             pipe.target_info.has_depth_stencil_target = true;
             pipe.target_info.depth_stencil_format = DepthStencilFormat();
             SDL_GPUGraphicsPipeline *pipeline =
-                SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+                CreateGraphicsPipelineMeasured(dev, &pipe);
             if(pipeline) {
                 SDL_GPUCommandBuffer *cmd =
                     frame_stats::AcquireGPUCommandBuffer(dev);
@@ -6307,7 +6444,10 @@ namespace krkr::sdl::gpu {
         // 不够才重建。单独持有一块附件，不与其它 cache 共用句柄（避免两套缓存
         // 各持一份同尺寸附件）。
         if(!stencilTexture || stencilWidth < width || stencilHeight < height) {
+            const SDL_GPUTextureFormat format = DepthStencilFormat();
             if(stencilTexture) {
+                krkr::render_metrics::AdjustRawTextureBytes(
+                    -RawTexelTextureBytes(format, stencilWidth, stencilHeight));
                 SDL_ReleaseGPUTexture(
                     dev, static_cast<SDL_GPUTexture *>(stencilTexture));
                 stencilTexture = nullptr;
@@ -6315,7 +6455,7 @@ namespace krkr::sdl::gpu {
             }
             SDL_GPUTextureCreateInfo info{};
             info.type = SDL_GPU_TEXTURETYPE_2D;
-            info.format = DepthStencilFormat();
+            info.format = format;
             info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
             info.width = static_cast<Uint32>(width);
             info.height = static_cast<Uint32>(height);
@@ -6328,6 +6468,8 @@ namespace krkr::sdl::gpu {
                     std::string("stencil attachment failed: ") + SDL_GetError();
                 return false;
             }
+            krkr::render_metrics::AdjustRawTextureBytes(
+                RawTexelTextureBytes(format, width, height));
             stencilWidth = width;
             stencilHeight = height;
             ++stencilAllocs;
@@ -6472,7 +6614,7 @@ namespace krkr::sdl::gpu {
             col.blend_state.enable_blend = false;
             pipe.target_info.color_target_descriptions = &col;
             pipe.target_info.num_color_targets = 1;
-            colorMapPipeline = SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+            colorMapPipeline = CreateGraphicsPipelineMeasured(dev, &pipe);
             SDL_ReleaseGPUShader(dev, vs);
             SDL_ReleaseGPUShader(dev, fs);
             if(!colorMapPipeline) {
@@ -6661,7 +6803,7 @@ namespace krkr::sdl::gpu {
         pipe.target_info.color_target_descriptions = &col;
         pipe.target_info.num_color_targets = 1;
         SDL_GPUGraphicsPipeline *pipeline =
-            SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+            CreateGraphicsPipelineMeasured(dev, &pipe);
         SDL_ReleaseGPUShader(dev, vs);
         SDL_ReleaseGPUShader(dev, fs);
         if(!pipeline) {
@@ -6946,7 +7088,7 @@ namespace krkr::sdl::gpu {
             pipe.target_info.num_color_targets = 1;
             // G7b：模板激活时把当前状态写进管线。
             ApplyStencilState(pipe);
-            pipeline = SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+            pipeline = CreateGraphicsPipelineMeasured(dev, &pipe);
             SDL_ReleaseGPUShader(dev, vs);
             SDL_ReleaseGPUShader(dev, fs);
             if(!pipeline) {
@@ -7081,6 +7223,8 @@ namespace krkr::sdl::gpu {
         // 暂存纹理按尺寸只增不减复用，挂在 Device 上随 Reset() 释放。
         if(!blurScratch || blurScratchWidth < sw || blurScratchHeight < sh) {
             if(blurScratch) {
+                krkr::render_metrics::AdjustRawTextureBytes(
+                    -RawScratchBytes(blurScratchWidth, blurScratchHeight, 16));
                 SDL_ReleaseGPUTexture(
                     dev, static_cast<SDL_GPUTexture *>(blurScratch));
                 blurScratch = nullptr;
@@ -7100,6 +7244,8 @@ namespace krkr::sdl::gpu {
                 lastError = "box blur scratch texture failed";
                 return false;
             }
+            krkr::render_metrics::AdjustRawTextureBytes(
+                RawScratchBytes(sw, sh, 16));
             blurScratchWidth = sw;
             blurScratchHeight = sh;
         }
@@ -7135,7 +7281,7 @@ namespace krkr::sdl::gpu {
                 col.blend_state.enable_blend = false;
                 pipe.target_info.color_target_descriptions = &col;
                 pipe.target_info.num_color_targets = 1;
-                return SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+                return CreateGraphicsPipelineMeasured(dev, &pipe);
             };
             SDL_GPUGraphicsPipeline *pipeF32 = (vs && fs)
                 ? makePipeline(SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT)
@@ -7335,7 +7481,7 @@ namespace krkr::sdl::gpu {
         // G7b：模板激活时把当前状态写进管线。
         const bool stencilOn = ApplyStencilState(pipe);
         SDL_GPUGraphicsPipeline *pipeline =
-            SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+            CreateGraphicsPipelineMeasured(dev, &pipe);
         SDL_ReleaseGPUShader(dev, vs);
         SDL_ReleaseGPUShader(dev, fs);
         if(!pipeline) {
@@ -7780,7 +7926,7 @@ namespace krkr::sdl::gpu {
         pipe.target_info.num_color_targets = 1;
         const bool stencilOn = ApplyStencilState(pipe);
         SDL_GPUGraphicsPipeline *pipeline =
-            SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+            CreateGraphicsPipelineMeasured(dev, &pipe);
         SDL_ReleaseGPUShader(dev, vs);
         SDL_ReleaseGPUShader(dev, fs);
         if(!pipeline) {
@@ -7892,6 +8038,8 @@ namespace krkr::sdl::gpu {
         // 权重表宽度必须是 2*radius+1（着色器按 count 归一化 UV）。
         if(!gaussianWeights || gaussianWeightsWidth != count) {
             if(gaussianWeights) {
+                krkr::render_metrics::AdjustRawTextureBytes(
+                    -RawScratchBytes(gaussianWeightsWidth, 1, 16));
                 SDL_ReleaseGPUTexture(dev, gaussianWeights);
                 gaussianWeights = nullptr;
             }
@@ -7912,6 +8060,8 @@ namespace krkr::sdl::gpu {
                     SDL_GetError();
                 return false;
             }
+            krkr::render_metrics::AdjustRawTextureBytes(
+                RawScratchBytes(count, 1, 16));
             gaussianWeightsWidth = count;
             gaussianWeightsData.clear();
         }
@@ -7972,6 +8122,8 @@ namespace krkr::sdl::gpu {
         if(!gaussianScratch || gaussianScratchWidth < width ||
            gaussianScratchHeight < height) {
             if(gaussianScratch) {
+                krkr::render_metrics::AdjustRawTextureBytes(-RawScratchBytes(
+                    gaussianScratchWidth, gaussianScratchHeight, 4));
                 SDL_ReleaseGPUTexture(dev, gaussianScratch);
                 gaussianScratch = nullptr;
             }
@@ -7993,6 +8145,8 @@ namespace krkr::sdl::gpu {
                     SDL_GetError();
                 return false;
             }
+            krkr::render_metrics::AdjustRawTextureBytes(
+                RawScratchBytes(width, height, 4));
             gaussianScratchWidth = width;
             gaussianScratchHeight = height;
         }
@@ -8030,7 +8184,7 @@ namespace krkr::sdl::gpu {
             color.blend_state.enable_blend = false;
             pipe.target_info.color_target_descriptions = &color;
             pipe.target_info.num_color_targets = 1;
-            gaussianPipeline = SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+            gaussianPipeline = CreateGraphicsPipelineMeasured(dev, &pipe);
             SDL_ReleaseGPUShader(dev, vs);
             SDL_ReleaseGPUShader(dev, fs);
             if(!gaussianPipeline) {
@@ -8175,7 +8329,7 @@ namespace krkr::sdl::gpu {
             color.blend_state.enable_blend = false;
             pipe.target_info.color_target_descriptions = &color;
             pipe.target_info.num_color_targets = 1;
-            maskAlphaPipeline = SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+            maskAlphaPipeline = CreateGraphicsPipelineMeasured(dev, &pipe);
             SDL_ReleaseGPUShader(dev, vs);
             SDL_ReleaseGPUShader(dev, fs);
             if(!maskAlphaPipeline) {
@@ -8278,7 +8432,7 @@ namespace krkr::sdl::gpu {
         pipe.target_info.color_target_descriptions = &color;
         pipe.target_info.num_color_targets = 1;
         SDL_GPUGraphicsPipeline *pipeline =
-            SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+            CreateGraphicsPipelineMeasured(dev, &pipe);
         SDL_ReleaseGPUShader(dev, vs);
         SDL_ReleaseGPUShader(dev, fs);
         if(!pipeline) {
@@ -8399,7 +8553,7 @@ namespace krkr::sdl::gpu {
         pipe.target_info.color_target_descriptions = &color;
         pipe.target_info.num_color_targets = 1;
         SDL_GPUGraphicsPipeline *pipeline =
-            SDL_CreateGPUGraphicsPipeline(dev, &pipe);
+            CreateGraphicsPipelineMeasured(dev, &pipe);
         SDL_ReleaseGPUShader(dev, vs);
         SDL_ReleaseGPUShader(dev, fs);
         if(!pipeline) {

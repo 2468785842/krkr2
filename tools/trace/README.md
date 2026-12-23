@@ -17,12 +17,41 @@ Needs: Python 3.11+、`krkr2`（`headless_diff.py` 等双引擎对拍需要两�
 | `diff_exec_trace.py` | 执行轨迹对拍（`C/R/N/B`），归一化函数名后按事件序比较；只读日志，不启动引擎 |
 | `headless_compare.py` | 双脚本后端（TJS2/Ciallang）在剧情检查点比截图像素 + 图层树 + TJS 探针；全量比完 |
 | `window_parity.py` | 有头窗口对拍：一条命令用截帧钩子跑同一 GPU 后端的两次运行（left/right），比较参考帧与窗口帧两组数据；不再有 `--renderer-left/right` |
-| `scene_matrix.py` | 混合方法覆盖矩阵：渲染/校验 `scene_matrix.json`，核对派发表与夹具 |
+| `scene_matrix.py` | 混合方法覆盖矩阵：渲染/校验 `scene_matrix.json`，核对派发表、夹具与 62 名算子登记表 |
 | `headless_checkpoint.py` | 用游戏自身 `saveBookMark`/`loadBookMark` 存档与读档 |
 | `headless_playthrough.py` | `play` 自动推进到底并录制，`replay` 复跑录制逐步对拍 |
 | `text_parity.py` | 对话密集场景下只比文字区域的 C1 判据（max_delta≤1 且超阈 0）；证据分级：有 `[gpu] 接管`/`[text] fast-path` 才是 gpu 级，只有 `[text] route=` 记录时降级为 route 级并如实标注，`--require-takeover` 恢复硬门。t23/F9：GPU 唯一后端下两次运行标签为 `gpu-a`/`gpu-b`（同一 GPU 后端，比两次独立运行的自洽/确定性，不是跨后端对照） |
 | `window_perf.py` | 窗口帧耗时/CPU 对照：t23/F9 起只有单一 `gpu` 档（删除了 `software`/`hardware_gpu_copy_*` 假标签与 `KRKR2_GPU_COPY` 钉值；`--frames`/`--repeat` 控制采样） |
 | `gpu_authority_probe.py` | 传输/回退计数探针：按 `--config`（hardware / hardware-copy1 / hardware-copy1-resize）跑一次 `steps`，解析 `[gpu-stats] summary` 与 `[gpu-fallback] summary`，落 JSON；`--merge` 把多份 JSON 汇成基线表 |
+| `render_metrics.py` | 解析 `KRKR2_RENDER_METRICS=1` 的 `[render-metrics-run]`/`[render-metrics]` JSONL，按帧号排除 warmup，输出 mean/min/max/p50/p95 基线 JSON，并比较两份基线的共同指标 |
+
+### 逐帧渲染观测（KRKR2_RENDER_METRICS）
+
+设置 `KRKR2_RENDER_METRICS=1` 后，无头与 SDL3 宿主会在 stderr 写一行运行头
+`[render-metrics-run]`（schema、宿主、BuildInfo：commit/dirty/版本/平台/编译器）与逐帧
+`[render-metrics]` JSONL（`schema=render-metrics/1`）。帧内新增：
+`ops`（九个算子族的 `calls`/`cpu_us`，在 `OperateRect`/`OperateTriangles`/`OperatePerspective`
+入口计数与计时）、`timing`（`snapshot_us`/`pipeline_builds`/`pipeline_build_us`/`upload_us`/
+`readback_us`）、`present`（`attempts`/`presented`/`dropped`/`acquire_us`/`interval_avg_us`/
+`interval_max_us`；无头全为 0）、`memory`（纹理/CPU 镜像/字形图集/网格缓存与进程 RSS 的
+当前与峰值字节；`raw_texture_*` 是 `texture_*` 中直接持有 SDL 纹理句柄的常驻暂存/权重纹理
+子集）。`KRKR2_GPU_STATS=1` 时 `[gpu-stats] summary` 末尾另追加 `opCalls=`/`opUs=`/`uploadUs=`/
+`readbackUs=`/`pipelineBuildUs=`/`textureKB=`/`texturePeakKB=`/`cpuMirrorKB=`/
+`cpuMirrorPeakKB=`/`glyphAtlasKB=`/`glyphAtlasPeakKB=`/`rawTextureKB=`/`rawTexturePeakKB=`/
+`rssKB=`/`rssPeakKB=`，既有字段与顺序不变。
+
+```sh
+python tools/trace/render_metrics.py summarize out/run.log --warmup 60 --out out/base.json
+python tools/trace/render_metrics.py summarize out/run2.log --warmup 60 --out out/cand.json
+python tools/trace/render_metrics.py compare out/base.json out/cand.json --markdown-out out/compare.md
+```
+
+warmup 按帧号（`frame <= warmup` 排除）过滤；缺失字段统计里不记 0。所有时间都是 CPU 墙钟，
+不是 GPU 硬件执行时间；`submit`/`fence` 仍是 CPU 调用耗时。窗口宿主 `KRKR2_FRAME_STATS=1`
+另写 `[frame-rates] fps=… ups=… update_ms=…`（FrameRates 每 0.5s 采样）。`memory.rss_*`
+由宿主每帧采样（Windows `GetProcessMemoryInfo`，Linux/Android `/proc/self/statm`，macOS
+`task_info`），与显存计数不在同一口径，不能相加当总占用。GPU 硬件时间需外部捕获，见
+[游戏与交互测试](../../docs/guides/game-testing.md#外部-gpu-捕获)。
 
 ### MotionPlayer 最终层跳过对照
 
@@ -74,7 +103,8 @@ python tools/trace/motion_ab.py --reference-engine <BEFORE> --engine <AFTER> --c
 写到项目目录（`System.exePath` 即项目目录），原地跑会把 `rule.bmp`、`interaction-events.txt`
 之类丢进仓库树。
 `scene_matrix.py --check` 返回 1 表示矩阵与 `RenderManager.cpp` 的派发表、`LayerIntf.cpp`
-的 `BltImage` 映射或夹具的 `CELLS` 表不一致，需要更新矩阵。
+的 `BltImage` 映射、夹具的 `CELLS` 表或 `GpuOperatorRegistry.cpp` 的 62 名算子登记表不一致，
+需要更新矩阵。
 
 ## 与其它目录的分工
 

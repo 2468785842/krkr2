@@ -163,6 +163,8 @@ TEST_CASE("software fallback hits are counted per operator family") {
         });
         FamilyStats after = SnapshotFamilyStats();
         CHECK(hits(after, OpFamily::Fill) == hits(base, OpFamily::Fill) + 1);
+        CHECK(after.opCalls[static_cast<int>(OpFamily::Fill)] ==
+              base.opCalls[static_cast<int>(OpFamily::Fill)] + 1);
 
         krkr::sdl::gpu::RunSwallowingRefusal([&] {
             f.Hardware->OperateRect(Method(f.Hardware, "Copy"), softB, softB,
@@ -170,6 +172,8 @@ TEST_CASE("software fallback hits are counted per operator family") {
         });
         after = SnapshotFamilyStats();
         CHECK(hits(after, OpFamily::Copy) == hits(base, OpFamily::Copy) + 1);
+        CHECK(after.opCalls[static_cast<int>(OpFamily::Copy)] ==
+              base.opCalls[static_cast<int>(OpFamily::Copy)] + 1);
 
         krkr::sdl::gpu::RunSwallowingRefusal([&] {
             f.Hardware->OperateRect(Method(f.Hardware, "AlphaBlend"), softB,
@@ -242,6 +246,8 @@ TEST_CASE("software fallback hits are counted per operator family") {
         });
         const FamilyStats after = SnapshotFamilyStats();
         CHECK(hits(after, OpFamily::Warp) == hits(base, OpFamily::Warp) + 1);
+        CHECK(after.opCalls[static_cast<int>(OpFamily::Warp)] ==
+              base.opCalls[static_cast<int>(OpFamily::Warp)] + 1);
         // 即便方法名是 Copy，顶点管线也不记 Copy 族。
         CHECK(hits(after, OpFamily::Copy) == hits(base, OpFamily::Copy));
     }
