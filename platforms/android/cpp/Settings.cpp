@@ -73,3 +73,50 @@ Java_org_github_krkr2_EngineSettings_probe(JNIEnv *env, jclass, jstring path,
         return nullptr;
     }
 }
+
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_org_github_krkr2_EngineSettings_probeImages(JNIEnv *env, jclass,
+                                                 jstring path,
+                                                 jintArray images) {
+    try {
+        if(!images)
+            return nullptr;
+        const auto count = env->GetArrayLength(images);
+        std::vector<jint> raw(static_cast<size_t>(count));
+        if(count > 0)
+            env->GetIntArrayRegion(images, 0, count, raw.data());
+        std::vector<unsigned> ids(static_cast<size_t>(count));
+        for(jsize i = 0; i < count; ++i)
+            ids[static_cast<size_t>(i)] = raw[static_cast<size_t>(i)] > 0
+                ? static_cast<unsigned>(raw[static_cast<size_t>(i)])
+                : 0u;
+        const auto bytes = krkr::launch::ProbeImages(
+            std::filesystem::u8path(FromJava(env, path)), ids);
+        jclass byteArray = env->FindClass("[B");
+        if(!byteArray)
+            return nullptr;
+        jobjectArray result = env->NewObjectArray(count, byteArray, nullptr);
+        env->DeleteLocalRef(byteArray);
+        if(!result)
+            return nullptr;
+        for(jsize i = 0; i < count; ++i) {
+            const auto &item = bytes[static_cast<size_t>(i)];
+            if(item.empty() || item.size() > 16 * 1024 * 1024)
+                continue;
+            const auto size = static_cast<jsize>(item.size());
+            auto array = env->NewByteArray(size);
+            if(!array) {
+                env->DeleteLocalRef(result);
+                return nullptr;
+            }
+            env->SetByteArrayRegion(
+                array, 0, size, reinterpret_cast<const jbyte *>(item.data()));
+            env->SetObjectArrayElement(result, i, array);
+            env->DeleteLocalRef(array);
+        }
+        return result;
+    } catch(const std::exception &error) {
+        report(env, error);
+        return nullptr;
+    }
+}

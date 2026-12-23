@@ -73,15 +73,11 @@ default_font	--default-font	font path or empty	(空)
 force_default_font	--force-default-font	0|1	0
 memusage	--memory-usage	unlimited|high|medium|low	unlimited
 user_language	--user-language	locale code or empty	(空)
-software_draw_thread	--software-draw-thread	integer from 0 to 8	0
-software_compress_tex	--software-texture	none|halfline|lz4|lz4+tlg5	none
 show_fps	--show-fps	bool	false
 ```
 
 `renderer`/`--renderer` 已随软件渲染后端删除；传入 `--renderer=...` 按未知参数退出 2。
 `--host` 已随多宿主选择代码删除，桌面只有 SDL3 宿主；传入 `--host=...` 按未知参数退出 2。
-`--software-draw-thread` 与 `--software-texture` 仍被 CLI 接受并在 `--list-settings` 中列出，
-但 GPU-only 下不再影响渲染（线程数无消费者、纹理存储统一普通位图），属兼容保留项。
 （Android 构建在表末追加 `fps_limit`/`keep_screen_alive`/`virtual_mouse`/`vcursor_scale`；
 以 `--list-settings` 实际输出为准。）
 
@@ -93,8 +89,6 @@ show_fps	--show-fps	bool	false
 | `--force-default-font` | `0\|1` | 忽略游戏字体名，强制默认字体 |
 | `--memory-usage` | `unlimited\|high\|medium\|low` | 限制引擎内存用量 |
 | `--user-language` | locale code 或空串 | 界面语言；空串跟随系统 |
-| `--software-draw-thread` | `0..8` | 兼容保留；当前无渲染消费者 |
-| `--software-texture` | `none\|halfline\|lz4\|lz4+tlg5` | 兼容保留；当前纹理存储统一普通位图 |
 | `--show-fps` | `bool`（无值开关） | 出现即开启窗口左上角荧光绿 FPS 叠加层；默认关闭 |
 
 Android 额外提供 `--fps-limit`、`--keep-screen-alive`、

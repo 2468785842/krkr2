@@ -1,0 +1,69 @@
+{
+  "date": "2026-12-23",
+  "source_commit": "9efd732e (dirty working tree)",
+  "state": "uncommitted working tree",
+  "scope": "MotionPlayer 5a 首段：精确 SLA 图层复制缓存（跳过未变的取源/setSize/局部几何构建/AffineCopy/MeshCopy），新增 sla_reused_items 观测与 KRKR2_MOTION_SLA_CACHE 开关。不包含持久化 RenderItem 指令级比较/局部上传/相邻项合并。",
+  "changes": {
+    "implementation": "Player::_accurateSlaCopyCache 以目标图层对象为键，缓存源 key/blendMode/packedColors、SourceCache::revision、裁剪宽高、meshType/meshDivX/meshDivY/stretch 与传给 AffineCopy/MeshCopy 的图层局部坐标；命中时仍写位置/类型/可见性/透明度；原点变化时在 SetPosition 前调用 itemLayer->Update()；遮罩目标清除缓存项；每轮清理未触及项；图层尺寸未变时跳过 Layer.setSize",
+    "source_cache_revision": "SourceCache::revision() 在新建条目、重装源对象、擦除/清空缓存时递增",
+    "switch": "KRKR2_MOTION_SLA_CACHE=0 关闭缓存（默认开）",
+    "metrics": "[motion-stats] 末尾新增 sla_reused_items（只追加）",
+    "files": [
+      "cpp/core/common/FrameDiagnostics.h",
+      "cpp/plugins/motionplayer/Player.h",
+      "cpp/plugins/motionplayer/PlayerRenderTargets.cpp",
+      "cpp/plugins/motionplayer/SourceCache.h",
+      "cpp/plugins/motionplayer/SourceCache.cpp"
+    ]
+  },
+  "environment": {
+    "os": "Windows 10 家庭中文版 10.0.19045",
+    "gpu": "NVIDIA GeForce GTX 1650 (Vulkan 1.4.341)",
+    "build": "windows-release krkr2 (Release) + windows-debug MotionPlayer test binaries",
+    "note": "本机同时有用户运行中的 debug krkr2 进程，CPU/GPU 计时噪声明显；Debug krkr2 未重链"
+  },
+  "verification": {
+    "counts_nekopara_500_720": "221 frames: sla_items 62.26 unchanged; sla_copied_items 57.49->42.65 (-14.85/frame, -25.8%); affine 7.40->6.09, mesh 50.10->36.56; sla_reused_items=14.85; sla_fetch_us ~199->150; sla_mesh_build_us ~66->49",
+    "timing_same_binary_ab": [
+      {
+        "pair": 1,
+        "sla_item_us": {
+          "cache_off": 8218.7,
+          "cache_on": 7568.3
+        },
+        "sla_copy_call_us": {
+          "cache_off": 3918.2,
+          "cache_on": 3541.2
+        }
+      },
+      {
+        "pair": 2,
+        "sla_item_us": {
+          "cache_off": 7907.6,
+          "cache_on": 7523.8
+        },
+        "sla_copy_call_us": {
+          "cache_off": 3867.0,
+          "cache_on": 3501.7
+        }
+      },
+      {
+        "pair": 3,
+        "sla_item_us": {
+          "cache_off": 7936.3,
+          "cache_on": 8651.7
+        },
+        "sla_copy_call_us": {
+          "cache_off": 3883.6,
+          "cache_on": 4425.3
+        }
+      }
+    ],
+    "timing_note": "3 对同二进制 on/off 交替样本中 2 对 copy_call −377/−365us，1 对 +542us；受并发进程噪声影响，不能据此宣称稳定整帧收益；计数可复现",
+    "pixel_motion_sla_fixture": "cache on/off identical frame hashes and all 12 BMP SHA-256 (poses 1-5 + sequence; includes mask pose5 and same-process pose switches); probe exit 1 on both because of pre-existing stale refs/cpudirect expectations (old binary also fails)",
+    "pixel_nekopara": "cache on/off 3 pairs all steps 10/10 passed and checkpoint-7-opening-room.bmp SHA identical (3ae6163987eb9e74...) in latest A/B; earlier old-binary runs showed baseline run-to-run variants, so not claiming deterministic hash",
+    "unit_tests": "motionplayer_blink_tests 89 cases/33367 assertions passed; motionplayer_snapshot_tests 4/4 passed; test_motion_ab 12 passed",
+    "builds": "windows-release krkr2 rebuilt successfully; windows-debug motionplayer_blink_tests/motionplayer_snapshot_tests/sdlgpu_tests rebuilt successfully; debug krkr2 not relinked (existing user krkr2.exe process locks out/windows/debug/bin/krkr2/krkr2.exe)"
+  },
+  "limits": "未完成 5a 的持久化 RenderItem、指令级顺序/材质/顶点范围比较、局部上传与兼容相邻项合并；未覆盖 5a 的逐项重排/删除/跨帧缓冲/目标重建验收（当前按整项缓存）；遮罩项每帧仍重新复制与重建遮罩，未纳入缓存；计时受同机并发影响需干净环境复测；Debug 全量 CTest 未重跑；其他平台未验证。"
+}

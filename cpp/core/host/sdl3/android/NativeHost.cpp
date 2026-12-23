@@ -50,6 +50,22 @@ namespace {
     };
 } // namespace
 
+namespace krkr::android {
+    void NotifyFirstFrame() {
+        try {
+            ActivityCall call;
+            auto *env = call.Environment();
+            if(!call || !env)
+                return;
+            auto method = call.Method("onFirstFramePresented", "()V");
+            env->CallVoidMethod(call.Activity(), method);
+            call.Check();
+        } catch(const std::exception &error) {
+            __android_log_write(ANDROID_LOG_WARN, "KrKr2", error.what());
+        }
+    }
+} // namespace krkr::android
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_github_krkr2_GameActivity_requestGameClose(JNIEnv *, jclass) {
     if(!SDL_WasInit(SDL_INIT_VIDEO))

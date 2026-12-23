@@ -80,15 +80,11 @@ TEST_CASE("desktop settings are first-class typed options", "[launch]") {
     const auto parsed =
         Parse({ "--default-font=initial.ttf", "--default-font=字体=a.ttf",
                 "--force-default-font=1", "--memory-usage=high",
-                "--user-language=zh_cn", "--software-draw-thread", "2",
-                "--software-texture=lz4", "game", "--", "-renderer=legacy" });
+                "--user-language=zh_cn", "game", "--", "-renderer=legacy" });
     REQUIRE(parsed.font.defaultFont == "字体=a.ttf");
     REQUIRE(parsed.font.forceDefaultFont);
     REQUIRE(parsed.performance.memoryUsage ==
             krkr::settings::MemoryUsage::High);
-    REQUIRE(parsed.performance.softwareDrawThread == 2);
-    REQUIRE(parsed.render.softwareTexture ==
-            krkr::settings::SoftwareTexture::Lz4);
     REQUIRE(parsed.launch.engineOptions.size() == 2);
     REQUIRE(parsed.launch.engineOptions.front().value == "legacy");
     REQUIRE(parsed.launch.engineOptions.back().name == "-forcelog");
@@ -98,8 +94,8 @@ TEST_CASE("desktop settings are first-class typed options", "[launch]") {
 
     for(const char *invalid :
         { "--renderer", "--renderer=vulkan", "--force-default-font=2",
-          "--memory-usage=zero", "--software-draw-thread=9",
-          "--software-texture=zip", "--user-language" })
+          "--memory-usage=zero", "--software-draw-thread=2",
+          "--software-texture=none", "--user-language" })
         REQUIRE_THROWS_AS(Parse({ "game", invalid }), std::invalid_argument);
 }
 

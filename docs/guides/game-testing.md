@@ -164,6 +164,8 @@ SDL_GPU 3.4.8 没有 GPU timestamp query API；`timing.*`、`submits.cpu_us`、`
 内另计 `sla_fetch_us`（源缓存加载）、`sla_resize_us`（图层尺寸调整）、`sla_mesh_build_us`
 （网格点构建）、`sla_copy_call_us`（AffineCopy/MeshCopy 调用）、`sla_post_us`（位置/类型/
 可见性/透明度写入），以及 `sla_copied_items`/`sla_affine_items`/`sla_mesh_items` 次数；
+`sla_reused_items` 统计命中 SLA 复制缓存、跳过取源/`setSize`/`AffineCopy`/
+`MeshCopy` 的项数；`KRKR2_MOTION_SLA_CACHE=0` 可关闭该缓存做同二进制 A/B。
 这些是嵌套子区间，不能相加还原 `sla_copy_us`/`sla_item_us`。
 `sla_submit_us`、`sla_wait_us` 是绘制范围内已统计的 GPU 提交与显式等待的主线程耗时，
 和上述区间重叠，不相加，也不能当作 GPU 执行时间。用 [motion_ab.py](../../tools/trace/README.md#motionplayer-最终层跳过对照)

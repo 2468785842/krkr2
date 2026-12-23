@@ -170,4 +170,44 @@ class LibraryTest {
         assertThrows(IllegalArgumentException::class.java) { store.load(emptySet()) }
         assertEquals(raw, file.readText())
     }
+
+    @Test fun scanStatePersistsFileHashTimeAndSkipsUnchangedFiles() {
+        val file = File(temp.root, "scan-state.json")
+        val state = ScanState(file)
+        state.record("game", mapOf(
+            "data.xp3" to FileStamp("abc123", 1000L, 42L),
+            "system/Config.tjs" to FileStamp("def456", 2000L, 7L),
+        ))
+        state.save()
+        val json = JSONObject(file.readText())
+        assertEquals(1, json.getInt("version"))
+        val row = json.getJSONObject("games").getJSONObject("game")
+        assertEquals("abc123", row.getJSONObject("data.xp3").getString("hash"))
+        assertEquals(1000L, row.getJSONObject("data.xp3").getLong("time"))
+        assertEquals(42L, row.getJSONObject("data.xp3").getLong("size"))
+
+        val loaded = ScanState(file)
+        loaded.load()
+        val stamp = loaded.files("game").getValue("data.xp3")
+        assertEquals(FileStamp("abc123", 1000L, 42L), stamp)
+        assertTrue(stamp.matches(1000L, 42L))
+        assertFalse(stamp.matches(1001L, 42L))
+        assertFalse(stamp.matches(1000L, 43L))
+        assertFalse(FileStamp("abc123", 0L, 42L).matches(0L, 42L))
+        assertTrue(loaded.files("missing").isEmpty())
+    }
+
+    @Test fun scanStateIgnoresUnreadableOrUnknownState() {
+        val file = File(temp.root, "scan-state.json")
+        file.writeText("{")
+        val state = ScanState(file)
+        state.load()
+        assertTrue(state.files("game").isEmpty())
+        file.writeText("""{"version":2,"games":{"game":{"a":{"hash":"x","time":1,"size":2}}}}""")
+        state.load()
+        assertTrue(state.files("game").isEmpty())
+        state.record("game", mapOf("a" to FileStamp("x", 1L, 2L)))
+        state.save()
+        assertEquals(1, JSONObject(file.readText()).getInt("version"))
+    }
 }

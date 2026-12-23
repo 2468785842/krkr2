@@ -96,22 +96,6 @@ namespace krkr::render {
 
     void RequireGpuBackend() { (void)RendererName(); }
 
-    render::TextureStorage SoftwareStorage() {
-        const auto active = settings::CurrentSettings();
-        const auto texture = active ? active->render.softwareTexture
-                                    : settings::SoftwareTexture::None;
-        switch(texture) {
-            case settings::SoftwareTexture::HalfLine:
-                return render::TextureStorage::HalfRows;
-            case settings::SoftwareTexture::Lz4:
-                return render::TextureStorage::Lz4;
-            case settings::SoftwareTexture::Lz4Tlg5:
-                return render::TextureStorage::Lz4Tlg5;
-            default:
-                return render::TextureStorage::Normal;
-        }
-    }
-
     void CheckMemory() { TVPCheckMemory(); }
     void ConsoleLog(const char *message) { TJS::TVPConsoleLog(ttstr(message)); }
     void ReportTextureTooLarge() {

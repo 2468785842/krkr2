@@ -1,0 +1,509 @@
+package org.github.krkr2
+
+import android.app.LocaleManager
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Typeface
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.LocaleList
+import android.text.InputType
+import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.MutableLiveData
+import androidx.lifecycle.ViewModelProvider
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.snackbar.Snackbar
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
+import java.io.File
+import java.io.FileInputStream
+import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class LauncherActivity : AppCompatActivity() {
+    private var library: GameLibrary? = null
+    lateinit var settings: LauncherSettings
+
+    private val folderPicker: ActivityResultLauncher<Uri?> =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            if (uri != null) {
+                library?.addScanPath(uri)
+            }
+        }
+
+    private var pendingDiagnosticsJson = "{}"
+
+    private val diagnosticsSaver: ActivityResultLauncher<String> =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+            if (uri != null) {
+                writeDiagnostics(uri)
+            }
+        }
+
+    private var launching = false
+    val recent: MutableLiveData<String> = MutableLiveData()
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        try {
+            settings = LauncherSettings(
+                File(filesDir, "settings.json"),
+                getPreferences(MODE_PRIVATE).all
+            )
+        } catch (failure: Exception) {
+            MaterialAlertDialogBuilder(this).setTitle(R.string.error)
+                .setMessage(R.string.settings_invalid)
+                .setPositiveButton(android.R.string.ok) { _, _ -> finish() }
+                .setOnCancelListener { finish() }
+                .show()
+            return
+        }
+        val library = ViewModelProvider(this)[GameLibrary::class.java]
+        this.library = library
+        recent.value = getPreferences(MODE_PRIVATE).getString("recentPath", null)
+        installLibrary(this, library)
+        library.error().observe(this) { error ->
+            if (error != null) {
+                library.clearError()
+                showError(error)
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        launching = false
+    }
+
+    fun addScanPath() {
+        folderPicker.launch(null)
+    }
+
+    private fun appPreferences() = getSharedPreferences(KrkrApplication.PREFS, MODE_PRIVATE)
+
+    private fun canonicalLanguage(tag: String?): String {
+        if (tag.isNullOrEmpty()) {
+            return ""
+        }
+        val locale = Locale.forLanguageTag(tag)
+        return when (locale.language) {
+            "zh" -> "zh-CN"
+            "ja" -> "ja"
+            "ko" -> "ko"
+            "en" -> "en"
+            else -> locale.language
+        }
+    }
+
+    fun appLanguage(): String {
+        if (Build.VERSION.SDK_INT >= 33) {
+            try {
+                val manager = getSystemService(LocaleManager::class.java)
+                if (manager != null) {
+                    val locales: LocaleList = manager.applicationLocales
+                    return if (locales.isEmpty) {
+                        ""
+                    } else {
+                        canonicalLanguage(locales[0].toLanguageTag())
+                    }
+                }
+            } catch (_: RuntimeException) {
+            }
+        }
+        return canonicalLanguage(appPreferences().getString(KrkrApplication.KEY_LANGUAGE, ""))
+    }
+
+    fun setAppLanguage(tag: String?) {
+        val language = canonicalLanguage(tag)
+        appPreferences().edit().putString(KrkrApplication.KEY_LANGUAGE, language).apply()
+        KrkrApplication.applyLanguage(language)
+    }
+
+    fun appTheme(): String {
+        val theme = appPreferences().getString(KrkrApplication.KEY_THEME, "")
+        return if ("light" == theme || "dark" == theme) theme ?: "" else ""
+    }
+
+    fun setAppTheme(theme: String?) {
+        val value = if ("light" == theme || "dark" == theme) theme ?: "" else ""
+        appPreferences().edit().putString(KrkrApplication.KEY_THEME, value).apply()
+        KrkrApplication.applyTheme(value)
+    }
+
+    private fun engineLanguage(): String {
+        val locale = resources.configuration.locales[0]
+        val language = locale.language.lowercase(Locale.ROOT)
+        if (language.isEmpty()) {
+            return ""
+        }
+        val country = locale.country.lowercase(Locale.ROOT)
+        return if (country.isEmpty()) language else "${language}_$country"
+    }
+
+    fun play(path: String, detectedEntry: String, title: String?): Boolean {
+        if (launching) {
+            return false
+        }
+        try {
+            val config = settings.forGame(path)
+            var entry = config.read("launchFile", "")
+            if (entry.isEmpty()) entry = detectedEntry
+            var target = path
+            if (entry.isNotEmpty()) {
+                val selected = File(path, entry)
+                if (!GameLibrary.validName(entry) || !selected.isFile) {
+                    showError(getString(R.string.cannot_open, entry))
+                    return false
+                }
+                target = selected.absolutePath
+            }
+            val arguments = arrayListOf("--game", target)
+            val script = entry.lowercase(Locale.ROOT).endsWith(".tjs")
+            arguments.addAll(buildArguments(config, if (script) entry else ""))
+            val argv = arguments.toTypedArray()
+            EngineSettings.checkLaunch(argv)
+            launching = true
+            val intent = Intent(this, GameActivity::class.java)
+                .putExtra(GameActivity.EXTRA_ARGUMENTS, argv)
+                .putExtra(GameActivity.EXTRA_TITLE, title ?: "")
+                .putExtra(GameActivity.EXTRA_LOG_DIR, File(path, "savedata").absolutePath)
+            startActivity(intent)
+            getPreferences(MODE_PRIVATE).edit().putString("recentPath", path).apply()
+            recent.value = path
+            return true
+        } catch (failure: Exception) {
+            launching = false
+            showError(failure.message)
+            return false
+        }
+    }
+
+    private fun buildArguments(config: LauncherSettings, script: String): List<String> {
+        val arguments = ArrayList<String>()
+        for (row in EngineSettings.schema()) {
+            val fields = row.split('\t')
+            if (fields.size < 4) {
+                continue
+            }
+            // Engine language follows the app language.
+            if (fields[0] == "user_language") {
+                continue
+            }
+            val value = config.read(SETTING_PREFIX + fields[0], fields[3])
+            if (fields[2] == "bool") {
+                if (value == "true" || value == "1") {
+                    arguments.add(fields[1])
+                }
+            } else {
+                arguments.add(fields[1])
+                arguments.add(value)
+            }
+        }
+        val language = engineLanguage()
+        if (language.isNotEmpty()) {
+            arguments.add("--user-language")
+            arguments.add(language)
+        }
+        val extra = engineArguments(config.read(ARGUMENTS, "")).toMutableList()
+        if (script.isNotEmpty()) {
+            extra.removeAll { it.startsWith("-startup=") }
+            extra.add("-startup=$script")
+        }
+        arguments.addAll(extra)
+        return arguments
+    }
+
+    fun saveSetting(config: LauncherSettings, key: String, value: String): Boolean {
+        return saveOption(config, SETTING_PREFIX + key, value)
+    }
+
+    fun saveOption(config: LauncherSettings, key: String, value: String): Boolean {
+        try {
+            config.save(key, value)
+        } catch (failure: Exception) {
+            showError(failure.message)
+            return false
+        }
+        Snackbar.make(findViewById(android.R.id.content), R.string.saved, Snackbar.LENGTH_SHORT).show()
+        return true
+    }
+
+    fun editArguments(config: LauncherSettings) {
+        editText(
+            getString(R.string.engine_arguments), getString(R.string.engine_arguments_hint),
+            config.read(ARGUMENTS, ""), true
+        ) { value ->
+            try {
+                EngineSettings.checkLaunch(engineArguments(value).toTypedArray())
+                saveOption(config, ARGUMENTS, value)
+            } catch (failure: RuntimeException) {
+                showError(failure.message)
+                false
+            }
+        }
+    }
+
+    fun interface SaveText {
+        fun save(value: String): Boolean
+    }
+
+    fun editText(
+        title: String, description: String, value: String,
+        multiline: Boolean, save: SaveText,
+    ) {
+        val input = field(0, value, multiline)
+        val dialog = MaterialAlertDialogBuilder(this).setTitle(title).setMessage(description)
+            .setView(padded(input))
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.save, null).show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            .setOnClickListener {
+                if (save.save(input.editText?.text?.toString() ?: "")) {
+                    dialog.dismiss()
+                }
+            }
+    }
+
+    private fun field(hint: Int, value: String, multiline: Boolean): TextInputLayout {
+        val layout = TextInputLayout(this)
+        val edit = TextInputEditText(layout.context)
+        edit.inputType = InputType.TYPE_CLASS_TEXT or (
+            if (multiline) InputType.TYPE_TEXT_FLAG_MULTI_LINE else InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            )
+        if (!multiline) {
+            edit.isSingleLine = true
+        }
+        edit.setText(value)
+        layout.addView(edit)
+        if (hint != 0) {
+            layout.hint = getString(hint)
+        }
+        return layout
+    }
+
+    private fun padded(view: View): View {
+        val wrapper = LinearLayout(this)
+        wrapper.setPadding(dp(24), dp(12), dp(24), 0)
+        wrapper.addView(
+            view,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
+        return wrapper
+    }
+
+    private fun dp(value: Int): Int {
+        return Math.round(value * resources.displayMetrics.density)
+    }
+
+    fun settingLabel(key: String): String {
+        val id = resources.getIdentifier("setting_$key", "string", packageName)
+        return if (id == 0) key else getString(id)
+    }
+
+    fun showError(error: String?) {
+        MaterialAlertDialogBuilder(this).setTitle(R.string.error).setMessage(error)
+            .setPositiveButton(android.R.string.ok, null).show()
+    }
+
+    fun environmentSnapshot(): EnvironmentSnapshot {
+        val json = try {
+            EngineSettings.nativeGetBuildInfo() ?: "{}"
+        } catch (failure: RuntimeException) {
+            "{}"
+        } catch (failure: LinkageError) {
+            "{}"
+        }
+        val architecture = if (Build.SUPPORTED_ABIS.isNotEmpty()) Build.SUPPORTED_ABIS[0] else ""
+        val exit = AndroidExitDiagnostics.latestGameExit(this, ":game")
+        return org.github.krkr2.environmentSnapshot(
+            json, architecture, "Not available", "SDL_GPU", "SDL3", "Release", exit
+        )
+    }
+
+    fun environmentSummary(): String {
+        return environmentSnapshot().toEnglishSummary(true)
+    }
+
+    fun showBuildInfo() {
+        showTextDialog(getString(R.string.build_information), environmentSummary())
+    }
+
+    fun showLogs() {
+        val preview = loadLogPreview(filesDir, 32768)
+        if (preview == null) {
+            showTextDialog(getString(R.string.view_logs), getString(R.string.no_logs))
+            return
+        }
+        val directory = findLatestLogDirectory(filesDir)
+        val logs: List<File> = if (directory == null) emptyList() else findConsoleLogFiles(directory)
+        val path = if (logs.isEmpty()) preview.fileName else logs[logs.size - 1].absolutePath
+        showTextDialog(
+            getString(R.string.view_logs) + " - " + preview.fileName,
+            path + "\n\n" + preview.content
+        )
+    }
+
+    fun copyEnvironmentInfo() {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        if (clipboard == null) {
+            return
+        }
+        clipboard.setPrimaryClip(
+            ClipData.newPlainText(getString(R.string.environment_information), environmentSummary())
+        )
+        Toast.makeText(this, R.string.copy_environment_done, Toast.LENGTH_LONG).show()
+    }
+
+    fun exportDiagnostics() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.export_diagnostic_report)
+            .setMessage(R.string.diagnostic_privacy_warning)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.export) { _, _ -> beginDiagnosticsExport() }
+            .show()
+    }
+
+    private fun beginDiagnosticsExport() {
+        val directory = findLatestLogDirectory(filesDir)
+        if (directory == null) {
+            showError(getString(R.string.no_logs))
+            return
+        }
+        val exit = AndroidExitDiagnostics.latestGameExit(this, ":game")
+        pendingDiagnosticsJson = exitDetailsJson(exit)
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        diagnosticsSaver.launch("krkr2-diagnostics-$stamp.zip")
+    }
+
+    private fun writeDiagnostics(destination: Uri) {
+        val directory = findLatestLogDirectory(filesDir)
+        if (directory == null) {
+            showError(getString(R.string.no_logs))
+            return
+        }
+        val temporary = File(cacheDir, "diagnostics-export.zip")
+        val details = pendingDiagnosticsJson
+        fun fail(failure: Throwable) {
+            val reason = failure.message?.takeIf { it.isNotEmpty() } ?: failure.javaClass.simpleName
+            runOnUiThread { showError(getString(R.string.diagnostics_export_failed, reason)) }
+        }
+        Thread({
+            try {
+                if (temporary.exists() && !temporary.delete()) {
+                    throw IOException("Unable to replace temporary report")
+                }
+                EngineSettings.nativeExportDiagnostics(
+                    directory.absolutePath, temporary.absolutePath, details
+                )
+                FileInputStream(temporary).use { input ->
+                    val output = contentResolver.openOutputStream(destination, "w")
+                        ?: throw IOException("Unable to open destination")
+                    output.use { out ->
+                        val buffer = ByteArray(16384)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count == -1) break
+                            out.write(buffer, 0, count)
+                        }
+                        out.flush()
+                    }
+                }
+                runOnUiThread {
+                    Toast.makeText(this, R.string.diagnostics_exported, Toast.LENGTH_LONG).show()
+                }
+            } catch (failure: Exception) {
+                fail(failure)
+            } catch (failure: LinkageError) {
+                fail(failure)
+            } finally {
+                if (temporary.exists()) {
+                    temporary.delete()
+                }
+            }
+        }, "diagnostics-export").start()
+    }
+
+    fun openBugIssue() {
+        openIssue(GithubFeedback.bug)
+    }
+
+    fun openCompatibilityIssue() {
+        openIssue(GithubFeedback.compatibility)
+    }
+
+    fun openCrashIssue() {
+        openIssue(GithubFeedback.crash)
+    }
+
+    private fun openIssue(target: GithubFeedback.IssueTarget) {
+        val exit = AndroidExitDiagnostics.latestGameExit(this, ":game")
+        val url = GithubFeedback.issueUrl(
+            target, environmentSummary(), exit,
+            "https://github.com/2468785842/krkr2/blob/master/.github/ISSUE_TEMPLATE"
+        )
+        openUrl(url)
+    }
+
+    fun openGithubIssues() {
+        openUrl(GithubFeedback.ISSUES_URL)
+    }
+
+    fun openReleases() {
+        openUrl(GithubFeedback.RELEASES_URL)
+    }
+
+    private fun openUrl(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (failure: ActivityNotFoundException) {
+            showError(getString(R.string.open_link_failed))
+        }
+    }
+
+    private fun showTextDialog(title: String, message: String) {
+        val text = TextView(this)
+        text.text = message
+        text.setTextIsSelectable(true)
+        text.typeface = Typeface.MONOSPACE
+        val padding = Math.round(20 * resources.displayMetrics.density)
+        text.setPadding(padding, padding, padding, padding)
+        val scroll = ScrollView(this)
+        scroll.addView(text)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(title)
+            .setView(scroll)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+    }
+
+    companion object {
+        private const val ARGUMENTS = "engineArguments"
+        private const val SETTING_PREFIX = "setting_"
+
+        private fun engineArguments(text: String): List<String> {
+            val arguments = ArrayList<String>()
+            arguments.add("--")
+            for (line in text.split(Regex("\\r?\\n"))) {
+                if (line.trim().isNotEmpty()) {
+                    arguments.add(line)
+                }
+            }
+            return arguments
+        }
+    }
+}

@@ -207,8 +207,7 @@ GPU-only 落地后只保留渲染/诊断相关的活开关；已删除或作废�
 已删除或作废的旧开关（**不要写成当前可用**）：
 
 - `--renderer` / `settings::Renderer` / `Renderer::Software`：已删除；旧值按未知参数退出 2。
-  对应地 `host/settings/RenderSettings.h` 只剩 `SoftwareTexture`（解码/位图存储用，兼容保留）与
-  `showFps`，没有后端选择。
+  对应地 `host/settings/RenderSettings.h` 只剩 `showFps`，没有后端或软件纹理选择。
 - `KRKR2_GPU_COPY`、`KRKR2_GPU_AUTHORITY`：读取即忽略并打印一行 obsolete 提示；GPU 合成与
   GPU 像素权威是唯一行为，不存在"把权威放回 CPU"的模式。
 - `KRKR2_GPU_DROP_CPU`：读取即忽略并打印 obsolete 提示；CPU 镜像释放/按需重建是默认行为（t20）。
@@ -217,8 +216,8 @@ GPU-only 落地后只保留渲染/诊断相关的活开关；已删除或作废�
 - `KRKR2_GPU_SCALED_RECT`：已删除；最近邻缩放接管默认开启（t12）。
 - `KRKR2_GPU_PRESENT`：已删除，不再读取；所有平台固定 SDL_GPU 呈现，没有 SDL_Renderer 呈现模式。
 - `KRKR2_DBG_UP`：上传调试探针已删除（t23/F3）；`[dbg-present]` 等临时探针不在树内。
-- `--software-draw-thread`、`--software-texture`：仍在 CLI schema 与 `--list-settings` 输出中兼容
-  接受，但当前渲染没有消费者（线程数设置无读取方；纹理存储统一普通位图，压缩模式不生效）。
+- `--software-draw-thread`、`--software-texture`：已从 CLI schema 与 `--list-settings` 输出中删除，
+  传入按未知参数退出 2（对应字段、`SoftwareStorage()` 消费者与测试均已删除）。
 
 `KRKR2_GPU_MOTION_STENCIL` 说明：默认环境 `capability=0 route=accurate`，走真实子图层遮罩；
 `=1` 且设备模板自检通过时走模板路径，探针显示带遮罩姿态 4/5 与精确合成不同（只作对拍入口，
@@ -791,8 +790,8 @@ CPU 侧只保留以下辅助职责（**不是渲染后端**）：
 
 已知限制与遗留：
 
-1. **`SoftwareTexture` 压缩存储**（`halfline`/`lz4`/`lz4+tlg5`）随软件纹理家族删除而失效：CLI 仍
-   接受该选项，但内存布局统一为普通位图，像素输出不变；`--software-draw-thread` 同样无消费者。
+1. **`SoftwareTexture` 压缩存储**（`halfline`/`lz4`/`lz4+tlg5`）随软件纹理家族删除而失效：相关 CLI
+   选项与设置字段已删除，内存布局统一为普通位图。
 2. **文字资源供给上传**：历史基线中文字尺寸位图首传占最大头；2026-12-15 后续补齐已把 Gray 与
    彩色（RGBA）字形都接入页式图集（按 `Identity` 缓存），重复字形不再上传。图集关闭、放不下或
    走 `KRKR2_GPU_TEXT_FAST` 对照路径时仍回退每字形单纹理上传（`TextCompose` 归因）。
@@ -812,8 +811,8 @@ CPU 侧只保留以下辅助职责（**不是渲染后端**）：
 7. **工具限制**：`imageops_repro.py --capture` 需 `KRKR2_ENABLE_UI_TEST_DRIVER=ON` 测试构建（t29
    按 captain 口径记工具限制，Release 以非 capture 单配置 exit 0 为证据）；`run_steps tslm` 不带
    `--hash-set hash_mac` 会因 macOS 字体栈 golden 在 `dialog` 检查点失败（既有事实，非回归）。
-8. 残留清理：`cpp/core/visual/RenderManager_software.h` 已删除；已无消费者的
-   `--software-draw-thread`/`--software-texture` 设置仍为兼容保留；`cpp/plugins/layerExBase.hpp`
+8. 残留清理：`cpp/core/visual/RenderManager_software.h` 已删除；无消费者的
+   `--software-draw-thread`/`--software-texture` 设置及其字段已删除；`cpp/plugins/layerExBase.hpp`
    与 `SdlGpu*.{h,cpp}` 的过期"回退软件/像素权威仍在 CPU 镜像"注释已同步为现状。
 
 ## 最终窗口截图
@@ -831,7 +830,7 @@ Layer BMP 代替。模态呈现当时由 `environ/cocos2d/CocosModalFrame.cpp` �
 具体适配在 `host/app/RenderHost.cpp`，渲染器不再直接包含配置管理器、Platform 或 WindowImpl。
 
 配置管理器读取缺省值时会写回配置，因此各键仍在原调用时机按需读取，不生成全量快照。
-`--software-texture` 的存储枚举仍被解析但 GPU-only 下不改变纹理布局（见已知限制 2）；
+`--software-texture` 已随设置字段删除，GPU-only 下统一使用普通位图存储（见已知限制 1）；
 存储工厂继续在管理器构造时选定，没有新增热更新。纹理上限保留设备值小于 1024 时允许配置覆盖的
 旧规则，MSVC 仍读取但忽略 GL 扩展开关。11 个扩展名改用有序数组遍历，避免跨结构体成员作指针迭代。
 

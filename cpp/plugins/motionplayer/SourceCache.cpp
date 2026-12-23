@@ -540,6 +540,8 @@ namespace motion {
             }
         }
 
+        // 非缓存命中路径：新建条目或重装源对象会改变可观测内容。
+        ++_revision;
         std::string resolvedKey;
         auto rawSource = currentSource.Type() != tvtVoid
             ? currentSource
@@ -588,6 +590,7 @@ namespace motion {
             }
         }
 
+        ++_revision;
         std::string resolvedKey;
         auto rawSource = currentSource.Type() != tvtVoid
             ? currentSource
@@ -627,6 +630,8 @@ namespace motion {
     }
 
     void SourceCache::clearCache() {
+        if(!_entries.empty())
+            ++_revision;
         for(auto &entry : _entries) {
             if(entry.sourceObject.Type() == tvtObject &&
                entry.sourceObject.AsObjectNoAddRef()) {
@@ -646,14 +651,18 @@ namespace motion {
             return;
         }
 
+        bool erased = false;
         for(auto it = _entries.begin(); it != _entries.end();) {
             if(it->key == key || it->resolvedKey == key) {
                 releaseEntryTexture(*it);
                 it = _entries.erase(it);
+                erased = true;
             } else {
                 ++it;
             }
         }
+        if(erased)
+            ++_revision;
     }
 
     tTJSVariant SourceCache::getBufLayer() const { return _bufLayer; }
@@ -710,6 +719,7 @@ namespace motion {
         entry.blendMode = blendMode;
         entry.packedColors = packedColors;
         _entries.push_front(std::move(entry));
+        ++_revision;
         return _entries.front();
     }
 

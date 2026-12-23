@@ -17,6 +17,7 @@
 | `KRKR2_MOTION_DUMP_PARAMS=1` | 转储参数表 |
 | `KRKR2_MOTION_SKIP_SRC=src/a,src/b` | 诊断：按 source 前缀丢弃渲染项（进程内解析一次，prepare 每轮快照，逐 item 只判一个预计算 bool） |
 | `KRKR2_MOTION_PROFILE=1` | 记录每帧 progress 毫秒分布（Tracy 构建用） |
+| `KRKR2_MOTION_SLA_CACHE=0` | 关闭精确 SLA 图层复制缓存（默认开；用于同二进制 A/B 与失效排查） |
 | `KRKR2_MOTION_LINEAR=1` | 位图拉伸强制走线性插值（`stFastLinear`），用于最近邻 A/B |
 | `KRKR2_MOTION_TRACE_TL=1` | 时间线 play/stop/blend/fadeOut 的调用序列 |
 | `KRKR2_MOTION_TRACE_ANIM=1` | `animating` 判定的来源与当前播放集合 |
@@ -153,6 +154,7 @@ draw()                    →  解析目标 Layer 画布尺寸（queryLayerCanva
 | `KRKR2_MOTION_DISABLE_CHILD_MERGE=1` | 关闭 `nodeType` 3/4 子 motion 合并，用于复现旧行为 A/B | `PlayerRenderItems.cpp:549-564` |
 | `KRKR2_MOTION_DUMP_PARAMS=1` | 转储参数表条目 | 参数加载路径 |
 | `KRKR2_MOTION_SKIP_SRC=src/a,src/b` | 按 source 前缀丢弃渲染项，用于把补丁归因到具体图层（如 `src/#custom`） | `PlayerRenderTargets.cpp:247-300`、prepare 循环前快照 `:1052` |
+| `KRKR2_MOTION_SLA_CACHE=0` | 关闭精确 SLA 图层复制缓存（默认开），用于同二进制 A/B | `PlayerRenderTargets.cpp` `renderAccurateSla` |
 | `KRKR2_MOTION_TRACE_TL=1` | 时间线 play / stop / blend / fadeOut 的 label、flags 与播放集合前后值 | `PlayerTimeline.cpp:232,293,371,418`、`EmotePlayer.cpp:695` |
 | `KRKR2_MOTION_TRACE_ANIM=1` | `animating` 为何为真/假：tween、controls、主/差异时间线，每 60 次采样一条 | `PlayerCore.cpp:233` |
 | `KRKR2_MOTION_TRACE_NODES=a,b` | 指定层名的 tick、角度、坐标，每 30 次 layer 更新一条 | `PlayerUpdateLayers.cpp:88-142` |

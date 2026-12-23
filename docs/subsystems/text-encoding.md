@@ -66,3 +66,8 @@ UTF-8 解码。
 - 同一局混用多种非 UTF 编码时，粘性默认只影响打分先验，不会覆盖 BOM、UTF-8、UTF-16 这类
   硬判据。
 - 打分表用码点写死常用字，新增语种（例如泰文、俄文）需要补表，而不是改权重。
+- Android 不依赖 Bionic 自带 iconv：它只支持少数 Unicode 编码（cp932/gb18030/big5/euc-kr/
+  windows-1252 的 `iconv_open` 都失败），且 `iconv(cd, NULL, NULL, ...)` 刷写会崩溃。
+  `vcpkg/ports/libiconv` 覆写让 Android 构建 GNU libiconv，`vcpkg-cmake-wrapper.cmake` 在
+  Android 强制 `Iconv::Iconv` 指向它；Boost.Locale 因此使用 GNU libiconv 完成非 Unicode
+  编码检测与转换。`ProbeTitle.cpp` 的 UTF-8 分支另走 `utf_to_utf`，不经过 iconv。

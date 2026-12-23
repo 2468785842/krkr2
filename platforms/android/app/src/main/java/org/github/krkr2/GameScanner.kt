@@ -35,9 +35,93 @@ internal fun detectGame(root: File, archives: List<File> = archivesIn(root),
     return null
 }
 
-private fun readProbe(target: File) = runCatching {
-    EngineSettings.probe(target.path, 0)?.let { JSONObject(String(it, Charsets.UTF_8)) }
-}.getOrNull()
+private data class ProbeKey(val path: String, val details: String)
+
+private const val PROBE_CACHE_LIMIT = 64
+private val probeCache = LinkedHashMap<ProbeKey, String>(16, 0.75f, true)
+
+private val probeScripts = listOf(
+    "startup.tjs", "Config.tjs", "config.tjs", "system/Config.tjs", "system/config.tjs"
+)
+
+private fun probeKey(target: File): ProbeKey {
+    val details = if (target.isDirectory) {
+        probeScripts.joinToString("|") { name ->
+            val file = File(target, name)
+            if (file.isFile) "$name:${file.length()}:${file.lastModified()}" else "$name:-"
+        }
+    } else {
+        "file:${target.length()}:${target.lastModified()}"
+    }
+    return ProbeKey(target.path, details)
+}
+
+// Keyed by the file stats Probe actually reads, so the hasGameEntry() call made
+// during publication can be reused by inspectGame() after the staged copy is
+// atomically moved into files/games/.
+private fun readProbe(target: File): JSONObject? {
+    val key = probeKey(target)
+    synchronized(probeCache) { probeCache[key] }?.let { cached ->
+        return runCatching { JSONObject(cached) }.getOrNull()
+    }
+    val text = runCatching {
+        EngineSettings.probe(target.path, 0)?.let { String(it, Charsets.UTF_8) }
+    }.getOrNull() ?: return null
+    val json = runCatching { JSONObject(text) }.getOrNull() ?: return null
+    synchronized(probeCache) {
+        probeCache[key] = text
+        while (probeCache.size > PROBE_CACHE_LIMIT) {
+            val iterator = probeCache.entries.iterator()
+            if (!iterator.hasNext()) break
+            iterator.next()
+            iterator.remove()
+        }
+    }
+    return json
+}
+
+internal fun rebaseProbeCache(from: File, to: File) {
+    val fromPath = from.path
+    val prefix = fromPath + File.separator
+    val moved = mutableListOf<Pair<ProbeKey, String>>()
+    synchronized(probeCache) {
+        val iterator = probeCache.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            val path = entry.key.path
+            if (path == fromPath || path.startsWith(prefix)) {
+                moved.add(probeKey(File(to.path + path.substring(fromPath.length))) to entry.value)
+                iterator.remove()
+            }
+        }
+        for ((key, value) in moved) probeCache[key] = value
+    }
+}
+
+internal fun dropProbeCache(prefix: File) {
+    val path = prefix.path
+    val directory = path + File.separator
+    synchronized(probeCache) {
+        val iterator = probeCache.entries.iterator()
+        while (iterator.hasNext()) {
+            val key = iterator.next().key.path
+            if (key == path || key.startsWith(directory)) iterator.remove()
+        }
+    }
+}
+
+private fun probeImages(path: String, ids: List<Int>): Map<Int, ByteArray> {
+    if (ids.isEmpty()) return emptyMap()
+    val result = runCatching {
+        EngineSettings.probeImages(path, ids.toIntArray())
+    }.getOrNull() ?: return emptyMap()
+    val images = HashMap<Int, ByteArray>()
+    for (index in ids.indices) {
+        val bytes: ByteArray? = result.getOrNull(index)
+        if (bytes != null && bytes.isNotEmpty()) images[ids[index]] = bytes
+    }
+    return images
+}
 
 internal fun hasGameEntry(root: File) = detectGame(root, read = ::readProbe) != null
 
@@ -84,14 +168,14 @@ private data class Candidate(val name: String, val rank: Int, val file: File?, v
 private data class Picture(val file: File, val background: Boolean, val area: Long)
 
 // Mirror launcher/core/src/artwork.rs. Only combine layers from the same XP3 folder.
-private fun composite(file: File, images: List<JSONObject>): ByteArray? {
+private fun composite(images: List<JSONObject>, data: Map<Int, ByteArray>): ByteArray? {
     fun JSONObject.stem() = optString("source").substringBeforeLast('.')
     val base = images.firstOrNull { it.stem() == "title@背景%base" } ?: return null
     val group = base.optString("group").ifEmpty { return null }
     fun decode(item: JSONObject): Pair<Bitmap, Int>? {
         val id = item.optInt("id")
         if (id !in 1..9) return null
-        val bytes = EngineSettings.probe(file.path, id) ?: return null
+        val bytes = data[id] ?: return null
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
         val edge = maxOf(options.outWidth, options.outHeight)
@@ -177,6 +261,15 @@ internal fun inspectGame(file: File, cache: File): Game? {
         }
     }
     if (layers.isNotEmpty()) choices.add(Candidate("composite", -1, null, -1))
+    val needed = LinkedHashSet<Int>()
+    for (item in choices) if (item.id > 0) needed.add(item.id)
+    for (layer in layers) {
+        val id = layer.optInt("id")
+        if (id in 1..9) needed.add(id)
+    }
+    val probed = if (needed.isNotEmpty() && target.isFile) {
+        probeImages(target.path, needed.toList())
+    } else emptyMap()
     folder.mkdirs()
     var wide: Picture? = null
     var cover: Picture? = null
@@ -187,11 +280,11 @@ internal fun inspectGame(file: File, cache: File): Game? {
         if (item.rank == backgrounds.size + art.lastIndex && (wide != null || cover != null)) break
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         val bytes = try {
-            if (item.id == -1) composite(target, layers) ?: continue
+            if (item.id == -1) composite(layers, probed) ?: continue
             else if (item.file != null) {
                 if (item.file.length() > 16 * 1024 * 1024) continue
                 item.file.readBytes()
-            } else EngineSettings.probe(target.path, item.id) ?: continue
+            } else probed[item.id] ?: continue
         } catch (_: Exception) { continue }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         val w = bounds.outWidth

@@ -11,13 +11,11 @@ using namespace krkr::settings;
 TEST_CASE("composed settings keep live defaults", "[settings]") {
     const Settings settings;
     // t5：渲染后端只有 GPU，RenderSettings 不再有 renderer 选择项。
-    REQUIRE(settings.render.softwareTexture == SoftwareTexture::None);
     REQUIRE_FALSE(settings.render.showFps);
     REQUIRE(settings.font.defaultFont.empty());
     REQUIRE_FALSE(settings.font.forceDefaultFont);
     REQUIRE(settings.locale.userLanguage.empty());
     REQUIRE(settings.performance.memoryUsage == MemoryUsage::Unlimited);
-    REQUIRE(settings.performance.softwareDrawThread == 0);
     REQUIRE(settings.run.frames == -1);
     REQUIRE_FALSE(settings.run.headless);
     REQUIRE_FALSE(settings.run.control);

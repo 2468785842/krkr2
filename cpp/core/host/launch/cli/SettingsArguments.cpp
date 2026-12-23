@@ -46,19 +46,6 @@ namespace krkr::launch {
             return value;
         }
 
-        const char *textureName(settings::SoftwareTexture value) {
-            switch(value) {
-                case settings::SoftwareTexture::HalfLine:
-                    return "halfline";
-                case settings::SoftwareTexture::Lz4:
-                    return "lz4";
-                case settings::SoftwareTexture::Lz4Tlg5:
-                    return "lz4+tlg5";
-                default:
-                    return "none";
-            }
-        }
-
         const char *memoryName(settings::MemoryUsage value) {
             switch(value) {
                 case settings::MemoryUsage::High:
@@ -79,24 +66,6 @@ namespace krkr::launch {
             output.imbue(std::locale::classic());
             output << value;
             return output.str();
-        }
-
-        void applyTexture(settings::Settings &settings, std::string_view text) {
-            if(text == "none")
-                settings.render.softwareTexture =
-                    settings::SoftwareTexture::None;
-            else if(text == "halfline")
-                settings.render.softwareTexture =
-                    settings::SoftwareTexture::HalfLine;
-            else if(text == "lz4")
-                settings.render.softwareTexture =
-                    settings::SoftwareTexture::Lz4;
-            else if(text == "lz4+tlg5")
-                settings.render.softwareTexture =
-                    settings::SoftwareTexture::Lz4Tlg5;
-            else
-                throw invalidValue("--software-texture",
-                                   "none|halfline|lz4|lz4+tlg5");
         }
 
         void applyMemory(settings::Settings &settings, std::string_view text) {
@@ -158,25 +127,6 @@ namespace krkr::launch {
                       settings.locale.userLanguage = std::string(text);
                   },
                   readLanguage },
-                { "software_draw_thread", "--software-draw-thread", "N",
-                  "integer from 0 to 8",
-                  "Software rendering worker threads; 0 means automatic",
-                  [](settings::Settings &settings, std::string_view text) {
-                      settings.performance.softwareDrawThread =
-                          parseInt(text, "--software-draw-thread", 0, 8,
-                                   "integer from 0 to 8");
-                  },
-                  [](const settings::Settings &settings) {
-                      return std::to_string(
-                          settings.performance.softwareDrawThread);
-                  } },
-                { "software_compress_tex", "--software-texture", "MODE",
-                  "none|halfline|lz4|lz4+tlg5",
-                  "Software texture storage/compression mode", applyTexture,
-                  [](const settings::Settings &settings) {
-                      return std::string(
-                          textureName(settings.render.softwareTexture));
-                  } },
                 { "show_fps", "--show-fps", "", "bool",
                   "Show the frame rate overlay",
                   [](settings::Settings &settings, std::string_view text) {

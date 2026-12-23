@@ -949,6 +949,34 @@ namespace motion {
         double _boundsMaxY = -1e308;
         bool _needsInternalAssignImages =
             false; // flag +613 for updateLayerAfterDraw
+        // 5a 精确 SLA 图层复制缓存：以目标图层对象为键，记录上次成功复制
+        // 的源/裁剪/网格/拉伸输入与源缓存修订号；命中时跳过 setSize 和
+        // AffineCopy/MeshCopy，逐项循环仍写位置/类型/可见性/透明度。
+        struct AccurateSlaCopyCacheEntry {
+            tTJSVariant layerRef; // 强引用，避免目标指针提前失效/地址复用
+            bool valid = false;
+            std::uint64_t sourceRevision = 0;
+            std::string sourceKey;
+            int blendMode = 0;
+            std::array<std::uint32_t, 4> packedColors{};
+            int clipLeft = 0;
+            int clipTop = 0;
+            int clipWidth = 0;
+            int clipHeight = 0;
+            bool movedSinceCopy = false;
+            int meshType = 0;
+            int meshDivX = 0;
+            int meshDivY = 0;
+            int stretchType = 0;
+            // 实际传给 AffineCopy/MeshCopy 的图层局部坐标（x,y 扁平序列）。
+            // 只比较局部几何：整项做整数平移且局部形状不变时可复用像素，
+            // 由后续 SetPosition(clip.left, clip.top) 负责移动图层。
+            std::vector<double> localPoints;
+            std::uint64_t touchedPass = 0;
+        };
+        std::unordered_map<const void *, AccurateSlaCopyCacheEntry>
+            _accurateSlaCopyCache;
+        std::uint64_t _accurateSlaCopyPass = 0;
         std::unordered_map<std::string, double> _variableValues;
         struct VariableKeyframe {
             float value = 0.0f;

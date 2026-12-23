@@ -4,6 +4,7 @@
 //
 #include "PlayerRenderInternal.h"
 #include "FrameDiagnostics.h"
+#include "EnvSwitch.h"
 #include "Krkr2Profile.h"
 #include "PrivateMotionGLL.h"
 #include "RenderManager.h"
@@ -910,6 +911,9 @@ namespace motion {
         int renderedItems = 0;
         int debugItems = 0, debugSkipClip = 0, debugSkipNoLayer = 0,
             debugSkipNoSource = 0, debugSkipCopy = 0;
+        const std::uint64_t copyPass = ++_accurateSlaCopyPass;
+        static const bool copyCacheEnabled =
+            krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_SLA_CACHE", true);
         struct RenderedSlaLayer {
             iTJSDispatch2 *object = nullptr;
             RenderClipRect clip;
@@ -961,118 +965,223 @@ namespace motion {
                 continue;
             }
 
+            bool copyReused = false;
             if(itemLayerResult.createdOrChanged) {
-                Timer copyTimer(&Counters::slaCopy);
-                tTJSVariant sourceObject;
-                {
-                    Timer fetchTimer(&Counters::slaFetch);
-                    sourceObject =
-                        _runtime->sourceCacheNative->loadRenderSourceByName(
-                            detail::widen(item.sourceKey), item.srcRef,
-                            item.blendMode, item.packedColors, layerTreeOwner,
-                            targetLayerObject);
-                }
-                if(sourceObject.Type() != tvtObject ||
-                   !sourceObject.AsObjectNoAddRef()) {
-                    ++debugSkipNoSource;
-                    if(auto *agg = detail::motionDebugAggregate()) {
-                        agg->note("sourceMiss " + item.sourceKey.substr(0, 64),
-                                  fmt::format("layerId={}", item.layerId));
+                const int stretchType = static_cast<int>(motionStretchType());
+                const float offsetX = -0.5f - static_cast<float>(clip.left);
+                const float offsetY = -0.5f - static_cast<float>(clip.top);
+                const bool meshGeometryValid =
+                    (item.meshType == 1 || item.meshType == 2) &&
+                    item.meshDivX >= 2 && item.meshDivY >= 2 &&
+                    !item.meshPoints.empty();
+                const bool geometryValid =
+                    item.meshType == 0 || meshGeometryValid;
+                bool reusedCopy = false;
+                if(copyCacheEnabled && geometryValid) {
+                    if(auto cachedIt =
+                           _accurateSlaCopyCache.find(itemLayerObject);
+                       cachedIt != _accurateSlaCopyCache.end()) {
+                        auto &cached = cachedIt->second;
+                        bool localGeometrySame = false;
+                        if(cached.valid &&
+                           cached.sourceRevision ==
+                               _runtime->sourceCacheNative->revision() &&
+                           cached.meshType == item.meshType &&
+                           cached.meshDivX == item.meshDivX &&
+                           cached.meshDivY == item.meshDivY &&
+                           cached.clipWidth == clipWidth &&
+                           cached.clipHeight == clipHeight &&
+                           cached.stretchType == stretchType) {
+                            if(item.meshType == 0) {
+                                if(cached.localPoints.size() == 6) {
+                                    const auto pts = buildAffineTrianglePoints(
+                                        item.corners, offsetX, offsetY);
+                                    const double values[6] = {
+                                        pts[0].x, pts[0].y, pts[1].x,
+                                        pts[1].y, pts[2].x, pts[2].y
+                                    };
+                                    localGeometrySame =
+                                        std::memcmp(cached.localPoints.data(),
+                                                    values,
+                                                    sizeof(values)) == 0;
+                                }
+                            } else if(cached.localPoints.size() ==
+                                      item.meshPoints.size()) {
+                                localGeometrySame = true;
+                                for(size_t i = 0;
+                                    i + 1 < item.meshPoints.size(); i += 2) {
+                                    const double x = static_cast<double>(
+                                        item.meshPoints[i] + offsetX);
+                                    const double y = static_cast<double>(
+                                        item.meshPoints[i + 1] + offsetY);
+                                    if(cached.localPoints[i] != x ||
+                                       cached.localPoints[i + 1] != y) {
+                                        localGeometrySame = false;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        const bool sameInputs = localGeometrySame &&
+                            cached.layerRef.Type() == tvtObject &&
+                            cached.layerRef.AsObjectNoAddRef() ==
+                                itemLayerObject &&
+                            cached.sourceKey == item.sourceKey &&
+                            cached.blendMode == item.blendMode &&
+                            cached.packedColors == item.packedColors &&
+                            itemLayer->GetWidth() ==
+                                static_cast<tjs_uint>(clipWidth) &&
+                            itemLayer->GetHeight() ==
+                                static_cast<tjs_uint>(clipHeight) &&
+                            itemLayer->GetMainImage() != nullptr;
+                        if(sameInputs) {
+                            reusedCopy = true;
+                            copyReused = true;
+                            cached.movedSinceCopy =
+                                cached.clipLeft != clip.left ||
+                                cached.clipTop != clip.top;
+                            cached.touchedPass = copyPass;
+                            if(auto *stats = current)
+                                ++stats->slaReusedItems;
+                        }
                     }
-                    continue;
                 }
-                auto *sourceLayerObject = sourceObject.AsObjectNoAddRef();
-                auto *sourceLayer = resolveNativeLayer(sourceLayerObject);
-                auto *sourceImage =
-                    sourceLayer ? sourceLayer->GetMainImage() : nullptr;
-                if(!sourceImage || sourceImage->GetWidth() <= 0 ||
-                   sourceImage->GetHeight() <= 0) {
-                    ++debugSkipNoSource;
-                    continue;
-                }
-                {
-                    Timer resizeTimer(&Counters::slaResize);
-                    if(!setLayerSize(itemLayerObject, clipWidth, clipHeight)) {
+                if(!reusedCopy) {
+                    if(auto existing =
+                           _accurateSlaCopyCache.find(itemLayerObject);
+                       existing != _accurateSlaCopyCache.end())
+                        existing->second.valid = false;
+                    if(!copyCacheEnabled)
+                        _accurateSlaCopyCache.erase(itemLayerObject);
+                    Timer copyTimer(&Counters::slaCopy);
+                    tTJSVariant sourceObject;
+                    {
+                        Timer fetchTimer(&Counters::slaFetch);
+                        sourceObject =
+                            _runtime->sourceCacheNative->loadRenderSourceByName(
+                                detail::widen(item.sourceKey), item.srcRef,
+                                item.blendMode, item.packedColors,
+                                layerTreeOwner, targetLayerObject);
+                    }
+                    if(sourceObject.Type() != tvtObject ||
+                       !sourceObject.AsObjectNoAddRef()) {
+                        ++debugSkipNoSource;
+                        if(auto *agg = detail::motionDebugAggregate()) {
+                            agg->note("sourceMiss " +
+                                          item.sourceKey.substr(0, 64),
+                                      fmt::format("layerId={}", item.layerId));
+                        }
+                        continue;
+                    }
+                    auto *sourceLayerObject = sourceObject.AsObjectNoAddRef();
+                    auto *sourceLayer = resolveNativeLayer(sourceLayerObject);
+                    auto *sourceImage =
+                        sourceLayer ? sourceLayer->GetMainImage() : nullptr;
+                    if(!sourceImage || sourceImage->GetWidth() <= 0 ||
+                       sourceImage->GetHeight() <= 0) {
                         ++debugSkipNoSource;
                         continue;
                     }
-                }
+                    // 尺寸未变时 Layer.setSize 的本地语义已是空操作；跳过
+                    // TJS 调用，避免每个未复用项再付一次 dispatch 开销。
+                    if(static_cast<int>(itemLayer->GetWidth()) != clipWidth ||
+                       static_cast<int>(itemLayer->GetHeight()) != clipHeight) {
+                        Timer resizeTimer(&Counters::slaResize);
+                        if(!setLayerSize(itemLayerObject, clipWidth,
+                                         clipHeight)) {
+                            ++debugSkipNoSource;
+                            continue;
+                        }
+                    }
 
-                const tTVPRect sourceRect(
-                    0, 0, static_cast<tjs_int>(sourceImage->GetWidth()),
-                    static_cast<tjs_int>(sourceImage->GetHeight()));
-                const float offsetX = -0.5f - static_cast<float>(clip.left);
-                const float offsetY = -0.5f - static_cast<float>(clip.top);
-                bool copied = false;
-                if(item.meshType == 0) {
-                    std::array<tTVPPointD, 3> localPts;
-                    {
-                        Timer meshTimer(&Counters::slaMeshBuild);
-                        localPts = buildAffineTrianglePoints(item.corners,
-                                                             offsetX, offsetY);
+                    const tTVPRect sourceRect(
+                        0, 0, static_cast<tjs_int>(sourceImage->GetWidth()),
+                        static_cast<tjs_int>(sourceImage->GetHeight()));
+                    bool copied = false;
+                    std::vector<double> copiedLocalPoints;
+                    if(item.meshType == 0) {
+                        std::array<tTVPPointD, 3> localPts;
+                        {
+                            Timer meshTimer(&Counters::slaMeshBuild);
+                            localPts = buildAffineTrianglePoints(
+                                item.corners, offsetX, offsetY);
+                        }
+                        copiedLocalPoints = { localPts[0].x, localPts[0].y,
+                                              localPts[1].x, localPts[1].y,
+                                              localPts[2].x, localPts[2].y };
+                        {
+                            Timer copyCallTimer(&Counters::slaCopyCall);
+                            itemLayer->AffineCopy(localPts.data(), sourceImage,
+                                                  sourceRect,
+                                                  motionStretchType(), true);
+                        }
+                        if(auto *stats = current)
+                            ++stats->slaAffineItems;
+                        copied = true;
+                    } else if(meshGeometryValid) {
+                        std::vector<tTVPPointD> localMeshPoints;
+                        {
+                            Timer meshTimer(&Counters::slaMeshBuild);
+                            localMeshPoints = buildMeshPoints(item.meshPoints,
+                                                              offsetX, offsetY);
+                        }
+                        copiedLocalPoints.resize(localMeshPoints.size() * 2u);
+                        for(size_t i = 0; i < localMeshPoints.size(); ++i) {
+                            copiedLocalPoints[i * 2] = localMeshPoints[i].x;
+                            copiedLocalPoints[i * 2 + 1] = localMeshPoints[i].y;
+                        }
+                        {
+                            Timer copyCallTimer(&Counters::slaCopyCall);
+                            itemLayer->MeshCopy(localMeshPoints.data(),
+                                                item.meshDivX, item.meshDivY,
+                                                sourceImage, sourceRect,
+                                                motionStretchType(), true);
+                        }
+                        if(auto *stats = current)
+                            ++stats->slaMeshItems;
+                        copied = true;
                     }
-                    {
-                        Timer copyCallTimer(&Counters::slaCopyCall);
-                        itemLayer->AffineCopy(localPts.data(), sourceImage,
-                                              sourceRect, motionStretchType(),
-                                              true);
+                    if(!copied) {
+                        ++debugSkipCopy;
+                        if(auto *agg = detail::motionDebugAggregate()) {
+                            agg->note(
+                                "skipCopy " + item.sourceKey.substr(0, 48),
+                                fmt::format(
+                                    "meshType={} meshDiv=({},{}) "
+                                    "meshPoints={} clip=[{},{},{},{}]",
+                                    item.meshType, item.meshDivX, item.meshDivY,
+                                    static_cast<int>(item.meshPoints.size()),
+                                    clip.left, clip.top, clip.right,
+                                    clip.bottom));
+                        }
+                        continue;
                     }
                     if(auto *stats = current)
-                        ++stats->slaAffineItems;
-                    copied = true;
-                } else if(item.meshType == 1 && item.meshDivX >= 2 &&
-                          item.meshDivY >= 2 && !item.meshPoints.empty()) {
-                    std::vector<tTVPPointD> localMeshPoints;
-                    {
-                        Timer meshTimer(&Counters::slaMeshBuild);
-                        localMeshPoints =
-                            buildMeshPoints(item.meshPoints, offsetX, offsetY);
+                        ++stats->slaCopiedItems;
+                    if(copyCacheEnabled) {
+                        auto &cached = _accurateSlaCopyCache[itemLayerObject];
+                        cached.layerRef =
+                            tTJSVariant(itemLayerObject, itemLayerObject);
+                        cached.valid = true;
+                        cached.sourceRevision =
+                            _runtime->sourceCacheNative->revision();
+                        cached.sourceKey = item.sourceKey;
+                        cached.blendMode = item.blendMode;
+                        cached.packedColors = item.packedColors;
+                        cached.clipLeft = clip.left;
+                        cached.clipTop = clip.top;
+                        cached.movedSinceCopy = false;
+                        cached.clipWidth = clipWidth;
+                        cached.clipHeight = clipHeight;
+                        cached.meshType = item.meshType;
+                        cached.meshDivX = item.meshDivX;
+                        cached.meshDivY = item.meshDivY;
+                        cached.stretchType = stretchType;
+                        cached.localPoints.assign(copiedLocalPoints.begin(),
+                                                  copiedLocalPoints.end());
+                        cached.touchedPass = copyPass;
                     }
-                    {
-                        Timer copyCallTimer(&Counters::slaCopyCall);
-                        itemLayer->MeshCopy(localMeshPoints.data(),
-                                            item.meshDivX, item.meshDivY,
-                                            sourceImage, sourceRect,
-                                            motionStretchType(), true);
-                    }
-                    if(auto *stats = current)
-                        ++stats->slaMeshItems;
-                    copied = true;
-                } else if(item.meshType == 2 && item.meshDivX >= 2 &&
-                          item.meshDivY >= 2 && !item.meshPoints.empty()) {
-                    std::vector<tTVPPointD> localMeshPoints;
-                    {
-                        Timer meshTimer(&Counters::slaMeshBuild);
-                        localMeshPoints =
-                            buildMeshPoints(item.meshPoints, offsetX, offsetY);
-                    }
-                    {
-                        Timer copyCallTimer(&Counters::slaCopyCall);
-                        itemLayer->MeshCopy(localMeshPoints.data(),
-                                            item.meshDivX, item.meshDivY,
-                                            sourceImage, sourceRect,
-                                            motionStretchType(), true);
-                    }
-                    if(auto *stats = current)
-                        ++stats->slaMeshItems;
-                    copied = true;
                 }
-                if(!copied) {
-                    ++debugSkipCopy;
-                    if(auto *agg = detail::motionDebugAggregate()) {
-                        agg->note(
-                            "skipCopy " + item.sourceKey.substr(0, 48),
-                            fmt::format(
-                                "meshType={} meshDiv=({},{}) "
-                                "meshPoints={} clip=[{},{},{},{}]",
-                                item.meshType, item.meshDivX, item.meshDivY,
-                                static_cast<int>(item.meshPoints.size()),
-                                clip.left, clip.top, clip.right, clip.bottom));
-                    }
-                    continue;
-                }
-                if(auto *stats = current)
-                    ++stats->slaCopiedItems;
             }
 
             if(auto *agg = detail::motionDebugAggregate()) {
@@ -1082,6 +1191,14 @@ namespace motion {
             }
             {
                 Timer postTimer(&Counters::slaPost);
+                if(copyReused &&
+                   _accurateSlaCopyCache.find(itemLayerObject)
+                       ->second.movedSinceCopy) {
+                    // 复用像素且图层原点移动：先按旧位置补一次更新，对齐原
+                    // AffineCopy/MeshCopy 在 SetPosition 前 Mark/Update
+                    // 的顺序， 再由 SetPosition 清理旧区并标脏新区。
+                    itemLayer->Update();
+                }
                 itemLayer->SetPosition(clip.left, clip.top);
                 itemLayer->SetType(layerType);
                 itemLayer->SetVisible(true);
@@ -1159,6 +1276,10 @@ namespace motion {
             if(maskAccumObject && maskAccumLayer && hasMaskSource) {
                 applyMotionAlphaMask(dst.object, 0, 0, maskAccumObject, 0, 0,
                                      dstWidth, dstHeight, 128, 5, 4);
+                // 遮罩原地改写目标图层像素：下一次不能把旧的未遮罩复制内容
+                // 当成有效缓存，必须重新复制后再应用遮罩。
+                _accurateSlaCopyCache.erase(
+                    static_cast<const void *>(dst.object));
                 ++maskedItemCounts[{ ownerKey, item.nodeIndex }];
             }
         }
@@ -1170,6 +1291,13 @@ namespace motion {
                             debugItems, renderedItems, debugSkipClip,
                             debugSkipNoLayer, debugSkipNoSource, debugSkipCopy,
                             static_cast<int>(maskedItemCounts.size())));
+        }
+        for(auto it = _accurateSlaCopyCache.begin();
+            it != _accurateSlaCopyCache.end();) {
+            if(it->second.touchedPass != copyPass)
+                it = _accurateSlaCopyCache.erase(it);
+            else
+                ++it;
         }
         return true;
     }

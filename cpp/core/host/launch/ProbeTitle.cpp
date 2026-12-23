@@ -129,6 +129,10 @@ namespace krkr::launch {
                 return boost::locale::conv::utf_to_utf<char>(
                     units, boost::locale::conv::stop);
             }
+            if(detected.charset == "UTF-8")
+                return boost::locale::conv::utf_to_utf<char>(
+                    begin, bytes.data() + bytes.size(),
+                    boost::locale::conv::stop);
             return boost::locale::conv::to_utf<char>(
                 begin, bytes.data() + bytes.size(), detected.charset,
                 boost::locale::conv::stop);

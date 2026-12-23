@@ -55,6 +55,10 @@ Windows/Apple 有 CNG/CommonCrypto 时读取自制 XAR 的 XML TOC；当前 Linu
 `storage/text/TextStream.cpp` 的统计检测换成 `storage/text/TextEncoding.cpp` 的确定性检测（BOM、严格校验、
 候选打分），依赖只需已有的 Boost.Locale；规则与边界见[文本编码识别](text-encoding.md)。
 
+2026-12-23 后续：Android 的 Boost.Locale 不能使用 Bionic 自带 iconv（缺少 CJK/西欧编码且 NULL flush
+崩溃），由 `vcpkg/ports/libiconv` 覆写让 Boost.Locale 的既有 `libiconv` 依赖在 Android 上安装 GNU
+libiconv；未新增 port，Windows/Linux/macOS 不走该分支。
+
 ## 实际测量SDK 数值来自 vcpkg 文件所有权清单，包含静态库、头文件、工具、许可证和构建辅助文件，
 按文件逻辑大小计数，不是文件系统占用块数，也不是发布包大小。
 

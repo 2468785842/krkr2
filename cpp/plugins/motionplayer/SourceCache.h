@@ -77,6 +77,9 @@ namespace motion {
         void eraseSource(ttstr name);
         tTJSVariant getBufLayer() const;
         std::size_t size() const;
+        // 内容/条目修订号：新建条目、重装源对象、擦除或清空缓存都会递增。
+        // 供逐帧 SLA 复制缓存验证“源未变”，避免复用已失效的源。
+        std::uint64_t revision() const { return _revision; }
 
         const Entry *
         findEntry(const std::string &key, int blendMode,
@@ -104,6 +107,7 @@ namespace motion {
         detail::PlayerRuntime *_runtime = nullptr;
         ResourceManager *_resourceManager = nullptr;
         std::list<Entry> _entries;
+        std::uint64_t _revision = 0;
     };
 
     class ObjSource {

@@ -38,6 +38,12 @@
 #include "PointerCoordinates.h"
 #include "RenderHost.h"
 #include "RenderManager.h"
+
+#if defined(TVP_PLATFORM_ANDROID)
+namespace krkr::android {
+    void NotifyFirstFrame();
+}
+#endif
 #include "SysInitIntf.h"
 #include "StorageIntf.h"
 #include "TextInput.h"
@@ -1582,6 +1588,9 @@ namespace krkr::sdl {
                 if(!reportedFrame && Main()) {
                     reportedFrame = true;
                     krkr::launch::Event("first_frame");
+#if defined(TVP_PLATFORM_ANDROID)
+                    krkr::android::NotifyFirstFrame();
+#endif
                 }
             }
             bool RetireGpuFrame(unsigned keep = 0) {

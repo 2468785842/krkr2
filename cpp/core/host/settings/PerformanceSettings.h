@@ -5,6 +5,5 @@ namespace krkr::settings {
 
     struct PerformanceSettings {
         MemoryUsage memoryUsage = MemoryUsage::Unlimited;
-        int softwareDrawThread = 0;
     };
 } // namespace krkr::settings

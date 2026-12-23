@@ -19,15 +19,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
+
+// Engine language follows the app language instead of being edited here.
+private val hiddenSettings = setOf("user_language")
 
 private data class Setting(val key: String, val allowed: String, val default: String) {
     val hint = when (key) {
         "default_font" -> R.string.hint_font
-        "user_language" -> R.string.hint_language
-        "software_draw_thread" -> R.string.hint_threads
-        "fps_limit" -> R.string.hint_fps
-        "vcursor_scale" -> R.string.hint_scale
         else -> null
+    }
+
+    val presets: List<String>? = when (key) {
+        "fps_limit" -> listOf("30", "60", "90", "120", "144", "240")
+        "vcursor_scale" -> listOf("0.25", "0.5", "0.75", "1")
+        else -> if ('|' in allowed) allowed.split('|') else null
     }
 
     @Composable
@@ -40,14 +46,14 @@ private data class Setting(val key: String, val allowed: String, val default: St
             "low" -> stringResource(R.string.memory_low)
             else -> value
         }
-        key == "software_compress_tex" && value == "none" -> stringResource(R.string.texture_none)
-        key == "software_compress_tex" && value == "halfline" -> stringResource(R.string.texture_halfline)
+        key == "vcursor_scale" -> value.toFloatOrNull()
+            ?.let { "${(it * 100).roundToInt()}%" } ?: value
         else -> value
     }
 
     val group = when (key) {
         "show_fps", "fps_limit", "keep_screen_alive" -> R.string.group_display
-        "default_font", "force_default_font", "user_language" -> R.string.group_font
+        "default_font", "force_default_font" -> R.string.group_font
         else -> R.string.group_advanced
     }
 }
@@ -67,11 +73,13 @@ internal fun SettingsScreen(activity: LauncherActivity, library: GameLibrary, mo
         EngineSettings.schema().mapNotNull {
             val fields = it.split('\t')
             if (fields.size < 4) null else Setting(fields[0], fields[2], fields[3])
-        }.groupBy { it.group }
+        }.filter { it.key !in hiddenSettings }.groupBy { it.group }
     }
     Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
-        if (game == null) ScanFolders(activity, library)
-        else GameOptions(activity, config, game)
+        if (game == null) {
+            ScanFolders(activity, library)
+            AppOptions(activity)
+        } else GameOptions(activity, config, game)
         key(config.independent) {
             for (group in listOf(R.string.group_display, R.string.group_font, R.string.group_advanced)) {
                 val options = groups[group].orEmpty()
@@ -130,10 +138,11 @@ private fun SettingRow(activity: LauncherActivity, config: LauncherSettings, opt
     }
     val toggle = option.allowed == "bool" || option.allowed == "0|1"
     val checked = value == "1" || value == "true"
+    val presets = option.presets
     SettingLine(label, {
         when {
             toggle -> save(if (checked) "0" else "1")
-            '|' in option.allowed -> choosing = true
+            presets != null -> choosing = true
             else -> {
                 val hint = option.hint?.let { activity.getString(it) } ?: option.allowed
                 activity.editText(label, hint, value, false) { save(it) }
@@ -148,12 +157,17 @@ private fun SettingRow(activity: LauncherActivity, config: LauncherSettings, opt
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
         }
     }
-    if (choosing) AlertDialog(
+    if (choosing && presets != null) AlertDialog(
         onDismissRequest = { choosing = false },
         title = { Text(label) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                for (choice in option.allowed.split('|')) {
+                val choices = when {
+                    value in presets -> presets
+                    value.isEmpty() -> presets
+                    else -> presets + value
+                }
+                for (choice in choices) {
                     SettingLine(option.display(choice), { if (save(choice)) choosing = false }) {
                         RadioButton(choice == value, null)
                     }
@@ -164,6 +178,82 @@ private fun SettingRow(activity: LauncherActivity, config: LauncherSettings, opt
             TextButton({ choosing = false }) { Text(stringResource(android.R.string.cancel)) }
         }
     )
+}
+
+@Composable
+private fun AppOptions(activity: LauncherActivity) {
+    var language by remember { mutableStateOf(activity.appLanguage()) }
+    var theme by remember { mutableStateOf(activity.appTheme()) }
+    var choosingLanguage by remember { mutableStateOf(false) }
+    var choosingTheme by remember { mutableStateOf(false) }
+    val languageOptions = listOf(
+        "" to stringResource(R.string.follow_system),
+        "en" to stringResource(R.string.language_english),
+        "zh-CN" to stringResource(R.string.language_chinese),
+        "ja" to stringResource(R.string.language_japanese),
+        "ko" to stringResource(R.string.language_korean),
+    )
+    val themeOptions = listOf(
+        "" to stringResource(R.string.follow_system),
+        "light" to stringResource(R.string.theme_light),
+        "dark" to stringResource(R.string.theme_dark),
+    )
+    fun label(options: List<Pair<String, String>>, value: String) =
+        options.firstOrNull { it.first == value }?.second ?: options.first().second
+    Text(stringResource(R.string.group_app), Modifier.padding(12.dp, 10.dp),
+        style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column {
+            SettingLine(stringResource(R.string.app_language), { choosingLanguage = true }) {
+                Text(label(languageOptions, language), Modifier.widthIn(max = 160.dp), maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.primary)
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.surface)
+            SettingLine(stringResource(R.string.app_theme), { choosingTheme = true }) {
+                Text(label(themeOptions, theme), Modifier.widthIn(max = 140.dp), maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.primary)
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+            }
+        }
+    }
+    if (choosingLanguage) AlertDialog(
+        onDismissRequest = { choosingLanguage = false },
+        title = { Text(stringResource(R.string.app_language)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                for ((value, name) in languageOptions) {
+                    SettingLine(name, {
+                        language = value
+                        choosingLanguage = false
+                        activity.setAppLanguage(value)
+                    }) { RadioButton(value == language, null) }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton({ choosingLanguage = false }) { Text(stringResource(android.R.string.cancel)) }
+        }
+    )
+    if (choosingTheme) AlertDialog(
+        onDismissRequest = { choosingTheme = false },
+        title = { Text(stringResource(R.string.app_theme)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                for ((value, name) in themeOptions) {
+                    SettingLine(name, {
+                        theme = value
+                        choosingTheme = false
+                        activity.setAppTheme(value)
+                    }) { RadioButton(value == theme, null) }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton({ choosingTheme = false }) { Text(stringResource(android.R.string.cancel)) }
+        }
+    )
+    Spacer(Modifier.height(12.dp))
 }
 
 @Composable

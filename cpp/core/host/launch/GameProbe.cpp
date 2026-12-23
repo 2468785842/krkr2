@@ -364,6 +364,16 @@ namespace krkr::launch {
                 }
             }
         };
+        // 保护标记不代表内容经过变换。只接受已是标准图片的原始数据。
+        bool validImage(const Asset &asset, const std::string &bytes) {
+            if(!asset.marked)
+                return true;
+            View b(bytes);
+            return b.substr(0, 8) == "\x89PNG\r\n\x1a\n" ||
+                b.substr(0, 3) == "\xff\xd8\xff" ||
+                (b.size() >= 12 && b.substr(0, 4) == "RIFF" &&
+                 b.substr(8, 4) == "WEBP");
+        }
     } // namespace
     std::string Probe(const fs::path &input, std::string entry,
                       const std::function<bool()> &cancel, unsigned image) {
@@ -449,14 +459,8 @@ namespace krkr::launch {
                     if(id == image) {
                         auto bytes = index.extract(target, asset);
                         // 保护标记不代表内容经过变换。只接受已是标准图片的原始数据。
-                        if(asset.marked) {
-                            View b(bytes);
-                            if(b.substr(0, 8) != "\x89PNG\r\n\x1a\n" &&
-                               b.substr(0, 3) != "\xff\xd8\xff" &&
-                               !(b.size() >= 12 && b.substr(0, 4) == "RIFF" &&
-                                 b.substr(8, 4) == "WEBP"))
-                                return {};
-                        }
+                        if(!validImage(asset, bytes))
+                            return {};
                         return bytes;
                     }
                     if(image)
@@ -510,5 +514,57 @@ namespace krkr::launch {
         if(image)
             return {};
         return result.dump(-1, ' ', false, Json::error_handler_t::replace);
+    }
+
+    std::vector<std::string> ProbeImages(const fs::path &input,
+                                         const std::vector<unsigned> &images) {
+        std::vector<std::string> output(images.size());
+        std::map<unsigned, std::vector<size_t>> slots;
+        for(size_t i = 0; i < images.size(); ++i)
+            if(images[i])
+                slots[images[i]].push_back(i);
+        if(slots.empty())
+            return output;
+        try {
+            check(!fs::is_symlink(input), "unsafe_path");
+            auto target = fs::absolute(input).lexically_normal();
+            check(!fs::is_symlink(target), "unsafe_path");
+            if(fs::is_directory(target))
+                return output;
+            Index index;
+            index.entry = "startup.tjs";
+            index.archive(target);
+            check(std::any_of(index.files.begin(), index.files.end(),
+                              [](const auto &item) {
+                                  return item.first == "startup.tjs";
+                              }),
+                  "entry_missing");
+            unsigned id = 0;
+            for(auto &[rank, asset] : index.images) {
+                ++id;
+                auto slot = slots.find(id);
+                if(slot == slots.end())
+                    continue;
+                try {
+                    // 图片提取不需要脚本元数据；跳过硬编码/哈希脚本内容。
+                    auto bytes = index.extract(target, asset);
+                    if(!validImage(asset, bytes))
+                        continue;
+                    for(auto position : slot->second)
+                        output[position] = bytes;
+                } catch(Failure) {
+                    // 单张损坏只影响该张，超时仍由下一次 poll 截止。
+                    index.poll();
+                }
+            }
+            index.poll();
+        } catch(Failure) {
+            return output;
+        } catch(const fs::filesystem_error &) {
+            return output;
+        } catch(const std::invalid_argument &) {
+            return output;
+        }
+        return output;
     }
 } // namespace krkr::launch

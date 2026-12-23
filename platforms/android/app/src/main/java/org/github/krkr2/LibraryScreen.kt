@@ -176,8 +176,19 @@ private fun LibraryScreen(activity: LauncherActivity, library: GameLibrary) {
                 if (grid.layoutInfo.totalItemsCount > 0) grid.scrollToItem(0)
             }
             Column(body) {
+                if (snapshot == null) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            CircularProgressIndicator()
+                            Text(stringResource(R.string.loading_library),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    return@Column
+                }
                 if (tab == 1 && !busy && games != null && visible.isEmpty() && filter == 0 && query.isBlank()) {
-                    EmptyFavorites()
+                    if (games.isNullOrEmpty()) EmptyLibrary(activity) else EmptyFavorites()
                     return@Column
                 }
                 if (filter != 0) {
@@ -202,7 +213,7 @@ private fun LibraryScreen(activity: LauncherActivity, library: GameLibrary) {
                     val last = recent
                     if (last != null && tab == 0 && !searching && filter == 0) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
-                            RecentCard(last, !busy) { activity.play(last.file.path, last.entry) }
+                            RecentCard(last, !busy) { activity.play(last.file.path, last.entry, last.title) }
                         }
                     }
                     if (!busy && games != null && visible.isEmpty() &&
@@ -244,7 +255,7 @@ private fun LibraryScreen(activity: LauncherActivity, library: GameLibrary) {
                             val key = game.file.path
                             val liked = key in favorites
                             val hidden = key in excluded
-                            GameCard(game, liked, hidden, !busy, { activity.play(key, game.entry) },
+                            GameCard(game, liked, hidden, !busy, { activity.play(key, game.entry, game.title) },
                                 if (tab == 0) ({ editing = key }) else null,
                                 onExclude = {
                                     exclude(key, !hidden)
@@ -457,9 +468,17 @@ private fun EmptyLibrary(activity: LauncherActivity) {
 
 @Composable
 private fun EmptyFavorites() {
-    Box(Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(top = 56.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Icon(Icons.Outlined.FavoriteBorder, null, Modifier.size(72.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .45f))
+            tint = colors.onSurfaceVariant.copy(alpha = .45f))
+        Text(stringResource(R.string.favorites_empty),
+            style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.favorites_empty_hint),
+            Modifier.padding(horizontal = 24.dp),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            color = colors.onSurfaceVariant)
     }
 }

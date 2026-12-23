@@ -389,7 +389,7 @@ sla.commands,sla.update}`、`motion.{plan,prepass,final,find,bind,selection,geom
 | 应修 | **CPU 侧大量死代码与残留依赖扩大维护面，也掩盖当前真实路由** | `LayerBitmapIntf.cpp` 27 个顶层 `#if 0` 块约 3,124 行；`RenderManager.cpp` 旧位图块/死宏/未使用 include 约 140 行；`core_visual` 仍声明 FFmpeg swscale/xxHash/lz4 却无活跃引用（需先验证传递消费者）；`tvpgl`/`ResampleImage`/`blend` 整块编入并初始化，但其中部分只剩 oracle 角色；`SdlGpu.h` 顶部、`RenderManager.h` 末尾等注释仍写软件/旧平台。 |
 | 应修 | **资源生命周期与线程契约未被机械保证** | `Device` 不登记存活纹理，`Reset()` 依赖外部保证无 live 纹理；批内 `FinishDraw` 只排队时模板临时管线/权重/临时纹理已释放，依赖 SDL 延迟销毁的语义需验证；`DrawBatch` 线程局部、缓存/方法对象无锁，加载线程可能创建纹理但无线程契约/压力测试；已见一次未复现 `notHybrid Copy`。 |
 | 建议 | **`IsSoftware()`、`SoftwareCompositionCount`、`GetRenderStat` 等旧命名/空实现仍在接口层，增加理解成本** | 唯一后端恒报 `IsSoftware()==true`/`IsGpuComposited()==true`；`GetRenderStat` 恒 false，`GetTextureStat` 仅 CPU 字节；`PresentScaled`/`RenderTexture`/`SelfTest` 等公开 API 只用于测试；应在保持脚本/测试行为的前提下改名/收口。 |
-| 建议 | **实验开关与未接线方法应做去留决定** | `KRKR2_GPU_TEXT_FAST` 默认关且已知改像素（40 灰阶/2.762% 超阈）；`KRKR2_GPU_MOTION_STENCIL` 默认关且带遮罩姿态与精确路径不等价；`AlphaBlend_SD` 无引擎调用；`--software-texture`/`--software-draw-thread` 兼容解析但无消费者；`TextureStorage` 压缩模式已不改变布局。保留为“对照”还是删除，需要产品/兼容结论。 |
+| 建议 | **实验开关与未接线方法应做去留决定** | `KRKR2_GPU_TEXT_FAST` 默认关且已知改像素（40 灰阶/2.762% 超阈）；`KRKR2_GPU_MOTION_STENCIL` 默认关且带遮罩姿态与精确路径不等价；`AlphaBlend_SD` 无引擎调用；`--software-texture`/`--software-draw-thread` 及其设置字段已删除（破坏性更新，无兼容保留）；`TextureStorage` 压缩模式已不改变布局。 |
 
 ## 6. 路线原则与非目标
 
