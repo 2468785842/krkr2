@@ -1,0 +1,270 @@
+{
+  "date": "2026-12-23",
+  "source_commit": "923edd43f9b4a7d7494aedd24ac88e5898902a6b",
+  "state": "clean",
+  "scope": "渲染后端路线 P0 的 Windows 硬件 Vulkan 证据与工具/黄金真值复核：SDL_GPU 唯一后端的窗口对拍、tslm/nekopara 无头步骤与确定性、剥离了 OpenMP 归属与字形图集 A1 统计。证明当前树在 Windows 10 + GTX 1650 Vulkan 上可构建、GPU-only 路径可用且基础门限通过；不证明 Windows 干净提交基线、性能达标或 Linux/macOS/Android 当前树。",
+  "environment": {
+    "os": "Windows 10 家庭中文版 10.0.19045",
+    "cpu": "Intel(R) Core(TM) i5-9300H CPU @ 2.40GHz",
+    "gpu": "NVIDIA GeForce GTX 1650 (Vulkan 1.4.341); Intel UHD Graphics 630 (Vulkan 1.2.151)",
+    "compiler": "MSVC 19.44.35207 (VS 2022 17.14)",
+    "cmake": "3.31.6",
+    "build": "windows-debug (Debug, ENABLE_TESTS=ON) + windows-release (Release, krkr2)"
+  },
+  "commands": [
+    "cmake --build --preset windows-debug --target thread_task_tests glyph_atlas_tests krkr2",
+    "cmake --build --preset windows-release --target krkr2",
+    "out/windows/debug/tests/unit/core/utils/thread_task_tests.exe",
+    "out/windows/debug/tests/unit/core/visual/glyph_atlas_tests.exe \"[GlyphAtlas]\"",
+    "python -m unittest discover -s tests/python/smoke -p test_trace_tools.py",
+    "python -m unittest discover -s tests/python/smoke -p test_run_game.py",
+    "python -m unittest discover -s tests/python/smoke -p test_run_steps.py",
+    "python -m unittest discover -s tests/python/smoke -p test_window_parity.py",
+    "python tools/trace/scene_matrix.py --check",
+    "python tools/trace/vulkan_device_probe.py --require-hardware",
+    "python tools/trace/window_parity.py --engine out/windows/release/bin/krkr2/krkr2.exe --game tests/smoke/repros/fixtures/<fixture> --output-dir out/p0/window-parity/<fixture> --frames 30 --repeat 2",
+    "python tests/smoke/core/run_game.py tslm --source <GAME_ROOT> --engine out/windows/release/bin/krkr2/krkr2.exe --output-dir out/p0/tslm-release --fresh",
+    "python tests/smoke/core/run_steps.py tslm --engine out/windows/release/bin/krkr2/krkr2.exe --game-root out/p0/tslm-release/games/tslm --output-dir out/p0/tslm-release-probe --hash-set hash_gpu --purge-savedata",
+    "python tests/smoke/core/run_game.py nekopara-vol0 --source <GAME_ROOT> --engine out/windows/debug/bin/krkr2/krkr2.exe --output-dir out/p0/nekopara-verified --fresh",
+    "python tools/trace/gpu_authority_probe.py --engine out/windows/release/bin/krkr2/krkr2.exe --game tslm --game-root out/p0/tslm-release/games/tslm --config hardware --output-dir out/p0/gpu-probe/tslm-hardware",
+    "python tools/trace/headless_probe.py --engine out/windows/release/bin/krkr2/krkr2.exe --output-dir out/p0/headless-probe",
+    "python tools/trace/headless_determinism.py --engine out/windows/release/bin/krkr2/krkr2.exe --output-dir out/p0/headless-determinism",
+    "python tools/trace/headless_mcp_probe.py --engine out/windows/release/bin/krkr2/krkr2.exe --output-dir out/p0/headless-mcp",
+    "python tools/trace/motion_ab.py --engine out/windows/release/bin/krkr2/krkr2.exe --game-root <GAME_ROOT> --profile nekopara-vol0 --track window --output-dir out/p0/motion-track-window",
+    "python tools/trace/motion_ab.py --engine out/windows/release/bin/krkr2/krkr2.exe --game-root <GAME_ROOT> --profile nekopara-vol0 --track headless --output-dir out/p0/motion-track-headless",
+    "python tools/trace/gpu_authority_probe.py --engine out/windows/release/bin/krkr2/krkr2.exe --game tslm --game-root out/p0/tslm-release/games/tslm --config hardware --output-dir out/p0/gpu-probe-final/tslm-hardware",
+    "python tests/smoke/core/run_game.py nekopara-vol0 --source <GAME_ROOT> --engine out/windows/debug/bin/krkr2/krkr2.exe --output-dir out/p0/nekopara-final --fresh",
+    "python tools/trace/window_parity.py --engine out/windows/release/bin/krkr2/krkr2.exe --game tests/smoke/repros/fixtures/<fixture> --output-dir out/p0/window-parity-final/<fixture> --frames 30 --repeat 2",
+    "python tests/smoke/core/run_steps.py tslm --engine out/windows/release/bin/krkr2/krkr2.exe --game-root out/p0/tslm-release/games/tslm --output-dir out/p0/tslm-final --purge-savedata"
+  ],
+  "results": {
+    "binaries_sha256": {
+      "windows_debug_krkr2": "b15b16581112f2d690840ca068a3adf59eec8cc681bfd68974dbb1b45b0f9961",
+      "windows_release_krkr2": "328d7e180de02f4996d4b29dedcb1850345d3f719c5733a9c13ed315756ff813"
+    },
+    "thread_task_tests": "6 test cases, 76 assertions passed",
+    "glyph_atlas_tests": "9 test cases, 5071 assertions passed ([GlyphAtlas] filter; stats line test included)",
+    "python_smoke_tests": "test_trace_tools 44, test_run_game 19, test_run_steps 17, test_window_parity 27 passed",
+    "scene_matrix_check": "51 methods, 9 without live scene; exit 0",
+    "vulkan_device": "hardware Vulkan present; exit 0",
+    "window_parity": {
+      "stretch-matrix": "reference+window+repeat PASS, max_delta=0 (out/p0/window-parity-final)",
+      "text-clip-alpha": "reference+window+repeat PASS, max_delta=0",
+      "blend-matrix": "reference+window+repeat PASS, max_delta=0",
+      "sd-transition": "reference+window+repeat PASS, max_delta=0"
+    },
+    "tslm_release_gpu_only": {
+      "golden_recollected": {
+        "opening_hash": "eca6239c8fe510762b6a8de2150ec7f7f7a6d0912eca417c040d43370d0cffda",
+        "dialog_hash": "dbc8d74d52812f9255b619e59037281ded4aaf1bb11d88534a26cc19de738aab"
+      },
+      "repeat_pixel_diff": "4 BMP max_delta=0 over=0",
+      "steps": "13/13 passed with updated default hash",
+      "gpu_fallback": "total=0 compose=0"
+    },
+    "gpu_authority_probe_tslm_hardware": {
+      "env": "KRKR2_GPU_STATS=1, KRKR2_GPU_RESIZE_COPY=1",
+      "uploads": 71,
+      "uploadBytes": 52428800,
+      "readbacks": 316,
+      "readbackKB": 1100323,
+      "snapshots": 2176,
+      "fenceWaits": 316,
+      "fallback_total": 0,
+      "steps_passed": true
+    },
+    "nekopara_vol0_windows_debug_gpu_only": {
+      "archive_data_xp3_sha256": "382fd335da2da806bcd53e9641ca54185d85e053502cd79da90661dedf38617a",
+      "archive_patch_xp3_sha256": "da6950f573a45fe8731ca0208ea0cf3549861d6b1c13ad4ffc919d35f50ae30f",
+      "golden_recollected_opening_room": "6958fd36d9a4532c498d56bd4f9ae54c5ea94289da73a92ef67beb5acb819258",
+      "repeat_runs": "3 independent fresh copies (match, match2, verified) same checkpoint hash; checkpoint and opening BMP byte-identical",
+      "vs_2026_12_22_pre_compute_frame_1e069bec": "72/921600 differing pixels, max_delta=85, bbox=[5,148,968,665]; 7 pixels inside opening-room region, region max_delta=38; differences on character edges",
+      "steps": "7/8 passed (checkpoint now asserts collected value), position start.ks:18",
+      "final_run": "out/p0/nekopara-final: 8/8 passed, same 6958fd36… hash and BMP hash 3ae61639…"
+    },
+    "headless_probes": {
+      "headless_probe": "16/16 checks passed",
+      "headless_determinism": "5/5 checks passed (10 steps, 7 timer fires)",
+      "headless_mcp_probe": "all MCP checks passed"
+    },
+    "openmp_compile_database": "ThreadImpl.cpp has -openmp; only core_utils_module (17 TUs) carry the flag",
+    "glyph_atlas_stats": "atexit prints kind=gray and kind=rgba lines with consolidations/uploadKB",
+    "ctest_windows_debug": "582/582 passed (452.27s; includes transition registry fix and new thread_task/glyph stats tests)",
+    "ctest_448_fix": "ProviderRef in trans_provider_registry_test.cpp lacked move/copy control; NRVO-unelided return double-Released default transition providers in Debug (poisoned pointer at TVPTransHandlerProviders atexit destruction). Deleted copy, added move ctor; test now passes in Debug CTest and standalone.",
+    "motion_track_window": {
+      "passed": true,
+      "track": "window",
+      "frames": [
+        721,
+        900
+      ],
+      "engine_sha256": "328d7e180de02f4996d4b29dedcb1850345d3f719c5733a9c13ed315756ff813",
+      "error": null,
+      "runs": [
+        {
+          "name": "full",
+          "mode": "full",
+          "shots": {
+            "720": [
+              1280,
+              720,
+              12368194301960151503,
+              "3ae6163987eb9e747eba6000902e25a5d3adfda7545717857617ddb1a176fb39"
+            ],
+            "900": [
+              1280,
+              720,
+              14719163520250948678,
+              "7e61cea423b41f6b600366b3396eab6bd86c5f39b9aecb76c3ee44e23023948f"
+            ]
+          },
+          "counters": {
+            "skip_candidates": 0,
+            "skip_layer_hits": 0,
+            "eval_final": 5760,
+            "plan_hits": 360,
+            "skip_miss_no_final": 0
+          }
+        },
+        {
+          "name": "repeat",
+          "mode": "full",
+          "shots": {
+            "720": [
+              1280,
+              720,
+              12368194301960151503,
+              "3ae6163987eb9e747eba6000902e25a5d3adfda7545717857617ddb1a176fb39"
+            ],
+            "900": [
+              1280,
+              720,
+              14719163520250948678,
+              "7e61cea423b41f6b600366b3396eab6bd86c5f39b9aecb76c3ee44e23023948f"
+            ]
+          },
+          "counters": {
+            "skip_candidates": 0,
+            "skip_layer_hits": 0,
+            "eval_final": 5760,
+            "plan_hits": 360,
+            "skip_miss_no_final": 0
+          }
+        },
+        {
+          "name": "incremental",
+          "mode": "incremental",
+          "shots": {
+            "720": [
+              1280,
+              720,
+              12368194301960151503,
+              "3ae6163987eb9e747eba6000902e25a5d3adfda7545717857617ddb1a176fb39"
+            ],
+            "900": [
+              1280,
+              720,
+              14719163520250948678,
+              "7e61cea423b41f6b600366b3396eab6bd86c5f39b9aecb76c3ee44e23023948f"
+            ]
+          },
+          "counters": {
+            "skip_candidates": 5760,
+            "skip_layer_hits": 0,
+            "eval_final": 5760,
+            "plan_hits": 360,
+            "skip_miss_no_final": 5760
+          }
+        }
+      ]
+    },
+    "motion_track_headless": {
+      "passed": true,
+      "track": "headless",
+      "frames": [
+        841,
+        1740
+      ],
+      "engine_sha256": "328d7e180de02f4996d4b29dedcb1850345d3f719c5733a9c13ed315756ff813",
+      "error": null,
+      "runs": [
+        {
+          "name": "full",
+          "mode": "full",
+          "shots": {
+            "840": [
+              1280,
+              720,
+              16254125228639056775,
+              "9c8e740dbcf1607faef9bb8f241697c9aadddf00fe099771b21ba81f78a2b730"
+            ],
+            "1740": [
+              1280,
+              720,
+              14943894240382772508,
+              "8f62496d76b8863629e7b131b3af52905253dbb6da9bc5f969e41bb6b0c01b41"
+            ]
+          },
+          "counters": {
+            "skip_candidates": 0,
+            "skip_layer_hits": 0,
+            "eval_final": 28800,
+            "plan_hits": 1800,
+            "skip_miss_no_final": 0
+          }
+        },
+        {
+          "name": "repeat",
+          "mode": "full",
+          "shots": {
+            "840": [
+              1280,
+              720,
+              16254125228639056775,
+              "9c8e740dbcf1607faef9bb8f241697c9aadddf00fe099771b21ba81f78a2b730"
+            ],
+            "1740": [
+              1280,
+              720,
+              14943894240382772508,
+              "8f62496d76b8863629e7b131b3af52905253dbb6da9bc5f969e41bb6b0c01b41"
+            ]
+          },
+          "counters": {
+            "skip_candidates": 0,
+            "skip_layer_hits": 0,
+            "eval_final": 28800,
+            "plan_hits": 1800,
+            "skip_miss_no_final": 0
+          }
+        },
+        {
+          "name": "incremental",
+          "mode": "incremental",
+          "shots": {
+            "840": [
+              1280,
+              720,
+              16254125228639056775,
+              "9c8e740dbcf1607faef9bb8f241697c9aadddf00fe099771b21ba81f78a2b730"
+            ],
+            "1740": [
+              1280,
+              720,
+              14943894240382772508,
+              "8f62496d76b8863629e7b131b3af52905253dbb6da9bc5f969e41bb6b0c01b41"
+            ]
+          },
+          "counters": {
+            "skip_candidates": 28800,
+            "skip_layer_hits": 0,
+            "eval_final": 28800,
+            "plan_hits": 1800,
+            "skip_miss_no_final": 28800
+          }
+        }
+      ]
+    }
+  },
+  "limits": "验证在内容与 923edd43 完全一致的同一工作树上执行；本报告随后单独提交；Linux/macOS/Android 当前树未验证；Linux/GCC 的 OpenMP 编译闭包与性能基线未取得；未跑 Release 全量 CTest（Release 只构建 krkr2 与转场单测）；nekopara 相对 2026-12-22 的 72 像素差仅为统计与边缘定位，尚未做人工视觉审阅。"
+}
