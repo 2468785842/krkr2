@@ -9,9 +9,10 @@
 using namespace motion::detail;
 
 namespace {
-    Catch::Approx gpuPhysicsApprox(double expected) {
-        // response() runs in float32 compute shaders; GPU atan precision
-        // differs by driver (lavapipe is about 2e-5 relative from CPU double).
+    Catch::Approx gpuApprox(double expected) {
+        // Physics and tween evaluation run in float32 compute shaders; GPU
+        // atan/pow precision differs by driver (lavapipe is about 2e-5
+        // relative from CPU doubles, Metal pow about 1 ulp off).
         return Catch::Approx(expected).epsilon(1e-4);
     }
 } // namespace
@@ -57,15 +58,15 @@ TEST_CASE("motion compute preserves fixed steps and ordered physics writes",
     auto write = [&](const auto &, double v) { values.push_back(v); };
     p.update(0.5, write);
     CHECK(motionGpuDispatches() == before);
-    CHECK(values.at(0) == gpuPhysicsApprox(p.response(4)));
+    CHECK(values.at(0) == gpuApprox(p.response(4)));
     values.clear();
     p.update(0.5, write);
     REQUIRE(values.size() == 8);
-    CHECK(values[0] == gpuPhysicsApprox(p.response(2.5)));
+    CHECK(values[0] == gpuApprox(p.response(2.5)));
     for(size_t start : { 2u, 5u }) {
-        CHECK(values[start] == gpuPhysicsApprox(p.response(4)));
-        CHECK(values[start + 1] == gpuPhysicsApprox(p.response(6)));
-        CHECK(values[start + 2] == gpuPhysicsApprox(p.response(-1)));
+        CHECK(values[start] == gpuApprox(p.response(4)));
+        CHECK(values[start + 1] == gpuApprox(p.response(6)));
+        CHECK(values[start + 2] == gpuApprox(p.response(-1)));
     }
     if(std::getenv("KRKR2_REQUIRE_MOTION_GPU"))
         REQUIRE(motionGpuDispatches() == before + 1);
@@ -74,9 +75,9 @@ TEST_CASE("motion compute preserves fixed steps and ordered physics writes",
 TEST_CASE("queued motion retains float delta before easing",
           "[motionplayer][compute][tween]") {
     auto before = motionGpuDispatches();
-    CHECK(sampleQueuedValue(4, 20, 0.5f, 2) == 8);
-    CHECK(sampleQueuedValue(4, 20, 0.25f, 0.5f) == 12);
-    CHECK(sampleQueuedValue(1e8f, 1, 0.5f, 1) == 50000000.f);
+    CHECK(sampleQueuedValue(4, 20, 0.5f, 2) == gpuApprox(8));
+    CHECK(sampleQueuedValue(4, 20, 0.25f, 0.5f) == gpuApprox(12));
+    CHECK(sampleQueuedValue(1e8f, 1, 0.5f, 1) == gpuApprox(50000000.f));
     if(std::getenv("KRKR2_REQUIRE_MOTION_GPU"))
         REQUIRE(motionGpuDispatches() == before + 3);
 }
@@ -109,20 +110,20 @@ TEST_CASE("motion compute keeps unobserved physics on device until queried",
         body.update(frames, [&](const auto &, double v) { out.push_back(v); });
         return out.at(0);
     };
-    CHECK(sample(p, 0) == gpuPhysicsApprox(p.response(27)));
+    CHECK(sample(p, 0) == gpuApprox(p.response(27)));
     if(std::getenv("KRKR2_REQUIRE_MOTION_GPU")) {
         CHECK(motionGpuTransfers().channelReads == after.channelReads + 1);
         CHECK(motionGpuTransfers().stateReads == after.stateReads);
     }
     auto fork = p;
-    CHECK(sample(fork, 2) == gpuPhysicsApprox(p.response(29)));
-    CHECK(sample(p, 1) == gpuPhysicsApprox(p.response(28)));
+    CHECK(sample(fork, 2) == gpuApprox(p.response(29)));
+    CHECK(sample(p, 1) == gpuApprox(p.response(28)));
     std::string snapshot;
     p.appendDebugState(snapshot);
     CHECK(snapshot.find("\"p\":[28,0,0]") != std::string::npos);
     p.reset({ b }, {}, {});
     p.setAnchor("", {});
-    CHECK(sample(p, 1) == gpuPhysicsApprox(p.response(4)));
+    CHECK(sample(p, 1) == gpuApprox(p.response(4)));
 }
 
 TEST_CASE("motion compute late anchors and wind match split steps",
@@ -165,9 +166,9 @@ TEST_CASE("motion compute batches independent queued samples",
                                    { 12, -8, .5f, 1, &z } };
     auto before = motionGpuDispatches();
     sampleQueuedBatch(batch, 3);
-    CHECK(x == 8);
-    CHECK(y == 12);
-    CHECK(z == 2);
+    CHECK(x == gpuApprox(8));
+    CHECK(y == gpuApprox(12));
+    CHECK(z == gpuApprox(2));
     if(std::getenv("KRKR2_REQUIRE_MOTION_GPU"))
         CHECK(motionGpuDispatches() == before + 1);
 }
@@ -185,8 +186,8 @@ TEST_CASE("motion compute rotates external forces before integration",
     std::vector<double> values;
     p.update(1, [&](const auto &, double v) { values.push_back(v); });
     REQUIRE(values.size() == 2);
-    CHECK(values[0] == gpuPhysicsApprox(p.response(2)));
-    CHECK(values[1] == gpuPhysicsApprox(p.response(-3)));
+    CHECK(values[0] == gpuApprox(p.response(2)));
+    CHECK(values[1] == gpuApprox(p.response(-3)));
 }
 
 TEST_CASE("motion compute recreates device resources after shared reset",
@@ -204,13 +205,13 @@ TEST_CASE("motion compute recreates device resources after shared reset",
     float first = 0;
     const QueuedSample beforeReset{ 4, 20, .5f, 2, &first };
     sampleQueuedBatch(&beforeReset, 1);
-    CHECK(first == 8);
+    CHECK(first == gpuApprox(8));
     const auto dispatchesBefore = motionGpuDispatches();
     krkr::sdl::gpu::ResetSharedDevice();
     float second = 0;
     const QueuedSample afterReset{ 4, 20, .25f, .5f, &second };
     sampleQueuedBatch(&afterReset, 1);
-    CHECK(second == 12);
+    CHECK(second == gpuApprox(12));
     resident.update(3, [](const auto &, double) {}, true);
     if(std::getenv("KRKR2_REQUIRE_MOTION_GPU")) {
         REQUIRE(motionGpuDispatches() == dispatchesBefore + 2);
@@ -222,5 +223,5 @@ TEST_CASE("motion compute recreates device resources after shared reset",
     std::vector<double> values;
     fresh.update(3, [&](const auto &, double v) { values.push_back(v); });
     REQUIRE(values.size() == 2);
-    CHECK(values[0] == gpuPhysicsApprox(fresh.response(6)));
+    CHECK(values[0] == gpuApprox(fresh.response(6)));
 }

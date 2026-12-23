@@ -8267,7 +8267,14 @@ TEST_CASE("GPU light contrast and gaussian blur match the CPU formula") {
         REQUIRE(tex != nullptr);
         REQUIRE(f.Hardware->ApplyGaussianBlur(tex, radius, kernel.data()));
         const std::vector<uint8_t> got = bytesOf(tex, w, h);
-        CHECK(got == want);
+        // 线性渐变输入经对称高斯核后落在整数附近，float32 乘加末位在不同
+        // 驱动（Metal 与 CPU/x86）上舍入不同，两趟截断各可能相差 1 个 LSB。
+        int maxDiff = 0;
+        for(size_t i = 0; i < got.size(); ++i)
+            maxDiff = std::max(
+                maxDiff,
+                std::abs(static_cast<int>(got[i]) - static_cast<int>(want[i])));
+        CHECK(maxDiff <= 2);
         tex->Release();
     }
 }
