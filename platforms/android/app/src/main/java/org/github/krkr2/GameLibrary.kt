@@ -15,7 +15,7 @@ class GameLibrary(app: Application) : AndroidViewModel(app) {
     private val errorLive = MutableLiveData<String?>()
 
     private val foundLive = MutableLiveData(0)
-    private val progressLive = MutableLiveData<android.util.Pair<Int, Int>>()
+    private val progressLive = MutableLiveData<android.util.Pair<Int, Int>?>()
     private val indexLive = MutableLiveData<LibraryIndex>()
     private val store = LibraryStore(app.filesDir, app.cacheDir)
 
@@ -35,7 +35,7 @@ class GameLibrary(app: Application) : AndroidViewModel(app) {
     internal fun index(): LiveData<LibraryIndex> = indexLive
     internal fun busy(): LiveData<Boolean> = busyLive
     internal fun found(): LiveData<Int> = foundLive
-    internal fun progress(): LiveData<android.util.Pair<Int, Int>> = progressLive
+    internal fun progress(): LiveData<android.util.Pair<Int, Int>?> = progressLive
     internal fun error(): LiveData<String?> = errorLive
     internal fun clearError() {
         errorLive.value = null

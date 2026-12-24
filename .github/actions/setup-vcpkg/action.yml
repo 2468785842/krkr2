@@ -85,6 +85,71 @@ runs:
         path: ${{ inputs.vcpkg_root }}/downloads
         key: native-sources-${{ runner.os }}-${{ inputs.baseline }}-${{ hashFiles('vcpkg/ports/**') }}
 
+    - name: Prefetch freedesktop sources from verified mirrors
+      shell: bash
+      # gitlab.freedesktop.org 会对 GitHub 托管 runner 返回 429，且缓存未命中时
+      # 这些源码包会阻塞整个 vcpkg install；先从 GitHub 镜像预取并用 portfile
+      # 固定的 sha512 校验，镜像不可用时再回退到上游并重试。
+      run: |
+        set -euo pipefail
+        mkdir -p "$VCPKG_ROOT/downloads"
+        cd "$VCPKG_ROOT/downloads"
+        verify() {
+          local digest="$1" file="$2" actual
+          if command -v sha512sum >/dev/null 2>&1; then
+            actual=$(sha512sum "$file" | cut -d' ' -f1)
+          else
+            actual=$(shasum -a 512 "$file" | cut -d' ' -f1)
+          fi
+          [[ "$actual" == "$digest" ]]
+        }
+        prefetch() {
+          local file="$1" digest="$2"
+          shift 2
+          if [[ -f "$file" ]] && verify "$digest" "$file"; then
+            return 0
+          fi
+          local url attempt
+          for url in "$@"; do
+            for attempt in 1 2 3; do
+              if curl --fail --silent --show-error --location --proto '=https' \
+                  --connect-timeout 15 --max-time 180 "$url" -o "$file.part" &&
+                  verify "$digest" "$file.part"; then
+                mv "$file.part" "$file"
+                return 0
+              fi
+              rm -f "$file.part"
+              sleep $((attempt * 5))
+            done
+          done
+          echo "::error::Could not fetch and verify $file"
+          return 1
+        }
+        prefetch freetype-freetype-VER-2-14-3.tar.gz \
+          c3b6b0cc4b428c9c647ab2148386901dfd315273b68051940e8fea6010d46fdd2913467c3ef58be0d499b8e2ef5a0f1a4cc5e739756155587f4f7dff08ef9695 \
+          "https://github.com/freetype/freetype/archive/refs/tags/VER-2-14-3.tar.gz" \
+          "https://gitlab.freedesktop.org/freetype/freetype/-/archive/VER-2-14-3/freetype-VER-2-14-3.tar.gz"
+        prefetch util-xcb-util-m4-c617eee22ae5c285e79e81ec39ce96862fd3262f.tar.gz \
+          d2d977574a106ca59207988e3e4ec12ecbcf30852df46456f7ec5284983e49f31ee85025f404d863f8e3d766f193e6a79508f26a3dcd33173d7bbefccdb279fa \
+          "https://github.com/GlassOnTin/xcb-util-m4/archive/c617eee22ae5c285e79e81ec39ce96862fd3262f.tar.gz" \
+          "https://github.com/looptc/xcb-util-m4/archive/c617eee22ae5c285e79e81ec39ce96862fd3262f.tar.gz" \
+          "https://gitlab.freedesktop.org/xorg/util/xcb-util-m4/-/archive/c617eee22ae5c285e79e81ec39ce96862fd3262f/xcb-util-m4-c617eee22ae5c285e79e81ec39ce96862fd3262f.tar.gz"
+        prefetch lib-pthread-stubs-libpthread-stubs-0.5.tar.gz \
+          b2429828f51cc6c9bbb9879c9933ff747354574626ff8fcfbec22c41ded1e9bdf4049715485f580e72c561dfd54d48d731c1f6ae9fff229976890361e3276f2e \
+          "https://gitlab.freedesktop.org/xorg/lib/pthread-stubs/-/archive/libpthread-stubs-0.5/pthread-stubs-libpthread-stubs-0.5.tar.gz"
+        prefetch wayland-wayland-1.25.0.tar.gz \
+          24c8cb42598d0d0d78831b200630cb2254c81241661b7977f30d4d733f6efceac91768784db64d0991e2044adf04049a6d3f5b27a5d9ceab8605dd89589abb68 \
+          "https://github.com/wayland-mirror/wayland/archive/refs/tags/1.25.0.tar.gz" \
+          "https://gitlab.freedesktop.org/wayland/wayland/-/archive/1.25.0/wayland-1.25.0.tar.gz"
+        prefetch wayland-wayland-protocols-1.48.tar.gz \
+          f259a42d95cacfa66fbd080aa807af7d4aece3ce32f4cff791f9d550131a2427af4e8d80117dfbd2588d1f003fdd92b23219e6307c163d8ade05093a551cf95a \
+          "https://github.com/wayland-mirror/wayland-protocols/archive/refs/tags/1.48.tar.gz" \
+          "https://gitlab.freedesktop.org/wayland/wayland-protocols/-/archive/1.48/wayland-protocols-1.48.tar.gz"
+        prefetch proto-xorgproto-57acac1d4c7967f4661fb1c9f86f48f34a46c48d.tar.gz \
+          5d2b6096e7f6ec6a3414f4370da583f6660fbd287474e8b4cd3e51ccc35514181352d3b0b9cd4b8d6e30de7b54f4ce01a9fbf17be75cf8de18aa28e9f774b8c4 \
+          "https://github.com/GlassOnTin/xorgproto/archive/57acac1d4c7967f4661fb1c9f86f48f34a46c48d.tar.gz" \
+          "https://gitlab.freedesktop.org/xorg/proto/xorgproto/-/archive/57acac1d4c7967f4661fb1c9f86f48f34a46c48d/xorgproto-57acac1d4c7967f4661fb1c9f86f48f34a46c48d.tar.gz"
+
     - name: Check NuGet access before restoring binary packages
       id: feed
       if: inputs.nuget_api_key != ''
