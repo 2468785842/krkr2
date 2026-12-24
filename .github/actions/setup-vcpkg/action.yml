@@ -86,10 +86,12 @@ runs:
         key: native-sources-${{ runner.os }}-${{ inputs.baseline }}-${{ hashFiles('vcpkg/ports/**') }}
 
     - name: Prefetch freedesktop sources from verified mirrors
+      if: runner.os == 'Linux' && inputs.triplet != ''
       shell: bash
-      # gitlab.freedesktop.org 会对 GitHub 托管 runner 返回 429，且缓存未命中时
-      # 这些源码包会阻塞整个 vcpkg install；先从 GitHub 镜像预取并用 portfile
-      # 固定的 sha512 校验，镜像不可用时再回退到上游并重试。
+      # gitlab.freedesktop.org 会对 GitHub 托管 runner 返回 429，且桌面 Linux 的
+      # X11/Wayland 依赖在缓存未命中时会阻塞 vcpkg install；先从 GitHub 镜像预取
+      # 并用 portfile 固定的 sha512 校验，镜像不可用时再回退到上游并重试。
+      # Android 等平台不需要这些 Linux 专属依赖，跳过并由 vcpkg 按需下载。
       run: |
         set -euo pipefail
         mkdir -p "$VCPKG_ROOT/downloads"
