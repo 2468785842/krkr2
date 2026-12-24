@@ -21,6 +21,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "smoke" / "core"))
+from console_io import ensure_utf8_console  # noqa: E402
+
 PREFIX = "[render-metrics] "
 RUN_PREFIX = "[render-metrics-run] "
 SCHEMA = "render-metrics-summary/1"
@@ -208,6 +211,7 @@ def built_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    ensure_utf8_console()
     parser = built_parser()
     args = parser.parse_args(argv)
     if args.command == "summarize":

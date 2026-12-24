@@ -19,6 +19,7 @@ for _p in (str(SMOKE / "core"), str(TOOLS / "trace")):
         _sys.path.insert(0, _p)
 
 import ast
+import json
 import os
 import subprocess
 import sys
@@ -78,6 +79,20 @@ class ConsoleIoTest(unittest.TestCase):
                                        capture_output=True, env=env))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("通过", result.stdout)
+
+    def test_mcp_server_writes_utf8_under_cp1252(self):
+        # MCP 的 stdout 是 UTF-8 JSON 协议；Windows 默认代码页不能写中文响应。
+        request = '{"jsonrpc":"2.0","id":1,"method":"\\u6d4b\\u8bd5"}\n'
+        env = {**os.environ, "PYTHONIOENCODING": "cp1252"}
+        completed = subprocess.run(
+            [sys.executable, str(SMOKE / "core" / "krkr2_mcp.py"),
+             "--engine", sys.executable],
+            input=request.encode("ascii"), capture_output=True, env=env,
+            timeout=30)
+        result = Result(completed)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        response = json.loads(result.stdout)
+        self.assertEqual(response["error"]["message"], "unknown method: 测试")
 
 
 class ScriptWiringTest(unittest.TestCase):

@@ -27,6 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from console_io import ensure_utf8_console  # noqa: E402
 from private_copy import check_private_copy  # noqa: E402
 
 from krkr2_headless import HeadlessClient, HeadlessError  # noqa: E402
@@ -279,6 +280,7 @@ def result_text(value):
 
 
 def main():
+    ensure_utf8_console()
     parser = argparse.ArgumentParser()
     parser.add_argument("--engine", type=Path, required=True)
     parser.add_argument("--game", type=Path)
