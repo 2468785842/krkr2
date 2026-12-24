@@ -65,9 +65,11 @@ stdout/stderr 重配为 UTF-8 + `errors="replace"`，否则 Windows 的 cp1252 �
 
 ## 发布资产整理（release_assets.py）
 
-- **Role**: 整理发布产物与元数据；在 `.github/workflows/release.yml` 中用于 `validate`、`asset-name`、`android-symbols`、`encrypt-dir` 与 `collect` 等步骤。
+- **Role**: 整理发布产物与元数据；在 `.github/workflows/release.yml` 中用于 `validate`、`asset-name`、`android-symbols`、`encrypt-dir` 与 `collect` 等步骤；当前发布链只收集 Android（arm64-v8a、x86_64）公开产物与对应加密符号。
 - **Lifecycle**: 已实现；随 `.github/workflows/release.yml` 的资产命名、符号包处理和发布校验同步维护。
 - **Platform**: Python 3（在 GitHub Actions `ubuntu-24.04` runner 上运行）。
 - **Needs**: 工作流传入的 `--version-json`、`--directory`、`--output-dir`、`--publish`、`--confirm-tag` 等参数及已有发布产物；不负责编译、测试或保存 secret。
 
 工作流仅支持手动 `workflow_dispatch`。`publish: true` 还要求 `confirm_tag` 与生成 tag 一致、Android 签名 secrets 齐全、仓库为 workflow 指定的 canonical repository，且同名 tag/Release 尚未存在；`publish: false` 可做不发布的 dry-run。完整输入、secrets、权限与注意事项见 [`docs/guides/building.md`](../docs/guides/building.md#发布工作流仅手动)。
+
+`collect` 生成 `release-notes.md` 时优先使用 `.github/release-notes/<version>.md` 作为主文案，再追加提交、下载、SHA-256、私有符号与反馈说明；没有对应文件时使用通用说明。

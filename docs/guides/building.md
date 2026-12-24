@@ -335,6 +335,8 @@ Android 启动器从同一份设置清单生成 Material 界面，详见 [Androi
 
 `.github/workflows/release.yml` 仅通过 GitHub Actions 的手动 `workflow_dispatch` 触发，不配置 `push`、`pull_request`、`schedule` 或标签推送自动触发。并发组为 `release-${{ github.ref }}` 且 `cancel-in-progress: false`。
 
+当前发布工作流暂时只构建、打包和发布 Android（arm64-v8a、x86_64）；Windows、Linux 与 macOS 不参与发布。
+
 ### 手动输入
 
 | 输入 | 类型 | 必填 | 默认值 | 说明 |
@@ -346,7 +348,7 @@ Android 启动器从同一份设置清单生成 Material 界面，详见 [Androi
 
 - 只有 `publish: true`、`confirm_tag` 与生成 tag 一致、Android APK 已签名且仓库为 workflow 指定的 canonical repository（当前为 `2468785842/krkr2`）时，发布任务才会运行；任一条件不满足会跳过或失败。
 - `publish: true` 时以下 Android 签名 secrets 必须齐全：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。`publish: false` 且未配置这些 secret 时会生成未签名 APK 作为 dry-run，并记录警告。
-- `KRKR2_SYMBOL_ARCHIVE_KEY` 无论是否发布都必须配置：prepare 步骤以它是否为空生成 `has-symbol-key`，为空时验证失败；它用于加密各平台的私有调试符号包，避免上传未加密符号。
+- `KRKR2_SYMBOL_ARCHIVE_KEY` 无论是否发布都必须配置：prepare 步骤以它是否为空生成 `has-symbol-key`，为空时验证失败；它用于加密 Android 发布产物的私有调试符号包，避免上传未加密符号。
 - `NUGET_API_KEY` 非空时启用 Mono/NuGet 相关安装路径；`VCPKG_NUGET_MODE` 是工作流引用的仓库变量，传给打包步骤的 `nuget_mode`。
 - `GITHUB_TOKEN` 由 GitHub Actions 自动提供。顶层权限为 `contents: read`；发布任务提升为 `contents: write` 与 `actions: read`。仓库策略或分支保护若进一步限制，相关步骤会失败。
 - 运行器为 `ubuntu-24.04`。
@@ -354,9 +356,11 @@ Android 启动器从同一份设置清单生成 Material 界面，详见 [Androi
 ### 注意事项
 
 - 触发前先将待发布提交推送到 GitHub 上的目标 ref；本地未提交或未推送的改动不会进入运行。
-- 发布前会检查必需资产（Android arm64-v8a APK、Windows x86_64 ZIP、Linux x86_64 tar.gz、macOS arm64 ZIP、`SHA256SUMS.txt` 与 `release-notes.md`），并拒绝包含私有符号/调试文件（名称含 `symbol`、`.pdb`、`.debug`、`.dsym` 或 `.enc`）的发布包；同名 tag 或 GitHub Release 已存在时也会失败。
+- 发布前会检查必需资产（Android arm64-v8a 与 x86_64 APK、`SHA256SUMS.txt` 与 `release-notes.md`），并拒绝包含私有符号/调试文件（名称含 `symbol`、`.pdb`、`.debug`、`.dsym` 或 `.enc`）的发布包；同名 tag 或 GitHub Release 已存在时也会失败。
 - 发布工作流不替代本地构建、测试与代码审查；触发前先完成对应验证，发布后不要把 secret 值写入输入、提交记录或公开日志。
 
 ### 发布资产工具
 
 `tools/release_assets.py` 由工作流分阶段调用，子命令包括 `validate`、`asset-name`、`android-symbols`、`encrypt-dir` 与 `collect`；具体参数以 `.github/workflows/release.yml` 为准。该工具负责发布版本/标签校验、资产命名、符号包预处理与发布资产汇集，不负责编译、测试或 secret 管理。
+
+发布说明优先取自 `.github/release-notes/<version>.md`，`collect` 在其后追加提交、下载、SHA-256、私有符号与反馈说明；没有对应文件时使用通用说明。

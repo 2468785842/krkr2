@@ -20,7 +20,7 @@
 
 ## 发布
 
-计划中的预览版本：`2.0.0-preview.1`（开发中，尚未发布）。
+预览版本：`2.0.0-preview.1`（目前仅 Android；早期预览）。
 发布说明与下载入口见 [GitHub Releases](https://github.com/2468785842/krkr2/releases) 索引。
 
 ## 运行游戏

@@ -20,7 +20,7 @@ A cross-platform runtime for games made with the **KiriKiri** engine (T Visual P
 
 ## Releases
 
-Upcoming preview: `2.0.0-preview.1` (in development, not yet published).
+Preview: `2.0.0-preview.1` (Android only; early preview).
 See the [GitHub Releases](https://github.com/2468785842/krkr2/releases) index for release notes and downloads.
 
 ## Run a game

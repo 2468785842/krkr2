@@ -17,8 +17,12 @@ SOURCE = Path(__file__).resolve().parents[1]
 CANONICAL_REPOSITORY = "2468785842/krkr2"
 ALLOWED_REFS = {"refs/heads/dev", "refs/heads/main"}
 SYMBOL_KEY_ENV = "KRKR2_SYMBOL_ARCHIVE_KEY"
+RELEASE_NOTES_DIR = SOURCE / ".github/release-notes"
+# Release publishing is temporarily Android-only.
+RELEASE_PLATFORMS = [("android", "arm64-v8a"), ("android", "x86_64")]
 PLATFORMS = {
     ("android", "arm64-v8a"): ".apk",
+    ("android", "x86_64"): ".apk",
     ("windows", "x86_64"): ".zip",
     ("linux", "x86_64"): ".tar.gz",
     ("macos", "arm64"): ".zip",
@@ -152,9 +156,14 @@ Files:
 """
 
 
+def symbol_archive_name(version, platform, arch):
+    extension = ".tar.gz" if platform == "linux" else ".zip"
+    return f"krkr2-{version}-{platform}-{arch}-symbols{extension}"
+
+
 def build_symbol_archive(output_dir, version, platform, arch, commit, files):
     output_dir = ensure_empty_dir(output_dir)
-    filename = f"krkr2-{version}-{platform}-{arch}-symbols" + (".tar.gz" if platform == "linux" else ".zip")
+    filename = symbol_archive_name(version, platform, arch)
     archive = output_dir / filename
     root = f"krkr2-{version}-{platform}-{arch}-symbols"
     with tempfile.TemporaryDirectory(prefix="krkr2-symbols-note-") as temporary:
@@ -400,11 +409,15 @@ def verify_public_archive(path, platform, arch):
 
 def release_notes(info, manifest, commit, repository, run_id, server_url):
     prerelease = is_prerelease(info["version"], info["channel"])
-    lines = [f"# KRKR2 {info['version']}", ""]
-    if prerelease:
-        lines.append(f"This is a pre-release build ({info['channel']}).")
+    custom = RELEASE_NOTES_DIR / f"{info['version']}.md"
+    if custom.is_file():
+        lines = custom.read_text(encoding="utf-8").strip().splitlines()
     else:
-        lines.append(f"This is a stable release ({info['channel']}).")
+        lines = [f"# KRKR2 {info['version']}", ""]
+        if prerelease:
+            lines.append(f"This is a pre-release build ({info['channel']}).")
+        else:
+            lines.append(f"This is a stable release ({info['channel']}).")
     lines += ["", f"Built from commit `{commit}` in `{repository}`.", "", "## Downloads", ""]
     for platform, arch, target, _, _ in sorted(manifest, key=lambda item: item[0]):
         lines.append(f"- `{target.name}` ({platform}, {arch})")
@@ -433,47 +446,37 @@ def collect(args):
     input_dir = Path(args.input_dir).resolve()
     public_dir = ensure_empty_dir(Path(args.public_dir).resolve())
     symbols_dir = ensure_empty_dir(Path(args.symbols_dir).resolve())
-    platforms = [("android", "arm64-v8a"), ("windows", "x86_64"), ("linux", "x86_64"), ("macos", "arm64")]
+    platforms = list(RELEASE_PLATFORMS)
     manifest = []
     for platform, arch in platforms:
         folder = input_dir / f"{platform}-release"
         if not folder.is_dir():
             raise ValueError(f"Missing release artifact directory: {folder}")
-        candidates = []
-        for path in sorted(folder.rglob("*")):
-            if not path.is_file():
-                continue
-            name = path.name
-            if name.endswith((".sha256", ".enc")) or "symbol" in name.lower():
-                continue
-            if platform == "android" and name.endswith(".apk"):
-                candidates.append(path)
-            elif platform == "linux" and name.endswith(".tar.gz"):
-                candidates.append(path)
-            elif platform in {"windows", "macos"} and name.endswith(".zip"):
-                candidates.append(path)
+        expected = asset_name(version, platform, arch)
+        candidates = sorted(path for path in folder.rglob(expected) if path.is_file())
         if len(candidates) != 1:
-            raise ValueError(f"Expected one {platform} public archive, found {len(candidates)} in {folder}")
+            raise ValueError(f"Expected one {platform}/{arch} public archive named {expected}, found {len(candidates)} in {folder}")
         source = candidates[0]
         verify_public_archive(source, platform, arch)
-        target = public_dir / asset_name(version, platform, arch)
+        target = public_dir / expected
         shutil.copy2(source, target)
         manifest.append((platform, arch, target, sha256_file(target), target.stat().st_size))
     encrypted = []
-    for platform, _ in platforms:
+    for platform, arch in platforms:
         folder = input_dir / f"{platform}-release-symbols"
         if not folder.is_dir():
             raise ValueError(f"Missing encrypted symbol artifact directory: {folder}")
-        archives = sorted(path for path in folder.rglob("*.enc") if path.is_file())
-        if not archives:
-            raise ValueError(f"No encrypted symbol archive found for {platform}")
-        for source in archives:
-            with source.open("rb") as stream:
-                if stream.read(8) != b"Salted__":
-                    raise ValueError(f"Symbol artifact is not encrypted: {source}")
-            target = symbols_dir / source.name
-            shutil.copy2(source, target)
-            encrypted.append(source.name)
+        expected = symbol_archive_name(version, platform, arch) + ".enc"
+        archives = sorted(path for path in folder.rglob(expected) if path.is_file())
+        if len(archives) != 1:
+            raise ValueError(f"Expected one {platform}/{arch} encrypted symbol archive named {expected}, found {len(archives)} in {folder}")
+        source = archives[0]
+        with source.open("rb") as stream:
+            if stream.read(8) != b"Salted__":
+                raise ValueError(f"Symbol artifact is not encrypted: {source}")
+        target = symbols_dir / source.name
+        shutil.copy2(source, target)
+        encrypted.append(source.name)
     checksum_lines = [f"{digest}  {target.name}" for _, _, target, digest, _ in sorted(manifest, key=lambda item: item[2].name)]
     (public_dir / "SHA256SUMS.txt").write_text("\n".join(checksum_lines) + "\n", encoding="utf-8")
     notes = release_notes(info, manifest, args.commit, args.repository, args.run_id, args.server_url)

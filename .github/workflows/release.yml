@@ -61,26 +61,21 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  desktop:
-    needs: prepare
-    uses: ./.github/workflows/tests.yml
-    with:
-      platform: all
-      package: true
-      release_artifacts: true
-    secrets: inherit
-
   android:
+    name: Android ${{ matrix.abi }}
     needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, x86_64]
     permissions:
       contents: read
-    outputs:
-      signed: ${{ steps.sign.outputs.signed }}
     env:
       VCPKG_MAX_CONCURRENCY: 4
       CMAKE_BUILD_PARALLEL_LEVEL: 4
+      KRKR2_ABI: ${{ matrix.abi }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -112,8 +107,6 @@ jobs:
       - name: Generate product version
         run: python3 tools/generate_version.py --output-dir out/generated/version
       - name: Build and test Release APK
-        env:
-          KRKR2_ABI: arm64-v8a
         run: |
           bash platforms/android/gradlew -p platforms/android --no-daemon --max-workers=4             "-Pkrkr2.androidAbis=$KRKR2_ABI" :app:testReleaseUnitTest :app:assembleRelease
       - name: Locate and validate release APK
@@ -127,9 +120,8 @@ jobs:
           fi
           echo "apk=$apk" >> "$GITHUB_OUTPUT"
           ndk_bin="$ANDROID_HOME/ndk/28.0.13004108/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          python3 scripts/check_android_runtime_apk.py "$apk" arm64-v8a "$ndk_bin/llvm-readelf"
+          python3 scripts/check_android_runtime_apk.py "$apk" "$KRKR2_ABI" "$ndk_bin/llvm-readelf"
       - name: Sign and stage release APK
-        id: sign
         env:
           APK: ${{ steps.apk.outputs.apk }}
           PUBLISH: ${{ needs.prepare.outputs.publish }}
@@ -139,7 +131,7 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          asset=$(python3 tools/release_assets.py asset-name             --version-json out/generated/version/version.json             --platform android --arch arm64-v8a)
+          asset=$(python3 tools/release_assets.py asset-name             --version-json out/generated/version/version.json             --platform android --arch "$KRKR2_ABI")
           mkdir -p out/release-assets
           final="out/release-assets/$asset"
           if [[ -z "${ANDROID_KEYSTORE_BASE64:-}" || -z "${ANDROID_KEYSTORE_PASSWORD:-}" || -z "${ANDROID_KEY_ALIAS:-}" || -z "${ANDROID_KEY_PASSWORD:-}" ]]; then
@@ -148,7 +140,6 @@ jobs:
               exit 1
             fi
             cp "$APK" "$final"
-            echo "signed=false" >> "$GITHUB_OUTPUT"
             echo "::warning::Android signing secrets are not configured; dry-run APK is unsigned."
             exit 0
           fi
@@ -162,22 +153,21 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign             --ks "$keystore"             --ks-key-alias "$ANDROID_KEY_ALIAS"             --ks-pass env:ANDROID_KEYSTORE_PASSWORD             --key-pass env:ANDROID_KEY_PASSWORD             --out "$signed" "$aligned"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$signed"
           cp "$signed" "$final"
-          echo "signed=true" >> "$GITHUB_OUTPUT"
       - name: Archive Android debug symbols
         run: |
-          python3 tools/release_assets.py android-symbols             --version-json out/generated/version/version.json             --arch arm64-v8a             --output-dir out/release-symbols             --commit "$GITHUB_SHA"
+          python3 tools/release_assets.py android-symbols             --version-json out/generated/version/version.json             --arch "$KRKR2_ABI"             --output-dir out/release-symbols             --commit "$GITHUB_SHA"
       - name: Encrypt private debug symbols
         env:
           KRKR2_SYMBOL_ARCHIVE_KEY: ${{ secrets.KRKR2_SYMBOL_ARCHIVE_KEY }}
         run: python3 tools/release_assets.py encrypt-dir --directory out/release-symbols --remove-input
       - uses: actions/upload-artifact@v4
         with:
-          name: android-release
+          name: android-release-${{ matrix.abi }}
           path: out/release-assets/*.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: android-release-symbols
+          name: android-release-symbols-${{ matrix.abi }}
           path: out/release-symbols/*.enc
           if-no-files-found: error
           retention-days: 90
@@ -185,7 +175,6 @@ jobs:
   package:
     needs:
       - prepare
-      - desktop
       - android
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -201,36 +190,20 @@ jobs:
           path: out/incoming/version
       - uses: actions/download-artifact@v4
         with:
-          name: android-release
-          path: out/incoming/android-release
+          name: android-release-arm64-v8a
+          path: out/incoming/android-release/arm64-v8a
       - uses: actions/download-artifact@v4
         with:
-          name: windows-release
-          path: out/incoming/windows-release
+          name: android-release-x86_64
+          path: out/incoming/android-release/x86_64
       - uses: actions/download-artifact@v4
         with:
-          name: linux-release
-          path: out/incoming/linux-release
+          name: android-release-symbols-arm64-v8a
+          path: out/incoming/android-release-symbols/arm64-v8a
       - uses: actions/download-artifact@v4
         with:
-          name: macos-release
-          path: out/incoming/macos-release
-      - uses: actions/download-artifact@v4
-        with:
-          name: android-release-symbols
-          path: out/incoming/android-release-symbols
-      - uses: actions/download-artifact@v4
-        with:
-          name: windows-release-symbols
-          path: out/incoming/windows-release-symbols
-      - uses: actions/download-artifact@v4
-        with:
-          name: linux-release-symbols
-          path: out/incoming/linux-release-symbols
-      - uses: actions/download-artifact@v4
-        with:
-          name: macos-release-symbols
-          path: out/incoming/macos-release-symbols
+          name: android-release-symbols-x86_64
+          path: out/incoming/android-release-symbols/x86_64
       - name: Build versioned release bundle
         run: |
           python3 tools/release_assets.py collect             --version-json out/incoming/version/version.json             --input-dir out/incoming             --public-dir out/release-assets             --symbols-dir out/release-symbols             --commit "$GITHUB_SHA"             --repository "$GITHUB_REPOSITORY"             --run-id "$GITHUB_RUN_ID"             --server-url "$GITHUB_SERVER_URL"
@@ -252,7 +225,7 @@ jobs:
       - prepare
       - package
       - android
-    if: needs.prepare.outputs.publish == 'true' && needs.android.outputs.signed == 'true'
+    if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -286,9 +259,7 @@ jobs:
           assets = sorted(path.name for path in Path("out/release-assets").iterdir() if path.is_file())
           required = {
               f"krkr2-{version}-android-arm64-v8a.apk",
-              f"krkr2-{version}-windows-x86_64.zip",
-              f"krkr2-{version}-linux-x86_64.tar.gz",
-              f"krkr2-{version}-macos-arm64.zip",
+              f"krkr2-{version}-android-x86_64.apk",
               "SHA256SUMS.txt",
               "release-notes.md",
           }
@@ -327,7 +298,7 @@ jobs:
         run: |
           set -euo pipefail
           assets=()
-          for name in             "krkr2-${VERSION}-android-arm64-v8a.apk"             "krkr2-${VERSION}-windows-x86_64.zip"             "krkr2-${VERSION}-linux-x86_64.tar.gz"             "krkr2-${VERSION}-macos-arm64.zip"             "SHA256SUMS.txt"; do
+          for name in "krkr2-${VERSION}-android-arm64-v8a.apk" "krkr2-${VERSION}-android-x86_64.apk" "SHA256SUMS.txt"; do
             path="out/release-assets/$name"
             if [ ! -f "$path" ]; then
               echo "::error::Missing release asset: $name"
