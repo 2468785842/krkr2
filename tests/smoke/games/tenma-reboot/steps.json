@@ -1,0 +1,32 @@
+{
+  "id": "tenma-reboot",
+  "seed": 0,
+  "engine_args": [],
+  "steps": [
+    { "action": "step", "frames": 300 },
+    { "action": "expect_position", "storage": "custom.ks", "min_line": 88 },
+    { "action": "screenshot", "name": "notice" },
+    { "action": "click", "x": 960, "y": 540, "frames": 720 },
+    { "action": "wait_layer", "name": "start", "frames": 600 },
+    { "action": "expect_position", "storage": "title.ks", "min_line": 35 },
+    { "action": "screenshot", "name": "title" },
+    { "action": "click_layer", "name": "start" },
+    { "action": "step", "frames": 960 },
+    { "action": "expect_position", "storage": "start.ks", "min_line": 32 },
+    { "action": "screenshot", "name": "opening-text" },
+    { "action": "click", "x": 960, "y": 540, "times": 24, "frames": 90 },
+    { "action": "screenshot", "name": "opening-scene" },
+    { "action": "click_layer", "name": "save" },
+    { "action": "step", "frames": 90 },
+    { "action": "screenshot", "name": "save-menu" },
+    { "action": "click", "x": 795, "y": 310, "frames": 60 },
+    { "action": "wait_layer", "name": "yes", "frames": 180 },
+    { "action": "screenshot", "name": "save-confirm" },
+    { "action": "click_layer", "name": "yes" },
+    { "action": "step", "frames": 180 },
+    { "action": "eval", "script": "int Storages.isExistentStorage(System.dataPath + \"data_0001_01.jpg\")" },
+    { "action": "eval", "script": "typeof Scripts.loadDataPack(System.dataPath + \"data_0001_01.jpg\")" },
+    { "action": "screenshot", "name": "saved-slot" },
+    { "action": "quit" }
+  ]
+}

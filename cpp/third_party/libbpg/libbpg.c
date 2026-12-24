@@ -33,11 +33,6 @@
 */
    
 #define USE_RGB48 /* support all pixel formats */
-//#define DEBUG
-
-#if !defined(DEBUG)
-#define NDEBUG
-#endif
 
 #include <assert.h>
 #include "libbpg.h"

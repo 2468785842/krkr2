@@ -5,21 +5,21 @@
 - **源码**：`cpp/plugins/CMakeLists.txt` 的 `target_sources` 列表，以及各文件里的 `NCB_MODULE_NAME` 和登记内容。
 - **实测**：对每个模块调用 `Plugins.link`，看日志里的 `Success`/`Failed`，再检查它提供的类或方法是否存在。
 
-实测时间：2026-12-14，Windows Debug 构建。
+实测时间：2026-12-14，Windows Debug 构建；`kztouch.dll`、`k2compat.dll` 于 2026-12-24 补充验证。
 
 ## 总览
 
 | 状态 | 数量 | 说明 |
 |---|---|---|
-| 内建 | 34 | 源码在仓库里，编进了引擎，`Plugins.link` 成功 |
+| 内建 | 36 | 源码在仓库里，编进了引擎，`Plugins.link` 成功 |
 | 源码在仓库里但没有编入 | 3 | Steam 相关，CMake 里的 `add_subdirectory` 被注释掉 |
 | 登记了名字但没有内容 | 1 | `getabout.dll`，没有登记任何类或回调 |
 | stub | 0 | 没有发现只做了空壳的插件 |
 | 不支持 | — | 外部的 `.dll`、`.so`、`.tpm` 插件，见 [loading.md](loading.md) |
 
-源码里一共定义了 38 个不同的 `NCB_MODULE_NAME`。
+源码里一共定义了 40 个不同的 `NCB_MODULE_NAME`。
 
-## 内建插件（34 个）
+## 内建插件（36 个）
 
 "提供什么"一栏里，`类:名字` 表示定义了脚本可见的类，`函数:名字` 表示添加了函数或方法。
 
@@ -91,7 +91,7 @@
 | `ScriptsEx.dll` | `cpp/plugins/scriptsEx.cpp` | 给 `Scripts` 加 `ScriptsEx`、`rehash` |
 | `util_generic.dll` | `cpp/plugins/util_generic.cpp` | `class:Digest` |
 | `KAGParserEx.dll` | `cpp/plugins/KAGParser/kagparserex.cpp` | 扩展 `KAGParser`。引擎把 `KAGParser` 和 `KAGParserEx` 注册成同一个类 |
-| `PackinOne.dll` | `cpp/plugins/packinone.cpp` | 一次性加载 10 个插件：`addFont`、`csvParser`、`fstat`、`layerExBTOA`、`layerExImage`、`layerExRaster`、`savestruct`、`scriptsEx`、`shrinkCopy`、`systemEx`。其中 `systemEx.dll` 引擎没有实现，其余 9 个会被加载 |
+| `PackinOne.dll` | `cpp/plugins/packinone.cpp` | 一次性加载 10 个插件：`addFont`、`csvParser`、`fstat`、`layerExBTOA`、`layerExImage`、`layerExRaster`、`savestruct`、`scriptsEx`、`shrinkCopy`、`systemEx`。其中 `systemEx.dll` 引擎没有实现，其余 9 个会被加载。另提供 `Scripts.saveDataPack/loadDataPack/makeDataPackDigest/makeDataPackThumb`（`loadDataPack` 与 `makeDataPackThumb` 不可被脚本覆盖）与 `Storages.saveOctet/loadOctet`：数据包为 `KBAD100` 结构化二进制，可带图片缩略图前缀 |
 
 ### 声音与视频
 
@@ -107,6 +107,8 @@
 |---|---|---|
 | `windowEx.dll` | `cpp/plugins/windowEx.cpp` | 给 `Window` 加 `WindowEx`、`getRect`、`setPos`、`getPlacement` 等；给 `Pad` 加 `PadEx`；给 `MenuItem` 加 `MenuItemEx`；另有 `getCPUType`、`eval` 等约 30 个函数 |
 | `win32dialog.dll` | `cpp/plugins/win32dialog.cpp` | `class:WIN32Dialog` |
+| `kztouch.dll` | `cpp/plugins/kztouch.cpp` | 给 `System` 加 `checkTouchMouseLeftClick`；`Window` 的触摸属性与事件由核心 `Window` 实现 |
+| `k2compat.dll` | `cpp/plugins/k2compat.cpp` | `class:System.ModelessOwnerWindow`（`HWND`、`stayOnTop`、`show`）；`class:Window.TouchMouse`（`enabled` 与 `onTouchMouse*` 回调） |
 | `getabout.dll` | `cpp/plugins/getabout.cpp` | 见下一节 |
 
 ## 没有编入的模块（3 个）

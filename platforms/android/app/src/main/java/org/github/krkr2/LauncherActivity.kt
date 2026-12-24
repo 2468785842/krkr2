@@ -83,7 +83,7 @@ class LauncherActivity : AppCompatActivity() {
         } catch (failure: Exception) {
             MaterialAlertDialogBuilder(this).setTitle(R.string.error)
                 .setMessage(R.string.settings_invalid)
-                .setPositiveButton(android.R.string.ok) { _, _ -> finish() }
+                .setPositiveButton(R.string.ok) { _, _ -> finish() }
                 .setOnCancelListener { finish() }
                 .show()
             return
@@ -302,48 +302,27 @@ class LauncherActivity : AppCompatActivity() {
 
     private fun appPreferences() = getSharedPreferences(KrkrApplication.PREFS, MODE_PRIVATE)
 
-    private fun canonicalLanguage(tag: String?): String {
-        if (tag.isNullOrEmpty()) {
-            return ""
-        }
-        val locale = Locale.forLanguageTag(tag)
-        return when (locale.language) {
-            "zh" -> "zh-CN"
-            "ja" -> "ja"
-            "ko" -> "ko"
-            "en" -> "en"
-            else -> locale.language
-        }
-    }
-
     fun appLanguage(): String {
         if (Build.VERSION.SDK_INT >= 33) {
             try {
                 val manager = getSystemService(LocaleManager::class.java)
-                if (manager != null) {
-                    val locales: LocaleList = manager.applicationLocales
-                    return if (locales.isEmpty) {
-                        ""
-                    } else {
-                        canonicalLanguage(locales[0].toLanguageTag())
-                    }
+                val locales: LocaleList? = manager?.applicationLocales
+                if (locales != null && !locales.isEmpty) {
+                    return AppAppearance.canonicalLanguage(locales[0].toLanguageTag())
                 }
             } catch (_: RuntimeException) {
             }
         }
-        return canonicalLanguage(appPreferences().getString(KrkrApplication.KEY_LANGUAGE, ""))
+        return AppAppearance.savedLanguage(this)
     }
 
     fun setAppLanguage(tag: String?) {
-        val language = canonicalLanguage(tag)
+        val language = AppAppearance.canonicalLanguage(tag)
         appPreferences().edit().putString(KrkrApplication.KEY_LANGUAGE, language).apply()
         KrkrApplication.applyLanguage(language)
     }
 
-    fun appTheme(): String {
-        val theme = appPreferences().getString(KrkrApplication.KEY_THEME, "")
-        return if ("light" == theme || "dark" == theme) theme ?: "" else ""
-    }
+    fun appTheme(): String = AppAppearance.savedTheme(this)
 
     fun setAppTheme(theme: String?) {
         val value = if ("light" == theme || "dark" == theme) theme ?: "" else ""
@@ -352,13 +331,28 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     private fun engineLanguage(): String {
-        val locale = resources.configuration.locales[0]
+        val selected = appLanguage()
+        val locale = if (selected.isNotEmpty()) {
+            Locale.forLanguageTag(selected)
+        } else {
+            resources.configuration.locales[0]
+        }
         val language = locale.language.lowercase(Locale.ROOT)
         if (language.isEmpty()) {
             return ""
         }
-        val country = locale.country.lowercase(Locale.ROOT)
-        return if (country.isEmpty()) language else "${language}_$country"
+        // The core embeds en_us, zh_cn, ja_jp and ko_kr tables; keep the region
+        // canonical so zh-TW/zh-HK system locales still use the zh_cn table.
+        return when (language) {
+            "zh" -> "zh_cn"
+            "en" -> "en_us"
+            "ja" -> "ja_jp"
+            "ko" -> "ko_kr"
+            else -> {
+                val country = locale.country.lowercase(Locale.ROOT)
+                if (country.isEmpty()) language else "${language}_$country"
+            }
+        }
     }
 
     fun play(path: String, detectedEntry: String, title: String?): Boolean {
@@ -531,7 +525,7 @@ class LauncherActivity : AppCompatActivity() {
 
     fun showError(error: String?) {
         MaterialAlertDialogBuilder(this).setTitle(R.string.error).setMessage(error)
-            .setPositiveButton(android.R.string.ok, null).show()
+            .setPositiveButton(R.string.ok, null).show()
     }
 
     fun environmentSnapshot(): EnvironmentSnapshot {
@@ -701,7 +695,7 @@ class LauncherActivity : AppCompatActivity() {
         MaterialAlertDialogBuilder(this)
             .setTitle(title)
             .setView(scroll)
-            .setPositiveButton(android.R.string.ok, null)
+            .setPositiveButton(R.string.ok, null)
             .show()
     }
 

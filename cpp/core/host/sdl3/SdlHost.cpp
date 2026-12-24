@@ -609,6 +609,14 @@ namespace krkr::sdl {
             std::array<bool, 5> physicalButtons{};
             std::array<bool, 2> keyboardButtons{};
             bool touchMousePressed = false;
+            bool touchMouseEnabled = true;
+            bool touchMouseActive = false;
+            tjs_int touchMouseContactId = 0;
+            unsigned touchMouseClicks = 1;
+            bool hasLastTouchMouseClick = false;
+            Uint32 lastTouchMouseClickTick = 0;
+            tjs_int lastTouchMouseClickX = 0;
+            tjs_int lastTouchMouseClickY = 0;
             bool mouseKeysEnabled = false;
             bool showKeyboardCursor = false;
             std::optional<input::PointerPixel> keyboardWarp;
@@ -1260,6 +1268,16 @@ namespace krkr::sdl {
                 touchEnabled = enabled;
             }
             bool GetEnableTouch() const override { return touchEnabled; }
+            void SetTouchMouseEnabled(bool enabled) override {
+                if(touchMouseEnabled == enabled)
+                    return;
+                if(touchEnabled && !enabled)
+                    CancelTouchMouse();
+                touchMouseEnabled = enabled;
+            }
+            bool GetTouchMouseEnabled() const override {
+                return touchMouseEnabled;
+            }
             bool HasTouchDevice() const override {
                 int count = 0;
                 auto *devices = SDL_GetTouchDevices(&count);
@@ -1349,6 +1367,8 @@ namespace krkr::sdl {
             void RecordUpdate(Uint64 elapsed) { rates.RecordUpdate(elapsed); }
 
             void TickFps(bool swap) {
+                if(!Live())
+                    return;
                 const bool logRates =
                     EnvSwitchEnabled("KRKR2_FRAME_STATS", false);
                 if((!showFps && !logRates) || !swap ||
@@ -1360,6 +1380,11 @@ namespace krkr::sdl {
                                  rates.fps, rates.ups, rates.updateMs);
                 }
                 if(!showFps)
+                    return;
+                // The overlay is created with the window and released in
+                // ShutdownGpu; do not try to redraw it when creation failed
+                // or after the window has begun tearing down.
+                if(!gpuFps.renderer || !gpuFps.surface)
                     return;
                 // 即使引擎没有新画面，数值变化也要触发一次窗口重绘；这在
                 // !dirty 提前返回之前执行。
@@ -1374,8 +1399,10 @@ namespace krkr::sdl {
             }
 
             void Present(bool swap = true) {
+                if(!Live())
+                    return;
                 TickFps(swap);
-                if(!Live() || !Front() || !visible || minimized || !dirty)
+                if(!Front() || !visible || minimized || !dirty)
                     return;
                 KRKR2_ZONE("engine.present.gpu");
                 if(PresentGpu(swap) && swap)
@@ -2310,6 +2337,7 @@ namespace krkr::sdl {
                     TVPPostInputEvent(new TouchInput(*this, std::nullopt));
             }
             void CancelTouches() {
+                CancelTouchMouse();
                 while(Live() && !contacts.empty()) {
                     const auto contact = contacts.back();
                     contacts.pop_back();
@@ -2330,7 +2358,7 @@ namespace krkr::sdl {
                 const bool validPosition =
                     std::isfinite(event.x) && std::isfinite(event.y);
                 const auto tick =
-                    static_cast<tjs_uint32>(event.timestamp / SDL_NS_PER_MS);
+                    static_cast<Uint32>(event.timestamp / SDL_NS_PER_MS);
                 const SDL_FPoint position{ event.x, event.y };
                 if(event.type == SDL_EVENT_FINGER_DOWN) {
                     if(contact != contacts.end() || !validPosition ||
@@ -2350,7 +2378,13 @@ namespace krkr::sdl {
                                          nextContact, position, position });
                     touchVelocity.start(nextContact);
                     touchVelocity.update(nextContact, tick, event.x, event.y);
+                    SyncTouchPointer(event.x, event.y);
                     native->OnTouchDown(event.x, event.y, 0, 0, nextContact);
+                    if(contacts.size() == 1) {
+                        TouchMouseDown(event.x, event.y, tick, nextContact);
+                    } else if(contacts.size() == 2) {
+                        CancelTouchMouse();
+                    }
                 } else if(contact != contacts.end()) {
                     if(validPosition) {
                         contact->position = position;
@@ -2361,16 +2395,26 @@ namespace krkr::sdl {
                     if(event.type == SDL_EVENT_FINGER_MOTION) {
                         if(!validPosition)
                             return;
+                        SyncTouchPointer(position.x, position.y);
                         native->OnTouchMove(position.x, position.y, 0, 0,
                                             point.id);
                         if(Live() && touchEnabled)
                             UpdateGestures();
+                        if(Live() && touchEnabled && touchMouseActive &&
+                           point.id == touchMouseContactId &&
+                           contacts.size() == 1)
+                            TouchMouseMove(position.x, position.y);
                     } else {
                         contacts.erase(contact);
                         scaling = rotating = false;
-                        native->OnTouchUp(
-                            point.position.x, point.position.y, 0, 0, point.id,
-                            event.type == SDL_EVENT_FINGER_CANCELED);
+                        const bool cancelled =
+                            event.type == SDL_EVENT_FINGER_CANCELED;
+                        SyncTouchPointer(point.position.x, point.position.y);
+                        native->OnTouchUp(point.position.x, point.position.y, 0,
+                                          0, point.id, cancelled);
+                        if(touchMouseActive && point.id == touchMouseContactId)
+                            TouchMouseUp(point.position.x, point.position.y,
+                                         tick, cancelled);
                     }
                 } else {
                     return;
@@ -2457,15 +2501,91 @@ namespace krkr::sdl {
             }
             bool SetPointer(float x, float y) {
                 const input::PointerPosition position = LayerPoint(x, y);
-                const auto pixel = input::pointerPixel(position);
+                return SetPointerLayer(position.x, position.y);
+            }
+            bool SetPointerLayer(float x, float y) {
+                const auto pixel = input::pointerPixel({ x, y });
                 mouseX = pixel.x;
                 mouseY = pixel.y;
-                mouseVelocity.addMovement(TVPGetRoughTickCount32(), position.x,
-                                          position.y);
-                const bool inside = position.x >= 0 && position.y >= 0 &&
-                    position.x < layerWidth && position.y < layerHeight;
+                mouseVelocity.addMovement(TVPGetRoughTickCount32(), x, y);
+                const bool inside =
+                    x >= 0 && y >= 0 && x < layerWidth && y < layerHeight;
                 UpdatePointerInside(inside);
                 return inside;
+            }
+            void SyncTouchPointer(float x, float y) {
+                if(touchMouseEnabled)
+                    return;
+                const auto pixel = input::pointerPixel({ x, y });
+                mouseX = pixel.x;
+                mouseY = pixel.y;
+            }
+            void CancelTouchMouse() {
+                touchMouseActive = false;
+                hasLastTouchMouseClick = false;
+                if(std::exchange(touchMousePressed, false))
+                    UpdateMouseButton(mbLeft, touchMouseClicks, true);
+            }
+            void TouchMouseDown(float x, float y, Uint32 tick,
+                                tjs_int contactId) {
+                if(!touchEnabled || !touchMouseEnabled || touchMouseActive)
+                    return;
+                StopKeyboardCursor();
+                if(!SetPointerLayer(x, y))
+                    return;
+                if(MouseCursorState == mcsTempHidden)
+                    SetMouseCursorState(mcsVisible);
+                const auto windowPoint = WindowPoint(x, y);
+                TrackLeftDrag(float(windowPoint.x), float(windowPoint.y));
+                unsigned clicks = 1;
+                if(hasLastTouchMouseClick && tick >= lastTouchMouseClickTick &&
+                   tick - lastTouchMouseClickTick <= 500 &&
+                   std::abs(mouseX - lastTouchMouseClickX) <= 4 &&
+                   std::abs(mouseY - lastTouchMouseClickY) <= 4)
+                    clicks = 2;
+                touchMouseClicks = clicks;
+                touchMouseActive = true;
+                touchMouseContactId = contactId;
+                touchMousePressed = true;
+                UpdateMouseButton(mbLeft, clicks);
+            }
+            void TouchMouseMove(float x, float y) {
+                if(!touchEnabled || !touchMouseActive || !touchMousePressed)
+                    return;
+                StopKeyboardCursor();
+                const bool inside = SetPointerLayer(x, y);
+                if(MouseCursorState == mcsTempHidden)
+                    SetMouseCursorState(mcsVisible);
+                const auto windowPoint = WindowPoint(x, y);
+                TrackLeftDrag(float(windowPoint.x), float(windowPoint.y));
+                if(inside || PointerHeld())
+                    TVPPostInputEvent(new tTVPOnMouseMoveInputEvent(
+                                          native, mouseX, mouseY, ShiftFlags()),
+                                      TVP_EPT_DISCARDABLE);
+            }
+            void TouchMouseUp(float x, float y, Uint32 tick, bool cancelled) {
+                if(!touchMouseActive)
+                    return;
+                touchMouseActive = false;
+                if(!touchMousePressed)
+                    return;
+                SetPointerLayer(x, y);
+                touchMousePressed = false;
+                const bool willClick =
+                    !cancelled && pointerInside && leftPress.has_value();
+                if(willClick) {
+                    if(touchMouseClicks >= 2) {
+                        hasLastTouchMouseClick = false;
+                    } else {
+                        hasLastTouchMouseClick = true;
+                        lastTouchMouseClickTick = tick;
+                        lastTouchMouseClickX = mouseX;
+                        lastTouchMouseClickY = mouseY;
+                    }
+                } else {
+                    hasLastTouchMouseClick = false;
+                }
+                UpdateMouseButton(mbLeft, touchMouseClicks, cancelled);
             }
             void StopKeyboardCursor() {
                 keyboardWarp.reset();
@@ -2677,6 +2797,8 @@ namespace krkr::sdl {
                 physicalButtons.fill(false);
                 keyboardButtons.fill(false);
                 touchMousePressed = false;
+                touchMouseActive = false;
+                hasLastTouchMouseClick = false;
                 nextMouseKeyStep = 0;
                 ResetMouseVelocity();
                 for(auto key : input::sharedState().releaseAll()) {

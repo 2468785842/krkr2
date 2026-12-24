@@ -11,32 +11,35 @@ import androidx.core.os.LocaleListCompat
 class KrkrApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        val prefs = appPreferences()
-        var language = prefs.getString(KEY_LANGUAGE, "") ?: ""
+        applyLanguage(synchronizeLanguage())
+        applyTheme(AppAppearance.savedTheme(this))
+    }
+
+    private fun synchronizeLanguage(): String {
+        var language = AppAppearance.savedLanguage(this)
         if (Build.VERSION.SDK_INT >= 33) {
             try {
                 val manager = getSystemService(LocaleManager::class.java)
-                if (manager != null) {
-                    val locales: LocaleList = manager.applicationLocales
-                    val systemTag = if (locales.isEmpty) "" else locales[0].toLanguageTag()
-                    if (systemTag != language) {
+                val locales: LocaleList = manager?.applicationLocales ?: return language
+                if (!locales.isEmpty) {
+                    val systemTag = AppAppearance.canonicalLanguage(locales[0].toLanguageTag())
+                    if (systemTag.isNotEmpty() && systemTag != language) {
                         language = systemTag
-                        prefs.edit().putString(KEY_LANGUAGE, language).apply()
+                        appPreferences().edit().putString(KEY_LANGUAGE, language).apply()
                     }
                 }
             } catch (_: RuntimeException) {
             }
         }
-        applyLanguage(language)
-        applyTheme(prefs.getString(KEY_THEME, "") ?: "")
+        return language
     }
 
     fun appPreferences(): SharedPreferences = getSharedPreferences(PREFS, MODE_PRIVATE)
 
     companion object {
-        internal const val PREFS = "app_preferences"
-        internal const val KEY_LANGUAGE = "app_language"
-        internal const val KEY_THEME = "app_theme"
+        internal const val PREFS = AppAppearance.PREFS
+        internal const val KEY_LANGUAGE = AppAppearance.KEY_LANGUAGE
+        internal const val KEY_THEME = AppAppearance.KEY_THEME
 
         internal fun applyTheme(theme: String?) {
             var mode = AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM

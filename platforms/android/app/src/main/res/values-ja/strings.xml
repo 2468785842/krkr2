@@ -10,6 +10,7 @@
     <string name="storage_access_grant">設定を開く</string>
     <string name="storage_access_required">フォルダをスキャンするには「すべてのファイルへのアクセス」が必要です。</string>
     <string name="no_games">フォルダを選択すると、サブフォルダも含めてゲームを検索します。</string>
+    <string name="ok">確認</string>
     <string name="save">保存</string>
     <string name="back">戻る</string>
     <string name="saved">設定を保存しました</string>

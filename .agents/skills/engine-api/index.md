@@ -35,5 +35,5 @@
 | VideoOverlay | 70 | [classes/VideoOverlay.md](classes/VideoOverlay.md) |
 | WaveFlags | 4 | [classes/WaveFlags.md](classes/WaveFlags.md) |
 | WaveSoundBuffer | 33 | [classes/WaveSoundBuffer.md](classes/WaveSoundBuffer.md) |
-| Window | 89 | [classes/Window.md](classes/Window.md) |
+| Window | 90 | [classes/Window.md](classes/Window.md) |
 

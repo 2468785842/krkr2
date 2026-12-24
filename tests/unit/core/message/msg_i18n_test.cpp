@@ -20,10 +20,21 @@ TEST_CASE("i18n accepts common language code spellings") {
 }
 
 TEST_CASE("i18n falls back to English and then the key") {
-    krkr::i18n::SetLanguage("ja_jp");
+    krkr::i18n::SetLanguage("fr_fr");
     REQUIRE(krkr::i18n::Language() == "en_us");
     REQUIRE(krkr::i18n::Get("err.storage.read_failed") == "Read failed");
     REQUIRE(krkr::i18n::Get("missing.key.value") == "missing.key.value");
+}
+
+TEST_CASE("i18n resolves Japanese and Korean tables") {
+    krkr::i18n::SetLanguage("ja_jp");
+    REQUIRE(krkr::i18n::Language() == "ja_jp");
+    REQUIRE(krkr::i18n::Format("err.storage.open_failed", "data.xp3") ==
+            "ストレージ \"data.xp3\" を開けません");
+    krkr::i18n::SetLanguage("ko_kr");
+    REQUIRE(krkr::i18n::Language() == "ko_kr");
+    REQUIRE(krkr::i18n::Format("err.storage.open_failed", "data.xp3") ==
+            "저장소 \"data.xp3\"을(를) 열 수 없습니다");
 }
 
 TEST_CASE("i18n format errors fall back without crashing") {
@@ -81,9 +92,9 @@ TEST_CASE("key-based TJS formatter accepts std::string arguments") {
         "无法打开存储 \"data.xp3\"");
 }
 
-TEST_CASE("embedded UI messages cover dialog labels in both languages") {
+TEST_CASE("embedded UI messages cover dialog labels in all languages") {
     krkr::i18n::SetLanguage("zh_cn");
-    REQUIRE(krkr::i18n::Get("ui.dialog.ok") == "OK");
+    REQUIRE(krkr::i18n::Get("ui.dialog.ok") == "确定");
     REQUIRE(krkr::i18n::Get("ui.dialog.cancel") == "取消");
     REQUIRE(krkr::i18n::Get("ui.dialog.retry") == "重试");
     REQUIRE(krkr::i18n::Get("ui.dialog.yes") == "是");
@@ -101,4 +112,14 @@ TEST_CASE("embedded UI messages cover dialog labels in both languages") {
     REQUIRE(krkr::i18n::Get("ui.error.out_of_memory") ==
             "Insufficent Memory\nIf this error occured frequently, you can try "
             "limit memory usage in preference.");
+    krkr::i18n::SetLanguage("ja_jp");
+    REQUIRE(krkr::i18n::Get("ui.dialog.ok") == "確認");
+    REQUIRE(krkr::i18n::Get("ui.dialog.cancel") == "キャンセル");
+    REQUIRE(krkr::i18n::Get("ui.dialog.browse_patch_lib") ==
+            "パッチライブラリを参照");
+    krkr::i18n::SetLanguage("ko_kr");
+    REQUIRE(krkr::i18n::Get("ui.dialog.ok") == "확인");
+    REQUIRE(krkr::i18n::Get("ui.dialog.cancel") == "취소");
+    REQUIRE(krkr::i18n::Get("ui.dialog.browse_patch_lib") ==
+            "패치 라이브러리 찾아보기");
 }

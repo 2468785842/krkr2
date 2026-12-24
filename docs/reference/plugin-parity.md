@@ -421,7 +421,7 @@ SDL3 跨平台移植，`plugins/` 下的代码已去掉大量 Win32/DirectX 依�
 | gfxEffect / gfxFire | 火焰等特效；krkrsdl3 是 12 行桩（只定义空 `gfxFire` 类） | `plugins/gfxEffect.cpp` | — | 低 |
 | ExtKAGParser | 另一套 KAG 解析器（138KB），会替换全局 `KAGParser` | `plugins/ExtKAGParser/` | — | 低（仅当游戏显式链接） |
 | KAGParserExb | 同上，KAGParserEx 的变体（105KB） | `plugins/KAGParserExb/` | — | 低 |
-| PackinOne | 把多个插件打包进一个 DLL 的发行工具 | `plugins/PackinOne.cpp` | — | 不需要 |
+| PackinOne | 把多个插件打包进一个 DLL 的发行工具；另含 `Scripts.saveDataPack/loadDataPack/makeDataPackDigest/makeDataPackThumb`、`Storages.saveOctet/loadOctet` | `plugins/PackinOne.cpp`（仅作行为参考） | 无（用本仓库 `tTJSBinarySerializer`、`TVPSaveImage` 重写） | **已实现存档/缩略图/Octet 接口（2026-12-25）**；SliceLayer 未实现 |
 | autotest | 测试宿主脚本接口（`AutoTest.capture/pump/click/tapKey…`） | `plugins/autotest.cpp` | — | 不需要（本仓库有 `tests/` 与 game-smoke） |
 | DrawDeviceD2D / DrawDeviceD3D | Direct2D / D3D 绘制设备 + D3DEmotePlayer | `plugins/DrawDeviceD2D/`、`DrawDeviceD3D/` | Windows 专属 | 不需要 |
 | wuvorbis / wuopus / wuffmpeg | Vorbis / Opus / FFmpeg 音频解码插件 | `plugins/wu*.cpp` | — | 不需要（引擎已内建同级实现） |

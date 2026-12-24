@@ -1,0 +1,16 @@
+{
+  "id": "tenma-reboot",
+  "title": "天使☆騒々 RE-BOOT!",
+  "engine": "KiriKiri Z + PackinOne",
+  "resolution": [1920, 1080],
+  "game_dir": "tenma-reboot",
+  "archives": [
+    {
+      "path": "data.xp3",
+      "size": 3741579471,
+      "sha256": "76b7df4e562728eb37c08a366fbfe1232dca8cfaa87ce5a3b4dc71598ba957ec"
+    }
+  ],
+  "verified_on": "2026-12-25",
+  "note": "本地私有目录放本体；只复制 data.xp3。PackinOne 的 saveDataPack/loadDataPack/Storages.saveOctet 是存档路径，缺失时退出保存系统变量抛 Member saveDataPack does not exist。"
+}

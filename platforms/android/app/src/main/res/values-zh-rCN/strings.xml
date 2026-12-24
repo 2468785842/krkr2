@@ -9,6 +9,7 @@
     <string name="storage_access_grant">去授权</string>
     <string name="storage_access_required">扫描文件夹需要「所有文件访问权限」。</string>
     <string name="no_games">选择一个文件夹，自动查找其中及子目录里的游戏。</string>
+    <string name="ok">确定</string>
     <string name="save">保存</string>
     <string name="back">返回</string>
     <string name="saved">设置已保存</string>

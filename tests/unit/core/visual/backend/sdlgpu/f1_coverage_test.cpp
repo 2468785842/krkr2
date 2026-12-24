@@ -459,3 +459,59 @@ TEST_CASE("Gray (R8) targets take over FillMask and ConstColorAlphaBlend*") {
         }
     }
 }
+
+TEST_CASE("Gray (R8) 1:1 Copy takes over on the GPU") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    constexpr int kW = 4;
+    constexpr int kH = 3;
+    constexpr int kDstW = 8;
+    constexpr int kDstH = 5;
+    std::vector<uint8_t> srcPx(static_cast<size_t>(kW) * kH);
+    for(int y = 0; y < kH; ++y)
+        for(int x = 0; x < kW; ++x)
+            srcPx[static_cast<size_t>(y) * kW + x] =
+                static_cast<uint8_t>((x * 37 + y * 71 + 3) & 0xff);
+    std::vector<uint8_t> dstPx(static_cast<size_t>(kDstW) * kDstH, 0x11);
+
+    iTVPTexture2D *src = f.Hardware->CreateTexture2D(nullptr, 0, kW, kH,
+                                                     TVPTextureFormat::Gray, 0);
+    iTVPTexture2D *dst = f.Hardware->CreateTexture2D(nullptr, 0, kDstW, kDstH,
+                                                     TVPTextureFormat::Gray, 0);
+    REQUIRE(src != nullptr);
+    REQUIRE(dst != nullptr);
+    REQUIRE(src->GetFormat() == TVPTextureFormat::Gray);
+    REQUIRE(dst->GetFormat() == TVPTextureFormat::Gray);
+    src->Update(srcPx.data(), TVPTextureFormat::Gray, kW,
+                tTVPRect(0, 0, kW, kH));
+    dst->Update(dstPx.data(), TVPTextureFormat::Gray, kDstW,
+                tTVPRect(0, 0, kDstW, kDstH));
+
+    iTVPRenderMethod *copy = f.Hardware->GetRenderMethod("Copy", nullptr);
+    REQUIRE(copy != nullptr);
+    const tTVPRect dstRect(2, 1, 2 + kW, 1 + kH);
+    tRenderTexRectArray::Element elem(src, tTVPRect(0, 0, kW, kH));
+    const long long before = FallbackCount("notHybrid");
+    f.Hardware->OperateRect(copy, dst, dst, dstRect,
+                            tRenderTexRectArray(&elem, 1));
+    CHECK(TakenOverOnGpu("Copy"));
+    CHECK(FallbackCount("notHybrid") == before);
+
+    for(int y = 0; y < kDstH; ++y) {
+        const auto *row = static_cast<const uint8_t *>(
+            dst->GetScanLineForRead(static_cast<tjs_uint>(y)));
+        REQUIRE(row != nullptr);
+        std::vector<uint8_t> want(static_cast<size_t>(kDstW), 0x11);
+        if(y >= 1 && y < 1 + kH) {
+            for(int x = 0; x < kW; ++x)
+                want[static_cast<size_t>(x + 2)] =
+                    srcPx[static_cast<size_t>(y - 1) * kW + x];
+        }
+        CHECK(std::vector<uint8_t>(row, row + kDstW) == want);
+    }
+    dst->Release();
+    src->Release();
+}

@@ -420,6 +420,8 @@ public:
 
     void SetEnableTouch(bool b);
     [[nodiscard]] bool GetEnableTouch() const;
+    void SetTouchMouseEnabled(bool b);
+    [[nodiscard]] bool GetTouchMouseEnabled() const;
 
     int GetDisplayOrientation();
     int GetDisplayRotate();

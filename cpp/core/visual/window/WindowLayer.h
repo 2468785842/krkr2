@@ -27,6 +27,7 @@ protected:
     tjs_int ZoomDenom = 1; // Zooming factor denominator (setting)
     tjs_int ZoomNumer = 1; // Zooming factor numerator (setting)
     double TouchScaleThreshold = 5, TouchRotateThreshold = 5;
+    bool TouchMouseEnabled = true;
 
 public:
     virtual ~iWindowLayer() = default;
@@ -128,6 +129,10 @@ public:
     int GetDisplayOrientation() { return orientLandscape; }
     virtual void SetEnableTouch(bool b) {}
     [[nodiscard]] virtual bool GetEnableTouch() const { return false; }
+    virtual void SetTouchMouseEnabled(bool b) { TouchMouseEnabled = b; }
+    [[nodiscard]] virtual bool GetTouchMouseEnabled() const {
+        return TouchMouseEnabled;
+    }
     [[nodiscard]] virtual bool HasTouchDevice() const { return false; }
     void SetHintDelay(tjs_int delay) { HintDelay = delay; }
     [[nodiscard]] tjs_int GetHintDelay() const { return HintDelay; }

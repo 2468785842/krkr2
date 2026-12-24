@@ -6,7 +6,7 @@
 |------|------|
 | `catalog.json` | 稳定的 `symbol` + dotted `key` 清单，不含文本 |
 | `locales/en_us.json` | 英文原文，和其他语言文件格式完全一致 |
-| `locales/<lang>.json` | 各语言翻译，key 与 `catalog.json` 一致 |
+| `locales/<lang>.json` | 各语言翻译（当前 `zh_cn`、`ja_jp`、`ko_kr`），key 与 `catalog.json` 一致 |
 | `create_messages.py` | 生成 `TVPMessages.decl.h` 和 `TVPMessages.i18n.inc` |
 
 ## 生成产物

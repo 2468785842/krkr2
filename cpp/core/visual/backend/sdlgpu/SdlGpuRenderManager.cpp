@@ -3703,13 +3703,76 @@ namespace krkr::sdl::gpu {
                 tTVPRect rdst = rctar;
                 auto *dst = AsHybrid(tar);
                 auto *src = AsHybrid(textures[0].first);
-                // 这条路径按 4 字节/像素处理；Gray 等其它格式必须由各自的
-                // 专门路径（如 TryGpuColorMap）接管，绝不能落到这里。
-                if(!dst || !src || src->GetFormat() != TVPTextureFormat::RGBA ||
-                   dst->GetFormat() != TVPTextureFormat::RGBA) {
+                const bool grayCopy = dst && src &&
+                    dst->GetFormat() == TVPTextureFormat::Gray &&
+                    src->GetFormat() == TVPTextureFormat::Gray && exactCopy &&
+                    !dstBlend && !rgbCopy && !blendColorParams;
+                // 主路径按 4 字节/像素处理。Gray(R8) 覆盖率纹理只接管
+                // 同格式、1:1 的 Copy（拷贝掩码/覆盖率层），其余 Gray 合成
+                // 仍由专门的 ColorMap/Fill 路径处理。
+                if(!dst || !src ||
+                   (!grayCopy &&
+                    (src->GetFormat() != TVPTextureFormat::RGBA ||
+                     dst->GetFormat() != TVPTextureFormat::RGBA))) {
                     if(IsSupportedName(name))
                         NoteFallback(FallbackKind::NotHybrid, name);
                     return false;
+                }
+                if(grayCopy) {
+                    if(rcsrc.left >= rcsrc.right || rcsrc.top >= rcsrc.bottom) {
+                        NoteFallback(FallbackKind::Geometry, name);
+                        return false;
+                    }
+                    const bool flipX = rcsrc.right < rcsrc.left;
+                    const bool flipY = rcsrc.bottom < rcsrc.top;
+                    const int sx = std::min(rcsrc.left, rcsrc.right);
+                    const int sy = std::min(rcsrc.top, rcsrc.bottom);
+                    const int sw = std::abs(rcsrc.right - rcsrc.left);
+                    const int sh = std::abs(rcsrc.bottom - rcsrc.top);
+                    const int dw = rdst.right - rdst.left;
+                    const int dh = rdst.bottom - rdst.top;
+                    if(flipX || flipY) {
+                        NoteFallback(FallbackKind::Flip, name);
+                        return false;
+                    }
+                    if(sw != dw || sh != dh) {
+                        NoteFallback(FallbackKind::Scale, name);
+                        return false;
+                    }
+                    if(dst == src) {
+                        if(rdst.left == sx && rdst.top == sy)
+                            return true;
+                        NoteFallback(FallbackKind::NotHybrid, name);
+                        return false;
+                    }
+                    if(!dst->EnsureGpu() || !src->EnsureGpu()) {
+                        ReportDeviceFallback(name, gpu->LastError());
+                        return false;
+                    }
+                    if(Query().active) {
+                        Query().taken = true;
+                        return true;
+                    }
+                    KRKR2_ZONE("render.gpu.copyrect");
+                    if(!gpu->CopyRect(*dst->Gpu(), *src->Gpu(), sx, sy, sw, sh,
+                                      rdst.left, rdst.top, dw, dh, true, false,
+                                      false, krkr::sdl::gpu::BlendMode::None)) {
+                        ReportDeviceFallback(name, gpu->LastError());
+                        return false;
+                    }
+                    MarkGpuDrawRect(dst,
+                                    tTVPRect(rdst.left, rdst.top,
+                                             rdst.left + dw, rdst.top + dh));
+                    NoteTakeover(name);
+                    static bool announcedGrayCopy = false;
+                    if(!announcedGrayCopy) {
+                        announcedGrayCopy = true;
+                        std::fprintf(
+                            stderr,
+                            "[gpu] 接管 %s（Gray 覆盖率复制 %dx%d@(%d,%d)）\n",
+                            name.c_str(), sw, sh, rdst.left, rdst.top);
+                    }
+                    return true;
                 }
                 // 自拷贝、源目标位置一致**且尺寸相等**：软件侧只是原地 memcpy，
                 // 等价于无操作。直接跳过，避免把屏幕图层判脏而触发整幅重传。

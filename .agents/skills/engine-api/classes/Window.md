@@ -4,7 +4,7 @@
 - 源码：cpp/core/visual/window/WindowImpl.cpp, cpp/core/visual/window/WindowIntf.cpp
 - 状态一栏默认“未验证”，只有 overrides 明确给出时才改变。
 
-共 89 个成员：方法 48，属性 40，构造函数 1。
+共 90 个成员：方法 48，属性 41，构造函数 1。
 
 ## Window.Window（构造函数）
 
@@ -50,7 +50,7 @@
 ## Window.findFullScreenCandidates
 
 - 类型：方法
-- 源码：`cpp/core/visual/window/WindowImpl.cpp:2156`（BEGIN 在 :2137）
+- 源码：`cpp/core/visual/window/WindowImpl.cpp:2168`（BEGIN 在 :2149）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -58,7 +58,7 @@
 ## Window.getMouseVelocity
 
 - 类型：方法
-- 源码：`cpp/core/visual/window/WindowImpl.cpp:2286`（BEGIN 在 :2263）
+- 源码：`cpp/core/visual/window/WindowImpl.cpp:2298`（BEGIN 在 :2275）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -66,7 +66,7 @@
 ## Window.getTouchPoint
 
 - 类型：方法
-- 源码：`cpp/core/visual/window/WindowImpl.cpp:2235`（BEGIN 在 :2173）
+- 源码：`cpp/core/visual/window/WindowImpl.cpp:2247`（BEGIN 在 :2185）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -74,7 +74,7 @@
 ## Window.getTouchVelocity
 
 - 类型：方法
-- 源码：`cpp/core/visual/window/WindowImpl.cpp:2261`（BEGIN 在 :2237）
+- 源码：`cpp/core/visual/window/WindowImpl.cpp:2273`（BEGIN 在 :2249）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -290,7 +290,7 @@
 ## Window.registerMessageReceiver
 
 - 类型：方法
-- 源码：`cpp/core/visual/window/WindowImpl.cpp:2171`（BEGIN 在 :2158）
+- 源码：`cpp/core/visual/window/WindowImpl.cpp:2183`（BEGIN 在 :2170）
 - 状态：未验证
 - 签名（手册）：`registerMessageReceiver(mode, func, userdata)`
 - 与原版差异：无记录
@@ -314,7 +314,7 @@
 ## Window.resetMouseVelocity
 
 - 类型：方法
-- 源码：`cpp/core/visual/window/WindowImpl.cpp:2294`（BEGIN 在 :2288）
+- 源码：`cpp/core/visual/window/WindowImpl.cpp:2306`（BEGIN 在 :2300）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -420,7 +420,7 @@
 ## Window.displayOrientation
 
 - 类型：属性
-- 源码：`cpp/core/visual/window/WindowImpl.cpp:2420`（BEGIN 在 :2410）
+- 源码：`cpp/core/visual/window/WindowImpl.cpp:2450`（BEGIN 在 :2440）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -428,7 +428,7 @@
 ## Window.displayRotate
 
 - 类型：属性
-- 源码：`cpp/core/visual/window/WindowImpl.cpp:2432`（BEGIN 在 :2422）
+- 源码：`cpp/core/visual/window/WindowImpl.cpp:2462`（BEGIN 在 :2452）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -436,7 +436,7 @@
 ## Window.drawDevice
 
 - 类型：属性
-- 源码：`cpp/core/visual/window/WindowImpl.cpp:2324`（BEGIN 在 :2316）
+- 源码：`cpp/core/visual/window/WindowImpl.cpp:2336`（BEGIN 在 :2328）
 - 状态：未验证
 - 属性（手册）：Windowクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -444,7 +444,7 @@
 ## Window.enableTouch
 
 - 类型：属性
-- 源码：`cpp/core/visual/window/WindowImpl.cpp:2408`（BEGIN 在 :2400）
+- 源码：`cpp/core/visual/window/WindowImpl.cpp:2420`（BEGIN 在 :2412）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -484,7 +484,7 @@
 ## Window.hintDelay
 
 - 类型：属性
-- 源码：`cpp/core/visual/window/WindowImpl.cpp:2390`（BEGIN 在 :2382）
+- 源码：`cpp/core/visual/window/WindowImpl.cpp:2402`（BEGIN 在 :2394）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -492,7 +492,7 @@
 ## Window.HWND
 
 - 类型：属性
-- 源码：`cpp/core/visual/window/WindowImpl.cpp:2306`（BEGIN 在 :2297）
+- 源码：`cpp/core/visual/window/WindowImpl.cpp:2318`（BEGIN 在 :2309）
 - 状态：未验证
 - 属性（手册）：Windowクラスのプロパティ (読み出し専用)
 - 与原版差异：无记录
@@ -645,10 +645,18 @@
 - 属性（手册）：Windowクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
 
+## Window.touchMouseEnabled
+
+- 类型：属性
+- 源码：`cpp/core/visual/window/WindowImpl.cpp:2438`（BEGIN 在 :2430）
+- 状态：已验证
+- 手册：未记载（krkr2 的实现见上方源码位置）
+- 与原版差异：见下方 overrides
+
 ## Window.touchPointCount
 
 - 类型：属性
-- 源码：`cpp/core/visual/window/WindowImpl.cpp:2372`（BEGIN 在 :2362）
+- 源码：`cpp/core/visual/window/WindowImpl.cpp:2384`（BEGIN 在 :2374）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -656,7 +664,7 @@
 ## Window.touchRotateThreshold
 
 - 类型：属性
-- 源码：`cpp/core/visual/window/WindowImpl.cpp:2360`（BEGIN 在 :2352）
+- 源码：`cpp/core/visual/window/WindowImpl.cpp:2372`（BEGIN 在 :2364）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -664,7 +672,7 @@
 ## Window.touchScaleThreshold
 
 - 类型：属性
-- 源码：`cpp/core/visual/window/WindowImpl.cpp:2342`（BEGIN 在 :2334）
+- 源码：`cpp/core/visual/window/WindowImpl.cpp:2354`（BEGIN 在 :2346）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -724,4 +732,28 @@
 - 状态：未验证
 - 属性（手册）：Windowクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
+
+---
+
+## 人工补充（来自 overrides/Window.md，原样附加）
+
+# Window 的人工补充
+
+本文件由人维护。`tools/gen-api-docs.py` 重新生成 `classes/Window.md` 时会把本文件原样附在该文件末尾，
+并按 `## <成员名>` 小节把「状态」写进对应成员。修改本文件后重跑脚本即可。
+
+格式：每个小节以 `## <成员名>` 开头，正文里写一行 `状态：已实现|部分实现|未实现|已验证`，
+以及需要说明的差异。没有对应小节的成员保持「未验证」。
+
+## touchMouseEnabled
+
+状态：已验证
+- 说明：默认 `true`。`Window.enableTouch=true` 时，单指按下、移动、抬起映射为鼠标左键按下、移动、
+  抬起与单击；500 ms 内且 4 px 内的第二次抬起产生双击。双指、取消、关闭触摸、隐藏或失焦取消当前
+  按压且不产生点击；设为 `false` 时只投递触点事件，并同步主指针坐标供脚本自行命中。
+- 实测：2026-12-24，Windows Debug 构建，无头插件探针与 SDL 触摸契约驱动。`kztouch.dll` 的
+  `KzTouchWindow` 与本属性同名同默认值。
+- 源码：`cpp/core/visual/window/WindowImpl.cpp`、`cpp/core/visual/window/WindowLayer.h`、
+  `cpp/core/host/sdl3/SdlHost.cpp`。
+- 与原版差异：原版由 `kztouch.dll` 通过 Win32 触摸消息实现；krkr2 由 SDL3 宿主事件实现。
 

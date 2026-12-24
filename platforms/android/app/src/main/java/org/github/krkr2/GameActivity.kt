@@ -1,5 +1,6 @@
 package org.github.krkr2
 
+import android.content.Context
 import android.os.Bundle
 import android.os.Looper
 import android.os.Process
@@ -71,6 +72,10 @@ import java.util.concurrent.CountDownLatch
 import kotlin.time.Duration.Companion.milliseconds
 
 class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppAppearance.localizedContext(newBase))
+    }
+
     private val lifecycleRegistry = LifecycleRegistry(this)
     private val viewModelStoreOwner = ViewModelStore()
     private val savedStateController = SavedStateRegistryController.create(this)
@@ -121,8 +126,9 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         } else {
             null
         }
+        val darkTheme = AppAppearance.isDarkTheme(this)
         view.setContent {
-            KrkrTheme {
+            KrkrTheme(darkTheme = darkTheme) {
                 GameLoadingOverlay(title, logFile)
             }
         }
@@ -222,7 +228,6 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         }
         val session = DialogSession()
         runOnUiThread {
-            hideLoadingOverlay()
             if (!resumed || isFinishing || activeDialog != null) {
                 complete(session, -1, "")
                 return@runOnUiThread
@@ -296,7 +301,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
             return
         }
         val buttons = if (suppliedButtons.isEmpty()) {
-            arrayOf(getString(android.R.string.ok))
+            arrayOf(getString(R.string.ok))
         } else {
             suppliedButtons
         }

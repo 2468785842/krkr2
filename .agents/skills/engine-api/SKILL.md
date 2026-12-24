@@ -23,7 +23,7 @@ description: 在 TJS/KAG 脚本里调用引擎内置类（Layer、Window、Syste
 - [index.md](index.md)：类名到文件的索引，列出每个类的成员数。
 - [status.md](status.md)：想先知道某个类或整个引擎的验证程度时读。
 - [classes/<类名>.md](classes/)：查某个类的成员、签名和源码位置时读。例如 [classes/Layer.md](classes/Layer.md)、[classes/System.md](classes/System.md)。
-- `overrides/<类名>.md`：人工补充。目前只有 `Layer.md` 一个，可作为写新 overrides 的格式参考。
+- `overrides/<类名>.md`：人工补充。目前有 `Layer.md` 和 `Window.md`，可作为写新 overrides 的格式参考。
 
 ## 查一个成员的顺序
 
@@ -60,4 +60,4 @@ python tools/gen-api-docs.py            # 生成 classes/、index.md、status.md
 python tools/gen-api-docs.py --check    # 只比较；有差异时退出码为 1
 ```
 
-扫描范围与合并规则写在脚本开头的注释里。目前扫描到 33 个类、793 个成员。
+扫描范围与合并规则写在脚本开头的注释里。目前扫描到 33 个类、794 个成员。

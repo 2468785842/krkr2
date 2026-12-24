@@ -125,6 +125,15 @@ SDL3 宿主使用正式的 `krkr2 --game PATH` 启动，沿用生产 `Window`、
   返回是否有已接收的手柄按键按住。窗口失焦后释放脚本状态，恢复焦点时需重新操作手柄。
 - `Window.enableTouch=true` 开启触点事件、触点查询、速度和双指缩放及旋转。窗口通过同一逻辑画布
   坐标接收触点，黑边忽略新按下。SDL 未提供接触面积，回调的面积参数为 0。关闭触摸、隐藏或失焦时结束已登记的触点。
+- `Window.touchMouseEnabled`（默认 `true`）控制单指触点到鼠标左键的桥接：按下、移动、抬起依次
+  投递左键按下、移动、抬起以及单击；500 ms 内且 4 px 内的第二次抬起投递双击。双指、取消、
+  关闭触摸、隐藏或失焦只取消当前按压，不产生点击。SDL 自身合成的 `SDL_TOUCH_MOUSEID` 鼠标事件
+  始终被过滤，不会重复触发。设为 `false` 时只投递触点事件，不合成鼠标按键，但仍把主指针坐标
+  同步到触点位置，供脚本通过 `cursorX`/`cursorY` 或主指针自行命中。
+- 内建 `kztouch.dll` 提供 `System.checkTouchMouseLeftClick`；内建 `k2compat.dll` 提供
+  `System.ModelessOwnerWindow` 和 `Window.TouchMouse`。`Window` 的触摸属性与事件由核心
+  `Window` 实现，兼容模块只补齐上述脚本可见成员。反编译依据与验证范围见
+  [触摸鼠标桥接记录](../../.agents/notes/implemented/game-compat/2026-12-24-touch-mouse-bridge.md)。
 
 基础回归通过 XIM Compose 提交中文和补充平面字符。桌面回归使用 Openbox 和嵌套 Weston
 检查全屏、退出全屏、最小化、恢复和焦点切换，并在 Weston 的 2× 输出验证画布像素与鼠标坐标。

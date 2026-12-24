@@ -1984,6 +1984,18 @@ bool tTJSNI_Window::GetEnableTouch() const {
     return _form->GetEnableTouch();
 }
 //---------------------------------------------------------------------------
+void tTJSNI_Window::SetTouchMouseEnabled(bool b) {
+    if(!_form)
+        return;
+    _form->SetTouchMouseEnabled(b);
+}
+//---------------------------------------------------------------------------
+bool tTJSNI_Window::GetTouchMouseEnabled() const {
+    if(!_form)
+        return true;
+    return _form->GetTouchMouseEnabled();
+}
+//---------------------------------------------------------------------------
 int tTJSNI_Window::GetDisplayOrientation() {
     if(!_form)
         return orientUnknown;
@@ -2406,6 +2418,24 @@ TJS_BEGIN_NATIVE_PROP_SETTER {
 TJS_END_NATIVE_PROP_SETTER
 }
 TJS_END_NATIVE_PROP_DECL_OUTER(cls, enableTouch)
+//---------------------------------------------------------------------------
+TJS_BEGIN_NATIVE_PROP_DECL(touchMouseEnabled){ TJS_BEGIN_NATIVE_PROP_GETTER{
+    TJS_GET_NATIVE_INSTANCE(/*var. name*/ _this,
+                            /*var. type*/ tTJSNI_Window);
+*result = _this->GetTouchMouseEnabled() ? 1 : 0;
+return TJS_S_OK;
+}
+TJS_END_NATIVE_PROP_GETTER
+
+TJS_BEGIN_NATIVE_PROP_SETTER {
+    TJS_GET_NATIVE_INSTANCE(/*var. name*/ _this,
+                            /*var. type*/ tTJSNI_Window);
+    _this->SetTouchMouseEnabled(((tjs_int)*param) ? true : false);
+    return TJS_S_OK;
+}
+TJS_END_NATIVE_PROP_SETTER
+}
+TJS_END_NATIVE_PROP_DECL_OUTER(cls, touchMouseEnabled)
 //---------------------------------------------------------------------------
 TJS_BEGIN_NATIVE_PROP_DECL(displayOrientation){ TJS_BEGIN_NATIVE_PROP_GETTER{
     TJS_GET_NATIVE_INSTANCE(/*var. name*/ _this,

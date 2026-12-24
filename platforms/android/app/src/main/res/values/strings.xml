@@ -10,6 +10,7 @@
     <string name="storage_access_grant">Open settings</string>
     <string name="storage_access_required">All files access is required to scan folders.</string>
     <string name="no_games">Choose a folder to find games here and in its subfolders.</string>
+    <string name="ok">OK</string>
     <string name="save">Save</string>
     <string name="back">Back</string>
     <string name="saved">Settings saved</string>

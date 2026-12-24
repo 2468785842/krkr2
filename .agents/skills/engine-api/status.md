@@ -16,11 +16,11 @@
 | 已实现 | 0 |
 | 部分实现 | 1 |
 | 未实现 | 0 |
-| 已验证 | 0 |
+| 已验证 | 1 |
 | 未验证 | 792 |
-| 手册未记载 | 300 |
+| 手册未记载 | 301 |
 
-共 33 个类、793 个成员。
+共 33 个类、794 个成员。
 
 ## 按类
 
@@ -58,7 +58,7 @@
 | [VideoOverlay](classes/VideoOverlay.md) | 70 | 0 | 0 | 0 | 0 | 70 | 4 |
 | [WaveFlags](classes/WaveFlags.md) | 4 | 0 | 0 | 0 | 0 | 4 | 4 |
 | [WaveSoundBuffer](classes/WaveSoundBuffer.md) | 33 | 0 | 0 | 0 | 0 | 33 | 4 |
-| [Window](classes/Window.md) | 89 | 0 | 0 | 0 | 0 | 89 | 21 |
+| [Window](classes/Window.md) | 90 | 0 | 0 | 0 | 1 | 89 | 22 |
 
 ## 怎么改变一个成员的状态
 

@@ -22,7 +22,7 @@ key/symbol 清单在 `cpp/core/message/script/catalog.json`，英文原文在
 `cpp/core/message/script/locales/en_us.json`，其他语言放在同一目录；构建期由
 `create_messages.py` 生成 `TVPMessages.decl.h` 与 `TVPMessages.i18n.inc`，并检查缺失键与参数个数。
 
-`log.*` 保持英文。玩家可见的 `err.*` 与 `ui.*` 提供中文翻译，缺失时回退英文，再回退 key。
+`log.*` 保持英文。玩家可见的 `err.*` 与 `ui.*` 提供英语、简体中文、日语和韩语翻译，缺失时回退英文，再回退 key。
 `--user-language`（别名 `--language`）或系统语言选择当前表；对话框按钮、补丁失败提示和内存不足
 提示使用 `ui.dialog.*` / `ui.error.out_of_memory`，与引擎异常消息共用同一份内嵌表。
 

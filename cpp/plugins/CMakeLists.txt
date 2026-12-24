@@ -32,6 +32,8 @@ target_sources(${PROJECT_NAME} PRIVATE
     xp3filter.cpp
     util_generic.cpp
     lzfs.cpp
+    kztouch.cpp
+    k2compat.cpp
 )
 
 target_include_directories(${PROJECT_NAME} PUBLIC
