@@ -56,9 +56,8 @@ private fun probeKey(target: File): ProbeKey {
     return ProbeKey(target.path, details)
 }
 
-// Keyed by the file stats Probe actually reads, so the hasGameEntry() call made
-// during publication can be reused by inspectGame() after the staged copy is
-// atomically moved into files/games/.
+// Keyed by the filesystem stats the probe reads so repeated refreshes reuse the
+// result while the source files are unchanged.
 private fun readProbe(target: File): JSONObject? {
     val key = probeKey(target)
     synchronized(probeCache) { probeCache[key] }?.let { cached ->
@@ -80,36 +79,6 @@ private fun readProbe(target: File): JSONObject? {
     return json
 }
 
-internal fun rebaseProbeCache(from: File, to: File) {
-    val fromPath = from.path
-    val prefix = fromPath + File.separator
-    val moved = mutableListOf<Pair<ProbeKey, String>>()
-    synchronized(probeCache) {
-        val iterator = probeCache.entries.iterator()
-        while (iterator.hasNext()) {
-            val entry = iterator.next()
-            val path = entry.key.path
-            if (path == fromPath || path.startsWith(prefix)) {
-                moved.add(probeKey(File(to.path + path.substring(fromPath.length))) to entry.value)
-                iterator.remove()
-            }
-        }
-        for ((key, value) in moved) probeCache[key] = value
-    }
-}
-
-internal fun dropProbeCache(prefix: File) {
-    val path = prefix.path
-    val directory = path + File.separator
-    synchronized(probeCache) {
-        val iterator = probeCache.entries.iterator()
-        while (iterator.hasNext()) {
-            val key = iterator.next().key.path
-            if (key == path || key.startsWith(directory)) iterator.remove()
-        }
-    }
-}
-
 private fun probeImages(path: String, ids: List<Int>): Map<Int, ByteArray> {
     if (ids.isEmpty()) return emptyMap()
     val result = runCatching {
@@ -123,14 +92,12 @@ private fun probeImages(path: String, ids: List<Int>): Map<Int, ByteArray> {
     return images
 }
 
-internal fun hasGameEntry(root: File) = detectGame(root, read = ::readProbe) != null
-
 private val skipped = setOf("cache", "savedata", "save", "launcher-data", ".git")
 
 internal fun skipFolder(name: String) =
-    name.lowercase() in skipped || name.startsWith(".import-")
+    name.lowercase() in skipped
 
-internal fun scanGames(root: File, active: Set<String>? = null): List<File> {
+internal fun scanGames(root: File): List<File> {
     val games = mutableListOf<File>()
     val pending = ArrayDeque<File>()
     pending.add(root)
@@ -142,8 +109,6 @@ internal fun scanGames(root: File, active: Set<String>? = null): List<File> {
         }
         if (hit) games.add(dir)
         for (file in files) {
-            if (dir == root && active != null && file.name !in active &&
-                runCatching { java.util.UUID.fromString(file.name) }.isSuccess) continue
             val name = file.name.lowercase()
             if (file.isDirectory && !skipFolder(name) &&
                 !(hit && name == "data")) pending.add(file)
@@ -310,19 +275,16 @@ internal fun inspectGame(file: File, cache: File): Game? {
 }
 
 
-// Existing imports without a source UUID remain visible in the ungrouped section.
-internal fun <T> groupGames(root: File, folders: Map<T, Set<String>>, games: List<Game>,
-                            depth: (T) -> Int): Map<T?, List<Game>> {
-    val owners = mutableMapOf<String, T>()
-    for (folder in folders.keys.sortedBy(depth)) {
-        for (id in folders.getValue(folder)) owners[id] = folder
-    }
-    val groups = linkedMapOf<T?, MutableList<Game>>()
-    folders.keys.forEach { groups[it] = mutableListOf() }
+// Games outside every still-configured scan path stay visible in the ungrouped section.
+internal fun groupGames(folders: List<String>, games: List<Game>): Map<String?, List<Game>> {
+    val roots = folders.sortedBy { folder -> folder.count { c -> c == '/' || c == '\\' } }
+    val groups = linkedMapOf<String?, MutableList<Game>>()
+    folders.forEach { groups[it] = mutableListOf() }
     for (game in games) {
-        val id = game.file.relativeTo(root).path.substringBefore(File.separatorChar)
-        val owner = owners[id]
-        if (owner == null && runCatching { java.util.UUID.fromString(id) }.isSuccess) continue
+        var owner: String? = null
+        for (root in roots) {
+            if (isInside(game.file, File(root))) owner = root
+        }
         groups.getOrPut(owner) { mutableListOf() }.add(game)
     }
     return groups

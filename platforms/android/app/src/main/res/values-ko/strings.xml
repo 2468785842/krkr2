@@ -2,6 +2,13 @@
     <string name="app_name">KrKr2</string>
     <string name="empty_library">라이브러리가 비어 있습니다</string>
     <string name="add_scan_path">스캔 경로 추가</string>
+    <string name="choose_storage">저장소 선택</string>
+    <string name="choose_scan_folder">게임 폴더 선택</string>
+    <string name="select_folder">이 폴더 선택</string>
+    <string name="storage_access_title">파일 접근 권한 필요</string>
+    <string name="storage_access_message">KrKr2가 공유 저장소에서 게임을 찾고 게임 폴더 옆에 진행 상황을 저장하려면 모든 파일 액세스 권한이 필요합니다. 시스템 설정에서 권한을 허용한 후 앱으로 돌아오세요.</string>
+    <string name="storage_access_grant">설정 열기</string>
+    <string name="storage_access_required">폴더를 스캔하려면 모든 파일 액세스 권한이 필요합니다.</string>
     <string name="no_games">폴더를 선택하면 하위 폴더까지 게임을 찾습니다.</string>
     <string name="save">저장</string>
     <string name="back">뒤로</string>
@@ -42,7 +49,6 @@
     <string name="group_advanced">고급</string>
     <string name="scan_denied">선택한 폴더를 읽을 수 없습니다.</string>
     <string name="scan_cancelled">스캔을 취소했습니다.</string>
-    <string name="invalid_document">파일 또는 폴더 이름이 올바르지 않습니다.</string>
     <string name="cannot_open">%1$s 파일을 열 수 없습니다.</string>
     <string name="settings_invalid">settings.json을 읽을 수 없습니다. 형식과 버전을 확인하세요.</string>
     <string name="hint_font">글꼴 경로를 입력하세요. 비워 두면 시스템 글꼴을 사용합니다.</string>

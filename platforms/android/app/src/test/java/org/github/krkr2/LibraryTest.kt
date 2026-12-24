@@ -23,7 +23,6 @@ class LibraryTest {
         entry("a/data.xp3")
         entry("a/save/data.xp3")
         entry("a/cache/startup.tjs")
-        entry(".import-tmp/data.xp3")
         val third = entry("b/resource.xp3")
         val second = entry("b/sub/data.xp3")
         assertEquals(listOf(first, third, second), scanGames(temp.root))
@@ -98,16 +97,19 @@ class LibraryTest {
         assertEquals("", saved.read("launchFile", ""))
     }
 
-    @Test fun groupByDeepestFolderAndRemoveWithoutDeleting() {
-        val a = java.util.UUID.randomUUID().toString()
-        val b = java.util.UUID.randomUUID().toString()
-        val games = listOf(a, b).map { Game(File(temp.root, "$it/game"), it, null, null) }
-        val folders = mapOf("root" to setOf(a, b), "root/sub" to setOf(b))
-        val groups = groupGames(temp.root, folders, games) { it.length }
-        assertEquals(listOf(games.first()), groups["root"])
-        assertEquals(listOf(games.last()), groups["root/sub"])
-        assertEquals(games, groupGames(temp.root, folders - "root/sub", games) { it.length }["root"])
-        assertTrue(groupGames(temp.root, folders - "root" - "root/sub", games) { it.length }.isEmpty())
+    @Test fun groupByDeepestFolderAndKeepFilesOutsideRemovedFolders() {
+        val outer = File(temp.root, "games").apply { mkdirs() }
+        val inner = File(outer, "sub").apply { mkdirs() }
+        val first = Game(File(outer, "one"), "one", null, null)
+        val second = Game(File(inner, "two"), "two", null, null)
+        val games = listOf(first, second)
+        val folders = listOf(outer.absolutePath, inner.absolutePath)
+        val groups = groupGames(folders, games)
+        assertEquals(listOf(first), groups[outer.absolutePath])
+        assertEquals(listOf(second), groups[inner.absolutePath])
+        val innerOnly = groupGames(listOf(inner.absolutePath), games)
+        assertEquals(listOf(second), innerOnly[inner.absolutePath])
+        assertEquals(listOf(first), innerOnly[null])
     }
 
     @Test fun exclusionFilters() {
@@ -117,97 +119,57 @@ class LibraryTest {
         assertEquals(listOf(true), flags.filter(Inclusion.EXCLUDED::accepts))
     }
 
-    @Test fun removedFolderSkipsCachedCopiesButKeepsSaves() {
-        val id = java.util.UUID.randomUUID().toString()
-        val game = File(temp.root, "$id/game")
-        game.mkdirs()
-        File(game, "data.xp3").createNewFile()
-        val save = File(game, "save.bin")
-        save.writeText("state")
-        assertEquals(listOf(game), scanGames(temp.root, setOf(id)))
-        assertTrue(scanGames(temp.root, emptySet()).isEmpty())
-        assertEquals("state", save.readText())
+    @Test fun pathContainmentUsesDirectoryBoundaries() {
+        val root = File(temp.root, "games")
+        assertTrue(isInside(File(root, "a"), root))
+        assertTrue(isInside(File(root, "sub/a"), root))
+        assertFalse(isInside(File(temp.root, "games2/a"), root))
+    }
+
+    @Test fun libraryStoreRefreshAndRemoveKeepSharedFolders() {
+        val cache = File(temp.root, "cache")
+        val store = LibraryStore(temp.root, cache)
+        val left = File(temp.root, "left").apply { mkdirs() }
+        val right = File(temp.root, "right").apply { mkdirs() }
+        val a = Game(File(left, "game"), "a", null, null)
+        val b = Game(File(right, "game"), "b", null, null, "data.xp3")
+        val one = store.refresh(store.load(), left.absolutePath, listOf(a))
+        val both = store.refresh(one, right.absolutePath, listOf(b))
+        assertEquals(listOf(left.absolutePath, right.absolutePath), both.folders)
+        assertEquals(listOf(a, b), both.games)
+        assertEquals(both, LibraryStore(temp.root, cache).load())
+        val refreshed = store.refresh(both, right.absolutePath, listOf(b.copy(title = "new")))
+        assertEquals(listOf(a, b.copy(title = "new")), refreshed.games)
+        val removed = store.remove(refreshed, left.absolutePath)
+        assertEquals(listOf(right.absolutePath), removed.folders)
+        assertEquals(listOf(b.copy(title = "new")), removed.games)
+        assertEquals(removed, LibraryStore(temp.root, cache).load())
+        val cleared = store.refresh(removed, right.absolutePath, emptyList())
+        assertTrue(cleared.games.isEmpty())
+        assertTrue(cleared.folders.contains(right.absolutePath))
     }
 
     @Test fun coldStartReadsIndexWithoutGameCopiesOrArtwork() {
         val cache = File(temp.root, "cache")
         val store = LibraryStore(temp.root, cache)
-        val initial = store.load(setOf("first", "second"))
+        val initial = store.load()
         assertTrue(initial.games.isEmpty())
-        assertEquals(setOf("first", "second"), initial.folders.keys)
-        val game = Game(File(temp.root, "games/id/one"), "タイトル", File(cache, "cover.img"),
+        assertTrue(initial.folders.isEmpty())
+        val source = File(temp.root, "source").apply { mkdirs() }
+        val game = Game(File(source, "game"), "タイトル", File(cache, "cover.img"),
             File(cache, "wide.img"), "main.xp3")
-        val saved = store.update(initial, "first", setOf("id"), listOf(game))
+        val saved = store.refresh(initial, source.absolutePath, listOf(game))
         assertFalse(game.file.exists())
-        assertEquals(saved, LibraryStore(temp.root, cache).load(emptySet()))
+        assertEquals(saved, LibraryStore(temp.root, cache).load())
         assertEquals(game.title, saved.games.single().title)
     }
 
-    @Test fun refreshAndRemovePreserveOtherFoldersAndSharedEntries() {
-        val store = LibraryStore(temp.root, File(temp.root, "cache"))
-        fun game(id: String) = Game(File(temp.root, "games/$id/game"), id, null, null)
-        val a = game("a")
-        val b = game("b")
-        val one = store.update(store.load(emptySet()), "one", setOf("a", "b"), listOf(a, b))
-        val both = store.update(one, "two", setOf("b"), listOf(b))
-        assertEquals(listOf(a, b), both.games)
-        val removed = store.update(both, "two", null, emptyList())
-        assertEquals(listOf(a, b), store.load(emptySet()).games)
-        assertEquals(setOf("one"), removed.folders.keys)
-        val refreshed = store.update(removed, "one", setOf("a"), listOf(a.copy(title = "new")))
-        assertEquals("new", refreshed.games.single().title)
-        assertEquals(refreshed, store.load(emptySet()))
-        store.update(refreshed, "one", emptySet(), emptyList())
-        assertTrue(store.load(emptySet()).games.isEmpty())
-        assertTrue(store.load(emptySet()).folders.containsKey("one"))
-    }
-
     @Test fun unsupportedLibraryIsNotOverwrittenOnOpen() {
-        val file = temp.newFile("library.json")
+        val file = File(temp.root, "library.json")
         val raw = """{"version":99}"""
         file.writeText(raw)
         val store = LibraryStore(temp.root, File(temp.root, "cache"))
-        assertThrows(IllegalArgumentException::class.java) { store.load(emptySet()) }
+        assertThrows(IllegalArgumentException::class.java) { store.load() }
         assertEquals(raw, file.readText())
-    }
-
-    @Test fun scanStatePersistsFileHashTimeAndSkipsUnchangedFiles() {
-        val file = File(temp.root, "scan-state.json")
-        val state = ScanState(file)
-        state.record("game", mapOf(
-            "data.xp3" to FileStamp("abc123", 1000L, 42L),
-            "system/Config.tjs" to FileStamp("def456", 2000L, 7L),
-        ))
-        state.save()
-        val json = JSONObject(file.readText())
-        assertEquals(1, json.getInt("version"))
-        val row = json.getJSONObject("games").getJSONObject("game")
-        assertEquals("abc123", row.getJSONObject("data.xp3").getString("hash"))
-        assertEquals(1000L, row.getJSONObject("data.xp3").getLong("time"))
-        assertEquals(42L, row.getJSONObject("data.xp3").getLong("size"))
-
-        val loaded = ScanState(file)
-        loaded.load()
-        val stamp = loaded.files("game").getValue("data.xp3")
-        assertEquals(FileStamp("abc123", 1000L, 42L), stamp)
-        assertTrue(stamp.matches(1000L, 42L))
-        assertFalse(stamp.matches(1001L, 42L))
-        assertFalse(stamp.matches(1000L, 43L))
-        assertFalse(FileStamp("abc123", 0L, 42L).matches(0L, 42L))
-        assertTrue(loaded.files("missing").isEmpty())
-    }
-
-    @Test fun scanStateIgnoresUnreadableOrUnknownState() {
-        val file = File(temp.root, "scan-state.json")
-        file.writeText("{")
-        val state = ScanState(file)
-        state.load()
-        assertTrue(state.files("game").isEmpty())
-        file.writeText("""{"version":2,"games":{"game":{"a":{"hash":"x","time":1,"size":2}}}}""")
-        state.load()
-        assertTrue(state.files("game").isEmpty())
-        state.record("game", mapOf("a" to FileStamp("x", 1L, 2L)))
-        state.save()
-        assertEquals(1, JSONObject(file.readText()).getInt("version"))
     }
 }

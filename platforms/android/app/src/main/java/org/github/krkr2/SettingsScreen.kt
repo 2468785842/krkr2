@@ -1,6 +1,5 @@
 package org.github.krkr2
 
-import android.provider.DocumentsContract
 import java.io.File
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Add
@@ -259,16 +258,15 @@ private fun AppOptions(activity: LauncherActivity) {
 @Composable
 private fun ScanFolders(activity: LauncherActivity, library: GameLibrary) {
     val snapshot by library.index().observeAsState()
-    val folders = remember(snapshot) { snapshot?.folderUris().orEmpty() }
+    val folders = remember(snapshot) { snapshot?.folders.orEmpty() }
     val busy by library.busy().observeAsState(false)
     val found by library.found().observeAsState(0)
     Text(stringResource(R.string.scan_paths), Modifier.padding(12.dp, 10.dp),
         style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
     Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.fillMaxWidth()) {
-            for (uri in folders.keys) {
-                val path = DocumentsContract.getTreeDocumentId(uri)
-                val name = path.substringAfterLast('/').substringAfterLast(':').ifEmpty { path }
+            for (path in folders) {
+                val name = File(path).name.ifEmpty { path }
                 Row(Modifier.padding(start = 18.dp, end = 6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(vertical = 12.dp)) {
@@ -276,7 +274,7 @@ private fun ScanFolders(activity: LauncherActivity, library: GameLibrary) {
                         if (path != name) Text(path, style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    IconButton({ library.removeFolder(uri) }, enabled = !busy) {
+                    IconButton({ library.removeFolder(path) }, enabled = !busy) {
                         Icon(Icons.Default.Delete, stringResource(R.string.remove_folder),
                             Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }

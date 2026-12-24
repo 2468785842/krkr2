@@ -2,6 +2,13 @@
     <string name="app_name">KrKr2</string>
     <string name="empty_library">ライブラリは空です</string>
     <string name="add_scan_path">スキャン先を追加</string>
+    <string name="choose_storage">ストレージを選択</string>
+    <string name="choose_scan_folder">ゲームフォルダを選択</string>
+    <string name="select_folder">このフォルダを選択</string>
+    <string name="storage_access_title">ファイルアクセス権限が必要です</string>
+    <string name="storage_access_message">KrKr2 が共有ストレージ内のゲームを検索し、ゲームの進行状況をゲームフォルダに保存するには「すべてのファイルへのアクセス」が必要です。システム設定で許可してからアプリに戻ってください。</string>
+    <string name="storage_access_grant">設定を開く</string>
+    <string name="storage_access_required">フォルダをスキャンするには「すべてのファイルへのアクセス」が必要です。</string>
     <string name="no_games">フォルダを選択すると、サブフォルダも含めてゲームを検索します。</string>
     <string name="save">保存</string>
     <string name="back">戻る</string>
@@ -42,7 +49,6 @@
     <string name="group_advanced">詳細設定</string>
     <string name="scan_denied">選択したフォルダを読み取れません。</string>
     <string name="scan_cancelled">スキャンをキャンセルしました。</string>
-    <string name="invalid_document">ファイル名またはフォルダ名が無効です。</string>
     <string name="cannot_open">%1$s を開けません。</string>
     <string name="settings_invalid">settings.json を読み取れません。形式とバージョンを確認してください。</string>
     <string name="hint_font">フォントのパスを入力してください。空欄にするとシステムフォントを使用します。</string>

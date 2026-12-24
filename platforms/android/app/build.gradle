@@ -182,6 +182,5 @@ dependencies {
     implementation 'io.coil-kt:coil-compose:2.7.0'
     implementation 'com.google.android.material:material:1.12.0'
     implementation 'androidx.activity:activity:1.9.3'
-    implementation 'androidx.documentfile:documentfile:1.0.1'
     debugImplementation 'androidx.compose.ui:ui-tooling'
 }

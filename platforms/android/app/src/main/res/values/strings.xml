@@ -2,6 +2,13 @@
     <string name="app_name">KrKr2</string>
     <string name="empty_library">Your library is empty</string>
     <string name="add_scan_path">Add scan path</string>
+    <string name="choose_storage">Choose storage</string>
+    <string name="choose_scan_folder">Choose game folder</string>
+    <string name="select_folder">Select this folder</string>
+    <string name="storage_access_title">File access required</string>
+    <string name="storage_access_message">KrKr2 needs All files access to find games on shared storage and save progress next to them. Grant it in the system settings, then return to the app.</string>
+    <string name="storage_access_grant">Open settings</string>
+    <string name="storage_access_required">All files access is required to scan folders.</string>
     <string name="no_games">Choose a folder to find games here and in its subfolders.</string>
     <string name="save">Save</string>
     <string name="back">Back</string>
@@ -42,7 +49,6 @@
     <string name="group_advanced">Advanced</string>
     <string name="scan_denied">Cannot read the selected folder.</string>
     <string name="scan_cancelled">Scan cancelled.</string>
-    <string name="invalid_document">Invalid file or folder name.</string>
     <string name="cannot_open">Cannot open %1$s.</string>
     <string name="settings_invalid">Cannot read settings.json. Check its format and version.</string>
     <string name="hint_font">Enter a font path or leave blank for the system font.</string>

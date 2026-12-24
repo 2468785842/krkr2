@@ -1,7 +1,6 @@
 package org.github.krkr2
 
 import android.content.Context
-import android.provider.DocumentsContract
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
@@ -40,8 +39,6 @@ import kotlinx.coroutines.launch
 import org.github.krkr2.ui.theme.KrkrTheme
 import java.io.File
 
-internal fun LibraryIndex.folderUris() = folders.mapKeys { android.net.Uri.parse(it.key) }
-
 fun installLibrary(activity: LauncherActivity, library: GameLibrary) {
     activity.setContent {
         KrkrTheme {
@@ -65,15 +62,13 @@ private fun LibraryScreen(activity: LauncherActivity, library: GameLibrary) {
     }
     val busy by library.busy().observeAsState(false)
     val snapshot by library.index().observeAsState()
-    val folders = remember(snapshot) { snapshot?.folderUris().orEmpty() }
+    val folders = remember(snapshot) { snapshot?.folders.orEmpty() }
     val found by library.found().observeAsState(0)
     val progress by library.progress().observeAsState()
     val path by activity.recent.observeAsState()
     val scanned = snapshot?.games
     val groups = remember(scanned, folders) {
-        groupGames(library.root(), folders, scanned.orEmpty()) {
-            DocumentsContract.getTreeDocumentId(it).count { c -> c == '/' }
-        }
+        groupGames(folders, scanned.orEmpty())
     }
     val games = remember(groups, scanned) { scanned?.let { groups.values.flatten() } }
     val recent = games?.firstOrNull { it.file.path == path && it.file.path !in excluded }
@@ -225,10 +220,11 @@ private fun LibraryScreen(activity: LauncherActivity, library: GameLibrary) {
                             }
                         }
                     }
-                    val sections = if (tab == 1) mapOf(null to visible) else groups
+                    val sections: Map<String?, List<Game>> =
+                        if (tab == 1) mapOf(null to visible) else groups
                     val matches = visible.toHashSet()
-                    for ((uri, entries) in sections) {
-                        val folderId = uri?.toString().orEmpty()
+                    for ((folder, entries) in sections) {
+                        val folderId = folder.orEmpty()
                         val mode = if (tab == 1) Inclusion.INCLUDED
                             else inclusion[folderId] ?: Inclusion.INCLUDED
                         val candidates = entries.filter { it in matches }
@@ -236,16 +232,16 @@ private fun LibraryScreen(activity: LauncherActivity, library: GameLibrary) {
                         val members = candidates.filter { mode.accepts(it.file.path in excluded) }
                         if (tab == 0) item(span = { GridItemSpan(maxLineSpan) }) {
                             Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                val name = uri?.let {
-                                    val id = DocumentsContract.getTreeDocumentId(it)
-                                    id.substringAfterLast('/').substringAfterLast(':').ifEmpty { id }
-                                } ?: stringResource(R.string.other_games)
+                                val name = folder?.let { File(it).name.ifEmpty { it } }
+                                    ?: stringResource(R.string.other_games)
                                 Box(Modifier.weight(1f)) {
                                     FolderMenu(name, members.size, mode) {
                                         inclusion = inclusion + (folderId to it)
                                     }
                                 }
-                                if (uri != null) IconButton({ library.refreshFolder(uri) }, enabled = !busy) {
+                                if (folder != null) IconButton(
+                                    { activity.refreshFolder(folder) }, enabled = !busy
+                                ) {
                                     Icon(Icons.Default.Refresh, stringResource(R.string.refresh_folder),
                                         Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }

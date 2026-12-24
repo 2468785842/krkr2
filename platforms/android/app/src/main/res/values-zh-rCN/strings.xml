@@ -1,6 +1,13 @@
 <resources>
     <string name="empty_library">游戏库还是空的</string>
     <string name="add_scan_path">添加扫描路径</string>
+    <string name="choose_storage">选择存储位置</string>
+    <string name="choose_scan_folder">选择游戏文件夹</string>
+    <string name="select_folder">选择此文件夹</string>
+    <string name="storage_access_title">需要文件访问权限</string>
+    <string name="storage_access_message">KrKr2 需要「所有文件访问权限」才能在共享存储中查找游戏，并在游戏目录旁保存进度。请在系统设置中授权后返回应用。</string>
+    <string name="storage_access_grant">去授权</string>
+    <string name="storage_access_required">扫描文件夹需要「所有文件访问权限」。</string>
     <string name="no_games">选择一个文件夹，自动查找其中及子目录里的游戏。</string>
     <string name="save">保存</string>
     <string name="back">返回</string>
@@ -41,7 +48,6 @@
     <string name="group_advanced">高级</string>
     <string name="scan_denied">无法读取所选文件夹。</string>
     <string name="scan_cancelled">扫描已取消。</string>
-    <string name="invalid_document">文件或文件夹名称无效。</string>
     <string name="cannot_open">无法打开 %1$s。</string>
     <string name="settings_invalid">无法读取 settings.json，请检查格式和版本。</string>
     <string name="hint_font">输入字体路径，留空使用系统字体。</string>

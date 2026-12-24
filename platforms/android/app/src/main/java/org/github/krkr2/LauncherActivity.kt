@@ -1,5 +1,6 @@
 package org.github.krkr2
 
+import android.Manifest
 import android.app.LocaleManager
 import android.content.ActivityNotFoundException
 import android.content.ClipData
@@ -10,11 +11,16 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.LocaleList
+import android.os.storage.StorageManager
+import android.provider.Settings
 import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ArrayAdapter
 import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -31,6 +37,7 @@ import com.google.android.material.textfield.TextInputLayout
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
+import java.nio.file.Files
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -39,10 +46,18 @@ class LauncherActivity : AppCompatActivity() {
     private var library: GameLibrary? = null
     lateinit var settings: LauncherSettings
 
-    private val folderPicker: ActivityResultLauncher<Uri?> =
-        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-            if (uri != null) {
-                library?.addScanPath(uri)
+    private var pendingStorageAction: (() -> Unit)? = null
+    private var storageDialog: AlertDialog? = null
+    private var folderDialog: AlertDialog? = null
+
+    private val legacyPermissionLauncher: ActivityResultLauncher<Array<String>> =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            if (hasStorageAccess(this)) {
+                val action = pendingStorageAction
+                pendingStorageAction = null
+                action?.invoke()
+            } else {
+                pendingStorageAction = null
             }
         }
 
@@ -83,15 +98,206 @@ class LauncherActivity : AppCompatActivity() {
                 showError(error)
             }
         }
+        if (state == null && !hasStorageAccess(this)) {
+            showStorageAccessDialog()
+        }
     }
 
     override fun onResume() {
         super.onResume()
         launching = false
+        if (pendingStorageAction != null && hasStorageAccess(this)) {
+            val action = pendingStorageAction
+            pendingStorageAction = null
+            action?.invoke()
+        }
+    }
+
+    override fun onDestroy() {
+        storageDialog?.dismiss()
+        folderDialog?.dismiss()
+        super.onDestroy()
     }
 
     fun addScanPath() {
-        folderPicker.launch(null)
+        if (!hasStorageAccess(this)) {
+            requestStorageAccess { chooseFolder() }
+            return
+        }
+        chooseFolder()
+    }
+
+    fun refreshFolder(path: String) {
+        if (!hasStorageAccess(this)) {
+            requestStorageAccess { library?.refreshFolder(path) }
+            return
+        }
+        library?.refreshFolder(path)
+    }
+
+    private fun requestStorageAccess(onGranted: () -> Unit) {
+        if (hasStorageAccess(this)) {
+            onGranted()
+            return
+        }
+        pendingStorageAction = onGranted
+        showStorageAccessDialog()
+    }
+
+    private fun showStorageAccessDialog() {
+        if (storageDialog?.isShowing == true) return
+        storageDialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.storage_access_title)
+            .setMessage(R.string.storage_access_message)
+            .setNegativeButton(android.R.string.cancel) { _, _ -> pendingStorageAction = null }
+            .setPositiveButton(R.string.storage_access_grant) { _, _ -> openStorageAccessSettings() }
+            .setOnCancelListener { pendingStorageAction = null }
+            .show()
+    }
+
+    private fun openStorageAccessSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            } catch (_: ActivityNotFoundException) {
+                try {
+                    startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                } catch (_: ActivityNotFoundException) {
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:$packageName")
+                        )
+                    )
+                }
+            }
+        } else {
+            legacyPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.READ_EXTERNAL_STORAGE,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE
+                )
+            )
+        }
+    }
+
+    private fun chooseFolder() {
+        val roots = storageRoots()
+        if (roots.isEmpty()) {
+            showError(getString(R.string.scan_denied))
+            return
+        }
+        if (roots.size == 1) {
+            showFolderBrowser(roots[0], roots[0])
+        } else {
+            showStorageRootPicker(roots)
+        }
+    }
+
+    private fun storageRoots(): List<File> {
+        val candidates = LinkedHashSet<File>()
+        Environment.getExternalStorageDirectory()?.let { candidates.add(it) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val manager = getSystemService(StorageManager::class.java)
+            manager?.storageVolumes?.forEach { volume ->
+                volume.directory?.let { candidates.add(it) }
+            }
+        } else {
+            getExternalFilesDirs(null).filterNotNull().forEach { dir ->
+                val path = dir.absolutePath
+                val cut = path.indexOf("/Android/")
+                if (cut > 0) candidates.add(File(path.substring(0, cut)))
+            }
+        }
+        if (candidates.isEmpty()) {
+            File("/storage").listFiles()?.filter { it.isDirectory && it.canRead() }
+                ?.forEach(candidates::add)
+        }
+        val roots = ArrayList<File>()
+        val seen = HashSet<String>()
+        for (candidate in candidates) {
+            if (!candidate.isDirectory || !candidate.canRead()) continue
+            val key = runCatching { candidate.canonicalPath }.getOrDefault(candidate.absolutePath)
+            if (seen.add(key)) roots.add(candidate)
+        }
+        return roots
+    }
+
+    private fun showStorageRootPicker(roots: List<File>) {
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), 0)
+        }
+        layout.addView(
+            ListView(this).apply {
+                adapter = ArrayAdapter(
+                    this@LauncherActivity, android.R.layout.simple_list_item_1,
+                    roots.map { it.absolutePath }
+                )
+                setOnItemClickListener { _, _, position, _ ->
+                    showFolderBrowser(roots[position], roots[position])
+                }
+            },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(320))
+        )
+        folderDialog?.dismiss()
+        folderDialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.choose_storage)
+            .setView(layout)
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun showFolderBrowser(root: File, current: File) {
+        val children = current.listFiles()
+            ?.filter {
+                it.isDirectory && !Files.isSymbolicLink(it.toPath()) && !it.name.startsWith(".")
+            }
+            ?.sortedWith(compareBy({ it.name.lowercase(Locale.ROOT) }, { it.name }))
+            .orEmpty()
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), 0)
+            addView(TextView(this@LauncherActivity).apply {
+                text = current.absolutePath
+                setTextIsSelectable(true)
+                textSize = 14f
+            })
+            addView(
+                ListView(this@LauncherActivity).apply {
+                    adapter = ArrayAdapter(
+                        this@LauncherActivity, android.R.layout.simple_list_item_1,
+                        children.map { it.name }
+                    )
+                    setOnItemClickListener { _, _, position, _ ->
+                        showFolderBrowser(root, children[position])
+                    }
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(320))
+            )
+        }
+        val builder = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.choose_scan_folder)
+            .setView(layout)
+            .setPositiveButton(R.string.select_folder) { _, _ ->
+                library?.addScanPath(current.absolutePath)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+        if (normalizeFolderPath(current.path) != normalizeFolderPath(root.path)) {
+            val parent = current.parentFile
+            if (parent != null) {
+                builder.setNeutralButton(R.string.parent_folder) { _, _ ->
+                    showFolderBrowser(root, parent)
+                }
+            }
+        }
+        folderDialog?.dismiss()
+        folderDialog = builder.show()
     }
 
     private fun appPreferences() = getSharedPreferences(KrkrApplication.PREFS, MODE_PRIVATE)
@@ -157,6 +363,14 @@ class LauncherActivity : AppCompatActivity() {
 
     fun play(path: String, detectedEntry: String, title: String?): Boolean {
         if (launching) {
+            return false
+        }
+        if (!hasStorageAccess(this)) {
+            requestStorageAccess { }
+            return false
+        }
+        if (!File(path).isDirectory) {
+            showError(getString(R.string.cannot_open, File(path).name))
             return false
         }
         try {
