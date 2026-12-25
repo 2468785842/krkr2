@@ -81,7 +81,7 @@ macOS Metal 等平台尚未验证。[模块架构](../../cpp/plugins/motionplaye
 
 ## 产品版本与构建信息
 
-产品版本唯一来源是仓库根 `vcpkg.json` 的 `version-string`（当前为 `2.0.0-preview.2`；后续按 `2.0.0-rc.1` → `2.0.0` 递增）。CMake、C++ Core、Android Gradle、Rust Launcher 与发布工作流都从该来源读取，不再在各平台硬编码产品版本；Rust Cargo 包保留自身包版本，对外展示统一取自这里。
+产品版本唯一来源是仓库根 `vcpkg.json` 的 `version-string`（当前为 `2.0.0-preview.3`；后续按 `2.0.0-rc.1` → `2.0.0` 递增）。CMake、C++ Core、Android Gradle、Rust Launcher 与发布工作流都从该来源读取，不再在各平台硬编码产品版本；Rust Cargo 包保留自身包版本，对外展示统一取自这里。
 
 - **版本生成**：`python tools/generate_version.py --output-dir DIR` 读取 `vcpkg.json`，在 `DIR` 下生成 `version.json`、`Version.cmake`、`Version.hpp`、`krkr2/Version.hpp`。它们都是构建期生成物，不提交 Git；内容未变时不重写，避免无意义重配置与增量构建失效。
 - **版本校验与渠道**：版本串为 `major.minor.patch` 加可选 `-<prerelease>`，`minor` 与 `patch` 限制在 0–99，数字标识不允许前导零。`version.json` 固定提供：`version`（完整产品版本串）、`version_code`（由版本推导并限制在 `2026123124..2100000000` 的整数，供 Android `versionCode` 与更新比较；同一基线正式版大于预发布版，预发布序号递增）、`channel`（由后缀推导：无后缀为 `stable`，`preview.N` 为 `preview`，`rc.N` 为 `rc`，`N` 为 1–1999，未知后缀校验失败）、`tag`（发布标签，严格等于 `v<version>`，如 `v2.0.0-preview.1`，CI 校验 tag 与版本一致）。`Version.cmake` 供 CMake 读取，`Version.hpp` 供 C++ Core 使用，Android Gradle 与 Rust Launcher 读取 `version.json`。
