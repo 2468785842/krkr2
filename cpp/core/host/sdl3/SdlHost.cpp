@@ -1916,7 +1916,7 @@ namespace krkr::sdl {
                         const gpu::PresentRect rect{ box.x, box.y, box.w,
                                                      box.h };
                         emit({ gpuSourceTexture, rect, rect,
-                               gpu::PresentFilter::Nearest, false });
+                               gpu::PresentFilter::Linear, false });
                     }
                     RecordVideo(emit, box, scale);
                     RecordCursor(emit, box, scale);
