@@ -5,19 +5,26 @@
 #include "cli/LaunchParser.h"
 
 #include "tjsCommHead.h"
+#include "TVPPlatform.h"
 #include "SysInitIntf.h"
+#include "DebugIntf.h"
 #include "log/TVPInitLog.h"
 #include "log/TVPFileLog.h"
+#include "log/TVPLog.h"
 #include "log/TVPLogArchive.h"
 #include "TVPVersion.h"
 #include <krkr2/BuildInfo.hpp>
 #include <krkr2/Version.hpp>
 #include <SDL3/SDL.h>
+#if defined(TVP_PLATFORM_ANDROID)
+#include <sys/system_properties.h>
+#endif
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <chrono>
 #include "tjsString.h"
 
+#include <charconv>
 #include <cstdio>
 #ifdef _WIN32
 #include <fcntl.h>
@@ -50,6 +57,97 @@ namespace krkr::launch {
             launchError = message;
             std::fprintf(stderr, "krkr2: %s\n", message.c_str());
             std::fflush(stderr);
+            TVPWriteFileLog(TVPLogLevel::Error, "startup", message);
+        }
+
+        const std::string *FindEngineOption(const settings::Settings &settings,
+                                            const char *name) {
+            const auto &options = settings.launch.engineOptions;
+            for(auto option = options.rbegin(); option != options.rend();
+                ++option) {
+                if(option->name == name)
+                    return &option->value;
+            }
+            return nullptr;
+        }
+
+        bool ParseUnsigned(const std::string &text, unsigned &value) {
+            value = 0;
+            if(text.empty())
+                return false;
+            const auto *begin = text.data();
+            const auto *end = begin + text.size();
+            const auto result = std::from_chars(begin, end, value);
+            return result.ec == std::errc{} && result.ptr == end;
+        }
+
+        TVPFileLogOptions
+        StartupFileLogOptions(const settings::Settings &settings) {
+            TVPFileLogOptions options;
+            unsigned value = 0;
+            if(const auto *size = FindEngineOption(settings, "-log-max-size");
+               size && ParseUnsigned(*size, value) && value >= 1 &&
+               value <= 1024)
+                options.maxBytes = static_cast<size_t>(value) * 1024 * 1024;
+            if(const auto *count = FindEngineOption(settings, "-log-max-files");
+               count && ParseUnsigned(*count, value) && value <= 100)
+                options.backups = value;
+            return options;
+        }
+
+        std::filesystem::path
+        StartupLogDirectory(const settings::Settings &settings,
+                            const std::filesystem::path &resolved) {
+            if(const auto *directory = FindEngineOption(settings, "-log-dir");
+               directory && !directory->empty())
+                return std::filesystem::u8path(*directory);
+            if(std::filesystem::is_directory(resolved))
+                return resolved / "savedata";
+            return resolved.parent_path() / "savedata";
+        }
+
+        void InitializeStartupFileLog(const settings::Settings &settings,
+                                      const std::filesystem::path &resolved) {
+            const auto *force = FindEngineOption(settings, "-forcelog");
+            if(!force || (*force != "yes" && *force != "clear") ||
+               TVPIsFileLogEnabled())
+                return;
+            const auto directory = StartupLogDirectory(settings, resolved);
+            if(!TVPStartFileLogAt(directory, *force == "clear",
+                                  StartupFileLogOptions(settings)))
+                TVPLog(TVPLogLevel::Warn, "startup",
+                       "Cannot open launch log: " + directory.u8string());
+        }
+
+#if defined(TVP_PLATFORM_ANDROID)
+        std::string AndroidProperty(const char *name) {
+            char value[PROP_VALUE_MAX] = {};
+            const int length = __system_property_get(name, value);
+            if(length <= 0)
+                return {};
+            return std::string(value, static_cast<size_t>(length));
+        }
+#endif
+
+        void LogStartupPlatformInfo() {
+            TVPLogFmt(TVPLogLevel::Info, "startup",
+                      "Platform: {} process_bits={} logical_cpus={} "
+                      "RAM_MiB={}",
+                      SDL_GetPlatform(), sizeof(void *) * 8,
+                      SDL_GetNumLogicalCPUCores(), SDL_GetSystemRAM());
+#if defined(TVP_PLATFORM_ANDROID)
+            const auto manufacturer =
+                AndroidProperty("ro.product.manufacturer");
+            const auto model = AndroidProperty("ro.product.model");
+            const auto release = AndroidProperty("ro.build.version.release");
+            TVPLogFmt(TVPLogLevel::Info, "startup",
+                      "Android device: {} {} Android {} (API {})",
+                      manufacturer.empty() ? std::string("unknown")
+                                           : manufacturer,
+                      model.empty() ? std::string("unknown") : model,
+                      release.empty() ? std::string("unknown") : release,
+                      SDL_GetAndroidSDKVersion());
+#endif
         }
     } // namespace
 
@@ -145,6 +243,10 @@ namespace krkr::launch {
             for(const auto &option : desktopSettings->launch.engineOptions)
                 TVPSetCommandLine(ttstr(option.name).c_str(),
                                   ttstr(option.value));
+            // 核心在启动早期自行打开文件日志并写入构建与平台信息，不依赖
+            // 启动器预先写日志；归档校验和 GPU 初始化也都落在这份日志里。
+            InitializeStartupFileLog(*desktopSettings, resolved);
+            LogStartupPlatformInfo();
             if(desktopSettings->launch.logArchive) {
                 renderer = nlohmann::json::object();
                 engineVersion = TVPGetVersionString().AsU8String();

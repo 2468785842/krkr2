@@ -54,7 +54,6 @@ GPUI 开启 runtime_shaders。已有本机 Cargo 缓存时可加 `--offline`。
 | games/&lt;uuid&gt;/config.json | 手动可玩确认及其引擎版本、指纹 |
 | games/&lt;uuid&gt;/cover.webp、background.webp | 用户选定的封面和背景 |
 | cache/probes、cache/thumbnails | 可删除并重扫生成的探测 JSON、WebP 及缓存标记 |
-| logs/&lt;uuid&gt;/krkr.console*.log | 每次运行独立的引擎日志，供查看与诊断导出 |
 
 启动器持有 library.lock 独占文件锁。单个 Store 串行处理修改，扫描线程只更新各自的缓存，
 整批结束后提交库，运行中每 30 秒结算时间。先写同目录临时文件并同步到磁盘，再原子替换。
@@ -68,9 +67,9 @@ GPUI 开启 runtime_shaders。已有本机 Cargo 缓存时可加 `--offline`。
 - **版本信息**：显示来自 `vcpkg.json` 的当前产品或预览版本；「构建信息」调用引擎
   `--build-info` 并展示 `version`、`commit`、配置、宿主/目标平台、编译器、C++ 标准、
   CMake、NDK 等信息；「检查更新」和「更新日志」打开仓库 Releases 页。
-- **诊断**：「查看日志」打开启动器的 `logs/` 目录；「导出诊断报告」先提示日志可能含本机
+- **诊断**：「查看日志」打开最近运行游戏的 `savedata/` 目录；「导出诊断报告」先提示日志可能含本机
   路径、用户名或游戏文本，确认后选择 ZIP 目标并打包最近一次运行的
-  `krkr.console.log` 与轮转文件（只接受当前会话目录下规范的 `krkr.console.log` /
+  `krkr.console.log` 与轮转文件（只接受该游戏 savedata 目录下规范的 `krkr.console.log` /
   `krkr.console.N.log`，不递归收集其他文件）；`manifest.json` 的 `build` 为引擎
   `--build-info` 结果，并记录版本、平台、架构、日志清单与导出时间。「复制环境信息」
   生成英文 Markdown 摘要并写入剪贴板。
@@ -78,8 +77,9 @@ GPUI 开启 runtime_shaders。已有本机 Cargo 缓存时可加 `--offline`。
   `.github/ISSUE_TEMPLATE/` 表单；预填正文包含英文环境摘要及用户主动检查诊断包的提示。
   反馈说明始终为英语，页面其余文字跟随语言切换。
 
-启动器为每次运行准备独立的 `logs/<uuid>/` 目录并通过 `--log-dir` 传给引擎；即使游戏
-异常退出，只要日志已写入磁盘，仍可打开日志目录或从「导出诊断报告」打包现有日志。
+启动器将游戏自身的 `savedata/` 目录通过 `--log-dir` 传给引擎，与 Android 和引擎默认路径统一；
+构建信息头与平台信息由核心在启动时自动写入（归档校验与 GPU 初始化前），启动器不预写日志。
+即使游戏异常退出，只要日志已写入磁盘，仍可打开日志目录或从「导出诊断报告」打包现有日志。
 诊断信息只保存在本机，不会自动上传。
 
 ## 引擎协议 v1

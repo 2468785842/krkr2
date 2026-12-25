@@ -117,12 +117,17 @@ impl Store {
         );
         let start = Instant::now();
         let run = Uuid::new_v4();
-        let log_dir = crate::diagnostics::prepare_run_log_dir(&self.disk.root, run)?;
+        ensure!(game.path.exists(), "game path does not exist");
+        let started_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        let log_dir = crate::diagnostics::prepare_run_log_dir(&game.path)?;
         self.edit(id, |g| {
             g.last_status = Some("running".into());
             g.last_played = Some(now());
             g.history.push(json!({
-                "run_id":run, "started":now(), "status":"running",
+                "run_id":run, "started":now(), "started_ms":started_ms, "status":"running",
                 "fingerprint_version":g.fingerprint["version"]
             }));
             if g.history.len() > 32 {

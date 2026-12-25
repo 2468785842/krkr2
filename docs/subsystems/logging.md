@@ -82,6 +82,12 @@ krkr2 --game /games/example --headless --frames 600 --log-max-size 20 --log-max-
 桌面入口默认向引擎传入 `-forcelog=yes`；单独设置大小或份数只调整已开启日志的轮转参数。
 原有 `-forcelog=yes` 追加到现有文件，
 `-forcelog=clear` 清除当前文件与配置范围内的轮转文件后开始写入。
+核心启动入口 `PrepareDesktopLaunch` 在解析参数后、归档校验与 GPU 初始化前，按
+`-forcelog=yes|clear` 自动打开 `-log-dir` 指定的目录（缺省为游戏项目自己的 `savedata/`），
+并使用当次的 `-log-max-size` / `-log-max-files`；启动器只传 `--log-dir`，不自行写构建头或设备摘要。
+日志打开后由核心记录平台信息（平台、进程位数、逻辑 CPU 数、RAM；Android 另记厂商、型号、
+Android 版本与 API）。随后 `TVPSetLogLocation` 指向同一目录时保留已打开的文件并跳过重启/回放，
+只有目录实际变化才重开。
 显式使用脚本 `Debug.startLogToFile()` 或错误处理仍可触发/恢复写入。可用 `-logerror=no` 禁止错误时自动开启，
 或用 `-logerror=clear` 在因错误首次开启时清理。已在记录时重复调用不会再次截断。
 

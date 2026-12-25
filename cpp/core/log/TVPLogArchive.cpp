@@ -36,8 +36,9 @@ namespace {
 
 void TVPExportLogArchive(const fs::path &output,
                          const std::vector<fs::path> &files,
-                         const std::string &diagnostics) {
-    if(files.empty() || !fs::is_regular_file(files.front()))
+                         const std::string &diagnostics, bool allowEmpty) {
+    if((files.empty() && !allowEmpty) ||
+       (!files.empty() && !fs::is_regular_file(files.front())))
         throw std::runtime_error("no session log");
     if(output.extension() != ".zip" || fs::exists(output))
         throw std::runtime_error("expected a new .zip path");

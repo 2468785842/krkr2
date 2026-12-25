@@ -2,6 +2,8 @@
 #include "services/WritableStorage.h"
 #include "launch/DesktopLaunch.h"
 #include "log/TVPInitLog.h"
+#include "log/TVPFileLog.h"
+#include "log/TVPLog.h"
 #include "sdl3/NativeDialogs.h"
 #include "sdl3/SdlHost.h"
 
@@ -47,14 +49,23 @@ int SDL_main(int, char **) {
             std::make_shared<krkr::host::LocalWritableStorage>(files));
         const auto result =
             krkr::launch::PrepareDesktopLaunch(argc, argv.data());
-        if(result < 0)
-            return krkr::sdl::Run(krkr::launch::DesktopTarget());
-        if(result != 0)
+        if(result < 0) {
+            const auto exit = krkr::sdl::Run(krkr::launch::DesktopTarget());
+            TVPWriteFileLog(exit == 0 ? TVPLogLevel::Info : TVPLogLevel::Error,
+                            "startup",
+                            "Engine exit code: " + std::to_string(exit));
+            return exit;
+        }
+        if(result != 0) {
+            TVPLog(TVPLogLevel::Error, "startup",
+                   krkr::launch::DesktopLaunchError());
             krkr::sdl::ShowMessage(krkr::launch::DesktopLaunchError(), "KrKr2",
                                    {});
+        }
         return result;
     } catch(const std::exception &error) {
         __android_log_write(ANDROID_LOG_ERROR, "KrKr2", error.what());
+        TVPWriteFileLog(TVPLogLevel::Error, "startup", error.what());
         krkr::sdl::ShowMessage(error.what(), "KrKr2", {});
         return 1;
     }

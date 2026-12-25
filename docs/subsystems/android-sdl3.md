@@ -49,7 +49,7 @@ Surface、触摸、物理键盘、IME 和手柄事件接入共享宿主。
   主题跟随应用内设置（跟随系统、浅色、深色），不依赖 `:game` 进程的系统主题。
   共享宿主呈现首帧后通过 JNI 回调移除；启动阶段脚本弹出原生对话框时加载页保留在对话框下方，
   不会提前消失。加载页提供可展开的
-  会话日志尾部查看（按需轮询游戏目录 `savedata/krkr.console.log`，不阻塞启动）。
+  会话日志尾部查看（按需轮询游戏 `savedata/krkr.console.log`，不阻塞启动）。
 - **添加扫描路径**记录共享存储上的文件夹绝对路径；重启时只加载持久化索引，用户点击刷新时才重扫该目录。
   扫描直接使用 Java 文件 API 递归查找含散装 `startup.tjs` 或根级候选 `*.xp3`、`*.xp` 的目录，
   跳过符号链接以及 cache、savedata、save、launcher-data、.git 目录。
@@ -109,12 +109,18 @@ Android 专有的 `setting_<id>` 字符串和 `engineArguments` 保存在可选�
 
 诊断入口包括查看日志、导出诊断报告和复制环境信息：
 
-- 日志位于应用私有 `files/` 下的会话目录；「查看日志」显示最近会话的日志目录路径与
-  最新日志文件尾部（可滚动、可复制）。
+- 日志保存在游戏自身的 `savedata/krkr.console.log` 和轮转文件，与桌面/引擎默认路径统一。
+  启动器在验证启动参数前记住最近尝试的游戏，通过 `--log-dir` 指向 `savedata/`；核心在启动时
+  （GPU 初始化前）自动打开滚动日志，写入构建信息头与平台/Android 设备信息，并应用
+  `-log-max-size` / `-log-max-files`。启动参数中的 `-log-dir=` 与 `-forcelog=` 不覆盖
+  启动器的保存位置，也不清除之前日志。启动器只在引擎未能启动的本地失败时追加错误行，
+  正常运行日志由核心写入；查看/导出读取同一目录，包括启动失败的游戏，不遍历全盘或另建
+  应用私有会话目录。
 - 「导出诊断报告」先显示隐私提示，再通过系统文件选择器保存 ZIP；原生
-  `nativeExportDiagnostics` 只打包所选会话目录内规范的 `krkr.console.log` /
+  `nativeExportDiagnostics` 只打包所选游戏 savedata 目录内规范的 `krkr.console.log` /
   `krkr.console.N.log`（非递归、跳过符号链接及其他文件），`manifest.json` 携带
-  `build` 构建信息对象和可用的 `ApplicationExitInfo` 退出摘要。
+  `build` 构建信息对象、设备型号/系统及可用的 `ApplicationExitInfo` 退出摘要；
+  没有控制台日志时也允许导出仅含 manifest 的 ZIP。APK 不自动上传报告。
 - 异常退出后的原因由 API 30+ 的 `ApplicationExitInfo` 读取（崩溃、原生崩溃、ANR、
   低内存、信号、用户请求等）；旧系统不提供该信息。已有磁盘日志无需等待退出流程即可导出。
 - 复制环境信息与三类反馈链接均使用英语字段和模板标题前缀；链接预填英语正文与环境摘要，
@@ -155,3 +161,15 @@ Windows/Linux 构建同样使用 SPIR-V-only，只有 macOS 需要宿主 `spirv-
 `platforms/android/app/java/org/tvp/kirikiri2/` 和
 `cpp/core/environ/android/AndroidUtils.cpp`。启动图标沿用同一提交中的
 `platforms/android/app/res/mipmap-*/ic_launcher.png`，版权与许可随本仓库分发。
+
+### Android Vulkan 兼容性与诊断
+
+所有平台统一使用 SDL 3.4.8 的 `SDL_CreateGPUDeviceWithProperties`，不请求当前
+2D 后端未使用的 shaderClipDistance、depthClamp、drawIndirectFirstInstance 和 samplerAnisotropy；
+所有平台的 2D 管线统一设置 depth clip，保持实际使用的 stencil/混合等能力检查。
+着色器格式由实际构建产物决定（Vulkan SPIR-V / Metal MSL），不按操作系统改变能力契约，
+仍不回落 CPU 合成。所有平台及 CPU 架构共享 SDL_GPU 诊断：核心启动时记录平台与系统信息；
+SDL GPU 实际创建设备时转发真实创建过程的 SDL 日志与错误，成功时读取实际 GPU 名称、
+后端、驱动版本。
+不额外加载 Vulkan 动态库、创建探测实例或枚举设备；创建失败不等于设备没有 GPU。
+旧 Mali 机型是否兼容仍须以真机首帧和渲染验收为准。

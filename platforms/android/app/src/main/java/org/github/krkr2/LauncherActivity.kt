@@ -62,11 +62,16 @@ class LauncherActivity : AppCompatActivity() {
         }
 
     private var pendingDiagnosticsJson = "{}"
+    private var pendingDiagnosticsDirectory = ""
+    private var exportingDiagnostics = false
 
     private val diagnosticsSaver: ActivityResultLauncher<String> =
         registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
             if (uri != null) {
                 writeDiagnostics(uri)
+            } else {
+                pendingDiagnosticsDirectory = ""
+                pendingDiagnosticsJson = "{}"
             }
         }
 
@@ -75,6 +80,8 @@ class LauncherActivity : AppCompatActivity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        pendingDiagnosticsDirectory = state?.getString("diagnosticDirectory").orEmpty()
+        pendingDiagnosticsJson = state?.getString("diagnosticJson") ?: "{}"
         try {
             settings = LauncherSettings(
                 File(filesDir, "settings.json"),
@@ -111,6 +118,12 @@ class LauncherActivity : AppCompatActivity() {
             pendingStorageAction = null
             action?.invoke()
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("diagnosticDirectory", pendingDiagnosticsDirectory)
+        outState.putString("diagnosticJson", pendingDiagnosticsJson)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onDestroy() {
@@ -367,6 +380,12 @@ class LauncherActivity : AppCompatActivity() {
             showError(getString(R.string.cannot_open, File(path).name))
             return false
         }
+        val logDirectory = gameLogDirectory(path)
+        // Track failed launch attempts too; do not change the recent-played UI.
+        getPreferences(MODE_PRIVATE).edit()
+            .putString("diagnosticGamePath", path)
+            .putLong("diagnosticLaunchTime", System.currentTimeMillis())
+            .apply()
         try {
             val config = settings.forGame(path)
             var entry = config.read("launchFile", "")
@@ -375,27 +394,35 @@ class LauncherActivity : AppCompatActivity() {
             if (entry.isNotEmpty()) {
                 val selected = File(path, entry)
                 if (!GameLibrary.validName(entry) || !selected.isFile) {
+                    appendLauncherLog(logDirectory, "Invalid game entry: $entry")
                     showError(getString(R.string.cannot_open, entry))
                     return false
                 }
                 target = selected.absolutePath
             }
-            val arguments = arrayListOf("--game", target)
+            val arguments = arrayListOf("--game", target, "--log-dir", logDirectory.absolutePath)
             val script = entry.lowercase(Locale.ROOT).endsWith(".tjs")
             arguments.addAll(buildArguments(config, if (script) entry else ""))
             val argv = arguments.toTypedArray()
-            EngineSettings.checkLaunch(argv)
+            try {
+                EngineSettings.checkLaunch(argv)
+            } catch (failure: LinkageError) {
+                appendLauncherLog(logDirectory, "Native launcher unavailable: ${failure.message}")
+                showError(failure.message)
+                return false
+            }
             launching = true
             val intent = Intent(this, GameActivity::class.java)
                 .putExtra(GameActivity.EXTRA_ARGUMENTS, argv)
                 .putExtra(GameActivity.EXTRA_TITLE, title ?: "")
-                .putExtra(GameActivity.EXTRA_LOG_DIR, File(path, "savedata").absolutePath)
+                .putExtra(GameActivity.EXTRA_LOG_DIR, logDirectory.absolutePath)
             startActivity(intent)
             getPreferences(MODE_PRIVATE).edit().putString("recentPath", path).apply()
             recent.value = path
             return true
         } catch (failure: Exception) {
             launching = false
+            appendLauncherLog(logDirectory, "Launch failed: ${failure.message}")
             showError(failure.message)
             return false
         }
@@ -428,6 +455,10 @@ class LauncherActivity : AppCompatActivity() {
             arguments.add(language)
         }
         val extra = engineArguments(config.read(ARGUMENTS, "")).toMutableList()
+        // Keep the launcher-managed log location and early startup record.
+        extra.removeAll {
+            it.substringBefore('=') in setOf("-log-dir", "--log-dir", "-forcelog", "--forcelog")
+        }
         if (script.isNotEmpty()) {
             extra.removeAll { it.startsWith("-startup=") }
             extra.add("-startup=$script")
@@ -539,7 +570,7 @@ class LauncherActivity : AppCompatActivity() {
         val architecture = if (Build.SUPPORTED_ABIS.isNotEmpty()) Build.SUPPORTED_ABIS[0] else ""
         val exit = AndroidExitDiagnostics.latestGameExit(this, ":game")
         return org.github.krkr2.environmentSnapshot(
-            json, architecture, "Not available", "SDL_GPU", "SDL3", "Release", exit
+            json, architecture, "Not probed", "SDL_GPU", "SDL3", "Release", exit
         )
     }
 
@@ -551,18 +582,23 @@ class LauncherActivity : AppCompatActivity() {
         showTextDialog(getString(R.string.build_information), environmentSummary())
     }
 
+    private fun diagnosticDirectory(): File? {
+        val prefs = getPreferences(MODE_PRIVATE)
+        return latestDiagnosticDirectory(
+            prefs.getString("diagnosticGamePath", null) ?: prefs.getString("recentPath", null)
+        )
+    }
+
     fun showLogs() {
-        val preview = loadLogPreview(filesDir, 32768)
+        val directory = diagnosticDirectory()
+        val preview = directory?.let { loadLogPreviewFromDirectory(it, 32768) }
         if (preview == null) {
             showTextDialog(getString(R.string.view_logs), getString(R.string.no_logs))
             return
         }
-        val directory = findLatestLogDirectory(filesDir)
-        val logs: List<File> = if (directory == null) emptyList() else findConsoleLogFiles(directory)
-        val path = if (logs.isEmpty()) preview.fileName else logs[logs.size - 1].absolutePath
         showTextDialog(
             getString(R.string.view_logs) + " - " + preview.fileName,
-            path + "\n\n" + preview.content
+            File(requireNotNull(directory), preview.fileName).absolutePath + "\n\n" + preview.content
         )
     }
 
@@ -587,49 +623,43 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     private fun beginDiagnosticsExport() {
-        val directory = findLatestLogDirectory(filesDir)
-        if (directory == null) {
-            showError(getString(R.string.no_logs))
-            return
-        }
-        val exit = AndroidExitDiagnostics.latestGameExit(this, ":game")
-        pendingDiagnosticsJson = exitDetailsJson(exit)
+        if (exportingDiagnostics) return
+        // Pin the selected session across the document picker and Activity recreation.
+        val directory = diagnosticDirectory()
+        pendingDiagnosticsDirectory = directory?.absolutePath.orEmpty()
+        val exit = exitForDiagnosticLaunch(
+            getPreferences(MODE_PRIVATE).getLong("diagnosticLaunchTime", 0L),
+            AndroidExitDiagnostics.latestGameExit(this, ":game")
+        )
+        pendingDiagnosticsJson = diagnosticDetailsJson(
+            exit, Build.MANUFACTURER, Build.MODEL, Build.VERSION.RELEASE, Build.VERSION.SDK_INT
+        )
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         diagnosticsSaver.launch("krkr2-diagnostics-$stamp.zip")
     }
 
     private fun writeDiagnostics(destination: Uri) {
-        val directory = findLatestLogDirectory(filesDir)
-        if (directory == null) {
-            showError(getString(R.string.no_logs))
-            return
-        }
-        val temporary = File(cacheDir, "diagnostics-export.zip")
+        if (exportingDiagnostics) return
+        exportingDiagnostics = true
+        val directory = pendingDiagnosticsDirectory
         val details = pendingDiagnosticsJson
+        pendingDiagnosticsDirectory = ""
+        pendingDiagnosticsJson = "{}"
         fun fail(failure: Throwable) {
             val reason = failure.message?.takeIf { it.isNotEmpty() } ?: failure.javaClass.simpleName
             runOnUiThread { showError(getString(R.string.diagnostics_export_failed, reason)) }
         }
         Thread({
+            var temporaryDirectory: File? = null
             try {
-                if (temporary.exists() && !temporary.delete()) {
-                    throw IOException("Unable to replace temporary report")
-                }
-                EngineSettings.nativeExportDiagnostics(
-                    directory.absolutePath, temporary.absolutePath, details
-                )
+                val staging = Files.createTempDirectory(cacheDir.toPath(), "diagnostics-export-").toFile()
+                temporaryDirectory = staging
+                val temporary = File(staging, "diagnostics.zip")
+                EngineSettings.nativeExportDiagnostics(directory, temporary.absolutePath, details)
                 FileInputStream(temporary).use { input ->
-                    val output = contentResolver.openOutputStream(destination, "w")
+                    val output = contentResolver.openOutputStream(destination, "wt")
                         ?: throw IOException("Unable to open destination")
-                    output.use { out ->
-                        val buffer = ByteArray(16384)
-                        while (true) {
-                            val count = input.read(buffer)
-                            if (count == -1) break
-                            out.write(buffer, 0, count)
-                        }
-                        out.flush()
-                    }
+                    output.use { out -> input.copyTo(out) }
                 }
                 runOnUiThread {
                     Toast.makeText(this, R.string.diagnostics_exported, Toast.LENGTH_LONG).show()
@@ -639,9 +669,8 @@ class LauncherActivity : AppCompatActivity() {
             } catch (failure: LinkageError) {
                 fail(failure)
             } finally {
-                if (temporary.exists()) {
-                    temporary.delete()
-                }
+                temporaryDirectory?.deleteRecursively()
+                runOnUiThread { exportingDiagnostics = false }
             }
         }, "diagnostics-export").start()
     }

@@ -1,6 +1,7 @@
 #include "GpuDiagnostics.h"
 #include "TVPPlatform.h"
 #include "SdlGpu.h"
+#include "SdlGpuDeviceContract.h"
 #include "GpuOperatorRegistry.h"
 #include "SdlGpuMeshCompute.h"
 #include "MotionMesh.h"
@@ -20,6 +21,8 @@
 #include "launch/DesktopLaunch.h"
 
 #include <SDL3/SDL.h>
+#include "TVPLog.h"
+#include "TVPFileLog.h"
 
 #include <algorithm>
 #include <atomic>
@@ -31,6 +34,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+
 
 extern "C" {
 // 由 cpp/core/visual/tvpgl.cpp 的 TVPCreateTable() 生成，和软件路径共用同一份。
@@ -118,7 +122,8 @@ namespace krkr::sdl::gpu {
                 krkr::render_metrics::MetricsTimingEnabled();
             const auto start = timing ? std::chrono::steady_clock::now()
                                       : std::chrono::steady_clock::time_point{};
-            auto *pipeline = SDL_CreateGPUGraphicsPipeline(dev, info);
+            const auto compatible = WithDevicePipelineContract(*info);
+            auto *pipeline = SDL_CreateGPUGraphicsPipeline(dev, &compatible);
             if(auto *metrics = krkr::render_metrics::current)
                 ++metrics->timing.pipelineBuilds;
             if(timing) {
@@ -407,11 +412,7 @@ namespace krkr::sdl::gpu {
         }
 
         SDL_GPUShaderFormat DeviceShaderFormats() {
-#if defined(TVP_PLATFORM_MACOS)
-            return SDL_GPU_SHADERFORMAT_MSL;
-#else
-            return SDL_GPU_SHADERFORMAT_SPIRV;
-#endif
+            return RectVertexBlob().format;
         }
 
         // 把 BlendMode 映射到固定管线状态。各通道用同样的因子与操作，
@@ -829,28 +830,95 @@ namespace krkr::sdl::gpu {
         }
     }
 
+    namespace {
+        // Capture diagnostics from the real SDL device creation; no extra probe
+        // or loader.
+        class SdlGpuLog {
+            SDL_LogOutputFunction previous = nullptr;
+            void *previousData = nullptr;
+            bool installed = false;
+
+            static void SDLCALL Output(void *data, int category,
+                                       SDL_LogPriority priority,
+                                       const char *message) {
+                const auto &scope = *static_cast<SdlGpuLog *>(data);
+                if(scope.previous)
+                    scope.previous(scope.previousData, category, priority,
+                                   message);
+                if(category != SDL_LOG_CATEGORY_GPU &&
+                   priority < SDL_LOG_PRIORITY_WARN)
+                    return;
+                const auto level = priority >= SDL_LOG_PRIORITY_ERROR
+                    ? TVPLogLevel::Error
+                    : priority >= SDL_LOG_PRIORITY_WARN ? TVPLogLevel::Warn
+                                                        : TVPLogLevel::Info;
+                TVPWriteFileLog(level, "sdl", message ? message : "");
+            }
+
+        public:
+            SdlGpuLog() {
+                if(!TVPIsFileLogEnabled())
+                    return;
+                SDL_GetLogOutputFunction(&previous, &previousData);
+                SDL_SetLogOutputFunction(Output, this);
+                installed = true;
+            }
+            ~SdlGpuLog() {
+                if(installed) {
+                    SDL_SetLogOutputFunction(previous, previousData);
+                    TVPFlushFileLog();
+                }
+            }
+        };
+    } // namespace
+
     bool Device::Create() {
         Reset();
         lastError.clear();
+        TVPLog(TVPLogLevel::Info, "gpu", "SDL GPU initialization");
         if(!Supported()) {
             lastError = "shader toolchain was unavailable at build time";
+            TVPLog(TVPLogLevel::Error, "gpu", lastError);
             return false;
         }
-        if(!Supported()) {
-            lastError =
-                "no shader binary available for this platform's GPU backend";
-            return false;
-        }
+        SdlGpuLog sdlLog;
         // 调试模式会打开后端验证层，诊断时用 KRKR2_GPU_DEBUG=1 启用；
         // 0/false/off/no 关闭（开关语义见 EnvSwitch.h）。
         const bool debugMode =
             krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_DEBUG", false);
-        device = SDL_CreateGPUDevice(DeviceShaderFormats(), debugMode, nullptr);
-        if(!device) {
+        const auto props = SDL_CreateProperties();
+        if(!props) {
             lastError =
-                std::string("SDL_CreateGPUDevice failed: ") + SDL_GetError();
+                std::string("SDL_CreateProperties failed: ") + SDL_GetError();
+            TVPLog(TVPLogLevel::Error, "gpu", lastError);
             return false;
         }
+        const bool configured =
+            ConfigureDeviceProperties(props, DeviceShaderFormats(), debugMode);
+        if(configured)
+            device = SDL_CreateGPUDeviceWithProperties(props);
+        if(!device)
+            lastError =
+                std::string(configured
+                                ? "SDL_CreateGPUDeviceWithProperties failed: "
+                                : "SDL GPU property configuration failed: ") +
+                SDL_GetError();
+        SDL_DestroyProperties(props);
+        if(!device) {
+            TVPLog(TVPLogLevel::Error, "gpu", lastError);
+            TVPFlushFileLog();
+            return false;
+        }
+        const auto gpuProperties =
+            SDL_GetGPUDeviceProperties(static_cast<SDL_GPUDevice *>(device));
+        TVPLogFmt(
+            TVPLogLevel::Info, "gpu", "SDL GPU: {} backend={} driver={}",
+            SDL_GetStringProperty(gpuProperties,
+                                  SDL_PROP_GPU_DEVICE_NAME_STRING, "unknown"),
+            SDL_GetGPUDeviceDriver(static_cast<SDL_GPUDevice *>(device)),
+            SDL_GetStringProperty(gpuProperties,
+                                  SDL_PROP_GPU_DEVICE_DRIVER_VERSION_STRING,
+                                  "unknown"));
         if(krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_MESH", true)) {
             const auto properties = SDL_GetGPUDeviceProperties(
                 static_cast<SDL_GPUDevice *>(device));
@@ -894,7 +962,7 @@ namespace krkr::sdl::gpu {
             // 创建与销毁串行化：纹理创建可能来自加载线程，销毁发生在宿主退出。
             std::mutex mutex;
             // 创建失败（例如构建期没有着色器）后不再重试，避免每次取设备都
-            // 调一次 SDL_CreateGPUDevice。成功创建过再被销毁则允许重建——
+            // 尝试创建 SDL_GPUDevice。成功创建过再被销毁则允许重建——
             // 同一进程内先后跑 headless 与窗口宿主时才不会静默降级。
             bool creationFailed = false;
             int createCount = 0;
