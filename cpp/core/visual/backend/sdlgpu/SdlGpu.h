@@ -767,7 +767,8 @@ namespace krkr::sdl::gpu {
         int x = 0, y = 0, w = 0, h = 0;
     };
 
-    // 采样方式。引擎画面与虚拟光标用最近邻，视频叠加层用线性。
+    // 采样方式。主画面与视频叠加层用线性（窗口缩放对应原版默认开启的
+    // 线性过滤），虚拟光标与 FPS 叠加层用最近邻。
     enum class PresentFilter { Nearest, Linear };
 
     class Device {
@@ -891,8 +892,8 @@ namespace krkr::sdl::gpu {
                              PresentFilter filter = PresentFilter::Nearest,
                              bool blend = false);
 
-        // 等价于 PresentInto(..., RGBA8, dst = clip, 不混合)：离屏 RGBA8 目标
-        // （截帧）的快捷入口。
+        // 等价于 PresentInto(..., RGBA8, Linear, 不混合)：离屏 RGBA8 目标
+        // （截帧）的快捷入口，采样方式与窗口主画面一致。
         bool PresentHandleInto(void *commandBuffer, void *sourceTexture,
                                void *targetTexture, int dstX, int dstY,
                                int dstW, int dstH);

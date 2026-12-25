@@ -8738,7 +8738,7 @@ namespace krkr::sdl::gpu {
                                         SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM) };
         const PresentRect rect{ dstX, dstY, dstW, dstH };
         return PresentInto(commandBuffer, sourceTexture, target, rect, rect,
-                           PresentFilter::Nearest, false);
+                           PresentFilter::Linear, false);
     }
 } // namespace krkr::sdl::gpu
 

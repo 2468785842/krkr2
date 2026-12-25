@@ -146,7 +146,9 @@
   纯函数与单测在 `cpp/core/host/sdl3/WindowMapping.h`、`window_mapping_test.cpp`）、视频叠加层
   与虚拟光标（视频帧先经 `SDL_ConvertPixelsAndColorspace` 按 BT.601 limited → sRGB 转 RGBA 再上传；
   光标预生成带透明边缘的小 RGBA 纹理按 alpha 叠加）。窗口主呈现只开一个 render pass：清屏、主画面、
-  视频、虚拟光标与 FPS 叠加都在同一个 pass 内完成，结束时提交一次命令缓冲。
+  视频、虚拟光标与 FPS 叠加都在同一个 pass 内完成，结束时提交一次命令缓冲。主画面与视频叠加层
+  用线性过滤缩放（对应原版默认开启的窗口缩放插值，窗口像素尺寸与图层尺寸不同时不再出现最近邻
+  锯齿），虚拟光标与 FPS 叠加层保持最近邻。
 - `--show-fps`（presence-only 布尔开关，`settings.render.showFps` 默认关）的窗口叠加层：由
   离屏 RGBA32 surface 和 `SDL_CreateSoftwareRenderer` 画同一份
   调试字体，`SDL_FlushRenderer` 后用 copy pass 上传独立纹理，再在呈现 pass 中用现有 alpha 混合
