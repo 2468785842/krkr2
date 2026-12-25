@@ -123,7 +123,10 @@ HeadlessHost：延迟取帧、GPU 快照/Download、帧哈希
 5. **呈现**：`GetPresentationFrame()` 在 GPU 副本有效时返回 `SdlGpuFrame`，宿主先 `EnsureGpu`
    再校验设备/尺寸；`SdlHost` 在同一台共享设备上用一次 swapchain render pass 完成清屏、主画面
    （letterbox）、视频、虚拟光标与可选 FPS 叠加，并用 fence 保活至下一帧。所有平台都走
-   SDL_GPU swapchain（macOS Metal、Windows/Linux/Android Vulkan）；窗口 `SDL_Renderer` 呈现路径与
+   SDL_GPU swapchain（macOS Metal、Windows/Linux/Android Vulkan）；设备创建共用 Properties API，
+   仅声明实际构建的着色器格式，统一关闭 2D 后端不用的 clip distance、depth clamp、
+   indirect first instance、anisotropy，统一开启管线 depth clip。不为特定系统或设备绕过检查。
+   窗口 `SDL_Renderer` 呈现路径与
    `KRKR2_GPU_PRESENT` 开关已删除。`RGBAFrame` 或跨设备/尺寸不符的帧只经 `UploadSoftwareFrame`
    转成 GPU 纹理呈现，不是 CPU 合成。像素/平台边界见[纹理呈现](render-presentation.md)。
 6. **无头**：`HeadlessHost` 交帧时冻结 GPU 快照并递增帧序号，帧状态/哈希/截图请求才触发

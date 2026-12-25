@@ -162,9 +162,10 @@ Windows/Linux 构建同样使用 SPIR-V-only，只有 macOS 需要宿主 `spirv-
 
 ### Android Vulkan 兼容性与诊断
 
-SDL 3.4.8 创建 Android GPU 设备时使用 `SDL_CreateGPUDeviceWithProperties`，不请求当前
+所有平台统一使用 SDL 3.4.8 的 `SDL_CreateGPUDeviceWithProperties`，不请求当前
 2D 后端未使用的 shaderClipDistance、depthClamp、drawIndirectFirstInstance 和 samplerAnisotropy；
-2D 管线设置 depth clip，保持实际使用的 stencil/混合等能力检查。桌面端创建方式不变，
+所有平台的 2D 管线统一设置 depth clip，保持实际使用的 stencil/混合等能力检查。
+着色器格式由实际构建产物决定（Vulkan SPIR-V / Metal MSL），不按操作系统改变能力契约，
 仍不回落 CPU 合成。所有平台及 CPU 架构共享 SDL_GPU 诊断：记录真实创建过程的 SDL
 日志与错误，成功时读取实际 GPU 名称、后端、驱动版本以及 SDL 提供的系统信息。
 不额外加载 Vulkan 动态库、创建探测实例或枚举设备；创建失败不等于设备没有 GPU。

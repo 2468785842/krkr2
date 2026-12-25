@@ -1,6 +1,7 @@
 #include "GpuDiagnostics.h"
 #include "TVPPlatform.h"
 #include "SdlGpu.h"
+#include "SdlGpuDeviceContract.h"
 #include "GpuOperatorRegistry.h"
 #include "SdlGpuMeshCompute.h"
 #include "MotionMesh.h"
@@ -121,14 +122,8 @@ namespace krkr::sdl::gpu {
                 krkr::render_metrics::MetricsTimingEnabled();
             const auto start = timing ? std::chrono::steady_clock::now()
                                       : std::chrono::steady_clock::time_point{};
-#if defined(TVP_PLATFORM_ANDROID)
-            // The 2D shaders emit z=0,w=1, so clipping rather than clamping
-            // depth preserves their output, including stencil passes.
-            auto compatible = *info;
-            compatible.rasterizer_state.enable_depth_clip = true;
-            info = &compatible;
-#endif
-            auto *pipeline = SDL_CreateGPUGraphicsPipeline(dev, info);
+            const auto compatible = WithDevicePipelineContract(*info);
+            auto *pipeline = SDL_CreateGPUGraphicsPipeline(dev, &compatible);
             if(auto *metrics = krkr::render_metrics::current)
                 ++metrics->timing.pipelineBuilds;
             if(timing) {
@@ -417,11 +412,7 @@ namespace krkr::sdl::gpu {
         }
 
         SDL_GPUShaderFormat DeviceShaderFormats() {
-#if defined(TVP_PLATFORM_MACOS)
-            return SDL_GPU_SHADERFORMAT_MSL;
-#else
-            return SDL_GPU_SHADERFORMAT_SPIRV;
-#endif
+            return RectVertexBlob().format;
         }
 
         // 把 BlendMode 映射到固定管线状态。各通道用同样的因子与操作，
@@ -891,11 +882,7 @@ namespace krkr::sdl::gpu {
                   SDL_GetNumLogicalCPUCores(), SDL_GetSystemRAM());
         if(!Supported()) {
             lastError = "shader toolchain was unavailable at build time";
-            return false;
-        }
-        if(!Supported()) {
-            lastError =
-                "no shader binary available for this platform's GPU backend";
+            TVPLog(TVPLogLevel::Error, "gpu", lastError);
             return false;
         }
         SdlGpuLog sdlLog;
@@ -903,50 +890,25 @@ namespace krkr::sdl::gpu {
         // 0/false/off/no 关闭（开关语义见 EnvSwitch.h）。
         const bool debugMode =
             krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_DEBUG", false);
-#if defined(TVP_PLATFORM_ANDROID)
-        // SDL 3.4.8 defaults to requiring desktop-oriented Vulkan features.
-        // None of these optional capabilities is used by the 2D backend.
         const auto props = SDL_CreateProperties();
         if(!props) {
-            lastError = SDL_GetError();
+            lastError =
+                std::string("SDL_CreateProperties failed: ") + SDL_GetError();
+            TVPLog(TVPLogLevel::Error, "gpu", lastError);
             return false;
         }
         const bool configured =
-            SDL_SetBooleanProperty(props,
-                                   SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN,
-                                   debugMode) &&
-            SDL_SetBooleanProperty(
-                props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN,
-                true) &&
-            SDL_SetBooleanProperty(
-                props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_CLIP_DISTANCE_BOOLEAN,
-                false) &&
-            SDL_SetBooleanProperty(
-                props,
-                SDL_PROP_GPU_DEVICE_CREATE_FEATURE_DEPTH_CLAMPING_BOOLEAN,
-                false) &&
-            SDL_SetBooleanProperty(
-                props,
-                SDL_PROP_GPU_DEVICE_CREATE_FEATURE_INDIRECT_DRAW_FIRST_INSTANCE_BOOLEAN,
-                false) &&
-            SDL_SetBooleanProperty(
-                props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_ANISOTROPY_BOOLEAN,
-                false);
+            ConfigureDeviceProperties(props, DeviceShaderFormats(), debugMode);
         if(configured)
             device = SDL_CreateGPUDeviceWithProperties(props);
-        const std::string creationError = device ? "" : SDL_GetError();
+        if(!device)
+            lastError =
+                std::string(configured
+                                ? "SDL_CreateGPUDeviceWithProperties failed: "
+                                : "SDL GPU property configuration failed: ") +
+                SDL_GetError();
         SDL_DestroyProperties(props);
-#else
-        device = SDL_CreateGPUDevice(DeviceShaderFormats(), debugMode, nullptr);
-#endif
         if(!device) {
-#if defined(TVP_PLATFORM_ANDROID)
-            lastError =
-                "SDL_CreateGPUDeviceWithProperties failed: " + creationError;
-#else
-            lastError =
-                std::string("SDL_CreateGPUDevice failed: ") + SDL_GetError();
-#endif
             TVPLog(TVPLogLevel::Error, "gpu", lastError);
             TVPFlushFileLog();
             return false;
@@ -1004,7 +966,7 @@ namespace krkr::sdl::gpu {
             // 创建与销毁串行化：纹理创建可能来自加载线程，销毁发生在宿主退出。
             std::mutex mutex;
             // 创建失败（例如构建期没有着色器）后不再重试，避免每次取设备都
-            // 调一次 SDL_CreateGPUDevice。成功创建过再被销毁则允许重建——
+            // 尝试创建 SDL_GPUDevice。成功创建过再被销毁则允许重建——
             // 同一进程内先后跑 headless 与窗口宿主时才不会静默降级。
             bool creationFailed = false;
             int createCount = 0;
