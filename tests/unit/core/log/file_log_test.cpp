@@ -121,6 +121,31 @@ TEST_CASE("diagnostic ZIP includes only closed logs and the manifest",
     REQUIRE(content.at("logs/krkr.console.log") == read(s.file));
 }
 
+TEST_CASE("Android diagnostic export can contain only a manifest", "[log]") {
+    LogSession s;
+    const auto zip = s.root / "manifest-only.zip";
+    const std::string manifest = R"({"logs_available":false})";
+    REQUIRE_THROWS(TVPExportLogArchive(zip, {}, manifest));
+    TVPExportLogArchive(zip, {}, manifest, true);
+    std::unique_ptr<archive, decltype(&archive_read_free)> reader(
+        archive_read_new(), archive_read_free);
+    auto *r = reader.get();
+    archive_read_support_format_zip(r);
+#if defined(TVP_PLATFORM_WINDOWS)
+    REQUIRE(archive_read_open_filename_w(r, zip.c_str(), 10240) == ARCHIVE_OK);
+#else
+    REQUIRE(archive_read_open_filename(r, zip.c_str(), 10240) == ARCHIVE_OK);
+#endif
+    archive_entry *entry = nullptr;
+    REQUIRE(archive_read_next_header(r, &entry) == ARCHIVE_OK);
+    REQUIRE(std::string(archive_entry_pathname(entry)) == "manifest.json");
+    std::string data(static_cast<size_t>(archive_entry_size(entry)), '\0');
+    REQUIRE(archive_read_data(r, data.data(), data.size()) ==
+            static_cast<la_ssize_t>(data.size()));
+    REQUIRE(data == manifest);
+    REQUIRE(archive_read_next_header(r, &entry) == ARCHIVE_EOF);
+}
+
 TEST_CASE("file log header records generated build metadata", "[log]") {
     LogSession s;
     REQUIRE(TVPStartFileLog(s.root, true));

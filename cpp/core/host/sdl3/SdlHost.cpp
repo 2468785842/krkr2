@@ -3406,6 +3406,7 @@ namespace krkr::sdl {
             } catch(const std::exception &error) {
                 std::fprintf(stderr, "krkr2: %s\n", error.what());
 #if defined(TVP_PLATFORM_ANDROID)
+                TVPLog(TVPLogLevel::Error, "startup", error.what());
                 ShowMessage(error.what(), "KrKr2", {});
 #endif
             }
@@ -3415,6 +3416,7 @@ namespace krkr::sdl {
         } catch(const std::exception &error) {
             std::fprintf(stderr, "krkr2: %s\n", error.what());
 #if defined(TVP_PLATFORM_ANDROID)
+            TVPLog(TVPLogLevel::Error, "startup", error.what());
             ShowMessage(error.what(), "KrKr2", {});
 #endif
             result = 1;

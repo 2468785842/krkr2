@@ -87,9 +87,9 @@ Java_org_github_krkr2_EngineSettings_nativeExportDiagnostics(
     JNIEnv *env, jclass, jstring logDirectory, jstring output,
     jstring details) {
     try {
-        const auto files = findLogs(pathFromJava(env, logDirectory));
-        if(files.empty())
-            throw std::runtime_error("No session logs are available yet");
+        const auto directory = krkr::android::FromJava(env, logDirectory);
+        const auto files = directory.empty() ? std::vector<fs::path>{}
+                                             : findLogs(fs::u8path(directory));
         nlohmann::json build = nlohmann::json::object();
         try {
             build = nlohmann::json::parse(krkr2::build::Json());
@@ -105,21 +105,27 @@ Java_org_github_krkr2_EngineSettings_nativeExportDiagnostics(
             { "configuration", build.value("configuration", "") },
             { "sdl", "3.4.8" },
             { "host", "android-launcher" },
-            { "source", "existing-logs" },
+            { "source", files.empty() ? "manifest-only" : "session-logs" },
+            { "logs_available", !files.empty() },
             { "build", build }
         };
         if(details) {
             const auto text = krkr::android::FromJava(env, details);
             if(!text.empty()) {
                 auto extra = nlohmann::json::parse(text);
-                if(extra.is_object())
-                    manifest["exit"] = std::move(extra);
+                if(extra.is_object()) {
+                    if(extra.contains("device"))
+                        manifest["device"] = extra["device"];
+                    if(extra.contains("exit"))
+                        manifest["exit"] = extra["exit"];
+                }
             }
         }
         TVPExportLogArchive(
             pathFromJava(env, output), files,
             manifest.dump(2, ' ', false,
-                          nlohmann::json::error_handler_t::replace));
+                          nlohmann::json::error_handler_t::replace),
+            true);
     } catch(const std::exception &error) {
         report(env, error);
     }

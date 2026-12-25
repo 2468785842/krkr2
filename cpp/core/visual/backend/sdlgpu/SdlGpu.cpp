@@ -20,6 +20,10 @@
 #include "launch/DesktopLaunch.h"
 
 #include <SDL3/SDL.h>
+#if defined(TVP_PLATFORM_ANDROID)
+#include <vulkan/vulkan.h>
+#include "TVPLog.h"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -31,6 +35,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#if defined(TVP_PLATFORM_ANDROID)
+#include <memory>
+#include <type_traits>
+#include <vector>
+#endif
 
 extern "C" {
 // 由 cpp/core/visual/tvpgl.cpp 的 TVPCreateTable() 生成，和软件路径共用同一份。
@@ -118,6 +127,13 @@ namespace krkr::sdl::gpu {
                 krkr::render_metrics::MetricsTimingEnabled();
             const auto start = timing ? std::chrono::steady_clock::now()
                                       : std::chrono::steady_clock::time_point{};
+#if defined(TVP_PLATFORM_ANDROID)
+            // The 2D shaders emit z=0,w=1, so clipping rather than clamping
+            // depth preserves their output, including stencil passes.
+            auto compatible = *info;
+            compatible.rasterizer_state.enable_depth_clip = true;
+            info = &compatible;
+#endif
             auto *pipeline = SDL_CreateGPUGraphicsPipeline(dev, info);
             if(auto *metrics = krkr::render_metrics::current)
                 ++metrics->timing.pipelineBuilds;
@@ -829,6 +845,103 @@ namespace krkr::sdl::gpu {
         }
     }
 
+#if defined(TVP_PLATFORM_ANDROID)
+    namespace {
+        void LogVulkanDeviceFeatures() {
+            // A rejected SDL device is not evidence that the phone has no GPU.
+            // Probe the system loader independently, without enabling features
+            // or creating a logical device. Keep this off the successful path.
+            auto *loader = SDL_LoadObject("libvulkan.so");
+            if(!loader) {
+                TVPLogFmt(TVPLogLevel::Warn, "gpu",
+                          "Vulkan loader unavailable: {}", SDL_GetError());
+                return;
+            }
+            const std::unique_ptr<SDL_SharedObject, decltype(&SDL_UnloadObject)>
+                library(loader, SDL_UnloadObject);
+            const auto getProc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
+                SDL_LoadFunction(loader, "vkGetInstanceProcAddr"));
+            if(!getProc) {
+                TVPLog(TVPLogLevel::Warn, "gpu",
+                       "Vulkan loader has no vkGetInstanceProcAddr");
+                return;
+            }
+            const auto create = reinterpret_cast<PFN_vkCreateInstance>(
+                getProc(VK_NULL_HANDLE, "vkCreateInstance"));
+            if(!create)
+                return;
+            VkApplicationInfo app{};
+            app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+            app.pApplicationName = "KRKR2";
+            app.apiVersion = VK_API_VERSION_1_0;
+            VkInstanceCreateInfo info{};
+            info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+            info.pApplicationInfo = &app;
+            VkInstance instance = VK_NULL_HANDLE;
+            const auto result = create(&info, nullptr, &instance);
+            if(result != VK_SUCCESS) {
+                TVPLogFmt(TVPLogLevel::Warn, "gpu",
+                          "Vulkan diagnostic instance failed: {}",
+                          static_cast<int>(result));
+                return;
+            }
+            const auto destroy = reinterpret_cast<PFN_vkDestroyInstance>(
+                getProc(instance, "vkDestroyInstance"));
+            // Vulkan requires this core entry point.
+            if(!destroy)
+                return;
+            const auto release = [destroy](VkInstance value) {
+                destroy(value, nullptr);
+            };
+            const std::unique_ptr<std::remove_pointer_t<VkInstance>,
+                                  decltype(release)>
+                probe(instance, release);
+            const auto enumerate =
+                reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(
+                    getProc(instance, "vkEnumeratePhysicalDevices"));
+            const auto properties =
+                reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(
+                    getProc(instance, "vkGetPhysicalDeviceProperties"));
+            const auto features =
+                reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures>(
+                    getProc(instance, "vkGetPhysicalDeviceFeatures"));
+            if(!enumerate || !properties || !features)
+                return;
+            uint32_t count = 0;
+            if(enumerate(instance, &count, nullptr) != VK_SUCCESS)
+                return;
+            TVPLogFmt(TVPLogLevel::Warn, "gpu", "Vulkan physical devices: {}",
+                      count);
+            if(!count)
+                return;
+            std::vector<VkPhysicalDevice> devices(count);
+            const auto enumerated = enumerate(instance, &count, devices.data());
+            if(enumerated != VK_SUCCESS && enumerated != VK_INCOMPLETE)
+                return;
+            for(uint32_t i = 0; i < count; ++i) {
+                VkPhysicalDeviceProperties props{};
+                VkPhysicalDeviceFeatures supported{};
+                properties(devices[i], &props);
+                features(devices[i], &supported);
+                TVPLogFmt(TVPLogLevel::Warn, "gpu",
+                          "Vulkan device: {} API {}.{}.{} driver {} "
+                          "independentBlend={} imageCubeArray={} "
+                          "sampleRateShading={} shaderClipDistance={} "
+                          "depthClamp={} drawIndirectFirstInstance={} "
+                          "samplerAnisotropy={}",
+                          props.deviceName, VK_VERSION_MAJOR(props.apiVersion),
+                          VK_VERSION_MINOR(props.apiVersion),
+                          VK_VERSION_PATCH(props.apiVersion),
+                          props.driverVersion, supported.independentBlend,
+                          supported.imageCubeArray, supported.sampleRateShading,
+                          supported.shaderClipDistance, supported.depthClamp,
+                          supported.drawIndirectFirstInstance,
+                          supported.samplerAnisotropy);
+            }
+        }
+    } // namespace
+#endif
+
     bool Device::Create() {
         Reset();
         lastError.clear();
@@ -845,12 +958,70 @@ namespace krkr::sdl::gpu {
         // 0/false/off/no 关闭（开关语义见 EnvSwitch.h）。
         const bool debugMode =
             krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_DEBUG", false);
-        device = SDL_CreateGPUDevice(DeviceShaderFormats(), debugMode, nullptr);
-        if(!device) {
-            lastError =
-                std::string("SDL_CreateGPUDevice failed: ") + SDL_GetError();
+#if defined(TVP_PLATFORM_ANDROID)
+        // SDL 3.4.8 defaults to requiring desktop-oriented Vulkan features.
+        // None of these optional capabilities is used by the 2D backend.
+        const auto props = SDL_CreateProperties();
+        if(!props) {
+            lastError = SDL_GetError();
             return false;
         }
+        const bool configured =
+            SDL_SetBooleanProperty(props,
+                                   SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN,
+                                   debugMode) &&
+            SDL_SetBooleanProperty(
+                props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN,
+                true) &&
+            SDL_SetBooleanProperty(
+                props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_CLIP_DISTANCE_BOOLEAN,
+                false) &&
+            SDL_SetBooleanProperty(
+                props,
+                SDL_PROP_GPU_DEVICE_CREATE_FEATURE_DEPTH_CLAMPING_BOOLEAN,
+                false) &&
+            SDL_SetBooleanProperty(
+                props,
+                SDL_PROP_GPU_DEVICE_CREATE_FEATURE_INDIRECT_DRAW_FIRST_INSTANCE_BOOLEAN,
+                false) &&
+            SDL_SetBooleanProperty(
+                props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_ANISOTROPY_BOOLEAN,
+                false);
+        if(configured)
+            device = SDL_CreateGPUDeviceWithProperties(props);
+        const std::string creationError = device ? "" : SDL_GetError();
+        SDL_DestroyProperties(props);
+#else
+        device = SDL_CreateGPUDevice(DeviceShaderFormats(), debugMode, nullptr);
+#endif
+        if(!device) {
+#if defined(TVP_PLATFORM_ANDROID)
+            lastError =
+                "SDL_CreateGPUDeviceWithProperties failed: " + creationError;
+            try {
+                LogVulkanDeviceFeatures();
+            } catch(const std::exception &error) {
+                TVPLogFmt(TVPLogLevel::Warn, "gpu",
+                          "Vulkan diagnostic probe failed: {}", error.what());
+            }
+#else
+            lastError =
+                std::string("SDL_CreateGPUDevice failed: ") + SDL_GetError();
+#endif
+            return false;
+        }
+#if defined(TVP_PLATFORM_ANDROID)
+        const auto gpuProperties =
+            SDL_GetGPUDeviceProperties(static_cast<SDL_GPUDevice *>(device));
+        TVPLogFmt(
+            TVPLogLevel::Info, "gpu", "SDL GPU: {} backend={} driver={}",
+            SDL_GetStringProperty(gpuProperties,
+                                  SDL_PROP_GPU_DEVICE_NAME_STRING, "unknown"),
+            SDL_GetGPUDeviceDriver(static_cast<SDL_GPUDevice *>(device)),
+            SDL_GetStringProperty(gpuProperties,
+                                  SDL_PROP_GPU_DEVICE_DRIVER_VERSION_STRING,
+                                  "unknown"));
+#endif
         if(krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_MESH", true)) {
             const auto properties = SDL_GetGPUDeviceProperties(
                 static_cast<SDL_GPUDevice *>(device));

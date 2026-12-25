@@ -8,6 +8,7 @@ import android.os.Build
 import java.io.File
 import java.io.RandomAccessFile
 import java.net.URLEncoder
+import java.nio.file.Files
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -21,21 +22,23 @@ data class ExitInfo(
     val processName: String? = null,
 ) {
     val reasonLabel: String get() = exitReasonLabel(reason)
-    val statusLabel: String get() = exitStatusLabel(status)
+    val statusLabel: String get() = exitStatusLabel(reason, status)
 }
 
 object ExitReasons {
+    const val EXIT_SELF = 1
     const val SIGNALED = 2
     const val LOW_MEMORY = 3
     const val CRASH = 4
     const val CRASH_NATIVE = 5
     const val ANR = 6
-    const val USER_REQUESTED = 9
+    const val USER_REQUESTED = 10
 
     fun label(reason: Int): String = exitReasonLabel(reason)
 }
 
 fun exitReasonLabel(reason: Int): String = when (reason) {
+    ExitReasons.EXIT_SELF -> "Exited"
     ExitReasons.CRASH -> "Crash"
     ExitReasons.CRASH_NATIVE -> "Native crash"
     ExitReasons.ANR -> "ANR"
@@ -45,12 +48,11 @@ fun exitReasonLabel(reason: Int): String = when (reason) {
     else -> "Unknown"
 }
 
-fun exitStatusLabel(status: Int): String = when (status) {
-    1 -> "Self-signaled"
-    2 -> "Signaled"
-    3 -> "Exited"
-    4 -> "Still running"
-    else -> "Unknown"
+fun exitStatusLabel(reason: Int, status: Int): String = when {
+    reason == ExitReasons.EXIT_SELF -> "Exit code"
+    reason == ExitReasons.SIGNALED -> "Signal"
+    reason == ExitReasons.CRASH_NATIVE && status > 0 -> "Signal/status"
+    else -> "Status"
 }
 
 fun formatExitTimestamp(timestamp: Long): String {
@@ -109,7 +111,7 @@ private val consoleLogPattern = Regex("^krkr\\.console(?:\\.([0-9]+))?\\.log$")
 fun logFileIndex(name: String): Int? {
     val match = consoleLogPattern.matchEntire(name) ?: return null
     val index = match.groupValues[1]
-    return if (index.isEmpty()) 0 else index.toIntOrNull()
+    return if (index.isEmpty()) 0 else index.toIntOrNull()?.takeIf { it in 1..100 && index[0] != '0' }
 }
 
 fun findConsoleLogFiles(directory: File): List<File> {
@@ -117,7 +119,7 @@ fun findConsoleLogFiles(directory: File): List<File> {
     return directory.listFiles()
         .orEmpty()
         .asSequence()
-        .filter { it.isFile }
+        .filter { it.isFile && !Files.isSymbolicLink(it.toPath()) }
         .mapNotNull { file -> logFileIndex(file.name)?.let { index -> index to file } }
         .sortedBy { it.first }
         .map { it.second }
@@ -133,14 +135,47 @@ fun findLatestLogDirectory(filesDir: File): File? {
         val directory = stack.removeLast()
         val files = directory.listFiles().orEmpty()
         val newestLog = files.asSequence()
-            .filter { it.isFile && logFileIndex(it.name) != null }
+            .filter { it.isFile && !Files.isSymbolicLink(it.toPath()) && logFileIndex(it.name) != null }
             .maxOfOrNull { it.lastModified() }
         if (newestLog != null) {
             candidates.add(directory to newestLog)
         }
-        files.filter { it.isDirectory }.forEach { stack.add(it) }
+        files.filter { it.isDirectory && !Files.isSymbolicLink(it.toPath()) }.forEach { stack.add(it) }
     }
     return candidates.maxWithOrNull(compareBy<Pair<File, Long>> { it.second }.thenBy { it.first.path })?.first
+}
+
+// A session is created by the launcher before native validation or GPU startup.
+fun createDiagnosticSession(filesDir: File): File {
+    val root = File(filesDir, "logs")
+    if (!root.isDirectory && !root.mkdirs()) {
+        throw java.io.IOException("Unable to create diagnostic directory")
+    }
+    return Files.createTempDirectory(root.toPath(), "session-${System.currentTimeMillis()}-").toFile()
+}
+
+// Pick a session even when its console log is missing (e.g. native load failure).
+// Only fall back to an explicitly selected game's legacy savedata, not arbitrary storage.
+fun latestDiagnosticDirectory(filesDir: File, recentGamePath: String?): File? {
+    val root = File(filesDir, "logs")
+    val session = root.listFiles().orEmpty().asSequence()
+        .filter { it.isDirectory && !Files.isSymbolicLink(it.toPath()) && it.name.startsWith("session-") }
+        .maxByOrNull { it.name }
+    if (session != null) return session
+    val legacyPrivate = findLatestLogDirectory(filesDir)
+    val legacyGame = recentGamePath?.let { File(it, "savedata") }
+        ?.takeIf { !Files.isSymbolicLink(it.toPath()) && findConsoleLogFiles(it).isNotEmpty() }
+    return listOfNotNull(legacyPrivate, legacyGame).maxByOrNull { directory ->
+        findConsoleLogFiles(directory).maxOfOrNull { it.lastModified() } ?: 0L
+    }
+}
+
+// Historical process exits can belong to another game/session. Do not attach
+// a previous exit to a newly created session that failed before native startup.
+fun exitForDiagnosticSession(directory: File?, exit: ExitInfo?): ExitInfo? {
+    val started = directory?.name?.takeIf { it.startsWith("session-") }
+        ?.removePrefix("session-")?.substringBefore('-')?.toLongOrNull()
+    return if (started == null || (exit != null && exit.timestamp >= started)) exit else null
 }
 
 fun readLogTail(file: File, maxBytes: Int = 32 * 1024): String {
@@ -149,17 +184,29 @@ fun readLogTail(file: File, maxBytes: Int = 32 * 1024): String {
     val bytesToRead = length.coerceAtMost(maxBytes.toLong().coerceAtLeast(0L)).toInt()
     if (bytesToRead == 0) return ""
     val bytes = ByteArray(bytesToRead)
-    RandomAccessFile(file, "r").use { stream ->
-        stream.seek(length - bytesToRead)
-        stream.readFully(bytes)
+    return try {
+        RandomAccessFile(file, "r").use { stream ->
+            val actualLength = stream.length()
+            val count = minOf(actualLength, bytesToRead.toLong()).toInt()
+            stream.seek(actualLength - count)
+            stream.readFully(bytes, 0, count)
+            bytes.copyOf(count).toString(Charsets.UTF_8)
+        }
+    } catch (_: java.io.IOException) {
+        ""
     }
-    return bytes.toString(Charsets.UTF_8)
 }
 
 fun loadLogPreview(filesDir: File, maxBytes: Int = 32 * 1024): LogPreview? {
     val directory = findLatestLogDirectory(filesDir) ?: return null
-    val logFiles = findConsoleLogFiles(directory)
-    val latest = logFiles.lastOrNull() ?: return null
+    return loadLogPreviewFromDirectory(directory, maxBytes)
+}
+
+fun loadLogPreviewFromDirectory(directory: File, maxBytes: Int = 32 * 1024): LogPreview? {
+    // spdlog rotates the current file to .1; larger suffixes are older.
+    val latest = findConsoleLogFiles(directory)
+        .maxWithOrNull(compareBy<File> { it.lastModified() }.thenBy { -(logFileIndex(it.name) ?: 0) })
+        ?: return null
     return LogPreview(
         directoryName = directory.name,
         fileName = latest.name,
@@ -417,6 +464,16 @@ fun exitDetailsJson(info: ExitInfo?): String {
         }
         append('}')
     }
+}
+
+fun diagnosticDetailsJson(info: ExitInfo?, manufacturer: String, model: String,
+                          androidVersion: String, sdk: Int): String = buildString {
+    append("{\"device\":{\"manufacturer\":\"").append(jsonEscape(manufacturer))
+    append("\",\"model\":\"").append(jsonEscape(model))
+    append("\",\"android_version\":\"").append(jsonEscape(androidVersion))
+    append("\",\"sdk\":").append(sdk).append('}')
+    if (info != null) append(",\"exit\":").append(exitDetailsJson(info))
+    append('}')
 }
 
 private fun jsonEscape(value: String): String = buildString {

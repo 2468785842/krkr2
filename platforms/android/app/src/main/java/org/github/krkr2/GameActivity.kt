@@ -103,12 +103,21 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         return intent.getStringArrayExtra(EXTRA_ARGUMENTS) ?: emptyArray()
     }
 
+    fun launchLogDirectory(): String = intent.getStringExtra(EXTRA_LOG_DIR).orEmpty()
+
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         savedStateController.performRestore(state)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
         if (!mBrokenLibraries) {
             showLoadingOverlay()
+        } else {
+            val directory = launchLogDirectory()
+            if (directory.isNotEmpty()) {
+                runCatching {
+                    File(directory, "krkr.console.log").appendText("Native libraries failed to load\n")
+                }
+            }
         }
     }
 

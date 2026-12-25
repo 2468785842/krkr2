@@ -19,12 +19,15 @@ class LauncherDiagnosticsTest {
         assertEquals("Signaled", exitReasonLabel(ExitReasons.SIGNALED))
         assertEquals("User requested", exitReasonLabel(ExitReasons.USER_REQUESTED))
         assertEquals("Unknown", exitReasonLabel(99))
-        assertEquals("Exited", exitStatusLabel(3))
-        assertEquals("Unknown", exitStatusLabel(0))
+        assertEquals("Exit code", exitStatusLabel(ExitReasons.EXIT_SELF, 3))
+        assertEquals("Status", exitStatusLabel(99, 0))
+        assertEquals("Signal", exitStatusLabel(ExitReasons.SIGNALED, 11))
+        assertEquals("User requested", exitReasonLabel(10))
+        assertEquals(1, ExitReasons.EXIT_SELF)
 
         val info = ExitInfo(ExitReasons.CRASH_NATIVE, 2, 0L, "signal 11")
         assertEquals(
-            "Native crash (5), Signaled (2), 1970-01-01 00:00:00 UTC: signal 11",
+            "Native crash (5), Signal/status (2), 1970-01-01 00:00:00 UTC: signal 11",
             formatExitSummary(info),
         )
     }
@@ -64,7 +67,7 @@ class LauncherDiagnosticsTest {
         assertTrue(summary.contains("- Graphics Backend: SDL_GPU"))
         assertTrue(summary.contains("- Presentation: SDL3"))
         assertTrue(summary.contains("- Configuration: Release"))
-        assertTrue(summary.contains("- Last Exit: Crash (4), Exited (3)"))
+        assertTrue(summary.contains("- Last Exit: Crash (4), Status (3)"))
         assertTrue(summary.contains("<details><summary>Build Information</summary>"))
         assertTrue(summary.contains("- Compiler: clang 18"))
         assertTrue(summary.contains("- C++ Standard: C++17"))
@@ -121,6 +124,54 @@ class LauncherDiagnosticsTest {
     }
 
     @Test
+    fun launcherSessionWinsEvenWithoutLogsAndLegacySavedataStillWorks() {
+        val root = Files.createTempDirectory("krkr2-diagnostic-session").toFile()
+        try {
+            val files = File(root, "files").apply { mkdirs() }
+            val game = File(root, "game").apply { mkdirs() }
+            val savedata = File(game, "savedata").apply { mkdirs() }
+            File(savedata, "krkr.console.log").writeText("legacy")
+            assertEquals(savedata, latestDiagnosticDirectory(files, game.absolutePath))
+            val session = createDiagnosticSession(files)
+            assertEquals(session, latestDiagnosticDirectory(files, game.absolutePath))
+            assertNull(loadLogPreviewFromDirectory(session))
+            val started = session.name.removePrefix("session-").substringBefore('-').toLong()
+            assertNull(exitForDiagnosticSession(session, ExitInfo(ExitReasons.CRASH, 0, started - 1)))
+            val currentExit = ExitInfo(ExitReasons.EXIT_SELF, 1, started + 1)
+            assertEquals(currentExit, exitForDiagnosticSession(session, currentExit))
+            File(session, "krkr.console.2.log").apply {
+                writeText("old rotation")
+                assertTrue(setLastModified(1_000_000L))
+            }
+            File(session, "krkr.console.log").apply {
+                writeText("current error")
+                assertTrue(setLastModified(2_000_000L))
+            }
+            File(session, "private.ksd").writeText("not diagnostics")
+            assertEquals("current error", loadLogPreviewFromDirectory(session)?.content)
+            assertEquals(2, findConsoleLogFiles(session).size)
+            assertNull(logFileIndex("krkr.console.00.log"))
+            assertNull(logFileIndex("krkr.console.101.log"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun diagnosticDetailsAreUsefulWithoutExitOrConsoleLog() {
+        val json = org.json.JSONObject(diagnosticDetailsJson(null, "Vendor", "Model", "10", 29))
+        val device = json.getJSONObject("device")
+        assertEquals("Vendor", device.getString("manufacturer"))
+        assertEquals("Model", device.getString("model"))
+        assertEquals(29, device.getInt("sdk"))
+        assertFalse(json.has("exit"))
+        val exit = ExitInfo(ExitReasons.EXIT_SELF, 1, 0)
+        val details = org.json.JSONObject(diagnosticDetailsJson(exit, "Vendor", "Model", "12", 31))
+        assertEquals(1, details.getJSONObject("exit").getInt("status"))
+        assertEquals("Exit code", details.getJSONObject("exit").getString("status_label"))
+    }
+
+    @Test
     fun githubIssuesUseEnglishTitlesTemplatesLabelsAndPrivacyGuidance() {
         val summary = "- Version: 1.5.0 (10500)\n- Platform: Android"
         val exit = ExitInfo(ExitReasons.CRASH_NATIVE, 2, 0L, "signal 11")
@@ -143,7 +194,7 @@ class LauncherDiagnosticsTest {
 
         val body = GithubFeedback.issueBody(GithubFeedback.crash, summary, exit)
         assertTrue(body.contains("## Crash details"))
-        assertTrue(body.contains("Latest Android exit reason: Native crash (5), Signaled (2)"))
+        assertTrue(body.contains("Latest Android exit reason: Native crash (5), Signal/status (2)"))
         assertTrue(body.contains("## Environment"))
         assertTrue(body.contains(summary))
         assertTrue(body.contains("Review exported diagnostics before sharing"))
@@ -166,7 +217,7 @@ class LauncherDiagnosticsTest {
         val json = exitDetailsJson(info)
         assertTrue(json.contains("\"reason\":6"))
         assertTrue(json.contains("\"reason_label\":\"ANR\""))
-        assertTrue(json.contains("\"status_label\":\"Exited\""))
+        assertTrue(json.contains("\"status_label\":\"Status\""))
         assertTrue(json.contains("\"timestamp_ms\":1234"))
         assertTrue(json.contains("line1\\n\\\"quoted\\\""))
         assertTrue(json.contains("\"process\":\"org.github.krkr2:game\""))
