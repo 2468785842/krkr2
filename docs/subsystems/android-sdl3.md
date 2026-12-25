@@ -110,10 +110,12 @@ Android 专有的 `setting_<id>` 字符串和 `engineArguments` 保存在可选�
 诊断入口包括查看日志、导出诊断报告和复制环境信息：
 
 - 日志保存在游戏自身的 `savedata/krkr.console.log` 和轮转文件，与桌面/引擎默认路径统一。
-  启动器在验证启动参数前记住最近尝试的游戏，写入设备摘要，通过 `--log-dir` 指向
-  `savedata/`；引擎在 GPU 初始化前打开滚动日志。启动参数中的 `-log-dir=` 与
-  `-forcelog=` 不覆盖启动器的保存位置，也不清除之前日志。查看/导出读取同一目录，
-  包括启动失败的游戏，不遍历全盘或另建应用私有会话目录。
+  启动器在验证启动参数前记住最近尝试的游戏，通过 `--log-dir` 指向 `savedata/`；核心在启动时
+  （GPU 初始化前）自动打开滚动日志，写入构建信息头与平台/Android 设备信息，并应用
+  `-log-max-size` / `-log-max-files`。启动参数中的 `-log-dir=` 与 `-forcelog=` 不覆盖
+  启动器的保存位置，也不清除之前日志。启动器只在引擎未能启动的本地失败时追加错误行，
+  正常运行日志由核心写入；查看/导出读取同一目录，包括启动失败的游戏，不遍历全盘或另建
+  应用私有会话目录。
 - 「导出诊断报告」先显示隐私提示，再通过系统文件选择器保存 ZIP；原生
   `nativeExportDiagnostics` 只打包所选游戏 savedata 目录内规范的 `krkr.console.log` /
   `krkr.console.N.log`（非递归、跳过符号链接及其他文件），`manifest.json` 携带
@@ -166,7 +168,8 @@ Windows/Linux 构建同样使用 SPIR-V-only，只有 macOS 需要宿主 `spirv-
 2D 后端未使用的 shaderClipDistance、depthClamp、drawIndirectFirstInstance 和 samplerAnisotropy；
 所有平台的 2D 管线统一设置 depth clip，保持实际使用的 stencil/混合等能力检查。
 着色器格式由实际构建产物决定（Vulkan SPIR-V / Metal MSL），不按操作系统改变能力契约，
-仍不回落 CPU 合成。所有平台及 CPU 架构共享 SDL_GPU 诊断：记录真实创建过程的 SDL
-日志与错误，成功时读取实际 GPU 名称、后端、驱动版本以及 SDL 提供的系统信息。
+仍不回落 CPU 合成。所有平台及 CPU 架构共享 SDL_GPU 诊断：核心启动时记录平台与系统信息；
+SDL GPU 实际创建设备时转发真实创建过程的 SDL 日志与错误，成功时读取实际 GPU 名称、
+后端、驱动版本。
 不额外加载 Vulkan 动态库、创建探测实例或枚举设备；创建失败不等于设备没有 GPU。
 旧 Mali 机型是否兼容仍须以真机首帧和渲染验收为准。

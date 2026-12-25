@@ -54,7 +54,6 @@ GPUI 开启 runtime_shaders。已有本机 Cargo 缓存时可加 `--offline`。
 | games/&lt;uuid&gt;/config.json | 手动可玩确认及其引擎版本、指纹 |
 | games/&lt;uuid&gt;/cover.webp、background.webp | 用户选定的封面和背景 |
 | cache/probes、cache/thumbnails | 可删除并重扫生成的探测 JSON、WebP 及缓存标记 |
-| logs/&lt;uuid&gt;/krkr.console*.log | 每次运行独立的引擎日志，供查看与诊断导出 |
 
 启动器持有 library.lock 独占文件锁。单个 Store 串行处理修改，扫描线程只更新各自的缓存，
 整批结束后提交库，运行中每 30 秒结算时间。先写同目录临时文件并同步到磁盘，再原子替换。
@@ -78,8 +77,9 @@ GPUI 开启 runtime_shaders。已有本机 Cargo 缓存时可加 `--offline`。
   `.github/ISSUE_TEMPLATE/` 表单；预填正文包含英文环境摘要及用户主动检查诊断包的提示。
   反馈说明始终为英语，页面其余文字跟随语言切换。
 
-启动器将游戏自身的 `savedata/` 目录通过 `--log-dir` 传给引擎，与 Android 和引擎默认路径统一；即使游戏
-异常退出，只要日志已写入磁盘，仍可打开日志目录或从「导出诊断报告」打包现有日志。
+启动器将游戏自身的 `savedata/` 目录通过 `--log-dir` 传给引擎，与 Android 和引擎默认路径统一；
+构建信息头与平台信息由核心在启动时自动写入（归档校验与 GPU 初始化前），启动器不预写日志。
+即使游戏异常退出，只要日志已写入磁盘，仍可打开日志目录或从「导出诊断报告」打包现有日志。
 诊断信息只保存在本机，不会自动上传。
 
 ## 引擎协议 v1

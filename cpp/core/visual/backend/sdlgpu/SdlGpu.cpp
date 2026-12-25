@@ -875,11 +875,7 @@ namespace krkr::sdl::gpu {
     bool Device::Create() {
         Reset();
         lastError.clear();
-        TVPLogFmt(TVPLogLevel::Info, "gpu",
-                  "SDL GPU initialization: platform={} process_bits={} "
-                  "logical_cpus={} RAM_MiB={}",
-                  SDL_GetPlatform(), sizeof(void *) * 8,
-                  SDL_GetNumLogicalCPUCores(), SDL_GetSystemRAM());
+        TVPLog(TVPLogLevel::Info, "gpu", "SDL GPU initialization");
         if(!Supported()) {
             lastError = "shader toolchain was unavailable at build time";
             TVPLog(TVPLogLevel::Error, "gpu", lastError);

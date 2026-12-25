@@ -12,6 +12,7 @@
 
 #include "tjsNative.h"
 #include "tjs.h"
+#include <filesystem>
 
 //---------------------------------------------------------------------------
 // global definitions
@@ -44,6 +45,12 @@ extern void TVPSetLogLocation(const ttstr &loc);
 extern ttstr TVPNativeLogLocation;
 
 extern void TVPStartLogToFile(bool clear);
+
+// 核心启动期使用：在引擎命令行状态尚未建立前，按给定本地目录打开文件日志
+// 并记录路径，后续 TVPSetLogLocation 指向同一目录时不再重启/回放。
+struct TVPFileLogOptions;
+bool TVPStartFileLogAt(const std::filesystem::path &directory, bool clear,
+                       const TVPFileLogOptions &options);
 //---------------------------------------------------------------------------
 
 //---------------------------------------------------------------------------

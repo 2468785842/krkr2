@@ -386,9 +386,6 @@ class LauncherActivity : AppCompatActivity() {
             .putString("diagnosticGamePath", path)
             .putLong("diagnosticLaunchTime", System.currentTimeMillis())
             .apply()
-        appendLauncherLog(logDirectory,
-            "${formatExitTimestamp(System.currentTimeMillis())} Android startup: ${Build.MANUFACTURER} ${Build.MODEL}, " +
-                "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
         try {
             val config = settings.forGame(path)
             var entry = config.read("launchFile", "")

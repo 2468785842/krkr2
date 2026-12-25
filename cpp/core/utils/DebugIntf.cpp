@@ -272,10 +272,57 @@ void TVPOnError() {
 //---------------------------------------------------------------------------
 
 //---------------------------------------------------------------------------
+// TVPStartFileLogAt
+//---------------------------------------------------------------------------
+namespace {
+    bool TVPSameLogDirectory(const ttstr &left, const ttstr &right) {
+        if(left.IsEmpty() || right.IsEmpty())
+            return false;
+        namespace fs = std::filesystem;
+        const auto a = fs::u8path(left.AsU8String());
+        const auto b = fs::u8path(right.AsU8String());
+        std::error_code error;
+        if(fs::exists(a, error) && fs::exists(b, error)) {
+            error.clear();
+            const bool equivalent = fs::equivalent(a, b, error);
+            if(!error)
+                return equivalent;
+        }
+        error.clear();
+        const auto canonicalLeft = fs::weakly_canonical(a, error);
+        if(error)
+            return left == right;
+        const auto canonicalRight = fs::weakly_canonical(b, error);
+        if(error)
+            return left == right;
+        return canonicalLeft == canonicalRight;
+    }
+} // namespace
+
+bool TVPStartFileLogAt(const std::filesystem::path &directory, bool clear,
+                       const TVPFileLogOptions &options) {
+    std::lock_guard lock(TVPLogMutex);
+    if(TVPLogSystemShutdown || TVPIsFileLogEnabled() || directory.empty())
+        return false;
+    if(!TVPStartFileLog(directory, clear, options))
+        return false;
+    const auto absolute =
+        std::filesystem::absolute(directory).lexically_normal();
+    TVPNativeLogLocation = ttstr(absolute.u8string());
+    TVPLogLocation = TVPNativeLogLocation;
+    TVPReplayLogHistoryToFile(TVPLogToFileRollBack);
+    TVPFlushFileLog();
+    return true;
+}
+//---------------------------------------------------------------------------
+
+//---------------------------------------------------------------------------
 // TVPSetLogLocation
 //---------------------------------------------------------------------------
 void TVPSetLogLocation(const ttstr &loc) {
     std::lock_guard lock(TVPLogMutex);
+    const ttstr previousNative = TVPNativeLogLocation;
+    const bool resume = TVPIsFileLogEnabled();
     TVPLogLocation = TVPNormalizeStorageName(loc);
 
     ttstr native = TVPGetLocallyAccessibleName(TVPLogLocation);
@@ -289,15 +336,18 @@ void TVPSetLogLocation(const ttstr &loc) {
             TVPNativeLogLocation += TJS_W("/");
     }
 
-    const bool resume = TVPIsFileLogEnabled();
-    TVPStopFileLog();
-
-    // check force logging option
+    // 核心启动期已经初始化了同一目录的日志：不重复关闭/重开与回放历史，
+    // 否则会重复写构建头和早期日志。
+    if(!(resume && TVPSameLogDirectory(previousNative, TVPNativeLogLocation))) {
+        TVPStopFileLog();
+        // check force logging option
+        tTJSVariant val;
+        const ttstr force =
+            TVPGetCommandLine(TJS_W("-forcelog"), &val) ? ttstr(val) : ttstr();
+        if(resume || force == TJS_W("yes") || force == TJS_W("clear"))
+            TVPStartLogToFile(force == TJS_W("clear"));
+    }
     tTJSVariant val;
-    const ttstr force =
-        TVPGetCommandLine(TJS_W("-forcelog"), &val) ? ttstr(val) : ttstr();
-    if(resume || force == TJS_W("yes") || force == TJS_W("clear"))
-        TVPStartLogToFile(force == TJS_W("clear"));
     if(TVPGetCommandLine(TJS_W("-logerror"), &val)) {
         ttstr str(val);
         if(str == TJS_W("no")) {

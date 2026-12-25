@@ -38,17 +38,6 @@ int SDL_main(int, char **) {
         TVPInitLogging({ TVPLogInitLevel::Info, nullptr,
                          TVPExtractLogLevelFromArgv(argc, argv.data()) });
 
-        const auto logDirectory = static_cast<jstring>(env->CallObjectMethod(
-            call.Activity(),
-            call.Method("launchLogDirectory", "()Ljava/lang/String;")));
-        call.Check();
-        const auto logPath = FromJava(env, logDirectory);
-        if(!logPath.empty() &&
-           !TVPStartFileLog(std::filesystem::u8path(logPath), false))
-            __android_log_write(ANDROID_LOG_ERROR, "KrKr2",
-                                "Cannot open savedata log");
-        TVPLog(TVPLogLevel::Info, "startup", "Android native startup");
-
         const auto *files = SDL_GetAndroidInternalStoragePath();
         if(!files)
             throw std::runtime_error("Cannot open Android runtime storage");
