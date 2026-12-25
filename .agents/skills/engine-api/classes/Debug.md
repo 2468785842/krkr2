@@ -25,7 +25,7 @@
 ## Debug.Debug（构造函数）
 
 - 类型：构造函数
-- 源码：`cpp/core/utils/DebugIntf.cpp:327`（BEGIN 在 :323）
+- 源码：`cpp/core/utils/DebugIntf.cpp:377`（BEGIN 在 :373）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -33,7 +33,7 @@
 ## Debug.addLoggingHandler
 
 - 类型：方法，static
-- 源码：`cpp/core/utils/DebugIntf.cpp:406`（BEGIN 在 :394）
+- 源码：`cpp/core/utils/DebugIntf.cpp:456`（BEGIN 在 :444）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -41,7 +41,7 @@
 ## Debug.getLastLog
 
 - 类型：方法，static
-- 源码：`cpp/core/utils/DebugIntf.cpp:436`（BEGIN 在 :425）
+- 源码：`cpp/core/utils/DebugIntf.cpp:486`（BEGIN 在 :475）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -49,7 +49,7 @@
 ## Debug.logAsError
 
 - 类型：方法，static
-- 源码：`cpp/core/utils/DebugIntf.cpp:392`（BEGIN 在 :387）
+- 源码：`cpp/core/utils/DebugIntf.cpp:442`（BEGIN 在 :437）
 - 状态：未验证
 - 签名（手册）：`logAsError()`
 - 与原版差异：无记录
@@ -57,7 +57,7 @@
 ## Debug.message
 
 - 类型：方法，static
-- 源码：`cpp/core/utils/DebugIntf.cpp:352`（BEGIN 在 :333）
+- 源码：`cpp/core/utils/DebugIntf.cpp:402`（BEGIN 在 :383）
 - 状态：未验证
 - 签名（手册）：`message(message)`
 - 与原版差异：无记录
@@ -65,7 +65,7 @@
 ## Debug.notice
 
 - 类型：方法，static
-- 源码：`cpp/core/utils/DebugIntf.cpp:373`（BEGIN 在 :354）
+- 源码：`cpp/core/utils/DebugIntf.cpp:423`（BEGIN 在 :404）
 - 状态：未验证
 - 签名（手册）：`notice(message)`
 - 与原版差异：无记录
@@ -73,7 +73,7 @@
 ## Debug.removeLoggingHandler
 
 - 类型：方法，static
-- 源码：`cpp/core/utils/DebugIntf.cpp:422`（BEGIN 在 :409）
+- 源码：`cpp/core/utils/DebugIntf.cpp:472`（BEGIN 在 :459）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -81,7 +81,7 @@
 ## Debug.startLogToFile
 
 - 类型：方法，static
-- 源码：`cpp/core/utils/DebugIntf.cpp:385`（BEGIN 在 :375）
+- 源码：`cpp/core/utils/DebugIntf.cpp:435`（BEGIN 在 :425）
 - 状态：未验证
 - 签名（手册）：`startLogToFile(clear=false)`
 - 与原版差异：无记录
@@ -89,7 +89,7 @@
 ## Debug.clearLogFileOnError
 
 - 类型：属性，static
-- 源码：`cpp/core/utils/DebugIntf.cpp:482`（BEGIN 在 :476）
+- 源码：`cpp/core/utils/DebugIntf.cpp:532`（BEGIN 在 :526）
 - 状态：未验证
 - 属性（手册）：Debugクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -113,7 +113,7 @@
 ## Debug.logLocation
 
 - 类型：属性，static
-- 源码：`cpp/core/utils/DebugIntf.cpp:454`（BEGIN 在 :448）
+- 源码：`cpp/core/utils/DebugIntf.cpp:504`（BEGIN 在 :498）
 - 状态：未验证
 - 属性（手册）：Debugクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
@@ -121,7 +121,7 @@
 ## Debug.logToFileOnError
 
 - 类型：属性，static
-- 源码：`cpp/core/utils/DebugIntf.cpp:468`（BEGIN 在 :462）
+- 源码：`cpp/core/utils/DebugIntf.cpp:518`（BEGIN 在 :512）
 - 状态：未验证
 - 属性（手册）：Debugクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录

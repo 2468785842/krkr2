@@ -13,6 +13,7 @@ description: review 并更新 KrKr2 的中文文档与 .agents 记录：核对�
 | 内容 | 位置 |
 |---|---|
 | 当前实现、操作指南、验收边界 | `docs/` 对应专页；新增或改名时更新 [docs/README.md](../../../docs/README.md) 索引 |
+| 引擎内置类 API 参考 | `.agents/skills/engine-api/` 下的 `classes/`、`index.md`、`status.md`，由 `tools/gen-api-docs.py` 生成，勿手改 |
 | 问题调查、方案取舍、证据与下一步 | [.agents/notes](../../notes/README.md) |
 | 原始测量数据（跨机器、跨 CI、要留存产物身份） | [.agents/reports](../../reports/template.json)，骨架 `template.json` |
 | 日志、截图、dump、临时脚本 | `out/`，已忽略，不入库 |
@@ -25,6 +26,10 @@ description: review 并更新 KrKr2 的中文文档与 .agents 记录：核对�
 - 现状、提案、历史分区：已删除的宿主/后端/界面标成历史，不能当当前用法；
   提案里的目录与 API 示例不表示源码已经存在。
 - 与代码对齐：文件路径、类名、函数名、开关名改过就同步；行为变了而文档没动是最常见的漂移。
+- 原生绑定变化时必须更新 api-docs：`cpp/core` 中 `TJS_BEGIN_NATIVE_*` 注册增删成员或源码位置移动后，
+  运行 `python tools/gen-api-docs.py` 重新生成 `.agents/skills/engine-api/`，再用
+  `python tools/gen-api-docs.py --check` 确认（退出码 0）；生成结果随改动一起提交。
+  人工补充和状态写在 `overrides/<类名>.md`，不直接改 `classes/`。
 - 不重复维护整份项目说明：子模块专页只补局部细节，[AGENTS.md](../../../AGENTS.md) 留导航与约束。
 - 与 note 分工：docs 不抄调查过程，note 不复述 docs 的事实；两处都写等于两处都会过期。
 
