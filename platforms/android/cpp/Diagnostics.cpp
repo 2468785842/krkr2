@@ -52,7 +52,8 @@ namespace {
         std::vector<fs::path> files;
         if(directory.empty() || !fs::is_directory(directory))
             return files;
-        static const std::regex rotated(R"(krkr\.console\.([1-9][0-9]*)\.log)");
+        static const std::regex rotated(
+            R"(krkr\.console\.([1-9][0-9]{0,2})\.log)");
         for(const auto &entry : fs::directory_iterator(directory)) {
             const auto &path = entry.path();
             if(entry.is_symlink() || !entry.is_regular_file())

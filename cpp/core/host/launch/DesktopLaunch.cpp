@@ -8,6 +8,7 @@
 #include "SysInitIntf.h"
 #include "log/TVPInitLog.h"
 #include "log/TVPFileLog.h"
+#include "log/TVPLog.h"
 #include "log/TVPLogArchive.h"
 #include "TVPVersion.h"
 #include <krkr2/BuildInfo.hpp>
@@ -50,6 +51,7 @@ namespace krkr::launch {
             launchError = message;
             std::fprintf(stderr, "krkr2: %s\n", message.c_str());
             std::fflush(stderr);
+            TVPWriteFileLog(TVPLogLevel::Error, "startup", message);
         }
     } // namespace
 
@@ -145,6 +147,24 @@ namespace krkr::launch {
             for(const auto &option : desktopSettings->launch.engineOptions)
                 TVPSetCommandLine(ttstr(option.name).c_str(),
                                   ttstr(option.value));
+            // The desktop launcher passes the game's savedata directory.
+            // Open it before archive validation/GPU startup, like Android's
+            // entry point. Preserve the standalone CLI's logging options.
+            if(desktopSettings->launch.launcherEvents &&
+               !TVPIsFileLogEnabled()) {
+                const auto &engineOptions =
+                    desktopSettings->launch.engineOptions;
+                for(auto option = engineOptions.rbegin();
+                    option != engineOptions.rend(); ++option) {
+                    if(option->name == "-log-dir") {
+                        if(!TVPStartFileLog(
+                               std::filesystem::u8path(option->value), false))
+                            TVPLog(TVPLogLevel::Warn, "startup",
+                                   "Cannot open launch log");
+                        break;
+                    }
+                }
+            }
             if(desktopSettings->launch.logArchive) {
                 renderer = nlohmann::json::object();
                 engineVersion = TVPGetVersionString().AsU8String();

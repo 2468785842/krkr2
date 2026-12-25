@@ -3,7 +3,6 @@ use gpui::{ClipboardItem, Context, SharedString, Window, div};
 use launcher_core::Lang;
 use launcher_core::diagnostics;
 use launcher_core::i18n::FEEDBACK_HINT;
-use std::fs;
 use std::io;
 use std::path::Path;
 use std::process::Command;
@@ -406,10 +405,16 @@ pub fn render(view: &mut LibraryView, cx: &mut Context<LibraryView>) -> impl Int
                 cx,
                 |view, _, cx| {
                     view.about.status = if let Some(store) = view.store.as_ref() {
-                        let logs = store.logs_root();
-                        match fs::create_dir_all(&logs).and_then(|_| open_directory(&logs)) {
-                            Ok(()) => Some(labels::logs_opened().to_string()),
-                            Err(error) => Some(error.to_string()),
+                        match store.latest_log_dir() {
+                            Some(logs) if logs.is_dir() => match open_directory(&logs) {
+                                Ok(()) => Some(labels::logs_opened().to_string()),
+                                Err(error) => Some(error.to_string()),
+                            },
+                            _ => Some(if matches!(current_lang(), Lang::EnUs) {
+                                "No savedata logs yet".to_string()
+                            } else {
+                                "暂无 savedata 日志".to_string()
+                            }),
                         }
                     } else {
                         Some(labels::unavailable().to_string())

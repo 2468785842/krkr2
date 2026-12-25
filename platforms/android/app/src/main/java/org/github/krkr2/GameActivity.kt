@@ -114,9 +114,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         } else {
             val directory = launchLogDirectory()
             if (directory.isNotEmpty()) {
-                runCatching {
-                    File(directory, "krkr.console.log").appendText("Native libraries failed to load\n")
-                }
+                appendLauncherLog(File(directory), "Native libraries failed to load")
             }
         }
     }

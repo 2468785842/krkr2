@@ -77,7 +77,7 @@ class LauncherDiagnosticsTest {
     }
 
     @Test
-    fun logDiscoveryChoosesNewestSessionAndSortsRotatedLogs() {
+    fun logDiscoverySortsRotatedLogsWithinSelectedSavedata() {
         val root = Files.createTempDirectory("krkr2-diagnostics-test").toFile()
         try {
             val oldDirectory = File(root, "old").apply { mkdirs() }
@@ -102,7 +102,6 @@ class LauncherDiagnosticsTest {
             }
             File(recentDirectory, "notes.txt").writeText("ignore me")
 
-            assertEquals(recentDirectory, findLatestLogDirectory(root))
             assertEquals(
                 listOf("krkr.console.log", "krkr.console.1.log", "krkr.console.2.log"),
                 findConsoleLogFiles(recentDirectory).map { it.name },
@@ -112,7 +111,7 @@ class LauncherDiagnosticsTest {
             assertEquals(0, logFileIndex("krkr.console.log"))
 
             assertEquals("line", readLogTail(latest, 4))
-            val preview = loadLogPreview(root, 4096)
+            val preview = loadLogPreviewFromDirectory(recentDirectory, 4096)
             assertNotNull(preview)
             assertEquals("newest", preview!!.directoryName)
             assertEquals("krkr.console.2.log", preview.fileName)
@@ -124,34 +123,34 @@ class LauncherDiagnosticsTest {
     }
 
     @Test
-    fun launcherSessionWinsEvenWithoutLogsAndLegacySavedataStillWorks() {
-        val root = Files.createTempDirectory("krkr2-diagnostic-session").toFile()
+    fun gameSavedataIsUsedEvenWhenLastLaunchHasNoLog() {
+        val root = Files.createTempDirectory("krkr2-diagnostic-game").toFile()
         try {
-            val files = File(root, "files").apply { mkdirs() }
+            val oldGame = File(root, "old").apply { mkdirs() }
+            val oldSavedata = gameLogDirectory(oldGame.absolutePath)
+            appendLauncherLog(oldSavedata, "old")
             val game = File(root, "game").apply { mkdirs() }
-            val savedata = File(game, "savedata").apply { mkdirs() }
-            File(savedata, "krkr.console.log").writeText("legacy")
-            assertEquals(savedata, latestDiagnosticDirectory(files, game.absolutePath))
-            val session = createDiagnosticSession(files)
-            assertEquals(session, latestDiagnosticDirectory(files, game.absolutePath))
-            assertNull(loadLogPreviewFromDirectory(session))
-            val started = session.name.removePrefix("session-").substringBefore('-').toLong()
-            assertNull(exitForDiagnosticSession(session, ExitInfo(ExitReasons.CRASH, 0, started - 1)))
+            val savedata = gameLogDirectory(game.absolutePath)
+            assertEquals(File(game, "savedata"), savedata)
+            assertEquals(savedata, latestDiagnosticDirectory(game.absolutePath))
+            assertNull(loadLogPreviewFromDirectory(savedata))
+            assertNull(latestDiagnosticDirectory(null))
+            val started = 100L
+            assertNull(exitForDiagnosticLaunch(started, ExitInfo(ExitReasons.CRASH, 0, started - 1)))
             val currentExit = ExitInfo(ExitReasons.EXIT_SELF, 1, started + 1)
-            assertEquals(currentExit, exitForDiagnosticSession(session, currentExit))
-            File(session, "krkr.console.2.log").apply {
+            assertEquals(currentExit, exitForDiagnosticLaunch(started, currentExit))
+            appendLauncherLog(savedata, "current error")
+            appendLauncherLog(savedata, "next launch")
+            File(savedata, "krkr.console.2.log").apply {
                 writeText("old rotation")
                 assertTrue(setLastModified(1_000_000L))
             }
-            File(session, "krkr.console.log").apply {
-                writeText("current error")
-                assertTrue(setLastModified(2_000_000L))
-            }
-            File(session, "private.ksd").writeText("not diagnostics")
-            assertEquals("current error", loadLogPreviewFromDirectory(session)?.content)
-            assertEquals(2, findConsoleLogFiles(session).size)
+            File(savedata, "private.ksd").writeText("not diagnostics")
+            assertEquals("current error\nnext launch\n", loadLogPreviewFromDirectory(savedata)?.content)
+            assertEquals(2, findConsoleLogFiles(savedata).size)
             assertNull(logFileIndex("krkr.console.00.log"))
             assertNull(logFileIndex("krkr.console.101.log"))
+            assertEquals("old\n", File(oldSavedata, "krkr.console.log").readText())
         } finally {
             root.deleteRecursively()
         }

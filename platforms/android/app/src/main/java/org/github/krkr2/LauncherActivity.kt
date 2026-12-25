@@ -380,6 +380,15 @@ class LauncherActivity : AppCompatActivity() {
             showError(getString(R.string.cannot_open, File(path).name))
             return false
         }
+        val logDirectory = gameLogDirectory(path)
+        // Track failed launch attempts too; do not change the recent-played UI.
+        getPreferences(MODE_PRIVATE).edit()
+            .putString("diagnosticGamePath", path)
+            .putLong("diagnosticLaunchTime", System.currentTimeMillis())
+            .apply()
+        appendLauncherLog(logDirectory,
+            "${formatExitTimestamp(System.currentTimeMillis())} Android startup: ${Build.MANUFACTURER} ${Build.MODEL}, " +
+                "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
         try {
             val config = settings.forGame(path)
             var entry = config.read("launchFile", "")
@@ -388,27 +397,20 @@ class LauncherActivity : AppCompatActivity() {
             if (entry.isNotEmpty()) {
                 val selected = File(path, entry)
                 if (!GameLibrary.validName(entry) || !selected.isFile) {
+                    appendLauncherLog(logDirectory, "Invalid game entry: $entry")
                     showError(getString(R.string.cannot_open, entry))
                     return false
                 }
                 target = selected.absolutePath
             }
-            val session = createDiagnosticSession(filesDir)
-            File(session, "krkr.console.log").writeText(
-                "Android startup: ${Build.MANUFACTURER} ${Build.MODEL}, " +
-                    "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n"
-            )
-            val arguments = arrayListOf("--game", target, "--log-dir", session.absolutePath)
+            val arguments = arrayListOf("--game", target, "--log-dir", logDirectory.absolutePath)
             val script = entry.lowercase(Locale.ROOT).endsWith(".tjs")
             arguments.addAll(buildArguments(config, if (script) entry else ""))
             val argv = arguments.toTypedArray()
             try {
                 EngineSettings.checkLaunch(argv)
-            } catch (failure: Exception) {
-                File(session, "krkr.console.log").appendText("Launch validation failed: ${failure.message}\n")
-                throw failure
             } catch (failure: LinkageError) {
-                File(session, "krkr.console.log").appendText("Native launcher unavailable: ${failure.message}\n")
+                appendLauncherLog(logDirectory, "Native launcher unavailable: ${failure.message}")
                 showError(failure.message)
                 return false
             }
@@ -416,13 +418,14 @@ class LauncherActivity : AppCompatActivity() {
             val intent = Intent(this, GameActivity::class.java)
                 .putExtra(GameActivity.EXTRA_ARGUMENTS, argv)
                 .putExtra(GameActivity.EXTRA_TITLE, title ?: "")
-                .putExtra(GameActivity.EXTRA_LOG_DIR, session.absolutePath)
+                .putExtra(GameActivity.EXTRA_LOG_DIR, logDirectory.absolutePath)
             startActivity(intent)
             getPreferences(MODE_PRIVATE).edit().putString("recentPath", path).apply()
             recent.value = path
             return true
         } catch (failure: Exception) {
             launching = false
+            appendLauncherLog(logDirectory, "Launch failed: ${failure.message}")
             showError(failure.message)
             return false
         }
@@ -582,9 +585,12 @@ class LauncherActivity : AppCompatActivity() {
         showTextDialog(getString(R.string.build_information), environmentSummary())
     }
 
-    private fun diagnosticDirectory(): File? = latestDiagnosticDirectory(
-        filesDir, getPreferences(MODE_PRIVATE).getString("recentPath", null)
-    )
+    private fun diagnosticDirectory(): File? {
+        val prefs = getPreferences(MODE_PRIVATE)
+        return latestDiagnosticDirectory(
+            prefs.getString("diagnosticGamePath", null) ?: prefs.getString("recentPath", null)
+        )
+    }
 
     fun showLogs() {
         val directory = diagnosticDirectory()
@@ -624,7 +630,10 @@ class LauncherActivity : AppCompatActivity() {
         // Pin the selected session across the document picker and Activity recreation.
         val directory = diagnosticDirectory()
         pendingDiagnosticsDirectory = directory?.absolutePath.orEmpty()
-        val exit = exitForDiagnosticSession(directory, AndroidExitDiagnostics.latestGameExit(this, ":game"))
+        val exit = exitForDiagnosticLaunch(
+            getPreferences(MODE_PRIVATE).getLong("diagnosticLaunchTime", 0L),
+            AndroidExitDiagnostics.latestGameExit(this, ":game")
+        )
         pendingDiagnosticsJson = diagnosticDetailsJson(
             exit, Build.MANUFACTURER, Build.MODEL, Build.VERSION.RELEASE, Build.VERSION.SDK_INT
         )

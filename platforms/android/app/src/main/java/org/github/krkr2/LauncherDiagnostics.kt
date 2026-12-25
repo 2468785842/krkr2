@@ -126,57 +126,28 @@ fun findConsoleLogFiles(directory: File): List<File> {
         .toList()
 }
 
-fun findLatestLogDirectory(filesDir: File): File? {
-    if (!filesDir.isDirectory) return null
-    val candidates = mutableListOf<Pair<File, Long>>()
-    val stack = ArrayDeque<File>()
-    stack.add(filesDir)
-    while (stack.isNotEmpty()) {
-        val directory = stack.removeLast()
-        val files = directory.listFiles().orEmpty()
-        val newestLog = files.asSequence()
-            .filter { it.isFile && !Files.isSymbolicLink(it.toPath()) && logFileIndex(it.name) != null }
-            .maxOfOrNull { it.lastModified() }
-        if (newestLog != null) {
-            candidates.add(directory to newestLog)
-        }
-        files.filter { it.isDirectory && !Files.isSymbolicLink(it.toPath()) }.forEach { stack.add(it) }
-    }
-    return candidates.maxWithOrNull(compareBy<Pair<File, Long>> { it.second }.thenBy { it.first.path })?.first
-}
+// Match ApplicationSpecialPath: games use their own savedata directory.
+fun gameLogDirectory(gamePath: String): File = File(gamePath, "savedata")
 
-// A session is created by the launcher before native validation or GPU startup.
-fun createDiagnosticSession(filesDir: File): File {
-    val root = File(filesDir, "logs")
-    if (!root.isDirectory && !root.mkdirs()) {
-        throw java.io.IOException("Unable to create diagnostic directory")
-    }
-    return Files.createTempDirectory(root.toPath(), "session-${System.currentTimeMillis()}-").toFile()
-}
+// A missing savedata/log is a valid state; export can still include the manifest.
+fun latestDiagnosticDirectory(gamePath: String?): File? =
+    gamePath?.let(::gameLogDirectory)
 
-// Pick a session even when its console log is missing (e.g. native load failure).
-// Only fall back to an explicitly selected game's legacy savedata, not arbitrary storage.
-fun latestDiagnosticDirectory(filesDir: File, recentGamePath: String?): File? {
-    val root = File(filesDir, "logs")
-    val session = root.listFiles().orEmpty().asSequence()
-        .filter { it.isDirectory && !Files.isSymbolicLink(it.toPath()) && it.name.startsWith("session-") }
-        .maxByOrNull { it.name }
-    if (session != null) return session
-    val legacyPrivate = findLatestLogDirectory(filesDir)
-    val legacyGame = recentGamePath?.let { File(it, "savedata") }
-        ?.takeIf { !Files.isSymbolicLink(it.toPath()) && findConsoleLogFiles(it).isNotEmpty() }
-    return listOfNotNull(legacyPrivate, legacyGame).maxByOrNull { directory ->
-        findConsoleLogFiles(directory).maxOfOrNull { it.lastModified() } ?: 0L
+fun appendLauncherLog(directory: File, message: String) {
+    // Never block game startup solely because the log cannot be written.
+    // Preserve legacy UTF-16 logs for the native logger's existing migration.
+    runCatching {
+        if (!directory.isDirectory && !directory.mkdirs()) return
+        val log = File(directory, "krkr.console.log")
+        if (Files.isSymbolicLink(log.toPath()) || (log.exists() && !log.isFile)) return
+        if (log.isFile && log.inputStream().use { it.read() == 0xff && it.read() == 0xfe }) return
+        log.appendText(message + "\n")
     }
 }
 
-// Historical process exits can belong to another game/session. Do not attach
-// a previous exit to a newly created session that failed before native startup.
-fun exitForDiagnosticSession(directory: File?, exit: ExitInfo?): ExitInfo? {
-    val started = directory?.name?.takeIf { it.startsWith("session-") }
-        ?.removePrefix("session-")?.substringBefore('-')?.toLongOrNull()
-    return if (started == null || (exit != null && exit.timestamp >= started)) exit else null
-}
+// Historical process exits can belong to another launch/game.
+fun exitForDiagnosticLaunch(started: Long, exit: ExitInfo?): ExitInfo? =
+    exit?.takeIf { started == 0L || it.timestamp >= started }
 
 fun readLogTail(file: File, maxBytes: Int = 32 * 1024): String {
     if (!file.isFile) return ""
@@ -195,11 +166,6 @@ fun readLogTail(file: File, maxBytes: Int = 32 * 1024): String {
     } catch (_: java.io.IOException) {
         ""
     }
-}
-
-fun loadLogPreview(filesDir: File, maxBytes: Int = 32 * 1024): LogPreview? {
-    val directory = findLatestLogDirectory(filesDir) ?: return null
-    return loadLogPreviewFromDirectory(directory, maxBytes)
 }
 
 fun loadLogPreviewFromDirectory(directory: File, maxBytes: Int = 32 * 1024): LogPreview? {

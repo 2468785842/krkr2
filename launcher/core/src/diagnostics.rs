@@ -143,31 +143,23 @@ pub fn environment_summary_with_version(build: &Value, version: &str) -> String 
     )
 }
 
-pub fn prepare_run_log_dir(root: &Path, id: impl std::fmt::Display) -> Result<PathBuf> {
-    let dir = root.join("logs").join(id.to_string());
-    fs::create_dir_all(&dir).with_context(|| format!("create log directory {}", dir.display()))?;
-    Ok(dir)
+// Game roots are directories or individual archive files. The engine's
+// default savedata is beside that archive or inside the directory.
+pub fn game_log_dir(game_path: &Path) -> PathBuf {
+    if game_path.is_dir() {
+        game_path.join("savedata")
+    } else {
+        game_path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("savedata")
+    }
 }
 
-pub fn select_latest_log_dir(root: &Path) -> Result<Option<PathBuf>> {
-    let logs = root.join("logs");
-    if !logs.is_dir() {
-        return Ok(None);
-    }
-    let mut candidates = Vec::new();
-    for entry in fs::read_dir(&logs).with_context(|| format!("read {}", logs.display()))? {
-        let entry = entry?;
-        if !entry.file_type()?.is_dir() {
-            continue;
-        }
-        let modified = entry
-            .metadata()?
-            .modified()
-            .unwrap_or(SystemTime::UNIX_EPOCH);
-        candidates.push((modified, entry.file_name(), entry.path()));
-    }
-    candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-    Ok(candidates.pop().map(|(_, _, path)| path))
+pub fn prepare_run_log_dir(game_path: &Path) -> Result<PathBuf> {
+    let dir = game_log_dir(game_path);
+    fs::create_dir_all(&dir).with_context(|| format!("create log directory {}", dir.display()))?;
+    Ok(dir)
 }
 
 fn is_console_log_name(name: &str) -> bool {
@@ -181,7 +173,9 @@ fn is_console_log_name(name: &str) -> bool {
         return false;
     };
     let mut bytes = number.bytes();
-    matches!(bytes.next(), Some(b'1'..=b'9')) && bytes.all(|byte| byte.is_ascii_digit())
+    matches!(bytes.next(), Some(b'1'..=b'9'))
+        && bytes.all(|byte| byte.is_ascii_digit())
+        && number.parse::<u32>().is_ok_and(|index| index <= 100)
 }
 
 fn collect_log_files(dir: &Path) -> Result<Vec<PathBuf>> {
@@ -314,10 +308,13 @@ fn write_zip(path: &Path, entries: Vec<(String, Vec<u8>)>) -> Result<()> {
     Ok(())
 }
 
-pub fn write_diagnostic_zip(target: &Path, root: &Path, build: &Value) -> Result<Vec<String>> {
-    let log_dir = select_latest_log_dir(root)?;
+pub fn write_diagnostic_zip(
+    target: &Path,
+    log_dir: Option<&Path>,
+    build: &Value,
+) -> Result<Vec<String>> {
     let mut files = Vec::new();
-    if let Some(log_dir) = &log_dir {
+    if let Some(log_dir) = log_dir {
         for path in collect_log_files(log_dir)? {
             let name = path
                 .file_name()
@@ -365,12 +362,22 @@ impl Store {
         &self.engine
     }
 
-    pub fn logs_root(&self) -> PathBuf {
-        self.disk.root.join("logs")
-    }
-
-    pub fn latest_log_dir(&self) -> Result<Option<PathBuf>> {
-        select_latest_log_dir(&self.disk.root)
+    pub fn latest_log_dir(&self) -> Option<PathBuf> {
+        // The most recent launch attempt, even if the engine produced no file.
+        self.library
+            .games
+            .iter()
+            .filter(|game| game.last_played.is_some())
+            .max_by_key(|game| {
+                let started = game
+                    .history
+                    .last()
+                    .and_then(|entry| entry["started_ms"].as_u64())
+                    .unwrap_or_else(|| game.last_played.unwrap_or_default().saturating_mul(1000));
+                (started, game.id)
+            })
+            .filter(|game| game.path.exists())
+            .map(|game| game_log_dir(&game.path))
     }
 
     pub fn query_build_info(&self) -> Result<Value> {
@@ -387,7 +394,7 @@ impl Store {
         target: &Path,
         build: &Value,
     ) -> Result<Vec<String>> {
-        write_diagnostic_zip(target, &self.disk.root, build)
+        write_diagnostic_zip(target, self.latest_log_dir().as_deref(), build)
     }
 
     pub fn saved_language(&self) -> Option<String> {
@@ -493,14 +500,32 @@ mod tests {
     }
 
     #[test]
+    fn log_directory_matches_game_root_and_archive_parent() {
+        let temp = tempfile::tempdir().unwrap();
+        let game = temp.path().join("game");
+        fs::create_dir(&game).unwrap();
+        let archive = game.join("data.xp3");
+        fs::write(&archive, b"test").unwrap();
+        assert_eq!(prepare_run_log_dir(&game).unwrap(), game.join("savedata"));
+        assert_eq!(game_log_dir(&archive), game.join("savedata"));
+        assert!(!temp.path().join("logs").exists());
+        let target = temp.path().join("manifest-only.zip");
+        assert_eq!(
+            write_diagnostic_zip(&target, Some(&game.join("missing")), &serde_json::json!({}))
+                .unwrap(),
+            vec!["manifest.json"]
+        );
+    }
+
+    #[test]
     fn archive_contains_manifest_and_latest_logs() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
-        let old = root.join("logs").join("old");
+        let old = root.join("old_game").join("savedata");
         fs::create_dir_all(&old).unwrap();
         fs::write(old.join("krkr.console.log"), b"old").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(25));
-        let latest = root.join("logs").join("latest");
+        let latest = root.join("latest_game").join("savedata");
         let nested = latest.join("nested");
         fs::create_dir_all(&nested).unwrap();
         fs::write(latest.join("krkr.console.log"), b"hello log").unwrap();
@@ -516,7 +541,7 @@ mod tests {
         let build =
             parse_build_info(r#"{"version":"1.2.3","commit":"deadbeef","harness":"x"}"#).unwrap();
         let target = root.join("report.zip");
-        let included = write_diagnostic_zip(&target, root, &build).unwrap();
+        let included = write_diagnostic_zip(&target, Some(&latest), &build).unwrap();
         let has_entry = |name: &str| included.iter().any(|entry| entry.as_str() == name);
         assert_eq!(included.len(), 4);
         assert!(has_entry("manifest.json"));

@@ -311,8 +311,16 @@ fi
     store.set_background(a, None)?;
     assert_eq!(image::image_dimensions(store.background(a))?, (80, 50));
     let mut first = store.launch(a)?;
+    let savedata_a = store.library().games[0].path.join("savedata");
+    let savedata_b = store.library().games[1].path.join("savedata");
+    assert_eq!(store.latest_log_dir(), Some(savedata_a.clone()));
+    assert!(savedata_a.is_dir());
     assert!(store.launch(a).is_err());
+    // The second launch owns diagnostics, even if it failed before writing.
+    std::thread::sleep(std::time::Duration::from_millis(2));
     let mut second = store.launch(b)?;
+    assert_eq!(store.latest_log_dir(), Some(savedata_b.clone()));
+    assert!(savedata_b.is_dir());
     for session in [&mut first, &mut second] {
         assert!(store.poll(session)?.is_none());
         session.stop()?;

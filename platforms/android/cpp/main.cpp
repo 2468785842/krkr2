@@ -14,41 +14,6 @@ extern "C" {
 #include <libavcodec/jni.h>
 }
 
-namespace {
-    // SDL's Vulkan messages normally only reach logcat. Tee warnings/errors
-    // and GPU diagnostics to the same rotating session log.
-    class SdlSessionLog {
-        SDL_LogOutputFunction previous = nullptr;
-        void *previousData = nullptr;
-
-        static void SDLCALL Output(void *data, int category,
-                                   SDL_LogPriority priority,
-                                   const char *message) {
-            const auto &scope = *static_cast<SdlSessionLog *>(data);
-            if(scope.previous)
-                scope.previous(scope.previousData, category, priority, message);
-            if(category != SDL_LOG_CATEGORY_GPU &&
-               priority < SDL_LOG_PRIORITY_WARN)
-                return;
-            const auto level = priority >= SDL_LOG_PRIORITY_ERROR
-                ? TVPLogLevel::Error
-                : priority >= SDL_LOG_PRIORITY_WARN ? TVPLogLevel::Warn
-                                                    : TVPLogLevel::Info;
-            TVPWriteFileLog(level, "sdl", message ? message : "");
-        }
-
-    public:
-        SdlSessionLog() {
-            SDL_GetLogOutputFunction(&previous, &previousData);
-            SDL_SetLogOutputFunction(Output, this);
-        }
-        ~SdlSessionLog() {
-            SDL_SetLogOutputFunction(previous, previousData);
-            TVPFlushFileLog();
-        }
-    };
-} // namespace
-
 int SDL_main(int, char **) {
     using namespace krkr::android;
     try {
@@ -81,8 +46,7 @@ int SDL_main(int, char **) {
         if(!logPath.empty() &&
            !TVPStartFileLog(std::filesystem::u8path(logPath), false))
             __android_log_write(ANDROID_LOG_ERROR, "KrKr2",
-                                "Cannot open session log");
-        SdlSessionLog sdlLog;
+                                "Cannot open savedata log");
         TVPLog(TVPLogLevel::Info, "startup", "Android native startup");
 
         const auto *files = SDL_GetAndroidInternalStoragePath();
