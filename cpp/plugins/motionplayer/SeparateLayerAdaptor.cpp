@@ -191,10 +191,28 @@ namespace motion {
         return it->second;
     }
 
-    void NativeSLAOrderedMap::erase(iterator it) {
-        if(it != _nodes.end()) {
-            _nodes.erase(it);
+    NativeSLANode &NativeSLAOrderedMap::resolve(tjs_uint32 ordinal,
+                                                const NativeSLAPayload &source,
+                                                NativeSLAOrderedMap &previous) {
+        // Move the map node itself across passes. Ordinal determines layer
+        // identity, but never exempts a changed payload from being refreshed.
+        auto retired = previous._nodes.extract(ordinal);
+        if(retired.empty()) {
+            auto &active = ensure(ordinal);
+            active.payload = source;
+            active.payload.layerVariant.Clear();
+            return active;
         }
+        auto &payload = retired.mapped().payload;
+        if(!payload.compatibleWith(source)) {
+            tTJSVariant layer = payload.layerVariant;
+            payload = source;
+            payload.layerVariant = layer;
+        }
+        auto result = _nodes.insert(std::move(retired));
+        if(!result.inserted)
+            result.position->second.payload = result.node.mapped().payload;
+        return result.position->second;
     }
 
     void NativeSLAOrderedMap::clear(bool invalidateObjects) {
@@ -313,18 +331,8 @@ namespace motion {
         tjs_uint32 ordinal, const NativeSLAPayload &sourcePayload,
         iTJSDispatch2 *objthis, bool &createdOrChanged) {
         createdOrChanged = true;
-        auto &active = _managedTargets.ensure(ordinal);
-        active.payload = sourcePayload;
-        active.payload.layerVariant.Clear();
-
-        auto retired = _assignTargets.find(ordinal);
-        if(retired != _assignTargets.end()) {
-            // libkrkr2.so sub_6C6B48 reuses the previous ordinal's Layer
-            // variant, but sub_6DCB2C always returns 1 in the shipped binary,
-            // so the caller still refreshes the layer image every pass.
-            active.payload.layerVariant = retired->second.payload.layerVariant;
-            _assignTargets.erase(retired);
-        }
+        auto &active =
+            _managedTargets.resolve(ordinal, sourcePayload, _assignTargets);
 
         if(active.payload.layerVariant.Type() != tvtObject ||
            !active.payload.layerVariant.AsObjectNoAddRef()) {

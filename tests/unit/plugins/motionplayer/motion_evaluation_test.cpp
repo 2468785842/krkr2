@@ -22,6 +22,12 @@ namespace motion::detail {
         static std::uint64_t fingerprint(const Player &player) {
             return player.computeEvaluationStateFingerprint();
         }
+        static void bindTable(Player &player) {
+            for(int i = 0; i < 8; ++i)
+                player._variableValues["unused" + std::to_string(i)] = 0;
+            player._variableValues["actor::v"] = 0.5;
+            player.bindVariableTable();
+        }
         static void bindZero(Player &player) {
             player.bindParameterValue("v", 0, 0.0);
         }
@@ -60,8 +66,8 @@ namespace motion::detail {
         }
         static void evaluateWithPass(Player &player, EvaluationPass pass,
                                      const EmotePhysics *rules) {
-            player.evaluateEmoteLayersForPass(
-                pass, rules, player._runtime->evaluationPlan);
+            player.evaluateEmoteLayersForPass(pass, rules,
+                                              player._runtime->evaluationPlan);
         }
         static std::uint64_t randomDraws(const Player &player) {
             return player._debugRandomDraws;
@@ -93,7 +99,8 @@ namespace {
         auto frames = std::make_shared<List>(1);
         frames->push_back(frame);
         auto layer = std::make_shared<Dictionary>();
-        layer->emplace("label", std::make_shared<PSB::PSBString>(label.c_str()));
+        layer->emplace("label",
+                       std::make_shared<PSB::PSBString>(label.c_str()));
         layer->emplace("type", std::make_shared<PSB::PSBNumber>(type));
         layer->emplace("frameList", frames);
         return layer;
@@ -129,8 +136,7 @@ namespace {
 
     struct StatsScope {
         krkr::frame_stats::Counters counters;
-        krkr::frame_stats::Counters *previous =
-            krkr::frame_stats::current;
+        krkr::frame_stats::Counters *previous = krkr::frame_stats::current;
         StatsScope() { krkr::frame_stats::current = &counters; }
         ~StatsScope() { krkr::frame_stats::current = previous; }
     };
@@ -199,10 +205,23 @@ TEST_CASE("parameter binding respects mixed child order and live particles",
     REQUIRE(group.getParticleCount() == 1);
     EvaluationTestAccess::bindZero(player);
     CHECK(particle->mode == 0);
+    a->mode = b->mode = particle->mode = 1;
+    runtime.parameterEntries.resize(3);
+    runtime.parameterEntries[0].id = "v";
+    runtime.parameterEntries[1].id = "actor::v";
+    runtime.parameterEntries[2].id = "v";
+    for(auto &entry : runtime.parameterEntries)
+        entry.mode = 1;
+    EvaluationTestAccess::bindTable(player);
+    for(const auto &entry : runtime.parameterEntries)
+        CHECK(entry.mode == 0);
+    CHECK(a->mode == 0);
+    CHECK(b->mode == 0);
+    CHECK(particle->mode == 0);
     group.eraseParticleChild(0);
     REQUIRE(group.getParticleCount() == 0);
     particle->mode = 1;
-    EvaluationTestAccess::bindZero(player);
+    EvaluationTestAccess::bindTable(player);
     CHECK(particle->mode == 1);
     installSnapshot(player, runtime, makeSnapshot({ layerDict("leaf", 0) }));
     CHECK(runtime.parameterChildNodeIndices.empty());
@@ -223,8 +242,7 @@ TEST_CASE("evaluation plan separates topology, resource and physics versions",
     REQUIRE(plan);
     REQUIRE(plan->entries.size() == 1);
     CHECK(plan->entries[0].motionChildEntries.empty());
-    CHECK(plan->entries[0].particleGroupNodeIndices ==
-          std::vector<int>{ 2 });
+    CHECK(plan->entries[0].particleGroupNodeIndices == std::vector<int>{ 2 });
     CHECK(plan->hasParticleGroups);
     const auto topology0 = plan->topologyKey;
     const auto resource0 = plan->resourceKey;
@@ -407,68 +425,76 @@ TEST_CASE("input version categories invalidate a completed final result",
     REQUIRE(runtime.evaluationResultKind == EvaluationResultKind::Final);
 
     const auto transform0 =
-        runtime.inputVersions.values[static_cast<size_t>(
-            EvaluationInputKind::Transform)];
+        runtime.inputVersions
+            .values[static_cast<size_t>(EvaluationInputKind::Transform)];
     player.setX(123.5);
-    CHECK(runtime.inputVersions.values[static_cast<size_t>(
-              EvaluationInputKind::Transform)] == transform0 + 1);
+    CHECK(runtime.inputVersions
+              .values[static_cast<size_t>(EvaluationInputKind::Transform)] ==
+          transform0 + 1);
     CHECK(runtime.evaluationResultKind == EvaluationResultKind::Invalid);
 
     player.evaluateEmoteLayers();
     REQUIRE(runtime.evaluationResultKind == EvaluationResultKind::Final);
     const auto parameter0 =
-        runtime.inputVersions.values[static_cast<size_t>(
-            EvaluationInputKind::Parameter)];
+        runtime.inputVersions
+            .values[static_cast<size_t>(EvaluationInputKind::Parameter)];
     player.setVariable(TJS_W("v"), 2.5);
-    CHECK(runtime.inputVersions.values[static_cast<size_t>(
-              EvaluationInputKind::Parameter)] > parameter0);
+    CHECK(runtime.inputVersions
+              .values[static_cast<size_t>(EvaluationInputKind::Parameter)] >
+          parameter0);
     CHECK(runtime.evaluationResultKind == EvaluationResultKind::Invalid);
 
     player.evaluateEmoteLayers();
     REQUIRE(runtime.evaluationResultKind == EvaluationResultKind::Final);
     const auto resource0 =
-        runtime.inputVersions.values[static_cast<size_t>(
-            EvaluationInputKind::Resource)];
+        runtime.inputVersions
+            .values[static_cast<size_t>(EvaluationInputKind::Resource)];
     const auto visibility0 =
-        runtime.inputVersions.values[static_cast<size_t>(
-            EvaluationInputKind::Visibility)];
+        runtime.inputVersions
+            .values[static_cast<size_t>(EvaluationInputKind::Visibility)];
     const auto geometry0 =
-        runtime.inputVersions.values[static_cast<size_t>(
-            EvaluationInputKind::Geometry)];
+        runtime.inputVersions
+            .values[static_cast<size_t>(EvaluationInputKind::Geometry)];
     const auto physics0 =
-        runtime.inputVersions.values[static_cast<size_t>(
-            EvaluationInputKind::Physics)];
+        runtime.inputVersions
+            .values[static_cast<size_t>(EvaluationInputKind::Physics)];
     const auto timeline0 =
-        runtime.inputVersions.values[static_cast<size_t>(
-            EvaluationInputKind::Timeline)];
+        runtime.inputVersions
+            .values[static_cast<size_t>(EvaluationInputKind::Timeline)];
     const auto structure0 =
-        runtime.inputVersions.values[static_cast<size_t>(
-            EvaluationInputKind::Structure)];
+        runtime.inputVersions
+            .values[static_cast<size_t>(EvaluationInputKind::Structure)];
     player.setVisible(false);
     player.setZoom(1.5);
     player.setHairScale(2.0);
     player.setTimelineBlendRatio(TJS_W("v"), 0.5);
-    CHECK(runtime.inputVersions.values[static_cast<size_t>(
-              EvaluationInputKind::Visibility)] > visibility0);
-    CHECK(runtime.inputVersions.values[static_cast<size_t>(
-              EvaluationInputKind::Geometry)] > geometry0);
-    CHECK(runtime.inputVersions.values[static_cast<size_t>(
-              EvaluationInputKind::Physics)] > physics0);
-    CHECK(runtime.inputVersions.values[static_cast<size_t>(
-              EvaluationInputKind::Timeline)] > timeline0);
+    CHECK(runtime.inputVersions
+              .values[static_cast<size_t>(EvaluationInputKind::Visibility)] >
+          visibility0);
+    CHECK(runtime.inputVersions
+              .values[static_cast<size_t>(EvaluationInputKind::Geometry)] >
+          geometry0);
+    CHECK(runtime.inputVersions
+              .values[static_cast<size_t>(EvaluationInputKind::Physics)] >
+          physics0);
+    CHECK(runtime.inputVersions
+              .values[static_cast<size_t>(EvaluationInputKind::Timeline)] >
+          timeline0);
     player.evaluateEmoteLayers();
     REQUIRE(runtime.evaluationResultKind == EvaluationResultKind::Final);
     rebuildSameShape(runtime, snapshot);
-    CHECK(runtime.inputVersions.values[static_cast<size_t>(
-              EvaluationInputKind::Resource)] > resource0);
+    CHECK(runtime.inputVersions
+              .values[static_cast<size_t>(EvaluationInputKind::Resource)] >
+          resource0);
     CHECK(runtime.evaluationResultKind == EvaluationResultKind::Invalid);
-    auto changedSnapshot = makeSnapshot(
-        { layerDict("body", 0), layerDict("extra", 0) });
+    auto changedSnapshot =
+        makeSnapshot({ layerDict("body", 0), layerDict("extra", 0) });
     runtime.activeMotion = changedSnapshot;
     motion::detail::resetNodeTreeKeepRoot(runtime);
     motion::detail::buildNodeTree(runtime, *changedSnapshot, "");
-    CHECK(runtime.inputVersions.values[static_cast<size_t>(
-              EvaluationInputKind::Structure)] > structure0);
+    CHECK(runtime.inputVersions
+              .values[static_cast<size_t>(EvaluationInputKind::Structure)] >
+          structure0);
     CHECK(runtime.evaluationResultKind == EvaluationResultKind::Invalid);
 }
 
@@ -576,8 +602,8 @@ TEST_CASE("physics-anchor prepass only visits its anchor closure",
 
     motion::Player player;
     auto &runtime = *EvaluationTestAccess::runtime(player);
-    auto snapshot = makeSnapshot(
-        { layerDict("center_bust", 0), layerDict("other", 0) });
+    auto snapshot =
+        makeSnapshot({ layerDict("center_bust", 0), layerDict("other", 0) });
     installSnapshot(player, runtime, snapshot);
     REQUIRE(runtime.nodes.size() == 3);
     REQUIRE(runtime.nodes[1].layerName == "center_bust");
@@ -588,8 +614,8 @@ TEST_CASE("physics-anchor prepass only visits its anchor closure",
     const auto otherVertices = otherNode.vertices;
 
     StatsScope stats;
-    EvaluationTestAccess::evaluateWithPass(player, EvaluationPass::PhysicsAnchor,
-                                           &physics);
+    EvaluationTestAccess::evaluateWithPass(
+        player, EvaluationPass::PhysicsAnchor, &physics);
     CHECK(runtime.evaluationResultKind == EvaluationResultKind::AnchorOnly);
     CHECK(runtime.anchorClosureMask.size() == runtime.nodes.size());
     CHECK(runtime.anchorClosureMask[1] == 1);

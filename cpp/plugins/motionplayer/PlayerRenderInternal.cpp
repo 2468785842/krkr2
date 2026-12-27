@@ -461,6 +461,14 @@ namespace motion::internal::render_detail {
     std::vector<tTVPPointD> buildMeshPoints(const std::vector<float> &points,
                                             float xOffset, float yOffset) {
         std::vector<tTVPPointD> result;
+        fillMeshPoints(result, points, xOffset, yOffset);
+        return result;
+    }
+
+    void fillMeshPoints(std::vector<tTVPPointD> &result,
+                        const std::vector<float> &points, float xOffset,
+                        float yOffset) {
+        result.clear();
         result.reserve(points.size() / 2u);
         for(size_t i = 0; i + 1 < points.size(); i += 2) {
             result.push_back({
@@ -468,7 +476,6 @@ namespace motion::internal::render_detail {
                 static_cast<double>(points[i + 1] + yOffset),
             });
         }
-        return result;
     }
 
     motion::D3DAdaptor *

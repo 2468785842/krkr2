@@ -212,7 +212,6 @@ void motion::ResourceManager::clearCache() const {
     _state->lastLoadedModule.Clear();
     _state->layerIdsByName.clear();
     _state->layerNamesById.clear();
-    _state->usedLayerIds.clear();
     _state->freeLayerIds.clear();
     _state->nextLayerId = 1;
     detail::clearModuleSnapshots();
@@ -345,18 +344,9 @@ tjs_int motion::ResourceManager::requireLayerId() {
         const auto it = _state->freeLayerIds.begin();
         const tjs_int id = *it;
         _state->freeLayerIds.erase(it);
-        if(_state->usedLayerIds.insert(id).second) {
-            return id;
-        }
+        return id;
     }
-    while(_state->usedLayerIds.find(_state->nextLayerId) !=
-          _state->usedLayerIds.end()) {
-        ++_state->nextLayerId;
-    }
-    const auto id = _state->nextLayerId;
-    _state->usedLayerIds.insert(id);
-    ++_state->nextLayerId;
-    return id;
+    return _state->nextLayerId++;
 }
 
 tjs_int motion::ResourceManager::requireLayerIdForName(ttstr name) {
@@ -376,16 +366,14 @@ tjs_int motion::ResourceManager::requireLayerIdForName(ttstr name) {
 }
 
 void motion::ResourceManager::releaseLayerId(tjs_int id) {
-    if(!_state || id == 0) {
+    // IDs are issued consecutively. A second release cannot insert twice.
+    if(!_state || id <= 0 || id >= _state->nextLayerId ||
+       !_state->freeLayerIds.insert(id).second) {
         return;
     }
-    const bool wasUsed = _state->usedLayerIds.erase(id) != 0;
     if(const auto it = _state->layerNamesById.find(id);
        it != _state->layerNamesById.end()) {
         _state->layerIdsByName.erase(it->second);
         _state->layerNamesById.erase(it);
-    }
-    if(wasUsed) {
-        _state->freeLayerIds.insert(id);
     }
 }

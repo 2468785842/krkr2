@@ -135,6 +135,16 @@ MotionPlayer 是 M2 Inc. 为 KiriKiri / TVP 提供的 **Motion / E-mote** 插件
 跨实例定位节点需要同时记录 Player 和节点下标。类型 0 常用于图像，类型 1 表示形状，
 类型 3 引用子动作，类型 4 管理粒子，类型 12 参与蒙版引用。建树还会记录类型 3、4 的
 `parameterChildNodeIndices`，参数绑定时通过这些位置读取当前子实例。
+[PlayerVariable.cpp](../PlayerVariable.cpp) 的 `bindVariableTable` 在有子节点且变量至少 8 个时，
+按当前深度优先顺序为参数建立反向索引。完整标签与后缀的命中列表按原顺序合并，
+同一遍访问中的多个同名参数只触发一次失效。索引在本次绑定后释放，不跨换源或粒子增删。
+`KRKR2_MOTION_BIND_INDEX=0` 恢复逐变量遍历，用于对照。
+
+精确 SLA 的 [SeparateLayerAdaptor.cpp](../SeparateLayerAdaptor.cpp) 按图层序号在两次绘制之间
+转移有序表节点，保留图层对象，绘制参数改变时更新节点内容。仍按当前顺序写绝对层级与命中阈值。
+[PlayerRenderTargets.cpp](../PlayerRenderTargets.cpp) 缓存复制使用的局部顶点和遮罩结果，
+比较资源代次、图层、几何、混合和遮罩依赖。兼作遮罩输入的目标在复制阶段拒用已裁剪像素，
+以免前向引用读到上一帧的遮罩。
 
 ### 5.2 一次 E-mote 求值如何穿过子实例
 

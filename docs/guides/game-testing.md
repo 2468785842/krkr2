@@ -166,8 +166,10 @@ SDL_GPU 3.4.8 没有 GPU timestamp query API；`timing.*`、`submits.cpu_us`、`
 可见性/透明度写入），以及 `sla_copied_items`/`sla_affine_items`/`sla_mesh_items` 次数；
 `sla_reused_items` 统计命中 SLA 复制缓存、跳过取源/`setSize`/`AffineCopy`/
 `MeshCopy` 的项数；`KRKR2_MOTION_SLA_CACHE=0` 可关闭该缓存做同二进制 A/B。
-`sla_reused_mask_items` 统计遮罩结果缓存命中项；`KRKR2_MOTION_SLA_MASK_CACHE=1`
-可打开该实验缓存做对照，默认关闭（现有 KAG 场景中会改变脚本推进时序，未作为默认路径）。
+`sla_reused_mask_items` 统计遮罩结果缓存命中项；`KRKR2_MOTION_SLA_MASK_CACHE=0`
+可单独关闭默认启用的遮罩结果缓存。关闭 SLA 复制缓存也会停用遮罩结果缓存。
+开启帧统计后，`[motion-mask]` 按每次精确 SLA 绘制报告直接裁剪数 `direct` 和走临时层合成的次数 `accumulated`。
+单个遮罩覆盖整个目标且源、目标为不同图层时默认直接裁剪，可用 `KRKR2_MOTION_SLA_DIRECT_MASK=0` 对照。
 这些是嵌套子区间，不能相加还原 `sla_copy_us`/`sla_item_us`。
 `sla_submit_us`、`sla_wait_us` 是绘制范围内已统计的 GPU 提交与显式等待的主线程耗时，
 和上述区间重叠，不相加，也不能当作 GPU 执行时间。用 [motion_ab.py](../../tools/trace/README.md#motionplayer-最终层跳过对照)
@@ -524,7 +526,11 @@ settle 步骤（`{"action":"step","frames":90}`），否则第一次点击会被
 
 日常回归先用[无头宿主与控制协议](../subsystems/headless-host.md)：它不建窗口、不等真实时间，
 用虚拟时钟推进帧并直接读图层树与帧哈希，比按秒等待窗口验收快一到两个数量级。
-无头模式默认确定性：固定种子、同步图像加载、定时器与音频都按虚拟时间推进。
+无头模式固定种子，同步加载图像，定时器与音频按虚拟时间推进。
+`cpp/core/sound/backend/WaveMixer.cpp` 在静音渲染器与虚拟时钟同时启用时，
+先按上一帧的播放位置轮询缓冲，再混入本帧采样。`WaveImpl.cpp` 在这条路径按需同步解码，
+沿用 60 ms 的缓冲检查周期，避免真实线程休眠改变语音结束事件所在帧。使用实体音频设备时保留工作线程。
+`tools/trace/headless_determinism.py` 比较一次性和分批推进的播放位置与停止帧。
 
 ```sh
 krkr2 --game out/game-smoke/run-01 --headless --frames 600

@@ -105,3 +105,14 @@ TEST_CASE("the motion stencil route stays off unless the switch selects it") {
         CHECK(render_detail::MotionStencilEnabledBySwitch() == entryState);
     }
 }
+
+TEST_CASE("direct motion masks require full target coverage",
+          "[motionplayer][mask]") {
+    using motion::internal::render_detail::coversMaskTarget;
+    CHECK(coversMaskTarget(0, 0, 32, 16, 32, 16));
+    CHECK(coversMaskTarget(-4, -2, 36, 18, 32, 16));
+    CHECK_FALSE(coversMaskTarget(1, 0, 40, 20, 32, 16));
+    CHECK_FALSE(coversMaskTarget(0, 1, 40, 20, 32, 16));
+    CHECK_FALSE(coversMaskTarget(-5, -2, 36, 18, 32, 16));
+    CHECK_FALSE(coversMaskTarget(-4, -3, 36, 18, 32, 16));
+}

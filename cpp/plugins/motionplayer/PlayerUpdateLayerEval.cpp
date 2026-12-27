@@ -830,9 +830,7 @@ namespace motion {
             // players.
             {
                 KRKR2_ZONE("motion.bind");
-                for(const auto &[label, value] : _variableValues) {
-                    bindParameterValue(label, 0, value);
-                }
+                bindVariableTable();
             }
             // 参考 sdl3 emotemotion::getTickByIdx（不编译）：每帧从变量表刷新
             // parameter entry，驱动 parameterize 节点（口/眼等）帧选择。

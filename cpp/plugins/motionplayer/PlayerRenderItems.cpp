@@ -799,12 +799,16 @@ namespace motion {
             ++state.nodeIndex;
         }
         if(!entries.empty()) {
-            std::unordered_map<int, size_t> entryIndexByNode;
-            entryIndexByNode.reserve(entries.size());
+            // Node indices are local, dense slots. Keep the first entry,
+            // matching emplace even when multiple items share a node.
+            std::vector<size_t> entryIndexByNode(_runtime->nodes.size(),
+                                                 entries.size());
             for(size_t i = 0; i < entries.size(); ++i) {
-                if(isLocalPreparedItem(entries[i])) {
-                    entryIndexByNode.emplace(entries[i].nodeIndex, i);
-                }
+                const auto node = static_cast<size_t>(entries[i].nodeIndex);
+                if(isLocalPreparedItem(entries[i]) &&
+                   node < entryIndexByNode.size() &&
+                   entryIndexByNode[node] == entries.size())
+                    entryIndexByNode[node] = i;
             }
 
             auto unionPaintBox =
@@ -838,19 +842,11 @@ namespace motion {
                     if(!tryGetLocalNode(ancestorIndex)) {
                         break;
                     }
-                    const auto parentIt = entryIndexByNode.find(ancestorIndex);
-                    if(parentIt == entryIndexByNode.end()) {
+                    const auto parent = entryIndexByNode[ancestorIndex];
+                    if(parent == entries.size())
                         break;
-                    }
-                    auto &parentEntry = entries[parentIt->second];
-                    if(!isLocalPreparedItem(parentEntry)) {
-                        break;
-                    }
-                    const detail::MotionNode *ancestorNode =
-                        tryGetLocalNode(parentEntry.nodeIndex);
-                    if(!ancestorNode) {
-                        break;
-                    }
+                    auto &parentEntry = entries[parent];
+                    const auto *ancestorNode = &_runtime->nodes[ancestorIndex];
                     unionPaintBox(parentEntry, childEntry);
                     const int nextAncestorIndex =
                         ancestorNode->visibleAncestorIndex;
@@ -894,19 +890,32 @@ namespace motion {
                 return lhs.sortKey < rhs.sortKey;
             });
 
-        std::unordered_map<int, detail::PlayerRuntime::PreparedRenderItem *>
-            entryPtrByNode;
-        entryPtrByNode.reserve(_runtime->preparedRenderItems.size());
-        for(auto &item : _runtime->preparedRenderItems) {
+        auto &items = _runtime->preparedRenderItems;
+        const size_t end = items.size();
+        struct NodeItems {
+            size_t first;
+            size_t child;
+        };
+        std::vector<NodeItems> byNode(
+            items.empty() ? 0 : _runtime->nodes.size(), NodeItems{ end, end });
+        // Prepend in reverse sorted order so each composite sees exactly
+        // the same candidates as the original forward scan.
+        std::vector<size_t> next(end, end);
+        for(size_t i = end; i-- > 0;) {
+            auto &item = items[i];
             item.parentItem = nullptr;
             item.childItems.clear();
-            if(isLocalPreparedItem(item)) {
-                entryPtrByNode.emplace(item.nodeIndex, &item);
-            }
-        }
-        for(auto &item : _runtime->preparedRenderItems) {
-            if(item.selfSeedChildList) {
+            if(item.selfSeedChildList)
                 item.childItems.push_back(&item);
+            if(!isLocalPreparedItem(item))
+                continue;
+            const auto node = static_cast<size_t>(item.nodeIndex);
+            if(node < byNode.size())
+                byNode[node].first = i;
+            const auto parent = static_cast<size_t>(item.visibleAncestorIndex);
+            if(parent < byNode.size() && parent != node) {
+                next[i] = byNode[parent].child;
+                byNode[parent].child = i;
             }
         }
         // Aligned to libkrkr2.so sub_6C2334: item+264 (parentItem) is written
@@ -935,17 +944,11 @@ namespace motion {
                !isLocalPreparedItem(parentItem)) {
                 continue;
             }
-            const auto parentNodeIndex = parentItem.nodeIndex;
-            for(auto &candidate : _runtime->preparedRenderItems) {
-                if(candidate.nodeIndex == parentNodeIndex) {
-                    continue;
-                }
-                if(candidate.visibleAncestorIndex != parentNodeIndex) {
-                    continue;
-                }
-                if(!isLocalPreparedItem(candidate)) {
-                    continue;
-                }
+            const auto parent = static_cast<size_t>(parentItem.nodeIndex);
+            if(parent >= byNode.size())
+                continue;
+            for(size_t i = byNode[parent].child; i != end; i = next[i]) {
+                auto &candidate = items[i];
                 const detail::MotionNode *candidateNode =
                     tryGetLocalNode(candidate.nodeIndex);
                 if(!candidateNode) {
@@ -1003,11 +1006,9 @@ namespace motion {
             if(va < 0) {
                 continue;
             }
-            auto it = entryPtrByNode.find(va);
-            if(it == entryPtrByNode.end()) {
-                continue;
-            }
-            entry.parentItem = it->second;
+            if(static_cast<size_t>(va) < byNode.size() &&
+               byNode[va].first != end)
+                entry.parentItem = &items[byNode[va].first];
         }
 
 

@@ -66,6 +66,9 @@ namespace motion::internal::render_detail {
     std::array<tTVPPointD, 3>
     buildAffineTrianglePoints(const std::array<float, 8> &corners,
                               float xOffset, float yOffset);
+    void fillMeshPoints(std::vector<tTVPPointD> &result,
+                        const std::vector<float> &points, float xOffset,
+                        float yOffset);
     std::vector<tTVPPointD> buildMeshPoints(const std::vector<float> &points,
                                             float xOffset, float yOffset);
 
@@ -92,6 +95,13 @@ namespace motion::internal::render_detail {
     bool clearLayerAlphaOutsideRect(tTJSNI_BaseLayer *layer,
                                     const tTVPRect &outerRect,
                                     const tTVPRect &innerRect);
+    // A cropped direct mask has no transparent border outside its image.
+    constexpr bool coversMaskTarget(int left, int top, int width, int height,
+                                    int dstWidth, int dstHeight) {
+        return left <= 0 && top <= 0 && width + left >= dstWidth &&
+            height + top >= dstHeight;
+    }
+
     bool applyMotionAlphaMask(iTJSDispatch2 *dstLayerObject, int dstX, int dstY,
                               iTJSDispatch2 *srcLayerObject, int srcX, int srcY,
                               int width, int height, int threshold,

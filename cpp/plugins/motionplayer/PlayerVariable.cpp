@@ -2,6 +2,7 @@
 // Split out for maintainability.
 //
 #include "PlayerInternal.h"
+#include "EnvSwitch.h"
 #include "MotionStateDump.h"
 #include "ncbind.hpp"
 
@@ -71,28 +72,24 @@ namespace {
                                    entry.value, entry.mode, value, mode));
     }
 
-    bool bindParameterEntriesView(
-        std::uint64_t playerId,
-        std::vector<motion::detail::MotionParameterEntry> &entries,
-        std::string_view full, std::string_view suffix, int mode,
-        double rawValue) {
-        bool changed = false;
-        for(auto &entry : entries) {
-            if(entry.id.empty()) {
-                continue;
-            }
-            const std::string_view id(entry.id);
-            if(id != full && (suffix.empty() || id != suffix)) {
-                continue;
-            }
-            const double value = normalizeParameterValue(entry, rawValue);
-            if(entry.value != value || entry.mode != mode) {
-                traceParameterChange("binding", playerId, entry, value, mode);
-                changed = true;
-            }
-            entry.value = value;
-            entry.mode = mode;
-        }
+    std::string_view bindingSuffix(std::string_view label) {
+        const auto scope = label.rfind("::");
+        if(scope != std::string_view::npos)
+            return label.substr(scope + 2);
+        const auto slash = label.rfind('/');
+        return slash == std::string_view::npos ? std::string_view{}
+                                               : label.substr(slash + 1);
+    }
+
+    bool bindEntry(std::uint64_t playerId,
+                   motion::detail::MotionParameterEntry &entry, int mode,
+                   double rawValue) {
+        const double value = normalizeParameterValue(entry, rawValue);
+        const bool changed = entry.value != value || entry.mode != mode;
+        if(changed)
+            traceParameterChange("binding", playerId, entry, value, mode);
+        entry.value = value;
+        entry.mode = mode;
         return changed;
     }
 
@@ -313,37 +310,15 @@ namespace motion {
         return 0.0;
     }
 
-    void Player::bindParameterValue(const std::string &label, int mode,
-                                    double value) {
-        krkr::frame_stats::Timer timer(&krkr::frame_stats::Counters::bind);
-        krkr::frame_stats::MotionCallGuard recursionGuard(
-            krkr::frame_stats::MotionCallKind::BindParameterValue, this);
-        if(!_runtime || label.empty()) {
-            return;
-        }
-        const std::string_view full(label);
-        std::string_view suffix;
-        const size_t scopePos = full.rfind("::");
-        if(scopePos != std::string_view::npos) {
-            suffix = full.substr(scopePos + 2);
-        } else {
-            const size_t slashPos = full.rfind('/');
-            if(slashPos != std::string_view::npos) {
-                suffix = full.substr(slashPos + 1);
-            }
-        }
+    template <typename Visit>
+    void Player::visitParameterPlayers(Visit visit) {
         // Preserve the previous recursive pre-order walk with an explicit
         // stack: bind this Player's entries, then each motion/particle child
         // completely in node order.
         std::vector<Player *> pendingPlayers;
         Player *player = this;
         for(;;) {
-            if(bindParameterEntriesView(player->_runtime->debugPlayerId,
-                                        player->_runtime->parameterEntries,
-                                        full, suffix, mode, value)) {
-                player->noteEvaluationInput(
-                    detail::EvaluationInputKind::Parameter);
-            }
+            visit(*player);
             // Resolve dispatches in node order, then reverse just the new
             // suffix for depth-first processing. No allocation for a leaf.
             const auto siblings = pendingPlayers.size();
@@ -370,6 +345,97 @@ namespace motion {
                 player = pendingPlayers.back();
                 pendingPlayers.pop_back();
             } while(!player->_runtime);
+        }
+    }
+
+    void Player::bindParameterValue(const std::string &label, int mode,
+                                    double value) {
+        krkr::frame_stats::Timer timer(&krkr::frame_stats::Counters::bind);
+        krkr::frame_stats::MotionCallGuard recursionGuard(
+            krkr::frame_stats::MotionCallKind::BindParameterValue, this);
+        if(!_runtime || label.empty()) {
+            return;
+        }
+        const std::string_view full(label);
+        const auto suffix = bindingSuffix(full);
+        visitParameterPlayers([&](Player &player) {
+            bool changed = false;
+            for(auto &entry : player._runtime->parameterEntries) {
+                const std::string_view id(entry.id);
+                if(!id.empty() && (id == full || id == suffix))
+                    changed |= bindEntry(player._runtime->debugPlayerId, entry,
+                                         mode, value);
+            }
+            if(changed)
+                player.noteEvaluationInput(
+                    detail::EvaluationInputKind::Parameter);
+        });
+    }
+
+    void Player::bindVariableTable() {
+        static const bool indexed =
+            krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_BIND_INDEX", true);
+        if(!indexed || _variableValues.size() < 8 ||
+           _runtime->parameterChildNodeIndices.empty()) {
+            for(const auto &[label, value] : _variableValues)
+                bindParameterValue(label, 0, value);
+            return;
+        }
+        // The binding pass runs no script. Limit borrowed pointers and string
+        // views to this pass so child replacement and live particles are seen
+        // on the very next visit.
+        krkr::frame_stats::Timer timer(&krkr::frame_stats::Counters::bind);
+        struct Consumer {
+            Player *player;
+            detail::MotionParameterEntry *entry;
+            size_t visit;
+            size_t order;
+        };
+        std::unordered_map<std::string_view, std::vector<Consumer>> consumers;
+        size_t visit = 0, order = 0;
+        visitParameterPlayers([&](Player &player) {
+            ++visit;
+            for(auto &entry : player._runtime->parameterEntries) {
+                if(!entry.id.empty())
+                    consumers[entry.id].push_back(
+                        { &player, &entry, visit, order++ });
+            }
+        });
+        const std::vector<Consumer> empty;
+        auto lookup =
+            [&](std::string_view name) -> const std::vector<Consumer> & {
+            auto it = consumers.find(name);
+            return it == consumers.end() ? empty : it->second;
+        };
+        for(const auto &[label, value] : _variableValues) {
+            krkr::frame_stats::MotionCallGuard guard(
+                krkr::frame_stats::MotionCallKind::BindParameterValue, this);
+            const auto &full = lookup(label);
+            const auto suffix = bindingSuffix(label);
+            const auto &shortName = suffix.empty() ? empty : lookup(suffix);
+            // Merge both lists in original DFS and entry order. Notify once
+            // per visit even for duplicate ids or a shared particle Player.
+            size_t i = 0, j = 0, lastVisit = 0;
+            Player *changed = nullptr;
+            while(i < full.size() || j < shortName.size()) {
+                const auto &c = j == shortName.size() ||
+                        (i < full.size() && full[i].order < shortName[j].order)
+                    ? full[i++]
+                    : shortName[j++];
+                if(c.visit != lastVisit) {
+                    if(changed)
+                        changed->noteEvaluationInput(
+                            detail::EvaluationInputKind::Parameter);
+                    changed = nullptr;
+                    lastVisit = c.visit;
+                }
+                if(bindEntry(c.player->_runtime->debugPlayerId, *c.entry, 0,
+                             value))
+                    changed = c.player;
+            }
+            if(changed)
+                changed->noteEvaluationInput(
+                    detail::EvaluationInputKind::Parameter);
         }
     }
 

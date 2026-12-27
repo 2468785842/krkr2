@@ -15,7 +15,9 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <set>
 #include <vector>
 
 // G8：本文件不再直接调用 GL。模板与混合都经渲染管理器
@@ -914,11 +916,28 @@ namespace motion {
         const std::uint64_t copyPass = ++_accurateSlaCopyPass;
         static const bool copyCacheEnabled =
             krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_SLA_CACHE", true);
-        // 遮罩结果缓存目前作为实验开关保留：打开后会跳过遮罩重建与
-        // MaskAlpha，但在部分 KAG 场景中会改变脚本推进的自检时序，
-        // 默认关闭以保持与未优化路径一致的行为；确认后再评估默认开启。
         static const bool maskCacheEnabled =
-            krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_SLA_MASK_CACHE", false);
+            krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_SLA_MASK_CACHE", true);
+        static const bool directMaskEnabled =
+            krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_SLA_DIRECT_MASK", true);
+        // A forward reference reads the clean image before its own mask pass.
+        // Reject baked pixels at copy time, before the first reader sees them.
+        using LayerKey = std::pair<const void *, int>;
+        auto layerKey = [&](const auto &item) -> LayerKey {
+            return { item.nativeLifetimeOwner != nullptr
+                         ? static_cast<const void *>(item.nativeLifetimeOwner)
+                         : static_cast<const void *>(_runtime.get()),
+                     item.nodeIndex };
+        };
+        std::set<LayerKey> maskInputs;
+        if(copyCacheEnabled && maskCacheEnabled) {
+            for(const auto &item : _runtime->preparedRenderItems) {
+                if(item.hasOwnSource) {
+                    for(const auto &ref : item.surfaceMaskRefs)
+                        maskInputs.insert(ref);
+                }
+            }
+        }
         struct RenderedSlaLayer {
             iTJSDispatch2 *object = nullptr;
             RenderClipRect clip;
@@ -928,6 +947,10 @@ namespace motion {
             renderedSlaLayers;
         // 顶层循环与遮罩阶段的底图恢复共用同一条复制路径：取源、
         // 必要时 setSize、AffineCopy/MeshCopy，并刷新复制缓存条目。
+        // Keep one staging vector per draw, swapping with the persistent
+        // geometry only after a successful copy. No cache pointer crosses
+        // a layer callback.
+        std::vector<tTVPPointD> localPoints;
         auto copySlaItemLayerNow =
             [&](PreparedRenderItem &item, iTJSDispatch2 *itemLayerObject,
                 tTJSNI_BaseLayer *itemLayer, const RenderClipRect &clip,
@@ -987,7 +1010,6 @@ namespace motion {
                 0, 0, static_cast<tjs_int>(sourceImage->GetWidth()),
                 static_cast<tjs_int>(sourceImage->GetHeight()));
             bool copied = false;
-            std::vector<double> copiedLocalPoints;
             if(item.meshType == 0) {
                 std::array<tTVPPointD, 3> localPts;
                 {
@@ -995,9 +1017,8 @@ namespace motion {
                     localPts = buildAffineTrianglePoints(item.corners, offsetX,
                                                          offsetY);
                 }
-                copiedLocalPoints = { localPts[0].x, localPts[0].y,
-                                      localPts[1].x, localPts[1].y,
-                                      localPts[2].x, localPts[2].y };
+                if(copyCacheEnabled)
+                    localPoints.assign(localPts.begin(), localPts.end());
                 {
                     Timer copyCallTimer(&Counters::slaCopyCall);
                     itemLayer->AffineCopy(localPts.data(), sourceImage,
@@ -1008,20 +1029,14 @@ namespace motion {
                     ++stats->slaAffineItems;
                 copied = true;
             } else if(meshGeometryValid) {
-                std::vector<tTVPPointD> localMeshPoints;
                 {
                     Timer meshTimer(&Counters::slaMeshBuild);
-                    localMeshPoints =
-                        buildMeshPoints(item.meshPoints, offsetX, offsetY);
-                }
-                copiedLocalPoints.resize(localMeshPoints.size() * 2u);
-                for(size_t i = 0; i < localMeshPoints.size(); ++i) {
-                    copiedLocalPoints[i * 2] = localMeshPoints[i].x;
-                    copiedLocalPoints[i * 2 + 1] = localMeshPoints[i].y;
+                    fillMeshPoints(localPoints, item.meshPoints, offsetX,
+                                   offsetY);
                 }
                 {
                     Timer copyCallTimer(&Counters::slaCopyCall);
-                    itemLayer->MeshCopy(localMeshPoints.data(), item.meshDivX,
+                    itemLayer->MeshCopy(localPoints.data(), item.meshDivX,
                                         item.meshDivY, sourceImage, sourceRect,
                                         motionStretchType(), true);
                 }
@@ -1062,10 +1077,8 @@ namespace motion {
                 cached.meshDivX = item.meshDivX;
                 cached.meshDivY = item.meshDivY;
                 cached.stretchType = stretchType;
-                cached.localPoints.assign(copiedLocalPoints.begin(),
-                                          copiedLocalPoints.end());
+                cached.localPoints.swap(localPoints);
                 cached.touchedPass = copyPass;
-                cached.copiedPass = copyPass;
                 cached.pixelRevision = ++_accurateSlaPixelRevision;
                 cached.maskApplied = false;
                 cached.maskDeps.clear();
@@ -1144,19 +1157,17 @@ namespace motion {
                            cached.clipHeight == clipHeight &&
                            cached.stretchType == stretchType) {
                             if(item.meshType == 0) {
-                                if(cached.localPoints.size() == 6) {
+                                if(cached.localPoints.size() == 3) {
                                     const auto pts = buildAffineTrianglePoints(
                                         item.corners, offsetX, offsetY);
-                                    const double values[6] = {
-                                        pts[0].x, pts[0].y, pts[1].x,
-                                        pts[1].y, pts[2].x, pts[2].y
-                                    };
-                                    localGeometrySame =
-                                        std::memcmp(cached.localPoints.data(),
-                                                    values,
-                                                    sizeof(values)) == 0;
+                                    localGeometrySame = std::equal(
+                                        pts.begin(), pts.end(),
+                                        cached.localPoints.begin(),
+                                        [](const auto &a, const auto &b) {
+                                            return a.x == b.x && a.y == b.y;
+                                        });
                                 }
-                            } else if(cached.localPoints.size() ==
+                            } else if(cached.localPoints.size() * 2u ==
                                       item.meshPoints.size()) {
                                 localGeometrySame = true;
                                 for(size_t i = 0;
@@ -1165,8 +1176,8 @@ namespace motion {
                                         item.meshPoints[i] + offsetX);
                                     const double y = static_cast<double>(
                                         item.meshPoints[i + 1] + offsetY);
-                                    if(cached.localPoints[i] != x ||
-                                       cached.localPoints[i + 1] != y) {
+                                    if(cached.localPoints[i / 2].x != x ||
+                                       cached.localPoints[i / 2].y != y) {
                                         localGeometrySame = false;
                                         break;
                                     }
@@ -1186,7 +1197,8 @@ namespace motion {
                                 static_cast<tjs_uint>(clipHeight) &&
                             itemLayer->GetMainImage() != nullptr &&
                             !(cached.maskApplied &&
-                              item.surfaceMaskRefs.empty());
+                              (item.surfaceMaskRefs.empty() ||
+                               maskInputs.count(layerKey(item))));
                         if(sameInputs) {
                             reusedCopy = true;
                             copyReused = true;
@@ -1229,11 +1241,8 @@ namespace motion {
                 itemLayer->SetVisible(true);
                 itemLayer->SetOpacity(std::clamp(item.opacity, 0, 255));
             }
-            renderedSlaLayers[{
-                item.nativeLifetimeOwner != nullptr
-                    ? static_cast<const void *>(item.nativeLifetimeOwner)
-                    : static_cast<const void *>(_runtime.get()),
-                item.nodeIndex }] = { itemLayerObject, clip, item.nodeIndex };
+            renderedSlaLayers[layerKey(item)] = { itemLayerObject, clip,
+                                                  item.nodeIndex };
             ++renderedItems;
         }
 
@@ -1242,34 +1251,24 @@ namespace motion {
         // layers (mask alpha < 128 discarded). Layers are already rendered in
         // their final local coordinates, so apply the mask on the candidate
         // image after all item layers exist.
-        std::map<std::pair<const void *, int>, int> maskedItemCounts;
-        // 遮罩层若自身也是遮罩目标，它的像素会在自己的遮罩轮次被改写。
-        // 记录各遮罩目标的遍历序号：引用“更晚才会被遮罩”的图层时，原始
-        // 顺序里该图层此刻仍是干净底图，不能复用已烘入其遮罩的缓存结果。
-        std::map<std::pair<const void *, int>, int> maskedLayerOrder;
-        for(int order = 0,
-                count = static_cast<int>(_runtime->preparedRenderItems.size());
-            order < count; ++order) {
-            const auto &item = _runtime->preparedRenderItems[order];
-            if(item.surfaceMaskRefs.empty() || !item.hasOwnSource) {
-                continue;
-            }
-            const void *ownerKey = item.nativeLifetimeOwner != nullptr
-                ? static_cast<const void *>(item.nativeLifetimeOwner)
-                : static_cast<const void *>(_runtime.get());
-            maskedLayerOrder[{ ownerKey, item.nodeIndex }] = order;
-        }
+        std::set<LayerKey> maskedItems;
+        auto *maskDebug = detail::motionDebugAggregate();
+        unsigned directMasks = 0, accumulatedMasks = 0;
+        struct MaskSource {
+            iTJSDispatch2 *object;
+            iTVPBaseBitmap *image = nullptr;
+            int relLeft = 0;
+            int relTop = 0;
+        };
+        std::vector<MaskSource> maskSources;
+        std::vector<AccurateSlaMaskDep> maskDeps;
         auto findSlaCacheEntry =
             [&](iTJSDispatch2 *layerObject) -> AccurateSlaCopyCacheEntry * {
             auto it = _accurateSlaCopyCache.find(
                 static_cast<const void *>(layerObject));
             return it == _accurateSlaCopyCache.end() ? nullptr : &it->second;
         };
-        for(int maskOrder = 0,
-                maskOrderCount =
-                    static_cast<int>(_runtime->preparedRenderItems.size());
-            maskOrder < maskOrderCount; ++maskOrder) {
-            auto &item = _runtime->preparedRenderItems[maskOrder];
+        for(auto &item : _runtime->preparedRenderItems) {
             if(item.surfaceMaskRefs.empty() || !item.hasOwnSource) {
                 continue;
             }
@@ -1288,13 +1287,8 @@ namespace motion {
             if(dstWidth <= 0 || dstHeight <= 0) {
                 continue;
             }
-            struct MaskSource {
-                iTVPBaseBitmap *image = nullptr;
-                int relLeft = 0;
-                int relTop = 0;
-            };
-            std::vector<MaskSource> maskSources;
-            std::vector<AccurateSlaMaskDep> maskDeps;
+            maskSources.clear();
+            maskDeps.clear();
             auto *dstEntry =
                 copyCacheEnabled ? findSlaCacheEntry(dstObject) : nullptr;
             bool maskCacheable = copyCacheEnabled && maskCacheEnabled &&
@@ -1315,18 +1309,9 @@ namespace motion {
                 }
                 const int relLeft = maskLayer.clip.left - dstClip.left;
                 const int relTop = maskLayer.clip.top - dstClip.top;
-                maskSources.push_back({ maskImage, relLeft, relTop });
+                maskSources.push_back(
+                    { maskLayer.object, maskImage, relLeft, relTop });
                 if(!maskCacheable) {
-                    continue;
-                }
-                // 遮罩层自身也是遮罩目标且排在本项之后时，原始顺序里
-                // 它此刻仍是干净底图（尚未应用自身遮罩）；缓存结果无法
-                // 表示这一中间状态，保守关闭本项缓存。
-                if(auto orderIt = maskedLayerOrder.find(ref);
-                   orderIt != maskedLayerOrder.end() &&
-                   orderIt->second >= maskOrder) {
-                    maskCacheable = false;
-                    maskDeps.clear();
                     continue;
                 }
                 auto *maskEntry = findSlaCacheEntry(maskLayer.object);
@@ -1352,7 +1337,8 @@ namespace motion {
                     (!hasMaskSource || dstEntry->maskDeps == maskDeps);
                 if(sameMaskState) {
                     if(hasMaskSource) {
-                        ++maskedItemCounts[{ ownerKey, item.nodeIndex }];
+                        if(maskDebug)
+                            maskedItems.insert(layerKey(item));
                         if(auto *stats = current)
                             ++stats->slaReusedMaskItems;
                     }
@@ -1387,28 +1373,49 @@ namespace motion {
             // target (source-over alpha), then draws the icon with SetMask
             // (cutoff alpha < 0.5 = 128). Accumulate the already-rendered
             // mask layers into a temporary hidden layer, then cut once.
-            bool hasAccumSource = false;
-            iTJSDispatch2 *maskAccumObject = ensureReusableLayerObject(
-                _runtime->surfaceMaskAccumLayer, layerTreeOwner,
-                targetLayerObject, ltAlpha, false);
-            auto *maskAccumLayer = resolveNativeLayer(maskAccumObject);
-            if(maskAccumObject && maskAccumLayer &&
-               prepareLayerForRender(maskAccumObject, dstWidth, dstHeight,
-                                     0x00000000)) {
-                maskAccumLayer->SetVisible(false);
-                for(const auto &source : maskSources) {
-                    const tTVPRect maskRect(0, 0, source.image->GetWidth(),
-                                            source.image->GetHeight());
-                    maskAccumLayer->OperateRect(source.relLeft, source.relTop,
-                                                source.image, maskRect, omAlpha,
-                                                255);
-                    hasAccumSource = true;
-                }
+            const auto &single = maskSources.front();
+            bool applied = false;
+            // Source-over on transparent black preserves source alpha. A
+            // partial overlap still needs the zero border of the accumulator.
+            if(directMaskEnabled && maskSources.size() == 1 &&
+               single.object != dstObject &&
+               coversMaskTarget(
+                   single.relLeft, single.relTop, single.image->GetWidth(),
+                   single.image->GetHeight(), dstWidth, dstHeight)) {
+                applied = applyMotionAlphaMask(dstObject, 0, 0, single.object,
+                                               -single.relLeft, -single.relTop,
+                                               dstWidth, dstHeight, 128, 5, 4);
             }
-            if(maskAccumObject && maskAccumLayer && hasAccumSource) {
-                applyMotionAlphaMask(dstObject, 0, 0, maskAccumObject, 0, 0,
-                                     dstWidth, dstHeight, 128, 5, 4);
-                ++maskedItemCounts[{ ownerKey, item.nodeIndex }];
+            if(applied) {
+                ++directMasks;
+            } else {
+                ++accumulatedMasks;
+                bool hasAccumSource = false;
+                iTJSDispatch2 *maskAccumObject = ensureReusableLayerObject(
+                    _runtime->surfaceMaskAccumLayer, layerTreeOwner,
+                    targetLayerObject, ltAlpha, false);
+                auto *maskAccumLayer = resolveNativeLayer(maskAccumObject);
+                if(maskAccumObject && maskAccumLayer &&
+                   prepareLayerForRender(maskAccumObject, dstWidth, dstHeight,
+                                         0x00000000)) {
+                    maskAccumLayer->SetVisible(false);
+                    for(const auto &source : maskSources) {
+                        const tTVPRect maskRect(0, 0, source.image->GetWidth(),
+                                                source.image->GetHeight());
+                        maskAccumLayer->OperateRect(source.relLeft,
+                                                    source.relTop, source.image,
+                                                    maskRect, omAlpha, 255);
+                        hasAccumSource = true;
+                    }
+                }
+                if(hasAccumSource)
+                    applied = applyMotionAlphaMask(
+                        dstObject, 0, 0, maskAccumObject, 0, 0, dstWidth,
+                        dstHeight, 128, 5, 4);
+            }
+            if(applied) {
+                if(maskDebug)
+                    maskedItems.insert(layerKey(item));
                 if(maskCacheable) {
                     dstEntry = findSlaCacheEntry(dstObject);
                     if(dstEntry) {
@@ -1427,6 +1434,9 @@ namespace motion {
                 }
             }
         }
+        if(current && (directMasks || accumulatedMasks))
+            std::fprintf(stderr, "[motion-mask] direct=%u accumulated=%u\n",
+                         directMasks, accumulatedMasks);
         if(auto *agg = detail::motionDebugAggregate()) {
             agg->note(
                 "accurate",
@@ -1434,7 +1444,7 @@ namespace motion {
                             "skipNoSource={} skipCopy={} masked={}",
                             debugItems, renderedItems, debugSkipClip,
                             debugSkipNoLayer, debugSkipNoSource, debugSkipCopy,
-                            static_cast<int>(maskedItemCounts.size())));
+                            static_cast<int>(maskedItems.size())));
         }
         for(auto it = _accurateSlaCopyCache.begin();
             it != _accurateSlaCopyCache.end();) {

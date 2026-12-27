@@ -55,7 +55,9 @@ namespace motion {
         const_iterator find(tjs_uint32 ordinal) const {
             return _nodes.find(ordinal);
         }
-        void erase(iterator it);
+        NativeSLANode &resolve(tjs_uint32 ordinal,
+                               const NativeSLAPayload &source,
+                               NativeSLAOrderedMap &previous);
         void clear(bool invalidateObjects);
         void swapWith(NativeSLAOrderedMap &other);
 

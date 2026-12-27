@@ -18,6 +18,7 @@
 #include "EmoteTween.h"
 #include "ResourceManager.h"
 #include "RuntimeSupport.h"
+#include "ComplexRect.h"
 
 namespace PSB {
     class PSBDictionary;
@@ -758,6 +759,9 @@ namespace motion {
         bool parseParameterList(const std::shared_ptr<PSB::IPSBValue> &value);
         void finalizeParameterTable();
         double initialParameterRawValue(const std::string &id) const;
+        template <typename Visit>
+        void visitParameterPlayers(Visit visit);
+        void bindVariableTable();
         void bindParameterValue(const std::string &label, int mode,
                                 double value);
         void writeEvalResultValue(const std::string &label, double value);
@@ -984,14 +988,11 @@ namespace motion {
             int meshDivX = 0;
             int meshDivY = 0;
             int stretchType = 0;
-            // 实际传给 AffineCopy/MeshCopy 的图层局部坐标（x,y 扁平序列）。
+            // 实际传给 AffineCopy/MeshCopy 的图层局部坐标。
             // 只比较局部几何：整项做整数平移且局部形状不变时可复用像素，
             // 由后续 SetPosition(clip.left, clip.top) 负责移动图层。
-            std::vector<double> localPoints;
+            std::vector<tTVPPointD> localPoints;
             std::uint64_t touchedPass = 0;
-            // 本帧顶层循环是否重新拷入基础像素（用于区分带遮罩缓存的
-            // 复用项与需要先恢复底图的项目）。
-            std::uint64_t copiedPass = 0;
             // 图层像素内容代次：基础复制、底层重拷或遮罩改写后递增，
             // 供其他项判断引用作遮罩的图层内容是否变化。
             std::uint64_t pixelRevision = 0;

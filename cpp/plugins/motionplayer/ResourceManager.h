@@ -3,7 +3,6 @@
 #include <memory>
 #include <set>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 #include "tjs.h"
 
@@ -68,7 +67,6 @@ namespace motion {
             tTJSVariant lastLoadedModule;
             std::unordered_map<std::string, tjs_int> layerIdsByName;
             std::unordered_map<tjs_int, std::string> layerNamesById;
-            std::unordered_set<tjs_int> usedLayerIds;
             // 释放的图层 ID 优先按最小号复用：节点树重建时同名节点的
             // layerId 保持稳定，独立层适配器与复制缓存可继续复用原 Layer。
             std::set<tjs_int> freeLayerIds;
