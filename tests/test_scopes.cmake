@@ -42,6 +42,7 @@ set(KRKR2_TEST_DIRS_full
     plugins/json
     plugins/layer_ports
     plugins/motionplayer
+    plugins/packinone
     plugins/psbfile
     plugins/util_generic
 )

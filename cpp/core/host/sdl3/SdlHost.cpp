@@ -617,6 +617,11 @@ namespace krkr::sdl {
             Uint32 lastTouchMouseClickTick = 0;
             tjs_int lastTouchMouseClickX = 0;
             tjs_int lastTouchMouseClickY = 0;
+            bool multiTouchActive = false;
+            bool multiTouchMoved = false;
+            bool multiTouchPressed = false;
+            tTVPMouseButton multiTouchButton = mbLeft;
+            SDL_FPoint multiTouchPoint{};
             bool mouseKeysEnabled = false;
             bool showKeyboardCursor = false;
             std::optional<input::PointerPixel> keyboardWarp;
@@ -1261,8 +1266,10 @@ namespace krkr::sdl {
                 touchVelocity.end(id);
             }
             void SetEnableTouch(bool enabled) override {
-                if(touchEnabled && !enabled)
+                if(touchEnabled && !enabled) {
                     QueueTouchCancellation();
+                    ResetMultiTouchMouse();
+                }
                 if(enabled && std::exchange(touchMousePressed, false))
                     UpdateMouseButton(mbLeft, 1, true);
                 touchEnabled = enabled;
@@ -2382,8 +2389,10 @@ namespace krkr::sdl {
                     native->OnTouchDown(event.x, event.y, 0, 0, nextContact);
                     if(contacts.size() == 1) {
                         TouchMouseDown(event.x, event.y, tick, nextContact);
-                    } else if(contacts.size() == 2) {
-                        CancelTouchMouse();
+                    } else {
+                        if(contacts.size() == 2)
+                            CancelTouchMouse();
+                        UpdateMultiTouchSelection();
                     }
                 } else if(contact != contacts.end()) {
                     if(validPosition) {
@@ -2400,6 +2409,9 @@ namespace krkr::sdl {
                                             point.id);
                         if(Live() && touchEnabled)
                             UpdateGestures();
+                        if(multiTouchActive &&
+                           (AnyContactMovedBeyondTap() || scaling || rotating))
+                            multiTouchMoved = true;
                         if(Live() && touchEnabled && touchMouseActive &&
                            point.id == touchMouseContactId &&
                            contacts.size() == 1)
@@ -2409,12 +2421,24 @@ namespace krkr::sdl {
                         scaling = rotating = false;
                         const bool cancelled =
                             event.type == SDL_EVENT_FINGER_CANCELED;
+                        if(cancelled && multiTouchActive)
+                            multiTouchMoved = true;
                         SyncTouchPointer(point.position.x, point.position.y);
                         native->OnTouchUp(point.position.x, point.position.y, 0,
                                           0, point.id, cancelled);
                         if(touchMouseActive && point.id == touchMouseContactId)
                             TouchMouseUp(point.position.x, point.position.y,
                                          tick, cancelled);
+                        if(contacts.empty() && multiTouchActive) {
+                            const bool emit = !cancelled && !multiTouchMoved &&
+                                (multiTouchButton == mbRight ||
+                                 multiTouchButton == mbMiddle);
+                            const auto button = multiTouchButton;
+                            const auto tapPoint = multiTouchPoint;
+                            ResetMultiTouchMouse();
+                            if(emit)
+                                EmitMultiTouchButton(button, tapPoint);
+                        }
                     }
                 } else {
                     return;
@@ -2520,15 +2544,80 @@ namespace krkr::sdl {
                 mouseX = pixel.x;
                 mouseY = pixel.y;
             }
+            void ResetMultiTouchMouse() {
+                multiTouchActive = false;
+                multiTouchMoved = false;
+                multiTouchPressed = false;
+                multiTouchButton = mbLeft;
+                multiTouchPoint = {};
+            }
+            SDL_FPoint ContactsMidpoint() const {
+                SDL_FPoint midpoint{};
+                if(contacts.empty())
+                    return midpoint;
+                for(const auto &contact : contacts) {
+                    midpoint.x += contact.position.x;
+                    midpoint.y += contact.position.y;
+                }
+                const auto count = static_cast<float>(contacts.size());
+                midpoint.x /= count;
+                midpoint.y /= count;
+                return midpoint;
+            }
+            bool AnyContactMovedBeyondTap() const {
+                constexpr float kTapSlop = 16.0f;
+                for(const auto &contact : contacts) {
+                    const float dx = contact.position.x - contact.start.x;
+                    const float dy = contact.position.y - contact.start.y;
+                    if(dx * dx + dy * dy > kTapSlop * kTapSlop)
+                        return true;
+                }
+                return false;
+            }
+            void UpdateMultiTouchSelection() {
+                if(!touchMouseEnabled || contacts.size() > 3) {
+                    ResetMultiTouchMouse();
+                    return;
+                }
+                if(contacts.size() == 2 || contacts.size() == 3) {
+                    if(!multiTouchActive) {
+                        multiTouchActive = true;
+                        multiTouchMoved = false;
+                        multiTouchPressed = false;
+                        multiTouchButton =
+                            contacts.size() == 2 ? mbRight : mbMiddle;
+                        multiTouchPoint = ContactsMidpoint();
+                    } else if(contacts.size() == 3) {
+                        multiTouchButton = mbMiddle;
+                        multiTouchPoint = ContactsMidpoint();
+                    }
+                }
+            }
+            void EmitMultiTouchButton(tTVPMouseButton button,
+                                      SDL_FPoint point) {
+                StopKeyboardCursor();
+                if(!SetPointerLayer(point.x, point.y))
+                    return;
+                if(MouseCursorState == mcsTempHidden)
+                    SetMouseCursorState(mcsVisible);
+                multiTouchButton = button;
+                multiTouchPressed = true;
+                UpdateMouseButton(static_cast<std::size_t>(button), 1);
+                multiTouchPressed = false;
+                UpdateMouseButton(static_cast<std::size_t>(button), 1);
+                multiTouchButton = mbLeft;
+            }
             void CancelTouchMouse() {
                 touchMouseActive = false;
                 hasLastTouchMouseClick = false;
                 if(std::exchange(touchMousePressed, false))
                     UpdateMouseButton(mbLeft, touchMouseClicks, true);
+                ResetMultiTouchMouse();
             }
             void TouchMouseDown(float x, float y, Uint32 tick,
                                 tjs_int contactId) {
-                if(!touchEnabled || !touchMouseEnabled || touchMouseActive)
+                if(!touchEnabled || !touchMouseEnabled || touchMouseActive ||
+                   multiTouchActive)
                     return;
                 StopKeyboardCursor();
                 if(!SetPointerLayer(x, y))
@@ -2741,7 +2830,8 @@ namespace krkr::sdl {
                 const bool down = physicalButtons[index] ||
                     (index < keyboardButtons.size() &&
                      keyboardButtons[index]) ||
-                    (button == mbLeft && touchMousePressed);
+                    (button == mbLeft && touchMousePressed) ||
+                    (multiTouchPressed && button == multiTouchButton);
                 auto &state = input::sharedState();
                 if(down == state.isDown(key))
                     return;
@@ -2799,6 +2889,7 @@ namespace krkr::sdl {
                 touchMousePressed = false;
                 touchMouseActive = false;
                 hasLastTouchMouseClick = false;
+                ResetMultiTouchMouse();
                 nextMouseKeyStep = 0;
                 ResetMouseVelocity();
                 for(auto key : input::sharedState().releaseAll()) {

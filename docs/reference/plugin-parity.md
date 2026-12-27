@@ -19,7 +19,7 @@
 |---|---|---|
 | 等价 | 6 | getSample、wutcwf、getabout、EmotePlayer（装载壳，功能已内建）、layerExBTOA（8/8 方法，代码级等价）、LayerExBase（基类，当前无人使用） |
 | 部分等价 | 11 | KAGParserEx、saveStruct、varfile、layerExMovie、layerExPerspective、csvParser、addFont、scriptsEx、xp3filter、dirlist、fstat |
-| 大面积降级 | 3 | windowEx、psdfile（`psd://` 子功能损坏）、TextRender（本地新增，能力受限） |
+| 大面积降级 | 3 | windowEx、psdfile（部分子功能未实现）、TextRender（本地新增，能力受限） |
 | 桩实现 | 3 | steam、fftgraph、win32dialog |
 | 未编译 | 1 | DrawDeviceForSteam |
 
@@ -59,8 +59,8 @@
 3. **写回语义丢失**：`varfile` 的 `close()` 不再 `PropSet` 回父对象，对 `var://` 的写入被丢弃
    （`cpp/plugins/varfile.cpp:127-134`）；`saveStruct` 输出固定 UTF-16 且把 null 写成
    `nullptr`（`cpp/plugins/saveStruct.cpp:177`），生成的 struct 文件无法再被 `(const)` 载入。
-4. **`psdfile` 的 `psd://` 图层流返回了错误的流对象**（`cpp/plugins/psdfile/psdclass.cpp:793`
-   返回底层 PSD 文件流而非 BMP 内存流），并且路径解析用首个 `/` 而非末个 `/`。
+4. ~~`psdfile` 的 `psd://` 图层流返回了错误的流对象~~（已修复 2026-12-27：改为由
+   `tTVPMemoryStream` + `TVPCreateIStream` 返回 BMP 流，路径分隔改为末个 `/`）。
 5. **“失败即返回成功”的模式普遍存在**：`fstat.truncateFile` 打印 warn 后 `return true`
    （`cpp/plugins/fstat/main.cpp:407-410`），`json.saveJSON` 恒真，`addFont` 返回值含义更换。
    脚本不会报错，只会静默走错分支。
@@ -217,10 +217,11 @@ getSlices/getGuides/getBlend/getLayerComp/clearStorageCache。缺失：保存与
 
 本地独有缺陷（比缺失更严重）：
 
-- `psd://` 图层字节流实现错误：`psdclass.cpp:744-798` 生成了 32bpp BMP，但 `:793` 返回底层
-  PSD 文件流，`free(handle)`（`:795`）不可达；上游此处返回 `new PSDMemoryStream(...)`
-  （`out/upstream/psdfile/psdclass.cpp:1033`）。所有平台上的 `psd://` 图层读取都受影响。
-- 存储键解析回归：本地用首个 `/`（`cpp/plugins/psdfile/main.cpp:215`），上游用末个 `/`（`main.cpp:226`）。
+- `psd://` 图层字节流已在 2026-12-27 修复：`openLayerImage` 生成的 32bpp BMP 经
+  `tTVPMemoryStream`（拥有内存）和 `TVPCreateIStream` 返回；`CheckExistentStorage` 与
+  `addToStorage` 改为按最后一个 `/` 解析路径。合成的最小 2x2 PSD 可经 `psd://sample.psd/root/l.bmp`
+  载入图层。
+- 其余差异（保存/编辑、`loadOctet`、16bit 分支等）仍未补齐。
 - `load()` 路径不存在时本地回退到 boost `mapped_file_source` 并转窄字符（`psdclass.cpp:125-128`），
   非 ASCII 路径编码不一致（推断）。
 - `layerNameUnicode` 是 `std::wstring`，直接 `ttstr(...)`（`psdclass.cpp:184`），隐含
@@ -421,7 +422,7 @@ SDL3 跨平台移植，`plugins/` 下的代码已去掉大量 Win32/DirectX 依�
 | gfxEffect / gfxFire | 火焰等特效；krkrsdl3 是 12 行桩（只定义空 `gfxFire` 类） | `plugins/gfxEffect.cpp` | — | 低 |
 | ExtKAGParser | 另一套 KAG 解析器（138KB），会替换全局 `KAGParser` | `plugins/ExtKAGParser/` | — | 低（仅当游戏显式链接） |
 | KAGParserExb | 同上，KAGParserEx 的变体（105KB） | `plugins/KAGParserExb/` | — | 低 |
-| PackinOne | 把多个插件打包进一个 DLL 的发行工具；另含 `Scripts.saveDataPack/loadDataPack/makeDataPackDigest/makeDataPackThumb`、`Storages.saveOctet/loadOctet` | `plugins/PackinOne.cpp`（仅作行为参考） | 无（用本仓库 `tTJSBinarySerializer`、`TVPSaveImage` 重写） | **已实现存档/缩略图/Octet 接口（2026-12-25）**；SliceLayer 未实现 |
+| PackinOne | 把多个插件打包进一个 DLL 的发行工具；另含 `Scripts.saveDataPack/loadDataPack/makeDataPackDigest/makeDataPackThumb`、`Storages.saveOctet/loadOctet` | `plugins/PackinOne.cpp`（仅作行为参考） | 无（本仓库 `packinone_datapack.cpp` 重写 TJS/ns0、TJS/4s0、ChaCha、LZ4、JPEG APP11/PNG tjSs 与 XXH32/BLAKE2s 摘要；`tlgSliceLoader.cpp` 提供 SliceLayer/SliceLoader；`systemEx.cpp` 提供 System 环境方法） | **已实现原版存档容器兼容（2026-12-27）**：读写 `TJS/ns0`/`TJS/4s0`、缩略图 APP11/`tjSs`，保留 `.pbd`/旧预览存档的 `KBAD100` 读取回退；`SliceLayer`/`systemEx` 常用接口已实现，`process`/`proxyfs` 仍未实现 |
 | autotest | 测试宿主脚本接口（`AutoTest.capture/pump/click/tapKey…`） | `plugins/autotest.cpp` | — | 不需要（本仓库有 `tests/` 与 game-smoke） |
 | DrawDeviceD2D / DrawDeviceD3D | Direct2D / D3D 绘制设备 + D3DEmotePlayer | `plugins/DrawDeviceD2D/`、`DrawDeviceD3D/` | Windows 专属 | 不需要 |
 | wuvorbis / wuopus / wuffmpeg | Vorbis / Opus / FFmpeg 音频解码插件 | `plugins/wu*.cpp` | — | 不需要（引擎已内建同级实现） |

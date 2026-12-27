@@ -12,6 +12,7 @@ target_sources(${PROJECT_NAME} PRIVATE
     dirlist.cpp
     csvParser.cpp
     packinone.cpp
+    packinone_datapack.cpp
     layerExMovie.cpp
     layerExBTOA.cpp
     LayerExRaster.cpp
@@ -34,6 +35,9 @@ target_sources(${PROJECT_NAME} PRIVATE
     lzfs.cpp
     kztouch.cpp
     k2compat.cpp
+    tlgSliceLoader.cpp
+    systemEx.cpp
+    tjsDataPack.cpp
 )
 
 target_include_directories(${PROJECT_NAME} PUBLIC
@@ -84,9 +88,14 @@ target_link_libraries(${PROJECT_NAME} PRIVATE fmt::fmt)
 find_package(ZLIB REQUIRED)
 target_link_libraries(${PROJECT_NAME} PRIVATE ZLIB::ZLIB)
 
-# lzfs decodes LZ4 frames while reading; lz4 is already a manifest dependency.
+# lzfs decodes LZ4 frames while reading and packinone's TJS data packs use
+# raw-block LZ4; lz4 is already a manifest dependency.
 find_package(lz4 CONFIG REQUIRED)
 target_link_libraries(${PROJECT_NAME} PUBLIC lz4::lz4)
+
+# PackinOne's makeDataPackDigest uses XXH32 (also used as a ChaCha nonce).
+find_package(xxHash CONFIG REQUIRED)
+target_link_libraries(${PROJECT_NAME} PRIVATE xxHash::xxhash)
 
 # The built-in plugin target and large plugin libraries all include the same
 # stable TJS headers, so they share the PCH helper. psdfile is optional.

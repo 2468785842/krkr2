@@ -27,6 +27,10 @@ Windows Debug 在 `<GAME_ROOT>` 运行「天使☆騒々 RE-BOOT!」：
 
 ## 修复
 
+> 后续：存档容器已在 [PackinOne 存档数据包兼容](2026-12-27-packinone-tjs-datapack.md) 中
+> 改为原版 `TJS/ns0`/`TJS/4s0` + JPEG APP11/PNG `tjSs`；本文下面的 `KBAD100` 写入
+> 说明只保留为当时实现记录，当前 `KBAD100` 仅用于 `.pbd` 与旧预览存档读取回退。
+
 - `cpp/plugins/packinone.cpp`：实现上述 PackinOne 接口。数据包使用引擎自有的
   `tTJSBinarySerializer`（`KBAD100`，等价于 `Dictionary.saveStruct` 的二进制模式）写入；
   可选的第 4 参数 Octet 作为缩略图前缀；`loadDataPack` 搜索 `KBAD100` 跳过图片前缀并反序列化。

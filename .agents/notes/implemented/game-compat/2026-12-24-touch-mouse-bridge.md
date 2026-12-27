@@ -35,8 +35,11 @@ Android SDL3 宿主上，依赖 `Window.enableTouch=true` 并加载 `kztouch.dll
   转发并登记原生属性；无头宿主也保留可读写状态。
 - SDL3 宿主（`cpp/core/host/sdl3/SdlHost.cpp`）：`enableTouch=true` 时保留原有触点事件投递，
   并过滤 `SDL_TOUCH_MOUSEID` 鼠标事件；`touchMouseEnabled=true` 时把单指按下/移动/抬起桥接为
-  左键按下/移动/抬起、单击和双击，双指、取消、关闭触摸、隐藏或失焦取消当前按压且不产生点击；
+  左键按下/移动/抬起、单击和双击；双指/三指轻点（16 px 内且未缩放/旋转）投递右键/中键
+  按下与抬起，拖动、取消、关闭触摸、隐藏或失焦取消当前按压且不产生多点点击；
   `false` 时只投递触点，并把主指针坐标同步到触点位置供脚本自行命中。
+  （多点右键/中键与 Android 返回键 ESC 的后续实现见
+  [issue 64 剩余修复](2026-12-27-issue64-remaining-compat.md)。）
 - 内建插件 `kztouch.dll`（`cpp/plugins/kztouch.cpp`）：补齐 `System.checkTouchMouseLeftClick`；
   `Window` 触摸属性/事件由核心实现。
 - 内建插件 `k2compat.dll`（`cpp/plugins/k2compat.cpp`）：提供 `System.ModelessOwnerWindow` 与

@@ -1,11 +1,23 @@
 #include "PluginStub.h"
 #include "GraphicsLoaderIntf.h"
 #include "MsgIntf.h"
+#include "UtilStreams.h"
 #include "psdclass.h"
+
+#include <memory>
 
 using namespace psd;
 
 const auto BMPEXT = TJS_W(".bmp");
+
+static const tjs_char *FindLastSlash(const tjs_char *p) {
+    const tjs_char *last = nullptr;
+    for(; p && *p; ++p) {
+        if(*p == TJS_W('/'))
+            last = p;
+    }
+    return last;
+}
 
 // ncb.typeconv: cast: enum->int
 NCB_TYPECONV_CAST_INTEGER(psd::LayerType);
@@ -670,8 +682,8 @@ bool PSD::CheckExistentStorage(const ttstr &filename, int *layerIdxRet) {
         // パスを分離
         ttstr pname, fname;
         // 最後の/を探す
-        const tjs_char *q;
-        if((q = TJS_strchr(p, '/'))) {
+        const tjs_char *q = FindLastSlash(p);
+        if(q) {
             pname = ttstr(p, q - p + 1);
             fname = ttstr(q + 1);
         } else {
@@ -762,7 +774,9 @@ IStream *PSD::openLayerImage(const ttstr &name) {
             int size = isize + pitch * height;
 
             // グローバルヒープにBMP画像を作成してストリームとして返す
-            auto *handle = reinterpret_cast<uint8_t *>(malloc(size));
+            std::unique_ptr<tTVPMemoryStream> stream(
+                new tTVPMemoryStream(nullptr, static_cast<tjs_uint>(size)));
+            auto *handle = static_cast<uint8_t *>(stream->GetInternalBuffer());
             if(handle) {
 
                 TVP_WIN_BITMAPFILEHEADER bfh{};
@@ -790,9 +804,10 @@ IStream *PSD::openLayerImage(const ttstr &name) {
                               psd::BGRA_LE, -pitch,
                               psd::IMAGE_MODE_MASKEDIMAGE);
 
-                return pStream;
+                IStream *result = TVPCreateIStream(stream.get());
+                stream.release();
+                return result;
             }
-            free(handle);
         }
     }
     return nullptr;

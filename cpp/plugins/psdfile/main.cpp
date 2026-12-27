@@ -9,6 +9,15 @@
 // -----------------------------------------------------------------------------
 #define BASENAME TJS_W("psd")
 
+static const tjs_char *FindLastSlash(const tjs_char *p) {
+    const tjs_char *last = nullptr;
+    for(; p && *p; ++p) {
+        if(*p == TJS_W('/'))
+            last = p;
+    }
+    return last;
+}
+
 /**
  * PSDストレージ
  */
@@ -211,8 +220,8 @@ static PSDStorage *psdStorage = 0;
 void PSD::addToStorage(const ttstr &filename) {
     // 登録用ベース名を生成
     const tjs_char *p = filename.c_str();
-    const tjs_char *q;
-    if((q = TJS_strchr(p, '/'))) {
+    const tjs_char *q = FindLastSlash(p);
+    if(q) {
         dname = ttstr(q + 1);
     } else {
         dname = filename;

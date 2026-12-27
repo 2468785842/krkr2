@@ -10,15 +10,26 @@
 #include "ncbind.hpp"
 #include "GraphicsLoaderIntf.h"
 #include "LayerIntf.h"
+#include "packinone_datapack.h"
+#include "packinone_native.h"
+#include "tjsArray.h"
 #include "tjsBinarySerializer.h"
+#include "tjsDictionary.h"
+#include "tjsVariant.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <utility>
 #include <vector>
 
 #define NCB_MODULE_NAME TJS_W("PackinOne.dll")
+
+namespace dp = krkr::packinone;
 
 namespace {
     const tjs_char *const BundledPlugins[] = {
@@ -26,7 +37,9 @@ namespace {
         TJS_W("fstat.dll"),        TJS_W("layerExBTOA.dll"),
         TJS_W("layerExImage.dll"), TJS_W("layerExRaster.dll"),
         TJS_W("savestruct.dll"),   TJS_W("scriptsEx.dll"),
-        TJS_W("shrinkCopy.dll"),   TJS_W("systemEx.dll"),
+        TJS_W("shrinkCopy.dll"),   TJS_W("tlgSliceLoader.dll"),
+        TJS_W("systemEx.dll"),     TJS_W("process.dll"),
+        TJS_W("proxyfs.dll"),      TJS_W("tjsDataPack.dll"),
     };
 
     void InitPlugin_PackinOne() {
@@ -38,14 +51,7 @@ namespace {
     }
 
     //----------------------------------------------------------------------
-    // Save data support
-    //
-    // The stock PackinOne exposes Scripts.saveDataPack/loadDataPack and
-    // Storages.saveOctet/loadOctet.  Games based on KAG usually install their
-    // own Scripts.loadDataPack = Dictionary.loadStruct when the native member
-    // is absent; keep the missing half of that pair compatible with the
-    // engine's own structured binary serializer.  A save file may carry an
-    // image thumbnail before the structured payload.
+    // Storage helpers
     //----------------------------------------------------------------------
     constexpr std::size_t kMaxDataPackBytes = 256u * 1024u * 1024u;
 
@@ -76,41 +82,9 @@ namespace {
         return true;
     }
 
-    // Serializes a dictionary or array exactly like Dictionary.saveStruct
-    // with the binary mode flag ("KBAD100\0" followed by structured binary).
-    bool StoreStructuredBinary(tTJSVariant &data, tTJSBinaryStream &stream) {
-        if(data.Type() != tvtObject) {
-            TJS::tTJSBinarySerializer::PutVariant(&stream, data);
-            return true;
-        }
-        iTJSDispatch2 *object = data.AsObjectNoAddRef();
-        if(!object) {
-            TJS::tTJSBinarySerializer::PutNull(&stream);
-            return true;
-        }
-        tTJSDictionaryNI *dictionary = nullptr;
-        if(TJS_SUCCEEDED(object->NativeInstanceSupport(
-               TJS_NIS_GETINSTANCE, TJSGetDictionaryClassID(),
-               reinterpret_cast<iTJSNativeInstance **>(&dictionary))) &&
-           dictionary) {
-            std::vector<iTJSDispatch2 *> stack{ object };
-            dictionary->SaveStructuredBinary(stack, stream);
-            return true;
-        }
-        tTJSArrayNI *array = nullptr;
-        if(TJS_SUCCEEDED(object->NativeInstanceSupport(
-               TJS_NIS_GETINSTANCE, TJSGetArrayClassID(),
-               reinterpret_cast<iTJSNativeInstance **>(&array))) &&
-           array) {
-            std::vector<iTJSDispatch2 *> stack{ object };
-            array->SaveStructuredBinary(stack, stream);
-            return true;
-        }
-        return false;
-    }
-
-    // Locates and parses the structured binary in a data pack.  An image
-    // thumbnail (BMP/PNG/JPEG) may precede the payload.
+    // Legacy PackinOne/struct packs ("KBAD100" structured binary).  Games ship
+    // .pbd UI definitions in this form, and preview builds wrote save slots as
+    // a thumbnail followed by this payload; keep reading both.
     tTJSVariant *LoadStructuredBinary(const std::vector<std::uint8_t> &raw) {
         static constexpr std::uint8_t kHeader[8] = { 'K', 'B', 'A', 'D',
                                                      '1', '0', '0', 0 };
@@ -129,33 +103,394 @@ namespace {
         return serializer.Read(&memory);
     }
 
-    tjs_error SaveDataPack(tTJSVariant *result, tjs_int numparams,
-                           tTJSVariant **param, iTJSDispatch2 * /*objthis*/) {
+    //----------------------------------------------------------------------
+    // TJS <-> DataPackValue conversion
+    //----------------------------------------------------------------------
+    std::u16string FromTtstr(const ttstr &text) {
+        return std::u16string(reinterpret_cast<const char16_t *>(text.c_str()),
+                              static_cast<std::size_t>(text.GetLen()));
+    }
+
+    ttstr ToTtstr(const std::u16string &text) {
+        if(text.empty())
+            return ttstr();
+        return ttstr(reinterpret_cast<const tjs_char *>(text.data()),
+                     text.size());
+    }
+
+    tjs_int64 VariantInteger(const tTJSVariant &value) {
+        switch(value.Type()) {
+            case tvtInteger:
+                return value.AsInteger();
+            case tvtReal:
+                return static_cast<tjs_int64>(value.AsReal());
+            case tvtVoid:
+                return 0;
+            default:
+                return value.AsInteger();
+        }
+    }
+
+    std::vector<std::uint8_t> IVBytes(const tTJSVariant &value) {
+        if(value.Type() == tvtVoid)
+            return {};
+        if(value.Type() == tvtOctet) {
+            if(const auto *octet = value.AsOctetNoAddRef()) {
+                return { octet->GetData(),
+                         octet->GetData() + octet->GetLength() };
+            }
+            return {};
+        }
+        if(value.Type() == tvtString)
+            return dp::IVBytesFromString(FromTtstr(ttstr(value)));
+        throw std::runtime_error("DataPack: expected a string or Octet IV");
+    }
+
+    bool GetMember(iTJSDispatch2 *object, const tjs_char *name,
+                   tTJSVariant &value) {
+        value.Clear();
+        return TJS_SUCCEEDED(
+            object->PropGet(TJS_IGNOREPROP, name, nullptr, &value, object));
+    }
+
+    class MemberNameCollector : public tTJSDispatch {
+    public:
+        std::vector<ttstr> names;
+
+        tjs_error FuncCall(tjs_uint32, const tjs_char *, tjs_uint32 *,
+                           tTJSVariant *result, tjs_int numparams,
+                           tTJSVariant **param, iTJSDispatch2 *) override {
+            if(numparams >= 3) {
+                const auto flags = VariantInteger(*param[1]);
+                if(!(flags & TJS_HIDDENMEMBER))
+                    names.push_back(ttstr(*param[0]));
+            }
+            if(result)
+                *result = true;
+            return TJS_S_OK;
+        }
+    };
+
+    class ToDataPackValue {
+        std::vector<iTJSDispatch2 *> active;
+
+        dp::DataPackValue ConvertObject(tTJSVariant value, std::size_t depth) {
+            iTJSDispatch2 *object = value.AsObjectNoAddRef();
+            if(!object)
+                return dp::DataPackValue::MakeNullObject();
+            if(std::find(active.begin(), active.end(), object) != active.end())
+                throw std::runtime_error("DataPack: cyclic object");
+            if(depth > 128)
+                throw std::runtime_error("DataPack: data is nested too deeply");
+            active.push_back(object);
+            try {
+                if(object->IsInstanceOf(TJS_IGNOREPROP, nullptr, nullptr,
+                                        TJS_W("Array"), object) == TJS_S_TRUE) {
+                    tTJSVariant countValue;
+                    if(TJS_FAILED(object->PropGet(0, TJS_W("count"), nullptr,
+                                                  &countValue, object)))
+                        throw std::runtime_error(
+                            "DataPack: cannot read array count");
+                    const tjs_int64 count = VariantInteger(countValue);
+                    if(count < 0)
+                        throw std::runtime_error(
+                            "DataPack: invalid array count");
+                    std::vector<dp::DataPackValue> items;
+                    items.reserve(static_cast<std::size_t>(count));
+                    for(tjs_int64 i = 0; i < count; ++i) {
+                        tTJSVariant item;
+                        if(TJS_FAILED(object->PropGetByNum(
+                               TJS_IGNOREPROP, static_cast<tjs_int>(i), &item,
+                               object)))
+                            throw std::runtime_error(
+                                "DataPack: cannot read array item");
+                        items.push_back(Convert(item, depth + 1));
+                    }
+                    active.pop_back();
+                    return dp::DataPackValue::MakeArray(std::move(items));
+                }
+
+                MemberNameCollector collector;
+                tTJSVariantClosure closure(&collector);
+                if(TJS_FAILED(
+                       object->EnumMembers(TJS_IGNOREPROP, &closure, object)))
+                    throw std::runtime_error(
+                        "DataPack: cannot enumerate dictionary");
+                std::sort(collector.names.begin(), collector.names.end(),
+                          [](const ttstr &left, const ttstr &right) {
+                              return FromTtstr(left) < FromTtstr(right);
+                          });
+                std::vector<std::pair<std::u16string, dp::DataPackValue>>
+                    entries;
+                entries.reserve(collector.names.size());
+                for(const ttstr &key : collector.names) {
+                    tTJSVariant item;
+                    if(TJS_FAILED(object->PropGet(TJS_IGNOREPROP, key.c_str(),
+                                                  nullptr, &item, object)))
+                        throw std::runtime_error(
+                            "DataPack: cannot read dictionary member");
+                    entries.emplace_back(FromTtstr(key),
+                                         Convert(item, depth + 1));
+                }
+                active.pop_back();
+                return dp::DataPackValue::MakeDictionary(std::move(entries));
+            } catch(...) {
+                active.pop_back();
+                throw;
+            }
+        }
+
+    public:
+        dp::DataPackValue Convert(const tTJSVariant &value,
+                                  std::size_t depth = 0) {
+            if(depth > 128)
+                throw std::runtime_error("DataPack: data is nested too deeply");
+            switch(value.Type()) {
+                case tvtVoid:
+                    return dp::DataPackValue::MakeVoid();
+                case tvtString:
+                    return dp::DataPackValue::MakeString(
+                        FromTtstr(ttstr(value)));
+                case tvtOctet: {
+                    std::vector<std::uint8_t> bytes;
+                    if(const auto *octet = value.AsOctetNoAddRef())
+                        bytes.assign(octet->GetData(),
+                                     octet->GetData() + octet->GetLength());
+                    return dp::DataPackValue::MakeOctet(std::move(bytes));
+                }
+                case tvtInteger:
+                    return dp::DataPackValue::MakeInteger(value.AsInteger());
+                case tvtReal:
+                    return dp::DataPackValue::MakeReal(value.AsReal());
+                case tvtObject: {
+                    tTJSVariant copy = value;
+                    return ConvertObject(copy, depth);
+                }
+            }
+            return dp::DataPackValue::MakeVoid();
+        }
+    };
+
+    void ToTJSVariant(const dp::DataPackValue &value, tTJSVariant &result,
+                      std::size_t depth = 0) {
+        if(depth > 128)
+            throw std::runtime_error("DataPack: data is nested too deeply");
+        switch(value.type) {
+            case dp::DataPackValue::Type::Void:
+                result.Clear();
+                break;
+            case dp::DataPackValue::Type::NullObject:
+                result = tTJSVariant(static_cast<iTJSDispatch2 *>(nullptr));
+                break;
+            case dp::DataPackValue::Type::String:
+                result = ToTtstr(value.string);
+                break;
+            case dp::DataPackValue::Type::Octet: {
+                if(value.octet.empty()) {
+                    result =
+                        tTJSVariant(static_cast<const tjs_uint8 *>(nullptr), 0);
+                    break;
+                }
+                tTJSVariantOctet *octet = TJSAllocVariantOctet(
+                    value.octet.data(),
+                    static_cast<tjs_uint>(value.octet.size()));
+                if(octet) {
+                    result = octet;
+                    octet->Release();
+                } else {
+                    result.Clear();
+                }
+                break;
+            }
+            case dp::DataPackValue::Type::Integer:
+                result = static_cast<tjs_int64>(value.integer);
+                break;
+            case dp::DataPackValue::Type::Real:
+                result = static_cast<tjs_real>(value.real);
+                break;
+            case dp::DataPackValue::Type::Array: {
+                iTJSDispatch2 *array = TJSCreateArrayObject();
+                if(!array)
+                    throw std::runtime_error("DataPack: cannot create array");
+                for(std::size_t i = 0; i < value.array.size(); ++i) {
+                    tTJSVariant child;
+                    try {
+                        ToTJSVariant(value.array[i], child, depth + 1);
+                    } catch(...) {
+                        array->Release();
+                        throw;
+                    }
+                    if(TJS_FAILED(array->PropSetByNum(TJS_MEMBERENSURE,
+                                                      static_cast<tjs_int>(i),
+                                                      &child, array))) {
+                        array->Release();
+                        throw std::runtime_error(
+                            "DataPack: cannot store array item");
+                    }
+                }
+                tTJSVariant resultObject(array, array);
+                array->Release();
+                result = resultObject;
+                break;
+            }
+            case dp::DataPackValue::Type::Dictionary: {
+                iTJSDispatch2 *dictionary = TJSCreateDictionaryObject();
+                if(!dictionary)
+                    throw std::runtime_error(
+                        "DataPack: cannot create dictionary");
+                for(const auto &entry : value.dictionary) {
+                    const ttstr key = ToTtstr(entry.first);
+                    tTJSVariant child;
+                    try {
+                        ToTJSVariant(entry.second, child, depth + 1);
+                    } catch(...) {
+                        dictionary->Release();
+                        throw;
+                    }
+                    if(TJS_FAILED(dictionary->PropSet(TJS_MEMBERENSURE,
+                                                      key.c_str(), nullptr,
+                                                      &child, dictionary))) {
+                        dictionary->Release();
+                        throw std::runtime_error(
+                            "DataPack: cannot store dictionary member");
+                    }
+                }
+                tTJSVariant resultObject(dictionary, dictionary);
+                dictionary->Release();
+                result = resultObject;
+                break;
+            }
+        }
+    }
+
+    dp::DataPackOptions ParseLoadOptions(const tTJSVariant *value,
+                                         iTJSDispatch2 **optionsObject) {
+        dp::DataPackOptions options;
+        *optionsObject = nullptr;
+        if(!value || value->Type() != tvtObject)
+            return options;
+        iTJSDispatch2 *object = value->AsObjectNoAddRef();
+        if(!object)
+            return options;
+        *optionsObject = object;
+        tTJSVariant item;
+        if(GetMember(object, TJS_W("outeriv"), item))
+            options.outeriv = IVBytes(item);
+        if(GetMember(object, TJS_W("nocheck"), item))
+            options.nocheck = VariantInteger(item) != 0;
+        return options;
+    }
+
+    void ReportLoadOptions(iTJSDispatch2 *object,
+                           const dp::DataPackContainerInfo &info) {
+        if(!object)
+            return;
+        const auto set = [&](const tjs_char *name, const tTJSVariant &value) {
+            object->PropSet(TJS_MEMBERENSURE | TJS_IGNOREPROP, name, nullptr,
+                            &value, object);
+        };
+        set(TJS_W("checkfail"), tTJSVariant(info.checkFailed));
+        set(TJS_W("bigendian"), tTJSVariant(info.bigendian));
+        set(TJS_W("compress"),
+            tTJSVariant(static_cast<tjs_int64>(info.compress)));
+        set(TJS_W("cryptmode"),
+            tTJSVariant(static_cast<tjs_int64>(info.cryptmode)));
+        set(TJS_W("seed"), tTJSVariant(static_cast<tjs_int64>(info.seed)));
+        if(info.iv.empty()) {
+            set(TJS_W("iv"), tTJSVariant());
+        } else {
+            set(TJS_W("iv"),
+                tTJSVariant(info.iv.data(),
+                            static_cast<tjs_uint>(info.iv.size())));
+        }
+    }
+
+    dp::DataPackOptions ParseSaveOptions(iTJSDispatch2 *object) {
+        dp::DataPackOptions options;
+        if(!object)
+            return options;
+        tTJSVariant item;
+        if(GetMember(object, TJS_W("bigendian"), item))
+            options.bigendian = VariantInteger(item) != 0;
+        if(GetMember(object, TJS_W("compress"), item)) {
+            const auto compress = VariantInteger(item);
+            if(compress != 0 && compress != 1)
+                throw std::runtime_error(
+                    "saveDataPack: invalid compression mode");
+            options.compress = static_cast<int>(compress);
+        }
+        if(GetMember(object, TJS_W("cryptmode"), item)) {
+            const auto cryptmode = VariantInteger(item);
+            if(cryptmode < 0 || cryptmode > 6)
+                throw std::runtime_error("saveDataPack: invalid crypt mode");
+            options.cryptmode = static_cast<unsigned>(cryptmode);
+        }
+        if(GetMember(object, TJS_W("seed"), item))
+            options.seed = static_cast<std::uint32_t>(VariantInteger(item));
+        if(GetMember(object, TJS_W("iv"), item))
+            options.iv = IVBytes(item);
+        if(GetMember(object, TJS_W("outeriv"), item))
+            options.outeriv = IVBytes(item);
+        if(GetMember(object, TJS_W("comment"), item) &&
+           item.Type() == tvtString)
+            options.comment = ttstr(item).AsU8String();
+        return options;
+    }
+
+    bool LooksLikeImage(const std::vector<std::uint8_t> &bytes) {
+        static constexpr std::uint8_t kPng[8] = { 0x89, 'P',  'N',  'G',
+                                                  '\r', '\n', 0x1a, 0x0a };
+        const bool png = bytes.size() >= sizeof(kPng) &&
+            std::memcmp(bytes.data(), kPng, sizeof(kPng)) == 0;
+        const bool jpeg =
+            bytes.size() >= 2 && bytes[0] == 0xff && bytes[1] == 0xd8;
+        return png || jpeg;
+    }
+
+    //----------------------------------------------------------------------
+    // Native methods
+    //----------------------------------------------------------------------
+    tjs_error SaveDataPackNative(tTJSVariant *result, tjs_int numparams,
+                                 tTJSVariant **param,
+                                 iTJSDispatch2 * /*objthis*/) {
         bool ok = false;
         try {
-            if(numparams >= 2 && param[0] && param[0]->Type() == tvtString &&
-               param[1]) {
+            if(numparams >= 2 && param[0] && param[1] &&
+               param[0]->Type() == tvtString) {
                 const ttstr name = param[0]->GetString();
-                tTVPMemoryStream payload;
-                payload.WriteBuffer(TJS::tTJSBinarySerializer::HEADER,
-                                    TJS::tTJSBinarySerializer::HEADER_LENGTH);
-                if(StoreStructuredBinary(*param[1], payload)) {
-                    std::vector<std::uint8_t> bytes;
-                    // Optional thumbnail, kept in front of the structured
-                    // data so the image loader can still read the file.
-                    if(numparams >= 4 && param[3] &&
-                       param[3]->Type() == tvtOctet) {
-                        if(tTJSVariantOctet *thumbnail =
-                               param[3]->AsOctetNoAddRef()) {
-                            const std::uint8_t *data = thumbnail->GetData();
-                            bytes.insert(bytes.end(), data,
-                                         data + thumbnail->GetLength());
+                dp::DataPackOptions options;
+                if(numparams >= 3 && param[2] &&
+                   param[2]->Type() == tvtObject) {
+                    options = ParseSaveOptions(param[2]->AsObjectNoAddRef());
+                }
+                ToDataPackValue converter;
+                const dp::DataPackValue data = converter.Convert(*param[1]);
+                const std::vector<std::uint8_t> pack =
+                    dp::EncodeTjsDataPack(data, options);
+
+                std::vector<std::uint8_t> image;
+                if(numparams >= 4 && param[3]) {
+                    if(param[3]->Type() == tvtOctet) {
+                        if(const auto *octet = param[3]->AsOctetNoAddRef()) {
+                            if(octet->GetLength())
+                                image.assign(octet->GetData(),
+                                             octet->GetData() +
+                                                 octet->GetLength());
                         }
+                    } else if(param[3]->Type() == tvtString) {
+                        std::vector<std::uint8_t> file;
+                        if(ReadStorageFile(param[3]->GetString(), file) &&
+                           LooksLikeImage(file))
+                            image = std::move(file);
                     }
-                    const auto *data = static_cast<const std::uint8_t *>(
-                        payload.GetInternalBuffer());
-                    bytes.insert(bytes.end(), data, data + payload.GetSize());
-                    ok = WriteStorageFile(name, bytes.data(), bytes.size());
+                }
+
+                if(image.empty()) {
+                    ok = WriteStorageFile(name, pack.data(), pack.size());
+                } else {
+                    const std::vector<std::uint8_t> output =
+                        dp::AttachDataPackToImage(image, pack, options.comment);
+                    ok = WriteStorageFile(name, output.data(), output.size());
                 }
             }
         } catch(...) {
@@ -166,86 +501,94 @@ namespace {
         return TJS_S_OK;
     }
 
-    tjs_error LoadDataPack(tTJSVariant *result, tjs_int numparams,
-                           tTJSVariant **param, iTJSDispatch2 * /*objthis*/) {
+    tjs_error LoadDataPackNative(tTJSVariant *result, tjs_int numparams,
+                                 tTJSVariant **param,
+                                 iTJSDispatch2 * /*objthis*/) {
         if(result)
             result->Clear();
         if(numparams < 1 || !param[0] || param[0]->Type() != tvtString)
             return TJS_E_BADPARAMCOUNT;
         const ttstr name = param[0]->GetString();
         std::vector<std::uint8_t> raw;
-        if(!ReadStorageFile(name, raw))
-            return TJS_E_INVALIDPARAM;
-        try {
-            std::unique_ptr<tTJSVariant> value(LoadStructuredBinary(raw));
-            if(!value)
+        if(!ReadStorageFile(name, raw)) {
+            ttstr withExtension(name);
+            withExtension += TJS_W(".pbd");
+            if(!ReadStorageFile(withExtension, raw))
                 return TJS_E_INVALIDPARAM;
-            if(result)
-                *result = *value;
-            return TJS_S_OK;
+        }
+        try {
+            iTJSDispatch2 *optionsObject = nullptr;
+            const dp::DataPackOptions options = ParseLoadOptions(
+                numparams >= 2 ? param[1] : nullptr, &optionsObject);
+
+            // Plain .pbd / structured packs start directly with the binary
+            // serializer header; parse them before any signature scan so a
+            // "TJS/" string inside payload data cannot be mistaken for a pack.
+            if(raw.size() >= 8 && std::memcmp(raw.data(), "KBAD100", 7) == 0 &&
+               raw[7] == 0) {
+                std::unique_ptr<tTJSVariant> value(LoadStructuredBinary(raw));
+                if(value) {
+                    if(result)
+                        *result = *value;
+                    return TJS_S_OK;
+                }
+            }
+
+            std::vector<std::uint8_t> pack;
+            if(dp::FindTjsDataPack(raw, pack)) {
+                dp::DataPackContainerInfo info;
+                const dp::DataPackValue value =
+                    dp::DecodeTjsDataPack(pack, options, &info);
+                tTJSVariant converted;
+                ToTJSVariant(value, converted);
+                if(result)
+                    *result = converted;
+                ReportLoadOptions(optionsObject, info);
+                return TJS_S_OK;
+            }
+
+            // Legacy preview saves were a thumbnail followed by KBAD100, and
+            // some games use plain KBAD100 .pbd packs.
+            std::unique_ptr<tTJSVariant> legacy(LoadStructuredBinary(raw));
+            if(legacy) {
+                if(result)
+                    *result = *legacy;
+                return TJS_S_OK;
+            }
+            return TJS_E_INVALIDPARAM;
         } catch(...) {
+            if(result)
+                result->Clear();
             return TJS_E_INVALIDPARAM;
         }
     }
 
-    tjs_error MakeDataPackDigest(tTJSVariant *result, tjs_int numparams,
-                                 tTJSVariant **param,
-                                 iTJSDispatch2 * /*objthis*/) {
-        std::uint64_t hash = 1469598103934665603ull;
-        const auto addByte = [&hash](std::uint8_t byte) {
-            hash ^= byte;
-            hash *= 1099511628211ull;
-        };
+    tjs_error MakeDataPackDigestNative(tTJSVariant *result, tjs_int numparams,
+                                       tTJSVariant **param,
+                                       iTJSDispatch2 * /*objthis*/) {
         try {
-            for(tjs_int i = 0; i < numparams; ++i) {
-                if(!param[i])
-                    continue;
-                switch(param[i]->Type()) {
-                    case tvtString: {
-                        const ttstr text = param[i]->GetString();
-                        const std::string utf8 = text.AsU8String();
-                        for(unsigned char byte : utf8)
-                            addByte(byte);
-                        break;
-                    }
-                    case tvtOctet: {
-                        if(auto *octet = param[i]->AsOctetNoAddRef()) {
-                            const auto *data = octet->GetData();
-                            for(tjs_uint k = 0; k < octet->GetLength(); ++k)
-                                addByte(data[k]);
-                        }
-                        break;
-                    }
-                    case tvtReal: {
-                        double value = param[i]->AsReal();
-                        std::uint64_t bits = 0;
-                        std::memcpy(&bits, &value, sizeof(bits));
-                        for(int k = 0; k < 8; ++k)
-                            addByte(static_cast<std::uint8_t>(bits >> (k * 8)));
-                        break;
-                    }
-                    case tvtVoid:
-                        break;
-                    default: {
-                        const auto value =
-                            static_cast<std::uint64_t>(param[i]->AsInteger());
-                        for(int k = 0; k < 8; ++k)
-                            addByte(
-                                static_cast<std::uint8_t>(value >> (k * 8)));
-                        break;
-                    }
-                }
-                addByte(0x7c);
-            }
+            ToDataPackValue converter;
+            dp::DataPackValue subject;
+            dp::DataPackValue key;
+            if(numparams >= 1 && param[0])
+                subject = converter.Convert(*param[0]);
+            if(numparams >= 3 && param[2])
+                key = converter.Convert(*param[2]);
+            const std::uint32_t seed = numparams >= 2 && param[1]
+                ? static_cast<std::uint32_t>(VariantInteger(*param[1]))
+                : 0;
+            const int algorithm =
+                numparams >= 4 && param[3] && param[3]->Type() != tvtVoid
+                ? static_cast<int>(VariantInteger(*param[3]))
+                : 0;
+            const std::int64_t digest =
+                dp::MakeDataPackDigest(subject, key, seed, algorithm);
+            if(result)
+                *result = static_cast<tjs_int64>(digest);
         } catch(...) {
-            for(int k = 0; k < 8; ++k)
-                addByte(static_cast<std::uint8_t>(hash >> (k * 8)));
+            if(result)
+                result->Clear();
         }
-        char text[17];
-        std::snprintf(text, sizeof(text), "%016llx",
-                      static_cast<unsigned long long>(hash));
-        if(result)
-            *result = ttstr(text);
         return TJS_S_OK;
     }
 
@@ -253,9 +596,9 @@ namespace {
     // encoded image as an Octet.  BookMarkIO_DataPack places it in front of
     // the structured save data; the image loader discovers the format from
     // the magic bytes, while loadDataPack skips to the structured payload.
-    tjs_error MakeDataPackThumb(tTJSVariant *result, tjs_int numparams,
-                                tTJSVariant **param,
-                                iTJSDispatch2 * /*objthis*/) {
+    tjs_error MakeDataPackThumbNative(tTJSVariant *result, tjs_int numparams,
+                                      tTJSVariant **param,
+                                      iTJSDispatch2 * /*objthis*/) {
         if(result)
             result->Clear();
         if(numparams < 1 || !param[0] || param[0]->Type() != tvtObject)
@@ -279,6 +622,8 @@ namespace {
                 requested.ToLowerCase();
                 if(requested.StartsWith(TJS_W(".")))
                     requested = requested.SubString(1, requested.GetLen() - 1);
+                if(requested == TJS_W("kdt"))
+                    return TJS_S_OK;
                 if(requested == TJS_W("png") || requested == TJS_W("jpg") ||
                    requested == TJS_W("jpeg"))
                     ext = requested == TJS_W("jpeg") ? ttstr(TJS_W("jpg"))
@@ -287,7 +632,8 @@ namespace {
             iTJSDispatch2 *meta = TJSCreateDictionaryObject();
             try {
                 if(numparams >= 3 && param[2] && param[2]->Type() != tvtVoid) {
-                    tTJSVariant quality((tjs_int)param[2]->AsInteger());
+                    tTJSVariant quality(
+                        static_cast<tjs_int>(VariantInteger(*param[2])));
                     meta->PropSet(TJS_MEMBERENSURE, TJS_W("quality"), nullptr,
                                   &quality, meta);
                 }
@@ -449,11 +795,31 @@ namespace {
     }
 
     void InstallDataPackMembers() {
-        InstallNonOverridableMember(TJS_W("loadDataPack"), &LoadDataPack);
+        InstallNonOverridableMember(TJS_W("loadDataPack"), &LoadDataPackNative);
         InstallNonOverridableMember(TJS_W("makeDataPackThumb"),
-                                    &MakeDataPackThumb);
+                                    &MakeDataPackThumbNative);
     }
 } // namespace
+
+namespace krkr::packinone::native {
+    tjs_error SaveDataPack(tTJSVariant *result, tjs_int numparams,
+                           tTJSVariant **param, iTJSDispatch2 *objthis) {
+        return ::SaveDataPackNative(result, numparams, param, objthis);
+    }
+    tjs_error LoadDataPack(tTJSVariant *result, tjs_int numparams,
+                           tTJSVariant **param, iTJSDispatch2 *objthis) {
+        return ::LoadDataPackNative(result, numparams, param, objthis);
+    }
+    tjs_error MakeDataPackDigest(tTJSVariant *result, tjs_int numparams,
+                                 tTJSVariant **param, iTJSDispatch2 *objthis) {
+        return ::MakeDataPackDigestNative(result, numparams, param, objthis);
+    }
+    tjs_error MakeDataPackThumb(tTJSVariant *result, tjs_int numparams,
+                                tTJSVariant **param, iTJSDispatch2 *objthis) {
+        return ::MakeDataPackThumbNative(result, numparams, param, objthis);
+    }
+    void InstallDataPackMembers() { ::InstallDataPackMembers(); }
+} // namespace krkr::packinone::native
 
 NCB_PRE_REGIST_CALLBACK(InitPlugin_PackinOne);
 
@@ -461,12 +827,12 @@ class PbdDataPack {
 public:
     static tjs_error saveDataPack(tTJSVariant *result, tjs_int numparams,
                                   tTJSVariant **param, iTJSDispatch2 *objthis) {
-        return SaveDataPack(result, numparams, param, objthis);
+        return SaveDataPackNative(result, numparams, param, objthis);
     }
     static tjs_error makeDataPackDigest(tTJSVariant *result, tjs_int numparams,
                                         tTJSVariant **param,
                                         iTJSDispatch2 *objthis) {
-        return MakeDataPackDigest(result, numparams, param, objthis);
+        return MakeDataPackDigestNative(result, numparams, param, objthis);
     }
 };
 

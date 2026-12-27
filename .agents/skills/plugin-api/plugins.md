@@ -91,7 +91,10 @@
 | `ScriptsEx.dll` | `cpp/plugins/scriptsEx.cpp` | 给 `Scripts` 加 `ScriptsEx`、`rehash` |
 | `util_generic.dll` | `cpp/plugins/util_generic.cpp` | `class:Digest` |
 | `KAGParserEx.dll` | `cpp/plugins/KAGParser/kagparserex.cpp` | 扩展 `KAGParser`。引擎把 `KAGParser` 和 `KAGParserEx` 注册成同一个类 |
-| `PackinOne.dll` | `cpp/plugins/packinone.cpp` | 一次性加载 10 个插件：`addFont`、`csvParser`、`fstat`、`layerExBTOA`、`layerExImage`、`layerExRaster`、`savestruct`、`scriptsEx`、`shrinkCopy`、`systemEx`。其中 `systemEx.dll` 引擎没有实现，其余 9 个会被加载。另提供 `Scripts.saveDataPack/loadDataPack/makeDataPackDigest/makeDataPackThumb`（`loadDataPack` 与 `makeDataPackThumb` 不可被脚本覆盖）与 `Storages.saveOctet/loadOctet`：数据包为 `KBAD100` 结构化二进制，可带图片缩略图前缀 |
+| `PackinOne.dll` | `cpp/plugins/packinone.cpp` | 加载捆绑模块：`addFont`、`csvParser`、`fstat`、`layerExBTOA`、`layerExImage`、`layerExRaster`、`savestruct`、`scriptsEx`、`shrinkCopy`、`tlgSliceLoader`、`systemEx`、`tjsDataPack`；`process`、`proxyfs` 目前仅保留名字。另提供 `Scripts.saveDataPack/loadDataPack/makeDataPackDigest/makeDataPackThumb`（`loadDataPack` 与 `makeDataPackThumb` 不可被脚本覆盖）与 `Storages.saveOctet/loadOctet`：存档为原版 `TJS/ns0`/`TJS/4s0` 容器（LZ4/ChaCha、seed/iv/校验，缩略图写入 JPEG APP11 或 PNG `tjSs`），`makeDataPackDigest` 为 XXH32（或 BLAKE2s 8 字节）；`.pbd` 与旧预览存档的 `KBAD100` 仍可读取 |
+| `tlgSliceLoader.dll` | `cpp/plugins/tlgSliceLoader.cpp` | `class:SliceLayer`（`SliceLoader`、`Config`）与 `class:SliceLoader`（静态 `loadNormalImage`/`loadSlicedImage`，实例 `loadImages`/`setSliceProp`/`sliceDelayed`/`foreachSlice`）；按整图载入目标 Layer |
+| `tjsDataPack.dll` | `cpp/plugins/tjsDataPack.cpp` | 直接链接时注册与 PackinOne 相同的 `Scripts.saveDataPack/loadDataPack/makeDataPackDigest/makeDataPackThumb`（与 `packinone.cpp` 共享实现） |
+| `systemEx.dll` | `cpp/plugins/systemEx.cpp` | `System.getOSVersion`/`urlencode`/`urldecode`/`confirm` 及 `writeRegValue`/`writeEnvValue`/`waitForAppLock`/`setDpiAwareness`/`getKnownFolderPath`/`processApplicationMessages`/`handleApplicationMessage`/`setDefaultDllDirectories`/`addDllDirectory`/`removeDllDirectory` 与 `dac*`/`lls*` 常量 |
 
 ### 声音与视频
 

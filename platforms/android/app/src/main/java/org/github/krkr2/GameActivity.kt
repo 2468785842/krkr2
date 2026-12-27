@@ -159,7 +159,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         runOnUiThread { hideLoadingOverlay() }
     }
 
-    private external fun requestGameClose(): Boolean
+    private external fun requestGameEscape(): Boolean
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_BACK &&
@@ -181,7 +181,10 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
             WindowInsetsControllerCompat(window, decor).hide(WindowInsetsCompat.Type.ime())
             return
         }
-        if (SDLActivity.mBrokenLibraries || !requestGameClose()) {
+        // Back follows the original touch-player mapping: deliver ESC to the
+        // game so KAG can open its menu / return to the previous page instead
+        // of closing the process immediately.
+        if (SDLActivity.mBrokenLibraries || !requestGameEscape()) {
             super.onBackPressed()
         }
     }

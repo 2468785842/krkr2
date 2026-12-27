@@ -67,12 +67,36 @@ namespace krkr::android {
 } // namespace krkr::android
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_org_github_krkr2_GameActivity_requestGameClose(JNIEnv *, jclass) {
+Java_org_github_krkr2_GameActivity_requestGameEscape(JNIEnv *, jclass) {
     if(!SDL_WasInit(SDL_INIT_VIDEO))
         return JNI_FALSE;
-    SDL_Event event{};
-    event.type = SDL_EVENT_QUIT;
-    return SDL_PushEvent(&event) ? JNI_TRUE : JNI_FALSE;
+    SDL_Window *target = SDL_GetKeyboardFocus();
+    SDL_Window **windows = nullptr;
+    if(!target) {
+        int count = 0;
+        windows = SDL_GetWindows(&count);
+        if(windows && count > 0)
+            target = windows[0];
+    }
+    if(!target) {
+        SDL_free(windows);
+        return JNI_FALSE;
+    }
+    const SDL_WindowID windowID = SDL_GetWindowID(target);
+    SDL_free(windows);
+    const Uint64 timestamp = SDL_GetTicksNS();
+    SDL_Event down{};
+    down.type = SDL_EVENT_KEY_DOWN;
+    down.common.timestamp = timestamp;
+    down.key.windowID = windowID;
+    down.key.scancode = SDL_SCANCODE_ESCAPE;
+    down.key.key = SDLK_ESCAPE;
+    down.key.down = true;
+    down.key.repeat = false;
+    SDL_Event up = down;
+    up.type = SDL_EVENT_KEY_UP;
+    up.key.down = false;
+    return SDL_PushEvent(&down) && SDL_PushEvent(&up) ? JNI_TRUE : JNI_FALSE;
 }
 
 namespace krkr::sdl {

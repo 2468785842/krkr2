@@ -14,7 +14,7 @@ tests/
 ├── smoke/                        # 自身黄金输出回归、真实游戏副本与原生窗口探针，见 smoke/README.md
 ├── unit/                         # Catch2 单元测试；目录镜像 cpp/core 模块
 │   ├── core/                     # archive/event/host/imageops/input/log/message/movie/semantics/storage/tjs2/utils/visual
-│   ├── plugins/                  # extrans/json/layer_ports/motionplayer/psbfile/util_generic
+│   ├── plugins/                  # extrans/json/layer_ports/motionplayer/packinone/psbfile/util_generic
 │   ├── support/                  # 公共入口、配置头与 CPU/golden helper（catch_main.cpp、test_config.h.in、cpu_texture.*、golden.h）
 │   ├── data/                     # 静态语料（emote）
 │   └── golden/                   # sdlgpu 测试 golden 字节
