@@ -1175,6 +1175,7 @@ private:
 
 public:
     void ReschedulePendingLabelEvent(tjs_int tick);
+    void PollBuffers(DWORD time);
 
 protected:
     void Execute() override;
@@ -1274,55 +1275,55 @@ void tTVPWaveSoundBufferThread::ReschedulePendingLabelEvent(tjs_int tick) {
 //---------------------------------------------------------------------------
 #define TVP_WSB_THREAD_SLEEP_TIME 60
 
+void TVPPollVirtualWaveBuffers() {
+    if(TVPWaveSoundBufferThread)
+        TVPWaveSoundBufferThread->PollBuffers(TVPGetRoughTickCount32());
+}
+
+void tTVPWaveSoundBufferThread::PollBuffers(DWORD time) {
+    tTJSCriticalSectionHolder holder(TVPWaveSoundBufferVectorCS);
+
+    if(TVPPrimaryBufferPlayingByProgram != TVPPrimarySoundBufferPlaying) {
+        TVPPrimarySoundBufferPlaying = TVPPrimaryBufferPlayingByProgram;
+        std::vector<tTJSNI_WaveSoundBuffer *>::iterator i;
+        for(i = TVPWaveSoundBufferVector.begin();
+            i != TVPWaveSoundBufferVector.end(); i++) {
+            if((*i)->ThreadCallbackEnabled)
+                (*i)->SetBufferPaused(!TVPPrimaryBufferPlayingByProgram);
+        }
+    }
+
+    // check PendingLabelEventExists
+    if(PendingLabelEventExists) {
+        if(!WndProcToBeCalled) {
+            WndProcToBeCalled = true;
+            EventQueue.PostEvent(NativeEvent(TVP_EV_WAVE_SND_BUF_THREAD));
+        }
+    }
+
+    if(TVPPrimarySoundBufferPlaying &&
+       time - LastFilledTick >= TVP_WSB_THREAD_SLEEP_TIME) {
+        std::vector<tTJSNI_WaveSoundBuffer *>::iterator i;
+        for(i = TVPWaveSoundBufferVector.begin();
+            i != TVPWaveSoundBufferVector.end(); i++) {
+            if((*i)->ThreadCallbackEnabled)
+                (*i)->FillBuffer(); // fill sound buffer
+        }
+        LastFilledTick = time;
+    }
+}
+
 void tTVPWaveSoundBufferThread::Execute() {
+    // The host advances silent playback before dispatching frame events.
+    // Wall-clock sleeps would race the virtual end-of-stream notification.
+    if(TVPUsesVirtualAudioPump())
+        return;
     while(!GetTerminated()) {
         // thread loop for playing thread
         DWORD time = TVPGetRoughTickCount32();
         TVPPushEnvironNoise(&time, sizeof(time));
 
-        { // thread-protected
-            tTJSCriticalSectionHolder holder(TVPWaveSoundBufferVectorCS);
-
-            if(TVPPrimaryBufferPlayingByProgram !=
-               TVPPrimarySoundBufferPlaying) {
-                TVPPrimarySoundBufferPlaying = TVPPrimaryBufferPlayingByProgram;
-                std::vector<tTJSNI_WaveSoundBuffer *>::iterator i;
-                for(i = TVPWaveSoundBufferVector.begin();
-                    i != TVPWaveSoundBufferVector.end(); i++) {
-                    if((*i)->ThreadCallbackEnabled)
-                        (*i)->SetBufferPaused(
-                            !TVPPrimaryBufferPlayingByProgram); // for
-                                                                // preventing
-                                                                // buffer
-                                                                // runs
-                                                                // out
-                                                                // on
-                                                                // iOS'
-                                                                // OpenAL
-                                                                // implement
-                }
-            }
-
-            // check PendingLabelEventExists
-            if(PendingLabelEventExists) {
-                if(!WndProcToBeCalled) {
-                    WndProcToBeCalled = true;
-                    EventQueue.PostEvent(
-                        NativeEvent(TVP_EV_WAVE_SND_BUF_THREAD));
-                }
-            }
-
-            if(TVPPrimarySoundBufferPlaying &&
-               time - LastFilledTick >= TVP_WSB_THREAD_SLEEP_TIME) {
-                std::vector<tTJSNI_WaveSoundBuffer *>::iterator i;
-                for(i = TVPWaveSoundBufferVector.begin();
-                    i != TVPWaveSoundBufferVector.end(); i++) {
-                    if((*i)->ThreadCallbackEnabled)
-                        (*i)->FillBuffer(); // fill sound buffer
-                }
-                LastFilledTick = time;
-            }
-        } // end-of-thread-protected
+        PollBuffers(time);
 
         DWORD time2;
         time2 = TVPGetRoughTickCount32();
@@ -2358,6 +2359,10 @@ bool tTJSNI_WaveSoundBuffer::FillBuffer(bool firstwrite, bool allowpause) {
                     LoopManager->SetPosition(0);
                 return true;
             }
+            // Only the device decoder produces padding units after EOF.
+            // Leave the final queued samples to drain without reading L2 again.
+            if(TVPUsesVirtualAudioPump() && bufferremain == 0)
+                return true;
         }
 #if 0
         else
@@ -2627,7 +2632,10 @@ void tTJSNI_WaveSoundBuffer::StartPlay() {
     TVPEnsureWaveSoundBufferWorking(); // wake the playing thread up
                                        // again
     ThreadCallbackEnabled = true;
-    Thread->Continue();
+    // PrepareToReadL2Buffer decodes on demand in virtual time. Otherwise a
+    // fast replay can outrun the decoder's wall-clock sleep and read stale PCM.
+    if(!TVPUsesVirtualAudioPump())
+        Thread->Continue();
 }
 
 //---------------------------------------------------------------------------

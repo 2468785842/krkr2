@@ -22,6 +22,11 @@ void TVPUseNullAudioRenderer();
 // drain.
 void TVPAdvanceNullAudio(unsigned int milliseconds);
 
+// Only a clock-driven null renderer owns the buffer pump. A virtual clock
+// alone (e.g. window capture with a real device) does not replace the worker.
+bool TVPUsesVirtualAudioPump();
+void TVPPollVirtualWaveBuffers();
+
 class iTVPSoundBuffer {
 public:
     virtual ~iTVPSoundBuffer() = default;

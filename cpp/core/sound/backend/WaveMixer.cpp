@@ -17,6 +17,7 @@
 #include "DebugIntf.h"
 #include "SysInitIntf.h"
 #include "TickCount.h"
+#include "VirtualClock.h"
 #include "WaveImpl.h"
 #include "WaveMixerConverter.h"
 
@@ -831,9 +832,18 @@ void TVPUseNullAudioRenderer() {
         UseNullRenderer = true;
 }
 
+bool TVPUsesVirtualAudioPump() {
+    return UseNullRenderer && krkr::virtualclock::Enabled();
+}
+
 void TVPAdvanceNullAudio(unsigned int milliseconds) {
-    if(NullRenderer)
+    if(NullRenderer) {
+        // Refill from the previous step's playback position before mixing
+        // this step. Newly drained samples become observable on the next poll.
+        if(TVPUsesVirtualAudioPump())
+            TVPPollVirtualWaveBuffers();
         NullRenderer->Advance(milliseconds);
+    }
 }
 
 iTVPSoundBuffer *TVPCreateSoundBuffer(tTVPWaveFormat &fmt, int bufcount) {

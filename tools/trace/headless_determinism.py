@@ -18,6 +18,7 @@ for _sub in ("core", "repros", "drivers/win32", "drivers/x11"):
         _sys.path.insert(0, _p)
 import argparse
 import shutil
+import wave
 import sys
 from pathlib import Path
 
@@ -34,12 +35,12 @@ STEPS = [1, 2, 1, 3, 1, 5, 2, 1, 8, 1]
 SEED = 0
 
 
-def prepare(work, name):
+def prepare(work, name, fixture=FIXTURE):
     scene = Path(work) / name
     if scene.exists():
         shutil.rmtree(scene)
     scene.mkdir(parents=True)
-    shutil.copy(FIXTURE, scene / "startup.tjs")
+    shutil.copy(fixture, scene / "startup.tjs")
     return scene
 
 
@@ -52,6 +53,27 @@ def trace(engine, scene, seed):
         moves = client.evaluate("moves")
         text = client.state(layers=False).get("frames")
     return hashes, moves, text
+
+
+def audio_trace(engine, scene, split):
+    # Silence lasts 1312.5 ms, longer than the four primed 125 ms buffers.
+    # The partial last block must drain without replaying stale samples.
+    with wave.open(str(scene / "tone.wav"), "wb") as stream:
+        stream.setparams((2, 2, 48000, 0, "NONE", "not compressed"))
+        stream.writeframes(bytes(63000 * 4))
+    with HeadlessClient(engine, scene, seed=SEED) as client:
+        if split:
+            for _ in range(10):
+                client.step(8)
+        else:
+            client.step(80)
+        playing = client.evaluate("sound.status")
+        position = client.evaluate("sound.position")
+        for frame in range(81, 97):
+            client.step(1)
+            if client.evaluate("sound.status") == "stop":
+                return playing, position, frame
+        return playing, position, None
 
 
 def main():
@@ -85,6 +107,14 @@ def main():
           f"{hashes_a}")
     check("a different seed changes the frames", hashes_a != hashes_other,
           "seed had no effect; deterministic mode may not be seeding Math")
+
+    audio = FIXTURE.parent.parent / "audio" / "startup.tjs"
+    a = audio_trace(args.engine, prepare(args.output_dir, "audio-a", audio), False)
+    b = audio_trace(args.engine, prepare(args.output_dir, "audio-b", audio), True)
+    check("silent playback follows virtual time beyond the initial queue",
+          a[0] == "play" and abs(a[1] - 1280) <= 1, str(a))
+    check("silent playback drains on the same frame across RPC step sizes",
+          a == b and a[2] is not None and a[2] >= 83, f"{a}, {b}")
 
     print()
     if failures:
