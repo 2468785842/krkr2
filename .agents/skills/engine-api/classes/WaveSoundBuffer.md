@@ -25,7 +25,7 @@
 ## WaveSoundBuffer.freeDirectSound
 
 - 类型：方法
-- 源码：`cpp/core/sound/backend/WaveImpl.cpp:3203`（BEGIN 在 :3195）
+- 源码：`cpp/core/sound/backend/WaveImpl.cpp:3211`（BEGIN 在 :3203）
 - 状态：未验证
 - 签名（手册）：`freeDirectSound()`
 - 与原版差异：无记录
@@ -33,7 +33,7 @@
 ## WaveSoundBuffer.getVisBuffer
 
 - 类型：方法
-- 源码：`cpp/core/sound/backend/WaveImpl.cpp:3226`（BEGIN 在 :3206）
+- 源码：`cpp/core/sound/backend/WaveImpl.cpp:3234`（BEGIN 在 :3214）
 - 状态：未验证
 - 签名（手册）：`getVisBuffer(buffer, numsamples, channel, ahead=0)`
 - 与原版差异：无记录
@@ -249,7 +249,7 @@
 ## WaveSoundBuffer.useVisBuffer
 
 - 类型：属性
-- 源码：`cpp/core/sound/backend/WaveImpl.cpp:3252`（BEGIN 在 :3242）
+- 源码：`cpp/core/sound/backend/WaveImpl.cpp:3260`（BEGIN 在 :3250）
 - 状态：未验证
 - 属性（手册）：WaveSoundBufferクラスのプロパティ (読み書き可能)
 - 与原版差异：无记录
