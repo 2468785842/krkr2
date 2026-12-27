@@ -101,6 +101,9 @@ namespace krkr::frame_stats {
         // 5a 复制缓存命中次数：跳过 setSize 与 AffineCopy/MeshCopy，但仍
         // 由逐项循环写位置/类型/可见性/透明度。
         unsigned slaReusedItems = 0;
+        // 5a 遮罩结果缓存命中次数：遮罩层内容代次与相对偏移未变时跳过
+        // 重建遮罩层与 MaskAlpha。
+        unsigned slaReusedMaskItems = 0;
         std::int64_t slaSubmitNs = 0, slaWaitNs = 0;
         unsigned engineSteps = 0, playerApi = 0;
         unsigned events = 0, continuous = 0, windowUpdates = 0;
@@ -384,7 +387,8 @@ namespace krkr::frame_stats {
             "sla_submit_us=%.0f sla_wait_us=%.0f "
             "sla_fetch_us=%.0f sla_resize_us=%.0f sla_mesh_build_us=%.0f "
             "sla_copy_call_us=%.0f sla_post_us=%.0f sla_copied_items=%u "
-            "sla_affine_items=%u sla_mesh_items=%u sla_reused_items=%u\n",
+            "sla_affine_items=%u sla_mesh_items=%u sla_reused_items=%u "
+            "sla_reused_mask_items=%u\n",
             frame, m.entries,
             m.calls[static_cast<unsigned>(MotionCallKind::FrameProgress)],
             m.calls[static_cast<unsigned>(MotionCallKind::UpdateLayers)],
@@ -424,7 +428,8 @@ namespace krkr::frame_stats {
             s.slaUpdate.ns / 1e3, s.slaSubmitNs / 1e3, s.slaWaitNs / 1e3,
             s.slaFetch.ns / 1e3, s.slaResize.ns / 1e3, s.slaMeshBuild.ns / 1e3,
             s.slaCopyCall.ns / 1e3, s.slaPost.ns / 1e3, s.slaCopiedItems,
-            s.slaAffineItems, s.slaMeshItems, s.slaReusedItems);
+            s.slaAffineItems, s.slaMeshItems, s.slaReusedItems,
+            s.slaReusedMaskItems);
         std::fflush(out);
     }
 } // namespace krkr::frame_stats

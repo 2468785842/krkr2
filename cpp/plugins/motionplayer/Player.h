@@ -952,6 +952,22 @@ namespace motion {
         // 5a 精确 SLA 图层复制缓存：以目标图层对象为键，记录上次成功复制
         // 的源/裁剪/网格/拉伸输入与源缓存修订号；命中时跳过 setSize 和
         // AffineCopy/MeshCopy，逐项循环仍写位置/类型/可见性/透明度。
+        // 遮罩结果同样缓存：记录所有参与累加的遮罩图层内容代次与相对
+        // 偏移，输入不变时跳过重建遮罩与 MaskAlpha。
+        struct AccurateSlaMaskDep {
+            const void *layerObject = nullptr;
+            std::uint64_t pixelRevision = 0;
+            int relLeft = 0;
+            int relTop = 0;
+            int width = 0;
+            int height = 0;
+            bool operator==(const AccurateSlaMaskDep &other) const {
+                return layerObject == other.layerObject &&
+                    pixelRevision == other.pixelRevision &&
+                    relLeft == other.relLeft && relTop == other.relTop &&
+                    width == other.width && height == other.height;
+            }
+        };
         struct AccurateSlaCopyCacheEntry {
             tTJSVariant layerRef; // 强引用，避免目标指针提前失效/地址复用
             bool valid = false;
@@ -973,10 +989,19 @@ namespace motion {
             // 由后续 SetPosition(clip.left, clip.top) 负责移动图层。
             std::vector<double> localPoints;
             std::uint64_t touchedPass = 0;
+            // 本帧顶层循环是否重新拷入基础像素（用于区分带遮罩缓存的
+            // 复用项与需要先恢复底图的项目）。
+            std::uint64_t copiedPass = 0;
+            // 图层像素内容代次：基础复制、底层重拷或遮罩改写后递增，
+            // 供其他项判断引用作遮罩的图层内容是否变化。
+            std::uint64_t pixelRevision = 0;
+            bool maskApplied = false;
+            std::vector<AccurateSlaMaskDep> maskDeps;
         };
         std::unordered_map<const void *, AccurateSlaCopyCacheEntry>
             _accurateSlaCopyCache;
         std::uint64_t _accurateSlaCopyPass = 0;
+        std::uint64_t _accurateSlaPixelRevision = 0;
         std::unordered_map<std::string, double> _variableValues;
         struct VariableKeyframe {
             float value = 0.0f;

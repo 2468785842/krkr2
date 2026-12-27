@@ -99,7 +99,7 @@ namespace motion {
         }
         bool reloaded = false;
         if(snapshot) {
-            activateMotion(*_runtime, snapshot);
+            activateMotion(*_runtime, snapshot, &_resourceManagerNative);
             _motionKey = name;
             _project = snapshot->moduleValue;
             syncVariableKeysFromActiveMotion();

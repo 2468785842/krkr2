@@ -9,6 +9,7 @@
 //
 #include <catch2/catch_test_macros.hpp>
 
+#include "ResourceManager.h"
 #include "RuntimeSupport.h"
 
 using motion::detail::pointInsideScaledRect;
@@ -27,7 +28,22 @@ TEST_CASE("hit test rejects empty extents", "[motionplayer][hittest]") {
     CHECK_FALSE(pointInsideScaledRect(0.0, 0.0, 0.0, 0.0, 0.0, 100.0));
     CHECK_FALSE(pointInsideScaledRect(0.0, 0.0, 0.0, 0.0, 100.0, 0.0));
     // Mirrored (negative) extents collapse to an empty range, which is what the
-    // EmotePlayer facade's inclusive `coord <= x <= coord + width * scale` check
-    // returns for a negative scale.
+    // EmotePlayer facade's inclusive `coord <= x <= coord + width * scale`
+    // check returns for a negative scale.
     CHECK_FALSE(pointInsideScaledRect(-50.0, -25.0, 0.0, 0.0, -100.0, -50.0));
+}
+
+TEST_CASE("released layer ids are reused lowest-first",
+          "[motionplayer][resource]") {
+    motion::ResourceManager manager;
+    const tjs_int first = manager.requireLayerId();
+    const tjs_int second = manager.requireLayerId();
+    REQUIRE(first > 0);
+    REQUIRE(second > first);
+    manager.releaseLayerId(first);
+    manager.releaseLayerId(second);
+    CHECK(manager.requireLayerId() == first);
+    CHECK(manager.requireLayerId() == second);
+    // 仍占用的 ID 不会被再次发出。
+    CHECK(manager.requireLayerId() > second);
 }

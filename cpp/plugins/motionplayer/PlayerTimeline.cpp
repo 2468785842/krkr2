@@ -466,7 +466,7 @@ namespace motion {
     bool Player::playMotion(ttstr label, tjs_int flags) {
         if(!_runtime->activeMotion && _project.Type() == tvtObject) {
             if(const auto snapshot = detail::lookupModuleSnapshot(_project)) {
-                activateMotion(*_runtime, snapshot);
+                activateMotion(*_runtime, snapshot, &_resourceManagerNative);
                 syncVariableKeysFromActiveMotion();
             }
         }
@@ -644,7 +644,8 @@ namespace motion {
            self->_project.Type() == tvtObject) {
             if(const auto snapshot =
                    detail::lookupModuleSnapshot(self->_project)) {
-                activateMotion(*self->_runtime, snapshot);
+                activateMotion(*self->_runtime, snapshot,
+                               &self->_resourceManagerNative);
                 self->syncVariableKeysFromActiveMotion();
             }
         }

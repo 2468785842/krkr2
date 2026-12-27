@@ -213,6 +213,7 @@ void motion::ResourceManager::clearCache() const {
     _state->layerIdsByName.clear();
     _state->layerNamesById.clear();
     _state->usedLayerIds.clear();
+    _state->freeLayerIds.clear();
     _state->nextLayerId = 1;
     detail::clearModuleSnapshots();
 }
@@ -340,6 +341,14 @@ tjs_int motion::ResourceManager::requireLayerId() {
         return 0;
     }
 
+    if(!_state->freeLayerIds.empty()) {
+        const auto it = _state->freeLayerIds.begin();
+        const tjs_int id = *it;
+        _state->freeLayerIds.erase(it);
+        if(_state->usedLayerIds.insert(id).second) {
+            return id;
+        }
+    }
     while(_state->usedLayerIds.find(_state->nextLayerId) !=
           _state->usedLayerIds.end()) {
         ++_state->nextLayerId;
@@ -370,10 +379,13 @@ void motion::ResourceManager::releaseLayerId(tjs_int id) {
     if(!_state || id == 0) {
         return;
     }
-    _state->usedLayerIds.erase(id);
+    const bool wasUsed = _state->usedLayerIds.erase(id) != 0;
     if(const auto it = _state->layerNamesById.find(id);
        it != _state->layerNamesById.end()) {
         _state->layerIdsByName.erase(it->second);
         _state->layerNamesById.erase(it);
+    }
+    if(wasUsed) {
+        _state->freeLayerIds.insert(id);
     }
 }
