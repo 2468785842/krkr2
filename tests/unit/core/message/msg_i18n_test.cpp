@@ -43,6 +43,23 @@ TEST_CASE("i18n format errors fall back without crashing") {
             "无法打开存储 \"{0}\"");
 }
 
+TEST_CASE("legacy message placeholders use printable fmt indices") {
+    REQUIRE(
+        TVPFormatMessage(TJS_W("File Writing Error: %1"), ttstr("probe.ksd"))
+            .AsU8String() == "File Writing Error: probe.ksd");
+    REQUIRE(TVPFormatMessage(TJS_W("%2: %1"), ttstr("A"), ttstr("B"))
+                .AsU8String() == "B: A");
+    REQUIRE(TVPFormatMessage(TJS_W("%2$d / %1$s / %1$f / %%"), ttstr("A"),
+                             ttstr("B"))
+                .AsU8String() == "B / A / A / %");
+
+    // The public formatter supports up to two arguments. Missing arguments
+    // return the normalized template, with every index still printable.
+    REQUIRE(TVPFormatMessage(TJS_W("%1 %2 %3 %4 %5 %6 %7 %8 %9"), ttstr("A"),
+                             ttstr("B"))
+                .AsU8String() == "{0} {1} {2} {3} {4} {5} {6} {7} {8}");
+}
+
 TEST_CASE("message holders resolve the active language") {
     krkr::i18n::SetLanguage("zh_cn");
     try {

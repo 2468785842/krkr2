@@ -30,7 +30,7 @@ namespace {
             }
             if(next >= '1' && next <= '9') {
                 normalized.push_back('{');
-                normalized.push_back(static_cast<char>(next - '1'));
+                normalized.push_back(static_cast<char>('0' + (next - '1')));
                 normalized.push_back('}');
                 ++i;
                 if(i + 1 < text.size() && text[i + 1] == '$') {

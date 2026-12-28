@@ -96,9 +96,8 @@ namespace TJS {
                 if(!TJSCreateBinaryStreamForWrite)
                     throw std::runtime_error(
                         "Binary storage writer is not installed");
-                std::unique_ptr<tTJSBinaryStream> stream(
-                    TJSCreateBinaryStreamForWrite(utf16(std::string(name)),
-                                                  utf16(std::string(mode))));
+                tTJSBinaryWriteStreamPtr stream(TJSCreateBinaryStreamForWrite(
+                    utf16(std::string(name)), utf16(std::string(mode))));
                 if(!stream)
                     throw std::runtime_error("Cannot open binary storage");
                 while(!bytes.empty()) {
@@ -107,6 +106,7 @@ namespace TJS {
                     stream->WriteBuffer(bytes.data(), count);
                     bytes.remove_prefix(count);
                 }
+                stream->Finalize();
             }
             std::string readText(std::string_view name,
                                  std::string_view mode) override {
@@ -127,12 +127,13 @@ namespace TJS {
                 if(!TJSCreateTextStreamForWrite)
                     throw std::runtime_error(
                         "Text storage writer is not installed");
-                std::unique_ptr<iTJSTextWriteStream, CloseText> stream(
+                std::unique_ptr<iTJSTextWriteStream> stream(
                     TJSCreateTextStreamForWrite(utf16(std::string(name)),
                                                 utf16(std::string(mode))));
                 if(!stream)
                     throw std::runtime_error("Cannot open text storage");
                 stream->Write(utf16(std::string(text)));
+                stream.release()->Destruct();
             }
         };
 
@@ -1753,28 +1754,27 @@ namespace TJS {
                         stream->Destruct();
                         return self;
                     })
-                .method(
-                    cial::String("save"),
-                    [&state](cial::VM *, const Value &self, size_t count,
-                             Value *args) {
-                        if(count < 1)
-                            throw std::runtime_error(
-                                "Array.save expects a filename");
-                        auto *array =
-                            dynamic_cast<cial::Array *>(self.requireObject());
-                        if(!array)
-                            throw std::runtime_error(
-                                "Array.save expects an array");
-                        const ttstr name(state.toHost(args[0]));
-                        const ttstr mode = count > 1 && !args[1].isVoid()
-                            ? ttstr(state.toHost(args[1]))
-                            : ttstr();
-                        auto *stream = TJSCreateTextStreamForWrite(name, mode);
-                        try {
+                .method(cial::String("save"),
+                        [&state](cial::VM *, const Value &self, size_t count,
+                                 Value *args) {
+                            if(count < 1)
+                                throw std::runtime_error(
+                                    "Array.save expects a filename");
+                            auto *array = dynamic_cast<cial::Array *>(
+                                self.requireObject());
+                            if(!array)
+                                throw std::runtime_error(
+                                    "Array.save expects an array");
+                            const ttstr name(state.toHost(args[0]));
+                            const ttstr mode = count > 1 && !args[1].isVoid()
+                                ? ttstr(state.toHost(args[1]))
+                                : ttstr();
+                            std::unique_ptr<iTJSTextWriteStream> stream(
+                                TJSCreateTextStreamForWrite(name, mode));
 #ifdef TJS_TEXT_OUT_CRLF
                             const ttstr newline(TJS_W("\r\n"));
 #else
-                            const ttstr newline(TJS_W("\n"));
+                        const ttstr newline(TJS_W("\n"));
 #endif
                             for(const auto &item : array->elements) {
                                 if(item.isString() || item.isInteger() ||
@@ -1782,13 +1782,9 @@ namespace TJS {
                                     stream->Write(ttstr(state.toHost(item)));
                                 stream->Write(newline);
                             }
-                        } catch(...) {
-                            stream->Destruct();
-                            throw;
-                        }
-                        stream->Destruct();
-                        return self;
-                    });
+                            stream.release()->Destruct();
+                            return self;
+                        });
         }
 
         class Runtime final : public CiallangRuntime {

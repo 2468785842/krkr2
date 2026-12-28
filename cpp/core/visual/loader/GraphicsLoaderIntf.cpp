@@ -872,9 +872,9 @@ void TVPSaveTextureAsBMP(tTJSBinaryStream *dst, iTVPTexture2D *bmp,
 
 void TVPSaveTextureAsBMP(const ttstr &path, iTVPTexture2D *tex,
                          const ttstr &mode, iTJSDispatch2 *meta) {
-    tTJSBinaryStream *dst = TVPCreateStream(path, TJS_BS_WRITE);
-    TVPSaveTextureAsBMP(dst, tex, mode, meta);
-    delete dst;
+    tTJSBinaryWriteStreamPtr dst(TVPCreateStream(path, TJS_BS_WRITE));
+    TVPSaveTextureAsBMP(dst.get(), tex, mode, meta);
+    dst->Finalize();
 }
 
 void TVPSaveAsBMP(void *formatdata, tTJSBinaryStream *dst,

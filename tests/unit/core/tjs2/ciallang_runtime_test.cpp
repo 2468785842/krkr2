@@ -580,6 +580,7 @@ TEST_CASE("Ciallang arrays use host text storage paths modes and encoding") {
         ttstr output, name, mode;
         int closed = 0;
         bool fail = false;
+        bool failFinalize = false;
     } streams;
     static Streams *active;
     active = &streams;
@@ -609,9 +610,11 @@ TEST_CASE("Ciallang arrays use host text storage paths modes and encoding") {
                 throw std::runtime_error("write failed");
             active->output += value;
         }
+        ~Writer() override { ++active->closed; }
         void Destruct() override {
-            ++active->closed;
-            delete this;
+            std::unique_ptr<Writer> self(this);
+            if(active->failFinalize)
+                throw std::runtime_error("finalize failed");
         }
     };
     TJSCreateTextStreamForRead = [](const ttstr &name,
@@ -681,6 +684,17 @@ TEST_CASE("Ciallang arrays use host text storage paths modes and encoding") {
     engine->EvalExpression(TJS_W("writeCaught"), &result);
     REQUIRE(tjs_int(result) == 1);
     REQUIRE(streams.closed == beforeFailure + 1);
+
+    streams.fail = false;
+    streams.failFinalize = true;
+    const auto beforeFinalize = streams.closed;
+    engine->ExecScript(
+        TJS_W("var finalizeCaught = false; "
+              "try { structure.saveStruct(\"file://./failure\"); }"
+              "catch(e) { finalizeCaught = true; }"));
+    engine->EvalExpression(TJS_W("finalizeCaught"), &result);
+    REQUIRE(tjs_int(result) == 1);
+    REQUIRE(streams.closed == beforeFinalize + 1);
 }
 
 TEST_CASE("Ciallang turns host TJS exceptions into catchable script errors") {

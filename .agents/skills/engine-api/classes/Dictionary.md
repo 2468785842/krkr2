@@ -17,7 +17,7 @@
 ## Dictionary.assign
 
 - 类型：方法，static
-- 源码：`cpp/core/tjs2/tjsDictionary.cpp:209`（BEGIN 在 :186）
+- 源码：`cpp/core/tjs2/tjsDictionary.cpp:199`（BEGIN 在 :176）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -25,7 +25,7 @@
 ## Dictionary.assignStruct
 
 - 类型：方法，static
-- 源码：`cpp/core/tjs2/tjsDictionary.cpp:232`（BEGIN 在 :211）
+- 源码：`cpp/core/tjs2/tjsDictionary.cpp:222`（BEGIN 在 :201）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -33,7 +33,7 @@
 ## Dictionary.clear
 
 - 类型：方法，static
-- 源码：`cpp/core/tjs2/tjsDictionary.cpp:245`（BEGIN 在 :235）
+- 源码：`cpp/core/tjs2/tjsDictionary.cpp:235`（BEGIN 在 :225）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -65,7 +65,7 @@
 ## Dictionary.saveStruct
 
 - 类型：方法，static
-- 源码：`cpp/core/tjs2/tjsDictionary.cpp:184`（BEGIN 在 :133）
+- 源码：`cpp/core/tjs2/tjsDictionary.cpp:174`（BEGIN 在 :133）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录

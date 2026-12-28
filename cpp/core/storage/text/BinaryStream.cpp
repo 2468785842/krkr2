@@ -51,7 +51,7 @@ tTJSBinaryStream *TVPCreateBinaryStreamForRead(const ttstr &name,
 //---------------------------------------------------------------------------
 tTJSBinaryStream *TVPCreateBinaryStreamForWrite(const ttstr &name,
                                                 const ttstr &modestr) {
-    tTJSBinaryStream *stream;
+    tTJSBinaryWriteStreamPtr stream;
     // check o mode
     const tjs_char *o_ofs;
     o_ofs = TJS_strchr(modestr.c_str(), TJS_W('o'));
@@ -68,11 +68,11 @@ tTJSBinaryStream *TVPCreateBinaryStreamForWrite(const ttstr &name,
         }
         buf[i] = 0;
         tjs_uint64 ofs = ttstr(buf).AsInteger();
-        stream = TVPCreateStream(name, TJS_BS_UPDATE);
+        stream.reset(TVPCreateStream(name, TJS_BS_UPDATE));
         stream->SetPosition(ofs);
     } else {
-        stream = TVPCreateStream(name, TJS_BS_WRITE);
+        stream.reset(TVPCreateStream(name, TJS_BS_WRITE));
     }
-    return stream;
+    return stream.release();
 }
 //---------------------------------------------------------------------------

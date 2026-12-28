@@ -803,18 +803,14 @@ void TVPCompileStorage(const ttstr &name, bool isrequestresult,
     }
     stream->Destruct();
 
-    tTJSBinaryStream *outputstream = TVPCreateStream(outputpath, TJS_BS_WRITE);
+    tTJSBinaryWriteStreamPtr outputstream(
+        TVPCreateStream(outputpath, TJS_BS_WRITE));
     if(TVPScriptEngine) {
-        try {
-            TVPScriptEngine->CompileScript(buffer.c_str(), outputstream,
-                                           isrequestresult, outputdebug,
-                                           isexpression, name.c_str(), 0);
-        } catch(...) {
-            delete outputstream;
-            throw;
-        }
+        TVPScriptEngine->CompileScript(buffer.c_str(), outputstream.get(),
+                                       isrequestresult, outputdebug,
+                                       isexpression, name.c_str(), 0);
     }
-    delete outputstream;
+    outputstream->Finalize();
 }
 //---------------------------------------------------------------------------
 
@@ -832,16 +828,10 @@ void TVPCreateMessageMapFile(const ttstr &filename) {
 
     script += TJS_W("}");
 
-    iTJSTextWriteStream *stream =
-        TVPCreateTextStreamForWrite(filename, TJS_W(""));
-    try {
-        stream->Write(script);
-    } catch(...) {
-        stream->Destruct();
-        throw;
-    }
-
-    stream->Destruct();
+    std::unique_ptr<iTJSTextWriteStream> stream(
+        TVPCreateTextStreamForWrite(filename, TJS_W("")));
+    stream->Write(script);
+    stream.release()->Destruct();
 }
 //---------------------------------------------------------------------------
 

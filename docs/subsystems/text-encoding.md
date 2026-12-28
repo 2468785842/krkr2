@@ -59,6 +59,12 @@ UTF-8 解码。
   无 BOM UTF-16、cp932（含"大段 ASCII + 少量日文"）、GBK/Big5 简体繁体区分、EUC-KR、
   强制编码与粘性默认、二进制回退。
 
+## 保存与异常边界
+
+- `Dictionary.saveStruct`、`Array.save` / `saveStruct` 的文本、加密及压缩写入在显式结束时完成压缩收尾和文件提交；二进制保存也显式调用 `Finalize()`。失败作为 TJS 异常返回，脚本的 `try/catch` 可以得到包含文件名的错误消息。
+- 本地缓冲文件流在 `Finalize()` 中提交并检查写入/关闭结果；错误或异常退出时 `Discard()` 清除未提交缓冲。析构函数不再抛出写入异常，旧的直接删除流的调用者仍保留尽力提交行为，失败写日志。已经直接写入本地文件的数据不保证可回滚；这不是原子替换或断电保护方案。
+- `tests/smoke/repros/textstream_repro.py` 使用目录作为不可写目标，覆盖普通、压缩和二进制字典保存、数组保存的可捕获错误以及后续成功往返读写。旧式消息模板 `%1`–`%9` 的格式化回归由 `tests/unit/core/message/msg_i18n_test.cpp` 覆盖。
+
 ## 已知边界
 
 - 无 BOM 且几乎不含 NUL 的 UTF-16（例如纯 CJK 的 UTF-16）识别不出来：没有 BOM 时没有可靠

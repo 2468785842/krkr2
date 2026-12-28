@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 
 import motion_sla_baseline as fixture
+from console_io import ensure_utf8_console
 
 
 def check(label, actual, expected):
@@ -89,6 +90,7 @@ def targets(client):
 
 
 def main():
+    ensure_utf8_console()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, default=Path("out/motion-lifetime"))

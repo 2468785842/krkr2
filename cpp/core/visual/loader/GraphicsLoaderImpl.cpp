@@ -59,8 +59,8 @@ void tTVPGraphicHandlerType::Save(const ttstr &storagename, const ttstr &mode,
     if(SaveHandler == nullptr)
         TVPThrowExceptionMessage(TVPUnknownGraphicFormat, mode);
 
-    tTJSBinaryStream *stream =
-        TVPCreateStream(TVPNormalizeStorageName(storagename), TJS_BS_WRITE);
+    tTJSBinaryWriteStreamPtr stream(
+        TVPCreateStream(TVPNormalizeStorageName(storagename), TJS_BS_WRITE));
 #if 0
 	if (IsPlugin)
 	{
@@ -78,13 +78,8 @@ void tTVPGraphicHandlerType::Save(const ttstr &storagename, const ttstr &mode,
 	else
 #endif
     {
-        try {
-            SaveHandler(FormatData, stream, image, mode, meta);
-        } catch(...) {
-            delete stream;
-            throw;
-        }
-        delete stream;
+        SaveHandler(FormatData, stream.get(), image, mode, meta);
+        stream->Finalize();
     }
 }
 void tTVPGraphicHandlerType::Header(tTJSBinaryStream *src,

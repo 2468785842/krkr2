@@ -12,6 +12,7 @@
 #pragma once
 
 #include <vector>
+#include <memory>
 #include "tjsConfig.h"
 #include "tjsVariant.h"
 #include "tjsInterface.h"
@@ -230,7 +231,9 @@ namespace TJS {
         virtual ~iTJSTextWriteStream() = default;
         virtual void Write(const tTJSString &targ) = 0;
 
-        virtual void Destruct() = 0; // must delete itself
+        // Successful explicit close: may report an I/O error and must delete
+        // itself even on error. Ordinary destruction only cleans up.
+        virtual void Destruct() = 0;
     };
 
     //---------------------------------------------------------------------------
@@ -296,6 +299,11 @@ namespace TJS {
 
         virtual ~tTJSBinaryStream() = default;
 
+        // Explicitly finish output before reporting success. Non-buffered
+        // streams can use the default implementation.
+        virtual void Finalize() {}
+        virtual void Discard() noexcept {}
+
         tjs_uint64 GetPosition();
 
         void SetPosition(tjs_uint64 pos);
@@ -309,6 +317,19 @@ namespace TJS {
         tjs_uint16 ReadI16LE();
         tjs_uint8 ReadI8LE();
     };
+
+    // Writers must call Finalize() on success; on exceptions, release without
+    // committing an incomplete buffered file.
+    struct tTJSBinaryWriteStreamDeleter {
+        void operator()(tTJSBinaryStream *stream) const noexcept {
+            if(stream) {
+                stream->Discard();
+                delete stream;
+            }
+        }
+    };
+    using tTJSBinaryWriteStreamPtr =
+        std::unique_ptr<tTJSBinaryStream, tTJSBinaryWriteStreamDeleter>;
     //---------------------------------------------------------------------------
 
     //---------------------------------------------------------------------------

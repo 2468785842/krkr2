@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the real engine's text reader with original, synthetic fixtures.
+"""Exercise the real engine's text streams with original, synthetic fixtures.
 
 Use --engine /path/to/krkr2 [--output-dir /evidence/parent/directory], or
 --generate /fresh/fixture/directory to stage a fixture for a separate device.
@@ -86,6 +86,10 @@ def generate(directory):
     for name, data in fixtures.items():
         (directory / name).write_bytes(data)
 
+    # A directory cannot be opened for output, even on privileged runners.
+    # The engine buffers normal writes, so this targets the explicit commit.
+    (directory / "writer-blocked.ksd").mkdir()
+
     script = [
         'global.textstreamWindow = new Window();',
         'textstreamWindow.setSize(64, 64); textstreamWindow.visible = true;',
@@ -129,6 +133,33 @@ def generate(directory):
         f' var saved = [{quote(UNICODE)}, "tail"];',
         ' saved.save("writer-mode1.txt", "c1");',
         ' lines("writer-mode1.txt", saved);',
+        ' var dict = %[probe: 123, text: "Unicode"];',
+        # TJS2 dictionaries use the class method bound to the dictionary.
+        ' var failed = false;',
+        ' try { (Dictionary.saveStruct incontextof dict)("writer-blocked.ksd"); }',
+        ' catch(e) { failed = true;',
+        '  check(e.message.indexOf("writer-blocked.ksd") >= 0, "write error names file"); }',
+        ' check(failed, "plain Dictionary.saveStruct error reaches script");',
+        ' failed = false;',
+        ' try { (Dictionary.saveStruct incontextof dict)("writer-blocked.ksd", "z"); }',
+        ' catch(e) { failed = true; }',
+        ' check(failed, "compressed Dictionary.saveStruct error reaches script");',
+        ' failed = false;',
+        ' try { (Dictionary.saveStruct incontextof dict)("writer-blocked.ksd", "b"); }',
+        ' catch(e) { failed = true; }',
+        ' check(failed, "binary Dictionary.saveStruct error reaches script");',
+        ' failed = false;',
+        ' try { saved.save("writer-blocked.ksd"); } catch(e) { failed = true; }',
+        ' check(failed, "Array.save error reaches script");',
+        ' (Dictionary.saveStruct incontextof dict)("writer-dict.ksd");',
+        ' var plain = Scripts.evalStorage("writer-dict.ksd");',
+        ' check(plain.probe == 123, "plain save after failure");',
+        ' (Dictionary.saveStruct incontextof dict)("writer-dict-z.ksd", "z");',
+        ' var compressed = Scripts.evalStorage("writer-dict-z.ksd");',
+        ' check(compressed.probe == 123, "compressed save after failure");',
+        ' (Dictionary.saveStruct incontextof dict)("writer-dict-b.ksd", "b");',
+        ' var binary = Dictionary.loadStruct("writer-dict-b.ksd");',
+        ' check(binary.probe == 123, "binary save after failure");',
         f' Debug.message("{SUCCESS} checks=" + textstreamChecks);',
         '} catch(e) {',
         f' Debug.message("{FAILURE}: " + (typeof e == "String" ? e : e.message));',

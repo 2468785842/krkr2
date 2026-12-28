@@ -50,8 +50,8 @@ tTVPLocalTempStorageHolder::tTVPLocalTempStorageHolder(const ttstr &name) {
         try {
             // copy to local file
             tTVPStreamHolder src(name);
-            tTVPStreamHolder dest(LocalName,
-                                  TJS_BS_WRITE | TJS_BS_DELETE_ON_CLOSE);
+            tTJSBinaryWriteStreamPtr dest(TVPCreateStream(
+                LocalName, TJS_BS_WRITE | TJS_BS_DELETE_ON_CLOSE));
             tjs_uint8 *buffer = new tjs_uint8[TVP_LOCAL_TEMP_COPY_BLOCK_SIZE];
             try {
                 tjs_uint read;
@@ -66,6 +66,7 @@ tTVPLocalTempStorageHolder::tTVPLocalTempStorageHolder(const ttstr &name) {
                 throw;
             }
             delete[] buffer;
+            dest->Finalize();
         } catch(...) {
             if(FileMustBeDeleted)
                 TVPRemoveFile(LocalName);

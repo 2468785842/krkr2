@@ -178,11 +178,12 @@ namespace {
     }
 
     void WriteStorage(const ttstr &filename, const std::string &text) {
-        std::unique_ptr<tTJSBinaryStream> stream{ TVPCreateStream(
-            filename, TJS_BS_WRITE) };
+        tTJSBinaryWriteStreamPtr stream{ TVPCreateStream(filename,
+                                                         TJS_BS_WRITE) };
         if(!text.empty())
             stream->WriteBuffer(text.data(),
                                 static_cast<tjs_uint>(text.size()));
+        stream->Finalize();
     }
 } // namespace
 

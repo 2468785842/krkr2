@@ -73,12 +73,12 @@ namespace {
 
     bool WriteStorageFile(const ttstr &name, const std::uint8_t *data,
                           std::size_t size) {
-        std::unique_ptr<tTJSBinaryStream> stream(
-            TVPCreateStream(name, TJS_BS_WRITE));
+        tTJSBinaryWriteStreamPtr stream(TVPCreateStream(name, TJS_BS_WRITE));
         if(!stream)
             return false;
         if(size)
             stream->WriteBuffer(data, static_cast<tjs_uint>(size));
+        stream->Finalize();
         return true;
     }
 

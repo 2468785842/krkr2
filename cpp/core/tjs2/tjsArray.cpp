@@ -399,30 +399,24 @@ namespace TJS {
             ttstr mode;
             if(numparams >= 2 && param[1]->Type() != tvtVoid)
                 mode = *param[1];
-            iTJSTextWriteStream *stream =
-                TJSCreateTextStreamForWrite(name, mode);
-            try {
-                tTJSArrayNI::tArrayItemIterator i = ni->Items.begin();
+            std::unique_ptr<iTJSTextWriteStream> stream(
+                TJSCreateTextStreamForWrite(name, mode));
+            tTJSArrayNI::tArrayItemIterator i = ni->Items.begin();
 #ifdef TJS_TEXT_OUT_CRLF
-                const static ttstr cr(TJS_W("\r\n"));
+            const static ttstr cr(TJS_W("\r\n"));
 #else
-                const static ttstr cr(TJS_W("\n"));
+            const static ttstr cr(TJS_W("\n"));
 #endif
 
-                while(i != ni->Items.end()) {
-                    tTJSVariantType type = i->Type();
-                    if(type == tvtString || type == tvtInteger ||
-                       type == tvtReal) {
-                        stream->Write(*i);
-                    }
-                    stream->Write(cr);
-                    i++;
+            while(i != ni->Items.end()) {
+                tTJSVariantType type = i->Type();
+                if(type == tvtString || type == tvtInteger || type == tvtReal) {
+                    stream->Write(*i);
                 }
-            } catch(...) {
-                stream->Destruct();
-                throw;
+                stream->Write(cr);
+                i++;
             }
-            stream->Destruct();
+            stream.release()->Destruct();
 
             if(result)
                 *result = tTJSVariant(objthis, objthis);
@@ -447,31 +441,21 @@ namespace TJS {
                 mode = *param[1];
 
             if(TJS_strchr(mode.c_str(), TJS_W('b')) != nullptr) {
-                tTJSBinaryStream *stream =
-                    TJSCreateBinaryStreamForWrite(name, mode);
-                try {
-                    stream->Write(tTJSBinarySerializer::HEADER,
-                                  tTJSBinarySerializer::HEADER_LENGTH);
-                    std::vector<iTJSDispatch2 *> stack;
-                    stack.push_back(objthis);
-                    ni->SaveStructuredBinary(stack, *stream);
-                } catch(...) {
-                    delete stream;
-                    throw;
-                }
-                delete stream;
+                tTJSBinaryWriteStreamPtr stream(
+                    TJSCreateBinaryStreamForWrite(name, mode));
+                stream->WriteBuffer(tTJSBinarySerializer::HEADER,
+                                    tTJSBinarySerializer::HEADER_LENGTH);
+                std::vector<iTJSDispatch2 *> stack;
+                stack.push_back(objthis);
+                ni->SaveStructuredBinary(stack, *stream);
+                stream->Finalize();
             } else {
-                iTJSTextWriteStream *stream =
-                    TJSCreateTextStreamForWrite(name, mode);
-                try {
-                    std::vector<iTJSDispatch2 *> stack;
-                    stack.push_back(objthis);
-                    ni->SaveStructuredData(stack, *stream, TJS_W(""));
-                } catch(...) {
-                    stream->Destruct();
-                    throw;
-                }
-                stream->Destruct();
+                std::unique_ptr<iTJSTextWriteStream> stream(
+                    TJSCreateTextStreamForWrite(name, mode));
+                std::vector<iTJSDispatch2 *> stack;
+                stack.push_back(objthis);
+                ni->SaveStructuredData(stack, *stream, TJS_W(""));
+                stream.release()->Destruct();
             }
 
             if(result)

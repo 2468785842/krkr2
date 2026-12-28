@@ -348,28 +348,23 @@ public:
      * @param dest 保存先ファイル
      */
     static void exportFile(ttstr filename, ttstr storename) {
-        IStream *in = TVPCreateIStream(filename, TJS_BS_READ);
-        if(in) {
-            IStream *out = TVPCreateIStream(storename, TJS_BS_WRITE);
-            if(out) {
-                BYTE buffer[1024 * 16];
-                DWORD size;
-                while(in->Read(buffer, sizeof buffer, &size) == S_OK &&
-                      size > 0) {
-                    out->Write(buffer, size, &size);
-                }
-                out->Release();
-                in->Release();
-            } else {
-                in->Release();
-                TVPThrowExceptionMessage(
-                    (ttstr(TJS_W("cannot open storefile: ")) + storename)
-                        .c_str());
-            }
-        } else {
+        std::unique_ptr<tTJSBinaryStream> in(
+            TVPCreateStream(filename, TJS_BS_READ));
+        if(!in)
             TVPThrowExceptionMessage(
                 (ttstr(TJS_W("cannot open readfile: ")) + filename).c_str());
+        tTJSBinaryWriteStreamPtr out(TVPCreateStream(storename, TJS_BS_WRITE));
+        if(!out)
+            TVPThrowExceptionMessage(
+                (ttstr(TJS_W("cannot open storefile: ")) + storename).c_str());
+        BYTE buffer[1024 * 16];
+        while(const auto size = in->Read(buffer, sizeof(buffer))) {
+            // Local POSIX Read() can return -1 converted to tjs_uint.
+            if(size > sizeof(buffer))
+                TVPThrowExceptionMessage(TVPReadError);
+            out->WriteBuffer(buffer, size);
         }
+        out->Finalize();
     }
 
     /**

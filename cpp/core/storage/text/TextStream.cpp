@@ -196,7 +196,7 @@ class tTVPTextWriteStream : public iTJSTextWriteStream {
 
     static constexpr size_t COMPRESSION_BUFFER_SIZE = 1024 * 1024;
 
-    std::unique_ptr<tTJSBinaryStream> _stream{};
+    tTJSBinaryWriteStreamPtr _stream{};
     tjs_int _cryptMode{};
     // -1 for no-crypt
     // 0: (unused)	(old buggy crypt mode)
@@ -204,7 +204,15 @@ class tTVPTextWriteStream : public iTJSTextWriteStream {
     // 2: complessed
     int _compressionLevel{}; // compression level of zlib
 
-    std::unique_ptr<z_stream_s> _zStream{};
+    struct EndCompression {
+        void operator()(z_stream_s *stream) const noexcept {
+            if(stream) {
+                deflateEnd(stream);
+                delete stream;
+            }
+        }
+    };
+    std::unique_ptr<z_stream_s, EndCompression> _zStream{};
     tjs_uint _compressionSizePosition{ 0 };
     std::vector<Bytef> _compressionBuffer =
         std::vector<Bytef>(COMPRESSION_BUFFER_SIZE);
@@ -257,14 +265,13 @@ public:
 
         if(_cryptMode == 2) {
             // allocate and initialize zlib straem
-            _zStream.reset(new z_stream_s());
-            _zStream->zalloc = Z_NULL;
-            _zStream->zfree = Z_NULL;
-            _zStream->opaque = Z_NULL;
-            if(deflateInit(_zStream.get(), _compressionLevel) != Z_OK) {
-                _compressionFailed = true;
+            auto zStream = std::make_unique<z_stream_s>();
+            zStream->zalloc = Z_NULL;
+            zStream->zfree = Z_NULL;
+            zStream->opaque = Z_NULL;
+            if(deflateInit(zStream.get(), _compressionLevel) != Z_OK)
                 TVPThrowExceptionMessage(TVPCompressionFailed);
-            }
+            _zStream.reset(zStream.release());
 
             _zStream->next_in = nullptr;
             _zStream->avail_in = 0;
@@ -279,42 +286,32 @@ public:
         }
     }
 
-    ~tTVPTextWriteStream() override {
+    ~tTVPTextWriteStream() override = default;
+
+    void Finalize() {
         if(_cryptMode == 2) {
+            if(_compressionFailed)
+                TVPThrowExceptionMessage(TVPCompressionFailed);
+            int result;
+            do {
+                result = deflate(_zStream.get(), Z_FINISH);
+                if(result != Z_OK && result != Z_STREAM_END)
+                    TVPThrowExceptionMessage(TVPCompressionFailed);
+                _stream->WriteBuffer(_compressionBuffer.data(),
+                                     COMPRESSION_BUFFER_SIZE -
+                                         _zStream->avail_out);
+                _zStream->next_out = _compressionBuffer.data();
+                _zStream->avail_out = COMPRESSION_BUFFER_SIZE;
+            } while(result != Z_STREAM_END);
 
-            if(!_compressionFailed) {
-                try {
-                    // close zlib stream
-                    int result = 0;
-                    do {
-                        result = deflate(_zStream.get(), Z_FINISH);
-                        if(result != Z_OK && result != Z_STREAM_END) {
-                            TVPThrowExceptionMessage(TVPCompressionFailed);
-                        }
-                        _stream->WriteBuffer(_compressionBuffer.data(),
-                                             COMPRESSION_BUFFER_SIZE -
-                                                 _zStream->avail_out);
-                        _zStream->next_out = _compressionBuffer.data();
-                        _zStream->avail_out = COMPRESSION_BUFFER_SIZE;
-                    } while(result != Z_STREAM_END);
-
-                    // rollback and write compression size.
-                    _stream->SetPosition(_compressionSizePosition);
-                    WriteI64LE(_zStream->total_out);
-                    WriteI64LE(_zStream->total_in);
-                } catch(...) {
-                    // delete zlib compress stream
-                    if(_zStream) {
-                        deflateEnd(_zStream.get());
-                    }
-                    throw;
-                }
-            }
-            // delete zlib compress stream
-            if(_zStream) {
-                deflateEnd(_zStream.get());
-            }
+            // Roll back and write compression sizes, preserving the on-disk
+            // header and payload layout.
+            _stream->SetPosition(_compressionSizePosition);
+            WriteI64LE(_zStream->total_out);
+            WriteI64LE(_zStream->total_in);
+            _zStream.reset();
         }
+        _stream->Finalize();
     }
 
     void WriteI64LE(tjs_uint64 v) {
@@ -377,7 +374,12 @@ public:
         }
     }
 
-    void Destruct() override { delete this; }
+    void Destruct() override {
+        // Explicitly finish before destruction; on failure release both the
+        // compression state and underlying stream while propagating the error.
+        std::unique_ptr<tTVPTextWriteStream> self(this);
+        Finalize();
+    }
 };
 
 // 定义在 cpp/core/storage/impl/CreateStream.cpp（L1 轨迹）

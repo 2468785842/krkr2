@@ -229,9 +229,9 @@ public:
                            tTJSVariant **param, iTJSDispatch2 *objthis) {
         if(numparams < 1)
             return TJS_E_BADPARAMCOUNT;
-        tTJSBinaryStream *stream =
-            TVPCreateStream(param[0]->AsString(), TJS_BS_WRITE);
-        tTVPStringStream writer(stream,
+        tTJSBinaryWriteStreamPtr stream(
+            TVPCreateStream(param[0]->AsString(), TJS_BS_WRITE));
+        tTVPStringStream writer(stream.get(),
                                 // numparams > 1 ? (int)*param[1] != 0: false,
                                 numparams > 2 ? (int)*param[2] : 0);
         // 		IFileWriter writer(param[0]->GetString(),
@@ -257,7 +257,7 @@ public:
                 writer.newline();
             }
         }
-        delete stream;
+        stream->Finalize();
         return TJS_S_OK;
     }
 
@@ -272,9 +272,9 @@ public:
                                  tTJSVariant **param, iTJSDispatch2 *objthis) {
         if(numparams < 1)
             return TJS_E_BADPARAMCOUNT;
-        tTJSBinaryStream *stream =
-            TVPCreateStream(param[0]->AsString(), TJS_BS_WRITE);
-        tTVPStringStream writer(stream,
+        tTJSBinaryWriteStreamPtr stream(
+            TVPCreateStream(param[0]->AsString(), TJS_BS_WRITE));
+        tTVPStringStream writer(stream.get(),
                                 // numparams > 1 ? (int)*param[1] != 0: false,
                                 numparams > 2 ? (int)*param[2] : 0);
         // 		IFileWriter writer(param[0]->GetString(),
@@ -285,7 +285,7 @@ public:
         // 						   );
         //                 writer.hex = true;
         getArrayString(objthis, &writer);
-        delete stream;
+        stream->Finalize();
         return TJS_S_OK;
     }
 
@@ -332,13 +332,13 @@ public:
                                  tTJSVariant **param, iTJSDispatch2 *objthis) {
         if(numparams < 1)
             return TJS_E_BADPARAMCOUNT;
-        tTJSBinaryStream *stream =
-            TVPCreateStream(param[0]->AsString(), TJS_BS_WRITE);
-        tTVPStringStream writer(stream,
+        tTJSBinaryWriteStreamPtr stream(
+            TVPCreateStream(param[0]->AsString(), TJS_BS_WRITE));
+        tTVPStringStream writer(stream.get(),
                                 // numparams > 1 ? (int)*param[1] != 0: false,
                                 numparams > 2 ? (int)*param[2] : 0);
         getDictString(objthis, &writer);
-        delete stream;
+        stream->Finalize();
         return TJS_S_OK;
     }
 

@@ -45,6 +45,8 @@ public:
                         tjs_uint32 flag);
 
     ~tTVPLocalFileStream() override;
+    void Finalize() override;
+    void Discard() noexcept override;
 
     tjs_uint64 Seek(tjs_int64 offset, tjs_int whence) override;
 

@@ -203,8 +203,8 @@ bool TVPWriteDataToFile(const ttstr &filepath, const void *data,
     FILE *handle = fopen(filepath.AsU8String().c_str(), "wb");
     if(handle) {
         bool ret = fwrite(data, 1, len, handle) == len;
-        fclose(handle);
-        return ret;
+        const bool closed = fclose(handle) == 0;
+        return ret && closed;
     }
     return false;
 }
