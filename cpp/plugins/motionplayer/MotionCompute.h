@@ -18,6 +18,9 @@ namespace motion::detail {
     uint64_t motionGpuDispatches();
     struct MotionGpuTransfers {
         uint64_t stateUploads = 0, stateReads = 0, channelReads = 0;
+        uint64_t inputUploads = 0, channelReuses = 0, tweenBatchReuses = 0;
+        uint64_t deviceChecks = 0, fenceWaits = 0, tweenReads = 0;
+        uint64_t resetSnapshots = 0;
     };
     MotionGpuTransfers motionGpuTransfers();
 } // namespace motion::detail

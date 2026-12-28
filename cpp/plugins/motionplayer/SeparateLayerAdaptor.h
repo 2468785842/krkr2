@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <map>
+#include <memory>
 #include <vector>
 
 #include "tjs.h"
@@ -94,12 +95,12 @@ namespace motion {
         tjs_int getAbsolute() const { return _absolute; }
         void setAbsolute(tjs_int v) { _absolute = v; }
         tTJSVariant getTargetLayer() const { return _targetLayer; }
-        void setTargetLayer(tTJSVariant v) { _targetLayer = v; }
+        void setTargetLayer(tTJSVariant v);
 
         tTJSVariant getPrivateRenderTarget() const;
         iTJSDispatch2 *getPrivateRenderTargetObject() const;
         void clear();
-        void beginAccurateRenderPass();
+        bool beginAccurateRenderPass(const std::shared_ptr<void> &writer);
         tTJSVariant
         resolveRenderLayerNode(tjs_uint32 ordinal,
                                const NativeSLAPayload &sourcePayload,
@@ -142,5 +143,6 @@ namespace motion {
         NativeSLAOrderedMap _assignTargets;
         tjs_int _absolute = 0;
         tjs_int _assignSequence = 0;
+        std::weak_ptr<void> _lastWriter;
     };
 } // namespace motion

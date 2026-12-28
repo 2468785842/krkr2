@@ -67,6 +67,7 @@ namespace krkr::sdl::gpu {
         long long meshCacheHits = 0, meshCacheMisses = 0;
         long long meshCacheEvictions = 0;
         long long meshCachePromotions = 0;
+        long long meshPartialUploads = 0, meshPartialBytes = 0;
         long long scratchReaps = 0;
         // 当前网格缓存占用、历史峰值与最近一次未命中生成的顶点字节数（诊断）。
         long long meshCacheBytes = 0;
@@ -1269,15 +1270,20 @@ namespace krkr::sdl::gpu {
         uint64_t gaussianWeightsUsed = 0;
         // 网格顶点 GPU 缓存：键为 float 化后的网格点、源矩形与网格尺寸，
         // 值是该顶点数据的专用 GPU 缓冲。命中时不再生成顶点、也不再上传。
+        enum class MeshOrigin { Cpu, Grid, Surface };
         struct MeshGeometryEntry {
             uint64_t hash = 0;
             std::vector<float> points;
+            // Surface compute reads the encoded projection, not the CPU grid.
+            std::vector<float> projection;
+            int depth = 0;
             int srcLeft = 0;
             int srcTop = 0;
             int srcRight = 0;
             int srcBottom = 0;
             int divX = 0;
             int divY = 0;
+            MeshOrigin origin = MeshOrigin::Cpu;
             SDL_GPUBuffer *buffer = nullptr;
             uint32_t bytes = 0;
             uint64_t lastUsed = 0;
@@ -1292,6 +1298,10 @@ namespace krkr::sdl::gpu {
         };
         std::vector<MeshBufferSlot> meshFreeBuffers;
         uint64_t meshFreeBytes = 0;
+        bool EnsureWarpUpload(Uint32 bytes);
+        bool PatchMeshPositions(SDL_GPUCommandBuffer *cmd,
+                                const MeshGeometryEntry &base,
+                                const tTVPPointD *points, Uint32 bytes);
         void TrimMeshGeometryCache();
         std::string lastError;
     };
@@ -1307,6 +1317,16 @@ namespace krkr::sdl::gpu {
     // 当前已创建且有效的共享设备；不会触发创建。跨线程缓存共享设备句柄
     // 的调用方用它区分“仍是原句柄”与“设备已 Reset/重建”。
     Device *CurrentSharedDevice();
+    // One-shot notification for GPU-only state that must survive an orderly
+    // shared-device reset. Invoked under the shared lock while SDL handles are
+    // still valid. Callbacks may use SDL directly, never the shared getters.
+    struct SharedDeviceResetObserver {
+        virtual ~SharedDeviceResetObserver() = default;
+        virtual void BeforeDeviceReset() noexcept = 0;
+    };
+    bool ObserveSharedDeviceReset(
+        SDL_GPUDevice *device,
+        const std::shared_ptr<SharedDeviceResetObserver> &observer);
     // 已创建过的共享 SDL_GPUDevice 个数（0 或 1），验收自证用。
     int SharedDeviceCreateCount();
     // 共享设备创建失败的原因（AcquireSharedDevice 返回 nullptr 时可用）。

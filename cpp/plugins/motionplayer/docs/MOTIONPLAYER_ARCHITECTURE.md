@@ -51,13 +51,39 @@ MotionPlayer 是 M2 Inc. 为 KiriKiri / TVP 提供的 **Motion / E-mote** 插件
 
 ### 4.1 加载与初始化
 
-1. `ResourceManager::load` 调用 `loadPSBVariant`。成功构造快照时返回其 `moduleValue`。
+1. `ResourceManager::load` 调用 `loadPSBVariant`。成功构造快照时返回其 `moduleValue()`。
    若快照加载失败，仍会尝试把 PSB 根对象转换为 TJS 值。因此拿到字典并不能证明动作可播放。
-2. `lookupModuleSnapshot` 按模块对象身份查找快照。沿 `ensureMotionLoaded` 或
-   `onFindMotion` 检查资源和动作选择，当前资源保存在 `_runtime->activeMotion`。
-   `addEmoteFile` 可将附加快照挂到当前资源并合并资源引用。
+2. `lookupModuleSnapshot` 从模块字典的原生实例取快照。字典持有数据，播放器的原生句柄持有字典，
+   数据只弱引用句柄。同路径重载会重新解析并更新别名。管理器清缓存不会撤销其他管理器、
+   旧脚本句柄或播放器仍在用的模块。`ensureMotionLoaded` 和 `onFindMotion` 选择动作，
+   当前资源保存在 `_runtime->activeMotion`。`addEmoteFile` 首次追加附件时分离当前播放器的资源表，
+   原模块保留原始数据。更换模块或追加附件后，旧的源图和绘制缓存失效。
 3. 播放路径先 `buildNodeTree()`，再 `initVariables()`。建树优先使用选中 clip 的非空
    `layerList`，否则使用快照的 `layerList`。节点与子实例的组织见第 5 节。
+
+子动画可能逐帧重载同一动作。[PlayerCore.cpp](../PlayerCore.cpp) 在动作激活时保存变量名的有序副本，
+立即同步选择器。脚本首次读取 `variableKeys` 时才创建 TJS 数组。同一次加载期间，重复读取返回同一
+可修改数组。不同播放器或重新加载的动作各有自己的数组。按名称卸载资源保留已同步的变量名，
+`unloadAll()` 则同时清除待读取的变量名和已创建的数组。
+
+切换 clip 会重新选择参数表和默认条目，同名动作换角色或子树已结束时也需重新加载。
+带 `PlayFlagForce` 的重载仍会释放图层 ID，重置时间线、参数表和节点，再按当前 clip 建树。
+若初始化已清空树，建树入口省略重复重置。编译和即时遍历都检查祖先路径与节点预算，
+保留同一子树在不同位置的合法引用。脚本保留的子对象通过弱引用和资源代次核对父实例。
+[NodeTree.cpp](../NodeTree.cpp) 为每个播放器保留上次强制建树时各非根节点的
+`MotionNodeDefaults`。仅当遍历位置相同且弱引用仍指向同一个只读 PSB 图层字典时，
+复用类型、变换顺序、网格和粒子等数值配置。标签、源引用、图层 ID、参数指针、父级设置和
+子播放器仍按当前输入创建或绑定。换源或重排后逐项重新核对，缩短的树会截掉多余条目。
+普通建树、显式重置动作或卸载当前资源会清除缓存。分项计时与开关见
+[MotionPlayer 逐帧统计](../../../../docs/guides/game-testing.md#motionplayer-逐帧统计)。
+
+`loadMotionSnapshot` 在解析 clip 引用和控制器后编译 [MotionDependencies](../RuntimeSupport.cpp)。
+快照共享主时间线和差分时间线的初值、按 PSB 字典索引的参数元数据，以及各层的深度优先子树范围、
+静态与动态候选列表、参数槽到消费者的反向索引。同一播放器重载相同快照可复用时间线容器，
+播放时钟、混合动画、控制轨游标和队列仍重置。参数初值从当前实例的父子链取得。
+建树核对图层身份、父下标和数量，未编译或结构变化时走动态解析。
+[PlayerVariable.cpp](../PlayerVariable.cpp) 可选记录参数变动影响的子树及祖先。
+无法确定间接输入或拓扑、资源、物理规则版本改变时，预测全部节点需要更新。预测不跳过求值。
 
 ### 4.2 每帧更新（E-mote）
 
@@ -113,6 +139,24 @@ MotionPlayer 是 M2 Inc. 为 KiriKiri / TVP 提供的 **Motion / E-mote** 插件
 
 父子变换依赖决定节点求值顺序，累积 Z 和合成关系决定画面遮挡。遇到前发被脸挡住时，
 应检查最终图元的排序键、同键插入位置和蒙版关系，单看节点下标无法判断前后。
+
+[RenderItemCache.h](../RenderItemCache.h) 把上一帧排序后的绘制项映射回收集顺序，
+核对所属播放器、节点、图层 ID 和源键后复用变长存储及局部顶点计算结果。每轮仍重新取得脚本对象、
+重建父子指针、稳定排序和提交绘制。排序位置、资源代次、裁剪或网格规格改变时重算局部坐标。
+[MotionMeshBatch.h](../MotionMeshBatch.h) 在 GLL 和 D3D 路径合并相邻、无模板、
+源和目标严格一比一且边界连续的矩形网格单元。曲面、翻转、缩放和不兼容的单元按原顺序绘制。
+
+[CharacterProjection.h](../CharacterProjection.h) 依据上轮遍历记录的弱引用收集同一个根播放器
+下的独立角色。主线程冻结变化的网格和矩阵，至少两个角色、合计 4096 个顶点且最大角色以外
+至少 512 个顶点时，按角色分为最多四个区间。工作线程只处理数值，主线程按原顺序合入。
+实际消费前再次核对节点、矩阵和点列，首次出现或输入变化时串行重算。独立脚本调用间保持串行。
+
+[StableGroupCache.h](../StableGroupCache.h) 默认关闭。打开后只保存精确 SLA 在透明底上独立累加的遮罩组。
+键包含有序遮罩图层、像素版本、相对偏移和尺寸。首次只记录键，在最近 16 个候选中再次遇到
+同一组时才保留只读位图快照，临时位图再次写入时分离。
+目标图层仍按当前像素裁剪。自引用和无法跟踪来源的组合不缓存。资源修订、设备重建或显式清缓存
+使旧结果失效。同一 SLA 换播放器写入时，同时失效图层复制缓存和组缓存。
+每个播放器按最近使用顺序淘汰，最多 16 组且 RGBA 数据合计不超过 8 MiB。
 
 ## 5. 节点组织与遍历
 
@@ -248,7 +292,7 @@ Motion.ResourceManager.setEmotePSBDecryptFunc(func);
   MotionSubNode（type=3）与 ParticleSystem（type=4）子 Player；子帧的
   `updateLayers` 在主调度器内压栈/恢复，父帧通过 `MotionSubNodeStepState` /
   `ParticleSystemStepState` 保存游标、粒子下标、pending child 与 `_physicsAnchorPass`。
-- `prepareRenderItems` / `appendPreparedRenderItems` 用可挂起帧
+- `prepareRenderItems` 用可挂起帧
   （`PlayerRuntime::renderPrepareState`）处理子 Player，保持 render item 插入位置、
   child affine 恢复、stable_sort、parentItem/childItems 链接与 native field lifetime。
 - 查询/写回路径（锚点采样、`hasPhysicsAnchor`、`bindParameterValue`、
@@ -260,9 +304,18 @@ Motion.ResourceManager.setEmotePSBDecryptFunc(func);
 - 逐帧调用/深度计数见 `FrameDiagnostics.h` 的 `MotionCallGuard` 与 `[motion-stats]`；
   建树归因、随机抽取与全子 Player 状态分别由 `KRKR2_MOTION_TRACE`、
   `KRKR2_MOTION_CHILD_STATE` 导出，`KRKR2_MOTION_STATE_DUMP` 保持不变。
-- P0-A 基线的稳定段每帧有 10 次 MotionSubNode 触发的 `onFindMotion`
-  force reload（20 reset/10 build/48 节点）。后续计划缓存和预遍闭包见
-  [求值进展](MOTIONPLAYER_PROGRESS.md)。
+- 回调按批转移待处理事件，脚本重入可以独立推进和派发。异常退出会恢复求值、物理预遍和绘制标志。
+  [求值进展](MOTIONPLAYER_PROGRESS.md) 里的重置次数是历史基线。
+
+### 图层与捕获
+
+普通图层启用 `useD3D` 时，共享适配器显式开启捕获。空姿态按清屏策略发布，拒绝绘制时保留普通图层路径。
+适配器直接使用目标纹理，取消了未写入的同尺寸 CPU 缓冲。`D3DEmoteModule.setMaxTextureSize(w,h)`
+限制之后新分配的适配器纹理，任一轴非正表示该轴不再附加限制，已分配的纹理保持原尺寸。
+更换 SLA 目标时释放前一个目标上的私有层和分层对象，原目标重复赋值以及自赋值保留现有层。
+精确 SLA 直接生成其所需的局部点，并通过源和目标图像的写时复制状态验证复用。
+网格转仿射需要同时满足原有逐点双线性残差上限 0.02 像素，以及每轴四角闭合差上限 0.08 像素。
+可运行[公开回归](../../../../tests/smoke/repros/motion_lifetime.py)核对模块、捕获和目标切换。
 
 ## SDL_GPU Compute 计算（动画、物理与网格）
 
@@ -270,20 +323,23 @@ Motion.ResourceManager.setEmotePSBDecryptFunc(func);
 计算着色器执行，不再依赖 OpenCL、额外 SDK、CMake 开关或 SDL3 源码补丁。非 macOS 平台内嵌
 SPIR-V，macOS 内嵌 `spirv-cross` 生成的 MSL（见[构建指南](../../../../docs/guides/building.md#motionplayer-的-gpu-计算与网格)）。
 
-- `MotionCompute.cpp` 使用 `gpu_motion_tween.comp` 批量采样根节点位置、缩放和旋转的活动补间；
+- `MotionCompute.cpp` 使用 `gpu_motion_tween.comp` 批量采样根节点位置、缩放和旋转的活动补间。
+  在 CPU 侧用双精度时间先计算相对进度，避免大时钟转为单精度后丢失小步长。
   `PlayerFrameProgress.cpp` 通过 `sampleQueuedBatch` 批量插值变量动画、时间线控制轨和队列片段。
-  队列、端点赋值、跨循环分段与写回顺序仍由 CPU 维护，每批上传任务缓冲并同步读回标量结果。
+  队列、端点赋值、跨循环分段与写回顺序仍由 CPU 维护。相同设备代次下，最近一次已完成的至多
+  64 个任务的批次若输入逐字节一致，可复用读回结果，按当前输出地址写回。
 - 物理使用 `gpu_motion_physics.comp`。`PhysicsControl.h` 保留 60 Hz 固定步累积和锚点准备。
   每个播放器的 `EmotePhysics::Resident` 持有独立的规则、位置、速度、弯曲相位、风场和随机状态。
   一次派发推进至多 15 步，同一工作组线程在每步共享阵风，按规则并行、按链段顺序积分；外力旋转、
-  响应曲线和波形同样在计算着色器中完成。每次更新上传锚点、控制量和风场配置。
+  响应曲线和波形同样在计算着色器中完成。锚点、控制量和风场配置改变时才重新上传。
 - 没有命名输出要发布时（`namedOnly`），播放器只提交物理计算并保留在途 fence，不读取输出缓冲；
-  有命名输出时每次更新同步读取输出缓冲（每条规则三个 float 槽位），按规则顺序写入 CPU 控制变量，
+  零步且通道输入未变、没有风场重启时可复用已发布的通道。其余有命名输出的更新同步读取输出缓冲
+  （每条规则三个 float 槽位），按规则顺序写入 CPU 控制变量，
   供同帧图层求值。`motionGpuTransfers()` 分别统计物理状态上传、完整快照和输出读取次数。
 - 调试快照、共享副本首次分离、切换队列和派发失败恢复时读取完整物理状态。
   重置规则直接丢弃旧缓冲。提交前失败可恢复到 CPU，提交后读取失败会报错，避免重复积分。
-- 共享设备被 `ResetSharedDevice()` 销毁重建后，缓存的计算管线与缓冲按设备创建代次识别并重建；
-  旧句柄不调用 SDL 释放。
+- 有序调用 `ResetSharedDevice()` 时，在设备销毁前保存仍在使用的物理状态。恢复时按设备代次重建管线
+  和缓冲，副本可分别继续推进。旧设备已不可读或保存失败时无法恢复，后续操作会报告错误。
 - 计算着色器使用 GPU float 运算并以 `precise` 抑制不希望的融合收缩；CPU 路径仍是 double。
   现有单测用近似容差比较插值和物理，曲面网格测试与 CPU 网格逐像素比较。真实游戏像素一致性与
   各计算着色器在 macOS Metal 上的浮点行为尚未验证。
@@ -303,10 +359,18 @@ SPIR-V，macOS 内嵌 `spirv-cross` 生成的 MSL（见[构建指南](../../../.
 
 `SdlGpuMeshCompute.cpp` 的 `ProduceMesh` 检查设备属性 `krkr.mesh.compute`
 （`KRKR2_GPU_MESH` 默认开，`=0` 关闭），把曲面程序或普通点网格上传到 storage buffer，
-然后把 `gpu_motion_mesh.comp` 直接记录到调用方的命令缓冲：每格输出两个三角形的顶点
+然后把 `gpu_motion_mesh.comp` 直接记录到调用方的命令缓冲。每个网格点仅求值一次，
+按原图元顺序写入相邻单元共享该点的所有顶点槽。每格输出两个三角形的顶点
 （位置、UV 和 1.0），写入带 `VERTEX | COMPUTE_STORAGE_WRITE` 用途的顶点缓冲。随后同批绘制
 直接读取该缓冲，成功路径不把生成的顶点读回 CPU。首次网格和四边形变形轮换共享顶点缓冲，
 第二次出现升级专用缓冲的缓存策略保持不变。
+
+可选的局部上传只用于已有匹配专用缓冲、至少 81 个点且仅一到两个点变化的普通网格。
+设备复制未变区间至轮换的目标缓冲，仅上传变更的 XY。曲面或密集变形走完整路径。
+可选的 [MotionGridLod.h](../../../core/visual/backend/sdlgpu/MotionGridLod.h) 在绘制时尝试
+按 4 或 2 倍步长抽取网格。要求两个方向都能整除、每轴至少保留两个单元、无退化或翻折且
+目标坐标下顶点最大位移不超过 0.25 像素。此阈值衡量几何误差，不能保证像素相同。
+两项实验默认关闭，开关见[逐帧统计](../../../../docs/guides/game-testing.md#motionplayer-逐帧统计)。
 
 这里覆盖 `MeshCopy` 的曲面和普通网格路径。CPU 仍生成/保存网格点用于边界、裁剪、缓存判等、
 命中测试和回退；直接 `OperateMesh`、仿射绘制和物理控制量不经过 `ProduceMesh`。

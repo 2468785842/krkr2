@@ -63,7 +63,6 @@ namespace motion {
     private:
         struct State {
             std::unordered_map<std::string, tTJSVariant> loadedModules;
-            std::string lastLoadedPath;
             tTJSVariant lastLoadedModule;
             std::unordered_map<std::string, tjs_int> layerIdsByName;
             std::unordered_map<tjs_int, std::string> layerNamesById;

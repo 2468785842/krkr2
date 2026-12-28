@@ -86,6 +86,11 @@ namespace {
                    double rawValue) {
         const double value = normalizeParameterValue(entry, rawValue);
         const bool changed = entry.value != value || entry.mode != mode;
+        if(auto *stats = krkr::frame_stats::current) {
+            ++stats->boundEntries;
+            if(changed)
+                ++stats->changedBindings;
+        }
         if(changed)
             traceParameterChange("binding", playerId, entry, value, mode);
         entry.value = value;
@@ -195,12 +200,8 @@ namespace motion {
         }
     }
 
-    detail::MotionParameterEntry *Player::appendParameterEntry(
+    detail::MotionParameterEntry detail::readParameterDefaults(
         const std::shared_ptr<const PSB::PSBDictionary> &dic) {
-        if(!_runtime || !dic) {
-            return nullptr;
-        }
-
         detail::MotionParameterEntry entry;
         entry.id = parameterDictionaryString(dic, "id");
         entry.discretization = parameterDictionaryBool(dic, "discretization");
@@ -222,7 +223,27 @@ namespace motion {
         }
         entry.rangeScale =
             (range != 0.0 && division > 0.0) ? division / range : 0.0;
-        entry.mode = 0;
+        return entry;
+    }
+
+    detail::MotionParameterEntry *Player::appendParameterEntry(
+        const std::shared_ptr<const PSB::PSBDictionary> &dic) {
+        if(!_runtime || !dic)
+            return nullptr;
+        // Reuse only authored metadata. Initial values come from the live
+        // root-to-child chain, including a different owner of the same clip.
+        const auto *dependencies = _runtime->activeMotion
+            ? _runtime->activeMotion->dependencies.get()
+            : nullptr;
+        const auto defaults = [&]() {
+            if(dependencies) {
+                const auto it = dependencies->parameters.find(dic);
+                if(it != dependencies->parameters.end())
+                    return it->second;
+            }
+            return detail::readParameterDefaults(dic);
+        };
+        auto entry = defaults();
         entry.value =
             normalizeParameterValue(entry, initialParameterRawValue(entry.id));
 
@@ -293,21 +314,17 @@ namespace motion {
         // 是独立 seed 的 0，若先查它会把父级 timeline/脚本驱动值遮住，表现为
         // 五官/身体/物理参数永远停在 30（neutral）。所以按 root → child 的顺序
         // 查控制 lane，再查 base。
-        std::vector<const Player *> chain;
-        for(const Player *player = this; player != nullptr;
-            player = player->_parentPlayer) {
-            chain.push_back(player);
-        }
-        for(auto it = chain.rbegin(); it != chain.rend(); ++it) {
-            const Player *player = *it;
+        // Walking child to root and replacing the candidate gives the same
+        // precedence without allocating a temporary stack on each lookup.
+        double result = 0.0;
+        for(const Player *player = this; player;
+            player = player->parentPlayer()) {
             double value = 0.0;
             if(findValue(player->_evalResultValues, value) ||
-               findValue(player->_variableValues, value)) {
-                return value;
-            }
+               findValue(player->_variableValues, value))
+                result = value;
         }
-
-        return 0.0;
+        return result;
     }
 
     template <typename Visit>
@@ -315,36 +332,49 @@ namespace motion {
         // Preserve the previous recursive pre-order walk with an explicit
         // stack: bind this Player's entries, then each motion/particle child
         // completely in node order.
-        std::vector<Player *> pendingPlayers;
-        Player *player = this;
+        struct Work {
+            Player *player;
+            size_t depth;
+        };
+        std::vector<Work> pending;
+        std::vector<Player *> path;
+        Work current{ this, 0 };
         for(;;) {
-            visit(*player);
-            // Resolve dispatches in node order, then reverse just the new
-            // suffix for depth-first processing. No allocation for a leaf.
-            const auto siblings = pendingPlayers.size();
-            const auto &runtime = *player->_runtime;
-            for(int index : runtime.parameterChildNodeIndices) {
-                const auto &node = runtime.nodes[static_cast<size_t>(index)];
-                if(node.nodeType == 3) {
-                    if(auto *child = node.getChildPlayer()) {
-                        pendingPlayers.push_back(child);
-                    }
-                } else if(node.nodeType == 4) {
-                    for(int i = 0; i < node.getParticleCount(); ++i) {
-                        if(auto *child = node.getParticleChild(i)) {
-                            pendingPlayers.push_back(child);
+            auto *player = current.player;
+            path.resize(current.depth);
+            if(player && player->_runtime &&
+               std::find(path.begin(), path.end(), player) == path.end()) {
+                visit(*player);
+                const auto siblings = pending.size();
+                const auto &runtime = *player->_runtime;
+                for(int index : runtime.parameterChildNodeIndices) {
+                    if(index < 0 ||
+                       static_cast<size_t>(index) >= runtime.nodes.size())
+                        continue;
+                    const auto &node =
+                        runtime.nodes[static_cast<size_t>(index)];
+                    if(node.nodeType == 3) {
+                        if(auto *child = node.getChildPlayer())
+                            pending.push_back({ child, current.depth + 1 });
+                    } else if(node.nodeType == 4) {
+                        const auto count = node.getParticleCount();
+                        for(int i = 0; i < count; ++i) {
+                            if(auto *child = node.getParticleChild(i))
+                                pending.push_back({ child, current.depth + 1 });
                         }
                     }
                 }
+                if(pending.size() != siblings) {
+                    // The TJS particle array can contain cycles. Only block
+                    // back edges, preserving legitimate repeated visits.
+                    path.push_back(player);
+                    std::reverse(pending.begin() + siblings, pending.end());
+                }
             }
-            std::reverse(pendingPlayers.begin() + siblings,
-                         pendingPlayers.end());
-            do {
-                if(pendingPlayers.empty())
-                    return;
-                player = pendingPlayers.back();
-                pendingPlayers.pop_back();
-            } while(!player->_runtime);
+            if(pending.empty())
+                return;
+            current = pending.back();
+            pending.pop_back();
         }
     }
 
@@ -391,6 +421,8 @@ namespace motion {
             size_t visit;
             size_t order;
         };
+        if(auto *stats = krkr::frame_stats::current)
+            ++stats->bindIndexBuilds;
         std::unordered_map<std::string_view, std::vector<Consumer>> consumers;
         size_t visit = 0, order = 0;
         visitParameterPlayers([&](Player &player) {
@@ -439,6 +471,79 @@ namespace motion {
         }
     }
 
+    void detail::predictDirtyNodes(PlayerRuntime &runtime) {
+        const auto &plan = runtime.layerDependencies;
+        auto &prediction = runtime.dirtyPrediction;
+        if(!prediction)
+            prediction.emplace();
+        auto &previous = prediction->parameters;
+        auto &dirty = prediction->nodes;
+        const auto &entries = runtime.parameterEntries;
+        // Parameter deltas are checked below. Any non-local dependency,
+        // unknown topology or other input change takes the full path.
+        const auto parameter =
+            static_cast<size_t>(EvaluationInputKind::Parameter);
+        prediction->versions.values[parameter] =
+            runtime.inputVersions.values[parameter];
+        bool full = !plan || plan->layers.size() != runtime.nodes.size() ||
+            plan->hasIndirectInputs || runtime.debugParentPlayerId ||
+            prediction->generation.topology !=
+                runtime.evaluationGeneration.topology ||
+            prediction->generation.resource !=
+                runtime.evaluationGeneration.resource ||
+            prediction->generation.physicsRules !=
+                runtime.evaluationGeneration.physicsRules ||
+            dirty.size() != runtime.nodes.size() ||
+            previous.size() != entries.size() ||
+            prediction->versions != runtime.inputVersions;
+        dirty.assign(runtime.nodes.size(), full);
+        if(!full) {
+            const auto markSubtree = [&](size_t first) {
+                const auto &layer = plan->layers[first];
+                std::fill(dirty.begin() + first, dirty.begin() + layer.end, 1);
+                for(int parent = layer.parent; parent >= 0 && !dirty[parent];
+                    parent = plan->layers[parent].parent)
+                    dirty[parent] = 1;
+            };
+            for(size_t node : plan->dynamicNodes) {
+                if(runtime.nodes[node].parameterizeIndex < 0)
+                    markSubtree(node);
+            }
+            for(const auto &[slot, consumers] : plan->consumers) {
+                const int effective = slot >= 0
+                    ? slot
+                    : runtime.nodes[consumers.front()].parameterizeIndex;
+                if(effective < 0)
+                    continue;
+                const auto i = static_cast<size_t>(effective);
+                if(i >= entries.size()) {
+                    std::fill(dirty.begin(), dirty.end(), 1);
+                    full = true;
+                    break;
+                }
+                if(previous[i].first != entries[i].value ||
+                   previous[i].second != entries[i].mode) {
+                    for(size_t node : consumers)
+                        markSubtree(node);
+                }
+            }
+        }
+        prediction->versions = runtime.inputVersions;
+        prediction->generation = runtime.evaluationGeneration;
+        previous.clear();
+        previous.reserve(entries.size());
+        for(const auto &entry : entries)
+            previous.emplace_back(entry.value, entry.mode);
+        auto &trace = MotionEvaluationTrace::instance();
+        if(trace.enabled())
+            trace.rawEvent(
+                "prediction",
+                fmt::format(
+                    "\"player\":{},\"nodes\":{},\"dirty\":{},\"full\":{}",
+                    runtime.debugPlayerId, dirty.size(),
+                    std::count(dirty.begin(), dirty.end(), 1), full));
+    }
+
     void Player::syncParameterEntriesFromVariables() {
         if(!_runtime) {
             return;
@@ -458,20 +563,49 @@ namespace motion {
             entry.value = value;
             entry.mode = 1;
         }
-        for(auto &node : _runtime->nodes) {
-            if(node.parameterizeIndex < 0) {
-                continue;
+        // Rebinding depends on table storage and node structure, never
+        // the current parameter values. Tree resets invalidate all three.
+        if(_runtime->boundParameterData != _runtime->parameterEntries.data() ||
+           _runtime->boundParameterCount != _runtime->parameterEntries.size() ||
+           _runtime->boundNodeCount != _runtime->nodes.size()) {
+            const auto &plan = _runtime->layerDependencies;
+            if(plan && plan->layers.size() == _runtime->nodes.size()) {
+                // All unmarked nodes receive the same optional clip-level
+                // parameter after the tree is built. Resolve it per instance.
+                for(const auto &[slot, consumers] : plan->consumers) {
+                    const int effective = slot >= 0
+                        ? slot
+                        : _runtime->nodes[consumers.front()].parameterizeIndex;
+                    if(effective < 0 ||
+                       static_cast<size_t>(effective) >=
+                           _runtime->parameterEntries.size())
+                        continue;
+                    auto *entry = &_runtime->parameterEntries[effective];
+                    for(size_t index : consumers)
+                        _runtime->nodes[index].parameterEntry = entry;
+                }
+            } else {
+                for(auto &node : _runtime->nodes) {
+                    if(node.parameterizeIndex >= 0 &&
+                       static_cast<size_t>(node.parameterizeIndex) <
+                           _runtime->parameterEntries.size()) {
+                        node.parameterEntry =
+                            &_runtime->parameterEntries[static_cast<size_t>(
+                                node.parameterizeIndex)];
+                    }
+                }
             }
-            if(static_cast<size_t>(node.parameterizeIndex) <
-               _runtime->parameterEntries.size()) {
-                node.parameterEntry =
-                    &_runtime->parameterEntries[static_cast<size_t>(
-                        node.parameterizeIndex)];
-            }
+            _runtime->boundParameterData = _runtime->parameterEntries.data();
+            _runtime->boundParameterCount = _runtime->parameterEntries.size();
+            _runtime->boundNodeCount = _runtime->nodes.size();
         }
         if(changed) {
             noteEvaluationInput(detail::EvaluationInputKind::Parameter);
         }
+        static const bool predict =
+            krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_PREDICT_DIRTY", false);
+        if(predict)
+            detail::predictDirtyNodes(*_runtime);
     }
 
     void Player::writeEvalResultValue(const std::string &label, double value) {

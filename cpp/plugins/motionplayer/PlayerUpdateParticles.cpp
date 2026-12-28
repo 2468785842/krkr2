@@ -242,6 +242,7 @@ namespace motion {
             state.pendingChild->_physicsAnchorPass = state.savedChildAnchorPass;
             state.pendingChild = nullptr;
             state.savedChildAnchorPass = nullptr;
+            state.pendingChildOwner.Clear();
         }
         const auto consumeNode = [&state]() {
             ++state.nodeIndex;
@@ -286,10 +287,17 @@ namespace motion {
                     ? static_cast<int>(pi)
                     : pn.visibleAncestorIndex;
                 while(state.particleIndex < state.particleCount) {
-                    auto *child = pn.getParticleChild(state.particleIndex++);
-                    if(!child || !child->_runtime) {
+                    auto *dispatch =
+                        pn.getParticleChildDispatch(state.particleIndex++);
+                    auto *child = dispatch
+                        ? ncbInstanceAdaptor<Player>::GetNativeInstance(
+                              dispatch)
+                        : nullptr;
+                    if(!child || !child->_runtime ||
+                       child->_runtime->evaluationInProgress) {
                         continue;
                     }
+                    state.pendingChildOwner = tTJSVariant(dispatch, dispatch);
                     child->_zFactor = _zFactor;
                     if(!child->_runtime->nodes.empty()) {
                         auto &cr = child->_runtime->nodes[0];
@@ -988,6 +996,9 @@ namespace motion {
                         // maxNum==0, ALL particles are removed (size > 0 is
                         // always true). Only removes ONE per emission.
                         if(pn.getParticleCount() > pn.particleMaxNum) {
+                            if(auto *old = pn.getParticleChild(0);
+                               old && old->parentPlayer() == this)
+                                old->setParentPlayer(nullptr);
                             pn.eraseParticleChild(0);
                         }
 
@@ -1042,9 +1053,14 @@ namespace motion {
                     if(shouldErase) {
                         // Aligned to sub_6C17A4 (0x6C1930): TJS
                         // Array.erase(index)
+                        if(child && child->parentPlayer() == this)
+                            child->setParentPlayer(nullptr);
                         pn.eraseParticleChild(ci);
+                        const auto remaining = pn.getParticleCount();
+                        if(remaining >= pCount)
+                            break;
                         --ci;
-                        pCount = pn.getParticleCount();
+                        pCount = remaining;
                     }
                 }
             }

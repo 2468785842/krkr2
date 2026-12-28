@@ -1,0 +1,147 @@
+{
+  "date": "2026-12-28",
+  "source_commit": "4da6ec821c13ae88de5f16acfc4bd5be2d17f8da",
+  "reference_commit": "4da6ec821c13ae88de5f16acfc4bd5be2d17f8da",
+  "state": "dirty working tree",
+  "scope": "MotionPlayer 激活时保存变量名，首次读取 variableKeys 时构造 TJS 数组。旧版为同提交 clean 构建。",
+  "environment": {
+    "os": "Windows x64",
+    "cpu": "Intel Core i5-9300H",
+    "gpu": "GeForce GTX 1650, SDL_GPU Vulkan 610.62.0.0",
+    "compiler": "MSVC 14.44.35207",
+    "cmake": "3.31.6",
+    "build": "Release, ENABLE_TESTS=ON, KRKR2_TEST_SCOPE=full, KRKR2_ENABLE_UI_TEST_DRIVER=OFF, KRKR2_ENABLE_TRACY=OFF"
+  },
+  "sha256": {
+    "code_diff_cpp_and_tests": "6d1798490e7dfa3c82ff212ded197a37eb34f610edc01ef4d86581581ac15092",
+    "before": "72474af78a78bf824711deac4a8282ee3a31b872aaac82cf653c764bbd134578",
+    "after": "d7c702c4763ac37e3f3c89675ea9d631d80b1e7a7481756c18f9d7e36295459f"
+  },
+  "commands": [
+    "cmake --build out/windows/release --target krkr2 motionplayer_blink_tests motionplayer_snapshot_tests motionplayer_varlist_seed_tests -j 4",
+    "ctest --test-dir out/windows/release/tests/unit/plugins/motionplayer --output-on-failure --no-tests=error",
+    "python -m unittest discover -s tests/python/smoke -p test_motion_ab.py",
+    "python tests/smoke/core/run_game.py <GAME> --source <GAME_ROOT> --engine <ENGINE> --output-dir out/<RUN>",
+    "python tests/smoke/repros/motion_sla_baseline.py --engine <ENGINE> --output-dir out/<RUN>"
+  ],
+  "results": {
+    "ctest_passed": 108,
+    "python_passed": 12,
+    "headless": {
+      "scene": "<GAME>/<SCENE>",
+      "seed": 0,
+      "frames": 840,
+      "step_count": 10,
+      "checkpoint_sha256": "6958fd36d9a4532c498d56bd4f9ae54c5ea94289da73a92ef67beb5acb819258",
+      "stats": "KRKR2_FRAME_STATS=1，旧旧新新。逐帧比较节点数、建树、网格、顶点、参数绑定、重载、图层复制与复用计数。第 500–720 帧各有 2150 次重载。",
+      "wall": "KRKR2_FRAME_STATS=0，按旧新、新旧、旧新、新旧、旧新顺序运行。Stopwatch 覆盖 run_game.py 整个进程，含副本准备、启动和截图。",
+      "wall_ms": {
+        "before": [
+          21667,
+          18910,
+          19368,
+          16546,
+          16138
+        ],
+        "after": [
+          27853,
+          19672,
+          17982,
+          18755,
+          21967
+        ]
+      },
+      "wall_median_ms": [
+        18910,
+        19672
+      ],
+      "matched_step_reports": 14,
+      "matched_bmps_per_run": 3,
+      "interleaved": "另开两对隔离副本，同一输入推进到第 500 帧。从第 501 帧起每批 10 帧交替先后，两对首批顺序相反。用 perf_counter 计 step(10) 墙钟，批后核对帧哈希，720 与 840 帧另对照标准回放。CPU 时间为引擎进程 user + system 之差。",
+      "interleaved_ms_per_frame": [
+        {
+          "wall_before_after": [
+            23.914,
+            23.117
+          ],
+          "cpu_before_after": [
+            23.989,
+            23.208
+          ]
+        },
+        {
+          "wall_before_after": [
+            20.83,
+            21.043
+          ],
+          "cpu_before_after": [
+            20.083,
+            19.899
+          ]
+        }
+      ]
+    },
+    "motion_sla": {
+      "hashes_per_build": 160,
+      "bmp_per_build": 12,
+      "equal": true,
+      "exit_codes": [
+        1,
+        1
+      ],
+      "failures": "两版各两次运行均只有 4 种换姿哈希、遮罩形态仅 3、缺少 motion-cpudirect 记录。"
+    },
+    "rebind": {
+      "method": "motion_sla_baseline.write_scene 生成公开夹具，两进程各用 HeadlessClient(seed=0)，各预热 10 次。每轮一次 eval，循环 1000 次 player.motionKey = psbPath。模式一只在循环后读取 player.variableKeys.count，模式二循环内也逐次读取。按旧新、新旧交替，每模式 7 对。perf_counter 计 RPC 墙钟。两版键数均为 43，累加值分别为 43 和 43043。",
+      "read_at_end_ms": {
+        "before": [
+          70.0,
+          57.37,
+          50.85,
+          49.01,
+          48.84,
+          67.11,
+          64.18
+        ],
+        "after": [
+          27.01,
+          25.44,
+          31.55,
+          24.41,
+          22.6,
+          44.03,
+          29.25
+        ],
+        "medians": [
+          57.37,
+          27.01
+        ]
+      },
+      "read_every_time_ms": {
+        "before": [
+          57.34,
+          70.76,
+          56.04,
+          56.49,
+          54.79,
+          53.65,
+          52.48
+        ],
+        "after": [
+          66.71,
+          69.91,
+          49.27,
+          48.54,
+          51.13,
+          49.91,
+          49.62
+        ],
+        "medians": [
+          56.04,
+          49.91
+        ]
+      }
+    }
+  },
+  "limits": "窗口、其他平台、峰值内存及完整动画内部状态未验证。进程耗时包含非动画工作，交替分批另有 RPC 开销。公开夹具的重复绑定只衡量局部路径。"
+}

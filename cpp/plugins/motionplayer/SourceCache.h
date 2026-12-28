@@ -21,6 +21,7 @@
 class iTVPBaseBitmap;
 class iTVPTexture2D;
 class tTVPBaseBitmap;
+class tTVPBaseTexture;
 
 namespace motion {
 
@@ -48,6 +49,7 @@ namespace motion {
             tTJSVariant sourceObject;
             std::shared_ptr<tTVPBaseBitmap> backingBitmap;
             iTVPTexture2D *sourceTexture = nullptr;
+            std::shared_ptr<tTVPBaseTexture> observedPixels;
         };
 
         SourceCache();
@@ -56,7 +58,6 @@ namespace motion {
 
         void bindRuntime(detail::PlayerRuntime *runtime,
                          ResourceManager *resourceManager);
-        void setSelfObject(tTJSVariant selfObject);
         void setLayerOwner(tTJSVariant owner, tjs_int layerType);
 
         tTJSVariant loadSource(tTJSVariant keyOrSource,
@@ -75,6 +76,7 @@ namespace motion {
         tTJSVariant findSource(ttstr name);
         void clearCache();
         void eraseSource(ttstr name);
+        void refreshLayerRevisions();
         tTJSVariant getBufLayer() const;
         std::size_t size() const;
         // 内容/条目修订号：新建条目、重装源对象、擦除或清空缓存都会递增。
@@ -96,10 +98,10 @@ namespace motion {
             Entry &entry, const std::string &key, int blendMode,
             const std::array<std::uint32_t, 4> &packedColors);
         void releaseEntryTexture(Entry &entry);
+        void releaseEntries(std::list<Entry> entries);
         tTJSVariant loadRawSourceVariant(const ttstr &name,
                                          std::string &resolvedKey) const;
 
-        tTJSVariant _selfObject;
         tTJSVariant _owner;
         tTJSVariant _primaryLayer;
         tTJSVariant _bufLayer;
@@ -209,7 +211,7 @@ namespace motion {
 
         int getType() const { return type; }
         tTJSVariant getP() const { return tTJSVariant(); } // stub
-        bool contains(double, double) { return false; } // stub
+        bool contains(double x, double y) const;
     };
 
     // Aligned to libkrkr2.so Motion.LayerGetter (0x69B350)

@@ -1314,12 +1314,17 @@ namespace motion {
     }
 
     void Player::frameProgress(double dt) {
+        // This direct script entry takes frames, unlike progress(ms).
+        // Keep reverse playback but apply the same one-minute time limit.
+        if(!std::isfinite(dt) ||
+           std::abs(dt) > 60000 * kMotionFramesPerMillisecond)
+            dt = 0.0;
         krkr::frame_stats::MotionCallGuard recursionGuard(
             krkr::frame_stats::MotionCallKind::FrameProgress, this);
         detail::MotionPhaseGuard phaseGuard("frameProgress");
         if(auto *stats = krkr::frame_stats::current) {
             ++stats->frameProgress;
-            if(_parentPlayer) {
+            if(parentPlayer()) {
                 ++stats->childProgress;
                 if(dt == 0.0)
                     ++stats->zeroChildProgress;
@@ -1425,7 +1430,11 @@ namespace motion {
         if(!_runtime || _runtime->pendingEvents.empty() || !objthis) {
             return;
         }
-        for(const auto &ev : _runtime->pendingEvents) {
+        // A callback can run another progress() and dispatch a second
+        // batch. Never retain iterators into that mutable queue across TJS.
+        std::vector<detail::MotionEvent> events;
+        events.swap(_runtime->pendingEvents);
+        for(const auto &ev : events) {
             // Record the attempted callback before script reentry or cleanup.
             if(extendedMotionDump() && (ev.type == 0 || ev.type == 1)) {
                 auto &dump = detail::MotionChildStateDump::instance();
@@ -1452,7 +1461,6 @@ namespace motion {
             } catch(...) {
             }
         }
-        _runtime->pendingEvents.clear();
     }
 
     void Player::invalidateEvaluationResult() {
@@ -1587,8 +1595,8 @@ namespace motion {
         // Ancestor variables feed initialParameterRawValue() during prelude;
         // include them so an unbound ancestor edit cannot be skipped.
         for(const Player *ancestor = diagnosticLocalOnly ? nullptr
-                                                         : _parentPlayer;
-            ancestor != nullptr; ancestor = ancestor->_parentPlayer) {
+                                                         : parentPlayer();
+            ancestor != nullptr; ancestor = ancestor->parentPlayer()) {
             mixVariables(*ancestor);
         }
         mixVariables(*this);
@@ -2035,39 +2043,6 @@ namespace motion {
                 }
                 return key;
             };
-        const auto rebuildAnchorBindings =
-            [this](detail::MotionEvaluationPlan &plan,
-                   const std::vector<const Player *> &live) {
-                plan.anchorBindings.clear();
-                if(_physics.empty()) {
-                    return;
-                }
-                const auto &labels = _physics.anchorBaseLayers();
-                for(size_t entryIndex = 0; entryIndex < live.size();
-                    ++entryIndex) {
-                    const Player *player = live[entryIndex];
-                    if(!player || !player->_runtime) {
-                        continue;
-                    }
-                    for(const auto &[label, index] :
-                        player->_runtime->nodeLabelMap) {
-                        const auto ruleIt = std::lower_bound(
-                            labels.begin(), labels.end(), label);
-                        if(ruleIt == labels.end() || *ruleIt != label) {
-                            continue;
-                        }
-                        if(index <= 0 ||
-                           static_cast<size_t>(index) >=
-                               player->_runtime->nodes.size()) {
-                            continue;
-                        }
-                        plan.anchorBindings.push_back(
-                            { static_cast<int>(entryIndex), index,
-                              static_cast<int>(ruleIt - labels.begin()) });
-                    }
-                }
-            };
-
         auto &planRef = _runtime->evaluationPlan;
         auto *stats = krkr::frame_stats::current;
         std::vector<const Player *> live;
@@ -2161,12 +2136,6 @@ namespace motion {
             plan.generation = _runtime->evaluationGeneration;
             plan.resourceKey = resourceKeyFor(live);
             plan.physicsKey = physicsKeyFor(live);
-            if(physicsChanged ||
-               plan.anchorBindingsTopologyKey != plan.topologyKey) {
-                rebuildAnchorBindings(plan, live);
-                plan.anchorBindingsTopologyKey = plan.topologyKey;
-                plan.anchorBindingsPhysicsKey = plan.physicsKey;
-            }
             if(stats) {
                 ++stats->planHits;
                 if(resourceChanged) {
@@ -2267,10 +2236,6 @@ namespace motion {
                         [](const detail::MotionEvaluationPlanEntry &entry) {
                             return !entry.particleGroupNodeIndices.empty();
                         });
-        rebuildAnchorBindings(*next, live);
-        next->anchorBindingsTopologyKey = next->topologyKey;
-        next->anchorBindingsPhysicsKey = next->physicsKey;
-
         const bool hadPlan = static_cast<bool>(planRef);
         planRef = std::move(next);
         if(stats) {
@@ -2400,16 +2365,19 @@ namespace motion {
                     ? EvaluationPass::PhysicsAnchorAndCamera
                     : (hasPhysics ? EvaluationPass::PhysicsAnchor
                                   : EvaluationPass::CameraPrepass);
-                auto *savedAnchorPass = _physicsAnchorPass;
-                _physicsAnchorPass = hasPhysics ? &_physics : nullptr;
                 {
+                    struct RestoreAnchor {
+                        const detail::EmotePhysics *&target;
+                        const detail::EmotePhysics *previous;
+                        ~RestoreAnchor() { target = previous; }
+                    } restore{ _physicsAnchorPass, _physicsAnchorPass };
+                    _physicsAnchorPass = hasPhysics ? &_physics : nullptr;
                     krkr::frame_stats::EvaluationPassGuard passGuard(pass);
                     detail::MotionPhaseGuard prepassPhase("advance.prepass");
                     KRKR2_ZONE("motion.prepass");
                     runLayerTaskScheduler(
                         true, pass, hasPhysics ? &_physics : nullptr, plan);
                 }
-                _physicsAnchorPass = savedAnchorPass;
                 updateSwingPhysics(dtFrames);
                 syncParameterEntriesFromVariables();
             }
@@ -2431,7 +2399,7 @@ namespace motion {
         _allplaying = !_runtime->playingTimelineLabels.empty();
         _syncActive = _syncWaiting && _allplaying;
 
-        if(!_parentPlayer) {
+        if(!parentPlayer()) {
             debugDumpChildStateTree();
         }
 
@@ -2516,7 +2484,7 @@ namespace motion {
         if(numparams > 0 && param[0] && param[0]->Type() != tvtVoid) {
             delta = param[0]->AsReal();
         }
-        if(delta < 0 || delta > 60000) {
+        if(!std::isfinite(delta) || delta < 0 || delta > 60000) {
             delta = 0;
         }
 

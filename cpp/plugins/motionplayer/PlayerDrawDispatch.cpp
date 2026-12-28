@@ -2,6 +2,7 @@
 // Split out for maintainability.
 //
 #include "PlayerRenderInternal.h"
+#include "RenderItemCache.h"
 #include "Krkr2Profile.h"
 #include "ncbind.hpp"
 
@@ -108,6 +109,9 @@ namespace motion {
     // boundary.
     void Player::drawCompat(tTJSVariant *arg) {
         KRKR2_ZONE("motion.draw.dispatch");
+        if(_drawing)
+            return;
+        detail::DrawingScope scope(_drawing);
         const auto motionPath = _runtime && _runtime->activeMotion
             ? _runtime->activeMotion->path
             : std::string{};
@@ -175,6 +179,11 @@ namespace motion {
 
         const bool prepareOk = prepareRenderItems();
         if(!prepareOk) {
+            // Shared capture has the same clearEnabled contract as explicit
+            // capture. A pose with no drawable items must erase the last one.
+            if(_d3dDrawMode && _runtime->preparedRenderItems.empty() &&
+               renderViaSharedD3DAdaptor(paramObj))
+                return;
             G_PluginLog.warn(
                 "Player::drawCompat: prepareRenderItems returned empty for "
                 "path={} nodes={}",
@@ -182,6 +191,7 @@ namespace motion {
             return;
         }
 
+        applyPreparedRenderItemTranslateOffsets();
         if(_d3dDrawMode) {
             const bool ok = renderViaSharedD3DAdaptor(paramObj);
             // G8：D3D 路径在「这一帧有遮罩项但没有模板能力」时会拒绝绘制
@@ -198,7 +208,6 @@ namespace motion {
                 motionPath);
         }
 
-        applyPreparedRenderItemTranslateOffsets();
         if(auto *agg = detail::motionDebugAggregate()) {
             auto *native =
                 motion::internal::render_detail::resolveNativeLayer(paramObj);

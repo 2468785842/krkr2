@@ -479,8 +479,7 @@ namespace motion::internal::render_detail {
     }
 
     motion::D3DAdaptor *
-    ensureSharedD3DAdaptor(iTJSDispatch2 *targetLayerObject) {
-        (void)targetLayerObject;
+    ensureSharedD3DAdaptor(std::shared_ptr<motion::D3DAdaptor> &slot) {
         if(!TVPMainWindow) {
             return nullptr;
         }
@@ -489,22 +488,26 @@ namespace motion::internal::render_detail {
             return nullptr;
         }
 
-        static std::unique_ptr<motion::D3DAdaptor> s_sharedAdaptor;
-        if(!s_sharedAdaptor) {
-            s_sharedAdaptor = std::make_unique<motion::D3DAdaptor>();
+        const int width = static_cast<int>(TVPMainWindow->GetWidth());
+        const int height = static_cast<int>(TVPMainWindow->GetHeight());
+        if(width <= 0 || height <= 0)
+            return nullptr;
+        if(!slot || slot->getWindowObject() != windowObject ||
+           slot->getWidth() != width || slot->getHeight() != height) {
+            auto adaptor = std::make_shared<motion::D3DAdaptor>();
             // Player_drawCompat @ 0x6D5FB8 constructs the shared adaptor from
             // the main Window size, not from the destination Layer size.
-            const int width = static_cast<int>(TVPMainWindow->GetWidth());
-            const int height = static_cast<int>(TVPMainWindow->GetHeight());
             const auto half = [](int value) {
                 return (value >= 0 ? value : value + 1) >> 1;
             };
             tTJSVariant window(windowObject, windowObject);
-            s_sharedAdaptor->initialize(window, width, height, half(width),
-                                        half(height));
+            adaptor->initialize(window, width, height, half(width),
+                                half(height));
+            adaptor->setCanvasCaptureEnabled(true);
+            adaptor->setVisible(true);
+            slot = std::move(adaptor);
         }
-        s_sharedAdaptor->setVisible(true);
-        return s_sharedAdaptor.get();
+        return slot.get();
     }
 
     bool computeRenderClipRect(
@@ -702,6 +705,9 @@ namespace motion::internal::render_detail {
         if(!method) {
             return;
         }
+#if defined(KRKR2_MOTION_HAVE_SDLGPU_CAPABILITY)
+        krkr::sdl::gpu::ResetBlendParameters(method);
+#endif
         // color=0 表示"不缩放"（不是乘成全透明黑）；参数是方法对象级状态，
         // 不复位的话下一笔会继承这一笔的颜色。
         const int colorId = method->EnumParameterID("color");
@@ -926,8 +932,9 @@ namespace motion::internal::render_detail {
     }
 
     void persistNativeRenderItemFieldLifetime(
-        motion::detail::PlayerRuntime::PreparedRenderItem &item) {
-        auto *owner = item.nativeLifetimeOwner;
+        motion::detail::PlayerRuntime::PreparedRenderItem &item,
+        bool localGeometry) {
+        const auto owner = item.nativeOwner.lock();
         if(!owner) {
             return;
         }
@@ -937,8 +944,25 @@ namespace motion::internal::render_detail {
         state.rawFlag21 = item.rawFlag21;
         state.clipRect = item.clipRect;
         state.dirtyRect = item.dirtyRect;
-        state.localCorners = item.localCorners;
-        state.localMeshPoints = item.localMeshPoints;
+        if(localGeometry) {
+            state.deferredMesh.reset();
+            state.localCorners = item.localCorners;
+            state.localMeshPoints = item.localMeshPoints;
+        } else if(item.drawFlag && item.rawFlag21) {
+            // A later direct Layer item can inherit this clip. Defer the
+            // per-vertex conversion until a Layer item actually inherits it.
+            for(size_t i = 0; i < item.corners.size(); i += 2) {
+                state.localCorners[i] =
+                    item.corners[i] - 0.5f - item.clipRect[0];
+                state.localCorners[i + 1] =
+                    item.corners[i + 1] - 0.5f - item.clipRect[1];
+            }
+            state.localMeshPoints.clear();
+            state.deferredMesh = item.projectedMesh;
+            if(!state.deferredMesh && !item.meshPoints.empty())
+                state.deferredMesh =
+                    std::make_shared<const std::vector<float>>(item.meshPoints);
+        }
     }
 
     bool clearLayerAlphaOutsideRect(tTJSNI_BaseLayer *layer,
@@ -976,21 +1000,28 @@ namespace motion::internal::render_detail {
                               iTJSDispatch2 *srcLayerObject, int srcX, int srcY,
                               int width, int height, int threshold,
                               int playerStencilType, int itemFlags) {
-        auto *dstLayer = resolveNativeLayer(dstLayerObject);
         auto *srcLayer = resolveNativeLayer(srcLayerObject);
-        if(!dstLayer || !srcLayer || !dstLayer->GetHasImage() ||
-           !srcLayer->GetHasImage() || !dstLayer->GetMainImage() ||
-           !srcLayer->GetMainImage()) {
+        if(!srcLayer || !srcLayer->GetHasImage())
             return false;
-        }
+        return applyBitmapAlphaMask(
+            dstLayerObject, dstX, dstY, srcLayer->GetMainImage(), srcX, srcY,
+            width, height, threshold, playerStencilType, itemFlags);
+    }
 
+    bool applyBitmapAlphaMask(iTJSDispatch2 *dstLayerObject, int dstX, int dstY,
+                              iTVPBaseBitmap *srcBmp, int srcX, int srcY,
+                              int width, int height, int threshold,
+                              int playerStencilType, int itemFlags) {
+        auto *dstLayer = resolveNativeLayer(dstLayerObject);
+        if(!dstLayer || !dstLayer->GetHasImage() || !dstLayer->GetMainImage() ||
+           !srcBmp)
+            return false;
         auto *dstBmp = dstLayer->GetMainImage();
-        auto *srcBmp = srcLayer->GetMainImage();
         const auto &dstClip = dstLayer->GetClip();
         const int dstImageWidth = static_cast<int>(dstLayer->GetImageWidth());
         const int dstImageHeight = static_cast<int>(dstLayer->GetImageHeight());
-        const int srcImageWidth = static_cast<int>(srcLayer->GetImageWidth());
-        const int srcImageHeight = static_cast<int>(srcLayer->GetImageHeight());
+        const int srcImageWidth = static_cast<int>(srcBmp->GetWidth());
+        const int srcImageHeight = static_cast<int>(srcBmp->GetHeight());
 
         const int requestedLeft = dstX;
         const int requestedTop = dstY;

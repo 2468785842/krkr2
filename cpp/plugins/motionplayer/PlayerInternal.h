@@ -10,9 +10,11 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include "WindowIntf.h"
 #include <cstring>
+#include <limits>
 #include <optional>
 #include <random>
 #include <stdexcept>
@@ -88,40 +90,43 @@ namespace motion {
         inline std::vector<std::uint8_t>
         decompressPsbRL(const std::vector<std::uint8_t> &compressed,
                         size_t elementCount, int align = 4) {
-            const size_t outputSize = elementCount * static_cast<size_t>(align);
-            std::vector<std::uint8_t> output(outputSize, 0);
-
-            const auto *src = compressed.data();
-            const auto *srcEnd = src + compressed.size();
-            auto *dst = output.data();
-            const auto *dstEnd = dst + outputSize;
-
-            while(src < srcEnd && dst < dstEnd) {
-                const auto marker = *src++;
-                if(marker & 0x80) {
-                    // RLE run: repeat `align` bytes (count) times
-                    const size_t count = (marker & 0x7F) + 3;
-                    if(src + align > srcEnd)
-                        break;
-                    for(size_t i = 0; i < count && dst + align <= dstEnd; i++) {
-                        std::memcpy(dst, src, align);
-                        dst += align;
-                    }
-                    src += align;
+            if((align != 1 && align != 4) || !elementCount ||
+               elementCount > std::numeric_limits<size_t>::max() / align)
+                return {};
+            // A run can expand to at most 130 elements. Reject impossible
+            // dimensions before allocating the output of a short stream.
+            if((elementCount - 1) / 130 >= compressed.size() / (align + 1))
+                return {};
+            const auto stride = static_cast<size_t>(align);
+            std::vector<std::uint8_t> output(elementCount * stride);
+            size_t pos = 0, written = 0;
+            while(written < elementCount) {
+                if(pos == compressed.size())
+                    return {};
+                const auto marker = compressed[pos++];
+                const bool run = (marker & 0x80) != 0;
+                const size_t count = (marker & 0x7f) + (run ? 3 : 1);
+                const size_t bytes = (run ? 1 : count) * stride;
+                if(count > elementCount - written ||
+                   bytes > compressed.size() - pos)
+                    return {};
+                if(run) {
+                    for(size_t i = 0; i < count; ++i)
+                        std::memcpy(output.data() + (written + i) * stride,
+                                    compressed.data() + pos, stride);
                 } else {
-                    // Literal: copy (marker+1)*align bytes verbatim
-                    const size_t count =
-                        (marker + 1) * static_cast<size_t>(align);
-                    if(src + count > srcEnd)
-                        break;
-                    const size_t n =
-                        std::min(count, static_cast<size_t>(dstEnd - dst));
-                    std::memcpy(dst, src, n);
-                    src += count;
-                    dst += n;
+                    std::memcpy(output.data() + written * stride,
+                                compressed.data() + pos, bytes);
                 }
+                written += count;
+                pos += bytes;
             }
             return output;
+        }
+
+        inline bool validPsbImageSize(int width, int height) {
+            return width > 0 && height > 0 &&
+                width <= std::numeric_limits<tjs_int>::max() / 4 / height;
         }
 
         inline bool decodePsbPixelResource(
@@ -134,7 +139,8 @@ namespace motion {
                 *outDecodedIsBgra = false;
             }
 
-            if(width <= 0 || height <= 0 || pixelResource.data.empty()) {
+            if(!validPsbImageSize(width, height) ||
+               pixelResource.data.empty()) {
                 return false;
             }
 
@@ -142,27 +148,28 @@ namespace motion {
                 static_cast<size_t>(width) * static_cast<size_t>(height);
             const auto palPath = iconPath + "/pal";
             const auto palIt = snapshot.resourcesByPath.find(palPath);
-            const bool hasPalette = palIt != snapshot.resourcesByPath.end() &&
-                palIt->second && !palIt->second->data.empty();
+            const bool hasPalette = palIt != snapshot.resourcesByPath.end();
 
             if(hasPalette) {
-                std::vector<std::uint8_t> indexBuffer;
-                if(isRLCompressed) {
-                    indexBuffer =
-                        decompressPsbRL(pixelResource.data, pixelCount, 1);
-                } else {
-                    indexBuffer.resize(pixelCount, 0);
-                    const size_t copyCount =
-                        std::min(pixelCount, pixelResource.data.size());
-                    std::memcpy(indexBuffer.data(), pixelResource.data.data(),
-                                copyCount);
-                }
-
-                const size_t paletteEntryCount =
-                    palIt->second->data.size() / sizeof(tjs_uint32);
-                if(paletteEntryCount == 0) {
+                if(!palIt->second || palIt->second->data.empty() ||
+                   palIt->second->data.size() % sizeof(tjs_uint32) != 0)
                     return false;
-                }
+                const size_t paletteEntryCount = std::min<size_t>(
+                    256, palIt->second->data.size() / sizeof(tjs_uint32));
+                std::vector<std::uint8_t> indices;
+                if(isRLCompressed)
+                    indices =
+                        decompressPsbRL(pixelResource.data, pixelCount, 1);
+                const auto &indexBuffer =
+                    isRLCompressed ? indices : pixelResource.data;
+                if(indexBuffer.size() < pixelCount ||
+                   (paletteEntryCount < 256 &&
+                    std::any_of(
+                        indexBuffer.begin(), indexBuffer.begin() + pixelCount,
+                        [&](auto index) {
+                            return index >= paletteEntryCount;
+                        })))
+                    return false;
 
                 std::vector<tjs_uint32> rawPalette(paletteEntryCount, 0);
                 std::memcpy(rawPalette.data(), palIt->second->data.data(),
@@ -190,7 +197,8 @@ namespace motion {
                 return !decodedOut.empty();
             }
 
-            return false;
+            // Uncompressed RGBA is read directly from the resource.
+            return pixelResource.data.size() >= pixelCount * 4;
         }
 
         constexpr double kMotionFramesPerMillisecond = 60.0 / 1000.0;
@@ -224,18 +232,54 @@ namespace motion {
             return snapshot;
         }
 
+        // One clock sample per boundary. Keep each forced lookup on its own
+        // stack so ordinary play/restore calls never join this breakdown.
+        class ReloadTimer {
+            using Clock = std::chrono::steady_clock;
+            using Counters = krkr::frame_stats::Counters;
+            Counters &stats;
+            Clock::time_point last = Clock::now();
+
+        public:
+            explicit ReloadTimer(Counters &stats) : stats(stats) {}
+
+            void elapsed(krkr::frame_stats::Metric Counters::*field) {
+                using namespace std::chrono;
+                const auto now = Clock::now();
+                const auto ns = duration_cast<nanoseconds>(now - last).count();
+                last = now;
+                auto &metric = stats.*field;
+                ++metric.calls;
+                metric.ns += ns;
+                if(field == &Counters::reloadLookup)
+                    ++stats.forceReload.calls;
+                stats.forceReload.ns += ns;
+            }
+        };
+
         inline std::shared_ptr<detail::MotionSnapshot>
         activateMotion(detail::PlayerRuntime &runtime,
                        const std::shared_ptr<detail::MotionSnapshot> &snapshot,
-                       ResourceManager *resourceManager = nullptr) {
+                       ResourceManager *resourceManager = nullptr,
+                       ReloadTimer *timer = nullptr) {
             if(auto *agg = detail::motionDebugAggregate(); agg &&
                runtime.activeMotion &&
                runtime.activeMotion->path !=
                    (snapshot ? snapshot->path : std::string())) {
                 agg->flush("motion-switch", runtime.activeMotion->path);
             }
+            // Keep old states inaccessible while releasing children. Only
+            // reuse the map for another activation of this same resource.
+            std::optional<decltype(runtime.timelines)> recycled;
+            const bool sameMotion = snapshot == runtime.activeMotion;
+            if(!sameMotion)
+                runtime.invalidateSources();
             runtime.activeMotion = snapshot;
-            runtime.timelines.clear();
+            if(snapshot && sameMotion && snapshot->dependencies &&
+               !runtime.timelines.empty())
+                recycled.emplace().swap(runtime.timelines);
+            else
+                runtime.timelines.clear();
             // Reset persistent node tree so it gets rebuilt for new motion
             // by the subsequent eager Player_buildNodeTree call (no gate).
             // Mirrors Player_resetAndReleaseNodes (0x6B56F8) shape: keep the
@@ -264,9 +308,19 @@ namespace motion {
                     runtime.isEmoteMode = (num->getValue<int>() == 1);
                 }
             }
-            if(snapshot) {
+            if(timer)
+                timer->elapsed(&krkr::frame_stats::Counters::reloadReset);
+            if(snapshot && snapshot->dependencies &&
+               runtime.timelines.empty()) {
+                if(recycled)
+                    runtime.timelines.swap(*recycled);
+                detail::restoreTimelineDefaults(runtime.timelines,
+                                                *snapshot->dependencies);
+            } else if(snapshot) {
                 detail::primeTimelineStates(runtime.timelines, *snapshot);
             }
+            if(timer)
+                timer->elapsed(&krkr::frame_stats::Counters::reloadTimelines);
             return snapshot;
         }
 
@@ -1748,6 +1802,12 @@ namespace motion {
                 return nullptr;
             }
 
+            const auto pixelCoordinate = [](double value) {
+                return value >= 0 && value <= std::numeric_limits<int>::max()
+                    ? static_cast<int>(value)
+                    : -1;
+            };
+
             // Strategy 1: Parse src/<group>/<name> and navigate directly
             // to source/<group>/icon/<name> in the PSB tree.
             // This is the primary path aligned to libkrkr2.so sub_6948E8.
@@ -1764,18 +1824,18 @@ namespace motion {
                     if(iconNode) {
                         // Read width/height from the icon node
                         if(auto w = psbDictionaryNumber(iconNode, "width"))
-                            outWidth = static_cast<int>(*w);
+                            outWidth = pixelCoordinate(*w);
                         if(auto h = psbDictionaryNumber(iconNode, "height"))
-                            outHeight = static_cast<int>(*h);
+                            outHeight = pixelCoordinate(*h);
                         if(outWidth <= 0) {
                             if(auto tw = psbDictionaryNumber(iconNode,
                                                              "truncated_width"))
-                                outWidth = static_cast<int>(*tw);
+                                outWidth = pixelCoordinate(*tw);
                         }
                         if(outHeight <= 0) {
                             if(auto th = psbDictionaryNumber(
                                    iconNode, "truncated_height"))
-                                outHeight = static_cast<int>(*th);
+                                outHeight = pixelCoordinate(*th);
                         }
                         // Read origin (anchor point) from icon node
                         // Aligned to libkrkr2.so sub_6BC4F0: used as
@@ -1785,10 +1845,10 @@ namespace motion {
                         if(auto oy = psbDictionaryNumber(iconNode, "originY"))
                             outOriginY = *oy;
 
-                        const auto iconLeft = static_cast<int>(
+                        const auto iconLeft = pixelCoordinate(
                             psbDictionaryNumber(iconNode, "left")
                                 .value_or(0.0));
-                        const auto iconTop = static_cast<int>(
+                        const auto iconTop = pixelCoordinate(
                             psbDictionaryNumber(iconNode, "top").value_or(0.0));
                         const auto texturePath = "source/" + group + "/texture";
                         auto textureNode =
@@ -1798,19 +1858,19 @@ namespace motion {
                             int textureHeight = 0;
                             if(auto w =
                                    psbDictionaryNumber(textureNode, "width"))
-                                textureWidth = static_cast<int>(*w);
+                                textureWidth = pixelCoordinate(*w);
                             if(auto h =
                                    psbDictionaryNumber(textureNode, "height"))
-                                textureHeight = static_cast<int>(*h);
+                                textureHeight = pixelCoordinate(*h);
                             if(textureWidth <= 0) {
                                 if(auto tw = psbDictionaryNumber(
                                        textureNode, "truncated_width"))
-                                    textureWidth = static_cast<int>(*tw);
+                                    textureWidth = pixelCoordinate(*tw);
                             }
                             if(textureHeight <= 0) {
                                 if(auto th = psbDictionaryNumber(
                                        textureNode, "truncated_height"))
-                                    textureHeight = static_cast<int>(*th);
+                                    textureHeight = pixelCoordinate(*th);
                             }
 
                             const auto texturePixelPath =
@@ -1822,8 +1882,9 @@ namespace motion {
                                !textureResIt->second->data.empty() &&
                                textureWidth > 0 && textureHeight > 0 &&
                                iconLeft >= 0 && iconTop >= 0 &&
-                               iconLeft + outWidth <= textureWidth &&
-                               iconTop + outHeight <= textureHeight) {
+                               iconLeft <= textureWidth - outWidth &&
+                               iconTop <= textureHeight - outHeight &&
+                               validPsbImageSize(textureWidth, textureHeight)) {
                                 if(!needPixels) {
                                     return textureResIt->second.get();
                                 }
@@ -1832,11 +1893,12 @@ namespace motion {
                                 const auto textureCompress =
                                     psbDictionaryString(textureNode,
                                                         "compress");
-                                decodePsbPixelResource(
-                                    snapshot, texturePath,
-                                    *textureResIt->second, textureWidth,
-                                    textureHeight, textureCompress == "RL",
-                                    texturePixels, &texturePixelsAreBgra);
+                                if(!decodePsbPixelResource(
+                                       snapshot, texturePath,
+                                       *textureResIt->second, textureWidth,
+                                       textureHeight, textureCompress == "RL",
+                                       texturePixels, &texturePixelsAreBgra))
+                                    return nullptr;
                                 const auto &pixelData = texturePixels.empty()
                                     ? textureResIt->second->data
                                     : texturePixels;
@@ -1879,15 +1941,16 @@ namespace motion {
                         const auto pixelPath = iconPath + "/pixel";
                         auto resIt = snapshot.resourcesByPath.find(pixelPath);
                         if(resIt != snapshot.resourcesByPath.end() &&
-                           !resIt->second->data.empty() && outWidth > 0 &&
-                           outHeight > 0) {
+                           resIt->second && !resIt->second->data.empty() &&
+                           validPsbImageSize(outWidth, outHeight)) {
                             auto compressStr =
                                 psbDictionaryString(iconNode, "compress");
                             if(needPixels) {
-                                decodePsbPixelResource(
-                                    snapshot, iconPath, *resIt->second,
-                                    outWidth, outHeight, compressStr == "RL",
-                                    decompressedOut, outDecodedIsBgra);
+                                if(!decodePsbPixelResource(
+                                       snapshot, iconPath, *resIt->second,
+                                       outWidth, outHeight, compressStr == "RL",
+                                       decompressedOut, outDecodedIsBgra))
+                                    return nullptr;
                             }
                             return resIt->second.get();
                         }
@@ -1903,6 +1966,8 @@ namespace motion {
                 : source;
 
             for(const auto &[resPath, resource] : snapshot.resourcesByPath) {
+                if(!resource)
+                    continue;
                 const auto targetSuffix = "/" + baseName + "/pixel";
                 if(resPath.size() >= targetSuffix.size() &&
                    resPath.compare(resPath.size() - targetSuffix.size(),
@@ -1910,34 +1975,36 @@ namespace motion {
                     // Found the pixel resource — read dims from parent node
                     const auto parentPath =
                         resPath.substr(0, resPath.size() - 6); // strip "/pixel"
+                    outWidth = outHeight = 0;
                     if(snapshot.root) {
                         auto node = navigatePSBPath(snapshot.root, parentPath);
                         if(node) {
                             if(auto w = psbDictionaryNumber(node, "width"))
-                                outWidth = static_cast<int>(*w);
+                                outWidth = pixelCoordinate(*w);
                             if(auto h = psbDictionaryNumber(node, "height"))
-                                outHeight = static_cast<int>(*h);
+                                outHeight = pixelCoordinate(*h);
                             if(outWidth <= 0) {
                                 if(auto tw = psbDictionaryNumber(
                                        node, "truncated_width"))
-                                    outWidth = static_cast<int>(*tw);
+                                    outWidth = pixelCoordinate(*tw);
                             }
                             if(outHeight <= 0) {
                                 if(auto th = psbDictionaryNumber(
                                        node, "truncated_height"))
-                                    outHeight = static_cast<int>(*th);
+                                    outHeight = pixelCoordinate(*th);
                             }
                             auto compressStr =
                                 psbDictionaryString(node, "compress");
                             if(needPixels && outWidth > 0 && outHeight > 0) {
-                                decodePsbPixelResource(
-                                    snapshot, parentPath, *resource, outWidth,
-                                    outHeight, compressStr == "RL",
-                                    decompressedOut, outDecodedIsBgra);
+                                if(!decodePsbPixelResource(
+                                       snapshot, parentPath, *resource,
+                                       outWidth, outHeight, compressStr == "RL",
+                                       decompressedOut, outDecodedIsBgra))
+                                    return nullptr;
                             }
                         }
                     }
-                    if(outWidth > 0 && outHeight > 0 &&
+                    if(validPsbImageSize(outWidth, outHeight) &&
                        !resource->data.empty()) {
                         return resource.get();
                     }

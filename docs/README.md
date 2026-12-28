@@ -14,7 +14,7 @@
 | 文档 | 内容 |
 |---|---|
 | [构建与验证](guides/building.md) | 平台预设、独立构建、测试范围与测量方法 |
-| [游戏与交互测试](guides/game-testing.md) | 隔离样本、TJS 插装、截图、[资源统计与预加载预算](guides/game-testing.md#资源统计与预加载预算)、[异步图片工作线程与交付预算](guides/game-testing.md#异步图片工作线程与交付预算)、[KAG 图片预测加载](guides/game-testing.md#kag-图片预测加载)、[双帧呈现](guides/game-testing.md#双帧呈现)、逐帧统计与命令缓冲等待、事件与退出验证 |
+| [游戏与交互测试](guides/game-testing.md) | 隔离样本、TJS 插装、截图、[资源统计与预加载预算](guides/game-testing.md#资源统计与预加载预算)、[异步图片工作线程与交付预算](guides/game-testing.md#异步图片工作线程与交付预算)、[KAG 图片预测加载](guides/game-testing.md#kag-图片预测加载)、[双帧呈现](guides/game-testing.md#双帧呈现)、[MotionPlayer 逐帧统计](guides/game-testing.md#motionplayer-逐帧统计)、命令缓冲等待、事件与退出验证 |
 
 ## 架构决定
 

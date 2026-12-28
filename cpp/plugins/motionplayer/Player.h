@@ -18,8 +18,10 @@
 #include "EmoteTween.h"
 #include "ResourceManager.h"
 #include "RuntimeSupport.h"
+#include "StableGroupCache.h"
 #include "ComplexRect.h"
 
+class tTVPBaseTexture;
 namespace PSB {
     class PSBDictionary;
     class PSBList;
@@ -27,6 +29,9 @@ namespace PSB {
 } // namespace PSB
 
 namespace motion {
+    namespace internal {
+        class ReloadTimer;
+    }
     class D3DAdaptor;
     class Player;
     class SeparateLayerAdaptor;
@@ -147,7 +152,10 @@ namespace motion {
         void setSelectorEnabled(bool v);
         bool getSelectorEnabled() const { return _selectorEnabled; }
 
-        void setVariableKeys(tTJSVariant v) { _variableKeys = v; }
+        void setVariableKeys(tTJSVariant v) {
+            _pendingVariableLabels.reset();
+            _variableKeys = v;
+        }
         tTJSVariant getVariableKeys();
 
         void setAllplaying(bool v) { _allplaying = v; }
@@ -309,6 +317,9 @@ namespace motion {
         void loadFromSnapshot(std::shared_ptr<detail::MotionSnapshot> snapshot);
         // 参考 sdl3 emotefile::addEmoteFile（不编译）：MultiCache 复合链接
         void addEmoteFile(std::shared_ptr<detail::MotionSnapshot> snapshot);
+        std::shared_ptr<detail::MotionSnapshot> activeSnapshot() const {
+            return _runtime ? _runtime->activeMotion : nullptr;
+        }
         // 参考 sdl3 set_motionKey（不编译）：仅绑定已缓存 PSB 模块
         void bindMotionModuleKey(ttstr storageKey);
         [[nodiscard]] bool hasActiveMotion() const {
@@ -492,8 +503,13 @@ namespace motion {
         void evaluateEmoteLayers();
         void updateEmoteSurfaceGeometry();
         void dispatchPendingMotionEvents(iTJSDispatch2 *objthis);
-        void setParentPlayer(Player *parentPlayer) {
-            _parentPlayer = parentPlayer;
+        void setParentPlayer(Player *parent);
+        Player *parentPlayer() const {
+            auto owner = _parentRuntime.lock();
+            return owner &&
+                    owner->evaluationGeneration.resource == _parentGeneration
+                ? _parentPlayer
+                : nullptr;
         }
         // Aligned to libkrkr2.so 0x681CAC: motion property as raw callback
         // so we have objthis to call onFindMotion TJS callback.
@@ -691,10 +707,12 @@ namespace motion {
         bool ensureMotionLoaded();
         // Aligned to libkrkr2.so Player_initNonEmoteMotion (0x6B365C).
         // This is the native/LLDB init_motion stage boundary.
-        void initNonEmoteMotion(std::uint32_t playFlags);
+        void initNonEmoteMotion(std::uint32_t playFlags,
+                                internal::ReloadTimer *timer = nullptr);
         // Aligned to libkrkr2.so Player_initEmoteMotion: emote (type=1) path
         // still runs buildNodeTree + initVariables before draw/progress.
-        void initEmoteMotion(std::uint32_t playFlags);
+        void initEmoteMotion(std::uint32_t playFlags,
+                             internal::ReloadTimer *timer);
         void seedEmoteVariableDefaults();
         void syncParameterEntriesFromVariables();
         void logEmoteInitDiagnosticsOnce();
@@ -707,7 +725,7 @@ namespace motion {
         clipLevelParameterizeIndex(const detail::MotionClip *clip) const;
         // Aligned to libkrkr2.so Player_buildNodeTree (0x6B51F0). Called
         // eagerly from play/onFindMotion paths; the binary has no lazy gate.
-        void buildNodeTree();
+        void buildNodeTree(bool forceReload);
         void resetNodeTreeForBuild();
         // Aligned to libkrkr2.so Player_initVariables (0x6CD750). Writes the
         // Player+1296 std::vector<LabelEntry> from PSB content["variable"].
@@ -777,7 +795,7 @@ namespace motion {
         bool renderToTargetCanvas(tTJSVariant *target,
                                   bool willCallUpdateLayerAfterDraw);
         bool renderToSeparateLayerAdaptor(iTJSDispatch2 *slaObject);
-        bool renderToD3DAdaptor(D3DAdaptor *adaptor);
+        bool renderToD3DAdaptor(D3DAdaptor *adaptor, bool prepared = false);
         bool renderViaSharedD3DAdaptor(iTJSDispatch2 *targetLayerObject);
         iTJSDispatch2 *
         resolveSeparateLayerRenderTarget(SeparateLayerAdaptor *sla,
@@ -794,12 +812,12 @@ namespace motion {
         void calcBounds();
         void updateLayers();
         bool prepareRenderItems(bool inheritedFlag18 = false);
-        void appendPreparedRenderItems();
-        Player *continueAppendPreparedRenderItems();
+        Player *continueAppendPreparedRenderItems(detail::PlayerRuntime *pool);
         bool finishPreparedRenderItems(bool savedInheritedFlag18);
-        bool runRenderPreparation(bool inheritedFlag18, bool appendOnly);
         void applyPreparedRenderItemTranslateOffsets();
-        bool buildRenderCommands(tjs_int canvasWidth, tjs_int canvasHeight);
+        bool buildRenderCommands(tjs_int canvasWidth, tjs_int canvasHeight,
+                                 bool localGeometry = true);
+        void resetRenderResources();
         bool executeLayerRenderCommands(iTJSDispatch2 *renderLayerObject,
                                         bool skipUpdate);
         bool updateTargetAfterDraw(tTJSVariant *target);
@@ -858,7 +876,11 @@ namespace motion {
         friend struct detail::EvaluationTestAccess;
         std::shared_ptr<detail::PlayerRuntime> _runtime;
         ResourceManager _resourceManagerNative;
-        Player *_parentPlayer = nullptr; // non-owning, for 0x6B1ABC lookup
+        // A script can retain a child after its owning tree is gone.
+        Player *_parentPlayer = nullptr;
+        std::weak_ptr<detail::PlayerRuntime> _parentRuntime;
+        std::uint64_t _parentGeneration = 0;
+        ttstr _loadedChara;
         int _completionType = 0;
         tTJSVariant _metadata;
         ttstr _chara;
@@ -877,6 +899,7 @@ namespace motion {
         bool _directEdit = false;
         bool _selectorEnabled = false;
         tTJSVariant _variableKeys;
+        std::optional<std::vector<std::string>> _pendingVariableLabels;
         bool _allplaying = false;
         bool _syncWaiting = false;
         bool _syncActive = false;
@@ -972,8 +995,13 @@ namespace motion {
                     width == other.width && height == other.height;
             }
         };
+        detail::StableGroupCache<AccurateSlaMaskDep, tTVPBaseTexture>
+            _stableMaskGroups;
+        std::shared_ptr<D3DAdaptor> _sharedD3DAdaptor;
+        bool _drawing = false;
         struct AccurateSlaCopyCacheEntry {
             tTJSVariant layerRef; // 强引用，避免目标指针提前失效/地址复用
+            std::shared_ptr<tTVPBaseTexture> pixels;
             bool valid = false;
             std::uint64_t sourceRevision = 0;
             std::string sourceKey;

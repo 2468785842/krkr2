@@ -4,7 +4,7 @@
 //
 #pragma once
 
-#include "TVPLog.h"
+#include <limits>
 
 namespace motion {
 
@@ -34,12 +34,23 @@ namespace motion {
         static void setPixelateDivision(int v) { _pixelateDivision = v; }
         static int getPixelateDivision() { return _pixelateDivision; }
 
+        // Applies to subsequent adaptor allocations. A non-positive axis
+        // removes its explicit limit, leaving the renderer's own limit.
         static void setMaxTextureSize(int w, int h) {
-            G_PluginLog.warn(
-                "D3DEmoteModule::setMaxTextureSize({}, {}) stub called", w, h);
+            _maxWidth = w;
+            _maxHeight = h;
+        }
+
+        static bool acceptsTextureSize(int w, int h) {
+            return w > 0 && h > 0 &&
+                w <= std::numeric_limits<int>::max() / 4 / h &&
+                (_maxWidth <= 0 || w <= _maxWidth) &&
+                (_maxHeight <= 0 || h <= _maxHeight);
         }
 
     private:
+        inline static int _maxWidth = 0;
+        inline static int _maxHeight = 0;
         inline static int _maskMode = 1; // MaskModeAlpha
         inline static bool _maskRegionClipping = false;
         inline static bool _mipMapEnabled = false;

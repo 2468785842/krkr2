@@ -3,6 +3,7 @@
 //
 
 #include "RuntimeSupport.h"
+#include "EnvSwitch.h"
 
 #include <algorithm>
 #include <atomic>
@@ -10,15 +11,16 @@
 #include <cmath>
 #include <cstring>
 #include <iterator>
-#include <mutex>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <unordered_set>
 
 #include "StorageIntf.h"
 #include "psbfile/PSBMediaRegistry.h"
 #include "tjsArray.h"
 #include "tjsDictionary.h"
+#include "tjsNative.h"
 
 #include "log/TVPLog.h"
 
@@ -64,18 +66,30 @@ namespace motion::detail {
 
     namespace {
 
-        std::mutex &snapshotRegistryMutex() {
-            static std::mutex mutex;
-            return mutex;
+        // Invisible to TJS dictionary enumeration, serialization and writes.
+        struct ModuleBinding final : tTJSNativeInstance {
+            std::shared_ptr<MotionSnapshot> snapshot;
+        };
+
+        struct ModuleHandle {
+            tTJSVariant value;
+            std::shared_ptr<MotionSnapshot> snapshot;
+        };
+
+        tjs_int32 moduleBindingId() {
+            static const auto id =
+                TJSRegisterNativeClass(TJS_W("MotionPlayer.ModuleSnapshot"));
+            return id;
         }
 
-        std::unordered_map<const iTJSDispatch2 *,
-                           std::shared_ptr<MotionSnapshot>> &
-        snapshotRegistry() {
-            static std::unordered_map<const iTJSDispatch2 *,
-                                      std::shared_ptr<MotionSnapshot>>
-                registry;
-            return registry;
+        ModuleBinding *moduleBinding(const tTJSVariant &module) {
+            if(module.Type() != tvtObject || !module.AsObjectNoAddRef())
+                return nullptr;
+            iTJSNativeInstance *instance = nullptr;
+            if(TJS_FAILED(module.AsObjectNoAddRef()->NativeInstanceSupport(
+                   TJS_NIS_GETINSTANCE, moduleBindingId(), &instance)))
+                return nullptr;
+            return static_cast<ModuleBinding *>(instance);
         }
 
         std::string lowercase(std::string value) {
@@ -935,14 +949,8 @@ namespace motion::detail {
             // store each motion/priority entry by PSB array index (duplicate
             // labels preserved) with auxiliary label→index map resolving via
             // last-wins to mirror the binary's labelMap semantics.
-            auto existingIt = snapshot.clipIndexByLabel.find(label);
-            int clipIndex;
-            if(existingIt != snapshot.clipIndexByLabel.end()) {
-                clipIndex = existingIt->second;
-            } else {
-                clipIndex = static_cast<int>(snapshot.clipList.size());
-                snapshot.clipList.emplace_back();
-            }
+            const int clipIndex = static_cast<int>(snapshot.clipList.size());
+            snapshot.clipList.emplace_back();
             snapshot.clipIndexByLabel[label] = clipIndex;
             auto &clip = snapshot.clipList[clipIndex];
             clip.label = label;
@@ -1631,6 +1639,11 @@ namespace motion::detail {
     }
 
     void resetNodeTreeKeepRoot(PlayerRuntime &runtime) {
+        runtime.treeBuilt = false;
+        runtime.boundParameterData = nullptr;
+        runtime.boundNodeCount = runtime.boundParameterCount = 0;
+        runtime.layerDependencies.reset();
+        runtime.dirtyPrediction.reset();
         ++runtime.evaluationGeneration.resource;
         ++evaluationInputVersion(runtime.inputVersions,
                                  EvaluationInputKind::Resource);
@@ -1726,6 +1739,8 @@ namespace motion::detail {
             return layer;
         }
         if(const auto num = psbNumber(item)) {
+            if(!(*num >= 0 && *num < static_cast<double>(layerList.size())))
+                return nullptr;
             const int idx = static_cast<int>(*num);
             if(idx >= 0 && idx < static_cast<int>(layerList.size())) {
                 return layerList[static_cast<size_t>(idx)];
@@ -1774,7 +1789,7 @@ namespace motion::detail {
         snapshot->path = narrow(path);
         snapshot->file = file;
         snapshot->root = root;
-        snapshot->moduleValue = root->toTJSVal();
+        const auto module = root->toTJSVal();
         appendResourceAlias(*snapshot, path);
         appendResourceAlias(*snapshot, TVPExtractStorageName(path));
         PSB::registerRootResources({ path, TVPExtractStorageName(path) },
@@ -1786,13 +1801,17 @@ namespace motion::detail {
         resolveClipLayerReferences(*snapshot);
         collectControlMetadata(*snapshot);
         collectRootResources(root, *snapshot);
-        registerModuleSnapshot(snapshot->moduleValue, snapshot);
-        return snapshot;
+        static const bool compileDependencies =
+            krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_DEPENDENCIES", true);
+        if(compileDependencies)
+            compileMotionDependencies(*snapshot);
+        registerModuleSnapshot(module, snapshot);
+        return lookupModuleSnapshot(module);
     }
 
     tTJSVariant loadPSBVariant(const ttstr &path, const tjs_int decryptSeed) {
         if(const auto snapshot = loadMotionSnapshot(path, decryptSeed)) {
-            return snapshot->moduleValue;
+            return snapshot->moduleValue();
         }
 
         const auto file = loadPSBFile(path, decryptSeed);
@@ -1811,33 +1830,47 @@ namespace motion::detail {
             return;
         }
 
-        std::lock_guard lock(snapshotRegistryMutex());
-        snapshotRegistry()[module.AsObjectNoAddRef()] = snapshot;
+        auto *existing = moduleBinding(module);
+        if(existing && existing->snapshot == snapshot)
+            return;
+        // An aliasing player handle retains the dictionary. Registering it
+        // as raw data would close a cycle back to that same dictionary.
+        if(!snapshot->module.expired() || snapshot->primarySnapshot)
+            throw std::logic_error("motionplayer: expected unbound PSB data");
+        if(existing) {
+            existing->snapshot = snapshot;
+            return;
+        }
+        auto binding = std::make_unique<ModuleBinding>();
+        binding->snapshot = snapshot;
+        iTJSNativeInstance *instance = binding.get();
+        if(TJS_FAILED(module.AsObjectNoAddRef()->NativeInstanceSupport(
+               TJS_NIS_REGISTER, moduleBindingId(), &instance))) {
+            throw std::runtime_error("motionplayer: cannot bind PSB module");
+        }
+        binding.release(); // Destruct() is owned by the dictionary.
     }
 
     std::shared_ptr<MotionSnapshot>
     lookupModuleSnapshot(const tTJSVariant &module) {
-        if(module.Type() != tvtObject || module.AsObjectNoAddRef() == nullptr) {
-            return nullptr;
+        const auto *binding = moduleBinding(module);
+        if(!binding || !binding->snapshot)
+            return {};
+        const auto &snapshot = binding->snapshot;
+        auto value = snapshot->module.lock();
+        if(!value) {
+            auto handle = std::make_shared<ModuleHandle>();
+            handle->value = module;
+            handle->snapshot = snapshot;
+            value = std::shared_ptr<tTJSVariant>(handle, &handle->value);
+            snapshot->module = value;
         }
-
-        std::lock_guard lock(snapshotRegistryMutex());
-        const auto it = snapshotRegistry().find(module.AsObjectNoAddRef());
-        return it != snapshotRegistry().end() ? it->second : nullptr;
+        return std::shared_ptr<MotionSnapshot>(value, snapshot.get());
     }
 
     void unregisterModuleSnapshot(const tTJSVariant &module) {
-        if(module.Type() != tvtObject || module.AsObjectNoAddRef() == nullptr) {
-            return;
-        }
-
-        std::lock_guard lock(snapshotRegistryMutex());
-        snapshotRegistry().erase(module.AsObjectNoAddRef());
-    }
-
-    void clearModuleSnapshots() {
-        std::lock_guard lock(snapshotRegistryMutex());
-        snapshotRegistry().clear();
+        if(auto *binding = moduleBinding(module))
+            binding->snapshot.reset();
     }
 
     tTJSVariant makeArray(const std::vector<tTJSVariant> &items) {
@@ -1876,6 +1909,114 @@ namespace motion::detail {
         return result;
     }
 
+    namespace {
+        template <typename State>
+        void readTimelineDefaults(const MotionSnapshot &snapshot,
+                                  const std::string &label, State &state) {
+            const auto loop = snapshot.loopTimelines.find(label);
+            state.loop = loop != snapshot.loopTimelines.end() && loop->second;
+            const auto time = snapshot.timelineLoopTimes.find(label);
+            state.loopTime =
+                time != snapshot.timelineLoopTimes.end() ? time->second : -1.0;
+            const auto total = snapshot.timelineTotalFrames.find(label);
+            state.totalFrames = total != snapshot.timelineTotalFrames.end()
+                ? total->second
+                : 0.0;
+        }
+    } // namespace
+
+    void compileMotionDependencies(MotionSnapshot &snapshot) {
+        auto dependencies = std::make_shared<MotionDependencies>();
+        std::unordered_set<std::string> seen;
+        for(const auto *labels :
+            { &snapshot.mainTimelineLabels, &snapshot.diffTimelineLabels }) {
+            for(const auto &label : *labels) {
+                if(!seen.insert(label).second)
+                    continue;
+                auto &item = dependencies->timelines.emplace_back();
+                item.label = label;
+                readTimelineDefaults(snapshot, label, item);
+            }
+        }
+        const auto addParameter = [&](const auto &parameter) {
+            if(parameter && !dependencies->parameters.count(parameter))
+                dependencies->parameters.emplace(
+                    parameter, readParameterDefaults(parameter));
+        };
+        const auto addTable =
+            [&](const std::shared_ptr<const PSB::PSBDictionary> &object) {
+                if(!object)
+                    return;
+                if(auto parameter =
+                       std::dynamic_pointer_cast<const PSB::PSBDictionary>(
+                           (*object)["parameterize"])) {
+                    addParameter(parameter);
+                } else if(auto list = std::dynamic_pointer_cast<PSB::PSBList>(
+                              (*object)["parameter"])) {
+                    for(const auto &value : *list)
+                        addParameter(
+                            std::dynamic_pointer_cast<const PSB::PSBDictionary>(
+                                value));
+                }
+            };
+        addTable(snapshot.root);
+        if(snapshot.root)
+            addTable(std::dynamic_pointer_cast<const PSB::PSBDictionary>(
+                (*snapshot.root)["content"]));
+        for(const auto &clip : snapshot.clipList)
+            addTable(clip.motionObject);
+        compileLayerDependencies(snapshot, *dependencies);
+        snapshot.dependencies = std::move(dependencies);
+    }
+
+    void restoreTimelineDefaults(
+        std::unordered_map<std::string, TimelineState> &states,
+        const MotionDependencies &dependencies) {
+        // Recycled nodes are local to a Player. Drop stale keys even when
+        // their number happens to match a newly compiled snapshot.
+        const auto &defaults = dependencies.timelines;
+        if(states.size() != defaults.size())
+            states.clear();
+        bool rebuild = states.empty();
+        if(!rebuild) {
+            for(const auto &item : defaults) {
+                auto it = states.find(item.label);
+                if(it == states.end()) {
+                    states.clear();
+                    rebuild = true;
+                    break;
+                }
+                auto &state = it->second;
+                state.flags = 0;
+                state.playing = state.wasPlaying = false;
+                state.currentTime = 0.0;
+                state.blendRatio = 1.0;
+                state.controlInitialized = false;
+                state.controlLastAppliedTime = 0.0;
+                state.controlFrameCursor.clear();
+                state.controlTrackValues.clear();
+                state.controlTrackAnimators.clear();
+                state.blendAnimator = {};
+                state.blendAutoStop = false;
+                state.controlBlend.reset();
+                state.controlInitialValues.clear();
+                state.label = item.label;
+                state.loop = item.loop;
+                state.loopTime = item.loopTime;
+                state.totalFrames = item.totalFrames;
+            }
+        }
+        if(!rebuild)
+            return;
+        for(const auto &item : defaults) {
+            auto &state = states[item.label];
+            state.label = item.label;
+            state.loop = item.loop;
+            state.loopTime = item.loopTime;
+            state.totalFrames = item.totalFrames;
+        }
+    }
+
     void
     primeTimelineStates(std::unordered_map<std::string, TimelineState> &states,
                         const MotionSnapshot &snapshot) {
@@ -1887,18 +2028,7 @@ namespace motion::detail {
             state.controlFrameCursor.clear();
             state.controlTrackValues.clear();
             state.controlTrackAnimators.clear();
-            state.loop = snapshot.loopTimelines.find(label) !=
-                    snapshot.loopTimelines.end()
-                ? snapshot.loopTimelines.at(label)
-                : false;
-            state.loopTime = snapshot.timelineLoopTimes.find(label) !=
-                    snapshot.timelineLoopTimes.end()
-                ? snapshot.timelineLoopTimes.at(label)
-                : -1.0;
-            state.totalFrames = snapshot.timelineTotalFrames.find(label) !=
-                    snapshot.timelineTotalFrames.end()
-                ? snapshot.timelineTotalFrames.at(label)
-                : 0.0;
+            readTimelineDefaults(snapshot, label, state);
         };
 
         for(const auto &label : snapshot.mainTimelineLabels) {

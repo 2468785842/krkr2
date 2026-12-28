@@ -68,6 +68,7 @@ namespace motion {
                 }
             }
             state.savedChildAnchorPass = nullptr;
+            state.pendingChildOwner.Clear();
         }
         state.pendingChildEntry = -1;
         const auto consumeNode = [&state]() {
@@ -167,6 +168,7 @@ namespace motion {
                     if(child._runtime) {
                         // sub_6C0DE8: reset timeline keyframe cache
                         child._runtime->timelines.clear();
+                        child._runtime->playingTimelineLabels.clear();
                         // sub_6B56F8: release layer IDs for non-root nodes,
                         // keep the constructor-created root, and clear the
                         // label map.
@@ -788,6 +790,7 @@ namespace motion {
                     }
                     child._clampedEvalTime = 0.0;
                     child.frameProgress(0.0);
+                    state.pendingChildOwner = motionNode.childPlayerVar;
                     state.pendingChild = &child;
                     state.savedChildAnchorPass = child._physicsAnchorPass;
                     child._physicsAnchorPass = _physicsAnchorPass;
@@ -802,6 +805,7 @@ namespace motion {
                         krkr::frame_stats::MotionCallKind::MotionSubNodeStep,
                         &child);
                     child.frameProgress(_frameLastTime);
+                    state.pendingChildOwner = motionNode.childPlayerVar;
                     state.pendingChild = &child;
                     state.savedChildAnchorPass = child._physicsAnchorPass;
                     child._physicsAnchorPass = _physicsAnchorPass;

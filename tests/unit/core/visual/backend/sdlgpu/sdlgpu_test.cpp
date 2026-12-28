@@ -7441,6 +7441,11 @@ TEST_CASE("blend methods expose optional color and alpha_threshold params") {
     ps->SetParameterInt(thresholdId, -7);
     REQUIRE(ps->QueryParameterInt(thresholdId, threshold));
     CHECK(threshold == 0);
+    ps->SetParameterColor4B(ps->EnumParameterID("color"), 0xff808080u);
+    krkr::sdl::gpu::ResetBlendParameters(ps);
+    CHECK_FALSE(ps->QueryParameterInt(thresholdId, threshold));
+    REQUIRE(ps->QueryParameterColor4B(ps->EnumParameterID("color"), clr));
+    CHECK(clr == 0u);
 }
 
 TEST_CASE("a blend colour multiplies the source before the blend rule") {
@@ -8454,6 +8459,96 @@ TEST_CASE(
                       kSize * 4) != 0);
 }
 
+TEST_CASE(
+    "motion mesh partial uploads preserve in-flight and cached vertices") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    auto *dev = static_cast<SDL_GPUDevice *>(f.Device.Handle());
+    const auto props = SDL_GetGPUDeviceProperties(dev);
+    bool compute = false;
+    SECTION("CPU-generated base") {
+        REQUIRE(SDL_SetBooleanProperty(props, "krkr.mesh.compute", false));
+    }
+    SECTION("compute-generated base") {
+        if(!SDL_GetBooleanProperty(props, "krkr.mesh.compute", false))
+            SKIP("GPU mesh compute disabled");
+        compute = true;
+    }
+    REQUIRE(SDL_SetBooleanProperty(props, "krkr.mesh.partial", true));
+    constexpr int n = 32;
+    std::vector<uint8_t> pixels(n * n * 4);
+    for(size_t i = 0; i < pixels.size(); ++i)
+        pixels[i] = static_cast<uint8_t>(i * 43 + i / 128);
+    Texture src(f.Device, n, n, pixels.data(), n * 4, true);
+    const tTVPRect rect(0, 0, n, n);
+    using Grid = std::array<tTVPPointD, 81>;
+    Grid original{};
+    for(int i = 0; i < 81; ++i)
+        original[i] = { (i % 9) * 4.0, (i / 9) * 4.0 };
+    original[10].x += 0.75; // Keep the full grid even with adaptive LOD.
+    const krkr::mesh::Projection direct{};
+    auto draw = [&](Texture &dst, const Grid &points) {
+        krkr::mesh::DrawScope scope(points.data(), direct, 0, 0);
+        REQUIRE(f.Device.WarpMeshCopy(dst, src, rect, rect, points.data(), 9, 9,
+                                      false));
+    };
+    Texture warm(f.Device, n, n, nullptr, 0, true);
+    draw(warm, original);
+    draw(warm, original);
+    if(compute &&
+       SDL_GetNumberProperty(props, "krkr.mesh.dispatches", 0) != 2) {
+        if(std::getenv("KRKR2_REQUIRE_GPU_MESH"))
+            FAIL("GPU grid not dispatched");
+        SKIP("No compatible GPU mesh compute device");
+    }
+    Grid middle = original, corners = original;
+    middle[40].x += 2;
+    middle[41].y -= 1;
+    corners.front().x -= 2;
+    corners.back().y += 3;
+    Texture first(f.Device, n, n, nullptr, 0, true);
+    Texture second(f.Device, n, n, nullptr, 0, true);
+    Texture unchanged(f.Device, n, n, nullptr, 0, true);
+    REQUIRE(first.Upload());
+    REQUIRE(second.Upload());
+    REQUIRE(unchanged.Upload());
+    const auto before = SnapshotTransferStats();
+    {
+        DrawBatchScope batch;
+        draw(first, middle);
+        draw(second, corners);
+        draw(unchanged, original);
+    }
+    const auto after = SnapshotTransferStats();
+    CHECK(after.meshPartialUploads == before.meshPartialUploads + 2);
+    // Two interior vertices occur six times each, TL and BR once each.
+    CHECK(after.meshPartialBytes == before.meshPartialBytes + 14 * 8);
+    CHECK(after.meshCacheMisses == before.meshCacheMisses + 2);
+    CHECK(after.meshCacheHits == before.meshCacheHits + 1);
+    auto equal = [&](Texture &actual, Texture &expected) {
+        REQUIRE(actual.Download());
+        REQUIRE(expected.Download());
+        for(int y = 0; y < n; ++y)
+            REQUIRE(std::memcmp(actual.GetScanLineForRead(y),
+                                expected.GetScanLineForRead(y), n * 4) == 0);
+    };
+    equal(unchanged, warm);
+    // A repeat promotes each mesh by generating full vertices independently.
+    Texture full(f.Device, n, n, nullptr, 0, true);
+    draw(full, middle);
+    equal(first, full);
+    draw(full, corners);
+    equal(second, full);
+    Grid dense = original;
+    for(auto &p : dense)
+        p.x += 0.5;
+    draw(full, dense);
+    CHECK(SnapshotTransferStats().meshPartialUploads ==
+          after.meshPartialUploads);
+}
+
 TEST_CASE("operator pipelines are reused across repeated draws") {
     using namespace krkr::sdl::gpu;
     GpuFixture f;
@@ -8628,6 +8723,25 @@ TEST_CASE("motion surface GPU vertices match CPU mesh pixels") {
             FAIL("GPU surface not dispatched");
         SKIP("No compatible GPU mesh compute device");
     }
+    Texture probe(f.Device, n, n, blank.data(), n * 4, true);
+    {
+        krkr::mesh::DrawScope draw(points.data(), view, 1, 2);
+        REQUIRE(f.Device.WarpMeshCopy(probe, src, rect, rect, points.data(), 9,
+                                      9, false));
+        const auto promoted = SnapshotTransferStats();
+        // The shader consumes the camera directly, independent of the CPU
+        // fallback grid. An equal grid must not hide a changed GPU program.
+        view.cameraX += 1.0;
+        REQUIRE(f.Device.WarpMeshCopy(probe, src, rect, rect, points.data(), 9,
+                                      9, false));
+        CHECK(SnapshotTransferStats().meshCacheMisses ==
+              promoted.meshCacheMisses + 1);
+    }
+    const auto afterSurface = SnapshotTransferStats();
+    REQUIRE(f.Device.WarpMeshCopy(probe, src, rect, rect, points.data(), 9, 9,
+                                  false));
+    CHECK(SnapshotTransferStats().meshCacheMisses ==
+          afterSurface.meshCacheMisses + 1);
     SDL_SetBooleanProperty(props, "krkr.mesh.compute", false);
     REQUIRE(f.Device.WarpMeshCopy(cpu, src, rect, rect, points.data(), 9, 9,
                                   false));

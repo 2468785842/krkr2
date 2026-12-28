@@ -124,17 +124,25 @@ vec2 surfacePoint(int depth, float u, float v) {
     return result;
 }
 
+void writeVertex(int vertex, vec2 p, vec2 uv) {
+    const int base = 5 * vertex;
+    outputData.data[base] = p.x;
+    outputData.data[base + 1] = p.y;
+    outputData.data[base + 2] = uv.x;
+    outputData.data[base + 3] = uv.y;
+    outputData.data[base + 4] = 1.0f;
+}
+
 void main() {
     const uint invocation = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * gl_NumWorkGroups.x * gl_WorkGroupSize.x;
     if (meta.w <= 0 || invocation >= uint(meta.w)) {
         return;
     }
 
-    const int i = int(invocation);
-    const int cell = i / 6;
-    const int corner = i % 6;
-    const int x = cell % (meta.x - 1) + ((corner == 1 || corner == 3 || corner == 4) ? 1 : 0);
-    const int y = cell / (meta.x - 1) + ((corner == 2 || corner == 4 || corner == 5) ? 1 : 0);
+    // One invocation owns a grid point and every occurrence of that point
+    // in the triangle list. Adjacent cells never write the same output slot.
+    const int x = int(invocation) % meta.x;
+    const int y = int(invocation) / meta.x;
 
     precise vec2 p;
     if (meta.z != 0) {
@@ -142,20 +150,36 @@ void main() {
         precise float v = float(x) / float(meta.x - 1);
         p = surfacePoint(meta.z, u, v);
     } else {
-        const int gridIndex = y * meta.x + x;
+        const int gridIndex = int(invocation);
         p = vec2(inputData.data[gridIndex * 2], inputData.data[gridIndex * 2 + 1]);
     }
 
-    const int outBase = 5 * i;
-    outputData.data[outBase] = p.x;
-    outputData.data[outBase + 1] = p.y;
     precise float scaledX = rect.z * float(x);
     precise float offsetX = scaledX / float(meta.x - 1);
     precise float outU = rect.x + offsetX;
     precise float scaledY = rect.w * float(y);
     precise float offsetY = scaledY / float(meta.y - 1);
     precise float outV = rect.y + offsetY;
-    outputData.data[outBase + 2] = outU;
-    outputData.data[outBase + 3] = outV;
-    outputData.data[outBase + 4] = 1.0f;
+    precise vec2 uv = vec2(outU, outV);
+    // Per cell: TL, TR, BL, TR, BR, BL. Preserve the original primitive
+    // order, including for folded or overlapping patches.
+    const int cols = meta.x - 1;
+    if (y < meta.y - 1) {
+        if (x < cols)
+            writeVertex(6 * (y * cols + x), p, uv);
+        if (x > 0) {
+            const int left = 6 * (y * cols + x - 1);
+            writeVertex(left + 1, p, uv);
+            writeVertex(left + 3, p, uv);
+        }
+    }
+    if (y > 0) {
+        if (x < cols) {
+            const int above = 6 * ((y - 1) * cols + x);
+            writeVertex(above + 2, p, uv);
+            writeVertex(above + 5, p, uv);
+        }
+        if (x > 0)
+            writeVertex(6 * ((y - 1) * cols + x - 1) + 4, p, uv);
+    }
 }

@@ -6,9 +6,13 @@
 #include "FrameDiagnostics.h"
 #include "EnvSwitch.h"
 #include "Krkr2Profile.h"
+#include "MotionMesh.h"
+#include "MotionMeshBatch.h"
 #include "PrivateMotionGLL.h"
 #include "RenderManager.h"
+#include "RenderItemCache.h"
 #include "SourceCache.h"
+#include "SdlGpu.h"
 #include "ncbind.hpp"
 
 #include <algorithm>
@@ -174,7 +178,7 @@ namespace motion {
                item.rawFlag16 || item.opacity == 0) {
                 return false;
             }
-            if(preview && !item.skipFlag1) {
+            if(preview && item.skipFlag1) {
                 return false;
             }
             return !item.sourceKey.empty();
@@ -201,19 +205,11 @@ namespace motion {
                 return;
             }
 
-            queueItem.points.reserve(item.meshPoints.size() / 2u);
-            for(size_t i = 0; i + 1 < item.meshPoints.size(); i += 2) {
+            queueItem.points.reserve(item.worldPoints().size() / 2u);
+            for(size_t i = 0; i + 1 < item.worldPoints().size(); i += 2) {
                 queueItem.points.push_back(
-                    { item.meshPoints[i], item.meshPoints[i + 1] });
+                    { item.worldPoints()[i], item.worldPoints()[i + 1] });
             }
-        }
-
-        unsigned int d3dPackedColorWithOpacity(const PreparedRenderItem &item,
-                                               int opacity) {
-            const auto base = item.packedColors[0];
-            const auto rgb =
-                base == 0xFF808080u ? 0x00FFFFFFu : (base & 0x00FFFFFFu);
-            return rgb | (static_cast<unsigned int>(opacity) << 24u);
         }
 
         tTVPLayerType accurateSlaLayerType(int rawBlendMode) {
@@ -463,7 +459,8 @@ namespace motion {
                 return false;
             }
             bool hasDrawableMaskTarget = false;
-            for(auto *ancestor = item; ancestor;
+            int depth = 0;
+            for(auto *ancestor = item; ancestor && depth++ < 256;
                 ancestor = ancestor->parentItem) {
                 ancestor->stencilMaskRef = ref;
                 if(!ancestor->rawFlag16 && !ancestor->skipFlag0 &&
@@ -529,54 +526,21 @@ namespace motion {
                             const PreparedRenderItem &item,
                             iTVPTexture2D *sourceTexture,
                             const std::vector<tTVPPointD> &meshPoints) {
-            if(item.meshDivX < 2 || item.meshDivY < 2 ||
-               meshPoints.size() < static_cast<size_t>(item.meshDivX) *
-                       static_cast<size_t>(item.meshDivY)) {
-                return false;
-            }
-
-            const double srcW = sourceTexture->GetWidth();
-            const double srcH = sourceTexture->GetHeight();
-            for(int y = 0; y < item.meshDivY - 1; ++y) {
-                const double v0 = static_cast<double>(y) /
-                    static_cast<double>(item.meshDivY - 1);
-                const double v1 = static_cast<double>(y + 1) /
-                    static_cast<double>(item.meshDivY - 1);
-                for(int x = 0; x < item.meshDivX - 1; ++x) {
-                    const double u0 = static_cast<double>(x) /
-                        static_cast<double>(item.meshDivX - 1);
-                    const double u1 = static_cast<double>(x + 1) /
-                        static_cast<double>(item.meshDivX - 1);
-                    const auto &p0 = meshPoints[y * item.meshDivX + x];
-                    const auto &p1 = meshPoints[y * item.meshDivX + x + 1];
-                    const auto &p2 = meshPoints[(y + 1) * item.meshDivX + x];
-                    const auto &p3 =
-                        meshPoints[(y + 1) * item.meshDivX + x + 1];
-                    std::array<tTVPPointD, 6> dst{ {
-                        p0,
-                        p1,
-                        p2,
-                        p1,
-                        p2,
-                        p3,
-                    } };
-                    std::array<tTVPPointD, 6> src{ {
-                        { std::floor(srcW * u0), std::floor(srcH * v0) },
-                        { std::ceil(srcW * u1), std::floor(srcH * v0) },
-                        { std::floor(srcW * u0), std::ceil(srcH * v1) },
-                        { std::ceil(srcW * u1), std::floor(srcH * v0) },
-                        { std::floor(srcW * u0), std::ceil(srcH * v1) },
-                        { std::ceil(srcW * u1), std::ceil(srcH * v1) },
-                    } };
-                    tRenderTexQuadArray::Element srcTex[] = {
-                        tRenderTexQuadArray::Element(sourceTexture, src.data())
-                    };
-                    TVPGetRenderManager()->OperateTriangles(
-                        method, 2, target, target, targetRect, dst.data(),
-                        tRenderTexQuadArray(srcTex));
-                }
-            }
-            return true;
+            const tTVPRect src(0, 0,
+                               static_cast<int>(sourceTexture->GetWidth()),
+                               static_cast<int>(sourceTexture->GetHeight()));
+            const MotionMeshDraw draw{ method, target, sourceTexture,
+                                       targetRect };
+            MotionMeshBatch batch;
+            const bool canMerge = !item.stencilMaskRef &&
+                !item.stencilWriteRef && draw.canMerge(src);
+            const bool valid =
+                batch.append(meshPoints, item.meshDivX, item.meshDivY, src,
+                             targetRect, canMerge, draw);
+            batch.flush(draw);
+            if(auto *stats = krkr::frame_stats::current)
+                stats->mergedMeshCells += batch.merged;
+            return valid;
         }
 
         bool shouldSkipD3DRenderItem(const PreparedRenderItem &item,
@@ -607,12 +571,16 @@ namespace motion {
             return false;
         }
 
-        auto *sharedAdaptor = ensureSharedD3DAdaptor(resolvedTarget);
-        if(!sharedAdaptor) {
+        if(!ensureSharedD3DAdaptor(_sharedD3DAdaptor)) {
+            return false;
+        }
+        // Keep the target alive across callbacks which clear the player.
+        auto sharedAdaptor = _sharedD3DAdaptor;
+        if(!sharedAdaptor || !sharedAdaptor->getCanvasCaptureEnabled()) {
             return false;
         }
 
-        if(!renderToD3DAdaptor(sharedAdaptor)) {
+        if(!renderToD3DAdaptor(sharedAdaptor.get(), true)) {
             return false;
         }
 
@@ -629,7 +597,6 @@ namespace motion {
             return false;
         }
 
-        targetLayer->Update(false);
         _runtime->lastCanvas = tTJSVariant(resolvedTarget, resolvedTarget);
         return true;
     }
@@ -685,7 +652,7 @@ namespace motion {
 
         // Player_ResolveSLATarget @ 0x6D5948 owns PrivateMotionGLL sizing;
         // Player_RenderMotionFrame @ 0x6DE738 only emits render commands.
-        buildRenderCommands(canvasWidth, canvasHeight);
+        buildRenderCommands(canvasWidth, canvasHeight, false);
         if(_runtime && _runtime->sourceCacheNative) {
             for(const auto &item : _runtime->preparedRenderItems) {
                 if(!shouldQueuePrivateMotionGLLRenderItem(item, _preview)) {
@@ -695,6 +662,8 @@ namespace motion {
                     _runtime->sourceCacheNative->loadRenderSourceTextureByName(
                         detail::widen(item.sourceKey), item.srcRef,
                         item.blendMode, item.packedColors);
+                if(!sourceTexture)
+                    continue;
                 PrivateMotionGLLRenderItemInput queueItem;
                 queueItem.opacity = privateMotionGLLOpacity(item, _preview);
                 queueItem.stencilMaskRef = item.stencilMaskRef;
@@ -737,7 +706,7 @@ namespace motion {
         {
             Timer timer(&Counters::slaCommands);
             KRKR2_ZONE("motion.draw.sla.commands");
-            buildRenderCommands(canvasWidth, canvasHeight);
+            buildRenderCommands(canvasWidth, canvasHeight, false);
         }
 
         iTJSDispatch2 *layerTreeOwner = resolveMainWindowOwnerObject();
@@ -747,18 +716,18 @@ namespace motion {
 
         struct AccurateSlaStateScope {
             SeparateLayerAdaptor *sla = nullptr;
-            explicit AccurateSlaStateScope(SeparateLayerAdaptor *value) :
-                sla(value) {
-                if(sla) {
-                    sla->beginAccurateRenderPass();
-                }
-            }
             ~AccurateSlaStateScope() {
                 if(sla) {
                     sla->endAccurateRenderPass();
                 }
             }
-        } stateScope(sla);
+        } stateScope{ sla };
+        // The adaptor can recycle the same Layer for different players.
+        // Pixel revisions are only authoritative across our own passes.
+        if(sla && !sla->beginAccurateRenderPass(_runtime)) {
+            _accurateSlaCopyCache.clear();
+            _stableMaskGroups.reset();
+        }
 
         struct AccurateSlaItemLayer {
             iTJSDispatch2 *object = nullptr;
@@ -796,7 +765,11 @@ namespace motion {
             }
 
             item.rawFlag20 = true;
-            persistNativeRenderItemFieldLifetime(item);
+            if(const auto owner = item.nativeOwner.lock())
+                owner
+                    ->renderItemNativeFieldLifetimeByNode
+                        [item.nativeLifetimeKey]
+                    .rawFlag20 = true;
             item.leafLayer = layerVariant;
             return { layerObject, createdOrChanged };
         };
@@ -922,6 +895,10 @@ namespace motion {
             krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_SLA_DIRECT_MASK", true);
         // A forward reference reads the clean image before its own mask pass.
         // Reject baked pixels at copy time, before the first reader sees them.
+        if(copyCacheEnabled && !_accurateSlaCopyCache.empty() &&
+           _runtime->sourceCacheNative)
+            _runtime->sourceCacheNative->refreshLayerRevisions();
+
         using LayerKey = std::pair<const void *, int>;
         auto layerKey = [&](const auto &item) -> LayerKey {
             return { item.nativeLifetimeOwner != nullptr
@@ -930,7 +907,8 @@ namespace motion {
                      item.nodeIndex };
         };
         std::set<LayerKey> maskInputs;
-        if(copyCacheEnabled && maskCacheEnabled) {
+        const bool hasMasks = _runtime->preparedHasSurfaceMasks;
+        if(hasMasks && copyCacheEnabled && maskCacheEnabled) {
             for(const auto &item : _runtime->preparedRenderItems) {
                 if(item.hasOwnSource) {
                     for(const auto &ref : item.surfaceMaskRefs)
@@ -941,7 +919,6 @@ namespace motion {
         struct RenderedSlaLayer {
             iTJSDispatch2 *object = nullptr;
             RenderClipRect clip;
-            int nodeIndex = 0;
         };
         std::map<std::pair<const void *, int>, RenderedSlaLayer>
             renderedSlaLayers;
@@ -961,10 +938,12 @@ namespace motion {
             const bool meshGeometryValid =
                 (item.meshType == 1 || item.meshType == 2) &&
                 item.meshDivX >= 2 && item.meshDivY >= 2 &&
-                !item.meshPoints.empty();
+                !item.worldPoints().empty();
             if(auto existing = _accurateSlaCopyCache.find(itemLayerObject);
-               existing != _accurateSlaCopyCache.end())
+               existing != _accurateSlaCopyCache.end()) {
                 existing->second.valid = false;
+                existing->second.pixels.reset();
+            }
             if(!copyCacheEnabled)
                 _accurateSlaCopyCache.erase(itemLayerObject);
             Timer copyTimer(&Counters::slaCopy);
@@ -1031,11 +1010,16 @@ namespace motion {
             } else if(meshGeometryValid) {
                 {
                     Timer meshTimer(&Counters::slaMeshBuild);
-                    fillMeshPoints(localPoints, item.meshPoints, offsetX,
+                    fillMeshPoints(localPoints, item.worldPoints(), offsetX,
                                    offsetY);
                 }
                 {
                     Timer copyCallTimer(&Counters::slaCopyCall);
+                    // These points already include the SLA clip offset. Tag
+                    // the draw for optional LOD without adding a projection.
+                    static const krkr::mesh::Projection directGrid{};
+                    krkr::mesh::DrawScope scope(localPoints.data(), directGrid,
+                                                0, 0);
                     itemLayer->MeshCopy(localPoints.data(), item.meshDivX,
                                         item.meshDivY, sourceImage, sourceRect,
                                         motionStretchType(), true);
@@ -1052,7 +1036,7 @@ namespace motion {
                         fmt::format("meshType={} meshDiv=({},{}) "
                                     "meshPoints={} clip=[{},{},{},{}]",
                                     item.meshType, item.meshDivX, item.meshDivY,
-                                    static_cast<int>(item.meshPoints.size()),
+                                    static_cast<int>(item.worldPoints().size()),
                                     clip.left, clip.top, clip.right,
                                     clip.bottom));
                 }
@@ -1137,7 +1121,7 @@ namespace motion {
                 const bool meshGeometryValid =
                     (item.meshType == 1 || item.meshType == 2) &&
                     item.meshDivX >= 2 && item.meshDivY >= 2 &&
-                    !item.meshPoints.empty();
+                    !item.worldPoints().empty();
                 const bool geometryValid =
                     item.meshType == 0 || meshGeometryValid;
                 bool reusedCopy = false;
@@ -1168,14 +1152,14 @@ namespace motion {
                                         });
                                 }
                             } else if(cached.localPoints.size() * 2u ==
-                                      item.meshPoints.size()) {
+                                      item.worldPoints().size()) {
                                 localGeometrySame = true;
                                 for(size_t i = 0;
-                                    i + 1 < item.meshPoints.size(); i += 2) {
+                                    i + 1 < item.worldPoints().size(); i += 2) {
                                     const double x = static_cast<double>(
-                                        item.meshPoints[i] + offsetX);
+                                        item.worldPoints()[i] + offsetX);
                                     const double y = static_cast<double>(
-                                        item.meshPoints[i + 1] + offsetY);
+                                        item.worldPoints()[i + 1] + offsetY);
                                     if(cached.localPoints[i / 2].x != x ||
                                        cached.localPoints[i / 2].y != y) {
                                         localGeometrySame = false;
@@ -1196,6 +1180,9 @@ namespace motion {
                             itemLayer->GetHeight() ==
                                 static_cast<tjs_uint>(clipHeight) &&
                             itemLayer->GetMainImage() != nullptr &&
+                            cached.pixels &&
+                            cached.pixels->GetTexture() ==
+                                itemLayer->GetMainImage()->GetTexture() &&
                             !(cached.maskApplied &&
                               (item.surfaceMaskRefs.empty() ||
                                maskInputs.count(layerKey(item))));
@@ -1216,6 +1203,10 @@ namespace motion {
                 if(!reusedCopy) {
                     if(!copySlaItemLayerNow(item, itemLayerObject, itemLayer,
                                             clip, clipWidth, clipHeight)) {
+                        // The ordinal may have retained last frame's visible
+                        // layer even when its current source cannot be read.
+                        itemLayer->SetVisible(false);
+                        renderedSlaLayers.erase(layerKey(item));
                         continue;
                     }
                 }
@@ -1241,8 +1232,8 @@ namespace motion {
                 itemLayer->SetVisible(true);
                 itemLayer->SetOpacity(std::clamp(item.opacity, 0, 255));
             }
-            renderedSlaLayers[layerKey(item)] = { itemLayerObject, clip,
-                                                  item.nodeIndex };
+            if(hasMasks)
+                renderedSlaLayers[layerKey(item)] = { itemLayerObject, clip };
             ++renderedItems;
         }
 
@@ -1254,6 +1245,11 @@ namespace motion {
         std::set<LayerKey> maskedItems;
         auto *maskDebug = detail::motionDebugAggregate();
         unsigned directMasks = 0, accumulatedMasks = 0;
+        static const bool groupCacheEnabled =
+            krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_GROUP_CACHE", false);
+        if(groupCacheEnabled)
+            _stableMaskGroups.begin(krkr::sdl::gpu::SharedDeviceCreateCount(),
+                                    _runtime->sourceCacheNative->revision());
         struct MaskSource {
             iTJSDispatch2 *object;
             iTVPBaseBitmap *image = nullptr;
@@ -1268,172 +1264,213 @@ namespace motion {
                 static_cast<const void *>(layerObject));
             return it == _accurateSlaCopyCache.end() ? nullptr : &it->second;
         };
-        for(auto &item : _runtime->preparedRenderItems) {
-            if(item.surfaceMaskRefs.empty() || !item.hasOwnSource) {
-                continue;
-            }
-            const void *ownerKey = item.nativeLifetimeOwner != nullptr
-                ? static_cast<const void *>(item.nativeLifetimeOwner)
-                : static_cast<const void *>(_runtime.get());
-            const auto dstIt =
-                renderedSlaLayers.find({ ownerKey, item.nodeIndex });
-            if(dstIt == renderedSlaLayers.end() || !dstIt->second.object) {
-                continue;
-            }
-            const RenderClipRect dstClip = dstIt->second.clip;
-            iTJSDispatch2 *dstObject = dstIt->second.object;
-            const int dstWidth = dstClip.right - dstClip.left;
-            const int dstHeight = dstClip.bottom - dstClip.top;
-            if(dstWidth <= 0 || dstHeight <= 0) {
-                continue;
-            }
-            maskSources.clear();
-            maskDeps.clear();
-            auto *dstEntry =
-                copyCacheEnabled ? findSlaCacheEntry(dstObject) : nullptr;
-            bool maskCacheable = copyCacheEnabled && maskCacheEnabled &&
-                dstEntry && dstEntry->valid;
-            for(const auto &ref : item.surfaceMaskRefs) {
-                const auto maskIt = renderedSlaLayers.find(ref);
-                if(maskIt == renderedSlaLayers.end() ||
-                   !maskIt->second.object) {
+        if(hasMasks)
+            for(auto &item : _runtime->preparedRenderItems) {
+                if(item.surfaceMaskRefs.empty() || !item.hasOwnSource) {
                     continue;
                 }
-                const auto &maskLayer = maskIt->second;
-                auto *maskSource = resolveNativeLayer(maskLayer.object);
-                auto *maskImage =
-                    maskSource ? maskSource->GetMainImage() : nullptr;
-                if(!maskImage || maskImage->GetWidth() <= 0 ||
-                   maskImage->GetHeight() <= 0) {
+                const void *ownerKey = item.nativeLifetimeOwner != nullptr
+                    ? static_cast<const void *>(item.nativeLifetimeOwner)
+                    : static_cast<const void *>(_runtime.get());
+                const auto dstIt =
+                    renderedSlaLayers.find({ ownerKey, item.nodeIndex });
+                if(dstIt == renderedSlaLayers.end() || !dstIt->second.object) {
                     continue;
                 }
-                const int relLeft = maskLayer.clip.left - dstClip.left;
-                const int relTop = maskLayer.clip.top - dstClip.top;
-                maskSources.push_back(
-                    { maskLayer.object, maskImage, relLeft, relTop });
-                if(!maskCacheable) {
+                const RenderClipRect dstClip = dstIt->second.clip;
+                iTJSDispatch2 *dstObject = dstIt->second.object;
+                const int dstWidth = dstClip.right - dstClip.left;
+                const int dstHeight = dstClip.bottom - dstClip.top;
+                if(dstWidth <= 0 || dstHeight <= 0) {
                     continue;
                 }
-                auto *maskEntry = findSlaCacheEntry(maskLayer.object);
-                if(!maskEntry || !maskEntry->valid) {
-                    maskCacheable = false;
-                    maskDeps.clear();
-                    continue;
-                }
-                AccurateSlaMaskDep dep;
-                dep.layerObject = static_cast<const void *>(maskLayer.object);
-                dep.pixelRevision = maskEntry->pixelRevision;
-                dep.relLeft = relLeft;
-                dep.relTop = relTop;
-                dep.width = static_cast<int>(maskImage->GetWidth());
-                dep.height = static_cast<int>(maskImage->GetHeight());
-                maskDeps.push_back(dep);
-            }
-            const bool hasMaskSource = !maskSources.empty();
-
-            if(maskCacheable && dstEntry) {
-                const bool sameMaskState =
-                    dstEntry->maskApplied == hasMaskSource &&
-                    (!hasMaskSource || dstEntry->maskDeps == maskDeps);
-                if(sameMaskState) {
-                    if(hasMaskSource) {
-                        if(maskDebug)
-                            maskedItems.insert(layerKey(item));
-                        if(auto *stats = current)
-                            ++stats->slaReusedMaskItems;
+                maskSources.clear();
+                maskDeps.clear();
+                auto *dstEntry =
+                    copyCacheEnabled ? findSlaCacheEntry(dstObject) : nullptr;
+                bool maskCacheable = copyCacheEnabled && maskCacheEnabled &&
+                    dstEntry && dstEntry->valid;
+                for(const auto &ref : item.surfaceMaskRefs) {
+                    const auto maskIt = renderedSlaLayers.find(ref);
+                    if(maskIt == renderedSlaLayers.end() ||
+                       !maskIt->second.object) {
+                        continue;
                     }
-                    continue;
+                    const auto &maskLayer = maskIt->second;
+                    auto *maskSource = resolveNativeLayer(maskLayer.object);
+                    auto *maskImage =
+                        maskSource ? maskSource->GetMainImage() : nullptr;
+                    if(!maskImage || maskImage->GetWidth() <= 0 ||
+                       maskImage->GetHeight() <= 0) {
+                        continue;
+                    }
+                    const int relLeft = maskLayer.clip.left - dstClip.left;
+                    const int relTop = maskLayer.clip.top - dstClip.top;
+                    maskSources.push_back(
+                        { maskLayer.object, maskImage, relLeft, relTop });
+                    if(!maskCacheable) {
+                        continue;
+                    }
+                    auto *maskEntry = findSlaCacheEntry(maskLayer.object);
+                    if(!maskEntry || !maskEntry->valid) {
+                        maskCacheable = false;
+                        maskDeps.clear();
+                        continue;
+                    }
+                    AccurateSlaMaskDep dep;
+                    dep.layerObject =
+                        static_cast<const void *>(maskLayer.object);
+                    dep.pixelRevision = maskEntry->pixelRevision;
+                    dep.relLeft = relLeft;
+                    dep.relTop = relTop;
+                    dep.width = static_cast<int>(maskImage->GetWidth());
+                    dep.height = static_cast<int>(maskImage->GetHeight());
+                    maskDeps.push_back(dep);
                 }
-            }
-            // 目标像素已经烘入旧遮罩且无法判定当前遮罩一致时必须先恢复
-            // 干净底图，否则会在已遮罩结果上再次裁剪。目标底图本身未变
-            // （复制缓存命中）时由这里补拷，随后再走当前遮罩。
-            if(dstEntry && dstEntry->maskApplied &&
-               (!maskCacheable || !hasMaskSource ||
-                dstEntry->maskDeps != maskDeps)) {
-                auto *dstLayer = resolveNativeLayer(dstObject);
-                if(!dstLayer ||
-                   !copySlaItemLayerNow(item, dstObject, dstLayer, dstClip,
-                                        dstWidth, dstHeight)) {
-                    renderedSlaLayers.erase(dstIt);
-                    if(dstLayer)
-                        dstLayer->SetVisible(false);
-                    continue;
-                }
-                dstEntry = findSlaCacheEntry(dstObject);
-                if(!hasMaskSource) {
-                    continue;
-                }
-            } else if(!hasMaskSource) {
-                continue;
-            }
+                const bool hasMaskSource = !maskSources.empty();
 
-            Timer maskTimer(&Counters::slaMask);
-            // sdl3 draws all referenced mask layers into one cleared mask
-            // target (source-over alpha), then draws the icon with SetMask
-            // (cutoff alpha < 0.5 = 128). Accumulate the already-rendered
-            // mask layers into a temporary hidden layer, then cut once.
-            const auto &single = maskSources.front();
-            bool applied = false;
-            // Source-over on transparent black preserves source alpha. A
-            // partial overlap still needs the zero border of the accumulator.
-            if(directMaskEnabled && maskSources.size() == 1 &&
-               single.object != dstObject &&
-               coversMaskTarget(
-                   single.relLeft, single.relTop, single.image->GetWidth(),
-                   single.image->GetHeight(), dstWidth, dstHeight)) {
-                applied = applyMotionAlphaMask(dstObject, 0, 0, single.object,
-                                               -single.relLeft, -single.relTop,
-                                               dstWidth, dstHeight, 128, 5, 4);
-            }
-            if(applied) {
-                ++directMasks;
-            } else {
-                ++accumulatedMasks;
-                bool hasAccumSource = false;
-                iTJSDispatch2 *maskAccumObject = ensureReusableLayerObject(
-                    _runtime->surfaceMaskAccumLayer, layerTreeOwner,
-                    targetLayerObject, ltAlpha, false);
-                auto *maskAccumLayer = resolveNativeLayer(maskAccumObject);
-                if(maskAccumObject && maskAccumLayer &&
-                   prepareLayerForRender(maskAccumObject, dstWidth, dstHeight,
-                                         0x00000000)) {
-                    maskAccumLayer->SetVisible(false);
-                    for(const auto &source : maskSources) {
-                        const tTVPRect maskRect(0, 0, source.image->GetWidth(),
-                                                source.image->GetHeight());
-                        maskAccumLayer->OperateRect(source.relLeft,
-                                                    source.relTop, source.image,
-                                                    maskRect, omAlpha, 255);
-                        hasAccumSource = true;
+                if(maskCacheable && dstEntry) {
+                    const bool sameMaskState =
+                        dstEntry->maskApplied == hasMaskSource &&
+                        (!hasMaskSource || dstEntry->maskDeps == maskDeps);
+                    if(sameMaskState) {
+                        if(hasMaskSource) {
+                            if(maskDebug)
+                                maskedItems.insert(layerKey(item));
+                            if(auto *stats = current)
+                                ++stats->slaReusedMaskItems;
+                        }
+                        continue;
                     }
                 }
-                if(hasAccumSource)
-                    applied = applyMotionAlphaMask(
-                        dstObject, 0, 0, maskAccumObject, 0, 0, dstWidth,
-                        dstHeight, 128, 5, 4);
-            }
-            if(applied) {
-                if(maskDebug)
-                    maskedItems.insert(layerKey(item));
-                if(maskCacheable) {
+                // 目标像素已经烘入旧遮罩且无法判定当前遮罩一致时必须先恢复
+                // 干净底图，否则会在已遮罩结果上再次裁剪。目标底图本身未变
+                // （复制缓存命中）时由这里补拷，随后再走当前遮罩。
+                if(dstEntry && dstEntry->maskApplied &&
+                   (!maskCacheable || !hasMaskSource ||
+                    dstEntry->maskDeps != maskDeps)) {
+                    auto *dstLayer = resolveNativeLayer(dstObject);
+                    if(!dstLayer ||
+                       !copySlaItemLayerNow(item, dstObject, dstLayer, dstClip,
+                                            dstWidth, dstHeight)) {
+                        renderedSlaLayers.erase(dstIt);
+                        if(dstLayer)
+                            dstLayer->SetVisible(false);
+                        continue;
+                    }
                     dstEntry = findSlaCacheEntry(dstObject);
-                    if(dstEntry) {
-                        dstEntry->maskApplied = true;
-                        dstEntry->maskDeps = maskDeps;
-                        dstEntry->pixelRevision = ++_accurateSlaPixelRevision;
+                    if(!hasMaskSource) {
+                        continue;
+                    }
+                } else if(!hasMaskSource) {
+                    continue;
+                }
+
+                if(dstEntry)
+                    dstEntry->pixels.reset();
+                Timer maskTimer(&Counters::slaMask);
+                // sdl3 draws all referenced mask layers into one cleared mask
+                // target (source-over alpha), then draws the icon with SetMask
+                // (cutoff alpha < 0.5 = 128). Accumulate the already-rendered
+                // mask layers into a temporary hidden layer, then cut once.
+                const auto &single = maskSources.front();
+                bool applied = false;
+                // Source-over on transparent black preserves source alpha. A
+                // partial overlap still needs the zero border of the
+                // accumulator.
+                if(directMaskEnabled && maskSources.size() == 1 &&
+                   single.object != dstObject &&
+                   coversMaskTarget(
+                       single.relLeft, single.relTop, single.image->GetWidth(),
+                       single.image->GetHeight(), dstWidth, dstHeight)) {
+                    applied = applyMotionAlphaMask(
+                        dstObject, 0, 0, single.object, -single.relLeft,
+                        -single.relTop, dstWidth, dstHeight, 128, 5, 4);
+                }
+                // Cache only a transparent, background-independent group, never
+                // its destination. The same group can clip changing sprites.
+                const bool isolated = !applied && groupCacheEnabled &&
+                    maskCacheable &&
+                    _stableMaskGroups.fits(dstWidth, dstHeight) &&
+                    std::none_of(maskSources.begin(), maskSources.end(),
+                                 [&](const auto &source) {
+                                     return source.object == dstObject;
+                                 });
+                if(applied) {
+                    ++directMasks;
+                } else if(isolated) {
+                    if(auto cached = _stableMaskGroups.find(dstWidth, dstHeight,
+                                                            maskDeps)) {
+                        applied = applyBitmapAlphaMask(
+                            dstObject, 0, 0, cached.get(), 0, 0, dstWidth,
+                            dstHeight, 128, 5, 4);
+                        if(applied && current)
+                            ++current->groupHits;
+                    }
+                }
+                if(!applied) {
+                    ++accumulatedMasks;
+                    bool hasAccumSource = false;
+                    iTJSDispatch2 *maskAccumObject = ensureReusableLayerObject(
+                        _runtime->surfaceMaskAccumLayer, layerTreeOwner,
+                        targetLayerObject, ltAlpha, false);
+                    auto *maskAccumLayer = resolveNativeLayer(maskAccumObject);
+                    if(maskAccumObject && maskAccumLayer &&
+                       prepareLayerForRender(maskAccumObject, dstWidth,
+                                             dstHeight, 0x00000000)) {
+                        maskAccumLayer->SetVisible(false);
+                        for(const auto &source : maskSources) {
+                            const tTVPRect maskRect(0, 0,
+                                                    source.image->GetWidth(),
+                                                    source.image->GetHeight());
+                            maskAccumLayer->OperateRect(
+                                source.relLeft, source.relTop, source.image,
+                                maskRect, omAlpha, 255);
+                            hasAccumSource = true;
+                        }
+                    }
+                    if(hasAccumSource)
+                        applied = applyMotionAlphaMask(
+                            dstObject, 0, 0, maskAccumObject, 0, 0, dstWidth,
+                            dstHeight, 128, 5, 4);
+                    if(applied && isolated && maskAccumLayer->GetMainImage() &&
+                       _stableMaskGroups.admit(dstWidth, dstHeight, maskDeps)) {
+                        // Retain the texture by reference. The next full clear
+                        // detaches the scratch bitmap via IndependNoCopy().
+                        auto image = std::make_shared<tTVPBaseTexture>(
+                            *maskAccumLayer->GetMainImage());
+                        auto evicted = _stableMaskGroups.insert(
+                            dstWidth, dstHeight, maskDeps, std::move(image));
+                        if(current) {
+                            ++current->groupStores;
+                            current->groupEvictions += evicted;
+                        }
+                    }
+                }
+                if(applied) {
+                    if(maskDebug)
+                        maskedItems.insert(layerKey(item));
+                    if(maskCacheable) {
+                        dstEntry = findSlaCacheEntry(dstObject);
+                        if(dstEntry) {
+                            dstEntry->maskApplied = true;
+                            dstEntry->maskDeps = maskDeps;
+                            dstEntry->pixelRevision =
+                                ++_accurateSlaPixelRevision;
+                        } else {
+                            _accurateSlaCopyCache.erase(
+                                static_cast<const void *>(dstObject));
+                        }
                     } else {
+                        // 无法可靠跟踪遮罩输入（缓存关闭、遮罩层自身被遮罩等）：
+                        // 遮罩原地改写像素后丢弃缓存，下一次重新复制。
                         _accurateSlaCopyCache.erase(
                             static_cast<const void *>(dstObject));
                     }
-                } else {
-                    // 无法可靠跟踪遮罩输入（缓存关闭、遮罩层自身被遮罩等）：
-                    // 遮罩原地改写像素后丢弃缓存，下一次重新复制。
-                    _accurateSlaCopyCache.erase(
-                        static_cast<const void *>(dstObject));
                 }
             }
-        }
+        if(current)
+            current->groupBytes += _stableMaskGroups.sizeBytes();
         if(current && (directMasks || accumulatedMasks))
             std::fprintf(stderr, "[motion-mask] direct=%u accumulated=%u\n",
                          directMasks, accumulatedMasks);
@@ -1448,15 +1485,28 @@ namespace motion {
         }
         for(auto it = _accurateSlaCopyCache.begin();
             it != _accurateSlaCopyCache.end();) {
-            if(it->second.touchedPass != copyPass)
+            if(it->second.touchedPass != copyPass) {
                 it = _accurateSlaCopyCache.erase(it);
-            else
-                ++it;
+                continue;
+            }
+            // Keep a COW reference to the exact pixels written. A later
+            // script edit, assignImages or resize detaches the bitmap and
+            // fails the identity check, even if the layer size is unchanged.
+            auto &entry = it->second;
+            if(entry.valid && !entry.pixels &&
+               entry.layerRef.Type() == tvtObject) {
+                auto *layer =
+                    resolveNativeLayer(entry.layerRef.AsObjectNoAddRef());
+                if(layer && layer->GetMainImage())
+                    entry.pixels = std::make_shared<tTVPBaseTexture>(
+                        *layer->GetMainImage());
+            }
+            ++it;
         }
         return true;
     }
 
-    bool Player::renderToD3DAdaptor(D3DAdaptor *adaptor) {
+    bool Player::renderToD3DAdaptor(D3DAdaptor *adaptor, bool prepared) {
         if(!adaptor || adaptor->getWidth() <= 0 || adaptor->getHeight() <= 0) {
             return false;
         }
@@ -1473,8 +1523,10 @@ namespace motion {
         if(!_runtime->activeMotion)
             return false;
 
-        prepareRenderItems();
-        applyPreparedRenderItemTranslateOffsets();
+        if(!prepared) {
+            prepareRenderItems();
+            applyPreparedRenderItemTranslateOffsets();
+        }
         return renderFromPlayer(adaptor);
     }
 
@@ -1489,9 +1541,6 @@ namespace motion {
         }
         if(!adaptor->ensureTargetTexture()) {
             return false;
-        }
-        if(adaptor->getClearEnabled()) {
-            adaptor->clearTargetTexture();
         }
         return renderItemsToD3DTexture(adaptor);
     }
@@ -1509,7 +1558,7 @@ namespace motion {
         const int width = adaptor->getWidth();
         const int height = adaptor->getHeight();
         const tTVPRect targetRect(0, 0, width, height);
-        buildRenderCommands(width, height);
+        buildRenderCommands(width, height, false);
 
         int stencilRefs = 0;
         if(!_preview) {
@@ -1524,10 +1573,73 @@ namespace motion {
                               stencilCapability ? "stencil" : "accurate",
                               stencilCapability, static_cast<unsigned>(width),
                               static_cast<unsigned>(height));
-        if(stencilEnabled && !stencilCapability) {
-            // 没有模板能力：这一帧不能走"忽略模板"的 GPU 路径（会画出本该被
-            // 遮罩的像素）。返回 false 让调用方回退精确路径。
-            return false;
+        if((stencilEnabled && !stencilCapability) ||
+           _runtime->preparedHasSurfaceMasks) {
+            // Surface masks can refer to later items or multiple layers.
+            // A single stencil reference does not represent that union.
+            // Compose off-screen and publish only after the whole pass
+            // succeeds.
+            auto *window = adaptor->getWindowObject();
+            auto *parent = resolvePrimaryLayerObject(window);
+            auto *copy = renderManager->GetRenderMethod("Copy");
+            if(!parent || !copy)
+                return false;
+            auto *scratch = ensureReusableLayerObject(
+                _runtime->internalRenderLayer, window, parent, ltAlpha, false);
+            auto *layer = resolveNativeLayer(scratch);
+            if(!layer ||
+               !prepareLayerForRender(scratch, width, height,
+                                      adaptor->getClearColor()))
+                return false;
+            const auto transfer = [&](iTVPTexture2D *dst, iTVPTexture2D *src) {
+                if(!dst || !src)
+                    return false;
+                tRenderTexRectArray::Element inputs[] = {
+                    tRenderTexRectArray::Element(src, targetRect)
+                };
+                renderManager->OperateRect(copy, dst, nullptr, targetRect,
+                                           tRenderTexRectArray(inputs));
+                return true;
+            };
+            if(!adaptor->getClearEnabled() &&
+               !transfer(
+                   layer->GetMainImage()->GetTextureForRender(false, nullptr),
+                   targetTexture))
+                return false;
+            SeparateLayerAdaptor layers(_runtime->internalRenderLayer);
+            if(!renderAccurateSla(&layers, window, scratch, width, height))
+                return false;
+            bool composed = false;
+            for(const auto *item : _runtime->preparedRenderItemsTopLevel) {
+                if(!item || item->leafLayer.Type() != tvtObject ||
+                   shouldSkipD3DRenderItem(*item, _preview))
+                    continue;
+                auto *source =
+                    resolveNativeLayer(item->leafLayer.AsObjectNoAddRef());
+                RenderClipRect clip;
+                if(!source || !source->GetVisible() ||
+                   !source->GetMainImage() ||
+                   !computeAccurateSlaClip(*item, width, height, clip))
+                    continue;
+                const tTVPRect src(0, 0, clip.right - clip.left,
+                                   clip.bottom - clip.top);
+                const int opacity = std::clamp(
+                    privateMotionGLLOpacity(*item, _preview), 0, 255);
+                layer->OperateRect(
+                    clip.left, clip.top, source->GetMainImage(), src,
+                    resolveBlendOperationMode(item->blendMode), opacity);
+                composed = true;
+            }
+            return (composed || adaptor->getClearEnabled()) &&
+                transfer(targetTexture, layer->GetMainImage()->GetTexture());
+        }
+        bool submitted = false;
+        if(adaptor->getClearEnabled()) {
+            adaptor->clearTargetTexture();
+            // A successful clear is the complete image of an empty pose.
+            // Rejected nonempty lists must still take the normal fallback.
+            if(_runtime->preparedRenderItems.empty())
+                return true;
         }
         BeginMotionStencilFrame(targetTexture, stencilEnabled);
         struct StencilGuard {
@@ -1596,34 +1708,28 @@ namespace motion {
                     probeQuadPtr ? "affine" : "unknown", sourceRect.get_width(),
                     sourceRect.get_height());
             }
+            // SourceCache has already applied the authored tint. The opacity
+            // parameter must be the only multiplier for the resulting alpha.
             auto *method = selectD3DRenderMethod(
-                item.blendMode & 0xF, d3dPackedColorWithOpacity(item, opacity),
-                adaptor->getAlphaOpAdd(), item.stencilMaskRef != 0, opacity,
-                targetTexture, targetRect, probeQuadPtr, sourceTexture,
-                sourceRect);
+                item.blendMode & 0xF, 0xffffffffu, adaptor->getAlphaOpAdd(),
+                item.stencilMaskRef != 0, opacity, targetTexture, targetRect,
+                probeQuadPtr, sourceTexture, sourceRect);
             if(!method) {
                 continue;
             }
 
+            MotionBlendScope resetBlend{ renderManager, method };
             if(item.meshType == 0) {
-                operateD3DAffine(method, targetTexture, targetRect, item,
-                                 sourceTexture);
-            } else if(item.meshType == 1) {
+                submitted |= operateD3DAffine(method, targetTexture, targetRect,
+                                              item, sourceTexture);
+            } else if(item.meshType == 1 || item.meshType == 2) {
                 const auto meshPoints =
-                    buildOffsetMeshPoints(item.meshPoints, 0.5, 0.5);
-                operateD3DMesh(method, targetTexture, targetRect, item,
-                               sourceTexture, meshPoints);
-            } else if(item.meshType == 2) {
-                const auto meshPoints =
-                    buildOffsetMeshPoints(item.meshPoints, 0.5, 0.5);
-                operateD3DMesh(method, targetTexture, targetRect, item,
-                               sourceTexture, meshPoints);
+                    buildOffsetMeshPoints(item.worldPoints(), 0.5, 0.5);
+                submitted |= operateD3DMesh(method, targetTexture, targetRect,
+                                            item, sourceTexture, meshPoints);
             }
-            // 颜色/阈值是方法对象级状态（按名字缓存），画完立刻复位。
-            ResetMotionBlendMethod(renderManager, method);
         }
-
-        return true;
+        return submitted;
     }
 
     bool Player::renderToTargetCanvas(tTJSVariant *target,
@@ -1698,7 +1804,7 @@ namespace motion {
     }
 
     bool Player::renderToLayer(iTJSDispatch2 *layerObject, bool skipUpdate) {
-        if(!layerObject) {
+        if(_drawing || !layerObject) {
             return false;
         }
 
@@ -1707,6 +1813,7 @@ namespace motion {
             return false;
         }
 
+        detail::DrawingScope scope(_drawing);
         tTJSVariant target(layerObject, layerObject);
         iTJSDispatch2 *resolvedLayerObject = layerObject;
         if(auto *resolved = tryResolveLayerDispatch(target)) {
@@ -1780,7 +1887,16 @@ namespace motion {
 
         int canvasWidth = 0;
         int canvasHeight = 0;
-        const bool accurateSla = isAccurateSlaRenderEnabled();
+        {
+            Timer timer(&Counters::slaPrepare);
+            KRKR2_ZONE("motion.draw.sla.prepare");
+            prepareRenderItems();
+            applyPreparedRenderItemTranslateOffsets();
+        }
+        const bool accurateSla =
+            isAccurateSlaRenderEnabled() || _runtime->preparedHasSurfaceMasks;
+        if(accurateSla && sla->getPrivateRenderTargetObject())
+            sla->clear();
         iTJSDispatch2 *targetLayerObject =
             tryResolveLayerDispatch(sla->getTargetLayer());
         iTJSDispatch2 *renderTarget = nullptr;
@@ -1791,6 +1907,8 @@ namespace motion {
                 renderTarget = targetLayerObject;
             }
         } else {
+            if(!sla->getPrivateRenderTargetObject())
+                sla->clear();
             renderTarget = resolveSeparateLayerRenderTarget(sla, canvasWidth,
                                                             canvasHeight);
             if(!targetLayerObject) {
@@ -1802,18 +1920,15 @@ namespace motion {
             return false;
         }
 
-        {
-            Timer timer(&Counters::slaPrepare);
-            KRKR2_ZONE("motion.draw.sla.prepare");
-            prepareRenderItems();
-            applyPreparedRenderItemTranslateOffsets();
-        }
-
         // G8：带遮罩项的帧在本机没有模板能力时整帧走下面的精确路径（真实子图层
         // + 图层类型做遮罩）。这里按 D3D 路径同一套规则先分配一次模板 ref，并落
         // 一行 [motion-stencil] 记录 refs 与路由决定——精确路径本身用真实图层
         // 裁剪、不依赖这些字段，但迁移前后要靠这条线对拍遮罩形态。
-        {
+        static const bool traceStencil = [] {
+            const char *v = std::getenv("KRKR2_MOTION_TRACE_STENCIL");
+            return v && *v && *v != '0';
+        }();
+        if(!accurateSla || traceStencil) {
             int stencilRefs = 0;
             if(!_preview) {
                 stencilRefs = assignStencilRefs(_runtime->preparedRenderItems);

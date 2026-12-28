@@ -1,6 +1,8 @@
 #include "SourceCache.h"
+#include "HitTestInternal.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <optional>
 #include <unordered_set>
@@ -447,8 +449,9 @@ namespace motion {
         _resourceManager = resourceManager;
     }
 
-    void SourceCache::setSelfObject(tTJSVariant selfObject) {
-        _selfObject = std::move(selfObject);
+    void detail::PlayerRuntime::invalidateSources() {
+        if(sourceCacheNative)
+            sourceCacheNative->clearCache();
     }
 
     void SourceCache::setLayerOwner(tTJSVariant owner, tjs_int layerType) {
@@ -511,6 +514,7 @@ namespace motion {
         entry.resolvedKey = resolvedKey.empty() ? key : resolvedKey;
         entry.rawSource = rawSource;
         _entries.push_front(std::move(entry));
+        ++_revision;
         return rawSource;
     }
 
@@ -573,7 +577,29 @@ namespace motion {
             return entry.rawSource;
         }
 
+        if(auto *image = sourceLayer->GetMainImage())
+            entry.observedPixels = std::make_shared<tTVPBaseTexture>(*image);
         return entry.sourceObject;
+    }
+
+    void SourceCache::refreshLayerRevisions() {
+        // A script can reach the otherwise hidden source through children[].
+        // Holding the image forces writes to detach, including same-size edits.
+        for(auto &entry : _entries) {
+            if(entry.sourceObject.Type() != tvtObject)
+                continue;
+            auto *layer =
+                resolveNativeLayer(entry.sourceObject.AsObjectNoAddRef());
+            auto *image = layer ? layer->GetMainImage() : nullptr;
+            auto *texture = image ? image->GetTexture() : nullptr;
+            if(texture ==
+               (entry.observedPixels ? entry.observedPixels->GetTexture()
+                                     : nullptr))
+                continue;
+            ++_revision;
+            entry.observedPixels =
+                image ? std::make_shared<tTVPBaseTexture>(*image) : nullptr;
+        }
     }
 
     iTVPTexture2D *SourceCache::loadRenderSourceTextureByName(
@@ -630,9 +656,14 @@ namespace motion {
     }
 
     void SourceCache::clearCache() {
-        if(!_entries.empty())
-            ++_revision;
-        for(auto &entry : _entries) {
+        if(_entries.empty())
+            return;
+        releaseEntries(std::exchange(_entries, {}));
+    }
+
+    void SourceCache::releaseEntries(std::list<Entry> entries) {
+        ++_revision;
+        for(auto &entry : entries) {
             if(entry.sourceObject.Type() == tvtObject &&
                entry.sourceObject.AsObjectNoAddRef()) {
                 if(auto *layer = resolveNativeLayer(
@@ -642,7 +673,6 @@ namespace motion {
             }
             releaseEntryTexture(entry);
         }
-        _entries.clear();
     }
 
     void SourceCache::eraseSource(ttstr name) {
@@ -651,18 +681,16 @@ namespace motion {
             return;
         }
 
-        bool erased = false;
+        // As in clearCache, finish unlinking before layer destruction can
+        // re-enter the cache. Retire the entries through the same code path.
+        decltype(_entries) removed;
         for(auto it = _entries.begin(); it != _entries.end();) {
-            if(it->key == key || it->resolvedKey == key) {
-                releaseEntryTexture(*it);
-                it = _entries.erase(it);
-                erased = true;
-            } else {
-                ++it;
-            }
+            auto current = it++;
+            if(current->key == key || current->resolvedKey == key)
+                removed.splice(removed.end(), _entries, current);
         }
-        if(erased)
-            ++_revision;
+        if(!removed.empty())
+            releaseEntries(std::move(removed));
     }
 
     tTJSVariant SourceCache::getBufLayer() const { return _bufLayer; }
@@ -735,10 +763,15 @@ namespace motion {
         if(_runtime && _runtime->activeMotion) {
             const auto path =
                 resolveRenderSourcePath(*_runtime->activeMotion, key);
-            baseBitmap = loadGraphicBitmap(path);
-            if(!baseBitmap) {
+            // Global psb:// aliases may already name a newer dictionary.
+            // Prefer this player's own pixels for embedded sources only.
+            const bool embedded = path.StartsWith(TJS_W("psb://"));
+            if(embedded)
                 baseBitmap = loadPsbBitmap(*_runtime->activeMotion, key);
-            }
+            if(!baseBitmap)
+                baseBitmap = loadGraphicBitmap(path);
+            if(!baseBitmap && !embedded)
+                baseBitmap = loadPsbBitmap(*_runtime->activeMotion, key);
         }
         if(!baseBitmap || baseBitmap->GetWidth() <= 0 ||
            baseBitmap->GetHeight() <= 0) {
@@ -784,6 +817,19 @@ namespace motion {
 
         resolvedKey = detail::narrow(resolved);
         return _resourceManager->load(resolved);
+    }
+
+    bool Quad::contains(double x, double y) const {
+        // Match the convex hit shape used by Player, excluding the
+        // zero-area shape exposed by an uninitialized Quad.
+        const double area = (verts[4] - verts[0]) * (verts[7] - verts[3]) -
+            (verts[5] - verts[1]) * (verts[6] - verts[2]);
+        if(!std::isfinite(area) || area == 0)
+            return false;
+        return detail::hitTestHitData(
+            detail::makeQuadHitData(verts[0], verts[1], verts[2], verts[3],
+                                    verts[4], verts[5], verts[6], verts[7]),
+            x, y);
     }
 
     void ObjSource::drawLayer(tTJSVariant target) {

@@ -5,13 +5,14 @@
 #include "Krkr2Profile.h"
 #include "PrivateMotionGLL.h"
 #include "SourceCache.h"
+#include "RenderItemCache.h"
 
 using namespace motion::internal;
 using namespace motion::internal::render_detail;
 
 namespace motion {
-    bool Player::buildRenderCommands(tjs_int canvasWidth,
-                                     tjs_int canvasHeight) {
+    bool Player::buildRenderCommands(tjs_int canvasWidth, tjs_int canvasHeight,
+                                     bool localGeometry) {
         KRKR2_ZONE("render.cmd.build");
         // Equivalent to sub_6D5164 @ 0x6D5178's `player+544` null gate —
         // the port has no explicit +544 mirror, so an absent runtime is
@@ -21,7 +22,6 @@ namespace motion {
         }
 
         _runtime->preparedRenderItemsTopLevel.clear();
-        _runtime->preparedRenderItemsGroup.clear();
         for(auto &entry : _runtime->preparedRenderItems) {
             // libkrkr2.so sub_6C4E28 works in-place on the render item list
             // built by sub_6C2334. It does not blanket-clear +20/+21 or
@@ -52,30 +52,20 @@ namespace motion {
                                    clipRect.bottom };
                 entry.dirtyRect = entry.clipRect;
 
-                for(size_t ci = 0; ci < entry.corners.size(); ci += 2) {
-                    entry.localCorners[ci] = entry.corners[ci] - 0.5f -
-                        static_cast<float>(clipRect.left);
-                    entry.localCorners[ci + 1] = entry.corners[ci + 1] - 0.5f -
-                        static_cast<float>(clipRect.top);
-                }
-
-                entry.gpuLocalMesh = entry.gpuProjection.surface != nullptr;
-                entry.localMeshPoints.clear();
-                entry.localMeshPoints.reserve(entry.meshPoints.size());
-                for(size_t pi = 0; pi + 1 < entry.meshPoints.size(); pi += 2) {
-                    entry.localMeshPoints.push_back(
-                        entry.meshPoints[pi] - 0.5f -
-                        static_cast<float>(clipRect.left));
-                    entry.localMeshPoints.push_back(
-                        entry.meshPoints[pi + 1] - 0.5f -
-                        static_cast<float>(clipRect.top));
+                if(localGeometry) {
+                    entry.gpuLocalMesh = entry.gpuProjection.surface != nullptr;
+                    detail::updateLocalGeometry(
+                        entry,
+                        static_cast<size_t>(
+                            &entry - _runtime->preparedRenderItems.data()),
+                        _runtime->sourceCacheNative
+                            ? _runtime->sourceCacheNative->revision()
+                            : 0,
+                        detail::retainRenderItems());
                 }
             }
 
-            persistNativeRenderItemFieldLifetime(entry);
-            if(entry.groupList) {
-                _runtime->preparedRenderItemsGroup.push_back(&entry);
-            }
+            persistNativeRenderItemFieldLifetime(entry, localGeometry);
             if(entry.topLevelList) {
                 _runtime->preparedRenderItemsTopLevel.push_back(&entry);
             }
@@ -250,9 +240,11 @@ namespace motion {
                 }
                 auto localMeshPoints =
                     buildMeshPoints(item.localMeshPoints, 0.0f, 0.0f);
+                static const krkr::mesh::Projection directGrid{};
                 krkr::mesh::DrawScope meshScope(
-                    item.gpuLocalMesh ? localMeshPoints.data() : nullptr,
-                    item.gpuProjection, item.clipRect[0], item.clipRect[1]);
+                    localMeshPoints.data(),
+                    item.gpuLocalMesh ? item.gpuProjection : directGrid,
+                    item.clipRect[0], item.clipRect[1]);
                 if(item.meshType == 1) {
                     // PlayerUpdateGeometry 已把 32 点 Bezier control net 细分为
                     // meshDivX*meshDivY world-space 网格；直接按网格拷贝，不能
@@ -346,6 +338,8 @@ namespace motion {
             return true;
         };
 
+        // Only top-level, childless items can take the direct path.
+        ResolvedSourceObject directSource;
         auto buildItemOutput = [&](auto &&self,
                                    PreparedRenderItem *itemPtr) -> bool {
             if(!itemPtr) {
@@ -390,6 +384,7 @@ namespace motion {
                                            hasViewportClip)) {
                     return false;
                 }
+                directSource = std::move(source);
                 item.executedDirect = true;
                 item.builtRect = {
                     directTargetRect.left,
@@ -499,6 +494,10 @@ namespace motion {
             return true;
         };
 
+        struct ClipScope {
+            tTJSNI_BaseLayer *layer;
+            ~ClipScope() { layer->ResetClip(); }
+        } resetClip{ renderLayer };
         for(auto *itemPtr : _runtime->preparedRenderItemsTopLevel) {
             if(!itemPtr) {
                 continue;
@@ -527,7 +526,8 @@ namespace motion {
             if(_preview && item.skipFlag1) {
                 continue;
             }
-            if(item.parentItem) {
+            // An auxiliary stencil group has no top-level output of its own.
+            if(item.parentItem && !item.parentItem->groupList) {
                 continue;
             }
             if(!buildItemOutput(buildItemOutput, &item)) {
@@ -536,7 +536,7 @@ namespace motion {
 
             try {
                 if(item.executedDirect) {
-                    auto source = resolveSourceObject(item);
+                    const auto &source = directSource;
                     if(!source.image || source.width <= 0 ||
                        source.height <= 0) {
                         continue;
@@ -557,12 +557,12 @@ namespace motion {
                             continue;
                         }
                     } else {
-                        if(item.meshPoints.empty() || item.meshDivX < 2 ||
+                        if(item.worldPoints().empty() || item.meshDivX < 2 ||
                            item.meshDivY < 2) {
                             continue;
                         }
                         auto worldMeshPoints =
-                            buildMeshPoints(item.meshPoints, -0.5f, -0.5f);
+                            buildMeshPoints(item.worldPoints(), -0.5f, -0.5f);
                         if(item.meshType == 1) {
                             renderLayer->OperateMesh(
                                 worldMeshPoints.data(), item.meshDivX,
@@ -599,7 +599,6 @@ namespace motion {
 
         // libkrkr2.so Player_renderToCanvas_guess @ 0x6C8FCC resets the target
         // Layer clip once the top-level render-item walk is complete.
-        renderLayer->ResetClip();
         if(!skipUpdate) {
             renderLayer->Update(false);
         }

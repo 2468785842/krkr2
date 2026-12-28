@@ -216,14 +216,16 @@ namespace motion {
     }
 
     void NativeSLAOrderedMap::clear(bool invalidateObjects) {
-        for(auto &entry : _nodes) {
+        // Invalidation may call script and clear the adaptor again.
+        decltype(_nodes) old;
+        old.swap(_nodes);
+        for(auto &entry : old) {
             if(invalidateObjects) {
                 invalidateObjectVariant(entry.second.payload.layerVariant);
             } else {
                 entry.second.payload.layerVariant.Clear();
             }
         }
-        _nodes.clear();
     }
 
     void NativeSLAOrderedMap::swapWith(NativeSLAOrderedMap &other) {
@@ -235,6 +237,16 @@ namespace motion {
 
     SeparateLayerAdaptor::SeparateLayerAdaptor(tTJSVariant targetLayer) :
         _owner(separateLayerOwner(targetLayer)), _targetLayer(targetLayer) {}
+
+    void SeparateLayerAdaptor::setTargetLayer(tTJSVariant target) {
+        if(_targetLayer.DiscernCompare(target))
+            return;
+        auto owner = separateLayerOwner(target);
+        clearPrivateRenderState();
+        _assignTargets.clear(true);
+        _owner = owner;
+        _targetLayer = target;
+    }
 
     SeparateLayerAdaptor::~SeparateLayerAdaptor() {
         clearPrivateRenderState();
@@ -264,6 +276,7 @@ namespace motion {
     }
 
     void SeparateLayerAdaptor::clearPrivateRenderState() {
+        _lastWriter.reset();
         // SeparateLayerAdaptor.clear @ 0x6AC27C treats SLA+40 as a
         // tTJSVariant: when vt==tvtObject it invalidates that object, clears
         // the variant slot, then invalidates and clears the +64/+72 list.
@@ -281,10 +294,14 @@ namespace motion {
 
     void SeparateLayerAdaptor::clear() { clearPrivateRenderState(); }
 
-    void SeparateLayerAdaptor::beginAccurateRenderPass() {
+    bool SeparateLayerAdaptor::beginAccurateRenderPass(
+        const std::shared_ptr<void> &writer) {
+        const bool sameWriter = writer && _lastWriter.lock() == writer;
+        _lastWriter = writer;
         _managedTargets.swapWith(_assignTargets);
         _managedTargets.clear(true);
         _assignSequence = 0;
+        return sameWriter;
     }
 
     tTJSVariant SeparateLayerAdaptor::resolveRenderLayerNode(
@@ -343,8 +360,9 @@ namespace motion {
             }
         }
 
-        if(iTJSDispatch2 *object =
-               resolveAssignableLayer(active.payload.layerVariant)) {
+        // Property setters may re-enter and replace the map node.
+        tTJSVariant layer(active.payload.layerVariant);
+        if(iTJSDispatch2 *object = resolveAssignableLayer(layer)) {
             setIntegerProperty(
                 object, TJS_W("absolute"),
                 static_cast<tjs_int>(_absolute + _assignSequence));
@@ -352,12 +370,15 @@ namespace motion {
             setIntegerProperty(object, TJS_W("hitThreshold"), 256);
         }
 
-        return active.payload.layerVariant;
+        return layer;
     }
 
     tjs_error
     SeparateLayerAdaptor::assignFromAdaptor(const SeparateLayerAdaptor &source,
                                             iTJSDispatch2 *objthis) {
+        if(this == &source)
+            return TJS_S_OK;
+        _lastWriter.reset();
         // sub_6AC410 first swaps the destination's two native list slots
         // (+64/+72 and +112/+120), then walks the source +64/+72 list.
         _managedTargets.swapWith(_assignTargets);

@@ -50,40 +50,70 @@ namespace motion::detail {
         1.0f,      1.0f
     };
 
-    struct MotionNode {
-        // Identity (from PSB, set once during tree build)
-        int index = 0;
-        int parentIndex = -1; // node+36
-        int layerId1 = 0; // node+16: first requireLayerId result
-        int layerId2 = 0; // node+20: second requireLayerId result
+    // Scalar defaults from one immutable PSB layer. Runtime bindings,
+    // frame data and any state derived from the owning Player stay separate.
+    struct MotionNodeDefaults {
         int nodeType = 0; // node+28
         int coordinateMode = 0; // node+24
         int inheritFlags = 0x1FC; // node+40. Player_updateLayers (0x6BB33C)
                                   // also tests byte(node+42)&0x40, i.e.
                                   // inheritMask bit 0x00400000.
+        bool groundCorrection = false; // node+47
+        int transformOrder[4] = { 0, 1, 2, 3 }; // node+84..96
+        int meshType = 0; // "meshTransform" from PSB (node+2000)
+        int meshFlags = 0; // "meshSyncChildMask" from PSB (node+2004)
+        int meshDivision = 0; // "meshDivision" from PSB (node+2008)
+        int objTriPriority = 0; // node+2136: "objTriPriority" for type==0
+        // Aligned to libkrkr2.so Player_initNodeFields (0x6B3C78):
+        // node+8 points to an entry selected from the player's 56-byte
+        // parameter table using the PSB "parameterize" index.
+        int parameterizeIndex = -1;
+        // libkrkr2.so seeds node+52 from PSB "stencilType" in
+        // Player_initNodeFields (0x6B3C78) and later runtime stages only read
+        // the field; they do not rebuild it from frame state.
+        int stencilTypeBase = 0; // raw PSB "stencilType"
+        // Shape type for nodeType=1 (from PSB "shape" key, sub_6B3C78 case 1)
+        int shapeType = 0; // node+32: 0=point, 1=circle, 2=rect, 3=quad
+
+        int anchorType = 0; // node+2376: "anchor" from PSB
+        // Camera constraint for nodeType=9 (sub_6BC000 at 0x6BC000)
+        int cameraConstraintType = 0; // node+2376: "anchor" type
+
+        // Particle children themselves live in MotionNode::particleArrayVar.
+        int particleType = 0; // node+2164: particle subtype
+        int particleMaxNum = 0; // node+2168: max particle count
+        // Binary: node+2192 is a SINGLE field used as both "accel ratio" (decay
+        // factor in exponential velocity mode) and "camera damping" (copied to
+        // child player). PSB key: "particleAccelRatio". See sub_6BF0DC.
+        double particleAccelRatio = 0; // node+2192 — also used as cameraDamping
+        bool particleInheritAngle = false; // node+2172
+        int particleInheritVelocity = 0; // node+2176
+        int particleFlyDirection = 0; // node+2180
+        int particleApplyZoomToVelocity = 0; // node+2184
+        bool particleDeleteOutside = false; // node+2188
+        bool particleTriVolume =
+            false; // node+2189: PSB "particleTriVolume", 3D particle flag
+    };
+
+    struct MotionNode : MotionNodeDefaults {
+        // Identity (from PSB, set once during tree build)
+        int index = 0;
+        int parentIndex = -1; // node+36
+        int layerId1 = 0; // node+16: first requireLayerId result
+        int layerId2 = 0; // node+20: second requireLayerId result
         uint8_t flags =
             0; // node+44 (sub_6BE0C0 at 0x6BE37C, sub_6BF0DC at 0x6BF310)
-        bool groundCorrection = false; // node+47
         // TJS layer dispatch object for callbacks (sub_6BAA10
         // onGroundCorrection). In libkrkr2.so this is at *(node+0)+16 (the
         // layer's iTJSDispatch2*). Stored as void* to avoid iTJSDispatch2
         // header dependency here; cast to iTJSDispatch2* in Player.cpp where
         // tjs.h is included.
         void *tjsLayerObject = nullptr; // non-owning reference
-        int transformOrder[4] = { 0, 1, 2, 3 }; // node+84..96
         bool hasSource = false; // has any frame with non-empty src
         bool sourceGeometryRefreshed = false;
         std::string layerName; // "label" from PSB
-        int meshType = 0; // "meshTransform" from PSB (node+2000)
-        int meshFlags = 0; // "meshSyncChildMask" from PSB (node+2004)
-        int meshDivision = 0; // "meshDivision" from PSB (node+2008)
         int meshDivX = 0; // node+2012: computed grid width
         int meshDivY = 0; // node+2016: computed grid height
-        int objTriPriority = 0; // node+2136: "objTriPriority" for type==0
-        // Aligned to libkrkr2.so Player_initNodeFields (0x6B3C78):
-        // node+8 points to an entry selected from the player's 56-byte
-        // parameter table using the PSB "parameterize" index.
-        int parameterizeIndex = -1;
         MotionParameterEntry *parameterEntry = nullptr;
         // 参考 sdl3 emotenode::progress（emotefile.cpp:1264-1271）：
         // getTickByIdx 返回 -1（索引越界）时该节点 isNeedDraw=false。
@@ -101,10 +131,6 @@ namespace motion::detail {
             false; // node+1961: post-build mask-layer reference
         bool meshCombineEnabled =
             false; // node+1963: mesh combines with children
-        // libkrkr2.so seeds node+52 from PSB "stencilType" in
-        // Player_initNodeFields (0x6B3C78) and later runtime stages only read
-        // the field; they do not rebuild it from frame state.
-        int stencilTypeBase = 0; // raw PSB "stencilType"
         int stencilType = 0; // runtime node+52, init-time owned
         int currentFrameType = 0; // current frameList type (0/2/3), for trace
         bool hasLastActivePayload = false;
@@ -399,9 +425,6 @@ namespace motion::detail {
         // helpers for Array operations matching sub_56C694/sub_6C1678.
         tTJSVariant particleArrayVar;
 
-        // Shape type for nodeType=1 (from PSB "shape" key, sub_6B3C78 case 1)
-        int shapeType = 0; // node+32: 0=point, 1=circle, 2=rect, 3=quad
-
         // Shape AABB for nodeType=7 (sub_6BDCC0 at 0x6BDCC0)
         float shapeAABB[4] = {}; // node+2144: minX, minY, maxX, maxY
 
@@ -427,7 +450,6 @@ namespace motion::detail {
         double clipH = 0.0; // node+240
 
         // Anchor node data for nodeType=10 (sub_6C0528 at 0x6C0528)
-        int anchorType = 0; // node+2376: "anchor" from PSB
         double anchorDamping = 1.0; // node+2432: damping factor
         double anchorOpaScale = 1.0; // node+2440: opacity damping scale
         // Anchor color channel scales (4 channels × gamma factor,
@@ -435,23 +457,6 @@ namespace motion::detail {
         double anchorColorScale[16] = { 1, 1, 1, 1, 1, 1, 1, 1,
                                         1, 1, 1, 1, 1, 1, 1, 1 };
 
-        // Camera constraint for nodeType=9 (sub_6BC000 at 0x6BC000)
-        int cameraConstraintType = 0; // node+2376: "anchor" type
-
-        // (particleChildren replaced by particleArrayVar above — TJS Array)
-        int particleType = 0; // node+2164: particle subtype
-        int particleMaxNum = 0; // node+2168: max particle count
-        // Binary: node+2192 is a SINGLE field used as both "accel ratio" (decay
-        // factor in exponential velocity mode) and "camera damping" (copied to
-        // child player). PSB key: "particleAccelRatio". See sub_6BF0DC.
-        double particleAccelRatio = 0; // node+2192 — also used as cameraDamping
-        bool particleInheritAngle = false; // node+2172
-        int particleInheritVelocity = 0; // node+2176
-        int particleFlyDirection = 0; // node+2180
-        int particleApplyZoomToVelocity = 0; // node+2184
-        bool particleDeleteOutside = false; // node+2188
-        bool particleTriVolume =
-            false; // node+2189: PSB "particleTriVolume", 3D particle flag
         // Previous frame matrix for change detection (node+2320..2336)
         double prevM11 = 1.0, prevM21 = 0.0;
         double prevM12 = 0.0, prevM22 = 1.0;

@@ -2,6 +2,7 @@
 // Split out for maintainability.
 //
 #include "Krkr2Profile.h"
+#include "EnvSwitch.h"
 #include "PlayerInternal.h"
 
 using namespace motion::internal;
@@ -16,16 +17,17 @@ namespace motion {
         if(auto *stats = krkr::frame_stats::current)
             ++stats->findMotionCalls;
         const size_t nodesBefore = _runtime ? _runtime->nodes.size() : 0;
-        const std::uint64_t shapeBefore =
-            _runtime ? detail::playerTreeShape(*_runtime) : 0;
-        const std::string traceSlot = detail::narrow(name);
+        auto &trace = detail::MotionEvaluationTrace::instance();
+        const std::uint64_t shapeBefore = trace.enabled() && _runtime
+            ? detail::playerTreeShape(*_runtime)
+            : 0;
+        const auto motionRaw = detail::narrow(name);
         const auto traceEnd = [&](const char *detailText) {
-            auto &trace = detail::MotionEvaluationTrace::instance();
             if(trace.enabled()) {
                 trace.treeEvent(
                     "onFindMotion", _runtime ? _runtime->debugPlayerId : 0,
                     _runtime ? _runtime->debugParentPlayerId : 0,
-                    detail::currentMotionPhase(), traceSlot, flags, nodesBefore,
+                    detail::currentMotionPhase(), motionRaw, flags, nodesBefore,
                     _runtime ? _runtime->nodes.size() : 0, shapeBefore,
                     _runtime ? detail::playerTreeShape(*_runtime) : 0,
                     detail::narrow(_motionKey), detailText);
@@ -43,30 +45,28 @@ namespace motion {
         // Player_playImpl (0x6B2284) only enters Player_loadMotion /
         // Player_initNonEmoteMotion when force/as-can is set or the requested
         // motion key differs from the stored key.
-        if(_runtime && _runtime->activeMotion && _motionKey == name &&
+        if(_runtime && _runtime->activeMotion && _runtime->treeBuilt &&
+           _loadedChara == _chara && _motionKey == name &&
            (flags & (PlayFlagForce | PlayFlagAsCan)) == 0) {
             traceEnd("unchanged");
             return;
         }
 
-        // PlayFlagForce (0x01): force reload even if same motion is loaded.
-        if((flags & PlayFlagForce) && _motionKey == name) {
-            _motionKey =
-                ttstr(); // clear to bypass same-motion guard in findMotion
-        }
+        std::optional<ReloadTimer> reload;
+        if((flags & PlayFlagForce) && krkr::frame_stats::current)
+            reload.emplace(*krkr::frame_stats::current);
 
         // Aligned to libkrkr2.so Player_playImpl (0x6B2284):
         // the requested motion/timeline label is part of the player state
         // throughout the load/init path (+976/+984 in the binary). Keep the
-        // local request key after the force-guard so nested motion players do
+        // local request key so nested motion players do
         // not collapse back to the module's primary clip ordering.
         _motionKey = name;
 
         // Aligned to Player_loadMotion (0x6B0F10): the native path resolves
         // motion using the current chara first ("motion/<chara>/<motion>"),
         // then falls back to the raw motion string when needed.
-        std::shared_ptr<detail::MotionSnapshot> snapshot;
-        const auto motionRaw = detail::narrow(name);
+        std::shared_ptr<detail::MotionSnapshot> snapshot, projectFallback;
         const auto charaRaw = detail::narrow(_chara);
         if(!_runtime || name.IsEmpty()) {
             snapshot.reset();
@@ -76,7 +76,28 @@ namespace motion {
                        detail::lookupModuleSnapshot(_project)) {
                     if(projectSnapshot->clipIndexByLabel.find(motionRaw) !=
                        projectSnapshot->clipIndexByLabel.end()) {
-                        snapshot = projectSnapshot;
+                        auto local = projectSnapshot;
+                        for(auto *p = this; p; p = p->parentPlayer()) {
+                            const auto &active = p->_runtime->activeMotion;
+                            if(active &&
+                               active->primarySnapshot == projectSnapshot) {
+                                local = active;
+                                break;
+                            }
+                        }
+                        // A different character can have a separate file
+                        // with the same clip label. Prefer its qualified path
+                        // unless this project actually owns that clip.
+                        if(!_loadedChara.IsEmpty() && _loadedChara != _chara &&
+                           std::none_of(local->clipList.begin(),
+                                        local->clipList.end(),
+                                        [&](const auto &clip) {
+                                            return clip.label == motionRaw &&
+                                                clip.owner == charaRaw;
+                                        }))
+                            projectFallback = local;
+                        else
+                            snapshot = local;
                     }
                 }
             }
@@ -92,6 +113,8 @@ namespace motion {
                                 snapshot);
                 }
             }
+            if(!snapshot)
+                snapshot = projectFallback;
             if(!snapshot) {
                 snapshot =
                     resolveMotion(*_runtime, name, &_resourceManagerNative);
@@ -99,11 +122,20 @@ namespace motion {
         }
         bool reloaded = false;
         if(snapshot) {
-            activateMotion(*_runtime, snapshot, &_resourceManagerNative);
+            auto *timer = reload ? &*reload : nullptr;
+            if(timer)
+                timer->elapsed(&krkr::frame_stats::Counters::reloadLookup);
+            activateMotion(*_runtime, snapshot, &_resourceManagerNative, timer);
+            // Activation starts all channels stopped. Remove stale labels
+            // before selecting a clip or reporting a new playing set.
+            if(!(flags & PlayFlagChain))
+                _runtime->playingTimelineLabels.clear();
             _motionKey = name;
-            _project = snapshot->moduleValue;
+            _project = snapshot->moduleValue();
             syncVariableKeysFromActiveMotion();
-            initNonEmoteMotion(static_cast<std::uint32_t>(flags));
+            if(timer)
+                timer->elapsed(&krkr::frame_stats::Counters::reloadKeys);
+            initNonEmoteMotion(static_cast<std::uint32_t>(flags), timer);
             reloaded = true;
             if(auto *stats = krkr::frame_stats::current)
                 ++stats->findMotionReloads;
@@ -126,9 +158,8 @@ namespace motion {
         // script playTimeline call and state restore. A motion label that is
         // not a timeline therefore leaves the playing set empty.
         if(_runtime->activeMotion && !_runtime->timelines.empty()) {
-            const auto requestedKey = detail::narrow(name);
-            if(!requestedKey.empty() &&
-               _runtime->timelines.find(requestedKey) !=
+            if(!motionRaw.empty() &&
+               _runtime->timelines.find(motionRaw) !=
                    _runtime->timelines.end()) {
                 playTimeline(name, flags & ~PlayFlagStealth);
             }
@@ -151,6 +182,8 @@ namespace motion {
             // stealthMotion is consumed — binary nulls it after use
             _stealthMotion = ttstr();
         }
+        if(reloaded && reload)
+            reload->elapsed(&krkr::frame_stats::Counters::reloadFinish);
         traceEnd(reloaded ? "reloaded" : "no-snapshot");
     }
 
@@ -219,7 +252,9 @@ namespace motion {
             return;
         }
         const size_t nodesBefore = _runtime->nodes.size();
-        const std::uint64_t shapeBefore = detail::playerTreeShape(*_runtime);
+        auto &trace = detail::MotionEvaluationTrace::instance();
+        const std::uint64_t shapeBefore =
+            trace.enabled() ? detail::playerTreeShape(*_runtime) : 0;
         detail::ensureRootNode(*_runtime);
         for(size_t i = 1; i < _runtime->nodes.size(); ++i) {
             auto &node = _runtime->nodes[i];
@@ -229,7 +264,6 @@ namespace motion {
         detail::resetNodeTreeKeepRoot(*_runtime);
         if(auto *stats = krkr::frame_stats::current)
             ++stats->treeResets;
-        auto &trace = detail::MotionEvaluationTrace::instance();
         if(trace.enabled()) {
             trace.treeEvent("resetNodeTreeKeepRoot", _runtime->debugPlayerId,
                             _runtime->debugParentPlayerId,
@@ -248,7 +282,7 @@ namespace motion {
             child->_project = _project.Type() == tvtObject
                 ? _project
                 : (_runtime && _runtime->activeMotion
-                       ? _runtime->activeMotion->moduleValue
+                       ? _runtime->activeMotion->moduleValue()
                        : tTJSVariant{});
             if(child->_runtime) {
                 detail::ensureRootNode(*child->_runtime);
@@ -268,12 +302,15 @@ namespace motion {
     // responsible for having loaded the motion first; we keep a minimal null
     // check so calls on a Player without a loaded motion become a no-op
     // instead of crashing, but we do NOT call ensureMotionLoaded here.
-    void Player::buildNodeTree() {
+    void Player::buildNodeTree(bool forceReload) {
         if(!_runtime || !_runtime->activeMotion) {
             return;
         }
 
-        resetNodeTreeForBuild();
+        // init[Non]EmoteMotion has already released the old tree. No TJS
+        // callback runs during PSB parameter decoding.
+        if(_runtime->treeBuilt || _runtime->nodes.size() > 1)
+            resetNodeTreeForBuild();
 
         std::string clipLabel;
         const auto *clip = _runtime->activeClip != nullptr
@@ -283,8 +320,19 @@ namespace motion {
             clipLabel = clip->label;
         }
 
+        static const bool reuseDefaults =
+            krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_RELOAD_CACHE", true);
+        auto &cache = _runtime->reloadNodeDefaults;
+        if(!forceReload || !reuseDefaults)
+            cache.reset();
+        else if(!cache)
+            cache.emplace();
+
         detail::buildNodeTree(*_runtime, *_runtime->activeMotion, clipLabel,
                               &_resourceManagerNative, this, _completionType);
+        _loadedChara = _chara;
+        if(cache)
+            cache->resize(_runtime->nodes.size() - 1);
 
         if(!_runtime->nodes.empty()) {
             auto &root = _runtime->nodes[0];

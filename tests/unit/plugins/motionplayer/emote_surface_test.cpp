@@ -4,11 +4,49 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <random>
 #include <vector>
 
 #include "EmoteSurface.h"
 #include "imageops/ImageOps.h"
+
+TEST_CASE(
+    "motion surface uses a three-corner affine fallback only for affine grids",
+    "[motionplayer][surface]") {
+    using motion::surface::canUseAffineCopy;
+    std::vector<float> grid;
+    for(int y = 0; y <= 2; ++y)
+        for(int x = 0; x <= 2; ++x) {
+            grid.push_back(50.f * x + 5.f * y);
+            grid.push_back(50.f * y - 3.f * x);
+        }
+    REQUIRE(canUseAffineCopy(grid, 2));
+    SECTION("a bilinear trapezoid needs its fourth corner") {
+        for(int y = 0; y <= 2; ++y)
+            for(int x = 0; x <= 2; ++x)
+                grid[2 * (3 * y + x)] += 5.f * x * y;
+        CHECK_FALSE(canUseAffineCopy(grid, 2));
+    }
+    SECTION("a subpixel corner residual still needs a flat interior") {
+        for(int y = 0; y <= 2; ++y)
+            for(int x = 0; x <= 2; ++x)
+                grid[2 * (3 * y + x)] += 0.015f * x * y;
+        CHECK(canUseAffineCopy(grid, 2));
+        grid[8] += 0.03f;
+        CHECK_FALSE(canUseAffineCopy(grid, 2));
+    }
+    SECTION("a curved interior can share all four corners") {
+        grid[8] += 0.5f;
+        CHECK_FALSE(canUseAffineCopy(grid, 2));
+    }
+    SECTION("incomplete or nonfinite inputs never select the shortcut") {
+        grid[8] = std::numeric_limits<float>::quiet_NaN();
+        CHECK_FALSE(canUseAffineCopy(grid, 2));
+        grid.pop_back();
+        CHECK_FALSE(canUseAffineCopy(grid, 2));
+    }
+}
 
 namespace {
     using motion::surface::SurfaceEntry;

@@ -1,0 +1,651 @@
+{
+  "date": "2026-12-28",
+  "source_commit": "4da6ec821c13ae88de5f16acfc4bd5be2d17f8da",
+  "reference_commit": "4da6ec821c13ae88de5f16acfc4bd5be2d17f8da",
+  "state": "dirty working tree",
+  "environment": {
+    "os": "Windows x64",
+    "cpu": "Intel Core i5-9300H",
+    "gpu": "GeForce GTX 1650, SDL_GPU Vulkan 610.62.0.0",
+    "compiler": "MSVC 14.44.35207",
+    "cmake": "3.31.6",
+    "build": "Release, ENABLE_TESTS=ON, KRKR2_TEST_SCOPE=full, KRKR2_ENABLE_UI_TEST_DRIVER=OFF, KRKR2_ENABLE_TRACY=OFF",
+    "options": "SDL_GPU_DRIVER=vulkan；GPU 单测强制要求 GPU 计算和网格，临时目录位于工作区；无头回放 seed=0。"
+  },
+  "scope": "MotionPlayer 审计后修复与减法。两个版本都基于同一提交的本地改动，修复前引擎来自同日全模块审计。",
+  "sha256": {
+    "before": "b75aaed4838c8ed27fbe0139f8a0c1b6867c4d1ebdbf489ccc5b9bc95c1e716b",
+    "after": "d7f93aababee834d65567198e24feb5085f4293c01d073648464bf9d285d469b",
+    "tracked_diff": "d7a51fe45d8b0aeb82388b664f6ffda4ebf512f490f458c7b8bc3a463b42624a",
+    "added_files": {}
+  },
+  "commands": [
+    "cmake --build out/windows/release --target krkr2 motionplayer_blink_tests motionplayer_snapshot_tests motionplayer_varlist_seed_tests sdlgpu_tests -j 4",
+    "ctest --test-dir out/windows/release/tests/unit/plugins/motionplayer --output-on-failure --no-tests=error",
+    "ctest --test-dir out/windows/release/tests/unit/core/visual/backend/sdlgpu --output-on-failure --no-tests=error",
+    "python -m unittest discover -s tests/python/smoke -p test_motion_ab.py",
+    "python tests/smoke/repros/motion_lifetime.py --engine <ENGINE>",
+    "python tools/trace/motion_ab.py --engine <ENGINE> --reference-engine <BEFORE> --output-dir <OUTPUT> --costs",
+    "python tests/smoke/core/run_game.py <GAME> --source <GAME_ROOT> --engine <ENGINE> --output-dir <OUTPUT>",
+    "python tools/trace/motion_ab.py --profile <GAME> --game-root <PRIVATE_COPY> --reference-engine <BEFORE> --engine <ENGINE> --output-dir <OUTPUT>"
+  ],
+  "results": {
+    "tests": {
+      "ctest": 146,
+      "gpu-all": 212,
+      "gpu": 3,
+      "gpu-opt": 3,
+      "fallback": 12,
+      "python": 12
+    },
+    "public": {
+      "modules": {
+        "variables": 43,
+        "timelines": 15
+      },
+      "capture": [
+        10018721790316820633,
+        15038454883908660169,
+        15738326675983770499
+      ],
+      "shared": [
+        10018721790316820633,
+        15038454883908660169,
+        15738326675983770499
+      ],
+      "targets": {
+        "children": [
+          [
+            2,
+            0
+          ],
+          [
+            2,
+            0
+          ],
+          [
+            1,
+            1
+          ],
+          [
+            2,
+            0
+          ]
+        ],
+        "before": 7754535685768437379,
+        "after": 12135517446751106947
+      },
+      "uncached": {
+        "children": [
+          [
+            2,
+            0
+          ],
+          [
+            2,
+            0
+          ],
+          [
+            1,
+            1
+          ],
+          [
+            2,
+            0
+          ]
+        ],
+        "before": 7754535685768437379,
+        "after": 12135517446751106947
+      },
+      "motion_ab_passed": true,
+      "centered_colors": {
+        "normal": [
+          112,
+          171,
+          171
+        ],
+        "shared": [
+          194,
+          226,
+          1
+        ]
+      },
+      "capture_comparison": {
+        "old": [
+          55,
+          135,
+          1
+        ],
+        "new": [
+          13,
+          3,
+          1
+        ],
+        "units": "公开姿态一至三的 BGRA 去重数，参数改绑会改变画面。"
+      }
+    },
+    "private_memory": {
+      "method": "公开场景预加载后，再在同一管理器调用七次或三十六次 rm.load(psbPath)。记录初始、每次加载后、清缓存后的 Windows 私有内存 MiB。增量从第一次加载后算至最后加载后。release 每次先卸载，players 每批构造并失效 100 个空播放器。",
+      "retain": [
+        {
+          "loads_or_batches": 7,
+          "series_mib": [
+            14.625,
+            201.145,
+            207.988,
+            207.215,
+            209.719,
+            209.863,
+            216.305,
+            217.758,
+            181.73
+          ],
+          "delta_mib": 16.613
+        },
+        {
+          "loads_or_batches": 7,
+          "series_mib": [
+            14.629,
+            201.59,
+            207.906,
+            208.273,
+            210.387,
+            210.535,
+            218.719,
+            217.551,
+            178.801
+          ],
+          "delta_mib": 15.961
+        },
+        {
+          "loads_or_batches": 36,
+          "series_mib": [
+            14.625,
+            202.195,
+            208.793,
+            208.719,
+            210.348,
+            211.285,
+            217.488,
+            218.641,
+            216.402,
+            216.555,
+            216.809,
+            216.297,
+            216.328,
+            217.199,
+            215.414,
+            216.324,
+            215.938,
+            216.777,
+            215.707,
+            216.723,
+            216.176,
+            217.016,
+            215.965,
+            217.09,
+            223.84,
+            223.906,
+            223.012,
+            223.469,
+            223.965,
+            224.309,
+            223.316,
+            224.551,
+            223.43,
+            225.105,
+            223.129,
+            216.254,
+            223.32,
+            182.066
+          ],
+          "delta_mib": 21.125
+        }
+      ],
+      "release": [
+        {
+          "loads_or_batches": 7,
+          "series_mib": [
+            14.629,
+            201.684,
+            201.75,
+            201.902,
+            201.828,
+            202.004,
+            201.836,
+            201.914,
+            178.668
+          ],
+          "delta_mib": 0.23
+        },
+        {
+          "loads_or_batches": 7,
+          "series_mib": [
+            14.566,
+            201.902,
+            202.066,
+            202.254,
+            202.133,
+            202.23,
+            202.125,
+            202.133,
+            178.633
+          ],
+          "delta_mib": 0.231
+        },
+        {
+          "loads_or_batches": 36,
+          "series_mib": [
+            14.621,
+            202.418,
+            202.504,
+            202.984,
+            202.605,
+            202.719,
+            202.797,
+            203.113,
+            202.73,
+            202.824,
+            203.129,
+            203.059,
+            202.836,
+            202.82,
+            202.793,
+            203.07,
+            202.957,
+            203.426,
+            203.457,
+            202.973,
+            203.445,
+            202.586,
+            202.98,
+            203.5,
+            203.973,
+            203.375,
+            203.547,
+            203.27,
+            203.699,
+            203.246,
+            203.164,
+            203.262,
+            203.012,
+            203.871,
+            202.934,
+            202.902,
+            203.535,
+            184.434
+          ],
+          "delta_mib": 1.117
+        }
+      ],
+      "players": [
+        {
+          "loads_or_batches": 7,
+          "series_mib": [
+            14.625,
+            167.988,
+            167.988,
+            167.988,
+            167.988,
+            167.988,
+            167.988,
+            167.988,
+            167.988
+          ],
+          "delta_mib": 0.0
+        },
+        {
+          "loads_or_batches": 7,
+          "series_mib": [
+            14.629,
+            169.012,
+            169.012,
+            169.012,
+            169.012,
+            169.012,
+            169.012,
+            169.012,
+            169.012
+          ],
+          "delta_mib": 0.0
+        }
+      ],
+      "before_reload_mib": [
+        198.844,
+        198.629
+      ]
+    },
+    "extended": {
+      "records": 43520,
+      "dispatches": 0,
+      "state_sha256": "7a09947efa6e6b8d91534ed1f5dc550b4e99b68f70045fffe36cd8ec97dd2509",
+      "shots": {
+        "840": [
+          1280,
+          720,
+          16254125228639056775,
+          "9c8e740dbcf1607faef9bb8f241697c9aadddf00fe099771b21ba81f78a2b730"
+        ],
+        "1740": [
+          1280,
+          720,
+          14943894240382772508,
+          "8f62496d76b8863629e7b131b3af52905253dbb6da9bc5f969e41bb6b0c01b41"
+        ]
+      },
+      "state_and_bmp_byte_equal": true,
+      "replay_script_sha256": "015e5bd501b4f1023970a50fad3b2da8d6df1091f1a79f716b780d61fbda9607",
+      "steps_sha256": "cb701fe4b8f4c017873ba6e147a4e6590e0c0b428e58c5b0642f195b380e4721",
+      "reference": "同一修复前引擎的已保存转储，复查引擎、回放脚本、步骤和归档哈希。"
+    },
+    "measured": {
+      "method": "KRKR2_FRAME_STATS=1。按新、旧、旧、新顺序独立启动，实际场景每轮 840 帧、10 个步骤与 3 张 BMP，表内为 500 至 720 帧的次数总和和分项均值。",
+      "runs": {
+        "d3": {
+          "engine": "after",
+          "counts": {
+            "force_reloads": 2150,
+            "trees": 2150,
+            "tree_resets": 2150,
+            "built_nodes": 10320,
+            "calls_bind": 501737,
+            "bind_index_builds": 3010,
+            "bound_entries": 200449,
+            "changed_bindings": 58410,
+            "fingerprint_saves": 4730,
+            "skip_candidates": 6880,
+            "skip_layer_hits": 0,
+            "sla_copies": 8802,
+            "sla_reused_items": 3904,
+            "sla_reused_mask_items": 592,
+            "changed_vertices": 0,
+            "projection_hits": 3873,
+            "projection_misses": 9101,
+            "parallel_characters": 2529
+          },
+          "mean_us": {
+            "force_reload_us": 690.783,
+            "progress_us": 11847.724,
+            "bind_us": 936.968,
+            "sla_us": 5748.023,
+            "sla_commands_us": 53.701,
+            "sla_prepare_us": 1395.982,
+            "sla_mesh_build_us": 29.339,
+            "update_us": 23028.742,
+            "reload_lookup_us": 10.081,
+            "reload_reset_us": 90.502,
+            "reload_timelines_us": 54.072,
+            "reload_keys_us": 19.394,
+            "reload_setup_us": 15.538,
+            "reload_params_us": 43.344,
+            "reload_tree_us": 393.253,
+            "reload_vars_us": 44.294,
+            "reload_sync_us": 16.14,
+            "reload_finish_us": 4.231
+          },
+          "different_frame_counts_vs_baseline": {
+            "tree_resets": 460
+          }
+        },
+        "b3": {
+          "engine": "before",
+          "counts": {
+            "force_reloads": 2150,
+            "trees": 2150,
+            "tree_resets": 4300,
+            "built_nodes": 10320,
+            "calls_bind": 501737,
+            "skip_candidates": 6880,
+            "skip_layer_hits": 0,
+            "sla_copies": 8802,
+            "sla_reused_items": 3904,
+            "sla_reused_mask_items": 592,
+            "changed_vertices": 1480296,
+            "projection_hits": 3873,
+            "projection_misses": 9101,
+            "parallel_characters": 2529
+          },
+          "mean_us": {
+            "force_reload_us": 1057.597,
+            "progress_us": 15804.036,
+            "bind_us": 1021.05,
+            "sla_us": 7544.344,
+            "sla_commands_us": 116.511,
+            "sla_prepare_us": 1849.357,
+            "sla_mesh_build_us": 35.371,
+            "update_us": 30454.339,
+            "reload_lookup_us": 12.805,
+            "reload_reset_us": 114.751,
+            "reload_timelines_us": 89.29,
+            "reload_keys_us": 24.882,
+            "reload_setup_us": 14.253,
+            "reload_params_us": 171.186,
+            "reload_tree_us": 532.204,
+            "reload_vars_us": 63.05,
+            "reload_sync_us": 28.982,
+            "reload_finish_us": 6.24
+          },
+          "different_frame_counts_vs_baseline": {}
+        },
+        "b4": {
+          "engine": "before",
+          "counts": {
+            "force_reloads": 2150,
+            "trees": 2150,
+            "tree_resets": 4300,
+            "built_nodes": 10320,
+            "calls_bind": 501737,
+            "skip_candidates": 6880,
+            "skip_layer_hits": 0,
+            "sla_copies": 8802,
+            "sla_reused_items": 3904,
+            "sla_reused_mask_items": 592,
+            "changed_vertices": 1480296,
+            "projection_hits": 3873,
+            "projection_misses": 9101,
+            "parallel_characters": 2529
+          },
+          "mean_us": {
+            "force_reload_us": 1000.733,
+            "progress_us": 15462.697,
+            "bind_us": 1052.19,
+            "sla_us": 6919.181,
+            "sla_commands_us": 118.385,
+            "sla_prepare_us": 1780.226,
+            "sla_mesh_build_us": 34.172,
+            "update_us": 29515.656,
+            "reload_lookup_us": 13.9,
+            "reload_reset_us": 127.081,
+            "reload_timelines_us": 98.991,
+            "reload_keys_us": 28.606,
+            "reload_setup_us": 15.552,
+            "reload_params_us": 69.747,
+            "reload_tree_us": 543.457,
+            "reload_vars_us": 65.208,
+            "reload_sync_us": 31.683,
+            "reload_finish_us": 6.52
+          },
+          "different_frame_counts_vs_baseline": {}
+        },
+        "d4": {
+          "engine": "after",
+          "counts": {
+            "force_reloads": 2150,
+            "trees": 2150,
+            "tree_resets": 2150,
+            "built_nodes": 10320,
+            "calls_bind": 501737,
+            "bind_index_builds": 3010,
+            "bound_entries": 200449,
+            "changed_bindings": 58410,
+            "fingerprint_saves": 4730,
+            "skip_candidates": 6880,
+            "skip_layer_hits": 0,
+            "sla_copies": 8802,
+            "sla_reused_items": 3904,
+            "sla_reused_mask_items": 592,
+            "changed_vertices": 0,
+            "projection_hits": 3873,
+            "projection_misses": 9101,
+            "parallel_characters": 2529
+          },
+          "mean_us": {
+            "force_reload_us": 3399.068,
+            "progress_us": 54194.385,
+            "bind_us": 3845.787,
+            "sla_us": 24651.733,
+            "sla_commands_us": 446.367,
+            "sla_prepare_us": 4230.588,
+            "sla_mesh_build_us": 74.584,
+            "update_us": 100794.425,
+            "reload_lookup_us": 38.118,
+            "reload_reset_us": 303.837,
+            "reload_timelines_us": 193.059,
+            "reload_keys_us": 95.643,
+            "reload_setup_us": 57.932,
+            "reload_params_us": 230.303,
+            "reload_tree_us": 2186.14,
+            "reload_vars_us": 177.995,
+            "reload_sync_us": 71.005,
+            "reload_finish_us": 45.027
+          },
+          "different_frame_counts_vs_baseline": {
+            "tree_resets": 460
+          }
+        }
+      }
+    },
+    "interleaved": {
+      "method": "关闭帧统计。两进程分别预热至 500 帧，分 34 批推进 501 至 840 帧，每批十次 step(1)，交换两进程先后。耗时包含 RPC。CPU 为本进程 user 和 system 之和。工作集为进程峰值。轮内取帧均值和 inclusive 分位数，跨轮取中位数。",
+      "columns": [
+        "mean_ms",
+        "median_ms",
+        "p95_ms",
+        "cpu_ms_per_frame",
+        "peak_working_set_mib"
+      ],
+      "pairs": [
+        {
+          "before_first": true,
+          "different_frames": [
+            513
+          ],
+          "before": [
+            44.574,
+            39.705,
+            81.053,
+            42.509,
+            390.992
+          ],
+          "after": [
+            51.405,
+            40.968,
+            109.197,
+            43.566,
+            399.992
+          ]
+        },
+        {
+          "before_first": false,
+          "different_frames": [
+            513,
+            517
+          ],
+          "before": [
+            84.539,
+            64.832,
+            183.45,
+            57.812,
+            387.703
+          ],
+          "after": [
+            78.528,
+            66.235,
+            166.539,
+            58.502,
+            399.438
+          ]
+        },
+        {
+          "before_first": true,
+          "different_frames": [],
+          "before": [
+            27.015,
+            26.285,
+            42.799,
+            26.379,
+            396.168
+          ],
+          "after": [
+            26.66,
+            26.393,
+            36.541,
+            27.482,
+            404.629
+          ]
+        },
+        {
+          "before_first": false,
+          "different_frames": [
+            513,
+            514,
+            517,
+            532
+          ],
+          "before": [
+            42.675,
+            38.867,
+            70.03,
+            41.636,
+            399.758
+          ],
+          "after": [
+            45.125,
+            50.873,
+            69.768,
+            42.785,
+            407.59
+          ]
+        },
+        {
+          "before_first": true,
+          "different_frames": [
+            517
+          ],
+          "before": [
+            48.52,
+            48.303,
+            79.421,
+            45.91,
+            389.547
+          ],
+          "after": [
+            45.689,
+            46.033,
+            70.485,
+            44.393,
+            403.586
+          ]
+        }
+      ],
+      "medians": {
+        "before": [
+          44.574,
+          39.705,
+          79.421,
+          42.509,
+          390.992
+        ],
+        "after": [
+          45.689,
+          46.033,
+          70.485,
+          43.566,
+          403.586
+        ]
+      }
+    }
+  },
+  "limits_extra": "SDL_GPU 全套在最终重链接前执行，重链接后重跑网格用例。带统计回放 d3 起步时与公开测试有重叠，d4 整轮墙钟明显偏高，保留所有轮次。关闭统计后另做五对交替计时。",
+  "limits": "限 Windows x64 Vulkan 与所列夹具。计时有嵌套，未单独测 GPU 时间。独立逐帧推进有波动，检查点一致不等于所有帧一致。未对照原版可执行文件、其他游戏、窗口和其他平台。设备恢复测试只覆盖可读的旧设备有序销毁。"
+}

@@ -35,6 +35,8 @@ namespace motion {
 
 namespace motion::detail {
 
+    struct CharacterProjectionCache;
+
     struct VariableFrameInfo {
         std::string label;
         double value = 0.0;
@@ -201,13 +203,52 @@ namespace motion::detail {
         std::string param2;
     };
 
+    // Preorder matches MotionNode indices, including synthetic root 0.
+    // Only resource data is shared. No Player, node or parameter pointers.
+    struct LayerDependencies {
+        struct Layer {
+            std::shared_ptr<const PSB::PSBDictionary> source;
+            MotionNodeDefaults defaults;
+            int parent = -1;
+            size_t end = 0; // exclusive subtree end
+        };
+        std::vector<Layer> layers;
+        std::vector<size_t> staticNodes;
+        std::vector<size_t> dynamicNodes;
+        // Negative slot means an unmarked node, potentially bound by the
+        // active clip's default. Only the instance knows its final binding.
+        std::unordered_map<int, std::vector<size_t>> consumers;
+        bool hasIndirectInputs = false;
+    };
+
+    struct MotionDependencies {
+        struct Timeline {
+            std::string label;
+            bool loop;
+            double loopTime;
+            double totalFrames;
+        };
+        std::vector<Timeline> timelines;
+        std::unordered_map<std::shared_ptr<const PSB::PSBDictionary>,
+                           MotionParameterEntry>
+            parameters;
+        std::shared_ptr<const LayerDependencies> rootLayers;
+        std::vector<std::shared_ptr<const LayerDependencies>> clipLayers;
+    };
+
     struct MotionSnapshot {
         std::string path;
         std::shared_ptr<PSB::PSBFile> file;
         std::shared_ptr<const PSB::PSBDictionary> root;
         std::unordered_map<std::string, std::shared_ptr<const PSB::PSBResource>>
             resourcesByPath;
-        tTJSVariant moduleValue;
+        // Dictionary owns the data. Aliasing C++ handles retain the dictionary
+        // without creating a strong reference from the data back to its owner.
+        std::weak_ptr<tTJSVariant> module;
+        tTJSVariant moduleValue() const {
+            const auto value = module.lock();
+            return value ? *value : tTJSVariant{};
+        }
         std::vector<std::string> mainTimelineLabels;
         std::vector<std::string> diffTimelineLabels;
         // metadata.variableList 是否有实际条目（区别于 controlBindings
@@ -253,8 +294,16 @@ namespace motion::detail {
         double width = 0.0;
         double height = 0.0;
         // 参考 sdl3/emotefile::_attach（不编译）: MultiCache 复合 PSB 交叉引用
+        std::shared_ptr<MotionSnapshot> primarySnapshot;
         std::vector<std::shared_ptr<MotionSnapshot>> attachedSnapshots;
+        std::shared_ptr<const MotionDependencies> dependencies;
     };
+
+    MotionParameterEntry readParameterDefaults(
+        const std::shared_ptr<const PSB::PSBDictionary> &dictionary);
+    void compileMotionDependencies(MotionSnapshot &snapshot);
+    void compileLayerDependencies(const MotionSnapshot &snapshot,
+                                  MotionDependencies &dependencies);
 
     // Aligned to libkrkr2.so Player+1296 std::vector<LabelEntry> written by
     // Player_initVariables (0x6CD750). Each entry is 160 bytes in the binary
@@ -282,6 +331,7 @@ namespace motion::detail {
     struct MotionSubNodeStepState {
         size_t nodeIndex = 1;
         Player *pendingChild = nullptr;
+        tTJSVariant pendingChildOwner;
         const EmotePhysics *savedChildAnchorPass = nullptr;
         // P0-B plan cursor: when planUsable, only the cached motion-child
         // slots are visited. The runtime gate expressions remain unchanged.
@@ -300,6 +350,7 @@ namespace motion::detail {
         int particleIndex = 0;
         int particleCount = 0;
         Player *pendingChild = nullptr;
+        tTJSVariant pendingChildOwner;
         const EmotePhysics *savedChildAnchorPass = nullptr;
         const MotionEvaluationPlan *plan = nullptr;
         int planEntry = -1;
@@ -386,15 +437,6 @@ namespace motion::detail {
         std::uint64_t resourceStamp = 0;
         std::uint64_t physicsStamp = 0;
         std::vector<MotionEvaluationPlanEntry> entries;
-        // Physics-rule anchor bindings, rebuilt only when physicsKey changes.
-        struct AnchorBinding {
-            int entryIndex = -1;
-            int nodeIndex = -1;
-            int ruleIndex = -1;
-        };
-        std::vector<AnchorBinding> anchorBindings;
-        std::uint64_t anchorBindingsPhysicsKey = 0;
-        std::uint64_t anchorBindingsTopologyKey = 0;
         bool hasParticleGroups = false;
     };
 
@@ -404,6 +446,7 @@ namespace motion::detail {
         // Aligned to libkrkr2.so player+656: SourceCache object variant.
         motion::SourceCache *sourceCacheNative = nullptr;
         tTJSVariant sourceCacheObject;
+        void invalidateSources();
         std::shared_ptr<MotionSnapshot> activeMotion;
         std::unordered_map<std::string, TimelineState> timelines;
         std::vector<std::string> playingTimelineLabels;
@@ -457,11 +500,31 @@ namespace motion::detail {
         MotionParameterEntry *defaultParameterEntryPtr = nullptr;
         int defaultParameterEntryIndex = -1;
         const MotionClip *activeClip = nullptr;
+        bool treeBuilt = false;
+        const MotionParameterEntry *boundParameterData = nullptr;
+        size_t boundParameterCount = 0;
+        size_t boundNodeCount = 0;
         // Persistent node tree for updateLayers pipeline. Aligned to
         // libkrkr2.so Player+200 (std::deque of MotionNode). The constructor
         // creates index 0 as the root node; loaded layer trees append real
         // nodes at indices [1,end) during Player_buildNodeTree (0x6B51F0).
         std::deque<MotionNode> nodes;
+        // One entry per non-root slot of the last forced build. A replaced
+        // layer must miss even if its label, node index and address recur.
+        struct CachedNodeDefaults {
+            std::weak_ptr<const PSB::PSBDictionary> layer;
+            MotionNodeDefaults defaults;
+        };
+        std::optional<std::vector<CachedNodeDefaults>> reloadNodeDefaults;
+        std::shared_ptr<const LayerDependencies> layerDependencies;
+        // Shadow prediction only. No evaluation or side effects are skipped.
+        struct DirtyPrediction {
+            std::vector<std::pair<double, int>> parameters;
+            std::vector<unsigned char> nodes;
+            EvaluationInputVersions versions;
+            EvaluationGeneration generation;
+        };
+        std::optional<DirtyPrediction> dirtyPrediction;
         // Aligned to libkrkr2.so Player+1296 std::vector<LabelEntry>.
         // Populated eagerly by Player_initVariables (0x6CD750) right after
         // buildNodeTree on the play / setMotion path.
@@ -492,12 +555,11 @@ namespace motion::detail {
         PhysicsAnchorCache physicsAnchorCache;
         const PhysicsAnchorCache &
         ensurePhysicsAnchorCache(const EmotePhysics &anchors);
-        // Suspended state for the flattened prepareRenderItems /
-        // appendPreparedRenderItems scheduler. One Player owns at most one
+        // Suspended state for prepareRenderItems. One Player owns at most one
         // active prepare pass; a child Player swaps in its own runtime state.
         struct RenderPrepareState {
             bool initialized = false;
-            bool scopeInserted = false;
+            bool childInherited = false;
             bool firstPassDone = false;
             bool awaitingChild = false;
             bool insideParticle = false;
@@ -507,7 +569,6 @@ namespace motion::detail {
             int particleIndex = 0;
             Player *pendingChild = nullptr;
             size_t pendingNodeIndex = 0;
-            std::array<double, 6> savedChildDrawAffine{};
             std::unordered_set<int> requiredGroupNodeIndices;
         };
         RenderPrepareState renderPrepareState;
@@ -574,9 +635,24 @@ namespace motion::detail {
             std::array<int, 4> dirtyRect{ 0, 0, 0, 0 };
             std::array<float, 8> localCorners{};
             std::vector<float> localMeshPoints;
+            std::shared_ptr<const std::vector<float>> deferredMesh;
         };
 
         struct PreparedRenderItem : NativeRenderItemFields {
+            // Preparation order precedes each child's and the root's stable
+            // sort. Neither a vector address nor a layer id alone is stable.
+            size_t preparationOrder = 0;
+            struct PreviousCommand {
+                bool valid = false;
+                size_t position = 0;
+                std::uint64_t revision = 0;
+                int blend = 0, opacity = 0, stencil = 0;
+                int meshType = 0, divX = 0, divY = 0;
+                std::array<std::uint32_t, 4> colors{};
+                std::array<int, 4> clip{};
+                std::array<float, 8> corners{};
+                std::vector<float> worldMesh;
+            } previous;
             krkr::mesh::Projection gpuProjection;
             bool gpuLocalMesh = false;
             int nodeIndex = 0;
@@ -588,6 +664,7 @@ namespace motion::detail {
             bool groupList = false;
             bool selfSeedChildList = false;
             PlayerRuntime *nativeLifetimeOwner = nullptr;
+            std::weak_ptr<PlayerRuntime> nativeOwner;
             int nativeLifetimeKey = 0;
             double sortKey = 0.0;
             int blendMode = 16;
@@ -605,6 +682,10 @@ namespace motion::detail {
             int meshDivY = 0;
             int meshType = 0;
             std::vector<float> meshPoints;
+            std::shared_ptr<const std::vector<float>> projectedMesh;
+            const std::vector<float> &worldPoints() const {
+                return projectedMesh ? *projectedMesh : meshPoints;
+            }
             std::vector<float> localMeshPoints;
             // sdl3 精确遮罩：上游 type12 祖先引用的 (runtime, nodeIndex)
             std::vector<std::pair<const void *, int>> surfaceMaskRefs;
@@ -621,11 +702,22 @@ namespace motion::detail {
             bool composedBuilt = false;
             bool executedDirect = false;
         };
+        std::vector<PreparedRenderItem> retiredRenderItems;
+        std::vector<size_t> retiredByOrder;
+        size_t nextRetiredItem = 0;
+        std::shared_ptr<CharacterProjectionCache> characterProjections;
+        void resetMotionCaches() {
+            reloadNodeDefaults.reset();
+            layerDependencies.reset();
+            dirtyPrediction.reset();
+            characterProjections.reset();
+            retiredRenderItems.clear();
+            retiredByOrder.clear();
+        }
         std::vector<PreparedRenderItem> preparedRenderItems; // player+936/944
-        // Native-shaped a2/a3 split passed through sub_6C2334 -> sub_6C4E28
-        // -> sub_6C7440. Both lists point directly into preparedRenderItems.
+        bool preparedHasSurfaceMasks = false;
+        // The main list indexes preparedRenderItems. Groups use childItems.
         std::vector<PreparedRenderItem *> preparedRenderItemsTopLevel;
-        std::vector<PreparedRenderItem *> preparedRenderItemsGroup;
         std::unordered_map<int, RenderItemNativeFieldLifetime>
             renderItemNativeFieldLifetimeByNode;
 
@@ -763,7 +855,6 @@ namespace motion::detail {
     std::shared_ptr<MotionSnapshot>
     lookupModuleSnapshot(const tTJSVariant &module);
     void unregisterModuleSnapshot(const tTJSVariant &module);
-    void clearModuleSnapshots();
 
     tTJSVariant makeArray(const std::vector<tTJSVariant> &items);
     tTJSVariant makeDictionary(
@@ -774,6 +865,10 @@ namespace motion::detail {
     void
     primeTimelineStates(std::unordered_map<std::string, TimelineState> &states,
                         const MotionSnapshot &snapshot);
+    void restoreTimelineDefaults(
+        std::unordered_map<std::string, TimelineState> &states,
+        const MotionDependencies &dependencies);
+    void predictDirtyNodes(PlayerRuntime &runtime);
     void stepTimelines(std::unordered_map<std::string, TimelineState> &states,
                        double dt, std::vector<MotionEvent> *events = nullptr);
 

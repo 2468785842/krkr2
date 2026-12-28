@@ -72,6 +72,28 @@ TEST_CASE("motion compute preserves fixed steps and ordered physics writes",
         REQUIRE(motionGpuDispatches() == before + 1);
 }
 
+TEST_CASE("motion compute preserves subframe progress after a long clock",
+          "[motionplayer][compute][tween]") {
+    constexpr double start = 16777216.0;
+    EmoteTween x, scale, idle;
+    x.set(-3, 9, start, 2);
+    scale.set(1, 5, start, 2, 1);
+    const TransformChannels channels{ &x, &idle, &scale, &idle, &idle };
+    const auto before = motionGpuTransfers();
+    const auto result = sampleTransforms(channels, start + 1.0);
+    CHECK(result[0] == gpuApprox(3.0));
+    CHECK(result[2] == gpuApprox(2.0));
+    const auto after = motionGpuTransfers();
+    CHECK(after.deviceChecks == before.deviceChecks + 1);
+    if(std::getenv("KRKR2_REQUIRE_MOTION_GPU")) {
+        CHECK(after.tweenReads == before.tweenReads + 1);
+        CHECK(after.fenceWaits == before.fenceWaits + 1);
+    }
+    const auto quarter = sampleTransforms(channels, start + 0.5);
+    CHECK(quarter[0] == Catch::Approx(0).margin(1e-5));
+    CHECK(quarter[2] == gpuApprox(1.25));
+}
+
 TEST_CASE("queued motion retains float delta before easing",
           "[motionplayer][compute][tween]") {
     auto before = motionGpuDispatches();
@@ -207,7 +229,12 @@ TEST_CASE("motion compute recreates device resources after shared reset",
     sampleQueuedBatch(&beforeReset, 1);
     CHECK(first == gpuApprox(8));
     const auto dispatchesBefore = motionGpuDispatches();
+    const auto before = motionGpuTransfers();
+    auto fork = resident;
     krkr::sdl::gpu::ResetSharedDevice();
+    std::string snapshot;
+    fork.appendDebugState(snapshot);
+    CHECK(snapshot.find("\"p\":[6,0,0]") != std::string::npos);
     float second = 0;
     const QueuedSample afterReset{ 4, 20, .25f, .5f, &second };
     sampleQueuedBatch(&afterReset, 1);
@@ -216,7 +243,19 @@ TEST_CASE("motion compute recreates device resources after shared reset",
     if(std::getenv("KRKR2_REQUIRE_MOTION_GPU")) {
         REQUIRE(motionGpuDispatches() == dispatchesBefore + 2);
         REQUIRE(krkr::sdl::gpu::SharedDeviceCreateCount() >= 2);
+        CHECK(motionGpuTransfers().stateReads == before.stateReads + 1);
+        CHECK(motionGpuTransfers().resetSnapshots == before.resetSnapshots + 1);
     }
+    const auto sample = [](EmotePhysics &body, int frames) {
+        std::vector<double> values;
+        body.update(frames,
+                    [&](const auto &, double v) { values.push_back(v); });
+        REQUIRE(values.size() == 2);
+        return values.front();
+    };
+    CHECK(sample(resident, 0) == gpuApprox(resident.response(9)));
+    CHECK(sample(fork, 2) == gpuApprox(fork.response(8)));
+    CHECK(sample(resident, 1) == gpuApprox(resident.response(10)));
     EmotePhysics fresh;
     fresh.reset({ rule }, {}, {});
     fresh.setAnchor("", {});

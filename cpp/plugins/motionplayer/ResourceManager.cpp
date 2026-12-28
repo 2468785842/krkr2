@@ -154,10 +154,23 @@ tTJSVariant motion::ResourceManager::load(ttstr path) const {
         return loaded;
     }
 
-    for(const auto &key : buildPathCacheKeys(path)) {
-        _state->loadedModules[key] = loaded;
+    // Refresh aliases not present in this spelling too. Retain displaced
+    // modules until the table is coherent in case destruction calls script.
+    const auto keys = buildPathCacheKeys(path);
+    std::unordered_map<iTJSDispatch2 *, tTJSVariant> replaced;
+    for(const auto &key : keys) {
+        const auto it = _state->loadedModules.find(key);
+        if(it != _state->loadedModules.end())
+            replaced.emplace(it->second.AsObjectNoAddRef(), it->second);
     }
-    _state->lastLoadedPath = rawPath;
+    if(!replaced.empty()) {
+        for(auto &[key, value] : _state->loadedModules) {
+            if(replaced.count(value.AsObjectNoAddRef()))
+                value = loaded;
+        }
+    }
+    for(const auto &key : keys)
+        _state->loadedModules[key] = loaded;
     _state->lastLoadedModule = loaded;
     return loaded;
 }
@@ -172,32 +185,19 @@ void motion::ResourceManager::unload(ttstr path) const {
         return;
     }
 
-    tTJSVariant module;
     for(const auto &key : buildPathCacheKeys(path)) {
         const auto it = _state->loadedModules.find(key);
-        if(it != _state->loadedModules.end()) {
-            if(module.Type() == tvtVoid) {
-                module = it->second;
-            }
-        }
-    }
-
-    if(module.Type() == tvtObject) {
-        const auto keys = collectModuleCacheKeys(_state->loadedModules,
-                                                 module.AsObjectNoAddRef());
-        for(const auto &key : keys) {
-            _state->loadedModules.erase(key);
-        }
-        detail::unregisterModuleSnapshot(module);
-    } else {
-        for(const auto &key : buildPathCacheKeys(path)) {
-            _state->loadedModules.erase(key);
-        }
-    }
-
-    if(_state->lastLoadedPath == path.AsU8String()) {
-        _state->lastLoadedPath.clear();
-        _state->lastLoadedModule.Clear();
+        if(it == _state->loadedModules.end())
+            continue;
+        const auto module = it->second;
+        auto *object = module.AsObjectNoAddRef();
+        for(const auto &alias :
+            collectModuleCacheKeys(_state->loadedModules, object))
+            _state->loadedModules.erase(alias);
+        if(_state->lastLoadedModule.Type() == tvtObject &&
+           _state->lastLoadedModule.AsObjectNoAddRef() == object)
+            _state->lastLoadedModule.Clear();
+        break;
     }
 }
 
@@ -207,14 +207,14 @@ void motion::ResourceManager::clearCache() const {
         return;
     }
 
-    _state->loadedModules.clear();
-    _state->lastLoadedPath.clear();
+    decltype(_state->loadedModules) released;
+    released.swap(_state->loadedModules);
     _state->lastLoadedModule.Clear();
+    // Live trees own the unnamed IDs, even when the module cache is empty.
+    for(const auto &[id, name] : _state->layerNamesById)
+        _state->freeLayerIds.insert(id);
     _state->layerIdsByName.clear();
     _state->layerNamesById.clear();
-    _state->freeLayerIds.clear();
-    _state->nextLayerId = 1;
-    detail::clearModuleSnapshots();
 }
 
 tTJSVariant motion::ResourceManager::getLastLoadedModule() const {

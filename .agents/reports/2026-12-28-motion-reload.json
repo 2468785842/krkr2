@@ -1,0 +1,514 @@
+{
+  "date": "2026-12-28",
+  "source_commit": "4da6ec821c13ae88de5f16acfc4bd5be2d17f8da",
+  "reference_commit": "4da6ec821c13ae88de5f16acfc4bd5be2d17f8da",
+  "state": "dirty working tree",
+  "environment": {
+    "os": "Windows x64",
+    "cpu": "Intel Core i5-9300H",
+    "gpu": "GeForce GTX 1650, SDL_GPU Vulkan 610.62.0.0",
+    "compiler": "MSVC 14.44.35207",
+    "cmake": "3.31.6",
+    "build": "Release, ENABLE_TESTS=ON, KRKR2_TEST_SCOPE=full, KRKR2_ENABLE_UI_TEST_DRIVER=OFF, KRKR2_ENABLE_TRACY=OFF"
+  },
+  "scope": "MotionPlayer 强制重载分项计时、建树图层数值缓存、时间线查表和动作名转换。原始对照含上轮 variableKeys 改动。",
+  "sha256": {
+    "before_code_diff": "6d1798490e7dfa3c82ff212ded197a37eb34f610edc01ef4d86581581ac15092",
+    "timers_code_diff": "22b423405955f2d3789aa45a8467e95e06605d2108c4e98ba4a1261e9bb057d2",
+    "after_code_diff": "148090d06ad49b43d4d8eb2f3484be834a8520eda726e42420f456be0aa3065e",
+    "before": "d7c702c4763ac37e3f3c89675ea9d631d80b1e7a7481756c18f9d7e36295459f",
+    "timers": "f9e99c36ea5abdf7a8103cf91254b0dd110508d63c16b16a368aaa51e3985b3e",
+    "after": "9053cbb617b5afd5ddf0af8ac1c6c9d8008070eb7dcb82dcb84c398af2e93acb",
+    "after_including_costs_tool_and_tests_diff": "4173749f931d3b4673347d66ffbae6d779f25ba284d4fcc574a5ef1ccc4d4def"
+  },
+  "commands": [
+    "cmake --build out/windows/release --target krkr2 motionplayer_blink_tests motionplayer_snapshot_tests motionplayer_varlist_seed_tests -j 4",
+    "ctest --test-dir out/windows/release/tests/unit/plugins/motionplayer --output-on-failure --no-tests=error",
+    "python -m unittest discover -s tests/python/smoke -p test_motion_ab.py",
+    "ctest --test-dir out/windows/release/tests/unit/plugins/motionplayer -R \"forced re\" --output-on-failure --no-tests=error",
+    "python tests/smoke/core/run_game.py <GAME> --source <GAME_ROOT> --engine <ENGINE> --output-dir out/<RUN>",
+    "python tools/trace/motion_ab.py --reference-engine <BEFORE> --engine <AFTER> --output-dir out/<RUN> --profile <GAME> --game-root <PRIVATE_COPY>",
+    "python tools/trace/motion_ab.py --reference-engine <BEFORE> --engine <AFTER> --costs --output-dir out/<RUN>"
+  ],
+  "results": {
+    "ctest_passed": 110,
+    "ctest_cache_disabled_passed": 2,
+    "python_passed": 12,
+    "headless": {
+      "scene": "<GAME>/<SCENE>",
+      "seed": 0,
+      "frames": 840,
+      "steps_passed": 10,
+      "compared_steps_and_bmps": 12,
+      "bmp_sha256": [
+        "3ae6163987eb9e747eba6000902e25a5d3adfda7545717857617ddb1a176fb39",
+        "3ae6163987eb9e747eba6000902e25a5d3adfda7545717857617ddb1a176fb39",
+        "9c8e740dbcf1607faef9bb8f241697c9aadddf00fe099771b21ba81f78a2b730"
+      ],
+      "counters_compared_per_frame": [
+        "find_motion",
+        "find_motion_reloads",
+        "nodes",
+        "trees",
+        "tree_resets",
+        "built_nodes",
+        "grids",
+        "vertices",
+        "mesh_hits",
+        "calls_fp",
+        "calls_bind",
+        "sla_copies",
+        "sla_reused_items",
+        "sla_reused_mask_items",
+        "plan_resource_rebinds",
+        "eval_final",
+        "eval_physics_anchor"
+      ],
+      "stats": "KRKR2_FRAME_STATS=1，第 500–720 帧共 221 帧。先跑仅加计时的构建两次，再以最终构建按列表顺序交替设置 KRKR2_MOTION_RELOAD_CACHE=0/1。每帧先累加所有调用的耗时。P95 用 inclusive 分位数。",
+      "cache_on_all_frames": {
+        "force_reloads": 4610,
+        "node_hits": 17480,
+        "node_misses": 88
+      },
+      "cache_on_sample": {
+        "force_reloads": 2150,
+        "node_hits": 8170,
+        "node_misses": 0
+      },
+      "mean_per_frame_columns": [
+        "reload_lookup_us",
+        "reload_reset_us",
+        "reload_timelines_us",
+        "reload_keys_us",
+        "reload_setup_us",
+        "reload_params_us",
+        "reload_tree_us",
+        "reload_vars_us",
+        "reload_sync_us",
+        "reload_finish_us",
+        "force_reload_us",
+        "frame_total_us"
+      ],
+      "mean_per_frame": {
+        "timers_1": [6.82, 106.88, 95.71, 11.24, 7.13, 53.94, 397.42, 34.05, 12.42, 4.11, 729.76, 17259.74],
+        "timers_2": [9.11, 135.33, 120.52, 14.17, 9.46, 66.14, 499.29, 42.46, 17.81, 5.65, 919.87, 21173.58],
+        "off1": [14.58, 228.85, 223.86, 44.02, 18.76, 114.06, 996.63, 69.89, 34.07, 6.42, 1751.24, 44337.13],
+        "on1": [12.32, 178.98, 151.86, 21.07, 13.48, 90.24, 475.5, 58.27, 27.22, 5.44, 1034.35, 31418.95],
+        "on2": [12.56, 181.77, 153.14, 21.33, 13.31, 90.64, 481.95, 61.14, 27.82, 5.63, 1049.3, 31933.49],
+        "off2": [7.33, 130.76, 100.06, 13.01, 8.38, 59.3, 453.0, 38.49, 14.75, 3.35, 828.45, 18566.05],
+        "off3": [10.98, 172.76, 136.2, 19.0, 12.13, 81.71, 639.73, 53.34, 23.41, 5.0, 1154.21, 26292.46],
+        "on3": [9.86, 150.86, 114.34, 16.16, 10.33, 71.44, 390.57, 47.35, 20.35, 4.47, 835.82, 23533.92],
+        "on4": [6.67, 113.01, 90.17, 11.81, 7.52, 54.38, 285.43, 34.7, 13.69, 2.99, 620.28, 18049.74],
+        "off4": [6.58, 122.5, 93.83, 12.3, 8.25, 57.24, 430.09, 36.72, 14.87, 3.26, 785.57, 19022.96],
+        "off5": [7.81, 131.29, 110.82, 14.53, 9.33, 64.57, 481.4, 40.82, 17.5, 3.68, 881.64, 21703.3],
+        "on5": [9.48, 148.18, 120.4, 19.37, 10.23, 72.3, 384.81, 98.05, 19.28, 4.24, 886.3, 24485.93]
+      },
+      "median_p95_per_frame": {
+        "timers_1": {
+          "force_reload_us": [741.0, 818.0],
+          "frame_total_us": [18147.0, 22644.0],
+          "reload_tree_us": [402.0, 454.0]
+        },
+        "timers_2": {
+          "force_reload_us": [890.0, 1289.0],
+          "frame_total_us": [20115.0, 33847.0],
+          "reload_tree_us": [484.0, 670.0]
+        },
+        "off1": {
+          "force_reload_us": [1418.0, 3158.0],
+          "frame_total_us": [35785.0, 109762.0],
+          "reload_tree_us": [764.0, 1567.0]
+        },
+        "on1": {
+          "force_reload_us": [995.0, 1446.0],
+          "frame_total_us": [31111.0, 43214.0],
+          "reload_tree_us": [462.0, 637.0]
+        },
+        "on2": {
+          "force_reload_us": [1012.0, 1544.0],
+          "frame_total_us": [31104.0, 49747.0],
+          "reload_tree_us": [470.0, 679.0]
+        },
+        "off2": {
+          "force_reload_us": [779.0, 1244.0],
+          "frame_total_us": [19259.0, 24530.0],
+          "reload_tree_us": [432.0, 647.0]
+        },
+        "off3": {
+          "force_reload_us": [1056.0, 1735.0],
+          "frame_total_us": [24373.0, 43256.0],
+          "reload_tree_us": [570.0, 914.0]
+        },
+        "on3": {
+          "force_reload_us": [794.0, 1304.0],
+          "frame_total_us": [22105.0, 35916.0],
+          "reload_tree_us": [363.0, 630.0]
+        },
+        "on4": {
+          "force_reload_us": [618.0, 726.0],
+          "frame_total_us": [18438.0, 25842.0],
+          "reload_tree_us": [283.0, 347.0]
+        },
+        "off4": {
+          "force_reload_us": [772.0, 1025.0],
+          "frame_total_us": [19175.0, 28390.0],
+          "reload_tree_us": [422.0, 559.0]
+        },
+        "off5": {
+          "force_reload_us": [785.0, 1611.0],
+          "frame_total_us": [19686.0, 40761.0],
+          "reload_tree_us": [434.0, 859.0]
+        },
+        "on5": {
+          "force_reload_us": [731.0, 1713.0],
+          "frame_total_us": [20774.0, 49816.0],
+          "reload_tree_us": [337.0, 787.0]
+        }
+      },
+      "median_of_run_means": {
+        "off": [7.81, 131.29, 110.82, 14.53, 9.33, 64.57, 481.4, 40.82, 17.5, 3.68, 881.64, 21703.3],
+        "on": [9.86, 150.86, 120.4, 19.37, 10.33, 72.3, 390.57, 58.27, 20.35, 4.47, 886.3, 24485.93]
+      }
+    },
+    "frame503": {
+      "probe": "相同隔离输入和种子。预热至 500 后逐帧推进至 510，第 503 帧保存 BMP。a5–a10、x3–x5 和 y3–y5 另保存第 501 帧 BMP。a 为修改前，x 和 y 为最终构建关闭和开启缓存。所有进程继承相同的步进规则。",
+      "initial_pair_cache_off_on": [16254192682380003662, 184349143459920048],
+      "initial_pair_status": "逐帧首对第 503 帧哈希不同，断言在第 510 帧后退出。下列复测保留每次差异。另两对计时和五对关闭诊断的交替推进均记录全部哈希差异，检查点仍严格断言。",
+      "observed_deltas": {
+        "y1": {
+          "501": [4200997535174442252, 17890983133246768305],
+          "502": [4200997535174442252, 17890983133246768305]
+        },
+        "y4": {
+          "510": [5525230156486062491, 12554845909405335652]
+        }
+      },
+      "runs": 20,
+      "unique_hashes_503": [16254192682380003662],
+      "unique_bmp_sha256_503": [
+        "351cb60bf8f00a58d58e8416d7903f3dc6095d79cad89667ff6955a608dbf6ca"
+      ]
+    },
+    "interleaved_method": "用 run_game.prepare_copy 创建两份独立副本并校验归档。各推进至第 240 帧，执行标准输入的第 2、3 步，再推进 260 帧。501–840 每帧一次 HeadlessClient.step(1)，每 10 帧交换进程顺序。逐帧比较返回哈希，第 720、840 帧另对照标准回放。组间交换首批顺序。",
+    "interleaved_timers": {
+      "method": "KRKR2_FRAME_STATS=1，最终构建按 off/on、on/off 两对交替，取第 500–720 帧。顺序与 mean_per_frame_columns 一致。",
+      "pairs": [
+        {
+          "hash_mismatches": {},
+          "off": {
+            "means": [6.77, 120.79, 95.04, 12.35, 8.43, 57.39, 428.36, 35.9, 14.91, 3.21, 783.13, 19802.29],
+            "median_p95": {
+              "force_reload_us": [760.0, 1017.0],
+              "frame_total_us": [18858.0, 29096.0],
+              "reload_tree_us": [417.0, 545.0]
+            },
+            "process_peak_working_set_mib": 409.69
+          },
+          "on": {
+            "means": [6.82, 120.58, 91.76, 11.92, 8.11, 57.07, 300.69, 36.19, 14.37, 3.21, 650.74, 19275.86],
+            "median_p95": {
+              "force_reload_us": [636.0, 869.0],
+              "frame_total_us": [19063.0, 31622.0],
+              "reload_tree_us": [295.0, 440.0]
+            },
+            "process_peak_working_set_mib": 426.75
+          }
+        },
+        {
+          "hash_mismatches": {
+            "513": [7306047237117701748, 2910751537656805194]
+          },
+          "off": {
+            "means": [6.37, 113.6, 88.95, 11.56, 7.95, 55.46, 424.71, 36.38, 14.29, 3.2, 762.47, 18194.09],
+            "median_p95": {
+              "force_reload_us": [746.0, 953.0],
+              "frame_total_us": [18530.0, 25496.0],
+              "reload_tree_us": [414.0, 524.0]
+            },
+            "process_peak_working_set_mib": 411.97
+          },
+          "on": {
+            "means": [6.58, 115.64, 85.66, 11.57, 7.67, 55.0, 288.26, 35.0, 13.91, 3.12, 622.34, 18240.54],
+            "median_p95": {
+              "force_reload_us": [605.0, 849.0],
+              "frame_total_us": [18386.0, 28114.0],
+              "reload_tree_us": [280.0, 390.0]
+            },
+            "process_peak_working_set_mib": 408.08
+          }
+        }
+      ]
+    },
+    "interleaved_wall": {
+      "method": "KRKR2_FRAME_STATS=0，修改前与最终默认构建交替，首批顺序从旧版先开始。取第 501–840 帧，perf_counter_ns 计每次 step(1) 返回墙钟，含 RPC。CPU 为引擎进程 user + system 时间，内存为进程峰值工作集。",
+      "columns": [
+        "sum_wall_ms",
+        "mean_ms",
+        "median_ms",
+        "p95_ms",
+        "cpu_ms_per_frame",
+        "peak_working_set_mib"
+      ],
+      "pairs": [
+        {
+          "hash_mismatches": {},
+          "before": [8189.68, 24.087, 22.85, 35.428, 21.232, 400.41],
+          "after": [7718.81, 22.702, 22.345, 29.148, 20.404, 420.86]
+        },
+        {
+          "hash_mismatches": {
+            "514": [5904593757864476999, 17785086525247509429]
+          },
+          "before": [11989.58, 35.263, 28.11, 69.388, 31.572, 409.53],
+          "after": [11000.66, 32.355, 28.507, 62.11, 30.882, 413.96]
+        },
+        {
+          "hash_mismatches": {},
+          "before": [8925.01, 26.25, 25.561, 34.873, 26.103, 385.79],
+          "after": [8853.89, 26.041, 25.156, 34.119, 26.471, 414.16]
+        },
+        {
+          "hash_mismatches": {
+            "513": [4520243485752076649, 7306047237117701748]
+          },
+          "before": [9771.97, 28.741, 26.687, 48.616, 27.849, 397.79],
+          "after": [9939.44, 29.234, 27.607, 46.589, 29.366, 410.16]
+        },
+        {
+          "hash_mismatches": {
+            "513": [5452320999690106770, 7306047237117701748],
+            "517": [17209373044055730094, 8729645192149432882],
+            "525": [16060676301350868601, 15202664916522288417],
+            "526": [2236005691117470364, 3772849681205733177],
+            "527": [13975479187999846474, 14107258498491665539],
+            "528": [13612410095905614348, 2552412376176611369],
+            "529": [4613198048407138550, 15547633423676717298],
+            "530": [13068791259649844764, 2898103683573084716],
+            "531": [10971486653922126104, 14584076341025356900],
+            "532": [16015934244233493860, 911107317522952635],
+            "533": [16573323844682466940, 14365113779512626970],
+            "534": [16573323844682466940, 14365113779512626970],
+            "535": [16573323844682466940, 14365113779512626970],
+            "536": [16573323844682466940, 14365113779512626970],
+            "537": [16573323844682466940, 14365113779512626970],
+            "538": [10906351255262216460, 1084209833959672334],
+            "539": [16513280167781704457, 8798859753733590394],
+            "540": [9833277093642924549, 5151810745308391483]
+          },
+          "before": [9435.71, 27.752, 26.858, 42.374, 28.493, 390.32],
+          "after": [9365.8, 27.546, 26.403, 42.998, 28.263, 411.3]
+        }
+      ],
+      "medians_across_pairs": {
+        "before": [9435.71, 27.752, 26.687, 42.374, 27.849, 397.79],
+        "after": [9365.8, 27.546, 26.403, 42.998, 28.263, 413.96]
+      },
+      "within_build_variable_frames": {
+        "before": [513, 525, 526, 527, 528, 529, 530, 531, 532, 533, 534, 535, 536, 537, 538, 539, 540],
+        "after": [514, 517]
+      }
+    },
+    "motion_ab": {
+      "frames": [841, 1740],
+      "steps_sha256": "cb701fe4b8f4c017873ba6e147a4e6590e0c0b428e58c5b0642f195b380e4721",
+      "runs": [
+        {
+          "name": "reference",
+          "mode": "reference",
+          "shots": {
+            "840": [
+              1280,
+              720,
+              16254125228639056775,
+              "9c8e740dbcf1607faef9bb8f241697c9aadddf00fe099771b21ba81f78a2b730"
+            ],
+            "1740": [
+              1280,
+              720,
+              14943894240382772508,
+              "8f62496d76b8863629e7b131b3af52905253dbb6da9bc5f969e41bb6b0c01b41"
+            ]
+          },
+          "counters": {
+            "skip_candidates": 28800,
+            "skip_layer_hits": 0,
+            "eval_final": 28800,
+            "plan_hits": 1800,
+            "skip_miss_no_final": 28800
+          },
+          "state_sha256": "7a09947efa6e6b8d91534ed1f5dc550b4e99b68f70045fffe36cd8ec97dd2509"
+        },
+        {
+          "name": "repeat",
+          "mode": "reference",
+          "shots": {
+            "840": [
+              1280,
+              720,
+              16254125228639056775,
+              "9c8e740dbcf1607faef9bb8f241697c9aadddf00fe099771b21ba81f78a2b730"
+            ],
+            "1740": [
+              1280,
+              720,
+              14943894240382772508,
+              "8f62496d76b8863629e7b131b3af52905253dbb6da9bc5f969e41bb6b0c01b41"
+            ]
+          },
+          "counters": {
+            "skip_candidates": 28800,
+            "skip_layer_hits": 0,
+            "eval_final": 28800,
+            "plan_hits": 1800,
+            "skip_miss_no_final": 28800
+          },
+          "state_sha256": "7a09947efa6e6b8d91534ed1f5dc550b4e99b68f70045fffe36cd8ec97dd2509",
+          "records": 43520,
+          "dispatches": 0
+        },
+        {
+          "name": "incremental",
+          "mode": "incremental",
+          "shots": {
+            "840": [
+              1280,
+              720,
+              16254125228639056775,
+              "9c8e740dbcf1607faef9bb8f241697c9aadddf00fe099771b21ba81f78a2b730"
+            ],
+            "1740": [
+              1280,
+              720,
+              14943894240382772508,
+              "8f62496d76b8863629e7b131b3af52905253dbb6da9bc5f969e41bb6b0c01b41"
+            ]
+          },
+          "counters": {
+            "skip_candidates": 28800,
+            "skip_layer_hits": 0,
+            "eval_final": 28800,
+            "plan_hits": 1800,
+            "skip_miss_no_final": 28800
+          },
+          "state_sha256": "7a09947efa6e6b8d91534ed1f5dc550b4e99b68f70045fffe36cd8ec97dd2509",
+          "records": 43520,
+          "dispatches": 0
+        }
+      ],
+      "passed": true,
+      "runner_sha256": "eb27862492b2b4809aae6249468ff66ad4c3ca2d55853aa665604d4a15d6be5b",
+      "record_count_each": 43520
+    },
+    "fixture_costs": {
+      "frames": [21, 200],
+      "runner_sha256": "8c854ee936b3eff59f9c6684399c408d29f585d8d0d61e8223622e32c8cf52a6",
+      "passed": true,
+      "before_reload_fields": 0,
+      "after": {
+        "force_reload_us": 545.189,
+        "force_reloads": 4.989,
+        "reload_finish_us": 2.928,
+        "reload_keys_us": 10.917,
+        "reload_lookup_us": 6.117,
+        "reload_node_hits": 18.933,
+        "reload_node_misses": 0.0,
+        "reload_params_us": 47.183,
+        "reload_reset_us": 100.2,
+        "reload_setup_us": 7.206,
+        "reload_sync_us": 13.072,
+        "reload_timelines_us": 80.428,
+        "reload_tree_us": 245.539,
+        "reload_vars_us": 31.606
+      }
+    },
+    "pixel_rechecks": {
+      "method": "第 501–540 帧逐帧推进，以关闭诊断的第一对旧版帧哈希为参照，单独运行旧版 a0–a4、av 与最终版关闭缓存 x1–x3、开启缓存 y1–y4。每次保存差异帧 BMP，与哈希匹配参照的旧版同帧 BMP 比较。截图为 1280×720。",
+      "observations": {
+        "n": 13,
+        "changes": {
+          "a0-517": [
+            17386707788570711135,
+            {
+              "pixels": 1512,
+              "bbox": [889, 229, 1104, 340],
+              "max_bgra": [131, 190, 187, 0]
+            }
+          ],
+          "a1-517": [
+            5503340811923659340,
+            {
+              "pixels": 1617,
+              "bbox": [836, 286, 941, 355],
+              "max_bgra": [132, 180, 180, 0]
+            }
+          ],
+          "a3-532": [
+            2008611407850663146,
+            {
+              "pixels": 110,
+              "bbox": [1132, 392, 1279, 712],
+              "max_bgra": [73, 94, 98, 0]
+            }
+          ],
+          "x3-514": [
+            13557762770207017750,
+            {
+              "pixels": 2002,
+              "bbox": [837, 479, 967, 719],
+              "max_bgra": [87, 117, 139, 0]
+            }
+          ],
+          "y1-513": [
+            1384072827708058412,
+            {
+              "pixels": 1002,
+              "bbox": [837, 189, 1079, 354],
+              "max_bgra": [100, 165, 172, 0]
+            }
+          ],
+          "y2-517": [
+            8698297383108870664,
+            {
+              "pixels": 66,
+              "bbox": [1025, 276, 1038, 290],
+              "max_bgra": [71, 100, 120, 0]
+            }
+          ],
+          "y3-513": [
+            5294105323924098829,
+            {
+              "pixels": 88,
+              "bbox": [889, 274, 1036, 339],
+              "max_bgra": [75, 106, 124, 0]
+            }
+          ],
+          "y3-532": [
+            16466021972538891652,
+            {
+              "pixels": 1278,
+              "bbox": [909, 392, 1279, 719],
+              "max_bgra": [99, 153, 161, 0]
+            }
+          ],
+          "y4-513": [
+            5452320999690106770,
+            {
+              "pixels": 1940,
+              "bbox": [882, 249, 1070, 349],
+              "max_bgra": [141, 194, 193, 0]
+            }
+          ],
+          "y4-517": [
+            11625515469250962559,
+            {
+              "pixels": 1512,
+              "bbox": [873, 190, 1080, 353],
+              "max_bgra": [107, 170, 187, 0]
+            }
+          ]
+        }
+      }
+    }
+  },
+  "limits": "Windows x64 Release 单一真实无头场景及公开夹具。重复运行时旧版与新版均观察到个别帧哈希波动，原因未定。未测窗口、其他平台、其他游戏、Tracy 或独立 GPU 用时。帧统计仅用于分项归因，分批交替计时包括 RPC 与进程切换影响。"
+}

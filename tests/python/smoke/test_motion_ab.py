@@ -110,6 +110,27 @@ class MotionABTest(unittest.TestCase):
         costs = ab.frame_costs(self.left, 2, 3)
         self.assertEqual(costs["bind_us"], 3)
         self.assertEqual(costs["sla_copies"], 2)
+        self.assertNotIn("force_reloads", costs)
+        diagnostics = (" force_reloads=2 force_reload_us=10 reload_tree_us=4"
+                       " reload_node_hits=7 reload_node_misses=0"
+                       " retained_items=3 group_hits=1 group_bytes=4096"
+                       " parallel_characters=2 merged_mesh_cells=5")
+        current = lines.replace("sla_wait_us=0", "sla_wait_us=0" + diagnostics)
+        self.left.write_text(current, encoding="utf-8")
+        costs = ab.frame_costs(self.left, 2, 3)
+        self.assertEqual(costs["force_reloads"], 2)
+        self.assertEqual(costs["force_reload_us"], 10)
+        self.assertEqual(costs["reload_tree_us"], 4)
+        self.assertEqual(costs["reload_node_hits"], 7)
+        self.assertEqual(costs["reload_node_misses"], 0)
+        self.assertEqual(costs["retained_items"], 3)
+        self.assertEqual(costs["group_hits"], 1)
+        self.assertEqual(costs["group_bytes"], 4096)
+        self.assertEqual(costs["parallel_characters"], 2)
+        self.assertEqual(costs["merged_mesh_cells"], 5)
+        self.left.write_text(current.replace(diagnostics, "", 2), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "inconsistent motion fields"):
+            ab.frame_costs(self.left, 2, 3)
         self.left.write_text(lines.replace(frame.format(2), ""), encoding="utf-8")
         with self.assertRaises(ValueError):
             ab.frame_costs(self.left, 2, 3)

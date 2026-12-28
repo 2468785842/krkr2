@@ -962,7 +962,7 @@ namespace motion {
                 // 布局自身不绘制，子层仍继承父级的可见性。
                 node.accumulated.visible = parent.accumulated.visible &&
                     (node.delta.visibleOverride ||
-                     (_parentPlayer && freezeBodyTimeline &&
+                     (parentPlayer() && freezeBodyTimeline &&
                       internal::isEmptyRootLayout(node, layerList)));
                 node.accumulated.m11 = parent.accumulated.m11;
                 node.accumulated.m21 = parent.accumulated.m21;

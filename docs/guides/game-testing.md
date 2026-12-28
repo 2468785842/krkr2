@@ -157,7 +157,13 @@ SDL_GPU 3.4.8 没有 GPU timestamp query API；`timing.*`、`submits.cpu_us`、`
 - 捕获文件（`.rdc`/`.gputrace`）和导出 CSV 只放忽略的 `out/`；报告写明构建、驱动、分辨率、
   帧号与是否硬件 Vulkan/Metal。GPU 硬件时间不能从 `present_us`/`submit_us` 反推。
 
+### MotionPlayer 逐帧统计
+
 同帧的 `[motion-stats]` 记录 `calls_bind` 次参数绑定的合计 `bind_us`，以及分层绘制总时长 `sla_us`。
+`calls_bind` 包括按标签记账的逻辑调用。`bind_index_builds` 为本帧构造参数消费者索引的次数，
+`bound_entries` 为实际写入路径命中的条目次数，`changed_bindings` 仅统计归一化后的值或模式有变化的条目。
+`fingerprint_saves` 统计为最终层跳过或诊断保存状态指纹的次数。`tree_resets` 只统计
+`resetNodeTreeForBuild` 的执行次数，不包含资源激活内部的清理。
 `sla_prepare_us` 包括绘制项准备与平移，`sla_commands_us` 是命令构建，`sla_item_us` 是逐项处理，
 其中 `sla_copy_us` 包含源获取、图层尺寸调整及复制尝试。`sla_items` 与 `sla_copies` 计进入对应区间的次数。
 `sla_mask_us` 是遮罩处理，`sla_update_us` 是精确路径绘后更新。5a 前置拆解在 `sla_copy_us`
@@ -175,6 +181,43 @@ SDL_GPU 3.4.8 没有 GPU timestamp query API；`timing.*`、`submits.cpu_us`、`
 `sla_submit_us`、`sla_wait_us` 是绘制范围内已统计的 GPU 提交与显式等待的主线程耗时，
 和上述区间重叠，不相加，也不能当作 GPU 执行时间。用 [motion_ab.py](../../tools/trace/README.md#motionplayer-最终层跳过对照)
 的 `--costs` 独立采集，避免把状态转储耗时计入推进。
+
+开启 `KRKR2_FRAME_STATS=1` 后，`[motion-stats]` 的 `force_reloads` 只统计
+`Player::onFindMotion` 带 `PlayFlagForce` 且找到快照的调用。每帧的 `force_reload_us`
+从通过早退检查后计到播放与隐身动作处理结束。每次调用分为下列连续区间，单位为微秒。
+
+| 字段 | 计时范围 |
+|---|---|
+| `reload_lookup_us` | 更新请求名、解析动作快照 |
+| `reload_reset_us` | 激活快照、释放图层 ID、清理旧节点、时间线和参数表 |
+| `reload_timelines_us` | 初始化主时间线与差分时间线 |
+| `reload_keys_us` | 更新模块、变量名和选择器 |
+| `reload_setup_us` | 重置播放状态、选择 clip |
+| `reload_params_us` | 解析参数表 |
+| `reload_tree_us` | 建树及传播 clip 默认参数 |
+| `reload_vars_us` | 初始化变量并填入默认值 |
+| `reload_sync_us` | 将变量同步到参数表 |
+| `reload_finish_us` | 初始化收尾、按请求启动时间线、更新播放和隐身动作状态 |
+
+十项分别取整，求和与总数可能相差几微秒。已有的 `tree_us` 包含其他建树调用，与这些区间重叠。
+`reload_node_hits` 和 `reload_node_misses` 按非根节点统计所有强制建树对图层默认值缓存的访问，
+包括直接调用 `play` 的路径。启动进程时设 `KRKR2_MOTION_RELOAD_CACHE=0` 可关闭缓存做同二进制对照，
+此时两个计数均为零。
+用 `motion_ab.py --costs` 可在每个构建的 `mean_per_frame` 中查看这些字段的帧均值。
+
+下表中的开关按进程生效。更换配置时启动新的隔离进程，沿用同一输入、设备和种子。
+
+| 环境变量 | 默认值 | 作用与观测 |
+|---|---|---|
+| `KRKR2_MOTION_DEPENDENCIES` | 1 | 加载时编译图层依赖、参数和时间线初值。对照重载的 `reload_timelines_us`、`reload_params_us`、`reload_tree_us` |
+| `KRKR2_MOTION_PREDICT_DIRTY` | 0 | 开启求值跟踪时另写 `prediction` 事件，记录预测脏节点数和是否全量 |
+| `KRKR2_MOTION_RETAIN_ITEMS` | 1 | 复用绘制项存储与局部顶点。`retained_items` 计复用的槽，`retained_commands` 计位置、几何和材质相同的局部命令，`changed_vertices` 计重算的网格点 |
+| `KRKR2_MOTION_PROJECTION_CACHE` | 1 | 复用网格投影。`projection_hits`、`projection_misses` 区分沿用与重算 |
+| `KRKR2_MOTION_PARALLEL_CHARACTERS` | 1 | 需要开启投影缓存。`parallel_characters`、`parallel_projection_vertices` 统计提交并行调度的角色数、顶点数 |
+| `KRKR2_MOTION_MESH_BATCH` | 1 | `merged_mesh_cells` 计合并后省下的绘制次数，`batched_mesh_items` 计共享方法状态的额外网格项 |
+| `KRKR2_MOTION_GROUP_CACHE` | 0 | 依赖 SLA 复制及遮罩缓存。首次只记录键，重复出现才存位图。`group_hits`、`group_stores`、`group_evictions` 分别计组命中、存入、淘汰，`group_bytes` 为各次绘制结束时缓存的 RGBA 字节数之和 |
+| `KRKR2_MOTION_PARTIAL_UPLOAD` | 0 | 实验性稀疏网格上传。GPU 统计的 `meshPartialUploads` 和 `meshPartialBytes` 记录次数和上传字节 |
+| `KRKR2_MOTION_ADAPTIVE_LOD` | 0 | 仅绘制阶段按几何误差选择网格密度。单独对照画质，不改变物理、事件或脚本查询的频率 |
 
 - `frame` 为宿主帧号，`engine_steps` 为引擎更新入口次数。`events`、`continuous`、
   `window_updates` 分别数事件派发、连续事件派发和窗口更新派发的入口，不数单个回调。

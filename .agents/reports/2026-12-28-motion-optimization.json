@@ -1,0 +1,452 @@
+{
+  "date": "2026-12-28",
+  "source_commit": "4da6ec821c13ae88de5f16acfc4bd5be2d17f8da",
+  "reference_commit": "4da6ec821c13ae88de5f16acfc4bd5be2d17f8da",
+  "state": "dirty working tree",
+  "environment": {
+    "os": "Windows x64",
+    "cpu": "Intel Core i5-9300H",
+    "gpu": "GeForce GTX 1650, SDL_GPU Vulkan 610.62.0.0",
+    "compiler": "MSVC 14.44.35207",
+    "cmake": "3.31.6",
+    "build": "Release, ENABLE_TESTS=ON, KRKR2_TEST_SCOPE=full, KRKR2_ENABLE_UI_TEST_DRIVER=OFF, KRKR2_ENABLE_TRACY=OFF"
+  },
+  "scope": "在上轮强制重载优化的未提交构建上继续实现加载期依赖、时间线与参数复用、持久绘制项、网格计算与局部上传、角色投影并行、透明遮罩组缓存和可选绘制 LOD。",
+  "sha256": {
+    "before_code_diff": "4173749f931d3b4673347d66ffbae6d779f25ba284d4fcc574a5ef1ccc4d4def",
+    "before": "9053cbb617b5afd5ddf0af8ac1c6c9d8008070eb7dcb82dcb84c398af2e93acb",
+    "after": "b75aaed4838c8ed27fbe0139f8a0c1b6867c4d1ebdbf489ccc5b9bc95c1e716b",
+    "tracked_diff": "68777fc58673939d306a34cbc165e9321dae4bdfcf23f80730a3f527f4d7c1ca",
+    "added_files": {
+      "cpp/core/visual/backend/sdlgpu/MotionGridLod.h": "06ad84654e3adae0838b48fd25e4181794a098db94e62254b65c3c260476b0be",
+      "cpp/plugins/motionplayer/CharacterProjection.h": "cf005a8c0e272dbb7035e0c8f2181fae5757b8f86eb6130de49a37c40e27b9fa",
+      "cpp/plugins/motionplayer/MotionMeshBatch.h": "d2807c6fb81c84ef567db6ecab92b0390de0785d19aaaee88f784009a83efb96",
+      "cpp/plugins/motionplayer/RenderItemCache.h": "8492289418e0939af6a2ded8820540f13042289196c0efea07508f96c593c11b",
+      "cpp/plugins/motionplayer/StableGroupCache.h": "d226236163b307e239ee70d9e3d989ca36bc270475dfac4280157d03be58a8be",
+      "tests/unit/plugins/motionplayer/motion_dependencies_test.cpp": "e61a84cae28065f63dc4b16dbe6abd80cd673b7d909549766566b85e65ce03a9",
+      "tests/unit/plugins/motionplayer/motion_gpu_optimization_test.cpp": "ec94fd942599123b9ff1c486b5dd52976efad25f6e1137df667d4bd77368b3c7",
+      "tests/unit/plugins/motionplayer/motion_parallel_test.cpp": "342ba9ae223ce583b9a64b9e06cfb9c09f619c36274d5e391c5305ee6bb21382",
+      "tests/unit/plugins/motionplayer/motion_render_cache_test.cpp": "63329d78fa3c3d818c478922ede1c7c0655a691a2b3fd02f56917615784d2158"
+    }
+  },
+  "commands": [
+    "cmake --build out/windows/release --target krkr2 motionplayer_blink_tests motionplayer_snapshot_tests motionplayer_varlist_seed_tests sdlgpu_tests -j 4",
+    "$env:SDL_GPU_DRIVER=\"vulkan\"",
+    "$env:KRKR2_REQUIRE_MOTION_GPU=\"1\"",
+    "$env:KRKR2_REQUIRE_GPU_MESH=\"1\"",
+    "ctest --test-dir out/windows/release/tests/unit/plugins/motionplayer --output-on-failure --no-tests=error",
+    "python -m unittest discover -s tests/python/smoke -p test_motion_ab.py",
+    "ctest --test-dir out/windows/release/tests/unit/core/visual/backend/sdlgpu -R \"motion mesh|motion surface GPU|mesh geometry cache|motion grid|GPU mesh\" --output-on-failure --no-tests=error",
+    "ctest --test-dir out/windows/release/tests/unit/plugins/motionplayer -R \"PSB compiles|same resource activation|parameter consumers predict|compiled clip defaults|indirect layer inputs|retained render|partial local|isolated transparent|forced re\" --output-on-failure --no-tests=error",
+    "python tests/smoke/core/run_game.py <GAME> --source <PRIVATE_COPY> --engine <ENGINE> --output-dir out/<RUN>",
+    "python tools/trace/motion_ab.py --reference-engine <BEFORE> --engine <AFTER> --output-dir out/<RUN> --profile <GAME> --game-root <PRIVATE_COPY>",
+    "python tools/trace/motion_ab.py --reference-engine <BEFORE> --engine <AFTER> --costs --output-dir out/<RUN>",
+    "$env:KRKR2_MOTION_ADAPTIVE_LOD=\"1\"",
+    "python tests/smoke/core/run_game.py <GAME> --source <PRIVATE_COPY> --engine <AFTER> --output-dir out/<RUN> --hash-set hash_lod"
+  ],
+  "results": {
+    "passed": {
+      "ctest": 127,
+      "gpu": 3,
+      "gpu-opt": 3,
+      "fallback": 12,
+      "python": 12
+    },
+    "configuration": "gpu-opt 开启 KRKR2_MOTION_PARTIAL_UPLOAD 和 KRKR2_MOTION_ADAPTIVE_LOD。fallback 关闭两者以及 DEPENDENCIES、RETAIN_ITEMS、PARALLEL_CHARACTERS、PROJECTION_CACHE、GROUP_CACHE 和 MESH_BATCH（前缀 KRKR2_MOTION_）。",
+    "headless": {
+      "scene": "<GAME>/<SCENE>",
+      "seed": 0,
+      "frames": 840,
+      "steps_passed": 10,
+      "bmp_sha256": [
+        "3ae6163987eb9e747eba6000902e25a5d3adfda7545717857617ddb1a176fb39",
+        "3ae6163987eb9e747eba6000902e25a5d3adfda7545717857617ddb1a176fb39",
+        "9c8e740dbcf1607faef9bb8f241697c9aadddf00fe099771b21ba81f78a2b730"
+      ],
+      "counters_compared_per_frame": [
+        "find_motion",
+        "find_motion_reloads",
+        "nodes",
+        "trees",
+        "tree_resets",
+        "built_nodes",
+        "grids",
+        "vertices",
+        "mesh_hits",
+        "calls_fp",
+        "calls_bind",
+        "sla_copies",
+        "sla_reused_items",
+        "sla_reused_mask_items",
+        "plan_resource_rebinds",
+        "eval_final",
+        "eval_physics_anchor"
+      ],
+      "stats": "KRKR2_FRAME_STATS=1，第 500–720 帧共 221 帧，每次 2150 次强制重载。两次基线与两次最终构建均独立执行，非交替。group 同时开启组缓存和局部上传。每帧先累加所有调用耗时。P95 用 inclusive 分位数。 新版回放与其他诊断并行，仅用于结构及截图对比，不用来判断性能。",
+      "mean_per_frame_columns": [
+        "reload_lookup_us",
+        "reload_reset_us",
+        "reload_timelines_us",
+        "reload_keys_us",
+        "reload_setup_us",
+        "reload_params_us",
+        "reload_tree_us",
+        "reload_vars_us",
+        "reload_sync_us",
+        "reload_finish_us",
+        "force_reload_us",
+        "sla_prepare_us",
+        "frame_total_us"
+      ],
+      "runs": {
+        "before1": {
+          "mean_us": [13.07, 195.93, 163.26, 23.59, 15.06, 93.52, 511.27, 61.09, 29.98, 6.03, 1112.73, 1452.58, 31193.52],
+          "median_p95_us": {
+            "reload_tree_us": [413.0, 1131.0],
+            "force_reload_us": [907.0, 2415.0],
+            "frame_total_us": [27266.0, 83237.0]
+          }
+        },
+        "before2": {
+          "mean_us": [12.19, 192.42, 144.83, 21.42, 13.95, 90.35, 486.48, 58.96, 25.46, 6.03, 1052.14, 1317.71, 28190.14],
+          "median_p95_us": {
+            "reload_tree_us": [406.0, 912.0],
+            "force_reload_us": [892.0, 1937.0],
+            "frame_total_us": [23920.0, 55440.0]
+          }
+        },
+        "after1": {
+          "mean_us": [14.54, 125.86, 87.48, 27.83, 14.43, 63.68, 548.12, 75.2, 37.65, 6.57, 1001.3, 1918.22, 31983.67],
+          "median_p95_us": {
+            "reload_tree_us": [471.0, 1018.0],
+            "force_reload_us": [874.0, 1928.0],
+            "frame_total_us": [28001.0, 55315.0]
+          },
+          "sum": {
+            "projection_hits": 3873,
+            "projection_misses": 9101,
+            "parallel_characters": 2529,
+            "parallel_projection_vertices": 1163721,
+            "retained_items": 95844,
+            "retained_commands": 49135,
+            "changed_vertices": 1480296,
+            "group_hits": 0,
+            "group_stores": 0,
+            "group_evictions": 0,
+            "group_bytes": 0,
+            "merged_mesh_cells": 0,
+            "batched_mesh_items": 0
+          }
+        },
+        "after2": {
+          "mean_us": [19.69, 152.44, 108.98, 34.69, 18.32, 79.56, 703.46, 82.18, 46.51, 8.74, 1254.56, 2264.76, 39448.81],
+          "median_p95_us": {
+            "reload_tree_us": [622.0, 1367.0],
+            "force_reload_us": [1108.0, 2324.0],
+            "frame_total_us": [35136.0, 69048.0]
+          },
+          "sum": {
+            "projection_hits": 3873,
+            "projection_misses": 9101,
+            "parallel_characters": 2529,
+            "parallel_projection_vertices": 1163721,
+            "retained_items": 95844,
+            "retained_commands": 49135,
+            "changed_vertices": 1480296,
+            "group_hits": 0,
+            "group_stores": 0,
+            "group_evictions": 0,
+            "group_bytes": 0,
+            "merged_mesh_cells": 0,
+            "batched_mesh_items": 0
+          }
+        },
+        "group": {
+          "mean_us": [15.38, 124.36, 88.38, 27.26, 14.11, 63.94, 558.98, 67.4, 34.1, 6.19, 1000.09, 1885.04, 33563.24],
+          "median_p95_us": {
+            "reload_tree_us": [516.0, 888.0],
+            "force_reload_us": [965.0, 1564.0],
+            "frame_total_us": [31134.0, 58259.0]
+          },
+          "sum": {
+            "projection_hits": 3873,
+            "projection_misses": 9101,
+            "parallel_characters": 2529,
+            "parallel_projection_vertices": 1163721,
+            "retained_items": 95844,
+            "retained_commands": 49135,
+            "changed_vertices": 1480296,
+            "group_hits": 0,
+            "group_stores": 3,
+            "group_evictions": 0,
+            "group_bytes": 5936376,
+            "merged_mesh_cells": 0,
+            "batched_mesh_items": 0
+          }
+        }
+      },
+      "first_sighting_experiment": {
+        "notes": "早期构建在第一次出现即保留位图。最终策略在 16 个候选内第二次出现才保留。group_bytes 是各次绘制结束时 RGBA 字节数之和，不能用来推算显存峰值。",
+        "sum": {
+          "group_hits": 3,
+          "group_stores": 294,
+          "group_evictions": 257,
+          "group_bytes": 84929800
+        }
+      }
+    },
+    "interleaved_method": "用 run_game.prepare_copy 创建两份独立副本并校验归档。各推进至第 240 帧，执行标准输入的第 2、3 步，再推进 260 帧。501–840 每帧一次 HeadlessClient.step(1)，每 10 帧交换进程顺序。逐帧比较返回哈希，第 720、840 帧另对照标准回放。组间交换首批顺序。",
+    "interleaved_timers": {
+      "method": "KRKR2_FRAME_STATS=1，最终构建按 KRKR2_MOTION_DEPENDENCIES=0/1、1/0 两对交替，取第 500–720 帧。顺序与 mean_per_frame_columns 一致。 同时在核对独立回放的状态文件。",
+      "pairs": [
+        {
+          "hash_mismatches": [513, 514],
+          "off": {
+            "means": [12.86, 185.75, 152.29, 21.16, 13.58, 89.95, 476.81, 59.68, 26.88, 5.52, 1044.5, 1736.04, 29732.14],
+            "median_p95": {
+              "reload_tree_us": [459.0, 672.0],
+              "force_reload_us": [1033.0, 1465.0],
+              "frame_total_us": [30119.0, 45702.0]
+            },
+            "process_peak_working_set_mib": 404.26
+          },
+          "on": {
+            "means": [12.62, 113.47, 80.13, 24.52, 12.53, 58.39, 482.48, 61.9, 29.29, 5.71, 881.05, 1730.11, 29416.23],
+            "median_p95": {
+              "reload_tree_us": [472.0, 698.0],
+              "force_reload_us": [866.0, 1279.0],
+              "frame_total_us": [29652.0, 43338.0]
+            },
+            "process_peak_working_set_mib": 404.71
+          }
+        },
+        {
+          "hash_mismatches": [514],
+          "off": {
+            "means": [15.13, 233.49, 179.09, 25.32, 15.64, 106.95, 562.25, 73.9, 34.49, 6.55, 1252.76, 1978.95, 33824.86],
+            "median_p95": {
+              "reload_tree_us": [524.0, 918.0],
+              "force_reload_us": [1170.0, 2004.0],
+              "frame_total_us": [31559.0, 55745.0]
+            },
+            "process_peak_working_set_mib": 404.45
+          },
+          "on": {
+            "means": [15.67, 131.22, 90.82, 29.05, 15.3, 70.37, 579.43, 71.24, 35.59, 6.82, 1045.61, 1990.14, 34045.09],
+            "median_p95": {
+              "reload_tree_us": [550.0, 905.0],
+              "force_reload_us": [980.0, 1581.0],
+              "frame_total_us": [30452.0, 60336.0]
+            },
+            "process_peak_working_set_mib": 402.82
+          }
+        }
+      ]
+    },
+    "interleaved_wall": {
+      "method": "KRKR2_FRAME_STATS=0，修改前与最终默认构建交替，首批顺序从旧版先开始。取第 501–840 帧，perf_counter_ns 计每次 step(1) 返回墙钟，含 RPC。CPU 为引擎进程 user + system 时间，内存为进程峰值工作集。 五对均在完整状态对照结束后单独执行。",
+      "columns": [
+        "sum_wall_ms",
+        "mean_ms",
+        "median_ms",
+        "p95_ms",
+        "cpu_ms_per_frame",
+        "peak_working_set_mib"
+      ],
+      "pairs": [
+        {
+          "hash_mismatches": [513],
+          "before": [10377.21, 30.521, 29.66, 43.327, 31.664, 397.5],
+          "after": [10432.83, 30.685, 29.887, 41.421, 30.515, 412.67]
+        },
+        {
+          "hash_mismatches": [510, 513, 525, 526, 527, 528, 529, 530, 531, 532, 533, 534, 535, 536, 537, 538, 539, 540],
+          "before": [10381.78, 30.535, 28.815, 45.754, 30.607, 385.88],
+          "after": [10486.13, 30.842, 29.656, 46.715, 30.882, 411.49]
+        },
+        {
+          "hash_mismatches": [513, 525, 526, 527, 528, 529, 530, 531, 532, 533, 534, 535, 536, 537, 538, 539, 540],
+          "before": [11008.34, 32.377, 30.902, 46.565, 33.686, 390.58],
+          "after": [10859.05, 31.938, 30.753, 46.195, 32.353, 413.12]
+        },
+        {
+          "hash_mismatches": [513, 532],
+          "before": [12081.07, 35.533, 33.265, 55.428, 35.983, 390.94],
+          "after": [12715.19, 37.398, 35.173, 53.705, 35.938, 408.2]
+        },
+        {
+          "hash_mismatches": [],
+          "before": [9459.88, 27.823, 25.971, 47.61, 27.619, 391.93],
+          "after": [9377.43, 27.581, 26.226, 41.378, 28.033, 415.72]
+        }
+      ],
+      "medians_across_pairs": {
+        "before": [10381.78, 30.535, 29.66, 46.565, 31.664, 390.94],
+        "after": [10486.13, 30.842, 29.887, 46.195, 30.882, 412.67]
+      },
+      "within_build_variable_frames": {
+        "before": [510, 513, 525, 526, 527, 528, 529, 530, 531, 532, 533, 534, 535, 536, 537, 538, 539, 540],
+        "after": [513, 525, 526, 527, 528, 529, 530, 531, 532, 533, 534, 535, 536, 537, 538, 539, 540]
+      }
+    },
+    "motion_ab": {
+      "frames": [841, 1740],
+      "steps_sha256": "cb701fe4b8f4c017873ba6e147a4e6590e0c0b428e58c5b0642f195b380e4721",
+      "runs": [
+        {
+          "name": "reference",
+          "mode": "reference",
+          "shots": {
+            "840": [
+              1280,
+              720,
+              16254125228639056775,
+              "9c8e740dbcf1607faef9bb8f241697c9aadddf00fe099771b21ba81f78a2b730"
+            ],
+            "1740": [
+              1280,
+              720,
+              14943894240382772508,
+              "8f62496d76b8863629e7b131b3af52905253dbb6da9bc5f969e41bb6b0c01b41"
+            ]
+          },
+          "counters": {
+            "skip_candidates": 28800,
+            "skip_layer_hits": 0,
+            "eval_final": 28800,
+            "plan_hits": 1800,
+            "skip_miss_no_final": 28800
+          },
+          "state_sha256": "7a09947efa6e6b8d91534ed1f5dc550b4e99b68f70045fffe36cd8ec97dd2509"
+        },
+        {
+          "name": "repeat",
+          "mode": "reference",
+          "shots": {
+            "840": [
+              1280,
+              720,
+              16254125228639056775,
+              "9c8e740dbcf1607faef9bb8f241697c9aadddf00fe099771b21ba81f78a2b730"
+            ],
+            "1740": [
+              1280,
+              720,
+              14943894240382772508,
+              "8f62496d76b8863629e7b131b3af52905253dbb6da9bc5f969e41bb6b0c01b41"
+            ]
+          },
+          "counters": {
+            "skip_candidates": 28800,
+            "skip_layer_hits": 0,
+            "eval_final": 28800,
+            "plan_hits": 1800,
+            "skip_miss_no_final": 28800
+          },
+          "state_sha256": "7a09947efa6e6b8d91534ed1f5dc550b4e99b68f70045fffe36cd8ec97dd2509",
+          "records": 43520,
+          "dispatches": 0
+        },
+        {
+          "name": "finalcheck",
+          "mode": "incremental",
+          "shots": {
+            "840": [
+              1280,
+              720,
+              16254125228639056775,
+              "9c8e740dbcf1607faef9bb8f241697c9aadddf00fe099771b21ba81f78a2b730"
+            ],
+            "1740": [
+              1280,
+              720,
+              14943894240382772508,
+              "8f62496d76b8863629e7b131b3af52905253dbb6da9bc5f969e41bb6b0c01b41"
+            ]
+          },
+          "counters": {
+            "skip_candidates": 28800,
+            "skip_layer_hits": 0,
+            "eval_final": 28800,
+            "plan_hits": 1800,
+            "skip_miss_no_final": 28800
+          },
+          "state_sha256": "7a09947efa6e6b8d91534ed1f5dc550b4e99b68f70045fffe36cd8ec97dd2509",
+          "records": 43520,
+          "dispatches": 0
+        }
+      ],
+      "passed": true,
+      "runner_sha256": "015e5bd501b4f1023970a50fad3b2da8d6df1091f1a79f716b780d61fbda9607",
+      "record_count_each": 43520,
+      "note": "最初开始旧版两轮回放时最终版尚未重链，工具启动时记录的候选哈希已过期。最终构建重链后另行执行 motion_ab.replay 增量侧，执行前后复核引擎 SHA-256，并对照首轮已检查的两份旧版状态文件及截图。"
+    },
+    "fixture_costs": {
+      "frames": [21, 200],
+      "runner_sha256": "015e5bd501b4f1023970a50fad3b2da8d6df1091f1a79f716b780d61fbda9607",
+      "passed": true,
+      "after": {
+        "batched_mesh_items": 0.0,
+        "changed_vertices": 144.844,
+        "group_bytes": 0.0,
+        "group_evictions": 0.0,
+        "group_hits": 0.0,
+        "group_stores": 0.0,
+        "merged_mesh_cells": 0.0,
+        "parallel_characters": 0.0,
+        "parallel_projection_vertices": 0.0,
+        "projection_hits": 0.0,
+        "projection_misses": 0.844,
+        "retained_commands": 162.772,
+        "retained_items": 221.656
+      }
+    },
+    "mesh_sparse_upload": {
+      "source": "tests/unit/core/visual/backend/sdlgpu/sdlgpu_test.cpp",
+      "origins": [
+        "cpu",
+        "compute"
+      ],
+      "cases_per_origin": 2,
+      "xy_bytes_per_origin": 112,
+      "full_vertex_bytes_per_origin": 15360,
+      "pixels_equal": true
+    },
+    "lod": {
+      "notes": "独立实验，无对应画质档黄金。用单独的 hash_lod 字段记录截图，未断言默认像素相同。以最终默认构建为参照。",
+      "columns": [
+        "different_pixels_1280x720",
+        "max_bgra_absolute_delta",
+        "mean_bgra_absolute_delta"
+      ],
+      "by_step": {
+        "5": [3559, 223, 0.023613],
+        "7": [3559, 223, 0.023613],
+        "9": [4248, 215, 0.028212]
+      }
+    },
+    "rechecks": {
+      "notes": "逐帧推进 501–540，各取两次旧版和两次默认新版（关闭 LOD）。对照第一次旧版 BMP，像素统计列与 lod 相同。",
+      "within_before": [513, 517, 525, 526, 527, 528, 529, 530, 531, 532, 533, 534, 535, 536, 537, 538, 539, 540],
+      "within_after": [525, 526, 527, 528, 529, 530, 531, 532, 533, 534, 535, 536, 537, 538, 539, 540],
+      "frames": {
+        "513": {
+          "a1": [306, 124, 0.003375],
+          "y3": [0, 0, 0.0],
+          "y4": [0, 0, 0.0]
+        },
+        "514": {
+          "a1": [0, 0, 0.0],
+          "y3": [0, 0, 0.0],
+          "y4": [0, 0, 0.0]
+        },
+        "517": {
+          "a1": [703, 180, 0.010508],
+          "y3": [703, 180, 0.010508],
+          "y4": [703, 180, 0.010508]
+        }
+      }
+    }
+  },
+  "limits": "Windows x64 Release 单一真实无头场景及公开夹具。未测窗口、其他平台、其他游戏、Tracy 或独立 GPU 用时。帧统计只用于归因，交替计时含 RPC 与进程切换。 逐帧读回在旧版重复运行时也有波动，未确认其原因。局部上传与批次合并的收益需要其他场景验证，LOD 按几何误差选档，不能保证画面一致。"
+}

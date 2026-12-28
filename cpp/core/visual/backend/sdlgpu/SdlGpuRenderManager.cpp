@@ -726,6 +726,10 @@ namespace krkr::sdl::gpu {
             // 未设置时返回 0 / -1，调用方据此走"不带参数"的旧路径。
             uint32_t SourceColor() const { return color; }
             int AlphaThreshold() const { return hasThreshold ? threshold : -1; }
+            void ResetBlendParameters() {
+                color = 0;
+                hasThreshold = false;
+            }
 
             int EnumParameterID(const char *name) override {
                 if(blendParams && name) {
@@ -4115,6 +4119,11 @@ namespace krkr::sdl::gpu {
                 return stats.counts[i];
         }
         return 0;
+    }
+
+    void ResetBlendParameters(iTVPRenderMethod *method) {
+        if(auto *params = AsBlendParams(method))
+            params->ResetBlendParameters();
     }
 
     void RegisterRenderManager() {

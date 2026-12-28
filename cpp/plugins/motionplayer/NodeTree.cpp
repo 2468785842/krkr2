@@ -3,6 +3,7 @@
 // Aligned to libkrkr2.so sub_6B4A6C (0x6B4A6C).
 //
 
+#include <limits>
 #include "FrameDiagnostics.h"
 #include "MotionEvaluationTrace.h"
 #include "NodeTree.h"
@@ -18,6 +19,15 @@
 namespace motion::detail {
 
     namespace {
+
+        constexpr size_t maxLayerDepth = 256;
+        constexpr size_t maxExpandedLayers = 262144;
+        int layerInteger(double value) {
+            return value >= std::numeric_limits<int>::min() &&
+                    value <= std::numeric_limits<int>::max()
+                ? static_cast<int>(value)
+                : 0;
+        }
 
         // PSB helper: extract a number from a dictionary key.
         std::optional<double>
@@ -123,64 +133,30 @@ namespace motion::detail {
             return &runtime.defaultParameterEntry;
         }
 
-        // Recursively walk PSB layer tree, appending nodes to the Player deque.
-        void
-        walkTree(const std::shared_ptr<const PSB::PSBDictionary> &psbNode,
-                 int parentIdx, PlayerRuntime &runtime,
-                 const std::vector<std::shared_ptr<const PSB::PSBDictionary>>
-                     &rootLayerList,
-                 motion::ResourceManager *resourceManager,
-                 motion::Player *ownerPlayer, int parentCompletionType) {
-            if(!psbNode)
-                return;
-
-            auto &nodes = runtime.nodes;
-            nodes.emplace_back();
-            MotionNode &node = nodes.back();
-            node.index = static_cast<int>(nodes.size() - 1);
-            node.parentIndex = parentIdx;
-            node.psbNode = psbNode;
-            if(resourceManager) {
-                node.layerId1 = resourceManager->requireLayerId();
-                node.layerId2 = resourceManager->requireLayerId();
-            }
-
-            // "label" → layerName (node+0)
-            node.layerName = nodeTreePsbString(psbNode, "label");
-            if(!node.layerName.empty()) {
-                runtime.nodeLabelMap[node.layerName] = node.index;
-            }
-
+        void readNodeDefaults(
+            MotionNodeDefaults &node,
+            const std::shared_ptr<const PSB::PSBDictionary> &psbNode) {
             // "type" → nodeType (node+28)
             // 0=obj, 1=shape, 3=motion, 4=particle, 5=camera, 6=emitter,
             // 7=shapeAABB, 9=camConstraint, 10=anchor, 12=stencilComposite
             if(auto v = nodeTreePsbNumber(psbNode, "type"))
-                node.nodeType = static_cast<int>(*v);
-            runtime.physicsAnchorCache.invalidate();
-            if(node.nodeType == 3) {
-                runtime.motionSubNodeIndices.push_back(node.index);
-            }
-            if(node.nodeType == 3 || node.nodeType == 4) {
-                runtime.parameterChildNodeIndices.push_back(node.index);
-            }
-
+                // A node type is also a bit position in 32-bit render masks.
+                node.nodeType = *v >= 0 && *v < 32 ? static_cast<int>(*v) : 31;
             // "coordinate" → coordinateMode (node+24)
             if(auto v = nodeTreePsbNumber(psbNode, "coordinate"))
-                node.coordinateMode = static_cast<int>(*v);
+                node.coordinateMode = layerInteger(*v);
 
             // "parameterize" → parameter table index (node+8 in libkrkr2.so)
             if(auto v = nodeTreePsbNumber(psbNode, "parameterize"))
-                node.parameterizeIndex = static_cast<int>(*v);
-            node.parameterEntry =
-                resolveParameterEntryForNodeInit(runtime, node);
+                node.parameterizeIndex = layerInteger(*v);
             if(node.nodeType == 0) {
                 if(auto v = nodeTreePsbNumber(psbNode, "objTriPriority"))
-                    node.objTriPriority = static_cast<int>(*v);
+                    node.objTriPriority = layerInteger(*v);
             }
 
             // "inheritMask" → inheritFlags (node+40, default 0x1FC)
             if(auto v = nodeTreePsbNumber(psbNode, "inheritMask"))
-                node.inheritFlags = static_cast<int>(*v);
+                node.inheritFlags = layerInteger(*v);
 
             // "groundCorrection" → bool (node+47)
             if(auto v = nodeTreePsbNumber(psbNode, "groundCorrection"))
@@ -213,7 +189,7 @@ namespace motion::detail {
                             numericValue = v->getValue<double>();
                             break;
                     }
-                    const int order = static_cast<int>(numericValue);
+                    const int order = layerInteger(numericValue);
                     if(order >= 0 && order <= 3) {
                         node.transformOrder[i] = order;
                     }
@@ -222,49 +198,44 @@ namespace motion::detail {
 
             // "meshTransform" → meshType (node+2000, sub_6B3C78 at 0x6B4190)
             if(auto v = nodeTreePsbNumber(psbNode, "meshTransform"))
-                node.meshType = static_cast<int>(*v);
+                node.meshType = layerInteger(*v);
             // "meshSyncChildMask" → meshFlags (node+2004, sub_6B3C78 at
             // 0x6B41B8)
             if(auto v = nodeTreePsbNumber(psbNode, "meshSyncChildMask"))
-                node.meshFlags = static_cast<int>(*v);
+                node.meshFlags = layerInteger(*v);
             // "meshDivision" → meshDivision (node+2008, sub_6B3C78 at 0x6B41D8)
             if(auto v = nodeTreePsbNumber(psbNode, "meshDivision"))
-                node.meshDivision = static_cast<int>(*v);
+                node.meshDivision = layerInteger(*v);
 
             // "stencilType" → stencilType (node+52)
-            const bool hasStencilTypeKey =
-                nodeTreePsbNumber(psbNode, "stencilType").has_value();
-            if(auto v = nodeTreePsbNumber(psbNode, "stencilType")) {
-                node.stencilTypeBase = static_cast<int>(*v);
-                node.stencilType = node.stencilTypeBase;
-            }
+            if(auto v = nodeTreePsbNumber(psbNode, "stencilType"))
+                node.stencilTypeBase = layerInteger(*v);
 
             // "shape" → shapeType (node+32, sub_6B3C78 case 1)
             if(auto v = nodeTreePsbNumber(psbNode, "shape"))
-                node.shapeType = static_cast<int>(*v);
+                node.shapeType = layerInteger(*v);
 
             // "anchor" → anchorType/cameraConstraintType (node+2376, sub_6B3C78
             // case 9)
             if(auto v = nodeTreePsbNumber(psbNode, "anchor"))
-                node.anchorType = node.cameraConstraintType =
-                    static_cast<int>(*v);
+                node.anchorType = node.cameraConstraintType = layerInteger(*v);
 
             // Particle properties (sub_6B3C78 case 4, 0x6B4438..0x6B45E4)
             if(auto v = nodeTreePsbNumber(psbNode, "particle"))
-                node.particleType = static_cast<int>(*v);
+                node.particleType = layerInteger(*v);
             if(auto v = nodeTreePsbNumber(psbNode, "particleMaxNum"))
-                node.particleMaxNum = static_cast<int>(*v);
+                node.particleMaxNum = layerInteger(*v);
             if(auto v = nodeTreePsbNumber(psbNode, "particleAccelRatio"))
                 node.particleAccelRatio = *v;
             if(auto v = nodeTreePsbNumber(psbNode, "particleInheritAngle"))
                 node.particleInheritAngle = (*v != 0.0);
             if(auto v = nodeTreePsbNumber(psbNode, "particleInheritVelocity"))
-                node.particleInheritVelocity = static_cast<int>(*v);
+                node.particleInheritVelocity = layerInteger(*v);
             if(auto v = nodeTreePsbNumber(psbNode, "particleFlyDirection"))
-                node.particleFlyDirection = static_cast<int>(*v);
+                node.particleFlyDirection = layerInteger(*v);
             if(auto v =
                    nodeTreePsbNumber(psbNode, "particleApplyZoomToVelocity"))
-                node.particleApplyZoomToVelocity = static_cast<int>(*v);
+                node.particleApplyZoomToVelocity = layerInteger(*v);
             if(auto v =
                    nodeTreePsbNumber(psbNode, "particleDeleteOutsideScreen"))
                 node.particleDeleteOutside = (*v != 0.0);
@@ -275,7 +246,92 @@ namespace motion::detail {
             // "particleAccelRatio" if both present (same binary offset).
             if(auto v = nodeTreePsbNumber(psbNode, "particleCameraDamping"))
                 node.particleAccelRatio = *v;
+        }
 
+        // Recursively walk PSB layer tree, appending nodes to the Player deque.
+        void
+        walkTree(const std::shared_ptr<const PSB::PSBDictionary> &psbNode,
+                 int parentIdx, PlayerRuntime &runtime,
+                 const std::vector<std::shared_ptr<const PSB::PSBDictionary>>
+                     &rootLayerList,
+                 motion::ResourceManager *resourceManager,
+                 motion::Player *ownerPlayer, int parentCompletionType,
+                 size_t depth = 0) {
+            if(!psbNode)
+                return;
+
+            auto &nodes = runtime.nodes;
+            if(depth >= maxLayerDepth || nodes.size() > maxExpandedLayers)
+                return;
+            // Only reject a repeat on this ancestry path. Numeric references
+            // to one subtree from siblings are legal and need distinct nodes.
+            if(!runtime.layerDependencies) {
+                for(int ancestor = parentIdx; ancestor > 0;
+                    ancestor = nodes[ancestor].parentIndex)
+                    if(nodes[ancestor].psbNode == psbNode)
+                        return;
+            }
+            nodes.emplace_back();
+            MotionNode &node = nodes.back();
+            node.index = static_cast<int>(nodes.size() - 1);
+            node.parentIndex = parentIdx;
+            node.psbNode = psbNode;
+            const auto index = static_cast<size_t>(node.index);
+            const auto &plan = runtime.layerDependencies;
+            if(plan &&
+               (index >= plan->layers.size() ||
+                plan->layers[index].source != psbNode ||
+                plan->layers[index].parent != parentIdx))
+                runtime.layerDependencies.reset();
+            if(resourceManager) {
+                node.layerId1 = resourceManager->requireLayerId();
+                node.layerId2 = resourceManager->requireLayerId();
+            }
+
+            // "label" → layerName (node+0)
+            node.layerName = nodeTreePsbString(psbNode, "label");
+            if(!node.layerName.empty()) {
+                runtime.nodeLabelMap[node.layerName] = node.index;
+            }
+
+            // Only reuse decoded PSB numbers. Even a hit must resolve the
+            // current parameter table, source references and child objects.
+            const auto decode = [&] {
+                if(plan)
+                    static_cast<MotionNodeDefaults &>(node) =
+                        plan->layers[index].defaults;
+                else
+                    readNodeDefaults(node, psbNode);
+            };
+            if(auto &cache = runtime.reloadNodeDefaults) {
+                const auto slot = static_cast<size_t>(node.index - 1);
+                if(slot >= cache->size())
+                    cache->resize(slot + 1);
+                auto &entry = (*cache)[slot];
+                if(entry.layer.lock() == psbNode) {
+                    static_cast<MotionNodeDefaults &>(node) = entry.defaults;
+                    if(auto *stats = krkr::frame_stats::current)
+                        ++stats->reloadNodeHits;
+                } else {
+                    decode();
+                    entry = { psbNode, node };
+                    if(auto *stats = krkr::frame_stats::current)
+                        ++stats->reloadNodeMisses;
+                }
+            } else {
+                decode();
+            }
+            runtime.physicsAnchorCache.invalidate();
+            if(node.nodeType == 3) {
+                runtime.motionSubNodeIndices.push_back(node.index);
+            }
+            if(node.nodeType == 3 || node.nodeType == 4) {
+                runtime.parameterChildNodeIndices.push_back(node.index);
+            }
+
+            node.parameterEntry =
+                resolveParameterEntryForNodeInit(runtime, node);
+            node.stencilType = node.stencilTypeBase;
             // Check if any frame has a source image
             node.hasSource = checkHasSource(psbNode, rootLayerList);
             const bool emoteLikeMotion = detail::isEmoteLikeMotion(runtime) ||
@@ -283,9 +339,6 @@ namespace motion::detail {
             if(emoteLikeMotion && node.hasSource && node.stencilType == 0) {
                 // e-mote PSB（type=0）常把 stencilType 写成 0；sub_6BD8DC 中 0
                 // 会判不可见。 参考 sdl3：有 content 的图层应参与绘制。
-                node.stencilTypeBase = 1;
-                node.stencilType = 1;
-            } else if(!hasStencilTypeKey && emoteLikeMotion && node.hasSource) {
                 node.stencilTypeBase = 1;
                 node.stencilType = 1;
             }
@@ -349,13 +402,82 @@ namespace motion::detail {
                         continue;
                     }
                     walkTree(child, thisIdx, runtime, rootLayerList,
-                             resourceManager, ownerPlayer,
-                             parentCompletionType);
+                             resourceManager, ownerPlayer, parentCompletionType,
+                             depth + 1);
                 }
             }
         }
 
     } // anonymous namespace
+
+    void compileLayerDependencies(const MotionSnapshot &snapshot,
+                                  MotionDependencies &dependencies) {
+        // Limit expansion of repeated numeric subtrees in unused clips. A
+        // clip that cannot be compiled still uses the ordinary live walk.
+        size_t budget = maxExpandedLayers;
+        const auto compile =
+            [&](const auto &roots) -> std::shared_ptr<const LayerDependencies> {
+            if(roots.empty() || !budget)
+                return {};
+            auto plan = std::make_shared<LayerDependencies>();
+            plan->layers.emplace_back(); // Player's synthetic root
+            std::unordered_set<const PSB::PSBDictionary *> path;
+            const auto visit = [&](const auto &self, const auto &dict,
+                                   int parent) -> bool {
+                if(!dict)
+                    return true;
+                if(!budget || path.size() >= maxLayerDepth ||
+                   !path.insert(dict.get()).second)
+                    return false;
+                --budget;
+                const size_t index = plan->layers.size();
+                auto &entry = plan->layers.emplace_back();
+                entry.source = dict;
+                entry.parent = parent;
+                readNodeDefaults(entry.defaults, dict);
+                const auto &defaults = entry.defaults;
+                const int slot = std::max(-1, defaults.parameterizeIndex);
+                plan->consumers[slot].push_back(index);
+                // Static means local authored input only. Unknown or
+                // indirect inputs never justify pruning other nodes.
+                const auto frames = nodeTreePsbList(dict, "frameList");
+                const bool indirect = defaults.nodeType != 0 ||
+                    defaults.groundCorrection || (*dict)["emoteEdit"] ||
+                    (*dict)["expression"] ||
+                    ((*dict)["parameterize"] &&
+                     !nodeTreePsbNumber(dict, "parameterize"));
+                plan->hasIndirectInputs |= indirect;
+                const bool dynamic =
+                    indirect || slot >= 0 || (frames && frames->size() > 1);
+                (dynamic ? plan->dynamicNodes : plan->staticNodes)
+                    .push_back(index);
+                if(const auto children = nodeTreePsbList(dict, "children")) {
+                    for(const auto &value : *children) {
+                        const auto child = resolveLayerDictionaryReference(
+                            value, snapshot.layerList);
+                        if(!self(self, child, static_cast<int>(index)))
+                            return false;
+                    }
+                }
+                // Recursion can reallocate the vector.
+                plan->layers[index].end = plan->layers.size();
+                path.erase(dict.get());
+                return true;
+            };
+            for(const auto &root : roots) {
+                if(!visit(visit, root, 0))
+                    return {};
+            }
+            plan->layers.front().end = plan->layers.size();
+            return plan;
+        };
+        dependencies.rootLayers = compile(snapshot.layerList);
+        dependencies.clipLayers.reserve(snapshot.clipList.size());
+        for(const auto &clip : snapshot.clipList)
+            dependencies.clipLayers.push_back(clip.layerList.empty()
+                                                  ? dependencies.rootLayers
+                                                  : compile(clip.layerList));
+    }
 
     void buildNodeTree(PlayerRuntime &runtime, const MotionSnapshot &snapshot,
                        const std::string &clipLabel,
@@ -364,9 +486,10 @@ namespace motion::detail {
 
         krkr::frame_stats::Timer treeTimer(&krkr::frame_stats::Counters::tree);
         const size_t nodesBefore = runtime.nodes.size();
-        const std::uint64_t shapeBefore = playerTreeShape(runtime);
+        auto &trace = MotionEvaluationTrace::instance();
+        const std::uint64_t shapeBefore =
+            trace.enabled() ? playerTreeShape(runtime) : 0;
         const auto traceEnd = [&](const char *detailText) {
-            auto &trace = MotionEvaluationTrace::instance();
             if(trace.enabled()) {
                 trace.treeEvent(
                     "buildNodeTree", runtime.debugPlayerId,
@@ -387,17 +510,37 @@ namespace motion::detail {
         // reading its "layer" property in Player_buildNodeTree (0x6B51F0).
         const std::vector<std::shared_ptr<const PSB::PSBDictionary>>
             *layerList = nullptr;
+        runtime.layerDependencies =
+            snapshot.dependencies ? snapshot.dependencies->rootLayers : nullptr;
+        runtime.dirtyPrediction.reset();
 
         if(!clipLabel.empty()) {
             auto it = snapshot.clipIndexByLabel.find(clipLabel);
             if(it != snapshot.clipIndexByLabel.end()) {
-                const int idx = it->second;
+                int idx = it->second;
+                if(runtime.activeClip && idx >= 0 &&
+                   static_cast<size_t>(idx) < snapshot.clipList.size() &&
+                   &snapshot.clipList[idx] != runtime.activeClip) {
+                    for(size_t i = 0; i < snapshot.clipList.size(); ++i) {
+                        if(&snapshot.clipList[i] == runtime.activeClip &&
+                           snapshot.clipList[i].label == clipLabel) {
+                            idx = static_cast<int>(i);
+                            break;
+                        }
+                    }
+                }
                 if(idx >= 0 &&
                    idx < static_cast<int>(snapshot.clipList.size()) &&
                    !snapshot.clipList[static_cast<size_t>(idx)]
                         .layerList.empty()) {
                     layerList =
                         &snapshot.clipList[static_cast<size_t>(idx)].layerList;
+                    runtime.layerDependencies = snapshot.dependencies &&
+                            static_cast<size_t>(idx) <
+                                snapshot.dependencies->clipLayers.size()
+                        ? snapshot.dependencies
+                              ->clipLayers[static_cast<size_t>(idx)]
+                        : nullptr;
                 }
             }
         }
@@ -407,6 +550,8 @@ namespace motion::detail {
         }
 
         if(!layerList || layerList->empty()) {
+            runtime.layerDependencies.reset();
+            runtime.treeBuilt = true;
             traceEnd("empty-layer-list");
             return;
         }
@@ -421,6 +566,9 @@ namespace motion::detail {
             walkTree(layerDict, 0, runtime, snapshot.layerList, resourceManager,
                      ownerPlayer, parentCompletionType);
         }
+        if(runtime.layerDependencies &&
+           runtime.layerDependencies->layers.size() != runtime.nodes.size())
+            runtime.layerDependencies.reset();
 
         // Aligned to Player_buildNodeTree post-pass (0x6B51F0..0x6B55AC):
         // type==12 nodes with stencilType bit 2 set walk
@@ -474,6 +622,7 @@ namespace motion::detail {
             runtime.resultFingerprintValid = false;
         }
         runtime.lastTreeShapeAtBuild = shapeAfterBuild;
+        runtime.treeBuilt = true;
         traceEnd("built");
     }
 

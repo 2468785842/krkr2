@@ -219,10 +219,7 @@ namespace motion {
         // Aligned to libkrkr2.so EmoteObject_init (sub_67DBAC):
         // After loading PSBs, the EmoteObject initializes its internal Player
         // with the loaded motion data.
-        auto snapshot = detail::lookupModuleSnapshot(_module);
-        if(snapshot) {
-            _player.loadFromSnapshot(snapshot);
-        }
+        _player.loadFromSnapshot(detail::lookupModuleSnapshot(_module));
     }
 
     tTJSVariant EmotePlayer::getModule() const { return _module; }
@@ -262,10 +259,7 @@ namespace motion {
 
     void EmotePlayer::load(tTJSVariant data) {
         _module = data;
-        auto snapshot = detail::lookupModuleSnapshot(_module);
-        if(snapshot) {
-            _player.loadFromSnapshot(snapshot);
-        }
+        _player.loadFromSnapshot(detail::lookupModuleSnapshot(_module));
         _modified = true;
     }
 
@@ -305,6 +299,9 @@ namespace motion {
         // Load the same snapshot into the cloned Player
         auto snapshot = detail::lookupModuleSnapshot(_module);
         if(snapshot) {
+            auto current = _player.activeSnapshot();
+            if(current && current->primarySnapshot == snapshot)
+                snapshot = std::move(current);
             copy->_player.loadFromSnapshot(snapshot);
         }
         copy->_player.setUseD3D(copy->_useD3D);
@@ -977,7 +974,7 @@ namespace motion {
                     G_PluginLog.debug(
                         "EmotePlayer::play mode=MultiCache: linked {} attached "
                         "snapshot(s)",
-                        primarySnapshot->attachedSnapshots.size());
+                        _player.activeSnapshot()->attachedSnapshots.size());
                 }
             }
         }

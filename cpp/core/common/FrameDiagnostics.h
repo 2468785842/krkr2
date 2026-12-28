@@ -110,7 +110,19 @@ namespace krkr::frame_stats {
         unsigned players = 0, children = 0, builtNodes = 0;
         unsigned frameProgress = 0, childProgress = 0, zeroChildProgress = 0;
         unsigned nodes = 0, grids = 0, vertices = 0, meshHits = 0;
+        unsigned bindIndexBuilds = 0, boundEntries = 0, changedBindings = 0;
+        unsigned fingerprintSaves = 0;
         unsigned treeResets = 0, findMotionCalls = 0, findMotionReloads = 0;
+        Metric forceReload, reloadLookup, reloadReset, reloadTimelines,
+            reloadKeys, reloadSetup, reloadParams, reloadTree, reloadVars,
+            reloadSync, reloadFinish;
+        unsigned reloadNodeHits = 0, reloadNodeMisses = 0;
+        unsigned projectionHits = 0, projectionMisses = 0;
+        unsigned parallelCharacters = 0, parallelProjectionVertices = 0;
+        unsigned retainedItems = 0, retainedCommands = 0, changedVertices = 0;
+        unsigned mergedMeshCells = 0, batchedMeshItems = 0;
+        unsigned groupHits = 0, groupStores = 0, groupEvictions = 0;
+        unsigned long long groupBytes = 0;
         unsigned planBuilds = 0, planHits = 0, planTopologyRebuilds = 0;
         unsigned planResourceRebinds = 0, planRuleUpdates = 0;
         unsigned resultInvalid = 0, resultAnchorOnly = 0, resultFinal = 0;
@@ -374,7 +386,9 @@ namespace krkr::frame_stats {
             "depth_hist=%s player_depth_hist=%s "
             "eval_final=%u eval_physics_anchor=%u eval_camera_prepass=%u "
             "eval_physics_anchor_and_camera=%u tree_resets=%u find_motion=%u "
-            "find_motion_reloads=%u plan_builds=%u plan_hits=%u "
+            "bind_index_builds=%u bound_entries=%u changed_bindings=%u "
+            "fingerprint_saves=%u find_motion_reloads=%u plan_builds=%u "
+            "plan_hits=%u "
             "plan_topology_rebuilds=%u plan_resource_rebinds=%u "
             "plan_rule_updates=%u result_invalid=%u result_anchor_only=%u "
             "result_final=%u skip_candidates=%u skip_layer_hits=%u "
@@ -388,7 +402,17 @@ namespace krkr::frame_stats {
             "sla_fetch_us=%.0f sla_resize_us=%.0f sla_mesh_build_us=%.0f "
             "sla_copy_call_us=%.0f sla_post_us=%.0f sla_copied_items=%u "
             "sla_affine_items=%u sla_mesh_items=%u sla_reused_items=%u "
-            "sla_reused_mask_items=%u\n",
+            "sla_reused_mask_items=%u force_reloads=%u force_reload_us=%.0f "
+            "reload_lookup_us=%.0f reload_reset_us=%.0f "
+            "reload_timelines_us=%.0f "
+            "reload_keys_us=%.0f reload_setup_us=%.0f reload_params_us=%.0f "
+            "reload_tree_us=%.0f reload_vars_us=%.0f reload_sync_us=%.0f "
+            "reload_finish_us=%.0f reload_node_hits=%u reload_node_misses=%u "
+            "projection_hits=%u projection_misses=%u parallel_characters=%u "
+            "parallel_projection_vertices=%u retained_items=%u "
+            "retained_commands=%u changed_vertices=%u group_hits=%u "
+            "group_stores=%u group_evictions=%u group_bytes=%llu "
+            "merged_mesh_cells=%u batched_mesh_items=%u\n",
             frame, m.entries,
             m.calls[static_cast<unsigned>(MotionCallKind::FrameProgress)],
             m.calls[static_cast<unsigned>(MotionCallKind::UpdateLayers)],
@@ -416,20 +440,31 @@ namespace krkr::frame_stats {
                 EvaluationPass::CameraPrepass)],
             m.evaluationByPass[static_cast<unsigned>(
                 EvaluationPass::PhysicsAnchorAndCamera)],
-            s.treeResets, s.findMotionCalls, s.findMotionReloads, s.planBuilds,
-            s.planHits, s.planTopologyRebuilds, s.planResourceRebinds,
-            s.planRuleUpdates, s.resultInvalid, s.resultAnchorOnly,
-            s.resultFinal, s.skipCandidates, s.skipLayerHits, s.skipMissNoFinal,
-            s.skipMissVersions, s.skipMissFingerprint, s.skipMissDynamics,
-            s.skipMissStructure, s.skipMissSideEffects, s.skipMissFlags,
-            s.bind.ns / 1e3, s.sla.ns / 1e3, s.slaPrepare.ns / 1e3,
-            s.slaCommands.ns / 1e3, s.slaItem.calls, s.slaItem.ns / 1e3,
-            s.slaCopy.calls, s.slaCopy.ns / 1e3, s.slaMask.ns / 1e3,
-            s.slaUpdate.ns / 1e3, s.slaSubmitNs / 1e3, s.slaWaitNs / 1e3,
-            s.slaFetch.ns / 1e3, s.slaResize.ns / 1e3, s.slaMeshBuild.ns / 1e3,
+            s.treeResets, s.findMotionCalls, s.bindIndexBuilds, s.boundEntries,
+            s.changedBindings, s.fingerprintSaves, s.findMotionReloads,
+            s.planBuilds, s.planHits, s.planTopologyRebuilds,
+            s.planResourceRebinds, s.planRuleUpdates, s.resultInvalid,
+            s.resultAnchorOnly, s.resultFinal, s.skipCandidates,
+            s.skipLayerHits, s.skipMissNoFinal, s.skipMissVersions,
+            s.skipMissFingerprint, s.skipMissDynamics, s.skipMissStructure,
+            s.skipMissSideEffects, s.skipMissFlags, s.bind.ns / 1e3,
+            s.sla.ns / 1e3, s.slaPrepare.ns / 1e3, s.slaCommands.ns / 1e3,
+            s.slaItem.calls, s.slaItem.ns / 1e3, s.slaCopy.calls,
+            s.slaCopy.ns / 1e3, s.slaMask.ns / 1e3, s.slaUpdate.ns / 1e3,
+            s.slaSubmitNs / 1e3, s.slaWaitNs / 1e3, s.slaFetch.ns / 1e3,
+            s.slaResize.ns / 1e3, s.slaMeshBuild.ns / 1e3,
             s.slaCopyCall.ns / 1e3, s.slaPost.ns / 1e3, s.slaCopiedItems,
             s.slaAffineItems, s.slaMeshItems, s.slaReusedItems,
-            s.slaReusedMaskItems);
+            s.slaReusedMaskItems, s.forceReload.calls, s.forceReload.ns / 1e3,
+            s.reloadLookup.ns / 1e3, s.reloadReset.ns / 1e3,
+            s.reloadTimelines.ns / 1e3, s.reloadKeys.ns / 1e3,
+            s.reloadSetup.ns / 1e3, s.reloadParams.ns / 1e3,
+            s.reloadTree.ns / 1e3, s.reloadVars.ns / 1e3, s.reloadSync.ns / 1e3,
+            s.reloadFinish.ns / 1e3, s.reloadNodeHits, s.reloadNodeMisses,
+            s.projectionHits, s.projectionMisses, s.parallelCharacters,
+            s.parallelProjectionVertices, s.retainedItems, s.retainedCommands,
+            s.changedVertices, s.groupHits, s.groupStores, s.groupEvictions,
+            s.groupBytes, s.mergedMeshCells, s.batchedMeshItems);
         std::fflush(out);
     }
 } // namespace krkr::frame_stats

@@ -127,13 +127,11 @@ namespace krkr::sdl::gpu {
 
     bool ProduceMesh(MeshCompute *&state, SDL_GPUDevice *device,
                      SDL_GPUCommandBuffer *cmd, SDL_GPUBuffer *target,
-                     Uint32 bytes, bool cycle, const tTVPPointD *points,
-                     int width, int height, const tTVPRect &src) {
+                     Uint32 bytes, bool cycle, const std::vector<float> &input,
+                     int depth, int width, int height, const tTVPRect &src) {
         if(!device || !cmd || !target)
             return false;
         const SDL_PropertiesID props = SDL_GetGPUDeviceProperties(device);
-        if(!SDL_GetBooleanProperty(props, "krkr.mesh.compute", false))
-            return false;
         if(width < 2 || height < 2)
             return false;
 
@@ -142,44 +140,15 @@ namespace krkr::sdl::gpu {
         constexpr Uint64 bytesPerCell = 6ull * 5ull * sizeof(float);
         if(cells > static_cast<Uint64>(UINT32_MAX) / bytesPerCell)
             return false;
-        const Uint64 vertexCount64 = cells * 6ull;
         const Uint64 outputBytes = cells * bytesPerCell;
-        if(vertexCount64 > static_cast<Uint64>(INT_MAX) || outputBytes > bytes)
+        const Uint64 pointCount = static_cast<Uint64>(width) * height;
+        if(pointCount > static_cast<Uint64>(INT_MAX) || outputBytes > bytes)
             return false;
 
-        const auto *scope = krkr::mesh::DrawScope::current;
-        const bool surface =
-            scope && scope->points == points && scope->projection.surface;
-        std::vector<float> input;
-        int depth = 0;
-        if(surface) {
-            const auto &projection = scope->projection;
-            const auto &stages = projection.surface->stages;
-            depth = projection.surface->depth;
-            input.reserve(stages.size() + 10);
-            for(double value : stages)
-                input.push_back(static_cast<float>(value));
-            for(double value : projection.affine)
-                input.push_back(static_cast<float>(value));
-            input.push_back(static_cast<float>(projection.cameraX));
-            input.push_back(static_cast<float>(projection.cameraY));
-            input.push_back(static_cast<float>(scope->left));
-            input.push_back(static_cast<float>(scope->top));
-        } else {
-            if(!points)
-                return false;
-            const Uint64 pointCount =
-                static_cast<Uint64>(width) * static_cast<Uint64>(height);
-            if(pointCount >
-               static_cast<Uint64>(UINT32_MAX) / (2ull * sizeof(float)))
-                return false;
-            input.resize(static_cast<size_t>(pointCount * 2ull));
-            for(size_t i = 0; i < static_cast<size_t>(pointCount); ++i) {
-                input[2 * i] = static_cast<float>(points[i].x);
-                input[2 * i + 1] = static_cast<float>(points[i].y);
-            }
-        }
-        if(input.empty())
+        const bool surface = depth != 0;
+        if(input.empty() || depth < 0 ||
+           static_cast<size_t>(depth) > krkr::mesh::Surface::maxDepth ||
+           (!surface && input.size() != 2 * pointCount))
             return false;
         const Uint64 inputBytes64 =
             static_cast<Uint64>(input.size()) * sizeof(float);
@@ -216,7 +185,7 @@ namespace krkr::sdl::gpu {
             int cols;
             int rows;
             int depth;
-            int vertexCount;
+            int gridPointCount;
             float left;
             float top;
             float width;
@@ -225,7 +194,7 @@ namespace krkr::sdl::gpu {
             width,
             height,
             depth,
-            static_cast<int>(vertexCount64),
+            static_cast<int>(pointCount),
             static_cast<float>(src.left),
             static_cast<float>(src.top),
             static_cast<float>(static_cast<double>(src.right) -
@@ -246,8 +215,8 @@ namespace krkr::sdl::gpu {
         SDL_BindGPUComputePipeline(pass, state->pipeline);
         SDL_GPUBuffer *readonly = state->input;
         SDL_BindGPUComputeStorageBuffers(pass, 0, &readonly, 1);
-        const Uint32 groups = (static_cast<Uint32>(vertexCount64) + 63u) / 64u;
-        // A six-million-vertex mesh exceeds Vulkan's minimum X group limit.
+        const Uint32 groups = (static_cast<Uint32>(pointCount) + 63u) / 64u;
+        // Keep both dimensions within Vulkan's guaranteed workgroup limits.
         const Uint32 rows = (groups + 65534u) / 65535u;
         SDL_DispatchGPUCompute(pass, (groups + rows - 1) / rows, rows, 1);
         SDL_EndGPUComputePass(pass);

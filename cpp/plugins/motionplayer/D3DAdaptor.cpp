@@ -1,9 +1,11 @@
 // D3DAdaptor.cpp — Motion.D3DAdaptor texture target implementation.
 //
 #include "D3DAdaptor.h"
+#include "D3DEmoteModule.h"
 
 #include <algorithm>
 #include <cstring>
+#include <memory>
 
 #include "TVPLog.h"
 
@@ -33,7 +35,7 @@ namespace motion {
             TVPThrowExceptionMessage(TJS_W("must set Window object"));
         }
 
-        auto *obj = new D3DAdaptor();
+        auto obj = std::make_unique<D3DAdaptor>();
         obj->initialize(*param[0], static_cast<int>(param[1]->AsInteger()),
                         static_cast<int>(param[2]->AsInteger()),
                         static_cast<int>(param[3]->AsInteger()),
@@ -41,7 +43,7 @@ namespace motion {
         G_PluginLog.warn("D3DAdaptor::factory OK, w={} h={} center=({}, {})",
                          obj->_width, obj->_height, obj->_centerX,
                          obj->_centerY);
-        *result = obj;
+        *result = obj.release();
         return TJS_S_OK;
     }
 
@@ -52,7 +54,6 @@ namespace motion {
         _width = w;
         _height = h;
         releaseTargetTexture();
-        allocBuffer();
         ensureTargetTexture();
     }
 
@@ -60,9 +61,11 @@ namespace motion {
                                         tTJSVariant **param,
                                         iTJSDispatch2 *objthis) {
         (void)objthis;
-        if(numparams < 1 || !param[0])
+        if(numparams < 1 || !param || !param[0])
             return TJS_E_BADPARAMCOUNT;
 
+        if(param[0]->Type() != tvtObject)
+            return TJS_E_INVALIDPARAM;
         iTJSDispatch2 *layerObj = param[0]->AsObjectNoAddRef();
         if(!layerObj)
             return TJS_E_INVALIDPARAM;
@@ -79,6 +82,8 @@ namespace motion {
             return TJS_S_OK;
         }
 
+        if(!ensureTargetTexture())
+            return TJS_E_FAIL;
         if(!layer->GetHasImage())
             layer->SetHasImage(true);
         layer->SetImageSize(static_cast<tjs_uint>(_width),
@@ -117,10 +122,9 @@ namespace motion {
         auto *dst = reinterpret_cast<std::uint8_t *>(
             layer->GetMainImagePixelBufferForWrite());
         auto dstPitch = layer->GetMainImagePixelBufferPitch();
-        if(!dst || dstPitch <= 0)
-            return TJS_S_OK;
-
-        copyTargetTextureRowsForCapture(dst, dstPitch);
+        if(!dst || dstPitch <= 0 ||
+           !copyTargetTextureRowsForCapture(dst, dstPitch))
+            return TJS_E_FAIL;
 
         // G8：捕获是"直写 CPU 像素"。顺序固定：
         //   capture → 纹理侧 CPU 权威（NotifyCpuDirectWrite 等价）→ Layer/合成
@@ -152,9 +156,8 @@ namespace motion {
         if(_targetTexture) {
             return true;
         }
-        if(_width <= 0 || _height <= 0) {
+        if(!D3DEmoteModule::acceptsTextureSize(_width, _height))
             return false;
-        }
         // Mirrors D3DAdaptor_init @ 0x6ADB10: create adaptor+48 as an RGBA
         // render texture sized from constructor width/height.
         _targetTexture = TVPGetRenderManager()->CreateTexture2D(
@@ -165,14 +168,12 @@ namespace motion {
 
     void D3DAdaptor::clearTargetTexture() {
         if(!_targetTexture || _width <= 0 || _height <= 0) {
-            clearBuffer();
             return;
         }
 
         auto *mgr = TVPGetRenderManager();
         auto *method = mgr->GetRenderMethod("FillARGB");
         if(!method) {
-            clearBuffer();
             return;
         }
         const int colorId = method->EnumParameterID("color");
@@ -205,17 +206,17 @@ namespace motion {
             copyHeight = std::min<int>(_height, _targetTexture->GetHeight());
         }
 
-        if(!srcBase && !_buffer.empty()) {
-            srcBase = _buffer.data();
-            srcPitch = static_cast<tjs_int>(_width * 4);
-        }
         if(!srcBase || srcPitch <= 0) {
             return false;
         }
 
-        const int rowBytes = std::min<int>(copyWidth * 4, dstPitch);
+        if(copyWidth <= 0 || copyHeight <= 0 || copyWidth > dstPitch / 4 ||
+           copyWidth > srcPitch / 4)
+            return false;
+        const int rowBytes = copyWidth * 4;
         for(int y = 0; y < copyHeight; ++y) {
-            std::memcpy(dst + dstPitch * y, srcBase + srcPitch * y,
+            std::memcpy(dst + static_cast<size_t>(dstPitch) * y,
+                        srcBase + static_cast<size_t>(srcPitch) * y,
                         static_cast<size_t>(rowBytes));
         }
         return true;
@@ -223,29 +224,13 @@ namespace motion {
 
     void D3DAdaptor::initialize(const tTJSVariant &window, int width,
                                 int height, int centerX, int centerY) {
+        releaseTargetTexture();
         _window = window;
         _width = width;
         _height = height;
         _centerX = centerX;
         _centerY = centerY;
-        allocBuffer();
         ensureTargetTexture();
-    }
-
-    void D3DAdaptor::clearBuffer() {
-        if(!_buffer.empty()) {
-            std::memset(_buffer.data(), 0, _buffer.size());
-        }
-    }
-
-    void D3DAdaptor::allocBuffer() {
-        if(_width > 0 && _height > 0) {
-            _buffer.resize(static_cast<size_t>(_width) *
-                               static_cast<size_t>(_height) * 4u,
-                           0);
-        } else {
-            _buffer.clear();
-        }
     }
 
     void D3DAdaptor::releaseTargetTexture() {

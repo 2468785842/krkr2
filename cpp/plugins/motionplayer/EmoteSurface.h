@@ -19,6 +19,42 @@
 
 namespace motion::surface {
 
+    // A bilinear grid may be a trapezoid. In addition to the original
+    // per-sample residual, bound the fourth corner AffineCopy omits.
+    // Each measured corner contributes one tolerance to TL + BR - TR - BL.
+    inline bool canUseAffineCopy(const std::vector<float> &grid, int div) {
+        if(div < 1)
+            return false;
+        const size_t side = static_cast<size_t>(div) + 1;
+        if(grid.size() != 2ull * side * side)
+            return false;
+        constexpr double tolerance = 0.02;
+        const auto *tl = grid.data();
+        const auto *tr = tl + 2 * (side - 1);
+        const auto *bl = tl + 2 * side * div;
+        const auto *br = bl + 2 * (side - 1);
+        for(size_t k = 0; k < 2; ++k) {
+            const double closure = double(tl[k]) - tr[k] + br[k] - bl[k];
+            if(!(std::abs(closure) <= 4 * tolerance))
+                return false;
+        }
+        for(size_t y = 0; y < side; ++y) {
+            const double v = double(y) / div;
+            for(size_t x = 0; x < side; ++x) {
+                const double u = double(x) / div;
+                for(size_t k = 0; k < 2; ++k) {
+                    const double top = tl[k] + (tr[k] - tl[k]) * u;
+                    const double bottom = bl[k] + (br[k] - bl[k]) * u;
+                    const double value = top + (bottom - top) * v;
+                    if(!(std::abs(grid[2 * (y * side + x) + k] - value) <=
+                         tolerance))
+                        return false;
+                }
+            }
+        }
+        return true;
+    }
+
     struct SurfaceEntry {
         int type =
             0; // 1: bp mesh, 2: icon/blank surface, 3: layout/motion transform

@@ -2,6 +2,9 @@
 // Split from PlayerUpdateLayers.cpp for maintainability.
 //
 #include "PlayerInternal.h"
+#include "CharacterProjection.h"
+#include "RenderItemCache.h"
+#include "EnvSwitch.h"
 #include "Krkr2Profile.h"
 
 using namespace motion::internal;
@@ -15,11 +18,15 @@ namespace {
 
     class PrepareRenderPlayerScope {
     public:
-        explicit PrepareRenderPlayerScope(motion::Player *player) :
-            _player(player) {
-            if(_player) {
-                _active = gActivePrepareRenderPlayers.insert(_player).second;
-            }
+        PrepareRenderPlayerScope() = default;
+        PrepareRenderPlayerScope(PrepareRenderPlayerScope &&other) noexcept :
+            _player(other._player), _active(other._active) {
+            other._active = false;
+        }
+        bool enter(motion::Player *player) {
+            _player = player;
+            _active = gActivePrepareRenderPlayers.insert(player).second;
+            return _active;
         }
         ~PrepareRenderPlayerScope() {
             if(_player && _active) {
@@ -29,7 +36,6 @@ namespace {
         PrepareRenderPlayerScope(const PrepareRenderPlayerScope &) = delete;
         PrepareRenderPlayerScope &
         operator=(const PrepareRenderPlayerScope &) = delete;
-        bool active() const { return _active; }
 
     private:
         motion::Player *_player = nullptr;
@@ -56,7 +62,7 @@ namespace motion {
             Player *player = nullptr;
             std::unique_ptr<krkr::frame_stats::MotionCallGuard> guard;
             bool haveBounds = false;
-            bool scopeInserted = false;
+            PrepareRenderPlayerScope scope;
             size_t cursor = 1;
             bool insideParticle = false;
             int particleIndex = 0;
@@ -101,10 +107,9 @@ namespace motion {
                 player->_boundsMaxY = 0.0;
                 return false;
             }
-            if(!gActivePrepareRenderPlayers.insert(player).second) {
+            if(!frame.scope.enter(player)) {
                 return false;
             }
-            frame.scopeInserted = true;
 
             player->_boundsMinX = 1e308;
             player->_boundsMinY = 1e308;
@@ -283,9 +288,6 @@ namespace motion {
                 completed->_boundsMaxX = 0.0;
                 completed->_boundsMaxY = 0.0;
             }
-            if(finished.scopeInserted) {
-                gActivePrepareRenderPlayers.erase(completed);
-            }
             stack.pop_back();
             if(!stack.empty()) {
                 mergeBounds(stack.back(), completed->_boundsMinX,
@@ -295,19 +297,18 @@ namespace motion {
         }
     }
 
-    Player *Player::continueAppendPreparedRenderItems() {
+    Player *
+    Player::continueAppendPreparedRenderItems(detail::PlayerRuntime *pool) {
         auto &state = _runtime->renderPrepareState;
         if(state.finished) {
             return nullptr;
         }
         if(!state.initialized) {
             state = {};
-            if(!_runtime || !_runtime->activeMotion ||
-               !gActivePrepareRenderPlayers.insert(this).second) {
+            if(!_runtime->activeMotion) {
                 state.finished = true;
                 return nullptr;
             }
-            state.scopeInserted = true;
             // Aligned to sub_6C2334 top: clear every node's drawnThisFrame
             // (node+1944) before rebuilding mainList, so downstream consumers
             // like calcBounds see only nodes that entered this frame's list.
@@ -369,19 +370,42 @@ namespace motion {
         auto restoreNativeFieldLifetime =
             [&](detail::PlayerRuntime::PreparedRenderItem &entry) {
                 entry.nativeLifetimeOwner = _runtime.get();
+                entry.nativeOwner = _runtime;
                 entry.nativeLifetimeKey = entry.nodeIndex;
                 const auto it =
                     _runtime->renderItemNativeFieldLifetimeByNode.find(
                         entry.nativeLifetimeKey);
                 if(it == _runtime->renderItemNativeFieldLifetimeByNode.end()) {
+                    entry.previous.valid = false;
+                    entry.localCorners = {};
+                    entry.localMeshPoints.clear();
                     return;
                 }
                 entry.rawFlag20 = it->second.rawFlag20;
                 entry.rawFlag21 = it->second.rawFlag21;
                 entry.clipRect = it->second.clipRect;
                 entry.dirtyRect = it->second.dirtyRect;
-                entry.localCorners = it->second.localCorners;
-                entry.localMeshPoints = it->second.localMeshPoints;
+                if(const auto &pending = it->second.deferredMesh) {
+                    entry.previous.valid = false;
+                    if(!entry.drawFlag && entry.rawFlag21) {
+                        entry.localCorners = it->second.localCorners;
+                        entry.localMeshPoints.resize(pending->size());
+                        for(size_t i = 0; i + 1 < pending->size(); i += 2) {
+                            entry.localMeshPoints[i] =
+                                (*pending)[i] - 0.5f - entry.clipRect[0];
+                            entry.localMeshPoints[i + 1] =
+                                (*pending)[i + 1] - 0.5f - entry.clipRect[1];
+                        }
+                    }
+                    return;
+                }
+                if(!entry.previous.valid ||
+                   entry.localCorners != it->second.localCorners ||
+                   entry.localMeshPoints != it->second.localMeshPoints) {
+                    entry.previous.valid = false;
+                    entry.localCorners = it->second.localCorners;
+                    entry.localMeshPoints = it->second.localMeshPoints;
+                }
             };
         auto updatePaintBox =
             [](detail::PlayerRuntime::PreparedRenderItem &entry, double x,
@@ -451,19 +475,14 @@ namespace motion {
                 return nullptr;
             }
             if(gActivePrepareRenderPlayers.count(child) != 0) {
-                G_PluginLog.warn(
-                    "appendPreparedRenderItems: skip cyclic child Player "
-                    "motion={}",
-                    child->_runtime->activeMotion
-                        ? child->_runtime->activeMotion->path
-                        : std::string("<none>"));
+                G_PluginLog.warn("prepareRenderItems: skip cyclic child Player "
+                                 "motion={}",
+                                 child->_runtime->activeMotion
+                                     ? child->_runtime->activeMotion->path
+                                     : std::string("<none>"));
                 return nullptr;
             }
-            child->_renderItemInheritedFlag18 =
-                _renderItemInheritedFlag18 || nodePriorDraw;
-            state.savedChildDrawAffine = child->_runtime->drawAffineMatrix;
-            child->_runtime->drawAffineMatrix = dam;
-            child->_runtime->preparedRenderItems.clear();
+            state.childInherited = _renderItemInheritedFlag18 || nodePriorDraw;
             state.pendingChild = child;
             state.pendingNodeIndex = nodeIndex;
             state.awaitingChild = true;
@@ -475,7 +494,6 @@ namespace motion {
             state.awaitingChild = false;
             state.pendingChild = nullptr;
             if(child && child->_runtime) {
-                child->_runtime->drawAffineMatrix = state.savedChildDrawAffine;
                 auto &childEntries = child->_runtime->preparedRenderItems;
                 if(!childEntries.empty()) {
                     const auto &parentNode = nodes[state.pendingNodeIndex];
@@ -526,8 +544,14 @@ namespace motion {
             const bool needsGroupEntry =
                 requiredGroupNodeIndices.find(static_cast<int>(i)) !=
                 requiredGroupNodeIndices.end();
+            // Type 12 is included in both visibility masks. Whether it is a
+            // synthetic composite parent depends on its content and stencil.
+            const bool specialCompositeParent =
+                node.nodeType == 12 && (node.stencilType & 4) != 0;
             const bool syntheticParentOnly = needsGroupEntry && !hasOwnSource &&
-                !node.forceVisible && (((1 << node.nodeType) & bitmask) == 0);
+                (specialCompositeParent ||
+                 (!node.forceVisible &&
+                  (((1 << node.nodeType) & bitmask) == 0)));
             if(!needsGroupEntry && !node.forceVisible &&
                (((1 << node.nodeType) & bitmask) == 0)) {
                 return;
@@ -535,16 +559,19 @@ namespace motion {
             if(!hasOwnSource && !needsGroupEntry)
                 return;
 
-            detail::PlayerRuntime::PreparedRenderItem entry;
-            entry.nodeIndex = static_cast<int>(i);
-            restoreNativeFieldLifetime(entry);
+            static const std::string emptyKey;
+            auto entry = detail::acquireRenderItem(
+                *pool, *_runtime, static_cast<int>(i), node.layerId1,
+                node.layerId2,
+                hasOwnSource ? node.interpolatedCache.src : emptyKey);
             entry.hasOwnSource = hasOwnSource;
             entry.groupOnly = !hasOwnSource && needsGroupEntry;
             entry.topLevelList = true;
             entry.groupList = false;
             entry.selfSeedChildList = false;
             if(hasOwnSource) {
-                entry.sourceKey = node.interpolatedCache.src;
+                if(entry.sourceKey.empty())
+                    entry.sourceKey = node.interpolatedCache.src;
                 entry.srcRef = findSource(detail::widen(entry.sourceKey));
             }
             // Aligned to sub_6D5164 -> sub_6C2334:
@@ -553,6 +580,7 @@ namespace motion {
             // stencilComposite mask-layer reference flag.
             entry.drawFlag = node.drawFlag ||
                 node.stencilCompositeMaskReferenced || needsGroupEntry;
+            restoreNativeFieldLifetime(entry);
             entry.rawFlag16 = node.renderTreeFlag201;
             const int skipTypeBitmask =
                 emoteLikePrepare ? 6153 : (_preview ? 1097 : 1089);
@@ -577,8 +605,6 @@ namespace motion {
                 entry.viewport = { 1.0f, 1.0f, -1.0f, -1.0f };
                 entry.hasViewport = false;
                 entry.visibleAncestorIndex = -1;
-                const bool specialCompositeParent =
-                    node.nodeType == 12 && (node.stencilType & 4) != 0;
                 if(specialCompositeParent) {
                     // libkrkr2.so 0x6C3740..0x6C37E4:
                     // special type12 parents are inserted into the auxiliary
@@ -608,6 +634,8 @@ namespace motion {
                 entry.meshDivX = node.meshDivX;
                 entry.meshDivY = node.meshDivY;
                 entry.surfaceMaskRefs = node.surfaceMaskRefs;
+                pool->preparedHasSurfaceMasks |=
+                    hasOwnSource && !entry.surfaceMaskRefs.empty();
                 // 参考 sdl3 emotenode::progress（emotefile.cpp:1359-1414、
                 // 1526-1568）：到底是网格变形还是仿射四边形，由当前帧有没有
                 // 贝塞尔控制点（`mesh.bp`，sdl3 的 frame->hasbp → isNeedBp）
@@ -644,16 +672,21 @@ namespace motion {
                     entry.gpuProjection.surface = node.gpuSurface;
                     entry.gpuProjection.affine = dam;
                 }
-                entry.meshPoints.resize(node.meshControlPoints.size());
-                for(size_t pi = 0; pi + 1 < node.meshControlPoints.size();
-                    pi += 2) {
-                    const auto pt =
-                        transformPoint(node.meshControlPoints[pi],
-                                       node.meshControlPoints[pi + 1]);
-                    entry.meshPoints[pi] = static_cast<float>(pt.x);
-                    entry.meshPoints[pi + 1] = static_cast<float>(pt.y);
-                    updatePaintBox(entry, pt.x, pt.y, !havePaintBox);
-                    havePaintBox = true;
+                if(!pool->characterProjections ||
+                   !pool->characterProjections->project(
+                       _runtime, i, dam, entry.projectedMesh, entry.paintBox,
+                       havePaintBox)) {
+                    entry.meshPoints.resize(node.meshControlPoints.size());
+                    for(size_t pi = 0; pi + 1 < node.meshControlPoints.size();
+                        pi += 2) {
+                        const auto pt =
+                            transformPoint(node.meshControlPoints[pi],
+                                           node.meshControlPoints[pi + 1]);
+                        entry.meshPoints[pi] = static_cast<float>(pt.x);
+                        entry.meshPoints[pi + 1] = static_cast<float>(pt.y);
+                        updatePaintBox(entry, pt.x, pt.y, !havePaintBox);
+                        havePaintBox = true;
+                    }
                 }
             }
 
@@ -857,10 +890,6 @@ namespace motion {
                 }
             }
         }
-        if(state.scopeInserted) {
-            gActivePrepareRenderPlayers.erase(this);
-            state.scopeInserted = false;
-        }
         state.finished = true;
         return nullptr;
     }
@@ -1017,89 +1046,86 @@ namespace motion {
         return ok;
     }
 
-    bool Player::runRenderPreparation(bool inheritedFlag18, bool appendOnly) {
+    bool Player::prepareRenderItems(bool inheritedFlag18) {
+        KRKR2_ZONE("render.items.prepare");
+        if(!_runtime)
+            return false;
         struct Frame {
-            Player *player = nullptr;
-            bool fullPrepare = true;
-            bool savedInheritedFlag18 = false;
-            std::unique_ptr<krkr::frame_stats::MotionCallGuard> prepareGuard;
-            std::unique_ptr<krkr::frame_stats::MotionCallGuard> appendGuard;
-            bool appendDone = false;
-            bool result = false;
-        };
-        std::vector<Frame> stack;
-        const auto pushFrame = [&](Player *player, bool full, bool inherited) {
-            Frame frame;
-            frame.player = player;
-            frame.fullPrepare = full;
-            if(full) {
-                frame.prepareGuard =
-                    std::make_unique<krkr::frame_stats::MotionCallGuard>(
-                        krkr::frame_stats::MotionCallKind::PrepareRenderItems,
-                        player);
-                frame.savedInheritedFlag18 = player->_renderItemInheritedFlag18;
-                player->_renderItemInheritedFlag18 = inherited;
-                player->_runtime->preparedRenderItems.clear();
+            Player *player;
+            PrepareRenderPlayerScope active;
+            std::optional<krkr::frame_stats::MotionCallGuard> prepareGuard;
+            std::optional<krkr::frame_stats::MotionCallGuard> appendGuard;
+            std::shared_ptr<detail::PlayerRuntime> runtime;
+            std::array<double, 6> affine;
+            bool savedInherited;
+            explicit Frame(Player *p) :
+                player(p), runtime(p->_runtime),
+                affine(runtime->drawAffineMatrix),
+                savedInherited(p->_renderItemInheritedFlag18) {}
+            ~Frame() {
+                player->_renderItemInheritedFlag18 = savedInherited;
+                runtime->drawAffineMatrix = affine;
             }
-            frame.appendGuard = std::make_unique<
-                krkr::frame_stats::MotionCallGuard>(
-                krkr::frame_stats::MotionCallKind::AppendPreparedRenderItems,
-                player);
-            player->_runtime->renderPrepareState = {};
-            stack.push_back(std::move(frame));
         };
-        if(appendOnly) {
-            if(!_runtime) {
-                krkr::frame_stats::MotionCallGuard guard(
-                    krkr::frame_stats::MotionCallKind::
-                        AppendPreparedRenderItems,
-                    this);
+        std::deque<Frame> stack;
+        const auto pushFrame = [&](Player *player, bool inherited) {
+            auto &frame = stack.emplace_back(player);
+            if(!frame.active.enter(player))
                 return false;
-            }
-            pushFrame(this, false, _renderItemInheritedFlag18);
-        } else {
-            if(!_runtime) {
-                krkr::frame_stats::MotionCallGuard guard(
+            if(krkr::frame_stats::current)
+                frame.prepareGuard.emplace(
                     krkr::frame_stats::MotionCallKind::PrepareRenderItems,
-                    this);
-                return false;
+                    player);
+            player->_renderItemInheritedFlag18 = inherited;
+            if(player == this)
+                detail::retireRenderItems(*_runtime);
+            else {
+                frame.runtime->drawAffineMatrix = _runtime->drawAffineMatrix;
+                frame.runtime->preparedRenderItems.clear();
             }
-            pushFrame(this, true, inheritedFlag18);
+            if(krkr::frame_stats::current)
+                frame.appendGuard.emplace(krkr::frame_stats::MotionCallKind::
+                                              AppendPreparedRenderItems,
+                                          player);
+            frame.runtime->renderPrepareState = {};
+            return true;
+        };
+        if(!pushFrame(this, inheritedFlag18))
+            return false;
+        _runtime->preparedHasSurfaceMasks = false;
+        static const bool cacheEnabled =
+            krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_PROJECTION_CACHE", true);
+        static const bool parallel = krkr::sdl::EnvSwitchEnabled(
+            "KRKR2_MOTION_PARALLEL_CHARACTERS", true);
+        auto *pool = _runtime.get();
+        if(cacheEnabled) {
+            if(!pool->characterProjections)
+                pool->characterProjections =
+                    std::make_shared<detail::CharacterProjectionCache>();
+            pool->characterProjections->begin(pool->drawAffineMatrix, parallel);
         }
         while(!stack.empty()) {
-            const size_t index = stack.size() - 1;
-            if(!stack[index].appendDone) {
-                Player *child =
-                    stack[index].player->continueAppendPreparedRenderItems();
-                if(child) {
-                    pushFrame(child, true, false);
-                    continue;
-                }
-                stack[index].appendGuard.reset();
-                stack[index].appendDone = true;
-                if(stack[index].fullPrepare) {
-                    stack[index].result =
-                        stack[index].player->finishPreparedRenderItems(
-                            stack[index].savedInheritedFlag18);
-                }
+            auto &frame = stack.back();
+            if(auto *child =
+                   frame.player->continueAppendPreparedRenderItems(pool)) {
+                if(!pushFrame(child,
+                              frame.runtime->renderPrepareState.childInherited))
+                    return false;
                 continue;
             }
-            const bool result = stack[index].result;
+            frame.appendGuard.reset();
+            const bool result =
+                frame.player->finishPreparedRenderItems(frame.savedInherited);
             stack.pop_back();
             if(stack.empty()) {
+                if(pool->characterProjections)
+                    pool->characterProjections->finish();
+                pool->retiredRenderItems.clear();
+                pool->retiredByOrder.clear();
                 return result;
             }
         }
         return false;
-    }
-
-    void Player::appendPreparedRenderItems() {
-        (void)runRenderPreparation(_renderItemInheritedFlag18, true);
-    }
-
-    bool Player::prepareRenderItems(bool inheritedFlag18) {
-        KRKR2_ZONE("render.items.prepare");
-        return runRenderPreparation(inheritedFlag18, false);
     }
 
     void Player::applyPreparedRenderItemTranslateOffsets() {
@@ -1112,6 +1138,8 @@ namespace motion {
         // Root position is already baked into node state during updateLayers.
         const double ofsX = static_cast<double>(_cameraOffsetX);
         const double ofsY = static_cast<double>(_cameraOffsetY);
+        if(ofsX == 0.0 && ofsY == 0.0)
+            return;
         for(auto &entry : _runtime->preparedRenderItems) {
             for(size_t ci = 0; ci < entry.corners.size(); ci += 2) {
                 entry.corners[ci] = static_cast<float>(
@@ -1143,12 +1171,15 @@ namespace motion {
             projection.cameraX = ofsX;
             projection.cameraY = ofsY;
             projection.translated = true;
-            for(size_t pi = 0; pi + 1 < entry.meshPoints.size(); pi += 2) {
-                entry.meshPoints[pi] = static_cast<float>(
-                    static_cast<double>(entry.meshPoints[pi]) + ofsX);
+            const auto &points = entry.worldPoints();
+            entry.meshPoints.resize(points.size());
+            for(size_t pi = 0; pi + 1 < points.size(); pi += 2) {
+                entry.meshPoints[pi] =
+                    static_cast<float>(static_cast<double>(points[pi]) + ofsX);
                 entry.meshPoints[pi + 1] = static_cast<float>(
-                    static_cast<double>(entry.meshPoints[pi + 1]) + ofsY);
+                    static_cast<double>(points[pi + 1]) + ofsY);
             }
+            entry.projectedMesh.reset();
         }
     }
 

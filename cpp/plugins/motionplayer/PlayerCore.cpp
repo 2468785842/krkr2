@@ -172,11 +172,9 @@ namespace motion {
 
     Player::Player(ResourceManager rm, Player *parentPlayer) :
         _runtime(detail::makePlayerRuntime()),
-        _resourceManagerNative(std::move(rm)), _parentPlayer(parentPlayer) {
+        _resourceManagerNative(std::move(rm)) {
+        setParentPlayer(parentPlayer);
         _runtime->debugPlayerId = detail::nextPlayerDebugId();
-        _runtime->debugParentPlayerId = parentPlayer && parentPlayer->_runtime
-            ? parentPlayer->_runtime->debugPlayerId
-            : 0;
         if(auto *stats = krkr::frame_stats::current) {
             ++stats->players;
             if(parentPlayer)
@@ -198,7 +196,6 @@ namespace motion {
         if(auto *dispatch = SourceCacheAdaptor::CreateAdaptor(sourceCache)) {
             _runtime->sourceCacheNative = sourceCache;
             _runtime->sourceCacheObject = tTJSVariant(dispatch, dispatch);
-            sourceCache->setSelfObject(_runtime->sourceCacheObject);
             dispatch->Release();
         } else {
             delete sourceCache;
@@ -213,7 +210,29 @@ namespace motion {
         }
     }
 
+    void Player::setParentPlayer(Player *parent) {
+        for(auto *p = parent; p; p = p->parentPlayer())
+            if(p == this)
+                return;
+        _parentPlayer = parent;
+        _parentRuntime = parent ? parent->_runtime : nullptr;
+        _parentGeneration =
+            parent ? parent->_runtime->evaluationGeneration.resource : 0;
+        _runtime->debugParentPlayerId =
+            parent ? parent->_runtime->debugPlayerId : 0;
+    }
+
     Player::~Player() {
+        if(_runtime && _runtime->sourceCacheNative)
+            _runtime->sourceCacheNative->bindRuntime(nullptr, nullptr);
+        if(_runtime) {
+            ++_runtime->evaluationGeneration.resource;
+            for(size_t i = 1; i < _runtime->nodes.size(); ++i) {
+                const auto &node = _runtime->nodes[i];
+                _resourceManagerNative.releaseLayerId(node.layerId1);
+                _resourceManagerNative.releaseLayerId(node.layerId2);
+            }
+        }
         if(auto *agg = detail::motionDebugAggregate()) {
             agg->flush("player-release",
                        _runtime && _runtime->activeMotion
@@ -403,11 +422,12 @@ namespace motion {
     // Player pipeline.
     void
     Player::loadFromSnapshot(std::shared_ptr<detail::MotionSnapshot> snapshot) {
-        _runtime->activeMotion.reset();
+        resetRenderResources();
+        _runtime->resetMotionCaches();
         _runtime->timelines.clear();
         _runtime->playingTimelineLabels.clear();
         _runtime->drawAffineMatrix = { 1.0, 0.0, 0.0, 1.0, 0.0, 0.0 };
-        _variableKeys.Clear();
+        setVariableKeys({});
         _variableValues.clear();
         _variableAnimators.clear();
         clearControllerAnimatorState();
@@ -420,10 +440,13 @@ namespace motion {
         _mirrorPositiveCache.clear();
         _mirrorNegativeCache.clear();
 
+        activateMotion(*_runtime, snapshot, &_resourceManagerNative);
         if(snapshot) {
-            snapshot->attachedSnapshots.clear();
-            activateMotion(*_runtime, snapshot, &_resourceManagerNative);
+            _project = snapshot->moduleValue();
             syncVariableKeysFromActiveMotion();
+        } else {
+            _project.Clear();
+            _motionKey.Clear();
         }
     }
 
@@ -432,19 +455,34 @@ namespace motion {
         if(!_runtime || !_runtime->activeMotion || !snapshot) {
             return;
         }
-        if(snapshot.get() == _runtime->activeMotion.get()) {
+        auto &active = _runtime->activeMotion;
+        if(snapshot->primarySnapshot)
+            snapshot = snapshot->primarySnapshot;
+        if(snapshot == active || snapshot == active->primarySnapshot ||
+           std::find(active->attachedSnapshots.begin(),
+                     active->attachedSnapshots.end(),
+                     snapshot) != active->attachedSnapshots.end())
             return;
-        }
 
-        auto &attached = _runtime->activeMotion->attachedSnapshots;
-        for(const auto &existing : attached) {
-            if(existing.get() == snapshot.get()) {
-                return;
+        // A module's parsed tables are shared by players and by later loads.
+        // Only a player with attachments needs its own resource view.
+        if(!active->primarySnapshot || !active.unique()) {
+            auto local = std::make_shared<detail::MotionSnapshot>(*active);
+            if(!local->primarySnapshot)
+                local->primarySnapshot = active;
+            for(size_t i = 0; i < active->clipList.size(); ++i) {
+                if(_runtime->activeClip == &active->clipList[i]) {
+                    _runtime->activeClip = &local->clipList[i];
+                    break;
+                }
             }
+            active = std::move(local);
         }
+        auto &attached = active->attachedSnapshots;
         attached.push_back(std::move(snapshot));
-        detail::mergeAttachedSnapshotResources(*_runtime->activeMotion,
-                                               *attached.back());
+        detail::mergeAttachedSnapshotResources(*active, *attached.back());
+        resetRenderResources();
+        _runtime->invalidateSources();
         G_PluginLog.debug(
             "Player::addEmoteFile({}): attached to primary path={} (count={})",
             attached.back()->path, _runtime->activeMotion->path,
@@ -501,15 +539,20 @@ namespace motion {
     }
 
     void Player::setMotion(ttstr v) {
-        if(_motionKey == v) {
+        if(_motionKey == v && _loadedChara == _chara && _runtime->treeBuilt) {
             return;
         }
         _motionKey = v;
+        resetNodeTreeForBuild();
+        resetRenderResources();
+        _runtime->resetMotionCaches();
+        _runtime->activeClip = nullptr;
         _runtime->activeMotion.reset();
+        _runtime->invalidateSources();
         _runtime->timelines.clear();
         _runtime->playingTimelineLabels.clear();
         _runtime->drawAffineMatrix = { 1.0, 0.0, 0.0, 1.0, 0.0, 0.0 };
-        _variableKeys.Clear();
+        setVariableKeys({});
         _variableValues.clear();
         _variableAnimators.clear();
         clearControllerAnimatorState();
@@ -539,7 +582,8 @@ namespace motion {
             motionValue = *param[0];
         }
 
-        if(self->_motionKey == motionValue) {
+        if(self->_motionKey == motionValue &&
+           self->_loadedChara == self->_chara && self->_runtime->treeBuilt) {
             return TJS_S_OK;
         }
 
@@ -575,11 +619,16 @@ namespace motion {
 
         // Reset state and load
         self->_motionKey = motionValue;
+        self->resetNodeTreeForBuild();
+        self->resetRenderResources();
+        self->_runtime->resetMotionCaches();
+        self->_runtime->activeClip = nullptr;
         self->_runtime->activeMotion.reset();
+        self->_runtime->invalidateSources();
         self->_runtime->timelines.clear();
         self->_runtime->playingTimelineLabels.clear();
         self->_runtime->drawAffineMatrix = { 1.0, 0.0, 0.0, 1.0, 0.0, 0.0 };
-        self->_variableKeys.Clear();
+        self->setVariableKeys({});
         self->_variableValues.clear();
         if(self->ensureMotionLoaded()) {
             self->initNonEmoteMotion(0);
@@ -652,7 +701,9 @@ namespace motion {
         return false;
     }
 
-    void Player::initNonEmoteMotion(std::uint32_t playFlags) {
+    void Player::initNonEmoteMotion(std::uint32_t playFlags,
+                                    ReloadTimer *timer) {
+        using krkr::frame_stats::Counters;
         if(!_runtime || !_runtime->activeMotion) {
             return;
         }
@@ -660,7 +711,7 @@ namespace motion {
         // 走同一初始化路径。
         if(_runtime->isEmoteMode ||
            !_runtime->activeMotion->variableLabels.empty()) {
-            initEmoteMotion(playFlags);
+            initEmoteMotion(playFlags, timer);
             return;
         }
 
@@ -681,6 +732,8 @@ namespace motion {
             _cachedTotalFrames = clip->totalFrames;
         }
 
+        if(timer)
+            timer->elapsed(&Counters::reloadSetup);
         const auto motionObject = clip ? clip->motionObject : nullptr;
         if(motionObject) {
             const auto parameterizeValue = (*motionObject)["parameterize"];
@@ -729,10 +782,18 @@ namespace motion {
             }
         }
 
-        buildNodeTree();
+        if(timer)
+            timer->elapsed(&Counters::reloadParams);
+        buildNodeTree((playFlags & PlayFlagForce) != 0);
+        if(timer)
+            timer->elapsed(&Counters::reloadTree);
         initVariables();
         seedEmoteVariableDefaults();
+        if(timer)
+            timer->elapsed(&Counters::reloadVars);
         syncParameterEntriesFromVariables();
+        if(timer)
+            timer->elapsed(&Counters::reloadSync);
         logEmoteInitDiagnosticsOnce();
 
         if((playFlags & PlayFlagChain) == 0) {
@@ -744,22 +805,24 @@ namespace motion {
         _allplaying = true;
     }
 
-    void Player::initEmoteMotion(std::uint32_t playFlags) {
+    void Player::initEmoteMotion(std::uint32_t playFlags, ReloadTimer *timer) {
+        using krkr::frame_stats::Counters;
         if(!_runtime || !_runtime->activeMotion) {
             return;
         }
 
         const auto *clip = selectActiveClip();
+        const bool clipChanged = _runtime->activeClip != clip;
         _runtime->activeClip = clip;
 
         resetNodeTreeForBuild();
-        _runtime->defaultParameterEntry = {};
-        _runtime->defaultParameterEntryPtr = nullptr;
-        _runtime->defaultParameterEntryIndex = -1;
 
         const bool motionChanged = !_runtime->activeMotion ||
             _runtime->cachedParameterMotionPath != _runtime->activeMotion->path;
-        if(motionChanged) {
+        if(motionChanged || clipChanged) {
+            _runtime->defaultParameterEntry = {};
+            _runtime->defaultParameterEntryPtr = nullptr;
+            _runtime->defaultParameterEntryIndex = -1;
             _runtime->parameterEntries.clear();
             _runtime->parameterEntryById.clear();
             _runtime->cachedParameterMotionPath = _runtime->activeMotion
@@ -786,11 +849,15 @@ namespace motion {
             }
         }
 
+        if(timer)
+            timer->elapsed(&Counters::reloadSetup);
         if(_runtime->parameterEntries.empty()) {
             loadMotionParameterTable();
         }
 
-        buildNodeTree();
+        if(timer)
+            timer->elapsed(&Counters::reloadParams);
+        buildNodeTree((playFlags & PlayFlagForce) != 0);
         // 参考 sdl3 emotemotion 构造（emotefile.cpp:1896-1916）：只有 clip 级
         // `parameterize` 存在时，才把它传播给本 clip 内所有未标注节点；
         // 没有 clip 级 `parameterize` 的 clip 里，未标注节点保持
@@ -809,6 +876,11 @@ namespace motion {
                     continue;
                 }
                 node.parameterizeIndex = defaultIndex;
+                node.parameterEntryMissing =
+                    static_cast<size_t>(defaultIndex) >=
+                    _runtime->parameterEntries.size();
+                if(node.parameterEntryMissing)
+                    node.parameterEntry = nullptr;
                 if(static_cast<size_t>(defaultIndex) <
                    _runtime->parameterEntries.size()) {
                     node.parameterEntry =
@@ -817,9 +889,15 @@ namespace motion {
                 }
             }
         }
+        if(timer)
+            timer->elapsed(&Counters::reloadTree);
         initVariables();
         seedEmoteVariableDefaults();
+        if(timer)
+            timer->elapsed(&Counters::reloadVars);
         syncParameterEntriesFromVariables();
+        if(timer)
+            timer->elapsed(&Counters::reloadSync);
         logEmoteInitDiagnosticsOnce();
 
         if((playFlags & PlayFlagChain) == 0) {
@@ -1237,12 +1315,15 @@ namespace motion {
 
     void Player::syncVariableKeysFromActiveMotion() {
         if(!_runtime->activeMotion) {
-            _variableKeys = detail::makeArray({});
+            setVariableKeys(detail::makeArray({}));
             return;
         }
 
-        _variableKeys = detail::makeArray(
-            detail::stringsToVariants(_runtime->activeMotion->variableLabels));
+        // Child clips may reload every tick without ever exposing their keys.
+        // Snapshot the labels now, but build a fresh mutable TJS array only
+        // when read. unload(name) can detach the motion before that first read.
+        _pendingVariableLabels = _runtime->activeMotion->variableLabels;
+        _variableKeys.Clear();
         syncSelectorControls();
     }
 
@@ -1348,7 +1429,8 @@ namespace motion {
 
         const auto &motion = *_runtime->activeMotion;
         const auto selectByLabel =
-            [&motion](const std::string &label) -> const detail::MotionClip * {
+            [this,
+             &motion](const std::string &label) -> const detail::MotionClip * {
             if(label.empty()) {
                 return nullptr;
             }
@@ -1358,7 +1440,15 @@ namespace motion {
             const int idx = it->second;
             if(idx < 0 || idx >= static_cast<int>(motion.clipList.size()))
                 return nullptr;
-            return &motion.clipList[idx];
+            const auto &clip = motion.clipList[idx];
+            if(!_chara.IsEmpty() && !clip.owner.empty()) {
+                const auto owner = detail::narrow(_chara);
+                if(clip.owner != owner)
+                    for(const auto &candidate : motion.clipList)
+                        if(candidate.label == label && candidate.owner == owner)
+                            return &candidate;
+            }
+            return &clip;
         };
 
         // Aligned to libkrkr2.so Player_playImpl (0x6B2284):
@@ -1416,6 +1506,10 @@ namespace motion {
 
     tTJSVariant Player::getVariableKeys() {
         ensureMotionLoaded();
+        if(_pendingVariableLabels) {
+            setVariableKeys(detail::makeArray(
+                detail::stringsToVariants(*_pendingVariableLabels)));
+        }
         if(_variableKeys.Type() == tvtVoid) {
             return detail::makeArray({});
         }

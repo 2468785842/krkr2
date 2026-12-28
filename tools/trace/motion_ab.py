@@ -247,6 +247,11 @@ def frame_costs(log, start, end):
     }
     totals = Counter()
     expected = dict.fromkeys(groups, start)
+    extra_motion_fields = None
+    optional = {"projection_hits", "projection_misses", "parallel_characters",
+                "parallel_projection_vertices", "retained_items", "retained_commands",
+                "changed_vertices", "group_hits", "group_stores", "group_evictions",
+                "group_bytes", "merged_mesh_cells", "batched_mesh_items"}
     with log.open(encoding="utf-8") as stream:
         for line in stream:
             match = re.match(r"\[(frame-stats|motion-stats)\] frame=(\d+) ", line)
@@ -259,6 +264,16 @@ def frame_costs(log, start, end):
                 raise ValueError(f"{group}: unexpected frame {frame}")
             expected[group] += 1
             fields = dict(re.findall(r"(\w+)=(\d+)", line))
+            if group == "motion-stats":
+                # Accept older reference builds, but never count a missing
+                # sample as zero midway through the measured interval.
+                keys = tuple(sorted(k for k in fields
+                                    if k in optional or k.startswith(("force_reload", "reload_"))))
+                if extra_motion_fields is None:
+                    extra_motion_fields = keys
+                    groups[group] += keys
+                elif keys != extra_motion_fields:
+                    raise ValueError(f"inconsistent motion fields at frame {frame}")
             for key in groups[group]:
                 totals[key] += int(fields[key])
     if any(n != end + 1 for n in expected.values()) or not totals["calls_bind"]:
@@ -418,7 +433,7 @@ def main():
     p.add_argument("--pairs", type=int, default=0, help="另跑无诊断的交替计时对数")
     p.add_argument("--require-hits", action="store_true")
     p.add_argument("--trace-inputs", action="store_true", help="记录增量诊断轮的参数与失效顺序")
-    p.add_argument("--costs", action="store_true", help="独立统计参数绑定与分层绘制耗时，不转储状态")
+    p.add_argument("--costs", action="store_true", help="独立统计强制重载、参数绑定与分层绘制耗时，不转储状态")
     p.add_argument("--per-frame", action="store_true", help="逐帧计时，包含 RPC 往返开销")
     args = p.parse_args()
     if args.per_frame and not args.pairs:

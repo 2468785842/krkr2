@@ -21,12 +21,11 @@ namespace {
             return (bx - ax) * (py - ay) - (by - ay) * (px - ax);
         };
         for(size_t i = 0; i + 2 < indices.size(); i += 3) {
-            const std::uint32_t ia = indices[i];
-            const std::uint32_t ib = indices[i + 1];
-            const std::uint32_t ic = indices[i + 2];
-            if((ia + 1u) * 2u > points.size() ||
-               (ib + 1u) * 2u > points.size() ||
-               (ic + 1u) * 2u > points.size()) {
+            const size_t ia = indices[i];
+            const size_t ib = indices[i + 1];
+            const size_t ic = indices[i + 2];
+            if(ia >= points.size() / 2 || ib >= points.size() / 2 ||
+               ic >= points.size() / 2) {
                 continue;
             }
             const double ax = points[ia * 2u];
@@ -678,11 +677,12 @@ namespace motion {
         }
 
         std::vector<const Player *> pendingPlayers;
+        std::unordered_set<const Player *> visited;
         pendingPlayers.push_back(this);
         while(!pendingPlayers.empty()) {
             const Player *player = pendingPlayers.back();
             pendingPlayers.pop_back();
-            if(!player || !player->_runtime) {
+            if(!player || !player->_runtime || !visited.insert(player).second) {
                 continue;
             }
             if(const auto it = player->_runtime->nodeLabelMap.find(key);

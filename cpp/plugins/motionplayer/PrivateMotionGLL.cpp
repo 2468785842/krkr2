@@ -4,6 +4,7 @@
 #include "MsgIntf.h"
 #include "PlayerInternal.h"
 #include "PlayerRenderInternal.h"
+#include "MotionMeshBatch.h"
 #include "RenderManager.h"
 #include "SeparateLayerAdaptor.h"
 
@@ -107,10 +108,10 @@ namespace {
 
     unsigned int
     packedColorWithOpacity(const PrivateMotionGLLRenderItem &item) {
-        const auto rgb = item.color0 == 0xff808080u
-            ? 0x00ffffffu
-            : (item.color0 & 0x00ffffffu);
-        return rgb | ((item.opacity & 0xffu) << 24u);
+        // Keep the original white multiplier (including its >>8 rounding)
+        // to select the GPU color path. Tint is already in the texture.
+        (void)item;
+        return 0xffffffffu;
     }
 
     // 现有方法名（全仓库没有 *_color* / *_AlphaTest 这些名字）。t8 给这些
@@ -269,58 +270,16 @@ namespace {
         return true;
     }
 
-    bool operatePrivateMotionGLLMesh(
-        iTVPRenderMethod *method, iTVPTexture2D *targetTexture,
-        const tTVPRect &targetRect, const PrivateMotionGLLRenderItem &item,
-        iTVPTexture2D *sourceTexture,
-        const std::vector<tTVPPointD> &meshPoints) {
-        if(item.meshDivX < 2 || item.meshDivY < 2 ||
-           meshPoints.size() < static_cast<std::size_t>(item.meshDivX) *
-                   static_cast<std::size_t>(item.meshDivY)) {
-            return false;
-        }
-
-        const auto sourceRect = getSourceRect(item);
-        const double srcW = sourceRect.get_width();
-        const double srcH = sourceRect.get_height();
-        for(int y = 0; y < item.meshDivY - 1; ++y) {
-            const double v0 =
-                static_cast<double>(y) / static_cast<double>(item.meshDivY - 1);
-            const double v1 = static_cast<double>(y + 1) /
-                static_cast<double>(item.meshDivY - 1);
-            for(int x = 0; x < item.meshDivX - 1; ++x) {
-                const double u0 = static_cast<double>(x) /
-                    static_cast<double>(item.meshDivX - 1);
-                const double u1 = static_cast<double>(x + 1) /
-                    static_cast<double>(item.meshDivX - 1);
-                const auto &p0 = meshPoints[y * item.meshDivX + x];
-                const auto &p1 = meshPoints[y * item.meshDivX + x + 1];
-                const auto &p2 = meshPoints[(y + 1) * item.meshDivX + x];
-                const auto &p3 = meshPoints[(y + 1) * item.meshDivX + x + 1];
-                std::array<tTVPPointD, 6> dst{ { p0, p1, p2, p1, p2, p3 } };
-                std::array<tTVPPointD, 6> src{ {
-                    { sourceRect.left + std::floor(srcW * u0),
-                      sourceRect.top + std::floor(srcH * v0) },
-                    { sourceRect.left + std::ceil(srcW * u1),
-                      sourceRect.top + std::floor(srcH * v0) },
-                    { sourceRect.left + std::floor(srcW * u0),
-                      sourceRect.top + std::ceil(srcH * v1) },
-                    { sourceRect.left + std::ceil(srcW * u1),
-                      sourceRect.top + std::floor(srcH * v0) },
-                    { sourceRect.left + std::floor(srcW * u0),
-                      sourceRect.top + std::ceil(srcH * v1) },
-                    { sourceRect.left + std::ceil(srcW * u1),
-                      sourceRect.top + std::ceil(srcH * v1) },
-                } };
-                tRenderTexQuadArray::Element srcTex[] = {
-                    tRenderTexQuadArray::Element(sourceTexture, src.data())
-                };
-                TVPGetRenderManager()->OperateTriangles(
-                    method, 2, targetTexture, targetTexture, targetRect,
-                    dst.data(), tRenderTexQuadArray(srcTex));
-            }
-        }
-        return true;
+    // Mesh entries always use the unknown-shape method selection path.
+    // Preserve draw order and keep the method bound only for equal state.
+    bool sameMeshState(const PrivateMotionGLLRenderItem &a,
+                       const PrivateMotionGLLRenderItem &b) {
+        return a.geometryType == b.geometryType &&
+            a.sourceTexture == b.sourceTexture && a.blendMode == b.blendMode &&
+            a.opacity == b.opacity && a.color0 == b.color0 &&
+            a.color1 == b.color1 && a.color2And3 == b.color2And3 &&
+            !a.stencilRefFromItem22 && !a.stencilRefFromItem23 &&
+            !b.stencilRefFromItem22 && !b.stencilRefFromItem23;
     }
 
     OwnerResolution requireOwnerClosure(const tTJSVariant &ownerVariant) {
@@ -442,20 +401,27 @@ namespace {
 
 
             CurrentDrawTarget = target;
-            auto resetTarget = [&] { CurrentDrawTarget = nullptr; };
+            struct DrawScope {
+                tTJSNI_PrivateMotionGLLLayer &layer;
+                iTVPRenderManager *manager = nullptr;
+                bool stencil = false;
+                ~DrawScope() {
+                    EndMotionStencilFrame(manager, stencil);
+                    layer.ResetClip();
+                    layer.CurrentDrawTarget = nullptr;
+                }
+            } scope{ *this };
             tTVPRect clipRect;
             auto *targetBitmap = target
                 ? target->GetDrawTargetBitmap(targetRect, clipRect)
                 : nullptr;
             if(!targetBitmap) {
-                resetTarget();
                 return;
             }
 
             auto *targetTexture =
                 targetBitmap->GetTextureForRender(true, &clipRect);
             if(!targetTexture) {
-                resetTarget();
                 return;
             }
 
@@ -472,19 +438,20 @@ namespace {
             if(stencilEnabled && !stencilCapability) {
                 // 没有模板能力：这一帧不能在这里画（否则会画出本该被遮罩的
                 // 像素）。回退由调用方按 isAccurateSlaRenderEnabled() 决定。
-                ResetClip();
-                resetTarget();
                 return;
             }
             BeginMotionStencilFrame(targetTexture, stencilEnabled);
+            scope.manager = mgr;
+            scope.stencil = stencilEnabled;
             const double xOffset = static_cast<double>(x) - 0.5;
             const double yOffset = static_cast<double>(y) - 0.5;
 
-            for(const auto &item : _renderQueue) {
+            for(size_t index = 0; index < _renderQueue.size(); ++index) {
+                const auto &item = _renderQueue[index];
                 auto *sourceTexture =
                     loadNativePointer<iTVPTexture2D>(item.sourceTexture);
                 if(!sourceTexture) {
-                    break;
+                    continue;
                 }
                 // 三角预判角点（LT/RT/LB/RB），与 affineTargetQuadLike 的
                 // p0/p1/p2/p3 同序；网格项形状在 operate*Mesh 里逐格生成，这里
@@ -505,6 +472,7 @@ namespace {
                     continue;
                 }
 
+                MotionBlendScope resetBlend{ mgr, method };
                 ApplyMotionStencilState(
                     mgr,
                     MotionStencilRefs{ item.stencilRefFromItem22,
@@ -521,24 +489,39 @@ namespace {
                         // 精确 sdl3 曲面链已在 PlayerUpdateGeometry 生成
                         // (div+1)^2 网格；与 meshType=2 一样直接按网格点绘制，
                         // 不能再把网格当前 4x4 控制点做一次 Bezier 细分。
-                        const auto meshPoints =
-                            offsetMeshPoints(item, xOffset, yOffset);
-                        operatePrivateMotionGLLMesh(method, targetTexture,
-                                                    clipRect, item,
-                                                    sourceTexture, meshPoints);
+                        const MotionMeshDraw draw{ method, targetTexture,
+                                                   sourceTexture, clipRect };
+                        MotionMeshBatch batch;
+                        const auto first = index;
+                        while(true) {
+                            const auto &current = _renderQueue[index];
+                            const auto src = getSourceRect(current);
+                            const bool canMerge =
+                                !current.stencilRefFromItem22 &&
+                                !current.stencilRefFromItem23 &&
+                                draw.canMerge(src);
+                            batch.append(
+                                offsetMeshPoints(current, xOffset, yOffset),
+                                current.meshDivX, current.meshDivY, src,
+                                clipRect, canMerge, draw);
+                            if(!canMerge || index + 1 == _renderQueue.size() ||
+                               !sameMeshState(item, _renderQueue[index + 1])) {
+                                break;
+                            }
+                            ++index;
+                        }
+                        batch.flush(draw);
+                        if(auto *stats = krkr::frame_stats::current) {
+                            stats->mergedMeshCells += batch.merged;
+                            stats->batchedMeshItems +=
+                                static_cast<unsigned>(index - first);
+                        }
                         break;
                     }
                     default:
                         break;
                 }
-                // 颜色/阈值是方法对象级状态（按名字缓存），画完立刻复位，
-                // 免得下一笔继承这一笔的颜色。
-                ResetMotionBlendMethod(mgr, method);
             }
-
-            EndMotionStencilFrame(mgr, stencilEnabled);
-            ResetClip();
-            resetTarget();
         }
 
         void ClearRenderQueue() {

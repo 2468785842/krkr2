@@ -70,7 +70,7 @@ python tools/trace/motion_ab.py --reference-engine <BEFORE> --engine <AFTER> --c
 ```
 
 - 默认新起三个独立进程，seed 0。Full 和重复对照均用 `KRKR2_MOTION_SKIP_EVAL=0`，Incremental 用 `1`。两侧都保留现有调度、物理预遍裁剪和几何缓存。每个进程单独写状态、日志和两张 BMP。公开夹具固定一个多层姿态，连续回调每帧推进并绘制，前 20 帧预热，统计第 21–80 帧。
-- 加 `--reference-engine` 时用指定基线构建重复两次，再与 `--engine` 对照，两侧均用 `KRKR2_MOTION_SKIP_EVAL=1`，公开夹具统计第 21–200 帧。两个构建都须支持扩展状态。加 `--costs` 在诊断对照后为每侧各起一个进程，仅开启逐帧统计，报告 `mean_per_frame`。字段见[游戏与交互测试](../../docs/guides/game-testing.md#窗口逐帧统计)，两侧均需支持相同计数格式。
+- 加 `--reference-engine` 时用指定基线构建重复两次，再与 `--engine` 对照，两侧均用 `KRKR2_MOTION_SKIP_EVAL=1`，公开夹具统计第 21–200 帧。两个构建都须支持扩展状态。加 `--costs` 在诊断对照后为每侧各起一个进程，仅开启逐帧统计，报告 `mean_per_frame`。字段见[MotionPlayer 逐帧统计](../../docs/guides/game-testing.md#motionplayer-逐帧统计)。旧构建缺少强制重载、投影、绘制项复用、网格合并或遮罩组缓存统计时，该侧省略缺少的字段。同一次运行的统计段内字段集须保持一致。
 - `KRKR2_MOTION_VERIFY=1` 配合 `KRKR2_MOTION_CHILD_STATE` 写扩展 JSONL。根和子状态增加 bounds 和按节点顺序排列的 geometry，派发前另写 dispatch 记录（0 为 onAction，1 为 onSync），表示尝试派发。默认转储和原版对照格式保持不变。对照按记录顺序严格比较，仅允许 motion 字段的私有副本前缀不同。诊断 ID 分配顺序或内部脏位变化也会报差，需人工区分实现变化和脚本差异。
 - 检查 `report.json` 的 `passed` 和 `skip_exercised`。输出一致且跳过为零只能证明回放一致。需要实际跳过时加 `--require-hits`。缺统计、统计段任一帧缺根状态、引擎提前退出、状态或截图不一致均失败。失败后按首差行号查看两份 JSONL，原始输出含本地路径，只放忽略目录。
 - `--pairs N` 在对照通过后另起 N 对进程，逐对交换运行顺序，关闭本工具诊断。计时轮只核对预热末帧的尺寸和哈希，避免计时前额外读回，统计段结束后再核对 BMP。默认一次 RPC 推进统计段，报告整段墙钟毫秒。`--per-frame` 改为逐帧调用，另报每次运行的帧时中位数和 P95，含 RPC 与帧哈希开销。两种口径分开比较。

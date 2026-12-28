@@ -54,14 +54,14 @@ namespace motion::detail {
 
     Player *MotionNode::getParticleChild(int index) const {
         // Aligned to sub_6C1678 (0x6C1678):
-        // 1. array->PropGetByNum(0, index, &elem, array)
+        // 1. array->PropGetByNum(TJS_IGNOREPROP, index, &elem, array)
         // 2. elem->NativeInstanceSupport(GETINSTANCE, ClassID, &nativePtr)
         // 3. return *(nativePtr+8)
         auto *array = getArrayDispatch(particleArrayVar);
         if(!array)
             return nullptr;
         tTJSVariant elem;
-        if(TJS_FAILED(array->PropGetByNum(0, index, &elem, array)))
+        if(TJS_FAILED(array->PropGetByNum(TJS_IGNOREPROP, index, &elem, array)))
             return nullptr;
         if(elem.Type() != tvtObject)
             return nullptr;

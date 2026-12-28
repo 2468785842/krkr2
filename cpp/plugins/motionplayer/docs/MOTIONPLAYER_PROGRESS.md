@@ -200,7 +200,7 @@ else → frameProgress + updateLayers() 全量 + calcBounds + dispatchEvents
 Player 间 C++ 递归：父帧保存 MotionSubNode / ParticleSystem 的节点游标、粒子下标、
 待恢复的 `_physicsAnchorPass`；子 `frameProgress` 后把子 `updateLayers` 压入同一栈，
 完成后回到父帧继续 `updateEmoteSurfaceGeometry` 或 ParticleEmitter → ParticleSystem →
-AnchorNode。`prepareRenderItems` / `appendPreparedRenderItems` 同样拆成可挂起的帧
+AnchorNode。`prepareRenderItems` 同样拆成可挂起的帧
 （`PlayerRuntime::renderPrepareState` 保存本节点构造游标与 pending child），恢复前还原
 子 Player 的 drawAffine、合并 child items、清空 child list。锚点采样/物理锚点判断、
 `bindParameterValue`、`getAllplaying`、`calcBounds`、`hitTestLayer` 也已改为显式遍历；

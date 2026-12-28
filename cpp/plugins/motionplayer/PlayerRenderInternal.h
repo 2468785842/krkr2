@@ -5,6 +5,7 @@
 
 #include <cstdlib>
 
+class iTVPBaseBitmap;
 class iTVPRenderManager;
 class iTVPRenderMethod;
 
@@ -73,7 +74,7 @@ namespace motion::internal::render_detail {
                                             float xOffset, float yOffset);
 
     motion::D3DAdaptor *
-    ensureSharedD3DAdaptor(iTJSDispatch2 *targetLayerObject);
+    ensureSharedD3DAdaptor(std::shared_ptr<motion::D3DAdaptor> &slot);
 
     struct RenderClipRect {
         int left = 0;
@@ -91,7 +92,8 @@ namespace motion::internal::render_detail {
         const motion::detail::PlayerRuntime::PreparedRenderItem &item);
 
     void persistNativeRenderItemFieldLifetime(
-        motion::detail::PlayerRuntime::PreparedRenderItem &item);
+        motion::detail::PlayerRuntime::PreparedRenderItem &item,
+        bool localGeometry = true);
     bool clearLayerAlphaOutsideRect(tTJSNI_BaseLayer *layer,
                                     const tTVPRect &outerRect,
                                     const tTVPRect &innerRect);
@@ -102,6 +104,10 @@ namespace motion::internal::render_detail {
             height + top >= dstHeight;
     }
 
+    bool applyBitmapAlphaMask(iTJSDispatch2 *dstLayerObject, int dstX, int dstY,
+                              iTVPBaseBitmap *srcBmp, int srcX, int srcY,
+                              int width, int height, int threshold,
+                              int playerStencilType, int itemFlags);
     bool applyMotionAlphaMask(iTJSDispatch2 *dstLayerObject, int dstX, int dstY,
                               iTJSDispatch2 *srcLayerObject, int srcX, int srcY,
                               int width, int height, int threshold,
@@ -200,9 +206,15 @@ namespace motion::internal::render_detail {
                             const tTVPRect &clipRect, const tTVPPointD *quad4,
                             iTVPTexture2D *source, const tTVPRect &sourceRect);
 
-    // 画完复位：把 color 写回 0（= 不缩放），阈值参数不需要复位（每笔都重设）。
+    // 同名方法跨绘制复用，颜色和可选阈值都要恢复。
     void ResetMotionBlendMethod(iTVPRenderManager *manager,
                                 iTVPRenderMethod *method);
+
+    struct MotionBlendScope {
+        iTVPRenderManager *manager;
+        iTVPRenderMethod *method;
+        ~MotionBlendScope() { ResetMotionBlendMethod(manager, method); }
+    };
 
     // ---------------------------------------------------------------------
     // G8：模板三函数的一份实现（迁移前 GLL 与 D3D 各一份逐字重复）

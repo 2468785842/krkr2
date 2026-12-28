@@ -1006,10 +1006,9 @@ namespace motion {
             }
             const auto &playerNodes = player->_runtime->nodes;
             if(index <= 0) {
-                if(player->_parentPlayer) {
+                if(const auto *parent = player->parentPlayer()) {
                     int ownerIndex = -1;
-                    const auto &parentNodes =
-                        player->_parentPlayer->_runtime->nodes;
+                    const auto &parentNodes = parent->_runtime->nodes;
                     for(size_t pi = 1; pi < parentNodes.size(); ++pi) {
                         if(parentNodes[pi].getChildPlayer() == player) {
                             ownerIndex = static_cast<int>(pi);
@@ -1017,8 +1016,7 @@ namespace motion {
                         }
                     }
                     if(ownerIndex > 0) {
-                        self(self, player->_parentPlayer, ownerIndex, chain,
-                             infos);
+                        self(self, parent, ownerIndex, chain, infos);
                         return;
                     }
                 }
@@ -1070,30 +1068,7 @@ namespace motion {
             node.vertices[5] = br.second;
             node.vertices[6] = bl.first;
             node.vertices[7] = bl.second;
-            // Default/neutral control nets make the evaluated patch
-            // affine; the 4-corner AffineCopy is pixel-identical then
-            // and avoids expanding hundreds of cells into thousands
-            // of per-cell triangle draws.
-            bool deformed = false;
-            for(int gy = 0; gy <= div && !deformed; ++gy) {
-                const double v = static_cast<double>(gy) / div;
-                for(int gx = 0; gx <= div; ++gx) {
-                    const double u = static_cast<double>(gx) / div;
-                    const double topX = tl.first + (tr.first - tl.first) * u;
-                    const double topY = tl.second + (tr.second - tl.second) * u;
-                    const double botX = bl.first + (br.first - bl.first) * u;
-                    const double botY = bl.second + (br.second - bl.second) * u;
-                    const double ex = topX + (botX - topX) * v;
-                    const double ey = topY + (botY - topY) * v;
-                    const auto gp = grid(gx, gy);
-                    if(std::fabs(gp.first - ex) > 0.02 ||
-                       std::fabs(gp.second - ey) > 0.02) {
-                        deformed = true;
-                        break;
-                    }
-                }
-            }
-            if(!deformed) {
+            if(surface::canUseAffineCopy(node.meshControlPoints, div)) {
                 node.meshControlPoints.clear();
                 node.meshDivX = 0;
                 node.meshDivY = 0;

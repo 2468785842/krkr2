@@ -1,0 +1,233 @@
+#include <catch2/catch_test_macros.hpp>
+
+#include "CharacterProjection.h"
+#include "MotionMeshBatch.h"
+
+#include <cstring>
+#include <limits>
+
+namespace {
+    using Cache = motion::detail::CharacterProjectionCache;
+    using Runtime = motion::detail::PlayerRuntime;
+
+    struct ProjectionScope {
+        krkr::frame_stats::Counters stats;
+        krkr::frame_stats::Counters *previous = krkr::frame_stats::current;
+        int threads = krkr::imageops::GetThreadCount();
+        ProjectionScope() {
+            krkr::frame_stats::current = &stats;
+            krkr::imageops::SetThreadCount(2);
+        }
+        ~ProjectionScope() {
+            krkr::imageops::SetThreadCount(threads);
+            krkr::frame_stats::current = previous;
+        }
+    };
+
+    std::shared_ptr<Runtime> makeCharacter(size_t count, float origin) {
+        auto runtime = motion::detail::makePlayerRuntime();
+        runtime->activeMotion =
+            std::make_shared<motion::detail::MotionSnapshot>();
+        auto &node = runtime->nodes.emplace_back();
+        node.hasSource = true;
+        node.accumulated.active = true;
+        for(size_t i = 0; i < count; ++i) {
+            node.meshControlPoints.push_back(origin + float(i % 31));
+            node.meshControlPoints.push_back(origin - float(i % 17));
+        }
+        return runtime;
+    }
+
+    void checkProjection(Cache &cache, const std::shared_ptr<Runtime> &owner,
+                         const Cache::Matrix &m) {
+        const auto &in = owner->nodes[1].meshControlPoints;
+        std::vector<float> expected;
+        std::shared_ptr<const std::vector<float>> actual;
+        Cache::Box box{ -3, 1, 4, 3 }, reference = box;
+        bool seeded = true;
+        for(size_t i = 0; i < in.size(); i += 2) {
+            const auto x =
+                static_cast<float>(m[0] * in[i] + m[2] * in[i + 1] + m[4]);
+            const auto y =
+                static_cast<float>(m[1] * in[i] + m[3] * in[i + 1] + m[5]);
+            expected.push_back(x);
+            expected.push_back(y);
+            reference[0] = std::min(reference[0], x);
+            reference[1] = std::min(reference[1], y);
+            reference[2] = std::max(reference[2], x);
+            reference[3] = std::max(reference[3], y);
+        }
+        REQUIRE(cache.project(owner, 1, m, actual, box, seeded));
+        REQUIRE(actual);
+        REQUIRE(expected.size() == actual->size());
+        CHECK(std::memcmp(actual->data(), expected.data(),
+                          expected.size() * sizeof(float)) == 0);
+        CHECK(box == reference);
+    }
+} // namespace
+
+TEST_CASE(
+    "character projections join before ordered append and recheck live inputs",
+    "[motionplayer][parallel]") {
+    ProjectionScope scope;
+    Cache cache;
+    auto first = makeCharacter(2200, -2);
+    auto second = makeCharacter(2300, 5);
+    second->activeMotion = first->activeMotion;
+    Cache::Matrix matrix{ 1.125, -2, -0.5, 3, 0.75, 7.875 };
+    cache.begin(matrix, true);
+    checkProjection(cache, first, matrix);
+    checkProjection(cache, second, matrix);
+    cache.finish();
+    CHECK(scope.stats.parallelCharacters == 0);
+    CHECK(scope.stats.projectionMisses == 2);
+
+    cache.begin(matrix, true);
+    checkProjection(cache, second, matrix);
+    checkProjection(cache, first, matrix);
+    cache.finish();
+    CHECK(scope.stats.parallelCharacters == 0);
+    CHECK(scope.stats.projectionHits == 2);
+
+    for(int frame = 0; frame < 8; ++frame) {
+        matrix[4] += 0.25;
+        cache.begin(matrix, true);
+        CHECK(scope.stats.parallelCharacters == 2u * (frame + 1));
+        CHECK(scope.stats.parallelProjectionVertices == 4500u * (frame + 1));
+        // A callback may change one mesh after the batch has joined.
+        first->nodes[1].meshControlPoints[3] += 5.0f;
+        checkProjection(cache, second, matrix);
+        checkProjection(cache, first, matrix);
+        cache.finish();
+    }
+
+    // Neither a hidden Player nor its prior motion is retained by the cache.
+    std::weak_ptr<Runtime> old = second;
+    second.reset();
+    CHECK(old.expired());
+    matrix[1] = 5;
+    cache.begin(matrix, true);
+    CHECK(scope.stats.parallelCharacters == 16);
+    auto replacement = makeCharacter(2600, 13);
+    checkProjection(cache, replacement, matrix);
+    cache.finish();
+    REQUIRE(cache.characters.size() == 1);
+    CHECK(cache.characters[0].owner.lock() == replacement);
+}
+
+TEST_CASE("small or single-threaded projections stay serial and reject "
+          "malformed meshes",
+          "[motionplayer][parallel]") {
+    ProjectionScope scope;
+    Cache cache;
+    auto a = makeCharacter(4, 0), b = makeCharacter(4, 2);
+    Cache::Matrix matrix{ 1, 0, 0, 1, 0, 0 };
+    const auto draw = [&](bool parallel) {
+        cache.begin(matrix, parallel);
+        checkProjection(cache, a, matrix);
+        checkProjection(cache, b, matrix);
+        cache.finish();
+        ++matrix[5];
+    };
+    draw(true);
+    draw(true);
+    a->nodes[1].meshControlPoints.resize(5000);
+    b->nodes[1].meshControlPoints.resize(5000);
+    draw(false);
+    krkr::imageops::SetThreadCount(1);
+    draw(true);
+    CHECK(scope.stats.parallelCharacters == 0);
+
+    std::shared_ptr<const std::vector<float>> out;
+    Cache::Box box{};
+    bool seeded = false;
+    cache.begin(matrix, true);
+    REQUIRE(cache.project(a, 1, matrix, out, box, seeded));
+    CHECK(seeded);
+    CHECK(box == Cache::Box{ 0, 1, 3, 4 });
+    b->nodes[1].meshControlPoints.pop_back();
+    CHECK_FALSE(cache.project(b, 1, matrix, out, box, seeded));
+    b->nodes[1].meshControlPoints = { std::numeric_limits<float>::quiet_NaN(),
+                                      1 };
+    CHECK_FALSE(cache.project(b, 1, matrix, out, box, seeded));
+    cache.finish();
+}
+
+TEST_CASE("projected commands share unchanged points and freeze changed meshes",
+          "[motionplayer][parallel]") {
+    Cache cache;
+    Cache::Matrix identity{ 1, 0, 0, 1, 0, 0 };
+    auto player = makeCharacter(4, 2);
+    const auto project = [&] {
+        std::shared_ptr<const std::vector<float>> output;
+        Cache::Box box{};
+        bool initialized = false;
+        cache.begin(identity, false);
+        REQUIRE(cache.project(player, 1, identity, output, box, initialized));
+        cache.finish();
+        return output;
+    };
+    const auto before = project();
+    CHECK(before == project());
+    player->nodes[1].meshControlPoints[0] += 1;
+    const auto after = project();
+    CHECK(before != after);
+    CHECK(before->front() == 2);
+    CHECK(after->front() == 3);
+}
+
+TEST_CASE("adjacent mesh cells preserve texel coordinates and draw order",
+          "[motionplayer][mesh-batch]") {
+    using namespace motion::internal::render_detail;
+    MotionMeshBatch batch;
+    std::vector<MeshCell> emitted;
+    const auto emit = [&](const MeshCell &cell) { emitted.push_back(cell); };
+    const tTVPRect clip(0, 0, 100, 100);
+    const std::vector<tTVPPointD> first{ { 1.5, 2.5 },  { 9.5, 2.5 },
+                                         { 17.5, 2.5 }, { 1.5, 10.5 },
+                                         { 9.5, 10.5 }, { 17.5, 10.5 } };
+    const std::vector<tTVPPointD> next{
+        { 17.5, 2.5 }, { 25.5, 2.5 }, { 17.5, 10.5 }, { 25.5, 10.5 }
+    };
+    REQUIRE(batch.append(first, 3, 2, { 0, 0, 16, 8 }, clip, true, emit));
+    REQUIRE(batch.append(next, 2, 2, { 16, 0, 24, 8 }, clip, true, emit));
+    // Same positions, different source. Overlap still needs a fresh draw.
+    REQUIRE(batch.append(next, 2, 2, { 0, 0, 8, 8 }, clip, true, emit));
+    batch.flush(emit);
+    REQUIRE(emitted.size() == 2);
+    CHECK(batch.merged == 2);
+    CHECK(emitted[0].tl.x == 1.5);
+    CHECK(emitted[0].br.x == 25.5);
+    CHECK(emitted[0].left == 0);
+    CHECK(emitted[0].right == 24);
+    CHECK(emitted[1].tl.x == 17.5);
+    CHECK(emitted[1].right == 8);
+}
+
+TEST_CASE(
+    "mesh batches split at clipping scaling stencil and projective boundaries",
+    "[motionplayer][mesh-batch]") {
+    using namespace motion::internal::render_detail;
+    MotionMeshBatch batch;
+    std::vector<MeshCell> emitted;
+    const auto emit = [&](const MeshCell &cell) { emitted.push_back(cell); };
+    std::vector<tTVPPointD> points{ { 0, 0 }, { 8, 0 }, { 16, 0 },
+                                    { 0, 8 }, { 8, 8 }, { 16, 8 } };
+    tTVPRect clip(0, 0, 16, 8), src(0, 0, 16, 8);
+    bool allow = true;
+    SECTION("clipped first cell") { clip.left = 2; }
+    SECTION("outward rounded UVs overlap") { src.right = 15; }
+    SECTION("scaled source") { src.right = 32; }
+    SECTION("masked or aliased source") { allow = false; }
+    SECTION("second cell is warped") { points[5].y = 7.999; }
+    SECTION("reversed destination") { points[5].x = points[2].x = 4; }
+    REQUIRE(batch.append(points, 3, 2, src, clip, allow, emit));
+    batch.flush(emit);
+    CHECK(batch.merged == 0);
+    REQUIRE(emitted.size() == 2);
+    CHECK(emitted[0].tl.x == 0);
+    CHECK(emitted[1].tl.x == 8);
+    CHECK(emitted[0].right == std::ceil(src.right * 0.5));
+    CHECK(emitted[1].left == std::floor(src.right * 0.5));
+    CHECK_FALSE(batch.append(points, 7, 2, src, clip, true, emit));
+}

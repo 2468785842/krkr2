@@ -3,6 +3,7 @@
 //
 #include "PlayerInternal.h"
 #include "SourceCache.h"
+#include "RenderItemCache.h"
 
 using namespace motion::internal;
 
@@ -54,7 +55,22 @@ namespace motion {
         }
     }
 
+    void Player::resetRenderResources() {
+        _stableMaskGroups.reset();
+        decltype(_accurateSlaCopyCache) old;
+        old.swap(_accurateSlaCopyCache);
+        _sharedD3DAdaptor.reset();
+        if(!_runtime || _drawing)
+            return;
+        detail::DrawingScope scope(_drawing);
+        _runtime->renderItemNativeFieldLifetimeByNode.clear();
+        _runtime->preparedRenderItemsTopLevel.clear();
+        decltype(_runtime->preparedRenderItems) retired;
+        retired.swap(_runtime->preparedRenderItems);
+    }
+
     void Player::clearCache() {
+        resetRenderResources();
         if(_runtime && _runtime->sourceCacheNative) {
             _runtime->sourceCacheNative->clearCache();
         }
@@ -71,6 +87,9 @@ namespace motion {
     void Player::adjustGamma(tTJSVariant) {}
 
     void Player::draw() {
+        if(_drawing)
+            return;
+        detail::DrawingScope scope(_drawing);
         // Keep the no-arg C++ method as a lightweight prepare pass. The real
         // libkrkr2.so draw dispatch happens in drawCompat based on argument
         // type.

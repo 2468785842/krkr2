@@ -1,23 +1,30 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <cstdlib>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
+#include "EnvSwitch.h"
 #include "FrameDiagnostics.h"
 #include "NodeTree.h"
 #include "PhysicsControl.h"
 #include "Player.h"
 #include "RuntimeSupport.h"
 #include "ncbind.hpp"
+#include "tjsArray.h"
 #include "tjsObject.h"
 
 namespace motion::detail {
     struct EvaluationTestAccess {
         static PlayerRuntime *runtime(Player &player) {
             return player._runtime.get();
+        }
+        static bool hasVariableKeysArray(const Player &player) {
+            return player._variableKeys.Type() == tvtObject;
         }
         static std::uint64_t fingerprint(const Player &player) {
             return player.computeEvaluationStateFingerprint();
@@ -164,6 +171,234 @@ namespace {
         ~SkipModeGuard() { setSkipMode(had ? previous.c_str() : nullptr); }
     };
 } // namespace
+
+TEST_CASE("variable keys materialize once per load and stay local to a player",
+          "[motionplayer][variables]") {
+    auto snapshot = std::make_shared<MotionSnapshot>();
+    snapshot->variableLabels = { "eye", "mouth" };
+    motion::Player player, other;
+    player.loadFromSnapshot(snapshot);
+    other.loadFromSnapshot(snapshot);
+    CHECK_FALSE(EvaluationTestAccess::hasVariableKeysArray(player));
+
+    auto first = player.getVariableKeys();
+    auto *array = first.AsObjectNoAddRef();
+    REQUIRE(array);
+    REQUIRE(TJSGetArrayElementCount(array) == 2);
+    tTJSVariant keys[2];
+    REQUIRE(TJSCopyArrayElementTo(array, keys, 0, 2) == 2);
+    CHECK(ttstr(keys[0]) == TJS_W("eye"));
+    CHECK(ttstr(keys[1]) == TJS_W("mouth"));
+    tTJSVariant edited(TJS_W("edited"));
+    REQUIRE(TJS_SUCCEEDED(array->PropSetByNum(0, 0, &edited, array)));
+    CHECK(player.getVariableKeys().AsObjectNoAddRef() == array);
+    CHECK(other.getVariableKeys().AsObjectNoAddRef() != array);
+
+    player.loadFromSnapshot(snapshot);
+    CHECK_FALSE(EvaluationTestAccess::hasVariableKeysArray(player));
+    auto second = player.getVariableKeys();
+    REQUIRE(second.AsObjectNoAddRef() != array);
+    REQUIRE(TJSGetArrayElementCount(second.AsObjectNoAddRef()) == 2);
+    REQUIRE(TJSCopyArrayElementTo(second.AsObjectNoAddRef(), keys, 0, 2) == 2);
+    CHECK(ttstr(keys[0]) == TJS_W("eye"));
+    REQUIRE(TJSCopyArrayElementTo(array, keys, 0, 2) == 2);
+    CHECK(ttstr(keys[0]) == TJS_W("edited"));
+}
+
+TEST_CASE("pending variable keys follow replacement and unload semantics",
+          "[motionplayer][variables]") {
+    motion::Player player;
+    auto snapshot = std::make_shared<MotionSnapshot>();
+    snapshot->variableLabels = { "eye" };
+    player.loadFromSnapshot(snapshot);
+    SECTION("explicit value wins before first read") {
+        player.setVariableKeys(tTJSVariant(42));
+        CHECK(player.getVariableKeys().AsInteger() == 42);
+    }
+    SECTION("unloading a named resource preserves the loaded labels") {
+        EvaluationTestAccess::runtime(player)->motionsByKey["clip"] = snapshot;
+        player.unload(TJS_W("clip"));
+        snapshot.reset();
+        CHECK(TJSGetArrayElementCount(
+                  player.getVariableKeys().AsObjectNoAddRef()) == 1);
+    }
+    SECTION("unloading all discards unread labels") {
+        player.unloadAll();
+        CHECK(TJSGetArrayElementCount(
+                  player.getVariableKeys().AsObjectNoAddRef()) == 0);
+    }
+    SECTION("a loaded empty list still has stable array identity") {
+        player.loadFromSnapshot(std::make_shared<MotionSnapshot>());
+        auto keys = player.getVariableKeys();
+        CHECK(TJSGetArrayElementCount(keys.AsObjectNoAddRef()) == 0);
+        CHECK(player.getVariableKeys().AsObjectNoAddRef() ==
+              keys.AsObjectNoAddRef());
+    }
+}
+
+TEST_CASE(
+    "a completed child restarts the same source and observes character changes",
+    "[motionplayer][reload][lifecycle]") {
+    motion::Player player;
+    auto &rt = *EvaluationTestAccess::runtime(player);
+    rt.motionsByKey["motion/a/idle"] = makeSnapshot({ layerDict("left", 0) });
+    rt.motionsByKey["motion/b/idle"] = makeSnapshot({ layerDict("right", 0) });
+    player.setChara(TJS_W("a"));
+    player.onFindMotion(TJS_W("idle"));
+    REQUIRE(rt.nodes.size() == 2);
+    CHECK(rt.nodes[1].layerName == "left");
+    motion::detail::resetNodeTreeKeepRoot(rt);
+    player.onFindMotion(TJS_W("idle"));
+    REQUIRE(rt.nodes.size() == 2);
+    CHECK(rt.nodes[1].layerName == "left");
+    player.setChara(TJS_W("b"));
+    player.onFindMotion(TJS_W("idle"));
+    REQUIRE(rt.nodes.size() == 2);
+    CHECK(rt.nodes[1].layerName == "right");
+}
+
+TEST_CASE("motion callbacks can advance and dispatch another event batch",
+          "[motionplayer][lifecycle]") {
+    struct Callback final : TJS::tTJSDispatch {
+        motion::Player &player;
+        PlayerRuntime &rt;
+        std::vector<std::string> labels;
+        explicit Callback(motion::Player &p) :
+            player(p), rt(*EvaluationTestAccess::runtime(p)) {}
+        tjs_error FuncCall(tjs_uint32, const tjs_char *, tjs_uint32 *,
+                           tTJSVariant *, tjs_int count, tTJSVariant **param,
+                           iTJSDispatch2 *) override {
+            if(count != 2)
+                return TJS_E_BADPARAMCOUNT;
+            labels.push_back(ttstr(*param[0]).AsU8String());
+            if(labels.size() == 1) {
+                player.advanceByMilliseconds(0);
+                rt.pendingEvents.push_back({ 0, "nested", {} });
+                player.dispatchPendingMotionEvents(this);
+            } else if(labels.size() == 2) {
+                rt.pendingEvents.push_back({ 0, "later", {} });
+                throw std::runtime_error("callback failure");
+            }
+            return TJS_S_OK;
+        }
+    };
+    motion::Player player;
+    auto &rt = *EvaluationTestAccess::runtime(player);
+    auto *callback = new Callback(player);
+    tTJSVariant hold(callback);
+    callback->Release();
+    rt.pendingEvents = { { 0, "first", {} }, { 0, "second", {} } };
+    player.dispatchPendingMotionEvents(callback);
+    CHECK(callback->labels ==
+          std::vector<std::string>{ "first", "nested", "second" });
+    REQUIRE(rt.pendingEvents.size() == 1);
+    CHECK(rt.pendingEvents.front().param1 == "later");
+}
+
+TEST_CASE("forced reload timing excludes ordinary lookup and partitions "
+          "initialization",
+          "[motionplayer][reload]") {
+    const bool emote = GENERATE(true, false);
+    motion::Player player;
+    auto &runtime = *EvaluationTestAccess::runtime(player);
+    runtime.motionsByKey["clip"] = makeSnapshot({ layerDict("eye", 0) }, emote);
+    StatsScope scope;
+    const auto &stats = scope.counters;
+    player.onFindMotion(TJS_W("clip"));
+    player.onFindMotion(TJS_W("clip"));
+    player.onFindMotion(TJS_W("clip"), motion::PlayFlagAsCan);
+    CHECK(stats.findMotionCalls == 3);
+    CHECK(stats.findMotionReloads == 2);
+    CHECK(stats.forceReload.calls == 0);
+
+    player.onFindMotion(TJS_W("clip"), motion::PlayFlagForce);
+    CHECK(stats.findMotionReloads == 3);
+    CHECK(stats.forceReload.calls == 1);
+    std::int64_t total = 0;
+    for(const auto *stage :
+        { &stats.reloadLookup, &stats.reloadReset, &stats.reloadTimelines,
+          &stats.reloadKeys, &stats.reloadSetup, &stats.reloadParams,
+          &stats.reloadTree, &stats.reloadVars, &stats.reloadSync,
+          &stats.reloadFinish }) {
+        CHECK(stage->calls == 1);
+        total += stage->ns;
+    }
+    CHECK(stats.forceReload.ns == total);
+}
+
+TEST_CASE("forced rebuild restores authored defaults but rebinds live state",
+          "[motionplayer][reload]") {
+    motion::Player player;
+    auto &runtime = *EvaluationTestAccess::runtime(player);
+    auto child = layerDict("child", 3);
+    child->emplace("stencilType", std::make_shared<PSB::PSBNumber>(5));
+    auto icon = layerDict("eye", 0, "src/sheet/eye");
+    icon->emplace("meshDivision", std::make_shared<PSB::PSBNumber>(12));
+    icon->emplace("parameterize", std::make_shared<PSB::PSBNumber>(0));
+    auto clip = makeSnapshot({ child, icon });
+    clip->mainTimelineLabels = { "fade" };
+    clip->timelineLoopTimes["fade"] = 3;
+    clip->timelineTotalFrames["fade"] = 20;
+    runtime.motionsByKey["clip"] = clip;
+    StatsScope scope;
+    const bool cache =
+        krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_RELOAD_CACHE", true);
+    player.setCompletionType(0);
+    player.onFindMotion(TJS_W("clip"), motion::PlayFlagForce);
+    REQUIRE(runtime.nodes.size() == 3);
+    CHECK(runtime.nodes[1].stencilType == 5);
+    CHECK(runtime.nodes[2].parameterEntryMissing);
+    CHECK(scope.counters.reloadNodeMisses == (cache ? 2u : 0u));
+    runtime.nodes[2].meshDivision = 1;
+    runtime.nodes[2].flags = 7;
+    auto &fade = runtime.timelines.at("fade");
+    fade.currentTime = 15;
+    fade.playing = true;
+    fade.blendAnimator.queue.emplace_back();
+
+    // The same layer dictionaries can appear under another parameter table.
+    auto next = makeSnapshot({ child, icon });
+    auto root = std::make_shared<Dictionary>();
+    auto parameter = std::make_shared<Dictionary>();
+    parameter->emplace("id", std::make_shared<PSB::PSBString>("v"));
+    root->emplace("parameterize", parameter);
+    next->root = root;
+    next->mainTimelineLabels = { "fade" };
+    next->loopTimelines["fade"] = true;
+    runtime.motionsByKey["clip"] = next;
+    player.setCompletionType(1);
+    player.onFindMotion(TJS_W("clip"), motion::PlayFlagForce);
+    REQUIRE(runtime.nodes.size() == 3);
+    CHECK(scope.counters.reloadNodeHits == (cache ? 2u : 0u));
+    CHECK(runtime.nodes[1].stencilType == 1);
+    CHECK(runtime.nodes[2].meshDivision == 12);
+    CHECK(runtime.nodes[2].flags == 0);
+    CHECK_FALSE(runtime.nodes[2].parameterEntryMissing);
+    REQUIRE(runtime.parameterEntries.size() == 1);
+    CHECK(runtime.nodes[2].parameterEntry == &runtime.parameterEntries.front());
+    const auto &reset = runtime.timelines.at("fade");
+    CHECK(reset.loop);
+    CHECK(reset.loopTime == -1);
+    CHECK(reset.totalFrames == 0);
+    CHECK(reset.currentTime == 0);
+    CHECK_FALSE(reset.playing);
+    CHECK(reset.blendAnimator.queue.empty());
+
+    // Same name and slot, different PSB dictionary and shorter tree.
+    runtime.motionsByKey["clip"] = makeSnapshot({ layerDict("child", 0) });
+    player.onFindMotion(TJS_W("clip"), motion::PlayFlagForce);
+    REQUIRE(runtime.nodes.size() == 2);
+    CHECK(runtime.nodes[1].nodeType == 0);
+    CHECK(runtime.motionSubNodeIndices.empty());
+    CHECK(runtime.timelines.empty());
+    CHECK(scope.counters.reloadNodeMisses == (cache ? 3u : 0u));
+    if(cache) {
+        REQUIRE(runtime.reloadNodeDefaults);
+        CHECK(runtime.reloadNodeDefaults->size() == 1);
+    }
+    player.unloadAll();
+    CHECK_FALSE(runtime.reloadNodeDefaults);
+}
 
 TEST_CASE("parameter binding respects mixed child order and live particles",
           "[motionplayer][binding]") {

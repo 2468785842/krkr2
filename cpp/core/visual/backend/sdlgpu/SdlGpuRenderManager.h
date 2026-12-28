@@ -11,6 +11,9 @@ namespace krkr::sdl::gpu {
     // 幂等注册；重复调用无副作用。必须在 TVPGetRenderManager 之前执行。
     void RegisterRenderManager();
 
+    // Clear optional per-draw state on the cached GPU method.
+    void ResetBlendParameters(iTVPRenderMethod *method);
+
     // 已在 GPU 上真正完成权重重采样（StretchType=2/3 且源/目标尺寸不同）的
     // 绘制次数。单测用它确认这条路真的跑过，而不是没接管。
     long long WeightedResampleDrawCount();

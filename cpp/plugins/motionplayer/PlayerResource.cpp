@@ -15,49 +15,49 @@ namespace motion {
             return;
         }
 
-        for(auto it = _runtime->motionsByKey.begin();
-            it != _runtime->motionsByKey.end();) {
-            if(it->first == key || it->second->path == key) {
-                if(_runtime->activeMotion == it->second) {
-                    _runtime->activeMotion.reset();
-                    _runtime->timelines.clear();
-                    _runtime->playingTimelineLabels.clear();
-                }
-                it = _runtime->motionsByKey.erase(it);
-            } else {
-                ++it;
+        auto &motions = _runtime->motionsByKey;
+        auto target = motions.find(key);
+        if(target == motions.end()) {
+            target = std::find_if(
+                motions.begin(), motions.end(),
+                [&](const auto &entry) { return entry.second->path == key; });
+        }
+        const auto active = _runtime->activeMotion;
+        const auto removed = target != motions.end()
+            ? target->second
+            : (active && active->path == key ? active : nullptr);
+        if(removed) {
+            for(auto it = motions.begin(); it != motions.end();) {
+                if(it->second == removed)
+                    it = motions.erase(it);
+                else
+                    ++it;
+            }
+            if(active == removed ||
+               (active && active->primarySnapshot == removed)) {
+                // Named unload leaves script variables and their pending
+                // label array observable. unloadAll also discards those.
+                resetRenderResources();
+                _runtime->resetMotionCaches();
+                activateMotion(*_runtime, nullptr, &_resourceManagerNative);
+                _runtime->playingTimelineLabels.clear();
+                _project.Clear();
             }
         }
-
         if(_runtime->sourceCacheNative) {
             _runtime->sourceCacheNative->eraseSource(name);
         }
     }
 
     void Player::unloadAll() {
+        loadFromSnapshot(nullptr);
         _runtime->motionsByKey.clear();
-        if(_runtime->sourceCacheNative) {
-            _runtime->sourceCacheNative->clearCache();
-        }
-        _runtime->activeMotion.reset();
-        _runtime->timelines.clear();
-        _runtime->playingTimelineLabels.clear();
+        _runtime->invalidateSources();
         _runtime->layerIdsByName.clear();
         _runtime->layerNamesById.clear();
         _resourceManagerNative.clearCache();
         _runtime->lastCanvas.Clear();
         _runtime->lastViewParam.Clear();
-        _runtime->drawAffineMatrix = { 1.0, 0.0, 0.0, 1.0, 0.0, 0.0 };
-        _variableKeys.Clear();
-        _variableValues.clear();
-        _variableAnimators.clear();
-        clearControllerAnimatorState();
-        _evalResultValues.clear();
-        _evalResultList.clear();
-        _evalResultListIndex.clear();
-        _mirrorPositiveCache.clear();
-        _mirrorNegativeCache.clear();
-        _motionKey.Clear();
     }
 
     bool Player::isExistMotion(ttstr name) {
@@ -75,7 +75,7 @@ namespace motion {
         activateMotion(*_runtime, snapshot, &_resourceManagerNative);
         _motionKey = name;
         syncVariableKeysFromActiveMotion();
-        return snapshot->moduleValue;
+        return snapshot->moduleValue();
     }
 
     tjs_int Player::requireLayerId(ttstr name) {

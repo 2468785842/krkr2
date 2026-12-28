@@ -7,7 +7,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <vector>
 #include "tjs.h"
 #include "LayerIntf.h"
 
@@ -39,6 +38,7 @@ namespace motion {
         void setPos(int, int) {}
         void setSize(int w, int h);
         void setClearColor(int color) { _clearColor = color; }
+        int getClearColor() const { return _clearColor; }
         void setResizable(bool v) { _resizable = v; }
         void removeAllTextures() {}
         void removeAllBg() {}
@@ -59,10 +59,6 @@ namespace motion {
         int getWidth() const { return _width; }
         int getHeight() const { return _height; }
         iTJSDispatch2 *getWindowObject() const;
-        std::uint8_t *getBuffer() { return _buffer.data(); }
-        const std::uint8_t *getBuffer() const { return _buffer.data(); }
-        tjs_int getBufferPitch() const { return _width * 4; }
-        size_t getBufferSize() const { return _buffer.size(); }
         int getCenterX() const { return _centerX; }
         int getCenterY() const { return _centerY; }
         iTVPTexture2D *targetTexture() const { return _targetTexture; }
@@ -75,10 +71,8 @@ namespace motion {
         void initialize(const tTJSVariant &window, int width, int height,
                         int centerX, int centerY);
 
-        void clearBuffer();
 
     private:
-        void allocBuffer();
         void releaseTargetTexture();
 
         tTJSVariant _window;
@@ -93,7 +87,6 @@ namespace motion {
         bool _alphaOpAdd = false;
         int _clearColor = 0;
         iTVPTexture2D *_targetTexture = nullptr;
-        std::vector<std::uint8_t> _buffer;
     };
 
 } // namespace motion

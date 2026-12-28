@@ -1,0 +1,793 @@
+{
+  "date": "2026-12-28",
+  "source_commit": "4da6ec821c13ae88de5f16acfc4bd5be2d17f8da",
+  "reference_commit": "4da6ec821c13ae88de5f16acfc4bd5be2d17f8da",
+  "state": "dirty working tree",
+  "environment": {
+    "os": "Windows x64",
+    "cpu": "Intel Core i5-9300H",
+    "gpu": "GeForce GTX 1650, SDL_GPU Vulkan 610.62.0.0",
+    "compiler": "MSVC 14.44.35207",
+    "cmake": "3.31.6",
+    "build": "Release, ENABLE_TESTS=ON, KRKR2_TEST_SCOPE=full, KRKR2_ENABLE_UI_TEST_DRIVER=OFF, KRKR2_ENABLE_TRACY=OFF"
+  },
+  "scope": "MotionPlayer 全模块审计、公开夹具与关闭单项优化的隔离回放。核验的工作区代码及对照构建沿用 2026-12-28-motion-optimization.json。",
+  "sha256": {
+    "before": "9053cbb617b5afd5ddf0af8ac1c6c9d8008070eb7dcb82dcb84c398af2e93acb",
+    "after": "b75aaed4838c8ed27fbe0139f8a0c1b6867c4d1ebdbf489ccc5b9bc95c1e716b",
+    "tracked_diff": "68777fc58673939d306a34cbc165e9321dae4bdfcf23f80730a3f527f4d7c1ca",
+    "psb": "a890e176f4f23fd9de2233972684e54dbdb1dfceb09a460292ebeed6b122c4b5",
+    "fixture": "bbd50dfad22dbf08645906857b6d1e958fd355240a920f421af364df864ce5f3"
+  },
+  "commands": [
+    "$env:SDL_GPU_DRIVER=\"vulkan\"",
+    "$env:KRKR2_FRAME_STATS=\"1\"",
+    "python tests/smoke/core/run_game.py <GAME> --source <PRIVATE_COPY> --engine <AFTER> --output-dir out/<RUN>",
+    "Remove-Item Env:KRKR2_FRAME_STATS",
+    "$env:KRKR2_REQUIRE_MOTION_GPU=\"1\"",
+    "$env:KRKR2_REQUIRE_GPU_MESH=\"1\"",
+    "ctest --test-dir out/windows/release/tests/unit/plugins/motionplayer -N",
+    "ctest --test-dir out/windows/release/tests/unit/plugins/motionplayer --output-on-failure --no-tests=error",
+    "ctest --test-dir out/windows/release/tests/unit/core/visual/backend/sdlgpu -N",
+    "ctest --test-dir out/windows/release/tests/unit/core/visual/backend/sdlgpu --output-on-failure --no-tests=error",
+    "python -m unittest discover -s tests/python/smoke -p test_motion_ab.py",
+    "$env:TEMP=(New-Item -ItemType Directory -Path out/mp-audit/tmp -Force).FullName",
+    "$env:TMP=$env:TEMP",
+    "$env:TMPDIR=$env:TEMP",
+    "ctest --test-dir out/windows/release/tests/unit/core/visual/backend/sdlgpu --rerun-failed --output-on-failure --no-tests=error"
+  ],
+  "results": {
+    "inventory": {
+      "plugin_files": 66,
+      "plugin_lines": 38130,
+      "code_cpp": 35,
+      "code_headers": 31,
+      "files_by_area": {
+        "入口与绑定": {
+          "files": 9,
+          "lines": 4705,
+          "paths": [
+            "BezierPatchTjs.cpp",
+            "BezierPatchTjs.h",
+            "D3DEmoteModule.h",
+            "EmotePlayer.cpp",
+            "EmotePlayer.h",
+            "LayerSetter.cpp",
+            "LayerSetter.h",
+            "Player.h",
+            "main.cpp"
+          ]
+        },
+        "资源与建树": {
+          "files": 13,
+          "lines": 8516,
+          "paths": [
+            "MotionNode.h",
+            "MotionNodeBridge.cpp",
+            "NodeTree.cpp",
+            "NodeTree.h",
+            "PlayerInternal.h",
+            "PlayerMotionLoad.cpp",
+            "PlayerResource.cpp",
+            "ResourceManager.cpp",
+            "ResourceManager.h",
+            "RuntimeSupport.cpp",
+            "RuntimeSupport.h",
+            "SourceCache.cpp",
+            "SourceCache.h"
+          ]
+        },
+        "推进与求值": {
+          "files": 13,
+          "lines": 11874,
+          "paths": [
+            "BlinkControl.cpp",
+            "BlinkControl.h",
+            "CameraOffset.h",
+            "PlayerCore.cpp",
+            "PlayerFrameProgress.cpp",
+            "PlayerTimeline.cpp",
+            "PlayerUpdateAnchor.cpp",
+            "PlayerUpdateChildMotion.cpp",
+            "PlayerUpdateLayerEval.cpp",
+            "PlayerUpdateLayers.cpp",
+            "PlayerUpdateLayersInternal.h",
+            "PlayerUpdateParticles.cpp",
+            "PlayerVariable.cpp"
+          ]
+        },
+        "物理与几何": {
+          "files": 9,
+          "lines": 3779,
+          "paths": [
+            "BezierPatch.cpp",
+            "BezierPatch.h",
+            "EmoteSurface.h",
+            "EmoteTween.h",
+            "MotionCompute.cpp",
+            "MotionCompute.h",
+            "PhysicsControl.cpp",
+            "PhysicsControl.h",
+            "PlayerUpdateGeometry.cpp"
+          ]
+        },
+        "查询与绘制准备": {
+          "files": 10,
+          "lines": 4789,
+          "paths": [
+            "CharacterProjection.h",
+            "HitTestInternal.h",
+            "PlayerDrawDispatch.cpp",
+            "PlayerLayerQuery.cpp",
+            "PlayerRender.cpp",
+            "PlayerRenderExecute.cpp",
+            "PlayerRenderInternal.cpp",
+            "PlayerRenderInternal.h",
+            "PlayerRenderItems.cpp",
+            "RenderItemCache.h"
+          ]
+        },
+        "渲染目标与缓存": {
+          "files": 9,
+          "lines": 4095,
+          "paths": [
+            "D3DAdaptor.cpp",
+            "D3DAdaptor.h",
+            "MotionMeshBatch.h",
+            "PlayerRenderTargets.cpp",
+            "PrivateMotionGLL.cpp",
+            "PrivateMotionGLL.h",
+            "SeparateLayerAdaptor.cpp",
+            "SeparateLayerAdaptor.h",
+            "StableGroupCache.h"
+          ]
+        },
+        "诊断与状态": {
+          "files": 3,
+          "lines": 372,
+          "paths": [
+            "MotionChildStateDump.h",
+            "MotionEvaluationTrace.h",
+            "MotionStateDump.h"
+          ]
+        }
+      },
+      "direct_unit_sources": 25,
+      "registered_unit_sources": 25,
+      "macro_sites": {
+        "NCB_REGISTER_SUBCLASS_DELAY": 11,
+        "NCB_CONSTRUCTOR": 13,
+        "NCB_METHOD": 164,
+        "NCB_PROPERTY_RO": 71,
+        "Factory": 2,
+        "NCB_PROPERTY": 141,
+        "RawCallback": 23,
+        "NCB_REGISTER_CLASS_DIFFER": 1,
+        "NCB_REGISTER_CLASS": 4,
+        "NCB_PROPERTY_RAW_CALLBACK": 1,
+        "NCB_METHOD_RAW_CALLBACK": 56,
+        "NCB_METHOD_DETAIL": 3,
+        "NCB_REGISTER_SUBCLASS": 1,
+        "NCB_SUBCLASS": 12,
+        "NCB_PRE_REGIST_CALLBACK": 1,
+        "NCB_POST_REGIST_CALLBACK": 1,
+        "NCB_POST_UNREGIST_CALLBACK": 1
+      },
+      "distinct_motion_tokens": [
+        "KRKR2_MOTION_BIND_INDEX",
+        "KRKR2_MOTION_CHILD_STATE",
+        "KRKR2_MOTION_CHILD_STATE_FROM",
+        "KRKR2_MOTION_CHILD_STATE_TO",
+        "KRKR2_MOTION_DEBUG_RECT",
+        "KRKR2_MOTION_DEPENDENCIES",
+        "KRKR2_MOTION_DISABLE_CHILD_MERGE",
+        "KRKR2_MOTION_DUMP_PARAMS",
+        "KRKR2_MOTION_GROUP_CACHE",
+        "KRKR2_MOTION_HAVE_SDLGPU_CAPABILITY",
+        "KRKR2_MOTION_LINEAR",
+        "KRKR2_MOTION_MESH_BATCH",
+        "KRKR2_MOTION_PARALLEL_CHARACTERS",
+        "KRKR2_MOTION_PARALLEL_GRID",
+        "KRKR2_MOTION_PREDICT_DIRTY",
+        "KRKR2_MOTION_PROFILE",
+        "KRKR2_MOTION_PROJECTION_CACHE",
+        "KRKR2_MOTION_RELOAD_CACHE",
+        "KRKR2_MOTION_RETAIN_ITEMS",
+        "KRKR2_MOTION_SELECTION_CACHE",
+        "KRKR2_MOTION_SKIP_EVAL",
+        "KRKR2_MOTION_SKIP_SRC",
+        "KRKR2_MOTION_SLA_CACHE",
+        "KRKR2_MOTION_SLA_DIRECT_MASK",
+        "KRKR2_MOTION_SLA_MASK_CACHE",
+        "KRKR2_MOTION_STATE_DUMP",
+        "KRKR2_MOTION_TRACE",
+        "KRKR2_MOTION_TRACE_ANIM",
+        "KRKR2_MOTION_TRACE_BLEND",
+        "KRKR2_MOTION_TRACE_CPUDIRECT",
+        "KRKR2_MOTION_TRACE_FIRST",
+        "KRKR2_MOTION_TRACE_NODES",
+        "KRKR2_MOTION_TRACE_RANDOM",
+        "KRKR2_MOTION_TRACE_STENCIL",
+        "KRKR2_MOTION_TRACE_TL",
+        "KRKR2_MOTION_TRACE_TLST",
+        "KRKR2_MOTION_VERIFY"
+      ]
+    },
+    "tests_passed_total": {
+      "motionplayer": [127, 127],
+      "sdlgpu_first": [205, 212],
+      "failure_location": "tests/unit/core/visual/backend/sdlgpu/sdlgpu_test.cpp:2155",
+      "failure": "std::tmpfile() returned nullptr",
+      "sdlgpu_retest": [7, 7],
+      "python_motion_ab": [12, 12]
+    },
+    "headless": {
+      "interval": [500, 720],
+      "frames_each": 840,
+      "steps_each": 10,
+      "bmp_sha256": [
+        "3ae6163987eb9e747eba6000902e25a5d3adfda7545717857617ddb1a176fb39",
+        "3ae6163987eb9e747eba6000902e25a5d3adfda7545717857617ddb1a176fb39",
+        "9c8e740dbcf1607faef9bb8f241697c9aadddf00fe099771b21ba81f78a2b730"
+      ],
+      "compared_each_frame": [
+        "find_motion",
+        "find_motion_reloads",
+        "nodes",
+        "trees",
+        "tree_resets",
+        "built_nodes",
+        "grids",
+        "vertices",
+        "mesh_hits",
+        "calls_fp",
+        "calls_bind",
+        "sla_copies",
+        "sla_reused_items",
+        "sla_reused_mask_items",
+        "plan_resource_rebinds",
+        "eval_final",
+        "eval_physics_anchor"
+      ],
+      "time_columns": [
+        "frame_total_us",
+        "progress_us",
+        "geometry_us",
+        "sla_prepare_us",
+        "sla_commands_us",
+        "sla_us",
+        "bind_us",
+        "force_reload_us"
+      ],
+      "order": [
+        "d1",
+        "p1",
+        "n1",
+        "r1",
+        "s1",
+        "k1",
+        "k2",
+        "s2",
+        "r2",
+        "n2",
+        "p2",
+        "d2"
+      ],
+      "runs": {
+        "d1": {
+          "flags": {},
+          "mean_us": [22675.932, 11729.489, 4036.828, 1395.158, 88.222, 5529.71, 828.946, 702.842],
+          "p95_us": [35296.0, 16817.0, 6409.0, 2009.0, 160.0, 11437.0, 1103.0, 1025.0],
+          "peak_mib": 404.977,
+          "counter_mismatch_frames": {}
+        },
+        "p1": {
+          "flags": {
+            "KRKR2_MOTION_PARALLEL_CHARACTERS": "0"
+          },
+          "mean_us": [23648.077, 12341.973, 4342.801, 1323.113, 89.113, 5608.24, 874.163, 736.932],
+          "p95_us": [39591.0, 22579.0, 8913.0, 2116.0, 164.0, 10112.0, 1494.0, 1196.0],
+          "peak_mib": 405.699,
+          "counter_mismatch_frames": {}
+        },
+        "n1": {
+          "flags": {
+            "KRKR2_MOTION_PROJECTION_CACHE": "0"
+          },
+          "mean_us": [29508.588, 15461.244, 5297.624, 1690.014, 121.357, 6787.394, 1088.593, 943.24],
+          "p95_us": [45483.0, 23073.0, 8224.0, 2705.0, 217.0, 12873.0, 1646.0, 1536.0],
+          "peak_mib": 405.801,
+          "counter_mismatch_frames": {}
+        },
+        "r1": {
+          "flags": {
+            "KRKR2_MOTION_RETAIN_ITEMS": "0"
+          },
+          "mean_us": [28997.154, 14821.208, 5201.471, 1827.421, 105.267, 7056.489, 1065.787, 874.76],
+          "p95_us": [47594.0, 23970.0, 9429.0, 2820.0, 213.0, 12690.0, 1708.0, 1413.0],
+          "peak_mib": 399.375,
+          "counter_mismatch_frames": {}
+        },
+        "s1": {
+          "flags": {
+            "KRKR2_MOTION_RETAIN_ITEMS": "0",
+            "KRKR2_MOTION_PROJECTION_CACHE": "0"
+          },
+          "mean_us": [25438.027, 13178.276, 4567.231, 1519.195, 94.552, 6085.38, 928.348, 801.887],
+          "p95_us": [39618.0, 20093.0, 7190.0, 2333.0, 178.0, 12101.0, 1515.0, 1311.0],
+          "peak_mib": 405.059,
+          "counter_mismatch_frames": {}
+        },
+        "k1": {
+          "flags": {
+            "KRKR2_MOTION_SKIP_EVAL": "0"
+          },
+          "mean_us": [23176.032, 11973.914, 4083.308, 1439.167, 90.303, 5648.986, 868.787, 720.009],
+          "p95_us": [36143.0, 16103.0, 6022.0, 2116.0, 156.0, 12450.0, 1289.0, 1030.0],
+          "peak_mib": 406.715,
+          "counter_mismatch_frames": {}
+        },
+        "k2": {
+          "flags": {
+            "KRKR2_MOTION_SKIP_EVAL": "0"
+          },
+          "mean_us": [27957.226, 14408.511, 5046.76, 1593.231, 101.213, 6657.1, 1004.226, 884.05],
+          "p95_us": [50570.0, 25840.0, 9180.0, 2614.0, 188.0, 13611.0, 1719.0, 1521.0],
+          "peak_mib": 406.934,
+          "counter_mismatch_frames": {}
+        },
+        "s2": {
+          "flags": {
+            "KRKR2_MOTION_RETAIN_ITEMS": "0",
+            "KRKR2_MOTION_PROJECTION_CACHE": "0"
+          },
+          "mean_us": [26437.181, 13873.819, 4722.176, 1485.783, 97.434, 6215.932, 950.149, 791.339],
+          "p95_us": [43981.0, 22523.0, 8216.0, 2202.0, 167.0, 11632.0, 1504.0, 1191.0],
+          "peak_mib": 407.477,
+          "counter_mismatch_frames": {}
+        },
+        "r2": {
+          "flags": {
+            "KRKR2_MOTION_RETAIN_ITEMS": "0"
+          },
+          "mean_us": [33005.109, 16650.738, 5577.855, 1946.928, 111.281, 8116.493, 1181.914, 1017.317],
+          "p95_us": [76896.0, 34662.0, 11269.0, 3324.0, 206.0, 22800.0, 2152.0, 2040.0],
+          "peak_mib": 406.367,
+          "counter_mismatch_frames": {}
+        },
+        "n2": {
+          "flags": {
+            "KRKR2_MOTION_PROJECTION_CACHE": "0"
+          },
+          "mean_us": [22384.059, 11688.285, 3984.113, 1263.52, 85.394, 5324.371, 831.873, 706.665],
+          "p95_us": [30616.0, 15517.0, 5698.0, 1870.0, 136.0, 10523.0, 1134.0, 1063.0],
+          "peak_mib": 409.266,
+          "counter_mismatch_frames": {}
+        },
+        "p2": {
+          "flags": {
+            "KRKR2_MOTION_PARALLEL_CHARACTERS": "0"
+          },
+          "mean_us": [26121.557, 13649.063, 4730.317, 1457.656, 101.172, 6063.344, 974.095, 825.244],
+          "p95_us": [39118.0, 20525.0, 7819.0, 2212.0, 186.0, 10712.0, 1534.0, 1306.0],
+          "peak_mib": 407.273,
+          "counter_mismatch_frames": {}
+        },
+        "d2": {
+          "flags": {},
+          "mean_us": [20825.611, 10819.217, 3789.606, 1339.557, 78.71, 5093.597, 763.14, 645.077],
+          "p95_us": [29630.0, 13738.0, 5204.0, 1907.0, 127.0, 10044.0, 954.0, 892.0],
+          "peak_mib": 407.969,
+          "counter_mismatch_frames": {}
+        }
+      },
+      "default_totals_840": {
+        "calls_fp": 15666,
+        "calls_ul": 15666,
+        "calls_eel": 17506,
+        "calls_prep": 14720,
+        "calls_append": 14720,
+        "calls_bind": 1072651,
+        "calls_physics": 920,
+        "calls_anchor": 14720,
+        "calls_motion_child": 23010,
+        "nodes": 430692,
+        "built_nodes": 22646,
+        "trees": 4632,
+        "tree_resets": 9264,
+        "grids": 25736,
+        "vertices": 3682744,
+        "mesh_hits": 9432,
+        "frame_progress": 15666,
+        "child_steps": 15666,
+        "zero_child_steps": 15666,
+        "distinct_players": 14720,
+        "eval_final": 14720,
+        "eval_physics_anchor": 2786,
+        "plan_hits": 916,
+        "plan_resource_rebinds": 916,
+        "result_invalid": 17474,
+        "result_final": 14720,
+        "skip_candidates": 14720,
+        "skip_layer_hits": 0,
+        "skip_miss_no_final": 14720,
+        "skip_miss_flags": 0,
+        "skip_miss_versions": 0,
+        "skip_miss_structure": 0,
+        "skip_miss_fingerprint": 0,
+        "skip_miss_dynamics": 0,
+        "skip_miss_side_effects": 0,
+        "find_motion": 4630,
+        "find_motion_reloads": 4630,
+        "force_reloads": 4610,
+        "reload_node_hits": 17480,
+        "reload_node_misses": 88,
+        "sla_items": 29440,
+        "sla_copied_items": 20277,
+        "sla_reused_items": 6914,
+        "sla_reused_mask_items": 1080,
+        "sla_copies": 20277,
+        "sla_affine_items": 4999,
+        "sla_mesh_items": 15278,
+        "retained_items": 204636,
+        "retained_commands": 95285,
+        "changed_vertices": 2868341,
+        "parallel_characters": 5147,
+        "parallel_projection_vertices": 2347426,
+        "projection_hits": 3947,
+        "projection_misses": 18054,
+        "group_hits": 0,
+        "group_stores": 0,
+        "batched_mesh_items": 0,
+        "merged_mesh_cells": 0,
+        "gpu_draws": 156570,
+        "submits": 13854,
+        "waits": 0,
+        "readback_waits": 0,
+        "copy_bytes": 15562123096,
+        "copy_passes": 116159,
+        "render_passes": 176033,
+        "upload_bytes": 61743509,
+        "vertex_bytes": 599880
+      },
+      "default_totals_221": {
+        "calls_fp": 7310,
+        "calls_ul": 7310,
+        "calls_eel": 8170,
+        "calls_prep": 6880,
+        "calls_append": 6880,
+        "calls_bind": 501737,
+        "calls_physics": 430,
+        "calls_anchor": 6880,
+        "calls_motion_child": 10750,
+        "nodes": 201240,
+        "built_nodes": 10320,
+        "trees": 2150,
+        "tree_resets": 4300,
+        "grids": 12740,
+        "vertices": 1839508,
+        "mesh_hits": 3848,
+        "frame_progress": 7310,
+        "child_steps": 7310,
+        "zero_child_steps": 7310,
+        "distinct_players": 6880,
+        "eval_final": 6880,
+        "eval_physics_anchor": 1290,
+        "plan_hits": 430,
+        "plan_resource_rebinds": 430,
+        "result_invalid": 8170,
+        "result_final": 6880,
+        "skip_candidates": 6880,
+        "skip_layer_hits": 0,
+        "skip_miss_no_final": 6880,
+        "skip_miss_flags": 0,
+        "skip_miss_versions": 0,
+        "skip_miss_structure": 0,
+        "skip_miss_fingerprint": 0,
+        "skip_miss_dynamics": 0,
+        "skip_miss_side_effects": 0,
+        "find_motion": 2150,
+        "find_motion_reloads": 2150,
+        "force_reloads": 2150,
+        "reload_node_hits": 8170,
+        "reload_node_misses": 0,
+        "sla_items": 13760,
+        "sla_copied_items": 8802,
+        "sla_reused_items": 3904,
+        "sla_reused_mask_items": 592,
+        "sla_copies": 8802,
+        "sla_affine_items": 1043,
+        "sla_mesh_items": 7759,
+        "retained_items": 95844,
+        "retained_commands": 49135,
+        "changed_vertices": 1480296,
+        "parallel_characters": 2529,
+        "parallel_projection_vertices": 1163721,
+        "projection_hits": 3873,
+        "projection_misses": 9101,
+        "group_hits": 0,
+        "group_stores": 0,
+        "batched_mesh_items": 0,
+        "merged_mesh_cells": 0,
+        "gpu_draws": 76988,
+        "submits": 6301,
+        "waits": 0,
+        "readback_waits": 0,
+        "copy_bytes": 7083876720,
+        "copy_passes": 57420,
+        "render_passes": 85106,
+        "upload_bytes": 921929,
+        "vertex_bytes": 125160
+      },
+      "default_mean_us_221": {
+        "frame_total_us": 22675.932,
+        "update_us": 22560.357,
+        "progress_us": 11729.489,
+        "selection_us": 2939.769,
+        "geometry_us": 4036.828,
+        "bind_us": 828.946,
+        "force_reload_us": 702.842,
+        "reload_tree_us": 392.081,
+        "draw_us": 5533.887,
+        "sla_us": 5529.71,
+        "sla_prepare_us": 1395.158,
+        "sla_commands_us": 88.222,
+        "sla_item_us": 3196.774,
+        "sla_copy_us": 2928.561,
+        "sla_copy_call_us": 2284.344,
+        "sla_mask_us": 695.968,
+        "sla_fetch_us": 125.62,
+        "sla_resize_us": 455.729,
+        "sla_mesh_build_us": 26.615,
+        "submit_us": 1205.498,
+        "wait_us": 0.0,
+        "readback_wait_us": 0.0
+      },
+      "different_totals_221_only": {
+        "p1": {
+          "parallel_characters": 0,
+          "parallel_projection_vertices": 0
+        },
+        "n1": {
+          "parallel_characters": 0,
+          "parallel_projection_vertices": 0,
+          "projection_hits": 0,
+          "projection_misses": 0
+        },
+        "r1": {
+          "retained_items": 0,
+          "retained_commands": 0,
+          "changed_vertices": 2111294
+        },
+        "s1": {
+          "retained_items": 0,
+          "retained_commands": 0,
+          "changed_vertices": 2111294,
+          "parallel_characters": 0,
+          "parallel_projection_vertices": 0,
+          "projection_hits": 0,
+          "projection_misses": 0
+        },
+        "k1": {
+          "skip_candidates": 0,
+          "skip_miss_no_final": 0
+        },
+        "k2": {
+          "skip_candidates": 0,
+          "skip_miss_no_final": 0
+        },
+        "s2": {
+          "retained_items": 0,
+          "retained_commands": 0,
+          "changed_vertices": 2111294,
+          "parallel_characters": 0,
+          "parallel_projection_vertices": 0,
+          "projection_hits": 0,
+          "projection_misses": 0
+        },
+        "r2": {
+          "retained_items": 0,
+          "retained_commands": 0,
+          "changed_vertices": 2111294
+        },
+        "n2": {
+          "parallel_characters": 0,
+          "parallel_projection_vertices": 0,
+          "projection_hits": 0,
+          "projection_misses": 0
+        },
+        "p2": {
+          "parallel_characters": 0,
+          "parallel_projection_vertices": 0
+        },
+        "d2": {}
+      },
+      "method": "单一 <GAME>/<SCENE>，seed=0。12 个独立进程串行，前六个与后六个配置顺序相反。d 默认，p 关闭角色并行，n 关闭投影缓存及其并行，r 关闭绘制项复用，s 同时关闭投影缓存和绘制项复用，k 关闭最终层跳过。每次比对十个步骤和全部三张 BMP，并按 840 帧比较所列计数。时间取 500–720 帧，区间有嵌套。P95 采用 inclusive 分位数。工作集每 250 ms 采样进程历史峰值，退出前最后一段可能未采到。different_totals_221_only 只列各运行中与 d1 不同的计数总量。"
+    },
+    "fixture": {
+      "method": "tests/smoke/repros/motion_sla_baseline.py 的 write_scene 与 DEFAULT_PSB，HeadlessClient、Vulkan、seed=0，每个探针一个新进程。编号 0 为上一轮优化前的对照，1 和 2 为当前构建，target3 为当前构建关闭 KRKR2_MOTION_SLA_CACHE。",
+      "registration": "用原夹具的 player 克隆，创建独立空管理器 other，复查克隆，再执行 other.clearCache()，检查 rm.isExistMotion(psbPath)、player.countVariables() 及 player.clone() 的变量和时间线数。",
+      "adaptor": "drawAccurate() 后设置 sla.targetLayer 为新建的同尺寸兄弟层 dest，再绘一次，记录旧目标和新目标的 children.count。然后 sla.clear() 再绘，最后 sla.assign(sla) 并重新绘制。",
+      "render": "首帧不绘制，之后依次 setPose 为 POSES 的前三项。普通图层每次设置 useD3D，推进 1000/60 毫秒、设置单位矩阵并 draw(motion)。capture、sla 直接用夹具函数。每次 step(1) 后取帧哈希与窗口 BMP。",
+      "render_columns": [
+        "frame_hash",
+        "bmp_sha256",
+        "distinct_bgra"
+      ],
+      "probes": {
+        "registry": {
+          "identical_runs": [
+            "before",
+            "after",
+            "after"
+          ],
+          "result": {
+            "keys": 43,
+            "timeline": 15,
+            "cloneBefore": 43,
+            "beforeKnown": 1,
+            "other": 0,
+            "cloneWithOther": 43,
+            "clearOther": 0,
+            "afterKnown": 1,
+            "afterKeys": 43,
+            "cloneAfter": 0,
+            "afterTimeline": 0,
+            "quadP": "void",
+            "point": 0
+          }
+        },
+        "target": {
+          "identical_runs": [
+            "before",
+            "after",
+            "after",
+            "after_sla_cache_off"
+          ],
+          "result": {
+            "draw": 1,
+            "first": 2,
+            "other": 0,
+            "change": 1,
+            "redraw": 2,
+            "oldParent": 2,
+            "newParent": 0,
+            "reset": 3,
+            "oldReset": 1,
+            "newReset": 1,
+            "self": 0,
+            "selfRedraw": 4,
+            "final": 1
+          }
+        },
+        "normal": {
+          "identical_runs": [
+            "before",
+            "after",
+            "after"
+          ],
+          "result": [
+            [
+              1745897499377257347,
+              "7709c1e14d9289cbfc671a42ad0ad40fd520e8047a726212f1a512fb05e14ab6",
+              1
+            ],
+            [
+              15427813488405055272,
+              "78daebedcc246d9e3a93f42b5f627a7fdcb9ea2167a05e0ce8ad9f383a7ad338",
+              28
+            ],
+            [
+              11611903210709895273,
+              "cce7aadee6998771a7d31d4341b023b1011212fd0311e8b13d6861c7709a0d2c",
+              87
+            ],
+            [
+              11611903210709895273,
+              "cce7aadee6998771a7d31d4341b023b1011212fd0311e8b13d6861c7709a0d2c",
+              87
+            ]
+          ]
+        },
+        "shared": {
+          "identical_runs": [
+            "before",
+            "after",
+            "after"
+          ],
+          "result": [
+            [
+              1745897499377257347,
+              "7709c1e14d9289cbfc671a42ad0ad40fd520e8047a726212f1a512fb05e14ab6",
+              1
+            ],
+            [
+              15738326675983770499,
+              "18c7cc83cea392dea278e6449f28276616158616fe8ae0d62337056ddc5308f0",
+              1
+            ],
+            [
+              15738326675983770499,
+              "18c7cc83cea392dea278e6449f28276616158616fe8ae0d62337056ddc5308f0",
+              1
+            ],
+            [
+              15738326675983770499,
+              "18c7cc83cea392dea278e6449f28276616158616fe8ae0d62337056ddc5308f0",
+              1
+            ]
+          ]
+        },
+        "capture1": [
+          [
+            1745897499377257347,
+            "7709c1e14d9289cbfc671a42ad0ad40fd520e8047a726212f1a512fb05e14ab6",
+            1
+          ],
+          [
+            10389929779780212216,
+            "0b9b2067865cb67221b4d94c2ae0dd1204703642df4b740c5527f82b902f91b2",
+            55
+          ],
+          [
+            10233209708014432722,
+            "69fe51055288f447657f07e077d8433805a6e2c99f4040bab4f9da0a8cbde477",
+            135
+          ],
+          [
+            15738326675983770499,
+            "18c7cc83cea392dea278e6449f28276616158616fe8ae0d62337056ddc5308f0",
+            1
+          ]
+        ],
+        "sla1": [
+          [
+            1745897499377257347,
+            "7709c1e14d9289cbfc671a42ad0ad40fd520e8047a726212f1a512fb05e14ab6",
+            1
+          ],
+          [
+            15427813488405055272,
+            "78daebedcc246d9e3a93f42b5f627a7fdcb9ea2167a05e0ce8ad9f383a7ad338",
+            28
+          ],
+          [
+            2954710764578279846,
+            "0d48555ea7b1f7379d61303efa8554913cf93f31cb768a20d1d7286bd105e19c",
+            87
+          ],
+          [
+            1745897499377257347,
+            "7709c1e14d9289cbfc671a42ad0ad40fd520e8047a726212f1a512fb05e14ab6",
+            1
+          ]
+        ]
+      }
+    },
+    "memory": {
+      "method": "各自新建公开场景进程，启动夹具已加载一次。retain 为同一路径重复 rm.load(psbPath)，release 为每次先 rm.unload(psbPath) 后 rm.load(psbPath)。每次 step(1) 后以 psutil.Process.memory_info().private 读 Windows 私有字节，最后 rm.clearCache() 再 step(2)。下列序列从第一次补加载后开始，共七次及清缓存后各一次。以第 7 次减第 1 次，避开初始进程启动。编号 0 为旧版，1/2 为当前版。",
+      "private_mib": {
+        "retain0": [185.605, 218.254, 251.461, 283.605, 315.742, 349.074, 382.195, 176.359],
+        "release0": [186.188, 186.324, 186.191, 186.449, 186.988, 186.477, 186.523, 162.32],
+        "retain1": [202.781, 236.0, 269.234, 302.504, 335.578, 369.016, 401.625, 191.938],
+        "release1": [203.309, 203.371, 203.504, 203.633, 203.547, 203.66, 203.668, 178.766],
+        "release2": [202.402, 202.703, 203.0, 202.949, 202.992, 202.891, 202.871, 177.82],
+        "retain2": [203.812, 237.008, 270.059, 303.254, 336.273, 369.406, 402.441, 191.176]
+      },
+      "six_extra_loads_mib": {
+        "retain0": 196.59,
+        "release0": 0.335,
+        "retain1": 198.844,
+        "release1": 0.359,
+        "release2": 0.469,
+        "retain2": 198.629
+      },
+      "player_control": "使用同一资源管理器，每批构造 100 个空 EmotePlayer 并显式 invalidate，七批及清缓存后的私有内存。未测单对象实际分配和析构次数。",
+      "player_control_mib": [
+        [169.391, 169.402, 169.426, 169.445, 169.465, 169.727, 169.762, 169.762],
+        [169.848, 169.859, 169.871, 169.891, 169.91, 170.191, 170.227, 170.227]
+      ]
+    }
+  },
+  "limits": "Windows x64 Release Vulkan。覆盖模块级源码清单和重点调用链，未逐行证明全部代码或与原版对照。关开关统计含诊断开销，不能替代交替无诊断性能测量。未测其他平台、窗口、多设备或其他真实游戏。仅对标准检查点做截图一致性断言，前次逐帧波动结论仍保留。私有内存包含运行时和分配器，不能直接换算泄漏对象或显存。"
+}
