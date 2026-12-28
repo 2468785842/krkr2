@@ -2,8 +2,9 @@
 
 CPU 图像操作统一通过 `cpp/core/imageops/ImageOps.h`。`core_imageops` 仅依赖 C++17 与系统线程库，
 生产代码和 vcpkg engine/imageops features 均不再依赖 OpenCV；默认测试仅额外需要 Catch2。
-当前生产链路只在 GPU 后端复用本库的系数、查表与单应求解辅助；整像素 `Resize`/`BoxBlur`/
-`WarpAffine`/`WarpPerspective` 作为独立 CPU 库与测试 oracle 保留，不再由引擎合成路径调用。
+当前生产链路在 GPU 后端复用本库的系数、查表与单应求解辅助，MotionPlayer 曲面几何使用
+`ForRanges` 调度独立网格任务；整像素 `Resize`/`BoxBlur`/`WarpAffine`/`WarpPerspective`
+作为独立 CPU 库与测试 oracle 保留，不再由引擎合成路径调用。
 
 `ImageOps.cpp` 实现视图校验、输出所有权、Nearest/Linear resize；`ImageOps_native.cpp`
 实现 Area/Cubic resize、box blur、仿射/透视、矩阵求解及同步行调度。
@@ -17,6 +18,7 @@ CPU 图像操作统一通过 `cpp/core/imageops/ImageOps.h`。`core_imageops` �
 |---|---|
 | `cpp/core/visual/backend/sdlgpu/SdlGpu.cpp` | `MakeAxisFilter`/`AxisFilter`（Linear/Cubic 重采样权重）与 `CubicWarpTable`（warp 三次采样表）；Nearest/Area 的索引/取整分支仍按同源公式在 GPU 侧实现 |
 | `cpp/core/visual/backend/sdlgpu/SdlGpuRenderManager.cpp` | `Point`/`Quad`/`PerspectiveTransform` 解算任意四边形/透视单应，供 `gpu_warp.*` 使用 |
+| `cpp/plugins/motionplayer/PlayerUpdateGeometry.cpp` | `GetThreadCount`/`ForRanges` 并行生成相互独立的曲面网格与形状网格；结果按节点顺序写回，不借用输入视图 |
 | `tests/unit/core/visual/backend/sdlgpu/sdlgpu_test.cpp` | 把 `Resize`/`BoxBlur` 等当逐字节 CPU oracle，与 GPU 算子对拍 |
 | `tests/unit/core/imageops/` | 独立 CPU 算法测试与固定摘要（golden） |
 
@@ -55,9 +57,11 @@ Warp 返回独立持有紧密像素的可移动、不可复制缓冲区，零边
 ## 线程行为
 
 `SetThreadCount(0)` 自动选择最多 8 个线程；1 为串行，其他正数为上限。
+公开 `ForRanges(count, maxWorkers, task)` 对互不依赖的半开区间同步调度，所有任务结束后再重抛异常；
+MotionPlayer 用它将独立曲面网格分给最多 4 个工作区间，再在调用线程写回缓存与 GPU 描述。
 小于约 128K 像素的任务串行，大图按 64K 像素与高度限制分片；线程数不会改变输出。
 大图任务使用最多 7 个常驻工作线程和调用线程，按请求上限分片，避免每次创建线程。
-并发调用各自等待自己的批次；嵌套行任务在当前线程串行执行，避免池内等待死锁。
+并发调用各自等待自己的批次；嵌套行区间任务在当前线程串行执行，避免池内等待死锁。
 调用同步完成，不保留回调或借用视图；工作线程异常在调用线程重抛，退出前等待所有任务结束。
 不再读取 `cv::setNumThreads` 或 OpenMP 的线程设置。
 

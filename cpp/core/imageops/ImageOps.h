@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -62,6 +63,10 @@ namespace krkr::imageops {
     // 同步图像任务的线程上限；0 自动选择（最多 8），1 串行。
     void SetThreadCount(int count);
     int GetThreadCount();
+
+    // 同步执行互不依赖的半开区间。嵌套调用串行，所有任务结束后再重抛异常。
+    void ForRanges(int count, int maxWorkers,
+                   const std::function<void(int, int)> &task);
 
     // 参数错误抛 std::invalid_argument；内存/线程资源错误按标准 C++ 异常传播。
     // Resize 保留既有 Nearest/Area/Linear/Cubic 映射及像素坐标、舍入语义。

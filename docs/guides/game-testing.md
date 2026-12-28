@@ -170,6 +170,7 @@ SDL_GPU 3.4.8 没有 GPU timestamp query API；`timing.*`、`submits.cpu_us`、`
 可单独关闭默认启用的遮罩结果缓存。关闭 SLA 复制缓存也会停用遮罩结果缓存。
 开启帧统计后，`[motion-mask]` 按每次精确 SLA 绘制报告直接裁剪数 `direct` 和走临时层合成的次数 `accumulated`。
 单个遮罩覆盖整个目标且源、目标为不同图层时默认直接裁剪，可用 `KRKR2_MOTION_SLA_DIRECT_MASK=0` 对照。
+`KRKR2_MOTION_SELECTION_CACHE=0` 关闭节点选帧区间缓存，`KRKR2_MOTION_PARALLEL_GRID=0` 关闭独立曲面网格并行，用于局部对照。
 这些是嵌套子区间，不能相加还原 `sla_copy_us`/`sla_item_us`。
 `sla_submit_us`、`sla_wait_us` 是绘制范围内已统计的 GPU 提交与显式等待的主线程耗时，
 和上述区间重叠，不相加，也不能当作 GPU 执行时间。用 [motion_ab.py](../../tools/trace/README.md#motionplayer-最终层跳过对照)

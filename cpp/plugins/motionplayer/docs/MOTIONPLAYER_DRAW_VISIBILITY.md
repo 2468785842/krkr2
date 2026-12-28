@@ -20,6 +20,8 @@
 | `KRKR2_MOTION_SLA_CACHE=0` | 关闭精确 SLA 图层复制缓存（默认开；用于同二进制 A/B 与失效排查） |
 | `KRKR2_MOTION_SLA_DIRECT_MASK=0` | 关闭单个遮罩完全覆盖目标时的直接裁剪，恢复临时层累加 |
 | `KRKR2_MOTION_SLA_MASK_CACHE=0` | 关闭默认启用的精确 SLA 遮罩结果缓存，每次都重新裁剪 |
+| `KRKR2_MOTION_SELECTION_CACHE=0` | 关闭 E-mote 节点选帧时间区间缓存，每次重扫帧列表 |
+| `KRKR2_MOTION_PARALLEL_GRID=0` | 关闭独立曲面/形状网格的 `ForRanges` 并行生成，恢复串行 |
 | `KRKR2_MOTION_LINEAR=1` | 位图拉伸强制走线性插值（`stFastLinear`），用于最近邻 A/B |
 | `KRKR2_MOTION_TRACE_TL=1` | 时间线 play/stop/blend/fadeOut 的调用序列 |
 | `KRKR2_MOTION_TRACE_ANIM=1` | `animating` 判定的来源与当前播放集合 |
@@ -159,6 +161,8 @@ draw()                    →  解析目标 Layer 画布尺寸（queryLayerCanva
 | `KRKR2_MOTION_SLA_CACHE=0` | 关闭精确 SLA 图层复制缓存（默认开），用于同二进制 A/B | `PlayerRenderTargets.cpp` `renderAccurateSla` |
 | `KRKR2_MOTION_SLA_DIRECT_MASK=0` | 强制走临时层累加，用于直接裁剪对拍 | `PlayerRenderTargets.cpp` `renderAccurateSla` |
 | `KRKR2_MOTION_SLA_MASK_CACHE=0` | 关闭遮罩结果复用；直接裁剪开关独立生效 | `PlayerRenderTargets.cpp` `renderAccurateSla` |
+| `KRKR2_MOTION_SELECTION_CACHE=0` | 关闭节点选帧区间缓存 | `PlayerUpdateLayerEval.cpp` `selectEmoteNodeFrames` |
+| `KRKR2_MOTION_PARALLEL_GRID=0` | 关闭曲面/形状网格并行生成 | `PlayerUpdateGeometry.cpp` `updateEmoteSurfaceGeometry` |
 | `KRKR2_MOTION_TRACE_TL=1` | 时间线 play / stop / blend / fadeOut 的 label、flags 与播放集合前后值 | `PlayerTimeline.cpp:232,293,371,418`、`EmotePlayer.cpp:695` |
 | `KRKR2_MOTION_TRACE_ANIM=1` | `animating` 为何为真/假：tween、controls、主/差异时间线，每 60 次采样一条 | `PlayerCore.cpp:233` |
 | `KRKR2_MOTION_TRACE_NODES=a,b` | 指定层名的 tick、角度、坐标，每 30 次 layer 更新一条 | `PlayerUpdateLayers.cpp:88-142` |

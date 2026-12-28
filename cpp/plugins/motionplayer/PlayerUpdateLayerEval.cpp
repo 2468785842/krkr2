@@ -2,6 +2,8 @@
 // Split from PlayerUpdateLayers.cpp for maintainability.
 //
 #include "Krkr2Profile.h"
+#include "EnvSwitch.h"
+#include <limits>
 #include "FrameDiagnostics.h"
 #include "PlayerUpdateLayersInternal.h"
 
@@ -329,7 +331,7 @@ namespace motion::internal {
 
         // krkrsdl3 c774f5e, plugins/emoteplayer/emoteframeselect.h.
         std::pair<int, int> selectEmoteNodeFrames(
-            const detail::MotionNode &node,
+            detail::MotionNode &node,
             const std::shared_ptr<PSB::PSBList> &frames, double time,
             const std::vector<std::shared_ptr<const PSB::PSBDictionary>>
                 *rootLayerList) {
@@ -337,16 +339,35 @@ namespace motion::internal {
             int next = -1;
             std::shared_ptr<const PSB::PSBDictionary> currentFrame;
             const int count = static_cast<int>(frames->size());
+            static const bool reuseSelection = krkr::sdl::EnvSwitchEnabled(
+                "KRKR2_MOTION_SELECTION_CACHE", true);
+            auto &cached = node.selectionWindow;
+            if(reuseSelection && cached.frames == frames.get() &&
+               cached.rootLayers == rootLayerList && cached.count == count &&
+               cached.type == node.nodeType && time >= cached.begin &&
+               time < cached.end)
+                return { cached.current, cached.next };
+
+            // Each inspected timestamp contributes one comparison. Preserve
+            // the intersection even for repeated or out-of-order keys. The
+            // terminal empty-key fallback may choose an earlier visible slot,
+            // so the slot's own clipStartTime is not a safe lower bound.
+            double begin = -std::numeric_limits<double>::infinity();
+            double end = std::numeric_limits<double>::infinity();
             for(int i = 0; i < count; ++i) {
                 auto frame =
                     resolveFrameDictionaryLike(frames, i, rootLayerList);
                 if(!frame)
                     continue;
-                if(psbDictionaryNumber(frame, "time").value_or(0.0) > time) {
+                const auto keyTime =
+                    psbDictionaryNumber(frame, "time").value_or(0.0);
+                if(keyTime > time) {
+                    end = keyTime;
                     if(psbDictionaryValue(frame, "content"))
                         next = i;
                     break;
                 }
+                begin = std::max(begin, keyTime);
                 current = i;
                 currentFrame = std::move(frame);
             }
@@ -371,6 +392,9 @@ namespace motion::internal {
                     break;
                 }
             }
+            if(reuseSelection && std::isfinite(time))
+                cached = { frames.get(), rootLayerList, count,   node.nodeType,
+                           begin,        end,           current, next };
             return { current, next };
         }
 

@@ -146,6 +146,13 @@ MotionPlayer 是 M2 Inc. 为 KiriKiri / TVP 提供的 **Motion / E-mote** 插件
 比较资源代次、图层、几何、混合和遮罩依赖。兼作遮罩输入的目标在复制阶段拒用已裁剪像素，
 以免前向引用读到上一帧的遮罩。
 
+[PlayerUpdateLayerEval.cpp](../PlayerUpdateLayerEval.cpp) 的 `selectEmoteNodeFrames` 在帧列表、
+根层列表、帧数与节点类型不变且时间落在已算区间内时复用 `(current, next)`，
+`KRKR2_MOTION_SELECTION_CACHE=0` 可关闭。[PlayerUpdateGeometry.cpp](../PlayerUpdateGeometry.cpp)
+用链前缀摘要计算网格/形状缓存键；节点数至少 12、非锚点预遍且线程数大于 1 时，将独立网格收集为
+`GridJob`，由 `imageops::ForRanges` 并行生成后按原节点顺序写回缓存和 `gpuSurface`，
+`KRKR2_MOTION_PARALLEL_GRID=0` 可关闭。
+
 ### 5.2 一次 E-mote 求值如何穿过子实例
 
 1. **进入父实例**。先执行 Phase 1 同步，再由 [Phase 2](../PlayerUpdateLayerEval.cpp)

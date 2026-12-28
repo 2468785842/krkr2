@@ -6,6 +6,8 @@
 #include "PlayerUpdateLayersInternal.h"
 #include "CameraOffset.h"
 #include "EmoteSurface.h"
+#include "EnvSwitch.h"
+#include "imageops/ImageOps.h"
 
 #include <algorithm>
 #include <cstring>
@@ -15,10 +17,8 @@ namespace motion {
         // FNV-1a over the exact bit patterns that affect surface evaluation.
         // Includes the chain topology and all transform / control-net inputs
         // so geometry and shape cache hits cannot reuse stale output.
-        std::uint64_t
-        computeMeshCacheKey(const std::vector<surface::SurfaceEntry> &chain,
-                            int div) {
-            std::uint64_t cacheKey = 14695981039346656037ull;
+        std::uint64_t appendSurfaceKey(std::uint64_t cacheKey,
+                                       const surface::SurfaceEntry &entry) {
             const auto mixBytes = [&cacheKey](const void *data, size_t bytes) {
                 const auto *p = static_cast<const std::uint8_t *>(data);
                 for(size_t i = 0; i < bytes; ++i) {
@@ -32,35 +32,20 @@ namespace motion {
             const auto mixFloat = [&mixBytes](float value) {
                 mixBytes(&value, sizeof(value));
             };
-            mixUint32(static_cast<std::uint32_t>(div));
-            mixUint32(static_cast<std::uint32_t>(chain.size()));
-            for(const auto &entry : chain) {
-                mixUint32(static_cast<std::uint32_t>(entry.type));
-                for(const float value :
-                    { entry.width, entry.height, entry.originX, entry.originY,
-                      entry.currCoordx, entry.currCoordy, entry.currCoordz,
-                      entry.currAngle, entry.currZx, entry.currZy, entry.currSx,
-                      entry.currSy, entry.currOx, entry.currOy }) {
-                    mixFloat(value);
-                }
-                mixUint32(entry.currInheritMask);
-                for(const int order : entry.transformOrder)
-                    mixUint32(static_cast<std::uint32_t>(order));
-                if(entry.type == 1)
-                    mixBytes(entry.controlPts.data(),
-                             entry.controlPts.size() * sizeof(float));
+            mixUint32(static_cast<std::uint32_t>(entry.type));
+            for(const float value :
+                { entry.width, entry.height, entry.originX, entry.originY,
+                  entry.currCoordx, entry.currCoordy, entry.currCoordz,
+                  entry.currAngle, entry.currZx, entry.currZy, entry.currSx,
+                  entry.currSy, entry.currOx, entry.currOy }) {
+                mixFloat(value);
             }
-            return cacheKey;
-        }
-
-        std::uint64_t
-        computeShapeCacheKey(const std::vector<surface::SurfaceEntry> &chain,
-                             int shapeType, int gridDiv) {
-            std::uint64_t cacheKey = computeMeshCacheKey(chain, gridDiv);
-            cacheKey ^= static_cast<std::uint64_t>(shapeType);
-            cacheKey *= 1099511628211ull;
-            cacheKey ^= static_cast<std::uint64_t>(gridDiv);
-            cacheKey *= 1099511628211ull;
+            mixUint32(entry.currInheritMask);
+            for(const int order : entry.transformOrder)
+                mixUint32(static_cast<std::uint32_t>(order));
+            if(entry.type == 1)
+                mixBytes(entry.controlPts.data(),
+                         entry.controlPts.size() * sizeof(float));
             return cacheKey;
         }
     } // namespace
@@ -1058,7 +1043,114 @@ namespace motion {
             infos.emplace_back(player, index);
         };
 
+        const auto finishMesh = [](detail::MotionNode &node,
+                                   const std::vector<surface::SurfaceEntry>
+                                       &chain,
+                                   int div, std::uint64_t signature) {
+            node.meshDivX = div + 1;
+            node.meshDivY = div + 1;
+            node.surfaceMeshActive = true;
+            const int n = div + 1;
+            auto grid = [&](int gx, int gy) {
+                const size_t o =
+                    (static_cast<size_t>(gy) * n + static_cast<size_t>(gx)) *
+                    2u;
+                return std::pair<float, float>{ node.meshControlPoints[o],
+                                                node.meshControlPoints[o + 1] };
+            };
+            const auto tl = grid(0, 0);
+            const auto tr = grid(div, 0);
+            const auto br = grid(div, div);
+            const auto bl = grid(0, div);
+            node.vertices[0] = tl.first;
+            node.vertices[1] = tl.second;
+            node.vertices[2] = tr.first;
+            node.vertices[3] = tr.second;
+            node.vertices[4] = br.first;
+            node.vertices[5] = br.second;
+            node.vertices[6] = bl.first;
+            node.vertices[7] = bl.second;
+            // Default/neutral control nets make the evaluated patch
+            // affine; the 4-corner AffineCopy is pixel-identical then
+            // and avoids expanding hundreds of cells into thousands
+            // of per-cell triangle draws.
+            bool deformed = false;
+            for(int gy = 0; gy <= div && !deformed; ++gy) {
+                const double v = static_cast<double>(gy) / div;
+                for(int gx = 0; gx <= div; ++gx) {
+                    const double u = static_cast<double>(gx) / div;
+                    const double topX = tl.first + (tr.first - tl.first) * u;
+                    const double topY = tl.second + (tr.second - tl.second) * u;
+                    const double botX = bl.first + (br.first - bl.first) * u;
+                    const double botY = bl.second + (br.second - bl.second) * u;
+                    const double ex = topX + (botX - topX) * v;
+                    const double ey = topY + (botY - topY) * v;
+                    const auto gp = grid(gx, gy);
+                    if(std::fabs(gp.first - ex) > 0.02 ||
+                       std::fabs(gp.second - ey) > 0.02) {
+                        deformed = true;
+                        break;
+                    }
+                }
+            }
+            if(!deformed) {
+                node.meshControlPoints.clear();
+                node.meshDivX = 0;
+                node.meshDivY = 0;
+                node.surfaceMeshActive = false;
+            }
+            node.gpuSurface = node.surfaceMeshActive &&
+                    krkr::mesh::activeDevices.load(std::memory_order_relaxed)
+                ? surface::compileSurface(chain)
+                : nullptr;
+            node.surfaceMeshCacheValid = true;
+            node.surfaceMeshCacheSignature = signature;
+            node.surfaceMeshCacheDivision = div;
+            node.surfaceMeshCacheActive = node.surfaceMeshActive;
+            node.surfaceMeshCacheDivX = node.meshDivX;
+            node.surfaceMeshCacheDivY = node.meshDivY;
+            std::copy(std::begin(node.vertices), std::end(node.vertices),
+                      node.surfaceMeshCacheVertices.begin());
+            if(node.surfaceMeshActive) {
+                node.surfaceMeshCachePoints = node.meshControlPoints;
+            } else {
+                node.surfaceMeshCachePoints.clear();
+            }
+        };
+        // Only pure grid evaluation may leave the caller thread. Neither
+        // parent chain construction nor anchor queries consume these grids.
+        struct GridJob {
+            size_t index;
+            int division;
+            std::uint64_t signature;
+            std::vector<surface::SurfaceEntry> inputs;
+            std::vector<float> points;
+            bool shape = false;
+        };
+        static const bool parallelEnabled =
+            krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_PARALLEL_GRID", true);
+        const bool collect = parallelEnabled && nodes.size() >= 12 &&
+            !_physicsAnchorPass && krkr::imageops::GetThreadCount() > 1;
+        std::vector<GridJob> jobs;
         std::vector<surface::SurfaceEntry> chain;
+        // Hash only the tail not shared with the preceding surface. The
+        // prefix stack follows chain, including owners outside this Player.
+        std::vector<std::uint64_t> prefixes;
+        const auto surfaceKey = [&](int div, int shape) {
+            while(prefixes.size() < chain.size()) {
+                const auto seed = prefixes.empty() ? 14695981039346656037ull
+                                                   : prefixes.back();
+                prefixes.push_back(
+                    appendSurfaceKey(seed, chain[prefixes.size()]));
+            }
+            auto key = prefixes.back();
+            for(auto field : { chain.size(), static_cast<size_t>(div),
+                               static_cast<size_t>(shape) }) {
+                key ^= static_cast<std::uint64_t>(field);
+                key *= 1099511628211ull;
+            }
+            return key;
+        };
         std::vector<std::pair<const Player *, int>> infos;
         chain.reserve(16);
         infos.reserve(16);
@@ -1089,6 +1181,8 @@ namespace motion {
                   infos.back().second != node.parentIndex) {
                 infos.pop_back();
                 chain.pop_back();
+                if(prefixes.size() > chain.size())
+                    prefixes.pop_back();
             }
             const bool parentReady = node.parentIndex == 0 ||
                 (!infos.empty() && infos.back().first == this &&
@@ -1098,6 +1192,7 @@ namespace motion {
                 infos.emplace_back(this, static_cast<int>(ni));
             } else {
                 chain.clear();
+                prefixes.clear();
                 infos.clear();
                 appendAncestors(appendAncestors, this, static_cast<int>(ni),
                                 chain, infos);
@@ -1189,6 +1284,7 @@ namespace motion {
             const bool isSurfaceShape = node.nodeType == 1 ||
                 src.rfind("shape/", 0) == 0 || src.rfind("src/shape/", 0) == 0;
             int shapeGridDiv = 0;
+            bool deferredShape = false;
             if(isSurfaceShape) {
                 // 三种拓扑的索引数互异，只有切换拓扑时才需要重建索引。
                 auto &indices = node.surfaceShapeIndices;
@@ -1213,7 +1309,7 @@ namespace motion {
                 }
                 const int gridDiv = hasBp ? 8 : 0;
                 const std::uint64_t signature =
-                    computeShapeCacheKey(chain, node.surfaceShapeType, gridDiv);
+                    surfaceKey(gridDiv, node.surfaceShapeType);
                 if(node.surfaceShapeCacheValid &&
                    node.surfaceShapeCacheSignature == signature) {
                     shapeGridDiv = gridDiv;
@@ -1250,7 +1346,12 @@ namespace motion {
                             }
                         }
                     } else if(hasBp) {
-                        buildGrid(chain, 8, node.surfaceShapePoints);
+                        if(collect && !ownIcon) {
+                            jobs.push_back(
+                                { ni, 8, signature, chain, {}, true });
+                            deferredShape = true;
+                        } else
+                            buildGrid(chain, 8, node.surfaceShapePoints);
                         shapeGridDiv = 8;
                         if(indices.size() != 8 * 8 * 6) {
                             indices.clear();
@@ -1278,10 +1379,10 @@ namespace motion {
                         if(indices.size() != 6)
                             indices = { 0u, 1u, 2u, 0u, 2u, 3u };
                     }
-                    node.surfaceShapeCacheValid = true;
+                    node.surfaceShapeCacheValid = !deferredShape;
                     node.surfaceShapeCacheSignature = signature;
                 }
-                node.surfaceShapeValid = true;
+                node.surfaceShapeValid = !deferredShape;
             }
             if(!ownIcon) {
                 continue;
@@ -1302,7 +1403,7 @@ namespace motion {
                 if(div > 254) {
                     div = 254;
                 }
-                const std::uint64_t signature = computeMeshCacheKey(chain, div);
+                const std::uint64_t signature = surfaceKey(div, 0);
                 if(node.surfaceMeshCacheValid &&
                    node.surfaceMeshCacheSignature == signature &&
                    node.surfaceMeshCacheDivision == div) {
@@ -1322,85 +1423,12 @@ namespace motion {
                 } else {
                     if(shapeGridDiv == div)
                         node.meshControlPoints = node.surfaceShapePoints;
-                    else
+                    else if(collect) {
+                        jobs.push_back({ ni, div, signature, chain, {} });
+                        continue;
+                    } else
                         buildGrid(chain, div, node.meshControlPoints);
-                    node.meshDivX = div + 1;
-                    node.meshDivY = div + 1;
-                    node.surfaceMeshActive = true;
-                    const int n = div + 1;
-                    auto grid = [&](int gx, int gy) {
-                        const size_t o = (static_cast<size_t>(gy) * n +
-                                          static_cast<size_t>(gx)) *
-                            2u;
-                        return std::pair<float, float>{
-                            node.meshControlPoints[o],
-                            node.meshControlPoints[o + 1]
-                        };
-                    };
-                    const auto tl = grid(0, 0);
-                    const auto tr = grid(div, 0);
-                    const auto br = grid(div, div);
-                    const auto bl = grid(0, div);
-                    node.vertices[0] = tl.first;
-                    node.vertices[1] = tl.second;
-                    node.vertices[2] = tr.first;
-                    node.vertices[3] = tr.second;
-                    node.vertices[4] = br.first;
-                    node.vertices[5] = br.second;
-                    node.vertices[6] = bl.first;
-                    node.vertices[7] = bl.second;
-                    // Default/neutral control nets make the evaluated patch
-                    // affine; the 4-corner AffineCopy is pixel-identical then
-                    // and avoids expanding hundreds of cells into thousands
-                    // of per-cell triangle draws.
-                    bool deformed = false;
-                    for(int gy = 0; gy <= div && !deformed; ++gy) {
-                        const double v = static_cast<double>(gy) / div;
-                        for(int gx = 0; gx <= div; ++gx) {
-                            const double u = static_cast<double>(gx) / div;
-                            const double topX =
-                                tl.first + (tr.first - tl.first) * u;
-                            const double topY =
-                                tl.second + (tr.second - tl.second) * u;
-                            const double botX =
-                                bl.first + (br.first - bl.first) * u;
-                            const double botY =
-                                bl.second + (br.second - bl.second) * u;
-                            const double ex = topX + (botX - topX) * v;
-                            const double ey = topY + (botY - topY) * v;
-                            const auto gp = grid(gx, gy);
-                            if(std::fabs(gp.first - ex) > 0.02 ||
-                               std::fabs(gp.second - ey) > 0.02) {
-                                deformed = true;
-                                break;
-                            }
-                        }
-                    }
-                    if(!deformed) {
-                        node.meshControlPoints.clear();
-                        node.meshDivX = 0;
-                        node.meshDivY = 0;
-                        node.surfaceMeshActive = false;
-                    }
-                    node.gpuSurface = node.surfaceMeshActive &&
-                            krkr::mesh::activeDevices.load(
-                                std::memory_order_relaxed)
-                        ? surface::compileSurface(chain)
-                        : nullptr;
-                    node.surfaceMeshCacheValid = true;
-                    node.surfaceMeshCacheSignature = signature;
-                    node.surfaceMeshCacheDivision = div;
-                    node.surfaceMeshCacheActive = node.surfaceMeshActive;
-                    node.surfaceMeshCacheDivX = node.meshDivX;
-                    node.surfaceMeshCacheDivY = node.meshDivY;
-                    std::copy(std::begin(node.vertices),
-                              std::end(node.vertices),
-                              node.surfaceMeshCacheVertices.begin());
-                    if(node.surfaceMeshActive) {
-                        node.surfaceMeshCachePoints = node.meshControlPoints;
-                    } else {
-                        node.surfaceMeshCachePoints.clear();
-                    }
+                    finishMesh(node, chain, div, signature);
                 }
             } else {
                 std::array<float, 8> corners{};
@@ -1413,6 +1441,37 @@ namespace motion {
                 node.meshDivY = 0;
                 node.surfaceMeshActive = false;
             }
+        }
+        if(jobs.empty())
+            return;
+        const auto target = [&](const GridJob &job) -> std::vector<float> & {
+            auto &node = nodes[job.index];
+            return job.shape ? node.surfaceShapePoints : node.meshControlPoints;
+        };
+        for(auto &job : jobs)
+            job.points.swap(target(job));
+        const auto count = static_cast<int>(jobs.size());
+        krkr::imageops::ForRanges(
+            count, std::clamp(count / 2, 1, 4), [&jobs](int begin, int end) {
+                for(int i = begin; i < end; ++i) {
+                    auto &job = jobs[i];
+                    surface::buildSubdivMesh(job.inputs, job.division,
+                                             job.points);
+                }
+            });
+        for(auto &job : jobs) {
+            auto &node = nodes[job.index];
+            auto &output = target(job);
+            output.swap(job.points);
+            if(auto *stats = krkr::frame_stats::current) {
+                ++stats->grids;
+                stats->vertices += static_cast<unsigned>(output.size() / 2);
+            }
+            if(job.shape) {
+                node.surfaceShapeCacheValid = true;
+                node.surfaceShapeValid = true;
+            } else
+                finishMesh(node, job.inputs, job.division, job.signature);
         }
     }
 

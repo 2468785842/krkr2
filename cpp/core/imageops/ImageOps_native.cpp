@@ -1005,10 +1005,18 @@ namespace krkr::imageops {
     }
     void detail::ForRows(int height, std::size_t pixels,
                          const std::function<void(int, int)> &task) {
-        int workers = static_cast<int>(
-            std::min({ static_cast<std::size_t>(GetThreadCount()),
-                       static_cast<std::size_t>(height),
-                       std::max(std::size_t(1), pixels / 65536) }));
+        ForRanges(height,
+                  static_cast<int>(std::min<std::size_t>(
+                      std::numeric_limits<int>::max(),
+                      std::max<std::size_t>(1, pixels / 65536))),
+                  task);
+    }
+
+    void ForRanges(int height, int maxWorkers,
+                   const std::function<void(int, int)> &task) {
+        if(height <= 0)
+            return;
+        int workers = std::min({ GetThreadCount(), height, maxWorkers });
         if(workers <= 1 || insideRowTask) {
             RowTaskScope scope;
             task(0, height);

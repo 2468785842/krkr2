@@ -273,6 +273,18 @@ namespace motion::detail {
 
         // PSB reference (for evaluateLayerContent calls)
         std::shared_ptr<const PSB::PSBDictionary> psbNode;
+        // A selection interval belongs to this immutable layer, not to its
+        // interpolated result. Re-evaluate the blend at every requested tick.
+        struct SelectionWindow {
+            const void *frames = nullptr;
+            const void *rootLayers = nullptr;
+            int count = 0;
+            int type = 0;
+            double begin = 0;
+            double end = 0;
+            int current = -1;
+            int next = -1;
+        } selectionWindow;
 
         // Per-node post-interpolation mirror for render/debug consumers.
         // The binary phase2 logic consumes node+1584..+1660 instead; this

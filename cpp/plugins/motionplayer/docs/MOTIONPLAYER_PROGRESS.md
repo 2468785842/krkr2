@@ -42,11 +42,19 @@ E-mote 选帧保留遍历时找到的当前帧字典，
 分别有 192、384、6 项，同一拓扑复用索引。`EmoteSurface.h` 按线程保留曲面链的矩阵和点缓冲，
 每次构造求值器都清空当前链的矩阵有效位，缩短链时保留容量。
 `PlayerUpdateGeometry.cpp` 在同一次曲面求值中保留相邻节点共有的祖先路径。父节点不在路径上时，
-从根重新构造，跨 Player 保留所属节点，缓存不跨遍。网格按行优先顺序连续取样，每批最多 16 个顶点共用继承掩码和矩阵查找，
-允许跨行。余下顶点先每四个一组处理，方形网格最终只可能剩零个或一个顶点。
+从根重新构造，跨 Player 保留所属节点，缓存不跨遍。缓存键由链前缀摘要 `appendSurfaceKey` 续写尾部
+`surfaceKey`，共享祖先不重复哈希。节点数至少 12、非物理锚点预遍且线程数大于 1 时，独立网格和
+非自身图标的形状网格收集为 `GridJob`，交给 `imageops::ForRanges` 并行调用 `buildSubdivMesh`；
+主线程按原节点顺序写回点集、更新缓存与 `gpuSurface`，`KRKR2_MOTION_PARALLEL_GRID=0` 可关闭。
+网格按行优先顺序连续取样，每批最多 16 个顶点共用继承掩码和矩阵查找，允许跨行。
+余下顶点先每四个一组处理，方形网格最终只可能剩零个或一个顶点。
 在 SSE2 构建上，贝塞尔曲面每次并行计算四个顶点，各顶点仍按原控制点顺序累加。
 单点和不支持 SSE2 的构建沿用标量计算。曲面逐点结果由
 `../../../../tests/unit/plugins/motionplayer/emote_surface_test.cpp` 逐位对照。
+
+`PlayerUpdateLayerEval.cpp` 的 `selectEmoteNodeFrames` 按帧列表指针、根层列表、帧数和节点类型
+缓存选帧区间 `[begin, end)` 的 `(current, next)`；时间落在区间外或输入变化时重新扫描，保留
+乱序/重复 key 与末尾空 key 回退语义。`KRKR2_MOTION_SELECTION_CACHE=0` 可关闭该缓存做对照。
 
 物理规则更新时，`PhysicsControl.cpp` 只为有效规则建立有序、去重的锚点标签表。
 `RuntimeSupport.cpp` 的 `ensurePhysicsAnchorCache` 按标签表匹配本树的 `nodeLabelMap`，
@@ -175,7 +183,7 @@ else → frameProgress + updateLayers() 全量 + calcBounds + dispatchEvents
 
 `advanceEmoteFrame` 在物理规则生效时先采样锚点，执行 `updateSwingPhysics` 并同步控制参数，然后完整求值图层。
 无有效物理规则且相机速度为零时只做最终求值。曲面链的求值器位于 [EmoteSurface.h](../EmoteSurface.h)，
-`PlayerUpdateGeometry.cpp` 用 `computeMeshCacheKey` 和 `computeShapeCacheKey` 判断能否复用曲面数据。
+`PlayerUpdateGeometry.cpp` 用链前缀摘要 `surfaceKey` 判断能否复用曲面/形状网格数据。
 
 ### 3.4 图层求值入口
 

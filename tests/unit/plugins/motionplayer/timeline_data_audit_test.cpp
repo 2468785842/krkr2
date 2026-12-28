@@ -214,6 +214,8 @@ TEST_CASE("E-mote terminal empty keys hide icons and retain shape geometry",
     CHECK(interpolated.visible);
     CHECK(interpolated.debugInterpolated);
     CHECK(interpolated.debugInterpT == Catch::Approx(0.5));
+    CHECK(select(icon, 5).debugInterpT == Catch::Approx(0.75));
+    CHECK(select(icon, 3).debugInterpT == Catch::Approx(0.25));
     CHECK_FALSE(select(icon, 8).visible);
     CHECK(select(icon, 6).src == "src/sheet/second");
 
@@ -239,6 +241,21 @@ TEST_CASE("E-mote terminal empty keys hide icons and retain shape geometry",
     const auto betweenEmpties = select(layoutNode, 7);
     CHECK(betweenEmpties.visible);
     CHECK(betweenEmpties.debugActiveIndex == 0);
+    CHECK_FALSE(select(layoutNode, 1).visible);
+    CHECK(select(layoutNode, 9).debugActiveIndex == 0);
+
+    auto unordered = std::make_shared<PSB::PSBDictionary>();
+    auto mixed = std::make_shared<PSB::PSBList>(4);
+    mixed->push_back(frame(2, 2, "src/sheet/early"));
+    mixed->push_back(frame(6, 2, "src/sheet/late"));
+    mixed->push_back(frame(6, 2, "src/sheet/repeated"));
+    mixed->push_back(frame(4, 2, "src/sheet/reversed"));
+    unordered->emplace("frameList", mixed);
+    motion::detail::MotionNode unsorted;
+    unsorted.psbNode = unordered;
+    CHECK(select(unsorted, 6).debugActiveIndex == 3);
+    CHECK(select(unsorted, 5).debugActiveIndex == 0);
+    CHECK(select(unsorted, 6).debugActiveIndex == 3);
 
     layoutNode.parentIndex = 0;
     using motion::internal::isEmptyRootLayout;

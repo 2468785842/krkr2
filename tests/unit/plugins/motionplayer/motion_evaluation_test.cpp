@@ -704,3 +704,43 @@ TEST_CASE("surface paths share parents only within one geometry pass",
     CHECK_FALSE(nodes[4].surfaceGeometryValid);
     CHECK(nodes[5].surfaceAnchorX == 55.5);
 }
+
+TEST_CASE("surface cache tracks shared ancestors and sibling replacement",
+          "[motionplayer][surface]") {
+    motion::Player player;
+    auto &runtime = *EvaluationTestAccess::runtime(player);
+    std::vector<std::shared_ptr<Dictionary>> layers;
+    layers.push_back(layerDict("parent", 2));
+    for(int i = 0; i < 12; ++i)
+        layers.push_back(layerDict("shape" + std::to_string(i), 1));
+    installSnapshot(player, runtime, makeSnapshot(layers));
+    auto &nodes = runtime.nodes;
+    REQUIRE(nodes.size() == 14);
+    for(auto &node : nodes) {
+        node.activeSlot().done = false;
+        node.interpolatedCache.scaleX = 1;
+        node.interpolatedCache.scaleY = 1;
+    }
+    nodes[1].meshBpControlPoints.resize(32, 0.0f);
+    for(size_t i = 2; i < nodes.size(); ++i) {
+        nodes[i].parentIndex = 1;
+        nodes[i].activeSlot().src = "shape/quad";
+        nodes[i].interpolatedCache.x = static_cast<double>(i);
+    }
+    EvaluationTestAccess::geometry(player);
+    const auto first = nodes[2].surfaceShapeCacheSignature;
+    const auto second = nodes[3].surfaceShapeCacheSignature;
+    REQUIRE(first != second);
+    for(size_t i = 2; i < nodes.size(); ++i) {
+        REQUIRE(nodes[i].surfaceShapeCacheValid);
+        REQUIRE(nodes[i].surfaceShapePoints.size() == 9 * 9 * 2);
+    }
+    nodes[2].interpolatedCache.x = 3;
+    EvaluationTestAccess::geometry(player);
+    CHECK(nodes[2].surfaceShapeCacheSignature == second);
+    CHECK(nodes[3].surfaceShapeCacheSignature == second);
+    nodes[1].meshBpControlPoints[3] += 1;
+    EvaluationTestAccess::geometry(player);
+    CHECK(nodes[2].surfaceShapeCacheSignature != second);
+    CHECK(nodes[3].surfaceShapeCacheSignature != second);
+}

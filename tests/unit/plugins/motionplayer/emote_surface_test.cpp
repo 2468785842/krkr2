@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "EmoteSurface.h"
+#include "imageops/ImageOps.h"
 
 namespace {
     using motion::surface::SurfaceEntry;
@@ -217,6 +218,33 @@ TEST_CASE("cached subdiv and corner meshes stay bit-exact",
             referenceEvaluate(chain, uv[i][0], uv[i][1], rx, ry);
             CHECK(SameFloatBits(corners[static_cast<size_t>(i) * 2], rx));
             CHECK(SameFloatBits(corners[static_cast<size_t>(i) * 2 + 1], ry));
+        }
+    }
+}
+
+TEST_CASE(
+    "independent motion grids match serial output across range boundaries",
+    "[motionplayer][surface]") {
+    std::mt19937 rng(42);
+    constexpr int count = 17;
+    std::vector<std::vector<SurfaceEntry>> inputs(count);
+    std::vector<std::vector<float>> expected(count), actual(count);
+    for(int i = 0; i < count; ++i) {
+        for(int depth = 0; depth <= i % 7; ++depth)
+            inputs[i].push_back(randomEntry(rng, depth, i % 2 != 0));
+        motion::surface::buildSubdivMesh(inputs[i], 3 + i, expected[i]);
+    }
+    for(int limit : { 1, 2, 4 }) {
+        for(auto &points : actual)
+            points.clear();
+        krkr::imageops::ForRanges(count, limit, [&](int begin, int end) {
+            for(int i = begin; i < end; ++i)
+                motion::surface::buildSubdivMesh(inputs[i], 3 + i, actual[i]);
+        });
+        for(int i = 0; i < count; ++i) {
+            REQUIRE(actual[i].size() == expected[i].size());
+            CHECK(std::memcmp(actual[i].data(), expected[i].data(),
+                              actual[i].size() * sizeof(float)) == 0);
         }
     }
 }
