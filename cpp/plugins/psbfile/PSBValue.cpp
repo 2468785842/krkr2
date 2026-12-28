@@ -21,6 +21,34 @@ namespace PSB {
                 type == PSBObjType::Double;
         }
 
+        template <typename Items, typename Convert>
+        tTJSVariant toTJSArray(const Items &items, Convert convert) {
+            auto *array =
+                static_cast<tTJSArrayObject *>(TJSCreateArrayObject());
+            tTJSVariant result(array, array);
+            array->Release();
+            // 与 TJS 二进制反序列化一致。每个新数组只取一次原生实例，
+            // 仍经 Add 处理对象闭包的引用计数。
+            iTJSNativeInstance *native = nullptr;
+            if(TJS_SUCCEEDED(array->NativeInstanceSupport(
+                   TJS_NIS_GETINSTANCE, TJSGetArrayClassID(), &native)) &&
+               native) {
+                auto *ni = static_cast<tTJSArrayNI *>(native);
+                ni->Items.reserve(items.size());
+                for(const auto &item : items)
+                    array->Add(ni, convert(item));
+            } else {
+                for(const auto &item : items) {
+                    tTJSVariant tmp = convert(item);
+                    tTJSVariant *args[] = { &tmp };
+                    static tjs_uint addHint = 0;
+                    array->FuncCall(0, TJS_W("add"), &addHint, nullptr, 1, args,
+                                    array);
+                }
+            }
+            return result;
+        }
+
     } // namespace
 
     PSBNumber::PSBNumber(PSBObjType objType, TJS::tTJSBinaryStream *stream) {
@@ -183,17 +211,9 @@ namespace PSB {
 
 
     tTJSVariant PSBArray::toTJSVal() const {
-        iTJSDispatch2 *array = TJSCreateArrayObject();
-        for(auto i : this->value) {
-            tTJSVariant tmp{ static_cast<tjs_int32>(i) };
-            tTJSVariant *args[] = { &tmp };
-            static tjs_uint addHint = 0;
-            array->FuncCall(0, TJS_W("add"), &addHint, nullptr, 1, args, array);
-        }
-
-        tTJSVariant result(array, array);
-        array->Release();
-        return result;
+        return toTJSArray(value, [](std::uint32_t item) {
+            return tTJSVariant{ static_cast<tjs_int32>(item) };
+        });
     }
 
     tTJSVariant PSBString::toTJSVal() const { return ttstr{ this->value }; }
@@ -205,28 +225,24 @@ namespace PSB {
 
     tTJSVariant PSBDictionary::toTJSVal() const {
         iTJSDispatch2 *dsp = TJSCreateDictionaryObject();
-        for(const auto &[k, v] : this->_map) {
-            tTJSVariant tmp = v->toTJSVal();
-            dsp->PropSet(TJS_MEMBERENSURE, ttstr{ k }.c_str(), nullptr, &tmp,
-                         dsp);
-        }
         tTJSVariant result(dsp, dsp);
         dsp->Release();
+        for(const auto &[k, v] : this->_map) {
+            tTJSVariant tmp = v->toTJSVal();
+            const ttstr key{ k };
+            // PropSetByVS 直接持有键名。空键沿用 PropSet 的标识符检查。
+            if(*key.c_str())
+                dsp->PropSetByVS(TJS_MEMBERENSURE,
+                                 key.AsVariantStringNoAddRef(), &tmp, dsp);
+            else
+                dsp->PropSet(TJS_MEMBERENSURE, key.c_str(), nullptr, &tmp, dsp);
+        }
         return result;
     }
 
     tTJSVariant PSBList::toTJSVal() const {
-        iTJSDispatch2 *array = TJSCreateArrayObject();
-        for(const auto &v : this->_vec) {
-            tTJSVariant tmp = v->toTJSVal();
-            tTJSVariant *args[] = { &tmp };
-            static tjs_uint addHint = 0;
-            array->FuncCall(0, TJS_W("add"), &addHint, nullptr, 1, args, array);
-        }
-
-        tTJSVariant result(array, array);
-        array->Release();
-        return result;
+        return toTJSArray(_vec,
+                          [](const auto &item) { return item->toTJSVal(); });
     }
 
     bool readIntegerValue(PSBObjType type, TJS::tTJSBinaryStream *stream,

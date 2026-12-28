@@ -1015,6 +1015,7 @@ namespace motion {
                 }
                 {
                     Timer copyCallTimer(&Counters::slaCopyCall);
+                    Timer meshCallTimer(&Counters::slaMeshCall);
                     // These points already include the SLA clip offset. Tag
                     // the draw for optional LOD without adding a projection.
                     static const krkr::mesh::Projection directGrid{};

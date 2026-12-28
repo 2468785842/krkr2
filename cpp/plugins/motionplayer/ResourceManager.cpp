@@ -7,9 +7,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 
 #include "RuntimeSupport.h"
 #include "StorageIntf.h"
+#include "UtilStreams.h"
+#include "psbfile/PSBMediaRegistry.h"
 #include "ScriptMgnIntf.h"
 
 #include "log/TVPLog.h"
@@ -65,6 +68,156 @@ namespace {
         return keys;
     }
 } // namespace
+
+struct motion::ResourceManager::PendingMotion {
+    std::vector<std::uint8_t> bytes;
+    std::shared_ptr<detail::MotionSnapshot> snapshot;
+    PSB::ResourceEntries media;
+    size_t cursor = 0;
+    size_t pixelBytes = 0;
+
+    // Paths may be remapped or overwritten between a hint and a real load.
+    // Compare the input itself, including files inside an archive.
+    bool matches(const ttstr &path) const {
+        if(snapshot->file->getSeed() != getEmotePSBDecryptSeed())
+            return false;
+        std::unique_ptr<tTJSBinaryStream> stream(TVPCreateStream(path));
+        if(!stream || stream->GetSize() != bytes.size())
+            return false;
+        std::array<std::uint8_t, 32768> buffer;
+        for(size_t offset = 0; offset < bytes.size();) {
+            const size_t n = std::min(buffer.size(), bytes.size() - offset);
+            stream->ReadBuffer(buffer.data(), static_cast<tjs_uint>(n));
+            if(std::memcmp(buffer.data(), bytes.data() + offset, n))
+                return false;
+            offset += n;
+        }
+        return true;
+    }
+};
+
+std::vector<std::weak_ptr<motion::ResourceManager::State>> &
+motion::ResourceManager::preloadOwners() {
+    static thread_local std::vector<std::weak_ptr<State>> owners;
+    owners.erase(
+        std::remove_if(owners.begin(), owners.end(),
+                       [](const auto &weak) { return weak.expired(); }),
+        owners.end());
+    return owners;
+}
+
+size_t motion::ResourceManager::State::remainingBytes() const {
+    size_t used = 0;
+    for(const auto &[key, item] : pending)
+        used += item->bytes.size() + item->pixelBytes;
+    return used < static_cast<size_t>(cacheSize) ? cacheSize - used : 0;
+}
+
+bool motion::ResourceManager::preload(ttstr path) const {
+    if(!_state || path.IsEmpty())
+        return false;
+    const auto key = path.AsU8String();
+    if(const auto it = _state->pending.find(key); it != _state->pending.end()) {
+        if(it->second->snapshot->file->getSeed() == _decryptSeed)
+            return true;
+        _state->pending.erase(it);
+    }
+    // The byte budget covers the input and prepared pixel planes. Bound
+    // the number of dictionary trees separately for highly compressed PSBs.
+    if(_state->pending.size() >= 32)
+        return false;
+    try {
+        std::unique_ptr<tTJSBinaryStream> stream(TVPCreateStream(path));
+        if(!stream)
+            return false;
+        const auto size = stream->GetSize();
+        if(!size || size > _state->remainingBytes())
+            return false;
+        auto item = std::make_shared<PendingMotion>();
+        item->bytes.resize(static_cast<size_t>(size));
+        stream->ReadBuffer(item->bytes.data(), static_cast<tjs_uint>(size));
+        tTVPMemoryStream input(item->bytes.data(), static_cast<tjs_uint>(size));
+        auto file = std::make_shared<PSB::PSBFile>();
+        file->setSeed(_decryptSeed);
+        if(!file->loadPSBStream(&input))
+            return false;
+        item->snapshot = detail::prepareMotionSnapshot(path, file);
+        if(!item->snapshot)
+            return false;
+        item->media = PSB::prepareRootResources(item->snapshot->root);
+        auto &owners = preloadOwners();
+        if(std::none_of(owners.begin(), owners.end(), [&](const auto &weak) {
+               return weak.lock() == _state;
+           }))
+            owners.push_back(_state);
+        _state->pending.emplace(key, std::move(item));
+        return true;
+    } catch(...) {
+        // Hints are optional. A normal load must still report its own error.
+        return false;
+    }
+}
+
+tjs_int motion::ResourceManager::preloadTextures(ttstr path,
+                                                 tjs_int count) const {
+    if(!_state || count <= 0)
+        return 0;
+    const auto it = _state->pending.find(path.AsU8String());
+    if(it == _state->pending.end())
+        return 0;
+    const auto item = it->second;
+    auto &snapshot = *item->snapshot;
+    if(snapshot.file->getSeed() != _decryptSeed)
+        return 0;
+    auto remaining = _state->remainingBytes();
+    tjs_int visited = 0;
+    while(item->cursor < snapshot.sourceCandidates.size() && visited < count &&
+          remaining) {
+        const auto &key = snapshot.sourceCandidates[item->cursor++];
+        if(key.rfind("src/", 0) != 0)
+            continue;
+        ++visited;
+        try {
+            const auto bytes =
+                detail::prepareEmbeddedIcon(snapshot, key, remaining);
+            item->pixelBytes += bytes;
+            remaining -= bytes;
+        } catch(...) {
+            // Keep the on-demand path for unavailable or unsupported images.
+        }
+    }
+    return visited;
+}
+
+tTJSVariant motion::ResourceManager::takePreload(const ttstr &path,
+                                                 const std::string &key) {
+    std::shared_ptr<PendingMotion> item;
+    for(const auto &weak : preloadOwners()) {
+        auto owner = weak.lock();
+        if(!owner)
+            continue;
+        auto entry = owner->pending.extract(key);
+        if(!entry.empty()) {
+            item = std::move(entry.mapped());
+            break;
+        }
+    }
+    if(!item)
+        return {};
+    try {
+        if(!item->matches(path))
+            return {};
+    } catch(...) {
+        return {};
+    }
+    // Publish once, in the same order as load(). Never share a script-
+    // mutable dictionary between two calls to load, even on the same path.
+    PSB::registerPreparedResources({ path, TVPExtractStorageName(path) },
+                                   item->media);
+    if(auto *stats = krkr::frame_stats::current)
+        ++stats->preparedMotions;
+    return item->snapshot->moduleValue();
+}
 
 motion::ResourceManager::ResourceManager() :
     _state(std::make_shared<State>()) {}
@@ -146,7 +299,9 @@ tTJSVariant motion::ResourceManager::load(ttstr path) const {
         G_PluginLog.debug("ResourceManager::load emote/psb: {}", rawPath);
     }
 
-    const auto loaded = detail::loadPSBVariant(path, _decryptSeed);
+    auto loaded = takePreload(path, rawPath);
+    if(loaded.Type() == tvtVoid)
+        loaded = detail::loadPSBVariant(path, _decryptSeed);
     if(loaded.Type() != tvtObject || !_state) {
         if(loaded.Type() == tvtVoid) {
             G_PluginLog.warn("ResourceManager::load({}) failed", rawPath);
@@ -185,6 +340,7 @@ void motion::ResourceManager::unload(ttstr path) const {
         return;
     }
 
+    _state->pending.erase(path.AsU8String());
     for(const auto &key : buildPathCacheKeys(path)) {
         const auto it = _state->loadedModules.find(key);
         if(it == _state->loadedModules.end())
@@ -209,6 +365,7 @@ void motion::ResourceManager::clearCache() const {
 
     decltype(_state->loadedModules) released;
     released.swap(_state->loadedModules);
+    _state->pending.clear();
     _state->lastLoadedModule.Clear();
     // Live trees own the unnamed IDs, even when the module cache is empty.
     for(const auto &[id, name] : _state->layerNamesById)

@@ -34,6 +34,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <mutex>
 
 
@@ -142,6 +143,10 @@ namespace krkr::sdl::gpu {
         // 同一目标的连续填充和矩形绘制可延续颜色 pass。取出编码期间，不能由
         // 内层上传或读回路径提前提交仍在录制的命令。
         constexpr unsigned MaxBatchDraws = 32;
+        constexpr SDL_GPUTextureUsageFlags ColorUsage =
+            SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+        constexpr SDL_GPUTextureUsageFlags AlphaStorageUsage = ColorUsage |
+            SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_SIMULTANEOUS_READ_WRITE;
         // 源矩形在入批时就拷入图集，延迟绘制不持有调用方的源纹理。
         struct BlendCommands {
             SDL_GPUTexture *target = nullptr;
@@ -727,6 +732,10 @@ namespace krkr::sdl::gpu {
             });
             if(meshCompute)
                 ReleaseMeshCompute(meshCompute);
+            if(alphaCompute) {
+                SDL_ReleaseGPUComputePipeline(dev, alphaCompute);
+                alphaCompute = nullptr;
+            }
             if(blurScratch) {
                 krkr::render_metrics::AdjustRawTextureBytes(
                     -RawScratchBytes(blurScratchWidth, blurScratchHeight, 16));
@@ -754,6 +763,7 @@ namespace krkr::sdl::gpu {
                     SDL_ReleaseGPUBuffer(dev, entry.buffer);
                 entry.buffer = nullptr;
             }
+            meshGeometryIndex.clear();
             meshGeometryCache.clear();
             for(auto &slot : meshFreeBuffers)
                 if(slot.buffer)
@@ -922,6 +932,24 @@ namespace krkr::sdl::gpu {
                                   "unknown"));
         if(EnvSwitchEnabled("KRKR2_MOTION_PARTIAL_UPLOAD", false))
             SDL_SetBooleanProperty(gpuProperties, "krkr.mesh.partial", true);
+        auto *dev = static_cast<SDL_GPUDevice *>(device);
+        if(EnvSwitchEnabled("KRKR2_GPU_ALPHA_COMPUTE", true) && DriverName() &&
+           std::strcmp(DriverName(), "vulkan") == 0 &&
+           SDL_GPUTextureSupportsFormat(
+               dev, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+               SDL_GPU_TEXTURETYPE_2D, AlphaStorageUsage)) {
+            SDL_GPUComputePipelineCreateInfo info{};
+            info.code = kGpuAlphaCompSpirv;
+            info.code_size = kGpuAlphaCompSpirvSize;
+            info.entrypoint = "main";
+            info.format = SDL_GPU_SHADERFORMAT_SPIRV;
+            info.num_samplers = 3;
+            info.num_readwrite_storage_textures = 1;
+            info.num_uniform_buffers = 1;
+            info.threadcount_x = info.threadcount_y = 8;
+            info.threadcount_z = 1;
+            alphaCompute = SDL_CreateGPUComputePipeline(dev, &info);
+        }
         if(krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_MESH", true)) {
             const auto properties = SDL_GetGPUDeviceProperties(
                 static_cast<SDL_GPUDevice *>(device));
@@ -934,6 +962,9 @@ namespace krkr::sdl::gpu {
                 },
                 nullptr);
             SDL_SetBooleanProperty(properties, "krkr.mesh.compute", true);
+            if(DriverName() && std::strcmp(DriverName(), "vulkan") == 0 &&
+               EnvSwitchEnabled("KRKR2_GPU_MESH_UNIFORM", true))
+                SDL_SetBooleanProperty(properties, "krkr.mesh.uniform", true);
         }
         return true;
     }
@@ -1455,14 +1486,19 @@ namespace krkr::sdl::gpu {
         SDL_GPUTextureCreateInfo info{};
         info.type = SDL_GPU_TEXTURETYPE_2D;
         info.format = GpuFormat();
-        info.usage =
-            SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+        AlphaStorage = Owner->alphaCompute && Format == TVPTextureFormat::RGBA;
+        info.usage = AlphaStorage ? AlphaStorageUsage : ColorUsage;
         info.width = static_cast<Uint32>(Width);
         info.height = static_cast<Uint32>(Height);
         info.layer_count_or_depth = 1;
         info.num_levels = 1;
         info.sample_count = SDL_GPU_SAMPLECOUNT_1;
         GpuTexture = SDL_CreateGPUTexture(dev, &info);
+        if(!GpuTexture && AlphaStorage) {
+            AlphaStorage = false;
+            info.usage = ColorUsage;
+            GpuTexture = SDL_CreateGPUTexture(dev, &info);
+        }
         if(GpuTexture) {
             krkr::render_metrics::AdjustTextureBytes(
                 static_cast<long long>(Width) * static_cast<long long>(Height) *
@@ -4107,6 +4143,38 @@ namespace krkr::sdl::gpu {
         }
     } // namespace
 
+    bool Device::EncodeAlphaCompute(SDL_GPUCommandBuffer *cmd, Texture &dst,
+                                    Texture &src, DstBlendOp op, int opacity,
+                                    const BlendRegion &region) {
+        auto *sampler = NearestSampler();
+        if(!sampler || !EnsureLookupTables())
+            return false;
+        SDL_GPUStorageTextureReadWriteBinding output{};
+        output.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
+        // 每次只发一笔。下一笔可能覆盖相同像素，必须跨 pass 同步。
+        auto *pass = SDL_BeginGPUComputePass(cmd, &output, 1, nullptr, 0);
+        if(!pass)
+            return false;
+        SDL_GPUTextureSamplerBinding inputs[3] = {
+            { static_cast<SDL_GPUTexture *>(src.GpuHandle()), sampler },
+            { static_cast<SDL_GPUTexture *>(opacityOnOpacityTable->GpuHandle()),
+              sampler },
+            { static_cast<SDL_GPUTexture *>(negativeMulTable->GpuHandle()),
+              sampler }
+        };
+        const int32_t params[8] = {
+            region.x, region.y, region.srcX, region.srcY,
+            region.w, region.h, opacity,     op == DstBlendOp::AlphaBlendD
+        };
+        SDL_PushGPUComputeUniformData(cmd, 0, params, sizeof(params));
+        SDL_BindGPUComputePipeline(pass, alphaCompute);
+        SDL_BindGPUComputeSamplers(pass, 0, inputs, 3);
+        SDL_DispatchGPUCompute(pass, (region.w + 7u) / 8u, (region.h + 7u) / 8u,
+                               1);
+        SDL_EndGPUComputePass(pass);
+        return true;
+    }
+
     bool Device::BlendWithDst(Texture &dst, Texture &src, DstBlendOp op,
                               int opacity, uint32_t color, Texture *over,
                               const BlendRegion &region, uint32_t sourceColor,
@@ -4155,6 +4223,7 @@ namespace krkr::sdl::gpu {
                 }
                 spare->MarkGpuModified();
                 std::swap(dst.GpuTexture, spare->GpuTexture);
+                std::swap(dst.AlphaStorage, spare->AlphaStorage);
                 dst.MarkGpuModified();
                 spare->GpuValid = true;
                 spare->CpuValid = false;
@@ -4194,6 +4263,26 @@ namespace krkr::sdl::gpu {
             // AcquireDraw 可能因上传或换设备而关掉旧通道。
             reuse = reuse && draws.blendSnapshot;
             const bool shared = reuse || start;
+            // 保留可共享快照的批次和不足一个工作组的零碎矩形。
+            if(alphaCompute && dst.AlphaStorage && eligible && !shared &&
+               (op == DstBlendOp::AlphaBlend ||
+                op == DstBlendOp::AlphaBlendD) &&
+               opacity >= 0 && opacity <= 255 && !sourceColor &&
+               alphaThreshold < 0 &&
+               src.GetFormat() == TVPTextureFormat::RGBA &&
+               static_cast<int64_t>(rect.w) * rect.h >= 64 &&
+               region.srcX >= 0 && region.srcY >= 0 &&
+               region.srcX <= static_cast<int>(src.GetWidth()) - rect.w &&
+               region.srcY <= static_cast<int>(src.GetHeight()) - rect.h &&
+               EncodeAlphaCompute(cmd, dst, src, op, opacity, region)) {
+                if(!FinishDraw(cmd)) {
+                    lastError = std::string("alpha compute submit failed: ") +
+                        SDL_GetError();
+                    return false;
+                }
+                dst.MarkGpuModified();
+                return true;
+            }
             Texture *dstCopy = reuse
                 ? draws.blendSnapshot
                 : MakeSnapshot(*this, dstSource, start ? BlendRegion{} : region,
@@ -4364,6 +4453,7 @@ namespace krkr::sdl::gpu {
                 }
                 spare->MarkGpuModified();
                 std::swap(dst.GpuTexture, spare->GpuTexture);
+                std::swap(dst.AlphaStorage, spare->AlphaStorage);
                 dst.MarkGpuModified();
                 spare->GpuValid = true;
                 spare->CpuValid = false;
@@ -4405,6 +4495,11 @@ namespace krkr::sdl::gpu {
 } // namespace krkr::sdl::gpu
 
 namespace krkr::sdl::gpu {
+    static SDL_FColor UnpackClearColor(uint32_t rgba) {
+        return { (rgba & 255u) / 255.f, ((rgba >> 8) & 255u) / 255.f,
+                 ((rgba >> 16) & 255u) / 255.f, (rgba >> 24) / 255.f };
+    }
+
     bool Device::FillRect(Texture &dst, int x, int y, int w, int h,
                           uint32_t rgba, bool writeAlpha, int blendAlpha) {
         if(!Valid()) {
@@ -4435,10 +4530,7 @@ namespace krkr::sdl::gpu {
             target.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
             target.load_op = SDL_GPU_LOADOP_CLEAR;
             target.store_op = SDL_GPU_STOREOP_STORE;
-            target.clear_color =
-                SDL_FColor{ (rgba & 255u) / 255.f, ((rgba >> 8) & 255u) / 255.f,
-                            ((rgba >> 16) & 255u) / 255.f,
-                            (rgba >> 24) / 255.f };
+            target.clear_color = UnpackClearColor(rgba);
             BeginDrawPass(cmd, target);
             if(!FinishDraw(cmd))
                 return false;
@@ -5677,7 +5769,7 @@ namespace krkr::sdl::gpu {
         for(int i = 0; i < base.divX * base.divY; ++i) {
             const std::array<float, 2> xy = { static_cast<float>(points[i].x),
                                               static_cast<float>(points[i].y) };
-            if(std::memcmp(xy.data(), base.points.data() + 2 * i, xyBytes) == 0)
+            if(std::memcmp(xy.data(), base.input.data() + 2 * i, xyBytes) == 0)
                 continue;
             if(++changes > maxChanges)
                 return false;
@@ -5754,7 +5846,7 @@ namespace krkr::sdl::gpu {
     bool Device::WarpMeshCopy(Texture &dst, Texture &src,
                               const tTVPRect &dstClip, const tTVPRect &srcRect,
                               const tTVPPointD *points, int divX, int divY,
-                              bool linear) {
+                              bool linear, std::optional<uint32_t> clearColor) {
         if(!Valid()) {
             lastError = "device is not created";
             return false;
@@ -5771,6 +5863,11 @@ namespace krkr::sdl::gpu {
         if(dstW <= 0 || dstH <= 0 || srcW <= 0 || srcH <= 0) {
             return false;
         }
+        // LOADOP_CLEAR 覆盖整个附件，不受后续 scissor 或模板测试限制。
+        if(clearColor &&
+           (&dst == &src || StencilActive() || dstClip.left || dstClip.top ||
+            dstClip.right != dstW || dstClip.bottom != dstH))
+            return false;
         const int clipX = std::max(0, dstClip.left);
         const int clipY = std::max(0, dstClip.top);
         const int clipR = std::min(dstW, dstClip.right);
@@ -5780,7 +5877,8 @@ namespace krkr::sdl::gpu {
         }
         const int clipW = clipR - clipX;
         const int clipH = clipB - clipY;
-        if(!src.Upload() || !dst.Upload()) {
+        if(!src.Upload() ||
+           !(clearColor ? dst.EnsureAllocated() : dst.Upload())) {
             lastError = "mesh texture upload failed";
             return false;
         }
@@ -5829,6 +5927,7 @@ namespace krkr::sdl::gpu {
             ? MeshOrigin::Cpu
             : (surface ? MeshOrigin::Surface : MeshOrigin::Grid);
         MeshGeometryEntry pending;
+        auto &input = pending.input;
         // Two CPU grids can round to the same positions even though their
         // float shader programs evaluate differently. Compare the actual GPU
         // inputs and never serve a surface buffer to a direct-grid request.
@@ -5836,7 +5935,6 @@ namespace krkr::sdl::gpu {
             const auto &projection = scope->projection;
             const auto &stages = projection.surface->stages;
             pending.depth = projection.surface->depth;
-            auto &input = pending.projection;
             input.reserve(stages.size() + 10);
             for(double value : stages)
                 input.push_back(static_cast<float>(value));
@@ -5846,6 +5944,12 @@ namespace krkr::sdl::gpu {
             input.push_back(static_cast<float>(projection.cameraY));
             input.push_back(static_cast<float>(scope->left));
             input.push_back(static_cast<float>(scope->top));
+        } else {
+            input.resize(gridPoints * 2u);
+            for(size_t i = 0; i < gridPoints; ++i) {
+                input[i * 2u] = static_cast<float>(points[i].x);
+                input[i * 2u + 1u] = static_cast<float>(points[i].y);
+            }
         }
         uint64_t hash = 1469598103934665603ULL;
         auto mixWord = [&hash](uint32_t value) {
@@ -5857,10 +5961,9 @@ namespace krkr::sdl::gpu {
             std::memcpy(&bits, &value, sizeof(bits));
             return bits;
         };
-        for(size_t i = 0; i < gridPoints; ++i) {
-            mixWord(floatBits(static_cast<float>(points[i].x)));
-            mixWord(floatBits(static_cast<float>(points[i].y)));
-        }
+        for(float value : input)
+            mixWord(floatBits(value));
+        mixWord(static_cast<uint32_t>(pending.depth));
         mixWord(static_cast<uint32_t>(srcRect.left));
         mixWord(static_cast<uint32_t>(srcRect.top));
         mixWord(static_cast<uint32_t>(srcRect.right));
@@ -5872,35 +5975,25 @@ namespace krkr::sdl::gpu {
                 entry.srcLeft == srcRect.left && entry.srcTop == srcRect.top &&
                 entry.srcRight == srcRect.right &&
                 entry.srcBottom == srcRect.bottom &&
-                entry.points.size() == gridPoints * 2u;
+                entry.input.size() == input.size();
         };
         MeshGeometryEntry *hitEntry = nullptr;
-        for(auto &entry : meshGeometryCache) {
-            if(entry.hash != hash || entry.origin != origin ||
-               !sameLayout(entry) || entry.depth != pending.depth ||
-               entry.projection.size() != pending.projection.size() ||
-               (surface &&
-                std::memcmp(entry.projection.data(), pending.projection.data(),
-                            pending.projection.size() * sizeof(float)) != 0))
+        const auto candidates = meshGeometryIndex.equal_range(hash);
+        for(auto it = candidates.first; it != candidates.second; ++it) {
+            auto &entry = *it->second;
+            if(entry.origin != origin || !sameLayout(entry) ||
+               entry.depth != pending.depth ||
+               std::memcmp(entry.input.data(), input.data(),
+                           input.size() * sizeof(float)) != 0)
                 continue;
-            bool same = true;
-            for(size_t i = 0; i < gridPoints; ++i) {
-                if(entry.points[i * 2u] != static_cast<float>(points[i].x) ||
-                   entry.points[i * 2u + 1u] !=
-                       static_cast<float>(points[i].y)) {
-                    same = false;
-                    break;
-                }
-            }
-            if(same) {
-                hitEntry = &entry;
-                break;
-            }
+            hitEntry = &entry;
+            meshGeometryCache.splice(meshGeometryCache.end(), meshGeometryCache,
+                                     it->second);
+            break;
         }
         if(hitEntry) {
             ++Transfers().meshCacheHits;
             krkr::render_metrics::RecordMeshHit();
-            hitEntry->lastUsed = ++meshGeometryClock;
         }
 
         auto &cached = warpPipelines[0];
@@ -5985,7 +6078,10 @@ namespace krkr::sdl::gpu {
         auto *targetTexture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
         SDL_GPUColorTargetInfo targetInfo{};
         targetInfo.texture = targetTexture;
-        targetInfo.load_op = SDL_GPU_LOADOP_LOAD;
+        targetInfo.load_op =
+            clearColor ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;
+        if(clearColor)
+            targetInfo.clear_color = UnpackClearColor(*clearColor);
         targetInfo.store_op = SDL_GPU_STOREOP_STORE;
         SDL_GPUViewport viewport{
             0.0f, 0.0f, static_cast<float>(dstW), static_cast<float>(dstH),
@@ -6012,7 +6108,9 @@ namespace krkr::sdl::gpu {
         };
 
         if(hitEntry && hitEntry->buffer) {
-            SDL_GPUCommandBuffer *cmd = AcquireDraw(dev, targetTexture);
+            // 已有同目标 pass 不会再执行 load_op，清屏必须重新开始。
+            SDL_GPUCommandBuffer *cmd =
+                AcquireDraw(dev, clearColor ? nullptr : targetTexture);
             if(!cmd) {
                 lastError = "mesh command buffer failed";
                 return false;
@@ -6037,11 +6135,6 @@ namespace krkr::sdl::gpu {
 
         const bool promote = hitEntry != nullptr;
         if(!promote) {
-            pending.points.resize(gridPoints * 2u);
-            for(size_t i = 0; i < gridPoints; ++i) {
-                pending.points[i * 2u] = static_cast<float>(points[i].x);
-                pending.points[i * 2u + 1u] = static_cast<float>(points[i].y);
-            }
             ++Transfers().meshCacheMisses;
             krkr::render_metrics::RecordMeshMiss();
         }
@@ -6122,18 +6215,18 @@ namespace krkr::sdl::gpu {
         if(!promote && motionDraw && !surface && gridPoints >= 81) {
             if(SDL_GetBooleanProperty(props, "krkr.mesh.partial", false)) {
                 // 只比较最近一份同源缓冲，避免逐份扫描整个缓存的点数组。
-                MeshGeometryEntry *base = nullptr;
-                for(auto &entry : meshGeometryCache) {
-                    if(entry.buffer && entry.origin == origin &&
-                       sameLayout(entry) &&
-                       (!base || entry.lastUsed > base->lastUsed))
-                        base = &entry;
-                }
-                if(base &&
-                   PatchMeshPositions(cmd, *base, points,
-                                      static_cast<Uint32>(vertexBytes))) {
-                    base->lastUsed = ++meshGeometryClock;
-                    patched = true;
+                for(auto base = meshGeometryCache.end();
+                    base != meshGeometryCache.begin();) {
+                    --base;
+                    if(!base->buffer || base->origin != origin ||
+                       !sameLayout(*base))
+                        continue;
+                    patched = PatchMeshPositions(
+                        cmd, *base, points, static_cast<Uint32>(vertexBytes));
+                    if(patched)
+                        meshGeometryCache.splice(meshGeometryCache.end(),
+                                                 meshGeometryCache, base);
+                    break;
                 }
             }
         }
@@ -6141,8 +6234,7 @@ namespace krkr::sdl::gpu {
         const bool generated = !patched && compute &&
             ProduceMesh(meshCompute, dev, cmd, buffer,
                         static_cast<Uint32>(vertexBytes), !promote,
-                        surface ? geometry.projection : geometry.points,
-                        geometry.depth, divX, divY, srcRect);
+                        geometry.input, geometry.depth, divX, divY, srcRect);
         if(!patched && !generated) {
             std::vector<float> vertices;
             vertices.reserve(vertexCount * 5u);
@@ -6237,11 +6329,13 @@ namespace krkr::sdl::gpu {
         }
         TransferStats &gauge = Transfers();
         gauge.meshLastVertexBytes = static_cast<long long>(vertexBytes);
-        geometry.origin = generated || patched ? origin : MeshOrigin::Cpu;
-        if(geometry.origin != MeshOrigin::Surface) {
-            geometry.projection.clear();
-            geometry.depth = 0;
+        if(surface && !generated) {
+            // 回退时上传的是 CPU 网格，不能以曲面程序作键保存这些顶点。
+            abandonDedicated();
+            dst.MarkGpuModified();
+            return true;
         }
+        geometry.origin = generated || patched ? origin : MeshOrigin::Cpu;
         if(promote) {
             // 第二次出现同一份几何才升级为专用 GPU 缓冲：逐帧变化的网格
             // 继续走共享缓冲，不占常驻 GPU 内存。
@@ -6260,8 +6354,8 @@ namespace krkr::sdl::gpu {
             entry.divY = divY;
             entry.buffer = nullptr;
             entry.bytes = 0;
-            entry.lastUsed = ++meshGeometryClock;
             meshGeometryCache.push_back(std::move(entry));
+            meshGeometryIndex.emplace(hash, std::prev(meshGeometryCache.end()));
         }
         if(static_cast<long long>(meshGeometryBytes + meshFreeBytes) >
            gauge.meshCachePeakBytes)
@@ -6286,14 +6380,11 @@ namespace krkr::sdl::gpu {
             return;
         }
         auto *dev = static_cast<SDL_GPUDevice *>(device);
-        while((meshGeometryBytes + meshFreeBytes > kByteLimit ||
+        // 回池只减少在用字节数，合计要到下方释放空闲缓冲时才会下降。
+        while((meshGeometryBytes > kByteLimit ||
                meshGeometryCache.size() > kEntryLimit) &&
               !meshGeometryCache.empty()) {
-            auto oldest = std::min_element(
-                meshGeometryCache.begin(), meshGeometryCache.end(),
-                [](const MeshGeometryEntry &lhs, const MeshGeometryEntry &rhs) {
-                    return lhs.lastUsed < rhs.lastUsed;
-                });
+            auto oldest = meshGeometryCache.begin();
             if(oldest->buffer) {
                 // 仅专用缓冲回池前需要提交。动态网格淘汰的只有 CPU 侧记录。
                 FlushDraws(krkr::render_metrics::FlushReason::TrimCache);
@@ -6304,7 +6395,14 @@ namespace krkr::sdl::gpu {
                 meshFreeBytes += oldest->bytes;
                 meshGeometryBytes -= oldest->bytes;
             }
-            meshGeometryCache.erase(oldest);
+            const auto range = meshGeometryIndex.equal_range(oldest->hash);
+            for(auto it = range.first; it != range.second; ++it) {
+                if(it->second == oldest) {
+                    meshGeometryIndex.erase(it);
+                    break;
+                }
+            }
+            meshGeometryCache.pop_front();
             ++Transfers().meshCacheEvictions;
         }
         while(meshGeometryBytes + meshFreeBytes > kByteLimit &&

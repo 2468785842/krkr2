@@ -28,9 +28,17 @@ namespace {
         return packedColors;
     }
 
-    template <typename StateT>
-    inline void populateTimelinePayloadFromFrameState(
-        StateT &localState, const motion::internal::FrameContentState &state) {
+    inline bool frameVisible(const motion::internal::FrameContentState &state) {
+        return state.visible;
+    }
+
+    inline bool frameVisible(const motion::detail::MotionNode::ClipSlot &slot) {
+        return !slot.done;
+    }
+
+    template <typename StateT, typename Frame>
+    inline void populateTimelinePayloadFromFrameState(StateT &localState,
+                                                      const Frame &state) {
         localState.flipX = state.flipX;
         localState.flipY = state.flipY;
         localState.posX = state.x;
@@ -46,19 +54,19 @@ namespace {
         localState.blendMode = state.blendMode;
     }
 
-    template <typename StateT>
-    inline void populateTransformStateFromFrameState(
-        StateT &localState, const motion::internal::FrameContentState &state) {
-        localState.visible = state.visible;
-        localState.active = state.visible;
+    template <typename StateT, typename Frame>
+    inline void populateTransformStateFromFrameState(StateT &localState,
+                                                     const Frame &state) {
+        localState.visible = frameVisible(state);
+        localState.active = frameVisible(state);
         populateTimelinePayloadFromFrameState(localState, state);
     }
 
+    template <typename Frame>
     inline void populateDeltaStateFromFrameState(
-        motion::detail::MotionNode::DeltaState &delta,
-        const motion::internal::FrameContentState &state) {
-        delta.activeOverride = state.visible;
-        delta.visibleOverride = state.visible;
+        motion::detail::MotionNode::DeltaState &delta, const Frame &state) {
+        delta.activeOverride = frameVisible(state);
+        delta.visibleOverride = frameVisible(state);
         delta.flipX = state.flipX;
         delta.flipY = state.flipY;
         delta.posX = state.x;
@@ -114,18 +122,25 @@ namespace {
         if(!snapshot || sourceName.empty()) {
             return;
         }
-        int srcW = 0;
-        int srcH = 0;
-        double srcOX = 0.0;
-        double srcOY = 0.0;
-        std::vector<std::uint8_t> decomp;
-        findPSBResourceBySourceName(*snapshot, sourceName, srcW, srcH, decomp,
-                                    srcOX, srcOY, nullptr,
-                                    /*needPixels=*/false);
-        node.clipW = srcW;
-        node.clipH = srcH;
-        node.originX = srcOX;
-        node.originY = srcOY;
+        motion::detail::MotionSnapshot::IconGeometry geometry{};
+        if(!isStructuralSource(sourceName)) {
+            auto &cache = snapshot->iconGeometry;
+            if(const auto it = cache.find(sourceName); it != cache.end()) {
+                geometry = it->second;
+            } else {
+                std::vector<std::uint8_t> unused;
+                const auto *resource = findPSBResourceBySourceName(
+                    *snapshot, sourceName, geometry.width, geometry.height,
+                    unused, geometry.originX, geometry.originY, nullptr,
+                    /*needPixels=*/false);
+                if(resource && geometry.width > 0 && geometry.height > 0)
+                    cache.emplace(sourceName, geometry);
+            }
+        }
+        node.clipW = geometry.width;
+        node.clipH = geometry.height;
+        node.originX = geometry.originX;
+        node.originY = geometry.originY;
     }
 
     // Populate a ClipSlot from a FrameContentState.

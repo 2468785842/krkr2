@@ -603,6 +603,8 @@ NCB_REGISTER_SUBCLASS(ResourceManager) {
     NCB_CONSTRUCTOR((iTJSDispatch2 *, tjs_int));
     NCB_METHOD(load);
     NCB_METHOD(loadSource);
+    NCB_METHOD(preload);
+    NCB_METHOD(preloadTextures);
     NCB_METHOD(unload);
     NCB_METHOD(unloadAll);
     NCB_METHOD(clearCache);

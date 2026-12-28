@@ -399,13 +399,35 @@ namespace motion {
     void Player::applyEvalResultPostProcess() {
         const auto *activeMotion =
             _runtime ? _runtime->activeMotion.get() : nullptr;
+        const bool hasPlayingControls = activeMotion &&
+            !activeMotion->timelineControlByLabel.empty() &&
+            !_runtime->playingTimelineLabels.empty();
+        if(_evalResultList.empty() && !hasPlayingControls &&
+           (!activeMotion ||
+            (activeMotion->clampControls.empty() &&
+             activeMotion->fixedControllerOutputs.empty()))) {
+            return;
+        }
+        const bool sampleControls =
+            activeMotion && detail::isEmoteLikeMotion(*_runtime);
         // Seed with the value produced earlier this frame (script setVariable,
         // controller, instant timeline variable), else the base variable.
         std::unordered_map<std::string, double> outputs;
-        const auto baseOrCurrent = [this](const std::string &label) {
+        const auto baseOrCurrent = [this,
+                                    sampleControls](const std::string &label) {
             if(const auto it = _evalResultValues.find(label);
                it != _evalResultValues.end()) {
                 return it->second;
+            }
+            // For a loaded E-mote, getVariable falls back to the control
+            // we just checked, then zero. Only bypass the TJS round trip
+            // where it cannot truncate, normalize surrogates or throw.
+            if(sampleControls && !label.empty() &&
+               std::all_of(label.begin(), label.end(), [](unsigned char c) {
+                   return c != 0 && c < 0x80;
+               })) {
+                const auto it = _variableValues.find(label);
+                return it != _variableValues.end() ? it->second : 0.0;
             }
             return getVariable(detail::widen(label));
         };
@@ -413,8 +435,7 @@ namespace motion {
             outputs.emplace(entry.label, baseOrCurrent(entry.label));
         }
 
-        if(activeMotion) {
-            const bool sampleControls = detail::isEmoteLikeMotion(*_runtime);
+        if(hasPlayingControls) {
             // Rebuild from the base each frame. Blend the main channels
             // first, then add the difference channels so their values cannot
             // accumulate across frames.
@@ -423,17 +444,19 @@ namespace motion {
                     _runtime->playingTimelineLabels) {
                     const auto timelineIt =
                         _runtime->timelines.find(timelineLabel);
-                    const auto controlIt =
-                        activeMotion->timelineControlByLabel.find(
-                            timelineLabel);
-                    if(timelineIt == _runtime->timelines.end() ||
-                       controlIt ==
-                           activeMotion->timelineControlByLabel.end()) {
+                    if(timelineIt == _runtime->timelines.end()) {
                         continue;
                     }
                     const auto &state = timelineIt->second;
                     if(static_cast<bool>(state.flags & 2) !=
                        static_cast<bool>(difference)) {
+                        continue;
+                    }
+                    const auto controlIt =
+                        activeMotion->timelineControlByLabel.find(
+                            timelineLabel);
+                    if(controlIt ==
+                       activeMotion->timelineControlByLabel.end()) {
                         continue;
                     }
                     const auto &binding = controlIt->second;
@@ -455,12 +478,9 @@ namespace motion {
                             }
                             trackValue = state.controlTrackValues[trackIndex];
                         }
-                        auto it = outputs.find(track.label);
-                        if(it == outputs.end()) {
-                            it = outputs
-                                     .emplace(track.label,
-                                              baseOrCurrent(track.label))
-                                     .first;
+                        auto [it, inserted] = outputs.try_emplace(track.label);
+                        if(inserted) {
+                            it->second = baseOrCurrent(track.label);
                         }
                         if(difference) {
                             it->second += trackValue * ratio;
@@ -532,7 +552,7 @@ namespace motion {
         applyClampControls();
 
         // mouthControl talkLabel：face_talk 变化时同步到 talk 变量（口型）
-        if(activeMotion) {
+        if(activeMotion && !activeMotion->fixedControllerOutputs.empty()) {
             double faceTalk = 0.0;
             bool hasFaceTalk = false;
             if(const auto it = _evalResultValues.find("face_talk");
@@ -1360,9 +1380,13 @@ namespace motion {
 
         // Aligned to Player_preProgress (0x671764): timeline advancement
         // happens before controller stepping inside Player_progress.
-        std::unordered_map<std::string, double> prevTimes;
-        preProgressPlayingTimelines(actualDelta, &prevTimes);
+        // E-mote children often run progress(0). No timeline can cross an
+        // action boundary then, but the control and blink passes still run.
+        std::optional<std::unordered_map<std::string, double>> prevTimes;
         if(actualDelta > 0.0) {
+            if(!_runtime->playingTimelineLabels.empty()) {
+                preProgressPlayingTimelines(actualDelta, &prevTimes.emplace());
+            }
             stepEmoteVariableAnimators(actualDelta);
         }
 
@@ -1408,8 +1432,8 @@ namespace motion {
 
         // Scan PSB layers for action/sync events crossed this frame
         // Aligned to libkrkr2.so: updateLayers queues events during evaluation
-        if(_runtime->activeMotion && actualDelta > 0) {
-            for(const auto &[name, prev] : prevTimes) {
+        if(_runtime->activeMotion && prevTimes) {
+            for(const auto &[name, prev] : *prevTimes) {
                 const auto stateIt = _runtime->timelines.find(name);
                 if(stateIt == _runtime->timelines.end()) {
                     continue;

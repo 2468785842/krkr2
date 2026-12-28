@@ -1,4 +1,5 @@
 #include "SdlGpuMeshCompute.h"
+#include "GpuDiagnostics.h"
 
 #include "GpuShaders.h"
 #include "MotionMesh.h"
@@ -15,6 +16,7 @@ namespace krkr::sdl::gpu {
     struct MeshCompute {
         SDL_GPUDevice *device = nullptr;
         SDL_GPUComputePipeline *pipeline = nullptr;
+        SDL_GPUComputePipeline *uniformPipeline = nullptr;
         SDL_GPUBuffer *input = nullptr;
         SDL_GPUTransferBuffer *transfer = nullptr;
         Uint32 capacity = 0;
@@ -39,10 +41,15 @@ namespace krkr::sdl::gpu {
 #endif
         }
 
-        bool EnsurePipeline(MeshCompute &state) {
-            if(state.pipeline)
+        bool EnsurePipeline(MeshCompute &state, bool compact) {
+            auto &pipeline = compact ? state.uniformPipeline : state.pipeline;
+            if(pipeline)
                 return true;
-            const ShaderBlob blob = MotionMeshCompBlob();
+            const ShaderBlob blob = compact
+                ? ShaderBlob{ kGpuMotionMeshUniformCompSpirv,
+                              kGpuMotionMeshUniformCompSpirvSize,
+                              SDL_GPU_SHADERFORMAT_SPIRV, "main" }
+                : MotionMeshCompBlob();
             if(!blob.code || !blob.size)
                 return false;
             SDL_GPUComputePipelineCreateInfo info{};
@@ -50,14 +57,14 @@ namespace krkr::sdl::gpu {
             info.code = static_cast<const Uint8 *>(blob.code);
             info.entrypoint = blob.entrypoint;
             info.format = blob.format;
-            info.num_readonly_storage_buffers = 1;
+            info.num_readonly_storage_buffers = compact ? 0 : 1;
             info.num_readwrite_storage_buffers = 1;
             info.num_uniform_buffers = 1;
             info.threadcount_x = 64;
             info.threadcount_y = 1;
             info.threadcount_z = 1;
-            state.pipeline = SDL_CreateGPUComputePipeline(state.device, &info);
-            return state.pipeline != nullptr;
+            pipeline = SDL_CreateGPUComputePipeline(state.device, &info);
+            return pipeline != nullptr;
         }
 
         bool EnsureInput(MeshCompute &state, Uint32 required) {
@@ -116,6 +123,9 @@ namespace krkr::sdl::gpu {
         if(state->device) {
             if(state->pipeline)
                 SDL_ReleaseGPUComputePipeline(state->device, state->pipeline);
+            if(state->uniformPipeline)
+                SDL_ReleaseGPUComputePipeline(state->device,
+                                              state->uniformPipeline);
             if(state->input)
                 SDL_ReleaseGPUBuffer(state->device, state->input);
             if(state->transfer)
@@ -129,6 +139,7 @@ namespace krkr::sdl::gpu {
                      SDL_GPUCommandBuffer *cmd, SDL_GPUBuffer *target,
                      Uint32 bytes, bool cycle, const std::vector<float> &input,
                      int depth, int width, int height, const tTVPRect &src) {
+        frame_stats::Timer timer(&frame_stats::Counters::meshCompute);
         if(!device || !cmd || !target)
             return false;
         const SDL_PropertiesID props = SDL_GetGPUDeviceProperties(device);
@@ -164,23 +175,6 @@ namespace krkr::sdl::gpu {
                 return false;
             state->device = device;
         }
-        if(!EnsurePipeline(*state) || !EnsureInput(*state, inputBytes))
-            return false;
-
-        void *mapped = SDL_MapGPUTransferBuffer(device, state->transfer, true);
-        if(!mapped)
-            return false;
-        std::memcpy(mapped, input.data(), inputBytes);
-        SDL_UnmapGPUTransferBuffer(device, state->transfer);
-
-        SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
-        if(!copy)
-            return false;
-        const SDL_GPUTransferBufferLocation source{ state->transfer, 0 };
-        const SDL_GPUBufferRegion destination{ state->input, 0, inputBytes };
-        SDL_UploadToGPUBuffer(copy, &source, &destination, true);
-        SDL_EndGPUCopyPass(copy);
-
         struct Uniforms {
             int cols;
             int rows;
@@ -204,7 +198,50 @@ namespace krkr::sdl::gpu {
         };
         static_assert(sizeof(Uniforms) == 32, "Mesh uniform size");
 
-        SDL_PushGPUComputeUniformData(cmd, 0, &uniforms, sizeof(uniforms));
+        // Keep this Vulkan-only block below 4 KiB. The shader reads 192
+        // std140 vec4s at most. Larger programs retain the storage path.
+        struct CompactInput {
+            Uniforms uniforms;
+            float data[192 * 4];
+        };
+        static_assert(sizeof(CompactInput) == 32 + 192 * 16);
+        bool compact = inputBytes <= sizeof(CompactInput::data) &&
+            SDL_GetBooleanProperty(props, "krkr.mesh.uniform", false);
+        if(compact && !EnsurePipeline(*state, true)) {
+            SDL_SetBooleanProperty(props, "krkr.mesh.uniform", false);
+            compact = false;
+        }
+        if(compact) {
+            CompactInput block;
+            block.uniforms = uniforms;
+            std::memcpy(block.data, input.data(), inputBytes);
+            // A final partial vec4 still needs a complete std140 slot.
+            const Uint32 padded = (inputBytes + 15u) & ~15u;
+            if(padded != inputBytes)
+                std::memset(block.data + input.size(), 0, padded - inputBytes);
+            SDL_PushGPUComputeUniformData(
+                cmd, 0, &block, static_cast<Uint32>(sizeof(Uniforms)) + padded);
+        } else {
+            if(!EnsurePipeline(*state, false) ||
+               !EnsureInput(*state, inputBytes))
+                return false;
+            void *mapped =
+                SDL_MapGPUTransferBuffer(device, state->transfer, true);
+            if(!mapped)
+                return false;
+            std::memcpy(mapped, input.data(), inputBytes);
+            SDL_UnmapGPUTransferBuffer(device, state->transfer);
+
+            SDL_GPUCopyPass *copy = frame_stats::BeginGPUCopyPass(cmd);
+            if(!copy)
+                return false;
+            const SDL_GPUTransferBufferLocation source{ state->transfer, 0 };
+            const SDL_GPUBufferRegion destination{ state->input, 0,
+                                                   inputBytes };
+            SDL_UploadToGPUBuffer(copy, &source, &destination, true);
+            SDL_EndGPUCopyPass(copy);
+            SDL_PushGPUComputeUniformData(cmd, 0, &uniforms, sizeof(uniforms));
+        }
         SDL_GPUStorageBufferReadWriteBinding output{};
         output.buffer = target;
         output.cycle = cycle;
@@ -212,9 +249,10 @@ namespace krkr::sdl::gpu {
             SDL_BeginGPUComputePass(cmd, nullptr, 0, &output, 1);
         if(!pass)
             return false;
-        SDL_BindGPUComputePipeline(pass, state->pipeline);
-        SDL_GPUBuffer *readonly = state->input;
-        SDL_BindGPUComputeStorageBuffers(pass, 0, &readonly, 1);
+        SDL_BindGPUComputePipeline(
+            pass, compact ? state->uniformPipeline : state->pipeline);
+        if(!compact)
+            SDL_BindGPUComputeStorageBuffers(pass, 0, &state->input, 1);
         const Uint32 groups = (static_cast<Uint32>(pointCount) + 63u) / 64u;
         // Keep both dimensions within Vulkan's guaranteed workgroup limits.
         const Uint32 rows = (groups + 65534u) / 65535u;

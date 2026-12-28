@@ -129,6 +129,8 @@ namespace PSB {
     private:
         bool loadFromStream(TJS::tTJSBinaryStream *stream);
 
+        // 非延迟解析根对象时使用，0 表示未见过，其他值是 strings 的下标加一。
+        std::vector<std::uint32_t> _loadingStrings;
         unsigned _parseDepth = 0;
         int _seed = 0;
         PSBHeader _header{};

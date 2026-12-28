@@ -14,6 +14,9 @@
 
 #include "tjsCommHead.h"
 #include "FrameDiagnostics.h"
+#include "MotionMesh.h"
+#include "EnvSwitch.h"
+#include "WindowImpl.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -4875,29 +4878,60 @@ void tTJSNI_BaseLayer::MeshCopy(const tTVPPointD *points, tjs_int divx,
         TVPThrowExceptionMessage(TVPNotDrawableLayerType);
     }
 
-    if(clear) {
-        FillRect(ClipRect, NeutralColor);
-    }
-
     // 整张网格一次提交到 GPU（sdl3 DrawMesh 等价路径）。旧的逐格 AffineBlt
     // 在大网格/多 icon 时会提交上万笔命令导致帧丢失。
-    if(MainImage && src) {
+    const auto drawMesh = [&](std::optional<uint32_t> clearColor) {
+        if(!MainImage)
+            return false;
         auto *mgr = TVPGetRenderManager();
-        if(mgr) {
-            iTVPTexture2D *dstTex =
-                MainImage->GetTextureForRender(false, &ClipRect);
-            iTVPTexture2D *srcTex = src->GetTexture();
-            if(dstTex && srcTex &&
-               mgr->MeshCopy(dstTex, srcTex, ClipRect, srcrect, points, divx,
-                             divy, type != stNearest)) {
-                ImageModified = true;
-                tTVPRect updaterect = ClipRect;
-                updaterect.add_offsets(ImageLeft, ImageTop);
-                Update(updaterect);
-                return;
-            }
+        if(!mgr)
+            return false;
+        auto *dstTex = MainImage->GetTextureForRender(false, &ClipRect);
+        auto *srcTex = src->GetTexture();
+        if(!dstTex || !srcTex ||
+           !mgr->MeshCopy(dstTex, srcTex, ClipRect, srcrect, points, divx, divy,
+                          type != stNearest, clearColor))
+            return false;
+        ImageModified = true;
+        tTVPRect updaterect = ClipRect;
+        updaterect.add_offsets(ImageLeft, ImageTop);
+        // 只合并 GPU 绘制。TVPPostWindowUpdate 在派发期间允许同一窗口
+        // 入队两次，保留原 FillRect 和 MeshCopy 各自的更新通知。
+        if(clearColor)
+            Update(updaterect);
+        Update(updaterect);
+        return true;
+    };
+    if(clear) {
+        const auto canCombineClear = [&] {
+            const auto *scope = krkr::mesh::DrawScope::current;
+            if(!scope || scope->points != points || src == MainImage ||
+               (DrawFace == dfOpaque && HoldAlpha) || !MainImage->Is32BPP() ||
+               ClipRect.left || ClipRect.top ||
+               ClipRect.right != static_cast<tjs_int>(MainImage->GetWidth()) ||
+               ClipRect.bottom != static_cast<tjs_int>(MainImage->GetHeight()))
+                return false;
+            // 位图图层树可在清屏通知中同步读图。只合并窗口中的延迟绘制，
+            // 转场源和目标也保留原始绘制顺序。
+            if(!dynamic_cast<tTJSNI_Window *>(GetLayerTreeOwner()))
+                return false;
+            for(auto *layer = this; layer; layer = layer->Parent)
+                if(layer->InTransition || layer->TransDest)
+                    return false;
+            return true;
+        };
+        static const bool combineClear =
+            krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_MESH_CLEAR", true);
+        if(combineClear && canCombineClear() && drawMesh(GetNeutralColor())) {
+            if(auto *stats = krkr::frame_stats::current)
+                ++stats->meshCombinedClears;
+            return;
         }
+        krkr::frame_stats::Timer timer(&krkr::frame_stats::Counters::meshClear);
+        FillRect(ClipRect, NeutralColor);
     }
+    if(drawMesh(std::nullopt))
+        return;
 
     const double srcLeft = static_cast<double>(srcrect.left);
     const double srcTop = static_cast<double>(srcrect.top);
@@ -7472,6 +7506,16 @@ void tTJSNI_BaseLayer::InternalComplete2(tTVPComplexRect &updateregion,
 
     //--- drawing phase
 
+    // 仅窗口完成可在临时目标上一次绘制密集更新区，再按真实脏区回写。
+    // 保留上面的区域统计和遮挡查询，缓存完成仍严格按原矩形遍历。
+    if(Manager && drawable == Manager && Manager->GetPrimaryLayer() == this &&
+       &updateregion == &Manager->GetUpdateRegionForCompletion() &&
+       TVPGraphicSplitOperationType == gsotNone &&
+       TVPUsesGpuOwnedCompletion() && Manager->TryDrawDenseWindow()) {
+        updateregion.Clear();
+        return;
+    }
+
     // split the region to some stripes to utilize the CPU's memory
     // caching.
 
@@ -7615,8 +7659,7 @@ void tTJSNI_BaseLayer::CompleteForWindow(tTVPDrawable *drawable) {
     if(Manager)
         Manager->GetLayerTreeOwner()->StartBitmapCompletion(Manager);
     try {
-        // 同 InternalComplete：保持更新区域逐条精确，不用整层 / 包围盒重画
-        // （重画区域外的像素会把已经合成好的重叠兄弟层再混合一次）。
+        // 窗口始终只写真实更新区，密集更新也只在临时目标中绘制间隙。
         InternalComplete2(Manager->GetUpdateRegionForCompletion(), drawable);
     } catch(...) {
         if(Manager)

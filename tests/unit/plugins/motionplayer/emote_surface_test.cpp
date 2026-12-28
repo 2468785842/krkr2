@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <random>
 #include <vector>
@@ -216,6 +217,183 @@ TEST_CASE("cached surface evaluator matches the per-sample oracle",
     }
 }
 
+TEST_CASE("nested patches preserve per-point masks across layout transforms",
+          "[motionplayer][surface]") {
+    // Adjacent patches need consecutive sums. Separated patches must use
+    // the latest transformed points, including newly split offset points.
+    const int root = GENERATE(1, 3);
+    const int types[] = { root, 3, 1, 1, 3, 2, 1, 3, 3, 2 };
+    const uint32_t masks[] = { 0u,    0x1F0u, 0x130u, 0x1E0u, 0x1F0u,
+                               0x50u, 0x1F0u, 0x1C0u, 0x1F0u, 0xB0u };
+    std::vector<SurfaceEntry> chain(std::size(types));
+    for(size_t i = 0; i < chain.size(); ++i) {
+        auto &entry = chain[i];
+        entry.type = types[i];
+        entry.currInheritMask = masks[i];
+        entry.width = 160.0f;
+        entry.height = 96.0f;
+        entry.currAngle = 2.5f;
+        entry.currZx = 0.97f;
+        entry.currSy = 0.03f;
+        entry.currCoordx = static_cast<float>(i) - 3.25f;
+        entry.currCoordy = -1.75f;
+        for(int p = 0; p < 16; ++p) {
+            entry.controlPts[2 * p] = (p % 4) / 3.0f;
+            entry.controlPts[2 * p + 1] = (p / 4) / 3.0f;
+        }
+        entry.controlPts[10] += 0.125f;
+    }
+
+    motion::surface::SurfaceChainEvaluator evaluator(chain);
+    float us[16], vs[16], batch[32];
+    for(int i = 0; i < 16; ++i) {
+        us[i] = (i - 1) / 13.0f;
+        vs[i] = (i % 5) / 4.0f;
+    }
+    evaluator.evaluateBatch<16>(us, vs, batch);
+    for(int i = 0; i < 16; ++i) {
+        CAPTURE(root, i);
+        float rx, ry, x, y;
+        referenceEvaluate(chain, us[i], vs[i], rx, ry);
+        evaluator.evaluate(us[i], vs[i], x, y);
+        CHECK(SameFloatBits(x, rx));
+        CHECK(SameFloatBits(y, ry));
+        CHECK(SameFloatBits(batch[2 * i], rx));
+        CHECK(SameFloatBits(batch[2 * i + 1], ry));
+    }
+}
+
+TEST_CASE("layout runs preserve signed zero and translation order",
+          "[motionplayer][surface]") {
+    const bool translated = GENERATE(false, true);
+    CAPTURE(translated);
+    std::vector<SurfaceEntry> chain(20);
+    for(size_t i = 0; i < chain.size(); ++i) {
+        chain[i].type = 3;
+        // Tiny coordinates round away on the first translation. Folding the
+        // whole run into a single zero offset would incorrectly retain them.
+        const float dx = i < chain.size() / 2 ? -512.0f : 512.0f;
+        chain[i].currCoordx = translated ? dx : -0.0f;
+        chain[i].currCoordy = translated ? -dx : -0.0f;
+    }
+    const float us[] = { -0.0f, 0.0f, -0.0f, 1.0e-15f };
+    const float vs[] = { 0.0f, -0.0f, -0.0f, -1.0e-15f };
+    motion::surface::SurfaceChainEvaluator evaluator(chain);
+    float batch[8];
+    evaluator.evaluateBatch<4>(us, vs, batch);
+    for(size_t i = 0; i < std::size(us); ++i) {
+        CAPTURE(i);
+        float x, y;
+        referenceEvaluate(chain, us[i], vs[i], x, y);
+        CHECK(SameFloatBits(batch[2 * i], x));
+        CHECK(SameFloatBits(batch[2 * i + 1], y));
+    }
+}
+
+TEST_CASE("identity shortcuts preserve non-finite matrix propagation",
+          "[motionplayer][surface]") {
+    std::vector<SurfaceEntry> chain(2);
+    chain[0].type = chain[1].type = 3;
+    const float inf = std::numeric_limits<float>::infinity();
+    const float us[] = { inf, 0.25f, -inf, 0.5f };
+    const float vs[] = { 0.0f, 0.5f, 0.75f, inf };
+    motion::surface::SurfaceChainEvaluator evaluator(chain);
+    float batch[8];
+    evaluator.evaluateBatch<4>(us, vs, batch);
+    for(size_t i = 0; i < std::size(us); ++i) {
+        CAPTURE(i);
+        float x, y;
+        referenceEvaluate(chain, us[i], vs[i], x, y);
+        if(std::isfinite(x) && std::isfinite(y)) {
+            CHECK(SameFloatBits(batch[2 * i], x));
+            CHECK(SameFloatBits(batch[2 * i + 1], y));
+        } else {
+            CHECK(std::isnan(batch[2 * i]));
+            CHECK(std::isnan(batch[2 * i + 1]));
+        }
+    }
+}
+
+TEST_CASE("nested patches reuse only unchanged accumulated surface points",
+          "[motionplayer][surface]") {
+    std::vector<SurfaceEntry> chain(12);
+    for(auto &entry : chain) {
+        entry.type = 1;
+        entry.width = 127.5f;
+        entry.height = 84.75f;
+        entry.originX = 34.0f;
+        entry.originY = 17.5f;
+        for(int i = 0; i < 16; ++i) {
+            entry.controlPts[2 * i] = (i % 4) / 3.0f;
+            entry.controlPts[2 * i + 1] = (i / 4) / 3.0f;
+        }
+        entry.controlPts[10] += 0.006f;
+    }
+    // Several consecutive patches prepend contributions to a shared sum.
+    // Exercise a displacement, a split and an intervening linear transform.
+    chain[8].currCoordx = -13.125f;
+    chain[6].currInheritMask = 0x1D0u;
+    chain[5].type = 3;
+    chain[5].currCoordy = 2.25f;
+    chain[4].currZx = 0.875f;
+    chain[4].currAngle = 5.0f;
+    std::vector<float> grid;
+    motion::surface::buildSubdivMesh(chain, 10, grid);
+    REQUIRE(grid.size() == 242);
+    for(int i = 0; i < 121; ++i) {
+        CAPTURE(i);
+        float x, y;
+        referenceEvaluate(chain, (i / 11) / 10.0f, (i % 11) / 10.0f, x, y);
+        CHECK(SameFloatBits(grid[2 * i], x));
+        CHECK(SameFloatBits(grid[2 * i + 1], y));
+    }
+}
+
+TEST_CASE("patch pairs consume layout offsets before evaluating the outer grid",
+          "[motionplayer][surface]") {
+    const int layouts = GENERATE(0, 1, 2, 3, 9);
+    std::vector<SurfaceEntry> chain(layouts + 2);
+    for(auto *patch : { &chain.front(), &chain.back() }) {
+        patch->type = 1;
+        patch->width = 128.0f;
+        patch->height = 64.0f;
+        for(int p = 0; p < 16; ++p) {
+            patch->controlPts[2 * p] = (p % 4) / 3.0f;
+            patch->controlPts[2 * p + 1] = (p / 4) / 3.0f;
+        }
+        patch->controlPts[10] += 0.125f;
+    }
+    for(int i = 1; i <= layouts; ++i) {
+        chain[i].type = 3;
+        chain[i].currCoordx = 0.125f * i;
+        chain[i].currCoordy = -0.375f;
+    }
+    // The outer patch uses 1 as the divisor for a zero dimension.
+    if(layouts == 1)
+        chain.front().width = 0.0f;
+    if(layouts == 3)
+        chain.front().height = -0.0f;
+    if(layouts == 9) {
+        // Two splits leave the geometry and each offset inheriting a
+        // different subset of the later scale and rotation.
+        chain[8].currInheritMask = 0x1D0u;
+        chain[6].currInheritMask = 0x1E0u;
+        chain[4].currZx = 1.125f;
+        chain[4].currAngle = 6.25f;
+    }
+    // 25 vertices span a full batch, two four-lane tails and a scalar.
+    std::vector<float> grid;
+    motion::surface::buildSubdivMesh(chain, 4, grid);
+    REQUIRE(grid.size() == 50);
+    for(int i = 0; i < 25; ++i) {
+        CAPTURE(layouts, i);
+        float x, y;
+        referenceEvaluate(chain, (i / 5) / 4.0f, (i % 5) / 4.0f, x, y);
+        CHECK(SameFloatBits(grid[2 * i], x));
+        CHECK(SameFloatBits(grid[2 * i + 1], y));
+    }
+}
+
 TEST_CASE("cached subdiv and corner meshes stay bit-exact",
           "[motionplayer][surface]") {
     const bool partial = GENERATE(false, true);
@@ -260,6 +438,65 @@ TEST_CASE("cached subdiv and corner meshes stay bit-exact",
     }
 }
 
+TEST_CASE("ellipse hit vertices match the original center and perimeter",
+          "[motionplayer][surface]") {
+    std::mt19937 rng(0xC0DEu);
+    std::vector<SurfaceEntry> chain;
+    std::vector<float> points;
+    for(int depth = 0; depth < 6; ++depth) {
+        auto entry = randomEntry(rng, depth, true);
+        entry.type = depth % 3 + 1;
+        for(float &v : entry.controlPts)
+            v = 0.5f + v / 128.0f;
+        chain.push_back(entry);
+        motion::surface::buildEllipse(chain, points);
+        REQUIRE(points.size() == 2 * 65);
+        for(int i = 0; i <= 64; ++i) {
+            CAPTURE(depth, i);
+            float u = 0.5f, v = 0.5f;
+            if(i > 0) {
+                const double angle = (i - 1) * 6.28318530718 / 64;
+                u = static_cast<float>(0.5 + 0.5 * std::sin(angle));
+                v = static_cast<float>(0.5 + 0.5 * std::cos(angle));
+            }
+            float x, y;
+            referenceEvaluate(chain, u, v, x, y);
+            CHECK(SameFloatBits(points[2 * i], x));
+            CHECK(SameFloatBits(points[2 * i + 1], y));
+        }
+    }
+}
+
+TEST_CASE("split motion grid samples retain serial vertex bits",
+          "[motionplayer][surface]") {
+    using motion::surface::SurfaceChainEvaluator;
+    std::mt19937 rng(34);
+    std::vector<SurfaceEntry> input;
+    for(int i = 0; i < 9; ++i)
+        input.push_back(randomEntry(rng, i, true));
+    for(int div : { 19, 20, 21, 24, 35, 254 }) {
+        const int count = (div + 1) * (div + 1);
+        std::vector<float> serial;
+        SurfaceChainEvaluator(input).buildSubdivMesh(div, serial);
+        REQUIRE(serial.size() == 2u * count);
+        for(int parts : { 2, 3, 4 }) {
+            std::vector<float> parallel(serial.size(), -1.0f);
+            krkr::imageops::ForRanges(parts, parts, [&](int begin, int end) {
+                for(int part = begin; part < end; ++part) {
+                    const int first = count * part / parts / 16 * 16;
+                    const int last = part + 1 == parts
+                        ? count
+                        : count * (part + 1) / parts / 16 * 16;
+                    SurfaceChainEvaluator(input).sampleGrid(div, first, last,
+                                                            parallel.data());
+                }
+            });
+            CHECK(std::memcmp(parallel.data(), serial.data(),
+                              serial.size() * sizeof(float)) == 0);
+        }
+    }
+}
+
 TEST_CASE(
     "independent motion grids match serial output across range boundaries",
     "[motionplayer][surface]") {
@@ -267,22 +504,35 @@ TEST_CASE(
     constexpr int count = 17;
     std::vector<std::vector<SurfaceEntry>> inputs(count);
     std::vector<std::vector<float>> expected(count), actual(count);
+    using Program = std::shared_ptr<const krkr::mesh::Surface>;
+    std::vector<Program> cold(count), afterGrid(count);
     for(int i = 0; i < count; ++i) {
         for(int depth = 0; depth <= i % 7; ++depth)
             inputs[i].push_back(randomEntry(rng, depth, i % 2 != 0));
+        cold[i] = motion::surface::compileSurface(inputs[i]);
         motion::surface::buildSubdivMesh(inputs[i], 3 + i, expected[i]);
     }
     for(int limit : { 1, 2, 4 }) {
         for(auto &points : actual)
             points.clear();
         krkr::imageops::ForRanges(count, limit, [&](int begin, int end) {
-            for(int i = begin; i < end; ++i)
-                motion::surface::buildSubdivMesh(inputs[i], 3 + i, actual[i]);
+            for(int i = begin; i < end; ++i) {
+                motion::surface::SurfaceChainEvaluator evaluator(inputs[i]);
+                evaluator.buildSubdivMesh(3 + i, actual[i]);
+                afterGrid[i] = evaluator.compileSurface();
+            }
         });
         for(int i = 0; i < count; ++i) {
             REQUIRE(actual[i].size() == expected[i].size());
             CHECK(std::memcmp(actual[i].data(), expected[i].data(),
                               actual[i].size() * sizeof(float)) == 0);
+            REQUIRE(cold[i]);
+            REQUIRE(afterGrid[i]);
+            CHECK(afterGrid[i]->depth == cold[i]->depth);
+            REQUIRE(afterGrid[i]->stages.size() == cold[i]->stages.size());
+            CHECK(std::memcmp(afterGrid[i]->stages.data(),
+                              cold[i]->stages.data(),
+                              cold[i]->stages.size() * sizeof(double)) == 0);
         }
     }
 }

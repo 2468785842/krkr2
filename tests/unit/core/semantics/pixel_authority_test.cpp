@@ -36,21 +36,29 @@
 
 #include <SDL3/SDL.h>
 
+#include <array>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "tjsCommHead.h"
 
+#include "FrameDiagnostics.h"
 #include "LayerBitmapIntf.h"
 #include "LayerIntf.h"
+#include "LayerManager.h"
 #include "RenderManager.h"
 #include "settings/Settings.h"
+#include "storage/StorageIntf.h"
 #include "SdlGpu.h"
+#include "SysInitIntf.h"
+#include "WindowImpl.h"
 
 namespace {
 
@@ -579,4 +587,134 @@ TEST_CASE("copy9Patch still takes the CPU branch on the hardware backend "
     CHECK(margin.right == 2);
     CHECK(margin.bottom == 2);
     CHECK(stats.untouched == 0);
+}
+
+TEST_CASE("Dense window composition preserves holes and off-origin bounds",
+          "[semantics][window][composition]") {
+    // LayerManager 首次查询命令行会经 TVPGetAppPath 读取项目目录。
+    // 本测试不启动宿主，先给它一个可转为系统路径的文件目录。
+    auto path = std::filesystem::temp_directory_path().generic_u8string();
+    if(path.back() != '/')
+        path.push_back('/');
+    TVPProjectDir = TVPNormalizeStorageName(ttstr(path.c_str()));
+    VideoSubsystem video;
+    BackendScope backend;
+    if(!backend.Ensure(Backend::Hardware))
+        SKIP(backend.Reason);
+    if(!backend.Manager->IsGpuComposited())
+        SKIP("hardware backend reports no GPU compositing on this platform");
+
+    // 直接接入窗口的图层树，无需创建宿主窗口。子层按声明的逆序脱离父层。
+    struct Layer : tTJSNI_BaseLayer {
+        ~Layer() override { Invalidate(); }
+    };
+    tTJSNI_Window window;
+    Layer root, group;
+    std::array<Layer, 8> leaves;
+    constexpr int w = 120, h = 80;
+    const tTVPRect full(0, 0, w, h);
+    const auto attach = [&](Layer &layer, Layer *parent, tjs_uint32 color) {
+        REQUIRE(TJS_SUCCEEDED(layer.ConstructResolvedTreeOwnerLike_0x800438(
+            &window, parent, nullptr, tTJSVariantClosure(nullptr, nullptr))));
+        layer.SetSize(w, h);
+        layer.SetImageSize(w, h);
+        RawFill(*layer.MainImage, w, h, color);
+        layer.SetVisible(true);
+    };
+    attach(root, nullptr, 0xFF162534u);
+    attach(group, &root, 0x413B2C1Du);
+    group.SetOpacity(179);
+    for(int i = 0; i < static_cast<int>(leaves.size()); ++i) {
+        auto &leaf = leaves[i];
+        attach(leaf, &group, 0x90504030u + i * 0x000B0802u);
+        leaf.SetPosition(i * 3, -i);
+        leaf.SetOpacity(128 + i * 13);
+    }
+
+    auto *manager = root.GetManager();
+    REQUIRE(manager);
+    auto &region = manager->GetUpdateRegionForCompletion();
+    auto *target = manager->GetOrCreateDrawBuffer();
+    REQUIRE(target);
+    const auto complete = [&] {
+        struct Metrics {
+            krkr::render_metrics::Counters counters;
+            krkr::render_metrics::Counters *saved =
+                krkr::render_metrics::current;
+            Metrics() { krkr::render_metrics::current = &counters; }
+            ~Metrics() { krkr::render_metrics::current = saved; }
+        } metrics;
+        {
+            krkr::sdl::gpu::DrawBatchScope batch;
+            manager->UpdateToDrawDevice();
+        }
+        REQUIRE(region.GetCount() == 0);
+        return metrics.counters.layers.draws;
+    };
+    constexpr tjs_uint32 sentinel = 0x59112233u;
+    for(bool holdAlpha : { false, true }) {
+        CAPTURE(holdAlpha);
+        manager->SetHoldAlpha(holdAlpha);
+        RawFill(*target, w, h, sentinel);
+        region.Clear();
+        region.Or(full);
+        const unsigned fullDraws = complete();
+        REQUIRE(fullDraws >= 2 + leaves.size());
+        std::vector<tjs_uint32> reference(w * h);
+        // 按整行读镜像。逐点请求会对每个未同步像素分别等待 GPU。
+        for(int y = 0; y < h; ++y)
+            std::memcpy(reference.data() + y * w, target->GetScanLine(y),
+                        w * sizeof(tjs_uint32));
+        REQUIRE(reference[(h / 2) * w + w / 2] != sentinel);
+
+        // 三个等高内孔将更新区切成六块。孔宽之和为包围盒宽的一半，
+        // 孔高为包围盒高的一半时，覆盖率恰好 75%。多挖一行测试回退。
+        const auto check = [&](const tTVPRect &bounds, int extra, bool cached) {
+            CAPTURE(bounds.left, bounds.top, extra, cached);
+            group.SetCached(cached);
+            RawFill(*target, w, h, sentinel);
+            region.Clear();
+            const int span = bounds.get_width() / 3;
+            const int top = bounds.top + bounds.get_height() / 4;
+            const int bottom = bounds.bottom - bounds.get_height() / 4 + extra;
+            region.Or(bounds);
+            for(int i = 0; i < 3; ++i) {
+                const int x = bounds.left + i * span + span / 4;
+                region.Sub(tTVPRect(x, top, x + span / 2, bottom));
+            }
+            REQUIRE(region.GetCount() == 6);
+            const unsigned draws = complete();
+            if(krkr::sdl::EnvSwitchEnabled("KRKR2_WINDOW_DENSE", true)) {
+                if(cached || extra)
+                    CHECK(draws > fullDraws);
+                else
+                    CHECK(draws == fullDraws);
+            }
+            for(int y = 0; y < h; ++y) {
+                const auto *row =
+                    static_cast<const tjs_uint32 *>(target->GetScanLine(y));
+                for(int x = 0; x < w; ++x) {
+                    const int offset = (x - bounds.left) % span;
+                    const bool hole = y >= top && y < bottom &&
+                        offset >= span / 4 && offset < 3 * span / 4;
+                    const bool dirty = !hole && x >= bounds.left &&
+                        x < bounds.right && y >= bounds.top &&
+                        y < bounds.bottom;
+                    const auto expected =
+                        dirty ? reference[y * w + x] : sentinel;
+                    const auto actual = row[x];
+                    if(actual != expected) {
+                        CAPTURE(x, y, dirty);
+                        REQUIRE(actual == expected);
+                    }
+                }
+            }
+            group.SetCached(false);
+        };
+        const tTVPRect local(11, 7, 107, 71);
+        check(full, 0, false);
+        check(local, 0, false);
+        check(local, 1, false);
+        check(local, 0, true);
+    }
 }

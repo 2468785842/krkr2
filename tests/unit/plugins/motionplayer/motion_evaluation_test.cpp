@@ -10,6 +10,7 @@
 
 #include "EnvSwitch.h"
 #include "FrameDiagnostics.h"
+#include "MotionEvaluationTrace.h"
 #include "NodeTree.h"
 #include "PhysicsControl.h"
 #include "Player.h"
@@ -35,11 +36,21 @@ namespace motion::detail {
             player._variableValues["actor::v"] = 0.5;
             player.bindVariableTable();
         }
+        static void rebind(Player &player) { player.bindVariableTable(); }
         static void bindZero(Player &player) {
             player.bindParameterValue("v", 0, 0.0);
         }
         static void sync(Player &player) {
             player.syncParameterEntriesFromVariables();
+        }
+        static auto &baseValues(Player &player) {
+            return player._variableValues;
+        }
+        static auto &controlValues(Player &player) {
+            return player._evalResultValues;
+        }
+        static void selectFrames(Player &player, double time) {
+            player.updateLayersPhase2_MainLoop(time);
         }
         static void geometry(Player &player) {
             player.updateEmoteSurfaceGeometry();
@@ -141,6 +152,20 @@ namespace {
         motion::detail::buildNodeTree(runtime, *snapshot, "");
     }
 
+    motion::Player &installChild(motion::detail::MotionNode &node) {
+        // Catch's engine main has no registered Motion.Player class object.
+        // Install the actual ncbind adaptor on an isolated dispatch instead.
+        auto *object = new tTJSCustomObject();
+        node.childPlayerVar = tTJSVariant(object, object);
+        object->Release();
+        REQUIRE(
+            ncbInstanceAdaptor<motion::Player>::SetAdaptorWithNativeInstance(
+                object, new motion::Player()));
+        auto *child = node.getChildPlayer();
+        REQUIRE(child);
+        return *child;
+    }
+
     struct StatsScope {
         krkr::frame_stats::Counters counters;
         krkr::frame_stats::Counters *previous = krkr::frame_stats::current;
@@ -171,6 +196,219 @@ namespace {
         ~SkipModeGuard() { setSkipMode(had ? previous.c_str() : nullptr); }
     };
 } // namespace
+
+TEST_CASE("frame selection borrows the next slot and isolates missing frames",
+          "[motionplayer][timeline]") {
+    auto animated = layerDict("animated", 0);
+    auto frames = std::dynamic_pointer_cast<List>((*animated)["frameList"]);
+    auto second = std::make_shared<Dictionary>();
+    second->emplace("time", std::make_shared<PSB::PSBNumber>(4));
+    second->emplace("type", std::make_shared<PSB::PSBNumber>(2));
+    auto content = std::make_shared<Dictionary>();
+    content->emplace("src", std::make_shared<PSB::PSBString>("src/group/eye"));
+    content->emplace("mask", std::make_shared<PSB::PSBNumber>(2));
+    auto coord = std::make_shared<List>(1);
+    coord->push_back(std::make_shared<PSB::PSBNumber>(20));
+    content->emplace("coord", coord);
+    second->emplace("content", content);
+    frames->push_back(second);
+
+    motion::Player player;
+    auto &runtime = *EvaluationTestAccess::runtime(player);
+    auto snapshot = makeSnapshot({ animated, std::make_shared<Dictionary>() });
+    snapshot->hasVariableList = false;
+    installSnapshot(player, runtime, snapshot);
+    REQUIRE(runtime.nodes.size() == 3);
+    runtime.nodes[0].accumulated.dirty = false;
+    auto &node = runtime.nodes[1];
+    auto &missing = runtime.nodes[2];
+    missing.activeSlot().x = -3;
+    missing.flags = 0;
+    missing.delta.dirty = false;
+
+    // 同一选帧区间内前进再回退，下一槽只供插值，不能覆盖当前槽。
+    for(double t : { 1.0, 3.0, 2.0 }) {
+        EvaluationTestAccess::selectFrames(player, t);
+        CHECK(node.interpolatedCache.x == t * 5);
+        CHECK(node.interpolatedCache.src == "src/group/eye");
+        CHECK(node.activeSlot().src.empty());
+        CHECK(node.activeSlot().x == 0);
+        CHECK(node.otherSlot().x == 20);
+        CHECK(missing.activeSlot().done);
+        CHECK(missing.lastActiveFrameIndex == -1);
+        CHECK(missing.lastActiveSrc.empty());
+        CHECK(missing.delta.posX == -3);
+    }
+}
+
+TEST_CASE("unchanged local samples still honor dirtiness and slot boundaries",
+          "[motionplayer][timeline]") {
+    auto layer = layerDict("item", 0, "src/sheet/first");
+    auto frames = std::dynamic_pointer_cast<List>((*layer)["frameList"]);
+    auto key = std::make_shared<Dictionary>();
+    key->emplace("time", std::make_shared<PSB::PSBNumber>(4));
+    key->emplace("type", std::make_shared<PSB::PSBNumber>(2));
+    auto content = std::make_shared<Dictionary>();
+    content->emplace("src",
+                     std::make_shared<PSB::PSBString>("src/sheet/second"));
+    key->emplace("content", content);
+    frames->push_back(key);
+    motion::Player player;
+    auto &runtime = *EvaluationTestAccess::runtime(player);
+    auto snapshot = makeSnapshot({ layer });
+    snapshot->hasVariableList = false;
+    installSnapshot(player, runtime, snapshot);
+    REQUIRE(runtime.nodes.size() == 2);
+    auto &root = runtime.nodes[0];
+    auto &node = runtime.nodes[1];
+    root.accumulated.dirty = true;
+    EvaluationTestAccess::selectFrames(player, 1);
+    REQUIRE(node.activeSlot().frameIndex == 0);
+    node.flags = 0;
+    const bool enabled =
+        krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_NODE_CACHE", true) &&
+        krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_SELECTION_CACHE", true) &&
+        krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_TIMELINE_CACHE", true);
+    StatsScope stats;
+    root.accumulated.posX = 42;
+    EvaluationTestAccess::selectFrames(player, 1);
+    CHECK(node.accumulated.posX == 42);
+    CHECK(stats.counters.reusedSamples == (enabled ? 1 : 0));
+    root.accumulated.dirty = false;
+    node.delta.posX = -100;
+    EvaluationTestAccess::selectFrames(player, 1);
+    CHECK(node.delta.posX == node.activeSlot().x);
+    CHECK(node.accumulated.posX == 42);
+    CHECK(stats.counters.cleanSamples == (enabled ? 1 : 0));
+    node.delta.dirty = true;
+    root.accumulated.posX = 57;
+    EvaluationTestAccess::selectFrames(player, 1);
+    CHECK(node.accumulated.posX == 57);
+    CHECK_FALSE(node.delta.dirty);
+    EvaluationTestAccess::selectFrames(player, 4);
+    CHECK(node.activeSlot().frameIndex == 1);
+    CHECK(node.activeSlot().src == "src/sheet/second");
+    CHECK(stats.counters.reusedSamples == (enabled ? 2 : 0));
+}
+
+TEST_CASE("repeated timeline samples restore working fields and inherit anew",
+          "[motionplayer][timeline]") {
+    auto animated = layerDict("animated", 0);
+    auto frames = std::dynamic_pointer_cast<List>((*animated)["frameList"]);
+    for(int time : { 4, 8 }) {
+        auto key = std::make_shared<Dictionary>();
+        key->emplace("time", std::make_shared<PSB::PSBNumber>(time));
+        key->emplace("type", std::make_shared<PSB::PSBNumber>(2));
+        auto content = std::make_shared<Dictionary>();
+        content->emplace("mask", std::make_shared<PSB::PSBNumber>(2));
+        auto coord = std::make_shared<List>(1);
+        coord->push_back(std::make_shared<PSB::PSBNumber>(5 * time));
+        content->emplace("coord", coord);
+        key->emplace("content", content);
+        frames->push_back(key);
+    }
+    motion::Player player;
+    auto &runtime = *EvaluationTestAccess::runtime(player);
+    auto snapshot = makeSnapshot({ animated, layerDict("fixed", 0) });
+    snapshot->hasVariableList = false;
+    installSnapshot(player, runtime, snapshot);
+    REQUIRE(runtime.nodes.size() == 3);
+    auto &root = runtime.nodes[0];
+    auto &node = runtime.nodes[1];
+    auto &fixed = runtime.nodes[2];
+    root.accumulated.dirty = true;
+    EvaluationTestAccess::selectFrames(player, 2);
+    REQUIRE(node.interpolatedCache.x == 10);
+
+    // 模拟换槽。插值缓冲和只读直通路径都必须重新采样。
+    auto &slot = node.activeSlot();
+    slot.hasMeshControlPoints = true;
+    slot.meshControlPoints.fill(0);
+    slot.prtTrigger = 3;
+    slot.action = "enter";
+    node.otherSlot().hasMeshControlPoints = true;
+    node.otherSlot().meshControlPoints.fill(1);
+    node.hasTimelineEvalRatio = false;
+    fixed.activeSlot().x = 3;
+    fixed.activeSlot().srcList = { "item" };
+    fixed.activeSlot().cp.t = { 1 };
+    fixed.hasTimelineEvalRatio = false;
+    EvaluationTestAccess::selectFrames(player, 2);
+    REQUIRE(node.meshBpControlPoints == std::vector<float>(32, 0.5f));
+    REQUIRE(fixed.interpolatedCache.x == 3);
+    const auto color = node.colorBytes[0];
+
+    // 几何、锚点和粒子在上一次选帧后改过工作字段。即使两槽、比例不变，
+    // 也要恢复这些字段并使用本次的父级变换。
+    node.flags = fixed.flags = 0;
+    root.accumulated.posX = 42;
+    node.accumulated.posX = fixed.accumulated.posX = -100;
+    node.meshControlPoints.assign(128, -1);
+    fixed.meshControlPoints.assign(32, -1);
+    node.colorBytes[0] ^= 0xFF;
+    node.prtTrigger = -1;
+    EvaluationTestAccess::selectFrames(player, 2);
+    CHECK(node.meshControlPoints == std::vector<float>(32, 0.5f));
+    CHECK(node.colorBytes[0] == color);
+    CHECK(node.prtTrigger == 3);
+    CHECK(node.interpolatedCache.action == "enter");
+    CHECK(node.localState.posX == 10);
+    CHECK(node.accumulated.posX == 52);
+    CHECK(slot.meshControlPoints[0] == 0);
+    CHECK(node.otherSlot().meshControlPoints[0] == 1);
+    CHECK(fixed.accumulated.posX == 45);
+    CHECK(fixed.meshControlPoints.empty());
+    CHECK(fixed.interpolatedCache.srcList == fixed.activeSlot().srcList);
+    CHECK(fixed.interpolatedCache.hasCpRotation);
+
+    // 小于脏检查容差的变化在父级脏时仍需精确插值。
+    node.timelineParameterOverride = true;
+    node.timelineParameterValue = 2 + 1.0e-12;
+    EvaluationTestAccess::selectFrames(player, 2);
+    CHECK(node.interpolatedCache.x > 10);
+    node.timelineParameterOverride = false;
+    EvaluationTestAccess::selectFrames(player, 2);
+    REQUIRE(node.timelineEvalRatio == 0.5);
+    EvaluationTestAccess::selectFrames(player, 6);
+    CHECK(node.timelineEvalRatio == 0.5);
+    CHECK(node.interpolatedCache.x == 30);
+    CHECK(node.interpolatedCache.action.empty());
+    CHECK(node.meshBpControlPoints.empty());
+}
+
+TEST_CASE("parameter sync resolves root lanes before child labels each pass",
+          "[motionplayer][variables]") {
+    const std::string label = GENERATE("actor::eye", "actor/eye");
+    motion::Player root, middle, other, leaf;
+    middle.setParentPlayer(&root);
+    leaf.setParentPlayer(&middle);
+    auto &runtime = *EvaluationTestAccess::runtime(leaf);
+    auto &entry = runtime.parameterEntries.emplace_back();
+    entry.id = label;
+    entry.rangeEnd = 1;
+    EvaluationTestAccess::baseValues(leaf)[label] = 0.125;
+    EvaluationTestAccess::controlValues(middle)[label] = 0.25;
+    EvaluationTestAccess::baseValues(root)["eye"] = 0.5;
+    EvaluationTestAccess::sync(leaf);
+    CHECK(entry.value == 0.5);
+    CHECK(entry.mode == 1);
+    EvaluationTestAccess::baseValues(root)[label] = 0.625;
+    EvaluationTestAccess::controlValues(root)["eye"] = 0.75;
+    EvaluationTestAccess::sync(leaf);
+    CHECK(entry.value == 0.75);
+    EvaluationTestAccess::controlValues(root)[label] = 0.875;
+    EvaluationTestAccess::sync(leaf);
+    CHECK(entry.value == 0.875);
+    middle.setParentPlayer(&other);
+    EvaluationTestAccess::sync(leaf);
+    CHECK(entry.value == 0.25);
+    EvaluationTestAccess::baseValues(other)["eye"] = 1;
+    EvaluationTestAccess::sync(leaf);
+    CHECK(entry.value == 1);
+    leaf.setParentPlayer(nullptr);
+    EvaluationTestAccess::sync(leaf);
+    CHECK(entry.value == 0.125);
+}
 
 TEST_CASE("variable keys materialize once per load and stay local to a player",
           "[motionplayer][variables]") {
@@ -400,6 +638,115 @@ TEST_CASE("forced rebuild restores authored defaults but rebinds live state",
     CHECK_FALSE(runtime.reloadNodeDefaults);
 }
 
+TEST_CASE("forced frame decode follows the resolved key and live timeline",
+          "[motionplayer][reload][timeline]") {
+    motion::Player player;
+    auto &runtime = *EvaluationTestAccess::runtime(player);
+    const auto layer = std::make_shared<Dictionary>();
+    auto frames = std::make_shared<List>(2);
+    frames->push_back(std::make_shared<PSB::PSBNumber>(1));
+    frames->push_back(std::make_shared<PSB::PSBNumber>(2));
+    layer->emplace("frameList", frames);
+    const auto key = [](int time, int x, const char *action,
+                        bool source = false) {
+        auto frame = std::make_shared<Dictionary>();
+        frame->emplace("time", std::make_shared<PSB::PSBNumber>(time));
+        frame->emplace("type", std::make_shared<PSB::PSBNumber>(2));
+        auto content = std::make_shared<Dictionary>();
+        auto coord = std::make_shared<List>(1);
+        coord->push_back(std::make_shared<PSB::PSBNumber>(x));
+        content->emplace("mask", std::make_shared<PSB::PSBNumber>(2));
+        content->emplace("coord", coord);
+        content->emplace("action", std::make_shared<PSB::PSBString>(action));
+        if(source)
+            content->emplace("src", std::make_shared<PSB::PSBString>("layout"));
+        frame->emplace("content", content);
+        return frame;
+    };
+    auto start = key(0, 0, "start");
+    auto end = key(4, 20, "end");
+    const auto sample = [&](const std::shared_ptr<Dictionary> &first,
+                            double t) {
+        auto clip = makeSnapshot({ layer, first, end });
+        clip->hasVariableList = false;
+        runtime.motionsByKey["clip"] = clip;
+        player.onFindMotion(TJS_W("clip"), motion::PlayFlagForce);
+        REQUIRE(runtime.nodes.size() == 4);
+        EvaluationTestAccess::selectFrames(player, t);
+    };
+    sample(start, 1);
+    CHECK(runtime.nodes[1].interpolatedCache.x == 5);
+    CHECK_FALSE(runtime.nodes[1].hasSource);
+    if(krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_RELOAD_CACHE", true)) {
+        REQUIRE(runtime.reloadNodeDefaults);
+        const auto &decoded = runtime.reloadNodeDefaults->front().frames;
+        REQUIRE(decoded.size() == 2);
+        CHECK(decoded[0].frame.lock() == start);
+        CHECK(decoded[1].frame.lock() == end);
+    }
+    runtime.nodes[1].activeSlot().action = "transient";
+    runtime.nodes[1].otherSlot().x = -1;
+    sample(start, 3);
+    CHECK(runtime.nodes[1].interpolatedCache.x == 15);
+    CHECK(runtime.nodes[1].activeSlot().action == "start");
+    CHECK(runtime.nodes[1].otherSlot().x == 20);
+    // Same layer, both key indices unchanged, new dictionary at index 1.
+    sample(key(0, 12, "replacement", true), 1);
+    CHECK(runtime.nodes[1].interpolatedCache.x == 14);
+    CHECK(runtime.nodes[1].hasSource);
+    CHECK(runtime.nodes[1].activeSlot().action == "replacement");
+}
+
+TEST_CASE("parameter index validates both ordered name sequences on reuse",
+          "[motionplayer][binding]") {
+    motion::Player player;
+    auto &runtime = *EvaluationTestAccess::runtime(player);
+    const auto param = static_cast<size_t>(EvaluationInputKind::Parameter);
+    auto &entries = runtime.parameterEntries;
+    entries.resize(3);
+    for(auto &entry : entries) {
+        entry.id = "v";
+        entry.rangeEnd = 1.0;
+        entry.mode = 1;
+    }
+    entries[1].id = "actor::v";
+    const auto initial = runtime.inputVersions.values[param];
+    const bool indexed =
+        krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_BIND_INDEX", true);
+    StatsScope stats;
+    EvaluationTestAccess::bindTable(player);
+    CHECK(runtime.inputVersions.values[param] == initial + 1);
+    CHECK(stats.counters.bindIndexBuilds == (indexed ? 1u : 0u));
+    // Moving the table invalidates every prior pointer. Values and ranges
+    // must be read from the new entries even when all ids are unchanged.
+    entries.reserve(entries.capacity() + 1);
+    entries[0].rangeScale = 2;
+    auto &values = EvaluationTestAccess::baseValues(player);
+    values["actor::v"] = 0.25;
+    EvaluationTestAccess::rebind(player);
+    CHECK(entries[0].value == 0.5);
+    CHECK(entries[1].value == 0.25);
+    CHECK(entries[2].value == 0.25);
+    CHECK(runtime.inputVersions.values[param] == initial + 2);
+    CHECK(stats.counters.bindIndexBuilds == (indexed ? 1u : 0u));
+    std::swap(entries[1].id, entries[2].id);
+    entries[0].id = "w";
+    values["actor::v"] = 0.75;
+    EvaluationTestAccess::rebind(player);
+    CHECK(entries[0].value == 0.5);
+    CHECK(entries[1].value == 0.75);
+    CHECK(entries[2].value == 0.75);
+    CHECK(stats.counters.bindIndexBuilds == (indexed ? 2u : 0u));
+    values.erase("actor::v");
+    values["actor/w"] = 0.125;
+    EvaluationTestAccess::rebind(player);
+    CHECK(entries[0].value == 0.25);
+    CHECK(entries[1].value == 0.75);
+    CHECK(entries[2].value == 0.75);
+    CHECK(stats.counters.bindIndexBuilds == (indexed ? 3u : 0u));
+    CHECK(runtime.inputVersions.values[param] == initial + 4);
+}
+
 TEST_CASE("parameter binding respects mixed child order and live particles",
           "[motionplayer][binding]") {
     motion::Player player, donor;
@@ -412,17 +759,8 @@ TEST_CASE("parameter binding respects mixed child order and live particles",
     REQUIRE(runtime.parameterChildNodeIndices == std::vector<int>{ 1, 3, 4 });
     REQUIRE(runtime.motionSubNodeIndices == std::vector<int>{ 1, 4 });
     auto addParameter = [](motion::detail::MotionNode &node) {
-        // Catch's engine main has no registered Motion.Player class object.
-        // Install the actual ncbind adaptor on an isolated dispatch instead.
-        auto *object = new tTJSCustomObject();
-        node.childPlayerVar = tTJSVariant(object, object);
-        object->Release();
-        REQUIRE(
-            ncbInstanceAdaptor<motion::Player>::SetAdaptorWithNativeInstance(
-                object, new motion::Player()));
-        auto *child = node.getChildPlayer();
-        REQUIRE(child);
-        auto &entries = EvaluationTestAccess::runtime(*child)->parameterEntries;
+        auto &child = installChild(node);
+        auto &entries = EvaluationTestAccess::runtime(child)->parameterEntries;
         auto &entry = entries.emplace_back();
         entry.id = "v";
         entry.mode = 1;
@@ -578,6 +916,49 @@ TEST_CASE("final layer evaluation of an unchanged static leaf is skipped",
     CHECK(forced.counters.skipLayerHits == 0);
     CHECK(forced.counters.motion.calls[static_cast<unsigned>(
               krkr::frame_stats::MotionCallKind::EvaluateEmoteLayers)] == 1);
+}
+
+TEST_CASE("nested leaf rebuilds its fingerprint before skipping a final pass",
+          "[motionplayer][skip]") {
+    SkipModeGuard env;
+    setSkipMode("1");
+    motion::Player parent;
+    auto &root = *EvaluationTestAccess::runtime(parent);
+    installSnapshot(parent, root, makeSnapshot({ layerDict("child", 3) }));
+    REQUIRE(root.nodes.size() == 2);
+    auto &child = installChild(root.nodes[1]);
+    child.setParentPlayer(&parent);
+    auto &leaf = *EvaluationTestAccess::runtime(child);
+    installSnapshot(child, leaf, makeSnapshot({ layerDict("body", 0) }));
+
+    StatsScope stats;
+    parent.evaluateEmoteLayers();
+    REQUIRE(leaf.resultSerial == 1);
+    REQUIRE(leaf.resultFingerprintValid);
+    CHECK(stats.counters.fingerprintSaves == 1);
+
+    child.setOpacity(0.5);
+    REQUIRE(leaf.evaluationResultKind == EvaluationResultKind::Invalid);
+    parent.evaluateEmoteLayers();
+    REQUIRE(leaf.evaluationResultKind == EvaluationResultKind::Final);
+    REQUIRE(leaf.resultSerial == 2);
+    const bool tracing =
+        motion::detail::MotionEvaluationTrace::instance().enabled();
+    CHECK(leaf.resultFingerprintValid == tracing);
+    CHECK(stats.counters.fingerprintSaves == (tracing ? 2 : 1));
+
+    // Without a saved fingerprint the first stable pass must run in full.
+    if(!tracing) {
+        parent.evaluateEmoteLayers();
+        REQUIRE(leaf.resultSerial == 3);
+        REQUIRE(leaf.resultFingerprintValid);
+        CHECK(stats.counters.fingerprintSaves == 2);
+        CHECK(stats.counters.skipLayerHits == 0);
+    }
+    const auto serial = leaf.resultSerial;
+    parent.evaluateEmoteLayers();
+    CHECK(leaf.resultSerial == serial);
+    CHECK(stats.counters.skipLayerHits == 1);
 }
 
 TEST_CASE("independent final evaluations agree across reuse and invalidation",
@@ -929,6 +1310,19 @@ TEST_CASE("surface paths share parents only within one geometry pass",
     CHECK(nodes[4].surfaceAnchorX == 40.5);
     CHECK(nodes[5].surfaceAnchorX == 45.5);
 
+    StatsScope stats;
+    EvaluationTestAccess::geometry(player);
+    const bool reuse =
+        krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_NODE_CACHE", true);
+    CHECK(stats.counters.reusedAnchors == (reuse ? 5 : 0));
+    stats.counters.reusedAnchors = 0;
+    nodes[2].interpolatedCache.x = 4;
+    EvaluationTestAccess::geometry(player);
+    CHECK(nodes[2].surfaceAnchorX == 14.5);
+    CHECK(nodes[3].surfaceAnchorX == 13.5);
+    CHECK(stats.counters.reusedAnchors == (reuse ? 4 : 0));
+    stats.counters.reusedAnchors = 0;
+    nodes[2].interpolatedCache.x = 2;
     nodes[1].interpolatedCache.x = 20;
     nodes[4].interpolatedCache.x = 50;
     nodes[4].activeSlot().done = true;
@@ -938,6 +1332,7 @@ TEST_CASE("surface paths share parents only within one geometry pass",
     CHECK(nodes[3].surfaceAnchorX == 23.5);
     CHECK_FALSE(nodes[4].surfaceGeometryValid);
     CHECK(nodes[5].surfaceAnchorX == 55.5);
+    CHECK(stats.counters.reusedAnchors == 0);
 }
 
 TEST_CASE("surface cache tracks shared ancestors and sibling replacement",

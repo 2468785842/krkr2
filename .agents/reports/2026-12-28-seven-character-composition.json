@@ -1,0 +1,749 @@
+{
+  "date": "2026-12-28",
+  "source_commit": "3a9b32e65967cf4544a4d9d825fc56855826d8bb",
+  "reference_commit": "3a9b32e65967cf4544a4d9d825fc56855826d8bb",
+  "state": "dirty working tree",
+  "scope": "七人同屏下测量窗口密集更新区域合成对整帧、混合及纹理快照的影响。",
+  "environment": {
+    "os": "Windows x64",
+    "cpu": "Intel Core i5-9300H",
+    "gpu": "NVIDIA GeForce GTX 1650, Vulkan 610.62.0.0",
+    "compiler": "MSVC 19.44.35230.0",
+    "cmake": "4.4.2, Ninja",
+    "build": "Release /O2 /Ob2, SSE2, LTO=OFF, ENABLE_TESTS=ON, KRKR2_TEST_SCOPE=full, KRKR2_ENABLE_TRACY=OFF, KRKR2_ENABLE_UI_TEST_DRIVER=OFF"
+  },
+  "sha256": {
+    "before": "1bdb767bc666638108604e637acc11e88dc577b9bb66f9489bf0759a1c9866d4",
+    "after": "33780ae1266609f5f3cb852dbe45025ee16cf093dc067762c008949162206c43",
+    "production_sources_lf": {
+      "cpp/core/visual/layer/LayerIntf.cpp": "86e0dda2754c58703e56eba29552976565dd7001ceeab80982ec1d1b867b2d36",
+      "cpp/core/visual/layer/LayerManager.cpp": "850c8e8bf870db7dfc05ae536136a597ef507c4c70c1ffc4ebab8fc8b8f41f06",
+      "cpp/core/visual/layer/LayerManager.h": "2eb2e7df3c0a3cd49e937e79f86d1b7fd74c0c482931aa82575f237758be61d9",
+      "cpp/core/visual/layer/WindowUpdateRegion.h": "624cfeeb3778e32d4110d471b05911e1738c7e4245d2644f1222123791f08ce0",
+      "cpp/core/host/CMakeLists.txt": "b849560e47b5fc079fe7aa17dbe1802a78742901c88df980e170cefd497f83b0",
+      "cpp/core/visual/backend/sdlgpu/SdlGpu.cpp": "648799d861490150ba447edeea8c382ac3c03cec197da16a6034582ea9d55da9",
+      "cpp/core/visual/backend/sdlgpu/SdlGpu.h": "0a9e8278d3fc58adc2127258077d92f45a824ebc68875d8e9054d8a306c93c5c",
+      "cpp/core/visual/backend/sdlgpu/gen_shaders.py": "b7bf47a715d4d46e01e8e74f1467f89eda1cc74f193137920b4cd8ac9c88a1e1",
+      "cpp/core/visual/backend/sdlgpu/shaders/gpu_alpha.comp": "951bcae2761fb80703a676a84db4e6a0b6d8be965d81a109ad76a143c495b3ba"
+    }
+  },
+  "commands": [
+    "cmake --build out/windows/release --target krkr2 sdlgpu_tests pixel_authority_tests -j 4",
+    "ctest --test-dir out/windows/release/tests/unit/core/visual/backend/sdlgpu -R \"^sdlgpu_single_process$\" --output-on-failure --no-tests=error",
+    "ctest --test-dir out/windows/release/tests/unit/core/semantics -R \"^Dense window composition preserves holes and off-origin bounds\" --output-on-failure --no-tests=error",
+    "python out/vol1-perf/measure2.py cwAB <PREVIOUS_RELEASE> <NEW_RELEASE> 6 15",
+    "python out/vol1-perf/diag2.py cwStatsAB <PREVIOUS_RELEASE> <NEW_RELEASE> 10 6",
+    "python out/vol1-perf/measure2.py cwBA <NEW_RELEASE> <PREVIOUS_RELEASE> 6 15",
+    "python out/vol1-perf/diag2.py cwStatsBA <NEW_RELEASE> <PREVIOUS_RELEASE> 10 6",
+    "python out/vol1-perf/measure2.py cwIdleAB <PREVIOUS_RELEASE> <NEW_RELEASE> 6 15",
+    "python out/vol1-perf/diag2.py cwIdleStatsAB <PREVIOUS_RELEASE> <NEW_RELEASE> 10 6",
+    "python out/vol1-perf/meshHash.py cw240 <PREVIOUS_RELEASE> <NEW_RELEASE> 36 0",
+    "python tests/smoke/core/run_steps.py <GAME> --engine <NEW_RELEASE> --game-root <PRIVATE_COPY> --purge-savedata --output-dir out/vol1-perf/cwSteps",
+    "python out/vol1-perf/evdiag.py cwIdleGpuAB <PROBE> <PROBE> 10 6 KRKR2_GPU_ALPHA_COMPUTE=0 KRKR2_GPU_ALPHA_COMPUTE=1",
+    "python out/vol1-perf/evdiag.py cwIdleGpuBA <PROBE> <PROBE> 10 6 KRKR2_GPU_ALPHA_COMPUTE=1 KRKR2_GPU_ALPHA_COMPUTE=0",
+    "python out/vol1-perf/evdiag.py cwGpuAB <PROBE> <PROBE> 10 6 KRKR2_GPU_ALPHA_COMPUTE=0 KRKR2_GPU_ALPHA_COMPUTE=1",
+    "python out/vol1-perf/evdiag.py cwGpuBA <PROBE> <PROBE> 10 6 KRKR2_GPU_ALPHA_COMPUTE=1 KRKR2_GPU_ALPHA_COMPUTE=0",
+    "ctest --test-dir out/windows/release/tests/unit/core/semantics -R \"^Dense window composition|^Layer.mainImageBuffer|^copy9Patch|^getPixel keeps\" --output-on-failure --no-tests=error"
+  ],
+  "protocol": {
+    "scene": "独立无存档副本，1280×720，seed 0。标题 240 帧后按场景脚本初始化，经游戏自带 onScenarioExec 恢复 <SCENE>，再推进 40 帧。确认七个目标图层可见且各有可见图像子层，共 263 个。",
+    "local_only": "比较脚本与原始证据仅在本机 out/ 下。跨机器复测需自行准备游戏、场景恢复参数和对应二进制。",
+    "timing": "关闭诊断。主结果为 cwIdleAB 与 cwBA（先运行反序），每轮 15 对批次，每批 step(6)，共计每版 180 帧。每批交换调用先后，含一次读回和 RPC，截图在计时外。每轮再单独取第 371–430 帧的逐帧调用分位数。headless_fps 按 1000 除以平均毫秒耗时计算。",
+    "diagnostics": "第 281–340 帧使用 cwIdleStatsAB 与 cwStatsBA。开启 KRKR2_FRAME_STATS 与 KRKR2_RENDER_METRICS。frame_total_us 为宿主帧内时间，分项会重叠。超预算按大于 1000/30 毫秒统计，p95 取升序第 ceil(0.95×帧数) 项。",
+    "serial": "另取第 281–520 帧交替逐帧调用，含读回和 RPC。逐帧比较哈希并与各组测量对应帧交叉校验。"
+  },
+  "results": {
+    "before": {
+      "batch_ms_per_frame": [
+        74.247,
+        57.544,
+        51.61,
+        51.621,
+        50.23,
+        58.059,
+        49.259,
+        48.25,
+        55.666,
+        55.076,
+        48.485,
+        49.339,
+        50.871,
+        75.855,
+        69.845,
+        54.103,
+        66.058,
+        59.806,
+        55.536,
+        49.657,
+        47.472,
+        51.457,
+        47.496,
+        50.192,
+        48.967,
+        53.925,
+        52.584,
+        51.678,
+        51.102,
+        59.018
+      ],
+      "mean_ms": 54.834,
+      "median_of_means_ms": 51.649,
+      "headless_fps": 18.237,
+      "observed_p50_ms": 61.546,
+      "observed_p95_ms": 196.831,
+      "bulk_process_cpu_ms_per_frame": 57.118,
+      "process_million_cycles_per_frame": 131.687
+    },
+    "after": {
+      "batch_ms_per_frame": [
+        53.691,
+        48.42,
+        41.289,
+        41.583,
+        40.209,
+        40.006,
+        38.909,
+        39.209,
+        43.971,
+        42.695,
+        39.553,
+        41.579,
+        61.242,
+        65.955,
+        50.274,
+        44.02,
+        53.44,
+        48.184,
+        44.764,
+        40.113,
+        38.314,
+        38.681,
+        38.798,
+        40.861,
+        40.341,
+        39.582,
+        45.974,
+        45.339,
+        43.265,
+        55.815
+      ],
+      "mean_ms": 44.869,
+      "median_of_means_ms": 42.139,
+      "headless_fps": 22.287,
+      "observed_p50_ms": 48.934,
+      "observed_p95_ms": 135.077,
+      "bulk_process_cpu_ms_per_frame": 47.743,
+      "process_million_cycles_per_frame": 110.96
+    },
+    "batch_means_by_round_ms": [
+      {
+        "before": 56.397,
+        "after": 45.906
+      },
+      {
+        "before": 53.27,
+        "after": 43.833
+      }
+    ],
+    "mean_ms_reduction_percent": 18.172,
+    "headless_throughput_increase_percent": 22.208,
+    "faster_pairs": 29,
+    "total_pairs": 30,
+    "paired_median_ms_saved": 9.96,
+    "diagnostic_means": {
+      "frame_total_us": {
+        "before": 68027.975,
+        "after": 55987.7,
+        "reduction_percent": 17.699
+      },
+      "progress_us": {
+        "before": 29115.975,
+        "after": 28820.2,
+        "reduction_percent": 1.016
+      },
+      "draw_us": {
+        "before": 20615.0,
+        "after": 21393.333,
+        "reduction_percent": -3.776
+      },
+      "alpha_calls": {
+        "before": 1009.9,
+        "after": 319.367,
+        "reduction_percent": 68.376
+      },
+      "alpha_us": {
+        "before": 12951.255,
+        "after": 2098.903,
+        "reduction_percent": 83.794
+      },
+      "snapshots": {
+        "before": 1033.967,
+        "after": 31.45,
+        "reduction_percent": 96.958
+      },
+      "snapshot_bytes": {
+        "before": 30418559.133,
+        "after": 53585.4,
+        "reduction_percent": 99.824
+      },
+      "texture_copy_bytes": {
+        "before": 38504648.267,
+        "after": 15022917.467,
+        "reduction_percent": 60.984
+      },
+      "snapshot_us": {
+        "before": 3893.45,
+        "after": 325.95,
+        "reduction_percent": 91.628
+      },
+      "completed_regions": {
+        "before": 20.1,
+        "after": 20.1,
+        "reduction_percent": 0.0
+      },
+      "completed_area": {
+        "before": 799210.733,
+        "after": 799210.733,
+        "reduction_percent": 0.0
+      },
+      "draws": {
+        "before": 1032.633,
+        "after": 302,
+        "reduction_percent": 70.754
+      },
+      "draw_area": {
+        "before": 16381114.467,
+        "after": 17858197.667,
+        "reduction_percent": -9.017
+      },
+      "fill_calls": {
+        "before": 172.583,
+        "after": 38.883,
+        "reduction_percent": 77.47
+      },
+      "render_passes": {
+        "before": 1382.367,
+        "after": 300.0,
+        "reduction_percent": 78.298
+      },
+      "copy_passes": {
+        "before": 1083.2,
+        "after": 93.783,
+        "reduction_percent": 91.342
+      },
+      "submits": {
+        "before": 101.617,
+        "after": 76.183,
+        "reduction_percent": 25.029
+      },
+      "gpu_draws": {
+        "before": 1425.817,
+        "after": 264.5,
+        "reduction_percent": 81.449
+      },
+      "blend_replay_us": {
+        "before": 5356.663,
+        "after": 90.395,
+        "reduction_percent": 98.312
+      },
+      "submit_us": {
+        "before": 4172.075,
+        "after": 3203.192,
+        "reduction_percent": 23.223
+      },
+      "geometry_us": {
+        "before": 9897.175,
+        "after": 10210.025,
+        "reduction_percent": -3.161
+      },
+      "selection_us": {
+        "before": 4900.717,
+        "after": 5118.525,
+        "reduction_percent": -4.444
+      },
+      "bind_us": {
+        "before": 3600.75,
+        "after": 3903.45,
+        "reduction_percent": -8.407
+      },
+      "force_reload_us": {
+        "before": 2330.783,
+        "after": 2420.067,
+        "reduction_percent": -3.831
+      },
+      "sla_us": {
+        "before": 20600.725,
+        "after": 21378.233,
+        "reduction_percent": -3.774
+      },
+      "sla_prepare_us": {
+        "before": 6156.642,
+        "after": 6466.183,
+        "reduction_percent": -5.028
+      },
+      "sla_mask_us": {
+        "before": 2889.342,
+        "after": 2963.95,
+        "reduction_percent": -2.582
+      },
+      "sla_copy_us": {
+        "before": 9537.683,
+        "after": 9824.433,
+        "reduction_percent": -3.006
+      },
+      "sla_mesh_call_us": {
+        "before": 6721.5,
+        "after": 6906.75,
+        "reduction_percent": -2.756
+      },
+      "sla_mesh_items": {
+        "before": 205.533,
+        "after": 205.533,
+        "reduction_percent": 0.0
+      },
+      "sla_copied_items": {
+        "before": 229.917,
+        "after": 229.917,
+        "reduction_percent": 0.0
+      },
+      "sla_reused_items": {
+        "before": 33.083,
+        "after": 33.083,
+        "reduction_percent": 0.0
+      },
+      "grids": {
+        "before": 280.383,
+        "after": 280.383,
+        "reduction_percent": 0.0
+      },
+      "vertices": {
+        "before": 41374.383,
+        "after": 41374.383,
+        "reduction_percent": 0.0
+      },
+      "progress": {
+        "before": 7.0,
+        "after": 7.0,
+        "reduction_percent": 0.0
+      }
+    },
+    "diagnostic_frame_total_us_by_round": [
+      {
+        "before": 58345.317,
+        "after": 51663.667
+      },
+      {
+        "before": 77710.633,
+        "after": 60311.733
+      }
+    ],
+    "diagnostic_frame_time": {
+      "before": {
+        "frames": 120,
+        "mean_ms": 68.028,
+        "median_ms": 66.794,
+        "p95_ms": 90.98,
+        "headless_fps": 14.7,
+        "over_30fps_budget_frames": 120,
+        "over_30fps_budget_percent": 100.0
+      },
+      "after": {
+        "frames": 120,
+        "mean_ms": 55.988,
+        "median_ms": 56.758,
+        "p95_ms": 76.882,
+        "headless_fps": 17.861,
+        "over_30fps_budget_frames": 120,
+        "over_30fps_budget_percent": 100.0
+      }
+    },
+    "matching_diagnostic_bmps_per_round": 6,
+    "experimental_compute": {
+      "diagnostic_means": {
+        "frame_total_us": {
+          "before": 64209.767,
+          "after": 60034.133,
+          "reduction_percent": 6.503
+        },
+        "progress_us": {
+          "before": 34315.55,
+          "after": 32340.233,
+          "reduction_percent": 5.756
+        },
+        "draw_us": {
+          "before": 21666.508,
+          "after": 21861.333,
+          "reduction_percent": -0.899
+        },
+        "alpha_calls": {
+          "before": 319.367,
+          "after": 319.367,
+          "reduction_percent": 0.0
+        },
+        "alpha_us": {
+          "before": 4462.257,
+          "after": 2096.233,
+          "reduction_percent": 53.023
+        },
+        "snapshots": {
+          "before": 342.433,
+          "after": 31.45,
+          "reduction_percent": 90.816
+        },
+        "snapshot_bytes": {
+          "before": 27255364.2,
+          "after": 53585.4,
+          "reduction_percent": 99.803
+        },
+        "texture_copy_bytes": {
+          "before": 42224696.267,
+          "after": 15022917.467,
+          "reduction_percent": 64.421
+        },
+        "snapshot_us": {
+          "before": 1513.933,
+          "after": 332.283,
+          "reduction_percent": 78.052
+        },
+        "completed_regions": {
+          "before": 20.1,
+          "after": 20.1,
+          "reduction_percent": 0.0
+        },
+        "completed_area": {
+          "before": 799210.733,
+          "after": 799210.733,
+          "reduction_percent": 0.0
+        },
+        "draws": {
+          "before": 302,
+          "after": 302,
+          "reduction_percent": 0.0
+        },
+        "draw_area": {
+          "before": 17858197.667,
+          "after": 17858197.667,
+          "reduction_percent": 0.0
+        },
+        "fill_calls": {
+          "before": 38.883,
+          "after": 38.883,
+          "reduction_percent": 0.0
+        },
+        "render_passes": {
+          "before": 610.983,
+          "after": 300.0,
+          "reduction_percent": 50.899
+        },
+        "copy_passes": {
+          "before": 404.767,
+          "after": 93.783,
+          "reduction_percent": 76.83
+        },
+        "submits": {
+          "before": 76.183,
+          "after": 76.183,
+          "reduction_percent": 0.0
+        },
+        "gpu_draws": {
+          "before": 575.483,
+          "after": 264.5,
+          "reduction_percent": 54.039
+        },
+        "blend_replay_us": {
+          "before": 1887.629,
+          "after": 88.569,
+          "reduction_percent": 95.308
+        },
+        "submit_us": {
+          "before": 3320.758,
+          "after": 3292.992,
+          "reduction_percent": 0.836
+        },
+        "geometry_us": {
+          "before": 10636.967,
+          "after": 10628.333,
+          "reduction_percent": 0.081
+        },
+        "selection_us": {
+          "before": 5231.075,
+          "after": 5336.583,
+          "reduction_percent": -2.017
+        },
+        "bind_us": {
+          "before": 4043.258,
+          "after": 4017.892,
+          "reduction_percent": 0.627
+        },
+        "force_reload_us": {
+          "before": 2464.542,
+          "after": 2487.2,
+          "reduction_percent": -0.919
+        },
+        "sla_us": {
+          "before": 21650.708,
+          "after": 21846.142,
+          "reduction_percent": -0.903
+        },
+        "sla_prepare_us": {
+          "before": 6557.733,
+          "after": 6529.1,
+          "reduction_percent": 0.437
+        },
+        "sla_mask_us": {
+          "before": 2956.758,
+          "after": 2992.3,
+          "reduction_percent": -1.202
+        },
+        "sla_copy_us": {
+          "before": 9991.15,
+          "after": 10160.542,
+          "reduction_percent": -1.695
+        },
+        "sla_mesh_call_us": {
+          "before": 6940.975,
+          "after": 7055.683,
+          "reduction_percent": -1.653
+        },
+        "sla_mesh_items": {
+          "before": 205.533,
+          "after": 205.533,
+          "reduction_percent": 0.0
+        },
+        "sla_copied_items": {
+          "before": 229.917,
+          "after": 229.917,
+          "reduction_percent": 0.0
+        },
+        "sla_reused_items": {
+          "before": 33.083,
+          "after": 33.083,
+          "reduction_percent": 0.0
+        },
+        "grids": {
+          "before": 280.383,
+          "after": 280.383,
+          "reduction_percent": 0.0
+        },
+        "vertices": {
+          "before": 41374.383,
+          "after": 41374.383,
+          "reduction_percent": 0.0
+        },
+        "progress": {
+          "before": 7.0,
+          "after": 7.0,
+          "reduction_percent": 0.0
+        }
+      },
+      "diagnostic_frame_total_us_by_round": [
+        {
+          "before": 66442.383,
+          "after": 60789.367
+        },
+        {
+          "before": 61977.15,
+          "after": 59278.9
+        }
+      ],
+      "diagnostic_frame_time": {
+        "before": {
+          "frames": 120,
+          "mean_ms": 64.21,
+          "median_ms": 61.46,
+          "p95_ms": 87.159,
+          "headless_fps": 15.574,
+          "over_30fps_budget_frames": 120,
+          "over_30fps_budget_percent": 100.0
+        },
+        "after": {
+          "frames": 120,
+          "mean_ms": 60.034,
+          "median_ms": 56.269,
+          "p95_ms": 78.481,
+          "headless_fps": 16.657,
+          "over_30fps_budget_frames": 120,
+          "over_30fps_budget_percent": 100.0
+        }
+      },
+      "matching_diagnostic_bmps_per_round": 6,
+      "sha256": "33780ae1266609f5f3cb852dbe45025ee16cf093dc067762c008949162206c43",
+      "final_mode": "默认开启",
+      "comparison": "同一试验构建开启密集区域合成，before 关闭计算着色器，after 开启。第 281–340 帧正反各一轮。"
+    },
+    "concurrent_workload": {
+      "reason": "初次正序组与另一实际窗口、单测部分重叠，初次计算开关反序组也遇到其他窗口。保留原始对照，主结果另取无并行测试的批次。",
+      "timing": {
+        "before": {
+          "batch_ms_per_frame": [
+            255.917,
+            133.167,
+            217.566,
+            110.987,
+            137.252,
+            140.181,
+            167.677,
+            204.474,
+            194.624,
+            148.845,
+            161.937,
+            136.138,
+            117.177,
+            166.285,
+            131.788
+          ],
+          "mean_ms": 161.601,
+          "median_of_means_ms": 148.845,
+          "headless_fps": 6.188,
+          "observed_p50_ms": 134.205,
+          "observed_p95_ms": 231.366,
+          "bulk_process_cpu_ms_per_frame": 143.576,
+          "process_million_cycles_per_frame": 338.822
+        },
+        "after": {
+          "batch_ms_per_frame": [
+            265.34,
+            114.431,
+            164.156,
+            105.623,
+            142.17,
+            102.153,
+            134.9,
+            102.289,
+            99.638,
+            107.965,
+            97.07,
+            94.532,
+            108.433,
+            157.465,
+            121.203
+          ],
+          "mean_ms": 127.825,
+          "median_of_means_ms": 108.433,
+          "headless_fps": 7.823,
+          "observed_p50_ms": 116.192,
+          "observed_p95_ms": 174.38,
+          "bulk_process_cpu_ms_per_frame": 112.674,
+          "process_million_cycles_per_frame": 266.576
+        }
+      },
+      "diagnostics": {
+        "before": {
+          "frames": 60,
+          "mean_ms": 136.368,
+          "median_ms": 133.921,
+          "p95_ms": 180.822,
+          "headless_fps": 7.333,
+          "over_30fps_budget_frames": 60,
+          "over_30fps_budget_percent": 100.0
+        },
+        "after": {
+          "frames": 60,
+          "mean_ms": 100.473,
+          "median_ms": 101.085,
+          "p95_ms": 122.524,
+          "headless_fps": 9.953,
+          "over_30fps_budget_frames": 60,
+          "over_30fps_budget_percent": 100.0
+        }
+      },
+      "compute_toggle_diagnostics": {
+        "before": {
+          "frames": 120,
+          "mean_ms": 79.222,
+          "median_ms": 75.08,
+          "p95_ms": 118.368,
+          "headless_fps": 12.623,
+          "over_30fps_budget_frames": 120,
+          "over_30fps_budget_percent": 100.0
+        },
+        "after": {
+          "frames": 120,
+          "mean_ms": 92.612,
+          "median_ms": 79.364,
+          "p95_ms": 176.267,
+          "headless_fps": 10.798,
+          "over_30fps_budget_frames": 120,
+          "over_30fps_budget_percent": 100.0
+        }
+      },
+      "compute_toggle_alpha_us": {
+        "before": 5633.662,
+        "after": 3190.59,
+        "reduction_percent": 43.366
+      }
+    },
+    "interleaved_step1_240": {
+      "before": {
+        "frames": 240,
+        "mean_ms": 79.24,
+        "median_ms": 71.238,
+        "p95_ms": 141.457,
+        "headless_fps": 12.62,
+        "over_30fps_budget_frames": 239,
+        "over_30fps_budget_percent": 99.583
+      },
+      "after": {
+        "frames": 240,
+        "mean_ms": 63.362,
+        "median_ms": 57.954,
+        "p95_ms": 115.393,
+        "headless_fps": 15.782,
+        "over_30fps_budget_frames": 239,
+        "over_30fps_budget_percent": 99.583
+      },
+      "faster_pairs": 237
+    },
+    "checks": {
+      "matching_start_and_end_layer_state_across_versions": true,
+      "all_processes_exited_normally": true,
+      "matching_bmps_per_round": 15,
+      "matching_standard_steps": 19,
+      "default_matched_frames": [
+        280,
+        "281–520"
+      ],
+      "matched_step1_frame_ranges": {
+        "cwIdleAB": [
+          371,
+          430
+        ],
+        "cwBA": [
+          371,
+          430
+        ],
+        "cwAB": [
+          371,
+          430
+        ],
+        "cw240": [
+          281,
+          520
+        ]
+      },
+      "serial_distinct_hashes_281_520": 240,
+      "warm_frame_hash": "7791338294478323244",
+      "last_frame_hash": "17326903160274537431",
+      "sdlgpu_single_process": {
+        "cases": 216,
+        "assertions": 27555,
+        "failed": 0
+      },
+      "pixel_authority": {
+        "cases": 5,
+        "failed": 0,
+        "dense_modes": [
+          "默认",
+          "KRKR2_GPU_ALPHA_COMPUTE=0",
+          "KRKR2_GPU_ALPHA_COMPUTE=0 KRKR2_WINDOW_DENSE=0"
+        ]
+      }
+    }
+  },
+  "observations": [
+    "同一段的提交和快照均下降。覆盖集合不变，临时目标内的图层绘制面积增加。",
+    "诊断版的动画求值与分层复制仍是两个大项。透明混合、快照与提交等区间会嵌套，不可相加。",
+    "30 FPS 对应每帧 33.33 ms，批次与逐帧数据都未达到目标。"
+  ],
+  "limits": "Windows x64、Vulkan、Release 无头场景。主机负载有波动，连续 240 帧开头与先前高负载时段相邻，所有样本都保留。计算派发不计入图形 draws，计时为 CPU 墙钟。未测真实窗口刷新、完整剧情、音频及其他平台。"
+}

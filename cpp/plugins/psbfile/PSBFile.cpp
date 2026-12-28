@@ -15,10 +15,29 @@ namespace PSB {
     namespace {
         void seekChecked(TJS::tTJSBinaryStream *stream, std::uint64_t position,
                          std::uint64_t length = 1) {
-            if(position > stream->GetSize() ||
-               length > stream->GetSize() - position)
+            const auto size = stream->GetSize();
+            if(position > size || length > size - position)
                 throw std::runtime_error("PSB offset outside input");
             stream->SetPosition(position);
+        }
+        void appendEntry(const std::shared_ptr<PSBDictionary> &dictionary,
+                         const std::string &name,
+                         const std::shared_ptr<IPSBValue> &obj) {
+            if(!obj)
+                return;
+            switch(obj->kind()) {
+                case ValueKind::Dictionary:
+                case ValueKind::List:
+                    static_cast<IPSBChild *>(obj.get())->parent = dictionary;
+                    break;
+                case ValueKind::Resource:
+                    static_cast<PSBResource *>(obj.get())->parents.push_back(
+                        dictionary);
+                    break;
+                default:
+                    break;
+            }
+            dictionary->emplace(name, obj);
         }
     } // namespace
 
@@ -156,7 +175,7 @@ namespace PSB {
                     pos, nameIdx, PSBFile::names.size());
                 continue;
             }
-            auto name = PSBFile::names[nameIdx];
+            const auto &name = PSBFile::names[nameIdx];
             std::shared_ptr<PSB::IPSBValue> obj = nullptr;
             std::uint32_t offset = 0;
             if(i < offsets.size()) {
@@ -170,17 +189,7 @@ namespace PSB {
                     pos, i, offsets.size());
             }
 
-            if(obj != nullptr) {
-                if(auto *c = dynamic_cast<IPSBChild *>(obj.get())) {
-                    c->parent = dictionary;
-                }
-
-                if(auto *s = dynamic_cast<IPSBSingleton *>(obj.get())) {
-                    s->parents.push_back(dictionary);
-                }
-
-                dictionary->emplace(name, obj);
-            }
+            appendEntry(dictionary, name, obj);
 
             if(lazyLoad && offset == maxOffset) {
                 endPos = stream->GetPosition();
@@ -214,20 +223,9 @@ namespace PSB {
                 throw std::runtime_error("Invalid PSB v1 key type");
             std::uint32_t nameIdx = 0;
             stream->ReadBuffer(&nameIdx, width);
-            auto name = PSBFile::names.at(nameIdx);
+            const auto &name = PSBFile::names.at(nameIdx);
             auto obj = unpack(stream, lazyLoad);
-            if(obj != nullptr) {
-
-                if(auto *c = dynamic_cast<IPSBChild *>(obj.get())) {
-                    c->parent = dictionary;
-                }
-
-                if(auto *s = dynamic_cast<IPSBSingleton *>(obj.get())) {
-                    s->parents.push_back(dictionary);
-                }
-
-                dictionary->emplace(name, obj);
-            }
+            appendEntry(dictionary, name, obj);
 
             if(lazyLoad && offset == maxOffset) {
                 endPos = stream->GetPosition();
@@ -291,10 +289,28 @@ namespace PSB {
             case PSB::PSBObjType::StringN2:
             case PSB::PSBObjType::StringN3:
             case PSB::PSBObjType::StringN4: {
-                auto str = std::make_unique<PSB::PSBString>(
-                    typeByte -
-                        static_cast<std::int8_t>(PSB::PSBObjType::StringN1) + 1,
-                    stream);
+                const int width = typeByte -
+                    static_cast<std::int8_t>(PSB::PSBObjType::StringN1) + 1;
+                // 初次解包读取的是固定的内存流，成员按偏移寻址。仅复用
+                // 已解码的值，各引用仍获得独立对象。公开的延迟读取和
+                // loadString 保留原查找及流位置语义。
+                if(!lazyLoad && !_loadingStrings.empty()) {
+                    auto str = std::make_shared<PSBString>(width, stream);
+                    const auto idx = *str->index;
+                    auto &slot = _loadingStrings.at(idx);
+                    if(slot) {
+                        str->value = strings[slot - 1].value;
+                    } else {
+                        seekChecked(stream,
+                                    std::uint64_t(_header.offsetStringsData) +
+                                        stringOffsets.value[idx]);
+                        str->value = Extension::readStringZeroTrim(stream);
+                        strings.emplace_back(*str);
+                        slot = static_cast<std::uint32_t>(strings.size());
+                    }
+                    return str;
+                }
+                auto str = std::make_unique<PSBString>(width, stream);
                 if(lazyLoad) {
                     const auto foundStr = std::find_if(
                         strings.begin(), strings.end(),
@@ -544,7 +560,9 @@ namespace PSB {
         }
 
         stream->SetPosition(_header.offsetEntries);
+        _loadingStrings.resize(stringOffsets.value.size());
         auto obj = unpack(stream);
+        std::vector<std::uint32_t>().swap(_loadingStrings);
         if(!obj) {
             G_PluginLog.error("Can not parse objects");
             return false;

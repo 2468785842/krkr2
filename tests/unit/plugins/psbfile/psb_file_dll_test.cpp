@@ -5,15 +5,129 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include "psbfile/PSBFile.h"
+#include "psbfile/PSBMediaRegistry.h"
+#include "StorageIntf.h"
 #include "psbfile/resources/ImageMetadata.h"
 #include "test_config.h"
+#include "tjsArray.h"
 #include "UtilStreams.h"
+
+TEST_CASE("PSB alias registration keeps independent data and container order",
+          "[psbfile]") {
+    auto root = std::make_shared<PSB::PSBDictionary>();
+    auto direct = std::make_shared<PSB::PSBResource>();
+    auto nested = std::make_shared<PSB::PSBResource>();
+    direct->data = { 11 };
+    nested->data = { 22 };
+    auto list = std::make_shared<PSB::PSBList>(3);
+    list->push_back(std::make_shared<PSB::PSBString>("ignored"));
+    list->push_back(nested);
+    root->emplace("item", direct);
+    root->emplace("group", list);
+    // The nested item under unit.psb overrides the direct item registered
+    // by the first container, independently of dictionary traversal order.
+    const std::vector<ttstr> containers{ TJS_W("unit.psb/group/2"),
+                                         TJS_W("unit.PSB"), TJS_W("unit.psb"),
+                                         TJS_W("alias.psb") };
+    auto child = std::make_shared<PSB::PSBDictionary>();
+    child->emplace("item", nested);
+    list->push_back(child);
+    PSB::registerRootResources(containers, root);
+    direct->data.front() = 33;
+    nested->data.front() = 44;
+    auto read = [](const ttstr &path) {
+        std::unique_ptr<tTJSBinaryStream> stream(
+            TVPCreateStream(path, TJS_BS_READ));
+        REQUIRE(stream);
+        REQUIRE(stream->GetSize() == 1);
+        return stream->ReadI8LE();
+    };
+    CHECK(read(TJS_W("psb://unit.psb/item")) == 11);
+    CHECK(read(TJS_W("psb://alias.psb/group/1")) == 22);
+    CHECK(read(TJS_W("psb://unit.psb/group/2/item")) == 22);
+    CHECK(read(TJS_W("psb://unit.psb/group/2/group/1")) == 22);
+}
+
+TEST_CASE("PSB preparation keeps the active alias until publication",
+          "[psbfile]") {
+    const ttstr name(TJS_W("pending.psb"));
+    auto read = [] {
+        std::unique_ptr<tTJSBinaryStream> stream(
+            TVPCreateStream(TJS_W("psb://pending.psb/item"), TJS_BS_READ));
+        REQUIRE(stream);
+        return stream->ReadI8LE();
+    };
+    auto root = std::make_shared<PSB::PSBDictionary>();
+    auto item = std::make_shared<PSB::PSBResource>();
+    item->data = { 7 };
+    root->emplace("item", item);
+    PSB::registerRootResources(name, root);
+    item->data.front() = 9;
+    const auto entries = PSB::prepareRootResources(root);
+    root.reset();
+    CHECK(read() == 7);
+    PSB::registerPreparedResources({ name }, entries);
+    item->data.front() = 11;
+    CHECK(read() == 9);
+}
+
+TEST_CASE("PSB conversion preserves nested TJS bindings and signed words",
+          "[psbfile][tjs]") {
+    auto words = std::make_shared<PSB::PSBArray>();
+    words->value = { 0x7fffffffu, 0x80000000u, 0xffffffffu };
+    auto dict = std::make_shared<PSB::PSBDictionary>();
+    dict->emplace("数值", words);
+    PSB::PSBList list(2);
+    list.push_back(dict);
+    list.push_back(dict);
+
+    const auto bound = [](const tTJSVariant &value) {
+        REQUIRE(value.Type() == tvtObject);
+        auto *object = value.AsObjectNoAddRef();
+        REQUIRE(object != nullptr);
+        CHECK(value.AsObjectThisNoAddRef() == object);
+        return object;
+    };
+    const auto element = [](iTJSDispatch2 *array, int index) {
+        tTJSVariant value;
+        REQUIRE(TJS_SUCCEEDED(array->PropGetByNum(0, index, &value, array)));
+        return value;
+    };
+    const auto converted = list.toTJSVal();
+    auto *outer = bound(converted);
+    REQUIRE(TJSGetArrayElementCount(outer) == 2);
+    const auto first = element(outer, 0);
+    const auto second = element(outer, 1);
+    REQUIRE(bound(first) != bound(second));
+    const auto readWords = [&](const tTJSVariant &item) {
+        auto *object = bound(item);
+        tTJSVariant value;
+        REQUIRE(TJS_SUCCEEDED(
+            object->PropGet(0, TJS_W("数值"), nullptr, &value, object)));
+        return value;
+    };
+    const auto left = readWords(first);
+    const auto right = readWords(second);
+    auto *array = bound(left);
+    REQUIRE(array != bound(right));
+    REQUIRE(TJSGetArrayElementCount(array) == 3);
+    CHECK(element(array, 0).AsInteger() == 2147483647);
+    CHECK(element(array, 1).AsInteger() == -2147483647 - 1);
+    CHECK(element(array, 2).AsInteger() == -1);
+    tTJSVariant added(42);
+    tTJSVariant *args[] = { &added };
+    REQUIRE(TJS_SUCCEEDED(
+        array->FuncCall(0, TJS_W("add"), nullptr, nullptr, 1, args, array)));
+    CHECK(TJSGetArrayElementCount(array) == 4);
+    CHECK(TJSGetArrayElementCount(bound(right)) == 3);
+}
 
 TEST_CASE("read psbfile ezsave.pimg") {
     PSB::PSBFile f;
@@ -287,4 +401,91 @@ TEST_CASE("PSB v4 reads extra chunks alongside empty regular tables") {
         bytes[4] = 5;
         REQUIRE_FALSE(load());
     }
+}
+
+TEST_CASE("PSB stream retains only referenced strings in index order") {
+    // v2 dictionary with a single empty key whose value is a list.
+    std::vector<std::uint8_t> bytes{ 'P', 'S', 'B', 0, 2 };
+    bytes.resize(40);
+    bytes[8] = bytes[12] = 40;
+    bytes.insert(bytes.end(), { 13, 0, 12, 13, 1, 13, 0, 13, 1, 13, 0 });
+    bytes[36] = static_cast<std::uint8_t>(bytes.size());
+    bytes.insert(bytes.end(),
+                 { 0x21, 13, 1, 13, 0, 13, 1, 13, 0, 0x20, 13, 6, 13, 0, 2, 4,
+                   6, 8, 10 });
+    const std::vector<std::uint8_t> refs{ 3, 0, 3, 2, 0, 4 };
+    for(auto index : refs)
+        bytes.insert(bytes.end(), { 0x15, index });
+    const auto lastIndex = bytes.size() - 1;
+    // Index 0 is empty, 1 is unused, and 3 and 4 share their string data.
+    bytes[16] = static_cast<std::uint8_t>(bytes.size());
+    bytes.insert(bytes.end(), { 13, 5, 13, 0, 1, 3, 5, 5 });
+    bytes[20] = static_cast<std::uint8_t>(bytes.size());
+    bytes.insert(bytes.end(), { 0, 'u', 0, 'b', 0, 'a', 0 });
+    bytes[24] = bytes[28] = static_cast<std::uint8_t>(bytes.size());
+    bytes.insert(bytes.end(), { 13, 0, 12 });
+    bytes[32] = static_cast<std::uint8_t>(bytes.size());
+
+    PSB::PSBFile file;
+    auto load = [&] {
+        tTVPMemoryStream stream(bytes.data(),
+                                static_cast<tjs_uint>(bytes.size()));
+        return file.loadPSBStream(&stream);
+    };
+    REQUIRE(load());
+    const auto root = file.getObjects();
+    REQUIRE(root);
+    const auto list = std::dynamic_pointer_cast<PSB::PSBList>((*root)[""]);
+    REQUIRE(list);
+    CHECK(list->parent.lock() == root);
+    REQUIRE(list->size() == refs.size());
+    CHECK((*list)[0] != (*list)[2]);
+    const std::vector<std::string> values{ "", "u", "b", "a", "a" };
+    for(size_t i = 0; i < refs.size(); ++i) {
+        const auto item = std::dynamic_pointer_cast<PSB::PSBString>(
+            (*list)[static_cast<int>(i)]);
+        REQUIRE(item);
+        CHECK(item->index == refs[i]);
+        CHECK(item->value == values[refs[i]]);
+    }
+    SECTION("out of range after valid references") { bytes[lastIndex] = 5; }
+    SECTION("reference into an empty table") { bytes[16] = bytes[24]; }
+    REQUIRE_FALSE(load());
+    REQUIRE(file.getObjects() == root);
+    const std::vector<unsigned> sorted{ 0, 2, 3, 4 };
+    REQUIRE(file.strings.size() == sorted.size());
+    for(size_t i = 0; i < sorted.size(); ++i) {
+        CHECK(file.strings[i].index == sorted[i]);
+        CHECK(file.strings[i].value == values[sorted[i]]);
+    }
+}
+
+TEST_CASE(
+    "PSB arrays decode little endian widths across a 256 entry boundary") {
+    for(unsigned width = 1; width <= 4; ++width) {
+        CAPTURE(width);
+        std::vector<std::uint8_t> bytes{
+            3, 1, static_cast<std::uint8_t>(12 + width)
+        };
+        std::vector<std::uint32_t> expected;
+        for(unsigned i = 0; i < 259; ++i) {
+            const auto word = 0xf0a15bc7u + i * 0x01030507u;
+            expected.push_back(word & (UINT32_MAX >> (8 * (4 - width))));
+            for(unsigned j = 0; j < width; ++j)
+                bytes.push_back(static_cast<std::uint8_t>(word >> (8 * j)));
+        }
+        const auto end = static_cast<tjs_uint>(bytes.size());
+        bytes.push_back(0x5a);
+        tTVPMemoryStream stream(bytes.data(), end + 1);
+        const PSB::PSBArray array(2, &stream);
+        CHECK(array.entryLength == width);
+        CHECK(array.value == expected);
+        CHECK(stream.GetPosition() == end);
+        tTVPMemoryStream truncated(bytes.data(), end - 1);
+        REQUIRE_THROWS_AS(PSB::PSBArray(2, &truncated), std::runtime_error);
+    }
+    std::uint8_t invalid[]{ 1, 17, 0, 0, 0, 0, 0 };
+    tTVPMemoryStream stream(invalid, sizeof(invalid));
+    REQUIRE_THROWS_AS(PSB::PSBArray(1, &stream), std::runtime_error);
+    REQUIRE_THROWS_AS(PSB::PSBArray(5, &stream), std::runtime_error);
 }

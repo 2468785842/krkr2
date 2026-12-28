@@ -28,6 +28,8 @@
 #include "PhysicsControl.h"
 #include "MotionNode.h"
 
+class tTVPBaseBitmap;
+
 namespace motion {
     class SourceCache;
     class Player;
@@ -242,6 +244,15 @@ namespace motion::detail {
         std::shared_ptr<const PSB::PSBDictionary> root;
         std::unordered_map<std::string, std::shared_ptr<const PSB::PSBResource>>
             resourcesByPath;
+        // 主线程按源名解析图标。只保留该资源视图的几何值，不持有像素或节点。
+        struct IconGeometry {
+            int width, height;
+            double originX, originY;
+        };
+        std::unordered_map<std::string, IconGeometry> iconGeometry;
+        // Only embedded, untinted icons. No Layer, callback or Player here.
+        std::unordered_map<std::string, std::shared_ptr<tTVPBaseBitmap>>
+            preparedIcons;
         // Dictionary owns the data. Aliasing C++ handles retain the dictionary
         // without creating a strong reference from the data back to its owner.
         std::weak_ptr<tTJSVariant> module;
@@ -504,16 +515,40 @@ namespace motion::detail {
         const MotionParameterEntry *boundParameterData = nullptr;
         size_t boundParameterCount = 0;
         size_t boundNodeCount = 0;
+        // Only the matching order survives a binding pass. Player pointers,
+        // particle membership, entry addresses and values are always live.
+        struct ParameterBindingIndex {
+            struct Entry {
+                std::string id;
+                size_t next;
+            };
+            struct Label {
+                std::string name;
+                size_t full, suffix;
+            };
+            std::vector<Entry> entries;
+            std::vector<Label> labels;
+        };
+        ParameterBindingIndex parameterBindings;
         // Persistent node tree for updateLayers pipeline. Aligned to
         // libkrkr2.so Player+200 (std::deque of MotionNode). The constructor
         // creates index 0 as the root node; loaded layer trees append real
         // nodes at indices [1,end) during Player_buildNodeTree (0x6B51F0).
         std::deque<MotionNode> nodes;
+        struct CachedFrame {
+            std::weak_ptr<const PSB::PSBDictionary> frame;
+            MotionNode::ClipSlot decoded;
+        };
         // One entry per non-root slot of the last forced build. A replaced
         // layer must miss even if its label, node index and address recur.
         struct CachedNodeDefaults {
             std::weak_ptr<const PSB::PSBDictionary> layer;
             MotionNodeDefaults defaults;
+            // At most the two authored E-mote keys. No player overrides,
+            // interpolated fields or selection decisions are kept here.
+            std::vector<CachedFrame> frames;
+            // Numeric frame references depend on the current root list.
+            std::optional<bool> directHasSource;
         };
         std::optional<std::vector<CachedNodeDefaults>> reloadNodeDefaults;
         std::shared_ptr<const LayerDependencies> layerDependencies;
@@ -708,6 +743,7 @@ namespace motion::detail {
         std::shared_ptr<CharacterProjectionCache> characterProjections;
         void resetMotionCaches() {
             reloadNodeDefaults.reset();
+            parameterBindings = {};
             layerDependencies.reset();
             dirtyPrediction.reset();
             characterProjections.reset();
@@ -847,6 +883,11 @@ namespace motion::detail {
 
     std::shared_ptr<MotionSnapshot> loadMotionSnapshot(const ttstr &path,
                                                        tjs_int decryptSeed);
+    std::shared_ptr<MotionSnapshot>
+    prepareMotionSnapshot(const ttstr &path,
+                          const std::shared_ptr<PSB::PSBFile> &file);
+    size_t prepareEmbeddedIcon(MotionSnapshot &snapshot, const std::string &key,
+                               size_t remainingBytes);
     tTJSVariant loadPSBVariant(const ttstr &path, tjs_int decryptSeed);
 
     void

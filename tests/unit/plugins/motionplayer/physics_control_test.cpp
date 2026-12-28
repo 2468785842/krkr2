@@ -49,7 +49,7 @@ namespace {
         }
         return rule;
     }
-}
+} // namespace
 
 TEST_CASE("response curve is symmetric, monotonic and bounded",
           "[motionplayer][physics]") {
@@ -76,10 +76,8 @@ TEST_CASE("reset keeps only enabled rules with usable data",
     ChainRule disabledChain =
         makeChain("hair2", "var_lr", "var_lrm", "var_ud", 3, false);
 
-    physics.reset({ makeBust("bust", "var_lr", "var_ud"), disabled }, { hair,
-                                                                       noSegments,
-                                                                       disabledChain },
-                  {});
+    physics.reset({ makeBust("bust", "var_lr", "var_ud"), disabled },
+                  { hair, noSegments, disabledChain }, {});
     CHECK_FALSE(physics.empty());
     CHECK(physics.needsAnchor("bust"));
     CHECK(physics.needsAnchor("hair1"));
@@ -87,7 +85,8 @@ TEST_CASE("reset keeps only enabled rules with usable data",
     CHECK_FALSE(physics.needsAnchor("hair2"));
 }
 
-TEST_CASE("physics without anchors publishes nothing", "[motionplayer][physics]") {
+TEST_CASE("physics without anchors publishes nothing",
+          "[motionplayer][physics]") {
     EmotePhysics physics;
     physics.reset({ makeBust("bust", "var_lr", "var_ud") },
                   { makeChain("hair1", "var_lr", "var_lrm", "var_ud", 2) }, {});
@@ -136,7 +135,8 @@ TEST_CASE("anchored bust settles back to rest", "[motionplayer][physics]") {
 TEST_CASE("wind excites hair chains and stops on request",
           "[motionplayer][physics]") {
     EmotePhysics physics;
-    physics.reset({}, { makeChain("hair1", "var_lr", "var_lrm", "var_ud", 3) }, {});
+    physics.reset({}, { makeChain("hair1", "var_lr", "var_lrm", "var_ud", 3) },
+                  {});
 
     physics.beginAnchors();
     physics.setAnchor("hair1", PhysicsVec3(0.0, 0.0));
@@ -512,12 +512,25 @@ TEST_CASE("emote source geometry is consumed and restored on the next pass",
     node.originX = -3;
     node.originY = -4;
     node.sourceGeometryRefreshed = true;
+    REQUIRE(snapshot->iconGeometry.empty());
+    auto pixels = std::make_shared<PSB::PSBResource>();
+    pixels->data.resize(120 * 80 * 4);
+    snapshot->resourcesByPath["source/group/icon/test/pixel"] = pixels;
     player.evaluateEmoteLayers();
     REQUIRE(node.clipW == 120);
     REQUIRE(node.clipH == 80);
     REQUIRE(node.originX == 17);
     REQUIRE(node.originY == 9);
     REQUIRE_FALSE(node.sourceGeometryRefreshed);
+    REQUIRE(snapshot->iconGeometry.count("src/group/test") == 1);
+    node.clipW = -5;
+    player.evaluateEmoteLayers();
+    CHECK(node.clipW == 120);
+    MotionSnapshot attached;
+    auto local = *snapshot;
+    mergeAttachedSnapshotResources(local, attached);
+    CHECK(local.iconGeometry.empty());
+    CHECK(snapshot->iconGeometry.size() == 1);
 }
 
 TEST_CASE("tree shape fingerprint tracks topology but not geometry fields",

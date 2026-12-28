@@ -14,6 +14,7 @@
 #include <list>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <utility>
 
 #include "tjs.h"
@@ -54,6 +55,8 @@ namespace motion {
 
         SourceCache();
         SourceCache(tTJSVariant owner, tjs_int layerType);
+        SourceCache(const SourceCache &) = delete;
+        SourceCache &operator=(const SourceCache &) = delete;
         ~SourceCache();
 
         void bindRuntime(detail::PlayerRuntime *runtime,
@@ -74,6 +77,7 @@ namespace motion {
             const ttstr &name, const tTJSVariant &currentSource, int blendMode,
             const std::array<std::uint32_t, 4> &packedColors);
         tTJSVariant findSource(ttstr name);
+        tTJSVariant findPreparedSource(const std::string &key);
         void clearCache();
         void eraseSource(ttstr name);
         void refreshLayerRevisions();
@@ -91,12 +95,14 @@ namespace motion {
         Entry *findEntry(const std::string &key, int blendMode,
                          const std::array<std::uint32_t, 4> &packedColors);
         Entry *findEntryByKey(const std::string &key);
+        void indexFront();
         Entry &ensureEntry(const std::string &key,
                            const std::string &resolvedKey, int blendMode,
                            const std::array<std::uint32_t, 4> &packedColors);
         bool ensureEntryBackingBitmap(
             Entry &entry, const std::string &key, int blendMode,
-            const std::array<std::uint32_t, 4> &packedColors);
+            const std::array<std::uint32_t, 4> &packedColors,
+            std::shared_ptr<tTVPBaseBitmap> *layerImage = nullptr);
         void releaseEntryTexture(Entry &entry);
         void releaseEntries(std::list<Entry> entries);
         tTJSVariant loadRawSourceVariant(const ttstr &name,
@@ -109,6 +115,9 @@ namespace motion {
         detail::PlayerRuntime *_runtime = nullptr;
         ResourceManager *_resourceManager = nullptr;
         std::list<Entry> _entries;
+        // 每个名字仅指向链表中第一个匹配项，不持有额外的 TJS 引用。
+        std::unordered_map<std::string, std::list<Entry>::iterator>
+            _firstByName;
         std::uint64_t _revision = 0;
     };
 

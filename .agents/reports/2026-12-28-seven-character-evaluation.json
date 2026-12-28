@@ -1,0 +1,575 @@
+{
+  "date": "2026-12-28",
+  "source_commit": "3a9b32e65967cf4544a4d9d825fc56855826d8bb",
+  "reference_commit": "3a9b32e65967cf4544a4d9d825fc56855826d8bb",
+  "state": "dirty working tree",
+  "scope": "七人同屏，保持逐帧动画与渲染配置，测量选帧及时间线结果复用、参数同步与网格分片调度。",
+  "environment": {
+    "os": "Windows x64",
+    "cpu": "Intel Core i5-9300H",
+    "gpu": "NVIDIA GeForce GTX 1650, Vulkan 610.62.0.0",
+    "compiler": "MSVC 19.44.35230.0",
+    "cmake": "4.4.2, Ninja",
+    "build": "Release /O2 /Ob2, SSE2, LTO=OFF, ENABLE_TESTS=ON, KRKR2_TEST_SCOPE=full, KRKR2_ENABLE_TRACY=OFF, KRKR2_ENABLE_UI_TEST_DRIVER=OFF"
+  },
+  "sha256": {
+    "before": "23cb21b7898e4cda6228056c4147ce7de8926336aebb12d135ff7660b1944df5",
+    "after": "1bdb767bc666638108604e637acc11e88dc577b9bb66f9489bf0759a1c9866d4",
+    "production_sources_lf": {
+      "cpp/core/common/FrameDiagnostics.h": "bbe4771bbd19833b87f87fa7140e8561c00db698f849821c9f8f661c7289b3f8",
+      "cpp/core/visual/backend/sdlgpu/SdlGpu.cpp": "313424b565a507c486d230160aa49d1ef782bf4c1d0d772a62d274d4fbe6f517",
+      "cpp/core/visual/backend/sdlgpu/SdlGpu.h": "cb4d964c97ace540b40d4da635c896e8901a4b38708f32f0b4a4042b5b29c6d8",
+      "cpp/core/visual/backend/sdlgpu/SdlGpuMeshCompute.cpp": "e65ec8004ed82fb21b93e0404144c7966e86c3cd0ef0558e751e2431335bb381",
+      "cpp/core/visual/backend/sdlgpu/SdlGpuRenderManager.cpp": "7062343594eaded3c13da5c2d70b7d180aeee0795585ad35ef5e998d6cb26a88",
+      "cpp/core/visual/layer/LayerIntf.cpp": "adf1f2aef0dba46f9913b994a9d214baee16149101dd0ab72dd6a3e166081aec",
+      "cpp/core/visual/layer/LayerManager.cpp": "05ff08a61b35e163b7e502d5824d0b5d832fcc79ee07fbc2b52d1137d7cf97d2",
+      "cpp/core/visual/layer/WindowUpdateRegion.h": "79f278d9d54ec61c0044243bf7b49a7feef67d9dca2cb7ac373c9c99ead09b54",
+      "cpp/core/visual/render/RenderManager.h": "e739ce994e638f656d5ddd5dc8995248c3f5d1cc9c638c53872bc22fab192928",
+      "cpp/plugins/motionplayer/EmoteSurface.h": "0936e6f41022efbac6b8939ea2f9266a0cb278a799a0331878d6a90f3c3c1cb9",
+      "cpp/plugins/motionplayer/MotionNode.h": "e1e0c1f1ab439bfb8404fdd19862f7b86d2ccf3ae49469cc8d52dd9910038e44",
+      "cpp/plugins/motionplayer/PlayerFrameProgress.cpp": "c20674eb5890c16627f907ce31faa131cd71acc78e9888ad47795973968b30d1",
+      "cpp/plugins/motionplayer/PlayerInternal.h": "c1e34ec50eb35e3f767f004e1248ab853efe53714b2c8c5df20d17f2a4ca81ff",
+      "cpp/plugins/motionplayer/PlayerRenderTargets.cpp": "260371347a925d02369a257ebd1fd70758aaeef84092cabcf4f9cf4576fa643c",
+      "cpp/plugins/motionplayer/PlayerUpdateGeometry.cpp": "51ba97056cbe821b443d47632ef46426a46b888fd1004ddf7dc2996897d42d9d",
+      "cpp/plugins/motionplayer/PlayerUpdateLayerEval.cpp": "f235561562822b4203591054052343f5dccc7d2a61082397606c0687cad9d76c",
+      "cpp/plugins/motionplayer/PlayerUpdateLayers.cpp": "2d777347b0635ce068ecc205667f2fe4f772abca217dafdf392d39f7ff9c1ace",
+      "cpp/plugins/motionplayer/PlayerUpdateLayersInternal.h": "98ba95f3853a034d0663e63ff3d78f8aaac43b47f372e1c67669cf35061c0b49",
+      "cpp/plugins/motionplayer/PlayerVariable.cpp": "ba2247672480ff2dc18d3d5bc6f5c700360cbe138f2d0d3f5e3c9a21e7394896",
+      "cpp/plugins/motionplayer/RuntimeSupport.cpp": "8db9da5dcb215d9132fa33cccc74d62d264503c689f5cb972e0ea0aa5b8ace86",
+      "cpp/plugins/motionplayer/RuntimeSupport.h": "f5ed3ab36cf3e56a46061305fb6b4e8c81f9874cabd12d9c077961f5cf848f75"
+    }
+  },
+  "commands": [
+    "python out/vol1-perf/frameprobe.py evalBase <PREVIOUS_RELEASE>",
+    "cmake --build out/windows/release --target krkr2 motionplayer_blink_tests motionplayer_snapshot_tests motionplayer_varlist_seed_tests -j 3",
+    "ctest --test-dir out/windows/release/tests/unit/plugins/motionplayer -N",
+    "out/windows/release/tests/unit/plugins/motionplayer/motionplayer_blink_tests.exe",
+    "out/windows/release/tests/unit/plugins/motionplayer/motionplayer_snapshot_tests.exe",
+    "out/windows/release/tests/unit/plugins/motionplayer/motionplayer_varlist_seed_tests.exe",
+    "ctest --test-dir out/windows/release/tests/unit/plugins/motionplayer -R \"repeated timeline samples|parameter sync resolves|split motion grid|zero-step timeline|terminal empty keys\" --output-on-failure --no-tests=error",
+    "python out/vol1-perf/diag2.py evStatsAB <PREVIOUS_RELEASE> <NEW_RELEASE> 10 6",
+    "python out/vol1-perf/measure2.py evAB <PREVIOUS_RELEASE> <NEW_RELEASE> 6 30",
+    "python out/vol1-perf/meshHash.py ev240 <PREVIOUS_RELEASE> <NEW_RELEASE> 36 0",
+    "python out/vol1-perf/measure2.py evBA <NEW_RELEASE> <PREVIOUS_RELEASE> 6 30",
+    "python out/vol1-perf/diag2.py evStatsBA <NEW_RELEASE> <PREVIOUS_RELEASE> 10 6",
+    "python out/vol1-perf/evdiag.py evSerial <PREVIOUS_RELEASE> <NEW_RELEASE> 10 6 <BEFORE_DUMP_OPTIONS> <AFTER_DUMP_AND_SWITCHES>",
+    "python out/vol1-perf/frameprobe.py evState <NEW_RELEASE> KRKR2_MOTION_CHILD_STATE=<LOCAL_FILE> KRKR2_MOTION_CHILD_STATE_FROM=281 KRKR2_MOTION_CHILD_STATE_TO=286",
+    "python tests/smoke/core/run_steps.py <GAME> --engine <NEW_RELEASE> --game-root <PRIVATE_COPY> --purge-savedata --output-dir <NEW_DIR>"
+  ],
+  "protocol": {
+    "scene": "独立无存档副本，1280×720，seed 0。标题 240 帧后按场景脚本初始化，经游戏自带 onScenarioExec 恢复 <SCENE>，再推进 40 帧。确认七个目标图层可见且各有可见图像子层，共 263 个。",
+    "timing": "同机对照上轮指纹版与当前版本。诊断关闭，独立副本。正反两轮均取第 281–460 帧，每轮 30 对批次，每批 step(6) 一次，含一次帧读回和 RPC。每批交替先后，截图在计时外。每版共 360 帧批次计时。observed_p50_ms 和 observed_p95_ms 单独取第 461–520 帧的逐帧调用。进程 CPU 周期统计包含进程内所有线程。",
+    "diagnostics": "第 281–340 帧正反各一次，每批 10 帧，开 KRKR2_FRAME_STATS 与 KRKR2_RENDER_METRICS。frame_total_us 为宿主帧内时间。selection_us、geometry_us 和 bind_us 均是推进的分项，不与 progress_us 相加。target 按帧预算 1000/30 毫秒统计。分项和逐帧读回有各自的额外开销。",
+    "sampling": "experimental_profile 为单独的中间版本诊断。早期试验对至少 4 节点的子播放器开启小批次并行，几何耗时上升，撤回。后续临时计数统计每帧成功复用的局部时间线结果和大网格额外分片数，每轮 60 帧。最终构建移除临时输出，另保留帧列表并处理空图层换回，诊断计数不能直接换算为整帧收益。",
+    "serial": "默认配置下独立对照 240 帧，逐帧交换进程先后，含读回和 RPC。比较相同帧号的帧哈希和起止图层状态。",
+    "switches": "专项单测分别按默认和 KRKR2_MOTION_SELECTION_CACHE=0、KRKR2_MOTION_TIMELINE_CACHE=0、KRKR2_MOTION_PARALLEL_GRID=0 同时关闭运行。evSerial 的新版仅关闭后两项。KRKR2_MOTION_CHILD_STATE_FROM=281、KRKR2_MOTION_CHILD_STATE_TO=286 在三个独立进程比对根和子播放器记录。evState 计时包含六帧状态输出，不能和 evalBase 的单独计时直接比较。",
+    "local_only": "比较脚本与原始证据仅在本机 out/ 下。跨机器复测需自行准备游戏、场景恢复参数和对应二进制。"
+  },
+  "observations": [
+    "关闭诊断的正反两轮中，每版计时 360 帧，60 对批次中 46 对加快。主机有明显波动，两轮均值及逐批数据均保留。",
+    "另取正反两轮各 60 帧的诊断数据。时间线选帧和插值是主要收益来源，网格分片的几何耗时改善较小，不能据此断言并行独立加速。",
+    "新版本在这组诊断数据中平均每帧有 35.55 毫秒位于动画推进之外。仅优化推进无法在该次测量下达到稳定 30 帧。下一步应同时压低绘制与窗口合成的 CPU 开销。"
+  ],
+  "results": {
+    "before": {
+      "batch_ms_per_frame": [
+        64.191,
+        55.841,
+        57.889,
+        72.581,
+        69.589,
+        53.342,
+        53.641,
+        57.399,
+        59.773,
+        53.568,
+        53.506,
+        60.16,
+        60.997,
+        120.524,
+        74.28,
+        67.732,
+        76.281,
+        57.293,
+        57.436,
+        55.533,
+        57.253,
+        52.995,
+        55.254,
+        57.016,
+        76.656,
+        56.569,
+        54.786,
+        54.094,
+        56.05,
+        55.075,
+        57.859,
+        57.772,
+        59.662,
+        62.374,
+        95.265,
+        100.937,
+        92.261,
+        133.312,
+        125.517,
+        80.696,
+        81.489,
+        73.186,
+        57.132,
+        56.946,
+        77.822,
+        60.238,
+        83.298,
+        73.377,
+        66.488,
+        58.93,
+        58.896,
+        59.518,
+        69.782,
+        61.825,
+        102.547,
+        63.257,
+        53.918,
+        55.95,
+        66.582,
+        60.998
+      ],
+      "mean_ms": 67.752,
+      "median_of_means_ms": 59.967,
+      "headless_fps": 14.76,
+      "observed_p50_ms": 59.131,
+      "observed_p95_ms": 79.215,
+      "bulk_process_cpu_ms_per_frame": 67.491,
+      "peak_working_set_mib": 757.598,
+      "process_million_cycles_per_frame": 160.69
+    },
+    "after": {
+      "batch_ms_per_frame": [
+        58.836,
+        53.923,
+        55.831,
+        56.874,
+        58.859,
+        50.772,
+        51.536,
+        51.843,
+        53.666,
+        53.103,
+        52.844,
+        53.871,
+        56.683,
+        61.521,
+        72.062,
+        69.006,
+        65.513,
+        58.094,
+        54.855,
+        54.314,
+        50.344,
+        50.089,
+        51.817,
+        52.758,
+        75.519,
+        58.419,
+        51.899,
+        51.782,
+        51.04,
+        51.32,
+        57.763,
+        60.23,
+        59.524,
+        62.757,
+        78.918,
+        123.014,
+        123.075,
+        115.173,
+        91.269,
+        78.491,
+        82.043,
+        68.188,
+        56.747,
+        54.355,
+        84.964,
+        70.319,
+        87.817,
+        60.462,
+        53.107,
+        63.063,
+        54.798,
+        63.011,
+        56.655,
+        61.624,
+        93.2,
+        52.993,
+        53.676,
+        50.402,
+        67.684,
+        57.094
+      ],
+      "mean_ms": 63.857,
+      "median_of_means_ms": 57.428,
+      "headless_fps": 15.66,
+      "observed_p50_ms": 56.045,
+      "observed_p95_ms": 73.113,
+      "bulk_process_cpu_ms_per_frame": 64.887,
+      "peak_working_set_mib": 767.43,
+      "process_million_cycles_per_frame": 154.798
+    },
+    "batch_means_by_round_ms": [
+      {
+        "before": 61.91,
+        "after": 56.3
+      },
+      {
+        "before": 73.594,
+        "after": 71.414
+      }
+    ],
+    "mean_ms_reduction_percent": 5.749,
+    "headless_throughput_increase_percent": 6.1,
+    "faster_pairs": 46,
+    "total_pairs": 60,
+    "paired_median_ms_saved": 2.576,
+    "diagnostic_means": {
+      "calls_bind": {
+        "before": 8227.8,
+        "after": 8227.8
+      },
+      "bind_us": {
+        "before": 3329.683,
+        "after": 3238.7,
+        "reduction_percent": 2.73
+      },
+      "calls_has_anchor": {
+        "before": 294.0,
+        "after": 210.0
+      },
+      "bound_entries": {
+        "before": 3474.867,
+        "after": 3474.867
+      },
+      "changed_bindings": {
+        "before": 1072.317,
+        "after": 1072.317
+      },
+      "draw_us": {
+        "before": 19721.183,
+        "after": 19427.683,
+        "reduction_percent": 1.49
+      },
+      "fingerprint_saves": {
+        "before": 0.0,
+        "after": 0.0
+      },
+      "eval_final": {
+        "before": 112.0,
+        "after": 112.0
+      },
+      "eval_physics_anchor": {
+        "before": 21.0,
+        "after": 21.0
+      },
+      "frame_progress": {
+        "before": 119.0,
+        "after": 119.0
+      },
+      "skip_miss_no_final": {
+        "before": 112.0,
+        "after": 112.0
+      },
+      "skip_layer_hits": {
+        "before": 0.0,
+        "after": 0.0
+      },
+      "alpha_calls": {
+        "before": 1009.9,
+        "after": 1009.9
+      },
+      "snapshots": {
+        "before": 1033.967,
+        "after": 1033.967
+      },
+      "alpha_us": {
+        "before": 11264.528,
+        "after": 11256.829,
+        "reduction_percent": 0.07
+      },
+      "distinct_players": {
+        "before": 112.0,
+        "after": 112.0
+      },
+      "zero_child_steps": {
+        "before": 119.0,
+        "after": 119.0
+      },
+      "force_reloads": {
+        "before": 35.0,
+        "after": 35.0
+      },
+      "sla_mesh_call_us": {
+        "before": 6208.267,
+        "after": 6203.733,
+        "reduction_percent": 0.07
+      },
+      "mesh_clear_us": {
+        "before": 0.0,
+        "after": 0.0
+      },
+      "mesh_combined_clears": {
+        "before": 205.533,
+        "after": 205.533
+      },
+      "mesh_compute_us": {
+        "before": 1920.392,
+        "after": 1917.917,
+        "reduction_percent": 0.13
+      },
+      "fill_calls": {
+        "before": 172.583,
+        "after": 172.583,
+        "reduction_percent": 0.0
+      },
+      "render_passes": {
+        "before": 1382.367,
+        "after": 1382.367,
+        "reduction_percent": 0.0
+      },
+      "submits": {
+        "before": 101.617,
+        "after": 101.617,
+        "reduction_percent": 0.0
+      },
+      "frame_total_us": {
+        "before": 65600.508,
+        "after": 61788.1,
+        "reduction_percent": 5.81
+      },
+      "progress_us": {
+        "before": 29648.683,
+        "after": 26233.875,
+        "reduction_percent": 11.52
+      },
+      "selection_us": {
+        "before": 7614.967,
+        "after": 4643.608,
+        "reduction_percent": 39.02
+      },
+      "geometry_us": {
+        "before": 9290.883,
+        "after": 9165.092,
+        "reduction_percent": 1.35
+      },
+      "sla_us": {
+        "before": 19707.258,
+        "after": 19413.725,
+        "reduction_percent": 1.49
+      },
+      "sla_copy_call_us": {
+        "before": 7980.467,
+        "after": 7949.442,
+        "reduction_percent": 0.39
+      },
+      "sla_prepare_us": {
+        "before": 6072.292,
+        "after": 5948.167,
+        "reduction_percent": 2.04
+      },
+      "sla_submit_us": {
+        "before": 2395.683,
+        "after": 2356.083,
+        "reduction_percent": 1.65
+      },
+      "sla_mask_us": {
+        "before": 2757.55,
+        "after": 2650.958,
+        "reduction_percent": 3.87
+      },
+      "submit_us": {
+        "before": 4012.1,
+        "after": 3950.242,
+        "reduction_percent": 1.54
+      },
+      "nodes": {
+        "before": 4168.0,
+        "after": 4168.0
+      },
+      "selection_passes": {
+        "before": 133.0,
+        "after": 133.0
+      },
+      "progress": {
+        "before": 7.0,
+        "after": 7.0
+      },
+      "completed_area": {
+        "before": 799210.733,
+        "after": 799210.733
+      },
+      "completed_regions": {
+        "before": 20.1,
+        "after": 20.1
+      },
+      "draws": {
+        "before": 1032.633,
+        "after": 1032.633
+      },
+      "draw_area": {
+        "before": 16381114.467,
+        "after": 16381114.467
+      },
+      "sla_copies": {
+        "before": 229.917,
+        "after": 229.917
+      },
+      "sla_mesh_items": {
+        "before": 205.533,
+        "after": 205.533
+      },
+      "gpu_draws": {
+        "before": 1425.817,
+        "after": 1425.817
+      },
+      "grids": {
+        "before": 280.383,
+        "after": 280.383
+      },
+      "vertices": {
+        "before": 41374.383,
+        "after": 41374.383
+      },
+      "mesh_hits": {
+        "before": 34.617,
+        "after": 34.617
+      }
+    },
+    "progress_by_round": [
+      {
+        "before_us": 24896.133,
+        "after_us": 22736.517,
+        "faster_pairs": 52,
+        "total_pairs": 60
+      },
+      {
+        "before_us": 34401.233,
+        "after_us": 29731.233,
+        "faster_pairs": 53,
+        "total_pairs": 60
+      }
+    ],
+    "checks": {
+      "matching_start_and_end_layer_state_across_versions": true,
+      "all_processes_exited_normally": true,
+      "matching_frame_ids_per_round": [
+        280,
+        "286–460 每六帧",
+        "461–520"
+      ],
+      "matching_bmps_per_round": 30,
+      "matching_diagnostic_bmps_per_round": 6,
+      "warm_frame_hash": "7791338294478323244",
+      "last_frame_hash": "17326903160274537431",
+      "default_matched_frames": [
+        280,
+        "281–520"
+      ],
+      "serial_distinct_hashes_281_520": 240,
+      "matching_standard_steps": 19,
+      "motionplayer_blink_tests": {
+        "assertions": 35845,
+        "cases": 147
+      },
+      "motionplayer_snapshot_tests": {
+        "assertions": 4,
+        "cases": 4
+      },
+      "motionplayer_varlist_seed_tests": {
+        "assertions": 144,
+        "cases": 8
+      },
+      "focused_cases_isolated": 6,
+      "focused_cases_off": 6,
+      "serial_no_timeline_cache_matching_bmps": 6,
+      "standalone_matching_bmps": 4,
+      "matching_player_records": {
+        "frames": [
+          281,
+          286
+        ],
+        "count": 672,
+        "per_frame": {
+          "281": 112,
+          "282": 112,
+          "283": 112,
+          "284": 112,
+          "285": 112,
+          "286": 112
+        },
+        "versions": [
+          "before",
+          "after_default",
+          "after_serial_timeline_cache_off"
+        ]
+      }
+    },
+    "interleaved_step1_240": {
+      "before": {
+        "mean_ms": 65.453,
+        "median_ms": 61.482,
+        "p95_ms": 83.842,
+        "within_30fps_budget": 1
+      },
+      "after": {
+        "mean_ms": 63.296,
+        "median_ms": 59.121,
+        "p95_ms": 79.396,
+        "within_30fps_budget": 1
+      },
+      "faster_pairs": 206
+    },
+    "baseline_standalone_120": {
+      "mean_ms": 66.304,
+      "busy_thread_cpu_ms": 62.63
+    },
+    "target": {
+      "fps": 30,
+      "frame_budget_ms": 33.333,
+      "before": {
+        "diagnostic_p50_ms": 60.662,
+        "diagnostic_p95_ms": 95.43,
+        "diagnostic_frames_within_budget": 0,
+        "frames": 120,
+        "batch_means_within_budget": 0,
+        "batches": 60,
+        "required_mean_cut_ms": 34.419,
+        "diagnostic_outside_progress_ms": 35.952
+      },
+      "after": {
+        "diagnostic_p50_ms": 57.966,
+        "diagnostic_p95_ms": 80.657,
+        "diagnostic_frames_within_budget": 0,
+        "frames": 120,
+        "batch_means_within_budget": 0,
+        "batches": 60,
+        "required_mean_cut_ms": 30.524,
+        "diagnostic_outside_progress_ms": 35.554
+      }
+    },
+    "standalone_after_120": {
+      "mean_ms": 64.029,
+      "busy_thread_cpu_ms": 61.458
+    },
+    "experimental_profile": {
+      "sha256": "c9d1ad23f4935c0d3da7fc71a6e7aaa32df1d3362030aac583d2bc3c6b70dfbf",
+      "frames_per_round": 60,
+      "timeline_reuse_mean": 1423.45,
+      "additional_grid_segments_mean": 12,
+      "grids_queued_mean": 203.35,
+      "early_small_grid_trial": {
+        "sha256": "a79d1a5ea7516a81fcee5cf92b7ba9fb58f435bcb2a9427ae4fdc4ffd5e01d8a",
+        "before_mean_geometry_us": 8395.333,
+        "trial_mean_geometry_us": 9159.2
+      }
+    }
+  },
+  "limits": "Windows x64、Vulkan、Release 无头测试。虚拟时钟与真实窗口刷新不同。主机耗时有波动。未验证其他平台、完整剧情、音频或真实窗口帧率。渲染提交没有改动。"
+}

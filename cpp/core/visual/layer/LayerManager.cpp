@@ -10,10 +10,12 @@
 //---------------------------------------------------------------------------
 
 #include "tjsCommHead.h"
+#include "EnvSwitch.h"
 #include "FrameDiagnostics.h"
 
 #include "tjsArray.h"
 #include "LayerManager.h"
+#include "WindowUpdateRegion.h"
 #include "MsgIntf.h"
 #include "LayerBitmapIntf.h"
 #include "StorageIntf.h"
@@ -39,6 +41,7 @@ namespace {
             static_cast<std::int64_t>(rect.bottom) - rect.top);
         return width * height;
     }
+
 } // namespace
 
 //---------------------------------------------------------------------------
@@ -1247,12 +1250,88 @@ void tTVPLayerManager::UpdateToDrawDevice() {
     // drawdevice -> layer
     if(!Primary)
         return;
+    struct CompletionScope {
+        unsigned &depth;
+        explicit CompletionScope(unsigned &value) : depth(value) { ++depth; }
+        ~CompletionScope() { --depth; }
+    } scope(WindowCompletionDepth);
     Primary->CompleteForWindow(this);
 }
 //---------------------------------------------------------------------------
 void tTVPLayerManager::NotifyUpdateRegionFixed() {
-    // called by primary layer, notifying final update region is fixed
-    //	Window->NotifyUpdateRegionFixed(UpdateRegion);
+    if(UpdateRegion.GetCount() < 2)
+        return;
+    // 转场处理器能观察到每次传入的矩形，保留其原始分块与调用顺序。
+    for(const auto *layer : GetAllNodes()) {
+        if(layer->InTransition)
+            return;
+    }
+    krkr::visual::CompactWindowUpdateRegion(UpdateRegion);
+}
+//---------------------------------------------------------------------------
+bool tTVPLayerManager::TryDrawDenseWindow() {
+    static const bool enabled =
+        krkr::sdl::EnvSwitchEnabled("KRKR2_WINDOW_DENSE", true);
+    if(!enabled || WindowCompletionDepth != 1 || !Primary ||
+       Primary->DisplayType != ltOpaque || Primary->Opacity != 255 ||
+       !krkr::visual::IsDenseWindowUpdate(UpdateRegion, Primary->Rect))
+        return false;
+    // 缓存和转场会观察到临时绘制区域或自行更新状态，必须走逐块路径。
+    for(const auto *layer : GetAllNodes()) {
+        if(layer->InTransition || layer->TransDest ||
+           layer->GetCacheEnabled() ||
+           (layer != Primary && layer->InCompletion))
+            return false;
+    }
+
+    const auto w = Primary->GetWidth(), h = Primary->GetHeight();
+    if(h < 2 ||
+       (DrawBuffer &&
+        (DrawBuffer->GetWidth() < w || DrawBuffer->GetHeight() < h)))
+        return false;
+
+    // 临时绘制沿用窗口 HoldAlpha，前后搬运则复制全部四通道。
+    if(!WindowScratch || WindowScratch->GetWidth() != w ||
+       WindowScratch->GetHeight() != h)
+        WindowScratch = std::make_unique<tTVPDestTexture>(w, h);
+    WindowScratch->SetHoldAlpha(HoldAlpha);
+    tTVPRect clip;
+    auto *window = GetDrawTargetBitmap(Primary->Rect, clip);
+    const auto copy = [](tTVPBaseTexture *dst, tTVPBaseTexture *src,
+                         const tTVPRect &r) {
+        return dst->iTVPBaseBitmap::CopyRect(
+            r.left, r.top, src, r, TVP_BB_COPY_MAIN | TVP_BB_COPY_MASK);
+    };
+    const tTVPRect bounds = UpdateRegion.GetBound();
+    // 整面 CopyRect 会用 AssignTexture 共享窗口纹理。拆成两段以保持
+    // 写入隔离，也避免临时纹理在最大窗口尺寸时多申请一列。
+    if(bounds == Primary->Rect) {
+        const auto mid = bounds.bottom / 2;
+        if(!copy(WindowScratch.get(), window,
+                 tTVPRect(0, 0, bounds.right, mid)) ||
+           !copy(WindowScratch.get(), window,
+                 tTVPRect(0, mid, bounds.right, bounds.bottom)))
+            return false;
+    } else if(!copy(WindowScratch.get(), window, bounds)) {
+        return false;
+    }
+
+    DrawBuffer = WindowScratch.get();
+    try {
+        Primary->Draw(this, bounds, false);
+    } catch(...) {
+        DrawBuffer = window;
+        throw;
+    }
+    DrawBuffer = window;
+
+    // 绝不能把间隙内的临时合成结果写回已经混合过的窗口。
+    auto it = UpdateRegion.GetIterator();
+    while(it.Step()) {
+        if(!copy(window, WindowScratch.get(), *it))
+            TVPThrowInternalError;
+    }
+    return true;
 }
 //---------------------------------------------------------------------------
 void tTVPLayerManager::RequestInvalidation(const tTVPRect &r) {

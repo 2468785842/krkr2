@@ -79,6 +79,34 @@
 
 这些操作继续在主线程上执行；这里没有新增跨线程上传队列。
 
+## 窗口更新区域
+
+一次窗口更新可能包含许多相邻的矩形。[LayerManager.cpp](../../cpp/core/visual/layer/LayerManager.cpp)
+在 `NotifyUpdateRegionFixed` 中检查最终更新区域。没有图层处于转场时，
+[WindowUpdateRegion.h](../../cpp/core/visual/layer/WindowUpdateRegion.h) 沿矩形的左右边界划分竖条，
+在条内连接纵向相邻的区间，再向右合并上下边相同的区间。仅在矩形数减少时使用结果。
+这样可以减少 `InternalComplete2` 重复遍历图层和提交混合命令的次数，保持覆盖的像素集合与孔洞，
+每个像素仍只属于一个更新矩形。缓存重算区域和图层混合顺序不变。
+
+空区域、单个矩形和超过 512 个矩形的区域保留原分块。转场期间也保留原分块，
+以免改变转场处理器收到的矩形和调用顺序。开启 `KRKR2_RENDER_METRICS=1` 后，
+`layers.completed_regions` 和 `layers.completed_area` 记录需要写回窗口的矩形数和总面积。
+
+### 密集更新区的窗口合成
+
+若竖条合并后仍有 6 至 64 个矩形，且覆盖包围盒至少 75% 的面积，
+`TryDrawDenseWindow` 可在窗口管理器保留的同尺寸临时纹理中对包围盒执行一次 `Draw`。
+合成前按四通道复制窗口原值，整面复制分为两段，避免 `CopyRect` 直接共享纹理。
+绘制时沿用窗口的 `HoldAlpha` 和原始父子混合顺序。完成后只将原更新矩形的四通道写回窗口，
+间隙内的计算结果丢弃。这样减少图层树遍历、混合和目标快照，代价是每个命中的窗口
+保留一张临时纹理，增加两次区域搬运并绘制少量间隙。可用 `KRKR2_WINDOW_DENSE=0` 关闭。
+
+此路径限 GPU 合成、关闭扫描线拆分、原点处全不透明的主层和单层窗口完成调用。
+存在图层缓存、转场、其他图层正在完成绘制或包围盒越界时仍分块处理。
+观察工作量用 `layers.draws`、`ops.alphablend.calls` 和 `gpu.snapshots`，
+其中 `layers.draw_area` 包括临时目标上实际遍历的间隙。逐像素检查见
+[窗口合成测试](../../tests/unit/core/semantics/pixel_authority_test.cpp)。
+
 ## 渲染命令快照
 
 当前快照在 GPU 所属线程内同步消费。它固定两类绘制参数，未覆盖完整帧的所有算子。
@@ -368,7 +396,7 @@ D24S8。macOS M3 上模板自检通过；其他平台需复跑。
   这些改动减少 CPU 复制与常驻分配，传输计数仍按实际 GPU 上传、读回的矩形面积统计。
 - **帧内绘制合批**：`cpp/core/host/app/HostFrame.cpp` 在 `Application->Run()` 外建立
   `DrawBatchScope`。`SdlGpu.cpp` 在同一线程、同一设备上按原顺序将连续的填充、矩形复制和无模板
-  双采样混合、`ColorMap`、`WarpQuad` 录入同一个命令缓冲，每批最多 32 次操作。同一目标上的连续无模板填充和着色器矩形复制
+  双采样混合、Vulkan 局部透明混合计算、`ColorMap`、`WarpQuad` 录入同一个命令缓冲，每批最多 32 次操作。同一目标上的连续无模板填充和着色器矩形复制
   可沿用同一个 render pass，每次重新设置视口、裁剪和绘制参数。全屏清除另起通道，后续绘制可沿用。
   切换目标、原样拷贝、快照、模板操作、目标销毁或提交批次时结束通道。
   如果下一笔绘制前有供给上传且同设备已有绘制批，先结束颜色通道，再按顺序追加 copy pass。
@@ -386,14 +414,27 @@ D24S8。macOS M3 上模板自检通过；其他平台需复跑。
   `AdvanceSharedScratchEpoch`。`Device::AdvanceScratchEpoch` 每 30 帧检查一次，释放连续
   180 帧未使用的快照、重采样、整目标 ping-pong、Area、BoxBlur、模板和高斯暂存纹理；
   SDL 延迟销毁在途资源，不需要等待 GPU。`scratchReaps` 记录释放次数，下一次需求按需重建。
-- **网格几何顶点缓存**：`WarpMeshCopy` 按 float 化后的网格点、源矩形和网格尺寸查找设备级 LRU
-  （最多 1024 项，专用顶点缓冲上限 16 MiB）。未命中时 `SdlGpuMeshCompute.cpp` 在可用设备上把
-  输入写入 storage buffer，并在同一命令缓冲内运行 `gpu_motion_mesh.comp`，直接向
+- **网格复制与整层清屏**。在普通窗口的 MotionPlayer 网格绘制中，`LayerIntf.cpp` 的 `MeshCopy`
+  可在同一渲染通道内先清空整个 RGBA 目标再绘制网格。目标先按写时复制规则分离，
+  无需上传即将覆盖的旧像素。`WarpMeshCopy` 使用与 `FillRect` 相同的颜色解包和
+  `SDL_GPU_LOADOP_CLEAR`，即使命中顶点缓存且目标不变也要重新开始通道。仍保留两次图层更新通知，避免改变窗口派发时的排队次数。
+  局部裁剪、保留不透明面的 Alpha、源目标相同、模板生效、转场和可能同步读图的位图图层树
+  仍先调用 `FillRect`。合并被拒绝时也走原顺序，重试普通网格绘制，必要时回退到逐格仿射。
+  `KRKR2_MOTION_MESH_CLEAR=0` 可关闭合并，计时字段见[游戏与交互测试](../guides/game-testing.md)。
+- **网格几何顶点缓存** `WarpMeshCopy` 按生成方式、源矩形、网格尺寸与实际生成输入查找设备级 LRU
+  （最多 1024 项，专用顶点缓冲上限 16 MiB）。哈希索引只筛选候选，逐项核对几何、生成方式和曲面参数。
+  命中后将节点移到链表尾端，淘汰时从表头移除，无需搬移其余网格。
+  曲面计算路径核对着色器实际读取的曲面和投影参数，省去另一份 CPU 网格的复制和哈希。
+  普通网格仍核对转换后的点坐标。未命中时 `SdlGpuMeshCompute.cpp` 在 Vulkan 上把不超过
+  3072 字节的输入按 16 字节补齐，与 32 字节参数头一起写入 uniform，省去独立上传通道。
+  输入更大、其他后端、管线创建失败或设置 `KRKR2_GPU_MESH_UNIFORM=0` 时沿用 storage buffer。
+  两种路径都在同一命令缓冲内运行 `gpu_motion_mesh.comp`，直接向
   `VERTEX | COMPUTE_STORAGE_WRITE` 顶点缓冲输出三角形顶点；不回读 CPU。设备属性
   `krkr.mesh.compute` 未启用或输入不满足条件时回退 CPU 生成顶点后上传。首次绘制与四边形变形都在批内轮换共享缓冲，
   先完成顶点写入再绘制。第二次出现时独立提交，成功后升级为专用 GPU 顶点缓冲；之后命中时跳过顶点生成和上传，
   并把绘制编入当前命令缓冲批次。逐帧变化的网格不会创建专用 GPU 缓冲。淘汰的专用缓冲进入空闲池按容量复用，
-  池总占用超限才释放；专用缓冲回池或设备重置前先提交已引用旧缓冲的绘制。淘汰仅含 CPU 数据的条目无需提交。
+  先按在用容量和条目数淘汰，再按在用与空闲的合计容量释放空闲缓冲。专用缓冲回池或设备重置前
+  先提交已引用旧缓冲的绘制。淘汰仅含 CPU 数据的条目无需提交。
 - **Area 权重缓存**：`Device::GetAreaWeight` 按轴各保留 8 张不可变纹理，键为源长度、目标长度和
   两轴共同决定的整数倍模式。裁剪原点由着色器处理。命中跳过 CPU 建表与上传，未命中在上传成功后
   轮换替换，由 SDL 延迟回收旧纹理。换表无需等待全设备空闲。
@@ -646,7 +687,20 @@ GPU 合成"；唯一 GPU 管理器恒为 true；`IsSoftware()` 也恒为 true（
 当 `BlendWithDst`（无 `over`、无 alpha 阈值丢弃）或 `FillWithDstBlend` 覆盖**整个** RGBA 目标且无模板时，
 改为渲染到同尺寸 ping-pong spare（按精确尺寸保留最多 4 个），绘制入批成功（帧外则提交成功）后交换两张纹理的 GPU 句柄：
 `dst` 保留原逻辑尺寸/CPU 镜像状态，spare 持有旧目标供下一次整目标重写复用。这样省掉一次整目标快照
-拷贝，`pingPongBlends` 计数增加，`snapshots`/`snapshotKB` 不增加；局部矩形和带阈值丢弃的路径仍走快照。
+拷贝，`pingPongBlends` 计数增加，`snapshots`/`snapshotKB` 不增加。
+
+### Vulkan 局部透明混合
+
+支持 RGBA8 纹理同时采样、作为颜色目标和计算存储读写的 Vulkan 设备上，
+`BlendWithDst` 在帧内批次中优先保留上述共享快照和实例化路径。其他局部
+`AlphaBlend` 和 `AlphaBlend_d` 可用 [gpu_alpha.comp](../../cpp/core/visual/backend/sdlgpu/shaders/gpu_alpha.comp)
+原地读写目标像素，每笔独立一个计算通道，保证下一笔重叠绘制读到更新后的颜色。
+颜色使用与 `gpu_blend2.frag` 相同的整数运算，更新 alpha 时沿用透明度表和负片相乘表。
+计算派发仍在当前绘制批内，减少的图形绘制次数不等于同等数量的提交或 GPU 工作消失。
+
+此路径要求源和目标为不同的 RGBA 纹理，源和目标矩形均在界内、无翻转、1:1 对齐，
+面积至少 64 像素，不使用模板、独立 `over`、源颜色参数或 alpha 阈值。
+设备、管线或纹理不支持时保留原路径。设置 `KRKR2_GPU_ALPHA_COMPUTE=0` 可对照验证。
 
 其它已知边界（不修，但不沉默）：
 

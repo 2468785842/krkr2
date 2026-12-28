@@ -22,26 +22,6 @@ namespace {
         return 1.0f;
     }
 
-    struct ParameterLabelParts {
-        std::string full;
-        std::string suffix;
-    };
-
-    ParameterLabelParts splitParameterLabel(const std::string &label) {
-        ParameterLabelParts parts;
-        parts.full = label;
-        const auto scopePos = label.rfind("::");
-        if(scopePos != std::string::npos) {
-            parts.suffix = label.substr(scopePos + 2);
-            return parts;
-        }
-        const auto slashPos = label.rfind('/');
-        if(slashPos != std::string::npos) {
-            parts.suffix = label.substr(slashPos + 1);
-        }
-        return parts;
-    }
-
     double
     normalizeParameterValue(const motion::detail::MotionParameterEntry &entry,
                             double rawValue) {
@@ -80,6 +60,31 @@ namespace {
         return slash == std::string_view::npos ? std::string_view{}
                                                : label.substr(slash + 1);
     }
+
+    // Match the full label before its suffix in each lane. Keep the original
+    // string by reference, including long names that do not fit in SSO.
+    struct ParameterLookup {
+        const std::string &full;
+        std::string suffix;
+
+        explicit ParameterLookup(const std::string &id) :
+            full(id), suffix(bindingSuffix(id)) {}
+
+        bool find(const std::unordered_map<std::string, double> &values,
+                  double &out) const {
+            if(const auto it = values.find(full); it != values.end()) {
+                out = it->second;
+                return true;
+            }
+            if(!suffix.empty()) {
+                if(const auto it = values.find(suffix); it != values.end()) {
+                    out = it->second;
+                    return true;
+                }
+            }
+            return false;
+        }
+    };
 
     bool bindEntry(std::uint64_t playerId,
                    motion::detail::MotionParameterEntry &entry, int mode,
@@ -291,24 +296,7 @@ namespace motion {
             return 0.0;
         }
 
-        const auto parts = splitParameterLabel(id);
-        const auto findValue =
-            [&parts](const std::unordered_map<std::string, double> &values,
-                     double &out) -> bool {
-            if(const auto it = values.find(parts.full); it != values.end()) {
-                out = it->second;
-                return true;
-            }
-            if(!parts.suffix.empty()) {
-                if(const auto it = values.find(parts.suffix);
-                   it != values.end()) {
-                    out = it->second;
-                    return true;
-                }
-            }
-            return false;
-        };
-
+        const ParameterLookup lookup(id);
         // 参考 krkrsdl3 emotemotionref::getTickByIdx 读的是 refTop（根玩家）的
         // 控制变量，不是子 Player 自己的默认值。子 Player 的 _variableValues
         // 是独立 seed 的 0，若先查它会把父级 timeline/脚本驱动值遮住，表现为
@@ -320,8 +308,8 @@ namespace motion {
         for(const Player *player = this; player;
             player = player->parentPlayer()) {
             double value = 0.0;
-            if(findValue(player->_evalResultValues, value) ||
-               findValue(player->_variableValues, value))
+            if(lookup.find(player->_evalResultValues, value) ||
+               lookup.find(player->_variableValues, value))
                 result = value;
         }
         return result;
@@ -329,6 +317,12 @@ namespace motion {
 
     template <typename Visit>
     void Player::visitParameterPlayers(Visit visit) {
+        if(!_runtime)
+            return;
+        if(_runtime->parameterChildNodeIndices.empty()) {
+            visit(*this);
+            return;
+        }
         // Preserve the previous recursive pre-order walk with an explicit
         // stack: bind this Player's entries, then each motion/particle child
         // completely in node order.
@@ -405,55 +399,88 @@ namespace motion {
     void Player::bindVariableTable() {
         static const bool indexed =
             krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_BIND_INDEX", true);
-        if(!indexed || _variableValues.size() < 8 ||
-           _runtime->parameterChildNodeIndices.empty()) {
+        if(!indexed || _variableValues.size() < 8) {
             for(const auto &[label, value] : _variableValues)
                 bindParameterValue(label, 0, value);
             return;
         }
-        // The binding pass runs no script. Limit borrowed pointers and string
-        // views to this pass so child replacement and live particles are seen
-        // on the very next visit.
+        // A binding pass runs no script. Revisit every player, including live
+        // particles, but reuse the mapping from labels to entry *ordinals*
+        // while both ordered name sequences are identical. Even a different
+        // player with the same entry ids gets its own current values, ranges
+        // and per-visit notifications.
         krkr::frame_stats::Timer timer(&krkr::frame_stats::Counters::bind);
         struct Consumer {
             Player *player;
             detail::MotionParameterEntry *entry;
             size_t visit;
-            size_t order;
         };
-        if(auto *stats = krkr::frame_stats::current)
-            ++stats->bindIndexBuilds;
-        std::unordered_map<std::string_view, std::vector<Consumer>> consumers;
-        size_t visit = 0, order = 0;
+        auto &index = _runtime->parameterBindings;
+        std::vector<Consumer> consumers;
+        consumers.reserve(index.entries.size());
+        size_t visit = 0;
+        bool matches = true;
         visitParameterPlayers([&](Player &player) {
             ++visit;
             for(auto &entry : player._runtime->parameterEntries) {
-                if(!entry.id.empty())
-                    consumers[entry.id].push_back(
-                        { &player, &entry, visit, order++ });
+                if(entry.id.empty())
+                    continue;
+                const size_t ordinal = consumers.size();
+                matches = matches && ordinal < index.entries.size() &&
+                    index.entries[ordinal].id == entry.id;
+                consumers.push_back({ &player, &entry, visit });
             }
         });
-        const std::vector<Consumer> empty;
-        auto lookup =
-            [&](std::string_view name) -> const std::vector<Consumer> & {
-            auto it = consumers.find(name);
-            return it == consumers.end() ? empty : it->second;
-        };
+        const size_t end = consumers.size();
+        if(end == 0 && !krkr::frame_stats::current)
+            return;
+        if(!matches || index.entries.size() != end ||
+           index.labels.size() != _variableValues.size() ||
+           !std::equal(index.labels.begin(), index.labels.end(),
+                       _variableValues.begin(),
+                       [](const auto &cached, const auto &live) {
+                           return cached.name == live.first;
+                       })) {
+            if(auto *stats = krkr::frame_stats::current)
+                ++stats->bindIndexBuilds;
+            // Build in reverse DFS order so following next visits each id in
+            // forward order. Temporary views only refer to the live table.
+            detail::PlayerRuntime::ParameterBindingIndex fresh;
+            fresh.entries.resize(end);
+            std::unordered_map<std::string_view, size_t> first;
+            first.reserve(end);
+            for(size_t i = end; i != 0;) {
+                --i;
+                const auto &id = consumers[i].entry->id;
+                auto &head = first.try_emplace(id, end).first->second;
+                fresh.entries[i] = { id, head };
+                head = i;
+            }
+            const auto lookup = [&](std::string_view id) {
+                const auto it = first.find(id);
+                return it == first.end() ? end : it->second;
+            };
+            fresh.labels.reserve(_variableValues.size());
+            for(const auto &pair : _variableValues) {
+                const auto &label = pair.first;
+                fresh.labels.push_back(
+                    { label, lookup(label), lookup(bindingSuffix(label)) });
+            }
+            index = std::move(fresh);
+        }
+        auto binding = index.labels.begin();
         for(const auto &[label, value] : _variableValues) {
             krkr::frame_stats::MotionCallGuard guard(
                 krkr::frame_stats::MotionCallKind::BindParameterValue, this);
-            const auto &full = lookup(label);
-            const auto suffix = bindingSuffix(label);
-            const auto &shortName = suffix.empty() ? empty : lookup(suffix);
             // Merge both lists in original DFS and entry order. Notify once
             // per visit even for duplicate ids or a shared particle Player.
-            size_t i = 0, j = 0, lastVisit = 0;
+            size_t i = binding->full, j = binding->suffix, lastVisit = 0;
+            ++binding;
             Player *changed = nullptr;
-            while(i < full.size() || j < shortName.size()) {
-                const auto &c = j == shortName.size() ||
-                        (i < full.size() && full[i].order < shortName[j].order)
-                    ? full[i++]
-                    : shortName[j++];
+            while(i < end || j < end) {
+                auto &ordinal = i < j ? i : j;
+                const auto &c = consumers[ordinal];
+                ordinal = index.entries[ordinal].next;
                 if(c.visit != lastVisit) {
                     if(changed)
                         changed->noteEvaluationInput(
@@ -548,12 +575,26 @@ namespace motion {
         if(!_runtime) {
             return;
         }
+        // Parameter sync cannot call script or replace a parent. Resolve the
+        // weak owner links once per pass, never across a reload or callback.
+        std::vector<const Player *> parents;
+        if(!_runtime->parameterEntries.empty()) {
+            for(auto *p = parentPlayer(); p; p = p->parentPlayer())
+                parents.push_back(p);
+        }
         bool changed = false;
         for(auto &entry : _runtime->parameterEntries) {
             if(entry.id.empty()) {
                 continue;
             }
-            const double raw = initialParameterRawValue(entry.id);
+            const ParameterLookup lookup(entry.id);
+            double raw = 0.0;
+            const auto match = [&](const Player *p) {
+                return lookup.find(p->_evalResultValues, raw) ||
+                    lookup.find(p->_variableValues, raw);
+            };
+            if(std::none_of(parents.rbegin(), parents.rend(), match))
+                match(this);
             const double value = normalizeParameterValue(entry, raw);
             if(entry.value != value || entry.mode != 1) {
                 traceParameterChange("sync", _runtime->debugPlayerId, entry,

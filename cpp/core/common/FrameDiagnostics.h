@@ -97,6 +97,8 @@ namespace krkr::frame_stats {
         // 5a 前置拆解：slaCopy 内部细分（源获取、尺寸调整、网格点构建、
         // 复制调用、落属性）。Timer::calls 即对应次数。
         Metric slaFetch, slaResize, slaMeshBuild, slaCopyCall, slaPost;
+        Metric slaMeshCall, meshClear, meshCompute;
+        unsigned meshCombinedClears = 0;
         unsigned slaCopiedItems = 0, slaAffineItems = 0, slaMeshItems = 0;
         // 5a 复制缓存命中次数：跳过 setSize 与 AffineCopy/MeshCopy，但仍
         // 由逐项循环写位置/类型/可见性/透明度。
@@ -110,6 +112,8 @@ namespace krkr::frame_stats {
         unsigned players = 0, children = 0, builtNodes = 0;
         unsigned frameProgress = 0, childProgress = 0, zeroChildProgress = 0;
         unsigned nodes = 0, grids = 0, vertices = 0, meshHits = 0;
+        unsigned reusedSamples = 0, cleanSamples = 0, reusedAnchors = 0;
+        unsigned preparedMotions = 0, preparedIcons = 0;
         unsigned bindIndexBuilds = 0, boundEntries = 0, changedBindings = 0;
         unsigned fingerprintSaves = 0;
         unsigned treeResets = 0, findMotionCalls = 0, findMotionReloads = 0;
@@ -401,6 +405,8 @@ namespace krkr::frame_stats {
             "sla_submit_us=%.0f sla_wait_us=%.0f "
             "sla_fetch_us=%.0f sla_resize_us=%.0f sla_mesh_build_us=%.0f "
             "sla_copy_call_us=%.0f sla_post_us=%.0f sla_copied_items=%u "
+            "sla_mesh_call_us=%.0f mesh_clear_us=%.0f mesh_compute_us=%.0f "
+            "mesh_combined_clears=%u "
             "sla_affine_items=%u sla_mesh_items=%u sla_reused_items=%u "
             "sla_reused_mask_items=%u force_reloads=%u force_reload_us=%.0f "
             "reload_lookup_us=%.0f reload_reset_us=%.0f "
@@ -412,7 +418,10 @@ namespace krkr::frame_stats {
             "parallel_projection_vertices=%u retained_items=%u "
             "retained_commands=%u changed_vertices=%u group_hits=%u "
             "group_stores=%u group_evictions=%u group_bytes=%llu "
-            "merged_mesh_cells=%u batched_mesh_items=%u\n",
+            "merged_mesh_cells=%u batched_mesh_items=%u "
+            "reused_samples=%u clean_samples=%u reused_anchors=%u "
+            "prepared_motions=%u "
+            "prepared_icons=%u\n",
             frame, m.entries,
             m.calls[static_cast<unsigned>(MotionCallKind::FrameProgress)],
             m.calls[static_cast<unsigned>(MotionCallKind::UpdateLayers)],
@@ -454,8 +463,10 @@ namespace krkr::frame_stats {
             s.slaSubmitNs / 1e3, s.slaWaitNs / 1e3, s.slaFetch.ns / 1e3,
             s.slaResize.ns / 1e3, s.slaMeshBuild.ns / 1e3,
             s.slaCopyCall.ns / 1e3, s.slaPost.ns / 1e3, s.slaCopiedItems,
-            s.slaAffineItems, s.slaMeshItems, s.slaReusedItems,
-            s.slaReusedMaskItems, s.forceReload.calls, s.forceReload.ns / 1e3,
+            s.slaMeshCall.ns / 1e3, s.meshClear.ns / 1e3,
+            s.meshCompute.ns / 1e3, s.meshCombinedClears, s.slaAffineItems,
+            s.slaMeshItems, s.slaReusedItems, s.slaReusedMaskItems,
+            s.forceReload.calls, s.forceReload.ns / 1e3,
             s.reloadLookup.ns / 1e3, s.reloadReset.ns / 1e3,
             s.reloadTimelines.ns / 1e3, s.reloadKeys.ns / 1e3,
             s.reloadSetup.ns / 1e3, s.reloadParams.ns / 1e3,
@@ -464,7 +475,9 @@ namespace krkr::frame_stats {
             s.projectionHits, s.projectionMisses, s.parallelCharacters,
             s.parallelProjectionVertices, s.retainedItems, s.retainedCommands,
             s.changedVertices, s.groupHits, s.groupStores, s.groupEvictions,
-            s.groupBytes, s.mergedMeshCells, s.batchedMeshItems);
+            s.groupBytes, s.mergedMeshCells, s.batchedMeshItems,
+            s.reusedSamples, s.cleanSamples, s.reusedAnchors, s.preparedMotions,
+            s.preparedIcons);
         std::fflush(out);
     }
 } // namespace krkr::frame_stats

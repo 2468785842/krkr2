@@ -4,8 +4,10 @@
 #include "PlayerInternal.h"
 #include "CharacterProjection.h"
 #include "RenderItemCache.h"
+#include "SourceCache.h"
 #include "EnvSwitch.h"
 #include "Krkr2Profile.h"
+#include <numeric>
 
 using namespace motion::internal;
 
@@ -572,7 +574,10 @@ namespace motion {
             if(hasOwnSource) {
                 if(entry.sourceKey.empty())
                     entry.sourceKey = node.interpolatedCache.src;
-                entry.srcRef = findSource(detail::widen(entry.sourceKey));
+                entry.srcRef = _runtime->sourceCacheNative
+                    ? _runtime->sourceCacheNative->findPreparedSource(
+                          entry.sourceKey)
+                    : findSource(detail::widen(entry.sourceKey));
             }
             // Aligned to sub_6D5164 -> sub_6C2334:
             // top-level build uses arg4=0, so render-item draw flag becomes
@@ -910,17 +915,39 @@ namespace motion {
             }
             return &_runtime->nodes[static_cast<size_t>(nodeIndex)];
         };
-        // Aligned to sub_6D4F00 (0x6D4F00): compare render-item sort key.
-        std::stable_sort(
-            _runtime->preparedRenderItems.begin(),
-            _runtime->preparedRenderItems.end(),
-            [](const detail::PlayerRuntime::PreparedRenderItem &lhs,
-               const detail::PlayerRuntime::PreparedRenderItem &rhs) {
-                return lhs.sortKey < rhs.sortKey;
-            });
-
         auto &items = _runtime->preparedRenderItems;
         const size_t end = items.size();
+        // 每一层都会合并并排序子播放器的命令。先稳定排序索引，再按置换环
+        // 搬移一次完整命令，避免反复复制 TJS 引用和网格容器。此时还没有
+        // 建立本层的 parentItem/childItems 指针；索引缓冲随即复用为 next。
+        std::vector<size_t> next(end);
+        const auto less = [](const auto &a, const auto &b) {
+            return a.sortKey < b.sortKey;
+        };
+        if(std::any_of(items.begin(), items.end(), [](const auto &item) {
+               return std::isnan(item.sortKey);
+           })) {
+            std::stable_sort(items.begin(), items.end(), less);
+        } else if(!std::is_sorted(items.begin(), items.end(), less)) {
+            std::iota(next.begin(), next.end(), size_t{ 0 });
+            std::stable_sort(next.begin(), next.end(), [&](size_t a, size_t b) {
+                return less(items[a], items[b]);
+            });
+            for(size_t start = 0; start < end; ++start) {
+                if(next[start] == start)
+                    continue;
+                auto saved = std::move(items[start]);
+                size_t dst = start;
+                while(next[dst] != start) {
+                    const auto src = next[dst];
+                    items[dst] = std::move(items[src]);
+                    next[dst] = dst;
+                    dst = src;
+                }
+                items[dst] = std::move(saved);
+                next[dst] = dst;
+            }
+        }
         struct NodeItems {
             size_t first;
             size_t child;
@@ -929,7 +956,7 @@ namespace motion {
             items.empty() ? 0 : _runtime->nodes.size(), NodeItems{ end, end });
         // Prepend in reverse sorted order so each composite sees exactly
         // the same candidates as the original forward scan.
-        std::vector<size_t> next(end, end);
+        std::fill(next.begin(), next.end(), end);
         for(size_t i = end; i-- > 0;) {
             auto &item = items[i];
             item.parentItem = nullptr;

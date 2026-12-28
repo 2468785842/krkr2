@@ -219,6 +219,24 @@ TEST_CASE("E-mote terminal empty keys hide icons and retain shape geometry",
     CHECK_FALSE(select(icon, 8).visible);
     CHECK(select(icon, 6).src == "src/sheet/second");
 
+    // 换层后即使两槽编号和时间区间相同，仍需重新取帧表和有效载荷。
+    auto alternate = std::make_shared<PSB::PSBDictionary>();
+    auto alternateFrames = std::make_shared<PSB::PSBList>(3);
+    alternateFrames->push_back(frame(2, 2, "src/sheet/first"));
+    alternateFrames->push_back(frame(6, 2, "src/sheet/alternate"));
+    alternateFrames->push_back(frame(8, 0, nullptr));
+    alternate->emplace("frameList", alternateFrames);
+    icon.psbNode = alternate;
+    CHECK(select(icon, 6).src == "src/sheet/alternate");
+    icon.psbNode = layer;
+    CHECK(select(icon, 6).src == "src/sheet/second");
+    icon.psbNode = std::make_shared<PSB::PSBDictionary>();
+    CHECK_FALSE(select(icon, 6).visible);
+    icon.psbNode = layer;
+    const auto restored = select(icon, 6);
+    CHECK(restored.visible);
+    CHECK(restored.src == "src/sheet/second");
+
     motion::detail::MotionNode shape;
     shape.psbNode = layer;
     shape.nodeType = motion::LayerTypeShape;

@@ -2960,6 +2960,73 @@ TEST_CASE("AlphaBlend_d matches the software table on all 65536 alpha pairs") {
     REQUIRE(mismatches == 0);
 }
 
+TEST_CASE(
+    "Vulkan alpha compute matches partial and overlapping snapshot blends") {
+    using namespace krkr::sdl::gpu;
+    ScopedEnvOverride enabled("KRKR2_GPU_ALPHA_COMPUTE", "1");
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    const bool supported =
+        std::strcmp(f.Device.DriverName(), "vulkan") == 0 &&
+        SDL_GPUTextureSupportsFormat(
+            static_cast<SDL_GPUDevice *>(f.Device.Handle()),
+            SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTURETYPE_2D,
+            SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET |
+                SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_SIMULTANEOUS_READ_WRITE);
+
+    // 首笔覆盖全部 65536 个 alpha 对，尾部工作组落在非对齐边界。
+    constexpr int w = 263, h = 261;
+    std::vector<uint8_t> dst(w * h * 4), src(dst.size());
+    for(int y = 0; y < h; ++y) {
+        for(int x = 0; x < w; ++x) {
+            const int i = (y * w + x) * 4;
+            for(int c = 0; c < 3; ++c) {
+                dst[i + c] = static_cast<uint8_t>(x + y * 7 + c * 31);
+                src[i + c] = static_cast<uint8_t>(x * 17 - y + c * 83);
+            }
+            dst[i + 3] = static_cast<uint8_t>(x);
+            src[i + 3] = static_cast<uint8_t>(y);
+        }
+    }
+    Texture source(f.Device, w, h, src.data(), w * 4, false);
+    Texture reference(f.Device, w, h, dst.data(), w * 4, false);
+    Texture actual(f.Device, w, h, dst.data(), w * 4, false);
+    REQUIRE(actual.Upload());
+    for(bool overlap : { false, true }) {
+        const auto paint = [&](Texture &out) {
+            REQUIRE(f.Device.BlendAlphaD(out, source, 255,
+                                         { 1, 2, 257, 257, 2, 1 }));
+            if(!overlap)
+                return;
+            REQUIRE(f.Device.BlendWithDst(out, source, DstBlendOp::AlphaBlend,
+                                          137, 0, nullptr,
+                                          { 7, 3, 225, 125, 1, 5 }));
+            REQUIRE(f.Device.BlendAlphaD(out, source, 193,
+                                         { 3, 9, 241, 201, 6, 7 }));
+            // 阈值丢弃仍走快照，必须看到前两笔的结果。
+            REQUIRE(f.Device.BlendWithDst(out, source, DstBlendOp::AlphaBlend,
+                                          255, 0, nullptr,
+                                          { 9, 6, 129, 219, 5, 4 }, 0, 97));
+        };
+        paint(reference); // 批外始终用原片元着色器
+        REQUIRE(reference.Download());
+        {
+            FrameSample stats;
+            {
+                DrawBatchScope batch;
+                paint(actual);
+            }
+            CHECK(stats.counters.gpu.copyPasses ==
+                  (supported ? (overlap ? 1 : 0) : (overlap ? 4 : 1)));
+        }
+        REQUIRE(actual.Download());
+        for(int y = 0; y < h; ++y)
+            REQUIRE(std::memcmp(reference.GetScanLineForRead(y),
+                                actual.GetScanLineForRead(y), w * 4) == 0);
+    }
+}
+
 TEST_CASE("BlendAlphaD keeps a sub-rect aligned when the snapshot is reused") {
     using namespace krkr::sdl::gpu;
     GpuFixture f;
@@ -8459,6 +8526,248 @@ TEST_CASE(
                       kSize * 4) != 0);
 }
 
+TEST_CASE("mesh clear matches an explicit fill across geometry cache states") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    constexpr int size = 8;
+    const tTVPRect clip(0, 0, size, size);
+    const tTVPRect srcRect(0, 0, 2, 2);
+    const std::array<uint32_t, 4> pixels{ 0xff113355u, 0xff2468acu, 0xff89abcdu,
+                                          0xffedcba9u };
+    const std::array<tTVPPointD, 4> points{
+        { { 2, 2 }, { 6, 2 }, { 2, 6 }, { 6, 6 } }
+    };
+    Texture src(f.Device, 2, 2, pixels.data(), 2 * 4, true);
+    REQUIRE(src.Upload());
+    Texture miss(f.Device, size, size, nullptr, 0, false);
+    Texture promoted(f.Device, size, size, nullptr, 0, false);
+    Texture hit(f.Device, size, size, nullptr, 0, false);
+    const std::array<Texture *, 3> targets{ &miss, &promoted, &hit };
+    const std::array<uint32_t, 3> colors{ 0x00ffffffu, 0x6137b5e2u,
+                                          0x00ffffffu };
+    // 先画完三次再做对照，防止普通网格绘制提前升级几何缓存。
+    const auto start = SnapshotTransferStats();
+    for(size_t i = 0; i < targets.size(); ++i) {
+        INFO("draw " << i);
+        DrawBatchScope batch;
+        // 同一目标上已有绘制。复用旧 pass 会漏掉 CLEAR，留下边缘的底色。
+        REQUIRE(f.Device.FillRect(*targets[i], 0, 0, size, size, 0xff654321u));
+        FrameSample sample;
+        REQUIRE(f.Device.WarpMeshCopy(*targets[i], src, clip, srcRect,
+                                      points.data(), 2, 2, false, colors[i]));
+        CHECK(sample.counters.gpu.renderPasses == 1);
+        CHECK(sample.counters.gpu.draws == 1);
+        const auto stats = SnapshotTransferStats();
+        CHECK(stats.meshCacheMisses == start.meshCacheMisses + 1);
+        CHECK(stats.meshCacheHits ==
+              start.meshCacheHits + static_cast<long long>(i));
+        CHECK(stats.meshCachePromotions == start.meshCachePromotions + (i > 0));
+    }
+    Texture ref(f.Device, size, size, nullptr, 0, false);
+    for(size_t i = 0; i < targets.size(); ++i) {
+        INFO("draw " << i);
+        REQUIRE(f.Device.FillRect(ref, 0, 0, size, size, colors[i]));
+        REQUIRE(f.Device.WarpMeshCopy(ref, src, clip, srcRect, points.data(), 2,
+                                      2, false));
+        REQUIRE(ref.Download());
+        REQUIRE(targets[i]->Download());
+        CHECK(targets[i]->GetPoint(0, 0) == colors[i]);
+        CHECK(targets[i]->GetPoint(2, 2) == pixels[0]);
+        for(int y = 0; y < size; ++y) {
+            INFO("row " << y);
+            CHECK(std::memcmp(targets[i]->GetScanLineForRead(y),
+                              ref.GetScanLineForRead(y), size * 4) == 0);
+        }
+    }
+}
+
+TEST_CASE(
+    "mesh clear preserves a shared source and replaces dirty CPU pixels") {
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    constexpr int size = 8;
+    constexpr tjs_uint32 pixel = 0xff427399u;
+    const tTVPRect clip(0, 0, size, size);
+    const std::array<tTVPPointD, 4> points{
+        { { 2, 2 }, { 6, 2 }, { 2, 6 }, { 6, 6 } }
+    };
+    tTVPBaseTexture src(size, size, 32);
+    for(int y = 0; y < size; ++y) {
+        auto *row = static_cast<tjs_uint32 *>(src.GetScanLineForWrite(y));
+        std::fill_n(row, size, pixel);
+    }
+    tTVPBaseTexture dst(src);
+    REQUIRE(dst.GetTexture() == src.GetTexture());
+    auto draw = [&](tjs_uint32 color) {
+        auto *target = dst.GetTextureForRender(false, &clip);
+        REQUIRE(target != src.GetTexture());
+        REQUIRE(f.Hardware->MeshCopy(target, src.GetTexture(), clip, clip,
+                                     points.data(), 2, 2, false, color));
+        CHECK(static_cast<const tjs_uint32 *>(src.GetScanLine(0))[0] == pixel);
+        CHECK(static_cast<const tjs_uint32 *>(dst.GetScanLine(0))[0] == color);
+        CHECK(static_cast<const tjs_uint32 *>(dst.GetScanLine(3))[3] == pixel);
+    };
+    draw(0x00ffffffu);
+    static_cast<tjs_uint32 *>(dst.GetScanLineForWrite(0))[0] = 0xffabcdefu;
+    draw(0u);
+}
+
+TEST_CASE("mesh clear rejects unsafe draws without changing the destination") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    const tTVPRect rect(0, 0, 2, 2);
+    const std::array<tTVPPointD, 4> points{
+        { { 2, 0 }, { 0, 0 }, { 2, 2 }, { 0, 2 } }
+    };
+    const std::array<uint32_t, 4> pixels{ 0xff113355u, 0xff2468acu, 0xff89abcdu,
+                                          0xffedcba9u };
+    Texture src(f.Device, 2, 2, pixels.data(), 2 * 4, true);
+    Texture dst(f.Device, 2, 2, pixels.data(), 2 * 4, true);
+    REQUIRE(dst.Upload());
+    auto draw = [&](Texture &source, const tTVPRect &clip) {
+        return f.Device.WarpMeshCopy(dst, source, clip, rect, points.data(), 2,
+                                     2, false, 0x00ffffffu);
+    };
+    SECTION("partial clip") { CHECK_FALSE(draw(src, tTVPRect(0, 0, 1, 2))); }
+    SECTION("same texture") { CHECK_FALSE(draw(dst, rect)); }
+    if(f.Device.StencilCapable()) {
+        SECTION("active stencil") {
+            REQUIRE(f.Device.BeginStencil(2, 2));
+            CHECK_FALSE(draw(src, rect));
+            f.Device.EndStencil();
+        }
+    }
+    REQUIRE(dst.Download());
+    for(int y = 0; y < 2; ++y)
+        CHECK(std::memcmp(dst.GetScanLineForRead(y), pixels.data() + y * 2,
+                          2 * 4) == 0);
+}
+
+TEST_CASE("mesh geometry cache evicts the least recently used grid") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    constexpr int size = 4;
+    std::array<uint8_t, size * size * 4> pixels{};
+    Texture src(f.Device, size, size, pixels.data(), size * 4, true);
+    Texture dst(f.Device, size, size, nullptr, 0, true);
+    const tTVPRect rect(0, 0, size, size);
+    std::array<tTVPPointD, 4> points{
+        { { 0, 0 }, { size, 0 }, { 0, size }, { size, size } }
+    };
+    auto draw = [&](int id) {
+        points[0].x = id / 2048.0;
+        return f.Device.WarpMeshCopy(dst, src, rect, rect, points.data(), 2, 2,
+                                     false);
+    };
+    DrawBatchScope batch;
+    const auto start = SnapshotTransferStats();
+    for(int id = 0; id < 1024; ++id)
+        REQUIRE(draw(id));
+    CHECK(SnapshotTransferStats().meshCacheMisses ==
+          start.meshCacheMisses + 1024);
+    REQUIRE(draw(0)); // Promote the oldest entry and make it most recent.
+    REQUIRE(draw(1024));
+    CHECK(SnapshotTransferStats().meshCacheEvictions ==
+          start.meshCacheEvictions + 1);
+    REQUIRE(draw(0));
+    REQUIRE(draw(1024));
+    CHECK(SnapshotTransferStats().meshCacheHits == start.meshCacheHits + 3);
+    REQUIRE(draw(1));
+    CHECK(SnapshotTransferStats().meshCacheMisses ==
+          start.meshCacheMisses + 1026);
+}
+
+TEST_CASE("mesh uniforms match storage uploads up to the packed input limit") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    auto *dev = static_cast<SDL_GPUDevice *>(f.Device.Handle());
+    const auto props = SDL_GetGPUDeviceProperties(dev);
+    if(!SDL_GetBooleanProperty(props, "krkr.mesh.uniform", false))
+        SKIP("Vulkan mesh uniforms disabled");
+    constexpr int size = 32;
+    const tTVPRect rect(0, 0, size, size);
+    std::vector<uint8_t> pixels(size * size * 4);
+    for(size_t i = 0; i < pixels.size(); ++i)
+        pixels[i] = static_cast<uint8_t>(i * 43 + i / 128);
+    Texture src(f.Device, size, size, pixels.data(), size * 4, true);
+    REQUIRE(src.Upload());
+    FlushPendingUploads();
+    // 最后一个 vec4 只用一半、刚好装满 192 个 vec4、超限回退。
+    for(int cols : { 3, 24, 25 }) {
+        INFO("columns " << cols);
+        const int rows = cols == 3 ? 3 : 16;
+        std::vector<tTVPPointD> points;
+        for(int y = 0; y < rows; ++y)
+            for(int x = 0; x < cols; ++x)
+                points.push_back(
+                    { 32.0 * x / (cols - 1), 32.0 * y / (rows - 1) });
+        points[cols + 1].x += 0.625;
+        Texture first(f.Device, size, size, nullptr, 0, false);
+        Texture second(f.Device, size, size, nullptr, 0, false);
+        auto draw = [&](Texture &dst, bool compact) {
+            REQUIRE(
+                SDL_SetBooleanProperty(props, "krkr.mesh.uniform", compact));
+            FrameSample sample;
+            REQUIRE(f.Device.WarpMeshCopy(dst, src, rect, rect, points.data(),
+                                          cols, rows, true, 0u));
+            CHECK(sample.counters.gpu.copyPasses ==
+                  (compact && cols <= 24 ? 0u : 1u));
+        };
+        const auto before =
+            SDL_GetNumberProperty(props, "krkr.mesh.dispatches", 0);
+        draw(first, true);
+        // 第二次相同的输入会重新计算并升级专用缓冲。
+        draw(second, false);
+        CHECK(SDL_GetNumberProperty(props, "krkr.mesh.dispatches", 0) ==
+              before + 2);
+        REQUIRE(first.Download());
+        REQUIRE(second.Download());
+        CHECK(first.GetPoint(16, 16) != 0);
+        for(int y = 0; y < size; ++y)
+            REQUIRE(std::memcmp(first.GetScanLineForRead(y),
+                                second.GetScanLineForRead(y), size * 4) == 0);
+    }
+}
+
+TEST_CASE("mesh byte budget retains the newest dedicated buffer") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    constexpr int side = 4;
+    std::array<uint8_t, side * side * 4> pixels{};
+    Texture src(f.Device, side, side, pixels.data(), side * 4, true);
+    Texture dst(f.Device, side, side, nullptr, 0, true);
+    const tTVPRect rect(0, 0, side, side);
+    // Each promoted grid uses 270 * 270 * 6 * 20 bytes, just over 8 MiB.
+    constexpr int n = 271;
+    std::vector<tTVPPointD> points(n * n, tTVPPointD{ 1.0, 1.0 });
+    auto draw = [&] {
+        return f.Device.WarpMeshCopy(dst, src, rect, rect, points.data(), n, n,
+                                     false);
+    };
+    REQUIRE(draw());
+    REQUIRE(draw());
+    const auto first = SnapshotTransferStats();
+    points.front().x = 2.0;
+    REQUIRE(draw());
+    REQUIRE(draw());
+    const auto second = SnapshotTransferStats();
+    CHECK(second.meshCacheEvictions == first.meshCacheEvictions + 1);
+    CHECK(second.meshCacheBytes <= 16 * 1024 * 1024);
+    REQUIRE(draw());
+    CHECK(SnapshotTransferStats().meshCacheHits == second.meshCacheHits + 1);
+}
+
 TEST_CASE(
     "motion mesh partial uploads preserve in-flight and cached vertices") {
     using namespace krkr::sdl::gpu;
@@ -8726,9 +9035,22 @@ TEST_CASE("motion surface GPU vertices match CPU mesh pixels") {
     Texture probe(f.Device, n, n, blank.data(), n * 4, true);
     {
         krkr::mesh::DrawScope draw(points.data(), view, 1, 2);
+        // CPU 回退点变化不影响曲面程序及实际顶点。升级时从 storage
+        // 再算一次，以便同时核对两条上传路径的像素。
+        const auto before = SnapshotTransferStats();
+        const auto saved = points[40];
+        points[40].x += 2.0;
+        REQUIRE(SDL_SetBooleanProperty(props, "krkr.mesh.uniform", false));
         REQUIRE(f.Device.WarpMeshCopy(probe, src, rect, rect, points.data(), 9,
                                       9, false));
         const auto promoted = SnapshotTransferStats();
+        REQUIRE(promoted.meshCachePromotions == before.meshCachePromotions + 1);
+        points[40] = saved;
+        REQUIRE(probe.Download());
+        REQUIRE(gpu.Download());
+        for(int y = 0; y < n; ++y)
+            REQUIRE(std::memcmp(probe.GetScanLineForRead(y),
+                                gpu.GetScanLineForRead(y), n * 4) == 0);
         // The shader consumes the camera directly, independent of the CPU
         // fallback grid. An equal grid must not hide a changed GPU program.
         view.cameraX += 1.0;

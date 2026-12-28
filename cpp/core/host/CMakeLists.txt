@@ -130,6 +130,7 @@ set(SDLGPU_SHADER_SOURCES
     ${SDLGPU_PATH}/shaders/gpu_rect.vert
     ${SDLGPU_PATH}/shaders/gpu_blend_instances.vert
     ${SDLGPU_PATH}/shaders/gpu_blend2.frag
+    ${SDLGPU_PATH}/shaders/gpu_alpha.comp
     ${SDLGPU_PATH}/shaders/gpu_fill.frag
     ${SDLGPU_PATH}/shaders/gpu_colormap.frag
     ${SDLGPU_PATH}/shaders/gpu_resize.frag

@@ -2,9 +2,11 @@
 
 layout(local_size_x = 64) in;
 
+#ifndef KRKR_MESH_UNIFORM
 layout(set = 0, binding = 0, std430) readonly buffer InputData {
     float data[];
 } inputData;
+#endif
 
 layout(set = 1, binding = 0, std430) writeonly buffer OutputData {
     float data[];
@@ -13,7 +15,20 @@ layout(set = 1, binding = 0, std430) writeonly buffer OutputData {
 layout(set = 2, binding = 0, std140) uniform MotionMeshParams {
     ivec4 meta;
     vec4 rect;
+#ifdef KRKR_MESH_UNIFORM
+    // std140 scalar arrays have 16-byte stride. Pack four program words
+    // per vector so both paths consume the exact same float sequence.
+    vec4 packedInput[192];
+#endif
 };
+
+float meshValue(int index) {
+#ifdef KRKR_MESH_UNIFORM
+    return packedInput[index >> 2][index & 3];
+#else
+    return inputData.data[index];
+#endif
+}
 
 vec4 basis(float u) {
     precise float s = 1.0f - u;
@@ -38,13 +53,13 @@ vec2 surfacePoint(int depth, float u, float v) {
 
     for (int stage = 0; stage < depth; ++stage) {
         const int header = program;
-        const int type = int(inputData.data[header]);
-        const int count = int(inputData.data[header + 1]);
+        const int type = int(meshValue(header));
+        const int count = int(meshValue(header + 1));
         program += 11;
 
-        if (inputData.data[header + 2] != 0.0f) {
-            precise vec2 size = vec2(inputData.data[header + 3], inputData.data[header + 4]);
-            precise vec2 origin = vec2(inputData.data[header + 5], inputData.data[header + 6]);
+        if (meshValue(header + 2) != 0.0f) {
+            precise vec2 size = vec2(meshValue(header + 3), meshValue(header + 4));
+            precise vec2 origin = vec2(meshValue(header + 5), meshValue(header + 6));
             precise vec2 uv = vec2(u, v);
 
             if (stage != 0) {
@@ -64,8 +79,8 @@ vec2 surfacePoint(int depth, float u, float v) {
                 uv = vec2(0.0f);
                 for (int i = 0; i < 16; ++i) {
                     precise float weight = a[i / 4] * b[i % 4];
-                    precise vec2 coefficient = vec2(inputData.data[program + i * 2],
-                                                    inputData.data[program + i * 2 + 1]);
+                    precise vec2 coefficient = vec2(meshValue(program + i * 2),
+                                                    meshValue(program + i * 2 + 1));
                     precise vec2 term = coefficient * weight;
                     uv = uv + term;
                 }
@@ -77,7 +92,7 @@ vec2 surfacePoint(int depth, float u, float v) {
             if (type != 3) {
                 precise vec2 scaled = uv * size;
                 precise vec2 shifted = scaled - origin;
-                precise vec2 delta = vec2(inputData.data[header + 7], inputData.data[header + 8]);
+                precise vec2 delta = vec2(meshValue(header + 7), meshValue(header + 8));
                 precise vec2 adjusted = shifted - delta;
                 uv = adjusted;
             }
@@ -89,8 +104,8 @@ vec2 surfacePoint(int depth, float u, float v) {
         sum = vec2(0.0f);
         for (int j = 0; j < count; ++j) {
             precise vec2 p = points[j];
-            precise float qx = inputData.data[program] * p.x + inputData.data[program + 1] * p.y;
-            precise float qy = inputData.data[program + 2] * p.x + inputData.data[program + 3] * p.y;
+            precise float qx = meshValue(program) * p.x + meshValue(program + 1) * p.y;
+            precise float qy = meshValue(program + 2) * p.x + meshValue(program + 3) * p.y;
             program += 4;
             precise vec2 q = vec2(qx, qy);
             points[j] = q;
@@ -98,8 +113,8 @@ vec2 surfacePoint(int depth, float u, float v) {
             sum = nextSum;
         }
 
-        precise vec2 offset = vec2(inputData.data[header + 9], inputData.data[header + 10]);
-        bool replace = inputData.data[program] != 0.0f;
+        precise vec2 offset = vec2(meshValue(header + 9), meshValue(header + 10));
+        bool replace = meshValue(program) != 0.0f;
         ++program;
         if (replace) {
             points[count] = offset;
@@ -112,14 +127,14 @@ vec2 surfacePoint(int depth, float u, float v) {
     }
 
     precise vec2 p = sum;
-    precise float wx = inputData.data[program] * p.x + inputData.data[program + 2] * p.y + inputData.data[program + 4];
-    precise float wy = inputData.data[program + 1] * p.x + inputData.data[program + 3] * p.y + inputData.data[program + 5];
+    precise float wx = meshValue(program) * p.x + meshValue(program + 2) * p.y + meshValue(program + 4);
+    precise float wy = meshValue(program + 1) * p.x + meshValue(program + 3) * p.y + meshValue(program + 5);
     precise vec2 world = vec2(wx, wy);
-    precise vec2 worldOffset = vec2(inputData.data[program + 6], inputData.data[program + 7]);
+    precise vec2 worldOffset = vec2(meshValue(program + 6), meshValue(program + 7));
     precise vec2 translated = world + worldOffset;
     precise vec2 halfOffset = vec2(0.5f);
     precise vec2 centered = translated - halfOffset;
-    precise vec2 finalOffset = vec2(inputData.data[program + 8], inputData.data[program + 9]);
+    precise vec2 finalOffset = vec2(meshValue(program + 8), meshValue(program + 9));
     precise vec2 result = centered - finalOffset;
     return result;
 }
@@ -151,7 +166,7 @@ void main() {
         p = surfacePoint(meta.z, u, v);
     } else {
         const int gridIndex = int(invocation);
-        p = vec2(inputData.data[gridIndex * 2], inputData.data[gridIndex * 2 + 1]);
+        p = vec2(meshValue(gridIndex * 2), meshValue(gridIndex * 2 + 1));
     }
 
     precise float scaledX = rect.z * float(x);

@@ -1,5 +1,7 @@
 #include "PSBMediaRegistry.h"
 
+#include <algorithm>
+
 #include "PSBMedia.h"
 #include "PSBValue.h"
 #include "StorageIntf.h"
@@ -10,67 +12,46 @@ namespace PSB {
     namespace {
         PSBMedia *psbMedia = nullptr;
 
-        void registerValueResources(const ttstr &normalizedContainer,
-                                    const std::shared_ptr<IPSBValue> &value,
-                                    std::vector<std::string> &path) {
-            if(psbMedia == nullptr || value == nullptr) {
+        void collectResources(const std::shared_ptr<IPSBValue> &value,
+                              std::vector<std::string> &path,
+                              ResourceEntries &entries) {
+            if(!value)
                 return;
-            }
-
-            if(const auto resource =
-                   std::dynamic_pointer_cast<PSBResource>(value)) {
-                ttstr resourceKey;
-                for(size_t index = 0; index < path.size(); ++index) {
-                    if(index != 0) {
-                        resourceKey += TJS_W("/");
+            switch(value->kind()) {
+                case ValueKind::Resource: {
+                    ttstr key;
+                    for(size_t i = 0; i < path.size(); ++i) {
+                        if(i)
+                            key += TJS_W("/");
+                        key += ttstr{ path[i] };
                     }
-                    resourceKey += ttstr{ path[index] };
+                    if(!key.IsEmpty()) {
+                        entries.emplace_back(
+                            key, std::static_pointer_cast<PSBResource>(value));
+                    }
+                    break;
                 }
-                if(resourceKey.IsEmpty()) {
-                    return;
+                case ValueKind::Dictionary:
+                    for(const auto &[key, child] :
+                        *static_cast<const PSBDictionary *>(value.get())) {
+                        path.push_back(key);
+                        collectResources(child, path, entries);
+                        path.pop_back();
+                    }
+                    break;
+                case ValueKind::List: {
+                    size_t index = 0;
+                    for(const auto &child :
+                        *static_cast<const PSBList *>(value.get())) {
+                        path.push_back(std::to_string(index++));
+                        collectResources(child, path, entries);
+                        path.pop_back();
+                    }
+                    break;
                 }
-                psbMedia->NormalizePathName(resourceKey);
-                psbMedia->add((normalizedContainer + TJS_W("/") + resourceKey)
-                                  .AsU8String(),
-                              resource);
-                return;
+                default:
+                    break;
             }
-
-            if(const auto dic =
-                   std::dynamic_pointer_cast<PSBDictionary>(value)) {
-                for(const auto &[key, child] : *dic) {
-                    path.push_back(key);
-                    registerValueResources(normalizedContainer, child, path);
-                    path.pop_back();
-                }
-                return;
-            }
-
-            if(const auto list = std::dynamic_pointer_cast<PSBList>(value)) {
-                for(size_t index = 0; index < list->size(); ++index) {
-                    path.push_back(std::to_string(index));
-                    registerValueResources(normalizedContainer,
-                                           (*list)[static_cast<int>(index)],
-                                           path);
-                    path.pop_back();
-                }
-            }
-        }
-
-        void registerRootResourcesForContainer(
-            const ttstr &container,
-            const std::shared_ptr<const PSBDictionary> &root) {
-            if(psbMedia == nullptr || root == nullptr || container.IsEmpty()) {
-                return;
-            }
-
-            ttstr normalizedContainer = container;
-            psbMedia->NormalizeDomainName(normalizedContainer);
-
-            std::vector<std::string> path;
-            registerValueResources(normalizedContainer,
-                                   std::const_pointer_cast<PSBDictionary>(root),
-                                   path);
         }
     } // namespace
 
@@ -96,16 +77,49 @@ namespace PSB {
     void
     registerRootResources(const ttstr &container,
                           const std::shared_ptr<const PSBDictionary> &root) {
-        initPSBMedia();
-        registerRootResourcesForContainer(container, root);
+        registerRootResources(std::vector<ttstr>{ container }, root);
     }
 
     void
     registerRootResources(const std::vector<ttstr> &containers,
                           const std::shared_ptr<const PSBDictionary> &root) {
+        if(!root ||
+           std::none_of(containers.begin(), containers.end(),
+                        [](const auto &s) { return !s.IsEmpty(); })) {
+            initPSBMedia();
+            return;
+        }
+        registerPreparedResources(containers, prepareRootResources(root));
+    }
+
+    ResourceEntries
+    prepareRootResources(const std::shared_ptr<const PSBDictionary> &root) {
+        ResourceEntries entries;
+        std::vector<std::string> path;
+        collectResources(std::const_pointer_cast<PSBDictionary>(root), path,
+                         entries);
+        return entries;
+    }
+
+    void registerPreparedResources(const std::vector<ttstr> &containers,
+                                   const ResourceEntries &entries) {
         initPSBMedia();
-        for(const auto &container : containers) {
-            registerRootResourcesForContainer(container, root);
+        ttstr previous;
+        // Preserve container-major order when aliases or resource paths
+        // collide.
+        for(auto container : containers) {
+            if(container.IsEmpty())
+                continue;
+            psbMedia->NormalizeDomainName(container);
+            if(previous == container)
+                continue;
+            previous = container;
+            const auto prefix = container + TJS_W("/");
+            for(const auto &[key, resource] : entries) {
+                auto normalized = key;
+                psbMedia->NormalizePathName(normalized);
+                psbMedia->add((prefix + normalized).AsU8String(), resource);
+            }
         }
     }
 

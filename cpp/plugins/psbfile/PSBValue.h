@@ -3,6 +3,7 @@
 //
 #pragma once
 
+#include <algorithm>
 #include <cassert>
 #include <optional>
 #include <memory>
@@ -79,9 +80,16 @@ namespace PSB {
 
     };
 
+    // Tree traversal does not need the serialized index width (getType can
+    // require an index even for a string built directly by a caller).
+    enum class ValueKind { Scalar, String, Resource, Dictionary, List };
+
     class IPSBValue {
     public:
         virtual ~IPSBValue() = default;
+        [[nodiscard]] virtual ValueKind kind() const noexcept {
+            return ValueKind::Scalar;
+        }
         [[nodiscard]] virtual PSBObjType getType() const = 0;
         [[nodiscard]] virtual std::string toString() = 0;
         [[nodiscard]] virtual tTJSVariant toTJSVal() const = 0;
@@ -217,13 +225,22 @@ namespace PSB {
                count >
                    (stream->GetSize() - stream->GetPosition()) / entryLength)
                 throw std::runtime_error("Invalid or truncated PSB array");
-            value.reserve(count);
-            for(std::uint32_t i = 0; i < count; ++i) {
-                std::uint32_t result = 0;
-                for(std::uint8_t j = 0; j < entryLength; ++j)
-                    result |= static_cast<std::uint32_t>(stream->ReadI8LE())
-                        << (j * 8);
-                value.push_back(result);
+            // 名称表和偏移表通常很密集。成块读入后按小端解码，
+            // 避免为每个字节单独调用流接口。
+            value.resize(count);
+            constexpr std::uint32_t block = 256;
+            std::uint8_t bytes[block * 4];
+            for(std::uint32_t first = 0; first < count;) {
+                const auto size = std::min(block, count - first);
+                stream->ReadBuffer(bytes, size * entryLength);
+                const auto *src = bytes;
+                for(std::uint32_t i = 0; i < size; ++i) {
+                    std::uint32_t result = *src++;
+                    for(unsigned j = 1; j < entryLength; ++j)
+                        result |= std::uint32_t(*src++) << (j * 8);
+                    value[first + i] = result;
+                }
+                first += size;
             }
         }
 
@@ -261,6 +278,10 @@ namespace PSB {
     };
 
     struct PSBString : IPSBValue {
+        [[nodiscard]] ValueKind kind() const noexcept final {
+            return ValueKind::String;
+        }
+
         std::optional<std::uint32_t> index{};
 
         std::string value;
@@ -299,6 +320,10 @@ namespace PSB {
     };
 
     struct PSBResource : IPSBValue, IPSBSingleton {
+        [[nodiscard]] ValueKind kind() const noexcept final {
+            return ValueKind::Resource;
+        }
+
         bool isExtra = false;
         std::optional<std::uint32_t> index{};
         std::vector<std::uint8_t> data{};
@@ -347,6 +372,10 @@ namespace PSB {
         using Map = std::unordered_map<K, V>;
 
     public:
+        [[nodiscard]] ValueKind kind() const noexcept final {
+            return ValueKind::Dictionary;
+        }
+
         explicit PSBDictionary() = default;
         explicit PSBDictionary(int capacity) : _map(capacity) {}
 
@@ -422,6 +451,10 @@ namespace PSB {
         using Vec = std::vector<V>;
 
     public:
+        [[nodiscard]] ValueKind kind() const noexcept final {
+            return ValueKind::List;
+        }
+
         std::uint8_t entryLength{ 4 };
 
         explicit PSBList(size_t capacity) { _vec.reserve(capacity); }

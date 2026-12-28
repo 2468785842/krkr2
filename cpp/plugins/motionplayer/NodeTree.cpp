@@ -83,7 +83,9 @@ namespace motion::detail {
         bool checkHasSource(
             const std::shared_ptr<const PSB::PSBDictionary> &node,
             const std::vector<std::shared_ptr<const PSB::PSBDictionary>>
-                &rootLayerList) {
+                &rootLayerList,
+            bool &direct) {
+            direct = true;
             auto frameList = nodeTreePsbList(node, "frameList");
             if(!frameList)
                 return false;
@@ -92,6 +94,7 @@ namespace motion::detail {
                     std::dynamic_pointer_cast<const PSB::PSBDictionary>(
                         (*frameList)[i]);
                 if(!frame) {
+                    direct = false;
                     frame = resolveLayerDictionaryReference((*frameList)[i],
                                                             rootLayerList);
                 }
@@ -294,8 +297,8 @@ namespace motion::detail {
                 runtime.nodeLabelMap[node.layerName] = node.index;
             }
 
-            // Only reuse decoded PSB numbers. Even a hit must resolve the
-            // current parameter table, source references and child objects.
+            // Even a hit must resolve the current parameter table, numeric
+            // frame references and child objects.
             const auto decode = [&] {
                 if(plan)
                     static_cast<MotionNodeDefaults &>(node) =
@@ -303,6 +306,7 @@ namespace motion::detail {
                 else
                     readNodeDefaults(node, psbNode);
             };
+            PlayerRuntime::CachedNodeDefaults *cached = nullptr;
             if(auto &cache = runtime.reloadNodeDefaults) {
                 const auto slot = static_cast<size_t>(node.index - 1);
                 if(slot >= cache->size())
@@ -314,10 +318,11 @@ namespace motion::detail {
                         ++stats->reloadNodeHits;
                 } else {
                     decode();
-                    entry = { psbNode, node };
+                    entry = { psbNode, node, {}, {} };
                     if(auto *stats = krkr::frame_stats::current)
                         ++stats->reloadNodeMisses;
                 }
+                cached = &entry;
             } else {
                 decode();
             }
@@ -333,7 +338,14 @@ namespace motion::detail {
                 resolveParameterEntryForNodeInit(runtime, node);
             node.stencilType = node.stencilTypeBase;
             // Check if any frame has a source image
-            node.hasSource = checkHasSource(psbNode, rootLayerList);
+            if(cached && cached->directHasSource) {
+                node.hasSource = *cached->directHasSource;
+            } else {
+                bool direct;
+                node.hasSource = checkHasSource(psbNode, rootLayerList, direct);
+                if(cached && direct)
+                    cached->directHasSource = node.hasSource;
+            }
             const bool emoteLikeMotion = detail::isEmoteLikeMotion(runtime) ||
                 !runtime.parameterEntries.empty();
             if(emoteLikeMotion && node.hasSource && node.stencilType == 0) {

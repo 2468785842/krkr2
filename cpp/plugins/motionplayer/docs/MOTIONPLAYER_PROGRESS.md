@@ -26,6 +26,14 @@
 
 ## E-mote 控制轨与关键帧
 
+[PlayerVariable.cpp](../PlayerVariable.cpp) 在变量数达到 8 时保留从变量名到参数序号的索引。
+每次仍按原顺序遍历播放器和粒子，核对变量名和参数 ID 的完整序列。改名或重排时重建索引。
+实际值、范围和通知仍按当前实例处理，索引不保存播放器或参数指针。
+
+强制重载同一图层时，[PlayerUpdateLayerEval.cpp](../PlayerUpdateLayerEval.cpp) 可复用当前帧和下一帧的
+解码结果。节点类型、图层字典、帧索引与帧字典必须匹配。缓存通过弱引用校验身份，
+仍重新计算交叉淡化、插值以及播放状态。
+
 `PlayerUpdateLayerEval.cpp` 的 Phase 2 选帧后，delta 和时间线求值共用当前节点的
 `FrameContentState`，避免重复复制曲线与来源列表。时间线仍独立计算插值比例，
 将插值结果写到临时状态，保留原始选帧数据供跟踪使用。无有效帧时从活动槽取回变换。
@@ -44,7 +52,8 @@ E-mote 选帧保留遍历时找到的当前帧字典，
 `PlayerUpdateGeometry.cpp` 在同一次曲面求值中保留相邻节点共有的祖先路径。父节点不在路径上时，
 从根重新构造，跨 Player 保留所属节点，缓存不跨遍。缓存键由链前缀摘要 `appendSurfaceKey` 续写尾部
 `surfaceKey`，共享祖先不重复哈希。节点数至少 12、非物理锚点预遍且线程数大于 1 时，独立网格和
-非自身图标的形状网格收集为 `GridJob`，交给 `imageops::ForRanges` 并行调用 `buildSubdivMesh`；
+非自身图标的形状网格收集为 `GridJob`。不足四张且每张少于 384 点时留在调用线程。
+其余由 `imageops::ForRanges` 分配任务，同批至多四张时允许把大网格拆成最多四个互不重叠的区间。
 主线程按原节点顺序写回点集、更新缓存与 `gpuSurface`，`KRKR2_MOTION_PARALLEL_GRID=0` 可关闭。
 网格按行优先顺序连续取样，每批最多 16 个顶点共用继承掩码和矩阵查找，允许跨行。
 余下顶点先每四个一组处理，方形网格最终只可能剩零个或一个顶点。
@@ -55,6 +64,13 @@ E-mote 选帧保留遍历时找到的当前帧字典，
 `PlayerUpdateLayerEval.cpp` 的 `selectEmoteNodeFrames` 按帧列表指针、根层列表、帧数和节点类型
 缓存选帧区间 `[begin, end)` 的 `(current, next)`；时间落在区间外或输入变化时重新扫描，保留
 乱序/重复 key 与末尾空 key 回退语义。`KRKR2_MOTION_SELECTION_CACHE=0` 可关闭该缓存做对照。
+E-mote 节点随图层保留帧列表。换层时重新选帧并重载槽，即使两槽序号相同也不能沿用旧内容。
+非根节点在两槽未变、插值比例逐位相同、无节点标志且上次完整写入时，可复用局部时间线结果。
+复用时恢复变换、颜色、粒子触发值和原始网格控制点，继续计算父级继承和几何。
+`KRKR2_MOTION_TIMELINE_CACHE=0` 单独关闭局部结果复用。此路径不跳过播放器的 Final 遍。
+
+参数同步每次遍历只解析一次父链，从根到子查找，每一级先取控制值再查基础值。
+子播放器零步进仍执行变量处理和眨眼。没有正向时间推进时无需为动作事件保存上次时间表。
 
 物理规则更新时，`PhysicsControl.cpp` 只为有效规则建立有序、去重的锚点标签表。
 `RuntimeSupport.cpp` 的 `ensurePhysicsAnchorCache` 按标签表匹配本树的 `nodeLabelMap`，
@@ -221,10 +237,14 @@ AnchorNode。`prepareRenderItems` 同样拆成可挂起的帧
 图层调度器在核对计划条目后使用 `MotionEvaluationPlan`。Final 遍可复用输入版本、
 状态指纹等检查均通过的静态叶播放器结果，`KRKR2_MOTION_SKIP_EVAL=0` 可关闭跳过。
 物理预遍产生的 AnchorOnly 结果不能直接复用为 Final。
+调度器首次为符合条件的叶播放器保存指纹。若嵌套子播放器再次求值时上次 Final 已失效，
+本次完整求值并发布结果，但不再保存指纹。若下一次 Final 仍有效，因缺少指纹会完整求值一次，
+随后恢复保存。独立调度的播放器保持原策略，开启求值跟踪时仍记录诊断指纹。
 
 `PlayerUpdateLayers.cpp` 的 `computeAnchorClosure` 按树与规则标签懒建索引。
 `PhysicsAnchorCache::hits` 供采样使用，闭包另存全部同名节点，以免漏算几何。
-每遍按相机激活状态和当前子播放器的锚点补齐祖先，遇到已标记的祖先即停止。
+在实际执行物理预遍的任务中按相机激活状态和当前子播放器的锚点补齐祖先，遇到已标记的祖先即停止。
+委托给 E-mote 求值的外层任务不重复计算闭包。
 规则标签变化或节点树重建后重新收集索引，掩码仍逐遍清零。
 
 ---

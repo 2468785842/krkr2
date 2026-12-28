@@ -2,6 +2,7 @@
 
 #include "EnvSwitch.h"
 #include "PlayerInternal.h"
+#include "ResourceManager.h"
 #include "test_config.h"
 
 namespace {
@@ -19,10 +20,67 @@ namespace {
     }
 } // namespace
 
+static auto loadDependencyFixture() {
+    return loadMotionSnapshot(
+        KRKR2_TEST_DATA_DIR "/emote/e-mote3.0バニラパジャマa.psb", 742877301);
+}
+
+TEST_CASE("motion hints stay private and are consumed only once",
+          "[motionplayer][preload]") {
+    using Manager = motion::ResourceManager;
+    const auto sample = loadDependencyFixture();
+    REQUIRE(sample);
+    const auto path = widen(sample->path);
+    const auto setSeed = [](tjs_int seed) {
+        tTJSVariant value(seed);
+        tTJSVariant *arg = &value;
+        return Manager::setEmotePSBDecryptSeed(nullptr, 1, &arg, nullptr);
+    };
+    struct RestoreSeed {
+        decltype(setSeed) set;
+        tjs_int original = Manager::getEmotePSBDecryptSeed();
+        ~RestoreSeed() { set(original); }
+    } restore{ setSeed };
+    REQUIRE(setSeed(sample->file->getSeed()) == TJS_S_OK);
+    Manager scene(nullptr, 64 * 1024 * 1024), player;
+    Manager tiny(nullptr, 1);
+    CHECK_FALSE(tiny.preload(path));
+    CHECK_FALSE(scene.preload(ttstr{}));
+    REQUIRE(scene.preload(path));
+    REQUIRE(scene.preload(path));
+    CHECK_FALSE(scene.isExistMotion(path));
+    CHECK(scene.getLastLoadedModule().Type() == tvtVoid);
+    CHECK(scene.uniqueCachedModuleCount() == 0);
+    CHECK(scene.preloadTextures(path, 0) == 0);
+    CHECK(scene.preloadTextures(path, 1) == 1);
+    CHECK(player.preloadTextures(path, 1) == 0);
+    SECTION("load on a different layer manager consumes the hint") {
+        const auto first = player.load(path);
+        REQUIRE(first.Type() == tvtObject);
+        CHECK(player.isExistMotion(path));
+        CHECK_FALSE(scene.isExistMotion(path));
+        CHECK(scene.preloadTextures(path, 1) == 0);
+        const auto second = player.load(path);
+        REQUIRE(second.Type() == tvtObject);
+        CHECK(first.AsObjectNoAddRef() != second.AsObjectNoAddRef());
+        CHECK(lookupModuleSnapshot(first) != lookupModuleSnapshot(second));
+    }
+    SECTION("unload and clear also cancel unpublished work") {
+        scene.unload(path);
+        CHECK(scene.preloadTextures(path, 1) == 0);
+        REQUIRE(scene.preload(path));
+        scene.clearCache();
+        CHECK(scene.preloadTextures(path, 1) == 0);
+    }
+    SECTION("hints cannot use a new seed") {
+        REQUIRE(setSeed(0) == TJS_S_OK);
+        CHECK(scene.preloadTextures(path, 1) == 0);
+    }
+}
+
 TEST_CASE("loading PSB compiles ordered dependencies before activation",
           "[motionplayer][dependencies]") {
-    const auto snapshot = loadMotionSnapshot(
-        KRKR2_TEST_DATA_DIR "/emote/e-mote3.0バニラパジャマa.psb", 742877301);
+    const auto snapshot = loadDependencyFixture();
     REQUIRE(snapshot);
     if(!krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_DEPENDENCIES", true)) {
         CHECK_FALSE(snapshot->dependencies);

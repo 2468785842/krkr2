@@ -51,7 +51,7 @@ MotionPlayer 是 M2 Inc. 为 KiriKiri / TVP 提供的 **Motion / E-mote** 插件
 
 ### 4.1 加载与初始化
 
-1. `ResourceManager::load` 调用 `loadPSBVariant`。成功构造快照时返回其 `moduleValue()`。
+1. `ResourceManager::load` 优先取匹配的预热快照，未命中时调用 `loadPSBVariant`。成功构造快照时返回其 `moduleValue()`。
    若快照加载失败，仍会尝试把 PSB 根对象转换为 TJS 值。因此拿到字典并不能证明动作可播放。
 2. `lookupModuleSnapshot` 从模块字典的原生实例取快照。字典持有数据，播放器的原生句柄持有字典，
    数据只弱引用句柄。同路径重载会重新解析并更新别名。管理器清缓存不会撤销其他管理器、
@@ -65,6 +65,21 @@ MotionPlayer 是 M2 Inc. 为 KiriKiri / TVP 提供的 **Motion / E-mote** 插件
 立即同步选择器。脚本首次读取 `variableKeys` 时才创建 TJS 数组。同一次加载期间，重复读取返回同一
 可修改数组。不同播放器或重新加载的动作各有自己的数组。按名称卸载资源保留已同步的变量名，
 `unloadAll()` 则同时清除待读取的变量名和已创建的数组。
+
+首次出场时，[PSBFile.cpp](../../psbfile/PSBFile.cpp) 在一次完整解包期间按索引查已读字符串。
+同索引仍生成独立对象，数值数组分块按小端解码。[PSBValue.cpp](../../psbfile/PSBValue.cpp)
+为新建的 TJS 数组预留容量，经原生 `Add` 维护闭包引用，字典沿用原顺序和对象绑定。
+[PSBMediaRegistry.cpp](../../psbfile/PSBMediaRegistry.cpp) 为多个容器名收集一次资源列表，
+再按容器顺序逐项登记副本。`scanValue` 在查找图层和时间线的同一次遍历中收集内嵌资源，
+先保存路径，等字符串候选收集完再按原顺序追加。加载、初始化和第一帧绘制仍在调用线程同步完成。
+
+[出场预热](../../../../docs/guides/game-testing.md#motionplayer-出场预热)由调用方提供下一场景的文件名。
+[ResourceManager.cpp](../ResourceManager.cpp) 的 `preload` 私有地构造动作快照和有序媒体表，
+`preloadTextures` 分批准备内嵌原色图。线程局部表仅持有管理器弱引用，按管理器登记顺序取用。
+首次用同一路径加载时比较原始流和密钥种子，匹配后才登记媒体并交出字典。后续重载仍得到独立字典。
+[SourceCache.cpp](../SourceCache.cpp) 先查外部覆盖，再使用当前资源视图的像素，最后查全局媒体别名。
+贴图 CPU 像素提前初始化，首次绘制时保留源图透明填充与 GPU 上传顺序。着色使用独立副本，
+追加资源时丢弃旧视图的预热结果。
 
 切换 clip 会重新选择参数表和默认条目，同名动作换角色或子树已结束时也需重新加载。
 带 `PlayFlagForce` 的重载仍会释放图层 ID，重置时间线、参数表和节点，再按当前 clip 建树。
@@ -131,11 +146,16 @@ MotionPlayer 是 M2 Inc. 为 KiriKiri / TVP 提供的 **Motion / E-mote** 插件
    `SeparateLayerAdaptor` 或 `D3DAdaptor` 选择目标路径。独立层适配器可让立绘在独立目标上合成。
 2. [PlayerRenderItems.cpp](../PlayerRenderItems.cpp) 收集 `PreparedRenderItem`，
    在父级指定位置合并子 Player 图元。普通节点的 `sortKey` 取 `accumulated.posZ`。
-   `finishPreparedRenderItems` 按键升序稳定排序，相同键保留收集顺序，然后建立
+   `finishPreparedRenderItems` 先按键稳定排序下标，再按置换环搬移绘制项。
+   相同键保留收集顺序，排序完成后建立
    `parentItem` / `childItems` 关系。
 3. [PlayerRenderExecute.cpp](../PlayerRenderExecute.cpp) 根据合成路径处理纹理、蒙版和混合，
    使用局部或世界网格调用 `MeshCopy`、`OperateMesh` 等接口。引擎后端见
    [渲染与呈现](../../../../docs/subsystems/render-presentation.md)。
+
+[SourceCache.cpp](../SourceCache.cpp) 用原名和解析名索引最近使用顺序中的首个匹配项。
+别名命中时同步更新两个名字。移除条目后按链表顺序重新查找，避免同名资源和不同混合方式错配。
+首次写入仍先用透明色填充整张位图，再按实际行距复制，源行不足时补零。省掉首次填充会影响出场帧的像素。
 
 父子变换依赖决定节点求值顺序，累积 Z 和合成关系决定画面遮挡。遇到前发被脸挡住时，
 应检查最终图元的排序键、同键插入位置和蒙版关系，单看节点下标无法判断前后。
@@ -192,10 +212,38 @@ MotionPlayer 是 M2 Inc. 为 KiriKiri / TVP 提供的 **Motion / E-mote** 插件
 
 [PlayerUpdateLayerEval.cpp](../PlayerUpdateLayerEval.cpp) 的 `selectEmoteNodeFrames` 在帧列表、
 根层列表、帧数与节点类型不变且时间落在已算区间内时复用 `(current, next)`，
-`KRKR2_MOTION_SELECTION_CACHE=0` 可关闭。[PlayerUpdateGeometry.cpp](../PlayerUpdateGeometry.cpp)
-用链前缀摘要计算网格/形状缓存键；节点数至少 12、非锚点预遍且线程数大于 1 时，将独立网格收集为
-`GridJob`，由 `imageops::ForRanges` 并行生成后按原节点顺序写回缓存和 `gpuSurface`，
-`KRKR2_MOTION_PARALLEL_GRID=0` 可关闭。
+`KRKR2_MOTION_SELECTION_CACHE=0` 可关闭。主循环直接读取活动槽，仅插值时在本次遍历的缓冲中写结果。
+同一选帧区间内还可复用[局部时间线结果](MOTIONPLAYER_PROGRESS.md)，单独查询帧状态时才填充
+两帧的诊断信息。[PlayerUpdateLayersInternal.h](../PlayerUpdateLayersInternal.h) 在主线程按源名复用
+快照内已找到资源的图标尺寸和原点。仍逐次写回节点，合并附加资源时清空该资源视图的几何缓存。
+
+同一节点在选帧区间内重复访问时，检查帧槽、脏位、参数覆盖和地面校正。插值中还要求采样时间逐位相等。
+父级干净时保留原始增量，父级变动时恢复局部工作字段并重新继承变换。
+[PlayerUpdateGeometry.cpp](../PlayerUpdateGeometry.cpp) 用 XXH64 链前缀摘要计算锚点、网格和形状缓存键。
+锚点复用要求上次几何有效，且从根到当前节点的控制点、尺寸、位移及继承变换均匹配，
+包括跨播放器的祖先。仍收集遮罩引用，正常运行物理积分与事件处理。
+节点数至少 12、非锚点预遍且线程数大于 1 时，将独立网格收集为 `GridJob`。
+并行时按顶点数和曲面链长度估算工作量，优先调度较大的任务。小批次中至少 384 点的网格
+可在 16 点边界拆分。工作线程只读冻结的曲面链并写各自的采样区间。整张调度时可复用采样矩阵
+编码 GPU 参数，拆分时等所有区间完成后再判断仿射和编码。主线程按原节点顺序写回。设置
+`KRKR2_MOTION_PARALLEL_GRID=0` 可关闭并行。
+
+#### 曲面链求值
+
+[EmoteSurface.h](../EmoteSurface.h) 将矩形四角放在同一批次，按左上、右上、右下、左下的顺序
+遍历一次曲面链。支持 SSE2 的构建在偶数批次中一次变换两个采样点，保留双精度矩阵运算、
+各点的继承掩码和逐项累加顺序。四点一组的贝塞尔坐标换算保持双精度除法，宽高为零时对应除数取 1。
+恢复像素坐标时先按顺序用单精度乘尺寸、减原点、减偏移，再转回双精度减去已有位移。
+单点与不支持 SSE2 的构建沿用标量运算。
+
+网格、碰撞形状和物理锚点共用 `SurfaceChainEvaluator`。每层先更新各点的线性变换，
+仅当下一层需要用合计坐标采样贝塞尔曲面或本层需要输出最终结果时，才按栈序累加各点并加上本层平移。
+中间层的平移仍按原顺序写入栈顶。继承掩码不完整时，位移可能需要独立入栈，零位移也保留这个分支。
+完整继承且无旋转、缩放或斜切的层可以跳过单位矩阵乘法。若某个坐标的合计为非有限值，
+在输出前用完整矩阵重新计算该批，保留零乘无穷值时的传播行为。
+相邻曲面之间，如果已累加的坐标前缀没有被线性变换或平移改写，下一次求和直接从已保存的
+双精度和继续。前缀失效后从头按栈序累加，避免重新结合浮点运算。
+圆形和点形命中区域共用 64 个圆周采样坐标，每批计算 16 个点，中心点仍单独求值。
 
 ### 5.2 一次 E-mote 求值如何穿过子实例
 
@@ -314,6 +362,9 @@ Motion.ResourceManager.setEmotePSBDecryptFunc(func);
 限制之后新分配的适配器纹理，任一轴非正表示该轴不再附加限制，已分配的纹理保持原尺寸。
 更换 SLA 目标时释放前一个目标上的私有层和分层对象，原目标重复赋值以及自赋值保留现有层。
 精确 SLA 直接生成其所需的局部点，并通过源和目标图像的写时复制状态验证复用。
+普通窗口中需要整层清屏的网格复制可在网格绘制开始时清屏，省去单独的填充通道，保留两次图层更新通知。
+适用条件及回退路径见[纹理呈现](../../../../docs/subsystems/render-presentation.md)，
+用 `sla_mesh_call_us` 和 `mesh_combined_clears` 对照 `KRKR2_MOTION_MESH_CLEAR=0`。
 网格转仿射需要同时满足原有逐点双线性残差上限 0.02 像素，以及每轴四角闭合差上限 0.08 像素。
 可运行[公开回归](../../../../tests/smoke/repros/motion_lifetime.py)核对模块、捕获和目标切换。
 

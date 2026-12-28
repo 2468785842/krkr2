@@ -74,9 +74,9 @@ namespace motion::internal {
             state.hasSync = slot.hasSync;
         }
 
-        void
-        populateInterpolatedCacheFromState(detail::MotionNode &node,
-                                           const FrameContentState &state) {
+        template <typename Frame>
+        void populateInterpolatedCacheFromState(detail::MotionNode &node,
+                                                const Frame &state) {
             node.interpolatedCache.src = state.src;
             node.interpolatedCache.srcList = state.srcList;
             if(state.hasMeshControlPoints) {
@@ -136,8 +136,9 @@ namespace motion::internal {
             copyPackedColorsToBytes(node.colorBytes, state.packedColors);
         }
 
-        void writeTimelineState(detail::MotionNode &node,
-                                const FrameContentState &state, bool dirtyArg) {
+        template <typename Frame>
+        void writeTimelineState(detail::MotionNode &node, const Frame &state,
+                                bool dirtyArg) {
             // Player_evaluateTimeline (0x699AE4) updates the node+1507+
             // payload, but leaves node+1504/+1505/+1506
             // (dirty/active/visible) to Player_updateLayers.
@@ -147,21 +148,51 @@ namespace motion::internal {
             populateInterpolatedCacheFromState(node, state);
         }
 
-        void markNodePayloadDirtyFromState(detail::MotionNode &node,
-                                           const FrameContentState &state) {
-            if(!state.debugEvaluated) {
-                return;
-            }
+        void restoreTimelineWork(detail::MotionNode &node) {
+            // Geometry, anchors and particles overwrite these scratch fields.
+            const auto &cache = node.interpolatedCache;
+            copyPackedColorsToBytes(node.colorBytes, cache.packedColors);
+            node.prtTrigger = cache.prtTrigger;
+            node.meshControlPoints.assign(node.meshBpControlPoints.begin(),
+                                          node.meshBpControlPoints.end());
+        }
+
+        bool reuseTimelineState(detail::MotionNode &node, double ratio) {
+            // 非根节点的坐标模式随建树确定。两槽重载时清除
+            // hasTimelineEvalRatio，只有完整写入后才能复用。脏检查使用
+            // 的容差不适合这里，父级变化时必须保留精确的插值结果。
+            static const bool enabled = krkr::sdl::EnvSwitchEnabled(
+                "KRKR2_MOTION_TIMELINE_CACHE", true);
+            const auto &selection = node.selectionWindow;
+            if(!enabled || node.index <= 0 || node.flags != 0 ||
+               !node.hasTimelineEvalRatio || !selection.frames ||
+               selection.current < 0 ||
+               selection.current != node.activeSlot().frameIndex ||
+               selection.next != node.otherSlot().frameIndex ||
+               !std::isfinite(ratio) ||
+               std::memcmp(&node.timelineEvalRatio, &ratio, sizeof(ratio)) != 0)
+                return false;
+
+            // localState、interpolatedCache 和归一化 bp 保留上次插值结果。
+            // 继承、锚点、粒子和几何阶段会改写以下工作字段，逐项恢复。
+            populateTimelinePayloadFromFrameState(node.accumulated,
+                                                  node.interpolatedCache);
+            restoreTimelineWork(node);
+            return true;
+        }
+
+        void markNodePayloadDirty(detail::MotionNode &node) {
+            const auto &state = node.activeSlot();
             const bool payloadChanged = !node.hasLastActivePayload ||
-                node.lastActiveFrameIndex != state.debugActiveIndex ||
+                node.lastActiveFrameIndex != state.frameIndex ||
                 node.lastActiveSrc != state.src ||
                 node.lastActiveMotionFlags != state.motionFlags ||
                 node.lastActiveMotionDtgt != state.motionDtgt;
-            if(payloadChanged) {
-                node.flags |= 0x01;
-            }
+            if(!payloadChanged)
+                return;
+            node.flags |= 0x01;
             node.hasLastActivePayload = true;
-            node.lastActiveFrameIndex = state.debugActiveIndex;
+            node.lastActiveFrameIndex = state.frameIndex;
             node.lastActiveSrc = state.src;
             node.lastActiveMotionFlags = state.motionFlags;
             node.lastActiveMotionDtgt = state.motionDtgt;
@@ -195,7 +226,7 @@ namespace motion::internal {
             return out;
         }
 
-        void applyNodeTransformOrder(FrameContentState &state,
+        void applyNodeTransformOrder(detail::MotionNode::ClipSlot &state,
                                      const NodeTransformOrder &order) {
             if(!order.has) {
                 return;
@@ -232,7 +263,7 @@ namespace motion::internal {
             detail::MotionNode::ClipSlot &slot,
             const std::vector<std::shared_ptr<const PSB::PSBDictionary>>
                 *rootLayerList,
-            FrameContentState *outState = nullptr) {
+            detail::PlayerRuntime::CachedFrame *cached = nullptr) {
             if(!frames || frameIndex < 0 ||
                frameIndex >= static_cast<int>(frames->size())) {
                 resetClipSlot(slot);
@@ -247,46 +278,29 @@ namespace motion::internal {
                 return false;
             }
 
-            ParsedFrame parsed =
-                parseFrame(std::const_pointer_cast<PSB::PSBDictionary>(frame),
-                           node.nodeType);
-            FrameContentState state;
-            state.debugEvaluated = true;
-            state.debugActiveIndex = frameIndex;
-            state.debugFrameATime = parsed.time;
-            state.debugFrameAType = parsed.type;
-            state.debugFrameAInvisible = parsed.invisible;
-            state.debugFrameAOpacity = parsed.slot.opacity;
-            state.debugFrameAScaleX = parsed.slot.scaleX;
-            state.debugFrameAScaleY = parsed.slot.scaleY;
-            state.debugFrameASrc = parsed.slot.src;
-            state.frameType = parsed.type;
-            state.clipStartTime = parsed.time;
-
-            if(!parsed.invisible) {
-                state = parsed.slot;
-                state.visible = true;
-                state.frameType = parsed.type;
-                state.clipStartTime = parsed.time;
-                state.debugEvaluated = true;
+            // A numeric PSB reference can resolve to a different dictionary
+            // under a new root list even when the layer itself is unchanged.
+            if(cached && cached->decoded.frameIndex == frameIndex &&
+               cached->frame.lock() == frame) {
+                slot = cached->decoded;
+            } else {
+                ParsedFrame parsed = parseFrame(
+                    std::const_pointer_cast<PSB::PSBDictionary>(frame),
+                    node.nodeType);
+                auto &state = parsed.slot;
+                state.visible = !parsed.invisible;
                 state.debugActiveIndex = frameIndex;
-                state.debugFrameATime = parsed.time;
-                state.debugFrameAType = parsed.type;
-                state.debugFrameAInvisible = false;
-                state.debugFrameAOpacity = parsed.slot.opacity;
-                state.debugFrameAScaleX = parsed.slot.scaleX;
-                state.debugFrameAScaleY = parsed.slot.scaleY;
-                state.debugFrameASrc = parsed.slot.src;
-                applyNodeTransformOrder(state, transformOrder);
+                state.clipStartTime = parsed.time;
+                populateSlotFromState(slot, state);
+                slot.crossfading = !parsed.invisible && parsed.interpolate;
+                if(cached) {
+                    cached->frame.reset();
+                    cached->decoded = slot;
+                    cached->frame = frame;
+                }
             }
-
-            populateSlotFromState(slot, state);
-            slot.frameIndex = frameIndex;
-            slot.frameType = parsed.type;
-            slot.crossfading = !parsed.invisible && parsed.interpolate;
-            if(outState) {
-                *outState = state;
-            }
+            if(!slot.done)
+                applyNodeTransformOrder(slot, transformOrder);
             return true;
         }
 
@@ -329,6 +343,25 @@ namespace motion::internal {
             return currentTime;
         }
 
+        bool sameLocalSample(const detail::MotionNode &node, double time,
+                             const void *layers) {
+            if(!node.sampled || node.flags || node.delta.dirty ||
+               !std::isfinite(time) ||
+               (!node.activeSlot().done && !node.hasTimelineEvalRatio) ||
+               node.timelineParameterOverride || node.groundCorrection)
+                return false;
+            const auto &window = node.selectionWindow;
+            const auto &slot = node.activeSlot();
+            return window.frames && window.layer == node.psbNode &&
+                window.rootLayers == layers && window.type == node.nodeType &&
+                window.count == static_cast<int>(window.frames->size()) &&
+                window.current == slot.frameIndex &&
+                window.next == node.otherSlot().frameIndex &&
+                time >= window.begin && time < window.end &&
+                (!slot.crossfading || node.otherSlot().done ||
+                 std::memcmp(&node.sampleTime, &time, sizeof(time)) == 0);
+        }
+
         // krkrsdl3 c774f5e, plugins/emoteplayer/emoteframeselect.h.
         std::pair<int, int> selectEmoteNodeFrames(
             detail::MotionNode &node,
@@ -342,7 +375,7 @@ namespace motion::internal {
             static const bool reuseSelection = krkr::sdl::EnvSwitchEnabled(
                 "KRKR2_MOTION_SELECTION_CACHE", true);
             auto &cached = node.selectionWindow;
-            if(reuseSelection && cached.frames == frames.get() &&
+            if(reuseSelection && cached.frames == frames &&
                cached.rootLayers == rootLayerList && cached.count == count &&
                cached.type == node.nodeType && time >= cached.begin &&
                time < cached.end)
@@ -393,8 +426,9 @@ namespace motion::internal {
                 }
             }
             if(reuseSelection && std::isfinite(time))
-                cached = { frames.get(), rootLayerList, count,   node.nodeType,
-                           begin,        end,           current, next };
+                cached = { node.psbNode, frames,        rootLayerList,
+                           count,        node.nodeType, begin,
+                           end,          current,       next };
             return { current, next };
         }
 
@@ -426,13 +460,11 @@ namespace motion::internal {
             return true;
         }
 
-        void readNodeSlots(const detail::MotionNode &node, double currentTime,
-                           FrameContentState &state) {
+        void readSelectionDiagnostics(const detail::MotionNode &node,
+                                      double currentTime,
+                                      FrameContentState &state) {
             const auto &active = node.activeSlot();
             const auto &other = node.otherSlot();
-            readClipSlot(active, active.frameType, state);
-            state.debugEvaluated = active.frameIndex >= 0;
-            state.debugActiveIndex = active.frameIndex;
             state.debugFrameATime = active.clipStartTime;
             state.debugFrameAType = active.frameType;
             state.debugFrameAInvisible = active.done;
@@ -440,7 +472,6 @@ namespace motion::internal {
             state.debugFrameAScaleX = active.scaleX;
             state.debugFrameAScaleY = active.scaleY;
             state.debugFrameASrc = active.src;
-            state.clipStartTime = active.clipStartTime;
 
             if(other.frameIndex >= 0) {
                 state.debugNextIndex = other.frameIndex;
@@ -451,17 +482,7 @@ namespace motion::internal {
                 state.debugFrameBScaleX = other.scaleX;
                 state.debugFrameBScaleY = other.scaleY;
                 state.debugFrameBSrc = other.src;
-            } else if(state.debugNextIndex >= 0) {
-                state.debugNextIndex = -1;
-                state.debugFrameBTime = 0.0;
-                state.debugFrameBType = 0;
-                state.debugFrameBInvisible = false;
-                state.debugFrameBOpacity = 1.0;
-                state.debugFrameBScaleX = state.debugFrameBScaleY = 1.0;
-                state.debugFrameBSrc.clear();
             }
-            state.debugInterpT = 0.0;
-            state.debugInterpolated = false;
 
             if(active.crossfading && other.frameIndex >= 0) {
                 const double duration =
@@ -497,19 +518,38 @@ namespace motion::internal {
         return true;
     }
 
-    static MOTIONPLAYER_NOINLINE void advanceNodeFrameSelection(
-        FrameContentState &state, detail::MotionNode &node, double currentTime,
-        bool isEmoteMode,
-        const std::vector<std::shared_ptr<const PSB::PSBDictionary>>
-            *rootLayerList) {
-        const auto frames = psbDictionaryList(node.psbNode, "frameList");
+    static MOTIONPLAYER_NOINLINE bool
+    selectNodeSlots(detail::MotionNode &node, double currentTime,
+                    bool isEmoteMode,
+                    const std::vector<std::shared_ptr<const PSB::PSBDictionary>>
+                        *rootLayerList,
+                    FrameContentState *diagnostics = nullptr,
+                    detail::PlayerRuntime *runtime = nullptr) {
+        node.sampled = false;
+        // The PSB layer owns its frame list for its lifetime. Keep the
+        // selected list alive rather than resolving the dictionary and RTTI
+        // again for every key interval hit. A rebuilt node starts uncached.
+        auto &window = node.selectionWindow;
+        const bool sameLayer =
+            isEmoteMode && window.frames && window.layer == node.psbNode;
+        const auto resolved =
+            sameLayer ? nullptr : psbDictionaryList(node.psbNode, "frameList");
+        const auto &frames = sameLayer ? window.frames : resolved;
         if(!frames || frames->size() == 0) {
+            if(isEmoteMode) {
+                // An empty layer breaks the slot pair even if the next
+                // selection returns to the previous layer at the same tick.
+                window = {};
+                node.activeSlot().frameIndex = -1;
+                node.otherSlot().frameIndex = -1;
+                node.hasTimelineEvalRatio = false;
+            }
             node.activeSlot().done = true;
             node.activeSlot().crossfading = false;
             node.otherSlot().done = true;
             markNodeNoActiveFrame(node);
-            state = FrameContentState{};
-            return;
+            // 保留旧槽的变换给 delta，但不能把旧帧号视为有效选帧。
+            return false;
         }
 
         // krkrsdl3 emotenoderef::progress: motion 节点在时间轴末尾的
@@ -551,16 +591,35 @@ namespace motion::internal {
 
         const double selectionTime = frameSelectionTime(node, motionTime);
         if(isEmoteMode) {
+            const bool replaced = window.layer && window.layer != node.psbNode;
+            if(replaced)
+                window = {};
+            if(!window.layer)
+                window.layer = node.psbNode;
             const auto [current, next] = selectEmoteNodeFrames(
                 node, frames, selectionTime, rootLayerList);
-            if(current != node.activeSlot().frameIndex ||
+            if(replaced || current != node.activeSlot().frameIndex ||
                next != node.otherSlot().frameIndex) {
                 const auto transformOrder =
                     readNodeTransformOrder(node.psbNode);
+                detail::PlayerRuntime::CachedFrame *decoded = nullptr;
+                if(runtime && runtime->reloadNodeDefaults && node.index > 0 &&
+                   static_cast<size_t>(node.index) <=
+                       runtime->reloadNodeDefaults->size()) {
+                    auto &entry =
+                        (*runtime->reloadNodeDefaults)[node.index - 1];
+                    if(entry.defaults.nodeType == node.nodeType &&
+                       entry.layer.lock() == node.psbNode) {
+                        entry.frames.resize(2);
+                        decoded = entry.frames.data();
+                    }
+                }
                 populateClipSlotFromFrame(node, frames, current, transformOrder,
-                                          node.activeSlot(), rootLayerList);
+                                          node.activeSlot(), rootLayerList,
+                                          decoded);
                 populateClipSlotFromFrame(node, frames, next, transformOrder,
-                                          node.otherSlot(), rootLayerList);
+                                          node.otherSlot(), rootLayerList,
+                                          decoded ? decoded + 1 : nullptr);
                 auto &active = node.activeSlot();
                 active.crossfading = !active.done && !node.otherSlot().done &&
                     (active.frameType != 2 || node.otherSlot().frameType == 2);
@@ -600,13 +659,20 @@ namespace motion::internal {
                 node.hasTimelineEvalRatio = false;
             }
         }
-        readNodeSlots(node, selectionTime, state);
-        if(!state.debugEvaluated) {
-            markNodeNoActiveFrame(node);
-            return;
+        const auto &active = node.activeSlot();
+        if(diagnostics) {
+            readClipSlot(active, active.frameType, *diagnostics);
+            diagnostics->debugEvaluated = active.frameIndex >= 0;
+            diagnostics->debugActiveIndex = active.frameIndex;
+            readSelectionDiagnostics(node, selectionTime, *diagnostics);
         }
-        node.currentFrameType = state.frameType;
-        markNodePayloadDirtyFromState(node, state);
+        if(active.frameIndex < 0) {
+            markNodeNoActiveFrame(node);
+            return false;
+        }
+        node.currentFrameType = active.frameType;
+        markNodePayloadDirty(node);
+        return true;
     }
 
     MOTIONPLAYER_NOINLINE FrameContentState advanceNodeFrameSelection(
@@ -614,17 +680,20 @@ namespace motion::internal {
         const std::vector<std::shared_ptr<const PSB::PSBDictionary>>
             *rootLayerList) {
         FrameContentState state;
-        advanceNodeFrameSelection(state, node, currentTime, isEmoteMode,
-                                  rootLayerList);
+        selectNodeSlots(node, currentTime, isEmoteMode, rootLayerList, &state);
         return state;
     }
 
-    MOTIONPLAYER_NOINLINE bool
-    evaluateTimeline(detail::MotionNode &node, bool dirtyArg,
-                     double currentTime, const FrameContentState &state) {
+    MOTIONPLAYER_NOINLINE bool evaluateTimeline(detail::MotionNode &node,
+                                                bool dirtyArg,
+                                                double currentTime,
+                                                FrameContentState &scratch) {
+        // Standalone selection / evaluation may replace either slot or the
+        // interpolation result outside the main loop.
+        node.sampled = false;
         const bool dirty = dirtyArg || node.flags != 0;
-        auto &active = node.activeSlot();
-        auto &other = node.otherSlot();
+        const auto &active = node.activeSlot();
+        const auto &other = node.otherSlot();
 
         currentTime = frameSelectionTime(node, currentTime);
 
@@ -636,7 +705,10 @@ namespace motion::internal {
             if(!dirty) {
                 return false;
             }
-            writeTimelineState(node, state, true);
+            if(reuseTimelineState(node, 0.0))
+                return true;
+            node.hasTimelineEvalRatio = false;
+            writeTimelineState(node, active, true);
             node.timelineEvalRatio = 0.0;
             node.hasTimelineEvalRatio = true;
             return true;
@@ -657,30 +729,26 @@ namespace motion::internal {
         if(!dirty && !ratioChanged) {
             return false;
         }
-        node.timelineEvalRatio = ratio;
-        node.hasTimelineEvalRatio = true;
+        if(reuseTimelineState(node, ratio))
+            return true;
+        node.hasTimelineEvalRatio = false;
 
         // krkrsdl3 emotenoderef::checkDrawStatus: nextframe != nullptr 且
         // (frame->type != 2 || nextframe->type == 2) 时总是走插值分支；
         // isNeedBp = frame->hasbp || nextframe->hasbp，即使 ratio 恰为 0 也
         // 保持 mesh 模式（当前帧取默认单位网格）。只在 ratio>0 时才调用
-        // interpolateSlots 会让“当前帧无 bp、下一帧有 bp”的边界帧在 mesh
+        // 插值会让“当前帧无 bp、下一帧有 bp”的边界帧在 mesh
         // 与 affine 之间跳变，眼皮/眉/口/鼻在帧边界闪断。
         if(ratio > 0.0 ||
            active.hasMeshControlPoints != other.hasMeshControlPoints) {
-            FrameContentState next;
-            readClipSlot(other, node.currentFrameType, next);
-            if(next.src.empty()) {
-                next.src = state.src;
-            }
-            auto interpolated =
-                interpolateSlots(state, next, node.coordinateMode, ratio);
-            interpolated.visible = true;
-            interpolated.frameType = node.currentFrameType;
-            writeTimelineState(node, interpolated, true);
+            readClipSlot(active, node.currentFrameType, scratch);
+            interpolateSlotsInPlace(scratch, other, node.coordinateMode, ratio);
+            writeTimelineState(node, scratch, true);
         } else {
-            writeTimelineState(node, state, true);
+            writeTimelineState(node, active, true);
         }
+        node.timelineEvalRatio = ratio;
+        node.hasTimelineEvalRatio = true;
         return true;
     }
 } // namespace motion::internal
@@ -881,8 +949,13 @@ namespace motion {
             return;
         if(auto *stats = krkr::frame_stats::current)
             stats->nodes += static_cast<unsigned>(nodes.size() - 1);
-        // 每次遍历独占一个缓冲。子 Player 递归时不会覆盖父节点状态。
-        FrameContentState state;
+        static const bool reuseNodes =
+            krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_NODE_CACHE", true) &&
+            krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_SELECTION_CACHE", true) &&
+            krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_TIMELINE_CACHE", true);
+        const bool cache = reuseNodes && emoteLike;
+        // 每次遍历独占插值缓冲，不能让子 Player 覆盖父节点状态。
+        FrameContentState scratch;
         for(size_t i = 1; i < nodes.size(); ++i) {
             auto &node = nodes[i];
             node.sourceGeometryRefreshed = false;
@@ -904,48 +977,49 @@ namespace motion {
             }
             const auto &parent = nodes[parentIdx];
 
-            advanceNodeFrameSelection(state, node, nodeEvalTime, emoteLike,
-                                      layerList);
-
-            const bool forceDirty = false;
             const bool needGround = node.groundCorrection;
             const bool parentDirty = parent.accumulated.dirty;
             const bool deltaDirty = node.delta.dirty;
-            // Player_updateLayers @ 0x6BB5E0 passes only the explicit
-            // dirty sources as a2; node+44 is folded in inside
-            // Player_evaluateTimeline itself.
-            const bool timelineDirtyArg =
-                forceDirty || needGround || parentDirty || deltaDirty;
-
-            // sub_699AE4 只写 transform payload；可见性在 delta+继承链（sdl3
-            // isNeedDraw）。
-            // 选帧后活动槽未变。delta 和时间线共用同一份只读状态，
-            // 插值另写结果，避免改变后续跟踪看到的原始帧。
-            const auto applyFrame = [&](const FrameContentState &frame) {
-                populateDeltaStateFromFrameState(node.delta, frame);
-                return evaluateTimeline(node, timelineDirtyArg, nodeEvalTime,
-                                        frame);
-            };
-            // 无有效帧时选帧可能返回空状态，仍读取槽中保留的变换。
-            bool timelineUpdated;
-            if(state.debugEvaluated) {
-                timelineUpdated = applyFrame(state);
+            const double tick = frameSelectionTime(node, nodeEvalTime);
+            bool selected = true;
+            if(cache && sameLocalSample(node, tick, layerList)) {
+                if(auto *stats = krkr::frame_stats::current)
+                    ++stats->reusedSamples;
+                // A clean timeline leaves the raw delta intact and the
+                // accumulated pose alone. A dirty one restores work fields.
+                if(!parentDirty) {
+                    populateDeltaStateFromFrameState(node.delta,
+                                                     node.activeSlot());
+                    if(auto *stats = krkr::frame_stats::current)
+                        ++stats->cleanSamples;
+                    continue;
+                }
+                node.delta.activeOverride = node.delta.visibleOverride =
+                    frameVisible(node.activeSlot());
+                if(!node.activeSlot().done) {
+                    restoreTimelineWork(node);
+                    populateTimelinePayloadFromFrameState(
+                        node.accumulated, node.interpolatedCache);
+                }
             } else {
-                FrameContentState fallback;
-                readClipSlot(node.activeSlot(), node.currentFrameType,
-                             fallback);
-                timelineUpdated = applyFrame(fallback);
-            }
-            if(!timelineUpdated) {
-                continue;
+                selected = selectNodeSlots(node, nodeEvalTime, emoteLike,
+                                           layerList, nullptr, _runtime.get());
+                // Player_evaluateTimeline folds node.flags in separately.
+                populateDeltaStateFromFrameState(node.delta, node.activeSlot());
+                if(!evaluateTimeline(node,
+                                     needGround || parentDirty || deltaDirty,
+                                     nodeEvalTime, scratch))
+                    continue;
+                node.sampled = cache && selected && !needGround &&
+                    !node.timelineParameterOverride && std::isfinite(tick);
+                node.sampleTime = tick;
             }
 
             refreshSourceGeometryFromSourceName(node, _runtime->activeMotion,
                                                 node.interpolatedCache.src);
             // 相机约束只改位置，同一遍顶点计算可复用相同源的尺寸和原点。
-            node.sourceGeometryRefreshed = state.debugEvaluated &&
-                _runtime->activeMotion && node.hasSource &&
-                !node.interpolatedCache.src.empty() &&
+            node.sourceGeometryRefreshed = selected && _runtime->activeMotion &&
+                node.hasSource && !node.interpolatedCache.src.empty() &&
                 node.interpolatedCache.src == node.activeSlot().src;
 
             // Player_updateLayers clears node+1584 after evaluateTimeline but
@@ -962,7 +1036,8 @@ namespace motion {
                 // 布局自身不绘制，子层仍继承父级的可见性。
                 node.accumulated.visible = parent.accumulated.visible &&
                     (node.delta.visibleOverride ||
-                     (parentPlayer() && freezeBodyTimeline &&
+                     (freezeBodyTimeline && node.parentIndex == 0 &&
+                      node.nodeType == LayerTypeLayout && parentPlayer() &&
                       internal::isEmptyRootLayout(node, layerList)));
                 node.accumulated.m11 = parent.accumulated.m11;
                 node.accumulated.m21 = parent.accumulated.m21;

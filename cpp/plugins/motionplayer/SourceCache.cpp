@@ -67,15 +67,22 @@ namespace {
         };
     }
 
-    std::shared_ptr<tTVPBaseBitmap> cloneBitmap32(const tTVPBaseBitmap &src) {
+    std::shared_ptr<tTVPBaseBitmap> cloneBitmap32(const tTVPBaseBitmap &src,
+                                                  bool clear = false) {
         auto copy = std::make_shared<tTVPBaseBitmap>(
             static_cast<tjs_uint>(src.GetWidth()),
             static_cast<tjs_uint>(src.GetHeight()), 32);
+        if(clear) {
+            tTVPRect bounds(0, 0, src.GetWidth(), src.GetHeight());
+            copy->Fill(bounds, 0);
+        }
+        auto *pixels =
+            static_cast<std::uint8_t *>(copy->GetScanLineForWrite(0));
+        const auto pitch = copy->GetPitchBytes();
         for(tjs_uint y = 0; y < src.GetHeight(); ++y) {
             const auto *srcRow =
                 static_cast<const std::uint8_t *>(src.GetScanLine(y));
-            auto *dstRow =
-                static_cast<std::uint8_t *>(copy->GetScanLineForWrite(y));
+            auto *dstRow = pixels + static_cast<std::ptrdiff_t>(y) * pitch;
             std::memcpy(dstRow, srcRow,
                         static_cast<size_t>(src.GetWidth()) * 4u);
         }
@@ -153,12 +160,13 @@ namespace {
     }
 
     void pushGraphicCandidates(std::vector<ttstr> &candidates,
-                               const ttstr &base) {
+                               const ttstr &base, bool includeBase = true) {
         if(base.IsEmpty()) {
             return;
         }
 
-        candidates.push_back(base);
+        if(includeBase)
+            candidates.push_back(base);
         const auto raw = motion::detail::narrow(base);
         if(raw.find('.') != std::string::npos) {
             return;
@@ -171,54 +179,7 @@ namespace {
         }
     }
 
-    ttstr
-    resolveRenderSourcePath(const motion::detail::MotionSnapshot &snapshot,
-                            const std::string &source) {
-        if(source.empty() || motion::internal::isStructuralSource(source)) {
-            return {};
-        }
-
-        std::vector<ttstr> candidates;
-        const auto sourcePath = motion::detail::widen(source);
-        const auto lastSlash = source.rfind('/');
-        const auto baseName = lastSlash == std::string::npos
-            ? source
-            : source.substr(lastSlash + 1);
-
-        const auto appendCandidatesForSnapshot =
-            [&](const motion::detail::MotionSnapshot &snap) {
-                pushGraphicCandidates(candidates, sourcePath);
-                motion::detail::appendEmbeddedSourceCandidates(snap, source,
-                                                               candidates);
-                for(const auto &alias : snap.resourceAliases) {
-                    const auto embeddedBase = ttstr{ TJS_W("psb://") } +
-                        motion::detail::widen(alias) + TJS_W("/") + sourcePath;
-                    pushGraphicCandidates(candidates, embeddedBase);
-                }
-                for(const auto &[resPath, ignored] : snap.resourcesByPath) {
-                    (void)ignored;
-                    const auto targetSuffix = "/" + baseName + "/pixel";
-                    if(resPath.size() >= targetSuffix.size() &&
-                       resPath.compare(resPath.size() - targetSuffix.size(),
-                                       targetSuffix.size(),
-                                       targetSuffix) == 0) {
-                        for(const auto &alias : snap.resourceAliases) {
-                            const auto psbPath = ttstr{ TJS_W("psb://") } +
-                                motion::detail::widen(alias) + TJS_W("/") +
-                                motion::detail::widen(resPath);
-                            pushGraphicCandidates(candidates, psbPath);
-                        }
-                    }
-                }
-            };
-
-        appendCandidatesForSnapshot(snapshot);
-        for(const auto &attached : snapshot.attachedSnapshots) {
-            if(attached) {
-                appendCandidatesForSnapshot(*attached);
-            }
-        }
-
+    ttstr firstGraphicPath(const std::vector<ttstr> &candidates) {
         std::unordered_set<std::string> seen;
         for(const auto &candidate : candidates) {
             const auto candidateKey = motion::detail::narrow(candidate);
@@ -243,6 +204,62 @@ namespace {
             }
         }
         return {};
+    }
+
+    ttstr resolveRenderSourcePath(const std::string &source) {
+        if(source.empty() || motion::internal::isStructuralSource(source)) {
+            return {};
+        }
+
+        std::vector<ttstr> candidates;
+        pushGraphicCandidates(candidates, motion::detail::widen(source));
+        return firstGraphicPath(candidates);
+    }
+
+    ttstr
+    resolveEmbeddedGraphicPath(const motion::detail::MotionSnapshot &snapshot,
+                               const std::string &source) {
+        std::vector<ttstr> candidates;
+        const auto lastSlash = source.rfind('/');
+        const auto baseName = lastSlash == std::string::npos
+            ? source
+            : source.substr(lastSlash + 1);
+        const auto targetSuffix = "/" + baseName + "/pixel";
+
+        const auto appendCandidatesForSnapshot =
+            [&](const motion::detail::MotionSnapshot &snap) {
+                // 先列出全部别名原名，再按原顺序扩展后缀。局部副本避免
+                // pushGraphicCandidates 扩容后引用已失效的候选。
+                const size_t begin = candidates.size();
+                motion::detail::appendEmbeddedSourceCandidates(snap, source,
+                                                               candidates);
+                const size_t end = candidates.size();
+                for(size_t i = begin; i < end; ++i) {
+                    const auto embeddedBase = candidates[i];
+                    pushGraphicCandidates(candidates, embeddedBase, false);
+                }
+                for(const auto &[resPath, ignored] : snap.resourcesByPath) {
+                    (void)ignored;
+                    if(resPath.size() >= targetSuffix.size() &&
+                       resPath.compare(resPath.size() - targetSuffix.size(),
+                                       targetSuffix.size(),
+                                       targetSuffix) == 0) {
+                        for(const auto &alias : snap.resourceAliases) {
+                            const auto psbPath = ttstr{ TJS_W("psb://") } +
+                                motion::detail::widen(alias) + TJS_W("/") +
+                                motion::detail::widen(resPath);
+                            pushGraphicCandidates(candidates, psbPath);
+                        }
+                    }
+                }
+            };
+
+        appendCandidatesForSnapshot(snapshot);
+        for(const auto &attached : snapshot.attachedSnapshots) {
+            if(attached)
+                appendCandidatesForSnapshot(*attached);
+        }
+        return firstGraphicPath(candidates);
     }
 
     std::shared_ptr<tTVPBaseBitmap> loadGraphicBitmap(const ttstr &path) {
@@ -271,7 +288,7 @@ namespace {
 
     std::shared_ptr<tTVPBaseBitmap>
     loadPsbBitmap(const motion::detail::MotionSnapshot &snapshot,
-                  const std::string &sourceKey) {
+                  const std::string &sourceKey, bool prepare = false) {
         int width = 0;
         int height = 0;
         double originX = 0.0;
@@ -290,28 +307,31 @@ namespace {
         auto bmp = std::make_shared<tTVPBaseBitmap>(
             static_cast<tjs_uint>(width), static_cast<tjs_uint>(height), 32);
         tTVPRect fillRect(0, 0, width, height);
-        bmp->Fill(fillRect, 0x00000000);
-        const auto *src = pixelData.data();
+        if(!prepare)
+            bmp->Fill(fillRect, 0x00000000);
+        auto *pixels = static_cast<std::uint8_t *>(bmp->GetScanLineForWrite(0));
+        const auto pitch = bmp->GetPitchBytes();
+        const size_t stride = static_cast<size_t>(width) * 4;
+        const size_t valid = pixelData.size() & ~size_t{ 3 };
         for(int y = 0; y < height; ++y) {
-            auto *row = static_cast<std::uint8_t *>(
-                bmp->GetScanLineForWrite(static_cast<tjs_uint>(y)));
-            for(int x = 0; x < width; ++x) {
-                const size_t sourceIndex =
-                    (static_cast<size_t>(y) * width + x) * 4u;
-                if(sourceIndex + 3 >= pixelData.size()) {
-                    break;
-                }
-                auto *dst = row + static_cast<size_t>(x) * 4u;
-                if(decodedPixelsAreBgra) {
-                    dst[0] = src[sourceIndex + 0];
-                    dst[1] = src[sourceIndex + 1];
-                    dst[2] = src[sourceIndex + 2];
-                } else {
-                    dst[0] = src[sourceIndex + 2];
-                    dst[1] = src[sourceIndex + 1];
-                    dst[2] = src[sourceIndex + 0];
-                }
-                dst[3] = src[sourceIndex + 3];
+            auto *row = pixels + static_cast<std::ptrdiff_t>(y) * pitch;
+            const size_t offset = static_cast<size_t>(y) * stride;
+            const size_t bytes =
+                offset < valid ? std::min(stride, valid - offset) : 0;
+            if(bytes < stride)
+                std::memset(row + bytes, 0, stride - bytes);
+            if(!bytes)
+                continue;
+            const auto *src = pixelData.data() + offset;
+            if(decodedPixelsAreBgra) {
+                std::memcpy(row, src, bytes);
+                continue;
+            }
+            for(size_t x = 0; x < bytes; x += 4) {
+                row[x] = src[x + 2];
+                row[x + 1] = src[x + 1];
+                row[x + 2] = src[x];
+                row[x + 3] = src[x + 3];
             }
         }
         return bmp;
@@ -403,7 +423,8 @@ namespace {
     }
 
     bool assignBitmapToLayer(tTJSNI_BaseLayer *sourceLayer,
-                             const iTVPBaseBitmap &src) {
+                             const iTVPBaseBitmap &src,
+                             tTVPBaseBitmap *layerImage) {
         if(!sourceLayer || src.GetWidth() <= 0 || src.GetHeight() <= 0) {
             return false;
         }
@@ -411,15 +432,18 @@ namespace {
             sourceLayer->SetHasImage(true);
         }
         sourceLayer->SetType(ltAlpha);
-        // 缓存图层在后续帧反复作为 warp 源。直接 Assign 软件位图会让
-        // 图层继续引用软件纹理。按行复制一次，兼容带行填充和压缩的来源。
-        // 若后续常规混合留在 CPU，单独把 warp 搬上 GPU 会逐笔来回传输。
-        if(TVPGetRenderManager()->IsGpuComposited() &&
-           krkr::sdl::gpu::CopyTakeoverEnabled() &&
-           src.GetTexture()->GetFormat() == TVPTextureFormat::RGBA) {
+        if(layerImage) {
+            sourceLayer->AssignMainImageWithUpdate(layerImage);
+        } else if(TVPGetRenderManager()->IsGpuComposited() &&
+                  krkr::sdl::gpu::CopyTakeoverEnabled() &&
+                  src.GetTexture()->GetFormat() == TVPTextureFormat::RGBA) {
             tTVPBaseTexture image(src.GetWidth(), src.GetHeight(), 32);
+            auto *pixels =
+                static_cast<std::uint8_t *>(image.GetScanLineForWrite(0));
+            const auto pitch = image.GetPitchBytes();
             for(tjs_uint y = 0; y < src.GetHeight(); ++y)
-                std::memcpy(image.GetScanLineForWrite(y), src.GetScanLine(y),
+                std::memcpy(pixels + static_cast<std::ptrdiff_t>(y) * pitch,
+                            src.GetScanLine(y),
                             static_cast<size_t>(src.GetWidth()) * 4);
             sourceLayer->AssignMainImageWithUpdate(&image);
         } else {
@@ -434,6 +458,29 @@ namespace {
 } // namespace
 
 namespace motion {
+
+    size_t detail::prepareEmbeddedIcon(MotionSnapshot &snapshot,
+                                       const std::string &key,
+                                       size_t remainingBytes) {
+        if(internal::isStructuralSource(key) ||
+           snapshot.preparedIcons.count(key))
+            return 0;
+        MotionSnapshot::IconGeometry geometry{};
+        std::vector<std::uint8_t> scratch;
+        if(!internal::findPSBResourceBySourceName(
+               snapshot, key, geometry.width, geometry.height, scratch,
+               geometry.originX, geometry.originY, nullptr, false) ||
+           geometry.width <= 0 || geometry.height <= 0 ||
+           static_cast<size_t>(geometry.width) >
+               remainingBytes / 4 / geometry.height)
+            return 0;
+        auto image = loadPsbBitmap(snapshot, key, true);
+        if(!image)
+            return 0;
+        snapshot.iconGeometry.emplace(key, geometry);
+        snapshot.preparedIcons.emplace(key, std::move(image));
+        return static_cast<size_t>(geometry.width) * geometry.height * 4;
+    }
 
     SourceCache::SourceCache() = default;
 
@@ -515,6 +562,7 @@ namespace motion {
         entry.rawSource = rawSource;
         _entries.push_front(std::move(entry));
         ++_revision;
+        indexFront();
         return rawSource;
     }
 
@@ -554,7 +602,9 @@ namespace motion {
                                   blendMode, packedColors);
         entry.rawSource = rawSource;
 
-        if(!ensureEntryBackingBitmap(entry, key, blendMode, packedColors)) {
+        std::shared_ptr<tTVPBaseBitmap> layerImage;
+        if(!ensureEntryBackingBitmap(entry, key, blendMode, packedColors,
+                                     &layerImage)) {
             return entry.rawSource;
         }
 
@@ -572,7 +622,8 @@ namespace motion {
             ensureLayerObject(entry.sourceObject, owner, parentLayer, false);
         auto *sourceLayer = resolveNativeLayer(sourceLayerObject);
         if(!sourceLayerObject || !sourceLayer || !entry.backingBitmap ||
-           !assignBitmapToLayer(sourceLayer, *entry.backingBitmap)) {
+           !assignBitmapToLayer(sourceLayer, *entry.backingBitmap,
+                                layerImage.get())) {
             entry.sourceObject.Clear();
             return entry.rawSource;
         }
@@ -655,9 +706,19 @@ namespace motion {
         return loadSourceByName(name, {});
     }
 
+    tTJSVariant SourceCache::findPreparedSource(const std::string &key) {
+        // key 和 resolvedKey 均来自 TJS 字符串。只有逐字节命中才可省去
+        // 转码；未命中（包括内嵌 NUL 或非法 UTF-8）保留原解析和异常。
+        if(auto *entry = findEntryByKey(key))
+            return entry->sourceObject.Type() != tvtVoid ? entry->sourceObject
+                                                         : entry->rawSource;
+        return findSource(detail::widen(key));
+    }
+
     void SourceCache::clearCache() {
         if(_entries.empty())
             return;
+        _firstByName.clear();
         releaseEntries(std::exchange(_entries, {}));
     }
 
@@ -689,8 +750,10 @@ namespace motion {
             if(current->key == key || current->resolvedKey == key)
                 removed.splice(removed.end(), _entries, current);
         }
-        if(!removed.empty())
+        if(!removed.empty()) {
+            _firstByName.clear();
             releaseEntries(std::move(removed));
+        }
     }
 
     tTJSVariant SourceCache::getBufLayer() const { return _bufLayer; }
@@ -717,16 +780,35 @@ namespace motion {
             if((it->key == key || it->resolvedKey == key) &&
                it->blendMode == blendMode && it->packedColors == packedColors) {
                 _entries.splice(_entries.begin(), _entries, it);
+                indexFront();
                 return &_entries.front();
             }
         }
         return nullptr;
     }
 
+    void SourceCache::indexFront() {
+        const auto first = _entries.begin();
+        _firstByName.insert_or_assign(first->key, first);
+        if(first->resolvedKey != first->key)
+            _firstByName.insert_or_assign(first->resolvedKey, first);
+    }
+
     SourceCache::Entry *SourceCache::findEntryByKey(const std::string &key) {
+        if(const auto found = _firstByName.find(key);
+           found != _firstByName.end()) {
+            const auto it = found->second;
+            _entries.splice(_entries.begin(), _entries, it);
+            // 通过别名提升时，原名可能仍指向不同混合模式的旧条目。
+            if(it->resolvedKey != it->key)
+                indexFront();
+            return &*it;
+        }
+        // 擦除后按原顺序延迟恢复其余条目的索引。
         for(auto it = _entries.begin(); it != _entries.end(); ++it) {
             if(it->key == key || it->resolvedKey == key) {
                 _entries.splice(_entries.begin(), _entries, it);
+                indexFront();
                 return &_entries.front();
             }
         }
@@ -748,12 +830,14 @@ namespace motion {
         entry.packedColors = packedColors;
         _entries.push_front(std::move(entry));
         ++_revision;
+        indexFront();
         return _entries.front();
     }
 
     bool SourceCache::ensureEntryBackingBitmap(
         Entry &entry, const std::string &key, int blendMode,
-        const std::array<std::uint32_t, 4> &packedColors) {
+        const std::array<std::uint32_t, 4> &packedColors,
+        std::shared_ptr<tTVPBaseBitmap> *layerImage) {
         if(entry.backingBitmap) {
             return entry.backingBitmap->GetWidth() > 0 &&
                 entry.backingBitmap->GetHeight() > 0;
@@ -761,17 +845,37 @@ namespace motion {
 
         std::shared_ptr<tTVPBaseBitmap> baseBitmap;
         if(_runtime && _runtime->activeMotion) {
-            const auto path =
-                resolveRenderSourcePath(*_runtime->activeMotion, key);
-            // Global psb:// aliases may already name a newer dictionary.
-            // Prefer this player's own pixels for embedded sources only.
-            const bool embedded = path.StartsWith(TJS_W("psb://"));
-            if(embedded)
-                baseBitmap = loadPsbBitmap(*_runtime->activeMotion, key);
-            if(!baseBitmap)
+            auto &snapshot = *_runtime->activeMotion;
+            const auto path = resolveRenderSourcePath(key);
+            // Check external overrides at use time. For embedded sources the
+            // player's dictionary takes precedence over global psb:// aliases.
+            // Resolve those aliases only if the dictionary has no usable image.
+            const bool external =
+                !path.IsEmpty() && !path.StartsWith(TJS_W("psb://"));
+            if(external)
                 baseBitmap = loadGraphicBitmap(path);
-            if(!baseBitmap && !embedded)
-                baseBitmap = loadPsbBitmap(*_runtime->activeMotion, key);
+            const auto embeddedBitmap = [&]() {
+                auto ready = snapshot.preparedIcons.extract(key);
+                if(ready.empty())
+                    return loadPsbBitmap(snapshot, key);
+                if(auto *stats = krkr::frame_stats::current)
+                    ++stats->preparedIcons;
+                // 保留源图首次清屏和图层上传的顺序。预先初始化图层纹理
+                // 的 CPU 像素，首次绘制时再由渲染器提交，避免改变网格取样。
+                if(layerImage && TVPGetRenderManager()->IsGpuComposited() &&
+                   krkr::sdl::gpu::CopyTakeoverEnabled()) {
+                    *layerImage = std::move(ready.mapped());
+                    return cloneBitmap32(**layerImage, true);
+                }
+                return std::move(ready.mapped());
+            };
+            if(!baseBitmap)
+                baseBitmap = embeddedBitmap();
+            if(!baseBitmap && !external && !internal::isStructuralSource(key)) {
+                baseBitmap = loadGraphicBitmap(
+                    path.IsEmpty() ? resolveEmbeddedGraphicPath(snapshot, key)
+                                   : path);
+            }
         }
         if(!baseBitmap || baseBitmap->GetWidth() <= 0 ||
            baseBitmap->GetHeight() <= 0) {
@@ -785,6 +889,8 @@ namespace motion {
             !packedColorsAreOpaqueWhite(packedColors[0], packedColors[1],
                                         packedColors[2], packedColors[3]);
         if(needsTint) {
+            if(layerImage)
+                layerImage->reset();
             entry.backingBitmap = cloneBitmap32(*baseBitmap);
             applyPackedCornerTint(*entry.backingBitmap, packedColors,
                                   useHalfAlphaTint);

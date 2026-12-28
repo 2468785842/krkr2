@@ -20,6 +20,7 @@ SHADERS = [
     ("gpu_rect.vert", "vert", "kGpuRectVert"),
     ("gpu_blend_instances.vert", "vert", "kGpuBlendInstancesVert"),
     ("gpu_blend2.frag", "frag", "kGpuBlend2Frag"),
+    ("gpu_alpha.comp", "comp", "kGpuAlphaComp"),
     ("gpu_fill.frag", "frag", "kGpuFillFrag"),
     ("gpu_colormap.frag", "frag", "kGpuColorMapFrag"),
     ("gpu_resize.frag", "frag", "kGpuResizeFrag"),
@@ -30,6 +31,7 @@ SHADERS = [
     ("gpu_gauss.frag", "frag", "kGpuGaussFrag"),
     ("gpu_motionmask.frag", "frag", "kGpuMotionMaskFrag"),
     ("gpu_motion_mesh.comp", "comp", "kGpuMotionMeshComp"),
+    ("gpu_motion_mesh.comp", "comp", "kGpuMotionMeshUniformComp"),
     ("gpu_motion_tween.comp", "comp", "kGpuMotionTweenComp"),
     ("gpu_motion_physics.comp", "comp", "kGpuMotionPhysicsComp"),
     ("gpu_warp.vert", "vert", "kGpuWarpVert"),
@@ -154,17 +156,21 @@ def main():
     try:
         for source, stage, prefix in SHADERS:
             src = os.path.join(args.source, source)
-            spv = os.path.join(args.workdir, source + ".spv")
+            mesh_uniform = prefix == "kGpuMotionMeshUniformComp"
+            variant = ".uniform" if mesh_uniform else ""
+            defines = ["-DKRKR_MESH_UNIFORM=1"] if mesh_uniform else []
+            spv = os.path.join(args.workdir, source + variant + ".spv")
             msl = os.path.join(args.workdir, source + ".msl")
 
             run([args.glslang, "-V", "--target-env", "vulkan1.0",
-                 "-S", stage, "-o", spv, src])
+                 "-S", stage, *defines, "-o", spv, src])
             with open(spv, "rb") as fh:
                 spv_data = fh.read()
             if not spv_data.startswith(b"\x03\x02\x23\x07"):
                 raise SystemExit("Invalid SPIR-V: " + source)
             msl_text = ""
-            if not args.spirv_only:
+            # 原地混合与紧凑网格输入目前仅由 Vulkan 使用。
+            if not args.spirv_only and source != "gpu_alpha.comp" and not mesh_uniform:
                 run([args.spirv_cross, spv, "--msl", "--msl-version", "20100",
                      "--output", msl])
                 with open(msl, "r", encoding="utf-8") as fh:

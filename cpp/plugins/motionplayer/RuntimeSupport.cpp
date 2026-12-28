@@ -888,45 +888,41 @@ namespace motion::detail {
                     .value_or(0.0);
         }
 
-        void collectValueSources(const std::shared_ptr<PSB::IPSBValue> &value,
-                                 std::vector<std::string> &sources);
-
-        void
-        collectDictionarySources(const std::shared_ptr<PSB::PSBDictionary> &dic,
-                                 std::vector<std::string> &sources) {
-            for(const auto &[key, child] : *dic) {
-                const auto loweredKey = lowercase(key);
-                if(const auto text = psbString(child)) {
-                    if(looksLikeStoragePath(*text) ||
-                       loweredKey.find("source") != std::string::npos ||
-                       loweredKey == "path" || loweredKey == "file" ||
-                       loweredKey == "src") {
-                        appendUnique(sources, *text);
-                    }
-                }
-                collectValueSources(child, sources);
-            }
-        }
-
-        void collectListSources(const std::shared_ptr<PSB::PSBList> &list,
-                                std::vector<std::string> &sources) {
-            for(const auto &item : *list) {
-                collectValueSources(item, sources);
+        void collectSource(const std::string &text, const std::string *key,
+                           std::vector<std::string> &sources) {
+            if(looksLikeStoragePath(text)) {
+                appendUnique(sources, text);
+            } else if(key) {
+                const auto lower = lowercase(*key);
+                if(lower.find("source") != std::string::npos ||
+                   lower == "path" || lower == "file" || lower == "src")
+                    appendUnique(sources, text);
             }
         }
 
         void collectValueSources(const std::shared_ptr<PSB::IPSBValue> &value,
-                                 std::vector<std::string> &sources) {
-            if(auto dic =
-                   std::dynamic_pointer_cast<PSB::PSBDictionary>(value)) {
-                collectDictionarySources(dic, sources);
-            } else if(auto list =
-                          std::dynamic_pointer_cast<PSB::PSBList>(value)) {
-                collectListSources(list, sources);
-            } else if(const auto text = psbString(value)) {
-                if(looksLikeStoragePath(*text)) {
-                    appendUnique(sources, *text);
-                }
+                                 std::vector<std::string> &sources,
+                                 const std::string *key = nullptr) {
+            if(!value)
+                return;
+            switch(value->kind()) {
+                case PSB::ValueKind::Dictionary:
+                    for(const auto &[name, child] :
+                        *static_cast<const PSB::PSBDictionary *>(value.get()))
+                        collectValueSources(child, sources, &name);
+                    break;
+                case PSB::ValueKind::List:
+                    for(const auto &item :
+                        *static_cast<const PSB::PSBList *>(value.get()))
+                        collectValueSources(item, sources);
+                    break;
+                case PSB::ValueKind::String:
+                    collectSource(
+                        static_cast<const PSB::PSBString *>(value.get())->value,
+                        key, sources);
+                    break;
+                default:
+                    break;
             }
         }
 
@@ -1066,150 +1062,80 @@ namespace motion::detail {
         }
 
         void scanValue(const std::shared_ptr<PSB::IPSBValue> &value,
-                       std::vector<std::string> &path,
-                       MotionSnapshot &snapshot);
-
-        void scanDictionary(const std::shared_ptr<PSB::PSBDictionary> &dic,
-                            std::vector<std::string> &path,
-                            MotionSnapshot &snapshot) {
-            maybeRecordMotionClip(path, dic, snapshot);
-            maybeRecordLayer(path, dic, snapshot);
-            maybeRecordTimeline(path, dic, snapshot);
-
-            if(const auto width = dictionaryNumber(dic, { "width" });
-               width && snapshot.width == 0.0) {
-                snapshot.width = *width;
-            }
-            if(const auto height = dictionaryNumber(dic, { "height" });
-               height && snapshot.height == 0.0) {
-                snapshot.height = *height;
-            }
-
-            for(const auto &[key, child] : *dic) {
-                const auto loweredKey = lowercase(key);
-                if(const auto text = psbString(child)) {
-                    if(looksLikeStoragePath(*text) ||
-                       loweredKey.find("source") != std::string::npos ||
-                       loweredKey == "path" || loweredKey == "file" ||
-                       loweredKey == "src") {
-                        appendUnique(snapshot.sourceCandidates, *text);
-                    }
-                }
-
-                path.push_back(key);
-                scanValue(child, path, snapshot);
-                path.pop_back();
-            }
-        }
-
-        void scanList(const std::shared_ptr<PSB::PSBList> &list,
-                      std::vector<std::string> &path,
-                      MotionSnapshot &snapshot) {
-            for(size_t index = 0; index < list->size(); ++index) {
-                path.push_back(std::to_string(index));
-                scanValue((*list)[static_cast<int>(index)], path, snapshot);
-                path.pop_back();
-            }
-        }
-
-        void scanValue(const std::shared_ptr<PSB::IPSBValue> &value,
-                       std::vector<std::string> &path,
-                       MotionSnapshot &snapshot) {
-            if(auto dic =
-                   std::dynamic_pointer_cast<PSB::PSBDictionary>(value)) {
-                scanDictionary(dic, path, snapshot);
-            } else if(auto list =
-                          std::dynamic_pointer_cast<PSB::PSBList>(value)) {
-                scanList(list, path, snapshot);
-            } else if(const auto text = psbString(value)) {
-                if(looksLikeStoragePath(*text)) {
-                    appendUnique(snapshot.sourceCandidates, *text);
-                }
-            }
-        }
-
-        bool looksLikeEmbeddedSourceKey(const std::string &value) {
-            return looksLikeStoragePath(value) ||
-                value.find('/') != std::string::npos ||
-                value.find('\\') != std::string::npos;
-        }
-
-        void collectResourceMap(const std::shared_ptr<PSB::IPSBValue> &value,
-                                std::vector<std::string> &path,
-                                MotionSnapshot &snapshot);
-
-        void collectDictionaryResourceMap(
-            const std::shared_ptr<PSB::PSBDictionary> &dic,
-            std::vector<std::string> &path, MotionSnapshot &snapshot) {
-            for(const auto &[key, child] : *dic) {
-                path.push_back(key);
-                collectResourceMap(child, path, snapshot);
-                path.pop_back();
-            }
-        }
-
-        void collectListResourceMap(const std::shared_ptr<PSB::PSBList> &list,
-                                    std::vector<std::string> &path,
-                                    MotionSnapshot &snapshot) {
-            for(size_t index = 0; index < list->size(); ++index) {
-                path.push_back(std::to_string(index));
-                collectResourceMap((*list)[static_cast<int>(index)], path,
-                                   snapshot);
-                path.pop_back();
-            }
-        }
-
-        void collectResourceMap(const std::shared_ptr<PSB::IPSBValue> &value,
-                                std::vector<std::string> &path,
-                                MotionSnapshot &snapshot) {
-            if(auto resource =
-                   std::dynamic_pointer_cast<PSB::PSBResource>(value)) {
-                std::string joined;
-                for(size_t index = 0; index < path.size(); ++index) {
-                    if(index != 0) {
-                        joined += '/';
-                    }
-                    joined += path[index];
-                }
-                if(!joined.empty()) {
-                    snapshot.resourcesByPath.emplace(joined, resource);
-                    if(looksLikeEmbeddedSourceKey(joined)) {
-                        appendUnique(snapshot.sourceCandidates, joined);
-                    }
-                }
+                       std::vector<std::string> &path, MotionSnapshot &snapshot,
+                       std::vector<std::string> &embedded) {
+            if(!value)
                 return;
-            }
-
-            if(auto dic =
-                   std::dynamic_pointer_cast<PSB::PSBDictionary>(value)) {
-                collectDictionaryResourceMap(dic, path, snapshot);
-            } else if(auto list =
-                          std::dynamic_pointer_cast<PSB::PSBList>(value)) {
-                collectListResourceMap(list, path, snapshot);
-            }
-        }
-
-        void collectRootResources(
-            const std::shared_ptr<const PSB::PSBDictionary> &root,
-            MotionSnapshot &snapshot) {
-            if(!root) {
-                return;
-            }
-
-            std::vector<std::string> path;
-            collectResourceMap(
-                std::const_pointer_cast<PSB::PSBDictionary>(root), path,
-                snapshot);
-
-            for(const auto &[key, value] : *root) {
-                const auto resource =
-                    std::dynamic_pointer_cast<PSB::PSBResource>(value);
-                if(!resource) {
-                    continue;
+            switch(value->kind()) {
+                case PSB::ValueKind::Dictionary: {
+                    const auto dic =
+                        std::static_pointer_cast<PSB::PSBDictionary>(value);
+                    maybeRecordMotionClip(path, dic, snapshot);
+                    // Both recognizers require a label. Most frame dictionaries
+                    // have none, so avoid walking every ancestor for them.
+                    if(dic->find("name") != dic->end() ||
+                       dic->find("label") != dic->end() ||
+                       dic->find("id") != dic->end()) {
+                        maybeRecordLayer(path, dic, snapshot);
+                        maybeRecordTimeline(path, dic, snapshot);
+                    }
+                    if(snapshot.width == 0.0) {
+                        if(const auto width =
+                               dictionaryNumber(dic, { "width" }))
+                            snapshot.width = *width;
+                    }
+                    if(snapshot.height == 0.0) {
+                        if(const auto height =
+                               dictionaryNumber(dic, { "height" }))
+                            snapshot.height = *height;
+                    }
+                    for(const auto &[key, child] : *dic) {
+                        if(!child || child->kind() == PSB::ValueKind::Scalar)
+                            continue;
+                        path.push_back(key);
+                        scanValue(child, path, snapshot, embedded);
+                        path.pop_back();
+                    }
+                    break;
                 }
-                if(looksLikeEmbeddedSourceKey(key)) {
-                    appendUnique(snapshot.sourceCandidates, key);
+                case PSB::ValueKind::List: {
+                    size_t index = 0;
+                    for(const auto &item :
+                        *static_cast<const PSB::PSBList *>(value.get())) {
+                        const auto i = index++;
+                        if(!item || item->kind() == PSB::ValueKind::Scalar)
+                            continue;
+                        path.push_back(std::to_string(i));
+                        scanValue(item, path, snapshot, embedded);
+                        path.pop_back();
+                    }
+                    break;
                 }
+                case PSB::ValueKind::String:
+                    collectSource(
+                        static_cast<const PSB::PSBString *>(value.get())->value,
+                        path.empty() ? nullptr : &path.back(),
+                        snapshot.sourceCandidates);
+                    break;
+                case PSB::ValueKind::Resource: {
+                    std::string joined;
+                    for(size_t i = 0; i < path.size(); ++i) {
+                        if(i)
+                            joined += '/';
+                        joined += path[i];
+                    }
+                    if(!joined.empty()) {
+                        snapshot.resourcesByPath.emplace(
+                            joined,
+                            std::static_pointer_cast<PSB::PSBResource>(value));
+                        if(looksLikeStoragePath(joined) ||
+                           joined.find_first_of("/\\") != std::string::npos)
+                            embedded.push_back(std::move(joined));
+                    }
+                    break;
+                }
+                default:
+                    break;
             }
         }
 
@@ -1751,6 +1677,9 @@ namespace motion::detail {
 
     void mergeAttachedSnapshotResources(MotionSnapshot &primary,
                                         const MotionSnapshot &attached) {
+        // 新资源可能改变同名图标的查找结果，包括旧式像素路径的回退。
+        primary.iconGeometry.clear();
+        primary.preparedIcons.clear();
         for(const auto &alias : attached.resourceAliases) {
             appendUnique(primary.resourceAliases, alias);
         }
@@ -1780,6 +1709,18 @@ namespace motion::detail {
             return nullptr;
         }
 
+        auto snapshot = prepareMotionSnapshot(path, file);
+        if(snapshot)
+            PSB::registerRootResources({ path, TVPExtractStorageName(path) },
+                                       *file);
+        return snapshot;
+    }
+
+    std::shared_ptr<MotionSnapshot>
+    prepareMotionSnapshot(const ttstr &path,
+                          const std::shared_ptr<PSB::PSBFile> &file) {
+        if(!file || file->getType() != PSB::PSBType::Motion)
+            return {};
         const auto root = file->getObjects();
         if(!root) {
             return nullptr;
@@ -1792,15 +1733,15 @@ namespace motion::detail {
         const auto module = root->toTJSVal();
         appendResourceAlias(*snapshot, path);
         appendResourceAlias(*snapshot, TVPExtractStorageName(path));
-        PSB::registerRootResources({ path, TVPExtractStorageName(path) },
-                                   *file);
-
         std::vector<std::string> pathParts;
+        std::vector<std::string> embedded;
         scanValue(std::const_pointer_cast<PSB::PSBDictionary>(root), pathParts,
-                  *snapshot);
+                  *snapshot, embedded);
         resolveClipLayerReferences(*snapshot);
         collectControlMetadata(*snapshot);
-        collectRootResources(root, *snapshot);
+        // Embedded paths followed all string candidates in the old second pass.
+        for(const auto &key : embedded)
+            appendUnique(snapshot->sourceCandidates, key);
         static const bool compileDependencies =
             krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_DEPENDENCIES", true);
         if(compileDependencies)

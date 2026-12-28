@@ -10,9 +10,11 @@
 
 #include <array>
 #include <cstdint>
+#include <list>
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <SDL3/SDL_gpu.h>
@@ -527,6 +529,7 @@ namespace krkr::sdl::gpu {
         bool Opaque;
         TVPTextureFormat::e Format;
         void *GpuTexture = nullptr;
+        bool AlphaStorage = false; // 与 GPU 句柄一起交换
         void *UploadBuffer = nullptr;
         bool GpuValid = false;
         bool CpuValid = true;
@@ -773,6 +776,8 @@ namespace krkr::sdl::gpu {
     enum class PresentFilter { Nearest, Linear };
 
     class Device {
+        friend class Texture;
+
     public:
         Device() = default;
         ~Device();
@@ -939,7 +944,8 @@ namespace krkr::sdl::gpu {
         // pixels).
         bool WarpMeshCopy(Texture &dst, Texture &src, const tTVPRect &dstClip,
                           const tTVPRect &srcRect, const tTVPPointD *points,
-                          int divX, int divY, bool linear);
+                          int divX, int divY, bool linear,
+                          std::optional<uint32_t> clearColor = {});
 
         // 两张 256x256 定点表按需常驻上传（R8）。混合与文字两条路径都要采样，
         // 失败返回 false（调用方拒绝并记账，不能静默用错表）。
@@ -1124,6 +1130,10 @@ namespace krkr::sdl::gpu {
                         SDL_GPUCommandBuffer *externalCmd = nullptr,
                         bool sharedSnapshot = false);
         SDL_GPUGraphicsPipeline *blendPipeline = nullptr;
+        SDL_GPUComputePipeline *alphaCompute = nullptr;
+        bool EncodeAlphaCompute(SDL_GPUCommandBuffer *cmd, Texture &dst,
+                                Texture &src, DstBlendOp op, int opacity,
+                                const BlendRegion &region);
         SDL_GPUGraphicsPipeline *instancePipeline = nullptr;
         std::unique_ptr<Texture> blendAtlas;
         uint64_t blendAtlasUsed = 0;
@@ -1268,14 +1278,13 @@ namespace krkr::sdl::gpu {
         uint64_t stencilTextureUsed = 0;
         uint64_t gaussianScratchUsed = 0;
         uint64_t gaussianWeightsUsed = 0;
-        // 网格顶点 GPU 缓存：键为 float 化后的网格点、源矩形与网格尺寸，
+        // 网格顶点 GPU 缓存：键为 float 化后的实际输入、源矩形与网格尺寸，
         // 值是该顶点数据的专用 GPU 缓冲。命中时不再生成顶点、也不再上传。
         enum class MeshOrigin { Cpu, Grid, Surface };
         struct MeshGeometryEntry {
             uint64_t hash = 0;
-            std::vector<float> points;
-            // Surface compute reads the encoded projection, not the CPU grid.
-            std::vector<float> projection;
+            // 曲面读投影程序，其余路径读网格点。两者不会同时使用。
+            std::vector<float> input;
             int depth = 0;
             int srcLeft = 0;
             int srcTop = 0;
@@ -1286,9 +1295,13 @@ namespace krkr::sdl::gpu {
             MeshOrigin origin = MeshOrigin::Cpu;
             SDL_GPUBuffer *buffer = nullptr;
             uint32_t bytes = 0;
-            uint64_t lastUsed = 0;
         };
-        std::vector<MeshGeometryEntry> meshGeometryCache;
+        // 动态网格几乎每帧都变化。按使用顺序串联，避免每次未命中都
+        // 扫描和搬移整张表。哈希只筛选候选，命中仍需逐项核对。
+        using MeshGeometryList = std::list<MeshGeometryEntry>;
+        MeshGeometryList meshGeometryCache;
+        std::unordered_multimap<uint64_t, MeshGeometryList::iterator>
+            meshGeometryIndex;
         uint64_t meshGeometryBytes = 0;
         uint64_t meshGeometryClock = 0;
         struct MeshBufferSlot {

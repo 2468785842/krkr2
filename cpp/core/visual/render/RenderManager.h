@@ -2,6 +2,7 @@
 #include "ComplexRect.h"
 #include "TexturePresentation.h"
 #include "TextureStorageSettings.h"
+#include <optional>
 #include <unordered_map>
 #include <stdint.h>
 #include <string>
@@ -420,12 +421,13 @@ public:
     }
 
     // MeshCopy 的 GPU 三角形网格拷贝（motionplayer/emoteplayer 网格）。
-    // points 为目标纹理本地坐标的 divX*divY 网格；false 表示回退逐格
-    // AffineBlt。
+    // points 为目标纹理本地坐标的 divX*divY 网格。clearColor 要求先用
+    // FillARGB 的纹理颜色整幅清屏，无法合并时返回 false 由调用方分步执行。
     virtual bool MeshCopy(iTVPTexture2D *dst, iTVPTexture2D *src,
                           const tTVPRect &dstClip, const tTVPRect &srcRect,
                           const tTVPPointD *points, int divX, int divY,
-                          bool linear) {
+                          bool linear,
+                          std::optional<uint32_t> clearColor = {}) {
         (void)dst;
         (void)src;
         (void)dstClip;
@@ -434,6 +436,7 @@ public:
         (void)divX;
         (void)divY;
         (void)linear;
+        (void)clearColor;
         return false;
     }
 

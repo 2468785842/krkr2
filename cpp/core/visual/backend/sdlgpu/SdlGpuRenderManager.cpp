@@ -1973,18 +1973,24 @@ namespace krkr::sdl::gpu {
             bool MeshCopy(iTVPTexture2D *dstTex, iTVPTexture2D *srcTex,
                           const tTVPRect &dstClip, const tTVPRect &srcRect,
                           const tTVPPointD *points, int divX, int divY,
-                          bool linear) override {
+                          bool linear,
+                          std::optional<uint32_t> clearColor) override {
                 auto *dst = AsHybrid(dstTex);
                 auto *src = AsHybrid(srcTex);
                 if(!dst || !src || dst->GetFormat() != TVPTextureFormat::RGBA ||
                    src->GetFormat() != TVPTextureFormat::RGBA || !gpu) {
                     return false;
                 }
-                if(!dst->EnsureGpu() || !src->EnsureGpu()) {
+                if(clearColor && (dst == src || gpu->StencilActive()))
+                    return false;
+                if(!(clearColor ? dst->EnsureGpuAllocated()
+                                : dst->EnsureGpu()) ||
+                   !src->EnsureGpu()) {
                     return false;
                 }
                 if(!gpu->WarpMeshCopy(*dst->Gpu(), *src->Gpu(), dstClip,
-                                      srcRect, points, divX, divY, linear)) {
+                                      srcRect, points, divX, divY, linear,
+                                      clearColor)) {
                     return false;
                 }
                 MarkGpuDrawRect(dst, dstClip);

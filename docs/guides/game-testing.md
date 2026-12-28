@@ -157,12 +157,50 @@ SDL_GPU 3.4.8 没有 GPU timestamp query API；`timing.*`、`submits.cpu_us`、`
 - 捕获文件（`.rdc`/`.gputrace`）和导出 CSV 只放忽略的 `out/`；报告写明构建、驱动、分辨率、
   帧号与是否硬件 Vulkan/Metal。GPU 硬件时间不能从 `present_us`/`submit_us` 反推。
 
+### MotionPlayer 出场预热
+
+已知下一场景的动作文件时，可在加载画面中先调用 `Motion.ResourceManager.preload(path)`。
+使用与正式 `load` 完全相同的路径字符串，先设置游戏原有的密钥种子。调用返回真表示该管理器
+已有待用快照。保留管理器至出场，正式加载可以由同一脚本线程的另一图层管理器发起。
+预热不创建角色图层，不发布 `psb://` 别名，也不改变 `isExistMotion` 或最后一次加载结果。
+
+对确定会绘制的动作，分次调用 `preloadTextures(path, count)`，每次最多检查 `count` 个
+`src/` 候选，返回检查数，返回 0 即可停止。候选中包含结构节点和找不到像素的项。
+可按加载进度每次处理少量候选，跳过出场前就会替换的动作。两种调用都在当前线程同步执行，
+一次性放在出场前一帧会把等待移到该帧。例中 `sceneResources` 是场景已有的管理器，
+`path` 由场景提供。
+
+```tjs
+var pending = sceneResources.preload(path);
+// 在后续加载进度回调中每次执行一次
+if (pending) pending = sceneResources.preloadTextures(path, 8) > 0;
+```
+
+每个管理器最多保留 32 份待用快照，构造参数 `cacheSize` 按输入文件字节和已准备的
+RGBA 像素计费。字典、解压中间数据和显存另计。若场景取消，调用该管理器的
+`unload(path)` 或 `clearCache()` 释放待用项。正常加载会重新核对输入内容和种子，
+只消费一次。文件变化、超预算或预热失败时仍能按需加载。
+
+对照时在同一场景分别运行无提示、仅预热动作和同时预热贴图三种路径。独立记录提示
+调用总耗时和内存峰值，再比较出场帧、随后连续动画的耗时及图像哈希。
+在 `[motion-stats]` 中，`prepared_motions` 是实际消费的快照数，`prepared_icons` 是
+实际取得的已初始化内嵌图数。贴图预热包括解码、通道转换和纹理 CPU 像素初始化，
+GPU 上传仍在首次使用时进行。
+
 ### MotionPlayer 逐帧统计
+
+`[frame-stats]` 的 `geometry_us` 记录 `updateEmoteSurfaceGeometry` 的累计墙钟时间，包含构建父链、
+求锚点、网格采样和等待并行任务完成的时间。`grids` 与 `vertices` 记录本帧实际生成的网格数和顶点数。
+`mesh_hits` 统计节点网格缓存命中次数，与 GPU 顶点缓存命中次数分开。复测[曲面链求值](../../cpp/plugins/motionplayer/docs/MOTIONPLAYER_ARCHITECTURE.md#曲面链求值)
+时，先核对这些计数、帧哈希和可见图层，再比较同帧耗时。
 
 同帧的 `[motion-stats]` 记录 `calls_bind` 次参数绑定的合计 `bind_us`，以及分层绘制总时长 `sla_us`。
 `calls_bind` 包括按标签记账的逻辑调用。`bind_index_builds` 为本帧构造参数消费者索引的次数，
 `bound_entries` 为实际写入路径命中的条目次数，`changed_bindings` 仅统计归一化后的值或模式有变化的条目。
-`fingerprint_saves` 统计为最终层跳过或诊断保存状态指纹的次数。`tree_resets` 只统计
+`fingerprint_saves` 统计为最终层跳过或诊断保存状态指纹的次数。结合 `skip_miss_no_final`、
+`skip_layer_hits` 和 `eval_final` 核实是否省去了指纹计算，以及实际复用了多少次求值结果。
+嵌套子播放器的保存条件见[动画推进](../../cpp/plugins/motionplayer/docs/MOTIONPLAYER_PROGRESS.md)。
+`tree_resets` 只统计
 `resetNodeTreeForBuild` 的执行次数，不包含资源激活内部的清理。
 `sla_prepare_us` 包括绘制项准备与平移，`sla_commands_us` 是命令构建，`sla_item_us` 是逐项处理，
 其中 `sla_copy_us` 包含源获取、图层尺寸调整及复制尝试。`sla_items` 与 `sla_copies` 计进入对应区间的次数。
@@ -172,11 +210,25 @@ SDL_GPU 3.4.8 没有 GPU timestamp query API；`timing.*`、`submits.cpu_us`、`
 可见性/透明度写入），以及 `sla_copied_items`/`sla_affine_items`/`sla_mesh_items` 次数；
 `sla_reused_items` 统计命中 SLA 复制缓存、跳过取源/`setSize`/`AffineCopy`/
 `MeshCopy` 的项数；`KRKR2_MOTION_SLA_CACHE=0` 可关闭该缓存做同二进制 A/B。
+`sla_mesh_call_us` 单独统计 `sla_copy_call_us` 中精确分层绘制调用 `MeshCopy` 的耗时。
+全帧的 `mesh_clear_us` 统计网格复制显式调用 `FillRect` 的耗时，`mesh_combined_clears`
+统计并入网格绘制的整层清屏次数。启动时设 `KRKR2_MOTION_MESH_CLEAR=0` 可关闭合并。
+`mesh_compute_us` 统计 `ProduceMesh` 在调用线程准备网格并录制计算命令的耗时。
+这些区间可能嵌套，不能相加或当作 GPU 执行时间。
+可用 `KRKR2_GPU_MESH_UNIFORM=0` 关闭 Vulkan 小网格的 uniform 输入。
+`copy_passes` 包含网格 storage buffer 上传。与未统计该通道的旧版比较时应分开核对。
 `sla_reused_mask_items` 统计遮罩结果缓存命中项；`KRKR2_MOTION_SLA_MASK_CACHE=0`
 可单独关闭默认启用的遮罩结果缓存。关闭 SLA 复制缓存也会停用遮罩结果缓存。
 开启帧统计后，`[motion-mask]` 按每次精确 SLA 绘制报告直接裁剪数 `direct` 和走临时层合成的次数 `accumulated`。
 单个遮罩覆盖整个目标且源、目标为不同图层时默认直接裁剪，可用 `KRKR2_MOTION_SLA_DIRECT_MASK=0` 对照。
-`KRKR2_MOTION_SELECTION_CACHE=0` 关闭节点选帧区间缓存，`KRKR2_MOTION_PARALLEL_GRID=0` 关闭独立曲面网格并行，用于局部对照。
+`KRKR2_MOTION_SELECTION_CACHE=0` 关闭选帧区间及依赖该区间的局部时间线结果复用。
+`KRKR2_MOTION_TIMELINE_CACHE=0` 关闭局部时间线与依赖它的节点采样复用。
+`KRKR2_MOTION_NODE_CACHE=0` 单独关闭节点采样和锚点复用。统计中 `reused_samples`
+计入省去选帧与插值的节点访问，其中父级也干净的次数为 `clean_samples`。
+`reused_anchors` 独立统计整条曲面链输入未变、直接沿用中心坐标的次数。
+`KRKR2_MOTION_PARALLEL_GRID=0`
+关闭整张网格与网格分片的并行求值。对照时需分进程设置开关，检查动画状态、帧哈希和
+`selection_us`、`geometry_us`、`progress_us`。前两项包含在推进时间内。
 这些是嵌套子区间，不能相加还原 `sla_copy_us`/`sla_item_us`。
 `sla_submit_us`、`sla_wait_us` 是绘制范围内已统计的 GPU 提交与显式等待的主线程耗时，
 和上述区间重叠，不相加，也不能当作 GPU 执行时间。用 [motion_ab.py](../../tools/trace/README.md#motionplayer-最终层跳过对照)
@@ -202,7 +254,13 @@ SDL_GPU 3.4.8 没有 GPU timestamp query API；`timing.*`、`submits.cpu_us`、`
 十项分别取整，求和与总数可能相差几微秒。已有的 `tree_us` 包含其他建树调用，与这些区间重叠。
 `reload_node_hits` 和 `reload_node_misses` 按非根节点统计所有强制建树对图层默认值缓存的访问，
 包括直接调用 `play` 的路径。启动进程时设 `KRKR2_MOTION_RELOAD_CACHE=0` 可关闭缓存做同二进制对照，
-此时两个计数均为零。
+此时两个计数均为零。此开关也关闭强制建树时的两帧解码缓存。
+`KRKR2_MOTION_BIND_INDEX=0` 关闭变量名到参数序号的索引，保留逐变量遍历。
+
+测人物出场时，从清空存档的隔离副本启动，单列触发出场的首帧、后续过渡段和同屏稳态帧。
+分别记录帧号、`frame_total_us`、超过 33.33 毫秒的比例和画面哈希。整段耗时包含脚本、资源加载和绘制，
+不能只用预热后的平均帧率判断出场卡顿。逐帧读回、状态记录和截图可单独跑一轮，避免混入计时。
+
 用 `motion_ab.py --costs` 可在每个构建的 `mean_per_frame` 中查看这些字段的帧均值。
 
 下表中的开关按进程生效。更换配置时启动新的隔离进程，沿用同一输入、设备和种子。

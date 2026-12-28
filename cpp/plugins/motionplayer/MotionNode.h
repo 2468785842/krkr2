@@ -30,7 +30,8 @@
 
 namespace PSB {
     class PSBDictionary;
-}
+    class PSBList;
+} // namespace PSB
 
 namespace motion {
     class Player;
@@ -168,6 +169,7 @@ namespace motion::detail {
         std::uint64_t surfaceShapeCacheSignature = 0;
         double surfaceAnchorX = 0.0;
         double surfaceAnchorY = 0.0;
+        std::uint64_t surfaceAnchorSignature = 0;
         // Last owned-icon surface mesh result. Later phases overwrite
         // meshControlPoints/vertices each frame, so the cache owns a copy and
         // restores it only when the complete chain state is bit-identical.
@@ -294,15 +296,19 @@ namespace motion::detail {
         // and can replace currentTime with a node parameter entry value.
         double timelineEvalRatio = 0.0;
         bool hasTimelineEvalRatio = false;
+        // The sample belongs to the selected pair, never to its parent pose.
+        bool sampled = false;
+        double sampleTime = 0.0;
         bool timelineParameterOverride = false;
         double timelineParameterValue = 0.0;
 
         // PSB reference (for evaluateLayerContent calls)
         std::shared_ptr<const PSB::PSBDictionary> psbNode;
-        // A selection interval belongs to this immutable layer, not to its
-        // interpolated result. Re-evaluate the blend at every requested tick.
+        // Only the frame list and slot interval are fixed by this layer.
+        // The blend ratio still depends on the requested tick.
         struct SelectionWindow {
-            const void *frames = nullptr;
+            std::shared_ptr<const PSB::PSBDictionary> layer;
+            std::shared_ptr<PSB::PSBList> frames;
             const void *rootLayers = nullptr;
             int count = 0;
             int type = 0;

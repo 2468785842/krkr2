@@ -1,0 +1,1130 @@
+{
+  "date": "2026-12-28",
+  "source_commit": "3a9b32e65967cf4544a4d9d825fc56855826d8bb",
+  "reference_commit": "3a9b32e65967cf4544a4d9d825fc56855826d8bb",
+  "state": "dirty working tree",
+  "scope": "七人同屏下对照角色首次出场及稳态动画推进、图层绘制和网格输入复用。",
+  "environment": {
+    "os": "Windows x64",
+    "cpu": "Intel Core i5-9300H",
+    "gpu": "NVIDIA GeForce GTX 1650, Vulkan 610.62.0.0",
+    "compiler": "MSVC 19.44.35230.0",
+    "cmake": "4.4.2, Ninja",
+    "build": "Release /O2 /Ob2, SSE2, LTO=OFF, ENABLE_TESTS=ON, KRKR2_TEST_SCOPE=full, KRKR2_ENABLE_TRACY=OFF, KRKR2_ENABLE_UI_TEST_DRIVER=OFF"
+  },
+  "sha256": {
+    "before": "33780ae1266609f5f3cb852dbe45025ee16cf093dc067762c008949162206c43",
+    "after": "8f9defcef6e9046017d30c832299b7a00640b7299f10c06e43946d96c686f218",
+    "production_sources_lf": {
+      "cpp/core/visual/backend/sdlgpu/SdlGpu.cpp": "f05947ed944017c8e123259b024620860682dff1c64d5a202436ebd29761ba70",
+      "cpp/core/visual/backend/sdlgpu/SdlGpu.h": "45f1edbfbc12c2a574636daee299bd97cf14942119c9959a11afc247a9a941b5",
+      "cpp/core/visual/backend/sdlgpu/SdlGpuMeshCompute.cpp": "63b7303ab8dac7e4a474f965edd0fa4e4a2c7556d3b72fb3b3d69e8de48eda26",
+      "cpp/core/visual/backend/sdlgpu/gen_shaders.py": "b311247b1809416b009fd7f620bfb6713bde042268f239f5eb4a51a598964318",
+      "cpp/core/visual/backend/sdlgpu/shaders/gpu_motion_mesh.comp": "584a44c72a903c2bda0f3162b5f5b0b0e9cb0a210b74bdf47603d9884832a7e7",
+      "cpp/plugins/motionplayer/EmoteSurface.h": "d3f7495f4300be4747f92cc24fa2c618ffffc33de88966a5c298f6d52b2aacbe",
+      "cpp/plugins/motionplayer/NodeTree.cpp": "fc26098bd07fb5bde73507f478b921fa2f9c06c93518cedea74016ae0b0a01ee",
+      "cpp/plugins/motionplayer/PlayerInternal.h": "5ae8c6a6deb9d8dada6b9150b87c4a3ea07d5d7bed7a11f71aeba5dd767f8622",
+      "cpp/plugins/motionplayer/PlayerRenderItems.cpp": "f32b3efa90bcc1a0bfbdcd9079c3cf6e9e950c09f412aa36d42b8f7db37be450",
+      "cpp/plugins/motionplayer/PlayerUpdateLayerEval.cpp": "ab5fdeee8dfd7cbb5d447c64559f2258bdbaab657bb4b259d6e538e33896a1b3",
+      "cpp/plugins/motionplayer/PlayerVariable.cpp": "d7774396a84c15b7c625b20645699cc112867199cc110cf409d32028944e36cc",
+      "cpp/plugins/motionplayer/RuntimeSupport.cpp": "5a82a52efacc17600cd743f30ace77ed4d8b3875a66750a320c2471e2d5d7b67",
+      "cpp/plugins/motionplayer/RuntimeSupport.h": "4a421c4d4528e89c91e190a4ff4e45e9b71af66c59d0c61f42f0229fb4f6698c",
+      "cpp/plugins/motionplayer/SourceCache.cpp": "33aa1b3ff037c01ab64a9dfc4c5f62b61ed98d49da3513c822daef5c2c0fa8c3",
+      "cpp/plugins/motionplayer/SourceCache.h": "d8cd961f3abfb30089151aba6187b03a67ceb8e2085b15c702c93bc13a79cecf",
+      "cpp/plugins/psbfile/PSBFile.cpp": "c4ba263b7e26c7ff344000503b7eeb70e79973fe2708c7081d7ef58d5e4e9219",
+      "cpp/plugins/psbfile/PSBFile.h": "46ebb86511d766f6ac38f4641f1a03027220ec476676063bc36421df9144a468",
+      "cpp/plugins/psbfile/PSBMediaRegistry.cpp": "6e29eae864503d04373009426a0882da9de78557f2a13ad6d1be36be692136e1",
+      "cpp/plugins/psbfile/PSBValue.cpp": "f5bc2f39742ede7e8769509854820f6cff4a9013cbc3c37cfc9dd8d9659d180b",
+      "cpp/plugins/psbfile/PSBValue.h": "be8bfba4716db7a1f9699a7c61821ab397967932d462a471045b606b69fd2888"
+    }
+  },
+  "commands": [
+    "python out/vol1-perf/measure2.py nyAB <PREVIOUS_RELEASE> <NEW_RELEASE> 6 15",
+    "python out/vol1-perf/diag2.py nyStatsAB <PREVIOUS_RELEASE> <NEW_RELEASE> 10 6",
+    "python out/vol1-perf/measure2.py nyBA <NEW_RELEASE> <PREVIOUS_RELEASE> 6 15",
+    "python out/vol1-perf/diag2.py nyStatsBA <NEW_RELEASE> <PREVIOUS_RELEASE> 10 6",
+    "python out/vol1-perf/meshHash.py ny240 <PREVIOUS_RELEASE> <NEW_RELEASE> 36 0",
+    "python tests/smoke/core/run_steps.py <GAME> --engine <NEW_RELEASE> --game-root <PRIVATE_COPY> --purge-savedata --output-dir out/vol1-perf/nySteps",
+    "python out/vol1-perf/nxEnter.py nyFill <PREVIOUS_RELEASE> <NEW_RELEASE>",
+    "python out/vol1-perf/nyEntry.py nyEntryBA <NEW_RELEASE> <PREVIOUS_RELEASE>",
+    "python out/vol1-perf/nyEntry.py nyEntryAB <PREVIOUS_RELEASE> <NEW_RELEASE>",
+    "cmake --build out/windows/release --target krkr2 psb_file_dll_tests motionplayer_blink_tests motionplayer_snapshot_tests motionplayer_varlist_seed_tests sdlgpu_tests -j 4",
+    "ctest --test-dir out/windows/release/tests/unit/core/visual/backend/sdlgpu -R ^sdlgpu_single_process$ --output-on-failure --no-tests=error"
+  ],
+  "protocol": {
+    "scene": "独立无存档副本，1280×720，seed 0。标题 240 帧后按场景脚本初始化，经游戏自带 onScenarioExec 恢复 <SCENE>，再推进 40 帧。确认七个目标图层可见且各有可见图像子层，共 263 个。",
+    "local_only": "比较脚本与原始证据仅在本机 out/ 下。跨机器复测需自行准备游戏、场景恢复参数和对应二进制。",
+    "first_appearance": "诊断正反两轮分别取第 244 帧和第 241–280 帧的宿主帧内耗时总和。samples_by_round 按 nyStatsAB、nyStatsBA 排列。每版各两次，反映整段首次出场，不能单独归因于 PSB 解析。分批计时在第 280 帧核对画面，单帧校验另做。",
+    "timing": "关闭诊断。正反两轮，每轮 15 对批次，每批 step(6)，共计每版 180 帧。每批交换调用先后，含一次读回和 RPC，截图在计时外。每轮再单独取第 371–430 帧的逐帧调用分位数。headless_fps 按 1000 除以平均毫秒耗时计算。",
+    "diagnostics": "稳态第 281–340 帧正反各一轮。开启 KRKR2_FRAME_STATS 与 KRKR2_RENDER_METRICS。frame_total_us 为宿主帧内时间，分项会重叠。超预算按大于 1000/30 毫秒统计，p95 取升序第 ceil(0.95×帧数) 项。",
+    "counters": "新版将网格存储缓冲上传通道计入 copy_passes，旧版漏计，故省略两版该项对比。texture_calls 与 texture_bytes 取自 uploads，仅计纹理上传。mesh_compute_us 记录 CPU 侧准备和编码时间。",
+    "serial": "另取第 281–520 帧交替逐帧调用，含读回和 RPC。逐帧比较哈希并与各组测量对应帧交叉校验。",
+    "entry_repeat": "第 241–286 帧再以相反顺序逐帧推进两轮，开启动画子状态，关闭帧和渲染统计。第 244 帧的宿主调用包含读回及 RPC，另用 QueryProcessCycleTime 取引擎进程所有线程的 CPU 周期差。每轮均以同轮旧版对照。"
+  },
+  "results": {
+    "before": {
+      "batch_ms_per_frame": [
+        56.556,
+        53.63,
+        56.783,
+        52.984,
+        51.803,
+        65.045,
+        81.955,
+        56.589,
+        55.54,
+        52.563,
+        51.688,
+        51.873,
+        53.033,
+        59.428,
+        57.751,
+        113.948,
+        134.379,
+        162.8,
+        116.671,
+        114.09,
+        108.978,
+        112.299,
+        84.504,
+        109.044,
+        104.121,
+        68.934,
+        93.282,
+        91.504,
+        183.382,
+        117.62
+      ],
+      "mean_ms": 85.759,
+      "median_of_means_ms": 75.445,
+      "headless_fps": 11.661,
+      "observed_p50_ms": 84.294,
+      "observed_p95_ms": 157.907,
+      "bulk_process_cpu_ms_per_frame": 88.802,
+      "process_million_cycles_per_frame": 200.922
+    },
+    "after": {
+      "batch_ms_per_frame": [
+        53.271,
+        48.893,
+        52.272,
+        50.251,
+        53.686,
+        60.635,
+        56.305,
+        57.325,
+        49.819,
+        48.636,
+        47.642,
+        46.057,
+        49.157,
+        49.532,
+        51.806,
+        137.063,
+        119.407,
+        148.485,
+        102.391,
+        102.253,
+        93.806,
+        72.567,
+        63.233,
+        63.618,
+        65.433,
+        69.64,
+        62.717,
+        61.371,
+        217.297,
+        150.726
+      ],
+      "mean_ms": 76.843,
+      "median_of_means_ms": 61.003,
+      "headless_fps": 13.014,
+      "observed_p50_ms": 78.064,
+      "observed_p95_ms": 153.304,
+      "bulk_process_cpu_ms_per_frame": 72.483,
+      "process_million_cycles_per_frame": 173.322
+    },
+    "batch_means_by_round_ms": [
+      {
+        "before": 57.148,
+        "after": 51.686
+      },
+      {
+        "before": 114.37,
+        "after": 102.001
+      }
+    ],
+    "mean_ms_reduction_percent": 10.397,
+    "headless_throughput_increase_percent": 11.603,
+    "faster_pairs": 24,
+    "total_pairs": 30,
+    "paired_median_ms_saved": 5.768,
+    "first_appearance": {
+      "rounds": [
+        "nyStatsAB",
+        "nyStatsBA"
+      ],
+      "frame_244": {
+        "frame_total_us": {
+          "before": 6557267.5,
+          "after": 8799492.5,
+          "reduction_percent": -34.195,
+          "samples_by_round": {
+            "before": [
+              4109771.0,
+              9004764.0
+            ],
+            "after": [
+              5870795.0,
+              11728190.0
+            ]
+          }
+        },
+        "progress_us": {
+          "before": 88846.5,
+          "after": 180417.0,
+          "reduction_percent": -103.066,
+          "samples_by_round": {
+            "before": [
+              79599.0,
+              98094.0
+            ],
+            "after": [
+              106895.0,
+              253939.0
+            ]
+          }
+        },
+        "draw_us": {
+          "before": 1030328.0,
+          "after": 2881001.5,
+          "reduction_percent": -179.62,
+          "samples_by_round": {
+            "before": [
+              912668.0,
+              1147988.0
+            ],
+            "after": [
+              1393664.0,
+              4368339.0
+            ]
+          }
+        },
+        "tree_us": {
+          "before": 48677.5,
+          "after": 105324.5,
+          "reduction_percent": -116.372,
+          "samples_by_round": {
+            "before": [
+              41555.0,
+              55800.0
+            ],
+            "after": [
+              74894.0,
+              135755.0
+            ]
+          }
+        },
+        "selection_us": {
+          "before": 53839.0,
+          "after": 126687.0,
+          "reduction_percent": -135.307,
+          "samples_by_round": {
+            "before": [
+              48189.0,
+              59489.0
+            ],
+            "after": [
+              80796.0,
+              172578.0
+            ]
+          }
+        },
+        "geometry_us": {
+          "before": 27601.0,
+          "after": 46528.5,
+          "reduction_percent": -68.575,
+          "samples_by_round": {
+            "before": [
+              24324.0,
+              30878.0
+            ],
+            "after": [
+              33509.0,
+              59548.0
+            ]
+          }
+        },
+        "bind_us": {
+          "before": 6101.0,
+          "after": 11147.0,
+          "reduction_percent": -82.708,
+          "samples_by_round": {
+            "before": [
+              5310.0,
+              6892.0
+            ],
+            "after": [
+              8777.0,
+              13517.0
+            ]
+          }
+        },
+        "force_reload_us": {
+          "before": 10534.5,
+          "after": 27133.5,
+          "reduction_percent": -157.568,
+          "samples_by_round": {
+            "before": [
+              8942.0,
+              12127.0
+            ],
+            "after": [
+              14153.0,
+              40114.0
+            ]
+          }
+        },
+        "force_reloads": {
+          "before": 130.0,
+          "after": 130.0,
+          "reduction_percent": 0.0,
+          "samples_by_round": {
+            "before": [
+              130.0,
+              130.0
+            ],
+            "after": [
+              130.0,
+              130.0
+            ]
+          }
+        },
+        "sla_us": {
+          "before": 1030280.5,
+          "after": 2880971.0,
+          "reduction_percent": -179.63,
+          "samples_by_round": {
+            "before": [
+              912648.0,
+              1147913.0
+            ],
+            "after": [
+              1393639.0,
+              4368303.0
+            ]
+          }
+        },
+        "sla_prepare_us": {
+          "before": 90660.5,
+          "after": 160593.0,
+          "reduction_percent": -77.137,
+          "samples_by_round": {
+            "before": [
+              75118.0,
+              106203.0
+            ],
+            "after": [
+              101773.0,
+              219413.0
+            ]
+          }
+        },
+        "sla_copy_us": {
+          "before": 896058.5,
+          "after": 2624110.0,
+          "reduction_percent": -192.85,
+          "samples_by_round": {
+            "before": [
+              799213.0,
+              992904.0
+            ],
+            "after": [
+              1235135.0,
+              4013085.0
+            ]
+          }
+        },
+        "sla_fetch_us": {
+          "before": 604723.0,
+          "after": 1413844.5,
+          "reduction_percent": -133.8,
+          "samples_by_round": {
+            "before": [
+              525445.0,
+              684001.0
+            ],
+            "after": [
+              841044.0,
+              1986645.0
+            ]
+          }
+        },
+        "sla_resize_us": {
+          "before": 141320.0,
+          "after": 658714.5,
+          "reduction_percent": -366.116,
+          "samples_by_round": {
+            "before": [
+              133115.0,
+              149525.0
+            ],
+            "after": [
+              186941.0,
+              1130488.0
+            ]
+          }
+        },
+        "sla_copy_call_us": {
+          "before": 148365.5,
+          "after": 547731.0,
+          "reduction_percent": -269.177,
+          "samples_by_round": {
+            "before": [
+              139203.0,
+              157528.0
+            ],
+            "after": [
+              204618.0,
+              890844.0
+            ]
+          }
+        },
+        "sla_mesh_build_us": {
+          "before": 512.5,
+          "after": 2019.0,
+          "reduction_percent": -293.951,
+          "samples_by_round": {
+            "before": [
+              510.0,
+              515.0
+            ],
+            "after": [
+              922.0,
+              3116.0
+            ]
+          }
+        },
+        "sla_mesh_call_us": {
+          "before": 92763.0,
+          "after": 356025.0,
+          "reduction_percent": -283.801,
+          "samples_by_round": {
+            "before": [
+              87793.0,
+              97733.0
+            ],
+            "after": [
+              117519.0,
+              594531.0
+            ]
+          }
+        },
+        "mesh_compute_us": {
+          "before": 10875.5,
+          "after": 33554.5,
+          "reduction_percent": -208.533,
+          "samples_by_round": {
+            "before": [
+              13896.0,
+              7855.0
+            ],
+            "after": [
+              10208.0,
+              56901.0
+            ]
+          }
+        },
+        "sla_mask_us": {
+          "before": 9812.5,
+          "after": 20985.0,
+          "reduction_percent": -113.86,
+          "samples_by_round": {
+            "before": [
+              8801.0,
+              10824.0
+            ],
+            "after": [
+              12548.0,
+              29422.0
+            ]
+          }
+        },
+        "sla_submit_us": {
+          "before": 29296.0,
+          "after": 83105.0,
+          "reduction_percent": -183.674,
+          "samples_by_round": {
+            "before": [
+              27265.0,
+              31327.0
+            ],
+            "after": [
+              41948.0,
+              124262.0
+            ]
+          }
+        },
+        "submit_us": {
+          "before": 47187.0,
+          "after": 99446.0,
+          "reduction_percent": -110.749,
+          "samples_by_round": {
+            "before": [
+              38553.0,
+              55821.0
+            ],
+            "after": [
+              57079.0,
+              141813.0
+            ]
+          }
+        },
+        "submits": {
+          "before": 741.0,
+          "after": 741.0,
+          "reduction_percent": 0.0,
+          "samples_by_round": {
+            "before": [
+              741.0,
+              741.0
+            ],
+            "after": [
+              741.0,
+              741.0
+            ]
+          }
+        },
+        "texture_calls": {
+          "before": 324,
+          "after": 324,
+          "reduction_percent": 0.0,
+          "samples_by_round": {
+            "before": [
+              324,
+              324
+            ],
+            "after": [
+              324,
+              324
+            ]
+          }
+        },
+        "texture_bytes": {
+          "before": 42181496,
+          "after": 42181496,
+          "reduction_percent": 0.0,
+          "samples_by_round": {
+            "before": [
+              42181496,
+              42181496
+            ],
+            "after": [
+              42181496,
+              42181496
+            ]
+          }
+        },
+        "upload_us": {
+          "before": 113620.0,
+          "after": 340725.7,
+          "reduction_percent": -199.882,
+          "samples_by_round": {
+            "before": [
+              93292.7,
+              133947.3
+            ],
+            "after": [
+              133405.6,
+              548045.8
+            ]
+          }
+        },
+        "storage_read_us": {
+          "before": 31726.0,
+          "after": 68998.0,
+          "reduction_percent": -117.481,
+          "samples_by_round": {
+            "before": [
+              26801.0,
+              36651.0
+            ],
+            "after": [
+              62302.0,
+              75694.0
+            ]
+          }
+        },
+        "image_decode_us": {
+          "before": 51846.0,
+          "after": 85062.5,
+          "reduction_percent": -64.068,
+          "samples_by_round": {
+            "before": [
+              33300.0,
+              70392.0
+            ],
+            "after": [
+              63022.0,
+              107103.0
+            ]
+          }
+        },
+        "progress": {
+          "before": 7.0,
+          "after": 7.0,
+          "reduction_percent": 0.0,
+          "samples_by_round": {
+            "before": [
+              7.0,
+              7.0
+            ],
+            "after": [
+              7.0,
+              7.0
+            ]
+          }
+        },
+        "draw": {
+          "before": 7.0,
+          "after": 7.0,
+          "reduction_percent": 0.0,
+          "samples_by_round": {
+            "before": [
+              7.0,
+              7.0
+            ],
+            "after": [
+              7.0,
+              7.0
+            ]
+          }
+        },
+        "players": {
+          "before": 208.0,
+          "after": 208.0,
+          "reduction_percent": 0.0,
+          "samples_by_round": {
+            "before": [
+              208.0,
+              208.0
+            ],
+            "after": [
+              208.0,
+              208.0
+            ]
+          }
+        },
+        "children": {
+          "before": 195.0,
+          "after": 195.0,
+          "reduction_percent": 0.0,
+          "samples_by_round": {
+            "before": [
+              195.0,
+              195.0
+            ],
+            "after": [
+              195.0,
+              195.0
+            ]
+          }
+        },
+        "built_nodes": {
+          "before": 4784.0,
+          "after": 4784.0,
+          "reduction_percent": 0.0,
+          "samples_by_round": {
+            "before": [
+              4784.0,
+              4784.0
+            ],
+            "after": [
+              4784.0,
+              4784.0
+            ]
+          }
+        },
+        "tree_resets": {
+          "before": 273.0,
+          "after": 273.0,
+          "reduction_percent": 0.0,
+          "samples_by_round": {
+            "before": [
+              273.0,
+              273.0
+            ],
+            "after": [
+              273.0,
+              273.0
+            ]
+          }
+        }
+      },
+      "frames_241_280_total_ms": {
+        "before": 9987.085,
+        "after": 13221.734,
+        "reduction_percent": -32.388,
+        "samples_by_round": {
+          "before": [
+            7528.492,
+            12445.678
+          ],
+          "after": [
+            8815.666,
+            17627.802
+          ]
+        }
+      },
+      "entry_repeat": {
+        "ms": {
+          "before": 5081.804,
+          "after": 4292.819,
+          "reduction_percent": 15.526,
+          "samples_by_round": {
+            "before": [
+              6152.795,
+              4010.813
+            ],
+            "after": [
+              5159.908,
+              3425.73
+            ]
+          }
+        },
+        "cycles_m": {
+          "before": 11433.068,
+          "after": 9537.105,
+          "reduction_percent": 16.583,
+          "samples_by_round": {
+            "before": [
+              13444.467,
+              9421.669
+            ],
+            "after": [
+              11078.837,
+              7995.373
+            ]
+          }
+        }
+      }
+    },
+    "diagnostic_means": {
+      "frame_total_us": {
+        "before": 65935.125,
+        "after": 66565.858,
+        "reduction_percent": -0.957
+      },
+      "progress_us": {
+        "before": 33590.158,
+        "after": 34450.625,
+        "reduction_percent": -2.562
+      },
+      "draw_us": {
+        "before": 25572.942,
+        "after": 24250.942,
+        "reduction_percent": 5.17
+      },
+      "tree_us": {
+        "before": 1632.233,
+        "after": 1648.475,
+        "reduction_percent": -0.995
+      },
+      "selection_us": {
+        "before": 6431.05,
+        "after": 6466.267,
+        "reduction_percent": -0.548
+      },
+      "geometry_us": {
+        "before": 12213.367,
+        "after": 12654.65,
+        "reduction_percent": -3.613
+      },
+      "bind_us": {
+        "before": 4219.325,
+        "after": 3902.683,
+        "reduction_percent": 7.505
+      },
+      "force_reload_us": {
+        "before": 3017.817,
+        "after": 3157.492,
+        "reduction_percent": -4.628
+      },
+      "force_reloads": {
+        "before": 35.0,
+        "after": 35.0,
+        "reduction_percent": 0.0
+      },
+      "sla_us": {
+        "before": 25554.517,
+        "after": 24230.967,
+        "reduction_percent": 5.179
+      },
+      "sla_prepare_us": {
+        "before": 7428.525,
+        "after": 5072.583,
+        "reduction_percent": 31.715
+      },
+      "sla_copy_us": {
+        "before": 11639.633,
+        "after": 12436.783,
+        "reduction_percent": -6.849
+      },
+      "sla_fetch_us": {
+        "before": 472.842,
+        "after": 623.417,
+        "reduction_percent": -31.845
+      },
+      "sla_resize_us": {
+        "before": 376.408,
+        "after": 466.083,
+        "reduction_percent": -23.824
+      },
+      "sla_copy_call_us": {
+        "before": 10404.6,
+        "after": 10933.008,
+        "reduction_percent": -5.079
+      },
+      "sla_mesh_build_us": {
+        "before": 176.683,
+        "after": 197.708,
+        "reduction_percent": -11.9
+      },
+      "sla_mesh_call_us": {
+        "before": 8189.0,
+        "after": 8279.717,
+        "reduction_percent": -1.108
+      },
+      "mesh_compute_us": {
+        "before": 2519.242,
+        "after": 2110.142,
+        "reduction_percent": 16.239
+      },
+      "sla_mask_us": {
+        "before": 3574.758,
+        "after": 3861.375,
+        "reduction_percent": -8.018
+      },
+      "sla_submit_us": {
+        "before": 3082.283,
+        "after": 3381.65,
+        "reduction_percent": -9.712
+      },
+      "submit_us": {
+        "before": 3681.3,
+        "after": 4159.875,
+        "reduction_percent": -13.0
+      },
+      "submits": {
+        "before": 76.183,
+        "after": 76.183,
+        "reduction_percent": 0.0
+      },
+      "texture_calls": {
+        "before": 1.65,
+        "after": 1.65,
+        "reduction_percent": 0.0
+      },
+      "texture_bytes": {
+        "before": 22186.667,
+        "after": 22186.667,
+        "reduction_percent": 0.0
+      },
+      "upload_us": {
+        "before": 14.021,
+        "after": 22.72,
+        "reduction_percent": -62.045
+      },
+      "sla_items": {
+        "before": 270.0,
+        "after": 270.0,
+        "reduction_percent": 0.0
+      },
+      "sla_copied_items": {
+        "before": 229.917,
+        "after": 229.917,
+        "reduction_percent": 0.0
+      },
+      "sla_reused_items": {
+        "before": 33.083,
+        "after": 33.083,
+        "reduction_percent": 0.0
+      },
+      "sla_reused_mask_items": {
+        "before": 3.933,
+        "after": 3.933,
+        "reduction_percent": 0.0
+      },
+      "sla_mesh_items": {
+        "before": 205.533,
+        "after": 205.533,
+        "reduction_percent": 0.0
+      },
+      "sla_affine_items": {
+        "before": 24.383,
+        "after": 24.383,
+        "reduction_percent": 0.0
+      },
+      "sla_commands_us": {
+        "before": 314.367,
+        "after": 318.942,
+        "reduction_percent": -1.455
+      },
+      "sla_item_us": {
+        "before": 13401.867,
+        "after": 14083.983,
+        "reduction_percent": -5.09
+      },
+      "sla_post_us": {
+        "before": 99.05,
+        "after": 104.808,
+        "reduction_percent": -5.814
+      },
+      "alpha_calls": {
+        "before": 319.367,
+        "after": 319.367,
+        "reduction_percent": 0.0
+      },
+      "alpha_us": {
+        "before": 2386.48,
+        "after": 3019.345,
+        "reduction_percent": -26.519
+      },
+      "snapshots": {
+        "before": 31.45,
+        "after": 31.45,
+        "reduction_percent": 0.0
+      },
+      "snapshot_bytes": {
+        "before": 53585.4,
+        "after": 53585.4,
+        "reduction_percent": 0.0
+      },
+      "texture_copy_bytes": {
+        "before": 15022917.467,
+        "after": 15022917.467,
+        "reduction_percent": 0.0
+      },
+      "snapshot_us": {
+        "before": 395.483,
+        "after": 437.683,
+        "reduction_percent": -10.67
+      },
+      "completed_regions": {
+        "before": 20.1,
+        "after": 20.1,
+        "reduction_percent": 0.0
+      },
+      "fill_calls": {
+        "before": 38.883,
+        "after": 38.883,
+        "reduction_percent": 0.0
+      },
+      "render_passes": {
+        "before": 300.0,
+        "after": 300.0,
+        "reduction_percent": 0.0
+      },
+      "gpu_draws": {
+        "before": 264.5,
+        "after": 264.5,
+        "reduction_percent": 0.0
+      },
+      "grids": {
+        "before": 280.383,
+        "after": 280.383,
+        "reduction_percent": 0.0
+      },
+      "vertices": {
+        "before": 41374.383,
+        "after": 41374.383,
+        "reduction_percent": 0.0
+      },
+      "progress": {
+        "before": 7.0,
+        "after": 7.0,
+        "reduction_percent": 0.0
+      },
+      "projection_hits": {
+        "before": 0.033,
+        "after": 0.033,
+        "reduction_percent": 0.0
+      },
+      "projection_misses": {
+        "before": 216.8,
+        "after": 216.8,
+        "reduction_percent": 0.0
+      },
+      "reload_node_hits": {
+        "before": 133.0,
+        "after": 133.0,
+        "reduction_percent": 0.0
+      },
+      "reload_node_misses": {
+        "before": 0.0,
+        "after": 0.0
+      }
+    },
+    "diagnostic_frame_total_us_by_round": [
+      {
+        "before": 59238.167,
+        "after": 54501.883
+      },
+      {
+        "before": 72632.083,
+        "after": 78629.833
+      }
+    ],
+    "diagnostic_frame_time": {
+      "before": {
+        "frames": 120,
+        "mean_ms": 65.935,
+        "median_ms": 61.077,
+        "p95_ms": 87.357,
+        "headless_fps": 15.166,
+        "over_30fps_budget_frames": 120,
+        "over_30fps_budget_percent": 100.0
+      },
+      "after": {
+        "frames": 120,
+        "mean_ms": 66.566,
+        "median_ms": 59.075,
+        "p95_ms": 108.223,
+        "headless_fps": 15.023,
+        "over_30fps_budget_frames": 120,
+        "over_30fps_budget_percent": 100.0
+      }
+    },
+    "matching_diagnostic_bmps_per_round": 6,
+    "interleaved_step1_240": {
+      "before": {
+        "frames": 240,
+        "mean_ms": 85.721,
+        "median_ms": 76.019,
+        "p95_ms": 134.773,
+        "headless_fps": 11.666,
+        "over_30fps_budget_frames": 240,
+        "over_30fps_budget_percent": 100.0
+      },
+      "after": {
+        "frames": 240,
+        "mean_ms": 77.219,
+        "median_ms": 67.681,
+        "p95_ms": 130.383,
+        "headless_fps": 12.95,
+        "over_30fps_budget_frames": 240,
+        "over_30fps_budget_percent": 100.0
+      },
+      "faster_pairs": 185
+    },
+    "checks": {
+      "matching_start_and_end_layer_state_across_versions": true,
+      "all_processes_exited_normally": true,
+      "matching_bmps_per_round": 15,
+      "matching_standard_steps": 19,
+      "default_matched_frames": [
+        280,
+        "281–520"
+      ],
+      "matched_step1_frame_ranges": {
+        "nyAB": [
+          371,
+          430
+        ],
+        "nyBA": [
+          371,
+          430
+        ],
+        "ny240": [
+          281,
+          520
+        ]
+      },
+      "serial_distinct_hashes_281_520": 240,
+      "warm_frame_hash": "7791338294478323244",
+      "last_frame_hash": "17326903160274537431",
+      "entrance": {
+        "frames": [
+          241,
+          286
+        ],
+        "matched_hashes": 46,
+        "mismatched_frames": [],
+        "matching_bmp_frames": [
+          241,
+          242,
+          244,
+          245,
+          250,
+          260,
+          270,
+          280
+        ],
+        "matching_motion_states": 672,
+        "motion_state_frames": [
+          281,
+          286
+        ]
+      },
+      "cpu_surface_capture": {
+        "frames": [
+          281,
+          283
+        ],
+        "chains": 7879,
+        "matching_sha256": "9fe534544337e0e8ff9a9cc356b63619d15a9f5b90e50f41b92252c8a31efed1",
+        "scope": "同场景采样输入，MSVC /O2 独立运行曲面求值修改前后实现，对比全部输出字节。"
+      },
+      "entrance_repeated": {
+        "pairs": 2,
+        "frames": [
+          241,
+          286
+        ],
+        "hashes_per_pair": 46,
+        "matching_bmps_per_pair": 8,
+        "matching_motion_states_per_pair": 4464
+      }
+    }
+  },
+  "limits": "Windows x64、Vulkan、Release 无头场景。主机负载和缓存会影响耗时。未测真实窗口刷新、完整剧情、音频及其他平台。",
+  "cold_profile": {
+    "scope": "首轮候选版临时插桩的单次第 244 帧采样，含 14 个 PSB、13 个动画文件和 263 项源图。区间有嵌套，记录排查依据，不作为最终构建的对照计时。",
+    "ms": {
+      "stream_unpack": 19,
+      "psb_tree": 309,
+      "motion_to_tjs": 379,
+      "media_registration": 177,
+      "motion_scan": 331,
+      "references_and_resources": 102,
+      "motion_dependencies": 122,
+      "source_decode": 61,
+      "source_backing": 247
+    }
+  },
+  "rejected": "取消首次源图填充时，出场帧 244 出现局部通道值差 1，状态一致。恢复透明填充后再做所有最终测量。首轮源码与最终构建之间的对照仅用于定位。",
+  "validation": {
+    "motionplayer_blink_tests": {
+      "cases": 153,
+      "assertions": 36189
+    },
+    "motionplayer_snapshot_tests": {
+      "cases": 4,
+      "assertions": 4
+    },
+    "motionplayer_varlist_seed_tests": {
+      "cases": 8,
+      "assertions": 144
+    },
+    "psb_file_dll_tests": {
+      "cases": 5,
+      "assertions": 153
+    },
+    "sdlgpu_single_process": {
+      "cases": 217,
+      "assertions": 27718
+    },
+    "scope": "动画三组全部运行。PSB 按 PSB* 筛选自包含用例。SDL_GPU 单进程默认序列，不重复计算已单跑的网格用例。"
+  },
+  "interpretation": "关闭帧诊断的两轮分批调用均变快，候选版与旧版帧内诊断的长尾仍有波动，120 帧均超过 30 帧预算。逐帧复测出场的进程周期与耗时下降，开启帧和渲染诊断的出场耗时反而上升，未证实可稳定消除卡顿。"
+}

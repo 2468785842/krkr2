@@ -43,7 +43,8 @@ target_sources(${PROJECT_NAME}
 )
 
 find_package(SDL3 3.4 CONFIG REQUIRED)
-target_link_libraries(${PROJECT_NAME} PRIVATE krkr2plugin_api SDL3::SDL3)
+find_package(xxHash CONFIG REQUIRED)
+target_link_libraries(${PROJECT_NAME} PRIVATE krkr2plugin_api SDL3::SDL3 xxHash::xxhash)
 add_dependencies(${PROJECT_NAME} sdlgpu_shaders)
 target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_BINARY_DIR}/cpp/core/host/gen/sdlgpu)
 

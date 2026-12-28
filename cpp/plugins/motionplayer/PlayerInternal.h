@@ -412,10 +412,15 @@ namespace motion {
 
             const auto baseDir = TVPExtractStoragePath(
                 detail::widen(runtime.activeMotion->path));
+            // basenameWithoutExtension 已移除所有目录分隔符，带目录的请求
+            // 只可能命中完整名称，避免为每个候选反复构造临时字符串。
+            const bool matchBase =
+                requestKey.find_first_of("/\\") == std::string::npos;
             for(const auto &candidate :
                 runtime.activeMotion->sourceCandidates) {
                 if(candidate == requestKey ||
-                   basenameWithoutExtension(candidate) == requestKey) {
+                   (matchBase &&
+                    basenameWithoutExtension(candidate) == requestKey)) {
                     candidates.emplace_back(detail::widen(candidate));
                     detail::appendEmbeddedSourceCandidates(
                         *runtime.activeMotion, candidate, candidates);
@@ -1440,13 +1445,13 @@ namespace motion {
         //   - Interpolation ratio t ∈ [0,1]
         //   - Applies bezier curve easing per property (ccc, acc, zcc, scc,
         //   occ)
-        //   - Returns interpolated result
-        inline FrameContentState
-        interpolateSlots(const FrameContentState &slotA,
-                         const FrameContentState &slotB, int coordinateMode,
-                         double t) {
-            FrameContentState state = slotA;
-
+        //   - Overwrites the caller's private copy of slot A.
+        // 插值只更新当前帧副本中的数值、网格和源名。直接借用下一帧，
+        // 两个节点槽均保持原样，避免再复制当前帧的曲线和粒子资源表。
+        template <typename NextSlot>
+        inline void interpolateSlotsInPlace(FrameContentState &state,
+                                            const NextSlot &slotB,
+                                            int coordinateMode, double t) {
             auto lerp = [](double a, double b, double r) {
                 return a * (1.0 - r) + b * r;
             };
@@ -1487,11 +1492,7 @@ namespace motion {
                 state.opacity = std::clamp(opaInt / 255.0, 0.0, 1.0);
             }
 
-            // Aligned to sub_699AE4 (0x699FD4..0x699FF8):
-            // the node state consumes four packed color DWORDs from the
-            // current slot representation rather than expanding them to
-            // independent RGBA channel scalars here.
-            state.packedColors = slotA.packedColors;
+            // Keep slot A's four packed color DWORDs (0x699FD4..0x699FF8).
 
             // Angle with 360° wrap — uses acc-eased t (sub_699AE4 at 0x699DEC)
             double curAngle = state.angle;
@@ -1540,11 +1541,11 @@ namespace motion {
             // Mesh bp interpolation: sdl3 interpolates all 32 control points
             // linearly when either key has bp; the other frame contributes its
             // default unit grid.
-            if(slotA.hasMeshControlPoints || slotB.hasMeshControlPoints) {
+            if(state.hasMeshControlPoints || slotB.hasMeshControlPoints) {
                 state.hasMeshControlPoints = true;
                 for(size_t mi = 0; mi < state.meshControlPoints.size(); ++mi) {
                     state.meshControlPoints[mi] = static_cast<float>(
-                        lerp(slotA.meshControlPoints[mi],
+                        lerp(state.meshControlPoints[mi],
                              slotB.meshControlPoints[mi], t));
                 }
             }
@@ -1553,8 +1554,6 @@ namespace motion {
             if(state.src.empty() && !slotB.src.empty()) {
                 state.src = slotB.src;
             }
-
-            return state;
         }
 
         // Evaluate layer content at a given time.
@@ -1562,7 +1561,7 @@ namespace motion {
         //   1. parseFrame (sub_6926B4) — parse each frame in frameList
         //   2. mergeFrameContent (sub_692AB0) — read mask-gated properties
         //   (called by parseFrame)
-        //   3. interpolateSlots (sub_699AE4) — dual-slot interpolation
+        //   3. interpolateSlotsInPlace (sub_699AE4) — dual-slot interpolation
         inline FrameContentState evaluateLayerContent(
             const std::shared_ptr<const PSB::PSBDictionary> &layer, double time,
             int nodeType) {
@@ -1695,7 +1694,7 @@ namespace motion {
             }
 
             // Step 4: Interpolate via sub_699AE4
-            state = interpolateSlots(state, frameB.slot, 0, t);
+            interpolateSlotsInPlace(state, frameB.slot, 0, t);
             state.visible = true;
             state.debugEvaluated = true;
             state.debugActiveIndex = activeIndex;
@@ -1741,8 +1740,7 @@ namespace motion {
                 *rootLayerList);
 
         bool evaluateTimeline(detail::MotionNode &node, bool dirtyArg,
-                              double currentTime,
-                              const FrameContentState &state);
+                              double currentTime, FrameContentState &scratch);
 
 
         // -----------------------------------------------------------------
@@ -1756,17 +1754,14 @@ namespace motion {
             if(!root || path.empty())
                 return nullptr;
             auto node = root;
-            std::istringstream pathStream(path);
-            std::string segment;
-            while(std::getline(pathStream, segment, '/')) {
-                if(segment.empty() || !node)
-                    continue;
-                auto child =
-                    std::dynamic_pointer_cast<const PSB::PSBDictionary>(
-                        (*node)[segment]);
-                if(!child)
-                    return nullptr;
-                node = child;
+            size_t start = path.find_first_not_of('/');
+            while(node && start != std::string::npos) {
+                const auto end = path.find('/', start);
+                node = std::dynamic_pointer_cast<const PSB::PSBDictionary>(
+                    (*node)[path.substr(start, end - start)]);
+                if(end == std::string::npos)
+                    break;
+                start = path.find_first_not_of('/', end);
             }
             return node;
         }
@@ -1813,14 +1808,15 @@ namespace motion {
             // This is the primary path aligned to libkrkr2.so sub_6948E8.
             if(source.rfind("src/", 0) == 0 && snapshot.root) {
                 // Parse "src/<group>/<name>" → group, name
-                const auto afterSrc = source.substr(4); // skip "src/"
-                const auto slash = afterSrc.find('/');
+                const auto slash = source.find('/', 4); // skip "src/"
                 if(slash != std::string::npos) {
-                    const auto group = afterSrc.substr(0, slash);
-                    const auto name = afterSrc.substr(slash + 1);
-                    // Navigate: source/<group>/icon/<name>
-                    const auto iconPath = "source/" + group + "/icon/" + name;
-                    auto iconNode = navigatePSBPath(snapshot.root, iconPath);
+                    // 图标和纹理在同一组下，组节点只查一次。
+                    const auto groupPath =
+                        "source/" + source.substr(4, slash - 4);
+                    const auto groupNode =
+                        navigatePSBPath(snapshot.root, groupPath);
+                    const auto icon = "icon/" + source.substr(slash + 1);
+                    auto iconNode = navigatePSBPath(groupNode, icon);
                     if(iconNode) {
                         // Read width/height from the icon node
                         if(auto w = psbDictionaryNumber(iconNode, "width"))
@@ -1850,9 +1846,9 @@ namespace motion {
                                 .value_or(0.0));
                         const auto iconTop = pixelCoordinate(
                             psbDictionaryNumber(iconNode, "top").value_or(0.0));
-                        const auto texturePath = "source/" + group + "/texture";
+                        const auto texturePath = groupPath + "/texture";
                         auto textureNode =
-                            navigatePSBPath(snapshot.root, texturePath);
+                            navigatePSBPath(groupNode, "texture");
                         if(textureNode && outWidth > 0 && outHeight > 0) {
                             int textureWidth = 0;
                             int textureHeight = 0;
@@ -1938,6 +1934,7 @@ namespace motion {
 
                         // Fallback: older local assets may carry per-icon
                         // pixels.
+                        const auto iconPath = groupPath + "/" + icon;
                         const auto pixelPath = iconPath + "/pixel";
                         auto resIt = snapshot.resourcesByPath.find(pixelPath);
                         if(resIt != snapshot.resourcesByPath.end() &&
@@ -1965,10 +1962,10 @@ namespace motion {
                 ? source.substr(lastSlash + 1)
                 : source;
 
+            const auto targetSuffix = "/" + baseName + "/pixel";
             for(const auto &[resPath, resource] : snapshot.resourcesByPath) {
                 if(!resource)
                     continue;
-                const auto targetSuffix = "/" + baseName + "/pixel";
                 if(resPath.size() >= targetSuffix.size() &&
                    resPath.compare(resPath.size() - targetSuffix.size(),
                                    targetSuffix.size(), targetSuffix) == 0) {

@@ -1,0 +1,47 @@
+#version 450
+
+// Vulkan 1:1 局部混合。每个调用独占一个目标像素，且源纹理与目标不同。
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D src;
+layout(set = 0, binding = 1) uniform sampler2D opacityTable;
+layout(set = 0, binding = 2) uniform sampler2D negativeMulTable;
+layout(set = 1, binding = 0, rgba8) uniform image2D dst;
+layout(set = 2, binding = 0) uniform Params {
+    ivec2 dstOrigin;
+    ivec2 srcOrigin;
+    ivec2 extent;
+    uint opacity;
+    uint updateAlpha;
+} params;
+
+void main() {
+    ivec2 offset = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(offset, params.extent)))
+        return;
+    ivec2 pixel = params.dstOrigin + offset;
+    uint s = packUnorm4x8(texelFetch(src, params.srcOrigin + offset, 0));
+    uint d = packUnorm4x8(imageLoad(dst, pixel));
+    uint sa = s >> 24;
+    uint da = d >> 24;
+    uint a = params.opacity == 255u ? sa : (sa * params.opacity) >> 8;
+    if (params.updateAlpha != 0u) {
+        // gpu_blend2.frag case 23。只有满不透明度才有这三个早退分支。
+        if (params.opacity == 255u) {
+            if (sa == 0u)
+                return;
+            if (sa == 255u || da == 0u) {
+                imageStore(dst, pixel, unpackUnorm4x8(s));
+                return;
+            }
+        }
+        ivec2 index = ivec2(da, a);
+        a = uint(texelFetch(opacityTable, index, 0).r * 255.0 + 0.5);
+        da = uint(texelFetch(negativeMulTable, index, 0).r * 255.0 + 0.5);
+    }
+    // 与 gpu_blend2.frag 的 alphaBlend 相同，保留打包整数的进借位和 >>8。
+    uint rb = d & 0x00ff00ffu;
+    uint g = d & 0x0000ff00u;
+    rb = (rb + (((s & 0x00ff00ffu) - rb) * a >> 8)) & 0x00ff00ffu;
+    g = (g + (((s & 0x0000ff00u) - g) * a >> 8)) & 0x0000ff00u;
+    imageStore(dst, pixel, unpackUnorm4x8(rb | g | (da << 24)));
+}

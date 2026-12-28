@@ -13,6 +13,7 @@
 #include "LayerIntf.h"
 #include "drawable.h"
 #include <algorithm>
+#include <memory>
 #include <vector>
 
 /*[*/
@@ -266,6 +267,8 @@ class tTVPLayerManager : public iTVPLayerManager, public tTVPDrawable {
     void *DrawDeviceData; //!< draw device specific information
 
     tTVPBaseTexture *DrawBuffer;
+    std::unique_ptr<tTVPDestTexture> WindowScratch;
+    unsigned WindowCompletionDepth = 0;
     tTVPLayerType DesiredLayerType; //!< desired layer type by the draw device
                                     //!< for this layer manager
 
@@ -538,6 +541,7 @@ public:
     void PrimaryUpdateByWindow(const tTVPRect &rect);
     void UpdateToDrawDevice() override;
     void NotifyUpdateRegionFixed();
+    bool TryDrawDenseWindow();
 
 public:
     void RecheckInputState() override;

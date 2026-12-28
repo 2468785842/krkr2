@@ -478,11 +478,20 @@ namespace motion {
         const bool skipFinalLayerEval = skipEnv == nullptr || *skipEnv == 0 ||
             (std::string(skipEnv) != "0" && std::string(skipEnv) != "false" &&
              std::string(skipEnv) != "off");
-        const auto saveFingerprint = [skipFinalLayerEval](Player *player) {
+        const auto saveFingerprint = [this,
+                                      skipFinalLayerEval](Player *player) {
             auto &runtime = *player->_runtime;
+            auto &trace = detail::MotionEvaluationTrace::instance();
+            // 子动画常在下一次求值前被父节点刷新，上一份指纹从未被查询。
+            // 首次仍保存。若上次 Final 已失效，本次只发布结果，不授权跳过。
+            // 下次若 Final 仍有效，先完整求值一次，再恢复指纹缓存。
+            const bool childInvalidated = player != this &&
+                runtime.resultSerial > 1 &&
+                runtime.evaluationResultKind !=
+                    detail::EvaluationResultKind::Final;
             runtime.resultFingerprintValid =
-                (skipFinalLayerEval ||
-                 detail::MotionEvaluationTrace::instance().enabled()) &&
+                ((skipFinalLayerEval && !childInvalidated) ||
+                 trace.enabled()) &&
                 player->isEvaluationLeafCandidate();
             if(!runtime.resultFingerprintValid)
                 return;
@@ -492,7 +501,6 @@ namespace motion {
                 player->computeEvaluationStateFingerprint();
             // A child can already be inside updateLayers when probing reuse.
             // Record the save explicitly, independent of evaluationInProgress.
-            auto &trace = detail::MotionEvaluationTrace::instance();
             if(trace.enabled()) {
                 trace.rawEvent(
                     "fingerprint",
@@ -616,12 +624,6 @@ namespace motion {
             frame.particle.planCursor = 0;
             frame.particle.pass = framePass;
             frame.particle.anchorRules = frameAnchorRules;
-            if(framePass == detail::EvaluationPass::PhysicsAnchor &&
-               frameAnchorRules && player->_runtime) {
-                player->computeAnchorClosure(
-                    *frameAnchorRules, player->_runtime->anchorClosureMask);
-                player->_runtime->anchorClosureActive = true;
-            }
             const bool hasNodes =
                 player->_runtime && !player->_runtime->nodes.empty();
             if(!hasNodes) {
@@ -635,6 +637,14 @@ namespace motion {
                 frame.delegatedToEvaluate = true;
                 frame.stage = 100;
             } else {
+                // The outer updateLayers task immediately delegates to this
+                // evaluator for E-mote. Resolve its live anchor children once.
+                if(framePass == detail::EvaluationPass::PhysicsAnchor &&
+                   frameAnchorRules && player->_runtime) {
+                    player->computeAnchorClosure(
+                        *frameAnchorRules, player->_runtime->anchorClosureMask);
+                    player->_runtime->anchorClosureActive = true;
+                }
                 frame.currentTime = player->_clampedEvalTime;
                 if(evaluate) {
                     player->evaluateEmoteLayersPreSubNode(frame.currentTime);

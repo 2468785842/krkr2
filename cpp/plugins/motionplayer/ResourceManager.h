@@ -16,6 +16,8 @@ namespace motion {
 
         tTJSVariant load(ttstr path) const;
         tTJSVariant loadSource(ttstr path) const;
+        bool preload(ttstr path) const;
+        tjs_int preloadTextures(ttstr path, tjs_int count) const;
         void unload(ttstr path) const;
         void clearCache() const;
         // Original plugin name for a full cache release.
@@ -61,7 +63,11 @@ namespace motion {
                                                 iTJSDispatch2 *obj);
 
     private:
+        struct PendingMotion;
         struct State {
+            std::unordered_map<std::string, std::shared_ptr<PendingMotion>>
+                pending;
+            size_t remainingBytes() const;
             std::unordered_map<std::string, tTJSVariant> loadedModules;
             tTJSVariant lastLoadedModule;
             std::unordered_map<std::string, tjs_int> layerIdsByName;
@@ -74,6 +80,11 @@ namespace motion {
         };
 
         std::shared_ptr<State> _state;
+        // Separate layer managers may consume a hint from the scene manager.
+        // Only that manager owns pending dictionaries and GPU textures.
+        static std::vector<std::weak_ptr<State>> &preloadOwners();
+        static tTJSVariant takePreload(const ttstr &path,
+                                       const std::string &key);
         inline static int _decryptSeed = 0;
         inline static tTJSVariantClosure _decryptFunc{};
     };
