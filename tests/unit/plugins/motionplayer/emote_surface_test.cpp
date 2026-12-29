@@ -10,7 +10,78 @@
 #include <vector>
 
 #include "EmoteSurface.h"
+#include "SurfaceSampleBatch.h"
 #include "imageops/ImageOps.h"
+
+TEST_CASE("batched surface samples preserve DFS paths anchors and corners",
+          "[motionplayer][parallel][surface]") {
+    using namespace motion::surface;
+    SurfaceSampleBatch batch;
+    std::vector<SurfaceEntry> chain;
+    std::vector<std::array<float, 10>> expected;
+    std::mt19937 random(1219);
+    for(size_t i = 0; i < 500; ++i) {
+        // Pop shared parents, skip clean nodes, and rebuild owner paths.
+        size_t depth =
+            chain.empty() || i % 47 == 0 ? 0 : random() % chain.size();
+        chain.resize(depth);
+        batch.trim(depth);
+        do {
+            auto &entry = chain.emplace_back();
+            entry.type = chain.size() == 1 ? 3 : 1 + random() % 3;
+            entry.width = 201;
+            entry.height = 97;
+            entry.originX = 99;
+            entry.originY = 53;
+            entry.currSx = 0.01f;
+            entry.currSy = -0.0625f;
+            entry.currZx = 1.5f;
+            entry.currZy = 0.75f;
+            entry.currCoordx = float(random() % 200) - 100.f;
+            entry.currAngle = float(random() % 180) - 90.f;
+            entry.currInheritMask = random() & 0x1F0;
+            for(auto &p : entry.controlPts)
+                p = float(random() % 128) / 128;
+        } while(chain.size() < 2 || random() % 3 == 0);
+        if(i % 7 == 0)
+            continue;
+        const bool anchor = i % 3 != 0;
+        const bool rect = !anchor || i % 2;
+        batch.add(i, chain, anchor, i + 9, rect);
+        auto &out = expected.emplace_back();
+        if(rect) {
+            std::array<float, 8> corners{};
+            buildRectCorners(chain, corners);
+            std::copy(corners.begin(), corners.end(), out.begin() + 2);
+        }
+        if(anchor) {
+            auto unit = chain;
+            unit.front().currSx = unit.front().currSy = 0;
+            unit.front().currZx = unit.front().currZy = 1;
+            evaluateSurfaceChain(unit, 0.5f, 0.5f, out[0], out[1]);
+        }
+    }
+    REQUIRE(batch.blocks() > 4);
+    REQUIRE(batch.results().size() == expected.size());
+    for(int repeat = 0; repeat < 4; ++repeat) {
+        krkr::imageops::ForRanges(static_cast<int>(batch.blocks()), repeat + 1,
+                                  [&](int first, int end) {
+                                      for(int i = first; i < end; ++i)
+                                          batch.evaluate(batch.blocks() - 1 -
+                                                         i);
+                                  });
+        for(size_t i = 0; i < expected.size(); ++i) {
+            const auto &result = batch.results()[i];
+            REQUIRE(result.signature == result.node + 9);
+            REQUIRE(std::memcmp(&result.x, expected[i].data(), sizeof(float)) ==
+                    0);
+            REQUIRE(std::memcmp(&result.y, expected[i].data() + 1,
+                                sizeof(float)) == 0);
+            REQUIRE(std::memcmp(result.corners.data(), expected[i].data() + 2,
+                                8 * sizeof(float)) == 0);
+        }
+    }
+}
 
 TEST_CASE(
     "motion surface uses a three-corner affine fallback only for affine grids",

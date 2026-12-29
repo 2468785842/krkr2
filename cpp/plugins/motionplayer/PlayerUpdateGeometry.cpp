@@ -5,7 +5,7 @@
 #include "FrameDiagnostics.h"
 #include "PlayerUpdateLayersInternal.h"
 #include "CameraOffset.h"
-#include "EmoteSurface.h"
+#include "SurfaceSampleBatch.h"
 #include "EnvSwitch.h"
 #include "imageops/ImageOps.h"
 
@@ -13,6 +13,7 @@
 #include <atomic>
 #include <cstring>
 #include <cstddef>
+#include <system_error>
 #include <type_traits>
 #include <xxhash.h>
 
@@ -1086,8 +1087,8 @@ namespace motion {
                 node.surfaceMeshCachePoints.clear();
             }
         };
-        // Only pure grid evaluation may leave the caller thread. Neither
-        // parent chain construction nor anchor queries consume these grids.
+        // Freeze numeric inputs only. Neither ancestor construction nor shape
+        // selection reads the anchor, corner or grid outputs of another node.
         struct GridJob {
             size_t index;
             int division;
@@ -1102,6 +1103,11 @@ namespace motion {
             krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_PARALLEL_GRID", true);
         const bool collect = parallelEnabled && nodes.size() >= 12 &&
             !_physicsAnchorPass && krkr::imageops::GetThreadCount() > 1;
+        static const bool parallelSurfaces =
+            krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_PARALLEL_SURFACES", true);
+        constexpr size_t parallelGridCount = 4;
+        bool collectSamples = false;
+        surface::SurfaceSampleBatch samples;
         std::vector<GridJob> jobs;
         std::vector<surface::SurfaceEntry> chain;
         // Hash only the tail not shared with the preceding surface. The
@@ -1144,6 +1150,13 @@ namespace motion {
                 node.surfaceGeometryValid = false;
                 continue;
             }
+            // Piggyback on a guaranteed grid dispatch. Waking workers just
+            // for these scalar samples costs more than a small player saves.
+            if(!collectSamples && parallelSurfaces &&
+               jobs.size() >= parallelGridCount && nodes.size() - ni >= 64) {
+                collectSamples = true;
+                samples.reserve(nodes.size() - ni);
+            }
             // The surface inputs stay fixed during this pass. Retain the
             // root and the path up to a shared parent, including any owner
             // chain across Player boundaries. Skipped nodes can leave a gap:
@@ -1158,6 +1171,8 @@ namespace motion {
             const bool parentReady = node.parentIndex == 0 ||
                 (!infos.empty() && infos.back().first == this &&
                  infos.back().second == node.parentIndex);
+            if(collectSamples)
+                samples.trim(parentReady ? chain.size() : 0);
             if(parentReady && !chain.empty()) {
                 chain.push_back(makeNodeEntry(node, &chain.back()));
                 infos.emplace_back(this, static_cast<int>(ni));
@@ -1224,33 +1239,17 @@ namespace motion {
             static const bool cacheAnchors =
                 krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_NODE_CACHE", true);
             const auto anchorKey = cacheAnchors ? surfaceKey(-1, 0) : 0;
-            if(cacheAnchors && node.surfaceGeometryValid &&
-               node.surfaceAnchorSignature == anchorKey) {
+            const bool reuseAnchor = cacheAnchors &&
+                node.surfaceGeometryValid &&
+                node.surfaceAnchorSignature == anchorKey;
+            if(reuseAnchor) {
                 if(auto *stats = krkr::frame_stats::current)
                     ++stats->reusedAnchors;
-            } else {
-                float centerX = 0.0f, centerY = 0.0f;
-                // sdl3 recordPhysicsAnchor: evaluateSurfaceChain(chain, 0.5,
-                // 0.5) with the player's placement/rotation but root scale
-                // fixed to 1/modelScale (display setScale is not part of
-                // physics inertia; the game PSB metadata scale is 1.0).
-                surface::SurfaceEntry &anchorRoot = chain.front();
-                const float savedZx = anchorRoot.currZx;
-                const float savedZy = anchorRoot.currZy;
-                const float savedSx = anchorRoot.currSx;
-                const float savedSy = anchorRoot.currSy;
-                anchorRoot.currZx = 1.0f;
-                anchorRoot.currZy = 1.0f;
-                anchorRoot.currSx = 0.0f;
-                anchorRoot.currSy = 0.0f;
-                surface::evaluateSurfaceChain(chain, 0.5f, 0.5f, centerX,
-                                              centerY);
-                anchorRoot.currZx = savedZx;
-                anchorRoot.currZy = savedZy;
-                anchorRoot.currSx = savedSx;
-                anchorRoot.currSy = savedSy;
-                node.surfaceAnchorX = centerX;
-                node.surfaceAnchorY = centerY;
+            } else if(!collectSamples) {
+                float x, y;
+                surface::sampleAnchor(chain, x, y);
+                node.surfaceAnchorX = x;
+                node.surfaceAnchorY = y;
                 node.surfaceGeometryValid = true;
                 node.surfaceAnchorSignature = anchorKey;
             }
@@ -1355,17 +1354,14 @@ namespace motion {
                 }
                 node.surfaceShapeValid = !deferredShape;
             }
-            if(!ownIcon) {
+            const bool containsMesh = ownIcon &&
+                std::any_of(chain.begin(), chain.end(),
+                            [](const auto &entry) { return entry.type == 1; });
+            const bool rectangle = ownIcon && !containsMesh;
+            if(collectSamples && (!reuseAnchor || rectangle))
+                samples.add(ni, chain, !reuseAnchor, anchorKey, rectangle);
+            if(!ownIcon)
                 continue;
-            }
-
-            bool containsMesh = false;
-            for(const auto &entry : chain) {
-                if(entry.type == 1) {
-                    containsMesh = true;
-                    break;
-                }
-            }
             if(containsMesh) {
                 int div = node.meshDivision;
                 if(div < 2) {
@@ -1405,12 +1401,10 @@ namespace motion {
                         recordGrid(node.meshControlPoints);
                     finishMesh(node, div, signature, std::move(result));
                 }
-            } else {
+            } else if(!collectSamples) {
                 std::array<float, 8> corners{};
                 surface::buildRectCorners(chain, corners);
-                for(int ci = 0; ci < 8; ++ci) {
-                    node.vertices[ci] = corners[static_cast<size_t>(ci)];
-                }
+                std::copy(corners.begin(), corners.end(), node.vertices);
                 node.meshControlPoints.clear();
                 node.meshDivX = 0;
                 node.meshDivY = 0;
@@ -1438,6 +1432,7 @@ namespace motion {
         struct Task {
             int index, first, end;
             size_t cost;
+            bool sampleBlock = false;
         };
         const auto vertices = [](const GridJob &job) {
             return (job.division + 1) * (job.division + 1);
@@ -1447,12 +1442,16 @@ namespace motion {
         const auto largeGrid = [&](const GridJob &job) {
             return vertices(job) >= splitThreshold;
         };
-        if(count < 4 && std::none_of(jobs.begin(), jobs.end(), largeGrid)) {
+        if(jobs.size() < parallelGridCount &&
+           std::none_of(jobs.begin(), jobs.end(), largeGrid)) {
             for(auto &job : jobs)
                 evaluate(job);
         } else {
             std::vector<Task> tasks;
-            tasks.reserve(count + 3);
+            tasks.reserve(count + 3 + samples.blocks());
+            for(size_t i = 0; i < samples.blocks(); ++i)
+                tasks.push_back(
+                    { static_cast<int>(i), 0, 0, samples.cost(i), true });
             for(int i = 0; i < count; ++i) {
                 auto &job = jobs[i];
                 const int size = vertices(job);
@@ -1478,12 +1477,16 @@ namespace motion {
             std::atomic<size_t> next{ 0 };
             const int workers =
                 std::clamp(static_cast<int>(tasks.size() + 1) / 2, 2, 4);
-            krkr::imageops::ForRanges(workers, workers, [&](int, int) {
+            const auto dispatch = [&](int, int) {
                 for(;;) {
                     const auto i = next.fetch_add(1, std::memory_order_relaxed);
                     if(i >= tasks.size())
                         break;
                     const auto &task = tasks[i];
+                    if(task.sampleBlock) {
+                        samples.evaluate(task.index);
+                        continue;
+                    }
                     auto &job = jobs[task.index];
                     if(job.split)
                         surface::SurfaceChainEvaluator(job.inputs)
@@ -1492,7 +1495,38 @@ namespace motion {
                     else
                         evaluate(job);
                 }
-            });
+            };
+            try {
+                krkr::imageops::ForRanges(workers, workers, dispatch);
+                if(auto *stats = krkr::frame_stats::current;
+                   stats && samples.blocks()) {
+                    ++stats->parallelSurfaceBatches;
+                    stats->parallelSurfaceNodes +=
+                        static_cast<unsigned>(samples.results().size());
+                }
+            } catch(const std::system_error &) {
+                // ForRanges joins all submitted work before throwing. Replay
+                // only numeric jobs and commit once, in the usual order.
+                next.store(0, std::memory_order_relaxed);
+                dispatch(0, 1);
+            }
+        }
+        for(const auto &sample : samples.results()) {
+            auto &node = nodes[sample.node];
+            if(sample.anchor) {
+                node.surfaceAnchorX = sample.x;
+                node.surfaceAnchorY = sample.y;
+                node.surfaceGeometryValid = true;
+                node.surfaceAnchorSignature = sample.signature;
+            }
+            if(sample.rectangle) {
+                std::copy(sample.corners.begin(), sample.corners.end(),
+                          node.vertices);
+                node.meshControlPoints.clear();
+                node.meshDivX = 0;
+                node.meshDivY = 0;
+                node.surfaceMeshActive = false;
+            }
         }
         for(auto &job : jobs) {
             if(job.split && !job.shape)

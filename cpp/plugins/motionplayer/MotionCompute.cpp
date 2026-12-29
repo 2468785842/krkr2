@@ -136,14 +136,14 @@ namespace motion::detail {
                 SDL_SubmitGPUCommandBufferAndAcquireFence, cmd);
         }
 
-        bool waitAndRelease(SDL_GPUDevice *device, SDL_GPUFence *fence) {
-            if(!fence)
-                return false;
+        bool waitAndRelease(SDL_GPUDevice *device, SDL_GPUFence *const *fences,
+                            Uint32 count) {
             ++transfers.fenceWaits;
             const bool ready = krkr::frame_stats::Measure(
                 &krkr::frame_stats::Counters::motionGpuWait,
-                SDL_WaitForGPUFences, device, true, &fence, 1);
-            SDL_ReleaseGPUFence(device, fence);
+                SDL_WaitForGPUFences, device, true, fences, count);
+            for(Uint32 i = 0; i < count; ++i)
+                SDL_ReleaseGPUFence(device, fences[i]);
             return ready;
         }
 
@@ -299,7 +299,7 @@ namespace motion::detail {
                 SDL_DownloadFromGPUBuffer(copy, &valueRegion, &out);
                 SDL_EndGPUCopyPass(copy);
                 SDL_GPUFence *fence = submitCompute(cmd);
-                if(!waitAndRelease(device, fence))
+                if(!fence || !waitAndRelease(device, &fence, 1))
                     return false;
                 mapped = SDL_MapGPUTransferBuffer(device, valueDownload, false);
                 if(!mapped)
@@ -455,7 +455,9 @@ namespace motion::detail {
         SDL_GPUTransferBuffer *download{};
         size_t uploadCapacity{};
         size_t downloadCapacity{};
-        std::vector<SDL_GPUFence *> pending;
+        // Two outstanding updates plus the fence of a dependent readback.
+        std::array<SDL_GPUFence *, 3> pending{};
+        Uint32 pendingCount{};
         size_t records{};
         std::vector<Input> inputs;
         bool inputsUploaded = false;
@@ -545,27 +547,29 @@ namespace motion::detail {
             out[13] = static_cast<float>(input.available);
         }
 
-        bool waitPending(bool all) {
-            if(!device) {
-                pending.clear();
+        bool throttleUpdates() {
+            if(pendingCount < 2)
+                return true;
+            // Bound transfer-buffer cycling even in a headless loop with no
+            // render/present pacing. Completed updates need no blocking call.
+            auto *oldest = pending[0];
+            pending[0] = pending[1];
+            --pendingCount;
+            if(!SDL_QueryGPUFence(device, oldest))
+                return waitAndRelease(device, &oldest, 1);
+            SDL_ReleaseGPUFence(device, oldest);
+            return true;
+        }
+
+        bool waitReadback(SDL_GPUFence *fence) {
+            if(!fence)
                 return false;
-            }
-            bool ok = true;
-            auto waitOne = [&](SDL_GPUFence *fence) {
-                if(!waitAndRelease(device, fence))
-                    ok = false;
-            };
-            if(all) {
-                for(auto *fence : pending)
-                    waitOne(fence);
-                pending.clear();
-                return ok;
-            }
-            while(pending.size() > 1) {
-                SDL_GPUFence *fence = pending.front();
-                pending.erase(pending.begin());
-                waitOne(fence);
-            }
+            // Submissions on the same device are ordered. Queue the consumer
+            // before blocking, then join all outstanding work in a single wait.
+            pending[pendingCount++] = fence;
+            const bool ok =
+                waitAndRelease(device, pending.data(), pendingCount);
+            pendingCount = 0;
             return ok;
         }
 
@@ -578,12 +582,11 @@ namespace motion::detail {
         }
 
         void release() {
-            const bool current = deviceCurrent();
-            if(current)
-                waitPending(true);
-            else
-                pending.clear();
-            if(current) {
+            if(deviceCurrent()) {
+                // No CPU consumer remains. SDL defers destruction of buffers
+                // until submitted work stops referencing them.
+                for(Uint32 i = 0; i < pendingCount; ++i)
+                    SDL_ReleaseGPUFence(device, pending[i]);
                 if(state)
                     SDL_ReleaseGPUBuffer(device, state);
                 if(wind)
@@ -597,18 +600,20 @@ namespace motion::detail {
                 if(download)
                     SDL_ReleaseGPUTransferBuffer(device, download);
             }
+            pendingCount = 0;
             state = wind = channels = inputWire = nullptr;
             upload = download = nullptr;
             uploadCapacity = downloadCapacity = 0;
         }
-        bool init(const EmotePhysics &p, Compute &gpu) {
+        bool init(const EmotePhysics &p, Compute &gpu, Snapshot &initial) {
             device = gpu.device;
             deviceGeneration = gpu.deviceGeneration;
             if(!device || !gpu.physicsPipeline)
                 return false;
             const size_t count = p.busts_.size() + p.chains_.size();
             inputs.resize(count + 1);
-            std::vector<Body> data(count);
+            auto &data = initial.data;
+            data.resize(count);
             size_t k = 0;
             for(const auto &b : p.busts_) {
                 Body j{};
@@ -652,7 +657,7 @@ namespace motion::detail {
                     data.push_back(point);
                 }
             }
-            Wind w{};
+            auto &w = initial.wind;
             w.seed = p.windRandom_;
             w.remainder = p.windRemainder_;
             for(size_t i = 0; i < p.gusts_.size(); ++i) {
@@ -667,6 +672,10 @@ namespace motion::detail {
                 inputs.size() * kPhysicsInputFloats * sizeof(float);
             const size_t channelBytes =
                 count * kPhysicsOutputFloats * sizeof(float);
+            const uint64_t total =
+                static_cast<uint64_t>(stateBytes) + windBytes + inputBytes;
+            if(total > std::numeric_limits<Uint32>::max())
+                return false;
             const SDL_GPUBufferUsageFlags rwUsage =
                 SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
                 SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
@@ -675,46 +684,18 @@ namespace motion::detail {
             channels = createGpuBuffer(device, channelBytes, rwUsage);
             inputWire = createGpuBuffer(
                 device, inputBytes, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ);
-            uploadCapacity = std::max(stateBytes + windBytes, inputBytes);
+            uploadCapacity = static_cast<size_t>(total);
             downloadCapacity = std::max(stateBytes + windBytes, channelBytes);
             upload = createTransferBuffer(device, uploadCapacity,
                                           SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD);
             download = createTransferBuffer(
                 device, downloadCapacity, SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD);
-            if(!state || !wind || !channels || !inputWire || !upload ||
-               !download)
-                return false;
-            void *mapped = SDL_MapGPUTransferBuffer(device, upload, false);
-            if(!mapped)
-                return false;
-            auto *wire = static_cast<float *>(mapped);
-            for(size_t i = 0; i < data.size(); ++i)
-                encodeBody(data[i], wire + i * 20);
-            encodeWind(w, wire + records * 20);
-            SDL_UnmapGPUTransferBuffer(device, upload);
-            SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(device);
-            if(!cmd)
-                return false;
-            SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
-            SDL_GPUTransferBufferLocation src{ upload, 0 };
-            SDL_GPUBufferRegion dst{ state, 0,
-                                     static_cast<Uint32>(stateBytes) };
-            SDL_UploadToGPUBuffer(copy, &src, &dst, false);
-            src.offset = static_cast<Uint32>(stateBytes);
-            dst.buffer = wind;
-            dst.offset = 0;
-            dst.size = static_cast<Uint32>(windBytes);
-            SDL_UploadToGPUBuffer(copy, &src, &dst, false);
-            SDL_EndGPUCopyPass(copy);
-            SDL_GPUFence *fence = submitCompute(cmd);
-            if(!waitAndRelease(device, fence))
-                return false;
-            ++transfers.stateUploads;
-            return true;
+            return state && wind && channels && inputWire && upload && download;
         }
 
         bool dispatch(int steps, bool publish, size_t count,
-                      std::vector<std::array<double, 3>> &outputs) {
+                      std::vector<std::array<double, 3>> &outputs,
+                      const Snapshot *initial) {
             // gpuAdvance just refreshed the owner under the shared lock.
             if(!device || !owner || owner->device != device ||
                owner->deviceGeneration != deviceGeneration ||
@@ -727,12 +708,8 @@ namespace motion::detail {
                 count * kPhysicsOutputFloats * sizeof(float);
             if(uploadCapacity < inputBytes || downloadCapacity < outputBytes)
                 return false;
-            if(!waitPending(publish)) {
-                if(publish)
-                    throw std::runtime_error(
-                        "MotionPlayer cannot read physics channels");
+            if(!publish && !throttleUpdates())
                 return false;
-            }
             if(!inputsUploaded) {
                 void *mapped = SDL_MapGPUTransferBuffer(device, upload, true);
                 if(!mapped)
@@ -740,6 +717,14 @@ namespace motion::detail {
                 auto *wire = static_cast<float *>(mapped);
                 for(size_t i = 0; i < inputs.size(); ++i)
                     encodeInput(inputs[i], wire + i * kPhysicsInputFloats);
+                if(initial) {
+                    // Only the first dispatch needs the bodies and wind.
+                    // Keep them after the inputs in one mapped transfer.
+                    wire += inputs.size() * kPhysicsInputFloats;
+                    for(size_t i = 0; i < records; ++i)
+                        encodeBody(initial->data[i], wire + i * 20);
+                    encodeWind(initial->wind, wire + records * 20);
+                }
                 SDL_UnmapGPUTransferBuffer(device, upload);
             }
             SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(device);
@@ -751,6 +736,15 @@ namespace motion::detail {
                 SDL_GPUBufferRegion dst{ inputWire, 0,
                                          static_cast<Uint32>(inputBytes) };
                 SDL_UploadToGPUBuffer(copy, &src, &dst, true);
+                if(initial) {
+                    src.offset = static_cast<Uint32>(inputBytes);
+                    dst = { state, 0,
+                            static_cast<Uint32>(records * 20 * sizeof(float)) };
+                    SDL_UploadToGPUBuffer(copy, &src, &dst, false);
+                    src.offset += dst.size;
+                    dst = { wind, 0, 386 * sizeof(float) };
+                    SDL_UploadToGPUBuffer(copy, &src, &dst, false);
+                }
                 SDL_EndGPUCopyPass(copy);
             }
             SDL_GPUStorageBufferReadWriteBinding bindings[3]{};
@@ -778,15 +772,17 @@ namespace motion::detail {
             SDL_GPUFence *fence = submitCompute(cmd);
             if(!fence)
                 return false;
+            if(initial)
+                ++transfers.stateUploads;
             if(!inputsUploaded)
                 ++transfers.inputUploads;
             inputsUploaded = true;
             ++dispatches;
             if(!publish) {
-                pending.push_back(fence);
+                pending[pendingCount++] = fence;
                 return true;
             }
-            if(!waitAndRelease(device, fence))
+            if(!waitReadback(fence))
                 throw std::runtime_error(
                     "MotionPlayer cannot read physics channels");
             void *mapped = SDL_MapGPUTransferBuffer(device, download, false);
@@ -816,7 +812,7 @@ namespace motion::detail {
         const size_t stateBytes = records * 20 * sizeof(float);
         const size_t windBytes = 386 * sizeof(float);
         if(!device || !owner || !download ||
-           downloadCapacity < stateBytes + windBytes || !waitPending(true))
+           downloadCapacity < stateBytes + windBytes)
             return {};
         auto result = std::make_unique<Snapshot>();
         result->data.resize(records);
@@ -838,7 +834,7 @@ namespace motion::detail {
         SDL_DownloadFromGPUBuffer(copy, &windRegion, &out);
         SDL_EndGPUCopyPass(copy);
         SDL_GPUFence *fence = submitCompute(cmd);
-        if(!waitAndRelease(device, fence))
+        if(!waitReadback(fence))
             return {};
         void *mapped = SDL_MapGPUTransferBuffer(device, download, false);
         if(!mapped)
@@ -908,14 +904,18 @@ namespace motion::detail {
             materialize();
         if(!gpu.physicsPipeline)
             return false;
+        // Keep the CPU state authoritative until the first upload and
+        // dispatch succeed. A failed initial submit must not read GPU garbage.
+        std::shared_ptr<Resident> next;
+        std::unique_ptr<Resident::Snapshot> initial;
         if(!resident_) {
-            auto next = std::make_shared<Resident>();
-            if(!next->init(*this, gpu) ||
+            next = std::make_shared<Resident>();
+            initial = std::make_unique<Resident::Snapshot>();
+            if(!next->init(*this, gpu, *initial) ||
                !krkr::sdl::gpu::ObserveSharedDeviceReset(gpu.device, next))
                 return false;
-            resident_ = std::move(next);
         }
-        auto &r = *resident_;
+        auto &r = resident_ ? *resident_ : *next;
         bool publish = false;
         size_t k = 0;
         // For zero steps only the output stage runs. Its inputs are the
@@ -972,10 +972,12 @@ namespace motion::detail {
             return true;
         if(publish)
             outputs_.resize(k);
-        if(!r.dispatch(steps, publish, k, outputs_)) {
+        if(!r.dispatch(steps, publish, k, outputs_, initial.get())) {
             materialize();
             return false;
         }
+        if(next)
+            resident_ = std::move(next);
         restartWind_ = false;
         r.channelsCurrent = publish;
         return true;

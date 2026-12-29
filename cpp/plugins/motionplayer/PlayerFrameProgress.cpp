@@ -2,9 +2,10 @@
 // Split from PlayerRender.cpp for maintainability.
 //
 #include "Krkr2Profile.h"
+#include "EnvSwitch.h"
 #include "FrameDiagnostics.h"
 #include "MotionChildStateDump.h"
-#include "MotionCompute.h"
+#include "MotionQueuedAnimators.h"
 #include "MotionStateDump.h"
 #include "PlayerInternal.h"
 #include "ncbind.hpp"
@@ -21,64 +22,10 @@ namespace {
         return enabled;
     }
 
-    template <typename AnimatorState>
-    bool stepQueuedAnimator(
-        AnimatorState &state, double dt, double &outValue,
-        std::vector<motion::detail::QueuedSample> *batch = nullptr) {
-        double remaining = std::max(dt, 0.0);
-
-        while(remaining > 0.0) {
-            if(!state.active) {
-                if(state.queue.empty()) {
-                    outValue = state.currentValue;
-                    return false;
-                }
-                const auto frame = state.queue.front();
-                state.queue.pop_front();
-                state.startValue = state.currentValue;
-                state.targetValue = frame.value;
-                state.duration = std::max(frame.duration, 0.000001f);
-                state.weight = frame.weight;
-                state.progress = 0.0f;
-                state.active = true;
-            }
-
-            const double remainingDuration =
-                static_cast<double>(state.duration) *
-                std::max(0.0f, 1.0f - state.progress);
-            const double consume = std::min(remaining, remainingDuration);
-            if(state.duration > 0.0f) {
-                state.progress = static_cast<float>(std::min(
-                    1.0,
-                    static_cast<double>(state.progress) +
-                        consume / static_cast<double>(state.duration)));
-            } else {
-                state.progress = 1.0f;
-            }
-
-            if(state.progress < 1.0f && batch && consume == remaining) {
-                batch->push_back({ state.startValue, state.targetValue,
-                                   state.progress, state.weight,
-                                   &state.currentValue });
-            } else if(state.progress < 1.0f) {
-                state.currentValue = motion::detail::sampleQueuedValue(
-                    state.startValue, state.targetValue, state.progress,
-                    state.weight);
-            }
-            remaining -= consume;
-
-            if(state.progress >= 1.0f) {
-                state.currentValue = state.targetValue;
-                state.active = false;
-            }
-
-            if(consume <= 0.0) {
-                break;
-            }
-        }
-
-        outValue = state.currentValue;
-        return state.active || !state.queue.empty();
+    bool controllerBatchEnabled() {
+        static const bool enabled =
+            krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_CONTROLLER_BATCH", true);
+        return enabled;
     }
 
     double timelineBlendEaseWeight(double ease) {
@@ -208,27 +155,20 @@ namespace motion {
         _emoteDirty = true;
     }
 
-    void Player::stepEmoteVariableAnimators(double frames) {
-        // Pointers into animator storage remain valid until the ordered
-        // writeback.
-        std::vector<detail::QueuedSample> batch;
-        for(auto &entry : _variableAnimators) {
-            double unused = 0;
-            stepQueuedAnimator(entry.second, frames, unused, &batch);
-        }
-        detail::sampleQueuedBatch(batch.data(), batch.size());
-        for(auto it = _variableAnimators.begin();
-            it != _variableAnimators.end();) {
-            auto &state = it->second;
-            const bool active = state.active || !state.queue.empty();
-            writeEvalResultValue(it->first, state.currentValue);
-            _emoteDirty = true;
-            if(active) {
-                ++it;
-            } else {
-                it = _variableAnimators.erase(it);
-            }
-        }
+    void Player::stepVariableAndControllerAnimators(double frames) {
+        // Aligned to 0x67D01C: 4 -> 5 -> 6 -> 8 -> 7, then fixed outputs.
+        detail::stepQueuedBuckets(
+            _variableAnimators,
+            { &_type4ControllerAnimators, &_type5ControllerAnimators,
+              &_type6ControllerAnimators, &_type8ControllerAnimators,
+              &_type7ControllerAnimators },
+            frames, controllerBatchEnabled(),
+            [this](const std::string &label, float value, bool dirty) {
+                writeEvalResultValue(label, value);
+                if(dirty)
+                    _emoteDirty = true;
+            },
+            [this] { refreshFixedControllerEvalOutputs(); });
     }
 
     void Player::stepTimelineControlAnimators(double dt) {
@@ -241,8 +181,7 @@ namespace motion {
             auto &state = timelineIt->second;
             std::vector<detail::QueuedSample> batch;
             for(auto &animator : state.controlTrackAnimators) {
-                double unused = 0;
-                if(stepQueuedAnimator(animator, dt, unused, &batch))
+                if(detail::stepQueuedAnimator(animator, dt, &batch))
                     _emoteDirty = true;
             }
             detail::sampleQueuedBatch(batch.data(), batch.size());
@@ -264,10 +203,9 @@ namespace motion {
             }
 
             auto &state = timelineIt->second;
-            double steppedBlend = state.blendRatio;
             const bool stillAnimating =
-                stepQueuedAnimator(state.blendAnimator, dt, steppedBlend);
-            state.blendRatio = steppedBlend;
+                detail::stepQueuedAnimator(state.blendAnimator, dt);
+            state.blendRatio = state.blendAnimator.currentValue;
             if(stillAnimating) {
                 _emoteDirty = true;
             }
@@ -655,16 +593,14 @@ namespace motion {
                     // animator's currentValue starts at 0, so stepping it
                     // unconditionally zeroed the script-given blendRatio
                     // (t20/t22: tick stayed neutral at 30).
-                    if(state.blendAnimator.active ||
-                       !state.blendAnimator.queue.empty()) {
-                        double steppedBlend = state.blendRatio;
-                        const bool blendAnimating = stepQueuedAnimator(
-                            state.blendAnimator, routeDt, steppedBlend);
-                        state.blendRatio = steppedBlend;
-                        if(blendAnimating) {
-                            _emoteDirty = true;
-                        }
-                    }
+                    std::vector<detail::QueuedSample> batch;
+                    const bool stepBlend = state.blendAnimator.active ||
+                        !state.blendAnimator.queue.empty();
+                    if(stepBlend &&
+                       detail::stepQueuedAnimator(
+                           state.blendAnimator, routeDt,
+                           controllerBatchEnabled() ? &batch : nullptr))
+                        _emoteDirty = true;
 
                     if(state.controlTrackValues.size() <
                        binding->tracks.size()) {
@@ -677,17 +613,17 @@ namespace motion {
                             binding->tracks.size());
                     }
 
-                    std::vector<detail::QueuedSample> batch;
                     for(size_t i = 0; i < binding->tracks.size(); ++i) {
                         const auto &track = binding->tracks[i];
                         if(track.instantVariable || track.frames.empty())
                             continue;
-                        double unused = 0;
-                        if(stepQueuedAnimator(state.controlTrackAnimators[i],
-                                              routeDt, unused, &batch))
+                        if(detail::stepQueuedAnimator(
+                               state.controlTrackAnimators[i], routeDt, &batch))
                             _emoteDirty = true;
                     }
                     detail::sampleQueuedBatch(batch.data(), batch.size());
+                    if(stepBlend)
+                        state.blendRatio = state.blendAnimator.currentValue;
                     for(size_t i = 0; i < binding->tracks.size(); ++i) {
                         const auto &track = binding->tracks[i];
                         if(!track.instantVariable && !track.frames.empty())
@@ -1387,33 +1323,7 @@ namespace motion {
             if(!_runtime->playingTimelineLabels.empty()) {
                 preProgressPlayingTimelines(actualDelta, &prevTimes.emplace());
             }
-            stepEmoteVariableAnimators(actualDelta);
-        }
-
-        double remainingControllerStep = actualDelta;
-        const auto stepControllerBucket = [this](auto &bucket,
-                                                 double controllerDt) {
-            for(auto &[label, state] : bucket) {
-                double steppedValue = state.currentValue;
-                const bool stillAnimating =
-                    stepQueuedAnimator(state, controllerDt, steppedValue);
-                writeEvalResultValue(label, steppedValue);
-                if(stillAnimating) {
-                    _emoteDirty = true;
-                }
-            }
-        };
-        while(remainingControllerStep > 0.0) {
-            const double controllerDt = std::min(remainingControllerStep, 1.1);
-            // Aligned to 0x67D01C container order: type4 -> type5 -> type6
-            // -> type8 -> type7, then generic eval animators.
-            stepControllerBucket(_type4ControllerAnimators, controllerDt);
-            stepControllerBucket(_type5ControllerAnimators, controllerDt);
-            stepControllerBucket(_type6ControllerAnimators, controllerDt);
-            stepControllerBucket(_type8ControllerAnimators, controllerDt);
-            stepControllerBucket(_type7ControllerAnimators, controllerDt);
-            refreshFixedControllerEvalOutputs();
-            remainingControllerStep -= controllerDt;
+            stepVariableAndControllerAnimators(actualDelta);
         }
 
         applyEvalResultPostProcess();
@@ -2313,36 +2223,7 @@ namespace motion {
             }
             preProgressPlayingTimelines(dtFrames, nullptr);
 
-            stepEmoteVariableAnimators(dtFrames);
-
-            // Same bucketed controller stepping as frameProgress(): timeline
-            // controls and setVariable() transitions live in these buckets and
-            // the emote branch used to skip them, so every transition stayed on
-            // its first value.
-            double remainingControllerStep = dtFrames;
-            const auto stepControllerBucket = [this](auto &bucket,
-                                                     double controllerDt) {
-                for(auto &[label, state] : bucket) {
-                    double steppedValue = state.currentValue;
-                    const bool stillAnimating =
-                        stepQueuedAnimator(state, controllerDt, steppedValue);
-                    writeEvalResultValue(label, steppedValue);
-                    if(stillAnimating) {
-                        _emoteDirty = true;
-                    }
-                }
-            };
-            while(remainingControllerStep > 0.0) {
-                const double controllerDt =
-                    std::min(remainingControllerStep, 1.1);
-                stepControllerBucket(_type4ControllerAnimators, controllerDt);
-                stepControllerBucket(_type5ControllerAnimators, controllerDt);
-                stepControllerBucket(_type6ControllerAnimators, controllerDt);
-                stepControllerBucket(_type8ControllerAnimators, controllerDt);
-                stepControllerBucket(_type7ControllerAnimators, controllerDt);
-                refreshFixedControllerEvalOutputs();
-                remainingControllerStep -= controllerDt;
-            }
+            stepVariableAndControllerAnimators(dtFrames);
         }
         // progress(0) 也须 face_talk→talk 与 clamp；否则口型 parameter 不刷新。
         applyEvalResultPostProcess();

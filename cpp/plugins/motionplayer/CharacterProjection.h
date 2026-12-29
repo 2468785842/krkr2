@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -82,49 +83,136 @@ namespace motion::detail {
         size_t lastCharacter = 0;
         size_t previousVertices = 0;
 
+        // Registration never keeps a Player, a script object or a render
+        // target alive. Only roots that finished Final in this engine frame
+        // can participate. A script may invalidate any of them before draw.
+        struct ReadyRoot {
+            std::weak_ptr<PlayerRuntime> owner;
+            std::uint64_t serial, epoch;
+        };
+        static std::vector<ReadyRoot> &readyRoots() {
+            static thread_local std::vector<ReadyRoot> pending;
+            static thread_local std::uint64_t frame = 0;
+            if(frame != krkr::frame_stats::engineFrame) {
+                frame = krkr::frame_stats::engineFrame;
+                pending.clear();
+            }
+            return pending;
+        }
+
+        bool preparing = false;
+        std::uint64_t projectedFrame = 0;
+
+        static void ready(const std::shared_ptr<PlayerRuntime> &runtime) {
+            auto &cache = runtime->characterProjections;
+            if(!krkr::frame_stats::engineFrame || !cache || cache->preparing ||
+               !cache->previousVertices || runtime->evaluationInProgress ||
+               runtime->evaluationResultKind != EvaluationResultKind::Final)
+                return;
+            cache->projectedFrame = 0;
+            auto &pending = readyRoots();
+            const ReadyRoot entry{ runtime, runtime->resultSerial,
+                                   runtime->resultEpoch };
+            for(auto &root : pending) {
+                if(root.owner.lock() == runtime) {
+                    root = entry;
+                    return;
+                }
+            }
+            // Bound the amount of speculative work for hidden characters.
+            if(pending.size() < 32)
+                pending.push_back(entry);
+        }
+
         // Children inherit the root matrix during prepare. Snapshot only the
         // changed meshes of independent Players, then join before any script,
         // source lookup or GPU work. The first frame uses the serial path.
         void begin(const Matrix &matrix, bool parallel) {
+            preparing = true;
             for(auto &character : characters)
                 character.used = 0;
-            const auto capacity = previousVertices;
+            auto capacity = previousVertices;
             previousVertices = 0;
-            if(!parallel || characters.size() < 2 || capacity < 4096 ||
-               krkr::imageops::GetThreadCount() < 2)
+            if(!parallel || krkr::imageops::GetThreadCount() < 2 ||
+               (projectedFrame &&
+                projectedFrame == krkr::frame_stats::engineFrame))
+                return;
+            std::vector<std::shared_ptr<PlayerRuntime>> others;
+            auto &pending = readyRoots();
+            bool registered = false;
+            for(const auto &root : pending) {
+                auto owner = root.owner.lock();
+                if(!owner || !owner->activeMotion ||
+                   owner->evaluationInProgress ||
+                   owner->evaluationResultKind != EvaluationResultKind::Final ||
+                   owner->resultSerial != root.serial ||
+                   owner->resultEpoch != root.epoch)
+                    continue;
+                const auto &cache = owner->characterProjections;
+                if(cache.get() == this)
+                    registered = true;
+                else if(cache && !cache->preparing && cache->previousVertices &&
+                        std::none_of(others.begin(), others.end(),
+                                     [&](const auto &other) {
+                                         return other->characterProjections ==
+                                             cache;
+                                     }))
+                    others.push_back(std::move(owner));
+            }
+            if(registered) {
+                pending.clear();
+                for(auto &owner : others)
+                    capacity += owner->characterProjections->previousVertices;
+            } else {
+                others.clear();
+            }
+            if((characters.size() < 2 && others.empty()) || capacity < 4096)
                 return;
             struct Batch {
                 Character *character;
                 std::shared_ptr<PlayerRuntime> owner;
+                Matrix matrix;
                 std::vector<size_t> dirty;
             };
             std::vector<Batch> batches;
-            size_t vertices = 0, largest = 0;
-            for(auto &character : characters) {
-                Batch batch{ &character, character.owner.lock(), {} };
-                if(!batch.owner || !batch.owner->activeMotion)
-                    continue;
-                const auto &nodes = batch.owner->nodes;
-                size_t count = 0;
-                for(size_t i = 0; i < character.slots.size(); ++i) {
-                    const auto &slot = character.slots[i];
-                    if(slot.index >= nodes.size())
+            size_t vertices = 0, largest = 0, roots = 0;
+            const auto collect = [&](CharacterProjectionCache &cache,
+                                     const Matrix &transform) {
+                const auto first = batches.size();
+                for(auto &character : cache.characters) {
+                    Batch batch{
+                        &character, character.owner.lock(), transform, {}
+                    };
+                    if(!batch.owner || !batch.owner->activeMotion ||
+                       batch.owner->evaluationInProgress)
                         continue;
-                    const auto &node = nodes[slot.index];
-                    const auto &points = node.meshControlPoints;
-                    if(!node.accumulated.active || !node.hasSource ||
-                       points.empty() || points.size() % 2 ||
-                       slot.projection.matches(matrix, points))
-                        continue;
-                    count += points.size() / 2;
-                    batch.dirty.push_back(i);
+                    const auto &nodes = batch.owner->nodes;
+                    size_t count = 0;
+                    for(size_t i = 0; i < character.slots.size(); ++i) {
+                        const auto &slot = character.slots[i];
+                        if(slot.index >= nodes.size())
+                            continue;
+                        const auto &node = nodes[slot.index];
+                        const auto &points = node.meshControlPoints;
+                        if(!node.accumulated.active || !node.hasSource ||
+                           points.empty() || points.size() % 2 ||
+                           slot.projection.matches(transform, points))
+                            continue;
+                        count += points.size() / 2;
+                        batch.dirty.push_back(i);
+                    }
+                    if(count) {
+                        vertices += count;
+                        largest = std::max(largest, count);
+                        batches.push_back(std::move(batch));
+                    }
                 }
-                if(count) {
-                    vertices += count;
-                    largest = std::max(largest, count);
-                    batches.push_back(std::move(batch));
-                }
-            }
+                if(first != batches.size())
+                    ++roots;
+            };
+            collect(*this, matrix);
+            for(auto &owner : others)
+                collect(*owner->characterProjections, owner->drawAffineMatrix);
             // Avoid dispatching a large main mesh alongside a tiny accessory.
             if(batches.size() < 2 || vertices < 4096 ||
                vertices - largest < 512)
@@ -139,17 +227,32 @@ namespace motion::detail {
                     auto &job =
                         jobs[i].emplace_back(std::move(slot.projection));
                     job.freeze(
-                        matrix,
+                        batch.matrix,
                         batch.owner->nodes[slot.index].meshControlPoints);
                 }
             }
             try {
-                krkr::imageops::ForRanges(static_cast<int>(jobs.size()), 4,
-                                          [&jobs](int first, int last) {
-                                              for(int i = first; i < last; ++i)
-                                                  for(auto &job : jobs[i])
-                                                      job.compute();
-                                          });
+                // A main character and a small accessory can differ by
+                // orders of magnitude. Schedule meshes by size across roots.
+                std::vector<Projection *> work;
+                for(auto &group : jobs)
+                    for(auto &job : group)
+                        work.push_back(&job);
+                std::sort(work.begin(), work.end(), [](auto *a, auto *b) {
+                    return a->input.size() > b->input.size();
+                });
+                std::atomic<size_t> next{ 0 };
+                const int workers =
+                    static_cast<int>(std::min<size_t>(work.size(), 4));
+                krkr::imageops::ForRanges(workers, workers, [&](int, int) {
+                    for(;;) {
+                        const size_t i =
+                            next.fetch_add(1, std::memory_order_relaxed);
+                        if(i >= work.size())
+                            return;
+                        work[i]->compute();
+                    }
+                });
             } catch(const std::system_error &) {
                 // The thread pool joins submitted work before rethrowing.
                 // If no workers can be created, append recomputes on demand.
@@ -166,7 +269,13 @@ namespace motion::detail {
                     slot.computed = true;
                 }
             }
+            for(auto &owner : others)
+                owner->characterProjections->projectedFrame =
+                    krkr::frame_stats::engineFrame;
             if(auto *stats = krkr::frame_stats::current) {
+                if(roots > 1)
+                    stats->parallelProjectionRoots +=
+                        static_cast<unsigned>(roots);
                 stats->parallelCharacters +=
                     static_cast<unsigned>(batches.size());
                 stats->parallelProjectionVertices +=
@@ -236,6 +345,7 @@ namespace motion::detail {
         }
 
         void finish() {
+            preparing = false;
             for(auto &character : characters)
                 character.slots.resize(character.used);
             characters.erase(

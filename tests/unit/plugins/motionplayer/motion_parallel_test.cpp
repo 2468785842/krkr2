@@ -13,6 +13,7 @@ namespace {
     struct ProjectionScope {
         krkr::frame_stats::Counters stats;
         krkr::frame_stats::Counters *previous = krkr::frame_stats::current;
+        std::uint64_t frame = krkr::frame_stats::engineFrame;
         int threads = krkr::imageops::GetThreadCount();
         ProjectionScope() {
             krkr::frame_stats::current = &stats;
@@ -21,6 +22,8 @@ namespace {
         ~ProjectionScope() {
             krkr::imageops::SetThreadCount(threads);
             krkr::frame_stats::current = previous;
+            krkr::frame_stats::engineFrame = frame;
+            Cache::readyRoots().clear();
         }
     };
 
@@ -65,6 +68,78 @@ namespace {
         CHECK(box == reference);
     }
 } // namespace
+
+TEST_CASE("seven independent roots join numeric projections within one frame",
+          "[motionplayer][parallel]") {
+    ProjectionScope scope;
+    auto &frame = krkr::frame_stats::engineFrame;
+    frame = 100;
+    std::array<std::shared_ptr<Runtime>, 7> roots;
+    const auto prepare = [](const auto &owner) {
+        auto &cache = *owner->characterProjections;
+        cache.begin(owner->drawAffineMatrix, true);
+        checkProjection(cache, owner, owner->drawAffineMatrix);
+        cache.finish();
+    };
+    for(size_t i = 0; i < roots.size(); ++i) {
+        auto &owner = roots[i];
+        owner = makeCharacter(2200 + 100 * i, float(i));
+        owner->drawAffineMatrix = { 1.25, -2, 4, 2, double(i), -1 };
+        owner->characterProjections = std::make_shared<Cache>();
+        owner->evaluationResultKind =
+            motion::detail::EvaluationResultKind::Final;
+        prepare(owner);
+    }
+    for(unsigned iteration = 0; iteration < 4; ++iteration) {
+        ++frame;
+        for(auto &owner : roots) {
+            ++owner->resultSerial;
+            owner->nodes[1].meshControlPoints[1] += 0.5f;
+            Cache::ready(owner);
+            Cache::ready(owner);
+        }
+        prepare(roots[3]);
+        REQUIRE(scope.stats.parallelProjectionRoots == (iteration + 1) * 7);
+        CHECK(scope.stats.parallelProjectionVertices ==
+              (iteration + 1) * 17500);
+        // Setters after the joined batch must win when the script draws.
+        roots[5]->drawAffineMatrix[3] -= 0.25;
+        roots[6]->nodes[1].meshControlPoints[4] -= 3;
+        for(auto &owner : roots)
+            if(owner != roots[3])
+                prepare(owner);
+        CHECK(scope.stats.parallelProjectionRoots == (iteration + 1) * 7);
+    }
+    ++frame;
+    for(auto &owner : roots) {
+        owner->drawAffineMatrix[4] += 1;
+        Cache::ready(owner);
+    }
+    SECTION("old frame") {
+        ++frame;
+        prepare(roots[0]);
+        CHECK(scope.stats.parallelProjectionRoots == 28);
+    }
+    SECTION("cancel reload destruction and in-flight evaluation") {
+        std::weak_ptr<Runtime> expired = roots[1];
+        roots[1].reset();
+        CHECK(expired.expired());
+        roots[2]->evaluationResultKind =
+            motion::detail::EvaluationResultKind::Invalid;
+        ++roots[3]->resultEpoch;
+        ++roots[4]->resultSerial;
+        roots[5]->evaluationInProgress = true;
+        roots[6]->activeMotion.reset();
+        prepare(roots[0]);
+        CHECK(scope.stats.parallelProjectionRoots == 28);
+    }
+    SECTION("single thread") {
+        krkr::imageops::SetThreadCount(1);
+        for(auto &owner : roots)
+            prepare(owner);
+        CHECK(scope.stats.parallelProjectionRoots == 28);
+    }
+}
 
 TEST_CASE(
     "character projections join before ordered append and recheck live inputs",

@@ -5,7 +5,6 @@
 
 #include <array>
 #include <cstdint>
-#include <deque>
 #include <list>
 #include <memory>
 #include <optional>
@@ -16,6 +15,7 @@
 #include <spdlog/spdlog.h>
 #include "tjs.h"
 #include "EmoteTween.h"
+#include "MotionQueuedAnimators.h"
 #include "ResourceManager.h"
 #include "RuntimeSupport.h"
 #include "StableGroupCache.h"
@@ -758,7 +758,7 @@ namespace motion {
             bool inclusiveEnd);
         void applyTimelineControlFrameCrossing(
             const std::unordered_map<std::string, double> &prevTimes);
-        void stepEmoteVariableAnimators(double frames);
+        void stepVariableAndControllerAnimators(double frames);
         void stepTimelineControlAnimators(double dt);
         void stepTimelineBlendAnimators(double dt);
         void setTimelineBlend(const std::string &label, bool autoStop,
@@ -1032,21 +1032,8 @@ namespace motion {
         std::uint64_t _accurateSlaCopyPass = 0;
         std::uint64_t _accurateSlaPixelRevision = 0;
         std::unordered_map<std::string, double> _variableValues;
-        struct VariableKeyframe {
-            float value = 0.0f;
-            float duration = 0.0f;
-            float weight = 1.0f;
-        };
-        struct VariableAnimatorState {
-            std::deque<VariableKeyframe> queue;
-            bool active = false;
-            float currentValue = 0.0f;
-            float startValue = 0.0f;
-            float targetValue = 0.0f;
-            float progress = 1.0f;
-            float duration = 0.0f;
-            float weight = 1.0f;
-        };
+        using VariableKeyframe = detail::VariableKeyframe;
+        using VariableAnimatorState = detail::VariableAnimatorState;
         std::unordered_map<std::string, VariableAnimatorState>
             _variableAnimators;
         std::unordered_map<std::string, VariableAnimatorState>

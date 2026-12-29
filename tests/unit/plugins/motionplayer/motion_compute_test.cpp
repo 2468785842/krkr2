@@ -1,4 +1,5 @@
 #include "MotionCompute.h"
+#include "MotionQueuedAnimators.h"
 #include "EmoteTween.h"
 #include "FrameDiagnostics.h"
 #include "PhysicsControl.h"
@@ -6,6 +7,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <cstdlib>
+#include <tuple>
 
 using namespace motion::detail;
 
@@ -104,6 +106,68 @@ TEST_CASE("queued motion retains float delta before easing",
     if(std::getenv("KRKR2_REQUIRE_MOTION_GPU"))
         REQUIRE(motionGpuDispatches() == before + 3);
 }
+
+TEST_CASE("motion controller batches preserve ordered writes and substeps",
+          "[motionplayer][compute][tween]") {
+    auto run = [](bool batch) {
+        std::array<VariableAnimatorBucket, 6> buckets;
+        const char *labels[] = { "v", "4", "5", "6", "8", "7" };
+        for(size_t i = 0; i < buckets.size(); ++i) {
+            auto &q = buckets[i][labels[i]].queue;
+            q.push_back({ -3.f, .25f, 1.f });
+            q.push_back({ 20.f + i, 4.f, .5f + .25f * i });
+        }
+        std::vector<std::tuple<std::string, float, bool>> writes;
+        const auto before = motionGpuTransfers();
+        stepQueuedBuckets(
+            buckets[0],
+            { &buckets[1], &buckets[2], &buckets[3], &buckets[4], &buckets[5] },
+            2., batch,
+            [&](const auto &label, float value, bool dirty) {
+                writes.emplace_back(label, value, dirty);
+            },
+            [&] { writes.emplace_back("|", 0.f, false); });
+        const auto after = motionGpuTransfers();
+        if(std::getenv("KRKR2_REQUIRE_MOTION_GPU")) {
+            const auto expected = batch ? 2u : 11u;
+            CHECK(after.tweenReads - before.tweenReads == expected);
+            CHECK(after.fenceWaits - before.fenceWaits == expected);
+        }
+        std::string order;
+        for(const auto &write : writes)
+            order += std::get<0>(write);
+        CHECK(order == "v45687|45687|");
+        return writes;
+    };
+    const auto serial = run(false);
+    CHECK(run(true) == serial);
+}
+
+TEST_CASE("motion controller endpoints need no GPU submission",
+          "[motionplayer][compute][tween]") {
+    std::array<VariableAnimatorBucket, 6> buckets;
+    buckets[0]["v"].queue.push_back({ 9.f, .5f, 2.f });
+    buckets[1]["v"].queue.push_back({ 4.f, 1.f, 1.f });
+    buckets[5]["idle"].currentValue = -1;
+    std::vector<std::pair<float, bool>> writes;
+    const auto before = motionGpuDispatches();
+    stepQueuedBuckets(
+        buckets[0],
+        { &buckets[1], &buckets[2], &buckets[3], &buckets[4], &buckets[5] }, 1.,
+        true,
+        [&](const auto &, float value, bool dirty) {
+            writes.emplace_back(value, dirty);
+        },
+        [] {});
+    const std::vector<std::pair<float, bool>> expected{ { 9.f, true },
+                                                        { 4.f, false },
+                                                        { -1.f, false } };
+    CHECK(writes == expected);
+    CHECK(buckets[0].empty());
+    CHECK(buckets[1].size() == 1);
+    CHECK(motionGpuDispatches() == before);
+}
+
 TEST_CASE("motion compute keeps unobserved physics on device until queried",
           "[motionplayer][compute][physics]") {
     EmotePhysics p;
@@ -147,6 +211,43 @@ TEST_CASE("motion compute keeps unobserved physics on device until queried",
     p.reset({ b }, {}, {});
     p.setAnchor("", {});
     CHECK(sample(p, 1) == gpuApprox(p.response(4)));
+}
+
+TEST_CASE("motion physics joins changed inputs only when observed",
+          "[motionplayer][compute][physics]") {
+    auto run = [](bool deferred) {
+        EmotePhysics p;
+        ChainRule rule;
+        rule.segments.resize(2);
+        rule.segments[0].length = rule.segments[1].length = 1;
+        p.reset({}, { rule }, {});
+        p.startWind(-8, 8, 1, 2, 4);
+        const auto before = motionGpuTransfers();
+        for(double x : { 1., -2. }) {
+            p.setAnchor("", { x, 0 });
+            p.hairForce = { x, -x };
+            p.update(1, [](const auto &, double) {}, deferred);
+        }
+        std::string snapshot;
+        p.appendDebugState(snapshot);
+        if(std::getenv("KRKR2_REQUIRE_MOTION_GPU")) {
+            const auto after = motionGpuTransfers();
+            CHECK(after.inputUploads == before.inputUploads + 2);
+            CHECK(after.stateReads == before.stateReads + 1);
+            CHECK(after.fenceWaits == before.fenceWaits + (deferred ? 1 : 3));
+        }
+        return snapshot;
+    };
+    const auto sync = run(false);
+    CHECK(run(true) == sync);
+
+    EmotePhysics discarded;
+    discarded.reset({ BustRule{} }, {}, {});
+    discarded.setAnchor("", {});
+    discarded.update(1, [](const auto &, double) {}, true);
+    const auto waits = motionGpuTransfers().fenceWaits;
+    discarded.reset({}, {}, {});
+    CHECK(motionGpuTransfers().fenceWaits == waits);
 }
 
 TEST_CASE("motion compute late anchors and wind match split steps",
@@ -200,14 +301,14 @@ TEST_CASE("motion compute reports submits waits and readbacks per frame",
         REQUIRE(motionGpuDispatches() > before);
     if(motionGpuDispatches() == before)
         SKIP("GPU physics unavailable");
-    // 初始状态上传同步完成，未发布通道的物理提交留待下一帧回收。
-    CHECK(first.motionGpuSubmit.calls == 2);
-    CHECK(first.motionGpuWait.calls == 1);
+    // 初始状态、输入和物理推进同次提交，没有通道消费者就不用等。
+    CHECK(first.motionGpuSubmit.calls == 1);
+    CHECK(first.motionGpuWait.calls == 0);
 
     current = &next;
     p.update(0, [](const auto &, double) {});
     CHECK(next.motionGpuSubmit.calls == 1);
-    CHECK(next.motionGpuWait.calls == 2);
+    CHECK(next.motionGpuWait.calls == 1);
     CHECK(next.motionChannelReads == 1);
     CHECK(next.motionReadbackBytes == 3 * sizeof(float));
     std::string snapshot;
@@ -222,7 +323,7 @@ TEST_CASE("motion compute reports submits waits and readbacks per frame",
     CHECK(next.motionTweenReads == 1);
     CHECK(next.motionReadbackBytes == (3 + 2 * 20 + 386 + 1) * sizeof(float));
     CHECK(next.motionGpuSubmit.calls == 3);
-    CHECK(next.motionGpuWait.calls == 4);
+    CHECK(next.motionGpuWait.calls == 3);
 }
 
 TEST_CASE("motion compute batches independent queued samples",

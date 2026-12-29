@@ -2,6 +2,8 @@
 // Split from Player.cpp for maintainability.
 //
 #include "PlayerInternal.h"
+#include "CharacterProjection.h"
+#include "EnvSwitch.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -761,6 +763,17 @@ namespace motion {
             finish(stack[index], false);
             stack.pop_back();
         }
+        // A subsequent prepare can join the projections of several roots
+        // whose scripts advanced them separately. All callbacks, physics,
+        // tree changes and visible results stay in their original order.
+        static const bool parallelRoots =
+            krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_PARALLEL_ROOTS", true) &&
+            krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_PARALLEL_CHARACTERS",
+                                        true);
+        if(parallelRoots && startPass == detail::EvaluationPass::Final &&
+           _runtime && _runtime->characterProjections && !parentPlayer() &&
+           krkr::imageops::GetThreadCount() > 1)
+            detail::CharacterProjectionCache::ready(_runtime);
         return true;
     }
 
