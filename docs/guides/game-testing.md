@@ -189,6 +189,18 @@ GPU 上传仍在首次使用时进行。
 
 ### MotionPlayer 逐帧统计
 
+用 Release 构建、相同场景和分辨率，在真实窗口下打开 `KRKR2_FRAME_STATS=1`。按帧号配对
+`[frame-stats]` 和 `[motion-stats]`，把首次出场和持续动画分开统计。先核对 `frame_total_us`、
+`event_wait_us`、`present_wait_us`、`update_us` 与 `present_us`，再看更新内部的耗时。
+`window_compositions` 与 `window_compose_us` 统计 `tTVPDrawDevice::Update` 的次数和耗时，
+包含所有图层管理器的更新、回调和嵌套绘制，不含后续 Show 和宿主呈现。不能与 `draw_us` 直接相加。
+
+`[motion-stats]` 中 `motion_gpu_submits`、`motion_gpu_submit_us`、`motion_gpu_waits`、
+`motion_gpu_wait_us` 单独统计 MotionCompute 的提交与栅栏等待，未并入渲染后端的 `submits` 和 `waits`。
+`motion_tween_reads`、`motion_channel_reads`、`motion_state_reads` 分别计补间、物理通道、
+物理状态的成功读回次数，`motion_readback_bytes` 是三者总字节数。等待计入实际发生等待的帧，
+可能对应前一帧的工作。仅看纹理 `readback_bytes` 为零无法排除这类同步。
+
 `[frame-stats]` 的 `geometry_us` 记录 `updateEmoteSurfaceGeometry` 的累计墙钟时间，包含构建父链、
 求锚点、网格采样和等待并行任务完成的时间。`grids` 与 `vertices` 记录本帧实际生成的网格数和顶点数。
 `mesh_hits` 统计节点网格缓存命中次数，与 GPU 顶点缓存命中次数分开。复测[曲面链求值](../../cpp/plugins/motionplayer/docs/MOTIONPLAYER_ARCHITECTURE.md#曲面链求值)
@@ -206,11 +218,14 @@ GPU 上传仍在首次使用时进行。
 其中 `sla_copy_us` 包含源获取、图层尺寸调整及复制尝试。`sla_items` 与 `sla_copies` 计进入对应区间的次数。
 `sla_mask_us` 是遮罩处理，`sla_update_us` 是精确路径绘后更新。5a 前置拆解在 `sla_copy_us`
 内另计 `sla_fetch_us`（源缓存加载）、`sla_resize_us`（图层尺寸调整）、`sla_mesh_build_us`
-（网格点构建）、`sla_copy_call_us`（AffineCopy/MeshCopy 调用）、`sla_post_us`（位置/类型/
+（网格点构建）、`sla_copy_call_us`（仿射或网格复制调用）、`sla_post_us`（位置/类型/
 可见性/透明度写入），以及 `sla_copied_items`/`sla_affine_items`/`sla_mesh_items` 次数；
 `sla_reused_items` 统计命中 SLA 复制缓存、跳过取源/`setSize`/`AffineCopy`/
 `MeshCopy` 的项数；`KRKR2_MOTION_SLA_CACHE=0` 可关闭该缓存做同二进制 A/B。
-`sla_mesh_call_us` 单独统计 `sla_copy_call_us` 中精确分层绘制调用 `MeshCopy` 的耗时。
+`sla_mesh_call_us` 单独统计其中的精确分层网格绘制，包含专用路径及回退。
+`KRKR2_MOTION_SLA_GRID=1` 试用 Vulkan 整图网格直绘，默认关。`sla_direct_grids` 是
+`sla_mesh_items` 中使用该路径的次数。对照时分别启动两个进程，检查状态、逐帧哈希、该计数和
+`render_passes`、`gpu_draws`、`draw_batch_submits`，再关闭诊断比较相同帧段的墙钟时间。
 全帧的 `mesh_clear_us` 统计网格复制显式调用 `FillRect` 的耗时，`mesh_combined_clears`
 统计并入网格绘制的整层清屏次数。启动时设 `KRKR2_MOTION_MESH_CLEAR=0` 可关闭合并。
 `mesh_compute_us` 统计 `ProduceMesh` 在调用线程准备网格并录制计算命令的耗时。

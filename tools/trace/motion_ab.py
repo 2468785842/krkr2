@@ -247,11 +247,20 @@ def frame_costs(log, start, end):
     }
     totals = Counter()
     expected = dict.fromkeys(groups, start)
-    extra_motion_fields = None
-    optional = {"projection_hits", "projection_misses", "parallel_characters",
-                "parallel_projection_vertices", "retained_items", "retained_commands",
-                "changed_vertices", "group_hits", "group_stores", "group_evictions",
-                "group_bytes", "merged_mesh_cells", "batched_mesh_items"}
+    extra_fields = {}
+    optional = {
+        "frame-stats": {"frame_total_us", "event_wait_us", "present_us", "present_wait_us",
+                        "window_compositions", "window_compose_us", "gpu_draws",
+                        "render_passes", "copy_passes", "draw_batch_submits", "readback_bytes"},
+        "motion-stats": {"projection_hits", "projection_misses", "parallel_characters",
+                         "parallel_projection_vertices", "retained_items", "retained_commands",
+                         "changed_vertices", "group_hits", "group_stores", "group_evictions",
+                         "group_bytes", "merged_mesh_cells", "batched_mesh_items",
+                         "sla_mesh_items", "sla_mesh_call_us", "sla_direct_grids",
+                         "motion_gpu_submits", "motion_gpu_submit_us",
+                         "motion_gpu_waits", "motion_gpu_wait_us", "motion_tween_reads",
+                         "motion_channel_reads", "motion_state_reads", "motion_readback_bytes"},
+    }
     with log.open(encoding="utf-8") as stream:
         for line in stream:
             match = re.match(r"\[(frame-stats|motion-stats)\] frame=(\d+) ", line)
@@ -263,19 +272,19 @@ def frame_costs(log, start, end):
             if frame != expected[group] or frame > end:
                 raise ValueError(f"{group}: unexpected frame {frame}")
             expected[group] += 1
-            fields = dict(re.findall(r"(\w+)=(\d+)", line))
-            if group == "motion-stats":
-                # Accept older reference builds, but never count a missing
-                # sample as zero midway through the measured interval.
-                keys = tuple(sorted(k for k in fields
-                                    if k in optional or k.startswith(("force_reload", "reload_"))))
-                if extra_motion_fields is None:
-                    extra_motion_fields = keys
-                    groups[group] += keys
-                elif keys != extra_motion_fields:
-                    raise ValueError(f"inconsistent motion fields at frame {frame}")
+            fields = dict(re.findall(r"(\w+)=(\d+(?:\.\d+)?)", line))
+            # Accept older reference builds, but never count a missing
+            # sample as zero midway through the measured interval.
+            keys = tuple(sorted(k for k in fields if k in optional[group] or
+                                (group == "motion-stats" and
+                                 k.startswith(("force_reload", "reload_")))))
+            if group not in extra_fields:
+                extra_fields[group] = keys
+                groups[group] += keys
+            elif keys != extra_fields[group]:
+                raise ValueError(f"inconsistent {group.split('-')[0]} fields at frame {frame}")
             for key in groups[group]:
-                totals[key] += int(fields[key])
+                totals[key] += float(fields[key])
     if any(n != end + 1 for n in expected.values()) or not totals["calls_bind"]:
         raise ValueError("incomplete frame costs or no parameter bindings")
     return {key: round(value / (end - start + 1), 3) for key, value in totals.items()}

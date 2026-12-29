@@ -684,6 +684,7 @@ namespace krkr::sdl::gpu {
         bool DropCpuPixels() override;
         bool AllocCpuPixels() override;
         [[nodiscard]] Texture *Gpu() const { return GpuTexture.get(); }
+        [[nodiscard]] Device *OwnerDevice() const { return Owner; }
         // 诊断与单测：待上传 / 待回读的矩形（纹理坐标，半开）。
         [[nodiscard]] std::vector<tTVPRect> PendingUploads() const {
             return cpuNewer.Rects();
@@ -946,6 +947,13 @@ namespace krkr::sdl::gpu {
                           const tTVPRect &srcRect, const tTVPPointD *points,
                           int divX, int divY, bool linear,
                           std::optional<uint32_t> clearColor = {});
+
+        // SLA 整图绘制。点已在目标局部坐标中，无需中间顶点缓冲。
+        static constexpr int MaxMotionGridPoints = 384;
+        [[nodiscard]] bool CanDrawMotionGrid() const;
+        bool DrawMotionGrid(Texture &dst, Texture &src,
+                            const tTVPPointD *points, int cols, int rows,
+                            bool linear, uint32_t clearColor);
 
         // 两张 256x256 定点表按需常驻上传（R8）。混合与文字两条路径都要采样，
         // 失败返回 false（调用方拒绝并记账，不能静默用错表）。
@@ -1248,6 +1256,8 @@ namespace krkr::sdl::gpu {
         SDL_GPUGraphicsPipeline *colorMapPipeline = nullptr;
         SDL_GPUGraphicsPipeline *resizePipeline = nullptr;
         SDL_GPUGraphicsPipeline *maskAlphaPipeline = nullptr;
+        SDL_GPUGraphicsPipeline *motionGridPipeline = nullptr;
+        SDL_GPUGraphicsPipeline *motionCutPipeline = nullptr;
         SDL_GPUGraphicsPipeline *filterPipelines[2]{};
         SDL_GPUGraphicsPipeline *gaussianPipeline = nullptr;
         SDL_GPUGraphicsPipeline *boxBlurPipelineF32 = nullptr;

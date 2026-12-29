@@ -490,6 +490,54 @@ namespace krkr::sdl::gpu {
                     SDL_GetError();
             return shader;
         }
+
+        enum class MotionPass { Grid, Mask, Cut };
+        SDL_GPUGraphicsPipeline *CreateMotionPipeline(SDL_GPUDevice *dev,
+                                                      MotionPass mode,
+                                                      std::string &error) {
+            const bool grid = mode == MotionPass::Grid;
+            const bool cut = mode == MotionPass::Cut;
+            const auto vertex = grid
+                ? Blend(kGpuMotionGridVertMsl, kGpuMotionGridVertSpirv,
+                        kGpuMotionGridVertSpirvSize)
+                : VertexBlob();
+            const auto fragment = grid ? WarpFragmentBlob()
+                : cut ? Blend(kGpuMotionCutFragMsl, kGpuMotionCutFragSpirv,
+                              kGpuMotionCutFragSpirvSize)
+                      : MotionMaskFragmentBlob();
+            auto *vs = CreateShader(dev, SDL_GPU_SHADERSTAGE_VERTEX, vertex, 0,
+                                    error, grid ? 1 : 0);
+            if(!vs)
+                return nullptr;
+            // Warp 复用三组采样器、三个
+            // uniform，普通遮罩各两个，二值裁剪各一个。
+            const Uint32 slots = grid ? 3 : cut ? 1 : 2;
+            auto *fs = CreateShader(dev, SDL_GPU_SHADERSTAGE_FRAGMENT, fragment,
+                                    slots, error, slots);
+            SDL_GPUGraphicsPipeline *result = nullptr;
+            if(fs) {
+                SDL_GPUGraphicsPipelineCreateInfo pipe{};
+                pipe.vertex_shader = vs;
+                pipe.fragment_shader = fs;
+                pipe.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+                SDL_GPUColorTargetDescription color{};
+                color.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+                if(cut) {
+                    color.blend_state.enable_color_write_mask = true;
+                    color.blend_state.color_write_mask =
+                        SDL_GPU_COLORCOMPONENT_A;
+                }
+                pipe.target_info.color_target_descriptions = &color;
+                pipe.target_info.num_color_targets = 1;
+                result = CreateGraphicsPipelineMeasured(dev, &pipe);
+                if(!result)
+                    error = std::string("motion pipeline failed: ") +
+                        SDL_GetError();
+                SDL_ReleaseGPUShader(dev, fs);
+            }
+            SDL_ReleaseGPUShader(dev, vs);
+            return result;
+        }
     } // namespace
 
     bool Supported() {
@@ -516,6 +564,8 @@ namespace krkr::sdl::gpu {
         releasePipeline(colorMapPipeline);
         releasePipeline(resizePipeline);
         releasePipeline(maskAlphaPipeline);
+        releasePipeline(motionGridPipeline);
+        releasePipeline(motionCutPipeline);
         for(auto &pipeline : filterPipelines)
             releasePipeline(pipeline);
         releasePipeline(gaussianPipeline);
@@ -5843,6 +5893,95 @@ namespace krkr::sdl::gpu {
         return true;
     }
 
+    bool Device::CanDrawMotionGrid() const {
+        if(!Valid() || StencilActive())
+            return false;
+        // 与 ProduceMesh 的紧凑输入使用相同的 Vulkan 能力和开关。
+        auto *dev = static_cast<SDL_GPUDevice *>(device);
+        return motionGridPipeline ||
+            SDL_GetBooleanProperty(SDL_GetGPUDeviceProperties(dev),
+                                   "krkr.mesh.uniform", false);
+    }
+
+    bool Device::DrawMotionGrid(Texture &dst, Texture &src,
+                                const tTVPPointD *points, int cols, int rows,
+                                bool linear, uint32_t clearColor) {
+        if(!CanDrawMotionGrid() || !points || cols < 2 || rows < 2 ||
+           cols > MaxMotionGridPoints / rows || dst.Owner != this ||
+           src.Owner != this || &src == &dst || !src.GetWidth() ||
+           !src.GetHeight() || !dst.GetWidth() || !dst.GetHeight() ||
+           dst.GetFormat() != TVPTextureFormat::RGBA ||
+           src.GetFormat() != TVPTextureFormat::RGBA)
+            return false;
+        auto *dev = static_cast<SDL_GPUDevice *>(device);
+        if(!motionGridPipeline) {
+            motionGridPipeline =
+                CreateMotionPipeline(dev, MotionPass::Grid, lastError);
+            if(!motionGridPipeline)
+                return false;
+            ++Transfers().pipelineBuilds;
+        } else {
+            ++Transfers().pipelineHits;
+        }
+        auto *sampler = NearestSampler();
+        if(!sampler || !src.Upload() || !dst.EnsureAllocated())
+            return false;
+
+        struct Grid {
+            int32_t dims[4];
+            float sizes[4];
+            float xy[2 * MaxMotionGridPoints];
+        } grid{ { cols, rows },
+                { static_cast<float>(dst.GetWidth()),
+                  static_cast<float>(dst.GetHeight()),
+                  static_cast<float>(src.GetWidth()),
+                  static_cast<float>(src.GetHeight()) },
+                {} };
+        static_assert(sizeof(Grid) == 32 + 192 * 16);
+        const int count = cols * rows;
+        for(int i = 0; i < count; ++i) {
+            grid.xy[2 * i] = static_cast<float>(points[i].x);
+            grid.xy[2 * i + 1] = static_cast<float>(points[i].y);
+        }
+
+        // 不续接目标 pass，否则整图清屏的 load_op 不会执行。
+        auto *cmd = AcquireDraw(dev);
+        if(!cmd)
+            return false;
+        SDL_PushGPUVertexUniformData(cmd, 0, &grid,
+                                     32 + ((count + 1) / 2) * 16);
+        const int32_t bounds[8] = { 0, 0, static_cast<int32_t>(src.GetWidth()),
+                                    static_cast<int32_t>(src.GetHeight()) };
+        const WarpTransform transform{};
+        const float params[4] = { linear ? 1.0f : 0.0f, 0, 255, 0 };
+        SDL_PushGPUFragmentUniformData(cmd, 0, bounds, sizeof(bounds));
+        SDL_PushGPUFragmentUniformData(cmd, 1, &transform, sizeof(transform));
+        SDL_PushGPUFragmentUniformData(cmd, 2, params, sizeof(params));
+        SDL_GPUColorTargetInfo target{};
+        target.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
+        target.load_op = SDL_GPU_LOADOP_CLEAR;
+        target.clear_color = UnpackClearColor(clearColor);
+        target.store_op = SDL_GPU_STOREOP_STORE;
+        auto *pass = BeginDrawPass(cmd, target);
+        if(!pass) {
+            AbortDraw(cmd);
+            return false;
+        }
+        SDL_BindGPUGraphicsPipeline(pass, motionGridPipeline);
+        SDL_GPUTextureSamplerBinding bindings[3];
+        for(auto &slot : bindings) {
+            slot.texture = static_cast<SDL_GPUTexture *>(src.GpuHandle());
+            slot.sampler = sampler;
+        }
+        SDL_BindGPUFragmentSamplers(pass, 0, bindings, 3);
+        frame_stats::DrawGPUPrimitives(pass, (cols - 1) * (rows - 1) * 6, 1, 0,
+                                       0);
+        if(!FinishDraw(cmd))
+            return false;
+        dst.MarkGpuModified();
+        return true;
+    }
+
     bool Device::WarpMeshCopy(Texture &dst, Texture &src,
                               const tTVPRect &dstClip, const tTVPRect &srcRect,
                               const tTVPPointD *points, int divX, int divY,
@@ -8619,6 +8758,10 @@ namespace krkr::sdl::gpu {
             lastError = "device is not created";
             return false;
         }
+        if(dst.Owner != this || src.Owner != this) {
+            lastError = "MaskAlpha needs textures on the same device";
+            return false;
+        }
         if(dst.GetFormat() != TVPTextureFormat::RGBA ||
            src.GetFormat() != TVPTextureFormat::RGBA) {
             lastError = "MaskAlpha needs RGBA textures";
@@ -8629,10 +8772,10 @@ namespace krkr::sdl::gpu {
             return false;
         }
         if(dstX < 0 || dstY < 0 || srcX < 0 || srcY < 0 ||
-           dstX + width > static_cast<int>(dst.GetWidth()) ||
-           dstY + height > static_cast<int>(dst.GetHeight()) ||
-           srcX + width > static_cast<int>(src.GetWidth()) ||
-           srcY + height > static_cast<int>(src.GetHeight())) {
+           int64_t(dstX) + width > dst.GetWidth() ||
+           int64_t(dstY) + height > dst.GetHeight() ||
+           int64_t(srcX) + width > src.GetWidth() ||
+           int64_t(srcY) + height > src.GetHeight()) {
             lastError = "MaskAlpha rect out of bounds";
             return false;
         }
@@ -8642,96 +8785,85 @@ namespace krkr::sdl::gpu {
         }
         auto *dev = static_cast<SDL_GPUDevice *>(device);
 
+        // 复合遮罩只需选择保留原像素或将 alpha 置零。源和目标重叠时
+        // 必须采样修改前的源，仍使用整图快照。
         const bool selfMask = &src == &dst;
-        Texture *dstSnapshot = nullptr;
-        Texture *srcTexture = &src;
-        int dstBaseX = 0;
-        int dstBaseY = 0;
-        if(selfMask) {
-            dstSnapshot =
-                MakeSnapshot(*this, dst, BlendRegion{ 0, 0, 0, 0 }, lastError);
-            if(!dstSnapshot)
-                return false;
-            srcTexture = dstSnapshot;
-            dstBaseX = dstX;
-            dstBaseY = dstY;
-        } else {
-            dstSnapshot = MakeSnapshot(*this, dst,
-                                       BlendRegion{ dstX, dstY, width, height },
-                                       lastError);
-            if(!dstSnapshot)
-                return false;
-        }
-
-        if(!maskAlphaPipeline) {
-            SDL_GPUShader *vs = CreateShader(dev, SDL_GPU_SHADERSTAGE_VERTEX,
-                                             VertexBlob(), 0, lastError);
-            const ShaderBlob fsBlob = MotionMaskFragmentBlob();
-            SDL_GPUShaderCreateInfo fsInfo{};
-            fsInfo.num_samplers = 2;
-            fsInfo.num_uniform_buffers = 2;
-            fsInfo.code_size = fsBlob.size;
-            fsInfo.code = static_cast<const Uint8 *>(fsBlob.code);
-            fsInfo.entrypoint = fsBlob.entrypoint;
-            fsInfo.format = fsBlob.format;
-            fsInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-            SDL_GPUShader *fs = SDL_CreateGPUShader(dev, &fsInfo);
-            if(!vs || !fs) {
-                if(vs)
-                    SDL_ReleaseGPUShader(dev, vs);
-                if(fs)
-                    SDL_ReleaseGPUShader(dev, fs);
-                return false;
+        auto getPipeline = [&](SDL_GPUGraphicsPipeline *&cached,
+                               MotionPass mode) {
+            if(cached) {
+                ++Transfers().pipelineHits;
+            } else {
+                cached = CreateMotionPipeline(dev, mode, lastError);
+                if(cached)
+                    ++Transfers().pipelineBuilds;
             }
-            SDL_GPUGraphicsPipelineCreateInfo pipe{};
-            pipe.vertex_shader = vs;
-            pipe.fragment_shader = fs;
-            pipe.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-            pipe.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-            pipe.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-            pipe.rasterizer_state.front_face =
-                SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
-            SDL_GPUColorTargetDescription color{};
-            color.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-            color.blend_state.enable_blend = false;
-            pipe.target_info.color_target_descriptions = &color;
-            pipe.target_info.num_color_targets = 1;
-            maskAlphaPipeline = CreateGraphicsPipelineMeasured(dev, &pipe);
-            SDL_ReleaseGPUShader(dev, vs);
-            SDL_ReleaseGPUShader(dev, fs);
-            if(!maskAlphaPipeline) {
-                lastError = std::string("pipeline(motionmask) failed: ") +
-                    SDL_GetError();
-                return false;
-            }
-            ++Transfers().pipelineBuilds;
-        } else {
-            ++Transfers().pipelineHits;
-        }
+            return cached;
+        };
+        SDL_GPUGraphicsPipeline *pipeline = nullptr;
+        if((flags & 4) && !selfMask && !StencilActive())
+            pipeline = getPipeline(motionCutPipeline, MotionPass::Cut);
+        const bool cut = pipeline != nullptr;
+        if(!cut)
+            pipeline = getPipeline(maskAlphaPipeline, MotionPass::Mask);
+        if(!pipeline)
+            return false;
         auto *sampler = NearestSampler();
         if(!sampler)
             return false;
-        SDL_GPUCommandBuffer *cmd = frame_stats::AcquireGPUCommandBuffer(dev);
-        if(!cmd)
+        // 每笔快照紧邻遮罩绘制，后续重叠区域必须看到前一笔的结果。
+        // 自遮罩的源和目标偏移可以不同，两者都从同一张整图快照取样。
+        const auto region =
+            selfMask ? BlendRegion{} : BlendRegion{ dstX, dstY, width, height };
+        Texture *dstSnapshot = nullptr;
+        if(StencilActive()) {
+            // 模板开启时保留 CopyRect 的附件检查和模板测试。
+            dstSnapshot = MakeSnapshot(*this, dst, region, lastError);
+            if(!dstSnapshot)
+                return false;
+        }
+        // 二值裁剪无需复制，可以接续同一目标的网格或上一笔二值裁剪。
+        auto *target = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
+        auto *cmd = AcquireDraw(dev, cut ? target : nullptr);
+        if(!cmd) {
+            lastError =
+                std::string("motionmask acquire failed: ") + SDL_GetError();
             return false;
+        }
+        if(!cut && !dstSnapshot) {
+            dstSnapshot = MakeSnapshot(*this, dst, region, lastError, cmd);
+            if(!dstSnapshot) {
+                AbortDraw(cmd);
+                return false;
+            }
+        }
+        auto *srcTexture = selfMask ? dstSnapshot : &src;
         const int params0[4] = { dstX, dstY, srcX, srcY };
-        const int params1[4] = { dstBaseX, dstBaseY, threshold,
-                                 flags | (stencilType << 8) };
         SDL_PushGPUFragmentUniformData(cmd, 0, params0, sizeof(params0));
-        SDL_PushGPUFragmentUniformData(cmd, 1, params1, sizeof(params1));
-        SDL_GPUTextureSamplerBinding bindings[2];
+        SDL_GPUTextureSamplerBinding bindings[2]{};
         bindings[0].texture =
             static_cast<SDL_GPUTexture *>(srcTexture->GpuHandle());
         bindings[0].sampler = sampler;
-        bindings[1].texture =
-            static_cast<SDL_GPUTexture *>(dstSnapshot->GpuHandle());
-        bindings[1].sampler = sampler;
+        if(!cut) {
+            const int params1[4] = { selfMask ? dstX : 0, selfMask ? dstY : 0,
+                                     threshold, flags | (stencilType << 8) };
+            SDL_PushGPUFragmentUniformData(cmd, 1, params1, sizeof(params1));
+            bindings[1].texture =
+                static_cast<SDL_GPUTexture *>(dstSnapshot->GpuHandle());
+            bindings[1].sampler = sampler;
+        }
         SDL_GPUColorTargetInfo targetInfo{};
-        targetInfo.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
+        targetInfo.texture = target;
         targetInfo.load_op = SDL_GPU_LOADOP_LOAD;
         targetInfo.store_op = SDL_GPU_STOREOP_STORE;
-        SDL_GPURenderPass *pass =
-            frame_stats::BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
+        auto *pass = cut
+            ? BeginDrawPass(cmd, targetInfo)
+            : frame_stats::BeginGPURenderPass(cmd, &targetInfo, 1, nullptr);
+        if(!pass) {
+            lastError =
+                std::string("motionmask pass failed: ") + SDL_GetError();
+            AbortDraw(cmd);
+            return false;
+        }
         SDL_GPUViewport viewport{ static_cast<float>(dstX),
                                   static_cast<float>(dstY),
                                   static_cast<float>(width),
@@ -8741,12 +8873,12 @@ namespace krkr::sdl::gpu {
         SDL_SetGPUViewport(pass, &viewport);
         SDL_Rect scissor{ dstX, dstY, width, height };
         SDL_SetGPUScissor(pass, &scissor);
-        SDL_BindGPUGraphicsPipeline(pass, maskAlphaPipeline);
-        SDL_BindGPUFragmentSamplers(pass, 0, bindings, 2);
+        SDL_BindGPUGraphicsPipeline(pass, pipeline);
+        SDL_BindGPUFragmentSamplers(pass, 0, bindings, cut ? 1 : 2);
         frame_stats::DrawGPUPrimitives(pass, 3, 1, 0, 0);
-        SDL_EndGPURenderPass(pass);
-        const bool submitted = SubmitWithPendingUploads(
-            cmd, krkr::render_metrics::SubmitReason::Draw);
+        if(!cut)
+            SDL_EndGPURenderPass(pass);
+        const bool submitted = FinishDraw(cmd);
         if(!submitted)
             lastError =
                 std::string("motionmask submit failed: ") + SDL_GetError();

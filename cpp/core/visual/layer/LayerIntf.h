@@ -820,6 +820,19 @@ public:
                          tTVPBBStretchType mode = stNearest,
                          bool clear = false);
 
+    // 仅在可以把清屏合并到网格绘制时返回整图目标。
+    tTVPBaseTexture *GetFullMeshTarget(iTVPBaseBitmap *src) const;
+    void NotifyMeshDraw(bool cleared) {
+        ImageModified = true;
+        tTVPRect rect = ClipRect;
+        rect.add_offsets(ImageLeft, ImageTop);
+        // TVPPostWindowUpdate 在派发期间允许同一窗口入队两次。
+        // 合并了 GPU 清屏时仍保留 FillRect 和 MeshCopy 各自的通知。
+        if(cleared)
+            Update(rect);
+        Update(rect);
+    }
+
     void MeshCopy(const tTVPPointD *points, tjs_int divx, tjs_int divy,
                   iTVPBaseBitmap *src, const tTVPRect &srcrect,
                   tTVPBBStretchType mode = stNearest, bool clear = false);

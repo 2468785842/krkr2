@@ -152,6 +152,10 @@ MotionPlayer 是 M2 Inc. 为 KiriKiri / TVP 提供的 **Motion / E-mote** 插件
 3. [PlayerRenderExecute.cpp](../PlayerRenderExecute.cpp) 根据合成路径处理纹理、蒙版和混合，
    使用局部或世界网格调用 `MeshCopy`、`OperateMesh` 等接口。引擎后端见
    [渲染与呈现](../../../../docs/subsystems/render-presentation.md)。
+4. 精确分层由 [PlayerRenderTargets.cpp](../PlayerRenderTargets.cpp) 维护脚本所见的子图层。
+   开启 `KRKR2_MOTION_SLA_GRID=1` 时，符合条件的整图网格由 `drawSlaGrid` 直接写入该层的
+   GPU 纹理，复用宿主命令批次，跳过通用 `MeshCopy` 和中间顶点生成。写时复制、两次更新通知、
+   后续遮罩和窗口层序照常执行。开关默认关闭，条件不满足时仍由引擎的网格接口绘制。
 
 [SourceCache.cpp](../SourceCache.cpp) 用原名和解析名索引最近使用顺序中的首个匹配项。
 别名命中时同步更新两个名字。移除条目后按链表顺序重新查找，避免同名资源和不同混合方式错配。

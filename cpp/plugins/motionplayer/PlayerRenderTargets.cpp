@@ -35,6 +35,58 @@ namespace motion {
     namespace {
         using PreparedRenderItem = detail::PlayerRuntime::PreparedRenderItem;
 
+        // SLA 保留脚本可读写的图层。直接把已投影的整图网格送入宿主的
+        // SDL_GPU 批次，在任何可能观察图层的后续调用之前发布结果。
+        bool drawSlaGrid(tTJSNI_BaseLayer &layer, iTVPBaseBitmap &source,
+                         const std::vector<tTVPPointD> &points, int cols,
+                         int rows) {
+            using namespace krkr::sdl::gpu;
+            static const bool enabled =
+                krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_SLA_GRID", false) &&
+                !krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_ADAPTIVE_LOD",
+                                             false) &&
+                !krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_PARTIAL_UPLOAD",
+                                             false);
+            if(!enabled || cols < 2 || rows < 2 ||
+               cols > Device::MaxMotionGridPoints / rows ||
+               points.size() != static_cast<size_t>(cols * rows))
+                return false;
+            auto *target = layer.GetFullMeshTarget(&source);
+            if(!target)
+                return false;
+            auto *src = dynamic_cast<HybridTexture *>(source.GetTexture());
+            auto *original =
+                dynamic_cast<HybridTexture *>(target->GetTexture());
+            if(!src || !original || src == original ||
+               src->GetFormat() != TVPTextureFormat::RGBA ||
+               original->GetFormat() != TVPTextureFormat::RGBA ||
+               src->GetWidth() != source.GetWidth() ||
+               src->GetHeight() != source.GetHeight() ||
+               original->GetWidth() != target->GetWidth() ||
+               original->GetHeight() != target->GetHeight())
+                return false;
+            auto *device = src->OwnerDevice();
+            if(!device || device != original->OwnerDevice() ||
+               !device->CanDrawMotionGrid())
+                return false;
+            // GetTextureForRender 处理脚本持有的位图和复制缓存的写时分离。
+            auto *dst = dynamic_cast<HybridTexture *>(
+                target->GetTextureForRender(false, &layer.GetClip()));
+            if(!dst || device != dst->OwnerDevice() ||
+               !dst->EnsureGpuAllocated() || !src->EnsureGpu() ||
+               !device->DrawMotionGrid(
+                   *dst->Gpu(), *src->Gpu(), points.data(), cols, rows,
+                   motionStretchType() != stNearest, layer.GetNeutralColor()))
+                return false;
+            dst->MarkGpuModified();
+            layer.NotifyMeshDraw(true);
+            if(auto *stats = krkr::frame_stats::current) {
+                ++stats->meshCombinedClears;
+                ++stats->slaDirectGrids;
+            }
+            return true;
+        }
+
         // Temporary diagnostic (KRKR2_MOTION_DEBUG_RECT): paint a red square
         // into a layer's main image so a run can tell "composite broken" from
         // "render items empty".
@@ -1016,14 +1068,16 @@ namespace motion {
                 {
                     Timer copyCallTimer(&Counters::slaCopyCall);
                     Timer meshCallTimer(&Counters::slaMeshCall);
-                    // These points already include the SLA clip offset. Tag
-                    // the draw for optional LOD without adding a projection.
-                    static const krkr::mesh::Projection directGrid{};
-                    krkr::mesh::DrawScope scope(localPoints.data(), directGrid,
-                                                0, 0);
-                    itemLayer->MeshCopy(localPoints.data(), item.meshDivX,
-                                        item.meshDivY, sourceImage, sourceRect,
-                                        motionStretchType(), true);
+                    if(!drawSlaGrid(*itemLayer, *sourceImage, localPoints,
+                                    item.meshDivX, item.meshDivY)) {
+                        // 点已包含裁剪偏移，回退路径只需标记可选的网格降采样。
+                        static const krkr::mesh::Projection directGrid{};
+                        krkr::mesh::DrawScope scope(localPoints.data(),
+                                                    directGrid, 0, 0);
+                        itemLayer->MeshCopy(
+                            localPoints.data(), item.meshDivX, item.meshDivY,
+                            sourceImage, sourceRect, motionStretchType(), true);
+                    }
                 }
                 if(auto *stats = current)
                     ++stats->slaMeshItems;

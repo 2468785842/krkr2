@@ -141,7 +141,9 @@ set(SDLGPU_SHADER_SOURCES
     ${SDLGPU_PATH}/shaders/gpu_warp.frag
     ${SDLGPU_PATH}/shaders/gpu_patch9.frag
     ${SDLGPU_PATH}/shaders/gpu_gauss.frag
+    ${SDLGPU_PATH}/shaders/gpu_motion_cut.frag
     ${SDLGPU_PATH}/shaders/gpu_motionmask.frag
+    ${SDLGPU_PATH}/shaders/gpu_motion_grid.vert
     ${SDLGPU_PATH}/shaders/gpu_motion_mesh.comp
     ${SDLGPU_PATH}/shaders/gpu_motion_tween.comp
     ${SDLGPU_PATH}/shaders/gpu_motion_physics.comp)

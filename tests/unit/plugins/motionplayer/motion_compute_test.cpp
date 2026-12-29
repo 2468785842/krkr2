@@ -1,5 +1,6 @@
 #include "MotionCompute.h"
 #include "EmoteTween.h"
+#include "FrameDiagnostics.h"
 #include "PhysicsControl.h"
 #include "SdlGpu.h"
 #include <catch2/catch_approx.hpp>
@@ -178,6 +179,50 @@ TEST_CASE("motion compute late anchors and wind match split steps",
     left.clear();
     a.appendDebugState(left);
     CHECK(left.find("\"gusts\":[]") != std::string::npos);
+}
+
+TEST_CASE("motion compute reports submits waits and readbacks per frame",
+          "[motionplayer][compute][diagnostics]") {
+    using namespace krkr::frame_stats;
+    Counters first, next;
+    struct RestoreCounters {
+        Counters *previous = current;
+        ~RestoreCounters() { current = previous; }
+    } restore;
+    EmotePhysics p;
+    p.reset({ BustRule{} }, {}, {});
+    p.setAnchor("", {});
+    const auto before = motionGpuDispatches();
+    current = &first;
+    p.update(1, [](const auto &, double) { FAIL("unnamed output"); }, true);
+    CHECK(first.motionReadbackBytes == 0);
+    if(std::getenv("KRKR2_REQUIRE_MOTION_GPU"))
+        REQUIRE(motionGpuDispatches() > before);
+    if(motionGpuDispatches() == before)
+        SKIP("GPU physics unavailable");
+    // 初始状态上传同步完成，未发布通道的物理提交留待下一帧回收。
+    CHECK(first.motionGpuSubmit.calls == 2);
+    CHECK(first.motionGpuWait.calls == 1);
+
+    current = &next;
+    p.update(0, [](const auto &, double) {});
+    CHECK(next.motionGpuSubmit.calls == 1);
+    CHECK(next.motionGpuWait.calls == 2);
+    CHECK(next.motionChannelReads == 1);
+    CHECK(next.motionReadbackBytes == 3 * sizeof(float));
+    std::string snapshot;
+    p.appendDebugState(snapshot);
+    CHECK(next.motionStateReads == 1);
+    // 一条规则和一个质点各 20 个 float，风场 386 个 float。
+    CHECK(next.motionReadbackBytes == (3 + 2 * 20 + 386) * sizeof(float));
+
+    // 第二次插值复用结果，不再提交、等待或读回。
+    for(int i = 0; i < 2; ++i)
+        CHECK(sampleQueuedValue(13, 25, .5f, 1) == gpuApprox(19));
+    CHECK(next.motionTweenReads == 1);
+    CHECK(next.motionReadbackBytes == (3 + 2 * 20 + 386 + 1) * sizeof(float));
+    CHECK(next.motionGpuSubmit.calls == 3);
+    CHECK(next.motionGpuWait.calls == 4);
 }
 
 TEST_CASE("motion compute batches independent queued samples",

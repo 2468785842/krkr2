@@ -1,5 +1,6 @@
 #include "MotionCompute.h"
 #include "EmoteTween.h"
+#include "FrameDiagnostics.h"
 #include "GpuShaders.h"
 #include "PhysicsControl.h"
 #include "SdlGpu.h"
@@ -129,11 +130,19 @@ namespace motion::detail {
             return SDL_CreateGPUComputePipeline(device, &info);
         }
 
+        SDL_GPUFence *submitCompute(SDL_GPUCommandBuffer *cmd) {
+            return krkr::frame_stats::Measure(
+                &krkr::frame_stats::Counters::motionGpuSubmit,
+                SDL_SubmitGPUCommandBufferAndAcquireFence, cmd);
+        }
+
         bool waitAndRelease(SDL_GPUDevice *device, SDL_GPUFence *fence) {
             if(!fence)
                 return false;
             ++transfers.fenceWaits;
-            const bool ready = SDL_WaitForGPUFences(device, true, &fence, 1);
+            const bool ready = krkr::frame_stats::Measure(
+                &krkr::frame_stats::Counters::motionGpuWait,
+                SDL_WaitForGPUFences, device, true, &fence, 1);
             SDL_ReleaseGPUFence(device, fence);
             return ready;
         }
@@ -289,8 +298,7 @@ namespace motion::detail {
                 SDL_GPUTransferBufferLocation out{ valueDownload, 0 };
                 SDL_DownloadFromGPUBuffer(copy, &valueRegion, &out);
                 SDL_EndGPUCopyPass(copy);
-                SDL_GPUFence *fence =
-                    SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+                SDL_GPUFence *fence = submitCompute(cmd);
                 if(!waitAndRelease(device, fence))
                     return false;
                 mapped = SDL_MapGPUTransferBuffer(device, valueDownload, false);
@@ -303,6 +311,10 @@ namespace motion::detail {
                     values[i] = static_cast<double>(read[i]);
                 SDL_UnmapGPUTransferBuffer(device, valueDownload);
                 ++transfers.tweenReads;
+                if(auto *stats = krkr::frame_stats::current) {
+                    ++stats->motionTweenReads;
+                    stats->motionReadbackBytes += valueBytes;
+                }
                 // Bound the extra storage to a single 64-lane workgroup.
                 if(count <= 64)
                     lastTweenJobs.assign(jobs.begin(), jobs.begin() + count);
@@ -694,8 +706,7 @@ namespace motion::detail {
             dst.size = static_cast<Uint32>(windBytes);
             SDL_UploadToGPUBuffer(copy, &src, &dst, false);
             SDL_EndGPUCopyPass(copy);
-            SDL_GPUFence *fence =
-                SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+            SDL_GPUFence *fence = submitCompute(cmd);
             if(!waitAndRelease(device, fence))
                 return false;
             ++transfers.stateUploads;
@@ -764,8 +775,7 @@ namespace motion::detail {
                 SDL_DownloadFromGPUBuffer(copy, &region, &out);
                 SDL_EndGPUCopyPass(copy);
             }
-            SDL_GPUFence *fence =
-                SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+            SDL_GPUFence *fence = submitCompute(cmd);
             if(!fence)
                 return false;
             if(!inputsUploaded)
@@ -794,6 +804,10 @@ namespace motion::detail {
             }
             SDL_UnmapGPUTransferBuffer(device, download);
             ++transfers.channelReads;
+            if(auto *stats = krkr::frame_stats::current) {
+                ++stats->motionChannelReads;
+                stats->motionReadbackBytes += outputBytes;
+            }
             return true;
         }
     };
@@ -823,7 +837,7 @@ namespace motion::detail {
         out.offset = static_cast<Uint32>(stateBytes);
         SDL_DownloadFromGPUBuffer(copy, &windRegion, &out);
         SDL_EndGPUCopyPass(copy);
-        SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        SDL_GPUFence *fence = submitCompute(cmd);
         if(!waitAndRelease(device, fence))
             return {};
         void *mapped = SDL_MapGPUTransferBuffer(device, download, false);
@@ -835,6 +849,10 @@ namespace motion::detail {
         decodeWind(wire + records * 20, result->wind);
         SDL_UnmapGPUTransferBuffer(device, download);
         ++transfers.stateReads;
+        if(auto *stats = krkr::frame_stats::current) {
+            ++stats->motionStateReads;
+            stats->motionReadbackBytes += stateBytes + windBytes;
+        }
         return result;
     }
 

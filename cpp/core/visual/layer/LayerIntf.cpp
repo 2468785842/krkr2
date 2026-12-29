@@ -4863,6 +4863,30 @@ void tTJSNI_BaseLayer::BezierPatchCopy(const tTVPPointD *points, tjs_int divx,
 }
 
 //---------------------------------------------------------------------------
+tTVPBaseTexture *
+tTJSNI_BaseLayer::GetFullMeshTarget(iTVPBaseBitmap *src) const {
+    static const bool combineClear =
+        krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_MESH_CLEAR", true);
+    if(!combineClear || !MainImage || !src || src == MainImage)
+        return nullptr;
+    if((DrawFace != dfAlpha && DrawFace != dfAddAlpha &&
+        DrawFace != dfOpaque) ||
+       (DrawFace == dfOpaque && HoldAlpha) || !MainImage->Is32BPP() ||
+       ClipRect.left || ClipRect.top ||
+       ClipRect.right != static_cast<tjs_int>(MainImage->GetWidth()) ||
+       ClipRect.bottom != static_cast<tjs_int>(MainImage->GetHeight()))
+        return nullptr;
+    // 位图图层树可在清屏通知中同步读图。只合并窗口中的延迟绘制，
+    // 转场源和目标也保留原始绘制顺序。
+    if(!dynamic_cast<tTJSNI_Window *>(GetLayerTreeOwner()))
+        return nullptr;
+    for(auto *layer = this; layer; layer = layer->Parent)
+        if(layer->InTransition || layer->TransDest)
+            return nullptr;
+    return MainImage;
+}
+
+//---------------------------------------------------------------------------
 void tTJSNI_BaseLayer::MeshCopy(const tTVPPointD *points, tjs_int divx,
                                 tjs_int divy, iTVPBaseBitmap *src,
                                 const tTVPRect &srcrect, tTVPBBStretchType type,
@@ -4892,37 +4916,13 @@ void tTJSNI_BaseLayer::MeshCopy(const tTVPPointD *points, tjs_int divx,
            !mgr->MeshCopy(dstTex, srcTex, ClipRect, srcrect, points, divx, divy,
                           type != stNearest, clearColor))
             return false;
-        ImageModified = true;
-        tTVPRect updaterect = ClipRect;
-        updaterect.add_offsets(ImageLeft, ImageTop);
-        // 只合并 GPU 绘制。TVPPostWindowUpdate 在派发期间允许同一窗口
-        // 入队两次，保留原 FillRect 和 MeshCopy 各自的更新通知。
-        if(clearColor)
-            Update(updaterect);
-        Update(updaterect);
+        NotifyMeshDraw(clearColor.has_value());
         return true;
     };
     if(clear) {
-        const auto canCombineClear = [&] {
-            const auto *scope = krkr::mesh::DrawScope::current;
-            if(!scope || scope->points != points || src == MainImage ||
-               (DrawFace == dfOpaque && HoldAlpha) || !MainImage->Is32BPP() ||
-               ClipRect.left || ClipRect.top ||
-               ClipRect.right != static_cast<tjs_int>(MainImage->GetWidth()) ||
-               ClipRect.bottom != static_cast<tjs_int>(MainImage->GetHeight()))
-                return false;
-            // 位图图层树可在清屏通知中同步读图。只合并窗口中的延迟绘制，
-            // 转场源和目标也保留原始绘制顺序。
-            if(!dynamic_cast<tTJSNI_Window *>(GetLayerTreeOwner()))
-                return false;
-            for(auto *layer = this; layer; layer = layer->Parent)
-                if(layer->InTransition || layer->TransDest)
-                    return false;
-            return true;
-        };
-        static const bool combineClear =
-            krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_MESH_CLEAR", true);
-        if(combineClear && canCombineClear() && drawMesh(GetNeutralColor())) {
+        const auto *scope = krkr::mesh::DrawScope::current;
+        if(scope && scope->points == points && GetFullMeshTarget(src) &&
+           drawMesh(GetNeutralColor())) {
             if(auto *stats = krkr::frame_stats::current)
                 ++stats->meshCombinedClears;
             return;

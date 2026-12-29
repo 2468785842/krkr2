@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include "DrawDevice.h"
+#include "FrameDiagnostics.h"
 #include "MsgIntf.h"
 #include "LayerIntf.h"
 #include "LayerManager.h"
@@ -579,6 +580,8 @@ void tTVPDrawDevice::RequestInvalidation(const tTVPRect &rect) {
 
 //---------------------------------------------------------------------------
 void tTVPDrawDevice::Update() {
+    // 窗口合成包含图层回调及其嵌套的绘制和提交，不含后续 Show 和宿主呈现。
+    krkr::frame_stats::Timer timer(&krkr::frame_stats::Counters::windowCompose);
     // すべての layer manager の UpdateToDrawDevice を呼ぶ
     for(auto &Manager : Managers) {
         Manager->UpdateToDrawDevice();

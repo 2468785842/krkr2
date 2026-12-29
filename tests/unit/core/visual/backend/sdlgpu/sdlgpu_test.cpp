@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -8260,6 +8261,57 @@ TEST_CASE("GPU motion mask matches CPU alpha composition") {
     run(64, 6, 10);
 }
 
+TEST_CASE("GPU motion masks preserve overlapping writes across draw batches") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    constexpr int width = 35;
+    std::array<uint32_t, width> pixels{};
+    for(int x = 0; x < width; ++x)
+        pixels[x] = 0xdc112200u + x;
+    const uint32_t mask[] = { 0x7fffffff, 0x80000000 };
+    Texture dst(f.Device, width, 1, pixels.data(), width * 4, false);
+    Texture src(f.Device, 2, 1, mask, 8, false);
+    REQUIRE(dst.Upload());
+    REQUIRE(src.Upload());
+    {
+        FrameSample frame;
+        {
+            DrawBatchScope batch;
+            // 127 清除首像素的 alpha，128 保留后一像素。
+            for(int x = 0; x < 31; ++x)
+                REQUIRE(
+                    f.Device.MaskAlpha(dst, src, x, 0, 0, 0, 2, 1, 128, 4, 5));
+            CHECK(frame.counters.submit.calls == 0);
+            // 越界拒绝不应丢失或提前提交前面已编码的遮罩。
+            CHECK(frame.counters.gpu.renderPasses == 1);
+            REQUIRE_FALSE(f.Device.MaskAlpha(dst, src, width - 1, 0, 0, 0, 2, 1,
+                                             128, 4, 5));
+            REQUIRE_FALSE(f.Device.MaskAlpha(dst, src, 0, 0, 1, 0,
+                                             std::numeric_limits<int>::max(), 1,
+                                             128, 4, 5));
+            CHECK(frame.counters.submit.calls == 0);
+            // 每次用左邻旧值遮罩自己。第 32 笔跨越批次边界，第 33 笔
+            // 必须看到第 32 笔清掉的 alpha，不能在同一笔内向右传播。
+            for(int x : { 31, 32 })
+                REQUIRE(f.Device.MaskAlpha(dst, dst, x, 0, x - 1, 0, 2, 1, 128,
+                                           4, 5));
+        }
+        CHECK(frame.counters.submit.calls == 2);
+        // 31 笔二值遮罩不读目标，只有最后两笔自遮罩需要快照。
+        CHECK(frame.counters.gpu.copyPasses == 2);
+        CHECK(frame.counters.gpu.draws == 33);
+        CHECK(frame.counters.gpu.readbackBytes == 0);
+    }
+    REQUIRE(dst.Download());
+    const auto *row = static_cast<const uint32_t *>(dst.GetScanLineForRead(0));
+    REQUIRE(row != nullptr);
+    for(int x = 0; x < width; ++x)
+        CHECK(row[x] == (x < 33 ? pixels[x] & 0x00ffffffu : pixels[x]));
+}
+
 TEST_CASE("texture resize keeps the overlap on the GPU by default") {
     using namespace krkr::sdl::gpu;
     ManagerFixture f;
@@ -8432,6 +8484,83 @@ TEST_CASE("GPU light contrast and gaussian blur match the CPU formula") {
                 std::abs(static_cast<int>(got[i]) - static_cast<int>(want[i])));
         CHECK(maxDiff <= 2);
         tex->Release();
+    }
+}
+
+TEST_CASE("motion grid vertex path matches the ordered compute mesh") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    auto *dev = static_cast<SDL_GPUDevice *>(f.Device.Handle());
+    const auto props = SDL_GetGPUDeviceProperties(dev);
+    if(!SDL_GetBooleanProperty(props, "krkr.mesh.uniform", false))
+        SKIP("Vulkan compact grids disabled");
+
+    constexpr int sw = 29, sh = 17, w = 43, h = 31;
+    constexpr uint32_t clear = 0x1468248c;
+    std::array<uint32_t, sw * sh> pixels{};
+    for(size_t i = 0; i < pixels.size(); ++i)
+        pixels[i] = static_cast<uint32_t>(i * 0x87256513u);
+    Texture src(f.Device, sw, sh, pixels.data(), sw * 4, false);
+    Texture dst(f.Device, w, h, nullptr, 0, false);
+    Texture ref(f.Device, w, h, nullptr, 0, false);
+    REQUIRE(src.Upload());
+    const tTVPRect clip(0, 0, w, h), source(0, 0, sw, sh);
+    std::array<tTVPPointD, Device::MaxMotionGridPoints> points{};
+    REQUIRE_FALSE(
+        f.Device.DrawMotionGrid(src, src, points.data(), 2, 2, false, clear));
+    REQUIRE_FALSE(
+        f.Device.DrawMotionGrid(dst, src, points.data(), 17, 23, false, clear));
+    for(auto [cols, rows] :
+        { std::pair{ 2, 2 }, { 9, 9 }, { 6, 13 }, { 16, 24 } }) {
+        for(int y = 0; y < rows; ++y)
+            for(int x = 0; x < cols; ++x)
+                points[y * cols + x] = {
+                    2.125 + (w - 4.) * x / (cols - 1) + 0.5 * (y % 3),
+                    -0.5 + (h - 1.) * y / (rows - 1) + 0.25 * (x % 3)
+                };
+        if(cols > 2)
+            std::swap(points[cols + 1], points[cols + 2]); // 折叠、重叠
+        for(bool linear : { false, true }) {
+            CAPTURE(cols, rows, linear);
+            REQUIRE(f.Device.WarpMeshCopy(ref, src, clip, source, points.data(),
+                                          cols, rows, linear, clear));
+            // 对照单独提交的遮罩和接续网格通道的遮罩。
+            const bool mask = rows == 24 && linear;
+            if(mask)
+                REQUIRE(f.Device.MaskAlpha(ref, src, 2, 3, 0, 0, sw, sh, 128, 4,
+                                           5));
+            const auto dispatches =
+                SDL_GetNumberProperty(props, "krkr.mesh.dispatches", 0);
+            REQUIRE(dispatches > 0);
+            {
+                FrameSample sample;
+                {
+                    DrawBatchScope batch;
+                    // 两笔都需清屏，第二笔覆盖第一笔的清屏色与采样结果。
+                    for(unsigned i = 0; i < 2; ++i)
+                        REQUIRE(f.Device.DrawMotionGrid(
+                            dst, src, points.data(), cols, rows,
+                            i ? linear : !linear, i ? clear : ~clear));
+                    if(mask)
+                        REQUIRE(f.Device.MaskAlpha(dst, src, 2, 3, 0, 0, sw, sh,
+                                                   128, 4, 5));
+                }
+                CHECK(sample.counters.submit.calls == 1);
+                CHECK(sample.counters.gpu.draws == (mask ? 3 : 2));
+                CHECK(sample.counters.gpu.renderPasses == 2);
+                CHECK(sample.counters.gpu.vertexBytes == 0);
+                CHECK(sample.counters.gpu.readbackBytes == 0);
+                CHECK(SDL_GetNumberProperty(props, "krkr.mesh.dispatches", 0) ==
+                      dispatches);
+            }
+            REQUIRE(dst.Download());
+            REQUIRE(ref.Download());
+            for(int y = 0; y < h; ++y)
+                REQUIRE(std::memcmp(dst.GetScanLineForRead(y),
+                                    ref.GetScanLineForRead(y), w * 4) == 0);
+        }
     }
 }
 

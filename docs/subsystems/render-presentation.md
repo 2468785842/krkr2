@@ -230,6 +230,7 @@ GPU-only 落地后只保留渲染/诊断相关的活开关；已删除或作废�
 | `KRKR2_GPU_WARP_ALPHA` | **开** | 非预乘 `AlphaBlend` 和 `AlphaBlend_d` 的任意几何两趟路径默认放开，后者同时更新目标透明度，供 Motion 透明画布使用；`=0` 仅作诊断退回（退回时记 `warpAlpha` 拒绝） |
 | `KRKR2_GPU_RESIZE_COPY` | **开**（`=0` 仅作诊断） | `SetSize` 的 keepimage 写时复制在 GPU 上做重叠区 1:1 拷贝；默认等尺寸/改尺寸都走 GPU，`=0` 退回 CPU `CpuTexture2D` 行拷贝做对照 |
 | `KRKR2_GPU_MESH` | **开**（`=0` 仅作诊断） | MotionPlayer 曲面/网格由 `gpu_motion_mesh.comp` 直接写入顶点缓冲；`=0` 退回 CPU 生成顶点再上传 |
+| `KRKR2_MOTION_SLA_GRID` | 关 | 在 Vulkan 上试用精确分层的整图网格直绘，要求开启 GPU 网格、紧凑输入和合并清屏 |
 | `KRKR2_GPU_MOTION_STENCIL` | 关 | 允许 motionplayer 在自检通过时试用模板路径；默认保留精确图层合成（模板路径与精确路径不等价，见下） |
 | `KRKR2_CAPTURE_OVERLAY` | 关 | 截图包含宿主叠加层（视频/光标；不含 FPS） |
 | `KRKR2_CAPTURE`、`KRKR2_CAPTURE_REFERENCE`、`KRKR2_CAPTURE_FRAMES`、`KRKR2_CAPTURE_SIZE`、`KRKR2_AUTOKEY`、`KRKR2_AUTOCLICK` | 未设置 | 值型变量，不做布尔归一化；仅截帧/合成输入钩子使用 |
@@ -421,6 +422,11 @@ D24S8。macOS M3 上模板自检通过；其他平台需复跑。
   局部裁剪、保留不透明面的 Alpha、源目标相同、模板生效、转场和可能同步读图的位图图层树
   仍先调用 `FillRect`。合并被拒绝时也走原顺序，重试普通网格绘制，必要时回退到逐格仿射。
   `KRKR2_MOTION_MESH_CLEAR=0` 可关闭合并，计时字段见[游戏与交互测试](../guides/game-testing.md)。
+- **精确分层网格直绘**。`PlayerRenderTargets.cpp` 的 `drawSlaGrid` 复用上述目标检查与写时复制，
+  直接把最多 384 个已投影局部点交给同一设备的 `DrawMotionGrid`。顶点着色器按原三角形顺序
+  读取点和计算 UV，复用 `gpu_warp.frag`，省去通用网格缓存查找、计算派发和中间顶点缓冲。
+  每项仍绘入独立的真实子图层。启用自适应网格或局部上传、关闭紧凑输入、超出容量、
+  目标不兼容或直绘失败时保留 `Layer::MeshCopy` 路径。
 - **网格几何顶点缓存** `WarpMeshCopy` 按生成方式、源矩形、网格尺寸与实际生成输入查找设备级 LRU
   （最多 1024 项，专用顶点缓冲上限 16 MiB）。哈希索引只筛选候选，逐项核对几何、生成方式和曲面参数。
   命中后将节点移到链表尾端，淘汰时从表头移除，无需搬移其余网格。
@@ -713,10 +719,11 @@ GPU 合成"；唯一 GPU 管理器恒为 true；`IsSoftware()` 也恒为 true（
   `KRKR2_GLYPH_ATLAS=0` 退回每字形一张纹理），方案与淘汰策略见
   [字形图集方案](../../.agents/notes/proposed/architecture/2026-12-08-glyph-atlas-gpu.md)。
 - **`RemoveConstOpacity`** 的无源矩形调用由单纹理滤镜处理，跳过复制路径的几何拒绝计数。
-- **motionplayer/emoteplayer 遮罩**：`applyMotionAlphaMask` 的逐像素 alpha 合成已迁到
-  `Device::MaskAlpha` + `gpu_motionmask.frag`（`iTVPRenderManager::MaskAlpha`）；复合模板蒙版
-  (`stencilType & 4`) 按 krkrsdl3 `SetMask` 语义在蒙版 alpha < 128 时二值裁剪，其余 1/2/5/6
-  公式与旧 CPU 整数运算一致；仅非双驻留/非 RGBA 时保留 CPU 兜底。`KRKR2_GPU_STATS` 归因
+- **motionplayer/emoteplayer 遮罩**。`Device::MaskAlpha` 把遮罩录入当前绘制批次。
+  源、目标不同且无硬件模板时，复合遮罩（`flags & 4`）用 `gpu_motion_cut.frag` 只写 alpha，
+  源 alpha 小于 128 时清零，其余片元丢弃。无需目标快照，可接续同一目标的渲染通道。
+  自遮罩从整图快照分别读取源与目标，其余公式用 `gpu_motionmask.frag` 读取目标区域快照。
+  普通快照和绘制在同一命令缓冲内按顺序执行，开启硬件模板时保留单独的快照路径。`KRKR2_GPU_STATS` 归因
   `MotionAlphaMask` 接管。resize 默认 GPU 拷贝回归在 `sdlgpu_tests`：
   “texture resize keeps the overlap on the GPU by default”与“GPU motion mask matches CPU alpha composition”。
 - **9-patch**：`copy9Patch` 的九区绘制在 GPU（`Device::Patch9` + `gpu_patch9.frag`），标记边框解析
@@ -753,6 +760,8 @@ spirv-cross 给 MSL 分配的索引，两边改动要一起看。当前对应关
 | `gpu_patch9.frag` | `uSrc`=0、`uWX`=1、`uWY`=2 | `Slot0`=0、`Slot1`=1、`Slot2`=2 |
 | `gpu_gauss.frag` | `uSrc`=0、`uWeights`=1 | `Params`=0 |
 | `gpu_motionmask.frag` | `uSrc`=0（蒙版层）、`uDst`=1（目标快照） | `Slot0`=0（`dstX/dstY/srcX/srcY`）、`Slot1`=1（`dstBaseX/dstBaseY/threshold/flags\|stencilType<<8`） |
+| `gpu_motion_cut.frag` | `uSrc`=0（蒙版层） | `Origins`=0（目标与源矩形原点） |
+| `gpu_motion_grid.vert` | 无 | `Grid`=0（网格规格、目标和源尺寸、两点一组的坐标） |
 
 计算着色器的 storage binding 按 SDL_GPU 约定编号：只读 storage buffer 从 set 0 起，读写
 storage buffer 从 set 1 起，uniform 在 set 2。`gen_shaders.py` 对计算着色器生成的 MSL 按

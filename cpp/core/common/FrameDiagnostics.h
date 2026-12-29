@@ -89,6 +89,12 @@ namespace krkr::frame_stats {
         Metric snapshotBuild, snapshotReplay, blendReplay;
         unsigned presentCommands = 0, blendInstances = 0;
         Metric readbackWait, areaResizeWait, presentWait;
+        Metric windowCompose;
+        // MotionCompute 直接提交和等待，独立于渲染后端的 submit / wait。
+        Metric motionGpuSubmit, motionGpuWait;
+        unsigned motionTweenReads = 0, motionChannelReads = 0,
+                 motionStateReads = 0;
+        unsigned long long motionReadbackBytes = 0;
         unsigned presentDepth = 0, presentReady = 0;
         unsigned long long clearRestoreBytes = 0;
         Metric progress, draw, selection, geometry, tree;
@@ -100,6 +106,7 @@ namespace krkr::frame_stats {
         Metric slaMeshCall, meshClear, meshCompute;
         unsigned meshCombinedClears = 0;
         unsigned slaCopiedItems = 0, slaAffineItems = 0, slaMeshItems = 0;
+        unsigned slaDirectGrids = 0;
         // 5a 复制缓存命中次数：跳过 setSize 与 AffineCopy/MeshCopy，但仍
         // 由逐项循环写位置/类型/可见性/透明度。
         unsigned slaReusedItems = 0;
@@ -336,7 +343,8 @@ namespace krkr::frame_stats {
             "present_waits=%u present_wait_us=%.0f clear_restore_bytes=%llu "
             "present_commands=%u snapshot_build_us=%.3f "
             "snapshot_replay_us=%.3f blend_instances=%u blend_commands=%u "
-            "blend_replay_us=%.3f\n",
+            "blend_replay_us=%.3f window_compositions=%u "
+            "window_compose_us=%.3f\n",
             frame, s.update.ns / 1e3, s.present.ns / 1e3, s.eventWait.ns / 1e3,
             s.engineSteps, s.playerApi, s.events, s.continuous, s.windowUpdates,
             s.progress.calls, s.progressed.size(), s.maxDelta,
@@ -373,7 +381,8 @@ namespace krkr::frame_stats {
             s.presentReady, s.presentWait.calls, s.presentWait.ns / 1e3,
             s.clearRestoreBytes, s.presentCommands, s.snapshotBuild.ns / 1e3,
             s.snapshotReplay.ns / 1e3, s.blendInstances, s.blendReplay.calls,
-            s.blendReplay.ns / 1e3);
+            s.blendReplay.ns / 1e3, s.windowCompose.calls,
+            s.windowCompose.ns / 1e3);
         std::string depthHistogram;
         AppendHistogram(depthHistogram, m.depthHistogram);
         std::string playerDepthHistogram;
@@ -421,7 +430,11 @@ namespace krkr::frame_stats {
             "merged_mesh_cells=%u batched_mesh_items=%u "
             "reused_samples=%u clean_samples=%u reused_anchors=%u "
             "prepared_motions=%u "
-            "prepared_icons=%u\n",
+            "prepared_icons=%u motion_gpu_submits=%u motion_gpu_submit_us=%.3f "
+            "motion_gpu_waits=%u motion_gpu_wait_us=%.3f "
+            "motion_tween_reads=%u motion_channel_reads=%u "
+            "motion_state_reads=%u motion_readback_bytes=%llu "
+            "sla_direct_grids=%u\n",
             frame, m.entries,
             m.calls[static_cast<unsigned>(MotionCallKind::FrameProgress)],
             m.calls[static_cast<unsigned>(MotionCallKind::UpdateLayers)],
@@ -477,7 +490,10 @@ namespace krkr::frame_stats {
             s.changedVertices, s.groupHits, s.groupStores, s.groupEvictions,
             s.groupBytes, s.mergedMeshCells, s.batchedMeshItems,
             s.reusedSamples, s.cleanSamples, s.reusedAnchors, s.preparedMotions,
-            s.preparedIcons);
+            s.preparedIcons, s.motionGpuSubmit.calls,
+            s.motionGpuSubmit.ns / 1e3, s.motionGpuWait.calls,
+            s.motionGpuWait.ns / 1e3, s.motionTweenReads, s.motionChannelReads,
+            s.motionStateReads, s.motionReadbackBytes, s.slaDirectGrids);
         std::fflush(out);
     }
 } // namespace krkr::frame_stats
