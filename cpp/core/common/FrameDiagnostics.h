@@ -130,6 +130,10 @@ namespace krkr::frame_stats {
         unsigned reloadNodeHits = 0, reloadNodeMisses = 0;
         unsigned projectionHits = 0, projectionMisses = 0;
         unsigned parallelCharacters = 0, parallelProjectionVertices = 0;
+        unsigned parallelProjectionRoots = 0, parallelSurfaceBatches = 0,
+                 parallelSurfaceNodes = 0;
+        unsigned motionDeferred = 0, motionMaterialized = 0,
+                 motionBatchLayers = 0, motionBatches = 0;
         unsigned retainedItems = 0, retainedCommands = 0, changedVertices = 0;
         unsigned mergedMeshCells = 0, batchedMeshItems = 0;
         unsigned groupHits = 0, groupStores = 0, groupEvictions = 0;
@@ -434,7 +438,10 @@ namespace krkr::frame_stats {
             "motion_gpu_waits=%u motion_gpu_wait_us=%.3f "
             "motion_tween_reads=%u motion_channel_reads=%u "
             "motion_state_reads=%u motion_readback_bytes=%llu "
-            "sla_direct_grids=%u\n",
+            "sla_direct_grids=%u parallel_projection_roots=%u "
+            "parallel_surface_batches=%u parallel_surface_nodes=%u "
+            "motion_deferred=%u motion_materialized=%u "
+            "motion_batch_layers=%u motion_batches=%u\n",
             frame, m.entries,
             m.calls[static_cast<unsigned>(MotionCallKind::FrameProgress)],
             m.calls[static_cast<unsigned>(MotionCallKind::UpdateLayers)],
@@ -493,7 +500,10 @@ namespace krkr::frame_stats {
             s.preparedIcons, s.motionGpuSubmit.calls,
             s.motionGpuSubmit.ns / 1e3, s.motionGpuWait.calls,
             s.motionGpuWait.ns / 1e3, s.motionTweenReads, s.motionChannelReads,
-            s.motionStateReads, s.motionReadbackBytes, s.slaDirectGrids);
+            s.motionStateReads, s.motionReadbackBytes, s.slaDirectGrids,
+            s.parallelProjectionRoots, s.parallelSurfaceBatches,
+            s.parallelSurfaceNodes, s.motionDeferred, s.motionMaterialized,
+            s.motionBatchLayers, s.motionBatches);
         std::fflush(out);
     }
 } // namespace krkr::frame_stats

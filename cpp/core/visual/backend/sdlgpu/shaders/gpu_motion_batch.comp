@@ -1,0 +1,75 @@
+#version 450
+
+// 每个调用独占一个目标像素，按提交顺序合成覆盖它的所有 1:1 图层。
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D atlas;
+layout(set = 0, binding = 1) uniform sampler2D opacityTable;
+layout(set = 0, binding = 2) uniform sampler2D negativeMulTable;
+layout(set = 1, binding = 0, rgba8) uniform image2D dst;
+
+struct Layer {
+    ivec2 dstOrigin;
+    ivec2 srcOrigin;
+    ivec2 extent;
+    uint opacity;
+    uint op;
+};
+
+layout(set = 2, binding = 0, std140) uniform Batch {
+    ivec2 origin;
+    ivec2 shift;
+    uvec4 columns[8];
+    uvec4 rows[8];
+    Layer layers[32];
+} batch;
+
+// 对应 gpu_alpha.comp。每一步保留 8 位整数结果，不能把多层权重相乘后才取整。
+uint blend(uint d, uint s, uint opacity, uint updateAlpha) {
+    uint sa = s >> 24;
+    uint da = d >> 24;
+    uint a = opacity == 255u ? sa : (sa * opacity) >> 8;
+    if (updateAlpha != 0u) {
+        if (opacity == 255u) {
+            if (sa == 0u)
+                return d;
+            if (sa == 255u || da == 0u)
+                return s;
+        }
+        ivec2 index = ivec2(da, a);
+        a = uint(texelFetch(opacityTable, index, 0).r * 255.0 + 0.5);
+        da = uint(texelFetch(negativeMulTable, index, 0).r * 255.0 + 0.5);
+    }
+    uint rb = d & 0x00ff00ffu;
+    uint g = d & 0x0000ff00u;
+    rb = (rb + (((s & 0x00ff00ffu) - rb) * a >> 8)) & 0x00ff00ffu;
+    g = (g + (((s & 0x0000ff00u) - g) * a >> 8)) & 0x0000ff00u;
+    return rb | g | (da << 24);
+}
+
+void main() {
+    ivec2 offset = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 tile = offset >> batch.shift;
+    uint mask = batch.columns[tile.x >> 2][tile.x & 3] &
+                batch.rows[tile.y >> 2][tile.y & 3];
+    ivec2 pixel = batch.origin + offset;
+    uint original = 0u;
+    uint result = 0u;
+    bool loaded = false;
+    while (mask != 0u) {
+        Layer layer = batch.layers[findLSB(mask)];
+        mask &= mask - 1u;
+        ivec2 local = pixel - layer.dstOrigin;
+        // 也排除末组补齐出来的调用。通过精确矩形检查后才可读写目标。
+        if (any(greaterThanEqual(uvec2(local), uvec2(layer.extent))))
+            continue;
+        if (!loaded) {
+            original = packUnorm4x8(imageLoad(dst, pixel));
+            result = original;
+            loaded = true;
+        }
+        uint s = packUnorm4x8(texelFetch(atlas, layer.srcOrigin + local, 0));
+        result = layer.op == 2u ? s : blend(result, s, layer.opacity, layer.op);
+    }
+    if (result != original)
+        imageStore(dst, pixel, unpackUnorm4x8(result));
+}

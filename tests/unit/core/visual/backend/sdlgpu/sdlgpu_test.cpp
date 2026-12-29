@@ -8487,6 +8487,185 @@ TEST_CASE("GPU light contrast and gaussian blur match the CPU formula") {
     }
 }
 
+TEST_CASE("motion ordered copy preserves barriers and script edits") {
+    using namespace krkr::sdl::gpu;
+    using Op = HybridTexture::MotionOp;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    auto &device = f.Device;
+    if(!device.CanBatchMotion())
+        SKIP("Vulkan compact grids or storage blending disabled");
+    constexpr int w = 17, h = 13;
+    const tTVPRect full(0, 0, w, h), clip(1, 2, 16, 12);
+    std::vector<uint8_t> pixels(w * h * 4), zero(w * h * 4, 0);
+    for(size_t i = 0; i < pixels.size(); ++i)
+        pixels[i] = static_cast<uint8_t>(i % 4 == 3 ? 0 : i + 1);
+    LocalTexture image(w, h, pixels), empty(w, h, zero), one(w, h, zero),
+        two(w, h, zero);
+    HybridTexture src(device, &image), layer(device, &empty), a(device, &one),
+        b(device, &two);
+    tTVPPointD points[] = { { 0, 0 }, { w, 0 }, { 0, h }, { w, h } };
+    REQUIRE(a.EnsureGpu());
+    REQUIRE(b.EnsureGpu());
+    REQUIRE(device.EnsureLookupTables());
+    // 先创建过 GPU 存储时也不能暴露旧的像素。
+    REQUIRE(layer.FillWhole(0xff000000));
+    REQUIRE(layer.DeferMotionGrid(src, points, 2, 2, false, 0));
+    Texture reference(device, w, h, nullptr, 0, false);
+    REQUIRE(device.WarpMeshCopy(reference, *src.Gpu(), full, full, points, 2, 2,
+                                false, 0));
+    REQUIRE(reference.Download());
+    CHECK_FALSE(layer.GpuCurrent());
+    CHECK_FALSE(layer.TryCompositeMotion(&a, full, full, 255, Op::Copy));
+    points[0] = { w, h };
+    FrameSample frame;
+    {
+        DrawBatchScope batch;
+        CHECK_FALSE(layer.TryCompositeMotion(&src, full, full, 255, Op::Copy));
+        CHECK_FALSE(layer.TryCompositeMotion(&a, full, clip, 255, Op::Copy));
+        a.AddRef();
+        CHECK_FALSE(layer.TryCompositeMotion(&a, full, full, 255, Op::Copy));
+        a.Release();
+        REQUIRE(layer.TryCompositeMotion(&a, clip, clip, 255, Op::Copy));
+        REQUIRE(layer.TryCompositeMotion(&b, full, full, 255, Op::Copy));
+        REQUIRE(
+            layer.TryCompositeMotion(&b, clip, clip, 255, Op::AlphaOnAlpha));
+        // CPU 在合成提交后改写子层，不得污染已经排队的图像。
+        layer.BeginCpuWrite({ 0, 0, 1, 1 }, false);
+        auto *row = static_cast<uint8_t *>(layer.GetScanLineForWrite(0));
+        REQUIRE(row);
+        std::memset(row, 0xef, 4);
+        layer.EndCpuWrite();
+    }
+    CHECK(frame.counters.motionBatchLayers == 3);
+    CHECK(frame.counters.motionBatches == 2);
+    CHECK(frame.counters.motionMaterialized == 1);
+    CHECK(src.IsIndependent());
+    REQUIRE(a.SyncToSoftware());
+    REQUIRE(b.SyncToSoftware());
+    REQUIRE(layer.SyncToSoftware());
+    for(int y = 0; y < h; ++y) {
+        CAPTURE(y);
+        const auto *expected =
+            static_cast<const uint8_t *>(reference.GetScanLineForRead(y));
+        const auto *partial =
+            static_cast<const uint8_t *>(a.GetScanLineForRead(y));
+        const auto *edited =
+            static_cast<const uint8_t *>(layer.GetScanLineForRead(y));
+        REQUIRE(std::memcmp(b.GetScanLineForRead(y), expected, w * 4) == 0);
+        for(int x = 0; x < w; ++x) {
+            bool inside = x >= clip.left && x < clip.right && y >= clip.top &&
+                y < clip.bottom;
+            REQUIRE(std::memcmp(partial + x * 4,
+                                inside ? expected + x * 4 : zero.data(),
+                                4) == 0);
+            if(!x && !y)
+                REQUIRE(std::memcmp(edited, "\xef\xef\xef\xef", 4) == 0);
+            else
+                REQUIRE(std::memcmp(edited + x * 4, expected + x * 4, 4) == 0);
+        }
+    }
+    // 整幅覆写不必先物化待丢弃的网格。
+    REQUIRE(layer.DeferMotionGrid(src, points, 2, 2, true, 0));
+    REQUIRE(layer.FillWhole(0xff010203));
+    CHECK_FALSE(layer.HasDeferredMotion());
+    CHECK(src.IsIndependent());
+    CHECK(frame.counters.motionMaterialized == 1);
+}
+
+TEST_CASE("motion ordered composition matches separate clipped grid layers") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    auto &device = f.Device;
+    if(!device.CanBatchMotion())
+        SKIP("Vulkan compact grids or storage blending disabled");
+
+    constexpr int w = 61, h = 47, sw = 49, sh = 39, dw = 97, dh = 80;
+    constexpr uint32_t clear = 0x00ffffff;
+    std::vector<uint8_t> pixels(sw * sh * 4), initial(dw * dh * 4);
+    for(auto *p : { &pixels, &initial })
+        for(size_t i = 0; i < p->size(); ++i)
+            (*p)[i] = static_cast<uint8_t>((i * 213u) ^ (i >> 3));
+    LocalTexture source(sw, sh, pixels), canvas(dw, dh, initial);
+    HybridTexture src(device, &source), dst(device, &canvas);
+    REQUIRE(src.EnsureGpu());
+    REQUIRE(dst.EnsureGpu());
+    REQUIRE(device.EnsureLookupTables());
+    Texture expected(device, dw, dh, initial.data(), dw * 4, false);
+    Texture part(device, w, h, nullptr, 0, false);
+    REQUIRE(expected.Upload());
+    std::vector<std::unique_ptr<LocalTexture>> storage;
+    std::vector<std::unique_ptr<HybridTexture>> layers;
+    auto region = [](int i) {
+        return BlendRegion{ (i * 13) % 35, (i * 7) % 32, w - 5, h - 4,
+                            i % 5,         i % 4,        w - 5, h - 4 };
+    };
+    auto opacity = [](int i) { return i % 3 == 0 ? 255 : 73 + i * 3; };
+    // 七个角色，各五个部件，覆盖 32 笔批次边界、第二行图集和重叠区域。
+    for(int i = 0; i < 35; ++i) {
+        std::array<tTVPPointD, 81> points;
+        for(int y = 0; y < 9; ++y)
+            for(int x = 0; x < 9; ++x)
+                points[y * 9 + x] = {
+                    0.375 + (w - 1.) * x / 8 + (y + i) % 3 * 0.25,
+                    -0.125 + (h - 1.) * y / 8 + (x + i) % 3 * 0.125
+                };
+        if(i % 4 == 1)
+            std::swap(points[11], points[12]);
+        storage.emplace_back(std::make_unique<LocalTexture>(
+            w, h, std::vector<uint8_t>(w * h * 4)));
+        layers.emplace_back(
+            std::make_unique<HybridTexture>(device, storage.back().get()));
+        REQUIRE(layers.back()->DeferMotionGrid(src, points.data(), 9, 9, i % 2,
+                                               clear));
+        REQUIRE(layers.back()->Gpu() == nullptr);
+        REQUIRE(device.DrawMotionGrid(part, *src.Gpu(), points.data(), 9, 9,
+                                      i % 2, clear));
+        const auto op =
+            i % 2 ? DstBlendOp::AlphaBlend : DstBlendOp::AlphaBlendD;
+        REQUIRE(device.BlendWithDst(expected, part, op, opacity(i), 0, nullptr,
+                                    region(i)));
+    }
+    CHECK_FALSE(src.IsIndependent());
+    {
+        FrameSample frame;
+        {
+            DrawBatchScope batch;
+            for(int i = 0; i < 35; ++i) {
+                auto r = region(i);
+                REQUIRE(layers[i]->TryCompositeMotion(
+                    &dst, { r.x, r.y, r.x + r.w, r.y + r.h },
+                    { r.srcX, r.srcY, r.srcX + r.w, r.srcY + r.h }, opacity(i),
+                    i % 2 == 0 ? HybridTexture::MotionOp::AlphaOnAlpha
+                               : HybridTexture::MotionOp::Alpha));
+            }
+        }
+        CHECK(frame.counters.motionBatchLayers == 35);
+        CHECK(frame.counters.motionBatches == 2);
+        CHECK(frame.counters.gpu.renderPasses == 2);
+        CHECK(frame.counters.motionMaterialized == 0);
+        CHECK(frame.counters.gpu.readbackBytes == 0);
+    }
+    REQUIRE(dst.SyncToSoftware());
+    REQUIRE(expected.Download());
+    for(int y = 0; y < dh; ++y) {
+        CAPTURE(y);
+        REQUIRE(std::memcmp(dst.GetScanLineForRead(y),
+                            expected.GetScanLineForRead(y), dw * 4) == 0);
+    }
+    // 脚本读取最后一项时，必须得到完整网格，包括合成时裁掉的边缘。
+    REQUIRE(part.Download());
+    REQUIRE(layers.back()->SyncToSoftware());
+    for(int y = 0; y < h; ++y)
+        REQUIRE(std::memcmp(layers.back()->GetScanLineForRead(y),
+                            part.GetScanLineForRead(y), w * 4) == 0);
+    layers.clear();
+    CHECK(src.IsIndependent());
+}
+
 TEST_CASE("motion grid vertex path matches the ordered compute mesh") {
     using namespace krkr::sdl::gpu;
     GpuFixture f;

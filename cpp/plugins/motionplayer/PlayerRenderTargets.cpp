@@ -41,8 +41,10 @@ namespace motion {
                          const std::vector<tTVPPointD> &points, int cols,
                          int rows) {
             using namespace krkr::sdl::gpu;
+            static const bool batch =
+                krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_BATCH", false);
             static const bool enabled =
-                krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_SLA_GRID", false) &&
+                krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_SLA_GRID", batch) &&
                 !krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_ADAPTIVE_LOD",
                                              false) &&
                 !krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_PARTIAL_UPLOAD",
@@ -72,13 +74,20 @@ namespace motion {
             // GetTextureForRender 处理脚本持有的位图和复制缓存的写时分离。
             auto *dst = dynamic_cast<HybridTexture *>(
                 target->GetTextureForRender(false, &layer.GetClip()));
-            if(!dst || device != dst->OwnerDevice() ||
-               !dst->EnsureGpuAllocated() || !src->EnsureGpu() ||
-               !device->DrawMotionGrid(
-                   *dst->Gpu(), *src->Gpu(), points.data(), cols, rows,
-                   motionStretchType() != stNearest, layer.GetNeutralColor()))
+            if(!dst || device != dst->OwnerDevice())
                 return false;
-            dst->MarkGpuModified();
+            const bool linear = motionStretchType() != stNearest;
+            const auto clear = layer.GetNeutralColor();
+            if(!batch ||
+               !dst->DeferMotionGrid(*src, points.data(), cols, rows, linear,
+                                     clear)) {
+                if(!dst->EnsureGpuAllocated() || !src->EnsureGpu() ||
+                   !device->DrawMotionGrid(*dst->Gpu(), *src->Gpu(),
+                                           points.data(), cols, rows, linear,
+                                           clear))
+                    return false;
+                dst->MarkGpuModified();
+            }
             layer.NotifyMeshDraw(true);
             if(auto *stats = krkr::frame_stats::current) {
                 ++stats->meshCombinedClears;

@@ -4,6 +4,7 @@
 #include "SdlGpuDeviceContract.h"
 #include "GpuOperatorRegistry.h"
 #include "SdlGpuMeshCompute.h"
+#include "SdlGpuMotionBatch.h"
 #include "MotionGridLod.h"
 #include "MotionMesh.h"
 
@@ -36,6 +37,7 @@
 #include <cstring>
 #include <iterator>
 #include <mutex>
+#include <stdexcept>
 
 
 extern "C" {
@@ -160,8 +162,51 @@ namespace krkr::sdl::gpu {
             SDL_GPUCopyPass *copy = nullptr;
             SDL_GPUCommandBuffer *cmd = nullptr;
         };
+        bool EncodeSingleAlpha(SDL_GPUCommandBuffer *cmd,
+                               SDL_GPUComputePipeline *alphaCompute,
+                               SDL_GPUTexture *dst, SDL_GPUTexture *src,
+                               SDL_GPUTexture *opacityTable,
+                               SDL_GPUTexture *negativeTable,
+                               SDL_GPUSampler *sampler,
+                               const MotionBlend &region) {
+            SDL_GPUStorageTextureReadWriteBinding output{};
+            output.texture = dst;
+            // 每次只发一笔。下一笔可能覆盖相同像素，必须跨 pass 同步。
+            auto *pass = SDL_BeginGPUComputePass(cmd, &output, 1, nullptr, 0);
+            if(!pass)
+                return false;
+            SDL_GPUTextureSamplerBinding inputs[3] = {
+                { src, sampler },
+                { opacityTable, sampler },
+                { negativeTable, sampler }
+            };
+            SDL_PushGPUComputeUniformData(cmd, 0, &region, sizeof(region));
+            SDL_BindGPUComputePipeline(pass, alphaCompute);
+            SDL_BindGPUComputeSamplers(pass, 0, inputs, 3);
+            SDL_DispatchGPUCompute(pass, (region.width + 7u) / 8u,
+                                   (region.height + 7u) / 8u, 1);
+            SDL_EndGPUComputePass(pass);
+            return true;
+        }
+
+        // 以窗口最终层序为准。图集只在当前渲染通道内分配，结束时一次性
+        // 读取目标、按顺序混合，并把结果写回原目标。图集内没有跨帧引用。
+        constexpr int MotionAtlasSize = 1024;
+        struct MotionCommands {
+            SDL_GPUComputePipeline *single = nullptr;
+            SDL_GPUCommandBuffer *cmd = nullptr;
+            SDL_GPUComputePipeline *pipeline = nullptr;
+            SDL_GPUTexture *dst = nullptr, *opacity = nullptr,
+                           *negative = nullptr;
+            SDL_GPUSampler *sampler = nullptr;
+            MotionBlend layers[MaxMotionBlends];
+            int count = 0;
+            int x = 0, y = 0, bottom = 0;
+            uint32_t clear = 0;
+        };
         struct DrawBatch {
             BlendInstances instances;
+            MotionCommands motion;
             SDL_GPUDevice *device = nullptr;
             SDL_GPUCommandBuffer *pending = nullptr;
             SDL_GPURenderPass *pass = nullptr;
@@ -223,6 +268,31 @@ namespace krkr::sdl::gpu {
             FinishInstances();
             if(draws.pass)
                 SDL_EndGPURenderPass(draws.pass);
+            auto &batch = draws.motion;
+            if(batch.count) {
+                if(!EncodeMotionBlends(batch.cmd, batch.pipeline, batch.dst,
+                                       draws.target, batch.opacity,
+                                       batch.negative, batch.sampler,
+                                       batch.layers, batch.count)) {
+                    // 批量编码只会在发出调度之前失败，按原序退回逐层计算。
+                    for(int i = 0; i < batch.count; ++i) {
+                        if(!EncodeSingleAlpha(batch.cmd, batch.single,
+                                              batch.dst, draws.target,
+                                              batch.opacity, batch.negative,
+                                              batch.sampler, batch.layers[i])) {
+                            SDL_LogError(SDL_LOG_CATEGORY_GPU,
+                                         "motion blend encoding failed: %s",
+                                         SDL_GetError());
+                            break;
+                        }
+                    }
+                } else if(auto *stats = frame_stats::current) {
+                    ++stats->motionBatches;
+                    stats->motionBatchLayers += batch.count;
+                }
+                batch.count = 0;
+                batch.dst = nullptr;
+            }
             draws.pass = nullptr;
             draws.target = nullptr;
             draws.blendSnapshot = nullptr;
@@ -605,6 +675,11 @@ namespace krkr::sdl::gpu {
             return used != 0 && scratchEpoch - used > kIdleFrames;
         };
         TransferStats &stats = Transfers();
+        if(motionAtlas && idle(motionAtlasUsed)) {
+            motionAtlas.reset();
+            motionAtlasUsed = 0;
+            ++stats.scratchReaps;
+        }
         if(blendAtlas && idle(blendAtlasUsed)) {
             blendAtlas.reset();
             blendAtlasUsed = 0;
@@ -701,6 +776,8 @@ namespace krkr::sdl::gpu {
 
     void Device::Reset() {
         FlushDraws(krkr::render_metrics::FlushReason::Reset);
+        motionAtlas.reset();
+        motionAtlasUsed = 0;
         // 常驻查表纹理与快照池都属于这个设备，必须在销毁设备前释放。
         // 快照池尤其容易漏：它只是混合路径内部的暂存纹理，`Owner` 又是同一个
         // Device 对象，所以 Create→Reset→Create 之后旧纹理句柄看起来"还在"，
@@ -785,6 +862,10 @@ namespace krkr::sdl::gpu {
             if(alphaCompute) {
                 SDL_ReleaseGPUComputePipeline(dev, alphaCompute);
                 alphaCompute = nullptr;
+            }
+            if(motionBlendPipeline) {
+                SDL_ReleaseGPUComputePipeline(dev, motionBlendPipeline);
+                motionBlendPipeline = nullptr;
             }
             if(blurScratch) {
                 krkr::render_metrics::AdjustRawTextureBytes(
@@ -1419,7 +1500,8 @@ namespace krkr::sdl::gpu {
             if(draws.uploads[i] == this)
                 draws.uploads[i] = nullptr;
         if(draws.blendSnapshot == this ||
-           (GpuTexture && draws.target == GpuTexture))
+           (GpuTexture &&
+            (draws.target == GpuTexture || draws.motion.dst == GpuTexture)))
             EndDrawPass();
         // 队列里的供给上传还引用着这张纹理：先把它们落盘再释放 GPU 纹理，
         // 否则批里的 Texture*/GPU 句柄会悬垂（flush 之后立刻丢弃也无害）。
@@ -2432,6 +2514,113 @@ namespace krkr::sdl::gpu {
         return true;
     }
 
+    struct HybridTexture::MotionGrid {
+        // 额外引用让原生位图下次修改源图时先执行 Independ。
+        // 只引用普通纹理，不形成延迟网格之间的环。
+        HybridTexture *source = nullptr;
+        std::vector<tTVPPointD> points;
+        int cols, rows;
+        bool linear;
+        uint32_t clear;
+        ~MotionGrid() {
+            if(source)
+                source->Release();
+        }
+    };
+
+    bool HybridTexture::DeferMotionGrid(HybridTexture &source,
+                                        const tTVPPointD *points, int cols,
+                                        int rows, bool linear, uint32_t clear) {
+        if(!points || cols < 2 || rows < 2 ||
+           cols > Device::MaxMotionGridPoints / rows || &source == this ||
+           Owner != source.Owner || source.motionGrid || writeDepth ||
+           source.writeDepth || !IsIndependent() || IsStatic() || Width <= 0 ||
+           Height <= 0 || Width > MotionAtlasSize || Height > MotionAtlasSize ||
+           source.GetFormat() != TVPTextureFormat::RGBA ||
+           GetFormat() != TVPTextureFormat::RGBA || !Owner->CanBatchMotion() ||
+           !Owner->PrepareMotionGrid() || !source.EnsureGpu())
+            return false;
+        auto *dev = static_cast<SDL_GPUDevice *>(Owner->Handle());
+        if(!Owner->motionBlendPipeline) {
+            Owner->motionBlendPipeline = CreateMotionBlendPipeline(dev);
+            if(!Owner->motionBlendPipeline)
+                return false;
+        }
+        if(!motionGrid)
+            motionGrid = std::make_unique<MotionGrid>();
+        auto &g = *motionGrid;
+        g.points.assign(points, points + cols * rows);
+        if(g.source != &source) {
+            source.AddRef();
+            if(g.source)
+                g.source->Release();
+            g.source = &source;
+        }
+        g.cols = cols;
+        g.rows = rows;
+        g.linear = linear;
+        g.clear = clear;
+        // 丢弃旧内容，保留已分配的存储供遮罩和脚本读图复用。
+        MarkGpuModified();
+        if(auto *stats = frame_stats::current)
+            ++stats->motionDeferred;
+        return true;
+    }
+
+    bool HybridTexture::MaterializeMotionGrid() {
+        const auto &g = *motionGrid;
+        if(!AllocateStorage() || !g.source->EnsureGpu() ||
+           !Owner->EncodeMotionGrid(*GpuTexture, *g.source->Gpu(),
+                                    g.points.data(), g.cols, g.rows, g.linear,
+                                    g.clear, Width, Height, nullptr))
+            return false;
+        motionGrid.reset();
+        if(auto *stats = frame_stats::current)
+            ++stats->motionMaterialized;
+        return true;
+    }
+
+    void HybridTexture::RequireMotionPixels() {
+        if(motionGrid && !MaterializeMotionGrid())
+            throw std::runtime_error("Failed to materialize MotionPlayer grid");
+    }
+
+    bool HybridTexture::TryCompositeMotion(HybridTexture *target,
+                                           const tTVPRect &dst,
+                                           const tTVPRect &src, int opacity,
+                                           MotionOp op) {
+        if(!motionGrid || !target || !draws.depth || Owner->StencilActive() ||
+           target == this || target == motionGrid->source ||
+           !target->IsIndependent() || target->IsStatic() ||
+           target->GetFormat() != TVPTextureFormat::RGBA || opacity < 1 ||
+           opacity > 255 || src.left < 0 || src.top < 0 || src.right > Width ||
+           src.bottom > Height || src.is_empty() || dst.left < 0 ||
+           dst.top < 0 || dst.is_empty() ||
+           dst.right > static_cast<int>(target->GetWidth()) ||
+           dst.bottom > static_cast<int>(target->GetHeight()) ||
+           src.get_width() != dst.get_width() ||
+           src.get_height() != dst.get_height())
+            return false;
+        if(target->Owner != Owner || target->writeDepth || !target->EnsureGpu())
+            return false;
+        const auto &g = *motionGrid;
+        const MotionBlend blend{ dst.left,        dst.top,
+                                 src.left,        src.top,
+                                 src.get_width(), src.get_height(),
+                                 opacity,         static_cast<int>(op) };
+        if(!g.source->EnsureGpu() ||
+           !Owner->EncodeMotionGrid(*target->Gpu(), *g.source->Gpu(),
+                                    g.points.data(), g.cols, g.rows, g.linear,
+                                    g.clear, Width, Height, &blend))
+            return false;
+        if(!dst.left && !dst.top && dst.right == target->Width &&
+           dst.bottom == target->Height)
+            target->MarkGpuModified();
+        else
+            target->MarkGpuModifiedRect(dst);
+        return true;
+    }
+
     HybridTexture::HybridTexture(Device &device, iTVPTexture2D *software) :
         iTVPTexture2D(static_cast<tjs_int>(software->GetWidth()),
                       static_cast<tjs_int>(software->GetHeight())),
@@ -3159,6 +3348,7 @@ namespace krkr::sdl::gpu {
     }
 
     void HybridTexture::BeginCpuWrite(const tTVPRect &rc, bool materialize) {
+        RequireMotionPixels();
         ++writeDepth;
         if(writeDepth == 1) {
             writeTouched = false;
@@ -3212,6 +3402,7 @@ namespace krkr::sdl::gpu {
     }
 
     void HybridTexture::EnsureCpuRect(const tTVPRect &rc) {
+        RequireMotionPixels();
         tTVPRect clipped;
         if(!ClipToTexture(rc, clipped))
             return;
@@ -3269,6 +3460,8 @@ namespace krkr::sdl::gpu {
     }
 
     bool HybridTexture::EnsureGpu() {
+        if(motionGrid)
+            return MaterializeMotionGrid();
         // GPU 副本已经是最新的（没有待上传的脏矩形，且内容有效）：不必搬运。
         // t23/F5：批量供给上传失败会把 GpuValid 清掉——此时不能早退，必须走下面
         // 的整层上传路径重新传一次。
@@ -3408,6 +3601,8 @@ namespace krkr::sdl::gpu {
     }
 
     bool HybridTexture::SnapshotFrame(std::unique_ptr<Texture> &snapshot) {
+        if(motionGrid && !MaterializeMotionGrid())
+            return false;
         if(!GpuCurrent() || gpuNewer.Empty() ||
            GetFormat() != TVPTextureFormat::RGBA)
             return false;
@@ -3433,12 +3628,13 @@ namespace krkr::sdl::gpu {
             return false;
         // 失败时不留下只有分配、没有有效内容的 GPU 副本。
         const bool fresh = !GpuTexture;
-        if(!EnsureGpuAllocated() ||
+        if(!AllocateStorage() ||
            !Owner->FillRect(*GpuTexture, 0, 0, Width, Height, color, true, 0)) {
             if(fresh)
                 GpuTexture.reset();
             return false;
         }
+        motionGrid.reset();
         MarkGpuModified();
         clearColor =
             GetFormat() == TVPTextureFormat::Gray ? color & 255u : color;
@@ -3447,6 +3643,10 @@ namespace krkr::sdl::gpu {
     }
 
     bool HybridTexture::EnsureGpuAllocated() {
+        return motionGrid ? MaterializeMotionGrid() : AllocateStorage();
+    }
+
+    bool HybridTexture::AllocateStorage() {
         if(!GpuTexture) {
             // t19：Gray（8bpp 覆盖率）位图也有 GPU 副本（R8_UNORM），
             // 填充/采样走 GPU；宽度按像素字节数（Gray=1B/px）。
@@ -3461,6 +3661,7 @@ namespace krkr::sdl::gpu {
     }
 
     void HybridTexture::EnsureCpu() {
+        RequireMotionPixels();
         const bool rebuilding = cpuMissing;
         if(cpuMissing) {
             if(!Software->AllocCpuPixels())
@@ -3509,7 +3710,8 @@ namespace krkr::sdl::gpu {
     }
 
     bool HybridTexture::DropCpuPixels() {
-        if(!gpuAuthority || cpuMissing || !GpuTexture || !cpuNewer.Empty())
+        if(!gpuAuthority || cpuMissing || (!GpuTexture && !motionGrid) ||
+           !cpuNewer.Empty())
             return false;
         // 常驻模型：GPU 是像素权威，任何尺寸的纹理在 GPU 落笔后都释放 CPU
         // 镜像；需要 CPU 像素时再按矩形物化（不再有 1MB 阈值）。
@@ -3591,6 +3793,8 @@ namespace krkr::sdl::gpu {
     }
 
     bool HybridTexture::SyncToSoftware() {
+        if(motionGrid && !MaterializeMotionGrid())
+            return false;
         if(cpuMissing) {
             if(!Software->AllocCpuPixels())
                 return false;
@@ -4199,30 +4403,14 @@ namespace krkr::sdl::gpu {
         auto *sampler = NearestSampler();
         if(!sampler || !EnsureLookupTables())
             return false;
-        SDL_GPUStorageTextureReadWriteBinding output{};
-        output.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
-        // 每次只发一笔。下一笔可能覆盖相同像素，必须跨 pass 同步。
-        auto *pass = SDL_BeginGPUComputePass(cmd, &output, 1, nullptr, 0);
-        if(!pass)
-            return false;
-        SDL_GPUTextureSamplerBinding inputs[3] = {
-            { static_cast<SDL_GPUTexture *>(src.GpuHandle()), sampler },
-            { static_cast<SDL_GPUTexture *>(opacityOnOpacityTable->GpuHandle()),
-              sampler },
-            { static_cast<SDL_GPUTexture *>(negativeMulTable->GpuHandle()),
-              sampler }
-        };
-        const int32_t params[8] = {
-            region.x, region.y, region.srcX, region.srcY,
-            region.w, region.h, opacity,     op == DstBlendOp::AlphaBlendD
-        };
-        SDL_PushGPUComputeUniformData(cmd, 0, params, sizeof(params));
-        SDL_BindGPUComputePipeline(pass, alphaCompute);
-        SDL_BindGPUComputeSamplers(pass, 0, inputs, 3);
-        SDL_DispatchGPUCompute(pass, (region.w + 7u) / 8u, (region.h + 7u) / 8u,
-                               1);
-        SDL_EndGPUComputePass(pass);
-        return true;
+        return EncodeSingleAlpha(
+            cmd, alphaCompute, static_cast<SDL_GPUTexture *>(dst.GpuHandle()),
+            static_cast<SDL_GPUTexture *>(src.GpuHandle()),
+            static_cast<SDL_GPUTexture *>(opacityOnOpacityTable->GpuHandle()),
+            static_cast<SDL_GPUTexture *>(negativeMulTable->GpuHandle()),
+            sampler,
+            { region.x, region.y, region.srcX, region.srcY, region.w, region.h,
+              opacity, op == DstBlendOp::AlphaBlendD });
     }
 
     bool Device::BlendWithDst(Texture &dst, Texture &src, DstBlendOp op,
@@ -5913,6 +6101,12 @@ namespace krkr::sdl::gpu {
            dst.GetFormat() != TVPTextureFormat::RGBA ||
            src.GetFormat() != TVPTextureFormat::RGBA)
             return false;
+        return PrepareMotionGrid() && dst.EnsureAllocated() &&
+            EncodeMotionGrid(dst, src, points, cols, rows, linear, clearColor,
+                             dst.GetWidth(), dst.GetHeight(), nullptr);
+    }
+
+    bool Device::PrepareMotionGrid() {
         auto *dev = static_cast<SDL_GPUDevice *>(device);
         if(!motionGridPipeline) {
             motionGridPipeline =
@@ -5923,17 +6117,40 @@ namespace krkr::sdl::gpu {
         } else {
             ++Transfers().pipelineHits;
         }
-        auto *sampler = NearestSampler();
-        if(!sampler || !src.Upload() || !dst.EnsureAllocated())
-            return false;
+        return NearestSampler() != nullptr;
+    }
 
+    bool Device::EncodeMotionGrid(Texture &dst, Texture &src,
+                                  const tTVPPointD *points, int cols, int rows,
+                                  bool linear, uint32_t clearColor, int width,
+                                  int height, const MotionBlend *blend) {
+        auto *dev = static_cast<SDL_GPUDevice *>(device);
+        if(!dev || !motionGridPipeline || !src.Upload())
+            return false;
+        auto *sampler = NearestSampler();
+        if(!sampler)
+            return false;
+        auto *output = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
+        auto *attachment = output;
+        if(blend) {
+            if(!motionBlendPipeline || !dst.AlphaStorage ||
+               !EnsureLookupTables())
+                return false;
+            if(!motionAtlas)
+                motionAtlas = std::make_unique<Texture>(
+                    *this, MotionAtlasSize, MotionAtlasSize, nullptr, 0, false);
+            if(!motionAtlas->EnsureAllocated())
+                return false;
+            motionAtlasUsed = scratchEpoch;
+            attachment =
+                static_cast<SDL_GPUTexture *>(motionAtlas->GpuHandle());
+        }
         struct Grid {
             int32_t dims[4];
             float sizes[4];
             float xy[2 * MaxMotionGridPoints];
         } grid{ { cols, rows },
-                { static_cast<float>(dst.GetWidth()),
-                  static_cast<float>(dst.GetHeight()),
+                { static_cast<float>(width), static_cast<float>(height),
                   static_cast<float>(src.GetWidth()),
                   static_cast<float>(src.GetHeight()) },
                 {} };
@@ -5944,10 +6161,36 @@ namespace krkr::sdl::gpu {
             grid.xy[2 * i + 1] = static_cast<float>(points[i].y);
         }
 
-        // 不续接目标 pass，否则整图清屏的 load_op 不会执行。
-        auto *cmd = AcquireDraw(dev);
+        // 普通整图清屏必须切换通道。图集的相邻项可以共用同一通道。
+        auto *cmd = AcquireDraw(dev, blend ? attachment : nullptr);
         if(!cmd)
             return false;
+        auto &batch = draws.motion;
+        if(blend) {
+            if(batch.count && batch.x + width > MotionAtlasSize) {
+                batch.x = 0;
+                batch.y = batch.bottom;
+            }
+            if(batch.count &&
+               (output != batch.dst || src.GpuHandle() == batch.dst ||
+                clearColor != batch.clear ||
+                batch.y + height > MotionAtlasSize ||
+                batch.count == MaxMotionBlends))
+                EndDrawPass();
+            if(!batch.count) {
+                batch.x = batch.y = batch.bottom = 0;
+                batch.cmd = cmd;
+                batch.dst = output;
+                batch.clear = clearColor;
+                batch.pipeline = motionBlendPipeline;
+                batch.single = alphaCompute;
+                batch.sampler = sampler;
+                batch.opacity = static_cast<SDL_GPUTexture *>(
+                    opacityOnOpacityTable->GpuHandle());
+                batch.negative = static_cast<SDL_GPUTexture *>(
+                    negativeMulTable->GpuHandle());
+            }
+        }
         SDL_PushGPUVertexUniformData(cmd, 0, &grid,
                                      32 + ((count + 1) / 2) * 16);
         const int32_t bounds[8] = { 0, 0, static_cast<int32_t>(src.GetWidth()),
@@ -5958,14 +6201,33 @@ namespace krkr::sdl::gpu {
         SDL_PushGPUFragmentUniformData(cmd, 1, &transform, sizeof(transform));
         SDL_PushGPUFragmentUniformData(cmd, 2, params, sizeof(params));
         SDL_GPUColorTargetInfo target{};
-        target.texture = static_cast<SDL_GPUTexture *>(dst.GpuHandle());
+        target.texture = attachment;
         target.load_op = SDL_GPU_LOADOP_CLEAR;
         target.clear_color = UnpackClearColor(clearColor);
         target.store_op = SDL_GPU_STOREOP_STORE;
         auto *pass = BeginDrawPass(cmd, target);
         if(!pass) {
+            if(blend)
+                batch.dst = nullptr;
             AbortDraw(cmd);
             return false;
+        }
+        if(blend) {
+            SDL_GPUViewport viewport{ static_cast<float>(batch.x),
+                                      static_cast<float>(batch.y),
+                                      static_cast<float>(width),
+                                      static_cast<float>(height),
+                                      0.f,
+                                      1.f };
+            SDL_SetGPUViewport(pass, &viewport);
+            auto &layer = batch.layers[batch.count++];
+            layer = *blend;
+            layer.srcX += batch.x;
+            layer.srcY += batch.y;
+            SDL_Rect clip{ layer.srcX, layer.srcY, layer.width, layer.height };
+            SDL_SetGPUScissor(pass, &clip);
+            batch.x += width;
+            batch.bottom = std::max(batch.bottom, batch.y + height);
         }
         SDL_BindGPUGraphicsPipeline(pass, motionGridPipeline);
         SDL_GPUTextureSamplerBinding bindings[3];
@@ -9175,6 +9437,7 @@ namespace krkr::sdl::gpu {
 
 namespace krkr::sdl::gpu {
     krkr::render::TextureFrame HybridTexture::GetPresentationFrame() {
+        RequireMotionPixels();
         render::TransferSourceScope scope(render::TransferSource::FrameCapture,
                                           true);
         if(GetFormat() != TVPTextureFormat::RGBA) {
@@ -9193,7 +9456,7 @@ namespace krkr::sdl::gpu {
     }
 
     bool HybridTexture::GpuPresentationHandle(void *&texture) const {
-        if(!GpuTexture || !GpuTexture->GpuUploadValid())
+        if(motionGrid || !GpuTexture || !GpuTexture->GpuUploadValid())
             return false;
         texture = GpuTexture->GpuHandle();
         return texture != nullptr;

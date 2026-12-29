@@ -2668,6 +2668,18 @@ namespace krkr::sdl::gpu {
                     NoteFallback(FallbackKind::Geometry, method->GetName());
                     return false;
                 }
+                int opa = 255;
+                if(!MethodOpacity(method, opa)) {
+                    ReportOpacityFallback("AlphaBlend_d");
+                    return false;
+                }
+                if(!resampled.Active() && !Query().active &&
+                   src->TryCompositeMotion(
+                       dst, rdst, rcsrc, opa,
+                       krkr::sdl::gpu::HybridTexture::MotionOp::AlphaOnAlpha)) {
+                    NoteTakeover(method->GetName());
+                    return true;
+                }
                 if(!dst->EnsureGpu() ||
                    (!resampled.Active() && !src->EnsureGpu())) {
                     ReportDeviceFallback(method->GetName(), gpu->LastError());
@@ -2675,11 +2687,6 @@ namespace krkr::sdl::gpu {
                 }
                 krkr::sdl::gpu::Texture &srcGpu =
                     resampled.Active() ? *resampled.texture : *src->Gpu();
-                int opa = 255;
-                if(!MethodOpacity(method, opa)) {
-                    ReportOpacityFallback("AlphaBlend_d");
-                    return false;
-                }
                 {
                     KRKR2_ZONE("render.gpu.blend2");
                     if(Query().active) {
@@ -3727,6 +3734,20 @@ namespace krkr::sdl::gpu {
                     if(IsSupportedName(name))
                         NoteFallback(FallbackKind::NotHybrid, name);
                     return false;
+                }
+                // 窗口已处理层序、裁剪及目标的写时复制。取源前截住普通叠加
+                // 和未覆盖子区域的原样复制，装饰参数仍走原来的逐层路径。
+                if(src->HasDeferredMotion() && !Query().active &&
+                   !blendColorParams && (exactCopy || name == "AlphaBlend")) {
+                    using Op = krkr::sdl::gpu::HybridTexture::MotionOp;
+                    int opa = 255;
+                    if((exactCopy || MethodOpacity(method, opa)) &&
+                       src->TryCompositeMotion(dst, rdst, rcsrc, opa,
+                                               exactCopy ? Op::Copy
+                                                         : Op::Alpha)) {
+                        NoteTakeover(name);
+                        return true;
+                    }
                 }
                 if(grayCopy) {
                     if(rcsrc.left >= rcsrc.right || rcsrc.top >= rcsrc.bottom) {

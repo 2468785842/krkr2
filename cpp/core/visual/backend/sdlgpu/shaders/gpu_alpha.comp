@@ -11,7 +11,7 @@ layout(set = 2, binding = 0) uniform Params {
     ivec2 srcOrigin;
     ivec2 extent;
     uint opacity;
-    uint updateAlpha;
+    uint op;
 } params;
 
 void main() {
@@ -20,11 +20,16 @@ void main() {
         return;
     ivec2 pixel = params.dstOrigin + offset;
     uint s = packUnorm4x8(texelFetch(src, params.srcOrigin + offset, 0));
+    if (params.op == 2u) {
+        // 多层计算通道不可用时逐层重放 CopyRect。
+        imageStore(dst, pixel, unpackUnorm4x8(s));
+        return;
+    }
     uint d = packUnorm4x8(imageLoad(dst, pixel));
     uint sa = s >> 24;
     uint da = d >> 24;
     uint a = params.opacity == 255u ? sa : (sa * params.opacity) >> 8;
-    if (params.updateAlpha != 0u) {
+    if (params.op != 0u) {
         // gpu_blend2.frag case 23。只有满不透明度才有这三个早退分支。
         if (params.opacity == 255u) {
             if (sa == 0u)

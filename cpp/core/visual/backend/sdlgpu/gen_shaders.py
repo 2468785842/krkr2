@@ -21,6 +21,7 @@ SHADERS = [
     ("gpu_blend_instances.vert", "vert", "kGpuBlendInstancesVert"),
     ("gpu_blend2.frag", "frag", "kGpuBlend2Frag"),
     ("gpu_alpha.comp", "comp", "kGpuAlphaComp"),
+    ("gpu_motion_batch.comp", "comp", "kGpuMotionBatchComp"),
     ("gpu_fill.frag", "frag", "kGpuFillFrag"),
     ("gpu_colormap.frag", "frag", "kGpuColorMapFrag"),
     ("gpu_resize.frag", "frag", "kGpuResizeFrag"),
@@ -172,7 +173,8 @@ def main():
                 raise SystemExit("Invalid SPIR-V: " + source)
             msl_text = ""
             # 原地混合与紧凑网格输入目前仅由 Vulkan 使用。
-            if not args.spirv_only and source != "gpu_alpha.comp" and not mesh_uniform:
+            vulkan_only = source in ("gpu_alpha.comp", "gpu_motion_batch.comp")
+            if not args.spirv_only and not vulkan_only and not mesh_uniform:
                 run([args.spirv_cross, spv, "--msl", "--msl-version", "20100",
                      "--output", msl])
                 with open(msl, "r", encoding="utf-8") as fh:

@@ -414,6 +414,7 @@ namespace krkr::sdl::gpu {
     };
 
     class Device;
+    struct MotionBlend;
 
     // GPU 纹理可按需分配 CPU 镜像。HybridTexture 直接在软件行与传输
     // 缓冲间复制像素；原生纹理的读写与显式下载仍可使用内部镜像。
@@ -607,6 +608,7 @@ namespace krkr::sdl::gpu {
         void SetPoint(int x, int y, uint32_t clr) override {
             render::TransferSourceScope scope(
                 render::TransferSource::CpuPixelAccess, true);
+            RequireMotionPixels();
             if(cpuMissing) {
                 if(Software->AllocCpuPixels()) {
                     SetCpuMissing(false);
@@ -641,6 +643,13 @@ namespace krkr::sdl::gpu {
         // 从软件副本上传到 GPU。支持 RGBA 与 Gray（R8）；其他格式返回 false，
         // 调用方应当退回软件路径。只上传待上传的脏矩形（没有 GPU 副本时整层）。
         bool EnsureGpu();
+        // SLA 持有源图的写时复制引用和局部坐标，窗口按实际遍历顺序消费。
+        bool DeferMotionGrid(HybridTexture &source, const tTVPPointD *points,
+                             int cols, int rows, bool linear, uint32_t clear);
+        enum class MotionOp { Alpha = 0, AlphaOnAlpha = 1, Copy = 2 };
+        bool HasDeferredMotion() const { return motionGrid != nullptr; }
+        bool TryCompositeMotion(HybridTexture *target, const tTVPRect &dst,
+                                const tTVPRect &src, int opacity, MotionOp op);
         bool PrepareForSampling() override { return EnsureGpu(); }
         // 只分配 GPU 纹理（不上传镜像），用于 GPU 侧拷贝的目标。
         bool EnsureGpuAllocated();
@@ -683,7 +692,9 @@ namespace krkr::sdl::gpu {
         void SetGpuAuthority(bool enable) { gpuAuthority = enable; }
         bool DropCpuPixels() override;
         bool AllocCpuPixels() override;
-        [[nodiscard]] Texture *Gpu() const { return GpuTexture.get(); }
+        [[nodiscard]] Texture *Gpu() const {
+            return motionGrid ? nullptr : GpuTexture.get();
+        }
         [[nodiscard]] Device *OwnerDevice() const { return Owner; }
         // 诊断与单测：待上传 / 待回读的矩形（纹理坐标，半开）。
         [[nodiscard]] std::vector<tTVPRect> PendingUploads() const {
@@ -697,8 +708,8 @@ namespace krkr::sdl::gpu {
         // GPU 副本是否已经是最新的（不需要上传）。t23/F5：还必须要求 GPU 副本
         // 内容有效——批量供给上传失败（GpuValid=false）后这里必须为 false。
         [[nodiscard]] bool GpuCurrent() const {
-            return GpuTexture != nullptr && GpuTexture->GpuUploadValid() &&
-                cpuNewer.Empty();
+            return !motionGrid && GpuTexture != nullptr &&
+                GpuTexture->GpuUploadValid() && cpuNewer.Empty();
         }
 
     private:
@@ -738,6 +749,11 @@ namespace krkr::sdl::gpu {
         Device *Owner;
         iTVPTexture2D *Software;
         std::unique_ptr<Texture> GpuTexture;
+        struct MotionGrid;
+        std::unique_ptr<MotionGrid> motionGrid;
+        bool MaterializeMotionGrid();
+        void RequireMotionPixels();
+        bool AllocateStorage();
         // 只由成功的 FillWhole 建立；任意后续局部写也使整层推断失效。
         std::optional<uint32_t> clearColor;
         // 待上传（软件副本更新）与待回读（GPU 副本更新）的矩形，互斥。
@@ -778,6 +794,7 @@ namespace krkr::sdl::gpu {
 
     class Device {
         friend class Texture;
+        friend class HybridTexture;
 
     public:
         Device() = default;
@@ -951,6 +968,9 @@ namespace krkr::sdl::gpu {
         // SLA 整图绘制。点已在目标局部坐标中，无需中间顶点缓冲。
         static constexpr int MaxMotionGridPoints = 384;
         [[nodiscard]] bool CanDrawMotionGrid() const;
+        [[nodiscard]] bool CanBatchMotion() const {
+            return alphaCompute && CanDrawMotionGrid();
+        }
         bool DrawMotionGrid(Texture &dst, Texture &src,
                             const tTVPPointD *points, int cols, int rows,
                             bool linear, uint32_t clearColor);
@@ -1139,6 +1159,14 @@ namespace krkr::sdl::gpu {
                         bool sharedSnapshot = false);
         SDL_GPUGraphicsPipeline *blendPipeline = nullptr;
         SDL_GPUComputePipeline *alphaCompute = nullptr;
+        SDL_GPUComputePipeline *motionBlendPipeline = nullptr;
+        std::unique_ptr<Texture> motionAtlas;
+        uint64_t motionAtlasUsed = 0;
+        bool PrepareMotionGrid();
+        bool EncodeMotionGrid(Texture &dst, Texture &src,
+                              const tTVPPointD *points, int cols, int rows,
+                              bool linear, uint32_t clearColor, int width,
+                              int height, const MotionBlend *blend);
         bool EncodeAlphaCompute(SDL_GPUCommandBuffer *cmd, Texture &dst,
                                 Texture &src, DstBlendOp op, int opacity,
                                 const BlendRegion &region);
