@@ -38,6 +38,7 @@ namespace motion {
 namespace motion::detail {
 
     struct CharacterProjectionCache;
+    struct CharacterSamples;
 
     struct VariableFrameInfo {
         std::string label;
@@ -529,12 +530,13 @@ namespace motion::detail {
             std::vector<Entry> entries;
             std::vector<Label> labels;
         };
-        ParameterBindingIndex parameterBindings;
+        ParameterBindingIndex parameterBindings, controlBindings;
         // Persistent node tree for updateLayers pipeline. Aligned to
         // libkrkr2.so Player+200 (std::deque of MotionNode). The constructor
         // creates index 0 as the root node; loaded layer trees append real
         // nodes at indices [1,end) during Player_buildNodeTree (0x6B51F0).
         std::deque<MotionNode> nodes;
+        std::shared_ptr<CharacterSamples> characterSamples;
         struct CachedFrame {
             std::weak_ptr<const PSB::PSBDictionary> frame;
             MotionNode::ClipSlot decoded;
@@ -549,8 +551,14 @@ namespace motion::detail {
             std::vector<CachedFrame> frames;
             // Numeric frame references depend on the current root list.
             std::optional<bool> directHasSource;
+            std::string label;
+            std::weak_ptr<const PSB::PSBDictionary> emoteEdit;
+            std::weak_ptr<PSB::PSBList> children;
         };
         std::optional<std::vector<CachedNodeDefaults>> reloadNodeDefaults;
+        std::weak_ptr<const PSB::PSBDictionary> reloadVariableRoot;
+        std::weak_ptr<const MotionSnapshot> lastTreeLogMotion;
+        std::string lastTreeLogClip;
         std::shared_ptr<const LayerDependencies> layerDependencies;
         // Shadow prediction only. No evaluation or side effects are skipped.
         struct DirtyPrediction {
@@ -612,6 +620,18 @@ namespace motion::detail {
             EvaluationResultKind::Invalid;
         std::shared_ptr<MotionEvaluationPlan> evaluationPlan;
         std::uint64_t lastTreeShapeAtBuild = 0;
+        // 建树后节点序号、类型、父子关系和标签固定。原生子实例仍可能失效。
+        size_t indexedNodeCount = 0;
+        std::uint32_t indexedNodeTypes = 0;
+        bool allChildrenBoundAtBuild = false;
+        bool hasNodeIndex() const {
+            return treeBuilt && indexedNodeCount &&
+                indexedNodeCount == nodes.size();
+        }
+        bool mayHaveNodeType(unsigned type) const {
+            return !hasNodeIndex() || (indexedNodeTypes & (1u << type)) != 0;
+        }
+        std::uint64_t evaluationTreeShape() const;
         // P0-C input versions and the snapshot consumed by the last completed
         // Final evaluation.
         EvaluationInputVersions inputVersions;
@@ -743,7 +763,11 @@ namespace motion::detail {
         std::shared_ptr<CharacterProjectionCache> characterProjections;
         void resetMotionCaches() {
             reloadNodeDefaults.reset();
+            reloadVariableRoot.reset();
+            lastTreeLogMotion.reset();
+            lastTreeLogClip.clear();
             parameterBindings = {};
+            controlBindings = {};
             layerDependencies.reset();
             dirtyPrediction.reset();
             characterProjections.reset();

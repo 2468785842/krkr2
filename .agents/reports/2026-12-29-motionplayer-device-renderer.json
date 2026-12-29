@@ -1,0 +1,202 @@
+{
+  "date": "2026-12-29",
+  "source_commit": "569a55331a675dcfb5bd639e689ee6a1d54669ca",
+  "reference_commit": "569a55331a675dcfb5bd639e689ee6a1d54669ca",
+  "state": "dirty working tree",
+  "scope": "MotionPlayer 共用引擎 SDL_GPUDevice。在同一台机器对照修改前的默认网格路径与插件直绘，另测显式网格及图集合成的像素一致性。",
+  "environment": {
+    "os": "Windows x64",
+    "cpu": "Intel Core i5-9300H",
+    "gpu": "NVIDIA GeForce GTX 1650, Vulkan 610.62.0.0",
+    "compiler": "MSVC 19.44",
+    "cmake": "4.4.2, Ninja",
+    "build": "Release, ENABLE_TESTS=ON, KRKR2_TEST_SCOPE=full, KRKR2_ENABLE_TRACY=OFF, KRKR2_ENABLE_UI_TEST_DRIVER=OFF",
+    "seed": 0,
+    "SDL_GPU_DRIVER": "vulkan"
+  },
+  "sha256": {
+    "before": "31140b026abb2b3e6eea6f1217dc068ccf5439e39f76c00d5e146f33986bf652",
+    "after": "8cae26c6c620ee7ab4b076528e0184cd59e27e975b7ab76968d13bc7178584e2",
+    "diagnostic_single_layer": "d370a738b30aabb73d6ab31f0272315463275f277d5b79ce564a69f2ccc61753"
+  },
+  "commands": [
+    "cmake --build out/windows/release --target sdlgpu_tests krkr2 motionplayer_blink_tests motionplayer_snapshot_tests motionplayer_varlist_seed_tests -j 3",
+    "ctest --test-dir out/windows/release/tests/unit/plugins/motionplayer -N",
+    "$env:KRKR2_REQUIRE_MOTION_GPU=1; ctest --test-dir out/windows/release/tests/unit/plugins/motionplayer --output-on-failure --no-tests=error -j 2",
+    "ctest --test-dir out/windows/release/tests/unit/core/visual/backend/sdlgpu -N",
+    "$env:KRKR2_REQUIRE_GPU_MESH=1; ctest --test-dir out/windows/release/tests/unit/core/visual/backend/sdlgpu --output-on-failure --no-tests=error -j 2",
+    "$env:KRKR2_GPU_MESH=0; ctest --test-dir out/windows/release/tests/unit/core/visual/backend/sdlgpu --output-on-failure --no-tests=error -R 'GPU motion masks|GPU motion mask matches|mesh geometry cache'",
+    "python -m unittest discover -s tests/python/smoke -p test_motion_ab.py",
+    "python -m unittest discover -s tests/python/smoke -p test_trace_tools.py",
+    "python tests/smoke/repros/motion_lifetime.py --engine <AFTER> --output-dir out/motion-device-life",
+    "python tools/trace/motion_ab.py --reference-engine <BEFORE> --engine <AFTER> --costs --pairs 1 --output-dir out/motion-device-ab",
+    "python tests/smoke/repros/motion_sla_baseline.py --engine <BEFORE> --frames 60 --output-dir out/motion-device-baseline/default",
+    "python tests/smoke/repros/motion_sla_baseline.py --engine <AFTER> --frames 60 --output-dir out/motion-device-legacy",
+    "python -u out/motion-device-baseline/hash.py --engine <BEFORE> --output-dir out/motion-device-baseline/pixels --cache 1",
+    "python -u out/motion-device-baseline/hash.py --engine <AFTER> --output-dir out/motion-device-pixels --reference-dir out/motion-device-baseline/pixels --cache 1",
+    "python -u out/motion-device-baseline/screens.py --engine <BEFORE> --output-dir out/motion-device-baseline/seven --modes default grid batch repeat",
+    "python -u out/motion-device-baseline/screens.py --engine <AFTER> --output-dir out/motion-device-seven --reference-dir out/motion-device-baseline/seven --modes default batch grid",
+    "python -u out/motion-device-baseline/screens.py --engine <DIAGNOSTIC> --output-dir out/motion-device-solo --modes batch",
+    "python -u out/motion-device-baseline/perf.py motion-device-perf-ab <BEFORE> <AFTER> 36 5",
+    "python -u out/motion-device-baseline/perf.py motion-device-perf-ba <AFTER> <BEFORE> 36 5"
+  ],
+  "protocol": {
+    "commands": "各行使用独立的 PowerShell 环境，TEMP、TMP、TMPDIR 指向可写的 out/motion-device-tmp。尖括号表示上列 SHA-256 对应的程序。out 下为本机临时探针，每轮使用新输出目录。",
+    "public": "使用 tools/trace/motion_ab.py 的公开夹具与推进函数。先播放 head_parts 两帧，再播放 all_parts 到第 100 帧，两次均设坐标 (320,350)、比例 0.3。开帧统计与分层缓存，逐帧检查哈希并在第 20、60、100 帧比较 BMP 的 SHA-256。",
+    "modes": "generic 关闭 KRKR2_MOTION_SLA_GRID 和 KRKR2_MOTION_BATCH，grid 只开前者，batch 两者都开。default 清除 KRKR2_* 与 TJS_TRACE_*，旧版默认为通用网格，新版默认为插件直绘。",
+    "seven": "沿用 2026-12-28-seven-character-mesh.json 的七人场景与无头协议。每进程使用排除存档的独立副本。1280×720，标题推进 240 帧，切换到目标场景再推进 40 帧。独立画面对照逐帧检查第 280 至 320 帧。",
+    "timing": "两次运行互换启动顺序，每次两个默认配置进程常驻。交替先后顺序，每对各计一次 step(36) 墙钟，除以 36。批末截图和状态检查不计时。各轮另交替调用 step(1) 60 次，p95 取最近秩。未开统计。",
+    "diagnostic": "仅供排查的构建将 Renderer::grid 的 BeginCommands 最后一个参数固定为 false，各层独占一次从原点开始的图集绘制和混合派发。"
+  },
+  "results": {
+    "tests": {
+      "motionplayer_passed": 173,
+      "sdlgpu_passed": 232,
+      "ctest_skipped": 0,
+      "gpu_mesh_disabled_passed": 4,
+      "python_motion_ab_passed": 13,
+      "python_trace_tools_passed": 45,
+      "motion_lifetime_exit": 0,
+      "motion_ab_matched": true,
+      "motion_ab_skip_exercised": false
+    },
+    "public": {
+      "matched_frames_per_mode": 100,
+      "distinct_hashes": 99,
+      "identical_screenshots_per_mode": 3,
+      "means_frames_21_to_100": {
+        "generic": {
+          "submits": 7.9875,
+          "sla_direct_grids": 0.0,
+          "motion_batch_layers": 0.0,
+          "motion_materialized": 0.0
+        },
+        "grid": {
+          "submits": 5.4875,
+          "sla_direct_grids": 7.162,
+          "motion_batch_layers": 0.0,
+          "motion_materialized": 0.0
+        },
+        "batch": {
+          "submits": 5.45,
+          "sla_direct_grids": 7.162,
+          "motion_batch_layers": 22.688,
+          "motion_materialized": 0.963
+        }
+      }
+    },
+    "seven": {
+      "visible_children": [
+        263,
+        263
+      ],
+      "matched_frames_before_after_by_mode": {
+        "default": 41,
+        "grid": 41,
+        "batch": 41
+      },
+      "matched_frames_grid_vs_default": 41,
+      "start_end_state_equal": true,
+      "bulk_hash_and_bmp_equal_pairs": 10,
+      "single_step_equal_per_executable": 120,
+      "batch_ms_per_frame": {
+        "ab": {
+          "before": [
+            75.375,
+            55.129,
+            93.86,
+            75.224,
+            61.144
+          ],
+          "after": [
+            59.33,
+            59.831,
+            57.448,
+            68.266,
+            53.892
+          ]
+        },
+        "ba": {
+          "before": [
+            70.545,
+            65.062,
+            55.882,
+            55.819,
+            71.93
+          ],
+          "after": [
+            45.297,
+            55.008,
+            61.527,
+            48.757,
+            78.521
+          ]
+        }
+      },
+      "bulk_ms_per_frame": {
+        "before": {
+          "mean": 67.997,
+          "median": 67.803
+        },
+        "after": {
+          "mean": 58.788,
+          "median": 58.389
+        },
+        "lower_after_pairs": 7,
+        "delta_percent": -13.54
+      },
+      "single_step_ms_per_frame": {
+        "before": {
+          "mean": 64.077,
+          "median": 63.25,
+          "p95": 83.702
+        },
+        "after": {
+          "mean": 61.868,
+          "median": 59.576,
+          "p95": 80.904
+        }
+      }
+    },
+    "experimental_batch": {
+      "mismatches_vs_default_per_version": 41,
+      "frames": [
+        280,
+        281,
+        300,
+        320
+      ],
+      "different_pixels": [
+        8,
+        1,
+        6,
+        3
+      ],
+      "max_abs_channel_error": [
+        116,
+        3,
+        119,
+        5
+      ],
+      "diagnostic_matched_frames_vs_default": 41,
+      "diagnostic_identical_bmps": 4
+    },
+    "motion_sla_baseline": {
+      "exit_before": 1,
+      "exit_after": 1,
+      "identical_bmps": 12,
+      "same_failures": true,
+      "distinct_sequence_hashes": 3,
+      "expected_distinct": 5,
+      "refs": [
+        3
+      ],
+      "expected_refs": [
+        1,
+        3
+      ],
+      "cpudirect_lines": 0
+    }
+  },
+  "limits": "同机无头回放只覆盖核对的时间段。没有普通窗口帧率、首次出场长帧、Linux、macOS、Android 或其他 GPU 驱动的运行数据。计时对照同时包含默认路径切换与渲染实现变更，不能单独归因。公开夹具的统计只用于计数。旧遮罩探针两版均失败。跨角色合成的偏差尚未分离图集位置和混合批量的影响。临时探针和私有场景不入库。"
+}

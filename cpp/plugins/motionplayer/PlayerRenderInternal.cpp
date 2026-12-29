@@ -2,6 +2,7 @@
 // Split from PlayerRender.cpp for maintainability.
 //
 #include "PlayerRenderInternal.h"
+#include "MotionGpuSurface.h"
 #include "RenderManager.h"
 
 // 模板能力（StencilCapability / StencilCompare）与纯 CPU 权威标记都在 sdl3 后端
@@ -18,6 +19,115 @@
 #include <cstring>
 
 using namespace motion::internal;
+
+namespace motion::gpu {
+    namespace {
+        // GetFace() 保留脚本设置的 dfAuto。只接管能够由图层类型明确
+        // 推导出实际 DrawFace 的情形，效果层、过滤层仍交给 Layer。
+        tTVPDrawFace drawingFace(const tTJSNI_BaseLayer &layer) {
+            if(layer.GetFace() != dfAuto)
+                return layer.GetFace();
+            const auto type = layer.GetType();
+            if(TVPIsTypeUsingAlpha(type))
+                return dfAlpha;
+            if(TVPIsTypeUsingAddAlpha(type))
+                return dfAddAlpha;
+            if(type == ltEffect || type == ltFilter)
+                return dfAuto;
+            return dfOpaque;
+        }
+
+        void notify(tTJSNI_BaseLayer &layer, tTVPRect rect) {
+            layer.SetImageModified(true);
+            rect.add_offsets(layer.GetImageLeft(), layer.GetImageTop());
+            layer.Update(rect);
+        }
+    } // namespace
+
+    bool ResolveSurfaceOp(const tTJSNI_BaseLayer &layer, int mode,
+                          SurfaceOp &op) {
+        const auto face = drawingFace(layer);
+        if(face != dfAlpha && face != dfAddAlpha && face != dfOpaque)
+            return false;
+        switch(mode) {
+            case omAlpha:
+                op = face == dfAlpha     ? SurfaceOp::AlphaOnAlpha
+                    : face == dfAddAlpha ? SurfaceOp::AlphaOnAddAlpha
+                                         : SurfaceOp::Alpha;
+                return true;
+            case omOpaque:
+                if(face != dfOpaque)
+                    return false;
+                op = layer.GetHoldAlpha() ? SurfaceOp::CopyColor
+                                          : SurfaceOp::Copy;
+                return true;
+            case omPsAdditive:
+                op = SurfaceOp::PsAdd;
+                return true;
+            case omPsSubtractive:
+                op = SurfaceOp::PsSub;
+                return true;
+            case omPsMultiplicative:
+                op = SurfaceOp::PsMul;
+                return true;
+            case omPsScreen:
+                op = SurfaceOp::PsScreen;
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    bool OperateRect(tTJSNI_BaseLayer &layer, int dx, int dy,
+                     iTVPBaseBitmap &src, const tTVPRect &srcRect, int mode,
+                     int opacity) {
+        auto *dst = layer.GetMainImage();
+        SurfaceOp op;
+        if(!dst || !dst->Is32BPP() || &src == dst || !src.Is32BPP() ||
+           opacity <= 0 || opacity > 255 ||
+           !ResolveSurfaceOp(layer, mode, op) ||
+           (mode == omOpaque && opacity != 255) || srcRect.left < 0 ||
+           srcRect.top < 0 || srcRect.is_empty() ||
+           unsigned(srcRect.right) > src.GetWidth() ||
+           unsigned(srcRect.bottom) > src.GetHeight())
+            return false;
+        tTVPRect dest(dx, dy, dx + srcRect.get_width(),
+                      dy + srcRect.get_height());
+        if(!TVPIntersectRect(&dest, dest, layer.GetClip()))
+            return true;
+        auto origin = dest;
+        origin.add_offsets(srcRect.left - dx, srcRect.top - dy);
+        auto *texture = dst->GetTextureForRender(op != SurfaceOp::Copy, &dest);
+        if(!Composite(texture, src.GetTexture(), dest, origin, op, opacity))
+            return false;
+        notify(layer, dest);
+        return true;
+    }
+
+    bool ClearLayer(tTJSNI_BaseLayer &layer, const tTVPRect &requested,
+                    uint32_t color) {
+        tTVPRect rect;
+        if(!TVPIntersectRect(&rect, requested, layer.GetClip()))
+            return true;
+        auto *image = layer.GetMainImage();
+        const auto face = drawingFace(layer);
+        if(!image || !image->Is32BPP() ||
+           (face != dfAlpha && face != dfAddAlpha && face != dfOpaque))
+            return false;
+        const bool preserve = face == dfOpaque && layer.GetHoldAlpha();
+        // FillRect 接收 AARRGGBB，FillARGB 着色器接收内存中的 RGBA 字节。
+        if(preserve)
+            color = TVPToActualColor(color);
+        else
+            color = (color & 0xff000000u) |
+                (TVPToActualColor(color & 0xffffffu) & 0xffffffu);
+        if(!Clear(image->GetTextureForRender(preserve, &rect), rect,
+                  TVP_REVRGB(color), preserve))
+            return false;
+        notify(layer, rect);
+        return true;
+    }
+} // namespace motion::gpu
 
 namespace motion::internal::render_detail {
 
@@ -374,7 +484,8 @@ namespace motion::internal::render_detail {
         layer->SetSize(width, height);
         layer->SetClip(0, 0, width, height);
         tTVPRect rect(0, 0, width, height);
-        layer->FillRect(rect, clearColor);
+        if(!motion::gpu::ClearLayer(*layer, rect, clearColor))
+            layer->FillRect(rect, clearColor);
         return true;
     }
 
@@ -979,7 +1090,10 @@ namespace motion::internal::render_detail {
 
         auto clearMask = [&](const tTVPRect &rect) {
             if(rect.left < rect.right && rect.top < rect.bottom) {
-                bmp->FillMask(rect, 0);
+                if(!bmp->Is32BPP() ||
+                   !motion::gpu::ClearAlpha(
+                       bmp->GetTextureForRender(true, &rect), rect))
+                    bmp->FillMask(rect, 0);
             }
         };
 
@@ -1078,15 +1192,22 @@ namespace motion::internal::render_detail {
             return true;
         }
 
-        iTVPRenderManager *manager = TVPGetRenderManager();
         iTVPTexture2D *dstTexture =
             dstBmp->GetTextureForRender(true, &overlapRect);
         iTVPTexture2D *srcTexture = srcBmp->GetTexture();
         const tTVPRect dstRect(dstX, dstY, dstX + width, dstY + height);
         const tTVPRect srcRect(srcX, srcY, srcX + width, srcY + height);
-        const bool gpuMasked = manager && dstTexture && srcTexture &&
-            manager->MaskAlpha(dstTexture, srcTexture, dstRect, srcRect,
-                               threshold, itemFlags, playerStencilType);
+        bool gpuMasked = false;
+#if KRKR2_MOTION_HAVE_SDLGPU_CAPABILITY
+        gpuMasked = motion::gpu::Mask(dstTexture, srcTexture, dstRect, srcRect,
+                                      threshold, itemFlags, playerStencilType);
+#endif
+        if(!gpuMasked && dstTexture && srcTexture) {
+            if(auto *manager = TVPGetRenderManager())
+                gpuMasked =
+                    manager->MaskAlpha(dstTexture, srcTexture, dstRect, srcRect,
+                                       threshold, itemFlags, playerStencilType);
+        }
         if(!gpuMasked) {
             // 非双驻留/非 RGBA 图层的兜底：保持原 CPU 逐像素公式。
             const bool thresholdMaskMode = playerStencilType == 0;

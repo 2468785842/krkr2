@@ -3,6 +3,7 @@
 //
 #include "PlayerRenderInternal.h"
 #include "RenderItemCache.h"
+#include "FrameStep.h"
 #include "Krkr2Profile.h"
 #include "ncbind.hpp"
 
@@ -121,6 +122,8 @@ namespace motion {
         if(!paramObj) {
             return;
         }
+
+        krkr::event::AnimationFrameHint::Request();
 
         // Step 1: Check if param is D3DAdaptor (libkrkr2.so checks NIS with
         // D3DAdaptor classID). If so, set _d3dDrawMode and render immediately.

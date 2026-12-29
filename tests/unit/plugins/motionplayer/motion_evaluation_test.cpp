@@ -6,9 +6,12 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "EnvSwitch.h"
+#include "CharacterEvaluation.h"
+#include "imageops/ImageOps.h"
 #include "FrameDiagnostics.h"
 #include "MotionEvaluationTrace.h"
 #include "NodeTree.h"
@@ -21,6 +24,7 @@
 
 namespace motion::detail {
     struct EvaluationTestAccess {
+        static auto owner(Player &player) { return player._runtime; }
         static PlayerRuntime *runtime(Player &player) {
             return player._runtime.get();
         }
@@ -37,6 +41,11 @@ namespace motion::detail {
             player.bindVariableTable();
         }
         static void rebind(Player &player) { player.bindVariableTable(); }
+        static void
+        controls(Player &player,
+                 const std::unordered_map<std::string, double> &values) {
+            player.bindVariableTable(&values);
+        }
         static void bindZero(Player &player) {
             player.bindParameterValue("v", 0, 0.0);
         }
@@ -289,6 +298,140 @@ TEST_CASE("unchanged local samples still honor dirtiness and slot boundaries",
     CHECK(node.activeSlot().frameIndex == 1);
     CHECK(node.activeSlot().src == "src/sheet/second");
     CHECK(stats.counters.reusedSamples == (enabled ? 2 : 0));
+}
+
+TEST_CASE("timeline traversal handles repeated and out-of-order keys",
+          "[motionplayer][timeline]") {
+    auto layer = layerDict("animated", 0);
+    auto frames = std::dynamic_pointer_cast<List>((*layer)["frameList"]);
+    const auto key = [&](int time, int x) {
+        auto frame = std::make_shared<Dictionary>();
+        frame->emplace("time", std::make_shared<PSB::PSBNumber>(time));
+        frame->emplace("type", std::make_shared<PSB::PSBNumber>(2));
+        auto content = std::make_shared<Dictionary>();
+        content->emplace("mask", std::make_shared<PSB::PSBNumber>(2));
+        auto coord = std::make_shared<List>(1);
+        coord->push_back(std::make_shared<PSB::PSBNumber>(x));
+        content->emplace("coord", coord);
+        frame->emplace("content", content);
+        frames->push_back(frame);
+    };
+    key(4, 40);
+    key(4, 48);
+    key(2, 20);
+    key(8, 80);
+    auto end = std::make_shared<Dictionary>();
+    end->emplace("time", std::make_shared<PSB::PSBNumber>(12));
+    frames->push_back(end);
+
+    motion::Player player;
+    auto &runtime = *EvaluationTestAccess::runtime(player);
+    auto snapshot = makeSnapshot({ layer });
+    snapshot->hasVariableList = false;
+    installSnapshot(player, runtime, snapshot);
+    REQUIRE(runtime.nodes.size() == 2);
+    runtime.nodes[0].accumulated.dirty = false;
+    auto &node = runtime.nodes[1];
+    const auto sample = [&](int tick, int active, int other) {
+        CAPTURE(tick);
+        EvaluationTestAccess::selectFrames(player, tick);
+        CHECK(node.activeSlot().frameIndex == active);
+        CHECK(node.otherSlot().frameIndex == other);
+        node.flags = 0;
+    };
+    sample(1, 0, 1);
+    sample(3, 0, 1);
+    CHECK(node.accumulated.posX == 30);
+    // 不能按二分查找假设顺序，也不能在选中第一个重复键后提前停止。
+    sample(4, 3, 4);
+    sample(5, 3, 4);
+    CHECK(node.accumulated.posX == 50);
+    CHECK(node.delta.posX == 0);
+    sample(5, 3, 4);
+    CHECK(node.delta.posX == 20);
+    sample(8, 4, -1);
+    sample(12, 4, -1);
+    sample(3, 0, 1);
+    CHECK(node.accumulated.posX == 30);
+    sample(9, 4, -1);
+}
+
+TEST_CASE("seven interleaved characters share local samples and recheck the "
+          "live tick",
+          "[motionplayer][parallel][timeline]") {
+    using Samples = motion::detail::CharacterSamples;
+    struct Guard {
+        std::uint64_t frame = krkr::frame_stats::engineFrame;
+        int threads = krkr::imageops::GetThreadCount();
+        ~Guard() {
+            krkr::frame_stats::engineFrame = frame;
+            krkr::imageops::SetThreadCount(threads);
+        }
+    } guard;
+    krkr::imageops::SetThreadCount(2);
+    krkr::frame_stats::engineFrame += 40;
+    Samples::beginFrame();
+    StatsScope scope;
+    auto layer = layerDict("animated", 0);
+    auto keys = std::dynamic_pointer_cast<List>((*layer)["frameList"]);
+    auto last = std::make_shared<Dictionary>();
+    last->emplace("time", std::make_shared<PSB::PSBNumber>(4));
+    last->emplace("type", std::make_shared<PSB::PSBNumber>(2));
+    auto content = std::make_shared<Dictionary>();
+    content->emplace("mask", std::make_shared<PSB::PSBNumber>(2));
+    auto coord = std::make_shared<List>(1);
+    coord->push_back(std::make_shared<PSB::PSBNumber>(20));
+    content->emplace("coord", coord);
+    last->emplace("content", content);
+    keys->push_back(last);
+    auto snapshot =
+        makeSnapshot(std::vector<std::shared_ptr<Dictionary>>(80, layer));
+    snapshot->hasVariableList = false;
+    std::array<motion::Player, 7> players;
+    for(auto &player : players) {
+        auto rt = EvaluationTestAccess::owner(player);
+        installSnapshot(player, *rt, snapshot);
+        rt->nodes.front().accumulated.dirty = true;
+        EvaluationTestAccess::selectFrames(player, 1);
+        for(auto &node : rt->nodes)
+            node.flags = 0;
+        REQUIRE(rt->nodes[1].interpolatedCache.x == 5);
+        Samples::remember(rt, rt);
+        Samples::remember(rt, rt);
+    }
+    ++krkr::frame_stats::engineFrame;
+    Samples::beginFrame();
+    CHECK(scope.counters.parallelEvalRoots == 7);
+    CHECK(scope.counters.parallelEvalNodes == 560);
+    for(size_t i = 0; i < players.size(); ++i) {
+        auto &player = players[i];
+        auto &rt = *EvaluationTestAccess::runtime(player);
+        REQUIRE(rt.characterSamples);
+        if(i == 6) {
+            rebuildSameShape(rt, snapshot);
+            CHECK_FALSE(rt.characterSamples);
+        }
+        rt.nodes[0].accumulated.dirty = i != 0;
+        rt.nodes[0].accumulated.posX = 50;
+        rt.nodes[1].delta.dirty = i == 2;
+        const double t = i == 0 ? 1 : i == 1 ? 4 : 3;
+        EvaluationTestAccess::selectFrames(player, t);
+        CHECK(rt.nodes[1].interpolatedCache.x == 5 * t);
+        if(i == 0)
+            CHECK(rt.nodes[1].delta.posX == 0);
+        else
+            CHECK(rt.nodes[1].accumulated.posX == 50 + 5 * t);
+    }
+    if(krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_NODE_CACHE", true) &&
+       krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_SELECTION_CACHE", true) &&
+       krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_TIMELINE_CACHE", true))
+        CHECK(scope.counters.parallelEvalHits == 399);
+    const auto hits = scope.counters.parallelEvalHits;
+    EvaluationTestAccess::selectFrames(players[0], 2);
+    CHECK(scope.counters.parallelEvalHits == hits);
+    CHECK(EvaluationTestAccess::runtime(players[0])
+              ->nodes[1]
+              .interpolatedCache.x == 10);
 }
 
 TEST_CASE("repeated timeline samples restore working fields and inherit anew",
@@ -695,6 +838,40 @@ TEST_CASE("forced frame decode follows the resolved key and live timeline",
     CHECK(runtime.nodes[1].interpolatedCache.x == 14);
     CHECK(runtime.nodes[1].hasSource);
     CHECK(runtime.nodes[1].activeSlot().action == "replacement");
+}
+
+TEST_CASE("timeline controls retain outputs and rebind current parameters",
+          "[motionplayer][binding]") {
+    motion::Player player;
+    auto &base = EvaluationTestAccess::baseValues(player);
+    base["actor::v"] = 0.9;
+    std::unordered_map<std::string, double> outputs{ { "actor::v", 0.5 } };
+    for(int i = 0; i < 8; ++i)
+        outputs["unused" + std::to_string(i)] = i;
+    EvaluationTestAccess::controls(player, outputs);
+    CHECK(EvaluationTestAccess::controlValues(player) == outputs);
+
+    auto &entries = EvaluationTestAccess::runtime(player)->parameterEntries;
+    entries.resize(3);
+    for(auto &entry : entries) {
+        entry.id = "v";
+        entry.mode = 1;
+        entry.rangeEnd = 1;
+    }
+    entries[1].id = "actor::v";
+    EvaluationTestAccess::controls(player, outputs);
+    for(const auto &entry : entries)
+        CHECK(entry.value == 0.5);
+
+    entries.reserve(entries.capacity() + 1);
+    entries[0].rangeScale = 2;
+    outputs["actor::v"] = 0.25;
+    EvaluationTestAccess::controls(player, outputs);
+    CHECK(entries[0].value == 0.5);
+    CHECK(entries[1].value == 0.25);
+    CHECK(entries[2].value == 0.25);
+    CHECK(EvaluationTestAccess::controlValues(player) == outputs);
+    CHECK(base.at("actor::v") == 0.9);
 }
 
 TEST_CASE("parameter index validates both ordered name sequences on reuse",
@@ -1281,6 +1458,79 @@ TEST_CASE("anchor closure tracks duplicate labels, cameras and rebuilt trees",
     CHECK(mask == std::vector<std::uint8_t>{ 1, 1 });
 }
 
+TEST_CASE("evaluation node index follows rebuilds and live child slots",
+          "[motionplayer][plan]") {
+    motion::Player player;
+    auto &rt = *EvaluationTestAccess::runtime(player);
+    installSnapshot(
+        player, rt,
+        makeSnapshot({ layerDict("rig", 3), layerDict("camera", 5) }));
+    REQUIRE(rt.hasNodeIndex());
+    CHECK(rt.mayHaveNodeType(5));
+    CHECK_FALSE(rt.mayHaveNodeType(9));
+    CHECK(rt.evaluationTreeShape() == motion::detail::playerTreeShape(rt));
+    // Catch 的入口没有注册 Motion.Player。先验证补装原生实例后能
+    // 识别结构变化，再建立与正常游戏建树完成时相同的缓存状态。
+    const auto unbound = rt.evaluationTreeShape();
+    installChild(rt.nodes[1]);
+    REQUIRE(rt.nodes[1].getChildPlayer());
+    CHECK(rt.evaluationTreeShape() != unbound);
+    rt.lastTreeShapeAtBuild = motion::detail::playerTreeShape(rt);
+    rt.allChildrenBoundAtBuild = true;
+    const auto before = rt.evaluationTreeShape();
+    CHECK(before == rt.lastTreeShapeAtBuild);
+    rt.nodes[1].childPlayerVar.Clear();
+    CHECK(rt.evaluationTreeShape() != before);
+    CHECK(rt.evaluationTreeShape() == motion::detail::playerTreeShape(rt));
+    motion::detail::resetNodeTreeKeepRoot(rt);
+    CHECK_FALSE(rt.hasNodeIndex());
+    CHECK(rt.evaluationTreeShape() == motion::detail::playerTreeShape(rt));
+    installSnapshot(
+        player, rt,
+        makeSnapshot({ layerDict("shape", 1), layerDict("limit", 9) }));
+    REQUIRE(rt.hasNodeIndex());
+    CHECK(rt.mayHaveNodeType(1));
+    CHECK(rt.mayHaveNodeType(9));
+    CHECK_FALSE(rt.mayHaveNodeType(5));
+    CHECK(rt.evaluationTreeShape() == motion::detail::playerTreeShape(rt));
+}
+
+TEST_CASE("surface mask prefixes restore sibling order and skip missing owners",
+          "[motionplayer][surface]") {
+    motion::Player player;
+    auto &rt = *EvaluationTestAccess::runtime(player);
+    installSnapshot(
+        player, rt,
+        makeSnapshot({ layerDict("outer", 12), layerDict("inner", 12),
+                       layerDict("leaf", 2), layerDict("sibling", 2),
+                       layerDict("other", 2), layerDict("a", 0),
+                       layerDict("b", 0) }));
+    auto &nodes = rt.nodes;
+    REQUIRE(nodes.size() == 8);
+    for(auto &n : nodes)
+        n.activeSlot().done = false;
+    nodes[2].parentIndex = nodes[4].parentIndex = 1;
+    nodes[3].parentIndex = 2;
+    nodes[1].stencilCompositeMaskLayerList = { "a", "missing", "a" };
+    nodes[2].stencilCompositeMaskLayerList = { "a", "b" };
+    nodes[6].activeSlot().src = "src/mask/a";
+    nodes[7].activeSlot().src = "src/mask/b";
+    using Refs = decltype(nodes[3].surfaceMaskRefs);
+    const Refs both{ { &rt, 6 }, { &rt, 7 } }, outer{ { &rt, 6 } },
+        inner{ { &rt, 7 } };
+    EvaluationTestAccess::geometry(player);
+    CHECK(nodes[3].surfaceMaskRefs == both);
+    CHECK(nodes[4].surfaceMaskRefs == outer);
+    CHECK(nodes[5].surfaceMaskRefs.empty());
+    nodes[2].activeSlot().done = true;
+    nodes[2].hasSource = false;
+    nodes[6].activeSlot().src = "layout";
+    EvaluationTestAccess::geometry(player);
+    CHECK(nodes[3].surfaceMaskRefs == inner);
+    CHECK(nodes[4].surfaceMaskRefs.empty());
+    CHECK(nodes[5].surfaceMaskRefs.empty());
+}
+
 TEST_CASE("surface paths share parents only within one geometry pass",
           "[motionplayer][surface]") {
     motion::Player player;
@@ -1373,4 +1623,55 @@ TEST_CASE("surface cache tracks shared ancestors and sibling replacement",
     EvaluationTestAccess::geometry(player);
     CHECK(nodes[2].surfaceShapeCacheSignature != second);
     CHECK(nodes[3].surfaceShapeCacheSignature != second);
+}
+
+TEST_CASE("forced reload resolves cached child indices against the live root",
+          "[motionplayer][reload]") {
+    motion::Player player;
+    auto &runtime = *EvaluationTestAccess::runtime(player);
+    auto group = layerDict("group", 2);
+    auto edit = std::make_shared<Dictionary>();
+    group->emplace("emoteEdit", edit);
+    auto children = std::make_shared<List>(1);
+    children->push_back(std::make_shared<PSB::PSBNumber>(1));
+    group->emplace("children", children);
+    const auto snapshot = [&](const char *name, int type) {
+        auto motion = makeSnapshot({ group, layerDict(name, type) });
+        auto root = std::make_shared<Dictionary>();
+        auto variables = std::make_shared<List>(1);
+        auto entry = std::make_shared<Dictionary>();
+        entry->emplace("label", std::make_shared<PSB::PSBString>(name));
+        entry->emplace("scope", std::make_shared<PSB::PSBString>("a::b"));
+        variables->push_back(entry);
+        root->emplace("variable", variables);
+        motion->root = root;
+        return motion;
+    };
+    const auto reload = [&](const char *label) {
+        player.onFindMotion(TJS_W("clip"), motion::PlayFlagForce);
+        REQUIRE(runtime.nodes.size() == 4);
+        CHECK(runtime.nodes[1].layerName == "group");
+        CHECK(runtime.nodes[1].emoteEditDict == edit);
+        CHECK(runtime.nodes[2].parentIndex == 1);
+        CHECK(runtime.nodes[2].layerName == label);
+        CHECK(runtime.nodes[3].parentIndex == 0);
+        CHECK(runtime.nodeLabelMap.at(label) == 3);
+        REQUIRE(runtime.variableLabelEntries.size() == 1);
+        CHECK(runtime.variableLabelEntries.front().label.AsU8String() == label);
+        CHECK(runtime.variableLabelEntries.front().name.AsU8String() == "b");
+    };
+    runtime.motionsByKey["clip"] = snapshot("particles", 4);
+    reload("particles");
+    auto oldArray = runtime.nodes[2].particleArrayVar;
+    REQUIRE(oldArray.Type() == tvtObject);
+    runtime.nodes[1].emoteEditDict.reset();
+    runtime.nodes[1].layerName = "override";
+    reload("particles");
+    REQUIRE(runtime.nodes[2].particleArrayVar.Type() == tvtObject);
+    CHECK(runtime.nodes[2].particleArrayVar.AsObjectNoAddRef() !=
+          oldArray.AsObjectNoAddRef());
+    runtime.motionsByKey["clip"] = snapshot("icon", 0);
+    reload("icon");
+    CHECK(runtime.nodeLabelMap.count("particles") == 0);
+    CHECK(runtime.nodes[2].particleArrayVar.Type() == tvtVoid);
 }

@@ -7,11 +7,13 @@
 #include "SourceCache.h"
 #include "EnvSwitch.h"
 #include "Krkr2Profile.h"
+#include <limits>
 #include <numeric>
 
 using namespace motion::internal;
 
 namespace {
+    constexpr size_t separateItemLists = std::numeric_limits<size_t>::max();
 
     // Detect parent/child Player cycles while merging nested motion render
     // lists.
@@ -300,7 +302,8 @@ namespace motion {
     }
 
     Player *
-    Player::continueAppendPreparedRenderItems(detail::PlayerRuntime *pool) {
+    Player::continueAppendPreparedRenderItems(detail::PlayerRuntime *pool,
+                                              size_t subtreeBegin) {
         auto &state = _runtime->renderPrepareState;
         if(state.finished) {
             return nullptr;
@@ -320,7 +323,10 @@ namespace motion {
             state.initialized = true;
         }
 
-        auto &entries = _runtime->preparedRenderItems;
+        const bool separate = subtreeBegin == separateItemLists;
+        auto &entries = separate ? _runtime->preparedRenderItems
+                                 : pool->preparedRenderItems;
+        const size_t firstItem = separate ? 0 : subtreeBegin;
         auto &nodes = _runtime->nodes;
         bool emoteLikePrepare = detail::isEmoteLikeMotion(*_runtime);
         const bool inheritedFlag18 = _renderItemInheritedFlag18;
@@ -495,7 +501,7 @@ namespace motion {
             Player *child = state.pendingChild;
             state.awaitingChild = false;
             state.pendingChild = nullptr;
-            if(child && child->_runtime) {
+            if(separate && child && child->_runtime) {
                 auto &childEntries = child->_runtime->preparedRenderItems;
                 if(!childEntries.empty()) {
                     const auto &parentNode = nodes[state.pendingNodeIndex];
@@ -836,12 +842,12 @@ namespace motion {
             buildOwnEntry(state.nodeIndex);
             ++state.nodeIndex;
         }
-        if(!entries.empty()) {
+        if(firstItem < entries.size()) {
             // Node indices are local, dense slots. Keep the first entry,
             // matching emplace even when multiple items share a node.
             std::vector<size_t> entryIndexByNode(_runtime->nodes.size(),
                                                  entries.size());
-            for(size_t i = 0; i < entries.size(); ++i) {
+            for(size_t i = firstItem; i < entries.size(); ++i) {
                 const auto node = static_cast<size_t>(entries[i].nodeIndex);
                 if(isLocalPreparedItem(entries[i]) &&
                    node < entryIndexByNode.size() &&
@@ -871,7 +877,8 @@ namespace motion {
                         std::max(parent.paintBox[3], child.paintBox[3]);
                 };
 
-            for(const auto &childEntry : entries) {
+            for(size_t i = firstItem; i < entries.size(); ++i) {
+                const auto &childEntry = entries[i];
                 if(!isLocalPreparedItem(childEntry)) {
                     continue;
                 }
@@ -917,7 +924,7 @@ namespace motion {
         };
         auto &items = _runtime->preparedRenderItems;
         const size_t end = items.size();
-        // 每一层都会合并并排序子播放器的命令。先稳定排序索引，再按置换环
+        // 先稳定排序索引，再按置换环
         // 搬移一次完整命令，避免反复复制 TJS 引用和网格容器。此时还没有
         // 建立本层的 parentItem/childItems 指针；索引缓冲随即复用为 next。
         std::vector<size_t> next(end);
@@ -1077,8 +1084,15 @@ namespace motion {
         KRKR2_ZONE("render.items.prepare");
         if(!_runtime)
             return false;
+        // 合并时子列表总是紧邻追加，随后清空。直接写入根列表的连续区间，
+        // 每个 Frame 只认自己的起点，同一个子 Player 重复出现也互不影响。
+        // 调试日志会读取每个子列表的首项，保留原有逐层构建路径。
+        static const bool flatItems =
+            krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_FLAT_ITEMS", true);
+        const bool flat = flatItems && !detail::motionDebugAggregate();
         struct Frame {
             Player *player;
+            size_t begin = separateItemLists;
             PrepareRenderPlayerScope active;
             std::optional<krkr::frame_stats::MotionCallGuard> prepareGuard;
             std::optional<krkr::frame_stats::MotionCallGuard> appendGuard;
@@ -1115,6 +1129,8 @@ namespace motion {
                                               AppendPreparedRenderItems,
                                           player);
             frame.runtime->renderPrepareState = {};
+            if(flat)
+                frame.begin = _runtime->preparedRenderItems.size();
             return true;
         };
         if(!pushFrame(this, inheritedFlag18))
@@ -1131,28 +1147,70 @@ namespace motion {
                     std::make_shared<detail::CharacterProjectionCache>();
             pool->characterProjections->begin(pool->drawAffineMatrix, parallel);
         }
-        while(!stack.empty()) {
-            auto &frame = stack.back();
-            if(auto *child =
-                   frame.player->continueAppendPreparedRenderItems(pool)) {
-                if(!pushFrame(child,
-                              frame.runtime->renderPrepareState.childInherited))
-                    return false;
-                continue;
+        auto &items = pool->preparedRenderItems;
+        std::vector<std::pair<size_t, size_t>> childRanges;
+        const auto restoreChildOrder = [&] {
+            for(const auto &[first, end] : childRanges)
+                std::stable_sort(items.begin() + first, items.begin() + end,
+                                 [](const auto &a, const auto &b) {
+                                     return a.sortKey < b.sortKey;
+                                 });
+        };
+        try {
+            while(!stack.empty()) {
+                auto &frame = stack.back();
+                if(auto *child =
+                       frame.player->continueAppendPreparedRenderItems(
+                           pool, frame.begin)) {
+                    if(!pushFrame(
+                           child,
+                           frame.runtime->renderPrepareState.childInherited))
+                        return false;
+                    continue;
+                }
+                frame.appendGuard.reset();
+                if(stack.size() == 1)
+                    break;
+                if(!flat) {
+                    frame.player->finishPreparedRenderItems(
+                        frame.savedInherited);
+                } else if(items.size() > frame.begin + 1) {
+                    childRanges.emplace_back(frame.begin, items.size());
+                }
+                stack.pop_back();
             }
-            frame.appendGuard.reset();
-            const bool result =
-                frame.player->finishPreparedRenderItems(frame.savedInherited);
-            stack.pop_back();
-            if(stack.empty()) {
-                if(pool->characterProjections)
-                    pool->characterProjections->finish();
-                pool->retiredRenderItems.clear();
-                pool->retiredByOrder.clear();
-                return result;
+        } catch(...) {
+            // 已成功并入的兄弟子树应保留各自原有的深度顺序。再恢复
+            // 异常处尚未并入父列表的子树及其 TJS 引用归属。
+            restoreChildOrder();
+            for(auto it = stack.rbegin();
+                it != stack.rend() && it->player != this; ++it) {
+                if(it->begin >= items.size())
+                    continue;
+                const auto first = items.begin() + it->begin;
+                it->runtime->preparedRenderItems.assign(
+                    std::make_move_iterator(first),
+                    std::make_move_iterator(items.end()));
+                items.erase(first, items.end());
             }
+            throw;
         }
-        return false;
+        // 每个父级都会清掉子级刚建好的 parentItem/childItems。只在根
+        // 建一次。稳定排序保留相同深度的遍历顺序，唯一例外是不可排序的
+        // NaN，此时按原后序补齐子列表排序，再走原根列表排序。
+        if(!childRanges.empty() &&
+           std::any_of(items.begin(), items.end(), [](const auto &item) {
+               return std::isnan(item.sortKey);
+           }))
+            restoreChildOrder();
+        const bool result =
+            finishPreparedRenderItems(stack.back().savedInherited);
+        stack.pop_back();
+        if(pool->characterProjections)
+            pool->characterProjections->finish();
+        pool->retiredRenderItems.clear();
+        pool->retiredByOrder.clear();
+        return result;
     }
 
     void Player::applyPreparedRenderItemTranslateOffsets() {

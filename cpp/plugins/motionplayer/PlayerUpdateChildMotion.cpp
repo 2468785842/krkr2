@@ -208,43 +208,30 @@ namespace motion {
                             // code ignores the first "motion" prefix and uses
                             // chara="m2cheeseware_logo", motion="icon25".
                             {
-                                std::vector<std::string> segments;
-                                size_t start = 0;
-                                while(start <= src.size()) {
-                                    const size_t slashPos =
-                                        src.find('/', start);
-                                    if(slashPos == std::string::npos) {
-                                        segments.push_back(src.substr(start));
-                                        break;
-                                    }
-                                    segments.push_back(
-                                        src.substr(start, slashPos - start));
-                                    start = slashPos + 1;
-                                }
-
-                                if(segments.size() <= 1) {
-                                    // Single segment: binary sets chara to src
-                                    // itself then Player_play with raw src (no
-                                    // "/" prefix)
-                                    child.setChara(detail::widen(src));
-                                    child.onFindMotion(
-                                        detail::widen(src),
-                                        motionNode.activeSlot().motionFlags |
-                                            parameterMode);
-                                } else if(segments.size() >= 3) {
-                                    child.setChara(detail::widen(segments[1]));
-                                    child.onFindMotion(
-                                        detail::widen(segments[2]),
-                                        motionNode.activeSlot().motionFlags |
-                                            parameterMode);
+                                const auto first = src.find('/');
+                                const auto flags =
+                                    motionNode.activeSlot().motionFlags |
+                                    parameterMode;
+                                if(first == std::string::npos) {
+                                    const auto name = detail::widen(src);
+                                    child.setChara(name);
+                                    child.onFindMotion(name, flags);
                                 } else {
-                                    // Defensive fallback for unexpected
-                                    // 2-segment paths.
-                                    child.setChara(detail::widen(segments[0]));
+                                    // Preserve empty fields and the two-part
+                                    // fallback. Ignore segments beyond three.
+                                    const auto second =
+                                        src.find('/', first + 1);
+                                    const bool pair =
+                                        second == std::string::npos;
+                                    const auto start = pair ? 0 : first + 1;
+                                    const auto split = pair ? first : second;
+                                    const auto end = src.find('/', split + 1);
+                                    child.setChara(detail::widen(
+                                        src.substr(start, split - start)));
                                     child.onFindMotion(
-                                        detail::widen(segments[1]),
-                                        motionNode.activeSlot().motionFlags |
-                                            parameterMode);
+                                        detail::widen(src.substr(
+                                            split + 1, end - (split + 1))),
+                                        flags);
                                 }
                             }
                             // Stealth motion (0x6BE41C..0x6BE44C): binary reads

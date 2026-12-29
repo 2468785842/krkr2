@@ -11,6 +11,9 @@
 #include <memory>
 #include <system_error>
 #include <vector>
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#endif
 
 namespace motion::detail {
 
@@ -20,6 +23,7 @@ namespace motion::detail {
     struct CharacterProjectionCache {
         using Matrix = std::array<double, 6>;
         using Box = std::array<float, 4>;
+        static constexpr size_t minParallelVertices = 4096;
 
         struct Projection {
             Matrix transform{};
@@ -49,6 +53,33 @@ namespace motion::detail {
 
             void compute() noexcept {
                 const auto &m = transform;
+#if defined(__SSE2__) || defined(_M_X64)
+                if(input.size() < 2)
+                    return;
+                // 两个通道分别投影 X、Y。与标量相同，最后一次平移后才缩为
+                // float。
+                const auto xAxis = _mm_loadu_pd(m.data());
+                const auto yAxis = _mm_loadu_pd(m.data() + 2);
+                const auto offset = _mm_loadu_pd(m.data() + 4);
+                const auto project = [&](size_t i) {
+                    const auto x = _mm_mul_pd(xAxis, _mm_set1_pd(input[i]));
+                    const auto y = _mm_mul_pd(yAxis, _mm_set1_pd(input[i + 1]));
+                    const auto xy =
+                        _mm_cvtpd_ps(_mm_add_pd(_mm_add_pd(x, y), offset));
+                    std::memcpy(output->data() + i, &xy, 2 * sizeof(float));
+                    return xy;
+                };
+                auto lo = project(0);
+                auto hi = lo;
+                for(size_t i = 2; i + 1 < input.size(); i += 2) {
+                    const auto xy = project(i);
+                    // MINPS/MAXPS 相等或遇到 NaN 时保留第二个参数。
+                    // 逐点更新并保留旧值，匹配 std::min/max 的符号零与 NaN。
+                    lo = _mm_min_ps(xy, lo);
+                    hi = _mm_max_ps(xy, hi);
+                }
+                _mm_storeu_ps(bounds.data(), _mm_movelh_ps(lo, hi));
+#else
                 for(size_t i = 0; i + 1 < input.size(); i += 2) {
                     const double x = input[i], y = input[i + 1];
                     const float px =
@@ -66,6 +97,7 @@ namespace motion::detail {
                         bounds[3] = std::max(bounds[3], py);
                     }
                 }
+#endif
             }
         };
 
@@ -73,11 +105,38 @@ namespace motion::detail {
             size_t index = 0;
             Projection projection;
             bool computed = false;
+
+            // 曲面任务只接触自己的数值槽，绘制前仍按实时矩阵和网格复验。
+            void projectGrid(const Matrix &matrix,
+                             const std::vector<float> &points) {
+                if(projection.matches(matrix, points))
+                    return;
+                projection.freeze(matrix, points);
+                projection.compute();
+                computed = true;
+            }
         };
         struct Character {
             std::weak_ptr<PlayerRuntime> owner;
             std::vector<Slot> slots;
             size_t used = 0;
+
+            bool
+            belongsTo(const std::shared_ptr<PlayerRuntime> &runtime) const {
+                return !owner.owner_before(runtime) &&
+                    !runtime.owner_before(owner) && owner.lock() == runtime;
+            }
+
+            // 上次绘制的顺序可与曲面任务不同，按节点下标找已用过的槽。
+            Slot *gridSlot(size_t index, size_t vertices) {
+                if(vertices < 64)
+                    return nullptr;
+                for(auto &slot : slots)
+                    if(slot.index == index &&
+                       slot.projection.input.size() == 2 * vertices)
+                        return &slot;
+                return nullptr;
+            }
         };
         std::vector<Character> characters;
         size_t lastCharacter = 0;
@@ -102,6 +161,15 @@ namespace motion::detail {
 
         bool preparing = false;
         std::uint64_t projectedFrame = 0;
+
+        Character *gridCharacter(const std::shared_ptr<PlayerRuntime> &owner) {
+            if(preparing || previousVertices < minParallelVertices)
+                return nullptr;
+            for(auto &character : characters)
+                if(character.belongsTo(owner))
+                    return &character;
+            return nullptr;
+        }
 
         static void ready(const std::shared_ptr<PlayerRuntime> &runtime) {
             auto &cache = runtime->characterProjections;
@@ -166,7 +234,8 @@ namespace motion::detail {
             } else {
                 others.clear();
             }
-            if((characters.size() < 2 && others.empty()) || capacity < 4096)
+            if((characters.size() < 2 && others.empty()) ||
+               capacity < minParallelVertices)
                 return;
             struct Batch {
                 Character *character;
@@ -214,7 +283,7 @@ namespace motion::detail {
             for(auto &owner : others)
                 collect(*owner->characterProjections, owner->drawAffineMatrix);
             // Avoid dispatching a large main mesh alongside a tiny accessory.
-            if(batches.size() < 2 || vertices < 4096 ||
+            if(batches.size() < 2 || vertices < minParallelVertices ||
                vertices - largest < 512)
                 return;
 
@@ -294,8 +363,7 @@ namespace motion::detail {
                 return false;
             previousVertices += points.size() / 2;
             const auto sameOwner = [&](const Character &c) {
-                return !c.owner.owner_before(owner) &&
-                    !owner.owner_before(c.owner) && c.owner.lock() == owner;
+                return c.belongsTo(owner);
             };
             if(lastCharacter >= characters.size() ||
                !sameOwner(characters[lastCharacter])) {

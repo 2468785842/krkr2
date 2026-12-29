@@ -2,6 +2,7 @@
 
 #include "EnvSwitch.h"
 #include "FrameDiagnostics.h"
+#include "MotionGpuGeometry.h"
 #include "RenderManager.h"
 
 #include <array>
@@ -108,11 +109,15 @@ namespace motion::internal::render_detail {
         }
     };
 
+    template <typename Fallback>
     struct MotionMeshDraw {
-        iTVPRenderMethod *method;
         iTVPTexture2D *target;
         iTVPTexture2D *source;
         const tTVPRect &clip;
+        gpu::SurfaceOp op;
+        int opacity;
+        bool linear;
+        const Fallback &fallback;
 
         bool canMerge(const tTVPRect &src) const {
             return meshBatchEnabled() && target != source && src.left >= 0 &&
@@ -124,15 +129,28 @@ namespace motion::internal::render_detail {
                 clip.bottom <= static_cast<int>(target->GetHeight());
         }
         void operator()(const MeshCell &q) const {
-            const tTVPPointD dst[] = { q.tl, q.tr, q.bl, q.tr, q.bl, q.br };
-            const tTVPPointD uv[] = {
-                { q.left, q.top },  { q.right, q.top },   { q.left, q.bottom },
-                { q.right, q.top }, { q.left, q.bottom }, { q.right, q.bottom }
-            };
+            quad(
+                { q.tl, q.tr, q.bl, q.br },
+                tTVPRect(int(q.left), int(q.top), int(q.right), int(q.bottom)));
+        }
+        bool quad(const gpu::Quad &p, const tTVPRect &rect) const {
+            if(gpu::DrawQuad(target, source, clip, p, rect, op, opacity,
+                             linear))
+                return true;
+            // 模板等暂未接管的状态才创建引擎方法。按单元回退，防止重复合成。
+            auto *method = fallback();
+            if(!method)
+                return false;
+            const tTVPPointD dst[] = { p[0], p[1], p[2], p[1], p[2], p[3] };
+            const double l = rect.left, t = rect.top, r = rect.right,
+                         b = rect.bottom;
+            const tTVPPointD uv[] = { { l, t }, { r, t }, { l, b },
+                                      { r, t }, { l, b }, { r, b } };
             tRenderTexQuadArray::Element src[] = { tRenderTexQuadArray::Element(
                 source, uv) };
             TVPGetRenderManager()->OperateTriangles(
                 method, 2, target, target, clip, dst, tRenderTexQuadArray(src));
+            return true;
         }
     };
 } // namespace motion::internal::render_detail

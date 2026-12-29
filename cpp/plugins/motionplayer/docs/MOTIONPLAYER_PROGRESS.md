@@ -295,7 +295,7 @@ AnchorNode。`prepareRenderItems` 同样拆成可挂起的帧
 （`gpu_motion_tween.comp`、`gpu_motion_physics.comp`、`gpu_motion_mesh.comp`），
 移除 OpenCL 实验、外部显存/信号量互操作、额外 SDK 依赖与 SDL3 overlay 补丁。
 物理常驻状态与风场在设备端按 60 Hz 固定步推进；`EmotePhysics::Resident` 在共享设备
-重建后按创建代次丢弃旧句柄并重建。曲面网格在 `MeshCopy` 未命中时经
+重建后按创建代次丢弃旧句柄并重建。曲面网格经插件 `MotionGpuGeometry.cpp` 或通用网格接口的
 `SdlGpuMeshCompute.cpp::ProduceMesh` 直接写入顶点缓冲，关闭 `KRKR2_GPU_MESH` 或输入
 不满足时回退 CPU 上传。计算着色器以 float 运算并用 `precise` 抑制融合收缩；精度与真实游戏
 画面尚未验收，细节见[模块架构](MOTIONPLAYER_ARCHITECTURE.md#sdl_gpu-compute-计算动画物理与网格)。
@@ -310,3 +310,4 @@ AnchorNode。`prepareRenderItems` 同样拆成可挂起的帧
 | 2026-05-28 | **勘误：** 区分 EmotePlayer vs Player 入口；撤回卡死根因与 sdl3「双路径」等价说法；以当前 `advanceByMilliseconds` 代码为准 |
 | 2026-12-19 | 记录 Player 间显式任务栈、render items 状态机、P0-0 诊断与确定性随机池；P0-B/D/C 仍待实施 |
 | 2026-12-22 | 动画/物理与网格计算迁移到 SDL_GPU Compute Shader，移除 OpenCL 与 SDL3 补丁；网格计算默认开启可回退 CPU |
+| 2026-12-29 | 插件在引擎设备上自建网格、仿射、遮罩和合成管线。着色器集中到插件目录。Vulkan 的跨角色合成直接读取独立子层，避免图集偏移改变像素。见[绘制路径](MOTIONPLAYER_ARCHITECTURE.md) |

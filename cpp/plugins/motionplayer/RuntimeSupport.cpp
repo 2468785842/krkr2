@@ -1564,7 +1564,19 @@ namespace motion::detail {
         return hash;
     }
 
+    std::uint64_t PlayerRuntime::evaluationTreeShape() const {
+        if(hasNodeIndex() && allChildrenBoundAtBuild) {
+            for(int slot : motionSubNodeIndices)
+                if(!nodes[slot].getChildPlayer())
+                    return playerTreeShape(*this);
+            return lastTreeShapeAtBuild;
+        }
+        return playerTreeShape(*this);
+    }
+
     void resetNodeTreeKeepRoot(PlayerRuntime &runtime) {
+        runtime.characterSamples.reset();
+        runtime.indexedNodeCount = 0;
         runtime.treeBuilt = false;
         runtime.boundParameterData = nullptr;
         runtime.boundNodeCount = runtime.boundParameterCount = 0;

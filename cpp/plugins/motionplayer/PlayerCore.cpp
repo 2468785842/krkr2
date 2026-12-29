@@ -9,6 +9,7 @@
 #include <stdexcept>
 
 #include "PlayerInternal.h"
+#include "MotionGpuSurface.h"
 #include "SourceCache.h"
 #include "ncbind.hpp"
 
@@ -2293,7 +2294,8 @@ namespace motion {
         rect.top = 0;
         rect.right = static_cast<tjs_int>(layer->GetWidth());
         rect.bottom = static_cast<tjs_int>(layer->GetHeight());
-        layer->FillRect(rect, neutralColor);
+        if(!gpu::ClearLayer(*layer, rect, neutralColor))
+            layer->FillRect(rect, neutralColor);
     }
 
     tjs_error Player::passCompat(tTJSVariant *, tjs_int, tTJSVariant **,

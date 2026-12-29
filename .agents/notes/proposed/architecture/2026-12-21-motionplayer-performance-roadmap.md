@@ -4,7 +4,7 @@ Status: proposed
 
 ## 目标与起点
 
-目标是在复杂待机、多人同屏和连续曲面变形场景降低整帧耗时与长帧波动，保持默认画面和脚本行为。只处理 MotionPlayer 及其所需的渲染接口，不改宿主帧率、全局调度或其他图层的质量。附件中的 33 项技术按下表分组，编号沿用原文。各项收益待测，不预设加速倍数。
+目标是在复杂待机、多人同屏和连续曲面变形场景降低整帧耗时与长帧波动，保持默认画面和脚本行为。处理 MotionPlayer 及其所需的渲染接口。桌面宿主仅对连续绘制动画的前台窗口扣除已用时间，保留原有时钟和其他图层的质量。附件中的 33 项技术按下表分组，编号沿用原文。各项收益待测，不预设加速倍数。
 
 依据为 `d08ee3a6` + 2026-12-21 dirty working tree。先接续[扁平求值计划](2026-12-19-motionplayer-flat-evaluation.md)的验收，进度以[执行记录](2026-12-19-motionplayer-flat-evaluation.log.md)末两节和当前代码为准。
 
@@ -146,5 +146,7 @@ Windows x64 Debug、GTX 1650、Vulkan。原有 12×9、半径 2、σ=1.5 的用�
 
 ### 多人分层绘制的提交边界
 
-遮罩已并入宿主批次，整图网格可选由插件直接录制。`KRKR2_MOTION_BATCH=1` 按窗口层序合并兼容部件，跨角色共享图集和整数混合调度。脚本读写、组透明度、遮罩和转场保留独立像素边界。并行投影、锚点和控制器批处理见[架构说明](../../../../cpp/plugins/motionplayer/docs/MOTIONPLAYER_ARCHITECTURE.md)。
-下一步用[普通窗口日志](../../../../tools/trace/README.md#motionplayer-普通窗口日志)分开核对直绘、按序合成、补间与物理等待。优先核对首次出场、脚本改图、遮挡、逐帧状态和哈希，再关统计比较稳态 UPS。离屏对照见[实施日志](2026-12-21-motionplayer-performance-roadmap.log.md)。
+[插件整图直绘基线](../../../reports/2026-12-29-motionplayer-device-renderer.json)与[分层合成对照](../../../reports/2026-12-29-motionplayer-layer-composition.json)表明，保留图集偏移而拆分混合仍差 41 帧。改为各层局部绘制、按层序批量采样后七人场景 41 帧全部一致。Vulkan 默认开启，十个着色器源文件均在[插件目录](../../../../cpp/plugins/motionplayer/shaders/)。
+同轮空合成跳过后保留每帧一次合成，默认批量上限 32 笔。[物理与求值对照](../../../reports/2026-12-29-motionplayer-physics-evaluation.json)发现 CPU 替代积分会产生晚发像素差异，保留 GPU 原序积分、按需下载和静止复用。[曲面、选帧与重载复测](../../../reports/2026-12-29-motionplayer-animation-evaluation.json)中逐帧对照一致，强制重载和无头推进耗时下降。
+
+[跨角色并行求值复测](../../../reports/2026-12-29-motionplayer-character-evaluation.json)中，七人回放 500 帧哈希及 9 张截图逐一相同，平均每帧设备提交从 20.79 次降至 15.82 次。交替计时未证实整帧稳定提速。[普通窗口日志](../../../../tools/trace/README.md#motionplayer-普通窗口日志)记录独占测试连续前台 11.87 秒内提交 240 帧，约 20.22 FPS，未达到 60 FPS。旧遮罩探针两版仍有相同的 6 项失败。

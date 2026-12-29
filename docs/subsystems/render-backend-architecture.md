@@ -21,7 +21,7 @@
 | 像素权威 | GPU 是第一权威；RGBA/Gray 图层是双驻留 `HybridTexture`，CPU 镜像按需物化、默认在 GPU 落笔后释放、按矩形重建。`IsSoftware()==true` 现在只是“CPU 读同步可访问”的查询，不再表示存在软件后端。 |
 | CPU 职责 | 资源解码/字体光栅化与字形图集、位图容器、GPU 上传/回读、按需像素 API、参数/权重/查表/单应矩阵生成、插件与 motionplayer 的 CPU 像素边界，以及测试 oracle。 |
 | CPU 算子 | `imageops` 的整像素 Resize/BoxBlur/Warp 已不在引擎生产链路，仅测试/独立库使用；生产只复用系数表、`CubicWarpTable`、`PerspectiveTransform` 等辅助。`tvpgl`/`blend`、`layerExDraw`、`extrans`/`extNagano`、`layerExImage` 等仍有脚本可达到的 CPU 像素路径，属于需要单独登记和验收的插件/兼容边界。 |
-| GPU 算子 | 62 个唯一方法名由 `kGpuMethodSchema` 承认，按 `TryGpu*` 顺序派发到固定管线、复制通道或 17 个图形着色器；另有 3 个计算着色器承担 MotionPlayer 补间、物理与网格变形；目标读取型混合最多、约束最细（41 个 op code、快照/乒乓、SD 跨尺寸、模板）。 |
+| GPU 算子 | 62 个唯一方法名由 `kGpuMethodSchema` 承认，按 `TryGpu*` 顺序派发到固定管线、复制通道或图形着色器。MotionPlayer 另有独立的直绘与合成管线；目标读取型混合最多、约束最细（41 个 op code、快照/乒乓、SD 跨尺寸、模板）。 |
 | 插装 | 评审时 32 个 Tracy zone 调用点/22 个名称，全部是 CPU 侧区间；`KRKR2_GPU_STATS=1` 在进程退出打一份汇总（传输、快照、批处理、缓存、拒绝/族、来源）；`KRKR2_FRAME_STATS=1` 在 HEAD 仅窗口宿主逐帧输出。2026-12-23 P1 已补逐帧 `KRKR2_RENDER_METRICS`、每族成功调用/CPU 耗时、原始纹理/RSS 与帧率日志，仍无 GPU 硬件时间；见 §9。 |
 | 验证边界 | 当前树没有全平台复验。最新全量门限是 2026-12-15 的 macOS arm64/Metal 构建；12-17 是四份 dirty working tree 的同机专项 A/B。所有平台代码现已统一为 SDL_GPU 呈现（窗口 `SDL_Renderer` 路径与 `KRKR2_GPU_PRESENT` 开关已删除），但 Windows/Linux/Android 的 GPU-only 当前树与 SDL_GPU 呈现都未取得运行证据。 |
 | 路线顺序 | P0 基线真值与平台闭环 → P1 统一观测/性能数据 → P2 算子语义单一真源与覆盖补齐 → P3 CPU 边界与死代码/依赖清理 → P4 拆分布局、统一帧编码与资源生命周期收口。 |
@@ -63,9 +63,9 @@ HeadlessHost：延迟取帧、GPU 快照/Download、帧哈希
 | 组件 | 位置 | 职责与边界 |
 |---|---|---|
 | 渲染接口 | `cpp/core/visual/render/RenderManager.h`、`TexturePresentation.h` | `iTVPTexture2D`、`iTVPRenderMethod`、`iTVPRenderManager`、`TextureFrame`/`TextureLease`；注册表只服务 `hardware`。 |
-| 后端管理器 | `cpp/core/visual/backend/sdlgpu/SdlGpuRenderManager.h/.cpp` | 实现 `iTVPRenderManager` 与可选 `StencilCapability`；持有 62 行方法 schema、参数原型、派发、预判、拒绝分类和进程级统计。当前 4,280 行。 |
-| 设备与资源 | `SdlGpu.h/.cpp`、`CpuTexture2D.h` | `Device`、GPU `Texture`、双驻留 `HybridTexture`、CPU 镜像 `CpuTexture2D`；覆盖传输、算子实现、管线/缓存、快照、模板和宿主呈现辅助。当前 1,270/8,056 行。 |
-| 着色器 | `cpp/core/visual/backend/sdlgpu/shaders/`、`gen_shaders.py` | 20 个 GLSL 文件（17 个图形 + 3 个计算），构建期经宿主 `glslang` 生成 SPIR-V；macOS 再用 `spirv-cross` 生成 MSL。只有 SPIR-V 与 MSL，**没有 DXIL/D3D12**。 |
+| 后端管理器 | `cpp/core/visual/backend/sdlgpu/SdlGpuRenderManager.h/.cpp` | 实现 `iTVPRenderManager` 与可选 `StencilCapability`，持有 62 行方法 schema、参数原型、派发、预判、拒绝分类和进程级统计。 |
+| 设备与资源 | `SdlGpu.h/.cpp`、`CpuTexture2D.h` | `Device` 管理插件的 `DeviceClient` 和命令顺序。GPU `Texture`、双驻留 `HybridTexture`、CPU 镜像 `CpuTexture2D` 负责像素存储与同步，插件可通过 `DeferredContent` 延迟生成图层像素。 |
+| 着色器 | `cpp/core/visual/backend/sdlgpu/shaders/`、`cpp/plugins/motionplayer/shaders/`、`gen_shaders.py` | 构建期经宿主 `glslang` 生成 SPIR-V；macOS 再用 `spirv-cross` 生成 MSL。只有 SPIR-V 与 MSL，**没有 DXIL/D3D12**。 |
 | 宿主 | `cpp/core/host/app/RenderHost.cpp`、`HostFrame.cpp`、`cpp/core/host/sdl3/SdlHost.cpp`、`headless/HeadlessHost.cpp` | 注册/强制 GPU 后端、建立帧作用域、选择呈现方式、处理窗口/无头帧读写。 |
 | CPU 供给与算法 | `cpp/core/visual/image/`、`font/`、`render/blend/`、`render/tvpgl.cpp`、`cpp/core/imageops/`、插件目录 | 解码、字体光栅化/字形图集、CPU 位图、参数表/权重、测试 oracle 与若干 CPU-only 插件。 |
 
@@ -109,12 +109,13 @@ HeadlessHost：延迟取帧、GPU 快照/Download、帧哈希
    轴对齐矩形快路径，再试四边形顶点管线；`OperatePerspective` 直接走顶点管线。`WillTakeOver*`
    通过复用同一套派发并打开查询标记来做预判，不落笔、不改变计数。
 3. **命令批与通道**：`HostFrame` 打开唯一的 `DrawBatchScope`。同一线程/设备上连续的填充、
-   矩形复制、无模板双采样混合、四边形变形和网格绘制（专用缓冲升级除外）在同一命令缓冲内排队，单批最多 32 笔；
-   网格变形由 `gpu_motion_mesh.comp` 在同一命令缓冲内先写顶点 storage buffer 再绘制；
+   矩形复制、无模板双采样混合、四边形变形和网格绘制（专用缓冲升级除外）在同一命令缓冲内排队。每批默认最多 32 笔，启用 `KRKR2_GPU_CLIENT_BATCH=1` 后插件网格直绘可请求扩展至 64 笔。
+   通用网格变形由 `gpu_motion_mesh.comp` 先写顶点 storage buffer 再绘制。
+   精确分层的整图直绘由 MotionPlayer 通过 `DeviceClient` 自行录制，入口见[插件架构](../../cpp/plugins/motionplayer/docs/MOTIONPLAYER_ARCHITECTURE.md)。
    同一目标的连续填充/着色器复制共用 render pass。切换目标、快照、模板、读回、呈现或设备重置
    会结束通道；批外调用立即提交。**并非所有算子都进入批**：`ResampleWeighted/Area`、
    `WarpMeshCopy` 升级专用缓冲、`ColorMap`、`UnivTransBlend`、`Filter`、`BoxBlur`、
-   `FillAlphaRect`、`Patch9`、`GaussianBlur`、`MaskAlpha` 等仍各自获取/提交命令缓冲；
+   `FillAlphaRect`、`Patch9`、`GaussianBlur` 等仍各自获取/提交命令缓冲；
    `Blend2Draw` 即使使用外部命令也自开自关 pass。这是 P4 统一帧编码的主要边界。
 4. **快照与目标读取**：读目标像素的着色器不能边采样边写同一纹理，因此先把目标区域复制到
    按尺寸增长的 `SnapshotScratch`；无模板、整目标、无 `over`、无 alpha threshold 的
@@ -234,8 +235,12 @@ HeadlessHost：延迟取帧、GPU 快照/Download、帧哈希
 | 几何入口复用的方法名（不重复计数） | `OperateTriangles`/`OperatePerspective` 的顶点路径支持 `Copy`、`CopyColor`、`AlphaBlend_a`、`PerspectiveAlphaBlend_a`、`AlphaBlend`、`AlphaBlend_d`（轴对齐时先走矩形快路径） | `gpu_warp.vert`+`gpu_warp.frag`；`TryGpuWarpTriangles`/`TryGpuWarpPerspective`；非预乘 `AlphaBlend`/`_d` 走两趟 warp→暂存→`gpu_blend2` | 只接受 1 张源纹理、匹配的四边形布局（三角形恰好 2 个）；Area 在 warp 中按 Linear；`KRKR2_GPU_WARP_ALPHA=0` 仅作诊断。warp 路径没有显式的 `dst==src` 别名拒绝（见 §5 与 §7）。 |
 | 直接能力（不在 62 名 schema 内） | `ApplyLightContrast`、`ApplyGaussianBlur`、`MaskAlpha`、`Copy9Patch`、`MeshCopy`、`BeginStencil/EndStencil` | `gpu_filter.frag` 11 号运算、`gpu_gauss.frag`、`gpu_motionmask.frag`、`gpu_patch9.frag`、`gpu_warp.*` 与 `gpu_motion_mesh.comp` 网格路径；`Device::*` 直接调用 | 分别要求 RGBA/格式匹配，详见 `SdlGpuRenderManager.cpp:2028-2181` 与 `SdlGpu.h`；`MaskAlpha` 仅改目标 alpha。 |
 
-### 3.3 着色器清单（20 个文件）
+### 3.3 着色器清单
 
+- **插件直绘**。所有 `gpu_motion*` 文件集中在 [MotionPlayer 着色器目录](../../cpp/plugins/motionplayer/shaders/)。
+  `gpu_motion_grid.vert`、`gpu_motion_grid.frag` 直接采样整图网格，
+  `gpu_motion_quad.vert` 提供仿射四角，`gpu_motion_surface.comp` 处理遮罩和矩形混合，
+  `gpu_motion_batch.comp` 按窗口层序合成独立纹理。兼容路径复用同一份遮罩和网格着色器。
 - **通用/几何**：`gpu.vert`（全屏三角形）、`gpu_rect.vert`（矩形视图+UV 缩放/翻转）、
   `gpu_warp.vert`（裁剪矩形四角+齐次源坐标）、`gpu_present.vert`（呈现方向/抓帧一致）、
   `gpu_texture.frag`、`gpu_fill.frag`、`gpu_solid.frag`（设备自检）。
@@ -247,7 +252,7 @@ HeadlessHost：延迟取帧、GPU 快照/Download、帧哈希
   最近邻/三次采样、Copy/CopyRgb/预乘 alpha）、`gpu_patch9.frag`（9-patch 拉伸+纵向重采样）、
   `gpu_filter.frag`（单纹理整数算子+可分离 BoxBlur+light 查表）、`gpu_gauss.frag`
   （可分离高斯，F32 权重）。
-- **计算**：`gpu_motion_mesh.comp`（曲面控制网/普通网格展开并写入顶点 storage buffer）、
+- **计算**：`gpu_alpha.comp`（原地混合）、`gpu_motion_mesh.comp`（曲面控制网/普通网格展开并写入顶点 storage buffer）、
   `gpu_motion_tween.comp`（补间任务批处理）、`gpu_motion_physics.comp`（物理固定步积分、
   风场和输出通道）。计算资源按 SDL_GPU 约定绑定：只读 storage buffer 为 set 0，读写
   storage buffer 为 set 1，uniform 为 set 2；MSL 索引由 `gen_shaders.py` 按 uniform、

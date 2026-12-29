@@ -5,7 +5,7 @@
 layout(set = 1, binding = 0, std140) uniform Grid {
     ivec4 dims;
     vec4 sizes; // 目标宽高、源宽高
-    vec4 points[192];
+    vec4 points[256];
 };
 layout(location = 0) out vec3 vUVW;
 

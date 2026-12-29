@@ -11,6 +11,7 @@
 
 #include "MsgIntf.h"
 #include "PlayerRenderInternal.h"
+#include "MotionGpuSurface.h"
 #include "LayerBitmapIntf.h"
 #include "RenderManager.h"
 
@@ -89,32 +90,39 @@ namespace motion {
         layer->SetImageSize(static_cast<tjs_uint>(_width),
                             static_cast<tjs_uint>(_height));
 
-        // GPU 路径：目标纹理是 GPU 渲染结果，图层纹理也是 HybridTexture，
-        // 直接走管理器的 Copy 接管（GPU→GPU），不再回读整帧再上传。
-        if(_targetTexture && TVPGetRenderManager()->IsGpuComposited()) {
+        // 将捕获纹理复制到已写时分离的图层。脚本观察到的更新仍只有一次。
+        if(_targetTexture) {
             const int copyWidth =
                 std::min<int>(_width, _targetTexture->GetWidth());
             const int copyHeight =
                 std::min<int>(_height, _targetTexture->GetHeight());
             tTVPBaseTexture *bitmap = layer->GetMainImage();
-            iTVPRenderManager *mgr = TVPGetRenderManager();
-            iTVPRenderMethod *copyMethod = mgr->GetRenderMethod("Copy");
-            if(copyWidth > 0 && copyHeight > 0 && bitmap && copyMethod) {
+            if(copyWidth > 0 && copyHeight > 0 && bitmap) {
+                const tTVPRect rc(0, 0, copyWidth, copyHeight);
                 iTVPTexture2D *dstTexture =
-                    bitmap->GetTextureForRender(false, nullptr);
+                    bitmap->GetTextureForRender(false, &rc);
                 if(dstTexture &&
                    dstTexture->GetFormat() == TVPTextureFormat::RGBA &&
                    _targetTexture->GetFormat() == TVPTextureFormat::RGBA) {
-                    const tTVPRect rc(0, 0, copyWidth, copyHeight);
-                    tRenderTexRectArray::Element srcTex[] = {
-                        tRenderTexRectArray::Element(_targetTexture, rc)
-                    };
-                    mgr->OperateRect(copyMethod, dstTexture, nullptr, rc,
-                                     tRenderTexRectArray(srcTex));
-                    layer->Update(false);
-                    if(result)
-                        *result = *param[0];
-                    return TJS_S_OK;
+                    bool copied = gpu::Composite(dstTexture, _targetTexture, rc,
+                                                 rc, gpu::SurfaceOp::Copy);
+                    if(!copied) {
+                        auto *mgr = TVPGetRenderManager();
+                        if(auto *method = mgr->GetRenderMethod("Copy")) {
+                            tRenderTexRectArray::Element srcTex[] = {
+                                tRenderTexRectArray::Element(_targetTexture, rc)
+                            };
+                            mgr->OperateRect(method, dstTexture, nullptr, rc,
+                                             tRenderTexRectArray(srcTex));
+                            copied = true;
+                        }
+                    }
+                    if(copied) {
+                        layer->Update(false);
+                        if(result)
+                            *result = *param[0];
+                        return TJS_S_OK;
+                    }
                 }
             }
         }
@@ -171,6 +179,9 @@ namespace motion {
             return;
         }
 
+        const tTVPRect rc(0, 0, _width, _height);
+        if(gpu::Clear(_targetTexture, rc, static_cast<uint32_t>(_clearColor)))
+            return;
         auto *mgr = TVPGetRenderManager();
         auto *method = mgr->GetRenderMethod("FillARGB");
         if(!method) {
@@ -179,7 +190,6 @@ namespace motion {
         const int colorId = method->EnumParameterID("color");
         method->SetParameterColor4B(colorId,
                                     static_cast<unsigned int>(_clearColor));
-        const tTVPRect rc(0, 0, _width, _height);
         mgr->OperateRect(method, _targetTexture, nullptr, rc,
                          tRenderTexRectArray());
     }

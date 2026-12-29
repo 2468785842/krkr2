@@ -462,6 +462,10 @@ namespace motion::detail {
         std::vector<Input> inputs;
         bool inputsUploaded = false;
         bool channelsCurrent = false;
+        // 每条规则对应一个连续的输出区间，低三位选择已命名的通道。
+        std::vector<uint32_t> channelLayout;
+        // 0 仍在变化，1 仅速度衰减，2 所有可观察状态均已固定。
+        unsigned stationary = 0;
 
         ~Resident() override { release(); }
 
@@ -530,7 +534,8 @@ namespace motion::detail {
             }
         }
 
-        static void encodeInput(const Input &input, float *out) {
+        static void encodeInput(const Input &input, uint32_t layout,
+                                float *out) {
             out[0] = static_cast<float>(input.start.x);
             out[1] = static_cast<float>(input.start.y);
             out[2] = static_cast<float>(input.start.z);
@@ -542,7 +547,8 @@ namespace motion::detail {
             out[8] = static_cast<float>(input.end.z);
             out[9] = static_cast<float>(input.force.x);
             out[10] = static_cast<float>(input.force.y);
-            out[11] = static_cast<float>(input.force.z);
+            // 着色器只对 XY 施加外力。保留原来的 14 字布局。
+            std::memcpy(out + 11, &layout, sizeof(layout));
             out[12] = static_cast<float>(input.scale);
             out[13] = static_cast<float>(input.available);
         }
@@ -611,7 +617,10 @@ namespace motion::detail {
             if(!device || !gpu.physicsPipeline)
                 return false;
             const size_t count = p.busts_.size() + p.chains_.size();
+            if(count > std::numeric_limits<uint32_t>::max() / 24u)
+                return false;
             inputs.resize(count + 1);
+            channelLayout.resize(count + 1);
             auto &data = initial.data;
             data.resize(count);
             size_t k = 0;
@@ -671,7 +680,7 @@ namespace motion::detail {
             const size_t inputBytes =
                 inputs.size() * kPhysicsInputFloats * sizeof(float);
             const size_t channelBytes =
-                count * kPhysicsOutputFloats * sizeof(float);
+                count * (kPhysicsOutputFloats + 1) * sizeof(float);
             const uint64_t total =
                 static_cast<uint64_t>(stateBytes) + windBytes + inputBytes;
             if(total > std::numeric_limits<Uint32>::max())
@@ -693,9 +702,10 @@ namespace motion::detail {
             return state && wind && channels && inputWire && upload && download;
         }
 
-        bool dispatch(int steps, bool publish, size_t count,
-                      std::vector<std::array<double, 3>> &outputs,
-                      const Snapshot *initial) {
+        bool dispatch(int steps, uint32_t slots, bool checkStationary,
+                      size_t count, std::vector<std::array<double, 3>> &outputs,
+                      const Snapshot *initial,
+                      PhysicsChannelPreparation *work) {
             // gpuAdvance just refreshed the owner under the shared lock.
             if(!device || !owner || owner->device != device ||
                owner->deviceGeneration != deviceGeneration ||
@@ -704,8 +714,9 @@ namespace motion::detail {
                 return false;
             const size_t inputBytes =
                 inputs.size() * kPhysicsInputFloats * sizeof(float);
+            const bool publish = slots != 0;
             const size_t outputBytes =
-                count * kPhysicsOutputFloats * sizeof(float);
+                (slots + (checkStationary ? count : 0)) * sizeof(float);
             if(uploadCapacity < inputBytes || downloadCapacity < outputBytes)
                 return false;
             if(!publish && !throttleUpdates())
@@ -716,7 +727,8 @@ namespace motion::detail {
                     return false;
                 auto *wire = static_cast<float *>(mapped);
                 for(size_t i = 0; i < inputs.size(); ++i)
-                    encodeInput(inputs[i], wire + i * kPhysicsInputFloats);
+                    encodeInput(inputs[i], channelLayout[i],
+                                wire + i * kPhysicsInputFloats);
                 if(initial) {
                     // Only the first dispatch needs the bodies and wind.
                     // Keep them after the inputs in one mapped transfer.
@@ -757,7 +769,9 @@ namespace motion::detail {
             SDL_GPUBuffer *readonly = inputWire;
             SDL_BindGPUComputeStorageBuffers(pass, 0, &readonly, 1);
             GpuMeta meta{ static_cast<int32_t>(count),
-                          static_cast<int32_t>(steps), 0, 0 };
+                          static_cast<int32_t>(steps),
+                          static_cast<int32_t>(slots),
+                          checkStationary ? 1 : 0 };
             SDL_PushGPUComputeUniformData(cmd, 0, &meta, sizeof(meta));
             SDL_DispatchGPUCompute(pass, 1, 1, 1);
             SDL_EndGPUComputePass(pass);
@@ -782,7 +796,16 @@ namespace motion::detail {
                 pending[pendingCount++] = fence;
                 return true;
             }
-            if(!waitReadback(fence))
+            // 图层参数接收方与本帧通道值无关。提交后再遍历一次，在
+            // GPU 运行期间准备，绝不提前映射下载缓冲。
+            if(work)
+                work->prepare();
+            if(work && SDL_QueryGPUFence(device, fence)) {
+                // 同一队列的最后一笔已完成，之前的未观察更新也已完成。
+                SDL_ReleaseGPUFence(device, fence);
+                while(pendingCount)
+                    SDL_ReleaseGPUFence(device, pending[--pendingCount]);
+            } else if(!waitReadback(fence))
                 throw std::runtime_error(
                     "MotionPlayer cannot read physics channels");
             void *mapped = SDL_MapGPUTransferBuffer(device, download, false);
@@ -793,10 +816,23 @@ namespace motion::detail {
             if(outputs.size() < count)
                 outputs.resize(count);
             for(size_t i = 0; i < count; ++i) {
-                const float *srcOutput = read + i * kPhysicsOutputFloats;
-                outputs[i] = { static_cast<double>(srcOutput[0]),
-                               static_cast<double>(srcOutput[1]),
-                               static_cast<double>(srcOutput[2]) };
+                const auto layout = channelLayout[i];
+                size_t src = layout >> 3;
+                for(unsigned c = 0; c < 3; ++c)
+                    if(layout & (1u << c))
+                        outputs[i][c] = read[src++];
+            }
+            if(checkStationary) {
+                stationary = 2;
+                for(size_t i = 0; i < count && stationary; ++i) {
+                    if(!inputs[i].available)
+                        continue;
+                    const float stateFlag = read[slots + i];
+                    stationary = std::min(stationary,
+                                          stateFlag == 2.f       ? 2u
+                                              : stateFlag == 1.f ? 1u
+                                                                 : 0u);
+                }
             }
             SDL_UnmapGPUTransferBuffer(device, download);
             ++transfers.channelReads;
@@ -892,7 +928,8 @@ namespace motion::detail {
         resident_.reset();
     }
 
-    bool EmotePhysics::gpuAdvance(int steps, bool namedOnly) {
+    bool EmotePhysics::gpuAdvance(int steps, bool namedOnly,
+                                  PhysicsChannelPreparation *work) {
         if(empty())
             return false;
         auto &gpu = compute();
@@ -916,20 +953,32 @@ namespace motion::detail {
                 return false;
         }
         auto &r = resident_ ? *resident_ : *next;
-        bool publish = false;
+        uint32_t slots = 0;
+        bool fixedInputs = namedOnly && !wind_ && !restartWind_ && steps > 0;
         size_t k = 0;
         // For zero steps only the output stage runs. Its inputs are the
         // resident bodies, anchor availability, end positions and scales.
         // Wind reset is a separate side effect even when no step advances.
         bool reuse = steps == 0 && !restartWind_ && r.channelsCurrent;
         auto prepare = [&](const auto &b, PhysicsVec3 force, double scale,
-                           bool named) {
+                           uint32_t mask) {
+            auto &layout = r.channelLayout[k];
+            if(!b.anchor.available)
+                mask = 0;
+            const uint32_t nextLayout = (slots << 3) | mask;
+            if(layout != nextLayout) {
+                layout = nextLayout;
+                r.inputsUploaded = false;
+                reuse = false;
+            }
+            slots += (mask & 1u) + ((mask >> 1) & 1u) + (mask >> 2);
             auto &in = r.inputs[k++];
             const auto previous = in;
             const auto &a = b.anchor;
             in.available = a.available;
             if(a.available) {
-                publish |= !namedOnly || named;
+                fixedInputs &= a.previous.x == a.current.x &&
+                    a.previous.y == a.current.y && a.previous.z == a.current.z;
                 in.start = b.rule.op + a.previous - a.origin;
                 in.delta = a.current - a.previous;
                 in.end = b.rule.op + a.current - a.origin;
@@ -946,14 +995,17 @@ namespace motion::detail {
                                     sizeof(in.scale)) == 0;
             }
         };
+        auto selected = [&](const std::string &name, unsigned bit) {
+            return !namedOnly || !name.empty() ? 1u << bit : 0u;
+        };
         for(const auto &b : busts_)
             prepare(b, bustForce, bustScale,
-                    !b.rule.varLr.empty() || !b.rule.varUd.empty());
+                    selected(b.rule.varLr, 0) | selected(b.rule.varUd, 1));
         for(const auto &c : chains_)
             prepare(c, c.hair ? hairForce : partsForce,
                     c.hair ? hairScale : partsScale,
-                    !c.rule.varLr.empty() || !c.rule.varLrm.empty() ||
-                        !c.rule.varUd.empty());
+                    selected(c.rule.varLrm, 0) | selected(c.rule.varLr, 1) |
+                        selected(c.rule.varUd, 2));
         auto &cfg = r.inputs.back();
         const auto previousCfg = cfg;
         cfg.start = { windStart_, windGoal_, windSpeed_ };
@@ -963,23 +1015,36 @@ namespace motion::detail {
         cfg.scale = restartWind_;
         if(std::memcmp(&previousCfg, &cfg, sizeof(cfg)) != 0)
             r.inputsUploaded = false;
-        if(reuse) {
+        if(!r.inputsUploaded)
+            r.stationary = 0;
+        // 只有输入逐位未变、锚点没有位移且风场关闭才允许延续静止证明。
+        const bool steady =
+            fixedInputs && slots && r.channelsCurrent && r.stationary;
+        if(reuse || (steady && r.stationary == 2)) {
             ++transfers.channelReuses;
             return true;
         }
+        const bool checkStationary =
+            fixedInputs && slots && r.inputsUploaded && !steady;
+        if(!steady)
+            r.stationary = 0;
         r.channelsCurrent = false;
-        if(!steps && !publish && !restartWind_)
+        if(!steps && !slots && !restartWind_)
             return true;
-        if(publish)
+        if(slots)
             outputs_.resize(k);
-        if(!r.dispatch(steps, publish, k, outputs_, initial.get())) {
+        // 速度仍在衰减时按原次序派发，后续运动和调试快照仍得到精确速度。
+        if(!r.dispatch(steps, steady ? 0 : slots, checkStationary, k, outputs_,
+                       initial.get(), work)) {
             materialize();
             return false;
         }
         if(next)
             resident_ = std::move(next);
         restartWind_ = false;
-        r.channelsCurrent = publish;
+        if(steady)
+            ++transfers.channelReuses;
+        r.channelsCurrent = slots != 0;
         return true;
     }
 } // namespace motion::detail

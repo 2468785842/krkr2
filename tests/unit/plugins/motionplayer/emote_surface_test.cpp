@@ -385,6 +385,46 @@ TEST_CASE("identity shortcuts preserve non-finite matrix propagation",
     }
 }
 
+TEST_CASE(
+    "surface translation batches keep partial masks and exceptional lanes",
+    "[motionplayer][surface]") {
+    std::vector<SurfaceEntry> chain(7);
+    for(auto &stage : chain)
+        stage.type = 3;
+    chain[5].currInheritMask = 0x1D0u;
+    chain[5].currCoordx = 1.125f;
+    chain[4].currCoordy = -0.375f;
+    chain[3].currInheritMask = 0x1E0u;
+    chain[3].currCoordx = -0.875f;
+    chain[2].currZx = 1.375f;
+    chain[1].currAngle = 28.75f;
+    chain[0].currCoordy = 1.25f;
+    std::array<float, 16> u{}, v{};
+    for(size_t i = 0; i < u.size(); ++i) {
+        u[i] = static_cast<float>(i) / 15.0f;
+        v[i] = 1.0f - u[i];
+    }
+    const int exceptional = GENERATE(-1, 0, 7, 14, 15);
+    if(exceptional >= 0)
+        v[exceptional] = std::numeric_limits<float>::infinity();
+    float batch[32];
+    motion::surface::SurfaceChainEvaluator(chain).evaluateBatch<16>(
+        u.data(), v.data(), batch);
+    for(size_t i = 0; i < u.size(); ++i) {
+        CAPTURE(exceptional, i);
+        float x, y;
+        referenceEvaluate(chain, u[i], v[i], x, y);
+        if(std::isnan(x))
+            CHECK(std::isnan(batch[2 * i]));
+        else
+            CHECK(SameFloatBits(batch[2 * i], x));
+        if(std::isnan(y))
+            CHECK(std::isnan(batch[2 * i + 1]));
+        else
+            CHECK(SameFloatBits(batch[2 * i + 1], y));
+    }
+}
+
 TEST_CASE("nested patches reuse only unchanged accumulated surface points",
           "[motionplayer][surface]") {
     std::vector<SurfaceEntry> chain(12);
@@ -462,6 +502,54 @@ TEST_CASE("patch pairs consume layout offsets before evaluating the outer grid",
         referenceEvaluate(chain, (i / 5) / 4.0f, (i % 5) / 4.0f, x, y);
         CHECK(SameFloatBits(grid[2 * i], x));
         CHECK(SameFloatBits(grid[2 * i + 1], y));
+    }
+}
+
+TEST_CASE("grid batches preserve layout sums before intervening patches",
+          "[motionplayer][surface]") {
+    std::vector<SurfaceEntry> chain(27);
+    for(auto &entry : chain) {
+        entry.type = 3;
+        entry.currCoordy = -0.0f;
+    }
+    for(int index : { 0, 9, 19 }) {
+        auto &p = chain[index];
+        p.type = 1;
+        p.width = 61.5f;
+        p.height = 23.25f;
+        p.originX = 7.125f;
+        p.originY = 3.375f;
+        for(int i = 0; i < 16; ++i) {
+            p.controlPts[2 * i] = (i % 4) / 3.0f;
+            p.controlPts[2 * i + 1] = (i / 4) / 3.0f;
+        }
+        p.controlPts[10] += 0.0625f;
+    }
+    chain[23].currCoordx = 3.75f;
+    chain[17].currInheritMask = 0x1D0u;
+    chain[14].currCoordy = 1.5f;
+    chain[13].currZx = 1.0625f;
+    chain[7].currAngle = 9.25f;
+    chain[4].currCoordx = -1.125f;
+    // Reuse the same worker's scratch after a layout is changed and the
+    // chain shortened. Each pass includes full batches and a scalar tail.
+    for(int pass = 0; pass < 3; ++pass) {
+        if(pass == 1) {
+            chain[22].currCoordy = 2.625f;
+            chain[4].currCoordx = 0;
+        }
+        if(pass == 2)
+            chain.resize(20);
+        std::vector<float> grid;
+        motion::surface::buildSubdivMesh(chain, 8, grid);
+        REQUIRE(grid.size() == 162);
+        for(int i = 0; i < 81; ++i) {
+            CAPTURE(pass, i);
+            float x, y;
+            referenceEvaluate(chain, (i / 9) / 8.0f, (i % 9) / 8.0f, x, y);
+            CHECK(SameFloatBits(grid[2 * i], x));
+            CHECK(SameFloatBits(grid[2 * i + 1], y));
+        }
     }
 }
 

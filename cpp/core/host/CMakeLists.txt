@@ -79,8 +79,7 @@ endif()
 # ---------------------------------------------------------------------------
 # 着色器：构建期把 GLSL 编成 SPIR-V（Vulkan）与 MSL（Metal）并内嵌，
 # 运行时不依赖 glslang / dxc / shadercross。
-# 着色器与生成脚本位于 visual/backend/sdlgpu，但在 Wave 2 仍由 host 目标编译，
-# 以保留 SDL3 / SDLGPU 依赖与生成规则；独立 sdlgpu 目标留待后续。
+# 引擎与 MotionPlayer 各自维护着色器，共用宿主工具与生成规则。
 # ---------------------------------------------------------------------------
 set(SDLGPU_GEN_DIR ${CMAKE_CURRENT_BINARY_DIR}/gen/sdlgpu)
 set(SDLGPU_TOOL_ROOTS)
@@ -122,6 +121,7 @@ target_compile_definitions(${PROJECT_NAME}
     PRIVATE KRKR2_SDLGPU_SHADERS=${KRKR2_SDLGPU_SHADERS})
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(MOTION_SHADER_DIR ${KRKR2PLUGIN_PATH}/motionplayer/shaders)
 set(SDLGPU_SHADER_SOURCES
     ${SDLGPU_PATH}/shaders/gpu.vert
     ${SDLGPU_PATH}/shaders/gpu_present.vert
@@ -131,7 +131,6 @@ set(SDLGPU_SHADER_SOURCES
     ${SDLGPU_PATH}/shaders/gpu_blend_instances.vert
     ${SDLGPU_PATH}/shaders/gpu_blend2.frag
     ${SDLGPU_PATH}/shaders/gpu_alpha.comp
-    ${SDLGPU_PATH}/shaders/gpu_motion_batch.comp
     ${SDLGPU_PATH}/shaders/gpu_fill.frag
     ${SDLGPU_PATH}/shaders/gpu_colormap.frag
     ${SDLGPU_PATH}/shaders/gpu_resize.frag
@@ -141,13 +140,18 @@ set(SDLGPU_SHADER_SOURCES
     ${SDLGPU_PATH}/shaders/gpu_warp.vert
     ${SDLGPU_PATH}/shaders/gpu_warp.frag
     ${SDLGPU_PATH}/shaders/gpu_patch9.frag
-    ${SDLGPU_PATH}/shaders/gpu_gauss.frag
-    ${SDLGPU_PATH}/shaders/gpu_motion_cut.frag
-    ${SDLGPU_PATH}/shaders/gpu_motionmask.frag
-    ${SDLGPU_PATH}/shaders/gpu_motion_grid.vert
-    ${SDLGPU_PATH}/shaders/gpu_motion_mesh.comp
-    ${SDLGPU_PATH}/shaders/gpu_motion_tween.comp
-    ${SDLGPU_PATH}/shaders/gpu_motion_physics.comp)
+    ${SDLGPU_PATH}/shaders/gpu_gauss.frag)
+set(MOTION_SHADER_SOURCES
+    ${MOTION_SHADER_DIR}/gpu_motion_cut.frag
+    ${MOTION_SHADER_DIR}/gpu_motionmask.frag
+    ${MOTION_SHADER_DIR}/gpu_motion_mesh.comp
+    ${MOTION_SHADER_DIR}/gpu_motion_tween.comp
+    ${MOTION_SHADER_DIR}/gpu_motion_physics.comp
+    ${MOTION_SHADER_DIR}/gpu_motion_grid.vert
+    ${MOTION_SHADER_DIR}/gpu_motion_grid.frag
+    ${MOTION_SHADER_DIR}/gpu_motion_quad.vert
+    ${MOTION_SHADER_DIR}/gpu_motion_surface.comp
+    ${MOTION_SHADER_DIR}/gpu_motion_batch.comp)
 add_custom_command(
     OUTPUT ${SDLGPU_GEN_DIR}/GpuShaders.h
     COMMAND ${Python3_EXECUTABLE}
@@ -155,9 +159,10 @@ add_custom_command(
             --glslang ${GLSLANG_VALIDATOR}
             ${SDLGPU_SHADER_ARGS}
             --source ${SDLGPU_PATH}/shaders
+            --motion-source ${MOTION_SHADER_DIR}
             --workdir ${SDLGPU_GEN_DIR}/work
             --output ${SDLGPU_GEN_DIR}/GpuShaders.h
-    DEPENDS ${SDLGPU_SHADER_SOURCES}
+    DEPENDS ${SDLGPU_SHADER_SOURCES} ${MOTION_SHADER_SOURCES}
             ${SDLGPU_PATH}/gen_shaders.py
     COMMENT "Generating sdlgpu shader blobs")
 add_custom_target(sdlgpu_shaders DEPENDS ${SDLGPU_GEN_DIR}/GpuShaders.h)

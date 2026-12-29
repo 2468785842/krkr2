@@ -414,7 +414,6 @@ namespace krkr::sdl::gpu {
     };
 
     class Device;
-    struct MotionBlend;
 
     // GPU 纹理可按需分配 CPU 镜像。HybridTexture 直接在软件行与传输
     // 缓冲间复制像素；原生纹理的读写与显式下载仍可使用内部镜像。
@@ -494,6 +493,7 @@ namespace krkr::sdl::gpu {
             CpuValid = false;
         }
         void *GpuHandle() const { return GpuTexture; }
+        bool SupportsStorageReadWrite() const { return AlphaStorage; }
         // 真正发生过的整张上传次数（单测用来断言"回读不再触发上传"）。
         [[nodiscard]] int UploadCount() const { return Uploads; }
         // GPU-only 纹理默认不分配 CPU 镜像（Pixels 为空）；只有确实发生
@@ -608,7 +608,7 @@ namespace krkr::sdl::gpu {
         void SetPoint(int x, int y, uint32_t clr) override {
             render::TransferSourceScope scope(
                 render::TransferSource::CpuPixelAccess, true);
-            RequireMotionPixels();
+            RequirePixels();
             if(cpuMissing) {
                 if(Software->AllocCpuPixels()) {
                     SetCpuMissing(false);
@@ -643,13 +643,41 @@ namespace krkr::sdl::gpu {
         // 从软件副本上传到 GPU。支持 RGBA 与 Gray（R8）；其他格式返回 false，
         // 调用方应当退回软件路径。只上传待上传的脏矩形（没有 GPU 副本时整层）。
         bool EnsureGpu();
-        // SLA 持有源图的写时复制引用和局部坐标，窗口按实际遍历顺序消费。
-        bool DeferMotionGrid(HybridTexture &source, const tTVPPointD *points,
-                             int cols, int rows, bool linear, uint32_t clear);
-        enum class MotionOp { Alpha = 0, AlphaOnAlpha = 1, Copy = 2 };
-        bool HasDeferredMotion() const { return motionGrid != nullptr; }
-        bool TryCompositeMotion(HybridTexture *target, const tTVPRect &dst,
-                                const tTVPRect &src, int opacity, MotionOp op);
+        // 延迟内容由生成方持有输入。可直接在窗口遍历时合成，其他消费者
+        // 先取得完整像素。回调只负责底层 Texture，外层同步由这里统一维护。
+        enum class CompositeOp { Alpha, AlphaOnAlpha, Copy };
+        struct DeferredContent {
+            virtual ~DeferredContent() = default;
+            virtual bool Materialize(Device &device, Texture &dst) = 0;
+            virtual bool Composite(Device &device, HybridTexture &target,
+                                   const tTVPRect &dst, const tTVPRect &src,
+                                   int opacity, CompositeOp op) = 0;
+        };
+        bool HasDeferredContent() const { return deferred != nullptr; }
+        bool CpuWriteActive() const { return writeDepth != 0; }
+        // 用于插件整层覆盖。只有在成功录制后才能用 ReplaceContent 发布。
+        Texture *PrepareReplacement() {
+            return !writeDepth && IsIndependent() && !IsStatic() &&
+                    AllocateStorage()
+                ? GpuTexture.get()
+                : nullptr;
+        }
+        template <typename T>
+        T *ReplaceContent() {
+            if(writeDepth || !IsIndependent() || IsStatic())
+                return nullptr;
+            auto *content = dynamic_cast<T *>(deferred.get());
+            if(!content) {
+                auto replacement = std::make_unique<T>();
+                content = replacement.get();
+                deferred = std::move(replacement);
+            }
+            MarkGpuModified();
+            return content;
+        }
+        bool TryCompositeDeferred(HybridTexture *target, const tTVPRect &dst,
+                                  const tTVPRect &src, int opacity,
+                                  CompositeOp op);
         bool PrepareForSampling() override { return EnsureGpu(); }
         // 只分配 GPU 纹理（不上传镜像），用于 GPU 侧拷贝的目标。
         bool EnsureGpuAllocated();
@@ -693,7 +721,7 @@ namespace krkr::sdl::gpu {
         bool DropCpuPixels() override;
         bool AllocCpuPixels() override;
         [[nodiscard]] Texture *Gpu() const {
-            return motionGrid ? nullptr : GpuTexture.get();
+            return deferred ? nullptr : GpuTexture.get();
         }
         [[nodiscard]] Device *OwnerDevice() const { return Owner; }
         // 诊断与单测：待上传 / 待回读的矩形（纹理坐标，半开）。
@@ -708,7 +736,7 @@ namespace krkr::sdl::gpu {
         // GPU 副本是否已经是最新的（不需要上传）。t23/F5：还必须要求 GPU 副本
         // 内容有效——批量供给上传失败（GpuValid=false）后这里必须为 false。
         [[nodiscard]] bool GpuCurrent() const {
-            return !motionGrid && GpuTexture != nullptr &&
+            return !deferred && GpuTexture != nullptr &&
                 GpuTexture->GpuUploadValid() && cpuNewer.Empty();
         }
 
@@ -749,10 +777,9 @@ namespace krkr::sdl::gpu {
         Device *Owner;
         iTVPTexture2D *Software;
         std::unique_ptr<Texture> GpuTexture;
-        struct MotionGrid;
-        std::unique_ptr<MotionGrid> motionGrid;
-        bool MaterializeMotionGrid();
-        void RequireMotionPixels();
+        std::unique_ptr<DeferredContent> deferred;
+        bool MaterializeDeferred();
+        void RequirePixels();
         bool AllocateStorage();
         // 只由成功的 FillWhole 建立；任意后续局部写也使整层推断失效。
         std::optional<uint32_t> clearColor;
@@ -791,6 +818,29 @@ namespace krkr::sdl::gpu {
     // 采样方式。主画面与视频叠加层用线性（窗口缩放对应原版默认开启的
     // 线性过滤），虚拟光标与 FPS 叠加层用最近邻。
     enum class PresentFilter { Nearest, Linear };
+
+    // 插件自行创建管线、纹理并录制 SDL 命令。设备只协调提交顺序和寿命。
+    // BeginCommands 到 FinishCommands/AbortCommands 之间不得再次进入引擎绘制
+    // 或上传。切换目标、读回、提交、销毁目标前都会要求上一个使用者结束通道。
+    class DeviceClient {
+        friend class Device;
+        uint64_t lastUse = 0;
+
+    public:
+        virtual ~DeviceClient() = default;
+        virtual void EndPass() noexcept = 0;
+        virtual bool References(SDL_GPUTexture *) const noexcept {
+            return false;
+        }
+
+    protected:
+        SDL_GPUCommandBuffer *
+        BeginCommands(SDL_GPUDevice *dev, SDL_GPUTexture *target, bool resume);
+        // 只有连续直绘才请求放宽本作用域内的命令数，单笔遮罩和常规
+        // 引擎网格仍使用普通提交边界。
+        bool FinishCommands(SDL_GPUCommandBuffer *cmd, bool bulk = false);
+        void AbortCommands(SDL_GPUCommandBuffer *cmd);
+    };
 
     class Device {
         friend class Texture;
@@ -965,16 +1015,6 @@ namespace krkr::sdl::gpu {
                           int divX, int divY, bool linear,
                           std::optional<uint32_t> clearColor = {});
 
-        // SLA 整图绘制。点已在目标局部坐标中，无需中间顶点缓冲。
-        static constexpr int MaxMotionGridPoints = 384;
-        [[nodiscard]] bool CanDrawMotionGrid() const;
-        [[nodiscard]] bool CanBatchMotion() const {
-            return alphaCompute && CanDrawMotionGrid();
-        }
-        bool DrawMotionGrid(Texture &dst, Texture &src,
-                            const tTVPPointD *points, int cols, int rows,
-                            bool linear, uint32_t clearColor);
-
         // 两张 256x256 定点表按需常驻上传（R8）。混合与文字两条路径都要采样，
         // 失败返回 false（调用方拒绝并记账，不能静默用错表）。
         bool EnsureLookupTables();
@@ -1129,6 +1169,24 @@ namespace krkr::sdl::gpu {
         bool HasAreaScratch() const { return areaScratch != nullptr; }
 
         void *Handle() const { return device; }
+        bool SupportsStorageTargets() const { return alphaCompute != nullptr; }
+
+        // 按实际设备隔离，Reset 在销毁 SDL 句柄之前释放所有使用者。
+        template <typename T>
+        T &Client() {
+            for(auto &client : clients) {
+                if(auto *match = dynamic_cast<T *>(client.get())) {
+                    client->lastUse = scratchEpoch;
+                    return *match;
+                }
+            }
+            auto client =
+                std::make_unique<T>(static_cast<SDL_GPUDevice *>(device));
+            auto &result = *client;
+            client->lastUse = scratchEpoch;
+            clients.emplace_back(std::move(client));
+            return result;
+        }
 
         // 推进设备帧纪元。空闲超过阈值的临时/快照纹理池会被释放，容量在
         // 后续需求到来时按需重建。由宿主在每个引擎帧结束调用，单测可直接调用。
@@ -1159,14 +1217,6 @@ namespace krkr::sdl::gpu {
                         bool sharedSnapshot = false);
         SDL_GPUGraphicsPipeline *blendPipeline = nullptr;
         SDL_GPUComputePipeline *alphaCompute = nullptr;
-        SDL_GPUComputePipeline *motionBlendPipeline = nullptr;
-        std::unique_ptr<Texture> motionAtlas;
-        uint64_t motionAtlasUsed = 0;
-        bool PrepareMotionGrid();
-        bool EncodeMotionGrid(Texture &dst, Texture &src,
-                              const tTVPPointD *points, int cols, int rows,
-                              bool linear, uint32_t clearColor, int width,
-                              int height, const MotionBlend *blend);
         bool EncodeAlphaCompute(SDL_GPUCommandBuffer *cmd, Texture &dst,
                                 Texture &src, DstBlendOp op, int opacity,
                                 const BlendRegion &region);
@@ -1284,7 +1334,6 @@ namespace krkr::sdl::gpu {
         SDL_GPUGraphicsPipeline *colorMapPipeline = nullptr;
         SDL_GPUGraphicsPipeline *resizePipeline = nullptr;
         SDL_GPUGraphicsPipeline *maskAlphaPipeline = nullptr;
-        SDL_GPUGraphicsPipeline *motionGridPipeline = nullptr;
         SDL_GPUGraphicsPipeline *motionCutPipeline = nullptr;
         SDL_GPUGraphicsPipeline *filterPipelines[2]{};
         SDL_GPUGraphicsPipeline *gaussianPipeline = nullptr;
@@ -1307,6 +1356,7 @@ namespace krkr::sdl::gpu {
         int resampleWeightDh = 0;
         int resampleWeightMode = -1;
         // 临时/快照纹理池的回收纪元。
+        std::vector<std::unique_ptr<DeviceClient>> clients;
         uint64_t scratchEpoch = 1;
         uint64_t snapshotScratchUsed = 0;
         uint64_t snapshotScratchGrayUsed = 0;

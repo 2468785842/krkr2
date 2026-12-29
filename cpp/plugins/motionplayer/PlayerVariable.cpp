@@ -373,7 +373,8 @@ namespace motion {
     }
 
     void Player::bindParameterValue(const std::string &label, int mode,
-                                    double value) {
+                                    double value,
+                                    const std::vector<Player *> *visits) {
         krkr::frame_stats::Timer timer(&krkr::frame_stats::Counters::bind);
         krkr::frame_stats::MotionCallGuard recursionGuard(
             krkr::frame_stats::MotionCallKind::BindParameterValue, this);
@@ -382,7 +383,7 @@ namespace motion {
         }
         const std::string_view full(label);
         const auto suffix = bindingSuffix(full);
-        visitParameterPlayers([&](Player &player) {
+        const auto bind = [&](Player &player) {
             bool changed = false;
             for(auto &entry : player._runtime->parameterEntries) {
                 const std::string_view id(entry.id);
@@ -393,15 +394,32 @@ namespace motion {
             if(changed)
                 player.noteEvaluationInput(
                     detail::EvaluationInputKind::Parameter);
-        });
+        };
+        if(visits) {
+            for(auto *player : *visits)
+                bind(*player);
+        } else {
+            visitParameterPlayers(bind);
+        }
     }
 
-    void Player::bindVariableTable() {
+    void Player::bindVariableTable(
+        const std::unordered_map<std::string, double> *controls) {
+        const auto &values = controls ? *controls : _variableValues;
+        if(values.empty())
+            return;
+        const auto desired = [&](const auto &label, double raw) {
+            return controls && shouldMirrorEvalLabel(label) ? -raw : raw;
+        };
         static const bool indexed =
             krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_BIND_INDEX", true);
-        if(!indexed || _variableValues.size() < 8) {
-            for(const auto &[label, value] : _variableValues)
-                bindParameterValue(label, 0, value);
+        if(!_runtime || !indexed || values.size() < 8) {
+            for(const auto &[label, value] : values) {
+                if(controls)
+                    writeEvalOutputValue(label, desired(label, value));
+                else
+                    bindParameterValue(label, 0, value);
+            }
             return;
         }
         // A binding pass runs no script. Revisit every player, including live
@@ -415,7 +433,8 @@ namespace motion {
             detail::MotionParameterEntry *entry;
             size_t visit;
         };
-        auto &index = _runtime->parameterBindings;
+        auto &index =
+            controls ? _runtime->controlBindings : _runtime->parameterBindings;
         std::vector<Consumer> consumers;
         consumers.reserve(index.entries.size());
         size_t visit = 0;
@@ -432,12 +451,11 @@ namespace motion {
             }
         });
         const size_t end = consumers.size();
-        if(end == 0 && !krkr::frame_stats::current)
+        if(!controls && end == 0 && !krkr::frame_stats::current)
             return;
         if(!matches || index.entries.size() != end ||
-           index.labels.size() != _variableValues.size() ||
-           !std::equal(index.labels.begin(), index.labels.end(),
-                       _variableValues.begin(),
+           index.labels.size() != values.size() ||
+           !std::equal(index.labels.begin(), index.labels.end(), values.begin(),
                        [](const auto &cached, const auto &live) {
                            return cached.name == live.first;
                        })) {
@@ -460,8 +478,8 @@ namespace motion {
                 const auto it = first.find(id);
                 return it == first.end() ? end : it->second;
             };
-            fresh.labels.reserve(_variableValues.size());
-            for(const auto &pair : _variableValues) {
+            fresh.labels.reserve(values.size());
+            for(const auto &pair : values) {
                 const auto &label = pair.first;
                 fresh.labels.push_back(
                     { label, lookup(label), lookup(bindingSuffix(label)) });
@@ -469,7 +487,15 @@ namespace motion {
             index = std::move(fresh);
         }
         auto binding = index.labels.begin();
-        for(const auto &[label, value] : _variableValues) {
+        for(const auto &[label, raw] : values) {
+            if(controls && label.empty()) {
+                ++binding;
+                continue;
+            }
+            // 与单笔写入同序。先更新当前帧控制量，再写参数，最后通知。
+            const auto value = desired(label, raw);
+            const bool outputChanged =
+                controls && storeEvalOutput(label, value);
             krkr::frame_stats::MotionCallGuard guard(
                 krkr::frame_stats::MotionCallKind::BindParameterValue, this);
             // Merge both lists in original DFS and entry order. Notify once
@@ -495,6 +521,8 @@ namespace motion {
             if(changed)
                 changed->noteEvaluationInput(
                     detail::EvaluationInputKind::Parameter);
+            if(outputChanged)
+                noteEvaluationInput(detail::EvaluationInputKind::Parameter);
         }
     }
 
@@ -677,10 +705,7 @@ namespace motion {
         }
     }
 
-    void Player::writeEvalOutputValue(const std::string &label, double value) {
-        if(label.empty()) {
-            return;
-        }
+    bool Player::storeEvalOutput(const std::string &label, double value) {
         // Control lane only. The retail engine keeps the script-facing base
         // variables apart from the per-frame control output
         // (emoterunner.cpp updateTimelineControl rebuilds controlVariables from
@@ -690,12 +715,49 @@ namespace motion {
         auto &slot = ensureEvalResultSlot(label);
         bool changed = slot != value;
         slot = value;
-        const auto evalIt = _evalResultValues.find(label);
-        if(evalIt == _evalResultValues.end() || evalIt->second != value) {
-            changed = true;
-        }
-        _evalResultValues[label] = value;
-        bindParameterValue(label, 0, value);
+        const auto [it, inserted] = _evalResultValues.try_emplace(label, value);
+        changed |= inserted || it->second != value;
+        it->second = value;
+        return changed;
+    }
+
+    void Player::publishSwingPhysics(double frames) {
+        // 物理求值只写控制量。一次发布中的各通道共享同一份深度优先顺序，
+        // 不跨脚本调用保存指针，重复访问同一子播放器也不去重。
+        struct Visits final : detail::PhysicsChannelPreparation {
+            Player &owner;
+            std::vector<Player *> players;
+            explicit Visits(Player &p) : owner(p) {}
+            void prepare() noexcept override {
+                try {
+                    owner.visitParameterPlayers([this](Player &player) {
+                        if(!player._runtime->parameterEntries.empty())
+                            players.push_back(&player);
+                    });
+                    ready = true;
+                } catch(...) {
+                    // 预取失败时仍先完成在途提交，正式写入按原路径访问。
+                    players.clear();
+                }
+            }
+            bool ready = false;
+        } visits(*this);
+        _physics.update(
+            frames,
+            [&](const std::string &label, double value) {
+                writeEvalOutputValue(label, value,
+                                     visits.ready ? &visits.players : nullptr);
+                _emoteDirty = true;
+            },
+            true, &visits);
+    }
+
+    void Player::writeEvalOutputValue(const std::string &label, double value,
+                                      const std::vector<Player *> *visits) {
+        if(label.empty())
+            return;
+        const bool changed = storeEvalOutput(label, value);
+        bindParameterValue(label, 0, value, visits);
         if(changed) {
             noteEvaluationInput(detail::EvaluationInputKind::Parameter);
         }

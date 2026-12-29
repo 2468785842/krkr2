@@ -87,6 +87,14 @@ namespace motion::detail {
         std::string varUd;
     };
 
+    // 只允许准备本次通道写入的 CPU 数据，不能重入物理、设备或脚本。
+    struct PhysicsChannelPreparation {
+        virtual void prepare() noexcept = 0;
+
+    protected:
+        ~PhysicsChannelPreparation() = default;
+    };
+
     class EmotePhysics {
     public:
         // Authored +/-30 pose channels need a smooth limit; the gain lives
@@ -123,7 +131,8 @@ namespace motion::detail {
         // Advances `frames` 60 Hz steps and reports every variable the motion
         // should publish this frame.
         template <class Write>
-        void update(double frames, Write sink, bool namedOnly = false) {
+        void update(double frames, Write sink, bool namedOnly = false,
+                    PhysicsChannelPreparation *work = nullptr) {
             const auto write = [&](const std::string &name, double value) {
                 if(!namedOnly || !name.empty())
                     sink(name, value);
@@ -158,7 +167,7 @@ namespace motion::detail {
                 }
             }
 
-            if((steps || resident_) && gpuAdvance(steps, namedOnly)) {
+            if((steps || resident_) && gpuAdvance(steps, namedOnly, work)) {
                 size_t index = 0;
                 const auto publish = [&](const std::string &name,
                                          size_t channel) {
@@ -302,7 +311,8 @@ namespace motion::detail {
         struct Resident;
         std::shared_ptr<Resident> resident_;
         std::vector<std::array<double, 3>> outputs_;
-        bool gpuAdvance(int steps, bool namedOnly);
+        bool gpuAdvance(int steps, bool namedOnly,
+                        PhysicsChannelPreparation *work);
         void materialize();
         bool restartWind_ = false;
         struct Anchor {

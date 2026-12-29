@@ -1,0 +1,769 @@
+{
+  "date": "2026-12-29",
+  "source_commit": "569a55331a675dcfb5bd639e689ee6a1d54669ca",
+  "reference_commit": "569a55331a675dcfb5bd639e689ee6a1d54669ca",
+  "state": "dirty working tree",
+  "environment": {
+    "os": "Windows x64",
+    "cpu": "Intel Core i5-9300H",
+    "gpu": "NVIDIA GeForce GTX 1650, Vulkan 610.62.0.0",
+    "compiler": "MSVC 19.44",
+    "cmake": "4.4.2, Ninja",
+    "build": "Release, ENABLE_TESTS=ON, KRKR2_TEST_SCOPE=full, KRKR2_ENABLE_TRACY=OFF, KRKR2_ENABLE_UI_TEST_DRIVER=OFF",
+    "seed": 0,
+    "SDL_GPU_DRIVER": "vulkan"
+  },
+  "scope": "七人场景的曲面求值、节点索引、选帧和强制重载，同机对照已包含物理读回与前台窗口节拍优化的上一版。",
+  "sha256": {
+    "before": "eb81448a6dcf8edbad111ec80e1972440f18c6a08ff23bb0600e5bbb4e7b2ec3",
+    "after": "9f259629c74ad090b92535b2cd8d1dc05fdfbc7bd2bd92aa0a6ce49774ae986b"
+  },
+  "commands": [
+    "cmake --build out/windows/release --target krkr2 sdlgpu_tests motionplayer_blink_tests motionplayer_snapshot_tests motionplayer_varlist_seed_tests -j 5",
+    "cmake --build out/windows/release --target motionplayer_blink_tests -j 3",
+    "ctest --test-dir out/windows/release/tests/unit/plugins/motionplayer -N",
+    "ctest --test-dir out/windows/release/tests/unit/core/visual/backend/sdlgpu -N",
+    "ctest --test-dir out/windows/release/tests/unit/plugins/motionplayer --no-tests=error --output-on-failure -j 2",
+    "ctest --test-dir out/windows/release/tests/unit/core/visual/backend/sdlgpu --no-tests=error --output-on-failure -R '[Dd]esktop|[Ww]indow|[Mm]otion|Retina' -j 2",
+    "ctest --test-dir out/windows/release/tests/unit/plugins/motionplayer --no-tests=error --output-on-failure -R 'parameter index|timeline controls|parameter binding'",
+    "python tests/smoke/repros/motion_lifetime.py --engine <AFTER> --output-dir <OUT>/life",
+    "python tools/trace/motion_ab.py --reference-engine <BEFORE> --engine <AFTER> --pairs 1 --costs --output-dir <OUT>/trace",
+    "python tests/smoke/repros/sd_transition_probe.py --engine <AFTER> --require-gpu --output-dir <OUT>/trans",
+    "python tests/smoke/repros/window_update_coalescing.py --engine <AFTER> --output-dir <OUT>/coalesce",
+    "python tests/smoke/repros/motion_sla_baseline.py --engine <AFTER> --frames 60 --output-dir <OUT>/legacy",
+    "python -m unittest discover -s tests/python/smoke -p test_trace_tools.py",
+    "python -m unittest discover -s tests/python/smoke -p test_motion_ab.py",
+    "python <LOCAL>/clears.py --engine <AFTER> --output-dir <OUT>/clears",
+    "python <LOCAL>/hash.py --engine <AFTER> --output-dir <OUT>/public --reference-dir <PUBLIC_REF> --cache 1",
+    "python <LOCAL>/series.py --engine <BEFORE> --output-dir <REF> --modes default --frames 500",
+    "python <LOCAL>/series.py --engine <AFTER> --output-dir <OUT>/series --modes default --frames 500 --reference-dir <REF>",
+    "python <LOCAL>/perf.py motion-eval-ab <BEFORE> <AFTER> 36 5",
+    "python <LOCAL>/perf.py motion-eval-ba <AFTER> <BEFORE> 36 5",
+    "python <LOCAL>/window.py --engine <ENGINE> --output-dir <UNIQUE> --seconds 20",
+    "python tools/trace/motion_ab.py window-log <WINDOW_LOG> --start <FIRST> --end <LAST>",
+    "ctest --test-dir out/windows/release/tests/unit/plugins/motionplayer --no-tests=error --output-on-failure -R 'surface mask prefixes|evaluation node index|forward|unordered|rewind|reload|timeline|crossfade'",
+    "python <LOCAL>/window-active.py --engine <ENGINE> --output-dir <UNIQUE> --seconds 25",
+    "python <LOCAL>/window.py --engine <BEFORE> --output-dir <UNIQUE> --seconds 20 --set KRKR2_GPU_DOUBLE_PRESENT=1",
+    "python <LOCAL>/window-active.py --engine <ENGINE> --output-dir <UNIQUE> --seconds 20",
+    "cl /nologo /EHsc /O2 /std:c++17 /utf-8 /DNDEBUG fuzz.cpp /Fofuzz.obj /Fefuzz.exe && fuzz.exe"
+  ],
+  "protocol": {
+    "headless": "1280×720、seed=0，先推进 240 帧，再切换场景并推进 40 帧。逐帧校验 281 至 780 帧并比较暖机帧、起止脚本状态及九张 BMP。开启 KRKR2_FRAME_STATS 和 KRKR2_RENDER_METRICS 的诊断轮用于观测调用计数，墙钟受负载影响。",
+    "timing": "独立计时关闭统计。交换进程启动顺序，每轮两进程交替先后，五组 step(36) 取每帧均值并在组末核对哈希和 BMP，另逐帧交错 60 对 step(1) 校验。包含 RPC 和帧哈希开销。进程 CPU 时间含多线程。",
+    "window": "普通 SDL Vulkan 窗口，实时时钟，无控制连接，不设种子。隔离脚本在启动 5 秒后进入场景，再预热 4 秒。KRKR2_FRAME_STATS=1。按游戏实时时钟标记之间 present_depth>0 且 present_commands>0 的帧数除以区间秒数。更新次数另计。间隔为日志到达时间，不能反映显示器扫描输出。",
+    "scene": "七个角色，起止各检查 263 张可见图像。隔离副本排除存档。",
+    "window_order": "先测上一版，另测上一版打开 KRKR2_GPU_DOUBLE_PRESENT=1。合并后按旧、新、新、旧依次采集普通窗口。",
+    "tests": "CTest 要求 KRKR2_REQUIRE_MOTION_GPU=1 和 KRKR2_REQUIRE_GPU_MESH=1。参数索引复测设置 KRKR2_MOTION_BIND_INDEX=0，最后的子集另关闭 KRKR2_MOTION_SELECTION_CACHE、KRKR2_MOTION_NODE_PREFETCH 和 KRKR2_MOTION_RELOAD_CACHE。",
+    "active_pair": "再按新旧顺序各录 25 秒，预热前同样只请求一次前台。按完整 25 秒计交换链提交。另保留逐帧前台状态，仅当相邻更新均在前台时统计该间隔内的提交与日志时间差。前台片段估算受日志投递误差影响，不能外推未测量的时段。",
+    "activation": "普通窗口额外各跑一轮。隔离脚本在切换场景后、预热前调用一次 Window.mainWindow.bringToFront()。收到帧日志时只检查前台窗口所属进程是否为该被测进程，不反复请求焦点。记录完整区间，未按结果筛选帧。",
+    "cycles": "按每组 step(36) 前后 QueryProcessCycleTime 的差值除以 36，取两轮十组均值。",
+    "kernel": "独立 MSVC /O2 基准。原版指本轮改动前的曲面实现。以固定 seed 0x6d756c74 生成深度 1 至 35 的随机曲面链，包含部分继承、零尺寸、无穷、NaN 和溢出。有限值与无穷检查二进制位，NaN 另记符号差异。",
+    "diagnostic_time": "单独读取帧 281 至 780 的 frame-stats 和 motion-stats，微秒转毫秒，取每帧均值。开销可嵌套。两版各跑一次，受负载与日志影响，仅作分项观察，性能比较以交替计时为准。"
+  },
+  "results": {
+    "seven_actors": {
+      "equal_frames": 500,
+      "distinct": 500,
+      "equal_bmp": 9,
+      "equal_script_states": 2,
+      "warm_hash": 7791338294478323244,
+      "first_hash": 2391024050005839049,
+      "last_hash": 18198102889601944820
+    },
+    "public": {
+      "generic": {
+        "equal_frames": 100,
+        "equal_bmp": 3
+      },
+      "grid": {
+        "equal_frames": 100,
+        "equal_bmp": 3
+      },
+      "batch": {
+        "equal_frames": 100,
+        "equal_bmp": 3
+      }
+    },
+    "checks": {
+      "motionplayer": 186,
+      "sdlgpu_selected": 32,
+      "binding_index_off": 3,
+      "cache_off": 14,
+      "trace_tools": 45,
+      "motion_ab_python": 13,
+      "trace_aa_ab_equal": true,
+      "motion_lifetime_exit": 0,
+      "transition_max_delta": 0,
+      "window_coalescing_exit": 0,
+      "legacy_mask_exit": 1,
+      "legacy_mask_equal_bmp": 12,
+      "legacy_mask_identical_failures": 6
+    },
+    "diagnostic_mean_per_frame_281_780": {
+      "before": {
+        "window_compositions": 1.0,
+        "submits": 20.79,
+        "gpu_draws": 262.508,
+        "motion_readback_bytes": 379.704,
+        "trees": 35.0,
+        "built_nodes": 168.0,
+        "nodes": 4168.0,
+        "grids": 276.294,
+        "vertices": 40946.598,
+        "find_motion_reloads": 35.0,
+        "force_reloads": 35.0,
+        "reload_node_hits": 133.0,
+        "reload_node_misses": 0.0,
+        "reused_samples": 3481.904,
+        "reused_anchors": 794.904,
+        "motion_channel_reads": 6.288
+      },
+      "after": {
+        "window_compositions": 1.0,
+        "submits": 20.79,
+        "gpu_draws": 262.508,
+        "motion_readback_bytes": 379.704,
+        "trees": 35.0,
+        "built_nodes": 168.0,
+        "nodes": 4168.0,
+        "grids": 276.294,
+        "vertices": 40946.598,
+        "find_motion_reloads": 35.0,
+        "force_reloads": 35.0,
+        "reload_node_hits": 133.0,
+        "reload_node_misses": 0.0,
+        "reused_samples": 3481.904,
+        "reused_anchors": 794.904,
+        "motion_channel_reads": 6.288
+      }
+    },
+    "window_runs": [
+      {
+        "run": "base",
+        "version": "before",
+        "settings": {},
+        "seconds": 20.045,
+        "frames": [
+          204,
+          496
+        ],
+        "updates": 293,
+        "presents": 289,
+        "fps": 14.418,
+        "ups": 14.617,
+        "log_interval_ms": {
+          "median": 61.641,
+          "p95": 108.319
+        },
+        "mean_ms_per_update": {
+          "bind": 5.214,
+          "geometry": 12.241,
+          "selection": 7.27,
+          "motion_gpu_wait": 0.915,
+          "force_reload": 3.404,
+          "reload_tree": 1.765,
+          "reload_vars": 0.251,
+          "reload_reset": 0.491,
+          "reload_timelines": 0.288,
+          "progress": 38.993,
+          "draw": 19.123,
+          "present_wait": 0.001,
+          "event_wait": 1.047,
+          "present": 0.791,
+          "frame_total": 68.282
+        },
+        "per_update": {
+          "reload_node_hits": 131.184,
+          "find_motion_reloads": 34.522,
+          "nodes": 4111.099,
+          "grids": 272.075,
+          "vertices": 40329.358,
+          "window_compositions": 0.986
+        }
+      },
+      {
+        "run": "overlap",
+        "version": "before",
+        "settings": {
+          "KRKR2_GPU_DOUBLE_PRESENT": "1"
+        },
+        "seconds": 20.267,
+        "frames": [
+          215,
+          386
+        ],
+        "updates": 172,
+        "presents": 168,
+        "fps": 8.289,
+        "ups": 8.487,
+        "log_interval_ms": {
+          "median": 89.351,
+          "p95": 265.19
+        },
+        "mean_ms_per_update": {
+          "bind": 10.828,
+          "geometry": 17.815,
+          "selection": 10.324,
+          "motion_gpu_wait": 4.784,
+          "force_reload": 5.193,
+          "reload_tree": 2.902,
+          "reload_vars": 0.301,
+          "reload_reset": 0.751,
+          "reload_timelines": 0.408,
+          "progress": 61.366,
+          "draw": 26.464,
+          "present_wait": 0.0,
+          "event_wait": 17.054,
+          "present": 1.298,
+          "frame_total": 117.412
+        },
+        "per_update": {
+          "reload_node_hits": 129.907,
+          "find_motion_reloads": 34.186,
+          "nodes": 4071.07,
+          "grids": 268.587,
+          "vertices": 39801.238,
+          "window_compositions": 0.977
+        }
+      },
+      {
+        "run": "A1",
+        "version": "before",
+        "settings": {},
+        "seconds": 20.092,
+        "frames": [
+          260,
+          477
+        ],
+        "updates": 218,
+        "presents": 214,
+        "fps": 10.651,
+        "ups": 10.85,
+        "log_interval_ms": {
+          "median": 88.034,
+          "p95": 133.046
+        },
+        "mean_ms_per_update": {
+          "bind": 5.905,
+          "geometry": 13.287,
+          "selection": 8.545,
+          "motion_gpu_wait": 2.809,
+          "force_reload": 3.917,
+          "reload_tree": 2.061,
+          "reload_vars": 0.277,
+          "reload_reset": 0.559,
+          "reload_timelines": 0.313,
+          "progress": 44.244,
+          "draw": 22.185,
+          "present_wait": 0.0,
+          "event_wait": 15.131,
+          "present": 1.008,
+          "frame_total": 91.952
+        },
+        "per_update": {
+          "reload_node_hits": 130.56,
+          "find_motion_reloads": 34.358,
+          "nodes": 4091.523,
+          "grids": 270.578,
+          "vertices": 40119.862,
+          "window_compositions": 0.982
+        }
+      },
+      {
+        "run": "B1",
+        "version": "after",
+        "settings": {},
+        "seconds": 20.08,
+        "frames": [
+          237,
+          441
+        ],
+        "updates": 205,
+        "presents": 201,
+        "fps": 10.01,
+        "ups": 10.209,
+        "log_interval_ms": {
+          "median": 93.208,
+          "p95": 137.193
+        },
+        "mean_ms_per_update": {
+          "bind": 6.8,
+          "geometry": 14.648,
+          "selection": 9.297,
+          "motion_gpu_wait": 2.57,
+          "force_reload": 2.432,
+          "reload_tree": 0.418,
+          "reload_vars": 0.262,
+          "reload_reset": 0.658,
+          "reload_timelines": 0.366,
+          "progress": 45.554,
+          "draw": 25.343,
+          "present_wait": 0.0,
+          "event_wait": 15.274,
+          "present": 1.145,
+          "frame_total": 97.754
+        },
+        "per_update": {
+          "reload_node_hits": 130.405,
+          "find_motion_reloads": 34.317,
+          "nodes": 4086.673,
+          "grids": 270.195,
+          "vertices": 40066.098,
+          "window_compositions": 0.98
+        }
+      },
+      {
+        "run": "B2",
+        "version": "after",
+        "settings": {},
+        "seconds": 20.059,
+        "frames": [
+          230,
+          476
+        ],
+        "updates": 247,
+        "presents": 243,
+        "fps": 12.114,
+        "ups": 12.314,
+        "log_interval_ms": {
+          "median": 76.619,
+          "p95": 113.344
+        },
+        "mean_ms_per_update": {
+          "bind": 4.866,
+          "geometry": 10.938,
+          "selection": 7.597,
+          "motion_gpu_wait": 3.0,
+          "force_reload": 1.911,
+          "reload_tree": 0.337,
+          "reload_vars": 0.208,
+          "reload_reset": 0.511,
+          "reload_timelines": 0.288,
+          "progress": 35.912,
+          "draw": 20.335,
+          "present_wait": 0.0,
+          "event_wait": 15.109,
+          "present": 1.082,
+          "frame_total": 81.022
+        },
+        "per_update": {
+          "reload_node_hits": 130.846,
+          "find_motion_reloads": 34.433,
+          "nodes": 4100.502,
+          "grids": 271.008,
+          "vertices": 40172.126,
+          "window_compositions": 0.984
+        }
+      },
+      {
+        "run": "A2",
+        "version": "before",
+        "settings": {},
+        "seconds": 20.109,
+        "frames": [
+          184,
+          423
+        ],
+        "updates": 240,
+        "presents": 236,
+        "fps": 11.736,
+        "ups": 11.935,
+        "log_interval_ms": {
+          "median": 80.135,
+          "p95": 118.078
+        },
+        "mean_ms_per_update": {
+          "bind": 4.782,
+          "geometry": 11.878,
+          "selection": 7.659,
+          "motion_gpu_wait": 2.748,
+          "force_reload": 3.54,
+          "reload_tree": 1.846,
+          "reload_vars": 0.25,
+          "reload_reset": 0.507,
+          "reload_timelines": 0.29,
+          "progress": 39.332,
+          "draw": 19.766,
+          "present_wait": 0.0,
+          "event_wait": 15.132,
+          "present": 0.911,
+          "frame_total": 83.618
+        },
+        "per_update": {
+          "reload_node_hits": 130.783,
+          "find_motion_reloads": 34.417,
+          "nodes": 4098.533,
+          "grids": 270.858,
+          "vertices": 40141.358,
+          "window_compositions": 0.983
+        }
+      }
+    ],
+    "window_abba": {
+      "before": {
+        "updates": 458,
+        "presents": 450,
+        "seconds": 40.201,
+        "fps": 11.194,
+        "mean_ms_per_update": {
+          "bind": 5.317,
+          "geometry": 12.549,
+          "selection": 8.081,
+          "motion_gpu_wait": 2.777,
+          "force_reload": 3.719,
+          "reload_tree": 1.948,
+          "reload_vars": 0.263,
+          "reload_reset": 0.532,
+          "reload_timelines": 0.301,
+          "progress": 41.67,
+          "draw": 20.917,
+          "present_wait": 0.0,
+          "event_wait": 15.132,
+          "present": 0.957,
+          "frame_total": 87.585
+        }
+      },
+      "after": {
+        "updates": 452,
+        "presents": 444,
+        "seconds": 40.139,
+        "fps": 11.062,
+        "mean_ms_per_update": {
+          "bind": 5.743,
+          "geometry": 12.621,
+          "selection": 8.368,
+          "motion_gpu_wait": 2.805,
+          "force_reload": 2.147,
+          "reload_tree": 0.374,
+          "reload_vars": 0.232,
+          "reload_reset": 0.578,
+          "reload_timelines": 0.323,
+          "progress": 40.285,
+          "draw": 22.606,
+          "present_wait": 0.0,
+          "event_wait": 15.184,
+          "present": 1.111,
+          "frame_total": 88.611
+        }
+      }
+    },
+    "active_pair": [
+      {
+        "run": "activeB",
+        "version": "after",
+        "foreground_frames": 100,
+        "settings": {},
+        "seconds": 25.044,
+        "frames": [
+          260,
+          649
+        ],
+        "updates": 390,
+        "presents": 386,
+        "fps": 15.413,
+        "ups": 15.573,
+        "log_interval_ms": {
+          "median": 59.277,
+          "p95": 101.316
+        },
+        "mean_ms_per_update": {
+          "bind": 4.067,
+          "geometry": 9.756,
+          "selection": 6.092,
+          "motion_gpu_wait": 1.247,
+          "force_reload": 1.716,
+          "reload_tree": 0.293,
+          "reload_vars": 0.18,
+          "reload_reset": 0.418,
+          "reload_timelines": 0.338,
+          "progress": 29.0,
+          "draw": 16.204,
+          "present_wait": 0.001,
+          "event_wait": 11.402,
+          "present": 0.665,
+          "frame_total": 64.025
+        },
+        "per_update": {
+          "reload_node_hits": 131.636,
+          "find_motion_reloads": 34.641,
+          "nodes": 4125.251,
+          "grids": 273.177,
+          "vertices": 40510.305,
+          "window_compositions": 0.99
+        },
+        "estimated_foreground": {
+          "seconds": 4.684,
+          "presents": 95,
+          "included_intervals": 99,
+          "fps": 20.282
+        }
+      },
+      {
+        "run": "activeA",
+        "version": "before",
+        "foreground_frames": 65,
+        "settings": {},
+        "seconds": 25.031,
+        "frames": [
+          262,
+          681
+        ],
+        "updates": 420,
+        "presents": 416,
+        "fps": 16.619,
+        "ups": 16.779,
+        "log_interval_ms": {
+          "median": 54.071,
+          "p95": 97.522
+        },
+        "mean_ms_per_update": {
+          "bind": 3.274,
+          "geometry": 8.781,
+          "selection": 5.173,
+          "motion_gpu_wait": 1.151,
+          "force_reload": 2.533,
+          "reload_tree": 1.33,
+          "reload_vars": 0.179,
+          "reload_reset": 0.366,
+          "reload_timelines": 0.203,
+          "progress": 26.775,
+          "draw": 13.467,
+          "present_wait": 0.001,
+          "event_wait": 12.912,
+          "present": 0.59,
+          "frame_total": 59.445
+        },
+        "per_update": {
+          "reload_node_hits": 131.733,
+          "find_motion_reloads": 34.667,
+          "nodes": 4128.305,
+          "grids": 273.343,
+          "vertices": 40537.438,
+          "window_compositions": 0.99
+        },
+        "estimated_foreground": {
+          "seconds": 3.014,
+          "presents": 64,
+          "included_intervals": 64,
+          "fps": 21.231
+        }
+      }
+    ],
+    "window_activation_request": [
+      {
+        "run": "focusA",
+        "version": "before",
+        "foreground_frames": 149,
+        "settings": {},
+        "seconds": 20.045,
+        "frames": [
+          252,
+          520
+        ],
+        "updates": 269,
+        "presents": 265,
+        "fps": 13.22,
+        "ups": 13.42,
+        "log_interval_ms": {
+          "median": 69.19,
+          "p95": 110.067
+        },
+        "mean_ms_per_update": {
+          "bind": 4.88,
+          "geometry": 12.238,
+          "selection": 7.513,
+          "motion_gpu_wait": 2.877,
+          "force_reload": 3.45,
+          "reload_tree": 1.797,
+          "reload_vars": 0.246,
+          "reload_reset": 0.489,
+          "reload_timelines": 0.297,
+          "progress": 39.475,
+          "draw": 19.12,
+          "present_wait": 0.175,
+          "event_wait": 6.614,
+          "present": 0.822,
+          "frame_total": 74.366
+        },
+        "per_update": {
+          "reload_node_hits": 131.022,
+          "find_motion_reloads": 34.48,
+          "nodes": 4106.022,
+          "grids": 271.617,
+          "vertices": 40270.398,
+          "window_compositions": 0.985
+        }
+      },
+      {
+        "run": "focusB",
+        "version": "after",
+        "foreground_frames": 160,
+        "settings": {},
+        "seconds": 20.022,
+        "frames": [
+          245,
+          531
+        ],
+        "updates": 287,
+        "presents": 283,
+        "fps": 14.134,
+        "ups": 14.334,
+        "log_interval_ms": {
+          "median": 63.059,
+          "p95": 119.115
+        },
+        "mean_ms_per_update": {
+          "bind": 4.938,
+          "geometry": 11.883,
+          "selection": 6.849,
+          "motion_gpu_wait": 2.465,
+          "force_reload": 1.881,
+          "reload_tree": 0.326,
+          "reload_vars": 0.204,
+          "reload_reset": 0.49,
+          "reload_timelines": 0.268,
+          "progress": 35.125,
+          "draw": 18.737,
+          "present_wait": 0.016,
+          "event_wait": 6.968,
+          "present": 0.787,
+          "frame_total": 69.604
+        },
+        "per_update": {
+          "reload_node_hits": 131.146,
+          "find_motion_reloads": 34.512,
+          "nodes": 4109.909,
+          "grids": 271.868,
+          "vertices": 40310.111,
+          "window_compositions": 0.986
+        }
+      }
+    ],
+    "headless_timing": {
+      "before": {
+        "step36_ms_per_frame": [
+          43.516,
+          43.961,
+          36.694,
+          53.285,
+          42.23,
+          53.126,
+          48.035,
+          50.921,
+          47.987,
+          58.606
+        ],
+        "step36_mean": 47.836,
+        "step36_median": 48.011,
+        "process_cpu_ms_per_frame": 52.517,
+        "step1_mean": 54.268,
+        "step1_p50": 51.582,
+        "step1_p95": 73.723
+      },
+      "after": {
+        "step36_ms_per_frame": [
+          38.595,
+          36.126,
+          41.936,
+          36.097,
+          40.055,
+          46.154,
+          42.941,
+          45.427,
+          39.887,
+          44.404
+        ],
+        "step36_mean": 41.162,
+        "step36_median": 40.995,
+        "process_cpu_ms_per_frame": 45.226,
+        "step1_mean": 51.244,
+        "step1_p50": 48.764,
+        "step1_p95": 67.526
+      },
+      "faster_pairs": 9,
+      "identical_batch_end_bmp_and_hash": 10,
+      "identical_step1_hashes": 120
+    },
+    "headless_million_cycles_per_frame": {
+      "before": 123.251,
+      "after": 106.784
+    },
+    "surface_kernel": {
+      "chains": 16000,
+      "vertices": 1991945,
+      "finite_or_inf_mismatches": 0,
+      "nan_class_mismatches": 0,
+      "nan_sign_mismatches": true
+    },
+    "diagnostic_mean_ms_per_frame_281_780": {
+      "before": {
+        "force_reload": 3.77,
+        "reload_tree": 1.994,
+        "reload_vars": 0.288,
+        "frame_total": 66.66,
+        "bind": 3.596,
+        "geometry": 13.26,
+        "selection": 7.469,
+        "draw": 20.367,
+        "progress": 37.954,
+        "motion_gpu_wait": 1.355,
+        "submit": 2.446
+      },
+      "after": {
+        "force_reload": 1.791,
+        "reload_tree": 0.323,
+        "reload_vars": 0.202,
+        "frame_total": 55.155,
+        "bind": 3.198,
+        "geometry": 10.499,
+        "selection": 6.743,
+        "draw": 18.108,
+        "progress": 29.569,
+        "motion_gpu_wait": 0.804,
+        "submit": 1.826
+      }
+    },
+    "window_log_verification": {
+      "A1": {
+        "updates": 218,
+        "missing": 0
+      },
+      "B1": {
+        "updates": 205,
+        "missing": 0
+      },
+      "B2": {
+        "updates": 247,
+        "missing": 0
+      },
+      "A2": {
+        "updates": 240,
+        "missing": 0
+      },
+      "focusA": {
+        "updates": 269,
+        "missing": 0
+      },
+      "focusB": {
+        "updates": 287,
+        "missing": 0
+      },
+      "activeB": {
+        "updates": 390,
+        "missing": 0
+      },
+      "activeA": {
+        "updates": 420,
+        "missing": 0
+      }
+    }
+  },
+  "limits": [
+    "场景与临时脚本只在本机，公开检查可单独复测。before 与 after 由同一提交下不同工作树构建，SHA-256 用于区分产物。",
+    "实测时存在显著的其他进程负载和焦点变化。普通窗口四轮每次更新仍等待约 15 毫秒，不能代表稳定前台性能。前台请求轮另列实际处于前台的次数。未测得稳定 60 FPS。",
+    "窗口测量为交换链成功提交，未测显示器扫描输出。动画节奏随实时时钟变化。像素与起止脚本状态核对用固定种子的独立回放。",
+    "合成异常输入中存在 NaN 符号差异，所有有限值、无穷和 NaN 分类一致。未在游戏帧中发现像素差异。",
+    "旧遮罩探针姿态哈希数量、遮罩类型、CPU 日志三项在两次运行都失败。两版失败列表及十二张截图一致。",
+    "仅实测 Windows x64 Release Vulkan，未在其他显卡、Linux、macOS、Android 或非 SSE2 路径运行。SDL GPU 仅运行相关子集。"
+  ]
+}

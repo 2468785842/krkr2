@@ -1,6 +1,8 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include "event/FrameStep.h"
+#include "sdl3/DesktopFramePacer.h"
 #include "sdl3/FrameRates.h"
 #include "sdl3/WindowMapping.h"
 #include <string_view>
@@ -127,4 +129,57 @@ TEST_CASE("Window rates separate engine updates from presentation", "[fps]") {
     REQUIRE_FALSE(rates.Sample(2500000100));
     REQUIRE(rates.Sample(3000000100));
     REQUIRE(std::string_view(rates.text) == "FPS:0 UPS:0 0.0ms");
+}
+
+TEST_CASE("Desktop pacing observes animation requests for one update only",
+          "[fps]") {
+    using krkr::event::AnimationFrameHint;
+    AnimationFrameHint current;
+    REQUIRE_FALSE(current.Requested());
+    AnimationFrameHint::Request();
+    AnimationFrameHint::Request();
+    REQUIRE(current.Requested());
+    AnimationFrameHint next;
+    REQUIRE_FALSE(next.Requested());
+}
+
+TEST_CASE("Desktop pacing requires consecutive foreground layer frames",
+          "[fps]") {
+    krkr::sdl::DesktopFramePacer pacer;
+    REQUIRE(pacer.WaitMs(7, 0) == 16);
+    pacer.Record(7, 0);
+    REQUIRE(pacer.WaitMs(7, 75'000'000) == 16);
+    pacer.Record(7, 91'000'000);
+    REQUIRE(pacer.WaitMs(7, 166'000'000) == 0);
+    REQUIRE(pacer.WaitMs(0, 166'000'000) == 16);
+    REQUIRE(pacer.WaitMs(8, 166'000'000) == 16);
+
+    // 换焦点或某轮没有提交新图层时，不沿用之前的连续刷新。
+    pacer.Record(8, 166'000'000);
+    REQUIRE(pacer.WaitMs(8, 220'000'000) == 16);
+    pacer.Record(8, 236'000'000);
+    REQUIRE(pacer.WaitMs(8, 262'000'000) == 0);
+    pacer.Record(0, 262'000'000);
+    pacer.Record(8, 280'000'000);
+    REQUIRE(pacer.WaitMs(8, 310'000'000) == 16);
+}
+
+TEST_CASE("Desktop pacing deducts frame work without catching up", "[fps]") {
+    krkr::sdl::DesktopFramePacer pacer;
+    constexpr std::uint64_t start = 5'000'000'000;
+    pacer.Record(1, start - 20'000'000);
+    pacer.Record(1, start);
+    REQUIRE(pacer.WaitMs(1, start - 1) == 16);
+    REQUIRE(pacer.WaitMs(1, start) == 16);
+    REQUIRE(pacer.WaitMs(1, start + 5'000'000) == 12);
+    REQUIRE(pacer.WaitMs(1, start + 16'000'000) == 1);
+    REQUIRE(pacer.WaitMs(1, start + 16'666'667) == 0);
+    REQUIRE(pacer.WaitMs(1, start + 750'000'000) == 0);
+
+    // 长帧之后只轮询一次，下一帧按自身的工作时间重新等待。
+    pacer.Record(1, start + 750'000'000);
+    REQUIRE(pacer.WaitMs(1, start + 752'000'000) == 15);
+    // 事件提前唤醒时也从最新一次更新起算。
+    pacer.Record(1, start + 754'000'000);
+    REQUIRE(pacer.WaitMs(1, start + 755'000'000) == 16);
 }

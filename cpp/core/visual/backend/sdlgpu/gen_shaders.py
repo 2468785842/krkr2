@@ -21,7 +21,6 @@ SHADERS = [
     ("gpu_blend_instances.vert", "vert", "kGpuBlendInstancesVert"),
     ("gpu_blend2.frag", "frag", "kGpuBlend2Frag"),
     ("gpu_alpha.comp", "comp", "kGpuAlphaComp"),
-    ("gpu_motion_batch.comp", "comp", "kGpuMotionBatchComp"),
     ("gpu_fill.frag", "frag", "kGpuFillFrag"),
     ("gpu_colormap.frag", "frag", "kGpuColorMapFrag"),
     ("gpu_resize.frag", "frag", "kGpuResizeFrag"),
@@ -30,15 +29,22 @@ SHADERS = [
     ("gpu_area.frag", "frag", "kGpuAreaFrag"),
     ("gpu_patch9.frag", "frag", "kGpuPatch9Frag"),
     ("gpu_gauss.frag", "frag", "kGpuGaussFrag"),
+    ("gpu_warp.vert", "vert", "kGpuWarpVert"),
+    ("gpu_warp.frag", "frag", "kGpuWarpFrag"),
+]
+
+MOTION_SHADERS = [
     ("gpu_motion_cut.frag", "frag", "kGpuMotionCutFrag"),
     ("gpu_motionmask.frag", "frag", "kGpuMotionMaskFrag"),
-    ("gpu_motion_grid.vert", "vert", "kGpuMotionGridVert"),
     ("gpu_motion_mesh.comp", "comp", "kGpuMotionMeshComp"),
     ("gpu_motion_mesh.comp", "comp", "kGpuMotionMeshUniformComp"),
     ("gpu_motion_tween.comp", "comp", "kGpuMotionTweenComp"),
     ("gpu_motion_physics.comp", "comp", "kGpuMotionPhysicsComp"),
-    ("gpu_warp.vert", "vert", "kGpuWarpVert"),
-    ("gpu_warp.frag", "frag", "kGpuWarpFrag"),
+    ("gpu_motion_grid.vert", "vert", "kGpuMotionGridVert"),
+    ("gpu_motion_grid.frag", "frag", "kGpuMotionGridFrag"),
+    ("gpu_motion_quad.vert", "vert", "kGpuMotionQuadVert"),
+    ("gpu_motion_surface.comp", "comp", "kGpuMotionSurfaceComp"),
+    ("gpu_motion_batch.comp", "comp", "kGpuMotionBatchComp"),
 ]
 
 
@@ -144,6 +150,7 @@ def main():
     mode.add_argument("--spirv-cross")
     mode.add_argument("--spirv-only", action="store_true")
     ap.add_argument("--source", required=True)
+    ap.add_argument("--motion-source", required=True)
     ap.add_argument("--output", required=True)
     ap.add_argument("--workdir", required=True)
     args = ap.parse_args()
@@ -157,8 +164,10 @@ def main():
     os.makedirs(args.workdir, exist_ok=True)
     blocks = []
     try:
-        for source, stage, prefix in SHADERS:
-            src = os.path.join(args.source, source)
+        shaders = [(args.source, *entry) for entry in SHADERS]
+        shaders.extend((args.motion_source, *entry) for entry in MOTION_SHADERS)
+        for directory, source, stage, prefix in shaders:
+            src = os.path.join(directory, source)
             mesh_uniform = prefix == "kGpuMotionMeshUniformComp"
             variant = ".uniform" if mesh_uniform else ""
             defines = ["-DKRKR_MESH_UNIFORM=1"] if mesh_uniform else []
@@ -173,7 +182,8 @@ def main():
                 raise SystemExit("Invalid SPIR-V: " + source)
             msl_text = ""
             # 原地混合与紧凑网格输入目前仅由 Vulkan 使用。
-            vulkan_only = source in ("gpu_alpha.comp", "gpu_motion_batch.comp")
+            vulkan_only = source in ("gpu_alpha.comp", "gpu_motion_batch.comp",
+                                     "gpu_motion_surface.comp")
             if not args.spirv_only and not vulkan_only and not mesh_uniform:
                 run([args.spirv_cross, spv, "--msl", "--msl-version", "20100",
                      "--output", msl])

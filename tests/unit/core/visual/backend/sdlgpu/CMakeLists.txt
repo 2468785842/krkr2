@@ -1,6 +1,7 @@
 krkr2_add_catch2_tests(sdlgpu_tests
     SOURCES sdlgpu_test.cpp operator_registry_test.cpp window_mapping_test.cpp
             window_update_region_test.cpp
+            motion_surface_test.cpp
             device_contract_test.cpp
             warp_snapshot_reuse_test.cpp
             f1_coverage_test.cpp
@@ -11,7 +12,7 @@ krkr2_add_catch2_tests(sdlgpu_tests
             family_stats_test.cpp
             cputexture2d_odr_test.cpp
             "${CMAKE_SOURCE_DIR}/tests/unit/support/cpu_texture.cpp"
-    LIBRARIES krkr2core
+    LIBRARIES motionplayer krkr2core
     INCLUDES "${KRKR2CORE_PATH}"
              "${KRKR2CORE_PATH}/host" "${KRKR2CORE_PATH}/host/app"
              "${KRKR2CORE_PATH}/host/platform" "${KRKR2CORE_PATH}/host/services"
@@ -22,6 +23,7 @@ krkr2_add_catch2_tests(sdlgpu_tests
              "${KRKR2CORE_PATH}/visual/render" "${KRKR2CORE_PATH}/visual/render/blend"
              "${KRKR2CORE_PATH}/visual/window" "${KRKR2CORE_PATH}/visual/video"
              "${KRKR2CORE_PATH}/tjs2" "${KRKR2CORE_PATH}/common"
+             "${CMAKE_SOURCE_DIR}/cpp/plugins/motionplayer"
              "${CMAKE_SOURCE_DIR}/tests/unit/support"
     DEFINITIONS
         "KRKR2_GOLDEN_DIR=\"${CMAKE_SOURCE_DIR}/tests/unit/golden\"")

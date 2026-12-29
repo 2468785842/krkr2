@@ -779,9 +779,13 @@ namespace motion {
         double initialParameterRawValue(const std::string &id) const;
         template <typename Visit>
         void visitParameterPlayers(Visit visit);
-        void bindVariableTable();
+        void bindVariableTable(
+            const std::unordered_map<std::string, double> *controls = nullptr);
+        void publishSwingPhysics(double frames);
+        bool storeEvalOutput(const std::string &label, double value);
         void bindParameterValue(const std::string &label, int mode,
-                                double value);
+                                double value,
+                                const std::vector<Player *> *visits = nullptr);
         void writeEvalResultValue(const std::string &label, double value);
         void writeEvalResultValue(const std::string &label, int mode,
                                   double value);
@@ -790,7 +794,9 @@ namespace motion {
         // (_variableValues) untouched. Derived values (timeline contribution,
         // clamp controls) must go through this so they are rebuilt from the
         // base every frame instead of feeding themselves.
-        void writeEvalOutputValue(const std::string &label, double value);
+        void
+        writeEvalOutputValue(const std::string &label, double value,
+                             const std::vector<Player *> *visits = nullptr);
         bool renderToLayer(iTJSDispatch2 *layerObject, bool skipUpdate = false);
         bool renderToTargetCanvas(tTJSVariant *target,
                                   bool willCallUpdateLayerAfterDraw);
@@ -812,7 +818,8 @@ namespace motion {
         void calcBounds();
         void updateLayers();
         bool prepareRenderItems(bool inheritedFlag18 = false);
-        Player *continueAppendPreparedRenderItems(detail::PlayerRuntime *pool);
+        Player *continueAppendPreparedRenderItems(detail::PlayerRuntime *pool,
+                                                  size_t subtreeBegin);
         bool finishPreparedRenderItems(bool savedInheritedFlag18);
         void applyPreparedRenderItemTranslateOffsets();
         bool buildRenderCommands(tjs_int canvasWidth, tjs_int canvasHeight,

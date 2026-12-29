@@ -1,0 +1,113 @@
+#version 450
+
+// 每个调用独占一个目标像素，按提交顺序合成覆盖它的所有 1:1 图层。
+layout(local_size_x = 8, local_size_y = 8) in;
+// 独立纹理保留每层的视口原点。固定采样槽兼容 Vulkan 1.0，
+// 不要求 shaderSampledImageArrayDynamicIndexing 或描述符索引扩展。
+layout(set = 0, binding = 0) uniform sampler2D src0;
+layout(set = 0, binding = 1) uniform sampler2D src1;
+layout(set = 0, binding = 2) uniform sampler2D src2;
+layout(set = 0, binding = 3) uniform sampler2D src3;
+layout(set = 0, binding = 4) uniform sampler2D src4;
+layout(set = 0, binding = 5) uniform sampler2D src5;
+layout(set = 0, binding = 6) uniform sampler2D src6;
+layout(set = 0, binding = 7) uniform sampler2D src7;
+layout(set = 0, binding = 8) uniform sampler2D src8;
+layout(set = 0, binding = 9) uniform sampler2D src9;
+layout(set = 0, binding = 10) uniform sampler2D src10;
+layout(set = 0, binding = 11) uniform sampler2D src11;
+layout(set = 0, binding = 12) uniform sampler2D src12;
+layout(set = 0, binding = 13) uniform sampler2D src13;
+layout(set = 0, binding = 14) uniform sampler2D src14;
+layout(set = 0, binding = 15) uniform sampler2D blendTable; // RG8：混合权重、输出 alpha
+layout(set = 1, binding = 0, rgba8) uniform image2D dst;
+
+struct Layer {
+    ivec2 dstOrigin;
+    ivec2 srcOrigin;
+    ivec2 extent;
+    uint opacity;
+    uint op;
+};
+
+layout(set = 2, binding = 0, std140) uniform Batch {
+    ivec2 origin;
+    ivec2 shift;
+    uvec4 columns[8];
+    uvec4 rows[8];
+    Layer layers[15];
+} batch;
+
+// 对应 gpu_alpha.comp。每一步保留 8 位整数结果，不能把多层权重相乘后才取整。
+uint blend(uint d, uint s, uint opacity, uint updateAlpha) {
+    uint sa = s >> 24;
+    uint da = d >> 24;
+    uint a = opacity == 255u ? sa : (sa * opacity) >> 8;
+    if (updateAlpha != 0u) {
+        if (opacity == 255u) {
+            if (sa == 0u)
+                return d;
+            if (sa == 255u || da == 0u)
+                return s;
+        }
+        ivec2 index = ivec2(da, a);
+        uvec2 weights = uvec2(texelFetch(blendTable, index, 0).rg * 255.0 + 0.5);
+        a = weights.x;
+        da = weights.y;
+    }
+    uint rb = d & 0x00ff00ffu;
+    uint g = d & 0x0000ff00u;
+    rb = (rb + (((s & 0x00ff00ffu) - rb) * a >> 8)) & 0x00ff00ffu;
+    g = (g + (((s & 0x0000ff00u) - g) * a >> 8)) & 0x0000ff00u;
+    return rb | g | (da << 24);
+}
+
+uint sampleLayer(int i, ivec2 at) {
+    switch (i) {
+    case 0: return packUnorm4x8(texelFetch(src0, at, 0));
+    case 1: return packUnorm4x8(texelFetch(src1, at, 0));
+    case 2: return packUnorm4x8(texelFetch(src2, at, 0));
+    case 3: return packUnorm4x8(texelFetch(src3, at, 0));
+    case 4: return packUnorm4x8(texelFetch(src4, at, 0));
+    case 5: return packUnorm4x8(texelFetch(src5, at, 0));
+    case 6: return packUnorm4x8(texelFetch(src6, at, 0));
+    case 7: return packUnorm4x8(texelFetch(src7, at, 0));
+    case 8: return packUnorm4x8(texelFetch(src8, at, 0));
+    case 9: return packUnorm4x8(texelFetch(src9, at, 0));
+    case 10: return packUnorm4x8(texelFetch(src10, at, 0));
+    case 11: return packUnorm4x8(texelFetch(src11, at, 0));
+    case 12: return packUnorm4x8(texelFetch(src12, at, 0));
+    case 13: return packUnorm4x8(texelFetch(src13, at, 0));
+    case 14: return packUnorm4x8(texelFetch(src14, at, 0));
+    default: return 0u;
+    }
+}
+
+void main() {
+    ivec2 offset = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 tile = offset >> batch.shift;
+    uint mask = batch.columns[tile.x >> 2][tile.x & 3] &
+                batch.rows[tile.y >> 2][tile.y & 3];
+    ivec2 pixel = batch.origin + offset;
+    uint original = 0u;
+    uint result = 0u;
+    bool loaded = false;
+    while (mask != 0u) {
+        int index = findLSB(mask);
+        Layer layer = batch.layers[index];
+        mask &= mask - 1u;
+        ivec2 local = pixel - layer.dstOrigin;
+        // 也排除末组补齐出来的调用。通过精确矩形检查后才可读写目标。
+        if (any(greaterThanEqual(uvec2(local), uvec2(layer.extent))))
+            continue;
+        if (!loaded) {
+            original = packUnorm4x8(imageLoad(dst, pixel));
+            result = original;
+            loaded = true;
+        }
+        uint s = sampleLayer(index, layer.srcOrigin + local);
+        result = layer.op == 2u ? s : blend(result, s, layer.opacity, layer.op);
+    }
+    if (result != original)
+        imageStore(dst, pixel, unpackUnorm4x8(result));
+}

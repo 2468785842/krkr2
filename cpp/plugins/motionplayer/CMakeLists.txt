@@ -33,6 +33,9 @@ target_sources(${PROJECT_NAME}
         BlinkControl.cpp
         PhysicsControl.cpp
         MotionCompute.cpp
+        MotionGpuRenderer.cpp
+        MotionGpuSurface.cpp
+        MotionGpuGeometry.cpp
         BezierPatch.cpp
         BezierPatchTjs.cpp
         LayerSetter.cpp

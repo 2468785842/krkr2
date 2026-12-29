@@ -76,6 +76,14 @@ namespace motion {
         iTVPTexture2D *loadRenderSourceTextureByName(
             const ttstr &name, const tTJSVariant &currentSource, int blendMode,
             const std::array<std::uint32_t, 4> &packedColors);
+        tTJSVariant loadPreparedRenderSource(
+            const std::string &key, const tTJSVariant &currentSource,
+            int blendMode, const std::array<std::uint32_t, 4> &packedColors,
+            iTJSDispatch2 *layerTreeOwnerObject,
+            iTJSDispatch2 *parentLayerObject);
+        iTVPTexture2D *loadPreparedRenderTexture(
+            const std::string &key, const tTJSVariant &currentSource,
+            int blendMode, const std::array<std::uint32_t, 4> &packedColors);
         tTJSVariant findSource(ttstr name);
         tTJSVariant findPreparedSource(const std::string &key);
         void clearCache();
@@ -92,6 +100,9 @@ namespace motion {
                   const std::array<std::uint32_t, 4> &packedColors) const;
 
     private:
+        Entry *promoteIndexedMaterial(
+            const std::string &key, int blendMode,
+            const std::array<std::uint32_t, 4> &packedColors);
         Entry *findEntry(const std::string &key, int blendMode,
                          const std::array<std::uint32_t, 4> &packedColors);
         Entry *findEntryByKey(const std::string &key);

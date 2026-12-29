@@ -5,6 +5,7 @@
 #include "FrameDiagnostics.h"
 #include "PlayerUpdateLayersInternal.h"
 #include "CameraOffset.h"
+#include "CharacterProjection.h"
 #include "SurfaceSampleBatch.h"
 #include "EnvSwitch.h"
 #include "imageops/ImageOps.h"
@@ -40,7 +41,8 @@ namespace motion {
         // Aligned to 0x6BC000..0x6BC4EC. Only when !isEmoteMode.
         // 9 cases at 0x6BC1B0..0x6BC358 based on flipX/flipY + constraintType
         // (node+2376).
-        if(!_runtime->isEmoteMode && nodes.size() >= 2) {
+        if(!_runtime->isEmoteMode && nodes.size() >= 2 &&
+           _runtime->mayHaveNodeType(9)) {
             double offsetX = 0, offsetY = 0, offsetZ = 0;
             // Track which axes have constraints and their types
             bool hasMinX = false, hasMaxX = false, hasTrackX = false;
@@ -656,6 +658,8 @@ namespace motion {
         // Camera node processing — aligned to sub_6BDA28 (0x6BDA28).
         // Find first nodeType=5 (camera) that is active, compute cameraOffset.
         _hasCamera = false;
+        if(!_runtime->mayHaveNodeType(5))
+            return;
         for(size_t i = 1; i < nodes.size(); ++i) {
             const auto &camNode = nodes[i];
             if(camNode.nodeType != 5 || !camNode.accumulated.active)
@@ -761,6 +765,8 @@ namespace motion {
     }
 
     void Player::updateLayersPhase3_ShapeGeometry() {
+        if(!_runtime->mayHaveNodeType(1))
+            return;
         auto &nodes = _runtime->nodes;
         // --- sub_6BDE94: Shape geometry computation (nodeType=1) ---
         // Aligned to 0x6BDE94. For nodeType=1 nodes with active slot,
@@ -980,6 +986,7 @@ namespace motion {
         // Build the ancestor stack for one node, crossing child Player
         // boundaries: a child Player's synthetic root is skipped and its
         // owner motion node in the parent Player supplies the parent chain.
+        std::weak_ptr<detail::PlayerRuntime> geometryRoot;
         auto appendAncestors =
             [&](auto &&self, const Player *player, int index,
                 std::vector<surface::SurfaceEntry> &chain,
@@ -992,10 +999,19 @@ namespace motion {
                 if(const auto *parent = player->parentPlayer()) {
                     int ownerIndex = -1;
                     const auto &parentNodes = parent->_runtime->nodes;
-                    for(size_t pi = 1; pi < parentNodes.size(); ++pi) {
-                        if(parentNodes[pi].getChildPlayer() == player) {
-                            ownerIndex = static_cast<int>(pi);
-                            break;
+                    if(parent->_runtime->hasNodeIndex()) {
+                        for(int slot : parent->_runtime->motionSubNodeIndices) {
+                            if(parentNodes[slot].getChildPlayer() == player) {
+                                ownerIndex = slot;
+                                break;
+                            }
+                        }
+                    } else {
+                        for(size_t pi = 1; pi < parentNodes.size(); ++pi) {
+                            if(parentNodes[pi].getChildPlayer() == player) {
+                                ownerIndex = static_cast<int>(pi);
+                                break;
+                            }
                         }
                     }
                     if(ownerIndex > 0) {
@@ -1004,6 +1020,7 @@ namespace motion {
                     }
                 }
                 if(!playerNodes.empty()) {
+                    geometryRoot = player->_runtime;
                     chain.push_back(makeRootEntry(playerNodes[0]));
                 }
                 return;
@@ -1089,6 +1106,7 @@ namespace motion {
         };
         // Freeze numeric inputs only. Neither ancestor construction nor shape
         // selection reads the anchor, corner or grid outputs of another node.
+        using ProjectionCache = detail::CharacterProjectionCache;
         struct GridJob {
             size_t index;
             int division;
@@ -1098,6 +1116,7 @@ namespace motion {
             bool shape = false;
             MeshResult result{};
             bool split = false;
+            ProjectionCache::Slot *projection = nullptr;
         };
         static const bool parallelEnabled =
             krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_PARALLEL_GRID", true);
@@ -1110,17 +1129,55 @@ namespace motion {
         surface::SurfaceSampleBatch samples;
         std::vector<GridJob> jobs;
         std::vector<surface::SurfaceEntry> chain;
-        // Hash only the tail not shared with the preceding surface. The
-        // prefix stack follows chain, including owners outside this Player.
-        std::vector<std::uint64_t> prefixes;
-        const auto surfaceKey = [&](int div, int shape) {
-            while(prefixes.size() < chain.size()) {
-                const auto seed = prefixes.empty() ? 14695981039346656037ull
-                                                   : prefixes.back();
-                prefixes.push_back(
-                    appendSurfaceKey(seed, chain[prefixes.size()]));
+        // 不同节点共用的祖先在本遍中不会改变。每条路径只为新压入的
+        // 节点解析遮罩和计算几何签名。遮罩引用保持首次出现的顺序。
+        struct Prefix {
+            std::uint64_t key;
+            size_t maskCount;
+            bool curved;
+        };
+        std::vector<Prefix> prefixes;
+        prefixes.reserve(16);
+        decltype(detail::MotionNode::surfaceMaskRefs) pathMasks;
+        const auto appendMasks = [&](const Player *owner, int ownerIndex) {
+            if(!owner || !owner->_runtime || ownerIndex <= 0 ||
+               ownerIndex >= static_cast<int>(owner->_runtime->nodes.size())) {
+                return;
             }
-            auto key = prefixes.back();
+            const auto &marker =
+                owner->_runtime->nodes[static_cast<size_t>(ownerIndex)];
+            if(marker.nodeType != 12 ||
+               marker.stencilCompositeMaskLayerList.empty()) {
+                return;
+            }
+            for(const auto &maskLabel : marker.stencilCompositeMaskLayerList) {
+                const auto it = owner->_runtime->nodeLabelMap.find(maskLabel);
+                if(it == owner->_runtime->nodeLabelMap.end() ||
+                   it->second <= 0 ||
+                   it->second >=
+                       static_cast<int>(owner->_runtime->nodes.size())) {
+                    continue;
+                }
+                const auto &maskNode =
+                    owner->_runtime->nodes[static_cast<size_t>(it->second)];
+                const std::string &maskActive = maskNode.activeSlot().src;
+                const std::string &maskSrc = maskActive.empty()
+                    ? maskNode.interpolatedCache.src
+                    : maskActive;
+                if(maskSrc.empty() || isStructuralSource(maskSrc)) {
+                    continue;
+                }
+                const auto ref = std::make_pair(
+                    static_cast<const void *>(owner->_runtime.get()),
+                    it->second);
+                if(std::find(pathMasks.begin(), pathMasks.end(), ref) ==
+                   pathMasks.end()) {
+                    pathMasks.push_back(ref);
+                }
+            }
+        };
+        const auto surfaceKey = [&](int div, int shape) {
+            auto key = prefixes.back().key;
             for(auto field : { chain.size(), static_cast<size_t>(div),
                                static_cast<size_t>(shape) }) {
                 key ^= static_cast<std::uint64_t>(field);
@@ -1187,51 +1244,24 @@ namespace motion {
                 node.surfaceGeometryValid = false;
                 continue;
             }
-            // sdl3 emotenoderef::progress: a type12 node with a
-            // stencilCompositeMaskLayerList marks the current render stack's
-            // root entry hasStencil and collects the mask nodes; every icon
-            // inheriting that stack draws through the mask target.
-            for(const auto &[owner, ownerIndex] : infos) {
-                if(!owner || !owner->_runtime || ownerIndex <= 0 ||
-                   ownerIndex >=
-                       static_cast<int>(owner->_runtime->nodes.size())) {
-                    continue;
+            // 回到共同祖先时，同时恢复它的有序遮罩列表和贝塞尔标记。
+            // 跨播放器的根节点没有对应的 infos 元素。
+            pathMasks.resize(prefixes.empty() ? 0 : prefixes.back().maskCount);
+            const auto rootEntries = chain.size() - infos.size();
+            while(prefixes.size() < chain.size()) {
+                const size_t pos = prefixes.size();
+                if(pos >= rootEntries) {
+                    const auto &[owner, index] = infos[pos - rootEntries];
+                    appendMasks(owner, index);
                 }
-                const auto &marker =
-                    owner->_runtime->nodes[static_cast<size_t>(ownerIndex)];
-                if(marker.nodeType != 12 ||
-                   marker.stencilCompositeMaskLayerList.empty()) {
-                    continue;
-                }
-                for(const auto &maskLabel :
-                    marker.stencilCompositeMaskLayerList) {
-                    const auto it =
-                        owner->_runtime->nodeLabelMap.find(maskLabel);
-                    if(it == owner->_runtime->nodeLabelMap.end() ||
-                       it->second <= 0 ||
-                       it->second >=
-                           static_cast<int>(owner->_runtime->nodes.size())) {
-                        continue;
-                    }
-                    const auto &maskNode =
-                        owner->_runtime->nodes[static_cast<size_t>(it->second)];
-                    const std::string &maskActive = maskNode.activeSlot().src;
-                    const std::string &maskSrc = maskActive.empty()
-                        ? maskNode.interpolatedCache.src
-                        : maskActive;
-                    if(maskSrc.empty() || isStructuralSource(maskSrc)) {
-                        continue;
-                    }
-                    const auto ref = std::make_pair(
-                        static_cast<const void *>(owner->_runtime.get()),
-                        it->second);
-                    if(std::find(node.surfaceMaskRefs.begin(),
-                                 node.surfaceMaskRefs.end(),
-                                 ref) == node.surfaceMaskRefs.end()) {
-                        node.surfaceMaskRefs.push_back(ref);
-                    }
-                }
+                const auto seed = prefixes.empty() ? 14695981039346656037ull
+                                                   : prefixes.back().key;
+                const bool curved = chain[pos].type == 1 ||
+                    (!prefixes.empty() && prefixes.back().curved);
+                prefixes.push_back({ appendSurfaceKey(seed, chain[pos]),
+                                     pathMasks.size(), curved });
             }
+            node.surfaceMaskRefs = pathMasks;
 
             // Include every owner across Player boundaries. A clean local
             // sample alone says nothing about its physics anchor in world
@@ -1282,15 +1312,8 @@ namespace motion {
                 } else {
                     node.surfaceShapeType = 2;
                 }
-                bool hasBp = false;
-                if(node.surfaceShapeType >= 2) {
-                    for(const auto &entry : chain) {
-                        if(entry.type == 1) {
-                            hasBp = true;
-                            break;
-                        }
-                    }
-                }
+                const bool hasBp =
+                    node.surfaceShapeType >= 2 && prefixes.back().curved;
                 const int gridDiv = hasBp ? 8 : 0;
                 const std::uint64_t signature =
                     surfaceKey(gridDiv, node.surfaceShapeType);
@@ -1354,9 +1377,7 @@ namespace motion {
                 }
                 node.surfaceShapeValid = !deferredShape;
             }
-            const bool containsMesh = ownIcon &&
-                std::any_of(chain.begin(), chain.end(),
-                            [](const auto &entry) { return entry.type == 1; });
+            const bool containsMesh = ownIcon && prefixes.back().curved;
             const bool rectangle = ownIcon && !containsMesh;
             if(collectSamples && (!reuseAnchor || rectangle))
                 samples.add(ni, chain, !reuseAnchor, anchorKey, rectangle);
@@ -1420,12 +1441,16 @@ namespace motion {
         for(auto &job : jobs)
             job.points.swap(target(job));
         const auto count = static_cast<int>(jobs.size());
+        ProjectionCache::Matrix projectionMatrix{};
         const auto evaluate = [&](GridJob &job) {
             if(job.shape)
                 surface::buildSubdivMesh(job.inputs, job.division, job.points);
-            else
+            else {
                 job.result =
                     buildMesh(job.inputs, job.division, job.points, false);
+                if(job.projection && !job.result.affine)
+                    job.projection->projectGrid(projectionMatrix, job.points);
+            }
         };
         // Avoid serializing several small child meshes behind a single
         // large patch. Freeze every buffer before handing out disjoint spans.
@@ -1447,6 +1472,24 @@ namespace motion {
             for(auto &job : jobs)
                 evaluate(job);
         } else {
+            // 仅借用已有工作队列。子播放器绘制时使用根播放器矩阵，在
+            // 主线程冻结其当前值。脚本在 progress 后仍可换矩阵或修改网格。
+            static const bool projectGrids =
+                krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_GRID_PROJECTION",
+                                            true) &&
+                krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_PROJECTION_CACHE",
+                                            true) &&
+                krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_PARALLEL_CHARACTERS",
+                                            true);
+            ProjectionCache::Character *character = nullptr;
+            const auto root = geometryRoot.lock();
+            if(projectGrids && root && root->characterProjections &&
+               _runtime->activeEvaluationPass ==
+                   detail::EvaluationPass::Final) {
+                character = root->characterProjections->gridCharacter(_runtime);
+                if(character)
+                    projectionMatrix = root->drawAffineMatrix;
+            }
             std::vector<Task> tasks;
             tasks.reserve(count + 3 + samples.blocks());
             for(size_t i = 0; i < samples.blocks(); ++i)
@@ -1461,6 +1504,9 @@ namespace motion {
                 job.split = parts > 1;
                 if(job.split)
                     job.points.resize(2u * size);
+                else if(character && !job.shape)
+                    // 每个节点只有一个图像网格任务，分片网格留给绘制时统一投影。
+                    job.projection = character->gridSlot(job.index, size);
                 int first = 0;
                 for(int p = 1; p <= parts; ++p) {
                     const int end =

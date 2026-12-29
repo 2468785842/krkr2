@@ -1246,6 +1246,19 @@ void tTVPLayerManager::AddUpdateRegion(const tTVPRect &rect) {
     NotifyWindowInvalidation();
 }
 //---------------------------------------------------------------------------
+bool tTVPLayerManager::CanSkipRepeatedWindowUpdate() {
+    if(WindowCompletionDepth || !Primary || !DrawBuffer ||
+       UpdateRegion.GetCount())
+        return false;
+    // onPaint 可能再次安排绘制，转场也会观察 StartProcess 和 EndProcess。
+    for(const auto *layer : GetAllNodes()) {
+        if(layer->CallOnPaint || layer->InTransition || layer->TransDest ||
+           layer->InCompletion)
+            return false;
+    }
+    return true;
+}
+//---------------------------------------------------------------------------
 void tTVPLayerManager::UpdateToDrawDevice() {
     // drawdevice -> layer
     if(!Primary)

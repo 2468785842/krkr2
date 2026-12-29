@@ -479,13 +479,7 @@ namespace motion {
             }
         }
 
-        for(const auto &[label, outputValue] : outputs) {
-            double value = outputValue;
-            if(shouldMirrorEvalLabel(label)) {
-                value = -value;
-            }
-            writeEvalOutputValue(label, value);
-        }
+        bindVariableTable(&outputs);
 
         applyClampControls();
 
@@ -1205,19 +1199,7 @@ namespace motion {
             }
         }
 
-        _physics.update(
-            frames,
-            [this](const std::string &label, double value) {
-                if(label.empty()) {
-                    return;
-                }
-                // krkrsdl3 updatePhysics 只写 controlVariables；摆动输出不能
-                // 写回 base，否则下一帧 timeline 混合/脚本 getVariable
-                // 会累积漂移。
-                writeEvalOutputValue(label, value);
-                _emoteDirty = true;
-            },
-            true);
+        publishSwingPhysics(frames);
         noteEvaluationInput(detail::EvaluationInputKind::Physics);
     }
 
@@ -1926,6 +1908,13 @@ namespace motion {
         const auto collectParticleGroups =
             [](const detail::PlayerRuntime &runtime) {
                 std::vector<int> groups;
+                if(runtime.hasNodeIndex()) {
+                    if(runtime.mayHaveNodeType(4))
+                        for(int slot : runtime.parameterChildNodeIndices)
+                            if(runtime.nodes[slot].nodeType == 4)
+                                groups.push_back(slot);
+                    return groups;
+                }
                 for(size_t i = 1; i < runtime.nodes.size(); ++i) {
                     if(runtime.nodes[i].nodeType == 4) {
                         groups.push_back(static_cast<int>(i));
@@ -1936,6 +1925,13 @@ namespace motion {
         const auto collectMotionSlots =
             [](const detail::PlayerRuntime &runtime) {
                 std::vector<int> slots;
+                if(runtime.hasNodeIndex()) {
+                    slots.reserve(runtime.motionSubNodeIndices.size());
+                    for(int slot : runtime.motionSubNodeIndices)
+                        if(runtime.nodes[slot].getChildPlayer())
+                            slots.push_back(slot);
+                    return slots;
+                }
                 for(size_t i = 1; i < runtime.nodes.size(); ++i) {
                     const auto &node = runtime.nodes[i];
                     if(node.nodeType == 3 && node.getChildPlayer() != nullptr) {
@@ -1986,8 +1982,7 @@ namespace motion {
             live.reserve(plan.entries.size());
             live.push_back(this);
             if(plan.entries[0].parentEntry != -1 || plan.entries[0].edge != 0 ||
-               plan.entries[0].treeShape !=
-                   detail::playerTreeShape(*_runtime)) {
+               plan.entries[0].treeShape != _runtime->evaluationTreeShape()) {
                 topologyOk = false;
             }
             for(size_t i = 1; topologyOk && i < plan.entries.size(); ++i) {
@@ -2012,8 +2007,7 @@ namespace motion {
                 if(parentNode.nodeType != 3 || !child || !child->_runtime ||
                    child->_runtime->debugParentPlayerId !=
                        parent->_runtime->debugPlayerId ||
-                   detail::playerTreeShape(*child->_runtime) !=
-                       entry.treeShape ||
+                   child->_runtime->evaluationTreeShape() != entry.treeShape ||
                    collectParticleGroups(*child->_runtime) !=
                        entry.particleGroupNodeIndices) {
                     topologyOk = false;
@@ -2110,7 +2104,7 @@ namespace motion {
             entry.edge = item.edge;
             entry.parentNodeIndex = item.parentNodeIndex;
             entry.siblingOrdinal = item.siblingOrdinal;
-            entry.treeShape = detail::playerTreeShape(rt);
+            entry.treeShape = rt.evaluationTreeShape();
             entry.resourceStamp = rt.evaluationGeneration.resource;
             entry.physicsStamp = rt.evaluationGeneration.physicsRules;
             entry.particleGroupNodeIndices = collectParticleGroups(rt);

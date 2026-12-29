@@ -130,6 +130,8 @@ namespace krkr::frame_stats {
         unsigned reloadNodeHits = 0, reloadNodeMisses = 0;
         unsigned projectionHits = 0, projectionMisses = 0;
         unsigned parallelCharacters = 0, parallelProjectionVertices = 0;
+        unsigned parallelEvalRoots = 0, parallelEvalNodes = 0,
+                 parallelEvalHits = 0;
         unsigned parallelProjectionRoots = 0, parallelSurfaceBatches = 0,
                  parallelSurfaceNodes = 0;
         unsigned motionDeferred = 0, motionMaterialized = 0,
@@ -441,7 +443,9 @@ namespace krkr::frame_stats {
             "sla_direct_grids=%u parallel_projection_roots=%u "
             "parallel_surface_batches=%u parallel_surface_nodes=%u "
             "motion_deferred=%u motion_materialized=%u "
-            "motion_batch_layers=%u motion_batches=%u\n",
+            "motion_batch_layers=%u motion_batches=%u "
+            "parallel_eval_roots=%u parallel_eval_nodes=%u "
+            "parallel_eval_hits=%u\n",
             frame, m.entries,
             m.calls[static_cast<unsigned>(MotionCallKind::FrameProgress)],
             m.calls[static_cast<unsigned>(MotionCallKind::UpdateLayers)],
@@ -503,7 +507,8 @@ namespace krkr::frame_stats {
             s.motionStateReads, s.motionReadbackBytes, s.slaDirectGrids,
             s.parallelProjectionRoots, s.parallelSurfaceBatches,
             s.parallelSurfaceNodes, s.motionDeferred, s.motionMaterialized,
-            s.motionBatchLayers, s.motionBatches);
+            s.motionBatchLayers, s.motionBatches, s.parallelEvalRoots,
+            s.parallelEvalNodes, s.parallelEvalHits);
         std::fflush(out);
     }
 } // namespace krkr::frame_stats

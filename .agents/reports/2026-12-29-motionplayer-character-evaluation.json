@@ -1,0 +1,397 @@
+{
+  "date": "2026-12-29",
+  "source_commit": "569a55331a675dcfb5bd639e689ee6a1d54669ca",
+  "reference_commit": "569a55331a675dcfb5bd639e689ee6a1d54669ca",
+  "state": "dirty working tree",
+  "environment": {
+    "os": "Windows x64",
+    "cpu": "Intel Core i5-9300H",
+    "gpu": "NVIDIA GeForce GTX 1650, Vulkan 610.62.0.0",
+    "compiler": "MSVC 19.44",
+    "cmake": "4.4.2, Ninja",
+    "build": "Release, ENABLE_TESTS=ON, KRKR2_TEST_SCOPE=full, KRKR2_ENABLE_TRACY=OFF, KRKR2_ENABLE_UI_TEST_DRIVER=OFF",
+    "seed": 0,
+    "SDL_GPU_DRIVER": "vulkan"
+  },
+  "sha256": {
+    "before": "9f259629c74ad090b92535b2cd8d1dc05fdfbc7bd2bd92aa0a6ce49774ae986b",
+    "after": "491372dee0ef2d6eec75f09381b0d8171801ef7dac09b6befdaa5b3b06a4ff22"
+  },
+  "scope": "七人交替推进与绘制。跨角色局部选帧、曲面投影、分层列表和合成派发。改版号之前的 Windows Release 二进制。",
+  "commands": [
+    "python tests/smoke/repros/motion_lifetime.py --engine <AFTER> --output-dir <OUT>/life",
+    "python tools/trace/motion_ab.py --reference-engine <BEFORE> --engine <AFTER> --pairs 1 --costs --output-dir <OUT>/trace",
+    "python tests/smoke/repros/sd_transition_probe.py --engine <AFTER> --require-gpu --output-dir <OUT>/trans",
+    "python tests/smoke/repros/motion_sla_baseline.py --engine <AFTER> --frames 60 --output-dir <OUT>/legacy",
+    "python -m unittest discover -s tests/python/smoke -p test_trace_tools.py",
+    "python -m unittest discover -s tests/python/smoke -p test_motion_ab.py",
+    "python <LOCAL>/clears.py --engine <AFTER> --output-dir <OUT>/clears",
+    "python <LOCAL>/hash.py --engine <AFTER> --output-dir <OUT>/public --reference-dir <PUBLIC_REF> --cache 1",
+    "python <LOCAL>/series.py --engine <BEFORE> --output-dir <REF> --modes default --frames 500",
+    "python <LOCAL>/series.py --engine <AFTER> --output-dir <OUT>/series --modes default --frames 500 --reference-dir <REF>",
+    "python <LOCAL>/perf.py motion-actors-ab <BEFORE> <AFTER> 36 5",
+    "python <LOCAL>/perf.py motion-actors-ba <AFTER> <BEFORE> 36 5",
+    "ctest --test-dir out/windows/release/tests/unit/plugins/motionplayer --no-tests=error --output-on-failure -R 'nested render lists|prepared render materials|seven interleaved|timeline samples'",
+    "python <LOCAL>/window-steady.py --engine <ENGINE> --output-dir <UNIQUE> --seconds <22_OR_25>",
+    "python tests/smoke/repros/window_update_coalescing.py --engine <AFTER> --output-dir <OUT>/coalesce"
+  ],
+  "protocol": {
+    "headless": "1280×720、seed=0，先推进 240 帧，再切换场景并推进 40 帧。逐帧校验 281 至 780 帧并比较暖机帧、起止脚本状态及九张 BMP。开启 KRKR2_FRAME_STATS 和 KRKR2_RENDER_METRICS 的诊断轮用于观测调用计数，墙钟受负载影响。",
+    "timing": "独立计时关闭统计。交换进程启动顺序，每轮两进程交替先后，五组 step(36) 取每帧均值并在组末核对哈希和 BMP，另逐帧交错 60 对 step(1) 校验。包含 RPC 和帧哈希开销。进程 CPU 时间含多线程。",
+    "scene": "七个角色，起止各检查 263 张可见图像。隔离副本排除存档。",
+    "window": "普通 SDL Vulkan 窗口，实时时钟，KRKR2_FRAME_STATS=1。隔离副本启动 5 秒后切场，预热 4 秒，在计时开始时请求前台一次。按每次更新及约 10 毫秒轮询核对前台 PID，任一失焦即切段，去掉各段开头 500 毫秒。以连续日志时间差和区间内成功交换链提交计帧，取最长前台段。",
+    "tests": "要求 GPU，另关掉 KRKR2_MOTION_PARALLEL_EVAL、KRKR2_MOTION_FLAT_ITEMS、KRKR2_MOTION_GRID_PROJECTION 复测五项。"
+  },
+  "results": {
+    "seven_actors": {
+      "equal_frames": 500,
+      "distinct": 500,
+      "equal_bmp": 9,
+      "equal_script_states": 2,
+      "warm_hash": 7791338294478323244,
+      "first_hash": 2391024050005839049,
+      "last_hash": 18198102889601944820
+    },
+    "public": {
+      "generic": {
+        "equal_frames": 100,
+        "equal_bmp": 3
+      },
+      "grid": {
+        "equal_frames": 100,
+        "equal_bmp": 3
+      },
+      "batch": {
+        "equal_frames": 100,
+        "equal_bmp": 3
+      }
+    },
+    "checks": {
+      "motionplayer": 190,
+      "sdlgpu_selected": 34,
+      "switches_off": 5,
+      "trace_tools": 45,
+      "motion_ab_python": 13,
+      "trace_aa_ab_equal": true,
+      "legacy_mask_identical_failures": 6,
+      "legacy_mask_equal_bmp": 12,
+      "transition_max_delta": 0,
+      "clears_exit": 0,
+      "coalescing_exit": 0,
+      "lifetime_exit": 0
+    },
+    "headless_timing": {
+      "before": {
+        "step36_ms_per_frame": [
+          46.1,
+          40.54,
+          43.358,
+          46.067,
+          45.27,
+          50.206,
+          51.667,
+          41.035,
+          40.959,
+          61.5
+        ],
+        "step36_mean": 46.67,
+        "step36_median": 45.669,
+        "process_cpu_ms_per_frame": 49.566,
+        "step1_mean": 48.98,
+        "step1_p50": 44.606,
+        "step1_p95": 76.56
+      },
+      "after": {
+        "step36_ms_per_frame": [
+          45.106,
+          44.342,
+          41.046,
+          48.206,
+          43.056,
+          44.831,
+          65.281,
+          62.576,
+          38.34,
+          42.465
+        ],
+        "step36_mean": 47.525,
+        "step36_median": 44.587,
+        "process_cpu_ms_per_frame": 50.738,
+        "step1_mean": 46.926,
+        "step1_p50": 43.132,
+        "step1_p95": 65.281
+      },
+      "faster_pairs": 6,
+      "identical_batch_end_bmp_and_hash": 10,
+      "identical_step1_hashes": 120
+    },
+    "diagnostic_mean_per_frame": {
+      "before": {
+        "window_compositions": 1.0,
+        "submits": 20.79,
+        "draw_batch_submits": 20.7,
+        "render_passes": 295.41,
+        "gpu_draws": 262.508,
+        "copy_passes": 23.876,
+        "copy_bytes": 14443517.592,
+        "vertex_bytes": 0.0,
+        "upload_bytes": 1981.32,
+        "readback_bytes": 0.0,
+        "motion_gpu_submits": 6.948,
+        "motion_readback_bytes": 379.704,
+        "motion_batch_layers": 181.002,
+        "motion_batches": 25.63,
+        "sla_direct_grids": 207.026,
+        "trees": 35.0,
+        "built_nodes": 168.0,
+        "nodes": 4168.0,
+        "grids": 276.294,
+        "vertices": 40946.598,
+        "find_motion_reloads": 35.0,
+        "force_reloads": 35.0,
+        "force_reload_us": 1791.014,
+        "reload_tree_us": 322.944,
+        "reload_vars_us": 201.668,
+        "reload_node_hits": 133.0,
+        "reload_node_misses": 0.0,
+        "plan_hits": 7.0,
+        "reused_samples": 3481.904,
+        "reused_anchors": 794.904,
+        "frame_total_us": 55155.45,
+        "motion_gpu_waits": 6.01,
+        "motion_channel_reads": 6.288,
+        "bind_us": 3198.186,
+        "geometry_us": 10498.956,
+        "selection_us": 6743.294,
+        "draw_us": 18108.054,
+        "progress_us": 29568.786,
+        "motion_gpu_wait_us": 804.263,
+        "submit_us": 1825.804,
+        "sla_prepare_us": 5501.312,
+        "sla_reused_items": 34.426,
+        "sla_copies": 228.574,
+        "parallel_projection_vertices": 32467.678,
+        "parallel_characters": 61.866,
+        "parallel_eval_nodes": 0,
+        "parallel_eval_hits": 0,
+        "parallel_eval_roots": 0,
+        "motion_deferred": 207.026,
+        "motion_materialized": 26.718
+      },
+      "after": {
+        "window_compositions": 1.0,
+        "submits": 15.82,
+        "draw_batch_submits": 15.73,
+        "render_passes": 295.41,
+        "gpu_draws": 262.508,
+        "copy_passes": 23.918,
+        "copy_bytes": 14443517.592,
+        "vertex_bytes": 0.0,
+        "upload_bytes": 1981.32,
+        "readback_bytes": 0.0,
+        "motion_gpu_submits": 6.948,
+        "motion_readback_bytes": 379.704,
+        "motion_batch_layers": 181.002,
+        "motion_batches": 22.474,
+        "sla_direct_grids": 207.026,
+        "trees": 35.0,
+        "built_nodes": 168.0,
+        "nodes": 4168.0,
+        "grids": 276.294,
+        "vertices": 40946.598,
+        "find_motion_reloads": 35.0,
+        "force_reloads": 35.0,
+        "force_reload_us": 1707.594,
+        "reload_tree_us": 302.354,
+        "reload_vars_us": 195.888,
+        "reload_node_hits": 133.0,
+        "reload_node_misses": 0.0,
+        "plan_hits": 7.0,
+        "reused_samples": 3481.904,
+        "reused_anchors": 794.904,
+        "frame_total_us": 51242.376,
+        "motion_gpu_waits": 5.96,
+        "motion_channel_reads": 6.288,
+        "bind_us": 3156.02,
+        "geometry_us": 10521.318,
+        "selection_us": 6240.656,
+        "draw_us": 15623.086,
+        "progress_us": 28867.638,
+        "motion_gpu_wait_us": 824.606,
+        "submit_us": 1725.806,
+        "sla_prepare_us": 3961.734,
+        "sla_reused_items": 34.426,
+        "sla_copies": 228.574,
+        "parallel_projection_vertices": 0.0,
+        "parallel_characters": 0.0,
+        "parallel_eval_nodes": 1849.294,
+        "parallel_eval_hits": 1735.864,
+        "parallel_eval_roots": 6.986,
+        "motion_deferred": 207.026,
+        "motion_materialized": 26.718
+      }
+    },
+    "parallel_root_histogram": {
+      "0": 1,
+      "7": 499
+    },
+    "windows": [
+      {
+        "run": "old1",
+        "version": "before",
+        "seconds": 22.016,
+        "updates": 330,
+        "presents": 326,
+        "fps": 14.807,
+        "foreground_frames": 40,
+        "concurrent_tests": false,
+        "longest_foreground": {
+          "first": 307,
+          "last": 336,
+          "seconds": 1.4192,
+          "presents": 30,
+          "fps": 21.138,
+          "updates": 30,
+          "intervals_ms": {
+            "mean": 46.919,
+            "median": 45.693,
+            "p95": 57.979,
+            "p99": 61.061,
+            "max": 61.061
+          },
+          "mean_ms": {
+            "frame_total": 47.151,
+            "progress": 26.089,
+            "draw": 14.472,
+            "event_wait": 0.031,
+            "selection": 5.521,
+            "geometry": 9.47,
+            "present": 0.461
+          },
+          "submits": 21.467
+        }
+      },
+      {
+        "run": "new1",
+        "version": "after",
+        "seconds": 22.137,
+        "updates": 260,
+        "presents": 256,
+        "fps": 11.564,
+        "foreground_frames": 58,
+        "concurrent_tests": false,
+        "longest_foreground": {
+          "first": 327,
+          "last": 373,
+          "seconds": 2.4793,
+          "presents": 47,
+          "fps": 18.957,
+          "updates": 47,
+          "intervals_ms": {
+            "mean": 52.808,
+            "median": 46.063,
+            "p95": 82.96,
+            "p99": 137.885,
+            "max": 137.885
+          },
+          "mean_ms": {
+            "frame_total": 52.578,
+            "progress": 29.461,
+            "draw": 15.668,
+            "event_wait": 0.09,
+            "selection": 6.256,
+            "geometry": 10.266,
+            "present": 0.693
+          },
+          "submits": 17.787
+        }
+      },
+      {
+        "run": "old2",
+        "version": "before",
+        "seconds": 22.056,
+        "updates": 330,
+        "presents": 326,
+        "fps": 14.781,
+        "foreground_frames": 0,
+        "concurrent_tests": false,
+        "longest_foreground": null
+      },
+      {
+        "run": "stable",
+        "version": "after",
+        "seconds": 25.086,
+        "updates": 250,
+        "presents": 246,
+        "fps": 9.806,
+        "foreground_frames": 221,
+        "concurrent_tests": true,
+        "longest_foreground": {
+          "first": 264,
+          "last": 475,
+          "seconds": 22.0749,
+          "presents": 210,
+          "fps": 9.513,
+          "updates": 212,
+          "intervals_ms": {
+            "mean": 104.568,
+            "median": 91.24,
+            "p95": 194.297,
+            "p99": 232.696,
+            "max": 273.314
+          },
+          "mean_ms": {
+            "frame_total": 103.344,
+            "progress": 60.624,
+            "draw": 29.023,
+            "event_wait": 0.314,
+            "selection": 11.607,
+            "geometry": 18.994,
+            "present": 0.947
+          },
+          "submits": 16.962
+        }
+      },
+      {
+        "run": "solo",
+        "version": "after",
+        "seconds": 25.096,
+        "updates": 441,
+        "presents": 437,
+        "fps": 17.413,
+        "foreground_frames": 252,
+        "concurrent_tests": false,
+        "longest_foreground": {
+          "first": 280,
+          "last": 521,
+          "seconds": 11.8683,
+          "presents": 240,
+          "fps": 20.222,
+          "updates": 242,
+          "intervals_ms": {
+            "mean": 49.022,
+            "median": 45.304,
+            "p95": 74.665,
+            "p99": 96.128,
+            "max": 104.779
+          },
+          "mean_ms": {
+            "frame_total": 48.884,
+            "progress": 27.853,
+            "draw": 14.076,
+            "event_wait": 0.273,
+            "selection": 5.907,
+            "geometry": 9.691,
+            "present": 0.512
+          },
+          "submits": 16.843
+        }
+      }
+    ]
+  },
+  "limits": [
+    "受外部负载影响，交替计时十组中六组更快，均值略慢，未证实稳定的整帧提升。合成批次和设备提交下降，实际光栅绘制次数相同。",
+    "stable 轮与无头回归重叠，不能作为独占性能。solo 轮单独运行，约 11.87 秒连续前台，旧版没有足够长的连续前台区间。统计交换链提交，未测屏幕扫描输出。",
+    "旧遮罩探针两版相同六项失败，十二张 BMP 相同。真实场景仅有本机隔离副本。未验证 Android 实机及其他平台帧率。"
+  ]
+}

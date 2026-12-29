@@ -174,21 +174,6 @@ namespace {
         return out;
     }
 
-    std::array<tTVPPointD, 6> affineSourceQuad(const tTVPRect &sourceRect) {
-        const double left = sourceRect.left;
-        const double top = sourceRect.top;
-        const double right = sourceRect.right;
-        const double bottom = sourceRect.bottom;
-        return { {
-            { left, top },
-            { right, top },
-            { left, bottom },
-            { right, top },
-            { left, bottom },
-            { right, bottom },
-        } };
-    }
-
     std::vector<tTVPPointD>
     offsetMeshPoints(const PrivateMotionGLLRenderItem &item, double xOffset,
                      double yOffset) {
@@ -249,25 +234,6 @@ namespace {
             }
         }
         return out;
-    }
-
-    bool operatePrivateMotionGLLAffine(iTVPRenderMethod *method,
-                                       iTVPTexture2D *targetTexture,
-                                       const tTVPRect &targetRect,
-                                       const PrivateMotionGLLRenderItem &item,
-                                       iTVPTexture2D *sourceTexture,
-                                       double xOffset, double yOffset) {
-        if(packedPointCount(item) < 3) {
-            return false;
-        }
-        auto dst = affineTargetQuad(item, xOffset, yOffset);
-        auto src = affineSourceQuad(getSourceRect(item));
-        tRenderTexQuadArray::Element srcTex[] = { tRenderTexQuadArray::Element(
-            sourceTexture, src.data()) };
-        TVPGetRenderManager()->OperateTriangles(
-            method, 2, targetTexture, targetTexture, targetRect, dst.data(),
-            tRenderTexQuadArray(srcTex));
-        return true;
     }
 
     // Mesh entries always use the unknown-shape method selection path.
@@ -453,26 +419,35 @@ namespace {
                 if(!sourceTexture) {
                     continue;
                 }
-                // 三角预判角点（LT/RT/LB/RB），与 affineTargetQuadLike 的
-                // p0/p1/p2/p3 同序；网格项形状在 operate*Mesh 里逐格生成，这里
-                // 传 nullptr（保守：不请求 colour）。
-                const std::array<tTVPPointD, 6> dstQuad =
-                    affineTargetQuad(item, xOffset, yOffset);
-                const tTVPPointD probeQuad[4] = { dstQuad[0], dstQuad[1],
-                                                  dstQuad[2], dstQuad[5] };
-                const bool probeShapeKnown =
+                const bool affine =
                     item.geometryType == 0 && packedPointCount(item) >= 3;
-                auto *method = selectPrivateMotionGLLRenderMethod(
-                    item.blendMode & 0x0f, packedColorWithOpacity(item),
-                    item.stencilRefFromItem22 != 0,
-                    static_cast<int>(item.opacity), targetTexture, clipRect,
-                    probeShapeKnown ? probeQuad : nullptr, sourceTexture,
-                    getSourceRect(item));
-                if(!method) {
-                    continue;
+                motion::gpu::Quad quad{};
+                if(affine) {
+                    const auto dst = affineTargetQuad(item, xOffset, yOffset);
+                    quad = { dst[0], dst[1], dst[2], dst[5] };
                 }
-
-                MotionBlendScope resetBlend{ mgr, method };
+                const int opacity = static_cast<int>(item.opacity);
+                MotionBlendScope resetBlend{ mgr, nullptr };
+                const auto fallback = [&] {
+                    if(!resetBlend.method)
+                        resetBlend.method = selectPrivateMotionGLLRenderMethod(
+                            item.blendMode & 0x0f, packedColorWithOpacity(item),
+                            item.stencilRefFromItem22 != 0, opacity,
+                            targetTexture, clipRect,
+                            affine ? quad.data() : nullptr, sourceTexture,
+                            getSourceRect(item));
+                    return resetBlend.method;
+                };
+                const MotionMeshDraw<decltype(fallback)> draw{
+                    targetTexture,
+                    sourceTexture,
+                    clipRect,
+                    motion::gpu::BlendOp(item.blendMode,
+                                         motion::gpu::SurfaceOp::Alpha),
+                    opacity,
+                    motionStretchType() != stNearest,
+                    fallback
+                };
                 ApplyMotionStencilState(
                     mgr,
                     MotionStencilRefs{ item.stencilRefFromItem22,
@@ -480,17 +455,14 @@ namespace {
                     stencilEnabled);
                 switch(item.geometryType) {
                     case 0:
-                        operatePrivateMotionGLLAffine(
-                            method, targetTexture, clipRect, item,
-                            sourceTexture, xOffset, yOffset);
+                        if(affine)
+                            draw.quad(quad, getSourceRect(item));
                         break;
                     case 1:
                     case 2: {
                         // 精确 sdl3 曲面链已在 PlayerUpdateGeometry 生成
                         // (div+1)^2 网格；与 meshType=2 一样直接按网格点绘制，
                         // 不能再把网格当前 4x4 控制点做一次 Bezier 细分。
-                        const MotionMeshDraw draw{ method, targetTexture,
-                                                   sourceTexture, clipRect };
                         MotionMeshBatch batch;
                         const auto first = index;
                         while(true) {

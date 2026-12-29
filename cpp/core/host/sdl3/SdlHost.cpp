@@ -2,6 +2,7 @@
 #include "launch/LauncherEvents.h"
 #include "TVPPlatform.h"
 #include "SdlHost.h"
+#include "DesktopFramePacer.h"
 #include "FrameRates.h"
 #include "SdlGamepads.h"
 #include "EnvSwitch.h"
@@ -588,6 +589,7 @@ namespace krkr::sdl {
             bool visible = false, focused = false, minimized = false;
             bool pointerInside = false;
             bool dirty = true, closePending = false;
+            bool layerFramePending = false;
             const bool wayland = UsesWayland();
             const bool android = UsesAndroid();
             // Android 的原生 Surface 始终全屏，脚本窗口各自从窗口模式开始。
@@ -749,9 +751,7 @@ namespace krkr::sdl {
             tTJSNI_Window *EngineWindow() const { return native; }
             bool Live() const { return native != nullptr; }
             bool Main() const { return Live() && native->IsMainWindow(); }
-#if KRKR2_ENABLE_UI_TEST_DRIVER
             SDL_WindowID Id() const { return SDL_GetWindowID(window.get()); }
-#endif
             bool Owns(SDL_Window *candidate) const {
                 return Front() && candidate && candidate == window.get();
             }
@@ -1097,7 +1097,7 @@ namespace krkr::sdl {
                         gpuSourceWidth = gpuFrame->width;
                         gpuSourceHeight = gpuFrame->height;
                         gpuUpload.reset();
-                        dirty = true;
+                        dirty = layerFramePending = true;
                         return;
                     }
                 }
@@ -1118,7 +1118,7 @@ namespace krkr::sdl {
                     throw std::runtime_error("SDL3 frame is too large");
                 gpuSourceTexture = UploadSoftwareFrame(*frame);
                 if(gpuSourceTexture)
-                    dirty = true;
+                    dirty = layerFramePending = true;
             }
             void InvalidateClose() override {
                 if(focusedWindow == this) {
@@ -1405,15 +1405,19 @@ namespace krkr::sdl {
                 }
             }
 
-            void Present(bool swap = true) {
+            // 只报告成功提交的新图层画面。单独重绘光标、视频或 FPS 仍按原
+            // 口径计入 presented，但不让静态窗口进入连续动画节拍。
+            bool Present(bool swap = true) {
                 if(!Live())
-                    return;
+                    return false;
                 TickFps(swap);
                 if(!Front() || !visible || minimized || !dirty)
-                    return;
+                    return false;
                 KRKR2_ZONE("engine.present.gpu");
-                if(PresentGpu(swap) && swap)
-                    ++rates.presented;
+                if(!PresentGpu(swap) || !swap)
+                    return false;
+                ++rates.presented;
+                return std::exchange(layerFramePending, false);
             }
 
             // 等比居中矩形。参数是**物理像素**（swapchain / 离屏目标空间），
@@ -2934,6 +2938,10 @@ namespace krkr::sdl {
             bool background = false;
             Uint64 frameInterval = 0;
             Uint64 nextFrame = 0;
+#else
+            const bool paceFrames =
+                EnvSwitchEnabled("KRKR2_WINDOW_FRAME_PACING", true);
+            DesktopFramePacer framePacer;
 #endif
             bool ending = false;
 #if KRKR2_ENABLE_UI_TEST_DRIVER
@@ -3078,11 +3086,20 @@ namespace krkr::sdl {
                 : static_cast<int>((remaining + SDL_NS_PER_MS - 1) /
                                    SDL_NS_PER_MS);
 #else
-            // 控制模式步进时不留在帧节拍上：命令推进多少帧就跑多少帧，
-            // 与无头宿主同一口径。等待命令（paused）时仍等 16ms，窗口事件
-            // 照常处理，不会把主线程空转成忙等。
-            const int timeout =
-                session->controlMode && !session->paused ? 0 : 16;
+            // 控制步进仍直接轮询，等待命令、虚拟时钟和模态消息循环沿用
+            // 固定等待。实时前台连续刷新时，即使超时也要先泵一次事件。
+            const auto pacedWindow = session->paceFrames &&
+                    !session->controlMode && !session->paused && !modalWindow &&
+                    !krkr::virtualclock::Enabled() && session->foreground &&
+                    focusedWindow && focusedWindow->GetWindowActive()
+                ? focusedWindow->Id()
+                : 0;
+            int timeout = DesktopFramePacer::IdleWaitMs;
+            if(session->controlMode && !session->paused)
+                timeout = 0;
+            else if(pacedWindow)
+                timeout =
+                    session->framePacer.WaitMs(pacedWindow, SDL_GetTicksNS());
 #endif
             if(krkr::frame_stats::Measure(
                    &krkr::frame_stats::Counters::eventWait,
@@ -3156,6 +3173,10 @@ namespace krkr::sdl {
                 return;
             session->nextFrame =
                 std::max(frame, session->nextFrame) + session->frameInterval;
+#else
+            const krkr::event::AnimationFrameHint animation;
+            const auto workStart = pacedWindow ? SDL_GetTicksNS() : 0;
+            SDL_WindowID refreshed = 0;
 #endif
             static const bool renderMetricsEnabled =
                 EnvSwitchEnabled("KRKR2_RENDER_METRICS", false);
@@ -3183,8 +3204,18 @@ namespace krkr::sdl {
                     window->RecordUpdate(now - updateStart);
                 window->TickVideos(now);
                 frame_stats::Timer timer(&frame_stats::Counters::present);
+#if defined(TVP_PLATFORM_ANDROID)
                 window->Present();
+#else
+                if(window->Present() && pacedWindow && animation.Requested() &&
+                   foreground && window.get() == focusedWindow &&
+                   window->GetWindowActive() && window->Id() == pacedWindow)
+                    refreshed = pacedWindow;
+#endif
             }
+#if !defined(TVP_PLATFORM_ANDROID)
+            session->framePacer.Record(refreshed, workStart);
+#endif
             diagnostics.Report(session->frameCount);
             // 验证钩子：KRKR2_CAPTURE=<路径> 时，绘制若干帧后截一帧。
             {

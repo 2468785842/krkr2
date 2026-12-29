@@ -3,6 +3,7 @@
 //
 #include "PlayerInternal.h"
 #include "CharacterProjection.h"
+#include "CharacterEvaluation.h"
 #include "EnvSwitch.h"
 
 #include <algorithm>
@@ -472,10 +473,24 @@ namespace motion {
         std::shared_ptr<const detail::MotionEvaluationPlan> planned) {
         if(_runtime && _runtime->evaluationInProgress)
             return false;
+        static const bool parallelSamples =
+            krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_PARALLEL_EVAL", true) &&
+            krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_PARALLEL_CHARACTERS",
+                                        true) &&
+            krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_NODE_CACHE", true) &&
+            krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_SELECTION_CACHE", true) &&
+            krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_TIMELINE_CACHE", true);
+        const bool collectSamples = parallelSamples && _runtime &&
+            krkr::frame_stats::engineFrame && !parentPlayer() &&
+            krkr::imageops::GetThreadCount() > 1;
+        if(collectSamples)
+            detail::CharacterSamples::beginFrame();
         if(!planned && _runtime) {
             planned = ensureMotionEvaluationPlan();
         }
         std::vector<LayerTaskFrame> stack;
+        // 每级子动画有一个 update 和一个 evaluate 帧，典型浅树只分配一次。
+        stack.reserve(8);
         const char *skipEnv = std::getenv("KRKR2_MOTION_SKIP_EVAL");
         const bool skipFinalLayerEval = skipEnv == nullptr || *skipEnv == 0 ||
             (std::string(skipEnv) != "0" && std::string(skipEnv) != "false" &&
@@ -573,12 +588,19 @@ namespace motion {
                 frame.entryVersionsCaptured = true;
                 player->_runtime->evaluationInProgress = true;
             }
-            frame.guard = std::make_unique<krkr::frame_stats::MotionCallGuard>(
-                evaluate
-                    ? krkr::frame_stats::MotionCallKind::EvaluateEmoteLayers
-                    : krkr::frame_stats::MotionCallKind::UpdateLayers,
-                player);
+            if(krkr::frame_stats::current)
+                frame.guard = std::make_unique<
+                    krkr::frame_stats::MotionCallGuard>(
+                    evaluate
+                        ? krkr::frame_stats::MotionCallKind::EvaluateEmoteLayers
+                        : krkr::frame_stats::MotionCallKind::UpdateLayers,
+                    player);
             if(evaluate) {
+                if(collectSamples &&
+                   framePass == detail::EvaluationPass::Final &&
+                   player->_runtime)
+                    detail::CharacterSamples::remember(_runtime,
+                                                       player->_runtime);
                 if(auto *stats = krkr::frame_stats::current) {
                     stats->motion.currentPass = framePass;
                     krkr::frame_stats::NoteEvaluationPass(framePass);
@@ -607,8 +629,7 @@ namespace motion {
                static_cast<size_t>(planEntry) < planned->entries.size()) {
                 const auto &entry =
                     planned->entries[static_cast<size_t>(planEntry)];
-                if(entry.treeShape ==
-                   detail::playerTreeShape(*player->_runtime)) {
+                if(entry.treeShape == player->_runtime->evaluationTreeShape()) {
                     frame.planEntry = planEntry;
                     frame.planUsable = true;
                 }

@@ -11,6 +11,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <utility>
 #include <vector>
 #if defined(__SSE2__) || defined(_M_X64)
@@ -235,6 +236,59 @@ namespace motion::surface {
         }
 
     private:
+        // 两个通道分别处理两个采样点，单点的坐标仍按原顺序逐层相加。
+        template <size_t N>
+        static void addOffset(std::array<double, N> &x,
+                              std::array<double, N> &y, double dx, double dy) {
+#if defined(__SSE2__) || defined(_M_X64)
+            if constexpr(N % 2 == 0) {
+                const auto px = _mm_set1_pd(dx), py = _mm_set1_pd(dy);
+                for(size_t k = 0; k < N; k += 2) {
+                    _mm_storeu_pd(x.data() + k,
+                                  _mm_add_pd(_mm_loadu_pd(x.data() + k), px));
+                    _mm_storeu_pd(y.data() + k,
+                                  _mm_add_pd(_mm_loadu_pd(y.data() + k), py));
+                }
+                return;
+            }
+#endif
+            for(size_t k = 0; k < N; ++k) {
+                x[k] += dx;
+                y[k] += dy;
+            }
+        }
+
+        static bool translationOnly(const SurfaceEntry &surface) {
+            return surface.currAngle == 0 && surface.currSx == 0 &&
+                surface.currSy == 0 && surface.currZx == 1 &&
+                surface.currZy == 1;
+        }
+
+        struct GridStep {
+            int index;
+            bool translate;
+        };
+
+        // 同一网格的各批次沿用相同的继承和变换。只跳过不入栈、不汇总
+        // 坐标且没有位移的中间层，外层曲面前的汇总和所有非零加法保留。
+        const std::vector<GridStep> *prepareGridSteps() const {
+            thread_local std::vector<GridStep> steps;
+            steps.clear();
+            steps.reserve(count_);
+            bool fullInheritance = true;
+            for(size_t i = count_; i-- > 0;) {
+                const auto &surface = chain_[i];
+                fullInheritance &= (surface.currInheritMask & 0x1F0u) == 0x1F0u;
+                const bool translate = translationOnly(surface);
+                if(fullInheritance && i + 1 < count_ && i > 0 &&
+                   surface.type != 1 && chain_[i - 1].type != 1 && translate &&
+                   surface.currCoordx == 0 && surface.currCoordy == 0)
+                    continue;
+                steps.push_back({ static_cast<int>(i), translate });
+            }
+            return &steps;
+        }
+
         // 贝塞尔的 u 来自 Y、v 来自 X。除法仍在 double 中进行，完成后才缩成
         // float。
         template <size_t N>
@@ -298,8 +352,10 @@ namespace motion::surface {
         }
 
         template <size_t N>
-        void evaluateBatchImpl(const float *us, const float *vs, float *dest,
-                               bool allowIdentitySkip) const {
+        void
+        evaluateBatchImpl(const float *us, const float *vs, float *dest,
+                          bool allowIdentitySkip,
+                          const std::vector<GridStep> *steps = nullptr) const {
             if(count_ == 0) {
                 std::fill_n(dest, 2 * N, 0.0f);
                 return;
@@ -319,9 +375,12 @@ namespace motion::surface {
             size_t summed = 0;
             uint32_t geometryMask = 0x1F0u;
             std::array<double, N> transX{}, transY{};
-            for(int i = static_cast<int>(count_) - 1; i >= 0; --i) {
+            const size_t stepCount = steps ? steps->size() : count_;
+            for(size_t step = 0; step < stepCount; ++step) {
+                const int i = steps ? (*steps)[step].index
+                                    : static_cast<int>(count_ - 1 - step);
                 const SurfaceEntry &surface = chain_[static_cast<size_t>(i)];
-                const bool innermost = i == static_cast<int>(count_) - 1;
+                const bool innermost = step == 0;
                 if(innermost || surface.type == 1) {
                     auto &point = points[pointCount++];
                     point.inheritMask = geometryMask;
@@ -359,13 +418,15 @@ namespace motion::surface {
                                 surface.currOy, surface.type == 3, transY,
                                 point.y);
                 }
-                // 完整继承且只有平移时，栈中各项的矩阵都是单位阵，掩码不变。
-                const bool translationOnly = allowIdentitySkip &&
-                    (surface.currInheritMask & 0x1F0u) == 0x1F0u &&
-                    surface.currAngle == 0 && surface.currSx == 0 &&
-                    surface.currSy == 0 && surface.currZx == 1 &&
-                    surface.currZy == 1;
-                if(!translationOnly) {
+                // 只有平移时各点的线性变换均为单位阵。部分继承仍需更新
+                // 逐点掩码，后续的位移分栈和外层旋转、缩放都依赖它。
+                const bool translate = steps
+                    ? (*steps)[step].translate
+                    : allowIdentitySkip && translationOnly(surface);
+                if(translate && (surface.currInheritMask & 0x1F0u) != 0x1F0u) {
+                    for(size_t pi = 0; pi < pointCount; ++pi)
+                        points[pi].inheritMask &= surface.currInheritMask;
+                } else if(!translate) {
                     summed = 0;
                     uint32_t previousMask = 0;
                     const SurfaceLinearMatrix *matrix = nullptr;
@@ -422,15 +483,28 @@ namespace motion::surface {
                     }
                     for(size_t pi = summed; pi < pointCount; ++pi) {
                         const auto &point = points[pi];
-                        for(size_t lane = 0; lane < N; ++lane) {
-                            transX[lane] += point.x[lane];
-                            transY[lane] += point.y[lane];
-                        }
+#if defined(__SSE2__) || defined(_M_X64)
+                        if constexpr(N % 2 == 0) {
+                            for(size_t k = 0; k < N; k += 2) {
+                                _mm_storeu_pd(
+                                    transX.data() + k,
+                                    _mm_add_pd(
+                                        _mm_loadu_pd(transX.data() + k),
+                                        _mm_loadu_pd(point.x.data() + k)));
+                                _mm_storeu_pd(
+                                    transY.data() + k,
+                                    _mm_add_pd(
+                                        _mm_loadu_pd(transY.data() + k),
+                                        _mm_loadu_pd(point.y.data() + k)));
+                            }
+                        } else
+#endif
+                            for(size_t lane = 0; lane < N; ++lane) {
+                                transX[lane] += point.x[lane];
+                                transY[lane] += point.y[lane];
+                            }
                     }
-                    for(size_t lane = 0; lane < N; ++lane) {
-                        transX[lane] += posX;
-                        transY[lane] += posY;
-                    }
+                    addOffset(transX, transY, posX, posY);
                     if(i == 0)
                         break;
                     // 仅在本层没有向栈顶另加位移时，合计才与实际栈前缀
@@ -444,10 +518,7 @@ namespace motion::surface {
                 if(last.inheritMask == 0x1F0u) {
                     if(allowIdentitySkip && posX == 0.0 && posY == 0.0)
                         continue;
-                    for(size_t lane = 0; lane < N; ++lane) {
-                        last.x[lane] += posX;
-                        last.y[lane] += posY;
-                    }
+                    addOffset(last.x, last.y, posX, posY);
                 } else {
                     auto &offset = points[pointCount++];
                     offset.x.fill(posX);
@@ -457,6 +528,33 @@ namespace motion::surface {
             }
             // 单位阵中的 0 * Inf 会产生 NaN。非有限值会一直传播到最终
             // 合计，此时在写出前用完整矩阵重算这一批，保留异常值语义。
+#if defined(__SSE2__) || defined(_M_X64)
+            if constexpr(N % 2 == 0) {
+                // 先检查整批，再交错写出 XY。输入与输出重叠时，异常值
+                // 重算仍能读取完整的原始样本。无序比较也将 NaN 判为异常。
+                const auto sign = _mm_set1_pd(-0.0);
+                const auto inf =
+                    _mm_set1_pd(std::numeric_limits<double>::infinity());
+                auto bad = _mm_setzero_pd();
+                for(size_t k = 0; k < N; k += 2) {
+                    const auto x = _mm_loadu_pd(transX.data() + k);
+                    const auto y = _mm_loadu_pd(transY.data() + k);
+                    const auto bx = _mm_cmpnlt_pd(_mm_andnot_pd(sign, x), inf);
+                    const auto by = _mm_cmpnlt_pd(_mm_andnot_pd(sign, y), inf);
+                    bad = _mm_or_pd(bad, _mm_or_pd(bx, by));
+                }
+                if(allowIdentitySkip && _mm_movemask_pd(bad))
+                    return evaluateBatchImpl<N>(us, vs, dest, false);
+                for(size_t k = 0; k < N; k += 2) {
+                    const auto x =
+                        _mm_cvtpd_ps(_mm_loadu_pd(transX.data() + k));
+                    const auto y =
+                        _mm_cvtpd_ps(_mm_loadu_pd(transY.data() + k));
+                    _mm_storeu_ps(dest + 2 * k, _mm_unpacklo_ps(x, y));
+                }
+                return;
+            }
+#endif
             if(allowIdentitySkip) {
                 for(size_t lane = 0; lane < N; ++lane)
                     if(!std::isfinite(transX[lane]) ||
@@ -560,6 +658,8 @@ namespace motion::surface {
             uv[i] = static_cast<float>(i) / static_cast<float>(div);
         // Carry partial batches across rows, preserving row-major output.
         constexpr int batchSize = 16;
+        const auto *steps =
+            end - first >= 2 * batchSize ? prepareGridSteps() : nullptr;
         float us[batchSize], vs[batchSize];
         int used = 0;
         int column = first % n;
@@ -569,7 +669,7 @@ namespace motion::surface {
                 us[used] = uv[gy];
                 vs[used++] = uv[gx];
                 if(used == batchSize) {
-                    evaluateBatch<batchSize>(us, vs, dest);
+                    evaluateBatchImpl<batchSize>(us, vs, dest, true, steps);
                     dest += 2 * batchSize;
                     used = 0;
                 }

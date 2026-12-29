@@ -540,6 +540,7 @@ public:
     void AddUpdateRegion(const tTVPRect &rect);
     void PrimaryUpdateByWindow(const tTVPRect &rect);
     void UpdateToDrawDevice() override;
+    bool CanSkipRepeatedWindowUpdate();
     void NotifyUpdateRegionFixed();
     bool TryDrawDenseWindow();
 

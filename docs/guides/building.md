@@ -59,6 +59,9 @@ macOS 的 `.app` 资源布局、Metal 呈现和 AppKit 接线见 [macOS 桌面�
 
 ### MotionPlayer 的 GPU 计算与网格
 
+[MotionPlayer 的着色器](../../cpp/plugins/motionplayer/shaders/) 统一由插件维护。
+`cpp/core/host/CMakeLists.txt` 把引擎与插件源码目录分别传给 `gen_shaders.py` 的
+`--source` 和 `--motion-source`，两份清单都参与增量构建。引擎的通用网格与遮罩仍复用生成的字节码。
 动画补间、物理积分和曲面网格变形使用引擎共享 `SDL_GPUDevice` 上的 Compute Shader
 （`gpu_motion_tween.comp`、`gpu_motion_physics.comp`、`gpu_motion_mesh.comp`），随
 `sdlgpu_shaders` 目标一起构建，不需要 OpenCL SDK、额外 CMake 开关或 SDL3 源码补丁。

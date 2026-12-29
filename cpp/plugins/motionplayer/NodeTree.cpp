@@ -3,6 +3,7 @@
 // Aligned to libkrkr2.so sub_6B4A6C (0x6B4A6C).
 //
 
+#include <algorithm>
 #include <limits>
 #include "FrameDiagnostics.h"
 #include "MotionEvaluationTrace.h"
@@ -291,20 +292,20 @@ namespace motion::detail {
                 node.layerId2 = resourceManager->requireLayerId();
             }
 
-            // "label" → layerName (node+0)
-            node.layerName = nodeTreePsbString(psbNode, "label");
-            if(!node.layerName.empty()) {
-                runtime.nodeLabelMap[node.layerName] = node.index;
-            }
-
-            // Even a hit must resolve the current parameter table, numeric
-            // frame references and child objects.
+            // The layer dictionary is immutable. Only cache its own fields,
+            // never the resolution of an index against a snapshot's root list.
+            std::shared_ptr<PSB::PSBList> children;
             const auto decode = [&] {
                 if(plan)
                     static_cast<MotionNodeDefaults &>(node) =
                         plan->layers[index].defaults;
                 else
                     readNodeDefaults(node, psbNode);
+                node.layerName = nodeTreePsbString(psbNode, "label");
+                node.emoteEditDict =
+                    std::dynamic_pointer_cast<PSB::PSBDictionary>(
+                        (*psbNode)["emoteEdit"]);
+                children = nodeTreePsbList(psbNode, "children");
             };
             PlayerRuntime::CachedNodeDefaults *cached = nullptr;
             if(auto &cache = runtime.reloadNodeDefaults) {
@@ -314,11 +315,16 @@ namespace motion::detail {
                 auto &entry = (*cache)[slot];
                 if(entry.layer.lock() == psbNode) {
                     static_cast<MotionNodeDefaults &>(node) = entry.defaults;
+                    node.layerName = entry.label;
+                    node.emoteEditDict = entry.emoteEdit.lock();
+                    children = entry.children.lock();
                     if(auto *stats = krkr::frame_stats::current)
                         ++stats->reloadNodeHits;
                 } else {
                     decode();
-                    entry = { psbNode, node, {}, {} };
+                    entry = { psbNode, node,           {},
+                              {},      node.layerName, node.emoteEditDict,
+                              children };
                     if(auto *stats = krkr::frame_stats::current)
                         ++stats->reloadNodeMisses;
                 }
@@ -326,6 +332,8 @@ namespace motion::detail {
             } else {
                 decode();
             }
+            if(!node.layerName.empty())
+                runtime.nodeLabelMap[node.layerName] = node.index;
             runtime.physicsAnchorCache.invalidate();
             if(node.nodeType == 3) {
                 runtime.motionSubNodeIndices.push_back(node.index);
@@ -354,11 +362,6 @@ namespace motion::detail {
                 node.stencilTypeBase = 1;
                 node.stencilType = 1;
             }
-
-            // "emoteEdit" → emoteEditDict (node+1980, sub_6B3C78 at 0x6B3D48)
-            if(auto ee = std::dynamic_pointer_cast<PSB::PSBDictionary>(
-                   (*psbNode)["emoteEdit"]))
-                node.emoteEditDict = ee;
 
             // === TJS↔Native bridge: create child objects (sub_6B3C78 case 3/4)
             // ===
@@ -405,7 +408,6 @@ namespace motion::detail {
 
             // Recurse into "children" — entries may be inline dicts or indices
             // into the root layerList (参考 sdl3 emotenode constructor).
-            auto children = nodeTreePsbList(psbNode, "children");
             if(children) {
                 for(int i = 0; i < static_cast<int>(children->size()); ++i) {
                     auto child = resolveLayerDictionaryReference((*children)[i],
@@ -616,12 +618,20 @@ namespace motion::detail {
 
         if(auto *stats = krkr::frame_stats::current)
             stats->builtNodes += static_cast<unsigned>(runtime.nodes.size());
-        G_PluginLog.debug(
-            "buildNodeTree: clipLabel='{}', rootLayers={}, {} nodes built",
-            clipLabel, layerList->size(), runtime.nodes.size());
         const std::uint64_t shapeAfterBuild = playerTreeShape(runtime);
         const bool structureChanged =
             runtime.lastTreeShapeAtBuild != shapeAfterBuild;
+        // A forced child reload can repeat every tick. Keep the full trace,
+        // but only repeat the diagnostic when the clip or tree changes.
+        if(!runtime.reloadNodeDefaults || structureChanged ||
+           runtime.lastTreeLogMotion.lock().get() != &snapshot ||
+           runtime.lastTreeLogClip != clipLabel) {
+            G_PluginLog.debug(
+                "buildNodeTree: clipLabel='{}', rootLayers={}, {} nodes built",
+                clipLabel, layerList->size(), runtime.nodes.size());
+            runtime.lastTreeLogMotion = runtime.activeMotion;
+            runtime.lastTreeLogClip = clipLabel;
+        }
         if(runtime.lastTreeShapeAtBuild != 0 &&
            runtime.lastTreeShapeAtBuild != shapeAfterBuild) {
             ++runtime.evaluationGeneration.topology;
@@ -633,6 +643,18 @@ namespace motion::detail {
             runtime.evaluationResultKind = EvaluationResultKind::Invalid;
             runtime.resultFingerprintValid = false;
         }
+        runtime.indexedNodeTypes = 0;
+        for(size_t i = 1; i < runtime.nodes.size(); ++i) {
+            const auto type = static_cast<unsigned>(runtime.nodes[i].nodeType);
+            if(type < 32)
+                runtime.indexedNodeTypes |= 1u << type;
+        }
+        runtime.allChildrenBoundAtBuild =
+            std::all_of(runtime.motionSubNodeIndices.begin(),
+                        runtime.motionSubNodeIndices.end(), [&](int i) {
+                            return runtime.nodes[i].getChildPlayer() != nullptr;
+                        });
+        runtime.indexedNodeCount = runtime.nodes.size();
         runtime.lastTreeShapeAtBuild = shapeAfterBuild;
         runtime.treeBuilt = true;
         traceEnd("built");

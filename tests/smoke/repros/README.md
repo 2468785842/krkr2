@@ -10,6 +10,7 @@ Needs: 对应平台的 `krkr2`；Windows 探针需要 Pillow 与可交互桌面�
 | 类别 | 脚本 |
 |---|---|
 | GPU 窗口呈现 | [gpu_present.py](gpu_present.py)（单帧与双帧截图对比，可选 `--stress` 测量交换链等待） |
+| 窗口重复更新 | [window_update_coalescing.py](window_update_coalescing.py) 用 `--engine <ENGINE>` 对比空更新与 `onPaint` 再次请求更新的合成次数、回调次数和逐帧哈希。 |
 | KAG 图片预测 | [kag_prefetch.py](kag_prefetch.py)（CTest 登记为 `kag-prefetch-runtime`，可选 `--benchmark` 计时） |
 | 资源加载 | [resource_perf.py](resource_perf.py)（Pillow，六阶段自制场景、预加载回归及日志摘要）、[resource_async.py](resource_async.py)（Pillow，无头批量加载与普通窗口异步交付） |
 | 脚本/引擎行为 | `textstream_repro`、`parser_error_repro`、`renderer_error_repro`、`startup_fallback_repro`、`audio_startup_repro` |

@@ -566,6 +566,36 @@ namespace motion {
         return rawSource;
     }
 
+    tTJSVariant SourceCache::loadPreparedRenderSource(
+        const std::string &key, const tTJSVariant &currentSource, int blendMode,
+        const std::array<std::uint32_t, 4> &packedColors,
+        iTJSDispatch2 *layerTreeOwnerObject, iTJSDispatch2 *parentLayerObject) {
+        // 为图层绑定 owner/primaryLayer 会访问脚本属性，不能提前命中。
+        // 仅在原路径也可直接返回同一材质时省去字符串往返转换。
+        if((!layerTreeOwnerObject || _owner.Type() == tvtObject) &&
+           ((!layerTreeOwnerObject && !parentLayerObject) ||
+            _primaryLayer.Type() == tvtObject)) {
+            if(auto *entry =
+                   promoteIndexedMaterial(key, blendMode, packedColors);
+               entry && entry->sourceObject.Type() == tvtObject &&
+               entry->sourceObject.AsObjectNoAddRef())
+                return entry->sourceObject;
+        }
+        return loadRenderSourceByName(detail::widen(key), currentSource,
+                                      blendMode, packedColors,
+                                      layerTreeOwnerObject, parentLayerObject);
+    }
+
+    iTVPTexture2D *SourceCache::loadPreparedRenderTexture(
+        const std::string &key, const tTJSVariant &currentSource, int blendMode,
+        const std::array<std::uint32_t, 4> &packedColors) {
+        if(auto *entry = promoteIndexedMaterial(key, blendMode, packedColors);
+           entry && entry->sourceTexture)
+            return entry->sourceTexture;
+        return loadRenderSourceTextureByName(detail::widen(key), currentSource,
+                                             blendMode, packedColors);
+    }
+
     tTJSVariant SourceCache::loadRenderSourceByName(
         const ttstr &name, const tTJSVariant &currentSource, int blendMode,
         const std::array<std::uint32_t, 4> &packedColors,
@@ -773,9 +803,28 @@ namespace motion {
         return nullptr;
     }
 
+    SourceCache::Entry *SourceCache::promoteIndexedMaterial(
+        const std::string &key, int blendMode,
+        const std::array<std::uint32_t, 4> &packedColors) {
+        // _firstByName 保存同名/别名中排在最前的条目。若材质不同，
+        // 后面仍可能有可用条目，交给原来的顺序查找。
+        const auto found = _firstByName.find(key);
+        if(found == _firstByName.end())
+            return nullptr;
+        const auto it = found->second;
+        if(it->blendMode != blendMode || it->packedColors != packedColors)
+            return nullptr;
+        _entries.splice(_entries.begin(), _entries, it);
+        if(it->resolvedKey != it->key)
+            indexFront();
+        return &*it;
+    }
+
     SourceCache::Entry *
     SourceCache::findEntry(const std::string &key, int blendMode,
                            const std::array<std::uint32_t, 4> &packedColors) {
+        if(auto *entry = promoteIndexedMaterial(key, blendMode, packedColors))
+            return entry;
         for(auto it = _entries.begin(); it != _entries.end(); ++it) {
             if((it->key == key || it->resolvedKey == key) &&
                it->blendMode == blendMode && it->packedColors == packedColors) {

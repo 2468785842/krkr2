@@ -6,10 +6,38 @@
 #include <limits>
 #include "FrameDiagnostics.h"
 #include "PlayerUpdateLayersInternal.h"
+#include "CharacterEvaluation.h"
+#include "imageops/ImageOps.h"
+#include <system_error>
+
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+#include <xmmintrin.h>
+#endif
 
 namespace motion::internal {
 
     namespace {
+        // MSVC 的 deque 每块只容纳一个 MotionNode。提前触及下一批节点
+        // 选帧必读的几个位置，不追踪其中的指针，也不提前执行任何脚本。
+        inline void prefetchNode(const detail::MotionNode &node) {
+            const auto hint = [](const void *address) {
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+                _mm_prefetch(static_cast<const char *>(address), _MM_HINT_T0);
+#elif defined(__GNUC__) || defined(__clang__)
+                __builtin_prefetch(address, 0, 3);
+#else
+                (void)address;
+#endif
+            };
+            hint(&node.parentIndex);
+            hint(&node.parameterEntry);
+            hint(&node.sampled);
+            hint(&node.selectionWindow);
+            hint(&node.delta);
+            hint(&node.slots[0].frameIndex);
+            hint(&node.slots[1].frameIndex);
+        }
+
         void readClipSlot(const detail::MotionNode::ClipSlot &slot,
                           int frameType, FrameContentState &state) {
             state.visible = !slot.done;
@@ -343,7 +371,7 @@ namespace motion::internal {
             return currentTime;
         }
 
-        bool sameLocalSample(const detail::MotionNode &node, double time,
+        bool sameSampleSlots(const detail::MotionNode &node, double time,
                              const void *layers) {
             if(!node.sampled || node.flags || node.delta.dirty ||
                !std::isfinite(time) ||
@@ -357,9 +385,7 @@ namespace motion::internal {
                 window.count == static_cast<int>(window.frames->size()) &&
                 window.current == slot.frameIndex &&
                 window.next == node.otherSlot().frameIndex &&
-                time >= window.begin && time < window.end &&
-                (!slot.crossfading || node.otherSlot().done ||
-                 std::memcmp(&node.sampleTime, &time, sizeof(time)) == 0);
+                time >= window.begin && time < window.end;
         }
 
         // krkrsdl3 c774f5e, plugins/emoteplayer/emoteframeselect.h.
@@ -375,19 +401,25 @@ namespace motion::internal {
             static const bool reuseSelection = krkr::sdl::EnvSwitchEnabled(
                 "KRKR2_MOTION_SELECTION_CACHE", true);
             auto &cached = node.selectionWindow;
-            if(reuseSelection && cached.frames == frames &&
-               cached.rootLayers == rootLayerList && cached.count == count &&
-               cached.type == node.nodeType && time >= cached.begin &&
-               time < cached.end)
+            const bool sameList = reuseSelection && cached.frames == frames &&
+                cached.rootLayers == rootLayerList && cached.count == count &&
+                cached.type == node.nodeType;
+            if(sameList && time >= cached.begin && time < cached.end)
                 return { cached.current, cached.next };
 
             // Each inspected timestamp contributes one comparison. Preserve
             // the intersection even for repeated or out-of-order keys. The
             // terminal empty-key fallback may choose an earlier visible slot,
             // so the slot's own clipStartTime is not a safe lower bound.
-            double begin = -std::numeric_limits<double>::infinity();
+            // 正向跨键时，旧 next 之前每个有效时间戳都已知不大于本次
+            // tick。仍从 next 自身开始检查，不能跳过重复键、乱序或空键。
+            // 倒放以及没有可借用的 next 时继续从头找。
+            const bool advance =
+                sameList && cached.next >= 0 && time >= cached.end;
+            double begin = advance ? cached.begin
+                                   : -std::numeric_limits<double>::infinity();
             double end = std::numeric_limits<double>::infinity();
-            for(int i = 0; i < count; ++i) {
+            for(int i = advance ? cached.next : 0; i < count; ++i) {
                 auto frame =
                     resolveFrameDictionaryLike(frames, i, rootLayerList);
                 if(!frame)
@@ -754,6 +786,124 @@ namespace motion::internal {
 } // namespace motion::internal
 
 namespace motion {
+    namespace {
+        int inheritedParent(const std::deque<detail::MotionNode> &nodes,
+                            const detail::MotionNode &node) {
+            int i = node.parentIndex;
+            while(i > 0 && i < static_cast<int>(nodes.size())) {
+                if(!(nodes[i].inheritFlags & 0x00400000))
+                    return i;
+                i = nodes[i].parentIndex;
+            }
+            return 0;
+        }
+
+        struct RecentCharacter {
+            std::weak_ptr<detail::PlayerRuntime> root, player;
+            std::weak_ptr<detail::CharacterSamples> samples;
+        };
+        thread_local std::vector<RecentCharacter> recentCharacters;
+        thread_local std::uint64_t recentFrame = 0;
+    } // namespace
+
+    void detail::CharacterSamples::remember(
+        const std::shared_ptr<PlayerRuntime> &root,
+        const std::shared_ptr<PlayerRuntime> &player) {
+        // Small clips rebuilt by onFindMotion cost more to register than to
+        // evaluate in place.
+        if(player->nodes.size() < 24 || recentCharacters.size() >= 256)
+            return;
+        auto &samples = player->characterSamples;
+        if(!samples)
+            samples = std::make_shared<CharacterSamples>();
+        if(samples->seen != recentFrame) {
+            samples->seen = recentFrame;
+            recentCharacters.push_back({ root, player, samples });
+        }
+    }
+
+    void detail::CharacterSamples::beginFrame() {
+        const auto frame = krkr::frame_stats::engineFrame;
+        if(frame == recentFrame)
+            return;
+        const auto previous = std::exchange(recentFrame, frame);
+        if(previous + 1 != frame || recentCharacters.size() < 2) {
+            recentCharacters.clear();
+            return;
+        }
+
+        // The script alternates progress and draw. Use the last frame only
+        // to discover live players. No worker touches script dispatch, looks
+        // up a child, advances time, or writes a player's observable state.
+        struct Job {
+            std::shared_ptr<PlayerRuntime> owner;
+            CharacterSamples *samples;
+        };
+        std::vector<Job> work;
+        std::vector<const PlayerRuntime *> roots;
+        size_t count = 0;
+        for(const auto &entry : recentCharacters) {
+            auto player = entry.player.lock();
+            auto root = entry.root.lock();
+            if(!root || !player || root->evaluationInProgress ||
+               player->evaluationInProgress || !player->activeMotion ||
+               !player->characterSamples || player->nodes.size() < 24 ||
+               player->characterSamples != entry.samples.lock())
+                continue;
+            auto *samples = player->characterSamples.get();
+            samples->layers = &player->activeMotion->layerList;
+            count += player->nodes.size() - 1;
+            if(std::find(roots.begin(), roots.end(), root.get()) == roots.end())
+                roots.push_back(root.get());
+            work.push_back({ std::move(player), samples });
+        }
+        recentCharacters.clear();
+        if(roots.size() < 2 || count < 512 ||
+           krkr::imageops::GetThreadCount() < 2)
+            return;
+
+        KRKR2_ZONE("motion.characterSamples");
+        for(auto &job : work)
+            job.samples->values.resize(job.owner->nodes.size());
+        try {
+            krkr::imageops::ForRanges(
+                static_cast<int>(work.size()), 4, [&](int first, int end) {
+                    for(int j = first; j < end; ++j) {
+                        const auto &job = work[j];
+                        const auto &nodes = job.owner->nodes;
+                        for(size_t i = 1; i < nodes.size(); ++i) {
+                            if(i + 4 < nodes.size())
+                                prefetchNode(nodes[i + 4]);
+                            const auto &node = nodes[i];
+                            auto &local = job.samples->values[i];
+                            local.parent = inheritedParent(nodes, node);
+                            local.valid = sameSampleSlots(node, node.sampleTime,
+                                                          job.samples->layers);
+                            if(!local.valid)
+                                continue;
+                            local.interpolated =
+                                node.activeSlot().crossfading &&
+                                !node.otherSlot().done;
+                            local.begin = node.selectionWindow.begin;
+                            local.end = node.selectionWindow.end;
+                            populateDeltaStateFromFrameState(local.delta,
+                                                             node.activeSlot());
+                            local.delta.dirty = false;
+                        }
+                    }
+                });
+        } catch(const std::system_error &) {
+            // ForRanges has joined every submitted worker. Publish nothing.
+            return;
+        }
+        for(auto &job : work)
+            job.samples->prepared = frame;
+        if(auto *stats = krkr::frame_stats::current) {
+            stats->parallelEvalRoots += static_cast<unsigned>(roots.size());
+            stats->parallelEvalNodes += static_cast<unsigned>(count);
+        }
+    }
+
     // Phase 1: Camera velocity, root evaluation, variable interpolation
     void Player::updateLayersPhase1_PreLoop(double currentTime) {
         auto &nodes = _runtime->nodes;
@@ -785,15 +935,11 @@ namespace motion {
             }
         }
 
-        // Step 1: Save previous positions for delta calculation
-        for(auto &n : nodes) {
-            n.prevPosX = n.accumulated.posX;
-            n.prevPosY = n.accumulated.posY;
-            n.prevPosZ = n.accumulated.posZ;
-        }
-
         // Step 2: Evaluate root node (index 0)
         auto &root = nodes[0];
+        root.prevPosX = root.accumulated.posX;
+        root.prevPosY = root.accumulated.posY;
+        root.prevPosZ = root.accumulated.posZ;
         {
             FrameContentState rootState;
             const bool syntheticRoot = !root.psbNode;
@@ -954,10 +1100,32 @@ namespace motion {
             krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_SELECTION_CACHE", true) &&
             krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_TIMELINE_CACHE", true);
         const bool cache = reuseNodes && emoteLike;
+        // Consume at most once, including when a physics prepass precedes
+        // Final. Rebuilding a tree drops the buffer. Standalone slot changes
+        // clear node.sampled, and parameter updates are checked below.
+        const auto &samples = _runtime->characterSamples;
+        const auto *prepared = samples &&
+                std::exchange(samples->prepared, 0) ==
+                    krkr::frame_stats::engineFrame &&
+                krkr::frame_stats::engineFrame && cache &&
+                samples->layers == layerList &&
+                samples->values.size() == nodes.size()
+            ? samples->values.data()
+            : nullptr;
+        static const bool prefetch =
+            krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_NODE_PREFETCH", true);
         // 每次遍历独占插值缓冲，不能让子 Player 覆盖父节点状态。
         FrameContentState scratch;
         for(size_t i = 1; i < nodes.size(); ++i) {
+            constexpr size_t ahead = 4;
+            if(prefetch && i + ahead < nodes.size())
+                prefetchNode(nodes[i + ahead]);
             auto &node = nodes[i];
+            // Only the root has changed before this pass. Snapshot each
+            // non-root position just before its first write.
+            node.prevPosX = node.accumulated.posX;
+            node.prevPosY = node.accumulated.posY;
+            node.prevPosZ = node.accumulated.posZ;
             node.sourceGeometryRefreshed = false;
 
             double nodeEvalTime = currentTime;
@@ -965,16 +1133,8 @@ namespace motion {
                 nodeEvalTime = 0.0;
             }
 
-            int parentIdx = node.parentIndex;
-            while(parentIdx > 0 && parentIdx < static_cast<int>(nodes.size())) {
-                if((nodes[parentIdx].inheritFlags & 0x00400000) == 0) {
-                    break;
-                }
-                parentIdx = nodes[parentIdx].parentIndex;
-            }
-            if(parentIdx < 0 || parentIdx >= static_cast<int>(nodes.size())) {
-                parentIdx = 0;
-            }
+            const int parentIdx =
+                prepared ? prepared[i].parent : inheritedParent(nodes, node);
             const auto &parent = nodes[parentIdx];
 
             const bool needGround = node.groundCorrection;
@@ -982,34 +1142,59 @@ namespace motion {
             const bool deltaDirty = node.delta.dirty;
             const double tick = frameSelectionTime(node, nodeEvalTime);
             bool selected = true;
-            if(cache && sameLocalSample(node, tick, layerList)) {
+            const auto *local = prepared && prepared[i].valid && node.sampled &&
+                    !node.flags && !deltaDirty &&
+                    !node.timelineParameterOverride && !needGround &&
+                    std::isfinite(tick) && tick >= prepared[i].begin &&
+                    tick < prepared[i].end
+                ? &prepared[i]
+                : nullptr;
+            if(local && krkr::frame_stats::current)
+                ++krkr::frame_stats::current->parallelEvalHits;
+            const bool sameSlots =
+                local || (cache && sameSampleSlots(node, tick, layerList));
+            if(sameSlots &&
+               ((local ? !local->interpolated
+                       : (!node.activeSlot().crossfading ||
+                          node.otherSlot().done)) ||
+                std::memcmp(&node.sampleTime, &tick, sizeof(tick)) == 0)) {
                 if(auto *stats = krkr::frame_stats::current)
                     ++stats->reusedSamples;
                 // A clean timeline leaves the raw delta intact and the
                 // accumulated pose alone. A dirty one restores work fields.
                 if(!parentDirty) {
-                    populateDeltaStateFromFrameState(node.delta,
-                                                     node.activeSlot());
+                    if(local)
+                        node.delta = local->delta;
+                    else
+                        populateDeltaStateFromFrameState(node.delta,
+                                                         node.activeSlot());
                     if(auto *stats = krkr::frame_stats::current)
                         ++stats->cleanSamples;
                     continue;
                 }
-                node.delta.activeOverride = node.delta.visibleOverride =
-                    frameVisible(node.activeSlot());
                 if(!node.activeSlot().done) {
                     restoreTimelineWork(node);
                     populateTimelinePayloadFromFrameState(
                         node.accumulated, node.interpolatedCache);
                 }
             } else {
-                selected = selectNodeSlots(node, nodeEvalTime, emoteLike,
-                                           layerList, nullptr, _runtime.get());
-                // Player_evaluateTimeline folds node.flags in separately.
-                populateDeltaStateFromFrameState(node.delta, node.activeSlot());
+                if(sameSlots) {
+                    // 仅插值比例改变。两槽仍有效，保留载荷变化的脏标记。
+                    node.currentFrameType = node.activeSlot().frameType;
+                    markNodePayloadDirty(node);
+                } else {
+                    selected =
+                        selectNodeSlots(node, nodeEvalTime, emoteLike,
+                                        layerList, nullptr, _runtime.get());
+                }
                 if(!evaluateTimeline(node,
                                      needGround || parentDirty || deltaDirty,
-                                     nodeEvalTime, scratch))
+                                     nodeEvalTime, scratch)) {
+                    // 未重新继承时脚本仍能读取活动槽原始的变换。
+                    populateDeltaStateFromFrameState(node.delta,
+                                                     node.activeSlot());
                     continue;
+                }
                 node.sampled = cache && selected && !needGround &&
                     !node.timelineParameterOverride && std::isfinite(tick);
                 node.sampleTime = tick;
@@ -1024,6 +1209,8 @@ namespace motion {
 
             // Player_updateLayers clears node+1584 after evaluateTimeline but
             // keeps the active/visible override bytes intact.
+            node.delta.activeOverride = node.delta.visibleOverride =
+                frameVisible(node.activeSlot());
             neutralizeDeltaTransformOverrides(node.delta);
             node.delta.dirty = false;
 

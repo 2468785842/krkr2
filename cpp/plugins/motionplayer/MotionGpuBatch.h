@@ -8,10 +8,11 @@
 #include <cstddef>
 #include <cstring>
 
-namespace krkr::sdl::gpu {
-    inline constexpr int MaxMotionBlends = 32;
+namespace motion::gpu {
+    inline constexpr int MaxMotionBlends = 15;
 
-    // 已裁剪的 1:1 区域。srcX/Y 是图集内坐标，op 对应 HybridTexture::MotionOp。
+    // 已裁剪的 1:1 区域。srcX/Y 是图层局部坐标，op 对应
+    // HybridTexture::CompositeOp。
     struct MotionBlend {
         int dstX, dstY, srcX, srcY;
         int width, height, opacity, op;
@@ -27,7 +28,7 @@ namespace krkr::sdl::gpu {
         info.code_size = kGpuMotionBatchCompSpirvSize;
         info.entrypoint = "main";
         info.format = SDL_GPU_SHADERFORMAT_SPIRV;
-        info.num_samplers = 3;
+        info.num_samplers = MaxMotionBlends + 1;
         info.num_readwrite_storage_textures = 1;
         info.num_uniform_buffers = 1;
         info.threadcount_x = info.threadcount_y = 8;
@@ -35,25 +36,25 @@ namespace krkr::sdl::gpu {
         return SDL_CreateGPUComputePipeline(device, &info);
     }
 
-    // 调用方保证源、目标矩形均在纹理内，目标支持同时读写，图集复制已结束。
+    // 调用方保证源、目标矩形均在纹理内，目标支持同时读写，所有源纹理均已绘制。
     inline bool EncodeMotionBlends(SDL_GPUCommandBuffer *cmd,
                                    SDL_GPUComputePipeline *pipeline,
-                                   SDL_GPUTexture *dst, SDL_GPUTexture *atlas,
-                                   SDL_GPUTexture *opacityTable,
-                                   SDL_GPUTexture *negativeMulTable,
+                                   SDL_GPUTexture *dst,
+                                   SDL_GPUTexture *const *sources,
+                                   SDL_GPUTexture *blendTable,
                                    SDL_GPUSampler *sampler,
                                    const MotionBlend *layers, int count) {
-        if(!cmd || !pipeline || !dst || !atlas || !opacityTable ||
-           !negativeMulTable || !sampler || !layers || count <= 0 ||
-           count > MaxMotionBlends || dst == atlas || dst == opacityTable ||
-           dst == negativeMulTable)
+        if(!cmd || !pipeline || !dst || !sources || !blendTable || !sampler ||
+           !layers || count <= 0 || count > MaxMotionBlends ||
+           dst == blendTable)
             return false;
 
         int left = INT_MAX, top = INT_MAX, right = 0, bottom = 0;
         for(int i = 0; i < count; ++i) {
             const auto &r = layers[i];
-            if(r.width <= 0 || r.height <= 0 || r.dstX < 0 || r.dstY < 0 ||
-               r.srcX < 0 || r.srcY < 0 || r.dstX > INT_MAX - r.width ||
+            if(!sources[i] || sources[i] == dst || r.width <= 0 ||
+               r.height <= 0 || r.dstX < 0 || r.dstY < 0 || r.srcX < 0 ||
+               r.srcY < 0 || r.dstX > INT_MAX - r.width ||
                r.dstY > INT_MAX - r.height || r.opacity < 0 || r.opacity > 255)
                 return false;
             left = std::min(left, r.dstX);
@@ -96,17 +97,18 @@ namespace krkr::sdl::gpu {
         auto *pass = SDL_BeginGPUComputePass(cmd, &output, 1, nullptr, 0);
         if(!pass)
             return false;
-        SDL_GPUTextureSamplerBinding inputs[3] = { { atlas, sampler },
-                                                   { opacityTable, sampler },
-                                                   { negativeMulTable,
-                                                     sampler } };
+        // 空槽复用第一张图，保证每个采样槽都有有效绑定。
+        SDL_GPUTextureSamplerBinding inputs[MaxMotionBlends + 1];
+        for(int i = 0; i < MaxMotionBlends; ++i)
+            inputs[i] = { sources[i < count ? i : 0], sampler };
+        inputs[MaxMotionBlends] = { blendTable, sampler };
         const Uint32 bytes = static_cast<Uint32>(offsetof(Batch, layers) +
                                                  count * sizeof(MotionBlend));
         SDL_PushGPUComputeUniformData(cmd, 0, &batch, bytes);
         SDL_BindGPUComputePipeline(pass, pipeline);
-        SDL_BindGPUComputeSamplers(pass, 0, inputs, 3);
+        SDL_BindGPUComputeSamplers(pass, 0, inputs, MaxMotionBlends + 1);
         SDL_DispatchGPUCompute(pass, (w + 7u) / 8u, (h + 7u) / 8u, 1);
         SDL_EndGPUComputePass(pass);
         return true;
     }
-} // namespace krkr::sdl::gpu
+} // namespace motion::gpu

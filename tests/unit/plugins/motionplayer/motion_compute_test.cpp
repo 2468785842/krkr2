@@ -310,18 +310,19 @@ TEST_CASE("motion compute reports submits waits and readbacks per frame",
     CHECK(next.motionGpuSubmit.calls == 1);
     CHECK(next.motionGpuWait.calls == 1);
     CHECK(next.motionChannelReads == 1);
-    CHECK(next.motionReadbackBytes == 3 * sizeof(float));
+    // 弹簧只发布水平和竖直两个通道。
+    CHECK(next.motionReadbackBytes == 2 * sizeof(float));
     std::string snapshot;
     p.appendDebugState(snapshot);
     CHECK(next.motionStateReads == 1);
     // 一条规则和一个质点各 20 个 float，风场 386 个 float。
-    CHECK(next.motionReadbackBytes == (3 + 2 * 20 + 386) * sizeof(float));
+    CHECK(next.motionReadbackBytes == (2 + 2 * 20 + 386) * sizeof(float));
 
     // 第二次插值复用结果，不再提交、等待或读回。
     for(int i = 0; i < 2; ++i)
         CHECK(sampleQueuedValue(13, 25, .5f, 1) == gpuApprox(19));
     CHECK(next.motionTweenReads == 1);
-    CHECK(next.motionReadbackBytes == (3 + 2 * 20 + 386 + 1) * sizeof(float));
+    CHECK(next.motionReadbackBytes == (2 + 2 * 20 + 386 + 1) * sizeof(float));
     CHECK(next.motionGpuSubmit.calls == 3);
     CHECK(next.motionGpuWait.calls == 3);
 }
@@ -409,4 +410,128 @@ TEST_CASE("motion compute recreates device resources after shared reset",
     fresh.update(3, [&](const auto &, double v) { values.push_back(v); });
     REQUIRE(values.size() == 2);
     CHECK(values[0] == gpuApprox(fresh.response(6)));
+}
+
+TEST_CASE(
+    "motion physics packs only observed channels and restores full output",
+    "[motionplayer][physics][compute]") {
+    EmotePhysics p;
+    BustRule b;
+    b.p = { 0.5, 2, 0 };
+    b.gravity = 0;
+    b.spring = 0;
+    b.varUd = "y";
+    ChainRule c;
+    c.varLrm = "first";
+    c.varUd = "vertical";
+    c.segments.resize(2);
+    c.segments.front().p = { 1, 3 };
+    c.segments.back().p = { 2, 5 };
+    c.segments.front().length = c.segments.back().length = 4;
+    p.reset({ b }, { c }, {});
+    p.setAnchor("", {});
+    struct Work final : PhysicsChannelPreparation {
+        int calls = 0;
+        void prepare() noexcept override { ++calls; }
+    } work;
+    using namespace krkr::frame_stats;
+    Counters stats{};
+    struct Restore {
+        Counters *saved = current;
+        ~Restore() { current = saved; }
+    } restore;
+    current = &stats;
+    std::vector<std::pair<std::string, double>> named;
+    p.update(
+        1,
+        [&](const auto &label, double value) {
+            named.emplace_back(label, value);
+        },
+        true, &work);
+    REQUIRE(named.size() == 3);
+    CHECK(named[0].first == "y");
+    CHECK(named[1].first == "first");
+    CHECK(named[2].first == "vertical");
+    if(std::getenv("KRKR2_REQUIRE_MOTION_GPU"))
+        REQUIRE(stats.motionChannelReads == 1);
+    if(stats.motionChannelReads) {
+        CHECK(work.calls == 1);
+        CHECK(stats.motionReadbackBytes == 3 * sizeof(float));
+    }
+    std::vector<double> all;
+    p.update(0, [&](const auto &, double value) { all.push_back(value); });
+    REQUIRE(all.size() == 5);
+    CHECK(all[0] == gpuApprox(p.response(.5)));
+    CHECK(all[1] == named[0].second);
+    CHECK(all[2] == named[1].second);
+    CHECK(all[3] == gpuApprox(p.response(2)));
+    CHECK(all[4] == named[2].second);
+    if(stats.motionChannelReads) {
+        CHECK(stats.motionChannelReads == 2);
+        CHECK(stats.motionReadbackBytes == 8 * sizeof(float));
+    }
+}
+
+TEST_CASE(
+    "motion physics stationary channels retain exact velocities on resume",
+    "[motionplayer][physics][compute]") {
+    for(bool damping : { false, true }) {
+        CAPTURE(damping);
+        BustRule b;
+        b.p = { 16, 0, 0 };
+        b.pv = { damping ? 1e-7 : 0.0, 0, 0 };
+        b.gravity = 0;
+        b.spring = 0;
+        b.friction = .125;
+        b.varLr = "x";
+        EmotePhysics fast, ref;
+        for(auto *body : { &fast, &ref }) {
+            body->reset({ b }, {}, {});
+            body->setAnchor("", {});
+        }
+        auto sample = [](EmotePhysics &body, bool named, int steps) {
+            double value = 0;
+            body.update(
+                steps,
+                [&](const auto &label, double v) {
+                    if(label == "x")
+                        value = v;
+                },
+                named);
+            return value;
+        };
+        const auto begin = motionGpuDispatches();
+        for(int round = 0; round < 3; ++round)
+            REQUIRE(sample(fast, true, 1) == sample(ref, false, 1));
+        const bool hardware = motionGpuDispatches() != begin;
+        if(std::getenv("KRKR2_REQUIRE_MOTION_GPU"))
+            REQUIRE(hardware);
+        auto before = motionGpuTransfers();
+        const auto calls = motionGpuDispatches();
+        std::vector<double> values;
+        for(int steps : { 1, 3, 2, 1, 1 })
+            values.push_back(sample(fast, true, steps));
+        if(hardware) {
+            CHECK(motionGpuTransfers().channelReads == before.channelReads);
+            CHECK(motionGpuTransfers().channelReuses ==
+                  before.channelReuses + 5);
+            CHECK(motionGpuDispatches() == calls + (damping ? 5 : 0));
+        }
+        size_t pos = 0;
+        for(int steps : { 1, 3, 2, 1, 1 })
+            CHECK(values[pos++] == sample(ref, false, steps));
+        auto sameState = [&] {
+            std::string l, r;
+            fast.appendDebugState(l);
+            ref.appendDebugState(r);
+            CHECK(l == r);
+        };
+        sameState();
+        for(auto *body : { &fast, &ref }) {
+            body->setAnchor("", { 2.0, 0.0 });
+            body->bustForce = { 1.0, 0.0 };
+        }
+        CHECK(sample(fast, true, 1) == sample(ref, false, 1));
+        sameState();
+    }
 }

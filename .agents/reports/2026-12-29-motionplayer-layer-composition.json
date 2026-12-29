@@ -1,0 +1,362 @@
+{
+  "date": "2026-12-29",
+  "source_commit": "569a55331a675dcfb5bd639e689ee6a1d54669ca",
+  "reference_commit": "569a55331a675dcfb5bd639e689ee6a1d54669ca",
+  "state": "dirty working tree",
+  "scope": "在同一台机器对照上一轮的独立图层直绘与本轮插件分层合成。验证渲染顺序、窗口重复更新、提交、数据传输和无头推进耗时。",
+  "environment": {
+    "os": "Windows x64",
+    "cpu": "Intel Core i5-9300H",
+    "gpu": "NVIDIA GeForce GTX 1650, Vulkan 610.62.0.0",
+    "compiler": "MSVC 19.44",
+    "cmake": "4.4.2, Ninja",
+    "build": "Release, ENABLE_TESTS=ON, KRKR2_TEST_SCOPE=full, KRKR2_ENABLE_TRACY=OFF, KRKR2_ENABLE_UI_TEST_DRIVER=OFF",
+    "seed": 0,
+    "SDL_GPU_DRIVER": "vulkan"
+  },
+  "sha256": {
+    "before": "8cae26c6c620ee7ab4b076528e0184cd59e27e975b7ab76968d13bc7178584e2",
+    "after": "5658f3dd14ff670a484af3fe4bfdb0cef9d695a266fd1d9836421dd637a693d1",
+    "public_reference": "31140b026abb2b3e6eea6f1217dc068ccf5439e39f76c00d5e146f33986bf652",
+    "atlas_single_dispatch": "085ad7e17756c2b6243c264430ae0b59c40eecc1c702d74a71b61755f75dd3a3",
+    "isolated_origin": "d370a738b30aabb73d6ab31f0272315463275f277d5b79ce564a69f2ccc61753",
+    "trial_256": "094b699008bc8585dc38404a1db10f1a29b9718454ecf7ee6274580ed0da7380",
+    "trial_64": "278d72147e984af5211af4b0e8e921b533e316d61c949f37eb66285afcbc8f8e"
+  },
+  "commands": [
+    "cmake --build out/windows/release --target sdlgpu_tests krkr2 motionplayer_blink_tests motionplayer_snapshot_tests motionplayer_varlist_seed_tests -j 3",
+    "ctest --test-dir out/windows/release/tests/unit/plugins/motionplayer -N",
+    "$env:KRKR2_REQUIRE_MOTION_GPU=1; ctest --test-dir out/windows/release/tests/unit/plugins/motionplayer --output-on-failure --no-tests=error -j 2",
+    "ctest --test-dir out/windows/release/tests/unit/core/visual/backend/sdlgpu -N",
+    "$env:KRKR2_REQUIRE_GPU_MESH=1; ctest --test-dir out/windows/release/tests/unit/core/visual/backend/sdlgpu --output-on-failure --no-tests=error -j 2",
+    "$env:KRKR2_GPU_CLIENT_BATCH=1; ctest --test-dir out/windows/release/tests/unit/core/visual/backend/sdlgpu -R 'device client batch' --no-tests=error --output-on-failure",
+    "python cpp/core/visual/backend/sdlgpu/gen_shaders.py --glslang <GLSLANG> --spirv-cross <SPIRV_CROSS> --source cpp/core/visual/backend/sdlgpu/shaders --motion-source cpp/plugins/motionplayer/shaders --workdir out/motion-render-msl/work --output out/motion-render-msl/GpuShaders.h",
+    "python tests/smoke/repros/window_update_coalescing.py --engine <AFTER> --output-dir out/motion-end-paint",
+    "python tests/smoke/repros/motion_lifetime.py --engine <AFTER> --output-dir out/motion-end-life",
+    "python tests/smoke/repros/sd_transition_probe.py --engine <AFTER> --require-gpu --output-dir out/motion-end-trans",
+    "python tools/trace/motion_ab.py --reference-engine <BEFORE> --engine <AFTER> --pairs 1 --costs --output-dir out/motion-end-trace",
+    "python -m unittest discover -s tests/python/smoke -p test_trace_tools.py",
+    "python -m unittest discover -s tests/python/smoke -p test_motion_ab.py",
+    "python tests/smoke/repros/motion_sla_baseline.py --engine <AFTER> --frames 60 --output-dir out/motion-end-legacy",
+    "python -u out/motion-device-baseline/clears.py --engine <AFTER> --output-dir out/motion-end-clears",
+    "python -u out/motion-device-baseline/hash.py --engine <AFTER> --output-dir out/motion-end-pixels --reference-dir out/motion-device-baseline/pixels --cache 1",
+    "python -u out/motion-device-baseline/metrics.py --engine <BEFORE> --output-dir out/motion-prev-stats --modes default batch",
+    "python -u out/motion-device-baseline/metrics.py --engine <AFTER> --output-dir out/motion-end-replay --modes batch default --reference-dir out/motion-original-default",
+    "python -u out/motion-device-baseline/solo.py motion-render-stats <BEFORE> <TRIAL_256> before after grid short grid32 after before",
+    "python -u out/motion-device-baseline/perf.py motion-end-ab <BEFORE> <AFTER> 36 5",
+    "python -u out/motion-device-baseline/perf.py motion-end-ba <AFTER> <BEFORE> 36 5",
+    "python -u out/motion-device-baseline/solo.py motion-r64-solo <BEFORE> <TRIAL_64> before after after before",
+    "python -u out/motion-device-baseline/perf.py motion-render-ab <BEFORE> <TRIAL_256> 36 5",
+    "python -u out/motion-device-baseline/perf.py motion-render-ba <TRIAL_256> <BEFORE> 36 5",
+    "python -u out/motion-device-baseline/perf.py motion-r64-ab <BEFORE> <TRIAL_64> 36 5",
+    "python -u out/motion-device-baseline/perf.py motion-r64-ba <TRIAL_64> <BEFORE> 36 5",
+    "python -u out/motion-device-baseline/perf32.py motion-r32-ab <BEFORE> <TRIAL_64> 36 5",
+    "python -u out/motion-device-baseline/perf32.py motion-r32-ba <TRIAL_64> <BEFORE> 36 5",
+    "python -u out/motion-device-baseline/metrics.py --engine <TRIAL_64> --output-dir out/motion-r64-replay --modes batch default --reference-dir out/motion-original-default"
+  ],
+  "protocol": {
+    "commands": "各行使用独立的 PowerShell 环境，TEMP、TMP、TMPDIR 指向可写的 out/motion-device-tmp。尖括号表示上列 SHA-256 对应的程序。out 下为本机临时探针，每轮使用新输出目录。",
+    "public": "使用 tools/trace/motion_ab.py 的公开夹具与推进函数。先播放 head_parts 两帧，再播放 all_parts 到第 100 帧，两次均设坐标 (320,350)、比例 0.3。开帧统计与分层缓存，逐帧检查哈希并在第 20、60、100 帧比较 BMP 的 SHA-256。",
+    "seven": "沿用 2026-12-28-seven-character-mesh.json 的七人场景与无头协议。每进程使用排除存档的独立副本。1280×720，标题推进 240 帧，切换到目标场景再推进 40 帧。独立画面对照逐帧检查第 280 至 320 帧。",
+    "timing": "两次运行互换启动顺序，每次两个默认配置进程常驻。交替先后顺序，每对各计一次 step(36) 墙钟，除以 36。批末截图和状态检查不计时。各轮另交替调用 step(1) 60 次，p95 取最近秩。未开统计。",
+    "modes": "generic 关闭插件分层网格和合批，grid 只开插件分层网格，batch 两者都开。默认配置清空 KRKR2_* 与 TJS_TRACE_*，上一版默认只直绘，新版还开启批量合成和窗口去重。",
+    "diagnostic": "保留图集位置、每次只派发一层，仍复现原先全部差异。将每一层移回原点后差异消失。最终版保留独立纹理和局部坐标，合成时按窗口层序采样。",
+    "counters": "固定第 281 至 320 帧，取 40 帧算术平均。诊断采集时可能存在其他进程，不把诊断计时当作测速。submits 不含独立的 motion_gpu_submits。上传字节不含 uniform，copy_bytes 为 GPU 内的数据复制。",
+    "trial": "单进程按顺序开诊断，分别测 5 批各 36 帧。after 是 256 笔试验版，grid 关闭跨角色合成，short 将试验版提交上限降为 32，grid32 同时关闭两种优化。使用同场景排查等待来源，未锁频。最终默认每 32 笔提交，可用 KRKR2_GPU_CLIENT_BATCH=1 试用 64 笔。",
+    "trial_64_solo": "64 笔试验版补测，每次只启动一个引擎，排除另一引擎驻留的影响。按旧、新、新、旧的顺序各跑一次，无诊断统计。逐进程核对预热、起止状态和每批末尾哈希与截图。",
+    "trial_timing": "计时均在同组内比较。perf32.py 仅对试验版显式关闭扩展提交，等价于最后的默认上限 32。各轮测试之间机器负载和频率不同，避免直接跨组相减。"
+  },
+  "results": {
+    "seven": {
+      "visible_image_children": 263,
+      "warm_hash": "7791338294478323244",
+      "mismatch_in_41_frames": {
+        "device-seven-batch": 41,
+        "onebyone-batch": 41,
+        "device-solo-batch": 0,
+        "end-replay-batch": 0,
+        "end-replay-default": 0
+      },
+      "first_compact_case": "motion ordered atlas offsets preserve fractional grid pixels 的第二张图在 (0,0) 红通道为 0，独立层为 255。修正后逐字节相同。",
+      "per_frame": {
+        "before": {
+          "window_compositions": 2.0,
+          "submits": 25.45,
+          "draw_batch_submits": 21.875,
+          "render_passes": 294.275,
+          "gpu_draws": 264.95,
+          "copy_passes": 86.95,
+          "copy_bytes": 15163153.7,
+          "vertex_bytes": 1731.0,
+          "upload_bytes": 30769.6,
+          "readback_bytes": 0.0,
+          "motion_gpu_submits": 6.975,
+          "motion_readback_bytes": 585.9,
+          "motion_batch_layers": 0.0,
+          "motion_batches": 0.0,
+          "sla_direct_grids": 188.825
+        },
+        "after": {
+          "window_compositions": 1.0,
+          "submits": 20.65,
+          "draw_batch_submits": 20.575,
+          "render_passes": 291.35,
+          "gpu_draws": 262.025,
+          "copy_passes": 24.65,
+          "copy_bytes": 14908486.9,
+          "vertex_bytes": 0.0,
+          "upload_bytes": 2244.8,
+          "readback_bytes": 0.0,
+          "motion_gpu_submits": 6.975,
+          "motion_readback_bytes": 585.9,
+          "motion_batch_layers": 187.8,
+          "motion_batches": 25.3,
+          "sla_direct_grids": 212.475
+        }
+      }
+    },
+    "public": {
+      "modes": [
+        "generic",
+        "grid",
+        "batch"
+      ],
+      "matched_frames_each": 100,
+      "identical_bmp_each": [
+        20,
+        60,
+        100
+      ]
+    },
+    "batch_limit_diagnosis": {
+      "before0": {
+        "submits": 24.111,
+        "motion_gpu_wait_us": 5057.229,
+        "frame_total_us": 40470.344
+      },
+      "after1": {
+        "submits": 3.483,
+        "motion_gpu_wait_us": 15776.667,
+        "frame_total_us": 52162.717
+      },
+      "grid2": {
+        "submits": 3.483,
+        "motion_gpu_wait_us": 17051.148,
+        "frame_total_us": 52328.828
+      },
+      "short3": {
+        "submits": 21.189,
+        "motion_gpu_wait_us": 6909.212,
+        "frame_total_us": 45699.756
+      },
+      "grid324": {
+        "submits": 21.189,
+        "motion_gpu_wait_us": 5745.589,
+        "frame_total_us": 44931.278
+      },
+      "after5": {
+        "submits": 3.483,
+        "motion_gpu_wait_us": 15967.064,
+        "frame_total_us": 51869.578
+      },
+      "before6": {
+        "submits": 24.111,
+        "motion_gpu_wait_us": 5320.142,
+        "frame_total_us": 47325.944
+      }
+    },
+    "timing_ms": {
+      "before": {
+        "step36_ms_per_frame": [
+          46.707,
+          47.43,
+          45.064,
+          49.322,
+          61.508,
+          46.764,
+          60.108,
+          36.433,
+          42.857,
+          44.86
+        ],
+        "step36_mean": 48.105,
+        "step36_median": 46.736,
+        "process_cpu_ms_per_frame": 51.78,
+        "step1_mean": 44.856,
+        "step1_p50": 43.254,
+        "step1_p95": 54.757
+      },
+      "after": {
+        "step36_ms_per_frame": [
+          40.131,
+          52.612,
+          37.877,
+          47.657,
+          56.724,
+          48.036,
+          46.492,
+          35.456,
+          42.798,
+          46.557
+        ],
+        "step36_mean": 45.434,
+        "step36_median": 46.525,
+        "process_cpu_ms_per_frame": 49.089,
+        "step1_mean": 43.685,
+        "step1_p50": 41.895,
+        "step1_p95": 54.818
+      },
+      "faster_pairs": 7,
+      "identical_batch_end_bmp_and_hash": 10,
+      "identical_step1_hashes": 120
+    },
+    "tests": {
+      "motionplayer_ctest": 176,
+      "sdlgpu_ctest": 243,
+      "client_extended_batch_ctest": 1,
+      "test_trace_tools": 45,
+      "test_motion_ab": 13,
+      "shader_sources": 10,
+      "motion_spirv": 11,
+      "motion_msl": 8,
+      "window_update": {
+        "compositions_before": [
+          2,
+          2,
+          2,
+          2
+        ],
+        "compositions_after": [
+          1,
+          2,
+          1,
+          2
+        ],
+        "on_paint_totals_both": [
+          1,
+          3,
+          4,
+          6
+        ],
+        "same_hashes": true
+      },
+      "motion_lifetime": "通过",
+      "motion_ab": "A/A、A/B 均一致，未命中层跳过。",
+      "sd_transition_probe": {
+        "hardware": "gpu",
+        "max_delta": 0,
+        "pixels": 43200
+      },
+      "clear_and_capture_vs_public_reference": {
+        "same_clear_cases": 7,
+        "same_capture_hashes": 3
+      },
+      "motion_sla_baseline": {
+        "exit_before": 1,
+        "exit_after": 1,
+        "same_failures": 6,
+        "identical_bmps": 12,
+        "reason": "原探针两次运行均仅得到 3 种换姿哈希（期望 5），遮罩仅有形态 3（期望 1 和 3），缺少 motion-cpudirect 日志。"
+      }
+    },
+    "trial_64_solo_ms": {
+      "before": {
+        "step36_ms_per_frame": [
+          53.75,
+          51.376,
+          40.404,
+          39.375,
+          52.678,
+          39.256,
+          38.017,
+          40.8,
+          42.975,
+          42.205
+        ],
+        "mean": 44.084,
+        "median": 41.502
+      },
+      "after": {
+        "step36_ms_per_frame": [
+          67.509,
+          86.22,
+          58.179,
+          42.772,
+          41.742,
+          42.765,
+          36.095,
+          38.583,
+          47.764,
+          47.78
+        ],
+        "mean": 50.941,
+        "median": 45.268
+      }
+    },
+    "trial_timing_ms": {
+      "256": {
+        "before": {
+          "step36_mean": 46.155,
+          "step36_median": 46.404,
+          "step1_p50": 50.888,
+          "step1_p95": 76.502
+        },
+        "after": {
+          "step36_mean": 58.491,
+          "step36_median": 50.684,
+          "step1_p50": 53.503,
+          "step1_p95": 72.426
+        },
+        "faster_pairs": 2
+      },
+      "64": {
+        "before": {
+          "step36_mean": 41.348,
+          "step36_median": 40.439,
+          "step1_p50": 42.706,
+          "step1_p95": 56.428
+        },
+        "after": {
+          "step36_mean": 42.84,
+          "step36_median": 42.55,
+          "step1_p50": 40.233,
+          "step1_p95": 51.181
+        },
+        "faster_pairs": 3
+      },
+      "32": {
+        "before": {
+          "step36_mean": 53.378,
+          "step36_median": 52.014,
+          "step1_p50": 47.997,
+          "step1_p95": 81.758
+        },
+        "after": {
+          "step36_mean": 49.188,
+          "step36_median": 48.27,
+          "step1_p50": 46.837,
+          "step1_p95": 75.356
+        },
+        "faster_pairs": 6
+      }
+    },
+    "trial_64_per_frame": {
+      "window_compositions": 1.0,
+      "submits": 10.675,
+      "draw_batch_submits": 10.6,
+      "render_passes": 291.35,
+      "gpu_draws": 262.025,
+      "copy_passes": 24.6,
+      "copy_bytes": 14908486.9,
+      "vertex_bytes": 0.0,
+      "upload_bytes": 2244.8,
+      "readback_bytes": 0.0,
+      "motion_gpu_submits": 6.975,
+      "motion_readback_bytes": 585.9,
+      "motion_batch_layers": 187.8,
+      "motion_batches": 23.25,
+      "sla_direct_grids": 212.475
+    }
+  },
+  "limits": "仅验证 Windows x64 Release、GTX 1650、Vulkan 无头回放，未验证真实窗口帧率、完整游戏、Linux、Metal 与 Android。各轮墙钟波动明显，实际收益取决于驱动、设备和剧本。图像零读回仅指所测场景的渲染计数，物理仍需在同帧取回通道，脚本读图仍可触发同步。非兼容路径保留引擎接口。历史遮罩探针未通过。"
+}

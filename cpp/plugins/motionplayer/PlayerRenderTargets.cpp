@@ -6,6 +6,8 @@
 #include "FrameDiagnostics.h"
 #include "EnvSwitch.h"
 #include "Krkr2Profile.h"
+#include "MotionGpuRenderer.h"
+#include "MotionGpuSurface.h"
 #include "MotionMesh.h"
 #include "MotionMeshBatch.h"
 #include "PrivateMotionGLL.h"
@@ -24,10 +26,6 @@
 #include <set>
 #include <vector>
 
-// G8：本文件不再直接调用 GL。模板与混合都经渲染管理器
-// （HasStencil / BeginStencil / SetStencilState / EndStencil、
-// OperateTriangles），所以 GLES2/GL2 与 ogl 公共头的包含已删除。
-
 using namespace motion::internal;
 using namespace motion::internal::render_detail;
 
@@ -35,22 +33,21 @@ namespace motion {
     namespace {
         using PreparedRenderItem = detail::PlayerRuntime::PreparedRenderItem;
 
-        // SLA 保留脚本可读写的图层。直接把已投影的整图网格送入宿主的
-        // SDL_GPU 批次，在任何可能观察图层的后续调用之前发布结果。
+        // SLA 保留脚本可读写的图层。插件在共享设备上录制整图网格，
+        // 宿主只协调图层的写时分离、访问顺序和结果发布。
         bool drawSlaGrid(tTJSNI_BaseLayer &layer, iTVPBaseBitmap &source,
                          const std::vector<tTVPPointD> &points, int cols,
                          int rows) {
             using namespace krkr::sdl::gpu;
             static const bool batch =
-                krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_BATCH", false);
+                krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_BATCH", true);
             static const bool enabled =
-                krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_SLA_GRID", batch) &&
+                krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_SLA_GRID", true) &&
                 !krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_ADAPTIVE_LOD",
                                              false) &&
                 !krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_PARTIAL_UPLOAD",
                                              false);
-            if(!enabled || cols < 2 || rows < 2 ||
-               cols > Device::MaxMotionGridPoints / rows ||
+            if(!enabled || !motion::gpu::FitsDirectGrid(cols, rows) ||
                points.size() != static_cast<size_t>(cols * rows))
                 return false;
             auto *target = layer.GetFullMeshTarget(&source);
@@ -69,7 +66,7 @@ namespace motion {
                 return false;
             auto *device = src->OwnerDevice();
             if(!device || device != original->OwnerDevice() ||
-               !device->CanDrawMotionGrid())
+               !motion::gpu::CanDrawGrid(*device))
                 return false;
             // GetTextureForRender 处理脚本持有的位图和复制缓存的写时分离。
             auto *dst = dynamic_cast<HybridTexture *>(
@@ -79,12 +76,12 @@ namespace motion {
             const bool linear = motionStretchType() != stNearest;
             const auto clear = layer.GetNeutralColor();
             if(!batch ||
-               !dst->DeferMotionGrid(*src, points.data(), cols, rows, linear,
-                                     clear)) {
+               !motion::gpu::DeferGrid(*dst, *src, points.data(), cols, rows,
+                                       linear, clear)) {
                 if(!dst->EnsureGpuAllocated() || !src->EnsureGpu() ||
-                   !device->DrawMotionGrid(*dst->Gpu(), *src->Gpu(),
-                                           points.data(), cols, rows, linear,
-                                           clear))
+                   !motion::gpu::DrawGrid(*device, *dst->Gpu(), *src->Gpu(),
+                                          points.data(), cols, rows, linear,
+                                          clear))
                     return false;
                 dst->MarkGpuModified();
             }
@@ -149,17 +146,6 @@ namespace motion {
                                       static_cast<const void *>(layer),
                                       layer->GetWidth(), layer->GetHeight()));
             }
-        }
-
-        std::array<tTVPPointD, 6> makeTextureQuad(double w, double h) {
-            return { {
-                { 0.0, 0.0 },
-                { w, 0.0 },
-                { 0.0, h },
-                { w, 0.0 },
-                { 0.0, h },
-                { w, h },
-            } };
         }
 
         std::array<tTVPPointD, 6>
@@ -566,44 +552,6 @@ namespace motion {
             return stencilCount;
         }
 
-        bool operateD3DAffine(iTVPRenderMethod *method, iTVPTexture2D *target,
-                              const tTVPRect &targetRect,
-                              const PreparedRenderItem &item,
-                              iTVPTexture2D *sourceTexture) {
-            auto dst = makeAffineTargetQuad(item, 0.5, 0.5);
-            auto src = makeTextureQuad(sourceTexture->GetWidth(),
-                                       sourceTexture->GetHeight());
-            tRenderTexQuadArray::Element srcTex[] = {
-                tRenderTexQuadArray::Element(sourceTexture, src.data())
-            };
-            TVPGetRenderManager()->OperateTriangles(
-                method, 2, target, target, targetRect, dst.data(),
-                tRenderTexQuadArray(srcTex));
-            return true;
-        }
-
-        bool operateD3DMesh(iTVPRenderMethod *method, iTVPTexture2D *target,
-                            const tTVPRect &targetRect,
-                            const PreparedRenderItem &item,
-                            iTVPTexture2D *sourceTexture,
-                            const std::vector<tTVPPointD> &meshPoints) {
-            const tTVPRect src(0, 0,
-                               static_cast<int>(sourceTexture->GetWidth()),
-                               static_cast<int>(sourceTexture->GetHeight()));
-            const MotionMeshDraw draw{ method, target, sourceTexture,
-                                       targetRect };
-            MotionMeshBatch batch;
-            const bool canMerge = !item.stencilMaskRef &&
-                !item.stencilWriteRef && draw.canMerge(src);
-            const bool valid =
-                batch.append(meshPoints, item.meshDivX, item.meshDivY, src,
-                             targetRect, canMerge, draw);
-            batch.flush(draw);
-            if(auto *stats = krkr::frame_stats::current)
-                stats->mergedMeshCells += batch.merged;
-            return valid;
-        }
-
         bool shouldSkipD3DRenderItem(const PreparedRenderItem &item,
                                      bool preview) {
             if((item.blendMode & 0xF) == 6) {
@@ -720,9 +668,9 @@ namespace motion {
                     continue;
                 }
                 auto *sourceTexture =
-                    _runtime->sourceCacheNative->loadRenderSourceTextureByName(
-                        detail::widen(item.sourceKey), item.srcRef,
-                        item.blendMode, item.packedColors);
+                    _runtime->sourceCacheNative->loadPreparedRenderTexture(
+                        item.sourceKey, item.srcRef, item.blendMode,
+                        item.packedColors);
                 if(!sourceTexture)
                     continue;
                 PrivateMotionGLLRenderItemInput queueItem;
@@ -967,22 +915,24 @@ namespace motion {
                          : static_cast<const void *>(_runtime.get()),
                      item.nodeIndex };
         };
-        std::set<LayerKey> maskInputs;
-        const bool hasMasks = _runtime->preparedHasSurfaceMasks;
-        if(hasMasks && copyCacheEnabled && maskCacheEnabled) {
-            for(const auto &item : _runtime->preparedRenderItems) {
-                if(item.hasOwnSource) {
-                    for(const auto &ref : item.surfaceMaskRefs)
-                        maskInputs.insert(ref);
-                }
-            }
-        }
         struct RenderedSlaLayer {
             iTJSDispatch2 *object = nullptr;
             RenderClipRect clip;
+            bool maskInput = false;
         };
-        std::map<std::pair<const void *, int>, RenderedSlaLayer>
-            renderedSlaLayers;
+        // 仅遮罩输入和接收方需要跨两遍保留图层与裁剪框。先按引用建索引，
+        // 仍在原次序更新同名项，确保前向引用和自遮罩读取正确的底图。
+        std::map<LayerKey, RenderedSlaLayer> renderedSlaLayers;
+        const bool hasMasks = _runtime->preparedHasSurfaceMasks;
+        if(hasMasks) {
+            for(const auto &item : _runtime->preparedRenderItems) {
+                if(!item.hasOwnSource || item.surfaceMaskRefs.empty())
+                    continue;
+                renderedSlaLayers.try_emplace(layerKey(item));
+                for(const auto &ref : item.surfaceMaskRefs)
+                    renderedSlaLayers[ref].maskInput = true;
+            }
+        }
         // 顶层循环与遮罩阶段的底图恢复共用同一条复制路径：取源、
         // 必要时 setSize、AffineCopy/MeshCopy，并刷新复制缓存条目。
         // Keep one staging vector per draw, swapping with the persistent
@@ -1012,10 +962,9 @@ namespace motion {
             {
                 Timer fetchTimer(&Counters::slaFetch);
                 sourceObject =
-                    _runtime->sourceCacheNative->loadRenderSourceByName(
-                        detail::widen(item.sourceKey), item.srcRef,
-                        item.blendMode, item.packedColors, layerTreeOwner,
-                        targetLayerObject);
+                    _runtime->sourceCacheNative->loadPreparedRenderSource(
+                        item.sourceKey, item.srcRef, item.blendMode,
+                        item.packedColors, layerTreeOwner, targetLayerObject);
             }
             if(sourceObject.Type() != tvtObject ||
                !sourceObject.AsObjectNoAddRef()) {
@@ -1061,9 +1010,12 @@ namespace motion {
                     localPoints.assign(localPts.begin(), localPts.end());
                 {
                     Timer copyCallTimer(&Counters::slaCopyCall);
-                    itemLayer->AffineCopy(localPts.data(), sourceImage,
-                                          sourceRect, motionStretchType(),
-                                          true);
+                    if(!gpu::AffineCopy(*itemLayer, *sourceImage,
+                                        localPts.data(), sourceRect,
+                                        motionStretchType() != stNearest, true))
+                        itemLayer->AffineCopy(localPts.data(), sourceImage,
+                                              sourceRect, motionStretchType(),
+                                              true);
                 }
                 if(auto *stats = current)
                     ++stats->slaAffineItems;
@@ -1083,9 +1035,17 @@ namespace motion {
                         static const krkr::mesh::Projection directGrid{};
                         krkr::mesh::DrawScope scope(localPoints.data(),
                                                     directGrid, 0, 0);
-                        itemLayer->MeshCopy(
-                            localPoints.data(), item.meshDivX, item.meshDivY,
-                            sourceImage, sourceRect, motionStretchType(), true);
+                        static const bool enabled = krkr::sdl::EnvSwitchEnabled(
+                            "KRKR2_MOTION_SLA_GRID", true);
+                        if(!enabled ||
+                           !gpu::MeshCopy(
+                               *itemLayer, *sourceImage, localPoints,
+                               item.meshDivX, item.meshDivY, sourceRect,
+                               motionStretchType() != stNearest, true))
+                            itemLayer->MeshCopy(localPoints.data(),
+                                                item.meshDivX, item.meshDivY,
+                                                sourceImage, sourceRect,
+                                                motionStretchType(), true);
                     }
                 }
                 if(auto *stats = current)
@@ -1177,7 +1137,9 @@ namespace motion {
                 continue;
             }
 
-            bool copyReused = false;
+            auto maskLayer = hasMasks ? renderedSlaLayers.find(layerKey(item))
+                                      : renderedSlaLayers.end();
+            bool updateBeforeMove = false;
             if(itemLayerResult.createdOrChanged) {
                 const int stretchType = static_cast<int>(motionStretchType());
                 const float offsetX = -0.5f - static_cast<float>(clip.left);
@@ -1249,13 +1211,15 @@ namespace motion {
                                 itemLayer->GetMainImage()->GetTexture() &&
                             !(cached.maskApplied &&
                               (item.surfaceMaskRefs.empty() ||
-                               maskInputs.count(layerKey(item))));
+                               (maskCacheEnabled &&
+                                maskLayer != renderedSlaLayers.end() &&
+                                maskLayer->second.maskInput)));
                         if(sameInputs) {
                             reusedCopy = true;
-                            copyReused = true;
                             cached.movedSinceCopy =
                                 cached.clipLeft != clip.left ||
                                 cached.clipTop != clip.top;
+                            updateBeforeMove = cached.movedSinceCopy;
                             cached.clipLeft = clip.left;
                             cached.clipTop = clip.top;
                             cached.touchedPass = copyPass;
@@ -1270,7 +1234,8 @@ namespace motion {
                         // The ordinal may have retained last frame's visible
                         // layer even when its current source cannot be read.
                         itemLayer->SetVisible(false);
-                        renderedSlaLayers.erase(layerKey(item));
+                        if(maskLayer != renderedSlaLayers.end())
+                            maskLayer->second.object = nullptr;
                         continue;
                     }
                 }
@@ -1283,9 +1248,7 @@ namespace motion {
             }
             {
                 Timer postTimer(&Counters::slaPost);
-                if(copyReused &&
-                   _accurateSlaCopyCache.find(itemLayerObject)
-                       ->second.movedSinceCopy) {
+                if(updateBeforeMove) {
                     // 复用像素且图层原点移动：先按旧位置补一次更新，对齐原
                     // AffineCopy/MeshCopy 在 SetPosition 前 Mark/Update
                     // 的顺序， 再由 SetPosition 清理旧区并标脏新区。
@@ -1296,8 +1259,10 @@ namespace motion {
                 itemLayer->SetVisible(true);
                 itemLayer->SetOpacity(std::clamp(item.opacity, 0, 255));
             }
-            if(hasMasks)
-                renderedSlaLayers[layerKey(item)] = { itemLayerObject, clip };
+            if(maskLayer != renderedSlaLayers.end()) {
+                maskLayer->second.object = itemLayerObject;
+                maskLayer->second.clip = clip;
+            }
             ++renderedItems;
         }
 
@@ -1333,11 +1298,7 @@ namespace motion {
                 if(item.surfaceMaskRefs.empty() || !item.hasOwnSource) {
                     continue;
                 }
-                const void *ownerKey = item.nativeLifetimeOwner != nullptr
-                    ? static_cast<const void *>(item.nativeLifetimeOwner)
-                    : static_cast<const void *>(_runtime.get());
-                const auto dstIt =
-                    renderedSlaLayers.find({ ownerKey, item.nodeIndex });
+                const auto dstIt = renderedSlaLayers.find(layerKey(item));
                 if(dstIt == renderedSlaLayers.end() || !dstIt->second.object) {
                     continue;
                 }
@@ -1487,9 +1448,13 @@ namespace motion {
                             const tTVPRect maskRect(0, 0,
                                                     source.image->GetWidth(),
                                                     source.image->GetHeight());
-                            maskAccumLayer->OperateRect(
-                                source.relLeft, source.relTop, source.image,
-                                maskRect, omAlpha, 255);
+                            if(!gpu::OperateRect(*maskAccumLayer,
+                                                 source.relLeft, source.relTop,
+                                                 *source.image, maskRect,
+                                                 omAlpha, 255))
+                                maskAccumLayer->OperateRect(
+                                    source.relLeft, source.relTop, source.image,
+                                    maskRect, omAlpha, 255);
                             hasAccumSource = true;
                         }
                     }
@@ -1645,8 +1610,7 @@ namespace motion {
             // succeeds.
             auto *window = adaptor->getWindowObject();
             auto *parent = resolvePrimaryLayerObject(window);
-            auto *copy = renderManager->GetRenderMethod("Copy");
-            if(!parent || !copy)
+            if(!parent)
                 return false;
             auto *scratch = ensureReusableLayerObject(
                 _runtime->internalRenderLayer, window, parent, ltAlpha, false);
@@ -1657,6 +1621,12 @@ namespace motion {
                 return false;
             const auto transfer = [&](iTVPTexture2D *dst, iTVPTexture2D *src) {
                 if(!dst || !src)
+                    return false;
+                if(gpu::Composite(dst, src, targetRect, targetRect,
+                                  gpu::SurfaceOp::Copy))
+                    return true;
+                auto *copy = renderManager->GetRenderMethod("Copy");
+                if(!copy)
                     return false;
                 tRenderTexRectArray::Element inputs[] = {
                     tRenderTexRectArray::Element(src, targetRect)
@@ -1689,9 +1659,13 @@ namespace motion {
                                    clip.bottom - clip.top);
                 const int opacity = std::clamp(
                     privateMotionGLLOpacity(*item, _preview), 0, 255);
-                layer->OperateRect(
-                    clip.left, clip.top, source->GetMainImage(), src,
-                    resolveBlendOperationMode(item->blendMode), opacity);
+                const auto mode = resolveBlendOperationMode(item->blendMode);
+                if(!gpu::OperateRect(*layer, clip.left, clip.top,
+                                     *source->GetMainImage(), src, mode,
+                                     opacity))
+                    layer->OperateRect(clip.left, clip.top,
+                                       source->GetMainImage(), src, mode,
+                                       opacity);
                 composed = true;
             }
             return (composed || adaptor->getClearEnabled()) &&
@@ -1730,8 +1704,8 @@ namespace motion {
             }
 
             auto *sourceTexture =
-                _runtime->sourceCacheNative->loadRenderSourceTextureByName(
-                    detail::widen(item.sourceKey), item.srcRef, item.blendMode,
+                _runtime->sourceCacheNative->loadPreparedRenderTexture(
+                    item.sourceKey, item.srcRef, item.blendMode,
                     item.packedColors);
             if(!sourceTexture || sourceTexture->GetWidth() <= 0 ||
                sourceTexture->GetHeight() <= 0) {
@@ -1742,18 +1716,11 @@ namespace motion {
                 renderManager,
                 MotionStencilRefs{ item.stencilMaskRef, item.stencilWriteRef },
                 stencilEnabled);
-            // 源矩形取整张源纹理：与 operateD3D{Affine,Mesh} 里
-            // makeTextureQuad(GetWidth(), GetHeight()) 的 UV 口径一致。
-            // 目标矩形取**这一项自己的 AABB 尺寸**（放在原点：接管预判只看形状/
-            // 缩放关系，不看绝对位置）——之前误传整张目标纹理，于是 1:1 的项被
-            // 描述成"120x80 放大到 640x480"，预判和真实绘制对不上。
+            // D3D 的 UV 覆盖整个源纹理，仿射与网格共用纹理及混合状态。
             const tTVPRect sourceRect(
                 0, 0, static_cast<int>(sourceTexture->GetWidth()),
                 static_cast<int>(sourceTexture->GetHeight()));
-            // 三角预判的 4 个角点（LT/RT/LB/RB）：顺序与
-            // makeAffineTargetQuad 的 p0/p1/p2/p3 一致；网格项的形状在
-            // operateD3DMesh 里逐格生成，这里传 nullptr（保守：不请求
-            // colour）。
+            // 网格按单元生成，回退方法选择时仍沿用未知形状。
             std::array<tTVPPointD, 4> probeQuad{};
             const tTVPPointD *probeQuadPtr = nullptr;
             if(item.meshType == 0) {
@@ -1772,25 +1739,38 @@ namespace motion {
                     probeQuadPtr ? "affine" : "unknown", sourceRect.get_width(),
                     sourceRect.get_height());
             }
-            // SourceCache has already applied the authored tint. The opacity
-            // parameter must be the only multiplier for the resulting alpha.
-            auto *method = selectD3DRenderMethod(
-                item.blendMode & 0xF, 0xffffffffu, adaptor->getAlphaOpAdd(),
-                item.stencilMaskRef != 0, opacity, targetTexture, targetRect,
-                probeQuadPtr, sourceTexture, sourceRect);
-            if(!method) {
-                continue;
-            }
-
-            MotionBlendScope resetBlend{ renderManager, method };
+            const bool add = adaptor->getAlphaOpAdd();
+            MotionBlendScope resetBlend{ renderManager, nullptr };
+            const auto fallback = [&] {
+                if(!resetBlend.method)
+                    resetBlend.method = selectD3DRenderMethod(
+                        item.blendMode & 0xF, 0xffffffffu, add,
+                        item.stencilMaskRef != 0, opacity, targetTexture,
+                        targetRect, probeQuadPtr, sourceTexture, sourceRect);
+                return resetBlend.method;
+            };
+            const auto normal = add ? gpu::SurfaceOp::AlphaOnAddAlpha
+                                    : gpu::SurfaceOp::AlphaOnAlpha;
+            const MotionMeshDraw<decltype(fallback)> draw{
+                targetTexture, sourceTexture,
+                targetRect,    gpu::BlendOp(item.blendMode, normal),
+                opacity,       motionStretchType() != stNearest,
+                fallback
+            };
             if(item.meshType == 0) {
-                submitted |= operateD3DAffine(method, targetTexture, targetRect,
-                                              item, sourceTexture);
+                submitted |= draw.quad(probeQuad, sourceRect);
             } else if(item.meshType == 1 || item.meshType == 2) {
                 const auto meshPoints =
                     buildOffsetMeshPoints(item.worldPoints(), 0.5, 0.5);
-                submitted |= operateD3DMesh(method, targetTexture, targetRect,
-                                            item, sourceTexture, meshPoints);
+                MotionMeshBatch batch;
+                const bool canMerge = !item.stencilMaskRef &&
+                    !item.stencilWriteRef && draw.canMerge(sourceRect);
+                submitted |=
+                    batch.append(meshPoints, item.meshDivX, item.meshDivY,
+                                 sourceRect, targetRect, canMerge, draw);
+                batch.flush(draw);
+                if(auto *stats = krkr::frame_stats::current)
+                    stats->mergedMeshCells += batch.merged;
             }
         }
         return submitted;

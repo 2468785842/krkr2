@@ -3,6 +3,7 @@
 //
 #include "PlayerRenderInternal.h"
 #include "Krkr2Profile.h"
+#include "MotionGpuGeometry.h"
 #include "PrivateMotionGLL.h"
 #include "SourceCache.h"
 #include "RenderItemCache.h"
@@ -128,8 +129,8 @@ namespace motion {
             }
 
             resolved.object =
-                _runtime->sourceCacheNative->loadRenderSourceByName(
-                    detail::widen(item.sourceKey), item.srcRef, item.blendMode,
+                _runtime->sourceCacheNative->loadPreparedRenderSource(
+                    item.sourceKey, item.srcRef, item.blendMode,
                     item.packedColors, scratchOwner, scratchParent);
             if(resolved.object.Type() != tvtObject ||
                !resolved.object.AsObjectNoAddRef()) {
@@ -231,8 +232,12 @@ namespace motion {
             if(item.meshType == 0) {
                 const auto localPts =
                     buildAffineTrianglePoints(item.localCorners, 0.0f, 0.0f);
-                targetLayer->AffineCopy(localPts.data(), srcImage, sourceRect,
-                                        motionStretchType(), _clearEnabled);
+                if(!gpu::AffineCopy(
+                       *targetLayer, *srcImage, localPts.data(), sourceRect,
+                       motionStretchType() != stNearest, _clearEnabled))
+                    targetLayer->AffineCopy(localPts.data(), srcImage,
+                                            sourceRect, motionStretchType(),
+                                            _clearEnabled);
             } else {
                 if(item.localMeshPoints.empty() || item.meshDivX < 2 ||
                    item.meshDivY < 2) {
@@ -245,19 +250,17 @@ namespace motion {
                     localMeshPoints.data(),
                     item.gpuLocalMesh ? item.gpuProjection : directGrid,
                     item.clipRect[0], item.clipRect[1]);
-                if(item.meshType == 1) {
-                    // PlayerUpdateGeometry 已把 32 点 Bezier control net 细分为
-                    // meshDivX*meshDivY world-space 网格；直接按网格拷贝，不能
-                    // 把网格当 4x4 控制点再采样（会退化并让 GPU warp 拒绝）。
-                    targetLayer->MeshCopy(localMeshPoints.data(), item.meshDivX,
-                                          item.meshDivY, srcImage, sourceRect,
-                                          motionStretchType(), _clearEnabled);
-                } else if(item.meshType == 2) {
-                    targetLayer->MeshCopy(localMeshPoints.data(), item.meshDivX,
-                                          item.meshDivY, srcImage, sourceRect,
-                                          motionStretchType(), _clearEnabled);
-                } else {
+                // PlayerUpdateGeometry 已细分 Bezier 曲面，类型 1/2
+                // 都按网格拷贝。
+                if(item.meshType != 1 && item.meshType != 2)
                     return false;
+                if(!gpu::MeshCopy(*targetLayer, *srcImage, localMeshPoints,
+                                  item.meshDivX, item.meshDivY, sourceRect,
+                                  motionStretchType() != stNearest,
+                                  _clearEnabled)) {
+                    targetLayer->MeshCopy(localMeshPoints.data(), item.meshDivX,
+                                          item.meshDivY, srcImage, sourceRect,
+                                          motionStretchType(), _clearEnabled);
                 }
             }
             return true;
@@ -483,11 +486,15 @@ namespace motion {
                 if(childOpacity <= 0) {
                     continue;
                 }
-                composedLayer->OperateRect(
-                    child.builtRect[0] - item.clipRect[0],
-                    child.builtRect[1] - item.clipRect[1],
-                    childOutputLayer->GetMainImage(), childLocalRect,
-                    childBlendMode, childOpacity);
+                auto *childImage = childOutputLayer->GetMainImage();
+                const auto x = child.builtRect[0] - item.clipRect[0];
+                const auto y = child.builtRect[1] - item.clipRect[1];
+                if(!childImage ||
+                   !gpu::OperateRect(*composedLayer, x, y, *childImage,
+                                     childLocalRect, childBlendMode,
+                                     childOpacity))
+                    composedLayer->OperateRect(x, y, childImage, childLocalRect,
+                                               childBlendMode, childOpacity);
             }
 
             item.composedBuilt = true;
@@ -563,20 +570,19 @@ namespace motion {
                         }
                         auto worldMeshPoints =
                             buildMeshPoints(item.worldPoints(), -0.5f, -0.5f);
-                        if(item.meshType == 1) {
-                            renderLayer->OperateMesh(
-                                worldMeshPoints.data(), item.meshDivX,
-                                item.meshDivY, source.image, sourceRect,
-                                blendMode, opa, motionStretchType(),
-                                _clearEnabled);
-                        } else if(item.meshType == 2) {
-                            renderLayer->OperateMesh(
-                                worldMeshPoints.data(), item.meshDivX,
-                                item.meshDivY, source.image, sourceRect,
-                                blendMode, opa, motionStretchType(),
-                                _clearEnabled);
-                        } else {
+                        if(item.meshType != 1 && item.meshType != 2)
                             continue;
+                        if(_clearEnabled ||
+                           !gpu::OperateMesh(
+                               *renderLayer, *source.image, worldMeshPoints,
+                               item.meshDivX, item.meshDivY, sourceRect,
+                               blendMode, opa,
+                               motionStretchType() != stNearest)) {
+                            renderLayer->OperateMesh(
+                                worldMeshPoints.data(), item.meshDivX,
+                                item.meshDivY, source.image, sourceRect,
+                                blendMode, opa, motionStretchType(),
+                                _clearEnabled);
                         }
                     }
                     continue;
@@ -589,9 +595,13 @@ namespace motion {
                 }
 
                 const auto localRect = localRectFromItem(item);
-                renderLayer->OperateRect(item.clipRect[0], item.clipRect[1],
-                                         outputLayer->GetMainImage(), localRect,
-                                         blendMode, opa);
+                auto *output = outputLayer->GetMainImage();
+                if(!output ||
+                   !gpu::OperateRect(*renderLayer, item.clipRect[0],
+                                     item.clipRect[1], *output, localRect,
+                                     blendMode, opa))
+                    renderLayer->OperateRect(item.clipRect[0], item.clipRect[1],
+                                             output, localRect, blendMode, opa);
             } catch(const eTJS &) {
             } catch(...) {
             }

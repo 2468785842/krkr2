@@ -2674,9 +2674,9 @@ namespace krkr::sdl::gpu {
                     return false;
                 }
                 if(!resampled.Active() && !Query().active &&
-                   src->TryCompositeMotion(
-                       dst, rdst, rcsrc, opa,
-                       krkr::sdl::gpu::HybridTexture::MotionOp::AlphaOnAlpha)) {
+                   src->TryCompositeDeferred(dst, rdst, rcsrc, opa,
+                                             krkr::sdl::gpu::HybridTexture::
+                                                 CompositeOp::AlphaOnAlpha)) {
                     NoteTakeover(method->GetName());
                     return true;
                 }
@@ -3737,14 +3737,14 @@ namespace krkr::sdl::gpu {
                 }
                 // 窗口已处理层序、裁剪及目标的写时复制。取源前截住普通叠加
                 // 和未覆盖子区域的原样复制，装饰参数仍走原来的逐层路径。
-                if(src->HasDeferredMotion() && !Query().active &&
+                if(src->HasDeferredContent() && !Query().active &&
                    !blendColorParams && (exactCopy || name == "AlphaBlend")) {
-                    using Op = krkr::sdl::gpu::HybridTexture::MotionOp;
+                    using Op = krkr::sdl::gpu::HybridTexture::CompositeOp;
                     int opa = 255;
                     if((exactCopy || MethodOpacity(method, opa)) &&
-                       src->TryCompositeMotion(dst, rdst, rcsrc, opa,
-                                               exactCopy ? Op::Copy
-                                                         : Op::Alpha)) {
+                       src->TryCompositeDeferred(dst, rdst, rcsrc, opa,
+                                                 exactCopy ? Op::Copy
+                                                           : Op::Alpha)) {
                         NoteTakeover(name);
                         return true;
                     }

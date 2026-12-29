@@ -171,6 +171,9 @@ void main() {
             precise float externalY = extY0 + extY1;
             precise float externalZ = 0.0;
 
+            // 只在输入没有变化且无风、锚点不动时检查最后一个固定步。
+            bool checkRest = meta.w != 0 && step + 1 == steps;
+            uint restState = 2u;
             uint jBase = k * 20u;
             uint firstIndex = uint(state[jBase + 6u]);
             uint bodyCount = uint(state[jBase + 7u]);
@@ -288,6 +291,22 @@ void main() {
                 parentY = nextParentY;
                 parentZ = nextParentZ;
 
+                if (checkRest) {
+                    vec3 oldP = vec3(state[sBase], state[sBase + 1u], state[sBase + 2u]);
+                    vec3 oldV = vec3(state[sBase + 3u], state[sBase + 4u], state[sBase + 5u]);
+                    vec3 nextP = vec3(nextParentX, nextParentY, nextParentZ);
+                    vec3 nextV = vec3(vX, vY, vZ);
+                    if (any(notEqual(floatBitsToUint(oldP), floatBitsToUint(nextP)))) {
+                        restState = 0u;
+                    } else if (any(notEqual(floatBitsToUint(oldV), floatBitsToUint(nextV)))) {
+                        // 无合力、阻尼不放大速度的单弹簧。位移已经小到加在
+                        // 原位置上舍入不变，之后速度只能衰减，仍须保留积分。
+                        bool decays = jVertical < 0.0 && dampX <= 1.0 && dampY <= 1.0 &&
+                            fX == 0.0 && fY == 0.0 && fZ == 0.0 &&
+                            !any(isnan(nextP)) && !any(isinf(nextP));
+                        restState = decays ? 1u : 0u;
+                    }
+                }
                 state[sBase + 0u] = nextParentX;
                 state[sBase + 1u] = nextParentY;
                 state[sBase + 2u] = nextParentZ;
@@ -307,18 +326,26 @@ void main() {
                     precise float bendCandidate = jBend + bendStep;
                     precise float newBend = clamp(bendCandidate, 0.0, 1.0);
                     state[jBase + 12u] = newBend;
+                    if (checkRest && floatBitsToUint(jBend) != floatBitsToUint(newBend))
+                        restState = 0u;
                     jBend = newBend;
                     precise float speedBend = jSpeed * newBend;
                     precise float phaseCandidate = jPhase + speedBend;
                     precise float newPhase = fmodNegative(phaseCandidate, 6.283185307179586);
                     state[jBase + 13u] = newPhase;
+                    if (checkRest && floatBitsToUint(jPhase) != floatBitsToUint(newPhase))
+                        restState = 0u;
                     jPhase = newPhase;
                 }
             }
+            if (checkRest)
+                outputs[uint(meta.z) + k] = float(restState);
         }
         syncStorage();
     }
 
+    if (meta.z == 0)
+        return;
     for (uint k = lane; k < count; k += stride) {
         uint inBase = k * 14u;
         precise float inAvailable = inputs[inBase + 13u];
@@ -330,7 +357,11 @@ void main() {
         uint bodyCount = uint(state[jBase + 7u]);
         precise float jVertical = state[jBase + 17u];
         uint firstBase = firstIndex * 20u;
-        uint outBase = k * 3u;
+        // 原先未使用的外力 Z 槽传递起始偏移和实际请求的三路输出。
+        uint channels = floatBitsToUint(inputs[inBase + 11u]);
+        uint outBase = channels >> 3u;
+        if ((channels & 7u) == 0u)
+            continue;
 
         if (jVertical < 0.0) {
             precise float inEndX = inputs[inBase + 6u];
@@ -345,13 +376,15 @@ void main() {
             precise float outArg0 = firstPX - inEndX;
             outArg0 = outArg0 * inScale;
             outArg0 = outArg0 * jSx;
-            outputs[outBase + 0u] = response(outArg0);
+            if ((channels & 1u) != 0u)
+                outputs[outBase++] = response(outArg0);
 
             precise float outArg1 = firstPY - inEndY;
             outArg1 = outArg1 * inScale;
             outArg1 = outArg1 - jOffset;
             outArg1 = outArg1 * jSy;
-            outputs[outBase + 1u] = response(outArg1);
+            if ((channels & 2u) != 0u)
+                outputs[outBase++] = response(outArg1);
         } else {
             uint verticalIndex = uint(jVertical);
             uint lastBase = (firstIndex + bodyCount - 1u) * 20u;
@@ -374,13 +407,15 @@ void main() {
             outArg0 = outArg0 * firstSx;
             outArg0 = outArg0 * inScale;
             precise float outValue0 = response(outArg0) + wave;
-            outputs[outBase + 0u] = outValue0;
+            if ((channels & 1u) != 0u)
+                outputs[outBase++] = outValue0;
 
             precise float outArg1 = state[lastBase + 0u] - inEndX;
             outArg1 = outArg1 * lastSx;
             outArg1 = outArg1 * inScale;
             precise float outValue1 = response(outArg1) - wave;
-            outputs[outBase + 1u] = outValue1;
+            if ((channels & 2u) != 0u)
+                outputs[outBase++] = outValue1;
 
             precise float rest = inEndY;
             for (uint i = 0u; i <= verticalIndex; ++i) {
@@ -393,7 +428,8 @@ void main() {
             outArg2 = outArg2 + jOffset;
             outArg2 = outArg2 * verticalSy;
             outArg2 = outArg2 * inScale;
-            outputs[outBase + 2u] = response(outArg2);
+            if ((channels & 4u) != 0u)
+                outputs[outBase++] = response(outArg2);
         }
     }
 }

@@ -69,6 +69,112 @@ namespace {
     }
 } // namespace
 
+TEST_CASE("character projection preserves double precision and ordered bounds",
+          "[motionplayer][parallel]") {
+    Cache::Projection projection;
+    const auto check = [&](const Cache::Matrix &m,
+                           const std::vector<float> &in) {
+        projection.freeze(m, in);
+        projection.compute();
+        const auto same = [](float actual, float expected) {
+            if(std::isnan(expected))
+                CHECK(std::isnan(actual));
+            else
+                CHECK(std::memcmp(&actual, &expected, sizeof(float)) == 0);
+        };
+        Cache::Box box{};
+        for(size_t i = 0; i < in.size(); i += 2) {
+            CAPTURE(i);
+            for(size_t axis = 0; axis < 2; ++axis) {
+                const float value = static_cast<float>(
+                    m[axis] * in[i] + m[axis + 2] * in[i + 1] + m[axis + 4]);
+                same((*projection.output)[i + axis], value);
+                box[axis] = i ? std::min(box[axis], value) : value;
+                box[axis + 2] = i ? std::max(box[axis + 2], value) : value;
+            }
+        }
+        for(size_t i = 0; i < box.size(); ++i)
+            same(projection.bounds[i], box[i]);
+    };
+    check({ 16777217, -16777217, -16777216, 16777216, -0.75, 0.75 },
+          { 1, 1, 3, 3, -1, -1 });
+    const Cache::Matrix sum{ 1, 1, 1, 1, -0.0, -0.0 };
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    check(sum, { -0.0f, -0.0f, 0, 0, nan, 5 });
+    check(sum, { 0, 0, -0.0f, -0.0f });
+    check(sum, { nan, 2, 5, -7, 1, 4 });
+    check(sum, { 4, 7 });
+}
+
+TEST_CASE("surface workers project warm grids and recheck script changes",
+          "[motionplayer][parallel][surface]") {
+    ProjectionScope scope;
+    Cache cache;
+    auto a = makeCharacter(2209, 1), b = makeCharacter(2304, 2);
+    auto tiny = makeCharacter(4, 3);
+    Cache::Matrix matrix{ 1.125, -0.25, 0.5, 1.0625, 0.0, 1.25 };
+    REQUIRE_FALSE(cache.gridCharacter(a));
+    cache.begin(matrix, true);
+    for(const auto &owner : { a, b, tiny })
+        checkProjection(cache, owner, matrix);
+    cache.finish();
+
+    REQUIRE_FALSE(cache.gridCharacter(makeCharacter(2209, 1)));
+    REQUIRE(cache.gridCharacter(tiny));
+    CHECK_FALSE(cache.gridCharacter(tiny)->gridSlot(1, 4));
+    tiny.reset();
+    REQUIRE(cache.gridCharacter(a));
+    REQUIRE(cache.gridCharacter(b));
+    CHECK_FALSE(cache.gridCharacter(a)->gridSlot(2, 2209));
+    CHECK_FALSE(cache.gridCharacter(a)->gridSlot(1, 2304));
+    Cache::Slot *slots[] = { cache.gridCharacter(a)->gridSlot(1, 2209),
+                             cache.gridCharacter(b)->gridSlot(1, 2304) };
+    REQUIRE(slots[0]);
+    REQUIRE(slots[1]);
+    const auto retained = slots[0]->projection.output;
+    const auto oldX = retained->front();
+    std::vector<float> grids[] = { a->nodes[1].meshControlPoints,
+                                   b->nodes[1].meshControlPoints };
+    grids[0][0] += 0.375f;
+    grids[1][1] += 2.25f;
+    krkr::imageops::ForRanges(2, 2, [&](int first, int end) {
+        for(int i = first; i < end; ++i)
+            slots[i]->projectGrid(matrix, grids[i]);
+    });
+    a->nodes[1].meshControlPoints = std::move(grids[0]);
+    b->nodes[1].meshControlPoints = std::move(grids[1]);
+    const auto predicted = slots[0]->projection.output;
+    CHECK(retained->front() == oldX);
+    CHECK(predicted->front() != oldX);
+
+    SECTION("the unchanged matrix avoids another projection dispatch") {
+        cache.begin(matrix, true);
+        CHECK_FALSE(cache.gridCharacter(a));
+        checkProjection(cache, b, matrix);
+        checkProjection(cache, a, matrix);
+        CHECK(scope.stats.parallelCharacters == 0);
+        CHECK(slots[0]->projection.output == predicted);
+    }
+    SECTION("a signed zero matrix change invalidates both predictions") {
+        matrix[4] = -0.0;
+        cache.begin(matrix, true);
+        checkProjection(cache, a, matrix);
+        checkProjection(cache, b, matrix);
+        CHECK(scope.stats.parallelCharacters == 2);
+        CHECK(slots[0]->projection.output != predicted);
+    }
+    SECTION("a vertex changed after preparation wins at consumption") {
+        cache.begin(matrix, true);
+        a->nodes[1].meshControlPoints[1] -= 0.25f;
+        checkProjection(cache, a, matrix);
+        checkProjection(cache, b, matrix);
+        CHECK(scope.stats.parallelCharacters == 0);
+        CHECK(slots[0]->projection.output != predicted);
+    }
+    cache.finish();
+    CHECK(retained->front() == oldX);
+}
+
 TEST_CASE("seven independent roots join numeric projections within one frame",
           "[motionplayer][parallel]") {
     ProjectionScope scope;

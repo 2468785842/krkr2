@@ -1,8 +1,10 @@
 #include "TVPPlatform.h"
-#include "../../../../../../cpp/plugins/motionplayer/EmoteSurface.h"
+#include "EmoteSurface.h"
+#include "MotionGpuRenderer.h"
 #include <catch2/catch_test_macros.hpp>
 #include "skip_summary_listener.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 
@@ -4744,6 +4746,211 @@ TEST_CASE("draw batches preserve order across readback and scope exit") {
     CHECK(static_cast<const uint8_t *>(dst.GetScanLineForRead(0))[0] == 32);
 }
 
+TEST_CASE("device client batch extends only the current device and scope") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    if(!::motion::gpu::CanDrawGrid(f.Device))
+        SKIP("Vulkan compact grids disabled");
+    const bool extended =
+        krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_CLIENT_BATCH", false);
+    constexpr int width = 65;
+    std::array<uint32_t, width> pixels{};
+    for(int x = 0; x < width; ++x)
+        pixels[x] = 0x98110022u + x * 0x00010101u;
+    Texture src(f.Device, width, 1, pixels.data(), width * 4, false);
+    Texture dst(f.Device, width, 1, nullptr, 0, false);
+    Texture grid(f.Device, width, 1, nullptr, 0, false);
+    REQUIRE(src.Upload());
+    REQUIRE(f.Device.FillRect(dst, 0, 0, width, 1, 0xff556677));
+    const auto drawGrid = [&] {
+        const tTVPPointD points[] = { { .25, .25 },
+                                      { width + .25, .25 },
+                                      { .25, 1.25 },
+                                      { width + .25, 1.25 } };
+        REQUIRE(::motion::gpu::DrawGrid(f.Device, grid, src, points, 2, 2,
+                                        false, 0));
+    };
+    const auto fill = [](Device &device, Texture &target, int n) {
+        for(int i = 0; i < n; ++i)
+            REQUIRE(device.FillRect(target, 0, 0, 1, 1, 0xff000000u + i));
+    };
+    FrameSample sample;
+    const auto &gpu = sample.counters.gpu;
+    SECTION("nested scope, readback, full command buffer and fresh scope") {
+        const unsigned limit = extended ? 64 : 32;
+        {
+            DrawBatchScope outer;
+            fill(f.Device, dst, 31);
+            {
+                DrawBatchScope inner;
+                drawGrid();
+            }
+            CHECK(gpu.drawBatchSubmits == 32 / limit);
+            // 读回必须提交，之后同一作用域的普通绘制仍可使用长批次。
+            REQUIRE(grid.GetPoint(1, 0) == pixels[1]);
+            CHECK(gpu.drawBatchSubmits == 1);
+            fill(f.Device, dst, 255);
+            CHECK(gpu.drawBatchSubmits == 1 + 255 / limit);
+            fill(f.Device, dst, 1);
+            CHECK(gpu.drawBatchSubmits == 1 + 256 / limit);
+        }
+        // 上一作用域恰好满批退出，没有挂起命令。
+        {
+            DrawBatchScope fresh;
+            fill(f.Device, dst, 32);
+            CHECK(gpu.drawBatchSubmits == 2 + 256 / limit);
+        }
+        CHECK(dst.GetPoint(0, 0) == 0xff00001fu);
+    }
+    SECTION("switching devices closes the client batch") {
+        Device other;
+        REQUIRE(other.Create());
+        Texture target(other, width, 1, pixels.data(), width * 4, false);
+        REQUIRE(target.Upload());
+        DrawBatchScope batch;
+        drawGrid();
+        fill(other, target, 32);
+        CHECK(gpu.drawBatchSubmits == 2);
+        fill(f.Device, dst, 32);
+        CHECK(gpu.drawBatchSubmits == 3);
+    }
+    SECTION("the 32 instance limit is independent of command capacity") {
+        Texture ref(f.Device, width, 1, nullptr, 0, false);
+        REQUIRE(f.Device.FillRect(ref, 0, 0, width, 1, 0xff556677));
+        REQUIRE(f.Device.BlendWithDst(ref, src, DstBlendOp::AlphaBlendD, 201, 0,
+                                      nullptr, { 0, 0, width, 1 }));
+        REQUIRE(ref.Download());
+        {
+            DrawBatchScope batch;
+            drawGrid();
+            // 首笔覆盖首列且面积超过 1/32，后续不相交的矩形可复用快照。
+            for(int x = 0; x < width; x += x ? 1 : 3)
+                REQUIRE(f.Device.BlendWithDst(dst, src, DstBlendOp::AlphaBlendD,
+                                              201, 0, nullptr,
+                                              { x, 0, x ? 1 : 3, 1, x, 0 }));
+        }
+        CHECK(gpu.drawBatchSubmits == (extended ? 1 : 2));
+        CHECK(gpu.instancedDraws == 1);
+        CHECK(gpu.instances == (extended ? 32 : 31));
+        REQUIRE(dst.Download());
+        CHECK(std::memcmp(ref.GetScanLineForRead(0), dst.GetScanLineForRead(0),
+                          width * 4) == 0);
+    }
+    SECTION("the 65th supply upload flushes without losing earlier writes") {
+        const auto uploads = src.UploadCount();
+        {
+            DrawBatchScope batch;
+            drawGrid();
+            for(int x = 0; x < width; ++x) {
+                REQUIRE(
+                    src.QueueSupplyUploadRect({ 0, 0, 1, 1 }, &pixels[x], 4));
+                REQUIRE(f.Device.CopyRect(dst, src, 0, 0, 1, 1, x, 0, 1, 1,
+                                          true, false, false));
+            }
+        }
+        CHECK(gpu.drawBatchSubmits == (extended ? 2 : 3));
+        CHECK(gpu.uploadBatchSubmits == (extended ? 1 : 2));
+        CHECK(src.UploadCount() == uploads + width);
+        REQUIRE(dst.Download());
+        CHECK(std::memcmp(pixels.data(), dst.GetScanLineForRead(0),
+                          width * 4) == 0);
+    }
+}
+
+TEST_CASE("window dirty rectangles share a copy pass without filling gaps") {
+    using namespace krkr::sdl::gpu;
+    ManagerFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    // 与 TryDrawDenseWindow 一样，逐块从临时纹理回写全部四通道。
+    constexpr int w = 13, h = 99;
+    tTVPBaseTexture scratch(w, h, 32), window(w, h, 32);
+    const auto pixel = [](int x, int y) { return 0x35120000u + (y << 8) + x; };
+    for(int y = 0; y < h; ++y) {
+        auto *src = static_cast<uint32_t *>(scratch.GetScanLineForWrite(y));
+        auto *dst = static_cast<uint32_t *>(window.GetScanLineForWrite(y));
+        for(int x = 0; x < w; ++x) {
+            src[x] = pixel(x, y);
+            dst[x] = 0xefab9876;
+        }
+    }
+    REQUIRE(scratch.GetTexture()->PrepareForSampling());
+    REQUIRE(window.GetTexture()->PrepareForSampling());
+    FlushPendingUploads();
+    {
+        FrameSample frame;
+        {
+            DrawBatchScope batch;
+            for(int y = 0; y < h; y += 5) {
+                const tTVPRect rect(0, y, w, y + 4);
+                REQUIRE(window.iTVPBaseBitmap::CopyRect(
+                    0, y, &scratch, rect, TVP_BB_COPY_MAIN | TVP_BB_COPY_MASK));
+            }
+        }
+        CHECK(frame.counters.gpu.copyPasses == 1);
+        CHECK(frame.counters.gpu.copyBytes == 20 * 4 * w * 4);
+        CHECK(frame.counters.gpu.drawBatchSubmits == 1);
+        CHECK(frame.counters.gpu.readbackBytes == 0);
+    }
+    for(int y = 0; y < h; ++y) {
+        const auto *row = static_cast<const uint32_t *>(window.GetScanLine(y));
+        for(int x = 0; x < w; ++x)
+            CHECK(row[x] == (y % 5 == 4 ? 0xefab9876u : pixel(x, y)));
+    }
+}
+
+TEST_CASE(
+    "copy pass reuse respects overlap, texture changes, draws and uploads") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+
+    const uint32_t pixels[] = { 11, 22, 33, 44, 55, 66, 77 };
+    const uint32_t other[] = { 12, 23, 34, 45, 56, 67, 78 };
+    Texture src(f.Device, 7, 1, pixels, 28, false);
+    Texture alt(f.Device, 7, 1, other, 28, false);
+    Texture dst(f.Device, 7, 1, pixels, 28, false);
+    REQUIRE(src.Upload());
+    REQUIRE(alt.Upload());
+    REQUIRE(dst.Upload());
+    const auto copy = [&](Texture &to, Texture &from, int dx, int sx) {
+        REQUIRE(f.Device.CopyRect(to, from, sx, 0, 1, 1, dx, 0, 1, 1, true,
+                                  false, false));
+    };
+    {
+        FrameSample frame;
+        const auto &gpu = frame.counters.gpu;
+        {
+            DrawBatchScope batch;
+            copy(dst, src, 0, 0);
+            copy(dst, src, 1, 1);
+            CHECK(gpu.copyPasses == 1);
+            copy(dst, src, 1, 2);
+            CHECK(gpu.copyPasses == 2);
+            copy(dst, alt, 2, 3);
+            copy(src, alt, 0, 4);
+            copy(dst, src, 3, 0);
+            CHECK(gpu.copyPasses == 5);
+            REQUIRE(f.Device.FillRect(dst, 5, 0, 1, 1, 0xff334455));
+            copy(dst, src, 4, 1);
+            CHECK(gpu.copyPasses == 6);
+            REQUIRE(src.QueueSupplyUploadRect({ 0, 0, 1, 1 }, other, 4));
+            copy(dst, src, 6, 0);
+            CHECK(gpu.copyPasses == 8);
+        }
+        CHECK(gpu.drawBatchSubmits == 1);
+        CHECK(gpu.readbackBytes == 0);
+    }
+    REQUIRE(dst.Download());
+    const uint32_t expected[] = { 11, 33, 45, 56, 22, 0xff334455, 12 };
+    CHECK(std::memcmp(dst.GetScanLineForRead(0), expected, sizeof(expected)) ==
+          0);
+}
+
 TEST_CASE("draw pass reuse preserves pixels across clears and target changes") {
     using namespace krkr::sdl::gpu;
     GpuFixture f;
@@ -8489,12 +8696,12 @@ TEST_CASE("GPU light contrast and gaussian blur match the CPU formula") {
 
 TEST_CASE("motion ordered copy preserves barriers and script edits") {
     using namespace krkr::sdl::gpu;
-    using Op = HybridTexture::MotionOp;
+    using Op = HybridTexture::CompositeOp;
     GpuFixture f;
     if(!f.Ready())
         SKIP(f.Why());
     auto &device = f.Device;
-    if(!device.CanBatchMotion())
+    if(!::motion::gpu::CanBatch(device))
         SKIP("Vulkan compact grids or storage blending disabled");
     constexpr int w = 17, h = 13;
     const tTVPRect full(0, 0, w, h), clip(1, 2, 16, 12);
@@ -8511,26 +8718,27 @@ TEST_CASE("motion ordered copy preserves barriers and script edits") {
     REQUIRE(device.EnsureLookupTables());
     // 先创建过 GPU 存储时也不能暴露旧的像素。
     REQUIRE(layer.FillWhole(0xff000000));
-    REQUIRE(layer.DeferMotionGrid(src, points, 2, 2, false, 0));
+    REQUIRE(::motion::gpu::DeferGrid(layer, src, points, 2, 2, false, 0));
     Texture reference(device, w, h, nullptr, 0, false);
     REQUIRE(device.WarpMeshCopy(reference, *src.Gpu(), full, full, points, 2, 2,
                                 false, 0));
     REQUIRE(reference.Download());
     CHECK_FALSE(layer.GpuCurrent());
-    CHECK_FALSE(layer.TryCompositeMotion(&a, full, full, 255, Op::Copy));
+    CHECK_FALSE(layer.TryCompositeDeferred(&a, full, full, 255, Op::Copy));
     points[0] = { w, h };
     FrameSample frame;
     {
         DrawBatchScope batch;
-        CHECK_FALSE(layer.TryCompositeMotion(&src, full, full, 255, Op::Copy));
-        CHECK_FALSE(layer.TryCompositeMotion(&a, full, clip, 255, Op::Copy));
+        CHECK_FALSE(
+            layer.TryCompositeDeferred(&src, full, full, 255, Op::Copy));
+        CHECK_FALSE(layer.TryCompositeDeferred(&a, full, clip, 255, Op::Copy));
         a.AddRef();
-        CHECK_FALSE(layer.TryCompositeMotion(&a, full, full, 255, Op::Copy));
+        CHECK_FALSE(layer.TryCompositeDeferred(&a, full, full, 255, Op::Copy));
         a.Release();
-        REQUIRE(layer.TryCompositeMotion(&a, clip, clip, 255, Op::Copy));
-        REQUIRE(layer.TryCompositeMotion(&b, full, full, 255, Op::Copy));
+        REQUIRE(layer.TryCompositeDeferred(&a, clip, clip, 255, Op::Copy));
+        REQUIRE(layer.TryCompositeDeferred(&b, full, full, 255, Op::Copy));
         REQUIRE(
-            layer.TryCompositeMotion(&b, clip, clip, 255, Op::AlphaOnAlpha));
+            layer.TryCompositeDeferred(&b, clip, clip, 255, Op::AlphaOnAlpha));
         // CPU 在合成提交后改写子层，不得污染已经排队的图像。
         layer.BeginCpuWrite({ 0, 0, 1, 1 }, false);
         auto *row = static_cast<uint8_t *>(layer.GetScanLineForWrite(0));
@@ -8567,9 +8775,9 @@ TEST_CASE("motion ordered copy preserves barriers and script edits") {
         }
     }
     // 整幅覆写不必先物化待丢弃的网格。
-    REQUIRE(layer.DeferMotionGrid(src, points, 2, 2, true, 0));
+    REQUIRE(::motion::gpu::DeferGrid(layer, src, points, 2, 2, true, 0));
     REQUIRE(layer.FillWhole(0xff010203));
-    CHECK_FALSE(layer.HasDeferredMotion());
+    CHECK_FALSE(layer.HasDeferredContent());
     CHECK(src.IsIndependent());
     CHECK(frame.counters.motionMaterialized == 1);
 }
@@ -8580,7 +8788,7 @@ TEST_CASE("motion ordered composition matches separate clipped grid layers") {
     if(!f.Ready())
         SKIP(f.Why());
     auto &device = f.Device;
-    if(!device.CanBatchMotion())
+    if(!::motion::gpu::CanBatch(device))
         SKIP("Vulkan compact grids or storage blending disabled");
 
     constexpr int w = 61, h = 47, sw = 49, sh = 39, dw = 97, dh = 80;
@@ -8599,12 +8807,12 @@ TEST_CASE("motion ordered composition matches separate clipped grid layers") {
     REQUIRE(expected.Upload());
     std::vector<std::unique_ptr<LocalTexture>> storage;
     std::vector<std::unique_ptr<HybridTexture>> layers;
-    auto region = [](int i) {
+    auto region = [=](int i) {
         return BlendRegion{ (i * 13) % 35, (i * 7) % 32, w - 5, h - 4,
                             i % 5,         i % 4,        w - 5, h - 4 };
     };
     auto opacity = [](int i) { return i % 3 == 0 ? 255 : 73 + i * 3; };
-    // 七个角色，各五个部件，覆盖 32 笔批次边界、第二行图集和重叠区域。
+    // 七个角色，各五个部件，覆盖独立采样槽、命令缓冲边界和重叠区域。
     for(int i = 0; i < 35; ++i) {
         std::array<tTVPPointD, 81> points;
         for(int y = 0; y < 9; ++y)
@@ -8619,11 +8827,11 @@ TEST_CASE("motion ordered composition matches separate clipped grid layers") {
             w, h, std::vector<uint8_t>(w * h * 4)));
         layers.emplace_back(
             std::make_unique<HybridTexture>(device, storage.back().get()));
-        REQUIRE(layers.back()->DeferMotionGrid(src, points.data(), 9, 9, i % 2,
-                                               clear));
+        REQUIRE(::motion::gpu::DeferGrid(*layers.back(), src, points.data(), 9,
+                                         9, i % 2, clear));
         REQUIRE(layers.back()->Gpu() == nullptr);
-        REQUIRE(device.DrawMotionGrid(part, *src.Gpu(), points.data(), 9, 9,
-                                      i % 2, clear));
+        REQUIRE(::motion::gpu::DrawGrid(device, part, *src.Gpu(), points.data(),
+                                        9, 9, i % 2, clear));
         const auto op =
             i % 2 ? DstBlendOp::AlphaBlend : DstBlendOp::AlphaBlendD;
         REQUIRE(device.BlendWithDst(expected, part, op, opacity(i), 0, nullptr,
@@ -8636,16 +8844,19 @@ TEST_CASE("motion ordered composition matches separate clipped grid layers") {
             DrawBatchScope batch;
             for(int i = 0; i < 35; ++i) {
                 auto r = region(i);
-                REQUIRE(layers[i]->TryCompositeMotion(
+                REQUIRE(layers[i]->TryCompositeDeferred(
                     &dst, { r.x, r.y, r.x + r.w, r.y + r.h },
                     { r.srcX, r.srcY, r.srcX + r.w, r.srcY + r.h }, opacity(i),
-                    i % 2 == 0 ? HybridTexture::MotionOp::AlphaOnAlpha
-                               : HybridTexture::MotionOp::Alpha));
+                    i % 2 == 0 ? HybridTexture::CompositeOp::AlphaOnAlpha
+                               : HybridTexture::CompositeOp::Alpha));
             }
         }
         CHECK(frame.counters.motionBatchLayers == 35);
-        CHECK(frame.counters.motionBatches == 2);
-        CHECK(frame.counters.gpu.renderPasses == 2);
+        // 每批最多 15 个采样源。引擎命令缓冲在第 32 笔切分时会多一批。
+        CHECK(frame.counters.motionBatches >= 3);
+        CHECK(frame.counters.motionBatches <= 4);
+        CHECK(frame.counters.gpu.renderPasses == 0);
+        CHECK(frame.counters.gpu.copyBytes == 0);
         CHECK(frame.counters.motionMaterialized == 0);
         CHECK(frame.counters.gpu.readbackBytes == 0);
     }
@@ -8664,6 +8875,198 @@ TEST_CASE("motion ordered composition matches separate clipped grid layers") {
                             part.GetScanLineForRead(y), w * 4) == 0);
     layers.clear();
     CHECK(src.IsIndependent());
+}
+
+TEST_CASE("motion ordered atlas offsets preserve fractional grid pixels") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    auto &device = f.Device;
+    if(!::motion::gpu::CanBatch(device))
+        SKIP("Vulkan compact grids or storage blending disabled");
+
+    // 奇数宽高让 20 个网格在图集内跨行并落到不同的横纵偏移。
+    // 目标上的区域互不重叠，Copy 保留全部字节，单独验证光栅化和采样。
+    constexpr int sw = 177, sh = 123, count = 20;
+    constexpr int dw = 4 * 191, dh = 5 * 131;
+    std::vector<uint8_t> pixels(sw * sh * 4);
+    for(size_t i = 0; i < pixels.size(); ++i)
+        pixels[i] = static_cast<uint8_t>((i * 173u) ^ (i >> 5));
+    LocalTexture image(sw, sh, pixels);
+    LocalTexture canvas(dw, dh, std::vector<uint8_t>(dw * dh * 4));
+    HybridTexture src(device, &image), dst(device, &canvas);
+    REQUIRE(dst.EnsureGpu());
+    std::array<std::unique_ptr<LocalTexture>, count> storage;
+    std::array<std::unique_ptr<HybridTexture>, count> layers;
+    std::array<tTVPRect, count> regions;
+    for(int i = 0; i < count; ++i) {
+        const int w = 179 + 2 * (i % 5), h = 125 + 2 * (i % 3);
+        const int left = 191 * (i % 4), top = 131 * (i / 4);
+        regions[i] = { left, top, left + w, top + h };
+        storage[i] = std::make_unique<LocalTexture>(
+            w, h, std::vector<uint8_t>(w * h * 4));
+        layers[i] = std::make_unique<HybridTexture>(device, storage[i].get());
+        const bool linear = i % 2;
+        // 左上保留平移。X 的采样相位紧邻 0.47 或 0.53，Y 远离半格。
+        // 外边缘紧邻 1/256 子像素的舍入边界，其余控制点作非均匀变形。
+        const double epsilon = (i & 4 ? -1. : 1.) / 131072;
+        const double shift = (i & 2 ? -.03 : .03) + epsilon;
+        const double dx = linear ? (.5 + shift) / 32 : shift;
+        const double dy = linear ? .75 / 32 : .25;
+        std::array<tTVPPointD, 81> points;
+        for(int y = 0; y < 9; ++y) {
+            for(int x = 0; x < 9; ++x) {
+                auto &p = points[9 * y + x];
+                p = { sw * x / 8. + dx, sh * y / 8. + dy };
+                if(x > 3 || y > 3) {
+                    p.x += ((17 * x + 13 * y + i * 5) % 31 - 15) * .067;
+                    p.y += ((7 * x + 23 * y + i * 3) % 29 - 14) * .073;
+                }
+                if(!x)
+                    p.x = .5 + 1. / 512 + epsilon;
+                if(!y)
+                    p.y = .5 + 1. / 512 - epsilon;
+            }
+        }
+        REQUIRE(::motion::gpu::DeferGrid(*layers[i], src, points.data(), 9, 9,
+                                         linear, 0x00ffffff));
+    }
+    {
+        FrameSample frame;
+        {
+            DrawBatchScope batch;
+            for(int i = 0; i < count; ++i) {
+                const auto &r = regions[i];
+                REQUIRE(layers[i]->TryCompositeDeferred(
+                    &dst, r, { 0, 0, r.get_width(), r.get_height() }, 255,
+                    HybridTexture::CompositeOp::Copy));
+            }
+        }
+        CHECK(frame.counters.motionBatchLayers == count);
+        CHECK(frame.counters.motionBatches > 0);
+        CHECK(frame.counters.motionBatches <= count / 2);
+        CHECK(frame.counters.motionMaterialized == 0);
+        CHECK(frame.counters.gpu.readbackBytes == 0);
+    }
+    REQUIRE(dst.SyncToSoftware());
+    for(int i = 0; i < count; ++i) {
+        const auto &r = regions[i];
+        REQUIRE(layers[i]->HasDeferredContent());
+        REQUIRE(layers[i]->SyncToSoftware());
+        for(int y = 0; y < r.get_height(); ++y) {
+            const auto *expected =
+                static_cast<const uint8_t *>(layers[i]->GetScanLineForRead(y));
+            const auto *actual = static_cast<const uint8_t *>(
+                                     dst.GetScanLineForRead(r.top + y)) +
+                r.left * 4;
+            const auto *end = expected + r.get_width() * 4;
+            const auto diff = std::mismatch(expected, end, actual);
+            if(diff.first != end) {
+                const auto offset = diff.first - expected;
+                const auto x = offset / 4, channel = offset % 4;
+                CAPTURE(i, x, y, channel);
+                REQUIRE(static_cast<int>(*diff.second) ==
+                        static_cast<int>(*diff.first));
+            }
+        }
+    }
+}
+
+TEST_CASE("motion ordered composition respects intervening engine draws") {
+    using namespace krkr::sdl::gpu;
+    using Op = HybridTexture::CompositeOp;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    auto &device = f.Device;
+    if(!::motion::gpu::CanBatch(device))
+        SKIP("Vulkan compact grids or storage blending disabled");
+
+    constexpr int w = 13, h = 11;
+    const tTVPRect full(0, 0, w, h), fill(1, 2, 11, 9);
+    const tTVPRect from(2, 1, 7, 6), to(4, 3, 9, 8);
+    constexpr uint32_t color = 0xfd123456;
+    std::vector<uint8_t> pixels(w * h * 4), zero(pixels.size());
+    for(size_t i = 0; i < pixels.size(); ++i)
+        pixels[i] = static_cast<uint8_t>(i * 17u);
+    LocalTexture image(w, h, pixels), empty(w, h, zero), canvas(w, h, zero);
+    HybridTexture src(device, &image), layer(device, &empty),
+        dst(device, &canvas);
+    // 偏移四分之一像素，让最近邻对每个目标像素都取同坐标源像素。
+    const tTVPPointD points[] = {
+        { .25, .25 }, { w + .25, .25 }, { .25, h + .25 }, { w + .25, h + .25 }
+    };
+    REQUIRE(dst.EnsureGpu());
+    REQUIRE(::motion::gpu::DeferGrid(layer, src, points, 2, 2, false, 0));
+    FrameSample frame;
+    {
+        DrawBatchScope batch;
+        REQUIRE(layer.TryCompositeDeferred(&dst, full, full, 255, Op::Copy));
+        REQUIRE(device.FillRect(*dst.Gpu(), fill.left, fill.top,
+                                fill.get_width(), fill.get_height(), color));
+        dst.MarkGpuModifiedRect(fill);
+        REQUIRE(layer.TryCompositeDeferred(&dst, to, from, 255, Op::Copy));
+    }
+    CHECK(frame.counters.motionBatches == 2);
+    CHECK(frame.counters.motionBatchLayers == 2);
+    CHECK(frame.counters.motionMaterialized == 0);
+    CHECK(frame.counters.gpu.readbackBytes == 0);
+    REQUIRE(dst.SyncToSoftware());
+    for(int y = 0; y < h; ++y) {
+        const auto *row =
+            static_cast<const uint8_t *>(dst.GetScanLineForRead(y));
+        for(int x = 0; x < w; ++x) {
+            CAPTURE(x, y);
+            const void *expected = pixels.data() + (y * w + x) * 4;
+            if(to.left <= x && x < to.right && to.top <= y && y < to.bottom)
+                expected = pixels.data() +
+                    ((y - to.top + from.top) * w + x - to.left + from.left) * 4;
+            else if(fill.left <= x && x < fill.right && fill.top <= y &&
+                    y < fill.bottom)
+                expected = &color;
+            REQUIRE(std::memcmp(row + 4 * x, expected, 4) == 0);
+        }
+    }
+}
+
+TEST_CASE("motion ordered composition closes before target destruction") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    auto &device = f.Device;
+    if(!::motion::gpu::CanBatch(device))
+        SKIP("Vulkan compact grids or storage blending disabled");
+    const tTVPRect full(0, 0, 4, 4);
+    const tTVPPointD points[] = { { 0, 0 }, { 4, 0 }, { 0, 4 }, { 4, 4 } };
+    LocalTexture image(4, 4, std::vector<uint8_t>(64, 0x93));
+    LocalTexture empty(4, 4, std::vector<uint8_t>(64));
+    HybridTexture src(device, &image), layer(device, &empty);
+    REQUIRE(::motion::gpu::DeferGrid(layer, src, points, 2, 2, false, 0));
+    FrameSample frame;
+    {
+        DrawBatchScope batch;
+        {
+            LocalTexture canvas(4, 4, std::vector<uint8_t>(64));
+            HybridTexture dst(device, &canvas);
+            REQUIRE(layer.TryCompositeDeferred(
+                &dst, full, full, 255, HybridTexture::CompositeOp::Copy));
+        }
+        // 批次仍开放，目标销毁前必须已编码读取子层并写入目标的命令。
+        CHECK(frame.counters.motionBatches == 1);
+        CHECK(frame.counters.motionMaterialized == 0);
+    }
+    // 延迟内容寿命长于渲染器的空闲回收期，仍可在脚本读取时完整物化。
+    const auto before = SnapshotTransferStats().scratchReaps;
+    for(int i = 0; i < 300; ++i)
+        device.AdvanceScratchEpoch();
+    CHECK(SnapshotTransferStats().scratchReaps > before);
+    REQUIRE(layer.HasDeferredContent());
+    REQUIRE(layer.SyncToSoftware());
+    const auto *row = static_cast<const uint8_t *>(layer.GetScanLineForRead(1));
+    CHECK(std::memcmp(row + 4, "\x93\x93\x93\x93", 4) == 0);
+    CHECK(frame.counters.motionMaterialized == 1);
 }
 
 TEST_CASE("motion grid vertex path matches the ordered compute mesh") {
@@ -8686,13 +9089,19 @@ TEST_CASE("motion grid vertex path matches the ordered compute mesh") {
     Texture ref(f.Device, w, h, nullptr, 0, false);
     REQUIRE(src.Upload());
     const tTVPRect clip(0, 0, w, h), source(0, 0, sw, sh);
-    std::array<tTVPPointD, Device::MaxMotionGridPoints> points{};
-    REQUIRE_FALSE(
-        f.Device.DrawMotionGrid(src, src, points.data(), 2, 2, false, clear));
-    REQUIRE_FALSE(
-        f.Device.DrawMotionGrid(dst, src, points.data(), 17, 23, false, clear));
+    std::array<tTVPPointD, ::motion::gpu::MaxGridPoints> points{};
+    REQUIRE_FALSE(::motion::gpu::DrawGrid(f.Device, src, src, points.data(), 2,
+                                          2, false, clear));
     for(auto [cols, rows] :
-        { std::pair{ 2, 2 }, { 9, 9 }, { 6, 13 }, { 16, 24 } }) {
+        { std::pair{ 22, 24 }, { 16, 32 }, { 32, 16 }, { 32, 32 } })
+        REQUIRE_FALSE(::motion::gpu::DrawGrid(f.Device, dst, src, points.data(),
+                                              cols, rows, false, clear));
+    for(auto [cols, rows] : { std::pair{ 2, 2 },
+                              { 9, 9 },
+                              { 6, 13 },
+                              { 16, 24 },
+                              { 21, 21 },
+                              { 21, 24 } }) {
         for(int y = 0; y < rows; ++y)
             for(int x = 0; x < cols; ++x)
                 points[y * cols + x] = {
@@ -8719,12 +9128,12 @@ TEST_CASE("motion grid vertex path matches the ordered compute mesh") {
                     DrawBatchScope batch;
                     // 两笔都需清屏，第二笔覆盖第一笔的清屏色与采样结果。
                     for(unsigned i = 0; i < 2; ++i)
-                        REQUIRE(f.Device.DrawMotionGrid(
-                            dst, src, points.data(), cols, rows,
+                        REQUIRE(::motion::gpu::DrawGrid(
+                            f.Device, dst, src, points.data(), cols, rows,
                             i ? linear : !linear, i ? clear : ~clear));
                     if(mask)
-                        REQUIRE(f.Device.MaskAlpha(dst, src, 2, 3, 0, 0, sw, sh,
-                                                   128, 4, 5));
+                        REQUIRE(::motion::gpu::CutMask(f.Device, dst, src, 2, 3,
+                                                       0, 0, sw, sh));
                 }
                 CHECK(sample.counters.submit.calls == 1);
                 CHECK(sample.counters.gpu.draws == (mask ? 3 : 2));
@@ -8741,6 +9150,75 @@ TEST_CASE("motion grid vertex path matches the ordered compute mesh") {
                                     ref.GetScanLineForRead(y), w * 4) == 0);
         }
     }
+}
+
+TEST_CASE("motion grid sampling matches the mesh near half steps") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    if(!::motion::gpu::CanDrawGrid(f.Device))
+        SKIP("Vulkan compact grids disabled");
+    constexpr int n = 8;
+    const tTVPRect full(0, 0, n, n);
+    std::array<uint32_t, n * n> pixels{};
+    for(int y = 0; y < n; ++y)
+        for(int x = 0; x < n; ++x)
+            pixels[y * n + x] = 0xff000000u | (y * 32u << 8) | x * 32u;
+    Texture src(f.Device, n, n, pixels.data(), n * 4, false);
+    Texture dst(f.Device, n, n, nullptr, 0, false);
+    Texture ref(f.Device, n, n, nullptr, 0, false);
+    REQUIRE(src.Upload());
+    // 只有 X 靠近半格。零逆矩阵使两轴一起按半格取偶，Y 的读值也应变化。
+    // 线性插值以 1/32 像素为一格。1/64 在 0.03 阈值内。
+    // 外侧取 1/4 格，避免光栅化的亚像素取整把 1/16 格重新舍到半格。
+    for(bool linear : { false, true }) {
+        for(double delta : { 1. / 64, 1. / 4 }) {
+            CAPTURE(linear, delta);
+            const double x = linear ? (.5 + delta) / 32 : delta;
+            const double y = linear ? .75 / 32 : .25;
+            const tTVPPointD points[] = {
+                { x, y }, { x + n, y }, { x, y + n }, { x + n, y + n }
+            };
+            REQUIRE(f.Device.WarpMeshCopy(ref, src, full, full, points, 2, 2,
+                                          linear, 0));
+            REQUIRE(::motion::gpu::DrawGrid(f.Device, dst, src, points, 2, 2,
+                                            linear, 0));
+            REQUIRE(dst.Download());
+            REQUIRE(ref.Download());
+            const uint32_t channel =
+                linear ? (delta < .03 ? 48 : 47) : (delta < .03 ? 64 : 32);
+            CHECK(dst.GetPoint(1, 1) == (0xff000000u | channel * 0x101u));
+            for(int row = 0; row < n; ++row)
+                REQUIRE(std::memcmp(dst.GetScanLineForRead(row),
+                                    ref.GetScanLineForRead(row), n * 4) == 0);
+        }
+    }
+}
+
+TEST_CASE("motion grid resources survive device reset and recreation") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    if(!::motion::gpu::CanDrawGrid(f.Device))
+        SKIP("Vulkan compact grids disabled");
+    const tTVPPointD points[] = { { 0, 0 }, { 4, 0 }, { 0, 4 }, { 4, 4 } };
+    const auto draw = [&](uint32_t color) {
+        std::array<uint32_t, 16> pixels{};
+        pixels.fill(color);
+        Texture src(f.Device, 4, 4, pixels.data(), 16, false);
+        Texture dst(f.Device, 4, 4, nullptr, 0, false);
+        REQUIRE(src.Upload());
+        REQUIRE(::motion::gpu::DrawGrid(f.Device, dst, src, points, 2, 2, false,
+                                        0));
+        REQUIRE(dst.Download());
+        REQUIRE(dst.GetPoint(1, 1) == color);
+    };
+    draw(0xff123456);
+    f.Device.Reset();
+    REQUIRE(f.Device.Create());
+    draw(0x78234567);
 }
 
 TEST_CASE(

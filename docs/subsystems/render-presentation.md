@@ -219,6 +219,7 @@ GPU-only 落地后只保留渲染/诊断相关的活开关；已删除或作废�
 |---|---|---|
 | `KRKR2_GPU_PRESENT_FORCE_FAIL` | 关 | 诊断注入：强制 SDL_GPU 呈现初始化失败，验证 error + stderr + exit 1 路径 |
 | `KRKR2_GPU_STATS` | 关 | 打印 `[gpu]`/`[gpu-stats]`/`[gpu-fallback]`/`[gpu-mirror]`/`[glyph-atlas]`/`[motion-stencil]` 等自证与汇总行；计数无条件累加，耗时类字段仅在计时开关下累加。汇总末尾追加每族 `opCalls=`/`opUs=`、传输/管线耗时、`textureKB`/`cpuMirrorKB`/`glyphAtlasKB` 及峰值、`rawTextureKB`（原始 SDL 暂存/权重纹理）与 `rssKB` 及峰值 |
+| `KRKR2_WINDOW_FRAME_PACING` | 开 | 桌面前台同一窗口连续两轮有实时动画请求且成功提交新图层帧后（当前由 MotionPlayer 绘制请求），从 60 Hz 帧预算扣除本轮更新和呈现耗时，余量向上取整等待至多 16 毫秒。超时仍泵事件，不追帧。失焦、暂停、模态、虚拟时钟、控制模式和 Android 沿用各自原有节拍 |
 | `KRKR2_FRAME_STATS` | 关 | 无头与窗口宿主输出 `[frame-stats]`/`[motion-stats]`；窗口另输出 `[frame-rates]` 采样行 |
 | `KRKR2_RENDER_METRICS` | 关 | 输出 `[render-metrics-run]` 运行头与 `[render-metrics]` 逐帧 JSONL（算子族调用/耗时、传输/快照/管线耗时、present/丢帧/帧间隔、纹理/原始纹理/CPU 镜像/图集/网格/RSS 当前/峰值），配合 `tools/trace/render_metrics.py` |
 | `KRKR2_GPU_DEBUG` | 关 | SDL_GPU 验证层 |
@@ -230,8 +231,10 @@ GPU-only 落地后只保留渲染/诊断相关的活开关；已删除或作废�
 | `KRKR2_GPU_WARP_ALPHA` | **开** | 非预乘 `AlphaBlend` 和 `AlphaBlend_d` 的任意几何两趟路径默认放开，后者同时更新目标透明度，供 Motion 透明画布使用；`=0` 仅作诊断退回（退回时记 `warpAlpha` 拒绝） |
 | `KRKR2_GPU_RESIZE_COPY` | **开**（`=0` 仅作诊断） | `SetSize` 的 keepimage 写时复制在 GPU 上做重叠区 1:1 拷贝；默认等尺寸/改尺寸都走 GPU，`=0` 退回 CPU `CpuTexture2D` 行拷贝做对照 |
 | `KRKR2_GPU_MESH` | **开**（`=0` 仅作诊断） | MotionPlayer 曲面/网格由 `gpu_motion_mesh.comp` 直接写入顶点缓冲；`=0` 退回 CPU 生成顶点再上传 |
-| `KRKR2_MOTION_BATCH` | 关 | 在 Vulkan 上延迟整图网格的绘制，跨角色按窗口实际层序合成，要求开启原地混合 |
-| `KRKR2_MOTION_SLA_GRID` | 跟随 `KRKR2_MOTION_BATCH` | 在 Vulkan 上试用精确分层的整图网格直绘，要求开启 GPU 网格、紧凑输入和合并清屏 |
+| `KRKR2_MOTION_BATCH` | **开** | 在 Vulkan 上直接采样子层纹理，跨角色按窗口实际层序合成，要求开启原地混合 |
+| `KRKR2_GPU_CLIENT_BATCH` | 关 | 插件网格直绘可在当前设备和当前绘制作用域内使用最多 64 笔的命令缓冲 |
+| `KRKR2_WINDOW_COALESCE` | **开** | 同轮窗口更新时，跳过符合条件的第二次空合成 |
+| `KRKR2_MOTION_SLA_GRID` | **开** | 在 Vulkan 上使用插件的精确分层整图网格直绘，要求开启 GPU 网格、紧凑输入和合并清屏 |
 | `KRKR2_GPU_MOTION_STENCIL` | 关 | 允许 motionplayer 在自检通过时试用模板路径；默认保留精确图层合成（模板路径与精确路径不等价，见下） |
 | `KRKR2_CAPTURE_OVERLAY` | 关 | 截图包含宿主叠加层（视频/光标；不含 FPS） |
 | `KRKR2_CAPTURE`、`KRKR2_CAPTURE_REFERENCE`、`KRKR2_CAPTURE_FRAMES`、`KRKR2_CAPTURE_SIZE`、`KRKR2_AUTOKEY`、`KRKR2_AUTOCLICK` | 未设置 | 值型变量，不做布尔归一化；仅截帧/合成输入钩子使用 |
@@ -423,18 +426,28 @@ D24S8。macOS M3 上模板自检通过；其他平台需复跑。
   局部裁剪、保留不透明面的 Alpha、源目标相同、模板生效、转场和可能同步读图的位图图层树
   仍先调用 `FillRect`。合并被拒绝时也走原顺序，重试普通网格绘制，必要时回退到逐格仿射。
   `KRKR2_MOTION_MESH_CLEAR=0` 可关闭合并，计时字段见[游戏与交互测试](../guides/game-testing.md)。
-- **精确分层网格直绘**。`PlayerRenderTargets.cpp` 的 `drawSlaGrid` 复用上述目标检查与写时复制，
-  直接把最多 384 个已投影局部点交给同一设备的 `DrawMotionGrid`。顶点着色器按原三角形顺序
-  读取点和计算 UV，复用 `gpu_warp.frag`，省去通用网格缓存查找、计算派发和中间顶点缓冲。
-  单独启用时每项仍绘入独立的真实子图层。启用自适应网格或局部上传、关闭紧凑输入、超出容量、
-  目标不兼容或直绘失败时保留 `Layer::MeshCopy` 路径。
-- **跨角色按序合成**。开启 `KRKR2_MOTION_BATCH=1` 后，`HybridTexture` 持有源图的写时复制引用、
-  局部点、插值方式和清屏色。窗口完成裁剪和写时分离后，`TryGpuCopy` 与 `TryGpuAlphaD` 将连续的
-  1:1 Copy、AlphaBlend、AlphaBlend_d 网格画到同一张 1024×1024 临时图集。切换目标、清屏色不同、
-  空间不足、达到 32 笔或遇到其他绘制时结束当前批。每个部件仍有一次网格绘制。
-  `gpu_motion_batch.comp` 用分块位集筛选候选层，每个线程按原层序处理一个目标像素，
-  每层沿用原整数舍入。脚本读写、遮罩等需要独立像素时绘制完整子层。转场、模板或不支持的设备
-  走原路径。开关和诊断计数见[逐帧统计](../guides/game-testing.md#motionplayer-逐帧统计)。
+- **精确分层网格直绘**。`PlayerRenderTargets.cpp` 的 `drawSlaGrid` 负责目标检查与写时复制。
+  [MotionGpuRenderer.cpp](../../cpp/plugins/motionplayer/MotionGpuRenderer.cpp) 在共享设备上自建管线和采样器。
+  顶点着色器从每轴最多 24 点、总计不超过 512 个局部点按原三角形顺序计算 UV，无需网格缓存查找、计算派发和中间顶点。
+  专用片元着色器只绑定一个源和一组参数，保留零逆矩阵时靠近半格的双轴取偶规则。
+  超出容量或传入曲面程序时，[MotionGpuGeometry.cpp](../../cpp/plugins/motionplayer/MotionGpuGeometry.cpp)
+  将网格或控制点上传到设备，在计算着色器中展开顶点。仿射贴图用四角参数。裁剪后的矩形、遮罩和混合由
+  [MotionGpuSurface.cpp](../../cpp/plugins/motionplayer/MotionGpuSurface.cpp) 处理。
+  模板、部分面积滤波、局部上传及不兼容目标保留原接口。
+- **命令和资源寿命**。`DeviceClient` 在渲染线程借用按序提交的命令缓冲。进入插件前先处理上传，
+  在切换绘制方、目标、读回、批次提交及目标销毁前调用 `EndPass`。插件在这段时间内自行录制 SDL 命令，
+  禁止嵌套引擎绘制。每台设备独立持有插件对象，随空闲资源回收或在设备重置前释放。
+  默认每 32 笔提交。显式开启长批次后，插件网格在本设备和最外层作用域内可让命令缓冲容纳 64 笔。
+  实例、脏矩形和上传队列各自检查容量。连续同源、同目标、互不重叠的矩形拷贝可共用复制通道。
+- **跨角色按序合成**。每层先用原点为零的局部视口绘制到自身纹理，避免图集视口偏移改变光栅覆盖和插值。
+  `HybridTexture::DeferredContent` 记录后续窗口合成所需的引用。连续的 1:1 Copy、AlphaBlend、
+  AlphaBlend_d 通过 `gpu_motion_batch.comp` 一次读取最多 15 个源和一张 RG8 混合表，按分块位集筛选图层，
+  每个像素按原层序逐笔取整。切换目标、达到容量、释放相关纹理或穿插其他绘制时结束当前批。
+  窗口合成不再搬运或重复绘制这些子层。脚本改图和遮罩能直接使用已有像素。
+  开关和计数见[逐帧统计](../guides/game-testing.md#motionplayer-逐帧统计)。
+- **重复窗口请求**。窗口事件队列保留同轮的第二次派发和原有 Show 顺序。只在单管理器窗口已有绘制缓冲、
+  更新区为空、没有待发 `onPaint`、转场或嵌套完成时，跳过重复的图层树遍历和合成。
+  回归探针见 [window_update_coalescing.py](../../tests/smoke/repros/window_update_coalescing.py)。
 - **网格几何顶点缓存** `WarpMeshCopy` 按生成方式、源矩形、网格尺寸与实际生成输入查找设备级 LRU
   （最多 1024 项，专用顶点缓冲上限 16 MiB）。哈希索引只筛选候选，逐项核对几何、生成方式和曲面参数。
   命中后将节点移到链表尾端，淘汰时从表头移除，无需搬移其余网格。
@@ -727,11 +740,13 @@ GPU 合成"；唯一 GPU 管理器恒为 true；`IsSoftware()` 也恒为 true（
   `KRKR2_GLYPH_ATLAS=0` 退回每字形一张纹理），方案与淘汰策略见
   [字形图集方案](../../.agents/notes/proposed/architecture/2026-12-08-glyph-atlas-gpu.md)。
 - **`RemoveConstOpacity`** 的无源矩形调用由单纹理滤镜处理，跳过复制路径的几何拒绝计数。
-- **motionplayer/emoteplayer 遮罩**。`Device::MaskAlpha` 把遮罩录入当前绘制批次。
+- **motionplayer/emoteplayer 遮罩**。支持紧凑网格的 Vulkan 设备上，插件的 `CutMask`
+  可接续同一目标的网格通道。插件使用 `gpu_motion_surface.comp` 处理其他受支持的遮罩，重叠自遮罩先在 GPU 上复制源区域。
+  兼容路径由 `Device::MaskAlpha` 把遮罩录入当前绘制批次。
   源、目标不同且无硬件模板时，复合遮罩（`flags & 4`）用 `gpu_motion_cut.frag` 只写 alpha，
   源 alpha 小于 128 时清零，其余片元丢弃。无需目标快照，可接续同一目标的渲染通道。
   自遮罩从整图快照分别读取源与目标，其余公式用 `gpu_motionmask.frag` 读取目标区域快照。
-  普通快照和绘制在同一命令缓冲内按顺序执行，开启硬件模板时保留单独的快照路径。`KRKR2_GPU_STATS` 归因
+  普通快照和绘制在同一命令缓冲内按顺序执行，开启硬件模板时保留单独的快照路径。仅渲染管理器路径计入
   `MotionAlphaMask` 接管。resize 默认 GPU 拷贝回归在 `sdlgpu_tests`：
   “texture resize keeps the overlap on the GPU by default”与“GPU motion mask matches CPU alpha composition”。
 - **9-patch**：`copy9Patch` 的九区绘制在 GPU（`Device::Patch9` + `gpu_patch9.frag`），标记边框解析
@@ -740,7 +755,8 @@ GPU 合成"；唯一 GPU 管理器恒为 true；`IsSoftware()` 也恒为 true（
 
 ## 着色器生成与 descriptor set 约定
 
-着色器在构建期由 `cpp/core/visual/backend/sdlgpu/gen_shaders.py` 编成 SPIR-V，macOS 另编 MSL 后内嵌，
+所有 `gpu_motion*` 源文件位于 [MotionPlayer 着色器目录](../../cpp/plugins/motionplayer/shaders/)。
+引擎和插件的着色器在构建期由 `cpp/core/visual/backend/sdlgpu/gen_shaders.py` 编成 SPIR-V，macOS 另编 MSL 后内嵌，
 运行时不依赖 glslang/spirv-cross。宿主 `glslang` 来自 vcpkg，macOS 另需宿主 `spirv-cross`；查找在
 `cpp/core/host/CMakeLists.txt`：优先宿主三元组目录；manifest 模式未导出宿主三元组时枚举
 `vcpkg_installed/*/tools`，`glslang` 作为 host 依赖只出现在宿主三元组目录。Windows、Linux、
@@ -769,6 +785,8 @@ spirv-cross 给 MSL 分配的索引，两边改动要一起看。当前对应关
 | `gpu_gauss.frag` | `uSrc`=0、`uWeights`=1 | `Params`=0 |
 | `gpu_motionmask.frag` | `uSrc`=0（蒙版层）、`uDst`=1（目标快照） | `Slot0`=0（`dstX/dstY/srcX/srcY`）、`Slot1`=1（`dstBaseX/dstBaseY/threshold/flags\|stencilType<<8`） |
 | `gpu_motion_cut.frag` | `uSrc`=0（蒙版层） | `Origins`=0（目标与源矩形原点） |
+| `gpu_motion_grid.frag` | `uSrc`=0 | `GridParams`=0（源宽高与双线性开关） |
+| `gpu_motion_quad.vert` | 无 | `Quad`=0（目标尺寸、裁剪与齐次坐标） |
 | `gpu_motion_grid.vert` | 无 | `Grid`=0（网格规格、目标和源尺寸、两点一组的坐标） |
 
 计算着色器的 storage binding 按 SDL_GPU 约定编号：只读 storage buffer 从 set 0 起，读写
@@ -781,7 +799,8 @@ uniform、只读 storage、读写 storage 顺序重排 buffer 索引，并与
 | `gpu_motion_mesh.comp` | `InputData` | `OutputData` | `MotionMeshParams` |
 | `gpu_motion_tween.comp` | `Jobs` | `Values` | `Meta` |
 | `gpu_motion_physics.comp` | `Inputs` | `State`、`Wind`、`Outputs` | `Meta` |
-| `gpu_motion_batch.comp`（Vulkan） | 采样器 `atlas`、`opacityTable`、`negativeMulTable` | 图像 `dst` | `Batch` |
+| `gpu_motion_batch.comp`（Vulkan） | 采样器 `src0` 至 `src14`、`blendTable` | 图像 `dst` | `Batch` |
+| `gpu_motion_surface.comp`（Vulkan） | 采样器 `source`、`blendTable` | 图像 `target` | `Surface` |
 
 Windows（Vulkan）上历史实测通过；GPU-only 当前树只在 macOS 复跑。2026-12-22 新增的三个 MotionPlayer
 计算着色器另在 Windows x64 Debug、Vulkan（GTX 1650）通过单测，macOS Metal 及其他平台未验证。

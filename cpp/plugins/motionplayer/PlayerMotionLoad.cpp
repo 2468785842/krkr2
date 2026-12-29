@@ -200,6 +200,14 @@ namespace motion {
         if(!_runtime) {
             return;
         }
+        // This is the only writer of the private, ordered label table. Its
+        // strings come solely from the immutable PSB root. Live variables,
+        // selectors and bindings are still initialized by the caller.
+        if(_runtime->reloadNodeDefaults && _runtime->activeMotion &&
+           _runtime->activeMotion->root &&
+           _runtime->reloadVariableRoot.lock() == _runtime->activeMotion->root)
+            return;
+        _runtime->reloadVariableRoot.reset();
         _runtime->variableLabelEntries.clear();
         if(!_runtime->activeMotion || !_runtime->activeMotion->root) {
             return;
@@ -209,9 +217,12 @@ namespace motion {
         const auto variableList =
             std::dynamic_pointer_cast<PSB::PSBList>((*root)["variable"]);
         if(!variableList) {
+            if(_runtime->reloadNodeDefaults)
+                _runtime->reloadVariableRoot = root;
             return;
         }
 
+        _runtime->variableLabelEntries.reserve(variableList->size());
         for(const auto &item : *variableList) {
             const auto entryDic =
                 std::dynamic_pointer_cast<PSB::PSBDictionary>(item);
@@ -245,6 +256,8 @@ namespace motion {
 
             _runtime->variableLabelEntries.push_back(std::move(entry));
         }
+        if(_runtime->reloadNodeDefaults)
+            _runtime->reloadVariableRoot = root;
     }
 
     void Player::resetNodeTreeForBuild() {

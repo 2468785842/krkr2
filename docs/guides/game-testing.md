@@ -140,6 +140,9 @@ tslm 的历史双后端测量（2026-12-08，独立构建 `out/macos/team-verify
 末尾追加对应 `rawTextureKB`/`rawTexturePeakKB`/`rssKB`/`rssPeakKB`。字段与
 `tools/trace/render_metrics.py` 的基线/对比用法见 [tools/trace/README.md](../../tools/trace/README.md#逐帧渲染观测krkr2_render_metrics)。
 窗口宿主在 `KRKR2_FRAME_STATS=1` 下每 0.5s 另写 `[frame-rates] fps=… ups=… update_ms=…`。
+实际窗口帧率按采样区间内成功提交交换链的帧数除以实时时长计算。使用单窗口并区分更新次数
+与呈现次数，排除启动和切换场景时段。普通桌面窗口连续绘制 MotionPlayer 时，设 `KRKR2_WINDOW_FRAME_PACING=0`
+可对照原先每轮最多等待 16 毫秒的节拍。无头、虚拟时钟和控制步进不参与这个对照。
 帧统计与渲染观测的计时都是 CPU 墙钟，不代表 GPU 执行时间。
 
 ### 外部 GPU 捕获
@@ -192,7 +195,7 @@ GPU 上传仍在首次使用时进行。
 用 Release 构建、相同场景和分辨率，在真实窗口下打开 `KRKR2_FRAME_STATS=1`。按帧号配对
 `[frame-stats]` 和 `[motion-stats]`，把首次出场和持续动画分开统计。先核对 `frame_total_us`、
 `event_wait_us`、`present_wait_us`、`update_us` 与 `present_us`，再看更新内部的耗时。
-`window_compositions` 与 `window_compose_us` 统计 `tTVPDrawDevice::Update` 的次数和耗时，
+`window_compositions` 与 `window_compose_us` 统计进入 `tTVPDrawDevice::Update` 合成阶段的次数和耗时，
 包含所有图层管理器的更新、回调和嵌套绘制，不含后续 Show 和宿主呈现。不能与 `draw_us` 直接相加。
 把该进程的标准错误保存为 `out/window.log`，用
 [`python tools/trace/motion_ab.py window-log out/window.log --last 300`](../../tools/trace/README.md#motionplayer-普通窗口日志)
@@ -205,7 +208,8 @@ GPU 上传仍在首次使用时进行。
 可能对应前一帧的工作。仅看纹理 `readback_bytes` 为零无法排除这类同步。
 默认合并普通变量、五类控制器和同一时间线内的独立补间。`KRKR2_MOTION_CONTROLLER_BATCH=0`
 可单独关闭这项合并，对比 `motion_tween_reads` 和 `motion_gpu_wait_us`。物理首次上传与首步
-共用一次提交。需要在本帧发布的物理通道仍要等待结果。
+共用一次提交。物理读回字节包括实际请求的通道和静止检查标志。提交后会先准备参数接收者，
+栅栏查询已完成时只计读回，仍需调用等待函数时才计等待。静止复用和仅积分速度时无需读回。
 
 `[frame-stats]` 的 `geometry_us` 记录 `updateEmoteSurfaceGeometry` 的累计墙钟时间，包含构建父链、
 求锚点、网格采样和等待并行任务完成的时间。`grids` 与 `vertices` 记录本帧实际生成的网格数和顶点数。
@@ -234,17 +238,23 @@ GPU 上传仍在首次使用时进行。
 
 | 环境变量 | 分层网格路径 |
 |---|---|
-| `KRKR2_MOTION_BATCH=0`、`KRKR2_MOTION_SLA_GRID=0` | 引擎通用网格接口，默认路径 |
-| `KRKR2_MOTION_BATCH=0`、`KRKR2_MOTION_SLA_GRID=1` | 专用网格直绘，仍写入每个子层 |
-| `KRKR2_MOTION_BATCH=1` | 同时开启直绘和跨角色按序合成。显式指定 `KRKR2_MOTION_SLA_GRID=0` 会禁用两者 |
+| `KRKR2_MOTION_BATCH=0`、`KRKR2_MOTION_SLA_GRID=0` | 引擎通用网格接口，用于对照 |
+| `KRKR2_MOTION_BATCH=0`、`KRKR2_MOTION_SLA_GRID=1` | 插件直绘到独立子层，后续逐层合成 |
+| `KRKR2_MOTION_BATCH=1` | Vulkan 默认按层序直接采样多个子层，每批至多 15 张。显式指定 `KRKR2_MOTION_SLA_GRID=0` 会禁用两者 |
 
-`sla_direct_grids` 是使用专用路径的网格数，`motion_deferred` 是保留为绘制命令的次数。
-`motion_materialized` 统计读图、遮罩等操作要求生成独立像素的次数，可能跨帧发生。
+`sla_direct_grids` 是使用专用路径的网格数，`motion_deferred` 是已绘出独立纹理并登记为可批量合成的次数。
+`motion_materialized` 统计因读图、遮罩等退出批量合成的次数。退出时可复用已有纹理，不表示发生了读回。
 `motion_batch_layers` 和 `motion_batches` 统计实际合成笔数和计算批次，前者除以后者为平均每批笔数。
 同一图层的多个更新区可各记一笔。若前者为零，检查是否为普通窗口、是否启用 Vulkan 原地混合，
-以及遮罩、转场和裁剪是否要求提前生成像素。结合 `render_passes`、`gpu_draws`、
+以及遮罩、转场和裁剪是否要求独立操作。结合 `render_passes`、`gpu_draws`、
 `draw_batch_submits`、`window_compose_us` 检查收益。先核对状态、逐帧哈希、遮挡及脚本读图，
 再关闭统计比较同一段稳定动画的实际 UPS。大范围稀疏更新的批处理成本可能更高。
+
+`KRKR2_GPU_CLIENT_BATCH=1` 将直绘所在作用域的命令缓冲提交上限从 32 扩展为 64。
+更长批次会推迟首批网格送达 GPU，可能增加下一帧同步取回物理通道时的等待。
+`KRKR2_WINDOW_COALESCE=0` 保留同轮中的第二次空合成。
+用 [窗口更新探针](../../tests/smoke/repros/window_update_coalescing.py) 比较重复请求与回调执行次数。
+`window_compose_us` 包含回调里的动画推进和绘制，不能与 `progress_us`、`draw_us` 相加。
 
 全帧的 `mesh_clear_us` 统计网格复制显式调用 `FillRect` 的耗时，`mesh_combined_clears`
 统计并入网格绘制的整层清屏次数。启动时设 `KRKR2_MOTION_MESH_CLEAR=0` 可关闭合并。
@@ -256,7 +266,8 @@ GPU 上传仍在首次使用时进行。
 可单独关闭默认启用的遮罩结果缓存。关闭 SLA 复制缓存也会停用遮罩结果缓存。
 开启帧统计后，`[motion-mask]` 按每次精确 SLA 绘制报告直接裁剪数 `direct` 和走临时层合成的次数 `accumulated`。
 单个遮罩覆盖整个目标且源、目标为不同图层时默认直接裁剪，可用 `KRKR2_MOTION_SLA_DIRECT_MASK=0` 对照。
-`KRKR2_MOTION_SELECTION_CACHE=0` 关闭选帧区间及依赖该区间的局部时间线结果复用。
+`KRKR2_MOTION_NODE_PREFETCH=0` 关闭选帧循环对后续节点数据的预取提示。可比较相同回放的 `selection_us`。
+`KRKR2_MOTION_SELECTION_CACHE=0` 关闭选帧区间、正向跨键续查及依赖该区间的局部时间线结果复用。
 `KRKR2_MOTION_TIMELINE_CACHE=0` 关闭局部时间线与依赖它的节点采样复用。
 `KRKR2_MOTION_NODE_CACHE=0` 单独关闭节点采样和锚点复用。统计中 `reused_samples`
 计入省去选帧与插值的节点访问，其中父级也干净的次数为 `clean_samples`。
@@ -266,6 +277,10 @@ GPU 上传仍在首次使用时进行。
 `selection_us`、`geometry_us`、`progress_us`。前两项包含在推进时间内。
 `KRKR2_MOTION_PARALLEL_ROOTS=0` 关闭同帧多个根播放器之间的网格投影调度，
 `parallel_projection_roots` 只统计确实跨根并行的根数。逐人交替推进和绘制时可以为零。
+`KRKR2_MOTION_PARALLEL_EVAL=0` 关闭前一帧活跃角色的并行局部选帧。
+`parallel_eval_roots` 统计参与准备的根数，`parallel_eval_nodes` 统计参与节点数，
+`parallel_eval_hits` 统计消耗预计算选帧区间的次数。比较开关时关注包含准备工作的 `progress_us` 和整帧耗时。
+`KRKR2_MOTION_GRID_PROJECTION=0` 关闭曲面作业内的投影。`KRKR2_MOTION_FLAT_ITEMS=0` 恢复逐层构建绘制列表。
 `KRKR2_MOTION_PARALLEL_SURFACES=0` 关闭并入网格作业的锚点和角点计算，
 `parallel_surface_batches` 和 `parallel_surface_nodes` 记录相应批数及节点数。
 这些是嵌套子区间，不能相加还原 `sla_copy_us`/`sla_item_us`。
@@ -293,8 +308,10 @@ GPU 上传仍在首次使用时进行。
 十项分别取整，求和与总数可能相差几微秒。已有的 `tree_us` 包含其他建树调用，与这些区间重叠。
 `reload_node_hits` 和 `reload_node_misses` 按非根节点统计所有强制建树对图层默认值缓存的访问，
 包括直接调用 `play` 的路径。启动进程时设 `KRKR2_MOTION_RELOAD_CACHE=0` 可关闭缓存做同二进制对照，
-此时两个计数均为零。此开关也关闭强制建树时的两帧解码缓存。
-`KRKR2_MOTION_BIND_INDEX=0` 关闭变量名到参数序号的索引，保留逐变量遍历。
+此时两个计数均为零。此开关也关闭强制建树时的两帧解码、图层字典字段和变量标签复用。
+开启缓存时，重复加载同一资源、同一动作和同一树形会合并建树调试日志。实际次数看
+`force_reloads`、`trees` 与 `KRKR2_MOTION_TRACE`。
+`KRKR2_MOTION_BIND_INDEX=0` 关闭基础变量和时间线控制输出到参数序号的两套索引，保留逐变量遍历。
 
 测人物出场时，从清空存档的隔离副本启动，单列触发出场的首帧、后续过渡段和同屏稳态帧。
 分别记录帧号、`frame_total_us`、超过 33.33 毫秒的比例和画面哈希。整段耗时包含脚本、资源加载和绘制，
@@ -310,7 +327,7 @@ GPU 上传仍在首次使用时进行。
 | `KRKR2_MOTION_PREDICT_DIRTY` | 0 | 开启求值跟踪时另写 `prediction` 事件，记录预测脏节点数和是否全量 |
 | `KRKR2_MOTION_RETAIN_ITEMS` | 1 | 复用绘制项存储与局部顶点。`retained_items` 计复用的槽，`retained_commands` 计位置、几何和材质相同的局部命令，`changed_vertices` 计重算的网格点 |
 | `KRKR2_MOTION_PROJECTION_CACHE` | 1 | 复用网格投影。`projection_hits`、`projection_misses` 区分沿用与重算 |
-| `KRKR2_MOTION_PARALLEL_CHARACTERS` | 1 | 需要开启投影缓存。`parallel_characters`、`parallel_projection_vertices` 统计提交并行调度的角色数、顶点数 |
+| `KRKR2_MOTION_PARALLEL_CHARACTERS` | 1 | 控制多角色局部选帧和投影。投影需要开启投影缓存。`parallel_characters`、`parallel_projection_vertices` 统计独立投影调度的角色数、顶点数 |
 | `KRKR2_MOTION_MESH_BATCH` | 1 | `merged_mesh_cells` 计合并后省下的绘制次数，`batched_mesh_items` 计共享方法状态的额外网格项 |
 | `KRKR2_MOTION_GROUP_CACHE` | 0 | 依赖 SLA 复制及遮罩缓存。首次只记录键，重复出现才存位图。`group_hits`、`group_stores`、`group_evictions` 分别计组命中、存入、淘汰，`group_bytes` 为各次绘制结束时缓存的 RGBA 字节数之和 |
 | `KRKR2_MOTION_PARTIAL_UPLOAD` | 0 | 实验性稀疏网格上传。GPU 统计的 `meshPartialUploads` 和 `meshPartialBytes` 记录次数和上传字节 |

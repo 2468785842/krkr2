@@ -15,6 +15,7 @@
 #include <algorithm>
 #include "SysInitIntf.h"
 #include "EventIntf.h"
+#include "WindowUpdateDispatch.h"
 #include "WindowIntf.h"
 #include "tjsDictionary.h"
 #include "MsgIntf.h"
@@ -131,19 +132,32 @@ tjs_uint64 tTVPEvent::GetSequence() const { return Sequence; }
 //---------------------------------------------------------------------------
 // tTVPWinUpdateEvent : window update event class
 //---------------------------------------------------------------------------
+static thread_local const iTVPWindow *TVPRepeatingWindow = nullptr;
+
+bool TVPIsRepeatedWindowUpdate(const iTVPWindow *window) {
+    return window && TVPRepeatingWindow == window;
+}
+
 class tTVPWinUpdateEvent {
     tTJSNI_BaseWindow *Window;
+    bool Repeated;
 
 public:
-    tTVPWinUpdateEvent(tTJSNI_BaseWindow *window) { Window = window; }
-
-    tTVPWinUpdateEvent(const tTVPWinUpdateEvent &ref) { Window = ref.Window; }
+    tTVPWinUpdateEvent(tTJSNI_BaseWindow *window, bool repeated) :
+        Window(window), Repeated(repeated) {}
 
     ~tTVPWinUpdateEvent() = default;
 
     void Deliver() const {
-        if(static_cast<tTJSNI_Window *>(Window)->GetVisible())
+        if(static_cast<tTJSNI_Window *>(Window)->GetVisible()) {
+            // 回调会向队列追加元素，可能使 this 失效。
+            struct Scope {
+                const iTVPWindow *saved = TVPRepeatingWindow;
+                ~Scope() { TVPRepeatingWindow = saved; }
+            } scope;
+            TVPRepeatingWindow = Repeated ? Window : nullptr;
             Window->UpdateContent();
+        }
     }
 
     tTJSNI_BaseWindow *GetWindow() const { return Window; }
@@ -559,7 +573,7 @@ void TVPDeliverAllEvents() {
 bool TVPWindowUpdateEventsDelivering = false;
 
 void TVPPostWindowUpdate(tTJSNI_BaseWindow *window) {
-
+    bool repeated = false;
     if(!TVPWindowUpdateEventsDelivering) {
         if(TVPWinUpdateEventQueue.size()) {
             // since duplication is not allowed ...
@@ -581,13 +595,14 @@ void TVPPostWindowUpdate(tTJSNI_BaseWindow *window) {
                     count++;
                     if(count == 2)
                         return;
+                    repeated = true;
                 }
             }
         }
     }
 
     // put into queue.
-    TVPWinUpdateEventQueue.emplace_back(window);
+    TVPWinUpdateEventQueue.emplace_back(window, repeated);
 
     // make sure that the event is to be delivered.
     TVPInvokeEvents();

@@ -18,6 +18,8 @@
 #include "LayerIntf.h"
 #include "LayerManager.h"
 #include "WindowIntf.h"
+#include "WindowUpdateDispatch.h"
+#include "EnvSwitch.h"
 #include "DebugIntf.h"
 
 //---------------------------------------------------------------------------
@@ -580,6 +582,15 @@ void tTVPDrawDevice::RequestInvalidation(const tTVPRect &rect) {
 
 //---------------------------------------------------------------------------
 void tTVPDrawDevice::Update() {
+    // 保留队列和 Show 的顺序。若第一轮 onPaint 内的更新已全部合成，
+    // 第二轮无需再递归两次图层树。多个管理器及自定义管理器沿用原调用。
+    static const bool coalesce =
+        krkr::sdl::EnvSwitchEnabled("KRKR2_WINDOW_COALESCE", true);
+    if(coalesce && Managers.size() == 1 && TVPIsRepeatedWindowUpdate(Window)) {
+        auto *manager = dynamic_cast<tTVPLayerManager *>(Managers.front());
+        if(manager && manager->CanSkipRepeatedWindowUpdate())
+            return;
+    }
     // 窗口合成包含图层回调及其嵌套的绘制和提交，不含后续 Show 和宿主呈现。
     krkr::frame_stats::Timer timer(&krkr::frame_stats::Counters::windowCompose);
     // すべての layer manager の UpdateToDrawDevice を呼ぶ

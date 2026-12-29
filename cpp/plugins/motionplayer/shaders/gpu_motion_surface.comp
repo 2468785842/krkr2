@@ -1,0 +1,144 @@
+#version 450
+
+// 每个 invocation 只写自己的目标像素。同纹理读写时源区域已在上一条复制
+// 命令中冻结，采样坐标与计算输出不会别名。
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D source;
+layout(set = 0, binding = 1) uniform sampler2D blendTable;
+layout(set = 1, binding = 0, rgba8) uniform image2D target;
+layout(std140, set = 2, binding = 0) uniform Surface {
+    ivec2 dst, src;
+    ivec2 extent, sourceExtent;
+    uint op, opacity, color, filterMode;
+    int threshold, flags, stencilType, unused;
+    uvec4 taps[1008];
+} p;
+
+uvec4 readBytes(ivec2 pos) {
+    return uvec4(texelFetch(source, p.src + pos, 0) * 255.0 + 0.5);
+}
+
+// 每个非等长轴按目标坐标存一个 16 位起点和 Q11 次抽头权重。位置与
+// 系数由 CPU 用 double 计算，避免 1/3 等边界在单精度下选到相邻像素。
+ivec2 tap(int offset, int index, bool scaled) {
+    if (!scaled)
+        return ivec2(index, 0);
+    int i = offset + index;
+    uint v = p.taps[i >> 2][i & 3];
+    return ivec2(v & 65535u, v >> 16);
+}
+
+uint sampleSource(ivec2 local) {
+    if (p.filterMode == 0u)
+        return packUnorm4x8(texelFetch(source, p.src + local, 0));
+    if (p.filterMode == 3u) {
+        // AlphaBlend_d 的最近邻直接按 gpu_blend2.frag::uvSrcOf 计算 UV。
+        vec2 scale = vec2(p.sourceExtent) / vec2(p.extent);
+        vec2 pos = vec2(p.src) + (vec2(local) + 0.5) * scale;
+        vec2 uv = pos / vec2(textureSize(source, 0));
+        return packUnorm4x8(textureLod(source, uv, 0.0));
+    }
+    ivec2 x = tap(0, local.x, p.extent.x != p.sourceExtent.x);
+    ivec2 y = tap(p.extent.x == p.sourceExtent.x ? 0 : p.extent.x,
+                  local.y, p.extent.y != p.sourceExtent.y);
+    ivec2 a = ivec2(x.x, y.x);
+    if (p.filterMode == 1u)
+        return packUnorm4x8(texelFetch(source, p.src + a, 0));
+    // 对齐 gpu_resize.frag 的双抽头滤波：水平先降 4 位，垂直分别
+    // 降 16 位再相加，最后保留 8 位。整数放大退化为最近邻。
+    ivec2 b = min(a + 1, p.sourceExtent - 1);
+    uint wx = uint(x.y), wy = uint(y.y);
+    uvec4 top = readBytes(a) * (2048u - wx) + readBytes(ivec2(b.x, a.y)) * wx;
+    uvec4 bottom = readBytes(ivec2(a.x, b.y)) * (2048u - wx) + readBytes(b) * wx;
+    uvec4 sum = (((top >> 4) * (2048u - wy)) >> 16) + (((bottom >> 4) * wy) >> 16);
+    return packUnorm4x8(vec4((sum + 2u) >> 2) / 255.0);
+}
+
+// 同 gpu_blend2.frag 的打包整数运算，保留跨字节进借位与 >>8 截断。
+const uint rb = 0x00ff00ffu, g = 0x0000ff00u, rgb = 0x00ffffffu;
+uint mixRGB(uint d, uint s, uint a) {
+    return (((d & rb) + (((s & rb) - (d & rb)) * a >> 8)) & rb) |
+           (((d & g) + (((s & g) - (d & g)) * a >> 8)) & g);
+}
+uint satAdd(uint d, uint s) {
+    uint carry = (((d & s) << 1) + ((d ^ s) & 0x00fefefeu)) & 0x01010100u;
+    carry = ((carry >> 8) + 0x007f7f7fu) ^ 0x007f7f7fu;
+    return (d + s - carry) | carry;
+}
+uint scaleRGB(uint s, uint a) {
+    return (((s & rb) * a >> 8) & rb) | (((s & g) * a >> 8) & g);
+}
+
+uint composite(uint d, uint s) {
+    uint sa = s >> 24, da = d >> 24;
+    uint a = p.opacity == 255u ? sa : (sa * p.opacity) >> 8;
+    switch (p.op) {
+    case 0u: return s;
+    case 1u: return (s & rgb) | (d & ~rgb);
+    case 2u: break; // Alpha，保留目标 alpha
+    case 3u: { // AlphaOnAlpha
+        if (p.opacity == 255u) {
+            if (sa == 0u) return d;
+            if (sa == 255u || da == 0u) return s;
+        }
+        uvec2 weights = uvec2(texelFetch(blendTable, ivec2(da, a), 0).rg * 255.0 + 0.5);
+        a = weights.x;
+        da = weights.y;
+        break;
+    }
+    case 4u: { // AlphaOnAddAlpha
+        da += a - ((da * a) >> 8);
+        da -= da >> 8;
+        return (da << 24) + satAdd(scaleRGB(d, 255u - a), scaleRGB(s, a));
+    }
+    case 5u: s = satAdd(d, s); break;
+    case 6u: {
+        uint t = ~s;
+        uint n = (((~d & t) << 1) + ((~d ^ t) & 0x00fefefeu)) & 0x01010100u;
+        n = ((n >> 8) + 0x007f7f7fu) ^ 0x007f7f7fu;
+        s = (d | n) - (t | n);
+        break;
+    }
+    case 7u:
+    case 8u: {
+        uint br = ((((d >> 16) & 255u) * (s & 0xff0000u)) & 0xff000000u) |
+                  ((d & 255u) * (s & 255u));
+        uint green = ((d >> 8) & 255u) * (s & g);
+        if (p.op == 8u) {
+            // PsScreen 对绿色另保留一位中间精度。
+            return ((((s & rb) - (br >> 8)) * a >> 8) + (d & rb) & rb) |
+                   ((((s & g) - ((green & 0xff8000u) >> 8)) * a >> 8) + (d & g) & g) |
+                   (da << 24);
+        }
+        s = (br | (green & 0xff0000u)) >> 8;
+        break;
+    }
+    case 9u: return p.color;
+    case 10u: return (d & ~rgb) | (p.color & rgb);
+    case 11u: return d & rgb;
+    case 12u: {
+        // bit 2 优先于低位。复合裁剪固定 128，其他模式按其阈值或乘法处理。
+        if ((p.flags & 4) != 0)
+            da = sa < 128u ? 0u : da;
+        else if (p.flags == 1)
+            da = p.stencilType == 0 ? (int(sa) < p.threshold ? 0u : da) : da * sa / 255u;
+        else if (p.flags == 2)
+            da = p.stencilType == 0 ? (int(sa) >= p.threshold ? 0u : da) : da * (255u - sa) / 255u;
+        return (d & rgb) | (da << 24);
+    }
+    default: return d;
+    }
+    return mixRGB(d, s, a) | (da << 24);
+}
+
+void main() {
+    ivec2 local = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(local, p.extent)))
+        return;
+    ivec2 xy = p.dst + local;
+    uint s = 0u;
+    if (p.op <= 8u || p.op == 12u)
+        s = sampleSource(local);
+    uint d = p.op == 0u ? 0u : packUnorm4x8(imageLoad(target, xy));
+    imageStore(target, xy, unpackUnorm4x8(composite(d, s)));
+}
