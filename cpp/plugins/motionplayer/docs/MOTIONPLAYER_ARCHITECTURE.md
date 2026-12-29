@@ -120,6 +120,31 @@ MotionPlayer 是 M2 Inc. 为 KiriKiri / TVP 提供的 **Motion / E-mote** 插件
 `emoteUsesVariableTimeline` 根据实际变量表决定树的求值时间取 0 还是 `_clipClock`。
 取 0 时 Timeline 和控制器仍能推进，参数变化会改变节点姿态。
 
+[PlayerFrameProgress.cpp](../PlayerFrameProgress.cpp) 的 `advanceEmoteFrame` 保留脚本入口、步长检查和状态转储。
+`advanceEmoteLogic` 先更新时钟与控制器，零步也做输出后处理、眨眼和参数同步。
+`prepareEmoteLayers` 更新变换和物理规则，之后才检查求值计划。
+`runEmotePrepass` 按需计算锚点和相机、积分并重新同步参数。
+`runEmoteFinal` 按原顺序调度图层和子动画，`finishEmoteFrame` 在事件派发前更新边界。
+参数同步把最近四级父对象放在栈上，更深层另存，查找顺序始终从根到叶。
+
+#### 分级视觉采样
+
+[MotionVisualCadence.h](../MotionVisualCadence.h) 的采样时钟默认关闭。
+启用方式和统计字段见[游戏与交互测试](../../../../docs/guides/game-testing.md#motionplayer-分级视觉采样)。
+每次推进仍按原步长执行。根播放器以创建序号分散首次采样后的更新时刻，
+沿用传给 `advanceEmoteFrame` 的毫秒数，保留小数余量，一次调用最多做一次视觉采样决策。
+子动画继承根的决策，子树可独立恢复实时求值，粒子分支总是走精确路径。
+
+[PlayerUpdateGeometry.cpp](../PlayerUpdateGeometry.cpp) 只对 Final 中普通图标（类型 0、11）的非仿射细分网格尝试降频。
+先查精确签名，未命中时检查上次可用的图源、帧槽、尺寸、原点和细分数。
+直接参数驱动、参与遮罩或边界计算、带脚本层对象或地面修正的节点不能沿用旧网格。
+任意角点在任一轴上偏移超过 2 个模型坐标单位或结果非有限时重算。
+这个检查无法限制曲面内部的误差，绘制矩阵放大也会放大偏移。
+
+沿用时仍计算当前锚点和脚本读取的四角，绘制使用同一次采样的四角、网格和 GPU 曲面程序。
+精确网格签名保持不变。含沿用网格的播放器不发布可供下次跳过的 Final 结果。
+直接求值和命中查询不继承上次降频决策。
+
 ### 4.3 物理与相机预求值
 
 | 有启用的物理规则 | 相机速度非零 | Final 之前的求值 |
@@ -132,6 +157,9 @@ MotionPlayer 是 M2 Inc. 为 KiriKiri / TVP 提供的 **Motion / E-mote** 插件
 以头发为例，头部在本帧移动后，物理需要先知道发根的新位置。预求值提供锚点，
 `updateSwingPhysics` 采样后更新发链，再用 `writeEvalOutputValue` 写回控制变量。
 参数重新同步后，Final 使用这些值计算本帧头发姿态。预求值不提交绘制。
+物理专用预遍的曲面阶段在节点索引有效且规则标签一致时，按原节点顺序只访问
+`physicsAnchorCache.closureNodes` 中的锚点，保留同名节点。索引不可用时仍按原路径遍历。
+父级变换、相机约束和子动画的依赖处理保持原顺序。
 
 - [PhysicsControl.cpp](../PhysicsControl.cpp) 管理规则、锚点和风。
   未由脚本提供规则时，动作切换会从快照取得 `bustRules`、`hairRules`、`partsRules`。

@@ -722,7 +722,8 @@ namespace motion {
         }
         _runtime->playingTimelineLabels.resize(writeIndex);
         if(timelineTouched) {
-            noteEvaluationInput(detail::EvaluationInputKind::Timeline);
+            noteEvaluationInput(detail::EvaluationInputKind::Timeline,
+                                /*continuous=*/true);
         }
     }
 
@@ -1200,7 +1201,8 @@ namespace motion {
         }
 
         publishSwingPhysics(frames);
-        noteEvaluationInput(detail::EvaluationInputKind::Physics);
+        noteEvaluationInput(detail::EvaluationInputKind::Physics,
+                            /*continuous=*/true);
     }
 
     void Player::skip() {
@@ -1395,13 +1397,19 @@ namespace motion {
         }
     }
 
-    void Player::noteEvaluationInput(detail::EvaluationInputKind kind) {
+    void Player::noteEvaluationInput(detail::EvaluationInputKind kind,
+                                     bool continuous) {
         if(!_runtime || _runtime->evaluationInProgress) {
             // Evaluation-time writes are derived outputs of the current pass;
             // a reentrant script callback is handled by the
             // snapshot/fingerprint boundary below.
             return;
         }
+        // Normal timeline/physics steps still invalidate exact evaluation,
+        // but must not restart the visual clock. Parameter sync also writes
+        // derived values, so script variables invalidate at the setter.
+        if(!continuous && kind != detail::EvaluationInputKind::Parameter)
+            _visualCadence.invalidate();
         ++detail::evaluationInputVersion(_runtime->inputVersions, kind);
         if(_runtime->evaluationResultKind !=
            detail::EvaluationResultKind::Invalid) {
@@ -2197,6 +2205,25 @@ namespace motion {
         }
 
         const double dtFrames = deltaMs * kMotionFramesPerMillisecond;
+        if(const auto plan = advanceEmoteLogic(dtFrames)) {
+            const bool physics = _runtime->activeMotion && !_physicsDisabled &&
+                !_physics.empty();
+            const bool camera =
+                _cameraVelocityX || _cameraVelocityY || _cameraVelocityZ;
+            if(physics || camera)
+                runEmotePrepass(dtFrames, physics, camera, plan);
+            runEmoteFinal(chooseVisualUpdate(deltaMs, camera), plan);
+        }
+        finishEmoteFrame(objthis);
+        if(dump.enabled())
+            dumpEmoteFrame(dumpFrame);
+    }
+
+    std::shared_ptr<const detail::MotionEvaluationPlan>
+    Player::advanceEmoteLogic(double dtFrames) {
+        krkr::frame_stats::Timer timer(
+            &krkr::frame_stats::Counters::emoteLogic);
+        KRKR2_ZONE("motion.logic");
         _frameLastTime = dtFrames;
         // Same per-frame store reset as the non-emote path: labels not written
         // this frame must not be mistaken for a fresh control value.
@@ -2235,61 +2262,109 @@ namespace motion {
         // 无 variableList 的 emote PSB 仍须推进 body 时间轴。
         _clampedEvalTime =
             detail::emoteUsesVariableTimeline(*_runtime) ? 0.0 : _clipClock;
-        if(!_runtime->nodes.empty()) {
-            // Script setCoord/setScale/setRotate transitions feed the layer
-            // evaluation below, same as the reference's updateTransMat before
-            // its render pass.
-            applyTransformTweens();
-            // Camera integration in the pre-loop has per-pass side effects.
-            // Sync the motion's rule set here so a rule-less motion is not
-            // mistaken for a pending physics update on every frame.
-            const auto *motion = _runtime->activeMotion.get();
-            if(motion && motion != _physicsMotion && !_physicsRulesFromScript) {
-                _physics.reset(motion->bustRules, motion->hairRules,
-                               motion->partsRules);
-                if(_runtime)
-                    ++_runtime->evaluationGeneration.physicsRules;
-                _physicsMotion = motion;
-            }
-            // P0-B plan validation observes the physics rules actually used
-            // by this tick, so build/refresh it only after the lazy sync.
-            const auto plan = ensureMotionEvaluationPlan();
-            const bool hasPhysics =
-                motion && !_physicsDisabled && !_physics.empty();
-            const bool hasCamera =
-                _cameraVelocityX || _cameraVelocityY || _cameraVelocityZ;
-            if(hasPhysics || hasCamera) {
-                using krkr::frame_stats::EvaluationPass;
-                const EvaluationPass pass = hasPhysics && hasCamera
-                    ? EvaluationPass::PhysicsAnchorAndCamera
-                    : (hasPhysics ? EvaluationPass::PhysicsAnchor
-                                  : EvaluationPass::CameraPrepass);
-                {
-                    struct RestoreAnchor {
-                        const detail::EmotePhysics *&target;
-                        const detail::EmotePhysics *previous;
-                        ~RestoreAnchor() { target = previous; }
-                    } restore{ _physicsAnchorPass, _physicsAnchorPass };
-                    _physicsAnchorPass = hasPhysics ? &_physics : nullptr;
-                    krkr::frame_stats::EvaluationPassGuard passGuard(pass);
-                    detail::MotionPhaseGuard prepassPhase("advance.prepass");
-                    KRKR2_ZONE("motion.prepass");
-                    runLayerTaskScheduler(
-                        true, pass, hasPhysics ? &_physics : nullptr, plan);
-                }
-                updateSwingPhysics(dtFrames);
-                syncParameterEntriesFromVariables();
-            }
-            {
-                krkr::frame_stats::EvaluationPassGuard passGuard(
-                    krkr::frame_stats::EvaluationPass::Final);
-                detail::MotionPhaseGuard finalPhase("advance.final");
-                KRKR2_ZONE("motion.final");
-                runLayerTaskScheduler(true,
-                                      krkr::frame_stats::EvaluationPass::Final,
-                                      nullptr, plan);
-            }
+        if(_runtime->nodes.empty())
+            return nullptr;
+        prepareEmoteLayers();
+        // Plan validation must observe the rules selected for this tick.
+        return ensureMotionEvaluationPlan();
+    }
+
+    void Player::prepareEmoteLayers() {
+        // Script setCoord/setScale/setRotate transitions feed the layer
+        // evaluation below, same as the reference's updateTransMat before
+        // its render pass.
+        applyTransformTweens();
+        // Camera integration in the pre-loop has per-pass side effects.
+        // Sync the motion's rule set here so a rule-less motion is not
+        // mistaken for a pending physics update on every frame.
+        const auto *motion = _runtime->activeMotion.get();
+        if(motion && motion != _physicsMotion && !_physicsRulesFromScript) {
+            _physics.reset(motion->bustRules, motion->hairRules,
+                           motion->partsRules);
+            if(_runtime)
+                ++_runtime->evaluationGeneration.physicsRules;
+            _physicsMotion = motion;
         }
+    }
+
+    void Player::runEmotePrepass(
+        double dtFrames, bool hasPhysics, bool hasCamera,
+        const std::shared_ptr<const detail::MotionEvaluationPlan> &plan) {
+        krkr::frame_stats::Timer timer(
+            &krkr::frame_stats::Counters::emotePrepass);
+        using krkr::frame_stats::EvaluationPass;
+        const EvaluationPass pass = hasPhysics && hasCamera
+            ? EvaluationPass::PhysicsAnchorAndCamera
+            : (hasPhysics ? EvaluationPass::PhysicsAnchor
+                          : EvaluationPass::CameraPrepass);
+        {
+            struct RestoreAnchor {
+                const detail::EmotePhysics *&target;
+                const detail::EmotePhysics *previous;
+                ~RestoreAnchor() { target = previous; }
+            } restore{ _physicsAnchorPass, _physicsAnchorPass };
+            _physicsAnchorPass = hasPhysics ? &_physics : nullptr;
+            krkr::frame_stats::EvaluationPassGuard passGuard(pass);
+            detail::MotionPhaseGuard prepassPhase("advance.prepass");
+            KRKR2_ZONE("motion.prepass");
+            runLayerTaskScheduler(
+                true, pass, hasPhysics ? &_physics : nullptr, plan);
+        }
+        updateSwingPhysics(dtFrames);
+        syncParameterEntriesFromVariables();
+    }
+
+    bool Player::needsImmediateVisualUpdate() const {
+        if(_queuing || _noUpdateYet || !_speed || hasActiveTransformTweens() ||
+           _cameraVelocityX || _cameraVelocityY || _cameraVelocityZ)
+            return true;
+        for(const auto &eye : _eyeBlinkStates) {
+            if(eye.blinking)
+                return true;
+        }
+        // Prefer controller output, just like the mouth-control binding.
+        const auto talk = _evalResultValues.find("face_talk");
+        if(talk != _evalResultValues.end())
+            return talk->second != 0.0;
+        const auto base = _variableValues.find("face_talk");
+        return base != _variableValues.end() && base->second != 0.0;
+    }
+
+    detail::VisualUpdate Player::chooseVisualUpdate(double deltaMs,
+                                                    bool camera) {
+        static const unsigned hz =
+            detail::visualRate(std::getenv("KRKR2_MOTION_VISUAL_HZ"));
+        if(!hz || parentPlayer() || _runtime->evaluationInProgress)
+            return detail::VisualUpdate::Exact;
+        const auto visual = _visualCadence.advance(
+            hz, _runtime->debugPlayerId, deltaMs,
+            camera || needsImmediateVisualUpdate(), isAnimationActive());
+        if(auto *stats = krkr::frame_stats::current) {
+            if(visual == detail::VisualUpdate::Hold)
+                ++stats->visualHolds;
+            else
+                ++stats->visualSamples;
+        }
+        return visual;
+    }
+
+    void Player::runEmoteFinal(
+        detail::VisualUpdate visual,
+        const std::shared_ptr<const detail::MotionEvaluationPlan> &plan) {
+        krkr::frame_stats::Timer timer(
+            &krkr::frame_stats::Counters::emoteFinal);
+        krkr::frame_stats::EvaluationPassGuard passGuard(
+            krkr::frame_stats::EvaluationPass::Final);
+        detail::MotionPhaseGuard finalPhase("advance.final");
+        KRKR2_ZONE("motion.final");
+        runLayerTaskScheduler(true, krkr::frame_stats::EvaluationPass::Final,
+                              nullptr, plan, visual);
+    }
+
+    void Player::finishEmoteFrame(iTJSDispatch2 *objthis) {
+        krkr::frame_stats::Timer timer(
+            &krkr::frame_stats::Counters::emoteFinish);
+        KRKR2_ZONE("motion.finish");
         detail::MotionPhaseGuard boundsPhase("advance.bounds");
         calcBounds();
         detail::MotionPhaseGuard eventsPhase("advance.events");
@@ -2301,43 +2376,43 @@ namespace motion {
         if(!parentPlayer()) {
             debugDumpChildStateTree();
         }
+    }
 
-        if(dump.enabled()) {
-            std::string params;
-            params = "[";
-            bool firstParam = true;
-            for(const auto &entry : _runtime->parameterEntries) {
-                if(entry.id.empty()) {
-                    continue;
-                }
-                if(!firstParam) {
-                    params += ",";
-                }
-                firstParam = false;
-                params += fmt::format("[\"{}\",{:.6g}]", entry.id, entry.value);
+    void Player::dumpEmoteFrame(int dumpFrame) {
+        auto &dump = detail::MotionStateDump::instance();
+        std::string params = "[";
+        bool firstParam = true;
+        for(const auto &entry : _runtime->parameterEntries) {
+            if(entry.id.empty()) {
+                continue;
             }
-            params += "]";
-
-            std::string nodes = "[";
-            bool firstNode = true;
-            for(size_t i = 0; i < _runtime->nodes.size(); ++i) {
-                const auto &node = _runtime->nodes[i];
-                if(!firstNode) {
-                    nodes += ",";
-                }
-                firstNode = false;
-                nodes +=
-                    fmt::format("{{\"i\":{},\"pos\":[{:.6g},{:.6g},{:.6g}],"
-                                "\"m\":[{:.6g},{:.6g},{:.6g},{:.6g}]}}",
-                                static_cast<int>(i), node.accumulated.posX,
-                                node.accumulated.posY, node.accumulated.posZ,
-                                node.accumulated.m11, node.accumulated.m12,
-                                node.accumulated.m21, node.accumulated.m22);
+            if(!firstParam) {
+                params += ",";
             }
-            nodes += "]";
-            dump.ret("Player.progress", dumpFrame, "[\"void\",\"\"]");
-            dump.state(dumpFrame, params, nodes);
+            firstParam = false;
+            params += fmt::format("[\"{}\",{:.6g}]", entry.id, entry.value);
         }
+        params += "]";
+
+        std::string nodes = "[";
+        bool firstNode = true;
+        for(size_t i = 0; i < _runtime->nodes.size(); ++i) {
+            const auto &node = _runtime->nodes[i];
+            if(!firstNode) {
+                nodes += ",";
+            }
+            firstNode = false;
+            nodes +=
+                fmt::format("{{\"i\":{},\"pos\":[{:.6g},{:.6g},{:.6g}],"
+                            "\"m\":[{:.6g},{:.6g},{:.6g},{:.6g}]}}",
+                            static_cast<int>(i), node.accumulated.posX,
+                            node.accumulated.posY, node.accumulated.posZ,
+                            node.accumulated.m11, node.accumulated.m12,
+                            node.accumulated.m21, node.accumulated.m22);
+        }
+        nodes += "]";
+        dump.ret("Player.progress", dumpFrame, "[\"void\",\"\"]");
+        dump.state(dumpFrame, params, nodes);
     }
 
     void Player::advanceByMilliseconds(double deltaMs) {

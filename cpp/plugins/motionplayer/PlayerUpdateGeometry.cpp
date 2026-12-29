@@ -12,8 +12,9 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cstring>
+#include <cmath>
 #include <cstddef>
+#include <cstring>
 #include <system_error>
 #include <type_traits>
 #include <xxhash.h>
@@ -32,6 +33,47 @@ namespace motion {
                           sizeof(int) + 46 * sizeof(float) + sizeof(uint32_t) +
                               4 * sizeof(int32_t));
             return XXH64(&entry, bytes, seed);
+        }
+
+        // Zero breaks continuity on hidden, interactive or non-icon frames.
+        // This is separate from the exact surface signature: a held grid
+        // must never be tagged with the newly evaluated curve.
+        std::uint64_t visualIconKey(const detail::MotionNode &node,
+                                    const std::string &src) {
+            if((node.nodeType != 0 && node.nodeType != 11) ||
+               node.renderTreeFlag200 || node.forceVisible ||
+               !node.accumulated.visible || !node.accumulated.active ||
+               !node.accumulated.opacity || node.tjsLayerObject ||
+               node.groundCorrection || (node.stencilType & ~1) != 0 ||
+               node.stencilCompositeMaskReferenced ||
+               !node.surfaceMaskRefs.empty() || node.parameterizeIndex >= 0 ||
+               node.timelineParameterOverride || node.flags ||
+               node.interpolatedCache.src != src)
+                return 0;
+            const double rect[] = { node.clipW, node.clipH, node.originX,
+                                    node.originY };
+            const auto frame =
+                static_cast<std::uint64_t>(node.activeSlot().frameIndex);
+            const auto key = XXH64(src.data(), src.size(), frame);
+            return XXH64(rect, sizeof(rect), key);
+        }
+
+        bool holdVisualMesh(detail::MotionNode &node,
+                            const std::vector<surface::SurfaceEntry> &chain) {
+            if(!node.surfaceMeshCacheActive ||
+               node.surfaceMeshCachePoints.empty())
+                return false;
+            std::array<float, 8> corners;
+            surface::buildRectCorners(chain, corners);
+            // A large movement or a non-finite coordinate requires the full
+            // grid. This only bounds corner drift, not interior deformation.
+            for(size_t i = 0; i < corners.size(); ++i) {
+                if(!(std::abs(corners[i] - node.surfaceMeshCacheVertices[i]) <=
+                     2.0f))
+                    return false;
+            }
+            std::copy(corners.begin(), corners.end(), node.vertices);
+            return true;
         }
     } // namespace
 
@@ -831,7 +873,7 @@ namespace motion {
     // corners/mesh are evaluated from its complete ancestor renderMethod stack
     // (layout/blank/Bezier bp surfaces, including parent nodes of child
     // motions), and the same stack center supplies the physics anchor.
-    void Player::updateEmoteSurfaceGeometry() {
+    void Player::updateEmoteSurfaceGeometry(detail::VisualUpdate visual) {
         KRKR2_ZONE("motion.geometry");
         krkr::frame_stats::Timer geometryTimer(
             &krkr::frame_stats::Counters::geometry);
@@ -845,6 +887,23 @@ namespace motion {
         if(nodes.empty() || !detail::isEmoteLikeMotion(*_runtime)) {
             return;
         }
+
+        const bool finalPass =
+            _runtime->activeEvaluationPass == detail::EvaluationPass::Final;
+        if(finalPass)
+            _runtime->hasHeldVisualMesh = false;
+
+        // computeAnchorClosure records every matching label (including
+        // duplicates) in node order. Skip the full scan only for the same
+        // live rule set and indexed tree. Camera-only passes stay complete.
+        const auto &anchors = _runtime->physicsAnchorCache;
+        const bool indexedAnchors = _physicsAnchorPass &&
+            _runtime->activeAnchorRules == _physicsAnchorPass &&
+            _runtime->anchorClosureActive && _runtime->hasNodeIndex() &&
+            anchors.valid && anchors.closureReady &&
+            anchors.labels == _physicsAnchorPass->anchorBaseLayers();
+        if(indexedAnchors && anchors.closureNodes.empty())
+            return;
 
         auto makeRootEntry = [](const detail::MotionNode &root) {
             surface::SurfaceEntry e;
@@ -1190,7 +1249,12 @@ namespace motion {
         infos.reserve(16);
         const bool closureActive = _runtime->anchorClosureActive &&
             _runtime->anchorClosureMask.size() == nodes.size();
-        for(size_t ni = 1; ni < nodes.size(); ++ni) {
+        const size_t visitCount =
+            indexedAnchors ? anchors.closureNodes.size() : nodes.size() - 1;
+        for(size_t i = 0; i < visitCount; ++i) {
+            const size_t ni = indexedAnchors
+                ? static_cast<size_t>(anchors.closureNodes[i])
+                : i + 1;
             if(closureActive && !_runtime->anchorClosureMask[ni]) {
                 continue;
             }
@@ -1198,9 +1262,14 @@ namespace motion {
             // The pre-physics pass only needs the surface centers requested
             // by the integrators. Reuse the already rendered mesh/shape data
             // for every other node until the final pass of this tick.
-            if(_physicsAnchorPass &&
+            if(_physicsAnchorPass && !indexedAnchors &&
                !_physicsAnchorPass->needsAnchor(node.layerName)) {
                 continue;
+            }
+            const auto previousKey = node.visualMeshKey;
+            if(finalPass && previousKey) {
+                node.visualMeshKey = 0;
+                node.visualMeshHeld = false;
             }
             node.surfaceMaskRefs.clear();
             if(node.activeSlot().done && !node.hasSource) {
@@ -1392,14 +1461,31 @@ namespace motion {
                     div = 254;
                 }
                 const std::uint64_t signature = surfaceKey(div, 0);
-                if(node.surfaceMeshCacheValid &&
-                   node.surfaceMeshCacheSignature == signature &&
-                   node.surfaceMeshCacheDivision == div) {
-                    if(auto *stats = krkr::frame_stats::current)
-                        ++stats->meshHits;
-                    std::copy(node.surfaceMeshCacheVertices.begin(),
-                              node.surfaceMeshCacheVertices.end(),
-                              node.vertices);
+                const bool cached = node.surfaceMeshCacheValid &&
+                    node.surfaceMeshCacheDivision == div;
+                const bool exact =
+                    cached && node.surfaceMeshCacheSignature == signature;
+                if(finalPass && visual != detail::VisualUpdate::Exact &&
+                   !isSurfaceShape) {
+                    node.visualMeshKey = visualIconKey(node, src);
+                    if(visual == detail::VisualUpdate::Hold && cached &&
+                       !exact && previousKey &&
+                       node.visualMeshKey == previousKey &&
+                       holdVisualMesh(node, chain)) {
+                        node.visualMeshHeld = true;
+                        _runtime->hasHeldVisualMesh = true;
+                        if(auto *stats = krkr::frame_stats::current)
+                            ++stats->visualMeshReuses;
+                    }
+                }
+                if(exact || (finalPass && node.visualMeshHeld)) {
+                    if(exact) {
+                        if(auto *stats = krkr::frame_stats::current)
+                            ++stats->meshHits;
+                        std::copy(node.surfaceMeshCacheVertices.begin(),
+                                  node.surfaceMeshCacheVertices.end(),
+                                  node.vertices);
+                    }
                     node.meshDivX = node.surfaceMeshCacheDivX;
                     node.meshDivY = node.surfaceMeshCacheDivY;
                     node.surfaceMeshActive = node.surfaceMeshCacheActive;

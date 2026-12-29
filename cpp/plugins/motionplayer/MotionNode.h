@@ -153,6 +153,8 @@ namespace motion::detail {
         // 精确 sdl3 曲面链求值结果（emote 节点每帧由
         // updateEmoteSurfaceGeometry 填充，绘制/物理锚点共用）。
         bool surfaceMeshActive = false;
+        // On a held tick vertices still contain the live script corners.
+        bool visualMeshHeld = false;
         bool surfaceGeometryValid = false;
         std::vector<std::string> stencilCompositeMaskLayerList;
         // sdl3 maskTarget 语义：本节点祖先 type12 引用的蒙版节点
@@ -172,7 +174,9 @@ namespace motion::detail {
         std::uint64_t surfaceAnchorSignature = 0;
         // Last owned-icon surface mesh result. Later phases overwrite
         // meshControlPoints/vertices each frame, so the cache owns a copy and
-        // restores it only when the complete chain state is bit-identical.
+        // restores it on an exact hit or an explicit visual hold. Neither
+        // case changes the signature of the last computed grid.
+        std::uint64_t visualMeshKey = 0;
         std::shared_ptr<const krkr::mesh::Surface> gpuSurface;
         bool surfaceMeshCacheValid = false;
         std::uint64_t surfaceMeshCacheSignature = 0;

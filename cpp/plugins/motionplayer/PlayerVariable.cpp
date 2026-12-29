@@ -7,6 +7,7 @@
 #include "ncbind.hpp"
 
 #include <algorithm>
+#include <array>
 #include <string_view>
 
 using namespace motion::internal;
@@ -605,10 +606,18 @@ namespace motion {
         }
         // Parameter sync cannot call script or replace a parent. Resolve the
         // weak owner links once per pass, never across a reload or callback.
-        std::vector<const Player *> parents;
+        // Store the nearest four parents in root-first order on the stack.
+        // A deeper chain keeps its outer ancestors in reverse visit order.
+        std::array<const Player *, 4> parents;
+        auto first = parents.end();
+        std::vector<const Player *> outer;
         if(!_runtime->parameterEntries.empty()) {
-            for(auto *p = parentPlayer(); p; p = p->parentPlayer())
-                parents.push_back(p);
+            for(auto *p = parentPlayer(); p; p = p->parentPlayer()) {
+                if(first != parents.begin())
+                    *--first = p;
+                else
+                    outer.push_back(p);
+            }
         }
         bool changed = false;
         for(auto &entry : _runtime->parameterEntries) {
@@ -621,7 +630,8 @@ namespace motion {
                 return lookup.find(p->_evalResultValues, raw) ||
                     lookup.find(p->_variableValues, raw);
             };
-            if(std::none_of(parents.rbegin(), parents.rend(), match))
+            if(std::none_of(outer.rbegin(), outer.rend(), match) &&
+               std::none_of(first, parents.end(), match))
                 match(this);
             const double value = normalizeParameterValue(entry, raw);
             if(entry.value != value || entry.mode != 1) {
@@ -1033,6 +1043,7 @@ namespace motion {
                                   key, value, transition, ease));
         }
 
+        _visualCadence.invalidate();
         setVariableResolvedWeight(key, value, transition,
                                   variableEaseWeight(ease));
 
@@ -1221,6 +1232,7 @@ namespace motion {
         const int mode = (numparams >= 3 && param[2])
             ? static_cast<int>(param[2]->AsInteger())
             : 0;
+        self->_visualCadence.invalidate();
         self->writeEvalResultValue(key, mode, param[1]->AsReal());
         self->_emoteDirty = true;
         return TJS_S_OK;

@@ -309,7 +309,7 @@ HeadlessHost：延迟取帧、GPU 快照/Download、帧哈希
 
 | 机制 | 位置/开关 | 能回答的问题 | 口径与限制 |
 |---|---|---|---|
-| Tracy zone | `cpp/core/common/Krkr2Profile.h`，`KRKR2_ENABLE_TRACY=ON`，`windows-tracy`/`macos-tracy` 预设 | 每帧/算子分支在**调用线程**上花了多少 CPU 时间；34 个名称、47 个调用点（P1 增 `render.gpu.fill`/`pipeline`/`supply_upload`） | 仅 CPU 区间；`engine.frame`/`FrameMark` 不含 `Present()`；没有 GPU 时间戳；预设只覆盖 Windows/macOS，CI 不构建 Tracy。 |
+| Tracy zone | `cpp/core/common/Krkr2Profile.h`，`KRKR2_ENABLE_TRACY=ON`，`windows-tracy`/`macos-tracy` 预设 | 每帧/算子分支在**调用线程**上花了多少 CPU 时间；36 个名称、49 个调用点（P1 增 `render.gpu.fill`/`pipeline`/`supply_upload`） | 仅 CPU 区间；`engine.frame`/`FrameMark` 不含 `Present()`；没有 GPU 时间戳；预设只覆盖 Windows/macOS，CI 不构建 Tracy。 |
 | `[gpu-stats]` 汇总 | `KRKR2_GPU_STATS=1`，`SdlGpu.cpp` 的 `FormatGpuStats`，退出时 `atexit` | 原有传输/快照/批处理/管线/族/fallback 字段，加上 P1 末尾追加的每族 `opCalls`/`opUs`、`uploadUs`/`readbackUs`/`pipelineBuildUs`、纹理/镜像/图集/原始暂存与权重/进程 RSS 当前与峰值 KB（`rawTextureKB`/`rssKB` 等） | 进程级累计，只在正常退出打印；失败/被杀进程丢汇总；快照计数/字节已改无条件累加，耗时类仅在计时开关打开时累加；`bytes` 以整数 MiB 打印；常驻原始 SDL 暂存/权重纹理计入 `textureKB` 并在 `rawTextureKB` 给出子集，进程 RSS 在打印/逐帧采样时更新。 |
 | `[gpu-fallback]` / `[gpu] 接管` / `[gpu-mirror]` | 同一统计开关；拒绝/首次接管/镜像日志 | 哪些方法/类别被拒；哪些名字实际接管过；镜像释放/重建 | 拒绝是异常路径；接管只是一次性名字集合；没有成功次数、覆盖像素面积或耗时。 |
 | `[frame-stats]` / `[motion-stats]` / `[render-metrics]` | `KRKR2_FRAME_STATS=1`、`KRKR2_RENDER_METRICS=1`；窗口与无头宿主逐帧输出 | `update_us/present_us/...`、motion 阶段、submit/wait/acquire；render-metrics 输出带 schema/运行头的 JSONL（算子族/耗时/内存/present） | 嵌套计时不能相加；`submit_us`/`wait_us` 等为 CPU 调用时间，不是 GPU 执行时间；不覆盖字体/解码/TJS 的独立分解。 |
@@ -317,11 +317,11 @@ HeadlessHost：延迟取帧、GPU 快照/Download、帧哈希
 | 场景/算子探针 | `tools/trace/scene_matrix.py`、`gpu_authority_probe.py`、`window_perf.py`、`window_parity.py`、`text_parity.py`、`imageops_repro.py` 等 | 覆盖率静态校验、GPU 搬运计数、窗口/无头对拍、同后端重复性、性能粗测 | `scene_matrix` 是静态解析并核对 `GpuOperatorRegistry.cpp` 的 62 名全集；20 个方法无 live scene 或为直接/阻塞项（见矩阵 note）；`gpu_authority_probe` 三档均按产品默认显式钉 `KRKR2_GPU_RESIZE_COPY=1` 并移除已作废开关，`hardware-copy1`/`hardware-copy1-resize` 仅为历史别名；`window_perf` 只给进程墙钟/CPU 粗测；`window_parity` 杀进程所以拿不到 atexit 汇总；`text_parity` 默认不强制接管证据；`scene_matrix` 的说明仍引用已删除的 `IsSoftware()` 翻转风险。 |
 | 报告与备注 | `.agents/reports/2026-12-17-*.json`、`notes/implemented/performance/` | 同机 A/B 的原始数据、构建指纹与限制 | 四份 12-17 报告都是 `fa6feb0d` 上方 dirty working tree、非严格交错、依赖忽略目录 `out/pair` 的临时脚本/临时插装/xctrace；不是 HEAD 的干净基线，也不是全平台证据。 |
 
-当前共有 **47 个 `KRKR2_ZONE` 调用点/34 个名称**（另有 `KRKR2_FRAME_END` 一处）：
+当前共有 **49 个 `KRKR2_ZONE` 调用点/36 个名称**（另有 `KRKR2_FRAME_END` 一处）：
 `engine.frame`、`engine.present.gpu`、`render.gpu.{blend2×5, warp×2, filter×3, copyrect×3,
 upload×2, colormap, univtrans, readback, resample, snapshot, fill×4, pipeline, supply_upload}`、
 `tvp.AffineBlt`、`motion.progress/draw`、`motion.draw.{dispatch,canvas,sla,sla.prepare,
-sla.commands,sla.update}`、`motion.{plan,prepass,final,find,bind,selection,geometry}`、
+sla.commands,sla.update}`、`motion.{logic,plan,prepass,final,finish,find,bind,selection,geometry}`、
 `render.items.prepare`、`render.cmd.{build,execute}`。2026-12-23 P1 已补 fill/管线构建/供给上传和
 对应命名表；`render.gpu.upload` 仍只覆盖两个特定分支，不是所有 `EnsureGpu`。
 

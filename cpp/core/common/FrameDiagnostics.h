@@ -98,6 +98,9 @@ namespace krkr::frame_stats {
         unsigned presentDepth = 0, presentReady = 0;
         unsigned long long clearRestoreBytes = 0;
         Metric progress, draw, selection, geometry, tree;
+        Metric emoteLogic, emotePrepass, emoteFinal, emoteFinish;
+        // 限频时按根播放器统计采样决策，按网格统计实际沿用的结果。
+        unsigned visualSamples = 0, visualHolds = 0, visualMeshReuses = 0;
         Metric bind, sla, slaPrepare, slaCommands, slaItem, slaCopy, slaMask,
             slaUpdate;
         // 5a 前置拆解：slaCopy 内部细分（源获取、尺寸调整、网格点构建、
@@ -445,7 +448,10 @@ namespace krkr::frame_stats {
             "motion_deferred=%u motion_materialized=%u "
             "motion_batch_layers=%u motion_batches=%u "
             "parallel_eval_roots=%u parallel_eval_nodes=%u "
-            "parallel_eval_hits=%u\n",
+            "parallel_eval_hits=%u "
+            "emote_logic_us=%.3f emote_prepass_us=%.3f "
+            "emote_final_us=%.3f emote_finish_us=%.3f "
+            "visual_samples=%u visual_holds=%u visual_mesh_reuses=%u\n",
             frame, m.entries,
             m.calls[static_cast<unsigned>(MotionCallKind::FrameProgress)],
             m.calls[static_cast<unsigned>(MotionCallKind::UpdateLayers)],
@@ -508,7 +514,10 @@ namespace krkr::frame_stats {
             s.parallelProjectionRoots, s.parallelSurfaceBatches,
             s.parallelSurfaceNodes, s.motionDeferred, s.motionMaterialized,
             s.motionBatchLayers, s.motionBatches, s.parallelEvalRoots,
-            s.parallelEvalNodes, s.parallelEvalHits);
+            s.parallelEvalNodes, s.parallelEvalHits, s.emoteLogic.ns / 1e3,
+            s.emotePrepass.ns / 1e3, s.emoteFinal.ns / 1e3,
+            s.emoteFinish.ns / 1e3, s.visualSamples, s.visualHolds,
+            s.visualMeshReuses);
         std::fflush(out);
     }
 } // namespace krkr::frame_stats

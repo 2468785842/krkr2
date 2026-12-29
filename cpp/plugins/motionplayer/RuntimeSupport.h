@@ -648,6 +648,7 @@ namespace motion::detail {
         std::vector<std::uint8_t> anchorClosureMask;
         bool anchorClosureActive = false;
         bool evaluationInProgress = false;
+        bool hasHeldVisualMesh = false;
         // Per-process stable diagnostic identity (creation order), used by
         // opt-in tree/random/evaluation traces and child state dumps.
         std::uint64_t debugPlayerId = 0;

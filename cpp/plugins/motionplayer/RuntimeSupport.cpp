@@ -1575,6 +1575,7 @@ namespace motion::detail {
     }
 
     void resetNodeTreeKeepRoot(PlayerRuntime &runtime) {
+        runtime.hasHeldVisualMesh = false;
         runtime.characterSamples.reset();
         runtime.indexedNodeCount = 0;
         runtime.treeBuilt = false;
