@@ -230,7 +230,8 @@ GPU-only 落地后只保留渲染/诊断相关的活开关；已删除或作废�
 | `KRKR2_GPU_WARP_ALPHA` | **开** | 非预乘 `AlphaBlend` 和 `AlphaBlend_d` 的任意几何两趟路径默认放开，后者同时更新目标透明度，供 Motion 透明画布使用；`=0` 仅作诊断退回（退回时记 `warpAlpha` 拒绝） |
 | `KRKR2_GPU_RESIZE_COPY` | **开**（`=0` 仅作诊断） | `SetSize` 的 keepimage 写时复制在 GPU 上做重叠区 1:1 拷贝；默认等尺寸/改尺寸都走 GPU，`=0` 退回 CPU `CpuTexture2D` 行拷贝做对照 |
 | `KRKR2_GPU_MESH` | **开**（`=0` 仅作诊断） | MotionPlayer 曲面/网格由 `gpu_motion_mesh.comp` 直接写入顶点缓冲；`=0` 退回 CPU 生成顶点再上传 |
-| `KRKR2_MOTION_SLA_GRID` | 关 | 在 Vulkan 上试用精确分层的整图网格直绘，要求开启 GPU 网格、紧凑输入和合并清屏 |
+| `KRKR2_MOTION_BATCH` | 关 | 在 Vulkan 上延迟整图网格的绘制，跨角色按窗口实际层序合成，要求开启原地混合 |
+| `KRKR2_MOTION_SLA_GRID` | 跟随 `KRKR2_MOTION_BATCH` | 在 Vulkan 上试用精确分层的整图网格直绘，要求开启 GPU 网格、紧凑输入和合并清屏 |
 | `KRKR2_GPU_MOTION_STENCIL` | 关 | 允许 motionplayer 在自检通过时试用模板路径；默认保留精确图层合成（模板路径与精确路径不等价，见下） |
 | `KRKR2_CAPTURE_OVERLAY` | 关 | 截图包含宿主叠加层（视频/光标；不含 FPS） |
 | `KRKR2_CAPTURE`、`KRKR2_CAPTURE_REFERENCE`、`KRKR2_CAPTURE_FRAMES`、`KRKR2_CAPTURE_SIZE`、`KRKR2_AUTOKEY`、`KRKR2_AUTOCLICK` | 未设置 | 值型变量，不做布尔归一化；仅截帧/合成输入钩子使用 |
@@ -425,8 +426,15 @@ D24S8。macOS M3 上模板自检通过；其他平台需复跑。
 - **精确分层网格直绘**。`PlayerRenderTargets.cpp` 的 `drawSlaGrid` 复用上述目标检查与写时复制，
   直接把最多 384 个已投影局部点交给同一设备的 `DrawMotionGrid`。顶点着色器按原三角形顺序
   读取点和计算 UV，复用 `gpu_warp.frag`，省去通用网格缓存查找、计算派发和中间顶点缓冲。
-  每项仍绘入独立的真实子图层。启用自适应网格或局部上传、关闭紧凑输入、超出容量、
+  单独启用时每项仍绘入独立的真实子图层。启用自适应网格或局部上传、关闭紧凑输入、超出容量、
   目标不兼容或直绘失败时保留 `Layer::MeshCopy` 路径。
+- **跨角色按序合成**。开启 `KRKR2_MOTION_BATCH=1` 后，`HybridTexture` 持有源图的写时复制引用、
+  局部点、插值方式和清屏色。窗口完成裁剪和写时分离后，`TryGpuCopy` 与 `TryGpuAlphaD` 将连续的
+  1:1 Copy、AlphaBlend、AlphaBlend_d 网格画到同一张 1024×1024 临时图集。切换目标、清屏色不同、
+  空间不足、达到 32 笔或遇到其他绘制时结束当前批。每个部件仍有一次网格绘制。
+  `gpu_motion_batch.comp` 用分块位集筛选候选层，每个线程按原层序处理一个目标像素，
+  每层沿用原整数舍入。脚本读写、遮罩等需要独立像素时绘制完整子层。转场、模板或不支持的设备
+  走原路径。开关和诊断计数见[逐帧统计](../guides/game-testing.md#motionplayer-逐帧统计)。
 - **网格几何顶点缓存** `WarpMeshCopy` 按生成方式、源矩形、网格尺寸与实际生成输入查找设备级 LRU
   （最多 1024 项，专用顶点缓冲上限 16 MiB）。哈希索引只筛选候选，逐项核对几何、生成方式和曲面参数。
   命中后将节点移到链表尾端，淘汰时从表头移除，无需搬移其余网格。
@@ -773,6 +781,7 @@ uniform、只读 storage、读写 storage 顺序重排 buffer 索引，并与
 | `gpu_motion_mesh.comp` | `InputData` | `OutputData` | `MotionMeshParams` |
 | `gpu_motion_tween.comp` | `Jobs` | `Values` | `Meta` |
 | `gpu_motion_physics.comp` | `Inputs` | `State`、`Wind`、`Outputs` | `Meta` |
+| `gpu_motion_batch.comp`（Vulkan） | 采样器 `atlas`、`opacityTable`、`negativeMulTable` | 图像 `dst` | `Batch` |
 
 Windows（Vulkan）上历史实测通过；GPU-only 当前树只在 macOS 复跑。2026-12-22 新增的三个 MotionPlayer
 计算着色器另在 Windows x64 Debug、Vulkan（GTX 1650）通过单测，macOS Metal 及其他平台未验证。

@@ -194,12 +194,18 @@ GPU 上传仍在首次使用时进行。
 `event_wait_us`、`present_wait_us`、`update_us` 与 `present_us`，再看更新内部的耗时。
 `window_compositions` 与 `window_compose_us` 统计 `tTVPDrawDevice::Update` 的次数和耗时，
 包含所有图层管理器的更新、回调和嵌套绘制，不含后续 Show 和宿主呈现。不能与 `draw_us` 直接相加。
+把该进程的标准错误保存为 `out/window.log`，用
+[`python tools/trace/motion_ab.py window-log out/window.log --last 300`](../../tools/trace/README.md#motionplayer-普通窗口日志)
+查看均值、分位数、最大值和每批合成笔数。
 
 `[motion-stats]` 中 `motion_gpu_submits`、`motion_gpu_submit_us`、`motion_gpu_waits`、
 `motion_gpu_wait_us` 单独统计 MotionCompute 的提交与栅栏等待，未并入渲染后端的 `submits` 和 `waits`。
 `motion_tween_reads`、`motion_channel_reads`、`motion_state_reads` 分别计补间、物理通道、
 物理状态的成功读回次数，`motion_readback_bytes` 是三者总字节数。等待计入实际发生等待的帧，
 可能对应前一帧的工作。仅看纹理 `readback_bytes` 为零无法排除这类同步。
+默认合并普通变量、五类控制器和同一时间线内的独立补间。`KRKR2_MOTION_CONTROLLER_BATCH=0`
+可单独关闭这项合并，对比 `motion_tween_reads` 和 `motion_gpu_wait_us`。物理首次上传与首步
+共用一次提交。需要在本帧发布的物理通道仍要等待结果。
 
 `[frame-stats]` 的 `geometry_us` 记录 `updateEmoteSurfaceGeometry` 的累计墙钟时间，包含构建父链、
 求锚点、网格采样和等待并行任务完成的时间。`grids` 与 `vertices` 记录本帧实际生成的网格数和顶点数。
@@ -223,9 +229,23 @@ GPU 上传仍在首次使用时进行。
 `sla_reused_items` 统计命中 SLA 复制缓存、跳过取源/`setSize`/`AffineCopy`/
 `MeshCopy` 的项数；`KRKR2_MOTION_SLA_CACHE=0` 可关闭该缓存做同二进制 A/B。
 `sla_mesh_call_us` 单独统计其中的精确分层网格绘制，包含专用路径及回退。
-`KRKR2_MOTION_SLA_GRID=1` 试用 Vulkan 整图网格直绘，默认关。`sla_direct_grids` 是
-`sla_mesh_items` 中使用该路径的次数。对照时分别启动两个进程，检查状态、逐帧哈希、该计数和
-`render_passes`、`gpu_draws`、`draw_batch_submits`，再关闭诊断比较相同帧段的墙钟时间。
+
+普通窗口下用同一个 Vulkan 构建分进程对照。测试前清除之前设置的实验开关。
+
+| 环境变量 | 分层网格路径 |
+|---|---|
+| `KRKR2_MOTION_BATCH=0`、`KRKR2_MOTION_SLA_GRID=0` | 引擎通用网格接口，默认路径 |
+| `KRKR2_MOTION_BATCH=0`、`KRKR2_MOTION_SLA_GRID=1` | 专用网格直绘，仍写入每个子层 |
+| `KRKR2_MOTION_BATCH=1` | 同时开启直绘和跨角色按序合成。显式指定 `KRKR2_MOTION_SLA_GRID=0` 会禁用两者 |
+
+`sla_direct_grids` 是使用专用路径的网格数，`motion_deferred` 是保留为绘制命令的次数。
+`motion_materialized` 统计读图、遮罩等操作要求生成独立像素的次数，可能跨帧发生。
+`motion_batch_layers` 和 `motion_batches` 统计实际合成笔数和计算批次，前者除以后者为平均每批笔数。
+同一图层的多个更新区可各记一笔。若前者为零，检查是否为普通窗口、是否启用 Vulkan 原地混合，
+以及遮罩、转场和裁剪是否要求提前生成像素。结合 `render_passes`、`gpu_draws`、
+`draw_batch_submits`、`window_compose_us` 检查收益。先核对状态、逐帧哈希、遮挡及脚本读图，
+再关闭统计比较同一段稳定动画的实际 UPS。大范围稀疏更新的批处理成本可能更高。
+
 全帧的 `mesh_clear_us` 统计网格复制显式调用 `FillRect` 的耗时，`mesh_combined_clears`
 统计并入网格绘制的整层清屏次数。启动时设 `KRKR2_MOTION_MESH_CLEAR=0` 可关闭合并。
 `mesh_compute_us` 统计 `ProduceMesh` 在调用线程准备网格并录制计算命令的耗时。
@@ -244,6 +264,10 @@ GPU 上传仍在首次使用时进行。
 `KRKR2_MOTION_PARALLEL_GRID=0`
 关闭整张网格与网格分片的并行求值。对照时需分进程设置开关，检查动画状态、帧哈希和
 `selection_us`、`geometry_us`、`progress_us`。前两项包含在推进时间内。
+`KRKR2_MOTION_PARALLEL_ROOTS=0` 关闭同帧多个根播放器之间的网格投影调度，
+`parallel_projection_roots` 只统计确实跨根并行的根数。逐人交替推进和绘制时可以为零。
+`KRKR2_MOTION_PARALLEL_SURFACES=0` 关闭并入网格作业的锚点和角点计算，
+`parallel_surface_batches` 和 `parallel_surface_nodes` 记录相应批数及节点数。
 这些是嵌套子区间，不能相加还原 `sla_copy_us`/`sla_item_us`。
 `sla_submit_us`、`sla_wait_us` 是绘制范围内已统计的 GPU 提交与显式等待的主线程耗时，
 和上述区间重叠，不相加，也不能当作 GPU 执行时间。用 [motion_ab.py](../../tools/trace/README.md#motionplayer-最终层跳过对照)

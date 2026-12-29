@@ -257,6 +257,9 @@ def frame_costs(log, start, end):
                          "changed_vertices", "group_hits", "group_stores", "group_evictions",
                          "group_bytes", "merged_mesh_cells", "batched_mesh_items",
                          "sla_mesh_items", "sla_mesh_call_us", "sla_direct_grids",
+                         "parallel_projection_roots", "parallel_surface_batches",
+                         "parallel_surface_nodes", "motion_deferred", "motion_materialized",
+                         "motion_batch_layers", "motion_batches",
                          "motion_gpu_submits", "motion_gpu_submit_us",
                          "motion_gpu_waits", "motion_gpu_wait_us", "motion_tween_reads",
                          "motion_channel_reads", "motion_state_reads", "motion_readback_bytes"},
@@ -430,9 +433,84 @@ def execute(args, report):
         report["median_batch_ms"] = {k: statistics.median(v) for k, v in samples.items()}
 
 
+WINDOW_TIMES = """frame_total_us event_wait_us present_wait_us update_us present_us
+progress_us selection_us geometry_us draw_us sla_prepare_us sla_mesh_call_us
+sla_mask_us window_compose_us motion_gpu_submit_us motion_gpu_wait_us
+readback_wait_us submit_us""".split()
+WINDOW_COUNTS = """nodes grids sla_mesh_items sla_direct_grids window_compositions
+gpu_draws render_passes copy_passes submits draw_batch_submits
+motion_gpu_submits motion_gpu_waits motion_tween_reads motion_channel_reads
+motion_state_reads motion_readback_bytes readback_bytes
+motion_deferred motion_materialized motion_batch_layers motion_batches
+parallel_projection_roots parallel_surface_batches parallel_surface_nodes""".split()
+
+
+def summarize_window(argv):
+    p = argparse.ArgumentParser(prog="motion_ab.py window-log",
+                                description="按帧号汇总普通窗口的 KRKR2_FRAME_STATS 日志")
+    p.add_argument("log", type=Path, help="同一次运行的 stderr 文本")
+    p.add_argument("--start", type=int, help="开始帧号，含该帧")
+    p.add_argument("--end", type=int, help="结束帧号，含该帧")
+    p.add_argument("--last", type=int, help="只取所选范围内最后 N 帧")
+    a = p.parse_args(argv)
+    if a.last is not None and a.last < 1:
+        p.error("--last 必须大于零")
+    if a.start is not None and a.end is not None and a.start > a.end:
+        p.error("--start 不能大于 --end")
+    rows = {}
+    if not a.log.is_file():
+        p.error(f"找不到日志 {a.log}")
+    with a.log.open("rb") as stream:
+        encoding = "utf-16" if stream.read(2) in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
+    with a.log.open(encoding=encoding, errors="replace") as stream:
+        for line in stream:
+            match = re.search(r"\[(frame|motion)-stats\]\s+frame=(\d+)\s+", line)
+            if not match:
+                continue
+            section, number = match[1], int(match[2])
+            if (a.start is not None and number < a.start) or (a.end is not None and number > a.end):
+                continue
+            parts = rows.setdefault(number, {})
+            if section in parts:
+                p.error(f"帧 {number} 有重复的 {section}-stats，请只输入一个进程的日志")
+            parts[section] = {k: float(v) for k, v in re.findall(
+                r"(\w+)=(\d+(?:\.\d+)?)", line[match.end():]) if k in WINDOW_TIMES or k in WINDOW_COUNTS}
+    frames = [i for i in sorted(rows) if "frame" in rows[i]]
+    if a.last:
+        frames = frames[-a.last:]
+    if not frames:
+        p.error("选定区间没有 frame-stats，请确认日志和帧号")
+    data = [dict(rows[i]["frame"], **rows[i].get("motion", {})) for i in frames]
+    print(f"帧号 {frames[0]} 至 {frames[-1]}，共 {len(data)} 帧，区间内缺帧 {frames[-1]-frames[0]+1-len(data)}")
+    print("时间单位为毫秒，计时区间可嵌套。字节和次数均按帧统计。缺失字段不补零。")
+    print(f"{'metric':28} {'n':>7} {'mean':>12} {'p50':>12} {'p95':>12} {'max':>12}")
+    for key in WINDOW_TIMES + WINDOW_COUNTS:
+        values = sorted(row[key] for row in data if key in row)
+        if not values:
+            continue
+        if key in WINDOW_TIMES:
+            values = [x / 1000 for x in values]
+            key = key[:-3] + "_ms"
+        n = len(values)
+        print(f"{key:28} {n:7d} {statistics.mean(values):12.3f} {statistics.median(values):12.3f}"
+              f" {values[math.ceil(.95*n)-1]:12.3f} {values[-1]:12.3f}")
+    batched = [row for row in data if "motion_batches" in row and "motion_batch_layers" in row]
+    batches = sum(row["motion_batches"] for row in batched)
+    if batches:
+        print(f"平均每批合成 {sum(row['motion_batch_layers'] for row in batched)/batches:.2f} 笔")
+    total = [row["frame_total_us"] for row in data if "frame_total_us" in row]
+    if total:
+        for rate in (30, 60):
+            print(f"落在 {rate} UPS 单帧预算内的样本 {sum(t <= 1e6/rate for t in total)} / {len(total)}")
+        print("预算按 frame_total_us 估算。实际 UPS 以普通窗口的 [frame-rates] 采样为准。")
+
+
 def main():
     ensure_utf8_console()
-    p = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ["window-log"]:
+        return summarize_window(sys.argv[2:])
+    p = argparse.ArgumentParser(description=__doc__,
+                                epilog="汇总普通窗口日志请用 motion_ab.py window-log --help")
     p.add_argument("--engine", type=Path, required=True)
     p.add_argument("--reference-engine", type=Path, help="比较两个构建，两侧均开启最终层跳过")
     p.add_argument("--output-dir", type=Path, required=True)

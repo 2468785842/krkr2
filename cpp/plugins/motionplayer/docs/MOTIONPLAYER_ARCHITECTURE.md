@@ -156,6 +156,9 @@ MotionPlayer 是 M2 Inc. 为 KiriKiri / TVP 提供的 **Motion / E-mote** 插件
    开启 `KRKR2_MOTION_SLA_GRID=1` 时，符合条件的整图网格由 `drawSlaGrid` 直接写入该层的
    GPU 纹理，复用宿主命令批次，跳过通用 `MeshCopy` 和中间顶点生成。写时复制、两次更新通知、
    后续遮罩和窗口层序照常执行。开关默认关闭，条件不满足时仍由引擎的网格接口绘制。
+   `KRKR2_MOTION_BATCH=1` 默认一并启用整图直绘。符合条件的子层先保存局部网格和源纹理引用，
+   窗口访问时才按层序绘入共享图集，允许相邻的不同播放器共用一批。脚本读图、遮罩和其他
+   需要独立图像的操作仍可取得完整子层。批次边界见[渲染与呈现](../../../../docs/subsystems/render-presentation.md)。
 
 [SourceCache.cpp](../SourceCache.cpp) 用原名和解析名索引最近使用顺序中的首个匹配项。
 别名命中时同步更新两个名字。移除条目后按链表顺序重新查找，避免同名资源和不同混合方式错配。
@@ -231,6 +234,12 @@ MotionPlayer 是 M2 Inc. 为 KiriKiri / TVP 提供的 **Motion / E-mote** 插件
 可在 16 点边界拆分。工作线程只读冻结的曲面链并写各自的采样区间。整张调度时可复用采样矩阵
 编码 GPU 参数，拆分时等所有区间完成后再判断仿射和编码。主线程按原节点顺序写回。设置
 `KRKR2_MOTION_PARALLEL_GRID=0` 可关闭并行。
+
+已有至少四张待算网格且剩余至少 64 个节点时，[SurfaceSampleBatch.h](../SurfaceSampleBatch.h)
+把后续独立的锚点、矩形角点按父链分块，和网格一起调度。`KRKR2_MOTION_PARALLEL_SURFACES=0`
+可关闭。同帧已经完成最终求值的根播放器可由 [CharacterProjection.h](../CharacterProjection.h)
+在绘制前合并投影任务，`KRKR2_MOTION_PARALLEL_ROOTS=0` 可关闭。弱引用只记录本帧就绪的根，
+按求值代次检查，使用时重新核对矩阵和控制点。脚本回调、事件与物理推进顺序保持不变。
 
 #### 曲面链求值
 
@@ -381,13 +390,17 @@ SPIR-V，macOS 内嵌 `spirv-cross` 生成的 MSL（见[构建指南](../../../.
 - `MotionCompute.cpp` 使用 `gpu_motion_tween.comp` 批量采样根节点位置、缩放和旋转的活动补间。
   在 CPU 侧用双精度时间先计算相对进度，避免大时钟转为单精度后丢失小步长。
   `PlayerFrameProgress.cpp` 通过 `sampleQueuedBatch` 批量插值变量动画、时间线控制轨和队列片段。
+  [MotionQueuedAnimators.h](../MotionQueuedAnimators.h) 让普通变量与五类控制器的首个子步共用一次
+  采样，后续控制器每个子步各采样一次。同一时间线的混合权重可与控制轨一起采样。
+  `KRKR2_MOTION_CONTROLLER_BATCH=0` 用于对照原先的逐控制器采样。
   队列、端点赋值、跨循环分段与写回顺序仍由 CPU 维护。相同设备代次下，最近一次已完成的至多
   64 个任务的批次若输入逐字节一致，可复用读回结果，按当前输出地址写回。
 - 物理使用 `gpu_motion_physics.comp`。`PhysicsControl.h` 保留 60 Hz 固定步累积和锚点准备。
   每个播放器的 `EmotePhysics::Resident` 持有独立的规则、位置、速度、弯曲相位、风场和随机状态。
   一次派发推进至多 15 步，同一工作组线程在每步共享阵风，按规则并行、按链段顺序积分；外力旋转、
   响应曲线和波形同样在计算着色器中完成。锚点、控制量和风场配置改变时才重新上传。
-- 没有命名输出要发布时（`namedOnly`），播放器只提交物理计算并保留在途 fence，不读取输出缓冲；
+- 首次状态上传和第一次物理计算共用命令缓冲。没有命名输出要发布时（`namedOnly`），
+  最多保留两次在途更新。下一次读取时将读取和在途更新的 fence 一起等待。
   零步且通道输入未变、没有风场重启时可复用已发布的通道。其余有命名输出的更新同步读取输出缓冲
   （每条规则三个 float 槽位），按规则顺序写入 CPU 控制变量，
   供同帧图层求值。`motionGpuTransfers()` 分别统计物理状态上传、完整快照和输出读取次数。

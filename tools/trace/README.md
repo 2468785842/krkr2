@@ -9,7 +9,7 @@ Needs: Python 3.11+、`krkr2`（`headless_diff.py` 等双引擎对拍需要两�
 
 | 脚本 | 作用 |
 |---|---|
-| [motion_ab.py](motion_ab.py) | MotionPlayer 最终层跳过的双进程对照与计时，见下节 |
+| [motion_ab.py](motion_ab.py) | MotionPlayer 普通窗口日志统计、最终层跳过的双进程对照与计时 |
 | `headless_probe.py` | 协议与状态：图层树、命中、点击、截图、稳定等待、正常退出 |
 | `headless_determinism.py` | 同种子逐帧一致、定时器计数、不同种子必须改变画面 |
 | `headless_mcp_probe.py` | MCP 服务端到端（工具清单、启动、步进、截图、退出） |
@@ -52,6 +52,14 @@ warmup 按帧号（`frame <= warmup` 排除）过滤；缺失字段统计里不�
 由宿主每帧采样（Windows `GetProcessMemoryInfo`，Linux/Android `/proc/self/statm`，macOS
 `task_info`），与显存计数不在同一口径，不能相加当总占用。GPU 硬件时间需外部捕获，见
 [游戏与交互测试](../../docs/guides/game-testing.md#外部-gpu-捕获)。
+
+### MotionPlayer 普通窗口日志
+
+以 `KRKR2_FRAME_STATS=1` 启动真实窗口，将单次进程的标准错误保存到 `out/window.log`。
+`python tools/trace/motion_ab.py window-log out/window.log --last 300` 汇总最后 300 个有帧记录的样本，
+可用 `--start`、`--end` 限定帧号（含首尾）。支持 UTF-8 和带 BOM 的 UTF-16。
+时间以毫秒计，缺失项不补零。每批笔数按总笔数除以总批数计算。实际 UPS 另看窗口的帧率统计。
+实验开关和计数说明见[逐帧统计](../../docs/guides/game-testing.md#motionplayer-逐帧统计)。
 
 ### MotionPlayer 最终层跳过对照
 

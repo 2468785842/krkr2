@@ -1,4 +1,5 @@
 """MotionPlayer 双进程对照的失败条件与首差定位。"""
+import io
 import json
 import os
 import sys
@@ -17,6 +18,27 @@ class MotionABTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.left = Path(folder.name) / "a"
         self.right = Path(folder.name) / "b"
+
+    def test_normal_window_log(self):
+        rows = [
+            "[frame-stats] frame=1 frame_total_us=99000",
+            "[frame-stats] frame=3 frame_total_us=12000 window_compose_us=2500",
+            "[motion-stats] frame=3 motion_batches=1 motion_batch_layers=6",
+            "[frame-stats] frame=4 frame_total_us=26000 window_compose_us=3500",
+            "[motion-stats] frame=4 motion_batches=3 motion_batch_layers=8",
+            "[frame-stats] frame=5 frame_total_us=22000",
+        ]
+        for encoding in ("utf-8", "utf-16"):
+            self.left.write_text("\n".join(rows), encoding=encoding)
+            with patch("sys.stdout", new_callable=io.StringIO) as output:
+                ab.summarize_window([str(self.left), "--end", "4", "--last", "2"])
+            text = output.getvalue()
+            self.assertIn("平均每批合成 3.50 笔", text)
+            self.assertRegex(text, r"window_compose_ms\s+2\s+3\.000")
+            self.assertIn("60 UPS 单帧预算内的样本 1 / 2", text)
+        self.left.write_text("\n".join(rows + rows), encoding="utf-8")
+        with patch("sys.stderr", new_callable=io.StringIO), self.assertRaises(SystemExit):
+            ab.summarize_window([str(self.left)])
 
     @staticmethod
     def row(frame, value=0, depth=0):
@@ -118,7 +140,10 @@ class MotionABTest(unittest.TestCase):
                        " retained_items=3 group_hits=1 group_bytes=4096"
                        " parallel_characters=2 merged_mesh_cells=5"
                        " motion_gpu_wait_us=0.375 motion_readback_bytes=12"
-                       " sla_direct_grids=3 sla_mesh_items=4")
+                       " sla_direct_grids=3 sla_mesh_items=4"
+                       " parallel_projection_roots=7 parallel_surface_batches=2"
+                       " parallel_surface_nodes=129 motion_deferred=3 motion_materialized=1"
+                       " motion_batch_layers=5 motion_batches=2")
         current = lines.replace("sla_wait_us=0", "sla_wait_us=0" + diagnostics)
         current = current.replace("draw_us=3 ", "draw_us=3 window_compose_us=1.125 ")
         self.left.write_text(current, encoding="utf-8")
@@ -137,6 +162,13 @@ class MotionABTest(unittest.TestCase):
         self.assertEqual(costs["motion_readback_bytes"], 12)
         self.assertEqual(costs["sla_direct_grids"], 3)
         self.assertEqual(costs["sla_mesh_items"], 4)
+        self.assertEqual(costs["parallel_projection_roots"], 7)
+        self.assertEqual(costs["parallel_surface_batches"], 2)
+        self.assertEqual(costs["parallel_surface_nodes"], 129)
+        self.assertEqual(costs["motion_deferred"], 3)
+        self.assertEqual(costs["motion_materialized"], 1)
+        self.assertEqual(costs["motion_batch_layers"], 5)
+        self.assertEqual(costs["motion_batches"], 2)
         self.assertEqual(costs["window_compose_us"], 1.125)
         self.left.write_text(current.replace("window_compose_us=1.125 ", "", 2),
                              encoding="utf-8")
