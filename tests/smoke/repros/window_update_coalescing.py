@@ -8,6 +8,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
+from console_io import ensure_utf8_console  # noqa: E402
 from krkr2_headless import HeadlessClient  # noqa: E402
 
 
@@ -71,4 +72,5 @@ def main():
 
 
 if __name__ == "__main__":
+    ensure_utf8_console()
     main()
