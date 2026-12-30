@@ -231,10 +231,12 @@ GPU-only 落地后只保留渲染/诊断相关的活开关；已删除或作废�
 | `KRKR2_GPU_WARP_ALPHA` | **开** | 非预乘 `AlphaBlend` 和 `AlphaBlend_d` 的任意几何两趟路径默认放开，后者同时更新目标透明度，供 Motion 透明画布使用；`=0` 仅作诊断退回（退回时记 `warpAlpha` 拒绝） |
 | `KRKR2_GPU_RESIZE_COPY` | **开**（`=0` 仅作诊断） | `SetSize` 的 keepimage 写时复制在 GPU 上做重叠区 1:1 拷贝；默认等尺寸/改尺寸都走 GPU，`=0` 退回 CPU `CpuTexture2D` 行拷贝做对照 |
 | `KRKR2_GPU_MESH` | **开**（`=0` 仅作诊断） | MotionPlayer 曲面/网格由 `gpu_motion_mesh.comp` 直接写入顶点缓冲；`=0` 退回 CPU 生成顶点再上传 |
-| `KRKR2_MOTION_BATCH` | **开** | 在 Vulkan 上直接采样子层纹理，跨角色按窗口实际层序合成，要求开启原地混合 |
+| `KRKR2_GPU_MESH_UNIFORM` | **开** | Vulkan 小网格在 `gpu_motion_mesh.comp` 使用 uniform 输入；Metal 的 MotionPlayer 精确网格直绘在 4 KiB 内使用顶点 uniform，超限回退计算网格；`=0` 关闭相应 uniform 输入 |
+| `KRKR2_GPU_ALPHA_COMPUTE` | **开** | Vulkan/Metal 局部 `AlphaBlend`/`AlphaBlend_d` 用 `gpu_alpha.comp` 原地读写目标，省去目标快照和双采样绘制；`=0` 对照 |
+| `KRKR2_MOTION_BATCH` | **开** | 在 Vulkan/Metal 上直接采样子层纹理，跨角色按窗口实际层序合成，要求开启原地混合 |
 | `KRKR2_GPU_CLIENT_BATCH` | 关 | 插件网格直绘可在当前设备和当前绘制作用域内使用最多 64 笔的命令缓冲 |
 | `KRKR2_WINDOW_COALESCE` | **开** | 同轮窗口更新时，跳过符合条件的第二次空合成 |
-| `KRKR2_MOTION_SLA_GRID` | **开** | 在 Vulkan 上使用插件的精确分层整图网格直绘，要求开启 GPU 网格、紧凑输入和合并清屏 |
+| `KRKR2_MOTION_SLA_GRID` | **开** | 在 Vulkan/Metal 上使用插件的精确分层整图网格直绘，要求开启 GPU 网格、紧凑输入和合并清屏 |
 | `KRKR2_GPU_MOTION_STENCIL` | 关 | 允许 motionplayer 在自检通过时试用模板路径；默认保留精确图层合成（模板路径与精确路径不等价，见下） |
 | `KRKR2_CAPTURE_OVERLAY` | 关 | 截图包含宿主叠加层（视频/光标；不含 FPS） |
 | `KRKR2_CAPTURE`、`KRKR2_CAPTURE_REFERENCE`、`KRKR2_CAPTURE_FRAMES`、`KRKR2_CAPTURE_SIZE`、`KRKR2_AUTOKEY`、`KRKR2_AUTOCLICK` | 未设置 | 值型变量，不做布尔归一化；仅截帧/合成输入钩子使用 |
@@ -441,8 +443,8 @@ D24S8。macOS M3 上模板自检通过；其他平台需复跑。
   实例、脏矩形和上传队列各自检查容量。连续同源、同目标、互不重叠的矩形拷贝可共用复制通道。
 - **跨角色按序合成**。每层先用原点为零的局部视口绘制到自身纹理，避免图集视口偏移改变光栅覆盖和插值。
   `HybridTexture::DeferredContent` 记录后续窗口合成所需的引用。连续的 1:1 Copy、AlphaBlend、
-  AlphaBlend_d 通过 `gpu_motion_batch.comp` 一次读取最多 15 个源和一张 RG8 混合表，按分块位集筛选图层，
-  每个像素按原层序逐笔取整。切换目标、达到容量、释放相关纹理或穿插其他绘制时结束当前批。
+  AlphaBlend_d 在 Vulkan 和 Metal 上通过 `gpu_motion_batch.comp` 一次读取最多 15 个源和一张 RG8 混合表，
+  按分块位集筛选图层，每个像素按原层序逐笔取整。切换目标、达到容量、释放相关纹理或穿插其他绘制时结束当前批。
   窗口合成不再搬运或重复绘制这些子层。脚本改图和遮罩能直接使用已有像素。
   开关和计数见[逐帧统计](../guides/game-testing.md#motionplayer-逐帧统计)。
 - **重复窗口请求**。窗口事件队列保留同轮的第二次派发和原有 Show 顺序。只在单管理器窗口已有绘制缓冲、
@@ -454,7 +456,8 @@ D24S8。macOS M3 上模板自检通过；其他平台需复跑。
   曲面计算路径核对着色器实际读取的曲面和投影参数，省去另一份 CPU 网格的复制和哈希。
   普通网格仍核对转换后的点坐标。未命中时 `SdlGpuMeshCompute.cpp` 在 Vulkan 上把不超过
   3072 字节的输入按 16 字节补齐，与 32 字节参数头一起写入 uniform，省去独立上传通道。
-  输入更大、其他后端、管线创建失败或设置 `KRKR2_GPU_MESH_UNIFORM=0` 时沿用 storage buffer。
+  输入更大、Metal 超过 4 KiB 顶点 uniform 推送上限、其他后端、管线创建失败或设置
+  `KRKR2_GPU_MESH_UNIFORM=0` 时沿用 storage buffer。
   两种路径都在同一命令缓冲内运行 `gpu_motion_mesh.comp`，直接向
   `VERTEX | COMPUTE_STORAGE_WRITE` 顶点缓冲输出三角形顶点；不回读 CPU。设备属性
   `krkr.mesh.compute` 未启用或输入不满足条件时回退 CPU 生成顶点后上传。首次绘制与四边形变形都在批内轮换共享缓冲，
@@ -716,14 +719,21 @@ GPU 合成"；唯一 GPU 管理器恒为 true；`IsSoftware()` 也恒为 true（
 `dst` 保留原逻辑尺寸/CPU 镜像状态，spare 持有旧目标供下一次整目标重写复用。这样省掉一次整目标快照
 拷贝，`pingPongBlends` 计数增加，`snapshots`/`snapshotKB` 不增加。
 
-### Vulkan 局部透明混合
+### Vulkan / Metal 局部透明混合
 
-支持 RGBA8 纹理同时采样、作为颜色目标和计算存储读写的 Vulkan 设备上，
-`BlendWithDst` 在帧内批次中优先保留上述共享快照和实例化路径。其他局部
-`AlphaBlend` 和 `AlphaBlend_d` 可用 [gpu_alpha.comp](../../cpp/core/visual/backend/sdlgpu/shaders/gpu_alpha.comp)
-原地读写目标像素，每笔独立一个计算通道，保证下一笔重叠绘制读到更新后的颜色。
-颜色使用与 `gpu_blend2.frag` 相同的整数运算，更新 alpha 时沿用透明度表和负片相乘表。
-计算派发仍在当前绘制批内，减少的图形绘制次数不等于同等数量的提交或 GPU 工作消失。
+支持 RGBA8 纹理同时采样、作为颜色目标和计算存储读写的 Vulkan 设备以及支持同格式
+同时读写存储纹理的 Metal 设备（Apple Silicon 实测）上，`BlendWithDst` 在帧内批次中
+优先保留上述共享快照和实例化路径。其他局部 `AlphaBlend` 和 `AlphaBlend_d` 可用
+[gpu_alpha.comp](../../cpp/core/visual/backend/sdlgpu/shaders/gpu_alpha.comp) 原地读写目标像素，
+每笔独立一个计算通道，保证下一笔重叠绘制读到更新后的颜色。颜色使用与 `gpu_blend2.frag`
+相同的整数运算，更新 alpha 时沿用透明度表和负片相乘表。计算派发仍在当前绘制批内，
+减少的图形绘制次数不等于同等数量的提交或 GPU 工作消失；它把逐层目标快照复制与双采样绘制
+换成计算派发，七人场景实测复制 pass 与帧时显著下降。
+
+Metal 上 compute 管线使用 MSL 入口 `main0`。SDL_GPU 的 Metal 资源槽顺序是：采样纹理、只读
+存储纹理、读写存储纹理，随后按 GLSL 声明顺序绑定 sampler；SPIRV-Cross 会按首次使用重新编号，
+因此 [gen_shaders.py](../../cpp/core/visual/backend/sdlgpu/gen_shaders.py) 会重排 MSL 的
+buffer、texture 和 sampler 索引。顺序不对时混合结果会静默读错纹理。
 
 此路径要求源和目标为不同的 RGBA 纹理，源和目标矩形均在界内、无翻转、1:1 对齐，
 面积至少 64 像素，不使用模板、独立 `over`、源颜色参数或 alpha 阈值。
@@ -791,16 +801,18 @@ spirv-cross 给 MSL 分配的索引，两边改动要一起看。当前对应关
 
 计算着色器的 storage binding 按 SDL_GPU 约定编号：只读 storage buffer 从 set 0 起，读写
 storage buffer 从 set 1 起，uniform 在 set 2。`gen_shaders.py` 对计算着色器生成的 MSL 按
-uniform、只读 storage、读写 storage 顺序重排 buffer 索引，并与
-`SDL_CreateGPUComputePipeline` 声明的数量核对。
+uniform、只读 storage、读写 storage 顺序重排 buffer 索引，按采样纹理、只读存储纹理、
+读写存储纹理顺序重排 texture 索引，并按 GLSL 声明顺序重排 sampler 索引，再与
+`SDL_CreateGPUComputePipeline` 声明的数量核对。`gpu_alpha.comp`、`gpu_motion_batch.comp`、
+`gpu_motion_surface.comp` 均生成 Metal MSL 并在 macOS 上以 `main0` 创建管线。
 
 | 计算着色器 | 只读 storage（set 0） | 读写 storage（set 1） | uniform（set 2） |
 |---|---|---|---|
 | `gpu_motion_mesh.comp` | `InputData` | `OutputData` | `MotionMeshParams` |
 | `gpu_motion_tween.comp` | `Jobs` | `Values` | `Meta` |
 | `gpu_motion_physics.comp` | `Inputs` | `State`、`Wind`、`Outputs` | `Meta` |
-| `gpu_motion_batch.comp`（Vulkan） | 采样器 `src0` 至 `src14`、`blendTable` | 图像 `dst` | `Batch` |
-| `gpu_motion_surface.comp`（Vulkan） | 采样器 `source`、`blendTable` | 图像 `target` | `Surface` |
+| `gpu_motion_batch.comp`（Vulkan/Metal） | 采样器 `src0` 至 `src14`、`blendTable` | 图像 `dst` | `Batch` |
+| `gpu_motion_surface.comp`（Vulkan/Metal） | 采样器 `source`、`blendTable` | 图像 `target` | `Surface` |
 
 Windows（Vulkan）上历史实测通过；GPU-only 当前树只在 macOS 复跑。2026-12-22 新增的三个 MotionPlayer
 计算着色器另在 Windows x64 Debug、Vulkan（GTX 1650）通过单测，macOS Metal 及其他平台未验证。

@@ -1079,16 +1079,27 @@ namespace krkr::sdl::gpu {
         if(EnvSwitchEnabled("KRKR2_MOTION_PARTIAL_UPLOAD", false))
             SDL_SetBooleanProperty(gpuProperties, "krkr.mesh.partial", true);
         auto *dev = static_cast<SDL_GPUDevice *>(device);
-        if(EnvSwitchEnabled("KRKR2_GPU_ALPHA_COMPUTE", true) && DriverName() &&
-           std::strcmp(DriverName(), "vulkan") == 0 &&
-           SDL_GPUTextureSupportsFormat(
-               dev, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
-               SDL_GPU_TEXTURETYPE_2D, AlphaStorageUsage)) {
+        const bool alphaStorageSupported = DriverName() &&
+            (std::strcmp(DriverName(), "vulkan") == 0 ||
+             std::strcmp(DriverName(), "metal") == 0) &&
+            SDL_GPUTextureSupportsFormat(dev,
+                                         SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+                                         SDL_GPU_TEXTURETYPE_2D,
+                                         AlphaStorageUsage);
+        if(EnvSwitchEnabled("KRKR2_GPU_ALPHA_COMPUTE", true) &&
+           alphaStorageSupported) {
             SDL_GPUComputePipelineCreateInfo info{};
+#if defined(TVP_PLATFORM_MACOS)
+            info.code = reinterpret_cast<const Uint8 *>(kGpuAlphaCompMsl);
+            info.code_size = std::strlen(kGpuAlphaCompMsl);
+            info.entrypoint = "main0";
+            info.format = SDL_GPU_SHADERFORMAT_MSL;
+#else
             info.code = kGpuAlphaCompSpirv;
             info.code_size = kGpuAlphaCompSpirvSize;
             info.entrypoint = "main";
             info.format = SDL_GPU_SHADERFORMAT_SPIRV;
+#endif
             info.num_samplers = 3;
             info.num_readwrite_storage_textures = 1;
             info.num_uniform_buffers = 1;

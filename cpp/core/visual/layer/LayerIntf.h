@@ -822,6 +822,8 @@ public:
 
     // 仅在可以把清屏合并到网格绘制时返回整图目标。
     tTVPBaseTexture *GetFullMeshTarget(iTVPBaseBitmap *src) const;
+    tTVPBaseTexture *GetFullMeshTarget(iTVPBaseBitmap *src,
+                                       bool allowTransitionSource) const;
     void NotifyMeshDraw(bool cleared) {
         ImageModified = true;
         tTVPRect rect = ClipRect;

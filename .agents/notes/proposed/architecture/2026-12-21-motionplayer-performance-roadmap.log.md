@@ -200,3 +200,73 @@
   2.98–3.02 ms/帧。七人同屏画面仍由 `steps` 截图确认；CPU 物理与降频视觉会带来像素差异，
   旧的逐帧精确黄金需以 `KRKR2_MOTION_VISUAL_HZ=0` 重采。MotionPlayer 三个测试可执行文件
   （17/182/4 个用例）在 Debug、Release 下全部通过。
+
+## 2026-12-30 有头与无头瓶颈口径对照
+
+- 同一 macOS arm64 Release 二进制、seed 0、默认 12 Hz 视觉采样与 CPU 小规模物理，
+  七人同框 255 个可见图像子层，取稳定段第 1517–1816 帧共 300 帧。无头两轮与有头两轮
+  均完成相同操作序列，场景位置 `00_02.ks:348`，7 名角色可见。
+- 两轮计数一致：`sla_items=262`、`sla_copied_items=58.72`、`sla_reused_items=200.24`、
+  `visual_samples=1.71`、`visual_holds=5.29`、`force_reloads=8.30`、`motion_gpu_waits=0`。
+  `sla_copied_items` 与 `visual_samples` 相关系数约 0.94，每个采样角色约重拷 36–38 项，
+  Hold 帧为 0；复制来自视觉采样帧上所有项目的局部几何变化，不是遮罩失效或资源重载。
+- 无头（两轮范围）：`frame_total_us` 33.55–35.61 ms，`update_us` 33.44–35.50 ms，
+  `progress_us` 2.74–2.98 ms，`draw_us` 5.95–6.38 ms，`command_acquire_us` 17.38–18.14 ms。
+  无头没有呈现，帧背靠背提交填满 GPU 队列后阻塞在 `SDL_AcquireGPUCommandBuffer`。
+- 有头（两轮范围）：`frame_total_us` 37.12–37.17 ms，`update_us` 7.87–7.93 ms，
+  `present_wait_us` 29.11 ms，`progress_us` 1.37 ms，`draw_us` 2.19–2.21 ms，
+  `command_acquire_us` 0.039–0.043 ms；`[frame-rates]` 约 25–26 fps/ups。
+  有头在帧首等待上一帧 present fence，GPU 在这段时间排空；插件 CPU 计时随之变小，
+  不能据此认定插件变快。实际帧仍由约 29 ms 的呈现等待决定。
+- 有头整帧同时编码约 386 条混合命令、455 次 copy pass、489 次 draw 和约 31.8 MB 目标复制
+  （无头约 39.1 MB，宿主整帧口径）。precise SLA 在 macOS Metal 上未走直接网格/批量合成：
+  `sla_direct_grids=0`、`motion_deferred=0`、`motion_batches=0`，逐层引擎合成与每层目标快照
+  是当前 GPU 侧主要工作量。Vulkan 的批量合成路径本次未测。
+- 下一步优化有头呈现链路与精确 SLA：减少逐层目标快照与混合命令、减少每采样角色全量重拷或
+  单次拷贝的 pass/提交数；保持逐帧计数、遮罩与像素对照。仅确认 macOS arm64 Metal 有头命令驱动，
+  未验证自由运行窗口、其他平台及 Vulkan 批量路径。
+
+## 2026-12-30 Metal 原地混合、精确 SLA 直绘与批合成
+
+- 基于 `8a9f2b14` 的 dirty working tree，macOS arm64 Apple M3 Metal Release、七人同框场景。
+  `SdlGpu.cpp` 在 Metal 支持 RGBA8 同时读写存储纹理时启用 `gpu_alpha.comp` 原地混合，
+  `gen_shaders.py` 为 `gpu_alpha.comp` 与 `gpu_motion_batch.comp` 生成 MSL，并把 texture、sampler
+  槽位重排为 SDL_GPU Metal 约定（首次生成的 MSL 顺序错误，`AlphaBlend` 像素对照失败；修正后
+  与快照路径逐像素一致）。`MotionGpuRenderer` 的 grid/cut 管线改用 MSL；Metal 启用
+  `krkr.mesh.uniform`，超过 4 KiB 的网格回退计算路径。`GetFullMeshTarget` 增加仅供精确 SLA
+  内部项图层使用的重载，允许祖先仅有 `TransDest`（转场源）而无 `InTransition` 时合并清屏与直绘，
+  引擎默认调用保持原约束。
+- 同状态（262 项、58.72 次复制/帧）有头对照：基线 `frame_total_us` 37.17/37.12 ms，
+  `update_us` 7.93/7.87，`present_wait_us` 29.11，`progress_us` 1.37，`draw_us` 2.21/2.19，
+  `command_acquire_us` 0.039–0.043，`render_passes` 491.3，`copy_passes` 455.2，`gpu_draws` 489.1，
+  `copy_bytes` 31.85 MB，`submits` 18.66，帧率 25–26。仅启用 Metal 原地混合：`frame_total_us`
+  16.69 ms，`update_us` 5.76，`present_wait_us` 4.82，`present_us` 6.03，`copy_passes` 83.85，
+  `render_passes` 119.97，`gpu_draws` 117.73，`copy_bytes` 3.16 MB，`submits` 18.66，约 60 fps。
+  再启用直绘与批合成：`frame_total_us` 14.13 ms，`update_us` 6.61，`present_wait_us` 7.35，
+  `render_passes` 118.45，`copy_passes` 32.53，`gpu_draws` 116.11，`copy_bytes` 3.16 MB，
+  `submits` 12.95，`draw_batch_submits` 11.32，约 77–79 fps；`sla_direct_grids=50.05`、
+  `motion_deferred=50.05`、`motion_batches=38.88`、`motion_batch_layers=217.99`、
+  `mesh_compute_us=0`。`sla_items` 256 的另一轮状态帧时为 9.52 ms、约 97–99 fps，不与 262 项状态
+  直接比较。无头优化后 `frame_total_us` 7.73 ms（旧 35.5），`update_us` 7.68，`progress_us` 1.49，
+  `draw_us` 2.58，`command_acquire_us` 2.45，`render_passes` 117.79，`copy_passes` 34.68，
+  `copy_bytes` 10.47 MB，`submits` 12.07，`sla_direct_grids=50.10`、`motion_batches=39.15`。
+- 像素与回归：同一二进制关闭 `KRKR2_GPU_ALPHA_COMPUTE`、`KRKR2_GPU_MESH_UNIFORM`、
+  `KRKR2_MOTION_BATCH`、`KRKR2_MOTION_SLA_GRID` 与默认配置的七人场景截图逐字节相同
+  （SHA-256 `8c92abb6…`）；公开 SLA 夹具两侧 12 张 BMP 逐字节相同（夹具原有断言失败两侧一致，
+  见上文）。场景逐次运行的帧哈希有两种既有变体、`sla_items` 偶有 256/262 差异，与本次优化开关
+  无关；同状态对比已固定。仅验证 macOS arm64 Metal，未重跑 Vulkan、其他平台或真实自由运行窗口。
+- 剩余热点：有头 `update_us` 约 6.6 ms 中 `progress_us` 1.9、`draw_us` 2.5、其余约 2.2 ms 引擎
+  图层合成/提交；`present_wait_us` 约 7.4 ms。MotionPlayer 内精确 SLA 的 `sla_prepare_us`
+  约 1.1 ms、`sla_copy_us` 约 0.74 ms（58.72 次/帧，仍随每帧视觉采样角色全量变化）、
+  `sla_mask_us` 约 0.18 ms，是下一步削减对象。无头 `command_acquire_us` 仍 2.45 ms，对应 12 次提交。
+- 最终构建复测（同状态 262 项、58.72 次复制/帧，起止帧哈希与基线一致）：有头
+  `frame_total_us` 16.63 ms（p50 16.64、p95 16.97、最大 17.24），`update_us` 6.05，
+  `present_us` 8.63，`present_wait_us` 1.87，`progress_us` 1.65，`draw_us` 2.39，
+  `render_passes` 118.79，`copy_passes` 32.69，`gpu_draws` 116.67，`copy_bytes` 3.16 MB，
+  `submits` 13.00，`[frame-rates]` 60 fps/ups；无头 `frame_total_us` 8.52 ms（p50 7.34、
+  p95 16.12），`update_us` 8.47，`progress_us` 1.43，`draw_us` 2.73，`command_acquire_us` 3.37，
+  `render_passes` 117.45，`copy_passes` 34.52，`copy_bytes` 10.47 MB，`submits` 12.01，
+  `sla_direct_grids=50.05`、`motion_batches=38.88`、`motion_batch_layers=217.99`、
+  `mesh_compute_us=0`。相对优化前有头 37.17 ms/25–26 fps、无头 35.61 ms，均有明显下降；
+  有头达到 60 fps 呈现上限。MotionPlayer 剩余 CPU 大头是 `sla_prepare_us`（有头 1.13 ms）与
+  每采样角色的 58.72 次/帧复制（`sla_copy_us` 0.65 ms）。

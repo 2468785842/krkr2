@@ -21,13 +21,22 @@ namespace motion::gpu {
     inline SDL_GPUComputePipeline *
     CreateMotionBlendPipeline(SDL_GPUDevice *device) {
         const char *driver = device ? SDL_GetGPUDeviceDriver(device) : nullptr;
-        if(!driver || std::strcmp(driver, "vulkan") != 0)
+        if(!driver ||
+           (std::strcmp(driver, "vulkan") != 0 &&
+            std::strcmp(driver, "metal") != 0))
             return nullptr;
         SDL_GPUComputePipelineCreateInfo info{};
-        info.code = kGpuMotionBatchCompSpirv;
-        info.code_size = kGpuMotionBatchCompSpirvSize;
-        info.entrypoint = "main";
-        info.format = SDL_GPU_SHADERFORMAT_SPIRV;
+        if(std::strcmp(driver, "metal") == 0) {
+            info.code = reinterpret_cast<const Uint8 *>(kGpuMotionBatchCompMsl);
+            info.code_size = std::strlen(kGpuMotionBatchCompMsl);
+            info.entrypoint = "main0";
+            info.format = SDL_GPU_SHADERFORMAT_MSL;
+        } else {
+            info.code = kGpuMotionBatchCompSpirv;
+            info.code_size = kGpuMotionBatchCompSpirvSize;
+            info.entrypoint = "main";
+            info.format = SDL_GPU_SHADERFORMAT_SPIRV;
+        }
         info.num_samplers = MaxMotionBlends + 1;
         info.num_readwrite_storage_textures = 1;
         info.num_uniform_buffers = 1;

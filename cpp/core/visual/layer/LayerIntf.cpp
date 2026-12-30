@@ -4865,6 +4865,15 @@ void tTJSNI_BaseLayer::BezierPatchCopy(const tTVPPointD *points, tjs_int divx,
 //---------------------------------------------------------------------------
 tTVPBaseTexture *
 tTJSNI_BaseLayer::GetFullMeshTarget(iTVPBaseBitmap *src) const {
+    return GetFullMeshTarget(src, false);
+}
+
+// allowTransitionSource 仅供 MotionPlayer 精确 SLA 的内部项图层使用：
+// 项图层自己的更新通知会在绘制完成后照常发出，合并清屏与绘制不会改变
+// 转场读取到的最终像素；仍在转场中的层（InTransition）保持拒绝。
+tTVPBaseTexture *
+tTJSNI_BaseLayer::GetFullMeshTarget(iTVPBaseBitmap *src,
+                                    bool allowTransitionSource) const {
     static const bool combineClear =
         krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_MESH_CLEAR", true);
     if(!combineClear || !MainImage || !src || src == MainImage)
@@ -4880,9 +4889,12 @@ tTJSNI_BaseLayer::GetFullMeshTarget(iTVPBaseBitmap *src) const {
     // 转场源和目标也保留原始绘制顺序。
     if(!dynamic_cast<tTJSNI_Window *>(GetLayerTreeOwner()))
         return nullptr;
-    for(auto *layer = this; layer; layer = layer->Parent)
-        if(layer->InTransition || layer->TransDest)
+    for(auto *layer = this; layer; layer = layer->Parent) {
+        if(layer->InTransition)
             return nullptr;
+        if(!allowTransitionSource && layer->TransDest)
+            return nullptr;
+    }
     return MainImage;
 }
 

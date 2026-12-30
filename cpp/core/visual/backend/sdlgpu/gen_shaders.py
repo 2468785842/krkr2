@@ -88,6 +88,106 @@ _MSL_KERNEL_BUFFER = re.compile(
     r"\s*\[\[\s*buffer\(\s*)(\d+)(\s*\)\s*\]\])"
 )
 
+_GLSL_TEXTURE = re.compile(
+    r"layout\s*\(([^)]*)\)\s*(?:(readonly|writeonly)\s+)?"
+    r"uniform\s+(sampler2D|image2D)\s+([A-Za-z_]\w*)\s*;",
+    re.MULTILINE,
+)
+_MSL_KERNEL_TEXTURE = re.compile(
+    r"(\btexture2d\s*<[^>]*>\s*)([A-Za-z_]\w*)"
+    r"(\s*\[\[\s*texture\(\s*)(\d+)(\s*\)\s*\]\])"
+)
+
+
+def reorder_compute_msl_textures(source, msl_text):
+    """Match SDL_GPU's Metal compute texture order.
+
+    SDL_GPU's Metal backend binds sampled textures first, followed by
+    read-only storage textures, followed by read-write storage textures.
+    SPIRV-Cross numbers MSL textures by first use instead, so compute shaders
+    need their generated indices remapped to the SDL_GPU order.
+    """
+    entries = []
+    for match in _GLSL_TEXTURE.finditer(source):
+        layout, qualifier, kind, name = match.groups()
+        set_match = re.search(r"\bset\s*=\s*(\d+)", layout)
+        binding_match = re.search(r"\bbinding\s*=\s*(\d+)", layout)
+        if not set_match or not binding_match:
+            continue
+        group = 0 if kind == "sampler2D" else (
+            1 if qualifier == "readonly" else 2)
+        entries.append((group, int(set_match.group(1)),
+                        int(binding_match.group(1)), name))
+    entries.sort()
+    assignment = {name: index for index, (_, _, _, name) in enumerate(entries)}
+    if not assignment:
+        return msl_text
+
+    seen = set()
+
+    def replace(match):
+        name = match.group(2)
+        if name not in assignment:
+            raise SystemExit(
+                "MSL compute texture %s is not declared in GLSL" % name)
+        index = assignment[name]
+        if index in seen:
+            raise SystemExit(
+                "MSL compute texture %s was assigned twice" % name)
+        seen.add(index)
+        return "%s%s%s%d%s" % (match.group(1), name, match.group(3),
+                               index, match.group(5))
+
+    remapped = _MSL_KERNEL_TEXTURE.sub(replace, msl_text)
+    indices = [int(match.group(4))
+               for match in _MSL_KERNEL_TEXTURE.finditer(remapped)]
+    if indices and (seen != set(range(len(assignment))) or
+                    sorted(indices) != list(range(len(assignment)))):
+        raise SystemExit(
+            "MSL compute textures do not cover the reflected SDL_GPU layout")
+    return remapped
+
+
+_GLSL_SAMPLER = re.compile(
+    r"uniform\s+sampler2D\s+([A-Za-z_]\w*)\s*;",
+    re.MULTILINE,
+)
+_MSL_KERNEL_SAMPLER = re.compile(
+    r"(\b[A-Za-z_]\w*)Smplr(\s*\[\[\s*sampler\(\s*)(\d+)"
+    r"(\s*\)\s*\]\])"
+)
+
+
+def reorder_compute_msl_samplers(source, msl_text):
+    """Match SDL_GPU's Metal compute sampler order (GLSL declaration order)."""
+    names = [match.group(1) for match in _GLSL_SAMPLER.finditer(source)]
+    assignment = {name: index for index, name in enumerate(names)}
+    if not assignment:
+        return msl_text
+    seen = set()
+
+    def replace(match):
+        name = match.group(1)
+        if name not in assignment:
+            raise SystemExit(
+                "MSL compute sampler %s is not declared in GLSL" % name)
+        index = assignment[name]
+        if index in seen:
+            raise SystemExit(
+                "MSL compute sampler %s was assigned twice" % name)
+        seen.add(index)
+        return "%sSmplr%s%d%s" % (name, match.group(2), index,
+                                  match.group(4))
+
+    remapped = _MSL_KERNEL_SAMPLER.sub(replace, msl_text)
+    indices = [int(match.group(3))
+               for match in _MSL_KERNEL_SAMPLER.finditer(remapped)]
+    if indices and (seen != set(range(len(assignment))) or
+                    sorted(indices) != list(range(len(assignment)))):
+        raise SystemExit(
+            "MSL compute samplers do not cover the reflected SDL_GPU layout")
+    return remapped
+
 
 def reorder_compute_msl_buffers(source, msl_text):
     """Match SDL_GPU's Metal compute buffer order.
@@ -181,9 +281,8 @@ def main():
             if not spv_data.startswith(b"\x03\x02\x23\x07"):
                 raise SystemExit("Invalid SPIR-V: " + source)
             msl_text = ""
-            # 原地混合与紧凑网格输入目前仅由 Vulkan 使用。
-            vulkan_only = source in ("gpu_alpha.comp", "gpu_motion_batch.comp",
-                                     "gpu_motion_surface.comp")
+            # 原地混合、批量合成与曲面遮罩同时供 Vulkan 与 Metal。
+            vulkan_only = False
             if not args.spirv_only and not vulkan_only and not mesh_uniform:
                 run([args.spirv_cross, spv, "--msl", "--msl-version", "20100",
                      "--output", msl])
@@ -192,6 +291,12 @@ def main():
                 if stage == "comp":
                     with open(src, "r", encoding="utf-8") as fh:
                         msl_text = reorder_compute_msl_buffers(
+                            fh.read(), msl_text)
+                    with open(src, "r", encoding="utf-8") as fh:
+                        msl_text = reorder_compute_msl_textures(
+                            fh.read(), msl_text)
+                    with open(src, "r", encoding="utf-8") as fh:
+                        msl_text = reorder_compute_msl_samplers(
                             fh.read(), msl_text)
 
             blocks.append(emit_array(prefix + "Spirv", spv_data))

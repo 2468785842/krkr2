@@ -120,7 +120,11 @@ HeadlessHost：延迟取帧、GPU 快照/Download、帧哈希
 4. **快照与目标读取**：读目标像素的着色器不能边采样边写同一纹理，因此先把目标区域复制到
    按尺寸增长的 `SnapshotScratch`；无模板、整目标、无 `over`、无 alpha threshold 的
    目标读取 blend 可改为渲染到同尺寸 spare 后交换句柄（`pingPongBlends`），省一次整张快照。
-   SD 双源混合先把 `over` 按目标矩形快照，再进入双采样着色器。
+   局部 `AlphaBlend`/`AlphaBlend_d` 在 Vulkan 与支持 RGBA8 同时读写存储纹理的 Metal 上改走
+   `gpu_alpha.comp` 原地计算；Metal 的 MSL 由 `gen_shaders.py` 生成，并把纹理、sampler、
+   buffer 槽位重排为 SDL_GPU Metal 约定（采样纹理→只读存储纹理→读写存储纹理）。
+   SD 双源混合先把 `over` 按目标矩形快照，再进入双采样着色器。MotionPlayer 的
+   `gpu_motion_surface.comp` 同样生成 MSL，Metal 上可执行曲面/遮罩的原地计算路径。
 5. **呈现**：`GetPresentationFrame()` 在 GPU 副本有效时返回 `SdlGpuFrame`，宿主先 `EnsureGpu`
    再校验设备/尺寸；`SdlHost` 在同一台共享设备上用一次 swapchain render pass 完成清屏、主画面
    （letterbox）、视频、虚拟光标与可选 FPS 叠加，并用 fence 保活至下一帧。所有平台都走

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstring>
 #include <memory>
 
 namespace motion::gpu {
@@ -118,10 +119,18 @@ namespace motion::gpu {
                 }
                 if(!pipeline) {
                     SDL_GPUComputePipelineCreateInfo info{};
+#if defined(TVP_PLATFORM_MACOS)
+                    info.code = reinterpret_cast<const Uint8 *>(
+                        kGpuMotionSurfaceCompMsl);
+                    info.code_size = std::strlen(kGpuMotionSurfaceCompMsl);
+                    info.entrypoint = "main0";
+                    info.format = SDL_GPU_SHADERFORMAT_MSL;
+#else
                     info.code = kGpuMotionSurfaceCompSpirv;
                     info.code_size = kGpuMotionSurfaceCompSpirvSize;
                     info.entrypoint = "main";
                     info.format = SDL_GPU_SHADERFORMAT_SPIRV;
+#endif
                     info.num_samplers = 2;
                     info.num_readwrite_storage_textures = 1;
                     info.num_uniform_buffers = 1;

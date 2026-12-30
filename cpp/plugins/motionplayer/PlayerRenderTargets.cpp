@@ -47,10 +47,9 @@ namespace motion {
                                              false) &&
                 !krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_PARTIAL_UPLOAD",
                                              false);
-            if(!enabled || !motion::gpu::FitsDirectGrid(cols, rows) ||
-               points.size() != static_cast<size_t>(cols * rows))
-                return false;
             auto *target = layer.GetFullMeshTarget(&source);
+            if(!target)
+                target = layer.GetFullMeshTarget(&source, true);
             if(!target)
                 return false;
             auto *src = dynamic_cast<HybridTexture *>(source.GetTexture());
@@ -75,9 +74,10 @@ namespace motion {
                 return false;
             const bool linear = motionStretchType() != stNearest;
             const auto clear = layer.GetNeutralColor();
-            if(!batch ||
-               !motion::gpu::DeferGrid(*dst, *src, points.data(), cols, rows,
-                                       linear, clear)) {
+            const bool deferred = batch &&
+                motion::gpu::DeferGrid(*dst, *src, points.data(), cols, rows,
+                                       linear, clear);
+            if(!deferred) {
                 if(!dst->EnsureGpuAllocated() || !src->EnsureGpu() ||
                    !motion::gpu::DrawGrid(*device, *dst->Gpu(), *src->Gpu(),
                                           points.data(), cols, rows, linear,

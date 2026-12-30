@@ -143,7 +143,7 @@ tslm 的历史双后端测量（2026-12-08，独立构建 `out/macos/team-verify
 实际窗口帧率按采样区间内成功提交交换链的帧数除以实时时长计算。使用单窗口并区分更新次数
 与呈现次数，排除启动和切换场景时段。普通桌面窗口连续绘制 MotionPlayer 时，设 `KRKR2_WINDOW_FRAME_PACING=0`
 可对照原先每轮最多等待 16 毫秒的节拍。无头、虚拟时钟和控制步进不参与这个对照。
-帧统计与渲染观测的计时都是 CPU 墙钟，不代表 GPU 执行时间。
+帧统计与渲染观测的计时都是 CPU 墙钟，不代表 GPU 执行时间。无头与有头不能直接比较分项占比：无头没有呈现，GPU 反压通常落在 `command_acquire_us` 并抬高 `update_us` 内的插件计时；有头在帧首等待上一帧的 present fence，计入 `present_wait_us`，此时 `update_us` 内的 `progress_us`/`draw_us` 会显得更小。对比 MotionPlayer 优化应固定宿主口径，分别报告 `frame_total_us`、`present_wait_us`、`update_us` 与计数，不应把无头占比直接套到窗口。
 
 ### 外部 GPU 捕获
 
@@ -234,18 +234,18 @@ GPU 上传仍在首次使用时进行。
 `MeshCopy` 的项数；`KRKR2_MOTION_SLA_CACHE=0` 可关闭该缓存做同二进制 A/B。
 `sla_mesh_call_us` 单独统计其中的精确分层网格绘制，包含专用路径及回退。
 
-普通窗口下用同一个 Vulkan 构建分进程对照。测试前清除之前设置的实验开关。
+普通窗口下用同一个构建分进程对照。测试前清除之前设置的实验开关。
 
 | 环境变量 | 分层网格路径 |
 |---|---|
 | `KRKR2_MOTION_BATCH=0`、`KRKR2_MOTION_SLA_GRID=0` | 引擎通用网格接口，用于对照 |
 | `KRKR2_MOTION_BATCH=0`、`KRKR2_MOTION_SLA_GRID=1` | 插件直绘到独立子层，后续逐层合成 |
-| `KRKR2_MOTION_BATCH=1` | Vulkan 默认按层序直接采样多个子层，每批至多 15 张。显式指定 `KRKR2_MOTION_SLA_GRID=0` 会禁用两者 |
+| `KRKR2_MOTION_BATCH=1` | Vulkan/Metal 默认按层序直接采样多个子层，每批至多 15 张。显式指定 `KRKR2_MOTION_SLA_GRID=0` 会禁用两者 |
 
 `sla_direct_grids` 是使用专用路径的网格数，`motion_deferred` 是已绘出独立纹理并登记为可批量合成的次数。
 `motion_materialized` 统计因读图、遮罩等退出批量合成的次数。退出时可复用已有纹理，不表示发生了读回。
 `motion_batch_layers` 和 `motion_batches` 统计实际合成笔数和计算批次，前者除以后者为平均每批笔数。
-同一图层的多个更新区可各记一笔。若前者为零，检查是否为普通窗口、是否启用 Vulkan 原地混合，
+同一图层的多个更新区可各记一笔。若前者为零，检查是否为普通窗口、是否启用 Vulkan/Metal 原地混合，
 以及遮罩、转场和裁剪是否要求独立操作。结合 `render_passes`、`gpu_draws`、
 `draw_batch_submits`、`window_compose_us` 检查收益。先核对状态、逐帧哈希、遮挡及脚本读图，
 再关闭统计比较同一段稳定动画的实际 UPS。大范围稀疏更新的批处理成本可能更高。
@@ -260,7 +260,7 @@ GPU 上传仍在首次使用时进行。
 统计并入网格绘制的整层清屏次数。启动时设 `KRKR2_MOTION_MESH_CLEAR=0` 可关闭合并。
 `mesh_compute_us` 统计 `ProduceMesh` 在调用线程准备网格并录制计算命令的耗时。
 这些区间可能嵌套，不能相加或当作 GPU 执行时间。
-可用 `KRKR2_GPU_MESH_UNIFORM=0` 关闭 Vulkan 小网格的 uniform 输入。
+可用 `KRKR2_GPU_MESH_UNIFORM=0` 关闭小网格的 uniform 输入；Metal 的顶点 uniform 推送上限为 4 KiB，超过时回退计算网格。
 `copy_passes` 包含网格 storage buffer 上传。与未统计该通道的旧版比较时应分开核对。
 `sla_reused_mask_items` 统计遮罩结果缓存命中项；`KRKR2_MOTION_SLA_MASK_CACHE=0`
 可单独关闭默认启用的遮罩结果缓存。关闭 SLA 复制缓存也会停用遮罩结果缓存。

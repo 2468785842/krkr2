@@ -2963,15 +2963,17 @@ TEST_CASE("AlphaBlend_d matches the software table on all 65536 alpha pairs") {
     REQUIRE(mismatches == 0);
 }
 
-TEST_CASE(
-    "Vulkan alpha compute matches partial and overlapping snapshot blends") {
+TEST_CASE("Alpha compute matches partial and overlapping snapshot blends") {
     using namespace krkr::sdl::gpu;
     ScopedEnvOverride enabled("KRKR2_GPU_ALPHA_COMPUTE", "1");
     GpuFixture f;
     if(!f.Ready())
         SKIP(f.Why());
+    const char *driver = f.Device.DriverName();
     const bool supported =
-        std::strcmp(f.Device.DriverName(), "vulkan") == 0 &&
+        driver &&
+        (std::strcmp(driver, "vulkan") == 0 ||
+         std::strcmp(driver, "metal") == 0) &&
         SDL_GPUTextureSupportsFormat(
             static_cast<SDL_GPUDevice *>(f.Device.Handle()),
             SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTURETYPE_2D,

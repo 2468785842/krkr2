@@ -1,11 +1,13 @@
 #include "MotionGpuRenderer.h"
 #include "MotionGpuBatch.h"
 #include "GpuDiagnostics.h"
+#include "EnvSwitch.h"
 
 #include <SDL3/SDL_log.h>
 #include <SDL3/SDL_properties.h>
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 
 // tvpgl.cpp 初始化的字节表。保留其中按 float 截断的权重，避免在 GPU 上重算。
 extern "C" {
@@ -68,26 +70,49 @@ namespace motion::gpu {
             info.stage = stage;
             info.code = code;
             info.code_size = size;
+#if defined(TVP_PLATFORM_MACOS)
+            info.entrypoint = "main0";
+            info.format = SDL_GPU_SHADERFORMAT_MSL;
+#else
             info.entrypoint = "main";
             info.format = SDL_GPU_SHADERFORMAT_SPIRV;
+#endif
             info.num_samplers = stage == SDL_GPU_SHADERSTAGE_FRAGMENT ? 1 : 0;
             info.num_uniform_buffers = uniforms;
             return SDL_CreateGPUShader(dev, &info);
         }
 
         SDL_GPUGraphicsPipeline *pipeline(SDL_GPUDevice *dev, bool cut) {
+#if defined(TVP_PLATFORM_MACOS)
+            auto *vs =
+                shader(dev, SDL_GPU_SHADERSTAGE_VERTEX,
+                       reinterpret_cast<const unsigned char *>(
+                           cut ? kGpuVertMsl : kGpuMotionGridVertMsl),
+                       std::strlen(cut ? kGpuVertMsl : kGpuMotionGridVertMsl),
+                       cut ? 0 : 1);
+#else
             auto *vs =
                 shader(dev, SDL_GPU_SHADERSTAGE_VERTEX,
                        cut ? kGpuVertSpirv : kGpuMotionGridVertSpirv,
                        cut ? kGpuVertSpirvSize : kGpuMotionGridVertSpirvSize,
                        cut ? 0 : 1);
+#endif
             if(!vs)
                 return nullptr;
+#if defined(TVP_PLATFORM_MACOS)
+            auto *fs = shader(
+                dev, SDL_GPU_SHADERSTAGE_FRAGMENT,
+                reinterpret_cast<const unsigned char *>(
+                    cut ? kGpuMotionCutFragMsl : kGpuMotionGridFragMsl),
+                std::strlen(cut ? kGpuMotionCutFragMsl : kGpuMotionGridFragMsl),
+                1);
+#else
             auto *fs = shader(
                 dev, SDL_GPU_SHADERSTAGE_FRAGMENT,
                 cut ? kGpuMotionCutFragSpirv : kGpuMotionGridFragSpirv,
                 cut ? kGpuMotionCutFragSpirvSize : kGpuMotionGridFragSpirvSize,
                 1);
+#endif
             SDL_GPUGraphicsPipeline *result = nullptr;
             if(fs) {
                 SDL_GPUColorTargetDescription color{};
@@ -250,9 +275,15 @@ namespace motion::gpu {
         public:
             const bool supported;
             explicit Renderer(SDL_GPUDevice *device) :
-                dev(device), supported(SDL_GetBooleanProperty(
-                                 SDL_GetGPUDeviceProperties(device),
-                                 "krkr.mesh.uniform", false)) {}
+                dev(device), supported([device] {
+                    const char *driver = SDL_GetGPUDeviceDriver(device);
+                    return SDL_GetBooleanProperty(
+                               SDL_GetGPUDeviceProperties(device),
+                               "krkr.mesh.uniform", false) ||
+                        (driver && std::strcmp(driver, "metal") == 0 &&
+                         krkr::sdl::EnvSwitchEnabled("KRKR2_GPU_MESH_UNIFORM",
+                                                     true));
+                }()) {}
             ~Renderer() override {
                 release(table, TableBytes);
                 if(sampler)
@@ -360,8 +391,15 @@ namespace motion::gpu {
                                dst.GetHeight(), src.GetWidth(),
                                src.GetHeight());
                 const int n = cols * rows;
-                SDL_PushGPUVertexUniformData(cmd, 0, &gridInput,
-                                             32 + ((n + 1) / 2) * 16);
+                const Uint32 pushBytes = 32 + ((n + 1) / 2) * 16;
+                // Metal 的 setVertexBytes 上限为 4 KiB；超过时回退计算网格。
+                const char *driver = SDL_GetGPUDeviceDriver(dev);
+                if(pushBytes > 4096 && driver &&
+                   std::strcmp(driver, "metal") == 0) {
+                    AbortCommands(cmd);
+                    return false;
+                }
+                SDL_PushGPUVertexUniformData(cmd, 0, &gridInput, pushBytes);
                 const int32_t params[4] = {
                     static_cast<int32_t>(src.GetWidth()),
                     static_cast<int32_t>(src.GetHeight()), linear, 0

@@ -197,13 +197,17 @@ MotionPlayer 是 M2 Inc. 为 KiriKiri / TVP 提供的 **Motion / E-mote** 插件
    [渲染与呈现](../../../../docs/subsystems/render-presentation.md)。
 4. 精确分层由 [PlayerRenderTargets.cpp](../PlayerRenderTargets.cpp) 维护脚本所见的子图层。
    [MotionGpuRenderer.cpp](../MotionGpuRenderer.cpp) 在引擎的 `SDL_GPUDevice` 上自建图形和计算管线。
-   Vulkan 默认直绘每轴最多 24 点、总计不超过 512 点的兼容网格。先在每个子层的局部坐标绘制，再用最多 15 张独立纹理按窗口层序合成。
-   同一合成派发只计一次设备批次操作。换目标、上传、读回、释放纹理或提交时先结束待合成的批次。
-   窗口裁剪或位置变化无需重新光栅化。脚本读取、遮罩或其他绘制可直接使用子层已有的像素。
+   Vulkan 与 Metal 默认直绘每轴最多 24 点、总计不超过 512 点的兼容网格（Metal 的顶点 uniform
+   推送上限为 4 KiB，超过时回退计算网格）。先在每个子层的局部坐标绘制，再用最多 15 张独立纹理
+   通过 `gpu_motion_batch.comp`（Vulkan/Metal）按窗口层序合成。同一合成派发只计一次设备批次操作。
+   换目标、上传、读回、释放纹理或提交时先结束待合成的批次。窗口裁剪或位置变化无需重新光栅化。
+   脚本读取、遮罩或其他绘制可直接使用子层已有的像素。精确 SLA 的内部项图层在仅作为转场源
+   （祖先有 `TransDest` 但无 `InTransition`）时允许合并清屏与直绘，更新通知仍在绘制后按原次数发出。
    `KRKR2_MOTION_BATCH=0` 关闭跨角色合成，`KRKR2_MOTION_SLA_GRID=0` 同时关闭分层网格直绘。
 5. [MotionGpuGeometry.cpp](../MotionGpuGeometry.cpp) 处理 Layer、SLA、D3D 和 GLL 的仿射、四边形及网格。
    大网格与曲面程序经 `gpu_motion_mesh.comp` 在设备端生成顶点。非轴对齐的混合按原裁剪区先做透视采样，
-   再由 [MotionGpuSurface.cpp](../MotionGpuSurface.cpp) 做整数混合。清屏、纹理复制、二值与连续遮罩、
+   再由 [MotionGpuSurface.cpp](../MotionGpuSurface.cpp) 做整数混合（Vulkan 与 Metal 均生成并选择
+   对应 SPIR-V/MSL 管线）。清屏、纹理复制、二值与连续遮罩、
    自遮罩和常用矩形混合也可由插件录制。所有 MotionPlayer 着色器源文件见 [shaders](../shaders/)。
 6. 引擎负责纹理的写时分离、命令顺序和设备寿命。原生绘制仍发出图层更新通知。
    脚本可覆盖的 `operateAffine` 保持动态调用。硬件模板、部分缩小滤波、通道受限或不支持的目标
