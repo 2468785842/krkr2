@@ -55,7 +55,7 @@ namespace motion {
     }
 
     void Player::evaluateEmoteLayersPostSubNode(double currentTime,
-                                                 detail::VisualUpdate visual) {
+                                                detail::VisualUpdate visual) {
         auto &nodes = _runtime->nodes;
         updateEmoteSurfaceGeometry(visual);
         logEmoteFirstEvalDiagnosticsOnce();
@@ -723,8 +723,7 @@ namespace motion {
                         if(stack[index].pass == detail::EvaluationPass::Final) {
                             // A held pose must never authorize a static-leaf
                             // skip on the next full sample or a script query.
-                            const bool unchanged =
-                                !runtime.hasHeldVisualMesh &&
+                            const bool unchanged = !runtime.hasHeldVisualMesh &&
                                 stack[index].entryVersionsCaptured &&
                                 runtime.inputVersions ==
                                     stack[index].entryVersions &&
