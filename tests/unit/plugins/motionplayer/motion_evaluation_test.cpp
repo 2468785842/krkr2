@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <array>
 #include <cstdlib>
 #include <memory>
 #include <stdexcept>
@@ -14,6 +15,7 @@
 #include "imageops/ImageOps.h"
 #include "FrameDiagnostics.h"
 #include "MotionEvaluationTrace.h"
+#include "MotionVisualCadence.h"
 #include "NodeTree.h"
 #include "PhysicsControl.h"
 #include "Player.h"
@@ -83,6 +85,13 @@ namespace motion::detail {
             player._physics.reset({}, {}, {});
             player._physicsMotion = player._runtime->activeMotion.get();
             player._physicsRulesFromScript = true;
+        }
+        static void stepBeforeVisuals(Player &player) {
+            const auto plan = player.advanceEmoteLogic(1.0);
+            player.runEmotePrepass(1.0, true, false, plan);
+        }
+        static VisualUpdate sample(Player &player) {
+            return player._visualCadence.advance(20, 1, 1, false, true);
         }
         static void setEvalTime(Player &player, double time) {
             player._clampedEvalTime = time;
@@ -551,6 +560,27 @@ TEST_CASE("parameter sync resolves root lanes before child labels each pass",
     leaf.setParentPlayer(nullptr);
     EvaluationTestAccess::sync(leaf);
     CHECK(entry.value == 0.125);
+}
+
+TEST_CASE("deep parameter sync searches outer ancestors before inline parents",
+          "[motionplayer][variables]") {
+    std::array<motion::Player, 7> chain;
+    for(size_t i = 1; i < chain.size(); ++i)
+        chain[i].setParentPlayer(&chain[i - 1]);
+    auto &leaf = chain.back();
+    auto &runtime = *EvaluationTestAccess::runtime(leaf);
+    auto &entry = runtime.parameterEntries.emplace_back();
+    entry.id = "eye";
+    entry.rangeEnd = 1;
+    EvaluationTestAccess::baseValues(chain[0])["eye"] = 0.25;
+    EvaluationTestAccess::baseValues(chain[1])["eye"] = 0.5;
+    EvaluationTestAccess::controlValues(chain[2])["eye"] = 0.75;
+    EvaluationTestAccess::controlValues(chain[5])["eye"] = 1;
+    EvaluationTestAccess::sync(leaf);
+    CHECK(entry.value == 0.25);
+    chain[2].setParentPlayer(nullptr);
+    EvaluationTestAccess::sync(leaf);
+    CHECK(entry.value == 0.75);
 }
 
 TEST_CASE("variable keys materialize once per load and stay local to a player",
@@ -1322,6 +1352,145 @@ TEST_CASE("blink RNG still advances when the final layer body is skipped",
     CHECK(runtime.evaluationResultKind == EvaluationResultKind::Final);
 }
 
+TEST_CASE("visual cadence staggers roots without catching up missed grids",
+          "[motionplayer][visual]") {
+    using motion::detail::visualRate;
+    using motion::detail::VisualCadence;
+    using motion::detail::VisualUpdate;
+    CHECK(visualRate(nullptr) == 0);
+    CHECK(visualRate("7") == 0);
+    CHECK(visualRate("31") == 0);
+    CHECK(visualRate("15hz") == 0);
+    CHECK(visualRate("20") == 20);
+
+    VisualCadence first, second;
+    CHECK(first.advance(0, 1, 25, false, true) == VisualUpdate::Exact);
+    CHECK(first.advance(20, 1, 25, false, true) == VisualUpdate::Sample);
+    CHECK(second.advance(20, 2, 25, false, true) == VisualUpdate::Sample);
+    CHECK(first.advance(20, 1, 25, false, true) == VisualUpdate::Sample);
+    CHECK(second.advance(20, 2, 25, false, true) == VisualUpdate::Hold);
+    CHECK(first.advance(20, 1, 25, false, true) == VisualUpdate::Hold);
+    CHECK(second.advance(20, 2, 25, false, true) == VisualUpdate::Sample);
+
+    for(bool active : { true, false }) {
+        VisualCadence clock;
+        REQUIRE(clock.advance(20, 1, 10, false, active) ==
+                VisualUpdate::Sample);
+        int samples = 0;
+        for(int i = 0; i < 100; ++i)
+            if(clock.advance(20, 1, i % 2 ? 14 : 6, false, active) ==
+               VisualUpdate::Sample)
+                ++samples;
+        CHECK(samples == (active ? 20 : 10));
+        CHECK(clock.advance(20, 1, 500, false, active) == VisualUpdate::Sample);
+        CHECK(clock.advance(20, 1, 1, false, active) == VisualUpdate::Hold);
+        clock.invalidate();
+        CHECK(clock.advance(20, 1, 1, false, active) == VisualUpdate::Sample);
+        CHECK(clock.advance(20, 1, 1, true, active) == VisualUpdate::Sample);
+        CHECK(clock.advance(20, 1, 1, false, active) == VisualUpdate::Sample);
+        CHECK(clock.advance(20, 1, 0, false, active) == VisualUpdate::Sample);
+        CHECK(clock.inherit(VisualUpdate::Hold, true) == VisualUpdate::Exact);
+        clock.invalidate();
+        CHECK(clock.inherit(VisualUpdate::Hold, false) == VisualUpdate::Exact);
+        CHECK(clock.inherit(VisualUpdate::Hold, false) == VisualUpdate::Hold);
+    }
+}
+
+TEST_CASE("continuous timeline and physics steps keep the visual clock",
+          "[motionplayer][visual][pass]") {
+    using motion::detail::VisualUpdate;
+    motion::Player player;
+    auto &runtime = *EvaluationTestAccess::runtime(player);
+    installSnapshot(player, runtime,
+                    makeSnapshot({ layerDict("center_bust", 0) }));
+    motion::detail::BustRule rule;
+    rule.baseLayer = "center_bust";
+    rule.varLr = "bust_LR";
+    rule.varUd = "bust_UD";
+    motion::detail::EmotePhysics physics;
+    physics.reset({ rule }, {}, {});
+    EvaluationTestAccess::setPhysics(player, physics);
+    auto &timeline = runtime.timelines["move"];
+    timeline.playing = true;
+    timeline.totalFrames = 120;
+    runtime.playingTimelineLabels = { "move" };
+    // Seed the clock directly, without changing process-wide settings.
+    REQUIRE(EvaluationTestAccess::sample(player) == VisualUpdate::Sample);
+    EvaluationTestAccess::stepBeforeVisuals(player);
+    CHECK(runtime.timelines.at("move").currentTime > 0.0);
+    CHECK(EvaluationTestAccess::sample(player) == VisualUpdate::Hold);
+    player.setVariable(TJS_W("v"), 0.25);
+    CHECK(EvaluationTestAccess::sample(player) == VisualUpdate::Sample);
+}
+
+TEST_CASE("held visual grids keep live corners and refresh on source changes",
+          "[motionplayer][visual][surface]") {
+    using motion::detail::VisualUpdate;
+    motion::Player player;
+    auto &runtime = *EvaluationTestAccess::runtime(player);
+    installSnapshot(player, runtime,
+                    makeSnapshot({ layerDict("icon", 0, "src/body") }));
+    auto &node = runtime.nodes[1];
+    node.activeSlot().done = false;
+    node.activeSlot().src = node.interpolatedCache.src = "src/body";
+    node.clipW = node.clipH = 64;
+    node.meshDivision = 8;
+    node.flags = 0;
+    node.stencilType = 1;
+    node.meshBpControlPoints.resize(32);
+    for(int i = 0; i < 16; ++i) {
+        node.meshBpControlPoints[2 * i] = (i % 4) / 3.0f;
+        node.meshBpControlPoints[2 * i + 1] = (i / 4) / 3.0f;
+    }
+    node.meshBpControlPoints[10] += 0.25f;
+    StatsScope stats;
+    player.updateEmoteSurfaceGeometry(VisualUpdate::Sample);
+    REQUIRE(node.surfaceMeshCacheActive);
+    const auto grid = node.meshControlPoints;
+    const auto signature = node.surfaceMeshCacheSignature;
+    const auto corners = node.surfaceMeshCacheVertices;
+    const auto anchor = node.surfaceAnchorX;
+    node.interpolatedCache.x += 0.5;
+    player.updateEmoteSurfaceGeometry(VisualUpdate::Hold);
+    REQUIRE(runtime.hasHeldVisualMesh);
+    CHECK(node.visualMeshHeld);
+    CHECK(node.meshControlPoints == grid);
+    CHECK(node.surfaceMeshCacheSignature == signature);
+    CHECK(node.surfaceMeshCacheVertices == corners);
+    CHECK(node.vertices[0] != corners[0]);
+    CHECK(node.surfaceAnchorX != anchor);
+    CHECK(stats.counters.visualMeshReuses == 1);
+
+    SECTION("normal sampling resumes") {
+        player.updateEmoteSurfaceGeometry(VisualUpdate::Sample);
+        CHECK(node.surfaceMeshCacheSignature != signature);
+        CHECK(node.meshControlPoints != grid);
+    }
+    SECTION("a source change cannot borrow the previous grid") {
+        node.activeSlot().src = node.interpolatedCache.src = "src/alternate";
+        player.updateEmoteSurfaceGeometry(VisualUpdate::Hold);
+    }
+    SECTION("bounds consumers require a fresh mesh") {
+        node.renderTreeFlag200 = true;
+        player.updateEmoteSurfaceGeometry(VisualUpdate::Hold);
+    }
+    SECTION("a mask cannot use stale geometry") {
+        node.stencilCompositeMaskReferenced = true;
+        player.updateEmoteSurfaceGeometry(VisualUpdate::Hold);
+    }
+    SECTION("a large movement overrides the clock") {
+        node.interpolatedCache.x += 10;
+        player.updateEmoteSurfaceGeometry(VisualUpdate::Hold);
+    }
+    SECTION("a direct query uses the exact path") {
+        player.updateEmoteSurfaceGeometry();
+    }
+    CHECK_FALSE(node.visualMeshHeld);
+    CHECK_FALSE(runtime.hasHeldVisualMesh);
+    CHECK(node.meshControlPoints != grid);
+    CHECK(stats.counters.visualMeshReuses == 1);
+}
+
 TEST_CASE("advanceEmoteFrame selects explicit physics and camera passes",
           "[motionplayer][pass]") {
     using motion::detail::BustRule;
@@ -1340,6 +1509,10 @@ TEST_CASE("advanceEmoteFrame selects explicit physics and camera passes",
         EvaluationTestAccess::setPhysics(player, physics);
         StatsScope stats;
         player.advanceEmoteFrame(16.0, nullptr);
+        CHECK(stats.counters.emoteLogic.calls == 1);
+        CHECK(stats.counters.emotePrepass.calls == 1);
+        CHECK(stats.counters.emoteFinal.calls == 1);
+        CHECK(stats.counters.emoteFinish.calls == 1);
         CHECK(stats.counters.motion.evaluationByPass[static_cast<unsigned>(
                   EvaluationPass::PhysicsAnchor)] == 1);
         CHECK(stats.counters.motion.evaluationByPass[static_cast<unsigned>(

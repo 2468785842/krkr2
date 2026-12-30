@@ -464,6 +464,7 @@ namespace motion {
     }
 
     bool Player::playMotion(ttstr label, tjs_int flags) {
+        _visualCadence.invalidate();
         if(!_runtime->activeMotion && _project.Type() == tvtObject) {
             if(const auto snapshot = detail::lookupModuleSnapshot(_project)) {
                 activateMotion(*_runtime, snapshot, &_resourceManagerNative);
@@ -612,6 +613,7 @@ namespace motion {
         _clipClock = 0.0;
         _clipPlaying = false;
         _stopped = false;
+        _deferredPhysicsFrames = 0.0;
         _emoteDirty = true;
     }
 

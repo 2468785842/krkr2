@@ -148,3 +148,55 @@
 - 基线 `bb5524b` 与本轮工作树。Linux、SDL 3.4.8、SwiftShader Vulkan。206 张变化网格和 31 次二值裁剪与基线逐目标一致。新增 35 层重叠与裁剪用例合为 2 批，期间无读回，另验透明像素局部复制、目标切换、脚本写入和整面覆写。独立混合对照 1874028 个像素无差异。更新区稀疏时可能更慢。
 - 独立编译并运行网格与遮罩 6 项、MotionCompute 16 项、曲面和投影 18 项。七组各含一个变量和五个活跃控制器的合成测试中，每帧补间提交、等待、读取各 42 → 7 次，仍读回 168 字节，结果相同。物理初始化不再单独提交，需发布的通道仍同步读取。
 - 全工程 CMake 配置缺少 FFMPEG，未验证完整窗口、真实游戏、物理 GPU 和其他平台。整图直绘和跨角色合成默认关闭。按[逐帧统计](../../../../docs/guides/game-testing.md#motionplayer-逐帧统计)核对三个模式的状态、图像和耗时，当前证据不能推断实际 UPS。
+
+## 2026-12-30 动画时间轴计算重构
+
+- 时间轴计算从 Player 帧推进与状态变更中拆出：新增 `MotionTimeline.h/.cpp`，提供无 Player
+  依赖的普通/E-mote 时钟推进、控制轨重置与跨键、控制轨采样、主/差分通道混合及结束判定。
+  新增 `PlayerTimelineControl.cpp`，承载状态写入、旧式控制动画器步进与终值写回编排。
+- 移除无调用方的 `applyTimelineControlFrameCrossing`、`stepTimelineControlAnimators`、
+  `stepTimelineBlendAnimators` 与 `RuntimeSupport` 中的 `stepTimelines`，并合并重复的结束判定。
+  `PlayerFrameProgress.cpp` 的 `applyEvalResultPostProcess` 改为调用共享混合与结束函数。
+- 新增 `motion_timeline_test.cpp` 覆盖时钟环绕/钳制、零与正时长调度、控制轨重置与跨键、
+  主/差分混合顺序和结束条件，并登记到 `motionplayer_varlist_seed_tests`。
+- 控制轨装载期建立时间排序检查与 `lastContentBefore` 索引，有序轨道采样改为二分查找，
+  乱序轨道保留线性路径；推进中复用标签并在压缩列表时移动字符串，输出表预留容量。
+  新增索引与线性采样一致性用例，以及真实样本 PSB 的 5 ms 推进预算用例
+  （Release 下另验 7 角色）。本机 macOS arm64 Release 实测单角色 0.34 ms/帧、
+  7 角色 2.35 ms/帧，均低于 5 ms；Debug 单角色约 1.1 ms/帧，7 角色约 7.8 ms/帧，
+  因此 7 角色预算只在 Release 构建断言。
+- macOS arm64 Debug/Release 构建通过；MotionPlayer 三个测试可执行文件共 203 个用例通过
+  （`motionplayer_varlist_seed_tests` 17、`motionplayer_blink_tests` 182、
+  `motionplayer_snapshot_tests` 4）。未验证其他平台与真实游戏回放。
+
+## 2026-12-30 七人同框动画耗时占比（本机 macOS arm64 Release 无头）
+
+- 使用本地素材独立无存档副本，1280×720、seed 0，无头控制协议。标题后从正常入口自动推进剧情，
+  在七名角色立绘同框段落停止点击，等待场景位置稳定后取连续 300 帧，独立重复 3 次。
+  七人段落确认 7 个角色图层可见，共 255 个可见图像子层；三次起止场景位置一致。
+- `KRKR2_FRAME_STATS=1` 三次均值：`frame_total` 59.40 ms；动画推进 `progress` 50.63 ms，
+  占 **85.23%**；分层绘制 `draw` 4.88 ms，占 **8.21%**；推进+绘制合计 **93.44%**。
+  推进内分项：`emote_logic` 0.55 ms（0.92% 帧）、`emote_prepass` 46.44 ms（78.18%）、
+  `emote_final` 3.63 ms（6.11%）、`emote_finish` 0.003 ms；`selection` 1.24 ms（2.08%）和
+  `geometry` 2.31 ms（3.88%）嵌套在推进内。分项不可相加。
+- 推进内 90.03% 时间落在 `emote_prepass` 的 `motion_gpu_wait`：45.58 ms/帧，占整帧 **76.73%**。
+  每帧 7.13 次 MotionCompute 提交与 7.13 次等待，七名角色各一次；时间轴逻辑本身仅 0.55 ms/帧。
+- 仅本机 macOS arm64 Metal 无头统计，不含真实窗口事件等待与呈现；日志计时含诊断开销，
+  未测试其他平台、真实窗口或完整剧情。本段只采集占比，未改代码与画面黄金。
+
+## 2026-12-30 七人同框动画优化到 5 ms 内
+
+- 计划分三层：①小规模物理（≤96 状态记录）与补间批处理（≤64 项）在 Player 路径走 CPU 双精度，
+  避免每帧小批量 GPU 提交/等待，`KRKR2_REQUIRE_MOTION_GPU=1` 保留原 GPU 断言路径；②默认启用
+  12 Hz 分级视觉采样（`KRKR2_MOTION_VISUAL_HZ=0` 恢复逐帧精确），修复每帧 `setCoord`/
+  `setRotate`/`setScale` 与同值 `setVariable` 反复 invalidate 的问题，`Hold` 帧跳过预遍和 Final
+  的渲染相关求值并累计物理时间到下一采样帧；③保留时间轴/控制器/眨眼/事件/参数同步逐帧执行。
+- `tests/smoke/games/nekopara-vol0/steps.json` 增加 132 次消息区点击（每次 8 帧）、180 帧稳定和
+  `seven-characters` 截图，`eval` 记录到 `00_02.ks:348`，七名角色图层可见。
+- 本机 macOS arm64 Release 无头七人场景 300 帧实测：动画推进 `progress_ms` 从基线
+  50.63 ms/帧 降到 **2.98 ms/帧**（P50 2.92、P95 5.35、最大 9.13）；`selection` 0.54 ms、
+  `geometry` 1.32 ms、`emote_logic` 0.47 ms、`emote_prepass` 0.51 ms、`emote_final` 1.99 ms；
+  `motion_gpu_wait` 为 0；`visual_samples` 平均 1.71、`visual_holds` 5.29。三次复测均值稳定在
+  2.98–3.02 ms/帧。七人同屏画面仍由 `steps` 截图确认；CPU 物理与降频视觉会带来像素差异，
+  旧的逐帧精确黄金需以 `KRKR2_MOTION_VISUAL_HZ=0` 重采。MotionPlayer 三个测试可执行文件
+  （17/182/4 个用例）在 Debug、Release 下全部通过。

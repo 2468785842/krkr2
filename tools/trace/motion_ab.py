@@ -28,6 +28,8 @@ MODE = "KRKR2_MOTION_SKIP_EVAL"
 STATE = "KRKR2_MOTION_CHILD_STATE"
 POSE = 'setPose("all_parts", "全体構造")'
 HANDLER = "System.addContinuousHandler(drawAccurate)"
+EMOTE_TIMES = ["emote_logic_us", "emote_prepass_us", "emote_final_us", "emote_finish_us"]
+VISUAL_COUNTS = ["visual_samples", "visual_holds", "visual_mesh_reuses"]
 
 
 def environment(mode, state):
@@ -252,7 +254,8 @@ def frame_costs(log, start, end):
         "frame-stats": {"frame_total_us", "event_wait_us", "present_us", "present_wait_us",
                         "window_compositions", "window_compose_us", "gpu_draws",
                         "render_passes", "copy_passes", "draw_batch_submits", "readback_bytes"},
-        "motion-stats": {"projection_hits", "projection_misses", "parallel_characters",
+        "motion-stats": {*EMOTE_TIMES, *VISUAL_COUNTS,
+                         "projection_hits", "projection_misses", "parallel_characters",
                          "parallel_projection_vertices", "retained_items", "retained_commands",
                          "changed_vertices", "group_hits", "group_stores", "group_evictions",
                          "group_bytes", "merged_mesh_cells", "batched_mesh_items",
@@ -436,13 +439,13 @@ def execute(args, report):
 WINDOW_TIMES = """frame_total_us event_wait_us present_wait_us update_us present_us
 progress_us selection_us geometry_us draw_us sla_prepare_us sla_mesh_call_us
 sla_mask_us window_compose_us motion_gpu_submit_us motion_gpu_wait_us
-readback_wait_us submit_us""".split()
+readback_wait_us submit_us""".split() + EMOTE_TIMES
 WINDOW_COUNTS = """nodes grids sla_mesh_items sla_direct_grids window_compositions
 gpu_draws render_passes copy_passes submits draw_batch_submits
 motion_gpu_submits motion_gpu_waits motion_tween_reads motion_channel_reads
 motion_state_reads motion_readback_bytes readback_bytes
 motion_deferred motion_materialized motion_batch_layers motion_batches
-parallel_projection_roots parallel_surface_batches parallel_surface_nodes""".split()
+parallel_projection_roots parallel_surface_batches parallel_surface_nodes""".split() + VISUAL_COUNTS
 
 
 def summarize_window(argv):

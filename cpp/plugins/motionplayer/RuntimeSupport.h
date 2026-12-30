@@ -106,8 +106,13 @@ namespace motion::detail {
         // set when label is present in instantVariableList (player+0x4F8).
         bool instantVariable = false;
         std::vector<TimelineControlFrame> frames;
+        // 装载期预计算。帧按时间非递减时，sample 用二分查找定位当前键；
+        // lastContentBefore[i] 是索引 i 之前最后一个有内容键的索引。
+        bool sortedByTime = false;
+        std::vector<int> lastContentBefore;
 
         std::optional<double> sample(double time, double initialValue) const;
+        void prepareSampleIndex();
     };
 
     struct TimelineControlBinding {
@@ -648,6 +653,7 @@ namespace motion::detail {
         std::vector<std::uint8_t> anchorClosureMask;
         bool anchorClosureActive = false;
         bool evaluationInProgress = false;
+        bool hasHeldVisualMesh = false;
         // Per-process stable diagnostic identity (creation order), used by
         // opt-in tree/random/evaluation traces and child state dumps.
         std::uint64_t debugPlayerId = 0;
@@ -934,8 +940,6 @@ namespace motion::detail {
         std::unordered_map<std::string, TimelineState> &states,
         const MotionDependencies &dependencies);
     void predictDirtyNodes(PlayerRuntime &runtime);
-    void stepTimelines(std::unordered_map<std::string, TimelineState> &states,
-                       double dt, std::vector<MotionEvent> *events = nullptr);
 
     // Collapses per-frame/per-item diagnostics into one line per key, emitted
     // when the motion ends or the player goes away. Per-frame logging under

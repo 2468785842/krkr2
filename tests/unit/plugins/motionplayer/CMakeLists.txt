@@ -18,5 +18,6 @@ krkr2_add_catch2_tests(motionplayer_blink_tests ENGINE_MAIN
 # .agents/notes/implemented/game-compat/2026-12-11-motionplayer-emote-animation-repro.md.
 krkr2_add_catch2_tests(motionplayer_varlist_seed_tests ENGINE_MAIN
     SOURCES emote_varlist_seed_test.cpp timeline_play_lookup_test.cpp timeline_data_audit_test.cpp
+        motion_timeline_test.cpp
     LIBRARIES krkr2plugin krkr2core
     INCLUDES "${TEST_CONFIG_DIR}" "${CMAKE_SOURCE_DIR}/cpp/plugins/motionplayer")

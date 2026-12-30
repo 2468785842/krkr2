@@ -16,6 +16,7 @@
 #include "tjs.h"
 #include "EmoteTween.h"
 #include "MotionQueuedAnimators.h"
+#include "MotionVisualCadence.h"
 #include "ResourceManager.h"
 #include "RuntimeSupport.h"
 #include "StableGroupCache.h"
@@ -501,7 +502,8 @@ namespace motion {
         // sdl3/emoteplayerclass.cpp::progress + emotemotion::progress(0) 路径。
         void advanceEmoteFrame(double deltaMs, iTJSDispatch2 *objthis);
         void evaluateEmoteLayers();
-        void updateEmoteSurfaceGeometry();
+        void updateEmoteSurfaceGeometry(
+            detail::VisualUpdate visual = detail::VisualUpdate::Exact);
         void dispatchPendingMotionEvents(iTJSDispatch2 *objthis);
         void setParentPlayer(Player *parent);
         Player *parentPlayer() const {
@@ -744,23 +746,20 @@ namespace motion {
         const detail::TimelineState *primaryTimelineState() const;
         void preProgressPlayingTimelines(
             double dt, std::unordered_map<std::string, double> *prevTimes);
+        void advanceLegacyTimelineControl(
+            detail::TimelineState &state,
+            const detail::TimelineControlBinding &binding, double dt,
+            bool &keepPlaying);
         void
         resetTimelineControlState(detail::TimelineState &state,
                                   const detail::TimelineControlBinding &binding,
                                   double time);
-        void scheduleTimelineControlAnimator(detail::TimelineState &state,
-                                             size_t trackIndex, float value,
-                                             double transition,
-                                             double easeWeight);
         void applyTimelineControlWindow(
             detail::TimelineState &state,
             const detail::TimelineControlBinding &binding, double targetTime,
             bool inclusiveEnd);
-        void applyTimelineControlFrameCrossing(
-            const std::unordered_map<std::string, double> &prevTimes);
+        void finishEmoteTimelines();
         void stepVariableAndControllerAnimators(double frames);
-        void stepTimelineControlAnimators(double dt);
-        void stepTimelineBlendAnimators(double dt);
         void setTimelineBlend(const std::string &label, bool autoStop,
                               double value, double transition, double ease);
         void refreshFixedControllerEvalOutputs();
@@ -849,8 +848,22 @@ namespace motion {
         advanceParticleSystemStep(detail::ParticleSystemStepState &state,
                                   double currentTime); // sub_6BF0DC
         void updateLayersPhase3_AnchorNode(); // sub_6C0528
+        std::shared_ptr<const detail::MotionEvaluationPlan>
+        advanceEmoteLogic(double dtFrames);
+        void prepareEmoteLayers();
+        void runEmotePrepass(
+            double dtFrames, bool hasPhysics, bool hasCamera,
+            const std::shared_ptr<const detail::MotionEvaluationPlan> &plan);
+        void runEmoteFinal(
+            detail::VisualUpdate visual,
+            const std::shared_ptr<const detail::MotionEvaluationPlan> &plan);
+        void finishEmoteFrame(iTJSDispatch2 *objthis);
+        void dumpEmoteFrame(int dumpFrame);
+        detail::VisualUpdate chooseVisualUpdate(double deltaMs, bool camera);
+        bool needsImmediateVisualUpdate() const;
         void evaluateEmoteLayersPreSubNode(double currentTime);
-        void evaluateEmoteLayersPostSubNode(double currentTime);
+        void evaluateEmoteLayersPostSubNode(double currentTime,
+                                            detail::VisualUpdate visual);
         void updateLayersPreSubNode(double currentTime);
         void updateLayersPostSubNode(double currentTime);
         void evaluateEmoteLayersForPass(
@@ -861,12 +874,14 @@ namespace motion {
             bool startEvaluateEmoteLayers,
             detail::EvaluationPass pass = detail::EvaluationPass::Final,
             const detail::EmotePhysics *anchorRules = nullptr,
-            std::shared_ptr<const detail::MotionEvaluationPlan> plan = nullptr);
+            std::shared_ptr<const detail::MotionEvaluationPlan> plan = nullptr,
+            detail::VisualUpdate visual = detail::VisualUpdate::Exact);
         std::shared_ptr<const detail::MotionEvaluationPlan>
         ensureMotionEvaluationPlan();
         void computeAnchorClosure(const detail::EmotePhysics &rules,
                                   std::vector<std::uint8_t> &mask) const;
-        void noteEvaluationInput(detail::EvaluationInputKind kind);
+        void noteEvaluationInput(detail::EvaluationInputKind kind,
+                                 bool continuous = false);
         void invalidateEvaluationResult();
         std::uint64_t computeEvaluationStateFingerprint(
             bool diagnosticLocalOnly = false) const;
@@ -894,6 +909,8 @@ namespace motion {
         ttstr _motionKey;
         ttstr _outline; // Aligned to libkrkr2.so +1032: ttstr
         double _priorDraw = 0.0; // Aligned to libkrkr2.so +1160: double
+        detail::VisualCadence _visualCadence;
+        double _deferredPhysicsFrames = 0.0;
         double _frameLastTime = 0.0;
         double _frameLoopTime = 0.0;
         double _clampedEvalTime =

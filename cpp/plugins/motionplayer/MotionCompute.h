@@ -7,12 +7,14 @@ namespace motion::detail {
     struct EmoteTween;
     using TransformChannels = std::array<const EmoteTween *, 5>;
     std::array<double, 5> sampleTransforms(const TransformChannels &channels,
-                                           double tick);
+                                           double tick,
+                                           bool allowSmallCpu = false);
     struct QueuedSample {
         float start, target, progress, weight;
         float *destination;
     };
-    void sampleQueuedBatch(const QueuedSample *samples, size_t count);
+    void sampleQueuedBatch(const QueuedSample *samples, size_t count,
+                           bool allowSmallCpu = false);
     float sampleQueuedValue(float start, float target, float progress,
                             float weight);
     uint64_t motionGpuDispatches();

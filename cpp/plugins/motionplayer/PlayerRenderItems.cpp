@@ -666,9 +666,14 @@ namespace motion {
 
             bool havePaintBox = false;
             if(hasOwnSource && node.clipW > 0.0 && node.clipH > 0.0) {
+                // Paint bounds, CPU grid and GPU program must refer to the
+                // same sample. Script getters always read node.vertices.
+                const float *corners = node.visualMeshHeld
+                    ? node.surfaceMeshCacheVertices.data()
+                    : node.vertices;
                 for(int ci = 0; ci < 4; ++ci) {
-                    const auto pt = transformPoint(node.vertices[ci * 2],
-                                                   node.vertices[ci * 2 + 1]);
+                    const auto pt =
+                        transformPoint(corners[ci * 2], corners[ci * 2 + 1]);
                     entry.corners[ci * 2] = static_cast<float>(pt.x);
                     entry.corners[ci * 2 + 1] = static_cast<float>(pt.y);
                     updatePaintBox(entry, pt.x, pt.y, !havePaintBox);

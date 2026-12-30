@@ -40,6 +40,30 @@ class MotionABTest(unittest.TestCase):
         with patch("sys.stderr", new_callable=io.StringIO), self.assertRaises(SystemExit):
             ab.summarize_window([str(self.left)])
 
+    def test_window_emote_times_and_visual_counts(self):
+        rows = [
+            "[frame-stats] frame=1 progress_us=6000",
+            "[motion-stats] frame=1 emote_logic_us=500 emote_prepass_us=1000 "
+            "emote_final_us=4250 emote_finish_us=250 visual_samples=7 "
+            "visual_holds=0 visual_mesh_reuses=0",
+            "[frame-stats] frame=2 progress_us=3000",
+            "[motion-stats] frame=2 emote_logic_us=500 emote_prepass_us=1000 "
+            "emote_final_us=1250 emote_finish_us=250 visual_samples=1 "
+            "visual_holds=6 visual_mesh_reuses=180",
+            "[frame-stats] frame=3 progress_us=0",
+        ]
+        self.left.write_text("\n".join(rows), encoding="utf-8")
+        with patch("sys.stdout", new_callable=io.StringIO) as out:
+            ab.summarize_window([str(self.left)])
+        text = out.getvalue()
+        self.assertRegex(text, r"emote_logic_ms\s+2\s+0\.500")
+        self.assertRegex(text, r"emote_prepass_ms\s+2\s+1\.000")
+        self.assertRegex(text, r"emote_final_ms\s+2\s+2\.750\s+2\.750\s+4\.250")
+        self.assertRegex(text, r"emote_finish_ms\s+2\s+0\.250")
+        self.assertRegex(text, r"visual_samples\s+2\s+4\.000")
+        self.assertRegex(text, r"visual_holds\s+2\s+3\.000")
+        self.assertRegex(text, r"visual_mesh_reuses\s+2\s+90\.000")
+
     @staticmethod
     def row(frame, value=0, depth=0):
         return json.dumps(dict(frame=frame, player=7, depth=depth, bounds=[0]*4, geometry=[{}],
@@ -135,6 +159,8 @@ class MotionABTest(unittest.TestCase):
         self.assertNotIn("force_reloads", costs)
         self.assertNotIn("window_compose_us", costs)
         self.assertNotIn("motion_gpu_wait_us", costs)
+        self.assertNotIn("emote_final_us", costs)
+        self.assertNotIn("visual_mesh_reuses", costs)
         diagnostics = (" force_reloads=2 force_reload_us=10 reload_tree_us=4"
                        " reload_node_hits=7 reload_node_misses=0"
                        " retained_items=3 group_hits=1 group_bytes=4096"
@@ -143,7 +169,10 @@ class MotionABTest(unittest.TestCase):
                        " sla_direct_grids=3 sla_mesh_items=4"
                        " parallel_projection_roots=7 parallel_surface_batches=2"
                        " parallel_surface_nodes=129 motion_deferred=3 motion_materialized=1"
-                       " motion_batch_layers=5 motion_batches=2")
+                       " motion_batch_layers=5 motion_batches=2"
+                       " emote_logic_us=0.625 emote_prepass_us=1.25"
+                       " emote_final_us=3 emote_finish_us=0.125"
+                       " visual_samples=2 visual_holds=5 visual_mesh_reuses=101")
         current = lines.replace("sla_wait_us=0", "sla_wait_us=0" + diagnostics)
         current = current.replace("draw_us=3 ", "draw_us=3 window_compose_us=1.125 ")
         self.left.write_text(current, encoding="utf-8")
@@ -169,6 +198,13 @@ class MotionABTest(unittest.TestCase):
         self.assertEqual(costs["motion_materialized"], 1)
         self.assertEqual(costs["motion_batch_layers"], 5)
         self.assertEqual(costs["motion_batches"], 2)
+        self.assertEqual(costs["emote_logic_us"], 0.625)
+        self.assertEqual(costs["emote_prepass_us"], 1.25)
+        self.assertEqual(costs["emote_final_us"], 3)
+        self.assertEqual(costs["emote_finish_us"], 0.125)
+        self.assertEqual(costs["visual_samples"], 2)
+        self.assertEqual(costs["visual_holds"], 5)
+        self.assertEqual(costs["visual_mesh_reuses"], 101)
         self.assertEqual(costs["window_compose_us"], 1.125)
         self.left.write_text(current.replace("window_compose_us=1.125 ", "", 2),
                              encoding="utf-8")

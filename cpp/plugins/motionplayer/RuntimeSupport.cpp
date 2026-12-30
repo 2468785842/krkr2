@@ -26,44 +26,6 @@
 
 namespace motion::detail {
 
-    // krkrsdl3 c774f5e, plugins/emoteplayer/emoterunner.cpp: timelineValue.
-    std::optional<double>
-    TimelineControlTrack::sample(double time, double initialValue) const {
-        const TimelineControlFrame *current = nullptr;
-        const TimelineControlFrame *next = nullptr;
-        double previous = initialValue;
-        for(const auto &frame : frames) {
-            if(frame.time > time) {
-                next = &frame;
-                break;
-            }
-            if(current && current->hasContent) {
-                previous = current->value;
-            }
-            current = &frame;
-        }
-        if(!current) {
-            return std::nullopt;
-        }
-        if(!current->hasContent) {
-            if(current == &frames.back()) {
-                for(auto it = frames.rbegin(); it != frames.rend(); ++it) {
-                    if(it->hasContent) {
-                        return it->value;
-                    }
-                }
-            }
-            return std::nullopt;
-        }
-        if(!instantVariable && next && next->time > current->time + 1.0) {
-            const double ratio =
-                (time - current->time) / (next->time - current->time - 1.0);
-            return previous +
-                (current->value - previous) * emoteEase(ratio, current->easing);
-        }
-        return current->value;
-    }
-
     namespace {
 
         // Invisible to TJS dictionary enumeration, serialization and writes.
@@ -567,6 +529,7 @@ namespace motion::detail {
                         }
 
                         if(!track.frames.empty()) {
+                            track.prepareSampleIndex();
                             binding.tracks.push_back(std::move(track));
                         }
                     }
@@ -1575,6 +1538,7 @@ namespace motion::detail {
     }
 
     void resetNodeTreeKeepRoot(PlayerRuntime &runtime) {
+        runtime.hasHeldVisualMesh = false;
         runtime.characterSamples.reset();
         runtime.indexedNodeCount = 0;
         runtime.treeBuilt = false;
@@ -1989,41 +1953,6 @@ namespace motion::detail {
         }
         for(const auto &label : snapshot.diffTimelineLabels) {
             primeOne(label);
-        }
-    }
-
-    void stepTimelines(std::unordered_map<std::string, TimelineState> &states,
-                       const double dt, std::vector<MotionEvent> *events) {
-        if(dt <= 0.0) {
-            return;
-        }
-
-        for(auto &[name, state] : states) {
-            if(!state.playing) {
-                state.wasPlaying = false;
-                continue;
-            }
-
-            state.wasPlaying = true;
-            state.currentTime += dt;
-            if(state.totalFrames <= 0.0) {
-                continue;
-            }
-
-            if(state.currentTime < state.totalFrames) {
-                continue;
-            }
-
-            if(!wrapTimelineCurrentTime(state.currentTime, state.totalFrames,
-                                        state.loopTime)) {
-                state.playing = false;
-                // Aligned to libkrkr2.so Player_dispatchEvents (0x6C4490):
-                // Queue onSync event when timeline stops (playing→false)
-                if(events && state.wasPlaying) {
-                    events->push_back({ 1, name, {} });
-                    state.wasPlaying = false;
-                }
-            }
         }
     }
 

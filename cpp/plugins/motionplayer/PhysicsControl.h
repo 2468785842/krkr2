@@ -1,4 +1,3 @@
-//
 // Bust/hair/parts swing physics.
 //
 // Ported from the reference implementation's EmotePhysics
@@ -11,6 +10,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdlib>
 #include <array>
 #include <memory>
 #include <cmath>
@@ -132,7 +132,8 @@ namespace motion::detail {
         // should publish this frame.
         template <class Write>
         void update(double frames, Write sink, bool namedOnly = false,
-                    PhysicsChannelPreparation *work = nullptr) {
+                    PhysicsChannelPreparation *work = nullptr,
+                    bool allowSmallCpu = false) {
             const auto write = [&](const std::string &name, double value) {
                 if(!namedOnly || !name.empty())
                     sink(name, value);
@@ -167,7 +168,19 @@ namespace motion::detail {
                 }
             }
 
-            if((steps || resident_) && gpuAdvance(steps, namedOnly, work)) {
+            size_t estimatedRecords = 0;
+            for(const auto &b : busts_)
+                estimatedRecords += 2;
+            for(const auto &c : chains_)
+                estimatedRecords += 1 + c.rule.segments.size();
+            static const bool requireGpu =
+                std::getenv("KRKR2_REQUIRE_MOTION_GPU") != nullptr;
+            const bool useCpuSmall =
+                allowSmallCpu && !requireGpu && estimatedRecords <= 96;
+            if(resident_ && useCpuSmall)
+                materialize();
+            if((steps || resident_) && !useCpuSmall &&
+               gpuAdvance(steps, namedOnly, work)) {
                 size_t index = 0;
                 const auto publish = [&](const std::string &name,
                                          size_t channel) {

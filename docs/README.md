@@ -55,7 +55,7 @@
 | [游戏验证范围](reference/game-compatibility.md) | 本地样本、已有证据与未验证能力 |
 | [外部实现参考](reference/upstream.md) | 资料关系、适用范围与平台库入口 |
 | [仓库工具](../tools/README.md) · [XP3 工具](../tools/xp3/README.md) | 实际工具的构建和使用 |
-| [motionplayer](../cpp/plugins/motionplayer/docs/README.md) | 模块专属实现与契约、[出场预热](guides/game-testing.md#motionplayer-出场预热)、[动画推进、参数索引与关键帧复用](../cpp/plugins/motionplayer/docs/MOTIONPLAYER_PROGRESS.md)、[并行与缓存对照](guides/game-testing.md#motionplayer-逐帧统计)、[曲面链求值](../cpp/plugins/motionplayer/docs/MOTIONPLAYER_ARCHITECTURE.md#曲面链求值) |
+| [motionplayer](../cpp/plugins/motionplayer/docs/README.md) | 模块专属实现与契约、[出场预热](guides/game-testing.md#motionplayer-出场预热)、[动画推进、参数索引与关键帧复用](../cpp/plugins/motionplayer/docs/MOTIONPLAYER_PROGRESS.md)、[分级视觉采样](guides/game-testing.md#motionplayer-分级视觉采样)、[并行与缓存对照](guides/game-testing.md#motionplayer-逐帧统计)、[曲面链求值](../cpp/plugins/motionplayer/docs/MOTIONPLAYER_ARCHITECTURE.md#曲面链求值) |
 
 AI 工作流程和技能在 [.agents](../.agents/README.md)，
 问题调查、待实现方案及历史验证在 [notes](../.agents/notes/README.md)。

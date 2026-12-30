@@ -54,9 +54,10 @@ namespace motion {
         updateLayersPhase3_ShapeGeometry();
     }
 
-    void Player::evaluateEmoteLayersPostSubNode(double currentTime) {
+    void Player::evaluateEmoteLayersPostSubNode(double currentTime,
+                                                 detail::VisualUpdate visual) {
         auto &nodes = _runtime->nodes;
-        updateEmoteSurfaceGeometry();
+        updateEmoteSurfaceGeometry(visual);
         logEmoteFirstEvalDiagnosticsOnce();
         // KRKR2_MOTION_DEBUG_RECT: dump the whole node tree once per motion
         // instead of ten nodes every twenty frames. The per-frame variant was
@@ -431,6 +432,7 @@ namespace motion {
             Player *player = nullptr;
             bool evaluateEmoteLayers = false;
             bool delegatedToEvaluate = false;
+            detail::VisualUpdate visual = detail::VisualUpdate::Exact;
             int stage = 0;
             double currentTime = 0.0;
             detail::EvaluationPass pass = detail::EvaluationPass::Final;
@@ -470,7 +472,8 @@ namespace motion {
     bool Player::runLayerTaskScheduler(
         bool startEvaluateEmoteLayers, detail::EvaluationPass startPass,
         const detail::EmotePhysics *startAnchorRules,
-        std::shared_ptr<const detail::MotionEvaluationPlan> planned) {
+        std::shared_ptr<const detail::MotionEvaluationPlan> planned,
+        detail::VisualUpdate visual) {
         if(_runtime && _runtime->evaluationInProgress)
             return false;
         static const bool parallelSamples =
@@ -532,6 +535,7 @@ namespace motion {
                 return;
             auto &rt = *frame.player->_runtime;
             if(failed) {
+                frame.player->_visualCadence.invalidate();
                 const auto restoreChild = [](auto &step) {
                     if(step.pendingChild)
                         step.pendingChild->_physicsAnchorPass =
@@ -559,8 +563,8 @@ namespace motion {
         } unwind{ stack, finish };
         const auto pushFrame = [&](Player *player, bool evaluate, int planEntry,
                                    detail::EvaluationPass framePass,
-                                   const detail::EmotePhysics
-                                       *frameAnchorRules) {
+                                   const detail::EmotePhysics *frameAnchorRules,
+                                   detail::VisualUpdate update) {
             if(skipFinalLayerEval && evaluate &&
                framePass == detail::EvaluationPass::Final && player) {
                 if(auto *stats = krkr::frame_stats::current) {
@@ -575,6 +579,11 @@ namespace motion {
             }
             auto &frame = stack.emplace_back();
             frame.player = player;
+            frame.visual = update;
+            if(evaluate && player != this &&
+               update != detail::VisualUpdate::Exact)
+                frame.visual = player->_visualCadence.inherit(
+                    update, player->needsImmediateVisualUpdate());
             frame.evaluateEmoteLayers = evaluate;
             frame.pass = framePass;
             frame.anchorRules = frameAnchorRules;
@@ -679,14 +688,15 @@ namespace motion {
         };
 
         pushFrame(this, startEvaluateEmoteLayers, 0, startPass,
-                  startAnchorRules);
+                  startAnchorRules, visual);
         while(!stack.empty()) {
             const size_t index = stack.size() - 1;
             if(stack[index].stage == 100) {
                 Player *player = stack[index].player;
                 stack[index].stage = 101;
                 pushFrame(player, true, stack[index].planEntry,
-                          stack[index].pass, stack[index].anchorRules);
+                          stack[index].pass, stack[index].anchorRules,
+                          stack[index].visual);
                 continue;
             }
             if(stack[index].stage == 1) {
@@ -696,7 +706,8 @@ namespace motion {
                 if(child) {
                     pushFrame(child, false,
                               stack[index].subNode.pendingChildEntry,
-                              stack[index].pass, stack[index].anchorRules);
+                              stack[index].pass, stack[index].anchorRules,
+                              stack[index].visual);
                     continue;
                 }
                 stack[index].stage = 2;
@@ -706,11 +717,14 @@ namespace motion {
                 Player *player = stack[index].player;
                 if(stack[index].evaluateEmoteLayers) {
                     player->evaluateEmoteLayersPostSubNode(
-                        stack[index].currentTime);
+                        stack[index].currentTime, stack[index].visual);
                     if(player->_runtime) {
                         auto &runtime = *player->_runtime;
                         if(stack[index].pass == detail::EvaluationPass::Final) {
+                            // A held pose must never authorize a static-leaf
+                            // skip on the next full sample or a script query.
                             const bool unchanged =
+                                !runtime.hasHeldVisualMesh &&
                                 stack[index].entryVersionsCaptured &&
                                 runtime.inputVersions ==
                                     stack[index].entryVersions &&
@@ -749,7 +763,8 @@ namespace motion {
                     stack[index].particle, stack[index].currentTime);
                 if(child) {
                     pushFrame(child, false, -1, stack[index].pass,
-                              stack[index].anchorRules);
+                              stack[index].anchorRules,
+                              detail::VisualUpdate::Exact);
                     continue;
                 }
                 player->updateLayersPostSubNode(stack[index].currentTime);

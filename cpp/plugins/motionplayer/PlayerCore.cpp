@@ -2125,6 +2125,10 @@ namespace motion {
     // store the coord animator payload on Player and keep root x/y in sync.
     void Player::setEmoteCoord(double x, double y, double transition,
                                double ease) {
+        const bool changed = _emoteCoordState.x != x ||
+            _emoteCoordState.y != y ||
+            _emoteCoordState.transition != transition ||
+            _emoteCoordState.ease != ease;
         _emoteCoordState.x = x;
         _emoteCoordState.y = y;
         _emoteCoordState.transition = transition;
@@ -2139,14 +2143,19 @@ namespace motion {
             setX(x);
             setY(y);
         }
-        noteEvaluationInput(detail::EvaluationInputKind::Transform);
-        _emoteDirty = true;
+        if(changed) {
+            noteEvaluationInput(detail::EvaluationInputKind::Transform);
+            _emoteDirty = true;
+        }
     }
 
     // Aligned to libkrkr2.so D3DEmotePlayer_setScale (0x530260):
     // the wrapper multiplies baseScale * userScale, then forwards the final
     // scalar plus transition/ease to the inner Player scale animator.
     void Player::setEmoteScale(double scale, double transition, double ease) {
+        const bool changed = _emoteScaleState.value != scale ||
+            _emoteScaleState.transition != transition ||
+            _emoteScaleState.ease != ease;
         _emoteScaleState.value = scale;
         _emoteScaleState.transition = transition;
         _emoteScaleState.ease = ease;
@@ -2168,8 +2177,10 @@ namespace motion {
                 root.delta.dirty = true;
             }
         }
-        noteEvaluationInput(detail::EvaluationInputKind::Transform);
-        _emoteDirty = true;
+        if(changed) {
+            noteEvaluationInput(detail::EvaluationInputKind::Transform);
+            _emoteDirty = true;
+        }
     }
 
     // Aligned to libkrkr2.so D3DEmotePlayer_setRot (0x5302E4):
@@ -2185,6 +2196,9 @@ namespace motion {
     // because physics (`rotation = radians(currAngle)`, same file:868) and
     // getAngleRad() read it; only the root delta/tween are degrees.
     void Player::setRotate(double rot, double transition, double ease) {
+        const bool changed = _emoteRotState.value != rot ||
+            _emoteRotState.transition != transition ||
+            _emoteRotState.ease != ease;
         _rotateAngle = rot;
         const double rotDegrees = rot * 180.0 / 3.14159265358979323846;
         _emoteRotState.value = rot;
@@ -2201,9 +2215,11 @@ namespace motion {
                 root.delta.dirty = true;
             }
         }
-        noteEvaluationInput(detail::EvaluationInputKind::Transform);
-        noteEvaluationInput(detail::EvaluationInputKind::Physics);
-        _emoteDirty = true;
+        if(changed) {
+            noteEvaluationInput(detail::EvaluationInputKind::Transform);
+            noteEvaluationInput(detail::EvaluationInputKind::Physics);
+            _emoteDirty = true;
+        }
     }
 
     tjs_error Player::setOuterForceCompat(tTJSVariant *, tjs_int numparams,
