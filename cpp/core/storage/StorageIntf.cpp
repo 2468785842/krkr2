@@ -585,6 +585,8 @@ void TVPGetLocalName(ttstr &name) {
 
 //---------------------------------------------------------------------------
 ttstr TVPGetLocallyAccessibleName(const ttstr &name) {
+    if(name.IsEmpty())
+        return TJS_W("");
     if(TJS_strchr(name.c_str(), TVPArchiveDelimiter))
         return TJS_W("");
     // in-archive storage is always not accessible from local file
