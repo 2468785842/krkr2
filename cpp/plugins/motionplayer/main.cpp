@@ -548,8 +548,13 @@ NCB_REGISTER_SUBCLASS_DELAY(EmotePlayer) {
     NCB_METHOD_RAW_CALLBACK(getOuterForce, &EmotePlayer::getOuterForceCompat,
                             0);
     NCB_METHOD(setCameraOffset);
+    // Touch-mode hit tests call `_player.contains("hit_" + name, x, y)` on the
+    // EmotePlayer facade (affinesourcemotion.tjs checkTouch); the reference
+    // exposes the same shape queries on Player and EmotePlayer.
+    NCB_METHOD_RAW_CALLBACK(hitTest, &EmotePlayer::hitTestCompat, 0);
+    NCB_METHOD_RAW_CALLBACK(contains, &EmotePlayer::containsCompat, 0);
     // Re-partition (t6): the retail EmotePlayer does NOT register assign,
-    // clear, contains, load, skipToSync, varibleKeys or visible — those belong
+    // clear, load, skipToSync, varibleKeys or visible — those belong
     // to SeparateLayerAdaptor / Player / ResourceManager /
     // LayerGetter+LayerSetter respectively, where they are now registered.
     // Keeping them here would have meant a class with members its retail
