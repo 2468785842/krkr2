@@ -4,6 +4,7 @@
 #include "Krkr2Profile.h"
 #include "EnvSwitch.h"
 #include "FrameDiagnostics.h"
+#include "MotionTimeline.h"
 #include "MotionChildStateDump.h"
 #include "MotionQueuedAnimators.h"
 #include "MotionStateDump.h"
@@ -20,22 +21,6 @@ namespace {
             return value && std::string(value) == "1";
         }();
         return enabled;
-    }
-
-    bool controllerBatchEnabled() {
-        static const bool enabled =
-            krkr::sdl::EnvSwitchEnabled("KRKR2_MOTION_CONTROLLER_BATCH", true);
-        return enabled;
-    }
-
-    double timelineBlendEaseWeight(double ease) {
-        if(ease == 0.0) {
-            return 1.0;
-        }
-        if(ease > 0.0) {
-            return ease + 1.0;
-        }
-        return 1.0 / (1.0 - ease);
     }
 
     double activeClipTime(const motion::detail::PlayerRuntime &runtime,
@@ -59,102 +44,6 @@ namespace {
 } // anonymous namespace
 
 namespace motion {
-
-    void Player::scheduleTimelineControlAnimator(detail::TimelineState &state,
-                                                 size_t trackIndex, float value,
-                                                 double transition,
-                                                 double easeWeight) {
-        if(trackIndex >= state.controlTrackAnimators.size()) {
-            state.controlTrackAnimators.resize(trackIndex + 1);
-        }
-        if(trackIndex >= state.controlTrackValues.size()) {
-            state.controlTrackValues.resize(trackIndex + 1, 0.0f);
-        }
-
-        auto &animator = state.controlTrackAnimators[trackIndex];
-        const float targetValue = value;
-        if(transition <= 0.0) {
-            animator.queue.clear();
-            animator.active = false;
-            animator.currentValue = targetValue;
-            animator.startValue = targetValue;
-            animator.targetValue = targetValue;
-            animator.progress = 1.0f;
-            animator.duration = 0.0f;
-            animator.weight = static_cast<float>(easeWeight);
-            state.controlTrackValues[trackIndex] = targetValue;
-            return;
-        }
-
-        animator.queue.push_back(detail::TimelineControlKeyframe{
-            targetValue,
-            static_cast<float>(transition),
-            static_cast<float>(easeWeight),
-        });
-        if(!animator.active && animator.queue.size() == 1 &&
-           animator.progress >= 1.0f) {
-            animator.startValue = animator.currentValue;
-            animator.targetValue = animator.currentValue;
-        }
-    }
-
-    void Player::setTimelineBlend(const std::string &label, bool autoStop,
-                                  double value, double transition,
-                                  double ease) {
-        if(!_runtime || label.empty()) {
-            return;
-        }
-        noteEvaluationInput(detail::EvaluationInputKind::Timeline);
-
-        auto timelineIt = _runtime->timelines.find(label);
-        if(timelineIt == _runtime->timelines.end()) {
-            return;
-        }
-
-        auto &state = timelineIt->second;
-        state.label = label;
-        state.blendAutoStop = autoStop;
-        if(detail::isEmoteLikeMotion(*_runtime)) {
-            const double tick = _frameTickCount;
-            state.controlBlend.set(state.blendRatio, value, tick, transition,
-                                   ease);
-            state.blendRatio = state.controlBlend.value(tick);
-            _emoteDirty = true;
-            return;
-        }
-        const float targetValue = static_cast<float>(value);
-        const float easeWeight =
-            static_cast<float>(timelineBlendEaseWeight(ease));
-
-        if(transition <= 0.0) {
-            state.blendAnimator.queue.clear();
-            state.blendAnimator.active = false;
-            state.blendAnimator.currentValue = targetValue;
-            state.blendAnimator.startValue = targetValue;
-            state.blendAnimator.targetValue = targetValue;
-            state.blendAnimator.progress = 1.0f;
-            state.blendAnimator.duration = 0.0f;
-            state.blendAnimator.weight = easeWeight;
-            state.blendRatio = value;
-            return;
-        }
-
-        // A new fade starts from the value in effect right now.
-        state.blendAnimator.currentValue = static_cast<float>(state.blendRatio);
-        state.blendAnimator.queue.push_back(detail::TimelineControlKeyframe{
-            targetValue,
-            static_cast<float>(transition),
-            easeWeight,
-        });
-        if(!state.blendAnimator.active &&
-           state.blendAnimator.queue.size() == 1 &&
-           state.blendAnimator.progress >= 1.0f) {
-            state.blendAnimator.startValue = state.blendAnimator.currentValue;
-            state.blendAnimator.targetValue = state.blendAnimator.currentValue;
-        }
-        _emoteDirty = true;
-    }
-
     void Player::stepVariableAndControllerAnimators(double frames) {
         // Aligned to 0x67D01C: 4 -> 5 -> 6 -> 8 -> 7, then fixed outputs.
         detail::stepQueuedBuckets(
@@ -162,54 +51,13 @@ namespace motion {
             { &_type4ControllerAnimators, &_type5ControllerAnimators,
               &_type6ControllerAnimators, &_type8ControllerAnimators,
               &_type7ControllerAnimators },
-            frames, controllerBatchEnabled(),
+            frames, detail::controllerBatchEnabled(),
             [this](const std::string &label, float value, bool dirty) {
                 writeEvalResultValue(label, value);
                 if(dirty)
                     _emoteDirty = true;
             },
-            [this] { refreshFixedControllerEvalOutputs(); });
-    }
-
-    void Player::stepTimelineControlAnimators(double dt) {
-        for(const auto &label : _runtime->playingTimelineLabels) {
-            const auto timelineIt = _runtime->timelines.find(label);
-            if(timelineIt == _runtime->timelines.end()) {
-                continue;
-            }
-
-            auto &state = timelineIt->second;
-            std::vector<detail::QueuedSample> batch;
-            for(auto &animator : state.controlTrackAnimators) {
-                if(detail::stepQueuedAnimator(animator, dt, &batch))
-                    _emoteDirty = true;
-            }
-            detail::sampleQueuedBatch(batch.data(), batch.size());
-            if(state.controlTrackValues.size() <
-               state.controlTrackAnimators.size())
-                state.controlTrackValues.resize(
-                    state.controlTrackAnimators.size());
-            for(size_t i = 0; i < state.controlTrackAnimators.size(); ++i)
-                state.controlTrackValues[i] =
-                    state.controlTrackAnimators[i].currentValue;
-        }
-    }
-
-    void Player::stepTimelineBlendAnimators(double dt) {
-        for(const auto &label : _runtime->playingTimelineLabels) {
-            const auto timelineIt = _runtime->timelines.find(label);
-            if(timelineIt == _runtime->timelines.end()) {
-                continue;
-            }
-
-            auto &state = timelineIt->second;
-            const bool stillAnimating =
-                detail::stepQueuedAnimator(state.blendAnimator, dt);
-            state.blendRatio = state.blendAnimator.currentValue;
-            if(stillAnimating) {
-                _emoteDirty = true;
-            }
-        }
+            [this] { refreshFixedControllerEvalOutputs(); }, true);
     }
 
     void Player::refreshFixedControllerEvalOutputs() {
@@ -351,6 +199,8 @@ namespace motion {
         // Seed with the value produced earlier this frame (script setVariable,
         // controller, instant timeline variable), else the base variable.
         std::unordered_map<std::string, double> outputs;
+        outputs.reserve(_evalResultList.size() +
+                        _runtime->timelines.size() * 8);
         const auto baseOrCurrent = [this,
                                     sampleControls](const std::string &label) {
             if(const auto it = _evalResultValues.find(label);
@@ -377,105 +227,13 @@ namespace motion {
             // Rebuild from the base each frame. Blend the main channels
             // first, then add the difference channels so their values cannot
             // accumulate across frames.
-            for(int difference = 0; difference < 2; ++difference) {
-                for(const auto &timelineLabel :
-                    _runtime->playingTimelineLabels) {
-                    const auto timelineIt =
-                        _runtime->timelines.find(timelineLabel);
-                    if(timelineIt == _runtime->timelines.end()) {
-                        continue;
-                    }
-                    const auto &state = timelineIt->second;
-                    if(static_cast<bool>(state.flags & 2) !=
-                       static_cast<bool>(difference)) {
-                        continue;
-                    }
-                    const auto controlIt =
-                        activeMotion->timelineControlByLabel.find(
-                            timelineLabel);
-                    if(controlIt ==
-                       activeMotion->timelineControlByLabel.end()) {
-                        continue;
-                    }
-                    const auto &binding = controlIt->second;
-                    const double ratio = state.blendRatio;
-                    for(size_t trackIndex = 0;
-                        trackIndex < binding.tracks.size(); ++trackIndex) {
-                        const auto &track = binding.tracks[trackIndex];
-                        double trackValue;
-                        if(sampleControls) {
-                            const auto value = state.sampleControlTrack(track);
-                            if(!value) {
-                                continue;
-                            }
-                            trackValue = *value;
-                        } else {
-                            if(track.instantVariable || track.frames.empty() ||
-                               trackIndex >= state.controlTrackValues.size()) {
-                                continue;
-                            }
-                            trackValue = state.controlTrackValues[trackIndex];
-                        }
-                        auto [it, inserted] = outputs.try_emplace(track.label);
-                        if(inserted) {
-                            it->second = baseOrCurrent(track.label);
-                        }
-                        if(difference) {
-                            it->second += trackValue * ratio;
-                        } else {
-                            it->second += (trackValue - it->second) * ratio;
-                        }
-                    }
-                }
-            }
+            detail::accumulateTimelineControlOutputs(
+                _runtime->playingTimelineLabels, _runtime->timelines,
+                activeMotion->timelineControlByLabel, sampleControls, outputs,
+                baseOrCurrent);
 
             if(sampleControls) {
-                auto &labels = _runtime->playingTimelineLabels;
-                labels.erase(
-                    std::remove_if(
-                        labels.begin(), labels.end(),
-                        [&](const std::string &label) {
-                            const auto bindingIt =
-                                activeMotion->timelineControlByLabel.find(
-                                    label);
-                            if(bindingIt ==
-                               activeMotion->timelineControlByLabel.end()) {
-                                return false;
-                            }
-                            const auto timelineIt =
-                                _runtime->timelines.find(label);
-                            if(timelineIt == _runtime->timelines.end()) {
-                                return true;
-                            }
-                            auto &state = timelineIt->second;
-                            const auto &binding = bindingIt->second;
-                            const bool finished = !binding.loops() &&
-                                binding.lastTime >= 0.0 &&
-                                state.currentTime >= binding.lastTime;
-                            if(finished && !(state.flags & 2)) {
-                                for(const auto &track : binding.tracks) {
-                                    if(const auto value =
-                                           state.sampleControlTrack(track)) {
-                                        auto &base =
-                                            _variableValues[track.label];
-                                        base +=
-                                            (*value - base) * state.blendRatio;
-                                    }
-                                }
-                            }
-                            if(!finished &&
-                               !(state.blendAutoStop &&
-                                 state.controlBlend.done(_frameTickCount))) {
-                                return false;
-                            }
-                            state.playing = false;
-                            state.wasPlaying = false;
-                            state.controlBlend.reset();
-                            state.controlInitialValues.clear();
-                            _runtime->pendingEvents.push_back({ 1, label, {} });
-                            return true;
-                        }),
-                    labels.end());
+                finishEmoteTimelines();
             }
         }
 
@@ -505,424 +263,6 @@ namespace motion {
                     }
                 }
             }
-        }
-    }
-
-    void Player::preProgressPlayingTimelines(
-        double dt, std::unordered_map<std::string, double> *prevTimes) {
-        if(dt <= 0.0) {
-            return;
-        }
-        bool timelineTouched = false;
-
-        const auto *activeMotion = _runtime->activeMotion.get();
-        size_t writeIndex = 0;
-        for(size_t readIndex = 0;
-            readIndex < _runtime->playingTimelineLabels.size(); ++readIndex) {
-            const std::string label =
-                _runtime->playingTimelineLabels[readIndex];
-            const auto it = _runtime->timelines.find(label);
-            if(it == _runtime->timelines.end()) {
-                continue;
-            }
-
-            auto &state = it->second;
-            if(prevTimes != nullptr) {
-                (*prevTimes)[label] = state.currentTime;
-            }
-
-            if(!state.playing) {
-                continue;
-            }
-            timelineTouched = true;
-
-            state.wasPlaying = true;
-            bool keepPlaying = true;
-
-            const detail::TimelineControlBinding *binding = nullptr;
-            if(activeMotion) {
-                if(const auto controlIt =
-                       activeMotion->timelineControlByLabel.find(label);
-                   controlIt != activeMotion->timelineControlByLabel.end()) {
-                    binding = &controlIt->second;
-                }
-            }
-
-            if(!binding) {
-                state.currentTime += dt;
-                if(state.totalFrames > 0.0 &&
-                   state.currentTime >= state.totalFrames) {
-                    if(!detail::wrapTimelineCurrentTime(state.currentTime,
-                                                        state.totalFrames,
-                                                        state.loopTime)) {
-                        state.playing = false;
-                        keepPlaying = false;
-                    }
-                }
-            } else if(detail::isEmoteLikeMotion(*_runtime)) {
-                state.currentTime += dt;
-                const double begin = binding->loopBegin;
-                const double end = binding->loopEnd;
-                if(binding->loops()) {
-                    if(state.currentTime >= end) {
-                        state.currentTime = begin +
-                            std::fmod(state.currentTime - begin, end - begin);
-                    }
-                } else if(binding->lastTime >= 0.0) {
-                    state.currentTime =
-                        std::min(state.currentTime, binding->lastTime);
-                }
-                if(state.controlBlend.armed) {
-                    state.blendRatio =
-                        state.controlBlend.value(_frameTickCount);
-                }
-            } else {
-                const auto stepInternalRoute = [this, &state,
-                                                binding](double routeDt) {
-                    if(routeDt <= 0.0) {
-                        return;
-                    }
-
-                    // Only step the blend while a fade is armed. The idle
-                    // animator's currentValue starts at 0, so stepping it
-                    // unconditionally zeroed the script-given blendRatio
-                    // (t20/t22: tick stayed neutral at 30).
-                    std::vector<detail::QueuedSample> batch;
-                    const bool stepBlend = state.blendAnimator.active ||
-                        !state.blendAnimator.queue.empty();
-                    if(stepBlend &&
-                       detail::stepQueuedAnimator(
-                           state.blendAnimator, routeDt,
-                           controllerBatchEnabled() ? &batch : nullptr))
-                        _emoteDirty = true;
-
-                    if(state.controlTrackValues.size() <
-                       binding->tracks.size()) {
-                        state.controlTrackValues.resize(binding->tracks.size(),
-                                                        0.0f);
-                    }
-                    if(state.controlTrackAnimators.size() <
-                       binding->tracks.size()) {
-                        state.controlTrackAnimators.resize(
-                            binding->tracks.size());
-                    }
-
-                    for(size_t i = 0; i < binding->tracks.size(); ++i) {
-                        const auto &track = binding->tracks[i];
-                        if(track.instantVariable || track.frames.empty())
-                            continue;
-                        if(detail::stepQueuedAnimator(
-                               state.controlTrackAnimators[i], routeDt, &batch))
-                            _emoteDirty = true;
-                    }
-                    detail::sampleQueuedBatch(batch.data(), batch.size());
-                    if(stepBlend)
-                        state.blendRatio = state.blendAnimator.currentValue;
-                    for(size_t i = 0; i < binding->tracks.size(); ++i) {
-                        const auto &track = binding->tracks[i];
-                        if(!track.instantVariable && !track.frames.empty())
-                            state.controlTrackValues[i] =
-                                state.controlTrackAnimators[i].currentValue;
-                    }
-                };
-
-                const double loopBegin = binding->loopBegin;
-                const double loopEnd = binding->loopEnd;
-                const double lastTime = binding->lastTime >= 0.0
-                    ? binding->lastTime
-                    : state.totalFrames;
-
-                if(!state.controlInitialized ||
-                   state.controlFrameCursor.size() != binding->tracks.size()) {
-                    resetTimelineControlState(state, *binding,
-                                              std::max(state.currentTime, 0.0));
-                }
-
-                if(loopBegin < 0.0) {
-                    applyTimelineControlWindow(state, *binding,
-                                               state.currentTime + dt, true);
-                    stepInternalRoute(dt);
-
-                    const bool blendAnimatorPending =
-                        state.blendAnimator.active ||
-                        !state.blendAnimator.queue.empty();
-                    if(lastTime <= state.currentTime ||
-                       (state.blendAutoStop && !blendAnimatorPending)) {
-                        state.currentTime = lastTime;
-                        state.playing = false;
-                        keepPlaying = false;
-                    }
-                } else if(loopEnd > loopBegin) {
-                    double remaining = dt;
-                    while(remaining > 0.0 &&
-                          state.currentTime + remaining >= loopEnd) {
-                        const double currentTime = state.currentTime;
-                        const double segment =
-                            std::max(loopEnd - currentTime, 0.0);
-                        if(segment <= 0.0) {
-                            // applyTimelineControlWindow sets currentTime to
-                            // loopEnd; without wrapping, remaining never drops.
-                            state.currentTime = loopBegin;
-                            resetTimelineControlState(state, *binding,
-                                                      loopBegin);
-                            remaining -= std::min(remaining, 1.0);
-                            continue;
-                        }
-                        applyTimelineControlWindow(state, *binding, loopEnd,
-                                                   false);
-                        remaining -= segment;
-                        state.currentTime = loopBegin;
-                        resetTimelineControlState(state, *binding, loopBegin);
-                    }
-                    applyTimelineControlWindow(
-                        state, *binding, state.currentTime + remaining, true);
-                    stepInternalRoute(remaining);
-
-                    const bool blendAnimatorPending =
-                        state.blendAnimator.active ||
-                        !state.blendAnimator.queue.empty();
-                    if(state.blendAutoStop && !blendAnimatorPending) {
-                        state.playing = false;
-                        keepPlaying = false;
-                    }
-                } else {
-                    applyTimelineControlWindow(state, *binding,
-                                               state.currentTime + dt, true);
-                    stepInternalRoute(dt);
-
-                    const bool blendAnimatorPending =
-                        state.blendAnimator.active ||
-                        !state.blendAnimator.queue.empty();
-                    if(lastTime <= state.currentTime ||
-                       (state.blendAutoStop && !blendAnimatorPending)) {
-                        state.currentTime = lastTime;
-                        state.playing = false;
-                        keepPlaying = false;
-                    }
-                }
-            }
-
-            if(!keepPlaying && state.wasPlaying) {
-                _runtime->pendingEvents.push_back({ 1, label, {} });
-                state.wasPlaying = false;
-            }
-
-            // krkrsdl3 updateTimelineControl 在移除已结束的主轨之前，仍用
-            // lastTime 采最后一帧并把终值按 blend 写回 base。这里先保留标签
-            // 给 applyEvalResultPostProcessLike 做终值采样/写回，再由它移除；
-            // 否则 timeline 设过的变量（如 face_cheek 腮红）在结束瞬间弹回
-            // base，表现为亮一下又恢复。
-            const bool keepForFinalSample = !keepPlaying && binding &&
-                detail::isEmoteLikeMotion(*_runtime) && !binding->loops() &&
-                binding->lastTime >= 0.0 &&
-                state.currentTime >= binding->lastTime;
-            if((state.playing && keepPlaying) || keepForFinalSample) {
-                _runtime->playingTimelineLabels[writeIndex++] = label;
-            }
-        }
-        _runtime->playingTimelineLabels.resize(writeIndex);
-        if(timelineTouched) {
-            noteEvaluationInput(detail::EvaluationInputKind::Timeline,
-                                /*continuous=*/true);
-        }
-    }
-
-    void Player::resetTimelineControlState(
-        detail::TimelineState &state,
-        const detail::TimelineControlBinding &binding, double time) {
-        state.controlFrameCursor.assign(binding.tracks.size(), -1);
-        state.controlTrackValues.assign(binding.tracks.size(), 0.0f);
-        state.controlTrackAnimators.assign(binding.tracks.size(), {});
-        for(size_t trackIndex = 0; trackIndex < binding.tracks.size();
-            ++trackIndex) {
-            const auto &track = binding.tracks[trackIndex];
-            int cursor = -1;
-            for(size_t frameIndex = 0; frameIndex < track.frames.size();
-                ++frameIndex) {
-                const auto &frame = track.frames[frameIndex];
-                if(frame.time <= time) {
-                    cursor = static_cast<int>(frameIndex);
-                    continue;
-                }
-                break;
-            }
-            state.controlFrameCursor[trackIndex] = cursor;
-
-            // Reset samples the active segment, not the track's last key: the
-            // reference starts from the frame at/before the query time and
-            // ramps from the previous content value over the following
-            // interval (emoterunner.cpp:1021-1048 timelineValue). Taking the
-            // last non-empty key here skipped loop2's first segment (frame0
-            // -5/+10) and flipped the sign (G02).
-            if(cursor < 0) {
-                continue;
-            }
-            const auto &frame = track.frames[static_cast<size_t>(cursor)];
-            if(frame.isTypeZero) {
-                continue;
-            }
-            float previous = 0.0f;
-            for(int i = 0; i < cursor; ++i) {
-                const auto &earlier = track.frames[static_cast<size_t>(i)];
-                if(!earlier.isTypeZero) {
-                    previous = earlier.value;
-                }
-            }
-            state.controlTrackValues[trackIndex] = previous;
-            state.controlTrackAnimators[trackIndex].currentValue = previous;
-
-            const size_t nextIndex = static_cast<size_t>(cursor + 1);
-            const double transition = nextIndex < track.frames.size()
-                ? std::max(track.frames[nextIndex].time - time - 1.0, 0.0)
-                : 0.0;
-            if(!track.instantVariable) {
-                // Both main and difference channels are sampled per frame into
-                // the control values; the base variables are never touched by
-                // timeline playback (retail updateTimelineControl).
-                scheduleTimelineControlAnimator(state, trackIndex, frame.value,
-                                                transition, frame.easingWeight);
-            } else {
-                setVariableResolvedWeight(track.label,
-                                          static_cast<double>(frame.value),
-                                          transition, frame.easingWeight);
-            }
-        }
-        state.controlInitialized = true;
-        state.controlLastAppliedTime = time;
-    }
-
-    void Player::applyTimelineControlWindow(
-        detail::TimelineState &state,
-        const detail::TimelineControlBinding &binding, double targetTime,
-        bool inclusiveEnd) {
-        if(state.controlFrameCursor.size() != binding.tracks.size()) {
-            state.controlFrameCursor.assign(binding.tracks.size(), -1);
-        }
-        if(state.controlTrackValues.size() < binding.tracks.size()) {
-            state.controlTrackValues.resize(binding.tracks.size(), 0.0f);
-        }
-        if(state.controlTrackAnimators.size() < binding.tracks.size()) {
-            state.controlTrackAnimators.resize(binding.tracks.size());
-        }
-
-        for(size_t trackIndex = 0; trackIndex < binding.tracks.size();
-            ++trackIndex) {
-            const auto &track = binding.tracks[trackIndex];
-            if(track.label.empty() || track.frames.empty()) {
-                continue;
-            }
-            if((state.flags & 4) != 0 && track.instantVariable) {
-                continue;
-            }
-
-            int cursor = state.controlFrameCursor[trackIndex];
-            const int lastCursor = static_cast<int>(track.frames.size()) - 1;
-            if(cursor >= lastCursor) {
-                continue;
-            }
-
-            while(cursor + 1 < static_cast<int>(track.frames.size())) {
-                const auto nextIndex = static_cast<size_t>(cursor + 1);
-                const auto &nextFrame = track.frames[nextIndex];
-                const bool crossed = inclusiveEnd ? nextFrame.time <= targetTime
-                                                  : nextFrame.time < targetTime;
-                if(!crossed) {
-                    break;
-                }
-
-                if(!nextFrame.isTypeZero &&
-                   nextIndex + 1 < track.frames.size()) {
-                    const auto &followingFrame = track.frames[nextIndex + 1];
-                    const double transition =
-                        std::max(followingFrame.time - targetTime - 1.0, 0.0);
-                    if(!track.instantVariable) {
-                        scheduleTimelineControlAnimator(
-                            state, trackIndex, nextFrame.value, transition,
-                            nextFrame.easingWeight);
-                    } else {
-                        setVariableResolvedWeight(
-                            track.label, static_cast<double>(nextFrame.value),
-                            transition, nextFrame.easingWeight);
-                    }
-                }
-
-                cursor = static_cast<int>(nextIndex);
-            }
-
-            state.controlFrameCursor[trackIndex] = cursor;
-        }
-
-        state.currentTime = targetTime;
-        state.controlLastAppliedTime = targetTime;
-    }
-
-    void Player::applyTimelineControlFrameCrossing(
-        const std::unordered_map<std::string, double> &prevTimes) {
-        const auto *activeMotion = _runtime->activeMotion.get();
-        if(!activeMotion) {
-            return;
-        }
-
-        for(const auto &label : _runtime->playingTimelineLabels) {
-            const auto timelineIt = _runtime->timelines.find(label);
-            const auto controlIt =
-                activeMotion->timelineControlByLabel.find(label);
-            if(timelineIt == _runtime->timelines.end() ||
-               controlIt == activeMotion->timelineControlByLabel.end()) {
-                continue;
-            }
-
-            auto &state = timelineIt->second;
-            const auto &binding = controlIt->second;
-            const auto prevIt = prevTimes.find(label);
-            const double prevTime =
-                prevIt != prevTimes.end() ? prevIt->second : state.currentTime;
-            const bool rewound = !state.controlInitialized ||
-                state.currentTime < prevTime ||
-                state.controlFrameCursor.size() != binding.tracks.size();
-            if(rewound) {
-                // Aligned to sub_671A50: re-seek per-track cursors using the
-                // timeline time before the current crossing scan.
-                resetTimelineControlState(state, binding,
-                                          std::max(prevTime, 0.0));
-            }
-
-            for(size_t trackIndex = 0; trackIndex < binding.tracks.size();
-                ++trackIndex) {
-                const auto &track = binding.tracks[trackIndex];
-                if(track.label.empty() || track.frames.empty()) {
-                    continue;
-                }
-                int cursor = trackIndex < state.controlFrameCursor.size()
-                    ? state.controlFrameCursor[trackIndex]
-                    : -1;
-                size_t nextIndex =
-                    cursor >= 0 ? static_cast<size_t>(cursor + 1) : 0;
-                while(nextIndex < track.frames.size() &&
-                      track.frames[nextIndex].time <= state.currentTime) {
-                    const auto &frame = track.frames[nextIndex];
-                    if(!frame.isTypeZero) {
-                        if(track.instantVariable) {
-                            setVariableResolvedWeight(
-                                track.label, static_cast<double>(frame.value),
-                                frame.time, frame.easingWeight);
-                        } else {
-                            scheduleTimelineControlAnimator(
-                                state, trackIndex, frame.value, frame.time,
-                                frame.easingWeight);
-                        }
-                    }
-                    cursor = static_cast<int>(nextIndex);
-                    ++nextIndex;
-                }
-
-                if(trackIndex >= state.controlFrameCursor.size()) {
-                    state.controlFrameCursor.resize(trackIndex + 1, -1);
-                }
-                state.controlFrameCursor[trackIndex] = cursor;
-            }
-
-            state.controlLastAppliedTime = state.currentTime;
         }
     }
 
@@ -975,7 +315,7 @@ namespace motion {
         const auto values = detail::sampleTransforms(
             { &_coordTweenX, &_coordTweenY, &_scaleTweenX, &_scaleTweenY,
               &_rotTween },
-            tick);
+            tick, true);
         bool changed = false;
 
         if(_coordTweenX.armed || _coordTweenY.armed) {
@@ -2210,9 +1550,21 @@ namespace motion {
                 !_physics.empty();
             const bool camera =
                 _cameraVelocityX || _cameraVelocityY || _cameraVelocityZ;
-            if(physics || camera)
-                runEmotePrepass(dtFrames, physics, camera, plan);
-            runEmoteFinal(chooseVisualUpdate(deltaMs, camera), plan);
+            const auto visual = chooseVisualUpdate(deltaMs, camera);
+            if(visual == detail::VisualUpdate::Hold && _speed &&
+               dtFrames > 0.0) {
+                // Hold the whole render-derived pass at the visual cadence;
+                // physics time is carried to the next sampled frame.
+                _deferredPhysicsFrames += dtFrames;
+            } else {
+                const double physicsFrames =
+                    (_speed && dtFrames > 0.0 ? dtFrames : 0.0) +
+                    _deferredPhysicsFrames;
+                _deferredPhysicsFrames = 0.0;
+                if(physics || camera)
+                    runEmotePrepass(physicsFrames, physics, camera, plan);
+                runEmoteFinal(visual, plan);
+            }
         }
         finishEmoteFrame(objthis);
         if(dump.enabled())
@@ -2307,33 +1659,25 @@ namespace motion {
             krkr::frame_stats::EvaluationPassGuard passGuard(pass);
             detail::MotionPhaseGuard prepassPhase("advance.prepass");
             KRKR2_ZONE("motion.prepass");
-            runLayerTaskScheduler(
-                true, pass, hasPhysics ? &_physics : nullptr, plan);
+            runLayerTaskScheduler(true, pass, hasPhysics ? &_physics : nullptr,
+                                  plan);
         }
         updateSwingPhysics(dtFrames);
         syncParameterEntriesFromVariables();
     }
 
     bool Player::needsImmediateVisualUpdate() const {
-        if(_queuing || _noUpdateYet || !_speed || hasActiveTransformTweens() ||
-           _cameraVelocityX || _cameraVelocityY || _cameraVelocityZ)
-            return true;
-        for(const auto &eye : _eyeBlinkStates) {
-            if(eye.blinking)
-                return true;
-        }
-        // Prefer controller output, just like the mouth-control binding.
-        const auto talk = _evalResultValues.find("face_talk");
-        if(talk != _evalResultValues.end())
-            return talk->second != 0.0;
-        const auto base = _variableValues.find("face_talk");
-        return base != _variableValues.end() && base->second != 0.0;
+        return _queuing || _noUpdateYet || !_speed ||
+            hasActiveTransformTweens() || _cameraVelocityX ||
+            _cameraVelocityY || _cameraVelocityZ;
     }
 
     detail::VisualUpdate Player::chooseVisualUpdate(double deltaMs,
                                                     bool camera) {
-        static const unsigned hz =
-            detail::visualRate(std::getenv("KRKR2_MOTION_VISUAL_HZ"));
+        static const unsigned hz = [] {
+            const char *value = std::getenv("KRKR2_MOTION_VISUAL_HZ");
+            return value ? detail::visualRate(value) : 12u;
+        }();
         if(!hz || parentPlayer() || _runtime->evaluationInProgress)
             return detail::VisualUpdate::Exact;
         const auto visual = _visualCadence.advance(
@@ -2402,13 +1746,12 @@ namespace motion {
                 nodes += ",";
             }
             firstNode = false;
-            nodes +=
-                fmt::format("{{\"i\":{},\"pos\":[{:.6g},{:.6g},{:.6g}],"
-                            "\"m\":[{:.6g},{:.6g},{:.6g},{:.6g}]}}",
-                            static_cast<int>(i), node.accumulated.posX,
-                            node.accumulated.posY, node.accumulated.posZ,
-                            node.accumulated.m11, node.accumulated.m12,
-                            node.accumulated.m21, node.accumulated.m22);
+            nodes += fmt::format("{{\"i\":{},\"pos\":[{:.6g},{:.6g},{:.6g}],"
+                                 "\"m\":[{:.6g},{:.6g},{:.6g},{:.6g}]}}",
+                                 static_cast<int>(i), node.accumulated.posX,
+                                 node.accumulated.posY, node.accumulated.posZ,
+                                 node.accumulated.m11, node.accumulated.m12,
+                                 node.accumulated.m21, node.accumulated.m22);
         }
         nodes += "]";
         dump.ret("Player.progress", dumpFrame, "[\"void\",\"\"]");

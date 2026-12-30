@@ -4,8 +4,9 @@
 #include <cstdint>
 
 namespace motion::detail {
-    // Only the final icon grid may be held. Never use this decision to
-    // suppress timeline, controller, physics or child-player work.
+    // Held frames skip the render-derived prepass/final pass and defer
+    // physics time to the next sampled frame. Logical timeline, controller,
+    // blink, event and parameter work still runs every frame.
     enum class VisualUpdate { Exact, Sample, Hold };
 
     inline unsigned visualRate(const char *value) {
@@ -47,8 +48,8 @@ namespace motion::detail {
             }
             // The idle tier runs at half rate, with an 8 Hz floor.
             const unsigned rate = active ? hz : (hz < 16 ? 8 : hz / 2);
-            const bool force = interactive || !std::isfinite(deltaMs) ||
-                deltaMs <= 0;
+            const bool force =
+                interactive || !std::isfinite(deltaMs) || deltaMs <= 0;
             // Also sample the first frame after a blink, speech or tween.
             const bool restart = refresh || force || forced || lastRate != rate;
             refresh = false;

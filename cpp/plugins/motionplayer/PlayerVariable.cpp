@@ -759,7 +759,7 @@ namespace motion {
                                      visits.ready ? &visits.players : nullptr);
                 _emoteDirty = true;
             },
-            true, &visits);
+            true, &visits, true);
     }
 
     void Player::writeEvalOutputValue(const std::string &label, double value,
@@ -1232,8 +1232,13 @@ namespace motion {
         const int mode = (numparams >= 3 && param[2])
             ? static_cast<int>(param[2]->AsInteger())
             : 0;
-        self->_visualCadence.invalidate();
-        self->writeEvalResultValue(key, mode, param[1]->AsReal());
+        const double value = param[1]->AsReal();
+        const auto previous = self->_evalResultValues.find(key);
+        if(previous == self->_evalResultValues.end() ||
+           previous->second != value) {
+            self->_visualCadence.invalidate();
+        }
+        self->writeEvalResultValue(key, mode, value);
         self->_emoteDirty = true;
         return TJS_S_OK;
     }

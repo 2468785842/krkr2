@@ -13,6 +13,7 @@ target_sources(${PROJECT_NAME}
         PlayerMotionLoad.cpp
         PlayerVariable.cpp
         PlayerTimeline.cpp
+        PlayerTimelineControl.cpp
         PlayerLayerQuery.cpp
         PlayerDrawDispatch.cpp
         PlayerRender.cpp
@@ -30,6 +31,7 @@ target_sources(${PROJECT_NAME}
         ResourceManager.cpp
         SourceCache.cpp
         RuntimeSupport.cpp
+        MotionTimeline.cpp
         BlinkControl.cpp
         PhysicsControl.cpp
         MotionCompute.cpp

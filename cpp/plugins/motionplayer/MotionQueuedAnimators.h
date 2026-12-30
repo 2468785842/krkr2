@@ -93,7 +93,8 @@ namespace motion::detail {
     void stepQueuedBuckets(
         VariableAnimatorBucket &variables,
         const std::array<VariableAnimatorBucket *, 5> &controllers,
-        double frames, bool batchControllers, Write write, Refresh refresh) {
+        double frames, bool batchControllers, Write write, Refresh refresh,
+        bool allowSmallCpu = false) {
         if(!(frames > 0))
             return;
         std::vector<QueuedSample> batch;
@@ -110,7 +111,7 @@ namespace motion::detail {
                     for(auto &entry : *bucket)
                         stepQueuedAnimator(entry.second, dt, &batch);
             }
-            sampleQueuedBatch(batch.data(), batch.size());
+            sampleQueuedBatch(batch.data(), batch.size(), allowSmallCpu);
             batch.clear();
             if(first) {
                 for(auto it = variables.begin(); it != variables.end();) {

@@ -333,7 +333,7 @@ namespace motion::detail {
     uint64_t motionGpuDispatches() { return dispatches; }
 
     std::array<double, 5> sampleTransforms(const TransformChannels &channels,
-                                           double tick) {
+                                           double tick, bool allowSmallCpu) {
         std::array<double, 5> result{};
         std::array<size_t, 5> indices{};
         size_t count = 0;
@@ -348,6 +348,12 @@ namespace motion::detail {
         }
         if(!count)
             return result;
+        if(allowSmallCpu && count <= 64) {
+            for(size_t i = 0; i < channels.size(); ++i)
+                if(channels[i]->armed)
+                    result[i] = channels[i]->value(tick);
+            return result;
+        }
         auto &gpu = compute();
         gpu.ensureDevice();
         if(gpu.tweenPipeline) {
@@ -374,9 +380,21 @@ namespace motion::detail {
         return result;
     }
 
-    void sampleQueuedBatch(const QueuedSample *samples, size_t count) {
+    void sampleQueuedBatch(const QueuedSample *samples, size_t count,
+                           bool allowSmallCpu) {
         if(!count)
             return;
+        if(allowSmallCpu && count <= 64) {
+            for(size_t i = 0; i < count; ++i) {
+                const auto &s = samples[i];
+                const double ratio = std::pow(
+                    std::clamp(static_cast<double>(s.progress), 0.0, 1.0),
+                    static_cast<double>(s.weight));
+                *s.destination =
+                    static_cast<float>(s.start + (s.target - s.start) * ratio);
+            }
+            return;
+        }
         auto &gpu = compute();
         gpu.ensureDevice();
         if(gpu.tweenPipeline) {

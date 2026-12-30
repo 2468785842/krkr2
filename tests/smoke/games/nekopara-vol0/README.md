@@ -3,7 +3,7 @@
 只放数据，不放游戏文件、截图或对白：
 
 - `manifest.json`：识别版本用的归档哈希（`data.xp3`、`patch.xp3`）、预期引擎/分辨率。
-- `steps.json`：启动后进入正篇首场景的输入序列与一个区域哈希检查点。
+- `steps.json`：启动后进入正篇首场景，再点击推进到七人立绘同框段落（`00_02.ks:348`）并截图。
 
 **不需要复制 `plugin/`**：内建插件（`emoteplayer.dll`、`psbfile.dll` 等）以虚拟条目注册进
 存储层，`CanLoadPlugin()` 的 `Storages.isExistentStorage("plugin/<id>")` 检查由引擎自身满足。
@@ -42,7 +42,7 @@ python tests/smoke/core/run_steps.py nekopara-vol0 --engine <krkr2> \
 
 - **必须用归档目录启动**（`--game` 指向含 `data.xp3` 的目录）。把 `data.xp3` 解包成目录运行
   会让 `inXP3archivePacked=0`，正篇起不来。
-- 标题页、语言选择页、存读档、音频都没被这组步骤覆盖；只证明「进入正篇首场景并渲染立绘」。
+- 标题页、语言选择页、存读档、音频都没被这组步骤覆盖；只证明「进入正篇首场景、推进到七人同框并渲染立绘」。步骤 10–14 通过 `click(x=640,y=600,times=132,frames=8)` 推进剧情，再等 180 帧稳定，`eval` 记录 `kag.getCurrentInfo()` 为 `00_02.ks:348`，截图名为 `seven-characters`。
 - `checkpoint.hash`（`opening-room`）2026-12-23 在 **Windows Debug + GPU 唯一后端**（Vulkan，
   GTX 1650，`cb7aee2a` 上方 P0 工作树）重采为 `6958fd36…`；两次独立干净副本运行的检查点与
   `opening` BMP 均逐字节一致（`max_delta=0`）。上一版 `c3856cfc…` 采自 2026-12-06 迁移期软件
@@ -51,8 +51,9 @@ python tests/smoke/core/run_steps.py nekopara-vol0 --engine <krkr2> \
   2026-12-23 重建后的 Windows Release + GPU 唯一后端无头复跑（`run_steps.py --hash-set hash`）
   同样得到 `6958fd36…`（10/10 通过），与 Debug 一致；此前一次 Release 构建得到的 `1f712a53…`
   在重建后未复现，不再作为有效值登记。换平台、换构建或换渲染实现时先重采。
-- macOS 值单独登记在 `hash_mac`（2026-12-13，macOS arm64 Release，`ebeef6aa…`），用
-  `--hash-set hash_mac` 选；GPU 唯一后端下默认档复跑（t4/t22）一直命中且三次运行逐字节一致。
+- macOS 值单独登记在 `hash_mac`（2026-12-30，macOS arm64 Release，`0357cfaf…`，分级视觉采样默认
+  12 Hz、小规则集 CPU 物理路径），用 `--hash-set hash_mac` 选。该值会随默认降频/物理精度策略和
+  构建变化而改变；需要逐帧精确对照时设置 `KRKR2_MOTION_VISUAL_HZ=0` 并重采。
   Windows 侧用默认的 `hash`（2026-12-23 已按 GPU-only 重采；macOS 侧该字段不再适用）。
 - 带 `plugin/` 的副本在首场景就会显示ショコラ・バニラ立绘（423 层、232 个渲染项）；
   当前立绘尺寸/位置/动画的调查记录见

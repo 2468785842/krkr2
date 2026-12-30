@@ -746,23 +746,20 @@ namespace motion {
         const detail::TimelineState *primaryTimelineState() const;
         void preProgressPlayingTimelines(
             double dt, std::unordered_map<std::string, double> *prevTimes);
+        void advanceLegacyTimelineControl(
+            detail::TimelineState &state,
+            const detail::TimelineControlBinding &binding, double dt,
+            bool &keepPlaying);
         void
         resetTimelineControlState(detail::TimelineState &state,
                                   const detail::TimelineControlBinding &binding,
                                   double time);
-        void scheduleTimelineControlAnimator(detail::TimelineState &state,
-                                             size_t trackIndex, float value,
-                                             double transition,
-                                             double easeWeight);
         void applyTimelineControlWindow(
             detail::TimelineState &state,
             const detail::TimelineControlBinding &binding, double targetTime,
             bool inclusiveEnd);
-        void applyTimelineControlFrameCrossing(
-            const std::unordered_map<std::string, double> &prevTimes);
+        void finishEmoteTimelines();
         void stepVariableAndControllerAnimators(double frames);
-        void stepTimelineControlAnimators(double dt);
-        void stepTimelineBlendAnimators(double dt);
         void setTimelineBlend(const std::string &label, bool autoStop,
                               double value, double transition, double ease);
         void refreshFixedControllerEvalOutputs();
@@ -913,6 +910,7 @@ namespace motion {
         ttstr _outline; // Aligned to libkrkr2.so +1032: ttstr
         double _priorDraw = 0.0; // Aligned to libkrkr2.so +1160: double
         detail::VisualCadence _visualCadence;
+        double _deferredPhysicsFrames = 0.0;
         double _frameLastTime = 0.0;
         double _frameLoopTime = 0.0;
         double _clampedEvalTime =

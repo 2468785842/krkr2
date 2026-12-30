@@ -613,6 +613,7 @@ namespace motion {
         _clipClock = 0.0;
         _clipPlaying = false;
         _stopped = false;
+        _deferredPhysicsFrames = 0.0;
         _emoteDirty = true;
     }
 

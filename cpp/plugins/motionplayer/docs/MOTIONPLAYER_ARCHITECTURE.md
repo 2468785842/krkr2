@@ -44,7 +44,7 @@ MotionPlayer 是 M2 Inc. 为 KiriKiri / TVP 提供的 **Motion / E-mote** 插件
 | 播放实例 | [Player.h](../Player.h) 保存播放器控制状态和物理实例，[RuntimeSupport.h](../RuntimeSupport.h) 定义 `MotionSnapshot`、`PlayerRuntime` 和绘制项 |
 | 动作切换 | [PlayerCore.cpp](../PlayerCore.cpp)、[PlayerMotionLoad.cpp](../PlayerMotionLoad.cpp) 选择动作、建树、初始化变量 |
 | 节点状态 | [NodeTree.cpp](../NodeTree.cpp) 构建 [MotionNode](../MotionNode.h)，[PlayerUpdateLayers.cpp](../PlayerUpdateLayers.cpp) 调度求值 |
-| 帧推进 | [PlayerFrameProgress.cpp](../PlayerFrameProgress.cpp) 协调时间轴、控制器、物理、图层和事件 |
+| 帧推进 | [PlayerFrameProgress.cpp](../PlayerFrameProgress.cpp) 协调时间轴、控制器、物理、图层和事件；[MotionTimeline.cpp](../MotionTimeline.cpp) 负责时间轴时钟、控制轨窗口与输出混合的纯计算，[PlayerTimelineControl.cpp](../PlayerTimelineControl.cpp) 将结果写入 Player 状态 |
 | 绘制 | [PlayerDrawDispatch.cpp](../PlayerDrawDispatch.cpp) 识别目标，[PlayerRenderTargets.cpp](../PlayerRenderTargets.cpp) 执行对应的目标路径 |
 
 ## 4. 运行时数据流
@@ -127,13 +127,27 @@ MotionPlayer 是 M2 Inc. 为 KiriKiri / TVP 提供的 **Motion / E-mote** 插件
 `runEmoteFinal` 按原顺序调度图层和子动画，`finishEmoteFrame` 在事件派发前更新边界。
 参数同步把最近四级父对象放在栈上，更深层另存，查找顺序始终从根到叶。
 
+时间轴计算与 Player 状态变更分开。[MotionTimeline.h](../MotionTimeline.h) / [MotionTimeline.cpp](../MotionTimeline.cpp)
+提供无 Player 依赖的时钟推进、控制轨重置与跨键、轨道求值、主/差分通道混合和结束判定；
+需要写变量或调度动画器的动作通过回调或由调用方执行。[PlayerTimelineControl.cpp](../PlayerTimelineControl.cpp)
+编排普通、E-mote 与旧式控制时间线的推进，处理混合输出和结束时的终值写回。
+`TimelineControlTrack::sample` 也在这里实现；装载期预计算时间排序和前一个有内容键的索引，
+非递减时间轴用二分查找采样，乱序数据仍走线性路径。原有的无调用方时间线推进与跨键旧实现已移除。
+
 #### 分级视觉采样
 
-[MotionVisualCadence.h](../MotionVisualCadence.h) 的采样时钟默认关闭。
+[MotionVisualCadence.h](../MotionVisualCadence.h) 默认以 12 Hz 运行分级视觉采样，
+`KRKR2_MOTION_VISUAL_HZ=0` 恢复逐帧精确路径。
 启用方式和统计字段见[游戏与交互测试](../../../../docs/guides/game-testing.md#motionplayer-分级视觉采样)。
-每次推进仍按原步长执行。根播放器以创建序号分散首次采样后的更新时刻，
-沿用传给 `advanceEmoteFrame` 的毫秒数，保留小数余量，一次调用最多做一次视觉采样决策。
+时钟沿用传给 `advanceEmoteFrame` 的毫秒数，保留小数余量；根播放器以创建序号错开采样时刻，
+一次调用最多做一次视觉采样决策。`Hold` 帧跳过预遍和 Final 的渲染相关求值，并把推进的物理
+帧数累计到下一次采样帧一并积分；时间线、控制器、眨眼、事件和参数同步仍每帧执行。
 子动画继承根的决策，子树可独立恢复实时求值，粒子分支总是走精确路径。
+
+小规模物理规则（至多 96 个记录）和至多 64 项补间批处理在 Player 路径直接使用 CPU 双精度
+计算并发布输出，避免小数据量提交 GPU 后的同步等待；更大的规则集或设置
+`KRKR2_REQUIRE_MOTION_GPU=1` 时继续走 MotionCompute 的 GPU 管线。原始 `EmotePhysics`
+单测调用默认不接受 CPU 快速路径，因此 GPU 管线断言保持原语义。
 
 [PlayerUpdateGeometry.cpp](../PlayerUpdateGeometry.cpp) 只对 Final 中普通图标（类型 0、11）的非仿射细分网格尝试降频。
 先查精确签名，未命中时检查上次可用的图源、帧槽、尺寸、原点和细分数。
@@ -450,7 +464,8 @@ SPIR-V，macOS 内嵌 `spirv-cross` 生成的 MSL（见[构建指南](../../../.
 
 - `MotionCompute.cpp` 使用 `gpu_motion_tween.comp` 批量采样根节点位置、缩放和旋转的活动补间。
   在 CPU 侧用双精度时间先计算相对进度，避免大时钟转为单精度后丢失小步长。
-  `PlayerFrameProgress.cpp` 通过 `sampleQueuedBatch` 批量插值变量动画、时间线控制轨和队列片段。
+  `PlayerFrameProgress.cpp` 与 `PlayerTimelineControl.cpp` 通过 `sampleQueuedBatch` 批量插值变量动画、
+  时间线控制轨和队列片段。
   [MotionQueuedAnimators.h](../MotionQueuedAnimators.h) 让普通变量与五类控制器的首个子步共用一次
   采样，后续控制器每个子步各采样一次。同一时间线的混合权重可与控制轨一起采样。
   `KRKR2_MOTION_CONTROLLER_BATCH=0` 用于对照原先的逐控制器采样。
