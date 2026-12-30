@@ -403,7 +403,7 @@ D24S8。macOS M3 上模板自检通过；其他平台需复跑。
   这些改动减少 CPU 复制与常驻分配，传输计数仍按实际 GPU 上传、读回的矩形面积统计。
 - **帧内绘制合批**：`cpp/core/host/app/HostFrame.cpp` 在 `Application->Run()` 外建立
   `DrawBatchScope`。`SdlGpu.cpp` 在同一线程、同一设备上按原顺序将连续的填充、矩形复制和无模板
-  双采样混合、Vulkan 局部透明混合计算、`ColorMap`、`WarpQuad` 录入同一个命令缓冲，每批最多 32 次操作。同一目标上的连续无模板填充和着色器矩形复制
+  双采样混合、Vulkan/Metal 局部透明混合计算、`ColorMap`、`WarpQuad` 录入同一个命令缓冲，每批最多 32 次操作。同一目标上的连续无模板填充和着色器矩形复制
   可沿用同一个 render pass，每次重新设置视口、裁剪和绘制参数。全屏清除另起通道，后续绘制可沿用。
   切换目标、原样拷贝、快照、模板操作、目标销毁或提交批次时结束通道。
   如果下一笔绘制前有供给上传且同设备已有绘制批，先结束颜色通道，再按顺序追加 copy pass。
@@ -815,7 +815,10 @@ uniform、只读 storage、读写 storage 顺序重排 buffer 索引，按采样
 | `gpu_motion_surface.comp`（Vulkan/Metal） | 采样器 `source`、`blendTable` | 图像 `target` | `Surface` |
 
 Windows（Vulkan）上历史实测通过；GPU-only 当前树只在 macOS 复跑。2026-12-22 新增的三个 MotionPlayer
-计算着色器另在 Windows x64 Debug、Vulkan（GTX 1650）通过单测，macOS Metal 及其他平台未验证。
+计算着色器在 Windows x64 Debug、Vulkan（GTX 1650）通过单测。2026-12-30 在 macOS arm64 Metal
+上为 `gpu_alpha.comp`、`gpu_motion_batch.comp`、`gpu_motion_surface.comp` 补齐 MSL 与
+texture/sampler/buffer 槽位重排，`sdlgpu_tests` 241 项中 239 通过、2 跳过，
+`motionplayer_blink_tests` 182/182 通过；Vulkan 路径本次未重跑。
 
 ## 验证与剩余边界
 
