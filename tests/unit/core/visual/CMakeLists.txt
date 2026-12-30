@@ -1,6 +1,8 @@
 krkr2_add_catch2_tests(texture_presentation_tests
     SOURCES texture_presentation_test.cpp texture_storage_settings_test.cpp
+            android_first_frame_test.cpp
     INCLUDES ${CMAKE_SOURCE_DIR}/cpp/core/visual
+    ${CMAKE_SOURCE_DIR}/cpp/core/host/sdl3
     ${CMAKE_SOURCE_DIR}/cpp/core/visual/font
     ${CMAKE_SOURCE_DIR}/cpp/core/visual/image
     ${CMAKE_SOURCE_DIR}/cpp/core/visual/image/texturecodec

@@ -4,6 +4,7 @@
 #include "SdlHost.h"
 #include "DesktopFramePacer.h"
 #include "FrameRates.h"
+#include "FirstFrameGate.h"
 #include "SdlGamepads.h"
 #include "EnvSwitch.h"
 #include "Krkr2Profile.h"
@@ -439,6 +440,9 @@ namespace krkr::sdl {
         struct AndroidSurface {
             std::weak_ptr<SDL_Window> native;
             std::vector<Window *> visible;
+#if defined(TVP_PLATFORM_ANDROID)
+            FirstFrameGate firstFrame;
+#endif
         };
 
         class Window final : public iWindowLayer,
@@ -1621,15 +1625,24 @@ namespace krkr::sdl {
                 RetireGpuFrame(CanOverlapPresent() ? 1 : 0);
             }
 
-            bool reportedFrame = false;
+            FirstFrameGate reportedFrame;
             void ReportFrame() {
-                if(!reportedFrame && Main()) {
-                    reportedFrame = true;
+#if defined(TVP_PLATFORM_ANDROID)
+                // 副窗口也可先完成共享交换链上的呈现。加载页只随
+                // 当前有效前台窗口首帧移除，不依赖脚本主窗口。
+                const auto events =
+                    ReportFirstFrame(reportedFrame, &surface.firstFrame, Main(),
+                                     Live(), Front());
+#else
+                const auto events = ReportFirstFrame(reportedFrame, nullptr,
+                                                     Main(), Live(), Front());
+#endif
+                if(events.mainWindow)
                     krkr::launch::Event("first_frame");
 #if defined(TVP_PLATFORM_ANDROID)
+                if(events.androidSurface)
                     krkr::android::NotifyFirstFrame();
 #endif
-                }
             }
             bool RetireGpuFrame(unsigned keep = 0) {
                 if(!presentCount)
