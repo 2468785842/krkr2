@@ -15,6 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -219,7 +220,7 @@ internal fun SettingRow(config: LauncherSettings, option: Setting, note: String?
 
 @Composable
 private fun AppOptions(activity: LauncherActivity) {
-    var language by remember { mutableStateOf(activity.appLanguage()) }
+    var language by remember(LocalConfiguration.current) { mutableStateOf(activity.appLanguage()) }
     var theme by remember { mutableStateOf(activity.appTheme()) }
     var choosingLanguage by remember { mutableStateOf(false) }
     var choosingTheme by remember { mutableStateOf(false) }
@@ -251,6 +252,13 @@ private fun AppOptions(activity: LauncherActivity) {
                 Text(label(themeOptions, theme), Modifier.widthIn(max = 140.dp), maxLines = 1,
                     overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.primary)
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.surface)
+            val updates = activity.updates
+            SettingLine(stringResource(R.string.update_auto_check),
+                { updates.setAutomaticChecks(!updates.automaticChecks) },
+                stringResource(R.string.update_auto_check_hint)) {
+                Switch(updates.automaticChecks, null)
             }
         }
     }

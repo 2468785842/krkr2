@@ -1,4 +1,6 @@
 <resources>
+    <string name="update_auto_check">自动检查更新</string>
+    <string name="update_auto_check_hint">启动时检查，每 24 小时最多一次。更新需用户确认。</string>
     <string name="update_options">更新设置</string>
     <string name="update_channel">更新渠道</string>
     <string name="update_stable">稳定版</string>

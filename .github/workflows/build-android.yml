@@ -48,7 +48,7 @@ jobs:
           KRKR2_ABI: ${{ matrix.abi }}
         run: |
           bash platforms/android/gradlew -p platforms/android --no-daemon --max-workers=4 \
-            "-Pkrkr2.androidAbis=$KRKR2_ABI" :app:assembleDebug
+            "-Pkrkr2.androidAbis=$KRKR2_ABI" :app:testDebugUnitTest :app:assembleDebug
           apk=$(find platforms/android/app/build/outputs/apk/debug -maxdepth 1 -type f \
             -name "krkr2-*-$KRKR2_ABI.apk" -print -quit)
           test -n "$apk"

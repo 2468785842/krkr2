@@ -84,7 +84,10 @@ internal class UpdateModel(app: Application, private val saved: SavedStateHandle
     private val installed = app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
     private val directory = File(app.cacheDir, "updates")
     private var job: Job? = null
+    private var checkingInBackground = false
 
+    var automaticChecks by mutableStateOf(preferences.getBoolean("automaticChecks", true))
+        private set
     var preview by mutableStateOf(preferences.getBoolean("preview", '-' in installed.versionName.orEmpty()))
         private set
     var proxy by mutableStateOf(preferences.getString("proxy", "").orEmpty())
@@ -98,6 +101,8 @@ internal class UpdateModel(app: Application, private val saved: SavedStateHandle
 
     fun configure(previews: Boolean, custom: Boolean, prefix: String) {
         require(!custom || validProxy(prefix))
+        // Do not announce a result fetched from the previous channel.
+        if (previews != preview && checkingInBackground) dismiss()
         preferences.edit().putBoolean("preview", previews).putBoolean("useProxy", custom)
             .putString("proxy", prefix).apply()
         preview = previews
@@ -105,19 +110,47 @@ internal class UpdateModel(app: Application, private val saved: SavedStateHandle
         proxy = prefix
     }
 
+    fun setAutomaticChecks(enabled: Boolean) {
+        preferences.edit().putBoolean("automaticChecks", enabled).apply()
+        automaticChecks = enabled
+        if (!enabled && checkingInBackground) dismiss()
+    }
+
     fun dismiss() {
         job?.cancel()
+        checkingInBackground = false
         saved.remove<String>("ready")
         state = null
     }
 
+    fun checkAutomatically() {
+        if (state != null || job?.isActive == true) return
+        val now = System.currentTimeMillis()
+        if (!shouldCheckForUpdate(automaticChecks, preferences.getLong("lastCheckAttempt", 0), now)) return
+        startCheck(automatic = true, now = now)
+    }
+
     fun check() {
+        // If a startup request is in flight, promote it instead of sending
+        // a duplicate request. Manual checks always bypass the time limit.
+        if (checkingInBackground && job?.isActive == true) {
+            checkingInBackground = false
+            state = UpdateState.Checking
+            return
+        }
         dismiss()
-        state = UpdateState.Checking
+        startCheck(automatic = false, now = System.currentTimeMillis())
+    }
+
+    private fun startCheck(automatic: Boolean, now: Long) {
+        preferences.edit().putLong("lastCheckAttempt", now).apply()
+        checkingInBackground = automatic
+        if (!automatic) state = UpdateState.Checking
+        val channel = preview
         job = viewModelScope.launch {
-            state = try {
+            val result = try {
                 val update = withContext(Dispatchers.IO) {
-                    selectUpdate(fetchReleases(preview), installed.versionName.orEmpty(), preview,
+                    selectUpdate(fetchReleases(channel), installed.versionName.orEmpty(), channel,
                         Build.SUPPORTED_ABIS.toList())
                 }
                 if (update == null) UpdateState.Message(R.string.update_current) else UpdateState.Available(update)
@@ -128,6 +161,12 @@ internal class UpdateModel(app: Application, private val saved: SavedStateHandle
             } catch (_: Exception) {
                 UpdateState.Message(R.string.update_check_failed)
             }
+            currentCoroutineContext().ensureActive()
+            // Automatic checks never interrupt startup with "checking",
+            // "already up to date" or network errors. A real update is shown
+            // through the existing verified download and installer flow.
+            state = if (!checkingInBackground || result is UpdateState.Available) result else null
+            checkingInBackground = false
         }
     }
 

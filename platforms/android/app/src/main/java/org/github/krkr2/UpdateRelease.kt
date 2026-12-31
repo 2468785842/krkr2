@@ -39,7 +39,10 @@ internal fun validProxy(prefix: String): Boolean = runCatching {
         (uri.port == -1 || uri.port in 1..65535)
 }.getOrDefault(false)
 
-internal data class UpdateRelease(val version: String, val abi: String, val size: Long, val digest: String) {
+internal data class UpdateRelease(
+    val version: String, val abi: String, val size: Long, val digest: String,
+    val notes: String = "",
+) {
     private val url = "${GithubFeedback.RELEASES_URL}/download/v$version/krkr2-$version-android-$abi.apk"
 
     fun downloadUrl(prefix: String): String {
@@ -88,8 +91,11 @@ internal fun selectUpdate(
         latest = version
         release = item
     }
-    val version = release?.getString("tag_name")?.substring(1) ?: return null
-    val assets = release.getJSONArray("assets")
+    val selected = release ?: return null
+    val version = selected.getString("tag_name").substring(1)
+    val assets = selected.getJSONArray("assets")
+    // Display GitHub's body as inert text, never HTML or executable links.
+    val notes = if (selected.isNull("body")) "" else selected.optString("body").take(16_384)
     for (abi in abis) {
         for (index in 0 until assets.length()) {
             val asset = assets.getJSONObject(index)
@@ -98,7 +104,7 @@ internal fun selectUpdate(
             val size = asset.optLong("size")
             val hash = asset.optString("digest")
             require(size in 1..512L * 1024 * 1024 && hash.matches(Regex("sha256:[0-9a-f]{64}")))
-            val update = UpdateRelease(version, abi, size, hash.substringAfter(':'))
+            val update = UpdateRelease(version, abi, size, hash.substringAfter(':'), notes)
             require(asset.optString("browser_download_url") == update.downloadUrl(""))
             return update
         }

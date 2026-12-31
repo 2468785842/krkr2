@@ -18,15 +18,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModelProvider
 
 @Composable
 internal fun AboutScreen(activity: LauncherActivity, modifier: Modifier) {
     val version = remember { activity.environmentSnapshot().version }
-    val updates = remember(activity) { ViewModelProvider(activity)[UpdateModel::class.java] }
+    val updates = activity.updates
     var configuring by rememberSaveable { mutableStateOf(false) }
     if (configuring) UpdateOptions(updates) { configuring = false }
-    updates.state?.let { UpdateDialog(activity, updates, it) }
     Column(
         modifier.verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
