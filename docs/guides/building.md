@@ -84,7 +84,7 @@ macOS Metal 等平台尚未验证。[模块架构](../../cpp/plugins/motionplaye
 
 ## 产品版本与构建信息
 
-产品版本唯一来源是仓库根 `vcpkg.json` 的 `version-string`（当前为 `2.1.0`；后续按 `2.1.1` / `2.2.0` 递增）。CMake、C++ Core、Android Gradle、Rust Launcher 与发布工作流都从该来源读取，不再在各平台硬编码产品版本；Rust Cargo 包保留自身包版本，对外展示统一取自这里。
+产品版本唯一来源是仓库根 `vcpkg.json` 的 `version-string`。CMake、C++ Core、Android Gradle、Rust Launcher 与发布工作流都从该来源读取。Rust Cargo 包保留自身包版本，对外展示统一取自这里。
 
 - **版本生成**：`python tools/generate_version.py --output-dir DIR` 读取 `vcpkg.json`，在 `DIR` 下生成 `version.json`、`Version.cmake`、`Version.hpp`、`krkr2/Version.hpp`。它们都是构建期生成物，不提交 Git；内容未变时不重写，避免无意义重配置与增量构建失效。
 - **版本校验与渠道**：版本串为 `major.minor.patch` 加可选 `-<prerelease>`，`minor` 与 `patch` 限制在 0–99，数字标识不允许前导零。`version.json` 固定提供：`version`（完整产品版本串）、`version_code`（由版本推导并限制在 `2026123124..2100000000` 的整数，供 Android `versionCode` 与更新比较；同一基线正式版大于预发布版，预发布序号递增）、`channel`（由后缀推导：无后缀为 `stable`，`preview.N` 为 `preview`，`rc.N` 为 `rc`，`N` 为 1–1999，未知后缀校验失败）、`tag`（发布标签，严格等于 `v<version>`，如 `v2.0.0-preview.1`，CI 校验 tag 与版本一致）。`Version.cmake` 供 CMake 读取，`Version.hpp` 供 C++ Core 使用，Android Gradle 与 Rust Launcher 读取 `version.json`。
@@ -338,7 +338,10 @@ Android 启动器从同一份设置清单生成 Material 界面，详见 [Androi
 
 `.github/workflows/release.yml` 仅通过 GitHub Actions 的手动 `workflow_dispatch` 触发，不配置 `push`、`pull_request`、`schedule` 或标签推送自动触发。并发组为 `release-${{ github.ref }}` 且 `cancel-in-progress: false`。
 
-当前发布工作流暂时只构建、打包和发布 Android（arm64-v8a、x86_64）；Windows、Linux 与 macOS 不参与发布。
+每次发布统一构建 Windows x86_64、Linux x86_64、macOS arm64、Android arm64-v8a 和 Android x86_64。
+桌面端复用 `.github/workflows/tests.yml` 的原生测试，以及 `.github/actions/build-launcher` 的 Rust 构建与测试。
+压缩包包含配套的 GPUI 启动器、引擎和许可文件。macOS 使用本地签名，未经过 Apple 公证。
+Android 使用两个独立签名 APK。任一平台构建或验证失败时不发布。
 
 ### 手动输入
 
@@ -351,15 +354,15 @@ Android 启动器从同一份设置清单生成 Material 界面，详见 [Androi
 
 - 只有 `publish: true`、`confirm_tag` 与生成 tag 一致、Android APK 已签名且仓库为 workflow 指定的 canonical repository（当前为 `2468785842/krkr2`）时，发布任务才会运行；任一条件不满足会跳过或失败。
 - `publish: true` 时以下 Android 签名 secrets 必须齐全：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。`publish: false` 且未配置这些 secret 时会生成未签名 APK 作为 dry-run，并记录警告。
-- `KRKR2_SYMBOL_ARCHIVE_KEY` 无论是否发布都必须配置：prepare 步骤以它是否为空生成 `has-symbol-key`，为空时验证失败；它用于加密 Android 发布产物的私有调试符号包，避免上传未加密符号。
+- `KRKR2_SYMBOL_ARCHIVE_KEY` 无论是否发布都必须配置。它用于加密各平台的调试符号包，桌面包同时保存引擎与启动器的符号。
 - `NUGET_API_KEY` 非空时启用 Mono/NuGet 相关安装路径；`VCPKG_NUGET_MODE` 是工作流引用的仓库变量，传给打包步骤的 `nuget_mode`。
 - `GITHUB_TOKEN` 由 GitHub Actions 自动提供。顶层权限为 `contents: read`；发布任务提升为 `contents: write` 与 `actions: read`。仓库策略或分支保护若进一步限制，相关步骤会失败。
-- 运行器为 `ubuntu-24.04`。
+- 运行器为 `ubuntu-24.04`、`windows-2022` 和 `macos-15`。
 
 ### 注意事项
 
 - 触发前先将待发布提交推送到 GitHub 上的目标 ref；本地未提交或未推送的改动不会进入运行。
-- 发布前会检查必需资产（Android arm64-v8a 与 x86_64 APK、`SHA256SUMS.txt` 与 `release-notes.md`），并拒绝包含私有符号/调试文件（名称含 `symbol`、`.pdb`、`.debug`、`.dsym` 或 `.enc`）的发布包；同名 tag 或 GitHub Release 已存在时也会失败。
+- 发布前检查三份桌面包、两份 APK、`SHA256SUMS.txt` 与 `release-notes.md`，校验下载文件的 SHA-256，并拒绝公开私有符号。已有同名 tag 或 GitHub Release 时停止。由发布任务创建 tag，预览版标为 Pre-release，保留当前稳定版入口。
 - 发布工作流不替代本地构建、测试与代码审查；触发前先完成对应验证，发布后不要把 secret 值写入输入、提交记录或公开日志。
 
 ### 发布资产工具

@@ -1,0 +1,43 @@
+name: Build release launcher
+description: Build the matching GPUI launcher and test the Rust workspace
+runs:
+  using: composite
+  steps:
+    - name: Install GPUI dependencies
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends libxkbcommon-x11-dev libx11-xcb-dev \
+          libxcb1-dev libxcb-xkb-dev libxcb-shape0-dev libxcb-xfixes0-dev libfreetype6-dev \
+          libasound2-dev libssl-dev libclang-dev libvulkan-dev
+    - name: Locate the Windows SDK shader compiler
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $fxc = (Get-Command fxc.exe -ErrorAction Stop | Select-Object -First 1).Source
+        "GPUI_FXC_PATH=$fxc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        $linker = (Resolve-Path (Join-Path $env:VCToolsInstallDir 'bin/Hostx64/x64/link.exe')).Path
+        "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$linker" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS=-C link-arg=/PDBALTPATH:%_PDB%" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+    - name: Build and test GPUI and the library
+      shell: bash
+      working-directory: launcher
+      env:
+        KRKR2_SKIP_ENGINE_BUILD: '1'
+        CARGO_PROFILE_RELEASE_DEBUG: '1'
+        CARGO_PROFILE_RELEASE_STRIP: none
+        CARGO_BUILD_JOBS: '3'
+      run: |
+        set -euo pipefail
+        rustup toolchain install stable --profile minimal --no-self-update
+        echo 'RUSTUP_TOOLCHAIN=stable' >> "$GITHUB_ENV"
+        if [[ "$RUNNER_OS" == macOS ]]; then
+          export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+          export CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed
+        fi
+        # Preserve the launcher symbols for the private archive, without emitting
+        # debug info for the entire third-party dependency graph.
+        flags=(--release --locked --config 'profile.release.package."*".debug=0')
+        cargo +stable build "${flags[@]}" -p krkr-launcher
+        cargo +stable test "${flags[@]}" --workspace

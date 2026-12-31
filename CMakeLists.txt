@@ -204,7 +204,8 @@ include(cmake/Krkr2Pch.cmake)
 
 if(MSVC)
     add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/EHsc>" "/MP" "/utf-8")
-    add_link_options("/ignore:4099" "/INCREMENTAL" "/DEBUG:FASTLINK")
+    add_link_options("/ignore:4099" "/INCREMENTAL"
+        "$<$<NOT:$<CONFIG:Release>>:/DEBUG:FASTLINK>")
     # set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
@@ -297,6 +298,12 @@ if(KRKR2_BUILD_APP)
     endif()
     set_target_properties(${PROJECT_NAME} PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/krkr2")
+    if(MSVC)
+        # The archived Release PDB must be usable without the runner's object files.
+        target_link_options(${PROJECT_NAME} PRIVATE
+            "$<$<CONFIG:Release>:/DEBUG:FULL>"
+            "$<$<CONFIG:Release>:/PDBALTPATH:%_PDB%>")
+    endif()
     if(KRKR2_ENABLE_TRACY)
         target_link_libraries(${PROJECT_NAME} PRIVATE krkr2_profile)
         if(MSVC)

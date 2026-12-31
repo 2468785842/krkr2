@@ -20,7 +20,9 @@ A cross-platform runtime for games made with the **KiriKiri** engine (T Visual P
 
 ## Releases
 
-Latest release: `2.1.0` (Android arm64-v8a and x86_64).
+The stable release is `2.1.0` for Android arm64-v8a and x86_64.
+Preview `2.2.0-preview.1` targets Windows and Linux x86_64, macOS arm64, and both Android ABIs.
+Desktop downloads include the GPUI launcher and the engine.
 See the [GitHub Releases](https://github.com/2468785842/krkr2/releases) index for release notes and downloads.
 
 ## Run a game

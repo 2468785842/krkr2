@@ -20,7 +20,9 @@
 
 ## 发布
 
-最新版本：`2.1.0`（Android arm64-v8a 与 x86_64）。
+稳定版为 `2.1.0`（Android arm64-v8a 与 x86_64）。
+预览版 `2.2.0-preview.1` 面向 Windows 和 Linux x86_64、macOS arm64，以及 Android 双 ABI。
+桌面包内含 [GPUI 游戏库与引擎](docs/subsystems/offline-launcher.md)。
 发布说明与下载入口见 [GitHub Releases](https://github.com/2468785842/krkr2/releases) 索引。
 
 ## 运行游戏

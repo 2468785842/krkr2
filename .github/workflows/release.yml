@@ -37,6 +37,10 @@ jobs:
           persist-credentials: false
       - name: Generate product version
         run: python3 tools/generate_version.py --output-dir out/generated/version
+      - name: Test release packaging contracts
+        run: |
+          python3 -B -m unittest discover -s scripts/tests -p test_package_native_runtime.py -v
+          python3 -B -m unittest discover -s tests/python/smoke -p test_release_assets.py -v
       - name: Check clean checkout
         run: |
           if [ -n "$(git status --porcelain)" ]; then
@@ -60,6 +64,15 @@ jobs:
           path: out/generated/version/version.json
           if-no-files-found: error
           retention-days: 7
+
+  desktop:
+    needs: prepare
+    uses: ./.github/workflows/tests.yml
+    with:
+      platform: all
+      package: true
+      release_artifacts: true
+    secrets: inherit
 
   android:
     name: Android ${{ matrix.abi }}
@@ -175,6 +188,7 @@ jobs:
   package:
     needs:
       - prepare
+      - desktop
       - android
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -188,6 +202,14 @@ jobs:
         with:
           name: krkr2-version
           path: out/incoming/version
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "*-release"
+          path: out/incoming
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "*-release-symbols"
+          path: out/incoming
       - uses: actions/download-artifact@v4
         with:
           name: android-release-arm64-v8a
@@ -224,6 +246,7 @@ jobs:
     needs:
       - prepare
       - package
+      - desktop
       - android
     if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-24.04
@@ -258,6 +281,9 @@ jobs:
               raise SystemExit("Publishing is only allowed from the canonical repository")
           assets = sorted(path.name for path in Path("out/release-assets").iterdir() if path.is_file())
           required = {
+              f"krkr2-{version}-windows-x86_64.zip",
+              f"krkr2-{version}-linux-x86_64.tar.gz",
+              f"krkr2-{version}-macos-arm64.zip",
               f"krkr2-{version}-android-arm64-v8a.apk",
               f"krkr2-{version}-android-x86_64.apk",
               "SHA256SUMS.txt",
@@ -298,7 +324,12 @@ jobs:
         run: |
           set -euo pipefail
           assets=()
-          for name in "krkr2-${VERSION}-android-arm64-v8a.apk" "krkr2-${VERSION}-android-x86_64.apk" "SHA256SUMS.txt"; do
+          (cd out/release-assets && sha256sum --check --strict SHA256SUMS.txt)
+          for name in "krkr2-${VERSION}-windows-x86_64.zip" \
+                      "krkr2-${VERSION}-linux-x86_64.tar.gz" \
+                      "krkr2-${VERSION}-macos-arm64.zip" \
+                      "krkr2-${VERSION}-android-arm64-v8a.apk" \
+                      "krkr2-${VERSION}-android-x86_64.apk" "SHA256SUMS.txt"; do
             path="out/release-assets/$name"
             if [ ! -f "$path" ]; then
               echo "::error::Missing release asset: $name"
