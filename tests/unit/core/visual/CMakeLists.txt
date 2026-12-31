@@ -27,6 +27,12 @@ krkr2_add_catch2_tests(character_code_tests
     ${CMAKE_SOURCE_DIR}/cpp/core/visual/transition
     ${CMAKE_SOURCE_DIR}/cpp/core/visual/video ${CMAKE_SOURCE_DIR}/cpp/core/tjs2)
 
+# 字体文件内存镜像缓存：条目/字节硬上限、被持有项不可淘汰、映射代次失效。
+# 纯头文件逻辑，不依赖 tjs/FreeType，platform 与 full 作用域都可运行。
+krkr2_add_catch2_tests(font_image_cache_tests
+    SOURCES font_image_cache_test.cpp
+    INCLUDES "${KRKR2CORE_PATH}/visual/font")
+
 # 下面五个目标要构造真的引擎对象（tTVPCharacterData、图集、字体系统），因此
 # 会经 CharacterData.h -> tjs .h -> tjsString.h 引入 fmt。fmt 只在 vcpkg 的
 # engine feature 里，而 platform 作用域用 -DKRKR2_BUILD_APP=OFF 且只装轻量依赖，

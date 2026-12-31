@@ -1,6 +1,7 @@
 #pragma once
 #include "tjs.h"
 #include "tjsHashSearch.h"
+#include <cstdint>
 #include <freetype/freetype.h>
 #include <string>
 
@@ -12,6 +13,20 @@ int TVPEnumFontsProc(const ttstr &FontPath);
 void TVPGetAllFontList(std::vector<ttstr> &list);
 const ttstr &TVPGetDefaultFontName();
 tTJSBinaryStream *TVPCreateFontStream(const ttstr &fontname);
+
+// 字体名映射（枚举字体、addFont 等）每次变化都会递增；供字体资源缓存判断失效。
+using TVPFontMappingGeneration = std::uint64_t;
+TVPFontMappingGeneration TVPGetFontMappingGeneration();
+
+// 解析 fontname 实际对应的字体资源身份（与 TVPCreateFontStream
+// 的解析/默认回退一致）。
+struct TVPFontCacheIdentity {
+    ttstr Path;
+    std::string NativePath;
+    TVPFontMappingGeneration Generation = 0;
+};
+bool TVPResolveFontCacheIdentity(const ttstr &fontname,
+                                 TVPFontCacheIdentity &identity);
 
 //---------------------------------------------------------------------------
 // 字体系统就绪化（FontSystem + 光栅器）

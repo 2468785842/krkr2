@@ -8,6 +8,7 @@
 #include "DebugIntf.h"
 #include "MsgIntf.h"
 #include <map>
+#include <atomic>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -28,7 +29,20 @@
 #include "SystemFonts.h"
 
 tTJSHashTable<ttstr, TVPFontNamePathInfo, tTVPttstrHash> TVPFontNames;
+static std::atomic<TVPFontMappingGeneration> TVPFontMappingGenerationCounter{
+    0
+};
 static ttstr TVPResolvedDefaultFontName;
+
+TVPFontMappingGeneration TVPGetFontMappingGeneration() {
+    return TVPFontMappingGenerationCounter.load(std::memory_order_acquire);
+}
+
+static void TVPAddFontNameMapping(const ttstr &fontname,
+                                  const TVPFontNamePathInfo &info) {
+    TVPFontNames.Add(fontname, info);
+    TVPFontMappingGenerationCounter.fetch_add(1, std::memory_order_release);
+}
 const ttstr &TVPGetDefaultFontName() { return TVPResolvedDefaultFontName; }
 void TVPGetAllFontList(std::vector<ttstr> &list) {
     auto itend = TVPFontNames.GetLast();
@@ -143,7 +157,7 @@ static int TVPInternalEnumFonts(const FT_Byte *pBuf, int buflen,
                 TVPFontNamePathInfo info;
                 info.Path = FontPath;
                 info.NativePath = NativePath;
-                TVPFontNames.Add(fontname, info);
+                TVPAddFontNameMapping(fontname, info);
                 addCount = 1;
             }
             /*if (!addCount)*/ {
@@ -151,7 +165,7 @@ static int TVPInternalEnumFonts(const FT_Byte *pBuf, int buflen,
                 TVPFontNamePathInfo info;
                 info.Path = FontPath;
                 info.NativePath = NativePath;
-                TVPFontNames.Add(fontname, info);
+                TVPAddFontNameMapping(fontname, info);
             }
             ++faceCount;
         }
@@ -242,13 +256,17 @@ const ttstr *TVPFindFirstWin32Font(const std::vector<ttstr> &candidates,
 }
 #endif
 
-tTJSBinaryStream *TVPCreateFontStream(const ttstr &fontname) {
+static TVPFontNamePathInfo *TVPResolveFontNamePath(const ttstr &fontname) {
     TVPFontNamePathInfo *info = TVPFindFont(fontname);
-    if(!info) {
+    if(!info)
         info = TVPFontNames.Find(TVPResolvedDefaultFontName);
-        if(!info)
-            return nullptr;
-    }
+    return info;
+}
+
+tTJSBinaryStream *TVPCreateFontStream(const ttstr &fontname) {
+    TVPFontNamePathInfo *info = TVPResolveFontNamePath(fontname);
+    if(!info)
+        return nullptr;
     if(!info->NativePath.empty()) {
         ttstr nativePath;
         if(!TVPEncodeUTF8ToUTF16(nativePath, info->NativePath))
@@ -256,6 +274,17 @@ tTJSBinaryStream *TVPCreateFontStream(const ttstr &fontname) {
         return new tTVPLocalFileStream(nativePath, nativePath, TJS_BS_READ);
     }
     return TVPCreateBinaryStreamForRead(info->Path, TJS_W(""));
+}
+
+bool TVPResolveFontCacheIdentity(const ttstr &fontname,
+                                 TVPFontCacheIdentity &identity) {
+    TVPFontNamePathInfo *info = TVPResolveFontNamePath(fontname);
+    if(!info)
+        return false;
+    identity.Path = info->Path;
+    identity.NativePath = info->NativePath;
+    identity.Generation = TVPGetFontMappingGeneration();
+    return true;
 }
 
 //---------------------------------------------------------------------------
