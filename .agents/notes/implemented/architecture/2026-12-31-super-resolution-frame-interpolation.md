@@ -54,6 +54,15 @@ KRKR2 的窗口呈现此前只在主画面阶段做线性过滤，视频 overlay
 - Android：`gradlew.bat :app:compileDebugKotlin` 与 `:app:testDebugUnitTest` 成功
   （Windows 构建机；未在 Android 设备上验证设置页交互与运行时画质）。
 
+## 复核（Windows x64 Debug + Vulkan）
+
+- `e77693f3` 修正 RCAS 锐化系数、Lanczos 临时纹理边界和视频刷新时待插值帧的生命周期。
+  使用合入启动器菜单改动后的工作树（dirty working tree）在独立目录重建引擎和上述三个测试程序。
+  分别执行三个程序，17、5、245 项全部通过。
+- `ctest --test-dir out/windows/menu-check -R "video-overlay-runtime|render-postprocess-runtime"`
+  覆盖的两项均通过。关闭、blend、flow 的中心像素依次为 `(81,40,40)`、`(110,40,40)`、
+  `(110,40,40)`，黑白硬切保持 `(0,0,0)`。等尺寸、放大差异、重复捕获和渲染计数检查通过。
+
 ## 未验证与风险
 
 - macOS Metal 真机与 Android Vulkan 真机只做了 SPIR-V/MSL 生成检查，未做设备性能与
