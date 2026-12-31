@@ -1,10 +1,15 @@
 #include "tjsCommHead.h"
 #include "AndroidActivity.h"
-#include "EventIntf.h"
 #include "MenuItemImpl.h"
 #include "NativeDialogs.h"
+#include "sdl3/MenuBridge.h"
+#include "sdl3/SdlHost.h"
+#include "launch/cli/SettingSpec.h"
 
 #include <android/log.h>
+#include <functional>
+#include <mutex>
+#include <nlohmann/json.hpp>
 #include <utility>
 
 namespace {
@@ -39,18 +44,108 @@ namespace {
         return { -1, {} };
     }
 
-    class MenuClick final : public tTVPOnMenuItemClickInputEvent {
-        tTJSVariant root;
+    // JNI only queues values. Window and TJS lifetimes belong to the engine
+    // thread, including during nested modal message loops.
+    using MenuRequest = std::function<void(tTJSNI_Window *)>;
+    std::mutex menuMutex;
+    std::vector<MenuRequest> menuRequests;
+    bool panelOpen = false;
+    bool refreshPanel = false;
 
-    public:
-        explicit MenuClick(tTJSNI_MenuItem *item) :
-            tTVPOnMenuItemClickInputEvent(item),
-            root(item->GetRootMenuItem()->GetOwnerNoAddRef(),
-                 item->GetRootMenuItem()->GetOwnerNoAddRef()) {}
-    };
+    void Queue(MenuRequest request) {
+        std::lock_guard<std::mutex> lock(menuMutex);
+        menuRequests.emplace_back(std::move(request));
+    }
+
+    bool ApplySettings(const std::vector<std::string> &values) {
+        if(values.size() % 2)
+            return false;
+        std::vector<std::pair<std::string, std::string>> applied;
+        try {
+            for(std::size_t i = 0; i < values.size(); i += 2) {
+                auto previous = krkr::sdl::GameSettingValue(values[i]);
+                if(previous.empty() ||
+                   !krkr::sdl::ApplyGameSetting(values[i], values[i + 1]))
+                    break;
+                applied.emplace_back(values[i], std::move(previous));
+            }
+        } catch(const std::exception &error) {
+            __android_log_write(ANDROID_LOG_ERROR, "KrKr2", error.what());
+        }
+        if(applied.size() * 2 == values.size())
+            return true;
+        for(auto it = applied.rbegin(); it != applied.rend(); ++it)
+            if(!krkr::sdl::ApplyGameSetting(it->first, it->second))
+                __android_log_print(ANDROID_LOG_ERROR, "KrKr2",
+                                    "Cannot restore %s", it->first.c_str());
+        return false;
+    }
+
+    void PushKey(const std::string &name) {
+        auto *window = SDL_GetKeyboardFocus();
+        if(!window)
+            return;
+        const auto code = SDL_GetScancodeFromName(name.c_str());
+        if(code == SDL_SCANCODE_UNKNOWN)
+            return;
+        SDL_Event key{};
+        key.type = SDL_EVENT_KEY_DOWN;
+        key.common.timestamp = SDL_GetTicksNS();
+        key.key.windowID = SDL_GetWindowID(window);
+        key.key.scancode = code;
+        key.key.key = SDL_GetKeyFromScancode(code, SDL_KMOD_NONE, false);
+        key.key.down = true;
+        if(SDL_PushEvent(&key)) {
+            key.type = SDL_EVENT_KEY_UP;
+            key.key.down = false;
+            SDL_PushEvent(&key);
+        }
+    }
 } // namespace
 
 namespace krkr::android {
+    void PumpGameMenu(tTJSNI_Window *foreground) {
+        std::vector<MenuRequest> pending;
+        {
+            std::lock_guard<std::mutex> lock(menuMutex);
+            pending.swap(menuRequests);
+        }
+        for(auto &request : pending) {
+            try {
+                request(foreground);
+            } catch(const std::exception &error) {
+                __android_log_write(ANDROID_LOG_ERROR, "KrKr2", error.what());
+            }
+        }
+        try {
+            if(!panelOpen)
+                return;
+            auto snapshot = menu::Poll(foreground, refreshPanel);
+            if(!snapshot)
+                return;
+            ActivityCall call;
+            if(!call)
+                return;
+            if(refreshPanel) {
+                auto &live = (*snapshot)["live"];
+                live = nlohmann::json::array();
+                for(const auto &spec : launch::SettingSpecs()) {
+                    if(!sdl::GameSettingValue(std::string(spec.id)).empty())
+                        live.push_back(spec.id);
+                }
+            }
+            auto *env = call.Environment();
+            auto method = call.Method("onGameMenu", "(Ljava/lang/String;)V");
+            env->CallVoidMethod(
+                call.Activity(), method,
+                ToJava(env, std::string_view(snapshot->dump())));
+            call.Check();
+            refreshPanel = false;
+        } catch(const std::exception &error) {
+            __android_log_write(ANDROID_LOG_ERROR, "KrKr2", error.what());
+        }
+    }
+
     void NotifyFirstFrame() {
         try {
             ActivityCall call;
@@ -66,37 +161,69 @@ namespace krkr::android {
     }
 } // namespace krkr::android
 
+extern "C" JNIEXPORT void JNICALL
+Java_org_github_krkr2_GameActivity_setPanelOpen(JNIEnv *, jobject,
+                                                jboolean open) {
+    Queue([open](tTJSNI_Window *) {
+        panelOpen = refreshPanel = open;
+        krkr::sdl::SetGameMenuOpen(panelOpen);
+    });
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_github_krkr2_GameActivity_selectGameItem(JNIEnv *, jobject,
+                                                  jlong session, jlong window,
+                                                  jlong version, jlong id) {
+    Queue([=](tTJSNI_Window *foreground) {
+        if(panelOpen && foreground)
+            krkr::menu::Click(foreground, session, window, version, id);
+    });
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
-Java_org_github_krkr2_GameActivity_requestGameEscape(JNIEnv *, jclass) {
+Java_org_github_krkr2_GameActivity_applyGameSettings(JNIEnv *env, jobject,
+                                                     jobjectArray pairs) {
+    try {
+        Queue([values = krkr::android::FromJava(env, pairs)](tTJSNI_Window *) {
+            const bool success = ApplySettings(values);
+            krkr::android::ActivityCall call;
+            if(call) {
+                auto method = call.Method("onGameSettingsApplied", "(Z)V");
+                call.Environment()->CallVoidMethod(
+                    call.Activity(), method, success ? JNI_TRUE : JNI_FALSE);
+                call.Check();
+            }
+        });
+        return JNI_TRUE;
+    } catch(const std::exception &error) {
+        __android_log_write(ANDROID_LOG_ERROR, "KrKr2", error.what());
+        return JNI_FALSE;
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_github_krkr2_GameActivity_requestGameClose(JNIEnv *, jobject) {
+    Queue([](tTJSNI_Window *) {
+        SDL_Event event{};
+        event.type = SDL_EVENT_QUIT;
+        SDL_PushEvent(&event);
+    });
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_github_krkr2_GameActivity_requestGameKey(JNIEnv *env, jobject,
+                                                  jstring name) {
     if(!SDL_WasInit(SDL_INIT_VIDEO))
         return JNI_FALSE;
-    SDL_Window *target = SDL_GetKeyboardFocus();
-    SDL_Window **windows = nullptr;
-    if(!target) {
-        int count = 0;
-        windows = SDL_GetWindows(&count);
-        if(windows && count > 0)
-            target = windows[0];
-    }
-    if(!target) {
-        SDL_free(windows);
+    try {
+        Queue([key = krkr::android::FromJava(env, name)](tTJSNI_Window *) {
+            PushKey(key);
+        });
+        return JNI_TRUE;
+    } catch(const std::exception &error) {
+        __android_log_write(ANDROID_LOG_ERROR, "KrKr2", error.what());
         return JNI_FALSE;
     }
-    const SDL_WindowID windowID = SDL_GetWindowID(target);
-    SDL_free(windows);
-    const Uint64 timestamp = SDL_GetTicksNS();
-    SDL_Event down{};
-    down.type = SDL_EVENT_KEY_DOWN;
-    down.common.timestamp = timestamp;
-    down.key.windowID = windowID;
-    down.key.scancode = SDL_SCANCODE_ESCAPE;
-    down.key.key = SDLK_ESCAPE;
-    down.key.down = true;
-    down.key.repeat = false;
-    SDL_Event up = down;
-    up.type = SDL_EVENT_KEY_UP;
-    up.key.down = false;
-    return SDL_PushEvent(&down) && SDL_PushEvent(&up) ? JNI_TRUE : JNI_FALSE;
 }
 
 namespace krkr::sdl {
@@ -105,38 +232,17 @@ namespace krkr::sdl {
     void CloseNativeDialogs() {}
 
     void ShowPopupMenu(tTJSNI_MenuItem *root) {
-        for(auto *parent = root; parent;) {
-            std::vector<std::string> labels;
-            std::vector<tTJSNI_MenuItem *> actions;
-            for(auto *entry : parent->GetChildren()) {
-                auto *item = static_cast<tTJSNI_MenuItem *>(entry);
-                if(!item->GetVisible() || !item->GetEnabled() ||
-                   !item->GetOwnerNoAddRef())
-                    continue;
-                ttstr caption;
-                item->GetCaption(caption);
-                if(caption.IsEmpty() || caption == TJS_W("-") ||
-                   caption == TJS_W("+"))
-                    continue;
-                labels.push_back((item->GetChecked() ? "✓ " : "") +
-                                 caption.AsU8String());
-                actions.push_back(item);
-            }
-            if(actions.empty())
-                return;
-            ttstr title;
-            parent->GetCaption(title);
-            const auto result =
-                Dialog(DialogMode::Menu, title.AsU8String(), {}, {}, labels);
-            if(result.first < 0 ||
-               static_cast<std::size_t>(result.first) >= actions.size())
-                return;
-            parent = actions[result.first];
-            if(parent->GetChildren().empty()) {
-                TVPPostInputEvent(new MenuClick(parent));
-                return;
-            }
-        }
+        if(!root)
+            return;
+        const auto items = menu::PopupItems(root);
+        if(items.empty())
+            return;
+        ttstr title;
+        root->GetCaption(title);
+        const auto result =
+            Dialog(DialogMode::Menu, title.AsU8String(), items.dump(), {}, {});
+        if(result.first == 0 && !result.second.empty())
+            menu::ClickPopup(root, std::stoull(result.second));
     }
 
     std::string ShowFileSelector(const std::string &title,

@@ -1,0 +1,14 @@
+<resources>
+    <string name="game_panel">游戏内菜单</string>
+    <string name="game_actions_title">游戏菜单</string>
+    <string name="game_empty_menu">当前游戏没有菜单项。</string>
+    <string name="engine_settings">引擎设置</string>
+    <string name="game_tools">工具</string>
+    <string name="game_keyboard">虚拟键盘</string>
+    <string name="game_hide_ball">隐藏悬浮球</string>
+    <string name="game_restore_ball">切到后台再返回游戏即可恢复悬浮球。</string>
+    <string name="game_exit">返回游戏库</string>
+    <string name="game_live">即时生效</string>
+    <string name="game_restart">重启游戏后生效</string>
+    <string name="game_setting_error">未能应用游戏设置。</string>
+</resources>

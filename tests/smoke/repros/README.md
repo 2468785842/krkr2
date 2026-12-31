@@ -61,5 +61,6 @@ Linux CI 的构建往往没有可用 GPU 路径，这类行永远不会出现—
 | `fillcolor_opa_repro` | 默认 ctest `fillcolor-opa-runtime`（不透明图层 colorRect 的 opa 取值与可复现性） |
 | `text_clip_alpha_repro` | 默认 ctest `text-clip-alpha-runtime`（alpha 图层文字路径：合成帧里裁剪行/参考行逐列比对） |
 | `render_postprocess_repro.py` | 默认 ctest `render-postprocess-runtime`（等尺寸、放大、插帧、硬切与统计） |
+| `menu_item_repro.py` + `fixtures/menu-item` | 默认 ctest `menu-item-runtime`（菜单树、窗口切换与启动器点击） |
 
 未覆盖且仍需要人工执行的：`focus_repro`、`interaction_repro`、`pointer_*`、`text_repro`、`video_repro`。

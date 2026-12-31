@@ -14,6 +14,7 @@
 #include <algorithm>
 #include "MsgIntf.h"
 #include "WindowIntf.h"
+#include "MenuItemImpl.h"
 #include "LayerIntf.h"
 #include "DebugIntf.h"
 #include "EventIntf.h"
@@ -126,7 +127,8 @@ tTVPUniqueTagForInputEvent tTVPOnDisplayRotateInputEvent ::Tag;
 //---------------------------------------------------------------------------
 // tTJSNI_BaseWindow
 //---------------------------------------------------------------------------
-tTJSNI_BaseWindow::tTJSNI_BaseWindow() {
+static std::uint64_t NextMenuWindowId = 0;
+tTJSNI_BaseWindow::tTJSNI_BaseWindow() : MenuWindowId(++NextMenuWindowId) {
     WaitVSync = false;
     ObjectVectorLocked = false;
     DrawBuffer = nullptr;
@@ -206,6 +208,17 @@ void tTJSNI_BaseWindow::Invalidate() {
 
     // invalidate all registered objects
     ObjectVectorLocked = true;
+    if(auto *root = GetMenuRoot()) {
+        // 即使脚本覆盖的 finalize 抛异常，外部保留的菜单也不能再访问窗口。
+        root->Window = nullptr;
+        auto *owner = root->GetOwnerNoAddRef();
+        try {
+            owner->Invalidate(0, nullptr, nullptr, owner);
+        } catch(eTJSError &error) {
+            TVPAddLog(error.getMessage());
+        }
+    }
+    MenuObject.Clear();
     std::vector<tTJSVariantClosure>::iterator i;
 
     for(i = ObjectVector.begin(); i != ObjectVector.end(); i++) {
@@ -486,6 +499,21 @@ void tTJSNI_BaseWindow::OnMouseLeave() {
 void tTJSNI_BaseWindow::OnKeyDown(tjs_uint key, tjs_uint32 shift) {
     if(!CanDeliverEvents())
         return;
+    if(key < MenuKeys.size()) {
+        if(MenuKeys[key] && (shift & TVP_SS_REPEAT))
+            return;
+        MenuKeys.reset(key);
+        if(auto *menu = GetMenuRoot()) {
+            const auto modifiers =
+                shift & (TVP_SS_CTRL | TVP_SS_ALT | TVP_SS_SHIFT);
+            if(auto *item = menu->FindShortcut(key, modifiers)) {
+                MenuKeys.set(key);
+                // 已在引擎输入队列中执行。避免另投一次事件而越过后续按键。
+                item->OnClick();
+                return;
+            }
+        }
+    }
     if(Owner) {
         tTJSVariant arg[2] = { (tjs_int)key, (tjs_int)shift };
         static ttstr eventname(TJS_W("onKeyDown"));
@@ -497,6 +525,10 @@ void tTJSNI_BaseWindow::OnKeyDown(tjs_uint key, tjs_uint32 shift) {
 //---------------------------------------------------------------------------
 void tTJSNI_BaseWindow::OnKeyUp(tjs_uint key, tjs_uint32 shift,
                                 bool cancellation) {
+    if(key < MenuKeys.size() && MenuKeys[key]) {
+        MenuKeys.reset(key);
+        return;
+    }
     if(!(cancellation ? CanDeliverInputCancellation() : CanDeliverEvents()))
         return;
     if(Owner) {
@@ -510,6 +542,10 @@ void tTJSNI_BaseWindow::OnKeyUp(tjs_uint key, tjs_uint32 shift,
 //---------------------------------------------------------------------------
 void tTJSNI_BaseWindow::OnKeyPress(tjs_char key) {
     if(!CanDeliverEvents())
+        return;
+    // 只消费与已命中快捷键对应的字符，保留其他按键及 IME 文本。
+    const tjs_uint vk = key >= 'a' && key <= 'z' ? key - 'a' + 'A' : key;
+    if(vk < MenuKeys.size() && MenuKeys[vk])
         return;
     if(Owner) {
         tjs_char buf[2];

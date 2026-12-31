@@ -28,6 +28,7 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModelProvider
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -45,6 +46,7 @@ import java.util.Locale
 class LauncherActivity : AppCompatActivity() {
     private var library: GameLibrary? = null
     lateinit var settings: LauncherSettings
+    internal val settingsRevision = mutableIntStateOf(0)
 
     private var pendingStorageAction: (() -> Unit)? = null
     private var storageDialog: AlertDialog? = null
@@ -112,6 +114,8 @@ class LauncherActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        // The independent :game process can replace or delete a game config.
+        settingsRevision.intValue++
         launching = false
         if (pendingStorageAction != null && hasStorageAccess(this)) {
             val action = pendingStorageAction
@@ -413,6 +417,7 @@ class LauncherActivity : AppCompatActivity() {
             }
             launching = true
             val intent = Intent(this, GameActivity::class.java)
+                .putExtra(GameActivity.EXTRA_GAME_PATH, path)
                 .putExtra(GameActivity.EXTRA_ARGUMENTS, argv)
                 .putExtra(GameActivity.EXTRA_TITLE, title ?: "")
                 .putExtra(GameActivity.EXTRA_LOG_DIR, logDirectory.absolutePath)
@@ -547,11 +552,6 @@ class LauncherActivity : AppCompatActivity() {
 
     private fun dp(value: Int): Int {
         return Math.round(value * resources.displayMetrics.density)
-    }
-
-    fun settingLabel(key: String): String {
-        val id = resources.getIdentifier("setting_$key", "string", packageName)
-        return if (id == 0) key else getString(id)
     }
 
     fun showError(error: String?) {

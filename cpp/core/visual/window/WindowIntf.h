@@ -18,6 +18,8 @@
 #include "ObjectList.h"
 #include "DrawDevice.h"
 #include "LayerTreeOwner.h"
+#include <bitset>
+#include <cstdint>
 
 #define USE_OBSOLETE_FUNCTIONS
 
@@ -156,6 +158,7 @@ public:
 class tTVPBaseBitmap;
 class tTJSNI_BaseLayer;
 class tTJSNI_BaseVideoOverlay;
+class tTJSNI_MenuItem;
 class tTJSNI_BaseWindow : public tTJSNativeInstance,
                           public iTVPWindow,
                           public iTVPLayerTreeOwner {
@@ -164,6 +167,9 @@ class tTJSNI_BaseWindow : public tTJSNativeInstance,
 private:
     std::vector<tTJSVariantClosure> ObjectVector;
     bool ObjectVectorLocked;
+    tTJSVariant MenuObject;
+    std::bitset<256> MenuKeys;
+    const std::uint64_t MenuWindowId;
 
 protected:
     iTJSDispatch2 *Owner;
@@ -181,6 +187,9 @@ public:
     void Invalidate() override;
 
     [[nodiscard]] bool IsMainWindow() const;
+    [[nodiscard]] std::uint64_t GetMenuWindowId() const { return MenuWindowId; }
+    [[nodiscard]] tTJSNI_MenuItem *GetMenuRoot() const;
+    iTJSDispatch2 *GetOrCreateMenu();
     virtual bool GetWindowActive() = 0;
     void FireOnActivate(bool activate_or_deactivate);
 

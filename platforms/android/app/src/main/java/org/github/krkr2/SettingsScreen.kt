@@ -15,6 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -23,7 +24,7 @@ import kotlin.math.roundToInt
 // Engine language follows the app language instead of being edited here.
 private val hiddenSettings = setOf("user_language")
 
-private data class Setting(val key: String, val allowed: String, val default: String) {
+internal data class Setting(val key: String, val allowed: String, val default: String) {
     val hint = when (key) {
         "default_font" -> R.string.hint_font
         else -> null
@@ -74,10 +75,16 @@ private data class Setting(val key: String, val allowed: String, val default: St
     }
 }
 
+internal fun engineOptions(rows: Array<String>): List<Setting> = rows.mapNotNull {
+    val fields = it.split('\t')
+    if (fields.size < 4 || fields[0] in hiddenSettings) null
+    else Setting(fields[0], fields[2], fields[3])
+}
+
 @Composable
 internal fun SettingsScreen(activity: LauncherActivity, library: GameLibrary, modifier: Modifier,
                             game: File?, onOpenAbout: () -> Unit = {}) {
-    val config = remember(game) {
+    val config = remember(game, if (game != null) activity.settingsRevision.intValue else 0) {
         runCatching { if (game == null) activity.settings else activity.settings.forGame(game.path) }
             .getOrNull()
     }
@@ -86,17 +93,14 @@ internal fun SettingsScreen(activity: LauncherActivity, library: GameLibrary, mo
         return
     }
     val groups = remember {
-        EngineSettings.schema().mapNotNull {
-            val fields = it.split('\t')
-            if (fields.size < 4) null else Setting(fields[0], fields[2], fields[3])
-        }.filter { it.key !in hiddenSettings }.groupBy { it.group }
+        engineOptions(EngineSettings.schema()).groupBy { it.group }
     }
     Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
         if (game == null) {
             ScanFolders(activity, library)
             AppOptions(activity)
-        } else GameOptions(activity, config, game)
-        key(config.independent) {
+        } else key(config) { GameOptions(activity, config, game) }
+        key(config, config.independent) {
             for (group in listOf(R.string.group_display, R.string.group_font, R.string.group_advanced)) {
                 val options = groups[group].orEmpty()
                 if (options.isEmpty() && group != R.string.group_advanced) continue
@@ -106,7 +110,7 @@ internal fun SettingsScreen(activity: LauncherActivity, library: GameLibrary, mo
                     Column {
                         options.forEachIndexed { index, option ->
                             if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.surface)
-                            SettingRow(activity, config, option)
+                            SettingRow(config, option) { activity.saveSetting(config, option.key, it) }
                         }
                         if (group == R.string.group_advanced) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.surface)
@@ -133,22 +137,29 @@ internal fun SettingsScreen(activity: LauncherActivity, library: GameLibrary, mo
 }
 
 @Composable
-private fun SettingLine(label: String, click: () -> Unit, trailing: @Composable () -> Unit) {
+private fun SettingLine(label: String, click: () -> Unit, note: String? = null, trailing: @Composable () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = click).heightIn(min = 62.dp)
         .padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f))
+        Column(Modifier.weight(1f)) {
+            Text(label)
+            if (note != null) Text(note, style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         trailing()
     }
 }
 
 @Composable
-private fun SettingRow(activity: LauncherActivity, config: LauncherSettings, option: Setting) {
-    val label = activity.settingLabel(option.key)
+internal fun SettingRow(config: LauncherSettings, option: Setting, note: String? = null,
+                        onSave: (String) -> Boolean) {
+    val context = LocalContext.current
+    val id = context.resources.getIdentifier("setting_${option.key}", "string", context.packageName)
+    val label = if (id == 0) option.key else stringResource(id)
     var value by remember { mutableStateOf(config.read("setting_" + option.key, option.default)) }
     var choosing by remember { mutableStateOf(false) }
     fun save(next: String): Boolean {
         if (next == value) return true
-        if (!activity.saveSetting(config, option.key, next)) return false
+        if (!onSave(next)) return false
         value = next
         return true
     }
@@ -158,13 +169,9 @@ private fun SettingRow(activity: LauncherActivity, config: LauncherSettings, opt
     SettingLine(label, {
         when {
             toggle -> save(if (checked) "0" else "1")
-            presets != null -> choosing = true
-            else -> {
-                val hint = option.hint?.let { activity.getString(it) } ?: option.allowed
-                activity.editText(label, hint, value, false) { save(it) }
-            }
+            else -> choosing = true
         }
-    }) {
+    }, note) {
         if (toggle) Switch(checked, null)
         else {
             Text(option.display(value),
@@ -172,6 +179,20 @@ private fun SettingRow(activity: LauncherActivity, config: LauncherSettings, opt
                 color = MaterialTheme.colorScheme.primary)
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
         }
+    }
+    if (choosing && presets == null) {
+        var text by remember { mutableStateOf(value) }
+        AlertDialog(
+            onDismissRequest = { choosing = false },
+            title = { Text(label) },
+            text = {
+                OutlinedTextField(text, { text = it }, singleLine = true, supportingText = {
+                    Text(option.hint?.let { stringResource(it) } ?: option.allowed)
+                })
+            },
+            confirmButton = { TextButton({ if (save(text)) choosing = false }) { Text(stringResource(R.string.save)) } },
+            dismissButton = { TextButton({ choosing = false }) { Text(stringResource(android.R.string.cancel)) } },
+        )
     }
     if (choosing && presets != null) AlertDialog(
         onDismissRequest = { choosing = false },

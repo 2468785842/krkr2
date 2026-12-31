@@ -1,0 +1,91 @@
+// Self-authored menu tree for the headless and launcher-protocol tests.
+global.menuEvents = [];
+global.rawKeys = [];
+
+class MenuWindow extends Window {
+    function MenuWindow() {
+        super.Window();
+        setSize(400, 220);
+    }
+    function onKeyDown(key, shift) { global.rawKeys.add("down:" + key); }
+    function onKeyUp(key, shift) { global.rawKeys.add("up:" + key); }
+    function onKeyPress(key) { global.rawKeys.add("text:" + key); }
+}
+
+class MenuEntry extends MenuItem {
+    var tag;
+    function MenuEntry(owner, label, name) {
+        super.MenuItem(owner, label);
+        tag = name;
+    }
+    function onClick() {
+        global.menuEvents.add(tag);
+        if(tag == "toggle") {
+            checked = !checked;
+            caption = "Toggle " + string checked;
+            index = checked ? 1 : 0;
+        } else if(tag == "modal") {
+            global.peer = new MenuWindow();
+            global.peerLayer = new Layer(peer, null);
+            peerLayer.setSize(400, 220);
+            peerLayer.fillRect(0, 0, 400, 220, 0xff692e54);
+            peerLayer.visible = true;
+            peer.menu.add(new global.MenuEntry(peer, "Return", "return"));
+            peer.showModal();
+            invalidate global.peer;
+            caption = "Returned";
+        } else if(tag == "return") {
+            global.peer.visible = false;
+        } else if(tag == "retire") {
+            invalidate global.pendingItem;
+            invalidate global.retireItem;
+        } else if(tag == "quit") {
+            global.menuEvents.save(System.exePath + "menu-events.txt");
+            System.exit();
+        } else if(radio) {
+            checked = true;
+        }
+    }
+}
+
+global.win = new MenuWindow();
+win.caption = "Menu contract";
+win.visible = true;
+global.layer = new Layer(win, null);
+layer.setSize(400, 220);
+layer.fillRect(0, 0, 400, 220, 0xff164354);
+layer.visible = true;
+global.actions = new MenuItem(win, "Actions");
+global.toggleItem = new MenuEntry(win, "Toggle 0", "toggle");
+toggleItem.shortcut = "Ctrl+S";
+global.blocked = new MenuEntry(win, "Disabled", "disabled");
+blocked.enabled = false;
+actions.add(blocked);
+actions.insert(toggleItem, 0);
+global.hiddenItem = new MenuEntry(win, "Hidden", "hidden");
+hiddenItem.visible = false;
+actions.add(hiddenItem);
+global.choiceA = new MenuEntry(win, "One", "one");
+global.choiceB = new MenuEntry(win, "Two", "two");
+choiceA.radio = choiceB.radio = true;
+choiceA.group = choiceB.group = 8;
+choiceA.checked = true;
+actions.add(new MenuItem(win, "-"));
+actions.add(choiceA);
+actions.add(choiceB);
+global.lockedMenu = new MenuItem(win, "Locked");
+lockedMenu.enabled = false;
+lockedMenu.add(new MenuEntry(win, "Unavailable", "unavailable"));
+win.menu.add(actions);
+win.menu.add(lockedMenu);
+win.menu.add(new MenuEntry(win, "Modal", "modal"));
+win.menu.add(new MenuEntry(win, "Finish", "quit"));
+global.retireItem = new MenuEntry(win, "Remove pair", "retire");
+global.pendingItem = new MenuEntry(win, "Discard", "discard");
+win.menu.add(retireItem);
+win.menu.add(pendingItem);
+
+function rejects(fn) {
+    try { fn(); } catch(e) { return 1; }
+    return 0;
+}

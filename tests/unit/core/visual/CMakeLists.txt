@@ -112,6 +112,12 @@ endif()
 
 if(TARGET krkr2)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME menu-item-runtime
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/smoke/repros/menu_item_repro.py
+            --engine $<TARGET_FILE:krkr2>
+            --output-dir ${CMAKE_BINARY_DIR}/menu-item)
+    set_tests_properties(menu-item-runtime PROPERTIES TIMEOUT 90 LABELS "integration;visual")
+
     add_test(NAME windowex-lifetime-runtime
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/smoke/repros/windowex_lifetime_repro.py
             --engine $<TARGET_FILE:krkr2>

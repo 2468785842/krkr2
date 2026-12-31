@@ -56,3 +56,13 @@
 - 正确行为：判断一条语句是否通过，要看它**自己**的输出，以及脚本末尾的完成标记。只看"有没有输出"会得出错误结论。
 - 证据：本次排查时，`%[a:1]` 曾被误判为语法错误，原因是输出来自它前面的语句；单独运行后确认它合法。
 - 发现日期：2026-12-13
+
+### 实例方法里新建同类对象时，裸类名可能指向构造方法
+
+- 在 `MenuEntry.onClick` 里写 `new MenuEntry(...)` 会先解析到实例上的同名构造方法。
+  全局声明的类可写成 `new global.MenuEntry(...)`，显式取得类对象。
+- 证据：`tests/smoke/repros/fixtures/menu-item/startup.tjs`。Windows Debug 的 TJS2
+  事件日志在 `new` 指令上报 `Not a function or invalid method/property type`，
+  寄存器显示 `(function) MenuEntry.MenuEntry`。限定为全局类后，启动器通道能取得
+  模态窗口的菜单并成功调用返回项。
+- 发现日期：2026-12-31

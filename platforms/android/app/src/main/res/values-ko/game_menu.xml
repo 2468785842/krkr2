@@ -1,0 +1,14 @@
+<resources>
+    <string name="game_panel">게임 내 메뉴</string>
+    <string name="game_actions_title">게임 메뉴</string>
+    <string name="game_empty_menu">이 게임에는 메뉴 항목이 없습니다.</string>
+    <string name="engine_settings">엔진 설정</string>
+    <string name="game_tools">도구</string>
+    <string name="game_keyboard">가상 키보드</string>
+    <string name="game_hide_ball">플로팅 버튼 숨기기</string>
+    <string name="game_restore_ball">다른 앱으로 전환했다가 돌아오면 버튼이 다시 표시됩니다.</string>
+    <string name="game_exit">라이브러리로 돌아가기</string>
+    <string name="game_live">즉시 적용</string>
+    <string name="game_restart">게임 재시작 후 적용</string>
+    <string name="game_setting_error">게임 설정을 적용하지 못했습니다.</string>
+</resources>

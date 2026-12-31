@@ -8,7 +8,10 @@ import android.util.Log
 import android.view.ContextThemeWrapper
 import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup
+import android.widget.ArrayAdapter
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -66,6 +69,7 @@ import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import org.github.krkr2.ui.theme.KrkrTheme
+import org.json.JSONArray
 import org.libsdl.app.SDLActivity
 import java.io.File
 import java.util.concurrent.CountDownLatch
@@ -87,6 +91,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
     private var activeDialog: DialogSession? = null
     private var resumed = false
     private var loadingOverlay: ComposeView? = null
+    private var gameMenu: GameMenuOverlay? = null
 
     private class DialogSession {
         val dismissed = CountDownLatch(1)
@@ -110,6 +115,11 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         savedStateController.performRestore(state)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
         if (!mBrokenLibraries) {
+            // SDLActivity is not a ComponentActivity. WindowRecomposer looks
+            // up the owner from the content root, above nested ComposeViews.
+            window.decorView.setViewTreeLifecycleOwner(this)
+            window.decorView.setViewTreeViewModelStoreOwner(this)
+            window.decorView.setViewTreeSavedStateRegistryOwner(this)
             showLoadingOverlay()
         } else {
             val directory = launchLogDirectory()
@@ -119,13 +129,16 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         }
     }
 
+    internal fun composeOverlay(): ComposeView {
+        val view = ComposeView(this)
+        view.id = View.generateViewId()
+        view.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+        return view
+    }
+
     private fun showLoadingOverlay() {
         val root = findViewById<ViewGroup>(android.R.id.content) ?: return
-        val view = ComposeView(this)
-        view.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
-        view.setViewTreeLifecycleOwner(this)
-        view.setViewTreeViewModelStoreOwner(this)
-        view.setViewTreeSavedStateRegistryOwner(this)
+        val view = composeOverlay()
         val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         val logDir = intent.getStringExtra(EXTRA_LOG_DIR)
         val logFile = if (!logDir.isNullOrEmpty()) {
@@ -156,10 +169,44 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
     }
 
     fun onFirstFramePresented() {
-        runOnUiThread { hideLoadingOverlay() }
+        runOnUiThread {
+            if (isFinishing || isDestroyed || gameMenu != null) return@runOnUiThread
+            hideLoadingOverlay()
+            val root = findViewById<ViewGroup>(android.R.id.content) ?: return@runOnUiThread
+            gameMenu = GameMenuOverlay(this).also {
+                it.visibility = if (resumed && activeDialog == null) View.VISIBLE else View.GONE
+                root.addView(it, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            }
+        }
     }
 
-    private external fun requestGameEscape(): Boolean
+    fun onGameMenu(json: String) {
+        runOnUiThread {
+            try {
+                gameMenu?.update(json)
+            } catch (failure: Exception) {
+                Log.e("KrKr2", "Cannot decode game menu", failure)
+                gameMenu?.close()
+            }
+        }
+    }
+
+    fun onGameSettingsApplied(success: Boolean) {
+        runOnUiThread { gameMenu?.settingsApplied(success) }
+    }
+
+    external fun setPanelOpen(open: Boolean)
+    external fun selectGameItem(session: Long, window: Long, version: Long, id: Long)
+    external fun applyGameSettings(pairs: Array<String>): Boolean
+    external fun requestGameKey(name: String): Boolean
+    external fun requestGameClose()
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        val menu = gameMenu
+        if (menu?.expanded != true) return super.dispatchGenericMotionEvent(event)
+        menu.dispatchGenericMotionEvent(event)
+        return true
+    }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_BACK &&
@@ -170,11 +217,26 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
             }
             return true
         }
+        if (gameMenu?.expanded == true && event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN &&
+            event.keyCode != KeyEvent.KEYCODE_VOLUME_UP
+        ) {
+            if (event.keyCode == KeyEvent.KEYCODE_ESCAPE && event.action == KeyEvent.ACTION_UP &&
+                !event.isCanceled) gameMenu?.back()
+            return true
+        }
         return super.dispatchKeyEvent(event)
+    }
+
+    internal fun hideKeyboard() {
+        WindowInsetsControllerCompat(window, window.decorView).hide(WindowInsetsCompat.Type.ime())
     }
 
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
+        if (gameMenu?.expanded == true) {
+            gameMenu?.back()
+            return
+        }
         val decor = window.decorView
         val insets = ViewCompat.getRootWindowInsets(decor)
         if (insets != null && insets.isVisible(WindowInsetsCompat.Type.ime())) {
@@ -184,7 +246,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         // Back follows the original touch-player mapping: deliver ESC to the
         // game so KAG can open its menu / return to the previous page instead
         // of closing the process immediately.
-        if (SDLActivity.mBrokenLibraries || !requestGameEscape()) {
+        if (SDLActivity.mBrokenLibraries || !requestGameKey("Escape")) {
             super.onBackPressed()
         }
     }
@@ -197,11 +259,19 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
     override fun onResume() {
         super.onResume()
         resumed = true
+        gameMenu?.apply {
+            visibility = View.VISIBLE
+            restore()
+        }
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
     }
 
     override fun onPause() {
         resumed = false
+        gameMenu?.apply {
+            close()
+            visibility = View.GONE
+        }
         activeDialog?.let { complete(it, -1, "") }
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
         super.onPause()
@@ -219,6 +289,8 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
 
     override fun onDestroy() {
         hideLoadingOverlay()
+        gameMenu?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        gameMenu = null
         activeDialog?.let { complete(it, -1, "") }
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         viewModelStoreOwner.clear()
@@ -243,6 +315,10 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                 return@runOnUiThread
             }
             activeDialog = session
+            gameMenu?.apply {
+                close()
+                visibility = View.GONE
+            }
             try {
                 if (mode == OPEN || mode == SAVE) {
                     val named = File(initial ?: "")
@@ -279,6 +355,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         session.result = arrayOf(index.toString(), value)
         if (activeDialog === session) {
             activeDialog = null
+            if (resumed) gameMenu?.visibility = View.VISIBLE
         }
         dismissForReplacement(session)
         session.dismissed.countDown()
@@ -305,9 +382,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
     ) {
         val builder = MaterialAlertDialogBuilder(this).setTitle(title)
         if (mode == MENU) {
-            show(session, builder.setItems(suppliedButtons) { _, index ->
-                complete(session, index, "")
-            })
+            showPopup(session, title, GameMenuItem.parse(JSONArray(text)))
             return
         }
         val buttons = if (suppliedButtons.isEmpty()) {
@@ -349,6 +424,40 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
             val scroll = ScrollView(this)
             scroll.addView(body)
             builder.setView(scroll)
+        }
+        show(session, builder)
+    }
+
+    private fun showPopup(
+        session: DialogSession, title: String, items: List<GameMenuItem>,
+        previous: (() -> Unit)? = null,
+    ) {
+        val labels = items.map { item ->
+            if (item.separator) "────────" else buildString {
+                if (item.radio) append(if (item.checked) "◉ " else "○ ")
+                else if (item.checked) append("✓ ")
+                append(item.caption)
+                if (item.shortcut.isNotEmpty()) append("   ").append(item.shortcut)
+                if (item.children.isNotEmpty()) append("  ›")
+            }
+        }
+        val adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, labels) {
+            override fun areAllItemsEnabled() = false
+            override fun isEnabled(position: Int) = items[position].selectable
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
+                super.getView(position, convertView, parent).apply { isEnabled = items[position].selectable }
+        }
+        val builder = MaterialAlertDialogBuilder(this).setTitle(title).setAdapter(adapter) { _, index ->
+            val item = items[index]
+            if (item.children.isEmpty()) complete(session, 0, item.id.toString())
+            else {
+                dismissForReplacement(session)
+                showPopup(session, item.caption, item.children) { showPopup(session, title, items, previous) }
+            }
+        }
+        if (previous != null) builder.setNegativeButton(R.string.back) { _, _ ->
+            dismissForReplacement(session)
+            previous()
         }
         show(session, builder)
     }
@@ -470,6 +579,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
     companion object {
         const val EXTRA_ARGUMENTS = "org.github.krkr2.launchArguments"
         const val EXTRA_TITLE = "org.github.krkr2.gameTitle"
+        const val EXTRA_GAME_PATH = "org.github.krkr2.gamePath"
         const val EXTRA_LOG_DIR = "org.github.krkr2.logDir"
 
         private const val MESSAGE = 0

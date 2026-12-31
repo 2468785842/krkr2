@@ -17,6 +17,13 @@ namespace krkr::sdl {
     // native dialogs and window captures stay available.
     int Run(const std::string &game, const settings::RunSettings &options = {});
     bool Active();
+    // Engine thread only. Menu operations must re-check the current target.
+    tTJSNI_Window *CurrentMenuWindow();
+#if defined(TVP_PLATFORM_ANDROID)
+    void SetGameMenuOpen(bool open);
+    std::string GameSettingValue(const std::string &key);
+    bool ApplyGameSetting(const std::string &key, const std::string &value);
+#endif
     iWindowLayer *CreateGameWindow(tTJSNI_Window *window);
     bool GetScreenSize(int &width, int &height);
     std::unique_ptr<video::Presentation>

@@ -1,0 +1,14 @@
+<resources>
+    <string name="game_panel">In-game menu</string>
+    <string name="game_actions_title">Game menu</string>
+    <string name="game_empty_menu">This game has no menu items.</string>
+    <string name="engine_settings">Engine settings</string>
+    <string name="game_tools">Tools</string>
+    <string name="game_keyboard">Virtual keyboard</string>
+    <string name="game_hide_ball">Hide floating button</string>
+    <string name="game_restore_ball">Switch apps and return to show the button again.</string>
+    <string name="game_exit">Return to library</string>
+    <string name="game_live">Applies immediately</string>
+    <string name="game_restart">Applies after restarting the game</string>
+    <string name="game_setting_error">Could not apply game settings.</string>
+</resources>

@@ -15,6 +15,7 @@
 #include "EventIntf.h"
 #include "ObjectList.h"
 #include <algorithm>
+#include <cstdint>
 
 template <typename T>
 struct ObjectVector : public std::vector<T *> { // thread safe vector
@@ -57,6 +58,7 @@ class tTJSNI_MenuItem;
 class tTJSNI_BaseMenuItem : public tTJSNativeInstance {
     typedef tTJSNativeInstance inherited;
     friend class tTJSNI_MenuItem;
+    friend class tTJSNI_BaseWindow;
 
 protected:
     ObjectVector<tTJSNI_BaseMenuItem> Children;
@@ -66,6 +68,8 @@ protected:
     tTJSVariantClosure ActionOwner; // object to send action
 
     tTJSNI_BaseMenuItem *Parent;
+    const std::uint64_t MenuId;
+    std::uint64_t Revision = 0;
 
     bool ChildrenArrayValid;
     iTJSDispatch2 *ChildrenArray;
@@ -85,7 +89,7 @@ protected:
     CanDeliverEvents() const = 0; // must be implemented in each platforms
 
 protected:
-    void AddChild(tTJSNI_BaseMenuItem *item);
+    void Changed();
     void RemoveChild(tTJSNI_BaseMenuItem *item);
 
 public:
@@ -104,7 +108,11 @@ public:
 
     [[nodiscard]] tTJSNI_BaseMenuItem *GetRootMenuItem() const;
 
-    [[nodiscard]] tTJSNI_Window *GetWindow() const { return Window; }
+    [[nodiscard]] tTJSNI_Window *GetWindow() const {
+        return GetRootMenuItem()->Window;
+    }
+    [[nodiscard]] std::uint64_t GetMenuId() const { return MenuId; }
+    [[nodiscard]] std::uint64_t GetRevision() const { return Revision; }
 
     iTJSDispatch2 *GetChildrenArrayNoAddRef();
 

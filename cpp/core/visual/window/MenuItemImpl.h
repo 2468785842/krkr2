@@ -25,7 +25,8 @@ class tTJSNI_MenuItem : public tTJSNI_BaseMenuItem {
 
     ttstr Caption;
     ttstr Shortcut;
-    bool IsAttched;
+    tjs_uint ShortcutKey = 0;
+    tjs_uint32 ShortcutModifiers = 0;
     bool IsChecked;
     bool IsEnabled;
     bool IsRadio;
@@ -37,10 +38,6 @@ public:
     tTJSNI_MenuItem();
     tjs_error Construct(tjs_int numparams, tTJSVariant **param,
                         iTJSDispatch2 *tjs_obj) override;
-    void Invalidate() override;
-
-private:
-    void MenuItemClick();
 
 protected:
     [[nodiscard]] bool CanDeliverEvents() const override;
@@ -68,6 +65,9 @@ public:
 
     void SetShortcut(const ttstr &shortcut);
     void GetShortcut(ttstr &shortcut) const;
+    [[nodiscard]] bool IsSeparator() const { return Caption == TJS_W("-"); }
+    [[nodiscard]] bool IsSelectable() const;
+    tTJSNI_MenuItem *FindShortcut(tjs_uint key, tjs_uint32 modifiers);
 
     void SetVisible(bool b);
     [[nodiscard]] bool GetVisible() const;

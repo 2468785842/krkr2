@@ -14,6 +14,7 @@
 #include "MsgIntf.h"
 #include "MenuItemIntf.h"
 #include "WindowIntf.h"
+#include "DebugIntf.h"
 #include "EventIntf.h"
 #include "tjsArray.h"
 #include "SystemImpl.h"
@@ -31,7 +32,8 @@ static const tjs_char *TVPSpecifyMenuItem =
 //---------------------------------------------------------------------------
 // tTJSNI_BaseMenuItem
 //---------------------------------------------------------------------------
-tTJSNI_BaseMenuItem::tTJSNI_BaseMenuItem() {
+static std::uint64_t NextMenuId = 0;
+tTJSNI_BaseMenuItem::tTJSNI_BaseMenuItem() : MenuId(++NextMenuId) {
     Owner = nullptr;
     Window = nullptr;
     Parent = nullptr;
@@ -54,47 +56,40 @@ tjs_error tTJSNI_BaseMenuItem::Construct(tjs_int numparams, tTJSVariant **param,
     ActionOwner = param[0]->AsObjectClosure();
     Owner = tjs_obj;
 
-    if(numparams >= 2) {
-        if(param[1]->Type() == tvtObject) {
-            // is this Window instance ?
-            tTJSVariantClosure clo = param[1]->AsObjectClosureNoAddRef();
-            if(clo.Object == nullptr)
-                TVPThrowExceptionMessage(TVPSpecifyWindow);
-            tTJSNI_Window *win = nullptr;
-            if(TJS_FAILED(clo.Object->NativeInstanceSupport(
-                   TJS_NIS_GETINSTANCE, tTJSNC_Window::ClassID,
-                   (iTJSNativeInstance **)&win)))
-                TVPThrowExceptionMessage(TVPSpecifyWindow);
-            Window = win;
-        }
-    }
-
     return TJS_S_OK;
 }
 //---------------------------------------------------------------------------
 void tTJSNI_BaseMenuItem::Invalidate() {
+    if(!Owner)
+        return;
     TVPCancelSourceEvents(Owner);
     TVPCancelInputEvents(this);
+    if(Parent)
+        Parent->RemoveChild(this);
+    Owner = nullptr;
+    Window = nullptr;
 
-    { // locked
+    // 先断开所有父子关系，再允许脚本的 finalize 重入。子项的脚本对象
+    // 在整个循环中保持存活，即使一个回调先行销毁另一个子项也安全。
+    std::vector<tTJSVariant> children;
+    {
         tTJSSpinLockHolder holder(Children.Lock);
-        tjs_int count = Children.size();
-        for(tjs_int i = 0; i < count; i++) {
-            tTJSNI_BaseMenuItem *item = Children.at(i);
-            if(!item)
-                continue;
-
-            if(item->Owner) {
-                item->Owner->Invalidate(0, nullptr, nullptr, item->Owner);
-                item->Owner->Release();
-            }
+        children.reserve(Children.size());
+        for(auto *item : Children) {
+            item->Parent = nullptr;
+            children.emplace_back(item->Owner);
+            item->Owner->Release();
         }
         Children.clear();
-    } // locked
-
-    //	Owner = nullptr;
-    Window = nullptr;
-    Parent = nullptr;
+    }
+    for(auto &child : children) {
+        auto *owner = child.AsObjectNoAddRef();
+        try {
+            owner->Invalidate(0, nullptr, nullptr, owner);
+        } catch(eTJSError &error) {
+            TVPAddLog(error.getMessage());
+        }
+    }
 
     if(ChildrenArray)
         ChildrenArray->Release(), ChildrenArray = nullptr;
@@ -116,7 +111,8 @@ tTJSNI_MenuItem *tTJSNI_BaseMenuItem::CastFromVariant(const tTJSVariant &from) {
         tTJSNI_MenuItem *menuitem = nullptr;
         if(TJS_FAILED(clo.Object->NativeInstanceSupport(
                TJS_NIS_GETINSTANCE, tTJSNC_MenuItem::ClassID,
-               (iTJSNativeInstance **)&menuitem)))
+               (iTJSNativeInstance **)&menuitem)) ||
+           !menuitem || !menuitem->GetOwnerNoAddRef())
             TVPThrowExceptionMessage(TVPSpecifyMenuItem);
         return menuitem;
     }
@@ -124,21 +120,14 @@ tTJSNI_MenuItem *tTJSNI_BaseMenuItem::CastFromVariant(const tTJSVariant &from) {
     return nullptr;
 }
 //---------------------------------------------------------------------------
-void tTJSNI_BaseMenuItem::AddChild(tTJSNI_BaseMenuItem *item) {
-    if(Children.Add(item)) {
-        ChildrenArrayValid = false;
-        if(item->Owner)
-            item->Owner->AddRef();
-        item->Parent = this;
-    }
-}
+void tTJSNI_BaseMenuItem::Changed() { ++GetRootMenuItem()->Revision; }
 //---------------------------------------------------------------------------
 void tTJSNI_BaseMenuItem::RemoveChild(tTJSNI_BaseMenuItem *item) {
     if(Children.Remove(item)) {
         ChildrenArrayValid = false;
-        if(item->Owner)
-            item->Owner->Release();
         item->Parent = nullptr;
+        Changed();
+        item->Owner->Release();
     }
 }
 //---------------------------------------------------------------------------
@@ -195,23 +184,17 @@ iTJSDispatch2 *tTJSNI_BaseMenuItem::GetChildrenArrayNoAddRef() {
 //---------------------------------------------------------------------------
 void tTJSNI_BaseMenuItem::OnClick() {
     // fire onClick event
-    if(!CanDeliverEvents())
+    if(!Owner || !CanDeliverEvents())
         return;
 
     // also check window
-    tTJSNI_BaseMenuItem *item = this;
-    while(!item->Window) {
-        if(!item->Parent)
-            break;
-        item = item->Parent;
-    }
-    if(!item->Window)
-        return;
-    if(!item->Window->CanDeliverEvents())
+    auto *window = GetWindow();
+    if(!window || !window->CanDeliverEvents())
         return;
 
     // fire event
     static ttstr eventname(TJS_W("onClick"));
+    tTJSVariant keepAlive(Owner);
     TVPPostEvent(Owner, Owner, eventname, 0, TVP_EPT_IMMEDIATE, 0, nullptr);
     TVPDoSaveSystemVariables();
 }
@@ -307,6 +290,8 @@ TJS_BEGIN_NATIVE_METHOD_DECL(/*func. name*/ onClick) {
                             /*var. type*/ tTJSNI_MenuItem);
 
     tTJSVariantClosure obj = _this->GetActionOwnerNoAddRef();
+    if(!_this->GetParent() && _this->GetWindow())
+        obj = tTJSVariantClosure(_this->GetWindow()->GetOwnerNoAddRef());
     if(obj.Object) {
         TVP_ACTION_INVOKE_BEGIN(0, "onClick", objthis);
         TVP_ACTION_INVOKE_END(obj);
@@ -559,15 +544,15 @@ TJS_END_NATIVE_MEMBERS
 iTJSDispatch2 *TVPCreateMenuItemObject(iTJSDispatch2 *window) {
     struct tHolder {
         iTJSDispatch2 *Obj;
-        tHolder() { Obj = new tTJSNC_MenuItem(); }
+        tHolder() { Obj = TVPCreateNativeClass_MenuItem(); }
         ~tHolder() { Obj->Release(); }
     } static menuitemclass;
 
     iTJSDispatch2 *out;
     tTJSVariant param(window);
-    tTJSVariant *pparam[2] = { &param, &param };
-    if(TJS_FAILED(menuitemclass.Obj->CreateNew(0, nullptr, nullptr, &out, 2,
-                                               pparam, menuitemclass.Obj)))
+    tTJSVariant *pparam = &param;
+    if(TJS_FAILED(menuitemclass.Obj->CreateNew(0, nullptr, nullptr, &out, 1,
+                                               &pparam, menuitemclass.Obj)))
         TVPThrowExceptionMessage(TVPInternalError,
                                  TJS_W("TVPCreateMenuItemObject"));
 

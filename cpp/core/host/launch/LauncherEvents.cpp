@@ -1,4 +1,5 @@
 #include "LauncherEvents.h"
+#include "sdl3/MenuBridge.h"
 #include <nlohmann/json.hpp>
 #include <atomic>
 #include <chrono>
@@ -9,16 +10,58 @@
 #include <mutex>
 #include <thread>
 #ifndef _WIN32
+#include <poll.h>
 #include <signal.h>
+#include <sys/stat.h>
 #ifdef __APPLE__
 #include <fcntl.h>
 #endif
 #include <unistd.h>
 #else
 #include <io.h>
+#include <windows.h>
 #endif
 namespace krkr::launch {
     namespace {
+        // Only read the launcher's pipe. A user running the CLI in a terminal
+        // should never have keystrokes consumed by the event stream.
+        int ReadCommands(char *buffer, int size) {
+#ifdef _WIN32
+            HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+            DWORD available = 0, read = 0;
+            if(GetFileType(input) != FILE_TYPE_PIPE ||
+               !PeekNamedPipe(input, nullptr, 0, nullptr, &available, nullptr))
+                return -1;
+            if(!available)
+                return 0;
+            if(!ReadFile(input, buffer, (std::min)(DWORD(size), available),
+                         &read, nullptr))
+                return -1;
+            return static_cast<int>(read);
+#else
+            struct stat info{};
+            if(fstat(STDIN_FILENO, &info) != 0 || !S_ISFIFO(info.st_mode))
+                return -1;
+            pollfd input{ STDIN_FILENO, POLLIN, 0 };
+            if(poll(&input, 1, 0) <= 0)
+                return 0;
+            const auto n = read(STDIN_FILENO, buffer, size);
+            return n > 0 ? static_cast<int>(n) : -1;
+#endif
+        }
+
+        void Click(tTJSNI_Window *target, const std::string &line) {
+            const auto msg = nlohmann::json::parse(line, nullptr, false);
+            if(!msg.is_object() || !msg.contains("v") || msg["v"] != 1 ||
+               !msg.contains("command") || msg["command"] != "menu_click")
+                return;
+            for(auto key : { "session", "window", "version", "id" })
+                if(!msg.contains(key) || !msg[key].is_number_unsigned())
+                    return;
+            menu::Click(target, msg["session"], msg["window"], msg["version"],
+                        msg["id"]);
+        }
+
         struct Channel {
             std::mutex mutex;
             std::condition_variable ready;
@@ -26,6 +69,27 @@ namespace krkr::launch {
             std::string last;
             unsigned sequence = 0;
             bool closed = false, done = false;
+            // These fields are accessed only from the engine thread.
+            std::string input;
+            bool eof = false, retryMenu = true;
+            void pump(tTJSNI_Window *target) {
+                char buffer[4096];
+                if(!eof) {
+                    const int n = ReadCommands(buffer, sizeof(buffer));
+                    eof = n < 0;
+                    for(int i = 0; i < n; ++i) {
+                        if(buffer[i] == '\n') {
+                            if(target && input.size() <= 512)
+                                Click(target, input);
+                            input.clear();
+                        } else if(input.size() <= 512) {
+                            input.push_back(buffer[i]);
+                        }
+                    }
+                }
+                if(auto snapshot = menu::Poll(target, retryMenu))
+                    retryMenu = !emit("menu", {}, {}, &*snapshot);
+            }
             void write() {
 #ifndef _WIN32
                 sigset_t signals;
@@ -58,12 +122,13 @@ namespace krkr::launch {
                 done = true;
                 ready.notify_all();
             }
-            void emit(const char *name, const std::string &title = {},
-                      const std::string &version = {}) {
+            bool emit(const char *name, const std::string &title = {},
+                      const std::string &version = {},
+                      nlohmann::json *snapshot = nullptr) {
                 std::lock_guard lock(mutex);
                 if(done || closed || pending.size() >= 64 ||
                    (!title.empty() && title == last))
-                    return;
+                    return false;
                 nlohmann::json message = { { "v", 1 },
                                            { "seq", ++sequence },
                                            { "event", name } };
@@ -72,11 +137,14 @@ namespace krkr::launch {
                 }
                 if(!version.empty())
                     message["version"] = version;
+                if(snapshot)
+                    message["menu"] = std::move(*snapshot);
                 pending.push_back(
                     message.dump(-1, ' ', false,
                                  nlohmann::json::error_handler_t::replace) +
                     "\n");
                 ready.notify_one();
+                return true;
             }
         };
         std::shared_ptr<Channel> channel;
@@ -95,6 +163,10 @@ namespace krkr::launch {
     void Event(const char *name) {
         if(auto writer = std::atomic_load(&channel))
             writer->emit(name);
+    }
+    void PumpLauncherMenu(tTJSNI_Window *foreground) {
+        if(auto writer = std::atomic_load(&channel))
+            writer->pump(foreground);
     }
     void Title(const std::string &title) {
         if(title.empty() || title.size() > 512 || title == "krkr2")

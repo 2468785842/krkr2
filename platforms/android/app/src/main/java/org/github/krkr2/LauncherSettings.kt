@@ -42,6 +42,14 @@ class LauncherSettings @JvmOverloads constructor(
         independent = false
     }
 
+    // At most one runtime transaction is outstanding per activity. Keep the
+    // whole previous v1 object, including unknown fields and inheritance.
+    internal fun checkpoint(): () -> Unit {
+        check(global != null)
+        val before = if (independent) data else null
+        return { if (before == null) reset() else commit(before) }
+    }
+
     private var data = if (file.exists()) JSONObject(file.readText())
         else JSONObject().put("version", 1).put("favorites_only", false)
 

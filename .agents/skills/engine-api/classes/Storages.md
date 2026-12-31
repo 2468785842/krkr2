@@ -9,7 +9,7 @@
 ## Storages.addAutoPath
 
 - 类型：方法，static
-- 源码：`cpp/core/storage/StorageIntf.cpp:1169`（BEGIN 在 :1157）
+- 源码：`cpp/core/storage/StorageIntf.cpp:1171`（BEGIN 在 :1159）
 - 状态：未验证
 - 签名（手册）：`addAutoPath(path)`
 - 与原版差异：无记录
@@ -17,7 +17,7 @@
 ## Storages.chopStorageExt
 
 - 类型：方法，static
-- 源码：`cpp/core/storage/StorageIntf.cpp:1275`（BEGIN 在 :1264）
+- 源码：`cpp/core/storage/StorageIntf.cpp:1277`（BEGIN 在 :1266）
 - 状态：未验证
 - 签名（手册）：`chopStorageExt(storage)`
 - 与原版差异：无记录
@@ -25,7 +25,7 @@
 ## Storages.clearArchiveCache
 
 - 类型：方法，static
-- 源码：`cpp/core/storage/StorageIntf.cpp:1281`（BEGIN 在 :1277）
+- 源码：`cpp/core/storage/StorageIntf.cpp:1283`（BEGIN 在 :1279）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -33,7 +33,7 @@
 ## Storages.extractStorageExt
 
 - 类型：方法，static
-- 源码：`cpp/core/storage/StorageIntf.cpp:1236`（BEGIN 在 :1225）
+- 源码：`cpp/core/storage/StorageIntf.cpp:1238`（BEGIN 在 :1227）
 - 状态：未验证
 - 签名（手册）：`extractStorageExt(storage)`
 - 与原版差异：无记录
@@ -41,7 +41,7 @@
 ## Storages.extractStorageName
 
 - 类型：方法，static
-- 源码：`cpp/core/storage/StorageIntf.cpp:1249`（BEGIN 在 :1238）
+- 源码：`cpp/core/storage/StorageIntf.cpp:1251`（BEGIN 在 :1240）
 - 状态：未验证
 - 签名（手册）：`extractStorageName(storage)`
 - 与原版差异：无记录
@@ -49,7 +49,7 @@
 ## Storages.extractStoragePath
 
 - 类型：方法，static
-- 源码：`cpp/core/storage/StorageIntf.cpp:1262`（BEGIN 在 :1251）
+- 源码：`cpp/core/storage/StorageIntf.cpp:1264`（BEGIN 在 :1253）
 - 状态：未验证
 - 签名（手册）：`extractStoragePath(storage)`
 - 与原版差异：无记录
@@ -57,7 +57,7 @@
 ## Storages.getFullPath
 
 - 类型：方法，static
-- 源码：`cpp/core/storage/StorageIntf.cpp:1197`（BEGIN 在 :1186）
+- 源码：`cpp/core/storage/StorageIntf.cpp:1199`（BEGIN 在 :1188）
 - 状态：未验证
 - 签名（手册）：`getFullPath(path)`
 - 与原版差异：无记录
@@ -73,7 +73,7 @@
 ## Storages.getPlacedPath
 
 - 类型：方法，static
-- 源码：`cpp/core/storage/StorageIntf.cpp:1210`（BEGIN 在 :1199）
+- 源码：`cpp/core/storage/StorageIntf.cpp:1212`（BEGIN 在 :1201）
 - 状态：未验证
 - 签名（手册）：`getPlacedPath(storage)`
 - 与原版差异：无记录
@@ -81,7 +81,7 @@
 ## Storages.isExistentStorage
 
 - 类型：方法，static
-- 源码：`cpp/core/storage/StorageIntf.cpp:1223`（BEGIN 在 :1212）
+- 源码：`cpp/core/storage/StorageIntf.cpp:1225`（BEGIN 在 :1214）
 - 状态：未验证
 - 签名（手册）：`isExistentStorage(storage)`
 - 与原版差异：无记录
@@ -89,7 +89,7 @@
 ## Storages.removeAutoPath
 
 - 类型：方法，static
-- 源码：`cpp/core/storage/StorageIntf.cpp:1184`（BEGIN 在 :1171）
+- 源码：`cpp/core/storage/StorageIntf.cpp:1186`（BEGIN 在 :1173）
 - 状态：未验证
 - 签名（手册）：`removeAutoPath(path)`
 - 与原版差异：无记录

@@ -1,0 +1,14 @@
+<resources>
+    <string name="game_panel">ゲーム内メニュー</string>
+    <string name="game_actions_title">ゲームメニュー</string>
+    <string name="game_empty_menu">このゲームにはメニュー項目がありません。</string>
+    <string name="engine_settings">エンジン設定</string>
+    <string name="game_tools">ツール</string>
+    <string name="game_keyboard">仮想キーボード</string>
+    <string name="game_hide_ball">フローティングボタンを隠す</string>
+    <string name="game_restore_ball">他のアプリに切り替えてから戻ると再表示されます。</string>
+    <string name="game_exit">ライブラリに戻る</string>
+    <string name="game_live">すぐに反映</string>
+    <string name="game_restart">ゲームの再起動後に反映</string>
+    <string name="game_setting_error">ゲーム設定を反映できませんでした。</string>
+</resources>

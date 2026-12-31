@@ -1,5 +1,6 @@
 #include "GpuDiagnostics.h"
 #include "launch/LauncherEvents.h"
+#include "launch/cli/SettingSpec.h"
 #include "TVPPlatform.h"
 #include "SdlHost.h"
 #include "DesktopFramePacer.h"
@@ -45,7 +46,8 @@
 #if defined(TVP_PLATFORM_ANDROID)
 namespace krkr::android {
     void NotifyFirstFrame();
-}
+    void PumpGameMenu(tTJSNI_Window *foreground);
+} // namespace krkr::android
 #endif
 #include "SysInitIntf.h"
 #include "StorageIntf.h"
@@ -435,6 +437,10 @@ namespace krkr::sdl {
         void PumpFrame();
         Window *focusedWindow = nullptr;
         Window *modalWindow = nullptr;
+        std::weak_ptr<Window> lastMenuWindow;
+#if defined(TVP_PLATFORM_ANDROID)
+        bool menuOpen = false;
+#endif
 
         // Android 的 Activity 只有一个
         // Surface。脚本窗口保留各自的帧和输入状态。
@@ -638,7 +644,7 @@ namespace krkr::sdl {
             bool scriptFullScreen = false;
             const std::shared_ptr<const settings::Settings> active =
                 settings::CurrentSettings();
-            const bool showFps = active && active->render.showFps;
+            bool showFps = active && active->render.showFps;
             const settings::SuperResolutionMode superResolutionMode = active
                 ? active->render.superResolution
                 : settings::SuperResolutionMode::Off;
@@ -658,7 +664,7 @@ namespace krkr::sdl {
             FrameRates rates{ SDL_GetTicksNS() };
 #if defined(TVP_PLATFORM_ANDROID)
             int requestedLeft = 0, requestedTop = 0;
-            const float cursorScale = std::clamp(
+            float cursorScale = std::clamp(
                 active ? active->android.cursorScale : 0.5f, 0.0f, 1.0f);
 #endif
             bool programClosing = false;
@@ -786,17 +792,9 @@ namespace krkr::sdl {
                     std::fflush(stderr);
                     std::exit(krkr::launch::FinishDesktopLaunch(1));
                 }
-                if(showFps) {
-                    auto *dev =
-                        static_cast<SDL_GPUDevice *>(gpuDevice->Handle());
-                    if(gpuFps.Create(dev) && gpuFps.Render(rates.text)) {
-                        fpsOverlayPending = true;
-                    } else {
-                        G_CoreLog.error("FPS overlay unavailable: {}",
-                                        SDL_GetError());
-                        gpuFps.Destroy(dev);
-                    }
-                }
+                if(showFps && !PrepareFps())
+                    G_CoreLog.error("FPS overlay unavailable: {}",
+                                    SDL_GetError());
                 SetPaintBoxSize(layerWidth, layerHeight);
 #if defined(TVP_PLATFORM_ANDROID)
                 SetUseMouseKey(active && active->android.virtualMouse);
@@ -808,6 +806,39 @@ namespace krkr::sdl {
             SDL_Window *Native() const { return window.get(); }
             tTJSNI_Window *EngineWindow() const { return native; }
             bool Live() const { return native != nullptr; }
+            bool ReadyForMenu() {
+                return presented && GetFormEnabled() && Front() && !minimized;
+            }
+            bool PrepareFps() {
+                if(gpuFps.texture)
+                    return true;
+                auto *dev = static_cast<SDL_GPUDevice *>(gpuDevice->Handle());
+                if(!gpuFps.Create(dev) || !gpuFps.Render(rates.text)) {
+                    gpuFps.Destroy(dev);
+                    return false;
+                }
+                fpsOverlayPending = true;
+                return true;
+            }
+#if defined(TVP_PLATFORM_ANDROID)
+            void MenuVisibilityChanged(bool open) {
+                if(open) {
+                    ReleaseInput();
+                    QueueTouchCancellation();
+                }
+                UpdateTextInput();
+            }
+            void ApplyLiveSetting(const std::string &key,
+                                  const settings::Settings &next) {
+                if(key == "show_fps")
+                    showFps = next.render.showFps;
+                else if(key == "vcursor_scale")
+                    cursorScale = next.android.cursorScale;
+                else if(key == "virtual_mouse")
+                    SetUseMouseKey(next.android.virtualMouse);
+                dirty = true;
+            }
+#endif
             bool Main() const { return Live() && native->IsMainWindow(); }
             SDL_WindowID Id() const { return SDL_GetWindowID(window.get()); }
             bool Owns(SDL_Window *candidate) const {
@@ -1705,7 +1736,9 @@ namespace krkr::sdl {
             }
 
             FirstFrameGate reportedFrame;
+            bool presented = false;
             void ReportFrame() {
+                presented = true;
 #if defined(TVP_PLATFORM_ANDROID)
                 // 副窗口也可先完成共享交换链上的呈现。加载页只随
                 // 当前有效前台窗口首帧移除，不依赖脚本主窗口。
@@ -2597,6 +2630,7 @@ namespace krkr::sdl {
                 focused = active;
                 if(active) {
                     focusedWindow = this;
+                    lastMenuWindow = weak_from_this();
                 } else if(focusedWindow == this) {
                     focusedWindow = nullptr;
                     ReleaseInput();
@@ -2659,8 +2693,12 @@ namespace krkr::sdl {
             }
 
             void UpdateTextInput() {
-                const bool requested = GetWindowActive() &&
-                    imeMode != imDisable && imeMode != imClose;
+                const bool requested =
+#if defined(TVP_PLATFORM_ANDROID)
+                    !menuOpen &&
+#endif
+                    GetWindowActive() && imeMode != imDisable &&
+                    imeMode != imClose;
                 if(requested != SDL_TextInputActive(window.get())) {
                     check(requested ? SDL_StartTextInput(window.get())
                                     : SDL_StopTextInput(window.get()));
@@ -3277,6 +3315,7 @@ namespace krkr::sdl {
             // when a JSON-RPC command asks for frames.
             bool paused = false;
             bool controlMode = false;
+            bool launcherEvents = false;
             long long frameCount = 0;
             bool measureUpdates = false;
             int exitCode = 0;
@@ -3407,6 +3446,12 @@ namespace krkr::sdl {
         void PumpFrame() {
             WindowFrameStats diagnostics;
             PumpNativeDialogs();
+#if defined(TVP_PLATFORM_ANDROID)
+            krkr::android::PumpGameMenu(CurrentMenuWindow());
+#else
+            if(session->launcherEvents)
+                krkr::launch::PumpLauncherMenu(CurrentMenuWindow());
+#endif
             auto &windows = session->windows;
 #if KRKR2_ENABLE_UI_TEST_DRIVER
             if(!session->gamepadContractRequest.empty())
@@ -3460,6 +3505,14 @@ namespace krkr::sdl {
                         session->background = true;
                     if(event.type == SDL_EVENT_DID_ENTER_FOREGROUND)
                         session->background = false;
+                    if(menuOpen &&
+                       ((event.type >= SDL_EVENT_KEY_DOWN &&
+                         event.type <= SDL_EVENT_TEXT_EDITING_CANDIDATES) ||
+                        (event.type >= SDL_EVENT_MOUSE_MOTION &&
+                         event.type <= SDL_EVENT_MOUSE_WHEEL) ||
+                        (event.type >= SDL_EVENT_FINGER_DOWN &&
+                         event.type <= SDL_EVENT_FINGER_CANCELED)))
+                        continue;
 #endif
                     if(event.type == SDL_EVENT_QUIT) {
                         const auto main = std::find_if(
@@ -3475,7 +3528,11 @@ namespace krkr::sdl {
                             focusedWindow->RequestClose();
                     } else {
                         auto *target =
-                            focusedWindow && focusedWindow->GetWindowActive()
+#if defined(TVP_PLATFORM_ANDROID)
+                            !menuOpen &&
+#endif
+                                focusedWindow &&
+                                focusedWindow->GetWindowActive()
                             ? focusedWindow
                             : nullptr;
                         if(session->gamepads.Handle(event, target != nullptr,
@@ -3668,6 +3725,102 @@ namespace krkr::sdl {
         }
     } // namespace
 
+    tTJSNI_Window *CurrentMenuWindow() {
+        if(!session || session->ending)
+            return nullptr;
+        auto target = [](Window *w) {
+            return w && w->ReadyForMenu() ? w->EngineWindow() : nullptr;
+        };
+        if(modalWindow)
+            return target(modalWindow);
+#if defined(TVP_PLATFORM_ANDROID)
+        if(session->background || session->surface.visible.empty())
+            return nullptr;
+        return target(session->surface.visible.back());
+#else
+        if(focusedWindow)
+            return target(focusedWindow);
+        // Clicking the launcher takes OS focus away from the script window.
+        if(auto last = lastMenuWindow.lock(); last && last->ReadyForMenu())
+            return last->EngineWindow();
+        for(auto &window : session->windows)
+            if(window->ReadyForMenu())
+                return window->EngineWindow();
+        return nullptr;
+#endif
+    }
+
+#if defined(TVP_PLATFORM_ANDROID)
+    void SetGameMenuOpen(bool open) {
+        if(!session || std::exchange(menuOpen, open) == open)
+            return;
+        if(focusedWindow)
+            focusedWindow->MenuVisibilityChanged(open);
+        else if(open)
+            session->gamepads.CancelInput();
+    }
+
+    static const launch::SettingSpec *LiveSpec(const std::string &key) {
+        if(key == "fps_limit" || key == "show_fps" ||
+           key == "keep_screen_alive" || key == "virtual_mouse" ||
+           key == "vcursor_scale")
+            for(const auto &spec : launch::SettingSpecs())
+                if(spec.id == key)
+                    return &spec;
+        return nullptr;
+    }
+
+    std::string GameSettingValue(const std::string &key) {
+        const auto *spec = LiveSpec(key);
+        if(!session || !spec)
+            return {};
+        if(key == "virtual_mouse" && focusedWindow)
+            return focusedWindow->GetUseMouseKey() ? "1" : "0";
+        return spec->read(*settings::RequireSettings());
+    }
+
+    bool ApplyGameSetting(const std::string &key, const std::string &value) {
+        const auto *spec = LiveSpec(key);
+        if(!session || !spec)
+            return false;
+        auto next =
+            std::make_shared<settings::Settings>(*settings::RequireSettings());
+        try {
+            if(spec->booleanFlag) {
+                if(value != "1" && value != "0" && value != "true" &&
+                   value != "false")
+                    return false;
+                spec->apply(*next,
+                            value == "1" || value == "true" ? "true" : "false");
+            } else {
+                spec->apply(*next, value);
+            }
+        } catch(const std::invalid_argument &) {
+            return false;
+        }
+        if(key == "show_fps" && next->render.showFps) {
+            for(auto &window : session->windows)
+                if(window->Live() && !window->PrepareFps())
+                    return false;
+        }
+        if(key == "keep_screen_alive" &&
+           !(next->android.keepScreenAlive ? SDL_DisableScreenSaver()
+                                           : SDL_EnableScreenSaver()))
+            return false;
+        if(key == "fps_limit") {
+            session->frameInterval = SDL_NS_PER_SECOND / next->android.fpsLimit;
+            session->nextFrame = 0;
+        }
+        session->measureUpdates = next->render.showFps ||
+            EnvSwitchEnabled("KRKR2_FRAME_STATS", false);
+        for(auto &window : session->windows)
+            if(window->Live())
+                window->ApplyLiveSetting(key, *next);
+        settings::SetActiveSettings(std::move(next));
+        return true;
+    }
+#endif
+
     void Capture(const std::string &path,
                  std::function<void(bool)> completion) {
         bool saved = false;
@@ -3746,6 +3899,8 @@ namespace krkr::sdl {
         int result = 1;
         try {
             Session host;
+            host.launcherEvents =
+                settings::RequireSettings()->launch.launcherEvents;
             host.measureUpdates = settings::RequireSettings()->render.showFps ||
                 EnvSwitchEnabled("KRKR2_FRAME_STATS", false);
             // The desktop entry installs native providers before CLI archive
@@ -3891,6 +4046,10 @@ namespace krkr::sdl {
         }
         session = nullptr;
         focusedWindow = modalWindow = nullptr;
+        lastMenuWindow.reset();
+#if defined(TVP_PLATFORM_ANDROID)
+        menuOpen = false;
+#endif
         // 引擎与窗口都已销毁，这时才能释放共享设备（内部先等 GPU 空闲）。
         // software 后端从未创建过设备，这里是空操作。
         krkr::sdl::gpu::ResetSharedDevice();

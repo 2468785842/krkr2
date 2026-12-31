@@ -25,6 +25,7 @@ add_library(${PROJECT_NAME} STATIC
     control/ControlState.cpp
     headless/HeadlessHost.cpp
     sdl3/NativeServices.cpp
+    sdl3/MenuBridge.cpp
     sdl3/SdlHost.cpp
     sdl3/SdlGamepads.cpp
     ${KRKR2_CORE_DIR}/archive/xp3/XP3ArchiveRepack.cpp
