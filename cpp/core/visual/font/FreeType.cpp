@@ -23,6 +23,11 @@
 #include "ComplexRect.h"
 
 #include <algorithm>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 #ifdef _MSC_VER
 #pragma warning(push)
@@ -55,6 +60,42 @@ void TVPUninitializeFreeFont() {
 }
 
 //---------------------------------------------------------------------------
+namespace {
+    // フォントファイル全体を読み込んで共有する。KAG の文字列計測は同じ文字を
+    // 毎フレーム何度も FreeType に問い合わせるため、FreeType のストリームが
+    // 小さな読み取りを大量に発行するとファイル I/O が支配的になる。
+    std::shared_ptr<const std::vector<unsigned char>>
+    LoadSharedFontImage(const ttstr &fontname, tTJSBinaryStream *stream) {
+        static std::mutex mutex;
+        static std::unordered_map<
+            std::string, std::shared_ptr<const std::vector<unsigned char>>>
+            cache;
+        const std::string key = fontname.AsU8String();
+        std::lock_guard<std::mutex> lock(mutex);
+        const auto found = cache.find(key);
+        if(found != cache.end())
+            return found->second;
+        const tjs_uint64 size = stream->GetSize();
+        if(size == 0 || size > 0x7fffffffULL)
+            TVPThrowExceptionMessage(TVPCannotOpenFontFile, fontname);
+        auto image = std::make_shared<std::vector<unsigned char>>(
+            static_cast<size_t>(size));
+        stream->ReadBuffer(image->data(), static_cast<tjs_uint>(size));
+        if(cache.size() >= 8) {
+            for(auto it = cache.begin(); it != cache.end();) {
+                if(it->second.use_count() == 1)
+                    it = cache.erase(it);
+                else
+                    ++it;
+            }
+        }
+        std::shared_ptr<const std::vector<unsigned char>> shared = image;
+        cache.emplace(key, shared);
+        return shared;
+    }
+} // namespace
+
+//---------------------------------------------------------------------------
 /**
  * ファイルシステム経由でのFreeType Face クラス
  */
@@ -62,6 +103,13 @@ class tGenericFreeTypeFace : public tBaseFreeTypeFace {
 protected:
     FT_Face Face; //!< FreeType face オブジェクト
     tTJSBinaryStream *File; //!< tTJSBinaryStream オブジェクト
+    // フォントファイル全体のメモリイメージ。FreeType はこれまで IoFunc 経由で
+    // 小さな読み取りを大量に発行しており、無バッファのファイルストリームでは
+    // 1 回の文字計量で数十回のシステムコールになっていた。
+    // 全体を一度だけ読み込んでメモリ上のストリームとして渡す。
+    // 同一フォントを複数の Face が使う場合と、フォント切り替え時の再読込を
+    // 避けるため、フォント名をキーに共有する。
+    std::shared_ptr<const std::vector<unsigned char>> FontImage;
     std::vector<ttstr> FaceNames; //!< Face名を列挙した配列
 
 private:
@@ -110,15 +158,21 @@ tGenericFreeTypeFace::tGenericFreeTypeFace(const ttstr &fontname,
             TVPThrowExceptionMessage(TVPCannotOpenFontFile, fontname);
         }
 
+        // フォントファイル全体をメモリへ読み込み、FreeType にはメモリ上の
+        // ストリームとして渡す（小さな読み取りごとのファイル I/O を無くす）。
+        FontImage = LoadSharedFontImage(fontname, File);
+        delete File;
+        File = nullptr;
+
         // FT_StreamRec の各フィールドを埋める
         FT_StreamRec *fsr = &Stream;
-        fsr->base = 0;
-        fsr->size = static_cast<unsigned long>(File->GetSize());
+        fsr->base = const_cast<unsigned char *>(FontImage->data());
+        fsr->size = static_cast<unsigned long>(FontImage->size());
         fsr->pos = 0;
-        fsr->descriptor.pointer = this;
+        fsr->descriptor.pointer = nullptr;
         fsr->pathname.pointer = nullptr;
-        fsr->read = IoFunc;
-        fsr->close = CloseFunc;
+        fsr->read = nullptr;
+        fsr->close = nullptr;
 
         // Face をそれぞれ開き、Face名を取得して FaceNames に格納する
         tjs_uint face_num = 1;
@@ -265,6 +319,7 @@ tFreeTypeFace::tFreeTypeFace(const ttstr &fontname, tjs_uint32 options) :
     LocalCharToUnicode = nullptr;
     Options = options;
     Height = 10;
+    HeightApplied = false;
 
     // フォントを開く
     // if(options & TVP_FACE_OPTIONS_FILE)
@@ -402,7 +457,11 @@ void tFreeTypeFace::GetFaceNameList(std::vector<ttstr> &dest) {
  * @param height	フォントの高さ(ピクセル単位)
  */
 void tFreeTypeFace::SetHeight(int height) {
+    if(HeightApplied && Height == height)
+        return;
     Height = height;
+    HeightApplied = true;
+    InvalidateGlyphLayoutCache();
     FT_Error err = FT_Set_Pixel_Sizes(FTFace, 0, Height);
     if(err) {
         // TODO: Error ハンドリング
@@ -536,7 +595,18 @@ tTVPCharacterData *tFreeTypeFace::GetGlyphFromCharcode(tTVPCharCode code) {
 bool tFreeTypeFace::GetGlyphRectFromCharcode(tTVPRect &rt, tTVPCharCode code,
                                              tjs_int &advancex,
                                              tjs_int &advancey) {
+    auto &entry = GlyphLayoutCache[code];
+    if(entry.rectLoaded) {
+        advancex = entry.advX;
+        advancey = entry.advY;
+        if(entry.rectOk)
+            rt = tTVPRect(entry.rectL, entry.rectT, entry.rectR, entry.rectB);
+        return entry.rectOk;
+    }
     advancex = advancey = 0;
+    entry.rectLoaded = true;
+    entry.rectOk = false;
+    entry.advX = entry.advY = 0;
     if(!LoadGlyphSlotFromCharcode(code))
         return false;
 
@@ -584,6 +654,13 @@ bool tFreeTypeFace::GetGlyphRectFromCharcode(tTVPRect &rt, tTVPCharCode code,
                 rt.bottom = pos + thickness + 1;
         }
     }
+    entry.rectOk = true;
+    entry.rectL = rt.left;
+    entry.rectT = rt.top;
+    entry.rectR = rt.right;
+    entry.rectB = rt.bottom;
+    entry.advX = advancex;
+    entry.advY = advancey;
     return true;
 }
 
@@ -619,12 +696,27 @@ bool tFreeTypeFace::GetGlyphMetricsFromCharcode(tTVPCharCode code,
  */
 bool tFreeTypeFace::GetGlyphSizeFromCharcode(tTVPCharCode code,
                                              tGlyphMetrics &metrics) {
+    auto &entry = GlyphLayoutCache[code];
+    if(entry.sizeLoaded) {
+        if(!entry.sizeOk)
+            return false;
+        metrics.CellIncX = entry.sizeW;
+        metrics.CellIncY = entry.sizeH;
+        return true;
+    }
+    entry.sizeLoaded = true;
+    entry.sizeOk = false;
     if(!LoadGlyphSlotFromCharcode(code))
         return false;
 
     // メトリック構造体を作成
-    metrics.CellIncX = FT_PosToInt(FTFace->glyph->metrics.horiAdvance);
-    metrics.CellIncY = FT_PosToInt(FTFace->glyph->metrics.vertAdvance);
+    const tjs_int w = FT_PosToInt(FTFace->glyph->metrics.horiAdvance);
+    const tjs_int h = FT_PosToInt(FTFace->glyph->metrics.vertAdvance);
+    entry.sizeOk = true;
+    entry.sizeW = w;
+    entry.sizeH = h;
+    metrics.CellIncX = w;
+    metrics.CellIncY = h;
 
     return true;
 }
