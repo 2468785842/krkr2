@@ -1622,8 +1622,16 @@ namespace krkr::sdl {
             }
 
             bool reportedFrame = false;
+#if defined(TVP_PLATFORM_ANDROID)
+            // 安卓只有栈顶窗口会呈现；有些移植版在 patch.tjs 里先 new Window()
+            // 建辅助窗口，第一个创建的 Window 成为 TVPMainWindow，实际呈现画面
+            // 的窗口 IsMainWindow() 恒为假，按 Main() 判定会永不触发首帧回调。
+            bool FirstFrameReady() const { return Live() && Front(); }
+#else
+            bool FirstFrameReady() const { return Main(); }
+#endif
             void ReportFrame() {
-                if(!reportedFrame && Main()) {
+                if(!reportedFrame && FirstFrameReady()) {
                     reportedFrame = true;
                     krkr::launch::Event("first_frame");
 #if defined(TVP_PLATFORM_ANDROID)
