@@ -186,6 +186,7 @@ jobs:
           path: |
             out/native-evidence/**
             out/linux/release/Testing/Temporary/**
+            out/linux/release/render-postprocess/*.log
             out/linux/release/script-smoke/**
 
   windows:
@@ -410,6 +411,7 @@ jobs:
           path: |
             out/native-evidence/**
             out/windows/release/Testing/Temporary/**
+            out/windows/release/render-postprocess/*.log
 
   macos:
     if: inputs.platform == 'all' || inputs.platform == 'macos'
@@ -496,6 +498,7 @@ jobs:
           path: |
             out/native-evidence/**
             out/macos/release/Testing/Temporary/**
+            out/macos/release/render-postprocess/*.log
 
   # 真驱动（硬件 Vulkan）门禁：托管 runner 拿不到，只能跑在自带 GPU 的 self-hosted
   # runner 上。默认关闭（inputs.native_gpu=false），需要在带 [self-hosted, windows, gpu]

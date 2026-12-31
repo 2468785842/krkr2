@@ -230,7 +230,10 @@
   插值相位，只有 `VideoOverlay` 模式接入；`vomLayer`、`layerExMovie`、`AlphaMovie`
   不参与。宿主保留前后两帧 RGBA 纹理，`blend` 由 `gpu_fi_blend.frag` 按相位混合；
   `flow` 先用 `gpu_fi_flow_field.frag` 生成 16×16 块的运动场（RGBA8 编码，误差 ≤0.25px），
-  再由 `gpu_fi_flow_warp.frag` 运动补偿混合。硬切通过 8×8 亮度签名
+  再由 `gpu_fi_flow_warp.frag` 运动补偿混合。Metal 片元着色器由 `gen_shaders.py`
+  保留声明的纹理和采样器槽位，前帧、后帧和运动场依次绑定到 0、1、2。
+  `tests/smoke/repros/render_postprocess_repro.py` 同时检查补帧后变化和不变的颜色通道。
+  硬切通过 8×8 亮度签名
   （`RenderPostProcess.h`）检测并回退当前帧。暂停/停止不推进相位，seek/循环丢弃旧历史帧，
   队列欠载时显示当前帧。`flow` 是轻量块匹配近似，不是 RIFE/深度学习光流。
 - **截图与观测**：`CaptureGpu` 在只截主画面时也走同一条超分路径；带

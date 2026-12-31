@@ -13,6 +13,7 @@ frame instead of blending into grey.
 import argparse
 import os
 import signal
+import struct
 import subprocess
 import sys
 import time
@@ -43,19 +44,9 @@ win.setSize(W, H);
 win.visible = true;
 global.root = new Layer(win, null);
 root.setSize(W, H);
-root.setImageSize(W, H);
+root.loadImages("checker.bmp");
 root.type = ltOpaque;
 root.visible = true;
-for(var y = 0; y < H; y += 8) {{
-    for(var x = 0; x < W; x += 8) {{
-        var color = 0x2450DC;
-        if((((x / 8) + (y / 8)) % 2) == 0) color = 0xE23A2A;
-        root.colorRect(x, y, 8, 8, color, 255);
-    }}
-}}
-for(var i = 0; i < W; i += 16) {{
-    root.colorRect(i, 0, 1, H, 0xFFFFFF, 255);
-}}
 """
 
 FI_SCRIPT = """\
@@ -81,6 +72,21 @@ movie.play();
 
 def prepare_sr_game(game_dir):
     game_dir.mkdir(parents=True, exist_ok=True)
+    # Load the same test pattern in one upload instead of issuing 1,176
+    # separate draw commands at startup on software Vulkan.
+    with (game_dir / "checker.bmp").open("wb") as image:
+        stride = (LAYER_W * 3 + 3) & ~3
+        size = stride * LAYER_H
+        image.write(struct.pack("<2sIHHI", b"BM", 54 + size, 0, 0, 54))
+        image.write(struct.pack("<IiiHHIIiiII", 40, LAYER_W, LAYER_H,
+                                1, 24, 0, size, 0, 0, 0, 0))
+        colors = (0xE23A2A, 0x2450DC)
+        for y in reversed(range(LAYER_H)):
+            row = bytearray(stride)
+            for x in range(LAYER_W):
+                rgb = 0xFFFFFF if x % 16 == 0 else colors[(x // 8 + y // 8) % 2]
+                row[3 * x:3 * x + 3] = rgb.to_bytes(3, "little")
+            image.write(row)
     (game_dir / "startup.tjs").write_text(
         SR_SCRIPT.format(W=LAYER_W, H=LAYER_H), encoding="utf-8")
 
@@ -107,6 +113,7 @@ def capture(engine, game_dir, out, tag, args=(), env_extra=None):
         env.update(env_extra)
     log = out / f"{tag}.log"
     command = [str(engine), "--game", str(game_dir), *args]
+    failure = "capture timed out after 120s"
     with open(log, "w", encoding="utf-8") as handle:
         process = subprocess.Popen(
             command, env={**os.environ, **env}, stdout=handle,
@@ -116,11 +123,18 @@ def capture(engine, game_dir, out, tag, args=(), env_extra=None):
         stable_since = None
         while time.monotonic() < deadline:
             size = window.stat().st_size if window.is_file() else -1
+            if process.poll() is not None:
+                if process.returncode == 0 and size > 0:
+                    failure = None
+                else:
+                    failure = f"engine exited before capture (code {process.returncode})"
+                break
             if size > 0:
                 if size == last_size:
                     if stable_since is None:
                         stable_since = time.monotonic()
                     elif time.monotonic() - stable_since >= 0.3:
+                        failure = None
                         break
                 else:
                     stable_since = None
@@ -133,8 +147,9 @@ def capture(engine, game_dir, out, tag, args=(), env_extra=None):
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
-    if not window.is_file():
-        raise RuntimeError(f"{tag}: no window capture (see {log})")
+    if failure:
+        tail = log.read_text(encoding="utf-8", errors="replace")[-4000:]
+        raise RuntimeError(f"{tag}: {failure} (see {log})\n{tail}")
     return window, log
 
 
@@ -240,6 +255,10 @@ def main(argv=None):
         if not (FI_A[0] + 12 < color[0] < FI_B[0] - 12):
             problems.append(f"{name} did not produce an intermediate colour: "
                             f"{color}")
+        # Both input frames share G/B. Sampling a motion field as the next
+        # frame can still give a plausible red value while corrupting G/B.
+        if any(abs(color[i] - FI_A[i]) > 5 for i in (1, 2)):
+            problems.append(f"{name} changed constant colour channels: {color}")
     if metrics_max(fi_log, "fi_frames") == 0:
         problems.append("render metrics did not record interpolated frames")
 

@@ -290,8 +290,12 @@ def main():
             # 原地混合、批量合成与曲面遮罩同时供 Vulkan 与 Metal。
             vulkan_only = False
             if not args.spirv_only and not vulkan_only and not mesh_uniform:
+                # SDL_GPU 按 binding 绑定片元纹理和采样器。SPIRV-Cross 默认按
+                # 首次使用编号，会把 flow warp 的 uMotion 和 uNext 对调。
+                # 计算着色器的多个资源组仍需按下方 SDL_GPU 布局分别重排。
+                bindings = ["--msl-decoration-binding"] if stage == "frag" else []
                 run([args.spirv_cross, spv, "--msl", "--msl-version", "20100",
-                     "--output", msl])
+                     *bindings, "--output", msl])
                 with open(msl, "r", encoding="utf-8") as fh:
                     msl_text = fh.read()
                 if stage == "comp":

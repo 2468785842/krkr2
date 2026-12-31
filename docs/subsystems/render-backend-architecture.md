@@ -262,10 +262,10 @@ HeadlessHost：延迟取帧、GPU 快照/Download、帧哈希
   storage buffer 为 set 1，uniform 为 set 2；MSL 索引由 `gen_shaders.py` 按 uniform、
   只读 storage、读写 storage 的顺序重排。
 
-构建期由 `gen_shaders.py` 生成 SPIR-V，macOS 再生成 MSL；片元资源必须绑定到 set 2/3，
-`binding` 顺序与 C++ 的 `SDL_BindGPUFragmentSamplers`/`SDL_PushGPUFragmentUniformData` 以及
-`spirv-cross` 的 MSL 首次使用顺序手工同步。当前没有反射或自动生成校验，这是易碎的
-手写契约（P2 加反射检查/生成）。平台不生成 DXIL，D3D12 不在支持范围。
+构建期由 `gen_shaders.py` 生成 SPIR-V，macOS 再生成 MSL。片元采样器使用 set 2，uniform 使用 set 3，
+`binding` 编号须与 C++ 的 `SDL_BindGPUFragmentSamplers` 和 `SDL_PushGPUFragmentUniformData` 一致。
+生成片元 MSL 时给 `spirv-cross` 传入 `--msl-decoration-binding`，保留 GLSL 声明的槽位，
+避免按首次使用顺序重新编号。C++ 和 GLSL 之间仍需手工核对。平台不生成 DXIL，D3D12 不在支持范围。
 
 ### 3.4 几何、目标读取、模板与拒绝
 
