@@ -9867,3 +9867,211 @@ TEST_CASE("motion surface GPU vertices match CPU mesh pixels") {
     }
     CHECK(covered > 300);
 }
+
+TEST_CASE("SuperResolution preserves constant colours for FSR1 and Lanczos") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    auto *dev = static_cast<SDL_GPUDevice *>(f.Device.Handle());
+
+    constexpr int sw = 4, sh = 4, dw = 8, dh = 8;
+    std::vector<uint8_t> pixels(static_cast<size_t>(sw) * sh * 4u);
+    for(size_t i = 0; i < pixels.size(); i += 4) {
+        pixels[i] = 30;
+        pixels[i + 1] = 80;
+        pixels[i + 2] = 200;
+        pixels[i + 3] = 255;
+    }
+    Texture source(f.Device, sw, sh, nullptr, 0, true);
+    source.Update(pixels.data(), TVPTextureFormat::RGBA, sw * 4,
+                  tTVPRect(0, 0, sw, sh));
+    REQUIRE(source.Upload());
+    Texture scratch(f.Device, dw, dh, nullptr, 0, false);
+    Texture output(f.Device, dw, dh, nullptr, 0, false);
+    REQUIRE(scratch.EnsureAllocated());
+    REQUIRE(output.EnsureAllocated());
+
+    for(const auto mode : { Device::SuperResolutionMode::Fsr1,
+                            Device::SuperResolutionMode::Lanczos }) {
+        SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+        REQUIRE(cmd != nullptr);
+        REQUIRE(f.Device.SuperResolution(
+            cmd, source.GpuHandle(), sw, sh, scratch.GpuHandle(),
+            output.GpuHandle(), dw, dh, mode, 0.5f));
+        SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        REQUIRE(fence != nullptr);
+        SDL_WaitForGPUFences(dev, true, &fence, 1);
+        SDL_ReleaseGPUFence(dev, fence);
+        REQUIRE(output.Download());
+        for(int y = 0; y < dh; ++y) {
+            const auto *row =
+                static_cast<const uint8_t *>(output.GetScanLineForRead(y));
+            for(int x = 0; x < dw; ++x) {
+                const auto *pixel = row + x * 4;
+                INFO("mode=" << static_cast<int>(mode) << " x=" << x
+                             << " y=" << y << " pixel=" << int(pixel[0]) << ","
+                             << int(pixel[1]) << "," << int(pixel[2]) << ","
+                             << int(pixel[3]));
+                REQUIRE(std::abs(int(pixel[0]) - 30) <= 2);
+                REQUIRE(std::abs(int(pixel[1]) - 80) <= 2);
+                REQUIRE(std::abs(int(pixel[2]) - 200) <= 2);
+                REQUIRE(pixel[3] > 250);
+            }
+        }
+    }
+}
+
+TEST_CASE("SuperResolution output is deterministic and mode dependent") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    auto *dev = static_cast<SDL_GPUDevice *>(f.Device.Handle());
+
+    constexpr int sw = 4, sh = 4, dw = 8, dh = 8;
+    std::vector<uint8_t> pixels(static_cast<size_t>(sw) * sh * 4u);
+    for(int y = 0; y < sh; ++y)
+        for(int x = 0; x < sw; ++x) {
+            auto *p = pixels.data() + (static_cast<size_t>(y) * sw + x) * 4u;
+            const bool edge = x >= 2;
+            p[0] = edge ? 230 : 20;
+            p[1] = edge ? 40 : 210;
+            p[2] = 80;
+            p[3] = 255;
+        }
+    Texture source(f.Device, sw, sh, nullptr, 0, true);
+    source.Update(pixels.data(), TVPTextureFormat::RGBA, sw * 4,
+                  tTVPRect(0, 0, sw, sh));
+    REQUIRE(source.Upload());
+    Texture scratch(f.Device, dw, dh, nullptr, 0, false);
+    Texture output(f.Device, dw, dh, nullptr, 0, false);
+    REQUIRE(scratch.EnsureAllocated());
+    REQUIRE(output.EnsureAllocated());
+
+    const auto render = [&](Device::SuperResolutionMode mode,
+                            float sharpness = 0.5f) {
+        SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+        REQUIRE(cmd != nullptr);
+        REQUIRE(f.Device.SuperResolution(
+            cmd, source.GpuHandle(), sw, sh, scratch.GpuHandle(),
+            output.GpuHandle(), dw, dh, mode, sharpness));
+        SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+        REQUIRE(fence != nullptr);
+        SDL_WaitForGPUFences(dev, true, &fence, 1);
+        SDL_ReleaseGPUFence(dev, fence);
+        REQUIRE(output.Download());
+        std::vector<uint8_t> result(static_cast<size_t>(dw) * dh * 4u);
+        for(int y = 0; y < dh; ++y)
+            std::memcpy(result.data() + static_cast<size_t>(y) * dw * 4u,
+                        output.GetScanLineForRead(y), dw * 4u);
+        output.MarkGpuModified();
+        return result;
+    };
+
+    const auto fsrA = render(Device::SuperResolutionMode::Fsr1);
+    const auto fsrB = render(Device::SuperResolutionMode::Fsr1);
+    const auto lanczos = render(Device::SuperResolutionMode::Lanczos);
+    REQUIRE(fsrA == fsrB);
+    REQUIRE(fsrA != lanczos);
+    REQUIRE(fsrA != render(Device::SuperResolutionMode::Fsr1, 0.0f));
+    for(int y = 1; y < dh; ++y)
+        REQUIRE(std::memcmp(lanczos.data(), lanczos.data() + y * dw * 4,
+                            dw * 4) == 0);
+}
+
+TEST_CASE("FrameInterpolation blends adjacent frames by phase") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    auto *dev = static_cast<SDL_GPUDevice *>(f.Device.Handle());
+
+    constexpr int w = 4, h = 4;
+    std::vector<uint8_t> prevPixels(static_cast<size_t>(w) * h * 4u);
+    std::vector<uint8_t> nextPixels(static_cast<size_t>(w) * h * 4u);
+    for(size_t i = 0; i < prevPixels.size(); i += 4) {
+        prevPixels[i] = 200;
+        prevPixels[i + 1] = 40;
+        prevPixels[i + 2] = 40;
+        prevPixels[i + 3] = 255;
+        nextPixels[i] = 40;
+        nextPixels[i + 1] = 40;
+        nextPixels[i + 2] = 200;
+        nextPixels[i + 3] = 255;
+    }
+    Texture prev(f.Device, w, h, nullptr, 0, true);
+    Texture next(f.Device, w, h, nullptr, 0, true);
+    prev.Update(prevPixels.data(), TVPTextureFormat::RGBA, w * 4,
+                tTVPRect(0, 0, w, h));
+    next.Update(nextPixels.data(), TVPTextureFormat::RGBA, w * 4,
+                tTVPRect(0, 0, w, h));
+    REQUIRE(prev.Upload());
+    REQUIRE(next.Upload());
+    Texture output(f.Device, w, h, nullptr, 0, false);
+    REQUIRE(output.EnsureAllocated());
+    SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+    REQUIRE(cmd != nullptr);
+    REQUIRE(f.Device.FrameInterpolation(cmd, prev.GpuHandle(), next.GpuHandle(),
+                                        output.GpuHandle(), nullptr, w, h, 0.5f,
+                                        false));
+    SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    REQUIRE(fence != nullptr);
+    SDL_WaitForGPUFences(dev, true, &fence, 1);
+    SDL_ReleaseGPUFence(dev, fence);
+    REQUIRE(output.Download());
+    const auto *row =
+        static_cast<const uint8_t *>(output.GetScanLineForRead(0));
+    REQUIRE(std::abs(int(row[0]) - 120) <= 2);
+    REQUIRE(std::abs(int(row[1]) - 40) <= 2);
+    REQUIRE(std::abs(int(row[2]) - 120) <= 2);
+}
+
+TEST_CASE("Flow frame interpolation keeps static content unchanged") {
+    using namespace krkr::sdl::gpu;
+    GpuFixture f;
+    if(!f.Ready())
+        SKIP(f.Why());
+    auto *dev = static_cast<SDL_GPUDevice *>(f.Device.Handle());
+
+    constexpr int w = 16, h = 16;
+    std::vector<uint8_t> prevPixels(static_cast<size_t>(w) * h * 4u);
+    std::vector<uint8_t> nextPixels(static_cast<size_t>(w) * h * 4u);
+    for(size_t i = 0; i < prevPixels.size(); i += 4) {
+        prevPixels[i] = 180;
+        prevPixels[i + 1] = 60;
+        prevPixels[i + 2] = 20;
+        prevPixels[i + 3] = 255;
+        nextPixels[i] = 20;
+        nextPixels[i + 1] = 60;
+        nextPixels[i + 2] = 180;
+        nextPixels[i + 3] = 255;
+    }
+    Texture prev(f.Device, w, h, nullptr, 0, true);
+    Texture next(f.Device, w, h, nullptr, 0, true);
+    prev.Update(prevPixels.data(), TVPTextureFormat::RGBA, w * 4,
+                tTVPRect(0, 0, w, h));
+    next.Update(nextPixels.data(), TVPTextureFormat::RGBA, w * 4,
+                tTVPRect(0, 0, w, h));
+    REQUIRE(prev.Upload());
+    REQUIRE(next.Upload());
+    Texture output(f.Device, w, h, nullptr, 0, false);
+    Texture motion(f.Device, 1, 1, nullptr, 0, false);
+    REQUIRE(output.EnsureAllocated());
+    REQUIRE(motion.EnsureAllocated());
+    SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(dev);
+    REQUIRE(cmd != nullptr);
+    REQUIRE(f.Device.FrameInterpolation(cmd, prev.GpuHandle(), next.GpuHandle(),
+                                        output.GpuHandle(), motion.GpuHandle(),
+                                        w, h, 0.5f, true));
+    SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    REQUIRE(fence != nullptr);
+    SDL_WaitForGPUFences(dev, true, &fence, 1);
+    SDL_ReleaseGPUFence(dev, fence);
+    REQUIRE(output.Download());
+    const auto *row =
+        static_cast<const uint8_t *>(output.GetScanLineForRead(0));
+    REQUIRE(std::abs(int(row[0]) - 100) <= 2);
+    REQUIRE(std::abs(int(row[1]) - 60) <= 2);
+    REQUIRE(std::abs(int(row[2]) - 100) <= 2);
+}

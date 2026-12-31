@@ -84,6 +84,59 @@ namespace krkr::launch {
                                    "unlimited|high|medium|low");
         }
 
+        void applySuperResolution(settings::Settings &settings,
+                                  std::string_view text) {
+            if(text == "off")
+                settings.render.superResolution =
+                    settings::SuperResolutionMode::Off;
+            else if(text == "fsr1")
+                settings.render.superResolution =
+                    settings::SuperResolutionMode::Fsr1;
+            else if(text == "lanczos")
+                settings.render.superResolution =
+                    settings::SuperResolutionMode::Lanczos;
+            else
+                throw invalidValue("--sr-mode", "off|fsr1|lanczos");
+        }
+
+        const char *superResolutionName(settings::SuperResolutionMode mode) {
+            switch(mode) {
+                case settings::SuperResolutionMode::Fsr1:
+                    return "fsr1";
+                case settings::SuperResolutionMode::Lanczos:
+                    return "lanczos";
+                default:
+                    return "off";
+            }
+        }
+
+        void applyFrameInterpolation(settings::Settings &settings,
+                                     std::string_view text) {
+            if(text == "off")
+                settings.render.frameInterpolation =
+                    settings::FrameInterpolationMode::Off;
+            else if(text == "blend")
+                settings.render.frameInterpolation =
+                    settings::FrameInterpolationMode::Blend;
+            else if(text == "flow")
+                settings.render.frameInterpolation =
+                    settings::FrameInterpolationMode::Flow;
+            else
+                throw invalidValue("--fi-mode", "off|blend|flow");
+        }
+
+        const char *
+        frameInterpolationName(settings::FrameInterpolationMode mode) {
+            switch(mode) {
+                case settings::FrameInterpolationMode::Blend:
+                    return "blend";
+                case settings::FrameInterpolationMode::Flow:
+                    return "flow";
+                default:
+                    return "off";
+            }
+        }
+
         std::string readFont(const settings::Settings &settings) {
             return settings.font.defaultFont;
         }
@@ -137,6 +190,38 @@ namespace krkr::launch {
                                                                  : "false");
                   },
                   true },
+                { "sr_mode", "--sr-mode", "MODE", "off|fsr1|lanczos",
+                  "Window super resolution mode (only when upscaling)",
+                  applySuperResolution,
+                  [](const settings::Settings &settings) {
+                      return std::string(
+                          superResolutionName(settings.render.superResolution));
+                  } },
+                { "sr_sharpness", "--sr-sharpness", "FACTOR",
+                  "number from 0 to 1", "Super resolution sharpness",
+                  [](settings::Settings &settings, std::string_view text) {
+                      settings.render.srSharpness =
+                          parseFraction(text, "--sr-sharpness");
+                  },
+                  [](const settings::Settings &settings) {
+                      return floatText(settings.render.srSharpness);
+                  } },
+                { "fi_mode", "--fi-mode", "MODE", "off|blend|flow",
+                  "Overlay video frame interpolation mode",
+                  applyFrameInterpolation,
+                  [](const settings::Settings &settings) {
+                      return std::string(frameInterpolationName(
+                          settings.render.frameInterpolation));
+                  } },
+                { "fi_target", "--fi-target", "N", "60",
+                  "Frame interpolation target rate (only 60 is supported)",
+                  [](settings::Settings &settings, std::string_view text) {
+                      settings.render.fiTarget =
+                          parseInt(text, "--fi-target", 60, 60, "60");
+                  },
+                  [](const settings::Settings &settings) {
+                      return std::to_string(settings.render.fiTarget);
+                  } },
             };
 
 #if defined(TVP_PLATFORM_ANDROID)

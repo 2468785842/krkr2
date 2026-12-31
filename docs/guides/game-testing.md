@@ -139,6 +139,8 @@ tslm 的历史双后端测量（2026-12-08，独立构建 `out/macos/team-verify
 网格缓存与进程 RSS（`rss_bytes`/`rss_peak_bytes`）的当前与峰值字节；`[gpu-stats] summary`
 末尾追加对应 `rawTextureKB`/`rawTexturePeakKB`/`rssKB`/`rssPeakKB`。字段与
 `tools/trace/render_metrics.py` 的基线/对比用法见 [tools/trace/README.md](../../tools/trace/README.md#逐帧渲染观测krkr2_render_metrics)。
+`present` 对象另含超分/补帧观测：`sr_passes`、`sr_cpu_us`、`sr_texture_bytes`、
+`fi_frames`、`fi_passes`、`fi_cpu_us`、`fi_texture_bytes`。
 窗口宿主在 `KRKR2_FRAME_STATS=1` 下每 0.5s 另写 `[frame-rates] fps=… ups=… update_ms=…`。
 实际窗口帧率按采样区间内成功提交交换链的帧数除以实时时长计算。使用单窗口并区分更新次数
 与呈现次数，排除启动和切换场景时段。普通桌面窗口连续绘制 MotionPlayer 时，设 `KRKR2_WINDOW_FRAME_PACING=0`
@@ -640,6 +642,17 @@ python3 tools/trace/window_parity.py --engine <krkr2> --game <game> \
     --output-dir out/video-overlay-wp --frames 60 --env KRKR2_CAPTURE_OVERLAY=1 \
     --window-max-delta 80 --window-max-ratio 0.01
 ```
+
+超分与 overlay 视频补帧的窗口回归：
+
+```sh
+python3 tests/smoke/repros/render_postprocess_repro.py --engine <krkr2> \
+    --output-dir out/render-postprocess
+```
+
+该脚本检查：等尺寸 `--sr-mode=fsr1` 与默认截帧逐像素一致；放大 2 倍时 FSR1/Lanczos
+相对线性呈现有可见变化且重复运行一致；`--fi-mode=blend|flow` 在 1 fps 测试视频的
+两帧之间产生中间色，硬切黑白画面回退当前帧；`KRKR2_RENDER_METRICS=1` 记录 SR/FI 计数。
 
 依据（历史双后端对比口径；software 呈现与 SDL_Renderer 呈现路径均已删除）：GPU 呈现是
 "CPU 先转 RGB 再 Linear 采样"，SDL_Renderer 呈现路径是 SDL 逐 texel 转换后插值，两者只在颜色

@@ -32,6 +32,8 @@ private data class Setting(val key: String, val allowed: String, val default: St
     val presets: List<String>? = when (key) {
         "fps_limit" -> listOf("30", "60", "90", "120", "144", "240")
         "vcursor_scale" -> listOf("0.25", "0.5", "0.75", "1")
+        "sr_sharpness" -> listOf("0", "0.25", "0.5", "0.75", "1")
+        "fi_target" -> listOf("60")
         else -> if ('|' in allowed) allowed.split('|') else null
     }
 
@@ -45,13 +47,28 @@ private data class Setting(val key: String, val allowed: String, val default: St
             "low" -> stringResource(R.string.memory_low)
             else -> value
         }
-        key == "vcursor_scale" -> value.toFloatOrNull()
+        key == "vcursor_scale" || key == "sr_sharpness" -> value.toFloatOrNull()
+            ?.takeIf { it.isFinite() }
             ?.let { "${(it * 100).roundToInt()}%" } ?: value
+        key == "sr_mode" -> when (value) {
+            "off" -> stringResource(R.string.value_off)
+            "fsr1" -> "FSR1"
+            "lanczos" -> "Lanczos"
+            else -> value
+        }
+        key == "fi_mode" -> when (value) {
+            "off" -> stringResource(R.string.value_off)
+            "blend" -> stringResource(R.string.value_blend)
+            "flow" -> stringResource(R.string.value_flow)
+            else -> value
+        }
+        key == "fi_target" -> if (value == "60") "60 Hz" else value
         else -> value
     }
 
     val group = when (key) {
-        "show_fps", "fps_limit", "keep_screen_alive" -> R.string.group_display
+        "show_fps", "fps_limit", "keep_screen_alive",
+        "sr_mode", "sr_sharpness", "fi_mode", "fi_target" -> R.string.group_display
         "default_font", "force_default_font" -> R.string.group_font
         else -> R.string.group_advanced
     }

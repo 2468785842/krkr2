@@ -454,6 +454,30 @@ namespace krkr::sdl::gpu {
             return Blend(kGpuTextureFragMsl, kGpuTextureFragSpirv,
                          kGpuTextureFragSpirvSize);
         }
+        ShaderBlob SrEasuFragmentBlob() {
+            return Blend(kGpuSrEasuFragMsl, kGpuSrEasuFragSpirv,
+                         kGpuSrEasuFragSpirvSize);
+        }
+        ShaderBlob SrRcasFragmentBlob() {
+            return Blend(kGpuSrRcasFragMsl, kGpuSrRcasFragSpirv,
+                         kGpuSrRcasFragSpirvSize);
+        }
+        ShaderBlob SrLanczosFragmentBlob() {
+            return Blend(kGpuSrLanczosFragMsl, kGpuSrLanczosFragSpirv,
+                         kGpuSrLanczosFragSpirvSize);
+        }
+        ShaderBlob FiBlendFragmentBlob() {
+            return Blend(kGpuFiBlendFragMsl, kGpuFiBlendFragSpirv,
+                         kGpuFiBlendFragSpirvSize);
+        }
+        ShaderBlob FiFlowFieldFragmentBlob() {
+            return Blend(kGpuFiFlowFieldFragMsl, kGpuFiFlowFieldFragSpirv,
+                         kGpuFiFlowFieldFragSpirvSize);
+        }
+        ShaderBlob FiFlowWarpFragmentBlob() {
+            return Blend(kGpuFiFlowWarpFragMsl, kGpuFiFlowWarpFragSpirv,
+                         kGpuFiFlowWarpFragSpirvSize);
+        }
         ShaderBlob ResizeFragmentBlob() {
             return Blend(kGpuResizeFragMsl, kGpuResizeFragSpirv,
                          kGpuResizeFragSpirvSize);
@@ -974,6 +998,11 @@ namespace krkr::sdl::gpu {
                     dev,
                     static_cast<SDL_GPUGraphicsPipeline *>(entry.pipeline));
             presentPipelines.clear();
+            for(const auto &entry : postPipelines)
+                SDL_ReleaseGPUGraphicsPipeline(
+                    dev,
+                    static_cast<SDL_GPUGraphicsPipeline *>(entry.pipeline));
+            postPipelines.clear();
             if(presentSampler)
                 SDL_ReleaseGPUSampler(
                     dev, static_cast<SDL_GPUSampler *>(presentSampler));
@@ -9135,6 +9164,20 @@ namespace krkr::sdl::gpu {
                 std::string("pipeline(present) failed: ") + SDL_GetError();
             return false;
         }
+        if(!EnsurePresentSamplers()) {
+            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
+            return false;
+        }
+        presentPipelines.push_back(PresentPipeline{ format, blend, pipeline });
+        return true;
+    }
+
+    bool Device::EnsurePresentSamplers() {
+        auto *dev = static_cast<SDL_GPUDevice *>(device);
+        if(!dev)
+            return false;
+        if(presentSampler && presentLinearSampler)
+            return true;
         const auto makeSampler = [dev](SDL_GPUFilter filter) {
             SDL_GPUSamplerCreateInfo si{};
             si.min_filter = filter;
@@ -9158,10 +9201,84 @@ namespace krkr::sdl::gpu {
                     dev, static_cast<SDL_GPUSampler *>(presentLinearSampler));
             presentSampler = nullptr;
             presentLinearSampler = nullptr;
-            SDL_ReleaseGPUGraphicsPipeline(dev, pipeline);
             return false;
         }
-        presentPipelines.push_back(PresentPipeline{ format, blend, pipeline });
+        return true;
+    }
+
+    bool Device::EnsurePostPipeline(unsigned format, int kind) {
+        auto *dev = static_cast<SDL_GPUDevice *>(device);
+        if(!dev || !format) {
+            lastError = "post process target format is unknown";
+            return false;
+        }
+        for(const auto &entry : postPipelines)
+            if(entry.format == format && entry.kind == kind)
+                return true;
+        if(!EnsurePresentSamplers())
+            return false;
+        ShaderBlob fsBlob{};
+        Uint32 samplers = 1;
+        Uint32 uniforms = 1;
+        switch(kind) {
+            case 0:
+                fsBlob = SrEasuFragmentBlob();
+                break;
+            case 1:
+                fsBlob = SrRcasFragmentBlob();
+                break;
+            case 2:
+                fsBlob = SrLanczosFragmentBlob();
+                uniforms = 2;
+                break;
+            case 3:
+                fsBlob = FiBlendFragmentBlob();
+                samplers = 2;
+                break;
+            case 4:
+                fsBlob = FiFlowFieldFragmentBlob();
+                samplers = 2;
+                break;
+            case 5:
+                fsBlob = FiFlowWarpFragmentBlob();
+                samplers = 3;
+                break;
+            default:
+                lastError = "unknown post process pipeline kind";
+                return false;
+        }
+        SDL_GPUShader *vs = CreateShader(dev, SDL_GPU_SHADERSTAGE_VERTEX,
+                                         PresentVertexBlob(), 0, lastError);
+        SDL_GPUShader *fs = CreateShader(dev, SDL_GPU_SHADERSTAGE_FRAGMENT,
+                                         fsBlob, samplers, lastError, uniforms);
+        if(!vs || !fs) {
+            if(vs)
+                SDL_ReleaseGPUShader(dev, vs);
+            if(fs)
+                SDL_ReleaseGPUShader(dev, fs);
+            return false;
+        }
+        SDL_GPUGraphicsPipelineCreateInfo pipe{};
+        pipe.vertex_shader = vs;
+        pipe.fragment_shader = fs;
+        pipe.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        pipe.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        pipe.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        pipe.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+        SDL_GPUColorTargetDescription color{};
+        color.format = static_cast<SDL_GPUTextureFormat>(format);
+        color.blend_state.enable_blend = false;
+        pipe.target_info.color_target_descriptions = &color;
+        pipe.target_info.num_color_targets = 1;
+        SDL_GPUGraphicsPipeline *pipeline =
+            CreateGraphicsPipelineMeasured(dev, &pipe);
+        SDL_ReleaseGPUShader(dev, vs);
+        SDL_ReleaseGPUShader(dev, fs);
+        if(!pipeline) {
+            lastError = std::string("pipeline(post) failed: ") + SDL_GetError();
+            return false;
+        }
+        postPipelines.push_back(PostPipeline{ format, kind, pipeline });
         return true;
     }
 
@@ -9245,6 +9362,239 @@ namespace krkr::sdl::gpu {
         const PresentRect rect{ dstX, dstY, dstW, dstH };
         return PresentInto(commandBuffer, sourceTexture, target, rect, rect,
                            PresentFilter::Linear, false);
+    }
+
+    bool Device::SuperResolution(void *commandBuffer, void *sourceTexture,
+                                 int srcW, int srcH, void *scratchTexture,
+                                 void *outputTexture, int dstW, int dstH,
+                                 SuperResolutionMode mode, float sharpness) {
+        if(!Valid() || !commandBuffer || !sourceTexture || !scratchTexture ||
+           !outputTexture || srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0)
+            return false;
+        auto *cmd = static_cast<SDL_GPUCommandBuffer *>(commandBuffer);
+        if(!EnsurePresentSamplers())
+            return false;
+        const auto nearest = static_cast<SDL_GPUSampler *>(presentSampler);
+        const auto linear = static_cast<SDL_GPUSampler *>(presentLinearSampler);
+        (void)linear;
+        const unsigned rgba = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        const auto encode = [&](int kind, void *target, int viewW, int viewH,
+                                SDL_GPUTextureSamplerBinding *bindings,
+                                Uint32 bindingCount, const float *params0,
+                                const float *params1) {
+            if(!EnsurePostPipeline(rgba, kind))
+                return false;
+            void *pipeline = nullptr;
+            for(const auto &entry : postPipelines)
+                if(entry.format == rgba && entry.kind == kind)
+                    pipeline = entry.pipeline;
+            if(!pipeline)
+                return false;
+            SDL_PushGPUFragmentUniformData(cmd, 0, params0, 16);
+            if(params1)
+                SDL_PushGPUFragmentUniformData(cmd, 1, params1, 16);
+            SDL_GPUColorTargetInfo info{};
+            info.texture = static_cast<SDL_GPUTexture *>(target);
+            info.load_op = SDL_GPU_LOADOP_DONT_CARE;
+            info.store_op = SDL_GPU_STOREOP_STORE;
+            SDL_GPURenderPass *pass =
+                frame_stats::BeginGPURenderPass(cmd, &info, 1, nullptr);
+            if(!pass)
+                return false;
+            SDL_GPUViewport viewport{ 0.0f,
+                                      0.0f,
+                                      static_cast<float>(viewW),
+                                      static_cast<float>(viewH),
+                                      0.0f,
+                                      1.0f };
+            SDL_SetGPUViewport(pass, &viewport);
+            SDL_Rect scissor{ 0, 0, viewW, viewH };
+            SDL_SetGPUScissor(pass, &scissor);
+            SDL_BindGPUGraphicsPipeline(
+                pass, static_cast<SDL_GPUGraphicsPipeline *>(pipeline));
+            SDL_BindGPUFragmentSamplers(pass, 0, bindings, bindingCount);
+            frame_stats::DrawGPUPrimitives(pass, 6, 1, 0, 0);
+            SDL_EndGPURenderPass(pass);
+            return true;
+        };
+        if(mode == SuperResolutionMode::Fsr1) {
+            const bool sharpen = sharpness > 0.0f;
+            void *easuTarget = sharpen ? scratchTexture : outputTexture;
+            SDL_GPUTextureSamplerBinding bindings[1] = {
+                { static_cast<SDL_GPUTexture *>(sourceTexture), nearest }
+            };
+            const float easuParams[4] = { static_cast<float>(srcW),
+                                          static_cast<float>(srcH),
+                                          static_cast<float>(dstW),
+                                          static_cast<float>(dstH) };
+            if(!encode(0, easuTarget, dstW, dstH, bindings, 1, easuParams,
+                       nullptr))
+                return false;
+            if(!sharpen)
+                return true;
+            SDL_GPUTextureSamplerBinding rcasBindings[1] = {
+                { static_cast<SDL_GPUTexture *>(scratchTexture), nearest }
+            };
+            const float factor = sharpness >= 1.0f
+                ? 1.0f
+                : std::exp2(-(2.0f * (1.0f - sharpness)));
+            const float rcasParams[4] = { factor, 0.0f, 0.0f, 0.0f };
+            return encode(1, outputTexture, dstW, dstH, rcasBindings, 1,
+                          rcasParams, nullptr);
+        }
+        // Lanczos2：水平趟写到 scratch 的 dstW x srcH，再垂直趟写到 output。
+        SDL_GPUTextureSamplerBinding horizontal[1] = {
+            { static_cast<SDL_GPUTexture *>(sourceTexture), nearest }
+        };
+        const float hSize[4] = { static_cast<float>(srcW),
+                                 static_cast<float>(srcH),
+                                 static_cast<float>(dstW),
+                                 static_cast<float>(srcH) };
+        const float hDir[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+        if(!encode(2, scratchTexture, dstW, srcH, horizontal, 1, hSize, hDir))
+            return false;
+        SDL_GPUTextureSamplerBinding vertical[1] = {
+            { static_cast<SDL_GPUTexture *>(scratchTexture), nearest }
+        };
+        const float vSize[4] = { static_cast<float>(dstW),
+                                 static_cast<float>(srcH),
+                                 static_cast<float>(dstW),
+                                 static_cast<float>(dstH) };
+        const float vDir[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
+        return encode(2, outputTexture, dstW, dstH, vertical, 1, vSize, vDir);
+    }
+
+    bool Device::FrameInterpolation(void *commandBuffer, void *prevTexture,
+                                    void *nextTexture, void *dstTexture,
+                                    void *motionTexture, int width, int height,
+                                    float phase, bool flow) {
+        if(!Valid() || !commandBuffer || !prevTexture || !nextTexture ||
+           !dstTexture || width <= 0 || height <= 0 || !EnsurePresentSamplers())
+            return false;
+        auto *cmd = static_cast<SDL_GPUCommandBuffer *>(commandBuffer);
+        const auto nearest = static_cast<SDL_GPUSampler *>(presentSampler);
+        const auto linear = static_cast<SDL_GPUSampler *>(presentLinearSampler);
+        const unsigned rgba8 = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        if(flow) {
+            constexpr int blockSize = 16;
+            constexpr int searchRadius = 12;
+            if(!motionTexture || !EnsurePostPipeline(rgba8, 4))
+                return false;
+            const int motionW = (width + blockSize - 1) / blockSize;
+            const int motionH = (height + blockSize - 1) / blockSize;
+            {
+                void *pipeline = nullptr;
+                for(const auto &entry : postPipelines)
+                    if(entry.format == rgba8 && entry.kind == 4)
+                        pipeline = entry.pipeline;
+                if(!pipeline)
+                    return false;
+                const float params[4] = { static_cast<float>(width),
+                                          static_cast<float>(height),
+                                          static_cast<float>(blockSize),
+                                          static_cast<float>(searchRadius) };
+                SDL_PushGPUFragmentUniformData(cmd, 0, params, 16);
+                SDL_GPUColorTargetInfo info{};
+                info.texture = static_cast<SDL_GPUTexture *>(motionTexture);
+                info.load_op = SDL_GPU_LOADOP_DONT_CARE;
+                info.store_op = SDL_GPU_STOREOP_STORE;
+                SDL_GPURenderPass *pass =
+                    frame_stats::BeginGPURenderPass(cmd, &info, 1, nullptr);
+                if(!pass)
+                    return false;
+                SDL_GPUViewport viewport{ 0.0f,
+                                          0.0f,
+                                          static_cast<float>(motionW),
+                                          static_cast<float>(motionH),
+                                          0.0f,
+                                          1.0f };
+                SDL_SetGPUViewport(pass, &viewport);
+                SDL_Rect scissor{ 0, 0, motionW, motionH };
+                SDL_SetGPUScissor(pass, &scissor);
+                SDL_BindGPUGraphicsPipeline(
+                    pass, static_cast<SDL_GPUGraphicsPipeline *>(pipeline));
+                SDL_GPUTextureSamplerBinding bindings[2] = {
+                    { static_cast<SDL_GPUTexture *>(prevTexture), nearest },
+                    { static_cast<SDL_GPUTexture *>(nextTexture), nearest }
+                };
+                SDL_BindGPUFragmentSamplers(pass, 0, bindings, 2);
+                frame_stats::DrawGPUPrimitives(pass, 6, 1, 0, 0);
+                SDL_EndGPURenderPass(pass);
+            }
+            if(!EnsurePostPipeline(rgba8, 5))
+                return false;
+            void *pipeline = nullptr;
+            for(const auto &entry : postPipelines)
+                if(entry.format == rgba8 && entry.kind == 5)
+                    pipeline = entry.pipeline;
+            if(!pipeline)
+                return false;
+            const float params[4] = { phase, 0.0f, 0.0f, 0.0f };
+            SDL_PushGPUFragmentUniformData(cmd, 0, params, 16);
+            SDL_GPUColorTargetInfo info{};
+            info.texture = static_cast<SDL_GPUTexture *>(dstTexture);
+            info.load_op = SDL_GPU_LOADOP_DONT_CARE;
+            info.store_op = SDL_GPU_STOREOP_STORE;
+            SDL_GPURenderPass *pass =
+                frame_stats::BeginGPURenderPass(cmd, &info, 1, nullptr);
+            if(!pass)
+                return false;
+            SDL_GPUViewport viewport{ 0.0f,
+                                      0.0f,
+                                      static_cast<float>(width),
+                                      static_cast<float>(height),
+                                      0.0f,
+                                      1.0f };
+            SDL_SetGPUViewport(pass, &viewport);
+            SDL_Rect scissor{ 0, 0, width, height };
+            SDL_SetGPUScissor(pass, &scissor);
+            SDL_BindGPUGraphicsPipeline(
+                pass, static_cast<SDL_GPUGraphicsPipeline *>(pipeline));
+            SDL_GPUTextureSamplerBinding bindings[3] = {
+                { static_cast<SDL_GPUTexture *>(prevTexture), linear },
+                { static_cast<SDL_GPUTexture *>(nextTexture), linear },
+                { static_cast<SDL_GPUTexture *>(motionTexture), linear }
+            };
+            SDL_BindGPUFragmentSamplers(pass, 0, bindings, 3);
+            frame_stats::DrawGPUPrimitives(pass, 6, 1, 0, 0);
+            SDL_EndGPURenderPass(pass);
+            return true;
+        }
+        if(!EnsurePostPipeline(rgba8, 3))
+            return false;
+        void *pipeline = nullptr;
+        for(const auto &entry : postPipelines)
+            if(entry.format == rgba8 && entry.kind == 3)
+                pipeline = entry.pipeline;
+        if(!pipeline)
+            return false;
+        const float params[4] = { phase, 0.0f, 0.0f, 0.0f };
+        SDL_PushGPUFragmentUniformData(cmd, 0, params, 16);
+        SDL_GPUColorTargetInfo info{};
+        info.texture = static_cast<SDL_GPUTexture *>(dstTexture);
+        info.load_op = SDL_GPU_LOADOP_DONT_CARE;
+        info.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass *pass =
+            frame_stats::BeginGPURenderPass(cmd, &info, 1, nullptr);
+        if(!pass)
+            return false;
+        SDL_GPUViewport viewport{
+            0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height),
+            0.0f, 1.0f
+        };
+        SDL_SetGPUViewport(pass, &viewport);
+        SDL_Rect scissor{ 0, 0, width, height };
+        SDL_SetGPUScissor(pass, &scissor);
+        SDL_BindGPUGraphicsPipeline(
+            pass, static_cast<SDL_GPUGraphicsPipeline *>(pipeline));
+        SDL_GPUTextureSamplerBinding bindings[2] = {
+            { static_cast<SDL_GPUTexture *>(prevTexture), linear },
+            { static_cast<SDL_GPUTexture *>(nextTexture), linear }
+        };
+        SDL_BindGPUFragmentSamplers(pass, 0, bindings, 2);
+        frame_stats::DrawGPUPrimitives(pass, 6, 1, 0, 0);
+        SDL_EndGPURenderPass(pass);
+        return true;
     }
 } // namespace krkr::sdl::gpu
 

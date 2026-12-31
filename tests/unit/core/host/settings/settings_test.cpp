@@ -12,6 +12,10 @@ TEST_CASE("composed settings keep live defaults", "[settings]") {
     const Settings settings;
     // t5：渲染后端只有 GPU，RenderSettings 不再有 renderer 选择项。
     REQUIRE_FALSE(settings.render.showFps);
+    REQUIRE(settings.render.superResolution == SuperResolutionMode::Off);
+    REQUIRE(settings.render.srSharpness == 0.5f);
+    REQUIRE(settings.render.frameInterpolation == FrameInterpolationMode::Off);
+    REQUIRE(settings.render.fiTarget == 60);
     REQUIRE(settings.font.defaultFont.empty());
     REQUIRE_FALSE(settings.font.forceDefaultFont);
     REQUIRE(settings.locale.userLanguage.empty());

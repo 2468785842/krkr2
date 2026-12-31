@@ -66,6 +66,7 @@ HEADER_TEMPLATE = base64.b64decode(
     "TElTVMAAAABoZHJsYXZpaDgAAADCogAAAGADAAAAAAAQAAAAIAEAAAAAAAABAAAAACQAAGAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAExJU1R0AAAAc3RybHN0cmg4AAAAdmlkc1lWMTIAAAAAAAAAAAEAAAAYAAAAAAAAACABAAAAJAAA/////wAAAAAAAAAAAAAAAGAAQABzdHJmKAAAACgAAABgAAAAQAAAAAEADABZVjEyACQAAAAAAAAAAAAAAAAAAAAAAAA=")
 
 FRAMES_OFFSET = 36   # avih.dwTotalFrames, relative to the template
+MICROSEC_OFFSET = 20 # avih.dwMicroSecPerFrame, relative to the template
 RIFF_SIZE_OFFSET = 4
 
 
@@ -93,6 +94,40 @@ def write_avi(path, frames, fps, left_rgb, right_rgb, width=96, height=64):
     riff = b"RIFF" + struct.pack("<I", len(body)) + body
     Path(path).write_bytes(riff)
     return len(riff), len(frame)
+
+
+def write_avi_pairs(path, pairs, fps, width=96, height=64):
+    """Write one frame per (left_rgb, right_rgb) pair with a patched frame rate.
+
+    The original write_avi keeps the embedded template's 24 fps metadata.
+    Frame-interpolation fixtures need a low, known source rate so the capture
+    lands between two source frames.
+    """
+    if (width, height) != (96, 64):
+        raise SystemExit("header template is 96x64; regenerate it for other sizes")
+    if not pairs:
+        raise SystemExit("at least one frame pair is required")
+    frames = [frame_yv12(width, height, left, right)
+              for left, right in pairs]
+    header = bytearray(HEADER_TEMPLATE)
+    struct.pack_into("<I", header, FRAMES_OFFSET, len(frames))
+    struct.pack_into("<I", header, MICROSEC_OFFSET, int(round(1000000 / fps)))
+    movi_payload = b""
+    index = []
+    offset = 4
+    for frame in frames:
+        entry = chunk(b"00db", frame)
+        index.append((b"00db", offset, len(frame)))
+        movi_payload += entry
+        offset += len(entry)
+    movi = chunk(b"LIST", b"movi" + movi_payload)
+    idx1 = chunk(b"idx1", b"".join(
+        struct.pack("<4sIII", tag, 0x10, start, size)
+        for tag, start, size in index))
+    body = b"AVI " + bytes(header) + movi + idx1
+    riff = b"RIFF" + struct.pack("<I", len(body)) + body
+    Path(path).write_bytes(riff)
+    return len(riff), len(frames[0])
 
 
 def main(argv=None):

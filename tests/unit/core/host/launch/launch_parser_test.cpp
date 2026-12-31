@@ -201,6 +201,45 @@ TEST_CASE("show fps is a cross-platform boolean render flag", "[launch]") {
                       std::invalid_argument);
 }
 
+TEST_CASE("super resolution and frame interpolation settings validate values",
+          "[launch]") {
+    const auto defaults = Parse({ "demo" });
+    REQUIRE(defaults.render.superResolution ==
+            krkr::settings::SuperResolutionMode::Off);
+    REQUIRE(defaults.render.srSharpness == 0.5f);
+    REQUIRE(defaults.render.frameInterpolation ==
+            krkr::settings::FrameInterpolationMode::Off);
+    REQUIRE(defaults.render.fiTarget == 60);
+
+    const auto fsr = Parse({ "demo", "--sr-mode=fsr1", "--sr-sharpness=0.75",
+                             "--fi-mode=blend", "--fi-target=60" });
+    REQUIRE(fsr.render.superResolution ==
+            krkr::settings::SuperResolutionMode::Fsr1);
+    REQUIRE(fsr.render.srSharpness == 0.75f);
+    REQUIRE(fsr.render.frameInterpolation ==
+            krkr::settings::FrameInterpolationMode::Blend);
+
+    const auto lanczos =
+        Parse({ "demo", "--sr-mode", "lanczos", "--fi-mode", "flow" });
+    REQUIRE(lanczos.render.superResolution ==
+            krkr::settings::SuperResolutionMode::Lanczos);
+    REQUIRE(lanczos.render.frameInterpolation ==
+            krkr::settings::FrameInterpolationMode::Flow);
+
+    for(const char *invalid :
+        { "--sr-mode=anime4k", "--sr-mode=", "--sr-sharpness=1.5",
+          "--sr-sharpness=-0.1", "--fi-mode=offf", "--fi-target=120" })
+        REQUIRE_THROWS_AS(Parse({ "demo", invalid }), std::invalid_argument);
+
+    const auto schema = ListSettings();
+    REQUIRE(schema.find("sr_mode\t--sr-mode\toff|fsr1|lanczos\toff") !=
+            std::string::npos);
+    REQUIRE(schema.find("sr_sharpness\t--sr-sharpness\t") != std::string::npos);
+    REQUIRE(schema.find("fi_mode\t--fi-mode\toff|blend|flow\toff") !=
+            std::string::npos);
+    REQUIRE(schema.find("fi_target\t--fi-target\t60\t60") != std::string::npos);
+}
+
 TEST_CASE("desktop language alias wins over user language", "[launch][i18n]") {
     const auto parsed = Parse(
         { "--game", "demo", "--language", "zh-CN", "--user-language=en_us" });

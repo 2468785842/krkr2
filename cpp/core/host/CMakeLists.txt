@@ -140,7 +140,13 @@ set(SDLGPU_SHADER_SOURCES
     ${SDLGPU_PATH}/shaders/gpu_warp.vert
     ${SDLGPU_PATH}/shaders/gpu_warp.frag
     ${SDLGPU_PATH}/shaders/gpu_patch9.frag
-    ${SDLGPU_PATH}/shaders/gpu_gauss.frag)
+    ${SDLGPU_PATH}/shaders/gpu_gauss.frag
+    ${SDLGPU_PATH}/shaders/gpu_sr_easu.frag
+    ${SDLGPU_PATH}/shaders/gpu_sr_rcas.frag
+    ${SDLGPU_PATH}/shaders/gpu_sr_lanczos.frag
+    ${SDLGPU_PATH}/shaders/gpu_fi_blend.frag
+    ${SDLGPU_PATH}/shaders/gpu_fi_flow_field.frag
+    ${SDLGPU_PATH}/shaders/gpu_fi_flow_warp.frag)
 set(MOTION_SHADER_SOURCES
     ${MOTION_SHADER_DIR}/gpu_motion_cut.frag
     ${MOTION_SHADER_DIR}/gpu_motionmask.frag

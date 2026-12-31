@@ -705,6 +705,13 @@ namespace krkr::render_metrics {
         std::int64_t intervalNs = 0;
         std::int64_t maxIntervalNs = 0;
         unsigned intervals = 0;
+        unsigned srPasses = 0;
+        std::int64_t srCpuNs = 0;
+        unsigned long long srTextureBytes = 0;
+        unsigned fiFrames = 0;
+        unsigned fiPasses = 0;
+        std::int64_t fiCpuNs = 0;
+        unsigned long long fiTextureBytes = 0;
     };
 
     struct Counters {
@@ -999,6 +1006,27 @@ namespace krkr::render_metrics {
             ++current->present.intervals;
         }
         lastPresentNs = now;
+    }
+
+    inline void RecordSuperResolution(unsigned passes, std::int64_t cpuNs,
+                                      unsigned long long textureBytes) {
+        if(!current)
+            return;
+        current->present.srPasses += passes;
+        current->present.srCpuNs += cpuNs;
+        current->present.srTextureBytes = textureBytes;
+    }
+
+    inline void RecordFrameInterpolation(bool ran, unsigned passes,
+                                         std::int64_t cpuNs,
+                                         unsigned long long textureBytes) {
+        if(!current)
+            return;
+        if(ran)
+            ++current->present.fiFrames;
+        current->present.fiPasses += passes;
+        current->present.fiCpuNs += cpuNs;
+        current->present.fiTextureBytes = textureBytes;
     }
 
     template <typename Fn, typename OnEnabled>
@@ -1350,6 +1378,20 @@ namespace krkr::render_metrics {
                                          : 0);
         json += ",\"interval_max_us\":";
         AppendMicros(json, s.present.maxIntervalNs);
+        json += ",\"sr_passes\":";
+        json += std::to_string(s.present.srPasses);
+        json += ",\"sr_cpu_us\":";
+        AppendMicros(json, s.present.srCpuNs);
+        json += ",\"sr_texture_bytes\":";
+        json += std::to_string(s.present.srTextureBytes);
+        json += ",\"fi_frames\":";
+        json += std::to_string(s.present.fiFrames);
+        json += ",\"fi_passes\":";
+        json += std::to_string(s.present.fiPasses);
+        json += ",\"fi_cpu_us\":";
+        AppendMicros(json, s.present.fiCpuNs);
+        json += ",\"fi_texture_bytes\":";
+        json += std::to_string(s.present.fiTextureBytes);
         json += "},\"memory\":{\"texture_bytes\":";
         json += std::to_string(processMemory.textureBytes);
         json += ",\"texture_peak_bytes\":";

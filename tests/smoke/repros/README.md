@@ -60,5 +60,6 @@ Linux CI 的构建往往没有可用 GPU 路径，这类行永远不会出现—
 | `colored_glyph_repro` | 默认 ctest `colored-glyph-runtime`（彩色字形在 ltAlpha/ltAddAlpha/ltOpaque 三种 DrawFace 上的 GPU 合成与接管日志） |
 | `fillcolor_opa_repro` | 默认 ctest `fillcolor-opa-runtime`（不透明图层 colorRect 的 opa 取值与可复现性） |
 | `text_clip_alpha_repro` | 默认 ctest `text-clip-alpha-runtime`（alpha 图层文字路径：合成帧里裁剪行/参考行逐列比对） |
+| `render_postprocess_repro.py` | 默认 ctest `render-postprocess-runtime`（等尺寸、放大、插帧、硬切与统计） |
 
 未覆盖且仍需要人工执行的：`focus_repro`、`interaction_repro`、`pointer_*`、`text_repro`、`video_repro`。

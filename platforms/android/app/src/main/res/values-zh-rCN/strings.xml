@@ -31,6 +31,13 @@
     <string name="setting_memusage">内存使用策略</string>
     <string name="setting_virtual_mouse">键盘和手柄光标</string>
     <string name="setting_vcursor_scale">虚拟光标大小</string>
+    <string name="setting_sr_mode">超分辨率</string>
+    <string name="setting_sr_sharpness">超分锐化</string>
+    <string name="setting_fi_mode">视频补帧</string>
+    <string name="setting_fi_target">补帧目标帧率</string>
+    <string name="value_off">关闭</string>
+    <string name="value_blend">混合</string>
+    <string name="value_flow">运动补偿</string>
     <string name="library">游戏库</string>
     <string name="favorites">收藏</string>
     <string name="preferences">设置</string>

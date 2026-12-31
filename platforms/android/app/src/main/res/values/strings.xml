@@ -32,6 +32,13 @@
     <string name="setting_memusage">Memory usage</string>
     <string name="setting_virtual_mouse">Keyboard and gamepad cursor</string>
     <string name="setting_vcursor_scale">Virtual cursor size</string>
+    <string name="setting_sr_mode">Super resolution</string>
+    <string name="setting_sr_sharpness">Super resolution sharpness</string>
+    <string name="setting_fi_mode">Video frame interpolation</string>
+    <string name="setting_fi_target">Frame interpolation target</string>
+    <string name="value_off">Off</string>
+    <string name="value_blend">Blend</string>
+    <string name="value_flow">Motion flow</string>
     <string name="library">Library</string>
     <string name="favorites">Favorites</string>
     <string name="preferences">Settings</string>

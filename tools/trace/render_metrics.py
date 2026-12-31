@@ -49,6 +49,13 @@ DEFAULT_FIELDS = (
     "present.interval_avg_us",
     "present.interval_max_us",
     "present.acquire_us",
+    "present.sr_passes",
+    "present.sr_cpu_us",
+    "present.sr_texture_bytes",
+    "present.fi_frames",
+    "present.fi_passes",
+    "present.fi_cpu_us",
+    "present.fi_texture_bytes",
 )
 
 

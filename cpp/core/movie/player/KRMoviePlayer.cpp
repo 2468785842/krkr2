@@ -1,4 +1,6 @@
 #include <cassert>
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <thread>
 
@@ -147,10 +149,10 @@ void TVPMoviePlayer::GetEnableVideoStreamNum(long *num) {
 
 int TVPMoviePlayer::WaitForBuffer(volatile std::atomic_bool &bStop,
                                   int timeout) {
+    std::unique_lock<std::mutex> lk(m_mtxPicture);
     int remainBuf = MAX_BUFFER_COUNT - m_usedPicture;
     if(remainBuf > 0)
         return remainBuf;
-    std::unique_lock<std::mutex> lk(m_mtxPicture);
     while(!bStop && MAX_BUFFER_COUNT <= m_usedPicture && timeout > 0) {
         timeout -= 10;
         m_condPicture.wait_for(lk, std::chrono::milliseconds(10));
@@ -165,6 +167,10 @@ void TVPMoviePlayer::Flush() {
     }
     m_curpts = 0.0;
     m_usedPicture = 0;
+    // The decoder may flush while Present still borrows the overlay planes.
+    // Only the presentation thread can release its retained frames.
+    m_discardHistory = true;
+    m_condPicture.notify_all();
 }
 
 void TVPMoviePlayer::FrameMove() { m_pPlayer->FrameMove(); }
@@ -180,12 +186,13 @@ int TVPMoviePlayer::AddVideoPicture(DVDVideoPicture &pic, int index) {
     if(pic.pts == DVD_NOPTS_VALUE)
         return 0;
 
-    if(m_usedPicture >= MAX_BUFFER_COUNT) {
+    {
         std::unique_lock<std::mutex> lk(m_mtxPicture);
-        m_condPicture.wait(lk);
+        if(m_usedPicture >= MAX_BUFFER_COUNT)
+            m_condPicture.wait(lk);
+        if(m_usedPicture >= MAX_BUFFER_COUNT)
+            return -1;
     }
-    if(m_usedPicture >= MAX_BUFFER_COUNT)
-        return -1;
 
     int width = pic.iWidth, height = pic.iHeight;
     // YUV data passthrough
@@ -220,6 +227,7 @@ int TVPMoviePlayer::AddVideoPicture(DVDVideoPicture &pic, int index) {
             picbuf.yuv[i] = yuvdata[i];
         }
         picbuf.pts = pic.pts / DVD_TIME_BASE;
+        picbuf.serial = ++m_pictureSerial;
         ++m_usedPicture;
         return MAX_BUFFER_COUNT - m_usedPicture;
     }
@@ -228,11 +236,33 @@ int TVPMoviePlayer::AddVideoPicture(DVDVideoPicture &pic, int index) {
 VideoPresentOverlay::~VideoPresentOverlay() = default;
 
 void VideoPresentOverlay::PresentPicture(float dt) {
-    BitmapPicture pic;
-    if(!m_usedPicture) {
+    if(m_presentation &&
+       m_presentation->Interpolation() !=
+           krkr::video::FrameInterpolationMode::Off) {
+        PresentPictureInterpolated(dt);
         return;
-    } else {
+    }
+    PresentPictureLegacy(dt);
+}
+
+void VideoPresentOverlay::SetPosition(uint64_t tick) {
+    m_current.Clear();
+    m_next.Clear();
+    TVPMoviePlayer::SetPosition(tick);
+}
+
+void VideoPresentOverlay::SetFrame(int f) {
+    m_current.Clear();
+    m_next.Clear();
+    TVPMoviePlayer::SetFrame(f);
+}
+
+void VideoPresentOverlay::PresentPictureLegacy(float dt) {
+    BitmapPicture pic;
+    {
         std::lock_guard<std::mutex> lk(m_mtxPicture);
+        if(!m_usedPicture)
+            return;
         BitmapPicture &picbuf = m_picture[m_curPicture];
         // check pts
         if(m_curpts == 0.0) {
@@ -263,6 +293,96 @@ void VideoPresentOverlay::PresentPicture(float dt) {
     const auto &bounds = GetBounds();
     m_presentation->Present(
         { pic.data[0], pic.data[1], pic.data[2], pic.width, pic.height },
+        nullptr, {},
+        { bounds.left, bounds.top, bounds.get_width(), bounds.get_height() });
+}
+
+void VideoPresentOverlay::PresentPictureInterpolated(float dt) {
+    (void)dt;
+    const double speed = m_pPlayer ? m_pPlayer->GetSpeed() : 0.0;
+    const bool running = m_pPlayer && speed != 0.0 && !m_pPlayer->IsStop();
+    const double clock =
+        m_pPlayer ? m_pPlayer->GetClock() / DVD_TIME_BASE : 0.0;
+    double time = clock;
+    bool progressed = false;
+    {
+        std::lock_guard<std::mutex> lk(m_mtxPicture);
+        if(m_discardHistory) {
+            m_current.Clear();
+            m_next.Clear();
+            m_discardHistory = false;
+        }
+        if(!std::isfinite(time))
+            time = m_curpts;
+        const auto takeNext = [&]() {
+            if(!m_next.data[0] && m_usedPicture > 0) {
+                m_next.Clear();
+                m_picture[m_curPicture].swap(m_next);
+                m_curPicture = (m_curPicture + 1) & (MAX_BUFFER_COUNT - 1);
+                --m_usedPicture;
+                m_condPicture.notify_all();
+            }
+        };
+        // 大幅回退（seek/循环）时丢弃旧时间线上的历史帧。
+        if(m_current.data[0] && time + 0.25 < m_current.pts) {
+            m_current.Clear();
+            m_next.Clear();
+        }
+        takeNext();
+        if(!m_current.data[0] && m_next.data[0]) {
+            m_current.swap(m_next);
+            progressed = true;
+            takeNext();
+        }
+        if(m_current.data[0]) {
+            if(time < m_current.pts)
+                time = m_current.pts;
+            while(m_next.data[0] && m_next.pts <= time + 1e-6) {
+                m_current.swap(m_next);
+                m_next.Clear();
+                progressed = true;
+                takeNext();
+            }
+        }
+    }
+    if(!m_current.data[0])
+        return;
+    if(progressed)
+        FrameMove();
+    m_presentation->SetVisible(Visible);
+    if(!Visible)
+        return;
+
+    double duration = 1.0 / 30.0;
+    const double fps = m_pPlayer ? m_pPlayer->GetFPS() : 0.0;
+    if(std::isfinite(fps) && fps > 0.0)
+        duration = 1.0 / fps;
+    krkr::video::FrameTiming timing;
+    timing.pts = m_current.pts;
+    timing.time = time;
+    if(m_next.data[0])
+        timing.nextPts = std::max(m_current.pts + 1e-6, m_next.pts);
+    else
+        timing.nextPts = m_current.pts + duration;
+    timing.hasNext = m_next.data[0] != nullptr;
+    timing.running = running;
+    if(timing.hasNext && timing.nextPts > timing.pts) {
+        const double phase =
+            (time - timing.pts) / (timing.nextPts - timing.pts);
+        timing.phase = static_cast<float>(std::clamp(phase, 0.0, 1.0));
+    }
+    const auto frameOf = [](const BitmapPicture &pic) {
+        return krkr::video::Yuv420Frame{ pic.yuv[0], pic.yuv[1], pic.yuv[2],
+                                         pic.width,  pic.height, pic.serial,
+                                         pic.pts };
+    };
+    const auto current = frameOf(m_current);
+    krkr::video::Yuv420Frame next{};
+    if(timing.hasNext)
+        next = frameOf(m_next);
+    const auto &bounds = GetBounds();
+    m_presentation->Present(
+        current, timing.hasNext ? &next : nullptr, timing,
         { bounds.left, bounds.top, bounds.get_width(), bounds.get_height() });
 }
 
@@ -275,6 +395,8 @@ void VideoPresentOverlay::Play() {
 void VideoPresentOverlay::Stop() {
     if(m_presentation)
         m_presentation->SetPictureVisible(false);
+    m_current.Clear();
+    m_next.Clear();
     TVPMoviePlayer::Stop();
 }
 
@@ -325,6 +447,8 @@ void VideoPresentOverlay::BitmapPicture::swap(BitmapPicture &r) {
     std::swap(data, r.data);
     std::swap(width, r.width);
     std::swap(height, r.height);
+    std::swap(pts, r.pts);
+    std::swap(serial, r.serial);
 }
 
 void TVPMoviePlayer::BitmapPicture::Clear() {

@@ -211,6 +211,37 @@
 | `0` / `false` / `off` / `no` | 关闭（大小写不敏感，允许首尾空白） |
 | 其他任何非空值（含 `1`/`true`/`on`） | 开启 |
 
+## 超分与视频补帧（默认关闭）
+
+`settings::RenderSettings` 提供 `superResolution`（`off|fsr1|lanczos`）、
+`srSharpness`、`frameInterpolation`（`off|blend|flow`）与 `fiTarget`，对应
+`--sr-mode`、`--sr-sharpness`、`--fi-mode`、`--fi-target`（见[桌面命令行](desktop-cli.md)）。
+默认全部关闭；关闭时 `SdlHost::PresentGpu` / `CaptureGpu` 不申请离屏目标、不添加 pass，
+视频仍走原来的单纹理上传与叠加路径。
+
+- **超分**：窗口内容区同时大于源纹理宽高时，在 `PresentGpu` 的主画面阶段前，
+  用同一命令缓冲把 `gpuSourceTexture` 离屏放大到 letterbox 盒尺寸，再用结果纹理按 1:1
+  绘制；视频、虚拟光标、FPS 叠加顺序不变。FSR1 采用 `gpu_sr_easu.frag`（12-tap
+  边缘自适应放大）与可选的 `gpu_sr_rcas.frag`（`--sr-sharpness=0` 时跳过 RCAS），
+  Lanczos 采用可分离两趟 `gpu_sr_lanczos.frag`（水平写到 scratch，再垂直写到输出）。
+  等尺寸/缩小仍走原线性路径。实现为 `SdlGpu.cpp` 的 `Device::SuperResolution` 与
+  `SdlHost.cpp` 的 `ApplySuperResolution`，需要两张 RGBA8 临时纹理。
+- **视频补帧**：`VideoPresentation` 在 `FrameTiming` 中传入当前/下一帧 PTS、播放时钟与
+  插值相位，只有 `VideoOverlay` 模式接入；`vomLayer`、`layerExMovie`、`AlphaMovie`
+  不参与。宿主保留前后两帧 RGBA 纹理，`blend` 由 `gpu_fi_blend.frag` 按相位混合；
+  `flow` 先用 `gpu_fi_flow_field.frag` 生成 16×16 块的运动场（RGBA8 编码，误差 ≤0.25px），
+  再由 `gpu_fi_flow_warp.frag` 运动补偿混合。硬切通过 8×8 亮度签名
+  （`RenderPostProcess.h`）检测并回退当前帧。暂停/停止不推进相位，seek/循环丢弃旧历史帧，
+  队列欠载时显示当前帧。`flow` 是轻量块匹配近似，不是 RIFE/深度学习光流。
+- **截图与观测**：`CaptureGpu` 在只截主画面时也走同一条超分路径；带
+  `KRKR2_CAPTURE_OVERLAY=1` 时叠加层使用同一补帧结果。`KRKR2_RENDER_METRICS=1` 的
+  `present` 对象追加 `sr_passes`、`sr_cpu_us`、`sr_texture_bytes`、`fi_frames`、
+  `fi_passes`、`fi_cpu_us`、`fi_texture_bytes`（CPU 提交耗时，不是 GPU 时间）。
+- **性能与寿命**：启用超分会禁用双帧呈现重叠；有视频轨道时原本也不允许重叠。
+  SR/补帧纹理随窗口/视频轨道的尺寸变化重建，重建前先等待在途呈现；窗口关闭或视频
+  轨道销毁时释放。FSR1 代码源自 AMD FidelityFX FSR 1.0（MIT），见
+  `licenses/FidelityFX-FSR.txt`。
+
 ## 开关与默认值
 
 GPU-only 落地后只保留渲染/诊断相关的活开关；已删除或作废的旧开关见下表第二部分。
@@ -221,7 +252,7 @@ GPU-only 落地后只保留渲染/诊断相关的活开关；已删除或作废�
 | `KRKR2_GPU_STATS` | 关 | 打印 `[gpu]`/`[gpu-stats]`/`[gpu-fallback]`/`[gpu-mirror]`/`[glyph-atlas]`/`[motion-stencil]` 等自证与汇总行；计数无条件累加，耗时类字段仅在计时开关下累加。汇总末尾追加每族 `opCalls=`/`opUs=`、传输/管线耗时、`textureKB`/`cpuMirrorKB`/`glyphAtlasKB` 及峰值、`rawTextureKB`（原始 SDL 暂存/权重纹理）与 `rssKB` 及峰值 |
 | `KRKR2_WINDOW_FRAME_PACING` | 开 | 桌面前台同一窗口连续两轮有实时动画请求且成功提交新图层帧后（当前由 MotionPlayer 绘制请求），从 60 Hz 帧预算扣除本轮更新和呈现耗时，余量向上取整等待至多 16 毫秒。超时仍泵事件，不追帧。失焦、暂停、模态、虚拟时钟、控制模式和 Android 沿用各自原有节拍 |
 | `KRKR2_FRAME_STATS` | 关 | 无头与窗口宿主输出 `[frame-stats]`/`[motion-stats]`；窗口另输出 `[frame-rates]` 采样行 |
-| `KRKR2_RENDER_METRICS` | 关 | 输出 `[render-metrics-run]` 运行头与 `[render-metrics]` 逐帧 JSONL（算子族调用/耗时、传输/快照/管线耗时、present/丢帧/帧间隔、纹理/原始纹理/CPU 镜像/图集/网格/RSS 当前/峰值），配合 `tools/trace/render_metrics.py` |
+| `KRKR2_RENDER_METRICS` | 关 | 输出 `[render-metrics-run]` 运行头与 `[render-metrics]` 逐帧 JSONL（算子族调用/耗时、传输/快照/管线耗时、present/丢帧/帧间隔/超分与补帧 pass 计数、纹理/原始纹理/CPU 镜像/图集/网格/RSS 当前/峰值），配合 `tools/trace/render_metrics.py` |
 | `KRKR2_GPU_DEBUG` | 关 | SDL_GPU 验证层 |
 | `KRKR2_GPU_FORCE_UNAVAILABLE` | 关 | 模拟 GPU 不可用，走与真实失败相同的错误路径（退出 1） |
 | `KRKR2_GPU_TEXT_FAST` | 关 | 文字快速路径（RGB 双预乘）对照开关，见[文字快速路径与能力查询](#文字快速路径与能力查询) |
@@ -244,7 +275,8 @@ GPU-only 落地后只保留渲染/诊断相关的活开关；已删除或作废�
 已删除或作废的旧开关（**不要写成当前可用**）：
 
 - `--renderer` / `settings::Renderer` / `Renderer::Software`：已删除；旧值按未知参数退出 2。
-  对应地 `host/settings/RenderSettings.h` 只剩 `showFps`，没有后端或软件纹理选择。
+  对应地 `host/settings/RenderSettings.h` 没有后端或软件纹理选择；超分/补帧开关是独立的
+  后处理设置，不恢复软件渲染后端。
 - `KRKR2_GPU_COPY`、`KRKR2_GPU_AUTHORITY`：读取即忽略并打印一行 obsolete 提示；GPU 合成与
   GPU 像素权威是唯一行为，不存在"把权威放回 CPU"的模式。
 - `KRKR2_GPU_DROP_CPU`：读取即忽略并打印 obsolete 提示；CPU 镜像释放/按需重建是默认行为（t20）。

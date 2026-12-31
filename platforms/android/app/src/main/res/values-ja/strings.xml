@@ -32,6 +32,13 @@
     <string name="setting_memusage">メモリ使用量</string>
     <string name="setting_virtual_mouse">キーボード・ゲームパッドでカーソルを操作</string>
     <string name="setting_vcursor_scale">仮想カーソルのサイズ</string>
+    <string name="setting_sr_mode">超解像</string>
+    <string name="setting_sr_sharpness">超解像のシャープさ</string>
+    <string name="setting_fi_mode">動画フレーム補間</string>
+    <string name="setting_fi_target">フレーム補間の目標フレームレート</string>
+    <string name="value_off">オフ</string>
+    <string name="value_blend">ブレンド</string>
+    <string name="value_flow">モーションフロー</string>
     <string name="library">ライブラリ</string>
     <string name="favorites">お気に入り</string>
     <string name="preferences">設定</string>

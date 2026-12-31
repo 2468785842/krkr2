@@ -182,6 +182,14 @@ if(TARGET krkr2)
     # 两路之和 + 余量，否则会先被 ctest 杀掉而报 Timeout。
     set_tests_properties(video-overlay-runtime PROPERTIES TIMEOUT 300 LABELS "integration;visual")
 
+    # 超分与 overlay 视频补帧：等尺寸 SR 零影响、放大输出确定性、blend/flow
+    # 中间帧与硬切回退；同时检查 render-metrics 的 SR/FI 计数。
+    add_test(NAME render-postprocess-runtime
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/smoke/repros/render_postprocess_repro.py
+            --engine $<TARGET_FILE:krkr2>
+            --output-dir ${CMAKE_BINARY_DIR}/render-postprocess)
+    set_tests_properties(render-postprocess-runtime PROPERTIES TIMEOUT 300 LABELS "integration;visual")
+
     # alpha 图层（消息层形态）的文字路径：合成帧里裁剪行/参考行逐列比对。
     add_test(NAME text-clip-alpha-runtime
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/smoke/repros/text_clip_alpha_repro.py

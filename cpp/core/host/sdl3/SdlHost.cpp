@@ -12,6 +12,7 @@
 #include "PresentSnapshot.h"
 #include "WindowMapping.h"
 #include "NativeDialogs.h"
+#include "RenderPostProcess.h"
 
 #include <krkr2/BuildInfo.hpp>
 
@@ -459,6 +460,29 @@ namespace krkr::sdl {
                 SDL_FRect bounds{};
                 bool visible = true;
                 bool pictureVisible = true;
+
+                // 视频补帧状态：保留前后两帧纹理及其亮度签名，最后一帧的
+                // 中间结果与（flow 模式）运动场也复用。
+                struct FrameSlot {
+                    std::uint64_t serial = 0;
+                    std::unique_ptr<krkr::sdl::gpu::Texture> texture;
+                    int width = 0, height = 0;
+                    VideoLumaSignature luma{};
+                    bool hasLuma = false;
+                };
+                FrameSlot frames[2];
+                int currentSlot = 0, nextSlot = 1;
+                std::unique_ptr<krkr::sdl::gpu::Texture> interpTexture;
+                std::unique_ptr<krkr::sdl::gpu::Texture> motionTexture;
+                int interpWidth = 0, interpHeight = 0;
+                void *frameTexture = nullptr;
+                bool interpActive = false;
+                bool interpSceneCut = false;
+                float interpPhase = 0.0f;
+                std::uint64_t lastSerial = 0;
+                float lastPhase = -1.0f;
+                bool lastInterpActive = false;
+                bool lastSceneCut = false;
             };
 
             struct Contact {
@@ -530,12 +554,21 @@ namespace krkr::sdl {
                         window->dirty = true;
                 }
 
+                video::FrameInterpolationMode Interpolation() const override {
+                    if(auto window = owner.lock())
+                        return window->frameInterpolation;
+                    return video::FrameInterpolationMode::Off;
+                }
+
                 void Present(const video::Yuv420Frame &frame,
+                             const video::Yuv420Frame *next,
+                             const video::FrameTiming &timing,
                              const video::Bounds &bounds) override {
                     auto window = owner.lock();
                     if(!window || !window->Live())
                         return;
-                    window->PresentVideoGpu(*track, frame, bounds);
+                    window->PresentVideoGpu(*track, frame, next, timing,
+                                            bounds);
                 }
             };
 
@@ -564,7 +597,7 @@ namespace krkr::sdl {
                     (!presentCount || pendingPresents[presentHead].overlap) &&
                     dynamic_cast<gpu::HybridTexture *>(lastSource) &&
                     gpuSourceTexture && !gpuUpload && !showFps &&
-                    videos.empty() && !showKeyboardCursor;
+                    videos.empty() && !showKeyboardCursor && !superResolution;
             }
             // FPS 叠加层（仅 showFps 时分配）：文字 surface 的内容
             // 只在整数变化时重画，pending 表示下一次有效呈现前需要先上传。
@@ -579,6 +612,11 @@ namespace krkr::sdl {
             void *gpuSourceTexture = nullptr;
             unsigned gpuSourceWidth = 0;
             unsigned gpuSourceHeight = 0;
+            // 超分离屏目标（scratch 用于 EASU/Lanczos 中间结果，output 是最终
+            // 结果）。只在启用且真正放大时分配。
+            std::unique_ptr<krkr::sdl::gpu::Texture> superResolutionScratch;
+            std::unique_ptr<krkr::sdl::gpu::Texture> superResolutionOutput;
+            int superResolutionWidth = 0, superResolutionHeight = 0;
             render::TextureLease gpuSourceLease;
             // 最近一次引擎帧的来源，供参考帧截取（与呈现后端无关）。
             render::TextureLease lastSourceLease;
@@ -601,6 +639,22 @@ namespace krkr::sdl {
             const std::shared_ptr<const settings::Settings> active =
                 settings::CurrentSettings();
             const bool showFps = active && active->render.showFps;
+            const settings::SuperResolutionMode superResolutionMode = active
+                ? active->render.superResolution
+                : settings::SuperResolutionMode::Off;
+            const float superResolutionSharpness =
+                active ? active->render.srSharpness : 0.5f;
+            const video::FrameInterpolationMode frameInterpolation = !active
+                ? video::FrameInterpolationMode::Off
+                : active->render.frameInterpolation ==
+                    settings::FrameInterpolationMode::Blend
+                ? video::FrameInterpolationMode::Blend
+                : active->render.frameInterpolation ==
+                    settings::FrameInterpolationMode::Flow
+                ? video::FrameInterpolationMode::Flow
+                : video::FrameInterpolationMode::Off;
+            const bool superResolution =
+                superResolutionMode != settings::SuperResolutionMode::Off;
             FrameRates rates{ SDL_GetTicksNS() };
 #if defined(TVP_PLATFORM_ANDROID)
             int requestedLeft = 0, requestedTop = 0;
@@ -1121,6 +1175,8 @@ namespace krkr::sdl {
                        static_cast<unsigned>(std::numeric_limits<int>::max()))
                     throw std::runtime_error("SDL3 frame is too large");
                 gpuSourceTexture = UploadSoftwareFrame(*frame);
+                gpuSourceWidth = frame->width;
+                gpuSourceHeight = frame->height;
                 if(gpuSourceTexture)
                     dirty = layerFramePending = true;
             }
@@ -1528,9 +1584,18 @@ namespace krkr::sdl {
                     cmd, &clearInfo, 1, nullptr);
                 SDL_EndGPURenderPass(rp);
                 const auto box = Letterbox(ww, wh);
-                gpuDevice->PresentHandleInto(cmd, gpuSourceTexture, target,
-                                             box.x, box.y, box.w, box.h);
+                void *mainTexture = gpuSourceTexture;
+                ApplySuperResolution(cmd, box.w, box.h, mainTexture);
+                const krkr::sdl::gpu::PresentTarget mainTarget{
+                    target, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM
+                };
+                const krkr::sdl::gpu::PresentRect mainRect{ box.x, box.y, box.w,
+                                                            box.h };
+                gpuDevice->PresentInto(
+                    cmd, mainTexture, mainTarget, mainRect, mainRect,
+                    krkr::sdl::gpu::PresentFilter::Linear, false);
                 if(CaptureOverlayEnabled()) {
+                    PrepareVideoInterpolation(cmd);
                     // 与 PresentGpu 同一条叠加路径，只是目标换成离屏 RGBA8。
                     const krkr::sdl::gpu::PresentTarget present{
                         target, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM
@@ -1615,6 +1680,20 @@ namespace krkr::sdl {
                 gpuSourceTexture = nullptr;
                 gpuUpload.reset();
                 cursorTexture.reset();
+                superResolutionScratch.reset();
+                superResolutionOutput.reset();
+                superResolutionWidth = superResolutionHeight = 0;
+                for(const auto &video : videos) {
+                    for(auto &slot : video->frames) {
+                        slot.texture.reset();
+                        slot.serial = 0;
+                        slot.hasLuma = false;
+                    }
+                    video->interpTexture.reset();
+                    video->motionTexture.reset();
+                    video->frameTexture = nullptr;
+                    video->interpActive = false;
+                }
                 if(dev && window && window.use_count() == 1)
                     SDL_ReleaseWindowFromGPUDevice(dev, window.get());
                 gpuDevice = nullptr;
@@ -1725,13 +1804,12 @@ namespace krkr::sdl {
 
             // 视频叠加层：IYUV 三平面 → RGBA → GPU 纹理（BT.601 limited →
             // sRGB）。
-            void PresentVideoGpu(VideoTrack &track,
-                                 const video::Yuv420Frame &frame,
-                                 const video::Bounds &bounds) {
+            bool ConvertVideoFrame(VideoTrack &track,
+                                   const video::Yuv420Frame &frame) {
                 auto *dev = static_cast<SDL_GPUDevice *>(gpuDevice->Handle());
                 if(!dev || frame.width <= 0 || frame.height <= 0 || !frame.y ||
                    !frame.u || !frame.v)
-                    return;
+                    return false;
                 const int w = frame.width;
                 const int h = frame.height;
                 const int cw = (w + 1) / 2;
@@ -1763,33 +1841,279 @@ namespace krkr::sdl {
                        SDL_COLORSPACE_SRGB, 0, track.gpuRgba.data(), w * 4)) {
                     G_CoreLog.warn("video overlay conversion failed: {}",
                                    SDL_GetError());
-                    return;
+                    return false;
                 }
-                if(!track.gpuPicture ||
-                   static_cast<int>(track.gpuPicture->GetWidth()) != w ||
-                   static_cast<int>(track.gpuPicture->GetHeight()) != h) {
+                return true;
+            }
+
+            bool UploadVideoTexture(
+                VideoTrack &track,
+                std::unique_ptr<krkr::sdl::gpu::Texture> &texture,
+                const video::Yuv420Frame &frame) {
+                auto *dev = static_cast<SDL_GPUDevice *>(gpuDevice->Handle());
+                if(!ConvertVideoFrame(track, frame))
+                    return false;
+                const int w = frame.width;
+                const int h = frame.height;
+                if(!texture || static_cast<int>(texture->GetWidth()) != w ||
+                   static_cast<int>(texture->GetHeight()) != h) {
                     // 换尺寸才可能撞上在途命令缓冲；每帧都换的话这里会等到
                     // GPU 空闲，正常播放只在首帧发生一次。
-                    if(track.gpuPicture && !RetireGpuFrame())
+                    if(texture && !RetireGpuFrame())
                         krkr::render_metrics::MeasureIdleWait([&] {
                             return krkr::frame_stats::Measure(
                                 &krkr::frame_stats::Counters::wait,
                                 SDL_WaitForGPUIdle, dev);
                         });
-                    track.gpuPicture =
-                        std::make_unique<krkr::sdl::gpu::Texture>(
-                            *gpuDevice, w, h, nullptr, 0, true);
+                    texture = std::make_unique<krkr::sdl::gpu::Texture>(
+                        *gpuDevice, w, h, nullptr, 0, true);
                 }
-                track.gpuPicture->Update(track.gpuRgba.data(),
-                                         TVPTextureFormat::RGBA, w * 4,
-                                         tTVPRect(0, 0, w, h));
-                if(!track.gpuPicture->Upload()) {
-                    track.gpuPicture.reset();
+                texture->Update(track.gpuRgba.data(), TVPTextureFormat::RGBA,
+                                w * 4, tTVPRect(0, 0, w, h));
+                if(!texture->Upload()) {
+                    texture.reset();
+                    return false;
+                }
+                return true;
+            }
+
+            void PresentVideoGpu(VideoTrack &track,
+                                 const video::Yuv420Frame &frame,
+                                 const video::Yuv420Frame *next,
+                                 const video::FrameTiming &timing,
+                                 const video::Bounds &bounds) {
+                if(frameInterpolation == video::FrameInterpolationMode::Off) {
+                    track.frameTexture = nullptr;
+                    if(!UploadVideoTexture(track, track.gpuPicture, frame))
+                        return;
+                    track.bounds = { float(bounds.left), float(bounds.top),
+                                     float(bounds.width),
+                                     float(bounds.height) };
+                    dirty = true;
                     return;
                 }
+                if(timing.phase < 0.0f || timing.phase > 1.0f)
+                    return;
+                // 选择/提升当前帧纹理，保留另一槽作为下一帧。
+                int current = track.currentSlot;
+                int nextSlot = track.nextSlot;
+                if(track.frames[current].serial != frame.serial) {
+                    if(track.frames[nextSlot].serial == frame.serial) {
+                        std::swap(current, nextSlot);
+                    } else {
+                        if(!UploadVideoTexture(
+                               track, track.frames[current].texture, frame))
+                            return;
+                        track.frames[current].serial = frame.serial;
+                        BuildVideoLumaSignature(frame.y, frame.width,
+                                                frame.height, frame.width,
+                                                track.frames[current].luma);
+                        track.frames[current].hasLuma = true;
+                        track.frames[current].width = frame.width;
+                        track.frames[current].height = frame.height;
+                    }
+                }
+                if(next && timing.hasNext &&
+                   track.frames[nextSlot].serial != next->serial &&
+                   track.frames[current].serial != next->serial) {
+                    if(!UploadVideoTexture(
+                           track, track.frames[nextSlot].texture, *next))
+                        return;
+                    track.frames[nextSlot].serial = next->serial;
+                    BuildVideoLumaSignature(next->y, next->width, next->height,
+                                            next->width,
+                                            track.frames[nextSlot].luma);
+                    track.frames[nextSlot].hasLuma = true;
+                    track.frames[nextSlot].width = next->width;
+                    track.frames[nextSlot].height = next->height;
+                }
+                track.currentSlot = current;
+                track.nextSlot = nextSlot;
+                auto &currentFrame = track.frames[current];
+                auto &nextFrame = track.frames[nextSlot];
+                const bool hasNext = next && timing.hasNext &&
+                    nextFrame.serial == next->serial && nextFrame.texture &&
+                    currentFrame.texture;
+                const bool sceneCut = hasNext && currentFrame.hasLuma &&
+                    nextFrame.hasLuma &&
+                    IsVideoSceneCut(currentFrame.luma, nextFrame.luma);
+                const float phase = std::clamp(timing.phase, 0.0f, 1.0f);
+                bool active = hasNext && timing.running && phase > 0.0f &&
+                    phase < 1.0f && !sceneCut;
+                if(active) {
+                    const int w = currentFrame.width;
+                    const int h = currentFrame.height;
+                    if(nextFrame.width != w || nextFrame.height != h)
+                        active = false;
+                    if(active &&
+                       (!track.interpTexture || track.interpWidth != w ||
+                        track.interpHeight != h)) {
+                        if(track.interpTexture && !RetireGpuFrame())
+                            return;
+                        track.interpTexture =
+                            std::make_unique<krkr::sdl::gpu::Texture>(
+                                *gpuDevice, w, h, nullptr, 0, false);
+                        if(!track.interpTexture->EnsureAllocated()) {
+                            track.interpTexture.reset();
+                            active = false;
+                        } else {
+                            track.interpWidth = w;
+                            track.interpHeight = h;
+                        }
+                    }
+                    if(active &&
+                       frameInterpolation ==
+                           video::FrameInterpolationMode::Flow) {
+                        const int mw = (w + 15) / 16;
+                        const int mh = (h + 15) / 16;
+                        if(!track.motionTexture ||
+                           static_cast<int>(track.motionTexture->GetWidth()) !=
+                               mw ||
+                           static_cast<int>(track.motionTexture->GetHeight()) !=
+                               mh) {
+                            if(track.motionTexture && !RetireGpuFrame())
+                                return;
+                            track.motionTexture =
+                                std::make_unique<krkr::sdl::gpu::Texture>(
+                                    *gpuDevice, mw, mh, nullptr, 0, false);
+                            if(!track.motionTexture->EnsureAllocated()) {
+                                track.motionTexture.reset();
+                                active = false;
+                            }
+                        }
+                    }
+                }
+                const bool boundsChanged =
+                    track.bounds.x != float(bounds.left) ||
+                    track.bounds.y != float(bounds.top) ||
+                    track.bounds.w != float(bounds.width) ||
+                    track.bounds.h != float(bounds.height);
                 track.bounds = { float(bounds.left), float(bounds.top),
                                  float(bounds.width), float(bounds.height) };
-                dirty = true;
+                track.frameTexture = currentFrame.texture
+                    ? currentFrame.texture->GpuHandle()
+                    : nullptr;
+                const bool changed = track.lastSerial != frame.serial ||
+                    track.lastInterpActive != active ||
+                    track.lastSceneCut != sceneCut ||
+                    (active && track.lastPhase != phase) || boundsChanged;
+                track.interpActive = active;
+                track.interpSceneCut = sceneCut;
+                track.interpPhase = phase;
+                track.lastSerial = frame.serial;
+                track.lastPhase = phase;
+                track.lastInterpActive = active;
+                track.lastSceneCut = sceneCut;
+                if(changed)
+                    dirty = true;
+            }
+
+            void PrepareVideoInterpolation(SDL_GPUCommandBuffer *cmd) {
+                if(frameInterpolation == video::FrameInterpolationMode::Off)
+                    return;
+                for(const auto &video : videos) {
+                    auto &track = *video;
+                    const auto &current = track.frames[track.currentSlot];
+                    const auto &next = track.frames[track.nextSlot];
+                    track.frameTexture = current.texture
+                        ? current.texture->GpuHandle()
+                        : nullptr;
+                    if(!video->visible || !video->pictureVisible ||
+                       !track.interpActive || !current.texture ||
+                       !next.texture || !track.interpTexture)
+                        continue;
+                    if(current.width != next.width ||
+                       current.height != next.height)
+                        continue;
+                    const int w = current.width;
+                    const int h = current.height;
+                    const bool flow = frameInterpolation ==
+                        video::FrameInterpolationMode::Flow;
+                    if(flow && !track.motionTexture)
+                        continue;
+                    const auto start = krkr::render_metrics::Clock::now();
+                    const bool ok = gpuDevice->FrameInterpolation(
+                        cmd, current.texture->GpuHandle(),
+                        next.texture->GpuHandle(),
+                        track.interpTexture->GpuHandle(),
+                        flow ? track.motionTexture->GpuHandle() : nullptr, w, h,
+                        track.interpPhase, flow);
+                    const auto ns = krkr::render_metrics::ElapsedNs(start);
+                    unsigned long long bytes =
+                        static_cast<unsigned long long>(w) *
+                        static_cast<unsigned long long>(h) * 4u;
+                    if(flow && track.motionTexture)
+                        bytes += static_cast<unsigned long long>(
+                                     track.motionTexture->GetWidth()) *
+                            static_cast<unsigned long long>(
+                                     track.motionTexture->GetHeight()) *
+                            4u;
+                    krkr::render_metrics::RecordFrameInterpolation(
+                        ok, ok ? (flow ? 2u : 1u) : 0u, ns, bytes);
+                    if(ok)
+                        track.frameTexture = track.interpTexture->GpuHandle();
+                }
+            }
+
+            bool ApplySuperResolution(SDL_GPUCommandBuffer *cmd, int dstW,
+                                      int dstH, void *&texture) {
+                if(!superResolution || !cmd || !gpuSourceTexture)
+                    return false;
+                const int srcW = gpuSourceWidth
+                    ? static_cast<int>(gpuSourceWidth)
+                    : layerWidth;
+                const int srcH = gpuSourceHeight
+                    ? static_cast<int>(gpuSourceHeight)
+                    : layerHeight;
+                if(!SuperResolutionApplies(srcW, srcH, dstW, dstH))
+                    return false;
+                if(!superResolutionScratch || !superResolutionOutput ||
+                   superResolutionWidth != dstW ||
+                   superResolutionHeight != dstH) {
+                    if(superResolutionScratch && !RetireGpuFrame())
+                        return false;
+                    superResolutionScratch =
+                        std::make_unique<krkr::sdl::gpu::Texture>(
+                            *gpuDevice, dstW, dstH, nullptr, 0, false);
+                    superResolutionOutput =
+                        std::make_unique<krkr::sdl::gpu::Texture>(
+                            *gpuDevice, dstW, dstH, nullptr, 0, false);
+                    if(!superResolutionScratch->EnsureAllocated() ||
+                       !superResolutionOutput->EnsureAllocated()) {
+                        superResolutionScratch.reset();
+                        superResolutionOutput.reset();
+                        return false;
+                    }
+                    superResolutionWidth = dstW;
+                    superResolutionHeight = dstH;
+                }
+                const auto mode = superResolutionMode ==
+                        settings::SuperResolutionMode::Lanczos
+                    ? krkr::sdl::gpu::Device::SuperResolutionMode::Lanczos
+                    : krkr::sdl::gpu::Device::SuperResolutionMode::Fsr1;
+                const auto start = krkr::render_metrics::Clock::now();
+                const bool ok = gpuDevice->SuperResolution(
+                    cmd, gpuSourceTexture, srcW, srcH,
+                    superResolutionScratch->GpuHandle(),
+                    superResolutionOutput->GpuHandle(), dstW, dstH, mode,
+                    superResolutionSharpness);
+                const auto ns = krkr::render_metrics::ElapsedNs(start);
+                if(ok) {
+                    texture = superResolutionOutput->GpuHandle();
+                    const unsigned passes = mode ==
+                                krkr::sdl::gpu::Device::SuperResolutionMode::
+                                    Lanczos ||
+                            superResolutionSharpness > 0.0f
+                        ? 2u
+                        : 1u;
+                    const unsigned long long bytes =
+                        static_cast<unsigned long long>(superResolutionWidth) *
+                        static_cast<unsigned long long>(superResolutionHeight) *
+                        8u;
+                    krkr::render_metrics::RecordSuperResolution(passes, ns,
+                                                                bytes);
+                }
+                return ok;
             }
 
             // 视频叠加层在窗口上的目标矩形：与主画面同一 letterbox 变换。
@@ -1825,14 +2149,17 @@ namespace krkr::sdl {
                 const krkr::sdl::gpu::PresentRect clip{ box.x, box.y, box.w,
                                                         box.h };
                 for(const auto &video : videos) {
-                    if(!video->visible || !video->pictureVisible ||
-                       !video->gpuPicture || video->bounds.w <= 0 ||
-                       video->bounds.h <= 0)
+                    void *texture = video->frameTexture
+                        ? video->frameTexture
+                        : (video->gpuPicture ? video->gpuPicture->GpuHandle()
+                                             : nullptr);
+                    if(!video->visible || !video->pictureVisible || !texture ||
+                       video->bounds.w <= 0 || video->bounds.h <= 0)
                         continue;
                     const auto &bounds = video->bounds;
                     // SDL 纹理默认线性缩放；软件后端的视频纹理没有显式改过
                     // 缩放方式，这里跟随，边界像素才与软件后端一致。
-                    emit({ video->gpuPicture->GpuHandle(),
+                    emit({ texture,
                            MapLayerRect(box, scale, bounds.x, bounds.y,
                                         bounds.w, bounds.h),
                            clip, krkr::sdl::gpu::PresentFilter::Linear,
@@ -1933,14 +2260,16 @@ namespace krkr::sdl {
             gpu::PresentSnapshot RecordPresent(gpu::PresentTarget target,
                                                const SDL_Rect &box, float scale,
                                                bool mainImage, bool fps, int ww,
-                                               int wh) {
+                                               int wh,
+                                               void *mainTexture = nullptr) {
                 frame_stats::Timer timer(&frame_stats::Counters::snapshotBuild);
                 return gpu::PresentSnapshot(target, [&](const auto &emit) {
-                    if(mainImage && gpuSourceTexture) {
+                    if(mainImage &&
+                       (mainTexture ? mainTexture : gpuSourceTexture)) {
                         const gpu::PresentRect rect{ box.x, box.y, box.w,
                                                      box.h };
-                        emit({ gpuSourceTexture, rect, rect,
-                               gpu::PresentFilter::Linear, false });
+                        emit({ mainTexture ? mainTexture : gpuSourceTexture,
+                               rect, rect, gpu::PresentFilter::Linear, false });
                     }
                     RecordVideo(emit, box, scale);
                     RecordCursor(emit, box, scale);
@@ -2037,9 +2366,13 @@ namespace krkr::sdl {
                 const float scale =
                     std::min(static_cast<float>(ww) / layerWidth,
                              static_cast<float>(wh) / layerHeight);
+                void *mainTexture = gpuSourceTexture;
+                ApplySuperResolution(cmd, box.w, box.h, mainTexture);
+                PrepareVideoInterpolation(cmd);
                 const auto snapshot = RecordPresent(
                     present, box, scale, true,
-                    drawFps && (fpsOverlayHasContent || uploadedFps), ww, wh);
+                    drawFps && (fpsOverlayHasContent || uploadedFps), ww, wh,
+                    mainTexture);
                 SDL_GPUColorTargetInfo clearInfo{};
                 clearInfo.texture = target;
                 clearInfo.load_op = SDL_GPU_LOADOP_CLEAR;

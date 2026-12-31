@@ -972,6 +972,28 @@ namespace krkr::sdl::gpu {
                                void *targetTexture, int dstX, int dstY,
                                int dstW, int dstH);
 
+        enum class SuperResolutionMode {
+            Fsr1,
+            Lanczos,
+        };
+
+        // 在主画面呈现前执行一次离屏超分。source/scratch/output 都是 RGBA8
+        // 纹理句柄；FSR1 使用 scratch 做 EASU 中间结果，Lanczos 使用它做
+        // 水平趟，最终结果写入 output（尺寸 dstW x dstH）。所有 pass 录制在
+        // 调用方的 command buffer 中，不自行提交。
+        bool SuperResolution(void *commandBuffer, void *sourceTexture, int srcW,
+                             int srcH, void *scratchTexture,
+                             void *outputTexture, int dstW, int dstH,
+                             SuperResolutionMode mode, float sharpness);
+
+        // 在调用方 command buffer 中把相邻两帧视频补间到 phase 时刻并写入
+        // dstTexture。flow 为真时先用 motionTexture（RGBA8，宽高为
+        // ceil(w/16) x ceil(h/16)）估计运动场，再做运动补偿混合。
+        bool FrameInterpolation(void *commandBuffer, void *prevTexture,
+                                void *nextTexture, void *dstTexture,
+                                void *motionTexture, int width, int height,
+                                float phase, bool flow);
+
         // 用 8bit 覆盖率纹理（mask）在 dst 的矩形内做文字合成。color 是
         // ApplyColorMap 族的颜色（0xAARRGGBB），opacity 是方法参数。
         // 两张 256x256 定点表由 Device 常驻上传成 R8 纹理，着色器只查表不重算。
@@ -1199,6 +1221,11 @@ namespace krkr::sdl::gpu {
             bool blend;
             void *pipeline;
         };
+        struct PostPipeline {
+            unsigned format;
+            int kind;
+            void *pipeline;
+        };
 
         SDL_GPURenderPass *BeginColorPass(SDL_GPUCommandBuffer *cmd,
                                           SDL_GPUColorTargetInfo &target,
@@ -1233,11 +1260,14 @@ namespace krkr::sdl::gpu {
         SDL_GPUGraphicsPipeline *areaHorizontal = nullptr;
         SDL_GPUGraphicsPipeline *areaVertical = nullptr;
         bool EnsurePresentResources(unsigned format, bool blend);
+        bool EnsurePresentSamplers();
+        bool EnsurePostPipeline(unsigned format, int kind);
 
         void *device = nullptr;
         void *presentSampler = nullptr; // 最近邻
         void *presentLinearSampler = nullptr;
         std::vector<PresentPipeline> presentPipelines;
+        std::vector<PostPipeline> postPipelines;
         // 常驻查表纹理：TVPOpacityOnOpacityTable / TVPNegativeMulTable。
         std::unique_ptr<Texture> opacityOnOpacityTable;
         std::unique_ptr<Texture> negativeMulTable;

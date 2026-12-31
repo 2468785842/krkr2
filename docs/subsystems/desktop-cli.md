@@ -20,6 +20,8 @@ krkr2 --game /games/example --headless --frames 600 --seed 7
 krkr2 --game /games/example --virtual-clock --frames 600
 krkr2 --game /games/example --log-dir ./logs --export-logs ./report.zip
 krkr2 --game /games/example --show-fps
+krkr2 --game /games/example --sr-mode=fsr1 --sr-sharpness=0.5
+krkr2 --game /games/example --fi-mode=blend
 krkr2 --game /games/example --rpc=stdio
 krkr2 --game /games/example --headless --rpc=stdio
 krkr2 --list-settings
@@ -74,6 +76,10 @@ force_default_font	--force-default-font	0|1	0
 memusage	--memory-usage	unlimited|high|medium|low	unlimited
 user_language	--user-language	locale code or empty	(空)
 show_fps	--show-fps	bool	false
+sr_mode	--sr-mode	off|fsr1|lanczos	off
+sr_sharpness	--sr-sharpness	number from 0 to 1	0.5
+fi_mode	--fi-mode	off|blend|flow	off
+fi_target	--fi-target	60	60
 ```
 
 `renderer`/`--renderer` 已随软件渲染后端删除；传入 `--renderer=...` 按未知参数退出 2。
@@ -90,6 +96,10 @@ show_fps	--show-fps	bool	false
 | `--memory-usage` | `unlimited\|high\|medium\|low` | 限制引擎内存用量 |
 | `--user-language` | locale code 或空串 | 界面语言；空串跟随系统 |
 | `--show-fps` | `bool`（无值开关） | 出现即开启窗口左上角荧光绿 FPS 叠加层；默认关闭 |
+| `--sr-mode` | `off\|fsr1\|lanczos` | 窗口主画面超分；默认 `off`，仅窗口内容区同时放大宽高时生效 |
+| `--sr-sharpness` | `0..1` | FSR1 的 RCAS 锐度；`0` 关闭锐化只保留 EASU，默认 `0.5` |
+| `--fi-mode` | `off\|blend\|flow` | overlay 视频补帧；默认 `off`，首期仅支持 60 Hz 输出 |
+| `--fi-target` | `60` | 补帧目标帧率；当前只接受 `60` |
 
 Android 额外提供 `--fps-limit`、`--keep-screen-alive`、
 `--virtual-mouse`、`--vcursor-scale`；桌面端不注册这些参数。
@@ -110,6 +120,26 @@ quad。叠加层只出现在真实窗口呈现中，不写入引擎纹理，不�
 同一值型设置参数重复出现时，最后一个值生效；`--show-fps` 这类布尔开关出现即开启。设置只在当前进程生效，不写回任何文件。
 旧 `GlobalPreference.json` / `Kirikiroid2Preference.json` 不再读取、迁移或生成。
 `--set` 与 OGL/`GL_*` 兼容参数已删除。
+
+## 超分与视频补帧
+
+两项功能默认关闭，关闭时不创建额外纹理、不增加 pass，也不改变既有帧哈希、
+无头行为或 `KRKR2_CAPTURE` 基线。
+
+- `--sr-mode=fsr1` 在窗口内容区大于图层尺寸时，把合成后的主画面经 FSR1
+  EASU（边缘自适应放大）及可选 RCAS（受 `--sr-sharpness` 控制）放大到窗口内容区，
+  再按 1:1 绘制。`--sr-mode=lanczos` 使用两趟 Lanczos2。等尺寸或缩小时直接走
+  原线性呈现。超分只作用于主画面，视频/光标/FPS 仍按原顺序叠加；输入坐标不变。
+- `--fi-mode=blend|flow` 只作用于 `VideoOverlay` 模式（`vomLayer`、`layerExMovie`、
+  `AlphaMovie` 不参与）。播放器保留当前帧与下一帧，在宿主 command buffer 中按播放时钟
+  相位混合（`blend`）或用 GPU 块匹配运动场做运动补偿（`flow`）。硬切由低分辨率亮度
+  签名检测并回退到当前帧；暂停、seek、循环、变速与队列欠载时回退/不推进相位。
+  补帧可能带来约一帧的显示延迟；Android 的 `--fps-limit` 低于 60 时无法达到 60 Hz 输出。
+- 窗口呈现与 `KRKR2_CAPTURE` 共享同一条超分/补帧路径；默认截图仍不包含叠加层，需加
+  `KRKR2_CAPTURE_OVERLAY=1` 才包含视频补帧结果。
+- `KRKR2_RENDER_METRICS=1` 的 `present` 对象追加 `sr_passes`、`sr_cpu_us`、
+  `sr_texture_bytes`、`fi_frames`、`fi_passes`、`fi_cpu_us`、`fi_texture_bytes`。
+  计时为 CPU 提交耗时，不是 GPU 硬件时间。
 
 ## Linux SDL3 游戏宿主
 

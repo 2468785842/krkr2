@@ -31,6 +31,12 @@ SHADERS = [
     ("gpu_gauss.frag", "frag", "kGpuGaussFrag"),
     ("gpu_warp.vert", "vert", "kGpuWarpVert"),
     ("gpu_warp.frag", "frag", "kGpuWarpFrag"),
+    ("gpu_sr_easu.frag", "frag", "kGpuSrEasuFrag"),
+    ("gpu_sr_rcas.frag", "frag", "kGpuSrRcasFrag"),
+    ("gpu_sr_lanczos.frag", "frag", "kGpuSrLanczosFrag"),
+    ("gpu_fi_blend.frag", "frag", "kGpuFiBlendFrag"),
+    ("gpu_fi_flow_field.frag", "frag", "kGpuFiFlowFieldFrag"),
+    ("gpu_fi_flow_warp.frag", "frag", "kGpuFiFlowWarpFrag"),
 ]
 
 MOTION_SHADERS = [

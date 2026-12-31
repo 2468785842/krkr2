@@ -192,7 +192,8 @@ protected:
         };
         int width = 0; // pitch = width * 4
         int height = 0;
-        double pts;
+        double pts = 0.0;
+        std::uint64_t serial = 0;
 
         BitmapPicture() {
             fmt = RENDER_FMT_NONE;
@@ -213,6 +214,8 @@ protected:
     std::condition_variable m_condPicture;
     struct SwsContext *img_convert_ctx = nullptr;
     double m_curpts = 0;
+    std::uint64_t m_pictureSerial = 0;
+    bool m_discardHistory = false; // Protected by m_mtxPicture.
 };
 
 class VideoPresentOverlay : public TVPMoviePlayer {
@@ -224,12 +227,20 @@ protected:
 public:
     void PresentPicture(float dt);
 
+    void SetPosition(uint64_t tick) override;
+    void SetFrame(int f) override;
+
     void Stop() override;
 
     void Play() override;
 
 protected:
     virtual const tTVPRect &GetBounds() = 0;
+
+    void PresentPictureLegacy(float dt);
+    void PresentPictureInterpolated(float dt);
+    BitmapPicture m_current;
+    BitmapPicture m_next;
 };
 
 class MoviePlayerOverlay : public VideoPresentOverlay {

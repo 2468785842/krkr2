@@ -14,6 +14,26 @@ namespace krkr::video {
         const std::uint8_t *v;
         int width;
         int height;
+        std::uint64_t serial = 0;
+        double pts = 0.0;
+    };
+
+    enum class FrameInterpolationMode {
+        Off,
+        Blend,
+        Flow,
+    };
+
+    // Presentation-layer timing for overlay frame interpolation. `phase` is
+    // the clamped position of `time` between the current frame's `pts` and the
+    // next frame (when `next` is non-null).
+    struct FrameTiming {
+        double pts = 0.0;
+        double nextPts = 0.0;
+        double time = 0.0;
+        float phase = 0.0f;
+        bool hasNext = false;
+        bool running = false;
     };
 
     // Bounds in parent coordinates, measured from the top left.
@@ -31,7 +51,11 @@ namespace krkr::video {
         virtual ~Presentation() = default;
         virtual void SetVisible(bool visible) = 0;
         virtual void SetPictureVisible(bool visible) = 0;
-        virtual void Present(const Yuv420Frame &frame,
+        virtual FrameInterpolationMode Interpolation() const {
+            return FrameInterpolationMode::Off;
+        }
+        virtual void Present(const Yuv420Frame &frame, const Yuv420Frame *next,
+                             const FrameTiming &timing,
                              const Bounds &bounds) = 0;
     };
 
