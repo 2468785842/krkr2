@@ -1,3 +1,8 @@
 [workspace]
 members = ["core", "desktop"]
 resolver = "3"
+
+[patch.crates-io]
+# zed-async-tar 0.5.0-zed still requests xattr 0.2, which relies on the
+# removed libc::ENOATTR alias on Linux. Keep libc current for the other crates.
+xattr = { path = "compat/xattr" }

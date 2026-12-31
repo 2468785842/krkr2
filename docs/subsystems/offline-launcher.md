@@ -24,6 +24,11 @@ macOS 从应用包的 Contents/MacOS 取可执行文件。此步骤仅复制引�
 需要跳过本机构建时设置 `KRKR2_SKIP_ENGINE_BUILD=1`，启动器仍默认查找同目录引擎，
 也可通过 `cargo run -- <可信引擎绝对路径>` 覆盖。单独构建 launcher-core 不触发 CMake。
 GPUI 开启 runtime_shaders。已有本机 Cargo 缓存时可加 `--offline`。
+GPUI 间接依赖的 `zed-async-tar 0.5.0-zed` 在 Unix 上要求 `xattr 0.2`，该版本仍引用
+Linux 新版 `libc` 已删除的 `ENOATTR`。工作区通过 `launcher/compat/xattr` 转发给
+`xattr 1.7`。上游升级后可用 `cargo tree --target x86_64-unknown-linux-gnu --manifest-path launcher/Cargo.toml`
+确认依赖，再移除此兼容层。
+
 需要隔离试用时，可将 `KRKR2_LAUNCHER_DATA_DIR` 设为独立的绝对路径。未设置或使用相对路径时仍读取系统用户数据目录。
 
 - **游戏库**按文件夹分组，支持按标题搜索、封面筛选、收藏、最近游玩和排除。排除保留收藏与历史，
