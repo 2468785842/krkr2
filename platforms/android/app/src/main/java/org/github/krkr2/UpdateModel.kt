@@ -110,7 +110,7 @@ internal class UpdateModel(app: Application, private val saved: SavedStateHandle
         proxy = prefix
     }
 
-    fun setAutomaticChecks(enabled: Boolean) {
+    fun setAutomaticChecksEnabled(enabled: Boolean) {
         preferences.edit().putBoolean("automaticChecks", enabled).apply()
         automaticChecks = enabled
         if (!enabled && checkingInBackground) dismiss()

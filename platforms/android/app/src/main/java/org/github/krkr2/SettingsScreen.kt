@@ -256,7 +256,7 @@ private fun AppOptions(activity: LauncherActivity) {
             HorizontalDivider(color = MaterialTheme.colorScheme.surface)
             val updates = activity.updates
             SettingLine(stringResource(R.string.update_auto_check),
-                { updates.setAutomaticChecks(!updates.automaticChecks) },
+                { updates.setAutomaticChecksEnabled(!updates.automaticChecks) },
                 stringResource(R.string.update_auto_check_hint)) {
                 Switch(updates.automaticChecks, null)
             }
