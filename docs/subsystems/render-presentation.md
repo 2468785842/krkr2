@@ -236,6 +236,9 @@
   硬切通过 8×8 亮度签名
   （`RenderPostProcess.h`）检测并回退当前帧。暂停/停止不推进相位，seek/循环丢弃旧历史帧，
   队列欠载时显示当前帧。`flow` 是轻量块匹配近似，不是 RIFE/深度学习光流。
+  关闭补帧时，首帧时间戳为零也从首帧开始计时。窗口叠加视频读到文件末尾后，
+  `VideoPlayer.cpp` 等待 `MoviePlayerOverlay` 消费已解码的图像和补帧预读帧，再发送结束事件。
+  `VideoPlayerVideo.cpp` 收到 EOF 后不再因等待超时重复填入最后一帧。
 - **截图与观测**：`CaptureGpu` 在只截主画面时也走同一条超分路径；带
   `KRKR2_CAPTURE_OVERLAY=1` 时叠加层使用同一补帧结果。`KRKR2_RENDER_METRICS=1` 的
   `present` 对象追加 `sr_passes`、`sr_cpu_us`、`sr_texture_bytes`、`fi_frames`、

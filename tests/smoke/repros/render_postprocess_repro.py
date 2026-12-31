@@ -91,12 +91,13 @@ def prepare_sr_game(game_dir):
         SR_SCRIPT.format(W=LAYER_W, H=LAYER_H), encoding="utf-8")
 
 
-def prepare_fi_game(game_dir, colors_a, colors_b):
+def prepare_fi_game(game_dir, colors_a, colors_b, fps=1):
     game_dir.mkdir(parents=True, exist_ok=True)
     (game_dir / "startup.tjs").write_text(FI_SCRIPT, encoding="utf-8")
-    pairs = [(colors_a, colors_a) if i % 2 == 0 else (colors_b, colors_b)
-             for i in range(8)]
-    raw_yv12_avi.write_avi_pairs(game_dir / "fi.avi", pairs, fps=1)
+    # Deliberately short: reaching demux EOF during shader compilation must
+    # not hide the frames that are still waiting to be presented.
+    pairs = [(colors_a, colors_a), (colors_b, colors_b)] * 4
+    raw_yv12_avi.write_avi_pairs(game_dir / "fi.avi", pairs, fps=fps)
 
 
 def capture(engine, game_dir, out, tag, args=(), env_extra=None):
@@ -172,7 +173,7 @@ def diff_summary(path_a, path_b):
     return pixel_diff.compare(str(path_a), str(path_b), 2)
 
 
-def metrics_max(log, key):
+def metrics_max(log, key, frame=None):
     import json
     best = 0
     for line in Path(log).read_text(encoding="utf-8", errors="replace").splitlines():
@@ -181,6 +182,8 @@ def metrics_max(log, key):
         try:
             record = json.loads(line[len("[render-metrics] "):])
         except ValueError:
+            continue
+        if frame is not None and record.get("frame") != frame:
             continue
         best = max(best, int(record.get("present", {}).get(key, 0)))
     return best
@@ -242,8 +245,9 @@ def main(argv=None):
     fi_blend, fi_log = capture(
         engine, fi_game, out, "fi-blend", ["--fi-mode=blend"],
         {"KRKR2_RENDER_METRICS": "1"})
-    fi_flow, _ = capture(engine, fi_game, out, "fi-flow",
-                         ["--fi-mode=flow"])
+    fi_flow, flow_log = capture(
+        engine, fi_game, out, "fi-flow", ["--fi-mode=flow"],
+        {"KRKR2_RENDER_METRICS": "1"})
     off_color = center_color(fi_off)
     blend_color = center_color(fi_blend)
     flow_color = center_color(fi_flow)
@@ -261,6 +265,8 @@ def main(argv=None):
             problems.append(f"{name} changed constant colour channels: {color}")
     if metrics_max(fi_log, "fi_frames") == 0:
         problems.append("render metrics did not record interpolated frames")
+    if metrics_max(flow_log, "fi_passes", frame=30) < 2:
+        problems.append("the captured frame did not run both flow passes")
 
     cut_game = out / "fi-cut-game"
     prepare_fi_game(cut_game, CUT_A, CUT_B)
@@ -270,6 +276,16 @@ def main(argv=None):
     print(f"fi cut color: {cut_color}")
     if cut_color[0] > 50:
         problems.append(f"scene cut blended into grey: {cut_color}")
+
+    # A two-second clip should be hidden after 200 virtual ticks (3.2 s).
+    # Check it actually played first so a missing overlay cannot pass.
+    drain_game = out / "fi-drain-game"
+    prepare_fi_game(drain_game, FI_A, FI_B, fps=4)
+    ended, end_log = capture(
+        engine, drain_game, out, "fi-ended", ["--fi-mode=flow"],
+        {"KRKR2_CAPTURE_FRAMES": "200", "KRKR2_RENDER_METRICS": "1"})
+    if metrics_max(end_log, "fi_frames") == 0 or center_color(ended) != (16, 32, 48):
+        problems.append("short overlay did not play and return to the background")
 
     for problem in problems:
         print(f"FAIL {problem}")

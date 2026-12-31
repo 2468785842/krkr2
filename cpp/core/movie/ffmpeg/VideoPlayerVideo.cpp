@@ -213,6 +213,7 @@ void CVideoPlayerVideo::Process() {
 
     double pts = 0;
     double frametime = (double)DVD_TIME_BASE / m_fFrameRate;
+    bool atEof = false;
 
     int iDropped = 0; // frames dropped in a row
     bool bRequestDrop = false;
@@ -267,8 +268,9 @@ void CVideoPlayerVideo::Process() {
                 pts += frametime * 4;
             }
 
-            // Waiting timed out, output last picture
-            if(m_picture.iFlags & DVP_FLAG_ALLOCATED) {
+            // At EOF the overlay is draining its last pictures. Repeating the
+            // still frame would keep refilling that queue on slow presenters.
+            if(!atEof && (m_picture.iFlags & DVP_FLAG_ALLOCATED)) {
                 OutputPicture(&m_picture, pts);
                 pts += frametime;
             }
@@ -276,7 +278,9 @@ void CVideoPlayerVideo::Process() {
             continue;
         }
 
-        if(pMsg->IsType(CDVDMsg::GENERAL_SYNCHRONIZE)) {
+        if(pMsg->IsType(CDVDMsg::GENERAL_EOF)) {
+            atEof = true;
+        } else if(pMsg->IsType(CDVDMsg::GENERAL_SYNCHRONIZE)) {
             if(((CDVDMsgGeneralSynchronize *)pMsg)
                    ->Wait(100, SYNCSOURCE_VIDEO)) {
                 //	CLog::Log(LOGDEBUG, "CVideoPlayerVideo -
@@ -300,6 +304,7 @@ void CVideoPlayerVideo::Process() {
             // CDVDMsg::VIDEO_SET_ASPECT");
             m_fForcedAspectRatio = *((CDVDMsgDouble *)pMsg);
         } else if(pMsg->IsType(CDVDMsg::GENERAL_RESET)) {
+            atEof = false;
             if(m_pVideoCodec)
                 m_pVideoCodec->Reset();
             m_picture.iFlags &= ~DVP_FLAG_ALLOCATED;
@@ -311,6 +316,7 @@ void CVideoPlayerVideo::Process() {
                       CDVDMsg::GENERAL_FLUSH)) // private message sent by
                                                // (CVideoPlayerVideo::Flush())
         {
+            atEof = false;
             bool sync = static_cast<CDVDMsgBool *>(pMsg)->m_value;
             if(m_pVideoCodec)
                 m_pVideoCodec->Reset();
@@ -375,6 +381,7 @@ void CVideoPlayerVideo::Process() {
             //	CLog::Log(LOGDEBUG, "CVideoPlayerVideo -
             // CDVDMsg::GENERAL_PAUSE: %d", m_paused);
         } else if(pMsg->IsType(CDVDMsg::DEMUXER_PACKET)) {
+            atEof = false;
             DemuxPacket *pPacket = ((CDVDMsgDemuxerPacket *)pMsg)->GetPacket();
             bool bPacketDrop = ((CDVDMsgDemuxerPacket *)pMsg)->GetPacketDrop();
 

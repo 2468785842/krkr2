@@ -214,6 +214,7 @@ protected:
     std::condition_variable m_condPicture;
     struct SwsContext *img_convert_ctx = nullptr;
     double m_curpts = 0;
+    bool m_legacyClockStarted = false;
     std::uint64_t m_pictureSerial = 0;
     bool m_discardHistory = false; // Protected by m_mtxPicture.
 };
@@ -239,6 +240,7 @@ protected:
 
     void PresentPictureLegacy(float dt);
     void PresentPictureInterpolated(float dt);
+    void ClearHistory();
     BitmapPicture m_current;
     BitmapPicture m_next;
 };
@@ -250,6 +252,8 @@ class MoviePlayerOverlay : public VideoPresentOverlay {
 
 public:
     ~MoviePlayerOverlay() override;
+
+    bool HasPendingPictures() override;
 
     void SetWindow(class tTJSNI_Window *window) override;
 

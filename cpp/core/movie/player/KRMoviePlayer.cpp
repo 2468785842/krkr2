@@ -166,6 +166,7 @@ void TVPMoviePlayer::Flush() {
         m_picture[i].Clear();
     }
     m_curpts = 0.0;
+    m_legacyClockStarted = false;
     m_usedPicture = 0;
     // The decoder may flush while Present still borrows the overlay planes.
     // Only the presentation thread can release its retained frames.
@@ -245,15 +246,19 @@ void VideoPresentOverlay::PresentPicture(float dt) {
     PresentPictureLegacy(dt);
 }
 
-void VideoPresentOverlay::SetPosition(uint64_t tick) {
+void VideoPresentOverlay::ClearHistory() {
+    std::lock_guard<std::mutex> lk(m_mtxPicture);
     m_current.Clear();
     m_next.Clear();
+}
+
+void VideoPresentOverlay::SetPosition(uint64_t tick) {
+    ClearHistory();
     TVPMoviePlayer::SetPosition(tick);
 }
 
 void VideoPresentOverlay::SetFrame(int f) {
-    m_current.Clear();
-    m_next.Clear();
+    ClearHistory();
     TVPMoviePlayer::SetFrame(f);
 }
 
@@ -265,8 +270,11 @@ void VideoPresentOverlay::PresentPictureLegacy(float dt) {
             return;
         BitmapPicture &picbuf = m_picture[m_curPicture];
         // check pts
-        if(m_curpts == 0.0) {
+        // Zero is a valid first PTS. Do not advance to the next picture
+        // until the elapsed presentation time reaches its timestamp.
+        if(!m_legacyClockStarted) {
             m_curpts = picbuf.pts;
+            m_legacyClockStarted = true;
         } else {
             m_curpts += dt;
             if(picbuf.pts > m_curpts) { // present in future
@@ -395,8 +403,7 @@ void VideoPresentOverlay::Play() {
 void VideoPresentOverlay::Stop() {
     if(m_presentation)
         m_presentation->SetPictureVisible(false);
-    m_current.Clear();
-    m_next.Clear();
+    ClearHistory();
     TVPMoviePlayer::Stop();
 }
 
@@ -406,7 +413,14 @@ MoviePlayerOverlay::~MoviePlayerOverlay() {
     m_pPlayer = nullptr;
 }
 
+bool MoviePlayerOverlay::HasPendingPictures() {
+    std::lock_guard<std::mutex> lk(m_mtxPicture);
+    return m_presentation &&
+        (m_usedPicture > 0 || (!m_discardHistory && m_next.data[0]));
+}
+
 void MoviePlayerOverlay::SetWindow(tTJSNI_Window *window) {
+    std::lock_guard<std::mutex> lk(m_mtxPicture);
     m_presentation.reset();
     if(window && window->getForm())
         m_presentation = krkr::video::CreateWindowPresentation(

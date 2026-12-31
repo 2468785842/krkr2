@@ -648,6 +648,14 @@ void BasePlayer::Process() {
                 Sleep(100);
                 continue;
             }
+            // Stop hides the window overlay immediately. Let the presentation
+            // thread consume the decoded queue, including its lookahead frame,
+            // before reporting Ended. Keep processing seek and stop requests.
+            if(m_CurrentVideo.id >= 0 && m_pRenderer &&
+               m_pRenderer->HasPendingPictures()) {
+                Sleep(10);
+                continue;
+            }
 #ifdef HAS_OMXPLAYER
             if(m_omxplayer_mode &&
                OMXStillPlaying(m_OmxPlayerState.bOmxWaitVideo,

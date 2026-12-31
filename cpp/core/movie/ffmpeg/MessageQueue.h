@@ -105,7 +105,7 @@ private:
     bool m_bInitialized;
     bool m_drain;
 
-    int m_iDataSize;
+    std::atomic<int> m_iDataSize{ 0 };
     double m_TimeFront;
     double m_TimeBack;
     double m_TimeSize;

@@ -106,6 +106,9 @@ public:
         return -1;
     }
 
+    // The demuxer may reach EOF while decoded pictures still await display.
+    virtual bool HasPendingPictures() { return false; }
+
     // Feature support
     //  virtual bool SupportsMultiPassRendering() { return false; }
     //   virtual bool Supports(ERENDERFEATURE feature) { return false;
