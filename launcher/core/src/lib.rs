@@ -13,14 +13,32 @@ use std::{
 use uuid::Uuid;
 use wait_timeout::ChildExt;
 mod artwork;
+pub use artwork::ArtworkJob;
 pub mod diagnostics;
 pub mod i18n;
+mod probe;
 mod run;
 mod settings;
 pub use i18n::Lang;
 pub use run::{Menu, MenuItem, Session};
 pub use settings::{EngineOptions, Setting};
 pub use uuid::Uuid as Id;
+
+fn engine_command(engine: &Path) -> Command {
+    #[cfg(not(windows))]
+    return Command::new(engine);
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // The engine is a console executable. Keep its stdio pipes without
+        // allocating a console for each probe or game session.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut command = Command::new(engine);
+        command.creation_flags(CREATE_NO_WINDOW);
+        command
+    }
+}
 
 fn now() -> u64 {
     SystemTime::now()
@@ -237,6 +255,7 @@ pub struct Store {
     engine: PathBuf,
     by_id: HashMap<Uuid, usize>,
     by_path: HashMap<PathBuf, Uuid>,
+    markers: artwork::Markers,
     schema: std::sync::OnceLock<Vec<Setting>>,
 }
 impl Store {
@@ -250,6 +269,7 @@ impl Store {
             engine,
             by_id: HashMap::new(),
             by_path: HashMap::new(),
+            markers: Default::default(),
             schema: Default::default(),
         };
         let mut changed = false;
@@ -358,6 +378,33 @@ impl Store {
         cancel: &AtomicBool,
         progress: impl Fn(usize, usize),
     ) -> Result<usize> {
+        let (calls, jobs) = self.scan_deferred(root, force, manual, cancel, progress)?;
+        for job in jobs {
+            let id = job.id();
+            if let Err(e) = job.run(cancel) {
+                ensure!(!cancel.load(Ordering::Relaxed), "cancelled");
+                self.edit(id, |g| {
+                    g.probe["warnings"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(json!(e.to_string()))
+                })?;
+            }
+        }
+        Ok(calls)
+    }
+
+    /// Commit recognition first. The desktop can return the store to the UI
+    /// while the returned jobs populate the disposable image cache.
+    pub fn scan_deferred(
+        &mut self,
+        root: &Path,
+        force: bool,
+        manual: bool,
+        cancel: &AtomicBool,
+        progress: impl Fn(usize, usize),
+    ) -> Result<(usize, Vec<ArtworkJob>)> {
+        let mut jobs = vec![];
         ensure!(!root.is_symlink(), "symlink");
         let root = root.canonicalize()?;
         let mut todo = vec![root.clone()];
@@ -395,7 +442,7 @@ impl Store {
             }
             todo.extend(children);
         }
-        paths.sort();
+        paths.sort_by_cached_key(|p| (p.components().count(), p.clone()));
         let mut next = self.library.clone();
         if !manual && root.is_dir() && !next.folders.contains(&root) {
             next.folders.push(root.clone());
@@ -411,67 +458,83 @@ impl Store {
                 g.missing = true
             }
         }
-        for (batch, chunk) in paths.chunks(2).enumerate() {
-            progress(batch * 2, paths.len());
-            let results = std::thread::scope(|scope| {
-                let tasks: Vec<_> = chunk
-                    .iter()
-                    .map(|path| {
-                        let id = self.by_path.get(path).copied().unwrap_or_else(Uuid::new_v4);
-                        let cache = self.disk.root.join(format!("cache/probes/{id}.json"));
-                        let engine = &self.engine;
-                        scope.spawn(move || (id, probe(engine, path, &cache, force, cancel)))
-                    })
-                    .collect();
-                tasks
-                    .into_iter()
-                    .map(|t| t.join().map_err(|_| anyhow::anyhow!("probe panic")))
-                    .collect::<Result<Vec<_>>>()
-            })?;
-            for (path, (id, response)) in chunk.iter().zip(results) {
-                let (result, called) = response.unwrap_or_else(|e| {
-                    (
-                        json!({"v":1,"status":"failed","warnings":[e.to_string()],"evidence":[]}),
-                        true,
-                    )
-                });
-                calls += usize::from(called);
-                if !manual && result["status"] != "confirmed" && result["status"] != "failed" {
-                    if let Some(i) = self.by_id.get(&id) {
-                        next.games[*i].missing = true;
+        let mut accepted = HashSet::<PathBuf>::new();
+        let mut done = 0;
+        // Resolve parents before probing descendants. An unrelated archive
+        // without a startup script must not hide a nested game.
+        for level in paths.chunk_by(|a, b| a.components().count() == b.components().count()) {
+            let candidates: Vec<_> = level
+                .iter()
+                .filter(|path| {
+                    !path
+                        .ancestors()
+                        .skip(1)
+                        .any(|parent| accepted.contains(parent))
+                })
+                .collect();
+            done += level.len() - candidates.len();
+            for chunk in candidates.chunks(2) {
+                progress(done, paths.len());
+                done += chunk.len();
+                let results = std::thread::scope(|scope| {
+                    let tasks: Vec<_> = chunk
+                        .iter()
+                        .map(|&path| {
+                            let id = self.by_path.get(path).copied().unwrap_or_else(Uuid::new_v4);
+                            let store = &*self;
+                            scope.spawn(move || (id, probe(store, id, path, force, cancel)))
+                        })
+                        .collect();
+                    tasks
+                        .into_iter()
+                        .map(|t| t.join().map_err(|_| anyhow::anyhow!("probe panic")))
+                        .collect::<Result<Vec<_>>>()
+                })?;
+                for (&path, (id, response)) in chunk.iter().zip(results) {
+                    let probe::Report {
+                        result,
+                        called,
+                        bundle,
+                        loose,
+                    } = response.unwrap_or_else(probe::Report::failed);
+                    calls += usize::from(called);
+                    if !manual && result["status"] != "confirmed" && result["status"] != "failed" {
+                        if let Some(i) = self.by_id.get(&id) {
+                            next.games[*i].missing = true;
+                        }
+                        continue;
                     }
-                    continue;
-                }
-                let game = if let Some(i) = self.by_id.get(&id) {
-                    &mut next.games[*i]
-                } else {
-                    next.games.push(serde_json::from_value(
-                        json!({"id":id,"path":path,"added_at":now()}),
-                    )?);
-                    next.games.last_mut().unwrap()
-                };
-                game.detached = false;
-                if result["status"] == "failed" {
+                    let game = if let Some(i) = self.by_id.get(&id) {
+                        &mut next.games[*i]
+                    } else {
+                        next.games.push(serde_json::from_value(
+                            json!({"id":id,"path":path,"added_at":now()}),
+                        )?);
+                        next.games.last_mut().unwrap()
+                    };
+                    game.detached = false;
+                    if result["status"] == "failed" {
+                        game.probe = result;
+                        continue;
+                    }
+                    game.entry = result["target"].as_str().map(String::from);
+                    game.title.detected = result["metadata"]["title"].as_str().map(String::from);
+                    game.fingerprint = result["fingerprint"].clone();
                     game.probe = result;
-                    continue;
-                }
-                game.entry = result["target"].as_str().map(String::from);
-                game.title.detected = result["metadata"]["title"].as_str().map(String::from);
-                game.fingerprint = result["fingerprint"].clone();
-                game.probe = result;
-                game.missing = false;
-                if let Err(e) = self.thumbnail(game, called, cancel) {
-                    game.probe["warnings"]
-                        .as_array_mut()
-                        .unwrap()
-                        .push(json!(e.to_string()));
+                    game.missing = false;
+                    if game.probe["status"] == "confirmed" {
+                        accepted.insert(path.clone());
+                    }
+                    if called {
+                        jobs.push(ArtworkJob::new(self, game, bundle, loose));
+                    }
                 }
             }
         }
         ensure!(!cancel.load(Ordering::Relaxed), "cancelled");
         progress(paths.len(), paths.len());
         self.replace(next)?;
-        Ok(calls)
+        Ok((calls, jobs))
     }
 }
 fn archive_candidate(name: &str) -> bool {
@@ -535,7 +598,7 @@ fn scan_orders_targets_and_excludes_resource_packs() -> Result<()> {
     Ok(())
 }
 
-fn stamp(path: &Path) -> Result<Value> {
+fn stamp(path: &Path) -> Result<(Value, Vec<PathBuf>)> {
     let mut list = vec![];
     let record = |p: &Path| -> Result<Value> {
         let m = p.symlink_metadata()?;
@@ -561,8 +624,9 @@ fn stamp(path: &Path) -> Result<Value> {
             }
         }
     }
-    for p in artwork::loose_images(dir)? {
-        list.push(record(&p)?);
+    let loose = artwork::loose_images(dir)?;
+    for p in &loose {
+        list.push(record(p)?);
     }
     if path.is_dir() && !path.join("system").is_symlink() {
         for n in ["system/Config.tjs", "system/config.tjs"] {
@@ -573,40 +637,52 @@ fn stamp(path: &Path) -> Result<Value> {
         }
     }
     list.sort_by_cached_key(Value::to_string);
-    Ok(json!([3, path, list]))
+    Ok((json!([3, path, list]), loose))
 }
 fn probe(
-    engine: &Path,
+    store: &Store,
+    id: Uuid,
     path: &Path,
-    cache: &Path,
     force: bool,
     cancel: &AtomicBool,
-) -> Result<(Value, bool)> {
+) -> Result<probe::Report> {
+    let engine = &store.engine;
+    let cache = store.disk.root.join(format!("cache/probes/{id}.json"));
+    ensure!(!cancel.load(Ordering::Relaxed), "cancelled");
+    let (stamp, loose) = stamp(path)?;
     let key = json!([
         3,
-        stamp(path)?,
+        stamp,
         engine.metadata()?.modified()?,
         std::env::var("KRKR2_XP3_PROTECTED").as_deref() == Ok("reject")
     ]);
     if !force
-        && let Ok(bytes) = fs::read(cache)
+        && let Ok(bytes) = fs::read(&cache)
         && let Ok(v) = serde_json::from_slice::<Value>(&bytes)
         && v["key"] == key
         && valid_probe(&v["result"])
+        && store.artwork_current(id)
     {
-        return Ok((v["result"].clone(), false));
+        return Ok(probe::Report::new(v["result"].clone(), false));
     }
-    let mut result = Value::Null;
+    let mut selected = None;
     for target in targets(path)? {
-        let mut output = tempfile::tempfile()?;
-        invoke(engine, &target, "--probe", &output, cancel)?;
-        ensure!(output.metadata()?.len() <= 65536, "oversized probe");
-        output.rewind()?;
-        result = serde_json::from_reader(output)?;
-        ensure!(valid_probe(&result), "invalid probe protocol");
-        if result["status"] == "confirmed" {
+        let report = probe::inspect(engine, &target, cancel)?;
+        let found = report.result["status"] == "confirmed";
+        selected = Some(report);
+        if found {
             break;
         }
+    }
+    let mut report = selected.context("missing probe target")?;
+    report.loose = loose;
+    let result = &report.result;
+    // Invalidate the old completion marker before publishing a new probe.
+    // A cancelled artwork job must be retried on the next ordinary scan.
+    let marker = store.disk.root.join(format!("cache/thumbnails/{id}.json"));
+    if marker.try_exists()? {
+        store.marker(id);
+        fs::remove_file(marker)?;
     }
     if !result["warnings"].as_array().unwrap().iter().any(|w| {
         matches!(
@@ -615,24 +691,24 @@ fn probe(
         )
     }) {
         atomic(
-            cache,
+            &cache,
             &serde_json::to_vec(&json!({"key":key,"result":result}))?,
         )?;
     }
-    Ok((result, true))
+    Ok(report)
 }
 fn invoke(
     engine: &Path,
     path: &Path,
-    mode: &str,
+    args: &[&str],
     output: &File,
     cancel: &AtomicBool,
-) -> Result<()> {
+) -> Result<bool> {
     ensure!(!cancel.load(Ordering::Relaxed), "cancelled");
-    let mut child = Command::new(engine)
+    let mut child = engine_command(engine)
         .arg("--game")
         .arg(path)
-        .arg(mode)
+        .args(args)
         .stdout(output.try_clone()?)
         .stderr(Stdio::null())
         .spawn()?;
@@ -644,11 +720,10 @@ fn invoke(
             anyhow::bail!("cancelled or timed out")
         }
         if let Some(status) = child.wait_timeout(Duration::from_millis(40))? {
-            ensure!(status.success(), "probe failed");
-            break;
+            ensure!(status.success() || status.code() == Some(2), "probe failed");
+            return Ok(status.success());
         }
     }
-    Ok(())
 }
 fn valid_probe(v: &Value) -> bool {
     v["v"] == 1

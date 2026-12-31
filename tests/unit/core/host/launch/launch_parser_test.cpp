@@ -288,6 +288,13 @@ TEST_CASE("desktop launcher modes preserve realtime defaults", "[launch]") {
     CHECK_FALSE(events.run.virtualClock);
     CHECK_FALSE(events.run.headless);
     CHECK(Parse({ "--game", "fixture", "--probe" }).launch.probe);
+    CHECK(Parse({ "--game", "fixture", "--probe", "--probe-images" })
+              .launch.probeImages);
+    CHECK_THROWS_AS(Parse({ "--game", "fixture", "--probe-images" }),
+                    std::invalid_argument);
+    CHECK_THROWS_AS(
+        Parse({ "--game", "fixture", "--probe-images", "--probe-image=1" }),
+        std::invalid_argument);
     CHECK(Parse({ "--game", "fixture", "--probe-image=2" }).launch.probeImage ==
           2);
     for(auto mode : { "--rpc=stdio", "--launcher-events=stdio", "--headless",

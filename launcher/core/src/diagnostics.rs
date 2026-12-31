@@ -3,7 +3,6 @@ use serde_json::{Map, Value};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::Store;
@@ -68,7 +67,7 @@ fn redact_private(value: &str) -> String {
 }
 
 pub fn query_build_info(engine: &Path) -> Result<Value> {
-    let output = Command::new(engine)
+    let output = crate::engine_command(engine)
         .arg("--build-info")
         .output()
         .with_context(|| format!("failed to run engine build-info: {}", engine.display()))?;

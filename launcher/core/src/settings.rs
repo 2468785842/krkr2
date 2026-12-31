@@ -125,7 +125,9 @@ impl Store {
     }
     pub fn schema(&self) -> Result<&[Setting]> {
         if self.schema.get().is_none() {
-            let output = Command::new(&self.engine).arg("--list-settings").output()?;
+            let output = engine_command(&self.engine)
+                .arg("--list-settings")
+                .output()?;
             ensure!(output.status.success(), "--list-settings failed");
             let rows = std::str::from_utf8(&output.stdout)?
                 .lines()

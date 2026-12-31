@@ -312,6 +312,8 @@ impl LibraryView {
             .min_h_0()
             .overflow_y_scroll()
             .rounded_xl()
+            .border_1()
+            .border_color(rgb(p.line))
             .bg(rgb(p.panel))
             .px_6()
             .py_3();

@@ -1,4 +1,9 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 mod about;
+mod assets;
+mod glass;
+mod logs;
 mod preferences;
 use gpui::{prelude::*, *};
 use home::{Filter as GameFilter, palette, t};
@@ -42,6 +47,7 @@ fn label(code: &str) -> &str {
         "permission_denied" => tr().label_permission_denied,
         "unsafe_path" => tr().label_unsafe_path,
         "corrupt_index" => tr().label_corrupt_index,
+        "size_mismatch" => tr().label_size_mismatch,
         "limit_exceeded" => tr().label_limit_exceeded,
         "unsupported_format" => tr().label_unsupported_format,
         "user_exit" => tr().label_user_exit,
@@ -61,6 +67,7 @@ fn age(seconds: Option<u64>) -> String {
     current_lang().age(seconds)
 }
 struct LibraryView {
+    spinner: Entity<home::Spinner>,
     about: about::AboutState,
     selected: Option<Id>,
     preferences: Option<preferences::Editor>,
@@ -72,11 +79,14 @@ struct LibraryView {
 
     collapsed: HashSet<usize>,
     sessions: HashMap<Id, Session>,
+    logs: HashMap<Id, logs::RunLog>,
+    glass: glass::Glass,
     management: bool,
     store: Option<Store>,
     message: String,
     progress: Arc<[AtomicUsize; 2]>,
     cancel: Arc<AtomicBool>,
+    artwork_busy: bool,
     focus: FocusHandle,
     dialog_open: bool,
     editing: Option<Id>,
@@ -89,12 +99,14 @@ struct LibraryView {
 }
 #[derive(Clone, Copy)]
 enum LibraryAction {
+    Refresh(usize),
     Rescan(usize),
     Forget(usize),
     Exclude(Id),
     Configure(Option<Id>),
     About,
     Home,
+    ResetFilters,
     Manage,
     FilterExcluded,
     FilterCover,
@@ -113,6 +125,7 @@ enum LibraryAction {
     Favorite(Id),
     Rename(Id),
     Play(Id),
+    ShowLog(Id, bool),
     Stop(Id),
     Retry(Id),
     Cover(Id),
@@ -129,6 +142,16 @@ impl LibraryView {
         }
         if matches!(action, Cancel) {
             self.cancel.store(true, Ordering::Relaxed);
+            return;
+        }
+        if self.artwork_busy
+            && matches!(
+                action,
+                Scan | Add | Retry(_) | Refresh(_) | Rescan(_) | Move(_) | Remove(_)
+            )
+        {
+            self.message = tr().scanning_artwork.into();
+            cx.notify();
             return;
         }
         let Some(store) = self.store.as_ref() else {
@@ -170,7 +193,7 @@ impl LibraryView {
             other => other,
         };
         let path = match action {
-            Rescan(i) => store.library().folders.get(i).cloned(),
+            Refresh(i) | Rescan(i) => store.library().folders.get(i).cloned(),
             Move(id) | Retry(id) | Play(id) => {
                 let Some(game) = store.library().games.iter().find(|g| g.id == id) else {
                     return;
@@ -259,7 +282,7 @@ impl LibraryView {
             Configure(_) => unreachable!(),
             Forget(i) => store.forget_folder(i).map(|_| self.collapsed.clear()),
             Exclude(id) => store.edit(id, |g| g.excluded = !g.excluded),
-            Home | Manage | About => {
+            Home | ResetFilters | Manage | About => {
                 self.management = matches!(action, Manage);
                 self.about.open = matches!(action, About);
                 self.preferences = None;
@@ -267,9 +290,14 @@ impl LibraryView {
                 self.searching = false;
                 self.query.clear();
                 self.menu_path.clear();
-                if matches!(action, Home) {
+                if matches!(action, Home | ResetFilters) {
                     self.recent = false;
-                    self.exclude_filter = GameFilter::Without;
+                    if matches!(action, ResetFilters) {
+                        self.cover_filter = GameFilter::All;
+                        self.exclude_filter = GameFilter::All;
+                    } else {
+                        self.exclude_filter = GameFilter::Without;
+                    }
                     if self.favorites
                         && let Err(e) = store.set_favorites_only(false)
                     {
@@ -353,60 +381,85 @@ impl LibraryView {
                 let Some(path) = path else { return };
                 store.relocate(id, &path)
             }
-            Remove(id) => store.remove(id),
-            Stop(id) => self.sessions.get_mut(&id).map_or(Ok(()), Session::stop),
-            Play(id) => store.launch(id).map(|session| {
-                self.selected = Some(id);
-                self.menu_path.clear();
-                if self.management {
-                    self.exclude_filter = GameFilter::All;
-                    self.cover_filter = GameFilter::All;
-                    self.recent = false;
-                    self.searching = false;
-                    self.query.clear();
-                }
-                self.management = false;
-                self.sessions.insert(id, session);
-                cx.spawn(async move |this, cx| {
-                    loop {
-                        Timer::after(Duration::from_millis(200)).await;
-                        if !this
-                            .update(cx, |v, cx| {
-                                let Some(store) = v.store.as_mut() else {
-                                    return true;
-                                };
-                                let Some(session) = v.sessions.get_mut(&id) else {
-                                    return false;
-                                };
-                                match store.poll(session) {
-                                    Ok(None) => {
-                                        if session.changed() {
-                                            cx.notify();
-                                        }
-                                        return true;
-                                    }
-                                    Ok(Some(reason)) => {
-                                        v.message = label(&reason).into();
-                                        v.sessions.remove(&id);
-                                    }
-                                    Err(e) => {
-                                        v.message = e.to_string();
-                                        cx.notify();
-                                        return true;
-                                    }
-                                }
-                                cx.notify();
-                                false
-                            })
-                            .unwrap_or(false)
-                        {
-                            break;
-                        }
-                    }
-                })
-                .detach();
+            Remove(id) => store.remove(id).map(|_| {
+                self.logs.remove(&id);
             }),
-            Scan | Add | Retry(_) | Rescan(_) | RefreshArtwork => {
+            ShowLog(id, open) => {
+                if let Some(log) = self.logs.get_mut(&id) {
+                    log.expanded = Some(open);
+                }
+                Ok(())
+            }
+            Stop(id) => self.sessions.get_mut(&id).map_or(Ok(()), Session::stop),
+            Play(id) => store
+                .launch(id)
+                .inspect_err(|err| {
+                    let mut log = logs::RunLog::default();
+                    log.fail(&format!("{err:#}"));
+                    self.logs.insert(id, log);
+                })
+                .map(|session| {
+                    self.selected = Some(id);
+                    self.menu_path.clear();
+                    if self.management {
+                        self.exclude_filter = GameFilter::All;
+                        self.cover_filter = GameFilter::All;
+                        self.recent = false;
+                        self.searching = false;
+                        self.query.clear();
+                    }
+                    self.management = false;
+                    self.logs.insert(id, Default::default());
+                    self.sessions.insert(id, session);
+                    cx.spawn(async move |this, cx| {
+                        loop {
+                            Timer::after(Duration::from_millis(200)).await;
+                            if !this
+                                .update(cx, |v, cx| {
+                                    let Some(store) = v.store.as_mut() else {
+                                        return true;
+                                    };
+                                    let Some(session) = v.sessions.get_mut(&id) else {
+                                        return false;
+                                    };
+                                    let result = store.poll(session);
+                                    let log = v.logs.get_mut(&id).unwrap();
+                                    let updated = log.refresh(session);
+                                    match result {
+                                        Ok(None) => {
+                                            if session.changed() || updated {
+                                                cx.notify();
+                                            }
+                                            return true;
+                                        }
+                                        Ok(Some(reason)) => {
+                                            let code = reason
+                                                .split_once(" · ")
+                                                .map_or(reason.as_str(), |(code, _)| code);
+                                            v.message = label(code).into();
+                                            if matches!(code, "abnormal" | "launch_failed") {
+                                                log.fail(&v.message);
+                                            }
+                                            v.sessions.remove(&id);
+                                        }
+                                        Err(e) => {
+                                            v.message = e.to_string();
+                                            cx.notify();
+                                            return true;
+                                        }
+                                    }
+                                    cx.notify();
+                                    false
+                                })
+                                .unwrap_or(false)
+                            {
+                                break;
+                            }
+                        }
+                    })
+                    .detach();
+                }),
+            Scan | Add | Retry(_) | Refresh(_) | Rescan(_) | RefreshArtwork => {
                 if path.is_none() && !matches!(action, RefreshArtwork) {
                     return;
                 }
@@ -423,6 +476,7 @@ impl LibraryView {
                 self.editing = None;
                 progress[1].store(0, Ordering::Relaxed);
                 let task = cx.background_executor().spawn(async move {
+                    let mut jobs = vec![];
                     let result = if matches!(action, RefreshArtwork) {
                         let paths = store.outdated_artwork();
                         progress[1].store(paths.len(), Ordering::Relaxed);
@@ -431,40 +485,77 @@ impl LibraryView {
                             .enumerate()
                             .try_for_each(|(i, p)| {
                                 progress[0].store(i, Ordering::Relaxed);
-                                store.scan(p, false, true, &cancel, |_, _| {}).map(|_| ())
+                                store
+                                    .scan_deferred(p, false, true, &cancel, |_, _| {})
+                                    .map(|(_, pending)| jobs.extend(pending))
                             })
                             .map(|_| tr().artwork_updated.to_string())
                     } else {
                         let path = path.expect("scan selection");
                         store
-                            .scan(
+                            .scan_deferred(
                                 &path,
                                 matches!(action, Retry(_) | Rescan(_)),
-                                !matches!(action, Scan | Rescan(_)),
+                                matches!(action, Add | Retry(_)),
                                 &cancel,
                                 |n, total| {
                                     progress[0].store(n, Ordering::Relaxed);
                                     progress[1].store(total, Ordering::Relaxed);
                                 },
                             )
-                            .map(|calls| format_i18n!(tr().scan_done, calls))
+                            .map(|(calls, pending)| {
+                                jobs = pending;
+                                format_i18n!(tr().scan_done, calls)
+                            })
                     };
-                    (store, result)
+                    (store, result, jobs)
                 });
+                let cancel = self.cancel.clone();
                 cx.spawn(async move |this, cx| {
-                    let (store, result) = task.await;
-                    let _ = this.update(cx, |view, cx| {
-                        for g in &store.library().games {
-                            ImageSource::from(store.cover(g.id)).remove_asset(cx);
-                            ImageSource::from(store.background(g.id)).remove_asset(cx);
-                            for p in store.candidates(g.id) {
-                                ImageSource::from(p).remove_asset(cx);
-                            }
+                    let (store, result, jobs) = task.await;
+                    let total = jobs.len();
+                    if this
+                        .update(cx, |view, cx| {
+                            view.store = Some(store);
+                            view.artwork_busy = total != 0;
+                            view.message = result
+                                .map(|s| label(&s).to_owned())
+                                .unwrap_or_else(|e| e.to_string());
+                            cx.notify()
+                        })
+                        .is_err()
+                    {
+                        return;
+                    }
+                    for job in jobs {
+                        if cancel.load(Ordering::Relaxed) {
+                            break;
                         }
-                        view.store = Some(store);
-                        view.message = result
-                            .map(|s| label(&s).to_owned())
-                            .unwrap_or_else(|e| e.to_string());
+                        let id = job.id();
+                        let stop = cancel.clone();
+                        let result = cx
+                            .background_executor()
+                            .spawn(async move { job.run(&stop) })
+                            .await;
+                        if this
+                            .update(cx, |view, cx| {
+                                if let Some(store) = view.store.as_ref() {
+                                    for p in store.candidates(id) {
+                                        ImageSource::from(p).remove_asset(cx);
+                                    }
+                                }
+                                if let Err(e) = result {
+                                    view.message = e.to_string();
+                                }
+                                cx.notify();
+                            })
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
+                    let _ = this.update(cx, |view, cx| {
+                        view.artwork_busy = false;
                         cx.notify()
                     });
                 })
@@ -573,7 +664,7 @@ impl LibraryView {
     }
 }
 impl LibraryView {
-    fn render_library(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_library(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use LibraryAction::*;
         if !self.management && self.store.is_some() {
             return div()
@@ -581,24 +672,12 @@ impl LibraryView {
                 .size_full()
                 .track_focus(&self.focus)
                 .on_key_down(cx.listener(Self::key))
-                .child(self.home(cx));
+                .child(self.home(window, cx));
         }
+        let p = palette();
         let button = |label: &'static str, index: usize, action: LibraryAction| {
             let primary = matches!(action, Play(_));
-            div()
-                .id((label, index))
-                .cursor_pointer()
-                .rounded_md()
-                .px_3()
-                .py_1()
-                .bg(rgb(if primary {
-                    palette().accent
-                } else {
-                    palette().hover
-                }))
-                .when(primary, |s| s.text_color(rgb(0xffffff)))
-                .hover(|s| s.opacity(0.8))
-                .child(label)
+            home::button((label, index), label, primary)
                 .on_click(cx.listener(move |view, _, _, cx| view.action(action, cx)))
         };
         let mut page = div()
@@ -607,8 +686,8 @@ impl LibraryView {
             .on_key_down(cx.listener(Self::key))
             .size_full()
             .overflow_y_scroll()
-            .bg(rgb(palette().bg))
-            .text_color(rgb(palette().text))
+            .bg(rgb(p.bg))
+            .text_color(rgb(p.text))
             .p_6()
             .child(
                 div()
@@ -616,20 +695,29 @@ impl LibraryView {
                     .items_center()
                     .gap_4()
                     .child(button(tr().back, 0, Home))
-                    .child(div().text_2xl().child(tr().library_heading)),
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_2xl()
+                            .child(tr().library_heading),
+                    ),
             )
             .child(
                 div()
                     .my_3()
                     .text_sm()
-                    .text_color(rgb(palette().muted))
+                    .text_color(rgb(p.muted))
                     .child(tr().warn_trust),
             )
-            .child(self.message.clone());
+            .child(self.message.clone())
+            .when(self.artwork_busy, |page| {
+                page.child(button(tr().btn_cancel, 0, Cancel))
+            });
         if let Some(store) = &self.store {
             page = page.child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_2()
                     .my_3()
                     .child(button(tr().scan_folder, 0, Scan))
@@ -693,9 +781,11 @@ impl LibraryView {
                 let mut row = div()
                     .flex()
                     .gap_4()
-                    .bg(rgb(palette().panel))
+                    .bg(rgb(p.panel))
+                    .border_1()
+                    .border_color(rgb(p.line))
                     .p_4()
-                    .rounded_lg()
+                    .rounded_xl()
                     .mb_3();
                 if cover.exists() {
                     row = row.child(
@@ -800,14 +890,21 @@ impl LibraryView {
                 page = page.child(
                     row.child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .flex()
                             .flex_col()
                             .gap_2()
-                            .child(div().text_lg().child(title))
+                            .child(
+                                div()
+                                    .text_lg()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(title),
+                            )
                             .child(
                                 div()
                                     .text_sm()
-                                    .text_color(rgb(palette().muted))
+                                    .text_color(rgb(p.muted))
                                     .child(g.path.display().to_string()),
                             )
                             .child(div().text_sm().child(details))
@@ -943,7 +1040,8 @@ fn main() {
             return;
         }
     };
-    Application::new().run(move |cx| {
+    let app = Application::new().with_assets(assets::Assets);
+    app.run(move |cx| {
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {
                 cx.quit()
@@ -958,6 +1056,8 @@ fn main() {
         set_current_lang(lang);
         cx.open_window(
             WindowOptions {
+                #[cfg(target_os = "linux")]
+                app_id: Some("krkr-launcher".into()),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(890.), px(590.))),
                 ..Default::default()
@@ -975,7 +1075,7 @@ fn main() {
                                 cx.notify();
                                 return false;
                             }
-                            if view.store.is_some() {
+                            if view.store.is_some() && !view.artwork_busy {
                                 return true;
                             }
                             view.cancel.store(true, Ordering::Relaxed);
@@ -987,6 +1087,7 @@ fn main() {
                     let favorites = store.favorites_only().unwrap_or_default();
                     let refresh = !store.outdated_artwork().is_empty();
                     let mut view = LibraryView {
+                        spinner: cx.new(|_| home::Spinner),
                         about: Default::default(),
                         theme: store.theme().unwrap_or_else(|_| "system".into()),
                         exclude_filter: GameFilter::Without,
@@ -997,11 +1098,14 @@ fn main() {
                         selected: None,
                         collapsed: Default::default(),
                         sessions: Default::default(),
+                        logs: Default::default(),
+                        glass: Default::default(),
                         management: false,
                         store: Some(store),
                         message: String::new(),
                         progress: Default::default(),
                         cancel: Default::default(),
+                        artwork_busy: false,
                         focus,
                         dialog_open: false,
                         editing: None,

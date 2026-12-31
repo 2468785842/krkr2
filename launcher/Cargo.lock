@@ -2882,7 +2882,9 @@ name = "krkr-launcher"
 version = "0.1.0"
 dependencies = [
  "directories",
+ "embed-resource",
  "gpui",
+ "image",
  "launcher-core",
  "rfd",
 ]

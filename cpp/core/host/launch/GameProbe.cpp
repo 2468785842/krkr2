@@ -12,6 +12,7 @@
 #include <fstream>
 #include <set>
 #include <string_view>
+#include <utility>
 
 namespace krkr::launch {
     namespace {
@@ -114,13 +115,12 @@ namespace krkr::launch {
             std::map<std::string, Asset> layouts;
             Size base = 0;
             bool filtered = false;
-            void remember(const std::string &name, View info, View segments) {
+            bool sizeMismatch = false;
+            void remember(const std::string &name, View info, View segments,
+                          bool marked) {
                 auto size = number(info, 4);
                 if(segments.size() > 28 * 1024)
                     return;
-                bool marked = (number(info, 0, 4) & 0x80000000u) != 0;
-                if(marked && name == entry)
-                    filtered = true;
                 auto policy = std::getenv("KRKR2_XP3_PROTECTED");
                 if(marked && policy && View(policy) == "reject")
                     return;
@@ -265,6 +265,10 @@ namespace krkr::launch {
                         if(tag == "segm")
                             segments = part;
                     }
+                    auto name = decodeName(info);
+                    const bool marked = (number(info, 0, 4) & 0x80000000u) != 0;
+                    if(marked && name == entry)
+                        filtered = true;
                     auto allSegments = segments;
                     auto original = number(info, 4), packed = number(info, 12);
                     check(segments.data() && segments.size() % 28 == 0);
@@ -281,9 +285,15 @@ namespace krkr::launch {
                         packed -= stored;
                         segments.remove_prefix(28);
                     }
-                    check(!original && !packed);
-                    files.emplace_back(decodeName(info), number(info, 4));
-                    remember(files.back().first, info, allSegments);
+                    // 运行时打开流时会访问首段。默认入口和指定入口都必须完整。
+                    const bool mismatch = original || packed;
+                    sizeMismatch |= mismatch;
+                    if(name == "startup.tjs" || name == entry)
+                        check(!allSegments.empty() && !mismatch);
+                    // 受保护归档的提示文本可能虚报大小，只计入结构指纹。
+                    if(!mismatch)
+                        remember(name, info, allSegments, marked);
+                    files.emplace_back(std::move(name), number(info, 4));
                 }
             }
             // 与运行时 XP3Archive::ReadIndex
@@ -374,9 +384,24 @@ namespace krkr::launch {
                 (b.size() >= 12 && b.substr(0, 4) == "RIFF" &&
                  b.substr(8, 4) == "WEBP");
         }
+        std::string readImage(Index &index, const fs::path &target,
+                              const Asset &asset) {
+            try {
+                auto bytes = index.extract(target, asset);
+                if(validImage(asset, bytes))
+                    return bytes;
+            } catch(Failure) {
+                // 单张损坏保留空槽，取消和超时仍要中止整批。
+                index.poll();
+            }
+            return {};
+        }
     } // namespace
     std::string Probe(const fs::path &input, std::string entry,
-                      const std::function<bool()> &cancel, unsigned image) {
+                      const std::function<bool()> &cancel, unsigned image,
+                      std::vector<std::string> *images) {
+        if(images)
+            images->clear();
         Json result = { { "v", 1 },
                         { "status", "unknown" },
                         { "entry", entry },
@@ -384,8 +409,12 @@ namespace krkr::launch {
                         { "evidence", Json::array() },
                         { "warnings", Json::array() },
                         { "metadata", Json::object() } };
+        Index index;
         auto warn = [&](std::string reason) {
-            result["warnings"].push_back(reason);
+            auto &warnings = result["warnings"];
+            if(std::find(warnings.begin(), warnings.end(), reason) ==
+               warnings.end())
+                warnings.push_back(reason);
         };
         try {
             auto wanted = normalize(entry);
@@ -395,7 +424,6 @@ namespace krkr::launch {
             bool loose = fs::is_directory(target);
             check(!fs::is_symlink(target), "unsafe_path");
             result["target"] = loose ? "." : target.filename().u8string();
-            Index index;
             index.cancel = cancel;
             index.entry = wanted;
             std::set<std::string> titles;
@@ -444,8 +472,6 @@ namespace krkr::launch {
                                       return item.first == "startup.tjs";
                                   }),
                       "entry_missing");
-                if(index.filtered)
-                    warn("unsupported_filter");
                 for(auto &[name, asset] : index.scripts) {
                     try {
                         metadata(name, index.extract(target, asset));
@@ -456,13 +482,8 @@ namespace krkr::launch {
                 unsigned id = 0;
                 for(auto &[rank, asset] : index.images) {
                     ++id;
-                    if(id == image) {
-                        auto bytes = index.extract(target, asset);
-                        // 保护标记不代表内容经过变换。只接受已是标准图片的原始数据。
-                        if(!validImage(asset, bytes))
-                            return {};
-                        return bytes;
-                    }
+                    if(id == image)
+                        return readImage(index, target, asset);
                     if(image)
                         continue;
                     auto slash = asset.name.rfind('/') + 1;
@@ -474,6 +495,8 @@ namespace krkr::launch {
                         index.position(target, asset, item);
                     }
                     result["metadata"]["images"].push_back(item);
+                    if(images)
+                        images->push_back(readImage(index, target, asset));
                 }
             }
             if(titles.size() == 1)
@@ -513,6 +536,14 @@ namespace krkr::launch {
         }
         if(image)
             return {};
+        if(images && result["status"] == "unknown") {
+            images->clear();
+            result["metadata"].erase("images");
+        }
+        if(index.filtered)
+            warn("unsupported_filter");
+        if(index.sizeMismatch)
+            warn("size_mismatch");
         return result.dump(-1, ' ', false, Json::error_handler_t::replace);
     }
 
@@ -545,17 +576,9 @@ namespace krkr::launch {
                 auto slot = slots.find(id);
                 if(slot == slots.end())
                     continue;
-                try {
-                    // 图片提取不需要脚本元数据；跳过硬编码/哈希脚本内容。
-                    auto bytes = index.extract(target, asset);
-                    if(!validImage(asset, bytes))
-                        continue;
-                    for(auto position : slot->second)
-                        output[position] = bytes;
-                } catch(Failure) {
-                    // 单张损坏只影响该张，超时仍由下一次 poll 截止。
-                    index.poll();
-                }
+                auto bytes = readImage(index, target, asset);
+                for(auto position : slot->second)
+                    output[position] = bytes;
             }
             index.poll();
         } catch(Failure) {

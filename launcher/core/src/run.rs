@@ -1,5 +1,6 @@
 use super::*;
 use std::{
+    collections::VecDeque,
     io::BufReader,
     sync::{Arc, Mutex},
     thread,
@@ -105,12 +106,53 @@ fn drain(out: impl Read, events: Arc<Mutex<Events>>) {
         }
     }
 }
+const LOG_LIMIT: usize = 16 * 1024;
+
+#[derive(Default)]
+struct LogTail {
+    bytes: VecDeque<u8>,
+    dirty: bool,
+}
+
+impl LogTail {
+    fn push(&mut self, chunk: &[u8]) {
+        let chunk = &chunk[chunk.len().saturating_sub(LOG_LIMIT)..];
+        let discard = (self.bytes.len() + chunk.len()).saturating_sub(LOG_LIMIT);
+        self.bytes.drain(..discard);
+        self.bytes.extend(chunk);
+        self.dirty = true;
+    }
+
+    fn text(&mut self) -> String {
+        let bytes = self.bytes.make_contiguous();
+        // The oldest bytes can be a suffix of a UTF-8 character after eviction.
+        let start = bytes
+            .iter()
+            .position(|b| b & 0xc0 != 0x80)
+            .unwrap_or(bytes.len());
+        String::from_utf8_lossy(&bytes[start..]).into_owned()
+    }
+}
+
+fn drain_log(mut input: impl Read, log: Arc<Mutex<LogTail>>) {
+    let mut buffer = [0u8; 8192];
+    loop {
+        match input.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => log.lock().unwrap().push(&buffer[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+}
+
 pub struct Session {
     id: Uuid,
     child: std::process::Child,
     events: Arc<Mutex<Events>>,
     reader: thread::JoinHandle<()>,
-    logger: Option<thread::JoinHandle<std::collections::VecDeque<u8>>>,
+    logger: thread::JoinHandle<()>,
+    log: Arc<Mutex<LogTail>>,
     start: Instant,
     elapsed: u64,
     stopped: bool,
@@ -118,6 +160,13 @@ pub struct Session {
     last_seq: u64,
 }
 impl Session {
+    /// Snapshot the latest 16 KiB of stderr only if the reader has added data.
+    /// Reading a snapshot does not consume the exit diagnostic.
+    pub fn take_log_update(&self) -> Option<String> {
+        let mut log = self.log.lock().unwrap();
+        std::mem::take(&mut log.dirty).then(|| log.text())
+    }
+
     pub fn menu(&self) -> Arc<Menu> {
         self.events.lock().unwrap().menu.clone()
     }
@@ -189,7 +238,7 @@ impl Store {
                 g.history.drain(..g.history.len() - 32);
             }
         })?;
-        let mut child = match Command::new(&self.engine)
+        let mut child = match engine_command(&self.engine)
             .arg("--game")
             .arg(path)
             .arg("--launcher-events=stdio")
@@ -224,29 +273,20 @@ impl Store {
             }
         });
         let output = child.stdout.take().unwrap();
-        let mut errors = child.stderr.take().unwrap();
+        let errors = child.stderr.take().unwrap();
         let events = Arc::new(Mutex::new(Events::default()));
         let stream = events.clone();
         let reader = thread::spawn(move || drain(output, stream));
-        let logger = thread::spawn(move || {
-            let mut tail = std::collections::VecDeque::<u8>::with_capacity(16384);
-            let mut buffer = [0u8; 8192];
-            while let Ok(n) = errors.read(&mut buffer) {
-                if n == 0 {
-                    break;
-                }
-                let discard = (tail.len() + n).saturating_sub(16384);
-                tail.drain(..discard);
-                tail.extend(&buffer[..n]);
-            }
-            tail
-        });
+        let log = Arc::new(Mutex::new(LogTail::default()));
+        let sink = log.clone();
+        let logger = thread::spawn(move || drain_log(errors, sink));
         Ok(Session {
             id,
             child,
             events,
             reader,
-            logger: Some(logger),
+            logger,
+            log,
             start,
             elapsed: 0,
             stopped: false,
@@ -271,9 +311,7 @@ impl Store {
             }
             return Ok(None);
         };
-        if !session.reader.is_finished()
-            || session.logger.as_ref().is_some_and(|l| !l.is_finished())
-        {
+        if !session.reader.is_finished() || !session.logger.is_finished() {
             return Ok(None);
         }
         let mut e = events.lock().unwrap();
@@ -306,12 +344,8 @@ impl Store {
             r["status"] = json!(reason);
             r["code"] = json!(status.code());
         })?;
-        if !status.success()
-            && !session.stopped
-            && let Some(logger) = session.logger.take()
-        {
-            let mut tail = logger.join().unwrap_or_default();
-            let log = String::from_utf8_lossy(tail.make_contiguous());
+        if !status.success() && !session.stopped {
+            let log = session.log.lock().unwrap().text();
             return Ok(Some(format!(
                 "{reason} · {}",
                 log.lines()
@@ -329,6 +363,21 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stderr_tail_is_bounded_and_preserves_split_utf8_and_final_line() {
+        let log = Arc::new(Mutex::new(LogTail::default()));
+        drain_log(&b"first\n"[..], log.clone());
+        let mut tail = log.lock().unwrap();
+        assert_eq!(tail.text(), "first\n");
+        tail.push(&vec![b'x'; LOG_LIMIT * 2]);
+        let bytes = "加载成功\nlast line".as_bytes();
+        tail.push(&bytes[..2]);
+        tail.push(&bytes[2..]);
+        assert_eq!(tail.bytes.len(), LOG_LIMIT);
+        assert!(tail.text().ends_with("加载成功\nlast line"));
+        tail.push(&vec![b'y'; LOG_LIMIT - bytes.len() + 1]);
+        assert!(tail.text().starts_with("载成功\nlast line"));
+    }
     #[test]
     fn menu_click_uses_the_displayed_session_and_window() {
         let mut events = Events::default();

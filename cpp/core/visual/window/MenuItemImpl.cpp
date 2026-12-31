@@ -102,12 +102,13 @@ bool tTJSNI_MenuItem::CanDeliverEvents() const {
     return true;
 }
 
-bool tTJSNI_MenuItem::IsSelectable() const {
+bool tTJSNI_MenuItem::IsSelectable(bool ignoreBarVisibility) const {
     if(!Children.empty() || !CanDeliverEvents())
         return false;
     for(auto *item = this; item;
         item = static_cast<const tTJSNI_MenuItem *>(item->Parent)) {
-        if(!item->IsVisible || item->IsSeparator())
+        if(item->IsSeparator() ||
+           (!item->IsVisible && (item->Parent || !ignoreBarVisibility)))
             return false;
     }
     return true;

@@ -1,6 +1,51 @@
 use super::{Id, LibraryAction, LibraryView, Session, age, current_lang, label, tr};
+use crate::assets::icon;
 use gpui::{prelude::*, *};
 use launcher_core::{Game, Menu, MenuItem};
+use std::time::Duration;
+
+pub(super) struct Spinner;
+
+impl Render for Spinner {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        icon("spinner", palette().highlight)
+            .size(px(32.))
+            .with_animation(
+                "launch-spinner",
+                Animation::new(Duration::from_millis(900)).repeat(),
+                |ring, progress| {
+                    ring.with_transformation(Transformation::rotate(percentage(progress)))
+                },
+            )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    Idle,
+    Starting,
+    Playing,
+    Stopping,
+    Error,
+}
+
+impl Phase {
+    fn from_stage(stage: Option<&str>, stopping: bool) -> Self {
+        match stage {
+            None => Self::Idle,
+            Some(_) if stopping => Self::Stopping,
+            Some("error") => Self::Error,
+            Some("first_frame") => Self::Playing,
+            Some(_) => Self::Starting,
+        }
+    }
+
+    fn shows_menu(self, menu: &Menu) -> bool {
+        matches!(self, Self::Playing | Self::Starting)
+            && menu.window != 0
+            && menu.items.iter().any(|item| !item.separator)
+    }
+}
 
 pub(super) fn t(
     zh: &'static str,
@@ -12,6 +57,7 @@ pub(super) fn t(
 }
 
 pub(super) struct Palette {
+    pub glass: u32,
     pub bg: u32,
     pub panel: u32,
     pub text: u32,
@@ -19,6 +65,8 @@ pub(super) struct Palette {
     pub accent: u32,
     pub line: u32,
     pub hover: u32,
+    pub tint: u32,
+    pub highlight: u32,
 }
 thread_local! { static LIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 pub(super) fn set_appearance(theme: &str, appearance: WindowAppearance) {
@@ -34,23 +82,29 @@ pub(super) fn set_appearance(theme: &str, appearance: WindowAppearance) {
 pub(super) fn palette() -> Palette {
     if LIGHT.get() {
         Palette {
-            bg: 0xf3f5f8,
+            glass: 0xf7f9ffca,
+            bg: 0xf4f5fb,
             panel: 0xffffff,
-            text: 0x162139,
-            muted: 0x54647b,
-            accent: 0x126659,
-            line: 0xd6dfe7,
-            hover: 0xe4f0ee,
+            text: 0x1c2039,
+            muted: 0x616881,
+            accent: 0x5552db,
+            line: 0xe1e4f0,
+            hover: 0xeff1f8,
+            tint: 0xeae8ff,
+            highlight: 0x4946c5,
         }
     } else {
         Palette {
-            bg: 0x10151e,
-            panel: 0x19222f,
-            text: 0xf3f6fb,
-            muted: 0xa1b1c5,
-            accent: 0x147664,
-            line: 0x324153,
-            hover: 0x263749,
+            glass: 0x10152caa,
+            bg: 0x10111c,
+            panel: 0x191b2b,
+            text: 0xf5f5ff,
+            muted: 0xa4aac3,
+            accent: 0x625bdc,
+            line: 0x2c3046,
+            hover: 0x25293e,
+            tint: 0x32305a,
+            highlight: 0xbab6ff,
         }
     }
 }
@@ -84,82 +138,26 @@ pub(super) fn button(
         .id(id)
         .flex_none()
         .cursor_pointer()
-        .rounded_md()
+        .rounded_lg()
         .px_3()
         .py_2()
         .text_sm()
-        .text_color(rgb(if selected { 0xffffff } else { p.text }))
-        .bg(rgb(if selected { p.accent } else { p.hover }))
-        .hover(|s| s.opacity(0.8))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(if selected { p.highlight } else { p.text }))
+        .bg(rgb(if selected { p.tint } else { p.hover }))
+        .hover(|s| s.text_color(rgb(p.highlight)).bg(rgb(p.tint)))
         .child(label.into())
 }
 
 impl LibraryView {
-    pub(super) fn home(&mut self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn home(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         use LibraryAction::{
-            About, Add, Configure, FilterCover, FilterExcluded, Home, Manage, Recent, Rescan, Scan,
-            Search,
+            About, Add, Configure, FilterCover, FilterExcluded, Home, Manage, Recent, Refresh,
+            Scan, Search,
         };
         let p = palette();
         let s = self.store.as_ref().unwrap();
         let lib = s.library();
-        let action = |id: &'static str, label: &'static str, selected: bool, op: LibraryAction| {
-            button(id, label, selected).on_click(cx.listener(move |v, _, _, cx| v.action(op, cx)))
-        };
-        let all = t("游戏库", "Library", "ライブラリ", "라이브러리");
-        let settings = t("设置", "Settings", "設定", "설정");
-        let top = div()
-            .flex()
-            .flex_none()
-            .gap_2()
-            .items_center()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .mr_5()
-                    .child(
-                        div()
-                            .rounded_lg()
-                            .bg(rgb(p.accent))
-                            .text_color(rgb(0xffffff))
-                            .px_2()
-                            .py_1()
-                            .font_weight(FontWeight::BOLD)
-                            .text_lg()
-                            .child("K²"),
-                    )
-                    .child(div().font_weight(FontWeight::BOLD).text_xl().child("KrKr2")),
-            )
-            .child(action(
-                "library",
-                all,
-                !self.favorites && !self.recent,
-                Home,
-            ))
-            .child(action(
-                "favorites",
-                t("收藏", "Favorites", "お気に入り", "즐겨찾기"),
-                self.favorites,
-                LibraryAction::Filter,
-            ))
-            .child(action(
-                "recent",
-                t("最近游玩", "Recent", "最近プレイ", "최근 플레이"),
-                self.recent,
-                Recent,
-            ))
-            .child(div().flex_1())
-            .child(action(
-                "manage",
-                t("管理", "Manage", "管理", "관리"),
-                false,
-                Manage,
-            ))
-            .child(action("settings", settings, false, Configure(None)))
-            .child(action("about", tr().about_button, false, About));
-
         let mut games = lib.search(&self.query);
         games.retain(|g| {
             !g.detached
@@ -204,6 +202,92 @@ impl LibraryView {
             .copied()
             .find(|g| Some(g.id) == self.selected)
             .or_else(|| groups.iter().flatten().next().copied());
+        let mut cover_only = false;
+        let wallpaper = selected
+            .and_then(|game| {
+                let background = s.background(game.id);
+                if background.is_file() {
+                    return Some(Resource::from(background));
+                }
+                let cover = s.cover(game.id);
+                cover_only = cover.is_file();
+                cover_only.then(|| Resource::from(cover))
+            })
+            .unwrap_or_else(|| Resource::Embedded("art/coast.jpg".into()));
+        let art = window
+            .use_asset::<ImgResourceLoader>(&wallpaper, cx)
+            .and_then(Result::ok);
+        self.glass.prepare(art.clone(), window, cx);
+        let action = |id: &'static str, label: &'static str, selected: bool, op: LibraryAction| {
+            button(id, label, selected).on_click(cx.listener(move |v, _, _, cx| v.action(op, cx)))
+        };
+        let all = t("游戏库", "Library", "ライブラリ", "라이브러리");
+        let settings = t("设置", "Settings", "設定", "설정");
+        let nav = |key: &'static str, title: &'static str, active: bool, op: LibraryAction| {
+            let color = if active { p.highlight } else { p.muted };
+            div()
+                .id(key)
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .h(px(40.))
+                .rounded_lg()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(color))
+                .when(active, |d| d.bg(rgb(p.tint)))
+                .hover(|s| s.bg(rgb(p.hover)).text_color(rgb(p.highlight)))
+                .child(icon(key, color).size(px(18.)))
+                .child(title)
+                .on_click(cx.listener(move |v, _, _, cx| v.action(op, cx)))
+        };
+
+        let top = div()
+            .bg(rgb(p.panel))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .h(px(68.))
+            .px_5()
+            .border_b_1()
+            .border_color(rgb(p.line))
+            .child(
+                img("art/krkr.png")
+                    .w(px(90.))
+                    .h(px(56.))
+                    .object_fit(ObjectFit::Contain),
+            )
+            .child(div().mx_3().w(px(1.)).h(px(24.)).bg(rgb(p.line)))
+            .child(nav("library", all, !self.favorites && !self.recent, Home))
+            .child(nav(
+                "heart",
+                t("收藏", "Favorites", "お気に入り", "즐겨찾기"),
+                self.favorites,
+                LibraryAction::Filter,
+            ))
+            .child(nav(
+                "recent",
+                t("最近游玩", "Recent", "最近プレイ", "최근 플레이"),
+                self.recent,
+                Recent,
+            ))
+            .child(div().flex_1())
+            .child(nav(
+                "manage",
+                t("管理", "Manage", "管理", "관리"),
+                false,
+                Manage,
+            ))
+            .child(nav("settings", settings, false, Configure(None)))
+            .child(nav(
+                "about",
+                t("关于", "About", "情報", "정보"),
+                false,
+                About,
+            ));
+
         let mut list = div().id("games").flex_1().min_h_0().overflow_y_scroll();
         for (i, group) in groups.into_iter().enumerate() {
             if !self.recent {
@@ -234,12 +318,15 @@ impl LibraryView {
                                 .cursor_pointer()
                                 .px_2()
                                 .py_3()
-                                .child(format!(
-                                    "{}  {}   {}",
-                                    if closed { "▸" } else { "▾" },
-                                    name,
-                                    group.len()
-                                ))
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    icon(if closed { "right" } else { "down" }, p.muted)
+                                        .size(px(14.)),
+                                )
+                                .child(div().min_w_0().truncate().child(name))
+                                .child(group.len().to_string())
                                 .on_click(cx.listener(move |v, _, _, cx| {
                                     if !v.collapsed.remove(&i) {
                                         v.collapsed.insert(i);
@@ -254,10 +341,11 @@ impl LibraryView {
                                     .px_2()
                                     .py_1()
                                     .cursor_pointer()
-                                    .text_lg()
-                                    .child("↻")
+                                    .rounded_md()
+                                    .hover(|s| s.bg(rgb(p.hover)))
+                                    .child(icon("refresh", p.muted).size(px(15.)))
                                     .on_click(
-                                        cx.listener(move |v, _, _, cx| v.action(Rescan(i), cx)),
+                                        cx.listener(move |v, _, _, cx| v.action(Refresh(i), cx)),
                                     ),
                             )
                         }),
@@ -271,20 +359,38 @@ impl LibraryView {
                 let active = selected.is_some_and(|s| s.id == id);
                 let cover = s.cover(id);
                 let tile = div()
-                    .w(px(36.))
-                    .h(px(44.))
+                    .w(px(40.))
+                    .h(px(50.))
                     .rounded_md()
                     .overflow_hidden()
                     .flex_none()
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .bg(rgb(p.bg));
+                    .justify_center();
                 let tile = if cover.is_file() {
-                    tile.child(img(cover).size_full().object_fit(ObjectFit::Cover))
+                    tile.child(
+                        img(cover)
+                            .size_full()
+                            .rounded_md()
+                            .object_fit(ObjectFit::Cover),
+                    )
                 } else {
-                    tile.text_color(rgb(p.muted))
-                        .child(g.display_title().chars().next().unwrap_or('K').to_string())
+                    let colors = [
+                        (0x7675e5, 0x424581),
+                        (0xc46998, 0x7a376c),
+                        (0x4e9ec0, 0x2a4677),
+                        (0x629f99, 0x264c59),
+                    ];
+                    let (from, to) = colors[id.as_bytes()[0] as usize % colors.len()];
+                    tile.bg(linear_gradient(
+                        140.,
+                        linear_color_stop(rgb(from), 0.),
+                        linear_color_stop(rgb(to), 1.),
+                    ))
+                    .text_color(rgb(0xffffff))
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(g.display_title().chars().next().unwrap_or('K').to_string())
                 };
                 list = list.child(
                     div()
@@ -296,14 +402,20 @@ impl LibraryView {
                         .p_2()
                         .mb_1()
                         .rounded_lg()
-                        .when(active, |d| d.bg(rgb(p.hover)))
-                        .hover(|d| d.bg(rgb(p.hover)))
+                        .when(active, |d| d.bg(rgb(p.tint)).text_color(rgb(p.highlight)))
+                        .when(!active, |d| d.hover(|d| d.bg(rgb(p.hover))))
                         .child(tile)
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(div().truncate().child(g.display_title()))
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .mb_1()
+                                        .child(g.display_title()),
+                                )
                                 .child(div().text_xs().text_color(rgb(p.muted)).child(
                                     if g.excluded {
                                         t("已排除", "Excluded", "除外済み", "제외됨").to_owned()
@@ -341,45 +453,59 @@ impl LibraryView {
             Filter::Without => t("未排除", "Included", "除外なし", "포함됨"),
         };
         let side = div()
-            .w(px(300.))
+            .bg(rgb(p.panel))
+            .border_r_1()
+            .border_color(rgb(p.line))
+            .w(px(304.))
             .flex_none()
             .h_full()
             .flex()
             .flex_col()
             .gap_2()
-            .bg(rgb(p.panel))
-            .p_3()
-            .rounded_xl()
+            .p_4()
             .child(
                 div()
                     .flex()
-                    .items_center()
                     .gap_2()
+                    .px_1()
+                    .py_1()
+                    .items_center()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_lg().child(all))
                     .child(
                         div()
-                            .flex_1()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(format!("{all}  {total}")),
-                    )
-                    .child(action(
-                        "search",
-                        if self.searching {
-                            tr().clear_search
-                        } else {
-                            tr().search
-                        },
-                        self.searching,
-                        Search,
-                    )),
+                            .rounded_md()
+                            .px_2()
+                            .py(px(2.))
+                            .text_xs()
+                            .text_color(rgb(p.highlight))
+                            .bg(rgb(p.tint))
+                            .child(total.to_string()),
+                    ),
             )
-            .when(self.searching, |d| {
-                d.child(
-                    div()
-                        .truncate()
-                        .p_2()
-                        .child(format_i18n!(tr().search_prefix, self.query)),
-                )
-            })
+            .child(
+                div()
+                    .id("search")
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .rounded_lg()
+                    .px_3()
+                    .h(px(38.))
+                    .flex_none()
+                    .cursor_pointer()
+                    .bg(rgb(p.bg))
+                    .border_1()
+                    .border_color(rgb(if self.searching { p.highlight } else { p.line }))
+                    .text_color(rgb(if self.searching { p.text } else { p.muted }))
+                    .child(icon("search", p.muted))
+                    .child(div().flex_1().truncate().child(if self.searching {
+                        format!("{}▏", self.query)
+                    } else {
+                        tr().search.into()
+                    }))
+                    .when(self.searching, |d| d.child(icon("close", p.muted)))
+                    .on_click(cx.listener(|v, _, _, cx| v.action(Search, cx))),
+            )
             .child(
                 div()
                     .flex()
@@ -406,10 +532,19 @@ impl LibraryView {
                     .flex()
                     .flex_wrap()
                     .gap_2()
-                    .child(action("add-folder", tr().add_folder, false, Scan))
+                    .pt_3()
+                    .border_t_1()
+                    .border_color(rgb(p.line))
+                    .child(action("add-folder", tr().add_folder, true, Scan))
                     .child(action("add-archive", tr().add_xp3, false, Add)),
             );
-        let menu = selected.and_then(|g| self.sessions.get(&g.id).map(Session::menu));
+        let session = selected.and_then(|g| self.sessions.get(&g.id));
+        let stage = session.map(Session::stage);
+        let phase = Phase::from_stage(stage.as_deref(), session.is_some_and(Session::stopping));
+        // A modal window can publish real commands before the main window's first frame.
+        let menu = session
+            .map(Session::menu)
+            .filter(|menu| phase.shows_menu(menu));
         // A search or filter can change the visible game without a selection
         // event. Menu IDs are local to an engine process.
         let scope = selected
@@ -423,103 +558,217 @@ impl LibraryView {
             let depth = menu_level(menu, &self.menu_path).1.len();
             self.menu_path.truncate(depth);
         }
-        let content = div().flex_1().min_w_0().h_full().flex().flex_col().gap_3();
+        let empty = lib.games.iter().all(|game| game.detached);
+        let content = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .mx_5()
+            .my_4();
         let content = if let Some(g) = selected {
+            let show_log = self.logs.get(&g.id).is_some_and(|log| {
+                log.visible(
+                    matches!(phase, Phase::Starting | Phase::Error),
+                    menu.is_some(),
+                )
+            });
             content
-                .child(self.launch_card(g, cx))
-                .when_some(menu, |d, snapshot| {
+                .child(self.launch_card(
+                    g,
+                    phase,
+                    stage.as_deref(),
+                    show_log,
+                    if cover_only { art.clone() } else { None },
+                    cx,
+                ))
+                .when(show_log, |d| d.child(self.log_panel(g, cx)))
+                .when_some(menu.filter(|_| !show_log), |d, snapshot| {
                     d.child(self.menu_panel(g.id, snapshot, cx))
                 })
+        } else if empty {
+            content.justify_end().items_start().child(
+                self.glass
+                    .panel()
+                    .max_w_full()
+                    .flex()
+                    .flex_col()
+                    .p_8()
+                    .gap_3()
+                    .child(div().font_weight(FontWeight::BOLD).text_3xl().child(t(
+                        "添加第一款游戏",
+                        "Add your first game",
+                        "最初のゲームを追加",
+                        "첫 게임 추가",
+                    )))
+                    .child(div().text_color(rgb(p.text)).child(tr().empty_library))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_3()
+                            .mt_3()
+                            .child(
+                                div()
+                                    .id("empty-folder")
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .px_5()
+                                    .py_3()
+                                    .cursor_pointer()
+                                    .rounded_lg()
+                                    .bg(rgb(0xffffff))
+                                    .text_color(rgb(0x292966))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .hover(|s| s.bg(rgb(0xe4e2ff)))
+                                    .child(icon("folder", 0x292966).size(px(20.)))
+                                    .child(tr().scan_folder)
+                                    .on_click(cx.listener(|v, _, _, cx| v.action(Scan, cx))),
+                            )
+                            .child(
+                                div()
+                                    .id("empty-archive")
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .px_5()
+                                    .py_3()
+                                    .cursor_pointer()
+                                    .rounded_lg()
+                                    .bg(rgba(0x151736bb))
+                                    .text_color(rgb(0xffffff))
+                                    .border_1()
+                                    .border_color(rgba(0xffffff66))
+                                    .hover(|s| s.bg(rgb(0x30366a)))
+                                    .child(icon("archive", 0xffffff))
+                                    .child(tr().add_xp3)
+                                    .on_click(cx.listener(|v, _, _, cx| v.action(Add, cx))),
+                            ),
+                    ),
+            )
         } else {
             content
-                .bg(rgb(p.panel))
-                .rounded_xl()
+                .child(self.glass.panel().absolute().inset_0())
+                .relative()
                 .items_center()
                 .justify_center()
                 .gap_4()
+                .text_color(rgb(p.muted))
                 .child(
-                    div()
-                        .text_3xl()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(rgb(p.muted))
-                        .child(if self.favorites { "☆" } else { "KrKr2" }),
-                )
-                .child(if lib.games.is_empty() {
-                    tr().empty_library
-                } else {
-                    t(
-                        "没有符合条件的游戏",
-                        "No matching games",
-                        "該当するゲームはありません",
-                        "조건에 맞는 게임이 없습니다",
+                    icon(
+                        if self.favorites {
+                            "heart"
+                        } else if self.recent {
+                            "recent"
+                        } else {
+                            "search"
+                        },
+                        p.muted,
                     )
-                })
-                .when(lib.games.is_empty(), |d| {
-                    d.child(action("empty-scan", tr().add_folder, true, Scan))
-                })
+                    .size(px(32.)),
+                )
+                .child(t(
+                    "没有符合条件的游戏",
+                    "No matching games",
+                    "該当するゲームはありません",
+                    "조건에 맞는 게임이 없습니다",
+                ))
+                .child(action(
+                    "reset",
+                    t(
+                        "查看全部游戏",
+                        "View all games",
+                        "すべて表示",
+                        "전체 게임 보기",
+                    ),
+                    true,
+                    LibraryAction::ResetFilters,
+                ))
         };
+        // Clip the wallpaper and all glass panels to the same content area.
+        let right = div()
+            .relative()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_hidden()
+            .bg(rgb(0x171b39))
+            .when_some(
+                if cover_only {
+                    self.glass.blurred()
+                } else {
+                    art
+                },
+                |d, image| {
+                    d.child(
+                        img(image)
+                            .absolute()
+                            .size_full()
+                            .object_fit(ObjectFit::Cover),
+                    )
+                },
+            )
+            .child(content);
         div()
             .flex()
             .flex_col()
             .size_full()
             .text_sm()
-            .p_5()
-            .gap_4()
-            .bg(rgb(p.bg))
+            .bg(rgb(p.panel))
             .text_color(rgb(p.text))
             .child(top)
+            .child(div().flex().flex_1().min_h_0().child(side).child(right))
             .child(
                 div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .gap_4()
-                    .child(side)
-                    .child(content),
-            )
-            .child(
-                div()
+                    .flex_none()
+                    .bg(rgb(p.panel))
+                    .border_t_1()
+                    .border_color(rgb(p.line))
                     .flex()
                     .items_center()
-                    .gap_3()
+                    .gap_2()
+                    .px_5()
+                    .py_2()
                     .text_xs()
                     .text_color(rgb(p.muted))
+                    .when(self.message.is_empty(), |d| {
+                        d.child(icon("shield", p.muted).size(px(14.)))
+                    })
                     .child(div().flex_1().truncate().child(if self.message.is_empty() {
                         tr().warn_trust.to_owned()
                     } else {
                         self.message.clone()
                     }))
+                    .when(self.artwork_busy, |bar| {
+                        bar.child(tr().scanning_artwork).child(
+                            button("cancel-artwork", tr().btn_cancel, false).on_click(
+                                cx.listener(|v, _, _, cx| v.action(LibraryAction::Cancel, cx)),
+                            ),
+                        )
+                    })
                     .child(format!("KrKr2  {}", crate::about::PRODUCT_VERSION)),
             )
     }
 
-    fn launch_card(&self, g: &Game, cx: &mut Context<Self>) -> Div {
+    fn launch_card(
+        &self,
+        g: &Game,
+        phase: Phase,
+        stage: Option<&str>,
+        show_log: bool,
+        cover: Option<std::sync::Arc<RenderImage>>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         use LibraryAction::*;
         let id = g.id;
         let s = self.store.as_ref().unwrap();
-        let running = self.sessions.get(&id);
-        let bg = s.background(id);
-        let wide = bg.is_file();
-        let path = if wide { bg } else { s.cover(id) };
-        let mut hero = div()
+        let hero = div()
             .relative()
             .flex_1()
             .min_h_0()
-            .rounded_xl()
-            .overflow_hidden()
-            .text_color(rgb(0xffffff))
-            .bg(linear_gradient(
-                135.,
-                linear_color_stop(rgb(0x367673), 0.),
-                linear_color_stop(rgb(0x1d2946), 1.),
-            ));
-        if path.is_file() {
-            hero = hero.child(img(path).absolute().size_full().object_fit(if wide {
-                ObjectFit::Cover
-            } else {
-                ObjectFit::Contain
-            }));
-        }
+            .text_color(rgb(0xffffff));
         let (slots, active) = s.background_slots(id);
         let mut dots = div().flex().items_center().gap_1();
         if slots.len() > 1 {
@@ -533,10 +782,10 @@ impl LibraryView {
                         .child(
                             div()
                                 .rounded_full()
-                                .bg(rgba(if active == Some(i) {
-                                    0xffffffff
+                                .bg(rgb(if active == Some(i) {
+                                    palette().highlight
                                 } else {
-                                    0xffffff80
+                                    palette().muted
                                 }))
                                 .h(px(6.))
                                 .w(px(if active == Some(i) { 22. } else { 7. })),
@@ -549,36 +798,52 @@ impl LibraryView {
         }
         let act = |key: &'static str, name: &'static str, op: LibraryAction| {
             div()
-                .id(key)
-                .rounded_md()
+                .id((ElementId::from("hero"), key))
+                .flex()
+                .items_center()
+                .gap_2()
+                .rounded_lg()
                 .py_2()
                 .px_3()
-                .bg(rgba(0x101925d9))
+                .bg(rgba(0x11152bc9))
+                .border_1()
+                .border_color(rgba(0xffffff24))
                 .cursor_pointer()
-                .hover(|s| s.bg(rgba(0x253853ff)))
+                .hover(|s| s.bg(rgb(0x323559)))
+                .child(icon(
+                    key,
+                    if key == "heart" && g.favorite {
+                        0xff8eaf
+                    } else {
+                        0xffffff
+                    },
+                ))
                 .child(name)
                 .on_click(cx.listener(move |v, _, _, cx| v.action(op, cx)))
         };
-        let run = if running.is_some_and(Session::stopping) {
-            tr().stopping
-        } else if running.is_some() {
-            tr().stop_game
-        } else if g.last_played.is_some() {
-            t("▶  继续游戏", "▶  Continue", "▶  続ける", "▶  계속하기")
-        } else {
-            tr().start_game
+        let run = match phase {
+            Phase::Stopping => tr().stopping,
+            Phase::Idle if g.last_played.is_some() => {
+                t("▶  继续游戏", "▶  Continue", "▶  続ける", "▶  계속하기")
+            }
+            Phase::Idle => tr().start_game,
+            _ => tr().stop_game,
+        };
+        let status = match phase {
+            Phase::Starting => t("正在启动", "Starting", "起動中", "시작 중"),
+            Phase::Playing => t("运行中", "Running", "プレイ中", "실행 중"),
+            Phase::Stopping => tr().stopping,
+            Phase::Error => tr().label_error,
+            Phase::Idle => label(g.last_status.as_deref().unwrap_or(tr().status_unrun)),
         };
         let stats = format_i18n!(
             tr().details_template,
             age(g.last_played),
             g.play_count,
             g.play_time_seconds / 60,
-            if let Some(session) = running {
-                label(&session.stage()).to_owned()
-            } else {
-                label(g.last_status.as_deref().unwrap_or(tr().status_unrun)).to_owned()
-            }
+            status
         );
+        let launching = phase == Phase::Starting;
         hero.child(
             div()
                 .absolute()
@@ -586,12 +851,7 @@ impl LibraryView {
                 .flex()
                 .flex_col()
                 .justify_between()
-                .p_6()
-                .bg(linear_gradient(
-                    180.,
-                    linear_color_stop(rgba(0x08122014), 0.2),
-                    linear_color_stop(rgba(0x081220f7), 1.),
-                ))
+                .gap_2()
                 .child(
                     div()
                         .flex()
@@ -599,7 +859,7 @@ impl LibraryView {
                         .gap_2()
                         .flex_wrap()
                         .child(act(
-                            "favorite",
+                            "heart",
                             if g.favorite {
                                 tr().btn_unfavorite
                             } else {
@@ -608,7 +868,7 @@ impl LibraryView {
                             Favorite(id),
                         ))
                         .child(act(
-                            "exclude-item",
+                            "hide",
                             if g.excluded {
                                 t("恢复", "Restore", "復元", "복원")
                             } else {
@@ -617,22 +877,79 @@ impl LibraryView {
                             Exclude(id),
                         ))
                         .child(div().flex_1())
+                        .when(self.logs.contains_key(&id), |d| {
+                            d.child(act(
+                                "logs",
+                                t("日志", "Logs", "ログ", "로그"),
+                                ShowLog(id, !show_log),
+                            ))
+                        })
                         .child(act(
-                            "game-settings",
+                            "settings",
                             t("游戏设置", "Game settings", "ゲーム設定", "게임 설정"),
                             Configure(Some(id)),
                         )),
                 )
+                .when(!launching, |d| {
+                    d.when_some(cover, |d, image| {
+                        d.child(
+                            div().relative().flex_1().min_h_0().child(
+                                img(image)
+                                    .absolute()
+                                    .size_full()
+                                    .object_fit(ObjectFit::Contain),
+                            ),
+                        )
+                    })
+                })
+                .when(launching, |d| {
+                    d.child(
+                        self.glass
+                            .panel()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .px_6()
+                            .py_3()
+                            .mx_auto()
+                            .text_color(rgb(palette().text))
+                            .items_center()
+                            .child(self.spinner.clone())
+                            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(t(
+                                "正在启动游戏…",
+                                "Starting game…",
+                                "ゲームを起動中…",
+                                "게임 시작 중…",
+                            )))
+                            .when_some(
+                                stage.filter(|code| {
+                                    matches!(*code, "storage_ready" | "script_started")
+                                }),
+                                |d, code| {
+                                    d.child(
+                                        div()
+                                            .text_color(rgb(palette().muted))
+                                            .text_sm()
+                                            .child(label(code).to_owned()),
+                                    )
+                                },
+                            ),
+                    )
+                })
                 .child(
-                    div()
+                    self.glass
+                        .panel()
                         .flex()
-                        .items_end()
-                        .gap_3()
+                        .items_center()
+                        .text_color(rgb(palette().text))
+                        .gap_4()
+                        .px_5()
+                        .py_4()
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(dots)
+                                .when(!launching, |d| d.child(dots))
                                 .child(
                                     div()
                                         .text_2xl()
@@ -643,29 +960,37 @@ impl LibraryView {
                                 .child(
                                     div()
                                         .truncate()
-                                        .text_xs()
+                                        .text_sm()
                                         .mt_2()
-                                        .text_color(rgb(0xd3dfed))
+                                        .text_color(rgb(palette().muted))
                                         .child(stats),
                                 ),
                         )
                         .child(
                             div()
                                 .id("launch")
-                                .cursor_pointer()
+                                .flex_none()
                                 .rounded_lg()
                                 .py_3()
-                                .px_5()
+                                .px_6()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .bg(rgb(if running.is_some() {
-                                    0xffb6ac
+                                .bg(rgb(if phase == Phase::Idle {
+                                    0xffffff
                                 } else {
-                                    0x94eed4
+                                    0xffd8e2
                                 }))
-                                .text_color(rgb(0x142535))
-                                .hover(|s| s.opacity(0.9))
-                                .child(run)
-                                .on_click(cx.listener(move |v, _, _, cx| v.action(Play(id), cx))),
+                                .text_color(rgb(if phase == Phase::Idle {
+                                    0x333177
+                                } else {
+                                    0x84213e
+                                }))
+                                .when(phase == Phase::Stopping, |d| d.opacity(0.7))
+                                .when(phase != Phase::Stopping, |d| {
+                                    d.cursor_pointer().hover(|s| s.opacity(0.88)).on_click(
+                                        cx.listener(move |v, _, _, cx| v.action(Play(id), cx)),
+                                    )
+                                })
+                                .child(run),
                         ),
                 ),
         )
@@ -730,20 +1055,13 @@ impl LibraryView {
                     }),
             );
         }
-        if items.is_empty() {
-            rows = rows.child(div().p_3().text_color(rgb(p.muted)).child(t(
-                "当前窗口没有可用的菜单",
-                "No menu for this window",
-                "このウィンドウにはメニューがありません",
-                "이 창에는 메뉴가 없습니다",
-            )));
-        }
+
         let depth = crumbs.len();
-        div()
-            .h(relative(0.43))
+        self.glass
+            .panel()
+            .h(px(76. + 40. * items.len() as f32))
+            .max_h(relative(0.38))
             .flex_none()
-            .rounded_xl()
-            .bg(rgb(p.panel))
             .flex()
             .flex_col()
             .p_3()
@@ -761,6 +1079,7 @@ impl LibraryView {
                             },
                         )))
                     })
+                    .child(icon("menu", p.highlight))
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(t(
                         "游戏菜单",
                         "Game menu",
@@ -796,7 +1115,49 @@ fn menu_level<'a>(menu: &'a Menu, path: &[u64]) -> (&'a [MenuItem], Vec<&'a str>
 
 #[cfg(test)]
 mod tests {
-    use super::{Menu, MenuItem, menu_level};
+    use super::{Menu, MenuItem, Phase, menu_level};
+
+    #[test]
+    fn loading_ends_on_frame_error_or_stop() {
+        assert_eq!(Phase::from_stage(None, false), Phase::Idle);
+        for stage in ["", "started", "storage_ready", "script_started"] {
+            assert_eq!(Phase::from_stage(Some(stage), false), Phase::Starting);
+        }
+        assert_eq!(
+            Phase::from_stage(Some("first_frame"), false),
+            Phase::Playing
+        );
+        assert_eq!(Phase::from_stage(Some("error"), false), Phase::Error);
+        assert_eq!(Phase::from_stage(Some("started"), true), Phase::Stopping);
+    }
+
+    #[test]
+    fn only_live_windows_with_commands_show_a_menu() {
+        let mut menu = Menu::default();
+        assert!(!Phase::Starting.shows_menu(&menu));
+        menu.window = 1;
+        assert!(!Phase::Playing.shows_menu(&menu));
+        menu.items.push(MenuItem {
+            id: 1,
+            caption: "-".into(),
+            shortcut: String::new(),
+            enabled: false,
+            checked: false,
+            radio: false,
+            separator: true,
+            children: vec![],
+        });
+        assert!(!Phase::Playing.shows_menu(&menu));
+        menu.items[0].separator = false;
+        menu.items[0].caption = "Return".into();
+        assert!(Phase::Starting.shows_menu(&menu));
+        assert!(Phase::Playing.shows_menu(&menu));
+        for phase in [Phase::Idle, Phase::Stopping, Phase::Error] {
+            assert!(!phase.shows_menu(&menu));
+        }
+        menu.window = 0;
+        assert!(!Phase::Playing.shows_menu(&menu));
+    }
 
     #[test]
     fn menu_path_survives_reorder_and_stops_at_inactive_branches() {

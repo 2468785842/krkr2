@@ -117,11 +117,18 @@ fn main() {
     let root = package.parent().unwrap().parent().unwrap();
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     emit_version(root, &out);
+    let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
+    if os == "windows" {
+        watch(Path::new("launcher.rc"));
+        watch(&root.join("platforms/windows/res/game.ico"));
+        embed_resource::compile("launcher.rc", embed_resource::NONE)
+            .manifest_required()
+            .expect("无法嵌入 Windows 启动器图标");
+    }
     if env::var_os("KRKR2_SKIP_ENGINE_BUILD").as_deref() == Some("1".as_ref()) {
         return;
     }
 
-    let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
     let profile = env::var("PROFILE").unwrap();
     let preset = format!("{os}-{profile}");
     assert!(
@@ -160,11 +167,13 @@ fn main() {
         "windows" => "krkr2.exe",
         _ => "krkr2",
     });
-    // Cargo 的 OUT_DIR 是 <实际配置目录>/build/<包名与哈希>/out。
+    // Cargo 使用 build/<包名-哈希>/out 或 build/<包名>/<哈希>/out。
+    // 从 build 目录定位启动器，避免新引擎被拷进 build 后继续调用旧探针。
     let dest = out
         .ancestors()
-        .nth(3)
-        .unwrap()
+        .find(|dir| dir.file_name().is_some_and(|name| name == "build"))
+        .and_then(Path::parent)
+        .expect("无法从 Cargo OUT_DIR 定位启动器目录")
         .join(binary.file_name().unwrap());
     assert!(!dest.is_symlink(), "拒绝覆盖符号链接 {}", dest.display());
     cmake(

@@ -17,6 +17,7 @@ namespace krkr::settings {
         std::optional<std::filesystem::path> logArchive;
         std::vector<EngineOption> engineOptions;
         bool probe = false;
+        bool probeImages = false;
         unsigned probeImage = 0;
         bool launcherEvents = false;
         bool help = false;

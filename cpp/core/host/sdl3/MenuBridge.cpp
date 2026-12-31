@@ -58,12 +58,12 @@ namespace krkr::menu {
             return items;
         }
 
-        tTJSNI_MenuItem *FindLeaf(tTJSNI_MenuItem *parent, Id id) {
+        tTJSNI_MenuItem *FindItem(tTJSNI_MenuItem *parent, Id id) {
             for(auto *entry : parent->GetChildren()) {
                 auto *item = static_cast<tTJSNI_MenuItem *>(entry);
                 if(item->GetMenuId() == id)
-                    return item->IsSelectable() ? item : nullptr;
-                if(auto *match = FindLeaf(item, id))
+                    return item;
+                if(auto *match = FindItem(item, id))
                     return match;
             }
             return nullptr;
@@ -92,7 +92,7 @@ namespace krkr::menu {
                    root->GetMenuId() != rootId ||
                    root->GetRevision() != revision ||
                    (version && published.version != version) ||
-                   !item->IsSelectable())
+                   !item->IsSelectable(version != 0))
                     return;
                 item->OnClick();
             }
@@ -102,8 +102,9 @@ namespace krkr::menu {
             if(!root || !root->GetWindow() ||
                !root->GetWindow()->CanDeliverEvents())
                 return false;
-            auto *item = FindLeaf(root, id);
-            if(!item)
+            auto *item = FindItem(root, id);
+            // 带版本的点击来自独立面板。脚本 popup（版本 0）仍检查整条路径。
+            if(!item || !item->IsSelectable(version != 0))
                 return false;
             TVPPostInputEvent(new MenuClick(item, version));
             return true;
@@ -137,10 +138,15 @@ namespace krkr::menu {
                           root ? root->GetRevision() : 0,
                           published.version + 1 };
         }
+        // Window.menu.visible 只隐藏窗口菜单栏。悬浮球和启动器仍须能
+        // 访问“显示菜单栏”等命令，子项的可见性和整树禁用状态照常生效。
+        auto items = root && !root->IsSeparator()
+            ? Items(root, root->GetEnabled())
+            : Json::array();
         return Json{ { "session", sessionId },
                      { "window", published.windowId },
                      { "version", published.version },
-                     { "items", PopupItems(root) } };
+                     { "items", std::move(items) } };
     }
 
     bool Click(tTJSNI_Window *window, Id session, Id windowId, Id version,

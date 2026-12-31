@@ -38,6 +38,13 @@
 - 同父项、同 `group` 且 `radio` 为真的子项互斥。勾选、改组、开启单选和挂入
   已选中的子项都会维护该约束。点击后是否改变勾选状态由脚本决定。
 
+## visible
+
+状态：已实现
+- 设置 `Window.menu.visible = false` 保留菜单树。Android 悬浮球和桌面启动器的独立面板
+  仍可展示、点击可用的可见子项。隐藏子菜单会隐藏其整棵子树。
+  见 `MenuBridge.cpp` 的 `Poll`、`MenuItemImpl.cpp` 的 `IsSelectable` 和 `menu-item-runtime`。
+
 ## shortcut
 
 状态：部分实现

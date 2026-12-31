@@ -1,0 +1,2 @@
+// GPUI loads the application icon from resource ID 1.
+1 ICON "../../platforms/windows/res/game.ico"

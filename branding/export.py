@@ -1,4 +1,4 @@
-"""从白底矢量母版更新各平台图标。"""
+"""从矢量母版导出透明背景的 README 字标和各平台应用图标。"""
 
 from io import BytesIO
 from pathlib import Path

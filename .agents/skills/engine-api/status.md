@@ -13,11 +13,11 @@
 
 | 状态 | 成员数 |
 |---|---|
-| 已实现 | 7 |
+| 已实现 | 8 |
 | 部分实现 | 3 |
 | 未实现 | 1 |
 | 已验证 | 1 |
-| 未验证 | 782 |
+| 未验证 | 781 |
 | 手册未记载 | 301 |
 
 共 33 个类、794 个成员。
@@ -42,7 +42,7 @@
 | [KAGParser](classes/KAGParser.md) | 26 | 0 | 0 | 0 | 0 | 26 | 3 |
 | [Layer](classes/Layer.md) | 150 | 0 | 1 | 0 | 0 | 149 | 16 |
 | [Math](classes/Math.md) | 27 | 0 | 0 | 0 | 0 | 27 | 27 |
-| [MenuItem](classes/MenuItem.md) | 22 | 7 | 2 | 1 | 0 | 12 | 3 |
+| [MenuItem](classes/MenuItem.md) | 22 | 8 | 2 | 1 | 0 | 11 | 3 |
 | [MIDISoundBuffer](classes/MIDISoundBuffer.md) | 16 | 0 | 0 | 0 | 0 | 16 | 0 |
 | [Pad](classes/Pad.md) | 25 | 0 | 0 | 0 | 0 | 25 | 1 |
 | [PassThroughDrawDevice](classes/PassThroughDrawDevice.md) | 7 | 0 | 0 | 0 | 0 | 7 | 7 |

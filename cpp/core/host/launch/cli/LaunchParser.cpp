@@ -33,6 +33,8 @@ namespace krkr::launch {
                 .help("Write one probe image to stdout");
             addFlag(parser, "--probe",
                     "Inspect game without executing scripts");
+            addFlag(parser, "--probe-images",
+                    "Append length-prefixed images to --probe output");
             parser.add_argument("--launcher-events")
                 .metavar("stdio")
                 .help("Real-time launcher events");
@@ -266,6 +268,9 @@ namespace krkr::launch {
             launch.probeImage = id[0] - '0';
         }
         launch.probe = launch.probeImage || parser.get<bool>("--probe");
+        launch.probeImages = parser.get<bool>("--probe-images");
+        if(launch.probeImages && !parser.get<bool>("--probe"))
+            throw std::invalid_argument("--probe-images requires --probe");
         launch.launcherEvents = parser.is_used("--launcher-events");
         if(launch.probe || launch.launcherEvents) {
             if(!launch.game || settings.run.control || settings.run.headless ||

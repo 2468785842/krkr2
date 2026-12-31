@@ -432,3 +432,118 @@ fi
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "set KRKR_ENGINE to a desktop engine path; no window required"]
+fn scan_archive_batch_and_refresh() -> Result<()> {
+    fn chunk(tag: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        [tag.as_slice(), &(data.len() as u64).to_le_bytes(), data].concat()
+    }
+    fn archive(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut data = Vec::new();
+        let mut index = Vec::new();
+        for (name, bytes) in entries {
+            let size = (bytes.len() as u64).to_le_bytes();
+            let mut info = vec![0; 4];
+            info.extend(size);
+            info.extend(size);
+            info.extend((name.encode_utf16().count() as u16).to_le_bytes());
+            info.extend(name.encode_utf16().flat_map(u16::to_le_bytes));
+            let mut segment = vec![0; 4];
+            segment.extend((19 + data.len() as u64).to_le_bytes());
+            segment.extend(size);
+            segment.extend(size);
+            data.extend_from_slice(bytes);
+            let file = [chunk(b"info", &info), chunk(b"segm", &segment)].concat();
+            index.extend(chunk(b"File", &file));
+        }
+        let mut result = b"XP3\r\n \n\x1a\x8bg\x01".to_vec();
+        result.extend((19 + data.len() as u64).to_le_bytes());
+        result.extend(data);
+        result.push(0);
+        result.extend((index.len() as u64).to_le_bytes());
+        result.extend(index);
+        result
+    }
+    let engine = fs::canonicalize(std::env::var_os("KRKR_ENGINE").unwrap())?;
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("db");
+    let folder = tmp.path().join("folder");
+    let parent = folder.join("parent");
+    fs::create_dir_all(parent.join("nested"))?;
+    fs::write(parent.join("nested/startup.tjs"), b"abc")?;
+    let wide = tmp.path().join("wide.png");
+    let cover = tmp.path().join("cover.png");
+    image::RgbImage::new(80, 40).save(&wide)?;
+    image::RgbImage::new(40, 60).save(&cover)?;
+    let packed = parent.join("data.xp3");
+    fs::write(
+        &packed,
+        archive(&[
+            ("startup.tjs", b"abc"),
+            ("title_bg.png", &fs::read(&wide)?),
+            ("cover.png", &fs::read(&cover)?),
+            ("poster.jpg", b"invalid"),
+        ]),
+    )?;
+    let mut store = Store::open(db.clone(), engine.clone())?;
+    let cancel = AtomicBool::new(false);
+    let (calls, jobs) = store.scan_deferred(&folder, false, false, &cancel, |_, _| {})?;
+    assert_eq!((calls, jobs.len(), store.library().games.len()), (1, 1, 1));
+    let id = store.library().games[0].id;
+    assert!(store.candidates(id).is_empty());
+    // The batch already owns every image. No second read of the XP3 is needed.
+    let hidden = parent.join("hidden.bin");
+    fs::rename(&packed, &hidden)?;
+    for job in jobs {
+        job.run(&cancel)?;
+    }
+    fs::rename(&hidden, &packed)?;
+    assert_eq!(store.candidates(id).len(), 2);
+    assert_eq!(fs::read(store.cover(id))?, fs::read(&cover)?);
+    assert_eq!(fs::read(store.background(id))?, fs::read(&wide)?);
+    assert_eq!(image::image_dimensions(store.cover(id))?, (40, 60));
+    assert_eq!(image::image_dimensions(store.background(id))?, (80, 40));
+    assert_eq!(store.background_slots(id), (vec![0], Some(0)));
+    drop(store);
+    let mut store = Store::open(db, engine)?;
+    let (calls, jobs) = store.scan_deferred(&folder, false, false, &cancel, |_, _| {})?;
+    assert_eq!((calls, jobs.len()), (0, 0));
+    let (calls, jobs) = store.scan_deferred(&folder, true, false, &cancel, |_, _| {})?;
+    assert_eq!((calls, jobs.len()), (1, 1));
+    assert!(
+        jobs.into_iter()
+            .next()
+            .unwrap()
+            .run(&AtomicBool::new(true))
+            .is_err()
+    );
+    assert_eq!(store.scan(&folder, false, false, &cancel, |_, _| {})?, 1);
+    assert_eq!(store.candidates(id).len(), 2);
+    fs::remove_file(store.cover(id))?;
+    assert_eq!(store.scan(&folder, false, false, &cancel, |_, _| {})?, 1);
+    assert!(store.cover(id).is_file());
+    // Manual overrides survive automatic cache format changes and cleanup.
+    let old = store.cover(id);
+    store.set_cover(id, Some(&cover))?;
+    image::RgbImage::new(32, 48).save(parent.join("poster.jpg"))?;
+    fs::write(&packed, archive(&[("startup.tjs", b"new")]))?;
+    assert_eq!(store.scan(&folder, false, false, &cancel, |_, _| {})?, 1);
+    assert!(!old.exists());
+    assert_eq!(image::image_dimensions(store.cover(id))?, (40, 60));
+    assert!(!store.background(id).exists());
+    store.set_cover(id, None)?;
+    assert_eq!(image::image_dimensions(store.cover(id))?, (32, 48));
+    assert_eq!(store.candidates(id).len(), 1);
+    // An unconfirmed archive must not suppress its nested game.
+    fs::write(&packed, archive(&[("not-startup.txt", b"abc")]))?;
+    assert_eq!(store.scan(&folder, false, false, &cancel, |_, _| {})?, 2);
+    assert!(
+        store
+            .library()
+            .games
+            .iter()
+            .any(|g| !g.missing && g.path.ends_with("nested"))
+    );
+    Ok(())
+}

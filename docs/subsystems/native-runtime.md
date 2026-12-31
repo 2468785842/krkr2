@@ -45,7 +45,7 @@ CI 显式设置 `BUILD_TOOLS=OFF`、`KRKR2_ENABLE_SCRIPT_SMOKE=ON` 运行普通�
   来源见[上游参考](../reference/upstream.md)。Linux 早期试用的现代 PowerVR 解码器已移除，
   不再保留两套算法或已发现的低位颜色差异。
 - 运行时不随包分发字体、语言字典或通用图标，字体来自 Linux fontconfig 找到的系统字体，文案来自内嵌
-  消息表；发布包只保留应用入口/平台图标、根 MIT `LICENSE`、`licenses/` 中的上游与第三方许可，以及
+  消息表；纯引擎包保留应用入口、根 MIT `LICENSE`、`licenses/` 中的上游与第三方许可，以及
   vcpkg 依赖的 `third-party-licenses/`。本程序从命令行选择游戏，不包含旧 Cocos 管理界面。
 
 ## 验证
@@ -75,8 +75,9 @@ python3 scripts/package_native_runtime.py out/linux/release out/native-packages
 ```
 
 打包器只接受 Release 构建，不再读取资源清单或复制构建目录里残留的 `Resources/`。压缩包含程序、
-平台图标（macOS `.icns`）、根 `LICENSE`、`licenses/` 与依赖许可、每个文件的 SHA256、源码版本/dirty 状态
-和动态依赖清单；旁边另有压缩包 SHA256。Linux 输出 tar.gz，Windows 输出 zip。
+根 `LICENSE`、`licenses/` 与依赖许可、每个文件的 SHA256、源码版本/dirty 状态
+和动态依赖清单；旁边另有压缩包 SHA256。Linux 输出 tar.gz，Windows 和 macOS 输出 zip。
+桌面应用图标随 [Rust 启动器](offline-launcher.md) 分发，纯引擎包不带图标。
 系统动态库不随包分发，运行环境需安装清单中的库；Linux glibc 不能低于构建主机。
 CI 在 Ubuntu 24.04 和 Windows 2022 构建两份 Release 包，商业游戏素材/存档不进入 CI 或发布包。
 

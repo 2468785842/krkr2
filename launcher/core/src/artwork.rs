@@ -1,18 +1,28 @@
 use super::*;
 use image::{DynamicImage, GenericImageView, ImageFormat, ImageReader, Limits};
 use std::io::Cursor;
+use std::sync::{Arc, Mutex};
+
+// GPUI asks for every visible game's cover on each redraw. Keep the last
+// completed selection available until a background job publishes its marker.
+pub(super) type Markers = Arc<Mutex<HashMap<Uuid, Arc<Value>>>>;
 struct Picture {
     bytes: Vec<u8>,
+    ext: &'static str,
     width: u32,
     height: u32,
 }
-fn decode(path: &Path) -> Result<(DynamicImage, Option<Vec<u8>>)> {
+fn read_image(path: &Path) -> Result<Vec<u8>> {
     ensure!(path.symlink_metadata()?.is_file(), "regular image required");
     let mut bytes = vec![];
     File::open(path)?.take(8388609).read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= 8388608, "image exceeds 8 MiB");
+    Ok(bytes)
+}
+
+fn decode(bytes: &[u8]) -> Result<(DynamicImage, ImageFormat)> {
     let reader = || -> Result<_> {
-        let mut input = ImageReader::new(Cursor::new(&bytes)).with_guessed_format()?;
+        let mut input = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
         ensure!(
             matches!(
                 input.format(),
@@ -31,23 +41,29 @@ fn decode(path: &Path) -> Result<(DynamicImage, Option<Vec<u8>>)> {
         "image exceeds pixel limit"
     );
     let input = reader()?;
-    let original = input.format() == Some(ImageFormat::WebP);
-    let image = input.decode()?;
-    Ok((image, original.then_some(bytes)))
+    let format = input.format().context("unknown image format")?;
+    Ok((input.decode()?, format))
 }
-fn webp(path: &Path, edge: u32) -> Result<Picture> {
-    let (image, original) = decode(path)?;
+
+// Automatic candidates keep validated, display-sized originals. Only resize
+// oversized images or convert a user's explicit selection to WebP.
+fn picture(bytes: Vec<u8>, manual: bool) -> Result<Picture> {
+    let (image, format) = decode(&bytes)?;
     let (width, height) = image.dimensions();
-    if width.max(height) <= edge
-        && let Some(bytes) = original
-    {
+    if width.max(height) <= 1920 && (!manual || format == ImageFormat::WebP) {
+        let ext = match format {
+            ImageFormat::Png => "png",
+            ImageFormat::Jpeg => "jpg",
+            _ => "webp",
+        };
         return Ok(Picture {
             bytes,
+            ext,
             width,
             height,
         });
     }
-    encode(image, edge)
+    encode(image, 1920)
 }
 fn encode(image: DynamicImage, edge: u32) -> Result<Picture> {
     let (w, h) = image.dimensions();
@@ -60,6 +76,7 @@ fn encode(image: DynamicImage, edge: u32) -> Result<Picture> {
     image.write_to(&mut output, ImageFormat::WebP)?;
     Ok(Picture {
         bytes: output.into_inner(),
+        ext: "webp",
         width: w,
         height: h,
     })
@@ -129,24 +146,61 @@ pub(super) fn loose_images(dir: &Path) -> Result<Vec<PathBuf>> {
 }
 
 const MAX_IMAGES: usize = 9;
-impl Store {
-    fn archive_image(
-        &self,
-        path: &Path,
-        index: u64,
-        cancel: &AtomicBool,
-    ) -> Result<tempfile::NamedTempFile> {
-        let temp = tempfile::NamedTempFile::new_in(&self.disk.root)?;
-        invoke(
-            &self.engine,
-            path,
-            &format!("--probe-image={index}"),
-            temp.as_file(),
-            cancel,
-        )?;
-        Ok(temp)
+pub struct ArtworkJob {
+    id: Uuid,
+    root: PathBuf,
+    engine: PathBuf,
+    path: PathBuf,
+    images: Vec<Value>,
+    bundle: Option<probe::Bundle>,
+    loose: Vec<PathBuf>,
+    markers: Markers,
+}
+
+impl ArtworkJob {
+    pub(super) fn new(
+        store: &Store,
+        game: &Game,
+        bundle: Option<probe::Bundle>,
+        loose: Vec<PathBuf>,
+    ) -> Self {
+        Self {
+            id: game.id,
+            root: store.disk.root.clone(),
+            engine: store.engine.clone(),
+            path: game.launch_target(),
+            images: game.probe["metadata"]["images"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default(),
+            bundle,
+            loose,
+            markers: store.markers.clone(),
+        }
     }
-    fn composite(&self, path: &Path, images: &[Value], cancel: &AtomicBool) -> Option<Picture> {
+    pub fn id(&self) -> Uuid {
+        self.id
+    }
+
+    fn archive_image(&self, index: u64, cancel: &AtomicBool) -> Result<Vec<u8>> {
+        ensure!(!cancel.load(Ordering::Relaxed), "cancelled");
+        if let Some(bundle) = &self.bundle {
+            return bundle.read(index);
+        }
+        let temp = tempfile::NamedTempFile::new_in(&self.root)?;
+        ensure!(
+            invoke(
+                &self.engine,
+                &self.path,
+                &[&format!("--probe-image={index}")],
+                temp.as_file(),
+                cancel
+            )?,
+            "probe image failed"
+        );
+        read_image(temp.path())
+    }
+    fn composite(&self, images: &[Value], cancel: &AtomicBool) -> Option<Picture> {
         let matches_stem = |item: &Value, name: &str| {
             item["source"]
                 .as_str()
@@ -156,8 +210,8 @@ impl Store {
         };
         let read = |item: &Value| {
             let id = item["id"].as_u64().filter(|i| (1..=9).contains(i))?;
-            let temp = self.archive_image(path, id, cancel).ok()?;
-            Some(decode(temp.path()).ok()?.0.into_rgba8())
+            let bytes = self.archive_image(id, cancel).ok()?;
+            Some(decode(&bytes).ok()?.0.into_rgba8())
         };
         let base = images
             .iter()
@@ -181,15 +235,42 @@ impl Store {
         }
         encode(DynamicImage::ImageRgba8(canvas), 1920).ok()
     }
+}
+
+fn slot_path(root: &Path, id: Uuid, slot: usize, meta: &Value) -> PathBuf {
+    let ext = match meta["formats"][slot].as_str() {
+        Some("png") => "png",
+        Some("jpg") => "jpg",
+        _ => "webp",
+    };
+    root.join(format!("cache/thumbnails/{id}-{slot}.{ext}"))
+}
+
+impl Store {
+    fn automatic(&self, id: Uuid, field: &str, legacy: &str) -> PathBuf {
+        if let Some(meta) = self.marker(id)
+            && meta["policy"] == 4
+        {
+            // An absent orientation must not resolve to an old cached image.
+            if let Some(i) = meta[field].as_u64().filter(|i| *i < MAX_IMAGES as u64) {
+                return slot_path(&self.disk.root, id, i as usize, &meta);
+            }
+            return self
+                .disk
+                .root
+                .join(format!("cache/thumbnails/{id}-{legacy}-v4.webp"));
+        }
+        self.disk
+            .root
+            .join(format!("cache/thumbnails/{id}-{legacy}-v2.webp"))
+    }
 
     pub fn cover(&self, id: Uuid) -> PathBuf {
         let manual = self.disk.root.join(format!("games/{id}/cover.webp"));
         if manual.exists() {
             manual
         } else {
-            self.disk
-                .root
-                .join(format!("cache/thumbnails/{id}-cover-v2.webp"))
+            self.automatic(id, "portrait", "cover")
         }
     }
     pub fn select_background(&mut self, id: Uuid, index: usize) -> Result<()> {
@@ -207,10 +288,12 @@ impl Store {
             && slot < MAX_IMAGES
             && self.background_slots(id).0.contains(&slot)
         {
-            let path = self
-                .disk
-                .root
-                .join(format!("cache/thumbnails/{id}-{slot}.webp"));
+            let path = slot_path(
+                &self.disk.root,
+                id,
+                slot,
+                &self.marker(id).unwrap_or_default(),
+            );
             if path.is_file() {
                 return path;
             }
@@ -219,9 +302,7 @@ impl Store {
         if manual.exists() {
             manual
         } else {
-            self.disk
-                .root
-                .join(format!("cache/thumbnails/{id}-wide-v2.webp"))
+            self.automatic(id, "default", "wide")
         }
     }
     pub fn set_background(&mut self, id: Uuid, path: Option<&Path>) -> Result<()> {
@@ -241,22 +322,38 @@ impl Store {
         ensure!(self.by_id.contains_key(&id), "missing game");
         let dst = self.disk.root.join(format!("games/{id}/{kind}.webp"));
         if let Some(src) = path {
-            atomic(&dst, &webp(src, 1920)?.bytes)?
+            atomic(&dst, &picture(read_image(src)?, true)?.bytes)?
         } else if dst.try_exists()? {
             fs::remove_file(dst)?
         }
         Ok(())
     }
-    fn marker(&self, id: Uuid) -> Option<Value> {
+    pub(super) fn marker(&self, id: Uuid) -> Option<Arc<Value>> {
+        if let Some(meta) = self.markers.lock().unwrap().get(&id) {
+            return Some(meta.clone());
+        }
         let path = self.disk.root.join(format!("cache/thumbnails/{id}.json"));
-        serde_json::from_slice(&fs::read(path).ok()?).ok()
+        let meta = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+        Some(
+            self.markers
+                .lock()
+                .unwrap()
+                .entry(id)
+                .or_insert_with(|| Arc::new(meta))
+                .clone(),
+        )
     }
     pub fn outdated_artwork(&self) -> Vec<PathBuf> {
         self.library
             .games
             .iter()
             .filter(|g| {
-                !g.detached && !g.missing && self.marker(g.id).is_some_and(|m| m["policy"] != 3)
+                !g.detached
+                    && !g.missing
+                    && g.probe["status"] == "confirmed"
+                    && self
+                        .marker(g.id)
+                        .is_none_or(|m| m["policy"] != 3 && m["policy"] != 4)
             })
             .map(|g| g.path.clone())
             .collect()
@@ -288,55 +385,74 @@ impl Store {
         (slots, selected)
     }
     pub fn candidates(&self, id: Uuid) -> Vec<PathBuf> {
-        (0..MAX_IMAGES)
-            .map(|i| {
-                self.disk
-                    .root
-                    .join(format!("cache/thumbnails/{id}-{i}.webp"))
-            })
+        let Some(meta) = self.marker(id) else {
+            return vec![];
+        };
+        (0..candidate_count(&meta))
+            .map(|i| slot_path(&self.disk.root, id, i, &meta))
             .filter(|p| p.is_file())
             .collect()
     }
-    pub(super) fn thumbnail(&self, game: &Game, refresh: bool, cancel: &AtomicBool) -> Result<()> {
-        let id = game.id;
-        let path = &game.launch_target();
-        let dst = self
+
+    pub(super) fn artwork_current(&self, id: Uuid) -> bool {
+        if !self
             .disk
             .root
-            .join(format!("cache/thumbnails/{id}-cover-v2.webp"));
-        let dir = if path.is_dir() {
-            path
-        } else {
-            path.parent().context("no parent")?
-        };
-        let wide = self
-            .disk
-            .root
-            .join(format!("cache/thumbnails/{id}-wide-v2.webp"));
-        let marker = self.disk.root.join(format!("cache/thumbnails/{id}.json"));
-        if !refresh
-            && let Ok(bytes) = fs::read(&marker)
-            && let Ok(m) = serde_json::from_slice::<Value>(&bytes)
-            && m["policy"] == 3
-            && m["count"] == self.candidates(id).len()
-            && m["cover"] == dst.exists()
-            && m["wide"] == wide.exists()
+            .join(format!("cache/thumbnails/{id}.json"))
+            .is_file()
         {
-            return Ok(());
+            return false;
         }
-        if marker.try_exists()? {
-            fs::remove_file(&marker)?;
+        let Some(meta) = self.marker(id) else {
+            return false;
+        };
+        let count = candidate_count(&meta);
+        if meta["count"] != count
+            || !(0..count).all(|i| slot_path(&self.disk.root, id, i, &meta).is_file())
+        {
+            return false;
         }
+        if meta["policy"] == 4 {
+            return meta["formats"].as_array().is_some_and(|f| f.len() == count);
+        }
+        meta["policy"] == 3
+            && meta["cover"]
+                == self
+                    .disk
+                    .root
+                    .join(format!("cache/thumbnails/{id}-cover-v2.webp"))
+                    .exists()
+            && meta["wide"]
+                == self
+                    .disk
+                    .root
+                    .join(format!("cache/thumbnails/{id}-wide-v2.webp"))
+                    .exists()
+    }
+}
+
+fn candidate_count(meta: &Value) -> usize {
+    meta["count"]
+        .as_u64()
+        .unwrap_or_default()
+        .min(MAX_IMAGES as u64) as usize
+}
+
+impl ArtworkJob {
+    pub fn run(self, cancel: &AtomicBool) -> Result<()> {
+        ensure!(!cancel.load(Ordering::Relaxed), "cancelled");
+        let id = self.id;
+        let marker = self.root.join(format!("cache/thumbnails/{id}.json"));
         let mut pictures = vec![];
         let mut choices = vec![];
-        for p in loose_images(dir)? {
-            if let Some(r) = rank(&p) {
-                choices.push((r, p, None));
+        for p in &self.loose {
+            if let Some(r) = rank(p) {
+                choices.push((r, p.clone(), None));
             }
         }
-        if let Some(images) = game.probe["metadata"]["images"].as_array() {
-            let images = &images[..images.len().min(MAX_IMAGES)];
-            if let Some(pic) = self.composite(path, images, cancel) {
+        if !self.images.is_empty() {
+            let images = &self.images[..self.images.len().min(MAX_IMAGES)];
+            if let Some(pic) = self.composite(images, cancel) {
                 pictures.push((Kind::Background, pic))
             }
             for image in images {
@@ -353,58 +469,56 @@ impl Store {
             if pictures.len() == MAX_IMAGES || cancel.load(Ordering::Relaxed) {
                 break;
             }
-            let temp;
-            let source = if let Some(index) = index {
-                let Ok(file) = self.archive_image(path, index, cancel) else {
-                    continue;
-                };
-                temp = file;
-                temp.path()
-            } else {
-                &src
+            let bytes = match index {
+                Some(index) => self.archive_image(index, cancel),
+                None => read_image(&src),
             };
-            if let Ok(pic) = webp(source, 1920) {
+            if let Ok(pic) = bytes.and_then(|bytes| picture(bytes, false)) {
                 pictures.push((kind, pic))
             }
         }
         ensure!(!cancel.load(Ordering::Relaxed), "cancelled");
-        for i in 0..MAX_IMAGES {
-            let slot = self
-                .disk
-                .root
-                .join(format!("cache/thumbnails/{id}-{i}.webp"));
-            if let Some((_, pic)) = pictures.get(i) {
-                atomic(&slot, &pic.bytes)?
-            } else if slot.try_exists()? {
-                fs::remove_file(slot)?
-            }
-        }
-        let mut default_slot = None;
-        for (dest, landscape) in [(&dst, false), (&wide, true)] {
-            let choice = pictures
+        let formats: Vec<_> = pictures.iter().map(|(_, p)| p.ext).collect();
+        let best = |landscape: bool| {
+            pictures
                 .iter()
                 .enumerate()
                 .rev()
                 .filter(|(_, (kind, p))| *kind != Kind::Menu && (p.width > p.height) == landscape)
-                .max_by_key(|(_, (kind, p))| (*kind == Kind::Background, p.width * p.height));
-            if let Some((i, (_, pic))) = choice {
-                if landscape {
-                    default_slot = Some(i);
-                }
-                atomic(dest, &pic.bytes)?
-            } else if dest.try_exists()? {
-                fs::remove_file(dest)?
-            }
-        }
+                .max_by_key(|(_, (kind, p))| (*kind == Kind::Background, p.width * p.height))
+                .map(|(i, _)| i)
+        };
         let landscape: Vec<_> = pictures
             .iter()
             .map(|(kind, p)| *kind != Kind::Menu && p.width > p.height)
             .collect();
-        atomic(
-            &marker,
-            &serde_json::to_vec(
-                &json!({"policy":3,"default":default_slot,"landscape":landscape,"count":pictures.len(),"cover":dst.exists(),"wide":wide.exists()}),
-            )?,
-        )
+        let meta = Arc::new(
+            json!({"policy":4,"default":best(true),"portrait":best(false),
+            "landscape":landscape,"count":pictures.len(),"formats":formats}),
+        );
+        for (i, (_, pic)) in pictures.iter().enumerate() {
+            ensure!(!cancel.load(Ordering::Relaxed), "cancelled");
+            atomic(&slot_path(&self.root, id, i, &meta), &pic.bytes)?;
+        }
+        atomic(&marker, &serde_json::to_vec(meta.as_ref())?)?;
+        // Remove superseded slots only after the new marker is durable.
+        let previous = self.markers.lock().unwrap().insert(id, meta.clone());
+        if let Some(old) = previous {
+            for i in 0..candidate_count(&old) {
+                let path = slot_path(&self.root, id, i, &old);
+                if i >= pictures.len() || path != slot_path(&self.root, id, i, &meta) {
+                    let _ = fs::remove_file(path);
+                }
+            }
+            if old["policy"] == 3 {
+                for name in ["wide", "cover"] {
+                    let _ = fs::remove_file(
+                        self.root
+                            .join(format!("cache/thumbnails/{id}-{name}-v2.webp")),
+                    );
+                }
+            }
+        }
+        Ok(())
     }
 }

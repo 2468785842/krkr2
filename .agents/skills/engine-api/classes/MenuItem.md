@@ -105,7 +105,7 @@
 ## MenuItem.HMENU
 
 - 类型：属性
-- 源码：`cpp/core/visual/window/MenuItemImpl.cpp:426`（BEGIN 在 :416）
+- 源码：`cpp/core/visual/window/MenuItemImpl.cpp:427`（BEGIN 在 :417）
 - 状态：未实现
 - 属性（手册）：MenuItemクラスのプロパティ (読み出し専用)
 - 与原版差异：见下方 overrides
@@ -121,7 +121,7 @@
 ## MenuItem.keycodeToText
 
 - 类型：属性，static
-- 源码：`cpp/core/visual/window/MenuItemImpl.cpp:446`（BEGIN 在 :438）
+- 源码：`cpp/core/visual/window/MenuItemImpl.cpp:447`（BEGIN 在 :439）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -161,7 +161,7 @@
 ## MenuItem.textToKeycode
 
 - 类型：属性，static
-- 源码：`cpp/core/visual/window/MenuItemImpl.cpp:436`（BEGIN 在 :428）
+- 源码：`cpp/core/visual/window/MenuItemImpl.cpp:437`（BEGIN 在 :429）
 - 状态：未验证
 - 手册：未记载（krkr2 的实现见上方源码位置）
 - 与原版差异：无记录
@@ -170,9 +170,9 @@
 
 - 类型：属性
 - 源码：`cpp/core/visual/window/MenuItemIntf.cpp:445`（BEGIN 在 :437）
-- 状态：未验证
+- 状态：已实现
 - 属性（手册）：MenuItemクラスのプロパティ (読み書き可能)
-- 与原版差异：无记录
+- 与原版差异：见下方 overrides
 
 ## MenuItem.window
 
@@ -225,6 +225,13 @@
 状态：已实现
 - 同父项、同 `group` 且 `radio` 为真的子项互斥。勾选、改组、开启单选和挂入
   已选中的子项都会维护该约束。点击后是否改变勾选状态由脚本决定。
+
+## visible
+
+状态：已实现
+- 设置 `Window.menu.visible = false` 保留菜单树。Android 悬浮球和桌面启动器的独立面板
+  仍可展示、点击可用的可见子项。隐藏子菜单会隐藏其整棵子树。
+  见 `MenuBridge.cpp` 的 `Poll`、`MenuItemImpl.cpp` 的 `IsSelectable` 和 `menu-item-runtime`。
 
 ## shortcut
 

@@ -56,7 +56,7 @@ def dependencies(binary, windows, macos):
     return [Path(line.split()[0]).name for line in listing.splitlines() if line.strip()]
 
 
-def install_macos_launcher(app, binary, launcher, launcher_name):
+def install_macos_launcher(app, binary, launcher, launcher_name, icon):
     # 重建最终 .app，只复制发布需要的文件，避免带入旧签名、调试符号和残留资源。
     contents = app / "Contents"
     (contents / "MacOS").mkdir(parents=True)
@@ -66,8 +66,11 @@ def install_macos_launcher(app, binary, launcher, launcher_name):
     shutil.copy2(launcher, main)
     engine.chmod(0o755)
     main.chmod(0o755)
+    (contents / "Resources").mkdir()
+    shutil.copy2(icon, contents / "Resources" / icon.name)
     info = plistlib.loads((binary.parents[1] / "Info.plist").read_bytes())
     info["CFBundleExecutable"] = launcher_name
+    info["CFBundleIconFile"] = icon.name
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     # 原先的主程序现在是内嵌引擎。先重签它，再由外层签名封装启动器与资源。
     for target in (engine, app):
@@ -105,17 +108,12 @@ def package(build, output, launcher=None):
         root = Path(temporary) / package_name
         root.mkdir()
         if macos:
-            app_source = binary.parents[2]
-            if not launcher:
-                shutil.copytree(app_source, root / "krkr2.app",
-                                ignore=shutil.ignore_patterns("Resources"))
-            # 旧构建目录可能残留已删除的字体/语言资源；发布包只带应用图标。
-            resources = root / "krkr2.app/Contents/Resources"
-            resources.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(app_source / "Contents/Resources/krkr2.icns",
-                         resources / "krkr2.icns")
             if launcher:
-                install_macos_launcher(root / "krkr2.app", binary, launcher, launcher_name)
+                install_macos_launcher(root / "krkr2.app", binary, launcher, launcher_name,
+                                       source / "platforms/macos/krkr2.icns")
+            else:
+                shutil.copytree(binary.parents[2], root / "krkr2.app",
+                                ignore=shutil.ignore_patterns("Resources"))
         else:
             shutil.copy2(binary, root / executable)
             if launcher:
@@ -153,6 +151,19 @@ def package(build, output, launcher=None):
         if launcher:
             copy_launcher_licenses(source, root / "third-party-licenses/cargo")
             launch = f"Open the game library: {'open krkr2.app' if macos else './' + launcher_name}\n"
+            if not windows and not macos:
+                applications = root / "share/applications"
+                icons = root / "share/icons/hicolor/scalable/apps"
+                applications.mkdir(parents=True)
+                icons.mkdir(parents=True)
+                shutil.copy2(source / "platforms/linux/krkr-launcher.desktop", applications)
+                shutil.copy2(source / "branding/kk.svg", icons / "krkr-launcher.svg")
+                launch += (
+                    "Optional desktop integration (run from this directory with ~/.local/bin on PATH):\n"
+                    '  mkdir -p "$HOME/.local/bin" "${XDG_DATA_HOME:-$HOME/.local/share}"\n'
+                    '  ln -s "$PWD/krkr-launcher" "$HOME/.local/bin/krkr-launcher"\n'
+                    '  cp -R share/. "${XDG_DATA_HOME:-$HOME/.local/share}/"\n'
+                )
         (root / "runtime-dependencies.txt").write_text(
             "\n".join(f"{name}:\n" + "\n".join(sorted(names)) + "\n" for name, names in libraries.items()),
             encoding="utf-8")

@@ -24,6 +24,9 @@ class MenuEntry extends MenuItem {
             checked = !checked;
             caption = "Toggle " + string checked;
             index = checked ? 1 : 0;
+        } else if(tag == "bar") {
+            global.win.menu.visible = !global.win.menu.visible;
+            caption = global.win.menu.visible ? "Hide bar" : "Show bar";
         } else if(tag == "modal") {
             global.peer = new MenuWindow();
             global.peerLayer = new Layer(peer, null);
@@ -84,6 +87,7 @@ global.retireItem = new MenuEntry(win, "Remove pair", "retire");
 global.pendingItem = new MenuEntry(win, "Discard", "discard");
 win.menu.add(retireItem);
 win.menu.add(pendingItem);
+win.menu.add(new MenuEntry(win, "Hide bar", "bar"));
 
 function rejects(fn) {
     try { fn(); } catch(e) { return 1; }

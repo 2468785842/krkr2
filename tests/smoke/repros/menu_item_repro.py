@@ -116,7 +116,7 @@ def test_launcher(engine, game):
                 events.put(line)
             events.put(None)
 
-        def snapshot():
+        def snapshot(*, allow_empty=False):
             deadline = time.monotonic() + 40
             while time.monotonic() < deadline:
                 try:
@@ -126,7 +126,7 @@ def test_launcher(engine, game):
                 if line is None:
                     raise RuntimeError(f"engine exited without a menu, see {game / 'launcher.log'}")
                 event = json.loads(line)
-                if event.get("event") == "menu" and event["menu"]["items"]:
+                if event.get("event") == "menu" and (allow_empty or event["menu"]["items"]):
                     return event["menu"]
             raise TimeoutError(f"no current menu, see {game / 'launcher.log'}")
 
@@ -140,7 +140,7 @@ def test_launcher(engine, game):
         threading.Thread(target=read_events, daemon=True).start()
         try:
             first = snapshot()
-            group, locked, modal, finish, retire, pending = first["items"]
+            group, locked, modal, finish, retire, pending, bar = first["items"]
             check([i["caption"] for i in group["children"]],
                   ["Toggle 0", "Disabled", "-", "One", "Two"], "visible items")
             toggle, disabled, divider, one, two = group["children"]
@@ -149,6 +149,17 @@ def test_launcher(engine, game):
                    one["checked"], two["checked"], two["group"]),
                   (False, True, True, True, False, 8), "states")
             check(locked["children"][0]["enabled"], False, "disabled ancestor")
+            click(first, bar)
+            hidden = snapshot(allow_empty=True)
+            check([i["caption"] for i in hidden["items"]], [
+                "Actions", "Locked", "Modal", "Finish", "Remove pair", "Discard", "Show bar"
+            ], "host panel after hiding the menu bar")
+            check(hidden["items"][0], group, "item visibility and ids while bar is hidden")
+            click(hidden, locked["children"][0])
+            click(hidden, bar)
+            shown = snapshot()
+            check(shown["items"], first["items"], "restored menu bar")
+            first = shown
             click(first, disabled)
             click(first, locked["children"][0])
             click(first, divider)
@@ -169,7 +180,7 @@ def test_launcher(engine, game):
             click(updated, pending)
             trimmed = snapshot()
             check([item["id"] for item in trimmed["items"]],
-                  [item["id"] for item in (group, locked, modal, finish)], "removed pair")
+                  [item["id"] for item in (group, locked, modal, finish, bar)], "removed pair")
             click(trimmed, modal)
             dialog = snapshot()
             check(dialog["window"] != first["window"], True, "modal window")
@@ -191,7 +202,7 @@ def test_launcher(engine, game):
             process.stdout.close()
     raw = (game / "menu-events.txt").read_bytes()
     encoding = "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
-    check(raw.decode(encoding).splitlines(), ["toggle", "retire", "modal", "return", "quit"],
+    check(raw.decode(encoding).splitlines(), ["bar", "bar", "toggle", "retire", "modal", "return", "quit"],
           "exactly-once callbacks")
 
 

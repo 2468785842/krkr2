@@ -19,16 +19,23 @@ def main(engine):
     header = fixture.archive(False)[0][:11]
     chunk = fixture.chunk
 
-    def packed(entries, compressed, chain=False):
+    def packed(entries, compressed, chain=False, *, declared=None, protected=(),
+               no_segments=()):
         content = bytearray()
         index = bytearray()
         for name, data in entries:
             blob = zlib.compress(data) if compressed else data
-            info = struct.pack("<IQQH", 0, len(data), len(blob), len(name))
+            raw, stored = (declared or {}).get(name, (len(data), len(blob)))
+            flags = 0x80000000 if name in protected else 0
+            info = struct.pack("<IQQH", flags, raw, stored, len(name))
             info += name.encode("utf-16-le")
-            segm = struct.pack("<IQQQ", compressed, 19 + len(content), len(data), len(blob))
-            content.extend(blob)
-            index.extend(chunk(b"File", chunk(b"info", info) + chunk(b"segm", segm)))
+            segm = b""
+            if name not in no_segments:
+                segm = struct.pack("<IQQQ", compressed, 19 + len(content), len(data), len(blob))
+                content.extend(blob)
+            adlr = struct.pack("<I", zlib.adler32(data))
+            index.extend(chunk(b"File", chunk(b"info", info) + chunk(b"segm", segm)
+                               + chunk(b"adlr", adlr)))
         start = 19 + len(content)
         if chain:
             content.extend(struct.pack("<BQQ", 128, 0, start + 17))
@@ -50,6 +57,22 @@ def main(engine):
             row = json.loads(result.stdout)
             assert row["v"] == 1 and "Loading startup script" not in str(result.stderr)
             return row
+
+        def batch(path):
+            output = subprocess.check_output(
+                [engine, "--game", path, "--probe", "--probe-images"], timeout=15)
+            header, payload = output.split(b"\n", 1)
+            row = json.loads(header)
+            assert row == probe(path)
+            images = []
+            for item in row["metadata"].get("images", []):
+                assert item["id"] == len(images) + 1
+                size, = struct.unpack_from("<I", payload)
+                assert size <= 8388608 and len(payload) >= 4 + size
+                images.append(payload[4:4 + size])
+                payload = payload[4 + size:]
+            assert not payload
+            return images
 
         assert probe(root)["status"] == "unknown"
         archive = root / "data.xp3"
@@ -74,6 +97,16 @@ def main(engine):
             assert result["fingerprint"]["index_hash"] == hashlib.sha256(encoded).hexdigest()
             image = subprocess.check_output([engine, "--game", archive, "--probe-image=1"], timeout=15)
             assert image == b"png sample"
+            assert batch(archive) == [b"png sample", b"cover", b"menu", b"buttons"]
+
+        # One unreadable compressed image must not shift subsequent IDs.
+        binary = b"\x00\r\n\x1a\xff"
+        data = packed([("startup.tjs", b"abc"), ("title_bg.png", b"broken"),
+                       ("cover.jpg", binary)], True)
+        bad = zlib.compress(b"broken")
+        assert data.count(bad) == 1
+        archive.write_bytes(data.replace(bad, bytes(len(bad))))
+        assert batch(archive) == [b"", binary]
 
         archive.write_bytes(packed([("sub/startup.tjs", b""), ("cover.jpg", b"invalid")], False))
         assert probe(archive)["metadata"] == {}
@@ -112,6 +145,7 @@ def main(engine):
         assert base["group"] == art["group"] and art["offset"] == [7, 9]
         archive.write_bytes(packed([("startup.tjs", b"")] + [(f"title_bg{i}.png", bytes([i])) for i in range(9)], False))
         assert len(probe(archive)["metadata"]["images"]) == 9
+        assert batch(archive) == [bytes([i]) for i in range(9)]
         assert subprocess.check_output([engine, "--game", archive, "--probe-image=9"], timeout=15) == bytes([8])
         archive.write_bytes(packed(files, True))
         embedded = root / "embedded.bin"
@@ -126,6 +160,63 @@ def main(engine):
         assert probe(root, "-startup=other.tjs")["status"] == "probable"
         assert list(root.iterdir()) == before
         assert not (root / "marker.txt").exists()
+        # A decoy in a protected archive declares 753 more bytes than it stores.
+        decoy = "warning.txt"
+        startup = "startup.tjs"
+        entries = [(decoy, b"warning"), (startup, b"abc")]
+        archive.write_bytes(packed(entries, False, declared={decoy: (760, 760)}))
+        mismatch = probe(archive)
+        assert mismatch["status"] == "confirmed", mismatch
+        assert "size_mismatch" in mismatch["warnings"], mismatch
+        assert mismatch["fingerprint"]["entry_hash"] == hashlib.sha256(b"abc").hexdigest()
+        archive.write_bytes(packed([(decoy, bytes(760)), (startup, b"abc")], False))
+        assert mismatch["fingerprint"] == probe(archive)["fingerprint"], mismatch
+
+        archive.write_bytes(packed(entries, True, chain=True, protected={startup},
+                                   declared={decoy: (760, 760)}))
+        marked = probe(archive)
+        assert marked["status"] == "confirmed", marked
+        assert set(marked["warnings"]) == {"unsupported_filter", "size_mismatch"}, marked
+        assert "entry_hash" not in marked["fingerprint"], marked
+
+        # A mismatched metadata asset must never be extracted or advertised.
+        archive.write_bytes(packed([(startup, b"abc"), ("cover.jpg", b"img"),
+                                    ("config.tjs", b"cfg")], False,
+                                   declared={"cover.jpg": (4, 3), "config.tjs": (3, 4)}))
+        skipped = probe(archive)
+        assert skipped["status"] == "confirmed" and skipped["metadata"] == {}, skipped
+        assert skipped["warnings"] == ["size_mismatch"], skipped
+        assert "config_hash" not in skipped["fingerprint"], skipped
+
+        def invalid_entry(*args):
+            result = probe(archive, *args)
+            assert result["status"] == "invalid", result
+            assert "corrupt_index" in result["warnings"], result
+            assert "xp3_entry" not in result["evidence"], result
+            return result
+
+        # An empty segment list differs from a real segment of length zero.
+        for size in (0, 3):
+            archive.write_bytes(packed([(startup, b"abc"[:size])], False, no_segments={startup}))
+            invalid_entry()
+        for sizes in [(4, 3), (3, 4), (2, 3), (3, 2)]:
+            archive.write_bytes(packed(entries, False, declared={startup: sizes}))
+            invalid_entry()
+        archive.write_bytes(packed(entries + [("cover.jpg", b"img")], False, protected={startup},
+                                   declared={startup: (4, 4)}))
+        broken = invalid_entry()
+        assert batch(archive) == []
+        assert {"unsupported_filter", "size_mismatch"} <= set(broken["warnings"]), broken
+        image = subprocess.run([engine, "--game", archive, "--probe-image=1"],
+                               capture_output=True, timeout=15)
+        assert image.returncode == 2 and not image.stdout, image
+        for name in (startup, "other.tjs"):
+            archive.write_bytes(packed([(startup, b"abc"), ("other.tjs", b"def")],
+                                       False, declared={name: (4, 4)}))
+            invalid_entry("-startup=Other.tjs")
+        archive.write_bytes(packed(entries, False, declared={decoy: (6, 7)}))
+        invalid_entry()
+
         for text, title in [('/* System.title="bad"; */ System.title="a\\"b";', 'a"b'),
                             ('System.title="a" + b;', None),
                             ('System.title="a"; System.title="b";', None)]:

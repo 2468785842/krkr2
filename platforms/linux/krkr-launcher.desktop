@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=KrKr2
+Exec=krkr-launcher
+Icon=krkr-launcher
+StartupWMClass=krkr-launcher
+Terminal=false
+Categories=Game;

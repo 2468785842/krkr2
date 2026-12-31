@@ -202,18 +202,33 @@ namespace krkr::launch {
                     if(option.name == "-startup")
                         entry = option.value;
                 auto image = options.launch.probeImage;
-                auto output = Probe(*options.launch.game, entry, {}, image);
-                if(image) {
+                const bool batch = options.launch.probeImages;
+                std::vector<std::string> images;
+                auto output = Probe(*options.launch.game, entry, {}, image,
+                                    batch ? &images : nullptr);
 #ifdef _WIN32
+                if(image || batch)
                     _setmode(_fileno(stdout), _O_BINARY);
 #endif
+                if(image) {
                     if(output.empty() ||
                        std::fwrite(output.data(), 1, output.size(), stdout) !=
                            output.size())
                         return 2;
-                } else
-                    std::puts(output.c_str());
-                return 0;
+                } else if(std::puts(output.c_str()) == EOF) {
+                    return 2;
+                }
+                // 按 metadata.images 顺序写入，每张前缀为小端 u32 字节数。
+                for(const auto &bytes : images) {
+                    for(unsigned shift = 0; shift < 32; shift += 8)
+                        if(std::fputc((bytes.size() >> shift) & 255, stdout) ==
+                           EOF)
+                            return 2;
+                    if(std::fwrite(bytes.data(), 1, bytes.size(), stdout) !=
+                       bytes.size())
+                        return 2;
+                }
+                return std::fflush(stdout) == 0 ? 0 : 2;
             }
             if(options.run.control || options.launch.launcherEvents)
                 TVPRedirectLogsToStderr();

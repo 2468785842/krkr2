@@ -66,7 +66,7 @@ public:
     void SetShortcut(const ttstr &shortcut);
     void GetShortcut(ttstr &shortcut) const;
     [[nodiscard]] bool IsSeparator() const { return Caption == TJS_W("-"); }
-    [[nodiscard]] bool IsSelectable() const;
+    [[nodiscard]] bool IsSelectable(bool ignoreBarVisibility = false) const;
     tTJSNI_MenuItem *FindShortcut(tjs_uint key, tjs_uint32 modifiers);
 
     void SetVisible(bool b);

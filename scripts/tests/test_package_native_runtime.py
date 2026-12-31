@@ -13,6 +13,8 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import package_native_runtime as runtime
 
+SOURCE = Path(__file__).resolve().parents[2]
+
 
 class NativePackageTest(unittest.TestCase):
     def setUp(self):
@@ -93,7 +95,7 @@ class NativePackageTest(unittest.TestCase):
         self.assertEqual(manifest["sha256"], {
             key: hashlib.sha256(data).hexdigest() for key, data in contents.items()})
 
-    def test_linux_both_programs_executable(self):
+    def test_linux_both_programs_executable_and_desktop_entry_opens_launcher(self):
         (self.bin / "krkr2").write_bytes(b"engine")
         with tarfile.open(self.package("Linux")) as archive:
             prefix = "krkr2-linux-x86_64/"
@@ -103,16 +105,32 @@ class NativePackageTest(unittest.TestCase):
             dependencies = archive.extractfile(prefix + "runtime-dependencies.txt").read()
             self.assertIn(b"libc.so.6", dependencies)
             self.assertNotIn(b"/lib/", dependencies)
+            entry = archive.extractfile(prefix + "share/applications/krkr-launcher.desktop").read()
+            for key in ("Exec", "Icon", "StartupWMClass"):
+                self.assertIn(f"{key}=krkr-launcher".encode(), entry.splitlines())
+            icon = archive.extractfile(prefix + "share/icons/hicolor/scalable/apps/krkr-launcher.svg")
+            self.assertEqual(icon.read(), (SOURCE / "branding/kk.svg").read_bytes())
 
-    def test_macos_opens_launcher_and_resigns_engine_before_bundle(self):
+    def macos_engine(self):
         contents = self.bin / "krkr2.app/Contents"
         (contents / "MacOS").mkdir(parents=True)
         (contents / "MacOS/krkr2").write_bytes(b"engine")
-        (contents / "MacOS/krkr2.debug").write_bytes(b"private")
+        (contents / "Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "krkr2"}))
+        return contents
+
+    def test_macos_engine_only_ignores_stale_icon(self):
+        contents = self.macos_engine()
         (contents / "Resources").mkdir()
-        (contents / "Resources/krkr2.icns").write_bytes(b"icon")
-        (contents / "Info.plist").write_bytes(plistlib.dumps(
-            {"CFBundleExecutable": "krkr2", "CFBundleIconFile": "krkr2.icns"}))
+        (contents / "Resources/krkr2.icns").write_bytes(b"stale")
+        with zipfile.ZipFile(self.package("Darwin", launcher=False)) as archive:
+            info = plistlib.loads(archive.read("krkr2-macos-arm64/krkr2.app/Contents/Info.plist"))
+            self.assertEqual(info["CFBundleExecutable"], "krkr2")
+            self.assertFalse(info.get("CFBundleIconFile"))
+            self.assertFalse(any(name.endswith(".icns") for name in archive.namelist()))
+
+    def test_macos_opens_launcher_and_resigns_engine_before_bundle(self):
+        contents = self.macos_engine()
+        (contents / "MacOS/krkr2.debug").write_bytes(b"private")
         with patch.object(runtime.subprocess, "run") as codesign:
             path = self.package("Darwin")
         calls = [call.args[0] for call in codesign.call_args_list]
@@ -123,7 +141,8 @@ class NativePackageTest(unittest.TestCase):
             prefix = "krkr2-macos-arm64/krkr2.app/Contents/"
             info = plistlib.loads(archive.read(prefix + "Info.plist"))
             self.assertEqual(info["CFBundleExecutable"], "krkr-launcher")
-            self.assertEqual(archive.read(prefix + "Resources/" + info["CFBundleIconFile"]), b"icon")
+            self.assertEqual(archive.read(prefix + "Resources/" + info["CFBundleIconFile"]),
+                             (SOURCE / "platforms/macos/krkr2.icns").read_bytes())
             for name in ("krkr2", "krkr-launcher"):
                 entry = archive.getinfo(prefix + "MacOS/" + name)
                 self.assertEqual(entry.external_attr >> 16, 0o100755)
@@ -134,6 +153,7 @@ class NativePackageTest(unittest.TestCase):
         (self.bin / "krkr2").write_bytes(b"engine")
         with tarfile.open(self.package("Linux", launcher=False)) as archive:
             self.assertFalse(any("launcher" in name or "/cargo/" in name for name in archive.getnames()))
+            self.assertFalse(any(name.endswith((".desktop", ".svg")) for name in archive.getnames()))
 
 
 if __name__ == "__main__":

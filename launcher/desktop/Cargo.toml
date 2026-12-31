@@ -7,5 +7,9 @@ publish = false
 [dependencies]
 launcher-core = { path = "../core" }
 gpui = { version = "0.2.2", features = ["runtime_shaders"] }
+image = { version = "0.25", default-features = false }
 rfd = "0.15"
 directories = "6"
+
+[build-dependencies]
+embed-resource = "3"
