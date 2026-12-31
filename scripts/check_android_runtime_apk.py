@@ -21,7 +21,11 @@ def verify(apk, abi, readelf):
         exported = {
             "libkrkr2.so": {
                 "SDL_main", "JNI_OnLoad",
-                "Java_org_github_krkr2_GameActivity_requestGameEscape",
+                "Java_org_github_krkr2_GameActivity_requestGameKey",
+                "Java_org_github_krkr2_GameActivity_requestGameClose",
+                "Java_org_github_krkr2_GameActivity_setPanelOpen",
+                "Java_org_github_krkr2_GameActivity_selectGameItem",
+                "Java_org_github_krkr2_GameActivity_applyGameSettings",
                 "Java_org_libsdl_app_KrkrTextInput_commit",
             },
             "libkrkr2_settings.so": {
