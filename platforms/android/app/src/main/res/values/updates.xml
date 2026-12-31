@@ -1,0 +1,22 @@
+<resources>
+    <string name="update_options">Update settings</string>
+    <string name="update_channel">Update channel</string>
+    <string name="update_stable">Stable</string>
+    <string name="update_preview">Stable and preview releases</string>
+    <string name="update_source">Download source</string>
+    <string name="update_proxy">Custom HTTPS proxy</string>
+    <string name="update_proxy_hint">Enter an HTTPS prefix. The full GitHub APK URL will be appended.</string>
+    <string name="update_checking">Checking GitHub for updates…</string>
+    <string name="update_available">Version %1$s is available.\n%2$s · %3$.1f MiB</string>
+    <string name="update_current">No newer version is available on this channel.</string>
+    <string name="update_no_apk">The release has no APK for this device.</string>
+    <string name="update_check_failed">Could not check for updates. Check your GitHub connection and try again.</string>
+    <string name="update_download">Download and install</string>
+    <string name="update_downloading">Downloading and verifying… %1$d%%</string>
+    <string name="update_invalid">APK verification failed. Check the file, version and signing certificate.</string>
+    <string name="update_download_failed">Download failed. Check the download source, connection and available storage.</string>
+    <string name="update_ready">APK verified. Confirm the update in the Android installer.</string>
+    <string name="update_permission">Allow KrKr2 to install apps from this source, then return to continue.</string>
+    <string name="update_install">Install</string>
+    <string name="update_install_failed">Could not open the Android installer. Check the installation permission or download again.</string>
+</resources>

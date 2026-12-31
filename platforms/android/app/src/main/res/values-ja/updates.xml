@@ -1,0 +1,22 @@
+<resources>
+    <string name="update_options">アップデート設定</string>
+    <string name="update_channel">更新チャンネル</string>
+    <string name="update_stable">安定版</string>
+    <string name="update_preview">安定版とプレビュー版</string>
+    <string name="update_source">ダウンロード元</string>
+    <string name="update_proxy">カスタム HTTPS プロキシ</string>
+    <string name="update_proxy_hint">HTTPS の接頭辞を入力してください。末尾に GitHub の APK の完全な URL が付きます。</string>
+    <string name="update_checking">GitHub でアップデートを確認中…</string>
+    <string name="update_available">バージョン %1$s が利用可能です。\n%2$s · %3$.1f MiB</string>
+    <string name="update_current">このチャンネルに新しいバージョンはありません。</string>
+    <string name="update_no_apk">この端末用の APK がありません。</string>
+    <string name="update_check_failed">アップデートを確認できません。GitHub への接続を確認して再試行してください。</string>
+    <string name="update_download">ダウンロードしてインストール</string>
+    <string name="update_downloading">ダウンロードして検証中… %1$d%%</string>
+    <string name="update_invalid">APK の検証に失敗しました。ファイル、バージョン、署名を確認してください。</string>
+    <string name="update_download_failed">ダウンロードに失敗しました。ダウンロード元、接続と空き容量を確認してください。</string>
+    <string name="update_ready">APK を検証しました。Android のインストーラーで更新を確認してください。</string>
+    <string name="update_permission">設定で KrKr2 に「この提供元のアプリを許可」を有効にしてから戻ってください。</string>
+    <string name="update_install">インストール</string>
+    <string name="update_install_failed">インストーラーを開けません。インストール権限を確認するか、再度ダウンロードしてください。</string>
+</resources>

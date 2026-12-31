@@ -9,15 +9,24 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelProvider
 
 @Composable
 internal fun AboutScreen(activity: LauncherActivity, modifier: Modifier) {
     val version = remember { activity.environmentSnapshot().version }
+    val updates = remember(activity) { ViewModelProvider(activity)[UpdateModel::class.java] }
+    var configuring by rememberSaveable { mutableStateOf(false) }
+    if (configuring) UpdateOptions(updates) { configuring = false }
+    updates.state?.let { UpdateDialog(activity, updates, it) }
     Column(
         modifier.verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -33,7 +42,11 @@ internal fun AboutScreen(activity: LauncherActivity, modifier: Modifier) {
         SectionCard {
             AboutAction(stringResource(R.string.build_information)) { activity.showBuildInfo() }
             HorizontalDivider(color = MaterialTheme.colorScheme.surface)
-            AboutAction(stringResource(R.string.check_updates)) { activity.openReleases() }
+            AboutAction(stringResource(R.string.check_updates)) { updates.check() }
+            HorizontalDivider(color = MaterialTheme.colorScheme.surface)
+            val channel = stringResource(if (updates.preview) R.string.update_preview else R.string.update_stable)
+            val source = if (updates.useProxy) stringResource(R.string.update_proxy) else "GitHub"
+            AboutAction(stringResource(R.string.update_options), "$channel · $source") { configuring = true }
             HorizontalDivider(color = MaterialTheme.colorScheme.surface)
             AboutAction(stringResource(R.string.changelog)) { activity.openReleases() }
         }
