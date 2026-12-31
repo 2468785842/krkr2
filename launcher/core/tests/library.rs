@@ -435,6 +435,46 @@ fi
 
 #[test]
 #[ignore = "set KRKR_ENGINE to a desktop engine path; no window required"]
+fn scan_refreshes_known_nested_games() -> Result<()> {
+    let engine = fs::canonicalize(std::env::var_os("KRKR_ENGINE").unwrap())?;
+    let tmp = tempfile::tempdir()?;
+    let mut store = Store::open(tmp.path().join("db"), engine)?;
+    let parent = tmp.path().join("parent");
+    let child = parent.join("child");
+    fs::create_dir_all(&child)?;
+    fs::write(child.join("startup.tjs"), b"")?;
+    let cancel = AtomicBool::new(false);
+    let scan = |s: &mut Store, force| s.scan(&parent, force, false, &cancel, |_, _| {});
+    assert_eq!(scan(&mut store, false)?, 1);
+    let id = store.library().games[0].id;
+    store.edit(id, |g| g.favorite = true)?;
+
+    // The parent now qualifies. Only the previously registered child needs a probe.
+    fs::write(parent.join("startup.tjs"), b"")?;
+    fs::create_dir(parent.join("other"))?;
+    fs::write(parent.join("other/startup.tjs"), b"")?;
+    fs::remove_file(child.join("startup.tjs"))?;
+    fs::write(child.join("data.xp3"), b"invalid archive")?;
+    let calls = scan(&mut store, true)?;
+    let game = store.library().games.iter().find(|g| g.id == id).unwrap();
+    assert!(game.missing);
+    assert_eq!(game.probe["status"], "invalid");
+    assert_eq!((calls, store.library().games.len()), (2, 2));
+
+    // A cached parent must not prevent recovery or create a duplicate record.
+    fs::write(child.join("startup.tjs"), b"")?;
+    assert_eq!(scan(&mut store, false)?, 1);
+    let game = store.library().games.iter().find(|g| g.id == id).unwrap();
+    assert!(!game.missing && game.favorite);
+    assert_eq!(game.probe["status"], "confirmed");
+    assert_eq!(scan(&mut store, false)?, 0);
+    assert_eq!(scan(&mut store, true)?, 2);
+    assert_eq!(store.library().games.len(), 2);
+    Ok(())
+}
+
+#[test]
+#[ignore = "set KRKR_ENGINE to a desktop engine path; no window required"]
 fn scan_archive_batch_and_refresh() -> Result<()> {
     fn chunk(tag: &[u8; 4], data: &[u8]) -> Vec<u8> {
         [tag.as_slice(), &(data.len() as u64).to_le_bytes(), data].concat()

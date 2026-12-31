@@ -460,16 +460,17 @@ impl Store {
         }
         let mut accepted = HashSet::<PathBuf>::new();
         let mut done = 0;
-        // Resolve parents before probing descendants. An unrelated archive
-        // without a startup script must not hide a nested game.
+        // A confirmed parent suppresses discovery of new descendants only.
+        // Existing games still need a probe to detect missing or restored entries.
         for level in paths.chunk_by(|a, b| a.components().count() == b.components().count()) {
             let candidates: Vec<_> = level
                 .iter()
                 .filter(|path| {
-                    !path
-                        .ancestors()
-                        .skip(1)
-                        .any(|parent| accepted.contains(parent))
+                    self.by_path.contains_key(*path)
+                        || !path
+                            .ancestors()
+                            .skip(1)
+                            .any(|parent| accepted.contains(parent))
                 })
                 .collect();
             done += level.len() - candidates.len();
@@ -500,7 +501,9 @@ impl Store {
                     calls += usize::from(called);
                     if !manual && result["status"] != "confirmed" && result["status"] != "failed" {
                         if let Some(i) = self.by_id.get(&id) {
-                            next.games[*i].missing = true;
+                            let game = &mut next.games[*i];
+                            game.missing = true;
+                            game.probe = result;
                         }
                         continue;
                     }

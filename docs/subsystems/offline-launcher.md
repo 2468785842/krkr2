@@ -77,7 +77,9 @@ Linux 新版 `libc` 已删除的 `ENOATTR`。工作区通过 `launcher/compat/xa
   主窗口首帧前若模态窗口已经提供菜单，仍可操作。
   游戏隐藏窗口菜单栏后，启动页仍显示已注册的可见子项，便于重新打开菜单栏。
 - **扫描目录**递归筛选含 startup.tjs 或候选 .xp3、.xp 包的目录，跳过目录链接、常用存档和缓存目录。
-  发现散装入口时不遍历其 data 子目录。先探测父目录，确认后跳过下级候选；父目录仅有无入口的归档时继续查找。
+  发现散装入口时不遍历其 data 子目录。先探测父目录，确认后只跳过尚未入库的下级候选。
+  已入库的下级候选照常刷新。入口损坏时标为「失联」，恢复后沿用原记录和收藏。
+  父目录仅有无入口的归档时继续查找下级游戏。
   单独的资源包不会自动收录，其他归档可用**添加 XP3**手动选取。
   同时最多有两个探测进程，取消会回收子进程。主页文件夹旁的 **↻** 和**扫描目录**会复用有效缓存。
   设置页文件夹的**重扫**和单游戏**重扫**强制刷新，可处理同大小同时间的替换。
@@ -203,10 +205,11 @@ cmake --build --preset macos-debug --target krkr2 launch_tests
 ctest --test-dir out/macos/debug -R launch --output-on-failure --no-tests=error
 cargo test --manifest-path launcher/Cargo.toml --workspace
 export KRKR_ENGINE="$PWD/launcher/target/debug/krkr2"
-cargo test --manifest-path launcher/Cargo.toml -p launcher-core --test library scan_archive_batch_and_refresh -- --ignored
+cargo test --manifest-path launcher/Cargo.toml -p launcher-core --test library scan_ -- --ignored
 cargo test --manifest-path launcher/Cargo.toml -p launcher-core --test library -- --ignored --nocapture --test-threads=1
 ```
 
-`scan_archive_batch_and_refresh` 只需要可执行的桌面引擎，检查批量提图、缓存、取消恢复和嵌套目录。
+两项 `scan_` 测试只需要可执行的桌面引擎。`scan_archive_batch_and_refresh` 检查批量提图、缓存、
+取消恢复和嵌套目录。`scan_refreshes_known_nested_games` 检查父目录新增入口后子游戏的失联与恢复。
 最后一条还需要可用的图形会话。它在临时目录生成样本并打开窗口，
 覆盖双游戏独立运行、图片选择、指定入口脚本、超分参数以及游戏菜单点击和过期快照拒绝。

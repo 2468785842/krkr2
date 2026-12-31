@@ -5,7 +5,7 @@ Status: implemented
 ## 问题与变更
 
 桌面端每提取一张归档图片都会重新启动引擎并解析 XP3 索引，文件夹刷新也会强制重新探测。
-本轮合并探测和提图，主页刷新使用缓存，扫描确认父目录后跳过下级候选。游戏库先提交，
+本轮合并探测和提图，主页刷新使用缓存，扫描确认父目录后跳过未入库的下级候选。游戏库先提交，
 候选图在后台校验和缓存。协议和缓存规则见[离线启动器](../../../../docs/subsystems/offline-launcher.md)。
 另在本机发现 Cargo 将构建输出目录分成包名和哈希两层，按固定层数向上找会把引擎复制到
 `debug/build`，启动器可能继续使用同目录旧文件。现由 `launcher/desktop/build.rs` 定位 `build` 的父目录。
@@ -58,3 +58,16 @@ Rust 为 1.101.0，CMake 使用 `windows-release` 和 `windows-debug`。Release 
   入库前每个成功的批量请求可能暂存最多 9 × 8 MiB 的图片数据，积压量随待处理游戏数增长。
   若大型游戏库出现临时空间压力，下一步可按待处理字节数限制队列。
 - 本轮没有测量真实游戏库、其他操作系统或窗口交互延迟。
+
+## 已入库子游戏重扫回归
+
+在 `5dfe0f43` 上，子游戏入库后给父目录添加入口，再将子游戏入口换成损坏的 XP3。
+强制重扫只探测父目录。子目录在 `seen` 中，又被父目录过滤，仍显示为已确认。
+新增的 `scan_refreshes_known_nested_games` 在修复前因 `game.missing` 为假而失败。
+
+修复后的 dirty working tree 在 Windows x64 Debug 上复测。父目录和已入库子目录各探测一次，
+子游戏返回 `invalid` 并标为失联，新出现的同级游戏未入库。修复入口后普通刷新只探测子目录，
+保留 UUID 和收藏，再刷新命中缓存。在 `launcher/` 下设置 `KRKR2_SKIP_ENGINE_BUILD=1`，
+`cargo test --locked --offline --workspace` 通过 26 项。指定 `KRKR_ENGINE` 后执行
+`cargo test --locked --offline -p launcher-core --test library -- --ignored --test-threads=1`
+另通过 4 项。仅验证合成样本，未重测上表耗时。
