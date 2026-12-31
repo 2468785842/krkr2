@@ -2,7 +2,7 @@
 
 游戏库是独立的 Rust 工作区。GPUI 页面在 `launcher/desktop`，扫描、JSON 存储、图片和子进程在
 `launcher/core`。引擎单独用 CMake 编译，不要求安装 Rust。首次构建需要准备 Cargo 和 vcpkg 依赖，
-扫描和运行不需要在线服务。当前用 macOS arm64 验证。
+扫描和运行不需要在线服务。桌面端更新入口打开 GitHub Releases 网页。
 
 ## 开发启动
 
@@ -24,14 +24,25 @@ macOS 从应用包的 Contents/MacOS 取可执行文件。此步骤仅复制引�
 需要跳过本机构建时设置 `KRKR2_SKIP_ENGINE_BUILD=1`，启动器仍默认查找同目录引擎，
 也可通过 `cargo run -- <可信引擎绝对路径>` 覆盖。单独构建 launcher-core 不触发 CMake。
 GPUI 开启 runtime_shaders。已有本机 Cargo 缓存时可加 `--offline`。
+需要隔离试用时，可将 `KRKR2_LAUNCHER_DATA_DIR` 设为独立的绝对路径。未设置或使用相对路径时仍读取系统用户数据目录。
 
-- **添加文件夹**可多次使用。左栏为纯文字列表，点击文件夹名展开或收起，游戏按路径归入最深的已添加目录。
+- **游戏库**按文件夹分组，支持按标题搜索、封面筛选、收藏、最近游玩和排除。排除保留收藏与历史，
+  在「已排除」中可恢复。继续游戏会重新启动，进度由游戏自身的存读档恢复。
+- **添加文件夹**可多次使用。左栏显示封面和最近游玩时间，点击文件夹名展开或收起，游戏按路径归入最深的已添加目录。
   旧库和手动添加的未匹配条目显示在「其他游戏」。重新添加原目录可更新分组及新版图片缓存。
   启动时自动更新旧版图片缓存。右侧有多张横图时，点击标题下的圆点切换，选择按游戏保存。
-  按 F2 在主页与管理页之间切换，管理页保留手动换图、重扫等操作。
+  点击「管理」或按 F2 切换到管理页，可手动换图、重扫和改名。文件夹右侧刷新只重扫该路径。
+  从「设置」移除扫描路径会隐藏不再属于其他来源的目录游戏，保留库记录、游戏文件及存档。
+- **设置**支持跟随系统、简体中文、英语、日语、韩语，以及跟随系统、浅色、深色主题。
+  启动器读取同目录引擎的 `--list-settings`，仅展示桌面引擎支持的选项，语言随界面设置。
+  引擎参数每行一条 `-name[=value]`，空格保留，启动器保留日志目录的控制权。
+  单款游戏首次改动时复制全局引擎配置，恢复跟随全局保留可玩确认和图片。
+  目录条目可以选择根目录中的 TJS、XP3 或 XP 作为启动文件。配置在下次启动时生效。
 - **开始游戏**为每款游戏保留独立进程，切换选择不影响运行。左栏绿点显示运行状态。
   同一条目只能启动一次。确认「结束游戏」会强制终止选中的进程，未保存进度可能丢失。
   游戏自行退出后恢复启动按钮。关闭启动器前需先退出运行中的游戏。
+- **游戏菜单**显示在启动页当前游戏的画面下方，内容来自其引擎进程中当前脚本窗口的
+  `Window.menu`。可展开子菜单，展示快捷键、禁用、勾选、单选和分隔线。点击交给游戏脚本处理。
 - **扫描目录**递归筛选含 startup.tjs 或候选 .xp3、.xp 包的目录，跳过目录链接、常用存档和缓存目录。
   父目录命中时跳过其 data 子目录。单独的资源包不会自动收录，其他归档可用**添加 XP3**手动选取。
   两个探测进程并发，取消会回收子进程。单条**重扫**强制刷新，可处理同大小同时间的替换。
@@ -49,9 +60,9 @@ GPUI 开启 runtime_shaders。已有本机 Cargo 缓存时可加 `--offline`。
 
 | 文件 | 用途 |
 |---|---|
-| settings.json | 收藏筛选偏好与界面语言（`language`） |
+| settings.json | 收藏筛选、界面语言（`language`）、主题（`theme`）、全局引擎设置（`engine`） |
 | library.json、library.json.bak | v1 游戏列表、标题、收藏、标签、探测摘要、累计时间、每项最近 32 次运行及上一份有效库 |
-| games/&lt;uuid&gt;/config.json | 手动可玩确认及其引擎版本、指纹 |
+| games/&lt;uuid&gt;/config.json | 可玩确认、引擎版本、指纹及可选的单游戏 `engine` 配置（含启动文件） |
 | games/&lt;uuid&gt;/cover.webp、background.webp | 用户选定的封面和背景 |
 | cache/probes、cache/thumbnails | 可删除并重扫生成的探测 JSON、WebP 及缓存标记 |
 
@@ -62,7 +73,7 @@ GPUI 开启 runtime_shaders。已有本机 Cargo 缓存时可加 `--offline`。
 
 ## 关于、诊断与反馈
 
-主界面右下角的「关于与反馈」打开独立页面，入口与 Android 启动器保持相同的信息结构：
+主界面和设置中的「关于与反馈」打开独立页面，入口与 Android 启动器保持相同的信息结构。
 
 - **版本信息**：显示来自 `vcpkg.json` 的当前产品或预览版本；「构建信息」调用引擎
   `--build-info` 并展示 `version`、`commit`、配置、宿主/目标平台、编译器、C++ 标准、
@@ -74,7 +85,7 @@ GPUI 开启 runtime_shaders。已有本机 Cargo 缓存时可加 `--offline`。
   `--build-info` 结果，并记录版本、平台、架构、日志清单与导出时间。「复制环境信息」
   生成英文 Markdown 摘要并写入剪贴板。
 - **反馈**：Bug、兼容性问题、崩溃三类模板链接使用英语标题前缀、标签和仓库
-  `.github/ISSUE_TEMPLATE/` 表单；预填正文包含英文环境摘要及用户主动检查诊断包的提示。
+  `.github/ISSUE_TEMPLATE/` 表单，预填当前产品版本。环境摘要可手动复制。
   反馈说明始终为英语，页面其余文字跟随语言切换。
 
 启动器将游戏自身的 `savedata/` 目录通过 `--log-dir` 传给引擎，与 Android 和引擎默认路径统一；
@@ -122,6 +133,12 @@ confirmed 只表示存在入口，直接传入归档时缺少入口返回 probab
   script_started 位于调用入口或回退脚本前，first_frame 以主窗口成功呈现或交换链提交的 fence 完成为据。
   另有 title_changed、error、user_close 和 exiting。运行标题需稳定至少 500 毫秒。
   有界队列拥塞时允许丢事件，最终以进程退出状态和已有阶段结算。原[控制协议](headless-host.md)仍用于确定性测试。
+- `--launcher-events=stdio` 下，窗口完成呈现后由 `cpp/core/host/sdl3/MenuBridge.cpp`
+  按变更生成 `menu` 事件。其同名字段包含 `session`、`window`、`version` 与递归的 `items`。
+  启动器把选中叶子的整数 ID 和原快照的三个标识写入该进程的标准输入管道，每行一条
+  `{"v":1,"command":"menu_click","session":1,"window":1,"version":1,"id":1}`。
+  引擎不读取交互终端，派发和交付均检查当前窗口、菜单版本、节点与祖先状态，旧点击失效。
+  脚本进入模态窗口时菜单随之切换。未注册菜单或窗口失效时发送空列表。
 
 ## 回归
 
@@ -131,7 +148,8 @@ cmake --build --preset macos-debug --target krkr2 launch_tests
 ctest --test-dir out/macos/debug -R launch --output-on-failure --no-tests=error
 cargo test --manifest-path launcher/Cargo.toml --workspace
 export KRKR_ENGINE="$PWD/launcher/target/debug/krkr2"
-cargo test --manifest-path launcher/Cargo.toml -p launcher-core offline_desktop -- --ignored --nocapture
+cargo test --manifest-path launcher/Cargo.toml -p launcher-core --test library -- --ignored --nocapture --test-threads=1
 ```
 
-最后一条需要上文的 KRKR_ENGINE 和可用的图形会话，会在临时目录生成两款样本并打开窗口。
+最后一条需要上文的 KRKR_ENGINE 和可用的图形会话。它在临时目录生成样本并打开窗口，
+覆盖双游戏独立运行、图片选择、指定入口脚本、超分参数以及游戏菜单点击和过期快照拒绝。

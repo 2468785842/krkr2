@@ -1,13 +1,7 @@
+use super::{LibraryView, current_lang, palette, tr};
 use gpui::prelude::*;
-use gpui::{ClipboardItem, Context, SharedString, Window, div};
-use launcher_core::Lang;
-use launcher_core::diagnostics;
-use launcher_core::i18n::FEEDBACK_HINT;
-use std::io;
-use std::path::Path;
-use std::process::Command;
-
-use super::{LibraryView, current_lang, tr};
+use gpui::{AnyElement, ClipboardItem, Context, Div, FontWeight, div, px, rgb};
+use launcher_core::{diagnostics, i18n::FEEDBACK_HINT};
 
 pub const PRODUCT_VERSION: &str = env!("KRKR2_PRODUCT_VERSION");
 const REPOSITORY_URL: &str = "https://github.com/2468785842/krkr2";
@@ -15,604 +9,500 @@ const REPOSITORY_URL: &str = "https://github.com/2468785842/krkr2";
 #[derive(Default)]
 pub struct AboutState {
     pub open: bool,
-    loaded: bool,
-    show_build: bool,
-    build_loaded: bool,
-    build_summary: Option<String>,
-    environment_summary: Option<String>,
-    build_error: Option<String>,
+    build: Vec<(String, String)>,
+    busy: bool,
     confirm_export: bool,
     status: Option<String>,
 }
 
-mod labels {
-    use super::{Lang, current_lang, tr};
-    pub fn about_title() -> &'static str {
-        tr().about_title
-    }
-    pub fn version() -> &'static str {
-        tr().version_section
-    }
-    pub fn build_info() -> &'static str {
-        tr().build_info
-    }
-    pub fn check_updates() -> &'static str {
-        tr().check_updates
-    }
-    pub fn changelog() -> &'static str {
-        tr().changelog
-    }
-    pub fn diagnostics() -> &'static str {
-        tr().diagnostics_section
-    }
-    pub fn view_logs() -> &'static str {
-        tr().view_logs
-    }
-    pub fn export_report() -> &'static str {
-        tr().export_report
-    }
-    pub fn copy_env() -> &'static str {
-        tr().copy_env
-    }
-    pub fn feedback() -> &'static str {
-        tr().feedback_section
-    }
-    pub fn report_bug() -> &'static str {
-        if matches!(current_lang(), Lang::EnUs) {
-            "Report a Bug"
-        } else {
-            "报告 Bug"
-        }
-    }
-    pub fn report_compat() -> &'static str {
-        if matches!(current_lang(), Lang::EnUs) {
-            "Report a Compatibility Issue"
-        } else {
-            "报告兼容性问题"
-        }
-    }
-    pub fn report_crash() -> &'static str {
-        if matches!(current_lang(), Lang::EnUs) {
-            "Report a Crash"
-        } else {
-            "报告崩溃"
-        }
-    }
-    pub fn github_issues() -> &'static str {
-        if matches!(current_lang(), Lang::EnUs) {
-            "GitHub Issues"
-        } else {
-            "GitHub Issues"
-        }
-    }
-    pub fn close() -> &'static str {
-        tr().label_user_exit
-    }
-    pub fn cancel() -> &'static str {
-        tr().btn_cancel
-    }
-    pub fn continue_export() -> &'static str {
-        if matches!(current_lang(), Lang::EnUs) {
-            "Continue"
-        } else {
-            "继续导出"
-        }
-    }
-    pub fn unavailable() -> &'static str {
-        if matches!(current_lang(), Lang::EnUs) {
-            "Build information unavailable"
-        } else {
-            "构建信息不可用"
-        }
-    }
-    pub fn copied() -> &'static str {
-        tr().copied
-    }
-    pub fn report_saved() -> &'static str {
-        tr().export_saved
-    }
-    pub fn export_failed() -> &'static str {
-        tr().export_failed
-    }
-    pub fn logs_opened() -> &'static str {
-        tr().logs_opened
-    }
-    pub fn read_build_failed() -> &'static str {
-        if matches!(current_lang(), Lang::EnUs) {
-            "Unable to read build information"
-        } else {
-            "无法读取构建信息"
-        }
-    }
-    pub fn language_toggle() -> &'static str {
-        if matches!(current_lang(), Lang::EnUs) {
-            "切换到中文"
-        } else {
-            "Switch to English"
-        }
-    }
-    pub fn privacy_warning() -> &'static str {
-        if matches!(current_lang(), Lang::EnUs) {
-            "Shared manually from this device only. Diagnostic archives can contain paths, usernames, game text, and launch logs. Review every file before sharing; never upload game assets, saves, or personal data."
-        } else {
-            "仅在本机手动分享。诊断包可能包含路径、用户名、游戏文本与启动日志；分享前请逐项检查，不要上传游戏资源、存档或个人信息。"
-        }
-    }
+#[derive(Clone, Copy)]
+enum Task {
+    Build,
+    Copy,
+    Export,
 }
 
-fn hydrate(view: &mut LibraryView) {
-    if view.about.loaded {
+fn diagnose(view: &mut LibraryView, cx: &mut Context<LibraryView>, task: Task) {
+    if view.about.busy {
         return;
     }
-    view.about.loaded = true;
-    if let Some(store) = view.store.as_ref() {
-        if let Some(code) = store.saved_language() {
-            if let Some(language) = Lang::parse(&code) {
-                crate::set_current_lang(language);
+    let Some(store) = view.store.as_ref() else {
+        view.about.status = Some(
+            current_lang()
+                .choose(
+                    "游戏库暂不可用",
+                    "Library unavailable",
+                    "ライブラリを利用できません",
+                    "라이브러리를 사용할 수 없습니다",
+                )
+                .into(),
+        );
+        return;
+    };
+    let engine = store.engine_path().to_owned();
+    let logs = store.latest_log_dir();
+    view.about.busy = true;
+    view.about.confirm_export = false;
+    view.about.status = None;
+
+    // Opening a native panel can re-enter GPUI on macOS. Release the view borrow
+    // first, then run the engine query and archive creation off the UI thread.
+    cx.spawn(async move |this, cx| {
+        let target = if matches!(task, Task::Export) {
+            let Some(file) = rfd::AsyncFileDialog::new()
+                .add_filter("ZIP", &["zip"])
+                .set_file_name("krkr2-diagnostics.zip")
+                .save_file()
+                .await
+            else {
+                let _ = this.update(cx, |view, cx| {
+                    view.about.busy = false;
+                    cx.notify();
+                });
+                return;
+            };
+            let mut path = file.path().to_owned();
+            if path.extension().is_none() {
+                path.set_extension("zip");
             }
+            Some(path)
+        } else {
+            None
+        };
+        let output = target.clone();
+        let result = cx
+            .background_executor()
+            .spawn(async move {
+                let build = diagnostics::query_build_info(&engine)
+                    .map_err(|error| tr().build_info_failed.replace("{}", &error.to_string()))?;
+                if let Some(path) = output {
+                    diagnostics::write_diagnostic_zip(&path, logs.as_deref(), &build)
+                        .map_err(|error| tr().export_failed.replace("{}", &error.to_string()))?;
+                }
+                Ok::<_, String>(build)
+            })
+            .await;
+        let _ = this.update(cx, |view, cx| {
+            view.about.busy = false;
+            view.about.status = match result {
+                Err(error) => Some(error),
+                Ok(build) => match task {
+                    Task::Build => {
+                        view.about.build = build
+                            .as_object()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|(key, value)| {
+                                let text = value
+                                    .as_str()
+                                    .map(str::to_owned)
+                                    .unwrap_or_else(|| value.to_string());
+                                (!text.is_empty() && !value.is_null()).then(|| (key.clone(), text))
+                            })
+                            .collect();
+                        None
+                    }
+                    Task::Copy => {
+                        let summary =
+                            diagnostics::environment_summary_with_version(&build, PRODUCT_VERSION);
+                        cx.write_to_clipboard(ClipboardItem::new_string(summary));
+                        Some(tr().copied.to_owned())
+                    }
+                    Task::Export => {
+                        target.map(|path| tr().export_saved.replace("{}", &path.to_string_lossy()))
+                    }
+                },
+            };
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+fn build_label(key: &str) -> &str {
+    let lang = current_lang();
+    match key {
+        "version" => lang.choose(
+            "引擎版本",
+            "Engine version",
+            "エンジンバージョン",
+            "엔진 버전",
+        ),
+        "commit" => lang.choose("提交", "Commit", "コミット", "커밋"),
+        "dirty" => lang.choose(
+            "含未提交改动",
+            "Uncommitted changes",
+            "未コミットの変更",
+            "커밋하지 않은 변경 사항",
+        ),
+        "configuration" => lang.choose("构建配置", "Configuration", "ビルド構成", "빌드 구성"),
+        "host_os" => lang.choose("构建系统", "Host OS", "ビルド元の OS", "호스트 OS"),
+        "host_arch" => lang.choose(
+            "构建架构",
+            "Host architecture",
+            "ビルド元のアーキテクチャ",
+            "호스트 아키텍처",
+        ),
+        "target_os" => lang.choose("目标系统", "Target OS", "対象 OS", "대상 OS"),
+        "target_arch" => lang.choose(
+            "目标架构",
+            "Target architecture",
+            "対象アーキテクチャ",
+            "대상 아키텍처",
+        ),
+        "compiler" => lang.choose("编译器", "Compiler", "コンパイラー", "컴파일러"),
+        "compiler_version" => lang.choose(
+            "编译器版本",
+            "Compiler version",
+            "コンパイラーのバージョン",
+            "컴파일러 버전",
+        ),
+        "standard_library" => lang.choose(
+            "标准库",
+            "Standard library",
+            "標準ライブラリ",
+            "표준 라이브러리",
+        ),
+        "cpp_standard" => lang.choose("C++ 标准", "C++ standard", "C++ 規格", "C++ 표준"),
+        "cmake_version" => "CMake",
+        "generator" => lang.choose("生成器", "Generator", "ジェネレーター", "생성기"),
+        "ndk_version" => "NDK",
+        "abi" => "ABI",
+        "msvc_toolset" => "MSVC",
+        "windows_sdk" => "Windows SDK",
+        "apple_sdk" => "Apple SDK",
+        "android_api" => "Android API",
+        "build_id" => lang.choose("构建编号", "Build ID", "ビルド ID", "빌드 ID"),
+        "deployment_target" => {
+            lang.choose("部署目标", "Deployment target", "配布対象", "배포 대상")
         }
+        "run_attempt" => lang.choose("构建次数", "Run attempt", "実行回数", "실행 횟수"),
+        "lto" => "LTO",
+        _ => key,
     }
 }
 
-fn toggle_language(view: &mut LibraryView) {
-    let next = current_lang().toggled();
-    crate::set_current_lang(next);
-    if let Some(store) = view.store.as_ref() {
-        if let Err(error) = store.save_language(next.code()) {
-            view.about.status = Some(error.to_string());
-        }
-    }
+fn section(label: &'static str) -> Div {
+    let p = palette();
+    div()
+        .flex()
+        .flex_col()
+        .flex_shrink_0()
+        .gap_1()
+        .p_2()
+        .rounded_xl()
+        .bg(rgb(p.panel))
+        .border_1()
+        .border_color(rgb(p.line))
+        .child(
+            div()
+                .px_3()
+                .py_2()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(p.muted))
+                .child(label),
+        )
 }
 
-fn repository_url(suffix: &str) -> String {
-    format!("{REPOSITORY_URL}/{}", suffix.trim_start_matches('/'))
-}
-
-fn open_url(url: &str) -> io::Result<()> {
-    #[cfg(target_os = "windows")]
-    {
-        Command::new("rundll32")
-            .args(["url.dll,FileProtocolHandler", url])
-            .spawn()?;
-        return Ok(());
-    }
-    #[cfg(target_os = "macos")]
-    {
-        Command::new("open").arg(url).spawn()?;
-        return Ok(());
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        Command::new("xdg-open").arg(url).spawn()?;
-        return Ok(());
-    }
-    #[allow(unreachable_code)]
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "unsupported platform",
-    ))
-}
-
-fn open_directory(path: &Path) -> io::Result<()> {
-    #[cfg(target_os = "windows")]
-    {
-        Command::new("explorer.exe").arg(path).spawn()?;
-        return Ok(());
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        return open_url(&path.to_string_lossy());
-    }
-    #[allow(unreachable_code)]
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "unsupported platform",
-    ))
-}
-
-fn action_button(
+fn action(
     id: &'static str,
     label: &'static str,
+    suffix: &'static str,
     cx: &mut Context<LibraryView>,
-    action: impl Fn(&mut LibraryView, &mut Window, &mut Context<LibraryView>) + 'static,
-) -> impl IntoElement {
+    on_click: impl Fn(&mut LibraryView, &mut Context<LibraryView>) + 'static,
+) -> AnyElement {
+    let p = palette();
     div()
         .id(id)
-        .w_full()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
         .px_3()
         .py_2()
-        .mb_1()
         .rounded_md()
-        .border_1()
-        .border_color(gpui::rgb(0x6b7280))
         .cursor_pointer()
-        .on_click(cx.listener(move |view, _: &gpui::ClickEvent, window, cx| {
-            action(view, window, cx);
+        .hover(move |style| style.bg(rgb(p.hover)))
+        .on_click(cx.listener(move |view, _: &gpui::ClickEvent, _, cx| {
+            on_click(view, cx);
+            cx.notify();
         }))
         .child(label)
+        .when(!suffix.is_empty(), |row| {
+            row.child(div().text_color(rgb(p.muted)).child(suffix))
+        })
+        .into_any_element()
 }
 
-fn compact_button(
+fn link(
     id: &'static str,
     label: &'static str,
+    path: &'static str,
     cx: &mut Context<LibraryView>,
-    action: impl Fn(&mut LibraryView, &mut Window, &mut Context<LibraryView>) + 'static,
-) -> impl IntoElement {
-    div()
-        .id(id)
-        .px_3()
-        .py_1()
+) -> AnyElement {
+    action(id, label, "↗", cx, move |_, cx| {
+        let mut url = format!("{REPOSITORY_URL}/{path}");
+        if path.starts_with("issues/new?") {
+            url.push_str("&krkr2_version=");
+            url.push_str(PRODUCT_VERSION);
+        }
+        cx.open_url(&url);
+    })
+}
+
+fn build_rows(state: &AboutState) -> Div {
+    let p = palette();
+    let mut rows = div()
+        .flex()
+        .flex_col()
         .rounded_md()
-        .border_1()
-        .border_color(gpui::rgb(0x6b7280))
-        .cursor_pointer()
-        .on_click(cx.listener(move |view, _: &gpui::ClickEvent, window, cx| {
-            action(view, window, cx);
-        }))
-        .child(label)
+        .bg(rgb(p.bg))
+        .p_3()
+        .gap_2()
+        .text_sm();
+    for (key, value) in &state.build {
+        rows = rows.child(
+            div()
+                .flex()
+                .gap_3()
+                .justify_between()
+                .child(
+                    div()
+                        .text_color(rgb(p.muted))
+                        .child(build_label(key).to_owned()),
+                )
+                .child(div().min_w_0().truncate().child(value.clone())),
+        );
+    }
+    rows
 }
 
-pub fn entry_button(cx: &mut Context<LibraryView>) -> impl IntoElement {
-    div().absolute().right_4().bottom_4().child(compact_button(
-        "open-about-feedback",
-        labels::about_title(),
-        cx,
-        |view, _, cx| {
-            view.about.open = true;
-            cx.notify();
-        },
-    ))
-}
-
-pub fn render(view: &mut LibraryView, cx: &mut Context<LibraryView>) -> impl IntoElement {
-    hydrate(view);
-
-    let mut page = div()
-        .id("about")
+fn export_prompt(cx: &mut Context<LibraryView>) -> Div {
+    let p = palette();
+    let continue_export = current_lang().choose("继续导出", "Continue", "書き出す", "내보내기");
+    div()
         .flex()
         .flex_col()
         .gap_3()
-        .p_6()
-        .w_full()
-        .h_full()
-        .overflow_y_scroll();
+        .rounded_md()
+        .bg(rgb(p.bg))
+        .p_3()
+        .child(
+            div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(tr().export_confirm_title),
+        )
+        .child(
+            div()
+                .text_sm()
+                .text_color(rgb(p.muted))
+                .child(tr().export_confirm_desc),
+        )
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap_2()
+                .child(action(
+                    "about-export-cancel",
+                    tr().btn_cancel,
+                    "",
+                    cx,
+                    |view, _| {
+                        view.about.confirm_export = false;
+                    },
+                ))
+                .child(
+                    div()
+                        .rounded_md()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(action(
+                            "about-export-continue",
+                            continue_export,
+                            "",
+                            cx,
+                            |view, cx| diagnose(view, cx, Task::Export),
+                        )),
+                ),
+        )
+}
 
-    page = page.child(
-        div()
-            .flex()
-            .flex_row()
-            .gap_2()
-            .w_full()
-            .child(compact_button(
-                "about-close",
-                labels::close(),
-                cx,
-                |view, _, cx| {
+pub fn render(view: &mut LibraryView, cx: &mut Context<LibraryView>) -> impl IntoElement {
+    let p = palette();
+    let t = tr();
+    let lang = current_lang();
+    let header = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .flex_shrink_0()
+        .px_6()
+        .py_4()
+        .border_b_1()
+        .border_color(rgb(p.line))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(action("about-close", t.back, "", cx, |view, _| {
                     view.about.open = false;
-                    cx.notify();
-                },
-            ))
-            .child(compact_button(
-                "about-language",
-                labels::language_toggle(),
-                cx,
-                |view, _, cx| {
-                    toggle_language(view);
-                    cx.notify();
-                },
-            )),
-    );
+                    view.about.confirm_export = false;
+                    view.about.status = None;
+                }))
+                .child(
+                    div()
+                        .text_xl()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(t.about_title),
+                ),
+        )
+        .child(
+            div()
+                .rounded_md()
+                .px_3()
+                .py_1()
+                .bg(rgb(p.accent))
+                .text_color(rgb(0xffffff))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(format!("KrKr2  v{PRODUCT_VERSION}")),
+        );
 
-    page = page
-        .child(div().text_lg().child(labels::about_title()))
-        .child(div().text_xl().child("KRKR2"))
-        .child(div().text_sm().child(PRODUCT_VERSION));
+    let version = section(t.version_section)
+        .child(action(
+            "about-build-info",
+            t.build_info,
+            if view.about.build.is_empty() {
+                "＋"
+            } else {
+                "−"
+            },
+            cx,
+            |view, cx| {
+                if view.about.build.is_empty() {
+                    diagnose(view, cx, Task::Build);
+                } else {
+                    view.about.build.clear();
+                }
+            },
+        ))
+        .when(!view.about.build.is_empty(), |card| {
+            card.child(build_rows(&view.about))
+        })
+        .child(link("about-check-updates", t.check_updates, "releases", cx))
+        .child(link("about-changelog", t.changelog, "releases", cx));
 
-    let updates_url = repository_url("releases");
-    let updates_url_for_click = updates_url.clone();
-    let changelog_url = repository_url("releases");
-    let changelog_url_for_click = changelog_url.clone();
-
-    page = page.child(
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(div().text_lg().child(labels::version()))
-            .child(action_button(
-                "about-build-info",
-                labels::build_info(),
-                cx,
-                |view, _, cx| {
-                    view.about.show_build = !view.about.show_build;
-                    if view.about.show_build && !view.about.build_loaded {
-                        if let Some(store) = view.store.as_ref() {
-                            view.about.build_loaded = true;
-                            match store.query_build_info() {
-                                Ok(build) => {
-                                    let summary = diagnostics::environment_summary_with_version(
-                                        &build,
-                                        PRODUCT_VERSION,
-                                    );
-                                    view.about.build_summary = Some(summary.clone());
-                                    view.about.environment_summary = Some(summary);
-                                    view.about.build_error = None;
-                                }
-                                Err(error) => {
-                                    view.about.build_error = Some(error.to_string());
-                                }
-                            }
-                        } else {
-                            view.about.status = Some(labels::unavailable().to_string());
-                        }
-                    }
-                    cx.notify();
-                },
-            ))
-            .child(action_button(
-                "about-check-updates",
-                labels::check_updates(),
-                cx,
-                move |view, _, cx| {
-                    if let Err(error) = open_url(&updates_url_for_click) {
-                        view.about.status = Some(error.to_string());
-                        cx.notify();
-                    }
-                },
-            ))
-            .child(action_button(
-                "about-changelog",
-                labels::changelog(),
-                cx,
-                move |view, _, cx| {
-                    if let Err(error) = open_url(&changelog_url_for_click) {
-                        view.about.status = Some(error.to_string());
-                        cx.notify();
-                    }
-                },
-            )),
-    );
-
-    if view.about.show_build {
-        let content = if let Some(error) = &view.about.build_error {
-            format!("{}: {error}", labels::unavailable())
-        } else if let Some(summary) = &view.about.build_summary {
-            summary.clone()
-        } else {
-            String::new()
-        };
-        if !content.is_empty() {
-            page = page.child(
-                div()
-                    .p_3()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(gpui::rgb(0x6b7280))
-                    .child(SharedString::from(content)),
-            );
-        }
-    }
-
-    page = page.child(
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(div().text_lg().child(labels::diagnostics()))
-            .child(action_button(
-                "about-view-logs",
-                labels::view_logs(),
-                cx,
-                |view, _, cx| {
-                    view.about.status = if let Some(store) = view.store.as_ref() {
-                        match store.latest_log_dir() {
-                            Some(logs) if logs.is_dir() => match open_directory(&logs) {
-                                Ok(()) => Some(labels::logs_opened().to_string()),
-                                Err(error) => Some(error.to_string()),
-                            },
-                            _ => Some(if matches!(current_lang(), Lang::EnUs) {
-                                "No savedata logs yet".to_string()
-                            } else {
-                                "暂无 savedata 日志".to_string()
-                            }),
-                        }
-                    } else {
-                        Some(labels::unavailable().to_string())
-                    };
-                    cx.notify();
-                },
-            ))
-            .child(action_button(
-                "about-export-report",
-                labels::export_report(),
-                cx,
-                |view, _, cx| {
+    let diagnostics = section(t.diagnostics_section)
+        .child(action(
+            "about-view-logs",
+            t.view_logs,
+            "↗",
+            cx,
+            |view, cx| {
+                let logs = view.store.as_ref().and_then(|store| store.latest_log_dir());
+                let status = if let Some(dir) = logs.filter(|path| path.is_dir()) {
+                    cx.open_with_system(&dir);
+                    tr().logs_opened
+                } else {
+                    tr().no_logs
+                };
+                view.about.status = Some(status.into());
+            },
+        ))
+        .child(action(
+            "about-copy-environment",
+            t.copy_env,
+            "⧉",
+            cx,
+            |view, cx| diagnose(view, cx, Task::Copy),
+        ))
+        .child(action(
+            "about-export-report",
+            t.export_report,
+            "›",
+            cx,
+            |view, _| {
+                if !view.about.busy {
                     view.about.confirm_export = true;
-                    cx.notify();
-                },
-            ))
-            .child(action_button(
-                "about-copy-environment",
-                labels::copy_env(),
-                cx,
-                |view, _, cx| {
-                    if let Some(store) = view.store.as_ref() {
-                        match store.query_build_info() {
-                            Ok(build) => {
-                                let summary = diagnostics::environment_summary_with_version(
-                                    &build,
-                                    PRODUCT_VERSION,
-                                );
-                                view.about.build_loaded = true;
-                                view.about.build_summary = Some(summary.clone());
-                                view.about.environment_summary = Some(summary.clone());
-                                view.about.build_error = None;
-                                cx.write_to_clipboard(ClipboardItem::new_string(summary));
-                                view.about.status = Some(labels::copied().to_string());
-                            }
-                            Err(error) => {
-                                view.about.build_error = Some(error.to_string());
-                                view.about.status =
-                                    Some(format!("{}: {error}", labels::read_build_failed()));
-                            }
-                        }
-                    } else {
-                        view.about.status = Some(labels::unavailable().to_string());
-                    }
-                    cx.notify();
-                },
-            )),
-    );
+                }
+            },
+        ))
+        .when(view.about.confirm_export, |card| {
+            card.child(export_prompt(cx))
+        })
+        .when(!view.about.confirm_export, |card| {
+            card.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(p.muted))
+                    .p_3()
+                    .child(t.privacy_warning),
+            )
+        });
 
-    if view.about.confirm_export {
-        page = page.child(
+    let feedback = section(t.feedback_section)
+        .child(link("about-report-bug", lang.choose("报告 Bug", "Report a bug", "不具合を報告", "버그 신고"),
+            "issues/new?template=bug_report.yml&labels=bug&title=%5BBug%5D%20", cx))
+        .child(link("about-report-compatibility", lang.choose(
+            "报告兼容性问题", "Report a compatibility issue", "互換性の問題を報告", "호환성 문제 신고"),
+            "issues/new?template=compatibility.yml&labels=compatibility&title=%5BCompatibility%5D%20", cx))
+        .child(link("about-report-crash", lang.choose("报告崩溃", "Report a crash", "クラッシュを報告", "비정상 종료 신고"),
+            "issues/new?template=crash_report.yml&labels=crash&title=%5BCrash%5D%20", cx))
+        .child(link("about-github-issues", "GitHub Issues", "issues", cx))
+        .child(div().text_sm().text_color(rgb(p.muted)).p_3().child(FEEDBACK_HINT));
+
+    let columns = div()
+        .flex()
+        .flex_wrap()
+        .gap_4()
+        .items_start()
+        .w_full()
+        .max_w(px(1080.))
+        .child(
             div()
                 .flex()
                 .flex_col()
-                .gap_2()
-                .p_3()
-                .rounded_md()
-                .border_1()
-                .border_color(gpui::rgb(0xf59e0b))
-                .child(div().text_lg().child(labels::privacy_warning()))
-                .child(div().text_sm().child(FEEDBACK_HINT))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .gap_2()
-                        .child(compact_button(
-                            "about-export-cancel",
-                            labels::cancel(),
-                            cx,
-                            |view, _, cx| {
-                                view.about.confirm_export = false;
-                                cx.notify();
-                            },
-                        ))
-                        .child(compact_button(
-                            "about-export-continue",
-                            labels::continue_export(),
-                            cx,
-                            |view, _, cx| {
-                                let Some(store) = view.store.as_ref() else {
-                                    view.about.status = Some(labels::unavailable().to_string());
-                                    cx.notify();
-                                    return;
-                                };
-                                let build = match store.query_build_info() {
-                                    Ok(build) => build,
-                                    Err(error) => {
-                                        view.about.status = Some(format!(
-                                            "{}: {error}",
-                                            labels::read_build_failed()
-                                        ));
-                                        cx.notify();
-                                        return;
-                                    }
-                                };
-                                let summary = diagnostics::environment_summary_with_version(
-                                    &build,
-                                    PRODUCT_VERSION,
-                                );
-                                view.about.build_loaded = true;
-                                view.about.build_summary = Some(summary.clone());
-                                view.about.environment_summary = Some(summary);
-                                view.about.build_error = None;
-                                let selected = rfd::FileDialog::new()
-                                    .add_filter("ZIP archive", &["zip"])
-                                    .set_file_name("krkr2-diagnostics.zip")
-                                    .save_file();
-                                if let Some(mut path) = selected {
-                                    if path.extension().is_none() {
-                                        path.set_extension("zip");
-                                    }
-                                    match store.export_diagnostic_report_with_build(&path, &build) {
-                                        Ok(files) => {
-                                            view.about.status = Some(format!(
-                                                "{}: {} ({} files)",
-                                                labels::report_saved(),
-                                                path.display(),
-                                                files.len()
-                                            ));
-                                            view.about.confirm_export = false;
-                                        }
-                                        Err(error) => {
-                                            view.about.status = Some(format!(
-                                                "{}: {error}",
-                                                labels::export_failed()
-                                            ));
-                                        }
-                                    }
-                                }
-                                cx.notify();
-                            },
-                        )),
-                ),
-        );
-    }
-
-    let bug_url = repository_url("issues/new?template=bug_report.yml&title=%5BBug%5D%20");
-    let compat_url =
-        repository_url("issues/new?template=compatibility.yml&title=%5BCompatibility%5D%20");
-    let crash_url = repository_url("issues/new?template=crash_report.yml&title=%5BCrash%5D%20");
-    let issues_url = repository_url("issues");
-
-    page = page.child(
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(div().text_lg().child(labels::feedback()))
-            .child(action_button(
-                "about-report-bug",
-                labels::report_bug(),
-                cx,
-                move |view, _, cx| {
-                    if let Err(error) = open_url(&bug_url) {
-                        view.about.status = Some(error.to_string());
-                        cx.notify();
-                    }
-                },
-            ))
-            .child(action_button(
-                "about-report-compatibility",
-                labels::report_compat(),
-                cx,
-                move |view, _, cx| {
-                    if let Err(error) = open_url(&compat_url) {
-                        view.about.status = Some(error.to_string());
-                        cx.notify();
-                    }
-                },
-            ))
-            .child(action_button(
-                "about-report-crash",
-                labels::report_crash(),
-                cx,
-                move |view, _, cx| {
-                    if let Err(error) = open_url(&crash_url) {
-                        view.about.status = Some(error.to_string());
-                        cx.notify();
-                    }
-                },
-            ))
-            .child(action_button(
-                "about-github-issues",
-                labels::github_issues(),
-                cx,
-                move |view, _, cx| {
-                    if let Err(error) = open_url(&issues_url) {
-                        view.about.status = Some(error.to_string());
-                        cx.notify();
-                    }
-                },
-            )),
-    );
-
-    page = page.child(div().text_sm().child(FEEDBACK_HINT));
-    if let Some(status) = &view.about.status {
-        page = page.child(div().text_sm().child(SharedString::from(status.clone())));
-    }
-    page
+                .gap_4()
+                .min_w(px(288.))
+                .flex_1()
+                .child(version)
+                .child(diagnostics),
+        )
+        .child(div().min_w(px(288.)).flex_1().child(feedback));
+    let status = if view.about.busy {
+        Some(t.loading_build_info.to_string())
+    } else {
+        view.about.status.clone()
+    };
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .bg(rgb(p.bg))
+        .text_color(rgb(p.text))
+        .child(header)
+        .child(
+            div()
+                .id("about")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .p_6()
+                .child(div().flex().justify_center().child(columns)),
+        )
+        .when_some(status, |page, notice| {
+            page.child(
+                div()
+                    .flex_shrink_0()
+                    .px_6()
+                    .py_3()
+                    .text_sm()
+                    .bg(rgb(p.panel))
+                    .border_t_1()
+                    .border_color(rgb(p.line))
+                    .child(notice),
+            )
+        })
 }

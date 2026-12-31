@@ -407,18 +407,7 @@ impl Store {
     }
 
     pub fn save_language(&self, language: &str) -> Result<()> {
-        let path = self.disk.root.join("settings.json");
-        let mut value = fs::read_to_string(&path)
-            .ok()
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-            .unwrap_or_else(|| serde_json::json!({"version": 1}));
-        let object = value
-            .as_object_mut()
-            .context("settings must be an object")?;
-        object.insert("language".to_string(), Value::String(language.to_string()));
-        let bytes = serde_json::to_vec_pretty(&value).context("serialize settings")?;
-        fs::write(&path, bytes).with_context(|| format!("write {}", path.display()))?;
-        Ok(())
+        self.save_preference("language", language)
     }
 }
 

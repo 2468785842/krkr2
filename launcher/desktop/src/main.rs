@@ -1,5 +1,7 @@
 mod about;
+mod preferences;
 use gpui::{prelude::*, *};
+use home::{Filter as GameFilter, palette, t};
 use launcher_core::{Id, Session, Store};
 use rfd::{AsyncFileDialog, AsyncMessageDialog, MessageButtons, MessageDialogResult};
 use std::collections::{HashMap, HashSet};
@@ -21,6 +23,8 @@ macro_rules! format_i18n {
         rendered
     }};
 }
+
+mod home;
 
 fn label(code: &str) -> &str {
     match code {
@@ -59,6 +63,12 @@ fn age(seconds: Option<u64>) -> String {
 struct LibraryView {
     about: about::AboutState,
     selected: Option<Id>,
+    preferences: Option<preferences::Editor>,
+    theme: String,
+    exclude_filter: GameFilter,
+    cover_filter: GameFilter,
+    menu_scope: Option<(Id, u64, u64)>,
+    menu_path: Vec<u64>,
 
     collapsed: HashSet<usize>,
     sessions: HashMap<Id, Session>,
@@ -79,6 +89,15 @@ struct LibraryView {
 }
 #[derive(Clone, Copy)]
 enum LibraryAction {
+    Rescan(usize),
+    Forget(usize),
+    Exclude(Id),
+    Configure(Option<Id>),
+    About,
+    Home,
+    Manage,
+    FilterExcluded,
+    FilterCover,
     Search,
     Recent,
     Details(Id),
@@ -116,8 +135,33 @@ impl LibraryView {
             return;
         };
         let action = match action {
+            Configure(id) => {
+                match preferences::Editor::load(store, id) {
+                    Ok(editor) => {
+                        self.preferences = Some(editor);
+                        self.editing = None;
+                        self.searching = false;
+                        self.query.clear();
+                        self.message.clear();
+                    }
+                    Err(e) => self.message = e,
+                }
+                cx.notify();
+                return;
+            }
             Play(id) if self.sessions.get(&id).is_some_and(Session::stopping) => return,
             Play(id) if self.sessions.contains_key(&id) => Stop(id),
+            Forget(i)
+                if store.library().folders.get(i).is_some_and(|folder| {
+                    store.library().games.iter().any(|game| {
+                        self.sessions.contains_key(&game.id) && game.path.starts_with(folder)
+                    })
+                }) =>
+            {
+                self.message = tr().msg_stop_first.into();
+                cx.notify();
+                return;
+            }
             Remove(id) | Move(id) if self.sessions.contains_key(&id) => {
                 self.message = tr().msg_stop_first.into();
                 cx.notify();
@@ -126,6 +170,7 @@ impl LibraryView {
             other => other,
         };
         let path = match action {
+            Rescan(i) => store.library().folders.get(i).cloned(),
             Move(id) | Retry(id) | Play(id) => {
                 let Some(game) = store.library().games.iter().find(|g| g.id == id) else {
                     return;
@@ -211,6 +256,39 @@ impl LibraryView {
             return;
         };
         let result = match action {
+            Configure(_) => unreachable!(),
+            Forget(i) => store.forget_folder(i).map(|_| self.collapsed.clear()),
+            Exclude(id) => store.edit(id, |g| g.excluded = !g.excluded),
+            Home | Manage | About => {
+                self.management = matches!(action, Manage);
+                self.about.open = matches!(action, About);
+                self.preferences = None;
+                self.editing = None;
+                self.searching = false;
+                self.query.clear();
+                self.menu_path.clear();
+                if matches!(action, Home) {
+                    self.recent = false;
+                    self.exclude_filter = GameFilter::Without;
+                    if self.favorites
+                        && let Err(e) = store.set_favorites_only(false)
+                    {
+                        self.message = e.to_string();
+                        cx.notify();
+                        return;
+                    }
+                    self.favorites = false;
+                }
+                Ok(())
+            }
+            FilterCover => {
+                self.cover_filter = self.cover_filter.next();
+                Ok(())
+            }
+            FilterExcluded => {
+                self.exclude_filter = self.exclude_filter.next();
+                Ok(())
+            }
             Search => {
                 self.searching = !self.searching;
                 self.editing = None;
@@ -218,7 +296,18 @@ impl LibraryView {
                 Ok(())
             }
             Recent => {
+                if !self.management && self.favorites {
+                    if let Err(e) = store.set_favorites_only(false) {
+                        self.message = e.to_string();
+                        cx.notify();
+                        return;
+                    }
+                    self.favorites = false;
+                }
                 self.recent = !self.recent;
+                self.menu_path.clear();
+                self.exclude_filter = GameFilter::Without;
+                self.selected = None;
                 Ok(())
             }
             Details(id) => {
@@ -243,9 +332,12 @@ impl LibraryView {
                 }
             }
             ResetBackground(id) => store.set_background(id, None),
-            Filter => store
-                .set_favorites_only(!self.favorites)
-                .map(|_| self.favorites = !self.favorites),
+            Filter => store.set_favorites_only(!self.favorites).map(|_| {
+                self.favorites = !self.favorites;
+                self.recent = false;
+                self.exclude_filter = GameFilter::Without;
+                self.menu_path.clear();
+            }),
             Rename(id) => {
                 self.searching = false;
                 self.query.clear();
@@ -264,6 +356,16 @@ impl LibraryView {
             Remove(id) => store.remove(id),
             Stop(id) => self.sessions.get_mut(&id).map_or(Ok(()), Session::stop),
             Play(id) => store.launch(id).map(|session| {
+                self.selected = Some(id);
+                self.menu_path.clear();
+                if self.management {
+                    self.exclude_filter = GameFilter::All;
+                    self.cover_filter = GameFilter::All;
+                    self.recent = false;
+                    self.searching = false;
+                    self.query.clear();
+                }
+                self.management = false;
                 self.sessions.insert(id, session);
                 cx.spawn(async move |this, cx| {
                     loop {
@@ -277,7 +379,12 @@ impl LibraryView {
                                     return false;
                                 };
                                 match store.poll(session) {
-                                    Ok(None) => return true,
+                                    Ok(None) => {
+                                        if session.changed() {
+                                            cx.notify();
+                                        }
+                                        return true;
+                                    }
                                     Ok(Some(reason)) => {
                                         v.message = label(&reason).into();
                                         v.sessions.remove(&id);
@@ -299,7 +406,10 @@ impl LibraryView {
                 })
                 .detach();
             }),
-            Scan | Add | Retry(_) | RefreshArtwork => {
+            Scan | Add | Retry(_) | Rescan(_) | RefreshArtwork => {
+                if path.is_none() && !matches!(action, RefreshArtwork) {
+                    return;
+                }
                 let mut store = self.store.take().unwrap();
                 self.cancel.store(false, Ordering::Relaxed);
                 let cancel = self.cancel.clone();
@@ -329,8 +439,8 @@ impl LibraryView {
                         store
                             .scan(
                                 &path,
-                                matches!(action, Retry(_)),
-                                !matches!(action, Scan),
+                                matches!(action, Retry(_) | Rescan(_)),
+                                !matches!(action, Scan | Rescan(_)),
                                 &cancel,
                                 |n, total| {
                                     progress[0].store(n, Ordering::Relaxed);
@@ -389,10 +499,23 @@ impl LibraryView {
         cx.notify()
     }
     fn key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.preferences.is_some() {
+            self.preference_key(event, cx);
+            return;
+        }
+        if event.keystroke.key == "escape" && self.editing.is_none() && !self.searching {
+            if self.menu_path.pop().is_none() {
+                self.management = false;
+            }
+            cx.notify();
+            return;
+        }
         if event.keystroke.key == "f2" {
             self.management = !self.management;
             self.editing = None;
             self.searching = false;
+            self.query.clear();
+            self.menu_path.clear();
             cx.notify();
             return;
         }
@@ -450,246 +573,6 @@ impl LibraryView {
     }
 }
 impl LibraryView {
-    fn home(&self, cx: &mut Context<Self>) -> Div {
-        let store = self.store.as_ref().unwrap();
-        let lib = store.library();
-        let mut list = div().id("folders").flex_1().min_h_0().overflow_y_scroll();
-        let mut groups = vec![Vec::new(); lib.folders.len() + 1];
-        for (i, g) in lib.games.iter().enumerate() {
-            let group = lib
-                .folders
-                .iter()
-                .enumerate()
-                .filter(|(_, p)| g.path.starts_with(p))
-                .max_by_key(|(_, p)| p.components().count())
-                .map_or(lib.folders.len(), |(i, _)| i);
-            groups[group].push((i, g));
-        }
-        let selected = lib
-            .games
-            .iter()
-            .find(|g| Some(g.id) == self.selected)
-            .or_else(|| lib.games.first());
-        for (index, games) in groups.into_iter().enumerate() {
-            let folder = lib.folders.get(index);
-            if folder.is_none() && games.is_empty() {
-                continue;
-            }
-            let name = folder
-                .map(|p| {
-                    p.file_name()
-                        .unwrap_or(p.as_os_str())
-                        .to_string_lossy()
-                        .into_owned()
-                })
-                .unwrap_or_else(|| tr().other_games.into());
-            let key = if folder.is_some() { index } else { usize::MAX };
-            let closed = self.collapsed.contains(&key);
-            list = list.child(
-                div()
-                    .id(("folder", index))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_2()
-                    .py_3()
-                    .cursor_pointer()
-                    .text_color(rgb(0xacbbd0))
-                    .child(if closed { "▸" } else { "▾" })
-                    .child(div().flex_1().truncate().child(name))
-                    .child(games.len().to_string())
-                    .on_click(cx.listener(move |v, _, _, cx| {
-                        if !v.collapsed.remove(&key) {
-                            v.collapsed.insert(key);
-                        }
-                        cx.notify()
-                    })),
-            );
-            if closed {
-                continue;
-            }
-            for (i, g) in games {
-                let id = g.id;
-                let mut row = div()
-                    .id(("game", i))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .rounded_md()
-                    .p_2()
-                    .cursor_pointer()
-                    .bg(rgb(if selected.is_some_and(|s| s.id == id) {
-                        0x293951
-                    } else {
-                        0x111722
-                    }))
-                    .hover(|s| s.bg(rgb(0x263345)))
-                    .on_click(cx.listener(move |v, _, _, cx| {
-                        v.selected = Some(id);
-                        cx.notify()
-                    }));
-                row = row
-                    .pl_5()
-                    .child(div().flex_1().truncate().child(g.display_title()));
-                if self.sessions.contains_key(&id) {
-                    row = row.child(div().size(px(8.)).rounded_full().bg(rgb(0x5de3b0)))
-                }
-                list = list.child(row);
-            }
-        }
-        let side = div()
-            .w(relative(0.2))
-            .min_w(px(195.))
-            .h_full()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .p_3()
-            .bg(rgb(0x111722))
-            .child(
-                div()
-                    .id("add-folder")
-                    .rounded_lg()
-                    .bg(rgb(0x263247))
-                    .hover(|s| s.bg(rgb(0x334259)))
-                    .py_3()
-                    .text_center()
-                    .cursor_pointer()
-                    .child(tr().add_folder)
-                    .on_click(cx.listener(|v, _, _, cx| v.action(LibraryAction::Scan, cx))),
-            )
-            .child(list)
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(0xaabbcf))
-                    .child(self.message.clone()),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(0x9bb0c9))
-                    .child(format_i18n!(
-                        tr().games_summary,
-                        lib.games.len(),
-                        self.sessions.len()
-                    )),
-            );
-        let mut hero = div()
-            .relative()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .overflow_hidden()
-            .bg(linear_gradient(
-                145.,
-                linear_color_stop(rgb(0x435d7b), 0.),
-                linear_color_stop(rgb(0x142034), 1.),
-            ));
-        if let Some(g) = selected {
-            let id = g.id;
-            let bg = store.background(id);
-            let wide = bg.is_file();
-            let path = if wide { bg } else { store.cover(id) };
-            if path.is_file() {
-                hero = hero.child(
-                    img(path)
-                        .absolute()
-                        .size_full()
-                        .object_fit(ObjectFit::Contain),
-                )
-            }
-            let (slots, selected_slot) = store.background_slots(id);
-            let mut title = div()
-                .flex_1()
-                .min_w_0()
-                .child(div().truncate().text_3xl().child(g.display_title()));
-            if slots.len() > 1 {
-                let mut dots = div().flex().items_center().mt_2();
-                for slot in slots {
-                    let active = selected_slot == Some(slot);
-                    dots = dots.child(
-                        div()
-                            .id(("background", slot))
-                            .p_1()
-                            .cursor_pointer()
-                            .child(
-                                div()
-                                    .w(px(if active { 18. } else { 8. }))
-                                    .h(px(8.))
-                                    .rounded_full()
-                                    .bg(if active {
-                                        rgba(0x97ead3ff)
-                                    } else {
-                                        rgba(0xffffff99)
-                                    }),
-                            )
-                            .on_click(cx.listener(move |v, _, _, cx| {
-                                v.action(LibraryAction::SelectBackground(id, slot), cx)
-                            })),
-                    );
-                }
-                title = title.child(dots);
-            }
-            let running = self.sessions.get(&id);
-            let stopping = running.is_some_and(|s| s.stopping());
-            let button = div()
-                .id("run")
-                .rounded_lg()
-                .px_6()
-                .py_3()
-                .flex_none()
-                .text_lg()
-                .cursor_pointer()
-                .text_color(rgb(0x152334))
-                .bg(rgb(if running.is_some() {
-                    0xffada5
-                } else {
-                    0x97ead3
-                }))
-                .hover(|s| s.opacity(0.9))
-                .child(if stopping {
-                    tr().stopping
-                } else if running.is_some() {
-                    tr().stop_game
-                } else {
-                    tr().start_game
-                })
-                .on_click(cx.listener(move |v, _, _, cx| v.action(LibraryAction::Play(id), cx)));
-            hero = hero.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .bg(linear_gradient(
-                        180.,
-                        linear_color_stop(rgba(0x08102000), 0.52),
-                        linear_color_stop(rgba(0x081020ed), 1.),
-                    ))
-                    .flex()
-                    .items_end()
-                    .gap_4()
-                    .p_8()
-                    .child(title)
-                    .child(button),
-            );
-        } else {
-            hero = hero
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(tr().add_folder_hint)
-        }
-        div()
-            .flex()
-            .size_full()
-            .text_sm()
-            .text_color(rgb(0xf2f6ff))
-            .child(side)
-            .child(hero)
-    }
-}
-impl LibraryView {
     fn render_library(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use LibraryAction::*;
         if !self.management && self.store.is_some() {
@@ -708,8 +591,13 @@ impl LibraryView {
                 .rounded_md()
                 .px_3()
                 .py_1()
-                .bg(rgb(if primary { 0x176454 } else { 0x334155 }))
-                .hover(|s| s.bg(rgb(0x427c78)))
+                .bg(rgb(if primary {
+                    palette().accent
+                } else {
+                    palette().hover
+                }))
+                .when(primary, |s| s.text_color(rgb(0xffffff)))
+                .hover(|s| s.opacity(0.8))
                 .child(label)
                 .on_click(cx.listener(move |view, _, _, cx| view.action(action, cx)))
         };
@@ -719,15 +607,22 @@ impl LibraryView {
             .on_key_down(cx.listener(Self::key))
             .size_full()
             .overflow_y_scroll()
-            .bg(rgb(0x111827))
-            .text_color(rgb(0xf1f5f9))
+            .bg(rgb(palette().bg))
+            .text_color(rgb(palette().text))
             .p_6()
-            .child(div().text_2xl().child(tr().library_heading))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_4()
+                    .child(button(tr().back, 0, Home))
+                    .child(div().text_2xl().child(tr().library_heading)),
+            )
             .child(
                 div()
                     .my_3()
                     .text_sm()
-                    .text_color(rgb(0xfcd095))
+                    .text_color(rgb(palette().muted))
                     .child(tr().warn_trust),
             )
             .child(self.message.clone());
@@ -790,7 +685,7 @@ impl LibraryView {
                 }
             }
             for (i, g) in games.into_iter().enumerate() {
-                if self.favorites && !g.favorite {
+                if g.detached || self.favorites && (!g.favorite || g.excluded) {
                     continue;
                 }
                 let id = g.id;
@@ -798,7 +693,7 @@ impl LibraryView {
                 let mut row = div()
                     .flex()
                     .gap_4()
-                    .bg(rgb(0x1e293b))
+                    .bg(rgb(palette().panel))
                     .p_4()
                     .rounded_lg()
                     .mb_3();
@@ -815,7 +710,7 @@ impl LibraryView {
                             .w(px(88.))
                             .h(px(120.))
                             .rounded_md()
-                            .bg(rgb(0x26374a))
+                            .bg(rgb(palette().hover))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -882,6 +777,20 @@ impl LibraryView {
                         i,
                         Favorite(id),
                     ))
+                    .child(button(
+                        t("游戏设置", "Game settings", "ゲーム設定", "게임 설정"),
+                        i,
+                        Configure(Some(id)),
+                    ))
+                    .child(button(
+                        if g.excluded {
+                            t("恢复", "Restore", "復元", "복원")
+                        } else {
+                            t("排除", "Exclude", "除外", "제외")
+                        },
+                        i,
+                        Exclude(id),
+                    ))
                     .child(button(tr().btn_rename, i, Rename(id)))
                     .child(button(tr().btn_cover, i, Cover(id)))
                     .child(button(tr().btn_clear, i, Clear(id)))
@@ -898,7 +807,7 @@ impl LibraryView {
                             .child(
                                 div()
                                     .text_sm()
-                                    .text_color(rgb(0xa3b8d1))
+                                    .text_color(rgb(palette().muted))
                                     .child(g.path.display().to_string()),
                             )
                             .child(div().text_sm().child(details))
@@ -906,12 +815,12 @@ impl LibraryView {
                     ),
                 );
                 if self.details == Some(id) {
-                    let playable = store.playability(id).unwrap_or(tr().playable_error);
+                    let playable = current_lang().playability(store.playability(id).unwrap_or(""));
                     let mut panel = div()
                         .p_4()
                         .mb_3()
                         .rounded_lg()
-                        .bg(rgb(0x253349))
+                        .bg(rgb(palette().panel))
                         .flex()
                         .flex_col()
                         .gap_2()
@@ -1015,9 +924,15 @@ fn main() {
                 .unwrap()
                 .with_file_name(if cfg!(windows) { "krkr2.exe" } else { "krkr2" })
         });
-    let dirs = directories::ProjectDirs::from("org", "krkr2", "KrkrLauncher")
-        .expect("private data directory");
-    let root = dirs.data_local_dir().join("launcher-data");
+    let root = std::env::var_os("KRKR2_LAUNCHER_DATA_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| {
+            directories::ProjectDirs::from("org", "krkr2", "KrkrLauncher")
+                .expect("private data directory")
+                .data_local_dir()
+                .join("launcher-data")
+        });
     let store = match Store::open(root, engine) {
         Ok(s) => s,
         Err(e) => {
@@ -1035,10 +950,16 @@ fn main() {
             }
         })
         .detach();
-        let bounds = Bounds::centered(None, size(px(1160.), px(540.)), cx);
+        let bounds = Bounds::centered(None, size(px(1140.), px(720.)), cx);
+        let lang = store
+            .saved_language()
+            .and_then(|s| launcher_core::Lang::parse(&s))
+            .unwrap_or_else(launcher_core::Lang::detect);
+        set_current_lang(lang);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(890.), px(590.))),
                 ..Default::default()
             },
             move |window, cx| {
@@ -1067,6 +988,12 @@ fn main() {
                     let refresh = !store.outdated_artwork().is_empty();
                     let mut view = LibraryView {
                         about: Default::default(),
+                        theme: store.theme().unwrap_or_else(|_| "system".into()),
+                        exclude_filter: GameFilter::Without,
+                        cover_filter: GameFilter::All,
+                        preferences: None,
+                        menu_scope: None,
+                        menu_path: vec![],
                         selected: None,
                         collapsed: Default::default(),
                         sessions: Default::default(),
@@ -1098,46 +1025,32 @@ fn main() {
 }
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        home::set_appearance(&self.theme, window.appearance());
+        window.set_window_title(tr().app_title);
         if self.about.open {
             about::render(self, cx).into_any_element()
+        } else if self.preferences.is_some() && self.store.is_some() {
+            self.render_preferences(cx).into_any_element()
         } else {
-            let library = self.render_library(window, cx).into_any_element();
-            let entry = about::entry_button(cx).into_any_element();
-            gpui::div()
-                .relative()
-                .w_full()
-                .h_full()
-                .child(library)
-                .child(entry)
-                .into_any_element()
+            self.render_library(window, cx).into_any_element()
         }
     }
 }
 
-static CURRENT_LANGUAGE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(255);
-
+static CURRENT_LANGUAGE: std::sync::OnceLock<std::sync::RwLock<launcher_core::Lang>> =
+    std::sync::OnceLock::new();
 fn current_lang() -> launcher_core::Lang {
-    use std::sync::atomic::Ordering;
-    let raw = CURRENT_LANGUAGE.load(Ordering::Relaxed);
-    if raw == 255 {
-        let detected = launcher_core::Lang::detect();
-        set_current_lang(detected);
-        detected
-    } else if raw == 1 {
-        launcher_core::Lang::EnUs
-    } else {
-        launcher_core::Lang::ZhCn
-    }
+    *CURRENT_LANGUAGE
+        .get_or_init(|| std::sync::RwLock::new(launcher_core::Lang::detect()))
+        .read()
+        .unwrap()
 }
 
 fn set_current_lang(lang: launcher_core::Lang) {
-    use std::sync::atomic::Ordering;
-    let raw = if matches!(lang, launcher_core::Lang::EnUs) {
-        1
-    } else {
-        0
-    };
-    CURRENT_LANGUAGE.store(raw, Ordering::Relaxed);
+    *CURRENT_LANGUAGE
+        .get_or_init(|| std::sync::RwLock::new(lang))
+        .write()
+        .unwrap() = lang;
 }
 
 fn tr() -> launcher_core::i18n::Text {

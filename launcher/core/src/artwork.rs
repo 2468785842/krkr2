@@ -255,7 +255,9 @@ impl Store {
         self.library
             .games
             .iter()
-            .filter(|g| !g.missing && self.marker(g.id).is_some_and(|m| m["policy"] != 3))
+            .filter(|g| {
+                !g.detached && !g.missing && self.marker(g.id).is_some_and(|m| m["policy"] != 3)
+            })
             .map(|g| g.path.clone())
             .collect()
     }

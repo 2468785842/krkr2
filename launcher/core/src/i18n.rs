@@ -7,24 +7,38 @@ pub enum Lang {
     #[default]
     ZhCn,
     EnUs,
+    JaJp,
+    KoKr,
 }
 
 impl Lang {
-    pub fn code(self) -> &'static str {
+    pub fn choose(
+        self,
+        zh: &'static str,
+        en: &'static str,
+        ja: &'static str,
+        ko: &'static str,
+    ) -> &'static str {
         match self {
-            Self::ZhCn => "zh_CN",
-            Self::EnUs => "en_US",
+            Self::ZhCn => zh,
+            Self::EnUs => en,
+            Self::JaJp => ja,
+            Self::KoKr => ko,
         }
     }
 
+    pub fn code(self) -> &'static str {
+        self.choose("zh_CN", "en_US", "ja_JP", "ko_KR")
+    }
+
     pub fn parse(value: &str) -> Option<Self> {
-        let value = value.trim().to_ascii_lowercase().replace('-', "_");
-        if value == "en" || value.starts_with("en_") {
-            Some(Self::EnUs)
-        } else if value == "zh" || value.starts_with("zh_") {
-            Some(Self::ZhCn)
-        } else {
-            None
+        let value = value.trim().to_ascii_lowercase();
+        match value.split(['-', '_', '.', '@']).next()? {
+            "zh" => Some(Self::ZhCn),
+            "en" => Some(Self::EnUs),
+            "ja" => Some(Self::JaJp),
+            "ko" => Some(Self::KoKr),
+            _ => None,
         }
     }
 
@@ -36,13 +50,17 @@ impl Lang {
                 return lang;
             }
         }
-        Self::default()
+        sys_locale::get_locales()
+            .find_map(|locale| Self::parse(&locale))
+            .unwrap_or(Self::EnUs)
     }
 
     pub fn toggled(self) -> Self {
         match self {
             Self::ZhCn => Self::EnUs,
-            Self::EnUs => Self::ZhCn,
+            Self::EnUs => Self::JaJp,
+            Self::JaJp => Self::KoKr,
+            Self::KoKr => Self::ZhCn,
         }
     }
 
@@ -115,6 +133,18 @@ impl Lang {
                 3600..86400 => format!("{} hr ago", elapsed / 3600),
                 _ => format!("{} d ago", elapsed / 86400),
             },
+            Self::JaJp => match elapsed {
+                0..60 => "たった今".into(),
+                60..3600 => format!("{}分前", elapsed / 60),
+                3600..86400 => format!("{}時間前", elapsed / 3600),
+                _ => format!("{}日前", elapsed / 86400),
+            },
+            Self::KoKr => match elapsed {
+                0..60 => "방금".into(),
+                60..3600 => format!("{}분 전", elapsed / 60),
+                3600..86400 => format!("{}시간 전", elapsed / 3600),
+                _ => format!("{}일 전", elapsed / 86400),
+            },
         }
     }
 
@@ -122,6 +152,8 @@ impl Lang {
         match self {
             Self::ZhCn => TEXT_ZH,
             Self::EnUs => TEXT_EN,
+            Self::JaJp => TEXT_JA,
+            Self::KoKr => TEXT_KO,
         }
     }
 }
@@ -369,7 +401,7 @@ const TEXT_EN: Text = Text {
     copy_env: "Copy Environment Info",
     feedback_section: "Feedback",
     privacy_warning: "Diagnostic data stays on this device and is never uploaded automatically. Logs may contain local paths, usernames or game text; review the archive before sharing it.",
-    switch_language: "切换到中文",
+    switch_language: "日本語に切り替え",
     export_confirm_title: "Export Diagnostic Report?",
     export_confirm_desc: "The diagnostic report is saved locally only. The archive contains program logs, which may include local paths, usernames or game text; review it before sharing and do not upload game assets, save files or personal data.",
     export_saved: "Diagnostic report saved: {}",
@@ -465,3 +497,267 @@ const TEXT_EN: Text = Text {
     label_first_frame: "First Frame Presented",
     label_error: "Runtime Error",
 };
+
+const TEXT_JA: Text = Text {
+    app_title: "KrKr2 · オフラインライブラリ",
+    about_title: "アプリ情報とフィードバック",
+    about_button: "アプリ情報とフィードバック",
+    back: "戻る",
+    launcher_label: "ランチャー",
+    version_section: "バージョン情報",
+    build_info: "ビルド情報",
+    check_updates: "アップデートを確認",
+    changelog: "更新履歴",
+    diagnostics_section: "診断",
+    view_logs: "ログを表示",
+    export_report: "診断レポートを書き出す",
+    copy_env: "環境情報をコピー",
+    feedback_section: "フィードバック",
+    privacy_warning: "診断情報はこの端末にのみ保存され、自動で送信されることはありません。ログにはパスやユーザー名、ゲーム内の文章が含まれることがあります。共有する前に内容を確認してください。",
+    switch_language: "한국어로 전환",
+    export_confirm_title: "診断レポートを書き出しますか？",
+    export_confirm_desc: "診断レポートはこの端末にのみ保存されます。ログにはパスやユーザー名、ゲーム内の文章が含まれることがあります。共有前に内容を確認し、ゲーム素材やセーブデータ、個人情報は送信しないでください。",
+    export_saved: "診断レポートを保存しました　{}",
+    export_failed: "書き出しに失敗しました　{}",
+    no_logs: "ログはまだありません。先にゲームを起動してください。",
+    logs_opened: "ログフォルダーを開きました",
+    copied: "環境情報をクリップボードにコピーしました",
+    build_info_failed: "ビルド情報を読み込めませんでした　{}",
+    loading_build_info: "ビルド情報を読み込み中…",
+    open_failed: "開けませんでした　{}",
+    warn_trust: "信頼できるゲームだけを起動してください。スクリプトはこのアプリの権限で実行されます。",
+    msg_stop_first: "先にこのゲームを終了してください",
+    confirm_stop_title: "「{}」を終了しますか？",
+    confirm_stop_desc: "ゲームを強制終了します。保存していない進行状況は失われる可能性があります。他のゲームは引き続き実行されます。",
+    confirm_remove_desc: "ライブラリから削除しますか？ゲームのファイルは残ります。",
+    scanning_artwork: "画像を更新中…",
+    scanning_games: "ゲームを検索中…",
+    artwork_updated: "画像を更新しました",
+    scan_done: "スキャン完了 · {} 回調査",
+    stopping: "終了中…",
+    stop_game: "■  ゲーム終了",
+    start_game: "▶  ゲーム開始",
+    add_folder: "＋  フォルダーを追加",
+    add_folder_hint: "フォルダーを追加してゲームを検索",
+    other_games: "その他のゲーム",
+    games_summary: "ゲーム {} 本   ·   実行中 {} 本",
+    library_heading: "KrKr2   /   ライブラリ",
+    scan_folder: "フォルダーをスキャン",
+    add_xp3: "XP3 を追加",
+    clear_search: "検索をクリア",
+    search: "検索",
+    path_sort: "パス順",
+    recent_sort: "最近プレイした順",
+    show_all: "すべて表示",
+    favorites_only: "お気に入りのみ",
+    search_prefix: "検索 › {}▏",
+    empty_library: "ゲームのフォルダーを選択すると、オフラインで検索します。検索中にスクリプトは実行されません。",
+    rename_prefix: "名前の変更 › {}▏  Enter で保存、空欄で元に戻す",
+    status_missing: "見つかりません",
+    status_pending_rescan: "再スキャンが必要",
+    status_unrun: "未起動",
+    playable_unconfirmed: "未確認",
+    playable_stale: "バージョン変更のため再確認が必要",
+    playable_ok: "動作確認済み",
+    playable_error: "設定を読み込めません",
+    details_template: "{}   ·   {} 回  {} 分   ·   {}",
+    duplicate_suffix: " · 類似構成",
+    btn_play: "起動",
+    btn_stop_game: "ゲーム終了",
+    btn_details: "詳細",
+    btn_favorite: "お気に入りに追加",
+    btn_unfavorite: "お気に入りから削除",
+    btn_rename: "名前の変更",
+    btn_cover: "画像を変更",
+    btn_clear: "画像をクリア",
+    btn_rescan: "再スキャン",
+    btn_move: "場所を指定",
+    btn_remove: "削除",
+    btn_change_bg: "背景を変更",
+    btn_clear_bg: "背景をクリア",
+    btn_confirm_playable: "動作確認済みにする",
+    btn_unconfirm_playable: "確認を取り消す",
+    btn_make_cover: "カバーに設定",
+    btn_make_bg: "背景に設定",
+    btn_cancel: "キャンセル",
+    entry_summary: "起動ファイル {}  ·  {}  ·  正常終了 {} 回",
+    title_summary: "実行時タイトル {}  ·  静的タイトル {}",
+    close_running: "先に実行中のゲームを終了してください",
+    label_confirmed: "起動ファイルを確認済み",
+    label_probable: "ゲームの可能性あり",
+    label_unknown: "不明",
+    label_failed: "調査に失敗",
+    label_invalid: "非対応または破損",
+    label_loose_startup: "フォルダー内の起動スクリプト",
+    label_xp3_entry: "XP3 内の起動スクリプト",
+    label_xp3_index: "XP3 インデックス",
+    label_entry_missing: "起動ファイルが見つかりません",
+    label_unsupported_filter: "フィルターが必要",
+    label_unreadable: "読み込みに失敗",
+    label_permission_denied: "アクセス権限がありません",
+    label_unsafe_path: "安全でないパス",
+    label_corrupt_index: "インデックスが破損",
+    label_limit_exceeded: "調査上限を超過",
+    label_unsupported_format: "非対応の形式",
+    label_user_exit: "ユーザーが終了",
+    label_exited: "正常終了",
+    label_abnormal: "異常終了",
+    label_interrupted: "実行中断",
+    label_launch_failed: "起動に失敗",
+    label_started: "起動済み",
+    label_storage_ready: "ストレージの準備完了",
+    label_script_started: "スクリプトの実行開始",
+    label_first_frame: "最初のフレームを表示",
+    label_error: "実行時エラー",
+};
+
+const TEXT_KO: Text = Text {
+    app_title: "KrKr2 · 오프라인 라이브러리",
+    about_title: "앱 정보 및 의견 보내기",
+    about_button: "앱 정보 및 의견 보내기",
+    back: "뒤로",
+    launcher_label: "런처",
+    version_section: "버전 정보",
+    build_info: "빌드 정보",
+    check_updates: "업데이트 확인",
+    changelog: "변경 내역",
+    diagnostics_section: "진단",
+    view_logs: "로그 보기",
+    export_report: "진단 보고서 내보내기",
+    copy_env: "환경 정보 복사",
+    feedback_section: "의견 보내기",
+    privacy_warning: "진단 정보는 이 기기에만 저장되며 자동으로 전송되지 않습니다. 로그에 파일 경로, 사용자 이름, 게임 내 대사가 포함될 수 있으니 공유하기 전에 압축 파일의 내용을 확인하세요.",
+    switch_language: "切换到中文",
+    export_confirm_title: "진단 보고서를 내보낼까요?",
+    export_confirm_desc: "진단 보고서는 이 기기에만 저장됩니다. 로그에 파일 경로, 사용자 이름, 게임 내 대사가 포함될 수 있습니다. 공유하기 전에 압축 파일을 확인하고 게임 리소스, 저장 파일, 개인 정보는 업로드하지 마세요.",
+    export_saved: "진단 보고서를 저장했습니다　{}",
+    export_failed: "내보내지 못했습니다　{}",
+    no_logs: "로그가 없습니다. 먼저 게임을 실행하세요.",
+    logs_opened: "로그 폴더를 열었습니다",
+    copied: "환경 정보를 클립보드에 복사했습니다",
+    build_info_failed: "빌드 정보를 읽을 수 없습니다　{}",
+    loading_build_info: "빌드 정보 불러오는 중…",
+    open_failed: "열 수 없습니다　{}",
+    warn_trust: "신뢰할 수 있는 게임만 실행하세요. 스크립트는 이 앱의 권한으로 실행됩니다.",
+    msg_stop_first: "먼저 이 게임을 종료하세요",
+    confirm_stop_title: "‘{}’ 게임을 종료할까요?",
+    confirm_stop_desc: "게임을 강제로 종료하면 저장하지 않은 진행 상황이 사라질 수 있습니다. 다른 게임은 계속 실행됩니다.",
+    confirm_remove_desc: "라이브러리에서 삭제할까요? 게임 파일은 유지됩니다.",
+    scanning_artwork: "이미지 업데이트 중…",
+    scanning_games: "게임 검색 중…",
+    artwork_updated: "이미지를 업데이트했습니다",
+    scan_done: "스캔 완료 · {}회 검사",
+    stopping: "종료 중…",
+    stop_game: "■  게임 종료",
+    start_game: "▶  게임 시작",
+    add_folder: "＋  폴더 추가",
+    add_folder_hint: "폴더를 추가해 로컬 게임 검색",
+    other_games: "기타 게임",
+    games_summary: "게임 {}개   ·   {}개 실행 중",
+    library_heading: "KrKr2   /   라이브러리",
+    scan_folder: "폴더 스캔",
+    add_xp3: "XP3 추가",
+    clear_search: "검색 지우기",
+    search: "검색",
+    path_sort: "경로순",
+    recent_sort: "최근 플레이순",
+    show_all: "모두 보기",
+    favorites_only: "즐겨찾기만 보기",
+    search_prefix: "검색 › {}▏",
+    empty_library: "게임 폴더를 선택하면 오프라인으로 스캔합니다. 스캔 중에는 스크립트를 실행하지 않습니다.",
+    rename_prefix: "이름 변경 › {}▏  Enter로 저장, 비워 두면 초기화",
+    status_missing: "찾을 수 없음",
+    status_pending_rescan: "다시 스캔 필요",
+    status_unrun: "실행 기록 없음",
+    playable_unconfirmed: "미확인",
+    playable_stale: "버전 변경으로 재확인 필요",
+    playable_ok: "플레이 가능 확인",
+    playable_error: "설정을 읽을 수 없음",
+    details_template: "{}   ·   {}회  {}분   ·   {}",
+    duplicate_suffix: " · 유사한 구조",
+    btn_play: "실행",
+    btn_stop_game: "게임 종료",
+    btn_details: "상세 정보",
+    btn_favorite: "즐겨찾기 추가",
+    btn_unfavorite: "즐겨찾기 해제",
+    btn_rename: "이름 변경",
+    btn_cover: "이미지 변경",
+    btn_clear: "이미지 지우기",
+    btn_rescan: "다시 스캔",
+    btn_move: "경로 변경",
+    btn_remove: "제거",
+    btn_change_bg: "배경 변경",
+    btn_clear_bg: "배경 지우기",
+    btn_confirm_playable: "플레이 가능으로 표시",
+    btn_unconfirm_playable: "확인 취소",
+    btn_make_cover: "표지로 설정",
+    btn_make_bg: "배경으로 설정",
+    btn_cancel: "취소",
+    entry_summary: "시작 파일 {}  ·  {}  ·  정상 종료 {}회",
+    title_summary: "실행 시 제목 {}  ·  정적 제목 {}",
+    close_running: "실행 중인 게임을 먼저 종료하세요",
+    label_confirmed: "시작 파일 확인됨",
+    label_probable: "게임으로 추정",
+    label_unknown: "알 수 없음",
+    label_failed: "검사 실패",
+    label_invalid: "지원되지 않거나 손상됨",
+    label_loose_startup: "폴더 내 시작 스크립트",
+    label_xp3_entry: "XP3 내 시작 스크립트",
+    label_xp3_index: "XP3 색인",
+    label_entry_missing: "시작 파일을 찾을 수 없음",
+    label_unsupported_filter: "필터 필요",
+    label_unreadable: "읽기 실패",
+    label_permission_denied: "접근 권한 없음",
+    label_unsafe_path: "안전하지 않은 경로",
+    label_corrupt_index: "색인 손상",
+    label_limit_exceeded: "검사 한도 초과",
+    label_unsupported_format: "지원되지 않는 형식",
+    label_user_exit: "사용자가 종료함",
+    label_exited: "정상 종료",
+    label_abnormal: "비정상 종료",
+    label_interrupted: "실행 중단",
+    label_launch_failed: "실행 실패",
+    label_started: "실행됨",
+    label_storage_ready: "저장소 준비 완료",
+    label_script_started: "스크립트 실행 시작",
+    label_first_frame: "첫 프레임 표시됨",
+    label_error: "실행 오류",
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn language_cycle_round_trips_and_selects_matching_text() {
+        let mut lang = Lang::ZhCn;
+        for (locale, code, label) in [
+            ("zh-Hans-CN", "zh_CN", "返回"),
+            ("en", "en_US", "Back"),
+            ("JA_jp.UTF-8", "ja_JP", "戻る"),
+            (" ko-KR ", "ko_KR", "뒤로"),
+        ] {
+            assert_eq!(Lang::parse(locale), Some(lang));
+            assert_eq!(lang.code(), code);
+            assert_eq!(Lang::parse(code), Some(lang));
+            assert_eq!(lang.text().back, label);
+            assert_eq!(lang.choose("返回", "Back", "戻る", "뒤로"), label);
+            lang = lang.toggled();
+        }
+        assert_eq!(lang, Lang::ZhCn);
+        assert_eq!(Lang::parse("korean"), None);
+    }
+
+    #[test]
+    fn japanese_and_korean_localize_status_and_elapsed_time() {
+        let then = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            - 90000;
+        assert_eq!(Lang::JaJp.age(Some(then)), "1日前");
+        assert_eq!(Lang::KoKr.age(Some(then)), "1일 전");
+        assert_eq!(Lang::JaJp.label("user_exit"), "ユーザーが終了");
+        assert_eq!(Lang::KoKr.playability("未确认"), "미확인");
+    }
+}

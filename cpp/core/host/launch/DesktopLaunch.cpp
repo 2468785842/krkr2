@@ -220,10 +220,15 @@ namespace krkr::launch {
             if(options.launch.launcherEvents)
                 StartEvents(TVPGetVersionString().AsU8String());
             auto resolved = ResolveTarget(*options.launch.game);
-#if defined(__ANDROID__)
             // An explicitly selected loose script is passed as both --game
             // and -startup. Mount its parent, even beside a data.xp3.
-            if(std::filesystem::is_regular_file(resolved)) {
+            bool allowLoose = options.launch.launcherEvents &&
+                SDL_strcasecmp(resolved.extension().u8string().c_str(),
+                               ".tjs") == 0;
+#if defined(__ANDROID__)
+            allowLoose = true;
+#endif
+            if(allowLoose && std::filesystem::is_regular_file(resolved)) {
                 for(const auto &option : options.launch.engineOptions) {
                     if(option.name == "-startup" &&
                        option.value == resolved.filename().u8string()) {
@@ -233,7 +238,6 @@ namespace krkr::launch {
                     }
                 }
             }
-#endif
             target = resolved.generic_u8string();
             desktopSettings =
                 std::make_shared<const settings::Settings>(std::move(options));

@@ -4,6 +4,32 @@ use std::{
     sync::{Arc, Mutex},
     thread,
 };
+#[derive(Debug, Clone, Deserialize)]
+pub struct MenuItem {
+    pub id: u64,
+    pub caption: String,
+    pub shortcut: String,
+    pub enabled: bool,
+    pub checked: bool,
+    pub radio: bool,
+    pub separator: bool,
+    pub children: Vec<MenuItem>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Menu {
+    pub session: u64,
+    pub window: u64,
+    pub version: u64,
+    pub items: Vec<MenuItem>,
+}
+
+impl Menu {
+    fn command(&self, id: u64) -> String {
+        json!({"v":1,"command":"menu_click","session":self.session,"window":self.window,"version":self.version,"id":id}).to_string()
+    }
+}
+
 #[derive(Default)]
 struct Events {
     seq: u64,
@@ -13,6 +39,7 @@ struct Events {
     candidate: Option<(String, Instant)>,
     error: bool,
     user_close: bool,
+    menu: Arc<Menu>,
 }
 impl Events {
     fn accept(&mut self, line: &[u8]) {
@@ -25,6 +52,11 @@ impl Events {
         }
         self.seq = seq;
         match v["event"].as_str() {
+            Some("menu") => {
+                if let Ok(menu) = serde_json::from_value::<Menu>(v["menu"].clone()) {
+                    self.menu = Arc::new(menu);
+                }
+            }
             Some("user_close") => self.user_close = true,
             Some("title_changed") => {
                 self.settle();
@@ -60,14 +92,15 @@ impl Events {
     }
 }
 fn drain(out: impl Read, events: Arc<Mutex<Events>>) {
+    const MAX_LINE: usize = 512 * 1024;
     let mut line = Vec::new();
     for byte in BufReader::new(out).bytes().map_while(Result::ok) {
         if byte == b'\n' {
-            if line.len() <= 4096 {
+            if line.len() <= MAX_LINE {
                 events.lock().unwrap().accept(&line)
             }
             line.clear()
-        } else if line.len() <= 4096 {
+        } else if line.len() <= MAX_LINE {
             line.push(byte)
         }
     }
@@ -81,8 +114,29 @@ pub struct Session {
     start: Instant,
     elapsed: u64,
     stopped: bool,
+    commands: std::sync::mpsc::SyncSender<String>,
+    last_seq: u64,
 }
 impl Session {
+    pub fn menu(&self) -> Arc<Menu> {
+        self.events.lock().unwrap().menu.clone()
+    }
+    pub fn stage(&self) -> String {
+        self.events.lock().unwrap().stage.clone()
+    }
+    pub fn changed(&mut self) -> bool {
+        let seq = self.events.lock().unwrap().seq;
+        std::mem::replace(&mut self.last_seq, seq) != seq
+    }
+    pub fn click(&self, snapshot: &Menu, id: u64) -> Result<()> {
+        let current = self.menu();
+        ensure!(
+            !self.stopped && std::ptr::eq(current.as_ref(), snapshot),
+            "menu changed"
+        );
+        self.commands.try_send(snapshot.command(id))?;
+        Ok(())
+    }
     pub fn stop(&mut self) -> Result<()> {
         if self.child.try_wait()?.is_none() {
             self.child.kill()?;
@@ -118,6 +172,7 @@ impl Store {
         let start = Instant::now();
         let run = Uuid::new_v4();
         ensure!(game.path.exists(), "game path does not exist");
+        let (path, settings) = self.launch_settings(id)?;
         let started_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -134,14 +189,14 @@ impl Store {
                 g.history.drain(..g.history.len() - 32);
             }
         })?;
-        let path = self.library.games[self.by_id[&id]].launch_target();
         let mut child = match Command::new(&self.engine)
             .arg("--game")
             .arg(path)
             .arg("--launcher-events=stdio")
             .arg("--log-dir")
             .arg(&log_dir)
-            .stdin(Stdio::null())
+            .args(settings)
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -157,6 +212,17 @@ impl Store {
                 return Err(e.into());
             }
         };
+        let mut input = child.stdin.take().unwrap();
+        let (commands, incoming) = std::sync::mpsc::sync_channel::<String>(16);
+        // A busy script or a native dialog may delay the next event pump.
+        // Never let a full child pipe block the GPUI thread.
+        thread::spawn(move || {
+            for line in incoming {
+                if writeln!(input, "{line}").is_err() {
+                    break;
+                }
+            }
+        });
         let output = child.stdout.take().unwrap();
         let mut errors = child.stderr.take().unwrap();
         let events = Arc::new(Mutex::new(Events::default()));
@@ -184,6 +250,8 @@ impl Store {
             start,
             elapsed: 0,
             stopped: false,
+            commands,
+            last_seq: 0,
         })
     }
     pub fn poll(&mut self, session: &mut Session) -> Result<Option<String>> {
@@ -261,6 +329,27 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn menu_click_uses_the_displayed_session_and_window() {
+        let mut events = Events::default();
+        let item = json!({"id":8,"caption":"保存","shortcut":"Ctrl+S","checked":true,
+            "enabled":true,"separator":false,"radio":false,"children":[]});
+        events.accept(
+            json!({"v":1,"event":"menu","seq":1,"menu":{
+                "session":70,"window":42,"version":10,"items":[item]
+            }})
+            .to_string()
+            .as_bytes(),
+        );
+        assert_eq!(events.menu.items[0].caption, "保存");
+        let command: Value = serde_json::from_str(&events.menu.command(8)).unwrap();
+        assert_eq!(
+            command,
+            json!({"v":1,"command":"menu_click","session":70,"window":42,"version":10,"id":8})
+        );
+        events.accept(br#"{"v":1,"event":"menu","seq":2,"menu":{"session":70,"window":0,"version":11,"items":[]}}"#);
+        assert!(events.menu.items.is_empty());
+    }
     #[test]
     fn malformed_late_and_unstable_titles() {
         let mut events = Events::default();

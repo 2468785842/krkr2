@@ -2915,6 +2915,7 @@ dependencies = [
  "image",
  "serde",
  "serde_json",
+ "sys-locale",
  "tempfile",
  "uuid",
  "wait-timeout",

@@ -4,6 +4,8 @@ Windows/Linux/macOS 默认使用 SDL3。Android 设置页共用同一份 CLI 参
 旧 Cocos 宿主与游戏管理界面已删除，脚本菜单及对话框使用原生平台服务。
 
 静态扫描 `--probe`、候选图 `--probe-image=ID` 和实时事件 `--launcher-events=stdio` 见[离线启动器](offline-launcher.md)。
+启动器通过此通道接收窗口菜单并返回点击命令。选定独立 TJS 入口时，启动器同时传入
+`--game` 指定的脚本路径和同名 `-startup` 参数，宿主将脚本所在目录作为游戏根目录。
 
 ## 使用
 

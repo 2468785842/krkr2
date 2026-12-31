@@ -16,8 +16,10 @@ mod artwork;
 pub mod diagnostics;
 pub mod i18n;
 mod run;
+mod settings;
 pub use i18n::Lang;
-pub use run::Session;
+pub use run::{Menu, MenuItem, Session};
+pub use settings::{EngineOptions, Setting};
 pub use uuid::Uuid as Id;
 
 fn now() -> u64 {
@@ -43,6 +45,10 @@ pub struct Game {
     pub title: Title,
     #[serde(default)]
     pub favorite: bool,
+    #[serde(default)]
+    pub excluded: bool,
+    #[serde(default)]
+    pub detached: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_slot: Option<usize>,
     #[serde(default)]
@@ -118,13 +124,16 @@ impl GameLibrary {
             .collect()
     }
     pub fn favorites(&self) -> Vec<&Game> {
-        self.games.iter().filter(|g| g.favorite).collect()
+        self.games
+            .iter()
+            .filter(|g| g.favorite && !g.excluded && !g.detached)
+            .collect()
     }
     pub fn recent(&self) -> Vec<&Game> {
         let mut games: Vec<_> = self
             .games
             .iter()
-            .filter(|g| g.last_played.is_some())
+            .filter(|g| g.last_played.is_some() && !g.excluded && !g.detached)
             .collect();
         games.sort_by_key(|g| std::cmp::Reverse(g.last_played));
         games
@@ -228,6 +237,7 @@ pub struct Store {
     engine: PathBuf,
     by_id: HashMap<Uuid, usize>,
     by_path: HashMap<PathBuf, Uuid>,
+    schema: std::sync::OnceLock<Vec<Setting>>,
 }
 impl Store {
     pub fn open(root: PathBuf, engine: PathBuf) -> Result<Self> {
@@ -240,6 +250,7 @@ impl Store {
             engine,
             by_id: HashMap::new(),
             by_path: HashMap::new(),
+            schema: Default::default(),
         };
         let mut changed = false;
         for (i, g) in store.library.games.iter_mut().enumerate() {
@@ -298,6 +309,20 @@ impl Store {
         next.games.retain(|g| g.id != id);
         self.replace(next)
     }
+    pub fn forget_folder(&mut self, index: usize) -> Result<()> {
+        let mut next = self.library.clone();
+        ensure!(index < next.folders.len(), "missing folder");
+        let folder = next.folders.remove(index);
+        for g in &mut next.games {
+            if !g.path.is_file()
+                && g.path.starts_with(&folder)
+                && !next.folders.iter().any(|root| g.path.starts_with(root))
+            {
+                g.detached = true;
+            }
+        }
+        self.replace(next)
+    }
     fn replace(&mut self, next: GameLibrary) -> Result<()> {
         if serde_json::to_value(&next)? == serde_json::to_value(&self.library)? {
             return Ok(());
@@ -317,6 +342,7 @@ impl Store {
         let mut next = self.library.clone();
         let g = &mut next.games[*self.by_id.get(&id).context("missing game")?];
         g.path = path;
+        g.detached = false;
         g.missing = false;
         g.probe = Value::Null;
         g.entry = None;
@@ -424,6 +450,7 @@ impl Store {
                     )?);
                     next.games.last_mut().unwrap()
                 };
+                game.detached = false;
                 if result["status"] == "failed" {
                     game.probe = result;
                     continue;
