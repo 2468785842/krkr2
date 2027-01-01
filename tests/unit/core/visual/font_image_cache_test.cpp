@@ -98,3 +98,23 @@ TEST_CASE("font image cache key includes resolved identity and generation",
     REQUIRE(cache.CachedEntryCount() == 2);
     REQUIRE(cache.CachedBytes() == 30);
 }
+
+TEST_CASE("font image cache defaults stay bounded and ignore null or duplicate",
+          "[font][cache]") {
+    REQUIRE(tTVPFontImageCache::DefaultMaxEntries == 8);
+    REQUIRE(tTVPFontImageCache::DefaultMaxBytes == 64u * 1024u * 1024u);
+
+    tTVPFontImageCache cache;
+    REQUIRE(cache.Find("missing") == nullptr);
+    REQUIRE(cache.Admit("null", nullptr) == nullptr);
+    REQUIRE(cache.CachedEntryCount() == 0);
+    REQUIRE(cache.CachedBytes() == 0);
+
+    // 同键重复 Admit 保留已有图像，不重复计字节。
+    auto first = MakeImage(10, 7);
+    REQUIRE(cache.Admit("same", first).get() == first.get());
+    auto second = MakeImage(30, 8);
+    REQUIRE(cache.Admit("same", second).get() == first.get());
+    REQUIRE(cache.CachedEntryCount() == 1);
+    REQUIRE(cache.CachedBytes() == 10);
+}
