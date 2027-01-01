@@ -90,6 +90,7 @@ namespace {
                             hasAlpha:YES
                             isPlanar:NO
                       colorSpaceName:NSCalibratedRGBColorSpace
+                        bitmapFormat:NSBitmapFormatAlphaNonpremultiplied
                          bytesPerRow:img.width * 4
                         bitsPerPixel:32];
         if(!rep)
@@ -199,7 +200,8 @@ public:
     void InvalidateRect(const krkr::dialog::DialogRect &rect, bool erase) override;
     void InvalidateAll(bool erase) override;
     long SendItemMessage(int id, unsigned msg, std::uintptr_t wparam,
-                         std::uintptr_t lparam) override;
+                         std::uintptr_t lparam,
+                         const std::string *stringParam) override;
 
     bool OpenProgress(const std::string &title, int prgid, bool appDisable,
                       bool breathe, bool activate) override;
@@ -580,7 +582,8 @@ namespace krkr::dialog {
                     break;
                 }
                 case ItemType::Static: {
-                    if(it.style & (win32::SS_BITMAP | win32::SS_ICON)) {
+                    const int kind = it.style & win32::SS_TYPEMASK;
+                    if(kind == win32::SS_BITMAP || kind == win32::SS_ICON) {
                         NSImageView *iv = [[NSImageView alloc] initWithFrame:frame];
                         [iv setImageScaling:NSImageScaleProportionallyUpOrDown];
                         [iv setImageAlignment:NSImageAlignCenter];
@@ -767,6 +770,7 @@ namespace krkr::dialog {
     }
 
     void MacDialogBackend::Destroy() {
+        callback_ = nullptr;
         if(progressWindow_) {
             NSWindow *pw = (__bridge NSWindow *)progressWindow_;
             [pw orderOut:nil];
@@ -1300,12 +1304,14 @@ namespace krkr::dialog {
             CallNotify(id, win32::LVN_ITEMACTIVATE);
     }
     void MacDialogBackend::HandleWindowClose() {
+        const auto lifetime = weak_from_this().lock();
         if(callback_)
             callback_->OnCommand(win32::WM_COMMAND, win32::IDCANCEL, 0);
         if(!closed_)
             CloseInternal(win32::IDCANCEL, true);
     }
     void MacDialogBackend::HandleEscape() {
+        const auto lifetime = weak_from_this().lock();
         if(callback_)
             callback_->OnCommand(win32::WM_COMMAND, win32::IDCANCEL, 0);
         if(!closed_)
@@ -1317,7 +1323,8 @@ namespace krkr::dialog {
     // ------------------------------------------------------------------
     long MacDialogBackend::SendItemMessage(int id, unsigned msg,
                                            std::uintptr_t wparam,
-                                           std::uintptr_t lparam) {
+                                           std::uintptr_t lparam,
+                                           const std::string *stringParam) {
         MacItem *item = Find(id);
         if(!item)
             return 0;
@@ -1377,9 +1384,9 @@ namespace krkr::dialog {
             case win32::EM_GETLIMITTEXT:
                 return item->editLimit;
             case win32::EM_REPLACESEL: {
-                if(!lparam)
+                if(!stringParam)
                     return 0;
-                NSString *s = NSStringFromUTF16(reinterpret_cast<const tjs_char *>(lparam));
+                NSString *s = ToNSString(*stringParam);
                 if([v isKindOfClass:[NSTextField class]]) {
                     NSTextField *tf = (NSTextField *)v;
                     NSText *editor = [tf currentEditor];
@@ -1408,8 +1415,7 @@ namespace krkr::dialog {
                 return 0;
             case win32::LB_ADDSTRING:
             case win32::CB_ADDSTRING: {
-                NSString *s = NSStringFromUTF16(
-                    reinterpret_cast<const tjs_char *>(lparam));
+                NSString *s = stringParam ? ToNSString(*stringParam) : @"";
                 if(item->type == ItemType::ComboBox &&
                    [v isKindOfClass:[NSComboBox class]]) {
                     [(NSComboBox *)v addItemWithObjectValue:s];
@@ -1421,8 +1427,7 @@ namespace krkr::dialog {
             }
             case win32::LB_INSERTSTRING:
             case win32::CB_INSERTSTRING: {
-                NSString *s = NSStringFromUTF16(
-                    reinterpret_cast<const tjs_char *>(lparam));
+                NSString *s = stringParam ? ToNSString(*stringParam) : @"";
                 const int at = static_cast<int>(wparam) < 0
                     ? static_cast<int>(item->list.size())
                     : std::min<int>(static_cast<int>(wparam),
@@ -1520,14 +1525,14 @@ namespace krkr::dialog {
                     return static_cast<long>(std::lround([(NSSlider *)v doubleValue]));
                 return item->pos;
             case win32::TBM_SETRANGEMIN:
-                item->rangeMin = static_cast<int>(wparam);
+                item->rangeMin = static_cast<int>(lparam);
                 if([v isKindOfClass:[NSSlider class]]) {
                     [(NSSlider *)v setMinValue:item->rangeMin];
                     [(NSSlider *)v setMaxValue:item->rangeMax];
                 }
                 return 0;
             case win32::TBM_SETRANGEMAX:
-                item->rangeMax = static_cast<int>(wparam);
+                item->rangeMax = static_cast<int>(lparam);
                 if([v isKindOfClass:[NSSlider class]]) {
                     [(NSSlider *)v setMinValue:item->rangeMin];
                     [(NSSlider *)v setMaxValue:item->rangeMax];

@@ -42,13 +42,20 @@ namespace krkr::dialog {
                 specs = { { "Retry", win32::IDRETRY },
                           { "Cancel", win32::IDCANCEL } };
                 break;
+            case win32::MB_CANCELTRYCONTINUE:
+                specs = { { "Cancel", win32::IDCANCEL },
+                          { "Try Again", win32::IDTRYAGAIN },
+                          { "Continue", win32::IDCONTINUE } };
+                break;
             default: // MB_OK
                 specs = { { "OK", win32::IDOK } };
                 break;
         }
-        // Put the requested default button first? TVPShowSimpleMessageBox
-        // returns the selected index; it does not expose a default button
-        // parameter.  Keep visual order and map by index.
+        if(TVPModalDialogsSuppressed()) {
+            const auto index = (type >> 8) & 3u;
+            return specs[index < specs.size() ? index : 0].id;
+        }
+        // The host returns a button index. Keep the visual order intact.
         std::vector<ttstr> labels;
         labels.reserve(specs.size());
         for(const auto &spec : specs)
@@ -57,7 +64,11 @@ namespace krkr::dialog {
             ttstr(text.c_str()), ttstr(caption.c_str()), labels);
         if(index >= 0 && static_cast<std::size_t>(index) < specs.size())
             return specs[static_cast<std::size_t>(index)].id;
-        return specs.front().id;
+        // Android can dismiss the Activity while a prompt is pending.
+        for(const auto &spec : specs)
+            if(spec.id == win32::IDCANCEL)
+                return win32::IDCANCEL;
+        return specs.back().id;
     }
 
     bool ShowPlatformColorDialog(unsigned &rgb, void *owner) {

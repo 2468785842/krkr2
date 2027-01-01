@@ -1,4 +1,4 @@
-# win32dialog macOS 后端与截图/缩略图问题
+# win32dialog 跨平台后端与截图/缩略图问题
 
 Status: implemented
 
@@ -27,7 +27,7 @@ Status: implemented
   `Storages.getLocalName` 对目录路径丢掉分隔符；截图对话框用 `getLocalName(dir) +
   文件名` 组合本地路径，最终把截图写到游戏目录外并丢失 `/`。
 
-## 修复
+## 首次修复（macOS）
 
 - `cpp/core/visual/layer/LayerIntf.cpp`：`BeginMainImagePixelBufferWrite` 在取写缓冲前
   调用 `IndependMainImage(true)`，共享纹理先分离再写。回归用例在
@@ -47,7 +47,7 @@ Status: implemented
   - `setItemBitmap`/`makeTemplate` 容忍脚本传入的 void 值。
 - `cpp/core/storage/impl/FileMedia.cpp`：POSIX 分支保留目录路径末尾的 `/`。
 
-## 验证
+## 首次验证（macOS）
 
 - 构建：`cmake --build out/macos/debug --target krkr2 -j 8` 通过。
 - 无头：真实游戏副本从标题进入正文后调用 `SaveSnapshotLayer()`，无 `WS_BORDER`/
@@ -59,8 +59,45 @@ Status: implemented
 - 标题页缩略图：带 `data_continue.jpg` 的副本重复显示/隐藏 Continue 弹窗两次，
   缩略图区域帧逐像素一致；`run_game.py ... --fresh` 25/25 通过。
 
-## 未验证/剩余
+## 后续移植与预览色差
 
-- Windows/Linux/Android 仅保留 stub，未编译验证；打开对话框会运行时抛错。
-- 进度框、Tab、属性表、滚动条信息、颜色选择仍是 API 兼容 stub。
+基线为 `18c6a02e`，验证源为 dirty working tree。基线只有 Cocoa 后端，Windows、
+Linux、Android 打开模板时抛错。原 `ExtractLayerImage` 把引擎 RGBA 误当成 BGRA。
+从基线提取转换循环在本机 MSVC 复现，输入单像素 `e1 52 13 80`，输出
+`13 52 e1 80`。PNG 原样写行，JPEG 使用 `JCS_EXT_RGBX`，BMP 写文件时才交换红蓝。
+
+- 取图改为 `Win32DialogImage.h` 读取实际行，保留 RGBA，处理灰度与不透明图层。
+  [插件专题](../../../../docs/reference/plugin-parity.md#win32dialog)记录各后端的 UI 和消息边界。
+- 用本机 Windows SDK 对照修订 57 个常量，含错误的 `BM_GETSTATE`、`DS_MODALFRAME` 和
+  `SS_LEFTNOWORDWRAP`。NDK 首次编译发现 `Variant` 的 `long long` 转换歧义，
+  常量注册显式转 `tjs_int64` 后双 ABI 均可编译。
+- Windows Debug，`KRKR2_ENABLE_UI_TEST_DRIVER=OFF`，构建 `krkr2 win32dialog_tests pixel_authority_tests`。
+  `ctest --test-dir out/windows/debug -R win32dialog --output-on-failure --no-tests=error`
+  7 项通过，另 6 项像素单测和 `pixel-authority-runtime` 通过。
+  自制窗口脚本用 `--frames 30 --script-backend=tjs2` 和 `SDL_JOYSTICK_DIRECTINPUT=0`，
+  保存返回 57，初始化关闭返回 0，非模态开关和回调中 finalize 正常，退出 0。
+  可执行文件 SHA-256 为 `bf9619a6bb4ee79f281974ae2dcde89d7c48bdaa1a476b832d840a0881d7a0f5`。
+- Windows 默认环境首次窗口探针完成保存后在 SDL 退出断言框等待，40 秒超时强停。
+  去掉插件和弹窗的对照同样在 `WIN_QuitDeviceNotification` 断言
+  `s_DeviceNotificationsRequested == 0`，设置 `SDL_ASSERT=abort` 时退出 3。
+  此次未修改宿主输入配置。后续可用无插件对照独立调查 SDL 的 DirectInput 初始化与退出。
+- WSL 中独立编译 GTK3 后端，Broadway 隔离显示下验证四轮模态与非模态回调、编辑、
+  列表、滑块、单选、多选及位图。Cairo 采样为 `ffff2208` 和 `80000080`。
+  ASan、UBSan 复跑通过，未启用泄漏检测。
+- Gradle `:app:assembleDebug :app:testDebugUnitTest :win32dialog:assembleDebug :win32dialog:testDebugUnitTest`
+  生成 arm64-v8a、x86_64 和双架构 APK 及 AAR，应用 31 项、库 2 项单测通过。
+  API 30 x86_64 临时只读模拟器验证原生弹窗和 JNI，覆盖返回、暂停、单选、复选、非模态关闭。
+  完整应用用自制 128×64 图层打开弹窗并点击保存，脚本返回 57。预览两块颜色为
+  `(225,82,19)` 和 `(19,82,225)`。Windows 与 Android 保存 PNG/BMP 的中心像素一致，
+  JPEG 两色块取样最大通道偏差为 1。最终 x86_64 APK 的 SHA-256 为
+  `15e9150382b1997b7f693ec87d501206aeffa555f780746988c943f15ce979f2`，
+  复测时弹窗截图及三种保存文件均与首轮逐字节一致。原始证据在
+  `out/dialog-check/`、`out/android/dialog-test/final/`。
+
+## 边界与下一步
+
+- 本次未跑商业游戏、ARM64 真机、Linux 完整引擎和 macOS。Linux 环境的
+  `pkg-config --modversion gtk+-3.0 sdl3` 缺开发包，GTK 探针单独使用临时开发头和系统运行库。
+  后续在 X11、Wayland 和 ARM64 上复跑同一色块并核对模态返回、暂停与保存路径。
+- 独立进度窗、Tab、属性表、滚动条信息、颜色选择仍未完整移植。
 - macOS 非模态对话框未做真实窗口交互验证；分组框边框目前只显示标题文字。

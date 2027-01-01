@@ -8,10 +8,6 @@
 // Cross-platform backend for the win32dialog plugin (WIN32Dialog template
 // dialogs).  The TJS layer, template storage and Win32 message semantics live
 // in cpp/plugins/win32dialog/main.cpp; this interface is the platform adapter.
-//
-// Only the macOS adapter is implemented for now.  Other platforms return a
-// backend whose Create()/Open() throws a clear runtime error (the plugin still
-// registers the class and constants so scripts can load).
 
 namespace krkr::dialog {
 
@@ -69,7 +65,7 @@ namespace krkr::dialog {
     struct DialogImage {
         int width = 0;
         int height = 0;
-        std::vector<std::uint8_t> rgba; // width * height * 4
+        std::vector<std::uint8_t> rgba; // top-down, straight RGBA8
     };
 
     class DialogCallback {
@@ -87,7 +83,7 @@ namespace krkr::dialog {
         virtual bool OnVScroll(int msg, long wparam, long lparam) = 0;
     };
 
-    class DialogBackend {
+    class DialogBackend : public std::enable_shared_from_this<DialogBackend> {
     public:
         virtual ~DialogBackend() = default;
 
@@ -148,10 +144,12 @@ namespace krkr::dialog {
 
         // Raw Win32 control message (BM_*, EM_*, LB_*, CB_*, TBM_*, LVM_*,
         // ...). The plugin forwards sendItemMessage() here; the backend
-        // interprets the messages that its controls implement.
+        // interprets the messages that its controls implement. String data
+        // is borrowed UTF-8 for this call only, separate from numeric lparam.
         virtual long SendItemMessage(int id, unsigned msg,
                                      std::uintptr_t wparam,
-                                     std::uintptr_t lparam) = 0;
+                                     std::uintptr_t lparam,
+                                     const std::string *text = nullptr) = 0;
 
         // Progress dialog (modeless/sheet).
         virtual bool OpenProgress(const std::string &title, int prgid,
@@ -165,8 +163,7 @@ namespace krkr::dialog {
         virtual bool IsProgress() const = 0;
     };
 
-    // Factory implemented by the platform source (Platform_macos.mm on macOS,
-    // Win32DialogBackend_stub.cpp elsewhere).
+    // Each supported platform supplies a factory.
     std::unique_ptr<DialogBackend> CreatePlatformDialogBackend();
 
     // Win32-style messageBox: returns IDOK/IDCANCEL/IDYES/IDNO/... .

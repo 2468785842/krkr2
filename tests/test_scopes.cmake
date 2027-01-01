@@ -45,6 +45,7 @@ set(KRKR2_TEST_DIRS_full
     plugins/packinone
     plugins/psbfile
     plugins/util_generic
+    plugins/win32dialog
 )
 
 function(krkr2_add_test_directories scope)

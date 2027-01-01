@@ -69,6 +69,7 @@ import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import org.github.krkr2.ui.theme.KrkrTheme
+import org.github.krkr2.win32dialog.Win32Dialog
 import org.json.JSONArray
 import org.libsdl.app.SDLActivity
 import java.io.File
@@ -89,6 +90,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
     override val savedStateRegistry: SavedStateRegistry get() = savedStateController.savedStateRegistry
 
     private var activeDialog: DialogSession? = null
+    private val win32Dialogs = Win32Dialog.Host(this)
     private var resumed = false
     private var loadingOverlay: ComposeView? = null
     private var gameMenu: GameMenuOverlay? = null
@@ -257,6 +259,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
     }
 
     override fun onResume() {
+        win32Dialogs.resume()
         super.onResume()
         resumed = true
         gameMenu?.apply {
@@ -268,6 +271,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
 
     override fun onPause() {
         resumed = false
+        win32Dialogs.pause()
         gameMenu?.apply {
             close()
             visibility = View.GONE
@@ -288,6 +292,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
     }
 
     override fun onDestroy() {
+        win32Dialogs.pause()
         hideLoadingOverlay()
         gameMenu?.let { (it.parent as? ViewGroup)?.removeView(it) }
         gameMenu = null
@@ -298,6 +303,10 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         // Never reuse process-wide TJS/runtime state for a second game.
         Process.killProcess(Process.myPid())
     }
+
+    // Called by Win32DialogBackend_android.cpp on SDL's engine thread.
+    fun createWin32Dialog(title: String, width: Int, height: Int, pointSize: Int): Win32Dialog =
+        win32Dialogs.create(title, width, height, pointSize)
 
     // Called synchronously on SDL's native thread. Only the Android UI thread
     // owns Android views. Pause/destroy always release the waiting engine.

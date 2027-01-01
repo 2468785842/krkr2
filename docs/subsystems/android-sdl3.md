@@ -87,6 +87,22 @@ XP3 分层标题按同组背景、角色和标志顺序合成。Android 暂不�
 
 「继续游戏」按当前设置重新启动最近路径，进度由游戏自身的存读档机制恢复。
 
+## win32dialog 原生弹窗
+
+[win32dialog](../../platforms/android/win32dialog/) 是独立的 Android Library 模块。
+`settings.gradle` 登记 `:win32dialog`，`app/build.gradle` 通过项目依赖引入。
+`GameActivity.createWin32Dialog` 为每个模板创建一个会话，`consumer-rules.pro` 保留 JNI 查找的名称。
+
+[原生适配器](../../cpp/plugins/win32dialog/Win32DialogBackend_android.cpp)在 SDL 引擎线程读取模板、
+设置控件和处理 TJS 回调。Java 在 UI 线程显示 `AlertDialog`，按模板排布原生控件，
+内容超过可视范围时可滚动。截图预览将非预乘 RGBA8 转成 `Bitmap.Config.ARGB_8888`。
+编辑、按钮和选择事件进入会话队列，模态调用等待队列，非模态调用每帧取出至多 64 条。
+返回键、Activity 暂停或销毁时关闭弹窗并唤醒等待者，避免 SDL 退出时卡住。
+普通消息框继续复用宿主的 `showEngineDialog`。
+
+在仓库根执行 `bash platforms/android/gradlew -p platforms/android :win32dialog:assembleDebug :win32dialog:testDebugUnitTest`
+可单独构建 AAR 并检查颜色通道、透明度、行序和无效尺寸。完整应用构建见[构建 APK](#构建-apk)。
+
 ## 游戏内悬浮球与脚本菜单
 
 游戏前台窗口完成首帧呈现、加载页收起后，可拖动 48 dp 悬浮球。松手后吸附到左右边缘，

@@ -1,0 +1,42 @@
+﻿// Exercise ncbind, the bundled plug-in and the suppressed modal path.
+Plugins.link("PackinOne.dll");
+class SnapshotDialog extends WIN32Dialog {
+    var initialized = 0;
+    var saved = 0;
+    function SnapshotDialog() {
+        super.WIN32Dialog(null);
+        var h = new global.WIN32Dialog.Header();
+        h.store(%[title:"Snapshot"]);
+        var item = new global.WIN32Dialog.Items();
+        item.store(%[id:101, windowClass:EDIT, style:WS_BORDER | WS_VISIBLE]);
+        makeTemplate(h, item);
+    }
+    function onInit(msg, wp, lp) {
+        if (msg != WM_INITDIALOG) return;
+        ++initialized;
+        setItemText(101, "截图.png");
+        if (initialized == 2) close(0);
+        if (initialized == 4) finalize();
+    }
+    function onCommand(msg, wp, lp) {
+        if (msg == WM_COMMAND && wp == IDOK && getItemText(101) == "截图.png") {
+            ++saved;
+            close(57);
+        }
+    }
+}
+var dlg = new SnapshotDialog();
+var savedResult = dlg.open();
+var canceledResult = dlg.open();
+dlg.modeless = true;
+dlg.open();
+var opened = dlg.isValid;
+dlg.close(2);
+var closed = !dlg.isValid;
+dlg.open();
+var choice = global.WIN32Dialog.messageBox(null, "Continue?", "Snapshot",
+                                          dlg.MB_YESNO | dlg.MB_DEFBUTTON2);
+if (savedResult == 57 && canceledResult == 0 && dlg.saved == 1 &&
+    dlg.initialized == 4 && opened && closed && !dlg.isValid &&
+    choice == dlg.IDNO)
+    Debug.message("WIN32DIALOG_PASS");

@@ -18,7 +18,7 @@
 | 状态 | 数量 | 模块 |
 |---|---|---|
 | 等价 | 6 | getSample、wutcwf、getabout、EmotePlayer（装载壳，功能已内建）、layerExBTOA（8/8 方法，代码级等价）、LayerExBase（基类，当前无人使用） |
-| 部分等价 | 12 | KAGParserEx、saveStruct、varfile、layerExMovie、layerExPerspective、csvParser、addFont、scriptsEx、xp3filter、dirlist、fstat、win32dialog（macOS 原生实现，其他平台运行时抛错） |
+| 部分等价 | 12 | KAGParserEx、saveStruct、varfile、layerExMovie、layerExPerspective、csvParser、addFont、scriptsEx、xp3filter、dirlist、fstat、win32dialog（四个平台均支持原生模板对话框） |
 | 大面积降级 | 3 | windowEx、psdfile（部分子功能未实现）、TextRender（本地新增，能力受限） |
 | 桩实现 | 2 | steam、fftgraph |
 | 未编译 | 1 | DrawDeviceForSteam |
@@ -52,7 +52,6 @@
 
 1. **`steam`、`fftgraph` 仍是桩**：`steam` 返回假数据
    （`getDLCCount()==2` 之类会让游戏误判 DLC），`fftgraph` 只定义一个空函数。
-   `win32dialog` 已改为 macOS 原生实现（其他平台运行时抛错），详见下文。
 2. **`windowEx` 名称齐全但行为基本为空**：`minimize`/`maximize`/`showRestore` 直接
    `return TJS_S_OK`，`maximized` 恒 true、`minimized` 恒 false、`getDoubleClickTime` 恒 -1，
    20 余个扩展事件依赖的窗口消息通道在引擎侧是空函数（`cpp/core/visual/window/WindowLayer.h:85`）。
@@ -139,30 +138,35 @@ TJS 值转换与 `TVPCreateStream`/`TVPCreateTextStreamForRead` 读写，并已�
 `ddst` → 对数频带 dB/峰值保持，按 `type=0/1` 画火色谱或 LCD 条形谱，直接写
 `Layer.mainImageBufferForWrite` 并 `Layer.update`（`Main.cpp:313-498`）。
 
-#### win32dialog（macOS 原生实现，2027-01-02）
+#### win32dialog
 
-源码已迁到独立插件目录 `cpp/plugins/win32dialog/`，按 motionplayer 的方式作为静态库
-`win32dialog` 以 `WHOLE_ARCHIVE` 链接；`main.cpp` 负责 TJS 类、常量表、模板存储与
-Win32 消息语义，平台 UI 在 `Win32DialogBackend*` 适配器中。
+[插件目录](../../cpp/plugins/win32dialog/)作为独立静态库以 `WHOLE_ARCHIVE` 链接。
+加载 `PackinOne.dll` 时会一并注册 `WIN32Dialog`，脚本也可直接调用
+`Plugins.link("win32dialog.dll")`。`main.cpp` 负责 TJS 类、模板和回调。
+子类方法里可用 `new global.WIN32Dialog.Header()`、`new global.WIN32Dialog.Items()`
+和 `new global.WIN32Dialog.Bitmap(layer)` 访问静态子类，避免同名构造方法遮蔽全局类。
 
-- macOS：`Win32DialogBackend_macos.mm` 用 Cocoa 创建原生窗口与控件，支持模板对话框
-  （Button/CheckBox/Radio/GroupBox/Edit/Static/Bitmap/ListBox/ComboBox/TrackBar/
-  ListView/ScrollBar）、`onInit`/`onCommand`/`onNotify`/`onSize`/`onHScroll`/`onVScroll`、
-  `sendItemMessage` 的常用 BM/EM/LB/CB/TBM/LVM 消息、模态与非模态打开，以及
-  `WIN32Dialog.messageBox`。
-- 其他平台：`Win32DialogBackend_stub.cpp` 返回不可用，`open()` 运行时抛出
-  `win32dialog: platform backend is not implemented`；类与常量仍会注册，脚本可以加载。
-- 仍为 API 兼容 stub：进度框（`openProgress`）、Tab、属性表、滚动条信息、颜色选择
-  （`chooseColor` 返回 false）。
-- 自动加载：`PackinOne.dll` 的 `BundledPlugins` 包含 `win32dialog.dll`，
-  `InitPlugin_PackinOne` 通过 `ncbAutoRegister::LoadModule` 加载；这解决了一些移植版
-  在 `startup.tjs` 里用脚本 `WIN32Dialog` 占位、导致 `system/win32dialog.tjs` 跳过
-  `Plugins.link` 的问题。
-- 已实测：无头模式下真实游戏副本的截图保存对话框可走完 `onInit`/`onCommand`/`finalize`
-  并写出文件；窗口模式下对话框正常显示，`保存并关闭` 按钮触发保存并返回路径。
+| 平台 | 适配器 | 模板对话框 |
+|---|---|---|
+| Windows | `Win32DialogBackend_windows.cpp` | 生成 `DLGTEMPLATEEX`，使用 USER32 模态循环和非模态窗口。常见控件消息按目标类和参数类型转发 |
+| Linux | `Win32DialogBackend_linux.cpp` | GTK3 控件、GdkPixbuf 预览。GTK 信号入队后由引擎线程派发 |
+| Android | `Win32DialogBackend_android.cpp` | [独立 Android 库](../subsystems/android-sdl3.md#win32dialog-原生弹窗)显示系统 `AlertDialog` 和原生控件 |
+| macOS | `Win32DialogBackend_macos.mm` | Cocoa 窗口、AppKit 控件和非预乘 RGBA 预览 |
 
-控件样式按 `BS_TYPEMASK` 低 4 位分类（`BS_GROUPBOX=7` 与 `BS_DEFPUSHBUTTON=1` 等不是
-独立位标志），这是修复按钮被误判为分组框的关键。
+- 常用控件包括按钮、单选框、复选框、分组、编辑框、标签、位图、列表、下拉框和滑块。
+  按钮类型取 `style & BS_TYPEMASK`，静态控件类型取 `style & SS_TYPEMASK`。
+  `sendItemMessage` 将文本与数值分开传递。各平台支持的 BM、EM、LB、CB、TBM 和 LVM 消息子集不同。
+- `open()` 调用 `onInit`，模态窗口等待 `close(id)` 并返回结果。非模态窗口通过
+  `TVPAddContinuousEventHook` 处理待派发事件。关闭、回调中 `finalize()` 和重新打开
+  均按当前窗口实例清理。`WIN32Dialog.messageBox` 复用宿主消息框。
+- 抑制弹窗时使用 `Win32DialogMemory.h`。模态初始化未关闭窗口时模拟一次 `IDOK`，
+  `close(0)` 的返回值仍为 0。消息框按 `MB_DEFBUTTON*` 选默认按钮。
+- `setItemBitmap` 通过 `Win32DialogImage.h` 逐行读取 Layer，以从上到下的 RGBA8 传给平台。
+  透明图层保留 alpha，`ltOpaque` 强制不透明，8 位灰度扩展为 RGB。Windows 在生成 DIB 时
+  转成 BGR 并合成背景，Android 按通道组装 ARGB。预览不改写图层和文件编码器。
+- 独立进度窗、Tab、属性表、滚动条信息、颜色选择和依赖原生指针的消息仍未完整移植。
+  Windows 支持已有模板里的进度条。测试见 [插件回归](../../tests/unit/plugins/win32dialog/)
+  和 [TJS 夹具](../../tests/unit/data/win32dialog/startup.tjs)。
 
 #### DrawDeviceForSteam（未编译）
 
@@ -449,7 +453,7 @@ SDL3 跨平台移植，`plugins/` 下的代码已去掉大量 Win32/DirectX 依�
 | 模块 | 本地 | krkrsdl3 | 说明 |
 |---|---|---|---|
 | json | 103 行桩，未编译 | `json.cpp` 1380 行 | **已重写（2026-12-01）**：`jsonFormat.cpp` + TJS 绑定层，nlohmann 后端 |
-| win32dialog | 已重写为 `cpp/plugins/win32dialog/` 插件目录 | `win32dialog.cpp` 2305 行 | 模板对话框、控件与消息语义；macOS Cocoa 后端，其他平台运行时抛错 |
+| win32dialog | 已重写为 `cpp/plugins/win32dialog/` 插件目录 | `win32dialog.cpp` 2305 行 | Win32、GTK3、Android 和 Cocoa 模板对话框，支持常用控件消息 |
 | TextRender | 1118 行（缺竖排/ruby） | `textrender.cpp` 2705 行 | |
 | LayerExBTOA | 139 行，1/8 方法 | `LayerExBTOA.cpp` 470 行 | 已核实注册 6 个方法，仍缺 `overwrapRect`、`fillToProvince` |
 | windowEx | 1591 行，大面积空实现 | `windowEx.cpp` 1309 行 | 同样有未实现项，可对照其 SDL 映射写法 |
@@ -539,6 +543,7 @@ CxImage 5.99c、`extNagano` 是 Ghidra 重建的双许可（吉里吉里 + GPL�
 | SDL3 窗口/输入/显示器 | `cpp/core/host/sdl3/SdlHost.cpp` | windowEx、win32dialog |
 | SDL3 原生对话框（文件/输入/消息/菜单） | `cpp/core/host/sdl3/NativeDialogs.h` | win32dialog、windowEx 的 popupEx |
 | GTK3 原生对话框（Linux） | `vcpkg.json` 的 `native-dialogs` 特性 | win32dialog |
+| Android 原生模板弹窗 | `platforms/android/win32dialog/` | win32dialog |
 | FreeType 字体光栅化 | `cpp/core/visual/font/FreeTypeFontRasterizer.cpp` | TextRender、addFont |
 | FFmpeg | `cpp/core/movie/ffmpeg/` | layerExMovie |
 | ImageOps（透视/仿射/缩放） | `cpp/core/imageops/ImageOps.h:75-84` | layerExPerspective |
@@ -588,7 +593,7 @@ SDL3 + GTK3 已覆盖对话框，增加依赖与收益不匹配。
 2. **再做“静默假成功”清理**：`fstat` 的桩方法、`steam` 的假 DLC 数据（会误导游戏分支）。
 3. **引擎能力建设**：窗口控制面 + 事件通道，收益覆盖 windowEx、Pad、覆盖层多个插件。
 4. **再谈补齐**：KAGParserEx 的 4 个扩展、scriptsEx 的 bitap、fftgraph 的 FFT。
-5. **最后评估**：psdfile 重建到新 psdparse、TextRender 的 shaping/竖排、win32dialog 的通用对话框。
+5. **最后评估**：psdfile 重建到新 psdparse、TextRender 的 shaping/竖排、win32dialog 的属性表和高级控件。
 
 已完成于 2026-12-01 的条目：`json` 重写、`layerExBTOA` 补齐 8 个方法、
 `util_generic`/`lzfs`/`LayerExRaster`/`LayerExAreaAverage` 首次实现；

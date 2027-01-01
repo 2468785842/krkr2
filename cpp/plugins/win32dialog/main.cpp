@@ -1,28 +1,26 @@
 // Cross-platform WIN32Dialog plugin (template dialog API).
 //
 // The TJS classes, constants, template storage and item/message semantics
-// live here.  Platform UI is behind krkr::dialog::DialogBackend; the macOS
-// implementation is in Win32DialogBackend_macos.mm.  Other platforms currently
-// throw a clear runtime error when a dialog is opened (see
-// Win32DialogBackend_stub.cpp).
+// live here. Platform UI is behind krkr::dialog::DialogBackend.
 
 #define NCB_MODULE_NAME TJS_W("win32dialog.dll")
 
 #include "ncbind.hpp"
 
 #include "Win32DialogBackend.h"
-#include "Win32DialogConstants.h"
+#include "Win32DialogMemory.h"
+#include "Win32DialogImage.h"
+#include "EventIntf.h"
 
 #include "LayerIntf.h"
+#include "LayerBitmapIntf.h"
 #include "TVPDialog.h"
 #include "DebugIntf.h"
 #include "MsgIntf.h"
 
-#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -34,7 +32,6 @@ namespace {
     // TJS <-> UTF-8 helpers
     // ------------------------------------------------------------------
     std::string ToU8(const ttstr &s) { return s.AsU8String(); }
-    ttstr FromU8(const std::string &s) { return ttstr(s); }
 
     int GetInt(ncbPropAccessor &elm, const tjs_char *name, int def = 0) {
         return elm.HasValue(name) ? elm.getIntValue(name) : def;
@@ -75,9 +72,12 @@ namespace {
         }
     }
 
-    ItemType ClassifyItem(const std::string &windowClass, int style) {
-        if(windowClass == "Button" || windowClass == "BUTTON" ||
-           windowClass == "0x80") {
+    ItemType ClassifyItem(std::string windowClass, int style) {
+        // Standard Win32 control names are ASCII and case-insensitive.
+        for(char &c : windowClass)
+            if(c >= 'A' && c <= 'Z')
+                c += 'a' - 'A';
+        if(windowClass == "button" || windowClass == "0x80") {
             // BS_* button types occupy the low nibble (BS_TYPEMASK); they are
             // not independent bit flags (e.g. BS_DEFPUSHBUTTON=1 overlaps
             // BS_GROUPBOX=7 under a naive bitwise test).
@@ -96,24 +96,19 @@ namespace {
                     return ItemType::Button;
             }
         }
-        if(windowClass == "Edit" || windowClass == "EDIT" ||
-           windowClass == "0x81")
+        if(windowClass == "edit" || windowClass == "0x81")
             return ItemType::Edit;
-        if(windowClass == "Static" || windowClass == "STATIC" ||
-           windowClass == "0x82")
+        if(windowClass == "static" || windowClass == "0x82")
             return ItemType::Static;
-        if(windowClass == "ListBox" || windowClass == "LISTBOX" ||
-           windowClass == "0x83")
+        if(windowClass == "listbox" || windowClass == "0x83")
             return ItemType::ListBox;
-        if(windowClass == "ScrollBar" || windowClass == "SCROLLBAR" ||
-           windowClass == "0x84")
+        if(windowClass == "scrollbar" || windowClass == "0x84")
             return ItemType::ScrollBar;
-        if(windowClass == "ComboBox" || windowClass == "COMBOBOX" ||
-           windowClass == "0x85")
+        if(windowClass == "combobox" || windowClass == "0x85")
             return ItemType::ComboBox;
-        if(windowClass == "msctls_trackbar32" || windowClass == "TRACKBAR")
+        if(windowClass == "msctls_trackbar32" || windowClass == "trackbar")
             return ItemType::TrackBar;
-        if(windowClass == "SysListView32" || windowClass == "LISTVIEW")
+        if(windowClass == "syslistview32" || windowClass == "listview")
             return ItemType::ListView;
         return ItemType::Unknown;
     }
@@ -201,431 +196,10 @@ namespace {
     };
 
     // ------------------------------------------------------------------
-    // Headless/state-only backend.  Used when modal dialogs are suppressed
-    // (headless control host) so TJS onInit/onCommand/close still run and
-    // item results are meaningful.
-    // ------------------------------------------------------------------
-    struct MemoryItem {
-        DialogItemTemplate templ;
-        std::string text;
-        int intValue = 0;
-        bool enabled = true;
-        int check = 0;
-        std::vector<std::string> list;
-        int sel = -1;
-        int rangeMin = 0;
-        int rangeMax = 100;
-        int pos = 0;
-        int ticFreq = 0;
-        int editSelStart = 0;
-        int editSelEnd = 0;
-        int editLimit = -1;
-        int style = 0;
-        int exStyle = 0;
-        int px = 0;
-        int py = 0;
-        int pw = 0;
-        int ph = 0;
-        std::vector<std::string> lvColumns;
-        std::vector<std::vector<std::string>> lvRows;
-        int lvSel = -1;
-    };
-
-    class MemoryDialogBackend final : public DialogBackend {
-    public:
-        bool Create(const DialogTemplate &templ,
-                    DialogCallback *callback) override {
-            templ_ = templ;
-            callback_ = callback;
-            baseX_ = 8;
-            baseY_ = 16;
-            clientW_ = DluToPxX(templ_.cx);
-            clientH_ = DluToPxY(templ_.cy);
-            left_ = templ_.x;
-            top_ = templ_.y;
-            items_.clear();
-            order_.clear();
-            for(const auto &it : templ_.items) {
-                MemoryItem m;
-                m.templ = it;
-                m.text = it.text;
-                m.style = it.style;
-                m.exStyle = it.exStyle;
-                m.enabled = true;
-                m.check = 0;
-                m.px = DluToPxX(it.x);
-                m.py = DluToPxY(it.y);
-                m.pw = DluToPxX(it.cx);
-                m.ph = DluToPxY(it.cy);
-                items_[it.id] = m;
-                order_.push_back(it.id);
-            }
-            // Windows checks the first radio in a group by default.
-            bool inRadio = false;
-            for(const auto &it : templ_.items) {
-                if(it.type == ItemType::Radio) {
-                    if(!inRadio) {
-                        if(auto p = Find(it.id))
-                            p->check = 1;
-                    }
-                    inRadio = true;
-                } else {
-                    inRadio = false;
-                }
-            }
-            created_ = true;
-            closed_ = false;
-            result_ = 0;
-            return true;
-        }
-
-        int Open(bool modeless) override {
-            if(!created_)
-                return 0;
-            if(callback_)
-                callback_->OnInit(win32::WM_INITDIALOG, 0, 0);
-            if(modeless)
-                return 0;
-            if(!closed_ && callback_)
-                callback_->OnCommand(win32::WM_COMMAND, win32::IDOK, 0);
-            if(!closed_)
-                closed_ = true;
-            return result_ ? result_ : win32::IDOK;
-        }
-        void Close(int id) override {
-            result_ = id;
-            closed_ = true;
-        }
-        void Show(int) override {}
-        void Destroy() override {
-            created_ = false;
-            closed_ = true;
-            items_.clear();
-            order_.clear();
-        }
-        bool IsValid() const override { return created_ && !closed_; }
-        void Pump() override {}
-
-        void SetWindowPos(int x, int y) override {
-            left_ = x;
-            top_ = y;
-        }
-        void SetWindowSize(int w, int h) override {
-            clientW_ = w;
-            clientH_ = h;
-        }
-        void SetActive() override {}
-        int GetLeft() const override { return left_; }
-        int GetTop() const override { return top_; }
-        int GetWidth() const override { return clientW_; }
-        int GetHeight() const override { return clientH_; }
-        DialogRect GetWindowRect() const override {
-            return { left_, top_, left_ + clientW_, top_ + clientH_ };
-        }
-        DialogRect GetClientRect() const override {
-            return { 0, 0, clientW_, clientH_ };
-        }
-        void SetIcon(const DialogImage &) override {}
-        void GetBaseUnits(int &h, int &v) const override {
-            h = baseX_;
-            v = baseY_;
-        }
-        DialogRect MapRect(const DialogRect &r) const override {
-            return { DluToPxX(r.left), DluToPxY(r.top), DluToPxX(r.right),
-                     DluToPxY(r.bottom) };
-        }
-
-        std::string GetItemText(int id) const override {
-            auto *m = Find(id);
-            return m ? m->text : std::string();
-        }
-        void SetItemText(int id, const std::string &text) override {
-            if(auto *m = Find(id))
-                m->text = text;
-        }
-        int GetItemInt(int id) const override {
-            auto *m = Find(id);
-            if(!m)
-                return 0;
-            if(!m->text.empty()) {
-                try {
-                    return std::stoi(m->text);
-                } catch(...) {
-                }
-            }
-            return m->intValue;
-        }
-        void SetItemInt(int id, int value) override {
-            if(auto *m = Find(id)) {
-                m->intValue = value;
-                m->text = std::to_string(value);
-            }
-        }
-        bool GetItemEnabled(int id) const override {
-            auto *m = Find(id);
-            return m ? m->enabled : false;
-        }
-        void SetItemEnabled(int id, bool enabled) override {
-            if(auto *m = Find(id))
-                m->enabled = enabled;
-        }
-        void SetItemFocus(int) override {}
-        void SetItemPos(int id, int x, int y) override {
-            if(auto *m = Find(id)) {
-                m->px = x;
-                m->py = y;
-            }
-        }
-        void SetItemSize(int id, int w, int h) override {
-            if(auto *m = Find(id)) {
-                m->pw = w;
-                m->ph = h;
-            }
-        }
-        DialogRect GetItemRect(int id) const override {
-            auto *m = Find(id);
-            if(!m)
-                return {};
-            return { m->px, m->py, m->px + m->pw, m->py + m->ph };
-        }
-        void SetItemBitmap(int, const DialogImage &) override {}
-        void SetItemLong(int id, int index, long value) override {
-            auto *m = Find(id);
-            if(!m)
-                return;
-            if(index == win32::GWL_STYLE)
-                m->style = static_cast<int>(value);
-            else if(index == win32::GWL_EXSTYLE)
-                m->exStyle = static_cast<int>(value);
-        }
-        long GetItemLong(int id, int index) const override {
-            auto *m = Find(id);
-            if(!m)
-                return 0;
-            if(index == win32::GWL_STYLE)
-                return m->style;
-            if(index == win32::GWL_EXSTYLE)
-                return m->exStyle;
-            return 0;
-        }
-        std::string GetItemClassName(int id) const override {
-            auto *m = Find(id);
-            return m ? m->templ.windowClass : std::string();
-        }
-        bool IsExistentItem(int id) const override {
-            return Find(id) != nullptr;
-        }
-        void LockItemUpdate(int) override {}
-        void UnlockItemUpdate() override {}
-        void InvalidateRect(const DialogRect &, bool) override {}
-        void InvalidateAll(bool) override {}
-
-        long SendItemMessage(int id, unsigned msg, std::uintptr_t wparam,
-                             std::uintptr_t lparam) override {
-            auto *m = Find(id);
-            if(!m)
-                return 0;
-            switch(msg) {
-                case win32::BM_SETCHECK:
-                    SetCheckInternal(id, static_cast<int>(wparam));
-                    return 0;
-                case win32::BM_GETCHECK:
-                    return m->check;
-                case win32::BM_GETSTATE:
-                    return m->check ? win32::BST_CHECKED : 0;
-                case win32::EM_SETSEL:
-                    m->editSelStart = static_cast<int>(wparam);
-                    m->editSelEnd = static_cast<int>(lparam);
-                    return 0;
-                case win32::EM_LIMITTEXT:
-                    m->editLimit = static_cast<int>(wparam);
-                    return 0;
-                case win32::EM_GETLIMITTEXT:
-                    return m->editLimit;
-                case win32::EM_REPLACESEL:
-                    if(lparam) {
-                        const auto *s =
-                            reinterpret_cast<const tjs_char *>(lparam);
-                        m->text = ToU8(ttstr(s));
-                    }
-                    return 0;
-                case win32::LB_ADDSTRING:
-                case win32::CB_ADDSTRING:
-                    m->list.push_back(TextFromPtr(lparam));
-                    return static_cast<long>(m->list.size() - 1);
-                case win32::LB_INSERTSTRING:
-                case win32::CB_INSERTSTRING: {
-                    const int at = wparam < 0
-                        ? static_cast<int>(m->list.size())
-                        : std::min<int>(static_cast<int>(wparam),
-                                        static_cast<int>(m->list.size()));
-                    m->list.insert(m->list.begin() + at, TextFromPtr(lparam));
-                    return at;
-                }
-                case win32::LB_DELETESTRING:
-                case win32::CB_DELETESTRING:
-                    if(wparam < m->list.size()) {
-                        m->list.erase(m->list.begin() + wparam);
-                        if(m->sel >= static_cast<int>(wparam))
-                            --m->sel;
-                    }
-                    return 0;
-                case win32::LB_RESETCONTENT:
-                case win32::CB_RESETCONTENT:
-                    m->list.clear();
-                    m->sel = -1;
-                    return 0;
-                case win32::LB_SETCURSEL:
-                case win32::CB_SETCURSEL:
-                    m->sel = static_cast<int>(wparam);
-                    return 0;
-                case win32::LB_GETCURSEL:
-                case win32::CB_GETCURSEL:
-                    return m->sel;
-                case win32::LB_GETCOUNT:
-                case win32::CB_GETCOUNT:
-                    return static_cast<long>(m->list.size());
-                case win32::LB_GETSEL:
-                    return m->sel == static_cast<int>(wparam) ? 1 : 0;
-                case win32::LB_SETSEL:
-                    if(wparam && lparam < m->list.size())
-                        m->sel = static_cast<int>(lparam);
-                    return 0;
-                case win32::LB_GETTOPINDEX:
-                case win32::CB_GETTOPINDEX:
-                    return 0;
-                case win32::TBM_SETPOS:
-                    m->pos = static_cast<int>(lparam);
-                    return 0;
-                case win32::TBM_GETPOS:
-                    return m->pos;
-                case win32::TBM_SETRANGEMIN:
-                    m->rangeMin = static_cast<int>(wparam);
-                    return 0;
-                case win32::TBM_SETRANGEMAX:
-                    m->rangeMax = static_cast<int>(wparam);
-                    return 0;
-                case win32::TBM_SETTICFREQ:
-                    m->ticFreq = static_cast<int>(wparam);
-                    return 0;
-                case win32::LVM_DELETEALLITEMS:
-                    m->lvRows.clear();
-                    m->lvSel = -1;
-                    return 0;
-                case win32::LVM_DELETECOLUMN:
-                    if(wparam < m->lvColumns.size())
-                        m->lvColumns.erase(m->lvColumns.begin() + wparam);
-                    return 0;
-                case win32::LVM_INSERTCOLUMNW: {
-                    if(lparam) {
-                        const auto *col =
-                            reinterpret_cast<const struct LvColumn *>(lparam);
-                        m->lvColumns.push_back(ToU8(ttstr(col->pszText)));
-                    } else {
-                        m->lvColumns.push_back({});
-                    }
-                    return static_cast<long>(m->lvColumns.size() - 1);
-                }
-                default:
-                    return 0;
-            }
-        }
-
-        bool OpenProgress(const std::string &, int, bool, bool, bool) override {
-            progress_ = true;
-            progressValue_ = 0;
-            progressCanceled_ = false;
-            return true;
-        }
-        void CloseProgress() override { progress_ = false; }
-        void SetProgressValue(double v) override { progressValue_ = v; }
-        double GetProgressValue() const override { return progressValue_; }
-        void SetProgressCanceled(bool b) override { progressCanceled_ = b; }
-        bool GetProgressCanceled() const override { return progressCanceled_; }
-        bool IsProgress() const override { return progress_; }
-
-    private:
-        struct LvColumn {
-            unsigned mask;
-            int fmt;
-            int cx;
-            const tjs_char *pszText;
-            int cchTextMax;
-            int iSubItem;
-            int iImage;
-            int iOrder;
-            int cxMin;
-            int cxDefault;
-            int cxIdeal;
-        };
-
-        int DluToPxX(int dlu) const { return (dlu * baseX_ + 2) / 4; }
-        int DluToPxY(int dlu) const { return (dlu * baseY_ + 4) / 8; }
-        MemoryItem *Find(int id) {
-            auto it = items_.find(id);
-            return it == items_.end() ? nullptr : &it->second;
-        }
-        const MemoryItem *Find(int id) const {
-            auto it = items_.find(id);
-            return it == items_.end() ? nullptr : &it->second;
-        }
-        static std::string TextFromPtr(std::uintptr_t ptr) {
-            if(!ptr)
-                return {};
-            return ToU8(ttstr(reinterpret_cast<const tjs_char *>(ptr)));
-        }
-        void SetCheckInternal(int id, int state) {
-            auto *m = Find(id);
-            if(!m)
-                return;
-            m->check = state ? 1 : 0;
-            if(m->templ.type != ItemType::Radio)
-                return;
-            // Uncheck the other radios in the contiguous group.
-            int pos = -1;
-            for(std::size_t i = 0; i < order_.size(); ++i)
-                if(order_[i] == id) {
-                    pos = static_cast<int>(i);
-                    break;
-                }
-            if(pos < 0)
-                return;
-            for(int i = pos - 1; i >= 0; --i) {
-                auto *other = Find(order_[i]);
-                if(!other || other->templ.type != ItemType::Radio)
-                    break;
-                other->check = 0;
-            }
-            for(std::size_t i = pos + 1; i < order_.size(); ++i) {
-                auto *other = Find(order_[i]);
-                if(!other || other->templ.type != ItemType::Radio)
-                    break;
-                other->check = 0;
-            }
-        }
-
-        DialogTemplate templ_;
-        DialogCallback *callback_ = nullptr;
-        std::unordered_map<int, MemoryItem> items_;
-        std::vector<int> order_;
-        int baseX_ = 8;
-        int baseY_ = 16;
-        int clientW_ = 200;
-        int clientH_ = 200;
-        int left_ = 0;
-        int top_ = 0;
-        int result_ = 0;
-        bool created_ = false;
-        bool closed_ = false;
-        bool progress_ = false;
-        double progressValue_ = 0;
-        bool progressCanceled_ = false;
-    };
-
-    // ------------------------------------------------------------------
     // WIN32Dialog native class
     // ------------------------------------------------------------------
-    class WIN32Dialog : public DialogCallback {
+    class WIN32Dialog : public DialogCallback,
+                        public tTVPContinuousEventCallbackIntf {
     public:
         explicit WIN32Dialog(iTJSDispatch2 *owner = nullptr) {
             if(owner) {
@@ -708,7 +282,6 @@ namespace {
                     templ.items.push_back(item->data);
             }
             self->templ_ = std::move(templ);
-            self->items_ = self->templ_.items;
             return TJS_S_OK;
         }
 
@@ -719,36 +292,46 @@ namespace {
                 ncbInstanceAdaptor<WIN32Dialog>::GetNativeInstance(objthis);
             if(!self)
                 return TJS_E_NATIVECLASSCRASH;
-            try {
-                self->objthis_ = objthis;
-                if(self->opened_)
+            // Callbacks can close, finalize, reopen or invalidate the TJS
+            // object. Keep this particular native dialog alive through Open.
+            if(self->backend_) {
+                if(self->pumping_ && !self->backend_->IsValid())
+                    self->Detach();
+                else
                     TVPThrowExceptionMessage(
                         TJS_W("Dialog is already opened."));
-                if(!PlatformDialogBackendAvailable()) {
+            }
+            std::shared_ptr<DialogBackend> backend;
+            try {
+                if(TVPModalDialogsSuppressed())
+                    backend = std::make_shared<MemoryDialogBackend>();
+                else if(PlatformDialogBackendAvailable())
+                    backend = CreatePlatformDialogBackend();
+                else
                     TVPThrowExceptionMessage(TJS_W(
                         "win32dialog: platform backend is not implemented"));
-                }
-                if(TVPModalDialogsSuppressed())
-                    self->backend_ = std::make_unique<MemoryDialogBackend>();
-                else
-                    self->backend_ = CreatePlatformDialogBackend();
-                if(!self->backend_ ||
-                   !self->backend_->Create(self->templ_, self))
+                if(!backend || !backend->Create(self->templ_, self))
                     TVPThrowExceptionMessage(
                         TJS_W("win32dialog: failed to create dialog"));
-                self->opened_ = true;
-                self->closed_ = false;
-                self->closeResult_ = 0;
+                self->objthis_ = objthis;
+                self->backend_ = backend;
                 const bool modeless = self->modeless_;
-                const int r = self->backend_->Open(modeless);
-                if(modeless) {
-                    if(result)
-                        *result = static_cast<tjs_int32>(r);
-                    return TJS_S_OK;
+                int r;
+                try {
+                    r = backend->Open(modeless);
+                    if(IsCurrent(objthis, backend)) {
+                        if(modeless && backend->IsValid()) {
+                            TVPAddContinuousEventHook(self);
+                            self->pumping_ = true;
+                        } else {
+                            self->Detach();
+                        }
+                    }
+                } catch(...) {
+                    if(IsCurrent(objthis, backend))
+                        self->Detach();
+                    throw;
                 }
-                self->opened_ = false;
-                self->backend_->Destroy();
-                self->backend_.reset();
                 if(result)
                     *result = static_cast<tjs_int32>(r);
                 return TJS_S_OK;
@@ -792,21 +375,19 @@ namespace {
             const std::uintptr_t wp = numparams > 2
                 ? static_cast<std::uintptr_t>(param[2]->AsInteger())
                 : 0;
-            bool isstr = false;
+            const bool isString =
+                numparams > 3 && param[3]->Type() == tvtString;
+            std::string text;
             std::uintptr_t lp = 0;
-            if(numparams > 3) {
-                if(param[3]->Type() == tvtString) {
-                    isstr = true;
-                    lp =
-                        reinterpret_cast<std::uintptr_t>(param[3]->GetString());
-                } else {
-                    lp = static_cast<std::uintptr_t>(param[3]->AsInteger());
-                }
-            }
-            long r = 0;
-            if(self->backend_)
-                r = self->backend_->SendItemMessage(id, msg, wp, lp);
-            (void)isstr;
+            if(isString)
+                text = ToU8(ttstr(*param[3]));
+            else if(numparams > 3)
+                lp = static_cast<std::uintptr_t>(param[3]->AsInteger());
+            const auto backend = self->backend_;
+            const long r = backend
+                ? backend->SendItemMessage(id, msg, wp, lp,
+                                           isString ? &text : nullptr)
+                : 0;
             if(result)
                 *result = static_cast<tjs_int64>(r);
             return TJS_S_OK;
@@ -887,25 +468,31 @@ namespace {
         }
 
         // ---- dialog lifecycle ----
-        void close(tjs_int id) {
-            closeResult_ = id;
-            closed_ = true;
-            if(!backend_)
+        void OnContinuousCallback(tjs_uint64) override {
+            const auto backend = backend_;
+            auto *obj = objthis_;
+            tTJSVariant pin(obj, obj);
+            try {
+                backend->Pump();
+            } catch(const std::exception &e) {
+                if(IsCurrent(obj, backend))
+                    Detach();
+                TVPAddLog(
+                    ttstr(TJS_W("win32dialog: event processing failed: ")) +
+                    ttstr(e.what()));
                 return;
-            backend_->Close(id);
-            if(modeless_) {
-                backend_->Destroy();
-                backend_.reset();
-                opened_ = false;
             }
+            if(!backend->IsValid() && IsCurrent(obj, backend))
+                Detach();
+        }
+        void close(tjs_int id) {
+            if(auto backend = backend_)
+                backend->Close(id);
+            // Defer modeless destruction until Pump returns. A native event
+            // handler may still be using its controls after onCommand.
         }
         void finalize() {
-            if(backend_) {
-                backend_->Destroy();
-                backend_.reset();
-            }
-            opened_ = false;
-            objthis_ = nullptr;
+            Detach();
             if(owner_) {
                 owner_->Release();
                 owner_ = nullptr;
@@ -1108,20 +695,38 @@ namespace {
 
         // ---- template/state ----
         DialogTemplate templ_;
-        std::vector<DialogItemTemplate> items_;
-        std::unique_ptr<DialogBackend> backend_;
+        std::shared_ptr<DialogBackend> backend_;
         iTJSDispatch2 *objthis_ = nullptr;
         iTJSDispatch2 *owner_ = nullptr;
         bool modeless_ = false;
-        bool opened_ = false;
-        bool closed_ = false;
-        int closeResult_ = 0;
+        bool pumping_ = false;
         int left_ = 0;
         int top_ = 0;
         int width_ = 200;
         int height_ = 200;
 
     private:
+        static bool IsCurrent(iTJSDispatch2 *obj,
+                              const std::shared_ptr<DialogBackend> &backend) {
+            auto *current =
+                ncbInstanceAdaptor<WIN32Dialog>::GetNativeInstance(obj);
+            return current && current->backend_ == backend;
+        }
+
+        void Detach() {
+            if(pumping_) {
+                TVPRemoveContinuousEventHook(this);
+                pumping_ = false;
+            }
+            objthis_ = nullptr;
+            auto backend = std::move(backend_);
+            if(backend) {
+                if(backend->IsValid())
+                    backend->Close(win32::IDCANCEL);
+                backend->Destroy();
+            }
+        }
+
         static tTJSVariant RectToVariant(const DialogRect &r) {
             iTJSDispatch2 *dict = TJSCreateDictionaryObject();
             tTJSVariant val;
@@ -1192,32 +797,9 @@ namespace {
                    reinterpret_cast<iTJSNativeInstance **>(&layer))) ||
                !layer || !layer->GetHasImage())
                 return false;
-            const int w = static_cast<int>(layer->GetImageWidth());
-            const int h = static_cast<int>(layer->GetImageHeight());
-            if(w <= 0 || h <= 0)
-                return false;
-            const void *buf = layer->GetMainImagePixelBuffer();
-            const int pitch = layer->GetMainImagePixelBufferPitch();
-            if(!buf || pitch <= 0)
-                return false;
-            img.width = w;
-            img.height = h;
-            img.rgba.resize(static_cast<std::size_t>(w) * h * 4);
-            for(int y = 0; y < h; ++y) {
-                const auto *src = reinterpret_cast<const std::uint8_t *>(
-                    static_cast<const std::uint8_t *>(buf) +
-                    static_cast<std::size_t>(y) * pitch);
-                auto *dst =
-                    img.rgba.data() + static_cast<std::size_t>(y) * w * 4;
-                for(int x = 0; x < w; ++x) {
-                    // Engine main image pixels are BGRA (or Gray for 8bpp).
-                    dst[x * 4 + 0] = src[x * 4 + 2];
-                    dst[x * 4 + 1] = src[x * 4 + 1];
-                    dst[x * 4 + 2] = src[x * 4 + 0];
-                    dst[x * 4 + 3] = src[x * 4 + 3];
-                }
-            }
-            return true;
+            const auto *image = layer->GetMainImage();
+            return image &&
+                CopyDialogImage(*image, layer->GetType() == ltOpaque, img);
         }
     };
 
@@ -1335,7 +917,8 @@ NCB_REGISTER_CLASS(WIN32Dialog) {
     Method(TJS_W("getScrollInfo"), &Class::getScrollInfo);
     Method(TJS_W("setScrollInfo"), &Class::setScrollInfo);
 
-#define XI(name, value) Variant(TJS_W(#name), value, 0);
+// On LP64 platforms tTVInteger can be long, while the table uses LL literals.
+#define XI(name, value) Variant(TJS_W(#name), static_cast<tjs_int64>(value), 0);
 #define XS(name, value) Variant(TJS_W(#name), TJS_W(value), 0);
 #include "Win32DialogConstants.inc"
 #undef XI
