@@ -43,6 +43,7 @@
 #endif
 #include "FontImpl.h"
 #include "FontImageCache.h"
+#include "StorageImpl.h"
 
 #include "StringUtil.h"
 
@@ -78,11 +79,17 @@ namespace {
     LoadSharedFontImage(const TVPFontCacheIdentity &identity,
                         const ttstr &fontname, tTJSBinaryStream *stream) {
         tTVPFontImageCache &cache = GetFontImageCache();
-        const std::string key =
-            MakeFontImageCacheKey(identity.Path.AsU8String(),
-                                  identity.NativePath, identity.Generation);
-        if(auto cached = cache.Find(key))
-            return cached;
+        // 归档及虚拟流没有可靠的文件版本，不跨 Face 复用旧内容。
+        std::string key;
+        if(auto *file = dynamic_cast<tTVPLocalFileStream *>(stream)) {
+            key = MakeLocalFontImageCacheKey(
+                identity.Path.AsU8String(), identity.NativePath,
+                identity.Generation, file->GetHandle());
+            if(!key.empty()) {
+                if(auto cached = cache.Find(key))
+                    return cached;
+            }
+        }
         const tjs_uint64 size = stream->GetSize();
         if(size > 0x7fffffffULL)
             TVPThrowExceptionMessage(TVPCannotOpenFontFile, fontname);
@@ -93,7 +100,7 @@ namespace {
         if(size == 0)
             return image;
         stream->ReadBuffer(image->data(), static_cast<tjs_uint>(size));
-        return cache.Admit(key, image);
+        return key.empty() ? image : cache.Admit(key, image);
     }
 } // namespace
 

@@ -38,6 +38,12 @@ inline std::string MakeFontImageCacheKey(const std::string &storagePath,
     return key;
 }
 
+// 使用已打开的文件描述符，避免路径被替换后把旧文件内容记到新版本下。
+// 无法确认版本时返回空键，调用方只在本次 Face 生命周期中持有镜像。
+std::string MakeLocalFontImageCacheKey(const std::string &storagePath,
+                                       const std::string &nativePath,
+                                       std::uint64_t generation, int fd);
+
 class tTVPFontImageCache {
 public:
     using Image = std::shared_ptr<const std::vector<unsigned char>>;

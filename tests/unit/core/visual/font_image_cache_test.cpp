@@ -2,7 +2,12 @@
 
 #include "FontImageCache.h"
 
+#include "TVPPlatform.h"
+
+#include <chrono>
+#include <cstdio>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <vector>
 
@@ -117,4 +122,46 @@ TEST_CASE("font image cache defaults stay bounded and ignore null or duplicate",
     REQUIRE(cache.Admit("same", second).get() == first.get());
     REQUIRE(cache.CachedEntryCount() == 1);
     REQUIRE(cache.CachedBytes() == 10);
+}
+
+TEST_CASE("font image cache checks the open file version on every lookup",
+          "[font][cache]") {
+    namespace fs = std::filesystem;
+    REQUIRE(MakeLocalFontImageCacheKey("probe.ttf", "", 1, -1).empty());
+
+    // 在测试工作目录创建独占夹具，避免依赖系统字体或修改真实资源。
+    const auto path =
+        "font-image-" +
+        std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()) +
+        ".tmp";
+    auto *created = std::fopen(path.c_str(), "wbx");
+    REQUIRE(created != nullptr);
+    struct Cleanup {
+        const std::string &path;
+        ~Cleanup() { std::remove(path.c_str()); }
+    } cleanup{ path };
+    std::fclose(created);
+
+    auto key = [&]() {
+        std::unique_ptr<std::FILE, decltype(&std::fclose)> file(
+            std::fopen(path.c_str(), "rb"), &std::fclose);
+        REQUIRE(file != nullptr);
+#if defined(TVP_PLATFORM_WINDOWS)
+        int fd = _fileno(file.get());
+#else
+        int fd = fileno(file.get());
+#endif
+        return MakeLocalFontImageCacheKey(path, "", 1, fd);
+    };
+    fs::resize_file(path, 8);
+    const auto first = key();
+    REQUIRE_FALSE(first.empty());
+    REQUIRE(key() == first);
+    const auto modified = fs::last_write_time(path);
+    fs::last_write_time(path, modified - std::chrono::seconds(10));
+    REQUIRE(key() != first);
+    fs::resize_file(path, 16);
+    fs::last_write_time(path, modified);
+    REQUIRE(key() != first);
 }
