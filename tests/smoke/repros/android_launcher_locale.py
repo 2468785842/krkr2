@@ -2,15 +2,19 @@
 
 import argparse
 from collections import Counter
+from pathlib import Path
 import re
 import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
+from console_io import ensure_utf8_console  # noqa: E402
+
 
 def main():
-    sys.stdout.reconfigure(encoding="utf-8")
+    ensure_utf8_console()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True)
     parser.add_argument("--package", default="org.github.krkr2")
