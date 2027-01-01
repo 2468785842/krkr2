@@ -45,6 +45,21 @@ class UpdateReleaseTest {
     }
 
     @Test
+    fun notesComeFromTheSelectedChannelAndAreBounded() {
+        val list = JSONArray()
+            .put(release("2.2.0").put("body", "Stable notes"))
+            .put(release("2.3.0-preview.1").put("body", "Preview notes"))
+            .put(release("2.4.0").put("draft", true).put("body", "Draft notes"))
+        assertEquals("Stable notes", selectUpdate(list, "2.1.0", false, abis)?.notes)
+        assertEquals("Preview notes", selectUpdate(list, "2.1.0", true, abis)?.notes)
+        val large = release("2.3.0").put("body", "x".repeat(20_000))
+        assertEquals(16_384, selectUpdate(JSONArray().put(large), "2.1.0", true, abis)?.notes?.length)
+        assertEquals("", selectUpdate(JSONArray().put(release("2.3.0")), "2.1.0", true, abis)?.notes)
+        val noBody = release("2.3.0").put("body", JSONObject.NULL)
+        assertEquals("", selectUpdate(JSONArray().put(noBody), "2.1.0", true, abis)?.notes)
+    }
+
+    @Test
     fun selectsFirstSupportedAbiAndRejectsOtherPackages() {
         val list = JSONArray().put(release("2.1.1"))
         assertEquals(abis.first(), selectUpdate(list, "2.1.0", false, abis)?.abi)

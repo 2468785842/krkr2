@@ -106,6 +106,11 @@ internal fun UpdateDialog(activity: LauncherActivity, model: UpdateModel, state:
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(message)
                 when (state) {
+                    is UpdateState.Available -> if (state.release.notes.isNotBlank()) {
+                        Text(stringResource(R.string.changelog), style = MaterialTheme.typography.titleSmall)
+                        Text(state.release.notes, Modifier.heightIn(max = 280.dp)
+                            .verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall)
+                    } else Unit
                     UpdateState.Checking -> LinearProgressIndicator(Modifier.fillMaxWidth())
                     is UpdateState.Downloading -> LinearProgressIndicator(
                         progress = { state.percent / 100f }, modifier = Modifier.fillMaxWidth())

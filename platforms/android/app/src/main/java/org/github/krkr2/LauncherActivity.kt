@@ -7,6 +7,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
@@ -29,6 +31,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModelProvider
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -46,7 +50,11 @@ import java.util.Locale
 class LauncherActivity : AppCompatActivity() {
     private var library: GameLibrary? = null
     lateinit var settings: LauncherSettings
+    // AppCompat can update Resources in place without dispatching the change
+    // to the Compose view on API 32 and below. Publish a distinct snapshot.
+    internal val launcherConfiguration = mutableStateOf(Configuration())
     internal val settingsRevision = mutableIntStateOf(0)
+    internal val updates by lazy { ViewModelProvider(this)[UpdateModel::class.java] }
 
     private var pendingStorageAction: (() -> Unit)? = null
     private var storageDialog: AlertDialog? = null
@@ -82,6 +90,15 @@ class LauncherActivity : AppCompatActivity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        // Let Compose draw behind the system bars. NavigationBar/Scaffold
+        // supply their own safe insets rather than a second solid system strip.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.isNavigationBarContrastEnforced = false
+            window.isStatusBarContrastEnforced = false
+        }
         pendingDiagnosticsDirectory = state?.getString("diagnosticDirectory").orEmpty()
         pendingDiagnosticsJson = state?.getString("diagnosticJson") ?: "{}"
         try {
@@ -100,6 +117,7 @@ class LauncherActivity : AppCompatActivity() {
         val library = ViewModelProvider(this)[GameLibrary::class.java]
         this.library = library
         recent.value = getPreferences(MODE_PRIVATE).getString("recentPath", null)
+        launcherConfiguration.value = Configuration(resources.configuration)
         installLibrary(this, library)
         library.error().observe(this) { error ->
             if (error != null) {
@@ -117,10 +135,22 @@ class LauncherActivity : AppCompatActivity() {
         // The independent :game process can replace or delete a game config.
         settingsRevision.intValue++
         launching = false
+        if (::settings.isInitialized) updates.checkAutomatically()
         if (pendingStorageAction != null && hasStorageAccess(this)) {
             val action = pendingStorageAction
             pendingStorageAction = null
             action?.invoke()
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        launcherConfiguration.value = Configuration(resources.configuration)
+        // API 33+ also permits language changes from Android Settings.
+        // Preserve the launcher and its Compose state across locale changes,
+        // and mirror the selection (including system default) for :game.
+        if (Build.VERSION.SDK_INT >= 33) {
+            appPreferences().edit().putString(KrkrApplication.KEY_LANGUAGE, appLanguage()).apply()
         }
     }
 
@@ -324,8 +354,8 @@ class LauncherActivity : AppCompatActivity() {
             try {
                 val manager = getSystemService(LocaleManager::class.java)
                 val locales: LocaleList? = manager?.applicationLocales
-                if (locales != null && !locales.isEmpty) {
-                    return AppAppearance.canonicalLanguage(locales[0].toLanguageTag())
+                if (locales != null) {
+                    return if (locales.isEmpty) "" else AppAppearance.canonicalLanguage(locales[0].toLanguageTag())
                 }
             } catch (_: RuntimeException) {
             }
@@ -335,6 +365,7 @@ class LauncherActivity : AppCompatActivity() {
 
     fun setAppLanguage(tag: String?) {
         val language = AppAppearance.canonicalLanguage(tag)
+        if (language == appLanguage()) return
         appPreferences().edit().putString(KrkrApplication.KEY_LANGUAGE, language).apply()
         KrkrApplication.applyLanguage(language)
     }

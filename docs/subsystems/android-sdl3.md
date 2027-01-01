@@ -19,7 +19,12 @@ Surface、触摸、物理键盘、IME 和手柄事件接入共享宿主。
 （中文统一传 `zh_cn`，英语传 `en_us`，日语/韩语传 `ja_jp`/`ko_kr`）；
 核心内嵌 `en_us`、`zh_cn`、`ja_jp`、`ko_kr` 文案表，其余语言回退英语。
 游戏进程的 `GameActivity` 会按应用语言与主题覆盖资源配置，加载页和原生对话框
-因此与启动器使用同一语言及亮色/深色主题。
+因此与启动器使用同一语言及亮色/深色主题。启动器处理 locale/layoutDirection 配置变化，
+不为应用内语言切换重建 Activity。LauncherActivity 将资源配置的副本传给 Compose 的
+`LocalConfiguration`，使 AppCompat 原地更新资源时，标题、内容和导航栏一起刷新并保持当前页面。
+API 33 及以上冷启动也会将系统「跟随系统」同步到游戏进程使用的偏好。启动器使用透明系统栏及
+Compose 的安全区布局，系统栏图标随主题调整。GameActivity 的初始窗口为全屏主题，
+SDL Java 层在首次布局前同步应用全屏样式，之后保留 SDL 自身的窗口及输入状态处理。
 游戏库和收藏页都支持英语、简体中文、日语和韩语文案；冷启动读取索引期间显示加载指示。
 收藏页为空且库中已有游戏时显示居中的收藏图标与文案；库为空时显示添加扫描路径引导。
 应用使用「所有文件访问权限」（`MANAGE_EXTERNAL_STORAGE`）直接访问共享存储中的游戏目录，
@@ -132,6 +137,10 @@ Android 专有的 `setting_<id>` 字符串和 `engineArguments` 保存在可选�
 「更新设置」保存稳定版或含预览版的渠道，以及 GitHub 直链或自定义 HTTPS 代理前缀。
 「检查更新」直接请求 GitHub 官方 Releases API，稳定版读 latest，预览渠道在最近 100 项中
 比较稳定版、RC 与 preview，忽略草稿、无效标签和不高于本机的版本。
+全局设置默认开启「自动检查更新」：启动器进入前台时最多每 24 小时尝试一次，
+时间戳持久化（包括请求失败），手动检查不受限制；自动检查只有找到可用新版才提示，
+不会在启动时显示进度或请求失败弹窗，也不会自动下载安装。版本提示展示 GitHub Release
+更新日志（纯文本、最多 16384 字符）。关闭自动检查不影响手动入口。
 按设备 ABI 选择对应 APK，点击「下载并安装」后在应用内下载，可查看进度和取消。
 自定义前缀只用于下载，格式为前缀加斜杠再接完整 GitHub APK 网址。
 
@@ -162,6 +171,10 @@ Android 专有的 `setting_<id>` 字符串和 `engineArguments` 保存在可选�
 诊断信息只在本机保存，由用户主动打开 Issue 或分享 ZIP，不会自动上传。
 
 ## 构建 APK
+
+设备回归使用英文系统、竖屏、全新安装的测试包（首屏可见扫描路径、应用语言及显示分组）。
+解锁后运行 `python tests/smoke/repros/android_launcher_locale.py --serial <设备序列号>`，
+独立调试包另加 `--package <应用ID>`。测试依次切换简中、日语、跟随系统，检查页面各区域及 Activity 身份。
 
 准备 JDK 17、Android SDK 35、Build Tools 35.0.0、NDK 28.0.13004108、
 Android SDK CMake 3.31.1 和已 bootstrap 的 vcpkg。Linux 依赖包括 Python、Bison、

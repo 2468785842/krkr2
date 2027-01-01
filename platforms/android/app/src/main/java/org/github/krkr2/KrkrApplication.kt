@@ -21,12 +21,12 @@ class KrkrApplication : Application() {
             try {
                 val manager = getSystemService(LocaleManager::class.java)
                 val locales: LocaleList = manager?.applicationLocales ?: return language
-                if (!locales.isEmpty) {
-                    val systemTag = AppAppearance.canonicalLanguage(locales[0].toLanguageTag())
-                    if (systemTag.isNotEmpty() && systemTag != language) {
-                        language = systemTag
-                        appPreferences().edit().putString(KEY_LANGUAGE, language).apply()
-                    }
+                // Empty means the user reset the app to the system language
+                // while the launcher was stopped. Clear the :game override too.
+                val systemTag = if (locales.isEmpty) "" else AppAppearance.canonicalLanguage(locales[0].toLanguageTag())
+                if (systemTag != language) {
+                    language = systemTag
+                    appPreferences().edit().putString(KEY_LANGUAGE, language).apply()
                 }
             } catch (_: RuntimeException) {
             }

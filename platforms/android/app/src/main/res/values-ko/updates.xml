@@ -1,4 +1,6 @@
 <resources>
+    <string name="update_auto_check">자동 업데이트 확인</string>
+    <string name="update_auto_check_hint">앱 시작 시 24시간마다 최대 한 번 확인합니다. 업데이트에는 사용자 확인이 필요합니다.</string>
     <string name="update_options">업데이트 설정</string>
     <string name="update_channel">업데이트 채널</string>
     <string name="update_stable">안정 버전</string>

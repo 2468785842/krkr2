@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.CircleShape
@@ -27,7 +28,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.view.WindowCompat
+import android.graphics.drawable.ColorDrawable
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -41,8 +46,22 @@ import java.io.File
 
 fun installLibrary(activity: LauncherActivity, library: GameLibrary) {
     activity.setContent {
-        KrkrTheme {
-            LibraryScreen(activity, library)
+        CompositionLocalProvider(LocalConfiguration provides activity.launcherConfiguration.value) {
+            val dark = isSystemInDarkTheme()
+            KrkrTheme(darkTheme = dark) {
+                val windowColor = MaterialTheme.colorScheme.surface.toArgb()
+                SideEffect {
+                    val window = activity.window
+                    window.setBackgroundDrawable(ColorDrawable(windowColor))
+                    WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = !dark
+                        isAppearanceLightNavigationBars = !dark
+                    }
+                }
+                LibraryScreen(activity, library)
+                // The updater belongs to the whole launcher, not to the About tab.
+                activity.updates.state?.let { UpdateDialog(activity, activity.updates, it) }
+            }
         }
     }
 }
@@ -153,7 +172,7 @@ private fun LibraryScreen(activity: LauncherActivity, library: GameLibrary) {
             }
         }
     ) { padding ->
-        val body = Modifier.fillMaxSize().padding(padding)
+        val body = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)
         if (about) {
             AboutScreen(activity, body)
         } else if (selected != null || tab == 2) {
