@@ -31,6 +31,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModelProvider
@@ -49,6 +50,9 @@ import java.util.Locale
 class LauncherActivity : AppCompatActivity() {
     private var library: GameLibrary? = null
     lateinit var settings: LauncherSettings
+    // AppCompat can update Resources in place without dispatching the change
+    // to the Compose view on API 32 and below. Publish a distinct snapshot.
+    internal val launcherConfiguration = mutableStateOf(Configuration())
     internal val settingsRevision = mutableIntStateOf(0)
     internal val updates by lazy { ViewModelProvider(this)[UpdateModel::class.java] }
 
@@ -113,6 +117,7 @@ class LauncherActivity : AppCompatActivity() {
         val library = ViewModelProvider(this)[GameLibrary::class.java]
         this.library = library
         recent.value = getPreferences(MODE_PRIVATE).getString("recentPath", null)
+        launcherConfiguration.value = Configuration(resources.configuration)
         installLibrary(this, library)
         library.error().observe(this) { error ->
             if (error != null) {
@@ -140,6 +145,7 @@ class LauncherActivity : AppCompatActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        launcherConfiguration.value = Configuration(resources.configuration)
         // API 33+ also permits language changes from Android Settings.
         // Preserve the launcher and its Compose state across locale changes,
         // and mirror the selection (including system default) for :game.

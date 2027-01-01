@@ -20,7 +20,9 @@ Surface、触摸、物理键盘、IME 和手柄事件接入共享宿主。
 核心内嵌 `en_us`、`zh_cn`、`ja_jp`、`ko_kr` 文案表，其余语言回退英语。
 游戏进程的 `GameActivity` 会按应用语言与主题覆盖资源配置，加载页和原生对话框
 因此与启动器使用同一语言及亮色/深色主题。启动器处理 locale/layoutDirection 配置变化，
-不为应用内语言切换重建 Activity；Compose 更新资源并保持当前页面。启动器使用透明系统栏及
+不为应用内语言切换重建 Activity。LauncherActivity 将资源配置的副本传给 Compose 的
+`LocalConfiguration`，使 AppCompat 原地更新资源时，标题、内容和导航栏一起刷新并保持当前页面。
+API 33 及以上冷启动也会将系统「跟随系统」同步到游戏进程使用的偏好。启动器使用透明系统栏及
 Compose 的安全区布局，系统栏图标随主题调整。GameActivity 的初始窗口为全屏主题，
 SDL Java 层在首次布局前同步应用全屏样式，之后保留 SDL 自身的窗口及输入状态处理。
 游戏库和收藏页都支持英语、简体中文、日语和韩语文案；冷启动读取索引期间显示加载指示。
@@ -169,6 +171,10 @@ Android 专有的 `setting_<id>` 字符串和 `engineArguments` 保存在可选�
 诊断信息只在本机保存，由用户主动打开 Issue 或分享 ZIP，不会自动上传。
 
 ## 构建 APK
+
+设备回归使用英文系统、竖屏、全新安装的测试包（首屏可见扫描路径、应用语言及显示分组）。
+解锁后运行 `python tests/smoke/repros/android_launcher_locale.py --serial <设备序列号>`，
+独立调试包另加 `--package <应用ID>`。测试依次切换简中、日语、跟随系统，检查页面各区域及 Activity 身份。
 
 准备 JDK 17、Android SDK 35、Build Tools 35.0.0、NDK 28.0.13004108、
 Android SDK CMake 3.31.1 和已 bootstrap 的 vcpkg。Linux 依赖包括 Python、Bison、
