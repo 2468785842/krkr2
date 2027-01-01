@@ -608,7 +608,7 @@ namespace TJS // following is in the namespace
         }
 
         auto *dat = static_cast<of_data *>(data);
-        dat->func(ttstr{buf}.c_str(), dat->funcdata);
+        dat->func(ttstr{ buf }.c_str(), dat->funcdata);
     }
 
     void tTJSInterCodeContext::_output_func_src(const tjs_char *msg,
@@ -622,7 +622,7 @@ namespace TJS // following is in the namespace
         else
             buf = fmt::format("#{} {}", c_name, c_msg);
         auto *dat = static_cast<of_data *>(data);
-        dat->func(ttstr{buf}.c_str(), dat->funcdata);
+        dat->func(ttstr{ buf }.c_str(), dat->funcdata);
     }
 
     //---------------------------------------------------------------------------
