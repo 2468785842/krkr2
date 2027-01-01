@@ -25,8 +25,9 @@ struct TVPFontCacheIdentity {
     std::string NativePath;
     TVPFontMappingGeneration Generation = 0;
 };
-bool TVPResolveFontCacheIdentity(const ttstr &fontname,
-                                 TVPFontCacheIdentity &identity);
+// 一次解析同时拿到资源身份和流，避免映射并发变化时身份与实际打开的文件不一致。
+tTJSBinaryStream *TVPCreateFontStream(const ttstr &fontname,
+                                      TVPFontCacheIdentity &identity);
 
 //---------------------------------------------------------------------------
 // 字体系统就绪化（FontSystem + 光栅器）

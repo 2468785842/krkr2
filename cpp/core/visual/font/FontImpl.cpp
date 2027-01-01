@@ -9,6 +9,7 @@
 #include "MsgIntf.h"
 #include <map>
 #include <atomic>
+#include <mutex>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -29,6 +30,7 @@
 #include "SystemFonts.h"
 
 tTJSHashTable<ttstr, TVPFontNamePathInfo, tTVPttstrHash> TVPFontNames;
+static std::mutex TVPFontNameMappingMutex;
 static std::atomic<TVPFontMappingGeneration> TVPFontMappingGenerationCounter{
     0
 };
@@ -40,6 +42,7 @@ TVPFontMappingGeneration TVPGetFontMappingGeneration() {
 
 static void TVPAddFontNameMapping(const ttstr &fontname,
                                   const TVPFontNamePathInfo &info) {
+    std::lock_guard<std::mutex> lock(TVPFontNameMappingMutex);
     TVPFontNames.Add(fontname, info);
     TVPFontMappingGenerationCounter.fetch_add(1, std::memory_order_release);
 }
@@ -263,21 +266,8 @@ static TVPFontNamePathInfo *TVPResolveFontNamePath(const ttstr &fontname) {
     return info;
 }
 
-tTJSBinaryStream *TVPCreateFontStream(const ttstr &fontname) {
-    TVPFontNamePathInfo *info = TVPResolveFontNamePath(fontname);
-    if(!info)
-        return nullptr;
-    if(!info->NativePath.empty()) {
-        ttstr nativePath;
-        if(!TVPEncodeUTF8ToUTF16(nativePath, info->NativePath))
-            return nullptr;
-        return new tTVPLocalFileStream(nativePath, nativePath, TJS_BS_READ);
-    }
-    return TVPCreateBinaryStreamForRead(info->Path, TJS_W(""));
-}
-
-bool TVPResolveFontCacheIdentity(const ttstr &fontname,
-                                 TVPFontCacheIdentity &identity) {
+static bool TVPResolveFontCacheIdentityLocked(const ttstr &fontname,
+                                              TVPFontCacheIdentity &identity) {
     TVPFontNamePathInfo *info = TVPResolveFontNamePath(fontname);
     if(!info)
         return false;
@@ -285,6 +275,37 @@ bool TVPResolveFontCacheIdentity(const ttstr &fontname,
     identity.NativePath = info->NativePath;
     identity.Generation = TVPGetFontMappingGeneration();
     return true;
+}
+
+static tTJSBinaryStream *
+TVPCreateFontStreamFromIdentity(const TVPFontCacheIdentity &identity) {
+    if(!identity.NativePath.empty()) {
+        ttstr nativePath;
+        if(!TVPEncodeUTF8ToUTF16(nativePath, identity.NativePath))
+            return nullptr;
+        return new tTVPLocalFileStream(nativePath, nativePath, TJS_BS_READ);
+    }
+    return TVPCreateBinaryStreamForRead(identity.Path, TJS_W(""));
+}
+
+tTJSBinaryStream *TVPCreateFontStream(const ttstr &fontname) {
+    TVPFontCacheIdentity identity;
+    {
+        std::lock_guard<std::mutex> lock(TVPFontNameMappingMutex);
+        if(!TVPResolveFontCacheIdentityLocked(fontname, identity))
+            return nullptr;
+    }
+    return TVPCreateFontStreamFromIdentity(identity);
+}
+
+tTJSBinaryStream *TVPCreateFontStream(const ttstr &fontname,
+                                      TVPFontCacheIdentity &identity) {
+    {
+        std::lock_guard<std::mutex> lock(TVPFontNameMappingMutex);
+        if(!TVPResolveFontCacheIdentityLocked(fontname, identity))
+            return nullptr;
+    }
+    return TVPCreateFontStreamFromIdentity(identity);
 }
 
 //---------------------------------------------------------------------------

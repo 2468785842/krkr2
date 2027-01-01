@@ -63,16 +63,6 @@ void TVPUninitializeFreeFont() {
 
 //---------------------------------------------------------------------------
 namespace {
-    std::string MakeFontImageCacheKey(const TVPFontCacheIdentity &identity) {
-        std::string key = identity.NativePath.empty() ? std::string("storage:")
-                                                      : std::string("native:");
-        key += identity.NativePath.empty() ? identity.Path.AsU8String()
-                                           : identity.NativePath;
-        key += '#';
-        key += std::to_string(identity.Generation);
-        return key;
-    }
-
     tTVPFontImageCache &GetFontImageCache() {
         static tTVPFontImageCache cache;
         return cache;
@@ -88,8 +78,10 @@ namespace {
     LoadSharedFontImage(const TVPFontCacheIdentity &identity,
                         const ttstr &fontname, tTJSBinaryStream *stream) {
         tTVPFontImageCache &cache = GetFontImageCache();
-        const std::string key = MakeFontImageCacheKey(identity);
-        if(auto cached = cache.Find(key, identity.Generation))
+        const std::string key =
+            MakeFontImageCacheKey(identity.Path.AsU8String(),
+                                  identity.NativePath, identity.Generation);
+        if(auto cached = cache.Find(key))
             return cached;
         const tjs_uint64 size = stream->GetSize();
         if(size > 0x7fffffffULL)
@@ -101,7 +93,7 @@ namespace {
         if(size == 0)
             return image;
         stream->ReadBuffer(image->data(), static_cast<tjs_uint>(size));
-        return cache.Admit(key, identity.Generation, image);
+        return cache.Admit(key, image);
     }
 } // namespace
 
@@ -152,9 +144,8 @@ tGenericFreeTypeFace::tGenericFreeTypeFace(const ttstr &fontname,
     memset(&Stream, 0, sizeof(Stream));
 
     TVPFontCacheIdentity identity;
-    std::unique_ptr<tTJSBinaryStream> stream;
-    if(TVPResolveFontCacheIdentity(fontname, identity))
-        stream.reset(TVPCreateFontStream(fontname));
+    std::unique_ptr<tTJSBinaryStream> stream(
+        TVPCreateFontStream(fontname, identity));
     if(!stream)
         TVPThrowExceptionMessage(TVPCannotOpenFontFile, fontname);
 
@@ -182,9 +173,15 @@ tGenericFreeTypeFace::tGenericFreeTypeFace(const ttstr &fontname,
     // Face をそれぞれ開き、Face名を取得して FaceNames に格納する
     tjs_uint face_num = 1;
 
-    FT_Face face = nullptr;
-
     for(tjs_uint i = 0; i < face_num; i++) {
+        FT_Face face = nullptr;
+        struct FaceGuard {
+            FT_Face *Face;
+            ~FaceGuard() {
+                if(*Face)
+                    FT_Done_Face(*Face);
+            }
+        } guard{ &face };
         if(!OpenFaceByIndex(i, face)) {
             FaceNames.push_back(ttstr());
         } else {
@@ -195,9 +192,6 @@ tGenericFreeTypeFace::tGenericFreeTypeFace(const ttstr &fontname,
             face_num = face->num_faces;
         }
     }
-
-    if(face)
-        FT_Done_Face(face), face = nullptr;
 
     // FreeType エンジンでファイルを開こうとしてみる
     tjs_uint index = TVP_GET_FACE_INDEX_FROM_OPTIONS(options);

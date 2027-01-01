@@ -28,6 +28,16 @@
 //   場合や単体で上限を超えるフォントはキャッシュに入れず、その Face にだけ
 //   イメージを返す。呼び出し側が保持している間は use_count() が増えるため、
 //   キャッシュ側から勝手に破棄されることはない。
+inline std::string MakeFontImageCacheKey(const std::string &storagePath,
+                                         const std::string &nativePath,
+                                         std::uint64_t generation) {
+    std::string key = nativePath.empty() ? "storage:" : "native:";
+    key += nativePath.empty() ? storagePath : nativePath;
+    key += '#';
+    key += std::to_string(generation);
+    return key;
+}
+
 class tTVPFontImageCache {
 public:
     using Image = std::shared_ptr<const std::vector<unsigned char>>;
@@ -39,19 +49,16 @@ public:
                                 std::size_t maxBytes = DefaultMaxBytes) :
         MaxEntries(maxEntries), MaxBytes(maxBytes) {}
 
-    Image Find(const std::string &key, std::uint64_t generation) {
+    Image Find(const std::string &key) {
         std::lock_guard<std::mutex> lock(Mutex);
-        SyncGenerationLocked(generation);
         const auto it = Entries.find(key);
         return it == Entries.end() ? nullptr : it->second.Data;
     }
 
-    Image Admit(const std::string &key, std::uint64_t generation,
-                const Image &image) {
+    Image Admit(const std::string &key, const Image &image) {
         if(!image)
             return image;
         std::lock_guard<std::mutex> lock(Mutex);
-        SyncGenerationLocked(generation);
         const auto existing = Entries.find(key);
         if(existing != Entries.end())
             return existing->second.Data;
@@ -97,15 +104,4 @@ private:
     std::size_t MaxEntries;
     std::size_t MaxBytes;
     std::size_t TotalBytes = 0;
-    std::uint64_t Generation = 0;
-    bool GenerationInitialized = false;
-
-    void SyncGenerationLocked(std::uint64_t generation) {
-        if(!GenerationInitialized || Generation != generation) {
-            Entries.clear();
-            TotalBytes = 0;
-            Generation = generation;
-            GenerationInitialized = true;
-        }
-    }
 };
