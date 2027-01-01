@@ -24,7 +24,10 @@ TEST_CASE("font image cache enforces entry cap when entries are evictable",
     REQUIRE(cache.CachedEntryCount() == 2);
     REQUIRE(cache.CachedBytes() == 20);
     REQUIRE(cache.Find("c", 1) != nullptr);
-    REQUIRE(cache.Find("a", 1) == nullptr);
+    // unordered_map 遍历顺序未规定：只要求淘汰了 a/b 中可淘汰的一个。
+    const bool aKept = cache.Find("a", 1) != nullptr;
+    const bool bKept = cache.Find("b", 1) != nullptr;
+    REQUIRE(aKept != bKept);
 }
 
 TEST_CASE("font image cache does not grow when all entries are held",
@@ -60,6 +63,16 @@ TEST_CASE("font image cache enforces byte budget", "[font][cache]") {
     REQUIRE(huge != nullptr);
     REQUIRE(cache.CachedEntryCount() == 1);
     REQUIRE(cache.CachedBytes() == 12);
+
+    // 未被 Face 持有的项可因字节预算被淘汰，给新项腾空间。
+    tTVPFontImageCache evictable(8, 20);
+    (void)evictable.Admit("old", 1, MakeImage(12, 4));
+    REQUIRE(evictable.CachedBytes() == 12);
+    (void)evictable.Admit("new", 1, MakeImage(12, 5));
+    REQUIRE(evictable.CachedEntryCount() == 1);
+    REQUIRE(evictable.CachedBytes() == 12);
+    REQUIRE(evictable.Find("old", 1) == nullptr);
+    REQUIRE(evictable.Find("new", 1) != nullptr);
 }
 
 TEST_CASE("font image cache invalidates on mapping generation change",
