@@ -29,6 +29,12 @@ krkr2_add_catch2_tests(character_code_tests
     ${CMAKE_SOURCE_DIR}/cpp/core/visual/transition
     ${CMAKE_SOURCE_DIR}/cpp/core/visual/video ${CMAKE_SOURCE_DIR}/cpp/core/tjs2)
 
+# 字体文件内存镜像缓存：条目/字节硬上限、被持有项不可淘汰、映射代次失效。
+# 文件版本与缓存不依赖 tjs/FreeType，platform 与 full 作用域都可运行。
+krkr2_add_catch2_tests(font_image_cache_tests
+    SOURCES font_image_cache_test.cpp "${KRKR2CORE_PATH}/visual/font/FontImageCache.cpp"
+    INCLUDES "${KRKR2CORE_PATH}/visual/font" "${KRKR2CORE_PATH}/common")
+
 # 下面五个目标要构造真的引擎对象（tTVPCharacterData、图集、字体系统），因此
 # 会经 CharacterData.h -> tjs .h -> tjsString.h 引入 fmt。fmt 只在 vcpkg 的
 # engine feature 里，而 platform 作用域用 -DKRKR2_BUILD_APP=OFF 且只装轻量依赖，
@@ -117,6 +123,15 @@ if(TARGET krkr2)
             --engine $<TARGET_FILE:krkr2>
             --output-dir ${CMAKE_BINARY_DIR}/menu-item)
     set_tests_properties(menu-item-runtime PROPERTIES TIMEOUT 90 LABELS "integration;visual")
+
+    if(WIN32)
+        file(TO_CMAKE_PATH "$ENV{WINDIR}/Fonts" system_fonts)
+        add_test(NAME font-replace-runtime
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/smoke/repros/font_replace_repro.py
+                --engine $<TARGET_FILE:krkr2> --output-dir ${CMAKE_BINARY_DIR}/font-replace
+                --regular "${system_fonts}/arial.ttf" --bold "${system_fonts}/arialbd.ttf" --family Arial)
+        set_tests_properties(font-replace-runtime PROPERTIES TIMEOUT 60 LABELS "integration;visual")
+    endif()
 
     add_test(NAME windowex-lifetime-runtime
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/smoke/repros/windowex_lifetime_repro.py

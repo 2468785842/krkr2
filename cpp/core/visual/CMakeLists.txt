@@ -4,6 +4,7 @@ project(core_visual_module LANGUAGES CXX)
 set(VISUAL_PATH ${CMAKE_CURRENT_LIST_DIR})
 set(VISUAL_SOURCE_FILES
     ${VISUAL_PATH}/font/CharacterData.cpp
+    ${VISUAL_PATH}/font/FontImageCache.cpp
     ${VISUAL_PATH}/font/FontImpl.cpp
     ${VISUAL_PATH}/font/FontSystem.cpp
     ${VISUAL_PATH}/font/FreeType.cpp

@@ -10,6 +10,7 @@ Needs: 对应平台的 `krkr2`；Windows 探针需要 Pillow 与可交互桌面�
 | 类别 | 脚本 |
 |---|---|
 | Android 启动器语言 | [android_launcher_locale.py](android_launcher_locale.py)（英文系统、竖屏、独立测试安装，需 adb；验证切换语言时各区域刷新且 Activity 保持不变） |
+| 字体文件替换 | [font_replace_repro.py](font_replace_repro.py)（Windows CTest `font-replace-runtime`；仅修改临时副本，验证同大小原地改写及同时间戳原子替换） |
 | GPU 窗口呈现 | [gpu_present.py](gpu_present.py)（单帧与双帧截图对比，可选 `--stress` 测量交换链等待） |
 | 窗口重复更新 | [window_update_coalescing.py](window_update_coalescing.py) 用 `--engine <ENGINE>` 对比空更新与 `onPaint` 再次请求更新的合成次数、回调次数和逐帧哈希。 |
 | KAG 图片预测 | [kag_prefetch.py](kag_prefetch.py)（CTest 登记为 `kag-prefetch-runtime`，可选 `--benchmark` 计时） |
