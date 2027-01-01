@@ -8,7 +8,6 @@ target_sources(${PROJECT_NAME} PRIVATE
     EmotePlayer.cpp
     TextRender.cpp
     scriptsEx.cpp
-    win32dialog.cpp
     dirlist.cpp
     csvParser.cpp
     packinone.cpp
@@ -65,6 +64,7 @@ endif()
 add_subdirectory(psbfile)
 add_subdirectory(layerExDraw)
 add_subdirectory(motionplayer)
+add_subdirectory(win32dialog)
 # 転場プラグイン (krkrsdl3 @c774f5e から移植): スタティックライブラリを WHOLE_ARCHIVE で
 # リンクし、NCB_PRE_REGIST_CALLBACK によるプロバイダ登録がエンジンに確実に残るようにする。
 add_subdirectory(extrans)
@@ -75,7 +75,7 @@ add_subdirectory(fstat)
 #add_subdirectory(steam)
 #add_subdirectory(DrawDeviceForSteam)
 target_link_libraries(${PROJECT_NAME} PUBLIC
-    "$<LINK_LIBRARY:WHOLE_ARCHIVE,psbfile,layerExDraw,motionplayer,json,fstat,extrans,extNagano>"
+    "$<LINK_LIBRARY:WHOLE_ARCHIVE,psbfile,layerExDraw,motionplayer,win32dialog,json,fstat,extrans,extNagano>"
 )
 add_library(krkr2plugin INTERFACE)
 target_link_libraries(krkr2plugin INTERFACE "$<LINK_LIBRARY:WHOLE_ARCHIVE,krkr2plugin_impl>")

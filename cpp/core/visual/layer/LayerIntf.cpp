@@ -2991,6 +2991,10 @@ void *tTJSNI_BaseLayer::BeginMainImagePixelBufferWrite(const tTVPRect &rc,
                                                        bool materialize) {
     if(!MainImage)
         return nullptr;
+    // The main image may be shared with the graphic cache or another layer.
+    // CPU writers go straight to the pixel buffer, so sever that sharing first
+    // (same copy-on-write contract as GetScanLineForWrite) before writing.
+    IndependMainImage(true);
     ImageModified = true;
     iTVPTexture2D *tex = MainImage->GetTexture();
     if(!tex)

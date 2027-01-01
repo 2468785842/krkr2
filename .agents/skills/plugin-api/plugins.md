@@ -109,7 +109,7 @@
 | 模块名 | 源码 | 提供什么 |
 |---|---|---|
 | `windowEx.dll` | `cpp/plugins/windowEx.cpp` | 给 `Window` 加 `WindowEx`、`getRect`、`setPos`、`getPlacement` 等；给 `Pad` 加 `PadEx`；给 `MenuItem` 加 `MenuItemEx`；另有 `getCPUType`、`eval` 等约 30 个函数 |
-| `win32dialog.dll` | `cpp/plugins/win32dialog.cpp` | `class:WIN32Dialog` |
+| `win32dialog.dll` | `cpp/plugins/win32dialog/main.cpp` | `class:WIN32Dialog`（模板对话框，macOS 原生后端） |
 | `kztouch.dll` | `cpp/plugins/kztouch.cpp` | 给 `System` 加 `checkTouchMouseLeftClick`；`Window` 的触摸属性与事件由核心 `Window` 实现 |
 | `k2compat.dll` | `cpp/plugins/k2compat.cpp` | `class:System.ModelessOwnerWindow`（`HWND`、`stayOnTop`、`show`）；`class:Window.TouchMouse`（`enabled` 与 `onTouchMouse*` 回调） |
 | `getabout.dll` | `cpp/plugins/getabout.cpp` | 见下一节 |

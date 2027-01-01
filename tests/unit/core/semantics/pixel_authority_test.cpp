@@ -718,3 +718,72 @@ TEST_CASE("Dense window composition preserves holes and off-origin bounds",
         check(local, 0, true);
     }
 }
+
+// ---------------------------------------------------------------------------
+// 共享纹理的 CPU 写作用域必须先独立（copy-on-write）。
+//
+// 图形缓存命中和 Layer/Bitmap 之间会共享同一张纹理；tTVPMainImageWriteScope
+// 是插件（shrinkCopy、layerExRaster 等）整层写 CPU 镜像的入口，必须像
+// GetScanLineForWrite 一样先 Independ，否则会把共享纹理（以及缓存里的图）
+// 一起改写。这里用两个图层共享一张纹理，通过 A 的写作用域写入，验证 B 和
+// 原始纹理保持原值。
+// ---------------------------------------------------------------------------
+TEST_CASE(
+    "tTVPMainImageWriteScope severs a shared layer texture before writing",
+    "[semantics][mainImage]") {
+    constexpr tjs_int kSize = 8;
+    constexpr tjs_uint32 kInitial = 0x11223344u;
+    constexpr tjs_uint32 kWritten = 0xAABBCCDDu;
+
+    VideoSubsystem video;
+    BackendScope backend;
+    if(!backend.Ensure(Backend::Hardware))
+        SKIP(backend.Reason);
+    if(!backend.Manager->IsGpuComposited())
+        SKIP("hardware backend reports no GPU compositing on this platform");
+
+    tTJSNI_BaseLayer layerA;
+    tTJSNI_BaseLayer layerB;
+    REQUIRE(layerA.MainImage != nullptr);
+    REQUIRE(layerB.MainImage != nullptr);
+
+    iTVPTexture2D *tex = backend.Manager->CreateTexture2D(
+        nullptr, 0, kSize, kSize, TVPTextureFormat::RGBA);
+    REQUIRE(tex != nullptr);
+    auto *hybrid = dynamic_cast<krkr::sdl::gpu::HybridTexture *>(tex);
+    if(hybrid == nullptr) {
+        tex->Release();
+        SKIP("no SDL_GPU device on this host: texture is not a HybridTexture");
+    }
+    // 填初值，并确保纹理有 CPU 镜像。
+    for(tjs_int y = 0; y < kSize; ++y) {
+        auto *row = static_cast<tjs_uint32 *>(
+            tex->GetScanLineForWrite(static_cast<tjs_uint>(y)));
+        for(tjs_int x = 0; x < kSize; ++x)
+            row[x] = kInitial;
+    }
+    REQUIRE(hybrid->EnsureGpu());
+
+    layerA.MainImage->AssignTexture(tex);
+    layerB.MainImage->AssignTexture(tex);
+    tex->Release(); // 两个图层各持一份引用，仍共享同一纹理
+    REQUIRE(layerA.MainImage->GetTexture() == layerB.MainImage->GetTexture());
+
+    {
+        tTVPMainImageWriteScope scope(&layerA, tTVPRect(0, 0, 1, 1), false);
+        REQUIRE(scope.Buffer != nullptr);
+        auto *p = static_cast<tjs_uint32 *>(scope.Buffer);
+        p[0] = kWritten;
+    }
+
+    CHECK(layerA.MainImage->GetTexture() != layerB.MainImage->GetTexture());
+    const auto *a =
+        static_cast<const tjs_uint32 *>(layerA.GetMainImagePixelBuffer());
+    const auto *b =
+        static_cast<const tjs_uint32 *>(layerB.GetMainImagePixelBuffer());
+    REQUIRE(a != nullptr);
+    REQUIRE(b != nullptr);
+    CHECK(a[0] == kWritten);
+    CHECK(a[1] == kInitial); // 独立时复制了原内容，而不是新建空白纹理
+    CHECK(b[0] == kInitial);
+}

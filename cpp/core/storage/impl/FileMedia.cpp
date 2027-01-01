@@ -312,6 +312,11 @@ void tTVPFileMedia::GetLocallyAccessibleName(ttstr &name) {
         ptr += 2; // skip "./"
         newname.Clear();
     }
+    // A directory storage name may end with '/'.  The loop below skips
+    // trailing separators while walking components, so remember it and
+    // restore it on the local path (the Windows branch already keeps it).
+    const bool hadTrailingSlash =
+        *ptr != 0 && ptr[TJS_strlen(ptr) - 1] == TJS_W('/');
 #if defined(TVP_PLATFORM_IOS)
     {
         std::string prefix = "/";
@@ -372,6 +377,10 @@ void tTVPFileMedia::GetLocallyAccessibleName(ttstr &name) {
         newname += ptr_cur;
         break;
 #endif
+    }
+    if(hadTrailingSlash && newname.length() > 0 &&
+       newname[newname.length() - 1] != TJS_W('/')) {
+        newname += TJS_W("/");
     }
 
 #endif

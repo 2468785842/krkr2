@@ -40,6 +40,7 @@ namespace {
         TJS_W("shrinkCopy.dll"),   TJS_W("tlgSliceLoader.dll"),
         TJS_W("systemEx.dll"),     TJS_W("process.dll"),
         TJS_W("proxyfs.dll"),      TJS_W("tjsDataPack.dll"),
+        TJS_W("win32dialog.dll"),
     };
 
     void InitPlugin_PackinOne() {

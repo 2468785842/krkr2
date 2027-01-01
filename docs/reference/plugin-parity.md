@@ -18,9 +18,9 @@
 | 状态 | 数量 | 模块 |
 |---|---|---|
 | 等价 | 6 | getSample、wutcwf、getabout、EmotePlayer（装载壳，功能已内建）、layerExBTOA（8/8 方法，代码级等价）、LayerExBase（基类，当前无人使用） |
-| 部分等价 | 11 | KAGParserEx、saveStruct、varfile、layerExMovie、layerExPerspective、csvParser、addFont、scriptsEx、xp3filter、dirlist、fstat |
+| 部分等价 | 12 | KAGParserEx、saveStruct、varfile、layerExMovie、layerExPerspective、csvParser、addFont、scriptsEx、xp3filter、dirlist、fstat、win32dialog（macOS 原生实现，其他平台运行时抛错） |
 | 大面积降级 | 3 | windowEx、psdfile（部分子功能未实现）、TextRender（本地新增，能力受限） |
-| 桩实现 | 3 | steam、fftgraph、win32dialog |
+| 桩实现 | 2 | steam、fftgraph |
 | 未编译 | 1 | DrawDeviceForSteam |
 
 > **GPU-only 下的接口现状**：软件渲染后端已删除，`layerExBase_GL` 的 buffer 判据改为
@@ -50,9 +50,9 @@
 
 最需要优先处理的问题：
 
-1. **`steam`、`fftgraph`、`win32dialog` 仍是桩**：`steam` 返回假数据
-   （`getDLCCount()==2` 之类会让游戏误判 DLC），`fftgraph` 只定义一个空函数，
-   `win32dialog` 只剩一个签名和返回值都改过的 `messageBox`。
+1. **`steam`、`fftgraph` 仍是桩**：`steam` 返回假数据
+   （`getDLCCount()==2` 之类会让游戏误判 DLC），`fftgraph` 只定义一个空函数。
+   `win32dialog` 已改为 macOS 原生实现（其他平台运行时抛错），详见下文。
 2. **`windowEx` 名称齐全但行为基本为空**：`minimize`/`maximize`/`showRestore` 直接
    `return TJS_S_OK`，`maximized` 恒 true、`minimized` 恒 false、`getDoubleClickTime` 恒 -1，
    20 余个扩展事件依赖的窗口消息通道在引擎侧是空函数（`cpp/core/visual/window/WindowLayer.h:85`）。
@@ -92,9 +92,10 @@
 | dirlist / layerExMovie / perspective / wutcwf / xp3filter | krkrz/krkrz `last_hodgepodge_repository` | `49c4d53` 2016-08-08 |
 | fftgraph.dll | krkrz/fftgraph | `cc73ac6` 2024-09-17 |
 
-本地构建状态（`cpp/plugins/CMakeLists.txt`）：20 个源文件直接编入 `krkr2plugin_impl`
-（第 6-27 行），`psdfile` 受 `KRKR2_ENABLE_PSD` 控制（默认 ON，根 `CMakeLists.txt:78`），
-`fstat` 常开（第 67 行），`json`、`steam`、`DrawDeviceForSteam` 的子目录被注释（第 66-69 行）。
+本地构建状态（`cpp/plugins/CMakeLists.txt`）：直接编入 `krkr2plugin_impl` 的源文件见第 5-38 行；
+`psbfile`、`layerExDraw`、`motionplayer`、`win32dialog` 等独立静态库通过 `WHOLE_ARCHIVE`
+链接，`psdfile` 受 `KRKR2_ENABLE_PSD` 控制（默认 ON，根 `CMakeLists.txt:78`），
+`fstat` 常开，`json`、`steam`、`DrawDeviceForSteam` 的子目录被注释。
 
 注册机制需要特别注意：`ncbAutoRegister::AllRegist()`（`cpp/core/plugin/PluginImpl.cpp:92`）
 只把模块登记进内部表，真正执行 `Regist()` 的是 `LoadModule()`（`cpp/core/plugin/ncbind.cpp:12-28`）。
@@ -138,20 +139,30 @@ TJS 值转换与 `TVPCreateStream`/`TVPCreateTextStreamForRead` 读写，并已�
 `ddst` → 对数频带 dB/峰值保持，按 `type=0/1` 画火色谱或 LCD 条形谱，直接写
 `Layer.mainImageBufferForWrite` 并 `Layer.update`（`Main.cpp:313-498`）。
 
-#### win32dialog（桩）
+#### win32dialog（macOS 原生实现，2027-01-02）
 
-本地 12 行只定义了一个 TJS 类 `WIN32Dialog.messageBox(message, caption, type)`，
-实现为 `!System.inform(message, caption, 2)`（`cpp/plugins/win32dialog.cpp:5-10`）。
-与上游相比有三处语义改变：
+源码已迁到独立插件目录 `cpp/plugins/win32dialog/`，按 motionplayer 的方式作为静态库
+`win32dialog` 以 `WHOLE_ARCHIVE` 链接；`main.cpp` 负责 TJS 类、常量表、模板存储与
+Win32 消息语义，平台 UI 在 `Win32DialogBackend*` 适配器中。
 
-- 参数错位：上游是 4 参数且首参为 owner 窗口（`out/upstream/win32dialog/main.cpp:1148-1150`），
-  按上游签名调用会把窗口对象当正文，且不报错。
-- 返回值：上游返回 `MessageBoxW` 的 ID 常量（IDOK=1、IDCANCEL=2、IDYES=6…），本地返回布尔。
-  判断 `== 2` 的脚本会得到 false。
-- `type`（MB_YESNO/MB_ICONERROR 等）被忽略，按钮固定 OK/Cancel。
+- macOS：`Win32DialogBackend_macos.mm` 用 Cocoa 创建原生窗口与控件，支持模板对话框
+  （Button/CheckBox/Radio/GroupBox/Edit/Static/Bitmap/ListBox/ComboBox/TrackBar/
+  ListView/ScrollBar）、`onInit`/`onCommand`/`onNotify`/`onSize`/`onHScroll`/`onVScroll`、
+  `sendItemMessage` 的常用 BM/EM/LB/CB/TBM/LVM 消息、模态与非模态打开，以及
+  `WIN32Dialog.messageBox`。
+- 其他平台：`Win32DialogBackend_stub.cpp` 返回不可用，`open()` 运行时抛出
+  `win32dialog: platform backend is not implemented`；类与常量仍会注册，脚本可以加载。
+- 仍为 API 兼容 stub：进度框（`openProgress`）、Tab、属性表、滚动条信息、颜色选择
+  （`chooseColor` 返回 false）。
+- 自动加载：`PackinOne.dll` 的 `BundledPlugins` 包含 `win32dialog.dll`，
+  `InitPlugin_PackinOne` 通过 `ncbAutoRegister::LoadModule` 加载；这解决了一些移植版
+  在 `startup.tjs` 里用脚本 `WIN32Dialog` 占位、导致 `system/win32dialog.tjs` 跳过
+  `Plugins.link` 的问题。
+- 已实测：无头模式下真实游戏副本的截图保存对话框可走完 `onInit`/`onCommand`/`finalize`
+  并写出文件；窗口模式下对话框正常显示，`保存并关闭` 按钮触发保存并返回路径。
 
-上游其余全部能力缺失：模板构造对话框、控件读写、消息回调、进度框、Tab、属性表、颜色选择、
-常量表（`main.cpp:1702-3133`）。结论：**只适合当“消息框兼容层”**，不宜按移植处理。
+控件样式按 `BS_TYPEMASK` 低 4 位分类（`BS_GROUPBOX=7` 与 `BS_DEFPUSHBUTTON=1` 等不是
+独立位标志），这是修复按钮被误判为分组框的关键。
 
 #### DrawDeviceForSteam（未编译）
 
@@ -438,7 +449,7 @@ SDL3 跨平台移植，`plugins/` 下的代码已去掉大量 Win32/DirectX 依�
 | 模块 | 本地 | krkrsdl3 | 说明 |
 |---|---|---|---|
 | json | 103 行桩，未编译 | `json.cpp` 1380 行 | **已重写（2026-12-01）**：`jsonFormat.cpp` + TJS 绑定层，nlohmann 后端 |
-| win32dialog | 12 行 messageBox | `win32dialog.cpp` 2305 行 | 模板对话框与控件实现 |
+| win32dialog | 已重写为 `cpp/plugins/win32dialog/` 插件目录 | `win32dialog.cpp` 2305 行 | 模板对话框、控件与消息语义；macOS Cocoa 后端，其他平台运行时抛错 |
 | TextRender | 1118 行（缺竖排/ruby） | `textrender.cpp` 2705 行 | |
 | LayerExBTOA | 139 行，1/8 方法 | `LayerExBTOA.cpp` 470 行 | 已核实注册 6 个方法，仍缺 `overwrapRect`、`fillToProvince` |
 | windowEx | 1591 行，大面积空实现 | `windowEx.cpp` 1309 行 | 同样有未实现项，可对照其 SDL 映射写法 |
@@ -451,7 +462,7 @@ SDL3 跨平台移植，`plugins/` 下的代码已去掉大量 Win32/DirectX 依�
 2. `extrans` + `extNagano`：游戏里 `trans` 指定未注册的转场名会直接失败，覆盖面最大，引擎侧 API 已就绪。**已实现（2026-12-11）**。
 3. `AlphaMovie`：既补一种真实格式，也是 `layerExMovie` 左右分割 α 失效的替代路径。
 4. `LayerExImage`/`LayerExRaster`/`LayerExAreaAverage`/`shrinkCopy`：纯 CPU 图层操作，可复用 `layerExBase.hpp` 与 `LayerIntf.h`。
-5. 用 krkrsdl3 的 `json`、`win32dialog`、`textrender` 替换本地桩/残缺实现。
+5. 用 krkrsdl3 的 `json`、`textrender` 替换本地桩/残缺实现。
 6. `sqlite3` + `xp3_vfs` 视游戏样本需要再评估。
 
 引入前必须逐文件核对许可：仓库根 `LICENSE` 是 KrKr2 自身的 MIT 许可；来自吉里吉里/KiriKiri Z 的
