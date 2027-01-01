@@ -105,7 +105,7 @@ static void _TVPDeliverLoggingEvent(const ttstr &line) // internal
     if(!TVPInDeliverLoggingEvent) {
         TVPInDeliverLoggingEvent = true;
         try {
-            if(TVPLoggingHandlerVector.size()) {
+            if(!TVPLoggingHandlerVector.empty()) {
                 bool emptyflag = false;
                 tTJSVariant vline(line);
                 tTJSVariant *pvline[] = { &vline };
@@ -564,39 +564,28 @@ class tTVPTJS2DumpOutputGateway : public iTJSConsoleOutput {
 
     void Print(const tjs_char *msg) override {
         if(TVPDumpOutFile) {
-            fwrite(msg, 1, TJS_strlen(msg) * sizeof(tjs_char), TVPDumpOutFile);
-#ifdef TJS_TEXT_OUT_CRLF
-            fwrite(TJS_W("\r\n"), 1, 2 * sizeof(tjs_char), TVPDumpOutFile);
-#else
-            fwrite(TJS_W("\n"), 1, 1 * sizeof(tjs_char), TVPDumpOutFile);
-#endif
+            std::string utf8 = encoding::ToUtf8(msg);
+            utf8 += '\n';
+            std::fwrite(utf8.data(), 1, utf8.size(), TVPDumpOutFile);
         }
     }
 } static TVPTJS2DumpOutputGateway;
 
 //---------------------------------------------------------------------------
 void TVPTJS2StartDump() {
-#if 0
-    ttstr filename = ExePath() + TJS_W(".dump.txt");
-    TVPDumpOutFileName = filename;
-    TVPDumpOutFile = _wfopen(filename.c_str(), TJS_W("wb+"));
-    if(TVPDumpOutFile)
-    {
-        // TODO: 32-bit unicode support
-        fwrite(TJS_N("\xff\xfe"), 1, 2, TVPDumpOutFile); // indicate unicode text
+    // TEMP DEBUG: KRKR2_TJS_DUMP_FILE=<path> writes the bytecode dump as UTF-8.
+    const char *path = std::getenv("KRKR2_TJS_DUMP_FILE");
+    if(path && *path) {
+        TVPDumpOutFile = std::fopen(path, "wb");
     }
-#endif
 }
 
 //---------------------------------------------------------------------------
 void TVPTJS2EndDump() {
-#if 0
-    if (TVPDumpOutFile)
-    {
-        fclose(TVPDumpOutFile), TVPDumpOutFile = nullptr;
-        TVPAddLog(ttstr(TJS_W("Dumped to ")) + TVPDumpOutFileName);
+    if(TVPDumpOutFile) {
+        std::fclose(TVPDumpOutFile);
+        TVPDumpOutFile = nullptr;
     }
-#endif
 }
 //---------------------------------------------------------------------------
 

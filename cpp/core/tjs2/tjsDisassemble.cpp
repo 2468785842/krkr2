@@ -601,37 +601,28 @@ namespace TJS // following is in the namespace
                                             tjs_int addr,
                                             const tjs_int32 *codestart,
                                             tjs_int size, void *data) {
-        ttstr buf{ fmt::format("{} {}", addr, ttstr{ msg }.AsU8String()) };
+        std::string buf = fmt::format("{} {}", addr, encoding::ToUtf8(msg));
 
         if(comment[0]) {
-            buf = TJS_W("\t// ");
-            buf = comment;
+            buf += fmt::format("\t// {}", encoding::ToUtf8(comment));
         }
 
-        try {
-            auto *dat = (of_data *)(data);
-            dat->func(buf.c_str(), dat->funcdata);
-        } catch(...) {
-            throw;
-        }
+        auto *dat = static_cast<of_data *>(data);
+        dat->func(ttstr{buf}.c_str(), dat->funcdata);
     }
 
     void tTJSInterCodeContext::_output_func_src(const tjs_char *msg,
                                                 const tjs_char *name,
                                                 tjs_int line, void *data) {
-        ttstr buf{};
-        auto c_name = ttstr{ name }.AsU8String();
-        auto c_msg = ttstr{ msg }.AsU8String();
+        string buf{};
+        auto c_name = encoding::ToUtf8(name);
+        auto c_msg = encoding::ToUtf8(msg);
         if(line >= 0)
-            buf = { fmt::format("#{}({}) {}", c_name, line + 1, c_msg) };
+            buf = fmt::format("#{}({}) {}", c_name, line + 1, c_msg);
         else
-            buf = { fmt::format("#{} {}", c_name, c_msg) };
-        try {
-            auto *dat = (of_data *)(data);
-            dat->func(buf.c_str(), dat->funcdata);
-        } catch(...) {
-            throw;
-        }
+            buf = fmt::format("#{} {}", c_name, c_msg);
+        auto *dat = static_cast<of_data *>(data);
+        dat->func(ttstr{buf}.c_str(), dat->funcdata);
     }
 
     //---------------------------------------------------------------------------
