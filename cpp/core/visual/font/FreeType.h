@@ -12,6 +12,8 @@
 //---------------------------------------------------------------------------
 #pragma once
 
+#include <unordered_map>
+
 #include "CharacterData.h"
 #include "FreeTypeFace.h"
 // #include "NativeFreeTypeDriver.h"
@@ -57,6 +59,28 @@ class tFreeTypeFace {
     tGlyphIndexToCharcodeVector *
         GlyphIndexToCharcodeVector; //!< グリフインデックスから文字コードへの変換マップ
     tjs_int Height; //!< フォントサイズ(高さ) in pixel
+    bool HeightApplied; //!< Height が FT_Set_Pixel_Sizes に反映済みか
+
+    // 文字ごとの計量キャッシュ。KAG の文字列計測は同一フォント・同一サイズの
+    // 同じ文字を毎フレーム何度も問い合わせるため、FreeType の結果を保持する。
+    // 高さやオプションが変わったときだけ破棄する。
+    struct tGlyphLayoutCacheEntry {
+        bool sizeLoaded = false;
+        bool sizeOk = false;
+        tjs_int sizeW = 0;
+        tjs_int sizeH = 0;
+        bool rectLoaded = false;
+        bool rectOk = false;
+        tjs_int rectL = 0;
+        tjs_int rectT = 0;
+        tjs_int rectR = 0;
+        tjs_int rectB = 0;
+        tjs_int advX = 0;
+        tjs_int advY = 0;
+    };
+    std::unordered_map<tTVPCharCode, tGlyphLayoutCacheEntry> GlyphLayoutCache;
+
+    void InvalidateGlyphLayoutCache() { GlyphLayoutCache.clear(); }
 
     tjs_uint (*UnicodeToLocalChar)(
         tjs_char in); //!< SJISなどをUnicodeに変換する関数
@@ -81,8 +105,18 @@ public:
     tjs_int GetHeight() { return Height; }
     void SetHeight(int height);
 
-    void SetOption(tjs_uint32 opt) { Options |= opt; }
-    void ClearOption(tjs_uint32 opt) { Options &= ~opt; }
+    void SetOption(tjs_uint32 opt) {
+        if((Options & opt) != opt) {
+            Options |= opt;
+            InvalidateGlyphLayoutCache();
+        }
+    }
+    void ClearOption(tjs_uint32 opt) {
+        if(Options & opt) {
+            Options &= ~opt;
+            InvalidateGlyphLayoutCache();
+        }
+    }
     [[nodiscard]] bool GetOption(tjs_uint32 opt) const {
         return (Options & opt) == opt;
     }

@@ -49,6 +49,12 @@ key/symbol 清单在 `cpp/core/message/script/catalog.json`，英文原文在
 大小写的 macOS/Linux 文件系统上也不会因路径大小写丢失字体。Windows 与 `--default-font` 等用户路径
 仍沿用原存储路径规则。
 
+FreeType 为每个 Face 使用内存镜像，字号或光栅化选项变化时清空字形度量。重新打开本地字体时，
+`cpp/core/visual/font/FontImageCache.cpp` 从已打开的文件描述符取得文件身份、大小及高精度时间，
+与解析后的路径和字体映射代次一起用于复用镜像。共享缓存最多 8 项、合计 64 MiB，
+超限且无法淘汰时仅由当前 Face 持有。归档、虚拟流及无法取得文件版本的流只在该 Face 内复用。
+已有 Face 不会因外部文件变化自动重建。Windows 的 `font-replace-runtime` 用系统字体副本验证重新打开。
+
 找不到任何可用字体时记录错误日志并弹出提示，要求指定 `--default-font` 或安装系统字体；不再有内置
 字体兜底，也不会因缺少随包字体调用 `exit(-1)`。
 
