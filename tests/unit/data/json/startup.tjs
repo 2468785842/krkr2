@@ -1,0 +1,11 @@
+﻿Plugins.link("json.dll");
+var config = Scripts.evalJSON('{"idcolor": $ffffff}');
+if (config.idcolor !== 16777215 ||
+    Scripts.evalJSON(Scripts.toJSONString(config)).idcolor !== 16777215)
+    throw new Exception("JSON_DOLLAR_FAIL evalJSON");
+for (var utf8 = 0; utf8 <= 1; ++utf8) {
+    var colors = Scripts.evalJSONStorage("colors.txt", utf8);
+    if (colors.bg !== 0 || colors.fg !== -1 || colors.label !== "$ffffff")
+        throw new Exception("JSON_DOLLAR_FAIL evalJSONStorage " + utf8);
+}
+Debug.message("JSON_DOLLAR_PASS");
