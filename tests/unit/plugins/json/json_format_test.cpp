@@ -123,6 +123,65 @@ TEST_CASE("json: accepts a leading plus and never writes one") {
     REQUIRE(Serialize(value, 1).find('+') == std::string::npos);
 }
 
+TEST_CASE("json: parses dollar hexadecimal color literals") {
+    REQUIRE(Parse("{\"idcolor\": $ffffff}").at("idcolor") == 16777215);
+    REQUIRE(Parse("{\"c\": $000000}").at("c") == 0);
+    REQUIRE(Parse("{\"c\": $0}").at("c") == 0);
+    REQUIRE(Parse("{\"c\": $f}").at("c") == 15);
+    REQUIRE(Parse("{\"c\": $F}").at("c") == 15);
+    REQUIRE(Parse("{\"c\": $ABCDEF}").at("c") == 11259375);
+    REQUIRE(Parse("{\"c\": $AbCdEf}").at("c") == 11259375);
+    REQUIRE(Parse("{\"c\": $7fffffff}").at("c") == 2147483647LL);
+    REQUIRE(Parse("{\"c\": $80000000}").at("c") == -2147483648LL);
+    REQUIRE(Parse("{\"c\": $deadbeef}").at("c") == -559038737LL);
+    REQUIRE(Parse("{\"c\": $ffffffff}").at("c") == -1);
+    REQUIRE(Parse("{\"c\": $100000000}").at("c") == 0);
+    REQUIRE(Parse("{\"c\": $100000001}").at("c") == 1);
+    REQUIRE(Parse("{\"c\": $123456789}").at("c") == 591751049);
+    REQUIRE(Parse("{\"c\": $ffffffffffffffff}").at("c") == -1);
+
+    // A bare `$` before a delimiter or end of input is zero.
+    REQUIRE(Parse("$") == 0);
+    REQUIRE(Parse("$ ") == 0);
+    REQUIRE(Parse("{\"c\": $}").at("c") == 0);
+    REQUIRE(Parse("{\"c\": $ }").at("c") == 0);
+    REQUIRE(Parse("{\"c\": $\n}").at("c") == 0);
+    REQUIRE(Parse("{\"c\": $\t}").at("c") == 0);
+    REQUIRE(Parse("{\"c\": $, \"d\": 1}").at("c") == 0);
+    REQUIRE(Parse("{\"c\": $; \"d\": 1}").at("c") == 0);
+    REQUIRE(Parse("[$]").at(0) == 0);
+    REQUIRE(Parse("{\"c\": $ /* c */}").at("c") == 0);
+
+    // Comments and separators around a value.
+    REQUIRE(Parse("{\"c\": $ffffff /* c */}").at("c") == 16777215);
+    REQUIRE(Parse("{\"c\": $ffffff // c\n}").at("c") == 16777215);
+    REQUIRE(Parse("{\"c\": $ffffff/*c*/}").at("c") == 16777215);
+    REQUIRE(Parse("[$ffffff, /* c */ $000000,]").size() == 2);
+
+    // Strings stay untouched; top-level parsing ignores trailing text, like
+    // the existing numeric parser.
+    REQUIRE(Parse("\"$ffffff\"").get<std::string>() == "$ffffff");
+    REQUIRE(Parse("{\"s\": \"$ffffff\"}").at("s") == "$ffffff");
+    REQUIRE(Parse("$ffffffg") == 16777215);
+
+    REQUIRE_THROWS_AS(Parse("{\"c\": $xyz}"), ParseError);
+    REQUIRE_THROWS_AS(Parse("{\"c\": $fg}"), ParseError);
+    REQUIRE_THROWS_AS(Parse("{\"c\": $ffffffg}"), ParseError);
+    REQUIRE_THROWS_AS(Parse("{\"c\": $ 123}"), ParseError);
+    REQUIRE_THROWS_AS(Parse("{\"c\": $ /* x */ 1}"), ParseError);
+    REQUIRE_THROWS_AS(Parse("{\"c\": $_}"), ParseError);
+    REQUIRE_THROWS_AS(Parse("{\"c\": 0xffffff}"), ParseError);
+    REQUIRE_THROWS_AS(Parse("{\"c\": -$ffffff}"), ParseError);
+    REQUIRE_THROWS_AS(Parse("{\"c\": +$ffffff}"), ParseError);
+    REQUIRE_THROWS_AS(Parse("{\"c\": $"), ParseError);
+    REQUIRE_THROWS_AS(Parse("[$"), ParseError);
+
+    const Value value = Parse("{\"c\": $ffffff}");
+    REQUIRE(Serialize(value, 1).find("16777215") != std::string::npos);
+    const Value negative = Parse("{\"c\": $80000000}");
+    REQUIRE(Serialize(negative, 1).find("-2147483648") != std::string::npos);
+}
+
 TEST_CASE("json: selects CRLF or LF") {
     const Value value = Parse("{\"a\": [1, 2]}");
     const std::string crlf = Serialize(value, 0);
