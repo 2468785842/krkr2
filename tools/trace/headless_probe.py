@@ -95,7 +95,8 @@ def main():
                   reply)
         hello = client.call("editor.hello", protocolVersion=1)
         check("editor control contract",
-              hello["protocolVersion"] == 1 and
+              type(hello["protocolVersion"]) is int and hello["protocolVersion"] == 1 and
+              isinstance(hello["methods"], list) and len(hello["methods"]) == 3 and
               set(hello["methods"]) == {"state", "step", "quit"} and
               hello["sharedTexture"] is False, hello)
         check("handshake does not advance the scene",
