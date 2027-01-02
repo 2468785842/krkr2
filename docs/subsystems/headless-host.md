@@ -99,6 +99,7 @@ krkr2 --game /games/example --headless --frames 600 --script-backend=ciallang
 
 | 方法 | 参数 | 结果 |
 |---|---|---|
+| `editor.hello` | 仅 `protocolVersion`（整数 1） | `protocolVersion`、`methods`、`sharedTexture` |
 | `step` | `frames`（默认 1，上限 100000） | `frames`、`live`、`frame` |
 | `state` | `layers`（默认 true）、`text`（默认 false） | `frames`、`live`、`windows[]`、`frame`、可选 `text` |
 | `text` | 无 | `storage`、`line`、`text`，游戏不提供时为 `null` |
@@ -111,6 +112,23 @@ krkr2 --game /games/example --headless --frames 600 --script-backend=ciallang
 | `wait_text` | `text`、`frames`（上限，默认 600） | `found`、`frames`、`text` |
 | `wait_stable` | `stable`（连续相同帧数，默认 3）、`frames` | `frames`、`stable`、`frame` |
 | `quit` | `code` | `frames` |
+
+编辑器可在启动后发送 `{"jsonrpc":"2.0","id":1,"method":"editor.hello","params":{"protocolVersion":1}}`。
+默认报告 `state`、`step`、`quit` 和 `sharedTexture: false`。查询本身
+不会推进场景、切换宿主或启用预览。错版、类型不符、缺项及多余参数返回宿主错误 `-32000`。
+原有客户端无需握手。方法列表不限制其他测试命令，勿将整个 stdio 通道暴露给页面。
+
+Windows x64 编辑器可为独立子进程设置 `KRKR2_EDITOR_PREVIEW=1`。仅当当前 SDL_GPU Vulkan
+设备提供共享扩展时，握手才返回 `sharedTexture: true` 并列出以下两项能力。
+
+- `editor.attach` 仅成功一次。传入已复制到本进程的 RGBA8 NT 纹理句柄 `handle` 和适配器
+  `luid`（均为 16 位十六进制字符串），以及整数 `width`、`height`。导入后关闭句柄。
+- `editor.frame` 接受从 1 递增的整数 `sequence`，推进一帧并将离屏快照复制到同设备的
+  共享纹理，返回 `frames`、`sequence`、`serial`。提交通过 keyed mutex 同步。消费端必须
+  在引用全部释放后才请求下一帧。失败或重建设备时结束本次会话，重新启动后再注册纹理。
+
+独立 PSB 场景可通过子进程环境传入 `KRKR2_EDITOR_PSB_SEED`（十进制 uint32）。
+首个 Motion 资源管理器读取后清除该变量，按原有资源加载流程处理。不要记录种子。
 
 `frame` 是 `{valid, width, height, serial, hash}`：`serial` 每次呈现自增，
 `hash` 是 RGBA 内容的 64 位哈希，与内存地址无关，可直接用于跨运行、跨后端的逐帧比对。

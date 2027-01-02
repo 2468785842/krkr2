@@ -71,6 +71,20 @@ namespace krkr::control {
             return value[name].get<std::string>();
         };
 
+        // Capability discovery is read-only. Existing stdio clients do not
+        // need to negotiate before using the shared command table.
+        if(method == "editor.hello") {
+            constexpr int version = 1;
+            if(!params.is_object() || params.size() != 1 ||
+               !params.contains("protocolVersion") ||
+               !params["protocolVersion"].is_number_integer() ||
+               params["protocolVersion"] != version)
+                throw std::runtime_error("Unsupported editor protocol version");
+            return { { "protocolVersion", version },
+                     { "methods", { "state", "step", "quit" } },
+                     { "sharedTexture", false } };
+        }
+
         if(method == "step") {
             const auto frames = static_cast<int>(integer("frames", 1));
             if(frames < 0 || frames > 100000)

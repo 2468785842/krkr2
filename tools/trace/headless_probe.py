@@ -30,7 +30,7 @@ class Client:
             stderr=subprocess.PIPE, text=True, encoding="utf-8", bufsize=1)
         self.counter = 0
 
-    def call(self, method, **params):
+    def request(self, method, **params):
         self.counter += 1
         request = {"jsonrpc": "2.0", "id": self.counter, "method": method,
                    "params": params}
@@ -41,6 +41,12 @@ class Client:
             raise RuntimeError(
                 f"no response to {method}: {self.proc.stderr.read()}")
         response = json.loads(line)
+        if response.get("id") != self.counter or response.get("jsonrpc") != "2.0":
+            raise RuntimeError(f"mismatched response to {method}")
+        return response
+
+    def call(self, method, **params):
+        response = self.request(method, **params)
         if "error" in response:
             raise RuntimeError(f"{method}: {response['error']}")
         return response["result"]
@@ -80,6 +86,26 @@ def main():
     try:
         state = client.call("state", layers=True)
         check("window live", state["live"] is True)
+        for params in ({}, {"protocolVersion": 2}, {"protocolVersion": "1"},
+                       {"protocolVersion": True}, {"protocolVersion": 1.0},
+                       {"protocolVersion": 1, "extra": 0}):
+            reply = client.request("editor.hello", **params)
+            check(f"reject invalid editor handshake {params}",
+                  reply.get("error", {}).get("code") == -32000 and "result" not in reply,
+                  reply)
+        hello = client.call("editor.hello", protocolVersion=1)
+        check("editor control contract",
+              type(hello["protocolVersion"]) is int and hello["protocolVersion"] == 1 and
+              isinstance(hello["methods"], list) and len(hello["methods"]) == 3 and
+              set(hello["methods"]) == {"state", "step", "quit"} and
+              hello["sharedTexture"] is False, hello)
+        for method in ("editor.attach", "editor.frame"):
+            reply = client.request(method)
+            check(f"reject unnegotiated {method}",
+                  reply.get("error", {}).get("code") == -32000 and "result" not in reply,
+                  reply)
+        check("handshake does not advance the scene",
+              client.call("state", layers=False)["frames"] == state["frames"])
         window = state["windows"][0]
         check("paint box 320x240",
               window["width"] == 320 and window["height"] == 240,
