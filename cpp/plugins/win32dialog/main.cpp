@@ -8,13 +8,18 @@
 #include "ncbind.hpp"
 
 #include "Win32DialogBackend.h"
-#include "Win32DialogMemory.h"
+#include "Win32DialogConstants.h"
 #include "Win32DialogImage.h"
+#include "Win32DialogResource.h"
+#include "Win32DialogMemory.h"
+#include "StorageIntf.h"
+#include "tjsArray.h"
+#include <algorithm>
+#include <unordered_map>
 #include "EventIntf.h"
 
 #include "LayerIntf.h"
 #include "LayerBitmapIntf.h"
-#include "TVPDialog.h"
 #include "DebugIntf.h"
 #include "MsgIntf.h"
 
@@ -110,6 +115,10 @@ namespace {
             return ItemType::TrackBar;
         if(windowClass == "syslistview32" || windowClass == "listview")
             return ItemType::ListView;
+        if(windowClass == "msctls_progress32" || windowClass == "progress")
+            return ItemType::Progress;
+        if(windowClass == "systabcontrol32" || windowClass == "tabcontrol")
+            return ItemType::Tab;
         return ItemType::Unknown;
     }
 
@@ -183,6 +192,7 @@ namespace {
     class Bitmap {
     public:
         iTJSDispatch2 *layer = nullptr;
+        std::weak_ptr<const DialogImage> drawing;
         explicit Bitmap(iTJSDispatch2 *layer_ = nullptr) {
             if(layer_) {
                 layer = layer_;
@@ -211,13 +221,71 @@ namespace {
 
         // DialogCallback
         bool OnInit(int msg, long wparam, long lparam) override {
+            if(icon_.Type() != tvtVoid)
+                ApplyIcon();
             return CallTJS(TJS_W("onInit"), 3, msg, wparam, lparam);
         }
         bool OnCommand(int msg, long wparam, long lparam) override {
+            if(auto page = TabPageFor(static_cast<int>(wparam) & 0xffff))
+                return page->Command(msg, wparam, lparam);
             return CallTJS(TJS_W("onCommand"), 3, msg, wparam, lparam);
         }
+        bool OnOwnerItem(int message, DialogDrawItem &item) override {
+            if(auto page = TabPageFor(item.id))
+                return page->OwnerItem(message, item);
+            auto *dict = TJSCreateDictionaryObject();
+            if(!dict)
+                return false;
+            tTJSVariant info(dict, dict);
+            dict->Release();
+            const auto put = [&](const tjs_char *name,
+                                 const tTJSVariant &value) {
+                dict->PropSet(TJS_MEMBERENSURE, name, nullptr, &value, dict);
+            };
+            put(TJS_W("ctlID"), item.id);
+            put(TJS_W("ctlType"), item.type);
+            put(TJS_W("itemID"), item.index);
+            put(TJS_W("itemData"), static_cast<tjs_int64>(item.data));
+            put(TJS_W("itemAction"), item.action);
+            put(TJS_W("itemState"), item.state);
+            put(TJS_W("itemHeight"), item.height);
+            put(TJS_W("rcItem"), RectToVariant(item.rect));
+            put(TJS_W("text"), ttstr(item.text));
+            put(TJS_W("foreground"), item.foreground);
+            put(TJS_W("background"), item.background);
+            tTJSVariant id(item.id);
+            tTJSVariant *args[] = { &id, &info };
+            const bool measure = message == win32::WM_MEASUREITEM;
+            if(!measure) {
+                auto *array = TJSCreateArrayObject();
+                tTJSVariant commands(array, array);
+                array->Release();
+                put(TJS_W("commands"), commands);
+            }
+            const bool handled =
+                CallTJS(measure ? TJS_W("onMeasureItem") : TJS_W("onDrawItem"),
+                        2, args);
+            ncbPropAccessor values(info);
+            if(measure) {
+                const int height =
+                    GetInt(values, TJS_W("itemHeight"), item.height);
+                if(height >= 1 && height <= 255)
+                    item.height = height;
+            } else {
+                item.text = GetStr(values, TJS_W("text"), item.text);
+                const auto color = [&](const tjs_char *name) {
+                    const int rgb = GetInt(values, name, -1);
+                    return rgb >= 0 && rgb <= 0xffffff ? rgb : -1;
+                };
+                item.foreground = color(TJS_W("foreground"));
+                item.background = color(TJS_W("background"));
+                ReadDrawCommands(dict, item);
+            }
+            return handled;
+        }
         bool OnNotify(long wparam, int idFrom, int code, long lparam) override {
-            (void)lparam;
+            if(auto page = TabPageFor(idFrom))
+                return page->Notify(wparam, idFrom, code, lparam);
             iTJSDispatch2 *dict = TJSCreateDictionaryObject();
             if(!dict)
                 return false;
@@ -240,9 +308,13 @@ namespace {
             return CallTJS(TJS_W("onSize"), 3, msg, wparam, lparam);
         }
         bool OnHScroll(int msg, long wparam, long lparam) override {
+            if(auto page = TabPageFor(static_cast<int>(lparam)))
+                return page->Scroll(msg, wparam, lparam);
             return CallTJS(TJS_W("onHScroll"), 3, msg, wparam, lparam);
         }
         bool OnVScroll(int msg, long wparam, long lparam) override {
+            if(auto page = TabPageFor(static_cast<int>(lparam)))
+                return page->Scroll(msg, wparam, lparam);
             return CallTJS(TJS_W("onVScroll"), 3, msg, wparam, lparam);
         }
 
@@ -287,7 +359,13 @@ namespace {
 
         static tjs_error open(tTJSVariant *result, tjs_int numparams,
                               tTJSVariant **param, iTJSDispatch2 *objthis) {
-            (void)param;
+            return OpenImpl(result, objthis);
+        }
+
+        static tjs_error
+        OpenImpl(tTJSVariant *result, iTJSDispatch2 *objthis,
+                 std::shared_ptr<DialogBackend> *progress = nullptr,
+                 bool activate = true) {
             WIN32Dialog *self =
                 ncbInstanceAdaptor<WIN32Dialog>::GetNativeInstance(objthis);
             if(!self)
@@ -303,19 +381,19 @@ namespace {
             }
             std::shared_ptr<DialogBackend> backend;
             try {
-                if(TVPModalDialogsSuppressed())
-                    backend = std::make_shared<MemoryDialogBackend>();
-                else if(PlatformDialogBackendAvailable())
-                    backend = CreatePlatformDialogBackend();
-                else
-                    TVPThrowExceptionMessage(TJS_W(
-                        "win32dialog: platform backend is not implemented"));
+                const bool modeless = progress || self->modeless_;
+                self->templ_.activate = activate;
+                backend =
+                    CreateDialogHost(self->identity_, self->templ_, modeless);
                 if(!backend || !backend->Create(self->templ_, self))
                     TVPThrowExceptionMessage(
                         TJS_W("win32dialog: failed to create dialog"));
                 self->objthis_ = objthis;
                 self->backend_ = backend;
-                const bool modeless = self->modeless_;
+                self->openedModeless_ = modeless;
+                self->progressWindow_ = progress != nullptr;
+                if(progress)
+                    *progress = backend;
                 int r;
                 try {
                     r = backend->Open(modeless);
@@ -375,6 +453,28 @@ namespace {
             const std::uintptr_t wp = numparams > 2
                 ? static_cast<std::uintptr_t>(param[2]->AsInteger())
                 : 0;
+            if(msg == win32::LB_GETSELITEMS && numparams > 3 &&
+               param[3]->Type() == tvtObject) {
+                auto *out = param[3]->AsObjectNoAddRef();
+                const auto backend = self->backend_;
+                long count = out && backend
+                    ? backend->SendItemMessage(id, msg, wp, 0)
+                    : -1;
+                if(count > 0) {
+                    const auto indices = backend->GetSelectedItems(id);
+                    count = std::min(count, static_cast<long>(indices.size()));
+                    for(long i = 0; i < count; ++i) {
+                        tTJSVariant value(indices[i]);
+                        auto hr =
+                            out->PropSetByNum(TJS_MEMBERENSURE, i, &value, out);
+                        if(TJS_FAILED(hr))
+                            return hr;
+                    }
+                }
+                if(result)
+                    *result = static_cast<tjs_int64>(count);
+                return TJS_S_OK;
+            }
             const bool isString =
                 numparams > 3 && param[3]->Type() == tvtString;
             std::string text;
@@ -441,8 +541,10 @@ namespace {
             const auto r = backend_ ? backend_->GetItemRect(id) : DialogRect{};
             return r.bottom - r.top;
         }
-        tjs_int64 GetItem(int id) { return id; }
-        int GetItemID(int id) { return id; }
+        // WM_COMMAND and scroll callbacks use a control ID as the portable
+        // handle. A missing control cannot be resolved in either direction.
+        tjs_int64 GetItem(int id) { return IsExistentItem(id) ? id : 0; }
+        int GetItemID(int id) { return IsExistentItem(id) ? id : 0; }
         ttstr GetItemClassName(int id) {
             return backend_ ? ttstr(backend_->GetItemClassName(id)) : ttstr();
         }
@@ -457,13 +559,15 @@ namespace {
             return backend_ ? backend_->IsExistentItem(id) : false;
         }
         bool LockItemUpdate(int id) {
-            if(backend_)
-                backend_->LockItemUpdate(id);
+            if(!IsValid() || !IsExistentItem(id))
+                return false;
+            backend_->LockItemUpdate(id);
             return true;
         }
         bool UnlockItemUpdate() {
-            if(backend_)
-                backend_->UnlockItemUpdate();
+            if(!IsValid())
+                return false;
+            backend_->UnlockItemUpdate();
             return true;
         }
 
@@ -498,9 +602,48 @@ namespace {
                 owner_ = nullptr;
             }
         }
-        void loadResource(tTJSVariant, tTJSVariant) {}
+        void loadResource(tTJSVariant storage, tTJSVariant resource) {
+            const auto local =
+                TVPGetLocallyAccessibleName(TVPGetPlacedPath(ttstr(storage)));
+            if(local.IsEmpty())
+                TVPThrowExceptionMessage(
+                    TJS_W("Dialog resource requires a local file."));
+            const auto name = resource.Type() == tvtInteger
+                ? "#" + std::to_string(resource.AsInteger())
+                : ToU8(ttstr(resource));
+            try {
+                auto loaded = LoadDialogResource(ToU8(local), name);
+                for(auto &item : loaded.items)
+                    item.type = ClassifyItem(item.windowClass, item.style);
+                templ_ = std::move(loaded);
+            } catch(const std::exception &e) {
+                TVPThrowExceptionMessage(ttstr(e.what()).c_str());
+            }
+        }
         bool IsValid() const { return backend_ && backend_->IsValid(); }
-        tjs_int64 GetHWND() const { return 0; }
+        tTJSVariant GetIcon() const { return icon_; }
+        void SetIcon(tTJSVariant value) {
+            icon_ = value;
+            if(IsValid())
+                ApplyIcon();
+        }
+        void ApplyIcon() {
+            auto *obj =
+                icon_.Type() == tvtObject ? icon_.AsObjectNoAddRef() : nullptr;
+            DialogImage image;
+            if(obj) {
+                auto *bitmap =
+                    ncbInstanceAdaptor<Bitmap>::GetNativeInstance(obj, true);
+                if(!bitmap || !ExtractLayerImage(bitmap->layer, image))
+                    return;
+            }
+            backend_->SetIcon(image);
+        }
+        tjs_int64 GetHWND() const {
+            return IsValid()
+                ? static_cast<tjs_int64>(backend_->GetWindowHandle())
+                : 0;
+        }
         bool GetModeless() const { return modeless_; }
         void SetModeless(bool b) { modeless_ = b; }
         void show(int cmd) {
@@ -586,6 +729,8 @@ namespace {
         // ---- callbacks exposed to TJS as super methods ----
         bool onInit(tTJSVariant, tTJSVariant, tTJSVariant) { return false; }
         bool onCommand(tTJSVariant, tTJSVariant, tTJSVariant) { return false; }
+        bool onMeasureItem(tTJSVariant, tTJSVariant) { return false; }
+        bool onDrawItem(tTJSVariant, tTJSVariant) { return false; }
         bool onNotify(tTJSVariant, tTJSVariant) { return false; }
         bool onSize(tTJSVariant, tTJSVariant, tTJSVariant) { return false; }
         bool onHScroll(tTJSVariant, tTJSVariant, tTJSVariant) { return false; }
@@ -594,22 +739,25 @@ namespace {
         // ---- progress ----
         bool OpenProgress(tTJSVariant title, int prgid, bool appDisable,
                           bool breathe, bool activate) {
-            if(!backend_)
+            const auto backend = backend_;
+            if(!backend)
                 return false;
-            return backend_->OpenProgress(ToU8(ttstr(title)), prgid, appDisable,
-                                          breathe, activate);
+            return backend->OpenProgress(ToU8(ttstr(title)), prgid, appDisable,
+                                         breathe, activate);
         }
         void CloseProgress() {
             if(backend_)
                 backend_->CloseProgress();
+            if(progressWindow_)
+                Detach();
         }
         bool IsProgress() const { return backend_ && backend_->IsProgress(); }
         double GetProgressValue() const {
             return backend_ ? backend_->GetProgressValue() : 0;
         }
         void SetProgressValue(double v) {
-            if(backend_)
-                backend_->SetProgressValue(v);
+            if(auto backend = backend_)
+                backend->SetProgressValue(v);
         }
         bool GetProgressCanceled() const {
             return backend_ && backend_->GetProgressCanceled();
@@ -649,9 +797,32 @@ namespace {
                 numparams >= 4 ? param[3]->operator bool() : !defdsapp;
             const bool activate =
                 numparams >= 5 ? param[4]->operator bool() : true;
-            const bool ok =
+            // Progress cancellation is polled by the caller. A blocking
+            // modal open cannot return to that caller to close the window.
+            if(self->IsValid() && !self->openedModeless_) {
+                if(result)
+                    *result = false;
+                return TJS_S_OK;
+            }
+            if(!self->IsValid()) {
+                std::shared_ptr<DialogBackend> opened;
+                const auto status =
+                    OpenImpl(nullptr, objthis, &opened, activate);
+                if(TJS_FAILED(status))
+                    return status;
+                if(!IsCurrent(objthis, opened)) {
+                    if(result)
+                        *result = false;
+                    return TJS_S_OK;
+                }
+                self =
+                    ncbInstanceAdaptor<WIN32Dialog>::GetNativeInstance(objthis);
+            }
+            const bool ok = self && self->IsValid() &&
                 self->OpenProgress(tTJSVariant(ttstr(self->templ_.title)),
                                    prgid, appDisable, breathe, activate);
+            if(!ok && self && self->progressWindow_)
+                self->Detach();
             if(result)
                 *result = ok;
             return TJS_S_OK;
@@ -676,30 +847,74 @@ namespace {
             return TJS_S_OK;
         }
 
-        void initCommonControls() {}
-        bool initCommonControlsEx(tTJSVariant) { return true; }
-        bool GetPropsheet() const { return false; }
-        void setMessageResult(tTJSVariant, tTJSVariant) {}
-        bool openPropertySheet(tTJSVariant) { return false; }
-        bool propSheetMessage(tTJSVariant, tTJSVariant) { return false; }
-        bool insertTab(tTJSVariant, tTJSVariant, tTJSVariant) { return false; }
-        bool deleteTab(tTJSVariant) { return false; }
-        bool deleteAllTab(tTJSVariant) { return false; }
-        int getCurSel(tTJSVariant) { return -1; }
-        bool setCurSel(tTJSVariant, tTJSVariant) { return false; }
-        bool selectTab(tTJSVariant, tTJSVariant) { return false; }
-        bool getScrollInfo(tTJSVariant, tTJSVariant) { return false; }
-        bool setScrollInfo(tTJSVariant, tTJSVariant, tTJSVariant) {
-            return false;
+        void initCommonControls() {
+            InitializeDialogControls(win32::ICC_WIN95_CLASSES);
+        }
+        bool initCommonControlsEx(int classes) {
+            return InitializeDialogControls(classes);
+        }
+#include "Win32DialogPropertySheet.h"
+
+        bool insertTab(int id, int index, ttstr label) {
+            const auto text = ToU8(label);
+            return backend_ &&
+                backend_->SendItemMessage(id, win32::TCM_INSERTITEMW, index, 0,
+                                          &text) >= 0;
+        }
+        bool deleteTab(int id, int index) {
+            return backend_ &&
+                backend_->SendItemMessage(id, win32::TCM_DELETEITEM, index, 0);
+        }
+        bool deleteAllTab(int id) {
+            return backend_ &&
+                backend_->SendItemMessage(id, win32::TCM_DELETEALLITEMS, 0, 0);
+        }
+        int getCurSel(int id) {
+            return backend_ ? static_cast<int>(backend_->SendItemMessage(
+                                  id, win32::TCM_GETCURSEL, 0, 0))
+                            : -1;
+        }
+        bool setCurSel(int id, int index) {
+            if(!backend_ || index < -1 ||
+               index >=
+                   backend_->SendItemMessage(id, win32::TCM_GETITEMCOUNT, 0, 0))
+                return false;
+            backend_->SendItemMessage(id, win32::TCM_SETCURSEL, index, 0);
+            return getCurSel(id) == index;
+        }
+        tTJSVariant getScrollInfo(int id) {
+            DialogScrollInfo info;
+            if(!backend_ || !backend_->GetScrollInfo(id, info))
+                return {};
+            iTJSDispatch2 *dict = TJSCreateDictionaryObject();
+            tTJSVariant result(dict, dict);
+            dict->Release();
+            const auto put = [dict](const tjs_char *key, int value) {
+                tTJSVariant val(static_cast<tjs_int64>(value));
+                dict->PropSet(TJS_MEMBERENSURE, key, nullptr, &val, dict);
+            };
+            put(TJS_W("pos"), info.pos);
+            put(TJS_W("min"), info.min);
+            put(TJS_W("max"), info.max);
+            put(TJS_W("page"), info.page);
+            return result;
+        }
+        bool setScrollInfo(int id, int pos, int min, int max, int page) {
+            return backend_ &&
+                backend_->SetScrollInfo(id, { pos, min, max, page });
         }
 
         // ---- template/state ----
         DialogTemplate templ_;
+        DialogIdentity identity_;
+        tTJSVariant icon_;
         std::shared_ptr<DialogBackend> backend_;
         iTJSDispatch2 *objthis_ = nullptr;
         iTJSDispatch2 *owner_ = nullptr;
         bool modeless_ = false;
         bool pumping_ = false;
+        bool openedModeless_ = false;
+        bool progressWindow_ = false;
         int left_ = 0;
         int top_ = 0;
         int width_ = 200;
@@ -714,6 +929,9 @@ namespace {
         }
 
         void Detach() {
+            DetachTabPages();
+            openedModeless_ = false;
+            progressWindow_ = false;
             if(pumping_) {
                 TVPRemoveContinuousEventHook(this);
                 pumping_ = false;
@@ -787,8 +1005,120 @@ namespace {
             tTJSVariant *params[] = { &va, &vb, &vc };
             return CallTJS(name, count, params);
         }
-        static bool ExtractLayerImage(iTJSDispatch2 *layerObj,
-                                      DialogImage &img) {
+        // Snapshot value-only operations on the engine thread. Do not retain
+        // script objects or borrowed Layer storage in a paint callback.
+        static void ReadDrawCommands(iTJSDispatch2 *info,
+                                     DialogDrawItem &item) {
+            const auto field = [](iTJSDispatch2 *object, const tjs_char *key) {
+                tTJSVariant value;
+                object->PropGet(TJS_IGNOREPROP, key, nullptr, &value, object);
+                return value;
+            };
+            const auto arrayValue = field(info, TJS_W("commands"));
+            auto *array = arrayValue.Type() == tvtObject
+                ? arrayValue.AsObjectNoAddRef()
+                : nullptr;
+            iTJSNativeInstance *instance = nullptr;
+            if(!array ||
+               TJS_FAILED(array->NativeInstanceSupport(
+                   TJS_NIS_GETINSTANCE, TJSGetArrayClassID(), &instance)) ||
+               !instance)
+                return;
+            constexpr int maxCommands = 256;
+            const int count =
+                std::min<int>(TJSGetArrayElementCount(array), maxCommands);
+            for(int i = 0; i < count; ++i) {
+                tTJSVariant entry;
+                if(TJS_FAILED(
+                       array->PropGetByNum(TJS_IGNOREPROP, i, &entry, array)) ||
+                   entry.Type() != tvtObject || !entry.AsObjectNoAddRef())
+                    continue;
+                auto *object = entry.AsObjectNoAddRef();
+                const auto op = field(object, TJS_W("op"));
+                if(op.Type() != tvtString)
+                    continue;
+                const auto name = ToU8(ttstr(op));
+                bool valid = true;
+                const auto number = [&](const tjs_char *key, int fallback,
+                                        int low, int high) {
+                    const auto value = field(object, key);
+                    if(value.Type() == tvtVoid)
+                        return fallback;
+                    if(value.Type() == tvtInteger || value.Type() == tvtReal) {
+                        const double n = value.AsReal();
+                        if(n >= low && n <= high)
+                            return static_cast<int>(n);
+                    }
+                    valid = false;
+                    return fallback;
+                };
+                const auto position = [&](const tjs_char *key) {
+                    return number(key, 0, -65535, 65535);
+                };
+                DialogDrawCommand cmd;
+                using Kind = DialogDrawCommand::Kind;
+                if(name == "line") {
+                    cmd.kind = Kind::Line;
+                    cmd.x1 = position(TJS_W("x1"));
+                    cmd.y1 = position(TJS_W("y1"));
+                    cmd.x2 = position(TJS_W("x2"));
+                    cmd.y2 = position(TJS_W("y2"));
+                } else if(name == "rect" || name == "image") {
+                    cmd.kind = name == "rect" ? Kind::Rect : Kind::Image;
+                    cmd.x1 = position(TJS_W("x"));
+                    cmd.y1 = position(TJS_W("y"));
+                    if(cmd.kind == Kind::Image) {
+                        const auto source = field(object, TJS_W("bitmap"));
+                        auto *obj = source.Type() == tvtObject
+                            ? source.AsObjectNoAddRef()
+                            : nullptr;
+                        if(!valid || !obj)
+                            continue;
+                        auto *bitmap =
+                            ncbInstanceAdaptor<Bitmap>::GetNativeInstance(obj);
+                        DialogImage image;
+                        if(!ExtractLayerImage(bitmap ? bitmap->layer : obj,
+                                              image, 4 * 1024 * 1024))
+                            continue;
+                        const auto cached =
+                            bitmap ? bitmap->drawing.lock() : nullptr;
+                        if(cached && cached->width == image.width &&
+                           cached->height == image.height &&
+                           cached->rgba == image.rgba)
+                            cmd.image = cached;
+                        else {
+                            cmd.image =
+                                std::make_shared<DialogImage>(std::move(image));
+                            if(bitmap)
+                                bitmap->drawing = cmd.image;
+                        }
+                    }
+                    const int w =
+                        number(TJS_W("width"), cmd.image ? cmd.image->width : 0,
+                               1, 65535);
+                    const int h =
+                        number(TJS_W("height"),
+                               cmd.image ? cmd.image->height : 0, 1, 65535);
+                    if(w <= 0 || h <= 0 || w > 65535 || h > 65535)
+                        continue;
+                    cmd.x2 = cmd.x1 + w;
+                    cmd.y2 = cmd.y1 + h;
+                } else
+                    continue;
+                if(cmd.kind != Kind::Image) {
+                    if(cmd.kind == Kind::Rect)
+                        cmd.fill = number(TJS_W("fill"), -1, -1, 0xffffff);
+                    cmd.color = number(TJS_W("color"), cmd.fill < 0 ? 0 : -1,
+                                       -1, 0xffffff);
+                    cmd.stroke = number(TJS_W("stroke"), 1, 1, 64);
+                }
+                if(valid)
+                    item.commands.push_back(std::move(cmd));
+            }
+        }
+
+        static bool ExtractLayerImage(iTJSDispatch2 *layerObj, DialogImage &img,
+                                      std::size_t maxPixels = SIZE_MAX) {
             if(!layerObj)
                 return false;
             tTJSNI_Layer *layer = nullptr;
@@ -798,7 +1128,8 @@ namespace {
                !layer || !layer->GetHasImage())
                 return false;
             const auto *image = layer->GetMainImage();
-            return image &&
+            return image && image->GetHeight() &&
+                image->GetWidth() <= maxPixels / image->GetHeight() &&
                 CopyDialogImage(*image, layer->GetType() == ltOpaque, img);
         }
     };
@@ -875,6 +1206,8 @@ NCB_REGISTER_CLASS(WIN32Dialog) {
 
     Method(TJS_W("onInit"), &Class::onInit);
     Method(TJS_W("onCommand"), &Class::onCommand);
+    Method(TJS_W("onMeasureItem"), &Class::onMeasureItem);
+    Method(TJS_W("onDrawItem"), &Class::onDrawItem);
     Method(TJS_W("onNotify"), &Class::onNotify);
     Method(TJS_W("onHScroll"), &Class::onHScroll);
     Method(TJS_W("onVScroll"), &Class::onVScroll);
@@ -883,11 +1216,14 @@ NCB_REGISTER_CLASS(WIN32Dialog) {
     Method(TJS_W("show"), &Class::show);
     Property(TJS_W("modeless"), &Class::GetModeless, &Class::SetModeless);
     Property(TJS_W("HWND"), &Class::GetHWND, (int)0);
+    Property(TJS_W("icon"), &Class::GetIcon, &Class::SetIcon);
     Property(TJS_W("isValid"), &Class::IsValid, (int)0);
     Property(TJS_W("propsheet"), &Class::GetPropsheet, (int)0);
 
     Method(TJS_W("initCommonControls"), &Class::initCommonControls);
     Method(TJS_W("initCommonControlsEx"), &Class::initCommonControlsEx);
+    Method(TJS_W("InitCommonControls"), &Class::initCommonControls);
+    Method(TJS_W("InitCommonControlsEx"), &Class::initCommonControlsEx);
     Method(TJS_W("getOctetAddress"), &Class::GetOctetAddress);
     Method(TJS_W("getStringAddress"), &Class::GetStringAddress);
     Method(TJS_W("messageBox"), &Class::MessageBox);
@@ -904,16 +1240,16 @@ NCB_REGISTER_CLASS(WIN32Dialog) {
 
     Method(TJS_W("bringToFront"), &Class::BringToFront);
 
-    // Property sheet / tab / scroll stubs (API surface)
-    Method(TJS_W("openPropertySheet"), &Class::openPropertySheet);
-    Method(TJS_W("propSheetMessage"), &Class::propSheetMessage);
+    // Property sheets, tabs and scrollbars
+    RawCallback(TJS_W("openPropertySheet"), &Class::openPropertySheet, 0);
+    RawCallback(TJS_W("propSheetMessage"), &Class::propSheetMessage, 0);
     Method(TJS_W("setMessageResult"), &Class::setMessageResult);
     Method(TJS_W("insertTab"), &Class::insertTab);
     Method(TJS_W("deleteTab"), &Class::deleteTab);
     Method(TJS_W("deleteAllTab"), &Class::deleteAllTab);
     Method(TJS_W("getCurSel"), &Class::getCurSel);
     Method(TJS_W("setCurSel"), &Class::setCurSel);
-    Method(TJS_W("selectTab"), &Class::selectTab);
+    RawCallback(TJS_W("selectTab"), &Class::selectTab, 0);
     Method(TJS_W("getScrollInfo"), &Class::getScrollInfo);
     Method(TJS_W("setScrollInfo"), &Class::setScrollInfo);
 

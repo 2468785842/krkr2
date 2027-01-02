@@ -54,7 +54,7 @@ int SDL_main(int, char **) {
             TVPWriteFileLog(exit == 0 ? TVPLogLevel::Info : TVPLogLevel::Error,
                             "startup",
                             "Engine exit code: " + std::to_string(exit));
-            return exit;
+            return krkr::launch::FinishDesktopLaunch(exit);
         }
         if(result != 0) {
             TVPLog(TVPLogLevel::Error, "startup",

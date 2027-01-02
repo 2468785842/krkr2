@@ -2,6 +2,7 @@
 #include "AndroidActivity.h"
 #include "EventIntf.h"
 #include "NativeDialogs.h"
+#include "dialog/SimpleDialogs.h"
 #include "Platform.h"
 #include "VirtualClock.h"
 #include "TVPLog.h"
@@ -107,6 +108,8 @@ tjs_int TVPGetSelfUsedMemory() {
 
 int TVPShowSimpleMessageBox(const ttstr &text, const ttstr &caption,
                             const std::vector<ttstr> &buttons) {
+    if(auto result = krkr::dialog::TryShowSimpleDialog(caption, text, buttons))
+        return *result;
     return krkr::sdl::ShowMessage(text.AsU8String(), caption.AsU8String(),
                                   dialogButtons(buttons));
 }
@@ -123,6 +126,9 @@ extern "C" int TVPShowSimpleMessageBox(const char *text, const char *caption,
 int TVPShowSimpleInputBox(ttstr &text, const ttstr &caption,
                           const ttstr &prompt,
                           const std::vector<ttstr> &buttons) {
+    if(auto result =
+           krkr::dialog::TryShowSimpleDialog(caption, prompt, buttons, &text))
+        return *result;
     auto value = text.AsU8String();
     const auto result =
         krkr::sdl::ShowInputBox(value, caption.AsU8String(),

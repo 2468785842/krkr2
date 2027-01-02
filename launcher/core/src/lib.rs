@@ -20,7 +20,7 @@ mod probe;
 mod run;
 mod settings;
 pub use i18n::Lang;
-pub use run::{Menu, MenuItem, Session};
+pub use run::{DialogImage, DialogKey, DialogSnapshot, Menu, MenuItem, Session};
 pub use settings::{EngineOptions, Setting};
 pub use uuid::Uuid as Id;
 

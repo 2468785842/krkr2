@@ -1,4 +1,6 @@
 #include "LauncherEvents.h"
+#include "DialogChannel.h"
+#include "dialog/Win32DialogStdio.h"
 #include "sdl3/MenuBridge.h"
 #include <nlohmann/json.hpp>
 #include <atomic>
@@ -63,6 +65,7 @@ namespace krkr::launch {
         }
 
         struct Channel {
+            bool shared = false;
             std::mutex mutex;
             std::condition_variable ready;
             std::deque<std::string> pending;
@@ -74,7 +77,11 @@ namespace krkr::launch {
             bool eof = false, retryMenu = true;
             void pump(tTJSNI_Window *target) {
                 char buffer[4096];
-                if(!eof) {
+                if(shared) {
+                    // The dialog protocol is the sole reader, including
+                    // frames with no open dialogs. It also validates clicks.
+                    dialog::PumpDialogCommands();
+                } else if(!eof) {
                     const int n = ReadCommands(buffer, sizeof(buffer));
                     eof = n < 0;
                     for(int i = 0; i < n; ++i) {
@@ -129,9 +136,7 @@ namespace krkr::launch {
                 if(done || closed || pending.size() >= 64 ||
                    (!title.empty() && title == last))
                     return false;
-                nlohmann::json message = { { "v", 1 },
-                                           { "seq", ++sequence },
-                                           { "event", name } };
+                nlohmann::json message = { { "event", name } };
                 if(!title.empty()) {
                     message["title"] = last = title;
                 }
@@ -139,6 +144,11 @@ namespace krkr::launch {
                     message["version"] = version;
                 if(snapshot)
                     message["menu"] = std::move(*snapshot);
+                if(shared)
+                    return SendDialogEvent({ { "event", "launcher" },
+                                             { "data", std::move(message) } });
+                message["v"] = 1;
+                message["seq"] = ++sequence;
                 pending.push_back(
                     message.dump(-1, ' ', false,
                                  nlohmann::json::error_handler_t::replace) +
@@ -149,14 +159,16 @@ namespace krkr::launch {
         };
         std::shared_ptr<Channel> channel;
     } // namespace
-    void StartEvents(const std::string &version) {
+    void StartEvents(const std::string &version, bool shareDialogChannel) {
 #ifdef __APPLE__
         // Darwin 可将管道信号投递给其他线程，按文件描述符禁用以免终止游戏。
         if(fcntl(STDOUT_FILENO, F_SETNOSIGPIPE, 1) < 0)
             return;
 #endif
         auto writer = std::make_shared<Channel>();
-        std::thread([writer] { writer->write(); }).detach();
+        writer->shared = shareDialogChannel;
+        if(!writer->shared)
+            std::thread([writer] { writer->write(); }).detach();
         writer->emit("started", {}, version);
         std::atomic_store(&channel, writer);
     }
@@ -177,7 +189,7 @@ namespace krkr::launch {
     void FinishEvents() {
         auto writer =
             std::atomic_exchange(&channel, std::shared_ptr<Channel>{});
-        if(!writer)
+        if(!writer || writer->shared)
             return;
         writer->emit("exiting");
         std::unique_lock lock(writer->mutex);

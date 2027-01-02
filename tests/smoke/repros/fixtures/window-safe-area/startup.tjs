@@ -1,0 +1,55 @@
+﻿// 自制安全区场景。四边白框应完整，四角点击变绿，中间蓝块切换画幅。
+class SafeAreaWindow extends Window {
+    var panel;
+    var sceneWidth;
+
+    function SafeAreaWindow() {
+        super.Window();
+        caption = "KrKr2 safe area";
+        panel = new Layer(this, null);
+        panel.type = ltOpaque;
+        paintScene(1280);
+        panel.visible = true;
+        visible = true;
+    }
+
+    function paintScene(w) {
+        sceneWidth = w;
+        setSize(w, 720);
+        panel.setImageSize(w, 720);
+        panel.setSize(w, 720);
+        panel.colorRect(0, 0, w, 720, 0xffffff, 255);
+        panel.colorRect(6, 6, w - 12, 708, 0x182439, 255);
+        for(var i = 0; i < 4; ++i)
+            panel.colorRect((i & 1) ? w - 120 : 8, (i & 2) ? 600 : 8,
+                            112, 112, 0xf07146, 255);
+        panel.colorRect(w / 2 - 100, 304, 200, 112, 0x4079db, 255);
+        Debug.message("[SafeArea] scene=" + w + "x720");
+    }
+
+    function onClick(x, y) {
+        Debug.message("[SafeArea] click=" + x + "," + y);
+        if(x >= sceneWidth / 2 - 100 && x < sceneWidth / 2 + 100 &&
+           y >= 304 && y < 416) {
+            paintScene(sceneWidth == 1280 ? 960 : 1280);
+            return;
+        }
+        var dx = x < sceneWidth / 2 ? 8 : sceneWidth - 120;
+        var dy = y < 360 ? 8 : 600;
+        if(x >= dx && x < dx + 112 && y >= dy && y < dy + 112)
+            panel.colorRect(dx, dy, 112, 112, 0x30c791, 255);
+    }
+
+    function onKeyDown(key, shift) {
+        if(key == 113) {
+            imeMode = imeMode == imOpen ? imClose : imOpen;
+            Debug.message("[SafeArea] imeMode=" + imeMode);
+        }
+        if(key == 114) {
+            System.inform("Check the borders after closing.", "KrKr2 safe area");
+            Debug.message("[SafeArea] dialog closed");
+        }
+    }
+}
+
+global.probe = new SafeAreaWindow();

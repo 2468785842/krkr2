@@ -1,4 +1,5 @@
 #include "DesktopLaunch.h"
+#include "DialogChannel.h"
 #include "LaunchTarget.h"
 #include "GameProbe.h"
 #include "LauncherEvents.h"
@@ -29,6 +30,10 @@
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
+#include <windows.h>
+#else
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 #include <exception>
 #include <filesystem>
@@ -53,11 +58,28 @@ namespace krkr::launch {
         void fail(const std::string &message) {
             Event("error");
             FinishEvents();
+            FinishDialogChannel();
             exitCode = 2;
             launchError = message;
             std::fprintf(stderr, "krkr2: %s\n", message.c_str());
             std::fflush(stderr);
             TVPWriteFileLog(TVPLogLevel::Error, "startup", message);
+        }
+
+        bool HasDialogPipes() {
+#ifdef _WIN32
+            return GetFileType(GetStdHandle(STD_INPUT_HANDLE)) ==
+                FILE_TYPE_PIPE &&
+                GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) == FILE_TYPE_PIPE;
+#else
+            for(int fd : { STDIN_FILENO, STDOUT_FILENO }) {
+                struct stat info{};
+                if(fstat(fd, &info) != 0 ||
+                   !(S_ISFIFO(info.st_mode) || S_ISSOCK(info.st_mode)))
+                    return false;
+            }
+            return true;
+#endif
         }
 
         const std::string *FindEngineOption(const settings::Settings &settings,
@@ -230,10 +252,20 @@ namespace krkr::launch {
                 }
                 return std::fflush(stdout) == 0 ? 0 : 2;
             }
-            if(options.run.control || options.launch.launcherEvents)
+            const bool dialogStdio =
+                options.launch.dialog == settings::DialogMode::Stdio;
+            if(options.run.control || options.launch.launcherEvents ||
+               dialogStdio)
                 TVPRedirectLogsToStderr();
+            if(dialogStdio) {
+                if(!HasDialogPipes())
+                    throw std::invalid_argument(
+                        "--dialog=stdio requires a client with stdin and "
+                        "stdout pipes");
+                StartDialogChannel();
+            }
             if(options.launch.launcherEvents)
-                StartEvents(TVPGetVersionString().AsU8String());
+                StartEvents(TVPGetVersionString().AsU8String(), dialogStdio);
             auto resolved = ResolveTarget(*options.launch.game);
             // An explicitly selected loose script is passed as both --game
             // and -startup. Mount its parent, even beside a data.xp3.
@@ -307,6 +339,7 @@ namespace krkr::launch {
 
     int FinishDesktopLaunch(int result) {
         FinishEvents();
+        FinishDialogChannel();
         if(!desktopSettings || !desktopSettings->launch.logArchive)
             return result;
         const auto &settings = *desktopSettings;

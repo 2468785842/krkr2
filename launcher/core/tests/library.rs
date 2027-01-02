@@ -102,15 +102,39 @@ fn interrupted_run_and_cancel() -> Result<()> {
 #[test]
 #[ignore = "set KRKR_ENGINE to the absolute desktop engine path; opens a synthetic window"]
 fn desktop_menu_session() -> Result<()> {
+    exercise_menu(false)
+}
+
+#[test]
+#[ignore = "set KRKR_ENGINE to the absolute desktop engine path; opens a synthetic window"]
+fn desktop_menu_and_dialog_session() -> Result<()> {
+    exercise_menu(true)
+}
+
+fn exercise_menu(with_dialogs: bool) -> Result<()> {
     let engine = std::path::PathBuf::from(std::env::var_os("KRKR_ENGINE").unwrap());
     let tmp = tempfile::tempdir()?;
     let game = tmp.path().join("sample");
     fs::create_dir_all(&game)?;
-    let fixture = include_bytes!("../../../tests/smoke/repros/fixtures/menu-item/startup.tjs");
+    let fixture = include_str!("../../../tests/smoke/repros/fixtures/menu-item/startup.tjs");
     // If either the selected target or -startup is lost, the default script
     // will exit before registering a menu.
     fs::write(game.join("startup.tjs"), "System.exit();")?;
-    fs::write(game.join("alternate.tjs"), fixture)?;
+    if with_dialogs {
+        // A menu callback opens a Core prompt. Only a confirmed prompt may
+        // change the menu, and the next click must use the new menu version.
+        fs::write(
+            game.join("alternate.tjs"),
+            fixture.replace(
+                "checked = !checked;",
+                r#"
+            if(System.inform("Toggle?", "Menu prompt", ["No", "Yes"]) != 1) return;
+            checked = !checked;"#,
+            ),
+        )?;
+    } else {
+        fs::write(game.join("alternate.tjs"), fixture)?;
+    }
     let mut store = Store::open(tmp.path().join("library"), engine)?;
     store.scan(&game, false, false, &AtomicBool::new(false), |_, _| {})?;
     let id = store.library().games[0].id;
@@ -120,17 +144,37 @@ fn desktop_menu_session() -> Result<()> {
     };
     options.values.insert("sr_mode".into(), "lanczos".into());
     store.save_options(Some(id), Some(&options))?;
-    let mut session = store.launch(id)?;
+    let mut session = if with_dialogs {
+        store.launch_with_dialogs(id)?
+    } else {
+        store.launch(id)?
+    };
     let result = (|| -> Result<()> {
         let mut first = None;
         let mut sent_exit = false;
+        let mut confirmed = false;
         let start = std::time::Instant::now();
         while start.elapsed() < std::time::Duration::from_secs(40) {
             if let Some(reason) = store.poll(&mut session)? {
-                anyhow::ensure!(sent_exit && reason == "exited", "unexpected exit: {reason}");
+                anyhow::ensure!(
+                    sent_exit && confirmed == with_dialogs && reason == "exited",
+                    "unexpected exit: {reason}"
+                );
                 return Ok(());
             }
             let menu = session.menu();
+            if !confirmed && let Some(prompt) = session.dialogs().first() {
+                anyhow::ensure!(prompt.state["title"] == "Menu prompt");
+                anyhow::ensure!(session.click(&menu, 1).is_err());
+                let button = prompt.state["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|it| it["text"] == "Yes")
+                    .unwrap();
+                session.dialog_command(prompt.key, "click", json!({"id":button["id"]}))?;
+                confirmed = true;
+            }
             if let Some(group) = menu.items.first() {
                 if first.is_none() {
                     let toggle = group
@@ -160,6 +204,144 @@ fn desktop_menu_session() -> Result<()> {
         let _ = session.stop();
     }
     result
+}
+
+#[test]
+#[ignore = "set KRKR_ENGINE to the absolute desktop engine path; opens synthetic windows"]
+fn desktop_core_and_plugin_dialogs() -> Result<()> {
+    let engine = std::path::PathBuf::from(std::env::var_os("KRKR_ENGINE").unwrap());
+    let tmp = tempfile::tempdir()?;
+    let mut store = Store::open(tmp.path().join("library"), engine)?;
+    for (name, fixture, expected, count) in [
+        (
+            "prompts",
+            include_str!("../../../tests/smoke/repros/fixtures/dialog-core/startup.tjs"),
+            "CORE_DIALOG=1|输入-日本語|<void>|7|2|1193046|<void>",
+            7,
+        ),
+        (
+            "save",
+            include_str!("../../../tests/unit/data/dialog_host/startup.tjs"),
+            "DIALOG_RESULT=57 saved=1 text=保存.png",
+            1,
+        ),
+        (
+            "advanced",
+            include_str!("../../../tests/smoke/repros/fixtures/dialog-advanced/startup.tjs"),
+            "ADV_DONE",
+            1,
+        ),
+    ] {
+        let game = tmp.path().join(name);
+        fs::create_dir_all(&game)?;
+        fs::write(game.join("startup.tjs"), fixture)?;
+        store.scan(&game, false, false, &AtomicBool::new(false), |_, _| {})?;
+        let id = store
+            .library()
+            .games
+            .iter()
+            .find(|g| g.path.ends_with(name))
+            .unwrap()
+            .id;
+        let mut session = store.launch_with_dialogs(id)?;
+        let result = (|| -> Result<()> {
+            let mut answered = std::collections::HashSet::new();
+            let mut selected = false;
+            let start = std::time::Instant::now();
+            while start.elapsed() < std::time::Duration::from_secs(40) {
+                if let Some(reason) = store.poll(&mut session)? {
+                    let log = session.take_log_update().unwrap_or_default();
+                    anyhow::ensure!(
+                        reason == "exited" && log.matches(expected).count() == 1,
+                        "{name}: {reason}, missing or repeated {expected}: {log}"
+                    );
+                    anyhow::ensure!(session.dialogs().is_empty() && answered.len() == count);
+                    return Ok(());
+                }
+                for dialog in session.dialogs() {
+                    let key = dialog.key;
+                    if answered.contains(&key) {
+                        continue;
+                    }
+                    let button = match dialog.state["title"].as_str() {
+                        Some("Core message") => 3,
+                        Some("Core input") => {
+                            let id = dialog.state["focus"].as_i64().unwrap();
+                            session.dialog_command(
+                                key,
+                                "edit",
+                                json!({"id":id,"text":"输入-日本語"}),
+                            )?;
+                            1
+                        }
+                        // The second "No" button maps to IDNO (7) only in the plugin.
+                        Some("Core cancel" | "Plugin cancel" | "Plugin message") => 2,
+                        Some("RGB") => {
+                            let Some(swatch) = dialog.previews.values().next() else {
+                                continue;
+                            };
+                            match &swatch.rgba[..4] {
+                                [0x12, 0x34, 0x56, 255] => 1,
+                                [0x11, 0x22, 0x33, 255] => 2,
+                                _ => anyhow::bail!("invalid swatch"),
+                            }
+                        }
+                        Some("截图预览") => {
+                            let Some(image) = dialog.previews.get(&100) else {
+                                continue;
+                            };
+                            anyhow::ensure!(
+                                (image.width, image.height, image.rgba.len()) == (180, 80, 57600)
+                            );
+                            anyhow::ensure!(
+                                image.rgba[..4] == [255, 0, 0, 255]
+                                    && image.rgba[360..364] == [0, 0, 255, 255]
+                            );
+                            session.dialog_command(
+                                key,
+                                "edit",
+                                json!({"id":101,"text":"保存.png"}),
+                            )?;
+                            1
+                        }
+                        Some("KrKr2 Controls Advanced") => {
+                            let Some(image) = dialog.resources.values().next() else {
+                                continue;
+                            };
+                            anyhow::ensure!(
+                                dialog.resources.len() == 1 && image.rgba.len() == 160 * 96 * 4
+                            );
+                            anyhow::ensure!(dialog.state["modeless"] == true);
+                            if image.rgba[..4] == [255, 0, 0, 255] {
+                                if selected {
+                                    continue;
+                                }
+                                selected = true;
+                                session.dialog_command(
+                                    key,
+                                    "select",
+                                    json!({"id":101, "value":1, "selected":[0,1,2], "anchor":0}),
+                                )?;
+                                continue;
+                            }
+                            anyhow::ensure!(image.rgba[..4] == [0, 128, 255, 255]);
+                            106
+                        }
+                        title => anyhow::bail!("unexpected dialog {title:?}"),
+                    };
+                    session.dialog_command(key, "click", json!({"id":button}))?;
+                    answered.insert(key);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(40));
+            }
+            anyhow::bail!("{name} timeout at {}", session.stage())
+        })();
+        if result.is_err() {
+            let _ = session.stop();
+        }
+        result?;
+    }
+    Ok(())
 }
 
 #[test]

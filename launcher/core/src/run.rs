@@ -2,9 +2,12 @@ use super::*;
 use std::{
     collections::VecDeque,
     io::BufReader,
+    sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError},
     sync::{Arc, Mutex},
     thread,
 };
+mod dialogs;
+pub use dialogs::{DialogImage, DialogKey, DialogSnapshot};
 #[derive(Debug, Clone, Deserialize)]
 pub struct MenuItem {
     pub id: u64,
@@ -41,6 +44,7 @@ struct Events {
     error: bool,
     user_close: bool,
     menu: Arc<Menu>,
+    dialogs: Option<dialogs::Channel>,
 }
 impl Events {
     fn accept(&mut self, line: &[u8]) {
@@ -52,6 +56,10 @@ impl Events {
             return;
         }
         self.seq = seq;
+        self.launcher_event(&v);
+    }
+
+    fn launcher_event(&mut self, v: &Value) {
         match v["event"].as_str() {
             Some("menu") => {
                 if let Ok(menu) = serde_json::from_value::<Menu>(v["menu"].clone()) {
@@ -106,6 +114,34 @@ fn drain(out: impl Read, events: Arc<Mutex<Events>>) {
         }
     }
 }
+
+// Only this thread writes to stdin. A blocked game cannot block GPUI, and a
+// heartbeat cannot overtake a command queued while recv_timeout was waking.
+fn write_commands(mut input: impl Write, incoming: Receiver<String>, events: Arc<Mutex<Events>>) {
+    loop {
+        let line = match incoming.recv_timeout(Duration::from_secs(10)) {
+            Ok(line) => line,
+            Err(RecvTimeoutError::Disconnected) => return,
+            Err(RecvTimeoutError::Timeout) => {
+                let mut events = events.lock().unwrap();
+                match incoming.try_recv() {
+                    Ok(line) => line,
+                    Err(TryRecvError::Disconnected) => return,
+                    Err(TryRecvError::Empty) => {
+                        let Some(ping) = events.dialogs.as_mut().and_then(dialogs::Channel::ping)
+                        else {
+                            continue;
+                        };
+                        ping
+                    }
+                }
+            }
+        };
+        if writeln!(input, "{line}").is_err() {
+            return;
+        }
+    }
+}
 const LOG_LIMIT: usize = 16 * 1024;
 
 #[derive(Default)]
@@ -156,7 +192,7 @@ pub struct Session {
     start: Instant,
     elapsed: u64,
     stopped: bool,
-    commands: std::sync::mpsc::SyncSender<String>,
+    commands: SyncSender<String>,
     last_seq: u64,
 }
 impl Session {
@@ -178,12 +214,16 @@ impl Session {
         std::mem::replace(&mut self.last_seq, seq) != seq
     }
     pub fn click(&self, snapshot: &Menu, id: u64) -> Result<()> {
-        let current = self.menu();
+        let mut events = self.events.lock().unwrap();
         ensure!(
-            !self.stopped && std::ptr::eq(current.as_ref(), snapshot),
+            !self.stopped && std::ptr::eq(events.menu.as_ref(), snapshot),
             "menu changed"
         );
-        self.commands.try_send(snapshot.command(id))?;
+        if let Some(channel) = &mut events.dialogs {
+            channel.menu_click(&self.commands, snapshot, id)?;
+        } else {
+            self.commands.try_send(snapshot.command(id))?;
+        }
         Ok(())
     }
     pub fn stop(&mut self) -> Result<()> {
@@ -208,6 +248,14 @@ impl Store {
         }
     }
     pub fn launch(&mut self, id: Uuid) -> Result<Session> {
+        self.launch_game(id, false)
+    }
+    /// GPUI consumes the dialog stream and its nested launcher notifications.
+    /// Non-interactive clients using launch/play retain the engine's own UI.
+    pub fn launch_with_dialogs(&mut self, id: Uuid) -> Result<Session> {
+        self.launch_game(id, true)
+    }
+    fn launch_game(&mut self, id: Uuid, with_dialogs: bool) -> Result<Session> {
         let game = self
             .library
             .games
@@ -238,10 +286,15 @@ impl Store {
                 g.history.drain(..g.history.len() - 32);
             }
         })?;
+        let transport: &[&str] = if with_dialogs {
+            &["--dialog=stdio", "--launcher-events=dialog"]
+        } else {
+            &["--launcher-events=stdio"]
+        };
         let mut child = match engine_command(&self.engine)
             .arg("--game")
             .arg(path)
-            .arg("--launcher-events=stdio")
+            .args(transport)
             .arg("--log-dir")
             .arg(&log_dir)
             .args(settings)
@@ -261,23 +314,38 @@ impl Store {
                 return Err(e.into());
             }
         };
-        let mut input = child.stdin.take().unwrap();
-        let (commands, incoming) = std::sync::mpsc::sync_channel::<String>(16);
-        // A busy script or a native dialog may delay the next event pump.
-        // Never let a full child pipe block the GPUI thread.
-        thread::spawn(move || {
-            for line in incoming {
-                if writeln!(input, "{line}").is_err() {
-                    break;
-                }
-            }
-        });
+        let input = child.stdin.take().unwrap();
+        let (commands, incoming) =
+            std::sync::mpsc::sync_channel(if with_dialogs { 64 } else { 16 });
         let output = child.stdout.take().unwrap();
         let errors = child.stderr.take().unwrap();
-        let events = Arc::new(Mutex::new(Events::default()));
+        let events = Arc::new(Mutex::new(Events {
+            dialogs: with_dialogs.then(dialogs::Channel::default),
+            ..Events::default()
+        }));
         let stream = events.clone();
-        let reader = thread::spawn(move || drain(output, stream));
         let log = Arc::new(Mutex::new(LogTail::default()));
+        let writer = events.clone();
+        thread::spawn(move || write_commands(input, incoming, writer));
+        let reader = if with_dialogs {
+            let replies = commands.clone();
+            let diagnostics = log.clone();
+            thread::spawn(move || {
+                let result = dialogs::read_events(output, &stream, replies);
+                let mut events = stream.lock().unwrap();
+                events.dialogs = Some(dialogs::Channel::default());
+                events.seq += 1;
+                if let Err(error) = result {
+                    events.error = true;
+                    diagnostics
+                        .lock()
+                        .unwrap()
+                        .push(format!("dialog stdio: {error}\n").as_bytes());
+                }
+            })
+        } else {
+            thread::spawn(move || drain(output, stream))
+        };
         let sink = log.clone();
         let logger = thread::spawn(move || drain_log(errors, sink));
         Ok(Session {

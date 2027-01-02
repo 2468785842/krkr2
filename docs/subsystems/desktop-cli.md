@@ -1,10 +1,10 @@
 # 桌面命令行启动与设置
 
 Windows/Linux/macOS 默认使用 SDL3。Android 设置页共用同一份 CLI 参数 schema。
-旧 Cocos 宿主与游戏管理界面已删除，脚本菜单及对话框使用原生平台服务。
+独立桌面引擎的对话框默认使用 TGUI，GPUI 启动器可以接管游戏对话框。
 
 静态扫描 `--probe`、候选图 `--probe-image=ID` 和实时事件 `--launcher-events=stdio` 见[离线启动器](offline-launcher.md)。
-启动器通过此通道接收窗口菜单并返回点击命令。选定独立 TJS 入口时，启动器同时传入
+GPUI 启动器通过[共享对话框通道](dialog-host.md#gpui-和-android)接收窗口菜单并返回点击命令。选定独立 TJS 入口时，启动器同时传入
 `--game` 指定的脚本路径和同名 `-startup` 参数，宿主将脚本所在目录作为游戏根目录。
 
 ## 使用
@@ -26,6 +26,7 @@ krkr2 --game /games/example --sr-mode=fsr1 --sr-sharpness=0.5
 krkr2 --game /games/example --fi-mode=blend
 krkr2 --game /games/example --rpc=stdio
 krkr2 --game /games/example --headless --rpc=stdio
+krkr2 --game /games/example --dialog=headless --dialog-result=57
 krkr2 --list-settings
 krkr2 --help
 krkr2 --version
@@ -66,6 +67,25 @@ patch 搜索顺序和存档路径继续由引擎处理，不解包合并游戏�
 
 `--` 后仅接受吉里吉里 `-name` / `-name=value`，省略值等同 `yes`；保留空值、第二个等号和顺序。
 未知双横线选项明确拒绝。
+
+## WIN32Dialog 宿主
+
+`--dialog` 选择本次运行的 [Core 提示框与 WIN32Dialog 宿主](dialog-host.md)，不更改游戏窗口、音频、
+时钟或随机种子，也不写入启动器的设置 schema。
+
+- `--dialog=auto`（默认）在桌面优先使用 [TGUI](dialog-host.md#桌面截图保存)，覆盖模态与非模态模板。
+  不支持的模板在初始化前选择原生实现。引擎 `--headless` 或宿主抑制模态弹窗时使用内存后端。
+- `--dialog=tgui` 需要启用 TGUI 的桌面构建，模板检查同上。与 `--headless` 互斥。
+- `--dialog=native` 显式选择平台原生实现，便于对照和兼容特殊控件。
+- `--dialog=headless` 在内存中维护控件，游戏仍可带窗口运行。可配合 `--headless` 和
+  `--rpc=stdio` 测试。只有显式选择此模式时才接受 `--dialog-result=N`（有符号 32 位十进制整数）。
+  模态模板将 N 作为模拟命令，脚本调用 `close()` 指定的结果优先。消息框返回 N，省略时采用默认按钮。
+- `--dialog=stdio` 供[外部客户端](../../tests/smoke/README.md#外部对话框示例)接管带窗口游戏的模板、消息框、输入框和颜色选择。
+  客户端必须为 stdin、stdout 各连接一条管道，并在启动时完成协议握手。日志走 stderr。
+  终端、普通文件或握手失败均返回 2。启动诊断和系统文件选择器仍使用平台服务。
+  此模式独占标准输入输出，与 `--rpc=stdio`、`--launcher-events=stdio`、`--headless`、探测参数
+  及 `--help`、`--list-settings`、`--version`、`--build-info` 不能同时使用。
+  配合 `--launcher-events=dialog` 可在同一条连接上收取启动器事件，仍需遵守启动器模式的参数限制。
 
 ## 引擎设置
 

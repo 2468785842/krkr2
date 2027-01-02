@@ -112,6 +112,84 @@ TEST_CASE("Retina physical pixels do not affect input mapping") {
     REQUIRE(wrong.x < logical.x / 2.0f);
 }
 
+TEST_CASE(
+    "Android safe area keeps both landscape orientations inside the surface") {
+    using namespace krkr::sdl;
+    // 20.1:9。旋转 180° 后刘海和侧边栏互换，正常等比留边仍要对齐安全区中心。
+    for(int left : { 96, 0 }) {
+        const auto safe =
+            SafePixelArea(2412, 1080, { left, 20, 2316, 1026 }, 2412, 1080);
+        for(int width : { 1280, 960 }) {
+            const auto layout = FitLayer(safe, width, 720);
+            const auto &box = layout.box;
+            REQUIRE(box.w == (width == 1280 ? 1824 : 1368));
+            REQUIRE(box.h == 1026);
+            REQUIRE(box.x == left + (2316 - box.w) / 2);
+            REQUIRE(box.y == 20);
+            const auto input =
+                PresentedMapping(box, 2412, 1080, 2412, 1080, width, 720);
+            for(float x : { 0.0f, float(width - 1) }) {
+                for(float y : { 0.0f, 719.0f }) {
+                    const auto cursor = MapLayerToWindow(input, x, y);
+                    REQUIRE(cursor.x >= box.x);
+                    REQUIRE(cursor.x < box.x + box.w);
+                    REQUIRE(cursor.y >= box.y);
+                    REQUIRE(cursor.y < box.y + box.h);
+                    const auto touch =
+                        MapWindowToLayer(input, cursor.x, cursor.y);
+                    REQUIRE(touch.x == Catch::Approx(x).margin(0.001));
+                    REQUIRE(touch.y == Catch::Approx(y).margin(0.001));
+                }
+            }
+            REQUIRE(MapWindowToLayer(input, box.x - 1, 200).x < 0);
+            REQUIRE(MapWindowToLayer(input, 1206, 19).y < 0);
+        }
+    }
+}
+
+TEST_CASE("Android safe area projects the exact swapchain viewport into "
+          "logical input") {
+    using namespace krkr::sdl;
+    const auto safe =
+        SafePixelArea(1200, 540, { 42, 0, 1158, 516 }, 2400, 1080);
+    REQUIRE(safe.x == 84);
+    REQUIRE(safe.w == 2316);
+    REQUIRE(safe.h == 1032);
+    const auto box = FitLayer(safe, 1280, 720).box;
+    REQUIRE(box.x == 325);
+    REQUIRE(box.w == 1834);
+    const auto input = PresentedMapping(box, 1200, 540, 2400, 1080, 1280, 720);
+    const auto center = MapWindowToLayer(input, 621, 258);
+    REQUIRE(center.x == Catch::Approx(640));
+    REQUIRE(center.y == Catch::Approx(360));
+    const auto end = MapLayerToWindow(input, 1280, 720);
+    REQUIRE(end.x == Catch::Approx(1079.5f));
+    REQUIRE(end.y == Catch::Approx(516));
+
+    // Surface 已经缩小或系统栏隐藏，不能再扣一次原先的安全区。
+    const auto full = SafePixelArea(1200, 540, { 0, 0, 1200, 540 }, 2400, 1080);
+    const auto restored = FitLayer(full, 1280, 720).box;
+    REQUIRE(restored.x == 240);
+    REQUIRE(restored.w == 1920);
+    REQUIRE(restored.h == 1080);
+}
+
+TEST_CASE(
+    "Android safe area tolerates fractional density and transitional sizes") {
+    using namespace krkr::sdl;
+    const auto inset = SafePixelArea(100, 100, { 1, -3, 98, 102 }, 150, 150);
+    REQUIRE(inset.x == 2);
+    REQUIRE(inset.y == 0);
+    REQUIRE(inset.w == 146);
+    REQUIRE(inset.h == 148);
+    const auto empty = SafePixelArea(100, 100, {}, 150, 150);
+    REQUIRE(empty.w == 150);
+    REQUIRE(empty.h == 150);
+    const auto zero = SafePixelArea(100, 100, { 1, 2, 30, 40 }, 0, 0);
+    REQUIRE(FitLayer(zero, 1280, 720).box.w == 0);
+    REQUIRE(PresentedMapping(zero, 100, 100, 0, 0, 1280, 720).scaleX == 0);
+}
+
 TEST_CASE("Window rates separate engine updates from presentation", "[fps]") {
     krkr::sdl::FrameRates rates{ 100 };
     // 静止画面也能推进引擎。采样窗口未满时保留计数。

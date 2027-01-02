@@ -1,0 +1,141 @@
+// 自制双窗口场景。第二个对话框隐藏后，按 F3 从游戏窗口恢复。
+Plugins.link("win32dialog.dll");
+
+class Controls extends WIN32Dialog {
+    var tag;
+    var ready = false;
+    var starts = 0;
+
+    function item(id, cls, style, text, x, y, w, h) {
+        var control = new global.WIN32Dialog.Items();
+        control.store(%[id:id, windowClass:cls, style:WS_VISIBLE | style, title:text,
+                        x:x, y:y, cx:w, cy:h]);
+        return control;
+    }
+
+    function Controls(name) {
+        super.WIN32Dialog(null);
+        tag = name;
+        modeless = true;
+        var h = new global.WIN32Dialog.Header();
+        h.store(%[title:"KrKr2 Controls " + tag, cx:210, cy:180,
+                  style:WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_CENTER]);
+        makeTemplate(h,
+            item(100, "Button", BS_GROUPBOX, "选项", 6, 4, 198, 34),
+            item(101, "Button", WS_TABSTOP | BS_AUTOCHECKBOX, "启用", 12, 15, 58, 15),
+            item(102, "Button", WS_GROUP | BS_AUTORADIOBUTTON, "中文", 76, 15, 55, 15),
+            item(103, "Button", BS_AUTORADIOBUTTON, "日本語", 139, 15, 58, 15),
+            item(104, "Edit", WS_GROUP | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL, "", 10, 43, 90, 18),
+            item(105, "Edit", WS_BORDER | ES_MULTILINE, "", 108, 43, 92, 40),
+            item(106, "ListBox", WS_BORDER | LBS_NOTIFY, "", 10, 68, 90, 47),
+            item(107, "ComboBox", CBS_DROPDOWNLIST, "", 108, 90, 92, 46),
+            item(108, "msctls_trackbar32", TBS_NOTICKS, "", 10, 120, 90, 18),
+            item(109, "msctls_progress32", 0, "", 108, 124, 92, 10),
+            item(110, "Button", 0, name == "A" ? "打开 B" : "隐藏", 10, 149, 90, 20),
+            item(111, "Button", 0, "结束", 108, 149, 92, 20));
+    }
+
+    function onInit(msg, wp, lp) {
+        ready = false;
+        ++starts;
+        sendItemMessage(102, BM_SETCHECK, BST_CHECKED);
+        sendItemMessage(106, LB_ADDSTRING, 0, "第一行");
+        sendItemMessage(106, LB_ADDSTRING, 0, "第二行");
+        sendItemMessage(106, LB_SETCURSEL, 1);
+        sendItemMessage(107, CB_ADDSTRING, 0, "白");
+        sendItemMessage(107, CB_ADDSTRING, 0, "黑");
+        sendItemMessage(107, CB_SETCURSEL, 1);
+        sendItemMessage(108, TBM_SETRANGE, 1, 100 << 16);
+        sendItemMessage(108, TBM_SETPOS, 1, 20);
+        sendItemMessage(109, PBM_SETRANGE32, 0, 100);
+        sendItemMessage(109, PBM_SETPOS, 42);
+        setItemEnabled(110, false);
+        setItemFocus(104);
+        ready = true;
+        Debug.message(tag + "_INIT=" + starts + " msg=" + msg +
+                      " radio=" + sendItemMessage(102, BM_GETCHECK) +
+                      " list=" + sendItemMessage(106, LB_GETCOUNT) + "/" +
+                      sendItemMessage(106, LB_GETCURSEL) +
+                      " combo=" + sendItemMessage(107, CB_GETCOUNT) + "/" +
+                      sendItemMessage(107, CB_GETCURSEL) +
+                      " slider=" + sendItemMessage(108, TBM_GETPOS) +
+                      " progress=" + sendItemMessage(109, PBM_GETPOS) +
+                      " enabled=" + getItemEnabled(110));
+    }
+
+    function onCommand(msg, wp, lp) {
+        if (!ready) return;
+        var id = wp & 65535;
+        var code = wp >> 16;
+        var event = tag + "_CMD=" + msg + "/" + id + "/" + code + "/" + lp;
+        if (id == 101 && code == BN_CLICKED) {
+            var checked = sendItemMessage(id, BM_GETCHECK);
+            setItemEnabled(110, checked);
+            Debug.message(event + " checked=" + checked + " enabled=" + getItemEnabled(110));
+        } else if (id == 103 && code == BN_CLICKED) {
+            Debug.message(event + " radio=" + sendItemMessage(102, BM_GETCHECK) +
+                          "/" + sendItemMessage(103, BM_GETCHECK));
+        } else if ((id == 104 || id == 105) && code == EN_CHANGE) {
+            Debug.message(event + " text=[" + getItemText(id) + "]");
+        } else if (id == 106 && code == LBN_SELCHANGE) {
+            Debug.message(event + " list=" + sendItemMessage(id, LB_GETCURSEL));
+        } else if (id == 107 && code == CBN_SELCHANGE) {
+            Debug.message(event + " combo=" + sendItemMessage(id, CB_GETCURSEL));
+        } else if (id == 110 && code == BN_CLICKED) {
+            if (tag == "A") {
+                var result = global.second.open();
+                Debug.message(event + " opened=" + result + " both=" + (isValid && global.second.isValid));
+            } else {
+                show(SW_HIDE);
+                global.parentWindow.bringToFront();
+                Debug.message(event + " hidden=" + isValid);
+            }
+        } else if (id == 111 && code == BN_CLICKED) {
+            finalize();
+            Debug.message(event + " finalized=" + !isValid);
+        } else if (id == IDCANCEL) {
+            close(IDCANCEL);
+            Debug.message(event + " closed=" + !isValid);
+        }
+    }
+
+    function onHScroll(msg, wp, lp) {
+        if (ready && lp == 108)
+            Debug.message(tag + "_SLIDER=" + msg + "/" + lp + " pos=" +
+                          sendItemMessage(lp, TBM_GETPOS) + " code=" + (wp & 65535));
+    }
+}
+
+class GameWindow extends Window {
+    function GameWindow() {
+        super.Window();
+        caption = "KrKr2 Controls Parent";
+        setSize(360, 160);
+        visible = true;
+    }
+    function onKeyDown(key, shift) {
+        if (key == 114) {
+            global.second.show(global.second.SW_SHOW);
+            global.second.setActive();
+            Debug.message("GAME_RESTORED=" + (global.first.isValid && global.second.isValid) +
+                          " first=[" + global.first.getItemText(104) + "]");
+        } else {
+            Debug.message("GAME_UNEXPECTED=" + key);
+        }
+    }
+}
+
+global.parentWindow = new GameWindow();
+global.first = new Controls("A");
+global.second = new Controls("B");
+var result = first.open();
+Debug.message("MODELESS_RETURN=" + result + " valid=" + first.isValid);
+global.finish = new Timer(function() {
+    if (!first.isValid && !second.isValid) {
+        finish.enabled = false;
+        Debug.message("CONTROLS_DONE");
+        System.terminate();
+    }
+}, "");
+finish.interval = 50;
+finish.enabled = true;

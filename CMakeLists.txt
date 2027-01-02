@@ -90,6 +90,10 @@ set(KRKR2_ENABLE_SDL3_HOST OFF CACHE INTERNAL "Native host required by this conf
 if(KRKR2_BUILD_APP OR (ENABLE_TESTS AND KRKR2_TEST_SCOPE STREQUAL "full"))
     set(KRKR2_ENABLE_SDL3_HOST ON CACHE INTERNAL "Native host required by this configuration" FORCE)
 endif()
+include(CMakeDependentOption)
+cmake_dependent_option(KRKR2_ENABLE_TGUI_DIALOG
+    "Build desktop template dialogs with TGUI and SDL_GPU" ON
+    "KRKR2_ENABLE_SDL3_HOST;NOT ANDROID" OFF)
 # vcpkg installs dependencies during project(), before targets are configured.
 set(VCPKG_MANIFEST_NO_DEFAULT_FEATURES ON)
 if(KRKR2_BUILD_APP OR BUILD_TOOLS OR (ENABLE_TESTS AND NOT KRKR2_TEST_SCOPE MATCHES "^(imageops|launch|platform|config)$"))
@@ -127,6 +131,9 @@ if(KRKR2_ENABLE_SDL3_HOST AND LINUX)
 endif()
 if(KRKR2_ENABLE_SDL3_HOST)
     list(APPEND VCPKG_MANIFEST_FEATURES sdl3)
+endif()
+if(KRKR2_ENABLE_TGUI_DIALOG)
+    list(APPEND VCPKG_MANIFEST_FEATURES tgui-dialog)
 endif()
 
 if(NOT DEFINED CMAKE_TOOLCHAIN_FILE AND DEFINED ENV{VCPKG_ROOT} AND NOT "$ENV{VCPKG_ROOT}" STREQUAL "")

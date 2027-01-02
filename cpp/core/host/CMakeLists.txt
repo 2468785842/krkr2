@@ -19,6 +19,10 @@ add_library(${PROJECT_NAME} STATIC
     launch/GameProbe.cpp
     launch/ProbeTitle.cpp
     launch/LauncherEvents.cpp
+    launch/DialogChannel.cpp
+    dialog/BuiltinDialogHost.cpp
+    dialog/SimpleDialogs.cpp
+    dialog/Win32DialogStdio.cpp
     launch/DesktopLaunch.cpp
     control/ControlChannel.cpp
     control/ControlCommands.cpp
@@ -38,18 +42,22 @@ add_library(${PROJECT_NAME} STATIC
 if(ANDROID)
     target_sources(${PROJECT_NAME} PRIVATE
         platform/Platform_android.cpp
+        dialog/Win32DialogBackend_android.cpp
+        sdl3/android/ActivityDialogs.cpp
         sdl3/android/NativeHost.cpp
     )
     target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/platforms/android/cpp)
 elseif(WIN32)
     target_sources(${PROJECT_NAME} PRIVATE
         platform/Platform_windows.cpp
+        dialog/Win32DialogBackend_windows.cpp
         sdl3/windows/HostServices.cpp
         sdl3/windows/NativeHost.cpp
     )
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(${PROJECT_NAME} PRIVATE
         platform/Platform_linux.cpp
+        dialog/Win32DialogBackend_linux.cpp
         sdl3/linux/HostServices.cpp
         sdl3/linux/NativeDialogs.cpp
         sdl3/linux/NativeHost.cpp
@@ -57,6 +65,7 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 elseif(APPLE)
     target_sources(${PROJECT_NAME} PRIVATE
         platform/Platform_macos.mm
+        dialog/Win32DialogBackend_macos.mm
         sdl3/macos/HostServices.mm
         sdl3/macos/NativeHost.mm
     )
@@ -69,6 +78,7 @@ endif()
 
 if(KRKR2_ENABLE_UI_TEST_DRIVER)
     target_sources(${PROJECT_NAME} PRIVATE
+        ${CMAKE_SOURCE_DIR}/tests/smoke/drivers/SdlDialogContractDriver.cpp
         ${CMAKE_SOURCE_DIR}/tests/smoke/drivers/SdlGamepadContractDriver.cpp
         ${CMAKE_SOURCE_DIR}/tests/smoke/drivers/SdlTouchContractDriver.cpp
     )
@@ -211,6 +221,12 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
 )
 
 find_package(SDL3 3.4 CONFIG REQUIRED)
+if(KRKR2_ENABLE_TGUI_DIALOG)
+    find_package(SDL3_ttf CONFIG REQUIRED)
+    find_package(TGUI CONFIG REQUIRED)
+    target_sources(${PROJECT_NAME} PRIVATE dialog/Win32DialogTgui.cpp)
+    target_link_libraries(${PROJECT_NAME} PRIVATE TGUI::TGUI SDL3_ttf::SDL3_ttf)
+endif()
 target_compile_definitions(${PROJECT_NAME} PRIVATE KRKR2_ENABLE_SDL3_HOST=1)
 target_link_libraries(${PROJECT_NAME} PRIVATE SDL3::SDL3)
 
@@ -227,6 +243,9 @@ if(WIN32)
     target_link_libraries(${PROJECT_NAME} PRIVATE
         winmm
         comdlg32
+        comctl32
+        user32
+        gdi32
         shell32
         ole32
     )

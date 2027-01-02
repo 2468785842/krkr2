@@ -2,6 +2,7 @@
 
 mod about;
 mod assets;
+mod dialogs;
 mod glass;
 mod logs;
 mod preferences;
@@ -79,6 +80,7 @@ struct LibraryView {
 
     collapsed: HashSet<usize>,
     sessions: HashMap<Id, Session>,
+    dialogs: dialogs::Windows,
     logs: HashMap<Id, logs::RunLog>,
     glass: glass::Glass,
     management: bool,
@@ -392,7 +394,7 @@ impl LibraryView {
             }
             Stop(id) => self.sessions.get_mut(&id).map_or(Ok(()), Session::stop),
             Play(id) => store
-                .launch(id)
+                .launch_with_dialogs(id)
                 .inspect_err(|err| {
                     let mut log = logs::RunLog::default();
                     log.fail(&format!("{err:#}"));
@@ -412,10 +414,21 @@ impl LibraryView {
                     self.logs.insert(id, Default::default());
                     self.sessions.insert(id, session);
                     cx.spawn(async move |this, cx| {
+                        let mut next_poll = std::time::Instant::now();
                         loop {
-                            Timer::after(Duration::from_millis(200)).await;
+                            Timer::after(Duration::from_millis(25)).await;
                             if !this
                                 .update(cx, |v, cx| {
+                                    // Dialog input must not wait for a library scan or log poll.
+                                    let Some(session) = v.sessions.get(&id) else {
+                                        return false;
+                                    };
+                                    v.dialogs.sync(id, session, &v.theme, cx);
+                                    if std::time::Instant::now() < next_poll {
+                                        return true;
+                                    }
+                                    next_poll =
+                                        std::time::Instant::now() + Duration::from_millis(200);
                                     let Some(store) = v.store.as_mut() else {
                                         return true;
                                     };
@@ -441,6 +454,7 @@ impl LibraryView {
                                                 log.fail(&v.message);
                                             }
                                             v.sessions.remove(&id);
+                                            v.dialogs.close(id, cx);
                                         }
                                         Err(e) => {
                                             v.message = e.to_string();
@@ -1040,6 +1054,10 @@ fn main() {
             return;
         }
     };
+    run_app(store, |_, _| {});
+}
+
+fn run_app(store: Store, ready: impl FnOnce(WindowHandle<LibraryView>, &mut App) + 'static) {
     let app = Application::new().with_assets(assets::Assets);
     app.run(move |cx| {
         cx.on_window_closed(|cx| {
@@ -1054,7 +1072,7 @@ fn main() {
             .and_then(|s| launcher_core::Lang::parse(&s))
             .unwrap_or_else(launcher_core::Lang::detect);
         set_current_lang(lang);
-        cx.open_window(
+        let library = cx.open_window(
             WindowOptions {
                 #[cfg(target_os = "linux")]
                 app_id: Some("krkr-launcher".into()),
@@ -1098,6 +1116,7 @@ fn main() {
                         selected: None,
                         collapsed: Default::default(),
                         sessions: Default::default(),
+                        dialogs: Default::default(),
                         logs: Default::default(),
                         glass: Default::default(),
                         management: false,
@@ -1122,9 +1141,10 @@ fn main() {
                     view
                 })
             },
-        )
-        .unwrap();
+        );
+        let library = library.unwrap();
         cx.activate(true);
+        ready(library, cx);
     });
 }
 impl Render for LibraryView {

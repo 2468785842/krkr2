@@ -1,4 +1,5 @@
 #include "Platform.h"
+#include "dialog/SimpleDialogs.h"
 #include "launch/DesktopLaunch.h"
 #include "VirtualClock.h"
 #include <SDL3/SDL.h>
@@ -92,8 +93,11 @@ bool TVPCheckStartupArg() { return false; }
 
 int TVPShowSimpleMessageBox(const ttstr &text, const ttstr &caption,
                             const std::vector<ttstr> &vecButtons) {
-    // stdout/stderr 被重定向时没有交互读者（自动化、smoke 脚本、CI）；
-    // SDL 模态框会让进程永久挂起。改为落日志并直接返回默认按钮。
+    if(auto selected =
+           krkr::dialog::TryShowSimpleDialog(caption, text, vecButtons))
+        return *selected;
+    // Keep unattended startup failures noninteractive. A running TGUI or
+    // stdio host handles script prompts even when stderr is redirected.
     {
         const HANDLE handle = ::GetStdHandle(STD_ERROR_HANDLE);
         const DWORD type = handle == INVALID_HANDLE_VALUE || !handle
@@ -369,8 +373,8 @@ bool TVP_utime(const char *name, time_t modtime) {
 int TVPShowSimpleInputBox(ttstr &text, const ttstr &caption,
                           const ttstr &prompt,
                           const std::vector<ttstr> &vecButtons) {
-    G_CoreLog.warn("windows platform simple input box not implement");
-    return 0;
+    return krkr::dialog::TryShowSimpleDialog(caption, prompt, vecButtons, &text)
+        .value_or(-1);
 }
 
 void TVPSendToOtherApp(const std::string &filename) {}

@@ -1,0 +1,63 @@
+﻿// Synthetic preview only. No file is written by the Save button.
+Plugins.link("win32dialog.dll");
+global.previewWindow = new Window();
+previewWindow.setSize(180, 80);
+global.preview = new Layer(previewWindow, null);
+preview.setSize(180, 80);
+preview.setImageSize(180, 80);
+preview.type = ltOpaque;
+preview.colorRect(0, 0, 90, 80, 0xff0000, 255);
+preview.colorRect(90, 0, 90, 80, 0x0000ff, 255);
+preview.visible = true;
+
+class SaveDialog extends WIN32Dialog {
+    var filename = "";
+    var saved = 0;
+    function SaveDialog() {
+        super.WIN32Dialog(null);
+        var h = new global.WIN32Dialog.Header();
+        h.store(%[title:"截图预览", cx:190, cy:110,
+                  style:WS_POPUP | WS_CAPTION | WS_SYSMENU]);
+        var picture = new global.WIN32Dialog.Items();
+        picture.store(%[id:100, windowClass:"Static", style:WS_VISIBLE | SS_BITMAP,
+                        x:50, y:8, cx:90, cy:40]);
+        var name = new global.WIN32Dialog.Items();
+        name.store(%[id:101, windowClass:"Edit", x:10, y:54, cx:170, cy:18,
+                     style:WS_VISIBLE | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL]);
+        var save = new global.WIN32Dialog.Items();
+        save.store(%[id:IDOK, windowClass:"Button", x:70, y:80, cx:50, cy:20,
+                     style:WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, title:"保存"]);
+        var cancel = new global.WIN32Dialog.Items();
+        cancel.store(%[id:IDCANCEL, windowClass:"Button", x:130, y:80, cx:50, cy:20,
+                       style:WS_VISIBLE | WS_TABSTOP, title:"取消"]);
+        makeTemplate(h, picture, name, save, cancel);
+    }
+    function onInit(msg, wp, lp) {
+        setItemText(101, "截图.png");
+        setItemFocus(101);
+        setItemBitmap(100, new global.WIN32Dialog.Bitmap(global.preview));
+    }
+    function onCommand(msg, wp, lp) {
+        if (wp == IDOK) {
+            filename = getItemText(101);
+            ++saved;
+            close(57);
+        } else if (wp == IDCANCEL) {
+            close(IDCANCEL);
+        } else if ((wp & 65535) == 101) {
+            setItemEnabled(IDOK, getItemText(101).length > 0);
+        }
+    }
+}
+
+global.testDialog = new SaveDialog();
+var result = testDialog.open();
+Debug.message("DIALOG_RESULT=" + result + " saved=" + testDialog.saved +
+              " text=" + testDialog.filename);
+// Termination is ignored until the startup script has returned.
+global.exitTimer = new Timer(function() {
+    exitTimer.enabled = false;
+    System.terminate();
+}, "");
+exitTimer.interval = 20;
+exitTimer.enabled = true;

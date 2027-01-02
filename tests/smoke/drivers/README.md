@@ -28,3 +28,7 @@ Needs: 见各子目录；Windows 需要可交互桌面，X11 需要 X 服务器�
 | `x11/` | `keyboard_x11.py`、`controller_focus_x11.py`：XTest+xdotool，xvfb-run 下可跑 |
 | `macos/` | 空：macOS 目前用仓库外 CUA 工具驱动，接入时再补 |
 | `Sdl*ContractDriver.cpp` | 引擎侧契约驱动，`KRKR2_ENABLE_UI_TEST_DRIVER=ON` 时编入，用于合成事件回归 |
+
+[对话框驱动](SdlDialogContractDriver.cpp)仅在隔离夹具显式传入 `-sdl-dialog-contract=yes`
+时读取 `sdl-dialog-input.txt`。通过 [双窗口探针](../repros/README.md#非模态多窗口和控件)
+逐帧投递带目标窗口 ID 的 SDL 事件。只测应用内分流和控件行为，系统焦点另用 Win32 探针检查。

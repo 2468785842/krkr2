@@ -51,6 +51,7 @@
     <string name="without_cover">カバーなし</string>
     <string name="no_matches">該当するゲームはありません</string>
     <string name="close">閉じる</string>
+    <string name="game_dialog_busy">ダイアログが応答するまで待って、もう一度操作してください。</string>
     <string name="group_display">画面表示</string>
     <string name="group_font">フォント</string>
     <string name="group_app">アプリ</string>

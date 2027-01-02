@@ -1,0 +1,169 @@
+// 同一套控件由外部 stdio 客户端或 SDL 事件驱动，始终在临时副本运行。
+Plugins.link("win32dialog.dll");
+
+class AdvancedDialog extends WIN32Dialog {
+    var ready = false;
+    var drewData = false;
+
+    function control(id, cls, style, text, x, y, w, h) {
+        var item = new global.WIN32Dialog.Items();
+        item.store(%[id:id, windowClass:cls, title:text, style:WS_VISIBLE | style,
+                     x:x, y:y, cx:w, cy:h]);
+        return item;
+    }
+
+    function AdvancedDialog() {
+        super.WIN32Dialog(null);
+        modeless = true;
+        var header = new global.WIN32Dialog.Header();
+        header.store(%[title:"KrKr2 Controls Advanced", cx:210, cy:180,
+                       style:WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_CENTER]);
+        var lists = WS_BORDER | WS_TABSTOP | LBS_NOTIFY | LBS_HASSTRINGS;
+        var combos = WS_TABSTOP | CBS_AUTOHSCROLL | CBS_HASSTRINGS;
+        makeTemplate(header,
+            control(101, "ListBox", lists | LBS_MULTIPLESEL | LBS_OWNERDRAWVARIABLE,
+                    "", 8, 6, 92, 52),
+            control(102, "ListBox", lists | LBS_EXTENDEDSEL, "", 110, 6, 92, 52),
+            control(103, "ComboBox", combos | CBS_DROPDOWN, "", 8, 64, 92, 50),
+            control(104, "ComboBox", combos | CBS_SIMPLE | CBS_OWNERDRAWFIXED,
+                    "", 110, 64, 92, 50),
+            control(105, "Static", SS_OWNERDRAW, "raw label", 8, 121, 42, 16),
+            control(106, "Button", BS_OWNERDRAW | WS_TABSTOP, "raw button", 110, 148, 92, 22),
+            control(107, "SysTabControl32", TCS_OWNERDRAWFIXED, "", 8, 142, 92, 29),
+            control(108, "SysListView32", LVS_REPORT | LVS_OWNERDRAWFIXED,
+                    "", 110, 115, 92, 29),
+            control(109, "Edit", WS_BORDER | ES_AUTOHSCROLL, "a😀b", 54, 121, 46, 16));
+    }
+
+    function onMeasureItem(id, info) {
+        if (id == 101 && info.ctlType == ODT_LISTBOX) {
+            info.itemHeight = 20 + 2 * info.itemID;
+            if (info.itemID == 1) Debug.message("ADV_MEASURE=" + info.itemHeight);
+        } else {
+            info.itemHeight = 24;
+        }
+        return true;
+    }
+
+    function onDrawItem(id, info) {
+        var selected = info.itemState & ODS_SELECTED;
+        info.foreground = selected ? 0xffffff : 0x102030;
+        info.background = selected ? 0x1d4ed8 : 0xe2e8f0;
+        info.text = "绘制" + id + "." + info.itemID;
+        if (id == 105) info.text = "说明";
+        if (id == 107) info.text = (info.itemID == 0 ? "甲" : "乙");
+        if (id == 106) info.text = "完成";
+        var left = (id == 105 ? 60 : (id == 106 || id == 107 ? 3 : 116));
+        info.commands = [
+            %[op:"rect", x:left, y:1, width:22, height:17, fill:0xff9f00,
+              color:0x00cf60, stroke:2],
+            %[op:"image", x:left + 3, y:4, width:16, height:9, bitmap:global.badge],
+            %[op:"line", x1:left + 1, y1:15, x2:left + 20, y2:15, color:0xff00cc, stroke:2]
+        ];
+        // Invalid, empty and unknown operations must not disturb following rows.
+        if (id == 105) {
+            info.commands.add(%[op:"image", bitmap:null]);
+            info.commands.add(%[op:"rect", width:-1, height:3]);
+            info.commands.add(%[op:"line", stroke:0]);
+            info.commands.add(%[op:"invalid"]);
+        }
+        if (!drewData && id == 101 && info.ctlType == ODT_LISTBOX &&
+            info.itemID == 1 && info.itemData == 701) {
+            drewData = true;
+            Debug.message("ADV_DRAW_DATA=" + info.itemData);
+        }
+        return true;
+    }
+
+    function selection(prefix, id) {
+        var rows = [];
+        var n = sendItemMessage(id, LB_GETSELITEMS, 4, rows);
+        var text = "";
+        for (var i = 0; i < rows.count; ++i)
+            text += (i == 0 ? "" : ",") + rows[i];
+        Debug.message(prefix + "=" + id + "/" + sendItemMessage(id, LB_GETSELCOUNT) +
+                      "/" + n + "/[" + text + "]/" + sendItemMessage(id, LB_GETCARETINDEX) +
+                      "/" + sendItemMessage(id, LB_GETANCHORINDEX));
+    }
+
+    function onInit(msg, wp, lp) {
+        var names = ["赤", "緑", "蓝", "白"];
+        for (var i = 0; i < names.count; ++i) {
+            sendItemMessage(101, LB_ADDSTRING, 0, names[i]);
+            sendItemMessage(101, LB_SETITEMDATA, i, 700 + i);
+            sendItemMessage(102, LB_ADDSTRING, 0, names[i]);
+            sendItemMessage(103, CB_ADDSTRING, 0, names[i]);
+            sendItemMessage(104, CB_ADDSTRING, 0, names[i]);
+        }
+        sendItemMessage(101, LB_SETSEL, 1, 0);
+        sendItemMessage(101, LB_SETSEL, 1, 2);
+        sendItemMessage(101, LB_SETCARETINDEX, 2, 0);
+        sendItemMessage(101, LB_SETANCHORINDEX, 0, 0);
+        sendItemMessage(102, LB_SELITEMRANGEEX, 0, 1);
+        sendItemMessage(102, LB_SETCARETINDEX, 1, 0);
+        sendItemMessage(102, LB_SETANCHORINDEX, 0, 0);
+        sendItemMessage(103, CB_LIMITTEXT, 4);
+        sendItemMessage(104, CB_LIMITTEXT, 4);
+        insertTab(107, 0, "首页");
+        insertTab(107, 1, "次页");
+        sendItemMessage(108, LVM_INSERTCOLUMNW, 0, "名称");
+        sendItemMessage(108, LVM_INSERTITEMW, 0, "原文");
+        selection("ADV_INIT", 101);
+        selection("ADV_INIT", 102);
+        Debug.message("ADV_DATA=" + sendItemMessage(101, LB_GETITEMDATA, 1) +
+                      "/" + sendItemMessage(101, LB_GETITEMHEIGHT, 1));
+        ready = true;
+    }
+
+    function onCommand(msg, wp, lp) {
+        if (!ready || msg != WM_COMMAND) return;
+        var id = wp & 65535;
+        var code = wp >> 16;
+        if ((id == 101 || id == 102) && code == LBN_SELCHANGE && lp == id) {
+            selection("ADV_SEL", id);
+            if (id == 101 && sendItemMessage(101, LB_GETSELCOUNT) == 3)
+                global.swatch.fillRect(0, 0, 40, 96, 0xff0080ff);
+        } else if ((id == 103 || id == 104) && lp == id) {
+            if (code == CBN_DROPDOWN || code == CBN_CLOSEUP || code == CBN_SELENDCANCEL)
+                Debug.message("ADV_POPUP=" + id + "/" + code);
+            if (code == CBN_EDITCHANGE)
+                Debug.message("ADV_EDIT=" + id + "/[" + getItemText(id) + "]");
+            if (code == CBN_SELCHANGE)
+                Debug.message("ADV_PICK=" + id + "/" + sendItemMessage(id, CB_GETCURSEL));
+        } else if (id == 109 && code == EN_CHANGE) {
+            Debug.message("ADV_UNEXPECTED_EDIT");
+        } else if (id == 106 && code == BN_CLICKED && lp == id) {
+            Debug.message("ADV_RANGE=" + getItemText(109) + "/" + sendItemMessage(109, EM_GETSEL));
+            Debug.message("ADV_OK=" + getItemText(103) + "/" + getItemText(104) +
+                          "/" + getItemText(105) + "/" + getItemText(106));
+            close(42);
+        }
+    }
+}
+
+global.parentWindow = new Window();
+parentWindow.caption = "KrKr2 Controls Parent";
+parentWindow.setSize(360, 160);
+parentWindow.visible = true;
+// A 60 KiB source spans two stdio frames and is reused across all drawn rows.
+global.baseLayer = new Layer(parentWindow, null);
+global.swatch = new Layer(parentWindow, baseLayer);
+swatch.setSize(160, 96);
+swatch.setImageSize(160, 96);
+swatch.type = ltAlpha;
+swatch.fillRect(0, 0, 40, 96, 0xffff0000);
+swatch.fillRect(40, 0, 40, 96, 0x8000ffff);
+swatch.fillRect(80, 0, 80, 96, 0xff0000ff);
+global.badge = new global.WIN32Dialog.Bitmap(swatch);
+global.panel = new AdvancedDialog();
+var result = panel.open();
+Debug.message("ADV_OPEN=" + result + "/" + panel.isValid);
+global.finish = new Timer(function() {
+    if (!panel.isValid) {
+        finish.enabled = false;
+        Debug.message("ADV_DONE");
+        System.terminate();
+    }
+}, "");
+finish.interval = 50;
+finish.enabled = true;

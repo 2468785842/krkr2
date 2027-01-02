@@ -139,6 +139,78 @@ TEST_CASE("desktop launch parses headless, control and deterministic modes",
         REQUIRE_THROWS_AS(Parse({ "demo", invalid }), std::invalid_argument);
 }
 
+TEST_CASE("dialog selection preserves independent game and clock settings",
+          "[launch][dialog]") {
+    using krkr::settings::DialogMode;
+    const auto defaults = Parse({ "demo" });
+    CHECK(defaults.launch.dialog == DialogMode::Auto);
+    CHECK_FALSE(defaults.launch.dialogResult);
+    CHECK(Parse({ "demo", "--dialog=auto" }).launch.dialog == DialogMode::Auto);
+    CHECK(Parse({ "demo", "--dialog=native" }).launch.dialog ==
+          DialogMode::Native);
+#ifdef KRKR2_ENABLE_TGUI_DIALOG
+    CHECK(Parse({ "demo", "--dialog=tgui" }).launch.dialog == DialogMode::Tgui);
+    CHECK(HelpText().find("tgui") != std::string::npos);
+#else
+    CHECK_THROWS_AS(Parse({ "demo", "--dialog=tgui" }), std::invalid_argument);
+#endif
+    CHECK_THROWS_AS(Parse({ "demo", "--dialog=tgui", "--headless" }),
+                    std::invalid_argument);
+    const auto memory = Parse({ "demo", "--dialog", "headless" });
+    const auto remote = Parse({ "demo", "--dialog=stdio" });
+    const auto shared =
+        Parse({ "demo", "--dialog=stdio", "--launcher-events=dialog" });
+    CHECK(shared.launch.dialog == DialogMode::Stdio);
+    CHECK(shared.launch.launcherEvents);
+    CHECK(memory.launch.dialog == DialogMode::Headless);
+    CHECK(remote.launch.dialog == DialogMode::Stdio);
+    for(const auto *game : { &memory, &remote }) {
+        CHECK_FALSE(game->run.headless);
+        CHECK_FALSE(game->run.control);
+        CHECK_FALSE(game->run.virtualClock);
+        CHECK_FALSE(game->run.seed);
+        CHECK(game->launch.engineOptions.size() ==
+              defaults.launch.engineOptions.size());
+    }
+    const auto controlled =
+        Parse({ "demo", "--headless", "--rpc=stdio", "--dialog=headless",
+                "--dialog-result=57" });
+    CHECK(controlled.run.headless);
+    CHECK(controlled.run.control);
+    CHECK(controlled.launch.dialogResult == 57);
+    CHECK(Parse({ "demo", "--dialog=headless", "--dialog-result", "-23" })
+              .launch.dialogResult == -23);
+    CHECK(Parse({ "demo", "--dialog=headless", "--dialog-result=0" })
+              .launch.dialogResult == 0);
+    CHECK(HelpText().find("--dialog") != std::string::npos);
+    CHECK(HelpText().find("--dialog-result") != std::string::npos);
+}
+
+TEST_CASE("dialog options reject invalid results and conflicting stdio owners",
+          "[launch][dialog]") {
+    for(auto arg : { "--dialog=", "--dialog=unknown", "--dialog-result=1" })
+        CHECK_THROWS_AS(Parse({ "demo", arg }), std::invalid_argument);
+    for(auto value : { "", "abc", "4.5", "23a", "2147483648", "-2147483649" })
+        CHECK_THROWS_AS(Parse({ "demo", "--dialog=headless",
+                                std::string("--dialog-result=") + value }),
+                        std::invalid_argument);
+    for(auto conflict :
+        { "--headless", "--rpc=stdio", "--launcher-events=stdio", "--probe",
+          "--probe-image=1", "--help", "--list-settings", "--build-info",
+          "--version", "--dialog-result=2" })
+        CHECK_THROWS_AS(Parse({ "demo", "--dialog=stdio", conflict }),
+                        std::invalid_argument);
+    CHECK_THROWS_AS(Parse({ "--dialog=stdio" }), std::invalid_argument);
+    CHECK_THROWS_AS(Parse({ "demo", "--launcher-events=dialog" }),
+                    std::invalid_argument);
+    CHECK_THROWS_AS(
+        Parse({ "demo", "--launcher-events=dialog", "--dialog=native" }),
+        std::invalid_argument);
+    CHECK_THROWS_AS(Parse({ "demo", "--launcher-events=dialog",
+                            "--dialog=stdio", "--rpc=stdio" }),
+                    std::invalid_argument);
+}
+
 TEST_CASE("desktop launch forwards the script backend choice", "[launch]") {
     const auto ciallang =
         Parse({ "demo", "--script-backend=ciallang", "--", "-debug" });

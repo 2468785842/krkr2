@@ -1,0 +1,34 @@
+// Core 的简易对话框应可独立使用，无需链接模板插件。
+global.dialogParent = new Window();
+dialogParent.caption = "Core dialog parent";
+dialogParent.setSize(400, 240);
+dialogParent.visible = true;
+
+System.eventDisabled = true;
+var choice = System.inform("选择一项", "Core message", ["第一", "第二", "第三"]);
+var name = System.inputString("Core input", "请输入名称", "原始値");
+System.eventDisabled = false;
+var dismissed = System.inputString("Core cancel", "取消后应返回 void", "不应提交");
+
+Plugins.link("win32dialog.dll");
+var flags = new WIN32Dialog(null);
+var plugin = WIN32Dialog.messageBox(null, "Continue?", "Plugin message",
+                                  flags.MB_YESNO | flags.MB_DEFBUTTON2);
+var retry = WIN32Dialog.messageBox(null, "Try again?", "Plugin cancel",
+                                 flags.MB_CANCELTRYCONTINUE | flags.MB_DEFBUTTON3);
+var chosen = WIN32Dialog.chooseColor(null, %[color:0x123456]);
+var canceled = WIN32Dialog.chooseColor(null, %[color:0x112233]);
+Debug.message("CORE_DIALOG=" + choice +
+              "|" + (name === void ? "<void>" : name) +
+              "|" + (dismissed === void ? "<void>" : dismissed) +
+              "|" + plugin +
+              "|" + retry +
+              "|" + (chosen === void ? "<void>" : string chosen) +
+              "|" + (canceled === void ? "<void>" : string canceled));
+
+global.exitTimer = new Timer(function() {
+    exitTimer.enabled = false;
+    System.terminate();
+}, "");
+exitTimer.interval = 20;
+exitTimer.enabled = true;

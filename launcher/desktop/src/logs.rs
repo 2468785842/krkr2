@@ -10,6 +10,11 @@ pub(super) struct RunLog {
 }
 
 impl RunLog {
+    #[cfg(all(test, target_os = "windows"))]
+    pub(super) fn captured(&self) -> &str {
+        &self.text
+    }
+
     pub fn visible(&self, starting: bool, has_menu: bool) -> bool {
         self.expanded.unwrap_or(starting && !has_menu)
     }

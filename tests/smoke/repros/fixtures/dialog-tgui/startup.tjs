@@ -1,0 +1,89 @@
+﻿// F2 打开截图保存，F3 切换全屏，F4 退出。只在临时副本中运行。
+Plugins.link("win32dialog.dll");
+
+class SaveDialog extends WIN32Dialog {
+    var saved = 0;
+    function SaveDialog() {
+        super.WIN32Dialog(null);
+        var h = new global.WIN32Dialog.Header();
+        h.store(%[title:"KrKr2 Save Preview", cx:190, cy:110,
+                  style:WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_CENTER]);
+        var picture = new global.WIN32Dialog.Items();
+        picture.store(%[id:100, windowClass:"Static", style:WS_VISIBLE | SS_BITMAP,
+                        x:50, y:8, cx:90, cy:40]);
+        var name = new global.WIN32Dialog.Items();
+        name.store(%[id:101, windowClass:"Edit", x:10, y:54, cx:170, cy:18,
+                     style:WS_VISIBLE | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL]);
+        var save = new global.WIN32Dialog.Items();
+        save.store(%[id:IDOK, windowClass:"Button", x:70, y:80, cx:50, cy:20,
+                     style:WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, title:"保存"]);
+        var cancel = new global.WIN32Dialog.Items();
+        cancel.store(%[id:IDCANCEL, windowClass:"Button", x:130, y:80, cx:50, cy:20,
+                       style:WS_VISIBLE | WS_TABSTOP, title:"取消"]);
+        makeTemplate(h, picture, name, save, cancel);
+    }
+
+    function onInit(msg, wp, lp) {
+        setItemText(101, "截图.png");
+        setItemFocus(101);
+        setItemBitmap(100, new global.WIN32Dialog.Bitmap(global.preview));
+    }
+
+    function onCommand(msg, wp, lp) {
+        if (wp == IDOK) {
+            var file = getItemText(101);
+            if (file.length <= 4 || file.substring(file.length - 4) != ".png" ||
+                file.indexOf("/") >= 0 || file.indexOf("\\") >= 0 || file.indexOf(":") >= 0 ||
+                Storages.isExistentStorage(System.exePath + file)) {
+                Debug.message("DIALOG_INVALID_NAME");
+                return true;
+            }
+            global.preview.saveLayerImage(System.exePath + file, "png");
+            ++saved;
+            Debug.message("DIALOG_SAVED=" + file);
+            close(57);
+        } else if (wp == IDCANCEL) {
+            close(IDCANCEL);
+        } else if ((wp & 65535) == 101 && (wp >> 16) == EN_CHANGE) {
+            var text = getItemText(101);
+            setItemEnabled(IDOK, text.length > 0);
+            Debug.message("DIALOG_EDIT=[" + text + "]");
+        }
+    }
+}
+
+class ParentWindow extends Window {
+    var dialog;
+    function ParentWindow() {
+        super.Window();
+        caption = "KrKr2 Dialog Parent";
+        setSize(360, 160);
+        global.preview = new Layer(this, null);
+        preview.setSize(180, 80);
+        preview.setImageSize(180, 80);
+        preview.type = ltOpaque;
+        preview.colorRect(0, 0, 90, 80, 0xff0000, 255);
+        preview.colorRect(90, 0, 90, 80, 0x0000ff, 255);
+        preview.visible = true;
+        dialog = new SaveDialog();
+        visible = true;
+    }
+    function onKeyDown(key, shift) {
+        if (key == 113) {
+            var result = dialog.open();
+            Debug.message("DIALOG_RESULT=" + result + " saved=" + dialog.saved);
+        } else if (key == 114) {
+            fullScreen = !fullScreen;
+        } else if (key == 115) {
+            System.terminate();
+        } else {
+            Debug.message("UNEXPECTED_GAME_KEY=" + key);
+        }
+    }
+    function onClick(x, y) {
+        Debug.message("UNEXPECTED_GAME_CLICK");
+    }
+}
+
+global.parentWindow = new ParentWindow();
+Debug.message("DIALOG_PARENT_READY");

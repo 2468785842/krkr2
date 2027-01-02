@@ -3,6 +3,15 @@
   "name": "krkr2",
   "version-string": "2.2.0-preview.3",
   "features": {
+    "tgui-dialog": {
+      "description": "Desktop template dialogs on the SDL_GPU device",
+      "dependencies": [
+        {
+          "name": "tgui",
+          "platform": "!android & !ios"
+        }
+      ]
+    },
     "sdl3": {
       "description": "SDL3 window and input dependencies",
       "dependencies": [

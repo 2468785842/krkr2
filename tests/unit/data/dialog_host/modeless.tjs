@@ -1,0 +1,39 @@
+// Two modeless instances with the same control IDs on one connection.
+Plugins.link("win32dialog.dll");
+global.hostWindow = new Window();
+
+class Panel extends WIN32Dialog {
+    var tag;
+    function Panel(label) {
+        super.WIN32Dialog(null);
+        tag = label;
+        var header = new global.WIN32Dialog.Header();
+        header.store(%[title:label]);
+        var button = new global.WIN32Dialog.Items();
+        button.store(%[id:IDOK, windowClass:"Button", style:WS_VISIBLE,
+                       title:"OK", x:10, y:10, cx:40, cy:16]);
+        makeTemplate(header, button);
+        modeless = true;
+    }
+    function onCommand(msg, wp, lp) {
+        Debug.message("PANEL " + tag + "=" + wp);
+        if (wp == IDOK) close(57);
+        if (wp == IDCANCEL) finalize();
+    }
+}
+
+global.first = new Panel("A");
+global.second = new Panel("B");
+first.open();
+first.close(0);
+first.open();
+second.open();
+global.finished = new Timer(function() {
+    if (!first.isValid && !second.isValid) {
+        finished.enabled = false;
+        Debug.message("PANELS_DONE");
+        System.terminate();
+    }
+}, "");
+finished.interval = 20;
+finished.enabled = true;

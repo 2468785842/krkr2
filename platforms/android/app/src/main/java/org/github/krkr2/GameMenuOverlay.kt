@@ -96,8 +96,8 @@ internal class GameMenuOverlay(private val activity: GameActivity) : FrameLayout
     private fun bounds(): android.graphics.Rect {
         val safe = ViewCompat.getRootWindowInsets(this)?.getInsets(
             WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or
-                WindowInsetsCompat.Type.ime()
-        )
+                WindowInsetsCompat.Type.ime() or WindowInsetsCompat.Type.systemGestures()
+        )?.let(::localInsets)
         val gap = (6 * resources.displayMetrics.density).roundToInt()
         val left = gap + (safe?.left ?: 0)
         val top = gap + (safe?.top ?: 0)
@@ -237,7 +237,7 @@ internal class GameMenuOverlay(private val activity: GameActivity) : FrameLayout
                 shape = if (right) RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)
                     else RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
             ) {
-                Column(Modifier.safeDrawingPadding().padding(12.dp, 4.dp)) {
+                Column(Modifier.safeContentPadding().padding(12.dp, 4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (current != Page.Home) IconButton(::back) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))

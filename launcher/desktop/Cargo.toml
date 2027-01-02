@@ -10,6 +10,10 @@ gpui = { version = "0.2.2", features = ["runtime_shaders"] }
 image = { version = "0.25", default-features = false }
 rfd = "0.15"
 directories = "6"
+serde_json = "1"
 
 [build-dependencies]
 embed-resource = "3"
+
+[dev-dependencies]
+tempfile = "3"

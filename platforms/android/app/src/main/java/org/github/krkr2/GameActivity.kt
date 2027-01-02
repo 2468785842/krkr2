@@ -11,10 +11,12 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.ArrayAdapter
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.annotation.Keep
 import androidx.appcompat.app.AlertDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeContentPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -49,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
@@ -72,6 +76,7 @@ import org.github.krkr2.ui.theme.KrkrTheme
 import org.github.krkr2.win32dialog.Win32Dialog
 import org.json.JSONArray
 import org.libsdl.app.SDLActivity
+import org.libsdl.app.SDLSurface
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import kotlin.time.Duration.Companion.milliseconds
@@ -91,6 +96,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
 
     private var activeDialog: DialogSession? = null
     private val win32Dialogs = Win32Dialog.Host(this)
+    private val gameDialogs = GameDialogHost(this)
     private var resumed = false
     private var loadingOverlay: ComposeView? = null
     private var gameMenu: GameMenuOverlay? = null
@@ -112,11 +118,48 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
 
     fun launchLogDirectory(): String = intent.getStringExtra(EXTRA_LOG_DIR).orEmpty()
 
+    override fun createSDLSurface(context: Context): SDLSurface =
+        GameSurface(context, ::restoreImmersiveMode)
+
+    // The shared Android window stays fullscreen regardless of script window
+    // style. SDL 3.4.8's legacy handler also zeros native insets on API 30–34.
+    // Intercept the initial request in super.onCreate and all native requests
+    // before SDL queues that handler or waits for a resize on the UI thread.
+    override fun sendCommand(command: Int, data: Any?): Boolean {
+        if (command != COMMAND_CHANGE_WINDOW_STYLE) return super.sendCommand(command, data)
+        runOnUiThread { restoreImmersiveMode() }
+        return true
+    }
+
+    private fun hideSystemBars() {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    private fun restoreImmersiveMode() {
+        if (!resumed || !hasWindowFocus() || mBrokenLibraries || isFinishing || isDestroyed) return
+        val insets = ViewCompat.getRootWindowInsets(window.decorView)
+        if (insets?.isVisible(WindowInsetsCompat.Type.ime()) != true) hideSystemBars()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) restoreImmersiveMode()
+    }
+
+    @Suppress("DEPRECATION")
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         savedStateController.performRestore(state)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
         if (!mBrokenLibraries) {
+            // The theme covers the starting window. Switch to one controller
+            // before first layout so FLAG_FULLSCREEN cannot suppress IME insets.
+            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            hideSystemBars()
             // SDLActivity is not a ComponentActivity. WindowRecomposer looks
             // up the owner from the content root, above nested ComposeViews.
             window.decorView.setViewTreeLifecycleOwner(this)
@@ -176,9 +219,10 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
             hideLoadingOverlay()
             val root = findViewById<ViewGroup>(android.R.id.content) ?: return@runOnUiThread
             gameMenu = GameMenuOverlay(this).also {
-                it.visibility = if (resumed && activeDialog == null) View.VISIBLE else View.GONE
+                it.visibility = if (resumed && activeDialog == null && !gameDialogs.modal) View.VISIBLE else View.GONE
                 root.addView(it, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             }
+            gameDialogs.bringToFront()
         }
     }
 
@@ -204,6 +248,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
     external fun requestGameClose()
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (gameDialogs.dispatchMotion(event)) return true
         val menu = gameMenu
         if (menu?.expanded != true) return super.dispatchGenericMotionEvent(event)
         menu.dispatchGenericMotionEvent(event)
@@ -226,6 +271,8 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                 !event.isCanceled) gameMenu?.back()
             return true
         }
+        if (event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN && event.keyCode != KeyEvent.KEYCODE_VOLUME_UP &&
+            gameDialogs.dispatchKey(event)) return true
         return super.dispatchKeyEvent(event)
     }
 
@@ -245,6 +292,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
             WindowInsetsControllerCompat(window, decor).hide(WindowInsetsCompat.Type.ime())
             return
         }
+        if (gameDialogs.back()) return
         // Back follows the original touch-player mapping: deliver ESC to the
         // game so KAG can open its menu / return to the previous page instead
         // of closing the process immediately.
@@ -260,8 +308,10 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
 
     override fun onResume() {
         win32Dialogs.resume()
+        gameDialogs.resume()
         super.onResume()
         resumed = true
+        restoreImmersiveMode()
         gameMenu?.apply {
             visibility = View.VISIBLE
             restore()
@@ -271,6 +321,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
 
     override fun onPause() {
         resumed = false
+        gameDialogs.pause()
         win32Dialogs.pause()
         gameMenu?.apply {
             close()
@@ -292,6 +343,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
     }
 
     override fun onDestroy() {
+        gameDialogs.pause()
         win32Dialogs.pause()
         hideLoadingOverlay()
         gameMenu?.let { (it.parent as? ViewGroup)?.removeView(it) }
@@ -307,6 +359,23 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
     // Called by Win32DialogBackend_android.cpp on SDL's engine thread.
     fun createWin32Dialog(title: String, width: Int, height: Int, pointSize: Int): Win32Dialog =
         win32Dialogs.create(title, width, height, pointSize)
+
+    // JNI passes complete UTF-8 v1 frames without a line delimiter. A full
+    // mailbox returns zero, so the engine retains the frame until retry.
+    @Keep fun postDialogFrame(frame: ByteArray): Int = gameDialogs.post(frame)
+    @Keep fun pollDialogCommand(): ByteArray? = gameDialogs.poll()
+
+    internal fun dialogModalChanged(modal: Boolean) {
+        if (modal) gameMenu?.close()
+        loadingOverlay?.importantForAccessibility = if (modal) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        gameMenu?.visibility = if (resumed && activeDialog == null && !modal) View.VISIBLE else View.GONE
+    }
+
+    internal fun restoreGameFocus() {
+        hideKeyboard()
+        if (resumed) mSurface?.requestFocus()
+    }
 
     // Called synchronously on SDL's native thread. Only the Android UI thread
     // owns Android views. Pause/destroy always release the waiting engine.
@@ -364,7 +433,7 @@ class GameActivity : SDLActivity(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         session.result = arrayOf(index.toString(), value)
         if (activeDialog === session) {
             activeDialog = null
-            if (resumed) gameMenu?.visibility = View.VISIBLE
+            if (resumed && !gameDialogs.modal) gameMenu?.visibility = View.VISIBLE
         }
         dismissForReplacement(session)
         session.dismissed.countDown()
@@ -626,7 +695,7 @@ private fun GameLoadingOverlay(title: String, logFile: File?) {
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            Modifier.padding(32.dp),
+            Modifier.safeContentPadding().padding(32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             CircularProgressIndicator(

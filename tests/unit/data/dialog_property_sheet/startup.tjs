@@ -1,0 +1,97 @@
+// Exercise the script callbacks against the suppressed dialog host.
+Plugins.link("PackinOne.dll");
+
+class SettingsPage extends WIN32Dialog {
+    var titleText;
+    var request = -1;
+    var veto = false;
+    var initialized = 0;
+    var activated = 0;
+    var applied = 0;
+    var resetCount = 0;
+    var embedded = 0;
+    function SettingsPage(label) {
+        super.WIN32Dialog(null);
+        titleText = label;
+        var h = new global.WIN32Dialog.Header();
+        h.store(%[title:label, cx:96, cy:50]);
+        var field = new global.WIN32Dialog.Items();
+        // Both property pages intentionally reuse the same control ID.
+        field.store(%[id:101, windowClass:EDIT, style:WS_VISIBLE, cx:70, cy:12]);
+        makeTemplate(h, field);
+    }
+    function onInit(msg, wp, lp) {
+        setItemText(101, titleText);
+        if (!propsheet) {
+            ++embedded;
+            return;
+        }
+        ++initialized;
+        propSheetMessage(PSM_CHANGED, 0, 0);
+        if (request >= 0)
+            propSheetMessage(PSM_SETCURSEL, request, 0);
+        if (request == -2)
+            propSheetMessage(PSM_PRESSBUTTON, PSBTN_CANCEL, 0);
+    }
+    function onNotify(wp, info) {
+        if (info.code == PSN_SETACTIVE) ++activated;
+        if (info.code == PSN_KILLACTIVE && veto) {
+            veto = false;
+            setMessageResult(1);
+            return true;
+        }
+        if (info.code == PSN_APPLY && getItemText(101) == titleText)
+            ++applied;
+        if (info.code == PSN_RESET) ++resetCount;
+        return false;
+    }
+}
+
+class EmbeddedDialog extends WIN32Dialog {
+    var childPage;
+    function EmbeddedDialog(pageObject) {
+        super.WIN32Dialog(null);
+        childPage = pageObject;
+        var h = new global.WIN32Dialog.Header();
+        h.store(%[title:"Tabs", cx:118, cy:110]);
+        var tabs = new global.WIN32Dialog.Items();
+        tabs.store(%[id:501, windowClass:"SysTabControl32", style:WS_VISIBLE,
+                     cx:110, cy:76]);
+        var okButton = new global.WIN32Dialog.Items();
+        okButton.store(%[id:IDOK, windowClass:"Button", title:"OK",
+                         style:WS_VISIBLE | BS_DEFPUSHBUTTON, x:62, y:82, cx:48, cy:18]);
+        makeTemplate(h, tabs, okButton);
+    }
+    function onInit(msg, wp, lp) {
+        insertTab(501, 0, "Child");
+        selectTab(501, childPage);
+        childPage.show(SW_HIDE);
+        selectTab(501, childPage);
+    }
+    function onCommand(msg, wp, lp) {
+        if (wp == IDOK && childPage.isValid && !childPage.propsheet &&
+            childPage.getItemText(101) == "Second" && getCurSel(501) == 0)
+            close(57);
+    }
+}
+
+var first = new SettingsPage("First");
+var second = new SettingsPage("Second");
+var parentDialog = new EmbeddedDialog(second);
+var pages = [first, second];
+first.request = 1;
+var ok = parentDialog.openPropertySheet(null, pages, %[caption:"Settings"]);
+var switched = ok == 1 && first.applied == 1 && second.applied == 1 &&
+               first.activated == 1 && second.activated == 1 &&
+               !first.isValid && !second.isValid && !first.propsheet;
+first.veto = true;
+var kept = parentDialog.openPropertySheet(null, pages);
+var blocked = kept == 1 && !first.veto && first.applied == 2 &&
+              second.initialized == 1 && second.applied == 1;
+second.request = -2;
+var canceled = parentDialog.openPropertySheet(null, pages, %[page:1]);
+var embeddedResult = parentDialog.open();
+if (switched && blocked && canceled == 0 && second.resetCount == 1 &&
+    first.initialized == 2 && second.initialized == 2 &&
+    embeddedResult == 57 && second.embedded == 1 && !second.isValid)
+    Debug.message("DIALOG_PROPERTY_SHEET_PASS");

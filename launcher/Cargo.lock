@@ -2887,6 +2887,8 @@ dependencies = [
  "image",
  "launcher-core",
  "rfd",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -2914,6 +2916,7 @@ name = "launcher-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64",
  "image",
  "serde",
  "serde_json",

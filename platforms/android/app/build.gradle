@@ -50,7 +50,7 @@ def sdlSources = layout.buildDirectory.dir('generated/sdl-java')
 def prepareSdlJava = tasks.register('prepareSdlJava') {
     inputs.property('release', sdlRelease)
     inputs.property('sha512', sdlSha512)
-    inputs.property('adapterRevision', 2)
+    inputs.property('adapterRevision', 3)
     outputs.dir(sdlSources)
     doLast {
         def archive = new File(temporaryDir, 'sdl.tar.gz')
@@ -85,14 +85,8 @@ def prepareSdlJava = tasks.register('prepareSdlJava') {
             }
             source.setText(content.replace(before, after), 'UTF-8')
         }
-        // KrKr2's Android host always creates one fullscreen SDL window.
-        // Set the initial style synchronously on the Activity UI thread, before
-        // the first layout. setWindowStyle() queues a command and can wait for
-        // surfaceChanged(), which cannot run during onCreate on that same thread.
-        // Later native fullscreen commands continue through SDL's normal path.
-        replaceSource('SDLActivity.java',
-                '        setWindowStyle(false);',
-                '        commandHandler.handleMessage(commandHandler.obtainMessage(0, COMMAND_CHANGE_WINDOW_STYLE, 0, 1));')
+        // GameActivity handles SDL's window style commands, including the
+        // initial setWindowStyle(false), before they reach the legacy handler.
         replaceSource('SDLInputConnection.java',
                 'SDLInputConnection.nativeCommitText(pendingText, 0);',
                 'KrkrTextInput.commit(pendingText);')

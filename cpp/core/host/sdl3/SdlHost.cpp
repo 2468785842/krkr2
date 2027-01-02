@@ -1,8 +1,10 @@
 #include "GpuDiagnostics.h"
+#include "launch/DialogChannel.h"
 #include "launch/LauncherEvents.h"
 #include "launch/cli/SettingSpec.h"
 #include "TVPPlatform.h"
 #include "SdlHost.h"
+#include "DialogEvents.h"
 #include "DesktopFramePacer.h"
 #include "FrameRates.h"
 #include "FirstFrameGate.h"
@@ -70,8 +72,10 @@ namespace krkr::android {
 #include <cstring>
 #include <cstdlib>
 #include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <limits>
+#include <unordered_map>
 #include <memory>
 #include <numeric>
 #include <optional>
@@ -86,6 +90,7 @@ namespace krkr::android {
 #include "control/ControlCommands.h"
 #include "control/ControlState.h"
 #if KRKR2_ENABLE_UI_TEST_DRIVER
+void TVPUpdateSDLDialogContract(const std::filesystem::path &request);
 void TVPUpdateSDLGamepadContract(const std::filesystem::path &request);
 bool TVPSubmitSDLTouchContract(const std::filesystem::path &request,
                                SDL_WindowID window);
@@ -438,6 +443,55 @@ namespace krkr::sdl {
         Window *focusedWindow = nullptr;
         Window *modalWindow = nullptr;
         std::weak_ptr<Window> lastMenuWindow;
+
+        // All accesses are on the SDL/engine thread. Registration is scoped
+        // to the child swapchain, which must be released before its parent.
+        std::unordered_map<SDL_Window *, ModelessDialog *> modelessDialogs;
+
+        void CloseModelessDialogs(SDL_Window *owner = nullptr) {
+            for(auto it = modelessDialogs.begin();
+                it != modelessDialogs.end();) {
+                if(owner && SDL_GetWindowParent(it->first) != owner) {
+                    ++it;
+                    continue;
+                }
+                auto *dialog = it->second;
+                it = modelessDialogs.erase(it);
+                dialog->OwnerClosing();
+            }
+        }
+
+        // A script callback can open another dialog, hide the game window
+        // or destroy it. Detach just the dialogs on this engine-thread stack
+        // before SDL recursively hides/destroys their claimed swapchains.
+        struct ModalDialogBatch {
+            inline static ModalDialogBatch *current = nullptr;
+            SDL_Window *dialog;
+            ModalDialogBatch *previous;
+            bool stop = false;
+            std::vector<DialogEvent> events;
+            std::exception_ptr error;
+
+            explicit ModalDialogBatch(SDL_Window *child) :
+                dialog(child), previous(std::exchange(current, this)) {}
+            ModalDialogBatch(const ModalDialogBatch &) = delete;
+            ModalDialogBatch &operator=(const ModalDialogBatch &) = delete;
+            ~ModalDialogBatch() { current = previous; }
+
+            static void Detach(SDL_Window *parent) {
+                if(!parent)
+                    return;
+                for(auto *batch = current; batch; batch = batch->previous) {
+                    auto *child = batch->dialog;
+                    if(!child || SDL_GetWindowParent(child) != parent)
+                        continue;
+                    SDL_SetWindowModal(child, false);
+                    SDL_SetWindowParent(child, nullptr);
+                    batch->stop = true;
+                }
+            }
+        };
+
 #if defined(TVP_PLATFORM_ANDROID)
         bool menuOpen = false;
 #endif
@@ -640,6 +694,10 @@ namespace krkr::sdl {
             bool layerFramePending = false;
             const bool wayland = UsesWayland();
             const bool android = UsesAndroid();
+#if defined(TVP_PLATFORM_ANDROID)
+            std::array<int, 10> lastGeometry{};
+            std::optional<LayerMapping> presentedMapping;
+#endif
             // Android 的原生 Surface 始终全屏，脚本窗口各自从窗口模式开始。
             bool scriptFullScreen = false;
             const std::shared_ptr<const settings::Settings> active =
@@ -820,11 +878,15 @@ namespace krkr::sdl {
                 fpsOverlayPending = true;
                 return true;
             }
+            void CancelDialogInput() {
+                droppedFiles.clear();
+                ReleaseInput();
+                QueueTouchCancellation();
+            }
 #if defined(TVP_PLATFORM_ANDROID)
             void MenuVisibilityChanged(bool open) {
                 if(open) {
-                    ReleaseInput();
-                    QueueTouchCancellation();
+                    CancelDialogInput();
                 }
                 UpdateTextInput();
             }
@@ -934,6 +996,8 @@ namespace krkr::sdl {
             void SetVisible(bool value) override {
                 if(visible == value)
                     return;
+                if(!value)
+                    ModalDialogBatch::Detach(window.get());
                 if(!android || (value && surface.visible.empty()) ||
                    (!value && Front() && surface.visible.size() == 1))
                     check(value ? SDL_ShowWindow(window.get())
@@ -1212,6 +1276,9 @@ namespace krkr::sdl {
                     dirty = layerFramePending = true;
             }
             void InvalidateClose() override {
+                ModalDialogBatch::Detach(window.get());
+                if(window)
+                    CloseModelessDialogs(window.get());
                 if(focusedWindow == this) {
                     focusedWindow = nullptr;
                     gamepads.CancelInput();
@@ -1511,17 +1578,15 @@ namespace krkr::sdl {
                 return std::exchange(layerFramePending, false);
             }
 
-            // 等比居中矩形。参数是**物理像素**（swapchain / 离屏目标空间），
-            // 不是输入事件的逻辑坐标；输入映射见 LayerPoint/WindowPoint 与
-            // WindowMapping.h。
-            SDL_Rect Letterbox(int ww, int wh) const {
-                const float scale =
-                    std::min(static_cast<float>(ww) / layerWidth,
-                             static_cast<float>(wh) / layerHeight);
-                const int w = std::max(1, static_cast<int>(layerWidth * scale));
-                const int h =
-                    std::max(1, static_cast<int>(layerHeight * scale));
-                return SDL_Rect{ (ww - w) / 2, (wh - h) / 2, w, h };
+            // SDL 安全区相对整个 Surface，已经扣除了系统在窗口外保留的区域。
+            // 只把与 Surface 重叠的部分换算到本轮实际绘制的物理目标。
+            PresentationLayout Letterbox(int pw, int ph, int ww, int wh) const {
+                WindowArea safe{ 0, 0, pw, ph };
+                SDL_Rect rect{};
+                if(android && SDL_GetWindowSafeArea(window.get(), &rect))
+                    safe = SafePixelArea(
+                        ww, wh, { rect.x, rect.y, rect.w, rect.h }, pw, ph);
+                return FitLayer(safe, layerWidth, layerHeight);
             }
 
             // 参考帧：把引擎当前的软件帧（图层尺寸）直接写成 BMP，与呈现
@@ -1614,7 +1679,11 @@ namespace krkr::sdl {
                 SDL_GPURenderPass *rp = frame_stats::BeginGPURenderPass(
                     cmd, &clearInfo, 1, nullptr);
                 SDL_EndGPURenderPass(rp);
-                const auto box = Letterbox(ww, wh);
+                int logicalW = ww, logicalH = wh;
+                if(android)
+                    SDL_GetWindowSize(window.get(), &logicalW, &logicalH);
+                const auto layout = Letterbox(ww, wh, logicalW, logicalH);
+                const auto &box = layout.box;
                 void *mainTexture = gpuSourceTexture;
                 ApplySuperResolution(cmd, box.w, box.h, mainTexture);
                 const krkr::sdl::gpu::PresentTarget mainTarget{
@@ -1631,11 +1700,8 @@ namespace krkr::sdl {
                     const krkr::sdl::gpu::PresentTarget present{
                         target, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM
                     };
-                    const float scale =
-                        std::min(static_cast<float>(ww) / layerWidth,
-                                 static_cast<float>(wh) / layerHeight);
-                    const auto snapshot = RecordPresent(present, box, scale,
-                                                        false, false, ww, wh);
+                    const auto snapshot =
+                        RecordPresent(present, layout, false, false);
                     SDL_GPUColorTargetInfo overlayInfo{};
                     overlayInfo.texture = target;
                     overlayInfo.load_op = SDL_GPU_LOADOP_LOAD;
@@ -2161,21 +2227,26 @@ namespace krkr::sdl {
                 return enabled;
             }
 
-            static krkr::sdl::gpu::PresentRect MapLayerRect(const SDL_Rect &box,
-                                                            float scale,
-                                                            float x, float y,
-                                                            float w, float h) {
+            gpu::PresentRect MapLayerRect(const PresentationLayout &layout,
+                                          float x, float y, float w,
+                                          float h) const {
+                const auto &box = layout.box;
+                const float sx =
+                    android ? float(box.w) / layerWidth : layout.scale;
+                const float sy =
+                    android ? float(box.h) / layerHeight : layout.scale;
                 return krkr::sdl::gpu::PresentRect{
-                    box.x + static_cast<int>(std::lround(x * scale)),
-                    box.y + static_cast<int>(std::lround(y * scale)),
-                    std::max(1, static_cast<int>(std::lround(w * scale))),
-                    std::max(1, static_cast<int>(std::lround(h * scale)))
+                    box.x + static_cast<int>(std::lround(x * sx)),
+                    box.y + static_cast<int>(std::lround(y * sy)),
+                    std::max(1, static_cast<int>(std::lround(w * sx))),
+                    std::max(1, static_cast<int>(std::lround(h * sy)))
                 };
             }
 
             template <typename Emit>
-            void RecordVideo(const Emit &emit, const SDL_Rect &box,
-                             float scale) {
+            void RecordVideo(const Emit &emit,
+                             const PresentationLayout &layout) {
+                const auto &box = layout.box;
                 if(box.w <= 0 || box.h <= 0)
                     return;
                 // 裁剪到图层区域，不出界。
@@ -2193,8 +2264,8 @@ namespace krkr::sdl {
                     // SDL 纹理默认线性缩放；软件后端的视频纹理没有显式改过
                     // 缩放方式，这里跟随，边界像素才与软件后端一致。
                     emit({ texture,
-                           MapLayerRect(box, scale, bounds.x, bounds.y,
-                                        bounds.w, bounds.h),
+                           MapLayerRect(layout, bounds.x, bounds.y, bounds.w,
+                                        bounds.h),
                            clip, krkr::sdl::gpu::PresentFilter::Linear,
                            false });
                 }
@@ -2203,8 +2274,9 @@ namespace krkr::sdl {
             // 虚拟光标：软件路径用 SDL_RenderLines 画两条白线，这里生成一张
             // 带透明边缘的小纹理再按 alpha 叠加。几何与软件路径一致。
             template <typename Emit>
-            void RecordCursor(const Emit &emit, const SDL_Rect &box,
-                              float scale) {
+            void RecordCursor(const Emit &emit,
+                              const PresentationLayout &layout) {
+                const auto &box = layout.box;
                 if(!showKeyboardCursor || MouseCursorState != mcsVisible ||
                    box.w <= 0 || box.h <= 0)
                     return;
@@ -2271,7 +2343,7 @@ namespace krkr::sdl {
                 const krkr::sdl::gpu::PresentRect clip{ box.x, box.y, box.w,
                                                         box.h };
                 emit({ cursorTexture->GpuHandle(),
-                       MapLayerRect(box, scale, float(originX), float(originY),
+                       MapLayerRect(layout, float(originX), float(originY),
                                     float(width), float(height)),
                        clip, krkr::sdl::gpu::PresentFilter::Nearest, true });
             }
@@ -2291,11 +2363,12 @@ namespace krkr::sdl {
             }
 
             gpu::PresentSnapshot RecordPresent(gpu::PresentTarget target,
-                                               const SDL_Rect &box, float scale,
-                                               bool mainImage, bool fps, int ww,
-                                               int wh,
+                                               const PresentationLayout &layout,
+                                               bool mainImage, bool fps,
                                                void *mainTexture = nullptr) {
                 frame_stats::Timer timer(&frame_stats::Counters::snapshotBuild);
+                const auto &box = layout.box;
+                const auto &safe = layout.safe;
                 return gpu::PresentSnapshot(target, [&](const auto &emit) {
                     if(mainImage &&
                        (mainTexture ? mainTexture : gpuSourceTexture)) {
@@ -2304,14 +2377,15 @@ namespace krkr::sdl {
                         emit({ mainTexture ? mainTexture : gpuSourceTexture,
                                rect, rect, gpu::PresentFilter::Linear, false });
                     }
-                    RecordVideo(emit, box, scale);
-                    RecordCursor(emit, box, scale);
-                    // FPS 使用整个窗口的裁剪区，不受图层留边影响。
+                    RecordVideo(emit, layout);
+                    RecordCursor(emit, layout);
+                    // FPS 保留在安全区左上角，不受图层留边影响。
                     if(fps)
                         emit({ gpuFps.texture,
-                               { 0, 0, kFpsOverlayWidth * kFpsOverlayScale,
+                               { safe.x, safe.y,
+                                 kFpsOverlayWidth * kFpsOverlayScale,
                                  kFpsOverlayHeight * kFpsOverlayScale },
-                               { 0, 0, ww, wh },
+                               { safe.x, safe.y, safe.w, safe.h },
                                gpu::PresentFilter::Nearest,
                                true });
                 });
@@ -2337,13 +2411,14 @@ namespace krkr::sdl {
                 if(!cmd)
                     return false;
                 SDL_GPUTexture *target = nullptr;
+                Uint32 swapWidth = 0, swapHeight = 0;
                 const auto acquireStart = swap
                     ? krkr::render_metrics::Clock::now()
                     : krkr::render_metrics::Clock::time_point{};
                 const bool acquired = krkr::frame_stats::Measure(
                     &krkr::frame_stats::Counters::acquire,
                     SDL_AcquireGPUSwapchainTexture, cmd, window.get(), &target,
-                    nullptr, nullptr);
+                    &swapWidth, &swapHeight);
                 if(swap) {
                     krkr::render_metrics::RecordPresentAcquire(
                         krkr::render_metrics::ElapsedNs(acquireStart));
@@ -2360,8 +2435,10 @@ namespace krkr::sdl {
                 }
                 // 交换链是物理像素：这里的 letterbox 与输入映射用的逻辑
                 // 尺寸是两套空间，不能互换。
-                int ww = 0, wh = 0;
-                SDL_GetWindowSizeInPixels(window.get(), &ww, &wh);
+                int ww = static_cast<int>(swapWidth),
+                    wh = static_cast<int>(swapHeight);
+                if(!android)
+                    SDL_GetWindowSizeInPixels(window.get(), &ww, &wh);
                 if(ww <= 0 || wh <= 0) {
                     gpu::SubmitWithPendingUploads(
                         cmd, krkr::render_metrics::SubmitReason::Present);
@@ -2395,16 +2472,17 @@ namespace krkr::sdl {
                 const krkr::sdl::gpu::PresentTarget present{
                     target, static_cast<unsigned>(format)
                 };
-                const auto box = Letterbox(ww, wh);
-                const float scale =
-                    std::min(static_cast<float>(ww) / layerWidth,
-                             static_cast<float>(wh) / layerHeight);
+                int logicalW = ww, logicalH = wh;
+                if(android)
+                    SDL_GetWindowSize(window.get(), &logicalW, &logicalH);
+                const auto layout = Letterbox(ww, wh, logicalW, logicalH);
+                const auto &box = layout.box;
                 void *mainTexture = gpuSourceTexture;
                 ApplySuperResolution(cmd, box.w, box.h, mainTexture);
                 PrepareVideoInterpolation(cmd);
                 const auto snapshot = RecordPresent(
-                    present, box, scale, true,
-                    drawFps && (fpsOverlayHasContent || uploadedFps), ww, wh,
+                    present, layout, true,
+                    drawFps && (fpsOverlayHasContent || uploadedFps),
                     mainTexture);
                 SDL_GPUColorTargetInfo clearInfo{};
                 clearInfo.texture = target;
@@ -2440,6 +2518,33 @@ namespace krkr::sdl {
                     stats->presentDepth =
                         std::max(stats->presentDepth, presentCount);
                 dirty = false;
+#if defined(TVP_PLATFORM_ANDROID)
+                // 只使用已提交画面的映射。换链过渡帧与离屏截帧不覆盖输入状态。
+                if(swap && android) {
+                    const auto &s = layout.safe;
+                    const std::array<int, 10> geometry{
+                        logicalW, logicalH, ww,  wh,         s.x,
+                        s.y,      s.w,      s.h, layerWidth, layerHeight
+                    };
+                    if(lastGeometry != geometry) {
+                        lastGeometry = geometry;
+                        presentedMapping =
+                            PresentedMapping(box, logicalW, logicalH, ww, wh,
+                                             layerWidth, layerHeight);
+                        const auto &m = *presentedMapping;
+                        G_CoreLog.info("[SafeArea] window={}x{} "
+                                       "swapchain={}x{} safe=({},{},{}x{}) "
+                                       "layer={}x{} box=({},{},{}x{}) "
+                                       "inputOffset=({},{}) scale=({},{})",
+                                       logicalW, logicalH, ww, wh, s.x, s.y,
+                                       s.w, s.h, layerWidth, layerHeight, box.x,
+                                       box.y, box.w, box.h, m.offsetX,
+                                       m.offsetY, m.scaleX, m.scaleY);
+                        if(attention)
+                            UpdateAttentionPoint();
+                    }
+                }
+#endif
                 if(swap)
                     krkr::render_metrics::RecordPresentSuccess();
                 return true;
@@ -2502,6 +2607,9 @@ namespace krkr::sdl {
                         }
                         break;
                     case SDL_EVENT_WINDOW_EXPOSED:
+#if defined(TVP_PLATFORM_ANDROID)
+                    case SDL_EVENT_WINDOW_SAFE_AREA_CHANGED:
+#endif
                     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
                     case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
                     case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
@@ -2654,23 +2762,28 @@ namespace krkr::sdl {
             // 离屏目标）用 SDL_GetWindowSizeInPixels，Retina 2x 屏上两者差
             // 一倍；混用会让点击落到左上方向约一半的位置（"点按钮没反应"）。
             // 映射本身在 WindowMapping.h，纯函数，单测直接断言。
-            input::PointerPosition LayerPoint(float wx, float wy) const {
+            LayerMapping InputMapping() const {
                 int ww = 0, wh = 0;
+#if defined(TVP_PLATFORM_ANDROID)
+                if(android && presentedMapping)
+                    return *presentedMapping;
+#endif
                 SDL_GetWindowSize(window.get(), &ww, &wh);
-                const auto point = krkr::sdl::MapWindowToLayer(
-                    static_cast<float>(ww), static_cast<float>(wh), layerWidth,
-                    layerHeight, wx, wy);
+                if(android)
+                    return PresentedMapping(Letterbox(ww, wh, ww, wh).box, ww,
+                                            wh, ww, wh, layerWidth,
+                                            layerHeight);
+                return ComputeLayerMapping(ww, wh, layerWidth, layerHeight);
+            }
+            input::PointerPosition LayerPoint(float wx, float wy) const {
+                const auto point = MapWindowToLayer(InputMapping(), wx, wy);
                 return input::PointerPosition{ point.x, point.y };
             }
 
             input::PointerPixel WindowPoint(float x, float y) const {
                 // 等比缩放后居中；尺寸同样取逻辑坐标（鼠标 warp 与 IME
                 // 区域都用这个空间）。
-                int ww = 0, wh = 0;
-                SDL_GetWindowSize(window.get(), &ww, &wh);
-                const auto point = krkr::sdl::MapLayerToWindow(
-                    static_cast<float>(ww), static_cast<float>(wh), layerWidth,
-                    layerHeight, x, y);
+                const auto point = MapLayerToWindow(InputMapping(), x, y);
                 return input::PointerPixel{ static_cast<std::int32_t>(point.x),
                                             static_cast<std::int32_t>(
                                                 point.y) };
@@ -3330,6 +3443,7 @@ namespace krkr::sdl {
 #endif
             bool ending = false;
 #if KRKR2_ENABLE_UI_TEST_DRIVER
+            std::filesystem::path dialogContractRequest;
             std::filesystem::path gamepadContractRequest;
             std::filesystem::path touchContractRequest;
 #endif
@@ -3446,6 +3560,8 @@ namespace krkr::sdl {
         void PumpFrame() {
             WindowFrameStats diagnostics;
             PumpNativeDialogs();
+            // A close and its acknowledgment can outlive the last dialog pump.
+            krkr::launch::FlushDialogOutput();
 #if defined(TVP_PLATFORM_ANDROID)
             krkr::android::PumpGameMenu(CurrentMenuWindow());
 #else
@@ -3454,6 +3570,8 @@ namespace krkr::sdl {
 #endif
             auto &windows = session->windows;
 #if KRKR2_ENABLE_UI_TEST_DRIVER
+            if(!session->dialogContractRequest.empty())
+                TVPUpdateSDLDialogContract(session->dialogContractRequest);
             if(!session->gamepadContractRequest.empty())
                 TVPUpdateSDLGamepadContract(session->gamepadContractRequest);
             if(!session->touchContractRequest.empty()) {
@@ -3496,6 +3614,14 @@ namespace krkr::sdl {
                    &krkr::frame_stats::Counters::eventWait,
                    SDL_WaitEventTimeout, &event, timeout)) {
                 do {
+                    if(!modelessDialogs.empty()) {
+                        const auto it = modelessDialogs.find(
+                            SDL_GetWindowFromEvent(&event));
+                        if(it != modelessDialogs.end()) {
+                            it->second->QueueEvent(event);
+                            continue;
+                        }
+                    }
 #if defined(TVP_PLATFORM_ANDROID)
                     if(event.type == SDL_EVENT_TERMINATING) {
                         session->ending = true;
@@ -3557,7 +3683,8 @@ namespace krkr::sdl {
 #if defined(TVP_PLATFORM_ANDROID)
             const bool foreground = active && !session->background;
 #else
-            const bool foreground = active;
+            const bool foreground =
+                active || modelessDialogs.count(keyboardFocus);
 #endif
             if(session->foreground != foreground) {
                 session->foreground = foreground;
@@ -3724,6 +3851,123 @@ namespace krkr::sdl {
             }
         }
     } // namespace
+
+    void RegisterModelessDialog(SDL_Window *window, ModelessDialog &dialog) {
+        modelessDialogs.emplace(window, &dialog);
+    }
+
+    void UnregisterModelessDialog(SDL_Window *window) {
+        modelessDialogs.erase(window);
+    }
+
+    SDL_Window *DialogParent() {
+        if(!session || session->ending)
+            return nullptr;
+        SDL_Window *fallback = nullptr;
+        auto *focus = SDL_GetKeyboardFocus();
+        // A dialog opened from a modeless child belongs to that child's
+        // game window, even when another game window is first in the list.
+        while(focus && modelessDialogs.count(focus))
+            focus = SDL_GetWindowParent(focus);
+        for(const auto &window : session->windows) {
+            if(!window->GetFormEnabled())
+                continue;
+            auto *candidate = window->Native();
+            if(SDL_GetWindowFlags(candidate) &
+               (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED))
+                continue;
+            if(candidate == focus)
+                return candidate;
+            // Startup scripts can show a dialog before the first focus event.
+            if(!fallback || window.get() == focusedWindow)
+                fallback = candidate;
+        }
+        return fallback;
+    }
+
+    bool PumpDialogWait(bool entering) {
+        if(!session || session->ending || Application->IsTarminate())
+            return false;
+        if(entering && focusedWindow)
+            focusedWindow->CancelDialogInput();
+        return PumpModalDialog(nullptr, {});
+    }
+
+    bool
+    PumpModalDialog(SDL_Window *dialog,
+                    const std::function<void(const SDL_Event &)> &dispatch) {
+        if(!session || session->ending || Application->IsTarminate())
+            return false;
+        ModalDialogBatch batch(dialog);
+
+        SDL_PumpEvents();
+        // Keep host lifecycle events in place. Requeuing them would reorder
+        // events and run SDL event watchers a second time.
+        SDL_FilterEvents(
+            [](void *data, SDL_Event *event) {
+                auto &queue = *static_cast<ModalDialogBatch *>(data);
+                const auto type = event->type;
+                if(type == SDL_EVENT_QUIT) {
+                    queue.stop = true;
+                    return true;
+                }
+                if((type >= SDL_EVENT_DROP_FILE &&
+                    type <= SDL_EVENT_DROP_POSITION) ||
+                   (type >= SDL_EVENT_JOYSTICK_AXIS_MOTION &&
+                    type <= SDL_EVENT_JOYSTICK_BUTTON_UP) ||
+                   type == SDL_EVENT_TEXT_EDITING_CANDIDATES)
+                    return false;
+                const bool gamepad = type >= SDL_EVENT_GAMEPAD_AXIS_MOTION &&
+                    type <= SDL_EVENT_GAMEPAD_BUTTON_UP;
+                const bool window = type >= SDL_EVENT_WINDOW_FIRST &&
+                    type <= SDL_EVENT_WINDOW_LAST;
+                const bool input = (type >= SDL_EVENT_KEY_DOWN &&
+                                    type <= SDL_EVENT_TEXT_INPUT) ||
+                    (type >= SDL_EVENT_MOUSE_MOTION &&
+                     type <= SDL_EVENT_MOUSE_WHEEL) ||
+                    (type >= SDL_EVENT_FINGER_DOWN &&
+                     type <= SDL_EVENT_FINGER_CANCELED);
+                if(!window && !input && !gamepad)
+                    return true;
+                auto *target = SDL_GetWindowFromEvent(event);
+                if(!gamepad && (!queue.dialog || target != queue.dialog)) {
+                    if(type == SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
+                       std::any_of(
+                           session->windows.begin(), session->windows.end(),
+                           [target](const auto &w) {
+                               return w->Live() && w->Native() == target;
+                           }))
+                        queue.stop = true;
+                    return window;
+                }
+                if(!queue.error) {
+                    try {
+                        queue.events.emplace_back(*event);
+                    } catch(...) {
+                        // Never unwind through the locked SDL event queue.
+                        queue.error = std::current_exception();
+                    }
+                }
+                return false;
+            },
+            &batch);
+        if(batch.error)
+            std::rethrow_exception(batch.error);
+        if(batch.stop)
+            return false;
+        std::vector<Gamepads::Transition> ignored;
+        for(const auto &queued : batch.events) {
+            const auto event = queued.Get();
+            // Track releases during the dialog so a held control can be
+            // pressed again when the game resumes.
+            if(session->gamepads.Handle(event, false, ignored))
+                continue;
+            dispatch(event);
+            if(batch.stop)
+                return false;
+        }
+        return true;
+    }
 
     tTJSNI_Window *CurrentMenuWindow() {
         if(!session || session->ending)
@@ -3976,6 +4220,8 @@ namespace krkr::sdl {
                 };
                 host.gamepadContractRequest = contractRequest(
                     TJS_W("-sdl-gamepad-contract"), "sdl-pad-input.txt");
+                host.dialogContractRequest = contractRequest(
+                    TJS_W("-sdl-dialog-contract"), "sdl-dialog-input.txt");
                 host.touchContractRequest = contractRequest(
                     TJS_W("-sdl-touch-contract"), "sdl-touch-input.txt");
 #endif
@@ -4034,6 +4280,7 @@ namespace krkr::sdl {
 #endif
             }
             // Invalidate engine windows before destroying their host forms.
+            CloseModelessDialogs();
             CloseNativeDialogs();
             TVPSystemUninit();
         } catch(const std::exception &error) {

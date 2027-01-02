@@ -51,6 +51,7 @@
     <string name="without_cover">Without cover</string>
     <string name="no_matches">No matches</string>
     <string name="close">Close</string>
+    <string name="game_dialog_busy">Dialog busy. Action not sent. Please try again.</string>
     <string name="group_display">Display</string>
     <string name="group_font">Fonts</string>
     <string name="group_app">App</string>

@@ -30,7 +30,9 @@ namespace krkr::launch {
                 engineOnly = true;
                 continue;
             }
-            if(argument == "-h" || argument.rfind("--", 0) == 0) {
+            // A signed dialog result may start with a single dash.
+            if(argument == "-h" || argument.rfind("--", 0) == 0 ||
+               (i && arguments[i - 1] == "--dialog-result")) {
                 result.parserArguments.push_back(argument);
                 continue;
             }

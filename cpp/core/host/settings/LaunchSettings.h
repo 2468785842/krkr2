@@ -9,10 +9,13 @@
 
 namespace krkr::settings {
     enum class ScriptBackend { Tjs2, Ciallang };
+    enum class DialogMode { Auto, Headless, Stdio, Tgui, Native };
 
     struct LaunchSettings {
         std::optional<std::filesystem::path> game;
         std::optional<ScriptBackend> scriptBackend;
+        DialogMode dialog = DialogMode::Auto;
+        std::optional<int> dialogResult;
         std::optional<std::string> logLevel;
         std::optional<std::filesystem::path> logArchive;
         std::vector<EngineOption> engineOptions;

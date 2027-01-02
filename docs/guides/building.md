@@ -23,6 +23,17 @@ Linux Release 构建的系统依赖、FFmpeg 安装和实际运行验收见
 根开关为 `KRKR2_BUILD_APP`、`ENABLE_TESTS`、`BUILD_TOOLS`，默认均开启。CMake 在 `project()` 前按开关选择 vcpkg 的 foundation/engine/tests/tools/imageops 等 features；关闭测试不会再因根直接依赖而安装 Catch2。默认 full 测试仍依赖完整引擎；strings 范围可独立构建。
 选择目标可用 `cmake --build --preset "windows-debug" --target xp3`；仅选择目标不会缩小根配置范围。
 
+桌面应用和 `full` 测试默认开启 `KRKR2_ENABLE_TGUI_DIALOG`，为
+[Core 提示框和 WIN32Dialog 模板](../subsystems/dialog-host.md)选择 `tgui-dialog` feature。
+运行时默认复用 SDL_GPU 设备，`--dialog=native` 可切换到平台适配器。
+用 `-DKRKR2_ENABLE_TGUI_DIALOG=OFF` 可在配置时关闭。Android、仅构建工具或关闭应用后
+单独构建轻量测试范围时，CMake 自动跳过此依赖。
+[TGUI overlay](../../vcpkg/ports/tgui/portfile.cmake) 固定 1.13.0，使用项目的 SDL3 和
+vcpkg 基线的 SDL3_ttf 3.2.2，只编译 SDL_GPU 后端。检查 SDK 的 `include/TGUI/Config.hpp`
+时，`TGUI_HAS_BACKEND_SDL_GPU` 应为 1，SDL_Renderer、OpenGL 和 SFML 后端均为 0。
+发布时[打包脚本](../../scripts/package_native_runtime.py)从 SDK 收集各包的 `copyright`，
+其中 TGUI 的许可文件包含内嵌字体与随附头文件的声明。
+
 检出 `external/Ciallang` 子模块后，桌面构建会把 Ciallang 与 TJS2 一起编入同一二进制
 （`KRKR2_ENABLE_CIALLLANG`，桌面默认 ON、Android 默认 OFF），运行时用
 `--script-backend=ciallang` 切换，不需要为换后端重新配置或重建。子模块未检出时 CMake 给出警告并

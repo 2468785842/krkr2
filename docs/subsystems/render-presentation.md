@@ -81,6 +81,11 @@
 
 ## 窗口更新区域
 
+脚本缩小主层时，`LayerIntf.cpp` 的 `InternalSetSize` 会使新旧边界失效。
+`LayerManager.cpp` 在 `onPaint` 后的最外层窗口合成按主层尺寸收缩 `DrawBuffer`，
+避免把旧画幅的右侧或底部像素一起送入新视口。扩容为奇数宽度保留的对齐列仍然允许存在。
+只调整 SDL 窗口、系统栏或安全区时不改变主层尺寸。
+
 一次窗口更新可能包含许多相邻的矩形。[LayerManager.cpp](../../cpp/core/visual/layer/LayerManager.cpp)
 在 `NotifyUpdateRegionFixed` 中检查最终更新区域。没有图层处于转场时，
 [WindowUpdateRegion.h](../../cpp/core/visual/layer/WindowUpdateRegion.h) 沿矩形的左右边界划分竖条，
@@ -177,10 +182,16 @@
   视频、虚拟光标与 FPS 叠加都在同一个 pass 内完成，结束时提交一次命令缓冲。主画面与视频叠加层
   用线性过滤缩放（对应原版默认开启的窗口缩放插值，窗口像素尺寸与图层尺寸不同时不再出现最近邻
   锯齿），虚拟光标与 FPS 叠加层保持最近邻。
+- Android 的 `SDL_EVENT_WINDOW_SAFE_AREA_CHANGED` 触发重绘。宿主将 `SDL_GetWindowSafeArea`
+  返回的逻辑矩形向内取整到本次取得的交换链像素，在其中等比居中。窗口截帧沿用相同规则。
+  视频、虚拟光标与主画面共用整数视口；鼠标、触摸和输入法候选位置按已提交的视口反算回逻辑坐标。
+  尺寸或安全区变化时可比对 `[SafeArea]` 日志里的窗口、交换链、安全区、视口与输入映射。
+  [四角测试场景](../../tests/smoke/repros/README.md#android-安全区与画幅切换)包含手工验收步骤。
 - `--show-fps`（presence-only 布尔开关，`settings.render.showFps` 默认关）的窗口叠加层：由
   离屏 RGBA32 surface 和 `SDL_CreateSoftwareRenderer` 画同一份
   调试字体，`SDL_FlushRenderer` 后用 copy pass 上传独立纹理，再在呈现 pass 中用现有 alpha 混合
-  present 管线画一个窗口左上角的 2 倍尺寸（16×16 字体）最近邻 quad，不进入 letterbox 裁剪。数值约每
+  present 管线画一个位于窗口左上角（Android 为安全区左上角）的 2 倍尺寸（16×16 字体）
+  最近邻 quad，不进入 letterbox 裁剪。数值约每
   0.5 秒按宿主单调时钟统计成功呈现率、引擎更新率与平均更新耗时
   （见 [桌面命令行](desktop-cli.md) 和 `cpp/core/host/sdl3/FrameRates.h`）。
   只有显示文字变化才重画并重传叠加层、触发窗口重绘；窗口截帧与引擎软件帧不包含该叠加层。

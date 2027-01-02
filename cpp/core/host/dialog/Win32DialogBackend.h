@@ -5,9 +5,8 @@
 #include <string>
 #include <vector>
 
-// Cross-platform backend for the win32dialog plugin (WIN32Dialog template
-// dialogs).  The TJS layer, template storage and Win32 message semantics live
-// in cpp/plugins/win32dialog/main.cpp; this interface is the platform adapter.
+// Core prompts and the WIN32Dialog plugin share this host interface. The
+// plugin owns the TJS instances and translates templates and callbacks.
 
 namespace krkr::dialog {
 
@@ -24,6 +23,8 @@ namespace krkr::dialog {
         ScrollBar,
         TrackBar,
         ListView,
+        Progress,
+        Tab,
         Unknown,
     };
 
@@ -53,6 +54,7 @@ namespace krkr::dialog {
         bool italic = false;
         std::string typeFace;
         std::vector<DialogItemTemplate> items;
+        bool activate = true;
     };
 
     struct DialogRect {
@@ -62,15 +64,55 @@ namespace krkr::dialog {
         int bottom = 0;
     };
 
+    struct DialogScrollInfo {
+        int pos = 0;
+        int min = 0;
+        int max = 100;
+        int page = 0;
+    };
+
     struct DialogImage {
         int width = 0;
         int height = 0;
         std::vector<std::uint8_t> rgba; // top-down, straight RGBA8
     };
 
+    // Local logical pixels. Lines include both endpoints. Image and
+    // rectangle bounds exclude the right and bottom edges.
+    struct DialogDrawCommand {
+        enum class Kind { Image, Line, Rect };
+        Kind kind = Kind::Line;
+        int x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+        int color = -1, fill = -1, stroke = 1;
+        std::shared_ptr<const DialogImage> image;
+
+        bool operator==(const DialogDrawCommand &other) const {
+            return kind == other.kind && x1 == other.x1 && y1 == other.y1 &&
+                x2 == other.x2 && y2 == other.y2 && color == other.color &&
+                fill == other.fill && stroke == other.stroke &&
+                (image == other.image ||
+                 (image && other.image && image->width == other.image->width &&
+                  image->height == other.image->height &&
+                  image->rgba == other.image->rgba));
+        }
+    };
+
+    // Value-only counterpart of MEASUREITEMSTRUCT and DRAWITEMSTRUCT.
+    // Colors use 0xRRGGBB, or -1 for the platform default.
+    struct DialogDrawItem {
+        int id = 0, type = 0, index = -1;
+        int action = 0, state = 0;
+        long data = 0;
+        DialogRect rect;
+        std::string text;
+        int foreground = -1, background = -1, height = 22;
+        std::vector<DialogDrawCommand> commands;
+    };
+
     class DialogCallback {
     public:
         virtual ~DialogCallback() = default;
+        virtual bool OnOwnerItem(int, DialogDrawItem &) { return false; }
         virtual bool OnInit(int msg, long wparam, long lparam) = 0;
         virtual bool OnCommand(int msg, long wparam, long lparam) = 0;
         // idFrom/code are the Win32 NMHDR fields; lparam is a backend-owned
@@ -100,9 +142,19 @@ namespace krkr::dialog {
         virtual void Show(int cmdShow) = 0;
         virtual void Destroy() = 0;
         virtual bool IsValid() const = 0;
+        virtual std::uintptr_t GetWindowHandle() const { return 0; }
         // Pumps pending events for modeless dialogs.  Called from the engine's
         // continuous event hook; modal dialogs run their own loop.
         virtual void Pump() {}
+        virtual bool AppendItems(const std::vector<DialogItemTemplate> &) {
+            return false;
+        }
+        virtual bool GetScrollInfo(int, DialogScrollInfo &) const {
+            return false;
+        }
+        virtual bool SetScrollInfo(int, const DialogScrollInfo &) {
+            return false;
+        }
 
         // Window geometry (pixels).
         virtual void SetWindowPos(int x, int y) = 0;
@@ -122,6 +174,7 @@ namespace krkr::dialog {
 
         // Item access.  Values are UTF-8 at this boundary; the plugin converts
         // to/from TJS strings.
+        virtual std::vector<int> GetSelectedItems(int) const { return {}; }
         virtual std::string GetItemText(int id) const = 0;
         virtual void SetItemText(int id, const std::string &text) = 0;
         virtual int GetItemInt(int id) const = 0;
@@ -163,8 +216,26 @@ namespace krkr::dialog {
         virtual bool IsProgress() const = 0;
     };
 
+    // A logical dialog can be reopened. Remote events must address both the
+    // original object and this particular open, never a native pointer.
+    struct DialogIdentity {
+        std::uint64_t id = 0;
+        std::uint64_t generation = 0;
+    };
+    // Both core prompts and plugin templates use this engine-thread factory.
+    // Null requests the caller's native implementation before any callbacks.
+    std::shared_ptr<DialogBackend>
+    CreateBuiltinDialogHost(DialogIdentity &identity,
+                            const DialogTemplate &templ, bool modeless);
+    std::shared_ptr<DialogBackend> CreateDialogHost(DialogIdentity &identity,
+                                                    const DialogTemplate &templ,
+                                                    bool modeless);
+    std::shared_ptr<DialogBackend>
+    CreateProtocolDialogHost(DialogIdentity identity);
+
     // Each supported platform supplies a factory.
     std::unique_ptr<DialogBackend> CreatePlatformDialogBackend();
+    bool InitializeDialogControls(unsigned classes);
 
     // Win32-style messageBox: returns IDOK/IDCANCEL/IDYES/IDNO/... .
     int ShowPlatformMessageBox(void *owner, const std::string &text,

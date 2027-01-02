@@ -36,8 +36,20 @@ namespace krkr::launch {
             addFlag(parser, "--probe-images",
                     "Append length-prefixed images to --probe output");
             parser.add_argument("--launcher-events")
-                .metavar("stdio")
-                .help("Real-time launcher events");
+                .metavar("MODE")
+                .help("Real-time launcher events: stdio (dedicated) or "
+                      "dialog (share --dialog=stdio)");
+            parser.add_argument("--dialog")
+                .metavar("MODE")
+                .help("Dialog host: auto (default), native, "
+#ifdef KRKR2_ENABLE_TGUI_DIALOG
+                      "tgui (default for supported desktop dialogs), "
+#endif
+                      "headless or stdio "
+                      "(requires a client on dedicated pipes)");
+            parser.add_argument("--dialog-result")
+                .metavar("N")
+                .help("Default modal result for --dialog=headless");
             addFlag(parser, "--list-settings",
                     "List the command-line settings schema and exits");
             addFlag(parser, "--version", "Print the KRKR2 version and exit");
@@ -93,6 +105,53 @@ namespace krkr::launch {
         std::string readOption(const argparse::ArgumentParser &parser,
                                const char *name) {
             return parser.get<std::string>(name);
+        }
+
+        void parseDialog(const argparse::ArgumentParser &parser,
+                         settings::Settings &settings) {
+            auto &launch = settings.launch;
+            if(parser.is_used("--dialog")) {
+                const auto mode = readOption(parser, "--dialog");
+                if(mode == "headless")
+                    launch.dialog = settings::DialogMode::Headless;
+                else if(mode == "native")
+                    launch.dialog = settings::DialogMode::Native;
+                else if(mode == "stdio")
+                    launch.dialog = settings::DialogMode::Stdio;
+                else if(mode == "tgui") {
+#ifdef KRKR2_ENABLE_TGUI_DIALOG
+                    if(settings.run.headless)
+                        throw std::invalid_argument(
+                            "--dialog=tgui requires a windowed game");
+                    launch.dialog = settings::DialogMode::Tgui;
+#else
+                    throw std::invalid_argument(
+                        "--dialog=tgui is not enabled in this build");
+#endif
+                } else if(mode != "auto")
+                    throw std::invalid_argument(
+                        "Invalid --dialog mode (see --help)");
+            }
+            if(parser.is_used("--dialog-result")) {
+                if(launch.dialog != settings::DialogMode::Headless)
+                    throw std::invalid_argument(
+                        "--dialog-result requires --dialog=headless");
+                const auto text = readOption(parser, "--dialog-result");
+                const auto end = text.data() + text.size();
+                int result = 0;
+                const auto parsed = std::from_chars(text.data(), end, result);
+                if(parsed.ec != std::errc{} || parsed.ptr != end)
+                    throw std::invalid_argument(
+                        "--dialog-result must be a signed 32-bit integer");
+                launch.dialogResult = result;
+            }
+            if(launch.dialog == settings::DialogMode::Stdio &&
+               (!launch.game || settings.run.headless || settings.run.control ||
+                launch.probe || launch.help || launch.version ||
+                launch.buildInfo || launch.listSettings))
+                throw std::invalid_argument(
+                    "--dialog=stdio requires a windowed game and exclusive "
+                    "stdin/stdout (no --rpc or --probe)");
         }
 
         void setGame(settings::Settings &settings, const std::string &value) {
@@ -272,6 +331,7 @@ namespace krkr::launch {
         if(launch.probeImages && !parser.get<bool>("--probe"))
             throw std::invalid_argument("--probe-images requires --probe");
         launch.launcherEvents = parser.is_used("--launcher-events");
+        parseDialog(parser, settings);
         if(launch.probe || launch.launcherEvents) {
             if(!launch.game || settings.run.control || settings.run.headless ||
                settings.run.virtualClock || parser.is_used("--frames") ||
@@ -279,11 +339,16 @@ namespace krkr::launch {
                launch.version || launch.buildInfo || launch.logArchive)
                 throw std::invalid_argument("Launcher mode needs a game and "
                                             "conflicts with runtime controls");
-            if(launch.launcherEvents &&
-               (launch.probe ||
-                readOption(parser, "--launcher-events") != "stdio"))
-                throw std::invalid_argument(
-                    "Expected --launcher-events=stdio without --probe");
+            if(launch.launcherEvents) {
+                const bool shared =
+                    launch.dialog == settings::DialogMode::Stdio;
+                if(launch.probe ||
+                   readOption(parser, "--launcher-events") !=
+                       (shared ? "dialog" : "stdio"))
+                    throw std::invalid_argument(
+                        "Use --launcher-events=dialog with --dialog=stdio, "
+                        "or --launcher-events=stdio alone, without --probe");
+            }
         }
         return settings;
     }

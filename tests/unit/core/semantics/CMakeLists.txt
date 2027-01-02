@@ -14,6 +14,12 @@ krkr2_add_catch2_tests(pixel_authority_tests
 
 if(TARGET krkr2)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME window-safe-area-runtime
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/smoke/repros/window_safe_area.py
+            --engine $<TARGET_FILE:krkr2>
+            --output-dir ${CMAKE_BINARY_DIR}/window-safe-area)
+    set_tests_properties(window-safe-area-runtime PROPERTIES
+        TIMEOUT 120 LABELS "integration;visual;semantics")
     add_test(NAME kag-prefetch-runtime
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/smoke/repros/kag_prefetch.py
             --engine $<TARGET_FILE:krkr2>

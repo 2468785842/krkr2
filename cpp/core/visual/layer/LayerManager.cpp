@@ -1272,6 +1272,19 @@ void tTVPLayerManager::UpdateToDrawDevice() {
 }
 //---------------------------------------------------------------------------
 void tTVPLayerManager::NotifyUpdateRegionFixed() {
+    // 主层缩小时，内部更新已包含新旧边界。等 onPaint 确定最终尺寸后再缩小
+    // 窗口目标，避免把旧画面连同右侧/底部残留整体缩放到新视口。嵌套绘制
+    // 可能仍在使用外层目标。扩容路径为奇数宽度保留的一列不触发重复分配。
+    if(WindowCompletionDepth == 1 && DrawBuffer && Primary &&
+       UpdateRegion.GetCount()) {
+        const auto w = Primary->GetWidth(), h = Primary->GetHeight();
+        if(w > 0 && h > 0 &&
+           (DrawBuffer->GetWidth() > std::uint64_t(w) + (w & 1) ||
+            DrawBuffer->GetHeight() > h)) {
+            DrawBuffer->SetSize(w, h, false);
+            DrawBuffer->Fill(tTVPRect(0, 0, w, h), 0xFF000000);
+        }
+    }
     if(UpdateRegion.GetCount() < 2)
         return;
     // 转场处理器能观察到每次传入的矩形，保留其原始分块与调用顺序。

@@ -6,6 +6,7 @@
 #include <sys/time.h>
 #include "EventIntf.h"
 #include "Platform.h"
+#include "dialog/SimpleDialogs.h"
 #include "launch/DesktopLaunch.h"
 #include "TVPDialog.h"
 #include "VirtualClock.h"
@@ -75,7 +76,6 @@ bool TVP_utime(const char *name, time_t modtime) {
 #include <sys/stat.h>
 #include <cstdio>
 #include <unistd.h>
-#include "TVPLog.h"
 #include "StorageImpl.h"
 #include <SDL3/SDL.h>
 #include "sdl3/SdlHost.h"
@@ -150,6 +150,9 @@ std::string TVPGetCurrentLanguage() {
 
 int TVPShowSimpleMessageBox(const ttstr &text, const ttstr &caption,
                             const std::vector<ttstr> &vecButtons) {
+    if(auto selected =
+           krkr::dialog::TryShowSimpleDialog(caption, text, vecButtons))
+        return *selected;
     // 无头宿主没有人能关掉模态框：落日志并直接返回默认按钮。窗口宿主即使
     // stdout/stderr 被重定向（smoke 脚本、CI）也要照常弹窗。
     if(TVPModalDialogsSuppressed()) {
@@ -256,20 +259,24 @@ static bool _TVPCreateFolders(const ttstr &folder) {
 int TVPShowSimpleInputBox(ttstr &text, const ttstr &caption,
                           const ttstr &prompt,
                           const std::vector<ttstr> &vecButtons) {
-    if(krkr::sdl::Active()) {
-        auto value = text.AsU8String();
-        std::vector<std::string> buttons;
-        for(const auto &button : vecButtons)
-            buttons.push_back(button.AsU8String());
-        const auto result = krkr::sdl::ShowInputBox(
-            value, caption.AsU8String(), prompt.AsU8String(), buttons);
-        if(result == 0)
-            text = boost::locale::conv::utf_to_utf<tjs_char>(value);
-        return result;
-    }
-    // TODO
-    G_CoreLog.warn("linux platform simple input box not implement");
-    return 0;
+    if(auto selected = krkr::dialog::TryShowSimpleDialog(caption, prompt,
+                                                         vecButtons, &text))
+        return *selected;
+    // The GTK prompt can run before SDL startup. Without a display there
+    // was no confirmation and the initial value must remain untouched.
+    if(!krkr::sdl::Active() && !gtk_init_check(nullptr, nullptr))
+        return -1;
+    auto value = text.AsU8String();
+    std::vector<std::string> buttons;
+    for(const auto &button : vecButtons)
+        buttons.push_back(button.AsU8String());
+    if(buttons.empty())
+        buttons.emplace_back("OK");
+    const auto result = krkr::sdl::ShowInputBox(value, caption.AsU8String(),
+                                                prompt.AsU8String(), buttons);
+    if(result == 0)
+        text = boost::locale::conv::utf_to_utf<tjs_char>(value);
+    return result;
 }
 
 bool TVPCreateFolders(const ttstr &folder) {

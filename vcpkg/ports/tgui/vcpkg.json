@@ -1,0 +1,20 @@
+{
+  "name": "tgui",
+  "version": "1.13.0",
+  "description": "TGUI for KrKr2 desktop dialogs, built exclusively with the SDL_GPU backend",
+  "homepage": "https://tgui.eu/",
+  "license": "Zlib",
+  "supports": "windows | linux | osx",
+  "dependencies": [
+    "sdl3",
+    "sdl3-ttf",
+    {
+      "name": "vcpkg-cmake",
+      "host": true
+    },
+    {
+      "name": "vcpkg-cmake-config",
+      "host": true
+    }
+  ]
+}

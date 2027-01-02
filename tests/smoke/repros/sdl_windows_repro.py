@@ -183,8 +183,11 @@ class NativeProbe:
                 ('select-accept', 'KrKr2 contract file', 0x0d, 'select-accept-return:1'),
             ]:
                 request(command)
-                dialog = wait(lambda: window(title=title, class_name='#32770'), title)
-                wait(lambda: desktop.foreground() == dialog, 'native dialog foreground')
+                # The default information prompt is a TGUI SDL window.
+                # File pickers retain the OS dialog and its native controls.
+                kind = 'SDL_app' if command == 'inform' else '#32770'
+                dialog = wait(lambda: window(title=title, class_name=kind), title)
+                wait(lambda: desktop.foreground() == dialog, 'dialog foreground')
                 if command.startswith('select-'):
                     try:
                         wait(lambda: dialog_ready(dialog), 'file dialog controls ready')

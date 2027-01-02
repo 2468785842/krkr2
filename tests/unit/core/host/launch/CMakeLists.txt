@@ -3,6 +3,10 @@ krkr2_add_catch2_tests(launch_tests
     LIBRARIES core_launch)
 
 if(TARGET krkr2)
+    find_package(nlohmann_json CONFIG REQUIRED)
+    target_sources(launch_tests PRIVATE dialog_channel_test.cpp
+        "${CMAKE_SOURCE_DIR}/cpp/core/host/launch/DialogChannel.cpp")
+    target_link_libraries(launch_tests PRIVATE nlohmann_json::nlohmann_json)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_test(NAME launch_cli_smoke
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/smoke/core/cli_smoke.py $<TARGET_FILE:krkr2>)

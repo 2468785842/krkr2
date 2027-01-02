@@ -38,7 +38,9 @@
 
 ## 进行中
 
-- **待验证** [Android 启动器体验优化](notes/proposed/testing/2027-01-01-android-launcher-experience.md)：语言、首帧沉浸、系统导航栏及默认自动更新；API 30 语言切换及 JVM 测试通过，其他设备与首帧验收待补。
+- **待决策** [Android TJS 社区插件](notes/proposed/architecture/2027-01-02-startup-extensions.md) Git 拉取与本地导入、[加载顺序与游戏匹配](notes/proposed/architecture/2027-01-02-extension-matching.md)、[依赖、数据和资源 API](notes/proposed/architecture/2027-01-02-extension-contracts.md)及[预编译检查与错误分级](notes/proposed/architecture/2027-01-02-extension-diagnostics.md)。
+- **待验证** [Android 启动器体验优化](notes/proposed/testing/2027-01-01-android-launcher-experience.md) 记录了双 ABI 构建和 API 30 的语言切换、模拟刘海、正反横屏、手势与三键导航回归。ColorOS 13 真机、Android 13–15+ 与自动更新仍待验收。
+- **进行中** [跨平台模板对话框](notes/proposed/architecture/2027-01-02-dialog-host.md) 独立桌面默认 TGUI，GPUI 复用一条 stdio 连接接收启动器事件、Core 提示框和插件模板，Android Compose 通过 JNI 复用对话框协议。其他桌面平台、真机 IME 和跨屏 DPI 仍待验证。
 
 - **已完成（本机验证；跨平台构建与真实发布待验）** [KRKR2 2.0.0 版本、构建信息与诊断/发布链路](notes/implemented/architecture/2026-12-20-release-2.0.0-preview.md)：统一 `vcpkg.json` 版本源、CMake 构建信息与 `--version`/`--build-info`；文件日志构建头与诊断包 schema 2；桌面/Android 启动器「关于与反馈」、本地诊断导出与英文 Issue 表单；手动 2.0.0 发布工作流与 `release_assets.py`。Windows 受影响 86 项 CTest、Rust 12 项与 Android 5 项诊断单测通过；Linux/macOS/Android 设备与真实发布未跑。
 - **待评审（路线已写）** [渲染后端架构与演进路线](notes/proposed/architecture/2026-12-19-render-backend-roadmap.md)：以 2026-12-19 评审为基线，先做 P0 平台/基线/工具真值，再推进 P1 插装与性能数据、P2 算子登记与覆盖收口、P3 CPU 边界与死代码/依赖清理、P4 后端结构/统一帧编码/资源生命周期；保持 GPU-only、GPU 像素权威与严格拒绝，不恢复 CPU 合成。现状与 CPU/GPU 算子清单见 [渲染后端架构与演进路线](../docs/subsystems/render-backend-architecture.md)。

@@ -24,7 +24,8 @@ Surface、触摸、物理键盘、IME 和手柄事件接入共享宿主。
 `LocalConfiguration`，使 AppCompat 原地更新资源时，标题、内容和导航栏一起刷新并保持当前页面。
 API 33 及以上冷启动也会将系统「跟随系统」同步到游戏进程使用的偏好。启动器使用透明系统栏及
 Compose 的安全区布局，系统栏图标随主题调整。GameActivity 的初始窗口为全屏主题，
-SDL Java 层在首次布局前同步应用全屏样式，之后保留 SDL 自身的窗口及输入状态处理。
+首次布局前由 [GameActivity.kt](../../platforms/android/app/src/main/java/org/github/krkr2/GameActivity.kt)
+接管系统栏，详见[沉浸式与安全区域](#沉浸式与安全区域)。
 游戏库和收藏页都支持英语、简体中文、日语和韩语文案；冷启动读取索引期间显示加载指示。
 收藏页为空且库中已有游戏时显示居中的收藏图标与文案；库为空时显示添加扫描路径引导。
 应用使用「所有文件访问权限」（`MANAGE_EXTERNAL_STORAGE`）直接访问共享存储中的游戏目录，
@@ -87,18 +88,56 @@ XP3 分层标题按同组背景、角色和标志顺序合成。Android 暂不�
 
 「继续游戏」按当前设置重新启动最近路径，进度由游戏自身的存读档机制恢复。
 
+## 沉浸式与安全区域
+
+游戏进程的共享原生窗口始终全屏。GameActivity 在 `sendCommand` 中接管 SDL 的窗口样式请求，
+包括 SDLActivity 启动时的非全屏请求，避免 SDL 3.4.8 旧样式处理在 API 30–34 清零安全区。
+启动、回到前台、弹窗关闭后重新取得焦点和输入法收起时，通过 `WindowInsetsControllerCompat`
+请求隐藏系统栏。边缘滑动仍可临时显示系统栏，由系统自动收起。
+
+[GameSurface.kt](../../platforms/android/app/src/main/java/org/github/krkr2/GameSurface.kt)
+在 Insets 或布局变化时逐边取可见系统栏、刘海或挖孔、输入法的最大遮挡量，扣除窗口布局已让出的部分，
+再通过 SDL 的 `onNativeInsetsChanged` 上报 Surface 内的遮挡。手势识别区本身不缩小游戏画面。
+[SdlHost.cpp](../../cpp/core/host/sdl3/SdlHost.cpp) 从 SDL 窗口安全区计算交换链内的等比例呈现矩形，
+触摸和光标使用相同映射。加载页、悬浮球和展开的侧栏另避开手势区域，不给 SDL 画面追加内边距。
+
+回归时将[四角测试场景](../../tests/smoke/repros/fixtures/window-safe-area/startup.tjs)所在目录
+复制到测试设备并从游戏库启动。确认四边白框完整，四角橙块分别可点亮为绿色，点击中央蓝块切换
+16∶9 和 4∶3。按 F2 切换输入法，按 F3 打开弹窗，也可分别发送 `adb shell input keyevent 132`
+和 `adb shell input keyevent 133`。轮换正反横屏、手势与三键导航、切后台、临时调出系统栏后复测。
+`adb logcat` 中的 `[SafeArea]` 记录系统栏可见性、各类 Insets 与窗口、Surface 尺寸，
+游戏日志中同一标记记录交换链、安全区、目标矩形及输入映射。等比缩放产生的黑边属于预期。
+
 ## win32dialog 原生弹窗
+
+默认的 `--dialog=auto` 由 [GameActivity](../../platforms/android/app/src/main/java/org/github/krkr2/GameActivity.kt)
+在游戏窗口上挂载 [Compose 对话框](../../platforms/android/app/src/main/java/org/github/krkr2/GameDialogHost.kt)。
+Core 消息框和输入框、插件 `messageBox`、`chooseColor`、模板窗口及属性页均复用
+[对话框 v1](dialog-host.md#gpui-和-android) 的数据与输入规则。
+引擎线程通过 `postDialogFrame` 提交完整事件，通过 `pollDialogCommand` 读取输入，
+UI 线程只操作[值快照](../../platforms/android/app/src/main/java/org/github/krkr2/GameDialogProtocol.kt)。
+Activity 暂停或销毁时终止仍打开的会话。启动诊断、文件选择和系统菜单保留 Android 平台路径。
+
+[布局](../../platforms/android/app/src/main/java/org/github/krkr2/GameDialogLayout.kt)
+沿用应用的 Material 3 明暗主题。Core 提示按可用宽度重排按钮。插件模板按逻辑像素布局，
+Compose 在显示时换算一次屏幕密度，避免重复放大。内容超出安全区或可用高度时可滚动，
+编辑时按软键盘占用的区域重新计算。可用高度不足 120 dp 时暂时隐藏标题栏并去掉上下留白，
+给输入框留出空间。多选列表可点按切换选中项，扩展选择支持长按。
+
+### 显式原生后端
+
+通过 `--dialog=native` 选择以下兼容路径。
 
 [win32dialog](../../platforms/android/win32dialog/) 是独立的 Android Library 模块。
 `settings.gradle` 登记 `:win32dialog`，`app/build.gradle` 通过项目依赖引入。
 `GameActivity.createWin32Dialog` 为每个模板创建一个会话，`consumer-rules.pro` 保留 JNI 查找的名称。
 
-[原生适配器](../../cpp/plugins/win32dialog/Win32DialogBackend_android.cpp)在 SDL 引擎线程读取模板、
+[原生适配器](../../cpp/core/host/dialog/Win32DialogBackend_android.cpp)在 SDL 引擎线程读取模板、
 设置控件和处理 TJS 回调。Java 在 UI 线程显示 `AlertDialog`，按模板排布原生控件，
 内容超过可视范围时可滚动。截图预览将非预乘 RGBA8 转成 `Bitmap.Config.ARGB_8888`。
 编辑、按钮和选择事件进入会话队列，模态调用等待队列，非模态调用每帧取出至多 64 条。
 返回键、Activity 暂停或销毁时关闭弹窗并唤醒等待者，避免 SDL 退出时卡住。
-普通消息框继续复用宿主的 `showEngineDialog`。
+该模式下普通消息框复用宿主的 `showEngineDialog`。
 
 在仓库根执行 `bash platforms/android/gradlew -p platforms/android :win32dialog:assembleDebug :win32dialog:testDebugUnitTest`
 可单独构建 AAR 并检查颜色通道、透明度、行序和无效尺寸。完整应用构建见[构建 APK](#构建-apk)。

@@ -51,6 +51,7 @@
     <string name="without_cover">표지 없음</string>
     <string name="no_matches">일치하는 게임이 없습니다</string>
     <string name="close">닫기</string>
+    <string name="game_dialog_busy">대화 상자가 응답하지 않아 작업을 보내지 못했습니다. 잠시 후 다시 시도해 주세요.</string>
     <string name="group_display">화면 및 표시</string>
     <string name="group_font">글꼴</string>
     <string name="group_app">앱</string>

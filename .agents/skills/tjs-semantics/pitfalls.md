@@ -66,3 +66,13 @@
   寄存器显示 `(function) MenuEntry.MenuEntry`。限定为全局类后，启动器通道能取得
   模态窗口的菜单并成功调用返回项。
 - 发现日期：2026-12-31
+
+### 启动脚本执行期间请求退出不会终止游戏
+
+- 在 `startup.tjs` 最后直接调用 `System.exit()` 或 `System.terminate()` 时，启动尚未结束。
+  带窗口探针可用一次性 Timer 等到脚本返回后再请求退出，或在命令行限定帧数。
+- 证据见 `cpp/core/system/SystemIntf.cpp` 的两处 `TVPStartupSuccess` 判断和
+  `cpp/core/script/ScriptMgnIntf.cpp` 中启动文件执行后的赋值。Windows 的
+  `tests/unit/data/dialog_host/startup.tjs` 在对话框关闭后直接退出曾等待超时，
+  改用 Timer 后保存和取消路径均正常退出。此结论限本仓库宿主。
+- 发现日期：2027-01-02

@@ -1,0 +1,82 @@
+// 原生绑定与内存宿主对照。保持窗口为非模态，直接检查每个调用的返回值。
+Plugins.link("win32dialog.dll");
+
+function expect(value, operation) {
+    if (!value) throw new Exception("DIALOG_API_FAIL " + operation);
+}
+
+class DialogControls extends WIN32Dialog {
+    var starts = 0;
+    var commands = 0;
+
+    function control(id, cls, y, style = 0) {
+        var item = new global.WIN32Dialog.Items();
+        item.store(%[id:id, windowClass:cls, style:WS_VISIBLE | style,
+                     x:4, y:y, cx:120, cy:18]);
+        return item;
+    }
+
+    function DialogControls() {
+        super.WIN32Dialog(null);
+        var h = new global.WIN32Dialog.Header();
+        h.store(%[title:"Dialog API", cx:128, cy:116]);
+        makeTemplate(h,
+            control(10, "SysTabControl32", 4),
+            control(11, "ScrollBar", 26),
+            control(12, "msctls_progress32", 48),
+            control(13, "SysListView32", 70, LVS_REPORT),
+            control(IDCANCEL, "Button", 92));
+    }
+
+    function onInit(msg, wp, lp) {
+        if (msg == WM_INITDIALOG) ++starts;
+    }
+
+    function onCommand(msg, wp, lp) {
+        ++commands;
+    }
+}
+
+var dlg = new DialogControls();
+dlg.modeless = true;
+expect(dlg.open() == 0 && dlg.isValid && dlg.starts == 1, "modeless open");
+expect(dlg.getCurSel(10) == -1, "empty tab");
+expect(dlg.insertTab(10, 0, "第一页") && dlg.insertTab(10, 1, "二頁"), "insertTab");
+expect(dlg.sendItemMessage(10, dlg.TCM_GETITEMCOUNT) == 2 && dlg.getCurSel(10) == 0, "tab count");
+expect(dlg.setCurSel(10, 1) && dlg.getCurSel(10) == 1, "setCurSel");
+expect(!dlg.setCurSel(10, 2) && dlg.getCurSel(10) == 1, "invalid tab selection");
+expect(dlg.deleteTab(10, 0) && dlg.getCurSel(10) == 0, "deleteTab");
+expect(!dlg.deleteTab(10, 1), "invalid tab deletion");
+expect(dlg.deleteAllTab(10) && dlg.getCurSel(10) == -1, "deleteAllTab");
+
+expect(dlg.setScrollInfo(11, 0, -5, 50, 5), "setScrollInfo");
+var scroll = dlg.getScrollInfo(11);
+expect(scroll.pos == 0 && scroll.min == -5 && scroll.max == 50 && scroll.page == 5,
+       "getScrollInfo");
+expect(dlg.setScrollInfo(11, 90, -5, 50, 5) && dlg.getScrollInfo(11).pos == 46, "page clamp");
+expect(!dlg.setScrollInfo(10, 0, 0, 50, 5) && dlg.getScrollInfo(10) === void, "non-scrollbar");
+
+expect(dlg.sendItemMessage(13, dlg.LVM_INSERTCOLUMNW, 0, "名称") == 0, "insert column");
+expect(dlg.sendItemMessage(13, dlg.LVM_INSERTITEMW, 0, "青色") == 0 &&
+       dlg.sendItemMessage(13, dlg.LVM_INSERTITEMW, 1, "绿色") == 1, "insert rows");
+expect(dlg.sendItemMessage(13, dlg.LVM_GETITEMCOUNT) == 2, "row count");
+expect(dlg.sendItemMessage(13, dlg.LVM_DELETEITEM, 1) &&
+       dlg.sendItemMessage(13, dlg.LVM_GETITEMCOUNT) == 1, "delete row");
+
+expect(dlg.openProgress(12) && dlg.progress && dlg.starts == 1, "embedded progress");
+dlg.progressValue = 42;
+expect(dlg.progressValue == 42 && dlg.sendItemMessage(12, dlg.PBM_GETPOS) == 42, "progressValue");
+dlg.sendItemMessage(dlg.IDCANCEL, dlg.BM_CLICK);
+expect(dlg.progressCanceled && dlg.isValid && dlg.commands == 0, "cancel progress");
+dlg.closeProgress();
+expect(!dlg.progress && dlg.isValid, "embedded closeProgress");
+dlg.close(dlg.IDOK);
+expect(!dlg.isValid, "modeless close");
+
+dlg.modeless = false;
+expect(dlg.openProgress(12) && dlg.isValid && dlg.progress && dlg.starts == 2, "standalone progress");
+expect(!dlg.progressCanceled && dlg.progressValue == 0, "progress reset");
+dlg.closeProgress();
+expect(!dlg.isValid && !dlg.progress, "standalone closeProgress");
+expect(!dlg.openProgress(10) && !dlg.isValid, "invalid progress id");
+Debug.message("DIALOG_API_PASS");

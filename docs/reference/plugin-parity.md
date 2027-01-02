@@ -34,7 +34,7 @@
 
 | 新增模块 | 来源 | 状态 |
 |---|---|---|
-| json（`evalJSON`/`evalJSONStorage`/`saveJSON`/`toJSONString`） | 重写，语义对照 wamsoft/json 与 krkrsdl3/json.cpp | 已编译，纯函数层单测通过；TJS 绑定层未实跑 |
+| json（`evalJSON`/`evalJSONStorage`/`saveJSON`/`toJSONString`） | 重写，语义对照 wamsoft/json 与 krkrsdl3/json.cpp | 解析与序列化有单测，Windows 无头脚本覆盖读取与转字符串；`saveJSON` 未实跑 |
 | util_generic（`Digest.sha256`、`tpdm*`） | krkrsdl3/util_generic.cpp | 已编译，单测覆盖 SHA-256 向量；字符串按 UTF-16LE 字节哈希以与旧 DLL 一致 |
 | lzfs（LZ4 frame 存储媒体） | krkrsdl3/lzfs.cpp（改用 `LZ4F_decompress`） | 已编译，单测覆盖往返/截断/非 LZ4 |
 | LayerExRaster（`Layer.copyRaster`） | krkrsdl3/LayerExRaster.cpp | 已编译；经 `layerExBase` 的 CPU 镜像缓冲工作（`CanAccessLayerPixels()` 恒 true；buffer 为空时仍抛异常） |
@@ -111,13 +111,17 @@
 现已重写：`cpp/plugins/json/jsonFormat.{h,cpp}` 是不依赖引擎的解析/序列化层
 （`nlohmann::ordered_json`，保留成员顺序），`cpp/plugins/json/jsonPlugin.cpp` 只做
 TJS 值转换与 `TVPCreateStream`/`TVPCreateTextStreamForRead` 读写，并已在
-`cpp/plugins/CMakeLists.txt:70` 重新启用。
+`cpp/plugins/CMakeLists.txt` 重新启用。
 
 语义对齐上游 `out/upstream/json/Main.cpp`：`\uXXXX`/`\xNN`、`#`/`//`/`/* */` 注释、
 单引号与无引号键（限 `true/false/null/void`）、`:`/`=`/`=>`、`,`/`;` 分隔、空列与尾逗号、
 整数与浮点区分、Real 去前导 `+`、1 空格缩进与 CRLF/LF。已知与上游的文本级差异：
 `{}`/`[]` 不再输出空行、Real 用最短往返表示而非 `%.15g`、`1e5` 仍按上游怪癖解析成整数 1。
-纯函数层有 8 个 Catch2 用例；TJS 绑定层只有编译与链接证据，未实跑脚本。
+
+为兼容旧版游戏配置，值位置还接受 `$` 开头的十六进制整数。连续数字按 32 位回绕，再解释为有符号整数，
+例如 `$ffffff` 为 16777215，`$ffffffff` 为 -1。空白、分隔符或输入结束前的裸 `$` 为 0。
+字符串里的 `$` 保持原样，十六进制字面量不能直接作键，输出使用十进制整数。
+见 [JSON 单测](../../tests/unit/plugins/json/json_format_test.cpp) 和 [TJS 读取回归](../../tests/unit/data/json/startup.tjs)。
 
 #### steam（未编译）
 
@@ -143,6 +147,7 @@ TJS 值转换与 `TVPCreateStream`/`TVPCreateTextStreamForRead` 读写，并已�
 [插件目录](../../cpp/plugins/win32dialog/)作为独立静态库以 `WHOLE_ARCHIVE` 链接。
 加载 `PackinOne.dll` 时会一并注册 `WIN32Dialog`，脚本也可直接调用
 `Plugins.link("win32dialog.dll")`。`main.cpp` 负责 TJS 类、模板和回调。
+[Core 对话框目录](../../cpp/core/host/dialog/)负责平台适配器、TGUI、内存模型和 stdio。
 子类方法里可用 `new global.WIN32Dialog.Header()`、`new global.WIN32Dialog.Items()`
 和 `new global.WIN32Dialog.Bitmap(layer)` 访问静态子类，避免同名构造方法遮蔽全局类。
 
@@ -150,22 +155,27 @@ TJS 值转换与 `TVPCreateStream`/`TVPCreateTextStreamForRead` 读写，并已�
 |---|---|---|
 | Windows | `Win32DialogBackend_windows.cpp` | 生成 `DLGTEMPLATEEX`，使用 USER32 模态循环和非模态窗口。常见控件消息按目标类和参数类型转发 |
 | Linux | `Win32DialogBackend_linux.cpp` | GTK3 控件、GdkPixbuf 预览。GTK 信号入队后由引擎线程派发 |
-| Android | `Win32DialogBackend_android.cpp` | [独立 Android 库](../subsystems/android-sdl3.md#win32dialog-原生弹窗)显示系统 `AlertDialog` 和原生控件 |
+| Android | `Win32DialogStdio.cpp`、`ActivityDialogs.cpp` | [Compose 宿主](../subsystems/android-sdl3.md#win32dialog-原生弹窗)复用对话框协议。`--dialog=native` 通过 `Win32DialogBackend_android.cpp` 使用原生控件 |
 | macOS | `Win32DialogBackend_macos.mm` | Cocoa 窗口、AppKit 控件和非预乘 RGBA 预览 |
+| 桌面默认 | `Win32DialogTgui.cpp` | [TGUI 对话框](../subsystems/dialog-host.md#桌面截图保存)共享 SDL_GPU 设备，支持模态、非模态及 Core 提示框。未覆盖的模板沿用原生适配器 |
 
 - 常用控件包括按钮、单选框、复选框、分组、编辑框、标签、位图、列表、下拉框和滑块。
+  桌面 TGUI、stdio 和 Windows 支持[多选列表、组合框和自绘](../subsystems/dialog-host.md#多选列表组合框和自绘)。
+  `onMeasureItem` 与 `onDrawItem` 是本仓库扩展，按值传递行高、文字、颜色以及[图片、线条和矩形操作](../subsystems/dialog-host.md#绘制图片线条和矩形)。
   按钮类型取 `style & BS_TYPEMASK`，静态控件类型取 `style & SS_TYPEMASK`。
   `sendItemMessage` 将文本与数值分开传递。各平台支持的 BM、EM、LB、CB、TBM 和 LVM 消息子集不同。
 - `open()` 调用 `onInit`，模态窗口等待 `close(id)` 并返回结果。非模态窗口通过
   `TVPAddContinuousEventHook` 处理待派发事件。关闭、回调中 `finalize()` 和重新打开
   均按当前窗口实例清理。`WIN32Dialog.messageBox` 复用宿主消息框。
-- 抑制弹窗时使用 `Win32DialogMemory.h`。模态初始化未关闭窗口时模拟一次 `IDOK`，
-  `close(0)` 的返回值仍为 0。消息框按 `MB_DEFBUTTON*` 选默认按钮。
+- 抑制弹窗或指定 `--dialog=headless` 时使用 `Win32DialogMemory.h`。默认模拟一次 `IDOK`，
+  消息框按 `MB_DEFBUTTON*` 选默认按钮。可通过 `--dialog-result` 改写模拟值，脚本 `close(0)` 仍返回 0。
+  `--dialog=stdio` 让外部客户端显示模板，详见[宿主选择与协议](../subsystems/dialog-host.md)。
 - `setItemBitmap` 通过 `Win32DialogImage.h` 逐行读取 Layer，以从上到下的 RGBA8 传给平台。
   透明图层保留 alpha，`ltOpaque` 强制不透明，8 位灰度扩展为 RGB。Windows 在生成 DIB 时
   转成 BGR 并合成背景，Android 按通道组装 ARGB。预览不改写图层和文件编码器。
-- 独立进度窗、Tab、属性表、滚动条信息、颜色选择和依赖原生指针的消息仍未完整移植。
-  Windows 支持已有模板里的进度条。测试见 [插件回归](../../tests/unit/plugins/win32dialog/)
+- 支持独立进度窗、Tab 嵌入页、基本属性表、滚动条信息、RGB 颜色选择、ListView 单选和
+  Windows 本地对话框资源。向导、动态增删属性页、依赖原生指针的控件消息尚未覆盖。
+  测试见 [插件回归](../../tests/unit/plugins/win32dialog/)
   和 [TJS 夹具](../../tests/unit/data/win32dialog/startup.tjs)。
 
 #### DrawDeviceForSteam（未编译）
@@ -388,10 +398,17 @@ wamsoft 无对应仓库，参照只有示例 `xp3dec`/`xp3enc`。本地是上游
 
 只做**布局/度量**，不做绘制：用 `FontRasterizer` 的 `ApplyFont`/`GetTextExtent`/`GetAscentHeight`
 算出逐字符 `x/y/cw/size/face/color/edge/shadow/text`，经 `getCharacters` 交给脚本画。
-缺失：竖排（`m_vertical` 只被读写，布局忽略）、ruby、`$` eval、`%B/%S/%C/%R/%L`、图形字符 `&`
-（`pushGraphicalCharacter` 是空函数，`cpp/plugins/TextRender.cpp:854-856`）、禁则配对、行对齐。
-风险：`updateFont()` 直接改全局光栅器字体（`:1031-1043`，注释自承可能破坏字体设置）；
-非 BMP 字符（emoji、异体字）直接抛异常（`:868-871`）；`setOption` 依赖空的 `deserialize`（`:189-194`）完全无效。
+UTF-16 代理对合为一个码点。调用 `done()` 提交末尾待排的字符后，可用 `getCharacters(0, 0)` 读取整段布局。
+
+- `setOption` 和 `setDefault` 接受 `word_break`、`wordbreak`、`wordBreak`。前者同时设置当前值与默认值，
+  后者只改默认值。`wordBreak` 属性和 `%w0;`、`%w1;` 改当前值，`clear()` 恢复 `defaultWordBreak`。
+- 默认逐字换行。`setOption` 的 `leading` 字符与后一个字符同排，`following` 字符与前一个字符同排。
+  `kinsoku_max` 限制回移的字符数，默认 2，设为 0 关闭禁则。启用自动缩进时，`begin` 和 `end` 控制缩进起止。
+- 关闭逐字换行后，空白分隔的单词在行尾放不下时整体移到下一行。单词本身超过一行时才按码点拆开。
+  见 [TextRender 排版回归](../../tests/unit/data/text_render/startup.tjs)。
+
+仍缺竖排、ruby、`$` eval、`%B/%S/%C/%R/%L`、图形字符 `&` 和行对齐。
+[`updateFont()`](../../cpp/plugins/TextRender.cpp) 会直接修改全局光栅器字体。
 
 ### 等价
 
@@ -543,6 +560,7 @@ CxImage 5.99c、`extNagano` 是 Ghidra 重建的双许可（吉里吉里 + GPL�
 | SDL3 窗口/输入/显示器 | `cpp/core/host/sdl3/SdlHost.cpp` | windowEx、win32dialog |
 | SDL3 原生对话框（文件/输入/消息/菜单） | `cpp/core/host/sdl3/NativeDialogs.h` | win32dialog、windowEx 的 popupEx |
 | GTK3 原生对话框（Linux） | `vcpkg.json` 的 `native-dialogs` 特性 | win32dialog |
+| TGUI 和 SDL3_ttf（桌面） | `vcpkg.json` 的 `tgui-dialog` 特性、[SDL_GPU overlay](../../vcpkg/ports/tgui/portfile.cmake) | win32dialog |
 | Android 原生模板弹窗 | `platforms/android/win32dialog/` | win32dialog |
 | FreeType 字体光栅化 | `cpp/core/visual/font/FreeTypeFontRasterizer.cpp` | TextRender、addFont |
 | FFmpeg | `cpp/core/movie/ffmpeg/` | layerExMovie |
@@ -566,7 +584,7 @@ CxImage 5.99c、`extNagano` 是 Ghidra 重建的双许可（吉里吉里 + GPL�
 | 新版 psdparse（wamsoft/psdparse） | 见上游 README | 替换本地 Boost.Spirit 旧栈 | psdfile | 移除 boost-iostreams/phoenix/spirit 依赖，可减小体积与编译时间 |
 
 不建议为了这些插件引入 Skia、Cairo、Qt 或恢复 cocos2d：`ImageOps` 已覆盖透视/仿射，
-SDL3 + GTK3 已覆盖对话框，增加依赖与收益不匹配。
+SDL3、TGUI 和平台原生控件已覆盖常用对话框，增加依赖与收益不匹配。
 
 ### 需要引擎层补的接口
 

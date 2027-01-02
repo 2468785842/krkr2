@@ -142,6 +142,7 @@ krkr2 --game "<GAME_ROOT>" --probe
 krkr2 --game "<GAME_ROOT>/data.xp3" --probe --probe-images
 krkr2 --game "<GAME_ROOT>/data.xp3" --probe-image=1
 krkr2 --game "<GAME_ROOT>" --launcher-events=stdio
+krkr2 --game "<GAME_ROOT>" --dialog=stdio --launcher-events=dialog
 ```
 
 探测返回一行 UTF-8 JSON，包含 v、status、target、entry、evidence、warnings、metadata，
@@ -189,7 +190,12 @@ invalid 表示损坏或不支持，unknown 也用于达到限制。
 - 标准输出事件通道只输出带 v、seq、event 的 JSON Lines。started 带引擎版本，storage_ready 位于启动脚本初始化前，
   script_started 位于调用入口或回退脚本前，first_frame 以主窗口成功呈现或交换链提交的 fence 完成为据。
   另有 title_changed、error、user_close 和 exiting。运行标题需稳定至少 500 毫秒。
-  有界队列拥塞时允许丢事件，最终以进程退出状态和已有阶段结算。原[控制协议](headless-host.md)仍用于确定性测试。
+  独立的 `--launcher-events=stdio` 有界队列拥塞时允许丢事件，最终以进程退出状态和已有阶段结算。
+  原[控制协议](headless-host.md)仍用于确定性测试。
+- GPUI 通过 `--dialog=stdio --launcher-events=dialog` 接管 Core 和 WIN32Dialog 的窗口。
+  [启动器和对话框共用一条有序连接](dialog-host.md#gpui-和-android)，每个游戏单独握手和管理窗口。
+  [界面](../../launcher/desktop/src/dialogs/mod.rs)沿用启动器的外观设置。
+  Rust 的 `Store::launch` 和 `Store::play` 仍可单独运行旧事件通道，由游戏引擎绘制对话框。
 - `--launcher-events=stdio` 下，窗口完成呈现后由 `cpp/core/host/sdl3/MenuBridge.cpp`
   按变更生成 `menu` 事件。其同名字段包含 `session`、`window`、`version` 与递归的 `items`。
   启动器把选中叶子的整数 ID 和原快照的三个标识写入该进程的标准输入管道，每行一条
