@@ -1,4 +1,9 @@
 # Based on the registry SDL3 3.4.8 port at aa40adda5352e87655b8583cfb2451d5e9e276fd.
+if(VCPKG_TARGET_IS_WINDOWS AND VCPKG_TARGET_ARCHITECTURE STREQUAL "x64"
+   AND VCPKG_LIBRARY_LINKAGE STREQUAL "static" AND "vulkan" IN_LIST FEATURES)
+    set(KRKR_VULKAN_PREVIEW windows-vulkan-preview.patch)
+endif()
+
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO libsdl-org/SDL
@@ -7,7 +12,13 @@ vcpkg_from_github(
     HEAD_REF main
     PATCHES
         fix-freebsd.patch
+        ${KRKR_VULKAN_PREVIEW}
 )
+
+if(KRKR_VULKAN_PREVIEW)
+    file(COPY "${CMAKE_CURRENT_LIST_DIR}/SDL_krkr_preview.inc" DESTINATION "${SOURCE_PATH}/src/gpu/vulkan")
+    file(COPY "${CMAKE_CURRENT_LIST_DIR}/SDL_krkr_preview.h" DESTINATION "${SOURCE_PATH}/include/SDL3")
+endif()
 
 string(COMPARE EQUAL "${VCPKG_LIBRARY_LINKAGE}" "static" SDL_STATIC)
 string(COMPARE EQUAL "${VCPKG_LIBRARY_LINKAGE}" "dynamic" SDL_SHARED)
@@ -84,6 +95,9 @@ vcpkg_cmake_configure(
 )
 
 vcpkg_cmake_install()
+if(KRKR_VULKAN_PREVIEW)
+    file(INSTALL "${CMAKE_CURRENT_LIST_DIR}/SDL_krkr_preview.h" DESTINATION "${CURRENT_PACKAGES_DIR}/include/SDL3")
+endif()
 vcpkg_cmake_config_fixup()
 
 file(REMOVE_RECURSE

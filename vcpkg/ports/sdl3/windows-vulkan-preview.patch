@@ -1,0 +1,103 @@
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -32,6 +32,8 @@
+ #include <SDL3/SDL_vulkan.h>
+
+ #include "../SDL_sysgpu.h"
++#include <SDL3/SDL_krkr_preview.h>
++static const void *KRKR_PreviewSubmission(void *preview);
+ #include "../../events/SDL_windowevents_c.h"
+
+ // Global Vulkan Loader Entry Points
+@@ -616,6 +618,7 @@
+ struct VulkanTextureContainer
+ {
+     TextureCommonHeader header;
++    SDL_GPURenderer *krkrOwner;
+
+     VulkanTexture *activeTexture;
+
+@@ -940,6 +943,7 @@
+
+     VkCommandBuffer commandBuffer;
+     VulkanCommandPool *commandPool;
++    void *krkrPreview;
+
+     VulkanPresentData *presentDatas;
+     Uint32 presentDataCount;
+@@ -1129,6 +1133,7 @@
+     Uint32 allowedFramesInFlight;
+
+     VulkanExtensions supports;
++    bool krkrPreviewEnabled;
+     bool supportsDebugUtils;
+     bool supportsColorspace;
+     bool supportsPhysicalDeviceProperties2;
+@@ -6869,6 +6874,7 @@
+         SDL_CopyProperties(createinfo->props, container->header.info.props);
+     }
+
++    container->krkrOwner = driverData;
+     container->canBeCycled = true;
+     container->activeTexture = texture;
+     container->textureCapacity = 1;
+@@ -9676,6 +9682,7 @@
+     SDL_zeroa(commandBuffer->readOnlyComputeStorageBuffers);
+
+     commandBuffer->autoReleaseFence = true;
++    commandBuffer->krkrPreview = NULL;
+
+     commandBuffer->swapchainRequested = false;
+     commandBuffer->isDefrag = 0;
+@@ -10574,6 +10581,11 @@
+     }
+     commandBuffer->usedFramebufferCount = 0;
+
++    if (commandBuffer->krkrPreview) {
++        KRKR_DestroyVulkanPreview(commandBuffer->krkrPreview);
++        commandBuffer->krkrPreview = NULL;
++    }
++
+     // Reset presentation data
+
+     commandBuffer->presentDataCount = 0;
+@@ -10791,7 +10803,7 @@
+     (void)SDL_AtomicIncRef(&vulkanCommandBuffer->inFlightFence->referenceCount);
+
+     submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+-    submitInfo.pNext = NULL;
++    submitInfo.pNext = KRKR_PreviewSubmission(vulkanCommandBuffer->krkrPreview);
+     submitInfo.commandBufferCount = 1;
+     submitInfo.pCommandBuffers = &vulkanCommandBuffer->commandBuffer;
+
+@@ -12474,8 +12486,23 @@
+         &renderer->supports);
+     deviceExtensions = SDL_stack_alloc(
+         const char *,
+-        deviceCreateInfo.enabledExtensionCount);
++        deviceCreateInfo.enabledExtensionCount + features->additionalDeviceExtensionCount);
+     CreateDeviceExtensionArray(&renderer->supports, deviceExtensions);
++    // SDL 3.4.8 checks custom device extensions but omits them at vkCreateDevice.
++    bool externalMemory = false, keyedMutex = false;
++    for (Uint32 i = 0; i < features->additionalDeviceExtensionCount; ++i) {
++        const char *name = features->additionalDeviceExtensionNames[i];
++        externalMemory |= SDL_strcmp(name, "VK_KHR_external_memory_win32") == 0;
++        keyedMutex |= SDL_strcmp(name, "VK_KHR_win32_keyed_mutex") == 0;
++        Uint32 j = 0;
++        while (j < deviceCreateInfo.enabledExtensionCount && SDL_strcmp(deviceExtensions[j], name) != 0) {
++            ++j;
++        }
++        if (j == deviceCreateInfo.enabledExtensionCount) {
++            deviceExtensions[deviceCreateInfo.enabledExtensionCount++] = name;
++        }
++    }
++    renderer->krkrPreviewEnabled = externalMemory && keyedMutex && features->desiredApiVersion >= VK_API_VERSION_1_1;
+     deviceCreateInfo.ppEnabledExtensionNames = deviceExtensions;
+
+     VkPhysicalDeviceFeatures2 featureList;
+@@ -13025,4 +13052,5 @@
+     VULKAN_CreateDevice
+ };
+
++#include "SDL_krkr_preview.inc"
+ #endif // SDL_GPU_VULKAN
