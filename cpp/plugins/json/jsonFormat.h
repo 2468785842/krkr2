@@ -21,7 +21,8 @@ namespace krkr {
 
         // Parses the dialect of the original json plugin: comments, single
         // quoted strings, '=' / '=>' key separators, ';' separators, '+' on
-        // numbers and the null / void keywords. Throws ParseError on failure.
+        // numbers, `$` hexadecimal integers and the null / void keywords.
+        // Throws ParseError on failure.
         Value Parse(std::string_view text);
 
         // Serializes UTF-8 encoded text. newline 0 selects CRLF, anything else

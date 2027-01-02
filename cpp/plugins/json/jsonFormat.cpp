@@ -222,6 +222,51 @@ namespace krkr {
                     }
                 }
 
+                static int HexDigitValue(int ch) {
+                    if(ch >= '0' && ch <= '9')
+                        return ch - '0';
+                    if(ch >= 'a' && ch <= 'f')
+                        return ch - 'a' + 10;
+                    if(ch >= 'A' && ch <= 'F')
+                        return ch - 'A' + 10;
+                    return -1;
+                }
+
+                static bool IsDollarTerminator(int ch) {
+                    return ch == EndOfText || ch <= ' ' || ch == ',' ||
+                        ch == '}' || ch == ']' || ch == ';';
+                }
+
+                // KAG color literals such as `$ffffff`. The reference json
+                // plugin on the KRKR 2 / 1.4.4 runtime accepts `$` + hex digits
+                // (any length), wraps the accumulation in 32 bits and stores
+                // the result as a signed 32-bit integer. A bare `$` before a
+                // delimiter or end of input is zero; `0x` and unary minus are
+                // not supported.
+                void ParseDollarHex(Value &value) {
+                    std::uint32_t accumulated = 0;
+                    int digits = 0;
+                    for(;;) {
+                        const int ch = Get();
+                        const int digit = HexDigitValue(ch);
+                        if(digit < 0) {
+                            if(digits == 0 && !IsDollarTerminator(ch))
+                                Fail("不明な文字です");
+                            if(ch != EndOfText)
+                                Unget();
+                            break;
+                        }
+                        accumulated = accumulated * 16u +
+                            static_cast<std::uint32_t>(digit);
+                        ++digits;
+                    }
+                    std::int64_t result =
+                        static_cast<std::int64_t>(accumulated);
+                    if(accumulated > 0x7fffffffu)
+                        result -= 0x100000000LL;
+                    value = result;
+                }
+
                 void ParseKeyword(int ch, Value &value) {
                     std::string word;
                     while(ch >= 'a' && ch <= 'z') {
@@ -334,6 +379,8 @@ namespace krkr {
                         ParseObject(value);
                     } else if(ch == '[') {
                         ParseArray(value);
+                    } else if(ch == '$') {
+                        ParseDollarHex(value);
                     } else if(IsNumberFirst(ch)) {
                         ParseNumber(ch, value);
                     } else if(ch >= 'a' && ch <= 'z') {
