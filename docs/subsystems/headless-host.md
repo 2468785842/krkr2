@@ -99,6 +99,7 @@ krkr2 --game /games/example --headless --frames 600 --script-backend=ciallang
 
 | 方法 | 参数 | 结果 |
 |---|---|---|
+| `editor.hello` | 仅 `protocolVersion`（整数 1） | `protocolVersion`、`methods`、`sharedTexture` |
 | `step` | `frames`（默认 1，上限 100000） | `frames`、`live`、`frame` |
 | `state` | `layers`（默认 true）、`text`（默认 false） | `frames`、`live`、`windows[]`、`frame`、可选 `text` |
 | `text` | 无 | `storage`、`line`、`text`，游戏不提供时为 `null` |
@@ -111,6 +112,11 @@ krkr2 --game /games/example --headless --frames 600 --script-backend=ciallang
 | `wait_text` | `text`、`frames`（上限，默认 600） | `found`、`frames`、`text` |
 | `wait_stable` | `stable`（连续相同帧数，默认 3）、`frames` | `frames`、`stable`、`frame` |
 | `quit` | `code` | `frames` |
+
+编辑器可在启动后发送 `{"jsonrpc":"2.0","id":1,"method":"editor.hello","params":{"protocolVersion":1}}`。
+该查询只报告编辑器可用的控制方法 `state`、`step`、`quit` 和 `sharedTexture: false`，
+不会推进场景、切换宿主或启用预览。错版、类型不符、缺项及多余参数返回宿主错误 `-32000`。
+原有客户端无需握手；方法列表不限制其他测试命令，勿将整个 stdio 通道暴露给页面。
 
 `frame` 是 `{valid, width, height, serial, hash}`：`serial` 每次呈现自增，
 `hash` 是 RGBA 内容的 64 位哈希，与内存地址无关，可直接用于跨运行、跨后端的逐帧比对。
