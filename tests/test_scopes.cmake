@@ -44,6 +44,7 @@ set(KRKR2_TEST_DIRS_full
     plugins/motionplayer
     plugins/packinone
     plugins/psbfile
+    plugins/text_render
     plugins/util_generic
     plugins/win32dialog
 )

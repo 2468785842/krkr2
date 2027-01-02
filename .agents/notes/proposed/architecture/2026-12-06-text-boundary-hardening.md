@@ -50,7 +50,12 @@ IME 缺失。内部全面 UTF-8 的取舍见[编码审计](2026-12-06-utf8-inter
 ## 已知边界（未验证）
 
 - Windows 写盘路径只到编译/helper 单测，未真实执行“解包到中文目录”；`TVPSaveStreamToFile` 无调用者。
-- `TextRender` 当时在本机构建未注册；剪贴板只实测 Windows；Linux/macOS/Android 未编译实跑，大端平台未验证。
+- 2027-01-02 在 Windows Debug（`a36e1216` + dirty working tree，full，TJS2）运行
+  `ctest --test-dir out/windows/debug -R text-render-wrapping --no-tests=error`，1/1 通过。
+  测试引擎 SHA-256 为 `35ad831e07d49e73889a040cfbec0092c47d656e58e08f0eebb9f97464232467`。
+  [夹具](../../../../tests/unit/data/text_render/startup.tjs) 显式加载 `TextRender.dll`，使用默认 `user` 字体，
+  验证 `a😀a` 返回三个字符，后一个字符的 x 等于 emoji 的 x 加字宽。未验收孤立代理和脚本绘制。
+- 剪贴板只实测 Windows；Linux/macOS/Android 未编译实跑，大端平台未验证。
 - 组串渲染缺失是产品口径问题，运行时 IME、候选窗与物理设备未验收；窗口自动化挂住问题未用于结论。
 - 阶段 1/3 影响全仓宽窄转换，后续各平台回归时不得只跑新增单测。
 

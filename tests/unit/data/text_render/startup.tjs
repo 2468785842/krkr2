@@ -1,0 +1,103 @@
+﻿Plugins.link("TextRender.dll");
+var r = new TextRenderBase();
+function expect(ok, operation) {
+    if (!ok) throw new Exception("TEXT_RENDER_FAIL " + operation);
+}
+
+function layout(text, indent = 0) {
+    r.render(text, indent, 0, 0, false);
+    r.done();
+    return r.getCharacters(0, 0);
+}
+
+// Measure using the active rasterizer so the boundary follows the host font.
+r.setRenderSize(4096, 500);
+var sample = layout("aaa it's");
+var width = sample[5].x;
+r.setRenderSize(width, 500);
+r.setOption(%[word_break: 0]);
+var chars = layout("aaa it's");
+expect(chars[4].y > chars[3].y && chars[4].y == chars[7].y, "whole word");
+expect(chars[4].x == 0 && r.renderText == "aaa it's", "positions and text");
+
+r.clear();
+expect(!r.wordBreak && !r.defaultWordBreak, "option survives clear");
+chars = layout("%w1;aaa it's");
+expect(r.wordBreak && chars[4].y == 0 && chars[5].y > 0, "inline on");
+r.setOption(%[wordBreak: true]);
+r.clear();
+chars = layout("%w0;aaa it's");
+expect(!r.wordBreak && chars[4].y == chars[7].y && chars[4].y > 0, "inline off");
+r.resetStyle();
+expect(r.wordBreak, "restore default");
+r.setDefault(%[wordbreak: false]);
+r.clear();
+expect(!r.defaultWordBreak && !r.wordBreak, "setDefault");
+r.defaultWordBreak = true;
+r.clear();
+expect(r.wordBreak, "default property");
+r.wordBreak = false;
+r.render("aaa i", 0, 0, 0, false);
+chars = layout("#ff0000;t's");
+expect(chars[4].y > 0 && chars[4].y == chars[7].y &&
+       chars[4].color != chars[5].color, "split input with style");
+
+r.setOption(%[wordbreak: false]);
+r.setRenderSize(4096, 500);
+sample = layout("aaaaaaaaaaaa sponsorship");
+r.setRenderSize(sample[14].x, 500);
+chars = layout("aaaaaaaaaaaa sponsorship");
+expect(chars[13].y > 0 && chars[13].y == chars[23].y, "sponsorship");
+r.setRenderSize(2 * sample[0].cw, 500);
+chars = layout("aaaaa");
+expect(chars[0].y == 0 && chars[1].y == 0 && chars[2].y > 0 &&
+       chars[4].y > chars[3].y, "oversize word");
+r.clear();
+chars = layout("aa aa");
+expect(chars[3].x == 0 && chars[3].y == chars[4].y &&
+       chars[3].y == chars[1].size + r.lineSpacing, "space at exact fit");
+r.clear();
+chars = layout("a\\na");
+expect(chars.count == 2 && chars[1].x == 0 && chars[1].y > 0, "explicit break");
+r.clear();
+r.render("a", 0, 0, 0, false);
+r.clear();
+chars = layout("b");
+expect(chars.count == 1 && chars[0].text == "b", "discard pending text");
+
+// Either pair fits, but the three characters together do not.
+r.setRenderSize(4096, 500);
+sample = layout("aba");
+r.setRenderSize(sample[2].x, 500);
+r.setOption(%[word_break: true, following: "", leading: "b", kinsoku_max: 1]);
+chars = layout("aba");
+expect(chars[1].y > 0 && chars[1].y == chars[2].y, "leading");
+r.setOption(%[leading: "", following: "a"]);
+r.clear();
+chars = layout("aba");
+expect(chars[1].y > 0 && chars[1].y == chars[2].y, "following");
+r.setOption(%[following: "ab"]);
+r.clear();
+chars = layout("aba");
+expect(chars[1].y == 0 && chars[2].y > 0, "kinsoku limit");
+r.setOption(%[following: "a", kinsoku_max: 0]);
+r.clear();
+chars = layout("aba");
+expect(chars[1].y == 0 && chars[2].y > 0, "disable kinsoku");
+r.setOption(%[begin: "a", end: "b"]);
+r.clear();
+chars = layout("a\\nb\\na", 1);
+expect(chars[1].x == chars[0].cw && chars[2].x == 0, "indent pair");
+
+r = new TextRenderBase();
+r.setRenderSize(4096, 500);
+sample = layout("あい。");
+expect(sample[0].cw > 0 && sample[1].cw > 0 && sample[2].cw > 0, "CJK metrics");
+r.setRenderSize(Math.max(sample[0].cw, sample[2].cw) + sample[1].cw, 500);
+chars = layout("あい。");
+expect(chars[1].y > 0 && chars[1].y == chars[2].y, "default punctuation");
+r.setRenderSize(4096, 500);
+chars = layout("a😀a");
+expect(chars.count == 3 && chars[1].text == "😀" &&
+       chars[2].x == chars[1].x + chars[1].cw, "supplementary code point");
+Debug.message("TEXT_RENDER_PASS");

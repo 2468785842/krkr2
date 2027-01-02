@@ -84,6 +84,19 @@ using RgbColor = uint32_t;
         }                                                                      \
     }
 
+static bool readWordBreak(iTJSDispatch2 *dict, bool &value) {
+    for(auto key :
+        { TJS_W("word_break"), TJS_W("wordbreak"), TJS_W("wordBreak") }) {
+        tTJSVariant v;
+        if(TJS_SUCCEEDED(dict->PropGet(0, key, nullptr, &v, dict)) &&
+           v.Type() != tvtVoid) {
+            value = v.AsInteger() != 0;
+            return true;
+        }
+    }
+    return false;
+}
+
 struct TextRenderState {
     bool bold = false;
     bool italic = false;
@@ -100,6 +113,7 @@ struct TextRenderState {
     int lineSpacing = 6;
     int pitch = 0;
     int lineSize = 0;
+    bool wordBreak = true;
 
     bool renderOver = false;
     int renderDelay = 1000;
@@ -125,6 +139,7 @@ struct TextRenderState {
         setprop(dict, lineSpacing);
         setprop(dict, pitch);
         setprop(dict, lineSize);
+        setprop(dict, wordBreak);
 
         auto res = tTJSVariant(dict, dict);
         dict->Release();
@@ -153,6 +168,7 @@ struct TextRenderState {
         getprop(dict, lineSpacing);
         getprop(dict, pitch);
         getprop(dict, lineSize);
+        readWordBreak(dict, wordBreak);
     }
 
     static TextRenderState from(tTJSVariant t) {
@@ -163,12 +179,13 @@ struct TextRenderState {
 };
 
 struct TextRenderOptions {
-    const tjs_char *following = TJS_W(
-        "%),:;]}????。，、．：；゛゜ヽヾゝゞ々’”）〕］｝〉》」』】°′″℃￠％‰　!."
-        "?=?????????????？！ーぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ");
-    const tjs_char *leading = TJS_W("\\$([{?‘“（〔［｛〈《「『【￥＄￡");
-    const tjs_char *begin = TJS_W("「『（‘“〔［｛〈《");
-    const tjs_char *end = TJS_W("」』）’”〕］｝〉》");
+    ttstr following = TJS_W(
+        "%),:;]}｡｣､･。，、．：；゛゜ヽヾゝゞ々’”）〕］｝〉》」』】°′″℃￠％‰　!."
+        "?=ｧｨｩｪｫｯｬｭｮｰﾞﾟ・？！ーぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ");
+    ttstr leading = TJS_W("\\$([{｢‘“（〔［｛〈《「『【￥＄￡");
+    ttstr begin = TJS_W("「『（‘“〔［｛〈《");
+    ttstr end = TJS_W("」』）’”〕］｝〉》");
+    int kinsoku_max = 2;
 
     // -------------------------------------------------------------- //
 
@@ -179,6 +196,7 @@ struct TextRenderOptions {
         setprop(dict, leading);
         setprop(dict, begin);
         setprop(dict, end);
+        setprop(dict, kinsoku_max);
 
         auto res = tTJSVariant(dict, dict);
         dict->Release();
@@ -186,17 +204,12 @@ struct TextRenderOptions {
         return res;
     }
 
-    void deserialize(tTJSVariant t) {
-        auto dict = t.AsObjectNoAddRef();
-        if(!dict) {
-            return;
-        }
-    }
-
-    static TextRenderState from(tTJSVariant t) {
-        TextRenderState state{};
-        state.deserialize(t);
-        return state;
+    void deserialize(iTJSDispatch2 *dict) {
+        getprop(dict, kinsoku_max);
+        getprop_t(dict, following, ttstr);
+        getprop_t(dict, leading, ttstr);
+        getprop_t(dict, begin, ttstr);
+        getprop_t(dict, end, ttstr);
     }
 };
 
@@ -330,6 +343,7 @@ public:
     property_accessor(lineSpacing, int, m_state.lineSpacing);
     property_accessor(pitch, int, m_state.pitch);
     property_accessor(lineSize, int, m_state.lineSize);
+    property_accessor(wordBreak, bool, m_state.wordBreak);
 
     property_accessor(renderOver, bool, m_state.renderOver);
     property_accessor(renderDelay, int, m_state.renderDelay);
@@ -359,6 +373,7 @@ public:
     property_accessor(defaultLineSpacing, int, m_default.lineSpacing);
     property_accessor(defaultPitch, int, m_default.pitch);
     property_accessor(defaultLineSize, int, m_default.lineSize);
+    property_accessor(defaultWordBreak, bool, m_default.wordBreak);
 
 private:
     int m_boxWidth = 0;
@@ -370,7 +385,8 @@ private:
     int m_indent = 0;
     int m_autoIndent = 0;
     bool m_overflow = false;
-    bool m_isBeginningOfLine = true;
+    // Only flushed characters are fixed on the current line.
+    bool m_hasCommittedText = false;
     // 逐码元读入时先缓存高位代理，等低位代理到达再合成一个码点。
     tTVPCharCode m_pendingHighSurrogate = 0;
 
@@ -382,14 +398,16 @@ private:
 
     std::vector<CharacterInfo> m_characters{};
     std::vector<CharacterInfo> m_buffer{};
-    uint32_t m_mode = 0;
+    tTVPCharCode m_previous = 0;
+    bool m_bufferWordBreak = true;
 
     void pushCharacter(tjs_char ch);
     void pushCodePoint(tTVPCharCode ch);
+    bool canBreakBefore(tTVPCharCode ch) const;
     void flushPendingHighSurrogate();
     void pushGraphicalCharacter(ttstr const &graph);
     void performLinebreak();
-    void flush(bool force = false);
+    void flush();
     void updateFont();
 };
 
@@ -397,12 +415,6 @@ enum TextRenderAlignment {
     kTextRenderAlignmentLeft = -1,
     kTextRenderAlignmentCenter = 0,
     kTextRenderAlignmentRight = 1,
-};
-
-enum TextRenderMode {
-    kTextRenderModeLeading = 0,
-    kTextRenderModeNormal,
-    kTextRenderModeFollowing,
 };
 
 // -------------------------------------------------------------------
@@ -457,6 +469,7 @@ bool TextRenderBase::render(tTJSString text, int autoIndent, int diff, int all,
                             bool same) {
 
     m_pendingHighSurrogate = 0;
+    m_autoIndent = autoIndent;
     auto const len = text.GetLen();
 
     for(size_t i = 0; i < len; ++i) {
@@ -627,7 +640,8 @@ bool TextRenderBase::render(tTJSString text, int autoIndent, int diff, int all,
                     case 'w': {
                         int value = 0;
                         read_integer(text, i, value);
-                        // TODO: wait
+                        if(value == 0 || value == 1)
+                            m_state.wordBreak = value != 0;
                         break;
                     }
                     case 'D': // %D[0-9]+; || %D$.+;
@@ -709,6 +723,7 @@ bool TextRenderBase::render(tTJSString text, int autoIndent, int diff, int all,
                         pushCharacter('\t');
                         break;
                     case 'i':
+                        flush();
                         m_indent = m_x;
                         break;
                     case 'r':
@@ -854,7 +869,7 @@ bool TextRenderBase::render(tTJSString text, int autoIndent, int diff, int all,
 void TextRenderBase::performLinebreak() {
     auto rasterizer = GetCurrentRasterizer();
     m_x = m_indent;
-    m_isBeginningOfLine = true;
+    m_hasCommittedText = false;
     m_y += rasterizer->GetAscentHeight() + m_state.lineSpacing;
 }
 
@@ -863,8 +878,8 @@ void TextRenderBase::pushGraphicalCharacter(ttstr const &graph) {
 }
 
 static bool findchInChars(const tjs_char *chz, tTVPCharCode ch) {
-    for(int i = 0; chz[i] != L'\0'; i++) {
-        if(static_cast<tTVPCharCode>(chz[i]) == ch) {
+    while(*chz) {
+        if(TVPNextCodePoint(chz) == ch) {
             return true;
         }
     }
@@ -908,109 +923,92 @@ void TextRenderBase::pushCharacter(tjs_char ch) {
     pushCodePoint(ch);
 }
 
+static bool isWordSpace(tTVPCharCode ch) {
+    return ch == ' ' || (ch >= '\t' && ch <= '\r') || ch == 0x3000 ||
+        (ch >= 0x2000 && ch <= 0x200a);
+}
+
+bool TextRenderBase::canBreakBefore(tTVPCharCode ch) const {
+    if(m_bufferWordBreak != m_state.wordBreak)
+        return true;
+    if(!m_state.wordBreak)
+        return isWordSpace(ch) || isWordSpace(m_previous);
+    if(m_options.kinsoku_max <= 0 ||
+       m_buffer.size() > static_cast<size_t>(m_options.kinsoku_max))
+        return true;
+    return !findchInChars(m_options.leading.c_str(), m_previous) &&
+        !findchInChars(m_options.following.c_str(), ch);
+}
+
 void TextRenderBase::pushCodePoint(tTVPCharCode ch) {
-    auto isLeadingChar = findchInChars(m_options.leading, ch);
-    auto isFollowingChar = findchInChars(m_options.following, ch);
-    auto isIndent = findchInChars(m_options.begin, ch);
-    auto isIndentDecr = findchInChars(m_options.end, ch);
-
-    uint32_t current;
-
-    if(isLeadingChar) {
-        current = kTextRenderModeLeading;
-    } else if(isFollowingChar) {
-        current = kTextRenderModeFollowing;
-    } else {
-        current = kTextRenderModeNormal;
-    }
-
-    if(m_mode == kTextRenderModeFollowing || m_mode != kTextRenderModeLeading) {
+    if(!m_buffer.empty() && canBreakBefore(ch))
         flush();
-    }
 
     auto rasterizer = GetCurrentRasterizer();
-    auto text_height = rasterizer->GetAscentHeight();
+    int width = 0, height = 0;
+    rasterizer->GetTextExtent(ch, width, height);
+    const int advance = width + m_state.pitch;
 
-    int advance_width = 0, advance_height = 0;
+    // Only the pending word or kinsoku group may move. Its relative positions
+    // already include the pitch and font metrics in effect for each character.
+    if(m_x + advance > m_boxWidth && (m_state.wordBreak || !isWordSpace(ch))) {
+        if(m_hasCommittedText) {
+            const int start = m_buffer.empty() ? m_x : m_buffer.front().x;
+            const int span = m_x - start;
+            performLinebreak();
+            for(auto &item : m_buffer) {
+                item.x = m_x + (item.x - start);
+                item.y = m_y;
+            }
+            m_x += span;
+        }
+        // A group wider than a fresh line must make progress by character.
+        if(!m_buffer.empty() && m_x + advance > m_boxWidth) {
+            flush();
+            performLinebreak();
+        }
+    }
+    if(!m_hasCommittedText && m_buffer.empty() && m_autoIndent < 0)
+        m_x -= width;
 
-    rasterizer->GetTextExtent(ch, advance_width, advance_height);
-
-    CharacterInfo info{
+    m_buffer.push_back(CharacterInfo{
         m_state.bold,
         m_state.italic,
         false,
         false,
         m_state.face,
-        0,
-        0,
-        advance_width,
-        text_height,
+        m_x,
+        m_y,
+        width,
+        rasterizer->GetAscentHeight(),
         m_state.chColor,
         (m_state.edge ? m_state.edgeColor : 0),
         (m_state.shadow ? m_state.shadowColor : 0),
         charCodeToTtstr(ch),
-    };
-
-    m_buffer.push_back(std::move(info));
-
-    if(m_autoIndent) {
-        // pre-indent
-        if(m_isBeginningOfLine && m_autoIndent < 0) {
-            m_x -= advance_width;
-        }
-
-        if(isIndent) {
-            m_indent = m_x + advance_width;
-            // TODO: register pair
-        }
-
-        if(isIndentDecr && m_indent > 0) {
-            flush(); // FIXME: not safe?
-            m_indent = 0;
-        }
-    }
-
-    m_mode = current;
-    m_isBeginningOfLine = false;
+    });
+    m_x += advance;
+    m_previous = ch;
+    m_bufferWordBreak = m_state.wordBreak;
 }
 
-void TextRenderBase::flush(bool force) {
-    if(m_buffer.empty()) {
+void TextRenderBase::flush() {
+    if(m_buffer.empty())
         return;
-    }
 
-    // try place all characters in the same line
-
-    auto x = m_x;
-
-    for(auto &ch : m_buffer) {
-        auto advance_width = ch.cw;
-        auto new_x = advance_width + x + m_state.pitch;
-
-        if(m_boxWidth < new_x) {
-            if(force) {
-                performLinebreak();
-                x = m_x;
-                new_x = advance_width + x + m_state.pitch;
-            } else {
-                performLinebreak();
-                flush(true);
-                return;
-            }
+    for(auto &item : m_buffer) {
+        if(m_autoIndent) {
+            const auto *text = item.text.c_str();
+            const auto ch = TVPNextCodePoint(text);
+            if(findchInChars(m_options.begin.c_str(), ch))
+                m_indent = item.x + item.cw;
+            if(findchInChars(m_options.end.c_str(), ch))
+                m_indent = 0;
         }
-
-        ch.x = x;
-        ch.y = m_y;
-
-        x = new_x;
-    }
-
-    m_x = x;
-    m_characters.insert(m_characters.end(), m_buffer.begin(), m_buffer.end());
-    for(size_t i = 0; i < m_buffer.size(); i++) {
-        m_state.renderText += m_buffer.at(i).text;
+        m_state.renderText += item.text;
+        m_characters.push_back(std::move(item));
     }
     m_buffer.clear();
+    m_hasCommittedText = true;
 }
 
 void TextRenderBase::setRenderSize(int width, int height) {
@@ -1030,12 +1028,18 @@ void TextRenderBase::setDefault(tTJSVariant defaultSettings) {
 
 void TextRenderBase::setOption(tTJSVariant options) {
     dbg_print(TJS_W("set option"));
-    m_options.deserialize(options);
+    if(auto dict = options.AsObjectNoAddRef()) {
+        m_options.deserialize(dict);
+        if(readWordBreak(dict, m_state.wordBreak))
+            m_default.wordBreak = m_state.wordBreak;
+    }
 }
 
 tTJSVariant TextRenderBase::getCharacters(int start, int end) {
     // TODO: only (0, 0) is observed
     auto array = TJSCreateArrayObject();
+    tTJSVariant result(array, array);
+    array->Release();
     dbg_print(TVPFormatMessage(TJS_W("get characters: [%1, %2]"), start, end));
 
     if((end < start) || (start == 0 && end == 0)) {
@@ -1047,13 +1051,15 @@ tTJSVariant TextRenderBase::getCharacters(int start, int end) {
         // TODO: unknown behaviour
     }
 
-    return tTJSVariant(array, array);
+    return result;
 }
 
 void TextRenderBase::clear() {
     dbg_print(TJS_W("clear character buffer and format"));
 
     m_characters.clear();
+    m_buffer.clear();
+    m_pendingHighSurrogate = 0;
 
     m_state = m_default;
     m_overflow = false;
@@ -1062,7 +1068,7 @@ void TextRenderBase::clear() {
     m_y = 0;
     m_indent = 0;
 
-    m_isBeginningOfLine = true;
+    m_hasCommittedText = false;
 
     updateFont();
 }
@@ -1140,6 +1146,7 @@ NCB_REGISTER_CLASS(TextRenderBase) {
     property_delegate(lineSpacing);
     property_delegate(pitch);
     property_delegate(lineSize);
+    property_delegate(wordBreak);
 
     property_delegate(defaultBold);
     property_delegate(defaultItalic);
@@ -1154,4 +1161,5 @@ NCB_REGISTER_CLASS(TextRenderBase) {
     property_delegate(defaultLineSpacing);
     property_delegate(defaultPitch);
     property_delegate(defaultLineSize);
+    property_delegate(defaultWordBreak);
 };
