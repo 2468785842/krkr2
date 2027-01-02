@@ -2,6 +2,7 @@
 #include "TVPPlatform.h"
 #include "SdlGpu.h"
 #include "SdlGpuDeviceContract.h"
+#include "EditorPreview.h"
 #include "GpuOperatorRegistry.h"
 #include "SdlGpuMeshCompute.h"
 #include "MotionGridLod.h"
@@ -1081,7 +1082,30 @@ namespace krkr::sdl::gpu {
         }
         const bool configured =
             ConfigureDeviceProperties(props, DeviceShaderFormats(), debugMode);
-        if(configured)
+#if KRKR2_HAS_VULKAN_PREVIEW
+        // Opt in before SDL selects a device. Failure must not prevent a
+        // normal headless control session on drivers without Win32 interop.
+        if(configured && EnvSwitchEnabled("KRKR2_EDITOR_PREVIEW", false)) {
+            const char *extensions[] = { "VK_KHR_external_memory_win32",
+                                         "VK_KHR_win32_keyed_mutex" };
+            SDL_GPUVulkanOptions options{};
+            options.vulkan_api_version = (1u << 22) | (1u << 12); // 1.1
+            options.device_extension_count = 2;
+            options.device_extension_names = extensions;
+            constexpr auto key =
+                SDL_PROP_GPU_DEVICE_CREATE_VULKAN_OPTIONS_POINTER;
+            if(SDL_SetPointerProperty(props, key, &options)) {
+                device = SDL_CreateGPUDeviceWithProperties(props);
+                SDL_ClearProperty(props, key);
+                if(device && std::strcmp(DriverName(), "vulkan") == 0)
+                    SDL_SetBooleanProperty(
+                        SDL_GetGPUDeviceProperties(
+                            static_cast<SDL_GPUDevice *>(device)),
+                        PreviewProperty, true);
+            }
+        }
+#endif
+        if(configured && !device)
             device = SDL_CreateGPUDeviceWithProperties(props);
         if(!device)
             lastError =
@@ -3052,6 +3076,12 @@ namespace krkr::sdl::gpu {
         batch.flushing = false;
         return ok;
     }
+
+#if KRKR2_HAS_VULKAN_PREVIEW
+    bool FlushForEditorPreview() {
+        return FlushDraws() && DrainPendingUploads(nullptr);
+    }
+#endif
 
     bool SubmitWithPendingUploads(SDL_GPUCommandBuffer *cmd,
                                   render_metrics::SubmitReason reason) {

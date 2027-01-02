@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
+#include <cstdlib>
 #include <cstring>
 
 #include "RuntimeSupport.h"
@@ -219,12 +221,29 @@ tTJSVariant motion::ResourceManager::takePreload(const ttstr &path,
     return item->snapshot->moduleValue();
 }
 
-motion::ResourceManager::ResourceManager() :
-    _state(std::make_shared<State>()) {}
+motion::ResourceManager::ResourceManager() : _state(std::make_shared<State>()) {
+#ifdef _WIN64
+    // One seed per isolated editor process. Never put it in a script,
+    // command line, settings file or diagnostic output.
+    static const bool initialized = [] {
+        const auto *text = std::getenv("KRKR2_EDITOR_PSB_SEED");
+        if(text && *text) {
+            unsigned int value = 0;
+            const auto *end = text + std::strlen(text);
+            const auto parsed = std::from_chars(text, end, value);
+            if(parsed.ec == std::errc{} && parsed.ptr == end)
+                _decryptSeed = static_cast<tjs_int>(value);
+            _putenv_s("KRKR2_EDITOR_PSB_SEED", "");
+        }
+        return true;
+    }();
+    (void)initialized;
+#endif
+}
 
 motion::ResourceManager::ResourceManager(iTJSDispatch2 *kag,
                                          tjs_int cacheSize) :
-    _state(std::make_shared<State>()) {
+    ResourceManager() {
     if(cacheSize > 0) {
         _state->cacheSize = cacheSize;
     }
@@ -270,7 +289,6 @@ tjs_error motion::ResourceManager::setEmotePSBDecryptSeed(tTJSVariant *,
         return TJS_E_INVALIDPARAM;
     }
     _decryptSeed = static_cast<tjs_int>(*p[0]);
-    G_PluginLog.info("setEmotePSBDecryptSeed: {}", _decryptSeed);
     return TJS_S_OK;
 }
 

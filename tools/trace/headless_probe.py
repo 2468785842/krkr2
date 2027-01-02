@@ -99,6 +99,11 @@ def main():
               isinstance(hello["methods"], list) and len(hello["methods"]) == 3 and
               set(hello["methods"]) == {"state", "step", "quit"} and
               hello["sharedTexture"] is False, hello)
+        for method in ("editor.attach", "editor.frame"):
+            reply = client.request(method)
+            check(f"reject unnegotiated {method}",
+                  reply.get("error", {}).get("code") == -32000 and "result" not in reply,
+                  reply)
         check("handshake does not advance the scene",
               client.call("state", layers=False)["frames"] == state["frames"])
         window = state["windows"][0]

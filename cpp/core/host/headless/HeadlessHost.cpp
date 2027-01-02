@@ -55,6 +55,7 @@
 // 显式释放那台共享 SDL_GPUDevice。
 #include "EnvSwitch.h"
 #include "SdlGpu.h"
+#include "SharedPreview.h"
 #endif
 
 namespace krkr::headless {
@@ -287,6 +288,10 @@ namespace krkr::headless {
             long long frameCount = 0;
             int exitCode = 0;
             control::HostOps ops;
+#if KRKR2_HAS_VULKAN_PREVIEW
+            std::shared_ptr<SharedPreview> preview;
+            bool negotiated = false;
+#endif
 
             Session() {
                 ops.stepFrames = [this](int count) { StepFrames(count); };
@@ -405,6 +410,35 @@ namespace krkr::headless {
 
             nlohmann::json Dispatch(const std::string &method,
                                     const nlohmann::json &params) override {
+#if KRKR2_HAS_VULKAN_PREVIEW
+                if(method == "editor.hello") {
+                    auto result = control::DispatchCommand(ops, method, params);
+                    if(SharedPreview::Available()) {
+                        negotiated = true;
+                        result["sharedTexture"] = true;
+                        result["methods"].push_back("editor.attach");
+                        result["methods"].push_back("editor.frame");
+                    }
+                    return result;
+                }
+                if(method == "editor.attach" && negotiated && !preview) {
+                    preview = SharedPreview::Attach(params);
+                    return { { "attached", true } };
+                }
+                if(method == "editor.frame" && preview) {
+                    preview->CheckNext(params);
+                    StepFrames(1);
+                    auto *target = Target();
+                    if(ending || !target || !target->Live())
+                        throw std::runtime_error("Preview window closed");
+                    // Do not call Frame(): it downloads and hashes the
+                    // snapshot.
+                    const auto sequence = preview->Copy(target->snapshot.get());
+                    return { { "frames", frameCount },
+                             { "sequence", sequence },
+                             { "serial", target->frame.serial } };
+                }
+#endif
                 return control::DispatchCommand(ops, method, params);
             }
         };
@@ -430,6 +464,12 @@ namespace krkr::headless {
                 return;
             }
             pendingFrame = false;
+#if KRKR2_HAS_VULKAN_PREVIEW
+            if(session && session->preview) {
+                snapshot.reset();
+                return;
+            }
+#endif
 #endif
             auto presentation = source->GetSoftwarePresentationFrame();
             if(SavePixels(presentation)) {
