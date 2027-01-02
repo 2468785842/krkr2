@@ -182,6 +182,16 @@ TEST_CASE("json: parses dollar hexadecimal color literals") {
     REQUIRE(Serialize(negative, 1).find("-2147483648") != std::string::npos);
 }
 
+TEST_CASE("json: dollar literals are values and keep numeric key behavior") {
+    REQUIRE_THROWS_AS(Parse("{$ffffff: 1}"), ParseError);
+    REQUIRE_THROWS_AS(Parse("$xyz"), ParseError);
+    REQUIRE(Parse("{1: $a}").at("1") == 10);
+    REQUIRE(Parse("[$,$; $\n, $\t, $ /* c */,$]") == Parse("[0,0,0,0,0,0]"));
+    REQUIRE(Parse("[$ffffff/*c*/, // comment\n $000000,]") ==
+            Parse("[16777215,0]"));
+    REQUIRE(Parse("$ffffff").is_number_integer());
+}
+
 TEST_CASE("json: selects CRLF or LF") {
     const Value value = Parse("{\"a\": [1, 2]}");
     const std::string crlf = Serialize(value, 0);

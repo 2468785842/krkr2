@@ -23,6 +23,16 @@ namespace krkr {
                     ch == '+' || ch == 'e' || ch == 'E';
             }
 
+            int HexDigit(int ch) {
+                if(ch >= '0' && ch <= '9')
+                    return ch - '0';
+                if(ch >= 'a' && ch <= 'f')
+                    return ch - 'a' + 10;
+                if(ch >= 'A' && ch <= 'F')
+                    return ch - 'A' + 10;
+                return -1;
+            }
+
             void AppendUtf8(std::string &out, std::uint32_t codepoint) {
                 // Unpaired surrogates have no UTF-8 form; the original plugin
                 // pushed them through UTF-16 conversion, which also yielded a
@@ -124,19 +134,33 @@ namespace krkr {
                 std::uint32_t ParseHexDigits(int digits) {
                     std::uint32_t value = 0;
                     for(int i = 0; i < digits; ++i) {
-                        const int ch = Get();
-                        int digit;
-                        if(ch >= '0' && ch <= '9')
-                            digit = ch - '0';
-                        else if(ch >= 'a' && ch <= 'f')
-                            digit = ch - 'a' + 10;
-                        else if(ch >= 'A' && ch <= 'F')
-                            digit = ch - 'A' + 10;
-                        else
+                        const int digit = HexDigit(Get());
+                        if(digit < 0)
                             Fail("16進数のエスケープが不正です");
                         value = value * 16 + static_cast<std::uint32_t>(digit);
                     }
                     return value;
+                }
+
+                std::int64_t ParseDollarHex() {
+                    // Legacy colour literals wrap at 32 bits, even on 64-bit
+                    // TJS.
+                    std::uint32_t bits = 0;
+                    const auto start = pos_;
+                    while(pos_ < text_.size()) {
+                        const auto ch = static_cast<unsigned char>(text_[pos_]);
+                        const int digit = HexDigit(ch);
+                        if(digit < 0) {
+                            if(pos_ == start && ch > ' ' && ch != ',' &&
+                               ch != ';' && ch != '}' && ch != ']')
+                                Fail("不明な文字です");
+                            break;
+                        }
+                        bits = bits * 16u + static_cast<std::uint32_t>(digit);
+                        ++pos_;
+                    }
+                    return bits <= 0x7fffffffu ? static_cast<std::int64_t>(bits)
+                                               : bits - 0x100000000LL;
                 }
 
                 std::string ParseUnicodeEscape() {
@@ -222,51 +246,6 @@ namespace krkr {
                     }
                 }
 
-                static int HexDigitValue(int ch) {
-                    if(ch >= '0' && ch <= '9')
-                        return ch - '0';
-                    if(ch >= 'a' && ch <= 'f')
-                        return ch - 'a' + 10;
-                    if(ch >= 'A' && ch <= 'F')
-                        return ch - 'A' + 10;
-                    return -1;
-                }
-
-                static bool IsDollarTerminator(int ch) {
-                    return ch == EndOfText || ch <= ' ' || ch == ',' ||
-                        ch == '}' || ch == ']' || ch == ';';
-                }
-
-                // KAG color literals such as `$ffffff`. The reference json
-                // plugin on the KRKR 2 / 1.4.4 runtime accepts `$` + hex digits
-                // (any length), wraps the accumulation in 32 bits and stores
-                // the result as a signed 32-bit integer. A bare `$` before a
-                // delimiter or end of input is zero; `0x` and unary minus are
-                // not supported.
-                void ParseDollarHex(Value &value) {
-                    std::uint32_t accumulated = 0;
-                    int digits = 0;
-                    for(;;) {
-                        const int ch = Get();
-                        const int digit = HexDigitValue(ch);
-                        if(digit < 0) {
-                            if(digits == 0 && !IsDollarTerminator(ch))
-                                Fail("不明な文字です");
-                            if(ch != EndOfText)
-                                Unget();
-                            break;
-                        }
-                        accumulated = accumulated * 16u +
-                            static_cast<std::uint32_t>(digit);
-                        ++digits;
-                    }
-                    std::int64_t result =
-                        static_cast<std::int64_t>(accumulated);
-                    if(accumulated > 0x7fffffffu)
-                        result -= 0x100000000LL;
-                    value = result;
-                }
-
                 void ParseKeyword(int ch, Value &value) {
                     std::string word;
                     while(ch >= 'a' && ch <= 'z') {
@@ -308,6 +287,8 @@ namespace krkr {
                             Fail("オブジェクトは '}' で終了する必要があります");
                         if(ch == '}')
                             return;
+                        if(ch == '$')
+                            Fail("キーには文字列が必要です");
                         if(ch == ',' || ch == ';') {
                             Unget();
                         } else {
@@ -380,7 +361,7 @@ namespace krkr {
                     } else if(ch == '[') {
                         ParseArray(value);
                     } else if(ch == '$') {
-                        ParseDollarHex(value);
+                        value = ParseDollarHex();
                     } else if(IsNumberFirst(ch)) {
                         ParseNumber(ch, value);
                     } else if(ch >= 'a' && ch <= 'z') {
